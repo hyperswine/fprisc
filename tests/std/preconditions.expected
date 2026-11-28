@@ -1,0 +1,4 @@
+ok open with a literal chunk
+ok open through a caller's precondition
+ok fromWire nested
+ok toWire after fromWire

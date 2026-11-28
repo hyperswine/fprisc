@@ -6,6 +6,7 @@ TLS = use "tls".
 IO = use "os".
 Connection 1 s = Type (Connection (T.Connection s)).
 Opened 1 s = Type (Opened (Connection s) | OpenFailed T.Failure).
+open : (chunk : Int | chunk > 0) -> T.Backend s -> s -> Opened s .
 open chunk backend state = case T.open chunk backend state of
     Err why -> OpenFailed why | Ok raw -> Opened (Connection raw).
 connectWith wait budget pool host port chunk = case T.connectWith wait budget pool host port chunk of

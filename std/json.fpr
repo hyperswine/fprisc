@@ -389,7 +389,7 @@ utf8 cp =
 # array, and a constructor the array [name, field, ...].
 fromWire : Wire -> Value .
 fromWire w = fromWireGo w.
-fromWireGo : unsafe Wire -> Value .
+fromWireGo : (w : Wire | measure w) -> Value .
 fromWireGo w = case w of
     WInt n -> Integer n
   | WStr t -> Text t
@@ -397,9 +397,9 @@ fromWireGo w = case w of
   | WList xs -> Sequence (wiresGo xs Nil)
   | WRec fs -> Object (fieldsGo fs (M.empty S.compare))
   | WCon n as -> Sequence (Text n :: wiresGo as Nil).
-wiresGo : unsafe List Wire -> List Value -> List Value .
+wiresGo : (xs : List Wire | measure xs) -> List Value -> List Value .
 wiresGo xs acc = case xs of Nil -> rev acc Nil | x :: r -> wiresGo r (fromWireGo x :: acc).
-fieldsGo : unsafe List (String, Wire) -> M.Map String Value -> M.Map String Value .
+fieldsGo : (fs : List (String, Wire) | measure fs) -> M.Map String Value -> M.Map String Value .
 fieldsGo fs m = case fs of Nil -> m | (k, v) :: r -> fieldsGo r (M.insert k (fromWireGo v) m).
 
 # (a Real has no Wire form: it arrives as its text)

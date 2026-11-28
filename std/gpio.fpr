@@ -32,8 +32,10 @@ info pin = GpioHost.info pin.
 done : String -> Int -> Result Unit String .
 done what code = if code == 0 then Ok Unit else Err "{what}: driver error {code}".
 
-input : Int -> Int -> Result Unit String .
-input pin pull = if pull < 0 or pull > 2 then Err "pull is 0 (none), 1 (up) or 2 (down)" else done "Gpio.input" (GpioHost.input pin pull).
+# pull is 0 (none), 1 (up) or 2 (down): a precondition, checked where the
+# caller cannot prove it (until 2026-11-29 an Err)
+input : Int -> (pull : Int | pull >= 0 and pull <= 2) -> Result Unit String .
+input pin pull = done "Gpio.input" (GpioHost.input pin pull).
 output : Int -> Result Unit String .
 output pin = done "Gpio.output" (GpioHost.output pin).
 write : Int -> Int -> Result Unit String .
