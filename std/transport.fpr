@@ -33,8 +33,10 @@ isCancelled budget = case budget of Budget _ query -> query Unit | Uncancelled _
 
 # The chunk limit bounds each backend buffer/attempt, not an application's
 # total message size. Protocol decoders choose their own message limits.
-open : Int -> Backend s -> s -> Result (Connection s) Failure .
-open chunk backend state = if chunk <= 0 then Err (Invalid "chunk limit must be positive") else Ok (Open backend state chunk).
+# A positive chunk is a precondition (until 2026-11-29 an Err): connect and
+# adopt still answer a non-positive one with Invalid before they get here.
+open : (chunk : Int | chunk > 0) -> Backend s -> s -> Result (Connection s) Failure .
+open chunk backend state = Ok (Open backend state chunk).
 state : Connection s -> s .
 state conn = case conn of Open _ s _ -> s | Shut s -> s.
 neverCancel : Unit -> Bool .
