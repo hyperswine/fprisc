@@ -231,7 +231,7 @@ eachSnap get keyOf one ek xs = Snap (fn m -> get m == xs)
   (fn db m -> ys = get m; _ = diffKeyed db keyOf one ek xs ys; eachSnap get keyOf one ek ys).
 
 # the live elements under a prefix, decoded (tombstones skipped)
-elements : unsafe KV.KvLog -> String -> (Wire -> Result (List a) String) -> List String -> List a -> Result (List a) String .
+elements : KV.KvLog -> String -> (Wire -> Result (List a) String) -> (keys : List String | measure keys) -> List a -> Result (List a) String .
 elements db prefix dec keys acc = case keys of
     Nil -> Ok acc
   | k :: r -> (if not (S.startsWith prefix k) then elements db prefix dec r acc
@@ -243,9 +243,9 @@ elements db prefix dec keys acc = case keys of
                     | Ok _ -> Err "{k}: not one element"
                     | Err why -> Err "{k}: {why}"))).
 
-putAll : unsafe KV.KvLog -> (a -> String) -> (a -> J.Value) -> (String -> String) -> List a -> Unit .
+putAll : KV.KvLog -> (a -> String) -> (a -> J.Value) -> (String -> String) -> (xs : List a | measure xs) -> Unit .
 putAll db keyOf one ek xs = case xs of Nil -> Unit | x :: r -> _ = KV.post (ek (keyOf x)) (one x) db; putAll db keyOf one ek r.
-dropAll : unsafe KV.KvLog -> (a -> String) -> (String -> String) -> List a -> Unit .
+dropAll : KV.KvLog -> (a -> String) -> (String -> String) -> (xs : List a | measure xs) -> Unit .
 dropAll db keyOf ek xs = case xs of Nil -> Unit | x :: r -> _ = KV.post (ek (keyOf x)) J.Null db; dropAll db keyOf ek r.
 
 # write what changed between two versions of a keyed list.  Shared structure is
@@ -253,16 +253,17 @@ dropAll db keyOf ek xs = case xs of Nil -> Unit | x :: r -> _ = KV.post (ek (key
 # identity check per element until the first difference.  A difference that is
 # one insertion or one removal ends the walk there; anything else is settled by
 # key, both sides in maps.
-diffKeyed : unsafe KV.KvLog -> (a -> String) -> (a -> J.Value) -> (String -> String) -> List a -> List a -> Unit .
-diffKeyed db keyOf one ek os ns = case (os, ns) of
-    (Nil, _) -> putAll db keyOf one ek ns
-  | (_, Nil) -> dropAll db keyOf ek os
-  | (o :: orest, n :: nrest) ->
-      (if o == n then diffKeyed db keyOf one ek orest nrest
-       else if keyOf o == keyOf n then _ = KV.post (ek (keyOf n)) (one n) db; diffKeyed db keyOf one ek orest nrest
-       else if nrest == os then KV.post (ek (keyOf n)) (one n) db
-       else if orest == ns then KV.post (ek (keyOf o)) J.Null db
-       else byKey db keyOf one ek os ns).
+diffKeyed : KV.KvLog -> (a -> String) -> (a -> J.Value) -> (String -> String) -> (os : List a | measure os) -> List a -> Unit .
+diffKeyed db keyOf one ek os ns = case os of
+    Nil -> putAll db keyOf one ek ns
+  | o :: orest -> (case ns of
+        Nil -> dropAll db keyOf ek os
+      | n :: nrest ->
+          (if o == n then diffKeyed db keyOf one ek orest nrest
+           else if keyOf o == keyOf n then _ = KV.post (ek (keyOf n)) (one n) db; diffKeyed db keyOf one ek orest nrest
+           else if nrest == os then KV.post (ek (keyOf n)) (one n) db
+           else if orest == ns then KV.post (ek (keyOf o)) J.Null db
+           else byKey db keyOf one ek os ns)).
 
 byKey : KV.KvLog -> (a -> String) -> (a -> J.Value) -> (String -> String) -> List a -> List a -> Unit .
 byKey db keyOf one ek os ns =
@@ -273,7 +274,7 @@ byKey db keyOf one ek os ns =
       | O.None -> KV.post (ek (keyOf n)) (one n) db)) ns;
   L.each (fn o -> if M.member (keyOf o) new then Unit else KV.post (ek (keyOf o)) J.Null db) os.
 
-rev : unsafe List a -> List a -> List a .
+rev : (xs : List a | measure xs) -> List a -> List a .
 rev xs acc = case xs of Nil -> acc | x :: r -> rev r (x :: acc).
 
 # ---- messages between the actors --------------------------------------------------------
@@ -530,17 +531,15 @@ decodeWire codec wire arg =
             | Err why -> Err "the page's values: {why}"))).
 withArgs : List Wire -> Wire -> Wire .
 withArgs args w = case w of
-    WList xs -> WList (appendW xs args)
-  | WCon n as -> WCon n (appendW as args)
+    WList xs -> WList (L.append xs args)
+  | WCon n as -> WCon n (L.append as args)
   | other -> other.
 
 withLast : String -> Wire -> Wire .
 withLast arg w = case w of
-    WList xs -> WList (appendW xs (WStr arg :: Nil))
-  | WCon n as -> WCon n (appendW as (WStr arg :: Nil))
+    WList xs -> WList (L.append xs (WStr arg :: Nil))
+  | WCon n as -> WCon n (L.append as (WStr arg :: Nil))
   | other -> other.
-appendW : unsafe List Wire -> List Wire -> List Wire .
-appendW xs ys = case xs of Nil -> ys | x :: r -> x :: appendW r ys.
 
 # the model rebuilt from NOTHING but `init`, `update` and the journal in a store
 # file: no commands are performed, nothing is written.  If this differs from the
@@ -631,7 +630,7 @@ push : M.Map Int Int -> Int -> String -> Unit .
 push sessions sid text =
   if sid == 0 then pushAll (M.values sessions) text
   else case M.get sid sessions of O.Some w -> _ = send w (Push text); Unit | O.None -> Unit.
-pushAll : unsafe List Int -> String -> Unit .
+pushAll : (writers : List Int | measure writers) -> String -> Unit .
 pushAll writers text = case writers of Nil -> Unit | w :: r -> _ = send w (Push text); pushAll r text.
 
 # ---- subscriptions ---------------------------------------------------------------------------
@@ -663,9 +662,9 @@ startGo reg codec subs running = case subs of
   | Every ms msg :: r -> (if has ms (keyOf codec msg) running then startGo reg codec r running
       else _ = spawn (ticker reg ms (keyOf codec msg)); startGo reg codec r ((ms, keyOf codec msg) :: running))
   | SyncClientState _ _ :: r -> startGo reg codec r running.
-has : unsafe Int -> String -> List (Int, String) -> Bool .
+has : Int -> String -> (xs : List (Int, String) | measure xs) -> Bool .
 has ms name xs = case xs of Nil -> False | (m, n) :: r -> (if m == ms and n == name then True else has ms name r).
-without : unsafe Int -> String -> List (Int, String) -> List (Int, String) .
+without : Int -> String -> (xs : List (Int, String) | measure xs) -> List (Int, String) .
 without ms name xs = case xs of Nil -> Nil | (m, n) :: r -> (if m == ms and n == name then r else (m, n) :: without ms name r).
 
 # a request to the register, answered within 10 s: a register that does not
@@ -829,9 +828,9 @@ structural proto s d s2 d2 =
      else pick "\{\"p\":2,\"s\":{splice s s2},\"d\":{splice d d2}}" raw s2 d2).
 pick patch raw s2 d2 = if strlen patch < raw then patch
   else snapshot = full s2 d2; (if strlen patch < strlen snapshot then patch else snapshot).
-inserted : unsafe List (Int, Int, List String) -> Int -> Int .
+inserted : (sps : List (Int, Int, List String) | measure sps) -> Int -> Int .
 inserted sps n = case sps of Nil -> n | (_, _, ins) :: r -> inserted r (rawLength ins n).
-rawLength : unsafe List String -> Int -> Int .
+rawLength : (xs : List String | measure xs) -> Int -> Int .
 rawLength xs n = case xs of Nil -> n | x :: r -> rawLength r (n + strlen x).
 
 # v3: [[start, deleteCount, [inserted...]], ...], applied in order
@@ -850,7 +849,7 @@ resyncWindow = 8.
 maxSplices = 16.
 splices : List String -> List String -> List (Int, Int, List String) .
 splices old new = splicesGo old new 0 maxSplices Nil.
-splicesGo : unsafe List String -> List String -> Int -> Int -> List (Int, Int, List String) -> List (Int, Int, List String) .
+splicesGo : List String -> List String -> Int -> (budget : Int | measure budget) -> List (Int, Int, List String) -> List (Int, Int, List String) .
 splicesGo old new pos budget acc =
   k = common old new 0;
   o = L.drop k old;
@@ -861,15 +860,16 @@ splicesGo old new pos budget acc =
   | (Nil, _) -> rev ((at, 0, n) :: acc) Nil
   | (_, Nil) -> rev ((at, L.length o, Nil) :: acc) Nil
   | _ -> (if budget <= 1 then rev ((at, L.length o, n) :: acc) Nil
-          else (case resync (L.take (resyncWindow + 1) o) (L.take (resyncWindow + 1) n) 1 of
+          else (case resync (L.take (resyncWindow + 1) o) (L.take (resyncWindow + 1) n) 1 (2 * resyncWindow) of
               O.None -> rev ((at, L.length o, n) :: acc) Nil
             | O.Some (i, j) -> splicesGo (L.drop i o) (L.drop j n) (at + j) (budget - 1) ((at, i, L.take j n) :: acc))).
 
 # the pair (i, j) with o[i] == n[j] and the least i + j (i + j >= 1)
-resync : unsafe List String -> List String -> Int -> O.Option (Int, Int) .
-resync o n sum = if sum > 2 * resyncWindow then O.None
-  else (case diagonal o n sum 0 of O.Some p -> O.Some p | O.None -> resync o n (sum + 1)).
-diagonal : unsafe List String -> List String -> Int -> Int -> O.Option (Int, Int) .
+# (`most` is 2 * resyncWindow, a parameter so the measure can name it)
+resync : List String -> List String -> (sum : Int) -> (most : Int | measure (most - sum)) -> O.Option (Int, Int) .
+resync o n sum most = if sum > most then O.None
+  else (case diagonal o n sum 0 of O.Some p -> O.Some p | O.None -> resync o n (sum + 1) most).
+diagonal : List String -> List String -> (sum : Int) -> (i : Int | measure (sum - i)) -> O.Option (Int, Int) .
 diagonal o n sum i = if i > sum then O.None
   else (case (L.head (L.drop i o), L.head (L.drop (sum - i) n)) of
       (O.Some a, O.Some b) -> (if a == b then O.Some (i, sum - i) else diagonal o n sum (i + 1))
@@ -884,13 +884,13 @@ splice old new =
   remove = L.length a - suffix;
   insert = L.take (L.length b - suffix) b;
   "[{prefix},{remove},{J.render (J.strings insert)}]".
-common : unsafe List String -> List String -> Int -> Int .
-common a b n = case (a, b) of
-    (x :: xs, y :: ys) -> if x == y then common xs ys (n + 1) else n
-  | _ -> n.
+common : (a : List String | measure a) -> List String -> Int -> Int .
+common a b n = case a of
+    Nil -> n
+  | x :: xs -> (case b of Nil -> n | y :: ys -> if x == y then common xs ys (n + 1) else n).
 
 # "i":"new" for every dynamic that changed, newest first
-delta : unsafe List String -> List String -> Int -> List String -> List String .
+delta : List String -> (new : List String | measure new) -> Int -> List String -> List String .
 delta old new i acc = case new of
     Nil -> acc
   | n :: nr -> (case old of
@@ -900,7 +900,7 @@ delta old new i acc = case new of
 # ---- reload: watch, rebuild, become ----------------------------------------------------------------
 stamps : List String -> List (String, Int) .
 stamps paths = stampsGo paths Nil.
-stampsGo : unsafe List String -> List (String, Int) -> List (String, Int) .
+stampsGo : (paths : List String | measure paths) -> List (String, Int) -> List (String, Int) .
 stampsGo paths acc = case paths of
     Nil -> rev acc Nil
   | p :: r -> stampsGo r ((p, (case OS.stat p of Ok (_, size, mtime) -> mtime * 1000003 + size | Err _ -> 0)) :: acc).
