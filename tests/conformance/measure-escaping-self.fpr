@@ -1,0 +1,8 @@
+# clause: v1.0 semantics §6 (a measure must decrease at every recursive
+# call). A measured function passed as a value can be called by the receiver
+# with any argument, so the checker cannot see the call; it refuses the use.
+T = Type (Leaf | Node T).
+apply g t = g t.
+loop : (t : T | measure t) -> Int.
+loop t = apply loop t.
+main = print (loop (Node Leaf)).

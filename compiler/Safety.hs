@@ -514,6 +514,8 @@ measureErrs gtab n sigFacts cls = (concat es, concat ds)
           | otherwise = Nothing
         calls = mcollect (ownFacts ++ priorFacts) S.empty b
         callErr (callee, args, facts, smaller)
+          | (_, _, ar) <- gtab M.! callee, length args < ar =
+              Left [emit (n ++ " (clause " ++ show ci ++ "): " ++ callee ++ " is used as a value (" ++ show (length args) ++ " of " ++ show ar ++ " arguments), so it can be called with any arguments and the measure cannot be verified -- call it directly with all its arguments")]
           | structuralOk callee args smaller = Right Structural
           | Just d <- linDelta callee args, d <= -1 =
               if floorOk facts then Right (Lin d) else
@@ -567,6 +569,9 @@ measureErrs gtab n sigFacts cls = (concat es, concat ds)
         let (h, as) = mspine e []
          in ( case h of
                 SVar hn | Just (_, _, ar) <- M.lookup hn gtab, length as >= ar -> [(hn, take ar as, facts, smaller)]
+                -- unapplied or partially applied: the function escapes as a
+                -- value and may be called anywhere, so no decrease is provable
+                SVar hn | Just _ <- M.lookup hn gtab -> [(hn, as, facts, smaller)]
                 _ -> []
             )
               ++ concatMap (mcollect facts smaller) as
