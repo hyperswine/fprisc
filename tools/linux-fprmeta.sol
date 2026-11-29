@@ -11,7 +11,9 @@
 #      library resolves, `fprmeta --version` reports the release, and
 #      `fprmeta available` reads the public signed index.
 #   ./fpr sol tools/linux-fprmeta.sol --platform linux/amd64 --rev HEAD --out DIR [--cache DIR]
-# --rev must be a clean commit (the packager records it). The build tree and
+# --out and --cache must be directories the container runtime shares (colima
+# shares $HOME, not /tmp). --rev must be a clean commit (the packager records
+# it). The build tree and
 # cabal store are shared with linux-archive.sol under --cache (default
 # ~/.cache/fprisc-linux/<arch>). Uses whatever `docker` context is set; pin
 # one with DOCKER_CONTEXT.
@@ -39,13 +41,15 @@ smokeSteps = Str.join " && " [
   arch = List.last (Str.split 47 platform);
   root = B.query ["git","rev-parse","--show-toplevel"];
   rev = B.query ["git","rev-parse",CLI.valueOr "HEAD" "rev" parsed];
-  out = CLI.valueOr "" "out" parsed;
+  given = CLI.valueOr "" "out" parsed;
   home = (case unwrap (Env.get "HOME") of EnvText h -> h | EnvMissing -> error "HOME is not set");
   cache = CLI.valueOr "{home}/.cache/fprisc-linux/{arch}" "cache" parsed;
-  _ = (if out == "" then error "expected --out DIRECTORY [--platform linux/amd64|linux/arm64] [--rev REV] [--cache DIR]" else Unit);
+  _ = (if given == "" then error "expected --out DIRECTORY [--platform linux/amd64|linux/arm64] [--rev REV] [--cache DIR]" else Unit);
+  _ = B.command ["mkdir","-p",given];
+  out = B.query ["realpath",given];
   common = B.query ["git","-C",root,"rev-parse","--path-format=absolute","--git-common-dir"];
   source = Str.slice common 0 (Str.len common - 5);
-  _ = B.command ["mkdir","-p",out,"{cache}/build","{cache}/cabal"];
+  _ = B.command ["mkdir","-p","{cache}/build","{cache}/cabal"];
   _ = print "linux-fprmeta: image for {platform}";
   _ = B.command ["docker","build","-q","--platform",platform,"-t","fprisc-linux-build","{root}/packaging/linux"];
   _ = print "linux-fprmeta: building and packaging {rev}";
