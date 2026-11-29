@@ -1,5 +1,7 @@
+P = use "sol/lib/proc".
 envOr name fallback = case unwrap (Env.get name) of EnvText value -> value | EnvMissing -> fallback.
 call argv env millis = unwrap (Proc.runNow (ProcessSpec argv "" env "" millis)).
+callBytes argv env millis = unwrap (P.captureBytesNow 1048576 (ProcessSpec argv "" env "" millis)).
 root u = ProcessResult code out err = call ["pwd","-P"] [] 5000;
   if code == 0 then Str.trim out else error err.
 writeFile path bytes = writer = unwrap (Stream.openWrite path (Bytes.len bytes));

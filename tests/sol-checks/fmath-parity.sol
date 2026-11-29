@@ -24,9 +24,9 @@ main u = root = H.root Unit; work = tempDir "fpr-fmath";
   # strings: lengths and positions in UTF-8 bytes, raw bytes from chr and mid-character slices
   ProcessResult b3 bo3 be3 = H.call ["{root}/fpr","build","{root}/tests/fmath/strings.fpr","-o","{work}/strings"] env 600000;
   _ = (if b3 != 0 then error "strings: native build failed\n{bo3}{be3}" else Unit);
-  _ = unwrap (Proc.runNow (ProcessSpec ["sh","-c","\"$1\" > \"$2\"","sh","{work}/strings","{work}/strings-native.out"] "" env "" 120000));
-  _ = unwrap (Proc.runNow (ProcessSpec ["sh","-c","\"$1\" sol \"$2\" > \"$3\"","sh","{root}/fpr","{root}/tests/fmath/strings.sol","{work}/strings-sol.out"] "" env "" 300000));
-  ProcessResult cc co ce = H.call ["cmp","{work}/strings-native.out","{work}/strings-sol.out"] [] 5000;
-  _ = (if cc != 0 then error "strings: native and Sol bytes differ\n{co}{ce}" else Unit);
+  (nc3, no3, ne3) = H.callBytes ["{work}/strings"] env 120000;
+  (sc3, so3, se3) = H.callBytes ["{root}/fpr","sol","{root}/tests/fmath/strings.sol"] env 300000;
+  _ = (if nc3 != 0 or sc3 != 0 then error "strings: exit status native {nc3}, Sol {sc3}\n{H.text ne3}{H.text se3}" else Unit);
+  _ = (if no3 != so3 then error "strings: native and Sol bytes differ" else Unit);
   print "fmath parity: 16 float columns x 2001 inputs, 345 bit-operation rows and byte-indexed strings, native and Sol identical PASS".
 >! main Unit.

@@ -35,3 +35,16 @@ output result = case result of
 succeeded result = case result of
   Ok (ProcessResult 0 _ _) -> True
 | _ -> False.
+
+# Run one command and capture raw stdout and stderr, with a byte limit per
+# channel. A completed child returns its actual exit code, including nonzero.
+captureBytesNow : unsafe Int -> ProcessSpec String -> Result (Int, Bytes, Bytes) String.
+captureBytesNow limit (ProcessSpec argv dir env stdin timeoutMs) =
+  case Utf8.encode stdin of
+    Err why -> Err why
+  | Ok input ->
+      stage = ProcessSpec argv dir env "" 0;
+      sink = PipeCapture limit;
+      case Proc.pipeline (PipelineSpec [stage] (PipeBytes input) sink sink timeoutMs PipeFail) of
+        Err why -> Err (str why)
+      | Ok (PipelineResult code _ out errs) -> Ok (code, out, Bytes.concat errs).

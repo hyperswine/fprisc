@@ -10,17 +10,16 @@ sameBothWays root work env name =
   src = "{root}/tests/shared/{name}.fpr";
   ProcessResult bc bo be = H.call ["{root}/fpr","build",src,"-o","{work}/{name}"] env 600000;
   _ = (if bc != 0 then error "{name}: native build failed\n{bo}{be}" else Unit);
-  _ = unwrap (Proc.runNow (ProcessSpec ["cp",src,"{work}/{name}.sol"] "" [] "" 5000));
-  ProcessResult nc no ne = H.call ["sh","-c","\"$1\" > \"$2\"; echo $?","sh","{work}/{name}","{work}/{name}.native"] env 120000;
-  ProcessResult sc so se = H.call ["sh","-c","\"$1\" sol \"$2\" > \"$3\"; echo $?","sh","{root}/fpr","{work}/{name}.sol","{work}/{name}.sol.out"] env 300000;
-  ProcessResult cc co ce = H.call ["cmp","{work}/{name}.native","{work}/{name}.sol.out"] [] 5000;
-  _ = (if cc != 0 then error "{name}: native and Sol print different bytes\n{co}{ce}{se}" else Unit);
-  _ = (if Str.trim no != Str.trim so then error "{name}: exit status native {Str.trim no}, Sol {Str.trim so}\n{se}" else Unit);
-  Str.trim no.
+  _ = (case Fs.copyPublishNow src "{work}/{name}.sol" 65536 False of Ok _ -> Unit | Err why -> error "{name}: copy failed: {why}");
+  (nc, no, ne) = H.callBytes ["{work}/{name}"] env 120000;
+  (sc, so, se) = H.callBytes ["{root}/fpr","sol","{work}/{name}.sol"] env 300000;
+  _ = (if nc != sc then error "{name}: exit status native {nc}, Sol {sc}\n{H.text ne}{H.text se}" else Unit);
+  _ = (if no != so then error "{name}: native and Sol print different bytes\n{H.text ne}{H.text se}" else Unit);
+  nc.
 main : unsafe Unit -> Unit.
 main u = root = H.root Unit; work = tempDir "fpr-std-shared";
   env = [("FPR_HOME",root),("XDG_CACHE_HOME","{work}/cache")];
   codes = List.map (sameBothWays root work env) ["jsondoc","ui","test-exit","parmap"];
-  _ = (if codes != ["0","0","1","0"] then error "std-shared: exit statuses {codes}, want 0 0 1 0" else Unit);
+  _ = (if codes != [0,0,1,0] then error "std-shared: exit statuses {codes}, want 0 0 1 0" else Unit);
   print "std shared: std/jsondoc, std/ui, std/test and parMap, one source natively and in Sol, identical bytes and exit status PASS".
 >! main Unit.
