@@ -2306,7 +2306,12 @@ static void trampoline(void) {
   fpr_fuel_set(h, FUEL_QUANTUM);
   if (a->entry == 0) {          /* actor 0: main itself */
     V r = fpr_fn_main();
-    if (fpr_is_process) {       /* return to the loader, don't halt the machine */
+#ifdef FPR_POSIX_EMBED
+    const int return_to_host = 1;
+#else
+    const int return_to_host = fpr_is_process;
+#endif
+    if (return_to_host) {       /* normal return hands control to the host */
       fpr_process_result = r;
       fpr_process_done = 1;
       to_sched();

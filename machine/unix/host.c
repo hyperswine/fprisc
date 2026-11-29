@@ -58,7 +58,13 @@ static void sites_report(void) {
   fclose(out);
 }
 #endif
+#ifdef FPR_POSIX_EMBED
+extern _Noreturn void fpr_embed_exit(int status);
+#endif
 void hal_poweroff(int code) {
+#ifdef FPR_POSIX_EMBED
+  fpr_embed_exit(code);
+#else
 #ifdef FPR_COST_PROBE
   cost_report();
   sites_report();
@@ -66,6 +72,7 @@ void hal_poweroff(int code) {
   fflush(stdout);
   fflush(stderr);
   exit(code);
+#endif
 }
 void fpr_park(void) { pause(); } /* FPR_PARK: unreachable after exit() */
 
@@ -209,11 +216,11 @@ void hal_heap_span(char **lo, char **hi, char **span_hi) {
     /* refused by name, never ignored: a cap that is not a number of MiB
      * at least 1 would otherwise leave the heap unbounded without a word */
     char *end; long mb = strtol(cap, &end, 10);
-    if (*end || mb < 1) { fprintf(stderr, "FPR_HEAP_MB=%s: must be a whole number of MiB, at least 1\n", cap); exit(2); }
+    if (*end || mb < 1) { fprintf(stderr, "FPR_HEAP_MB=%s: must be a whole number of MiB, at least 1\n", cap); hal_poweroff(2); }
     max = (uw)mb << 20;
   }
   char *p = fpr_heap_reserve(0, max, cap ? max : (uw)16 << 20, &bytes);
-  if (!p) { fprintf(stderr, "fpr: cannot reserve address space for the heap\n"); exit(1); }
+  if (!p) { fprintf(stderr, "fpr: cannot reserve address space for the heap\n"); hal_poweroff(1); }
   *lo = p;
   *hi = *span_hi = p + bytes;
 }

@@ -123,6 +123,9 @@ on Linux/macOS, or RV64GC/LP64D on Linux): the same core runtime as bare metal, 
 stdout, stderr, files, the clock and the exit status -- see
 [docs/2026-09-18-BASE.md](docs/2026-09-18-BASE.md).  `tests/check_base.py` is the conformance run.
 
+On Apple Silicon, `fpr build --embed` links a Base or ExtBase program into
+a native host library. See [POSIX embedding](docs/POSIX-EMBED.md).
+
 Cross-build Linux RISC-V programs with `fpr build prog.fpr
 --target=linux-riscv64 --cc riscv64-linux-gnu-gcc`. Shared modules use the
 same command with `--module`. See [Linux RV64 support](docs/2026-10-14-LINUX-RV64.md)

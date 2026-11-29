@@ -14,6 +14,12 @@
 #include <stdlib.h>
 #include <stdio.h>
 #include <signal.h>
+#ifdef FPR_POSIX_EMBED
+#include "embed.h"
+#include <setjmp.h>
+#include <stdatomic.h>
+#include <sys/mman.h>
+#endif
 #ifdef FPR_COST_PROBE
 /* FPR_COST_REPORT (host.c cost_report) at SIGTERM too: the drivers that end
  * a server with terminate() would otherwise lose the ledger */
@@ -46,6 +52,44 @@ __attribute__((weak)) const char *fpr_posix_harts_env(void) {
 
 void fpr_set_tp(fpr_hart_t *h); /* runtime.c: the hart register (x28 on AArch64) */
 
+#ifdef FPR_POSIX_EMBED
+static atomic_flag embedded_started = ATOMIC_FLAG_INIT;
+static _Thread_local jmp_buf *embedded_return;
+static _Thread_local int embedded_status;
+
+_Noreturn void fpr_embed_exit(int status) {
+  if (!embedded_return) pthread_exit(NULL);
+  embedded_status = status;
+  longjmp(*embedded_return, 1);
+}
+
+/* The assembly entry preserves the host callee-saved hart and fuel
+ * registers. Keep the exit target on the original host stack. */
+int fpr_embed_run_worker(int argc, const char *const *argv) {
+  if (argc < 1 || !argv || !argv[0]) return FPR_EMBED_INVALID_ARGUMENT;
+  if (atomic_flag_test_and_set(&embedded_started)) return FPR_EMBED_ALREADY_RUN;
+  jmp_buf return_to_host;
+  embedded_return = &return_to_host;
+  fpr_posix_argc = argc;
+  fpr_posix_argv = (char **)argv;
+  fpr_live_harts = 1;
+  fpr_set_tp(0);
+  if (setjmp(return_to_host) == 0) {
+    fpr_rt_init();
+    fpr_hart_main(0);
+    V result = fpr_process_result_get();
+    embedded_status = ISINT(result) ? (int)(UNTAG(result) & 255) : 0;
+  }
+  embedded_return = NULL;
+  fpr_posix_argc = 0;
+  fpr_posix_argv = NULL;
+  if (fpr_heap_lo) {
+    munmap(fpr_heap_lo, (size_t)(fpr_heap_hi - fpr_heap_lo));
+    fpr_heap_lo = fpr_heap_hi = NULL;
+  }
+  return embedded_status;
+}
+#else
 static void *hart_thread(void *arg) {
   fpr_set_tp(0); /* no hart yet: what a fresh thread-local used to read */
   hal_fault_init();
@@ -103,3 +147,4 @@ int main(int argc, char **argv) {
   fpr_hart_main(0); /* never returns: fpr_exit -> hal_poweroff -> exit */
   return 0;
 }
+#endif /* FPR_POSIX_EMBED */

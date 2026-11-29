@@ -47,6 +47,7 @@ data Plan = Plan
   { pSource :: FilePath,
     pOut :: Maybe FilePath,
     pHarts :: Int,
+    pEmbed :: Bool, -- link the hosted runtime into a host-callable library
     pModule :: Bool, -- host shared module, with no private runtime
     pKeep :: Bool,
     pVerbose :: Bool,
@@ -66,7 +67,7 @@ data Plan = Plan
   }
 
 usage :: String
-usage = "usage: fpr build --target=qos-portable [-v]  (installed QOS SDK project)\n       fpr build <prog.fpr> [-o out] [--harts N] [--cc CC] [-v] [--keep] [--module] [--release]\n                 [--target=linux-aarch64|linux-x86_64|linux-riscv64 --cc CROSS-GCC]\n                 [--target=macos-x86_64]  (on a Mac: x86-64 Mach-O, runs under Rosetta)\n                 [--with hal.c]... [--cflag F]... [--link F]...\n       fpr run <prog.fpr> [args...]\n       fpr build|run <prog.fpr> --host=esp-idf [-o dir] [--port P] [-v]"
+usage = "usage: fpr build --target=qos-portable [-v]  (installed QOS SDK project)\n       fpr build <prog.fpr> [-o out] [--harts N] [--cc CC] [-v] [--keep] [--module | --embed] [--release]\n                 [--target=linux-aarch64|linux-x86_64|linux-riscv64 --cc CROSS-GCC]\n                 [--target=macos-x86_64]  (on a Mac: x86-64 Mach-O, runs under Rosetta)\n                 [--with hal.c]... [--cflag F]... [--link F]...\n       fpr run <prog.fpr> [args...]\n       fpr build|run <prog.fpr> --host=esp-idf [-o dir] [--port P] [-v]"
 
 -- The hart CAP compiled in is this machine's processor count (it was a flat 2,
 -- so a server on a ten-core machine ran on two threads).  The running program
@@ -77,11 +78,12 @@ usage = "usage: fpr build --target=qos-portable [-v]  (installed QOS SDK project
 plan :: [String] -> IO Plan
 plan args = do
   cores <- onlineCores
-  go (Plan "" Nothing (max 2 cores) False False False Nothing [] [] [] "unix" Nothing False Nothing Nothing [] Nothing False Nothing) args
+  go (Plan "" Nothing (max 2 cores) False False False False Nothing [] [] [] "unix" Nothing False Nothing Nothing [] Nothing False Nothing) args
   where
     go p ("-o" : o : rest) = go p {pOut = Just o} rest
     go p ("--harts" : n : rest) = go p {pHarts = read n} rest
     go p ("--cc" : c : rest) = go p {pCC = Just c} rest
+    go p ("--embed" : rest) = go p {pEmbed = True} rest
     go p ("--module" : rest) = go p {pModule = True} rest
     go p ("--keep" : rest) = go p {pKeep = True} rest
     go p ("--release" : rest) = go p {pRelease = True} rest
@@ -147,7 +149,7 @@ build configuration p = do
   pid <- getProcessID
   let dir = cache </> "build"
       asm = dir </> (takeBaseName (pSource p) ++ "-" ++ show pid ++ ".s")
-      out = fromMaybe (dropExtension (pSource p) ++ if pModule p then if tOS == "darwin" then ".dylib" else ".so" else "") (pOut p)
+      out = fromMaybe (dropExtension (pSource p) ++ if pEmbed p || pModule p then if tOS == "darwin" then ".dylib" else ".so" else "") (pOut p)
   createDirectoryIfMissing True dir
   -- the compiler as a subprocess: its progress lines stay quiet unless
   -- asked for, its diagnostics (stderr) and its exit status pass through
@@ -212,7 +214,8 @@ build configuration p = do
         _ -> []
       -- Scheduler probes instrument the cached runtime as well as the observer HAL.
       schedProbeFlags = ["-DFPR_SCHED_PROBE" | "-DFPR_SCHED_PROBE" `elem` pCFlags p]
-      cflags = archFlags ++ ["-O2", "-w", "-DFPR_POSIX", "-DFPR_POSIX_CODEGEN_REV=" ++ show codegenRev, "-DFPR_NHARTS=" ++ show (pHarts p), "-I" ++ runtime, "-I" ++ machine </> "posix", "-I" ++ machine </> "unix"] ++ fixed ++ schedProbeFlags ++ ["-DFPR_COST_PROBE" | costProbe] ++ ["-DFPR_LAYOUT_CHECK" | layoutCheck] ++ ["-DFPR_LAYOUT_FAULT" | layoutFault] ++ ["-DFPR_LAYOUT_REPORT" | layoutReport] ++ ["-DFPR_BUMP_CHECK" | bumpCheck] ++ ["-DFPR_LEGACY_CELLS" | not compactCells] ++ ["-DFPR_UNIT_TICKS" | not tickWeight]
+      embedFlags = if pEmbed p then ["-fPIC", "-DFPR_POSIX_EMBED"] else []
+      cflags = archFlags ++ embedFlags ++ ["-O2", "-w", "-DFPR_POSIX", "-DFPR_POSIX_CODEGEN_REV=" ++ show codegenRev, "-DFPR_NHARTS=" ++ show (pHarts p), "-I" ++ runtime, "-I" ++ machine </> "posix", "-I" ++ machine </> "unix"] ++ fixed ++ schedProbeFlags ++ ["-DFPR_COST_PROBE" | costProbe] ++ ["-DFPR_LAYOUT_CHECK" | layoutCheck] ++ ["-DFPR_LAYOUT_FAULT" | layoutFault] ++ ["-DFPR_LAYOUT_REPORT" | layoutReport] ++ ["-DFPR_BUMP_CHECK" | bumpCheck] ++ ["-DFPR_LEGACY_CELLS" | not compactCells] ++ ["-DFPR_UNIT_TICKS" | not tickWeight]
       linux = if tOS == "linux" then ["-no-pie", "-Wl,-z,noexecstack"] else []
       -- the runtime's objects are cached per hart count, rebuilt only
       -- when their source is newer: a warm build compiles the program
@@ -223,7 +226,7 @@ build configuration p = do
       -- against another libc is not this object either -- without cc in the
       -- key a warm host build silently hands its own .o files to the linker
       rtdir = cache </> "rt" </> (tOS ++ "-" ++ tArch ++ "-h" ++ show (pHarts p) ++ "-" ++ showHex (fnv64 (cc ++ " " ++ unwords cflags)) "")
-      unitFlags = archFlags ++ fixed ++ ["-fPIC" | pModule p]
+      unitFlags = archFlags ++ fixed ++ ["-fPIC" | pModule p || pEmbed p]
       uodir = cache </> "unit-obj" </> (tOS ++ "-" ++ tArch ++ (if pModule p then "-pic-" else "-") ++ showHex (fnv64 (cc ++ " " ++ unwords unitFlags)) "")
   createDirectoryIfMissing True rtdir
   createDirectoryIfMissing True uodir
@@ -239,8 +242,10 @@ build configuration p = do
   -- are compiled with the runtime's flags plus --cflag, never cached.
   let shim = asm ++ ".module.c"
   when (pModule p) $ writeFile shim ("#include \"fpr.h\"\nconst uw fpr_posix_module_nativeabi = FPR_NATIVE_ABI;\nconst uw fpr_posix_module_codegen = " ++ show codegenRev ++ ";\n")
-  let links = if pModule p then (if tOS == "darwin" then ["-dynamiclib", "-Wl,-undefined,dynamic_lookup"] else ["-shared", "-Wl,-Bsymbolic"]) ++ [shim]
-              else linux ++ (if tOS == "linux" then ["-rdynamic", "-ldl"] else ["-Wl,-export_dynamic"])
+  let links
+        | pEmbed p = ["-dynamiclib", "-Wl,-exported_symbol,_fpr_embed_run", "-Wl,-install_name,@rpath/" ++ takeFileName out]
+        | pModule p = (if tOS == "darwin" then ["-dynamiclib", "-Wl,-undefined,dynamic_lookup"] else ["-shared", "-Wl,-Bsymbolic"]) ++ [shim]
+        | otherwise = linux ++ (if tOS == "linux" then ["-rdynamic", "-ldl"] else ["-Wl,-export_dynamic"])
       args = cflags ++ (if pModule p then ["-fPIC", "-DFPR_POSIX_MODULE"] else []) ++ pCFlags p ++ links ++ [asm] ++ unitObjs ++ objs ++ pWith p ++ pLink p ++ ["-lpthread", "-lm", "-o", out]
   code <- rawSystem cc args
   when (code /= ExitSuccess) $ hPutStrLn stderr ("fpr build: " ++ cc ++ " failed") >> exitWith code
@@ -311,13 +316,19 @@ profileOf src = do
 buildMain :: [String] -> IO ()
 buildMain args = do
   when ("--target=qos-portable" `elem` args) $ qosPortable args
-  p <- plan args
+  input <- plan args
+  let p = if pEmbed input then input {pHarts = 1} else input
+  when (pEmbed p && (pModule p || pHost p /= "unix" || pTarget p /= Nothing ||
+                    System.Info.os /= "darwin" || System.Info.arch /= "aarch64")) $
+    hPutStrLn stderr "fpr build --embed needs the native Apple Silicon POSIX host and a program entry" >> exitFailure
   unless (null (pRest p)) $ hPutStrLn stderr usage >> exitFailure
   when (pModule p && pHost p /= "unix") $ hPutStrLn stderr "host modules require --host=unix" >> exitFailure
   when (pHost p == "esp-idf") $ espIdf "build.sol" p []
   prof <- profileOf (pSource p)
   when (prof == "sol") $ hPutStrLn stderr "fpr build: a sol program runs on the VM (`fpr run`, `fpr sol`); it is not built into an executable" >> exitFailure
   configuration <- Options.readCompilerOptions
+  when (pEmbed p && Options.driverCostProbe (Options.driverOptions configuration)) $
+    hPutStrLn stderr "fpr build --embed does not support the process-exit cost probe" >> exitFailure
   when (pRelease p) $ releaseGuard "build" configuration
   out <- build configuration p
   hPutStrLn stderr ("fpr build: " ++ out)
@@ -373,6 +384,7 @@ runMainIn :: Maybe FilePath -> [String] -> IO ()
 runMainIn dir args = do
   p0 <- plan args
   let p = p0 {pCompileDir = dir}
+  when (pEmbed p) $ hPutStrLn stderr "use fpr build --embed and link the resulting library from a host" >> exitFailure
   when (pModule p) $ hPutStrLn stderr "use fpr build --module, then Native.attach" >> exitFailure
   when (pHost p == "esp-idf") $ do
     unless (null (pRest p)) $ hPutStrLn stderr "fpr run: a board program is started with no arguments (Sys.args is [] there)" >> exitFailure

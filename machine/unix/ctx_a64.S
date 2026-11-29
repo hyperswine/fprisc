@@ -59,3 +59,18 @@ SYM(fpr_ctx_switch):
 #endif
     ldr x30, [x1, #0]
     ret
+
+#ifdef FPR_POSIX_EMBED
+/* From the host ABI, x27 and x28 are callee-saved. FP-RISC uses them
+ * for fuel and the hart pointer, including on abnormal POSIX return. */
+    .p2align 2
+    .globl SYM(fpr_embed_run)
+SYM(fpr_embed_run):
+    stp x29, x30, [sp, #-32]!
+    mov x29, sp
+    stp x27, x28, [sp, #16]
+    bl SYM(fpr_embed_run_worker)
+    ldp x27, x28, [sp, #16]
+    ldp x29, x30, [sp], #32
+    ret
+#endif
