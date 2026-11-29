@@ -35,7 +35,7 @@ bare-metal ports:
 
     ./fpr sol machine/builtin/esp32c3/baremetal/build.sol build/c3-servo servo
     P4_SOURCE=machine/builtin/esp32/examples/servo.fpr \
-        machine/builtin/esp32p4/baremetal/build.sh build/p4-servo
+        ./fpr sol machine/builtin/esp32p4/baremetal/build.sol build/p4-servo
 
 RAM-load `build/c3-servo/servo.bin` or `build/p4-servo/selfcheck.bin`
 with esptool 4.x `load_ram`. On the P4, send `?` over UART0 after
