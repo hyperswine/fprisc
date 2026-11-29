@@ -76,10 +76,19 @@ run argv =
   |> R.mapError (fn why -> "{S.join " " argv}: {why}")
   |> R.andThen (fn r -> if r.status == 0 then Ok r.out else Err "{S.join " " argv}: exit {r.status}: {S.trim r.err}").
 
+# macOS has /usr/bin/shasum; Linux has sha256sum. Both print HASH then the path.
+hasher : Unit -> Result (List String) String .
+hasher u =
+  if F.exists "/usr/bin/sha256sum" then Ok ["/usr/bin/sha256sum"]
+  else if F.exists "/bin/sha256sum" then Ok ["/bin/sha256sum"]
+  else if F.exists "/usr/bin/shasum" then Ok ["/usr/bin/shasum", "-a", "256"]
+  else Err "need sha256sum or shasum to verify archives".
+
 sha256 : String -> Result String String .
 sha256 path =
-  run ["/usr/bin/shasum", "-a", "256", path]
-  |> R.andThen (fn out -> case S.words out of h :: _ -> Ok h | Nil -> Err "shasum gave no digest for {path}").
+  hasher Unit
+  |> R.andThen (fn cmd -> run (L.append cmd [path]))
+  |> R.andThen (fn out -> case S.words out of h :: _ -> Ok h | Nil -> Err "hasher gave no digest for {path}").
 
 platform : Unit -> String .
 platform _ =
@@ -198,8 +207,9 @@ jsonText = Json.stringAt.
 # every regular file under dir except toolchain.json/sdk.json, as path -> sha256
 inventoryOf : String -> String -> Result (M.Map String String) String .
 inventoryOf dir metaName =
-  script = "cd \"$1\" && find . -type f ! -path \"./$2\" ! -path ./.fprmeta-receipt.json -print0 | xargs -0 /usr/bin/shasum -a 256";
-  run ["/bin/sh", "-c", script, "sh", dir, metaName]
+  hasher Unit
+  |> R.map (fn cmd -> "cd \"$1\" && find . -type f ! -path \"./$2\" ! -path ./.fprmeta-receipt.json -print0 | xargs -0 {S.join " " cmd}")
+  |> R.andThen (fn script -> run ["/bin/sh", "-c", script, "sh", dir, metaName])
   |> R.map (fn out ->
       S.lines out
       |> L.fold (fn m line -> case S.indexOf "  ./" line of
@@ -275,18 +285,44 @@ validSha h = strlen h == 64 and S.allChars P.isHexDigit h.
 Entry = { version : Version, url : String, sha256 : String,
           minimumOS : String, size : Int, requires : List String, yanked : Bool }.
 
+isDarwin : Unit -> Bool .
+isDarwin _ = run ["/usr/bin/uname", "-s"] |> R.map (fn t -> S.trim t == "Darwin") |> R.withDefault False.
+
+# "2.36" from getconf GNU_LIBC_VERSION ("glibc 2.36"), else the last word of
+# ldd --version's first line.
+hostGlibc : Unit -> Result String String .
+hostGlibc _ =
+  case run ["/usr/bin/getconf", "GNU_LIBC_VERSION"] of
+      Ok out -> (case S.words (S.trim out) of
+          _ :: v :: _ -> Ok v
+        | [v] -> Ok v
+        | Nil -> Err "getconf GNU_LIBC_VERSION gave no version")
+    | Err _ ->
+        run ["/usr/bin/ldd", "--version"]
+        |> R.andThen (fn out -> case L.reverse (S.words (O.withDefault "" (L.head (S.lines out)))) of
+            v :: _ -> Ok v
+          | Nil -> Err "ldd --version gave no version").
+
+versionAtLeast : String -> String -> String -> Result Unit String .
+versionAtLeast need have label =
+  pad = fn xs -> L.take 3 (L.append xs [0, 0, 0]);
+  V.numbers (S.split "." need) Nil |> R.andThen (fn n ->
+    V.numbers (S.split "." have) Nil |> R.andThen (fn h ->
+      if V.notLess (V.listCompare (pad h) (pad n)) then Ok Unit
+      else Err "release needs {label} {need}; this host is {have}")).
+
+# macOS: minimumOS is a macOS version (sw_vers); Linux: a glibc floor.
 checkMinimum : String -> Result Unit String .
 checkMinimum "" = Ok Unit.
 checkMinimum minimum =
-  case (run ["/usr/bin/sw_vers", "-productVersion"], V.numbers (S.split "." minimum) Nil) of
-      (Ok current, Ok need) ->
-        trimmed = S.trim current;
-        V.numbers (S.split "." trimmed) Nil |> R.andThen (fn have ->
-          pad = fn xs -> L.take 3 (L.append xs [0, 0, 0]);
-          if V.notLess (V.listCompare (pad have) (pad need))
-            then Ok Unit
-            else Err "release needs macOS {minimum}; this host is {trimmed}")
-    | _ -> Err "invalid minimumOS or cannot determine the host OS".
+  if isDarwin Unit then
+    run ["/usr/bin/sw_vers", "-productVersion"]
+    |> R.mapError (fn _ -> "invalid minimumOS or cannot determine the host OS")
+    |> R.andThen (fn current -> versionAtLeast minimum (S.trim current) "macOS")
+  else
+    hostGlibc Unit
+    |> R.mapError (fn why -> "invalid minimumOS or cannot determine the host glibc: {why}")
+    |> R.andThen (fn current -> versionAtLeast minimum current "glibc").
 
 checkRequirement : String -> Result Unit String .
 checkRequirement "xcode-clt" =
@@ -314,15 +350,19 @@ checkPayload k meta expected =
     |> S.replace "Darwin" "macos"
     |> S.replace "darwin" "macos"
     |> S.replace "aarch64" "arm64";
-  minimum = O.withDefault "" (jsonText ["minimumMacOS"] meta);
+  darwin = isDarwin Unit;
+  floorName = if darwin then "minimumMacOS" else "minimumGlibc";
+  # an older Linux archive may carry only minimumMacOS
+  minimum = if darwin then O.withDefault "" (jsonText ["minimumMacOS"] meta)
+    else jsonText ["minimumGlibc"] meta |> O.withDefault (O.withDefault "" (jsonText ["minimumMacOS"] meta));
   if (Json.field "format" meta |> O.andThen Json.asInt) != O.Some 1 then Err "unsupported payload metadata format"
   else if normalized != platform Unit then Err "payload platform {normalized} differs from host {platform Unit}"
-  else if minimum == "" then Err "payload must declare minimumMacOS"
+  else if minimum == "" then Err "payload must declare {floorName}"
   else case expected of
       O.None -> checkMinimum minimum
     | O.Some e ->
         if jsonText ["release"] meta != O.Some e.version.text then Err "index version {e.version.text} differs from payload release"
-        else if e.minimumOS != "" and e.minimumOS != minimum then Err "index minimumOS differs from payload minimumMacOS"
+        else if e.minimumOS != "" and e.minimumOS != minimum then Err "index minimumOS differs from payload {floorName}"
         else checkMinimum minimum.
 
 installArchive : unsafe Kind -> String -> O.Option String -> String -> Result String String .
