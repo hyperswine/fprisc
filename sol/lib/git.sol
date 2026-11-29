@@ -47,3 +47,20 @@ push remote branchName r = case r of Repo path _ _ ->
   u = NativeGit.pushLater outputLimit path remote branchName; r.
 pushNow remote branchName r = case r of Repo path _ _ ->
   NativeGit.push outputLimit path remote branchName |> mapOk (fn output -> r).
+
+# Working-tree queries use git's configured path discovery and abbreviation.
+cliQuery args (Repo path _ _) = Proc.query (ProcessSpec (["git","-C",path] + args) "" [] "" 30000).
+queryLine args r = case cliQuery args r of
+  Ok (ProcessResult 0 out _) -> Ok (Str.slice out 0 (Str.len out - 1))
+| Ok (ProcessResult code _ err) -> Err "git {args} exited {code}: {err}"
+| Err why -> Err why.
+worktreeRoot r = queryLine ["rev-parse","--show-toplevel"] r.
+shortHead r = queryLine ["rev-parse","--short","HEAD"] r.
+quietChanges args r = case cliQuery (["diff","--quiet"] + args) r of
+  Ok (ProcessResult 0 _ _) -> Ok False
+| Ok (ProcessResult 1 _ _) -> Ok True
+| Ok (ProcessResult code _ err) -> Err "git diff exited {code}: {err}"
+| Err why -> Err why.
+hasTrackedChanges r = case quietChanges [] r of
+  Ok False -> quietChanges ["--cached"] r
+| result -> result.

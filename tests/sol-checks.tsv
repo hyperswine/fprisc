@@ -10,6 +10,7 @@ result-sizes	600	tests/sol-checks/result-sizes.sol	push
 std-contracts	900	tests/sol-checks/std-contracts.sol	push
 conformance	600	tests/sol-checks/conformance.sol	push
 statements	300	tests/sol-checks/statements.sol	push
+command-libs	60	tests/sol-checks/command-libs.sol	push
 sol-surface	300	tests/sol-checks/sol-surface.sol	push
 fmath-parity	600	tests/sol-checks/fmath-parity.sol	push
 sol-bytes	300	tests/sol-checks/sol-bytes.sol	push
