@@ -1,0 +1,10 @@
+# v1.0 semantics §7 rule 2: an index equal to the length is decidably out of range, so the program does not compile
+at : unsafe (xs : List Int) -> (i : Int | i >= 0 and i < len xs) -> Int.
+at xs i = case xs of
+  x :: rest -> (case i == 0 of True -> x | False -> at rest (i - 1))
+  | Nil -> 0.
+
+main : unsafe Unit.
+main =
+  xs = [1, 2];
+  print (at xs (listLen xs)).

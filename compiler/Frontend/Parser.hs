@@ -635,7 +635,33 @@ signature = do
         [] -> fail "empty signature"
         -- the $unsafe marker is APPENDED so the per-param precondition
         -- list stays position-aligned (consumers zip with params)
-        ps -> pure (TSig n (map fst (init ps), fst (last ps)) (map snd (init ps) ++ mark ++ bounds))
+        ps ->
+          let params = init ps
+              pres' = [ case (mv, mp) of
+                          (Just v, Just p) -> Just (v, earlierRefs i v p)
+                          _ -> Nothing
+                      | (i, (_, mv, mp)) <- zip [0 :: Int ..] params ]
+              ty (t, _, _) = t
+           in pure (TSig n (map ty params, ty (last ps)) (pres' ++ mark ++ bounds))
+            where
+              -- A value predicate may name an EARLIER parameter of the same
+              -- signature: `(xs : List a) -> (i : Int | i < len xs)`. The
+              -- name is rewritten to a position marker `$argJ.xs` so the
+              -- precondition pass can substitute that argument; the AST
+              -- keeps no names for unconstrained parameters. `measure`
+              -- conjuncts are left as written (Safety reads them by name),
+              -- and so is any signature that names no earlier parameter,
+              -- which keeps every existing contract hash unchanged.
+              earlierRefs i own = go
+                where
+                  earlier = [ (v, j) | (j, (_, Just v, _)) <- zip [0 :: Int ..] (take i (init ps)), v /= own ]
+                  go e = case e of
+                    SApp (SVar "measure") _ -> e
+                    SVar v | Just j <- lookup v earlier -> SVar ("$arg" ++ show j ++ "." ++ v)
+                    SVar _ -> e
+                    SBin op a b -> SBin op (go a) (go b)
+                    SApp f a -> SApp (go f) (go a)
+                    _ -> e
       where
         bound e = case e of
           SBin "<=" lhs rhs | Just k <- kindOf lhs -> pure (Just ('$' : k, rhs))
@@ -647,7 +673,7 @@ signature = do
     -- a signature part is a type, optionally precondition-annotated:
     --   (b : Int | b != 0)   -- name the param, constrain its value
     sigPart =
-      try preParam <|> ((,Nothing) <$> tyApp)
+      try preParam <|> ((,Nothing,Nothing) <$> tyApp)
     preParam = parens $ do
       v <- lowerName
       _ <- lexeme (char ':' <* notFollowedBy (char ':'))
@@ -655,7 +681,7 @@ signature = do
       -- the precondition is optional: `(s : Add)` names a sig-carrier
       -- param in a signature (typed.fpr style) without constraining it
       mp <- optional (pipeSep *> expr)
-      pure (t, (\p -> (v, p)) <$> mp)
+      pure (t, Just v, mp)
 
 tyApp :: P Ty
 tyApp = do

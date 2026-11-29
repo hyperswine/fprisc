@@ -36,7 +36,7 @@ import qualified Resource.Analysis as Resource
 import Manifest (Manifest (..), readManifest)
 import Struct (expandStructs, sigTable, structTable)
 import Modules (LoadResult (..), ModExport (..), hashAST, loadProgram)
-import Precond (PreNote (..), PreStatus (..), applyPreconds, checkedName, preTable, renderNote, validatePre, validatePreUses)
+import Precond (PreNote (..), PreStatus (..), applyPreconds, checkedName, preInts, preTable, renderNote, validatePre, validatePreUses)
 import Home (underHome)
 import System.Environment (getArgs, lookupEnv)
 import StdBridge (runStdCheck)
@@ -317,13 +317,14 @@ compileWithReport opts0 accepted report = do
       -- like any user code; the merged table spans units, and the pass
       -- is deterministic per-bind so unit and root rewrites agree.
       let preTab = preTable tops
+          preIntTab = preInts tops
           preFragErrs = validatePre preTab ++ validatePreUses preTab tops
       unless (null preFragErrs) $ do
         putStrLn "=== PRECONDITION: ERRORS ==="
         mapM_ (putStrLn . ("  * " ++)) (anchored preFragErrs)
         Editor.legacy report "precondition" preFragErrs
         exitFailure
-      let (pnAll, tops') = applyPreconds preTab tops
+      let (pnAll, tops') = applyPreconds preTab preIntTab tops
           -- Bodyless foreign signatures keep a global name across imports.
           -- Their checked entries must have one owner, even when multiple
           -- units declare the same primitive. Keep signatures in each unit
@@ -340,9 +341,9 @@ compileWithReport opts0 accepted report = do
           removeShared = filter (\t -> case t of
             TBind n _ _ _ -> n `S.notMember` sharedEntryNames
             _ -> True)
-          preludeE' = removeShared (snd (applyPreconds preTab preludeE))
-          root'' = removeShared (snd (applyPreconds preTab root')) ++ sharedEntryTops
-          units' = [(h, removeShared (snd (applyPreconds preTab uts))) | (h, uts) <- units]
+          preludeE' = removeShared (snd (applyPreconds preTab preIntTab preludeE))
+          root'' = removeShared (snd (applyPreconds preTab preIntTab root')) ++ sharedEntryTops
+          units' = [(h, removeShared (snd (applyPreconds preTab preIntTab uts))) | (h, uts) <- units]
           rootBinds = S.fromList [fst3 b | b@TBind {} <- root']
           pnRoot = [n | n <- pnAll, S.member (pnCaller n) rootBinds]
           nDis = length [() | n <- pnAll, pnStatus n == Discharged]

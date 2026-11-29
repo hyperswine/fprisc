@@ -628,6 +628,11 @@ test-suite CallableAnalysis
   type:               exitcode-stdio-1.0
   main-is:            CallableAnalysis.hs
 
+test-suite Preconditions
+  import:             unit-test
+  type:               exitcode-stdio-1.0
+  main-is:            Preconditions.hs
+
 test-suite OptRegression
   import:             unit-test
   type:               exitcode-stdio-1.0

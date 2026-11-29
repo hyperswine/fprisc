@@ -39,7 +39,7 @@ import Sol.Mod (resolveModuleParsedWith, parseCachedSource)
 import Sol.Preamble (halArities, prelude)
 import Struct (erasePSig, expandStructs, sigTable, specialize, structTable)
 import Safety (checkSafety, safetyDiagnostics, safetySuggestions, trustedLibraryChecker)
-import Precond (applyPreconds, preTable, validatePre, validatePreUses)
+import Precond (applyPreconds, preInts, preTable, validatePre, validatePreUses)
 import Sol.Infer (inferResult, inferSession, builtinNames, solBuiltins)
 import Infer.Session (CheckedDefinitions)
 import Sol.Slice (injectedNames, mentions, orderedShapes, shapeSeed, sliceIndices)
@@ -533,7 +533,7 @@ compileScriptSession session report slicing mLibShapes path src ptopsAll0 utops 
     diagnostic "=== PRECONDITION: ERRORS ==="
     mapM_ (diagnostic . ("  * " ++)) (anchored contractErrors)
     exitFailure
-  let checkedTops = snd (applyPreconds contracts (ptopsExp ++ topsExp))
+  let checkedTops = snd (applyPreconds contracts (preInts (ptopsExp ++ topsExp)) (ptopsExp ++ topsExp))
 
   -- gradual boundary: `# sol:notypes` in a file header opts the run out
   -- of the checker (the MVU view DSL's heterogeneous node records need a

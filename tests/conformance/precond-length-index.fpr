@@ -1,0 +1,15 @@
+# v1.0 semantics §7: a length precondition over an earlier parameter; a proved one costs nothing, an unproved one is one check that names its caller
+at : unsafe (xs : List Int) -> (i : Int | i >= 0 and i < len xs) -> Int.
+at xs i = case xs of
+  x :: rest -> (case i == 0 of True -> x | False -> at rest (i - 1))
+  | Nil -> 0.
+
+safeAt : unsafe List Int -> Int -> Int.
+safeAt xs i | i >= 0, i < listLen xs = at xs i.
+safeAt _ _ = 0 - 1.
+
+main : unsafe Unit.
+main =
+  _ = print (safeAt [5, 6, 7] 2);
+  _ = print (safeAt [5, 6, 7] 3);
+  print (at [1, 2] 5).
