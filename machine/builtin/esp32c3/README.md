@@ -7,7 +7,18 @@ One FP-RISC Builtin program runs in IDF's main task. The C3 provides native USB 
 Build the compiler with `make fpr` at the repository root. Activate ESP-IDF 5.3.2, then run these commands from this directory. Set `PORT` to the C3 USB Serial/JTAG port.
 
     idf.py -B build/echo -DSDKCONFIG="$PWD/build/echo.config" build
-    python check_board.py "$PORT" build/echo/c3_builtin.bin echo
+    fpr sol check_board.sol "$PORT" build/echo/c3_builtin.bin echo
+
+The host tools here are Sol scripts run by `fpr sol` (they replaced Python and
+shell scripts on 29 November 2026). The board checks and `ota_slot.sol` drive the
+esptool command line: `ESPTOOL` names it, default `esptool.py`, which ESP-IDF's
+`export.sh` puts on `PATH`. `build_app.sol`, `ota_slot.sol` and
+`tests/check_spiffs_power.sol` find this directory from their command line; set
+`FPR_C3_BOARD` to it if that fails. Sol's serial ports cannot preset DTR and RTS
+before opening, so the attaching checks (`--attach`, `check_power.sol`) open the
+port with both lines at the system default, asserted together. esptool's own USB
+Serial/JTAG reset sequence passes through that state as a non-reset one; this has
+not yet been confirmed on the board.
 
 For the arithmetic example, pass `-DFPR_PROGRAM="$PWD/examples/selfcheck.fpr"` in a separate build directory and select `selfcheck` in the runner. The build invokes `fpr compile --system=bare-metal --profile=builtin --target riscv32imc` and assembles the program and imported units with `-march=rv32imc -mabi=ilp32`. The earlier `--target=rv32` compiler spelling also works.
 
@@ -16,8 +27,8 @@ For the arithmetic example, pass `-DFPR_PROGRAM="$PWD/examples/selfcheck.fpr"` i
 With ESP-IDF active and a current `fpr` built, run the following from your
 application directory. Set `board` to the absolute path to this board directory.
 
-    python "$board/build_app.py" main.fpr
-    python "$board/build_app.py" main.fpr --flash --files spiffs
+    fpr sol "$board/build_app.sol" main.fpr
+    fpr sol "$board/build_app.sol" main.fpr --flash --files spiffs
 
 Each command prints the application image path. Builds default to
 `build/<program>/<configuration>/` beside the source. Use `--build-dir DIR`
@@ -38,8 +49,8 @@ Use an existing data/SPIFFS partition. The label defaults to `fprfiles`. To use 
 
     idf.py -B build/logger -DSDKCONFIG="$PWD/build/logger.config" \
       -DFPR_PROGRAM="$PWD/examples/logger.fpr" -DFPR_FLASH_FILES=ON -DFPR_FLASH_LABEL=spiffs build
-    python check_board.py "$PORT" build/logger/c3_builtin.bin write
-    python check_board.py "$PORT" build/logger/c3_builtin.bin read
+    fpr sol check_board.sol "$PORT" build/logger/c3_builtin.bin write
+    fpr sol check_board.sol "$PORT" build/logger/c3_builtin.bin read
 
 Each invocation resets the C3 and loads the image anew. Write creates `FPRLOG.BIN` exclusively and closes it. Read reopens it and checks all 1,028 bytes. A second write to the same filename is refused. Use separate sdkconfigs for echo and files: the serial build uses IDF's pure-RAM configuration, while the file build enables the flash stack.
 
@@ -63,9 +74,9 @@ The tested 4 MiB C3 has two 0x140000-byte OTA applications, followed by the SPIF
     ota="$IDF_PATH/components/app_update/otatool.py"
     python "$ota" --port "$PORT" write_ota_partition --slot 1 --input build/persistent/c3_builtin.bin
     python "$ota" --port "$PORT" switch_ota_partition --slot 1
-    python check_board.py "$PORT" read
+    fpr sol check_board.sol "$PORT" read
 
-The last command resets the chip and reads the existing test file through the installed logger. After disconnecting and reconnecting power, use `python check_board.py "$PORT" read --attach` to read from the running logger without a downloader handshake or reset. The example processes one command per boot.
+The last command resets the chip and reads the existing test file through the installed logger. After disconnecting and reconnecting power, use `fpr sol check_board.sol "$PORT" read --attach` to read from the running logger without a downloader handshake or reset. The example processes one command per boot.
 
 To select the original application on this two-slot layout, run `python "$ota" --port "$PORT" switch_ota_partition --slot 0`. Selecting slot 1 again boots the logger. Both applications share the existing flash partition table.
 
@@ -76,8 +87,8 @@ Build `examples/journal.fpr` with the same file-enabled configuration as
 SPIFFS writes (`CONFIG_SPIFFS_CACHE_WR=n`) and checks close before sending
 an acknowledgement. A power failure during SPIFFS garbage collection can
 make an earlier acknowledged record unreadable. The qualification report
-reproduces this limit. Its data file is `FPRJNL.BIN`. With the ESP-IDF Python
-environment active, run `python check_journal.py PORT JOURNAL_RAM_IMAGE` to
+reproduces this limit. Its data file is `FPRJNL.BIN`. With the ESP-IDF
+environment active, run `fpr sol check_journal.sol PORT JOURNAL_RAM_IMAGE` to
 append three test records and verify replay across a reset during an incoming
 serial frame. Each invocation adds three records.
 
@@ -115,7 +126,7 @@ deadline and supports using the same buffer for both arguments.
 ## Endurance measurement
 
 Build `examples/endurance.fpr` with the file-enabled RAM configuration and
-`-DFPR_RUNTIME_STATS=ON`. Run `python check_endurance.py PORT IMAGE` for
+`-DFPR_RUNTIME_STATS=ON`. Run `fpr sol check_endurance.sol PORT IMAGE` for
 the two-hour qualification. The workload releases the active-low LED to keep it off, samples BOOT
 and appends one timestamped record to `FPREND.BIN` every 30 two-second waits.
 Each checkpoint reports live Builtin allocation count and bytes, peak Builtin
@@ -126,14 +137,14 @@ positive remaining stack, and stable live allocator and IDF heap readings.
 ### Stage an external app and roll back
 
 With the tested two-slot partition table and an unencrypted development C3,
-`ota_slot.py` can install an image from `build_app.py --flash`.
+`ota_slot.sol` can install an image from `build_app.sol --flash`.
 All commands enter the ROM loader and reset the board on exit. Read the
 selected slot first. For example, when status reports slot 0:
 
-    python ota_slot.py "$PORT" status
-    python ota_slot.py "$PORT" backup 1 previous-slot1.bin
-    python ota_slot.py "$PORT" install 1 /path/to/c3_builtin.bin --replace-backup previous-slot1.bin
-    python ota_slot.py "$PORT" select 0
+    fpr sol ota_slot.sol "$PORT" status
+    fpr sol ota_slot.sol "$PORT" backup 1 previous-slot1.bin
+    fpr sol ota_slot.sol "$PORT" install 1 /path/to/c3_builtin.bin --replace-backup previous-slot1.bin
+    fpr sol ota_slot.sol "$PORT" select 0
 
 The install checks the active image, target chip revision, image checksum
 and SHA-256. A nonempty target requires a byte-for-byte backup unless it
@@ -147,10 +158,10 @@ See [C3 qualification](QUALIFICATION.md) for measured results and test scope.
 ### Check a physical power interruption
 
 With the multi-command journal installed and running from an OTA slot, run
-`python check_power.py arm PORT WITNESS`. Use a fresh local witness path.
+`fpr sol check_power.sol arm PORT WITNESS`. Use a fresh local witness path.
 The host fingerprints the existing journal and records each send and ACK.
 After the first ACK, remove power from the C3 while appends continue, then
-restore power. Run `python check_power.py verify PORT WITNESS` against the
+restore power. Run `fpr sol check_power.sol verify PORT WITNESS` against the
 rebooted journal. The checker compares the original prefix, every confirmed
 append and the one possible unacknowledged record. If a partial final record
 is present it checks the prefix before issuing R and verifying replay again.
@@ -159,7 +170,7 @@ After that it waits for disconnection with one incomplete serial frame.
 
 ## Power-safe append-only journal
 
-Build with `build_app.py main.fpr --journal` for a board provisioned with
+Build with `build_app.sol main.fpr --journal` for a board provisioned with
 `partitions-journal.csv`. The 64 KiB `fprjournal` data partition starts at
 0x280000. On the original layout those bytes belong to the end of OTA slot
 1. Changing the table requires verified backups and an erased destination.
@@ -167,7 +178,7 @@ Both app start offsets and the SPIFFS volume have the same addresses in
 the two layouts. On the verified 4 MiB board, make the private backup first:
 
     python -m esptool --chip esp32c3 --port "$PORT" read_flash 0 0x400000 previous-flash.bin
-    python ota_slot.py "$PORT" provision-journal previous-flash.bin
+    fpr sol ota_slot.sol "$PORT" provision-journal previous-flash.bin
 
 Use a new output filename for the backup. Provisioning compares it with the
 live device, verifies existing images fit, writes one table sector and reads
