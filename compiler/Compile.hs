@@ -36,7 +36,7 @@ import qualified Resource.Analysis as Resource
 import Manifest (Manifest (..), readManifest)
 import Struct (expandStructs, sigTable, structTable)
 import Modules (LoadResult (..), ModExport (..), hashAST, loadProgram)
-import Precond (PreNote (..), PreStatus (..), applyPreconds, checkedName, expandRefined, preInts, preTable, refinedErrors, refinedTable, renderNote, validatePre, validatePreUses)
+import Precond (PreNote (..), PreStatus (..), applyPreconds, checkedName, entryNeeded, expandRefined, preInts, preTable, refinedErrors, refinedTable, renderNote, validatePre, validatePreUses)
 import Home (underHome)
 import System.Environment (getArgs, lookupEnv)
 import StdBridge (runStdCheck)
@@ -342,7 +342,7 @@ compileWithReport opts0 accepted report = do
           sharedEntryNames = S.fromList
             [checkedName n k | n <- S.toList foreignContracts,
               Just ps <- [M.lookup n preTab], k <- [0 .. length ps - 1],
-              any (/= Nothing) (map (fmap (const ())) (drop k ps))]
+              entryNeeded ps k]
           sharedEntryTops = [t | t <- tops', case t of
             TBind n _ _ _ -> n `S.member` sharedEntryNames
             TSig n _ _ -> n `S.member` sharedEntryNames

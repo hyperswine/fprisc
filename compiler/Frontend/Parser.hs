@@ -645,17 +645,18 @@ signature = do
               ty (t, _, _) = t
            in pure (TSig n (map ty params, ty (last ps)) (pres' ++ mark ++ bounds))
             where
-              -- A value predicate may name an EARLIER parameter of the same
-              -- signature: `(xs : List a) -> (i : Int | i < len xs)`. The
+              -- A value predicate may name another parameter of the same
+              -- signature, before or after it: `(xs : List a) -> (i : Int |
+              -- i < len xs)` or `(i : Int | i < len s) -> (s : String)`. The
               -- name is rewritten to a position marker `$argJ.xs` so the
               -- precondition pass can substitute that argument; the AST
               -- keeps no names for unconstrained parameters. `measure`
               -- conjuncts are left as written (Safety reads them by name),
-              -- and so is any signature that names no earlier parameter,
+              -- and so is any signature that names no other parameter,
               -- which keeps every existing contract hash unchanged.
               earlierRefs i own = go
                 where
-                  earlier = [ (v, j) | (j, (_, Just v, _)) <- zip [0 :: Int ..] (take i (init ps)), v /= own ]
+                  earlier = [ (v, j) | (j, (_, Just v, _)) <- zip [0 :: Int ..] (init ps), j /= i, v /= own ]
                   go e = case e of
                     SApp (SVar "measure") _ -> e
                     SVar v | Just j <- lookup v earlier -> SVar ("$arg" ++ show j ++ "." ++ v)

@@ -1,0 +1,21 @@
+# v1.0 semantics §7 with core spec Q11: any function that computes a length (List.len, std/list length, Str.len, std/string length) states the same fact as len
+L = use "std/list".
+St = use "std/string".
+
+at : unsafe (xs : List Int) -> (i : Int | i >= 0 and i < len xs) -> Int.
+at xs i = case xs of
+  x :: rest -> (case i == 0 of True -> x | False -> at rest (i - 1))
+  | Nil -> 0.
+
+byteAt : (s : String) -> (i : Int | i >= 0 and i < len s) -> Int.
+byteAt s i = charAt s i.
+
+main : unsafe Unit.
+main =
+  xs = [4, 5, 6];
+  _ = print (if List.len xs > 2 then at xs 2 else 0);
+  n = L.length xs;
+  _ = print (if n > 0 then at xs (n - 1) else 0);
+  s = "hello";
+  _ = print (if Str.len s > 1 then byteAt s 1 else 0);
+  print (if St.length s > 4 then byteAt s 4 else 0).

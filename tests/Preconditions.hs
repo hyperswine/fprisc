@@ -4,11 +4,12 @@
 -- what must be proved statically, what must stay a run-time check because
 -- proving it would be unsound, and what must be refused.
 import Frontend.Parser (program)
-import Frontend.Syntax (STop)
 import Precond
 import Text.Megaparsec (parse, errorBundlePretty)
 import Control.Monad (unless)
 import Data.List (isInfixOf)
+import qualified Data.Map.Strict as M
+import Frontend.Syntax (STop (..))
 
 check :: String -> Bool -> IO ()
 check label ok = unless ok (error label)
@@ -133,11 +134,48 @@ main = do
   expect "an index at the length is refused" [Refuted]
     (statusOf (at ++ "past xs = at xs (listLen xs).\n") "past" "at")
 
+  -- length functions: any definition that computes a length counts
+  let spellings = unlines
+        [ at
+        , "lenA : List Int -> Int."
+        , "lenA xs = listLen xs."
+        , "lenB = fn l -> listLen l."
+        , "countGo : (xs : List Int | measure xs) -> Int -> Int."
+        , "countGo xs n = case xs of Nil -> n | _ :: r -> countGo r (n + 1)."
+        , "lenC xs = countGo xs 0."
+        , "notLen xs = listLen xs + 1."
+        , "viaA xs = if lenA xs > 2 then at xs 2 else 0."
+        , "viaB xs = if lenB xs > 2 then at xs 2 else 0."
+        , "viaC xs =\n  n = lenC xs;\n  if n > 0 then at xs (n - 1) else 0."
+        , "viaNot xs = if notLen xs > 2 then at xs 2 else 0."
+        ]
+      lens = piLens (preInts (tops spellings))
+  check ("length functions are recognised: " ++ show lens)
+    (all (`elem` [("lenA", "listLen"), ("lenB", "listLen"), ("lenC", "listLen")]) [(k, v) | (k, v) <- M.toList lens, k /= "notLen"]
+      && M.notMember "notLen" lens && M.size lens == 3)
+  expect "a wrapper around listLen is a length" [Discharged] (statusOf spellings "viaA" "at")
+  expect "a lambda around listLen is a length" [Discharged] (statusOf spellings "viaB" "at")
+  expect "a counting loop from 0 is a length" [Discharged] (statusOf spellings "viaC" "at")
+  expect "a function that is not a length proves nothing" [RuntimeCheck] (statusOf spellings "viaNot" "at")
+
+  -- a predicate may name a later parameter; a partial application defers it
+  let later = unlines
+        [ "byteAt : (i : Int | i >= 0 and i < len s) -> (s : String) -> Int."
+        , "byteAt i s = charAt s i."
+        , "first s = if strlen s > 0 then byteAt 0 s else 0."
+        , "partial = byteAt 5."
+        ]
+  expect "a later parameter is substituted" [Discharged] (statusOf later "first" "byteAt")
+  expect "a partial application leaves the check to the entry" [RuntimeCheck] (statusOf later "partial" "byteAt")
+  let laterTops = let ts = expanded later in snd (applyPreconds (preTable ts) (preInts ts) ts)
+  check "the entry for one supplied argument checks the deferred slot"
+    (any (\t -> case t of TBind "$precond1.byteAt" _ _ body -> "precondition violated" `isInfixOf` show body; _ -> False) laterTops)
+
   -- validation
   let refusedWith label src needle =
         check (label ++ ": " ++ show (errors src)) (any (needle `isInfixOf`) (errors src))
-  refusedWith "a later parameter is not in scope"
-    "f : (i : Int | i < len xs) -> (xs : List Int) -> Int.\nf a b = 0.\n" "free predicate names"
+  refusedWith "an unknown name is not in scope"
+    "f : (i : Int | i < len ys) -> (xs : List Int) -> Int.\nf a b = 0.\n" "free predicate names"
   refusedWith "a literal must fit the parameter's width"
     "f : (k : I32 | k < 3000000000) -> I32.\nf k = k.\n" "does not fit I32"
   refusedWith "a length cannot be compared with a fixed-width value"

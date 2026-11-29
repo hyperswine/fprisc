@@ -52,7 +52,7 @@ import qualified Data.Map.Strict as M
 import qualified Data.Set as S
 import Core.Syntax (Name)
 import Frontend.Syntax
-import Frontend.Traverse (patVars, unmark)
+import Frontend.Traverse (patVars, stripPosTops, unmark)
 
 --------------------------------------------------------------------------------
 -- the precondition table (from TSig) + fragment validation
@@ -78,10 +78,65 @@ preTable tops =
 -- their predicate literals are constants of the width (`I32.trunc 0`).
 data NumDom = DInt | DWidth Name Integer Integer | DOther deriving (Eq, Show)
 
-type PreInts = M.Map Name [NumDom]
+-- Whole-program facts the pass needs beside the precondition table, built
+-- from every unit so a bind gets the same answer in the merged program and
+-- in its own unit: each signature's parameter domains, and the functions
+-- that compute a length (read by the prover as `len x`).
+data PreInts = PreInts {piDoms :: M.Map Name [NumDom], piLens :: M.Map Name Name}
 
 preInts :: [STop] -> PreInts
-preInts tops = M.fromList [(n, map domOf tys) | TSig n (tys, _) _ <- tops]
+preInts tops = PreInts (M.fromList [(n, map domOf tys) | TSig n (tys, _) _ <- tops]) (lengthFunctions tops)
+
+noInts :: PreInts
+noInts = PreInts M.empty M.empty
+
+-- Functions that compute a length, recognised from their definitions, each
+-- mapped to the primitive it equals (listLen or strlen): a one-parameter
+-- function whose body is that primitive (or another such function) applied
+-- to the parameter, directly or as a lambda (the prelude's `List.len`,
+-- std/string's `length`), and one whose body counts a list from 0 with
+-- the accumulator loop std/list's `length` uses. Only proofs read this; the
+-- code calls the function as written.
+lengthFunctions :: [STop] -> M.Map Name Name
+lengthFunctions tops0 = grow M.empty
+  where
+    tops = stripPosTops tops0
+    once = M.filter (== (1 :: Int)) (M.fromListWith (+) [(f, 1) | TBind f _ _ _ <- tops])
+    single f = M.member f once
+    unary =
+      [(f, x, b) | TBind f [PVar x] [] b <- tops, single f]
+        ++ [(f, x, b) | TBind f [] [] (SLam [x] b) <- tops, single f]
+    counters = S.fromList [g | TBind g [PVar xs, PVar n] [] b <- tops, single g, counts g xs n b]
+    counts g xs n = \case
+      SCase (SVar s) [a1, a2] | s == xs -> arms [a1, a2] || arms [a2, a1]
+      _ -> False
+      where
+        arms [(PCon "Nil" [], SVar m), (PCon "Cons" [_, PVar r], step)] = m == n && stepOf r step
+        arms _ = False
+        stepOf r = \case
+          SApp (SApp (SVar h) (SVar r')) (SBin "+" a b) -> h == g && r' == r && plusOne a b
+          _ -> False
+        plusOne a b = case (a, b) of (SVar m, SInt 1) -> m == n; (SInt 1, SVar m) -> m == n; _ -> False
+    direct m x = \case
+      SApp (SVar k) (SVar y) | y == x, k `elem` lenFns -> Just k
+      SApp (SVar k) (SVar y) | y == x, Just b <- M.lookup k m -> Just b
+      SApp (SApp (SVar g) (SVar y)) (SInt 0) | y == x, S.member g counters -> Just "listLen"
+      _ -> Nothing
+    grow m =
+      let m' = M.union m (M.fromList [(f, b) | (f, x, body) <- unary, Just b <- [direct m x body]])
+       in if M.size m' == M.size m then m else grow m'
+
+-- read a recognised length function as the primitive it equals (unless a
+-- local binding shadows its name), for facts and goals only
+canonLen :: PreInts -> S.Set Name -> SExpr -> SExpr
+canonLen ints sh = go
+  where
+    go = \case
+      SApp (SVar f) a | not (S.member f sh), Just b <- M.lookup f (piLens ints) -> SApp (SVar b) (go (unmark a))
+      SApp f a -> SApp (go f) (go a)
+      SBin op a b -> SBin op (go a) (go b)
+      SMark _ e -> go e
+      e -> e
 
 domOf :: Ty -> NumDom
 domOf = \case
@@ -301,11 +356,11 @@ validatePre tab =
   ++
   [ "precondition on " ++ f ++ " (" ++ v ++ "): free predicate names are not supported: "
       ++ unwords (S.toList free) ++ "; only its own parameter " ++ v
-      ++ " and parameters named earlier in the signature are in scope"
+      ++ " and the signature's other named parameters are in scope"
     | (f, pres) <- M.toList tab,
       (i, Just (v, p)) <- zip [0 :: Int ..] pres,
       okPred p,
-      let free = S.filter (not . earlier i) (predVars p `S.difference` S.singleton v),
+      let free = S.filter (not . other i) (predVars p `S.difference` S.singleton v),
       not (S.null free)
   ]
   where
@@ -329,7 +384,7 @@ validatePre tab =
       SApp a b -> hasLen v a || hasLen v b
       SBin _ a b -> hasLen v a || hasLen v b
       _ -> False
-    earlier i n = maybe False (< i) (argIndex n)
+    other i n = maybe False (/= i) (argIndex n)
     subterms e = e : case e of
       SBin _ a b -> subterms a ++ subterms b
       SApp a b -> subterms a ++ subterms b
@@ -747,7 +802,7 @@ applyPreconds tab ints tops = (concat notes ++ concat entryNotes, tops' ++ conca
       (g', sh', facts') <- case g of
         GBool e -> do
           e' <- goE tab ints n sh facts e
-          pure (GBool e', sh, facts ++ unshadowed sh (conjuncts e))
+          pure (GBool e', sh, facts ++ unshadowed sh (conjuncts (canonLen ints sh e)))
         GPat p e -> do
           e' <- goE tab ints n sh facts e
           let vs = pvars p
@@ -759,11 +814,12 @@ applyPreconds tab ints tops = (concat notes ++ concat entryNotes, tops' ++ conca
     -- in the surface linearity checker, allowing a captured Vector PAP
     -- to be reused. Typed globals retain that existing linear discipline.
     -- Entry k receives all arguments but checks only slots k..arity-1:
-    -- slots before k were checked when the partial application was made.
+    -- slots before k were checked when the partial application was made,
+    -- except a slot whose predicate names an argument from k on (deferred).
     localSigs = M.fromList [(n, (ty, ps)) | TSig n ty ps <- tops]
     (entries, entryNotes) = unzip
       [ let args = ["$pcarg" ++ show i | i <- [0 .. length pres - 1]]
-            obs = [(i, SVar a, if i < supplied then Nothing else p)
+            obs = [(i, SVar a, if i < supplied && i `notElem` deferred supplied pres then Nothing else p)
                   | (i, a, p) <- zip3 [0 ..] args pres]
             entry = checkedName n supplied
             (body, PEnv _ ns) = runState (buildChecked n "higher-order call" n obs) (PEnv 0 [])
@@ -776,14 +832,14 @@ applyPreconds tab ints tops = (concat notes ++ concat entryNotes, tops' ++ conca
       | (n, (ty, sigPres)) <- M.toList localSigs,
         Just pres <- [M.lookup n tab],
         supplied <- [0 .. length pres - 1],
-        any hasPre (drop supplied pres)
+        entryNeeded pres supplied
       ]
     -- A precondition on my own signature is a fact in my body, with its
     -- earlier-parameter references resolved to my pattern names (dropped
     -- when that parameter is not a plain variable). Int parameters are
     -- recorded so offset reasoning knows their arithmetic is exact.
     ownFacts n pats =
-      [intFact v | (PVar v, DInt) <- zip pats (M.findWithDefault [] n ints)]
+      [intFact v | (PVar v, DInt) <- zip pats (M.findWithDefault [] n (piDoms ints))]
         ++ case M.lookup n tab of
           Nothing -> []
           Just pres ->
@@ -794,6 +850,22 @@ applyPreconds tab ints tops = (concat notes ++ concat entryNotes, tops' ++ conca
                   Just p' <- [resolveRefs (\j -> SVar <$> M.lookup j named) (substV pn (SVar v) p)]
               ]
       where named = M.fromList [(j, v) | (j, PVar v) <- zip [0 :: Int ..] pats]
+
+-- Slots among the first `supplied` whose predicate names an argument at or
+-- after `supplied`: a partial application cannot check them yet.
+deferred :: Int -> [Maybe (Name, SExpr)] -> [Int]
+deferred supplied pres =
+  [i | (i, Just (_, p)) <- zip [0 ..] (take supplied pres), any (>= supplied) (refsOf p)]
+  where
+    refsOf = \case
+      SVar n -> maybe [] pure (argIndex n)
+      SBin _ a b -> refsOf a ++ refsOf b
+      SApp a b -> refsOf a ++ refsOf b
+      _ -> []
+
+-- does a call with `supplied` arguments go through the checked entry?
+entryNeeded :: [Maybe (Name, SExpr)] -> Int -> Bool
+entryNeeded pres supplied = any hasPre (drop supplied pres) || not (null (deferred supplied pres))
 
 hasPre :: Maybe a -> Bool
 hasPre Nothing = False
@@ -824,7 +896,7 @@ validatePreUses tab tops =
   ]
   where
     arities = M.fromList [(n, length ps) | TBind n ps _ _ <- tops]
-    transformed = snd (applyPreconds tab M.empty tops)
+    transformed = snd (applyPreconds tab noInts tops)
     used = S.unions (map topNames transformed)
     topNames (TBind n _ gs e) | not ("$precond" `isPrefixOf` n) =
       names e `S.union` S.unions [names x | g <- gs, x <- case g of GBool q -> [q]; GPat _ q -> [q]]
@@ -886,11 +958,12 @@ goE tab ints caller = go
       SBin op a b | op `elem` ["/", "%"] -> do
         a' <- go sh facts a
         b' <- go sh facts b
-        let p = SBin "!=" b' (SInt 0)
+        let bc = canonLen ints sh b'
+            p = SBin "!=" bc (SInt 0)
             callee = "(" ++ op ++ ")"
-        if fragA sh b' && entails facts p
+        if fragA sh bc && entails facts p
           then note (PreNote caller callee (renderP p) Discharged)
-          else if fragA sh b' && refutes facts p
+          else if fragA sh bc && refutes facts p
             then note (PreNote caller callee "divisor != 0" Refuted)
             else note (PreNote caller callee "divisor != 0" BuiltinTrap)
         pure (SBin op a' b')
@@ -937,7 +1010,7 @@ goE tab ints caller = go
           shR = S.union sh rhsNames
       rhs' <- go shR (dropFacts rhsNames facts) rhs
       let facts1 = dropFacts (S.singleton x) facts
-          facts2 = case (ps, unmark rhs') of
+          facts2 = case (ps, canonLen ints sh (unmark rhs')) of
             ([], SInt k) -> (SVar x, "==", SInt k) : facts1
             ([], SVar v) | not (S.member v sh) -> (SVar x, "==", SVar v) : facts1
             ([], SApp (SVar f) (SVar v))
@@ -960,13 +1033,14 @@ goE tab ints caller = go
     settleRequire sh facts c msg = do
       c' <- go sh facts c
       msg' <- traverse (go sh facts) msg
-      let decidable = predFrag sh c'
-          shown = if decidable then renderP c' else "condition"
+      let cc = canonLen ints sh c' -- read for proofs; the check runs c'
+          decidable = predFrag sh cc
+          shown = if decidable then renderP cc else "condition"
           unit = SVar "Unit"
-          learned = unshadowed sh (conjuncts c')
-      if decidable && entailsI DOther facts c'
+          learned = unshadowed sh (conjuncts cc)
+      if decidable && entailsI DOther facts cc
         then note (PreNote caller "require" shown Discharged) >> pure (unit, learned)
-        else if decidable && refutesI DOther facts c'
+        else if decidable && refutesI DOther facts cc
           then note (PreNote caller "require" shown Refuted) >> pure (unit, learned)
           else do
             note (PreNote caller "require" shown RuntimeCheck)
@@ -980,7 +1054,8 @@ goE tab ints caller = go
     goArms _ _ _ _ [] = pure []
     goArms sh facts scrut prior ((p, body) : rest) = do
       let vs = pvars p
-          armFacts = dropFacts vs facts ++ patFacts scrut p ++ negPrior scrut prior
+          scrutC = canonLen ints sh scrut
+          armFacts = dropFacts vs facts ++ unshadowed sh (patFacts scrutC p ++ negPrior scrutC prior)
             ++ unshadowed sh (dropFacts (S.delete (tailVar p) vs) (listFacts scrut p prior))
           sh' = S.union sh vs
       body' <- go sh' armFacts body
@@ -1028,14 +1103,19 @@ goE tab ints caller = go
               -- arguments belong to a later boundary: evaluate them only
               -- after the checked declared prefix has called f.
               let (given, trailing) = splitAt (length pres) args'
-              let intParams = M.findWithDefault [] f ints
+              let intParams = M.findWithDefault [] f (piDoms ints)
                   givenAt = M.fromList (zip [0 :: Int ..] given)
+              let supplied = length given
+                  later = deferred supplied pres
               obs <- forM (zip3 [0 :: Int ..] given pres) $ \(i, arg, mpre) ->
                 case mpre of
                   Nothing -> pure (i, arg, Nothing)
+                  -- it names an argument a partial application has not
+                  -- supplied: the checked entry checks it at saturation
+                  Just _ | i `elem` later -> pure (i, arg, Nothing)
                   Just (pn, p0) -> do
                     let exact = case drop i intParams of d : _ -> d; [] -> DOther
-                        resolved = resolveRefs (`M.lookup` givenAt) (substV pn arg p0)
+                        resolved = canonLen ints sh <$> resolveRefs (`M.lookup` givenAt) (substV pn arg p0)
                         p = maybe p0 id resolved
                         decidable = maybe False (predFrag sh) resolved
                     if decidable && entailsI exact facts p
@@ -1049,10 +1129,9 @@ goE tab ints caller = go
                       else do
                         note (PreNote caller f (renderP (substV pn (SVar pn) p0)) RuntimeCheck)
                         pure (i, arg, Just (pn, p0))
-              let supplied = length given
-                  target = if any hasPre (drop supplied pres)
+              let target = if entryNeeded pres supplied
                              then checkedName f supplied else f
-              checkedValueNotes f (drop supplied pres)
+              checkedValueNotes f (drop supplied pres ++ [pres !! i | i <- later])
               checked <- buildChecked f caller target obs
               pure (foldl' SApp checked trailing)
         _ -> do

@@ -1,0 +1,11 @@
+# v1.0 semantics §7: a predicate may name a later parameter; a partial application is checked when the named argument arrives
+byteAt : (i : Int | i >= 0 and i < len s) -> (s : String) -> Int.
+byteAt i s = charAt s i.
+
+first : String -> Int.
+first s = if strlen s > 0 then byteAt 0 s else 0.
+
+main =
+  _ = print (first "A");
+  partial = byteAt 5;
+  print (partial "ab").
