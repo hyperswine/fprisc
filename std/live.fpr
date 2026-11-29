@@ -37,6 +37,26 @@
 # the driver performs them and what they produce comes back as a MESSAGE.
 # `update` itself stays a pure function, which is what makes the next part possible.
 #
+# IN-TURN COMMANDS.  Some effects must happen in EVENT ORDER and before anyone
+# sees the change: an append to the application's journal (the order of the
+# log is its meaning, and a page must never show a change the disk does not
+# have), a store put, a file rewritten as a view of the model, and reading the
+# clock.  `Live.Append j lines toMsg`, `Live.Put db key value toMsg`,
+# `Live.WriteFile path text toMsg`, `Live.Now toMsg` and `Live.Took toMsg` are
+# performed by the register itself, in the order given, after `update` and
+# BEFORE the broadcast; each one's result is handed to `toMsg` and that message
+# is run through `update` at once, in the same turn -- no other event comes
+# between, and the sessions see the model once, after every reply.  (Std/game's
+# Task is the model: the app never performs the work, it names it and says
+# which message the answer becomes.)  A reply arrives as `Live.Msg 0 reply`,
+# so an app accepts it from sid 0 only, as it does any driver message.  When
+# an Append or a Put fails the turn's broadcast is WITHHELD: the reply says
+# why, and an app that cannot go on answers `Live.Quit` (or stops the process)
+# from there.  The other commands (After, Run, Navigate, Emit, Quit) are
+# performed after the in-turn ones.  `Live.turn` is that turn without a
+# server, for tests.  A reply that asks again for an in-turn command loops:
+# the register does what it is told.
+#
 # DURABLE STATE, per field, named by a PATH: `Live.field Live.Always @Model.count`.
 # The path literal is checked against the model's declaration and gives the
 # getter, the setter and the key; the policy says how eagerly to save.  Saves go to an
@@ -70,7 +90,9 @@ P = use "proc".
 Ord = use "order".
 L = use "list".
 G = use "view".
-L = use "list".
+JN = use "journal".
+CL = use "clock".
+F = use "file".
 
 # ---- the app's vocabulary ------------------------------------------------------------
 # Msg sid m: from a session (sid 0: from a command or a subscription).
@@ -82,7 +104,19 @@ Ev msg = Type (Msg Int msg | Joined Int | Left Int | Refused Int String).
 # Emit sid name detail  hand the page's own script an event: document's 'live:<name>'
 #                       CustomEvent, detail = the text (a PORT to JavaScript)
 # Quit                  save every field and stop serving
-Cmd msg = Type (After Int msg | Run (Unit -> msg) | Navigate Int String | Emit Int String String | Quit).
+# -- in the turn, in order, before the broadcast (see IN-TURN COMMANDS above) --
+# Append j lines toMsg  the lines, oldest first, as ONE write to the journal
+#                       (std/journal); Ok carries how long the write took in us
+# Put db key value toMsg  one record into a store (std/kvlog's tryPut), waited for
+# WriteFile path text toMsg  replace a file whole: written beside it, renamed over
+# Now toMsg             the wall clock, seconds since 1970 (std/clock `now`)
+# Took toMsg            how long the `update` that asked took, in us (monotonic)
+Cmd msg = Type (After Int msg | Run (Unit -> msg) | Navigate Int String | Emit Int String String | Quit
+              | Append JN.Journal (List String) (Result Int String -> msg)
+              | Put KV.KvLog String J.Value (Result Unit String -> msg)
+              | WriteFile String String (Result Unit String -> msg)
+              | Now (Int -> msg)
+              | Took (Int -> msg)).
 
 # an HTTP request as a command: the reply (or why there was none) becomes a message
 http : { method : String, url : String, headers : List (String, String), body : String } -> (Result { status : Int, headers : List (String, String), body : String } String -> msg) -> Cmd msg .
@@ -107,6 +141,18 @@ Sub msg = Type (Every Int msg | SyncClientState Int msg).
 # `Live.setClient sid [View.assign @Client.tender "", View.assign (View.entry @Client.cart sku) 0]`
 setClient : Int -> List (String, String) -> Cmd msg .
 setClient sid kvs = Emit sid "locals" (J.render (J.object (L.map (fn kv -> case kv of (k, v) -> (k, J.Text v)) kvs))).
+
+# ---- per-session state helpers -------------------------------------------------------------
+sessionGet : (a -> Int) -> (Int -> a) -> Int -> List a -> a .
+sessionGet sidOf mk sid xs = O.withDefault (mk sid) (L.find (fn s -> sidOf s == sid) xs).
+
+sessionPut : (a -> Int) -> a -> List a -> List a .
+sessionPut sidOf s xs =
+  id = sidOf s;
+  s :: L.filter (fn old -> sidOf old != id) xs.
+
+sessionDrop : (a -> Int) -> Int -> List a -> List a .
+sessionDrop sidOf sid xs = L.filter (fn s -> sidOf s != sid) xs.
 
 Policy = Type (Always | AtMostEvery Int).
 
@@ -185,7 +231,7 @@ eachSnap get keyOf one ek xs = Snap (fn m -> get m == xs)
   (fn db m -> ys = get m; _ = diffKeyed db keyOf one ek xs ys; eachSnap get keyOf one ek ys).
 
 # the live elements under a prefix, decoded (tombstones skipped)
-elements : unsafe KV.KvLog -> String -> (Wire -> Result (List a) String) -> List String -> List a -> Result (List a) String .
+elements : KV.KvLog -> String -> (Wire -> Result (List a) String) -> (keys : List String | measure keys) -> List a -> Result (List a) String .
 elements db prefix dec keys acc = case keys of
     Nil -> Ok acc
   | k :: r -> (if not (S.startsWith prefix k) then elements db prefix dec r acc
@@ -197,9 +243,9 @@ elements db prefix dec keys acc = case keys of
                     | Ok _ -> Err "{k}: not one element"
                     | Err why -> Err "{k}: {why}"))).
 
-putAll : unsafe KV.KvLog -> (a -> String) -> (a -> J.Value) -> (String -> String) -> List a -> Unit .
+putAll : KV.KvLog -> (a -> String) -> (a -> J.Value) -> (String -> String) -> (xs : List a | measure xs) -> Unit .
 putAll db keyOf one ek xs = case xs of Nil -> Unit | x :: r -> _ = KV.post (ek (keyOf x)) (one x) db; putAll db keyOf one ek r.
-dropAll : unsafe KV.KvLog -> (a -> String) -> (String -> String) -> List a -> Unit .
+dropAll : KV.KvLog -> (a -> String) -> (String -> String) -> (xs : List a | measure xs) -> Unit .
 dropAll db keyOf ek xs = case xs of Nil -> Unit | x :: r -> _ = KV.post (ek (keyOf x)) J.Null db; dropAll db keyOf ek r.
 
 # write what changed between two versions of a keyed list.  Shared structure is
@@ -207,16 +253,17 @@ dropAll db keyOf ek xs = case xs of Nil -> Unit | x :: r -> _ = KV.post (ek (key
 # identity check per element until the first difference.  A difference that is
 # one insertion or one removal ends the walk there; anything else is settled by
 # key, both sides in maps.
-diffKeyed : unsafe KV.KvLog -> (a -> String) -> (a -> J.Value) -> (String -> String) -> List a -> List a -> Unit .
-diffKeyed db keyOf one ek os ns = case (os, ns) of
-    (Nil, _) -> putAll db keyOf one ek ns
-  | (_, Nil) -> dropAll db keyOf ek os
-  | (o :: orest, n :: nrest) ->
-      (if o == n then diffKeyed db keyOf one ek orest nrest
-       else if keyOf o == keyOf n then _ = KV.post (ek (keyOf n)) (one n) db; diffKeyed db keyOf one ek orest nrest
-       else if nrest == os then KV.post (ek (keyOf n)) (one n) db
-       else if orest == ns then KV.post (ek (keyOf o)) J.Null db
-       else byKey db keyOf one ek os ns).
+diffKeyed : KV.KvLog -> (a -> String) -> (a -> J.Value) -> (String -> String) -> (os : List a | measure os) -> List a -> Unit .
+diffKeyed db keyOf one ek os ns = case os of
+    Nil -> putAll db keyOf one ek ns
+  | o :: orest -> (case ns of
+        Nil -> dropAll db keyOf ek os
+      | n :: nrest ->
+          (if o == n then diffKeyed db keyOf one ek orest nrest
+           else if keyOf o == keyOf n then _ = KV.post (ek (keyOf n)) (one n) db; diffKeyed db keyOf one ek orest nrest
+           else if nrest == os then KV.post (ek (keyOf n)) (one n) db
+           else if orest == ns then KV.post (ek (keyOf o)) J.Null db
+           else byKey db keyOf one ek os ns)).
 
 byKey : KV.KvLog -> (a -> String) -> (a -> J.Value) -> (String -> String) -> List a -> List a -> Unit .
 byKey db keyOf one ek os ns =
@@ -227,7 +274,7 @@ byKey db keyOf one ek os ns =
       | O.None -> KV.post (ek (keyOf n)) (one n) db)) ns;
   L.each (fn o -> if M.member (keyOf o) new then Unit else KV.post (ek (keyOf o)) J.Null db) os.
 
-rev : unsafe List a -> List a -> List a .
+rev : (xs : List a | measure xs) -> List a -> List a .
 rev xs acc = case xs of Nil -> acc | x :: r -> rev r (x :: acc).
 
 # ---- messages between the actors --------------------------------------------------------
@@ -377,23 +424,23 @@ handle me from q st = case st of Rs cfg app model sessions nextSid db saved tick
 # one update: the event (journaled first), then its effects, then everyone sees the model
 advance : Int -> Ev m -> Rs -> O.Option Rs .
 advance me ev st = case st of Rs cfg app model sessions nextSid db saved tickers version told ->
-  _ = (if cfg.journal then journal app.codec db ev else Unit);
-  (case app.update ev model of (model2, cmds) ->
+  seen = (fn e -> if cfg.journal then journal app.codec db e else Unit);
+  (case turn seen app.update ev model of (model2, cmds, held) ->
       saved2 = persist me app.fields db model2 saved;
       quit = perform me sessions cmds;
-      told2 = broadcast me sessions (M.keys sessions) (version + 1) told;
+      told2 = (if held then told else broadcast me sessions (M.keys sessions) (version + 1) told);
       (if quit then _ = settle app.fields db model2 saved2; _ = goodbye (M.values sessions); O.None
        else O.Some (startTickers me (Rs cfg app model2 sessions nextSid db saved2 tickers (version + 1) told2)))).
 
 # tell every session's writer that has not already been told; answers who has now been told
-broadcast : unsafe Int -> M.Map Int Int -> List Int -> Int -> M.Map Int Bool -> M.Map Int Bool .
+broadcast : unsafe Int -> M.Map Int Int -> (sids : List Int | measure sids) -> Int -> M.Map Int Bool -> M.Map Int Bool .
 broadcast me sessions sids version told = case sids of
     Nil -> told
-  | sid :: r -> (case M.member sid told of
-      True -> broadcast me sessions r version told
-    | False -> (case M.get sid sessions of
-        O.Some w -> _ = A.sendSure me w (Changed version); broadcast me sessions r version (M.insert sid True told)
-      | O.None -> broadcast me sessions r version told)).
+  | sid :: r ->
+      if M.member sid told then broadcast me sessions r version told
+      else case M.get sid sessions of
+          O.Some w -> _ = A.sendSure me w (Changed version); broadcast me sessions r version (M.insert sid True told)
+        | O.None -> broadcast me sessions r version told.
 goodbye : unsafe List Int -> Unit .
 goodbye writers = case writers of Nil -> Unit | w :: r -> _ = send w Stop; goodbye r.
 
@@ -472,9 +519,8 @@ evOf codec v = case D.run (D.field "e" D.string) v of
 # anything it refuses never reaches update.
 decodeWire codec wire arg =
   kind = substr wire 0 1;
-  case kind == "=" or kind == "+" or kind == "*" of
-    False -> Err "not a typed message: {wire}"
-  | True -> (case J.parse (substr wire 1 (strlen wire)) of
+  if kind != "=" and kind != "+" and kind != "*" then Err "not a typed message: {wire}"
+  else (case J.parse (substr wire 1 (strlen wire)) of
         Err why -> Err why
       | Ok v -> (case kind of
           "=" -> codec.dec (J.toWire v)
@@ -485,17 +531,15 @@ decodeWire codec wire arg =
             | Err why -> Err "the page's values: {why}"))).
 withArgs : List Wire -> Wire -> Wire .
 withArgs args w = case w of
-    WList xs -> WList (appendW xs args)
-  | WCon n as -> WCon n (appendW as args)
+    WList xs -> WList (L.append xs args)
+  | WCon n as -> WCon n (L.append as args)
   | other -> other.
 
 withLast : String -> Wire -> Wire .
 withLast arg w = case w of
-    WList xs -> WList (appendW xs (WStr arg :: Nil))
-  | WCon n as -> WCon n (appendW as (WStr arg :: Nil))
+    WList xs -> WList (L.append xs (WStr arg :: Nil))
+  | WCon n as -> WCon n (L.append as (WStr arg :: Nil))
   | other -> other.
-appendW : unsafe List Wire -> List Wire -> List Wire .
-appendW xs ys = case xs of Nil -> ys | x :: r -> x :: appendW r ys.
 
 # the model rebuilt from NOTHING but `init`, `update` and the journal in a store
 # file: no commands are performed, nothing is written.  If this differs from the
@@ -510,6 +554,56 @@ replayGo app events model index = case events of
       | Ok ev -> (case app.update ev model of (m2, _) -> replayGo app r m2 (index + 1))).
 
 # ---- commands ------------------------------------------------------------------------------
+# ONE TURN: `seen` the event (the journal, when it is kept), `update`, then the
+# in-turn commands in order, each reply through `update` at once (and `seen`).
+# Answers the model after every reply, the commands left for the driver
+# (After, Run, Navigate, Emit, Quit, in the order they were asked), and whether
+# a durable write failed (the broadcast is then withheld).
+turn seen update ev model =
+  _ = seen ev;
+  t0 = Sys.timeUs Unit;
+  (case update ev model of (model2, cmds) ->
+      took = Sys.timeUs Unit - t0;
+      turnGo seen update model2 cmds took Nil False).
+
+turnGo seen update model cmds took later held = case cmds of
+    Nil -> (model, L.reverse later, held)
+  | c :: r -> (case c of
+        Append j lines toMsg ->
+          t0 = Sys.timeUs Unit;
+          res = JN.append lines j;
+          us = Sys.timeUs Unit - t0;
+          (case res of
+              Ok _ -> answer seen update model (toMsg (Ok us)) r took later held
+            | Err why -> answer seen update model (toMsg (Err why)) r took later True)
+      | Put db key value toMsg ->
+          (case KV.tryPut key value db of
+              Ok u -> answer seen update model (toMsg (Ok u)) r took later held
+            | Err why -> answer seen update model (toMsg (Err why)) r took later True)
+      | WriteFile path text toMsg -> answer seen update model (toMsg (replaceFile path text)) r took later held
+      | Now toMsg -> answer seen update model (toMsg (CL.now Unit)) r took later held
+      | Took toMsg -> answer seen update model (toMsg took) r took later held
+      | other -> turnGo seen update model r took (other :: later) held).
+
+# a reply is an event from the driver: through `update` now, its own commands
+# before the rest of the turn's
+answer seen update model msg rest took later held =
+  ev = Msg 0 msg;
+  _ = seen ev;
+  t0 = Sys.timeUs Unit;
+  (case update ev model of (model2, cmds) ->
+      took2 = Sys.timeUs Unit - t0;
+      (case turnGo seen update model2 cmds took2 Nil held of (model3, later2, held2) ->
+          turnGo seen update model3 rest took (L.append (L.reverse later2) later) held2)).
+
+# written beside and renamed over, so a reader never sees half of it
+replaceFile : String -> String -> Result Unit String .
+replaceFile path text = case F.writeText "{path}.tmp" text of
+    Err why -> Err "{path}: {why}"
+  | Ok _ -> (case F.rename "{path}.tmp" path of
+      Ok _ -> Ok Unit
+    | Err why -> Err "{path}: {why}").
+
 # True when one of them was Quit
 perform reg sessions cmds = performGo reg sessions cmds False.
 performGo reg sessions cmds quit = case cmds of
@@ -527,14 +621,16 @@ performGo reg sessions cmds quit = case cmds of
           performGo reg sessions r quit
       | Emit sid name detail ->
           _ = push sessions sid (J.render (J.object (("emit", J.Text name) :: ("detail", J.Text detail) :: Nil)));
-          performGo reg sessions r quit).
+          performGo reg sessions r quit
+        # in-turn commands were performed by `turn`; none reach here
+      | _ -> performGo reg sessions r quit).
 
 # a frame for one session's page (sid 0: every session's)
 push : M.Map Int Int -> Int -> String -> Unit .
-push sessions sid text = case sid == 0 of
-    True -> pushAll (M.values sessions) text
-  | False -> (case M.get sid sessions of O.Some w -> _ = send w (Push text); Unit | O.None -> Unit).
-pushAll : unsafe List Int -> String -> Unit .
+push sessions sid text =
+  if sid == 0 then pushAll (M.values sessions) text
+  else case M.get sid sessions of O.Some w -> _ = send w (Push text); Unit | O.None -> Unit.
+pushAll : (writers : List Int | measure writers) -> String -> Unit .
 pushAll writers text = case writers of Nil -> Unit | w :: r -> _ = send w (Push text); pushAll r text.
 
 # ---- subscriptions ---------------------------------------------------------------------------
@@ -566,9 +662,9 @@ startGo reg codec subs running = case subs of
   | Every ms msg :: r -> (if has ms (keyOf codec msg) running then startGo reg codec r running
       else _ = spawn (ticker reg ms (keyOf codec msg)); startGo reg codec r ((ms, keyOf codec msg) :: running))
   | SyncClientState _ _ :: r -> startGo reg codec r running.
-has : unsafe Int -> String -> List (Int, String) -> Bool .
+has : Int -> String -> (xs : List (Int, String) | measure xs) -> Bool .
 has ms name xs = case xs of Nil -> False | (m, n) :: r -> (if m == ms and n == name then True else has ms name r).
-without : unsafe Int -> String -> List (Int, String) -> List (Int, String) .
+without : Int -> String -> (xs : List (Int, String) | measure xs) -> List (Int, String) .
 without ms name xs = case xs of Nil -> Nil | (m, n) :: r -> (if m == ms and n == name then r else (m, n) :: without ms name r).
 
 # a request to the register, answered within 10 s: a register that does not
@@ -732,9 +828,9 @@ structural proto s d s2 d2 =
      else pick "\{\"p\":2,\"s\":{splice s s2},\"d\":{splice d d2}}" raw s2 d2).
 pick patch raw s2 d2 = if strlen patch < raw then patch
   else snapshot = full s2 d2; (if strlen patch < strlen snapshot then patch else snapshot).
-inserted : unsafe List (Int, Int, List String) -> Int -> Int .
+inserted : (sps : List (Int, Int, List String) | measure sps) -> Int -> Int .
 inserted sps n = case sps of Nil -> n | (_, _, ins) :: r -> inserted r (rawLength ins n).
-rawLength : unsafe List String -> Int -> Int .
+rawLength : (xs : List String | measure xs) -> Int -> Int .
 rawLength xs n = case xs of Nil -> n | x :: r -> rawLength r (n + strlen x).
 
 # v3: [[start, deleteCount, [inserted...]], ...], applied in order
@@ -753,7 +849,7 @@ resyncWindow = 8.
 maxSplices = 16.
 splices : List String -> List String -> List (Int, Int, List String) .
 splices old new = splicesGo old new 0 maxSplices Nil.
-splicesGo : unsafe List String -> List String -> Int -> Int -> List (Int, Int, List String) -> List (Int, Int, List String) .
+splicesGo : List String -> List String -> Int -> (budget : Int | measure budget) -> List (Int, Int, List String) -> List (Int, Int, List String) .
 splicesGo old new pos budget acc =
   k = common old new 0;
   o = L.drop k old;
@@ -764,15 +860,16 @@ splicesGo old new pos budget acc =
   | (Nil, _) -> rev ((at, 0, n) :: acc) Nil
   | (_, Nil) -> rev ((at, L.length o, Nil) :: acc) Nil
   | _ -> (if budget <= 1 then rev ((at, L.length o, n) :: acc) Nil
-          else (case resync (L.take (resyncWindow + 1) o) (L.take (resyncWindow + 1) n) 1 of
+          else (case resync (L.take (resyncWindow + 1) o) (L.take (resyncWindow + 1) n) 1 (2 * resyncWindow) of
               O.None -> rev ((at, L.length o, n) :: acc) Nil
             | O.Some (i, j) -> splicesGo (L.drop i o) (L.drop j n) (at + j) (budget - 1) ((at, i, L.take j n) :: acc))).
 
 # the pair (i, j) with o[i] == n[j] and the least i + j (i + j >= 1)
-resync : unsafe List String -> List String -> Int -> O.Option (Int, Int) .
-resync o n sum = if sum > 2 * resyncWindow then O.None
-  else (case diagonal o n sum 0 of O.Some p -> O.Some p | O.None -> resync o n (sum + 1)).
-diagonal : unsafe List String -> List String -> Int -> Int -> O.Option (Int, Int) .
+# (`most` is 2 * resyncWindow, a parameter so the measure can name it)
+resync : List String -> List String -> (sum : Int) -> (most : Int | measure (most - sum)) -> O.Option (Int, Int) .
+resync o n sum most = if sum > most then O.None
+  else (case diagonal o n sum 0 of O.Some p -> O.Some p | O.None -> resync o n (sum + 1) most).
+diagonal : List String -> List String -> (sum : Int) -> (i : Int | measure (sum - i)) -> O.Option (Int, Int) .
 diagonal o n sum i = if i > sum then O.None
   else (case (L.head (L.drop i o), L.head (L.drop (sum - i) n)) of
       (O.Some a, O.Some b) -> (if a == b then O.Some (i, sum - i) else diagonal o n sum (i + 1))
@@ -787,13 +884,13 @@ splice old new =
   remove = L.length a - suffix;
   insert = L.take (L.length b - suffix) b;
   "[{prefix},{remove},{J.render (J.strings insert)}]".
-common : unsafe List String -> List String -> Int -> Int .
-common a b n = case (a, b) of
-    (x :: xs, y :: ys) -> if x == y then common xs ys (n + 1) else n
-  | _ -> n.
+common : (a : List String | measure a) -> List String -> Int -> Int .
+common a b n = case a of
+    Nil -> n
+  | x :: xs -> (case b of Nil -> n | y :: ys -> if x == y then common xs ys (n + 1) else n).
 
 # "i":"new" for every dynamic that changed, newest first
-delta : unsafe List String -> List String -> Int -> List String -> List String .
+delta : List String -> (new : List String | measure new) -> Int -> List String -> List String .
 delta old new i acc = case new of
     Nil -> acc
   | n :: nr -> (case old of
@@ -803,7 +900,7 @@ delta old new i acc = case new of
 # ---- reload: watch, rebuild, become ----------------------------------------------------------------
 stamps : List String -> List (String, Int) .
 stamps paths = stampsGo paths Nil.
-stampsGo : unsafe List String -> List (String, Int) -> List (String, Int) .
+stampsGo : (paths : List String | measure paths) -> List (String, Int) -> List (String, Int) .
 stampsGo paths acc = case paths of
     Nil -> rev acc Nil
   | p :: r -> stampsGo r ((p, (case OS.stat p of Ok (_, size, mtime) -> mtime * 1000003 + size | Err _ -> 0)) :: acc).

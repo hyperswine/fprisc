@@ -1,0 +1,23 @@
+# Preconditions and measures from the 2026-11-29 sweep
+# (docs/2026-11-29-PRECONDITIONS-SWEEP.md).
+#   * Transport.open and OwnedTransport.open take (chunk : Int | chunk > 0):
+#     a literal or a caller's own precondition proves it with no run-time
+#     check; `fpr check` refuses a literal 0 ("requires (chunk > 0, given 0),
+#     which is false here").
+#   * Json.fromWire walks a Wire under a structural measure, not `unsafe`.
+unsafe base.
+T = use "std/transport".
+J = use "std/json".
+check label yes = if yes then print "ok {label}" else error "preconditions: {label}".
+driver = T.Backend (fn n s -> (T.ReadWait T.Readable, s)) (fn b s -> (T.WriteWait T.Writable, s))
+  (fn i b s -> (Ok Unit, s)) (fn s -> 0) (fn s -> (Ok Unit, s)) (fn s -> Ok Unit) (fn why s -> (why, s)).
+# the caller's precondition carries the fact to the call
+opened : (chunk : Int | chunk > 0) -> Bool .
+opened chunk = case T.open chunk driver 0 of Ok _ -> True | Err _ -> False.
+nested = WCon "Order" (WInt 7 :: WList (WStr "a" :: WBool True :: Nil) :: WRec (("qty", WInt 2) :: ("tag", WCon "None" Nil) :: Nil) :: Nil).
+main =
+  _ = check "open with a literal chunk" (case T.open 1 driver 0 of Ok _ -> True | Err _ -> False);
+  _ = check "open through a caller's precondition" (opened 4096);
+  _ = check "fromWire nested" (J.render (J.fromWire nested) == "[\"Order\",7,[\"a\",true],\{\"qty\":2,\"tag\":[\"None\"]}]");
+  _ = check "toWire after fromWire" (J.equal (J.fromWire (J.toWire (J.fromWire nested))) (J.fromWire nested));
+  "preconditions: done".
