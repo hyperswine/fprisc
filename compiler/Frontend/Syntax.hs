@@ -76,6 +76,7 @@ data STop
   | TAlias Name Name -- T = MyMod.T.  (name alias: types, constructors, values)
   | TEval SExpr -- `> effect.`  top-level eval (the HostedBytecode/sol view; profile-gated in Main)
   | TSkip
+  | TRefine Name Name Ty SExpr -- `Pos = Type (n : Int | n > 0).`  a refined alias (Precond.Refine)
   deriving (Show, Generic, NFData, Binary)
 
 data Ty

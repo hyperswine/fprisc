@@ -326,6 +326,7 @@ privilegedMentions tops = List.nub (concatMap topM tops)
       TSigDef {} -> []
       TUse {} -> []
       TSkip -> []
+      TRefine n _ _ e -> [(n, b) | b <- exprM e]
     guardM = \case
       GBool e -> exprM e
       GPat _ e -> exprM e

@@ -39,7 +39,7 @@ import Sol.Mod (resolveModuleParsedWith, parseCachedSource)
 import Sol.Preamble (halArities, prelude)
 import Struct (erasePSig, expandStructs, sigTable, specialize, structTable)
 import Safety (checkSafety, safetyDiagnostics, safetySuggestions, trustedLibraryChecker)
-import Precond (applyPreconds, preInts, preTable, validatePre, validatePreUses)
+import Precond (applyPreconds, expandRefined, preInts, preTable, refinedErrors, refinedTable, validatePre, validatePreUses)
 import Sol.Infer (inferResult, inferSession, builtinNames, solBuiltins)
 import Infer.Session (CheckedDefinitions)
 import Sol.Slice (injectedNames, mentions, orderedShapes, shapeSeed, sliceIndices)
@@ -518,8 +518,9 @@ compileScriptSession session report slicing mLibShapes path src ptopsAll0 utops 
   -- resolves arith operators by operand type, then monomorphize
   let sigs = sigTable (ptops ++ utopsX0)
       structs = structTable (ptops ++ utopsX0)
-      (perrs, ptopsExp) = expandStructs sigs ptops
-      (structErrs1, topsExp) = expandStructs sigs utopsX0
+      refined = refinedTable (ptops ++ utopsX0)
+      (perrs, ptopsExp) = expandRefined refined <$> expandStructs sigs ptops
+      (structErrs1, topsExp) = expandRefined refined <$> expandStructs sigs utopsX0
   unless (null (perrs ++ structErrs1)) $ do
     Editor.legacy report "sig-struct" (perrs ++ structErrs1)
     diagnostic "=== SIG/STRUCT: ERRORS ==="
@@ -527,7 +528,7 @@ compileScriptSession session report slicing mLibShapes path src ptopsAll0 utops 
     exitFailure
 
   let contracts = preTable (ptopsExp ++ topsExp)
-      contractErrors = validatePre contracts ++ validatePreUses contracts (ptopsExp ++ topsExp)
+      contractErrors = refinedErrors refined (ptops ++ utopsX0) ++ validatePre contracts ++ validatePreUses contracts (ptopsExp ++ topsExp)
   unless (null contractErrors) $ do
     Editor.legacy report "precondition" contractErrors
     diagnostic "=== PRECONDITION: ERRORS ==="

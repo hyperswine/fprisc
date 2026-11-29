@@ -1,0 +1,8 @@
+# v1.0 semantics §7 rule 2: a require the guard proves false does not compile
+f : Int -> Int.
+f n | n > 5 =
+  _ = require (n < 3);
+  n.
+f _ = 0.
+
+main = print (f 1).

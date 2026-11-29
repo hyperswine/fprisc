@@ -34,7 +34,7 @@ import Frontend.Normalize ( profileNames )
 import Frontend.Syntax
     ( Ty(..),
       STop(TBind, TEval, TSigDef, TStruct, TUse, TSig, TType, TShape,
-           TAlias),
+           TAlias, TRefine),
       SGuard(..),
       SPat(..),
       SStmt(SBindPat, SBind),
@@ -460,6 +460,7 @@ topDecl =
       resultDecl,
       sigDecl,
       structDecl,
+      try refinedDecl,
       try typeDecl,
       try shapeAlias,
       try useDecl,
@@ -732,6 +733,24 @@ tyAtom =
       t <- tyArrowChain
       pure (f, t)
 
+
+-- `Pos = Type (n : Int | n > 0).`  A refined alias: wherever it is a
+-- parameter's type, the parameter takes the base type and the predicate
+-- (Precond.expandRefined). The predicate names only its own binder.
+refinedDecl :: P STop
+refinedDecl = do
+  n <- upperName
+  eqSign
+  _ <- keyword "Type"
+  (v, t, p) <- parens $ do
+    v <- lowerName
+    _ <- lexeme (char ':' <* notFollowedBy (char ':'))
+    t <- tyApp
+    _ <- pipeSep
+    p <- expr
+    pure (v, t, p)
+  dotTerm
+  pure (TRefine n v t p)
 
 typeDecl :: P STop
 typeDecl = do

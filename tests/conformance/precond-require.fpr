@@ -1,0 +1,12 @@
+# v1.0 semantics §7: `require cond` in a body is a placeable precondition; afterwards cond is a fact, and an unproved one is one check that names its caller
+scale : (n : Int | n > 0) -> Int -> Int.
+scale n x = n * x.
+
+total : Int -> Int -> Int.
+total n x =
+  _ = require (n > 0) "n must be positive";
+  scale n x + scale (n + 1) x.
+
+main =
+  _ = print (total 2 3);
+  print (total (listLen [1] - 1) 3).

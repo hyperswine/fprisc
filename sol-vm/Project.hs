@@ -47,7 +47,7 @@ import System.Directory
 import System.Environment (getExecutablePath, lookupEnv)
 import System.Exit (ExitCode (..), exitWith)
 import System.FilePath (isRelative, joinPath, makeRelative, normalise, splitDirectories, takeDirectory, takeExtension, takeFileName, (</>))
-import System.IO (hFlush, hPutStrLn, stderr, stdout)
+import System.IO (hFlush, hPutStrLn, readFile', stderr, stdout)
 import qualified System.Info
 import System.Process (proc, readCreateProcessWithExitCode, readProcessWithExitCode)
 import Data.Time.Clock (diffUTCTime, getCurrentTime)
@@ -596,14 +596,16 @@ checkArgs f = do
 -- One file through the normal checker, no code generated: a .fpr module with
 -- `fpr compile --check-only` (which needs no `main`), a .sol one with the Sol
 -- compiler (`sol --asm`, its listing discarded).  Diagnostics come back as text.
-checkFile :: FilePath -> IO (Either String ())
+-- A pass carries the run-time precondition checks the file's own code
+-- gets (`precond: runtime check:` lines from the compiler), to be listed.
+checkFile :: FilePath -> IO (Either String [String])
 checkFile f = do
   self <- getExecutablePath
   command <- checkArgs f
   r <- try (readProcessWithExitCode self command "") :: IO (Either SomeException (ExitCode, String, String))
   pure $ case r of
     Left why -> Left (show why)
-    Right (ExitSuccess, _, _) -> Right ()
+    Right (ExitSuccess, out, _) -> Right [drop (length tag) l | l <- lines out, tag `isPrefixOf` l]
     Right (_, out, err)
       | takeExtension f == ".sol" -> Left (trim err)
       | otherwise ->
@@ -611,6 +613,7 @@ checkFile f = do
           let ls = lines out
               said = dropWhile (not . Build.isDiagnostic) ls
            in Left (trim (unlines ((if null said then ls else said) ++ lines err)))
+  where tag = "precond: runtime check: "
 
 checkMain :: String -> [String] -> IO ()
 checkMain version args0 = do
@@ -622,6 +625,7 @@ checkMain version args0 = do
   if not (null args)
     then do
       results <- checkInOrder fresh args
+      listChecks results
       finish (length args) [(f, why) | (f, Left why) <- results]
     else do
       p <- loadProject version "check"
@@ -631,10 +635,14 @@ checkMain version args0 = do
       unless entryExists $ usageError "check" (manifestFile ++ ": the entry " ++ mEntry m ++ " does not exist")
       files <- sources p
       results <- checkInOrder fresh files
-      entryProblems <- entryHasMain m [f | (f, Right ()) <- results]
+      listChecks results
+      entryProblems <- entryHasMain m [f | (f, Right _) <- results]
       depProblems <- dependencyProblems p
       finish (length files) ([(f, why) | (f, Left why) <- results] ++ entryProblems ++ depProblems)
   where
+    -- an unproved precondition compiles to a run-time check; say where
+    listChecks results = forM_ [(f, cs) | (f, Right cs) <- results, not (null cs)] $ \(f, cs) ->
+      putStrLn ("fpr check: " ++ f ++ ": " ++ plural (length cs) "run-time precondition check" ++ "\n" ++ indent (unlines cs))
     finish n failed = do
       forM_ failed $ \(f, why) -> hPutStrLn stderr ("fpr check: " ++ f ++ "\n" ++ indent why)
       if null failed
@@ -648,7 +656,7 @@ checkMain version args0 = do
 -- failed is not checked again (its diagnostics would be the import's, once
 -- per importer), it is reported as depending on that failure.  Files whose
 -- imports are settled are checked at the same time, one compiler per core.
-checkInOrder :: Bool -> [FilePath] -> IO [(FilePath, Either String ())]
+checkInOrder :: Bool -> [FilePath] -> IO [(FilePath, Either String [String])]
 checkInOrder fresh files = do
   deps <- forM files $ \f -> (,) f <$> localImports files f
   -- a depth-first order, imports first; a file waits only on imports that
@@ -666,7 +674,7 @@ checkInOrder fresh files = do
     settled <- mapM (\d -> (,) d <$> readMVar (results M.! d)) earlier
     r <- case [d | (d, Left _) <- settled] of
       [] -> do
-        attempt <- try (bracket_ (waitQSem slots) (signalQSem slots) (checkCached fresh f)) :: IO (Either SomeException (Either String ()))
+        attempt <- try (bracket_ (waitQSem slots) (signalQSem slots) (checkCached fresh f)) :: IO (Either SomeException (Either String [String]))
         pure (either (Left . show) id attempt)
       bad -> pure (Left ("not checked: it imports " ++ intercalate ", " bad ++ ", which failed"))
     putMVar (results M.! f) r
@@ -674,7 +682,7 @@ checkInOrder fresh files = do
 
 -- A .fpr file that passed with exactly these inputs (Build.checkKey) is not
 -- checked again; --fresh checks it anyway.  Only passes are remembered.
-checkCached :: Bool -> FilePath -> IO (Either String ())
+checkCached :: Bool -> FilePath -> IO (Either String [String])
 checkCached fresh f
   | takeExtension f == ".sol" = checkFile f
   | otherwise = do
@@ -683,11 +691,14 @@ checkCached fresh f
       cache <- getXdgDirectory XdgCache "fpr"
       let marker = cache </> "check" </> key
       seen <- if fresh then pure False else doesFileExist marker
-      if seen then pure (Right ()) else do
+      -- the marker keeps the pass's check listing (after the file name)
+      if seen then Right . drop 1 . lines <$> readFile' marker else do
         r <- checkFile f
-        when (r == Right ()) $ do
-          createDirectoryIfMissing True (takeDirectory marker)
-          writeFile marker (f ++ "\n")
+        case r of
+          Right cs -> do
+            createDirectoryIfMissing True (takeDirectory marker)
+            writeFile marker (unlines (f : cs))
+          Left _ -> pure ()
         pure r
 
 -- the project files a file `use`s, resolved beside it as the compilers do

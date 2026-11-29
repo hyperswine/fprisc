@@ -47,7 +47,7 @@ module Precond where
 
 import Control.Monad (forM)
 import Control.Monad.State.Strict
-import Data.List (foldl', isPrefixOf)
+import Data.List (foldl', isPrefixOf, isSuffixOf)
 import qualified Data.Map.Strict as M
 import qualified Data.Set as S
 import Core.Syntax (Name)
@@ -66,25 +66,66 @@ preTable tops =
     [ (n, pres')
       | TSig n (tys, _) pres <- tops,
         -- reserved entries ($unsafe, $work, $alloc) are not value predicates
-        let pres' = [ p >>= \(v, q) -> (,) v . lowerLen tys i v . logicalPred <$> snd (splitMeasure q)
+        let dom i = if i < length tys then domOf (tys !! i) else DOther
+            pres' = [ p >>= \(v, q) -> (,) v . lowerLits (dom i) . lowerLen tys i v . logicalPred <$> snd (splitMeasure q)
                     | (i, p) <- zip [0 :: Int ..] (filter (not . reservedEntry) pres) ],
         any (/= Nothing) (map (fmap (const ())) pres')
     ]
 
--- Which parameters of each contracted signature are declared `Int`. `Int`
--- is exact, so offset reasoning over its arithmetic is sound; a fixed-width
--- integer may wrap, so its arithmetic is only ever matched syntactically.
-type PreInts = M.Map Name [Bool]
+-- The numeric domain of each parameter of each signature. `Int` is exact,
+-- so offset reasoning over its arithmetic is sound. `I32` and `I64` wrap:
+-- their arithmetic is evaluated only while every step stays in range, and
+-- their predicate literals are constants of the width (`I32.trunc 0`).
+data NumDom = DInt | DWidth Name Integer Integer | DOther deriving (Eq, Show)
+
+type PreInts = M.Map Name [NumDom]
 
 preInts :: [STop] -> PreInts
-preInts tops =
-  M.fromList
-    [ (n, [isInt t | t <- tys])
-      | TSig n (tys, _) _ <- tops
-    ]
+preInts tops = M.fromList [(n, map domOf tys) | TSig n (tys, _) _ <- tops]
+
+domOf :: Ty -> NumDom
+domOf = \case
+  TCon "Int" [] -> DInt
+  TCon w [] | Just (lo, hi) <- lookup w widths -> DWidth w lo hi
+  _ -> DOther
+
+-- the fixed-width integer types with arithmetic, and their signed ranges
+widths :: [(Name, (Integer, Integer))]
+widths = [("I32", (-(2 ^ (31 :: Int)), 2 ^ (31 :: Int) - 1)), ("I64", (-(2 ^ (63 :: Int)), 2 ^ (63 :: Int) - 1))]
+
+-- `I32.trunc k` with k in range is the constant k (literals are Int, so a
+-- fixed-width constant is written this way in code and in predicates)
+truncConst :: SExpr -> Maybe Integer
+truncConst = \case
+  SApp (SVar f) (SInt k)
+    | (w, ".trunc") <- break (== '.') f,
+      Just (lo, hi) <- lookup w widths,
+      k >= lo && k <= hi -> Just k
+  _ -> Nothing
+
+-- the evaluation range for arithmetic in a domain: Nothing is exact; an
+-- unknown domain uses I32's, which no integer type with arithmetic exceeds
+-- without wrapping
+rangeOf :: NumDom -> Maybe (Integer, Integer)
+rangeOf = \case
+  DInt -> Nothing
+  DWidth _ lo hi -> Just (lo, hi)
+  DOther -> lookup "I32" widths
+
+-- A literal in a predicate on an I32 or I64 parameter is that width's
+-- constant, so the run-time check type-checks.
+lowerLits :: NumDom -> SExpr -> SExpr
+lowerLits dom = case dom of
+  DWidth w _ _ -> go w
+  _ -> id
   where
-    isInt (TCon "Int" []) = True
-    isInt _ = False
+    go w = \case
+      SInt k -> SApp (SVar (w ++ ".trunc")) (SInt k)
+      -- a length is an Int: marked so validation refuses the mixed predicate
+      SApp (SVar f) a | f `elem` ("len" : lenFns) -> SApp (SVar ("$len:" ++ w)) a
+      SBin op a b -> SBin op (go w a) (go w b)
+      SApp (SApp (SVar c) a) b | c `elem` ["and2", "or2"] -> SApp (SApp (SVar c) (go w a)) (go w b)
+      e -> e
 
 -- `len x` in a predicate is the length atom. It lowers by the declared type
 -- of the parameter it names, to the function code already calls, so the
@@ -106,6 +147,71 @@ lowerLen tys own ownName = go
         TCon "List" [_] -> Just "listLen"
         TCon "String" [] -> Just "strlen"
         _ -> Nothing
+
+--------------------------------------------------------------------------------
+-- refined aliases: `Pos = Type (n : Int | n > 0).`
+--------------------------------------------------------------------------------
+
+-- A refined alias is a parameter type that carries a precondition. Wherever
+-- it is a parameter's type, the parameter takes the base type and the
+-- predicate (conjoined with the parameter's own, if any), so the rest of
+-- the pipeline sees an ordinary contract. Elsewhere (a result, a field, a
+-- type argument) nothing would check it, so it is refused.
+type RefTable = M.Map Name (Name, Ty, SExpr)
+
+refinedTable :: [STop] -> RefTable
+refinedTable tops = M.fromList [(n, (v, t, p)) | TRefine n v t p <- tops]
+
+expandRefined :: RefTable -> [STop] -> [STop]
+expandRefined tab
+  | M.null tab = id
+  | otherwise = concatMap top
+  where
+    top = \case
+      TRefine {} -> []
+      TSig n (tys, r) pres ->
+        let (params, markers) = splitAt (length tys) pres
+            params' = params ++ replicate (length tys - length params) Nothing
+         in [TSig n (map base tys, r) (zipWith expand tys params' ++ markers)]
+      t -> [t]
+    base t = case t of
+      TCon a [] | Just (_, b, _) <- M.lookup a tab -> b
+      _ -> t
+    expand t mp = case t of
+      TCon a [] | Just (v, _, q) <- M.lookup a tab -> Just $ case mp of
+        Nothing -> (v, q)
+        Just (u, p) -> (u, SBin "and" (substV v (SVar u) q) p)
+      _ -> mp
+
+refinedErrors :: RefTable -> [STop] -> [String]
+refinedErrors tab tops
+  | M.null tab = []
+  | otherwise =
+      [ "the refined type " ++ a ++ " is used " ++ place ++ ": a refined type can only be a parameter's type (nothing checks it there)"
+        | (place, ty) <- placed,
+          a <- uses ty
+      ]
+  where
+    placed = concat
+      [ case t of
+          TSig n (tys, r) _ ->
+            [("inside a parameter type of " ++ n, ty) | TCon c args <- tys, M.member c tab, ty <- args]
+              ++ [("inside a parameter type of " ++ n, ty) | ty <- tys, not (topRefined ty)]
+              ++ [("as the result of " ++ n, r)]
+          TType n _ _ cons -> [("in a constructor of " ++ n, ty) | (_, ts) <- cons, ty <- ts]
+          TShape n fs -> [("in a field of " ++ n, ty) | (_, ty) <- fs]
+          TRefine n _ ty _ -> [("as the base of " ++ n, ty)]
+          _ -> []
+        | t <- tops
+      ]
+    topRefined = \case TCon c [] -> M.member c tab; _ -> False
+    uses = \case
+      TCon c args -> [c | M.member c tab] ++ concatMap uses args
+      TVApp _ args -> concatMap uses args
+      TTup ts -> concatMap uses ts
+      TArrT x y -> uses x ++ uses y
+      TRecT fs _ -> concatMap (uses . snd) fs
+      _ -> []
 
 -- `$argJ.name`: a reference to the earlier parameter J (Frontend.Parser).
 argIndex :: Name -> Maybe Int
@@ -176,6 +282,23 @@ validatePre tab =
       hasLen v p
   ]
   ++
+  [ "precondition on " ++ f ++ " (" ++ v ++ "): the literal " ++ show k ++ " does not fit " ++ w
+      ++ " (" ++ show lo ++ " .. " ++ show hi ++ ")"
+    | (f, pres) <- M.toList tab,
+      Just (v, p) <- pres,
+      SApp (SVar t) (SInt k) <- subterms p,
+      (w, ".trunc") <- [break (== '.') t],
+      Just (lo, hi) <- [lookup w widths],
+      k < lo || k > hi
+  ]
+  ++
+  [ "precondition on " ++ f ++ " (" ++ v ++ "): len is an Int, so it cannot be compared with "
+      ++ w ++ " values: " ++ renderP p
+    | (f, pres) <- M.toList tab,
+      Just (v, p) <- pres,
+      w : _ <- [[drop 5 t | SApp (SVar t) _ <- subterms p, "$len:" `isPrefixOf` t]]
+  ]
+  ++
   [ "precondition on " ++ f ++ " (" ++ v ++ "): free predicate names are not supported: "
       ++ unwords (S.toList free) ++ "; only its own parameter " ++ v
       ++ " and parameters named earlier in the signature are in scope"
@@ -194,6 +317,8 @@ validatePre tab =
     okA = \case
       SVar _ -> True
       SInt _ -> True
+      SApp (SVar f) (SInt _) | f `elem` [w ++ ".trunc" | (w, _) <- widths] -> True
+      SApp (SVar f) (SVar _) | "$len:" `isPrefixOf` f -> True
       SApp (SVar f) (SVar _) | f `elem` ("len" : lenFns) -> True
       SBin op a b | op `elem` ["+", "-", "*"] -> okA a && okA b
       _ -> False
@@ -205,6 +330,11 @@ validatePre tab =
       SBin _ a b -> hasLen v a || hasLen v b
       _ -> False
     earlier i n = maybe False (< i) (argIndex n)
+    subterms e = e : case e of
+      SBin _ a b -> subterms a ++ subterms b
+      SApp a b -> subterms a ++ subterms b
+      _ -> []
+
     -- Do not capture a global by spelling its name into a caller's scope:
     -- the predicate may name only its own parameter and earlier ones (by
     -- position, `$argJ.x`), which the pass substitutes with arguments. A
@@ -236,7 +366,9 @@ data PreNote = PreNote
 
 renderNote :: PreNote -> String
 renderNote (PreNote caller callee p st) =
-  "precond: " ++ caller ++ " -> " ++ callee ++ " requires (" ++ p ++ "): " ++ s
+  if callee == "require"
+    then "precond: " ++ caller ++ ": require (" ++ p ++ "): " ++ s
+    else "precond: " ++ caller ++ " -> " ++ callee ++ " requires (" ++ p ++ "): " ++ s
   where
     s = case st of
       Discharged -> "discharged statically"
@@ -248,11 +380,12 @@ renderP :: SExpr -> String
 renderP = \case
   SVar n -> argName n
   SInt n -> show n
+  SApp (SVar f) (SInt n) | ".trunc" `isSuffixOf` f -> show n
   SBin op a b -> renderP a ++ " " ++ op ++ " " ++ renderP b
   SApp (SApp (SVar c) a) b
     | c `elem` ["and2", "or2"] ->
         "(" ++ renderP a ++ ") " ++ take (length c - 1) c ++ " (" ++ renderP b ++ ")"
-  SApp (SVar f) a | f `elem` ("len" : lenFns) -> "len " ++ renderP a
+  SApp (SVar f) a | f `elem` ("len" : lenFns) || "$len:" `isPrefixOf` f -> "len " ++ renderP a
   _ -> "<pred>"
 
 --------------------------------------------------------------------------------
@@ -304,17 +437,32 @@ atomVars (a, _, b) = varsA a `S.union` varsA b
 constEnv :: [Atom] -> M.Map Name Integer
 constEnv facts =
   M.fromList $
-    [(v, k) | (SVar v, "==", SInt k) <- facts]
-      ++ [(v, k) | (SInt k, "==", SVar v) <- facts]
+    [(v, k) | (SVar v, "==", c) <- facts, Just k <- [constOf c]]
+      ++ [(v, k) | (c, "==", SVar v) <- facts, Just k <- [constOf c]]
+
+constOf :: SExpr -> Maybe Integer
+constOf = \case
+  SInt k -> Just k
+  e -> truncConst e
 
 evalA :: M.Map Name Integer -> SExpr -> Maybe Integer
-evalA env = \case
-  SInt n -> Just n
-  SVar v -> M.lookup v env
-  SBin "+" a b -> (+) <$> evalA env a <*> evalA env b
-  SBin "-" a b -> (-) <$> evalA env a <*> evalA env b
-  SBin "*" a b -> (*) <$> evalA env a <*> evalA env b
-  _ -> Nothing
+evalA = evalR Nothing
+
+-- Evaluate arithmetic; with a range, give up as soon as a step leaves it,
+-- because the machine value wrapped and differs from the integer one.
+evalR :: Maybe (Integer, Integer) -> M.Map Name Integer -> SExpr -> Maybe Integer
+evalR rng env = go
+  where
+    go = \case
+      SInt n -> Just n
+      SVar v -> M.lookup v env
+      SBin "+" a b -> step ((+) <$> go a <*> go b)
+      SBin "-" a b -> step ((-) <$> go a <*> go b)
+      SBin "*" a b -> step ((*) <$> go a <*> go b)
+      e -> truncConst e
+    step r = case (rng, r) of
+      (Just (lo, hi), Just k) | k < lo || k > hi -> Nothing
+      _ -> r
 
 -- per-var bounds gathered from facts: (lower, upper, not-equal set)
 data Bounds = Bounds {bLo :: Maybe Integer, bHi :: Maybe Integer, bNe :: S.Set Integer}
@@ -322,10 +470,13 @@ data Bounds = Bounds {bLo :: Maybe Integer, bHi :: Maybe Integer, bNe :: S.Set I
 bounds :: M.Map Name Integer -> [Atom] -> Name -> Bounds
 bounds env facts x = foldl' step (Bounds Nothing Nothing S.empty) facts
   where
-    step b (l, op, r)
-      | SVar v <- l, v == x, Just k <- evalA env r = apply b op k
-      | SVar v <- r, v == x, Just k <- evalA env l = apply b (flipOp op) k
+    step b at@(l, op, r)
+      | SVar v <- l, v == x, Just k <- ev at r = apply b op k
+      | SVar v <- r, v == x, Just k <- ev at l = apply b (flipOp op) k
       | otherwise = b
+    -- a fact computed in a wrapping type is read only while it stayed in
+    -- range (I32's, the narrowest integer type with arithmetic)
+    ev at = evalR (if exactAtom facts at then Nothing else rangeOf DOther) env
     apply b op k = case op of
       "==" -> b {bLo = maxLo (bLo b) k, bHi = minHi (bHi b) k}
       "!=" -> b {bNe = S.insert k (bNe b)}
@@ -343,10 +494,10 @@ bounds env facts x = foldl' step (Bounds Nothing Nothing S.empty) facts
 -- means "insert the runtime check")
 -- the facts prove p false: p's negation is entailed
 refutes :: [Atom] -> SExpr -> Bool
-refutes = refutesI False
+refutes = refutesI DOther
 
 -- as refutes; the Bool says the predicate's arithmetic is known to be Int
-refutesI :: Bool -> [Atom] -> SExpr -> Bool
+refutesI :: NumDom -> [Atom] -> SExpr -> Bool
 refutesI exact facts p = maybe False (entailsI exact facts) (negP p)
   where
     negP = \case
@@ -359,12 +510,13 @@ refutesI exact facts p = maybe False (entailsI exact facts) (negP p)
     opposite = [("==", "!="), ("!=", "=="), ("<", ">="), (">=", "<"), (">", "<="), ("<=", ">")]
 
 entails :: [Atom] -> SExpr -> Bool
-entails = entailsI False
+entails = entailsI DOther
 
--- The Bool says the predicate's arithmetic is known to be Int (the
--- parameter it constrains is declared Int); without it, offset reasoning
--- applies only to atoms whose arithmetic is otherwise known exact.
-entailsI :: Bool -> [Atom] -> SExpr -> Bool
+-- The domain is that of the parameter the predicate constrains. In Int,
+-- arithmetic is exact and offset reasoning applies; otherwise arithmetic is
+-- evaluated in the domain's range and offset reasoning applies only to
+-- atoms that are exact on their own.
+entailsI :: NumDom -> [Atom] -> SExpr -> Bool
 entailsI exact facts p = case p of
   SApp (SApp (SVar "and2") a) b -> entailsI exact facts a && entailsI exact facts b
   SApp (SApp (SVar "or2") a) b -> entailsI exact facts a || entailsI exact facts b
@@ -376,10 +528,10 @@ entailsI exact facts p = case p of
     env = constEnv facts
     atomEnt at@(l, op, r)
       -- 1. fully evaluable under the equality env
-      | Just kl <- evalA env l, Just kr <- evalA env r = cmpInt op kl kr
+      | Just kl <- ev l, Just kr <- ev r = cmpInt op kl kr
       -- 2. var-vs-const: decide against gathered interval/ne bounds
-      | SVar v <- l, Just k <- evalA env r = varCmp v op k
-      | SVar v <- r, Just k <- evalA env l = varCmp v (flipOp op) k
+      | SVar v <- l, Just k <- ev r = varCmp v op k
+      | SVar v <- r, Just k <- ev l = varCmp v (flipOp op) k
       -- 3. syntactic match against a fact (modulo orientation)
       | otherwise = any (matches at) facts
     cmpInt op x y = case op of
@@ -398,7 +550,8 @@ entailsI exact facts p = case p of
             "==" -> lo == Just k && hi == Just k
             _ -> False
     -- 4. offset reasoning over exact atoms (difference constraints)
-    linear at = (exact || exactAtom facts at) && diffEntails [f | f <- facts, exactAtom facts f] at
+    ev = evalR (rangeOf exact) env
+    linear at = (exact == DInt || exactAtom facts at) && diffEntails [f | f <- facts, exactAtom facts f] at
     matches (l, op, r) (l', op', r') =
       (op == op' && eqA l l' && eqA r r')
         || (flipOp op == op' && eqA l r' && eqA r l')
@@ -430,6 +583,7 @@ exactAtom facts (l, op, r) =
     plain = \case
       SVar _ -> True
       SInt _ -> True
+      e | Just _ <- truncConst e -> True
       SApp (SVar f) (SVar _) -> f `elem` lenFns
       _ -> False
     known v = any (\case (SVar u, "int", _) -> u == v; _ -> False) facts
@@ -452,6 +606,7 @@ type Lin = (M.Map Term Integer, Integer)
 linOf :: SExpr -> Maybe Lin
 linOf = \case
   SInt k -> Just (M.empty, k)
+  e | Just k <- truncConst e -> Just (M.empty, k)
   SVar v -> Just (M.singleton (TV v) 1, 0)
   SApp (SVar f) (SVar x) | f `elem` lenFns -> Just (M.singleton (TL x) 1, 0)
   SBin "+" a b -> plus <$> linOf a <*> linOf b
@@ -628,7 +783,7 @@ applyPreconds tab ints tops = (concat notes ++ concat entryNotes, tops' ++ conca
     -- when that parameter is not a plain variable). Int parameters are
     -- recorded so offset reasoning knows their arithmetic is exact.
     ownFacts n pats =
-      [intFact v | (PVar v, True) <- zip pats (M.findWithDefault [] n ints)]
+      [intFact v | (PVar v, DInt) <- zip pats (M.findWithDefault [] n ints)]
         ++ case M.lookup n tab of
           Nothing -> []
           Just pres ->
@@ -656,6 +811,10 @@ checkedName n supplied = "$precond" ++ show supplied ++ "." ++ n
 -- arity. The scan reads the same deterministic rewrite codegen consumes.
 validatePreUses :: PreTable -> [STop] -> [String]
 validatePreUses tab tops =
+  [ "require is the precondition builtin (`require cond`); rename this definition"
+    | TBind "require" _ _ _ <- tops
+  ]
+  ++
   [ "precondition on " ++ n ++ ": a contracted function value/partial application requires its definition to accept all "
       ++ show (length pres) ++ " declared parameters (definition accepts " ++ show arity
       ++ "); move returned-function arguments into the definition to preserve application timing"
@@ -735,6 +894,7 @@ goE tab ints caller = go
             then note (PreNote caller callee "divisor != 0" Refuted)
             else note (PreNote caller callee "divisor != 0" BuiltinTrap)
         pure (SBin op a' b')
+      _ | Just (c, msg) <- requireCall sh e -> fst <$> settleRequire sh facts c msg
       SBin "|>" _ _ -> goSpine sh facts e
       SApp _ _ -> goSpine sh facts e
       SMark o e -> SMark o <$> go sh facts e
@@ -761,6 +921,15 @@ goE tab ints caller = go
       other -> pure other
 
     goStmts sh facts [] = pure ([], sh, facts)
+    goStmts sh facts (st : rest)
+      | Just (bindIt, rhs) <- stmtRhs st,
+        Just (c, msg) <- requireCall sh rhs = do
+          (rhs', learned) <- settleRequire sh facts c msg
+          let st' = bindIt rhs'
+              bound = case st of SBind x _ _ -> S.singleton x; SBindPat p _ -> pvars p
+              facts' = dropFacts bound facts ++ dropFacts bound learned
+          (rest', sh'', facts'') <- goStmts (S.union sh bound) facts' rest
+          pure (st' : rest', sh'', facts'')
     goStmts sh facts (SBind x ps rhs : rest) = do
       -- Local bindings are recursive, as in Infer.goBlock. Both their
       -- own name and their parameters shadow contracted global names.
@@ -783,6 +952,27 @@ goE tab ints caller = go
           sh' = S.union sh vs
       (rest', sh'', facts') <- goStmts sh' (dropFacts vs facts) rest
       pure (SBindPat p rhs' : rest', sh'', facts')
+
+    -- `require cond` (or `require cond message`): proved, it is Unit and
+    -- costs nothing; decidably false, the unit is refused; otherwise one
+    -- run-time check that names the caller. Returns the replacement and the
+    -- facts it establishes (the condition holds after it, in every case).
+    settleRequire sh facts c msg = do
+      c' <- go sh facts c
+      msg' <- traverse (go sh facts) msg
+      let decidable = predFrag sh c'
+          shown = if decidable then renderP c' else "condition"
+          unit = SVar "Unit"
+          learned = unshadowed sh (conjuncts c')
+      if decidable && entailsI DOther facts c'
+        then note (PreNote caller "require" shown Discharged) >> pure (unit, learned)
+        else if decidable && refutesI DOther facts c'
+          then note (PreNote caller "require" shown Refuted) >> pure (unit, learned)
+          else do
+            note (PreNote caller "require" shown RuntimeCheck)
+            let text = SStrI ([SegStr ("requirement violated: " ++ shown ++ " (in " ++ caller ++ ")")]
+                               ++ maybe [] (\m -> [SegStr ": ", SegExpr m]) msg')
+            pure (SCase c' [(PCon "True" [], unit), (PWild, SApp (SVar "error") text)], learned)
 
     -- case arms: an int-literal arm on a var scrutinee adds v == k in
     -- the arm and v != k in all LATER arms; True/False arms on a
@@ -844,7 +1034,7 @@ goE tab ints caller = go
                 case mpre of
                   Nothing -> pure (i, arg, Nothing)
                   Just (pn, p0) -> do
-                    let exact = drop i intParams `startsWith` True
+                    let exact = case drop i intParams of d : _ -> d; [] -> DOther
                         resolved = resolveRefs (`M.lookup` givenAt) (substV pn arg p0)
                         p = maybe p0 id resolved
                         decidable = maybe False (predFrag sh) resolved
@@ -903,12 +1093,32 @@ buildChecked f caller target obs
       pure (SBlock [SBind t [] arg | (t, arg, _) <- bound] (foldr wrap call checks))
   where third (_, _, x) = x
 
+-- `require cond` / `require cond message`, unless a local binding named
+-- require shadows the builtin
+requireCall :: S.Set Name -> SExpr -> Maybe (SExpr, Maybe SExpr)
+requireCall sh e
+  | S.member "require" sh = Nothing
+  | otherwise = case spine (unmark e) of
+      (h, [c]) | isRequire h -> Just (c, Nothing)
+      (h, [c, m]) | isRequire h -> Just (c, Just m)
+      _ -> Nothing
+  where
+    isRequire h = case unmark h of SVar "require" -> True; _ -> False
+
+-- a block statement's right-hand side, with a way to rebuild the statement
+stmtRhs :: SStmt -> Maybe (SExpr -> SStmt, SExpr)
+stmtRhs = \case
+  SBind x [] rhs -> Just (SBind x [], rhs)
+  SBindPat p rhs -> Just (SBindPat p, rhs)
+  _ -> Nothing
+
 -- is an arg expression inside the arithmetic fragment (so substituting
 -- it into a predicate keeps the predicate decidable)?
 fragA :: S.Set Name -> SExpr -> Bool
 fragA sh = \case
   SVar _ -> True
   SInt _ -> True
+  e | Just _ <- truncConst e -> True
   SApp (SVar f) (SVar _) -> f `elem` lenFns && not (S.member f sh)
   SBin op a b | op `elem` ["+", "-", "*"] -> fragA sh a && fragA sh b
   _ -> False
@@ -934,7 +1144,3 @@ resolveRefs f = go
 -- facts that spell a locally rebound length function are not length facts
 unshadowed :: S.Set Name -> [Atom] -> [Atom]
 unshadowed sh = filter (\at -> not (any (`S.member` sh) [f | f <- lenFns, f `S.member` atomVars at]))
-
-startsWith :: Eq a => [a] -> a -> Bool
-startsWith (x : _) y = x == y
-startsWith [] _ = False

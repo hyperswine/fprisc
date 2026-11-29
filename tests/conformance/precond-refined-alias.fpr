@@ -1,0 +1,9 @@
+# v1.0 semantics §7: a refined alias `Pos = Type (n : Int | n > 0)` as a parameter's type is that parameter's precondition
+Pos = Type (n : Int | n > 0).
+
+double : Pos -> Int.
+double n = n * 2.
+
+main =
+  _ = print (double 4);
+  print (double (listLen [1] - 1)).

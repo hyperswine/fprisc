@@ -1,0 +1,12 @@
+# v1.0 semantics §7 with core spec Q9: a precondition on an I32 parameter compares I32 values; a guarded call is proved, an unguarded one is one check
+wide : (k : I32 | k >= 0 and k < 100) -> I32.
+wide k = k + I32.trunc 1.
+
+guarded : I32 -> I32.
+guarded k = case k >= I32.trunc 0 of
+  True -> (case k < I32.trunc 100 of True -> wide k | False -> k)
+  | False -> k.
+
+main =
+  _ = print (guarded (I32.trunc 7));
+  print (wide (I32.trunc (listLen [1, 2] * 100))).

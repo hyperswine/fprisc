@@ -36,7 +36,7 @@ import qualified Resource.Analysis as Resource
 import Manifest (Manifest (..), readManifest)
 import Struct (expandStructs, sigTable, structTable)
 import Modules (LoadResult (..), ModExport (..), hashAST, loadProgram)
-import Precond (PreNote (..), PreStatus (..), applyPreconds, checkedName, preInts, preTable, renderNote, validatePre, validatePreUses)
+import Precond (PreNote (..), PreStatus (..), applyPreconds, checkedName, expandRefined, preInts, preTable, refinedErrors, refinedTable, renderNote, validatePre, validatePreUses)
 import Home (underHome)
 import System.Environment (getArgs, lookupEnv)
 import StdBridge (runStdCheck)
@@ -292,7 +292,11 @@ compileWithReport opts0 accepted report = do
       -- plus a first-class record; codegen stays per-unit, cached.
       let sigs = sigTable tops0
           structs = structTable tops0
-          expandU uts = snd (expandStructs sigs uts)
+          -- refined aliases expand into parameter contracts in every list
+          -- downstream reads (Precond.expandRefined)
+          refined = refinedTable tops0
+          refinedErrs = refinedErrors refined tops0
+          expandU uts = expandRefined refined (snd (expandStructs sigs uts))
           preludeExpErrs = fst (expandStructs sigs preludeTops)
           preludeE = expandU preludeTops
           -- the same spilling reaches the ASTs codegen actually consumes:
@@ -304,6 +308,11 @@ compileWithReport opts0 accepted report = do
           root' = expandU (etaPrimitiveValues (fst (aritySpill root0)))
           units = [(h, expandU (etaPrimitiveValues (fst (aritySpill uts)))) | (h, uts) <- units0]
           tops = expandU tops0
+      unless (null refinedErrs) $ do
+        putStrLn "=== PRECONDITION: ERRORS ==="
+        mapM_ (putStrLn . ("  * " ++)) (anchored refinedErrs)
+        Editor.legacy report "precondition" refinedErrs
+        exitFailure
       unless (null preludeExpErrs) $ do
         putStrLn "=== SIG/STRUCT: ERRORS ==="
         mapM_ (putStrLn . ("  * " ++)) (anchored preludeExpErrs)
@@ -353,7 +362,9 @@ compileWithReport opts0 accepted report = do
       -- v1.0 semantics §7 rule 2: a precondition the compiler proves false
       -- is refused in every layer (`1 / 0` does not compile)
       unless (null refuted) $ do
-        let msgs = [pnCaller n ++ ": " ++ pnCallee n ++ " requires (" ++ pnPred n ++ "), which is false here"
+        let msgs = [ if pnCallee n == "require"
+                       then pnCaller n ++ ": require (" ++ pnPred n ++ ") is false here"
+                       else pnCaller n ++ ": " ++ pnCallee n ++ " requires (" ++ pnPred n ++ "), which is false here"
                    | n <- refuted]
         putStrLn "=== PRECONDITION: ERRORS ==="
         mapM_ (putStrLn . ("  * " ++)) msgs
@@ -367,6 +378,13 @@ compileWithReport opts0 accepted report = do
         putStrLn ("precond: " ++ show (length pnAll) ++ " obligations: "
                   ++ show nDis ++ " discharged, " ++ show nRt
                   ++ " runtime-checked, " ++ show nTrap ++ " builtin traps")
+      -- `fpr check` lists the run-time checks this file's own code gets, so
+      -- an unproved precondition is as visible as a type error avoided
+      when checkOnly $
+        forM_ [n | n <- pnRoot, pnStatus n == RuntimeCheck] $ \n ->
+          putStrLn ("precond: runtime check: " ++ pnCaller n
+                    ++ (if pnCallee n == "require" then ": require (" else " -> " ++ pnCallee n ++ " (")
+                    ++ pnPred n ++ ")")
       -- typecheck the merged expanded program; rewritten tops carry
       -- operator sites resolved to prims / Str.+ / s.(+)
       (inferred, terrs, notes, holes, linsigs, interfaces) <- timed "typecheck" $ do
