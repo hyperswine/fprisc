@@ -23,3 +23,14 @@ sortWith cmp v = sortVecWith cmp v.
 # sort by a key: Vector.sortBy Order.int age people
 sortBy : (k -> k -> Ord.Ordering) -> (a -> k) -> Vector a -> Vector a .
 sortBy cmp key v = sortVecWith (Ord.by key cmp) v.
+
+parMap : unsafe (a -> b) -> Vector a -> Vector b .
+parMap f v = parMapVector f v.
+
+# Ordered chunk reduction. combine must be associative with two-sided identity zero.
+parMapReduce : unsafe (a -> b) -> (b -> b -> b) -> b -> Vector a -> b .
+parMapReduce project combine zero xs = parVectorRun (fn chunk -> reduceChunk project combine zero chunk) combine xs.
+reduceChunk project combine zero chunk =
+  (value, consumed) = Vec.fold (fn acc x -> combine acc (project x)) zero chunk;
+  _ = Vec.free consumed;
+  value.

@@ -20,7 +20,7 @@ sameBothWays root work env name =
 main : unsafe Unit -> Unit.
 main u = root = H.root Unit; work = tempDir "fpr-std-shared";
   env = [("FPR_HOME",root),("XDG_CACHE_HOME","{work}/cache")];
-  codes = List.map (sameBothWays root work env) ["jsondoc","ui","test-exit"];
-  _ = (if codes != ["0","0","1"] then error "std-shared: exit statuses {codes}, want 0 0 1" else Unit);
-  print "std shared: std/jsondoc, std/ui and std/test, one source natively and in Sol, identical bytes and exit status PASS".
+  codes = List.map (sameBothWays root work env) ["jsondoc","ui","test-exit","parmap"];
+  _ = (if codes != ["0","0","1","0"] then error "std-shared: exit statuses {codes}, want 0 0 1 0" else Unit);
+  print "std shared: std/jsondoc, std/ui, std/test and parMap, one source natively and in Sol, identical bytes and exit status PASS".
 >! main Unit.

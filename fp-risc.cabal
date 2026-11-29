@@ -299,6 +299,7 @@ library sol-vm
       Sol.Serial
   c-sources:
       compiler/cbits/fsx.c
+      compiler/cbits/pixeltint.c
       compiler/cbits/vecgpu.c
       compiler/cbits/handjit.c
       compiler/cbits/native_git.c
@@ -308,7 +309,10 @@ library sol-vm
       compiler/cbits/sol_http.c
       compiler/cbits/sol_serial.c
   pkgconfig-depends: libgit2 >= 1.9, libarchive >= 3.6, libcurl >= 8.4
-  if !os(darwin)
+  if os(darwin)
+    c-sources: compiler/cbits/pixelmetal.m
+    frameworks: Foundation Metal
+  else
     extra-libraries:  EGL GL
   build-depends:
       base          >=4.16 && <5

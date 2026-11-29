@@ -1,0 +1,26 @@
+# Run the same executable with FPR_HARTS=1, 2 and 4. Timers enclose only
+# mapping. Compare each result with the sequential reference outside the timer.
+unsafe base.
+L = use "std/list".
+V = use "std/vector".
+mix n x = if n == 0 then x else mix (n - 1) ((x * 48271 + 1) % 2147483647).
+trial n rounds =
+  xs = L.range 0 (n - 1);
+  a = Vec.iota n;
+  b = Vec.iota n;
+  t0 = Sys.timeUs Unit;
+  lst = L.map (mix rounds) xs;
+  t1 = Sys.timeUs Unit;
+  plst = L.parMap (mix rounds) xs;
+  t2 = Sys.timeUs Unit;
+  vec = Vec.map (mix rounds) a;
+  t3 = Sys.timeUs Unit;
+  pvec = V.parMap (mix rounds) b;
+  t4 = Sys.timeUs Unit;
+  ok = lst == plst and Vec.toList vec == lst and Vec.toList pvec == lst;
+  if ok then print "{n} {rounds} {t1 - t0} {t2 - t1} {t3 - t2} {t4 - t3}" else error "map mismatch".
+main =
+  _ = trial 512 1;
+  _ = trial 4096 1;
+  _ = trial 512 2048;
+  trial 4096 2048.

@@ -55,6 +55,16 @@ ACCEL += -cpu rv64,v=true
 endif
 TIMEOUT := $(shell command -v timeout 2>/dev/null || echo "")
 
+# The Sol pixel operation has a portable integer path and a Darwin device path.
+SOL_PIXEL_SRC = compiler/cbits/pixeltint.c
+compile_pixels = gcc -O2 -c compiler/cbits/pixeltint.c -o $(1)/pixeltint.o
+ifeq ($(shell uname -s),Darwin)
+SOL_PIXEL_SRC += compiler/cbits/pixelmetal.m
+compile_pixels += && clang -O2 -c compiler/cbits/pixelmetal.m -o $(1)/pixelmetal.o
+SOL_METAL_OBJ = cbits/pixelmetal.o
+SOL_METAL_LIBS = -framework Foundation -framework Metal
+endif
+
 all: fpr
 
 # Explicit development step: generated exports are checked in so fresh Cabal /
@@ -104,12 +114,13 @@ else ifneq ($(FPR_TOOLCHAIN),.)
 fpr:
 	$(MAKE) -C "$(FPR_TOOLCHAIN)" fpr
 else
-fpr: $(FPR_HOST_STAMP) $(FPR_COMPILER_HS) compiler/cbits/fsx.c compiler/cbits/vecgpu.c compiler/cbits/handjit.c compiler/cbits/native_git.c compiler/cbits/native_archive.c compiler/cbits/native_host.c compiler/cbits/sol_digest.c compiler/cbits/sol_http.c fp-risc.cabal Makefile
+fpr: $(FPR_HOST_STAMP) $(FPR_COMPILER_HS) $(SOL_PIXEL_SRC) compiler/cbits/fsx.c compiler/cbits/vecgpu.c compiler/cbits/handjit.c compiler/cbits/native_git.c compiler/cbits/native_archive.c compiler/cbits/native_host.c compiler/cbits/sol_digest.c compiler/cbits/sol_http.c fp-risc.cabal Makefile
 	@set -e; fresh=$$(mktemp ./.fpr.tmp.XXXXXX); trap 'rm -f "$$fresh"' 0; \
 	if command -v cabal >/dev/null 2>&1; then \
 	  $(NATIVE_PKG_ENV) cabal build exe:fpr; cp "$$(cabal list-bin fpr)" "$$fresh"; \
 	else \
 	  gcc -c compiler/cbits/fsx.c -o compiler/cbits/fsx.o; \
+	  $(call compile_pixels,compiler/cbits); \
 	  gcc -c compiler/cbits/vecgpu.c -o compiler/cbits/vecgpu.o; \
 	  gcc -c compiler/cbits/handjit.c -o compiler/cbits/handjit.o; \
 	  $(NATIVE_PKG_ENV) pkg-config --atleast-version=8.4 libcurl; \
@@ -119,7 +130,7 @@ fpr: $(FPR_HOST_STAMP) $(FPR_COMPILER_HS) compiler/cbits/fsx.c compiler/cbits/ve
 	  gcc -c compiler/cbits/native_host.c -o compiler/cbits/native_host.o; \
 	  gcc -c compiler/cbits/sol_digest.c -o compiler/cbits/sol_digest.o; \
 	  gcc $$($(NATIVE_PKG_ENV) pkg-config --cflags libcurl) -c compiler/cbits/sol_http.c -o compiler/cbits/sol_http.o; \
-	  (cd compiler && ghc -O1 -threaded -rtsopts "-with-rtsopts=-V0.001 -A64m" -i.:../sol-vm -o ../"$$fresh" Main.hs cbits/fsx.o cbits/vecgpu.o cbits/handjit.o cbits/native_git.o cbits/native_archive.o cbits/native_host.o cbits/sol_digest.o cbits/sol_http.o $$(cat ../build/native-libs.flags) $(GLLIBS)); \
+	  (cd compiler && ghc -O1 -threaded -rtsopts "-with-rtsopts=-V0.001 -A64m" -i.:../sol-vm -o ../"$$fresh" Main.hs cbits/fsx.o cbits/pixeltint.o $(SOL_METAL_OBJ) cbits/vecgpu.o cbits/handjit.o cbits/native_git.o cbits/native_archive.o cbits/native_host.o cbits/sol_digest.o cbits/sol_http.o $$(cat ../build/native-libs.flags) $(GLLIBS) $(SOL_METAL_LIBS)); \
 	fi; chmod 755 "$$fresh"; mv -f "$$fresh" fpr
 	ln -sf fpr fprc
 endif
@@ -137,7 +148,7 @@ endif
 # equal to -O1).  Without cabal the classic ghc path builds each level
 # into its own build/ghc-* dir for the same reason.
 .PHONY: fpr-dev fprmeta
-fpr-dev: $(FPR_HOST_STAMP) $(FPR_COMPILER_HS) compiler/cbits/*.c fp-risc.cabal Makefile
+fpr-dev: $(FPR_HOST_STAMP) $(FPR_COMPILER_HS) compiler/cbits/*.c $(SOL_PIXEL_SRC) fp-risc.cabal Makefile
 	@set -e; mkdir -p build; fresh=$$(mktemp ./.fpr.tmp.XXXXXX); trap 'rm -f "$$fresh"' 0; \
 	if command -v cabal >/dev/null 2>&1; then \
 	  $(NATIVE_PKG_ENV) cabal build exe:fpr --project-file=cabal.project.dev -f dev --builddir=dist-dev; \
@@ -145,6 +156,7 @@ fpr-dev: $(FPR_HOST_STAMP) $(FPR_COMPILER_HS) compiler/cbits/*.c fp-risc.cabal M
 	else \
 	  mkdir -p build/ghc-dev; \
 	  gcc -c compiler/cbits/fsx.c -o build/ghc-dev/fsx.o; \
+	  $(call compile_pixels,build/ghc-dev); \
 	  gcc -c compiler/cbits/vecgpu.c -o build/ghc-dev/vecgpu.o; \
 	  gcc -c compiler/cbits/handjit.c -o build/ghc-dev/handjit.o; \
 	  $(NATIVE_PKG_ENV) pkg-config --atleast-version=8.4 libcurl; \
@@ -154,13 +166,13 @@ fpr-dev: $(FPR_HOST_STAMP) $(FPR_COMPILER_HS) compiler/cbits/*.c fp-risc.cabal M
 	  gcc -c compiler/cbits/native_host.c -o build/ghc-dev/native_host.o; \
 	  gcc -c compiler/cbits/sol_digest.c -o build/ghc-dev/sol_digest.o; \
 	  gcc $$($(NATIVE_PKG_ENV) pkg-config --cflags libcurl) -c compiler/cbits/sol_http.c -o build/ghc-dev/sol_http.o; \
-	  (cd compiler && ghc -O0 -threaded -rtsopts "-with-rtsopts=-V0.001 -A64m" -i.:../sol-vm -outputdir ../build/ghc-dev -o ../"$$fresh" Main.hs ../build/ghc-dev/*.o $$(cat ../build/native-libs.flags) $(GLLIBS)); \
+	  (cd compiler && ghc -O0 -threaded -rtsopts "-with-rtsopts=-V0.001 -A64m" -i.:../sol-vm -outputdir ../build/ghc-dev -o ../"$$fresh" Main.hs ../build/ghc-dev/*.o $$(cat ../build/native-libs.flags) $(GLLIBS) $(SOL_METAL_LIBS)); \
 	fi; chmod 755 "$$fresh"; mv -f "$$fresh" fpr
 	ln -sf fpr fprc
 
 GHCOPT ?= -O2
 .PHONY: fpr-opt
-fpr-opt: $(FPR_HOST_STAMP) $(FPR_COMPILER_HS) compiler/cbits/*.c fp-risc.cabal Makefile
+fpr-opt: $(FPR_HOST_STAMP) $(FPR_COMPILER_HS) compiler/cbits/*.c $(SOL_PIXEL_SRC) fp-risc.cabal Makefile
 	@set -e; mkdir -p build; fresh=$$(mktemp ./.fpr.tmp.XXXXXX); trap 'rm -f "$$fresh"' 0; \
 	if command -v cabal >/dev/null 2>&1; then \
 	  $(NATIVE_PKG_ENV) cabal build exe:fpr --ghc-options="$(GHCOPT)" --builddir=dist-opt$(GHCOPT); \
@@ -168,6 +180,7 @@ fpr-opt: $(FPR_HOST_STAMP) $(FPR_COMPILER_HS) compiler/cbits/*.c fp-risc.cabal M
 	else \
 	  mkdir -p build/ghc$(GHCOPT); \
 	  gcc -c compiler/cbits/fsx.c -o build/ghc$(GHCOPT)/fsx.o; \
+	  $(call compile_pixels,build/ghc$(GHCOPT)); \
 	  gcc -c compiler/cbits/vecgpu.c -o build/ghc$(GHCOPT)/vecgpu.o; \
 	  gcc -c compiler/cbits/handjit.c -o build/ghc$(GHCOPT)/handjit.o; \
 	  $(NATIVE_PKG_ENV) pkg-config --atleast-version=8.4 libcurl; \
@@ -177,7 +190,7 @@ fpr-opt: $(FPR_HOST_STAMP) $(FPR_COMPILER_HS) compiler/cbits/*.c fp-risc.cabal M
 	  gcc -c compiler/cbits/native_host.c -o build/ghc$(GHCOPT)/native_host.o; \
 	  gcc -c compiler/cbits/sol_digest.c -o build/ghc$(GHCOPT)/sol_digest.o; \
 	  gcc $$($(NATIVE_PKG_ENV) pkg-config --cflags libcurl) -c compiler/cbits/sol_http.c -o build/ghc$(GHCOPT)/sol_http.o; \
-	  (cd compiler && ghc $(GHCOPT) -threaded -rtsopts "-with-rtsopts=-V0.001 -A64m" -i.:../sol-vm -outputdir ../build/ghc$(GHCOPT) -o ../"$$fresh" Main.hs ../build/ghc$(GHCOPT)/*.o $$(cat ../build/native-libs.flags) $(GLLIBS)); \
+	  (cd compiler && ghc $(GHCOPT) -threaded -rtsopts "-with-rtsopts=-V0.001 -A64m" -i.:../sol-vm -outputdir ../build/ghc$(GHCOPT) -o ../"$$fresh" Main.hs ../build/ghc$(GHCOPT)/*.o $$(cat ../build/native-libs.flags) $(GLLIBS) $(SOL_METAL_LIBS)); \
 	fi; chmod 755 "$$fresh"; mv -f "$$fresh" build/fpr-opt
 
 # the compiler with GHC's profiler (late cost centres: the -O1 code, with
@@ -185,7 +198,7 @@ fpr-opt: $(FPR_HOST_STAMP) $(FPR_COMPILER_HS) compiler/cbits/*.c fp-risc.cabal M
 # build/fpr-prof.  tools/compile_profile.py runs it and prints where a
 # compile spends its time and allocation (docs/2026-10-26-COMPILE-TIME-BUDGET.md).
 .PHONY: fpr-prof
-fpr-prof: $(FPR_HOST_STAMP) $(FPR_COMPILER_HS) compiler/cbits/*.c fp-risc.cabal Makefile
+fpr-prof: $(FPR_HOST_STAMP) $(FPR_COMPILER_HS) compiler/cbits/*.c $(SOL_PIXEL_SRC) fp-risc.cabal Makefile
 	@set -e; mkdir -p build; \
 	$(NATIVE_PKG_ENV) cabal build exe:fpr --enable-profiling --profiling-detail=late --builddir=dist-prof; \
 	cp "$$($(NATIVE_PKG_ENV) cabal list-bin fpr --enable-profiling --builddir=dist-prof)" build/fpr-prof

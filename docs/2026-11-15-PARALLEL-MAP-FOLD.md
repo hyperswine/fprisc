@@ -19,6 +19,176 @@ lists already named as unboxing B6
 [priorities](2026-11-09-PERFORMANCE-PRIORITIES.md:354-358)), without
 reviving a global array-backed `List`.
 
+## Hosted implementation, 30 November 2026
+
+Both collection modules expose `parMap f input` and
+`parMapReduce project combine identity input`. Reduction projects and folds
+inside each chunk, then combines partials in input order. The identity must
+work on both sides and the combiner must be associative. For example, a
+maximum that chooses its left operand on equal scores preserves the first
+winning input across chunk boundaries. Floating-point addition can change
+when regrouped. Both APIs require pure, terminating, transferable callbacks.
+The vector operations consume the input.
+
+The hosted runtime grants one group a nonblocking lease. The caller handles
+one contiguous range and reuses pinned actors for the other ranges. Each
+worker closes its receive roots and scratch arena after each job. The lease
+also covers joins. Nested or competing calls run locally. Process-confined
+callers, host-delegated actor planes, single-hart hosts and inputs below
+256 elements take the sequential path.
+
+A dead worker aborts the group. Reaping a failed coordinator also cancels
+its active workers and releases the lease. Subsequent groups replace retired
+workers on demand. Since the actor runtime retains dead handles, reaching
+four retired workers per live hart across the runtime disables new parallel
+groups for the rest of that run. The threshold is checked at group admission.
+The [regression fixture](../tests/base/parmap.fpr) exercises reuse across
+512 batches, root cleanup, coordinator and worker failure, replacement,
+failure saturation, nested maps, ordered reduction and equal-score ties.
+
+The Terra II sibling repository provides `tests/balance/run.py`. It plays
+512 seeded whole matches with the game's planner, action resolution and turn
+rules. It compares the ordered winner, round count and final HQ health for
+every seed across serial and 1/2/4-hart runs, records process peak RSS, and
+uses a separate instrumented build for runtime copy bytes. The timed samples
+include process startup and result output. Raw vector column memcpy traffic
+is outside the runtime deep-copy counter.
+
+Local Apple M4 results, using three process runs per timing median and the
+maximum peak RSS across those runs:
+
+| Execution | Median ms | Peak RSS MiB | Runtime copy bytes |
+| --- | ---: | ---: | ---: |
+| Serial | 46.18 | 4.08 | 17,691,120 |
+| parMap, 1 hart | 46.67 | 4.06 | 17,691,120 |
+| parMap, 2 harts | 26.57 | 4.56 | 17,704,160 |
+| parMap, 4 harts | 20.67 | 5.61 | 17,711,904 |
+
+### Sol CPU workers
+
+Sol implements the same four collection calls. For an eligible call it pins
+one Haskell thread per chunk to a distinct GHC capability. The default budget
+uses the available processors, with one chunk per 128 inputs and a minimum
+of two chunks. An explicit `+RTS -N1 -RTS` forces sequential execution.
+`+RTS -N2 -RTS` and `+RTS -N4 -RTS` cap the group. Sol enables additional
+process-wide RTS capabilities lazily. A process-wide lease keeps nested and
+competing calls local. Failures cancel and join the group before releasing
+the lease. Use `SOL_PAR_TRACE=1` to report dispatched worker counts.
+
+Chunk evaluators have private fuel counters and execute bytecode. Input vector
+rows are copied into independently owned chunks. JIT, GPU and tabling caches
+are excluded from worker evaluation. The effects contract for map callbacks
+also applies to reducers and captured values. Stable ties, ordered strings,
+empty inputs, nested maps and recovery are exercised in
+[solparallel.sol](../tests/std/solparallel.sol).
+
+Run `python3 tests/balance/run.py --sol` in Terra II with sibling FP-RISC
+and QOS checkouts. The runner stages the game modules, adapts native prelude
+argument order and names, and compares every result with a native serial
+reference. Timings exclude the warm-up and include process startup and output.
+The serial and parallel measurements both use the bytecode interpreter.
+
+Across the same 512 seeds on the M4, three-run medians were 11.352 s
+for serial Sol, 11.374 s for one worker, 5.892 s for two, and 3.447 s
+for four. All 512 ordered outcomes matched the native reference in every
+sample. Four workers delivered 3.29 times the serial throughput.
+
+### macOS Metal pixel compute
+
+`Pixel.tint rgb weight pixels` consumes and returns a Sol `Vector Int`.
+Each pixel is an unsigned 32-bit `0xAARRGGBB` value. Alpha is preserved.
+Each RGB channel is rounded to the nearest integer after interpolation
+with the corresponding tint channel using `weight / 255`. The endpoints
+preserve the original RGB or replace it entirely. Invalid weights, colors
+and pixels raise errors. The compiled CPU path is the default.
+`SOL_METAL=metal` requires successful Metal dispatch for nonempty inputs.
+
+The Darwin backend caches a compute pipeline and queue, packs the VM's
+64-bit integer column into a shared 32-bit buffer, dispatches, waits, and
+unpacks into the consumed column. The kernel uses integer arithmetic
+throughout. The existing F64 GLSL tier keeps its own dispatch policy.
+To reproduce the benchmark run both commands from FP-RISC:
+
+```sh
+SOL_METAL=cpu ./fpr sol tests/bench/parmap/pixels.sol
+SOL_METAL=metal ./fpr sol tests/bench/parmap/pixels.sol
+```
+
+An optional file argument accepts raw RGBA bytes and checks every output
+pixel against the Sol scalar reference. For the Terra II sample, concatenate
+the two artworks at their 92 by 56 plate resolution:
+
+```sh
+for art in ../terra-ii/art/cards/*.png; do
+  ffmpeg -loglevel error -i "$art" -vf scale=92:56 -pix_fmt rgba -f rawvideo pipe:1
+done > /tmp/terra-card-art.rgba
+SOL_METAL=metal ./fpr sol tests/bench/parmap/pixels.sol /tmp/terra-card-art.rgba
+```
+
+Six alternating CPU and forced-Metal runs on the M4 measured the following
+medians, including validation, packing, GPU synchronization and unpacking.
+Small fixtures warm the pipeline before timing.
+
+| Input | Pixels | CPU µs | Metal µs |
+| --- | ---: | ---: | ---: |
+| One plate-sized vector | 5,152 | 8.5 | 548 |
+| Actual convoy and recon artwork | 10,304 | 19.1 | 698 |
+| 64 plate-sized vectors in one batch | 329,728 | 332 | 823 |
+| Large batch | 1,048,576 | 1,063 | 1,531 |
+| Large batch | 4,194,304 | 4,255 | 4,617 |
+
+Every artwork pixel matched the scalar reference. The measured single-pass
+tint keeps CPU dispatch as the default across these sizes.
+
+## Initial one-shot benchmark, 30 November 2026
+
+Import `std/vector` or `std/list` and call `Vector.parMap f v` or
+`List.parMap f xs`. Both preserve input order. The caller supplies a pure,
+terminating callback with message-transferable captures and results. The
+native API is marked unsafe and does not certify these callback properties.
+Sol uses its sequential operations. The hosted prototype also runs locally
+with one live hart, below 256 elements, when another map owns the worker
+budget, or when a loaded image delegates actors to its host.
+
+On hosted Base the caller maps one chunk. One-shot workers on other harts map
+the remaining chunks. A nonblocking claim covers at most the live hart count
+with a provisional grain of 128 elements. Each reply is joined by its sender.
+A list worker receives a detached prefix through its copied entry closure.
+A vector worker receives independent columns through the existing
+copy-and-consume message path. The caller retains the shortened input
+handle and appends the mapped chunks in index order. A worker's result is
+copied before its storage is reclaimed.
+
+The benchmark in [tests/bench/parmap/map.fpr](../tests/bench/parmap/map.fpr)
+checks every result against sequential mapping outside the timed interval.
+These are local Apple M4 medians from five uninstrumented runs after one
+warm-up per setting, with 4,096 integer elements. The expensive callback
+performs 2,048 modular arithmetic iterations per element.
+
+| Live harts | List.map, ms | List.parMap, ms | Vec.map, ms | Vector.parMap, ms |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 49.82 | 49.79 | 49.72 | 49.86 |
+| 2 | 49.98 | 25.08 | 49.83 | 24.96 |
+| 4 | 49.91 | 14.25 | 49.57 | 14.15 |
+
+At one iteration per element on four harts, list mapping took 28 µs
+sequentially and 243 µs in parallel. Vector mapping took 43 µs and 59 µs.
+The element-count threshold alone cannot predict the crossover.
+
+A separate `FPR_COST_PROBE=1` build with `FPR_COST_REPORT=1` reported
+0 / 502,976 / 759,744 runtime copy bytes at 1 / 2 / 4 harts for the whole
+benchmark executable (both collections, both input sizes and callback costs).
+This counter measures runtime deep-copy traffic and excludes raw column
+memcpy operations. A separate macOS time run reported peak process RSS of
+4.30 / 5.52 / 6.03 MiB at the same hart counts. Peak live heap has not
+been measured.
+
+This initial benchmark used ordinary short-lived actors. The runtime retains their
+dead handles, so repeated maps in a long-running service need worker reuse
+or a different task lifetime before rollout. A compiler-checked callback
+contract and cost-aware dispatch remain open. Zero-copy vector ownership
+transfer, VLists and parallel folds are later work.
+
 ## Goal
 
 Two related intents, in one page because they compose:

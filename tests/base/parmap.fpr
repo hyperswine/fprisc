@@ -1,0 +1,79 @@
+unsafe base.
+L = use "std/list".
+V = use "std/vector".
+shift k x = {i=x + k, original=x}.
+check yes why = if yes then Unit else error "parMap: {why}".
+sizes Nil = Unit.
+sizes (n :: ns) =
+  xs = L.range 0 (n - 1);
+  expected = L.map (shift 7) xs;
+  ls = L.parMap (shift 7) xs;
+  vs = Vec.toList (V.parMap (shift 7) (Vec.iota n));
+  _ = check (ls == expected and vs == expected and L.length xs == n) "order/length";
+  sizes ns.
+withNested x = if x == 0 then L.sum (L.parMap (fn i -> i) (L.range 1 512)) else x.
+failOnFirst x = if x == 0 then error "element failed" else x.
+broken self = L.parMap failOnFirst (L.range 0 511).
+best a b = if a.score >= b.score then a else b.
+score x = {score=x % 11, index=x}.
+marks x = if x % 128 == 0 then "[{x}]" else "".
+reduceCases n =
+  xs = L.range 0 (n - 1);
+  concat = fn a b -> "{a}{b}";
+  expected = L.fold (fn acc x -> concat acc (marks x)) "" xs;
+  _ = check (L.parMapReduce marks concat "" xs == expected) "list ordered reduction";
+  _ = check (V.parMapReduce marks concat "" (Vec.iota n) == expected) "vector ordered reduction";
+  zero = {score=0 - 1,index=0 - 1};
+  winner = L.fold (fn acc x -> best acc (score x)) zero xs;
+  _ = check (L.parMapReduce score best zero xs == winner) "list stable maximum";
+  check (V.parMapReduce score best zero (Vec.iota n) == winner) "vector stable maximum".
+# Worker identities are test instrumentation. Successive batches share the pool.
+participants u = L.unique (L.parMap (fn x -> myself x) (L.range 0 1023)).
+repeatPool baseline n = if n == 0 then Unit else
+  _ = Sys.arena (fn u -> check (participants u == baseline) "pool actors changed");
+  repeatPool baseline (n - 1).
+freeKiB u = case Sys.memInfo 0 of total :: free :: rest -> free | _ -> error "missing memory report".
+settleRoots n = if arcLive 0 == 0 then Unit else if n == 0 then error "worker roots retained" else
+  _ = Sys.sleepUs 50; settleRoots (n - 1).
+brokenOwner self = L.parMap (fn x -> if x == 511 then error "local chunk failed" else x) (L.range 0 511).
+repeatFailure me n = if n == 0 then Unit else
+  dying = spawn broken;
+  _ = case receiveFromRes me dying of Err why -> Unit | Ok msg -> error "expected failure";
+  repeatFailure me (n - 1).
+main =
+  baseline = participants Unit;
+  _ = repeatPool baseline 8;
+  _ = settleRoots 2000;
+  before = freeKiB Unit;
+  _ = repeatPool baseline 512;
+  _ = settleRoots 2000;
+  retained = before - freeKiB Unit;
+  _ = check (retained < 2048) "worker memory grew by 2 MiB";
+  _ = print "pool reuse: 512 batches, {retained} KiB retained";
+  _ = reduceCases 0;
+  _ = reduceCases 1;
+  _ = reduceCases 1027;
+  _ = sizes [0,1,127,255,256,513,1027];
+  floats = V.parMap (fn i -> {p={x=F64.ofInt i,y=1.5}, k=i}) (Vec.iota 513);
+  values = Vec.toList (V.parMap (fn r -> F64.toInt (r.p.x + r.p.y)) floats);
+  _ = check (values == L.map (fn i -> i + 1) (L.range 0 512)) "float layouts";
+  names = V.parMap (fn x -> "row-{x}") (Vec.iota 513);
+  _ = check (Vec.toList names == L.map (fn x -> "row-{x}") (L.range 0 512)) "boxed result lifetime";
+  nested = L.parMap withNested (L.range 0 511);
+  _ = check (nested == (131328 :: L.range 1 511)) "nested maps";
+  me = myself 0;
+  _ = send me 73;
+  dying = spawn broken;
+  _ = case receiveFromRes me dying of Err why -> Unit | Ok msg -> error "worker failure lost";
+  _ = check (receiveFrom me me == 73) "unrelated message consumed";
+  owner = spawn brokenOwner;
+  _ = case receiveFromRes me owner of Err why -> Unit | Ok msg -> error "owner failure lost";
+  # Death notification precedes reaping. Allow the owner cleanup to release the lease.
+  _ = Sys.sleepUs 10000;
+  # Instrumentation only: sample the executing hart to catch a sequential stub.
+  harts = V.parMap (fn x -> hartId x) (Vec.iota 1024) |> Vec.toList;
+  _ = check (L.length (L.unique harts) == Int.min 8 (Sys.harts Unit)) "worker placement";
+  _ = repeatFailure me 24;
+  fallback = participants Unit;
+  _ = check (L.length fallback == 1) "retired worker handle bound";
+  print "parallel maps agree".

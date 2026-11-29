@@ -1,3 +1,4 @@
+{-# LANGUAGE RankNTypes #-}
 {-# LANGUAGE ScopedTypeVariables #-}
 -- Owned byte pipelines. No shell interpretation; captures have explicit caps.
 module Sol.Process where
@@ -102,11 +103,20 @@ failWith reason stage channel limit = throwIO (Failure reason stage channel limi
 -- A worker group joins all I/O tasks on failure/cancellation. Pipe endpoints
 -- are closed only after these workers release their Handle locks.
 concurrently :: forall a. [IO a] -> IO [a]
-concurrently actions = mask $ \restore -> do
+concurrently = concurrentlyWith False
+
+-- CPU chunks occupy distinct capabilities. Pipe pumps use ordinary threads.
+concurrentlyOnCapabilities :: [IO a] -> IO [a]
+concurrentlyOnCapabilities = concurrentlyWith True
+
+concurrentlyWith :: forall a. Bool -> [IO a] -> IO [a]
+concurrentlyWith pinned actions = mask $ \restore -> do
   completed <- newChan
   workers <- forM (zip [0..] actions) $ \(i, action) -> do
     joined <- newEmptyMVar
-    tid <- forkIOWithUnmask $ \unmask ->
+    let startWorker :: ((forall x. IO x -> IO x) -> IO ()) -> IO ThreadId
+        startWorker = if pinned then forkOnWithUnmask i else forkIOWithUnmask
+    tid <- startWorker $ \unmask ->
       ((try (unmask action) :: IO (Either SomeException a)) >>= writeChan completed . (,) i)
         `finally` putMVar joined ()
     pure (tid, joined)

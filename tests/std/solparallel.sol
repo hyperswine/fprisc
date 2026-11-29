@@ -1,0 +1,30 @@
+unsafe program.
+L = use "std/list".
+V = use "std/vector".
+choose a b = if a.score >= b.score then a else b.
+score x = {score=x % 11,index=x}.
+mark x = if x % 128 == 0 then "[{x}]" else "".
+join a b = "{a}{b}".
+nested x = if x == 0 then L.sum (L.parMap (fn y -> y) (L.range 1 256)) else x.
+check pass = if pass then Unit else error "parallel collection mismatch".
+failWorker self =
+  _ = L.parMap (fn x -> if x == 130 then error "parallel callback failed" else x) (L.range 0 1026);
+  Unit.
+main =
+  xs = L.range 0 1026;
+  _ = check (L.parMap nested xs == L.map nested xs);
+  _ = check (Vec.toList (V.parMap nested (Vec.fromList xs)) == L.map nested xs);
+  z = {score=0 - 1,index=0 - 1};
+  _ = check (L.parMapReduce score choose z xs == score 10);
+  _ = check (V.parMapReduce score choose z (Vec.fromList xs) == score 10);
+  _ = check (L.parMapReduce mark join "" xs == V.parMapReduce mark join "" (Vec.fromList xs));
+  _ = check (V.parMapReduce mark join "" (Vec.fromList []) == "");
+  _ = check (L.parMapReduce mark join "" [] == "");
+  case args Unit of
+    ["fail"] -> _ = L.parMap (fn x -> if x == 130 then error "parallel callback failed" else x) xs; Unit
+  | ["recover"] ->
+      dying = spawn failWorker;
+      _ = case receiveFromRes (myself 0) dying of Err why -> Unit | Ok msg -> error "missing failure";
+      _ = check (V.parMapReduce score choose z (Vec.fromList xs) == score 10);
+      print "Sol parallel recovered"
+  | _ -> print "Sol parallel collections agree".

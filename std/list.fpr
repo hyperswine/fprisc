@@ -360,3 +360,11 @@ each : (a -> b) -> List a -> Unit .
 each f xs = eachGo f xs.
 eachGo : (a -> b) -> (xs : List a | measure xs) -> Unit .
 eachGo f xs = case xs of Nil -> Unit | x :: r -> _ = f x; eachGo f r.
+
+# Ordered parallel map for pure, transferable callbacks on hosted Base.
+parMap : unsafe (a -> b) -> List a -> List b .
+parMap f xs = parMapList length splitAt (fn chunk -> map f chunk) append xs.
+
+# Ordered chunk reduction. combine must be associative with two-sided identity zero.
+parMapReduce : unsafe (a -> b) -> (b -> b -> b) -> b -> List a -> b .
+parMapReduce project combine zero xs = parMapList length splitAt (fn chunk -> fold (fn acc x -> combine acc (project x)) zero chunk) combine xs.

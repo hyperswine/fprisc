@@ -20,8 +20,10 @@
 --
 -- Anything failing any gate falls to the JIT, which falls to the
 -- interpreter: three tiers, one contract, richer discharge upward.
-module Sol.Gpu (GpuCtx, initGPU, gpuMinLen, glslOfFn, gpuMapF64) where
+module Sol.Gpu (GpuCtx, initGPU, gpuMinLen, glslOfFn, gpuMapF64, pixelTint) where
 
+import Data.Int (Int64)
+import Data.Word (Word32)
 import Data.IORef
 import qualified Data.Map.Strict as M
 import Foreign.C.String (CString, withCString)
@@ -143,3 +145,6 @@ gpuMapF64 _ src us xs = do
           if r /= 0
             then pure Nothing
             else Just <$> peekArray n pout
+
+foreign import ccall safe "sol_pixel_tint" pixelTint
+  :: Ptr Int64 -> C.CSize -> Word32 -> Word32 -> C.CInt -> IO C.CInt

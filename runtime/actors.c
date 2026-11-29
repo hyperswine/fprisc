@@ -1059,12 +1059,32 @@ static void release_host_resources(acb_t *a) {
   }
 }
 
+/* A parallel map owns the extra harts for one fork/join. Nested and
+ * concurrent callers run locally instead of waiting for a worker slot. */
+static acb_t *par_owner;
+/* Only the lease owner accesses these slots. Its reaper takes over after
+ * running clears. Release/acquire on the lease publishes both tables. */
+static acb_t *par_workers[FPR_NHARTS];
+static unsigned char par_used[FPR_NHARTS];
+/* Dead actor identities remain valid runtime handles. Limit replacements
+ * after exceptional batches as well as live workers during healthy use. */
+static uw par_retired;
+#define PAR_RETIRED_PER_HART 4
+static void par_abort_workers(void);
+static void par_release(acb_t *owner) {
+  __atomic_compare_exchange_n(&par_owner, &owner, 0, 0, __ATOMIC_RELEASE, __ATOMIC_RELAXED);
+}
+
 static void reap(acb_t *a) {
   if (__atomic_load_n(&a->running, __ATOMIC_ACQUIRE)) return;
   uint32_t expected = 0;
   if (!__atomic_compare_exchange_n(&a->reaping, &expected, 1, 0,
                                    __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) return;
   if (!a->stack) return;
+  if (__atomic_load_n(&par_owner, __ATOMIC_ACQUIRE) == a) {
+    par_abort_workers();
+    par_release(a);
+  }
   mem_cancel(a);
   send_cancel(a);
   if (a->inbox_max_messages) { /* wait for an already publishing producer */
@@ -3123,6 +3143,10 @@ static acb_t ended_acb;
 V fpr_ended_actor(void) { return (V)&ended_acb; }
 
 void fpr_actors_init(void) { /* hart 0, before fpr_smp_go */
+  par_owner = 0;
+  par_retired = 0;
+  __builtin_memset(par_workers, 0, sizeof par_workers);
+  __builtin_memset(par_used, 0, sizeof par_used);
   fpr_irq_hart = fpr_live_harts - 1; /* interrupts belong to the last hart */
   for (uw i = 0; i < fpr_live_harts; i++) hal_timer_park(i);
   main_acb.tid = T_ACTOR;
@@ -4461,6 +4485,7 @@ static V a_yield(V me) {
   return V_UNIT;
 }
 
+static V kill_native_actor(acb_t *a);
 static V a_kill(V av) {
   if (ISINT(av) || TID(av) != T_ACTOR) fpr_trap("kill: target is not an actor");
   acb_t *a = (acb_t *)av;
@@ -4477,6 +4502,10 @@ static V a_kill(V av) {
    * system's, another program's are not its to end) */
   if (fpr_hart()->current && a->pid != fpr_hart()->current->pid)
     fpr_confined_refuse("kill (an actor outside the program)");
+  return kill_native_actor(a);
+}
+
+static V kill_native_actor(acb_t *a) {
   if (a != fpr_hart()->current && !a->why[0]) why_set(a, "killed"); /* its own failure, if racing, says more */
   if (single_scheduler()) fpr_hart()->bl_ordered_ready = 0;
   uint32_t st = __atomic_load_n(&a->var, __ATOMIC_ACQUIRE);
@@ -4533,6 +4562,73 @@ FPR_FN(fpr_g_Sys_x2emailboxDeferredBytes, mailbox_deferred, 1);
 
 static V g_hart_id(V d) { (void)d; return TAG((sw)fpr_hart()->id); }
 static V g_harts(V d) { (void)d; return TAG((sw)fpr_live_harts); }
+
+static V par_claim(V size) {
+  /* A local lease is meaningful only when this runtime owns the actors. */
+  if (fpr_plane_actors || fpr_current_pid() != 0 || fpr_live_harts < 2 || UNTAG(size) < 256) return TAG(1);
+  acb_t *none = 0;
+  if (!__atomic_compare_exchange_n(&par_owner, &none, fpr_hart()->current, 0,
+                                   __ATOMIC_ACQUIRE, __ATOMIC_RELAXED)) return TAG(1);
+  if (par_retired >= PAR_RETIRED_PER_HART * fpr_live_harts) {
+    par_release(fpr_hart()->current);
+    return TAG(1);
+  }
+  uw chunks = (uw)UNTAG(size) / 128;
+  return TAG((sw)(chunks < fpr_live_harts ? chunks : fpr_live_harts));
+}
+static V par_worker(V slot, V entry) {
+  uw hart = (uw)UNTAG(slot);
+  if (hart >= fpr_live_harts || fpr_hart()->current != __atomic_load_n(&par_owner, __ATOMIC_ACQUIRE))
+    fpr_trap("parMap: invalid worker lease");
+  if (par_used[hart]) fpr_trap("parMap: repeated worker slot");
+  acb_t *w = par_workers[hart];
+  if (!w || __atomic_load_n(&w->var, __ATOMIC_ACQUIRE) == ST_DEAD) {
+    if (w) ++par_retired;
+    par_workers[hart] = w = (acb_t *)spawn_on(hart, entry, 1);
+  }
+  par_used[hart] = 1;
+  return (V)w;
+}
+static void par_abort_workers(void) {
+  for (uw i = 0; i < fpr_live_harts; ++i) {
+    if (par_used[i]) {
+      acb_t *w = par_workers[i];
+      ++par_retired;
+      par_workers[i] = 0;
+      par_used[i] = 0;
+      (void)kill_native_actor(w);
+    }
+  }
+}
+static V par_abort(V ignored) {
+  (void)ignored;
+  if (fpr_hart()->current == __atomic_load_n(&par_owner, __ATOMIC_ACQUIRE)) {
+    par_abort_workers();
+    par_release(fpr_hart()->current);
+  }
+  return V_UNIT;
+}
+static V par_health(V ignored) {
+  (void)ignored;
+  if (fpr_hart()->current != __atomic_load_n(&par_owner, __ATOMIC_ACQUIRE)) return OK_UNIT;
+  for (uw i = 0; i < fpr_live_harts; ++i)
+    if (par_used[i] && __atomic_load_n(&par_workers[i]->var, __ATOMIC_ACQUIRE) == ST_DEAD)
+      return dead_of(par_workers[i]);
+  return OK_UNIT;
+}
+FPR_FN(fpr_g_Par_x2eworker, par_worker, 2);
+FPR_FN(fpr_g_Par_x2eabort, par_abort, 1);
+FPR_FN(fpr_g_Par_x2ehealth, par_health, 1);
+static V par_finish(V ignored) {
+  (void)ignored;
+  if (fpr_hart()->current == __atomic_load_n(&par_owner, __ATOMIC_ACQUIRE)) {
+    __builtin_memset(par_used, 0, sizeof par_used);
+    par_release(fpr_hart()->current);
+  }
+  return V_UNIT;
+}
+FPR_FN(fpr_g_Par_x2eclaim, par_claim, 1);
+FPR_FN(fpr_g_Par_x2efinish, par_finish, 1);
 
 /* scheduler introspection + tuning (docs/2026-10-02-SCHED-MODEL.md) */
 static V g_sched_tau(V d) { (void)d; return TAG((sw)__atomic_load_n(&g_tau, __ATOMIC_RELAXED)); }

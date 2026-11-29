@@ -792,3 +792,83 @@ par2 h f a g b =
           Ok ra -> owned = keep ra; _ = drop message; (owned, rb)
         | Err why -> error "par2 worker: {why}")
     | Err why -> error "par2 worker: {why}".
+
+# Shared fork/join protocol. Only one group claims extra harts at a time.
+# Callbacks must be pure and their captures and results message-transferable.
+Par.claim : Int -> Int .
+Par.finish : Unit -> Unit .
+
+Par.worker : Int -> (Int -> Unit) -> Int .
+Par.abort : Unit -> Unit .
+Par.health : Unit -> Result Unit String .
+
+# Each request carries a reply address, a chunk function, and its input.
+# Sys.loop releases the message root and the worker's scratch each turn.
+parMapService self = _ = Sys.loop Unit (parMapTurn self); Unit.
+parMapTurn self state = (parent, chunkFn, chunk) = receive self; _ = parMapReply parent chunkFn chunk Unit; (True, Unit).
+parMapSubmitted result worker =
+  case result of
+      Ok u -> worker
+    | Err why -> _ = Par.abort Unit; error "parMap admission: {why}".
+parMapAnswer : unsafe Int -> Int -> a .
+parMapAnswer me worker = case receiveFromNow me worker of
+    Ok msg -> value = keep msg; _ = drop msg; value
+  | Err why -> (if why == "empty" then (case Par.health Unit of
+         Ok u -> _ = Sys.sleepUs 50; parMapAnswer me worker
+       | Err reason -> _ = Par.abort Unit; error "parMap worker: {reason}")
+     else _ = Par.abort Unit; error "parMap worker: {why}").
+parMapReply parent chunkFn chunk u = case send parent (chunkFn chunk) of
+    Ok v -> Unit
+  | Err why -> error "parMap reply: {why}".
+parMapHart offset = (hartId 0 + offset) % Sys.harts Unit.
+
+parMapList length splitAt mapChunk append xs | Sys.harts Unit == 1 = mapChunk xs.
+parMapList length splitAt mapChunk append xs =
+  n = length xs;
+  lanes = Par.claim n;
+  if lanes < 2 then mapChunk xs else
+    result = parListChunks splitAt mapChunk append (myself 0) xs n lanes (parMapHart 1) Nil;
+    _ = Par.finish Unit;
+    result.
+
+parListChunks splitAt mapChunk append me xs n lanes offset jobs =
+  if lanes == 1 then parListJoin append me jobs (mapChunk xs) else
+    count = n / lanes;
+    (chunk, rest) = splitAt count xs;
+    worker = Par.worker offset parMapService;
+    _ = parMapSubmitted (send worker (me, mapChunk, chunk)) worker;
+    parListChunks splitAt mapChunk append me rest (n - count) (lanes - 1) ((offset + 1) % Sys.harts Unit) (worker :: jobs).
+parListJoin append me Nil tail = tail.
+parListJoin append me (worker :: jobs) tail = parListJoin append me jobs (append (parMapAnswer me worker) tail).
+
+Par.splitTail : Int -> Vector a -> (Vector a, Vector a) .
+
+# Consume the input. Each worker maps a detached contiguous range, and the
+# caller maps the first range. The prototype pays normal message copy costs.
+parMapVector : unsafe (a -> b) -> Vector a -> Vector b .
+parMapVector f v = parVectorRun (fn input -> Vec.map f input) parVectorAppend v.
+parVectorAppend output chunk =
+  (next, consumed) = Vec.fold (fn dst x -> Vec.push x dst) output chunk;
+  _ = Vec.free consumed;
+  next.
+
+parVectorRun : unsafe (Vector a -> b) -> (b -> b -> b) -> Vector a -> b .
+parVectorRun chunkFn join v =
+  (n, input) = Vec.len v;
+  lanes = Par.claim n;
+  if lanes < 2 then chunkFn input else
+    result = parVectorChunks chunkFn join (myself 0) input n lanes (parMapHart 1) Nil;
+    _ = Par.finish Unit;
+    result.
+
+parVectorChunks : unsafe (Vector a -> b) -> (b -> b -> b) -> Int -> Vector a -> Int -> Int -> Int -> List Int -> b .
+parVectorChunks chunkFn join me v n lanes offset jobs =
+  if lanes == 1 then parVectorJoin join me jobs (chunkFn v) else
+    count = n / lanes;
+    (chunk, input) = Par.splitTail count v;
+    worker = Par.worker offset parMapService;
+    _ = parMapSubmitted (sendLinear worker (me, chunkFn, chunk)) worker;
+    parVectorChunks chunkFn join me input (n - count) (lanes - 1) ((offset + 1) % Sys.harts Unit) (worker :: jobs).
+parVectorJoin join me Nil output = output.
+parVectorJoin join me (worker :: jobs) output =
+  parVectorJoin join me jobs (join output (parMapAnswer me worker)).

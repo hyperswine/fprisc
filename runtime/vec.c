@@ -106,7 +106,7 @@ static vec_t *vchk(V v, const char *who) {
  * receiver's copy is its own. */
 static void vfree(vec_t *x); /* fwd */
 static col_t *col_new(void);
-static col_t *col_copy(col_t *c, uw len) {
+static col_t *col_copy(col_t *c, uw off, uw len) {
   if (!len) return col_new();
   uw cap = VL_B0;
   while (cap < len) cap *= 2;
@@ -114,7 +114,7 @@ static col_t *col_copy(col_t *c, uw len) {
   col_t *n = (col_t *)fpr_alloc_bulk(sizeof(col_t) + cap * sizeof(uw));
   n->base = (uw *)(n + 1);
   n->cap = cap;
-  __builtin_memcpy(n->base, c->base, len * sizeof(uw));
+  __builtin_memcpy(n->base, c->base + off, len * sizeof(uw));
   return n;
 }
 /* the descriptor: a directory of ncols column pointers and ncols kind
@@ -161,22 +161,24 @@ static void vdir_like(vec_t *x, const vec_t *src) {
     for (uw k = 0; k < src->ncols; k++) x->kinds[k] = src->kinds[k];
   }
 }
-static vec_t *vcopy(vec_t *x) {
+static vec_t *vcopy_range(vec_t *x, uw off, uw len) {
   vec_t *n = (vec_t *)fpr_alloc_object_bulk(sizeof(vec_t));
   n->tid = T_VEC;
   n->var = (uint32_t)VREP(x); /* rc 0: sole owner */
-  n->len = x->len; n->eltid = x->eltid; n->elvar = x->elvar;
+  n->len = len; n->eltid = x->eltid; n->elvar = x->elvar;
   n->ncols = 0; n->kinds = 0; n->cols = 0;
   vshape_like(n, x);
   if (x->ncols) {
     vdir_alloc(n, x->ncols);
     for (uw k = 0; k < x->ncols; k++) {
       n->kinds[k] = x->kinds[k];
-      n->cols[k] = x->cols[k] ? col_copy(x->cols[k], x->len) : 0;
+      n->cols[k] = x->cols[k] ? col_copy(x->cols[k], off, len) : 0;
     }
   }
   return n;
 }
+static vec_t *vcopy(vec_t *x) { return vcopy_range(x, 0, x->len); }
+
 /* one owner: writes need no ownership test, release IS the free.
  * vfree no-ops on slab-resident pieces (fpr_free ignores ownerless
  * slabs) and really frees pool-resident ones, so it is the universal
@@ -974,6 +976,18 @@ static V h_blend(V mv, V sv, V dv) {
   vfree(m); vfree(s);
   return (V)d;
 }
+
+/* Copy an independently owned range, preserving nested layouts and boxed
+ * element descriptors. Actor message transport handles transitive ownership. */
+static V par_split_tail(V nv, V vec) {
+  vec_t *x = vchk(vec, "parMap: expected vector");
+  uw n = (uw)UNTAG(nv);
+  if (n > x->len) fpr_trap("parMap: invalid chunk length");
+  vec_t *tail = vcopy_range(x, x->len - n, n);
+  x->len -= n;
+  return mktup2((V)tail, vec);
+}
+FPR_FN(fpr_g_Par_x2esplitTail, par_split_tail, 2);
 
 /* slice: fresh copy of [off, off+n) (0-based); original threads back */
 static V h_slice(V ov, V nv, V vec) {

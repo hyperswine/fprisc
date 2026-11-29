@@ -36,10 +36,13 @@ import qualified Sol.Process as Process
 import qualified Sol.Digest as Digest
 import qualified Sol.Format as Format
 import qualified Sol.Http as Http
-import Control.Monad (forM, forM_, when)
+import Control.Monad (foldM, forM, forM_, when)
 import Data.List (minimumBy)
 import Data.Ord (comparing)
 import GHC.Clock (getMonotonicTime)
+import GHC.Environment (getFullArgs)
+import GHC.Conc (getNumProcessors)
+import Data.List (isPrefixOf)
 import System.Timeout (timeout)
 import Data.Time.Clock.POSIX (getPOSIXTime)
 import Data.Time.Clock (getCurrentTime)
@@ -445,7 +448,7 @@ builtinArities =
         ("heapUsed", 1),
         ("Sys.poolReset", 1), ("Sys.mtime", 1), ("Sys.uptimeMs", 1), ("Sys.sleepUs", 1), ("Sys.logAt", 2), ("Sys.memStats", 1), ("Sys.memInfo", 1), ("Sys.loop", 2),
         ("use", 1), ("run", 2), ("View.serve", 5), ("View.live", 5), ("View.liveApp", 6),
-        ("Vec.new", 1), ("Vec.range", 2), ("Vec.mmul", 5), ("Vec.push", 2), ("Vec.len", 1), ("Vec.get", 2),
+        ("Pixel.tint", 3), ("SolPar.listRun", 3), ("SolPar.vectorRun", 3), ("Vec.new", 1), ("Vec.range", 2), ("Vec.mmul", 5), ("Vec.push", 2), ("Vec.len", 1), ("Vec.get", 2),
         ("Vec.set", 3), ("Vec.pack", 3), ("Vec.map", 2), ("Vec.filter", 2), ("Vec.fold", 3),
         ("Vec.toList", 1), ("Vec.fromList", 1), ("Vec.free", 1),
         ("Vec.zipAdd", 2), ("Vec.zipSub", 2), ("Vec.zipMul", 2), ("Vec.dot", 2), ("Vec.scale", 2),
@@ -468,8 +471,78 @@ builtinCall env g args
   | g == "View.serve" = viewServe env args
   | g == "View.live" = viewLive env args
   | g == "View.liveApp" = viewLiveApp env args
+  | g == "SolPar.vectorRun" || g == "SolPar.listRun" = parallelChunks env args
   | S.member g actorNames = actorCall env g args
   | otherwise = vecCall env g args
+
+-- A nonblocking lease bounds simultaneous chunks across actors and nested calls.
+{-# NOINLINE parallelLease #-}
+parallelLease :: MVar ()
+parallelLease = unsafePerformIO (newMVar ())
+
+-- Respect an explicit RTS capability budget, including -N1. With the
+-- normal single-capability startup, enable extra cores only on a real batch.
+{-# NOINLINE parallelBudget #-}
+parallelBudget :: Int
+parallelBudget = unsafePerformIO $ do
+  args <- getFullArgs
+  defaults <- maybe [] words <$> lookupEnv "GHCRTS"
+  let flags _ [] = []
+      flags _ ("--RTS":_) = []
+      flags _ ("+RTS":xs) = flags True xs
+      flags _ ("-RTS":xs) = flags False xs
+      flags active (x:xs) = [x | active] ++ flags active xs
+  if any ("-N" `isPrefixOf`) (defaults ++ flags False args)
+    then Control.Concurrent.getNumCapabilities
+    else getNumProcessors
+
+parallelChunks :: VMEnv -> [Value] -> IO Value
+parallelChunks env [chunkFn, join, input] = do
+  let caps = parallelBudget
+      serial = apply env chunkFn input
+  if caps <= 1 then serial else mask $ \restore -> do
+    lease <- Control.Concurrent.tryTakeMVar parallelLease
+    case lease of
+      Nothing -> restore serial
+      Just () -> restore (dispatch caps serial) `finally` putMVar parallelLease ()
+  where
+    dispatch caps serial = do
+      (count, pieces) <- case input of
+        VVec vec -> do
+          n <- lenVec vec
+          pure (n, \ranges -> [do v@(VVec dst) <- newVec
+                                  mapM_ (\i -> getVec vec i >>= pushVec dst) [start..start+size-1]
+                                  pure v | (start,size) <- ranges])
+        _ -> do
+          let unpack (VData t 1 [x,xs]) | t == listT = x : unpack xs
+              unpack (VData t 0 []) | t == listT = []
+              unpack _ = error "SolPar: malformed list"
+              pack = foldr (\x xs -> VData listT 1 [x,xs]) (VData listT 0 [])
+              split [] _ = []
+              split ((_,size):rs) xs = let (prefix,suffix) = splitAt size xs
+                                        in pure (pack prefix) : split rs suffix
+              values = unpack input
+          pure (length values, \rs -> split rs values)
+      let lanes = min caps (count `div` 128)
+      if lanes < 2 then serial else do
+        active <- Control.Concurrent.getNumCapabilities
+        when (active < lanes) (Control.Concurrent.setNumCapabilities lanes)
+        let cuts = [i * count `div` lanes | i <- [0..lanes]]
+            ranges = zipWith (\a b -> (a,b-a)) cuts (drop 1 cuts)
+            worker piece = do
+              fuel <- newIORef fuelQuantum
+              preempts <- newIORef 0
+              -- The JIT, GPU context and tabling caches have mutable state.
+              let local = env { vmFuel = fuel, vmPreempts = preempts, vmJit = Nothing,
+                                vmGpu = Nothing, vmTab = Nothing }
+              piece >>= apply local chunkFn
+        trace <- lookupEnv "SOL_PAR_TRACE"
+        when (trace == Just "1") $ hPutStrLn stderr ("[sol parallel] workers=" ++ show lanes)
+        results <- Process.concurrentlyOnCapabilities (map worker (pieces ranges))
+        case results of
+          x:xs -> foldM (\a b -> apply env join a >>= \f -> apply env f b) x xs
+          [] -> vmPanic "SolPar: empty group"
+parallelChunks _ _ = vmPanic "SolPar: invalid arguments"
 
 -- ---- gen_view: the MVU web behavior (Web.hs owns the transport) -------------
 viewServe :: VMEnv -> [Value] -> IO Value
@@ -1100,6 +1173,26 @@ vecCall env name args = case (name, args) of
   -- interpreted bytecode and dominates ML-scale pipelines; range + a
   -- JIT/GPU map is the fast spelling of "generate n samples"
   ("Vec.range", [VInt lo, VInt hi]) -> vecRange (fromIntegral lo) (fromIntegral hi)
+  ("Pixel.tint", [VInt tint, VInt weight, v@(VVec r)]) -> do
+    when (tint < 0 || tint > 0xffffff || weight < 0 || weight > 255) $
+      vmPanic "Pixel.tint: expected RGB24 tint and weight 0..255"
+    st <- readIORef r
+    selected <- lookupEnv "SOL_METAL"
+    mode <- case selected of
+      Nothing -> pure 0
+      Just "cpu" -> pure 0
+      Just "metal" -> pure 2
+      _ -> vmPanic "SOL_METAL must be cpu or metal"
+    case (vLen st, vCols st, vRep st) of
+      (0, _, _) -> pure v
+      (n, [CI _ fp], RScalar KInt) -> do
+        status <- withForeignPtr fp $ \ptr ->
+          Gpu.pixelTint ptr (fromIntegral n) (fromIntegral tint) (fromIntegral weight) mode
+        case status of
+          -2 -> vmPanic "Pixel.tint: expected unsigned 32-bit pixels"
+          -1 -> vmPanic "Pixel.tint: Metal dispatch unavailable or failed"
+          _ -> pure v
+      _ -> vmPanic "Pixel.tint: expected unsigned 32-bit pixels"
   ("Vec.push", [x, VVec r]) -> pushVec r x >> pure (VVec r)
   ("Vec.len", [VVec r]) -> do n <- lenVec r; pure (VData 4 0 [VInt (fromIntegral n), VVec r])
   ("Vec.get", [VInt i, VVec r]) -> do
