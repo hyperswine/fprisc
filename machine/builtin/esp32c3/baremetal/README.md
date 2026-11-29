@@ -1,13 +1,16 @@
 # ESP32-C3 bare-metal RAM self-check
 
-From the repository root, build the compiler with `make fpr`. Put CMake,
-the RV32 Espressif GCC cross-compiler and esptool 4.x on PATH. Use the
-Python interpreter that has esptool installed for the hardware check.
+From the repository root, build the compiler with `make fpr`. Put CMake
+and the RV32 Espressif GCC cross-compiler on PATH, and source ESP-IDF's
+`export.sh` for esptool 4.x (`esptool.py`), or point ESPTOOL at it.
 
-    machine/builtin/esp32c3/baremetal/build.sh build/c3-baremetal
-    python machine/builtin/esp32c3/baremetal/check.py PORT build/c3-baremetal/selfcheck.bin
+    ./fpr sol machine/builtin/esp32c3/baremetal/build.sol build/c3-baremetal
+    ./fpr sol machine/builtin/esp32c3/baremetal/check.sol PORT build/c3-baremetal/selfcheck.bin
 
-The builder accepts CC and ESPTOOL executable overrides. The CMake script
+The builder accepts CC and ESPTOOL executable overrides, and finds the
+repository from the current directory or FPRISC_ROOT. The checker's RAM
+path runs `esptool.py --chip esp32c3 --no-stub load_ram IMAGE` through
+the same ESPTOOL override, then reads the result over the port. The CMake script
 invokes the same Builtin compiler and assembles the same selfcheck.fpr as
 the ESP-IDF port. Inspect selfcheck.map in the build directory for the
 linked objects. Firmware inputs are startup assembly, a polling USB
@@ -26,8 +29,8 @@ Verified on the physical C3 with GCC 13.2.0 and esptool 4.9.0:
 
 ## BOOT button on the SuperMini
 
-    machine/builtin/esp32c3/baremetal/build.sh build/c3-button button
-    python machine/builtin/esp32c3/baremetal/check.py --button PORT build/c3-button/button.bin
+    ./fpr sol machine/builtin/esp32c3/baremetal/build.sol build/c3-button button
+    ./fpr sol machine/builtin/esp32c3/baremetal/check.sol --button PORT build/c3-button/button.bin
 
 Start with BOOT released. When the checker reports GPIO9 high, hold BOOT
 briefly and release it. The FP-RISC program imports the board definition and
@@ -61,8 +64,8 @@ interrupt setup reported cause 3 and PC 0x40380040 over USB.
 
 ## Flash boot with the existing C3 bootloader
 
-    machine/builtin/esp32c3/baremetal/build.sh build/c3-flash button flash
-    python machine/builtin/esp32c3/baremetal/check.py --flash --button PORT
+    ./fpr sol machine/builtin/esp32c3/baremetal/build.sol build/c3-flash button flash
+    ./fpr sol machine/builtin/esp32c3/baremetal/check.sol --flash --button PORT
 
 The flash build produces button-flash.bin, an ESP32-C3 application image for
 the existing second-stage bootloader. Its descriptor is mapped from flash.
@@ -72,7 +75,7 @@ bootloader RTC watchdog. It waits for the checker to query its identity
 over USB, then runs the timed BOOT check. The checker attaches without
 resetting the board so the same command works after a cold boot.
 
-Use the adjacent ota_slot.py utility to inspect the live selection, back up
+Use the adjacent ota_slot utility to inspect the live selection, back up
 the inactive slot, install button-flash.bin into that slot, and select the
 previous slot to roll back. The utility uses the ESP-IDF partition-table
 parser on the host. The flash application links the FP-RISC runtime and
@@ -88,8 +91,8 @@ all 4 MiB of flash, and replayed all 151 records from the restored logger.
 
 ## Bare-metal journal
 
-    machine/builtin/esp32c3/baremetal/build.sh build/c3-journal journal flash
-    machine/builtin/esp32c3/baremetal/build.sh build/c3-endurance endurance flash
+    ./fpr sol machine/builtin/esp32c3/baremetal/build.sol build/c3-journal journal flash
+    ./fpr sol machine/builtin/esp32c3/baremetal/build.sol build/c3-endurance endurance flash
 
 The journal uses the existing FPR-C3-LOG-v1 format and command protocol.
 After flash boot, open USB serial with DTR and RTS deasserted, send ASCII

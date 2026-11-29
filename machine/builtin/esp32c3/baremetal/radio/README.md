@@ -5,8 +5,8 @@ esp-radio reference. Its C3 BLE archive expects OSI callback ABI
 0x0001000B. The earlier raw archive identified by the esp-radio README
 expects 0x00010007. Keep the packaged archives and bindings together.
 
-    python3 audit.py /path/to/esp-wifi-sys ble
-    python3 audit.py /path/to/esp-wifi-sys wifi
+    ../../../../../fpr sol audit.sol /path/to/esp-wifi-sys ble
+    ../../../../../fpr sol audit.sol /path/to/esp-wifi-sys wifi
 
 The audit verifies the locked package digests and performs relocatable
 links rooted at the controller entry points. The reported imports include
@@ -49,7 +49,7 @@ switches occur at explicit yield or blocking points with interrupts
 masked. An ISR can make a waiter ready. The current service layer does
 not preempt a running task.
 
-Run tests/check-tasks.sh with the C3 GCC toolchain and qemu-system-riscv32.
+Run tests/check-tasks.sol (`fpr sol`) with the C3 GCC toolchain and qemu-system-riscv32.
 It exercises the actual RV32 context switch, timed and indefinite waits,
 ISR-style wakeups, full and empty queues, and semaphore limits. Clock
 and idle are test hooks in this check.
@@ -85,7 +85,7 @@ archives.json. The esp-hal reference checkout needs esp-phy and
 esp-rom-sys. From the FP-RISC repository root, run the C3 build script
 with the BLE example.
 
-    machine/builtin/esp32c3/baremetal/build.sh build/c3-ble ble flash
+    ./fpr sol machine/builtin/esp32c3/baremetal/build.sol build/c3-ble ble flash
 
 The default source is `examples/ble.fpr`. Pass a fourth argument
 `path/to/program.fpr` to build another Builtin program with the same BLE
@@ -107,7 +107,7 @@ down (`Q`). These commands belong to the example. A custom application
 can use the BLE library without a USB command loop.
 
 For standalone qualification, use the same Mac observer and OTA workflow
-described below. Add `--ble-seconds 1800` to `radio_ota.py` for the
+described below. Add `--ble-seconds 1800` to `radio_ota.sol` for the
 30-minute test. The verifier discovers the UUID on the Mac about once per
 minute, verifies the device clock and active heap at each sample, and
 then checks three controller restarts and final shutdown by default.
@@ -148,20 +148,21 @@ restoration of the original firmware, OTA selection, and journal digest.
 Generate C declarations for the version 9 Wi-Fi adapter and its
 configuration and scan types from the locked bindings.
 
-    python3 generate_wifi.py /path/to/esp-wifi-sys > wifi_config.h
-    python3 check_wifi_layout.py /path/to/esp-wifi-sys
+    ../../../../../fpr sol generate_wifi.sol /path/to/esp-wifi-sys > wifi_config.h
+    ../../../../../fpr sol check_wifi_layout.sol /path/to/esp-wifi-sys
 
 The layout check compares every struct size, alignment, and field offset
 produced by RV32 GCC against the pinned Rust bindings. It uses rustc with
-the riscv32imc-unknown-none-elf target installed. The C generator itself
-requires Python. The RV32 task vectors also cover queue front insertion
+the riscv32imc-unknown-none-elf target installed. The generators and
+checks are Sol scripts; they find archives.json in the repository that
+holds the current directory, or under FPRISC_ROOT. The RV32 task vectors also cover queue front insertion
 and event groups, including multiple waiters observing the same bits.
 
 The Wi-Fi callback binder shares controller task slots with BLE and adds
 thread-local semaphores, timer callbacks, allocation services, and Wi-Fi
 MAC and power interrupt routing. A dedicated task dispatches one-shot
 and repeating timers using microsecond deadlines. Set C3_RADIO_SYS when
-running tests/check-tasks.sh to generate the locked Wi-Fi header and
+running tests/check-tasks.sol to generate the locked Wi-Fi header and
 exercise the callbacks through the vendor ABI. The emulator uses a
 simulated clock and interrupt matrix.
 
@@ -169,7 +170,7 @@ simulated clock and interrupt matrix.
 
 Use the same C3_RADIO_SYS and C3_RADIO_REF pins as the BLE build.
 
-    machine/builtin/esp32c3/baremetal/build.sh build/c3-wifi wifi flash
+    ./fpr sol machine/builtin/esp32c3/baremetal/build.sol build/c3-wifi wifi flash
 
 The image includes the C3 driver's compiled IRAM functions, mapped flash
 code and constants, and a 64 KiB SRAM allocation arena. The FP-RISC scan
@@ -205,12 +206,13 @@ copied it.
 Build the station qualification image with the same two pinned checkouts
 used by the scan image.
 
-    machine/builtin/esp32c3/baremetal/build.sh build/c3-station wifi-sta flash
+    ./fpr sol machine/builtin/esp32c3/baremetal/build.sol build/c3-station wifi-sta flash
 
-After booting the image in a test slot, run check_station.py on a Mac
+After booting the image in a test slot, run check_station.sol on a Mac
 connected to the test access point with the board serial port, SSID, and
-an unused private IPv4 address in that subnet. The host prompts locally
-for the WPA2 passphrase. Add --open for an open test AP. The firmware
+an unused private IPv4 address in that subnet. The host reads the WPA2
+passphrase from the C3_TEST_AP_PASSPHRASE environment variable. Add --open
+for an open test AP. The firmware
 uses the driver's RAM configuration and clears its temporary passphrase
 buffer after configuration. It sends no credentials back over USB.
 
@@ -236,7 +238,7 @@ unresolved and no ICMP echo returned.
 
 ## Combined BLE and Wi-Fi image
 
-    machine/builtin/esp32c3/baremetal/build.sh build/c3-coex coex flash
+    ./fpr sol machine/builtin/esp32c3/baremetal/build.sol build/c3-coex coex flash
 
 The combined station image registers the vendor coexistence adapter,
 then starts BLE advertising and the Wi-Fi station from the same Builtin
@@ -272,8 +274,8 @@ packet exchange and endurance remain pending.
 After installing the BLE or combined test image, use the compiled
 CoreBluetooth observer with the matching Mac checker.
 
-    python3 check_ble.py PORT PATH_TO_BLE_OBSERVER
-    python3 check_coex.py PORT SSID STATION_IPV4 PATH_TO_BLE_OBSERVER --reconnect
+    ../../../../../fpr sol check_ble.sol PORT PATH_TO_BLE_OBSERVER
+    ../../../../../fpr sol check_coex.sol PORT SSID STATION_IPV4 PATH_TO_BLE_OBSERVER --reconnect
 
 The BLE verifier exercises repeated controller stop and restart while
 checking post-stop heap occupancy. The coexistence verifier defaults
@@ -285,19 +287,25 @@ Use an isolated test AP and an unused private station IPv4 address.
 
 ## Temporary radio qualification on the journal partition layout
 
-radio_ota.py checks the board identity and verifies its original
+radio_ota.sol checks the board identity and verifies its original
 partition table, slot images, OTA selector, and protected flash against
 the supplied 4 MiB backup. It selects slot 0 before staging the radio
 image in slot 1. On exit it restores the original slot bytes and
 selection, and verifies the journal digest from just before the test.
+It drives the board through the esptool 4.x command line (ESPTOOL, from
+ESP-IDF's export.sh, which also sets the IDF_PATH it needs for the
+partition table parser), stages the image with ../../ota_slot.sol, and
+runs the profile's checker as a child process, so a failed check still
+restores the flash. `radio_ota.sol scan PORT [SSID]` runs the passive
+scan check alone.
 
-    python3 radio_ota.py PORT ble BLE_IMAGE --mac BOARD_MAC --reference FULL_BACKUP --observer MAC_OBSERVER
-    python3 radio_ota.py PORT wifi WIFI_IMAGE --mac BOARD_MAC --reference FULL_BACKUP --ssid TEST_SSID
-    python3 radio_ota.py PORT wifi-sta STATION_IMAGE --mac BOARD_MAC --reference FULL_BACKUP --ssid TEST_SSID --address STATION_IPV4 --reconnect
-    python3 radio_ota.py PORT coex COEX_IMAGE --mac BOARD_MAC --reference FULL_BACKUP --ssid TEST_SSID --address STATION_IPV4 --observer MAC_OBSERVER --reconnect
+    ../../../../../fpr sol radio_ota.sol PORT ble BLE_IMAGE --mac BOARD_MAC --reference FULL_BACKUP --observer MAC_OBSERVER
+    ../../../../../fpr sol radio_ota.sol PORT wifi WIFI_IMAGE --mac BOARD_MAC --reference FULL_BACKUP --ssid TEST_SSID
+    ../../../../../fpr sol radio_ota.sol PORT wifi-sta STATION_IMAGE --mac BOARD_MAC --reference FULL_BACKUP --ssid TEST_SSID --address STATION_IPV4 --reconnect
+    ../../../../../fpr sol radio_ota.sol PORT coex COEX_IMAGE --mac BOARD_MAC --reference FULL_BACKUP --ssid TEST_SSID --address STATION_IPV4 --observer MAC_OBSERVER --reconnect
 
-For station and coexistence, connect the Mac to the test AP first. Enter
-the passphrase at the local prompt or pass --open for an open network.
+For station and coexistence, connect the Mac to the test AP first. Set
+C3_TEST_AP_PASSPHRASE to the passphrase or pass --open for an open network.
 
 The scan verifier checks shutdown and the AP count. With an SSID
 argument it also checks for that access point without printing the
