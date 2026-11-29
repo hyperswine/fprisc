@@ -5,7 +5,7 @@
 #   Linux: fprmeta-V-linux-ARCH.tar.gz + release-linux-ARCH.json + SHA256SUMS
 #          (ARCH x86_64 or arm64, from uname). The binary may name only glibc
 #          and libarchive.so.13 directly (readelf NEEDED); everything ldd then
-#          loads must come from the Debian system directories. The manifest
+#          loads must come from /lib, /lib64 (the x86-64 loader) or /usr/lib. The manifest
 #          adds minimumGlibc (this build system's glibc) and systemPackages
 #          (the Debian packages owning that closure). Built in the bookworm
 #          container by tools/linux-fprmeta.sol (docs/2026-11-29-FPRMETA-0.3.0.md).
@@ -30,7 +30,7 @@ hostPlatform system machine =
 linuxDirect = List.append E.systemNames ["libarchive.so.13"].
 # one ldd line without its load address: "libc.so.6 => /lib/.../libc.so.6"
 lddLine line = t = Str.trim line; i = Str.indexOf " (0x" t; if i >= 0 then Str.slice t 0 i else t.
-systemPath p = Str.startsWith "/lib/" p or Str.startsWith "/usr/lib/" p.
+systemPath p = Str.startsWith "/lib/" p or Str.startsWith "/lib64/" p or Str.startsWith "/usr/lib/" p.
 lddOk line = case Str.words line of
     name :: "=>" :: path :: _ -> systemPath path
   | [path] -> systemPath path
@@ -40,7 +40,7 @@ linuxDeps binary =
   direct = E.needed binary;
   _ = (if List.all (fn n -> List.has n linuxDirect) direct then Unit else error "manager links a library other than glibc and libarchive: {direct}");
   lines = List.filter (fn l -> l != "" and not (Str.startsWith "linux-vdso" l)) (List.map lddLine (Str.lines (B.query ["ldd",binary])));
-  _ = (if List.all lddOk lines then Unit else error "manager loads a library outside /lib and /usr/lib: {lines}");
+  _ = (if List.all lddOk lines then Unit else error "manager loads a library outside /lib, /lib64 and /usr/lib: {lines}");
   owners = List.map (fn pair -> (name, path) = pair; E.packageOf path) (E.resolvedClosure binary);
   _ = (if List.has "" owners then error "a library the manager loads belongs to no Debian package" else Unit);
   packages = List.fold (fn acc p -> pkg = (Str.split 58 p) ! 0; if List.has pkg acc then acc else List.append acc [pkg]) [] owners;
