@@ -5,8 +5,8 @@ Probe.denials : Unit -> Int .
 Probe.pauseNext : Int -> Int -> Unit .
 Probe.forceQueue : Unit -> Unit .
 worker value boss self = _ = send boss value; Unit.
-require (Ok a) = a.
-require (Err why) = error why.
+must (Ok a) = a.
+must (Err why) = error why.
 refused (Err "fixed heap: admission denied") = True.
 refused _ = False.
 freeKiB u = case Sys.memInfo 0 of _ :: n :: _ -> n | _ -> error "memInfo".
@@ -43,7 +43,7 @@ main =
   _ = receiveNow me;
   _ = Sys.sleepUs 20000;
   after = freeKiB Unit;
-  a = require (A.spawnWithHeap 131072 (worker (20, 22) me));
+  a = must (A.spawnWithHeap 131072 (worker (20, 22) me));
   (x, y) = receiveFrom me a;
   _ = receiveFromRes me a;
   _ = Sys.sleepUs 20000;
