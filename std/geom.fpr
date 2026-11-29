@@ -24,7 +24,7 @@ clampF _ _ x = x.
 lerp : F64 -> F64 -> F64 -> F64 .
 lerp a b t = a + (b - a) * t.
 
-lerpInt : Int -> Int -> Int -> (den : Int | den != 0) -> Int .
+lerpInt : Int -> Int -> Int -> (den : M.NonZero) -> Int .
 lerpInt a b num den = a + (b - a) * num / den.
 
 # ---- integer 2D points ------------------------------------------------------------

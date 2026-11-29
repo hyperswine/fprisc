@@ -206,16 +206,16 @@ console : {scope : Target, input : Target, run : Target, output : Target,
   storageKey : String, limit : Int} -> String .
 console cfg =
   limit = cfg.limit;
-  if limit < 1 then error "BrowserConsole: history limit must be positive" else
-    run = [Ancestor cfg.scope [Each cfg.input (consoleRemember limit cfg.storageKey)]];
-    bottom = [Each cfg.scope [ScrollBottom cfg.output]];
-    program (L.append
-      [LoadStoredTexts "history" cfg.storageKey,
-       SetTexts "history" (C.TextTakeLast limit history), SetNumber "cursor" size] bottom)
-      [Key cfg.input "Enter" run, Click cfg.run run,
-       Key cfg.input "ArrowUp" [Ancestor cfg.scope [Each cfg.input (recall (0 - 1))]],
-       Key cfg.input "ArrowDown" [Ancestor cfg.scope [Each cfg.input (recall 1)]],
-       On "live:frame" bottom, On "live:locals" bottom].
+  _ = require (limit >= 1) "BrowserConsole: history limit must be positive";
+  run = [Ancestor cfg.scope [Each cfg.input (consoleRemember limit cfg.storageKey)]];
+  bottom = [Each cfg.scope [ScrollBottom cfg.output]];
+  program (L.append
+    [LoadStoredTexts "history" cfg.storageKey,
+     SetTexts "history" (C.TextTakeLast limit history), SetNumber "cursor" size] bottom)
+    [Key cfg.input "Enter" run, Click cfg.run run,
+     Key cfg.input "ArrowUp" [Ancestor cfg.scope [Each cfg.input (recall (0 - 1))]],
+     Key cfg.input "ArrowDown" [Ancestor cfg.scope [Each cfg.input (recall 1)]],
+     On "live:frame" bottom, On "live:locals" bottom].
 pager : Target -> Target -> Target -> String .
 pager scope button list = program Nil
   [Click button [Ancestor scope

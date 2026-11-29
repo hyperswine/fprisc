@@ -171,6 +171,22 @@ main = do
   check "the entry for one supplied argument checks the deferred slot"
     (any (\t -> case t of TBind "$precond1.byteAt" _ _ body -> "precondition violated" `isInfixOf` show body; _ -> False) laterTops)
 
+  -- reaching a clause means the earlier clauses' guards were false
+  let cash = unlines
+        [ "difference : (left : Int | left >= 0) -> (right : Int | right >= 0 and right <= left) -> Int."
+        , "difference left right = left - right."
+        , "cash total tendered | total < 0 or tendered < 0 = 0."
+        , "cash t paid | paid < t = difference t paid."
+        , "cash total tendered = difference tendered total."
+        , "both a b | a < 0, b < 0 = 0."
+        , "both a b = difference a b."
+        , "shaped (Some a) b | a < 0 = 0."
+        , "shaped a b = difference a b."
+        ]
+  expect "earlier guards hold negated, renamed by position" (replicate 4 Discharged) (statusOf cash "cash" "difference")
+  expect "a guard list (a conjunction) gives nothing" [RuntimeCheck, RuntimeCheck] (statusOf cash "both" "difference")
+  expect "an earlier clause with a constructor pattern gives nothing" [RuntimeCheck, RuntimeCheck] (statusOf cash "shaped" "difference")
+
   -- validation
   let refusedWith label src needle =
         check (label ++ ": " ++ show (errors src)) (any (needle `isInfixOf`) (errors src))

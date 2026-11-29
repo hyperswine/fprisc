@@ -178,7 +178,8 @@ DnsHost.poll : Int -> Result (List (Int, String)) String .
 DnsHost.abandon : Int -> Result Unit String .
 DnsHost.close : Int -> Result Unit String .
 Pool = Type (Pool Int).
-resolverCreate count = if count < 1 then Err (Invalid "resolver capacity must be positive") else
+resolverCreate : (count : Int | count >= 1) -> _ .
+resolverCreate count =
   case DnsHost.pool count of Ok id -> Ok (Pool id) | Err why -> Err (Io why).
 resolverClose pool = case pool of Pool id -> case DnsHost.close id of Ok _ -> Ok Unit | Err why -> Err (Io why).
 resolverGate budget = if isCancelled budget then Err Cancelled else

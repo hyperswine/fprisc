@@ -110,7 +110,10 @@ lengthAt bytes at value multiplier =
   if b < 128 then
     if at > 1 and b == 0 then Err "noncanonical MQTT Remaining Length" else Ok (Sized (at + 1) total)
   else if at == 4 then Err "MQTT Remaining Length exceeds four bytes" else lengthAt bytes (at + 1) total (multiplier * 128).
-decoder packetLimit chunkLimit = if packetLimit < 1 or packetLimit > 268435455 or chunkLimit < 1 then Err "invalid MQTT decoder limits" else Ok (Decoder packetLimit chunkLimit "").
+# Limits are the caller's choice, not input: 268435455 is the largest MQTT
+# Remaining Length. The Result stays so callers keep their shape.
+decoder : (packetLimit : Int | packetLimit >= 1 and packetLimit <= 268435455) -> (chunkLimit : Int | chunkLimit >= 1) -> _ .
+decoder packetLimit chunkLimit = Ok (Decoder packetLimit chunkLimit "").
 feed bytes dec = case dec of Decoder packetLimit chunkLimit pending ->
   if strlen bytes > chunkLimit then Err "MQTT input chunk exceeds limit" else
     combined = strcat pending bytes;
@@ -307,6 +310,7 @@ nextDeadline state =
 # one-attempt reads and shorter readiness wakes for keepalive; an idle deadline
 # returns Ok Nil and retains the pending read instead of abandoning it.
 # std/ownedmqtt supplies the linear application-facing owner of this pump.
+create : _ -> (packetLimit : Int | packetLimit >= 1 and packetLimit <= 268435455) -> (chunkLimit : Int | chunkLimit >= 1) -> _ -> _ .
 create config packetLimit chunkLimit connection = case decoder packetLimit chunkLimit of
     Err why -> Err (T.Invalid why)
   | Ok decoder -> Ok {session = initial config, decoder = decoder, connection = connection,

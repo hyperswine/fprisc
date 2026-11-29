@@ -12,7 +12,7 @@ setting given index fallback = case listDrop given index of
     [] -> fallback
   | text :: _ -> parseInt text.
 
-pairs : (left : Int | measure left) -> Int -> Int -> Int -> Unit .
+pairs : (left : Int | measure left) -> Int -> (onMs : Int | onMs >= 1) -> (offMs : Int | offMs >= 1) -> Unit .
 pairs left done onMs offMs = if left <= 0 then Unit else
   _ = Pin.level True;
   _ = print "motor on {done + 1}";
@@ -28,7 +28,7 @@ main =
   count = setting given 0 15;
   onMs = setting given 1 1000;
   offMs = setting given 2 1000;
-  _ = if count < 1 or onMs < 1 or offMs < 1 then error "PAIRS, ON_MS and OFF_MS must be positive" else Unit;
+  _ = require (count >= 1 and onMs >= 1 and offMs >= 1) "PAIRS, ON_MS and OFF_MS must be positive";
   _ = Pin.off Unit;
   _ = print "motor test: {count} pairs, {onMs} ms on, {offMs} ms off";
   _ = pairs count 0 onMs offMs;

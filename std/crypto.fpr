@@ -28,10 +28,8 @@ finish budget begun =
         Err _ -> Err "native crypto cleanup failed"
       | Ok _ -> answer.
 
+random : _ -> _ -> (count : Int | count >= 1 and count <= 4096) -> _ .
 random budget capacity count =
-  if count < 1 or count > 4096 then
-    Err "entropy length must be 1..4096"
-  else
     case finish budget (CryptoHost.randomBegin count capacity) of
       Err why -> Err why
     | Ok (_, bytes) -> Ok bytes.

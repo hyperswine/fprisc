@@ -20,11 +20,15 @@ deprecated "examples/lib/pagination".
 validSize : Int -> Result Int String.
 validSize size = if size > 0 then Ok size else Err "page size must be positive".
 
-pages : (size : Int | size > 0) -> (count : Int | count >= 0) -> Int
+# a page holds at least one item; a count of items is never negative
+PageSize = Type (size : Int | size > 0).
+Count = Type (count : Int | count >= 0).
+
+pages : (size : PageSize) -> (count : Count) -> Int
   | work pages <= 8 | alloc pages <= 0.
 pages size count = if count == 0 then 1 else ((count - 1) / size) + 1.
 
-plan : (size : Int | size > 0) -> (count : Int | count >= 0) -> Int -> { index : Int, pages : Int, first : Int }
+plan : (size : PageSize) -> (count : Count) -> Int -> { index : Int, pages : Int, first : Int }
   | work plan <= 25 | alloc plan <= 32.
 plan size count requested =
   total = pages size count;

@@ -776,25 +776,31 @@ note n = modify (\s -> s {pNotes = n : pNotes s})
 applyPreconds :: PreTable -> PreInts -> [STop] -> ([PreNote], [STop])
 applyPreconds tab ints tops = (concat notes ++ concat entryNotes, tops' ++ concat entries)
   where
-    (tops', notes) = unzip (map top tops)
-    top (TBind n pats g body) =
+    (tops', notes) = unzip (zipWith top earlierClauses tops)
+    -- the clauses of each function seen before each top, in order
+    earlierClauses = scanl (\m t -> case t of
+      TBind n ps gs _ -> M.insertWith (flip (++)) n [(ps, gs)] m
+      _ -> m) M.empty tops
+    top prev (TBind n pats g body) =
       let shadow = S.unions (map pvars pats)
+          fall = unshadowed shadow (map (canonAtom shadow) (fallthrough (M.findWithDefault [] n prev) pats))
           rewrite = do
-            (g', sh, facts) <- guards n shadow (ownFacts n pats) g
+            (g', sh, facts) <- guards n shadow (ownFacts n pats ++ fall) g
             body' <- goE tab ints n sh facts body
             pure (g', body')
           ((g', body'), PEnv _ ns) = runState rewrite (PEnv 0 [])
        in (TBind n pats g' body', reverse ns)
-    top (TEval body) =
+    top _ (TEval body) =
       let (body', PEnv _ ns) = runState (goE tab ints "<eval>" S.empty [] body) (PEnv 0 [])
        in (TEval body', reverse ns)
-    top (TStruct n sigs fs) =
+    top _ (TStruct n sigs fs) =
       let field (f, body) =
             let (body', PEnv _ ns) = runState (goE tab ints (n ++ "." ++ f) S.empty [] body) (PEnv 0 [])
              in ((f, body'), reverse ns)
           (fs', ns) = unzip (map field fs)
        in (TStruct n sigs fs', concat ns)
-    top t = (t, [])
+    top _ t = (t, [])
+    canonAtom sh (l, op, r) = (canonLen ints sh l, op, canonLen ints sh r)
     -- Guards have sequential scope, including pattern-bound names. A
     -- Boolean guard becomes a fact only AFTER its own calls are checked.
     guards _ sh facts [] = pure ([], sh, facts)
@@ -866,6 +872,35 @@ deferred supplied pres =
 -- does a call with `supplied` arguments go through the checked entry?
 entryNeeded :: [Maybe (Name, SExpr)] -> Int -> Bool
 entryNeeded pres supplied = any hasPre (drop supplied pres) || not (null (deferred supplied pres))
+
+-- Reaching a clause means every earlier clause of the function failed.
+-- When an earlier clause has only variable patterns and a single Boolean
+-- guard, its guard was false: `| a or b` gives `not a` and `not b`, a
+-- single comparison gives its negation. Its names are renamed to this
+-- clause's pattern names by position (atoms naming a position this clause
+-- does not bind to a variable are dropped). Anything else gives nothing.
+fallthrough :: [([SPat], [SGuard])] -> [SPat] -> [Atom]
+fallthrough earlier pats = concat [failed ps e | (ps, [GBool e]) <- earlier, length ps == length pats, all simple ps]
+  where
+    simple = \case PVar _ -> True; PWild -> True; _ -> False
+    failed ps e =
+      let rename = M.fromList [(v, target) | (PVar v, target) <- zip ps (map nameAt pats)]
+          nameAt = \case PVar w -> Just w; _ -> Nothing
+          bound = M.keysSet rename
+          ok at = all (\v -> maybe True (maybe False (const True)) (M.lookup v rename)) (S.toList (atomVars at `S.intersection` bound))
+          sub = M.mapMaybe id rename
+       in [renameAtom sub at | at <- negOr e, ok at]
+    negOr e = case unmark e of
+      SBin "or" a b -> negOr a ++ negOr b
+      SApp (SApp (SVar "or2") a) b -> negOr a ++ negOr b
+      x -> negAtom x
+    renameAtom sub (l, op, r) = (renameE sub l, op, renameE sub r)
+    renameE sub = \case
+      SVar v -> SVar (M.findWithDefault v v sub)
+      SBin op a b -> SBin op (renameE sub a) (renameE sub b)
+      SApp a b -> SApp (renameE sub a) (renameE sub b)
+      SMark _ x -> renameE sub x
+      x -> x
 
 hasPre :: Maybe a -> Bool
 hasPre Nothing = False

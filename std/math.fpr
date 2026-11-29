@@ -39,14 +39,17 @@ sign _ = 1.
 
 # the remainder with the sign of the DIVISOR (so `mod (0 - 1) 12` is 11);
 # matches `/` and `%` (floored, D5/D8). Avoids q * b overflow for large values.
-mod : Int -> (b : Int | b != 0) -> Int
+# a divisor
+NonZero = Type (b : Int | b != 0).
+
+mod : Int -> (b : NonZero) -> Int
   | work mod <= 14 | alloc mod <= 16 .
 mod a b =
   q = a / b;
   if q < 0 then (a - (q + 1) * b) + b else a - q * b.
 
 # the truncated quotient (toward zero, D8): `quot (0 - 7) 2 == -3`
-quot : Int -> (b : Int | b != 0) -> Int
+quot : Int -> (b : NonZero) -> Int
   | work quot <= 20 | alloc quot <= 32 .
 quot a b =
   q = a / b;
@@ -58,7 +61,7 @@ remNeg : Int -> Int -> Int -> Int
 remNeg a b q =
   r0 = a - (q + 1) * b;
   if r0 + b == 0 then 0 else r0.
-rem : Int -> (b : Int | b != 0) -> Int
+rem : Int -> (b : NonZero) -> Int
   | work rem <= 20 | alloc rem <= 32 .
 rem a b =
   q = a / b;

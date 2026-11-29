@@ -13,15 +13,15 @@ quantity stock requested =
   wanted = if requested > 999 then 999 else requested;
   boundedQuantity available wanted.
 
-boundedQuantity : (available : Int | available >= 0 and available <= 999)
-  -> (wanted : Int | wanted >= 0 and wanted <= 999) -> Int
+# A quantity the page shows: the register never sells more than 999.
+Qty = Type (n : Int | n >= 0 and n <= 999).
+boundedQuantity : (available : Qty) -> (wanted : Qty) -> Int
   | work boundedQuantity <= 3 | alloc boundedQuantity <= 0 .
 boundedQuantity available wanted = if wanted > available then available else wanted.
 
-# Subtracting two nonnegative Ints always stays in the Int range. The
-# boundary checks which amount is larger before using the signed result as
-# change or shortfall. No cross-parameter refinement is assumed here.
-difference : (left : Int | left >= 0) -> (right : Int | right >= 0) -> Int
+# The larger amount comes first, so the difference is never negative: the
+# boundary checks which is larger before taking it as change or shortfall.
+difference : (left : Int | left >= 0) -> (right : Int | right >= 0 and right <= left) -> Int
   | work difference <= 1 | alloc difference <= 0 .
 difference left right = left - right.
 
