@@ -31,8 +31,18 @@ read or copy it.
 A bare `VERSION` means `fprisc:VERSION`. `qos:VERSION` and
 `qos-portable:VERSION` are the QOS Portable SDK (tag `desktop-vVERSION`).
 
+`--platform linux-x86_64` or `--platform linux-arm64` adds the Linux archive
+of an fprisc release instead of the macOS one: the script reads
+`release-linux-ARCH.json`, checks its `host` is that platform, uses its
+`minimumGlibc` as the entry's `minimumOS` (fprmeta 0.3.0 and later compare it
+with the host's glibc) and writes `requires: []`. Linux entry files are
+`fprisc-VERSION-linux-ARCH-entry.json`; the macOS ones keep their names. QOS
+Portable has no Linux archives, so `qos:VERSION` with a Linux platform is
+refused. Run the script once per platform; each run signs the index again.
+`--dry-run` prints the entries it would write.
+
 `--entry-only` writes the entry files without signing. `--assets DIR` uses
-already-downloaded `release.json`, `SHA256SUMS` and archives instead of the
+already-downloaded `release.json` (or `release-linux-ARCH.json`), `SHA256SUMS` and archives instead of the
 network. `--dry-run` validates without writing the indexes. The key comment
 must be `fpr-release`.
 
