@@ -36,7 +36,7 @@ Pin = use "pin".
 Host = use "host".
 Trust = use "trust".
 
-metaVersion = "0.2.1".
+metaVersion = "0.3.0".
 
 # ---- what each name manages -------------------------------------------------------
 
@@ -346,8 +346,9 @@ payloadPlatform _ meta =
 
 checkPayload : Kind -> Json.Value -> O.Option Entry -> Result Unit String .
 checkPayload k meta expected =
+  # toolchain.json records uname: "Darwin"/"Linux", "arm64"/"aarch64"/"x86_64"
   normalized = payloadPlatform k meta
-    |> S.replace "Darwin" "macos"
+    |> S.toLower
     |> S.replace "darwin" "macos"
     |> S.replace "aarch64" "arm64";
   darwin = isDarwin Unit;

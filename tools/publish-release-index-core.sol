@@ -9,6 +9,9 @@ J = use "std/jsondoc".
 namespace = "fprmeta-index".
 identity = "fpr-release".
 defaultPlatform = "macos-arm64".
+# fprmeta's `platform`: uname -s lowercased (Darwin -> macos), aarch64 -> arm64
+platforms = ["macos-arm64", "linux-x86_64", "linux-arm64"].
+isLinux platform = Str.startsWith "linux-" platform.
 maxArchive = 268435456.
 brewPackages = ["libgit2", "libarchive", "glfw"].
 userAgent = "fprisc-publish-release-index".
@@ -34,14 +37,16 @@ usage = "usage: fpr sol tools/publish-release-index.sol [options] SPEC...\n\n" +
   "  --key PATH          OpenSSH private key; comment must be fpr-release. Required to sign.\n" +
   "                      The key never leaves this machine; it is only passed to ssh-keygen.\n" +
   "  --pub PATH          Public key used to verify signatures (default: TAP/toolchains/release.pub)\n" +
-  "  --platform NAME     Archive platform (default: macos-arm64)\n" +
+  "  --platform NAME     macos-arm64 (default), linux-x86_64 or linux-arm64 (fprisc only).\n" +
+  "                      Linux reads release-linux-ARCH.json; its minimumGlibc is the entry's minimumOS.\n" +
   "  --cache DIR         Download cache (default: $TMPDIR/fpr-release-index)\n" +
-  "  --assets DIR        Pre-fetched release.json, SHA256SUMS and optional archive\n" +
+  "  --assets DIR        Pre-fetched manifest (release.json or release-linux-ARCH.json), SHA256SUMS\n" +
+  "                      and optional archive\n" +
   "  --entries-dir DIR   Where to write *-entry.json (default: docs/release-indexes)\n" +
   "  --entry-only        Write entry files only; do not edit or sign the indexes\n" +
   "  --skip-archive      Do not download the tarball; use SHA256SUMS and the GitHub size\n" +
   "  --allow-unsigned    Allow appending to an index that does not yet have a valid signature\n" +
-  "  --dry-run           Build and validate entries without writing indexes or signatures".
+  "  --dry-run           Build and validate entries, print them, write no entry files, indexes or signatures".
 
 digits text = text != "" and List.all (fn c -> c >= 48 and c <= 57) (Str.codes text).
 
@@ -87,7 +92,12 @@ tagOf component version = if component == "fprisc" then "v{version}" else "deskt
 prefixOf component = if component == "fprisc" then "fprisc" else "qos-portable".
 archiveOf component version platform = "{prefixOf component}-{version}-{platform}.tar.gz".
 indexFileOf component = if component == "fprisc" then "fprisc.json" else "qos-portable.json".
-entryFileOf component version = "{prefixOf component}-{version}-entry.json".
+# macOS keeps the names it always had; Linux entries carry the platform
+entryFileOf component version platform =
+  if isLinux platform then "{prefixOf component}-{version}-{platform}-entry.json"
+  else "{prefixOf component}-{version}-entry.json".
+# the release manifest beside SHA256SUMS: release.json, release-linux-ARCH.json
+manifestOf platform = if isLinux platform then "release-{platform}.json" else "release.json".
 downloadRoot component version = "https://github.com/{repoOf component}/releases/download/{tagOf component version}".
 archiveUrl component version platform = "{downloadRoot component version}/{archiveOf component version platform}".
 assetUrl component version name = "{downloadRoot component version}/{name}".
@@ -114,8 +124,33 @@ payloadRelease meta =
       | [version] -> Ok version
       | _ -> Err "release.json version is not a release version: {reported}").
 
-payloadMinimumOS : J.Json -> Result String String .
-payloadMinimumOS meta = J.get "minimumMacOS" meta |>? J.text.
+# fprmeta compares an entry's minimumOS with the payload's minimumMacOS on
+# macOS and with its minimumGlibc on Linux (checkPayload), so copy that field.
+payloadMinimumOS : J.Json -> String -> Result String String .
+payloadMinimumOS meta platform =
+  if isLinux platform then J.get "minimumGlibc" meta |>? J.text
+  else J.get "minimumMacOS" meta |>? J.text.
+
+# toolchain.json/release manifest host, as fprmeta's checkPayload normalizes it
+payloadPlatform : J.Json -> Result String String .
+payloadPlatform meta =
+  J.get "host" meta |>? (fn host ->
+    J.get "system" host |>? J.text |>? (fn system ->
+      J.get "machine" host |>? J.text |>? (fn machine ->
+        os = Str.lower system;
+        Ok "{if os == "darwin" then "macos" else os}-{if machine == "aarch64" then "arm64" else machine}"))).
+
+checkPayloadPlatform : String -> J.Json -> String -> Result Unit String .
+checkPayloadPlatform component meta platform =
+  if component != "fprisc" then Ok Unit else
+    case payloadPlatform meta of
+      Ok found -> if found == platform then Ok Unit else Err "release manifest host is {found}, not {platform}"
+    | Err why -> if isLinux platform then Err "release manifest has no host: {why}" else Ok Unit.
+
+glibcVersion text = case Str.split 46 text of
+    [a, b] -> digits a and digits b
+  | [a, b, c] -> digits a and digits b and digits c
+  | _ -> False.
 
 brewOf line = List.fold (fn acc pkg ->
   if acc != "" then acc else
@@ -231,6 +266,8 @@ validateEntry platform f =
   else if not (Str.startsWith "https://" url) then Err "{version}: URL must use HTTPS"
   else if size <= 0 or size > maxArchive then Err "{version}: invalid size {size}"
   else if minimum == "" then Err "{version}: missing minimumOS"
+  else if isLinux platform and not (glibcVersion minimum) then Err "{version}: minimumOS {minimum} is not a glibc version"
+  else if isLinux platform and requires != [] then Err "{version}: Linux entries take no requires (fprmeta accepts only xcode-clt and homebrew:*)"
   else if List.any (fn r -> not (allowedRequire r)) requires then Err "{version}: unsupported requires {requires}"
   else if not (List.has "xcode-clt" requires) and Str.startsWith "macos-" platform then Err "{version}: macOS entries need xcode-clt"
   else Ok f.
@@ -399,12 +436,12 @@ assetCandidates root component version =
     ["{root}/{component}-{version}", "{root}/{component}/{version}", "{root}/{prefixOf component}-{version}"]
     (List.append (List.map (fn name -> "{root}/{name}") (aliasDirs component version)) [root]).
 
-hasReleaseFiles : String -> Bool .
-hasReleaseFiles dir = B.testPath "-f" "{dir}/SHA256SUMS" and B.testPath "-f" "{dir}/release.json".
+hasReleaseFiles : String -> String -> Bool .
+hasReleaseFiles dir platform = B.testPath "-f" "{dir}/SHA256SUMS" and B.testPath "-f" "{dir}/{manifestOf platform}".
 
-findAssetDir : String -> String -> String -> String .
-findAssetDir root component version =
-  List.fold (fn acc dir -> if acc != "" then acc else if hasReleaseFiles dir then dir else "") "" (assetCandidates root component version).
+findAssetDir : String -> String -> String -> String -> String .
+findAssetDir root component version platform =
+  List.fold (fn acc dir -> if acc != "" then acc else if hasReleaseFiles dir platform then dir else "") "" (assetCandidates root component version).
 
 githubSize : String -> String -> Result Int String .
 githubSize text name =
@@ -424,12 +461,13 @@ loadMeta dir component version platform =
   archive = archiveOf component version platform;
   readText "{dir}/SHA256SUMS" |>? (fn sums ->
   parseSha256Sums sums archive |>? (fn sha ->
-  readJson "{dir}/release.json" |>? (fn meta ->
+  readJson "{dir}/{manifestOf platform}" |>? (fn meta ->
   payloadRelease meta |>? (fn release ->
-  if release != version then Err "{dir}/release.json is for {release}, not {version}" else
-    payloadMinimumOS meta |>? (fn minimum ->
+  if release != version then Err "{dir}/{manifestOf platform} is for {release}, not {version}" else
+    checkPayloadPlatform component meta platform |>? (fn ignored ->
+    payloadMinimumOS meta platform |>? (fn minimum ->
     inferRequires meta platform |>? (fn requires ->
-      Ok (sha, minimum, requires, meta, archive))))))).
+      Ok (sha, minimum, requires, meta, archive)))))))).
 
 finishEntry : String -> String -> String -> String -> String -> List String -> String -> Int -> Result (String, String, String, String, String, Int, String, List String, Bool) String .
 finishEntry component version platform sha minimum requires archivePath givenSize =
@@ -441,14 +479,14 @@ finishEntry component version platform sha minimum requires archivePath givenSiz
     fields = (component, version, platform, archiveUrl component version platform, okSha, size, minimum, requires, False);
     validateEntry platform fields).
 
-ensureMeta : String -> String -> String -> Bool -> String -> Unit .
-ensureMeta work component version fetchMissing assets =
-  if hasReleaseFiles work then Unit
-  else if not fetchMissing then error "no release.json/SHA256SUMS for {component} {version} under {assets}"
+ensureMeta : String -> String -> String -> String -> Bool -> String -> Unit .
+ensureMeta work component version platform fetchMissing assets =
+  if hasReleaseFiles work platform then Unit
+  else if not fetchMissing then error "no {manifestOf platform}/SHA256SUMS for {component} {version} under {assets}"
   else
     _ = ensureDir work;
     _ = unwrap (downloadFile (assetUrl component version "SHA256SUMS") "{work}/SHA256SUMS" True);
-    _ = unwrap (downloadFile (assetUrl component version "release.json") "{work}/release.json" True);
+    _ = unwrap (downloadFile (assetUrl component version (manifestOf platform)) "{work}/{manifestOf platform}" True);
     Unit.
 
 ensureArchive : String -> String -> String -> Bool -> Unit .
@@ -466,10 +504,11 @@ ensureArchive path url sha fetchMissing =
 
 buildEntry : unsafe String -> String -> String -> String -> String -> Bool -> Bool -> Result (String, String, String, String, String, Int, String, List String, Bool) String .
 buildEntry component version platform assets cache skip fetchMissing =
-  dir0 = if assets != "" then findAssetDir assets component version else "";
-  dir1 = if dir0 != "" then dir0 else if cache != "" then findAssetDir cache component version else "";
+  _ = (if isLinux platform and component != "fprisc" then error "{component} {version}: QOS Portable publishes no Linux archives; --platform {platform} is for fprisc only" else Unit);
+  dir0 = if assets != "" then findAssetDir assets component version platform else "";
+  dir1 = if dir0 != "" then dir0 else if cache != "" then findAssetDir cache component version platform else "";
   work = if dir1 != "" then dir1 else "{cache}/{component}-{version}";
-  _ = ensureMeta work component version fetchMissing assets;
+  _ = ensureMeta work component version platform fetchMissing assets;
   loadMeta work component version platform |>? (fn loaded ->
     (sha, minimum, requires, meta, archive) = loaded;
     path = "{work}/{archive}";
@@ -573,7 +612,7 @@ updateIndex tap pub key allowUnsigned dryRun component items =
 writeEntry : String -> (String, String, String, String, String, Int, String, List String, Bool) -> Bool -> Unit .
 writeEntry dest fields dryRun =
   text = entryText fields;
-  _ = if dryRun then print "would write {dest}" else writeText dest text;
+  _ = if dryRun then print (Str.trim text) else writeText dest text;
   announce fields dest dryRun.
 
 run : unsafe CLI.Parsed -> Unit .
@@ -582,6 +621,7 @@ run parsed =
     specs = CLI.operands parsed;
     if specs == [] then error usage else
       platform = CLI.valueOr defaultPlatform "platform" parsed;
+      _ = if List.has platform platforms then Unit else error "unknown --platform {platform}; use {Str.join ", " platforms}";
       entryOnly = CLI.flag "entry-only" parsed;
       skipArchive = CLI.flag "skip-archive" parsed;
       allowUnsigned = CLI.flag "allow-unsigned" parsed;
@@ -602,11 +642,11 @@ run parsed =
       built = List.map (fn spec ->
         (component, version) = spec;
         fields = unwrap (buildEntry component version platform assets cache skipArchive fetchMissing);
-        dest = "{entriesDir}/{entryFileOf component version}";
+        dest = "{entriesDir}/{entryFileOf component version platform}";
         _ = writeEntry dest fields dryRun;
         (component, fields)) parsedSpecs;
       if entryOnly then
-        print "Wrote {List.len built} entry file(s) under {entriesDir}."
+        print (if dryRun then "Dry run; no entry files written." else "Wrote {List.len built} entry file(s) under {entriesDir}.")
       else
         groups = groupByComponent built;
         files = List.concat (List.map (fn group ->
