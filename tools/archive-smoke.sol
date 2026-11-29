@@ -12,7 +12,7 @@
 # Linux CI runner can still exercise the staged tree and archive layout.
 B = use "../sol/lib/build".
 CLI = use "../sol/lib/cli".
-require ok why = if ok then Unit else error why.
+insist ok why = if ok then Unit else error why.
 absolute path = if Str.startsWith "/" path then path else unwrap (IO.cwd Unit) + "/" + path.
 hostTriple system machine =
   os = if system == "Darwin" then "macos" else if system == "Linux" then "linux"
@@ -45,7 +45,7 @@ mustContain : String -> String -> String -> List String -> String -> String .
 mustContain prefix tmp cwd argv needle =
   ProcessResult status out err = mustRun prefix tmp cwd argv;
   text = out + err;
-  _ = require (Str.contains needle text) "expected {needle} in output of {argv}:\n{text}";
+  _ = insist (Str.contains needle text) "expected {needle} in output of {argv}:\n{text}";
   text.
 forbidden line = Str.contains "/opt/homebrew" line or Str.contains "/home/linuxbrew" line
   or Str.contains "/usr/local" line.
@@ -88,11 +88,11 @@ listInc root =
 requireIncludes : String -> String -> Unit .
 requireIncludes root sdk =
   incs = listInc root;
-  _ = require (incs != []) "expected at least one .inc under the staged source directories";
-  _ = require (B.testPath "-f" "{sdk}/LICENSE") "staged toolchain is missing LICENSE";
-  _ = require (B.testPath "-f" "{sdk}/runtime/bigint.inc")
+  _ = insist (incs != []) "expected at least one .inc under the staged source directories";
+  _ = insist (B.testPath "-f" "{sdk}/LICENSE") "staged toolchain is missing LICENSE";
+  _ = insist (B.testPath "-f" "{sdk}/runtime/bigint.inc")
         "staged toolchain is missing runtime/bigint.inc (the 0.15.0 packaging hole)";
-  _ = List.map (fn rel -> require (B.testPath "-f" "{sdk}/{rel}") "staged toolchain is missing {rel}") incs;
+  _ = List.map (fn rel -> insist (B.testPath "-f" "{sdk}/{rel}") "staged toolchain is missing {rel}") incs;
   Unit.
 # writePath is deferred until commit; the next Proc.runNow must see the file.
 writeFile : String -> String -> Unit .
@@ -120,12 +120,12 @@ smoke root binary work version =
   sdk = "{prefix}/libexec/fprisc";
   _ = print "archive-smoke: packing {archive}";
   _ = B.runWith [("COPYFILE_DISABLE","1")] ["tar","-czf",archive,"-C",bundleParent,name];
-  _ = require (B.testPath "-f" archive) "archive was not created: {archive}";
+  _ = insist (B.testPath "-f" archive) "archive was not created: {archive}";
   _ = print "archive-smoke: extracting to {extractParent}";
   _ = B.command ["mkdir","-p",extractParent];
   _ = B.runWith [("COPYFILE_DISABLE","1")] ["tar","-xzf",archive,"-C",extractParent];
-  _ = require (B.testPath "-x" "{prefix}/bin/fpr") "extracted archive is missing bin/fpr";
-  _ = require (B.testPath "-x" "{prefix}/bin/sol") "extracted archive is missing bin/sol";
+  _ = insist (B.testPath "-x" "{prefix}/bin/fpr") "extracted archive is missing bin/fpr";
+  _ = insist (B.testPath "-x" "{prefix}/bin/sol") "extracted archive is missing bin/sol";
   _ = requireIncludes root sdk;
   _ = print "archive-smoke: fpr --version / sol --version";
   _ = mustContain prefix tmp project ["fpr","--version"] "fpr ";
@@ -159,7 +159,7 @@ main Unit =
     binary = CLI.valueOr "{root}/fpr" "binary" parsed;
     explicitWork = CLI.valueOr "" "work" parsed;
     work = if explicitWork == "" then tempDir "fprisc-archive-smoke" else absolute explicitWork;
-    _ = require (B.testPath "-x" binary) "compiler is not executable: {binary}";
+    _ = insist (B.testPath "-x" binary) "compiler is not executable: {binary}";
     _ = B.command ["mkdir","-p",work];
     version = compilerVersion (B.query [binary,"--version"]);
     smoke root (absolute binary) work version.

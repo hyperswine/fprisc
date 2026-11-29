@@ -48,7 +48,7 @@ actor resource API. After a call returns, discard any guest pointers and
 session-local actor IDs. Use a new callback context and a fresh event queue
 for each application session.
 
-`tests/check_posix_embed.sh` exercises repeated runs in one host process,
+`tests/check_posix_embed.sol` exercises repeated runs in one host process,
 including actor, allocator, DNS, watcher, descriptor and job activity. It
 compares host thread and descriptor counts between sessions, checks that
 SIGPIPE disposition stays intact, races a concurrent caller and checks the

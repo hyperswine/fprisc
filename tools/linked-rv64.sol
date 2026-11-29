@@ -7,7 +7,7 @@ J = use "std/jsondoc".
 M = use "../std/map".
 O = use "../std/option".
 Order = use "../std/order".
-require ok why = if ok then Unit else error why.
+insist ok why = if ok then Unit else error why.
 mask = 2 ^ 64 - 1.
 u64 n = (n  `remainder`  (2 ^ 64) + 2 ^ 64)  `remainder`  (2 ^ 64).
 signed n bits = n  `remainder`  (2 ^ bits) - (if n  `remainder`  (2 ^ bits) >= 2 ^ (bits - 1) then 2 ^ bits else 0).
@@ -27,28 +27,28 @@ section bytes h index =
 image bytes =
   h = T.header bytes 64;
   sections = List.map (section bytes h) (T.indices h.shcount);
-  _ = List.fold (fn u i -> require (not (List.has (T.number bytes (h.phoff+i*h.phsize) 4) [2,3])) "dynamic/interpreted image") Unit (T.indices h.phcount);
+  _ = List.fold (fn u i -> insist (not (List.has (T.number bytes (h.phoff+i*h.phsize) 4) [2,3])) "dynamic/interpreted image") Unit (T.indices h.phcount);
   code = List.filter (fn s -> s.kind == 1 and bits s.flags 1 2 == 3 and s.size > 0) sections;
   symbols = List.fold (readSymbols bytes sections) M.strings (List.filter (fn s -> s.kind == 2) sections);
   {bytes=bytes,header=h,sections=sections,code=code,symbols=symbols,rvc=bits (T.number bytes 48 4) 0 1 == 1}.
 readSymbols bytes sections symbols s =
-  _ = require (s.stride == 24 and s.size  `remainder`  24 == 0 and s.offset+s.size <= Bytes.len bytes) "invalid symbol table";
-  _ = require (s.link < List.len sections) "missing symbol strings";
+  _ = insist (s.stride == 24 and s.size  `remainder`  24 == 0 and s.offset+s.size <= Bytes.len bytes) "invalid symbol table";
+  _ = insist (s.link < List.len sections) "missing symbol strings";
   strings = sections ! s.link;
-  _ = require (strings.kind == 3 and strings.offset+strings.size <= Bytes.len bytes) "invalid symbol strings";
+  _ = insist (strings.kind == 3 and strings.offset+strings.size <= Bytes.len bytes) "invalid symbol strings";
   List.fold (fn acc i ->
     pos = s.offset + i*24;
     n off size = T.number bytes (pos+off) size;
     name = n 0 4; binding = n 4 1 / 16;
     if n 6 2 == 0 or name == 0 or not (List.has binding [1,2]) then acc else
-      _ = require (name < strings.size) "invalid symbol name";
+      _ = insist (name < strings.size) "invalid symbol name";
       text = symbolName bytes (strings.offset+name) (strings.offset+strings.size) [];
-      _ = require (not (M.member text acc)) "duplicate public symbol: {text}";
+      _ = insist (not (M.member text acc)) "duplicate public symbol: {text}";
       M.insert text (n 8 8,binding) acc) symbols (T.indices (s.size/24)).
 symbolName bytes pos end acc =
   octets = Bytes.toList (unwrap (Bytes.slice pos (end - pos) bytes));
   (found,rev) = List.fold (fn state c -> (done,xs) = state; if done then state else if c == 0 then (True,xs) else (False,c::xs)) (False,acc) octets;
-  _ = require found "unterminated symbol name";
+  _ = insist found "unterminated symbol name";
   unwrap (Utf8.decode (unwrap (Bytes.fromList (List.rev rev)))).
 need key map = case M.get key map of O.Some v -> v | O.None -> error "missing analysis entry".
 symbol img name = case M.get name img.symbols of
@@ -61,16 +61,16 @@ hex n =
 label img address = case List.filter (fn pair -> (_,value) = pair; (a,_) = value; a == address) (M.entries img.symbols) of
     (name,_) :: _ -> name | [] -> hex address.
 instruction img pc =
-  _ = require (pc  `remainder`  (if img.rvc then 2 else 4) == 0) "unaligned instruction at {pc}";
+  _ = insist (pc  `remainder`  (if img.rvc then 2 else 4) == 0) "unaligned instruction at {pc}";
   matches = List.filter (fn s -> s.address <= pc and pc+2 <= s.address+s.size) img.code;
   s = case matches of [one] -> one | _ -> error "control leaves executable bytes at {pc}";
   pos = s.offset+pc - s.address;
   half = T.number img.bytes pos 2;
   if half  `remainder`  4 != 3 then
-    _ = require img.rvc "compressed instruction without RVC flag";
+    _ = insist img.rvc "compressed instruction without RVC flag";
     (R.expand half,2)
   else
-    _ = require (half  `remainder`  32 != 31 and pc+4 <= s.address+s.size) "unsupported/truncated instruction";
+    _ = insist (half  `remainder`  32 != 31 and pc+4 <= s.address+s.size) "unsupported/truncated instruction";
     (T.number img.bytes pos 4,4).
 initial checked = List.map (fn i -> if i == 0 then Constant 0 else if i == 2 then Stack 0 else
   if checked and List.has i (1 :: preserved) then Incoming i else Unknown) (List.range 0 31).
@@ -93,36 +93,36 @@ step img returning checked pc regs frame =
     | 51 -> {base | regs=put rd (integer op f3 f7 a b pc) regs}
     | 59 -> {base | regs=put rd (wordValue (integer op f3 f7 a b pc)) regs}
     | 3 ->
-      _ = require (f3 < 7) "invalid load at {pc}";
+      _ = insist (f3 < 7) "invalid load at {pc}";
       value = (case a of Stack n -> if checked and f3 == 3 then M.getOr Unknown (n+imm) frame else Unknown | _ -> Unknown);
       {base | regs=put rd value regs}
     | 35 ->
-      _ = require (f3 < 4) "invalid store at {pc}";
+      _ = insist (f3 < 4) "invalid store at {pc}";
       nextFrame = if checked then storeFrame a b frame offset (signed (f7*32+rd) 12) (2^f3) pc else frame;
       {base | frame=nextFrame}
     | 99 ->
-      _ = require (List.has f3 [0,1,4,5,6,7]) "invalid branch at {pc}";
+      _ = insist (List.has f3 [0,1,4,5,6,7]) "invalid branch at {pc}";
       displacement = signed (bits w 31 1*4096+bits w 7 1*2048+bits w 25 6*32+bits w 8 4*2) 13;
       {base | next=[pc+length,pc+displacement]}
     | 111 ->
-      _ = require (rd == 0 or rd == 1) "unsupported link register at {pc}";
+      _ = insist (rd == 0 or rd == 1) "unsupported link register at {pc}";
       displacement = signed (bits w 31 1*1048576+bits w 12 8*4096+bits w 20 1*2048+bits w 21 10*2) 21;
       transfer img returning base pc length offset (pc+displacement) (rd == 1)
     | 103 ->
-      _ = require (f3 == 0 and (rd == 0 or rd == 1)) "unsupported indirect transfer at {pc}";
+      _ = insist (f3 == 0 and (rd == 0 or rd == 1)) "unsupported indirect transfer at {pc}";
       if rd == 0 and rs1 == 1 and imm == 0 then
-        _ = require (offset == 0) "return with unrestored stack at {pc}";
-        _ = require (not checked or (regs ! 1 == Incoming 1 and List.all (fn i -> regs ! i == initial True ! i) preserved)) "unproved return/ABI register at {pc}";
+        _ = insist (offset == 0) "return with unrestored stack at {pc}";
+        _ = insist (not checked or (regs ! 1 == Incoming 1 and List.all (fn i -> regs ! i == initial True ! i) preserved)) "unproved return/ABI register at {pc}";
         {base | next=[],returns=True}
       else
         target = (case a of Constant n -> u64 (n+imm) | _ -> error "unresolved indirect transfer at {pc}");
         transfer img returning base pc length offset (target - target `remainder` 2) (rd == 1)
     | 15 ->
-      _ = require (List.has f3 [0,1] and rd == 0 and rs1 == 0) "unsupported fence at {pc}";
+      _ = insist (List.has f3 [0,1] and rd == 0 and rs1 == 0) "unsupported fence at {pc}";
       base
     | _ -> error "unsupported opcode {op} at {pc}";
   current = sp decoded.regs;
-  _ = require (current >= 0 - mask and current <= 0 and current  `remainder`  16 == 0) "invalid stack displacement at {pc}";
+  _ = insist (current >= 0 - mask and current <= 0 and current  `remainder`  16 == 0) "invalid stack displacement at {pc}";
   {decoded | frame=if checked and current > offset then M.fromList Order.int (List.filter (fn pair -> (k,_) = pair; k >= current) (M.entries decoded.frame)) else decoded.frame}.
 transfer img returning base pc length offset target call =
   _ = instruction img target;
@@ -132,13 +132,13 @@ transfer img returning base pc length offset target call =
   else {base | next=[target]}.
 storeFrame a b frame offset imm width pc =
   dest = case a of Stack n -> n+imm | _ -> error "callback store outside proved frame at {pc}";
-  _ = require (offset <= dest and dest+width <= 0) "callback store outside proved frame at {pc}";
+  _ = insist (offset <= dest and dest+width <= 0) "callback store outside proved frame at {pc}";
   clean = M.fromList Order.int (List.filter (fn pair -> (k,_) = pair; k+8 <= dest or dest+width <= k) (M.entries frame));
   if width == 8 and b != Unknown then M.insert dest b clean else clean.
 immediate op f3 w a imm pc =
   if f3 == 0 then plus a (Constant (u64 imm)) else if f3 == 1 or f3 == 5 then
     width = if op == 27 then 5 else 6; upper = w / (2^(20+width)); shift = bits w 20 width;
-    _ = require (upper == 0 or (f3 == 5 and upper == (if width == 5 then 32 else 16))) "invalid shift at {pc}";
+    _ = insist (upper == 0 or (f3 == 5 and upper == (if width == 5 then 32 else 16))) "invalid shift at {pc}";
     if shift == 0 then a else (case a of
       Constant n ->
         size = if op == 27 then 32 else 64;
@@ -147,7 +147,7 @@ immediate op f3 w a imm pc =
         Constant (u64 value)
       | _ -> Unknown)
   else
-    _ = require (op == 19 and List.has f3 [2,3,4,6,7]) "invalid immediate at {pc}";
+    _ = insist (op == 19 and List.has f3 [2,3,4,6,7]) "invalid immediate at {pc}";
     case a of Constant n ->
       value = (case f3 of 2 -> if signed n 64 < imm then 1 else 0 | 3 -> if n < u64 imm then 1 else 0
         | 4 -> n + (u64 imm) - 2 * (R.band n (u64 imm)) | 6 -> R.bor n (u64 imm) | _ -> R.band n (u64 imm));
@@ -155,8 +155,8 @@ immediate op f3 w a imm pc =
     | _ -> Unknown.
 floorShift n shift = d = 2^shift; (n - ((n `remainder` d+d) `remainder` d))/d.
 integer op f3 f7 a b pc =
-  _ = require (List.has f7 [0,1,32] and (f7 != 32 or List.has f3 [0,5])) "invalid integer operation at {pc}";
-  _ = require (op == 51 or (f7 == 1 and List.has f3 [0,4,5,6,7]) or (f7 != 1 and List.has f3 [0,1,5])) "invalid word operation at {pc}";
+  _ = insist (List.has f7 [0,1,32] and (f7 != 32 or List.has f3 [0,5])) "invalid integer operation at {pc}";
+  _ = insist (op == 51 or (f7 == 1 and List.has f3 [0,4,5,6,7]) or (f7 != 1 and List.has f3 [0,1,5])) "invalid word operation at {pc}";
   if f3 == 0 and f7 == 0 then plus a b else if f3 == 0 and f7 == 32 then
     (case b of Constant n -> plus a (Constant (u64 (0 - n))) | _ -> Unknown)
   else Unknown.
@@ -166,7 +166,7 @@ Facts = Type (Facts Int (List (Int,Int)) Int Bool (List (Int,Int,List Int)) Int)
 Flow = Type (Flow (M.Map Int (List Value,M.Map Int Value)) (List Int) Int (List (Int,Int)) Bool (M.Map Int (Int,List Int)) Int).
 joinState old incoming =
   (oldRegs,oldFrame) = old; (regs,frame) = incoming;
-  _ = require (oldRegs ! 2 == regs ! 2) "incompatible stack join";
+  _ = insist (oldRegs ! 2 == regs ! 2) "incompatible stack join";
   merged = List.map (fn i -> if oldRegs ! i == regs ! i then regs ! i else Unknown) (List.range 0 31);
   slots = M.fromList Order.int (List.filter (fn pair -> (k,v) = pair; M.get k oldFrame == O.Some v) (M.entries frame));
   (merged,slots).
@@ -225,7 +225,7 @@ workCount : unsafe M.Map Int Facts -> (Int,Int) -> List (Int,Int) -> M.Map Strin
 workCount functions node active memo =
   (entry,pc) = node; key = "{entry}:{pc}";
   case M.get key memo of O.Some n -> (n,memo) | O.None ->
-    _ = require (not (List.has node active)) "callback instruction bound unproved: reachable cycle";
+    _ = insist (not (List.has node active)) "callback instruction bound unproved: reachable cycle";
     Facts _ _ _ _ control _ = need entry functions;
     (_,callee,next) = (case List.filter (fn row -> (address,_,_) = row; address == pc) control of [row] -> row | _ -> error "missing callback PC");
     (continuation,withNext) = List.fold (fn state target ->
@@ -233,16 +233,16 @@ workCount functions node active memo =
       (Numeric.max best cost,updated)) (0,memo) next;
     (callCost,withCall) = if callee == 0 then (0,withNext) else workCount functions (callee,callee) (node::active) withNext;
     bound = 1+continuation+callCost;
-    _ = require (bound <= mask) "callback work exceeds RV64 domain";
+    _ = insist (bound <= mask) "callback work exceeds RV64 domain";
     (bound,M.insert key bound withCall).
 stackReport : unsafe {bytes:Bytes,rvc:Bool,code:List {address:Int,size:Int,offset:Int | s},symbols:M.Map String (Int,Int) | i} -> J.Json -> String -> Int -> J.Json .
 stackReport img physical entry limit =
   address = symbol img entry;
-  _ = require (limit > 0 and limit <= mask) "invalid stack budget";
+  _ = insist (limit > 0 and limit <= mask) "invalid stack budget";
   functions = reachable img [address] False;
   bounds = stackBounds functions;
   need = M.getOr 0 address bounds;
-  _ = require (need <= limit) "{entry}: needs {need} stack bytes, limit {limit}";
+  _ = insist (need <= limit) "{entry}: needs {need} stack bytes, limit {limit}";
   rows = List.map (fn pair ->
     (a,Facts local edges count returns _ compressed) = pair;
     J.JObj [("symbol",J.JStr (label img a)),("address",J.JNum a),("local_bytes",J.JNum local),
@@ -254,14 +254,14 @@ stackReport img physical entry limit =
     ("assumptions",J.JArr (List.map J.JStr ["Valid memory accesses and RV64 integer callee-saved register/return ABI, shared by the FPR native frame convention.","No asynchronous interrupt, fault-handler stack, stack switching or concurrent mutation of executable bytes."]))].
 callbackReport : unsafe {bytes:Bytes,rvc:Bool,code:List {address:Int,size:Int,offset:Int | s},symbols:M.Map String (Int,Int) | i} -> List (String,String) -> List String -> Int -> J.Json .
 callbackReport img symbols steps limit =
-  _ = require (limit > 0 and limit <= mask and steps != []) "invalid callback instruction budget/schedule";
+  _ = insist (limit > 0 and limit <= mask and steps != []) "invalid callback instruction budget/schedule";
   entries = List.map (fn pair -> (name,export) = pair; (name,symbol img export)) symbols;
   functions = reachable img (List.map (fn p -> (_,a) = p; a) entries) True;
   (perEntry,memo) = List.fold (fn state pair -> (values,cache) = state; (name,entry) = pair;
     (count,next) = workCount functions (entry,entry) [] cache;
     (M.insert name count values,next)) (M.strings,M.strings) entries;
   total = List.fold (fn sum name -> sum + need name perEntry) 0 steps;
-  _ = require (total <= limit) "callback work needs {total} instructions, limit {limit}";
+  _ = insist (total <= limit) "callback work needs {total} instructions, limit {limit}";
   J.JObj [("schema",J.JStr "linked-rv64-callback-instructions-v1"),("per_entry",J.JObj (List.map (fn p -> (k,n) = p; (k,J.JNum n)) (M.entries perEntry))),
     ("symbols",J.JObj (List.map (fn p -> (k,s) = p; (k,J.JStr s)) symbols)),("callbacks",J.JNum (List.len steps)),("required",J.JNum total),("limit",J.JNum limit),
     ("linked_functions",J.JArr (List.map (fn pair -> (entry,_) = pair; (count,_) = workCount functions (entry,entry) [] memo;

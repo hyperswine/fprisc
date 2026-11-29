@@ -12,7 +12,7 @@ M = use "../std/map".
 need result = case result of Ok value -> value | Err why -> error "{why}".
 remainder a b = RV.remainder a b.
 
-require ok why = if ok then Unit else error ("static arena refused: " + why).
+insist ok why = if ok then Unit else error ("static arena refused: " + why).
 get obj key = unwrap (J.get key obj).
 text obj key = unwrap (J.text (get obj key)).
 num obj key = unwrap (J.num (get obj key)).
@@ -36,16 +36,16 @@ member k = case k of "KWord" -> "word" | "KInt" -> "integer" | "KBool" -> "boole
 literal k value =
   n = case value of J.JNum n -> n | _ -> error "activation arguments must be integers";
   (low,high) = (case k of "KWord" -> (0,2^64 - 1) | "KInt" -> (0 - 2^62,2^62 - 1) | "KBool" -> (0,1) | "KUnit" -> (0,0) | _ -> error "unsupported scalar kind");
-  _ = require (n >= low and n <= high) "activation argument outside {k} domain";
+  _ = insist (n >= low and n <= high) "activation argument outside {k} domain";
   "({kind k})UINT64_C({RV.u64 n})".
 signature assembly export =
   prefix = "# export {export} -> ";
   line = case List.filter (Str.startsWith prefix) (Str.lines assembly) of [line] -> line | _ -> error "missing/ambiguous checked callback signature";
   start = Str.find 40 line; finish = Str.find 41 line;
-  _ = require (start >= 0 and finish == Str.len line - 1) "invalid callback signature";
+  _ = insist (start >= 0 and finish == Str.len line - 1) "invalid callback signature";
   content = Str.words (substr line (start + 1) (finish - start - 1));
   (params,result) = (case List.rev content of result :: "->" :: rest -> (List.rev rest,result) | _ -> error "invalid callback signature");
-  _ = require (List.len params <= 64) "static activation supports at most 64 parameters";
+  _ = insist (List.len params <= 64) "static activation supports at most 64 parameters";
   _ = List.map kind (result::params);
   (params,result).
 declaration export params result =
@@ -53,20 +53,20 @@ declaration export params result =
   "extern {resultC} {export}(" + (if params == [] then "void" else Str.join "," (List.map kind params)) + ");".
 single assembly arguments heap =
   (params,result) = signature assembly "fpr_static_callback";
-  _ = require (List.len params == List.len arguments) "argument count differs from the checked callback signature";
+  _ = insist (List.len params == List.len arguments) "argument count differs from the checked callback signature";
   values = List.map (fn i -> literal (params ! i) (arguments ! i)) (Target.indices (List.len params));
   invocation = "fpr_static_callback(" + Str.join "," values + ");";
   call = if result == "KUnit" then invocation+"fpr_static_result=0;" else "fpr_static_result=(uw)"+invocation;
   (declaration "fpr_static_callback" params result,call,J.JObj [("parameters",J.JArr (List.map J.JStr params)),("result",J.JStr result),("arguments",J.JArr arguments)]).
 parseSequence doc =
-  _ = require (Contract.fieldsEqual doc ["schema","steps"] and get doc "schema" == J.JStr "static-builtin-sequence-v1") "invalid static sequence schema";
+  _ = insist (Contract.fieldsEqual doc ["schema","steps"] and get doc "schema" == J.JStr "static-builtin-sequence-v1") "invalid static sequence schema";
   steps = unwrap (J.items (get doc "steps"));
-  _ = require (steps != []) "a static sequence needs at least one step";
+  _ = insist (steps != []) "a static sequence needs at least one step";
   _ = List.map (fn i -> step = steps ! i;
-    _ = require (Contract.fieldsEqual step ["entry","arguments"] and validName (text step "entry")) "invalid static sequence step";
+    _ = insist (Contract.fieldsEqual step ["entry","arguments"] and validName (text step "entry")) "invalid static sequence step";
     arguments = unwrap (J.items (get step "arguments"));
     List.map (fn a -> case a of J.JNum _ -> Unit | _ ->
-      require (i > 0 and Contract.fieldsEqual a ["previous"] and get a "previous" == J.JBool True) "invalid previous-result reference") arguments) (Target.indices (List.len steps));
+      insist (i > 0 and Contract.fieldsEqual a ["previous"] and get a "previous" == J.JBool True) "invalid previous-result reference") arguments) (Target.indices (List.len steps));
   steps.
 sequenceCaller assembly symbols steps setup checkpoint template =
   exports = List.map (fn pair -> (name,export) = pair; (params,result) = signature assembly export; (name,export,params,result)) symbols;
@@ -76,11 +76,11 @@ sequenceCaller assembly symbols steps setup checkpoint template =
     index = case List.filter (fn i -> (n,_,_,_) = exports ! i; n == name) (Target.indices (List.len exports)) of [i] -> i | _ -> error "missing sequence entry";
     (_,_,params,result) = exports ! index;
     arguments = unwrap (J.items (get step "arguments"));
-    _ = require (List.len params == List.len arguments) "argument count differs from the checked callback signature";
+    _ = insist (List.len params == List.len arguments) "argument count differs from the checked callback signature";
     (values,mask) = List.fold (fn valueState i ->
       (values,bits) = valueState; k = params ! i; a = arguments ! i;
       case a of J.JNum _ -> (values+[literal k a],bits) | _ ->
-        _ = require (prev == k) "previous result kind differs from the checked parameter";
+        _ = insist (prev == k) "previous result kind differs from the checked parameter";
         (values+["0"],bits + 2^i)) ([],0) (Target.indices (List.len params));
     instruction = "\{{index}, {List.len literals}, UINT64_C({mask})\}";
     (ins+[instruction],literals + values,result)) ([],[],"") steps;
@@ -105,24 +105,24 @@ writeStreamed path content =
   (result,next) = Stream.writeChunk bytes h; _ = unwrap (Stream.closeWrite next); unwrap result.
 queryTool root env argv =
   ProcessResult code out err = unwrap (Proc.runNow (ProcessSpec argv root env "" 250000));
-  _ = require (code == 0) "controlled link/proof failed: {out}{err}";
+  _ = insist (code == 0) "controlled link/proof failed: {out}{err}";
   out.
 placement img heap stack =
   region = fn name -> fn size ->
     start = RV.symbol img "fpr_static_{name}_start"; end = RV.symbol img "fpr_static_{name}_end"; guard = RV.symbol img "fpr_static_{name}_guard";
-    _ = require (start `remainder` 16 == 0 and end - start == size and guard + 16 == start) "linked arena geometry differs from reserved {name}";
+    _ = insist (start `remainder` 16 == 0 and end - start == size and guard + 16 == start) "linked arena geometry differs from reserved {name}";
     covering = List.filter (fn s -> s.address == guard and s.address + s.size == end + 16) img.sections;
-    _ = require (List.len covering == 1 and List.all (fn s -> s.kind == 8 and s.flags `remainder` 8 == 3) covering) "arena is not exact writable non-executable NOBITS";
+    _ = insist (List.len covering == 1 and List.all (fn s -> s.kind == 8 and s.flags `remainder` 8 == 3) covering) "arena is not exact writable non-executable NOBITS";
     J.JObj [("start",J.JNum start),("end",J.JNum end),("bytes",J.JNum size),("lower_guard_start",J.JNum guard),("upper_guard_end",J.JNum (end + 16))];
   h = region "heap" heap; s = region "stack" stack;
-  _ = require (num h "upper_guard_end" <= num s "lower_guard_start") "heap and stack arenas overlap";
+  _ = insist (num h "upper_guard_end" <= num s "lower_guard_start") "heap and stack arenas overlap";
   spans = M.entries (List.fold (fn m sec ->
     if sec.size == 0 or RV.bits sec.flags 1 1 == 0 then m else
-      _ = require (not (M.member sec.address m)) "allocated sections overlap";
+      _ = insist (not (M.member sec.address m)) "allocated sections overlap";
       M.insert sec.address (sec.address + sec.size) m) M.ints img.sections);
-  _ = List.fold (fn end pair -> (start,next) = pair; _ = require (start >= end) "allocated sections overlap"; next) 0 spans;
-  _ = require (RV.symbol img "fpr_static_bss_end" <= num h "lower_guard_start") "heap overlaps static state";
-  _ = require (img.header.entry == RV.symbol img "_start") "ELF entry differs from controlled startup";
+  _ = List.fold (fn end pair -> (start,next) = pair; _ = insist (start >= end) "allocated sections overlap"; next) 0 spans;
+  _ = insist (RV.symbol img "fpr_static_bss_end" <= num h "lower_guard_start") "heap overlaps static state";
+  _ = insist (img.header.entry == RV.symbol img "_start") "ELF entry differs from controlled startup";
   J.JObj [("heap",h),("stack",s)].
 options = List.map (fn name -> CLI.Option name "" CLI.One) ["root","entry","sequence","arguments","heap-bytes","stack-bytes","callback-instructions","image"] + [CLI.Option "execute" "" CLI.Switch].
 build : unsafe Unit -> Unit .
@@ -134,25 +134,25 @@ build _ =
   imageName = getOpt "image";
   imagePath = if B.testPath "-e" imageName then F.canonical imageName else F.canonical (B.query ["dirname",imageName]) + "/" + B.query ["basename",imageName];
   heapBytes = Str.parse (getOpt "heap-bytes"); stackBytes = Str.parse (getOpt "stack-bytes");
-  _ = require (heapBytes == 0 or (heapBytes >= 112 and heapBytes < 2^64 and heapBytes `remainder` 16 == 0)) "heap bytes must be zero or a 16-byte multiple of at least 112";
-  _ = require (stackBytes > 0 and stackBytes < 2^64 and stackBytes `remainder` 16 == 0) "stack bytes must be positive 16-byte multiple";
+  _ = insist (heapBytes == 0 or (heapBytes >= 112 and heapBytes < 2^64 and heapBytes `remainder` 16 == 0)) "heap bytes must be zero or a 16-byte multiple of at least 112";
+  _ = insist (stackBytes > 0 and stackBytes < 2^64 and stackBytes `remainder` 16 == 0) "stack bytes must be positive 16-byte multiple";
   isSequence = getOpt "sequence" != "";
-  _ = require ((getOpt "entry" != "") != isSequence) "choose a sequence or a single entry";
-  _ = require (not isSequence or getOpt "arguments" == "") "--arguments belongs to a single entry";
+  _ = insist ((getOpt "entry" != "") != isSequence) "choose a sequence or a single entry";
+  _ = insist (not isSequence or getOpt "arguments" == "") "--arguments belongs to a single entry";
   sequenceText = if isSequence then F.readText (getOpt "sequence") else "null";
-  _ = require (jsonIntegers sequenceText) "sequence arguments must be integers";
+  _ = insist (jsonIntegers sequenceText) "sequence arguments must be integers";
   sequence = unwrap (J.parse sequenceText);
   steps = if isSequence then parseSequence sequence else [];
   argumentText = CLI.valueOr "[]" "arguments" parsed;
-  _ = require (jsonIntegers argumentText) "activation arguments must be integers";
+  _ = insist (jsonIntegers argumentText) "activation arguments must be integers";
   arguments = unwrap (J.parse argumentText |>? J.items);
   entry = getOpt "entry";
-  _ = require (isSequence or validName entry) "invalid source entry name";
+  _ = insist (isSequence or validName entry) "invalid source entry name";
   names = if isSequence then List.fold (fn xs step -> name = text step "entry"; if List.has name xs then xs else xs+[name]) [] steps else [entry];
   symbols = List.map (fn i -> (names ! i,if isSequence then "fpr_static_callback_{i}" else "fpr_static_callback")) (Target.indices (List.len names));
   outputs = [imagePath,"{imagePath}.admission.json"];
-  _ = require (not (List.has source outputs) and (not isSequence or not (List.has (F.canonical (getOpt "sequence")) outputs))) "output would replace source/sequence";
-  _ = require (not (B.testPath "-e" imagePath) or B.testPath "-f" imagePath) "output image is not a file";
+  _ = insist (not (List.has source outputs) and (not isSequence or not (List.has (F.canonical (getOpt "sequence")) outputs))) "output would replace source/sequence";
+  _ = insist (not (B.testPath "-e" imagePath) or B.testPath "-f" imagePath) "output image is not a file";
   contractPath = "{root}/machine/builtin/contracts/rv64-c-heap-v1.json";
   contract = Contract.verify root contractPath;
   sourceHash = hash source; compilerHash = hash "{root}/fpr";
@@ -160,10 +160,10 @@ build _ =
   manifest = F.readFileBytes manifestPath;
   target = "builtin-rv64-virt-128m";
   selected = Target.target manifest target;
-  _ = require (selected.width == 64 and selected.origin == 2147483648 and selected.ram == 134217728) "manifest geometry differs from controlled startup";
+  _ = insist (selected.width == 64 and selected.origin == 2147483648 and selected.ram == 134217728) "manifest geometry differs from controlled startup";
   out = tempDir "fpr-static";
   ProcessResult envStatus envText envError = unwrap (Proc.runNow (ProcessSpec ["/usr/bin/env","-0"] "" [] "" 0));
-  _ = require (envStatus == 0) "cannot enumerate build environment: {envError}";
+  _ = insist (envStatus == 0) "cannot enumerate build environment: {envError}";
   prefixes = ["FPR_","CFLAGS","CPPFLAGS","LDFLAGS","GCC_EXEC_PREFIX","COMPILER_PATH","LIBRARY_PATH","CPATH","C_INCLUDE_PATH"];
   envNames = List.map (fn item -> case Str.split 61 item of name::_ -> name | _ -> "") (Str.split 0 envText);
   unset = List.concat (List.map (fn name -> ["-u",name]) (List.filter (fn name -> List.any (fn prefix -> Str.startsWith prefix name) prefixes) envNames));
@@ -186,8 +186,8 @@ build _ =
   _ = writeStreamed "{out}/start.S" (F.readText "{root}/tools/static-arena/start.S.in");
   _ = writeStreamed "{out}/link.ld" (Str.replace "STACK_BYTES" "{stackBytes}" (Str.replace "HEAP_BYTES" "{heapBytes}" (F.readText "{root}/tools/static-arena/link.ld.in")));
   linked = runTool "static-arena-link.sol" [if isSequence then "sequence" else "single"];
-  _ = require (Contract.verify root contractPath == contract) "runtime contract changed during admission";
-  _ = require (hash source == sourceHash and hash "{root}/fpr" == compilerHash) "source/compiler changed during admission";
+  _ = insist (Contract.verify root contractPath == contract) "runtime contract changed during admission";
+  _ = insist (hash source == sourceHash and hash "{root}/fpr" == compilerHash) "source/compiler changed during admission";
   bytes = F.readFileBytes "{out}/image.elf";
   physical = Target.admit bytes manifest target;
   img = RV.image bytes;
@@ -220,7 +220,7 @@ build _ =
     line = case values of [one] -> one | _ -> error "execution did not return guarded activation result";
     J.set "execution" (J.JObj [("status",J.JStr "RV64-QEMU-PASS"),("result_bits",J.JNum (Str.parse (substr line 25 (Str.len line - 25)))),("output",J.JStr output)]) bounded
     else bounded;
-  _ = require (F.readFileBytes "{out}/image.elf" == bytes) "linked image changed during admission";
+  _ = insist (F.readFileBytes "{out}/image.elf" == bytes) "linked image changed during admission";
   _ = writeStreamed "{out}/receipt.json" (J.pretty executed+"\n");
   _ = need (Fs.copyPublishNow "{out}/receipt.json" "{imagePath}.admission.json" 65536 True);
   _ = need (Fs.copyPublishNow "{out}/image.elf" imagePath 65536 True);

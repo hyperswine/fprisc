@@ -44,6 +44,7 @@ jobs:
         run: |
           ./fpr sol tools/sol-only-check.sol
           ./fpr sol tests/sol-main-smoke.sol
+          ./fpr sol tests/check_posix_embed.sol
       - name: Native compiler unit suites
         run: make unit-tests
 
