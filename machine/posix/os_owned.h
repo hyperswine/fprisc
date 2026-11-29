@@ -19,4 +19,12 @@ void fpr_owned_unlock(void);
 uw fpr_owned_add(int kind, int fd, void *data, void (*destroy)(void *, int));
 int fpr_owned_take(V id, int kind, int *fd, void **data, const char **why);
 int fpr_owned_close(V id, int kind, const char **why);
+#ifdef FPR_POSIX_EMBED
+int fpr_owned_worker(pthread_attr_t *attr, void *(*run)(void *), void *arg);
+#else
+static inline int fpr_owned_worker(pthread_attr_t *attr, void *(*run)(void *), void *arg) {
+  pthread_t thread;
+  return pthread_create(&thread, attr, run, arg);
+}
+#endif
 #endif

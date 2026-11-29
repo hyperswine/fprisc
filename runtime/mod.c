@@ -463,3 +463,19 @@ FPR_FN(fpr_g_Mod_x2erowIface, h_modrowiface, 2);
 FPR_FN(fpr_g_Mod_x2erowFn, h_modrowfn, 2);
 FPR_FN(fpr_g_Mod_x2erowArity, h_modrowarity, 2);
 FPR_FN(fpr_g_Mod_x2edetachLast, h_moddetachlast, 1);
+
+#ifdef FPR_POSIX_EMBED
+void fpr_embed_reset_modules(void) {
+  layouts = 0;
+  __builtin_memset(&layout_lock, 0, sizeof layout_lock);
+#ifdef FPR_COMPACT_CELLS
+  __builtin_memset(layout_recent, 0, sizeof layout_recent);
+#endif
+  fpr_layout_any_raw = 0;
+  __builtin_memset(fpr_layout_raw_filter, 0, sizeof fpr_layout_raw_filter);
+  xtabs = 0;
+  xrows = 0;
+  nxtabs = capxtabs = 0;
+  __builtin_memset(&xlock, 0, sizeof xlock);
+}
+#endif

@@ -5,13 +5,18 @@
 extern "C" {
 #endif
 
-enum { FPR_EMBED_INVALID_ARGUMENT = -1, FPR_EMBED_ALREADY_RUN = -2 };
+enum {
+    FPR_EMBED_INVALID_ARGUMENT = -1,
+    FPR_EMBED_ALREADY_RUN = -2,
+    FPR_EMBED_TEARDOWN_FAILED = -3
+};
 
-/* Run the linked Base/ExtBase program once on the calling thread.
- * The host should dedicate a worker thread. The program's normal Int result
- * or explicit POSIX exit is returned as 0..255. argv is borrowed until
- * return and includes argv[0]. Keep the library loaded for the process's
- * lifetime. Use host-provided effects for process-global facilities. */
+#define FPR_EMBED_RESTARTABLE 1
+
+/* Run a single-hart Base/ExtBase session on the calling thread. The host
+ * keeps the library loaded and argv borrowed until return. A normal return
+ * permits another session after successful teardown. Concurrent calls and
+ * calls after an abrupt exit or failed teardown return ALREADY_RUN. */
 int fpr_embed_run(int argc, const char *const *argv);
 
 #ifdef __cplusplus

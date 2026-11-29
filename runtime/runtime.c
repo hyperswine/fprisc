@@ -6820,3 +6820,60 @@ FPR_FN(fpr_g_drop, g_drop, 1);
 FPR_FN(fpr_g_arcLive, g_arcLive, 1);
 FPR_FN(fpr_g_heapUsed, g_heapUsed, 1);
 
+
+#ifdef FPR_POSIX_EMBED
+void fpr_embed_reset_memory(void) {
+  __builtin_memset(fpr_harts, 0, sizeof fpr_harts);
+  __builtin_memset(hart_bkts, 0, sizeof hart_bkts);
+  fpr_smp_go = fpr_shutdown = 0;
+  fpr_grow_memory = 0;
+  fpr_panic_persist = 0;
+  fpr_pid_quiet = 0;
+  fpr_static_lo = fpr_static_hi = 0;
+
+  img_bits = 0;
+  img_base = 0;
+  img_units = img_shift = img_count = 0;
+  img_list = img_pid_hit = img_recent = 0;
+  __builtin_memset(&img_lock, 0, sizeof img_lock);
+
+  __builtin_memset(&grant_fl, 0, sizeof grant_fl);
+  __builtin_memset(&bkt_fl, 0, sizeof bkt_fl);
+  __builtin_memset(bootstrap_scopes, 0, sizeof bootstrap_scopes);
+  __builtin_memset(boot_pends, 0, sizeof boot_pends);
+  __builtin_memset(region_seq_next, 0, sizeof region_seq_next);
+  fpr_grow_count = fpr_grow_bytes = 0;
+  __builtin_memset(growlog, 0, sizeof growlog);
+
+  __builtin_memset(arct0, 0, sizeof arct0);
+  arct = arct0;
+  arc_cap = ARC_CAP0;
+  arc_spare = 0;
+  arc_spare_cap = 0;
+  arc_live = arc_used = arc_hwm = arc_grows = arc_compactions = 0;
+  __builtin_memset(&arc_lock, 0, sizeof arc_lock);
+  rx_grows = rx_hwm = 0;
+
+  region_shared_copies = region_shared_full = 0;
+  region_opens = region_cycles = region_call_opens = pend_grows = 0;
+  region_deferrals = region_declines = region_adoptions = region_adopted_bytes = 0;
+#ifdef FPR_BUMP_CHECK
+  bump_checks = bump_checks_open = bump_refills = 0;
+#endif
+#if defined(FPR_LAYOUT_CHECK) || defined(FPR_COMPACT_CELLS)
+  raw_cache_key = raw_cache_mask = 0;
+#endif
+#if defined(FPR_COMPACT_CELLS) && defined(FPR_LAYOUT_CHECK)
+  __builtin_memset(layout_extents, 0, sizeof layout_extents);
+  __builtin_memset(&layout_extent_lock, 0, sizeof layout_extent_lock);
+#endif
+#ifdef FPR_LAYOUT_REPORT
+  layout_seen = 0;
+#endif
+  __builtin_memset(&log_lock, 0, sizeof log_lock);
+  __builtin_memset(&fpr_con_lock, 0, sizeof fpr_con_lock);
+  stage_used = stage_dropped = 0;
+  echo_total = echo_win_base = echo_used = echo_suppressed = 0;
+  log_actor = 0;
+}
+#endif

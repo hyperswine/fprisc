@@ -88,7 +88,8 @@ static V h_connect(V hostv, V portv) {
     if (fd < 0) { r = os_errno(); continue; }
     if (connect(fd, a->ai_addr, a->ai_addrlen)) { r = os_errno(); close(fd); continue; }
     sock_tune(fd);
-    r = os_ok(TAG(fd));
+    fd = fpr_embed_track_fd(fd);
+    r = fd < 0 ? os_errno() : os_ok(TAG(fd));
     break;
   }
   freeaddrinfo(res);
@@ -114,7 +115,7 @@ static V h_listen(V addrv, V portv) {
   else {
     setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof one);
     if (bind(fd, res->ai_addr, res->ai_addrlen) || listen(fd, SOMAXCONN)) { r = os_errno(); close(fd); }
-    else { sock_tune(fd); r = os_ok(TAG(fd)); }
+    else { sock_tune(fd); fd = fpr_embed_track_fd(fd); r = fd < 0 ? os_errno() : os_ok(TAG(fd)); }
   }
   freeaddrinfo(res);
   return r;
@@ -139,6 +140,8 @@ static V h_accept(V fdv) {
     return os_again_or_errno();
   }
   sock_tune(fd);
+  fd = fpr_embed_track_fd(fd);
+  if (fd < 0) return os_errno();
   char name[64] = "?";
   inet_ntop(AF_INET, &peer.sin_addr, name, sizeof name);
   V f[2] = {TAG(fd), os_str(name, (uw)strlen(name))};

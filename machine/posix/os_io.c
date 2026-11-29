@@ -72,7 +72,12 @@ void hal_io_disarm(int fd) {
 #include <errno.h>
 void fpr_io_fire(uint64_t token);
 static int reactor_kq = -1;
+#ifdef FPR_POSIX_EMBED
+static pthread_t reactor_thread;
+static const uintptr_t reactor_stop_ident = 1;
+#else
 static pthread_once_t reactor_once = PTHREAD_ONCE_INIT;
+#endif
 static void *reactor_loop(void *arg) {
   (void)arg;
   struct kevent ev[64];
@@ -82,7 +87,12 @@ static void *reactor_loop(void *arg) {
       if (errno == EINTR) continue;
       fpr_cpanic("reactor: kevent failed");
     }
-    for (int i = 0; i < n; i++) fpr_io_fire((uint64_t)(uintptr_t)ev[i].udata);
+    for (int i = 0; i < n; i++) {
+#ifdef FPR_POSIX_EMBED
+      if (ev[i].filter == EVFILT_USER && ev[i].ident == reactor_stop_ident) return 0;
+#endif
+      fpr_io_fire((uint64_t)(uintptr_t)ev[i].udata);
+    }
   }
   return 0;
 }
@@ -90,20 +100,47 @@ static void reactor_start(void) {
   int kq = kqueue();
   if (kq < 0) return;
   (void)fcntl(kq, F_SETFD, FD_CLOEXEC);
+#ifdef FPR_POSIX_EMBED
+  struct kevent stop;
+  EV_SET(&stop, reactor_stop_ident, EVFILT_USER, EV_ADD | EV_CLEAR, 0, 0, 0);
+  if (kevent(kq, &stop, 1, 0, 0, 0) < 0) { close(kq); return; }
+#endif
   reactor_kq = kq;
   sigset_t all, old;
   sigfillset(&all); /* the harts' signals stay with the harts */
   pthread_sigmask(SIG_BLOCK, &all, &old);
+#ifdef FPR_POSIX_EMBED
+  if (pthread_create(&reactor_thread, 0, reactor_loop, 0)) { close(kq); reactor_kq = -1; }
+#else
   pthread_attr_t at;
   pthread_attr_init(&at);
   pthread_attr_setdetachstate(&at, PTHREAD_CREATE_DETACHED);
   pthread_t t;
   if (pthread_create(&t, &at, reactor_loop, 0)) { close(kq); reactor_kq = -1; }
   pthread_attr_destroy(&at);
+#endif
   pthread_sigmask(SIG_SETMASK, &old, 0);
 }
+#ifdef FPR_POSIX_EMBED
+int fpr_embed_stop_io(void) {
+  if (reactor_kq < 0) return 0;
+  struct kevent stop;
+  EV_SET(&stop, reactor_stop_ident, EVFILT_USER, 0, NOTE_TRIGGER, 0, 0);
+  int result;
+  do { result = kevent(reactor_kq, &stop, 1, 0, 0, 0); }
+  while (result < 0 && errno == EINTR);
+  if (result < 0 || pthread_join(reactor_thread, 0)) return -1;
+  close(reactor_kq);
+  reactor_kq = -1;
+  return 0;
+}
+#endif
 int hal_io_arm(int fd, int events, uint64_t token) {
+#ifdef FPR_POSIX_EMBED
+  if (reactor_kq < 0) reactor_start();
+#else
   pthread_once(&reactor_once, reactor_start);
+#endif
   if (reactor_kq < 0) return -1;
   struct kevent ev[2];
   int n = 0;
@@ -161,6 +198,44 @@ static void wait_readable(int fd) {
 #endif
 }
 
+#ifdef FPR_POSIX_EMBED
+/* Raw POSIX descriptors may move between actors. The session owns them
+ * until explicit close or transfer to a checked native handle. */
+static int *session_fds;
+static size_t session_fds_count, session_fds_capacity;
+
+int fpr_embed_track_fd(int fd) {
+  if (session_fds_count == session_fds_capacity) {
+    size_t cap = session_fds_capacity ? session_fds_capacity * 2 : 16;
+    int *fds = realloc(session_fds, cap * sizeof *fds);
+    if (!fds) { close(fd); errno = ENOMEM; return -1; }
+    session_fds = fds;
+    session_fds_capacity = cap;
+  }
+  session_fds[session_fds_count++] = fd;
+  return fd;
+}
+
+void fpr_embed_forget_fd(int fd) {
+  for (size_t i = 0; i < session_fds_count; ++i)
+    if (session_fds[i] == fd) {
+      session_fds[i] = session_fds[--session_fds_count];
+      return;
+    }
+}
+
+void fpr_embed_close_fds(void) {
+  while (session_fds_count) {
+    int fd = session_fds[--session_fds_count];
+    reg_forget(fd);
+    close(fd);
+  }
+  free(session_fds);
+  session_fds = 0;
+  session_fds_capacity = 0;
+}
+#endif
+
 /* ---- streams: a file or a socket is a descriptor ------------------------- */
 static V h_open(V pathv, V modev) {
   char *path = os_cstr(pathv, "Os.open: the path is not a String");
@@ -173,7 +248,10 @@ static V h_open(V pathv, V modev) {
   if (flags < 0) r = os_err("mode must be \"r\", \"w\", \"a\" or \"rw\"");
   else {
     int fd = open(path, flags | O_CLOEXEC, 0666);
-    if (fd >= 0) reg_note(fd);
+    if (fd >= 0) {
+      fd = fpr_embed_track_fd(fd);
+      if (fd >= 0) reg_note(fd);
+    }
     r = fd < 0 ? os_errno() : os_ok(TAG(fd));
   }
   free(path); free(mode);
@@ -243,26 +321,67 @@ static V h_read(V fdv, V nv) {
   if (n <= 0) return os_ok(os_str("", 0));
   hal_console_flush(); /* what was printed is out before the program waits for input */
   char small[4096], *buf = small;
-  if ((size_t)n > sizeof small) { buf = malloc((size_t)n); if (!buf) return os_err("out of memory"); }
+#ifdef FPR_POSIX_EMBED
+  fpr_resource_t scratch;
+  int tracked = 0;
+#endif
+  if ((size_t)n > sizeof small) {
+    buf = malloc((size_t)n);
+    if (!buf) return os_err("out of memory");
+#ifdef FPR_POSIX_EMBED
+    tracked = fpr_actor_resource_add(&scratch, free, buf);
+#endif
+  }
   wait_readable(fd);
   ssize_t r;
   do r = read(fd, buf, (size_t)n); while (r < 0 && errno == EINTR);
   V out = r < 0 ? os_again_or_errno() : os_ok(os_str(buf, (uw)r));
+#ifdef FPR_POSIX_EMBED
+  if (tracked) fpr_actor_resource_remove(&scratch);
+#endif
   if (buf != small) free(buf);
   return out;
 }
 FPR_FN_CSTACK(fpr_g_Os_x2eread, h_read, 2);
 
+#ifdef FPR_POSIX_EMBED
+/* Suppress only this worker's SIGPIPE. The embedding host retains its
+ * signal disposition and any signal pending before the write. */
+static ssize_t embed_write(int fd, const void *bytes, size_t size) {
+  sigset_t pipe, previous, pending;
+  sigemptyset(&pipe);
+  sigaddset(&pipe, SIGPIPE);
+  int error = pthread_sigmask(SIG_BLOCK, &pipe, &previous);
+  if (error) { errno = error; return -1; }
+  int was_pending = sigpending(&pending) == 0 && sigismember(&pending, SIGPIPE) == 1;
+  ssize_t result;
+  do result = write(fd, bytes, size); while (result < 0 && errno == EINTR);
+  int saved = errno;
+  if (result < 0 && saved == EPIPE && !was_pending &&
+      sigpending(&pending) == 0 && sigismember(&pending, SIGPIPE) == 1) {
+    int signal_number;
+    (void)sigwait(&pipe, &signal_number);
+  }
+  pthread_sigmask(SIG_SETMASK, &previous, NULL);
+  errno = saved;
+  return result;
+}
+#endif
+
 static V h_write(V fdv, V datav) {
   int fd = want_fd(fdv, "Os.write: the stream is not an Int");
   if (ISINT(datav) || TID(datav) != T_STR) fpr_cpanic("Os.write: the data is not a String");
   const str_t *d = (const str_t *)datav;
-#ifndef FPR_ESP_IDF
+#if !defined(FPR_ESP_IDF) && !defined(FPR_POSIX_EMBED)
   signal(SIGPIPE, SIG_IGN); /* a peer that has gone is an Err, not our death */
 #endif
   hal_console_flush(); /* printed lines first: a raw write to descriptor 1 follows them */
+#ifdef FPR_POSIX_EMBED
+  ssize_t r = embed_write(fd, d->bytes, d->len);
+#else
   ssize_t r;
   do r = write(fd, d->bytes, d->len); while (r < 0 && errno == EINTR);
+#endif
   return r < 0 ? os_again_or_errno() : os_ok(TAG((sw)r));
 }
 FPR_FN_CSTACK(fpr_g_Os_x2ewrite, h_write, 2);
@@ -276,6 +395,7 @@ FPR_FN_CSTACK(fpr_g_Os_x2eseek, h_seek, 2);
 static V h_close(V fdv) {
   int fd = want_fd(fdv, "Os.close: the stream is not an Int");
   reg_forget(fd);
+  fpr_embed_forget_fd(fd);
   return os_unit_or_errno(close(fd));
 }
 FPR_FN_CSTACK(fpr_g_Os_x2eclose, h_close, 1);

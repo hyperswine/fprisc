@@ -49,7 +49,7 @@ uw hal_block_spin_ns(void) {
 #define OUT_LATENCY_US 50000
 static int out_lines = -1;
 static int out_dirty;
-#ifndef FPR_ESP_IDF
+#if !defined(FPR_ESP_IDF) && !defined(FPR_POSIX_EMBED)
 static pthread_mutex_t out_mu = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t out_cv = PTHREAD_COND_INITIALIZER;
 static int out_flusher_started;
@@ -87,7 +87,9 @@ static void out_wake(void) {}
 static int line_mode(void) {
   int m = __atomic_load_n(&out_lines, __ATOMIC_RELAXED);
   if (m < 0) {
-#ifdef FPR_ESP_IDF
+#if defined(FPR_ESP_IDF) || defined(FPR_POSIX_EMBED)
+    /* In a host library, leave the host's stdout buffering policy alone.
+     * A session can flush directly and needs no persistent flusher. */
     m = 1;
 #else
     const char *e = getenv("FPR_STDOUT_LINES");
@@ -226,3 +228,14 @@ int fpr_hal_sleep_us(uw us) {
 #endif
   return 1;
 }
+
+#ifdef FPR_POSIX_EMBED
+void hal_ipi_clear(uw hart);
+void fpr_embed_reset_irq(void) {
+  memset(irq_pending, 0, sizeof irq_pending);
+  memset(irq_open_list, 0, sizeof irq_open_list);
+  memset(irq_host_used, 0, sizeof irq_host_used);
+  irq_open_n = 0;
+  hal_ipi_clear(0);
+}
+#endif

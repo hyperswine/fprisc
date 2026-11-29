@@ -9,6 +9,10 @@ extern int fpr_mod_registered(const uw *);
 #error host build must provide its compiler codegen revision
 #endif
 static V attach(V pathv) {
+#ifdef FPR_POSIX_EMBED
+  (void)pathv;
+  return fpr_mkresult(1, "embedding requires modules linked into the guest");
+#else
   if (ISINT(pathv) || TID(pathv) != T_STR) fpr_cpanic("Native.attach: path must be a String");
   const str_t *p = (const str_t *)pathv;
   if (!p->len || memchr(p->bytes, 0, p->len)) return fpr_mkresult(1, "module path is empty or contains NUL");
@@ -28,5 +32,6 @@ static V attach(V pathv) {
   }
   if (why) { dlclose(handle); return fpr_mkresult(1, why); }
   return fpr_mkresult(0, "");
+#endif
 }
 FPR_FN(fpr_g_Native_x2eattach, attach, 1);

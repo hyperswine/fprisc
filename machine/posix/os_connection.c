@@ -64,6 +64,7 @@ static V conn_adopt(V fdv) {
   if (socket_nonblock(fd)) { connection_failure(2, fd, errno); return os_errno(); }
   uw id = fpr_owned_add(OWN_SOCKET, fd, 0, socket_destroy);
   if (!id) { connection_failure(3, fd, 0); return os_err("socket already owned or resource ownership unavailable"); }
+  fpr_embed_forget_fd(fd);
   return os_ok(TAG(id));
 }
 FPR_FN(fpr_g_ConnHost_x2eadopt, conn_adopt, 1);

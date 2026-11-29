@@ -71,7 +71,7 @@ static V crypto_start(crypto_job *j) {
   if (!e) {
     e=pthread_attr_setdetachstate(&attr,PTHREAD_CREATE_DETACHED);
     if (!e) e=pthread_attr_setstacksize(&attr,256*1024);
-    if (!e) { pthread_t thread; j->refs++; e=pthread_create(&thread,&attr,crypto_work,j); if(e)j->refs--; }
+    if (!e) { j->refs++; e=fpr_owned_worker(&attr,crypto_work,j); if(e)j->refs--; }
     pthread_attr_destroy(&attr);
   }
   if(e){const char *why;fpr_owned_close(TAG(id),OWN_CRYPTO,&why);return os_err("native crypto worker unavailable");}

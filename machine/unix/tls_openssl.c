@@ -143,10 +143,9 @@ static V tls_start(V socket, V peer, V ca, V minimum, V capacity) {
   if (!e) {
     e = pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
     if (!e) e = pthread_attr_setstacksize(&attr, 512 * 1024);
-    pthread_t thread;
     /* Hold the mutex through publication, so death cannot race worker start. */
     pthread_mutex_lock(&t->mu);
-    if (!e) e = pthread_create(&thread, &attr, tls_worker, t);
+    if (!e) e = fpr_owned_worker(&attr, tls_worker, t);
     if (!e) t->started = 1;
     pthread_mutex_unlock(&t->mu);
     pthread_attr_destroy(&attr);

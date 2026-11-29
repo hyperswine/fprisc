@@ -11,6 +11,7 @@
  * and Os.read on descriptor 0 behave as they do on a socket).  ISIG stays off
  * too: ^C is a KEY the program sees and decides about.  The terminal is put
  * back however the program ends. */
+#ifndef FPR_POSIX_EMBED
 static struct termios tty_saved;
 static int tty_is_raw;
 static void tty_restore(void) {
@@ -21,7 +22,11 @@ static void tty_signal(int sig) {
   signal(sig, SIG_DFL);
   raise(sig);
 }
+#endif
 static V h_tty_raw(V onv) {
+#ifdef FPR_POSIX_EMBED
+  return BOOL_VAL(onv) ? os_err("the embedding host owns the terminal") : os_ok(V_UNIT);
+#else
   int on = BOOL_VAL(onv);
   if (!on) { tty_restore(); return os_ok(V_UNIT); }
   if (tty_is_raw) return os_ok(V_UNIT);
@@ -37,6 +42,7 @@ static V h_tty_raw(V onv) {
   if (!hooked) { hooked = 1; atexit(tty_restore); signal(SIGINT, tty_signal); signal(SIGTERM, tty_signal); signal(SIGHUP, tty_signal); }
   tty_is_raw = 1;
   return os_ok(V_UNIT);
+#endif
 }
 FPR_FN(fpr_g_Os_x2ettyRaw, h_tty_raw, 1);
 

@@ -56,6 +56,18 @@ void fpr_set_tp(fpr_hart_t *h); /* runtime.c: the hart register (x28 on AArch64)
 static atomic_flag embedded_started = ATOMIC_FLAG_INIT;
 static _Thread_local jmp_buf *embedded_return;
 static _Thread_local int embedded_status;
+void hal_console_flush(void);
+int fpr_embed_stop_jobs(void);
+int fpr_embed_stop_io(void);
+int fpr_embed_stop_owned_workers(void);
+void fpr_embed_close_fds(void);
+void fpr_embed_reset_irq(void);
+void fpr_embed_reset_actors(void);
+void fpr_embed_reset_memory(void);
+void fpr_embed_reset_modules(void);
+
+int fpr_embed_stop_watchers(void);
+void fpr_embed_release_actor_resources(void);
 
 _Noreturn void fpr_embed_exit(int status) {
   if (!embedded_return) pthread_exit(NULL);
@@ -69,6 +81,7 @@ int fpr_embed_run_worker(int argc, const char *const *argv) {
   if (argc < 1 || !argv || !argv[0]) return FPR_EMBED_INVALID_ARGUMENT;
   if (atomic_flag_test_and_set(&embedded_started)) return FPR_EMBED_ALREADY_RUN;
   jmp_buf return_to_host;
+  volatile int reclaim_heap = 0;
   embedded_return = &return_to_host;
   fpr_posix_argc = argc;
   fpr_posix_argv = (char **)argv;
@@ -79,13 +92,36 @@ int fpr_embed_run_worker(int argc, const char *const *argv) {
     fpr_hart_main(0);
     V result = fpr_process_result_get();
     embedded_status = ISINT(result) ? (int)(UNTAG(result) & 255) : 0;
+    if (fpr_embed_stop_jobs() != 0 ||
+        fpr_embed_stop_watchers() != 0 || fpr_embed_stop_io() != 0) {
+      /* In-flight native work may still use the guest heap. */
+      embedded_status = FPR_EMBED_TEARDOWN_FAILED;
+    } else {
+      fpr_embed_release_actor_resources();
+      if (fpr_embed_stop_owned_workers() == 0) reclaim_heap = 1;
+      else embedded_status = FPR_EMBED_TEARDOWN_FAILED;
+    }
   }
+  hal_console_flush();
   embedded_return = NULL;
   fpr_posix_argc = 0;
   fpr_posix_argv = NULL;
-  if (fpr_heap_lo) {
-    munmap(fpr_heap_lo, (size_t)(fpr_heap_hi - fpr_heap_lo));
+  /* After an abrupt exit, the guest can still own a lock or have
+   * an outstanding native completion. Leave its memory mapped. */
+  if (fpr_heap_lo && reclaim_heap) {
+    fpr_embed_close_fds();
+    if (munmap(fpr_heap_lo, (size_t)(fpr_heap_hi - fpr_heap_lo))) {
+      return FPR_EMBED_TEARDOWN_FAILED;
+    }
     fpr_heap_lo = fpr_heap_hi = NULL;
+    fpr_set_tp(0);
+    fpr_embed_reset_irq();
+    fpr_embed_reset_modules();
+    fpr_embed_reset_actors();
+    fpr_embed_reset_memory();
+    int status = embedded_status;
+    atomic_flag_clear(&embedded_started);
+    return status;
   }
   return embedded_status;
 }

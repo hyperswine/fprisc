@@ -51,7 +51,12 @@ static pthread_mutex_t job_mu = PTHREAD_MUTEX_INITIALIZER; /* the slots and the 
 static pthread_cond_t job_cv = PTHREAD_COND_INITIALIZER;
 static fpr_job_t *jobq; /* a ring that grows: running out of memory is the only refusal */
 static size_t qhead, qlen, qcap;
+#ifdef FPR_POSIX_EMBED
+static pthread_t broker_thread;
+static int broker_started, broker_stopping, broker_active;
+#else
 static pthread_once_t broker_once = PTHREAD_ONCE_INIT;
+#endif
 
 size_t fpr_job_text(V s, char *dst, size_t cap) {
   if (ISINT(s) || TID(s) != T_STR) fpr_cpanic("job: expected a String");
@@ -82,7 +87,13 @@ static void *broker(void *arg) {
   fpr_set_tp(0); /* not a hart: anything asking which one hears "none" */
   for (;;) {
     pthread_mutex_lock(&job_mu);
+#ifdef FPR_POSIX_EMBED
+    while (!qlen && !broker_stopping) pthread_cond_wait(&job_cv, &job_mu);
+    if (!qlen && broker_stopping) { pthread_mutex_unlock(&job_mu); break; }
+    broker_active = 1;
+#else
     while (!qlen) pthread_cond_wait(&job_cv, &job_mu);
+#endif
     fpr_job_t j = jobq[qhead];
     qhead = (qhead + 1) % qcap;
     qlen--;
@@ -91,6 +102,9 @@ static void *broker(void *arg) {
     char *text = j.bad ? fpr_job_printf("error\t%s\n", j.bad) : j.run(&j);
     pthread_mutex_lock(&job_mu);
     slots[jslot((uw)j.slot)].result = text;
+#ifdef FPR_POSIX_EMBED
+    broker_active = 0;
+#endif
     pthread_mutex_unlock(&job_mu);
     hal_irq_raise((uw)j.slot);
   }
@@ -98,10 +112,12 @@ static void *broker(void *arg) {
 }
 
 static void broker_start(void) {
-  pthread_t t;
   pthread_attr_t a;
   int bad = pthread_attr_init(&a);
+#ifndef FPR_POSIX_EMBED
+  pthread_t t;
   if (!bad) bad = pthread_attr_setdetachstate(&a, PTHREAD_CREATE_DETACHED);
+#endif
 #ifdef FPR_ESP_IDF
   /* IDF's pthread reads the stack size from the attribute, and the rest of a
    * task's shape from a configuration the creating thread carries: set it
@@ -119,7 +135,12 @@ static void broker_start(void) {
 #else
   if (!bad) bad = pthread_attr_setstacksize(&a, 256 * 1024);
 #endif
+#ifdef FPR_POSIX_EMBED
+  if (!bad) bad = pthread_create(&broker_thread, &a, broker, 0);
+  if (!bad) broker_started = 1;
+#else
   if (!bad) bad = pthread_create(&t, &a, broker, 0);
+#endif
   pthread_attr_destroy(&a);
 #ifdef FPR_ESP_IDF
   esp_pthread_cfg_t d = esp_pthread_get_default_config();
@@ -128,9 +149,38 @@ static void broker_start(void) {
   if (bad) fpr_cpanic("job: the broker thread could not be started");
 }
 
+#ifdef FPR_POSIX_EMBED
+int fpr_embed_stop_jobs(void) {
+  if (!broker_started) return 0;
+  pthread_mutex_lock(&job_mu);
+  broker_stopping = 1;
+  int busy = qlen || broker_active;
+  pthread_cond_signal(&job_cv);
+  pthread_mutex_unlock(&job_mu);
+  /* Arbitrary driver jobs can block indefinitely. Preserve their native
+   * state and the guest heap if the session stops while work is in flight. */
+  if (busy || pthread_join(broker_thread, 0)) return -1;
+  for (size_t i = 0; i < nslots; i++) {
+    if (slots[i].used) hal_irq_host_free((uw)FPR_HOST_IRQ_MAX - 1 - i);
+    free(slots[i].result);
+  }
+  free(slots);
+  free(jobq);
+  slots = 0;
+  jobq = 0;
+  qcap = qhead = nslots = 0;
+  broker_started = broker_stopping = 0;
+  return 0;
+}
+#endif
+
 static V j_new(V u) {
   (void)u;
+#ifdef FPR_POSIX_EMBED
+  if (!broker_started) broker_start();
+#else
   pthread_once(&broker_once, broker_start);
+#endif
   pthread_mutex_lock(&job_mu);
   uw irq = hal_irq_host_alloc();
   if (!irq) { pthread_mutex_unlock(&job_mu); fpr_cpanic("JobHost.new: no interrupt source left for a job"); }

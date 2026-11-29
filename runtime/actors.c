@@ -1045,6 +1045,20 @@ static volatile uw g_irq_waiting;  /* of which: an interrupt's actor, waiting fo
 static volatile uw g_io_waiting;   /* of which: parked on a descriptor (fpr_io_wait) */
 static void watch_del(struct fpr_acb *a); /* with wake_watchers, below */
 static void io_cancel(acb_t *a);  /* fpr_io_wait's slot, below */
+static void release_host_resources(acb_t *a) {
+  if (a->external_cleanup) {
+    void (*fn)(void *) = a->external_cleanup;
+    void *arg = a->external_arg;
+    a->external_cleanup = 0; a->external_arg = 0;
+    fn(arg);
+  }
+  while (a->resources) {
+    fpr_resource_t *r = a->resources;
+    a->resources = r->next;
+    r->release(r->arg);
+  }
+}
+
 static void reap(acb_t *a) {
   if (__atomic_load_n(&a->running, __ATOMIC_ACQUIRE)) return;
   uint32_t expected = 0;
@@ -1063,17 +1077,7 @@ static void reap(acb_t *a) {
     if (a->irq_target) __atomic_fetch_sub(&g_irq_waiting, 1, __ATOMIC_RELAXED);
     a->wait_kind = 0;
   }
-  if (a->external_cleanup) {
-    void (*fn)(void *) = a->external_cleanup;
-    void *arg = a->external_arg;
-    a->external_cleanup = 0; a->external_arg = 0;
-    fn(arg);
-  }
-  while (a->resources) {
-    fpr_resource_t *r = a->resources;
-    a->resources = r->next;
-    r->release(r->arg);
-  }
+  release_host_resources(a);
   if (a->ch) chb_drain(a->ch); /* mail it never read: released, not stranded (holds park below) */
   fpr_rx_reclaim(a); /* the roots of a turn it never finished (killed, or trapped) */
   fpr_pends_reclaim(a); /* the call regions of a call it never left */
@@ -1131,6 +1135,16 @@ static void ledger_push(acb_t *a) {
   } while (!__atomic_compare_exchange_n(&g_all, &h, a, 0, __ATOMIC_RELEASE,
                                         __ATOMIC_ACQUIRE));
 }
+
+#ifdef FPR_POSIX_EMBED
+/* The only hart has returned to the host. Close registered native
+ * resources while the actor storage is still mapped. Never schedule
+ * another actor, even when resource cleanup signals readiness. */
+void fpr_embed_release_actor_resources(void) {
+  for (acb_t *a = g_all; a; a = a->all_nx)
+    release_host_resources(a);
+}
+#endif
 
 /* ---- cross-hart wake rings: xr[src][dst], strictly SPSC -------------- */
 typedef struct {
@@ -3099,6 +3113,7 @@ static V take_at(acb_t *a, chan_t *c, uint32_t k) {
 /* ---- boot: hart entry points (called from crt0) ----------------------- */
 
 static acb_t main_acb; /* actor 0 */
+static void *main_bkts[FPR_NBUCKETS];
 /* an actor that has ended before it began: never in the ledger, never
  * scheduled.  A send to it answers "dead actor", a receive from it the
  * same; a confined process is shown it in place of the system's logger,
@@ -3143,7 +3158,6 @@ void fpr_actors_init(void) { /* hart 0, before fpr_smp_go */
   uw stk_sz = 0;
   char *stk = (char *)stack_block(&stk_sz);
   if (!stk) fpr_cpanic("boot: no block for actor 0's stack");
-  static void *main_bkts[FPR_NBUCKETS]; /* actor 0 lives forever */
   fpr_pool_init(&main_acb.pool, main_bkts);
   main_acb.dp_n = main_acb.dp_oldest = 0;
   main_acb.msg_slab = 0;
@@ -3944,12 +3958,12 @@ FPR_FN(fpr_g_Sys_x2esendConcat, a_send_concat, 3);
  * its channels for the next T_RESULT.  Single caller by construction:
  * one process slot, one synchronous syscall at a time. */
 static acb_t syscall_mb;
+static chblk_t syscall_chb;
 void *fpr_syscall_mailbox(void) {
   if (syscall_mb.tid != T_ACTOR) {
     syscall_mb.tid = T_ACTOR;
     syscall_mb.var = ST_READY; /* pinned: wake CAS never matches */
     syscall_mb.hart = 0;
-    static chblk_t syscall_chb; /* static: the mailbox never dies */
     for (int i = 0; i < MAXSND; i++) chan_init(&syscall_chb.ch[i], i == SHIDX ? syscall_chb.shfrom : 0, 1);
     syscall_chb.ch[SHIDX].sender = SHARED_KEY;
     syscall_mb.ch = syscall_chb.ch;
@@ -4717,10 +4731,10 @@ int fpr_pid_has_live(uw pid) { return count_pid_live(pid, 1) != 0; }
 /* Sys.nextId () -> a fresh Int, never repeated in this image: the
  * correlation id a request/reply caller stamps on a request so a reply
  * can be matched to it (std/actor.fpr call) */
+static uw next_request_id;
 static V g_nextId(V u) {
   (void)u;
-  static uw next;
-  return TAG((sw)__atomic_add_fetch(&next, 1, __ATOMIC_RELAXED));
+  return TAG((sw)__atomic_add_fetch(&next_request_id, 1, __ATOMIC_RELAXED));
 }
 FPR_FN(fpr_g_Sys_x2enextId, g_nextId, 1);
 FPR_FN(fpr_g_Sys_x2eactInfo, g_actInfo, 1);
@@ -5434,3 +5448,55 @@ static V a_confine(V pidv, V budgetv) {
   return fpr_mkresult(0, "");
 }
 FPR_FN(fpr_g_Sys_x2econfine, a_confine, 2);
+
+#ifdef FPR_POSIX_EMBED
+/* All harts and native wake sources have stopped. Drop references to the
+ * retired heap, including blocks held in caches outside the buddy. */
+void fpr_embed_reset_actors(void) {
+  g_all = mem_act = irq_router = tmr_act = 0;
+  __builtin_memset(&main_acb, 0, sizeof main_acb);
+  __builtin_memset(&ended_acb, 0, sizeof ended_acb);
+  __builtin_memset(&syscall_mb, 0, sizeof syscall_mb);
+  __builtin_memset(&syscall_chb, 0, sizeof syscall_chb);
+  __builtin_memset(main_bkts, 0, sizeof main_bkts);
+  __builtin_memset(mem_hart_key, 0, sizeof mem_hart_key);
+  __builtin_memset(io_slot, 0, sizeof io_slot);
+  __builtin_memset(xr, 0, sizeof xr);
+  __builtin_memset(xov, 0, sizeof xov);
+  __builtin_memset(hart_loops_at_quiet, 0, sizeof hart_loops_at_quiet);
+  __builtin_memset(sched_stats_by_hart, 0, sizeof sched_stats_by_hart);
+  __builtin_memset(spin_windows, 0, sizeof spin_windows);
+  __builtin_memset(&stack_fl, 0, sizeof stack_fl);
+  __builtin_memset(&chb_fl, 0, sizeof chb_fl);
+  __builtin_memset(&acb_unpublished, 0, sizeof acb_unpublished);
+  __builtin_memset(&inbox_charges_fl, 0, sizeof inbox_charges_fl);
+  __builtin_memset(&acb_lock, 0, sizeof acb_lock);
+  __builtin_memset(&chb_lock, 0, sizeof chb_lock);
+  __builtin_memset(&pols_lock, 0, sizeof pols_lock);
+#if !defined(FPR_NO_BLOCK_CACHE) && !defined(FPR_ADMISSION_TEST)
+  __builtin_memset(blk_cache, 0, sizeof blk_cache);
+  fpr_mem_cache_hits = fpr_mem_cache_puts = fpr_mem_cache_flushes = 0;
+#endif
+  acb_hp = acb_end = 0;
+  chb_limbo = chb_limbo_tail = 0;
+  g_pols = pol_cursor = 0;
+  fpr_plane_actors = 0;
+  fpr_plane_memory = 0;
+  fpr_buddy_uncharge = 0;
+  fpr_is_process = fpr_process_done = 0;
+  fpr_process_result = 0;
+  fpr_mem_own = 0;
+  next_id = next_pid = next_request_id = 0;
+  fpr_stack_max = (uw)1 << 30;
+  irq_bound = tmr_bound = 0;
+  irq_src_key = tmr_src_key = tmr_deadline = 0;
+  g_blocked = g_sleepers = g_irq_waiting = g_io_waiting = 0;
+  g_tau = FPR_TAU;
+  g_adm = code_generation = xov_pushes = 0;
+  fpr_irq_hart = fpr_irq_unrouted = 0;
+  fpr_stk_pushes = fpr_stk_misses = fpr_spawns = fpr_chb_carves = 0;
+  fpr_ring_grows = fpr_send_full = 0;
+  fpr_mem_reqs = fpr_mem_waits = fpr_mem_direct = 0;
+  fpr_mem_frees = fpr_mem_denied = fpr_mem_inline = 0;
+}
+#endif

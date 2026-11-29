@@ -38,6 +38,9 @@ void fpr_set_tp(fpr_hart_t *h);
 typedef struct {
   pthread_mutex_t mu;
   pthread_cond_t cv;
+#ifdef FPR_POSIX_EMBED
+  pthread_t thread;
+#endif
   int wake[2];                /* the self-pipe: [0] polled, [1] written by arm */
   struct pollfd *want; size_t nwant, capwant;
   uint64_t deadline_us; /* kernel timer mechanism; zero means untimed */
@@ -145,8 +148,8 @@ static void *watch_thread(void *arg) {
       hal_irq_raise(w->irq);
     }
   }
-  /* Detached worker owns teardown. No actor waits in pthread_join. The last
-   * close call reclaims the control block only after this mutex is released. */
+  /* The worker frees the poll buffers and wakes. The closing caller owns
+   * the control block. In an embedded runtime it joins the thread too. */
   free(p);
   free(w->want); free(w->ready);
   watch_wake_close(w->wake);
@@ -186,17 +189,23 @@ static V h_watch_open(V u) {
   bad = pthread_cond_init(&w->cv, 0);
   if (bad) goto failed_mutex;
   w->irq = irq;
-  pthread_t t;
   pthread_attr_t a;
   bad = pthread_attr_init(&a);
   if (bad) goto failed_cond;
+#ifndef FPR_POSIX_EMBED
+  pthread_t t;
   bad = pthread_attr_setdetachstate(&a, PTHREAD_CREATE_DETACHED);
+#endif
 #ifdef FPR_ESP_IDF
   if (!bad) bad = pthread_attr_setstacksize(&a, 16384);
 #else
   if (!bad) bad = pthread_attr_setstacksize(&a, 256 * 1024);
 #endif
+#ifdef FPR_POSIX_EMBED
+  if (!bad) bad = pthread_create(&w->thread, &a, watch_thread, w);
+#else
   if (!bad) bad = pthread_create(&t, &a, watch_thread, w);
+#endif
   pthread_attr_destroy(&a);
   if (bad) goto failed_cond;
   /* Publish only a fully initialized watcher with a running thread. */
@@ -315,6 +324,47 @@ FPR_FN(fpr_g_Os_x2ewatchTake, h_watch_take, 1);
 static V h_watch_take_events(V irqv) { return watch_take(irqv, 1); }
 FPR_FN(fpr_g_Os_x2ewatchTakeEvents, h_watch_take_events, 1);
 
+/* Caller holds the watcher mutex. A watcher may be in poll or on its CV. */
+static void watch_stop(watcher_t *w) {
+  if (w->closing) return;
+  w->closing = 1;
+  pthread_cond_signal(&w->cv);
+  if (w->polling) watch_wake_signal(w->wake);
+}
+
+/* Caller holds the registry mutex and the watcher has finished. */
+static void watch_release(watcher_t *w) {
+  uw irq = w->irq;
+  watchers[wslot(irq)] = 0;
+  pthread_mutex_destroy(&w->mu);
+  free(w);
+  hal_irq_host_free(irq);
+}
+
+#ifdef FPR_POSIX_EMBED
+/* Called on the host stack after the single hart has stopped scheduling. */
+int fpr_embed_stop_watchers(void) {
+  pthread_mutex_lock(&watch_mu);
+  for (size_t i = 0; i < nwatchers; i++) {
+    watcher_t *w = watchers[i];
+    if (!w) continue;
+    pthread_mutex_lock(&w->mu);
+    if (!w->stopped) watch_stop(w);
+    pthread_mutex_unlock(&w->mu);
+    if (pthread_join(w->thread, 0) || !w->stopped) {
+      pthread_mutex_unlock(&watch_mu);
+      return -1;
+    }
+    watch_release(w);
+  }
+  free(watchers);
+  watchers = 0;
+  nwatchers = 0;
+  pthread_mutex_unlock(&watch_mu);
+  return 0;
+}
+#endif
+
 /* Begin shutdown, then report whether teardown is complete. False means the
  * caller must yield/sleep before trying again; True releases the handle.
  * Like a closed fd, it must not be used after success: slots can be reused.
@@ -327,19 +377,18 @@ static V h_watch_close(V irqv) {
   if (!w) { pthread_mutex_unlock(&watch_mu); fpr_cpanic("Os.watchClose: no such watcher"); }
   pthread_mutex_lock(&w->mu);
   if (w->stopped) {
-    watchers[wslot((uw)irq)] = 0;
     pthread_mutex_unlock(&w->mu);
-    pthread_mutex_destroy(&w->mu);
-    free(w);
-    hal_irq_host_free((uw)irq); /* the source is free for the next watcher or job */
+#ifdef FPR_POSIX_EMBED
+    if (pthread_join(w->thread, 0)) {
+      pthread_mutex_unlock(&watch_mu);
+      fpr_cpanic("Os.watchClose: could not join the watcher");
+    }
+#endif
+    watch_release(w);
     pthread_mutex_unlock(&watch_mu);
     return V_TRUE;
   }
-  if (!w->closing) {
-    w->closing = 1;
-    pthread_cond_signal(&w->cv);
-    if (w->polling) watch_wake_signal(w->wake);
-  }
+  watch_stop(w);
   pthread_mutex_unlock(&w->mu);
   pthread_mutex_unlock(&watch_mu);
   return V_FALSE;

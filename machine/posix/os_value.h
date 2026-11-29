@@ -51,4 +51,12 @@ static inline V os_again_or_errno(void) { return (errno == EAGAIN || errno == EW
 static inline int want_fd(V v, const char *who) { if (!ISINT(v)) fpr_cpanic(who); return (int)UNTAG(v); }
 
 static inline V os_unit_or_errno(int r) { return r ? os_errno() : os_ok(V_UNIT); }
+#ifdef FPR_POSIX_EMBED
+int fpr_embed_track_fd(int fd);
+void fpr_embed_forget_fd(int fd);
+#else
+static inline int fpr_embed_track_fd(int fd) { return fd; }
+static inline void fpr_embed_forget_fd(int fd) { (void)fd; }
+#endif
+
 #endif

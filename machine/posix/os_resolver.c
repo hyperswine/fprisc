@@ -98,8 +98,7 @@ static V dns_begin(V pool, V host, V port) {
   if (!e) {
     e = pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
     if (!e) e = pthread_attr_setstacksize(&attr, 256 * 1024);
-    pthread_t thread;
-    if (!e) e = pthread_create(&thread, &attr, resolve_worker, j);
+    if (!e) e = fpr_owned_worker(&attr, resolve_worker, j);
     pthread_attr_destroy(&attr);
   }
   if (e) { fpr_owned_close(TAG(id), OWN_DNS_JOB, &why); pool_put(p, 1); job_put(j); return os_err(strerror(e)); }
