@@ -1,5 +1,6 @@
 B = use "../../sol/lib/build".
 F = use "../../tools/toolchain-files".
+Git = use "../../sol/lib/git".
 D = use "../../sol/lib/digest".
 J = use "std/jsondoc".
 hash path = unwrap (D.sha256File (F.canonical path)).
@@ -7,10 +8,9 @@ unavailable detail =
   why = Str.trim detail;
   J.JObj [("revision",J.JNull),("diff_sha256",J.JNull),("error",J.JStr (Str.slice why (Numeric.max 0 (Str.len why - 400)) (Str.len why)))].
 repository root =
-  result = Proc.runNow (ProcessSpec ["git","rev-parse","HEAD"] root [] "" 0);
-  case result of
+  case Git.head (Git.repo root) of
     Err why -> unavailable "{why}"
-  | Ok (ProcessResult code rev err) -> if code != 0 then unavailable (err + rev) else
+  | Ok rev ->
       work = tempDir "tang-diff";
       path = "{work}/diff";
       diff = ProcessSpec ["git","diff","HEAD"] root [] "" 0;

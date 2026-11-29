@@ -1,16 +1,17 @@
 # Stream the selected source files between tar processes. NUL-separated names
 # preserve whitespace, and tar retains relative symlinks and executable bits.
 B = use "../sol/lib/build".
+Unix = use "../sol/lib/unix".
 links = [("launch-sol","fpr"),("core","source/core"),("std","source/std"),("sol","source/sol")].
 verifyLink bundle pair =
   (name,target) = pair;
-  ProcessResult status out _ = unwrap (Proc.runNow (ProcessSpec ["readlink","{bundle}/{name}"] "" [] "" 0));
-  if and (status == 0) (out == target + "\n") then Unit else error "unexpected bundle link {bundle}/{name}".
+  actual = unwrap (Unix.readLink "{bundle}/{name}");
+  if actual == target then Unit else error "unexpected bundle link {bundle}/{name}".
 stage root binary bundle inventory =
   source = "{bundle}/source";
-  _ = B.command ["mkdir","-p",source];
-  _ = B.command ["cp","-p",binary,"{bundle}/fpr"];
-  _ = List.map (fn pair -> (name,target) = pair; B.command ["ln","-s",target,"{bundle}/{name}"]) links;
+  _ = unwrap (Unix.mkdirParents source);
+  _ = unwrap (Unix.copyPreserving binary "{bundle}/fpr");
+  _ = List.map (fn pair -> (name,target) = pair; unwrap (Unix.symlink target "{bundle}/{name}")) links;
   env = [("COPYFILE_DISABLE","1")];
   create = ProcessSpec ["tar","-cf","-","--null","-T",inventory] root env "" 0;
   extract = ProcessSpec ["tar","-xpf","-"] source env "" 0;
