@@ -27,7 +27,7 @@ PCB manufacturer and model remain unknown.
 
 ## Simulated flash interruptions and full volume
 
-Run `tests/check_spiffs_power.sh BUILD_DIR` on a host with a C compiler,
+Run `fpr sol tests/check_spiffs_power.sol BUILD_DIR` on a host with a C compiler,
 zlib and the IDF checkout. Supply a file-enabled C3 build directory.
 The test compiles IDF's SPIFFS source using the build's generated settings.
 It uses a 64 KiB NOR array with 4 KiB erase blocks, 256-byte pages and
@@ -43,7 +43,7 @@ failure characteristics.
 
 ### Failure during SPIFFS garbage collection
 
-Run `tests/check_spiffs_power.sh BUILD_DIR --gc` to reproduce the readback
+Run `fpr sol tests/check_spiffs_power.sol BUILD_DIR --gc` to reproduce the readback
 failure. This command returns a nonzero status when it detects data loss.
 Extending the same NOR simulator to the first append which relocated live
 pages changed the outcome. After 79 acknowledged records, a simulated cut

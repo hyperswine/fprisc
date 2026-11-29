@@ -3,8 +3,8 @@
 Build from the FP-RISC repository root with CMake, Espressif RV32 GCC,
 and esptool 4.x on PATH. Run `make fpr` first if the compiler is missing.
 
-    machine/builtin/esp32p4/baremetal/build.sh build/p4-baremetal
-    python3 machine/builtin/esp32p4/baremetal/check.py PORT build/p4-baremetal/selfcheck.bin
+    ./fpr sol machine/builtin/esp32p4/baremetal/build.sol build/p4-baremetal
+    ./fpr sol machine/builtin/esp32p4/baremetal/check.sol PORT build/p4-baremetal/selfcheck.bin
 
 The build accepts `CC` and `ESPTOOL` overrides. It uses the existing
 `riscv32imc` Builtin compiler target and the same FP-RISC arithmetic
@@ -13,6 +13,12 @@ zeros BSS and starts the Builtin runtime on hart 0. Code, heap and
 stack use internal SRAM. UART0 uses the ROM downloader's 115,200 baud
 setup. The checker sends a query after the ROM handoff, verifies the
 result, and resets back to normal flash boot.
+
+The scripts find the repository from the current directory, or from
+`FPRISC_ROOT`. The checks run the esptool command line (`ESPTOOL`,
+default `esptool.py`). Sol's serial API has no DTR or RTS control, so
+the checks build `serial_lines.c` with the host `cc` (`HOST_CC`) and use
+it for the CH343 reset and the GPIO35 bounce.
 
 ## Hardware qualification
 
@@ -30,7 +36,7 @@ returned from FP-RISC main.
 
 ## Board-specific BLE HCI check
 
-    python3 machine/builtin/esp32p4/baremetal/check.py --ble-hci PORT build/p4-baremetal/selfcheck.bin
+    ./fpr sol machine/builtin/esp32p4/baremetal/check.sol --ble-hci PORT build/p4-baremetal/selfcheck.bin
 
 Use this mode on the qualified P4 board with the onboard ESP32-C6 and
 its installed ESP-Hosted firmware. The probe pulses companion EN on
@@ -45,8 +51,8 @@ command path and leaves Wi-Fi work deferred.
 
 ## SYSTIMER, CLIC and GPIO checks
 
-    python3 machine/builtin/esp32p4/baremetal/check.py --timer PORT build/p4-baremetal/selfcheck.bin
-    python3 machine/builtin/esp32p4/baremetal/check.py --button-dtr PORT build/p4-baremetal/selfcheck.bin
+    ./fpr sol machine/builtin/esp32p4/baremetal/check.sol --timer PORT build/p4-baremetal/selfcheck.bin
+    ./fpr sol machine/builtin/esp32p4/baremetal/check.sol --button-dtr PORT build/p4-baremetal/selfcheck.bin
 
 UNIT0 uses the 40 MHz crystal and fixed divide-by-2.5 clock. The timer
 check recovers from a machine ECALL and verifies three absolute deadlines
@@ -76,12 +82,12 @@ The sample exposes serial commands for start, stop, statistics, and a
 physical C6 EN pulse. On macOS, build the shared CoreBluetooth observer
 and run:
 
-    P4_BLE_SAMPLE=1 machine/builtin/esp32p4/baremetal/build.sh build/p4-ble
+    P4_BLE_SAMPLE=1 ./fpr sol machine/builtin/esp32p4/baremetal/build.sol build/p4-ble
     swiftc machine/builtin/esp32c3/baremetal/radio/observe.swift \
         -Xlinker -sectcreate -Xlinker __TEXT -Xlinker __info_plist \
         -Xlinker machine/builtin/esp32c3/baremetal/radio/BluetoothInfo.plist \
         -o build/p4-ble/observe
-    python3 machine/builtin/esp32p4/baremetal/check_ble.py PORT \
+    ./fpr sol machine/builtin/esp32p4/baremetal/check_ble.sol PORT \
         build/p4-ble/selfcheck.bin build/p4-ble/observe --seconds 1800
 
 The check requires discovery of `ACAF3791-694C-4F66-AC82-12C4D04D35D9`,
@@ -112,14 +118,14 @@ up before staging. The tool checks the original bootloader and factory
 app digests, verifies every write and, during restore, compares flash
 outside its test ranges.
 
-    P4_FLASH_CHECK=1 machine/builtin/esp32p4/baremetal/build.sh build/p4-flash
-    python3 machine/builtin/esp32p4/baremetal/flash_bench.py plan BACKUP SHA256 \
+    P4_FLASH_CHECK=1 ./fpr sol machine/builtin/esp32p4/baremetal/build.sol build/p4-flash
+    ./fpr sol machine/builtin/esp32p4/baremetal/flash_bench.sol plan BACKUP SHA256 \
         --image build/p4-flash/selfcheck.bin
-    python3 machine/builtin/esp32p4/baremetal/flash_bench.py install BACKUP SHA256 \
+    ./fpr sol machine/builtin/esp32p4/baremetal/flash_bench.sol install BACKUP SHA256 \
         --port PORT --mac MAC --image build/p4-flash/selfcheck.bin
-    python3 machine/builtin/esp32p4/baremetal/check_flash.py PORT power-cycle
-    python3 machine/builtin/esp32p4/baremetal/check_flash.py PORT endurance
-    python3 machine/builtin/esp32p4/baremetal/flash_bench.py restore BACKUP SHA256 \
+    ./fpr sol machine/builtin/esp32p4/baremetal/check_flash.sol PORT power-cycle
+    ./fpr sol machine/builtin/esp32p4/baremetal/check_flash.sol PORT endurance
+    ./fpr sol machine/builtin/esp32p4/baremetal/flash_bench.sol restore BACKUP SHA256 \
         --port PORT --mac MAC
 
 The flash image uses the board's existing second-stage bootloader and
