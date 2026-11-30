@@ -707,3 +707,100 @@ The principal correctness criterion is that the same circuit description produce
 - Combinational simulation.
 
 Demonstration: full adder and parameterised ripple-carry adder.
+
+### Milestone 2 — Sequential foundation
+
+- Registers.
+- Clock and reset semantics.
+- Explicit feedback.
+- Mealy state-transition abstraction.
+- Cycle-based simulation.
+- Waveform export.
+
+Demonstration: counter, shift register and traffic-light controller.
+
+### Milestone 3 — Reusable components
+
+- Arithmetic components.
+- Multiplexers and decoders.
+- Explicit layouts.
+- Finite state machines.
+- Hierarchical components.
+- Memory primitives.
+
+Demonstration: ALU, PWM generator and UART.
+
+### Milestone 4 — Bundle and toolchain integration
+
+- Reproducible source distribution.
+- Stable public API.
+- Sol build and test scripts.
+- External synthesis integration.
+- Physical FPGA validation.
+- Documentation and examples.
+
+Demonstration: import the HDL bundle into a separate FP-RISC project and deploy a generated circuit to the Tang Nano 20K.
+
+### Milestone 5 — Advanced applications
+
+- Processor datapaths.
+- Register files and memory controllers.
+- Pipelining.
+- Resource and timing analysis.
+- Multiple clock domains.
+- Custom RISC-V core experiments.
+
+These capabilities are extensions rather than requirements for the first stable release.
+
+## 17. Initial release guarantees
+
+HDL 1.0 should guarantee:
+
+1. Circuit elaboration is finite for terminating, valid generators within available host resources.
+2. Signal widths and arithmetic semantics are defined.
+3. Invalid circuit connections are rejected before export.
+4. Sequential state and reset semantics are documented and deterministic.
+5. Exported Verilog preserves the supported circuit semantics.
+6. Identical circuit descriptions and configuration produce deterministic output.
+7. The public API and netlist format are explicitly versioned.
+8. The bundle remains source-only and does not require compiler modifications.
+
+## 18. Non-goals
+
+The initial release does not attempt to implement:
+
+- A general FP-RISC-to-hardware compiler.
+- Automatic synthesis of arbitrary FP-RISC functions.
+- Typeclasses or complex type-level arithmetic.
+- Automatic hardware scheduling of arbitrary computations.
+- FPGA placement and routing.
+- Analog or transistor-level simulation.
+- Cycle-accurate physical timing prediction.
+- Arbitrary dynamic allocation in hardware.
+- Automatic synthesis of actors, networking or OS services.
+
+These features are unnecessary for establishing a useful digital design library.
+
+## 19. Open design questions
+
+The following questions should be investigated through small prototypes before freezing the API:
+
+1. Whether the existing type system can enforce phantom signal types and restrict unsafe signal construction.
+2. Whether circuit construction should primarily use expression trees, explicit graph builders or a combination of both.
+3. How distinct register and component identities are represented without introducing accidental sharing.
+4. How records and ADTs should be explicitly encoded as finite hardware layouts.
+5. How module hierarchy and source-level debug information are preserved.
+6. How the bundle's immutable identity, public entry point and dependency references fit the general FP-RISC bundle mechanism.
+7. How much structural optimisation should occur within HDL rather than the external synthesis toolchain.
+
+## 20. Conclusion
+
+HDL treats digital circuits as a domain of ordinary FP-RISC values.
+
+It establishes a small collection of hardware-specific primitives and uses existing language features to compose them into more complex structures.
+
+The primary deliverable is not a new compiler, but a reusable source bundle containing a coherent circuit representation, composition model, simulator, validation system and export backends.
+
+Its success should be measured by how easily a user can describe, inspect, test and deploy a digital circuit using the same language and development practices they already use for other FP-RISC programs.
+
+It should also demonstrate that substantial domain-specific capabilities can be developed independently of the FP-RISC core and distributed as simple source bundles.
