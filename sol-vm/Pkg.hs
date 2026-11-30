@@ -5,7 +5,8 @@
 --   fpr pkg install [--registry=PATH_OR_URL]
 --   fpr pkg list
 --   fpr pkg remove NAME
---   fpr pkg pack NAME VERSION ENTRY [--min-fpr=VER] [--out=DIR]
+--   fpr pkg pack NAME VERSION ENTRY [--min-fpr=VER] [--description=TEXT]
+--                [--include=PATH]... [--out=DIR]
 --
 -- Decoupled from `fpr` releases via versioned schemas (`schema = 1` in
 -- `index/<name>.json`, `lock = 1` in `fpr-pkg.lock`), SemVer `min_fpr` checks,
@@ -21,15 +22,16 @@ import Control.Exception (IOException, SomeException, try)
 import Control.Monad (forM, forM_, unless, when)
 import qualified Data.ByteString as B
 import qualified Data.ByteString.Char8 as B8
-import Data.Char (isAsciiLower, isAsciiUpper, isControl, isDigit, isOctDigit, isSpace)
-import Data.List (intercalate, isPrefixOf, isSuffixOf, sortBy)
+import Data.Char (digitToInt, isAsciiLower, isAsciiUpper, isControl, isDigit, isHexDigit, isOctDigit, isSpace)
+import Data.List (intercalate, isPrefixOf, isSuffixOf, sort, sortBy)
 import qualified Data.Map.Strict as M
 import qualified Data.Set as S
 import qualified Data.Text as T
 import qualified Data.Text.Encoding as TE
-import Data.Maybe (fromMaybe)
+import Data.Maybe (fromMaybe, isJust)
 import Data.Ord (Down (..), comparing)
 import Home (reservedPackage)
+import Numeric (showHex, showOct)
 import qualified Project
 import System.Directory
   ( XdgDirectory (..),
@@ -41,14 +43,16 @@ import System.Directory
     doesFileExist,
     getCurrentDirectory,
     getXdgDirectory,
+    listDirectory,
+    pathIsSymbolicLink,
     removePathForcibly,
     renameDirectory,
     renameFile,
   )
 import System.Environment (lookupEnv)
 import System.Exit (ExitCode (..), exitWith)
-import System.FilePath (takeDirectory, (</>))
-import System.IO (IOMode (ReadMode), hPutStrLn, hSetBinaryMode, stderr, withBinaryFile)
+import System.FilePath (takeDirectory, takeExtension, (</>))
+import System.IO (IOMode (ReadMode, WriteMode), hClose, hPutStrLn, hSetBinaryMode, stderr, withBinaryFile)
 import System.IO.Error (isAlreadyExistsError)
 import System.Posix.Process (getProcessID)
 import System.Process (CreateProcess (..), StdStream (..), proc, readProcessWithExitCode, waitForProcess, withCreateProcess)
@@ -87,10 +91,12 @@ pkgUsage =
       "  fpr pkg install [--registry=PATH_OR_URL]              install all packages from fpr-pkg.lock",
       "  fpr pkg list                                          list locked packages",
       "  fpr pkg remove NAME                                   remove a package",
-      "  fpr pkg pack NAME VERSION ENTRY [--min-fpr=VER] [--out=DIR]",
-      "                                                        pack current directory into a release tarball",
+      "  fpr pkg pack NAME VERSION ENTRY [--min-fpr=VER] [--description=TEXT] [--include=PATH]... [--out=DIR]",
+      "                                                        pack this directory's sources (*.fpr, *.sol, README, LICENSE,",
+      "                                                        and what --include names); --out=DIR adds it to a registry there",
       "",
-      "Registry resolution: --registry=PATH_OR_URL > $FPR_REGISTRY > $XDG_DATA_HOME/fpr/registry."
+      "Registry: --registry=R, else $FPR_REGISTRY, else " ++ defaultRegistry ++ ".",
+      "R is a directory, a file:// or https:// URL, or github:OWNER/REPO[@REF]."
     ]
 
 die :: String -> IO a
@@ -112,15 +118,36 @@ findProjectRoot = do
           let parent = takeDirectory dir
            in if parent == dir then pure fallback else go fallback parent
 
+-- A registry is static files, so a GitHub repository serves as one.
+defaultRegistry :: String
+defaultRegistry = "github:hyperswine/fpr-registry"
+
+-- The registry as spelled: the flag, the environment, the default.
 resolveRegistry :: Maybe String -> IO String
-resolveRegistry (Just r) = pure (stripTrailingSlash r)
-resolveRegistry Nothing = do
+resolveRegistry flag = do
   env <- lookupEnv "FPR_REGISTRY"
-  case env of
-    Just r | not (null (trim r)) -> pure (stripTrailingSlash (trim r))
-    _ -> do
-      d <- getXdgDirectory XdgData ("fpr" </> "registry")
-      pure (stripTrailingSlash d)
+  let r = case (flag, trim <$> env) of
+        (Just f, _) -> f
+        (_, Just e) | not (null e) -> e
+        _ -> defaultRegistry
+  _ <- registryBase r
+  pure (stripTrailingSlash r)
+
+-- Where its files are: github:OWNER/REPO[@REF] is the repository's raw files.
+registryBase :: String -> IO String
+registryBase r
+  | "github:" `isPrefixOf` r = case splitOn '/' spec of
+      [owner, repo] | all word [owner, repo], all word (splitOn '/' ref) ->
+        pure ("https://raw.githubusercontent.com/" ++ owner ++ "/" ++ repo ++ "/" ++ ref)
+      _ -> die ("invalid registry `" ++ r ++ "` (use github:OWNER/REPO or github:OWNER/REPO@REF)")
+  | otherwise = pure (stripTrailingSlash r)
+  where
+    (spec, at) = break (== '@') (drop 7 r)
+    ref = if null at then "main" else drop 1 at
+    word w = not (null w) && w `notElem` [".", ".."] && all (\c -> isAsciiLower c || isAsciiUpper c || isDigit c || c `elem` "-_.") w
+
+remoteRegistry :: String -> Bool
+remoteRegistry r = any (`isPrefixOf` r) ["github:", "https://", "http://"]
 
 stripTrailingSlash :: String -> String
 stripTrailingSlash s =
@@ -155,11 +182,17 @@ checkSha h
 -- package does not bring its own packages or store).  `./` prefixes are dropped.
 insidePath :: FilePath -> Either String FilePath
 insidePath p
-  | "/" `isPrefixOf` p || any (\c -> c == '\\' || isControl c) p || null parts || any (`elem` ["..", ".fpr"]) parts =
+  | "/" `isPrefixOf` p || any (\c -> c == '\\' || isControl c || (c >= '\xd800' && c <= '\xdfff')) p || null parts || any (`elem` ["..", ".fpr"]) parts =
       Left ("path `" ++ p ++ "` is not inside the package")
   | otherwise = Right (intercalate "/" parts)
   where
     parts = filter (`notElem` ["", "."]) (splitOn '/' p)
+
+-- An absolute url, or a path inside the registry.
+checkUrl :: String -> Either String String
+checkUrl u
+  | any (`isPrefixOf` u) ["https://", "http://", "file://", "/"] = Right u
+  | otherwise = either (const (Left ("invalid archive url `" ++ u ++ "`"))) Right (insidePath u)
 
 splitOn :: Char -> String -> [String]
 splitOn c t = case break (== c) t of
@@ -177,7 +210,7 @@ data JVal
   = JObj [(String, JVal)]
   | JArr [JVal]
   | JStr String
-  | JNum Int
+  | JNum String -- as written
   | JBool Bool
   | JNull
   deriving (Eq, Show)
@@ -204,16 +237,26 @@ parseJson input = do
       | otherwise = pNum s
 
     pNum s =
-      let (neg, s1) = case s of ('-' : r) -> ("-", r); _ -> ("", s)
-          (ds, r) = span isDigit s1
-       in if null ds
-            then Left ("expected JSON value near: " ++ take 20 s)
-            else case readMaybe (neg ++ ds) of
-              Just n -> Right (JNum n, r)
-              Nothing -> Left ("invalid integer: " ++ neg ++ ds)
+      let (t, r) = span (`elem` "+-.eE0123456789") s
+       in if any isDigit t then Right (JNum t, r) else Left ("expected JSON value near: " ++ take 20 s)
+
+    hex = foldl (\n c -> n * 16 + digitToInt c) 0
 
     pStr [] = Left "unterminated JSON string"
     pStr ('"' : r) = Right ("", r)
+    pStr ('\\' : 'u' : r)
+      | (hs, r1) <- splitAt 4 r, length hs == 4, all isHexDigit hs = do
+          let hi = hex hs
+          case r1 of
+            '\\' : 'u' : r2
+              | hi >= 0xd800, hi < 0xdc00, (ls, r3) <- splitAt 4 r2, length ls == 4, all isHexDigit ls,
+                lo <- hex ls, lo >= 0xdc00, lo < 0xe000 -> do
+                  (rest, r') <- pStr r3
+                  Right (toEnum (0x10000 + (hi - 0xd800) * 1024 + (lo - 0xdc00)) : rest, r')
+            _ | hi >= 0xd800 && hi < 0xe000 -> Left "unpaired surrogate in JSON string"
+            _ -> do
+              (rest, r') <- pStr r1
+              Right (toEnum hi : rest, r')
     pStr ('\\' : c : r) = do
       ch <- case c of
         '"' -> Right '"'
@@ -222,6 +265,8 @@ parseJson input = do
         'n' -> Right '\n'
         'r' -> Right '\r'
         't' -> Right '\t'
+        'b' -> Right '\b'
+        'f' -> Right '\f'
         _ -> Left ("unsupported JSON escape \\" ++ [c])
       (rest, r') <- pStr r
       Right (ch : rest, r')
@@ -262,9 +307,31 @@ jStr k obj = case jLookup k obj of
 
 jInt :: String -> JVal -> Either String Int
 jInt k obj = case jLookup k obj of
-  Just (JNum n) -> Right n
+  Just (JNum t) | Just n <- readMaybe t -> Right n
   Just _ -> Left ("field `" ++ k ++ "` must be an integer")
   Nothing -> Left ("missing field `" ++ k ++ "`")
+
+renderJson :: JVal -> String
+renderJson = go ""
+  where
+    go ind v = case v of
+      JObj [] -> "{}"
+      JObj kvs -> "{\n" ++ intercalate ",\n" [deeper ++ str k ++ ": " ++ go deeper x | (k, x) <- kvs] ++ "\n" ++ ind ++ "}"
+      JArr xs -> "[" ++ intercalate ", " (map (go ind) xs) ++ "]"
+      JStr s -> str s
+      JNum n -> n
+      JBool b -> if b then "true" else "false"
+      JNull -> "null"
+      where
+        deeper = ind ++ "  "
+    str s = "\"" ++ concatMap esc s ++ "\""
+    esc c
+      | c `elem` "\"\\" = ['\\', c]
+      | isControl c || c > '~' = concatMap (\u -> "\\u" ++ replicate (4 - length (showHex u "")) '0' ++ showHex u "") (utf16 (fromEnum c))
+      | otherwise = [c]
+    utf16 n
+      | n >= 0x10000 = let m = n - 0x10000 in [0xd800 + m `div` 1024, 0xdc00 + m `mod` 1024]
+      | otherwise = [n]
 
 -- ---- Index model -----------------------------------------------------------
 
@@ -309,7 +376,7 @@ parseIndex wanted text = do
   Right (PkgIndex name desc (M.fromList [(prVersion r, r) | r <- rels]))
   where
     parseRelease pkgName (ver, val) = do
-      url <- jStr "url" val
+      url <- jStr "url" val >>= checkUrl
       sha <- jStr "sha256" val
       checkVersion ver
       checkSha sha
@@ -343,7 +410,9 @@ data LockedPkg = LockedPkg
     lpSha256 :: String,
     lpEntry :: String,
     lpDirect :: Bool, -- asked for by name, not only as a dependency
-    lpDeps :: [(String, String)] -- version "" accepts any
+    lpDeps :: [(String, String)], -- version "" accepts any
+    lpMinFpr :: Maybe String,
+    lpRegistry :: Maybe String -- where a relative url is; a local registry is not recorded
   }
   deriving (Eq, Show)
 
@@ -403,14 +472,14 @@ parseLockFile text = go Nothing Nothing [] (zip [1 :: Int ..] (lines text))
             Just v -> Right v
             Nothing -> Left ("[pkg." ++ name ++ "] missing `" ++ k ++ "`")
       ver <- req "version"
-      url <- req "url"
+      url <- req "url" >>= checkUrl
       sha <- req "sha256"
       checkName name
       checkVersion ver
       checkSha sha
       entry <- insidePath (fromMaybe (name ++ ".fpr") (lookup "entry" kvs))
       deps <- mapM dep (words (fromMaybe "" (lookup "deps" kvs)))
-      Right (LockedPkg name ver url sha entry (lookup "direct" kvs == Just "true") deps)
+      Right (LockedPkg name ver url sha entry (lookup "direct" kvs == Just "true") deps (lookup "min_fpr" kvs) (lookup "registry" kvs))
 
     dep w = do
       let (n, v) = drop 1 <$> break (== '@') w
@@ -439,6 +508,8 @@ renderLockFile m =
         "sha256 = " ++ show (lpSha256 p),
         "entry = " ++ show (lpEntry p)
       ]
+        ++ ["registry = " ++ show r | Just r <- [lpRegistry p]]
+        ++ ["min_fpr = " ++ show v | Just v <- [lpMinFpr p]]
         ++ ["direct = \"true\"" | lpDirect p]
         ++ ["deps = " ++ show (unwords [n ++ "@" ++ v | (n, v) <- lpDeps p]) | not (null (lpDeps p))]
 
@@ -508,8 +579,8 @@ pkgCacheDir = do
 
 -- The verified archive, from the cache or fetched.  Only a verified archive is
 -- ever in the cache; one that no longer matches is fetched again.
-cachedArchive :: LockedPkg -> IO FilePath
-cachedArchive lp = do
+cachedArchive :: Maybe String -> LockedPkg -> IO FilePath
+cachedArchive regFlag lp = do
   cache <- pkgCacheDir
   let tarPath = cache </> (lpSha256 lp ++ ".tar.gz")
       what = lpName lp ++ "@" ++ lpVersion lp
@@ -519,7 +590,8 @@ cachedArchive lp = do
     tmp <- freshDir cache "fetch"
     let part = tmp </> "archive"
         stop msg = removePathForcibly tmp >> die msg
-    fetchFileTo (lpUrl lp) part >>= either (\e -> stop ("could not fetch " ++ what ++ ": " ++ e)) pure
+    url <- archiveUrl regFlag lp
+    fetchFileTo url part >>= either (\e -> stop ("could not fetch " ++ what ++ ": " ++ e)) pure
     actual <- sha256File part >>= either stop pure
     when (actual /= lpSha256 lp) $
       stop ("sha256 mismatch for " ++ what ++ ":\n  expected " ++ lpSha256 lp ++ "\n  actual   " ++ actual)
@@ -527,15 +599,27 @@ cachedArchive lp = do
     removePathForcibly tmp
     pure tarPath
 
+-- A relative url is in --registry's registry, else the one the lock records, else
+-- the one in effect: a lock made from a local registry names no machine's paths.
+archiveUrl :: Maybe String -> LockedPkg -> IO String
+archiveUrl regFlag lp
+  | any (`isPrefixOf` lpUrl lp) ["http://", "https://", "file://", "/"] = pure (lpUrl lp)
+  | otherwise = do
+      reg <- maybe (maybe (resolveRegistry Nothing) pure (lpRegistry lp)) (resolveRegistry . Just) regFlag
+      base <- registryBase reg
+      pure (base ++ "/" ++ lpUrl lp)
+
+entryFile :: LockedPkg -> FilePath
+entryFile lp = if takeExtension (lpEntry lp) `elem` [".fpr", ".sol"] then lpEntry lp else lpEntry lp ++ ".fpr"
+
 -- Install into .fpr/deps/NAME.  The files are written to a fresh directory beside
 -- it and moved in whole, so a failure leaves the installed version as it was.
-materializePkg :: FilePath -> LockedPkg -> IO ()
-materializePkg root lp = do
-  tarPath <- cachedArchive lp
+materializePkg :: Maybe String -> FilePath -> LockedPkg -> IO ()
+materializePkg regFlag root lp = do
+  tarPath <- cachedArchive regFlag lp
   let what = lpName lp ++ "@" ++ lpVersion lp
   files <- readArchive tarPath >>= either (\e -> die (what ++ ": " ++ e)) pure
-  let entryFile = if ".fpr" `isSuffixOf` lpEntry lp then lpEntry lp else lpEntry lp ++ ".fpr"
-  unless (entryFile `elem` map fst files) $ die (what ++ ": its archive has no entry `" ++ entryFile ++ "`")
+  unless (entryFile lp `elem` map fst files) $ die (what ++ ": its archive has no entry `" ++ entryFile lp ++ "`")
   let depsDir = root </> ".fpr" </> "deps"
       destDir = depsDir </> lpName lp
   createDirectoryIfMissing True depsDir
@@ -688,7 +772,7 @@ cmdAdd version args0 = do
   root <- findProjectRoot
   lock0 <- readLockFile (root </> lockFileName)
   lock1 <- resolve version reg lock0 pkgName wantVer
-  commitLock root lock0 lock1
+  commitLock regFlag root lock0 lock1
   case M.lookup pkgName lock1 of
     Just lp ->
       putStrLn
@@ -705,11 +789,11 @@ cmdAdd version args0 = do
     Nothing -> pure ()
 
 -- Install what changed, then record it, then drop what is no longer needed.
-commitLock :: FilePath -> M.Map String LockedPkg -> M.Map String LockedPkg -> IO ()
-commitLock root old new = do
+commitLock :: Maybe String -> FilePath -> M.Map String LockedPkg -> M.Map String LockedPkg -> IO ()
+commitLock regFlag root old new = do
   forM_ (M.elems new) $ \lp -> do
     there <- doesDirectoryExist (depDir root (lpName lp))
-    unless (there && M.lookup (lpName lp) old == Just lp) (materializePkg root lp)
+    unless (there && M.lookup (lpName lp) old == Just lp) (materializePkg regFlag root lp)
   writeLock root new
   forM_ (M.keys (M.difference old new)) (removePathForcibly . depDir root)
 
@@ -764,15 +848,15 @@ prune m = M.restrictKeys m (reach S.empty [lpName p | p <- M.elems m, lpDirect p
 locate :: String -> String -> String -> Maybe String -> IO LockedPkg
 locate version reg name mWant = do
   either die pure (checkName name)
-  let idxUri = reg ++ "/index/" ++ name ++ ".json"
+  base <- registryBase reg
+  let idxUri = base ++ "/index/" ++ name ++ ".json"
   raw <- fetchText idxUri >>= either (\e -> die ("cannot fetch index for `" ++ name ++ "` (" ++ idxUri ++ "): " ++ e)) pure
   idx <- either (\e -> die ("invalid index for `" ++ name ++ "`: " ++ e)) pure (parseIndex name raw)
   rel <- selectRelease version idx mWant
   unless (meetsMinFpr version (prMinFpr rel)) $
     die (name ++ " " ++ prVersion rel ++ " requires fpr >= " ++ fromMaybe "" (prMinFpr rel) ++ " (running fpr " ++ version ++ ")")
-  let absolute = any (`isPrefixOf` prUrl rel) ["http://", "https://", "file://", "/"]
-      url = if absolute then prUrl rel else reg ++ "/" ++ prUrl rel
-  pure (LockedPkg name (prVersion rel) url (prSha256 rel) (prEntry rel) False (prDeps rel))
+  let registry = if remoteRegistry reg then Just reg else Nothing
+  pure (LockedPkg name (prVersion rel) (prUrl rel) (prSha256 rel) (prEntry rel) False (prDeps rel) (prMinFpr rel) registry)
 
 selectRelease :: String -> PkgIndex -> Maybe String -> IO PkgRelease
 selectRelease _version idx (Just v) =
@@ -789,11 +873,14 @@ selectRelease _version idx (Just v) =
             ++ ")"
         )
 selectRelease version idx Nothing =
-  let allRels = sortBy (comparing (Down . VersionKey . prVersion)) (M.elems (piVersions idx))
+  -- a prerelease is chosen only by name
+  let allRels = sortBy (comparing (Down . VersionKey . prVersion)) (filter (notElem '-' . prVersion) (M.elems (piVersions idx)))
       compat = filter (\r -> meetsMinFpr version (prMinFpr r)) allRels
    in case compat of
         (r : _) -> pure r
         [] -> case allRels of
+          [] | pre <- M.keys (piVersions idx), not (null pre) ->
+                 die ("package `" ++ piName idx ++ "` has only prereleases: add one by name (" ++ piName idx ++ "@" ++ last pre ++ ")")
           [] -> die ("package `" ++ piName idx ++ "` has no published versions")
           (latest : _) ->
             die
@@ -814,16 +901,19 @@ instance Ord VersionKey where
   compare (VersionKey a) (VersionKey b) = cmpSemVer a b
 
 cmdInstall :: String -> [String] -> IO ()
-cmdInstall _version args0 = do
-  let (_regFlag, args) = parseRegistryFlag args0
+cmdInstall version args0 = do
+  let (regFlag, args) = parseRegistryFlag args0
   unless (null args) $ die "usage: fpr pkg install"
   root <- findProjectRoot
   let lockPath = root </> lockFileName
   hasLock <- doesFileExist lockPath
   unless hasLock $ die ("no " ++ lockFileName ++ " found in " ++ root)
   lock <- readLockFile lockPath
+  case [lp | lp <- M.elems lock, not (meetsMinFpr version (lpMinFpr lp))] of
+    [] -> pure ()
+    (lp : _) -> die (lpName lp ++ " " ++ lpVersion lp ++ " requires fpr >= " ++ fromMaybe "" (lpMinFpr lp) ++ " (running fpr " ++ version ++ ")")
   forM_ (M.elems lock) $ \lp -> do
-    materializePkg root lp
+    materializePkg regFlag root lp
     putStrLn ("installed " ++ lpName lp ++ " " ++ lpVersion lp ++ " -> .fpr/deps/" ++ lpName lp)
   putStrLn ("fpr pkg install: " ++ show (M.size lock) ++ " package(s) ready")
 
@@ -835,7 +925,7 @@ cmdList args = do
   if M.null lock
     then putStrLn "no packages locked (use `fpr pkg add NAME`)"
     else forM_ (M.elems lock) $ \lp -> do
-      installed <- doesDirectoryExist (root </> ".fpr" </> "deps" </> lpName lp)
+      state <- installedState root lp
       putStrLn
         ( lpName lp
             ++ "  "
@@ -844,7 +934,9 @@ cmdList args = do
             ++ take 12 (lpSha256 lp)
             ++ "  entry="
             ++ lpEntry lp
-            ++ if installed then "  [installed]" else "  [missing - run `fpr pkg install`]"
+            ++ "  ["
+            ++ state
+            ++ "]"
         )
 
 cmdRemove :: [String] -> IO ()
@@ -859,81 +951,181 @@ cmdRemove args = do
     [] -> pure ()
     qs -> die ("`" ++ name ++ "` is needed by " ++ intercalate ", " qs ++ "; remove that first")
   let lock' = prune (M.delete name lock)
-  commitLock root lock lock'
+  commitLock Nothing root lock lock'
   forM_ (M.keys (M.difference (M.delete name lock) lock')) $ \n -> putStrLn ("removed " ++ n ++ " (no longer needed)")
   putStrLn ("removed " ++ name)
 
+-- What is installed, against the archive the lock names.
+installedState :: FilePath -> LockedPkg -> IO String
+installedState root lp = do
+  let dir = depDir root (lpName lp)
+  there <- doesDirectoryExist dir
+  if not there then pure "missing - run `fpr pkg install`" else do
+    cache <- pkgCacheDir
+    let tarPath = cache </> (lpSha256 lp ++ ".tar.gz")
+    have <- doesFileExist tarPath
+    good <- if have then (== Right (lpSha256 lp)) <$> sha256File tarPath else pure False
+    if not good then pure "installed, not verified" else do
+      want <- either (const []) id <$> readArchive tarPath
+      disk <- treeFiles dir
+      same <- fmap and . forM want $ \(p, bytes) -> if p `elem` disk then (== bytes) <$> B.readFile (dir </> p) else pure False
+      marker <- if ".fpr-entry" `elem` disk then trim . B8.unpack <$> B.readFile (dir </> ".fpr-entry") else pure ""
+      pure (if same && marker == lpEntry lp && sort disk == sort (".fpr-entry" : map fst want) then "installed" else "modified - run `fpr pkg install`")
+
+-- Every file below a directory, relative; a link is listed and not followed.
+treeFiles :: FilePath -> IO [FilePath]
+treeFiles top = go ""
+  where
+    go rel = do
+      names <- sort <$> listDirectory (top </> rel)
+      fmap concat . forM names $ \n -> do
+        let p = if null rel then n else rel ++ "/" ++ n
+        link <- pathIsSymbolicLink (top </> p)
+        isDir <- doesDirectoryExist (top </> p)
+        if isDir && not link then go p else pure [p]
+
+-- ---- pack --------------------------------------------------------------------
+
+data PackArgs = PackArgs
+  { paMinFpr :: Maybe String,
+    paDescription :: Maybe String,
+    paIncludes :: [String],
+    paOut :: Maybe String,
+    paRest :: [String]
+  }
+
 cmdPack :: String -> [String] -> IO ()
 cmdPack version args0 = do
-  let (minFprFlag, outFlag, pos) = parsePackFlags Nothing Nothing [] args0
-  (pkgName, pkgVer, entry) <- case pos of
-    [n, v, e] -> pure (n, v, e)
-    _ -> die "usage: fpr pkg pack NAME VERSION ENTRY [--min-fpr=VER] [--out=DIR]"
+  let pa = parsePack args0
+      usage = "usage: fpr pkg pack NAME VERSION ENTRY [--min-fpr=VER] [--description=TEXT] [--include=PATH]... [--out=DIR]"
+  (pkgName, pkgVer, entry0) <- case paRest pa of
+    [n, v, e] | not (any ("-" `isPrefixOf`) [n, v, e]) -> pure (n, v, e)
+    _ -> die usage
   either die pure (checkName pkgName >> checkVersion pkgVer)
-  _ <- either die pure (insidePath entry)
+  entry <- either die pure (insidePath entry0)
+  includes <- mapM (either die pure . insidePath) (paIncludes pa)
+  unless (takeExtension entry `elem` [".fpr", ".sol"]) $ die ("entry `" ++ entry ++ "` must be a .fpr or .sol file")
   entryExists <- doesFileExist entry
   unless entryExists $ die ("entry file `" ++ entry ++ "` does not exist in current directory")
-  let minFpr = fromMaybe (takeWhile (/= '-') version) minFprFlag
+  files <- packFiles includes
+  unless (entry `elem` files) $ die ("entry file `" ++ entry ++ "` is not packed (is it in a hidden, build or dist directory?)")
+  -- its dependencies are what this project added by name, at those versions
+  lock <- readLockFile lockFileName
+  let minFpr = fromMaybe (takeWhile (/= '-') version) (paMinFpr pa)
       tarName = pkgName ++ "-" ++ pkgVer ++ ".tar.gz"
-  outDir <- case outFlag of
-    Just d -> do
-      createDirectoryIfMissing True d
-      canonicalizePath d
-    Nothing -> getCurrentDirectory
-  let tarPath = outDir </> tarName
-      tarArgs =
-        [ "--exclude=.git",
-          "--exclude=.fpr",
-          "--exclude=build",
-          "--exclude=dist",
-          "--exclude=*.tar.gz",
-          "-czf",
-          tarPath,
-          "."
-        ]
-  (ec, _, err) <- readProcessWithExitCode "tar" tarArgs ""
-  when (ec /= ExitSuccess) $ die ("tar pack failed: " ++ trim err)
+      deps = [(lpName p, JStr (lpVersion p)) | p <- M.elems lock, lpDirect p]
+  outDir <- maybe getCurrentDirectory (\d -> createDirectoryIfMissing True d >> canonicalizePath d) (paOut pa)
+  bytes <- forM files $ \f -> (,) f <$> B.readFile f
+  tmp <- freshDir outDir "pack"
+  let part = tmp </> "archive"
+      stop msg = removePathForcibly tmp >> die msg
+  gzipTo part (writeTar bytes) >>= either stop pure
   -- what `add` would refuse is not published
-  readArchive tarPath >>= either (\e -> removePathForcibly tarPath >> die ("cannot pack: " ++ e)) (const (pure ()))
-  sha <- sha256File tarPath >>= either die pure
-  let relUrl = maybe tarPath (const tarName) outFlag
-      indexJson =
-        unlines
-          [ "{",
-            "  \"schema\": " ++ show supportedIndexSchema ++ ",",
-            "  \"name\": " ++ show pkgName ++ ",",
-            "  \"description\": \"\",",
-            "  \"versions\": {",
-            "    " ++ show pkgVer ++ ": {",
-            "      \"url\": " ++ show relUrl ++ ",",
-            "      \"sha256\": " ++ show sha ++ ",",
-            "      \"entry\": " ++ show entry ++ ",",
-            "      \"min_fpr\": " ++ show minFpr ++ ",",
-            "      \"deps\": {}",
-            "    }",
-            "  }",
-            "}"
-          ]
-  case outFlag of
+  readArchive part >>= either (\e -> stop ("cannot pack: " ++ e)) (const (pure ()))
+  sha <- sha256File part >>= either stop pure
+  let release = JObj [("url", JStr tarName), ("sha256", JStr sha), ("entry", JStr entry), ("min_fpr", JStr minFpr), ("deps", JObj deps)]
+      idxPath = outDir </> "index" </> (pkgName ++ ".json")
+  hasIdx <- doesFileExist idxPath
+  old <- if hasIdx && isJust (paOut pa) then readFile idxPath >>= either (\e -> stop (idxPath ++ ": " ++ e)) pure . withIndex pkgName else pure []
+  let versions = case lookup "versions" old of Just (JObj vs) -> vs; _ -> []
+  -- a published version never changes
+  case lookup pkgVer versions >>= jLookup "sha256" of
+    Just (JStr h) | h /= sha -> stop (pkgName ++ " " ++ pkgVer ++ " is already in " ++ idxPath ++ " with other contents; publish a new version")
+    _ -> pure ()
+  let description = fromMaybe (case lookup "description" old of Just (JStr d) -> d; _ -> "") (paDescription pa)
+      keep = [kv | kv@(k, _) <- old, k `notElem` ["schema", "name", "description", "versions"]]
+      idx = JObj ([("schema", JNum (show supportedIndexSchema)), ("name", JStr pkgName), ("description", JStr description)] ++ keep
+              ++ [("versions", JObj (filter ((/= pkgVer) . fst) versions ++ [(pkgVer, release)]))])
+  renameFile part (outDir </> tarName)
+  removePathForcibly tmp
+  forM_ files $ \f -> putStrLn ("  " ++ f)
+  putStrLn ("packed " ++ (outDir </> tarName) ++ "  (" ++ show (length files) ++ " files)")
+  putStrLn ("sha256 " ++ sha)
+  case paOut pa of
     Just _ -> do
-      let idxDir = outDir </> "index"
-      createDirectoryIfMissing True idxDir
-      writeFile (idxDir </> (pkgName ++ ".json")) indexJson
-      putStrLn ("packed " ++ tarPath)
-      putStrLn ("wrote  " ++ (idxDir </> (pkgName ++ ".json")))
-      putStrLn ("sha256 " ++ sha)
-    Nothing -> do
-      putStrLn ("packed " ++ tarPath)
-      putStrLn ("sha256 " ++ sha)
-      putStrLn ""
-      putStr indexJson
+      createDirectoryIfMissing True (takeDirectory idxPath)
+      writeFile (idxPath ++ ".tmp") (renderJson idx ++ "\n")
+      renameFile (idxPath ++ ".tmp") idxPath
+      putStrLn ("wrote  " ++ idxPath)
+    Nothing -> putStrLn "" >> putStrLn (renderJson idx)
   where
-    parsePackFlags mf od acc [] = (mf, od, reverse acc)
-    parsePackFlags _ od acc (a : rest)
-      | "--min-fpr=" `isPrefixOf` a = parsePackFlags (Just (drop (length "--min-fpr=") a)) od acc rest
-    parsePackFlags mf _ acc (a : rest)
-      | "--out=" `isPrefixOf` a = parsePackFlags mf (Just (drop (length "--out=") a)) acc rest
-    parsePackFlags mf od acc (a : rest) = parsePackFlags mf od (a : acc) rest
+    withIndex name text = do
+      v <- parseJson text
+      _ <- parseIndex name text
+      case v of
+        JObj kvs -> Right kvs
+        _ -> Left "not an object"
+    parsePack = foldl step (PackArgs Nothing Nothing [] Nothing [])
+    step pa a
+      | Just v <- flag "--min-fpr=" = pa {paMinFpr = Just v}
+      | Just v <- flag "--description=" = pa {paDescription = Just v}
+      | Just v <- flag "--include=" = pa {paIncludes = paIncludes pa ++ [v]}
+      | Just v <- flag "--out=" = pa {paOut = Just v}
+      | otherwise = pa {paRest = paRest pa ++ [a]}
+      where
+        flag f = if f `isPrefixOf` a then Just (drop (length f) a) else Nothing
+
+-- The sources of the current directory: named by what a package is for, so that a
+-- credential or a build product beside them is not published.  Hidden names, and
+-- `build` and `dist` at the top, are never looked into; --include adds a path.
+packFiles :: [FilePath] -> IO [FilePath]
+packFiles includes = do
+  found <- go ""
+  extra <- fmap concat . forM includes $ \p -> do
+    isDir <- doesDirectoryExist p
+    isFile <- doesFileExist p
+    if isDir then map ((p ++ "/") ++) <$> treeFiles p else if isFile then pure [p] else die ("--include=" ++ p ++ ": no such file")
+  let files = S.toAscList (S.fromList (found ++ extra))
+  forM_ files $ \f -> do
+    either die pure (() <$ insidePath f)
+    linked <- or <$> mapM pathIsSymbolicLink (parents f)
+    when linked $ die ("cannot pack: `" ++ f ++ "` is a symbolic link or in one: a package holds plain files only")
+  pure files
+  where
+    go rel = do
+      names <- sort <$> listDirectory (if null rel then "." else rel)
+      fmap concat . forM names $ \n -> do
+        let p = if null rel then n else rel ++ "/" ++ n
+            hidden = "." `isPrefixOf` n || (null rel && n `elem` ["build", "dist"])
+        isDir <- doesDirectoryExist p
+        link <- pathIsSymbolicLink p
+        if hidden then pure [] else
+          if isDir && link then die ("cannot pack: `" ++ p ++ "` is a symbolic link to a directory") else
+          if isDir then go p else pure [p | source n]
+    source n = takeExtension n `elem` [".fpr", ".sol"] || any (`isPrefixOf` n) ["README", "LICENSE", "LICENCE", "NOTICE", "COPYING", "CHANGELOG"]
+    parents f = [intercalate "/" (take k ps) | let ps = splitOn '/' f, k <- [1 .. length ps]]
+
+-- The same files give the same bytes: sorted, with no times, owners or modes.
+writeTar :: [(FilePath, B.ByteString)] -> B.ByteString
+writeTar files = B.concat (concatMap entry files ++ [B.replicate 1024 0])
+  where
+    entry (p, bytes) =
+      let name = TE.encodeUtf8 (T.pack p)
+          plain = B.length name <= 100 && B.all (< 128) name
+          record = paxRecord (B8.append (B8.pack "path=") name)
+       in (if plain then [] else [header 'x' (B8.pack "pax") (B.length record), padded record])
+            ++ [header '0' (if plain then name else B8.pack "file") (B.length bytes), padded bytes]
+    padded b = B.append b (B.replicate ((-(B.length b)) `mod` 512) 0)
+    paxRecord kv = let n = fixed (B.length kv + 2) in B.concat [B8.pack (show n), B8.pack " ", kv, B8.pack "\n"]
+      where fixed base = let go n = let m = base + length (show n) in if m == n then n else go m in go base
+    header t name size =
+      let f n b = B.append b (B.replicate (n - B.length b) 0)
+          oct n v = B8.pack (let d = showOct v "" in replicate (n - 1 - length d) '0' ++ d ++ "\0")
+          build ck = B.concat [f 100 name, oct 8 (0o644 :: Int), oct 8 0, oct 8 0, oct 12 size, oct 12 0, ck, B8.pack [t], f 100 B.empty, B8.pack "ustar\0", B8.pack "00", B.replicate 247 0]
+          total = sum (map fromIntegral (B.unpack (build (B8.replicate 8 ' ')))) :: Int
+       in build (B8.pack (let d = showOct total "" in replicate (6 - length d) '0' ++ d ++ "\0 "))
+
+-- Through `gzip -n`: no name or time in the header.
+gzipTo :: FilePath -> B.ByteString -> IO (Either String ())
+gzipTo path bytes = do
+  r <- try $ withBinaryFile path WriteMode $ \h ->
+    withCreateProcess (proc "gzip" ["-n", "-9", "-c"]) {std_in = CreatePipe, std_out = UseHandle h} $ \mi _ _ ph -> case mi of
+      Just i -> hSetBinaryMode i True >> B.hPut i bytes >> hClose i >> waitForProcess ph
+      Nothing -> ioError (userError "no pipe")
+  pure $ case r of
+    Right ExitSuccess -> Right ()
+    Right _ -> Left "gzip failed"
+    Left e -> Left ("failed to run gzip: " ++ show (e :: SomeException))
 
 -- ---- Small utilities -------------------------------------------------------
 

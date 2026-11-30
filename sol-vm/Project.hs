@@ -417,7 +417,7 @@ templateName t = case t of TCli -> "cli"; TService -> "service"; TSol -> "sol"
 templateFiles :: String -> Template -> String -> [(FilePath, String)]
 templateFiles version template name =
   [ (manifestFile, renderManifest manifest),
-    (".gitignore", "build/\n")
+    (".gitignore", "build/\n.fpr/deps/\n")
   ]
     ++ body
   where

@@ -200,7 +200,7 @@ T = use "sol/lib/test".
 
 ## Templates
 
-Each template writes `fpr.toml`, a `.gitignore` (`build/`), an entry, one module
+Each template writes `fpr.toml`, a `.gitignore` (`build/`, `.fpr/deps/`), an entry, one module
 under `src/`, and one test of that module. Every template passes `fpr check` and
 `fpr test` as written.
 

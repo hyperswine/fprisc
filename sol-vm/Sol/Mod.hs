@@ -28,7 +28,7 @@ import Control.Monad (filterM)
 import Data.Bits (xor)
 import Data.Char (ord)
 import Data.List (foldl', isPrefixOf, isSuffixOf, partition)
-import Home (underHome)
+import Home (inHome, inPackages, underHome)
 import Data.Word (Word64)
 import Sol.Lang (STop, program, stripPosTops)
 import Sol.Txn (childCommitMarker, ProcessSpec(..), RetryPolicy, retryPolicyName, runProcessSpec)
@@ -101,12 +101,16 @@ resolveModuleParsedWith record prefExt baseDir spec = do
   -- importer-relative first; then the toolchain home (Home.hs), so a
   -- script anywhere can `use "sol/lib/base"` against the installed lib,
   -- and bare names like `use "proc"` fall back to `sol/lib/proc.sol`
-  homeHits <- if null hits && take 1 name /= "/" then mapM underHome cands else pure []
-  let homeFound = [h | Just h <- homeHits]
-  libHits <-
-    if null hits && null homeFound && not ('/' `elem` name)
-      then mapM (underHome . ("sol/lib" </>)) cands
-      else pure []
+  -- Installed packages (`fpr pkg`) come after the toolchain's files and before
+  -- FPR_PATH, as they do for the compiler (Home.beyondImporter).
+  let away = null hits && take 1 name /= "/"
+      bare = not ('/' `elem` name)
+      libCands = if bare then map ("sol/lib" </>) cands else []
+  ownHits <- if away then mapM inHome (cands ++ libCands) else pure []
+  pkgHit <- if away && null [h | Just h <- ownHits] then inPackages exts baseDir name else pure Nothing
+  homeHits <- if away && pkgHit == Nothing then mapM underHome cands else pure []
+  let homeFound = [h | Just h <- pkgHit : homeHits]
+  libHits <- if away && null homeFound then mapM underHome libCands else pure []
   let path = case (hits, homeFound, [h | Just h <- libHits]) of
         (f : _, _, _) -> mkPath f
         ([], h : _, _) -> h

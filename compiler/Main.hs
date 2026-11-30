@@ -35,7 +35,7 @@ import qualified Sol.Http
 import System.Environment (getArgs, getProgName, withArgs)
 import System.Exit (exitFailure)
 import System.IO (hPutStrLn, stderr)
-import GHC.IO.Encoding (setLocaleEncoding, utf8)
+import GHC.IO.Encoding (mkTextEncoding, setFileSystemEncoding, setLocaleEncoding, utf8)
 
 -- keep in step with `version:` in fp-risc.cabal.  It is a constant rather
 -- than Paths_fp_risc because the Makefile's fallback path builds with raw
@@ -84,6 +84,9 @@ usage =
 main :: IO ()
 main = do
   setLocaleEncoding utf8
+  -- paths and arguments too, in a container with no UTF-8 locale; bytes that are
+  -- not UTF-8 still round-trip
+  setFileSystemEncoding =<< mkTextEncoding "UTF-8//ROUNDTRIP"
   args <- getArgs
   invoked <- getProgName
   case args of

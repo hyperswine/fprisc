@@ -22,7 +22,7 @@
 -- first, so no package can stand in for a module the toolchain ships.  Every
 -- resolver (Modules, and Build's cache keys) asks here: one that missed the
 -- packages would call a program unchanged after its package changed.
-module Home (fprHome, underHome, beyondImporter, reservedPackage) where
+module Home (fprHome, underHome, inHome, inPackages, beyondImporter, reservedPackage) where
 
 import Control.Exception (SomeException, try)
 import Data.Char (isSpace)
@@ -47,45 +47,49 @@ underHome rel = do
   h <- fprHome
   extra <- lookupEnv "FPR_PATH"
   firstExisting [root </> rel | root <- h : maybe [] splitSearchPath extra, not (null root)]
-  where
-    firstExisting [] = pure Nothing
-    firstExisting (p:ps) = do
-      ok <- doesFileExist p
-      if ok then pure (Just p) else firstExisting ps
+
+firstExisting :: [FilePath] -> IO (Maybe FilePath)
+firstExisting [] = pure Nothing
+firstExisting (p:ps) = do
+  ok <- doesFileExist p
+  if ok then pure (Just p) else firstExisting ps
 
 -- The module `name` (a `use` spec without its #hash) for an importer in `dir`,
--- when it is not beside the importer.
+-- when it is not beside the importer.  (Sol asks the same places, with its own
+-- suffixes: Sol/Mod.hs.)
 beyondImporter :: FilePath -> String -> IO (Maybe FilePath)
 beyondImporter dir name
   | take 1 name == "/" = pure Nothing
-  | otherwise = do
-      home <- fprHome
-      let file = withExtension name
-          own = home </> file
-      ok <- doesFileExist own
-      if ok then pure (Just own) else do
-        dep <- inPackages dir name
-        maybe (underHome file) (pure . Just) dep
+  | otherwise = inHome file >>= orElse (inPackages [".fpr"] dir name >>= orElse (underHome file))
+  where
+    file = withExtension [".fpr"] ".fpr" name
+    orElse next = maybe next (pure . Just)
 
-withExtension :: String -> FilePath
-withExtension f = if takeExtension f == ".fpr" then f else f ++ ".fpr"
+-- The toolchain's own file, if it has one.
+inHome :: FilePath -> IO (Maybe FilePath)
+inHome file = do
+  home <- fprHome
+  ok <- doesFileExist (home </> file)
+  pure (if ok then Just (home </> file) else Nothing)
+
+withExtension :: [String] -> String -> FilePath -> FilePath
+withExtension known e f = if takeExtension f `elem` known then f else f ++ e
 
 -- Names a package may not have: the roots of the toolchain's own modules.
 reservedPackage :: String -> Bool
 reservedPackage n = n `elem` ["std", "core", "sol", "runtime", "machine"]
 
 -- The nearest ancestor `.fpr/deps/`: `pkg` is .fpr/deps/pkg/ENTRY, where ENTRY
--- is the package's .fpr-entry file, and `pkg/sub/module` a file in it.
-inPackages :: FilePath -> String -> IO (Maybe FilePath)
-inPackages dir name = case break (== '/') name of
+-- is the package's .fpr-entry file, and `pkg/sub/module` a file in it.  A name
+-- without one of the suffixes `exts` takes each in turn.
+inPackages :: [String] -> FilePath -> String -> IO (Maybe FilePath)
+inPackages exts dir name = case break (== '/') name of
   (pkg, rest)
     | null pkg || reservedPackage pkg || any (`elem` [".", ".."]) (splitDirectories name) -> pure Nothing
     | otherwise -> depsDir >>= maybe (pure Nothing) (\deps -> do
         let root = deps </> pkg
         sub <- if null rest then entryOf root pkg else pure (drop 1 rest)
-        let candidate = root </> withExtension sub
-        ok <- doesFileExist candidate
-        pure (if ok then Just candidate else Nothing))
+        firstExisting [root </> withExtension exts e sub | e <- exts])
   where
     entryOf root pkg = do
       let marker = root </> ".fpr-entry"
