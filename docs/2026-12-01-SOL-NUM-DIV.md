@@ -14,7 +14,11 @@ Migrated here: `mandel`, `interactive_script` and `csvmatrix`. The first two pri
 affected. One coscad script that type-checked stops (`scripts/shelf-bracket-workflow.sol`, which
 puts the result in a `JNum`); 81 of coscad's 94 already failed on F64 step 2.
 
-Still open: `Try.parseNum` is `String -> Result Int String` and accepts `2.5`, the same hole.
+`Try.parseNum` had the same hole: typed `String -> Result Int String`, it answered `Ok 2.5` for
+`"2.5"`. It keeps its type and now answers `Err` for a fraction or an exponent, as `Try.parseInt`
+does; `Try.parseF64` reads those. qos `tools/lib/json.sol` reads JSON numbers with it into
+`JNum Int`, so at the next pin move it refuses a JSON number with a fraction until it holds reals
+apart, as `std/jsondoc` does.
 
 Check: `tests/sol-checks/sol-num-div.sol`.
 

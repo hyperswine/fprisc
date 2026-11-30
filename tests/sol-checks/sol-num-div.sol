@@ -18,4 +18,5 @@ refused ctx text = ProcessResult c o e = script ctx "0" text;
   _ = refused ctx "> print (str (Num.div 7 2 + 1)).\n";
   _ = refused ctx "> print (str (Num.div 7.0 2)).\n";
   _ = refused ctx "> print (str (Numeric.inexact 3 + 1)).\n";
+  _ = runs ctx "> print (str (isOk (Try.parseNum \"7\"), isOk (Try.parseNum \"2.5\"), isOk (Try.parseNum \"1e3\"), isOk (Try.parseF64 \"2.5\"))).\n" "(True, False, False, True)";
   print "sol_num_div: F64 result, JIT on and off; not an Int: PASS".

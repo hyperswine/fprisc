@@ -831,15 +831,13 @@ mkHal cons scriptArgs tx preempts rt =
         _ -> pure (vErr ("parseInt: not an integer: " ++ show s))
     tryParseIntH _ = vmPanic "Try.parseInt: arity"
 
+    -- an Int or an Err: a fraction or an exponent is refused, since the
+    -- result is typed Int (Try.parseF64 reads those)
     tryParseNumH [v] = do
       s <- vsStr v
-      let t = dropWhile (== ' ') s
-          tail' = all (`elem` " \n\t")
-      case reads t :: [(Integer, String)] of
-        [(n, rest)] | tail' rest -> pure (vOk (VInt n))
-        _ -> case reads t :: [(Double, String)] of
-          [(d, rest)] | tail' rest -> pure (vOk (VNum d))
-          _ -> pure (vErr ("parseNum: not a number: " ++ show s))
+      case reads (dropWhile (== ' ') s) :: [(Integer, String)] of
+        [(n, rest)] | all (`elem` " \n\t") rest -> pure (vOk (VInt n))
+        _ -> pure (vErr ("parseNum: not an integer: " ++ show s ++ " (Try.parseF64 reads a float)"))
     tryParseNumH _ = vmPanic "Try.parseNum: arity"
 
     tryReadPathH [v] = withP v $ \p -> do

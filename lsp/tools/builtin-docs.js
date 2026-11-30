@@ -175,6 +175,7 @@ const docs = {
   'Num.floor': 'Round an F64 down to an Int.', 'Num.round': 'Round an F64 to the nearest Int; a tie goes to the even one.',
   'Num.bits': 'Return the IEEE-754 bits of an F64 as a signed Int.', 'Num.div': 'Divide two Ints without rounding: 7 by 2 gives 3.5. A zero divisor panics. Use / to round down, or / on F64 values.',
   'Try.parseF64': 'Parse a String as an F64; return Err when it is not a number.',
+  'Try.parseNum': 'Parse a String as an Int; return Err when it is not an integer, a fraction or an exponent included. Try.parseF64 reads a float.',
   'F64.str': 'Render an F64 as text.', 'F32.str': 'Render an F32 as text.',
   'Addr.toI64': 'Return an address as the I64 holding its bits.',
   intMax: 'Deprecated: 2^62-1, the old small-Int bound, kept for frozen modules. Int is exact and has no maximum.',

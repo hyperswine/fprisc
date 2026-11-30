@@ -5700,12 +5700,12 @@
  "Try.parseNum": {
   "sig": "Try.parseNum : String -> Result Int String",
   "section": "Sol builtins (sol-vm/Sol/Infer.hs)",
-  "doc": "| operation | spellings in scope | corpus use | status |\n| --- | --- | --- | --- |\n| string length | `Str.len`, `String.len`, `strlen` | Sol examples 8 / 2 / 0; FP-RISC tests 2 / 0 / 50 | decision point D1 |\n| char code at i | `Str.at s i`, `charAt s i` | Sol libs used both | fixed now: libs use `Str.at` |\n| code -> string | `Str.fromCode`, `chr` | 8 / 8 across libs | fixed now: libs use `Str.fromCode` |\n| substring | `Str.sub s i n`, `Str.slice s i j`, `substr s i n`, `base.substr` (= slice) | mixed | fixed now: `base.substr` retired |\n| fold | `List.fold`, `foldl` | 16 / 2 | de facto decided: `List.fold` |\n| map / filter | `List.map`, bare `map` | 51 / 13 | de facto decided: `List.map` |\n| …",
+  "doc": "Parse a String as an Int; return Err when it is not an integer, a fraction or an exponent included. Try.parseF64 reads a float.",
   "profile": "sol",
   "variants": {
    "sol": {
     "sig": "Try.parseNum : String -> Result Int String",
-    "doc": "| operation | spellings in scope | corpus use | status |\n| --- | --- | --- | --- |\n| string length | `Str.len`, `String.len`, `strlen` | Sol examples 8 / 2 / 0; FP-RISC tests 2 / 0 / 50 | decision point D1 |\n| char code at i | `Str.at s i`, `charAt s i` | Sol libs used both | fixed now: libs use `Str.at` |\n| code -> string | `Str.fromCode`, `chr` | 8 / 8 across libs | fixed now: libs use `Str.fromCode` |\n| substring | `Str.sub s i n`, `Str.slice s i j`, `substr s i n`, `base.substr` (= slice) | mixed | fixed now: `base.substr` retired |\n| fold | `List.fold`, `foldl` | 16 / 2 | de facto decided: `List.fold` |\n| map / filter | `List.map`, bare `map` | 51 / 13 | de facto decided: `List.map` |\n| …",
+    "doc": "Parse a String as an Int; return Err when it is not an integer, a fraction or an exponent included. Try.parseF64 reads a float.",
     "section": "Sol builtins (sol-vm/Sol/Infer.hs)"
    }
   }
