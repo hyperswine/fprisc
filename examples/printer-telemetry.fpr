@@ -18,6 +18,16 @@ need result = case result of Ok x -> x | Err _ -> P.fail 2 "printer telemetry: i
 budget ms = need (T.forMs ms).
 now u = Sys.timeUs Unit / 1000.
 request = J.render (J.object [("pushing", J.object [("sequence_id", J.Text "1"), ("command", J.Text "pushall"), ("version", J.Integer 1), ("push_target", J.Integer 1)])]).
+# The printer's own stop command: ends the current job. Nothing else is ever sent.
+stopRequest = J.render (J.object [("print", J.object [("sequence_id", J.Text "0"), ("command", J.Text "stop"), ("param", J.Text "")])]).
+active state = L.member (PT.display "gcode_state" "" state.telemetry) ["RUNNING", "PAUSE", "PREPARE"].
+# Publish the stop on the open connection. (sent, what happened, slot).
+cancel cfg state slot = case slot of
+    Q.Empty -> (False, "Cancel not sent: the printer is not connected.", Q.Empty)
+  | Q.Active client -> if not (active state) then (False, "Cancel not sent: the printer reports no job in progress.", Q.Active client) else
+      (case Q.ownedPublish (budget 2000) cfg.request stopRequest 0 False client of
+        (Err _, next) -> (False, "Cancel could not be sent to the printer.", Q.Active next)
+      | (Ok _, next) -> (True, "Cancel sent to the printer.", Q.Active next)).
 dial cfg pool watcher =
   limit = budget 5000;
   case OT.connectWith (T.watchWait watcher) limit pool cfg.host cfg.port 16384 of

@@ -88,6 +88,21 @@ rows value demo =
         ("camera_mode", J.Text (if snapshot then "snapshot" else if h264 then "h264" else "stream")), ("camera_interval_ms", J.Integer (if snapshot then 10000 else 0))]}) values;
   _ = if L.length (L.unique (L.map (fn row -> row.id) loaded)) != L.length loaded then P.fail 2 "printer host: duplicate printer id" else Unit;
   loaded.
+note id text = _ = Sys.stderr "{Clock.iso (Clock.now Unit)} printer {id}: {text}\n"; Unit.
+# Send a requested cancel on the printer's own connection and record what happened.
+deliverStop registry id cfg current linked =
+  (sent, what, after) = Collector.cancel cfg current linked;
+  _ = note id what;
+  _ = Registry.put registry (Registry.Outcome id what);
+  after.
+# A cancel reaches the printer only from a signed-in tab that asked first and
+# then confirmed for the same printer, while that printer still reports a job.
+confirmStop registry sid printer m =
+  asked = View.getSess sid m;
+  if sid > 0 and asked.cancelling == printer and View.cancellable printer m then sendStop registry sid printer else Unit.
+sendStop registry sid printer =
+  _ = note printer "cancel confirmed in session {sid}";
+  Registry.put registry (Registry.Stop printer).
 telemetry registry row code me =
   pool = need (T.resolverCreate 1);
   watcher = R.start Unit;
@@ -96,9 +111,10 @@ telemetry registry row code me =
   (_, terminal) = Sys.loop (Collector.initial, Q.Empty) (fn pair ->
     (state, slot) = pair;
     (current, fresh) = Collector.advance cfg pool watcher state slot;
-    (online, next) = Collector.connected fresh;
+    (online, linked) = Collector.connected fresh;
     public = PT.snapshot (Collector.now Unit) online current.note current.telemetry;
     _ = Registry.put registry (Registry.Telemetry row.id public);
+    next = if Registry.takeStop registry row.id then deliverStop registry row.id cfg current linked else linked;
     (True, (current, next)));
   _ = Q.closeSlot terminal;
   Unit.
@@ -113,6 +129,7 @@ model registry care =
   {m | printers = View.values "printers" value, auth = View.values "auth" value, generated = View.integer "generated_at" value, demo = View.boolean "demo" value, issue = "", care = notes.state, careProblem = notes.problem}.
 update registry care event m =
   (next, commands) = View.updateWith (fn old -> old) event m;
+  _ = case event of Live.Msg sid (View.CancelConfirm printer) -> confirmStop registry sid printer m | _ -> Unit;
   notes = case event of
     Live.Msg sid (View.CareChange action printer target revision raw) -> if sid > 0 then Care.change care action printer target revision raw else Care.get care
   | _ -> Care.get care;

@@ -23,14 +23,19 @@ El = UI.element.
 Txt = G.Txt.
 Dyn = G.Dyn.
 Att = G.Att.
-Msg = Type (Tick | Expand String | Camera String | CarePanel String | CareEdit String String | CareChange String String String Int String).
+Msg = Type (Tick | Expand String | Camera String | CarePanel String | CareEdit String String | CareChange String String String Int String
+  | CancelAsk String | CancelConfirm String | CancelDismiss).
 codec = @Msg.
-Sess = {sid : Int, expanded : List String, cameras : List String, carePrinter : String, careEditing : String, careNotice : String}.
+# `cancelling` is the printer this tab has asked to cancel and not yet confirmed.
+Sess = {sid : Int, expanded : List String, cameras : List String, carePrinter : String, careEditing : String, careNotice : String, cancelling : String}.
 # Public allowlist only. The gateway verifies signatures and gates HTTP/WS/camera;
 # private keys, challenges and bearer sessions never enter the live model.
 Model = {printers : List Json.Value, auth : List Json.Value, generated : Int, now : Int,
          tickUs : Int, lastTick : Int, ticks : Int, sessions : List Sess, demo : Bool, issue : String, care : CareState, careProblem : String}.
-noSess = { sid = 0, expanded = Nil, cameras = Nil, carePrinter = "", careEditing = "", careNotice = "" }.
+noSess = { sid = 0, expanded = Nil, cameras = Nil, carePrinter = "", careEditing = "", careNotice = "", cancelling = "" }.
+# A job can be cancelled while the printer is connected and reports it running, paused or preparing.
+jobActive p = List.member (text "state" p) ["RUNNING", "PAUSE", "PREPARE"] and text "connection" p == "ONLINE".
+cancellable id m = not m.demo and List.any (fn p -> text "id" p == id and jobActive p) m.printers.
 getSess sid m = Option.withDefault { noSess | sid = sid } (List.find (fn s -> s.sid == sid) m.sessions).
 putSess m s = { m | sessions = s :: List.filter (fn old -> old.sid != s.sid) m.sessions }.
 toggle k xs = if List.member k xs then List.filter (fn x -> x != k) xs else k :: xs.
@@ -98,6 +103,15 @@ updateWith refresh ev m = case ev of
         days = Option.withDefault "30" (Option.map (fn t -> str t.days) t);
         (putSess m {s | carePrinter = id, careEditing = target, careNotice = ""},
           [Live.Emit sid "locals" (Json.render (Json.object [("careTitle",Json.Text title),("careDays",Json.Text days),("careTab",Json.Text "tasks")]))]))
+  | Live.Msg sid (CancelAsk id) ->
+      s = getSess sid m;
+      (if cancellable id m then (putSess m { s | cancelling = id }, Nil) else (m, Nil))
+  | Live.Msg sid (CancelConfirm id) ->
+      s = getSess sid m;
+      (putSess m { s | cancelling = "" }, Nil)
+  | Live.Msg sid CancelDismiss ->
+      s = getSess sid m;
+      (putSess m { s | cancelling = "" }, Nil)
   | Live.Left sid -> ({ m | sessions = List.filter (fn s -> s.sid != sid) m.sessions }, Nil)
   | _ -> (m, Nil).
 subs ms m = [Live.Every ms Tick].
@@ -129,6 +143,19 @@ printerAlerts v p =
      El "p" (UI.hidden (List.length items != 0) :: UI.footnote)
        [Dyn (if uncertain then "Fault state may be out of date." else if not (boolean "print_error_reported" p) and not (boolean "hms_reported" p) then "Waiting for printer fault data." else "No active faults reported.")],
      El "p" UI.footnote [Dyn (if boolean "hms_reported" p then "" else "HMS data not yet reported. "), Txt "A spool tangle may not be detected. Use Care & print log for observed issues."]].
+# Cancelling takes two presses in the same tab: ask, then confirm. The second
+# step names the printer and the job, because it cannot be undone.
+cancelControl v p =
+  id = text "id" p;
+  asking = v.session.cancelling == id;
+  can = not v.demo and jobActive p;
+  noted = text "control_note" p != "" and v.now - integer "control_at" p < 120;
+  El "div" [UI.u [G.MarginTop (G.Px 10)]]
+    [ El "div" (UI.hidden (not can or asking) :: Nil) [button "Cancel print…" (CancelAsk id) UI.quiet]
+    , El "div" (Att "role" "alertdialog" :: Att "aria-label" "Confirm cancelling the print" :: UI.hidden (not can or not asking) :: UI.notice)
+        [ El "p" Nil [Txt "Stop “", Dyn (text "job" p), Txt "” on ", Dyn (text "name" p), Txt "? The print cannot be resumed afterwards."]
+        , El "div" actionsCare [button "Yes, stop the print" (CancelConfirm id) Nil, button "Keep printing" CancelDismiss UI.quiet]]
+    , El "p" (Att "role" "status" :: UI.hidden (not noted) :: UI.footnote) [Dyn (text "control_note" p), Txt " · ", Dyn (age v.now (integer "control_at" p))]].
 card v p =
   id = text "id" p;
   expanded = List.member id v.session.expanded;
@@ -155,6 +182,7 @@ card v p =
         , El "button" (List.append UI.button (List.append (UI.camera camera available)
             [G.send codec (Camera id), Att "type" "button", Att "role" "switch", Att "aria-checked" (if camera then "true" else "false"), Att "aria-disabled" (if available then "false" else "true")]))
             [El "span" (Att "aria-hidden" "true" :: UI.cameraDot camera) Nil, Txt (if camera then "Camera on" else "Camera off")]]
+    , cancelControl v p
     , El "div" actionsCare [button "Care & print log" (CarePanel id) UI.quiet,
         El "span" [UI.muted, UI.text 11] [Dyn "{List.length (List.filter (fn t -> t.printer == id and Care.isDue v.now t) v.care.tasks)} due · {List.length (List.filter (fn i -> i.printer == id and not i.resolved) v.care.issues)} open issues"]]
     , El "section" (Att "id" "details-{id}" :: UI.hidden (not expanded) :: UI.details)
@@ -177,7 +205,7 @@ frame = [G.theme palette, G.utilities [G.MinHeight (G.Vh 100), G.ColourScheme G.
 view ms sid v = G.renderStyled (El "div" frame [El "main" UI.page
   [ El "header" UI.header
       [El "div" Nil [El "p" UI.eyebrow [Txt "LOCAL WORKSHOP / PRINTERS"], El "h1" UI.title [Txt "Print room"], El "p" UI.subtitle [Txt "A quiet view of what’s happening on the beds."]]
-      , El "div" UI.pills [pill UI.badge "READ ONLY", pill (UI.hidden (not v.demo) :: UI.demo :: UI.badge) "DEMO DATA",
+      , El "div" UI.pills [pill UI.badge "MONITOR · CANCEL ONLY", pill (UI.hidden (not v.demo) :: UI.demo :: UI.badge) "DEMO DATA",
           El "button" (List.append UI.button (List.append UI.quiet [Att "type" "button", Att "data-sign-out" "true"])) [Txt "Sign out"]]]
   , El "section" (Att "aria-label" "Dashboard health" :: UI.overview)
       [El "div" Nil [El "strong" [UI.u [G.Foreground UI.ink]] [Dyn (str (List.length v.printers))], Txt " printers"]
@@ -189,7 +217,7 @@ view ms sid v = G.renderStyled (El "div" frame [El "main" UI.page
   , El "section" (Att "aria-label" "Printers" :: UI.cards) (List.map (card v) v.printers)
   , CareUI.panel codec CarePanel CareEdit CareChange v
   , El "p" (UI.hidden (List.length v.printers != 0) :: UI.empty) [Txt "No printers yet. Start the bridge in demo mode or configure your local printers."]
-  , El "footer" UI.footer [Txt "FP-RISC · Printer controls are read only. Workshop notes are shared and saved locally. No print, motion or temperature commands."]]]).
+  , El "footer" UI.footer [Txt "FP-RISC · The only printer control is cancelling a job, after a confirmation. Workshop notes are shared and saved locally. No start, motion or temperature commands."]]]).
 actionsCare = [UI.flex, UI.between, UI.u [G.Gap (G.Px 10), G.MarginTop (G.Px 12), G.FlexWrap G.Wrap]].
 setting d k v = case Decode.run (Decode.field k d) v of Ok x -> x | Err why -> Program.fail 2 "printers: {why}".
 main = case Config.load { defaults = Json.object [("port", Json.Integer 6732), ("address", Json.Text "127.0.0.1"), ("status", Json.Text "printers-status.json"), ("store", Json.Text "printers.kvlog"), ("poll-ms", Json.Integer 1000)], file = Option.None, envPrefix = "PRINTERS_", args = Program.args Unit } of
