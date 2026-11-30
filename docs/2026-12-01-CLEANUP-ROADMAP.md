@@ -18,7 +18,8 @@ Tracked checklist for reducing monoliths, retiring stale artifacts, and tighteni
   - `runtime/actors_sys.inc` (932 lines: symbol table, introspection, memory actor, block caches, confined processes)
 
 ## 2. `fprisc` — Compiler & Sol VM Monoliths
-- [ ] Review and split `compiler/Infer.hs` (2,558 lines) and `compiler/Reuse.hs` (1,584 lines).
+- [x] Split `compiler/Infer.hs` (2,558 -> 1,047 lines) into `Infer.Builtins` (539), `Infer.Pretty` (219), `Infer.Unify` (395), and `Infer.Operators` (437), re-exported from `Infer`.
+- [ ] Review and split `compiler/Reuse.hs` (1,584 lines).
 - [ ] Factor shared lowering/selection structure across `compiler/Codegen/Target/A64.hs` (2,249) and `X64.hs` (2,213).
 - [ ] Split `sol-vm/Sol/VM.hs` (1,522) and `sol-vm/Sol/Main.hs` (1,485) into smaller units.
 

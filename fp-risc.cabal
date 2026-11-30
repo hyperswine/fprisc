@@ -144,6 +144,10 @@ library
       Infer.Result
       Infer.Session
       Infer.Elaboration
+      Infer.Builtins
+      Infer.Pretty
+      Infer.Unify
+      Infer.Operators
       Core.Identity
       Core.Typed.Syntax
       Core.Typed.Program
