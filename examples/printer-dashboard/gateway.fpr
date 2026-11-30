@@ -123,13 +123,17 @@ readProxyHead cfg token expected until pending conn =
   | (Ok (T.ReadWait _), next) -> _ = Clock.sleepMs 10; readProxyHead cfg token expected until pending next
   | (_, next) -> (Err T.EndOfStream, next).
 proxyHeaderMs websocket = if websocket then 3000 else Camera.headerBudgetMs.
+# A proxied request that fails says why, on stderr and in the reply, so a camera
+# that will not start is never silent. The websocket path stays quiet on stderr:
+# browsers reconnect it constantly.
+proxyNote req why = if req.path == "/ws" then Unit else _ = Sys.stderr "{Clock.iso (Clock.now Unit)} gateway {req.path}: {why}\n"; Unit.
 proxy cfg token expected port target cameraGate req client = case T.resolverCreate 1 of
-    Err _ -> text 503 "Native service unavailable\n" client
+    Err _ -> _ = proxyNote req "no resolver"; text 503 "Native service unavailable: no resolver\n" client
   | Ok pool ->
       limit = budget 3000;
       opened = T.connect limit pool "127.0.0.1" port 16384;
       result = case opened of
-          Err _ -> text 503 "Native service unavailable\n" client
+          Err _ -> _ = proxyNote req "could not connect to the private service on port {port}"; text 503 "Native service unavailable: its listener did not accept\n" client
         | Ok upstream ->
             websocket = req.path == "/ws";
             hs = if websocket then L.filter (fn pair -> case pair of (key, _) -> L.member key ["upgrade", "connection", "sec-websocket-key", "sec-websocket-version"]) req.headers
@@ -138,10 +142,14 @@ proxy cfg token expected port target cameraGate req client = case T.resolverCrea
             (sent, u1) = T.writeAll limit head upstream;
             (answer, u2) = case sent of Err (why, _) -> (Err why, u1) | Ok _ -> readProxyHead cfg token expected (now Unit + proxyHeaderMs websocket) "" u1;
             (finalClient, finalUpstream) = case answer of
-              Err _ -> (text 503 "Native service unavailable\n" client, u2)
+              Err _ -> _ = proxyNote req "the private service sent no reply within {proxyHeaderMs websocket} ms";
+                (text 503 "Native service unavailable: no reply within {proxyHeaderMs websocket / 1000} s\n" client, u2)
             | Ok (header, pending) ->
                 good = if websocket then S.startsWith "HTTP/1.1 101 " header else S.startsWith "HTTP/1.1 200 " header;
-                if not good then (text 503 "Native service refused\n" client, u2) else
+                # The private service's own explanation (a short text body) is passed on.
+                said = S.trim (S.left 240 pending);
+                line = O.withDefault "" (L.head (S.split "\r\n" header));
+                if not good then _ = proxyNote req "refused: {line} {said}"; (text 503 (if said == "" then "Native service refused: {line}\n" else "{said}\n") client, u2) else
                 case authorization cfg token expected of
                   Err _ -> (text 503 "Authentication temporarily unavailable; retry shortly\n" client, u2)
                 | Ok False -> (text 401 "Sign in required\n" client, u2)

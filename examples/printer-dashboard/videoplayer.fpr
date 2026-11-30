@@ -5,6 +5,16 @@
 # WebCodecs onto a canvas. Off, hidden, disconnected or page hide stop the fetch and
 # close the decoder; an interruption reconnects with backoff (1 s doubling to 10 s).
 # A slow decoder drops to the next keyframe rather than queueing.
+#
+# Nothing here fails silently. Every attempt has a visible state: connecting and
+# waiting for the first picture (with elapsed seconds), live (with the frame rate),
+# or interrupted with the reason and the retry delay. The reason is the server's
+# own text for an HTTP refusal, the decoder's error, the network error, or one of
+# three stuck states a once-a-second watchdog detects and ends: no answer for 30 s,
+# no data for 8 s, and data but no picture for 10 s. The message is drawn over the
+# picture area as well as in the status line, a one-line readout under it gives
+# the attempt, HTTP status, bytes, pictures, data age and decoder queue, and each
+# event goes to the browser console as "[camera ID] ...".
 JS = use "std/javascript".
 L = use "std/list".
 n x = JS.Name x.
@@ -22,7 +32,13 @@ neg a = JS.Unary JS.Not a.
 add a b = JS.Binary JS.Add a b.
 set target value = JS.Assign target value.
 attr host name = m host "getAttribute" [t name].
-canvasHtml = "<canvas style=\"display:block;width:100%;height:100%;aspect-ratio:16/9;object-fit:contain;border-radius:8px;background:#111\"></canvas>".
+canvasHtml = "<style>:host\{position:relative}#b\{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;padding:14px;text-align:center;color:#e6e6e6;font:13px system-ui,sans-serif;pointer-events:none}#d\{position:absolute;left:6px;right:6px;bottom:6px;color:#cfe8cf;font:10px ui-monospace,monospace;background:rgba(0,0,0,.5);border-radius:4px;padding:2px 6px;pointer-events:none;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}#d:empty\{display:none}</style><canvas style=\"display:block;width:100%;height:100%;aspect-ratio:16/9;object-fit:contain;border-radius:8px;background:#111\"></canvas><div id=\"b\"></div><div id=\"d\"></div>".
+st k = f (n "state") k.
+nowMs = m (n "Date") "now" Nil.
+sub a b = JS.Binary JS.Subtract a b.
+gt a b = JS.Binary JS.Greater a b.
+seconds e = m (n "Math") "round" [JS.Binary JS.Divide e (num 1000)].
+abortNow = JS.If (st "abort") [doM (st "abort") "abort" Nil] Nil.
 
 stop = JS.Define "stopPlayer" ["state"]
   [JS.If (f (n "state") "abort") [doM (f (n "state") "abort") "abort" Nil, set (f (n "state") "abort") JS.Null] Nil,
@@ -38,7 +54,40 @@ label = JS.Define "label" ["host", "text"]
 
 # The page's live patches reset the status line; remember each player's message
 # and put it back on every sync.
-say = JS.Define "say" ["host", "state", "text"] [set (f (n "state") "text") (n "text"), JS.Do (call (n "label") [n "host", n "text"])].
+say = JS.Define "say" ["host", "state", "text"]
+  [set (st "text") (n "text"), JS.Do (call (n "label") [n "host", n "text"]),
+   set (f (st "banner") "textContent") (JS.Choose (st "live") (t "") (n "text")),
+   set (f (st "readout") "textContent") (call (n "describe") [n "state"])].
+# One line per event in the console, and the last dozen as the readout's tooltip.
+note = JS.Define "note" ["host", "state", "text"]
+  [doM (n "console") "info" [add (add (add (t "[camera ") (attr (n "host") "data-video-id")) (t "] ")) (n "text")],
+   doM (st "log") "push" [add (add (m (m (JS.New (n "Date") Nil) "toISOString" Nil) "slice" [num 11, num 19]) (t " ")) (n "text")],
+   JS.If (gt (f (st "log") "length") (num 12)) [doM (st "log") "shift" Nil] Nil,
+   set (f (st "readout") "title") (m (st "log") "join" [t "\n"])].
+# The first reason for an attempt's end wins; later ones are its consequences.
+failWith = JS.Define "failWith" ["state", "text"] [JS.If (neg (st "error")) [set (st "error") (n "text")] Nil].
+describe = JS.Define "describe" ["state"]
+  [JS.If (both (neg (st "active")) (neg (st "retry"))) [JS.Return (JS.Choose (st "last") (add (t "last problem: ") (st "last")) (t ""))] Nil,
+   JS.Return (add (add (add (add (add (add (add (add (add (add (add
+     (t "attempt ") (st "attempt")) (t " · HTTP ")) (JS.Choose (st "status") (st "status") (t "–"))) (t " · ")) (m (n "Math") "round" [JS.Binary JS.Divide (st "bytes") (num 1024)])) (t " KB · ")) (st "pictures")) (t " pictures · data "))
+     (JS.Choose (st "lastData") (add (seconds (sub nowMs (st "lastData"))) (t " s ago")) (t "none yet")))
+     (JS.Choose (st "decoder") (add (t " · queue ") (f (st "decoder") "decodeQueueSize")) (t "")))
+     (JS.Choose (st "last") (add (t " · last problem: ") (st "last")) (t "")))].
+# Once a second: end the three stuck states, count the seconds while waiting, refresh the readout.
+tick = JS.Define "tick" Nil
+  [JS.ForOf "entry" (m (n "players") "entries" Nil)
+    [JS.Const "host" (JS.Index (n "entry") (num 0)), JS.Const "state" (JS.Index (n "entry") (num 1)),
+     JS.If (st "active")
+       [JS.Const "at" nowMs,
+        JS.If (both (neg (st "lastData")) (gt (sub (n "at") (st "started")) (num 30000)))
+          [JS.Do (call (n "failWith") [n "state", t "no answer from the server for 30 s"]), abortNow]
+          [JS.If (both (st "lastData") (gt (sub (n "at") (st "lastData")) (num 8000)))
+            [JS.Do (call (n "failWith") [n "state", t "no video data for 8 s (connection stalled)"]), abortNow]
+            [JS.If (both (st "lastData") (gt (sub (n "at") (either (st "lastPicture") (st "opened"))) (num 10000)))
+              [JS.Do (call (n "failWith") [n "state", t "data arrives but no picture for 10 s (decoder stuck)"]), abortNow] Nil]],
+        JS.If (both (neg (st "live")) (st "base"))
+          [JS.Do (call (n "say") [n "host", n "state", add (add (add (st "base") (t " · ")) (seconds (sub (n "at") (st "started")))) (t " s")])] Nil] Nil,
+     set (f (st "readout") "textContent") (call (n "describe") [n "state"])]].
 wanted = JS.Define "wanted" ["host"]
   [JS.Const "link" (m (n "document") "getElementById" [t "lv-link"]),
    JS.Return (both (both (both (f (n "host") "isConnected") (eq (attr (n "host") "data-camera-on") (t "true")))
@@ -57,6 +106,11 @@ parseRecords =
          set (n "buffer") (m (n "buffer") "slice" [add (num 4) (n "size")]),
          JS.If (eq (n "kind") (num 0))
            [JS.Const "codec" (m (JS.New (n "TextDecoder") Nil) "decode" [n "body"]),
+            JS.Let "supported" (JS.Boolean True),
+            JS.Try [JS.Const "answer" (JS.Await (m (n "VideoDecoder") "isConfigSupported" [JS.Object [("codec", n "codec")]])),
+                    set (n "supported") (f (n "answer") "supported")] "e3" [set (n "supported") (JS.Boolean False)] Nil,
+            JS.If (neg (n "supported")) [JS.Throw (JS.New (n "Error") [add (t "this browser cannot decode ") (n "codec")])] Nil,
+            JS.Do (call (n "note") [n "host", n "state", add (t "stream opened, codec ") (n "codec")]),
             JS.Const "canvas" (f (n "state") "canvas"),
             JS.Const "context" (m (n "canvas") "getContext" [t "2d"]),
             set (f (n "state") "decoder") (JS.New (n "VideoDecoder") [JS.Object
@@ -64,8 +118,13 @@ parseRecords =
                  [JS.If (ne (f (n "canvas") "width") (f (n "frame") "displayWidth")) [set (f (n "canvas") "width") (f (n "frame") "displayWidth")] Nil,
                   JS.If (ne (f (n "canvas") "height") (f (n "frame") "displayHeight")) [set (f (n "canvas") "height") (f (n "frame") "displayHeight")] Nil,
                   doM (n "context") "drawImage" [n "frame", num 0, num 0],
-                  doM (n "frame") "close" Nil]),
-               ("error", JS.Function ["e"] [doM (n "abort") "abort" Nil])]]),
+                  doM (n "frame") "close" Nil,
+                  set (st "pictures") (add (st "pictures") (num 1)), set (st "lastPicture") nowMs,
+                  JS.If (neg (st "live"))
+                    [set (st "live") (JS.Boolean True), set (st "delay") (num 1000), set (st "base") JS.Null,
+                     JS.Do (call (n "note") [n "host", n "state", add (add (t "first picture after ") (sub nowMs (st "started"))) (t " ms")]),
+                     JS.Do (call (n "say") [n "host", n "state", t "Live video"])] Nil]),
+               ("error", JS.Function ["e"] [JS.Do (call (n "failWith") [n "state", add (t "decoder: ") (either (both (n "e") (f (n "e") "message")) (n "e"))]), doM (n "abort") "abort" Nil])]]),
             doM (f (n "state") "decoder") "configure" [JS.Object [("codec", n "codec"), ("optimizeForLatency", JS.Boolean True)]]]
            [JS.If (f (n "state") "decoder")
              [JS.If (eq (n "kind") (num 1)) [set (n "needKey") (JS.Boolean False)] Nil,
@@ -84,29 +143,45 @@ play = JS.AsyncDefine "play" ["host", "state"]
    JS.Const "serial" (f (n "state") "serial"),
    JS.Const "abort" (JS.New (n "AbortController") Nil),
    set (f (n "state") "abort") (n "abort"),
-   JS.Do (call (n "say") [n "host", n "state", t "Connecting to camera…"]),
+   set (st "attempt") (add (st "attempt") (num 1)), set (st "error") JS.Null, set (st "live") (JS.Boolean False),
+   set (st "started") nowMs, set (st "opened") (num 0), set (st "lastData") (num 0), set (st "lastPicture") (num 0),
+   set (st "bytes") (num 0), set (st "pictures") (num 0), set (st "status") (num 0),
+   set (st "base") (add (add (t "Connecting to camera (attempt ") (st "attempt")) (t ")")),
+   JS.Do (call (n "note") [n "host", n "state", add (t "connecting, attempt ") (st "attempt")]),
+   JS.Do (call (n "say") [n "host", n "state", add (st "base") (t "…")]),
    JS.Try
      [JS.Const "route" (add (add (add (t "/camera/") (call (n "encodeURIComponent") [attr (n "host") "data-video-id"])) (t ".h264?_media=")) (m (n "Date") "now" Nil)),
       JS.Const "response" (JS.Await (call (n "fetch") [n "route", JS.Object [("signal", f (n "abort") "signal"), ("cache", t "no-store"), ("credentials", t "same-origin")]])),
-      JS.If (either (neg (f (n "response") "ok")) (neg (f (n "response") "body"))) [JS.Throw (JS.New (n "Error") [add (t "camera ") (f (n "response") "status")])] Nil,
+      set (st "status") (f (n "response") "status"),
+      JS.If (either (neg (f (n "response") "ok")) (neg (f (n "response") "body")))
+        [JS.Let "detail" (t ""),
+         JS.Try [set (n "detail") (m (m (JS.Await (m (n "response") "text" Nil)) "slice" [num 0, num 240]) "trim" Nil)] "e2" Nil Nil,
+         JS.Throw (JS.New (n "Error") [JS.Choose (eq (f (n "response") "status") (num 401)) (t "signed out; reload the page to sign in again")
+           (add (add (t "HTTP ") (f (n "response") "status")) (JS.Choose (n "detail") (add (t ": ") (n "detail")) (t "")))])] Nil,
+      set (st "opened") nowMs, set (st "lastData") nowMs,
+      set (st "base") (t "Connected; waiting for the first picture"),
+      JS.Do (call (n "say") [n "host", n "state", t "Connected; waiting for the first picture…"]),
       JS.Const "reader" (m (f (n "response") "body") "getReader" Nil),
       JS.Let "buffer" (JS.New (n "Uint8Array") [num 0]),
       JS.Let "needKey" (JS.Boolean True), JS.Let "frames" (num 0), JS.Let "since" (m (n "Date") "now" Nil),
       JS.Let "reading" (JS.Boolean True),
       JS.While (n "reading")
         [JS.Const "part" (JS.Await (m (n "reader") "read" Nil)),
-         JS.If (f (n "part") "done") [set (n "reading") (JS.Boolean False)]
+         JS.If (f (n "part") "done") [set (n "reading") (JS.Boolean False), JS.Do (call (n "failWith") [n "state", t "the server ended the stream"])]
            (L.append
-             [JS.Const "joined" (JS.New (n "Uint8Array") [add (f (n "buffer") "length") (f (f (n "part") "value") "length")]),
+             [set (st "bytes") (add (st "bytes") (f (f (n "part") "value") "length")), set (st "lastData") nowMs,
+              JS.Const "joined" (JS.New (n "Uint8Array") [add (f (n "buffer") "length") (f (f (n "part") "value") "length")]),
               doM (n "joined") "set" [n "buffer", num 0],
               doM (n "joined") "set" [f (n "part") "value", f (n "buffer") "length"],
               set (n "buffer") (n "joined")]
              parseRecords)]]
-     "e" Nil Nil,
+     "e" [JS.Do (call (n "failWith") [n "state", call (n "String") [either (both (n "e") (f (n "e") "message")) (n "e")]])] Nil,
    JS.If (ne (f (n "state") "serial") (n "serial")) [JS.ReturnVoid] Nil,
    JS.Do (call (n "stopPlayer") [n "state"]),
+   set (st "live") (JS.Boolean False), set (st "base") JS.Null, set (st "last") (st "error"),
+   JS.Do (call (n "note") [n "host", n "state", add (add (add (add (add (t "ended: ") (st "error")) (t " (")) (st "pictures")) (t " pictures, ")) (add (st "bytes") (t " bytes)"))]),
    JS.If (call (n "wanted") [n "host"])
-     [JS.Do (call (n "say") [n "host", n "state", t "Camera interrupted · reconnecting…"]),
+     [JS.Do (call (n "say") [n "host", n "state", add (add (add (add (t "Camera interrupted: ") (st "error")) (t " · retrying in ")) (seconds (st "delay"))) (t " s")]),
       set (f (n "state") "retry") (call (n "setTimeout") [JS.Function Nil [set (f (n "state") "retry") JS.Null, JS.Do (call (n "schedule") Nil)], f (n "state") "delay"]),
       set (f (n "state") "delay") (m (n "Math") "min" [JS.Binary JS.Multiply (f (n "state") "delay") (num 2), num 10000])] Nil].
 
@@ -121,8 +196,11 @@ sync = JS.Define "sync" Nil
       JS.If (neg (n "state"))
         [JS.Const "shadow" (m (n "host") "attachShadow" [JS.Object [("mode", t "open")]]),
          set (f (n "shadow") "innerHTML") (t canvasHtml),
-         set (n "state") (JS.Object [("canvas", m (n "shadow") "querySelector" [t "canvas"]), ("abort", JS.Null), ("decoder", JS.Null),
-           ("retry", JS.Null), ("active", JS.Boolean False), ("delay", num 1000), ("serial", num 0), ("text", JS.Null)]),
+         set (n "state") (JS.Object [("canvas", m (n "shadow") "querySelector" [t "canvas"]), ("banner", m (n "shadow") "querySelector" [t "#b"]),
+           ("readout", m (n "shadow") "querySelector" [t "#d"]), ("abort", JS.Null), ("decoder", JS.Null),
+           ("retry", JS.Null), ("active", JS.Boolean False), ("delay", num 1000), ("serial", num 0), ("text", JS.Null),
+           ("attempt", num 0), ("error", JS.Null), ("last", JS.Null), ("live", JS.Boolean False), ("base", JS.Null), ("log", JS.Array Nil),
+           ("started", num 0), ("opened", num 0), ("lastData", num 0), ("lastPicture", num 0), ("bytes", num 0), ("pictures", num 0), ("status", num 0)]),
          doM (n "players") "set" [n "host", n "state"]] Nil,
       JS.If (eq (JS.Unary JS.TypeOf (n "VideoDecoder")) (t "undefined"))
         [JS.Do (call (n "say") [n "host", n "state", t "This browser cannot decode the live camera"]), JS.Continue] Nil,
@@ -131,7 +209,7 @@ sync = JS.Define "sync" Nil
            [JS.If (f (n "state") "text") [JS.Do (call (n "label") [n "host", f (n "state") "text"])] Nil]]
         [JS.If (either (f (n "state") "active") (f (n "state") "retry"))
            [JS.Do (call (n "stopPlayer") [n "state"]), set (f (n "state") "serial") (add (f (n "state") "serial") (num 1))] Nil,
-         set (f (n "state") "delay") (num 1000),
+         set (f (n "state") "delay") (num 1000), set (st "live") (JS.Boolean False), set (st "base") JS.Null, set (st "attempt") (num 0),
          JS.Do (call (n "say") [n "host", n "state", JS.Choose (eq (attr (n "host") "data-camera-on") (t "true"))
            (t "Camera paused while this tab is hidden or disconnected") (t "Camera is off")])]]].
 
@@ -139,7 +217,8 @@ script : String .
 script = JS.program [JS.Do (call (JS.Function Nil
   [JS.Const "players" (JS.New (n "Map") Nil), JS.Let "queued" (JS.Boolean False), JS.Let "running" (JS.Boolean True),
    JS.Define "schedule" Nil [JS.If (both (n "running") (neg (n "queued"))) [set (n "queued") (JS.Boolean True), JS.Do (call (n "queueMicrotask") [n "sync"])] Nil],
-   stop, label, say, wanted, play, sync,
+   stop, label, say, note, failWith, describe, tick, wanted, play, sync,
+   JS.Do (call (n "setInterval") [n "tick", num 1000]),
    JS.Const "root" (m (n "document") "getElementById" [t "lv-root"]),
    JS.If (n "root") [doM (JS.New (n "MutationObserver") [n "schedule"]) "observe" [n "root", JS.Object [("childList", JS.Boolean True), ("subtree", JS.Boolean True), ("attributes", JS.Boolean True), ("attributeFilter", JS.Array [t "data-camera-on"]), ("characterData", JS.Boolean True)]]] Nil,
    JS.Const "link" (m (n "document") "getElementById" [t "lv-link"]),

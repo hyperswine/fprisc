@@ -153,8 +153,8 @@ run v =
     if not row.camera then O.None else
     gate = need (Auth.random Unit);
     camera = if row.snapshot then Camera.startSnapshot {id = row.id, port = row.snapshotPort, code = code, gate = gate, intervalMs = 10000, maxFrame = 4194304}
-      else if row.h264 then Camera.startH264 {host = row.host, port = row.cameraPort, peer = row.cameraPeer, ca = row.cameraCa, code = code, gate = gate, maxFrame = 4194304}
-      else Camera.start {host = row.host, port = row.cameraPort, peer = row.cameraPeer, ca = row.cameraCa, gate = gate, login = need (Frame.login "bblp" code), maxFrame = 4194304};
+      else if row.h264 then Camera.startH264 {id = row.id, host = row.host, port = row.cameraPort, peer = row.cameraPeer, ca = row.cameraCa, code = code, gate = gate, maxFrame = 4194304}
+      else Camera.start {id = row.id, host = row.host, port = row.cameraPort, peer = row.cameraPeer, ca = row.cameraCa, gate = gate, login = need (Frame.login "bblp" code), maxFrame = 4194304};
     _ = A.spawnWith (A.Static 16) (cameraStats registry row.id camera.manager);
     O.Some {id = row.id, port = camera.port, gate = gate}) printers;
   parent = myself 0;
