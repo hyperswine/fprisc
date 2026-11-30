@@ -141,7 +141,7 @@ card v p =
         [ El "div" UI.identity [El "span" (Att "aria-hidden" "true" :: UI.mark) [Txt "▤"], El "div" Nil
             [El "h2" UI.heading [Dyn (text "name" p)], El "p" [UI.muted, UI.text 12] [Dyn (text "model" p), Txt " · ", Dyn (text "location" p)]]]
         , pill ((if connection == "ONLINE" then UI.online else UI.offline) :: UI.badge) connection ]
-    , El "div" UI.jobLine [El "strong" UI.jobState [Dyn (text "state" p)], El "span" [UI.muted] [Dyn (text "remaining" p)]]
+    , El "div" UI.jobLine [El "strong" UI.jobState [Dyn (if boolean "cooling" p then "COOLING DOWN" else text "state" p)], El "span" [UI.muted] [Dyn (if boolean "cooling" p then text "cooling_text" p else text "remaining" p)]]
     , El "p" UI.jobName [Dyn (text "job" p)]
     , printerAlerts v p
     , El "div" (List.append UI.progress [Att "role" "progressbar", Att "aria-valuemin" "0", Att "aria-valuemax" "100", Att "aria-valuenow" (str progress), Att "aria-label" "Print progress"])
@@ -159,7 +159,7 @@ card v p =
         El "span" [UI.muted, UI.text 11] [Dyn "{List.length (List.filter (fn t -> t.printer == id and Care.isDue v.now t) v.care.tasks)} due · {List.length (List.filter (fn i -> i.printer == id and not i.resolved) v.care.issues)} open issues"]]
     , El "section" (Att "id" "details-{id}" :: UI.hidden (not expanded) :: UI.details)
         [El "dl" UI.detailGrid
-          [row "Nozzle target" (reading 0 "nozzle_target" p + " °C"), row "Bed target" (reading 0 "bed_target" p + " °C"), row "Print error" (text "error" p), row "Filament" (text "filament" p), row "Active spool" (text "filament_source" p), row "Reports received" (number "reports" p), row "Last report (UTC)" (text "last_report_iso" p)]
+          [row "Nozzle target" (reading 0 "nozzle_target" p + " °C"), row "Bed target" (reading 0 "bed_target" p + " °C"), row "Fans" (text "fans" p), row "Print error" (text "error" p), row "Filament" (text "filament" p), row "Active spool" (text "filament_source" p), row "Reports received" (number "reports" p), row "Last report (UTC)" (text "last_report_iso" p)]
         , El "p" UI.notice [Dyn (text "note" p)]
         , El "div" [UI.divider, UI.hidden (not camera)]
           [El "div" UI.cameraHeading [Dyn (if text "camera_mode" p == "snapshot" then "PERIODIC SNAPSHOTS" else "LIVE VIEW"), El "span" [UI.muted] [Dyn (if text "camera_mode" p == "snapshot" then "About every 10 seconds" else if text "camera_mode" p == "h264" then "H.264 video" else "Native camera cadence")]]

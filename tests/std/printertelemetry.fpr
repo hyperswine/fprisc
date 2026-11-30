@@ -59,4 +59,24 @@ main =
   _ = check "source-only AMS delta keeps both material summaries" (PT.get "filament" (PT.snapshot 3 True "" amsPartial) == J.Text "PLA, PETG");
   many = L.fold (fn state second -> PT.report (second * 1000) second delta state) PT.initial (L.range 0 100);
   _ = check "rate storage bounded and expires" (M.size many.buckets <= 30 and PT.get "report_hz" (PT.snapshot 131000 True "" many) == J.Real "0.00");
+  last = J.object [("print", J.object [("gcode_state", J.Text "RUNNING"), ("layer_num", J.Integer 1003), ("total_layer_num", J.Integer 1003), ("nozzle_target_temper", J.Integer 250),
+    ("cooling_fan_speed", J.Text "15"), ("big_fan1_speed", J.Text "10"), ("big_fan2_speed", J.Text "9"), ("subtask_name", J.Text "globe-v3-x2d-petg-trees-cool20-20261130-214317")])];
+  printing = PT.report 60000 1 last PT.initial;
+  _ = check "the last layer with the nozzle on is not cooling" (printing.cooling == 0 and PT.get "cooling" (PT.snapshot 60000 True "" printing) == J.Boolean False
+    and PT.get "fans" (PT.snapshot 60000 True "" printing) == J.Text "Part 100% · Aux 67% · Chamber 60%");
+  off = J.object [("print", J.object [("nozzle_target_temper", J.Integer 0), ("big_fan1_speed", J.Text "15"), ("big_fan2_speed", J.Text "15")])];
+  cool = PT.report 120000 2 off printing;
+  later = PT.report 540000 3 delta cool;
+  _ = check "nozzle off with fans on is cooling, timed from when it was first seen" (cool.cooling == 120000 and later.cooling == 120000
+    and PT.get "cooling" (PT.snapshot 540000 True "" later) == J.Boolean True
+    and PT.get "cooling_text" (PT.snapshot 540000 True "" later) == J.Text "About 13 of 20 min of cooling left");
+  _ = check "past the planned time says so" (PT.get "cooling_text" (PT.snapshot 1500000 True "" later) == J.Text "Past the planned 20 min of cooling");
+  unnamed = PT.report 130000 2 (J.object [("print", J.object [("subtask_name", J.Text "boat-trial-shafts")])]) cool;
+  _ = check "a name without minutes counts up" (PT.get "cooling_text" (PT.snapshot 480000 True "" unnamed) == J.Text "Cooling for 6 min, fans on");
+  done = PT.report 600000 4 (J.object [("print", J.object [("gcode_state", J.Text "FINISH"), ("big_fan1_speed", J.Text "0")])]) later;
+  _ = check "finishing ends the cool-down" (done.cooling == 0 and PT.get "cooling_text" (PT.snapshot 600000 True "" done) == J.Text "");
+  still = PT.report 600000 4 (J.object [("print", J.object [("cooling_fan_speed", J.Text "0"), ("big_fan1_speed", J.Text "0"), ("big_fan2_speed", J.Text "0")])]) later;
+  _ = check "fans stopped is not cooling" (still.cooling == 0);
+  _ = check "planned minutes come only from a cool part" (PT.planned "a-cool20-1" == 20 and PT.planned "cooler-part-2" == 0 and PT.planned "a-cool0-b" == 0 and PT.planned "a-cool9999-b" == 0 and PT.planned "x-cool5" == 5);
+  _ = check "fan levels outside 0..15 or not numbers are dropped" (PT.fanLevel (J.Text "16") == J.Null and PT.fanLevel (J.Text "secret") == J.Null and PT.fanLevel (J.Integer 7) == J.Integer 7);
   print "Printer telemetry: delta projection, redaction, freshness, numeric/depth/size bounds and rate window PASS".
