@@ -78,3 +78,29 @@ interruptions until the camera was switched off).
 Not checked: the signed-in page end to end with this build (the gateway's
 passed-on reason and the new card line), and the A1/P1S JPEG and snapshot
 paths against a printer. Not deployed.
+
+## First cause found: the keepalive raced a pending read
+
+The new log lines named the first real cause the same day. Every X1C and X2D
+stream on the production host ended about 5 seconds after it started with
+"keepalive could not be written to the printer"; the player reconnected, so the
+picture kept dropping every few seconds.
+
+The H.264 loop reads with `attemptRead`, which may return `ReadWait` and leave
+a read pending in the TLS engine. Every 4 seconds the same loop wrote an RTSP
+`GET_PARAMETER`. The engine refuses a different operation while one is pending
+(`machine/unix/tls_openssl.c`: "resume or close the pending TLS operation"), the
+transport then aborted the connection, and the failure was `OutcomeUnknown`.
+Whether a read is pending at the instant the keepalive falls due is timing: a
+20 second run from the development Mac passed, the same binary on the
+production host failed at 13 seconds.
+
+The loop now remembers whether its last read is still pending and sends the
+keepalive only when it is not. With 30 pictures a second that delays it by tens
+of milliseconds against a 10 second session timeout. If no data arrives for
+5 seconds past the due time the stream ends with a reason that says so. The
+failure text now carries the cause inside `OutcomeUnknown`.
+
+Checked with `tests/camera_h264_live.fpr` run on the production host against
+the X1C: 120 seconds of steady video, 12.2 MB, no failure line. Not checked:
+the X2D with the fixed build, and the fix in the deployed host.

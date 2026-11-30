@@ -29,7 +29,7 @@ failure why = case why of
     T.TimedOut -> "timed out" | T.Cancelled -> "cancelled" | T.Closed -> "connection closed" | T.EndOfStream -> "closed by the other side"
   | T.WrongOwner -> "wrong owner" | T.Invalid text -> "invalid: {text}" | T.DriverViolation text -> "driver: {text}"
   | T.Io text -> "I/O: {text}" | T.Unsupported text -> "unsupported: {text}"
-  | T.CleanupFailed _ _ -> "cleanup failed" | T.OutcomeUnknown _ -> "outcome unknown".
+  | T.CleanupFailed _ _ -> "cleanup failed" | T.OutcomeUnknown inner -> "{failure inner} (an operation was still pending)".
 firstFrameMs = 12000.
 snapshotRequestMs = 18000.
 snapshotFirstFrameMs = 22000.
@@ -229,31 +229,36 @@ handshake cfg conn =
               | Ok (r4, rest) -> if V.status r4 != 200 then (Err "PLAY answered {V.status r4}", c4) else
                   (Ok {base = base, session = session, chal = chal, codec = V.codec profile, sets = sets, rest = rest}, c4)))).
 # Read, split, assemble frames, hand them to the manager; a keepalive every 4 s
-# (the X1C's session times out after 10 s).
+# (the X1C's session times out after 10 s). The TLS engine refuses a write while
+# a read is waiting for data, so the keepalive goes out only when no read is
+# pending (`waiting` is False): at 30 pictures a second that is at most a few
+# tens of milliseconds late.
 videoStep manager epoch me cfg setup state =
-  (conn, buffer, st, cseq, kept, _) = state;
+  (conn, buffer, st, cseq, kept, waiting, _) = state;
   (items, rest) = V.split buffer;
   junk = L.any (fn item -> case item of V.Junk -> True | _ -> False) items;
   (st2, frames) = L.fold (fn acc item -> case acc of (d, fs) -> (case item of
       V.Packet 0 packet -> (case V.rtp d packet of (d2, more) -> (d2, L.append fs more))
     | _ -> (d, fs))) (st, Nil) items;
   delivered = L.all (fn f -> case f of V.Frame key _ _ -> (case ask me manager (Video epoch key (V.frameRecord f) setup.codec) of Ok Accepted -> True | _ -> False)) frames;
-  if junk or not delivered then (False, (conn, rest, st2, cseq, kept,
+  if junk or not delivered then (False, (conn, rest, st2, cseq, kept, waiting,
     if junk then "unreadable bytes in the RTSP stream" else "the camera manager did not accept a frame within 500 ms (host overloaded?)")) else
-  due = now Unit - kept >= 4000;
+  overdue = now Unit - kept;
+  if waiting and overdue >= 9000 then (False, (conn, rest, st2, cseq, kept, waiting, "no video data from the printer for {overdue - 4000} ms, so the keepalive could not be sent")) else
+  due = overdue >= 4000 and not waiting;
   (pinged, c1) = if not due then (Ok 0, conn) else
     OT.writeAll (budget 2000) (V.render "GET_PARAMETER" setup.base cseq (L.append ["Session: {setup.session}"] (authLine cfg setup.chal "GET_PARAMETER" setup.base))) conn;
   (case pinged of
-    Err _ -> (False, (c1, rest, st2, cseq, kept, "keepalive could not be written to the printer"))
+    Err (cause, _) -> (False, (c1, rest, st2, cseq, kept, waiting, "keepalive could not be written to the printer: {failure cause}"))
   | Ok _ ->
       (cseq2, kept2) = if due then (cseq + 1, now Unit) else (cseq, kept);
       (result, c2) = OT.attemptRead (budget 1000) 65536 c1;
       (case result of
-        Ok (T.Data bytes) -> (True, (c2, rest + bytes, st2, cseq2, kept2, ""))
-      | Ok (T.ReadWait interest) -> (case OT.pause (budget 200) interest c2 of (_, c3) -> (True, (c3, rest, st2, cseq2, kept2, "")))
-      | Ok T.End -> (False, (c2, rest, st2, cseq2, kept2, "the printer closed the video connection"))
-      | Ok (T.ReadFault cause) -> (False, (c2, rest, st2, cseq2, kept2, "read from the printer failed: {failure cause}"))
-      | Err (cause, _) -> (False, (c2, rest, st2, cseq2, kept2, "read from the printer failed: {failure cause}")))).
+        Ok (T.Data bytes) -> (True, (c2, rest + bytes, st2, cseq2, kept2, False, ""))
+      | Ok (T.ReadWait interest) -> (case OT.pause (budget 200) interest c2 of (_, c3) -> (True, (c3, rest, st2, cseq2, kept2, True, "")))
+      | Ok T.End -> (False, (c2, rest, st2, cseq2, kept2, False, "the printer closed the video connection"))
+      | Ok (T.ReadFault cause) -> (False, (c2, rest, st2, cseq2, kept2, False, "read from the printer failed: {failure cause}"))
+      | Err (cause, _) -> (False, (c2, rest, st2, cseq2, kept2, False, "read from the printer failed: {failure cause}")))).
 h264Worker cfg pool watcher manager epoch me =
   limit = budget 5000;
   why = case OT.connectWith (T.watchWait watcher) limit pool cfg.host cfg.port 65536 of
@@ -264,8 +269,8 @@ h264Worker cfg pool watcher manager epoch me =
           (ready, conn) = handshake cfg secure;
           (final, text) = case ready of
               Err cause -> (conn, "RTSP handshake failed at {cause}")
-            | Ok setup -> (case Sys.loop (conn, setup.rest, V.initialDepacketizer setup.sets, 5, now Unit, "") (videoStep manager epoch me cfg setup) of
-                (last, _, _, _, _, cause) -> (last, "video stream ended: {cause}"));
+            | Ok setup -> (case Sys.loop (conn, setup.rest, V.initialDepacketizer setup.sets, 5, now Unit, False, "") (videoStep manager epoch me cfg setup) of
+                (last, _, _, _, _, _, cause) -> (last, "video stream ended: {cause}"));
           _ = OT.close final;
           text);
   _ = ask me manager (Fault epoch why);
