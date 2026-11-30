@@ -24,9 +24,9 @@ Tracked checklist for reducing monoliths, retiring stale artifacts, and tighteni
 - [x] Split `sol-vm/Sol/VM.hs` (1,522 -> 606 lines) into `Sol.VM.Actors` (334) and `Sol.VM.Vector` (632), and `sol-vm/Sol/Main.hs` (1,485 -> 763 lines) into `Sol.Main.Statements` (243), `Sol.Main.Imports` (129), `Sol.Main.Tx` (193), and `Sol.Main.Repl` (264), re-exported from `Sol.VM` and `Sol.Main` (`SolReplIncremental`, `ProjectWorkflow`, `Diagnostics` PASS).
 
 ## 3. `fprisc` — Tree & Repo Hygiene
-- [ ] Remove stale root leftovers (`qos-store/`, `tree/`, `.fpr.tmp.h5cf7l`, `image.elf`) and prune unused `dist-*` build directories.
-- [ ] Stop vendoring `machine/esp-idf/project/managed_components/` (1,510 files, duplicate 33k-line protobuf files) and fetch via `idf.py` on demand.
-- [ ] Archive older dated reports in `docs/` (1,420 files) into `docs/archive/` so active design specs are easy to find.
+- [x] Remove stale root leftovers (`qos-store/`, `tree/`, `.fpr.tmp.h5cf7l`, `image.elf`) and prune unused `dist-*` build directories (`dist-opt-O1`, `dist-opt-O2`, `dist-prof`; ~1.25 GB reclaimed).
+- [x] Remove local `machine/esp-idf/project/managed_components/` (25 MB; already gitignored, fetched by `idf.py` on demand).
+- [x] Archive 320 older dated reports (`docs/2026-{08,09,10}-*`) into `docs/archive/`, leaving 231 Nov/Dec and undated docs at `docs/` top level.
 
 ## 4. `qos` — Cleanup & Consolidation
 - [ ] Remove stale Python bytecode (`tools/**/__pycache__/*.pyc`, root `__pycache__/`) and old root artifacts (`image.elf`, `qosp.disk`, `NOTES.txt`).
