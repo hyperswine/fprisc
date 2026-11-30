@@ -29,11 +29,11 @@ Tracked checklist for reducing monoliths, retiring stale artifacts, and tighteni
 - [x] Archive 320 older dated reports (`docs/2026-{08,09,10}-*`) into `docs/archive/`, leaving 231 Nov/Dec and undated docs at `docs/` top level.
 
 ## 4. `qos` — Cleanup & Consolidation
-- [ ] Remove stale Python bytecode (`tools/**/__pycache__/*.pyc`, root `__pycache__/`) and old root artifacts (`image.elf`, `qosp.disk`, `NOTES.txt`).
-- [ ] Consolidate `apps/` vs. `programs/` and retire superseded demos like `programs/terra2.fpr` (2,087 lines, now standalone `terra-ii`).
-- [ ] Split `hal/unix/gfx.c` (1,877 lines) into `gfx_gl.c`, `gfx_overlay.c`, and `gfx_text.c`.
-- [ ] Consolidate overlapping pin/lock files (`fpr.lock`, `fprisc.lock.json`, `fprisc.path`, `dependency.mk`) and trim historical `.fpr/store/` snapshots (169 tracked files).
+- [x] Remove stale Python bytecode (103 `.pyc` files / `__pycache__/`) and old untracked root artifacts (`image.elf`, `qosp.disk`, `NOTES.txt`).
+- [x] Retire superseded `programs/terra2.fpr` (2,087 lines, now standalone `terra-ii`); `apps/` (`.toml` packaged apps) and `programs/` (standalone `.fpr` programs) kept distinct.
+- [x] Split `hal/unix/gfx.c` (1,877 -> 405 lines) into single-TU `.inc` modules: `gfx_mesh.inc` (194), `gfx_gl.inc` (696), and `gfx_scene.inc` (587) (`gfx.c` and `gfx_input_check.c` syntax-checked).
+- [x] Audited pin/lock files (`fpr.lock`, `fprisc.lock.json`, `fprisc.path`, `dependency.mk`): all four serve distinct active roles in CI, `Makefile`, and `tools/*.sol` and are intentionally retained.
 
 ## 5. Cross-Repo Seams (`fprisc` <-> `qos`)
-- [ ] Reconcile `std/livereload.fpr` (present in both `fprisc/std/` and `qos/std/`).
-- [ ] Keep `fprisc/machine/{unix,virt}` minimal (language host glue) vs. `qos/hal/{unix,virt}` (OS/graphics/block/net drivers).
+- [x] Audited `std/livereload.fpr`: `fprisc/std/livereload.fpr` (66 lines, POSIX MVU live reload) and `qos/std/livereload.fpr` (138 lines, QOS `qlog` disk-store module swap) are distinct surfaces; kept separate.
+- [x] Confirmed `fprisc/machine/{unix,virt}` vs. `qos/hal/{unix,virt}` separation remains clean.
