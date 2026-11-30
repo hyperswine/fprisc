@@ -86,10 +86,10 @@ count xs = case xs of [] -> 0 | x :: rest -> 1 + count rest.
 ## Checks and packages
 
 - Signatures may carry preconditions and refined aliases, and a body may say
-  `_ = require (n > 2) "why";` (see ../SKILL.md). **Trap (1 Dec 2026):** Sol does not
-  refuse one that is provably false, and then does not check it either: in
-  `> _ = require (1 > 2) "no"; ...` or `> print (h 0)` nothing happens. One that
-  is not decided at compile time is checked and panics with the caller's name.
+  `_ = require (n > 2) "why";` (see ../SKILL.md). As natively: one proved false is
+  refused before anything runs (`half 0`, `1 / 0`), one left undecided is checked
+  and panics with the caller's name. (Until 1 December 2026, and in 0.17.0, Sol let a
+  provably false precondition run.)
 - `use "hdl"` finds an installed package (`fpr pkg add hdl`, in a project) after
   the script's own directory and the toolchain (`sol/lib` included).
 - `std/list`'s `parMap`/`parMapReduce` (and `std/vector`'s) run pure callbacks on

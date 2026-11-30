@@ -3,7 +3,8 @@
 # commits; statement two writes and then panics, so ITS write never lands;
 # statement three never runs. Afterwards one.txt exists, two.txt and
 # three.txt do not. Run by tests/sol-checks/statements.sol in a scratch dir.
-boom x | x > 0 = x / 0 .
+# not a literal 0: that is refused before anything runs (sol-preconds.sol)
+boom x | x > 0 = x / strlen "" .
 boom x = x .
 > writePath "one.txt" "committed".
 > u = writePath "two.txt" "must never exist"; boom 1 .

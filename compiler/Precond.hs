@@ -431,6 +431,17 @@ renderNote (PreNote caller callee p st) =
       BuiltinTrap -> "runtime trap (builtin)"
       Refuted -> "always false here (refused)"
 
+-- What is refused: a precondition proved FALSE where it is reached (v1.0
+-- semantics §7 rule 2; `1 / 0` does not compile).  Such a site carries no
+-- run-time check, so every consumer of applyPreconds must report these.
+refusals :: [PreNote] -> [String]
+refusals notes =
+  [ if pnCallee n == "require"
+      then pnCaller n ++ ": require (" ++ pnPred n ++ ") is false here"
+      else pnCaller n ++ ": " ++ pnCallee n ++ " requires (" ++ pnPred n ++ "), which is false here"
+    | n <- notes, pnStatus n == Refuted
+  ]
+
 renderP :: SExpr -> String
 renderP = \case
   SVar n -> argName n

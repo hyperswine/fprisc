@@ -36,7 +36,7 @@ import qualified Resource.Analysis as Resource
 import Manifest (Manifest (..), readManifest)
 import Struct (expandStructs, sigTable, structTable)
 import Modules (LoadResult (..), ModExport (..), hashAST, loadProgram)
-import Precond (PreNote (..), PreStatus (..), applyPreconds, checkedName, entryNeeded, expandRefined, preInts, preTable, refinedErrors, refinedTable, renderNote, validatePre, validatePreUses)
+import Precond (PreNote (..), PreStatus (..), applyPreconds, checkedName, entryNeeded, expandRefined, preInts, preTable, refinedErrors, refinedTable, refusals, renderNote, validatePre, validatePreUses)
 import Home (underHome)
 import System.Environment (getArgs, lookupEnv)
 import StdBridge (runStdCheck)
@@ -358,14 +358,8 @@ compileWithReport opts0 accepted report = do
           nDis = length [() | n <- pnAll, pnStatus n == Discharged]
           nRt = length [() | n <- pnAll, pnStatus n == RuntimeCheck]
           nTrap = length [() | n <- pnAll, pnStatus n == BuiltinTrap]
-          refuted = [n | n <- pnAll, pnStatus n == Refuted]
-      -- v1.0 semantics §7 rule 2: a precondition the compiler proves false
-      -- is refused in every layer (`1 / 0` does not compile)
-      unless (null refuted) $ do
-        let msgs = [ if pnCallee n == "require"
-                       then pnCaller n ++ ": require (" ++ pnPred n ++ ") is false here"
-                       else pnCaller n ++ ": " ++ pnCallee n ++ " requires (" ++ pnPred n ++ "), which is false here"
-                   | n <- refuted]
+          msgs = refusals pnAll
+      unless (null msgs) $ do
         putStrLn "=== PRECONDITION: ERRORS ==="
         mapM_ (putStrLn . ("  * " ++)) msgs
         Editor.legacy report "precondition" msgs

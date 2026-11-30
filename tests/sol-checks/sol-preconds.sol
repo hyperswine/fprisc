@@ -1,0 +1,44 @@
+# Preconditions and `require` in Sol mean what they mean natively: one proved
+# false is refused before anything runs (v1.0 semantics §7 rule 2), one left
+# undecided is a run-time check that names its caller, one proved true is
+# neither. A refused site carries no check, so dropping the refusal would run it.
+H = use "helpers".
+must what ok detail = if ok then Unit else error "sol-preconds: {what}\n{detail}".
+half = "half : (n : Int | n > 0) -> Int .\nhalf n = n / 2.\n".
+pos = "Pos = Type (n : Int | n > 0).\ndbl : Pos -> Int .\ndbl n = n * 2.\n".
+sol ctx argv = (root, work) = ctx; unwrap (Proc.runNow (ProcessSpec (List.append ["{root}/fpr","sol"] argv) work [("FPR_HOME",root),("SOL_CACHE_DIR","{work}/cache"),("XDG_CACHE_HOME","{work}/cache")] "" 120000)).
+script ctx text = (root, work) = ctx; _ = unwrap (Proc.runNow (ProcessSpec ["rm","-f","{work}/s.sol"] "" [] "" 5000));
+  _ = H.writeFile "{work}/s.sol" (unwrap (Utf8.encode text)); sol ctx ["s.sol"].
+refused ctx text needle = ProcessResult c o e = script ctx text;
+  must "not refused: {text}" (c != 0 and o == "" and Str.contains "PRECONDITION: ERRORS" e and Str.contains needle e) "exit {c}\n{o}{e}".
+checked ctx text needle = ProcessResult c o e = script ctx text;
+  must "not checked: {text}" (c != 0 and not (Str.contains "PRECONDITION: ERRORS" e) and Str.contains needle e) "exit {c}\n{o}{e}".
+runs ctx text want = ProcessResult c o e = script ctx text;
+  must "does not run: {text}" (c == 0 and Str.trim o == want) "exit {c}\n{o}{e}".
+>! root = H.root Unit; work = tempDir "fpr-sol-preconds"; ctx = (root, work);
+  _ = refused ctx "> _ = require (1 > 2) \"no\"; print 1.\n" "require (1 > 2) is false here";
+  _ = refused ctx ">! _ = require (1 > 2) \"no\"; print 1.\n" "require (1 > 2) is false here";
+  _ = refused ctx "{half}> print (half 0).\n" "half requires";
+  _ = refused ctx "{half}g n = if n < 0 then half n else 1.\n> print (g 3).\n" "g: half requires";
+  _ = refused ctx "{half}main = print (half 0).\n" "main: half requires";
+  _ = refused ctx "{pos}> print (dbl 0).\n" "dbl requires";
+  _ = refused ctx "> print (1 / 0).\n" "divisor != 0";
+  # nothing before a refused statement runs either
+  _ = refused ctx "{half}> print \"first\".\n> print (half 0).\n" "half requires";
+  _ = must "a write before a refused statement landed" (not (H.isFile "{work}/first.txt")) "";
+  _ = refused ctx "{half}> writePath \"first.txt\" \"x\".\n> print (half 0).\n" "half requires";
+  _ = must "a write before a refused statement landed" (not (H.isFile "{work}/first.txt")) "";
+  ProcessResult ec eo ee = sol ctx ["-e","_ = require (1 > 2) \"no\"; print 1"];
+  _ = must "-e" (ec != 0 and eo == "" and Str.contains "is false here" ee) "exit {ec}\n{eo}{ee}";
+  # a contract in another module, called with a false argument
+  _ = H.writeFile "{work}/lib.sol" (unwrap (Utf8.encode half));
+  _ = refused ctx "L = use \"lib\".\n> print (L.half 0).\n" "requires";
+  _ = checked ctx "{half}> print (half (strlen \"\")).\n" "half requires (n > 0), got n=0";
+  _ = checked ctx "> n = strlen \"\"; _ = require (n > 0) \"no\"; print n.\n" "requirement violated";
+  _ = checked ctx "f n = _ = require (n > 2) \"why\"; n.\n> print (f 1).\n" "requirement violated: n > 2 (in f): why";
+  _ = runs ctx "{half}{pos}> _ = require (3 > 2) \"ok\"; print \"\{half 8} \{dbl 4}\".\n" "4 8";
+  _ = runs ctx "{half}g n = if n > 1 then half n else 0.\n> print (g 0 + g 6).\n" "3";
+  # the REPL reports it and goes on
+  ProcessResult rc ro re = unwrap (Proc.runNow (ProcessSpec ["{root}/fpr","sol","--repl"] work [("FPR_HOME",root),("SOL_CACHE_DIR","{work}/cache")] "> print 11.\n> print (12 / 0).\n> print 13.\n" 120000));
+  _ = must "repl" (Str.contains "11" ro and Str.contains "13" ro and Str.contains "which is false here" (ro + re)) "exit {rc}\n{ro}{re}";
+  print "sol_preconds: refused, checked and proved as native: PASS".
