@@ -25,7 +25,7 @@ function ok(cond, what, detail) {
   else { fails++; console.log(`  FAIL ${what}${detail ? ' -- ' + detail : ''}`); }
 }
 
-if (!fs.existsSync(path.join(FPRISC, 'compiler/Infer.hs'))) {
+if (!fs.existsSync(path.join(FPRISC, 'compiler/Infer/Builtins.hs'))) {
   console.log(`check: FAIL (no compiler tree at ${FPRISC}; pass its path as argv[1])`);
   process.exit(1);
 }
@@ -37,7 +37,7 @@ const out = execFileSync(process.execPath, [path.join(ROOT, 'tools/mkbuiltins.js
 const db = JSON.parse(fs.readFileSync(tmp, 'utf8'));
 fs.unlinkSync(tmp);
 ok(JSON.stringify(db) === JSON.stringify(JSON.parse(fs.readFileSync(path.join(ROOT, 'server/builtins.json'), 'utf8'))), 'checked-in database matches the current compiler');
-const table = fs.readFileSync(path.join(FPRISC, 'compiler/Infer.hs'), 'utf8').split('builtinEnv =')[1].split("builtinCons' ::")[0];
+const table = fs.readFileSync(path.join(FPRISC, 'compiler/Infer/Builtins.hs'), 'utf8').split('builtinEnv =')[1].split("builtinCons' ::")[0];
 const names = [...table.matchAll(/\("([^"]+)"\s*,/g)].map(m => m[1]).filter(n => !n.startsWith('$'));
 ok(names.every(n => db[n]), 'every public AOT type-table entry was extracted');
 ok(Object.keys(db).length > 400, `database has ${Object.keys(db).length} entries`);
@@ -47,7 +47,7 @@ ok(/fpr \d+, sol \d+, both \d+/.test(out), 'every entry is tagged with a profile
 // generator has lost a source
 const WANT = {
   'spawnCap': 'fpr', 'spawnCapOn': 'fpr', 'timeNow': 'sol', 'Sys.memInfo': 'fpr',
-  'Sys.spawnApp': 'fpr', 'Word.bits': 'fpr', 'Mem.compareExchange': 'fpr', 'receiveNow': 'fpr',
+  'Sys.spawnApp': 'fpr', 'Mem.read64': 'fpr', 'Mem.compareExchange': 'fpr', 'receiveNow': 'fpr',
   'Addr.symbol': 'fpr', 'Mod.findAt': 'fpr', 'F64.pow': 'fpr', 'CPU.irqSave': 'fpr',
   'Str.cmp': 'sol', 'Str.codes': 'sol', 'Str.split': 'sol', 'List.groupby': 'sol',
   'Try.parseNum': 'sol', 'Proc.query': 'sol', 'readPath': 'sol', 'shq': 'sol',
@@ -146,8 +146,13 @@ function lsp(file, probes) {
   // a .sol file importing a .sol lib -- the case the pinned '.fpr' broke
   const solFile = path.join(FPRISC, 'sol/examples/jsoncsv.sol');
   if (fs.existsSync(solFile)) {
-    const [def, hov] = await lsp(solFile, [{ line: 34, col: 44 }, { line: 33, col: 10, hover: true }]);
-    ok(def && /json\.sol$/.test(def.uri || ''), 'sol: `use` resolves into the imported .sol module', def && def.uri);
+    // found by text, so an edit to the example cannot move the probes off them
+    const at = (text) => {
+      const before = fs.readFileSync(solFile, 'utf8').split(text)[0].split('\n');
+      return { line: before.length, col: before.at(-1).length + text.length };
+    };
+    const [def, hov] = await lsp(solFile, [at('C.col'), { ...at('Try.parseF64'), hover: true }]);
+    ok(def && /csv\.sol$/.test(def.uri || ''), 'sol: `use` resolves into the imported .sol module', def && def.uri);
     ok(hov && /```sol/.test(hov.contents.value), 'sol: hovers are fenced as sol', hov && hov.contents.value.slice(0, 20));
   }
   // a .fpr program importing a std .fpr module

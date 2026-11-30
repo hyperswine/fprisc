@@ -17,7 +17,7 @@ configs = [
   ("harts4", [("FPR_HARTS","4")]),
   ("no_list_rewrites", [("FPR_NO_KEYED_LIST_FOLD","1"),("FPR_NO_SNOC_FOLD","1")]), ("shared_map", [("FPR_SHARED_MAP","1")])].
 # Programs that need arguments, files or environment from the old check_std harness.
-needsHarness = ["store","storewire","storeconc","durable","posix","apps"].
+needsHarness = ["store","storewire","storeconc","durable","liveturn","posix","apps"].
 subset = ["list","string","map","json","foundation","codec","ifelse","pagination","sort","keyedlistfold"].
 expectedStem p = if Str.endsWith ".expected" p then [Str.slice p 0 (Str.len p - 9)] else [].
 programs root = if not (H.full Unit) then subset else

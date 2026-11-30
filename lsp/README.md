@@ -334,8 +334,8 @@ node test/check.js /path/to/fprisc
 node test/current-api.js /path/to/fprisc
 ```
 
-The generator reads `compiler/Infer.hs`, `compiler/Sol/Infer.hs`,
-`compiler/Sol/Preamble.hs`, and `core/prelude.fpr`. Types come from the tables;
+The generator reads `compiler/Infer/Builtins.hs`, `sol-vm/Sol/Infer.hs`,
+`sol-vm/Sol/Preamble.hs`, and `core/prelude.fpr`. Types come from the tables;
 prelude record members without explicit signatures show their call forms.
 Generation refuses unknown type expressions and missing documentation; add a
 source comment or a reviewed primitive summary when introducing a new name.

@@ -17,13 +17,13 @@ assert.deepEqual(JSON.parse(fs.readFileSync(fresh)), db, 'regenerate the bundled
 // New undocumented primitives and unknown type constructors must fail generation,
 // rather than quietly shipping another partial/stale hover database.
 const fixture = path.join(dir, 'compiler-fixture');
-for (const file of ['compiler/Infer.hs', 'compiler/Sol/Infer.hs', 'compiler/Sol/Preamble.hs', 'core/prelude.fpr']) {
+for (const file of ['compiler/Infer/Builtins.hs', 'sol-vm/Sol/Infer.hs', 'sol-vm/Sol/Preamble.hs', 'core/prelude.fpr']) {
   const target = path.join(fixture, file);
   fs.mkdirSync(path.dirname(target), { recursive: true });
   fs.copyFileSync(path.join(home, file), target);
 }
 fs.symlinkSync(path.join(home, 'docs'), path.join(fixture, 'docs'));
-const inferFile = path.join(fixture, 'compiler/Infer.hs');
+const inferFile = path.join(fixture, 'compiler/Infer/Builtins.hs');
 const originalInfer = fs.readFileSync(inferFile, 'utf8');
 for (const [source, expected] of [
   [originalInfer.replace('("strcat",', '("hoverDocRegression",'), /Missing builtin documentation:.*hoverDocRegression/],
@@ -35,7 +35,7 @@ for (const [source, expected] of [
   assert.match(result.stderr, expected);
 }
 
-for (const [file, table, profile] of [['compiler/Infer.hs', 'builtinEnv', 'fpr'], ['compiler/Infer.hs', "builtinCons'", 'fpr'], ['compiler/Sol/Infer.hs', 'solBuiltins', 'sol']]) {
+for (const [file, table, profile] of [['compiler/Infer/Builtins.hs', 'builtinEnv', 'fpr'], ['compiler/Infer/Builtins.hs', "builtinCons'", 'fpr'], ['sol-vm/Sol/Infer.hs', 'legacyTable', 'sol']]) {
   const source = fs.readFileSync(path.join(home, file), 'utf8').split(`\n${table} =`)[1].split('\n    ]')[0];
   assert(source);
   const names = [...source.matchAll(/\("([^"]+)"\s*,/g)].map(m => m[1]).filter(n => !n.startsWith('$'));
@@ -55,6 +55,10 @@ for (const [name, entry] of Object.entries(db)) {
 assert.equal(db['Vec.map'].variants.fpr.sig, 'Vec.map : (a -> b) -> (Vector a) -> Vector b');
 assert.equal(db['Vec.zipAdd'].variants.fpr.sig, 'Vec.zipAdd : (Vector Int) -> (Vector Int) -> Vector Int');
 assert.equal(db['I32.toInt'].sig, 'I32.toInt : I32 -> Result Int String');
+// Sol's strict table replaces legacy rows, and its families are comprehensions
+assert.equal(db['Num.sin'].variants.sol.sig, 'Num.sin : F64 -> F64');
+assert.equal(db['F32.atan2'].variants.sol.sig, 'F32.atan2 : F32 -> F32 -> F32');
+assert.equal(db['Try.parseF64'].variants.sol.sig, 'Try.parseF64 : String -> Result F64 String');
 assert.match(db['Vec.range'].doc, /inclusive/);
 assert.match(db['spawnHeap'].variants.sol.doc, /not enforced/);
 assert.match(db['receiveFromRes'].doc, /died/);

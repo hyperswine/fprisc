@@ -23,7 +23,7 @@ assert(!packaged.commands.some(([, args]) => args.includes('publish')));
 assert.deepEqual(published.commands.slice(0, 3), packaged.commands);
 assert.deepEqual(published.commands[3][1].slice(-3), ['publish', '--packagePath', packaged.vsix]);
 assert.throws(() => plan('unpublish'));
-assert(fs.existsSync(path.join(__dirname, '../../compiler/Infer.hs')));
+assert(fs.existsSync(path.join(__dirname, '../../compiler/Infer/Builtins.hs')));
 console.log('release: identity, lock, monorepo layout, test-before-package and exact-artifact publish PASS');
 
 const verified = plan('verify');

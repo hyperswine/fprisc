@@ -1,7 +1,7 @@
 'use strict';
 // Behavioral summaries for primitives without useful per-name source comments.
 // Names and types still come from the compiler, never from this supplement.
-// Contracts: compiler/Infer.hs, compiler/Sol/{Infer,VM}.hs, core/prelude.fpr,
+// Contracts: compiler/Infer/Builtins.hs, sol-vm/Sol/{Infer,VM}.hs, core/prelude.fpr,
 // runtime/{actors,runtime,vec,mod}.c and docs/{2026-10-18-I32,
 // 2026-10-05-I64,2026-10-12-INT-OVERFLOW,2026-10-01-TYPED-VECTORS}.md.
 const docs = {
@@ -154,7 +154,44 @@ const docs = {
   foldl: 'Fold a list from left to right with an accumulator function and initial value.',
   'Try.readPath': 'Read a path within the Sol transaction. Return Ok text or Err with the failure, without panicking.',
   timeNow: 'Return the current time through the Sol host clock interface.',
-  'Num.sqrt': 'Compute the square root using Sol’s Numeric arithmetic.',
+  'Num.sqrt': 'Square root. Operates in F64 precision.',
+  'Addr.ofI64': 'Make an address from the I64 holding its bits.',
+  'Addr.add': 'Offset an address by a number of bytes.',
+  'Addr.null': 'Return the null address; takes Unit.',
+  'Addr.eq': 'Compare two addresses for equality.',
+  'Mem.alloc': 'Allocate a number of bytes and return their address; zero bytes gives the null address and a negative size traps. Free it with Mem.free.',
+  'Mem.realloc': 'Resize an allocation to a number of bytes and return its address, which may have changed.',
+  'Mem.free': 'Release memory from Mem.alloc or Mem.realloc.',
+  'Mem.fence': 'Order memory accesses before and after this point.',
+  'Mem.atomicExchange': 'Atomically store a machine word at an 8-byte-aligned address and return the previous value.',
+  'Mem.compareExchange': 'Atomically replace the machine word at an 8-byte-aligned address when it equals the expected value (address, expected, new); return the value that was there.',
+  'CPU.csrRead': 'Read a RISC-V control and status register by number.',
+  'CPU.csrWrite': 'Write a RISC-V control and status register: number, value.',
+  'CPU.irqSave': 'Save the interrupt state, disabling interrupts, and return the token CPU.irqRestore takes.',
+  'CPU.irqRestore': 'Restore the interrupt state from a CPU.irqSave token; any other value traps.',
+  'CPU.irqEnable': 'Enable interrupts; takes Unit.',
+  'CPU.wait': 'Wait for an interrupt; takes Unit.',
+  'CPU.instructionFence': 'Make instructions written to memory visible to instruction fetch; takes Unit.',
+  'Num.floor': 'Round an F64 down to an Int.', 'Num.round': 'Round an F64 to the nearest Int; a tie goes to the even one.',
+  'Num.bits': 'Return the IEEE-754 bits of an F64 as a signed Int.', 'Num.div': 'Divide without rounding: 7 by 2 gives 3.5, although the signature says Int. Use / for integer division and F64 for fractions.',
+  'Try.parseF64': 'Parse a String as an F64; return Err when it is not a number.',
+  'F64.str': 'Render an F64 as text.', 'F32.str': 'Render an F32 as text.',
+  'Addr.toI64': 'Return an address as the I64 holding its bits.',
+  intMax: 'Deprecated: 2^62-1, the old small-Int bound, kept for frozen modules. Int is exact and has no maximum.',
+  intMin: 'Deprecated: -2^62, the old small-Int bound, kept for frozen modules. Int is exact and has no minimum.',
+  strCompare: 'Compare two Strings in byte order, returning -1, 0 or 1.',
+  strFindSpace: 'Given a String, a start and an end, return the index of the first space or byte 9..13 at or after the start and before the end, or the end when there is none. Scanning outside the String traps. std/string uses it.',
+  strDigits: 'Read the decimal digits in a byte range (String, start, end) as a NEGATED Int; return 1 at a byte that is not a digit, or 2 when the value passes the old small-Int range. std/string uses it.',
+  nodeWith: 'Copy a constructor cell with one field replaced: field count, field number, cell, new value. std/hashmap only.',
+  nodeSet: 'Store into a constructor cell in place and return it: field number, cell, new value. Placed only where the cell has one holder; std/hashmap only.',
+  None: 'The empty case of Option.', Some: 'The present case of Option, containing the value.',
+  'Pixel.tint': 'Blend an RGB24 tint into a vector of unsigned 32-bit pixels in place, given the tint and a weight from 0 to 255. Out-of-range arguments and other vectors panic. SOL_METAL=cpu or metal selects where it runs.',
+  'SolPar.listRun': 'Split a list into chunks, run the chunk function on each in parallel, and combine the results in order with the join function. Runs on one core below 256 elements or when no other core is available. The functions must be pure.',
+  'SolPar.vectorRun': 'Split a vector into chunks, run the chunk function on each in parallel, and combine the results in order with the join function. Runs on one core below 256 elements or when no other core is available. The functions must be pure.',
+  'Par.worker': 'Return the worker actor for a hart, starting it with the entry function when there is none alive. Only the holder of the Par.claim lease may call it, once per hart. List.parMap uses it.',
+  'Par.abort': 'Kill the workers used by the current parallel group and release its lease. Does nothing unless the caller holds the lease.',
+  'Par.health': 'Return Ok while every worker in the current parallel group is alive, otherwise Err with the reason one died.',
+  'Par.splitTail': 'Copy the last n elements of a vector into a new one and shorten the original; return the tail and then the shortened vector.',
   Unit: 'The sole value of the Unit type, used when no payload is needed.',
   True: 'The true Boolean value.', False: 'The false Boolean value.',
   Nil: 'The empty list. Its element type is inferred from context.',
@@ -165,7 +202,8 @@ const docs = {
 const bits = { and: 'Bitwise AND', or: 'Bitwise OR', xor: 'Bitwise exclusive OR', not: 'Bitwise complement', neg: 'Wrapping negation', shl: 'Left shift', shr: 'Logical right shift (zero fill)', sar: 'Arithmetic right shift (sign extension)', rotl: 'Rotate left', rotr: 'Rotate right', clz: 'Count leading zero bits', ctz: 'Count trailing zero bits', popcnt: 'Count set bits' };
 const integer = {
   '+': 'Add, wrapping on overflow.', '-': 'Subtract, wrapping on overflow.', '*': 'Multiply, wrapping on overflow.',
-  '/': 'Signed division, truncating toward zero. Zero divisor and minimum value divided by -1 trap.',
+  '/': 'Signed division, rounding down. A zero divisor traps; the minimum value divided by -1 wraps to itself.',
+  mod: 'Signed remainder with the divisor’s sign, matching /; also written %. A zero divisor traps.',
   '<': 'Signed less-than comparison.', '>': 'Signed greater-than comparison.', '<=': 'Signed less-than-or-equal comparison.', '>=': 'Signed greater-than-or-equal comparison.', '==': 'Compare for equality.', '!=': 'Compare for inequality.',
   rem: 'Signed remainder with the dividend’s sign. Zero divisor traps; minimum value remainder -1 is zero.',
   divU: 'Unsigned division of the bit patterns. Zero divisor traps.', remU: 'Unsigned remainder of the bit patterns. Zero divisor traps.',
@@ -207,11 +245,13 @@ const integer = {
   'Sys.logKeep': 'Change the log service’s retained-line limit.',
   str: 'Render as signed decimal.', strU: 'Render the bit pattern as unsigned decimal.', hex: 'Render as lowercase hexadecimal without a prefix or padding.',
   parse: 'Parse a bit pattern with optional sign, decimal or 0x hex digits, and underscores between digits. Return Err for malformed or out-of-width values.',
-  toInt: 'Convert the signed value to tagged Int; return Err if it does not fit the target’s Int range.',
-  toIntU: 'Convert the unsigned bit pattern to tagged Int; return Err if it does not fit the target’s Int range.',
+  toInt: 'Convert the signed value to Int; return Err where it does not fit the target’s Int.',
+  toIntU: 'Convert the unsigned bit pattern to Int; return Err where it does not fit the target’s Int.',
   ofI64: 'Take the low 32 bits of an I64.', toI64: 'Sign-extend the 32-bit value to I64.', toI64U: 'Zero-extend the 32-bit pattern to I64.',
   fromParts: 'Combine high and low unsigned 32-bit Int halves into an I64.', hi: 'Extract the high unsigned 32-bit half as Int.', lo: 'Extract the low unsigned 32-bit half as Int.',
-  fromWords: 'Combine high and low 32-bit Word halves into an I64.', hiWord: 'Extract the high 32-bit half as Word.', loWord: 'Extract the low 32-bit half as Word.',
+  fromI32s: 'Combine high and low I32 halves into an I64.', hi32: 'Take the high 32 bits as an I32.', lo32: 'Take the low 32 bits as an I32.',
+  setBit: 'Set the bit at an index; an index outside the width traps.', clearBit: 'Clear the bit at an index; an index outside the width traps.',
+  testBit: 'Test the bit at an index; an index outside the width traps.', mask: 'Build a mask from a bit count and a bit offset, in that order; a mask past the width traps.',
 };
 const vectors = {
   new: 'Create an empty vector; its element type is inferred from use.',
@@ -229,6 +269,7 @@ const vectors = {
   fromList: 'Construct a vector from list elements in order.',
   toList: 'Consume a vector and return its elements as a list.',
   free: 'Consume and release a vector.',
+  copyInto: 'Overwrite the second vector with the first one’s elements, reusing its storage when the layouts match; return source and destination.',
   dup: 'Create an independent copy and return both linear owners.',
   iota: 'Construct the integer vector 0 through n-1.',
   axpb: 'Transform every integer lane x to a*x+b, with a and b supplied before the vector.',
@@ -255,7 +296,7 @@ module.exports = function describe(name, profile) {
     if (name === 'Sys.memInfo') return 'Return eight zeros in the Sol compatibility shim; AOT buddy-memory accounting is not implemented by the VM.';
     if (name === 'Sys.loop') return 'Call step with the current state until it returns (False, next); return that final state. Sol uses garbage collection rather than AOT scratch arenas.';
     if (name === 'heapUsed') return 'Return zero in Sol: the VM uses garbage collection rather than an AOT actor pool.';
-    if (name === 'f32frombits' || name === 'f64frombits') return 'Decode IEEE float-literal bits into Sol’s Numeric representation.';
+    if (name === 'f32frombits' || name === 'f64frombits') return 'Construct a float from its raw IEEE-754 bits. Used by float-literal lowering.';
     if (name === 'receive') return 'Wait for the next message in the Sol actor mailbox.';
     if (name === 'drop') return 'Compatibility release operation for Sol’s garbage-collected runtime.';
     if (name === 'keep') return 'Preserve the value; Sol’s garbage-collected runtime does not need an AOT borrowed-message copy.';
@@ -265,21 +306,21 @@ module.exports = function describe(name, profile) {
   const [family, member] = name.split('.');
   if (family === 'I32' || family === 'I64') {
     const width = family.slice(1);
+    if (member === 'ofInt') return `Convert Int to ${family}: Some when it fits the signed ${width}-bit range, otherwise None.`;
+    if (member === 'ofIntU') return `Convert Int to ${family} bits: Some when it fits the unsigned ${width}-bit range, otherwise None.`;
+    if (name === 'I64.toInt') return 'Convert the signed value to Int, exactly. The builtin profile’s raw 64-bit Int keeps only its tagged width.';
     if (integer[member]) return integer[member] + ` Uses the distinct ${width}-bit ${family} type; no implicit mixing with Int.`;
-    if (member === 'ofInt') return family === 'I32' ? 'Convert Int to I32 by taking its low 32 bits, wrapping.' : 'Convert Int to I64; every tagged Int fits.';
     if (bits[member]) return `${bits[member]} on ${width}-bit values.` + (/^(shl|shr|sar|rotl|rotr)$/.test(member) ? ` The Int count is taken modulo ${width}, including negative counts.` : /^(clz|ctz)$/.test(member) ? ` Zero returns ${width}.` : '');
     if (/^(of|to)F(32|64)Bits$/.test(member)) return 'Reinterpret the IEEE-754 bit pattern without numeric conversion, preserving signed zero and NaN payload bits.';
     if (/^toF(32|64)U?$/.test(member)) return `Convert the ${member.endsWith('U') ? 'unsigned bit pattern' : 'signed integer'} numerically to ${member.slice(2,5)}, with floating-point rounding.`;
     if (/^ofF(32|64)U?$/.test(member)) return `Truncate the float toward zero and check the ${member.endsWith('U') ? 'unsigned' : 'signed'} ${width}-bit range. Return Err for NaN, infinity or out-of-range values.`;
   }
-  if (family === 'F32' || family === 'F64') {
-    const maths = { sqrt: 'Square root', log: 'Natural logarithm', log2: 'Base-two logarithm', exp: 'Exponential (e raised to the argument)', sin: 'Sine of an angle in radians', cos: 'Cosine of an angle in radians', pow: 'Raise the first argument to the second power', ofInt: 'Convert tagged Int to floating point', toInt: 'Convert floating point to tagged Int', ofF32: 'Widen an F32 to F64', ofF64: 'Round an F64 to F32' };
-    if (maths[member]) return `${maths[member]}. Operates in ${family} precision.`;
+  if (family === 'F32' || family === 'F64' || family === 'Num') {
+    const maths = { sqrt: 'Square root', tan: 'Tangent of an angle in radians', asin: 'Arc sine, in radians', acos: 'Arc cosine, in radians', atan: 'Arc tangent, in radians', atan2: 'Angle of the point (second argument, first argument), in radians', log: 'Natural logarithm', log2: 'Base-two logarithm', exp: 'Exponential (e raised to the argument)', sin: 'Sine of an angle in radians', cos: 'Cosine of an angle in radians', pow: 'Raise the first argument to the second power', ofInt: 'Convert tagged Int to floating point', toInt: 'Convert floating point to tagged Int', ofF32: 'Widen an F32 to F64', ofF64: 'Round an F64 to F32' };
+    if (maths[member]) return `${maths[member]}. Operates in ${family === 'Num' ? 'F64' : family} precision.`;
   }
   if (family === 'Vec' && vectors[member]) return vectors[member] + ' Preserve linear ownership using the returned vector(s); inputs are consumed as shown by the signature.';
-  if (family === 'Word' && bits[member]) return `${bits[member]} on an unsigned machine Word.`;
-  if (name === 'Word.sub') return 'Subtract unsigned machine words, wrapping at the target word width.';
-  if (/^Mem\.(read|write)(16|Word)$/.test(name)) return `${member.startsWith('read') ? 'Read' : 'Write'} ${member.endsWith('16') ? '16 bits' : 'one machine word'} at an Addr. The caller is responsible for valid address, alignment and access permissions.`;
+  if (/^Mem\.(read|write)(8|16|32|64)$/.test(name)) return `${member.startsWith('read') ? 'Read' : 'Write'} ${member.match(/\d+/)[0]} bits at an Addr. A misaligned address traps; the caller is responsible for a valid address and access permissions.`;
   const bitAliases = { band: 'and', bor: 'or', bxor: 'xor', BITSHIFTL: 'shl', BITSHIFTR: 'shr' };
   if (bitAliases[name]) return bits[bitAliases[name]] + ' on Int bit patterns.';
   const bitFields = { BITSET: 'Set a bit', BITCLEAR: 'Clear a bit', BITTEST: 'Test a bit', BITMASK: 'Build a bit mask' };

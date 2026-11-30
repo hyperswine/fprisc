@@ -2,9 +2,9 @@
 // mkbuiltins.js <fp-risc-dir> <out.json> -- build the hover database from the
 // COMPILER'S OWN TYPE TABLES, which is the only source that cannot go stale:
 //
-//   compiler/Infer.hs        builtinEnv      -> the .fpr surface
-//   compiler/Sol/Infer.hs    solBuiltins     -> the .sol surface
-//   compiler/Sol/Preamble.hs the record defs -> the .sol prelude (Str/List/...)
+//   compiler/Infer/Builtins.hs builtinEnv         -> the .fpr surface
+//   sol-vm/Sol/Infer.hs        strict over legacy -> the .sol surface
+//   sol-vm/Sol/Preamble.hs     the record defs    -> the .sol prelude (Str/List/...)
 //
 // The previous generator read docs/API.md; that file no longer exists in the
 // repo, so the database froze at whatever the last run produced and every
@@ -153,6 +153,35 @@ function readTable(text, tableName) {
     }
   }
   return entries;
+}
+
+// Sol's table is `M.union strict legacyTable`: `strict` names its repeated
+// types in a where block and adds the unary families by comprehension. Expand
+// both into plain rows, then let each strict row replace its legacy one. A
+// shape this does not know fails generation rather than dropping entries.
+function readSolTable(text) {
+  const head = text.indexOf('\nsolBuiltins =');
+  const tail = text.indexOf('\nlegacyTable ::');
+  if (head === -1 || tail < head || !/^solBuiltins = M\.union strict legacyTable$/m.test(text)) throw new Error('Unknown solBuiltins shape');
+  const block = text.slice(head, tail);
+  const types = new Map([...block.matchAll(/^\s+(\w+) = (mono \(.*\))$/gm)].map(m => [m[1], m[2]]));
+  const lists = new Map([...block.matchAll(/^\s+(\w+) = \[((?:"\w+"(?:, )?)+)\]$/gm)].map(m => [m[1], [...m[2].matchAll(/"(\w+)"/g)].map(x => x[1])]));
+  const start = block.indexOf('strict = M.fromList $');
+  if (start === -1) throw new Error('Unknown solBuiltins shape: no strict table');
+  const rows = block.slice(start).replace(/\r/g, '');
+  const families = [];
+  const rest = rows.replace(/^\s*\+\+ \[\("([\w.]+)" \+\+ (\w+), (\w+)\) \| (\w+) <- (\w+)\]$/gm, (whole, prefix, v, type, bound, list) => {
+    if (v !== bound || !types.has(type) || !lists.has(list)) throw new Error(`Unknown solBuiltins family: ${whole.trim()}`);
+    for (const n of lists.get(list)) families.push(`("${prefix}${n}", ${types.get(type)})`);
+    return '';
+  });
+  if (rest.includes('++')) throw new Error(`Unknown solBuiltins syntax: ${rest.slice(rest.indexOf('++')).split('\n')[0]}`);
+  const fixed = rest.replace(/, (\w+)\)(?=,|\s*$)/gm, (whole, name) => (types.has(name) ? `, ${types.get(name)})` : whole)).replace(/\), \("/g, '),\n("');
+  const strict = [...readTable(`\n${fixed}`, 'strict'), ...readTable(`\nfamilies = [\n${families.join(',\n')}\n]`, 'families')];
+  const quoted = [...fixed.matchAll(/\("([^"]+)"\s*,/g)].length + families.length;
+  if (strict.length !== quoted) throw new Error(`solBuiltins strict: read ${strict.length} of ${quoted} entries`);
+  const replaced = new Set(strict.map(e => e.name));
+  return [...readTable(text, 'legacyTable').filter(e => !replaced.has(e.name)), ...strict];
 }
 
 // the sol prelude records (Preamble.hs): `"  name = fn a b -> ...,"` inside a
@@ -305,9 +334,9 @@ function docProse(dirs) {
 }
 
 // ---------------------------------------------------------------------------
-const infer = fs.readFileSync(path.join(root, 'compiler/Infer.hs'), 'utf8');
-const solInfer = fs.readFileSync(path.join(root, 'compiler/Sol/Infer.hs'), 'utf8');
-const preamble = fs.readFileSync(path.join(root, 'compiler/Sol/Preamble.hs'), 'utf8');
+const infer = fs.readFileSync(path.join(root, 'compiler/Infer/Builtins.hs'), 'utf8');
+const solInfer = fs.readFileSync(path.join(root, 'sol-vm/Sol/Infer.hs'), 'utf8');
+const preamble = fs.readFileSync(path.join(root, 'sol-vm/Sol/Preamble.hs'), 'utf8');
 const prose = docProse([path.join(root, 'docs/archive'), path.join(root, 'docs')]);
 
 const entries = {};
@@ -327,12 +356,12 @@ function put(e, profile, section) {
   if (!entry.doc) entry.doc = doc;
   entries[e.name] = entry;
 }
-for (const e of readTable(infer, 'builtinEnv')) put(e, 'fpr', 'FP-RISC builtins (compiler/Infer.hs)');
+for (const e of readTable(infer, 'builtinEnv')) put(e, 'fpr', 'FP-RISC builtins (compiler/Infer/Builtins.hs)');
 for (const e of readTable(infer, "builtinCons'")) { put(e, 'fpr', 'Constructors'); put(e, 'sol', 'Constructors'); }
-for (const e of readTable(solInfer, 'solBuiltins')) put(e, 'sol', 'Sol builtins (compiler/Sol/Infer.hs)');
-for (const e of readPrelude(preamble)) put(e, 'sol', 'Sol prelude (compiler/Sol/Preamble.hs)');
+for (const e of readSolTable(solInfer)) put(e, 'sol', 'Sol builtins (sol-vm/Sol/Infer.hs)');
+for (const e of readPrelude(preamble)) put(e, 'sol', 'Sol prelude (sol-vm/Sol/Preamble.hs)');
 // the declaration tier: Sol's IO/transaction surface, then FP-RISC's stdlib
-for (const e of readDecls(preambleLines(preamble), 'Sol prelude (compiler/Sol/Preamble.hs)')) {
+for (const e of readDecls(preambleLines(preamble), 'Sol prelude (sol-vm/Sol/Preamble.hs)')) {
   put(e, 'sol', e.section);
 }
 try {
@@ -346,7 +375,7 @@ try {
 const SYNTAX = {
   profile: ['profile builtin. / profile base. / profile extbase. / profile sol.', 'Profiles', 'both',
     'Selects the language profile. Base is the default; `unsafe base.` also marks the file blanket-unsafe. The target system is selected separately by the compiler.'],
-  Layout: ['Block = Layout { size : Word, next : Block }.', 'Memory layouts', 'fpr',
+  Layout: ['Block = Layout { size : I64, next : Block }.', 'Memory layouts', 'fpr',
     'Declares a nominal pointer type with generated field accessors and layout metadata. Field widths and alignment are checked by the compiler.'],
   '@': ['@Msg / @Model.field', 'Derived codecs and field paths', 'both',
     'In AOT code, a declared sum type produces a wire codec; a record field path produces a lens with a codec when its type supports one. In Sol, path literals are URL strings.'],
@@ -370,12 +399,11 @@ for (const [name, [sig, section, profile, doc]] of Object.entries(SYNTAX)) {
 
 // Scalar/container type names are compiler syntax, not term-table bindings.
 const TYPES = {
-  Int: ['both', 'Tagged machine integer in FP-RISC; arithmetic overflow traps. In Sol, Int names the VM Numeric representation.'],
+  Int: ['both', 'Exact integer of any size, in FP-RISC and Sol. I32 and I64 are the wrapping fixed-width types.'],
   I32: ['fpr', 'Distinct signed 32-bit integer with wrapping arithmetic. Construct with I32.ofInt or I32.parse; it never implicitly mixes with Int.'],
   I64: ['fpr', 'Distinct signed 64-bit integer with wrapping arithmetic. Construct with I64.ofInt or I64.parse; it never implicitly mixes with Int.'],
   F32: ['fpr', 'IEEE-754 single-precision floating-point type. Use F32 conversions to cross numeric types.'],
   F64: ['fpr', 'IEEE-754 double-precision floating-point type. Use F64 conversions to cross numeric types.'],
-  Word: ['fpr', 'Unsigned machine word for bit manipulation and low-level memory access. Its width depends on the target; query Word.bits Unit.'],
   Addr: ['fpr', 'Raw machine address, distinct from integer data. Use Addr and Mem operations; the caller is responsible for valid access.'],
   String: ['both', 'Byte string. Lengths and indexes in the primitive string APIs count bytes rather than Unicode characters.'],
   Bool: ['both', 'Boolean type with constructors True and False.'],
