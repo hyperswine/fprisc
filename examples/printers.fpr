@@ -166,6 +166,7 @@ card v p =
           , El "div" (List.append UI.cameraHost [Att (if text "camera_mode" p == "h264" then "data-video-id" else "data-camera-id") id, Att "data-camera-mode" (text "camera_mode" p), Att "data-camera-on" (if camera and expanded then "true" else "false"), Att "aria-label" "Camera view from {text "name" p}"]) Nil
           , El "p" (Att "data-camera-status" id :: UI.footnote) [Txt "Camera is off"]
           , El "p" UI.footnote [Txt "Stream: ", Dyn (text "camera_state" p), Txt " · ", Dyn (reading 1 "camera_hz" p), Txt " Hz · last frame ", Dyn (age v.now (integer "camera_last_frame" p))]
+          , El "p" UI.footnote [Txt "Last camera problem on the server: ", Dyn (if text "camera_problem" p == "" then "none since the service started" else "{text "camera_problem" p} · {age v.now (integer "camera_problem_at" p)} · {number "camera_faults" p} source failures")]
           , El "p" UI.footnote [Txt "Camera sleeps when this tab is hidden. A printer camera may update slowly; telemetry is the source of truth."]]]]).
 palette = {bg = G.Rgb 246 245 240, ink = G.Rgb 38 51 46, dim = G.Rgb 116 128 120,
   card = G.Rgb 255 254 250, panel = G.Rgb 255 254 250, line = G.Rgb 228 231 223}.

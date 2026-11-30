@@ -11,7 +11,7 @@ main = case P.args Unit of
       code = O.withDefault "" (P.env "CAMERA_CODE");
       _ = if code == "" then P.fail 2 "CAMERA_CODE is not set" else Unit;
       gate = "live-check-{Sys.nextId Unit}";
-      service = Camera.startH264 {host = host, port = 322, peer = serial, ca = ca, code = code, gate = gate, maxFrame = 4194304};
+      service = Camera.startH264 {id = "live-check", host = host, port = 322, peer = serial, ca = ca, code = code, gate = gate, maxFrame = 4194304};
       _ = print "camera-ready {service.port} {gate}";
       _ = receive (myself 0);
       0
