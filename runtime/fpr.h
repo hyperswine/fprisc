@@ -823,9 +823,15 @@ static inline fpr_hart_t *fpr_hart(void) {
 extern __thread fpr_hart_t *fpr_posix_hart;
 static inline fpr_hart_t *fpr_hart(void) { return fpr_posix_hart; }
 #else
+/* bare metal: tp IS the hart.  VOLATILE, as on every other target: an asm
+ * with no inputs is otherwise a constant to the compiler, which may read tp
+ * once and reuse it across a call -- and an actor may resume on another hart
+ * inside that call.  (gcc hoisted it out of g_loop_in's loop, and
+ * scope_roots_die released the roots of whatever actor the OLD hart was
+ * running, on two harts at once.) */
 static inline fpr_hart_t *fpr_hart(void) {
   fpr_hart_t *h;
-  __asm__("mv %0, tp" : "=r"(h));
+  __asm__ volatile("mv %0, tp" : "=r"(h));
   return h;
 }
 #endif
