@@ -295,7 +295,8 @@ a guarantee of immediate memory erasure.
 Challenges expire after 60 seconds, are one-use even on failure, and bind to
 the origin and an HttpOnly browser cookie. There is a bounded challenge rate
 and bounded in-memory state. Verified logins receive a **30-day** HttpOnly,
-SameSite=Strict cookie (Secure on HTTPS). The private key is needed only for
+SameSite=Lax cookie (Secure on HTTPS; Lax so that a link from another site
+arrives signed in, see `docs/2026-12-01-PRINTER-SESSION-COOKIE-LAX.md`). The private key is needed only for
 login; subsequent requests use this persistent browser cookie. Sign out revokes that session;
 already-open WebSockets and camera feeds check revocation while streaming.
 Other tabs redirect to login on their next session check (up to 15 seconds).

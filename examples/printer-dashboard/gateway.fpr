@@ -27,14 +27,23 @@ cookie name request =
   matches = L.filterMap (fn piece -> part = S.trim piece; at = strIndexOf "=" part;
     if at < 0 or S.left at part != name then O.None else O.Some (S.dropLeft (at + 1) part)) pieces;
   case matches of [value] -> if H.controls value 0 or S.contains " " value then "" else value | _ -> "".
+# A link followed from another site: a top-level GET for a document. It changes
+# nothing and may arrive cross-site; every other cross-site request is refused.
+# A cross-site POST navigation names its Origin, which the check below refuses.
+pageVisit request = header "sec-fetch-mode" request == "navigate" and header "sec-fetch-dest" request == "document".
 origin configured localPort request =
   authority = case S.split "://" configured of [_, host] -> host | _ -> "";
   host = header "host" request;
   expected = if host == authority then configured else
     if host == "127.0.0.1:{localPort}" or host == "localhost:{localPort}" then "http://{host}" else "";
   given = header "origin" request;
-  if expected == "" or (given != "" and given != expected) or header "sec-fetch-site" request == "cross-site" then "" else expected.
-setCookie name value seconds origin = ("set-cookie", "{name}={value}; Path=/; Max-Age={seconds}; HttpOnly; SameSite=Strict{(if S.startsWith "https://" origin then "; Secure" else "")}").
+  if expected == "" or (given != "" and given != expected) or (header "sec-fetch-site" request == "cross-site" and not (pageVisit request)) then "" else expected.
+# The session cookie is Lax: a link from another site is a top-level GET and must
+# carry it, or the browser shows the sign-in page to someone who is signed in.
+# Cross-site background requests still go without it, and every POST and the
+# websocket are checked for same origin. The challenge binding stays Strict.
+sameSite name = if name == cookieName then "Lax" else "Strict".
+setCookie name value seconds origin = ("set-cookie", "{name}={value}; Path=/; Max-Age={seconds}; HttpOnly; SameSite={sameSite name}{(if S.startsWith "https://" origin then "; Secure" else "")}").
 secureHeaders = [("cache-control", "no-store"), ("x-content-type-options", "nosniff"), ("referrer-policy", "no-referrer"), ("x-frame-options", "DENY")].
 response status content body extra connection =
   reply = H.response status content body;
@@ -189,7 +198,7 @@ handle cfg raw peer me = case T.adopt 16384 (ST.Stream raw) of
           q = {method = "GET", url = "http://127.0.0.1:{cfg.viewPort}/", headers = Nil, body = ""};
           (case H.clientRequest {H.defaults | bodyBytes = 2097152, timeoutMs = 3000} q of
             Err _ -> text 503 "View unavailable\n" c1
-          | Ok r -> gated cfg token expected (response 200 "text/html; charset=utf-8" r.body Nil) c1)
+          | Ok r -> gated cfg token expected (response 200 "text/html; charset=utf-8" r.body [setCookie cookieName token (cfg.authLimits.sessionMs / 1000) expected]) c1)
         else if req.path == "/ws" then proxy local token expected cfg.viewPort req.target "" req c1
         else (case L.find (fn camera -> req.path == "/camera/{camera.id}.mjpg" or req.path == "/camera/{camera.id}.h264") cfg.cameras of
           O.Some camera -> proxy local token expected camera.port "/stream" camera.gate req c1
