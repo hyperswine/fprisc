@@ -108,6 +108,8 @@ library
       KernelKinds
       Workers
       Reuse
+      Reuse.Analysis
+      Reuse.ListSpine
       Commit
       Compile
       Compiler.Options
