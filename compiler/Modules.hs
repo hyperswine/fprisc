@@ -54,7 +54,7 @@ import Frontend.Parser (program)
 import Frontend.Traverse (stripPosTops)
 import Frontend.Diagnostics (Anchors, Sources, bindAnchors)
 import Numeric (showHex)
-import Home (underHome)
+import Home (beyondImporter, underHome)
 import StdDeprecations
 import System.Directory (canonicalizePath, doesFileExist)
 import System.FilePath (takeDirectory, (</>))
@@ -164,17 +164,17 @@ loadDeps cache stack dir tops = do
               thisRenames = maybe [] depRenames dep
               path0 = specFile dir nm
           -- importer-relative first, as always; a miss then looks under the
-          -- toolchain's home (Home.hs), so a program OUTSIDE the tree can say
-          -- `use "std/mvu"` and find the installed std.  The error names
-          -- both places, because "no such module file" with one path was
+          -- toolchain's home and the installed packages (Home.hs), so a program
+          -- OUTSIDE the tree can say `use "std/mvu"` and find the installed
+          -- std.  The error names the places, because "no such module file" with one path was
           -- exactly the message that used to send people cd-ing around.
           here <- doesFileExist path0
-          homeHit <- if here || take 1 nm == "/" then pure Nothing else underHome (specFile "" nm)
-          let path = maybe path0 id homeHit
+          hit <- if here then pure Nothing else beyondImporter dir nm
+          let path = maybe path0 id hit
           r00 <- loadModule cache stack path
-          let r0 = case (r00, homeHit, here) of
+          let r0 = case (r00, hit, here) of
                 (Left _, Nothing, False) ->
-                  Left ("use: no such module file: " ++ path0 ++ "  (nor " ++ specFile "$FPR_HOME" nm ++ ")")
+                  Left ("use: no such module file: " ++ path0 ++ "  (nor in .fpr/deps, nor " ++ specFile "$FPR_HOME" nm ++ ")")
                 _ -> r00
           -- the committed-version fallback: a pinned use whose scratch file
           -- is missing OR has drifted from the pin resolves from the local

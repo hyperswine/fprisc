@@ -262,6 +262,7 @@ library sol-vm
     ghc-options:      -O0
   exposed-modules:
       Build
+      Pkg
       Project
       Sol.Cache
       Sol.Diagnostic

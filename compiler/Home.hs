@@ -15,12 +15,20 @@
 -- after the importer-relative path misses.  Neither touches the resolution
 -- order of anything that already resolved: a program in the tree still
 -- finds "../std/mvu" first, exactly as before.
-module Home (fprHome, underHome) where
+--
+-- A `use` that misses beside its importer is `beyondImporter`'s: the toolchain's
+-- own files, then the project's installed packages (`fpr pkg`,
+-- docs/2026-11-30-FPR-PKG.md), then the FPR_PATH roots.  The toolchain comes
+-- first, so no package can stand in for a module the toolchain ships.  Every
+-- resolver (Modules, and Build's cache keys) asks here: one that missed the
+-- packages would call a program unchanged after its package changed.
+module Home (fprHome, underHome, beyondImporter, reservedPackage) where
 
 import Control.Exception (SomeException, try)
-import System.Directory (canonicalizePath, doesFileExist)
+import Data.Char (isSpace)
+import System.Directory (canonicalizePath, doesDirectoryExist, doesFileExist)
 import System.Environment (getExecutablePath, lookupEnv)
-import System.FilePath (takeDirectory, splitSearchPath, (</>))
+import System.FilePath (splitDirectories, takeDirectory, takeExtension, splitSearchPath, (</>))
 
 fprHome :: IO FilePath
 fprHome = do
@@ -44,3 +52,49 @@ underHome rel = do
     firstExisting (p:ps) = do
       ok <- doesFileExist p
       if ok then pure (Just p) else firstExisting ps
+
+-- The module `name` (a `use` spec without its #hash) for an importer in `dir`,
+-- when it is not beside the importer.
+beyondImporter :: FilePath -> String -> IO (Maybe FilePath)
+beyondImporter dir name
+  | take 1 name == "/" = pure Nothing
+  | otherwise = do
+      home <- fprHome
+      let file = withExtension name
+          own = home </> file
+      ok <- doesFileExist own
+      if ok then pure (Just own) else do
+        dep <- inPackages dir name
+        maybe (underHome file) (pure . Just) dep
+
+withExtension :: String -> FilePath
+withExtension f = if takeExtension f == ".fpr" then f else f ++ ".fpr"
+
+-- Names a package may not have: the roots of the toolchain's own modules.
+reservedPackage :: String -> Bool
+reservedPackage n = n `elem` ["std", "core", "sol", "runtime", "machine"]
+
+-- The nearest ancestor `.fpr/deps/`: `pkg` is .fpr/deps/pkg/ENTRY, where ENTRY
+-- is the package's .fpr-entry file, and `pkg/sub/module` a file in it.
+inPackages :: FilePath -> String -> IO (Maybe FilePath)
+inPackages dir name = case break (== '/') name of
+  (pkg, rest)
+    | null pkg || reservedPackage pkg || any (`elem` [".", ".."]) (splitDirectories name) -> pure Nothing
+    | otherwise -> depsDir >>= maybe (pure Nothing) (\deps -> do
+        let root = deps </> pkg
+        sub <- if null rest then entryOf root pkg else pure (drop 1 rest)
+        let candidate = root </> withExtension sub
+        ok <- doesFileExist candidate
+        pure (if ok then Just candidate else Nothing))
+  where
+    entryOf root pkg = do
+      let marker = root </> ".fpr-entry"
+      ok <- doesFileExist marker
+      if ok then trim <$> readFile marker else pure pkg
+    depsDir = canonicalizePath (if null dir then "." else dir) >>= up
+    up d = do
+      let candidate = d </> ".fpr" </> "deps"
+          parent = takeDirectory d
+      ok <- doesDirectoryExist candidate
+      if ok then pure (Just candidate) else if parent == d then pure Nothing else up parent
+    trim = f . f where f = reverse . dropWhile isSpace

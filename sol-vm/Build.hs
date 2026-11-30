@@ -23,7 +23,7 @@ import qualified Compile
 import Codegen (codegenRev)
 import qualified Compiler.Options as Options
 import Frontend.Normalize (declaredProfile)
-import Home (fprHome, underHome)
+import Home (beyondImporter, fprHome)
 import qualified Sol.Main
 import Data.Bits (xor)
 import Data.List (foldl')
@@ -485,8 +485,7 @@ readFileStrict f = do
     length t `seq` pure t
 
 -- a program and every module it `use`s, transitively, resolved as Modules.hs
--- resolves them: beside the importer, then under the home and FPR_PATH roots;
--- each with a digest of its bytes.  Read strictly as bytes: a std/http
+-- resolves them: beside the importer, then Home.beyondImporter; each with a digest of its bytes.  Read strictly as bytes: a std/http
 -- closure is ~170 files, 2 MB.
 sourceClosure :: FilePath -> IO [(FilePath, Word64)]
 sourceClosure root = do
@@ -510,7 +509,7 @@ sourceClosure root = do
           file = if takeExtension nm == ".fpr" then nm else nm ++ ".fpr"
           here = if take 1 file == "/" then file else dir </> file
       e <- doesFileExist here
-      if e then pure here else maybe (home </> file) id <$> underHome file
+      if e then pure here else maybe (home </> file) id <$> beyondImporter dir nm
     usesIn bytes = [B8.unpack (B8.takeWhile (/= '"') (B.drop (B.length pat) r))
                    | l <- B8.lines bytes, let (_, r) = B.breakSubstring pat l, not (B.null r)]
     pat = B8.pack "use \""
