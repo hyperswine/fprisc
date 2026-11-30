@@ -70,6 +70,8 @@ jobs:
       - name: Native build dependencies
         run: |
           apt-get install -y --no-install-recommends make gcc libc6-dev pkg-config ghc cabal-install libghc-megaparsec-dev libghc-network-dev libghc-utf8-string-dev libgit2-dev libarchive-dev libcurl4-openssl-dev libegl-dev libgl-dev
+          # tests/sol-checks/bare-metal.sol links and boots an RV64 image
+          apt-get install -y --no-install-recommends gcc-riscv64-unknown-elf qemu-system-riscv
           # tests/sol-checks/sol-live.sol fetches the served page with curl
           apt-get install -y --no-install-recommends curl
           # tests/sol-checks/rv32-buddy.sol builds and runs a 32-bit kernel

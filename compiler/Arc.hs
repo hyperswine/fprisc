@@ -122,6 +122,7 @@ primitiveContracts =
         ("setBit",2,"setBit"),("clearBit",2,"clearBit"),("testBit",2,"testBit"),("mask",2,"mask"),
         ("clz",1,"clz"),("ctz",1,"ctz"),("popcnt",1,"popcnt"),
         ("ofInt",1,"ofInt"),("ofIntU",1,"ofIntU"),("trunc",1,"trunc"),("toInt",1,"toInt"),("toIntU",1,"toIntU"),
+        ("ofI64",1,"ofI64"),("toI64",1,"toI64"),("toI64U",1,"toI64U"),
         ("str",1,"str"),("strU",1,"strU"),("hex",1,"hex"),("parse",1,"parse")]]
   ++ [("I64." ++ n,a,"I64" ++ adapter) | (n,a,adapter) <-
        [("+",2,"add"),("-",2,"sub"),("*",2,"mul"),("/",2,"div"),
@@ -142,7 +143,7 @@ arcExterns = M.fromList $ [("$arc.retain",1),("$arc.release",1),("$arc.setLayout
 
 -- Bump when ownership lowering or its runtime ABI changes: keys unit caches.
 arcRev :: Int
-arcRev = 25
+arcRev = 26
 
 type G = StateT Int (Either String)
 fresh :: G String

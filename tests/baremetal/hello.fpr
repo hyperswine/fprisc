@@ -1,0 +1,2 @@
+# The smallest bare-metal image: boots, prints, powers off (tests/sol-checks/bare-metal.sol).
+main = print "BARE METAL BOOTS".

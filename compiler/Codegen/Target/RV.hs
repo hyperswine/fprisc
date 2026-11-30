@@ -718,6 +718,9 @@ select cfg fn = do
           (n,[a,b]) | Just (op,alignment,small) <- M.lookup n writes -> yes (memoryGuard a alignment $ do
             v <- if small then do t <- fresh; ri R.ShiftRightArithmeticImmediate t b 1; pure t else pure b
             storeAt op a v 0; li d 2)
+          -- the low 32 bits of an Int: a bignum takes the adapter
+          ("$arc.I32trunc",[a]) -> yes (guarded (\slow -> do
+            bit <- fresh; ri R.AndImmediate bit a 1; big <- fresh; ri R.XorImmediate big bit 1; branch big slow) (wrap32 a))
           ("$arc.memfence",[_]) -> yes (emit (plain (O.RV R.Fence) [] []) >> li d 2)
           _ -> pure False
       where
@@ -730,7 +733,27 @@ select cfg fn = do
           (Scalar.AddressIdentity,[a])->emit (plain (O.RV R.Move) [anyV d] [anyV a])
           (Scalar.AddressNull,[_])->li d 0
           (Scalar.AddressAdd,[a,b])->do t<-fresh;ri R.ShiftRightArithmeticImmediate t b 1;rr R.Add d a t
+          -- An I32 is 2n+1 with n sign-extended. Only add, subtract, negate
+          -- and ofI64 can leave that form: wrap32 restores it
+          -- from any word whose low 33 bits are right. Sign extension keeps
+          -- the unsigned order too, so every comparison is one on the words.
+          (Scalar.I32Binary Scalar.WordAdd,[a,b])->do t<-fresh;s<-fresh;ri R.XorImmediate t a 1;rr R.Add s t b;wrap32 s
+          (Scalar.I32Binary Scalar.WordSub,[a,b])->do t<-fresh;s<-fresh;rr R.Subtract t a b;ri R.OrImmediate s t 1;wrap32 s
+          (Scalar.I32Binary Scalar.WordXor,[a,b])->do t<-fresh;rr R.Xor t a b;ri R.OrImmediate d t 1
+          (Scalar.I32Binary Scalar.WordAnd,[a,b])->rr R.And d a b
+          (Scalar.I32Binary Scalar.WordOr,[a,b])->rr R.Or d a b
+          (Scalar.I32Not,[a])->ri R.XorImmediate d a (-2)
+          (Scalar.I32Negate,[a])->do two<-fresh;li two 2;t<-fresh;rr R.Subtract t two a;wrap32 t
+          (Scalar.I32FromI64,[a])->do t<-fresh;tagged a t;wrap32 t
+          (Scalar.I32ToI64,[a])->ri R.ShiftRightArithmeticImmediate d a 1
+          (Scalar.I32ToI64U,[a])->do t<-fresh;n<-fresh;ri R.ShiftLeftImmediate t a 31;li n 32;rr R.ShiftRight d t n
+          (Scalar.CompareUnsigned op,[a,b])->do
+            t<-fresh
+            let (x,y)=if op `elem` [Gt,Le] then (b,a) else (a,b)
+            rr R.LessUnsigned t x y
+            if op `elem` [Le,Ge] then do n<-fresh;ri R.XorImmediate n t 1;bool n else bool t
           _->lift (Left "compiler error: checked scalar adapter arity")
+        wrap32 a = do t<-fresh;ri R.ShiftLeftImmediate t a 31;ri R.ShiftRightArithmeticImmediate d t 31
         yes action = action >> pure True
         tagged a result = do t <- fresh; ri R.ShiftLeftImmediate t a 1; ri R.OrImmediate result t 1
         bool t = do sh <- fresh; ri R.ShiftLeftImmediate sh t 8; ri R.OrImmediate d sh 10

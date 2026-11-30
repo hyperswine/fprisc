@@ -23,6 +23,8 @@ RT_VIRT = $(MACHINE)/virt/crt0.S $(MACHINE)/virt/ctx.S $(MACHINE)/virt/ctx_fab.c
 # EXTRA_RT: sources a HAL ABOVE the machine layer adds to a bare-metal image
 # (QOS Native's drivers: `make bare-metal` run from the qos tree passes them)
 EXTRA_RT ?=
+# EXTRA_LDFLAGS: linker options for that image (tests/sol-checks/bare-metal.sol wraps main)
+EXTRA_LDFLAGS ?=
 
 # s11 (x27) is the fuel counter: no C may hold a value in it (runtime/fpr.h)
 ARCHFLAGS = -march=rv64imafdc_zicsr -mabi=lp64 -mcmodel=medany -ffixed-x27
@@ -257,7 +259,7 @@ include $(MACHINE)/virt/virt.mk
 BARE_LIBGCC = $(shell $(CROSS)gcc $(ARCHFLAGS) -print-libgcc-file-name)
 bare-metal: $(BUILD)/prog.s $(RT_VIRT) $(VIRT_FPR) $(EXTRA_RT) $(RT_CORE) $(MACHINE)/virt/link.ld
 	$(CROSS)gcc $(CFLAGS) -T $(MACHINE)/virt/link.ld -I$(RUNTIME) -I$(MACHINE)/virt \
-	  $(RT_VIRT) $(VIRT_FPR) $(EXTRA_RT) $(BUILD)/prog.s $$(cat $(BUILD)/prog.s.units) $(RT_CORE) $(BARE_LIBGCC) -o $(IMAGE)
+	  $(RT_VIRT) $(VIRT_FPR) $(EXTRA_RT) $(BUILD)/prog.s $$(cat $(BUILD)/prog.s.units) $(RT_CORE) $(BARE_LIBGCC) $(EXTRA_LDFLAGS) -o $(IMAGE)
 
 bare-metal-run: bare-metal
 	$(TIMEOUT) 20 $(QEMU) $(ACCEL) -machine virt -smp $(HARTS) -m 256M \

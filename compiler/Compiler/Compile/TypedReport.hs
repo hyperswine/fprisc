@@ -34,11 +34,12 @@ builtinWideFloat = coreHasName $ \n ->
   any (`isPrefixOf` n) ["F64.", "F32.", "I64."]
     || n `elem` ["f64frombits", "f32frombits"]
     || i32WidePrimitive n
+    || n `elem` map ("I32." ++) ["ofI64", "toI64", "toI64U"]
 
 i32WidePrimitive :: String -> Bool
 i32WidePrimitive n =
   n `elem` map ("I32." ++)
-    [ "ofI64", "toI64", "toI64U", "ofF32", "ofF32U", "ofF64", "ofF64U",
+    [ "ofF32", "ofF32U", "ofF64", "ofF64U",
       "toF32", "toF32U", "toF64", "toF64U", "ofF32Bits", "toF32Bits"
     ]
 
@@ -57,7 +58,7 @@ coreHasName test e = case e of
 checkBuiltinWidth :: CompileArguments -> Prog -> IO ()
 checkBuiltinWidth opts p = do
   when (oArc opts && any (coreHasName i32WidePrimitive . snd) (M.elems p)) $ do
-    hPutStrLn stderr "I32 conversions with I64/F32/F64 currently require the manual ABI; --arc/--raw bridge ownership adapters are not implemented"
+    hPutStrLn stderr "I32 conversions with F32/F64 currently require the manual ABI; --arc/--raw bridge ownership adapters are not implemented"
     exitFailure
   when (oBuiltin opts && tgtName (oTarget opts) == "rv32" && any (builtinWideFloat . snd) (M.elems p)) $ do
     hPutStrLn stderr "profile builtin RV32: F64 and I64 require a 64-bit value ABI; F32 also requires the boxed Base runtime; I32 wide conversions require Base"

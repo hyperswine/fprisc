@@ -306,6 +306,7 @@ primitiveShape n = M.lookup n shapes
              ]
           ++ [("I32." ++ x, sh [t, t] b) | x <- ["<", ">", "<=", ">=", "==", "!=", "ltU", "gtU", "leU", "geU", "testBit"]]
           ++ [("I32." ++ x, sh [t] t) | x <- ["not", "neg", "clz", "ctz", "popcnt", "trunc"]]
+          ++ [("I32.ofI64", sh [w] t), ("I32.toI64", sh [t] w), ("I32.toI64U", sh [t] w)]
           ++ [("I32.ofInt", sh [t] o), ("I32.ofIntU", sh [t] o)]
           ++ [("I32." ++ x, sh [t] s) | x <- ["str", "strU", "hex"]]
           ++ [("I32.toInt", sh [t] r), ("I32.toIntU", sh [t] r), ("I32.parse", sh [s] r)]
