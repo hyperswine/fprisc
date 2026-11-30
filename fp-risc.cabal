@@ -282,6 +282,10 @@ library sol-vm
       Sol.AsmA64
       Sol.Lang
       Sol.Main
+      Sol.Main.Statements
+      Sol.Main.Imports
+      Sol.Main.Tx
+      Sol.Main.Repl
       Sol.Mod
       Sol.Native
       Sol.Preamble
@@ -297,6 +301,8 @@ library sol-vm
       Sol.Escapes
       Sol.Hal
       Sol.VM
+      Sol.VM.Actors
+      Sol.VM.Vector
       Sol.MutMap
       Sol.Val
       Sol.Web

@@ -21,7 +21,7 @@ Tracked checklist for reducing monoliths, retiring stale artifacts, and tighteni
 - [x] Split `compiler/Infer.hs` (2,558 -> 1,047 lines) into `Infer.Builtins` (539), `Infer.Pretty` (219), `Infer.Unify` (395), and `Infer.Operators` (437), re-exported from `Infer`.
 - [x] Split `compiler/Reuse.hs` (1,584 -> 155 lines) into `Reuse.Analysis` (407) and `Reuse.ListSpine` (1,069), keeping `Reuse`'s public API unchanged (`ReuseCheck` PASS).
 - [ ] Factor shared lowering/selection structure across `compiler/Codegen/Target/A64.hs` (2,249) and `X64.hs` (2,213).
-- [ ] Split `sol-vm/Sol/VM.hs` (1,522) and `sol-vm/Sol/Main.hs` (1,485) into smaller units.
+- [x] Split `sol-vm/Sol/VM.hs` (1,522 -> 606 lines) into `Sol.VM.Actors` (334) and `Sol.VM.Vector` (632), and `sol-vm/Sol/Main.hs` (1,485 -> 763 lines) into `Sol.Main.Statements` (243), `Sol.Main.Imports` (129), `Sol.Main.Tx` (193), and `Sol.Main.Repl` (264), re-exported from `Sol.VM` and `Sol.Main` (`SolReplIncremental`, `ProjectWorkflow`, `Diagnostics` PASS).
 
 ## 3. `fprisc` — Tree & Repo Hygiene
 - [ ] Remove stale root leftovers (`qos-store/`, `tree/`, `.fpr.tmp.h5cf7l`, `image.elf`) and prune unused `dist-*` build directories.

@@ -10,67 +10,71 @@
 -- buffered, and at exit we lock / validate / commit / unlock. A validation
 -- failure retries only when the external-effect policy permits — see Txn.hs.
 
-module Sol.Main where
+module Sol.Main
+  ( module Sol.Main,
+    module Sol.Main.Statements,
+    module Sol.Main.Imports,
+    module Sol.Main.Tx,
+    module Sol.Main.Repl,
+  )
+where
 
 import qualified Compiler.Editor as Editor
-import Mono (specializeFunctions)
-import Sol.Cache (Prepared (..), ImportStamp, cached, cachedPrelude, checkedLibraries, recordCheckedLibraries, sourceDigest)
-import Sol.Cache (phase, phaseIO)
 import Control.DeepSeq (force)
-import Sol.Diagnostic (diagnostic, tryBufferedDiagnostics, verbose, withBufferedDiagnostics)
-import qualified Sol.ScriptIO as ScriptIO
-import Sol.Bytecode
-import Control.Exception (AsyncException (UserInterrupt), Handler (..), IOException, SomeAsyncException, SomeException, fromException, bracket, catch, catches, finally, onException, throwIO, try, evaluate)
-import Control.Monad (forM, forM_, unless, when)
+import Control.Exception (AsyncException (UserInterrupt), IOException, SomeAsyncException, SomeException, catch, evaluate, fromException, throwIO, try)
+import Control.Monad (forM_, unless, when)
 import Control.Monad.State.Strict (runState)
-import Data.IORef
-import Data.Maybe (isJust, isNothing)
-import Data.Char (isSpace)
-import Data.List (intercalate, isInfixOf, isPrefixOf, nub, stripPrefix)
-import qualified Data.Map.Strict as M
-import qualified Data.Set as S
-import Data.Foldable (toList)
-import System.IO.Unsafe (unsafeInterleaveIO)
-import Sol.Lang
-import Frontend.Parser (immediateMarker, statementResult)
-import qualified Frontend.Traverse as Traverse
-import qualified Sol.Serial as Serial
-import Sol.Mod (resolveModuleParsedWith, parseCachedSource)
-import Sol.Preamble (halArities, prelude)
-import Struct (erasePSig, expandStructs, sigTable, specialize, structTable)
-import Safety (checkSafety, safetyDiagnostics, safetySuggestions, trustedLibraryChecker)
-import Precond (applyPreconds, expandRefined, preInts, preTable, refinedErrors, refinedTable, validatePre, validatePreUses)
-import Sol.Infer (inferResult, inferSession, builtinNames, solBuiltins)
-import Infer.Session (CheckedDefinitions)
-import Sol.Slice (injectedNames, mentions, orderedShapes, shapeSeed, sliceIndices)
-import qualified Sol.Digest as Digest
 import qualified Data.Binary as Bin
 import qualified Data.ByteString as BS
 import qualified Data.ByteString.Lazy as BL
-import Numeric (showHex)
-import Infer.Result
-import qualified Diagnostic.Render as SourceDiagnostic
-import Infer (builtinLinShapes, builtinLinShapesFor)
-import Sol.Width (widthReport)
-import Sol.HandJIT (JitCtx, initJIT)
-import System.Environment (getArgs, lookupEnv)
-import GHC.IO.Encoding (setLocaleEncoding)
-import System.IO (hSetEncoding, mkTextEncoding)
-import System.Exit (ExitCode (..), exitFailure, exitSuccess, exitWith)
-import System.IO (hFlush, hGetLine, hIsTerminalDevice, hPutStr, hPutStrLn, stderr, stdin, stdout)
-import System.IO.Error (ioeGetErrorString, isUserError)
-import System.Directory (getCurrentDirectory, getTemporaryDirectory)
+import Data.Char (isSpace)
+import Data.Foldable (toList)
+import Data.IORef
+import Data.List (intercalate, isInfixOf, isPrefixOf)
+import qualified Data.Map.Strict as M
+import Data.Maybe (isNothing)
+import qualified Data.Set as S
 import Data.Time.Clock.POSIX (getPOSIXTime)
-import qualified System.Console.Haskeline as HL
-import System.FilePath (dropExtension, takeDirectory, takeExtension, (</>))
-import Text.Megaparsec (errorBundlePretty, parse)
-import Sol.Txn
+import qualified Diagnostic.Render as SourceDiagnostic
+import Frontend.Parser (immediateMarker)
+import GHC.IO.Encoding (setLocaleEncoding)
+import Infer (builtinLinShapes, builtinLinShapesFor)
+import Infer.Result
+import Infer.Session (CheckedDefinitions)
+import Mono (specializeFunctions)
+import Numeric (showHex)
+import Precond (applyPreconds, expandRefined, preInts, preTable, refinedErrors, refinedTable, validatePre, validatePreUses)
+import Safety (checkSafety, safetyDiagnostics, safetySuggestions, trustedLibraryChecker)
+import Sol.Bytecode
+import Sol.Cache (Prepared (..), cached, cachedPrelude, checkedLibraries, phase, phaseIO, recordCheckedLibraries)
+import Sol.Diagnostic (diagnostic, tryBufferedDiagnostics, verbose, withBufferedDiagnostics)
+import qualified Sol.Digest as Digest
 import qualified Sol.Gpu as Gpu
+import Sol.HandJIT (JitCtx, initJIT)
+import Sol.Infer (builtinNames, inferResult, inferSession, solBuiltins)
+import Sol.Lang
+import Sol.Main.Imports
+import Sol.Main.Repl
+import Sol.Main.Statements
+import Sol.Main.Tx
+import Sol.Mod (parseCachedSource)
+import Sol.Preamble (halArities, prelude)
+import qualified Sol.ScriptIO as ScriptIO
+import qualified Sol.Serial as Serial
+import Sol.Slice (injectedNames, mentions, orderedShapes, shapeSeed, sliceIndices)
+import Sol.Txn
 import Sol.VM hiding ()
 import qualified Sol.VM as VM
-
-maxRetries :: Int
-maxRetries = 12
+import Sol.Width (widthReport)
+import Struct (erasePSig, expandStructs, sigTable, specialize, structTable)
+import System.Directory (getCurrentDirectory, getTemporaryDirectory)
+import System.Environment (getArgs, lookupEnv)
+import System.Exit (ExitCode (..), exitFailure, exitSuccess, exitWith)
+import System.FilePath (dropExtension, takeDirectory, takeExtension)
+import System.IO (hPutStrLn, hSetEncoding, mkTextEncoding, stderr, stdin, stdout)
+import System.IO.Error (ioeGetErrorString, isUserError)
+import System.IO.Unsafe (unsafeInterleaveIO)
+import Text.Megaparsec (errorBundlePretty, parse)
 
 main :: IO ()
 main = runScript `catch` ioFailure `catch` interrupted `catch` aborted
@@ -101,6 +105,14 @@ runScript = do
     ("-e" : expr : rest) -> runEval expr rest
     ("--eval" : expr : rest) -> runEval expr rest
     _ -> runFile as
+
+runRepl :: [String] -> IO ()
+runRepl = runReplWith preludeTops compilePreparedSession
+
+runReplCommand :: FilePath -> [String] -> FilePath -> FilePath -> [STop] -> (FilePath -> IO Bool)
+               -> IORef (M.Map FilePath String) -> IORef (S.Set FilePath) -> RtCounts
+               -> Maybe JitCtx -> Maybe Gpu.GpuCtx -> Maybe (IORef (Maybe CheckedDefinitions)) -> String -> [STop] -> Int -> IO Int
+runReplCommand = runReplCommandWith compilePreparedSession
 
 runFile :: [String] -> IO ()
 runFile as = do
@@ -699,171 +711,6 @@ reachableFns bprog = go S.empty
     refs (MkPap _ g) = [g]
     refs _ = []
 
--- Shared transaction attempt loop for both script execution (`runTxLoop`) and
--- REPL commands (`replExecCommit`). Keeps transaction setup, actor lifecycle,
--- commit/conflict reporting, and retry arithmetic in one place.
-data TxAttemptConfig = TxAttemptConfig
-  { txCfgRetryPolicy :: RetryPolicy,
-    txCfgMaxAttempts :: Int,
-    txCfgBase :: FilePath,
-    txCfgScriptArgs :: [String],
-    txCfgDataFile :: FilePath,
-    txCfgJournalFile :: FilePath,
-    txCfgConsTV :: M.Map Name (Int, Int),
-    txCfgShapeNames :: M.Map Int [Name],
-    txCfgBProg :: BProg,
-    txCfgCore :: Prog,
-    txCfgJit :: Maybe JitCtx,
-    txCfgInitGpu :: IO (Maybe Gpu.GpuCtx),
-    txCfgCons :: M.Map Name (Int, Int, Int),
-    txCfgTopNames :: [Name],
-    txCfgRt :: RtCounts,
-    txCfgDumpTabStats :: Bool,
-    txCfgAllowForceRetry :: Bool,
-    txCfgCommitOnExit :: Bool,
-    txCfgExitOnFailure :: Bool,
-    txCfgRetryNoun :: String
-  }
-
-runTxAttempts :: TxAttemptConfig -> Int -> IO ()
-runTxAttempts cfg attempt = bracket newTx txCleanup $ \tx -> do
-  txSetRetryPolicy tx (txCfgRetryPolicy cfg)
-  txSetSagaJournal tx (txCfgJournalFile cfg)
-  fuel <- newIORef fuelQuantum
-  preempts <- newIORef 0
-  gpu <- txCfgInitGpu cfg
-  tabFlag <- lookupEnv "SOL_TABLE"
-  tab <- if tabFlag == Just "0" then pure Nothing else Just <$> newIORef M.empty
-  actors <- VM.newActorRuntime
-  requestedExit <- newIORef (Nothing :: Maybe Int)
-  pendingResults <- newIORef []
-  let env = VMEnv (txCfgBase cfg) (txCfgDataFile cfg) (txCfgConsTV cfg) (txCfgShapeNames cfg) (txCfgBProg cfg) (txCfgCore cfg) (txCfgJit cfg) gpu tab (mkHal (txCfgCons cfg) (txCfgScriptArgs cfg) tx preempts (txCfgRt cfg)) fuel preempts tx actors
-      cleanup = VM.shutdownActorRuntime actors
-  res <- (do
-    (forM_ (txCfgTopNames cfg) $ \n -> do
-      v <- execFn env n []
-      -- An auto-run `main` that answers an Int ends the run with it as the
-      -- exit status, as a native program's main does (std/test's `run`
-      -- answers 0 or 1), through the same path as Script.exit.
-      when (n == "main") $ case v of
-        VInt k | k > 0 && k <= 255 -> throwIO (ScriptIO.ScriptExit (fromInteger k))
-        _ -> pure ()
-      forM_ (statementIndex n) $ \i -> modifyIORef' pendingResults ((i, v) :)) `catch` \(ScriptIO.ScriptExit code) -> writeIORef requestedExit (Just code)
-    when (txCfgDumpTabStats cfg) $ do
-      statsFlag <- lookupEnv "SOL_TABLE_STATS"
-      when (statsFlag == Just "1") $ VM.dumpTabStats env
-    -- Every attempt owns its actor world. Actors still live at the boundary
-    -- are cancelled and joined before commit or retry, so they cannot retain
-    -- a discarded TxState or leave messages for the next attempt.
-    liveA <- VM.liveSpawnedActors actors
-    unless (null liveA) $
-      diagnostic ("[sol] WARNING: " ++ show (length liveA) ++ " spawned actor(s) still running at the transaction boundary — "
-                  ++ "cancelling them before the transaction boundary "
-                  ++ "(join first: have each send a done message and receive it before the script ends)")
-    cleanup
-    txCleanupProcesses tx
-    code <- maybe 0 id <$> readIORef requestedExit
-    if not (txCfgCommitOnExit cfg) && code /= 0
-      then throwIO (ScriptIO.ScriptExit code)
-      else do
-        forced <- if txCfgAllowForceRetry cfg
-          then maybe 0 read <$> lookupEnv "SOL_FORCE_RETRY"
-          else pure (0 :: Int)
-        if attempt < forced
-          then pure (Conflict ["<forced>"]) -- discard this attempt's effects
-          else phaseIO "transaction-commit" (commit tx (txCfgJournalFile cfg))) `onException` (cleanup `finally` rollbackSaga tx)
-  case res of
-    Committed n ncmd sfail efail -> do
-      -- the receipt names every effect class that landed: files AND the
-      -- deferred commands that ran inside the commit (a script that only
-      -- queued commands still did something at commit)
-      let cmds = if ncmd > 0 then " + " ++ show ncmd ++ " deferred command(s)" else ""
-      when ((n > 0 || ncmd > 0) && not sfail && not efail) $ verbose ("[sol] committed " ++ show n ++ " file(s)" ++ cmds ++ " (file transaction committed; external commands are not atomic)")
-      when (sfail && not efail) $ diagnostic ("[sol] committed " ++ show n ++ " file(s); NOT atomic: a deferred command failed (later queued commands skipped; file effects all applied)")
-      when efail $ diagnostic ("[sol] committed " ++ show n ++ " file(s); FAILED: a file effect did not reach its goal state (named above; later queued commands skipped)")
-      -- if the run left the transaction at any point, say so plainly: the
-      -- file commit does not make immediate external effects atomic
-      total <- rtTotal (txCfgRt cfg)
-      quiet <- rtQuiet (txCfgRt cfg)
-      when (total > 0 && not quiet) $ do
-        kinds <- rtReport (txCfgRt cfg)
-        diagnostic ("[sol] NOT atomic overall: " ++ show total
-                    ++ " realtime escape(s) — " ++ intercalate ", " kinds)
-      -- `log` lines mean what they say happened: only a run whose every
-      -- effect reached its goal state emits them, once, after the commit
-      logs <- txTakeLogs tx
-      if sfail || efail
-        then do
-          unless (null logs) $ diagnostic ("[sol] " ++ show (length logs) ++ " log line(s) withheld: the commit did not complete")
-          when (txCfgExitOnFailure cfg) exitFailure
-        else do
-          -- a statement's result exists once its statement has committed
-          readIORef pendingResults >>= mapM_ (uncurry recordStatementResult)
-          mapM_ putStrLn logs >> hFlush stdout
-          -- Script.exit ends the run here: later statements do not start
-          when (txCfgCommitOnExit cfg) $ do
-            code <- readIORef requestedExit
-            case code of
-              Just 0 -> exitSuccess
-              Just c -> exitWith (ExitFailure c)
-              Nothing -> pure ()
-    Conflict stale -> do
-      unsafe <- txRetryRefusal tx
-      rollbackSaga tx `finally` txCleanup tx
-      unless (null unsafe) $ do
-        diagnostic ("[sol] conflict on " ++ show stale ++ "; guarded retry refused after immediate external effects: " ++ intercalate ", " unsafe)
-        diagnostic "[sol] partial external execution may have occurred; buffered file effects were discarded. Mark only known repeatable work with Script.replayable/Proc.queryReplayable, or explicitly select --retry-policy=legacy."
-        when (txCfgExitOnFailure cfg) exitFailure
-      when (null unsafe) $ retry stale
-  where
-    maxA = txCfgMaxAttempts cfg
-    noun = txCfgRetryNoun cfg
-    retry stale
-      | attempt + 1 >= maxA = do
-          let suffix = if null noun then "" else "; effects discarded"
-              onWhat = if null noun then "" else " on this " ++ noun
-          diagnostic ("[sol] giving up" ++ onWhat ++ " after " ++ show maxA ++ " attempts (conflicts on " ++ show stale ++ ")" ++ suffix)
-          when (txCfgExitOnFailure cfg) exitFailure
-      | otherwise = do
-          let label = if null noun then "" else " " ++ noun
-          diagnostic ("[sol] conflict on " ++ show stale ++ " — retrying" ++ label ++ " (attempt " ++ show (attempt + 2) ++ ")")
-          runTxAttempts cfg (attempt + 1)
-
--- Each `>` statement is its own transaction, run in file order: snapshot,
--- journal, commit, and on a read-set conflict re-run THAT statement only.
--- A later statement sees what earlier ones committed. A `>!` statement is
--- immediate: its realtime operations run at once and are not announced, its
--- ordinary effects still commit when it ends, and it is never retried.
--- A panic stops the run; statements already committed stay committed.
--- (docs/2026-11-26-SOL-PROGRESSIVE-COMMITS.md)
-runTxLoop :: RetryPolicy -> FilePath -> [String] -> FilePath -> FilePath -> M.Map Name (Int, Int) -> M.Map Int [Name] -> BProg -> Prog -> Maybe JitCtx -> M.Map Name (Int, Int, Int) -> [Name] -> RtCounts -> Int -> IO ()
-runTxLoop retryPolicy base scriptArgs dataFile journalFile consTV shapeNames bprog core jc cons topNames _ attempt =
-  forM_ topNames $ \n -> do
-    let immediate = isImmediateStatement n
-    rt <- if immediate then newQuietRtCounts else newStrictRtCounts
-    runTxAttempts TxAttemptConfig
-      { txCfgRetryPolicy = retryPolicy,
-        txCfgMaxAttempts = if immediate then 1 else maxRetries,
-        txCfgBase = base,
-        txCfgScriptArgs = scriptArgs,
-        txCfgDataFile = dataFile,
-        txCfgJournalFile = journalFile,
-        txCfgConsTV = consTV,
-        txCfgShapeNames = shapeNames,
-        txCfgBProg = bprog,
-        txCfgCore = core,
-        txCfgJit = jc,
-        txCfgInitGpu = phaseIO "gpu-init" Gpu.initGPU,
-        txCfgCons = cons,
-        txCfgTopNames = [n],
-        txCfgRt = rt,
-        txCfgDumpTabStats = True,
-        txCfgAllowForceRetry = not immediate,
-        txCfgCommitOnExit = True,
-        txCfgExitOnFailure = True,
-        txCfgRetryNoun = if length topNames > 1 then "statement" else ""
-      } attempt
-
 -- ---- one-shot evaluation: `sol -e <expr> [args]` ---------------------------
 
 runEval :: String -> [String] -> IO ()
@@ -914,572 +761,3 @@ runEval expr scriptArgs = do
       let msg = if isUserError e then ioeGetErrorString e else show e
       hPutStrLn stderr (if "*** SOL PANIC" `isPrefixOf` msg then msg else "*** SOL PANIC: " ++ msg ++ " ***")
       exitFailure
-
--- ---- the REPL: one command, one transaction -------------------------------
--- docs/2026-10-29-SOL-REPL-DESIGN.md. The session is a growing source text:
--- each command recompiles the accumulated program (in memory; the module
--- disk cache is bypassed) and executes ONLY its own evals in a fresh
--- transaction. Definitions persist because they stay in the program —
--- checked purity means they carry no state needing transactional
--- protection. Effects, handles and actors die with their command. Guarded
--- retry only, at command granularity: a clean conflict re-runs the
--- command; a conflict after realtime escapes is reported, never replayed;
--- a panic or Ctrl-C aborts the command's transaction and returns to the
--- prompt. Sessions cannot redefine a name (the accumulated program is the
--- environment; redefinition would need incremental compilation). Each
--- command compiles against only the prelude declarations the session names
--- (docs/2026-10-29-SOL-INCREMENTAL-PRELUDE.md); the prelude is parsed once.
-
-replMaxAttempts :: Int
-replMaxAttempts = 12
-
-runRepl :: [String] -> IO ()
-runRepl scriptArgs = do
-  tty <- hIsTerminalDevice stdin
-  base <- getCurrentDirectory
-  rt <- newRtCounts
-  jitFlag <- lookupEnv "SOL_JIT"
-  jc <- case jitFlag of
-    Just "0" -> pure Nothing
-    _ -> initJIT
-  gpu <- Gpu.initGPU
-  ptops <- preludeTops
-  isTrusted <- trustedLibraryChecker
-  seenRef <- newIORef M.empty
-  trustRef <- newIORef S.empty
-  replMode <- lookupEnv "SOL_REPL_INCREMENTAL"
-  checkRef <- newIORef Nothing
-  let session = if replMode == Just "0" then Nothing else Just checkRef
-  recoverScriptJournals "sol-repl"
-  journalFile <- runJournalPath "sol-repl"
-  tmp <- getTemporaryDirectory
-  now <- getPOSIXTime
-  let dataFile = tmp ++ "/sol-repl-" ++ show (floor (now * 1000000) :: Integer) ++ ".soldata"
-  when tty $
-    putStrLn "Sol 0.18.0-dev (scripting API 1) — one command, one transaction. Ctrl-D exits."
-  -- Line editing, history and completion on a terminal (haskeline, GHCi's
-  -- editor). The piped path stays raw hGetLine, so suites drive it
-  -- unchanged. History lives with the other Sol state.
-  (msettings, definedRef, accRef) <-
-    if not tty
-      then pure (Nothing, undefined, undefined) -- never forced: no completion reads them
-      else do
-        definedRef <- newIORef S.empty
-        accRef <- newIORef ""
-        hist <- (</> "repl-history") <$> stateDirectory
-        let preludeNames = S.fromList (concatMap replTopName ptops)
-        pure (Just (replSettings hist definedRef accRef preludeNames), definedRef, accRef)
-  let
-    loop tty acc accepted buffer evalsDone defined = do
-      rd <-
-        if tty
-          then do
-            got <- try (HL.runInputT (maybe HL.defaultSettings id msettings :: HL.Settings IO)
-                          (HL.getInputLine (if null buffer then "sol> " else "...> ")))
-                       :: IO (Either AsyncException (Maybe String))
-            pure $ case got of
-              Left UserInterrupt -> ReplCancel -- Ctrl-C at the prompt: drop the pending command, prompt again
-              Left e -> ReplCrash e
-              Right Nothing -> ReplEof
-              Right (Just l) -> ReplInput l
-          else do
-            got <- try (hGetLine stdin) :: IO (Either IOException String)
-            pure $ case got of
-              Left _ -> ReplEof
-              Right l -> ReplInput l
-      case rd of
-        ReplCrash e -> throwIO e
-        ReplEof -> do
-          when tty (putStrLn "")
-          exitWith ExitSuccess
-        ReplCancel -> loop tty acc accepted "" evalsDone defined
-        ReplInput line
-          | all isSpace line && null buffer -> loop tty acc accepted buffer evalsDone defined
-          | otherwise -> do
-              let buffer' = if null buffer then line ++ "\n" else buffer ++ line ++ "\n"
-                  trial = acc ++ buffer'
-                  commandParsed = parse program "<cmd>" buffer'
-                  parsed = case (session, commandParsed) of
-                    (Just _, Right command) -> Right (appendCommand (length acc) accepted command)
-                    _ -> parse program "<repl>" trial
-              case parsed of
-                Left e
-                  -- a def ending mid-'.' keeps the buffer and prompts for
-                  -- more; a blank line while waiting is the way out
-                  | "unexpected end of input" `isInfixOf` errorBundlePretty e ->
-                      if all isSpace line && not (null buffer)
-                        then do
-                          hPutStrLn stderr "[repl] incomplete input discarded"
-                          loop tty acc accepted "" evalsDone defined
-                        else loop tty acc accepted buffer' evalsDone defined
-                  | otherwise -> do
-                      hPutStr stderr (errorBundlePretty e)
-                      hPutStrLn stderr "[repl] input rejected"
-                      loop tty acc accepted "" evalsDone defined
-                Right tops -> do
-                  -- names THIS command adds: parse the new lines alone, so
-                  -- the accumulated program's own definitions do not clash
-                  -- with themselves
-                  let cmdNames = case commandParsed of
-                        Right ts -> S.fromList (concatMap replTopName ts)
-                        Left _ -> S.empty
-                      clash = S.toList (S.intersection cmdNames defined)
-                  if not (null clash)
-                    then do
-                      hPutStrLn stderr ("[repl] already defined this session: " ++ unwords clash
-                                        ++ " (restart the session to redefine)")
-                      loop tty acc accepted "" evalsDone defined
-                    else do
-                      r <- try (runReplCommand base scriptArgs dataFile journalFile
-                                  ptops isTrusted seenRef trustRef rt jc gpu session
-                                  trial tops evalsDone)
-                      case r of
-                        Left (_ :: ExitCode) ->
-                          -- compile rejected the line: its diagnostics are
-                          -- printed; the accumulated source stays as it was
-                          loop tty acc accepted "" evalsDone defined
-                        Right evals' -> do
-                          when (isJust msettings) $
-                            writeIORef accRef trial >> writeIORef definedRef (S.union defined cmdNames)
-                          loop tty trial tops "" evals' (S.union defined cmdNames)
-  loop tty "" [] "" 0 S.empty
-
--- top-level names a command defines (for the no-redefinition rule)
-replTopName :: STop -> [Name]
-replTopName (TBind n _ _ _) = [n]
-replTopName (TType n _ _ _) = [n]
-replTopName _ = []
-
--- one line read from the REPL input
-data ReplLine = ReplInput String | ReplEof | ReplCancel | ReplCrash AsyncException
-
-replSettings :: FilePath -> IORef (S.Set Name) -> IORef FilePath -> S.Set Name -> HL.Settings IO
-replSettings hist definedRef accRef preludeNames =
-  HL.setComplete (replComplete preludeNames definedRef accRef)
-    HL.defaultSettings {HL.historyFile = Just hist, HL.autoAddHistory = True}
-
--- completion over everything the session has in scope: the prelude, the
--- names this session defined, and every `use` alias in the accumulated
--- program. Words break on everything but '.', so qualified names
--- (M.fromCsv) complete too.
-replComplete :: S.Set Name -> IORef (S.Set Name) -> IORef FilePath -> HL.CompletionFunc IO
-replComplete preludeNames definedRef accRef =
-  HL.completeWord Nothing " \t(){}[]\",;|>:!@" $ \word -> do
-    defined <- readIORef definedRef
-    acc <- readIORef accRef
-    let sessionNames = case parse program "<completion>" acc of
-          Right ts -> S.fromList (concatMap replScopeName ts)
-          Left _ -> S.empty
-    pure [HL.simpleCompletion n | n <- S.toList (preludeNames <> defined <> sessionNames), word `isPrefixOf` n]
-
--- a declaration's spelling: definitions and types by name, uses by alias
-replScopeName :: STop -> [Name]
-replScopeName (TUse n _) = [n]
-replScopeName t = replTopName t
-
--- compile the accumulated program, execute only the new evals, commit.
--- Panics/interrupts abort the command's transaction but still consume the
--- command (it is in the program text; never silently re-run later).
-runReplCommand :: FilePath -> [String] -> FilePath -> FilePath -> [STop] -> (FilePath -> IO Bool)
-               -> IORef (M.Map FilePath String) -> IORef (S.Set FilePath) -> RtCounts
-               -> Maybe JitCtx -> Maybe Gpu.GpuCtx -> Maybe (IORef (Maybe CheckedDefinitions)) -> String -> [STop] -> Int -> IO Int
-runReplCommand base scriptArgs dataFile journalFile ptops isTrusted seenRef trustRef rt jc gpu session trial tops evalsDone = do
-  -- every command recompiles the whole session text, so its imports are
-  -- spliced afresh: a module-dedup table left over from the previous
-  -- command made every earlier `use` alias onto a copy that was no longer
-  -- spliced (J.f unbound from the second command on)
-  writeIORef seenRef M.empty
-  writeIORef trustRef S.empty
-  stampsRef <- newIORef []
-  expanded <- expandUses 8 "" isTrusted trustRef seenRef stampsRef ".sol" base tops
-  trusted <- readIORef trustRef
-  prepared <- compilePreparedSession session "<repl>" trial ptops tops expanded trusted
-  let Prepared cons shapes prog bprog runList _ = prepared
-  writeIORef VM.conNames
-    [ ((t, v, ar), reverse (takeWhile (/= '.') (reverse c)))
-    | (c, (t, v, ar)) <- M.toList cons, M.notMember c builtinCons
-    ]
-  let newRuns = drop evalsDone runList
-      consTV = M.map (\(t, v, _) -> (t, v)) cons
-      shapeNames = M.fromList [(tid, fields) | (fields, tid) <- M.toList shapes]
-  if null newRuns
-    then pure (length runList) -- pure definitions: nothing to execute or commit
-    else do
-      let done = pure (length runList)
-      (replExecCommit base scriptArgs dataFile journalFile consTV shapeNames
-         bprog prog jc gpu cons newRuns rt (0 :: Int)
-         >> done) `catches`
-        [ Handler (\(ScriptIO.ScriptExit code) -> exitWith (ExitFailure code)),
-          Handler (\UserInterrupt ->
-            diagnostic "[repl] interrupted — command aborted, its transaction discarded" >> done),
-          Handler (\(e :: IOException) -> do
-            let msg = if isUserError e then ioeGetErrorString e else show e
-            hPutStrLn stderr (if "*** SOL PANIC" `isPrefixOf` msg then msg else "*** SOL PANIC: " ++ msg ++ " ***")
-            done)
-        ]
-
--- the command's own mini runTxLoop: fresh transaction, run the new evals,
--- commit; clean conflicts retry the command, guarded refusals stop it
-replExecCommit :: FilePath -> [String] -> FilePath -> FilePath -> M.Map Name (Int, Int) -> M.Map Int [Name] -> BProg -> Prog -> Maybe JitCtx -> Maybe Gpu.GpuCtx -> M.Map Name (Int, Int, Int) -> [Name] -> RtCounts -> Int -> IO ()
-replExecCommit base scriptArgs dataFile journalFile consTV shapeNames bprog prog jc gpu cons newRuns rt attempt =
-  runTxAttempts TxAttemptConfig
-    { txCfgRetryPolicy = GuardedRetry,
-      txCfgMaxAttempts = replMaxAttempts,
-      txCfgBase = base,
-      txCfgScriptArgs = scriptArgs,
-      txCfgDataFile = dataFile,
-      txCfgJournalFile = journalFile,
-      txCfgConsTV = consTV,
-      txCfgShapeNames = shapeNames,
-      txCfgBProg = bprog,
-      txCfgCore = prog,
-      txCfgJit = jc,
-      txCfgInitGpu = pure gpu,
-      txCfgCons = cons,
-      txCfgTopNames = newRuns,
-      txCfgRt = rt,
-      txCfgDumpTabStats = False,
-      txCfgAllowForceRetry = False,
-      txCfgCommitOnExit = False,
-      txCfgExitOnFailure = False,
-      txCfgRetryNoun = "command"
-    } attempt
-
-numberEvals :: [STop] -> ([STop], [Name])
-numberEvals tops = (map fst numbered, [n | (_, Just n) <- numbered])
-  where
-    numbered = go (0 :: Int) tops
-    go _ [] = []
-    -- `>! e.` (see Frontend.Parser.evalDecl): an immediate statement. The
-    -- flag travels in the name, so the cached Prepared needs no new field.
-    go i (TEval (SBlock (SBind m [] _ : rest) fin) : more)
-      | m == immediateMarker =
-          let n = "topnow__" ++ show i
-              body = if null rest then fin else SBlock rest fin
-           in (TBind n [] [] body, Just n) : go (i + 1) more
-    go i (TEval e : rest) =
-      let n = "top__" ++ show i
-       in (TBind n [] [] e, Just n) : go (i + 1) rest
-    -- `x = > e.` (Frontend.Parser.resultDecl): statement i runs `e`; `x`
-    -- reads statement i's committed result through its slot
-    go i (TBind x [] [] r : more)
-      | Just (p, e) <- resultBody r =
-          let (sname, body) = case e of
-                SBlock (SBind m [] _ : rest) fin | m == immediateMarker ->
-                  ("topnow__" ++ show i, if null rest then fin else SBlock rest fin)
-                _ -> ("top__" ++ show i, e)
-              slot = SApp (SApp (SVar statementResult) (SInt (fromIntegral i))) (SLam [p] e)
-           in (TBind sname [] [] body, Just sname) : (TBind x [] [] slot, Nothing) : go (i + 1) more
-    go i (t : rest) = (t, Nothing) : go i rest
-
--- the body of a `x = > e.` definition: its thunk parameter and statement
-resultBody :: SExpr -> Maybe (Name, SExpr)
-resultBody r = case unmarkS r of
-  SApp f (SLam [p] e) | SApp g _ <- unmarkS f, SVar h <- unmarkS g, h == statementResult -> Just (p, e)
-  _ -> Nothing
-  where
-    unmarkS (SMark _ x) = unmarkS x
-    unmarkS x = x
-
--- the statement results a program defines: name -> statement index
-statementResults' :: [STop] -> M.Map Name Int
-statementResults' tops = M.fromList
-  [ (x, i) | TBind x [] [] r <- tops, Just _ <- [resultBody r]
-  , SApp f _ <- [r], SApp _ (SInt k) <- [f], let i = fromIntegral k, i >= 0 ]
-
--- Discipline for statement results: only a statement may read one, and only
--- a statement after the one that binds it. A definition that read one would
--- stop being a pure function of its arguments.
-resultOrderErrors :: [STop] -> M.Map Name Int -> [String]
-resultOrderErrors tops results =
-  [ "`" ++ d ++ "` reads statement result `" ++ x ++ "`: only a statement may read one (pass it as an argument)"
-  | t@(TBind d _ _ _) <- tops, statementIndex d == Nothing, not (d `M.member` results)
-  , x <- topFree t, x `M.member` results ]
-  ++
-  [ statementLabel d ++ " reads `" ++ x ++ "`, which statement " ++ show (j + 1) ++ " binds: a statement may read only results bound before it"
-  | t@(TBind d _ _ _) <- tops, Just k <- [statementIndex d]
-  , x <- topFree t, Just j <- [M.lookup x results], j >= k ]
-
--- A statement result is one value: a second `x = > e.` (or any other
--- definition of `x`) would otherwise read as another clause of `x`, the first
--- one silently winning while the second statement still runs.
-resultDuplicateErrors :: [STop] -> M.Map Name Int -> [String]
-resultDuplicateErrors tops results =
-  [ "statement result `" ++ x ++ "` is bound " ++ show n ++ " times: a result name may be bound once"
-  | x <- M.keys results
-  , let n = length [() | TBind d _ _ _ <- tops, d == x], n > 1 ]
-
--- the names a definition refers to that it does not bind itself
-topFree :: STop -> [Name]
-topFree (TBind _ ps gs e) =
-  let bound = S.fromList (concatMap Traverse.patVars ps ++ concat [Traverse.patVars p | GPat p _ <- gs])
-   in nub [v | v <- concatMap Traverse.sFree (e : guardExprs gs), not (v `S.member` bound)]
-topFree t = nub (topVars t)
-
--- the index of a numbered statement
-statementIndex :: Name -> Maybe Int
-statementIndex n = case (stripPrefix "top__" n, stripPrefix "topnow__" n) of
-  (Just k, _) -> Just (read k)
-  (_, Just k) -> Just (read k)
-  _ -> Nothing
-
--- a `>!` statement's entry name (numberEvals)
-isImmediateStatement :: Name -> Bool
-isImmediateStatement = isPrefixOf "topnow__"
-
--- Every operation that acts on the world outside the statement's
--- transaction: the prelude's five Now wrappers and the HAL primitives that
--- go through markEscape / guardImmediate / direct / fileImmediate (Sol.Hal).
--- A transactional `>` statement may not reach any of them; a `>!` may.
-immediateOperations :: S.Set Name
-immediateOperations = S.fromList (realtimeNames ++
-  [ "Env.set", "Env.unset", "Fs.copyNow", "Fs.copyPublishNow", "Fs.renameNow", "IO.readLine"
-  , "Stream.stdin", "Stream.openRead", "Stream.openWrite", "Stream.readChunk", "Stream.readLine"
-  , "Stream.readCsv", "Stream.writeChunk", "Sha256.stream", "Http.request", "Http.download"
-  , "Proc.runNow", "Proc.streamNow", "Proc.inheritNow", "Proc.pipeline", "Proc.start"
-  , "NativeGit.push", "NativeGit.commitNow"
-  , "Serial.open", "Serial.write", "Serial.read", "Serial.expect", "Serial.close"
-  , "Child.open", "Child.write", "Child.read", "Child.expect", "Child.wait", "Child.kill"
-  -- the IO constructors behind the Now wrappers: `write p (NowSet s)` is writeNow
-  , "Now", "NowSet", "NowAdd", "NowSh", "NowLine" ])
-
--- For each transactional statement (and a zero-arg `main` run as one), the
--- immediate operations it can reach through top-level references. A
--- statement that reaches one must be written `>!`; the check runs before
--- anything executes, so no statement of a refused script has run.
-transactionalEscapes :: [STop] -> [Name] -> [(Name, [Name])]
-transactionalEscapes tops roots =
-  [ (r, found) | r <- roots, not (isImmediateStatement r)
-  , let found = S.toList (S.intersection immediateOperations (reach r)), not (null found) ]
-  where
-    refs = M.fromListWith (++) ([(n, topVars t) | t@(TBind n _ _ _) <- tops] ++ [(n, topVars t) | t@(TStruct n _ _) <- tops])
-    -- the Now wrappers are leaves: reaching one is the use; so is a statement
-    -- result, which reads a committed value and does not run its statement
-    results = statementResults' tops
-    reach r = grow (S.singleton r) [r]
-    grow seen [] = seen
-    grow seen (n : rest)
-      | n `S.member` immediateOperations || n `M.member` results = grow seen rest
-      | otherwise =
-          let next = [m | m <- M.findWithDefault [] n refs, not (m `S.member` seen)]
-           in grow (foldr S.insert seen next) (next ++ rest)
-
--- "statement 3 (`>`)" for a diagnostic
-statementLabel :: Name -> String
-statementLabel n
-  | Just k <- stripPrefix "top__" n = "statement " ++ show ((read k :: Int) + 1) ++ " (`>`)"
-  | Just k <- stripPrefix "topnow__" n = "statement " ++ show ((read k :: Int) + 1) ++ " (`>!`)"
-  | otherwise = "`" ++ n ++ "` (run as a transactional statement)"
-
--- ---- compile-time module import ---------------------------------------------
--- Recognize `m = use "name#hash".` at top level: resolve + hash-verify the
--- module, recursively expand ITS uses, rename every top-level definition
--- under the alias, and splice the result in front of the user tops.
---
--- DEDUP BY CONTENT HASH: two imports of the same module (directly, or
--- nested at any depth) splice ONCE. `seen` maps module hash -> the FINAL
--- fully-prefixed name of the canonical splice; later aliases just rewrite
--- their qualified references onto it. This is what keeps one type ONE type:
--- a PT built by a library's internal logic import unifies with the app's
--- own logic import because they are literally the same declarations.
-expandUses :: Int -> String -> (FilePath -> IO Bool) -> IORef (S.Set Name) -> IORef (M.Map String String) -> IORef [ImportStamp] -> String -> FilePath -> [STop] -> IO [STop]
-expandUses = expandUsesWith Editor.disabled
-
-expandUsesWith :: Editor.Report -> Int -> String -> (FilePath -> IO Bool) -> IORef (S.Set Name) -> IORef (M.Map String String) -> IORef [ImportStamp] -> String -> FilePath -> [STop] -> IO [STop]
-expandUsesWith report 0 _ _ _ _ _ _ _ _ = Editor.problem report "import" "Module nesting too deep" Nothing >> diagnostic "[sol] use: module nesting too deep" >> exitFailure >> pure []
-expandUsesWith report depth prefix isTrusted trustRef seenRef stampsRef impExt baseDir tops = do
-  let aliases = [(mn, spec) | TUse mn spec <- tops]
-  pairs <- forM aliases $ \(mn, spec) -> do
-    srcRef <- newIORef ""
-    let record file body = do
-          writeIORef srcRef body
-          case report of
-            Nothing -> pure ()
-            Just _ -> do
-              Editor.source report file body
-              parsed <- parseCachedSource file body
-              case parsed of
-                Right (_, ts) -> Editor.context report M.empty (M.mapKeys (\n -> prefix ++ mn ++ "." ++ n) (bindAnchors file body ts))
-                Left _ -> pure ()
-    r <- resolveModuleParsedWith record impExt baseDir spec
-    case r of
-      Left e -> Editor.problem report "import" e Nothing >> diagnostic e >> exitFailure >> pure ([], (mn, mn))
-      Right (mpath, h, pinned, mtops0) -> do
-        approved <- isTrusted mpath
-        msrc <- readIORef srcRef
-        stamp <- sourceDigest msrc
-        modifyIORef' stampsRef ((prefix ++ mn, mpath, stamp, approved) :)
-        when approved $ modifyIORef trustRef (<> S.fromList
-          ([prefix ++ mn ++ "." ++ n | TBind n _ _ _ <- mtops0]
-           ++ [prefix ++ mn ++ "." ++ n ++ "." ++ f | TStruct n _ fs <- mtops0, (f, _) <- fs]))
-        unless pinned $
-          verbose ("[sol] use (compile): " ++ spec ++ " resolves to " ++ spec ++ "#" ++ h ++ " (pin this)")
-        seen <- readIORef seenRef
-        case M.lookup h seen of
-          Just finalName -> do
-            -- already spliced somewhere: alias onto the canonical copy
-            let localName =
-                  if prefix `isPrefixOf` finalName
-                    then drop (length prefix) finalName
-                    else finalName
-            pure ([], (mn, localName))
-          Nothing -> do
-            modifyIORef' seenRef (M.insert h (prefix ++ mn))
-            mtops1 <- expandUsesWith report (depth - 1) (prefix ++ mn ++ ".") isTrusted trustRef seenRef stampsRef (takeExtension mpath) (takeDirectory mpath) mtops0
-            let defs = [t | t <- mtops1, notEval t]
-                own = topNames defs
-                -- an .fpr module's references to Core builtins it does not
-                -- define stay builtin (resolveCoreBuiltins, Sol.Lang)
-                marks = if takeExtension mpath == ".fpr" then coreBuiltinMarks own else M.empty
-                rn = M.union (M.fromList [(n, mn ++ "." ++ n) | n <- own]) marks
-            pure (renameTops rn defs, (mn, mn))
-  let aliasMap = M.fromList (map snd pairs)
-  pure (concatMap fst pairs ++ qualifyUses aliasMap tops)
-  where
-    notEval TEval {} = False
-    notEval _ = True
-
--- rewrite references through `Local = target.` aliases whose target the
--- merged program DEFINES: structs (the original case), and -- for the
--- .fpr sketch tier -- types, constructors and values re-exported from a
--- spliced module (`MQuit = MV.MQuit.`, `STick = MV.STick.`).  Renames
--- expressions, PATTERNS (a case arm `ETick -> ...` is a PCon), and sig
--- types; alias chains resolve transitively (bounded).  Alias names are
--- capitalized by grammar, locals lowercase, so shadowing cannot occur.
-aliasStructRefs :: [STop] -> [STop]
-aliasStructRefs tops
-  | M.null amap = tops
-  | otherwise = map top tops
-  where
-    structNames = S.fromList [n | TStruct n _ _ <- tops]
-    defined = S.union structNames (S.fromList (topNames tops))
-    amap = M.fromList [(t, tgt) | TAlias t tgt <- tops, S.member tgt defined]
-    ren = renFuel (8 :: Int)
-    renFuel 0 v = v
-    renFuel fuel v = case M.lookup v amap of
-      Just tgt -> renFuel (fuel - 1) tgt
-      Nothing -> case break (== '.') v of
-        (h, '.' : rest) | Just tgt <- M.lookup h amap -> renFuel (fuel - 1) (tgt ++ "." ++ rest)
-        _ -> v
-    rp = \case
-      PCon c ps -> PCon (ren c) (map rp ps)
-      PTup ps -> PTup (map rp ps)
-      o -> o
-    rt = \case
-      TCon n as -> TCon (ren n) (map rt as)
-      TTup ts -> TTup (map rt ts)
-      TArrT a b -> TArrT (rt a) (rt b)
-      o -> o
-    re bs = transformEP (\_ e -> case e of SVar v -> SVar (ren v); _ -> e) rp bs
-    top = \case
-      TBind n ps g b ->
-        let (bs, g') = renGuards re rp (S.fromList (concatMap patVars ps)) g
-         in TBind n (map rp ps) g' (re bs b)
-      TEval e -> TEval (re S.empty e)
-      TStruct n sigs fs -> TStruct n sigs [(f, re S.empty e) | (f, e) <- fs]
-      TSig n (ps, r) pcs -> TSig n (map rt ps, rt r) pcs
-      other -> other
-
--- ---- realtime escape reporting --------------------------------------------
-
-realtimeNames :: [Name]
-realtimeNames = ["readNow", "writeNow", "appendNow", "shNow", "readLineNow"]
-
-rtWhy :: Name -> String
-rtWhy "readNow" = "re-reads the disk, not snapshotted, not validated at commit (transactional: readPath)"
-rtWhy "writeNow" = "hits the disk before commit and survives a rollback (transactional: writePath)"
-rtWhy "appendNow" = "appends before commit and survives a rollback (transactional: writePath)"
-rtWhy "shNow" = "streams a command live; guarded retry stops on a later conflict (deferred: shq)"
-rtWhy "readLineNow" = "reads stdin now; guarded retry stops on a later conflict (snapshot: input)"
-rtWhy n = n
-
--- Count realtime uses in code this run can actually REACH.
---
--- Reachability matters because `use` splices a whole module in: a library
--- with one realtime helper would otherwise make every importer report an
--- escape it never performs, and a warning you learn to ignore is worse than
--- no warning. Roots are the `>` statements plus a zero-arg `main`; from
--- there we follow references. The five prelude wrappers that DEFINE the
--- escapes are not themselves counted as uses.
-scanRealtime :: [STop] -> M.Map Name Int
-scanRealtime tops =
-  M.filterWithKey (\k _ -> k `elem` realtimeNames) $
-    M.fromListWith (+) [(n, 1 :: Int) | (owner, n) <- uses, owner `S.member` live]
-  where
-    -- name -> body references, for every binding
-    refs = M.fromListWith (++) [(n, topVars t) | t@(TBind n _ _ _) <- tops]
-    structRefs = M.fromListWith (++) [(n, topVars t) | t@(TStruct n _ _) <- tops]
-    allRefs = M.unionWith (++) refs structRefs
-    rootNames = concat [topVars t | t@(TEval _) <- tops] ++ ["main"]
-    live = S.insert "<eval>" (grow (S.fromList rootNames) rootNames)
-    grow seen [] = seen
-    grow seen (n : rest) =
-      let next = [m | m <- M.findWithDefault [] n allRefs, not (m `S.member` seen)]
-       in grow (foldr S.insert seen next) (next ++ rest)
-    -- (enclosing binding, referenced name); `> ...` bodies are always live
-    uses =
-      [("<eval>", n) | t@(TEval _) <- tops, n <- topVars t]
-        ++ [ (owner, n)
-             | t <- tops,
-               Just owner <- [ownerOf t],
-               not (owner `elem` realtimeNames),
-               n <- topVars t
-           ]
-    ownerOf (TBind n _ _ _) = Just n
-    ownerOf (TStruct n _ _) = Just n
-    ownerOf _ = Nothing
-
-topVars :: STop -> [Name]
-topVars (TBind _ _ gs e) = concatMap exprVars (e : guardExprs gs)
-topVars (TEval e) = exprVars e
-topVars (TStruct _ _ fs) = concatMap (exprVars . snd) fs
-topVars _ = []
-
-exprVars :: SExpr -> [Name]
-exprVars = go
-  where
-    go (SMark _ e) = go e
-    go (SVar n) = [n]
-    go (SApp a b) = go a ++ go b
-    go (SLam _ b) = go b
-    go (SBlock ss b) = concatMap stmt ss ++ go b
-    go (SCase s alts) = go s ++ concatMap (go . snd) alts
-    go (SBin _ a b) = go a ++ go b
-    go (SProj e _) = go e
-    go (SRec fs) = concatMap (go . snd) fs
-    go (SUpd e fs) = go e ++ concatMap (go . snd) fs
-    go (STup es) = concatMap go es
-    go (SList es) = concatMap go es
-    go (SStrI segs) = concat [go e | SegExpr e <- segs]
-    go _ = []
-    stmt (SBind _ _ e) = go e
-    stmt (SBindPat _ e) = go e
-
--- Incremental REPL command parsing (formerly Sol.Main)
-appendCommand :: Int -> [STop] -> [STop] -> [STop]
-appendCommand offset accepted = (accepted ++) . map shiftTop
-  where
-    shift = transformE (\_ -> \case SMark n e -> SMark (offset+n) e; e -> e) S.empty
-    shiftTop = \case
-      TBind n ps gs e -> TBind n ps (map (mapGuardE shift) gs) (shift e)
-      TEval e -> TEval (shift e)
-      TStruct n ss fs -> TStruct n ss [(f,shift e) | (f,e) <- fs]
-      TSig n ty pre -> TSig n ty [fmap (\(v,e) -> (v,shift e)) p | p <- pre]
-      t -> t
-
--- F64/F32 operator sites resolve to F64.+ ... (native's float prims); Sol's
--- VM runs floats with its ordinary operators, so they lower to those
-plainFloatOps :: STop -> STop
-plainFloatOps t = case t of
-  TBind n ps g b -> TBind n ps [case x of GBool e -> GBool (fe e); GPat p e -> GPat p (fe e) | x <- g] (fe b)
-  TEval e -> TEval (fe e)
-  TStruct n sigs fs -> TStruct n sigs [(f, fe e) | (f, e) <- fs]
-  other -> other
-  where
-    fe = Traverse.transformE (\_ e -> case e of
-      SBin op a b | Just o <- floatOp op -> SBin o a b
-      _ -> e) S.empty
-    floatOp op = case break (== '.') op of
-      (w, '.' : o) | w `elem` ["F64", "F32"], o `elem` ["+", "-", "*", "/", "<", "<=", ">", ">=", "==", "!="] -> Just o
-      _ -> Nothing
-
