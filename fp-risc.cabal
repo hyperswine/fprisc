@@ -97,12 +97,15 @@ library
       Codegen.Heap
       Codegen.Stack
       Codegen.Target.Common
+      Codegen.Target.Select
       Codegen.Target.Forms
       Codegen.Target.A64.Forms
+      Codegen.Target.A64.Render
       Codegen.Target.RV.Forms
       Codegen.Target.RV.ScalarAdapters
       Codegen.Target.X64
       Codegen.Target.X64.Forms
+      Codegen.Target.X64.Render
       Codegen.Target.RV
       Codegen.Target.A64
       KernelKinds
