@@ -173,7 +173,7 @@ const docs = {
   'CPU.wait': 'Wait for an interrupt; takes Unit.',
   'CPU.instructionFence': 'Make instructions written to memory visible to instruction fetch; takes Unit.',
   'Num.floor': 'Round an F64 down to an Int.', 'Num.round': 'Round an F64 to the nearest Int; a tie goes to the even one.',
-  'Num.bits': 'Return the IEEE-754 bits of an F64 as a signed Int.', 'Num.div': 'Divide without rounding: 7 by 2 gives 3.5, although the signature says Int. Use / for integer division and F64 for fractions.',
+  'Num.bits': 'Return the IEEE-754 bits of an F64 as a signed Int.', 'Num.div': 'Divide two Ints without rounding: 7 by 2 gives 3.5. A zero divisor panics. Use / to round down, or / on F64 values.',
   'Try.parseF64': 'Parse a String as an F64; return Err when it is not a number.',
   'F64.str': 'Render an F64 as text.', 'F32.str': 'Render an F32 as text.',
   'Addr.toI64': 'Return an address as the I64 holding its bits.',

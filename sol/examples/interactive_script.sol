@@ -6,7 +6,7 @@
 # `exit` to leave.
 
 CalcOperator = Type (AddOp | SubOp | MulOp | DivOp | NegOp | PosOp | LeftOp).
-CalcToken = Type (CalcNum Int Int | CalcOp CalcOperator Int Int | CalcLeft Int | CalcRight Int).
+CalcToken = Type (CalcNum F64 Int | CalcOp CalcOperator Int Int | CalcLeft Int | CalcRight Int).
 
 isDigit c = and (c >= 48) (c <= 57).
 isNumberChar c = or (isDigit c) (c == 46).
@@ -19,7 +19,7 @@ decimalText raw =
 
 numberToken raw column = case raw == "." of
   True -> Err "expected a number at column {column}"
-| False -> Try.parseNum (decimalText raw) |> mapOk (fn value -> CalcNum value column).
+| False -> Try.parseF64 (decimalText raw) |> mapOk (fn value -> CalcNum value column).
 
 symbolToken c column = case c of
   43 -> Ok (CalcOp AddOp 1 column)
@@ -61,7 +61,7 @@ isLeft op = case op of LeftOp -> True | _ -> False.
 
 applyOperator op column values = case op of
     NegOp -> (case values of
-        value :: rest -> Ok ((0 - value) :: rest)
+        value :: rest -> Ok ((0.0 - value) :: rest)
       | _ -> Err "missing value for unary '-' at column {column}")
   | PosOp -> (case values of
       value :: rest -> Ok (value :: rest)
@@ -71,20 +71,20 @@ applyOperator op column values = case op of
           AddOp -> Ok ((left + right) :: rest)
         | SubOp -> Ok ((left - right) :: rest)
         | MulOp -> Ok ((left * right) :: rest)
-        | DivOp -> (case right == 0 of
+        | DivOp -> (case right == 0.0 of
               True -> Err "division by zero"
-            | False -> Ok ((Numeric.div left right) :: rest))
+            | False -> Ok ((left / right) :: rest))
         | _ -> Err "unknown calculator operator")
     | _ -> Err "missing value for operator at column {column}").
 
-reduceUnary : (operators : List (CalcOperator, Int, Int) | measure operators) -> List Int -> Result (List Int, List (CalcOperator, Int, Int)) String .
+reduceUnary : (operators : List (CalcOperator, Int, Int) | measure operators) -> List F64 -> Result (List F64, List (CalcOperator, Int, Int)) String .
 reduceUnary operators values = case operators of
   [] -> Ok (values, [])
   | (op, priority, column) :: rest -> case isUnary op of
         False -> Ok (values, operators)
       | True -> applyOperator op column values |>? (fn nextValues -> reduceUnary rest nextValues).
 
-reduceFor : (operators : List (CalcOperator, Int, Int) | measure operators) -> List Int -> Int -> Result (List Int, List (CalcOperator, Int, Int)) String .
+reduceFor : (operators : List (CalcOperator, Int, Int) | measure operators) -> List F64 -> Int -> Result (List F64, List (CalcOperator, Int, Int)) String .
 reduceFor operators values incoming = case operators of
   [] -> Ok (values, [])
   | (op, priority, column) :: rest -> case or (isLeft op) (priority < incoming) of
@@ -92,7 +92,7 @@ reduceFor operators values incoming = case operators of
       | False -> applyOperator op column values
           |>? (fn nextValues -> reduceFor rest nextValues incoming).
 
-reduceGroup : (operators : List (CalcOperator, Int, Int) | measure operators) -> List Int -> Int -> Result (List Int, List (CalcOperator, Int, Int)) String .
+reduceGroup : (operators : List (CalcOperator, Int, Int) | measure operators) -> List F64 -> Int -> Result (List F64, List (CalcOperator, Int, Int)) String .
 reduceGroup operators values closeColumn = case operators of
   [] -> Err "unmatched ')' at column {closeColumn}"
   | (op, priority, column) :: rest -> case isLeft op of
@@ -100,7 +100,7 @@ reduceGroup operators values closeColumn = case operators of
       | False -> applyOperator op column values
           |>? (fn nextValues -> reduceGroup rest nextValues closeColumn).
 
-finishOperators : (operators : List (CalcOperator, Int, Int) | measure operators) -> List Int -> Result (List Int) String .
+finishOperators : (operators : List (CalcOperator, Int, Int) | measure operators) -> List F64 -> Result (List F64) String .
 finishOperators operators values = case operators of
   [] -> Ok values
 | (op, priority, column) :: rest -> case isLeft op of
@@ -113,7 +113,7 @@ finishValue values = case values of
 
 # Shunting-yard state: value stack, operator stack, then whether a value is
 # expected. Every recursive call consumes the strict tail of `tokens`.
-consume : (tokens : List CalcToken | measure tokens) -> List Int -> List (CalcOperator, Int, Int) -> Bool -> Result Int String .
+consume : (tokens : List CalcToken | measure tokens) -> List F64 -> List (CalcOperator, Int, Int) -> Bool -> Result F64 String .
 consume tokens values operators expectValue = case tokens of
   [] -> (case expectValue of
       True -> Err "expected a number or '(' at end of input"

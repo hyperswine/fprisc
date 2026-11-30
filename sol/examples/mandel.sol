@@ -1,12 +1,9 @@
-# mandel.sol — Mandelbrot on the Numeric datatype. Coordinates are inexact
-# Numerics born from Numeric.div; the escape iteration uses plain *, +, >
-# throughout — promotion carries inexactness, escape counts stay Ints.
+# mandel.sol — Mandelbrot in F64. Coordinates are floats, escape counts Ints.
 # (The former Q16.16 version is gone: no fix library, no manual scaling.)
 #
 # JIT note: the typed tier compiles the per-pixel map natively — the
-# complex-square recursion specializes per callsite (int seed iteration
-# widening into f64 state), with the inexact plane constants folded in as
-# f64 CAFs — and the all-int escape counts take the i64 fold unchanged.
+# complex-square recursion runs on f64 state, with the plane constants folded
+# in as f64 CAFs — and the all-int escape counts take the i64 fold unchanged.
 
 # z(n+1) = (zr(n)^2 - zi(n)^2 + cr, 2*zr(n)*zi(n) + ci)
 # c is the complex plane point (cr, ci) corresponding to the pixel; z(0) = 0.
@@ -15,28 +12,28 @@ w = 96.
 h = 36.
 maxIter = 80.
 
-xmin = 0 - Numeric.div 2213 1000.  # -2.213 .. 0.787
-xspan = 3.
-ymin = 0 - Numeric.div 12 10.      # -1.2 .. 1.2
-yspan = Numeric.div 24 10.
+xmin = 0.0 - 2.213.  # -2.213 .. 0.787
+xspan = 3.0.
+ymin = 0.0 - 1.2.    # -1.2 .. 1.2
+yspan = 2.4.
 
-dx = Numeric.div xspan w.
-dy = Numeric.div yspan h.
+dx = xspan / F64.ofInt w.
+dy = yspan / F64.ofInt h.
 
-mand : Int -> Int -> Int -> Int -> (k : Int | measure k) -> Int .
+mand : F64 -> F64 -> F64 -> F64 -> (k : Int | measure k) -> Int .
 mand cr ci zr zi k | k <= 0 = 0.
 mand cr ci zr zi k =
   r2 = zr * zr;
   i2 = zi * zi;
-  case r2 + i2 > 4 of
+  case r2 + i2 > 4.0 of
     True -> k
-  | False -> mand cr ci (r2 - i2 + cr) (2 * zr * zi + ci) (k - 1).
+  | False -> mand cr ci (r2 - i2 + cr) (2.0 * zr * zi + ci) (k - 1).
 
 pix : Int -> Int .
 pix i =
   col = (i - 1) % w;
   row = (i - 1) / w;
-  mand (xmin + col * dx) (ymin + row * dy) 0 0 maxIter.
+  mand (xmin + F64.ofInt col * dx) (ymin + F64.ofInt row * dy) 0.0 0.0 maxIter.
 
 plus a b = a + b.
 

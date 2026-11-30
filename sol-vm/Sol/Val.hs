@@ -51,7 +51,7 @@ listT = 2
 
 data Value
   = VInt !Integer
-  | VNum !Double -- inexact Numeric: arises from Num.div/Num.sqrt etc.; VInt promotes into it on contact
+  | VNum !Double -- an F64 (or F32): literals, Num.div, Num.sqrt etc.
   -- Preserve the String-facing pattern while sharing an optional index of the
   -- string's UTF-8 BYTES: lengths and positions count bytes, as in native
   -- (v1.0 semantics §5, decided 26 Nov 2026). Printing/sequential operations

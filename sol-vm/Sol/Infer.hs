@@ -70,6 +70,7 @@ solBuiltins = M.union strict legacyTable
         ("f32frombits", mono (TFn tInt tF32)),
         ("Num.floor", mono (TFn tF64 tInt)),
         ("Num.round", mono (TFn tF64 tInt)),
+        ("Num.div", mono (TFn tInt (TFn tInt tF64))), -- true division; F64 has its own /
         ("Num.pow", f2),
         ("Num.atan2", f2),
         ("Num.bits", mono (TFn tF64 tInt)),
@@ -215,7 +216,6 @@ legacyTable =
       ("Sys.logAt", scheme [0] (TFn tInt (TFn tStr tUnit))),
       ("Sys.memStats", scheme [0] (TFn tInt (sv 0))),
       ("Sys.loop", scheme [0] (TFn (sv 0) (TFn (TFn (sv 0) (TTupT [tBool, sv 0])) (sv 0)))),
-      ("Num.div", mono (TFn tInt (TFn tInt tInt))), -- tInt IS the Numeric type
       ("Num.sqrt", mono (TFn tInt tInt)),
       ("Num.floor", mono (TFn tInt tInt)),
       ("Num.floorDiv", mono (TFn tInt (TFn tInt tInt))),

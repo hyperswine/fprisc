@@ -55,7 +55,7 @@ presets =
    ("tabactive", u [G.Background (c 36 86 196), G.Foreground (c 255 255 255), G.BorderColour (c 36 86 196)]),
    ("clickable", clickable),
    ("comment", u [G.Background (c 241 245 249), G.Radius (p 6), G.PaddingY (p 7), G.PaddingX (p 11), G.FontSize (p 15)]),
-   ("input", field), ("btn", button),
+   ("inputField", field), ("btn", button),
    ("appbg", u [G.MinHeight (G.Vh 100), G.BackgroundImages [G.LinearGradient 180 [G.Stop (c 248 250 252) (G.Pct 0), G.Stop (c 238 242 255) (G.Pct 100)]]]),
    ("hero", u [G.MinHeight (G.Vh 100), G.Display G.Flex, G.AlignItems G.AlignCenter, G.JustifyContent G.JustifyCenter,
      G.Background (c 248 250 252), G.BackgroundImages [G.RadialGradient (p 1000) (p 500) (G.Pct 20) (G.Pct (0 - 10)) [G.Stop (c 224 231 255) (G.Pct 0), G.Stop G.Transparent (G.Pct 60)], G.RadialGradient (p 900) (p 500) (G.Pct 110) (G.Pct 110) [G.Stop (c 237 233 254) (G.Pct 0), G.Stop G.Transparent (G.Pct 55)]]]),

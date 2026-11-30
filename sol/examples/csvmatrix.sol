@@ -7,7 +7,7 @@
 #   sol examples/csvmatrix.sol
 #
 # Everything numeric is Numeric: the generated CSVs are exact ints, and
-# decimals only appear where Numeric.div introduced them (the means row).
+# decimals only appear where Numeric.div made an F64 (the means row).
 
 mx  = use "../lib/matrix".  M    = mx.M.
 rnd = use "../lib/rand".    Rand = rnd.Rand.
@@ -75,9 +75,9 @@ showHead label n m =
   (mv, t4) = M.mulVec t3 [1, 0, 0 - 1, 2];
   u8 = print "a * [1,0,-1,2] = {mv}";
 
-  # column means: Numeric.div makes these inexact, and it PROPAGATES
+  # column means: Numeric.div of two Ints is an F64
   (means, t5) = M.colMeans t4;
-  u9 = print "col means of tweaked a: {means}";
+  u9 = print "col means of tweaked a: {Str.join ", " (List.map F64.str means)}";
   u10 = M.free t5;
   u11 = M.free b;
 

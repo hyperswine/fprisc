@@ -14,7 +14,7 @@
 #   mx = use "../lib/matrix". M = mx.M.
 #
 # Values are Numeric: integer CSVs stay exact bignums; inexactness enters
-# only through Numeric.div (M.colMeans) and then propagates, Julia-style.
+# only through Numeric.div (M.colMeans), whose result is F64.
 #
 # Style per 2026-09-01-STYLE.md: the work lives in top-level clause functions (case
 # arms are expressions, so anything needing binds is a clause with
@@ -200,7 +200,7 @@ MatVec = Struct {
   (*) = fn m v -> mMulVecC m v
 }.
 
-# column means: Numeric.div is where inexactness (deliberately) enters
+# column means: Numeric.div of two Ints is an F64
 mColMeans m =
   (r, c, m2) = mDims m;
   (rss, m3) = mAllRows m2;

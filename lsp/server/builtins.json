@@ -6016,19 +6016,6 @@
    }
   }
  },
- "Num.div": {
-  "sig": "Num.div : Int -> Int -> Int",
-  "section": "Sol builtins (sol-vm/Sol/Infer.hs)",
-  "doc": "Divide without rounding: 7 by 2 gives 3.5, although the signature says Int. Use / for integer division and F64 for fractions.",
-  "profile": "sol",
-  "variants": {
-   "sol": {
-    "sig": "Num.div : Int -> Int -> Int",
-    "doc": "Divide without rounding: 7 by 2 gives 3.5, although the signature says Int. Use / for integer division and F64 for fractions.",
-    "section": "Sol builtins (sol-vm/Sol/Infer.hs)"
-   }
-  }
- },
  "Num.floorDiv": {
   "sig": "Num.floorDiv : Int -> Int -> Int",
   "section": "Sol builtins (sol-vm/Sol/Infer.hs)",
@@ -6116,6 +6103,19 @@
    "sol": {
     "sig": "Num.round : F64 -> Int",
     "doc": "Round an F64 to the nearest Int; a tie goes to the even one.",
+    "section": "Sol builtins (sol-vm/Sol/Infer.hs)"
+   }
+  }
+ },
+ "Num.div": {
+  "sig": "Num.div : Int -> Int -> F64",
+  "section": "Sol builtins (sol-vm/Sol/Infer.hs)",
+  "doc": "Divide two Ints without rounding: 7 by 2 gives 3.5. A zero divisor panics. Use / to round down, or / on F64 values.",
+  "profile": "sol",
+  "variants": {
+   "sol": {
+    "sig": "Num.div : Int -> Int -> F64",
+    "doc": "Divide two Ints without rounding: 7 by 2 gives 3.5. A zero divisor panics. Use / to round down, or / on F64 values.",
     "section": "Sol builtins (sol-vm/Sol/Infer.hs)"
    }
   }
@@ -6349,12 +6349,12 @@
  "Int.pow": {
   "sig": "Int.pow a n",
   "section": "Sol prelude (sol-vm/Sol/Preamble.hs)",
-  "doc": "```\nInt.pow = fn a n -> case n != Num.trunc n of True -> error \"(^): the exponent is not an integer\" | False -> (case n < 0 of True -> error \"(^): negative exponent; the inexact reciprocal is Num.div 1 (a ^ n)\" | False -> Int.powGo a n)\n```",
+  "doc": "```\nInt.pow = fn a n -> case n != Num.trunc n of True -> error \"(^): the exponent is not an integer\" | False -> (case n < 0 of True -> error \"(^): negative exponent; the reciprocal is Num.div 1 (a ^ n), an F64\" | False -> Int.powGo a n)\n```",
   "profile": "both",
   "variants": {
    "sol": {
     "sig": "Int.pow a n",
-    "doc": "```\nInt.pow = fn a n -> case n != Num.trunc n of True -> error \"(^): the exponent is not an integer\" | False -> (case n < 0 of True -> error \"(^): negative exponent; the inexact reciprocal is Num.div 1 (a ^ n)\" | False -> Int.powGo a n)\n```",
+    "doc": "```\nInt.pow = fn a n -> case n != Num.trunc n of True -> error \"(^): the exponent is not an integer\" | False -> (case n < 0 of True -> error \"(^): negative exponent; the reciprocal is Num.div 1 (a ^ n), an F64\" | False -> Int.powGo a n)\n```",
     "section": "Sol prelude (sol-vm/Sol/Preamble.hs)"
    },
    "fpr": {

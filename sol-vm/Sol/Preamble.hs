@@ -277,7 +277,7 @@ prelude =
       "  mod = fn a b -> a - Num.floorDiv a b * b,",
       "  trunc = fn x -> Num.trunc x,",
       "  sq = fn a -> a * a,",
-      "  pow = fn a n -> case n != Num.trunc n of True -> error \"(^): the exponent is not an integer\" | False -> (case n < 0 of True -> error \"(^): negative exponent; the inexact reciprocal is Num.div 1 (a ^ n)\" | False -> Int.powGo a n),",
+      "  pow = fn a n -> case n != Num.trunc n of True -> error \"(^): the exponent is not an integer\" | False -> (case n < 0 of True -> error \"(^): negative exponent; the reciprocal is Num.div 1 (a ^ n), an F64\" | False -> Int.powGo a n),",
       "  powGo = fn a n -> case n == 0 of True -> 1 | False -> (case Int.mod n 2 == 0 of True -> Int.sq (Int.powGo a (n / 2)) | False -> a * Int.powGo a (n - 1))",
       "}.",
       -- ---- Vector operators: + - are elementwise (both operands consumed,
@@ -309,10 +309,8 @@ prelude =
       "  min = fn a b -> case a < b of True -> a | False -> b,",
       "  clamp = fn lo hi a -> Numeric.min hi (Numeric.max lo a),",
       "  mod = fn a b -> Int.mod a b,",
-      -- the inexact tier: div is TRUE division (1 `div` 2 = 0.5); sqrt,
-      -- floor, round complete the surface. Plain +,-,*,< work on the
-      -- results directly — inexactness propagates by promotion, and a
-      -- computation landing back on an integer renders as one.
+      -- the F64 tier: div is true division of two Ints (div 1 2 = 0.5) and
+      -- inexact the Int as an F64; sqrt, floor, round take an F64.
       "  div = fn a b -> Num.div a b,",
       "  sqrt = fn a -> Num.sqrt a,",
       "  floor = fn a -> Num.floor a,",

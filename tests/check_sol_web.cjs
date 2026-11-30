@@ -36,7 +36,7 @@ async function localStyles(page) {
 (async()=>{
  let browser;
  try {
-  const host=fs.readFileSync(path.join(root,'compiler/Sol/Web.hs'),'utf8');
+  const host=fs.readFileSync(path.join(root,'sol-vm/Sol/Web.hs'),'utf8');
   assert.doesNotMatch(host.replace(/^\s*--.*$/gm,''),/<script|<style|document\.|window\.|className|\.tbl\b/);
   assert.match(host,/Sol.WebAssets/);
   const bad=path.join(tmp,'bad-style.sol');
