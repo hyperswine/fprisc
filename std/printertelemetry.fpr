@@ -12,7 +12,9 @@ S = use "std/string".
 C = use "std/clock".
 Ord = use "std/order".
 Alerts = use "printeralerts".
-initial = {fields = M.empty S.compare, buckets = M.empty Ord.int, reports = 0, last = 0, wall = 0}.
+# `cooling` is the monotonic time (ms) at which the after-print cool-down was
+# first seen, or 0 when the printer is not cooling down.
+initial = {fields = M.empty S.compare, buckets = M.empty Ord.int, reports = 0, last = 0, wall = 0, cooling = 0}.
 get key value = O.withDefault J.Null (J.field key value).
 items value = O.withDefault Nil (J.asList value).
 short value fallback = case value of J.Text s -> S.left 160 s | J.Integer n -> str n | J.Real n -> S.left 160 n | _ -> fallback.
@@ -26,9 +28,15 @@ number value = case value of
   | _ -> J.Null.
 numeric = ["mc_percent", "nozzle_temper", "bed_temper", "mc_remaining_time", "layer_num", "total_layer_num", "nozzle_target_temper", "bed_target_temper", "print_error"].
 texts = ["gcode_state", "gcode_file", "subtask_name", "wifi_signal"].
+# Part cooling, auxiliary and chamber fans: a level 0..15, sent as text.
+fans = ["cooling_fan_speed", "big_fan1_speed", "big_fan2_speed"].
+fanLevel value = case value of
+    J.Integer n -> if n >= 0 and n <= 15 then value else J.Null
+  | J.Text s -> (if strlen s > 2 then J.Null else case S.toInt s of Ok n -> (if n >= 0 and n <= 15 then J.Integer n else J.Null) | Err _ -> J.Null)
+  | _ -> J.Null.
 putField payload key fields = case J.field key payload of
     O.None -> fields
-  | O.Some value -> M.insert key (if key == "print_error" then (if Alerts.u32 value then value else M.getOr J.Null key fields) else if L.member key numeric then number value else case value of J.Text s -> J.Text (S.left 160 s) | _ -> J.Null) fields.
+  | O.Some value -> M.insert key (if L.member key fans then fanLevel value else if key == "print_error" then (if Alerts.u32 value then value else M.getOr J.Null key fields) else if L.member key numeric then number value else case value of J.Text s -> J.Text (S.left 160 s) | _ -> J.Null) fields.
 tray value =
   material = short (get "tray_type" value) "";
   profile = case short (get "tray_info_idx" value) "" of
@@ -49,11 +57,35 @@ spool value =
   raw = short value "";
   parsed = if strlen raw > 3 then Err "invalid" else S.toInt raw;
   case parsed of Ok n -> if n == 254 then "External spool" else if n >= 0 and n < 254 then "AMS {n / 4 + 1} / slot {n % 4 + 1}" else "No active spool reported" | _ -> "Not reported".
+whole value = case value of J.Integer n -> O.Some n | J.Real text -> (case S.split "." text of x :: _ -> resultOption (S.toInt x) | _ -> O.None) | _ -> O.None.
+level key fields = O.withDefault 0 (whole (M.getOr J.Null key fields)).
+# The after-print cool-down: the job still reports RUNNING on its last layer,
+# the nozzle heater is off and a fan is turning. A print's own last layer does
+# not match, because its nozzle target is still set.
+coolingNow fields =
+  total = level "total_layer_num" fields;
+  M.getOr J.Null "gcode_state" fields == J.Text "RUNNING" and total > 0 and level "layer_num" fields >= total
+    and whole (M.getOr J.Null "nozzle_target_temper" fields) == O.Some 0
+    and L.any (fn key -> level key fields > 0) fans.
+# Minutes of cool-down the job asked for, from a "-coolN-" part of its name
+# (coscad's print.sol writes it); 0 when the name does not say.
+planned name = L.fold (fn acc part -> if acc > 0 or not (S.startsWith "cool" part) or strlen part > 7 then acc else
+    case S.toInt (substr part 4 (strlen part - 4)) of Ok n -> (if n > 0 and n <= 600 then n else 0) | Err _ -> 0) 0 (L.take 32 (S.split "-" name)).
+fanText state =
+  one label key = case M.getOr J.Null key state.fields of J.Integer n -> ["{label} {(n * 100 + 7) / 15}%"] | _ -> Nil;
+  parts = L.append (one "Part" "cooling_fan_speed") (L.append (one "Aux" "big_fan1_speed") (one "Chamber" "big_fan2_speed"));
+  if parts == Nil then "Not reported" else S.join " · " parts.
+coolingText now state =
+  elapsed = (now - state.cooling) / 60000;
+  minutes = planned (display "subtask_name" "" state);
+  if minutes == 0 then "Cooling for {if elapsed < 0 then 0 else elapsed} min, fans on"
+  else if elapsed < minutes then "About {minutes - elapsed} of {minutes} min of cooling left"
+  else "Past the planned {minutes} min of cooling".
 report now wall value state =
   payload = get "print" value;
-  sample = L.any (fn k -> case J.field k payload of O.Some _ -> True | _ -> False) (L.append numeric (L.append texts ["hms", "ams", "vt_tray", "ams_status", "hw_switch_state"]));
+  sample = L.any (fn k -> case J.field k payload of O.Some _ -> True | _ -> False) (L.append numeric (L.append texts (L.append fans ["hms", "ams", "vt_tray", "ams_status", "hw_switch_state"])));
   if not sample then state else
-  base = L.fold (fn acc k -> putField payload k acc) state.fields (L.append numeric texts);
+  base = L.fold (fn acc k -> putField payload k acc) state.fields (L.append numeric (L.append texts fans));
   badError = case J.field "print_error" payload of O.Some value -> not (Alerts.u32 value) | _ -> False;
   badHms = case J.field "hms" payload of O.Some value -> not (Alerts.validList value) | _ -> False;
   merged = case J.field "hms" payload of O.Some (J.Sequence items) -> if badHms then base else M.insert "hms" (J.Sequence (L.map Alerts.clean items)) base | _ -> base;
@@ -66,7 +98,8 @@ report now wall value state =
   fields2 = if J.field "ams" payload != O.None or J.field "vt_tray" payload != O.None then M.insert "filament" (J.Text (if joined == "" then "Not reported" else joined)) withSource else fields;
   second = now / 1000;
   buckets = M.filter (fn key count -> key > second - 30 and key <= second) state.buckets;
-  {state | fields = fields2, buckets = M.insert second (M.getOr 0 second buckets + 1) buckets, reports = state.reports + 1, last = now, wall = wall}.
+  began = if not (coolingNow fields2) then 0 else if state.cooling > 0 then state.cooling else if now < 1 then 1 else now;
+  {state | cooling = began, fields = fields2, buckets = M.insert second (M.getOr 0 second buckets + 1) buckets, reports = state.reports + 1, last = now, wall = wall}.
 # Depth preflight bounds the recursive JSON parser even for malicious reports.
 # Quotes/escapes are tracked so braces inside strings do not count as nesting.
 bounded text = strlen text <= 262144 and scan text 0 0 False False.
@@ -106,4 +139,6 @@ snapshot now connected note state =
     ("print_error_reported", J.Boolean (Alerts.u32 (num "print_error" state))),
     ("hms_reported", J.Boolean (case num "hms" state of J.Sequence _ -> True | _ -> False)),
     ("fault_data_problem", J.Boolean (num "_print_error_problem" state == J.Boolean True or num "_hms_problem" state == J.Boolean True)),
+    ("cooling", J.Boolean (state.cooling > 0)), ("cooling_text", J.Text (if state.cooling > 0 then coolingText now state else "")),
+    ("fans", J.Text (fanText state)),
     ("filament", J.Text (O.withDefault "Not reported" (J.asString (num "filament" state)))), ("note", J.Text note)].
