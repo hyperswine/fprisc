@@ -196,7 +196,7 @@ typedef struct fpr_slab {
                            * slab it keeps.  (Also what keeps sizeof a multiple
                            * of 16: objects start at sl + 1, 16-aligned.) */
 } fpr_slab_t;
-/* Buddy payloads are only word-aligned. Compact slabs explicitly align
+/* Buddy payloads are only 8-aligned. Compact slabs explicitly align
  * block starts so opaque raw storage retains 16-byte alignment. */
 static inline char *fpr_slab_start(fpr_slab_t *sl) {
 #ifdef FPR_COMPACT_CELLS
@@ -499,6 +499,9 @@ void *buddy_alloc_try(uw bytes, int *busy); /* inline when the lock is free */
 int buddy_free_try(void *p);                /* 1 done, 0 the lock was held */
 void *buddy_reserve_range(void *addr, uw bytes);
 void buddy_release_range(void *addr, uw bytes);
+/* Bytes between a block and the payload buddy_alloc returns.  Not one word:
+ * heap pointers are 8-aligned on a 32-bit word too (ISPTR above). */
+#define FPR_BUDDY_HEADER ((uw)8)
 void buddy_init(void *base, uw size);
 void buddy_tag(void *p, uw tag);            /* charge a block to tag (0: no one) */
 uw buddy_tag_of(void *p);

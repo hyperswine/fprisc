@@ -629,21 +629,21 @@ static uw stack_reserve_at(uw sp, uw bytes) {
    * Round before allocation: a large frame can need more than one doubling.
    * No subtraction, rounding or actor-total calculation may wrap. */
   const uw max = ~(uw)0;
-  if (bytes > max - FPR_STACK_HEADROOM - sizeof(stkseg_t) - 31 || size > (max - sizeof(uw))/2)
+  if (bytes > max - FPR_STACK_HEADROOM - sizeof(stkseg_t) - 31 || size > (max - FPR_BUDDY_HEADER)/2)
     fpr_panic_stack("stack overflow -- reservation exceeds the address range: ", bytes >> 10);
   uw minimum = bytes + FPR_STACK_HEADROOM + sizeof(stkseg_t) + 31;
   uw capacity = 1;
-  while (capacity < size + sizeof(uw)) {
+  while (capacity < size + FPR_BUDDY_HEADER) {
     if (capacity > max/2) fpr_panic_stack("stack overflow -- reservation exceeds the address range: ", bytes >> 10);
     capacity *= 2;
   }
   if (capacity > max/2) fpr_panic_stack("stack overflow -- reservation exceeds the address range: ", bytes >> 10);
   capacity *= 2;
-  while (capacity - sizeof(uw) < minimum) {
+  while (capacity - FPR_BUDDY_HEADER < minimum) {
     if (capacity > max/2) fpr_panic_stack("stack overflow -- reservation exceeds the address range: ", bytes >> 10);
     capacity *= 2;
   }
-  uw want = capacity - sizeof(uw);
+  uw want = capacity - FPR_BUDDY_HEADER;
   if (a->stack_sz > fpr_stack_max || a->stk_total > fpr_stack_max - a->stack_sz ||
       want > fpr_stack_max - a->stack_sz - a->stk_total) {
     h->stk_lo = 0; h->stk_span = ~(uw)0; /* the panic path runs on what is left */
@@ -4898,7 +4898,7 @@ uw fpr_mem_cached_bytes(void) {
     blkcache_t *c = &blk_cache[i];
     fpr_lock(&c->mu);
     for (int o = 0; o < CACHE_ORDERS; o++) bytes += c->n[o] * buddy_order_bytes(o);
-    for (int j = 0; j < c->warm_n; j++) bytes += c->warm_size[j] + STACK_NOTE + sizeof(uw);
+    for (int j = 0; j < c->warm_n; j++) bytes += c->warm_size[j] + STACK_NOTE + FPR_BUDDY_HEADER;
     fpr_unlock(&c->mu);
   }
   return bytes;
@@ -5336,7 +5336,7 @@ void *fpr_charge_sized(void *blk, uw usable) {
   pidpol_t *p = a ? a->pol : 0;
   if (!p || !p->budget || ((uw)p >> (8 * (sizeof(uw) - 1)))) return blk;
   if (!fpr_buddy_uncharge) fpr_buddy_uncharge = pol_uncharge;
-  uw bytes = (usable ? usable : buddy_block_usable_size(blk)) + sizeof(uw); /* the whole block, as it goes home */
+  uw bytes = (usable ? usable : buddy_block_usable_size(blk)) + FPR_BUDDY_HEADER; /* the whole block, as it goes home */
   uw charged = __atomic_load_n(&p->charged, __ATOMIC_RELAXED);
   for (;;) {
     if (charged > p->budget || bytes > p->budget - charged) {
