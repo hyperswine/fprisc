@@ -1,0 +1,243 @@
+{-# LANGUAGE LambdaCase #-}
+{-# OPTIONS_GHC -Wno-missing-export-lists #-}
+
+-- Sol.Main.Statements — statement numbering, result-order/duplicate checks,
+-- transactional escape analysis, realtime escape reporting, and AST helpers.
+
+module Sol.Main.Statements where
+
+import Data.List (isPrefixOf, nub, stripPrefix)
+import qualified Data.Map.Strict as M
+import qualified Data.Set as S
+import Frontend.Parser (immediateMarker, statementResult)
+import qualified Frontend.Traverse as Traverse
+import Sol.Lang
+
+numberEvals :: [STop] -> ([STop], [Name])
+numberEvals tops = (map fst numbered, [n | (_, Just n) <- numbered])
+  where
+    numbered = go (0 :: Int) tops
+    go _ [] = []
+    -- `>! e.` (see Frontend.Parser.evalDecl): an immediate statement. The
+    -- flag travels in the name, so the cached Prepared needs no new field.
+    go i (TEval (SBlock (SBind m [] _ : rest) fin) : more)
+      | m == immediateMarker =
+          let n = "topnow__" ++ show i
+              body = if null rest then fin else SBlock rest fin
+           in (TBind n [] [] body, Just n) : go (i + 1) more
+    go i (TEval e : rest) =
+      let n = "top__" ++ show i
+       in (TBind n [] [] e, Just n) : go (i + 1) rest
+    -- `x = > e.` (Frontend.Parser.resultDecl): statement i runs `e`; `x`
+    -- reads statement i's committed result through its slot
+    go i (TBind x [] [] r : more)
+      | Just (p, e) <- resultBody r =
+          let (sname, body) = case e of
+                SBlock (SBind m [] _ : rest) fin | m == immediateMarker ->
+                  ("topnow__" ++ show i, if null rest then fin else SBlock rest fin)
+                _ -> ("top__" ++ show i, e)
+              slot = SApp (SApp (SVar statementResult) (SInt (fromIntegral i))) (SLam [p] e)
+           in (TBind sname [] [] body, Just sname) : (TBind x [] [] slot, Nothing) : go (i + 1) more
+    go i (t : rest) = (t, Nothing) : go i rest
+
+-- the body of a `x = > e.` definition: its thunk parameter and statement
+resultBody :: SExpr -> Maybe (Name, SExpr)
+resultBody r = case unmarkS r of
+  SApp f (SLam [p] e) | SApp g _ <- unmarkS f, SVar h <- unmarkS g, h == statementResult -> Just (p, e)
+  _ -> Nothing
+  where
+    unmarkS (SMark _ x) = unmarkS x
+    unmarkS x = x
+
+-- the statement results a program defines: name -> statement index
+statementResults' :: [STop] -> M.Map Name Int
+statementResults' tops = M.fromList
+  [ (x, i) | TBind x [] [] r <- tops, Just _ <- [resultBody r]
+  , SApp f _ <- [r], SApp _ (SInt k) <- [f], let i = fromIntegral k, i >= 0 ]
+
+-- Discipline for statement results: only a statement may read one, and only
+-- a statement after the one that binds it. A definition that read one would
+-- stop being a pure function of its arguments.
+resultOrderErrors :: [STop] -> M.Map Name Int -> [String]
+resultOrderErrors tops results =
+  [ "`" ++ d ++ "` reads statement result `" ++ x ++ "`: only a statement may read one (pass it as an argument)"
+  | t@(TBind d _ _ _) <- tops, statementIndex d == Nothing, not (d `M.member` results)
+  , x <- topFree t, x `M.member` results ]
+  ++
+  [ statementLabel d ++ " reads `" ++ x ++ "`, which statement " ++ show (j + 1) ++ " binds: a statement may read only results bound before it"
+  | t@(TBind d _ _ _) <- tops, Just k <- [statementIndex d]
+  , x <- topFree t, Just j <- [M.lookup x results], j >= k ]
+
+-- A statement result is one value: a second `x = > e.` (or any other
+-- definition of `x`) would otherwise read as another clause of `x`, the first
+-- one silently winning while the second statement still runs.
+resultDuplicateErrors :: [STop] -> M.Map Name Int -> [String]
+resultDuplicateErrors tops results =
+  [ "statement result `" ++ x ++ "` is bound " ++ show n ++ " times: a result name may be bound once"
+  | x <- M.keys results
+  , let n = length [() | TBind d _ _ _ <- tops, d == x], n > 1 ]
+
+-- the names a definition refers to that it does not bind itself
+topFree :: STop -> [Name]
+topFree (TBind _ ps gs e) =
+  let bound = S.fromList (concatMap Traverse.patVars ps ++ concat [Traverse.patVars p | GPat p _ <- gs])
+   in nub [v | v <- concatMap Traverse.sFree (e : guardExprs gs), not (v `S.member` bound)]
+topFree t = nub (topVars t)
+
+-- the index of a numbered statement
+statementIndex :: Name -> Maybe Int
+statementIndex n = case (stripPrefix "top__" n, stripPrefix "topnow__" n) of
+  (Just k, _) -> Just (read k)
+  (_, Just k) -> Just (read k)
+  _ -> Nothing
+
+-- a `>!` statement's entry name (numberEvals)
+isImmediateStatement :: Name -> Bool
+isImmediateStatement = isPrefixOf "topnow__"
+
+-- Every operation that acts on the world outside the statement's
+-- transaction: the prelude's five Now wrappers and the HAL primitives that
+-- go through markEscape / guardImmediate / direct / fileImmediate (Sol.Hal).
+-- A transactional `>` statement may not reach any of them; a `>!` may.
+immediateOperations :: S.Set Name
+immediateOperations = S.fromList (realtimeNames ++
+  [ "Env.set", "Env.unset", "Fs.copyNow", "Fs.copyPublishNow", "Fs.renameNow", "IO.readLine"
+  , "Stream.stdin", "Stream.openRead", "Stream.openWrite", "Stream.readChunk", "Stream.readLine"
+  , "Stream.readCsv", "Stream.writeChunk", "Sha256.stream", "Http.request", "Http.download"
+  , "Proc.runNow", "Proc.streamNow", "Proc.inheritNow", "Proc.pipeline", "Proc.start"
+  , "NativeGit.push", "NativeGit.commitNow"
+  , "Serial.open", "Serial.write", "Serial.read", "Serial.expect", "Serial.close"
+  , "Child.open", "Child.write", "Child.read", "Child.expect", "Child.wait", "Child.kill"
+  -- the IO constructors behind the Now wrappers: `write p (NowSet s)` is writeNow
+  , "Now", "NowSet", "NowAdd", "NowSh", "NowLine" ])
+
+-- For each transactional statement (and a zero-arg `main` run as one), the
+-- immediate operations it can reach through top-level references. A
+-- statement that reaches one must be written `>!`; the check runs before
+-- anything executes, so no statement of a refused script has run.
+transactionalEscapes :: [STop] -> [Name] -> [(Name, [Name])]
+transactionalEscapes tops roots =
+  [ (r, found) | r <- roots, not (isImmediateStatement r)
+  , let found = S.toList (S.intersection immediateOperations (reach r)), not (null found) ]
+  where
+    refs = M.fromListWith (++) ([(n, topVars t) | t@(TBind n _ _ _) <- tops] ++ [(n, topVars t) | t@(TStruct n _ _) <- tops])
+    -- the Now wrappers are leaves: reaching one is the use; so is a statement
+    -- result, which reads a committed value and does not run its statement
+    results = statementResults' tops
+    reach r = grow (S.singleton r) [r]
+    grow seen [] = seen
+    grow seen (n : rest)
+      | n `S.member` immediateOperations || n `M.member` results = grow seen rest
+      | otherwise =
+          let next = [m | m <- M.findWithDefault [] n refs, not (m `S.member` seen)]
+           in grow (foldr S.insert seen next) (next ++ rest)
+
+-- "statement 3 (`>`)" for a diagnostic
+statementLabel :: Name -> String
+statementLabel n
+  | Just k <- stripPrefix "top__" n = "statement " ++ show ((read k :: Int) + 1) ++ " (`>`)"
+  | Just k <- stripPrefix "topnow__" n = "statement " ++ show ((read k :: Int) + 1) ++ " (`>!`)"
+  | otherwise = "`" ++ n ++ "` (run as a transactional statement)"
+
+-- ---- realtime escape reporting --------------------------------------------
+
+realtimeNames :: [Name]
+realtimeNames = ["readNow", "writeNow", "appendNow", "shNow", "readLineNow"]
+
+rtWhy :: Name -> String
+rtWhy "readNow" = "re-reads the disk, not snapshotted, not validated at commit (transactional: readPath)"
+rtWhy "writeNow" = "hits the disk before commit and survives a rollback (transactional: writePath)"
+rtWhy "appendNow" = "appends before commit and survives a rollback (transactional: writePath)"
+rtWhy "shNow" = "streams a command live; guarded retry stops on a later conflict (deferred: shq)"
+rtWhy "readLineNow" = "reads stdin now; guarded retry stops on a later conflict (snapshot: input)"
+rtWhy n = n
+
+-- Count realtime uses in code this run can actually REACH.
+--
+-- Reachability matters because `use` splices a whole module in: a library
+-- with one realtime helper would otherwise make every importer report an
+-- escape it never performs, and a warning you learn to ignore is worse than
+-- no warning. Roots are the `>` statements plus a zero-arg `main`; from
+-- there we follow references. The five prelude wrappers that DEFINE the
+-- escapes are not themselves counted as uses.
+scanRealtime :: [STop] -> M.Map Name Int
+scanRealtime tops =
+  M.filterWithKey (\k _ -> k `elem` realtimeNames) $
+    M.fromListWith (+) [(n, 1 :: Int) | (owner, n) <- uses, owner `S.member` live]
+  where
+    -- name -> body references, for every binding
+    refs = M.fromListWith (++) [(n, topVars t) | t@(TBind n _ _ _) <- tops]
+    structRefs = M.fromListWith (++) [(n, topVars t) | t@(TStruct n _ _) <- tops]
+    allRefs = M.unionWith (++) refs structRefs
+    rootNames = concat [topVars t | t@(TEval _) <- tops] ++ ["main"]
+    live = S.insert "<eval>" (grow (S.fromList rootNames) rootNames)
+    grow seen [] = seen
+    grow seen (n : rest) =
+      let next = [m | m <- M.findWithDefault [] n allRefs, not (m `S.member` seen)]
+       in grow (foldr S.insert seen next) (next ++ rest)
+    -- (enclosing binding, referenced name); `> ...` bodies are always live
+    uses =
+      [("<eval>", n) | t@(TEval _) <- tops, n <- topVars t]
+        ++ [ (owner, n)
+             | t <- tops,
+               Just owner <- [ownerOf t],
+               not (owner `elem` realtimeNames),
+               n <- topVars t
+           ]
+    ownerOf (TBind n _ _ _) = Just n
+    ownerOf (TStruct n _ _) = Just n
+    ownerOf _ = Nothing
+
+topVars :: STop -> [Name]
+topVars (TBind _ _ gs e) = concatMap exprVars (e : guardExprs gs)
+topVars (TEval e) = exprVars e
+topVars (TStruct _ _ fs) = concatMap (exprVars . snd) fs
+topVars _ = []
+
+exprVars :: SExpr -> [Name]
+exprVars = go
+  where
+    go (SMark _ e) = go e
+    go (SVar n) = [n]
+    go (SApp a b) = go a ++ go b
+    go (SLam _ b) = go b
+    go (SBlock ss b) = concatMap stmt ss ++ go b
+    go (SCase s alts) = go s ++ concatMap (go . snd) alts
+    go (SBin _ a b) = go a ++ go b
+    go (SProj e _) = go e
+    go (SRec fs) = concatMap (go . snd) fs
+    go (SUpd e fs) = go e ++ concatMap (go . snd) fs
+    go (STup es) = concatMap go es
+    go (SList es) = concatMap go es
+    go (SStrI segs) = concat [go e | SegExpr e <- segs]
+    go _ = []
+    stmt (SBind _ _ e) = go e
+    stmt (SBindPat _ e) = go e
+
+-- Incremental REPL command parsing (formerly Sol.Main)
+appendCommand :: Int -> [STop] -> [STop] -> [STop]
+appendCommand offset accepted = (accepted ++) . map shiftTop
+  where
+    shift = transformE (\_ -> \case SMark n e -> SMark (offset + n) e; e -> e) S.empty
+    shiftTop = \case
+      TBind n ps gs e -> TBind n ps (map (mapGuardE shift) gs) (shift e)
+      TEval e -> TEval (shift e)
+      TStruct n ss fs -> TStruct n ss [(f, shift e) | (f, e) <- fs]
+      TSig n ty pre -> TSig n ty [fmap (\(v, e) -> (v, shift e)) p | p <- pre]
+      t -> t
+
+-- F64/F32 operator sites resolve to F64.+ ... (native's float prims); Sol's
+-- VM runs floats with its ordinary operators, so they lower to those
+plainFloatOps :: STop -> STop
+plainFloatOps t = case t of
+  TBind n ps g b -> TBind n ps [case x of GBool e -> GBool (fe e); GPat p e -> GPat p (fe e) | x <- g] (fe b)
+  TEval e -> TEval (fe e)
+  TStruct n sigs fs -> TStruct n sigs [(f, fe e) | (f, e) <- fs]
+  other -> other
+  where
+    fe = Traverse.transformE (\_ e -> case e of
+      SBin op a b | Just o <- floatOp op -> SBin o a b
+      _ -> e) S.empty
+    floatOp op = case break (== '.') op of
+      (w, '.' : o) | w `elem` ["F64", "F32"], o `elem` ["+", "-", "*", "/", "<", "<=", ">", ">=", "==", "!="] -> Just o
+      _ -> Nothing

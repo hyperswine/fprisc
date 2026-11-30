@@ -152,7 +152,7 @@ The 16 benchmarks: no rewrite fires, and the instruction counts are within 0.1% 
 - No new traps: the key and TEST are effect-free, the key is evaluated only
   when the list is not empty, and the table is a MutMap (no capacity limit).
 - Safety: std/keyedlist is on the allow-list (`compiler/Safety.hs`,
-  [2026-10-15-SAFETY-ALLOW-LIST-REVIEW.md](2026-10-15-SAFETY-ALLOW-LIST-REVIEW.md)).
+  [2026-10-15-SAFETY-ALLOW-LIST-REVIEW.md](archive/2026-10-15-SAFETY-ALLOW-LIST-REVIEW.md)).
   It has no `unsafe` functions, and its one recursion carries a measure.
   Because the compiler adds it to programs, it must never be why a safe
   program is refused.

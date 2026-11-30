@@ -3,7 +3,7 @@
 Date: 2026-11-08.
 Kind: delivery record for the readline half of the REPL polish proposed
 after [the error-path fix](2026-11-08-SOL-REPL-ERROR-PATH.md), completing
-the REPL items from the [speed record](2026-10-30-SOL-REPL-SPEED.md)
+the REPL items from the [speed record](archive/2026-10-30-SOL-REPL-SPEED.md)
 except Approach A (still deferred). Host: macOS arm64 (darwin 27.2.0),
 GHC 9.8.2, haskeline 0.8.2.1 (a GHC boot package — no new downloads).
 

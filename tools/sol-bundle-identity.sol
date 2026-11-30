@@ -24,7 +24,7 @@ metadata bundle id version runner system machine named names =
     "  \"bundle_id\": {quote id},","  \"binary_sha256\": {quote runner},","  \"source_sha256\": {hashes},",
     "  \"host\": \{","    \"system\": {quote system},","    \"machine\": {quote machine}","  },",
     "  \"libraries\": [","    \"core\",","    \"std\",","    \"sol\"","  ],",
-    "  \"dependencies\": \"See docs/2026-10-29-SOL-INSTALLATION.md\"","}",""];
+    "  \"dependencies\": \"See docs/archive/2026-10-29-SOL-INSTALLATION.md\"","}",""];
   _ = writePath "{bundle}/source/bundle-source.json" source;
   writePath "{bundle}/manifest.json" manifest.
 # Sort hex-encoded UTF-8 keys in the C locale. The space delimiter sorts

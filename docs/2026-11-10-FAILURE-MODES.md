@@ -75,10 +75,10 @@ The seven remaining questions of the previous revision are answered as
 Most of the machinery this audit wants is already in the tree. The gaps are
 in reach and consistency, not in mechanism.
 
-- **Int overflow traps by default** on native ([2026-10-12-INT-OVERFLOW.md](2026-10-12-INT-OVERFLOW.md)):
+- **Int overflow traps by default** on native ([2026-10-12-INT-OVERFLOW.md](archive/2026-10-12-INT-OVERFLOW.md)):
   `+ - * /` and negation check the 63-bit fit in the C primitives, the inline
   fast paths, the vector kernels and the NEON lanes. `I64` is the type that
-  wraps; `I32` wraps too ([2026-10-12-MEMORY-I32-REFINEMENTS.md](2026-10-12-MEMORY-I32-REFINEMENTS.md)).
+  wraps; `I32` wraps too ([2026-10-12-MEMORY-I32-REFINEMENTS.md](archive/2026-10-12-MEMORY-I32-REFINEMENTS.md)).
 - **Preconditions in signatures exist** (`compiler/Precond.hs`):
   `d : Int -> (y : Int | y != 0) -> Int`. The predicate fragment is
   comparisons over `+ - *` of variables and literals, with `and2`/`or2`.
@@ -91,16 +91,16 @@ in reach and consistency, not in mechanism.
   counted, but an undischarged divisor falls back on the runtime trap rather
   than a blamed check (`BuiltinTrap`). `FPR_PRECOND_NOTES=1 fpr compile ...`
   prints every obligation; the summary line always prints.
-- **Interval discharge** ([2026-10-28-INTERVAL-DISCHARGE.md](2026-10-28-INTERVAL-DISCHARGE.md),
+- **Interval discharge** ([2026-10-28-INTERVAL-DISCHARGE.md](archive/2026-10-28-INTERVAL-DISCHARGE.md),
   [2026-11-03-BUILTIN-TYPE-SPEC-AND-INTERVAL.md](2026-11-03-BUILTIN-TYPE-SPEC-AND-INTERVAL.md),
-  [2026-10-31-STRING-SCAN-RANGES.md](2026-10-31-STRING-SCAN-RANGES.md)) removes overflow checks on
+  [2026-10-31-STRING-SCAN-RANGES.md](archive/2026-10-31-STRING-SCAN-RANGES.md)) removes overflow checks on
   `i + 1` under `i < n`, threads guards decided by dominating facts, and has
   loop-induction and `strlen >= 0` facts. It works on machine IR, inside one
   function; the INTERVAL page names `Precond` as the place for caller facts.
 - **std already prefers `Option`/`Result` for absence and failure**:
   `L.head`, `L.tail`, `L.last`, `L.get`, `L.minimum`, `M.get`, `S.indexOf`
   answer `Option`; `S.toInt`, `I64.toInt`, `I32.toInt`, `wireInt` answer
-  `Result`. The 2026-10-11 [edge battery](2026-10-11-EDGE-CASES.md) fixed the
+  `Result`. The 2026-10-11 [edge battery](archive/2026-10-11-EDGE-CASES.md) fixed the
   wrapping parse, `chr` range, `Sys.exit` range, SIGPIPE and the HTTP bounds.
 - **The semantic policy** ([2026-11-07-PIPELINE-SEMANTIC-POLICY.md](2026-11-07-PIPELINE-SEMANTIC-POLICY.md))
   already classes `Int` `+ - *`, `/`, indexing and allocation as trapping
@@ -171,8 +171,8 @@ M a few days, L a week or more; estimates), and the pipeline phase from
 | `BITSHIFTL 1 (-1)` | V: `BITSHIFTL: shift must be 0..63` | n/a | no | Precondition `(k : Int | k >= 0 and k < 63)` so it can be discharged | S | P1 |
 | `I64` `*` past 64 bits | V: wraps (`-4`) | n/a | by design | Keep (I64's contract) | - | - |
 | `I64 / 0`, `I32 / 0` | V: `I64: division by zero`, `I32: division by zero` | n/a | no | **Decided (D9):** same `b != 0` precondition as `Int` | S | P1 |
-| `I64.min / -1`, `I32.min / -1` | D: named panic `I64: division overflow (INT64_MIN / -1)`, `I32: division overflow (INT32_MIN / -1)` ([I64](2026-10-05-I64.md), [I32](2026-10-18-I32.md)); the corresponding remainder is 0 | n/a | no | **Decided (D9, 2026-11-10):** wrap, no panic. `min / -1 == min` and `quot min -1 == min` (two's-complement wrap, matching ARM/RISC-V `sdiv`; x86-64 `idiv` faults, so codegen must special-case divisor `-1`). `min % -1 == 0` and `rem min -1 == 0`. Same in the Sol interpreter and JIT. This replaces the existing named panic. | S | std + backend |
-| `I64` `%` / `/` of ordinary negative values | D: `/` truncates, `%` has the dividend's sign ([I64](2026-10-05-I64.md), [I32](2026-10-18-I32.md)) | n/a | surprising relative to `Int` after D5/D8 | **Decided (D9):** `/` and `%` are floored on `I64`/`I32` too (`(-7 : I64) / 2 == -4`, `(-7 : I64) % 2 == 1`). `I64.quot`/`I64.rem` and `I32.quot`/`I32.rem` keep the hardware truncated results | S | std + backend |
+| `I64.min / -1`, `I32.min / -1` | D: named panic `I64: division overflow (INT64_MIN / -1)`, `I32: division overflow (INT32_MIN / -1)` ([I64](archive/2026-10-05-I64.md), [I32](archive/2026-10-18-I32.md)); the corresponding remainder is 0 | n/a | no | **Decided (D9, 2026-11-10):** wrap, no panic. `min / -1 == min` and `quot min -1 == min` (two's-complement wrap, matching ARM/RISC-V `sdiv`; x86-64 `idiv` faults, so codegen must special-case divisor `-1`). `min % -1 == 0` and `rem min -1 == 0`. Same in the Sol interpreter and JIT. This replaces the existing named panic. | S | std + backend |
+| `I64` `%` / `/` of ordinary negative values | D: `/` truncates, `%` has the dividend's sign ([I64](archive/2026-10-05-I64.md), [I32](archive/2026-10-18-I32.md)) | n/a | surprising relative to `Int` after D5/D8 | **Decided (D9):** `/` and `%` are floored on `I64`/`I32` too (`(-7 : I64) / 2 == -4`, `(-7 : I64) % 2 == 1`). `I64.quot`/`I64.rem` and `I32.quot`/`I32.rem` keep the hardware truncated results | S | std + backend |
 | `I64.toInt` too big | V: `Err I64.toInt: does not fit an Int (63 bits)` | n/a | no | With exact `Int` (D6) this becomes total: every `I64`/`I32` value is an `Int` (a value past 63 bits is a bignum). Today's `Result` form goes away | with D6 | - |
 | `I32.ofInt intMax`, `I64.ofInt` of a value past 64 bits | V: `I32.ofInt intMax` is `-1` (low 32 bits); today every `Int` fits `I64.ofInt` | n/a | **yes, by design** (MEMORY-I32 page) | **Decided (D7):** `I32.ofInt : Int -> Option I32`, `I64.ofInt : Int -> Option I64`; `None` out of range (`I32.ofInt 2147483648 == None`; today's `intMax` case becomes `None`). No implicit wrapping | S | - |
 | A64/RV64 inline checks, NEON lanes | D: same traps (INT-OVERFLOW page); RVV Int kernels decline Int bodies | - | U here | Run `tests/base/intovf.fpr` under QEMU in CI legs that have it | - | P0 |
@@ -580,7 +580,7 @@ signatures: [D8](#d8--is-floored-division), [D9](#d9--and--on-i64i32-are-floored
   JIT agree. This replaces the existing named panic
   `I64: division overflow (INT64_MIN / -1)` /
   `I32: division overflow (INT32_MIN / -1)`
-  ([I64](2026-10-05-I64.md), [I32](2026-10-18-I32.md)). Details,
+  ([I64](archive/2026-10-05-I64.md), [I32](archive/2026-10-18-I32.md)). Details,
   examples and the tests and docs to change:
   [D9](#d9--and--on-i64i32-are-floored-too).
 
@@ -894,8 +894,8 @@ and the Sol JIT give the same answers; there is no panic on any backend.
 This replaces the existing named panic
 `I64: division overflow (INT64_MIN / -1)` /
 `I32: division overflow (INT32_MIN / -1)`, documented in
-[2026-10-05-I64.md](2026-10-05-I64.md) and
-[2026-10-18-I32.md](2026-10-18-I32.md) and implemented in
+[2026-10-05-I64.md](archive/2026-10-05-I64.md) and
+[2026-10-18-I32.md](archive/2026-10-18-I32.md) and implemented in
 `runtime/runtime.c` (`i64_div`) and `runtime/i32.c` (`divs`). The
 implementation work (order item 18) updates those primitives and the
 tests and docs that still assert the panic:

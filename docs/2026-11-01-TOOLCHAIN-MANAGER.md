@@ -5,7 +5,7 @@ Status: original proposal, 1 November 2026. Managers were subsequently
 [review fixes and current contracts](2026-11-02-PACKAGING-CONTRACT-FIXES.md)
 supersede the signing, version and receipt details below. It changes how
 roadmap steps 1 and 5 of the
-[installed toolchain roadmap](2026-10-30-INSTALLED-TOOLCHAIN-ROADMAP.md) are
+[installed toolchain roadmap](archive/2026-10-30-INSTALLED-TOOLCHAIN-ROADMAP.md) are
 delivered. Steps 2 to 4 are unchanged. The QOS side, which also covers making
 the app-side HAL a black box, is in QOS
 `docs/2026-11-01-SDK-PROCESS-APPS.md`.
@@ -79,7 +79,7 @@ For each command, the launcher picks the version in this order:
    ```
 
    - **Compatible** (`"0.12.0"`). This is what `fpr.toml` already means
-     ([project workflow](2026-10-31-PROJECT-WORKFLOW.md)): the oldest
+     ([project workflow](archive/2026-10-31-PROJECT-WORKFLOW.md)): the oldest
      compatible version in the same series. The launcher runs the newest
      *installed* version in that series that is not older than the pin.
    - **Exact** (`"=0.12.3"`). The launcher runs exactly that version.

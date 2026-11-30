@@ -9,7 +9,7 @@ compiled languages, says which of it the existing documents already identify,
 and places each item in the [pipeline refactoring roadmap](2026-11-07-PIPELINE-REFACTORING-ROADMAP.md)
 (P0-P7). It does not replace that roadmap, the [fixed-costs proposal](2026-11-06-FIXED-COSTS-PROPOSAL.md),
 the [unboxing proposal](2026-11-01-UNBOXING-ZERO-OVERHEAD-PROPOSAL.md) or the
-[cost-sized regions proposal](2026-10-23-COST-SIZED-REGIONS.md); it links them
+[cost-sized regions proposal](archive/2026-10-23-COST-SIZED-REGIONS.md); it links them
 and records only what they do not already say.
 
 The constraints are unchanged: the high-level FP style stays, values are
@@ -22,7 +22,7 @@ be several times slower than its peers.
 
 - **Memory reclamation is the largest gap, and the documents do not cover the
   case that hurts.** Loop regions decline any loop whose state is a `List`,
-  `String` or recursive type ([stage 2 rule](2026-10-24-REGIONS-STAGE2.md)),
+  `String` or recursive type ([stage 2 rule](archive/2026-10-24-REGIONS-STAGE2.md)),
   which is exactly the state of typical application loops. Their garbage lives
   until exit: 0.6-3.7 GB of RSS on the application workloads below, and 16-58%
   of wall time in the kernel. This is a reliability problem as well as a speed
@@ -116,21 +116,21 @@ trees 2.68; [reference audit](2026-11-08-PIPELINE-REFERENCE-AUDIT.md)).
 
 | Item | Already in docs? | Where | Gap |
 |---|---|---|---|
-| 1. No reclamation for loops over unbounded persistent state | **Partial** | [Live memory](2026-10-02-LIVE-MEMORY.md) (nothing frees outside a boundary); [cost-sized regions](2026-10-23-COST-SIZED-REGIONS.md) (model, "Plain functions", open problems); [stage 2](2026-10-24-REGIONS-STAGE2.md) (List/String/Tree state declines a loop, "the right answer"); [loops and calls](2026-10-25-REGIONS-LOOPS-CALLS.md) | Treated as correct-by-design. No document measures its application-level cost (GB of RSS, sys time) or names a mechanism for it. In-place reuse is listed as staying but is scoped to local fresh constructors ([reuse](2026-10-20-REUSE-AND-PIPELINE-ROADMAP.md), [consuming workers](2026-10-20-CONSUMING-WORKERS.md)). Base ARC (Proposal B of [memory/I32](2026-10-12-MEMORY-I32-REFINEMENTS.md)) was replaced by regions on 23 October. |
-| 1a. RSS as a reliability bound for applications | **No** | [Memory/I32](2026-10-12-MEMORY-I32-REFINEMENTS.md) has soak tests for services, not for batch programs | No RSS gate on any batch or app workload |
+| 1. No reclamation for loops over unbounded persistent state | **Partial** | [Live memory](archive/2026-10-02-LIVE-MEMORY.md) (nothing frees outside a boundary); [cost-sized regions](archive/2026-10-23-COST-SIZED-REGIONS.md) (model, "Plain functions", open problems); [stage 2](archive/2026-10-24-REGIONS-STAGE2.md) (List/String/Tree state declines a loop, "the right answer"); [loops and calls](archive/2026-10-25-REGIONS-LOOPS-CALLS.md) | Treated as correct-by-design. No document measures its application-level cost (GB of RSS, sys time) or names a mechanism for it. In-place reuse is listed as staying but is scoped to local fresh constructors ([reuse](archive/2026-10-20-REUSE-AND-PIPELINE-ROADMAP.md), [consuming workers](archive/2026-10-20-CONSUMING-WORKERS.md)). Base ARC (Proposal B of [memory/I32](archive/2026-10-12-MEMORY-I32-REFINEMENTS.md)) was replaced by regions on 23 October. |
+| 1a. RSS as a reliability bound for applications | **No** | [Memory/I32](archive/2026-10-12-MEMORY-I32-REFINEMENTS.md) has soak tests for services, not for batch programs | No RSS gate on any batch or app workload |
 | 2. Boxing: Option/Result/tuple returns, cells, generic code | **Yes** | [Unboxing proposal](2026-11-01-UNBOXING-ZERO-OVERHEAD-PROPOSAL.md) A1/A2/C1/C2 and 2 November decisions; [zero-overhead checkpoint](2026-11-03-ZERO-OVERHEAD-ROADMAP-CHECKPOINT.md) items 3-4; [e138e65](2026-11-06-PERFORMANCE-AT-E138E65.md) step 3; pipeline P3 | Ordered for micro rows only. `toInt` results, map values as tuples and per-piece strings in app code are not named. |
 | 2a. String pieces (`split`/`lines`/`words` allocate a string each) | **No** | - | No slice/view proposal; interacts with region copy-out and message copy |
 | 3a. No mutable hash map | **No** | - | Not mentioned anywhere in `docs/` |
 | 3b. `Map.update` walks twice | **No** | - | - |
-| 3c. Sort is a list merge sort | **Partial** | [Std plan](2026-09-16-STD-PLAN.md) ("a certified merge sort, `n log n` stated") | No array-backed or C sort, no `Vec.sortWith` |
+| 3c. Sort is a list merge sort | **Partial** | [Std plan](archive/2026-09-16-STD-PLAN.md) ("a certified merge sort, `n log n` stated") | No array-backed or C sort, no `Vec.sortWith` |
 | 3d. HAMT / `HashMap` | **No** | - | Needs an immutable small-array primitive and `Int` popcount |
-| 3e. Ownership holes block in-place structures | **Partial** | [Linear ownership gaps](2026-10-17-LINEAR-OWNERSHIP-GAPS.md), `tools/audit_linear_ownership.py` | Four probes still accepted; not linked to a mutable map, and the audit is outside CI |
+| 3e. Ownership holes block in-place structures | **Partial** | [Linear ownership gaps](archive/2026-10-17-LINEAR-OWNERSHIP-GAPS.md), `tools/audit_linear_ownership.py` | Four probes still accepted; not linked to a mutable map, and the audit is outside CI |
 | 3f. `--list-as-vec` / array-backed `List` | **Yes (rejected as default)** | Unboxing proposal B4, B5, B6 (proof-gated flat lists) | Nothing new; recorded as a non-goal below |
 | 4a. Fuel ticks | **Yes** | [Tick batch](2026-11-02-TICK-BATCH.md), [fixed costs](2026-11-06-FIXED-COSTS-PROPOSAL.md) 4 and 4b, P6 | Register fuel and chunked fuel both open |
 | 4b. Tagged Int in loops | **Yes** | Fixed costs 2 ("keep a loop-carried Int untagged"); P5 "unboxed loop-carried values"; unboxing C2 | - |
-| 4c. Bounds/overflow checks | **Yes** | Fixed costs 2-3; [string scan ranges](2026-10-31-STRING-SCAN-RANGES.md); [interval discharge](2026-10-28-INTERVAL-DISCHARGE.md); P5 range-driven discharge with P1 summaries | - |
-| 5. Instruction selection, registers, inlining | **Yes** | Fixed costs 1; [register allocation](2026-10-19-REGISTER-ALLOCATION.md), [register pressure](2026-10-27-REGISTER-PRESSURE.md); [next steps 5](2026-10-31-PERFORMANCE-AND-PREDICTABILITY-NEXT.md) (inlining by benefit); P4/P5 | Not tied to app workloads (records/treemap call comparators through closures) |
-| Inherent costs (fuel, safety checks, persistence, reclamation work) | **Partial** | [Next steps](2026-10-31-PERFORMANCE-AND-PREDICTABILITY-NEXT.md), "Structural constraints" and "Performance expectations" | No stated budget for what they may cost |
+| 4c. Bounds/overflow checks | **Yes** | Fixed costs 2-3; [string scan ranges](archive/2026-10-31-STRING-SCAN-RANGES.md); [interval discharge](archive/2026-10-28-INTERVAL-DISCHARGE.md); P5 range-driven discharge with P1 summaries | - |
+| 5. Instruction selection, registers, inlining | **Yes** | Fixed costs 1; [register allocation](archive/2026-10-19-REGISTER-ALLOCATION.md), [register pressure](archive/2026-10-27-REGISTER-PRESSURE.md); [next steps 5](archive/2026-10-31-PERFORMANCE-AND-PREDICTABILITY-NEXT.md) (inlining by benefit); P4/P5 | Not tied to app workloads (records/treemap call comparators through closures) |
+| Inherent costs (fuel, safety checks, persistence, reclamation work) | **Partial** | [Next steps](archive/2026-10-31-PERFORMANCE-AND-PREDICTABILITY-NEXT.md), "Structural constraints" and "Performance expectations" | No stated budget for what they may cost |
 | Targets (near C on numeric/array, 1.5-3x on allocating FP code) | **Partial** | Next steps "Performance expectations" (hypotheses, "not release gates"); reference audit (micro targets vs checked C) | No application-level target |
 
 ## Priorities
@@ -212,7 +212,7 @@ The candidate mechanisms, decided as (a) then (b) on 11 November 2026:
   escape/uniqueness facts and P3's ownership plan.
 - **(b) Regions with copy-out for unbounded state**: lift stage 2's rule for
   loops whose state is a list or tree, copying live state at a slab boundary
-  (the generational path from [follow-ups](2026-10-27-FOLLOWUPS.md) generalised
+  (the generational path from [follow-ups](archive/2026-10-27-FOLLOWUPS.md) generalised
   beyond receive turns). Copy cost is proportional to live state per cycle;
   the measured `Sys.loop` variant of sim bounded memory to 13 MB but took 1.5x
   longer.

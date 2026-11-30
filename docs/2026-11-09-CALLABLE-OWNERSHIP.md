@@ -5,7 +5,7 @@ Implemented locally, 9 November 2026, on `fix/ownership-closure-pap-holes`
 [performance priorities](2026-11-09-PERFORMANCE-PRIORITIES.md): close the four
 ownership probes that `tools/audit_linear_ownership.py` still accepted at
 `bc11824`, and gate CI on the audit. It is item 3 of the
-[ownership corrections' next work](2026-10-17-OWNERSHIP-CORRECTIONS.md#next-compiler-work).
+[ownership corrections' next work](archive/2026-10-17-OWNERSHIP-CORRECTIONS.md#next-compiler-work).
 
 ## The rule
 

@@ -22,7 +22,7 @@ not judged). **Method:** a source reading of the module tree, both compile
 drivers, the cache family, the Sol runtime modules and the repo layout,
 with call sites read rather than inferred from names. Nothing was built,
 profiled or benchmarked. This page deliberately does NOT repeat the
-[repeated-work findings](2026-10-28-REDUNDANT-WORK-REVIEW.md) (performance
+[repeated-work findings](archive/2026-10-28-REDUNDANT-WORK-REVIEW.md) (performance
 redundancy, findings there stand) or the performance records; this page is
 about *structure*: redundancy, layering, and features that feel bolted on.
 

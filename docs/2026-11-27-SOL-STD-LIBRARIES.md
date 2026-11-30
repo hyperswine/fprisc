@@ -120,7 +120,7 @@ command line and exit statuses. `examples.sol` runs it with its own Sol.
   found no device. `examples.sol` now passes `--ftdi-serial`, taken from the
   board's UART name.
 - `std/jsondoc` is on the safety allow-list with a line in
-  [the review](2026-10-15-SAFETY-ALLOW-LIST-REVIEW.md);
+  [the review](archive/2026-10-15-SAFETY-ALLOW-LIST-REVIEW.md);
   `tools/sol-library-capabilities.json` lists it and `std/test` as hosted.
 
 ## Runs

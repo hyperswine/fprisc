@@ -36,7 +36,7 @@ file suffixes; a clause applies to both unless it says which.
   unknown callable group snapshots its head/arguments before native `applyN`.
   Logical foreign signatures do not establish runtime arity. Sol retains its
   existing curried bytecode application behavior. See
-  [native call staging](2026-10-25-TYPED-CALL-STAGING.md). (today)
+  [native call staging](archive/2026-10-25-TYPED-CALL-STAGING.md). (today)
   `[test: tests/check_typed_staging.py, tests/TypedStaging.hs]`
 - Blocks: `x = e; body` binds then continues.  Every statement in a
   block BINDS -- a bare effect before `;` is a parse error; discard
@@ -272,7 +272,7 @@ file suffixes; a clause applies to both unless it says which.
   is immediate and requires aggregate success; pending effects fence starts.
   Text process APIs cap each channel at 1 MiB; durable receipts have aggregate
   admission and retain the at-least-once crash window. See
-  [Phase 3](2026-10-29-SOL-PROCESS-PHASE3.md). (today)
+  [Phase 3](archive/2026-10-29-SOL-PROCESS-PHASE3.md). (today)
   `[test: tools/sol-pipeline-check.py, tools/sol-effects-check.py]`
 - `.sol` immutable Bytes are exact octets, distinct from String/BStr. Indexes
   and slices are zero-based and checked. UTF-8 encode/decode is explicit;
@@ -310,14 +310,14 @@ file suffixes; a clause applies to both unless it says which.
   Stream folds mark the actual read as external work even if opening the reader
   was inside a replay assertion. CLI/config modules preserve raw tokens, use
   explicit environment overrides and typed schema errors. See
-  [Phase 4](2026-10-29-SOL-LIBRARIES-PHASE4.md). (today)
+  [Phase 4](archive/2026-10-29-SOL-LIBRARIES-PHASE4.md). (today)
   `[test: tools/sol-format-check.py, tools/sol-cli-config-check.py, tools/sol-retry-policy-check.py]`
 - `.sol` HTTP uses linked libcurl in an owned isolated worker; no curl executable
   is needed. Requests have explicit deadlines, header/body budgets, validated
   TLS/hostname checks and redirect policy. Bounded capture preserves non-2xx
   responses; streamed file downloads publish only a fully received 2xx body.
   Immediate external-effect policy applies, including guarded conflict refusal
-  and cancellation cleanup. See [HTTP](2026-10-29-SOL-HTTP.md). (today)
+  and cancellation cleanup. See [HTTP](archive/2026-10-29-SOL-HTTP.md). (today)
   `[test: tools/sol-http-check.py]`
 
 ### 10. Actors and messages
@@ -460,6 +460,6 @@ transitive package identities. New journals live in a private writable state
 root rather than beside source; dead-owner target locks retain absolute recovery
 paths across scripts/cwd. `sol state` inspects retained state; `sol recover`
 replays dead-owner journals, leaves live owners alone, and retains fences on
-replay I/O failure. See the [installation contract](2026-10-29-SOL-INSTALLATION.md)
+replay I/O failure. See the [installation contract](archive/2026-10-29-SOL-INSTALLATION.md)
 for paths, legacy recovery, at-least-once external work, maintenance and migration.
 `[test: tools/sol-install-check.py, tools/sol-effects-check.py]`

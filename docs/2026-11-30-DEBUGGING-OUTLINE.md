@@ -22,11 +22,11 @@ replaced:
 - **Prelude log actor**. Each severity keeps a bounded ring of recent
   lines (`Sys.logKeep`, `Sys.logSnap`), with rate-limited console echo
   ([core/prelude.fpr](../core/prelude.fpr),
-  [2026-10-11-LOG-MEMORY.md](2026-10-11-LOG-MEMORY.md)).
+  [2026-10-11-LOG-MEMORY.md](archive/2026-10-11-LOG-MEMORY.md)).
 - **Compile-time safety**, not a runtime mode. Recursion must be marked
   `unsafe` unless it is a vetted scheme
   ([compiler/Safety.hs](../compiler/Safety.hs),
-  [2026-08-25-SAFETY.md](2026-08-25-SAFETY.md)). `--no-safety` exists;
+  [2026-08-25-SAFETY.md](archive/2026-08-25-SAFETY.md)). `--no-safety` exists;
   "safe mode" below is a different idea and should not reuse that name
   casually.
 - **WCET-adjacent flags**. `--no-inline` / `FPR_NO_INLINE` keep every

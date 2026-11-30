@@ -1,6 +1,6 @@
 # Structural refinements for sorted lists
 
-Proposal, 13 November 2026. FP-RISC already checks scalar preconditions, including calls through higher-order functions, and accepts structural termination measures. The proposed extension makes checked result facts about recursive data available to callers across module boundaries. [Application contracts](2026-10-17-CONTRACTED-APPLICATION-CORES.md)
+Proposal, 13 November 2026. FP-RISC already checks scalar preconditions, including calls through higher-order functions, and accepts structural termination measures. The proposed extension makes checked result facts about recursive data available to callers across module boundaries. [Application contracts](archive/2026-10-17-CONTRACTED-APPLICATION-CORES.md)
 
 ## First proof
 

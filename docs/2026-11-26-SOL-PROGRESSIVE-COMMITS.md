@@ -4,7 +4,7 @@ Kind: owner decision (26 Nov 2026) and its delivery record. Branch
 `sol-progressive` (on `v1-defects`). It implements item 3 of the
 [Sol review](2026-11-26-SOL-SCRIPTING-REVIEW.md) (§5.4, "step-by-step commit
 mode"). It supersedes the whole-script transaction of
-[Sol transactions](2026-08-25-TRANSACTION.md); that page stays as the record of
+[Sol transactions](archive/2026-08-25-TRANSACTION.md); that page stays as the record of
 the earlier model.
 
 ## The decision

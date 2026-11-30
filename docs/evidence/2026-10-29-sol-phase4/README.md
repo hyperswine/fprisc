@@ -17,7 +17,7 @@ compile cache and fresh processes. Samples separate idle, throughput and peak
 RSS. A few focused checks overlapped the first small-input samples; no controlled
 cross-version speedup is claimed. Linux/hosted CI/install workflows remain open.
 
-See [the API/delivery record](../../2026-10-29-SOL-LIBRARIES-PHASE4.md).
+See [the API/delivery record](../../archive/2026-10-29-SOL-LIBRARIES-PHASE4.md).
 
 - `validation-complete-macos.json`: 19 passing commands including eleven registered
   Sol Base jobs, HTTP/TLS, interpreter reruns and native observation fixtures.

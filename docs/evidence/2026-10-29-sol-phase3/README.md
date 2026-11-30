@@ -13,4 +13,4 @@ This record is for the uncommitted Phases 2-3 tree based on `27a4cdc`. Historica
 Phase 2 memory evidence stays in its own folder with its original source hashes.
 Linux, hosted CI and hardware are unverified; APFS invalid-byte names and a
 second local filesystem for native EXDEV were unavailable. See the
-[Phase 3 API and decision](../../2026-10-29-SOL-PROCESS-PHASE3.md).
+[Phase 3 API and decision](../../archive/2026-10-29-SOL-PROCESS-PHASE3.md).

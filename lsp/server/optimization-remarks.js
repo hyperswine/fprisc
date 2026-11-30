@@ -60,7 +60,7 @@ function diagnostics(records, readText) {
     if (!end || end.line < start.line || (end.line === start.line && end.character < start.character)) continue;
     if (!result.has(r.file)) result.set(r.file, []);
     result.get(r.file).push({ range: { start, end }, severity: 3, source: 'fpr optimization', code: r.kind,
-      codeDescription: { href: 'https://github.com/hyperswine/fprisc/blob/main/docs/2026-10-27-OPTIMIZATION-REMARKS.md#catalogue' },
+      codeDescription: { href: 'https://github.com/hyperswine/fprisc/blob/main/docs/archive/2026-10-27-OPTIMIZATION-REMARKS.md#catalogue' },
       message: `${r.owner}: ${r.message}`, data: { reason: r.reason, pass: r.pass, heat: r.heat } });
   }
   return result;

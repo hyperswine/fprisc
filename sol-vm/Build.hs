@@ -264,7 +264,7 @@ headersIn d = do
   e <- doesDirectoryExist d
   if not e then pure [] else do
     fs <- listDirectory d
-    pure [d </> f | f <- fs, takeExtension f == ".h"]
+    pure [d </> f | f <- fs, takeExtension f `elem` [".h", ".inc"]]
 
 objectFor :: String -> [String] -> FilePath -> Maybe UTCTime -> FilePath -> IO FilePath
 objectFor cc cflags rtdir hdrTime src = do

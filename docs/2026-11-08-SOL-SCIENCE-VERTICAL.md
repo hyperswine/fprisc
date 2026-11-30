@@ -3,7 +3,7 @@
 Date: 2026-11-08.
 Kind: delivery record for the measured end-to-end workflow that defines the
 "Python for data" story proposed after the daily-scripting roadmap
-completed. The [library-module cache](2026-10-29-SOL-INCREMENTAL-PRELUDE.md)
+completed. The [library-module cache](archive/2026-10-29-SOL-INCREMENTAL-PRELUDE.md)
 named as the next step had already landed (verified separately); this is
 the next item.
 Host: macOS arm64 (darwin 27.2.0), GHC 9.8.2.
