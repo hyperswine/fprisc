@@ -10,9 +10,9 @@ safety checks, and the same `std` library, executed by the Sol VM inside `fpr`.
 Effects are transactional. Each `>` statement is one transaction over the
 filesystem (and deferred commands), committed when the statement ends. A `>!`
 statement runs immediately, for work a transaction cannot hold (serial ports,
-child processes, streams). This file was refreshed on 27 November 2026; the
-fprisc repo's `docs/` (chronological, `docs/README.md` indexes them) is the
-record.
+child processes, streams). This file was refreshed on 1 December 2026; the
+fprisc repo's `docs/` (`docs/README.md` indexes them) is the record. The
+language itself is in [../SKILL.md](../SKILL.md).
 
 ## Running
 
@@ -20,11 +20,13 @@ record.
 ./fpr sol script.sol [args]       # from an fprisc checkout (the branch's Sol)
 sol script.sol [args]             # an installed toolchain (fprmeta); may be older
 ./fpr sol --repl                  # one command, one transaction
+./fpr sol -e 'print (1 + 2)'      # a snippet in one transaction; it prints only what it prints
+./fpr sol --asm script.sol        # bytecode listing
 ```
 
 - `fpr` acts as Sol when called `sol` or as `fpr sol`. A symlink named `sol`
   pointing at a checkout's `fpr` gives that checkout's Sol; `/opt/homebrew/bin/sol`
-  may be an older release.
+  may be an older release (0.17.0 here: no `require`, refined aliases or packages).
 - Sol trusts libraries (the safety allow-list, `compiler/Safety.hs`) only under
   the `fpr` binary's home: from a worktree, run that worktree's `./fpr`.
 - The repo's Sol checks: `FPR_HOME=$PWD FPR_CHECK_SOL=<dir>/sol <dir>/sol tests/run.sol --jobs 2`,
@@ -81,6 +83,18 @@ count xs = case xs of [] -> 0 | x :: rest -> 1 + count rest.
   `writeNow`/`appendNow`, `Fs.renameNow`, `Http.request`.
 - `print` is immediate in both.
 
+## Checks and packages
+
+- Signatures may carry preconditions and refined aliases, and a body may say
+  `_ = require (n > 2) "why";` (see ../SKILL.md). **Trap (1 Dec 2026):** Sol does not
+  refuse one that is provably false, and then does not check it either: in
+  `> _ = require (1 > 2) "no"; ...` or `> print (h 0)` nothing happens. One that
+  is not decided at compile time is checked and panics with the caller's name.
+- `use "hdl"` finds an installed package (`fpr pkg add hdl`, in a project) after
+  the script's own directory and the toolchain (`sol/lib` included).
+- `std/list`'s `parMap`/`parMapReduce` (and `std/vector`'s) run pure callbacks on
+  several cores, in order.
+
 ## Libraries
 
 - **`std` serves both sides** (one source, `tests/sol-checks/std-shared.sol`):
@@ -98,7 +112,8 @@ count xs = case xs of [] -> 0 | x :: rest -> 1 + count rest.
   the older Sol-only Html driver.
 - **`sol/lib`** holds what is Sol-only: `build` (process helpers), `cli`,
   `csv`, `git`, `archive`, `http`, `digest`, `proc`, `ui` (the `View.serve`
-  Html), ...
+  Html), `project` (build and test harness: `observe argv`, `need`, `check`,
+  `report`), ... A bare `use "proc"` falls back to `sol/lib`.
 - **Built in:** `Bytes` (codecs `u8`..`u64be`, `put*`, `patch`, `crc32`),
   `readBytes`/`writeBytes`, `Hex`, `Sha256`, `Utf8`, `Num` (`sin` ... `log2`,
   `pow`, bit-exact with native), `band`/`bor`/`bxor`, the `BIT*` operations,
@@ -123,4 +138,5 @@ one when `List.map`/`fold` may call it many times.
 - `*** SOL PANIC: ... ***` is a runtime failure; `Script.exit n` ends the run.
 - For the VM itself: `sol-vm/Sol/` (`Main.hs` statements and transactions,
   `Hal.hs` primitives, `Preamble.hs` types, `Lang.hs` module splicing,
-  `Serial.hs` ports and children, `Txn.hs` commit). Rebuild with `make fpr`.
+  `Serial.hs` ports and children, `Txn.hs` commit, `Mod.hs` `use`). Large modules are
+  being split into directories of the same name. Rebuild with `make fpr`.

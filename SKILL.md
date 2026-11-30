@@ -1,0 +1,156 @@
+---
+name: fp-risc
+description: Write, run, check, debug and package FP-RISC programs (.fpr files, fpr.toml projects, the `fpr` command), and work on the FP-RISC compiler, std library or runtime in the fprisc repo. Use it when the user mentions FP-RISC, fpr, .fpr files, preconditions or measures in FP-RISC, `fpr pkg`, or compiling to RISC-V/ARM64/x86-64 with it. Not for Sol scripts (.sol, `sol`; see sol/SKILL.md), QOS desktop apps (the qos-sdk skill) or hardware descriptions (the hdl skill).
+---
+
+# FP-RISC
+
+A strict, statically typed functional language with linear types, checked
+preconditions, proved termination (or an explicit `unsafe`), actors, and native
+compilers. One binary, `fpr`, holds the compiler, the project tool, the package
+manager and Sol (the same language run as scripts). Checked against `main`
+(0.18.0-dev) on 1 December 2026.
+
+**Versions.** `fpr` on PATH is usually a release (0.17.0 here) and has no
+`fpr pkg`, `require` or refined aliases. In a checkout use `./fpr` (`make fpr`).
+`fpr --version` first when something documented here is "unknown".
+
+## Commands
+
+```sh
+fpr run prog.fpr [args]          # build and run (cached); a `profile sol.` file runs on the VM
+fpr build prog.fpr -o prog       # a native executable
+fpr check prog.fpr               # types and safety, no main needed; lists run-time precondition checks
+fpr new demo && cd demo          # project: fpr.toml, src/, tests/
+fpr check; fpr test; fpr run -- Ada; fpr build --release; fpr doctor   # inside a project
+fpr pkg add hdl                  # a package from github:hyperswine/fpr-registry (builds from main)
+fpr compile --system=posix --check-only --editor-json f.fpr /dev/null  # diagnostics as JSON
+FPR_PRECOND_NOTES=1 fpr compile --system=posix f.fpr out.s             # every precondition and how it was settled
+```
+
+`fpr run` hides compiler notes; use `fpr compile` to see them.
+
+## The language
+
+Every top-level item ends with `.`; a block chains bindings with `;`; comments are `#`.
+
+```
+L = use "std/list".                      # a std module; "../x" is relative to this file
+Shape = Type (Circle F64 | Rect { w : Int, h : Int }).
+area : Shape -> F64 .                    # a space before the final dot of a signature
+area s = case s of
+    Circle r -> 3.14 * r * r
+  | Rect { w, h } -> F64.ofInt (w * h).
+size : Int -> String .
+size n | n < 10 = "small".               # guards; clauses must cover every case
+size n = "big".
+main =
+  r = { name = "a", n = 1 };
+  r2 = { r | n = 2 };                    # record update
+  (q, s) = (7 / 2, 7 % 2);               # floored
+  _ = print "{area (Rect { w = 2, h = 3 })} {size 4} {r2.n} {q} {s}";
+  print ([1, 2, 3] |> List.map (fn x -> x * x)).
+```
+
+- `Int` is exact (arbitrary size in arithmetic); a decimal literal above
+  4611686018427387903 does not parse. `I32`/`I64` wrap. `F64` never mixes with
+  `Int`: convert with `F64.ofInt`.
+- Every statement in a block binds: discard with `_ = e;`, or chain with `>>`.
+- Strings are UTF-8 bytes (`strlen`, `charAt` count bytes); `"{e}"` interpolates, `\{` is a brace.
+- Cases and clauses must be exhaustive. Constructors are declared `Type (A | B Int)`;
+  `Type (Tok Int)` on `Tok 1 = ...` is linear.
+- `List`, `Result` (`Ok`/`Err`) are in the prelude. std modules have their own
+  names: `std/list` (`L.sum`, `L.range a b` includes b), `std/string` (`S.trim`),
+  `std/option` (`Some`/`None`), `std/map`, `std/file` (`F.readText`), `std/program`
+  (`P.args`, `P.fail 2 "msg"`), `std/actor`, `std/jsondoc`, `std/test`, `std/ui`,
+  `std/live`. Read the module's header comment in `std/` before using it: names
+  from other languages (`Str.slice`, `List.range`) are Sol's, not native's.
+
+## Safety: what the checker asks for
+
+- **Recursion** needs a proof or a mark. `loop : (n : Int | measure n) -> Int .`
+  is proved when `n` decreases and the body stops at `n <= 0`; otherwise declare
+  `loop : unsafe Int -> Int .`. Callers (except `main`) must be marked `unsafe`
+  too, or the file starts with `unsafe program.`. Prefer `List.map`/folds.
+- **Linear values** (`Vector`, handles, `T 1 = Type ...`) are used exactly once on
+  every path. Thread the new value each operation returns.
+- **Preconditions** go in signatures:
+
+```
+half : (n : Int | n > 0) -> Int .
+at : unsafe (i : Int | i >= 0 and i < len xs) -> (xs : List Int) -> Int .
+Pos = Type (n : Int | n > 0).            # a refined alias, parameters only
+dbl : Pos -> Int .
+```
+
+  Each call is proved, refused when provably false (`half 0`), or given one
+  run-time check that blames the caller. Predicates may name other parameters and
+  `len` of a List or String. In a body, `_ = require (n > 2) "why";` does the same
+  and is a fact afterwards; `require` is a reserved name. The prover handles
+  differences (`i + 1 <= n`), guards, `case` arms and length binds, not
+  multiplication. Aliases in results or fields are refused.
+
+## Actors
+
+```
+A = use "std/actor".
+W = Type (Add Int | Get).
+step : Int -> Int -> (Int, W) -> (Bool, Int) .
+step me total msg = case msg of (from, w) -> case w of
+    Add n -> (True, total + n)
+  | Get -> _ = send from total; (True, total).
+main =
+  me = myself 0;
+  a = spawn (fn self -> _ = Sys.loop 0 (fn total -> step self total (receive self)); Unit);
+  _ = send a (me, Add 2);
+  _ = send a (me, Get);
+  print "{receiveFrom me a}".
+```
+
+State lives in `Sys.loop`'s argument. Use `receiveFromRes` or `std/actor`'s `call`
+when the peer can die. Values are copied between actors.
+`L.parMap f xs` and `L.parMapReduce` run pure callbacks in parallel, in order.
+
+## Packages
+
+`fpr pkg add NAME[@VERSION]` writes `fpr-pkg.lock` (commit it) and `.fpr/deps/`
+(ignored). `use "hdl"` is a package's entry, `use "hdl/components/alu"` a module in
+it. `use` looks beside the importer, then in the toolchain, then in packages. To
+publish: `fpr pkg pack NAME VERSION ENTRY.fpr --out=../fpr-registry`, then commit and
+push that clone. `fpr.lock` is something else (pins of committed versions).
+
+## Reading errors
+
+Groups come in order: parse, `TYPE ERRORS`, `SAFETY`, `LINEARITY`, `PRECONDITION`.
+Fix the first group and rerun.
+
+- *unexpected ... expecting operator* near the next line: a missing `.` or `;`.
+- *is unsafe (recursive) but has no explicit signature*: add a measure or `unsafe`.
+- *call ... has arguments outside the linear fragment*: the measure cannot be
+  proved as written; use `unsafe`, or recurse on the list itself.
+- *unbound name: X.y*: the module is not `use`d, or the function has another name.
+- *cannot unify F64 with Int*: convert one side.
+- `*** FPRISC PANIC ... precondition violated ... (in f)`: `f` is the caller to fix.
+
+## Working on the compiler (fprisc repo)
+
+```sh
+make fpr                                  # ./fpr, -O1
+make unit-tests UNIT=Preconditions        # one Haskell suite; without UNIT, all 51
+mkdir -p /tmp/s && ln -sf $PWD/fpr /tmp/s/sol
+FPR_CHECK_SOL=/tmp/s/sol ./fpr sol tests/run.sol --jobs 6           # Sol checks
+FPR_CHECK_SOL=/tmp/s/sol ./fpr sol tests/run.sol --only conformance
+```
+
+- Layout: `compiler/` (frontend, checkers, native backends), `sol-vm/` (Sol, projects,
+  `fpr pkg`), `core/prelude.fpr`, `std/`, `runtime/` (C), `machine/`, `tests/`.
+- Conformance cases are `tests/conformance/NAME.fpr` with `.expected`, `.exit` or
+  `.refused` beside them. New Sol checks are listed in `tests/sol-checks.tsv`.
+- Known red on macOS: `compile-budget` (hello +22.6% since the parallel
+  collections landed) and `trust:std/toml.fpr`. Under heavy load checks die with
+  `exit -9`; rerun with `--jobs 1 --only NAME` before believing them.
+- Build scripts are Sol only: no Bash or Python in the tree.
+- `docs/` is chronological: new pages are `docs/YYYY-MM-DD-NAME.md` with one line
+  in `docs/README.md`, which also lists the living registers (bounds, profiles,
+  std). Old pages may be under `docs/archive/`. Check a claim against the code.
+- Use a worktree: other sessions often have work in the main checkout.
