@@ -3,7 +3,7 @@
 Date: 1 November 2026. Kind: analysis; changes no compiler behaviour.
 Base: main `ab50224`. This page independently confirms the direction of
 [the unboxing proposal](2026-11-01-UNBOXING-ZERO-OVERHEAD-PROPOSAL.md) and
-[the zero-overhead follow-ups](2026-10-31-ZERO-OVERHEAD-FOLLOWUPS.md)
+[the zero-overhead follow-ups](archive/2026-10-31-ZERO-OVERHEAD-FOLLOWUPS.md)
 against the source, and adds one correction to the natural wish-list:
 **fusion, not SIMD, is List's zero-overhead tool.** It is the design
 companion for starting the proposal's B1 (list fusion).

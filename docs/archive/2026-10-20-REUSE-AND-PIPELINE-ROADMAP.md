@@ -128,6 +128,6 @@ The current scalar fusion and local reuse implementations provide separate
 baselines for these steps. General dead-node reuse still requires ownership
 evidence beyond a variable's last syntactic use.
 
-The [evidence JSON](evidence/2026-10-20-roadmap-followup.json) records exact
+The [evidence JSON](../evidence/2026-10-20-roadmap-followup.json) records exact
 source/compiler/executable hashes, test outcomes, board identities, allocation
 ledgers, all timing samples and cleanup status.

@@ -105,10 +105,10 @@ kernels referenced by its legacy callers. `tests/KernelIR.hs` reproduces this
 boundary across all four selectors. After that fix and the cache bump to
 `codegenRev` 70, the complete kernel suite, float/kernel coverage suite and
 three focused Base jobs (`intovf`, `vecfuse`, `veccaps`) passed again.
-[Base log](evidence/2026-10-22-typed-column-kernels/base.txt),
-[final kernel log](evidence/2026-10-22-typed-column-kernels/kernels.txt),
-[final coverage log](evidence/2026-10-22-typed-column-kernels/coverage.txt),
-[final focused log](evidence/2026-10-22-typed-column-kernels/focused.txt).
+[Base log](../evidence/2026-10-22-typed-column-kernels/base.txt),
+[final kernel log](../evidence/2026-10-22-typed-column-kernels/kernels.txt),
+[final coverage log](../evidence/2026-10-22-typed-column-kernels/coverage.txt),
+[final focused log](../evidence/2026-10-22-typed-column-kernels/focused.txt).
 
 Strict mode accepts the five supported kernel CFGs without translation on
 all four targets and refuses an unsupported F32 kernel with its reason.
@@ -145,8 +145,8 @@ favoured typed kernels by about 11%; neither run establishes native x86 or
 RISC-V timing. Existing NEON maps remain selected to preserve their current
 performance until typed SIMD is ready.
 
-[Raw measurements](evidence/2026-10-22-typed-column-kernels/results.json) and
-[generated summary](evidence/2026-10-22-typed-column-kernels/summary.md).
+[Raw measurements](../evidence/2026-10-22-typed-column-kernels/results.json) and
+[generated summary](../evidence/2026-10-22-typed-column-kernels/summary.md).
 The summary's eight native root entries include four source functions, one
 kernel and three callback clones. Reproduce with:
 

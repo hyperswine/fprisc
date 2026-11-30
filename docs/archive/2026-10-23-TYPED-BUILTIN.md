@@ -62,13 +62,13 @@ than replacing it with ordinary temporary address boxes.
 
 The full local Base regression sweep passes **114 jobs in 352 seconds**
 on four workers, including the new generated-root gate
-([log](evidence/2026-10-23-builtin-typed/base-final.log)). Hosted CI has
+([log](../evidence/2026-10-23-builtin-typed/base-final.log)). Hosted CI has
 not been run for this milestone.
 
 - **Full RV64 builtin runtime:** `check_builtin.py` passes standalone QEMU,
   a scheduler-free link, shift/mask/size/alignment failures, profile cache
   separation, and the existing heap ASan/UBSan checks
-  ([log](evidence/2026-10-23-builtin-typed/builtin2.log)).
+  ([log](../evidence/2026-10-23-builtin-typed/builtin2.log)).
 - **Generated roots under real GC:** strict all-native RV32 and RV64
   programs keep twelve allocated objects live across calls, recurse with
   roots in older frames, pass twelve arguments and execute a self-tail
@@ -76,23 +76,23 @@ not been run for this milestone.
   RISC-V register snapshot and root scanner. More than 2,000 collections
   reclaim over 1 MB of churn in a 64 KiB heap. Removing register/stack
   root scanning makes the same program fail on both widths
-  ([log](evidence/2026-10-23-builtin-typed/gc-negative-final.log)).
+  ([log](../evidence/2026-10-23-builtin-typed/gc-negative-final.log)).
 - **Independent root-adapter gate:** the existing RV32/RV64 register,
   stack/static/interior-pointer, realloc and pressure tests pass; omitting
   one caller-register root fails their negative control. The graph heap
   also passes its native sanitizer cases
-  ([log](evidence/2026-10-23-builtin-typed/root-adapter.log)).
+  ([log](../evidence/2026-10-23-builtin-typed/root-adapter.log)).
 - **Full scalar semantics:** the existing IM/IMC runtime gate passes on
   RV32 and RV64 with all builtin functions required native. It covers an
   independent arithmetic oracle, imported helpers, generic application,
   primitive shadowing, overflow/division/bit/memory errors, indexed-memory
   escape/effect boundaries and warm caches. The legacy rollback passes
   the same gate separately
-  ([typed](evidence/2026-10-23-builtin-typed/scalar-native-final.log),
-  [legacy](evidence/2026-10-23-builtin-typed/scalar-legacy-final.log)).
+  ([typed](../evidence/2026-10-23-builtin-typed/scalar-native-final.log),
+  [legacy](../evidence/2026-10-23-builtin-typed/scalar-legacy-final.log)).
 - **RV32 port checks:** linking, allowed ISA, CSR emission, memory bounds,
   ownership refusals and UART protocol controls pass
-  ([log](evidence/2026-10-23-builtin-typed/rv32-port.log)). Those checks alone
+  ([log](../evidence/2026-10-23-builtin-typed/rv32-port.log)). Those checks alone
   do not execute an FPGA; the physical results below are separate.
 
 The generated-root harness supplies small independent arithmetic/HAL
@@ -107,7 +107,7 @@ configured `FPR_SOFTFLOAT_ROOT` and links the project's IM-only bridge
 instead. ISA/ABI assertions remain enabled; no A/C/F/D requirement is
 silently added to the uncompressed IM test. This checkout reused the
 existing sibling build read-only; its library hash is recorded in
-[metadata](evidence/2026-10-23-builtin-typed/metadata.json).
+[metadata](../evidence/2026-10-23-builtin-typed/metadata.json).
 
 ## Physical Tang Nano results
 
@@ -116,12 +116,12 @@ The generated RV32 GC program completed **three consecutive runs** with
 its real root adapter, 12 live roots, recursive frames, high-arity calls
 and allocation-stress collection. Every run returned the expected answer,
 printed `FPR EXIT 0`, and returned to the loader with `DONE`
-([log](evidence/2026-10-23-builtin-typed/gc-board-final.log)).
+([log](../evidence/2026-10-23-builtin-typed/gc-board-final.log)).
 
 The full manual runtime's `builtin_tangnano20k.fpr` also ran with strict
 native coverage and printed `TANG NANO BUILTIN HOLDS`, `FPR EXIT 0`, `DONE`
-([compile](evidence/2026-10-23-builtin-typed/board-manual-build.log),
-[execution](evidence/2026-10-23-builtin-typed/board-manual.log)).
+([compile](../evidence/2026-10-23-builtin-typed/board-manual-build.log),
+[execution](../evidence/2026-10-23-builtin-typed/board-manual.log)).
 
 These runs load application RAM through the existing UART loader. The FPGA
 bitstream was not reprogrammed or read back here. They establish execution
@@ -154,9 +154,9 @@ counts; that fixture contains no indexed-memory fusion candidate. These
 are deterministic guest-work measurements, **not physical elapsed-time
 speedups** or claims about all builtin workloads.
 
-[Raw 31 rounds](evidence/2026-10-23-builtin-typed/paired-results.json),
-[run log](evidence/2026-10-23-builtin-typed/paired-final.log) and
-[final-code check](evidence/2026-10-23-builtin-typed/paired-final-check.log)
+[Raw 31 rounds](../evidence/2026-10-23-builtin-typed/paired-results.json),
+[run log](../evidence/2026-10-23-builtin-typed/paired-final.log) and
+[final-code check](../evidence/2026-10-23-builtin-typed/paired-final-check.log)
 are retained. Compiler identities are in the metadata.
 
 ```sh

@@ -12,7 +12,7 @@ original findings and evidence.
 
 ### P2: Boolean equality operands are inferred as raw integers
 
-Location: [Lower.hs](../compiler/Codegen/Lower.hs), `workerSignatures.demands`,
+Location: [Lower.hs](../../compiler/Codegen/Lower.hs), `workerSignatures.demands`,
 lines 167–170 at the reviewed revision.
 
 Every `$scalar.*` binary operation contributes `KInt` demands for its direct
@@ -20,7 +20,7 @@ parameter operands. This includes `$scalar.==` and `$scalar.!=`, although
 scalar workers also compare Bool objects. The existing worker pass preserves
 the Bool representation and uses equality on normalized objects.
 
-The retained [source fixture](evidence/2026-10-21-typed-ir-review/bool-equality.fpr)
+The retained [source fixture](../evidence/2026-10-21-typed-ir-review/bool-equality.fpr)
 contains a recursive `boolEq n b` whose base case is `b == (n < 1)`.
 Through the normal compiler pipeline, the new IR reports the worker, wrapper
 and `run` as lowered. Its verifier accepts the program, but the worker entry
@@ -44,7 +44,7 @@ through the real compiler pipeline, including recursive workers.
 
 ### P2: Signature recovery changes parameter order
 
-Location: [Lower.hs](../compiler/Codegen/Lower.hs), `workerSignatures.finish`,
+Location: [Lower.hs](../../compiler/Codegen/Lower.hs), `workerSignatures.finish`,
 lines 160–163 at the reviewed revision.
 
 `M.elems pk` enumerates parameters in name order, whereas calls and entry
@@ -52,12 +52,12 @@ blocks use the source Core parameter list. A worker with parameters
 `["z", "a"]` and representations `[TInt, TVal]` is assigned `[TVal, TInt]`.
 Integer-only fixtures cannot detect the permutation.
 
-The retained [Core probe](evidence/2026-10-21-typed-ir-review/WorkerReview.hs)
+The retained [Core probe](../evidence/2026-10-21-typed-ir-review/WorkerReview.hs)
 uses the actual `Workers.workerize` pass, then `lowerProgram`. It reports the
 wrong ordered signature for `$worker.scalar.mixed`, refuses the worker with
 `a TInt where a TPred is needed`, accepts the wrapper, and the wrapper's
 evaluation attempts to untag a Bool. See the
-[captured output](evidence/2026-10-21-typed-ir-review/worker-review.txt).
+[captured output](../evidence/2026-10-21-typed-ir-review/worker-review.txt).
 
 Scope qualification: this probe calls lowering on valid Core directly.
 The ordinary source pipeline's generated positional parameter names masked

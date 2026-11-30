@@ -63,7 +63,7 @@ were not repinned or redeployed by this experiment.
 
 ## Measurements
 
-See [the JSON evidence](evidence/2026-10-18-private-workers.json) for every sample,
+See [the JSON evidence](../evidence/2026-10-18-private-workers.json) for every sample,
 allocation ledger, exact failure reason, binary hash and source hash.
 The allocation probe brackets only the selected operation. At 10,000 iterations,
 on macOS ARM64, Linux Pi 4 ARM64 and Linux STAR64 RV64:

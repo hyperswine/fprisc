@@ -165,18 +165,18 @@ The frozen compiler is retained locally in `build/fpr-before-raw-literals`;
 its source is `a556647` plus the saved sign-extract patch. Both guard-only
 patches apply to that base, not on top of each other.
 
-[Evidence directory](evidence/2026-10-20-native-costs/) contains:
+[Evidence directory](../evidence/2026-10-20-native-costs/) contains:
 
-- [Bit-test samples](evidence/2026-10-20-native-costs/bit-test.json) and
-  [exact compiler patch](evidence/2026-10-20-native-costs/bit-test.patch).
-- [Sign-extract samples](evidence/2026-10-20-native-costs/sign-extract.json) and
-  [exact compiler patch](evidence/2026-10-20-native-costs/sign-extract.patch).
-- [Direct-literal samples and hashes](evidence/2026-10-20-native-costs/direct-literals.json)
-  and [31-pair repeat](evidence/2026-10-20-native-costs/direct-literals-repeat.json).
-- [C source](evidence/2026-10-20-native-costs/fib-c.c),
-  [driver](evidence/2026-10-20-native-costs/fib-driver.c) and
-  [assembly](evidence/2026-10-20-native-costs/fib-c.s).
-- [Validation record](evidence/2026-10-20-native-costs/validation.json) and
+- [Bit-test samples](../evidence/2026-10-20-native-costs/bit-test.json) and
+  [exact compiler patch](../evidence/2026-10-20-native-costs/bit-test.patch).
+- [Sign-extract samples](../evidence/2026-10-20-native-costs/sign-extract.json) and
+  [exact compiler patch](../evidence/2026-10-20-native-costs/sign-extract.patch).
+- [Direct-literal samples and hashes](../evidence/2026-10-20-native-costs/direct-literals.json)
+  and [31-pair repeat](../evidence/2026-10-20-native-costs/direct-literals-repeat.json).
+- [C source](../evidence/2026-10-20-native-costs/fib-c.c),
+  [driver](../evidence/2026-10-20-native-costs/fib-driver.c) and
+  [assembly](../evidence/2026-10-20-native-costs/fib-c.s).
+- [Validation record](../evidence/2026-10-20-native-costs/validation.json) and
   [frozen-binary repeat driver](evidence/2026-10-20-native-costs/repeat-frozen.py).
 
 Full generated assembly, binaries and caches remain under the local

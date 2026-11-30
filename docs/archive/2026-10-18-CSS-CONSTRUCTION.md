@@ -91,7 +91,7 @@ times, excluding explicit settling waits and the final fanout check; they
 do not establish an uninstrumented production speedup. Counter reads occur
 during concurrent work and are not a globally atomic heap census.
 
-[Measurement data](../bench/2026-10-18-css-construction.json) includes all
+[Measurement data](../../bench/2026-10-18-css-construction.json) includes all
 1/10/50/100-session snapshots, executable/source hashes, ranges, medians and
 the focused ledgers. Raw logs and frozen binaries remain under ignored
 `build/css-paired-*` and `build/session-css-*` in this worktree.

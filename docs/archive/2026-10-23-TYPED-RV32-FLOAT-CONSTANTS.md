@@ -60,9 +60,9 @@ The cache revisions are generator 77 and RV selection 17.
 - Both inline-float flag settings, strict all-native function/unit coverage
   and the existing ISA checker.
 
-[QEMU results](evidence/2026-10-23-native-fallbacks/float-runtime-final.log)
+[QEMU results](../evidence/2026-10-23-native-fallbacks/float-runtime-final.log)
 and the broader ten-image
-[RV32 Base suite](evidence/2026-10-23-native-fallbacks/rv32-runtime1.log)
+[RV32 Base suite](../evidence/2026-10-23-native-fallbacks/rv32-runtime1.log)
 pass. The independent C numeric runtime and production startup are used;
 the test's QEMU UART adapter is distinct from physical board execution.
 
@@ -70,15 +70,15 @@ The idle Tang Nano answered its 48 MHz UART diagnostic. The bit/layout/pooling
 oracle and the full numeric software-runtime suite both ran on the responding
 physical RV32 board, printed their success markers and `FPR EXIT 0`, and
 returned `DONE` to the loader
-([log and image hashes](evidence/2026-10-23-native-fallbacks/physical-final.log)).
+([log and image hashes](../evidence/2026-10-23-native-fallbacks/physical-final.log)).
 Applications were loaded into RAM through the existing loader; the FPGA
 bitstream was not reprogrammed or read back. This does not claim a new FPGA
 timing, clock or SDRAM PVT qualification.
 
 The full local Base sweep passes **117 jobs in 480 seconds** on four
-workers ([log](evidence/2026-10-23-native-fallbacks/base-final.log)), with
+workers ([log](../evidence/2026-10-23-native-fallbacks/base-final.log)), with
 the RV32 runtime gate executing rather than skipping.
-[Metadata](evidence/2026-10-23-native-fallbacks/metadata.json) records compiler,
+[Metadata](../evidence/2026-10-23-native-fallbacks/metadata.json) records compiler,
 SoftFloat and physical image identities. Hosted CI has not run here.
 
 The execution gate is registered in Base and required in CI after building
@@ -100,8 +100,8 @@ and checks the program's numeric result on every run.
 All 31 pairs have identical counts per variant: **97,745 before**, **95,502
 typed**, ratio **0.9771**, or **2.3% fewer guest instructions**. This is one
 workload's guest work, not physical elapsed-time speedup.
-[Samples](evidence/2026-10-23-native-fallbacks/paired-results.json) and
-[run log](evidence/2026-10-23-native-fallbacks/paired-final.log) are retained.
+[Samples](../evidence/2026-10-23-native-fallbacks/paired-results.json) and
+[run log](../evidence/2026-10-23-native-fallbacks/paired-final.log) are retained.
 
 ```sh
 FPR_SOFTFLOAT_ROOT=/path/to/softfloat python3 tests/check_rv32_float_constants.py --require-execution

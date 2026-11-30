@@ -87,6 +87,6 @@ These are allocation-instrumented microbenchmarks beside live services, with
 unpinned CPU clocks. Allocation totals are not RSS, and these timings do not
 establish an application-wide QOS speedup.
 
-The [evidence JSON](evidence/2026-10-20-consuming-workers.json) records source
+The [evidence JSON](../evidence/2026-10-20-consuming-workers.json) records source
 and executable hashes, correctness results, allocation ledgers, timing samples
 and test cleanup.

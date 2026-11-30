@@ -3,7 +3,7 @@
 Date: 2026-10-26. Step 0 of [the native performance review](2026-10-25-PERFORMANCE-REVIEW.md):
 re-measure the benchmark set on the current compiler (`ed05cd9`), with C
 references, before any of the review's structural changes. Record:
-[bench/2026-10-26-step0-baseline.json](../bench/2026-10-26-step0-baseline.json).
+[bench/2026-10-26-step0-baseline.json](../../bench/2026-10-26-step0-baseline.json).
 Host: Apple M4 (`macm4`), AArch64 only; x86-64 is not measured here (this Mac
 would run it under Rosetta).
 

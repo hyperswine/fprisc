@@ -115,7 +115,7 @@ Execution includes macOS A64, x64 under Rosetta (independent C ABI oracles and
 the real Darwin runtime), and RV32/RV64 under QEMU. Generic native-host x64
 execution, Linux x64 production-runtime execution and a POSIX RV64 artifact
 check report platform/toolchain skips. These are not physical-board or hosted
-CI results. [The validation record](evidence/2026-10-31-early-loops-validation.json)
+CI results. [The validation record](../evidence/2026-10-31-early-loops-validation.json)
 lists every covered job, resumed-run provenance, checks, skips and fingerprints.
 
 ## Measurements and default decision
@@ -152,7 +152,7 @@ with no spills. Adding motion raises the frame back to 64 bytes and increases
 values live across calls from six to nine. This is a reason to retain separate
 formation/motion controls and pursue the planned range/pressure work.
 
-[Raw samples and fingerprints](../bench/2026-10-31-early-loops.json) include
+[Raw samples and fingerprints](../../bench/2026-10-31-early-loops.json) include
 compiler/source hashes, cold compiler allocation, observed build times,
 executable sizes and the exact `sumB` native headers. These are local hosted
 measurements, not physical-board timings or a hard resource certificate.

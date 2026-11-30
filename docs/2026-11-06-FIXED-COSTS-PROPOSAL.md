@@ -400,7 +400,7 @@ here; the one mechanism check added below is marked with its status.
    path must adopt the returned `sp` before building its frame, and the
    `sp`-restore precondition in point 2 is not optional.
 2. **Pre/post-indexed `sp` restore needs its precondition stated.** The
-   [fib gap record](2026-10-20-FIB-GAP-TO-C.md) already documents why
+   [fib gap record](archive/2026-10-20-FIB-GAP-TO-C.md) already documents why
    epilogues rebuild `sp` from the frame pointer: with segmented growable
    stacks, a callee's growth can relocate the segment and stale register
    `sp` values. The rule is only sound when no growth can have occurred

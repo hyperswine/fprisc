@@ -98,7 +98,7 @@ programs; `tests/check_trust.py`; the suites and the apps' own checks
 
 ## Added 18 November 2026
 
-- `std/keyedlist.fpr`: no unsafe helpers. The compiler puts it into programs it rewrites (keyed-list folds, [2026-11-18-KEYED-LIST-FOLDS.md](2026-11-18-KEYED-LIST-FOLDS.md)), so it must never be the reason a safe program is refused. Its one recursion, `emit`, carries `measure ord`, and `fpr --stdcheck` passes. It calls std/mutmap, which is now also admitted below.
+- `std/keyedlist.fpr`: no unsafe helpers. The compiler puts it into programs it rewrites (keyed-list folds, [2026-11-18-KEYED-LIST-FOLDS.md](../2026-11-18-KEYED-LIST-FOLDS.md)), so it must never be the reason a safe program is refused. Its one recursion, `emit`, carries `measure ord`, and `fpr --stdcheck` passes. It calls std/mutmap, which is now also admitted below.
 
 ## Added 21 November 2026
 
@@ -131,7 +131,7 @@ code should not add a dependency on these paths.
 
 ## Added 27 November 2026
 
-- `std/jsondoc.fpr` (replaces the `sol/lib/json.sol` entry; [2026-11-27-SOL-STD-LIBRARIES.md](2026-11-27-SOL-STD-LIBRARIES.md)): structural recursion over the text, of the first kind above. The parser's cursor helpers (`ws`, `value`, `array`, `object`, `digits`, `stringGo`, `escape`, `unicode`, `hexGo`) advance an index to `strlen` or stop with an error, and container recursion is bounded by the depth limit `parseWith` checks; the renderers (`render`, `prettyAt`, `quoteGo`) walk the value or advance through the string. No measures yet. `sol/lib/test.sol` left the list with its file: `std/test.fpr` serves both sides.
+- `std/jsondoc.fpr` (replaces the `sol/lib/json.sol` entry; [2026-11-27-SOL-STD-LIBRARIES.md](../2026-11-27-SOL-STD-LIBRARIES.md)): structural recursion over the text, of the first kind above. The parser's cursor helpers (`ws`, `value`, `array`, `object`, `digits`, `stringGo`, `escape`, `unicode`, `hexGo`) advance an index to `strlen` or stop with an error, and container recursion is bounded by the depth limit `parseWith` checks; the renderers (`render`, `prettyAt`, `quoteGo`) walk the value or advance through the string. No measures yet. `sol/lib/test.sol` left the list with its file: `std/test.fpr` serves both sides.
 
 ## Open
 

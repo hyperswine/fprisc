@@ -1,7 +1,7 @@
 # Actor memory admission and lifetime
 
 Date: 2026-10-02. Kind: intended contract plus first implementation slice.
-FP-RISC working changes based on `bca7278`. Related: [MEMORY](2026-08-25-MEMORY.md),
+FP-RISC working changes based on `bca7278`. Related: [MEMORY](../2026-08-25-MEMORY.md),
 [LIVE-MEMORY](2026-10-02-LIVE-MEMORY.md), and QOS's memory-owner design.
 
 ## Intended lifecycle

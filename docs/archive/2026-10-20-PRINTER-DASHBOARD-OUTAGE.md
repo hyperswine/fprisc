@@ -99,7 +99,7 @@ not the system boot domain. It loads at login and stops at logout. System-wide
 installation requires admin access unavailable through passwordless sudo in this
 session. The original app still runs as a system LaunchDaemon. No reboot or
 production failure injection was performed. See the
-[watchdog runbook](../deploy/printer-dashboard/watchdog/README.md).
+[watchdog runbook](../../deploy/printer-dashboard/watchdog/README.md).
 
 If this recurs, inspect `diagnostics/watchdog-<timestamp>/` before changing
 versions. A repeat needs targeted adoption/read/write failure counters and

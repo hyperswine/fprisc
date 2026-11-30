@@ -91,10 +91,10 @@ that job passed the remaining 66 jobs in 110 seconds. Compiler sources and
 the measured binary were unchanged between those runs. The new kernel suite
 executed every target leg; its C oracles did not skip Rosetta or QEMU.
 
-[Prefix log, including the old assertion failure](evidence/2026-10-22-typed-record-kernels/base-prefix.txt),
-[successful resumed log](evidence/2026-10-22-typed-record-kernels/base-resumed.txt),
-[exact 40 + 66 job manifest](evidence/2026-10-22-typed-record-kernels/base-jobs.json),
-[earlier focused record checks](evidence/2026-10-22-typed-record-kernels/focused.txt).
+[Prefix log, including the old assertion failure](../evidence/2026-10-22-typed-record-kernels/base-prefix.txt),
+[successful resumed log](../evidence/2026-10-22-typed-record-kernels/base-resumed.txt),
+[exact 40 + 66 job manifest](../evidence/2026-10-22-typed-record-kernels/base-jobs.json),
+[earlier focused record checks](../evidence/2026-10-22-typed-record-kernels/focused.txt).
 
 The freestanding RISC-V oracles substitute a small runtime and are not
 physical-board or Linux-scheduler validation. Rosetta proves instruction
@@ -122,8 +122,8 @@ The root has 12 source functions, four kernels and 20 callback clones emitted
 natively, with no legacy functions. This is one CPU workload on one host;
 it does not establish native x86/RISC-V, GPU, SIMD or energy performance.
 
-[Raw measurements](evidence/2026-10-22-typed-record-kernels/results.json),
-[generated summary](evidence/2026-10-22-typed-record-kernels/summary.md).
+[Raw measurements](../evidence/2026-10-22-typed-record-kernels/results.json),
+[generated summary](../evidence/2026-10-22-typed-record-kernels/summary.md).
 Reproduce with:
 
 ```sh

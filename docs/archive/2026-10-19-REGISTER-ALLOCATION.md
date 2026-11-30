@@ -534,7 +534,7 @@ the bank on x64. So the budget is a `Target` field, not a constant:
 | x64, qx64 | `s1..s5` | spill slots (never the XMM bank for locals) |
 
 The budget is a fundamental of each host's ABI and the x28 convention, not
-a tuning knob; it needs no [BOUNDS](2026-09-19-BOUNDS.md) entry beyond a
+a tuning knob; it needs no [BOUNDS](../2026-09-19-BOUNDS.md) entry beyond a
 line saying so. Changes in the translators: **none required**. `A64.hs`
 maps `s1..s9`; `X64.hs` maps `s1..s5` directly and already lowers `mv sN,
 a6/a7`; `RV64.hs` passes `s` registers through. Two optional refinements

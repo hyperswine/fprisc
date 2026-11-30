@@ -27,9 +27,9 @@ This is local evidence, not hosted CI or physical Pi/P4 evidence.
 
 The starting compiler SHA-256 was
 `7063021139c5f7a6e89e0ad591bdf0b5cfe6915d7a92bbdf0e68e0c4aac66894`.
-[Full logs, machine samples and binary hashes](evidence/2026-10-22-a64-retirement/metadata.json):
-[Base](evidence/2026-10-22-a64-retirement/base-before.log),
-[QOS](evidence/2026-10-22-a64-retirement/qos-before.log).
+[Full logs, machine samples and binary hashes](../evidence/2026-10-22-a64-retirement/metadata.json):
+[Base](../evidence/2026-10-22-a64-retirement/base-before.log),
+[QOS](../evidence/2026-10-22-a64-retirement/qos-before.log).
 
 ## Change
 
@@ -86,38 +86,38 @@ separate change.
   I32 acceptance and expected panic cases also passed.
 - Full post-change Base suite: **105/105 jobs, exit 0**, 612 seconds with
   two workers. The two obsolete translator checks were replaced by one
-  retirement regression. [Log](evidence/2026-10-22-a64-retirement/base-after.log).
+  retirement regression. [Log](../evidence/2026-10-22-a64-retirement/base-after.log).
 - QOS emission catalog: **198 native-only roots**, with native-only imports,
   **zero native fallbacks**, and A64 function headers verified. The remaining
   49 roots were frontend refusals under the standalone plugin flags, plus
   the independent frontend exception below.
-  [Per-source results](evidence/2026-10-22-a64-retirement/qos-emission.json).
+  [Per-source results](../evidence/2026-10-22-a64-retirement/qos-emission.json).
 - Portable QOS storage: real app/host replayed 200 KB, 256 KiB and 300 KB
   intact through the opaque storage bridge.
-  [Log](evidence/2026-10-22-a64-retirement/qos-kv-after.log).
+  [Log](../evidence/2026-10-22-a64-retirement/qos-kv-after.log).
 - Loaded QOS app and both plugins passed **two boots**, with persistent
   storage, plugin calls and QAR2 image checks.
-  [Log](evidence/2026-10-22-a64-retirement/qos-after.log).
+  [Log](../evidence/2026-10-22-a64-retirement/qos-after.log).
 
 The first post-change Base attempt encountered Cabal's missing Homebrew
 `libarchive` pkg-config path after the package module list changed. The
 retry supplies `/opt/homebrew/opt/libarchive/lib/pkgconfig`, as the build
 already does. The failed attempt is retained in
-[its log](evidence/2026-10-22-a64-retirement/base-after-attempt1.log).
+[its log](../evidence/2026-10-22-a64-retirement/base-after-attempt1.log).
 
 The second post-change attempt exposed the `Vec.fromListAs` fallback in
 `check_higher_order_contracts.py`. The runtime-entry mapping fix above
 addresses it; the failed attempt is retained in
-[its log](evidence/2026-10-22-a64-retirement/base-after-attempt2.log).
+[its log](../evidence/2026-10-22-a64-retirement/base-after-attempt2.log).
 
 The third attempt passed the preceding 104 Base jobs, then the final I64
 job exposed inference-only `I64.+`, `I64.*` and comparison entries. The
 same explicit runtime-entry registry now includes all ten boxed I64
 arithmetic/comparison operators. Its log is retained as
-[attempt 3](evidence/2026-10-22-a64-retirement/base-after-attempt3.log).
+[attempt 3](../evidence/2026-10-22-a64-retirement/base-after-attempt3.log).
 
 A full 105/105 Base pass before the HAL extension is also retained in
-[its log](evidence/2026-10-22-a64-retirement/base-after-before-hal.log).
+[its log](../evidence/2026-10-22-a64-retirement/base-after-before-hal.log).
 The final 105/105 result above includes the HAL extension and its new tests.
 
 The first QOS emission catalog found seven source roots using opaque HAL

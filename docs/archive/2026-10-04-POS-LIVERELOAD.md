@@ -83,7 +83,7 @@ $12 total, and checkout. The receipt log contained total 1200, tax 200 and two
 flat whites; displayed stock fell from 12 to 10. The supervisor logged exactly
 one app launch. The isolated preview and temporary receipt store were cleaned up.
 
-![Browser checkout after a live pricing commit](assets/2026-10-04-pos1-reload.jpg)
+![Browser checkout after a live pricing commit](../assets/2026-10-04-pos1-reload.jpg)
 
 ## Remaining scope
 

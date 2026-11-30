@@ -156,7 +156,7 @@ GPU disabled. Focused checks:
   legacy explicitly; the recovery reader uses transactional log so guarded
   retries remain safe.
 
-The [saved validation report](evidence/2026-10-29-sol-phase3/validation.json)
+The [saved validation report](../evidence/2026-10-29-sol-phase3/validation.json)
 records the executable SHA-256, all Sol runtime source hashes, build settings,
 host, exact commands, output, status and elapsed time. All 16 recorded commands
 passed on the final binary: the seven registered Sol Base jobs, text/PTY 34,

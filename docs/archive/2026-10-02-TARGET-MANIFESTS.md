@@ -23,7 +23,7 @@ budget      main 5ms                 # a function's time budget
 assume      "no cache model; single hart; no interrupts"
 ```
 
-[`Manifest.hs`](../compiler/Manifest.hs) reads it; a malformed line is an
+[`Manifest.hs`](../../compiler/Manifest.hs) reads it; a malformed line is an
 error naming the line. Nothing in a manifest is measured by the compiler. It
 is a document someone signs, and the report prints its name and assumptions
 beside every number it produces.

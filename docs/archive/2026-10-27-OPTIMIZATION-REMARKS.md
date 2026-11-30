@@ -522,7 +522,7 @@ Validation completed locally:
 - A cold hello allocation probe reports 1,679,559,080 bytes before,
   1,679,536,512 with reporting off, and 1,694,122,928 with JSON on: effectively
   unchanged off, +0.87% on for this small fixture. The
-  [raw probe](../bench/2026-10-27-remarks.json) records compiler hashes and
+  [raw probe](../../bench/2026-10-27-remarks.json) records compiler hashes and
   methodology. This does not establish large-project editor latency.
 
 At the end of stage 0a, inliner/callback producers and editor UI remained;
@@ -600,7 +600,7 @@ Additional validation:
 - A cold `std/live` probe allocates 38.398 GB before, 38.414 GB reporting off
   (+0.04%) and 40.741 GB with JSON (+6.1% versus off). JSON produces 2.75 MB
   of records. Single wall-time samples under host load are descriptive, not
-  a latency guarantee. See [raw allocation/parity evidence](../bench/2026-10-27-remarks-stage1.json).
+  a latency guarantee. See [raw allocation/parity evidence](../../bench/2026-10-27-remarks-stage1.json).
 
 Codegen revision 135 and native ABIs remain unchanged. No VSIX publication,
 installation into a running VS Code instance, hosted CI or physical target

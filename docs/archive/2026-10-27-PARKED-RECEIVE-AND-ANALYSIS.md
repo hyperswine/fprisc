@@ -44,7 +44,7 @@ harts. Seven target emission checks cover A64, x64, RV32, RV64 and the three
 QOS targets.
 
 Seven alternating paired million-message pingpong runs are recorded in
-[the raw benchmark](../bench/2026-10-27-parked-receive.json). Under variable
+[the raw benchmark](../../bench/2026-10-27-parked-receive.json). Under variable
 heavy host load, same-hart medians were 244.3 to 247.8 ms, and cross-hart
 medians were 586.7 to 614.3 ms. These samples establish no performance gain
 or isolated regression; a quiet-machine performance comparison remains
@@ -90,7 +90,7 @@ load. CPU and allocation figures come from `+RTS -s`.
 Warm CPU fell 15.3%, allocation 18.5%, and peak residency 74.2% in this
 sample. Root assembly size remained 1,017,337 bytes. The raw measurements,
 compiler hashes and reproduction command are in
-[the compile benchmark](../bench/2026-10-27-postlinked-analysis.json).
+[the compile benchmark](../../bench/2026-10-27-postlinked-analysis.json).
 Substantial checking, linking and region placement work still precedes
 warm emission cache hits; this change removes the repeated solve rather
 than making the whole build incremental.

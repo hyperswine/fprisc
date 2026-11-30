@@ -34,7 +34,7 @@ The intended user experience is: write ordinary typed records and ordinary `Vec.
 
 ### Element typing and ownership
 
-[Infer.hs](../compiler/Infer.hs) gives the core vector operations element-aware types. Native `Vector 1 a` remains a linear carrier: element typing does not remove ownership. Reads thread the successor vector; native get/set indices are zero-based in [vec.c](../runtime/vec.c). The older typed-vector document's one-based get/set description should not be used as the current contract.
+[Infer.hs](../../compiler/Infer.hs) gives the core vector operations element-aware types. Native `Vector 1 a` remains a linear carrier: element typing does not remove ownership. Reads thread the successor vector; native get/set indices are zero-based in [vec.c](../../runtime/vec.c). The older typed-vector document's one-based get/set description should not be used as the current contract.
 
 Constructors and type-changing maps need a concrete output representation today. Inference derives float layouts for scalar F64/F32 and flat tuples of two through eight supported fields. General float records and nested float products do not receive equivalent layout derivation. Unresolved output layouts are refused. `Vec.mapSame` provides a same-element native path when an existing representation can be preserved; it does not solve general representation-polymorphic construction.
 
@@ -42,7 +42,7 @@ Constructors and type-changing maps need a concrete output representation today.
 
 ### Native storage is partly automatic, structurally bounded
 
-[vec_layout.h](../runtime/vec_layout.h) defines:
+[vec_layout.h](../../runtime/vec_layout.h) defines:
 
 ```c
 #define VMAXCOLS 8
@@ -51,15 +51,15 @@ uw len, eltid, elvar, ncols, kinds, fkinds;
 col_t *cols[VMAXCOLS];
 ```
 
-Each column is a contiguous machine-word span with growing capacity. First-push layout selection in [vec.c](../runtime/vec.c), `fix_layout`, chooses raw integers, boxes, or field columns for supported products of two through eight fields. Wider products become boxed rows. Nested fields remain referenced values rather than recursively flattened columns. Empty and single-field products do not follow the same product-column path.
+Each column is a contiguous machine-word span with growing capacity. First-push layout selection in [vec.c](../../runtime/vec.c), `fix_layout`, chooses raw integers, boxes, or field columns for supported products of two through eight fields. Wider products become boxed rows. Nested fields remain referenced values rather than recursively flattened columns. Empty and single-field products do not follow the same product-column path.
 
 `kinds` and `fkinds` are machine-word bitmaps. They introduce a second width ceiling independent of the eight pointer slots, including a different ceiling on RV32. `newAs` accepts short literal layout specifications; its float flags do not constitute a rich per-field width/type descriptor. Columns use `uw` cells, so native F32 storage should not be described as a guaranteed compact four-byte column.
 
-The layout is an ABI, not a local container detail. [Codegen.hs](../compiler/Codegen.hs) mirrors header offsets; [runtime.c](../runtime/runtime.c) copies vector headers and columns during transfer. QOS graphics code, including sibling `qos/hal/unix/gfx.c`, mirrors/accesses vector storage. Descriptor changes must migrate copying, freeing, pooled allocation, generated accesses, foreign consumers, and runtime/module compatibility together.
+The layout is an ABI, not a local container detail. [Codegen.hs](../../compiler/Codegen.hs) mirrors header offsets; [runtime.c](../../runtime/runtime.c) copies vector headers and columns during transfer. QOS graphics code, including sibling `qos/hal/unix/gfx.c`, mirrors/accesses vector storage. Descriptor changes must migrate copying, freeing, pooled allocation, generated accesses, foreign consumers, and runtime/module compatibility together.
 
 ### Native callback kernels have several independent limits
 
-`vecSpec`, `arithClosure`, `soaDualMap`, and `soaDualMap0` in [Codegen.hs](../compiler/Codegen.hs) recognize selected scalar arithmetic and record-map shapes. They do not provide arbitrary typed callback lowering.
+`vecSpec`, `arithClosure`, `soaDualMap`, and `soaDualMap0` in [Codegen.hs](../../compiler/Codegen.hs) recognize selected scalar arithmetic and record-map shapes. They do not provide arbitrary typed callback lowering.
 
 - Record-map outputs are limited to four fields. The generated callback parameter shape is limited to eight parameters.
 - A supported captured record is different from an arbitrary capture environment. Multiple captured scalar parameters can fall back.
@@ -67,7 +67,7 @@ The layout is an ABI, not a local container detail. [Codegen.hs](../compiler/Cod
 - Record-input folds with a scalar accumulator have selected support; record accumulators fall back.
 - Inferred type-changing maps become `Vec.mapAs`, which is not included in the ordinary native map specialization matcher.
 
-Generic map in [vec.c](../runtime/vec.c) builds an output vector, obtains each row, and calls `fpr_apply`. Generic filter compacts columns in place but still reconstructs/applies each row where needed. Generic fold uses repeated application and can create/recycle intermediate PAPs. Buffer reuse is therefore not evidence of allocation-free callback execution.
+Generic map in [vec.c](../../runtime/vec.c) builds an output vector, obtains each row, and calls `fpr_apply`. Generic filter compacts columns in place but still reconstructs/applies each row where needed. Generic fold uses repeated application and can create/recycle intermediate PAPs. Buffer reuse is therefore not evidence of allocation-free callback execution.
 
 The new Core specialization pass specializes Core-defined higher-order functions at known call sites. C-defined vector primitives are outside that universe. It helps surrounding code, but does not by itself remove these generic vector callback paths.
 
@@ -80,7 +80,7 @@ It is not a general map/filter/fold optimizer. There is no general masked-filter
 | Execution path | Current evidence and limit |
 | --- | --- |
 | Native A64 | Direct scalar column loops for selected callbacks; no general NEON lowering of these callback kernels |
-| Native x64 | Column specialization disabled by `spec = not x64` in [Compile.hs](../compiler/Compile.hs); generic execution and fusion remain |
+| Native x64 | Column specialization disabled by `spec = not x64` in [Compile.hs](../../compiler/Compile.hs); generic execution and fusion remain |
 | Native RV64 | Selected integer arithmetic maps and integer sum reductions use RVV with `--rvv`; not a blanket float/record SIMD path |
 | C numeric primitives | Host compiler can emit SIMD for particular primitives; that does not prove ordinary callback pipelines use SIMD |
 | Sol | Typed scalar JIT kernels over columns on supported hosts; no general SIMD/pipeline-fusion guarantee |
@@ -172,7 +172,7 @@ Migration must include the runtime copier/free paths, arena/pool lifetimes, code
 
 ## Matrix a and other derived structures
 
-The current [matrix.sol](../sol/lib/matrix.sol) declares `Matrix 1 = Type (Mat Int Int (Vector Int))`. Its `mMap` and `mFold` reuse vectors, but constructors, row/column access, transpose/gather paths, and the list-oriented multiplication interface often materialize lists. The VM's `Vec.mmul` has a raw-double path and a generic numeric path; the preamble's written vector signature is narrower than that runtime behavior. This needs a coherent typed numeric contract, not simply a renamed type.
+The current [matrix.sol](../../sol/lib/matrix.sol) declares `Matrix 1 = Type (Mat Int Int (Vector Int))`. Its `mMap` and `mFold` reuse vectors, but constructors, row/column access, transpose/gather paths, and the list-oriented multiplication interface often materialize lists. The VM's `Vec.mmul` has a raw-double path and a generic numeric path; the preamble's written vector signature is narrower than that runtime behavior. This needs a coherent typed numeric contract, not simply a renamed type.
 
 The target shape is conceptually:
 

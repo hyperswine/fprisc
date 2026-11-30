@@ -54,7 +54,7 @@ that does not imply the current implementation already conforms.
 | [INSTALL.md](INSTALL.md) | Installation and operation guide |
 | [VERSIONING.md](VERSIONING.md) | Reference and procedures for module identities, locks, and releases |
 | [2026-09-04-TOOLCHAIN.md](2026-09-04-TOOLCHAIN.md) | Dated development-machine inventory, not a minimum-version specification |
-| [2026-08-25-MEMORY.md](2026-08-25-MEMORY.md) | Memory design/contract account with explicitly pending sections |
+| [2026-08-25-MEMORY.md](../2026-08-25-MEMORY.md) | Memory design/contract account with explicitly pending sections |
 | [2026-09-23-ESP-IDF.md](2026-09-23-ESP-IDF.md) | Decision record for the posix system's esp-idf host (`--host=esp-idf`) at stated revisions: choices, alternatives, workarounds, and the merge into posix; the build manual is machine/esp-idf/README.md |
 | [2026-08-29-MEMORY-V2-PLAN.md](2026-08-29-MEMORY-V2-PLAN.md) | Migration plan and implementation records |
 | [2026-08-25-NOTES.txt](2026-08-25-NOTES.txt) | Working notes; not an implicit extension of the contract |

@@ -159,7 +159,7 @@ allocation churn and transient resident memory, not retained session state.
 The timings are instrumented and do not establish an uninstrumented speedup.
 Counter reads happen during concurrent work and are not an atomic census.
 
-[Measurement data](../bench/2026-10-19-linear-string-builders.json) holds
+[Measurement data](../../bench/2026-10-19-linear-string-builders.json) holds
 every checkpoint of the six runs, the binary and source hashes, the focused
 ledgers and the logbook capture hashes. Raw logs, binaries and captures
 remain under ignored `build/session-*` and `build/lsb` in this worktree.

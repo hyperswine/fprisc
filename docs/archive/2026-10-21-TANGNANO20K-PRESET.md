@@ -151,7 +151,7 @@ custom program on QEMU and the physical 48 MHz image, all three failure paths,
 six runner unit tests, two pinned SimpleRisc manifest tests, UART protocol
 checks and the RV32/RV64 argument regressions. The workflow passed actionlint
 v1.7.7. The pinned SimpleRisc tests also passed from a non-sibling directory.
-The [runner/CI evidence](evidence/2026-10-21-tangnano20k-runner-ci/manifest.json)
+The [runner/CI evidence](../evidence/2026-10-21-tangnano20k-runner-ci/manifest.json)
 records source hashes and test results. This validates the added commands
 locally; the edited GitHub workflow has not yet executed on a hosted runner.
 
@@ -195,14 +195,14 @@ with 55.269 MHz reported Fmax, +2.740 ns worst setup slack and zero setup/hold
 violating endpoints. The fresh preset manifest is now `ready: true`; all six
 artifact hashes and the generated RTL hash were verified. The new bitstream
 SHA256 is `30a3f82d8249fe1db0e35c51e7b3b9abb269b729e6b16b60ded71fdf57d986c3`.
-See the [fresh build evidence](evidence/2026-10-21-tangnano20k-preset/gowin-retry.json).
+See the [fresh build evidence](../evidence/2026-10-21-tangnano20k-preset/gowin-retry.json).
 The subsequent full board suite also passed on this new image, as recorded
 below. SDRAM I/O/PVT qualification remains open.
 
 The initial physical tests used the prior accepted bitstream, whose SHA256 is
 `032849eeb6fe291eb8b73038ed0ef88f9ffacfe24e1e834342672683ac539f40`.
 Its hash and original RTL hash were checked against the tracked
-[GC evidence](evidence/2026-10-20-tangnano20k-gc/manifest.json), and its 48 MHz
+[GC evidence](../evidence/2026-10-20-tangnano20k-gc/manifest.json), and its 48 MHz
 vendor timing report was rechecked: +2.740 ns worst setup, zero setup/hold
 violating endpoints under the supplied internal constraints.
 
@@ -224,7 +224,7 @@ classifier runs each matched the independent reference, taking 12.877–13.472
 seconds per iteration. The run completed 22 collections, reclaimed 172,795,360
 bytes, and retained at most 243,712 live bytes in the reported post-collection
 samples. Peak allocation was 8,060,224 bytes, within the usable heap bound.
-The [fresh board evidence](evidence/2026-10-21-tangnano20k-preset/fresh-board/manifest.json)
+The [fresh board evidence](../evidence/2026-10-21-tangnano20k-preset/fresh-board/manifest.json)
 records the exact image, programming log, all seven UART logs, and full suite
 and classifier reports separately from the initial run.
 
@@ -248,6 +248,6 @@ Additional checks pass:
 
 The board now remains on the newly built 48/48 MHz SRAM image, idle after successful
 guest exit and ROM `DONE`. Flash and SD contents were not changed. Compact
-[evidence and source hashes](evidence/2026-10-21-tangnano20k-preset/manifest.json)
+[evidence and source hashes](../evidence/2026-10-21-tangnano20k-preset/manifest.json)
 include the complete QEMU/board case reports, classifier report/log, argument
 and `wc` UART output, FPGA programming log, and software regression results.

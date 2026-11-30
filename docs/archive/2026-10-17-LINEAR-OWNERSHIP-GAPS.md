@@ -5,7 +5,7 @@ All checks ran locally. No printer, remote host, or production service was used.
 
 Subsequent implementation and remaining gaps are tracked in
 [ownership corrections](2026-10-17-OWNERSHIP-CORRECTIONS.md) and
-[callable ownership](2026-11-09-CALLABLE-OWNERSHIP.md). Since the latter, every
+[callable ownership](../2026-11-09-CALLABLE-OWNERSHIP.md). Since the latter, every
 non-escape probe is refused and CI's reliability job runs this audit as a gate.
 The measurements below retain the original pre-fix audit snapshot.
 
@@ -29,7 +29,7 @@ Native resource checks remain a necessary backstop.
 using a nominal linear `Token` with a harmless printing consumer. The token has
 no destructor or external resource. Both frontends check each program; Sol runs
 accepted programs, and `--native-run` also builds/runs accepted native programs.
-[Recorded output and complete sources](evidence/2026-10-17-linear-ownership-gaps.json)
+[Recorded output and complete sources](../evidence/2026-10-17-linear-ownership-gaps.json)
 show:
 
 | Probe group | Count | Native | Sol |
@@ -52,7 +52,7 @@ XDG_CACHE_HOME=/private/tmp/fpr-pure-cache python3 tools/audit_linear_ownership.
 
 Exit status 1 means an invalid program was accepted. This diagnostic was kept
 outside the passing regression suite while the gaps existed. Since
-[callable ownership](2026-11-09-CALLABLE-OWNERSHIP.md) it exits 0 and CI requires that.
+[callable ownership](../2026-11-09-CALLABLE-OWNERSHIP.md) it exits 0 and CI requires that.
 
 ### Actual frame buffer consequence
 

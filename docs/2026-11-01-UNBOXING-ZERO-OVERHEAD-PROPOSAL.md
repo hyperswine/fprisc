@@ -7,10 +7,10 @@ For implementation status and the next priorities as of 3 November, read the
 [roadmap checkpoint](2026-11-03-ZERO-OVERHEAD-ROADMAP-CHECKPOINT.md).
 The proposal and dated decisions below retain their original scope.
 
-It builds on [the zero-overhead follow-ups](2026-10-31-ZERO-OVERHEAD-FOLLOWUPS.md),
+It builds on [the zero-overhead follow-ups](archive/2026-10-31-ZERO-OVERHEAD-FOLLOWUPS.md),
 which call uniform representation "the zero-overhead endgame" (its item 2) and
 leave list fusion as an open question (its item 5), and on
-[the near-term plan](2026-10-31-PERFORMANCE-AND-PREDICTABILITY-NEXT.md), whose
+[the near-term plan](archive/2026-10-31-PERFORMANCE-AND-PREDICTABILITY-NEXT.md), whose
 ordering and structural constraints (checked arithmetic, cooperative yield,
 ownership, generic boundaries) still apply. This page answers the analysis
 those two pages asked for, then proposes the order in which to answer it in
@@ -246,7 +246,7 @@ and reloadable boundaries need their original contracts"); FFI and qos kernel
 entry points keep the tagged-word ABI. Compile-time risk is real: three of the
 top quadratic hot spots (`FusionSafety.facts`, `Workers`, `Reuse.nodes`) are
 exactly the passes this proposal extends, so each step must arrive with a
-linear-scaling check on the [quadratic-traversal families](2026-10-30-QUADRATIC-TRAVERSALS.md)
+linear-scaling check on the [quadratic-traversal families](archive/2026-10-30-QUADRATIC-TRAVERSALS.md)
 and a code-size budget per profile.
 
 ### Correctness strategy
@@ -345,7 +345,7 @@ Programs: `tests/bench/unbox/*.fpr`, `*.sol`, references `ref.c`, `ref.hs`.
 ## Addendum (1 November, later session): three additions from further analysis
 
 These extend the proposal without changing its phases; they answer gaps the
-[follow-ups inventory](2026-10-31-ZERO-OVERHEAD-FOLLOWUPS.md) and the B1
+[follow-ups inventory](archive/2026-10-31-ZERO-OVERHEAD-FOLLOWUPS.md) and the B1
 review surfaced. B1's first slice has since landed
 ([its record](2026-11-01-LIST-FUSION.md)), as has A1
 ([its record](2026-11-01-CASE-KNOWN.md): `option_loop` 10 M -> 0 allocations,

@@ -27,7 +27,7 @@ or other tests alongside the timings; existing host activity remained.
 
 The median paired reduction is **39.0%** (aggregate median reduction
 38.7%). This is a local measurement, not a cross-machine guarantee.
-[Raw pairs, source/compiler/binary hashes and CPU snapshots](../bench/2026-10-27-digest-vectors.json)
+[Raw pairs, source/compiler/binary hashes and CPU snapshots](../../bench/2026-10-27-digest-vectors.json)
 are retained; the global performance baseline is unchanged.
 
 ## Correctness

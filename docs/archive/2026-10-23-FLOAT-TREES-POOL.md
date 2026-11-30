@@ -70,7 +70,7 @@ RV 14. Disabling the pool does not revert the runtime context layout.
 
 ## Correctness evidence
 
-The [final Base log](evidence/2026-10-23-float-next/base-final.log) records
+The [final Base log](../evidence/2026-10-23-float-next/base-final.log) records
 112/112 successful jobs, exit 0, using four workers. New checks include:
 
 - Independent volatile-C arithmetic and six comparison predicates for
@@ -88,9 +88,9 @@ The [final Base log](evidence/2026-10-23-float-next/base-final.log) records
   existing float, kernel, module, ABI/cache and compiler regression checks.
 
 Focused final logs are
-[tree oracles](evidence/2026-10-23-float-next/tree-oracles-final.log),
-[pool/context oracles](evidence/2026-10-23-float-next/pool-oracles6.log), and
-[IR units](evidence/2026-10-23-float-next/typed-ir-unit2.log).
+[tree oracles](../evidence/2026-10-23-float-next/tree-oracles-final.log),
+[pool/context oracles](../evidence/2026-10-23-float-next/pool-oracles6.log), and
+[IR units](../evidence/2026-10-23-float-next/typed-ir-unit2.log).
 The evidence directory retains exploratory failure logs with their original
 names; only the identified final logs are successful validation records.
 
@@ -135,11 +135,11 @@ remain near parity. Fib's full-change internal ratio is 1.0237 with an
 interval of 0.9967..1.0531, so this run does not establish a regression.
 No x64/RV64 timing, energy, or scheduler-throughput result is implied.
 
-[Raw rounds](evidence/2026-10-23-float-next/paired-results.json),
-[all comparisons](evidence/2026-10-23-float-next/paired-summary.md),
-[pool-only paired statistics](evidence/2026-10-23-float-next/pool-vs-trees.json),
-[compiler identities](evidence/2026-10-23-float-next/metadata.json), and
-[measured source patch](evidence/2026-10-23-float-next/measured-source.patch)
+[Raw rounds](../evidence/2026-10-23-float-next/paired-results.json),
+[all comparisons](../evidence/2026-10-23-float-next/paired-summary.md),
+[pool-only paired statistics](../evidence/2026-10-23-float-next/pool-vs-trees.json),
+[compiler identities](../evidence/2026-10-23-float-next/metadata.json), and
+[measured source patch](../evidence/2026-10-23-float-next/measured-source.patch)
 are retained. Final changes after measurement comprise test/documentation
 work and production comments; the measured and final compiler hashes are
 recorded separately.
@@ -177,8 +177,8 @@ It excludes scheduler work, GC, migration and hart-layout cache effects.
 The independent correctness and negative-control tests above establish
 that preserving these registers is required once the pool is enabled.
 
-[Raw context rounds](evidence/2026-10-23-float-next/context-paired-results.json)
-and the [run log](evidence/2026-10-23-float-next/context-paired.log) are retained.
+[Raw context rounds](../evidence/2026-10-23-float-next/context-paired-results.json)
+and the [run log](../evidence/2026-10-23-float-next/context-paired.log) are retained.
 
 ```sh
 python3 -u tools/bench-a64-context.py \

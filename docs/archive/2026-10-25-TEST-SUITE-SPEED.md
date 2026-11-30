@@ -96,11 +96,11 @@ intentional Base failure returned exit 1 and preserved its timing/status record.
 The registry regression suite passes eight tests; the workflow also parses.
 Hosted Linux CI has not been rerun with this change.
 
-[Evidence summary](evidence/2026-10-25-test-suite-speed/summary.json),
-[Base timings](evidence/2026-10-25-test-suite-speed/base-times.json),
-[emission hashes](evidence/2026-10-25-test-suite-speed/frame-emission-parity.json),
-[helper before](evidence/2026-10-25-test-suite-speed/emitter-before.json) and
-[helper after](evidence/2026-10-25-test-suite-speed/emitter-after.json).
+[Evidence summary](../evidence/2026-10-25-test-suite-speed/summary.json),
+[Base timings](../evidence/2026-10-25-test-suite-speed/base-times.json),
+[emission hashes](../evidence/2026-10-25-test-suite-speed/frame-emission-parity.json),
+[helper before](../evidence/2026-10-25-test-suite-speed/emitter-before.json) and
+[helper after](../evidence/2026-10-25-test-suite-speed/emitter-after.json).
 
 The checkout advanced to `ff96204` and acquired concurrent printer edits during
 validation; those edits were preserved. The new local timing report puts A64
@@ -138,7 +138,7 @@ improvement under the varying load. The clean compiler build took 201.3 s
 unchanged `make fpr` took 55 ms. All 30 Haskell suites passed in 23.6 s for
 the first build/run against the built library and 8.2 s for a repeat.
 
-[Consolidated evidence](evidence/2026-10-29-build-test-speed.json) retains the
+[Consolidated evidence](../evidence/2026-10-29-build-test-speed.json) retains the
 source/patch/binary identities, per-command CPU/RSS/load data, app timings and
 per-job bottleneck summary. The main remaining slow jobs are Ideal, A64 frame
 oracles, MVU reload and typed kernels.

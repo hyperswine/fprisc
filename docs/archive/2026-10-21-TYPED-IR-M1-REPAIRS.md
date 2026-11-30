@@ -90,12 +90,12 @@ shared module called from a general-ABI host.
 - `git diff --check` and local documentation links/fenced blocks: passed.
 
 The initial broad run and final focused run have separate compiler hashes in
-[`base-compiler.json`](evidence/2026-10-21-typed-ir-repairs/base-compiler.json)
-and [`final-compiler.json`](evidence/2026-10-21-typed-ir-repairs/final-compiler.json).
+[`base-compiler.json`](../evidence/2026-10-21-typed-ir-repairs/base-compiler.json)
+and [`final-compiler.json`](../evidence/2026-10-21-typed-ir-repairs/final-compiler.json).
 Between them, a defensive malformed-call-metadata arity refusal was added to
 diagnostic lowering. Native emission did not change. The final focused suite
 checks that refusal; the broad continuation uses the final compiler too.
-The [evidence directory](evidence/2026-10-21-typed-ir-repairs/README.md)
+The [evidence directory](../evidence/2026-10-21-typed-ir-repairs/README.md)
 contains both Base logs, focused logs and reproduction details.
 
 The focused suites used macOS AArch64 execution. a64/x64/rv64 portable dumps

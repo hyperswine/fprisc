@@ -436,7 +436,7 @@ for a long-lived service. These tests are not a multi-hour memory soak. The
 existing 32-bit host clock wrap also remains outside this Unix validation.
 
 The native setup sequence is illustrated in
-[`tests/mqttclient.fpr`](../tests/mqttclient.fpr): create/reuse a Resolver pool,
+[`tests/mqttclient.fpr`](../../tests/mqttclient.fpr): create/reuse a Resolver pool,
 start Readiness, connect with `WatchedTransport.wait`, optionally upgrade to TLS,
 create the MQTT client, begin and pump its effects, then stop and close owners.
 Python and Docker in the acceptance harness are test drivers only; neither is
@@ -531,7 +531,7 @@ printer certificate and the CA file must establish trust. The old Python LAN
 adapter disables certificate verification; that behavior is intentionally not
 an available native fallback. Discovering/checking real Bambu certificates,
 device-specific trust requirements, and physical-printer acceptance remain.
-See [the application instructions](../examples/printer-dashboard/README.md#native-telemetry-opt-in).
+See [the application instructions](../../examples/printer-dashboard/README.md#native-telemetry-opt-in).
 
 Acceptance executed on macOS AArch64:
 
@@ -637,7 +637,7 @@ and synthetic codes:
   dashboard/login/camera/WebSocket and native telemetry regressions pass.
 
 Run `tests/check_native_camera.py --binary=build/printer-camera` with the same
-Python test environment as the dashboard tests. See the [camera setup](../examples/printer-dashboard/README.md#native-camera-opt-in).
+Python test environment as the dashboard tests. See the [camera setup](../../examples/printer-dashboard/README.md#native-camera-opt-in).
 Initial evidence was simulator-based. The subsequent deployment below covers
 actual A1/P1S trust and camera compatibility; longer lifecycle/soak validation
 remains separate.
@@ -655,7 +655,7 @@ on first use was added. A runtime-only public config and selected-code
 Authenticated public HTTPS checks observed both printers ONLINE with fresh
 reports, two consecutive valid camera JPEGs per printer, and native camera
 OFF/zero-viewer state after closing the feeds. Anonymous status remained 401;
-logout revoked the checking session. The [deployment record](../examples/printer-dashboard/README.md#production-native-deployment-2026-10-15)
+logout revoked the checking session. The [deployment record](../../examples/printer-dashboard/README.md#production-native-deployment-2026-10-15)
 has the launcher, CA provenance and ignored evidence locations. Public gateway
 login/proxying and supervision still use Python. This acceptance is a real
 read-only printer transport/camera check, not a print completion or memory soak.

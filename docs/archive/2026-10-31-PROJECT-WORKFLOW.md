@@ -262,7 +262,7 @@ missing thing is marked `PROBLEM:` with the fix, for example
   `project-run-pinned`. With `--qos /opt/homebrew/bin/qos`, all 47 passed:
   QOS Portable 0.2.0's `qos build` still selected its own hash-matched
   compiler. All 33 unit suites pass. See the
-  [evidence](evidence/2026-10-31-project-workflow.json) (the `--qos` run).
+  [evidence](../evidence/2026-10-31-project-workflow.json) (the `--qos` run).
 
 ## Follow-ups, later on 31 October
 

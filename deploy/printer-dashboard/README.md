@@ -5,7 +5,7 @@
 Production uses `root@localhost-0` (Linode Nginx) to proxy to
 `jq@100.107.153.43:6730` (M1 Mac mini Printer Host system LaunchDaemon).
 The tracked Nginx template now matches this upstream. Use the
-[migration runbook](../../docs/2026-10-17-PRINTER-MAC-MINI-MIGRATION.md) for
+[migration runbook](../../docs/archive/2026-10-17-PRINTER-MAC-MINI-MIGRATION.md) for
 current service/data paths and rollback. The old macm4 host is retired.
 
 The X1C camera can use [demand-only periodic snapshots](snapshots/README.md)
@@ -13,7 +13,7 @@ through an optional loopback decoder. A1/P1S retain their native JPEG streams.
 The native gateway still owns public authentication and camera viewer lifetime.
 
 A 2026-10-20 outage was recovered by restarting the living-but-unhealthy app.
-See the [incident report](../../docs/2026-10-20-PRINTER-DASHBOARD-OUTAGE.md) and
+See the [incident report](../../docs/archive/2026-10-20-PRINTER-DASHBOARD-OUTAGE.md) and
 [HTTP watchdog runbook](watchdog/README.md), including its GUI-session limitation.
 After the owner approved macOS prompts, the socket-lifetime fix and bounded
 TCP/TLS diagnostics were deployed on 20 October and passed real A1/P1S

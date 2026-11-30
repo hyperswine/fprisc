@@ -37,7 +37,7 @@ is bought here by the two rules below, which are already the language.
    like a read). A function that wants only part of what an owned value
    knows takes that part as a value: an `Int` length, a copied field, a
    disposable snapshot. "Copy on retain" and "never send live state" in
-   [MEMORY.md](2026-08-25-MEMORY.md) are the same rule at actor boundaries.
+   [MEMORY.md](../2026-08-25-MEMORY.md) are the same rule at actor boundaries.
 
 2. **A service owns its linear resource.** (MEMORY.md, the laws.) A
    resource that many places need to ask about lives in one actor, and the

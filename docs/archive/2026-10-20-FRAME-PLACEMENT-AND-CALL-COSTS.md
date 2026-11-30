@@ -33,8 +33,8 @@ The ignored `cabal.project.local` in this worktree now uses that configuration.
 The main `fprisc/` checkout also has a local wrapper in ignored `.cabal-tools/`,
 preserving its existing `network == 3.2.7.0` constraint. Fresh dependency
 resolution and `env -u PKG_CONFIG_PATH cabal build` succeeded in both checkouts:
-[main build](evidence/2026-10-20-frame-placement/cabal-main.log),
-[performance worktree](evidence/2026-10-20-frame-placement/cabal-worktree.log).
+[main build](../evidence/2026-10-20-frame-placement/cabal-main.log),
+[performance worktree](../evidence/2026-10-20-frame-placement/cabal-worktree.log).
 To configure another macOS checkout, install `pkgconf`, `libgit2`
 and `libarchive` with Homebrew, then copy `cabal.project.local.example` to
 `cabal.project.local`, preserving any existing machine-specific constraints.
@@ -61,9 +61,9 @@ This rules out entry alignment alone as a sufficient fix. It does not isolate
 internal branch layout, register dependencies, cache behavior or host scheduling.
 The original scoring heuristic remains a regression on this workload.
 
-Raw data: [initial](evidence/2026-10-20-frame-placement/helpers-initial.json),
-[matrix](evidence/2026-10-20-frame-placement/helpers-matrix.json),
-[aligned matrix](evidence/2026-10-20-frame-placement/helpers-aligned.json).
+Raw data: [initial](../evidence/2026-10-20-frame-placement/helpers-initial.json),
+[matrix](../evidence/2026-10-20-frame-placement/helpers-matrix.json),
+[aligned matrix](../evidence/2026-10-20-frame-placement/helpers-aligned.json).
 The paired-frame optimization below improves helpers independently.
 
 ### 2. Cost-aware selection: a fuel-bound acceptance gate
@@ -102,7 +102,7 @@ Stack-growth and fuel checks remain. A deep-recursion test's frame falls from
 A benchmark-only assembly experiment first paired adjacent FP/LR stores and
 the exact ordinary return sequence. Fibonacci fell from 54.517 to 48.850 ms.
 With independent 64-byte entry alignment, it fell from 54.284 to 48.750 ms.
-[Prototype samples](evidence/2026-10-20-frame-placement/pairs-prototype.json).
+[Prototype samples](../evidence/2026-10-20-frame-placement/pairs-prototype.json).
 
 `FPR_A64_FRAME_PAIRS=1` now implements those exact matches in A64 lowering.
 It checks the signed scaled STP offset, never crosses a label or an intervening
@@ -114,7 +114,7 @@ The pre-lowering WCET annotation stays conservative.
 In a separate fresh compiler comparison, pairing alone reduced Fibonacci time
 by 10.0%, sum by 5.0%, byte-loop by 5.6%, helpers by 10.6%, and SHA by 3.3%.
 Pipeline's 0.4% difference was not consistent across pairs.
-[Compiler samples](evidence/2026-10-20-frame-placement/pairs.json).
+[Compiler samples](../evidence/2026-10-20-frame-placement/pairs.json).
 
 ### 5. Untagged locals in mixed functions: fixture and narrower diagnosis
 
@@ -123,7 +123,7 @@ operations through local bindings, and returns a tuple. Its checked native
 output is `kept string 314`. The current worker pass excludes this mixed
 signature, as expected.
 
-The [retained assembly](evidence/2026-10-20-frame-placement/mixed-locals.s)
+The [retained assembly](../evidence/2026-10-20-frame-placement/mixed-locals.s)
 also corrects an overly broad premise: addition and subtraction already operate
 directly on tagged integers. The multiplication path unpacks its operands,
 checks the fast-path range, and repacks its result. A blanket conversion of
@@ -162,8 +162,8 @@ signed-63-bit checks. FP-RISC remains about 3.34x and 2.69x those times.
 C lacks the actor runtime and equivalent diagnostics; this is a fixture
 comparison, not a general language ratio.
 
-[Combined samples and hashes](evidence/2026-10-20-frame-placement/combined.json);
-[placement without pairing](evidence/2026-10-20-frame-placement/placement.json).
+[Combined samples and hashes](../evidence/2026-10-20-frame-placement/combined.json);
+[placement without pairing](../evidence/2026-10-20-frame-placement/placement.json).
 
 ## Validation and acceptance limits
 
@@ -173,17 +173,17 @@ comparison, not a general language ratio.
 - Paired-frame tests pass 2,001 independent native C call/return cases, ELF
   assembly, Mach-O execution, immediate limits, label barriers, non-A64
   emission parity, and off/on/off unit and executable caches.
-- [Structural comparison](evidence/2026-10-20-frame-placement/wcet.json)
+- [Structural comparison](../evidence/2026-10-20-frame-placement/wcet.json)
   finds no per-function segment/exit-tail/C-call increases in all six
   benchmarks and their imports. The old 174-to-177 prelude regression is gone.
-- With all flags off, [27 root/import assembly comparisons](evidence/2026-10-20-frame-placement/default-parity.json)
+- With all flags off, [27 root/import assembly comparisons](../evidence/2026-10-20-frame-placement/default-parity.json)
   match revision 65 after normalizing only compiler/lowering revisions and
   interface metadata. This is assembly parity, not binary identity.
-- [Builtin RV64 emission](evidence/2026-10-20-frame-placement/builtin-parity.json)
+- [Builtin RV64 emission](../evidence/2026-10-20-frame-placement/builtin-parity.json)
   is identical with all four experimental flags off/on.
 - The full Base suite with all four experimental modes enabled passed:
-  [297-line log](evidence/2026-10-20-frame-placement/base-g66.log),
-  [validation manifest](evidence/2026-10-20-frame-placement/validation.json).
+  [297-line log](../evidence/2026-10-20-frame-placement/base-g66.log),
+  [validation manifest](../evidence/2026-10-20-frame-placement/validation.json).
   This includes exact arithmetic/failure reasons, managed ownership, live apps,
   vectors, scalar/wide workers, 200,000-frame stack growth, 577 MiB heap growth,
   actor scheduling and cleanup. Dedicated x64 and RV64/QEMU self-loop oracles
@@ -195,7 +195,7 @@ No default is changed. No physical Pi/STAR64 validation, QOS deployment,
 strict RV64IM toolchain repair, power measurement or production acceptance is
 claimed here. The branch's [Linux run on `e8038d5`](https://github.com/hyperswine/fprisc/actions/runs/39413199551)
 has passed direct Cabal build and is still running its tests at the time of
-this [status snapshot](evidence/2026-10-20-frame-placement/linux-ci-status.json).
+this [status snapshot](../evidence/2026-10-20-frame-placement/linux-ci-status.json).
 That is not a completed Linux-suite pass. The subsequent evidence-only commit
 skips a redundant CI run; compiler and test sources are the ones in `e8038d5`.
 

@@ -72,7 +72,7 @@ cheap; unboxing every integer local is not an objective.
 
 ## Current implementation and its constraints
 
-[`Codegen.hs`](../compiler/Codegen.hs) emits assembly strings with RISC-V
+[`Codegen.hs`](../../compiler/Codegen.hs) emits assembly strings with RISC-V
 physical registers and concrete frame accesses. Its `compileFnBody` performs
 cleanup, optional frame/register rewrites and instruction-bound annotation.
 [`Peephole.hs`](../compiler/Peephole.hs) parses those strings to recover loads,

@@ -22,7 +22,7 @@ Both variants, and the unedited reference, were linked against the same
 runtime objects, cc flags and prelude unit as `fpr build`, and produce the
 correct sum on every run. Seven to ten alternating samples after warmup;
 medians with minima alongside. Source, hashes and all samples are in
-[the raw record](../bench/2026-10-27-tick-amortization-bound.json).
+[the raw record](../../bench/2026-10-27-tick-amortization-bound.json).
 
 ## Result (Apple M4, one loop, no other load)
 

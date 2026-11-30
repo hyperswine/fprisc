@@ -122,7 +122,7 @@ Those C fixtures also lack the actor runtime and FP-RISC panic diagnostics.
   cache-mode component embedded in specialization names.
 - The full `tests/check_base.py` suite passed with frame reuse enabled at
   revision 59. Its existing POSIX RV64 artifact check skipped because Apple
-  clang has no RISC-V backend. The [complete log](evidence/2026-10-20-native-costs/self-loops-base-g59.log)
+  clang has no RISC-V backend. The [complete log](../evidence/2026-10-20-native-costs/self-loops-base-g59.log)
   is retained.
 - After the constant-pool repair at revision 61, the focused native checks,
   all 640 WCET bounds, x64/RV64 execution oracles, and the broader RV32 QEMU
@@ -158,26 +158,26 @@ This repair is separate from the measured speed change. The full Base suite
 was not repeated after it. All six measured programs and their imported units
 were re-emitted with revisions 59 and 61: all 27 assembly-file comparisons match after
 normalizing compiler revisions in cache namespaces and interface metadata.
-The [comparison hashes](evidence/2026-10-20-native-costs/self-loops-base-parity-g61.json)
+The [comparison hashes](../evidence/2026-10-20-native-costs/self-loops-base-parity-g61.json)
 and final focused/runtime checks support that narrower validation boundary.
 
 ## Evidence and reproduction
 
-The [final samples](evidence/2026-10-20-native-costs/self-loops.json),
-[31-pair repeat](evidence/2026-10-20-native-costs/self-loops-repeat.json), and
-[per-function WCET comparison](evidence/2026-10-20-native-costs/self-loops-wcet.json)
+The [final samples](../evidence/2026-10-20-native-costs/self-loops.json),
+[31-pair repeat](../evidence/2026-10-20-native-costs/self-loops-repeat.json), and
+[per-function WCET comparison](../evidence/2026-10-20-native-costs/self-loops-wcet.json)
 retain hashes and raw measurements. The sum worker assembly is retained
-[before](evidence/2026-10-20-native-costs/self-loops-sum-off.s) and
-[after](evidence/2026-10-20-native-costs/self-loops-sum-on.s).
+[before](../evidence/2026-10-20-native-costs/self-loops-sum-off.s) and
+[after](../evidence/2026-10-20-native-costs/self-loops-sum-on.s).
 
-The [compiler patch](evidence/2026-10-20-native-costs/compiler-through-self-loops.patch)
+The [compiler patch](../evidence/2026-10-20-native-costs/compiler-through-self-loops.patch)
 is cumulative from `a556647`, including the earlier literal and optional A64
 guard changes, through the measured revision 59.
-The [constant-pool repair](evidence/2026-10-20-native-costs/builtin-nullary-repair.patch)
-applies afterward; [validation metadata](evidence/2026-10-20-native-costs/self-loops-validation.json)
+The [constant-pool repair](../evidence/2026-10-20-native-costs/builtin-nullary-repair.patch)
+applies afterward; [validation metadata](../evidence/2026-10-20-native-costs/self-loops-validation.json)
 distinguishes the measured and final compilers.
-The [initial trial](evidence/2026-10-20-native-costs/self-loops-initial.json)
-and its [compiler patch](evidence/2026-10-20-native-costs/self-loops-initial.patch)
+The [initial trial](../evidence/2026-10-20-native-costs/self-loops-initial.json)
+and its [compiler patch](../evidence/2026-10-20-native-costs/self-loops-initial.patch)
 predate the corrected cleanup ordering and must not be substituted for the
 final results.
 

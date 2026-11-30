@@ -67,8 +67,8 @@ Linux runtime stage.
 ## Measurements
 
 Apple M4, 31 alternating paired rounds, every output checked
-([summary](evidence/2026-10-22-typed-ir-kernels/all-summary.md),
-[raw](evidence/2026-10-22-typed-ir-kernels/all-results.json)). Median
+([summary](../evidence/2026-10-22-typed-ir-kernels/all-summary.md),
+[raw](../evidence/2026-10-22-typed-ir-kernels/all-results.json)). Median
 paired ratio, typed-ir against legacy-best:
 
 | Workload | Ratio | 95% interval | Faster pairs |
@@ -88,7 +88,7 @@ it is now 0.03 s.
 Its internal timer covers only the fused kernel, and the kernel's
 instructions are identical under both backends (its calls and body were
 compared). A separate pipeline-only run
-([summary](evidence/2026-10-22-typed-ir-kernels/pipeline-summary.md)) times
+([summary](../evidence/2026-10-22-typed-ir-kernels/pipeline-summary.md)) times
 legacy and legacy-best identically (3.030 and 3.024 ms) and the typed build
 at 3.199 ms. That points at code placement (the kernel's address and
 alignment move when the functions before it change), but no alignment

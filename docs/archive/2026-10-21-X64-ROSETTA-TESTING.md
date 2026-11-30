@@ -80,13 +80,13 @@ that remains separate from real Linux runtime acceptance.
 
 The original five-mode local suite was executed under Rosetta on the Apple Silicon
 development host. Final timings and output are recorded in
-[`local-suite.log`](evidence/2026-10-21-x64-rosetta/local-suite.log).
+[`local-suite.log`](../evidence/2026-10-21-x64-rosetta/local-suite.log).
 The run includes five scalar modes, both self-loop modes and vector probes.
 It completed in 6.87 seconds, including the up-to-date compiler build check:
 4.49 seconds for scalar/ABI, 1.43 for self loops and 0.93 for vectors. This is
 one observed local turnaround measurement, not a native x86 benchmark.
 Compiler identity, source hashes and platform are in
-[`validation.json`](evidence/2026-10-21-x64-rosetta/validation.json).
+[`validation.json`](../evidence/2026-10-21-x64-rosetta/validation.json).
 Linux execution of these new test changes remains for CI.
 
 The expanded direct-IR and mixed-boundary run has separate evidence linked

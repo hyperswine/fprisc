@@ -84,7 +84,7 @@ python3 tools/sol-repl-benchmark.py --before /path/to/saved-fpr \
 ```
 
 The output directory must be fresh. The harness keeps raw samples and terminal
-transcripts. [Evidence](evidence/2026-10-30-sol-repl-speed/summary.json) records
+transcripts. [Evidence](../evidence/2026-10-30-sol-repl-speed/summary.json) records
 binary/revision identities, settings, checks and both rounds of measurements.
 This is local speed/functional evidence; hosted CI and physical boards were
 not part of this run. No user data or external effects are exercised.

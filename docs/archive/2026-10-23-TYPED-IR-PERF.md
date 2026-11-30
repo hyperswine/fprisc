@@ -57,8 +57,8 @@ same rounds as the variant `baseline`, so a change to the compiler is
 measured the way the legacy comparisons were. Apple M4, one hart, 31
 alternating paired rounds, every output checked; the baseline is the
 compiler before this pass, `typed-ir` the compiler with it
-([summary](evidence/2026-10-23-typed-ir-perf/paired-summary.md),
-[raw](evidence/2026-10-23-typed-ir-perf/paired-results.json)):
+([summary](../evidence/2026-10-23-typed-ir-perf/paired-summary.md),
+[raw](../evidence/2026-10-23-typed-ir-perf/paired-results.json)):
 
 | Workload | Timer | Baseline ms | Float trees ms | Median paired ratio | 95% interval | Faster pairs |
 |---|---|---:|---:|---:|---|---:|

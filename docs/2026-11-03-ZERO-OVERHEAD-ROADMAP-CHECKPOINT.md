@@ -6,7 +6,7 @@ Date: 3 November 2026. Reviewed source: `9ffd4d2`. This is a status and
 priority review, not a new implementation, release qualification or timing
 certificate. It updates the reading order of the
 [unboxing proposal](2026-11-01-UNBOXING-ZERO-OVERHEAD-PROPOSAL.md) and
-[native performance plan](2026-10-31-PERFORMANCE-AND-PREDICTABILITY-NEXT.md).
+[native performance plan](archive/2026-10-31-PERFORMANCE-AND-PREDICTABILITY-NEXT.md).
 Older measurements and implementation records retain their original scope.
 
 ## The three review issues are closed in source

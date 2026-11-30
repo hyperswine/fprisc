@@ -29,7 +29,7 @@ MemBlock  = Struct Block { ... }.   # the in-memory reference driver
 
 `s` is the driver's own state: its register views, queues and cursors. It is
 handed in and handed back on every call, following the
-[value semantics rule](2026-10-17-VALUE-SEMANTICS.md) (owned values hand
+[value semantics rule](archive/2026-10-17-VALUE-SEMANTICS.md) (owned values hand
 themselves back; no borrowing). The driver owns its device because nobody else
 holds `s`.
 

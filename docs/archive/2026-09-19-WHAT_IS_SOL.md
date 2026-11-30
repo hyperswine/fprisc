@@ -69,7 +69,7 @@ These are separate questions:
 | Host implementation | How is that representation executed and connected to the environment? | POSIX runtime; potentially a QOS runtime |
 
 The current compiler also uses `--system` to select supported execution systems.
-See [2026-09-19-PROFILES.md](2026-09-19-PROFILES.md) for the implemented terminology and compatibility
+See [2026-09-19-PROFILES.md](../2026-09-19-PROFILES.md) for the implemented terminology and compatibility
 matrix. The conceptual separation here does not claim every combination works.
 
 Bytecode is a sensible default target for Sol, but it need not define Sol forever.
@@ -168,9 +168,9 @@ implementation.
 
 ## 7. Where the current implementation stands
 
-The current [tool entry point](../compiler/Main.hs) bundles Sol into `fpr` and
+The current [tool entry point](../../compiler/Main.hs) bundles Sol into `fpr` and
 routes the Sol command to `Sol.Main`. The current build describes the combined
-executable in [fp-risc.cabal](../fp-risc.cabal).
+executable in [fp-risc.cabal](../../fp-risc.cabal).
 
 `fpr compile --target=bytecode` currently selects the bytecode-disassembly path.
 A listing is not yet a versioned, serialized deployment artifact with an independent

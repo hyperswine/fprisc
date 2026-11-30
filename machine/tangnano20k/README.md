@@ -2,7 +2,7 @@
 
 The recommended RV32 example configuration is now **`FPR_PRESET=fprisc-48`**:
 RV32IMC, CPU/SDRAM 48/48 MHz, 64 KiB cache and conservative collection enabled.
-The [preset and example guide](../../docs/2026-10-21-TANGNANO20K-PRESET.md)
+The [preset and example guide](../../docs/archive/2026-10-21-TANGNANO20K-PRESET.md)
 has the matching FPGA command, one-command QEMU/board suite, build manifests
 and verification limits. Without the preset the legacy defaults below remain.
 **`FPR_PRESET=fprisc-72`** is the same with a 72 MHz CPU, for simple-risc's
@@ -15,7 +15,7 @@ a 64 KiB stack. RV64 uses HaskPlayground's `boards/tangnano20k/rv64` image at
 27 MHz; RV32 has a physically tested 72 MHz CPU / 54 MHz SDRAM image, with the
 48 MHz image retained as a baseline. The 108 MHz attempt failed timing and
 the physical instruction check. See the [clock experiment and acceptance
-record](../../docs/2026-10-18-TANG-NANO-CLOCKS.md) for current results and the
+record](../../docs/archive/2026-10-18-TANG-NANO-CLOCKS.md) for current results and the
 small timing margin. This is a single execution thread; the Base
 actor scheduler, interrupts, processes and dynamic stack growth are unavailable.
 
@@ -50,7 +50,7 @@ FP-RISC semantics. The board C code supplies allocation, UART and ABI mechanisms
 | Unlisted primitives | Link failure; never automatic success stubs |
 
 The allocator is the single-threaded indexed coalescing C heap described in
-[the heap record](../../docs/2026-10-16-BUILTIN-HEAP.md). Base's temporaries are
+[the heap record](../../docs/archive/2026-10-16-BUILTIN-HEAP.md). Base's temporaries are
 reclaimed by regions the compiler places: a pure loop resets its region each
 time it has allocated 64 KiB, and a call whose allocation grows with its input
 runs in a region that opens once the call has allocated 4 KiB and closes when
@@ -59,7 +59,7 @@ through the block header, so it costs nothing per allocation, and its reset
 frees only its own blocks. Vector storage is never in a region and is freed by
 its one owner. The conservative collector (`FPR_GC=1`) that did this from
 2026-10-20 to 2026-10-24 is gone; see
-[the regions record](../../docs/2026-10-25-REGIONS-LOOPS-CALLS.md). The
+[the regions record](../../docs/archive/2026-10-25-REGIONS-LOOPS-CALLS.md). The
 documented desktop WASM suite peaks around 100 MB and does not fit this board.
 Full Base scheduling and the full WASM suite are not claimed.
 
@@ -148,7 +148,7 @@ RV32 `Int` spans -1073741824 through 1073741823. I64 arithmetic retains all
 `hi`/`lo` trap if an unsigned half cannot fit an Int. `I32` is implemented
 as a distinct type with wrapping arithmetic, signed/unsigned operations,
 bit operations and checked numeric conversions. `I32.toInt`/`toIntU` return
-`Result Int String` on both word sizes. See [the I32 implementation and checks](../../docs/2026-10-18-I32.md).
+`Result Int String` on both word sizes. See [the I32 implementation and checks](../../docs/archive/2026-10-18-I32.md).
 
 RV32 floating literals are immutable static boxes, and floating arithmetic
 uses runtime boxes and generic vector callbacks. Integer vector kernels remain
@@ -158,8 +158,8 @@ iteration before regions. With regions, that configuration passes ten
 repetitions in one process in QEMU with a peak of 2.66 MB; the board itself
 has not been rerun since the collector's removal. The collector-era board
 results (ten repetitions at CPU/SDRAM 48/48 MHz; the 72/54 MHz image rejected
-for intermittent wrong results) are in [the reclamation follow-up](../../docs/2026-10-20-TANGNANO20K-GC.md).
-See also [the original RV32 port record](../../docs/2026-10-18-RV32-BASE.md).
+for intermittent wrong results) are in [the reclamation follow-up](../../docs/archive/2026-10-20-TANGNANO20K-GC.md).
+See also [the original RV32 port record](../../docs/archive/2026-10-18-RV32-BASE.md).
 
 ### Heap report
 
@@ -204,7 +204,7 @@ binary bytes and overwrite refusal. The 72 MHz CPU / 54 MHz SDRAM image also
 passes a new 512-byte `CLKTEST.BIN` creation test, nine exact reads, overwrite
 refusal and fresh guest reopening. Its independent nine-sector audit verifies
 both files, affected FAT copies, the unchanged MBR/boot sector and preserved
-Linux superblock samples. See the [clock report](../../docs/2026-10-18-TANG-NANO-CLOCKS.md)
+Linux superblock samples. See the [clock report](../../docs/archive/2026-10-18-TANG-NANO-CLOCKS.md)
 for exact images, timing margin and the classifier performance regression.
 
 Use `tests/tangnano20k_sd_probe.fpr` for read-only inspection and
@@ -219,7 +219,7 @@ also accepts `SD_DIVIDER`; its default 7 corresponds to the older 48 MHz
 image. `tests/tangnano20k_sd_clock_audit.fpr` is the read-only, card-specific
 audit for the retained test partition.
 
-See the [driver, hardware and validation report](../../docs/2026-10-18-TANGNANO20K-SD.md)
+See the [driver, hardware and validation report](../../docs/archive/2026-10-18-TANGNANO20K-SD.md)
 for the required FPGA image, build commands and the initial 512-byte file limit.
 
 ## UART protocol
@@ -305,7 +305,7 @@ The core's 1,628 independent RV64 reference cases and its trap/recovery checks
 also passed physically. Focused host software-float checks cover fixed IEEE
 bit patterns, conversions, NaNs and sqrt; they are not full TestFloat testing.
 
-The [decision-tree board experiment](../../docs/2026-10-17-TANG-NANO-DTREE.md)
+The [decision-tree board experiment](../../docs/archive/2026-10-17-TANG-NANO-DTREE.md)
 reuses the existing FP-RISC classifier with reduced histogram sizes. Physical
 32-, 128- and 512-row training runs pass on the RV64IMC 27 MHz image, including
 independent prediction digests and held-out accuracy checks. Its runner and

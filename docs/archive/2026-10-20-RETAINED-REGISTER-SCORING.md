@@ -41,8 +41,8 @@ cache identity and executable-run cache identity.
 
 With frame reuse enabled too, a self-tail iteration avoids reopening the frame
 and saving/restoring the promoted registers. The retained
-[sum assembly before](evidence/2026-10-20-retained-registers/combined-sum-off.s)
-and [after](evidence/2026-10-20-retained-registers/combined-sum-on.s)
+[sum assembly before](../evidence/2026-10-20-retained-registers/combined-sum-off.s)
+and [after](../evidence/2026-10-20-retained-registers/combined-sum-on.s)
 show that interaction. Percentages from separate experiments must not be added.
 
 ## Measurements
@@ -67,7 +67,7 @@ not energy, power or allocation measurements.
 | Helpers | 174.829 | 179.854 | -2.87% | 8/31 |
 | SHA | 142.589 | 133.164 | 6.61% | 31/31 |
 
-[Raw samples, hashes and binary sizes](evidence/2026-10-20-retained-registers/registers.json).
+[Raw samples, hashes and binary sizes](../evidence/2026-10-20-retained-registers/registers.json).
 
 ### Register scoring and frame reuse together
 
@@ -84,7 +84,7 @@ frame reuse alone.
 | Helpers | 175.743 | 183.155 | -4.22% | 4/31 |
 | SHA | 145.593 | 126.692 | 12.98% | 31/31 |
 
-[Raw samples, hashes and binary sizes](evidence/2026-10-20-retained-registers/combined.json).
+[Raw samples, hashes and binary sizes](../evidence/2026-10-20-retained-registers/combined.json).
 The small Fibonacci/pipeline changes do not support a reliable improvement
 claim. The helpers result remains a regression; its precise hardware-level
 cause is not established by these timings.
@@ -104,18 +104,18 @@ maximum in five workloads. SHA's larger maximum remains 357. All functions
 retain finite bounds, but finite does not mean unchanged: this fails the
 design's no-increase gate.
 
-The [per-function comparison](evidence/2026-10-20-retained-registers/wcet.json)
+The [per-function comparison](../evidence/2026-10-20-retained-registers/wcet.json)
 records increases and decreases for both modes. Together with the helpers
 regression, it prevents promoting this heuristic to the default.
 
 Three earlier 15-pair trials are retained to distinguish exploration from the
 final measurements:
 
-- [Cleanup-only scoring](evidence/2026-10-20-retained-registers/cleanup-only.json)
+- [Cleanup-only scoring](../evidence/2026-10-20-retained-registers/cleanup-only.json)
   had effectively no timing benefit.
-- [Lowering the threshold for all slots](evidence/2026-10-20-retained-registers/lower-threshold.json)
+- [Lowering the threshold for all slots](../evidence/2026-10-20-retained-registers/lower-threshold.json)
   helped loops but regressed pipeline by 6.4%.
-- [Lowering it only for parameters](evidence/2026-10-20-retained-registers/parameter-only.json)
+- [Lowering it only for parameters](../evidence/2026-10-20-retained-registers/parameter-only.json)
   led to the final opt-in mode.
 
 Their adjacent `.patch` files apply to `d049714`; those are experimental
@@ -129,7 +129,7 @@ emission, unchanged RV32/builtin output, and off/on/off imported-unit and
 executable-run cache isolation.
 
 With the new flag off, all six benchmark roots and imported units match the
-committed revision-61 compiler: [27 assembly-file comparisons](evidence/2026-10-20-retained-registers/default-parity-g61-g65.json),
+committed revision-61 compiler: [27 assembly-file comparisons](../evidence/2026-10-20-retained-registers/default-parity-g61-g65.json),
 after normalizing the compiler revision in cache names and encoded interface
 metadata. This is normalized assembly parity, not a claim of identical binaries.
 
@@ -140,8 +140,8 @@ workers, register differentials, and runtime stress. Its x64 and RV64/QEMU
 self-loop oracles each passed 2,100 independent C-reference cases per loop
 mode, including exact fuel resets and constant stack addresses.
 
-The [full log](evidence/2026-10-20-retained-registers/base-g65.log) and
-[validation manifest](evidence/2026-10-20-retained-registers/validation.json)
+The [full log](../evidence/2026-10-20-retained-registers/base-g65.log) and
+[validation manifest](../evidence/2026-10-20-retained-registers/validation.json)
 retain the commands, hashes and scope. This also exercises the constant-pool
 repair that previously had only focused post-repair validation. The suite's
 POSIX RV64 artifact check was skipped because this Apple clang lacks its

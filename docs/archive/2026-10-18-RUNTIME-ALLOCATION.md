@@ -84,7 +84,7 @@ waits and the final fanout check. These timings are instrumented: they do
 not establish an uninstrumented production speedup.
 
 All per-run 100-session counters and executable SHA-256 hashes are saved
-in [the measurement data](../bench/2026-10-18-byte-strings.json).
+in [the measurement data](../../bench/2026-10-18-byte-strings.json).
 Raw intermediate snapshots, binaries and the CPU sample remain under
 ignored `build/session-*` directories in this worktree.
 

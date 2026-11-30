@@ -2,8 +2,8 @@
 
 Date: 2026-11-08.
 Kind: delivery record. Implements the error-path fix proposed after
-[REPL speed](2026-10-30-SOL-REPL-SPEED.md) and priced in the
-[incremental-prelude](2026-10-29-SOL-INCREMENTAL-PRELUDE.md) record's
+[REPL speed](archive/2026-10-30-SOL-REPL-SPEED.md) and priced in the
+[incremental-prelude](archive/2026-10-29-SOL-INCREMENTAL-PRELUDE.md) record's
 limits ("a command that fails to compile now costs a trial plus a full
 compile"). Host: macOS arm64 (darwin 27.2.0), GHC 9.8.2.
 

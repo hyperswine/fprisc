@@ -145,7 +145,7 @@ The classifier gate requires at least ten exact 512-row runs, bounded peak
 residency, post-collection retained data below 1 MiB and reclamation exceeding
 ten arena sizes. A successful process exit alone cannot satisfy it.
 
-Tracked [evidence](evidence/2026-10-20-tangnano20k-gc/manifest.json) includes
+Tracked [evidence](../evidence/2026-10-20-tangnano20k-gc/manifest.json) includes
 source/artifact hashes, accepted and rejected UART logs, QEMU results,
 sanitizer/root/allocator regressions and the exact-ELF UART patch record.
 Full build outputs remain under `build/tangnano20k-memory-20261020/`.

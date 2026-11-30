@@ -203,7 +203,7 @@ byte verification. Installation is registered with the shared Base/CI registry;
 the constituent workflow suites are also registered there.
 
 Release evidence is collected under
-[`docs/evidence/2026-10-29-sol-phase5`](evidence/2026-10-29-sol-phase5/).
+[`docs/evidence/2026-10-29-sol-phase5`](../evidence/2026-10-29-sol-phase5/).
 The Phase 2–4 delivery records retain earlier local benchmark snapshots and their
 exact executable identities. Cross-host completion is recorded only after the
 matrix finishes on each claimed host.
@@ -211,11 +211,11 @@ matrix finishes on each claimed host.
 ## 2026-10-29 completed release matrix
 
 All nine required workflows pass on both initial target environments. The
-[macOS full matrix](evidence/2026-10-29-sol-phase5/macos-release.json) and
-[Linux full matrix](evidence/2026-10-29-sol-phase5/linux-release.json) record
+[macOS full matrix](../evidence/2026-10-29-sol-phase5/macos-release.json) and
+[Linux full matrix](../evidence/2026-10-29-sol-phase5/linux-release.json) record
 11 commands each, including guarded retry and aggregate receipt bounds.
 The final installer additionally has a
-[macOS follow-up](evidence/2026-10-29-sol-phase5/macos-install-followup.json):
+[macOS follow-up](../evidence/2026-10-29-sol-phase5/macos-install-followup.json):
 its identity is derived from the staged source bytes, so unrelated live evidence
 writes cannot make the manifest describe different bytes from its archive.
 The runner is unchanged between that follow-up and the full macOS matrix.
@@ -234,21 +234,21 @@ The runner is unchanged between that follow-up and the full macOS matrix.
 | Installed scheduled execution | 43 checks, including native absolute shebang, relocation, minimal env, read-only scripts, recovery, corrupt-bundle refusal and 16 concurrent starts | Same 43 checks pass |
 | Guarded retry / aggregate receipt budget | 18 retry checks; admitted receipts and failure fence pass | Same cases pass |
 
-The [registered macOS Sol Base selection](evidence/2026-10-29-sol-phase5/macos-base-final.json)
-passes all 12 jobs. [Final affected regressions](evidence/2026-10-29-sol-phase5/macos-final-regressions.json)
+The [registered macOS Sol Base selection](../evidence/2026-10-29-sol-phase5/macos-base-final.json)
+passes all 12 jobs. [Final affected regressions](../evidence/2026-10-29-sol-phase5/macos-final-regressions.json)
 cover 52 startup/cache checks plus assembly/concurrent writers, exact-byte cache
 invalidation, transaction recovery/serialization, actors, read-only scripts and
 native Git/archive automation. The earlier
-[broader regressions](evidence/2026-10-29-sol-phase5/macos-regressions.json)
+[broader regressions](../evidence/2026-10-29-sol-phase5/macos-regressions.json)
 also preserve 125 library checks, 26 output checks, 34 text/process checks and
 21 examples. This is a focused Base selection, not a full repository Base run
 or a hosted CI result.
 
-The [cross-host comparison](evidence/2026-10-29-sol-phase5/cross-host-source.json)
+The [cross-host comparison](../evidence/2026-10-29-sol-phase5/cross-host-source.json)
 confirms exact equality of 1,297 execution-source files across the final macOS
 installation follow-up and Linux matrix. Build metadata records the actual
-[macOS](evidence/2026-10-29-sol-phase5/macos-build-identity.json) and
-[Linux](evidence/2026-10-29-sol-phase5/linux-build-identity.json) toolchains,
+[macOS](../evidence/2026-10-29-sol-phase5/macos-build-identity.json) and
+[Linux](../evidence/2026-10-29-sol-phase5/linux-build-identity.json) toolchains,
 Cabal/Makefile inputs, linked dependencies and executable identities. Linux's
 Git HEAD identifies a disposable verification snapshot; the source hashes and
 original `27a4cdc` working-tree baseline identify the delivered implementation.
@@ -267,10 +267,10 @@ reports preserve raw samples and separate diagnostic runs proving disabled,
 miss and hit behavior. The Linux guest is emulated and shared the host with
 other verification work.
 
-The final macOS [copy/filter/digest/CSV memory report](evidence/2026-10-29-sol-phase5/macos-io-memory-final.json)
+The final macOS [copy/filter/digest/CSV memory report](../evidence/2026-10-29-sol-phase5/macos-io-memory-final.json)
 passes every 32 MiB growth gate from 100 MiB to 1 GiB: approximately 6.4 MiB,
 0.02 MiB, 0.02 MiB and 5.0 MiB growth respectively. Its
-[HTTP report](evidence/2026-10-29-sol-phase5/macos-http-memory-final.json) also
+[HTTP report](../evidence/2026-10-29-sol-phase5/macos-http-memory-final.json) also
 passes the 32 MiB sampled parent/worker family-growth gate, approximately 7.3 MiB.
 Throughput, raw RSS and byte-validation commands are saved separately from
 startup samples; there is no claim of a cross-version optimization or hard
@@ -286,7 +286,7 @@ failed attempts counts as passing coverage. Actual power loss, physical x86-64
 performance, hosted CI and hosts outside the declared matrix remain unverified.
 
 
-The final [Linux bulk-memory report](evidence/2026-10-29-sol-phase5/linux-io-memory.json)
+The final [Linux bulk-memory report](../evidence/2026-10-29-sol-phase5/linux-io-memory.json)
 also passes all four 32 MiB growth gates at 100 MiB and 1 GiB. Copy, filter,
 digest and CSV growth is approximately 6.2 MiB, 0.5 MiB, 1.4 MiB and 1.2 MiB
 respectively. The largest CSV run completed in 169.3 seconds under QEMU with
@@ -301,6 +301,6 @@ Every manifest source/executable digest matched (2,537 source files per archive)
 and the extracted native alias ran its version and a bundled digest-file script
 from an unrelated directory with an empty PATH and private writable state.
 The script emitted the expected immediate-I/O diagnostics on stderr.
-[Archive identities and validation](evidence/2026-10-29-sol-phase5/bundles.json)
+[Archive identities and validation](../evidence/2026-10-29-sol-phase5/bundles.json)
 record the workspace artifact paths and SHA-256 values. These receipts follow
 archive creation and are external to those immutable source snapshots.

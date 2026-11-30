@@ -26,7 +26,7 @@ Tracked checklist for reducing monoliths, retiring stale artifacts, and tighteni
 ## 3. `fprisc` — Tree & Repo Hygiene
 - [x] Remove stale root leftovers (`qos-store/`, `tree/`, `.fpr.tmp.h5cf7l`, `image.elf`) and prune unused `dist-*` build directories (`dist-opt-O1`, `dist-opt-O2`, `dist-prof`; ~1.25 GB reclaimed).
 - [x] Remove local `machine/esp-idf/project/managed_components/` (25 MB; already gitignored, fetched by `idf.py` on demand).
-- [x] Archive 320 older dated reports (`docs/2026-{08,09,10}-*`) into `docs/archive/`, leaving 231 Nov/Dec and undated docs at `docs/` top level.
+- [x] Archive 312 older dated reports (`docs/2026-{08,09,10}-*`) into `docs/archive/`, leaving the Nov/Dec and undated docs and the 8 older living registers at `docs/` top level; links rewritten.
 
 ## 4. `qos` — Cleanup & Consolidation
 - [x] Remove stale Python bytecode (103 `.pyc` files / `__pycache__/`) and old untracked root artifacts (`image.elf`, `qosp.disk`, `NOTES.txt`).

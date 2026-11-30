@@ -72,4 +72,4 @@ An initial end-to-end run timed out waiting for POS shutdown after the notice
 checks passed. Two complete repeat runs passed, including shutdown; the timeout
 did not reproduce. No shared-driver shutdown fix is claimed by this change.
 
-![FP-RISC live-reload toast in the POS browser](assets/2026-10-04-reload-notice.jpg)
+![FP-RISC live-reload toast in the POS browser](../assets/2026-10-04-reload-notice.jpg)

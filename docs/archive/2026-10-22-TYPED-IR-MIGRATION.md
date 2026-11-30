@@ -30,8 +30,8 @@ percentage of execution time or a percentage of the migration completed.
 
 ## Refreshed baseline (Apple M4, macOS 27.0.1)
 
-[Raw samples and compiler identity](evidence/2026-10-22-typed-ir-migration/baseline.json)
-and [paired tables](evidence/2026-10-22-typed-ir-migration/baseline.md) record 31
+[Raw samples and compiler identity](../evidence/2026-10-22-typed-ir-migration/baseline.json)
+and [paired tables](../evidence/2026-10-22-typed-ir-migration/baseline.md) record 31
 rounds of the frozen optimized baseline. Against `legacy-best`, `typed-ir`
 median paired ratios are fib 1.1395, sum 0.6611, pipeline 1.0686 (internal
 timers), helpers 0.6006 and SHA 1.0735 (process wall). Fib and SHA regressions
@@ -54,8 +54,8 @@ identity. Both require native scheduler/stack and independent ABI oracles.
 
 ### Entry measurement outcome
 
-[Raw paired samples](evidence/2026-10-22-typed-ir-migration/entry.json) and
-[tables](evidence/2026-10-22-typed-ir-migration/entry.md) show no reliable overall
+[Raw paired samples](../evidence/2026-10-22-typed-ir-migration/entry.json) and
+[tables](../evidence/2026-10-22-typed-ir-migration/entry.md) show no reliable overall
 speedup. Combined entry / unchanged typed ratios are fib 0.9971, sum 0.9939,
 pipeline 1.0066, helpers 0.9988 and SHA 0.9718; every 95% interval contains 1.
 Shallow-only pipeline process wall regressed (ratio 1.0903, CI 1.0500-1.1169).
@@ -111,8 +111,8 @@ Unboxed FP selection/allocation remains open.
 ## Coverage performance regression and preservation
 
 The clean `7c6f8af` compiler was measured in 31 paired rounds:
-[raw samples](evidence/2026-10-22-typed-ir-migration/coverage.json),
-[tables](evidence/2026-10-22-typed-ir-migration/coverage.md).
+[raw samples](../evidence/2026-10-22-typed-ir-migration/coverage.json),
+[tables](../evidence/2026-10-22-typed-ir-migration/coverage.md).
 Against legacy-best, typed ratios were fib 1.1053, sum 0.6449, pipeline 5.4597
 (internal), helpers 0.5770 and SHA 0.8759 (wall). Expanded coverage exposed a
 real regression: lowering the pipeline's main function bypassed the legacy
@@ -131,8 +131,8 @@ This preserves a live legacy consumer rather than claiming it has migrated.
 ### Repaired compiler measurements
 
 The clean `9a60178` compiler (SHA256 prefix `94ea3852c8ef`) has a separate
-31-round run: [raw samples](evidence/2026-10-22-typed-ir-migration/final.json),
-[tables](evidence/2026-10-22-typed-ir-migration/final.md). The recorded working
+31-round run: [raw samples](../evidence/2026-10-22-typed-ir-migration/final.json),
+[tables](../evidence/2026-10-22-typed-ir-migration/final.md). The recorded working
 tree is clean; the optimized compiler was frozen before timing.
 
 | Workload | Timer | Typed / legacy-best paired ratio | 95% interval | Decision |
@@ -220,7 +220,7 @@ cover one/four harts, floats, vectors, actors, sleep/wake, line I/O, context
 preservation and a direct module host with a legacy-emitted loaded module.
 The **full run passed**, including the broad Base suite, I32/raw, experimental
 frame/register modes and legacy RV64 Linux execution. The machine-readable
-[CI record](evidence/2026-10-22-typed-ir-migration/ci.json) pins the exact
+[CI record](../evidence/2026-10-22-typed-ir-migration/ci.json) pins the exact
 implementation/test commit, job and step results. Subsequent acceptance-note
 changes are documentation only; no source or test changes follow that commit.
 

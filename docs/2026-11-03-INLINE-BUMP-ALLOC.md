@@ -1,8 +1,8 @@
 # Inline bump allocation (2026-11-03)
 
 Phase 2 of the [unboxing / zero-overhead proposal](2026-11-01-UNBOXING-ZERO-OVERHEAD-PROPOSAL.md),
-item 5 of the [zero-overhead follow-ups](2026-10-31-ZERO-OVERHEAD-FOLLOWUPS.md),
-step 6 of the [performance plan](2026-10-26-PERFORMANCE-PLAN.md). Branch
+item 5 of the [zero-overhead follow-ups](archive/2026-10-31-ZERO-OVERHEAD-FOLLOWUPS.md),
+step 6 of the [performance plan](archive/2026-10-26-PERFORMANCE-PLAN.md). Branch
 `inline-bump-alloc`. Rollback: `FPR_NO_BUMP_ALLOC=1` (cache identity
 `-nobump`); `codegenRev` 151, selection revisions a64 30, x64 29, rv 30.
 

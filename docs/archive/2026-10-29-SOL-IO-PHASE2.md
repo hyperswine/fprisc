@@ -169,8 +169,8 @@ behavior. `mv` remains a deprecated compatibility alias with that same behavior;
 it has not silently become an immediate binary rename. Existing shipped examples
 had no calls to that move helper to migrate (matrix-local variables named mv are
 unrelated). New runnable workflows are
-[copy-binary.sol](../sol/scripts/copy-binary.sol) and
-[filter-stream.sol](../sol/scripts/text/filter-stream.sol):
+[copy-binary.sol](../../sol/scripts/copy-binary.sol) and
+[filter-stream.sol](../../sol/scripts/text/filter-stream.sol):
 
 ```sh
 ./fpr sol sol/scripts/copy-binary.sol SOURCE TARGET
@@ -224,7 +224,7 @@ python3 tools/sol-io-benchmark.py --runs 2 \
   --output docs/evidence/2026-10-29-sol-phase2/stream-memory.json
 ```
 
-The [saved report](evidence/2026-10-29-sol-phase2/stream-memory.json) contains raw
+The [saved report](../evidence/2026-10-29-sol-phase2/stream-memory.json) contains raw
 per-process peak RSS/wall times, input/script sources, source hashes, executable
 identity and settings. It compares 100 MiB and 1 GiB copy/filter workloads with
 64 KiB chunk/line limits, one warmup and two measured fresh processes per case,

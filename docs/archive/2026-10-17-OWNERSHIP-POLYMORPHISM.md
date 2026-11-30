@@ -93,7 +93,7 @@ the WASM VM changed meaning: all of them compile and pass unchanged.
 
 - `tools/audit_linear_ownership.py`: 19 accepted invalid probes before the
   corrections batch, 11 after it, **5 now**
-  ([evidence](evidence/2026-10-17-linear-ownership-after-generics.json)):
+  ([evidence](../evidence/2026-10-17-linear-ownership-after-generics.json)):
   `higher_order_twice`, `closure_return`, `aliased_pap`, `dynamic_pap`
   (callable capture and call multiplicity, item 3 of the corrections page)
   and `keep_escape` (deliberate). Every polymorphic, container, record,

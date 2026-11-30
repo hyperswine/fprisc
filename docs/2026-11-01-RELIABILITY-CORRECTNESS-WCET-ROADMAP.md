@@ -3,11 +3,11 @@
 Date: 1 November 2026. Kind: assessment and prioritized roadmap, with quick
 measurements; it changes no code. Base: main `7060b1b`. Builds on
 [the unboxing proposal](2026-11-01-UNBOXING-ZERO-OVERHEAD-PROPOSAL.md),
-[the near-term plan](2026-10-31-PERFORMANCE-AND-PREDICTABILITY-NEXT.md) (whose
+[the near-term plan](archive/2026-10-31-PERFORMANCE-AND-PREDICTABILITY-NEXT.md) (whose
 "WCET and enforceable resource contracts" section states the five admission
-properties; not repeated here), [the zero-overhead follow-ups](2026-10-31-ZERO-OVERHEAD-FOLLOWUPS.md),
-[resource bounds](2026-10-02-RESOURCE-BOUNDS.md) and
-[target manifests](2026-10-02-TARGET-MANIFESTS.md). "Measured" means run on
+properties; not repeated here), [the zero-overhead follow-ups](archive/2026-10-31-ZERO-OVERHEAD-FOLLOWUPS.md),
+[resource bounds](archive/2026-10-02-RESOURCE-BOUNDS.md) and
+[target manifests](archive/2026-10-02-TARGET-MANIFESTS.md). "Measured" means run on
 the x86-64 box this session; everything else is labelled.
 
 ## Summary

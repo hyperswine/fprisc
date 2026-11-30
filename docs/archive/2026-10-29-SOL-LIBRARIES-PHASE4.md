@@ -164,7 +164,7 @@ empty overrides and recovery triggered by another script touching the same path.
 
 ## Measurements and verification
 
-The saved [stream report](evidence/2026-10-29-sol-phase4/stream-memory.json)
+The saved [stream report](../evidence/2026-10-29-sol-phase4/stream-memory.json)
 records source/executable hashes, build settings, command/source text, raw time
 output, independent digest checks and fresh-process wall/RSS samples at 100 MiB
 and 1 GiB. It uses fixed 64 KiB buffers, interpreter/GPU off, one warm-up and two
@@ -181,7 +181,7 @@ CSV validation/counting at 12.76-12.79 seconds / 95 MiB RSS, and line filtering 
 ran concurrently with the first small-input samples; treat wall times as local
 observations rather than controlled cross-version speedup claims.
 
-[Core command results](evidence/2026-10-29-sol-phase4/validation-core.json) for
+[Core command results](../evidence/2026-10-29-sol-phase4/validation-core.json) for
 this delivery slice are saved beside that report. All 18 recorded commands
 passed, including ten registered Sol Base jobs and interpreter reruns. Library
 import-and-call coverage is 123 checks; digest 132, formats 94 and CLI/config 33.
@@ -192,14 +192,14 @@ limits, binary upload/download, cancellation, descriptor reuse, replay and JSON
 transforms. No curl executable or public service is used. See the
 [HTTP API and evidence](2026-10-29-SOL-HTTP.md).
 
-The [completed macOS validation](evidence/2026-10-29-sol-phase4/validation-complete-macos.json)
+The [completed macOS validation](../evidence/2026-10-29-sol-phase4/validation-complete-macos.json)
 records 19 passing commands, including eleven registered Sol Base jobs, default
 and interpreter-mode HTTP, all earlier Sol regression suites, and 125 library
 checks. A subsequent route-helper correction and its default/interpreter checks
-are recorded in the [focused follow-up](evidence/2026-10-29-sol-phase4/validation-http-followup.json).
+are recorded in the [focused follow-up](../evidence/2026-10-29-sol-phase4/validation-http-followup.json).
 The source and executable identities distinguish these snapshots.
 
-The [HTTP memory report](evidence/2026-10-29-sol-phase4/http-memory.json) measures
+The [HTTP memory report](../evidence/2026-10-29-sol-phase4/http-memory.json) measures
 100 MiB and 1 GiB streamed downloads with independent byte digests and sampled
 parent/worker memory. Its 32 MiB growth gate passes. These are local macOS
 observations, not controlled cross-version speedups or Linux/hosted-CI evidence.

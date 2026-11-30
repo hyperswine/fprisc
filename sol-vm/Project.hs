@@ -1,5 +1,5 @@
 -- Project.hs -- FP-RISC projects: the fpr.toml manifest and the commands
--- that work inside a project (docs/2026-10-31-PROJECT-WORKFLOW.md).
+-- that work inside a project (docs/archive/2026-10-31-PROJECT-WORKFLOW.md).
 --
 --   fpr new NAME [--template=cli|service|sol]   scaffold a project
 --   fpr check [FILE...]                         check every module (no `main` needed)
@@ -217,7 +217,7 @@ validDep s = case break (== '#') s of
 renderManifest :: Manifest -> String
 renderManifest m =
   unlines $
-    [ "# " ++ manifestFile ++ " -- an FP-RISC project (docs/2026-10-31-PROJECT-WORKFLOW.md in the fprisc repo)",
+    [ "# " ++ manifestFile ++ " -- an FP-RISC project (docs/archive/2026-10-31-PROJECT-WORKFLOW.md in the fprisc repo)",
       "manifest = " ++ show (mFormat m),
       "",
       "[project]",

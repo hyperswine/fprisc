@@ -117,7 +117,7 @@ simple-risc cycle model for compiled FP-RISC.
 
 The 15 October design-goals audit listed "strong types and safety
 guarantees… refinement types included" as goal 6
-([2026-10-15-DESIGN-GOALS-AUDIT.md](2026-10-15-DESIGN-GOALS-AUDIT.md)).
+([2026-10-15-DESIGN-GOALS-AUDIT.md](archive/2026-10-15-DESIGN-GOALS-AUDIT.md)).
 Jack's 10 November failure-policy decisions made the intended deal precise:
 indexing never traps; it returns `Option` or takes a precondition. A
 precondition in the signature is discharged statically where possible
@@ -283,7 +283,7 @@ for FP-RISC apps" (qos
 The POS example is one register, many cashier sessions, deltas on the wire,
 an actor per connection. On 20 September the same idea was shown on a plain
 posix process via `std/live`
-([2026-09-20-LIVE.md](2026-09-20-LIVE.md)). The 15 October goals add
+([2026-09-20-LIVE.md](archive/2026-09-20-LIVE.md)). The 15 October goals add
 MVU/LiveView dataflow with nothing inelegant left to the user, plus
 append-only stores and client-state sync.
 
@@ -342,9 +342,9 @@ registry writes in `>`.
 
 Sol began as the scripting profile of the same language, with a portable
 bytecode deployment boundary
-([2026-09-19-WHAT_IS_SOL.md](2026-09-19-WHAT_IS_SOL.md) §8). Transactions
+([2026-09-19-WHAT_IS_SOL.md](archive/2026-09-19-WHAT_IS_SOL.md) §8). Transactions
 were a whole-script journal in August
-([2026-08-25-TRANSACTION.md](2026-08-25-TRANSACTION.md)): abort is total,
+([2026-08-25-TRANSACTION.md](archive/2026-08-25-TRANSACTION.md)): abort is total,
 retry is whole-script, escapes are named. On 26 November that was replaced
 with per-statement transactions: each `>` is one snapshot, journal and
 commit; `>!` is immediate; effects outside a statement are refused

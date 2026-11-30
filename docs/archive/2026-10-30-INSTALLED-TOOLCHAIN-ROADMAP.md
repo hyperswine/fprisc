@@ -199,7 +199,7 @@ release, with larger host/target matrices separate from everyday feedback.
 `tools/stage-toolchain.sol` now stages a private standalone SDK without installing
 global commands. `tools/toolchain-install-check.py` qualifies it with real access
 denial, a minimal tool PATH and fresh caches. The
-[recorded evidence](evidence/2026-10-30-installed-toolchain-feasibility.json)
+[recorded evidence](../evidence/2026-10-30-installed-toolchain-feasibility.json)
 contains 22 completed steps, including negative guard probes. It covers:
 
 - An external native application importing installed `std/list`, both build and
@@ -304,7 +304,7 @@ Candidate `0.12.0-rc1`, packaged from `4269300`, passed all 23 steps with
 checkouts denied. QOS 0.1.0's `qos build` still selected its own
 hash-matched compiler. `brew style` reports only Homebrew-internal
 conventions (Sorbet sigil, frozen string literal) that the QOS formula also
-omits. See the [evidence](evidence/2026-10-30-toolchain-release-candidate.json).
+omits. See the [evidence](../evidence/2026-10-30-toolchain-release-candidate.json).
 
 ```sh
 make fpr
@@ -372,7 +372,7 @@ and the downloaded asset matches `SHA256SUMS`. On this Mac:
   unchanged, the built program still ran, and `qos build` still worked.
   The toolchain was then reinstalled.
 
-See the [evidence](evidence/2026-10-30-fprisc-0.12.0-release.json). On this
+See the [evidence](../evidence/2026-10-30-fprisc-0.12.0-release.json). On this
 machine an older `~/.local/bin/sol`, from the Sol prefix installer, comes
 first on PATH and shadows the formula's `sol`. Remove it or reorder PATH to
 use the Homebrew one.

@@ -114,6 +114,6 @@ arithmetic remain in the loop. Bounded callback inlining into the fused body
 is a candidate for follow-up measurement, with fuel accounting and failure
 semantics preserved.
 
-The [evidence JSON](evidence/2026-10-20-mixed-scalar-pipelines.json) records
+The [evidence JSON](../evidence/2026-10-20-mixed-scalar-pipelines.json) records
 source/compiler/executable hashes, board identities, correctness-call status
 and output hashes, all timing samples, local check results and cleanup status.

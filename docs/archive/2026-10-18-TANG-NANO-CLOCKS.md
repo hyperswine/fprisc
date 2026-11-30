@@ -81,7 +81,7 @@ Both placements use frozen CPU RTL SHA256:
 Reports are in sibling HaskPlayground under
 `output/tangnano20k/sdram-pipeline-c{108,72}-m54-sd-fpr-trial3/impl/pnr/`.
 Source hashes, timing-file hashes, guest hashes and retained physical evidence
-are in [the evidence record](evidence/2026-10-18-tangnano20k-clocks.json).
+are in [the evidence record](../evidence/2026-10-18-tangnano20k-clocks.json).
 
 ## Verification before programming
 

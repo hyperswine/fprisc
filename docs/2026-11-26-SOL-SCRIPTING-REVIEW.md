@@ -6,9 +6,9 @@ Source: `main` at `dcd3db0f`, macOS arm64.
 
 Sol's goals come from three records:
 
-- [What is Sol?](2026-09-19-WHAT_IS_SOL.md): a profile of FP-RISC, with no new
+- [What is Sol?](archive/2026-09-19-WHAT_IS_SOL.md): a profile of FP-RISC, with no new
   meanings for ordinary expressions, and with transactional effects.
-- [Dependable daily scripting](2026-10-27-SOL-DAILY-SCRIPTING-PLAN.md): replace
+- [Dependable daily scripting](archive/2026-10-27-SOL-DAILY-SCRIPTING-PLAN.md): replace
   Bash and Python maintenance scripts, with predictable failures and resource use.
 - [Science vertical](2026-11-08-SOL-SCIENCE-VERTICAL.md): the "Python for data" story.
 

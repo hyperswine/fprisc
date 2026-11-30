@@ -308,7 +308,7 @@ function docProse(dirs) {
 const infer = fs.readFileSync(path.join(root, 'compiler/Infer.hs'), 'utf8');
 const solInfer = fs.readFileSync(path.join(root, 'compiler/Sol/Infer.hs'), 'utf8');
 const preamble = fs.readFileSync(path.join(root, 'compiler/Sol/Preamble.hs'), 'utf8');
-const prose = docProse([path.join(root, 'docs')]);
+const prose = docProse([path.join(root, 'docs/archive'), path.join(root, 'docs')]);
 
 const entries = {};
 function put(e, profile, section) {

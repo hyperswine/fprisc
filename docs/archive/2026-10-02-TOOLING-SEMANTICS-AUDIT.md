@@ -55,7 +55,7 @@ stdcheck exit codes).
 
 ## New finding 1: a signature the parser cannot read is silently discarded
 
-`signature` in [`FPRISC.hs`](../compiler/FPRISC.hs) (line 1133) is
+`signature` in [`FPRISC.hs`](../../compiler/FPRISC.hs) (line 1133) is
 
 ```haskell
 try (fullSig n) <|> (skipTillDot >> pure TSkip)
@@ -118,8 +118,8 @@ error[sumTo]: cannot certify termination: no parameter with a finite lower-bound
 precondition decreases syntactically (p - k, k>=1) at every self-call
 ```
 
-[`Safety.hs`](../compiler/Safety.hs) understands expression measures with a
-floor derived from the case guard; [`StdCheck.hs`](../compiler/StdCheck.hs)
+[`Safety.hs`](../../compiler/Safety.hs) understands expression measures with a
+floor derived from the case guard; [`StdCheck.hs`](../../compiler/StdCheck.hs)
 only understands a parameter decreasing by a constant. A program can be
 "safe" to the main compile and "unproved" to the cost tool. Since the cost tool
 is the only place where symbolic work bounds exist, measured loops that the

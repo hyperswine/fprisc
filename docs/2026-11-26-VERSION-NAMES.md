@@ -12,7 +12,7 @@ release. They are now named as alphas, and the release the
 | Name from now on | What it was called | What it is | Status |
 |---|---|---|---|
 | **alpha 1** | `v1.1.0` | The combined qos-fpr tree tagged on 10 Sep 2026 (`bdd5b848`, annotated tag "qos-fpr v1.1.0"), before the repositories were split. qos carries a tag of the same name and `release.toml` still reads `version = "1.1.0"`. | Superseded. A historical tag. |
-| **alpha 2** | "2.0", "V2" | The plan written against alpha 1: [SEMANTICS.md](SEMANTICS.md) ("The contract for 2.0"), [V2](2026-09-12-V2.md), [V2 audit](2026-09-16-V2-AUDIT.md), [STD plan](2026-09-16-STD-PLAN.md), [Platform](2026-09-16-PLATFORM.md). Never released. | Superseded by the v1.0 core spec and the pages that amend it. |
+| **alpha 2** | "2.0", "V2" | The plan written against alpha 1: [SEMANTICS.md](SEMANTICS.md) ("The contract for 2.0"), [V2](archive/2026-09-12-V2.md), [V2 audit](archive/2026-09-16-V2-AUDIT.md), [STD plan](archive/2026-09-16-STD-PLAN.md), [Platform](archive/2026-09-16-PLATFORM.md). Never released. | Superseded by the v1.0 core spec and the pages that amend it. |
 | **0.x development releases** | `v0.12.0` to `v0.15.0`, `0.16.0` in the tree, `v0.17.0` planned | The numbered toolchain releases published through `fprmeta`. | Current. They lead to 1.0-rel. |
 | **1.0-rel** | "v1.0", "1.0" | The first release under the v1.0 core spec, its amendments and the [v1.0 semantics](2026-11-26-V1-SEMANTICS.md). | Not released. |
 

@@ -101,7 +101,7 @@ re-verified after the fix.
 Apple M4, macOS aarch64, GHC 9.8.2, warm unit cache, qos
 (`programs/main.fpr --target=qa64`), paired ABBA with `+RTS -s`;
 old = the pre-change binary. Raw logs in
-[bench/2026-10-28-pass-scoped-verify-erase.json](../bench/2026-10-28-pass-scoped-verify-erase.json).
+[bench/2026-10-28-pass-scoped-verify-erase.json](../../bench/2026-10-28-pass-scoped-verify-erase.json).
 
 | Round | loadavg1m | old CPU s | new CPU s | ratio | old alloc GB | new alloc GB |
 |---|---|---|---:|---:|---:|---:|

@@ -76,7 +76,7 @@ fixtures require execution outside the restricted sandbox; all fixtures remain
 local and disposable.
 
 The original diagnostic now records
-[11 remaining accepted invalid cases](evidence/2026-10-17-linear-ownership-after-structural.json),
+[11 remaining accepted invalid cases](../evidence/2026-10-17-linear-ownership-after-structural.json),
 down from 19 in the initial snapshot. All eight corrected probes are refused
 for linearity by both frontends. The diagnostic intentionally exits 1 while
 remaining gaps exist; the passing regression suites assert the corrected cases

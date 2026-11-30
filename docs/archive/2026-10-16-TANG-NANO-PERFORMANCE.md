@@ -12,9 +12,9 @@ fprisc and HaskPlayground checkouts:
 
 Implementation details: [scalar compiler and address fusion](2026-10-16-RV32-SCALAR.md),
 [indexed heap](2026-10-16-BUILTIN-HEAP.md),
-[SDRAM processor/cache](../../HaskPlayground/boards/tangnano20k/sdram/README.md),
-[pipeline history](../../HaskPlayground/boards/tangnano20k/PIPELINE-2026-10-12.md)
-and [RV64/C frontend](../../HaskPlayground/boards/tangnano20k/rv64/README.md).
+[SDRAM processor/cache](../../../HaskPlayground/boards/tangnano20k/sdram/README.md),
+[pipeline history](../../../HaskPlayground/boards/tangnano20k/PIPELINE-2026-10-12.md)
+and [RV64/C frontend](../../../HaskPlayground/boards/tangnano20k/rv64/README.md).
 Cross-repository links assume the two checkouts are siblings.
 
 ## Physical FP-RISC results on the same RV32IM image
@@ -123,7 +123,7 @@ and its compressed trap/recovery fixture. Base UART services/software float
 and the existing WASM parser/VM returning **42** passed on an earlier C
 candidate. The final candidate passed the local-clock/software-float/selective
 receive refusal probe; the full Base/WASM probes have not been repeated on
-that final candidate. [Base host instructions](../machine/tangnano20k/README.md).
+that final candidate. [Base host instructions](../../machine/tangnano20k/README.md).
 
 The corrected RV32 compressed production images pass compressed/trap,
 1 MiB/all-bank, cache and all six FP-RISC stress programs at 27 and 48 MHz.

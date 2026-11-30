@@ -47,7 +47,7 @@ RV selection revision 18 invalidate earlier cached units.
 The test is registered in Base and required in the Linux QEMU CI job.
 The complete local Base sweep passed **118 jobs in 445 seconds**, with the
 existing SoftFloat runtime explicitly supplied for the RV32 execution legs.
-Retained local logs are in [evidence](evidence/2026-10-23-rv-startup/).
+Retained local logs are in [evidence](../evidence/2026-10-23-rv-startup/).
 These checks use a statically linked freestanding host, not a dynamic board
 plugin loader. No physical RVV or hosted CI execution is claimed.
 

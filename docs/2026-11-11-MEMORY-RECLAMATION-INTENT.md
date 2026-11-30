@@ -23,9 +23,9 @@ and not **(c)**:
   fallback that guarantees bounded memory when uniqueness cannot be
   proved.
 - **(c) Precise ARC with reuse in Base is not chosen.** That matches
-  the 23 October [cost-sized regions](2026-10-23-COST-SIZED-REGIONS.md)
+  the 23 October [cost-sized regions](archive/2026-10-23-COST-SIZED-REGIONS.md)
   direction, which replaced Proposal B of
-  [memory/I32 refinements](2026-10-12-MEMORY-I32-REFINEMENTS.md)
+  [memory/I32 refinements](archive/2026-10-12-MEMORY-I32-REFINEMENTS.md)
   (precise ARC in Base) as the long-term Base model: no reference
   counts in Base, and nothing is borrowed.
 
@@ -36,13 +36,13 @@ data, with no annotation, and the WCET/`live` bounds stay sound.
 ## What (a) does
 
 Today, `compiler/Reuse.hs` overwrites a freshly built constructor
-nothing else holds, and [consuming workers](2026-10-20-CONSUMING-WORKERS.md)
+nothing else holds, and [consuming workers](archive/2026-10-20-CONSUMING-WORKERS.md)
 let that unique root cross a private non-recursive helper. The proofs
 are local: the parent must be fresh in the same function; borrowed
 arguments and existing list nodes are not eligible; last syntactic use
 of a borrowed parameter is not uniqueness; recursive record-update
 loops and general list traversal are recorded as future work
-([reuse roadmap](2026-10-20-REUSE-AND-PIPELINE-ROADMAP.md)). There is
+([reuse roadmap](archive/2026-10-20-REUSE-AND-PIPELINE-ROADMAP.md)). There is
 no count traffic and no runtime ABI change. The path is 64-bit Base
 with scheduler instrumentation and without ARC; RV32, Builtin and ARC
 keep ordinary construction. `FPR_NO_REUSE=1` restores that path.
@@ -67,13 +67,13 @@ grows.
 ## What (b) does
 
 Every allocation already goes into a region under the
-[cost-sized regions](2026-10-23-COST-SIZED-REGIONS.md) model. A value
+[cost-sized regions](archive/2026-10-23-COST-SIZED-REGIONS.md) model. A value
 leaves a region by being copied into an enclosing region, or moved if
 it is linear. Value semantics makes the copy unobservable, so a
 boundary is a performance decision, never a soundness one. Linear
 values (`Vector`, and now `MutMap`) already cross by handle.
 
-[Stage 2](2026-10-24-REGIONS-STAGE2.md) places a self tail call as a
+[Stage 2](archive/2026-10-24-REGIONS-STAGE2.md) places a self tail call as a
 boundary only when every live parameter is of bounded size. A `List`,
 a `String` or a recursive nominal (a `Tree`) in the state declines the
 loop: copying that state every iteration would grow with the loop (the
@@ -82,13 +82,13 @@ loops, and it is why those loops never get their memory back.
 `FPR_RECEIVE_NOTES=1` lists the declining parameter. Pure-loop regions
 that do qualify were later made a check on the loop's own back edge
 rather than a trampoline
-([loops and calls](2026-10-25-REGIONS-LOOPS-CALLS.md));
+([loops and calls](archive/2026-10-25-REGIONS-LOOPS-CALLS.md));
 `FPR_NO_LOOP_REGIONS=1` turns that placement off.
 
 **(b)** lifts stage 2's decline for unbounded list or tree state, and
 copies live state out at a slab boundary. The copy cost is proportional
 to live state per cycle, not to total allocation. The
-[follow-ups](2026-10-27-FOLLOWUPS.md) already have a single-slab
+[follow-ups](archive/2026-10-27-FOLLOWUPS.md) already have a single-slab
 generational path for receive-turn transfer slabs (retain immutable
 nodes in the current slab, compact deeply after eight generations, or
 sooner if the state no longer fits); (b) generalises that idea beyond
@@ -151,7 +151,7 @@ proposal set it aside, and this decision keeps that line, because of:
 - atomic counts for cross-hart sharing;
 - no up-front size, so admission and WCET still stop at the heap;
 - Proposal B as written needs borrowed parameters, which FP-RISC
-  rules out ([value semantics](2026-10-17-VALUE-SEMANTICS.md); the
+  rules out ([value semantics](archive/2026-10-17-VALUE-SEMANTICS.md); the
   regions rule is "no borrowing").
 
 The Builtin profile keeps its own ARC and raw modes; this decision is
@@ -189,7 +189,7 @@ Unchanged from the priorities page, now with (c) dropped:
   size is, because the discarded scratch is released at the
   boundary instead of accumulating as `alloc`. Today's `live` is
   still conservative `alloc` plus frames under the pool model
-  ([live memory](2026-10-02-LIVE-MEMORY.md)).
+  ([live memory](archive/2026-10-02-LIVE-MEMORY.md)).
 - WCET still charges the **copying path unless the type is
   linear**, because dynamic or inferred uniqueness is not
   guaranteed by the type (priorities page). A proved reuse is a

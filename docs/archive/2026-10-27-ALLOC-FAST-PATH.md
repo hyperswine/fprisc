@@ -90,7 +90,7 @@ within noise (+0.4% paired); pingpong and xpingpong have small paired
 changes (-2.6% and -0.9%) that do not establish an isolated scheduler or
 message-copy improvement.
 
-[Raw samples and provenance](../bench/2026-10-27-alloc-fast.json) include
+[Raw samples and provenance](../../bench/2026-10-27-alloc-fast.json) include
 runtime/compiler/binary hashes, sizes, execution order, CPU snapshots and
 the Base coverage across all three validation runs. No global performance
 baseline is replaced.

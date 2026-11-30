@@ -44,8 +44,8 @@ arm saves `x19`/`x20` once.
 
 Median paired ratio against `legacy-best` (below 1 is faster), 95% interval.
 
-First run ([summary](evidence/2026-10-22-typed-ir-fib/run1-summary.md),
-[raw](evidence/2026-10-22-typed-ir-fib/run1-results.json), commit `760f5eb`),
+First run ([summary](../evidence/2026-10-22-typed-ir-fib/run1-summary.md),
+[raw](../evidence/2026-10-22-typed-ir-fib/run1-results.json), commit `760f5eb`),
 with the split moving every entry value:
 
 | Variant | fib | sum | helpers | SHA |
@@ -62,8 +62,8 @@ slower. The split now moves only values the successor's region uses after
 a call-like operation (`6864b0d`); sum's loop and fib's returning arm are
 untouched (`tests/TypedIR.hs`).
 
-Second run ([summary](evidence/2026-10-22-typed-ir-fib/run2-summary.md),
-[raw](evidence/2026-10-22-typed-ir-fib/run2-results.json), commit `6864b0d`):
+Second run ([summary](../evidence/2026-10-22-typed-ir-fib/run2-summary.md),
+[raw](../evidence/2026-10-22-typed-ir-fib/run2-results.json), commit `6864b0d`):
 
 | Variant / legacy-best | fib | sum | pipeline | helpers | SHA |
 |---|---:|---:|---:|---:|---:|

@@ -190,7 +190,7 @@ and logout revocation of active WSS/camera responses. Anonymous protected routes
 return 401. Chromium also exercised generated login/sign-out, public WSS,
 decoded images from both cameras and wide/narrow layout. Test drivers keep
 private keys, bearer cookies and camera pixels out of output/saved evidence.
-See the [launcher and acceptance record](../examples/printer-dashboard/README.md#single-process-native-host-deployed-2026-10-15).
+See the [launcher and acceptance record](../../examples/printer-dashboard/README.md#single-process-native-host-deployed-2026-10-15).
 
 The deployment gate for these read-only paths has passed. This does not establish
 a long-duration memory/stress bound, every-target acceptance or a physical print.

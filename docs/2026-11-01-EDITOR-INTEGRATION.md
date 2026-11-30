@@ -12,10 +12,10 @@ tooling, imported from `hyperswine/fpr-vscode-2` revision
 `jasen.fpr-lang` identity are preserved. The sibling checkout remains unchanged.
 The minimum VS Code version is 1.82, matching language-client 9.0.1.
 
-The [recent workflow notes](2026-10-31-PROJECT-WORKFLOW.md) describe installed
+The [recent workflow notes](archive/2026-10-31-PROJECT-WORKFLOW.md) describe installed
 compiler discovery already fixed in 0.6.3. Builtin reference freshness was fixed
 in 0.6.4: all 882 entries now match the current compiler. The explicit command
-from the [remarks plan](2026-10-27-OPTIMIZATION-REMARKS.md) is already implemented;
+from the [remarks plan](archive/2026-10-27-OPTIMIZATION-REMARKS.md) is already implemented;
 this change does not enable automatic code emission.
 
 From any directory, with the compiler built and Node 22+ available:

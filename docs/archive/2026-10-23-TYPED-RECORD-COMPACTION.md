@@ -84,7 +84,7 @@ instructions and 67 static runtime call sites per function: 1,669 functions,
 per-function regression metrics; they are not an elapsed-time certificate.
 
 Logs, sample data, source/compiler hashes and discarded-attempt evidence
-are in [the evidence folder](evidence/2026-10-23-record-compaction/).
+are in [the evidence folder](../evidence/2026-10-23-record-compaction/).
 The full migration goal remains open: arbitrary-width compaction costs,
 fused SIMD pipelines, large hosted frames, remaining kernel refusals and
 legacy-generator retirement still need their respective acceptance gates.

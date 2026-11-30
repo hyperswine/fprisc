@@ -104,5 +104,5 @@ then loads and executes the vector process. The final Base sweep passes all
 Hosted CI, native x64, Linux hosted
 large-frame execution and P4 execution are not claimed here.
 
-See [retained evidence](evidence/2026-10-23-sized-frames/README.md) and the
+See [retained evidence](../evidence/2026-10-23-sized-frames/README.md) and the
 [full migration goal](2026-10-23-TYPED-IR-COMPLETION.md).

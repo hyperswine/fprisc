@@ -12,8 +12,8 @@ register mappings and costs remain in the
 
 ## Core coverage and representation evidence
 
-The complete Core constructor list is in [`FPRISC.hs`](../compiler/FPRISC.hs).
-[`Codegen/Lower.hs`](../compiler/Codegen/Lower.hs) consumes Core after existing
+The complete Core constructor list is in [`FPRISC.hs`](../../compiler/FPRISC.hs).
+[`Codegen/Lower.hs`](../../compiler/Codegen/Lower.hs) consumes Core after existing
 ownership checks, lifting, specialization, worker creation and normalization.
 An accepted function is not necessarily a closed executable program: it may
 call an imported or legacy-only function. M2 must validate those boundaries.
@@ -54,9 +54,9 @@ and their separate contracts are implemented and tested.
 
 ## Calls and target constraints
 
-Sources: [`Codegen.hs`](../compiler/Codegen.hs),
-[`runtime.c`](../runtime/runtime.c) (`callf`, `fpr_apply`),
-[`fpr.h`](../runtime/fpr.h), [`A64.hs`](../compiler/A64.hs),
+Sources: [`Codegen.hs`](../../compiler/Codegen.hs),
+[`runtime.c`](../../runtime/runtime.c) (`callf`, `fpr_apply`),
+[`fpr.h`](../../runtime/fpr.h), [`A64.hs`](../compiler/A64.hs),
 [`X64.hs`](../compiler/X64.hs), [`RV64.hs`](../compiler/RV64.hs).
 
 | Boundary | Existing contract to retain |
@@ -88,19 +88,19 @@ without requiring a second optimization IR.
 
 ## Scheduler, hart and stack boundary
 
-[`actors.c`](../runtime/actors.c), `fpr_fuel_exhausted`, may switch actors and
+[`actors.c`](../../runtime/actors.c), `fpr_fuel_exhausted`, may switch actors and
 resume on a different hart. Reload hart-dependent state after such boundaries.
 The fast fuel decrement is not itself a complete description of its slow path.
 
 The context-switch implementations define what can survive descheduling:
 
-- [`ctx_a64.S`](../machine/unix/ctx_a64.S) preserves x19–x27 and x29, with
+- [`ctx_a64.S`](../../machine/unix/ctx_a64.S) preserves x19–x27 and x29, with
   resume PC and SP. x28 is the hart register and deliberately not restored as
   actor state. d8–d15 are not saved; the allocator must not assume ordinary
   AAPCS floating-point preservation across a scheduler call.
-- [`ctx_x64.S`](../machine/unix/ctx_x64.S) preserves rbp, rbx and r12–r15,
+- [`ctx_x64.S`](../../machine/unix/ctx_x64.S) preserves rbp, rbx and r12–r15,
   resume PC and SP. XMM registers have no preservation promise here.
-- [`ctx_rv64.S`](../machine/unix/ctx_rv64.S) records the hosted RISC-V integer
+- [`ctx_rv64.S`](../../machine/unix/ctx_rv64.S) records the hosted RISC-V integer
   and floating-point context. Other machine hosts have their own context
   implementations and must be checked before admitting their profile.
 
@@ -131,9 +131,9 @@ Self-loop reuse must not accidentally repeat prologue saves or omit ticks.
 | Builtin with compiler ARC | Explicit retain/release/layout adapters in `machine/builtin/arc.c` | Preserve consuming versus borrowing calls and alias-result retains |
 | Tang Nano conservative-collection configuration | `gc_registers.S` snapshots integer registers; `gc_roots.c` scans globals and stack; `heap.c` marks/sweeps without relocation | Keep pointer-bearing values visible to those scans; do not hide roots in unscanned register classes or encode them as arbitrary integers |
 
-Sources: [`runtime.c`](../runtime/runtime.c),
-[`builtin/arc.c`](../machine/builtin/arc.c),
-[`builtin/heap.c`](../machine/builtin/heap.c),
+Sources: [`runtime.c`](../../runtime/runtime.c),
+[`builtin/arc.c`](../../machine/builtin/arc.c),
+[`builtin/heap.c`](../../machine/builtin/heap.c),
 [`gc_registers.S`](../machine/tangnano20k/gc_registers.S),
 [`gc_roots.c`](../machine/tangnano20k/gc_roots.c).
 Builtin conservative collection and compiler ARC are mutually exclusive in

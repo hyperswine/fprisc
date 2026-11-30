@@ -46,7 +46,7 @@ should be the standard executable/app pattern.
 
 ## 1. Modules: identity is implemented; certification is not
 
-[`Modules.hs`](../compiler/Modules.hs) hashes the position-free parsed AST after
+[`Modules.hs`](../../compiler/Modules.hs) hashes the position-free parsed AST after
 normalizing each dependency import to its resolved hash. Native hashes therefore
 incorporate the dependency tree. Names are qualified by hash for compilation,
 allowing different module versions to coexist. Whitespace/comments do not
@@ -54,7 +54,7 @@ change identity. The serialization currently relies on the printed AST, and
 the digest is FNV-1a-64; the source itself notes that a real registry would use
 canonical serialization and SHA-256.
 
-[`Commit.hs`](../compiler/Commit.hs) implements `.fpr/store/<hash>.fpr` and
+[`Commit.hs`](../../compiler/Commit.hs) implements `.fpr/store/<hash>.fpr` and
 `.fpr/versions.db`. Commit refuses unpinned imports throughout the dependency
 closure and stores dependency sources. The native resolver rechecks identity
 and falls back to the store when working files have disappeared or drifted.
@@ -87,7 +87,7 @@ same immutable module promise. Remote push/pull was not exercised in this audit.
 
 ## 2. Types: a real inference engine with important escape boundaries
 
-[`Infer.hs`](../compiler/Infer.hs) implements Algorithm-W-style inference,
+[`Infer.hs`](../../compiler/Infer.hs) implements Algorithm-W-style inference,
 unification, generalized type/row variables, monomorphic recursion within SCCs,
 algebraic constructors, records, and Sig/Struct checking and specialization.
 Native compilation rejects accumulated inference errors before code generation.
@@ -126,7 +126,7 @@ in the companion audit.
 
 ## 3. Refinements, measures and unsafe are different mechanisms
 
-[`Precond.hs`](../compiler/Precond.hs) handles native parameter predicates such as
+[`Precond.hs`](../../compiler/Precond.hs) handles native parameter predicates such as
 `positive : (n : Int | n > 0) -> Int.`. Local facts can discharge obligations;
 otherwise the pass inserts runtime checks. Unsupported predicate syntax is an
 error. This is a hybrid contract system, not a policy that every unproved
@@ -137,7 +137,7 @@ failed with the named precondition panic. The corresponding Sol program printed
 `-1` and exited successfully: its preparation pipeline does not run the same
 precondition insertion/discharge pass. Shared parsing is not shared enforcement.
 
-[`Safety.hs`](../compiler/Safety.hs) separately checks recursive SCCs and declared
+[`Safety.hs`](../../compiler/Safety.hs) separately checks recursive SCCs and declared
 measures. Self-recursive calls can be justified by structural descent or a
 linear decrease with a derivable nonnegative floor. A countdown measure passed;
 a non-decreasing measure failed. Mutual-recursion measures are explicitly
@@ -162,14 +162,14 @@ complete purity, effect or memory-safety system.
 
 There are two distinct implementations:
 
-1. [`StdCheck.hs`](../compiler/StdCheck.hs) and
-   [`StdBridge.hs`](../compiler/StdBridge.hs) implement a separate proof tool,
+1. [`StdCheck.hs`](../../compiler/StdCheck.hs) and
+   [`StdBridge.hs`](../../compiler/StdBridge.hs) implement a separate proof tool,
    invoked with `fpr compile --stdcheck file.fpr`. It lowers an Int-oriented
    subset, analyzes intervals and restricted termination, and prints symbolic
    operation-count equations with opaque `omega(function)` terms. `foldRange`
    is a recognized bounded scheme. Postconditions use a special `post_f`
    convention. This path parses a single file and exits without normal codegen.
-2. [`Codegen.hs`](../compiler/Codegen.hs), `wcetAnnotate`, emits `segmax`,
+2. [`Codegen.hs`](../../compiler/Codegen.hs), `wcetAnnotate`, emits `segmax`,
    `exittail`, and C-call counts. `FPRC_WCET=1` summarizes them. These count
    pre-lowering instructions between scheduler safepoints, not elapsed time or
    whole-program work. Native/C callees still need external cost bounds.
@@ -248,7 +248,7 @@ execution and result agreement, not a speedup or full numeric equivalence.
 
 [`Sol/Gpu.hs`](../compiler/Sol/Gpu.hs) supplies a narrower F64 map tier, gated on
 availability, translatable arithmetic and size (default 65536). It falls through
-to JIT/interpreter. [`cbits/vecgpu.c`](../compiler/cbits/vecgpu.c) uses EGL/OpenGL
+to JIT/interpreter. [`cbits/vecgpu.c`](../../compiler/cbits/vecgpu.c) uses EGL/OpenGL
 compute shaders; the default Apple build is an unavailable stub, not a Metal
 implementation. GPU execution and numeric edge-case equivalence were not tested
 here. Existing comments claiming bit-identical IEEE behavior are not enough to
@@ -257,7 +257,7 @@ costs also need explicit treatment in any bounded execution profile.
 
 ## 6. MVU is a library convention, not the executable type
 
-[`std/mvu.fpr`](../std/mvu.fpr) provides App/MApp, initialization, update,
+[`std/mvu.fpr`](../../std/mvu.fpr) provides App/MApp, initialization, update,
 subscriptions, view, event data, and an actor-backed render lifecycle. Sol has
 web hosting and a typed UI ADT in `sol/lib/ui.sol`; the older `web.sol` record
 vocabulary is marked legacy. These are substantial implementations.
@@ -340,9 +340,9 @@ that association; a written signature is not required. Mixed operands such as
 operator site. The mixed-type path unifies the selected implementation's full
 function type, including its result, after candidate selection.
 
-Evidence: [Infer.hs](../compiler/Infer.hs), `inferBin`, `namedOpTarget`,
-`namedOpTarget2`, `resolveSites`; [prelude](../core/prelude.fpr), `Add`, `Arith`;
-[compile pipeline](../compiler/Compile.hs), inference before specialization.
+Evidence: [Infer.hs](../../compiler/Infer.hs), `inferBin`, `namedOpTarget`,
+`namedOpTarget2`, `resolveSites`; [prelude](../../core/prelude.fpr), `Add`, `Arith`;
+[compile pipeline](../../compiler/Compile.hs), inference before specialization.
 
 ### Resolution gaps
 
@@ -380,8 +380,8 @@ total (s : Add) xs =
 
 Calls such as `total Int ...` and `total Str ...` select known implementations.
 The prelude already defines `Add`; the declaration above illustrates its shape.
-See [Struct.hs](../compiler/Struct.hs), `rwSpine`, `structArg`, `mkClone`,
-`erasePSig`, and [Infer.hs](../compiler/Infer.hs), `inferParam`/`sigRecType`.
+See [Struct.hs](../../compiler/Struct.hs), `rwSpine`, `structArg`, `mkClone`,
+`erasePSig`, and [Infer.hs](../../compiler/Infer.hs), `inferParam`/`sigRecType`.
 Some introductory comments in Struct.hs predate typed inference; the current
 pipeline does run inference and typed structure conformance before specialization.
 

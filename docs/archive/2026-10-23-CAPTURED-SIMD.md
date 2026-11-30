@@ -62,10 +62,10 @@ The IR and builder units check capture use/substitution, type and index
 refusals, matching captured-kernel admission and the 32-bit refusal.
 The complete Base sweep passed **113/113 jobs**, exit 0, on four workers,
 including x64/RV kernels and existing SIMD coverage
-([full log](evidence/2026-10-23-captured-simd/base-final.log)). That sweep ran
+([full log](../evidence/2026-10-23-captured-simd/base-final.log)). That sweep ran
 the initial 6,714-case oracle; the focused final run adds Int-limit and
-exact logical-fuel checks, for 6,729 cases per mode on the same production code. See the [oracle log](evidence/2026-10-23-captured-simd/oracles-final.log)
-and [unit log](evidence/2026-10-23-captured-simd/kernel-units.log).
+exact logical-fuel checks, for 6,729 cases per mode on the same production code. See the [oracle log](../evidence/2026-10-23-captured-simd/oracles-final.log)
+and [unit log](../evidence/2026-10-23-captured-simd/kernel-units.log).
 
 ## Paired measurements
 
@@ -93,10 +93,10 @@ two workloads; it is not a claim about all captured maps, other targets,
 energy or physical QOS execution. Background load and CPU frequency are
 not controlled.
 
-[Raw rounds](evidence/2026-10-23-captured-simd/paired-results.json),
-[full summary](evidence/2026-10-23-captured-simd/paired-summary.md),
-[compiler identities](evidence/2026-10-23-captured-simd/metadata.json) and
-[measured patch](evidence/2026-10-23-captured-simd/measured-source.patch)
+[Raw rounds](../evidence/2026-10-23-captured-simd/paired-results.json),
+[full summary](../evidence/2026-10-23-captured-simd/paired-summary.md),
+[compiler identities](../evidence/2026-10-23-captured-simd/metadata.json) and
+[measured patch](../evidence/2026-10-23-captured-simd/measured-source.patch)
 are retained. Test/docs changes and production comments followed measurement;
 measured and final compiler identities are recorded separately. Exploratory
 failure logs retain their names and are not successful validation evidence.

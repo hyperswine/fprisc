@@ -117,7 +117,7 @@ cost on functions without String reads. General caller-fact propagation and
 register-pressure improvements remain separate work.
 
 The local validation record is
-[`docs/evidence/2026-10-31-string-scan-validation.json`](evidence/2026-10-31-string-scan-validation.json).
+[`docs/evidence/2026-10-31-string-scan-validation.json`](../evidence/2026-10-31-string-scan-validation.json).
 It includes seven focused Haskell suites plus the typed-IR runner's scalar
 vector suite, 160 native exact-output/trap comparisons, and typed-IR,
 byte-string lifetime, interval, early-loop/fuel and registry regressions.

@@ -138,7 +138,7 @@ The larger live-browser examples (logbook and POS) remain future comparisons.
 These eight establish the style on complete smaller programs and expose the
 places where the compiler or libraries still make it awkward.
 
-The [2026-10-17 application-core work](../../docs/2026-10-17-CONTRACTED-APPLICATION-CORES.md)
+The [2026-10-17 application-core work](../../docs/archive/2026-10-17-CONTRACTED-APPLICATION-CORES.md)
 now applies this approach inside the real POS and inventory applications:
 `examples/pos1_core.fpr` contracts quantity/cash/restocking arithmetic, and
 `std/pagination.fpr` contracts inventory's page calculations. Their focused

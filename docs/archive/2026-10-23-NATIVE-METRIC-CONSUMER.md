@@ -71,8 +71,8 @@ program's worst-case elapsed time. The gate covers every emitted function,
 including functions the eventual linker might discard, so it is conservative
 with respect to linked reachability.
 
-[Compilation gate output](evidence/2026-10-23-native-metric/system-compile.log)
-and [complete audit data](evidence/2026-10-23-native-metric/system-compile.json)
+[Compilation gate output](../evidence/2026-10-23-native-metric/system-compile.log)
+and [complete audit data](../evidence/2026-10-23-native-metric/system-compile.json)
 record the source/compiler context and per-file hashes. The corresponding
 current QOS reference is `docs/2026-10-23-NATIVE-INSTRUCTION-ADMISSION.md`.
 The generated help module retains its historical text and identity.
@@ -84,9 +84,9 @@ coverage, paths with spaces, target aliases, generated symbols, 24 refusal
 controls, both independent numeric ceilings, stale-success replacement and
 real strict root/prelude emission even with an inherited legacy request.
 It is part of Base. The full local sweep passes **116 jobs in 365 seconds**
-on four workers ([log](evidence/2026-10-23-native-metric/base-final.log)).
+on four workers ([log](../evidence/2026-10-23-native-metric/base-final.log)).
 The focused consumer log is retained
-[here](evidence/2026-10-23-native-metric/consumer-final.log).
+[here](../evidence/2026-10-23-native-metric/consumer-final.log).
 
 QOS's sweep-verdict tests inject numeric regression, missing tool, timeout
 and crash statuses into the actual native gate leg. A printed success line

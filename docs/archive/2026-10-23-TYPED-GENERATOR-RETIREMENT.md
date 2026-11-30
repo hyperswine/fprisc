@@ -45,7 +45,7 @@ boxed RV32 numeric leaves retain their existing native owners.
 
 ## Acceptance evidence
 
-The [evidence directory](evidence/2026-10-23-generator-retirement/) records compiler
+The [evidence directory](../evidence/2026-10-23-generator-retirement/) records compiler
 and source hashes, commands, logs and explicit exit status. Failed migration-test
 expectations are retained under `development/`; they are not passing acceptance.
 

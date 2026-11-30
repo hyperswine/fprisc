@@ -325,8 +325,8 @@ These are rough estimates, not commitments. Re-estimate after slices 2, 6 and 8.
 
 ## Supporting records
 
-- [Original resource design](2026-10-02-RESOURCE-BOUNDS.md) and
-  [signature implementation](2026-10-02-BOUNDS-IN-SIGNATURES.md). Historical
+- [Original resource design](archive/2026-10-02-RESOURCE-BOUNDS.md) and
+  [signature implementation](archive/2026-10-02-BOUNDS-IN-SIGNATURES.md). Historical
   claims about trusted result sizes are superseded by the verified-size work.
 - [Equation corrections](2026-11-05-RESOURCE-EQUATION-PREREQUISITES.md),
   [signed domains](2026-11-05-SIGNED-RESOURCE-DOMAINS.md) and
@@ -336,7 +336,7 @@ These are rough estimates, not commitments. Re-estimate after slices 2, 6 and 8.
 - [Check placement and typed lowering](2026-11-07-CHECK-PLACEMENT-AND-TYPED-LOWERING.md).
 - [Scheduler qualification](2026-11-05-SCHEDULER-LATENCY.md) and
   [physical Pi evidence](2026-11-05-PI-QOS-PHYSICAL-QUALIFICATION.md).
-- [Tang preset](2026-10-21-TANGNANO20K-PRESET.md) and sibling simple-risc
+- [Tang preset](archive/2026-10-21-TANGNANO20K-PRESET.md) and sibling simple-risc
   [SDRAM operating envelope](../../simple-risc/docs/2026-10-31-SDRAM-OPERATING-ENVELOPE.md).
 
 Baseline validation note: the local compiler build completed during assessment.

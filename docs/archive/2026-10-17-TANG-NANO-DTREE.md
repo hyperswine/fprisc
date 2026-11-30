@@ -73,7 +73,7 @@ The original 256-bin physical workload remains unvalidated.
 
 The final successful 512-row guest image is 152,460 bytes, SHA-256
 `a6f27036fb3b694dd5615b6df2da6d3db2ebc38fc63d33ecd9447eff77c69ab3`. The board remains loaded with the RV64IMC image above,
-after the successful default workload. [Durable evidence](evidence/2026-10-17-tangnano20k-dtree.json)
+after the successful default workload. [Durable evidence](../evidence/2026-10-17-tangnano20k-dtree.json)
 retains successful outputs, explicit failed attempts, linked heap/stack bounds
 and per-run artifact hashes. Peak heap usage was not instrumented.
 

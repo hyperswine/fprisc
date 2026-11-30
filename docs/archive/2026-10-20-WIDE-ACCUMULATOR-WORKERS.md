@@ -113,6 +113,6 @@ QOS GUI speed. Records benefit from eliminating both reconstruction and repeated
 shape dispatch. Allocation counters come from separate 10,000-iteration builds.
 
 Raw sample arrays, allocation ledgers, source and executable hashes, and test
-status are in [the evidence file](evidence/2026-10-20-wide-accumulator-workers.json).
+status are in [the evidence file](../evidence/2026-10-20-wide-accumulator-workers.json).
 Local build and physical execution logs are retained under
 `qos/.qos/validation/allocation-20261018/wide-workers-20261020`.

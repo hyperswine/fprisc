@@ -18,9 +18,9 @@ either should work. Ubuntu 24.04 lacks libgit2 >= 1.9. macOS setup is
 described below.
 
 Sol's binary stream APIs require the Haskell `unix` package >= 2.8 (declared
-in Cabal). See the [Phase 2 API and validation record](docs/2026-10-29-SOL-IO-PHASE2.md).
+in Cabal). See the [Phase 2 API and validation record](docs/archive/2026-10-29-SOL-IO-PHASE2.md).
 Sol now defaults to guarded retries after external work and provides bounded
-byte pipelines and owned jobs. See the [process contract](docs/2026-10-29-SOL-PROCESS-PHASE3.md)
+byte pipelines and owned jobs. See the [process contract](docs/archive/2026-10-29-SOL-PROCESS-PHASE3.md)
 for migration from automatic command replay and unlimited text capture.
 
 ```sh
@@ -47,7 +47,7 @@ and functionality still to restore. This branch does not claim their old coverag
 
 Native AOT compilation uses verified typed IR and direct RV32/RV64, AArch64 and x64
 selectors. The RISC-V text generator and translators are retired in the current
-migration candidate. See the [retirement acceptance record](docs/2026-10-23-TYPED-GENERATOR-RETIREMENT.md)
+migration candidate. See the [retirement acceptance record](docs/archive/2026-10-23-TYPED-GENERATOR-RETIREMENT.md)
 for validation scope and runtime ABI changes.
 
 The compiler needs GHC and the dependencies declared in `fp-risc.cabal` (normally
@@ -70,7 +70,7 @@ deploys ship, the suites run and `fpr build` spawns; it compiles a program
 about twice as fast as the -O0 build, and its own rebuilds cost the same.
 `make fpr-dev` is the -O0 build at the same `./fpr` (own build dir, so the two
 stay incremental); `make fpr-opt` is the -O2 experiment at `build/fpr-opt`.
-See [docs/2026-10-19-COMPILER-DEFAULTS.md](docs/2026-10-19-COMPILER-DEFAULTS.md).
+See [docs/archive/2026-10-19-COMPILER-DEFAULTS.md](docs/archive/2026-10-19-COMPILER-DEFAULTS.md).
 
 - `compiler/`: shared frontend, native backends, Sol bytecode interpreter and JIT.
 - `core/`, `std/`: language prelude and libraries that do not import QOS services.
@@ -128,12 +128,12 @@ a native host library. See [POSIX embedding](docs/POSIX-EMBED.md).
 
 Cross-build Linux RISC-V programs with `fpr build prog.fpr
 --target=linux-riscv64 --cc riscv64-linux-gnu-gcc`. Shared modules use the
-same command with `--module`. See [Linux RV64 support](docs/2026-10-14-LINUX-RV64.md)
+same command with `--module`. See [Linux RV64 support](docs/archive/2026-10-14-LINUX-RV64.md)
 for the ABI, QOS images and hardware checks.
 
 On any Mac, `fpr build prog.fpr --target=macos-x86_64` builds an x86-64
 Mach-O executable or module with the system clang; Apple Silicon runs it
-under Rosetta. See [macOS x86-64](docs/2026-10-24-X64-MACOS.md).
+under Rosetta. See [macOS x86-64](docs/archive/2026-10-24-X64-MACOS.md).
 
 The same system runs on an ESP32-P4: `fpr run prog.fpr --host=esp-idf`
 builds the program as an ESP-IDF application, flashes it, and is its console,
@@ -174,19 +174,19 @@ remote is configured for this new repository. The split was taken from `qos-fpr`
 See `../qos/docs/2026-09-18-REPOSITORY-SPLIT.md` for ownership and release migration.
 
 For the unsafe, scheduler-free RV64 build and memory/bit API, see
-[BareMetal–Builtin](docs/2026-09-18-BAREMETAL-BUILTIN.md). Start with
+[BareMetal–Builtin](docs/archive/2026-09-18-BAREMETAL-BUILTIN.md). Start with
 `make bare-metal-builtin-run PROG=tests/builtin.fpr`.
 
 Experimental automatic ARC for first-order Builtin programs is available with
 `make bare-metal-builtin-run ARC=1 ARC_CHECK=1 PROG=tests/builtin_arc.fpr`.
-See the [ownership and feature limits](docs/2026-09-18-BAREMETAL-BUILTIN.md#automatic-arc-first-order-milestone).
+See the [ownership and feature limits](docs/archive/2026-09-18-BAREMETAL-BUILTIN.md#automatic-arc-first-order-milestone).
 
-The [machine primitive API](docs/2026-09-18-MACHINE-PRIMITIVES.md) adds assembly-backed bit/memory
+The [machine primitive API](docs/archive/2026-09-18-MACHINE-PRIMITIVES.md) adds assembly-backed bit/memory
 operations, CSR access, interrupt masking, atomics and fences. Try
 `make bare-metal-builtin-run ARC=1 ARC_CHECK=1 PROG=tests/builtin_machine.fpr`.
 
 For a chronological account of the QOS review, repository split, profile design
-and BareMetal implementation, see the [project progress summary](docs/2026-09-18-PROJECT-PROGRESS-SUMMARY.md).
+and BareMetal implementation, see the [project progress summary](docs/archive/2026-09-18-PROJECT-PROGRESS-SUMMARY.md).
 
 ## Printer tooling
 
@@ -195,7 +195,7 @@ archived in the final legacy source release; use that release for the old demo.
 
 Sol can also be installed as a versioned source-plus-runner bundle with
 `make sol-install SOL_PREFIX="$HOME/.local"`. See the
-[installation and recovery guide](docs/2026-10-29-SOL-INSTALLATION.md) for host
+[installation and recovery guide](docs/archive/2026-10-29-SOL-INSTALLATION.md) for host
 dependencies, shebangs, writable state, library resolution and release checks.
 
 ## VS Code extension

@@ -269,19 +269,19 @@ linked into one image with `BUILTIN_EXTRA=`.
 For admitted subsets, `--stack-budget=BYTES` checks generated callback frames
 and `--heap-budget=BYTES` checks fresh builtin C-heap capacity before assembly
 is published. These are separate contracts: see the
-[stack](2026-11-05-CALLBACK-STACK-BUDGETS.md) and
-[heap](2026-11-05-CALLBACK-HEAP-BUDGETS.md) qualification limits.
+[stack](../2026-11-05-CALLBACK-STACK-BUDGETS.md) and
+[heap](../2026-11-05-CALLBACK-HEAP-BUDGETS.md) qualification limits.
 After linking, `BUILTIN_STACK_ENTRIES="c_symbol:BYTES ..."` optionally checks
 the actual native/C runtime stack graph before publishing the builtin image.
-This [linked-code gate](2026-11-05-LINKED-STACK-ADMISSION.md) currently supports
+This [linked-code gate](../2026-11-05-LINKED-STACK-ADMISSION.md) currently supports
 mixed RV64 IMC integer paths and refuses unsupported or unresolved instructions.
 This standalone gate does not compose startup, caller, interrupt and heap
 storage. For one fresh scalar callback, the separate
-[controlled activation builder](2026-11-05-STATIC-ACTIVATION-ARENAS.md) now binds
+[controlled activation builder](../2026-11-05-STATIC-ACTIVATION-ARENAS.md) now binds
 the audited C runtime, reserves non-overlapping heap/stack regions and proves
 the linked startup/caller/runtime path before publishing an image. General
 application and interrupt/concurrency composition remains unfinished.
-The admitted subset includes [pure scalar computational loops](2026-11-05-SCALAR-ARENA-ADMISSION.md)
+The admitted subset includes [pure scalar computational loops](../2026-11-05-SCALAR-ARENA-ADMISSION.md)
 whose body allocates nothing; guarded failure paths and allocating loops still
 need separate resource proofs.
 
@@ -330,7 +330,7 @@ identity without copying, while checked internal calls bypass wrappers through p
 Explicit `--raw` units retain the original allocation-free scalar convention
 and do not admit managed aggregate C exports. This exception keeps allocator
 bootstrap calls allocation-free. See the
-[boundary implementation and validation](2026-11-04-ZERO-OVERHEAD-COMPLETION.md#closed-aggregate-uniform-exports-codegen-165-arcrev-14).
+[boundary implementation and validation](../2026-11-04-ZERO-OVERHEAD-COMPLETION.md#closed-aggregate-uniform-exports-codegen-165-arcrev-14).
 
 `Addr.symbol "name"` is the address of a linker symbol -- the profile's
 `extern char name[]`.  The argument must be a string literal; it compiles

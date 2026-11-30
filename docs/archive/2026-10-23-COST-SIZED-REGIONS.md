@@ -55,7 +55,7 @@ The pieces are in the tree; they are not yet one model.
   Pi 4 and STAR64, [2026-10-20-REUSE-AND-PIPELINE-ROADMAP.md](2026-10-20-REUSE-AND-PIPELINE-ROADMAP.md)).
 - **Refcounting at the edges.** Message roots and `sendArc` shares go through
   the global ARC table; `send` deep-copies, `sendLinear` moves
-  ([2026-08-25-MEMORY.md](2026-08-25-MEMORY.md)).
+  ([2026-08-25-MEMORY.md](../2026-08-25-MEMORY.md)).
 
 ## Why change anything
 

@@ -1,11 +1,11 @@
 # fprisc performance at e138e65
 
 Date: 2026-11-06. Same-box remeasure of tip (`e138e65`) against the
-[26 October baseline](2026-10-26-PERFORMANCE-BASELINE.md) commit (`ed05cd9`),
+[26 October baseline](archive/2026-10-26-PERFORMANCE-BASELINE.md) commit (`ed05cd9`),
 plus the list/Option/tree comparison from the
 [1 November unboxing proposal](2026-11-01-UNBOXING-ZERO-OVERHEAD-PROPOSAL.md)
 and Sol startup from the
-[29 October analysis](2026-10-29-SOL-STARTUP-ANALYSIS.md).
+[29 October analysis](archive/2026-10-29-SOL-STARTUP-ANALYSIS.md).
 Host: Linux x86_64, Intel Xeon, 8 vCPU, VM. Compiler built with GHC 9.8.2
 (pinned by `cabal.project.freeze`).
 
