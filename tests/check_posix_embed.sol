@@ -5,7 +5,7 @@ B = use "../sol/lib/build".
 mustRun argv cwd env millis =
   ProcessResult code out err = unwrap (Proc.runNow (ProcessSpec argv cwd env "" millis));
   if code != 0 then error "command failed ({code}): {argv}\n{err}{out}"
-  else (_ = (if out != "" then print (Str.trim out) else Unit); Unit).
+  else if out != "" then print (Str.trim out) else Unit.
 main : unsafe Unit -> Unit.
 main u =
   system = B.query ["uname", "-s"];
