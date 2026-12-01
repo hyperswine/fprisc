@@ -1,7 +1,7 @@
 # Review of main f5411dbe..beca82ea (2026-11-15)
 
 Box: 8 vCPU Linux x86-64, no HW PMU. Compiler built at beca82ea with ghc-9.8.2.
-Timing: `bench_oldnew.py`, 5 load-gated runs interleaved in one session (old 3485b92f binaries
+Timing: `bench_oldnew.py.txt`, 5 load-gated runs interleaved in one session (old 3485b92f binaries
 vs new beca82ea binaries; load1 <= 0.99 at every run start). Median wall, median peak RSS.
 Instruction counts: valgrind callgrind, whole program. The old numbers are from the 2026-11-14 profile.
 The absolute old timings here are lower than the 2026-11-14 doc's (it was a different box session); compare old to new within this table only.
