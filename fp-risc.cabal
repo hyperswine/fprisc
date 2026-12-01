@@ -370,9 +370,7 @@ executable fpr
     , sol-vm
 
 -- The Haskell checks in tests/: `cabal test` builds them against the
--- library once and runs them all.  Frontend and FrameEmitters take
--- arguments from their scripts (check_frontend.py, frame_emitter.py) and
--- stay script-only; the Python checks still drive native execution.
+-- library once and runs them all.
 common unit-test
   hs-source-dirs:     tests
   -- GHC2021, as runghc gives the scripts

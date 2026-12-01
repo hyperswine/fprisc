@@ -1,3 +1,0 @@
-unsafe base.
-spin x = spin x.
-main = print (spin 7).
