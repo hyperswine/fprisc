@@ -1,0 +1,39 @@
+# platform: Darwin arm64; programs: 23
+section	item	reason	sites	in recursive group	in receive loop
+remarks	generic-call applied	Specialized	358	278	3
+remarks	generic-call declined	NoKnownArgument	317	170	4
+remarks	generic-call declined	UnknownTarget	692	266	15
+remarks	generic-call declined	UnsafeArgument	26	8	0
+remarks	inline applied	Inlined	3733	1652	57
+remarks	inline declined	ArityMismatch	1	0	0
+remarks	inline declined	OverWeight	1348	398	12
+remarks	inline declined	RecursiveCallee	1655	1078	53
+remarks	not-fused declined	CallbackEffect	3	3	0
+remarks	region applied	LoopRegionPlaced	105	105	0
+remarks	region applied	ReceiveRegionPlaced	18	0	18
+regions	declined	list builder state cannot cross a region	96		
+regions	declined	state unbounded, polymorphic or untyped	117		
+regions	declined	a TRMC builder's entry	56		
+regions	declined	non-tail, partial or escaping recursion	31		
+regions	declined	other	0		
+precond	obligations		407		
+precond	discharged		230		
+precond	runtime-checked		2		
+precond	builtin traps		175		
+typed	s1		3633		
+typed	typed		3620		
+typed	direct		3379		
+typed	worker		175		
+typed	reuse		0		
+typed	optimized		150		
+typed	placed		0		
+typed	refused		0		
+runtime	generic apply		701		
+runtime	Int arithmetic out of line		4337		
+runtime	comparison out of line		1630		
+runtime	vector element out of line		345		
+runtime	string concatenation and str		821		
+runtime	stack growth		4120		
+runtime	fuel exhausted		99		
+runtime	allocation slow path		83		
+runtime	panic		1827		
