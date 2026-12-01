@@ -252,6 +252,31 @@ main = do
   check "the typed function emits the same code" (emNative good == emNative plain)
   check "a differing typed function is a disagreement and the erased code stays"
     (map (\(f, _, _) -> f) (tuDisagree (emTypedUse wrong)) == ["pick"] && null (tuTyped (emTypedUse wrong)) && emNative wrong == emNative plain)
+  -- authoritative: a plan that is the Core handed to lowering is emitted
+  -- without lowering the erased Core; FPR_TYPED_LOWER_CHECK lowers both.
+  -- `zero` has no alias for the optimizer to substitute, and `planned` is
+  -- the program whose Core is its plan.
+  let zero = pick {functionBody = ex tInt (MatchTail CaseMatch [local n]
+        [Alternative [Pattern tInt "0" (IntegerPattern 0)] [] (int 1)] (int 7))}
+      planned = M.singleton "pick" (snd (typedOf zero))
+      emitPlanned tgt typed = emitTypedProductProgramWithImports typed S.empty planned emptyProductParameters S.empty M.empty tgt False True []
+        M.empty (publicSymbols S.empty) S.empty planned
+      comparing = target {tgtTypedCompare = True}
+      own = M.singleton "pick" (typedOf zero)
+      -- another function's native code under this plan
+      forged = M.singleton "pick" (fst (typedOf (pick {functionBody = int 8})), snd (typedOf zero))
+      plainPlanned = emitPlanned target M.empty
+  check "a function the optimizer rewrote is still compared" (null (tuDirect (emTypedUse good)))
+  check "a plan that is the lowered Core is emitted directly"
+    (tuDirect (emTypedUse (emitPlanned target own)) == ["pick"] && emNative (emitPlanned target own) == emNative plainPlanned)
+  check "the compare mode lowers both ways and emits the same code"
+    (tuTyped (emTypedUse (emitPlanned comparing own)) == ["pick"] && null (tuDirect (emTypedUse (emitPlanned comparing own)))
+      && emNative (emitPlanned comparing own) == emNative plainPlanned)
+  check "a direct function is not compared"
+    (tuDirect (emTypedUse (emitPlanned target forged)) == ["pick"] && emNative (emitPlanned target forged) /= emNative plainPlanned)
+  check "the compare mode reports a lowering that differs under the same plan"
+    (map (\(f, _, _) -> f) (tuDisagree (emTypedUse (emitPlanned comparing forged))) == ["pick"]
+      && emNative (emitPlanned comparing forged) == emNative plainPlanned)
 
   -- typed region bodies: LoopEntry, LoopInner, LoopCycle, ReceiveEntry, ReceiveThunk
   let cMark = R.Control (BinderId (Namespace "test") 50) "$mark" R.Mark

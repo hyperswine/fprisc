@@ -94,6 +94,7 @@ data Target = Target
     -- named by module hash, so a changed std/map changes the unit's Core)
     tgtMapBodies :: M.Map String ([String], Core),
     tgtTypedIr :: Maybe String, -- optional lowering report; does not change emitted code
+    tgtTypedCompare :: Bool, -- lower every S1 function both ways and compare (FPR_TYPED_LOWER_CHECK=1)
     tgtHal :: M.Map String Int, -- primitive name -> arity (builtin schemes and
                         -- foreign declarations): a saturated call to one is
                         -- a direct `call fpr_g_<name>_call<n>` (fpr.h FPR_FN)
@@ -137,14 +138,16 @@ data Emission = Emission
   }
 
 -- P2 typed lowering, slice 2: what emission did with each typed S1 function
--- it was given. `tuTyped` were emitted from the typed lowering (the erased
--- lowering of the same function agreed); the others kept the erased
+-- it was given. `tuTyped` were emitted from the typed lowering (its plan is
+-- the Core handed to lowering, or the erased lowering of the function gave
+-- the same native function); the others kept the erased
 -- function: the optimizer made them a wrapper around a worker or reused a
 -- cell in them, region placement
 -- rewrote them, the ARC normalization applies, or the erased lowering
 -- refused. `tuDisagree` (name, erased, typed) is a compiler error.
 data TypedUse = TypedUse
   { tuTyped :: [String],
+    tuDirect :: [String], -- of tuTyped: emitted without lowering the erased Core
     tuWorker :: [String],
     tuReuse :: [String],
     tuOptimized :: [String],
@@ -157,7 +160,7 @@ rv64, rv32 :: Target
 rv64 = Target {tgtW=8,tgtName="rv64",tgtFuel=True,tgtArc=False,tgtWeak=False,tgtHeapProof=False,tgtStackReport=False,
   tgtSimd=False,tgtFusion=True,tgtFloatInline=True,tgtScalarFast=True,tgtIndexedMemory=True,
   tgtScalarWorkers=True,tgtPairReturns=True,tgtFieldWorkers=True,tgtTupleScalars=True,tgtPipelineInline=True,tgtReuse=True,tgtSpineBuilders=M.empty,tgtMapBodies=M.empty,tgtPoolResetters=S.singleton "Sys.poolReset",
-  tgtTypedIr=Nothing,tgtHal=M.empty,tgtPolicy=m2Policy,
+  tgtTypedIr=Nothing,tgtTypedCompare=False,tgtHal=M.empty,tgtPolicy=m2Policy,
   tgtNative=Just (defaultMode (DirectRV (policyWidth m2Policy) RV.HartTp))}
 rv32 = rv64 {tgtW=4,tgtName="rv32",tgtFloatInline=False,
   tgtPolicy=m2Policy {polProfile=Rv32},
@@ -358,35 +361,56 @@ nativeSelect typed placed reference tgt spec nm vkinds sigs ext exps prog emitte
                               : ["typed-ir-backend: " ++ n ++ " fallback: " ++ r | (n, r) <- reasons], []
                           )
   where
-    (erased0, loweringFailures) = lowerProgram (tgtPolicy tgt) sigs lookupProg eligible ext (M.union kernelPrims (foreignEntries tgt))
-    -- P2 typed lowering, slice 2: an S1 function is emitted from its typed
-    -- lowering; the erased lowering of the same function is the assertion
+    -- P2 typed lowering, authoritative (docs/2026-12-01-TYPED-LOWERING-AUTHORITATIVE.md):
+    -- an S1 function whose plan stands for the Core the optimizer left is
+    -- emitted from its typed lowering, and the erased lowering of it is not
+    -- run. Every other function is lowered from its erased Core as before.
+    -- `tgtTypedCompare` (FPR_TYPED_LOWER_CHECK=1) lowers every function both
+    -- ways and makes a difference a compiler error: the assertion the
+    -- typed-lowering check and the unit tests run.
+    lowerErased defs = lowerProgram (tgtPolicy tgt) sigs lookupProg defs ext (M.union kernelPrims (foreignEntries tgt))
+    authoritative = if tgtTypedCompare tgt || tgtArc tgt then S.empty else M.keysSet (M.filterWithKey samePlan typed)
+    -- the plan's Core is the boundary erasure and the Core handed to
+    -- lowering. A worker wrapper, a reused cell and a placed function are
+    -- other Core by construction and keep the comparison below.
+    samePlan n (_, planned) = case M.lookup n eligible of
+      Just body@(_, b) ->
+        not (any (\v -> "$worker." `isPrefixOf` v || "$reuse." `isPrefixOf` v) (freeVars b))
+          && S.notMember n placed
+          && comparable body == plan
+          && maybe True (\source -> source == body || comparable source == plan) (M.lookup n reference)
+        where plan = comparable planned
+      Nothing -> False
+    (erased0, loweringFailures) = lowerErased (M.withoutKeys eligible authoritative)
     decisions = M.mapWithKey decide typed
-    decide n (t, planned) = case M.lookup n erased0 of
-      Nothing -> Left (Left "absent")
-      Just e
-        | tgtArc tgt -> Left (Left "arc")
-        | e {fnSourceParams = []} == t {fnSourceParams = []} -> Right t
-        -- the optimizer made it a wrapper around a worker (scalar, field,
-        -- return, storage or consume workers: every one is a `$worker.` name)
-        | Just (_, b) <- M.lookup n eligible, any ("$worker." `isPrefixOf`) (freeVars b) -> Left (Left "worker")
-        -- constructor reuse (Reuse.hs) wrote a fresh cell over a uniquely
-        -- owned one (`$reuse.fresh`): P4 plans it on typed facts
-        | Just (_, b) <- M.lookup n eligible, any ("$reuse." `isPrefixOf`) (freeVars b) -> Left (Left "reuse")
-        | S.member n placed -> Left (Left "placed")
-        -- the plan stands for other Core than erasure gave this function:
-        -- a planning disagreement
-        | Just source <- M.lookup n reference, comparable source /= comparable planned -> Left (Right (e, t))
-        -- the optimizer reshaped the body (let sinking, inlining, ...): the
-        -- Core lowered is not the Core erasure and the plan agree on. The
-        -- typed optimizer is a separate P2 slice.
-        | Just lowered <- M.lookup n eligible, comparable lowered /= comparable planned -> Left (Left "optimized")
-        -- the same Core lowered two ways: a lowering disagreement
-        | otherwise -> Left (Right (e, t))
+    decide n (t, planned)
+      | S.member n authoritative = Right t
+      | otherwise = case M.lookup n erased0 of
+          Nothing -> Left (Left "absent")
+          Just e
+            | tgtArc tgt -> Left (Left "arc")
+            | e {fnSourceParams = []} == t {fnSourceParams = []} -> Right t
+            -- the optimizer made it a wrapper around a worker (scalar, field,
+            -- return, storage or consume workers: every one is a `$worker.` name)
+            | Just (_, b) <- M.lookup n eligible, any ("$worker." `isPrefixOf`) (freeVars b) -> Left (Left "worker")
+            -- constructor reuse (Reuse.hs) wrote a fresh cell over a uniquely
+            -- owned one (`$reuse.fresh`): P4 plans it on typed facts
+            | Just (_, b) <- M.lookup n eligible, any ("$reuse." `isPrefixOf`) (freeVars b) -> Left (Left "reuse")
+            | S.member n placed -> Left (Left "placed")
+            -- the plan stands for other Core than erasure gave this function:
+            -- a planning disagreement
+            | Just source <- M.lookup n reference, comparable source /= comparable planned -> Left (Right (e, t))
+            -- the optimizer reshaped the body (let sinking, inlining, ...): the
+            -- Core lowered is not the Core erasure and the plan agree on. The
+            -- typed optimizer is a separate P2 slice.
+            | Just lowered <- M.lookup n eligible, comparable lowered /= comparable planned -> Left (Left "optimized")
+            -- the same Core lowered two ways: a lowering disagreement
+            | otherwise -> Left (Right (e, t))
     comparable (ps, b) = canonical (ps, substituteLiterals b)
     lowered0 = M.union (M.mapMaybe (either (const Nothing) Just) decisions) erased0
     typedUse = TypedUse
       { tuTyped = [n | (n, Right _) <- M.toList decisions],
+        tuDirect = S.toAscList authoritative,
         tuWorker = kept "worker", tuReuse = kept "reuse", tuOptimized = kept "optimized", tuPlaced = kept "placed", tuArc = kept "arc", tuAbsent = kept "absent",
         tuDisagree = [(n, e, t) | (n, Left (Right (e, t))) <- M.toList decisions] }
     kept why = [n | (n, Left (Left w)) <- M.toList decisions, w == why]

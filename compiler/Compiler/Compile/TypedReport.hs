@@ -89,9 +89,12 @@ reportTurns opts codegen diagnostic result =
       hPutStrLn stderr "turn-regions: the candidates above are not placed (FPR_NO_LOOP_REGIONS=1)"
 
 -- P2 typed lowering (docs/2026-11-08-P2-TYPED-LOWERING-SLICE-1.md):
--- slice 2 emits every S1 function from its typed lowering where the
--- erased lowering of the same function agrees; a disagreement stops
--- the compile. FPR_NO_TYPED_LOWER=1 emits the erased functions.
+-- an S1 function is emitted from its typed lowering when its plan is the
+-- Core handed to lowering (`direct`: the erased lowering is not run), or
+-- when the erased lowering of it gives the same function. A disagreement
+-- stops the compile. FPR_TYPED_LOWER_CHECK=1 lowers every one both ways;
+-- FPR_NO_TYPED_LOWER=1 emits the erased functions
+-- (docs/2026-12-01-TYPED-LOWERING-AUTHORITATIVE.md).
 prepareTypedInput :: Target -> Regions.Result -> S.Set String -> M.Map String Int -> Prog -> IO (TypedLowering.Lowered, M.Map String (Fn, ([String], Core)), S.Set String)
 prepareTypedInput linkedTgt result emitted extArities local = do
   skip <- (== Just "1") <$> lookupEnv "FPR_NO_TYPED_LOWER"
@@ -123,6 +126,7 @@ reportTypedLowering linkedTgt lowered result emitted extArities label stages emi
     putStrLn
       ( "# typed lowering: s1=" ++ show (TypedLowering.loweredS1 lowered)
           ++ " typed=" ++ n (tuTyped use)
+          ++ " direct=" ++ n (tuDirect use)
           ++ " regions=" ++ show (S.size (TypedLowering.loweredPlaced lowered))
           ++ " worker=" ++ n (tuWorker use)
           ++ " reuse=" ++ n (tuReuse use)
