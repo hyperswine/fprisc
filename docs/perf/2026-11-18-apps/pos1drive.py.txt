@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """pos1 workload driver (bench only; adapted from qos/qos/tests-host/pos1-check.py).
 usage: pos1drive.py OUTDIR PORT N -- server argv...
 boots the server on its --store, signs in, rings N checkouts (every 10th voided,

@@ -1,4 +1,3 @@
-#!/bin/bash
 # cgj.sh VARIANT WORK REP
 v=$1; w=$2; r=$3; A=/workspace/out/apps; O=/workspace/l1/cg/$v-$w-r$r
 VG="valgrind --tool=callgrind --callgrind-out-file=$O.cg"

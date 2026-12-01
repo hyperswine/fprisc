@@ -1,4 +1,3 @@
-#!/bin/bash
 # invwork.sh BIN TAG WORK [prefix...]: one inventory batch run on a fresh copy of the data
 # WORK=member : boot-replay the 16001-line journal, add a member (200 sha256 rounds), append, exit
 # WORK=import : boot-replay the journal, import 3000 Firestore docs (dedup vs live items), append, exit

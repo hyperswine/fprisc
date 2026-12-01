@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Load-gated interleaved timing: median wall and peak RSS of N runs.
 usage: bench.py --runs 5 --out X.json w1 w2 ...   (run from apps/)"""
 import argparse, json, os, random, statistics, subprocess, tempfile, time, sys

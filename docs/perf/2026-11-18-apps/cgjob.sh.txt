@@ -1,4 +1,3 @@
-#!/bin/bash
 # cgjob.sh JOB : one callgrind run; appends "JOB instr" to cg/results.txt
 J=$1; A=/workspace/out/apps; source /workspace/out/env.sh; O=$A/cg/$J.cg
 VG="valgrind --tool=callgrind --callgrind-out-file=$O"

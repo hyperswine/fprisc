@@ -1,4 +1,3 @@
-#!/bin/bash
 # budget.sh: compile-budget style pos1 compile (fpr compile --system=posix, +RTS -t) with each build, 18fce327 pos1 source
 A=/workspace/out/apps; source /workspace/out/env.sh
 for n in old mid new; do w=$(readlink -f $A/bin-$n/fpr); w=${w%/fpr}; W=$A/budget/$n; rm -rf $W; mkdir -p $W

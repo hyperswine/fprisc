@@ -1,4 +1,3 @@
-#!/bin/bash
 # cg.sh TAG REP LANG prog... : callgrind (--dump-instr=yes) at the audit's cgjobs sizes; prints "prog instr"
 T=$1; REP=$2; L=$3; shift 3; R=/workspace/out/rm; O=$R/$T/cg-r$REP; mkdir -p $O
 export LD_LIBRARY_PATH=/opt/tc/fprdeps/lib
