@@ -148,7 +148,7 @@ reportTypedLowering linkedTgt lowered result emitted extArities label stages emi
   -- plan's Core and the Core the erased lowering was given differ
   showOptimized <- (== Just "1") <$> lookupEnv "FPR_TYPED_LOWER_OPTIMIZED"
   when (showOptimized && not skip) $
-    forM_ (tuOptimized use) $ \f ->
+    forM_ (tuOptimized use ++ filter (`notElem` tuDirect use) (tuTyped use)) $ \f ->
       forM_ ((,) <$> M.lookup f (TypedLowering.loweredCores lowered) <*> M.lookup f (emEligible emission)) $ \(planned, eligible) -> do
         when (Alpha.rewriteKind (snd (comparableCore planned)) (snd (comparableCore eligible)) == "same") $
           forM_ ((,) <$> M.lookup f (emLowered emission) <*> M.lookup f (TypedLowering.loweredFns lowered)) $ \(e, t) ->

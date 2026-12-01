@@ -378,7 +378,7 @@ nativeSelect typed placed reference tgt spec nm vkinds sigs ext exps prog emitte
         not (any (\v -> "$worker." `isPrefixOf` v || "$reuse." `isPrefixOf` v) (freeVars b))
           && S.notMember n placed
           && comparable body == plan
-          && maybe True (\source -> source == body || comparable source == plan) (M.lookup n reference)
+          && maybe True (\source -> source == body || boundary source == plan) (M.lookup n reference)
         where plan = comparable planned
       Nothing -> False
     (erased0, loweringFailures) = lowerErased (M.withoutKeys eligible authoritative)
@@ -399,7 +399,7 @@ nativeSelect typed placed reference tgt spec nm vkinds sigs ext exps prog emitte
             | S.member n placed -> Left (Left "placed")
             -- the plan stands for other Core than erasure gave this function:
             -- a planning disagreement
-            | Just source <- M.lookup n reference, comparable source /= comparable planned -> Left (Right (e, t))
+            | Just source <- M.lookup n reference, boundary source /= comparable planned -> Left (Right (e, t))
             -- the optimizer reshaped the body (let sinking, inlining, ...): the
             -- Core lowered is not the Core erasure and the plan agree on. The
             -- typed optimizer is a separate P2 slice.
@@ -407,6 +407,10 @@ nativeSelect typed placed reference tgt spec nm vkinds sigs ext exps prog emitte
             -- the same Core lowered two ways: a lowering disagreement
             | otherwise -> Left (Right (e, t))
     comparable (ps, b) = canonical (ps, substituteLiterals b)
+    -- the boundary erasure as the plan sees it: where the optimizer's
+    -- normalization runs, the plan has had the same let rewrites
+    -- (Codegen.LowerTyped.normalizePlan)
+    boundary (ps, b) = comparable (ps, if normalizesLiterals tgt then normIn (S.fromList ps) b else b)
     lowered0 = M.union (M.mapMaybe (either (const Nothing) Just) decisions) erased0
     typedUse = TypedUse
       { tuTyped = [n | (n, Right _) <- M.toList decisions],

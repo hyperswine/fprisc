@@ -70,25 +70,87 @@ data TE
   | PCall TE [TE] -- erased `f a b`: an application Lower dispatches itself (slice 3g: closures, code calls, a local head)
   | PLam [Key] TE -- erased `\x y -> body` (Lower refuses it, as it refuses the erased lambda)
 
--- The plan builds plain lets. Where the target runs the optimizer's
--- normalization (Core.Opt.Normalize.normIn: Codegen.normalizesLiterals), an
--- Int literal let is substituted at its uses before the erased lowering,
--- and the plan does the same afterwards (literalLets); elsewhere (RV32,
--- fuel-free and ARC profiles) the let stays, as it does in the erased Core.
-literalLets :: TE -> TE
-literalLets t = case t of
-  PLet k a b -> pLet k (literalLets a) (literalLets b)
-  PApp h as -> PApp h (map literalLets as)
-  PIf a b c -> PIf (literalLets a) (literalLets b) (literalLets c)
-  PEqInt a i -> PEqInt (literalLets a) i
-  PTag tid var a -> PTag tid var (literalLets a)
-  PMk tid var fs -> PMk tid var (map literalLets fs)
-  PProj i a -> PProj i (literalLets a)
-  PStrEq a str -> PStrEq (literalLets a) str
-  PList xs -> PList (map literalLets xs)
-  PCall f as -> PCall (literalLets f) (map literalLets as)
-  PLam ks b -> PLam ks (literalLets b)
-  _ -> t
+-- The plan builds plain lets, as erasure does. Where the target runs the
+-- optimizer's normalization (Core.Opt.Normalize.normIn:
+-- Codegen.normalizesLiterals), the erased Core handed to lowering has had
+-- its lets normalized, and the plan is given the same rewrites here, rule
+-- for rule, so that it stands for that Core
+-- (docs/2026-12-01-TYPED-PLAN-NORMALIZATION.md); elsewhere (RV32, fuel-free
+-- and ARC profiles) the lets stay, as they do in the erased Core.
+--
+--   * a let of an Int or string literal, or of a local, is substituted;
+--   * a binding used only by the next binding's value sinks into it
+--     (`let x = a in let y = b in r` to `let y = (let x = a in b) in r`);
+--   * `let x = a in x` is `a`; a let whose only use is the test of the
+--     conditional it encloses becomes the test; a let in a test whose
+--     binder the arms do not name moves outside the conditional.
+--
+-- A plan key is bound once, so normIn's "nothing in the body rebinds it"
+-- holds for every alias. The evaluation order is the erased one: a value
+-- sinks only into the next value evaluated.
+normalizePlan :: TE -> TE
+normalizePlan = go M.empty
+  where
+    go env e = case e of
+      PLet x a b -> letChain env (counts e) [] x a b
+      _ -> rw (descend env e)
+    descend env t = case t of
+      PRef k -> M.findWithDefault t k env
+      PApp h as -> PApp h (map (go env) as)
+      PIf a b c -> PIf (go env a) (go env b) (go env c)
+      PLet x a b -> letChain env (counts t) [] x a b
+      PEqInt a i -> PEqInt (go env a) i
+      PTag tid var a -> PTag tid var (go env a)
+      PMk tid var fs -> PMk tid var (map (go env) fs)
+      PProj i a -> PProj i (go env a)
+      PStrEq a str -> PStrEq (go env a) str
+      PList xs -> PList (map (go env) xs)
+      PCall f as -> PCall (go env f) (map (go env) as)
+      PLam ks b -> PLam ks (go (foldr M.delete env ks) b)
+      _ -> t
+    -- `left`: the occurrences of every key in what remains of the chain;
+    -- `pend`: the bindings kept so far, innermost first
+    letChain env left pend x a b =
+      let a' = go env a
+          here = counts a
+          left1 = M.differenceWith (\l h -> Just (l - h)) left here
+       in case a' of
+            PInt _ -> chainOn (M.insert x a' env) left1 pend b
+            PStr _ -> chainOn (M.insert x a' env) left1 pend b
+            PRef y -> chainOn (M.insert x a' env) (M.insertWith (+) y (M.findWithDefault 0 x left1) left1) pend b
+            _ -> let (n, pend') = absorb env left1 here pend a' in chainOn (M.delete x env) left1 ((x, n) : pend') b
+    chainOn env left pend b = case b of
+      PLet y c rest -> letChain env left pend y c rest
+      _ -> foldl (\acc (x, a') -> rw (PLet x a' acc)) (go env b) pend
+    absorb env left here pend n = case pend of
+      (y, c) : more | usedHere env here y, M.findWithDefault 0 y left == 0 -> absorb env left here more (rw (PLet y c n))
+      _ -> (n, pend)
+    usedHere env here y = M.member y here || any (\v -> case M.lookup v env of Just (PRef y') -> y' == y; _ -> False) (M.keys here)
+    counts e = M.fromListWith (+) [(k, 1 :: Int) | k <- keysInto e []]
+    keysInto e acc = case e of
+      PRef k -> k : acc
+      PApp _ as -> foldr keysInto acc as
+      PIf a b c -> keysInto a (keysInto b (keysInto c acc))
+      PLet _ a b -> keysInto a (keysInto b acc)
+      PEqInt a _ -> keysInto a acc
+      PTag _ _ a -> keysInto a acc
+      PMk _ _ fs -> foldr keysInto acc fs
+      PProj _ a -> keysInto a acc
+      PStrEq a _ -> keysInto a acc
+      PList xs -> foldr keysInto acc xs
+      PCall f as -> keysInto f (foldr keysInto acc as)
+      PLam _ b -> keysInto b acc
+      _ -> acc
+    occurs k e = k `elem` keysInto e []
+    rw e = case e of
+      PLet x a (PRef y) | x == y -> a
+      PLet x a (PIf (PTag tid var (PRef y)) th el)
+        | x == y, not (occurs x th), not (occurs x el) -> rw (PIf (PTag tid var a) th el)
+      PLet x a (PIf (PRef y) th el)
+        | x == y, not (occurs x th), not (occurs x el) -> rw (PIf a th el)
+      PIf (PLet x a c) th el
+        | not (occurs x th), not (occurs x el) -> rw (PLet x a (rw (PIf c th el)))
+      _ -> e
 
 pLet :: Key -> TE -> TE -> TE
 pLet k a b = case a of
@@ -179,10 +241,10 @@ lowerRegionFn normalizes policy layout prog ext hal rf = do
 -- names: the plan is pure, and erasure's fallback duplication lowers the same
 -- subtree more than once.
 plan :: Bool -> Layout -> Expr -> Either Reason TE
-plan normalizes layout body = (if normalizes then literalLets else id) . fst <$> planExpr layout 0 body
+plan normalizes layout body = (if normalizes then normalizePlan else id) . fst <$> planExpr layout 0 body
 
 planRegion :: Bool -> Layout -> R.Function -> Either Reason TE
-planRegion normalizes layout rf = (if normalizes then literalLets else id) . fst <$> planRegionBody layout rf
+planRegion normalizes layout rf = (if normalizes then normalizePlan else id) . fst <$> planRegionBody layout rf
 
 planRegionBody :: Layout -> R.Function -> Either Reason (TE, Int)
 planRegionBody layout rf = case R.functionBody rf of

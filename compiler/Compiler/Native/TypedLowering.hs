@@ -21,6 +21,7 @@ import qualified Compiler.Native.Regions.Typed as RT
 import qualified Core.Region.Syntax as R
 import Core.Syntax (Core (..), Prog)
 import Core.Alpha (canonical)
+import Core.Opt.Normalize (normIn)
 import qualified Data.Map.Strict as M
 import qualified Data.Map.Lazy as ML
 import qualified Data.Set as S
@@ -56,7 +57,7 @@ check normalizes policy ext hal native emitted =
     isErase o = case o of EraseRefused -> True; _ -> False
     outcome n = case (erasedOf n, M.lookup n functions) of
       (Right (Just def), Just fn) ->
-        case (Lower.lowerFn policy M.empty prog ext hal n def, Typed.lowerFn normalizes policy layout prog ext hal fn) of
+        case (Lower.lowerFn policy M.empty prog ext hal n (normalized def), Typed.lowerFn normalizes policy layout prog ext hal fn) of
           (Right a, Right b)
             | a == b -> AgreedWith def b
             | otherwise -> Disagree (n ++ ": " ++ firstDifference a b)
@@ -64,6 +65,9 @@ check normalizes policy ext hal native emitted =
           (Right _, Left why) -> Refused why
           (Left why, Right _) -> Disagree (n ++ ": the typed lowering accepted what the erased lowering refused (" ++ why ++ ")")
       _ -> EraseRefused
+    -- the plan has the optimizer's let normalization where the target
+    -- runs it, so the erasure it is compared with is given the same
+    normalized (ps, b) = (ps, if normalizes then normIn (S.fromList ps) b else b)
     -- erase each owner alone, so one owner's refusal cannot hide the rest
     erasedOf n = do
       def <- maybe (Left "absent") Right (M.lookup n definitions)

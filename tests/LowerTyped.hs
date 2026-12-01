@@ -15,6 +15,8 @@ import qualified Codegen.LowerTyped as Typed
 import Core.Identity (BinderId (..), Namespace (..))
 import qualified Core.Region.Syntax as R
 import Core.Syntax (Core (..))
+import Core.Opt.Normalize (normIn)
+import Core.Alpha (canonical)
 import Core.Typed.Syntax
 import Ownership.Shape (LShape (..))
 import Type.Syntax (Type (..), Scheme (..))
@@ -53,10 +55,13 @@ app f = foldl CApp (CVar f)
 layout :: Typed.Layout
 layout = Typed.Layout (`M.lookup` M.fromList [("True", (1, 1, 0)), ("False", (1, 0, 0))]) ["True", "False"] M.empty (const [])
 
--- lower the typed function and its erasure with the same context
+-- lower the typed function and its erasure with the same context. The
+-- plan carries the optimizer's let normalization (the `True` below), so the
+-- erasure is given it too, as it is before the erased lowering in a compile.
 lowerings :: Function -> Core -> (Either String String, Either String String)
-lowerings fn erased =
+lowerings fn erased0 =
   let name = functionName fn
+      erased = normIn (S.fromList params) erased0
       params = map binderName (functionParameters fn)
       prog = M.singleton name (params, erased)
       e = Lower.lowerFn m2Policy M.empty prog M.empty M.empty name (params, erased)
@@ -91,6 +96,14 @@ main = do
       pickErased = CIf (app "==" [CVar "n", CInt 0]) (CInt 1)
         (CLet "m" (CVar "n") (CIf (app ">" [CVar "m", CInt 5]) (CVar "m") (CInt 7)))
   check "match tail: literal, guarded binder and fallback agree" (agrees pick pickErased)
+  -- the plan carries the optimizer's let normalization: its Core is the
+  -- normalized erasure (the scrutinee alias `m = n` substituted), and
+  -- without the normalization it is the erasure as written
+  let sameCore (ps, a) b = canonical (ps, a) == canonical (["n"], b)
+  check "the normalized plan is the normalized erasure"
+    (either (const False) (`sameCore` normIn (S.singleton "n") pickErased) (Typed.planCore True layout pick))
+  check "the plain plan is the erasure as written"
+    (either (const False) (`sameCore` pickErased) (Typed.planCore False layout pick))
 
   -- flag b = case b of True -> 1; False -> 0 (the last arm is covered: no test)
   let b = binder 2 "b" tBool
@@ -216,7 +229,7 @@ main = do
         (CLet "element" (CVar "read") (CLet "nextHandle" (CVar "saved") (CVar "element"))))
   let readProg = M.singleton "readVector" (["handle"], readCore)
       hal = M.insert "$vec.at.int" (Lower.Prim 2 (Just "fpr_g_vec_at") Nothing) (foreignEntries rv64)
-      readErased = Lower.lowerFn m2Policy M.empty readProg M.empty hal "readVector" (["handle"],readCore)
+      readErased = Lower.lowerFn m2Policy M.empty readProg M.empty hal "readVector" (["handle"],normIn (S.singleton "handle") readCore)
       readTyped = Typed.lowerFn True m2Policy layout readProg M.empty hal readFn
   check ("pair-free vector access agrees and preserves the read: " ++ show (readErased,readTyped))
     (case (readErased,readTyped) of (Right a,Right b) -> a == b; _ -> False)
@@ -266,7 +279,9 @@ main = do
       -- another function's native code under this plan
       forged = M.singleton "pick" (fst (typedOf (pick {functionBody = int 8})), snd (typedOf zero))
       plainPlanned = emitPlanned target M.empty
-  check "a function the optimizer rewrote is still compared" (null (tuDirect (emTypedUse good)))
+  -- pick's erasure aliases its scrutinee; the optimizer substitutes the
+  -- alias, and so does the plan (normalizePlan)
+  check "a plan normalized as the optimizer normalizes is emitted directly" (tuDirect (emTypedUse good) == ["pick"])
   check "a plan that is the lowered Core is emitted directly"
     (tuDirect (emTypedUse (emitPlanned target own)) == ["pick"] && emNative (emitPlanned target own) == emNative plainPlanned)
   check "the compare mode lowers both ways and emits the same code"
