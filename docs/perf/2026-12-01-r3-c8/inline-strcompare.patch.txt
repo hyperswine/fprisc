@@ -1,0 +1,212 @@
+From 99d326a25b5e00e15892b68e1894d732fbe8d61d Mon Sep 17 00:00:00 2001
+From: hyperswine <8978635+hyperswine@users.noreply.github.com>
+Date: Tue, 17 Nov 2026 00:45:21 +1100
+Subject: [PATCH] Codegen: strCompare answered inline when its first two bytes
+ or the lengths settle it (C8, WIP)
+
+---
+ compiler/Codegen.hs            |   2 +-
+ compiler/Codegen/Eval.hs       |   3 +
+ compiler/Codegen/Lower.hs      |  22 ++++++++
+ compiler/Codegen/StringRead.hs | 100 ++++++++++++++++++++++++++++++++-
+ 4 files changed, 125 insertions(+), 2 deletions(-)
+
+diff --git a/compiler/Codegen.hs b/compiler/Codegen.hs
+index 48c4d342..ff9d7284 100644
+--- a/compiler/Codegen.hs
++++ b/compiler/Codegen.hs
+@@ -59,7 +59,7 @@ import Core.Opt.ProductParameters
+ -- bump on ANY change to emitted code: it keys the build/units cache
+ -- (a unit's content hash names its SOURCE, not its compilation)
+ codegenRev :: Int
+-codegenRev = 241 -- String scans inlined into an outer loop are versioned on their own (StringScan, loop level). (240: No call region around a callee that may receive or that manages its own pool. (239: Calls from loops to functions named in one place are inlined on the IR (Codegen.InlineCalls); never-allocating functions are not region boundaries; stores named for their element; single-valued block parameters forwarded; guards proved from ranges; F64.sqrt/F32.sqrt/F64.ofInt inline. (238: Element reads named for an Int or float element read their one column kind (raw Int results, no kind test), stores follow the handle's known kind, the C entries of vector accesses are laid out last; bit operations and hashes do not make a loop a region. (237: Vector element reads and in-place stores through a flat view formed once per handle and moved out of loops; inline trie node reads and stores; float arithmetic and flat stores do not make a loop a region. (236: Tuple-valued if-trees join once with a parameter per field (LocalPacks). (235: A64: closures holding up to two captured arguments are applied directly. (234: Owned hash tries: a trie walker's node copy (nodeWith) becomes a store (nodeSet) in its owned twin (233: Boolean joins thread through a case on the Bool (record tests, not only truth) and through a forwarding inner join (232: Peel fuel ticks, CErr guards, and nullary constructor stubs in Reuse.knownCtors; support d > 1 unchanged-tree contract in Reuse.hs. (231: Thread boolean joins after version-string-scan discharge; constant-fold safe integer division on literals in foldDivisors; 229: Depth-bounded add/sub/mul interval bounds for inductive loop parameters in Interval.hs; 228: Inductive non-linear loop parameter bounds in Interval.hs; restore isNeg helper in std/string.fpr so toInt inlines; 227: Inline intMin/intMax constants, byte-load & mul/sub interval bounds, OEqVal->OCmp for dominated Ints; 225: A64: call regions pushed and popped inline (hart cell 61); 224: A64: add/sub immediates, fused record-layout tests, exact-arity applies call directly; fewer nested call regions; small comparators inlined in owned-map walkers; 223: owned maps call their comparator directly; 222: owned maps pick the wrapper of their own module; 221: String fields in private variant returns).)))))))))
++codegenRev = 242 -- strCompare answered inline when the first two bytes or the lengths settle it (StringRead.lowerCompare). (241: String scans inlined into an outer loop are versioned on their own (StringScan, loop level). (240: No call region around a callee that may receive or that manages its own pool. (239: Calls from loops to functions named in one place are inlined on the IR (Codegen.InlineCalls); never-allocating functions are not region boundaries; stores named for their element; single-valued block parameters forwarded; guards proved from ranges; F64.sqrt/F32.sqrt/F64.ofInt inline. (238: Element reads named for an Int or float element read their one column kind (raw Int results, no kind test), stores follow the handle's known kind, the C entries of vector accesses are laid out last; bit operations and hashes do not make a loop a region. (237: Vector element reads and in-place stores through a flat view formed once per handle and moved out of loops; inline trie node reads and stores; float arithmetic and flat stores do not make a loop a region. (236: Tuple-valued if-trees join once with a parameter per field (LocalPacks). (235: A64: closures holding up to two captured arguments are applied directly. (234: Owned hash tries: a trie walker's node copy (nodeWith) becomes a store (nodeSet) in its owned twin (233: Boolean joins thread through a case on the Bool (record tests, not only truth) and through a forwarding inner join (232: Peel fuel ticks, CErr guards, and nullary constructor stubs in Reuse.knownCtors; support d > 1 unchanged-tree contract in Reuse.hs. (231: Thread boolean joins after version-string-scan discharge; constant-fold safe integer division on literals in foldDivisors; 229: Depth-bounded add/sub/mul interval bounds for inductive loop parameters in Interval.hs; 228: Inductive non-linear loop parameter bounds in Interval.hs; restore isNeg helper in std/string.fpr so toInt inlines; 227: Inline intMin/intMax constants, byte-load & mul/sub interval bounds, OEqVal->OCmp for dominated Ints; 225: A64: call regions pushed and popped inline (hart cell 61); 224: A64: add/sub immediates, fused record-layout tests, exact-arity applies call directly; fewer nested call regions; small comparators inlined in owned-map walkers; 223: owned maps call their comparator directly; 222: owned maps pick the wrapper of their own module; 221: String fields in private variant returns).))))))))))
+ -- 220 Forward range/map fusion.
+ -- 219 -- QOS app images take the receive-loop form; slot-carried small messages (218: weighted ticks: a tick charges the worst-case instruction count of the code it covers 217: early IR loops and String-scan versioning (several strings) by default; raw loop-carried Ints (216: A64 compare-and-branch, one-word String guard))
+ 
+diff --git a/compiler/Codegen/Eval.hs b/compiler/Codegen/Eval.hs
+index 440667df..f8aca5d8 100644
+--- a/compiler/Codegen/Eval.hs
++++ b/compiler/Codegen/Eval.hs
+@@ -291,6 +291,9 @@ callFn width program name args = do
+               (trap ("charAt: index out of range (" ++ show n ++ ", length " ++ show (length bs) ++ ")"))
+             pure (Just (VVal (RInt (toInteger (bs !! fromInteger n)))))
+           _ -> trap "charAt: not a string"
++        (Foreign "fpr_g_strCompare_call2", [VVal x, VVal y]) -> Just $ case (x, y) of
++          (RString p, RString q) -> pure (Just (VVal (RInt (case compare p q of LT -> -1; EQ -> 0; GT -> 1))))
++          _ -> trap "strCompare: not a String"
+         _ -> Nothing
+       predicate env v = look env v >>= \case VPred b -> pure b; x -> stuck ("a predicate was needed, found " ++ show x)
+   run (fnEntry fn) args M.empty
+diff --git a/compiler/Codegen/Lower.hs b/compiler/Codegen/Lower.hs
+index a26d8fb1..3c4403d1 100644
+--- a/compiler/Codegen/Lower.hs
++++ b/compiler/Codegen/Lower.hs
+@@ -193,6 +193,15 @@ inlineFloat cx env h args =
+           ("f32frombits",[CInt _]) -> True
+           _ -> False
+ 
++-- strCompare with two arguments, on a target whose String layout the
++-- inline fragment knows (StringRead.canRead): its C entry's convention
++inlineStrCompare :: Cx -> Env -> Name -> [Core] -> Maybe Callee
++inlineStrCompare cx env h args
++  | h == "strCompare", [_, _] <- args, isPrim cx env h,
++    Just c <- calleeOf cx h 2,
++    StringRead.canRead (cxPolicy cx) c "strCompare" 2 = Just c
++  | otherwise = Nothing
++
+ vectorBuilder :: ScalarVector.Builder L
+ vectorBuilder = ScalarVector.Builder emit (fst <$> newBlock []) newBlock1 newBlock open emitDo close chill
+ 
+@@ -588,6 +597,7 @@ lowerTail cx env expr = ended (go expr) >> pure ()
+       | (CVar h, args@(_ : _)) <- spineOf e,
+         M.notMember h env,
+         not (inlineFloat cx env h args),
++        Nothing <- inlineStrCompare cx env h args,
+         scalarVectorCall cx env h (length args)==Nothing,
+         Nothing <- vectorAccessOf cx env h args,
+         Nothing <- nodeAccess cx env h args,
+@@ -948,6 +958,18 @@ lowerVal cx env = \case
+             Nothing -> do
+               v <- emit TInt (OCharAt str index)
+               pure (v, TInt)
++      -- strCompare: answered inline when the first two bytes or the
++      -- lengths settle it, the C entry otherwise (StringRead.lowerCompare)
++      | Just c <- inlineStrCompare cx env h args, [a, b] <- args -> do
++          x <- lowerVal cx env a >>= asVal
++          y <- lowerVal cx env b >>= asVal
++          case StringRead.planCompare (cxPolicy cx) c x y of
++            Just plan -> do
++              result <- StringRead.lowerCompare vectorBuilder plan
++              pure (result, TInt)
++            Nothing -> do
++              r <- emit TVal (OCall c [x, y])
++              pure (r, TVal)
+       | isPrim cx env h, h `elem` ["intMin", "intMax"], [a] <- args, Just (Prim 1 _ _) <- M.lookup h (cxHal cx) -> do
+           _ <- lowerVal cx env a
+           let (lo, hi) = intBounds (policyWidth (cxPolicy cx))
+diff --git a/compiler/Codegen/StringRead.hs b/compiler/Codegen/StringRead.hs
+index 7cc98581..277f4f4c 100644
+--- a/compiler/Codegen/StringRead.hs
++++ b/compiler/Codegen/StringRead.hs
+@@ -11,7 +11,7 @@
+ -- tests/StringRead.hs checks them against the C header with static
+ -- assertions. W32/builtin/manual profiles keep the C entry: the constants
+ -- are only contracted for the managed 64-bit hosted/QOS targets.
+-module Codegen.StringRead (StringRead (..), canRead, planLength, planElement, lowerRead) where
++module Codegen.StringRead (StringRead (..), canRead, planLength, planElement, planCompare, lowerRead, lowerCompare) where
+ 
+ import Codegen.IR
+ import Codegen.Policy
+@@ -43,6 +43,13 @@ planElement policy callee str index
+   | canRead policy callee "charAt" 2 = Just (StrCharAt callee str index)
+   | otherwise = Nothing
+ 
++-- strCompare: the two strings (TVal), answered inline when their first
++-- two bytes or their lengths settle the order (lowerCompare)
++planCompare :: Policy -> Callee -> VId -> VId -> Maybe (Callee, VId, VId)
++planCompare policy callee a b
++  | canRead policy callee "strCompare" 2 = Just (callee, a, b)
++  | otherwise = Nothing
++
+ stringTypeId :: Int
+ stringTypeId = 9000 -- T_STR (runtime/fpr.h)
+ 
+@@ -98,3 +105,94 @@ lowerRead builder plan = do
+       v TInt (OUntag r) >>= finish
+   begin builder join [(result, TInt)]
+   pure result
++
++-- strCompare a b (runtime.c g_strCompare): -1, 0 or 1 in byte order, then
++-- by length. Inline, after both header guards: when either string is empty
++-- the lengths decide; when the first bytes differ they decide; when they
++-- are equal and either string has one byte the lengths decide; when the
++-- second bytes differ they decide. Anything else (a longer common prefix,
++-- a header that is not (T_STR, 0), a tagged Int) calls the C entry with
++-- the original values, so its diagnostics and answer are unchanged. Most
++-- compares on a map walk end on the first byte; the C call's cost (two
++-- argument checks, the alignment test, the word loop set-up) was more
++-- than the compare. No loop: the fragment's worst case is fixed.
++lowerCompare :: Monad m => Builder m -> (Callee, VId, VId) -> m VId
++lowerCompare builder (callee, a, b) = do
++  (join, result) <- newJoin builder TInt
++  slow <- newLabel builder
++  rare builder slow
++  let v = value builder
++      label = newLabel builder
++      enter blk = begin builder blk []
++      finish r = end builder (TBr join [r])
++      constant n = v TInt (OConstInt n)
++      guard p = do
++        next <- label
++        end builder (TCondBr p next [] slow [])
++        enter next
++      -- branch on p: to a fresh block for True and one for False
++      split p = do
++        yes <- label
++        no <- label
++        end builder (TCondBr p yes [] no [])
++        pure (yes, no)
++      -- -1 or 1 as x < y (x and y differ)
++      order x y = do
++        (lt, gt) <- v TPred (OCmp Lt x y) >>= split
++        enter lt
++        constant (-1) >>= finish
++        enter gt
++        constant 1 >>= finish
++  v TPred (OVariantTest stringTypeId 0 a) >>= guard
++  v TPred (OVariantTest stringTypeId 0 b) >>= guard
++  pa <- v TAddr (OAddress a)
++  pb <- v TAddr (OAddress b)
++  la <- v TInt (OLoad TInt pa stringLengthOffset)
++  lb <- v TInt (OLoad TInt pb stringLengthOffset)
++  byLength <- label
++  zero <- constant 0
++  one <- constant 1
++  -- an empty string: the lengths decide
++  emptyA <- v TPred (OCmp Eq la zero)
++  (eA, neA) <- split emptyA
++  enter eA
++  end builder (TBr byLength [])
++  enter neA
++  emptyB <- v TPred (OCmp Eq lb zero)
++  (eB, neB) <- split emptyB
++  enter eB
++  end builder (TBr byLength [])
++  enter neB
++  a0 <- v TInt (OLoadByte pa stringBytesOffset)
++  b0 <- v TInt (OLoadByte pb stringBytesOffset)
++  (same0, differ0) <- v TPred (OCmp Eq a0 b0) >>= split
++  enter differ0
++  order a0 b0
++  enter same0
++  -- a one-byte string with an equal first byte: the lengths decide
++  shortA <- v TPred (OCmp Eq la one)
++  (sA, nsA) <- split shortA
++  enter sA
++  end builder (TBr byLength [])
++  enter nsA
++  shortB <- v TPred (OCmp Eq lb one)
++  (sB, nsB) <- split shortB
++  enter sB
++  end builder (TBr byLength [])
++  enter nsB
++  a1 <- v TInt (OLoadByte pa (stringBytesOffset + 1))
++  b1 <- v TInt (OLoadByte pb (stringBytesOffset + 1))
++  v TPred (OCmp Ne a1 b1) >>= guard
++  order a1 b1
++  -- equal so far and one of them ends: shorter first
++  enter byLength
++  (eq, ne) <- v TPred (OCmp Eq la lb) >>= split
++  enter eq
++  finish zero
++  enter ne
++  order la lb
++  enter slow
++  r <- v TVal (OCall callee [a, b])
++  v TInt (OUntag r) >>= finish
++  begin builder join [(result, TInt)]
++  pure result
+-- 
+2.54.0 (Apple Git-157)
+
