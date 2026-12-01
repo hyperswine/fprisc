@@ -7,7 +7,7 @@ import Frontend.Parser (program)
 import Precond
 import Text.Megaparsec (parse, errorBundlePretty)
 import Control.Monad (unless)
-import Data.List (isInfixOf)
+import Data.List (isInfixOf, isPrefixOf, tails)
 import qualified Data.Map.Strict as M
 import Frontend.Syntax (STop (..))
 
@@ -215,4 +215,28 @@ main = do
     (not ("$arg" `isInfixOf` show (tops "g : (sum : Int) -> (i : Int | i >= 0 and measure (sum - i)) -> Int.\n")))
   check "a value predicate naming an earlier parameter is rewritten"
     ("$arg0.xs" `isInfixOf` show (tops "g : (xs : List Int) -> (i : Int | i < len xs) -> Int.\n"))
+  -- Facts for the code generator (docs/2026-12-01-ASSUME-FACTS.md): the
+  -- rewritten program states what the pass knows, where it knows it.
+  let rewritten mode src = let ts = expanded src in show (snd (applyPreconds (preTable ts) ((preInts ts) {piAssume = mode}) ts))
+      count needle text = length (filter (needle `isPrefixOf`) (tails text))
+      -- the failing arm of an assumption: two adjacent literal segments
+      assumed = count "SStrI [SegStr \"\",SegStr"
+      half = "half : (n : Int | n > 0 and n < 100) -> Int.\nhalf n = n / 2.\nmain = half 8.\n"
+  check "nothing is stated unless asked" (assumed (rewritten False half) == 0)
+  check "a function states each conjunct of its own precondition at entry" (assumed (rewritten True half) == 2)
+  check "a length walks the list: it stays with the prover"
+    (assumed (rewritten True "f : (xs : List Int) -> (i : Int | i >= 0 and i < len xs) -> Int.\nf xs i = i.\n") == 1)
+  check "a predicate over an earlier parameter is stated with this clause's names"
+    (assumed (rewritten True "f : (lo : Int) -> (hi : Int | hi >= lo) -> Int.\nf a b = b - a.\n") == 1
+      && count "SBin \">=\" (SVar \"b\") (SVar \"a\")" (rewritten True "f : (lo : Int) -> (hi : Int | hi >= lo) -> Int.\nf a b = b - a.\n") >= 1)
+  check "a parameter that is not a plain name states nothing"
+    (assumed (rewritten True "f : (n : Int | n > 0) -> Int.\nf 1 = 1.\nf _ = 2.\n") == 0)
+  check "a fixed-width predicate is stated with that width's literals"
+    (assumed (rewritten True "f : (k : I32 | k > 0) -> I32.\nf k = k.\n") == 1)
+  check "a proved require is stated in place of the unit"
+    (assumed (rewritten True "f : Int -> Int.\nf n | n > 3 =\n  _ = require (n > 1) \"n\";\n  n.\nf n = 0.\n") == 1)
+  check "an unproved require is a real check, not an assumption"
+    (assumed (rewritten True "f : Int -> Int.\nf n =\n  _ = require (n > 1) \"n\";\n  n.\n") == 0)
+  check "a local binding named error hides the builtin: nothing is stated"
+    (assumed (rewritten True "f : (n : Int | n > 0) -> (error : Int) -> Int.\nf n error = n.\n") == 0)
   putStrLn "preconditions: all cases pass"

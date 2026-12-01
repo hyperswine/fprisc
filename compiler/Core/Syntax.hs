@@ -4,10 +4,10 @@
 {-# LANGUAGE LambdaCase #-}
 -- The native Core syntax and lexical queries, independent of parsing/inference.
 -- Constructor order and Binary encoding remain compatible with FPRISC.Core.
-module Core.Syntax (Name, Core(..), Prog, occurs, freeVars,
+module Core.Syntax (Name, Core(..), Prog, occurs, freeVars, assumptionText, isAssumption, withoutAssumptions,
   ProductMarker(..), productMarker, packName, valueName, storedNodeName, spineOf, floatLitBits
 ) where
-import Data.List (stripPrefix)
+import Data.List (isPrefixOf, stripPrefix)
 import Control.DeepSeq (NFData)
 import Data.Binary (Binary)
 import GHC.Generics (Generic)
@@ -31,6 +31,41 @@ data Core
   deriving (Show, Eq, Ord, Generic, NFData, Binary)
 
 type Prog = M.Map Name ([Name], Core)
+
+-- An assumption (docs/2026-12-01-ASSUME-FACTS.md) is a test whose failing
+-- arm is a dead arm with this text: the precondition pass proved the test,
+-- or a caller checked it. Only the compiler writes a CErr, so the prefix
+-- cannot be forged from source.
+assumptionText :: String -> String
+assumptionText t = assumptionPrefix ++ t
+
+assumptionPrefix :: String
+assumptionPrefix = "assumption violated: "
+
+isAssumption :: String -> Bool
+isAssumption = isPrefixOf assumptionPrefix
+
+-- An expression without its assumptions: each test goes and its passing arm
+-- stays, with the binding of a scrutinee only the test read. For analyses
+-- that price the code: an assumption emits none.
+withoutAssumptions :: Core -> Core
+withoutAssumptions = go
+  where
+    go = \case
+      CLet s _ b | Just x <- passing b, not (occurs s x) -> go x
+      e | Just x <- passing e -> go x
+      CApp a b -> CApp (go a) (go b)
+      CLam ps b -> CLam ps (go b)
+      CLet x a b -> CLet x (go a) (go b)
+      CIf c a b -> CIf (go c) (go a) (go b)
+      CMk t v fs -> CMk t v (map go fs)
+      CTagEq t v x -> CTagEq t v (go x)
+      CProj i x -> CProj i (go x)
+      e -> e
+    passing = \case
+      CIf _ x (CErr m) | isAssumption m -> Just x
+      CIf _ (CErr m) x | isAssumption m -> Just x
+      _ -> Nothing
 
 -- does `x` occur free in `e`?  Stops at the first occurrence, where
 -- `freeVars` lists every one (and filters the list at every lambda).

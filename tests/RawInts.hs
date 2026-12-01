@@ -83,8 +83,8 @@ lowered=let (ir,failures)=lowerProgram m2Policy M.empty prog prog M.empty M.empt
   in if null failures then ir else error (show failures)
 
 on, off :: Options
-on=Options False Nothing True (Just W64) False
-off=Options False Nothing True Nothing False
+on=Options False Nothing True (Just W64) False False
+off=Options False Nothing True Nothing False False
 
 simplified :: Options -> Program
 simplified o=fst (either error id (simplifyProgramWith o lowered))

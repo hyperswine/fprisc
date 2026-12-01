@@ -79,7 +79,7 @@ compile ns source names =
   in right (Native.compileSelection PreserveCallbacks (Layouts cons (collectShapes tops) M.empty) selected)
 
 intervalOpts :: Options
-intervalOpts = Options False Nothing True (Just W64) False
+intervalOpts = Options False Nothing True (Just W64) False False
 
 -- HAL entries so lowerProgram admits bitwise / string primitives used in
 -- the source-level cases (TypedIR.hs uses the same shape).

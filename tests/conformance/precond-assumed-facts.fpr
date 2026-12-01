@@ -1,0 +1,30 @@
+# docs/2026-12-01-ASSUME-FACTS.md: a precondition is a fact inside its function, and a proved require is a fact after it; the answers and the checks are those of a compile without the facts (a bound on one side does not make a small Int, and a function value still enters through its check)
+L = use "std/list".
+
+clamp : (i : Int | i >= 0 and i < 100) -> Int.
+clamp i = i + 1.
+
+above : (n : Int | n > 0) -> Int.
+above n = n - 1.
+
+ratio : (d : Int | d != 0 and d + 8 >= 0 and d <= 8) -> (x : Int | x >= 0 and x < 1000) -> Int.
+ratio d x = x / d.
+
+window : Int -> Int.
+window k | k > 3, k < 50 =
+  _ = require (k > 1 and k < 60) "window";
+  k * 2 - 1.
+window k = 0.
+
+big : Int.
+big = 4611686018427387903 * 4.
+
+main : Unit.
+main =
+  _ = print "{clamp 0} {clamp 99} {above 1} {above big}";
+  _ = print "{ratio 8 999} {ratio 1 0} {ratio (0 - 8) 999} {ratio (0 - 1) 7}";
+  _ = print "{window 4} {window 49} {window 50}";
+  _ = print (L.map clamp [0, 50, 99]);
+  n = strlen "four";
+  _ = print (L.map above [n, big]);
+  print (L.map clamp [99, 100]).

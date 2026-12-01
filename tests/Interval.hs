@@ -25,10 +25,32 @@ prog=M.fromList
       (app "+" [app "fib" [app "-" [CVar "n",CInt 1]],app "fib" [app "-" [CVar "n",CInt 2]]]))),
    ("twice",(["i","n"],CIf (app "<" [CVar "i",CVar "n"])
       (CIf (app "<" [CVar "i",CVar "n"]) (CInt 1) (CInt 2)) (CInt 0)))]
+-- Assumptions (Precond.assumeAtoms): a test whose failing arm is the dead
+-- arm with the assumption text.
+assume c body=CIf c body (CErr (assumptionText "stated by the test"))
+-- clamp i = assume 0 <= i < 100: i + 1          both bounds: a raw add, no check
+-- above n = assume n > 0: n - 1                 one bound: n may be a big integer
+-- ratio d x = assume d != 0, 0 <= x < 1000, -8 <= d <= 8: x / d
+-- tested i = assume 0 <= i < 100: if i < 50 then i * 2 else 7
+-- twiceZero d = assume d != 0: if d != 0 then 1 else 2
+-- checked i = if 0 <= i then i else error "no"  a real check: it stays
+assumed=M.fromList
+  [("clamp",(["i"],assume (app ">=" [CVar "i",CInt 0]) (assume (app "<" [CVar "i",CInt 100]) (app "+" [CVar "i",CInt 1])))),
+   ("above",(["n"],assume (app ">" [CVar "n",CInt 0]) (app "-" [CVar "n",CInt 1]))),
+   ("ratio",(["d","x"],assume (app "!=" [CVar "d",CInt 0]) (assume (app ">=" [CVar "x",CInt 0]) (assume (app "<" [CVar "x",CInt 1000])
+      (assume (app ">=" [CVar "d",CInt (-8)]) (assume (app "<=" [CVar "d",CInt 8]) (app "/" [CVar "x",CVar "d"]))))))),
+   ("tested",(["i"],assume (app ">=" [CVar "i",CInt 0]) (assume (app "<" [CVar "i",CInt 100])
+      (CIf (app "<" [CVar "i",CInt 50]) (app "*" [CVar "i",CInt 2]) (CInt 7))))),
+   ("twiceZero",(["d"],assume (app "!=" [CVar "d",CInt 0]) (CIf (app "!=" [CVar "d",CInt 0]) (CInt 1) (CInt 2)))),
+   ("checked",(["i"],CIf (app ">=" [CVar "i",CInt 0]) (CVar "i") (CErr "case: no matching pattern")))]
+assumedLowered=let (ir,failures)=lowerProgram m2Policy M.empty assumed assumed M.empty M.empty
+  in if null failures then ir else error (show failures)
+exact fn=[() | OArithVal {} <- operations fn]++[() | OCmpVal {} <- operations fn]++[() | OEqVal {} <- operations fn]
+unreachables fn=[m | b<-fnBlocks fn,TUnreachable m<-[bTerm b]]
 lowered=let (ir,failures)=lowerProgram m2Policy M.empty prog prog M.empty M.empty
   in if null failures then ir else error (show failures)
-on =Options False Nothing True (Just W64) False
-off=Options False Nothing True Nothing False
+on =Options False Nothing True (Just W64) False False
+off=Options False Nothing True Nothing False False
 simplified o=fst (either error id (simplifyProgramWith o lowered))
 operations fn=[op | b<-fnBlocks fn,Instr _ op<-bInstrs b]
 unchecked fn=[() | OArithU {} <- operations fn]
@@ -196,7 +218,7 @@ vectorJoinFn name=Fn "vectorJoin" ["v","i"] TInt (BId 0)
 main=do
   forM_ [W32,W64] $ \width->do
     let original=M.singleton "sameDestination" sameDestination
-        candidate=fst (either error id (simplifyProgramWith (Options False Nothing True (Just width) False) original))
+        candidate=fst (either error id (simplifyProgramWith (Options False Nothing True (Just width) False False) original))
         (lo,hi)=intBounds width
     check "convergent branch verifies before and after" (all ((==Right ()) . verifyProgramWidth width) [original,candidate])
     check "convergent branch cannot discharge overflow" (null (unchecked (candidate M.! "sameDestination")))
@@ -205,6 +227,40 @@ main=do
           after=evalProgramWidth width candidate "sameDestination" [RInt i,RInt n]
       check "both outcomes preserve real answers and exact traps" (before==after)
       check "independent answer excludes a stuck evaluator" (if i==hi then case ocResult after of Left (Trap _)->True;_->False else ocResult after==Right (RInt (i+1)))
+  -- assumptions are facts for the range pass and emit nothing
+  let facts=fst (either error id (simplifyProgramWith on assumedLowered))
+      trusted=fst (either error id (simplifyProgramWith off assumedLowered))
+      answer program name args=ocResult (evalProgram program name (map RInt args))
+  check "assumed programs verify" (all ((==Right ()) . verifyProgramWidth W64) [assumedLowered,facts,trusted])
+  forM_ ["clamp","above","ratio","tested","twiceZero"] $ \name->do
+    check (name++": no assumption test or dead arm is left") (null (unreachables (facts M.! name)) && null (unreachables (trusted M.! name)))
+    check (name++": without the range pass the assumption still emits nothing") (null [() | OCmpVal {}<-operations (trusted M.! name)] || name=="tested")
+  check "clamp: a bounded exact add is one raw add" (null (exact (facts M.! "clamp")) && length (unchecked (facts M.! "clamp"))==1 && null (condbrs (facts M.! "clamp")))
+  check "above: one bound does not make a small Int; the exact subtraction stays" (length [() | OArithVal {}<-operations (facts M.! "above")]==1)
+  check "ratio: a bounded quotient by a divisor known not to be zero is a raw division" (null (exact (facts M.! "ratio")) && length (unchecked (facts M.! "ratio"))==1)
+  check "tested: the comparison and the product of bounded values are raw" (null (exact (facts M.! "tested")) && length (condbrs (facts M.! "tested"))==1)
+  check "twiceZero: the repeated test against zero is decided" (null (condbrs (facts M.! "twiceZero")) && null (exact (facts M.! "twiceZero")))
+  check "checked: a real check keeps its test and its dead arm" (length (condbrs (facts M.! "checked"))==1 && length (unreachables (facts M.! "checked"))==1)
+  forM_ [("clamp",[0]),("clamp",[99]),("above",[1]),("above",[maxI]),("above",[2^(70::Int)]),("ratio",[3,999]),("ratio",[-8,999]),("ratio",[-1,0]),("ratio",[7,5]),
+         ("tested",[0]),("tested",[49]),("tested",[50]),("tested",[99]),("twiceZero",[5]),("twiceZero",[-3]),("checked",[4])] $ \(name,args)->do
+    check (name++show args++": the same answer before and after, with and without the range pass")
+      (answer assumedLowered name args==answer facts name args && answer facts name args==answer trusted name args
+        && case answer facts name args of Right _->True;_->False)
+  check "the answers are the arithmetic's" (answer facts "clamp" [99]==Right (RInt 100) && answer facts "above" [2^(70::Int)]==Right (RInt (2^(70::Int)-1))
+    && answer facts "ratio" [-8,999]==Right (RInt (-125)) && answer facts "tested" [49]==Right (RInt 98))
+  -- a false assumption is caught where it is still a test: the lowered
+  -- program stops with the assumption's text
+  forM_ [("clamp",[100]),("clamp",[-1]),("above",[0]),("ratio",[0,1]),("twiceZero",[0])] $ \(name,args)->
+    check (name++show args++": the lowered program stops on a false assumption")
+      (case answer assumedLowered name args of Left (Trap m)->isAssumption m;_->False)
+  -- FPR_ASSUME_CHECK=1: each assumption stays a test that traps
+  let kept=fst (either error id (simplifyProgramWith (Options False Nothing True (Just W64) False True) assumedLowered))
+  check "the check mode verifies" (verifyProgramWidth W64 kept==Right ())
+  check "the check mode keeps both of clamp's assumptions as traps" (length (unreachables (kept M.! "clamp"))==2)
+  check "the check mode answers as before where the assumptions hold" (answer kept "clamp" [5]==Right (RInt 6) && answer kept "ratio" [-8,999]==Right (RInt (-125)))
+  forM_ [("clamp",[100]),("clamp",[-1]),("above",[0]),("ratio",[0,1]),("ratio",[9,1]),("twiceZero",[0])] $ \(name,args)->
+    check (name++show args++": the check mode stops on a false assumption")
+      (case answer kept name args of Left (Trap m)->isAssumption m;_->False)
   let fast=simplified on
       slow=simplified off
   check "both pipelines verify" (verifyProgramWidth W64 fast==Right () && verifyProgramWidth W64 slow==Right ())
@@ -254,7 +310,7 @@ main=do
   let (ladderSimpl,_)=either error id (simplifyFnWith on M.empty ladderFn)
   check "ladder: the 2^30-path guard threads (shortest distances, not path search)"
     (verifyFn M.empty ladderSimpl==Right () && length (condbrs ladderSimpl)==4*ladderK)
-  let vectorJoin w name=fst (either error id (simplifyFnWith (Options False Nothing True (Just w) False) M.empty (vectorJoinFn name)))
+  let vectorJoin w name=fst (either error id (simplifyFnWith (Options False Nothing True (Just w) False False) M.empty (vectorJoinFn name)))
   check "vectorJoin: the joined i + 1 discharges on W64 after a view or a returning $vec.get"
     (verifyFn M.empty (vectorJoin W64 "$vec.get.int")==Right () && length (unchecked (vectorJoin W64 "$vec.get.int"))==1)
   check "vectorJoin: W32 has no address-space cap, so i + 1 stays checked"

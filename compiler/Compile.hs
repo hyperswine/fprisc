@@ -12,7 +12,7 @@ import Control.Monad (forM, forM_, unless, when)
 import qualified Data.List as List
 import qualified Data.Map.Strict as M
 import qualified Data.Set as S
-import Core.Syntax (Name)
+import Core.Syntax (Name, withoutAssumptions)
 import qualified Compiler.Options as Options
 import Compiler.CommandLine
 import Core.Identity (Namespace (..))
@@ -36,7 +36,7 @@ import qualified Resource.Analysis as Resource
 import Manifest (Manifest (..), readManifest)
 import Struct (expandStructs, sigTable, structTable)
 import Modules (LoadResult (..), ModExport (..), hashAST, loadProgram)
-import Precond (PreNote (..), PreStatus (..), applyPreconds, checkedName, entryNeeded, expandRefined, preInts, preTable, refinedErrors, refinedTable, refusals, renderNote, validatePre, validatePreUses)
+import Precond (PreInts (..), PreNote (..), PreStatus (..), applyPreconds, checkedName, entryNeeded, expandRefined, preInts, preTable, refinedErrors, refinedTable, refusals, renderNote, validatePre, validatePreUses)
 import Home (underHome)
 import System.Environment (getArgs, lookupEnv)
 import StdBridge (runStdCheck)
@@ -326,7 +326,9 @@ compileWithReport opts0 accepted report = do
       -- like any user code; the merged table spans units, and the pass
       -- is deterministic per-bind so unit and root rewrites agree.
       let preTab = preTable tops
-          preIntTab = preInts tops
+          -- proved and caller-checked predicates stay in the program as
+          -- assumptions for the range pass, on the profiles that run it
+          preIntTab = (preInts tops) {piAssume = Options.cgAssume codegen && profile /= "sol"}
           preFragErrs = validatePre preTab ++ validatePreUses preTab tops
       unless (null preFragErrs) $ do
         putStrLn "=== PRECONDITION: ERRORS ==="
@@ -600,8 +602,9 @@ compileWithReport opts0 accepted report = do
               Editor.source report path body
               pure (Just m)
       when (oCost opts || declaredAny) $ do
+        -- an assumption emits no code, so it has no cost
         let costInput = compileRaw finalTops
-            costProg = fst (turnPassWith False costInput)
+            costProg = M.map (fmap withoutAssumptions) (fst (turnPassWith False costInput))
         runCostAnalysis opts manifest finalTops tops preTab rootBinds anchored costInput costProg
       -- A root-declared nominal type changes its runtime tid with unit hash,
       -- even when its written constructor shape is identical. Structural

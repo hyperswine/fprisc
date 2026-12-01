@@ -82,13 +82,53 @@ data NumDom = DInt | DWidth Name Integer Integer | DOther deriving (Eq, Show)
 -- from every unit so a bind gets the same answer in the merged program and
 -- in its own unit: each signature's parameter domains, and the functions
 -- that compute a length (read by the prover as `len x`).
-data PreInts = PreInts {piDoms :: M.Map Name [NumDom], piLens :: M.Map Name Name}
+data PreInts = PreInts
+  { piDoms :: M.Map Name [NumDom],
+    piLens :: M.Map Name Name,
+    -- Leave what the pass knows as assumptions for the code generator. Off
+    -- by default, so Sol and the checks that read the rewritten program see
+    -- none. Where a predicate is known to hold -- at the entry of a function
+    -- for its own preconditions (every caller proved or checked them: a
+    -- direct call is settled at its site, and a function value enters
+    -- through its `$precond` entry), and in place of a proved `require` --
+    -- an assumption states it: no code, read by the range pass
+    -- (docs/2026-12-01-ASSUME-FACTS.md).
+    piAssume :: Bool
+  }
 
 preInts :: [STop] -> PreInts
-preInts tops = PreInts (M.fromList [(n, map domOf tys) | TSig n (tys, _) _ <- tops]) (lengthFunctions tops)
+preInts tops = PreInts (M.fromList [(n, map domOf tys) | TSig n (tys, _) _ <- tops]) (lengthFunctions tops) False
 
 noInts :: PreInts
-noInts = PreInts M.empty M.empty
+noInts = PreInts M.empty M.empty False
+
+-- An assumption is `case p of True -> body | _ -> error <text>` whose text
+-- is two adjacent literal segments: the parser merges adjacent text, so no
+-- source program contains this form, and the desugarers read it as a dead
+-- arm (Core.Syntax.assumptionText). Only an atom the generated code can
+-- state without a call is assumed: comparisons of variables, literals and
+-- their sums and differences. A length (`listLen xs` walks the list) stays
+-- with the prover.
+assumeAtoms :: Bool -> Name -> Bool -> S.Set Name -> [Atom] -> SExpr -> SExpr
+assumeAtoms on caller errorHidden hidden atoms body
+  | errorHidden || not on = body
+  | otherwise = foldr wrap body [at | at@(l, op, r) <- atoms, op `elem` cmpOps, side l, side r, not (constA l && constA r)]
+  where
+    wrap (l, op, r) inner =
+      SCase (SBin op l r)
+        [ (PCon "True" [], inner),
+          (PWild, SApp (SVar "error") (SStrI [SegStr "", SegStr (renderP (SBin op l r) ++ " (in " ++ caller ++ ")")]))
+        ]
+    side = \case
+      SVar v -> argIndex v == Nothing && not (S.member v hidden) && not ("$" `isPrefixOf` v)
+      SInt _ -> True
+      e | Just _ <- truncConst e -> True
+      SBin op a b | op `elem` ["+", "-"] -> side a && side b
+      _ -> False
+    constA = \case
+      SVar _ -> False
+      SBin _ a b -> constA a && constA b
+      _ -> True
 
 -- Functions that compute a length, recognised from their definitions, each
 -- mapped to the primitive it equals (listLen or strlen): a one-parameter
@@ -795,10 +835,14 @@ applyPreconds tab ints tops = (concat notes ++ concat entryNotes, tops' ++ conca
     top prev (TBind n pats g body) =
       let shadow = S.unions (map pvars pats)
           fall = unshadowed shadow (map (canonAtom shadow) (fallthrough (M.findWithDefault [] n prev) pats))
+          -- a pattern guard may rebind a parameter's name: an entry
+          -- assumption that names it would read the wrong value
+          rebound = S.unions [pvars p | GPat p _ <- g]
+          entry = assumeAtoms (piAssume ints) n (S.member "error" (S.union shadow rebound)) rebound (ownPreconds n pats)
           rewrite = do
             (g', sh, facts) <- guards n shadow (ownFacts n pats ++ fall) g
             body' <- goE tab ints n sh facts body
-            pure (g', body')
+            pure (g', entry body')
           ((g', body'), PEnv _ ns) = runState rewrite (PEnv 0 [])
        in (TBind n pats g' body', reverse ns)
     top _ (TEval body) =
@@ -856,8 +900,9 @@ applyPreconds tab ints tops = (concat notes ++ concat entryNotes, tops' ++ conca
     -- when that parameter is not a plain variable). Int parameters are
     -- recorded so offset reasoning knows their arithmetic is exact.
     ownFacts n pats =
-      [intFact v | (PVar v, DInt) <- zip pats (M.findWithDefault [] n (piDoms ints))]
-        ++ case M.lookup n tab of
+      [intFact v | (PVar v, DInt) <- zip pats (M.findWithDefault [] n (piDoms ints))] ++ ownPreconds n pats
+    ownPreconds n pats =
+        case M.lookup n tab of
           Nothing -> []
           Just pres ->
             concat
@@ -1084,8 +1129,10 @@ goE tab ints caller = go
           shown = if decidable then renderP cc else "condition"
           unit = SVar "Unit"
           learned = unshadowed sh (conjuncts cc)
+          -- proved: the condition as written is a fact for the code generator
+          proved = assumeAtoms (piAssume ints) caller (S.member "error" sh) S.empty (conjuncts (stripMarks c')) unit
       if decidable && entailsI DOther facts cc
-        then note (PreNote caller "require" shown Discharged) >> pure (unit, learned)
+        then note (PreNote caller "require" shown Discharged) >> pure (proved, learned)
         else if decidable && refutesI DOther facts cc
           then note (PreNote caller "require" shown Refuted) >> pure (unit, learned)
           else do
@@ -1229,6 +1276,14 @@ requireCall sh e
       _ -> Nothing
   where
     isRequire h = case unmark h of SVar "require" -> True; _ -> False
+
+-- an expression without its source marks, as far as a predicate reaches
+stripMarks :: SExpr -> SExpr
+stripMarks = \case
+  SMark _ e -> stripMarks e
+  SBin op a b -> SBin op (stripMarks a) (stripMarks b)
+  SApp a b -> SApp (stripMarks a) (stripMarks b)
+  e -> e
 
 -- a block statement's right-hand side, with a way to rebuild the statement
 stmtRhs :: SStmt -> Maybe (SExpr -> SStmt, SExpr)

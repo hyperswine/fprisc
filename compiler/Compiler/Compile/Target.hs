@@ -143,7 +143,8 @@ buildTargetConfig opts codegen native diagnostic espHost heapBudget halAr contra
         polTypedCase = Options.cgTypedCase codegen,
         polBumpAlloc = Options.cgBumpAlloc codegen,
         polCompactCells = Options.cgCompactCells codegen && not (oBuiltin opts) && tgtName (oTarget opts) /= "rv32",
-        polRegisters = registerBudget (if x64 then "x64" else if a64 then "a64" else tgtName (oTarget opts))
+        polRegisters = registerBudget (if x64 then "x64" else if a64 then "a64" else tgtName (oTarget opts)),
+        polAssumeCheck = Options.cgAssumeCheck codegen
       }
 
     nativeMode = Just NativeMode

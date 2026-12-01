@@ -44,7 +44,10 @@ data CodegenOptions = CodegenOptions
     -- Frontend/ListRewrites.hs); on unless FPR_NO_KEYED_LIST_FOLD / FPR_NO_SNOC_FOLD=1;
     -- shared maps only with FPR_SHARED_MAP=1 (slower than List.map's own lowering on
     -- an owned list; docs/2026-11-18-KEYED-LIST-FOLDS.md)
-    cgKeyedListFold :: Bool, cgSharedMap :: Bool, cgSnocFold :: Bool } deriving (Eq,Show)
+    cgKeyedListFold :: Bool, cgSharedMap :: Bool, cgSnocFold :: Bool,
+    -- proved predicates as facts for the range pass (docs/2026-12-01-ASSUME-FACTS.md):
+    -- on unless FPR_NO_ASSUME=1; FPR_ASSUME_CHECK=1 keeps each one as a trap
+    cgAssume :: Bool, cgAssumeCheck :: Bool } deriving (Eq,Show)
 data DiagnosticOptions = DiagnosticOptions
   { diagTypedIr :: Maybe String, diagReceiveNotes :: Bool, diagApply :: Bool,
     diagPreconditions :: Bool, diagUnsafeSuggest :: Bool,
@@ -94,7 +97,8 @@ parseCompilerOptions env = do
           cgPipelineInline=enabled "PIPELINE_INLINE", cgReuse=enabled "REUSE", cgSpecialize=enabled "SPEC",
           cgReceiveTurns=enabled "RECEIVE_TURNS", cgBumpAlloc=enabled "BUMP_ALLOC", cgCompactCells=env "FPR_COMPACT_CELLS" /= Just "0", cgLoopRegions=enabled "LOOP_REGIONS",
           cgPersistentLoop=if enabled "PERSISTENT_COPY_OUT" then Just (maybe "*" id (env "FPR_PERSISTENT_LOOP")) else Nothing, cgCallRegions=enabled "CALL_REGIONS", cgInline=enabled "INLINE", cgOwnedMapFold=enabled "OWNED_MAP_FOLD",
-          cgKeyedListFold=enabled "KEYED_LIST_FOLD", cgSharedMap=yes "FPR_SHARED_MAP", cgSnocFold=enabled "SNOC_FOLD" }
+          cgKeyedListFold=enabled "KEYED_LIST_FOLD", cgSharedMap=yes "FPR_SHARED_MAP", cgSnocFold=enabled "SNOC_FOLD",
+          cgAssume=enabled "ASSUME", cgAssumeCheck=yes "FPR_ASSUME_CHECK" }
       diagnostic=DiagnosticOptions
         { diagTypedIr=env "FPR_TYPED_IR", diagReceiveNotes=yes "FPR_RECEIVE_NOTES",
           diagApply=yes "FPRC_APPLY", diagPreconditions=yes "FPR_PRECOND_NOTES",
@@ -157,7 +161,7 @@ optimizationFlags c = (case cgPersistentLoop c of { Just "*" -> ""; Just n -> "-
      (cgTypeSpec c,"-notypespec"),(cgTypedCase c,"-notypedcase"),(cgBumpAlloc c,"-nobump"),(cgIndexedMemory c,"-noidx"),(cgReceiveTurns c,"-nort"),
      (cgLoopRegions c,"-nolr"),(cgCallRegions c,"-nocr"),
      (cgSpecialize c,"-nospec"),(cgInline c,"-noinl"),
-     (cgFloatInline c,"-nof64"),(cgVecPeek c,"-novp"),(cgVectorFast c,"-novecfast"),(cgStringFast c,"-nostrfast"),(cgInterval c,"-nointerval")]]
+     (cgFloatInline c,"-nof64"),(cgVecPeek c,"-novp"),(cgVectorFast c,"-novecfast"),(cgStringFast c,"-nostrfast"),(cgInterval c,"-nointerval"),(cgAssume c,"-noassume")]] ++ flag (cgAssumeCheck c) "-assumecheck"
 vectorOptionFlags :: CodegenOptions -> String
 vectorOptionFlags c = flag (not (cgSimd c)) "-nosimd" ++ flag (not (cgFusion c)) "-nofuse" ++ flag (not (cgListFuse c)) "-nolistfuse" ++ flag (not (cgCaseKnown c)) "-nocaseknown"
 codegenCacheIdentity :: CodegenOptions -> String

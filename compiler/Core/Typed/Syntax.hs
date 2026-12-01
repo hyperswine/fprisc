@@ -2,7 +2,7 @@
 -- resolve local references. Erasure is an explicit boundary for passes that
 -- have not migrated yet; it is not a typed optimization result.
 module Core.Typed.Syntax
-  ( Binder(..), Reference(..), Origin(..), Expr(..), Node(..), Function(..), TypeContext(..), Pattern(..), PatNode(..), Alternative(..), Guard(..), MatchStyle(..), patternBinders,
+  ( Binder(..), Reference(..), Origin(..), Expr(..), Node(..), Function(..), TypeContext(..), Pattern(..), PatNode(..), Alternative(..), Guard(..), MatchStyle(..), patternBinders, assumedArm,
     CodeId(..), CodeKind(..), CodeFunction(..), CodeContract(..), codeContract, codeAsFunction,
     UpdatePlan(..), UpdateBranch(..), UpdateField(..),
     binderType, functionType, lambdaView,
@@ -10,6 +10,7 @@ module Core.Typed.Syntax
 ) where
 import Source.Span (SourceOffset)
 import Core.Identity
+import Core.Syntax (isAssumption)
 import Type.Syntax (Type(..), Scheme(..))
 import Ownership.Shape (LShape)
 import qualified Data.Map.Strict as M
@@ -79,6 +80,26 @@ data Guard = BoolGuard Expr | PatternGuard Pattern Expr deriving (Show)
 data Alternative = Alternative [Pattern] [Guard] Expr deriving (Show)
 data MatchStyle = CaseMatch | FunctionMatch String deriving (Eq,Show)
 data TypeContext = TypeContext [String] (M.Map String Scheme) deriving (Show)
+-- The passing arm of an assumption (Precond.assumeAtoms): a test whose other
+-- arm is the dead arm with the assumption text. It emits no code, so a pass
+-- that measures a body reads the passing arm alone.
+assumedArm :: Expr -> Maybe Expr
+assumedArm e = case exprNode e of
+  Match CaseMatch [_] [Alternative [_] [] body, Alternative [_] [] bad] | failing bad -> Just body
+  MatchTail CaseMatch [_] [Alternative [_] [] body, Alternative [_] [] bad] _ | failing bad -> Just body
+  -- a closed case binds its scrutinee first
+  Let b _ inner | Just body <- assumedArm inner, scrutinee (binderId b) inner -> Just body
+  If _ body bad | failing bad -> Just body
+  _ -> Nothing
+  where
+    scrutinee u x = case exprNode x of
+      Match _ [s] _ | Var (Local v) <- exprNode s -> v == u
+      MatchTail _ [s] _ _ | Var (Local v) <- exprNode s -> v == u
+      _ -> False
+    failing x = case exprNode x of
+      Note y -> failing y
+      Fail m -> isAssumption m
+      _ -> False
 patternBinders :: Pattern -> [Binder]
 patternBinders p = case patNode p of
   Bind b -> [b]

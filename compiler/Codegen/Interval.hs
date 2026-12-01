@@ -12,11 +12,20 @@
 -- instructions and blocks without circularly justifying their own overflow
 -- check. Non-negative producers (OStrLen, non-negative BAnd masks) and
 -- monotone loop induction parameters supply lower and upper bounds.
+--
+-- A tagged Int may be a big integer, so it has no range of its own. Facts
+-- still bound it: a comparison against a literal, or an assumption the
+-- precondition pass left (docs/2026-12-01-ASSUME-FACTS.md). An exact step
+-- (v = x + k on tagged Ints never wraps) is a fact as it stands. When both
+-- operands of an exact operation are bounded inside the small-Int range and
+-- the result is proved to stay there, the operation is done on raw words
+-- with no slow path, and an exact comparison of two such values is a raw
+-- one. An inequality against zero is a fact about the divisor it guards.
 module Codegen.Interval (discharge) where
 
 import Codegen.IR
 import Codegen.ControlFlow
-import Data.List (foldl', isPrefixOf)
+import Data.List (foldl', isPrefixOf, mapAccumL)
 import Data.Maybe (catMaybes)
 import qualified Data.Map.Strict as M
 import qualified Data.Set as S
@@ -122,7 +131,9 @@ discharge width fn
     tagFacts = concat [[(rv, rx, 0), (rx, rv, 0)] | Instr (Just (v, TVal)) (OTag x) <- instrs, let rv = resolve v, let rx = resolve x, rv /= rx]
     domHi v = if S.member v tagged then Nothing else Just hi
     domLo v = if S.member v tagged then Nothing else Just lo
-    consts = M.fromList [(resolve v, n) | Instr (Just (v, TInt)) (OConstInt n) <- instrs]
+    rawConsts = M.fromList [(resolve v, n) | Instr (Just (v, TInt)) (OConstInt n) <- instrs]
+    -- a tagged literal is that literal too
+    consts = M.union rawConsts (M.fromList [(resolve v, n) | Instr (Just (v, TVal)) (OTag x) <- instrs, Just n <- [M.lookup (resolve x) rawConsts]])
     -- Direct producer bounds: constants, string byte lengths (>= 0), byte reads
     -- (0..255), and bitwise AND with a non-negative constant mask (in 0..mask).
     -- Values statically known to be non-zero: bitwise OR with any non-zero
@@ -157,6 +168,8 @@ discharge width fn
     instrFacts = \case
       Instr (Just (v, TInt)) (OArith o x y) -> stepFacts o v x y
       Instr (Just (v, TInt)) (OArithU o x y) -> stepFacts o v x y
+      -- exact Int arithmetic never wraps: the step holds as written
+      Instr (Just (v, TVal)) (OArithVal o x y) -> stepFacts o v x y
       Instr (Just (v, TInt)) (OVectorView part _) | capped, lengthPart part -> [(resolve v, capNode, 0)]
       Instr _ (OCall c (a : _))
         | capped, Foreign _ <- calleeKind c, vectorEntry (calleeName c), Just (OTag x) <- M.lookup a rawDefs ->
@@ -191,7 +204,7 @@ discharge width fn
             _ -> []
     blockInstrFacts :: M.Map BId [Fact]
     blockInstrFacts = M.fromList [(bId b, concatMap instrFacts (bInstrs b)) | b <- fnBlocks fn]
-    edgeFacts = M.fromListWith (++)
+    edgeFacts = M.fromListWith (++) (
       [ ((bId b, target), facts)
       | b <- fnBlocks fn
       , S.member (bId b) liveBlocks
@@ -203,6 +216,34 @@ discharge width fn
       , (target, o') <- [(yes, o), (no, negateCmp o)]
       , let facts = factsOf o' x y
       , not (null facts) ]
+      ++ [ (edge, [(x, y, 0), (y, x, 0)])
+         | (edge, (True, x, y)) <- eqEdges
+         , M.member x consts || M.member y consts ])
+    -- Equality tests. Structural equality with a literal Int is equality
+    -- of Ints; an inequality with zero says the other side is not zero.
+    eqTests :: M.Map VId (Bool, VId, VId)
+    eqTests = M.fromList ([(resolve v, (e, resolve a, resolve b)) | Instr (Just (v, TPred)) (OEqVal e a b) <- instrs]
+                          ++ [(v, (o == Eq, a, b)) | (v, (o, a, b)) <- M.toList cmps, o `elem` [Eq, Ne]])
+    eqEdges :: [((BId, BId), (Bool, VId, VId))]
+    eqEdges =
+      [ ((bId b, target), (equal, x, y))
+      | b <- fnBlocks fn
+      , S.member (bId b) liveBlocks
+      , TCondBr p yes _ no _ <- [bTerm b]
+      , yes /= no
+      , Just (e, x, y) <- [M.lookup (resolve p) eqTests]
+      , (target, equal) <- [(yes, e), (no, not e)] ]
+    edgeNonZero :: M.Map (BId, BId) (S.Set VId)
+    edgeNonZero = M.fromListWith S.union
+      [ (edge, S.singleton v)
+      | (edge, (False, x, y)) <- eqEdges
+      , v <- [x | M.lookup y consts == Just 0] ++ [y | M.lookup x consts == Just 0] ]
+    -- the values known not to be zero in a block: every path to it crossed
+    -- an edge that said so
+    nonZeroAt :: BId -> S.Set VId
+    nonZeroAt bid = S.unions (nonZero : [ M.findWithDefault S.empty (p, s) edgeNonZero
+                                         | s <- S.toList (M.findWithDefault S.empty bid doms)
+                                         , [(p, _)] <- [M.findWithDefault [] s inEdgesMap] ])
     -- Single-incoming-edge facts and strictly-dominating instruction facts.
     singleEdgeFacts s = case M.findWithDefault [] s inEdgesMap of
       [(p, _)] -> M.findWithDefault [] (p, s) edgeFacts
@@ -354,9 +395,9 @@ discharge width fn
     -- a comparison holds by a difference walk, or by the two values' own
     -- ranges (a product or a sum of bounded values has a range and no walk:
     -- `7 * i + 3 >= 0` under `0 <= i`, the lower half of a bounds test)
-    cmpHolds extraLB extraUB fs o a b = cmpWalk extraLB extraUB fs o a b || cmpRange extraLB extraUB fs o (resolve a) (resolve b) || cmpNonZero o (resolve a) (resolve b)
-    cmpNonZero Ne x y = (S.member x nonZero && M.lookup y consts == Just 0) || (S.member y nonZero && M.lookup x consts == Just 0)
-    cmpNonZero _ _ _ = False
+    cmpHolds nz extraLB extraUB fs o a b = cmpWalk extraLB extraUB fs o a b || cmpRange extraLB extraUB fs o (resolve a) (resolve b) || cmpNonZero nz o (resolve a) (resolve b)
+    cmpNonZero nz Ne x y = (S.member x nz && M.lookup y consts == Just 0) || (S.member y nz && M.lookup x consts == Just 0)
+    cmpNonZero _ _ _ _ = False
     cmpRange extraLB extraUB fs o a b =
       let below x y c = case (varUB extraLB extraUB fs x, varLB extraLB extraUB fs y) of
             (Just u, Just l) -> u - l <= c
@@ -469,10 +510,12 @@ discharge width fn
     addPair v = case M.lookup v rawDefs of
       Just (OArith Add a b) -> Just (resolve a, resolve b)
       Just (OArithU Add a b) -> Just (resolve a, resolve b)
+      Just (OArithVal Add a b) -> Just (resolve a, resolve b) -- exact: the same sum
       _ -> Nothing
     subPair v = case M.lookup v rawDefs of
       Just (OArith Sub a b) -> Just (resolve a, resolve b)
       Just (OArithU Sub a b) -> Just (resolve a, resolve b)
+      Just (OArithVal Sub a b) -> Just (resolve a, resolve b) -- exact: the same sum
       _ -> Nothing
     divOf v = case M.lookup v rawDefs of
       Just (OArith Div a b) -> Just (a, b)
@@ -498,6 +541,7 @@ discharge width fn
       _ -> Nothing
     mulPair (OArith Mul a b) = Just (a, b)
     mulPair (OArithU Mul a b) = Just (a, b)
+    mulPair (OArithVal Mul a b) = Just (a, b)
     mulPair _ = Nothing
     varLB :: M.Map VId Integer -> M.Map VId Integer -> [Fact] -> VId -> Maybe Integer
     varLB = varLBDepth 3
@@ -528,7 +572,7 @@ discharge width fn
            in minimum ps >= lo && maximum ps <= hi
         _ -> False
       _ -> False
-    arithProof extraLB extraUB fs o x y =
+    arithProof nz extraLB extraUB fs o x y =
       let rx = resolve x; ry = resolve y
        in case o of
             Add -> case (M.lookup rx consts, M.lookup ry consts) of
@@ -550,7 +594,7 @@ discharge width fn
               _ -> fitsRange extraLB extraUB fs rx ry Mul
             Div ->
               let divisorNonZero =
-                    S.member ry nonZero
+                    S.member ry nz
                       || maybe False (> 0) (varLB extraLB extraUB fs ry)
                       || maybe False (< 0) (varUB extraLB extraUB fs ry)
                   noMinNegOne =
@@ -562,31 +606,54 @@ discharge width fn
     -- Walk instructions top-down so a checked arithmetic instruction is
     -- proven only from facts established BEFORE it, then contributes its
     -- post-fact (v = x +/- k) to subsequent instructions and the terminator.
-    rewrite b = (bInstrs' /= bInstrs b || term' /= bTerm b, b {bInstrs = bInstrs', bTerm = term'})
+    rewrite next b = (next', (bInstrs' /= bInstrs b || term' /= bTerm b, b {bInstrs = bInstrs', bTerm = term'}))
       where
         (fs0, extraLB, extraUB) = factsAt (bId b)
-        (fsEnd, revInstrs) = foldl' stepInstr (fs0, []) (bInstrs b)
+        nz = nonZeroAt (bId b)
+        ((next', fsEnd), revInstrs) = foldl' stepInstr ((next, fs0), []) (bInstrs b)
         bInstrs' = reverse revInstrs
-        stepInstr (fs, acc) i =
-          let i' = case i of
-                Instr (Just (v, TInt)) (OArith o x y)
-                  | o `elem` [Add, Sub, Mul, Div], arithProof extraLB extraUB fs o x y ->
-                      Instr (Just (v, TInt)) (OArithU o x y)
-                _ -> i
-           in (fs ++ instrFacts i', i' : acc)
+        -- a tagged Int the facts keep inside the small range is not a big
+        -- integer: its word can be untagged
+        small fs v = case (varLB extraLB extraUB fs (resolve v), varUB extraLB extraUB fs (resolve v)) of
+          (Just l, Just u) -> l >= lo && u <= hi
+          _ -> False
+        stepInstr ((n, fs), acc) i = case i of
+          Instr (Just (v, TInt)) (OArith o x y)
+            | o `elem` [Add, Sub, Mul, Div], arithProof nz extraLB extraUB fs o x y ->
+                let i' = Instr (Just (v, TInt)) (OArithU o x y) in ((n, fs ++ instrFacts i'), i' : acc)
+          Instr (Just (v, TVal)) (OArithVal o x y)
+            | o `elem` [Add, Sub, Mul, Div], small fs x, small fs y, arithProof nz extraLB extraUB fs o x y ->
+                let (a, b', r) = (VId n, VId (n + 1), VId (n + 2))
+                    raw = [ Instr (Just (a, TInt)) (OUntag x), Instr (Just (b', TInt)) (OUntag y),
+                            Instr (Just (r, TInt)) (OArithU o a b'), Instr (Just (v, TVal)) (OTag r) ]
+                 in ((n + 3, fs ++ instrFacts i), reverse raw ++ acc)
+          Instr (Just (v, TPred)) (OCmpVal o x y)
+            | small fs x, small fs y ->
+                let (a, b') = (VId n, VId (n + 1))
+                    raw = [ Instr (Just (a, TInt)) (OUntag x), Instr (Just (b', TInt)) (OUntag y),
+                            Instr (Just (v, TPred)) (OCmp o a b') ]
+                 in ((n + 2, fs), reverse raw ++ acc)
+          _ -> ((n, fs ++ instrFacts i), i : acc)
         term' = case bTerm b of
           TCondBr p yes ys no ns
             | Just (o, a, b') <- M.lookup (resolve p) cmps
-            , cmpHolds extraLB extraUB fsEnd o a b' -> TBr yes ys
+            , cmpHolds nz extraLB extraUB fsEnd o a b' -> TBr yes ys
             | Just (o, a, b') <- M.lookup (resolve p) cmps
-            , cmpHolds extraLB extraUB fsEnd (negateCmp o) a b' -> TBr no ns
+            , cmpHolds nz extraLB extraUB fsEnd (negateCmp o) a b' -> TBr no ns
+            -- an equality test the facts decide: a value known not to be
+            -- zero, or two values the bounds separate
+            | Just (e, a, b') <- M.lookup (resolve p) eqTests
+            , M.notMember (resolve p) cmps
+            , cmpHolds nz extraLB extraUB fsEnd Ne a b' -> if e then TBr no ns else TBr yes ys
             -- a raw-Int copy's fit test (Codegen.RawInts): the exact result
             -- stays small when the operands' bounds say so
             | Just (OArithFits o x y) <- M.lookup p rawDefs
             , o `elem` [Add, Sub, Mul, Div]
-            , arithProof extraLB extraUB fsEnd o x y -> TBr yes ys
+            , arithProof nz extraLB extraUB fsEnd o x y -> TBr yes ys
           t -> t
-    results = map rewrite (fnBlocks fn)
+    -- new values are numbered after every existing one and the cap node
+    firstNew = let VId top = capNode in top + 1
+    results = snd (mapAccumL rewrite firstNew (fnBlocks fn))
     changed = any fst results
     rewritten = fn {fnBlocks = map snd results}
     -- threading a branch can orphan its untaken arm's blocks

@@ -30,6 +30,7 @@
 module Codegen.Simplify (Options(..),defaultOptions,policyOptions,simplifyFn,simplifyProgram,simplifyFnWith,simplifyProgramWith,passes) where
 
 import Codegen.IR
+import Core.Syntax (isAssumption)
 import Data.List (mapAccumL)
 import Codegen.ControlFlow (analyze,dominators,predecessors,reachable)
 import Codegen.StringScan (versionScan)
@@ -47,13 +48,15 @@ import Data.List (foldl')
 import qualified Data.Map.Strict as M
 import qualified Data.Set as S
 
-data Options=Options { moveLoopInvariants :: Bool, registerBudget :: Maybe RegisterBudget, inlineFloats :: Bool, intervalWidth :: Maybe Width, stringScan :: Bool } deriving (Eq,Show)
+data Options=Options { moveLoopInvariants :: Bool, registerBudget :: Maybe RegisterBudget, inlineFloats :: Bool, intervalWidth :: Maybe Width, stringScan :: Bool,
+  -- keep every assumption as the trap it lowers to (FPR_ASSUME_CHECK=1)
+  checkAssumptions :: Bool } deriving (Eq,Show)
 defaultOptions :: Options
-defaultOptions=Options False Nothing True Nothing False
+defaultOptions=Options False Nothing True Nothing False False
 
 -- the options a policy states
 policyOptions :: Policy -> Options
-policyOptions p=Options (polLoopMotion p) (polRegisters p) (polFloatInline p) (if polInterval p then Just (policyWidth p) else Nothing) (polStringScan p && polStringFast p && policyWidth p == W64 && polProfile p `elem` [HostedBase,QosApp])
+policyOptions p=Options (polLoopMotion p) (polRegisters p) (polFloatInline p) (if polInterval p then Just (policyWidth p) else Nothing) (polStringScan p && polStringFast p && policyWidth p == W64 && polProfile p `elem` [HostedBase,QosApp]) (polAssumeCheck p)
 
 -- the passes in order, by name
 passes :: [(String, Fn -> Fn)]
@@ -67,12 +70,15 @@ passesWith options=
     ("forward-single-valued-parameters", forwardSingleValued),
     ("branch-on-comparison", dropDeadPure . threadBooleanJoins),
     ("share-pure-in-block", dropDeadPure . sharePureInBlock)
-  ] ++ [("hoist-vector-views",\f -> if hasView f && hasCycle f then moveViews f else f)]
+  ] -- assumptions (Precond.assumeAtoms): read as facts, then gone, before
+    -- any pass that looks at the shape of a loop
+    ++ [("assume-facts", \f -> if hasAssumption f then dropDeadPure (dropDeadComparisons (sharePureInBlock (trustAssumptions (assumptionTests f) (maybe f (\width -> dropDeadPure (discharge width f)) (intervalWidth options))))) else f) | not (checkAssumptions options)]
+    ++ [("hoist-vector-views",\f -> if hasView f && hasCycle f then moveViews f else f)]
     ++ [("move-loop-invariants",\f -> if hasCycle f then dropDeadPure (moveInvariants (registerBudget options) (inlineFloats options) f) else f) | moveLoopInvariants options]
     -- raw-word copies of Int loops (Codegen.RawInts), before the proof
     -- that drops the copies' fit tests
     ++ [("version-raw-ints", \f -> if hasCycle f then dropDeadPure (versionRawIntsWith (inlineFloats options) f) else f) | Just W64 <- [intervalWidth options]]
-    ++ [("discharge-proven-checks", dropDeadPure . discharge width) | Just width <- [intervalWidth options]]
+    ++ [("discharge-proven-checks", dropDeadPure . dropDeadComparisons . discharge width) | Just width <- [intervalWidth options]]
     ++ [("share-pure-across-blocks", dropDeadPure . sharePureAcrossBlocks (inlineFloats options)) | intervalWidth options /= Nothing]
     -- a versioned function's fast copy has no slow-path calls, so its
     -- invariants fit now: move them again, then discharge any arithmetic
@@ -94,6 +100,73 @@ passesWith options=
     -- last: a vector view is one operation for every pass above (shared,
     -- moved out of loops) and its tests and loads for the targets
     ++ [("expand-vector-views", \f -> let f' = expandViews f in if f' == f then f else dropUnusedParameters (dropDeadPure (foldConversions f')))]
+
+-- ---- assumptions ---------------------------------------------------------
+
+-- An assumption is a branch whose failing arm is a dead arm with the
+-- assumption text (Core.Syntax.assumptionText): the precondition pass proved
+-- the test, or a caller checked it. The range pass has read the edge to the
+-- passing arm as a fact (Codegen.Interval's edge facts) by the time this
+-- runs. The branch then goes: the test is taken as true, the passing arm
+-- joins the block that tested, and a comparison nothing else reads is
+-- dropped with its slow path, so an assumption emits no code.
+-- FPR_ASSUME_CHECK=1 leaves this pass out: each assumption stays the test
+-- and the trap it was lowered to, and a false one stops the program with
+-- its text.
+assumedBlocks :: Fn -> S.Set BId
+assumedBlocks fn = S.fromList [bId b | b <- fnBlocks fn, null (bParams b), null (bInstrs b), TUnreachable m <- [bTerm b], isAssumption m]
+
+hasAssumption :: Fn -> Bool
+hasAssumption = not . S.null . assumedBlocks
+
+-- the blocks that test an assumption, with the arm that passes
+assumptionTests :: Fn -> M.Map BId BId
+assumptionTests fn = M.fromList [(bId b, t) | b <- fnBlocks fn, Just t <- [passing (assumedBlocks fn) (bTerm b)]]
+
+passing :: S.Set BId -> Term -> Maybe BId
+passing dead = \case
+  TCondBr _ yes _ no _ | S.member no dead, S.notMember yes dead -> Just yes
+                       | S.member yes dead, S.notMember no dead -> Just no
+  _ -> Nothing
+
+-- `tests` are the function's assumption tests before the range pass ran:
+-- that pass may have settled one already, from an earlier check of the same
+-- predicate. Either way the passing arm rejoins its block.
+trustAssumptions :: M.Map BId BId -> Fn -> Fn
+trustAssumptions tests fn = merge trusted
+  where
+    dead = assumedBlocks fn
+    rewritten = fn {fnBlocks = [b {bTerm = case bTerm b of
+      TCondBr _ yes ys no ns | Just t <- passing dead (bTerm b) -> if t == yes then TBr yes ys else TBr no ns
+      t -> t} | b <- fnBlocks fn]}
+    live = reachable (analyze rewritten)
+    trusted = rewritten {fnBlocks = [b | b <- fnBlocks rewritten, S.member (bId b) live]}
+    -- a passing arm with one way in continues the block that jumps to it
+    merge f = case [ (b, t) | b <- fnBlocks f, TBr tid args <- [bTerm b], M.lookup (bId b) tests == Just tid, tid /= bId b, tid /= fnEntry f,
+                              M.findWithDefault 0 tid incoming == (1 :: Int),
+                              t <- [x | x <- fnBlocks f, bId x == tid], length (bParams t) == length args ] of
+      [] -> f
+      (b, t) : _ ->
+        let args = case bTerm b of TBr _ as -> as; _ -> []
+            joined = b {bInstrs = bInstrs b ++ bInstrs t, bTerm = bTerm t}
+            -- the joined block now tests whatever the arm tested
+            tests' = maybe id (M.insert (bId b)) (M.lookup (bId t) tests) (M.delete (bId b) tests)
+            f' = f {fnBlocks = [if bId x == bId b then joined else x | x <- fnBlocks f, bId x /= bId t]}
+         in trustAssumptions tests' (substitute (M.fromList (zip (map fst (bParams t)) args)) f')
+      where incoming = M.fromListWith (+) [(target, 1) | x <- fnBlocks f, (target, _) <- termSuccs (bTerm x)]
+
+-- An exact comparison whose answer nothing reads (the branch on it was
+-- proved, or it was an assumption) goes with its slow path: comparing two
+-- values changes nothing.
+dropDeadComparisons :: Fn -> Fn
+dropDeadComparisons fn
+  | fn' == fn = fn
+  | otherwise = fn'
+  where
+    used = usesOf fn
+    dead (Instr (Just (v, _)) op) = S.notMember v used && case op of OCmpVal {} -> True; OEqVal {} -> True; _ -> False
+    dead _ = False
+    fn' = fn {fnBlocks = [b {bInstrs = filter (not . dead) (bInstrs b)} | b <- fnBlocks fn]}
 
 hasView :: Fn -> Bool
 hasView = any (any (\(Instr _ op) -> case op of OVectorView {} -> True; _ -> False) . bInstrs) . fnBlocks

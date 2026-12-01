@@ -12,6 +12,7 @@ import qualified Type.Syntax as Calling
 import Core.Typed.Parametric (Catalog(..))
 import Core.Typed.Instantiate (constructorFunction)
 import qualified Core.Typed.Syntax as T
+import Core.Syntax (assumptionText)
 import qualified Core.Typed.Program as Program
 import Core.Primitives (primArities)
 import qualified Core.Typed.Walk as Walk
@@ -98,7 +99,7 @@ data EPlan = EP E.ExprFact PNode
 data PNode = Ref T.Reference | LitInt Integer | LitString String
   | Application EPlan EPlan | Lambda [T.Binder] EPlan
   | HiddenReference T.Reference [T.Expr] | VectorConstructor VectorBuilder T.Expr
-  | GeneratedTrap TrapPlan
+  | GeneratedTrap TrapPlan | Assumed String
   | Binding T.Binder [T.Binder] EPlan EPlan | PatternBinding T.Pattern EPlan EPlan
   | RecursiveBinding T.Binder [T.Binder] EPlan EPlan
   | Pipe EPlan EPlan | Sequencing EPlan EPlan | Call2 String EPlan EPlan
@@ -226,6 +227,8 @@ prepareChecked result = do
             make (Interpolation ps)
           SMark _ _->children e >>= \case [a]->make (Note a); _->corrupt "source mark derivation"
           SApp (SVar "?hole") (SStrI [SegStr ""])->make (GeneratedTrap (anonymousTrap (E.expressionType e)))
+          -- the failing arm of an assumption (Precond.assumeAtoms) is a dead arm
+          SApp (SVar "error") (SStrI [SegStr "",SegStr t])->make (Assumed t)
           -- the keyed-list fold (Frontend/KeyedListFold.hs): the decided site
           -- keeps the fold as written, or applies the rewritten one to a new table
           SApp (SApp (SVar "fprKeyedFold#") _) _->children e >>= \case
@@ -494,6 +497,7 @@ typedFunction checked group@(name,clauses)=case M.lookup name (planEntries check
       where
         node=case n of
           Ref r->T.Var r
+          Assumed t->T.Fail (assumptionText t)
           GeneratedTrap contract->
             let ExprId (Namespace sourceNs) index=E.expressionIdentity e
                 parameters=[T.Binder (BinderId (Namespace (sourceNs++"/trap/"++show index)) i)

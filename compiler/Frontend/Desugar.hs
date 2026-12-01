@@ -10,7 +10,7 @@ import Control.Monad.State.Strict
     ( gets, modify, MonadState(put, get), State )
 import qualified Compiler.DataLayout as DataLayout
 import Frontend.Traverse (sourceGroups)
-import Core.Syntax ( Prog, Core(..), Name, freeVars )
+import Core.Syntax ( Prog, Core(..), Name, assumptionText, freeVars )
 import Data.Bits ( Bits(xor) )
 import Data.Char ( ord )
 import Data.List
@@ -197,6 +197,8 @@ dExpr = \case
       Just (_, _, _) -> CVar n
       Nothing -> CVar n
   SInt i -> pure (CInt i)
+  -- the failing arm of an assumption (Precond.assumeAtoms) is a dead arm
+  SApp (SVar "error") (SStrI [SegStr "", SegStr t]) -> pure (CErr (assumptionText t))
   SApp a b -> CApp <$> dExpr a <*> dExpr b
   SLam ps e -> CLam ps <$> dExpr e
   SBlock stmts e -> go stmts

@@ -94,6 +94,7 @@ planInliningSelected select limit loopLimit snapshot=do
       | Just left<-execStateT (weigh body) cap=Right (template,globals body,cap-left)
       | otherwise=Left (D.OverWeight (cap+1) cap)
     weigh :: Expr -> StateT Int Maybe ()
+    weigh e | Just body<-assumedArm e=weigh body
     weigh e=do
       budget<-get
       let cost=case exprNode e of Note _->0;EntryTick->3;MatchTail {}->4;_->1
