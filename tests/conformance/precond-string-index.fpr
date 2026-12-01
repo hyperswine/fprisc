@@ -1,0 +1,33 @@
+# A String index behind a precondition (docs/2026-12-01-ASSUME-FACTS.md).
+# `byteAt` states 0 <= i < len s at its entry, so its read needs no range
+# test of its own. The answers are the same in every mode, and a function
+# value still enters through the check.
+L = use "std/list".
+
+byteAt : (i : Int | i >= 0 and i < len s) -> (s : String) -> Int.
+byteAt i s = charAt s i.
+
+final : (s : String | len s > 0) -> Int.
+final s = byteAt (strlen s - 1) s.
+
+total : (n : Int | measure n) -> String -> Int -> Int.
+total n s acc | n <= 0 = acc.
+total n s acc | n <= strlen s = total (n - 1) s (acc + byteAt (n - 1) s).
+total n s acc = acc.
+
+pick : Int -> String -> Int.
+pick i s | i >= 0, i < strlen s = byteAt i s.
+pick i s = 0 - 1.
+
+big : Int.
+big = 4611686018427387903 * 4.
+
+main : Unit.
+main =
+  t = "hello";
+  _ = print "{byteAt 0 t} {byteAt 4 t} {final t} {final "z"}";
+  _ = print "{total 5 t 0} {total 9 t 0} {total 0 t 0} {total 3 "" 0}";
+  _ = print "{pick 1 t} {pick 5 t} {pick (0 - 1) t} {pick big t} {pick 0 ""}";
+  at = fn i -> byteAt i t;
+  _ = print (L.map at [0, 1, 4]);
+  print (L.map at [4, 5]).

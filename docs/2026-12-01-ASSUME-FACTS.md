@@ -40,8 +40,9 @@ do not):
 - **In place of a proved `require`**, where `Unit` was written before.
 
 Only a conjunct the generated code can state without a call is assumed:
-comparisons of variables, literals and their sums and differences. A length
-(`listLen xs` walks the list) stays with the prover.
+comparisons of variables, literals, String lengths and their sums and
+differences. A List's length (`listLen xs` walks the list) stays with the
+prover.
 
 Two places the proposal named are not separate sites:
 
@@ -88,6 +89,35 @@ values, for every function and not only assumed ones:
 One bound does not make a small Int. `above : (n : Int | n > 0)` keeps its
 exact subtraction, because `n` may be `2^70`.
 
+## String lengths
+
+`i < len s` on a String is stated too (added the same day, after the first
+commit of this stage). A String's byte length is one load from its header,
+and three things make the statement useful and free:
+
+- **Every read of one String's length is one value.** The range pass treats
+  the flat `OStrLen`, the header load of a length or element fragment
+  (`Codegen.StringRead`), the C entry's answer on the fragment's miss, and
+  so the fragment's join, as one node per String. A bound on one read holds
+  for the next read's own range test.
+- **A small tagged Int and its untagged word are the same integer.** An
+  element read untags its index without a test (a big integer's word fails
+  the range test and goes to C). Where the facts at the untagging block
+  keep the tagged value inside the small range, the word equals it, so
+  `0 <= i < len s` on the tagged `i` decides the read's two range tests.
+  One bound is not enough: the word of a big integer is a pointer.
+- **A length nothing reads is removed with its fragment.** After the
+  assumption's test is taken as true, `dropDeadLengths` removes the header
+  test, the load and the C entry of the length the assumption stated, and
+  the block runs on as it does with no assumption. A load nothing reads is
+  dropped by `dropDeadComparisons`.
+
+`byteAt : (i : Int | i >= 0 and i < len s) -> (s : String) -> Int` with body
+`charAt s i` is now the String's header test, an untag and one byte load;
+it was that plus a length load and two range tests. The first two points
+need no assumption: a guard `i >= 0, i < strlen s` before `charAt s i`
+removes the read's range tests in any mode.
+
 ## What else had to know
 
 - **Cost.** An assumption emits no code, so it has no cost. The cost
@@ -120,10 +150,10 @@ holds the test, so a false assumption stops an evaluation
 The [decline census](2026-12-01-DECLINE-CENSUS.md) over the 23-program
 corpus, re-recorded in `bench/decline-census.tsv`:
 
-| Row | Before | After |
-|---|---|---|
-| Int arithmetic out of line | 4,337 | 4,276 |
-| comparison out of line | 1,630 | 1,618 |
+| Row | Before | After | With String lengths |
+|---|---|---|---|
+| Int arithmetic out of line | 4,337 | 4,276 | 4,195 |
+| comparison out of line | 1,630 | 1,618 | 1,614 |
 
 Every other row is unchanged, including inlines applied and declined, so
 the assumptions did not move any optimizer decision.
@@ -137,7 +167,13 @@ small-Int range. A function with a two-sided precondition does change:
 untag, add, tag, where it was a tag test, an overflow test and a slow-path
 call.
 
-Compile cost: the `compile-budget` check (already red on macOS) reports
+The String-length column moves for the same reason: a census run with
+`FPR_NO_ASSUME=1` gives 4,195 and 1,614 too. The corpus reads Strings
+behind guards (`i < strlen s`), which the range pass now uses directly, and
+has no function with an index precondition on a String. The census has no
+row for a String read's range tests, so their removal is not counted.
+
+Compile cost (hello is at +26.1% with String lengths): the `compile-budget` check (already red on macOS) reports
 hello at +25.9% allocation against its baseline, where it was +23.1% before
 this stage.
 
@@ -157,7 +193,13 @@ this stage.
   integer through a one-sided precondition, negative divisors, a proved
   `require`, and function values that still enter through their check (the
   last call panics with `precondition violated`).
-- `tests/sol-checks/assume-facts.sol` (check `assume-facts`): four
+- `tests/Interval.hs` also builds a String element read behind a stated
+  index range by hand: assumed, checked, bounded by another String's
+  length, and with a lower bound alone.
+- `tests/conformance/precond-string-index.fpr`: reads at both ends, a loop,
+  a guard, a big-integer index, the empty String, and a function value that
+  enters through the check.
+- `tests/sol-checks/assume-facts.sol` (check `assume-facts`): five
   precondition programs run in the three modes with the same output and exit
   code, and no run stops on an assumption.
 
@@ -174,5 +216,7 @@ this stage.
 - **What the proposal listed to let go** (the `i >= 0` test in
   `Codegen/StringScan.hs`, the predicate re-reading in `StdBridge.hs` and
   `Compiler/Compile/Cost.hs`) is still there.
-- **Lengths.** `i < len xs` is not assumed, because stating it calls
-  `listLen`. A string's length is a pure operation and could be stated.
+- **List lengths.** `i < len xs` on a List is not assumed, because stating
+  it calls `listLen`.
+- **The header test of a String read** stays: nothing records that a value
+  typed String passed it earlier in the function.

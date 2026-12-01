@@ -215,6 +215,40 @@ vectorJoinFn name=Fn "vectorJoin" ["v","i"] TInt (BId 0)
       Instr (Just (VId 9,TInt)) (OArith Add (VId 1) (VId 8))]
      (TRet (VId 9))]
 
+-- A String element read behind a stated index range, as Codegen.StringRead
+-- lowers it: `i >= 0`, the length fragment of `named` (header test, load,
+-- C entry on the miss), `i < length`, then the element fragment of s with
+-- its own header test, length load and range tests. `assumedTests` makes
+-- the two tests assumptions (dead arms with the assumption text); otherwise
+-- they are real checks. `upper` leaves the second test and its length out.
+stringIndexFn assumedTests upper named=Fn "byteAt" ["i","s","t"] TVal (BId 0) (
+  [Block (BId 0) [(VId 0,TVal),(VId 1,TVal),(VId 30,TVal)]
+     [Instr (Just (VId 2,TInt)) (OConstInt 0),Instr (Just (VId 3,TVal)) (OTag (VId 2)),
+      Instr (Just (VId 4,TPred)) (OCmpVal Ge (VId 0) (VId 3))]
+     (TCondBr (VId 4) (BId (if upper then 1 else 7)) [] (BId 20) [])]
+  ++ (if upper then
+  [Block (BId 1) [] [Instr (Just (VId 6,TPred)) (OVariantTest 9000 0 named)] (TCondBr (VId 6) (BId 5) [] (BId 4) []),
+   Block (BId 5) [] [Instr (Just (VId 7,TAddr)) (OAddress named),Instr (Just (VId 8,TInt)) (OLoad TInt (VId 7) 8)] (TBr (BId 3) [VId 8]),
+   Block (BId 4) [] [Instr (Just (VId 9,TVal)) (OCall strlenEntry [named]),Instr (Just (VId 10,TInt)) (OUntag (VId 9))] (TBr (BId 3) [VId 10]),
+   Block (BId 3) [(VId 5,TInt)] [Instr (Just (VId 11,TVal)) (OTag (VId 5)),Instr (Just (VId 12,TPred)) (OCmpVal Lt (VId 0) (VId 11))]
+     (TCondBr (VId 12) (BId 7) [] (BId 21) []),
+   Block (BId 21) [] [] bad] else [])
+  ++
+  [Block (BId 7) [] [Instr (Just (VId 13,TInt)) (OUntag (VId 0)),Instr (Just (VId 15,TPred)) (OVariantTest 9000 0 (VId 1))]
+     (TCondBr (VId 15) (BId 10) [] (BId 9) []),
+   Block (BId 10) []
+     [Instr (Just (VId 16,TAddr)) (OAddress (VId 1)),Instr (Just (VId 17,TInt)) (OLoad TInt (VId 16) 8),
+      Instr (Just (VId 18,TInt)) (OConstInt 0),Instr (Just (VId 19,TPred)) (OCmp Ge (VId 13) (VId 18))]
+     (TCondBr (VId 19) (BId 11) [] (BId 9) []),
+   Block (BId 11) [] [Instr (Just (VId 20,TPred)) (OCmp Lt (VId 13) (VId 17))] (TCondBr (VId 20) (BId 12) [] (BId 9) []),
+   Block (BId 12) [] [Instr (Just (VId 21,TAddr)) (OIndexByte (VId 16) (VId 13)),Instr (Just (VId 22,TInt)) (OLoadByte (VId 21) 16)] (TBr (BId 8) [VId 22]),
+   Block (BId 9) [] [Instr (Just (VId 24,TVal)) (OCall (Callee "charAt" (Foreign "fpr_g_charAt_call2") [TVal,TVal] TVal) [VId 1,VId 0]),
+                     Instr (Just (VId 25,TInt)) (OUntag (VId 24))] (TBr (BId 8) [VId 25]),
+   Block (BId 8) [(VId 14,TInt)] [Instr (Just (VId 26,TVal)) (OTag (VId 14))] (TRet (VId 26)),
+   Block (BId 20) [] [] bad])
+  where bad=TUnreachable (if assumedTests then assumptionText "stated by the test" else "case: no matching pattern")
+        strlenEntry=Callee "strlen" (Foreign "fpr_g_strlen_call1") [TVal] TVal
+
 main=do
   forM_ [W32,W64] $ \width->do
     let original=M.singleton "sameDestination" sameDestination
@@ -265,6 +299,23 @@ main=do
       slow=simplified off
   check "both pipelines verify" (verifyProgramWidth W64 fast==Right () && verifyProgramWidth W64 slow==Right ())
   -- exact Int (v1.0): the loops' raw-word copies (Codegen.RawInts) carry
+  -- a stated index range reaches a String read's own range tests
+  let stringIndex a u n=fst (either error id (simplifyFnWith on M.empty (stringIndexFn a u n)))
+      lengthCalls fn=[() | OCall c _<-operations fn,calleeName c=="strlen"]
+      loads fn=[() | OLoad {}<-operations fn]
+      inRange=stringIndex True True (VId 1)
+      checkedRange=stringIndex False True (VId 1)
+      otherString=stringIndex True True (VId 30)
+      lowerOnly=stringIndex True False (VId 1)
+  check "string index functions verify" (all ((==Right ()) . verifyFn M.empty) (stringIndexFn True True (VId 1):[inRange,checkedRange,otherString,lowerOnly]))
+  check "an assumed 0 <= i < len s: the read keeps its header test alone, and the stated length is not read"
+    (length (condbrs inRange)==1 && null (lengthCalls inRange) && null (loads inRange) && null (unreachables inRange) && null (exact inRange))
+  check "a checked 0 <= i < len s: both checks and the length stay, the read's range tests go"
+    (length (condbrs checkedRange)==4 && length (lengthCalls checkedRange)==1 && length (loads checkedRange)==1 && length (unreachables checkedRange)==2)
+  check "a length of another String bounds nothing: the read keeps its upper test, the stated length is still not read"
+    (length (condbrs otherString)==2 && null (lengthCalls otherString) && length (loads otherString)==1)
+  check "a lower bound alone: i may be a big integer, so the untagged word keeps both range tests"
+    (length (condbrs lowerOnly)==3 && length (loads lowerOnly)==1)
   -- the proofs; each `+` is a fit test (OArithFits) and an unchecked add
   check "count's guarded i + 1 discharges" (length (unchecked (fast M.! "count"))==2 && fits (fast M.! "count")==[Add])
   check "nothing discharges without the pass" (all (null . unchecked) (M.elems slow))

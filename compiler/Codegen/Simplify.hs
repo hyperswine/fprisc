@@ -34,6 +34,7 @@ import Core.Syntax (isAssumption)
 import Data.List (mapAccumL)
 import Codegen.ControlFlow (analyze,dominators,predecessors,reachable)
 import Codegen.StringScan (versionScan)
+import Codegen.StringRead (stringTypeId, stringLengthOffset, lengthEntry)
 import Codegen.VectorRead (expandViews)
 import Codegen.Interval (discharge)
 import Codegen.RawInts (versionRawIntsWith)
@@ -72,7 +73,7 @@ passesWith options=
     ("share-pure-in-block", dropDeadPure . sharePureInBlock)
   ] -- assumptions (Precond.assumeAtoms): read as facts, then gone, before
     -- any pass that looks at the shape of a loop
-    ++ [("assume-facts", \f -> if hasAssumption f then dropDeadPure (dropDeadComparisons (sharePureInBlock (trustAssumptions (assumptionTests f) (maybe f (\width -> dropDeadPure (discharge width f)) (intervalWidth options))))) else f) | not (checkAssumptions options)]
+    ++ [("assume-facts", \f -> if hasAssumption f then dropDeadPure (sharePureInBlock (dropDeadLengths (dropDeadPure (dropDeadComparisons (sharePureInBlock (trustAssumptions (assumptionTests f) (maybe f (\width -> dropDeadPure (discharge width f)) (intervalWidth options)))))))) else f) | not (checkAssumptions options)]
     ++ [("hoist-vector-views",\f -> if hasView f && hasCycle f then moveViews f else f)]
     ++ [("move-loop-invariants",\f -> if hasCycle f then dropDeadPure (moveInvariants (registerBudget options) (inlineFloats options) f) else f) | moveLoopInvariants options]
     -- raw-word copies of Int loops (Codegen.RawInts), before the proof
@@ -159,14 +160,62 @@ trustAssumptions tests fn = merge trusted
 -- proved, or it was an assumption) goes with its slow path: comparing two
 -- values changes nothing.
 dropDeadComparisons :: Fn -> Fn
-dropDeadComparisons fn
+dropDeadComparisons fn0
   | fn' == fn = fn
-  | otherwise = fn'
+  | otherwise = dropDeadComparisons fn'
   where
+    -- a pure reader of the value may itself be dead: it goes first
+    fn = dropDeadPure fn0
     used = usesOf fn
-    dead (Instr (Just (v, _)) op) = S.notMember v used && case op of OCmpVal {} -> True; OEqVal {} -> True; _ -> False
+    -- a read nothing uses goes too: the header load of a String read
+    -- whose range test was proved
+    dead (Instr (Just (v, _)) op) = S.notMember v used && case op of OCmpVal {} -> True; OEqVal {} -> True; OLoad {} -> True; OLoadByte {} -> True; _ -> False
     dead _ = False
     fn' = fn {fnBlocks = [b {bInstrs = filter (not . dead) (bInstrs b)} | b <- fnBlocks fn]}
+
+-- A String length nothing reads (an assumption stated `i < len s`, and the
+-- test is gone) goes with its whole fragment (Codegen.StringRead): the
+-- header test, the load, and the C entry on the miss, which only reports a
+-- value that is not a String. The block that tested then runs on into the
+-- join, as it does in a function with no assumption.
+dropDeadLengths :: Fn -> Fn
+dropDeadLengths fn = case fragments of
+  [] -> if flat == fn then fn else dropDeadPure flat
+  (h, f, s, j) : _ ->
+    let hb = block h; jb = block j
+        joined = hb {bInstrs = bInstrs hb ++ bInstrs jb, bTerm = bTerm jb}
+     in dropDeadLengths (dropDeadPure fn {fnBlocks = [if bId b == h then joined else b | b <- fnBlocks fn, bId b `notElem` [f, s, j]]})
+  where
+    used = usesOf fn
+    defs = defsOf fn
+    blocks = M.fromList [(bId b, b) | b <- fnBlocks fn]
+    block b = blocks M.! b
+    count = M.fromListWith (+) [(v, 1 :: Int) | b <- fnBlocks fn, v <- concatMap (\(Instr _ op) -> opUses op) (bInstrs b) ++ termUses (bTerm b)]
+    once v = M.lookup v count == Just 1
+    incoming = M.fromListWith (+) [(target, 1 :: Int) | b <- fnBlocks fn, (target, _) <- termSuccs (bTerm b)]
+    ways b = M.findWithDefault 0 b incoming
+    flat = fn {fnBlocks = [b {bInstrs = [i | i <- bInstrs b, not (deadLength i)]} | b <- fnBlocks fn]}
+    deadLength = \case
+      Instr (Just (v, _)) (OStrLen _) -> S.notMember v used
+      _ -> False
+    fragments =
+      [ (bId hb, fid, sid, jid)
+      | hb <- fnBlocks fn
+      , TCondBr p fid [] sid [] <- [bTerm hb]
+      , fid /= sid
+      , Just (OVariantTest t 0 str) <- [M.lookup p defs]
+      , t == stringTypeId
+      , Just fb <- [M.lookup fid blocks], Just sb <- [M.lookup sid blocks]
+      , null (bParams fb), null (bParams sb), ways fid == 1, ways sid == 1
+      , [Instr (Just (a, _)) (OAddress str1), Instr (Just (n, _)) (OLoad TInt a' off)] <- [bInstrs fb]
+      , str1 == str, a' == a, off == stringLengthOffset, once a, once n
+      , TBr jid [n'] <- [bTerm fb], n' == n
+      , [Instr (Just (r, _)) (OCall c [str2]), Instr (Just (u, _)) (OUntag r')] <- [bInstrs sb]
+      , str2 == str, r' == r, calleeKind c == lengthEntry, once r, once u
+      , TBr jid' [u'] <- [bTerm sb], jid' == jid, u' == u
+      , jid /= bId hb, jid /= fnEntry fn, ways jid == 2
+      , Just jb <- [M.lookup jid blocks]
+      , [(q, _)] <- [bParams jb], S.notMember q used ]
 
 hasView :: Fn -> Bool
 hasView = any (any (\(Instr _ op) -> case op of OVectorView {} -> True; _ -> False) . bInstrs) . fnBlocks

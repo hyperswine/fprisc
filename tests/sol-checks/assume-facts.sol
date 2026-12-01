@@ -6,7 +6,8 @@
 # same, and no run may stop on an assumption.
 H = use "helpers".
 programs = ["tests/conformance/precond-assumed-facts.fpr", "tests/conformance/precond-length-index.fpr",
-  "tests/conformance/precond-fixed-width.fpr", "tests/conformance/precond-later-parameter.fpr"].
+  "tests/conformance/precond-fixed-width.fpr", "tests/conformance/precond-later-parameter.fpr",
+  "tests/conformance/precond-string-index.fpr"].
 modes = [("assume", []), ("off", [("FPR_NO_ASSUME","1")]), ("check", [("FPR_ASSUME_CHECK","1")])].
 label mode i = "{mode}-{i}".
 job root (i, file) (mode, extra) = (label mode i, ["{root}/fpr","run","{root}/{file}"], root,
@@ -25,7 +26,7 @@ verdict results (i, file) =
   if problems == [] then _ = print "PASS {file}"; [] else _ = print "FAIL {file}: {problems}"; [file].
 main : unsafe Unit -> Unit.
 main u = root = H.root Unit;
-  numbered = List.zip [1, 2, 3, 4] programs;
+  numbered = List.zip [1, 2, 3, 4, 5] programs;
   results = H.parallel (H.cpus Unit) (List.concat (List.map (jobsFor root) numbered));
   failed = List.concat (List.map (verdict results) numbered);
   if failed == [] then Unit else error "assumptions changed a program: {failed}".

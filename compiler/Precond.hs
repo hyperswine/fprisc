@@ -106,12 +106,12 @@ noInts = PreInts M.empty M.empty False
 -- is two adjacent literal segments: the parser merges adjacent text, so no
 -- source program contains this form, and the desugarers read it as a dead
 -- arm (Core.Syntax.assumptionText). Only an atom the generated code can
--- state without a call is assumed: comparisons of variables, literals and
--- their sums and differences. A length (`listLen xs` walks the list) stays
--- with the prover.
-assumeAtoms :: Bool -> Name -> Bool -> S.Set Name -> [Atom] -> SExpr -> SExpr
-assumeAtoms on caller errorHidden hidden atoms body
-  | errorHidden || not on = body
+-- state without a call is assumed: comparisons of variables, literals,
+-- String lengths and their sums and differences. A List's length
+-- (`listLen xs` walks the list) stays with the prover.
+assumeAtoms :: Bool -> Name -> S.Set Name -> S.Set Name -> [Atom] -> SExpr -> SExpr
+assumeAtoms on caller shadowed hidden atoms body
+  | S.member "error" shadowed || not on = body
   | otherwise = foldr wrap body [at | at@(l, op, r) <- atoms, op `elem` cmpOps, side l, side r, not (constA l && constA r)]
   where
     wrap (l, op, r) inner =
@@ -123,6 +123,8 @@ assumeAtoms on caller errorHidden hidden atoms body
       SVar v -> argIndex v == Nothing && not (S.member v hidden) && not ("$" `isPrefixOf` v)
       SInt _ -> True
       e | Just _ <- truncConst e -> True
+      -- a String's byte length is one load from its header
+      SApp (SVar "strlen") x@(SVar _) -> not (S.member "strlen" shadowed) && side x
       SBin op a b | op `elem` ["+", "-"] -> side a && side b
       _ -> False
     constA = \case
@@ -838,7 +840,7 @@ applyPreconds tab ints tops = (concat notes ++ concat entryNotes, tops' ++ conca
           -- a pattern guard may rebind a parameter's name: an entry
           -- assumption that names it would read the wrong value
           rebound = S.unions [pvars p | GPat p _ <- g]
-          entry = assumeAtoms (piAssume ints) n (S.member "error" (S.union shadow rebound)) rebound (ownPreconds n pats)
+          entry = assumeAtoms (piAssume ints) n (S.union shadow rebound) rebound (ownPreconds n pats)
           rewrite = do
             (g', sh, facts) <- guards n shadow (ownFacts n pats ++ fall) g
             body' <- goE tab ints n sh facts body
@@ -1130,7 +1132,7 @@ goE tab ints caller = go
           unit = SVar "Unit"
           learned = unshadowed sh (conjuncts cc)
           -- proved: the condition as written is a fact for the code generator
-          proved = assumeAtoms (piAssume ints) caller (S.member "error" sh) S.empty (conjuncts (stripMarks c')) unit
+          proved = assumeAtoms (piAssume ints) caller sh S.empty (conjuncts (stripMarks c')) unit
       if decidable && entailsI DOther facts cc
         then note (PreNote caller "require" shown Discharged) >> pure (proved, learned)
         else if decidable && refutesI DOther facts cc

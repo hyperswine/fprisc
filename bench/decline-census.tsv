@@ -29,8 +29,8 @@ typed	optimized		150
 typed	placed		0		
 typed	refused		0		
 runtime	generic apply		701		
-runtime	Int arithmetic out of line		4276		
-runtime	comparison out of line		1618		
+runtime	Int arithmetic out of line		4195		
+runtime	comparison out of line		1614		
 runtime	vector element out of line		345		
 runtime	string concatenation and str		821		
 runtime	stack growth		4120		

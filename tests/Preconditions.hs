@@ -235,6 +235,10 @@ main = do
     (assumed (rewritten True "f : (k : I32 | k > 0) -> I32.\nf k = k.\n") == 1)
   check "a proved require is stated in place of the unit"
     (assumed (rewritten True "f : Int -> Int.\nf n | n > 3 =\n  _ = require (n > 1) \"n\";\n  n.\nf n = 0.\n") == 1)
+  check "a String's length is stated: it is one load"
+    (assumed (rewritten True "f : (i : Int | i >= 0 and i < len s) -> (s : String) -> Int.\nf i s = i.\n") == 2)
+  check "a parameter named strlen hides the length: it is not stated"
+    (assumed (rewritten True "f : (i : Int | i >= 0 and i < len s) -> (s : String) -> (strlen : Int) -> Int.\nf i s strlen = i.\n") == 1)
   check "an unproved require is a real check, not an assumption"
     (assumed (rewritten True "f : Int -> Int.\nf n =\n  _ = require (n > 1) \"n\";\n  n.\n") == 0)
   check "a local binding named error hides the builtin: nothing is stated"

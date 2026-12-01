@@ -25,6 +25,7 @@ module Codegen.Interval (discharge) where
 
 import Codegen.IR
 import Codegen.ControlFlow
+import Codegen.StringRead (stringTypeId, stringLengthOffset, lengthEntry)
 import Data.List (foldl', isPrefixOf, mapAccumL)
 import Data.Maybe (catMaybes)
 import qualified Data.Map.Strict as M
@@ -89,7 +90,7 @@ discharge width fn
       | b <- fnBlocks fn
       , S.member (bId b) liveBlocks
       , (target, args) <- termSuccs (bTerm b) ]
-    paramAliases = M.fromList
+    aliasesWith pre = M.fromList
       [ (param, arg)
       | b <- fnBlocks fn
       , bId b /= fnEntry fn
@@ -97,13 +98,47 @@ discharge width fn
       , not (null edges)
       , all ((== length (bParams b)) . length . snd) edges
       , (idx, (param, _)) <- zip [0 ..] (bParams b)
-      , [arg] <- [S.toList (S.delete param (S.fromList [args !! idx | (_, args) <- edges]))] ]
-    resolveParam = go S.empty
+      , [arg] <- [S.toList (S.delete param (S.fromList [pre (args !! idx) | (_, args) <- edges]))] ]
+    follow aliases = go S.empty
       where
         go seen v
           | S.member v seen = v
-          | Just w <- M.lookup v paramAliases, w /= v = go (S.insert v seen) w
+          | Just w <- M.lookup v aliases, w /= v = go (S.insert v seen) w
           | otherwise = v
+    resolveParam0 = follow (aliasesWith id)
+    -- Every read of one String's byte length is one value: a String does
+    -- not change. The reads are the flat OStrLen, the header load of a
+    -- length or element fragment (Codegen.StringRead: the block entered
+    -- only when the header test on that String passed), and the C entry's
+    -- answer on the fragment's miss. So the fragment's join is that value
+    -- too, and a bound on one read (an assumption, a guard) holds for the
+    -- next read's own range test.
+    lengthOf :: M.Map VId VId
+    lengthOf = M.fromList (
+      [ (v, resolveParam0 s) | Instr (Just (v, TInt)) (OStrLen s) <- instrs ]
+      ++ [ (v, resolveParam0 s)
+         | b <- fnBlocks fn
+         , S.member (bId b) liveBlocks
+         , [(p, _)] <- [M.findWithDefault [] (bId b) inEdgesMap]
+         , Just pb <- [M.lookup p byId]
+         , TCondBr q yes _ no _ <- [bTerm pb]
+         , yes == bId b, yes /= no
+         , Just (OVariantTest t 0 s') <- [M.lookup q rawDefs]
+         , t == stringTypeId
+         , Instr (Just (v, TInt)) (OLoad TInt a off) <- bInstrs b
+         , off == stringLengthOffset
+         , Just (OAddress s) <- [M.lookup a rawDefs]
+         , resolveParam0 s == resolveParam0 s' ]
+      ++ [ (v, resolveParam0 s)
+         | Instr (Just (v, TInt)) (OUntag r) <- instrs
+         , Just (OCall c [s]) <- [M.lookup r rawDefs]
+         , calleeKind c == lengthEntry ])
+    lengthRep = M.fromListWith min [(s, v) | (v, s) <- M.toList lengthOf]
+    lengthAlias = M.fromList [(v, r) | (v, s) <- M.toList lengthOf, Just r <- [M.lookup s lengthRep], r /= v]
+    paramAliases
+      | M.null lengthOf = aliasesWith id
+      | otherwise = M.union lengthAlias (aliasesWith (\v -> let w = resolveParam0 v in M.findWithDefault w w lengthAlias))
+    resolveParam = follow paramAliases
     -- A pure operation repeated across blocks is the same value: resolve
     -- every such definition to one representative so a comparison's fact
     -- reaches an operation whose operand was untagged or projected again.
@@ -150,10 +185,9 @@ discharge width fn
           | Instr (Just (v, TVal)) (OTag x) <- instrs
           , S.member (resolve x) rawNonZero ]
     producerBounds :: M.Map VId (Integer, Integer)
-    producerBounds = M.fromListWith (\(l1, u1) (l2, u2) -> (max l1 l2, min u1 u2)) $ [(capNode, (capValue, capValue)) | capped] ++ concat
+    producerBounds = M.fromListWith (\(l1, u1) (l2, u2) -> (max l1 l2, min u1 u2)) $ [(capNode, (capValue, capValue)) | capped] ++ [(resolve v, (0, hi)) | v <- M.keys lengthOf] ++ concat
       [ case op of
           OConstInt n -> [(resolve v, (n, n))]
-          OStrLen _ -> [(resolve v, (0, hi))]
           OVectorView part _ | capped, lengthPart part -> [(resolve v, (0, capValue))]
           OLoadByte _ _ -> [(resolve v, (0, 255))]
           OCharAt _ _ -> [(resolve v, (0, 255))]
@@ -381,8 +415,8 @@ discharge width fn
             | Just (OTag x) <- M.lookup arg rawDefs -> Just (resolve x)
             | otherwise -> Nothing
           _ -> Nothing
-    blockFacts :: M.Map BId ([Fact], M.Map VId Integer, M.Map VId Integer)
-    blockFacts = M.fromList
+    blockFacts0 :: M.Map BId ([Fact], M.Map VId Integer, M.Map VId Integer)
+    blockFacts0 = M.fromList
       [ (bid, (base ++ loopFs, loopLB, loopUB))
       | b <- fnBlocks fn
       , let bid = bId b
@@ -391,6 +425,32 @@ discharge width fn
       , let loopFs = concat [fs | s <- S.toList domSet, Just (fs, _, _) <- [M.lookup s loopHeaderResults]]
       , let loopLB = M.unionsWith max [l | s <- S.toList domSet, Just (_, l, _) <- [M.lookup s loopHeaderResults]]
       , let loopUB = M.unionsWith min [u | s <- S.toList domSet, Just (_, _, u) <- [M.lookup s loopHeaderResults]] ]
+    -- The word of a tagged Int the facts keep inside the small range is
+    -- that Int: its untagging is the same integer (true wherever both
+    -- exist). A big integer's word is a pointer, so the identity needs the
+    -- bounds, taken from the facts at the start of the untagging block.
+    untagFacts :: M.Map BId [Fact]
+    untagFacts = M.fromList
+      [ (bId b, fs')
+      | b <- fnBlocks fn
+      , let (fs, elb, eub) = M.findWithDefault ([], M.empty, M.empty) (bId b) blockFacts0
+      , let mentioned = S.fromList (concat [[x, y] | (x, y, _) <- fs])
+      , let fs' = concat
+              [ [(rv, rx, 0), (rx, rv, 0)]
+              | Instr (Just (v, TInt)) (OUntag x) <- bInstrs b
+              , let rv = resolve v
+              , let rx = resolve x
+              , rv /= rx
+              , S.member rx tagged
+              , S.member rx mentioned
+              , Just l <- [varLB elb eub fs rx], l >= lo
+              , Just u <- [varUB elb eub fs rx], u <= hi ]
+      , not (null fs') ]
+    blockFacts :: M.Map BId ([Fact], M.Map VId Integer, M.Map VId Integer)
+    blockFacts
+      | M.null untagFacts = blockFacts0
+      | otherwise = M.mapWithKey (\bid (fs, l, u) ->
+          (fs ++ concat [M.findWithDefault [] s untagFacts | s <- S.toList (M.findWithDefault S.empty bid doms)], l, u)) blockFacts0
     factsAt d = M.findWithDefault ([], M.empty, M.empty) d blockFacts
     -- a comparison holds by a difference walk, or by the two values' own
     -- ranges (a product or a sum of bounded values has a range and no walk:

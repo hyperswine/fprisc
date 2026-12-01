@@ -11,7 +11,7 @@
 -- tests/StringRead.hs checks them against the C header with static
 -- assertions. W32/builtin/manual profiles keep the C entry: the constants
 -- are only contracted for the managed 64-bit hosted/QOS targets.
-module Codegen.StringRead (StringRead (..), canRead, planLength, planElement, lowerRead) where
+module Codegen.StringRead (StringRead (..), canRead, planLength, planElement, lowerRead, stringTypeId, stringLengthOffset, lengthEntry) where
 
 import Codegen.IR
 import Codegen.Policy
@@ -42,6 +42,10 @@ planElement :: Policy -> Callee -> VId -> VId -> Maybe StringRead
 planElement policy callee str index
   | canRead policy callee "charAt" 2 = Just (StrCharAt callee str index)
   | otherwise = Nothing
+
+-- the C entry a length read falls back to
+lengthEntry :: CalleeKind
+lengthEntry = Foreign "fpr_g_strlen_call1"
 
 stringTypeId :: Int
 stringTypeId = 9000 -- T_STR (runtime/fpr.h)
