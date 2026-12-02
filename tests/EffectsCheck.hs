@@ -1161,5 +1161,54 @@ main = do
     ("sol ops dry-run returned mocked output without touching host disk, got: " ++ show out37)
     ("/virtual/ws/out.v:yosys-mock-ok" `isInfixOf` out37 && "|False" `isInfixOf` out37)
 
+  -- 38. Milestone 6 Slice 4: stage journals & `sol --resume` (skip completed stage, refuse on modified script)
+  let resumeStateDir = tmpDir </> "sol-state-resume"
+      resumeScript = tmpDir </> "sol_m6_resume.sol"
+      failFlag = tmpDir </> "fail_stage2.flag"
+      s1Count = tmpDir </> "resume_stage1.runs"
+      s1Out = tmpDir </> "resume_stage1.rtl"
+      s2Out = tmpDir </> "resume_stage2.netlist"
+      s3Out = tmpDir </> "resume_stage3.bit"
+      resumeEnv = ("SOL_STATE_DIR", resumeStateDir) : filter ((/= "SOL_STATE_DIR") . fst) baseEnv
+      runResume args' = readCreateProcessWithExitCode ((proc "./fpr" ("sol" : args')) {env = Just resumeEnv}) ""
+      resumeSrc =
+        unlines
+          [ "> stage \"Generate RTL\" {",
+            "    prev = readPathOr \"\" \"" ++ s1Count ++ "\";",
+            "    writePath \"" ++ s1Count ++ "\" \"{prev}1\";",
+            "    writePath \"" ++ s1Out ++ "\" \"rtl-v1\"",
+            "  }.",
+            "> stage \"Synthesis\" {",
+            "    if exists \"" ++ failFlag ++ "\" then error \"synth-boom\" else writePath \"" ++ s2Out ++ "\" \"netlist-v1\"",
+            "  }.",
+            "> stage \"Publish\" {",
+            "    writePath \"" ++ s3Out ++ "\" \"bit-v1\"",
+            "  }."
+          ]
+  writeFile resumeScript resumeSrc
+  writeFile failFlag "fail"
+  -- Run 1: Stage 1 commits, Stage 2 fails -> non-zero exit, journal retained
+  (ec38a, out38a, err38a) <- runResume [resumeScript]
+  expect ("stage-journal run 1 fails at stage 2: " ++ out38a ++ err38a) (ec38a /= ExitSuccess)
+  -- Run 2: Remove fail flag, resume -> skips Stage 1 (count stays "1"), completes Stages 2 & 3
+  (ecRm, _, _) <- readProcessWithExitCode "rm" ["-f", failFlag] ""
+  expect "removed fail flag" (ecRm == ExitSuccess)
+  (ec38b, out38b, err38b) <- runResume ["--resume", resumeScript]
+  expect ("sol --resume completes remaining stages: " ++ out38b ++ err38b) (ec38b == ExitSuccess)
+  expect ("sol --resume reports skipping Generate RTL, got: " ++ show err38b) ("skipping completed stage \"Generate RTL\"" `isInfixOf` err38b)
+  c1Runs <- readFile s1Count
+  c2Body <- readFile s2Out
+  c3Body <- readFile s3Out
+  expect ("Stage 1 ran exactly once across initial + resume, got: " ++ show c1Runs) (c1Runs == "1")
+  expect ("Stages 2 and 3 wrote expected outputs, got: " ++ show (c2Body, c3Body)) (c2Body == "netlist-v1" && c3Body == "bit-v1")
+  -- Run 3: Trigger failure again, modify script, verify --resume refuses stale checkpoint
+  writeFile failFlag "fail"
+  (ec38c, _, _) <- runResume [resumeScript]
+  expect "run 3 fails at stage 2" (ec38c /= ExitSuccess)
+  writeFile resumeScript (resumeSrc ++ "# modified\n")
+  (ec38d, out38d, err38d) <- runResume ["--resume", resumeScript]
+  expect ("sol --resume refuses modified script: " ++ out38d ++ err38d) (ec38d /= ExitSuccess)
+  expect ("sol --resume explains script changed, got: " ++ show err38d) ("script source changed" `isInfixOf` err38d)
+
   removeDirectoryRecursive tmpDir
-  putStrLn "EffectsCheck: all 37 test groups passed!"
+  putStrLn "EffectsCheck: all 38 test groups passed!"

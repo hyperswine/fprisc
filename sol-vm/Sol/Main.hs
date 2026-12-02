@@ -30,7 +30,7 @@ import qualified Data.ByteString.Lazy as BL
 import Data.Char (isSpace)
 import Data.Foldable (toList)
 import Data.IORef
-import Data.List (intercalate, isInfixOf, isPrefixOf)
+import Data.List (intercalate, isInfixOf, isPrefixOf, stripPrefix)
 import qualified Data.Map.Strict as M
 import Data.Maybe (isNothing)
 import qualified Data.Set as S
@@ -70,14 +70,15 @@ import Sol.VM hiding ()
 import qualified Sol.VM as VM
 import Sol.Width (widthReport)
 import Struct (erasePSig, expandStructs, sigTable, specialize, structTable)
-import System.Directory (getCurrentDirectory, getTemporaryDirectory)
+import System.Directory (canonicalizePath, createDirectoryIfMissing, doesFileExist, getCurrentDirectory, getTemporaryDirectory, removeFile)
 import System.Environment (getArgs, lookupEnv)
 import System.Exit (ExitCode (..), exitFailure, exitSuccess, exitWith)
-import System.FilePath (dropExtension, takeDirectory, takeExtension)
+import System.FilePath ((</>), dropExtension, takeDirectory, takeExtension)
 import System.IO (hPutStrLn, hSetEncoding, mkTextEncoding, stderr, stdin, stdout)
 import System.IO.Error (ioeGetErrorString, isUserError)
 import System.IO.Unsafe (unsafeInterleaveIO)
 import Text.Megaparsec (errorBundlePretty, parse)
+import Text.Read (readMaybe)
 
 main :: IO ()
 main = runScript `catch` ioFailure `catch` interrupted `catch` aborted
@@ -139,9 +140,9 @@ data SolMode = ModeRun | ModeAsm | ModeRequirements | ModeEffects | ModePlan | M
 runFileWith :: Editor.Report -> Bool -> [String] -> IO ()
 runFileWith report editor as = do
   configured <- maybe "guarded" id <$> lookupEnv "SOL_RETRY_POLICY"
-  (mode, traceTarget, retryPolicy, path, scriptArgs) <- case parseRetryPolicy configured >>= \policy -> parseSolArgs ModeRun Nothing policy as of
+  (mode, traceTarget, resumeMode, retryPolicy, path, scriptArgs) <- case parseRetryPolicy configured >>= \policy -> parseSolArgs ModeRun Nothing False policy as of
     Right options -> pure options
-    Left why -> diagnostic why >> exitFailure >> pure (ModeRun, Nothing, GuardedRetry, "", [])
+    Left why -> diagnostic why >> exitFailure >> pure (ModeRun, Nothing, False, GuardedRetry, "", [])
   case mode of
     ModeRequirements -> runEffectInspection report path formatRequirementsReport
     ModeEffects -> runEffectInspection report path formatEffectsReport
@@ -154,7 +155,7 @@ runFileWith report editor as = do
   let dumpAsm = mode == ModeAsm
       checkOnly = mode == ModeCheck
       tracing = not (isNothing traceTarget)
-  prepared <- phase "startup" $ do
+  (srcText, stageLabels, prepared) <- phase "startup" $ do
     src <- phase "source" (readFile path >>= evaluate . force)
     Editor.source report path src
     utops <- phase "parse" $ do
@@ -162,6 +163,7 @@ runFileWith report editor as = do
       case parsed of
         Left err -> Editor.problem report "parse" err Nothing >> diagnostic err >> exitFailure >> pure []
         Right (_, tops) -> pure tops
+    let stages = statementStageLabels utops
     seenRef <- newIORef M.empty
     trustRef <- newIORef S.empty
     stampsRef <- newIORef []
@@ -170,7 +172,7 @@ runFileWith report editor as = do
     isTrusted <- unsafeInterleaveIO (phaseIO "library-paths" trustedLibraryChecker)
     expanded <- phase "imports" $ expandUsesWith report 8 "" isTrusted trustRef seenRef stampsRef (takeExtension path) (takeDirectory path) utops
     stamps <- reverse <$> readIORef stampsRef
-    if editor || tracing then do
+    prep <- if editor || tracing then do
       trusted <- readIORef trustRef
       ptops <- preludeTops
       compileScriptWith report SliceNone Nothing path src ptops utops expanded trusted
@@ -178,6 +180,7 @@ runFileWith report editor as = do
       trusted <- readIORef trustRef
       ptops <- phase "prelude-parse" preludeTops
       compilePrepared path src ptops utops expanded trusted
+    pure (src, stages, prep)
   when editor exitSuccess
   when checkOnly $ do
     putStrLn ("sol --check: " ++ path ++ " OK")
@@ -216,9 +219,10 @@ runFileWith report editor as = do
   -- commit call); statements that already committed stay committed, and
   -- later statements do not run (docs/2026-11-26-SOL-PROGRESSIVE-COMMITS.md).
   unless dumpAsm $ do
-    r <- try (phase "execute" $ endLinksOnAbort $ runTxLoop retryPolicy (takeDirectory path) scriptArgs dataFile journalFile consTV shapeNames bprog prog jc cons runList rt 0) :: IO (Either IOException ())
+    (shouldSkip, onCommitted, onAllDone) <- prepareStageJournal path srcText stageLabels resumeMode
+    r <- try (phase "execute" $ endLinksOnAbort $ runTxLoopWithHooks shouldSkip onCommitted retryPolicy (takeDirectory path) scriptArgs dataFile journalFile consTV shapeNames bprog prog jc cons runList rt 0) :: IO (Either IOException ())
     case r of
-      Right () -> pure ()
+      Right () -> onAllDone
       Left e -> do
         let msg = if isUserError e then ioeGetErrorString e else show e
         hPutStrLn stderr (if "*** SOL PANIC" `isPrefixOf` msg then msg else "*** SOL PANIC: " ++ msg ++ " ***")
@@ -259,25 +263,97 @@ runEffectInspection report path formatter = do
   putStr (formatter path effRes topsExp)
   if null (effectDiagnostics effRes) then exitSuccess else exitFailure
 
-parseSolArgs :: SolMode -> Maybe (Maybe FilePath) -> RetryPolicy -> [String] -> Either String (SolMode, Maybe (Maybe FilePath), RetryPolicy, FilePath, [String])
-parseSolArgs _ tr policy ("--asm":rest) = parseSolArgs ModeAsm tr policy rest
-parseSolArgs _ tr policy ("--requirements":rest) = parseSolArgs ModeRequirements tr policy rest
-parseSolArgs _ tr policy ("--effects":rest) = parseSolArgs ModeEffects tr policy rest
-parseSolArgs _ tr policy ("--plan":rest) = parseSolArgs ModePlan tr policy rest
-parseSolArgs _ tr policy ("--check":rest) = parseSolArgs ModeCheck tr policy rest
-parseSolArgs mode _ policy ("--trace":rest) = parseSolArgs mode (Just Nothing) policy rest
-parseSolArgs mode _ policy (flag:rest) | "--trace=" `isPrefixOf` flag =
-  parseSolArgs mode (Just (Just (drop (length "--trace=") flag))) policy rest
-parseSolArgs mode tr policy ("--":path:rest) = Right (mode,tr,policy,path,rest)
-parseSolArgs mode tr _ (flag:rest) | "--retry-policy=" `isPrefixOf` flag =
-  parseRetryPolicy (drop (length "--retry-policy=") flag) >>= \policy -> parseSolArgs mode tr policy rest
-parseSolArgs mode tr policy (path:rest)
-  | not ("-" `isPrefixOf` path) = Right (mode,tr,policy,path,rest)
+statementStageLabels :: [STop] -> M.Map Int String
+statementStageLabels tops =
+  M.fromList
+    [ (i, lbl)
+      | (i, TEval e) <- zip [0 :: Int ..] [t | t@(TEval _) <- tops],
+        Just lbl <- [extractStageLabel e]
+    ]
+  where
+    extractStageLabel = \case
+      SMark _ x -> extractStageLabel x
+      SBlock [SBind m [] _] x | m == immediateMarker -> extractStageLabel x
+      SStage (SStrI [SegStr lbl]) _ -> Just lbl
+      SStage (SMark _ (SStrI [SegStr lbl])) _ -> Just lbl
+      _ -> Nothing
+
+hexDigest :: BS.ByteString -> IO String
+hexDigest bs = do
+  h <- Digest.hash bs
+  pure (concatMap (\w -> let x = showHex w "" in if length x < 2 then '0' : x else x) (BS.unpack h))
+
+stageJournalPath :: FilePath -> IO FilePath
+stageJournalPath scriptPath = do
+  canon <- canonicalizePath scriptPath `catch` \(_ :: IOException) -> pure scriptPath
+  dir <- (</> "stages") <$> stateDirectory
+  createDirectoryIfMissing True dir
+  key <- hexDigest (BL.toStrict (Bin.encode canon))
+  pure (dir </> (take 24 key ++ ".stagejournal"))
+
+prepareStageJournal :: FilePath -> String -> M.Map Int String -> Bool -> IO (Name -> IO Bool, Name -> IO (), IO ())
+prepareStageJournal path srcText stageLabels resumeMode
+  | M.null stageLabels && not resumeMode = pure (const (pure False), const (pure ()), pure ())
+  | otherwise = do
+      jPath <- stageJournalPath path
+      srcHash <- hexDigest (BL.toStrict (Bin.encode srcText))
+      doneSet <-
+        if resumeMode
+          then do
+            ex <- doesFileExist jPath
+            if not ex
+              then do
+                hPutStrLn stderr ("[sol --resume] no incomplete stage journal found for " ++ path ++ "; starting fresh")
+                writeFile jPath ("hash:" ++ srcHash ++ "\n")
+                pure S.empty
+              else do
+                ls <- lines <$> readFile jPath
+                let savedHash = case ls of (l : _) -> stripPrefix "hash:" l; [] -> Nothing
+                if savedHash /= Just srcHash
+                  then do
+                    hPutStrLn stderr ("[sol --resume] script source changed since last stage checkpoint for " ++ path ++ "; refusing to resume (re-run without --resume to start fresh)")
+                    exitFailure
+                  else do
+                    let done = S.fromList [idx | l <- drop 1 ls, Just rest <- [stripPrefix "done:" l], let (numS, _) = break (== ':') rest, Just idx <- [readMaybe numS]]
+                    pure done
+          else do
+            writeFile jPath ("hash:" ++ srcHash ++ "\n")
+            pure S.empty
+      let shouldSkip n = case statementIndex n of
+            Just idx | S.member idx doneSet -> do
+              let lbl = M.findWithDefault ("#" ++ show idx) idx stageLabels
+              hPutStrLn stderr ("[sol --resume] skipping completed stage \"" ++ lbl ++ "\"")
+              pure True
+            _ -> pure False
+          onCommitted n = case statementIndex n of
+            Just idx | Just lbl <- M.lookup idx stageLabels ->
+              appendFile jPath ("done:" ++ show idx ++ ":" ++ lbl ++ "\n")
+            _ -> pure ()
+          onAllDone = do
+            ex <- doesFileExist jPath
+            when ex (removeFile jPath `catch` \(_ :: IOException) -> pure ())
+      pure (shouldSkip, onCommitted, onAllDone)
+
+parseSolArgs :: SolMode -> Maybe (Maybe FilePath) -> Bool -> RetryPolicy -> [String] -> Either String (SolMode, Maybe (Maybe FilePath), Bool, RetryPolicy, FilePath, [String])
+parseSolArgs _ tr res policy ("--asm":rest) = parseSolArgs ModeAsm tr res policy rest
+parseSolArgs _ tr res policy ("--requirements":rest) = parseSolArgs ModeRequirements tr res policy rest
+parseSolArgs _ tr res policy ("--effects":rest) = parseSolArgs ModeEffects tr res policy rest
+parseSolArgs _ tr res policy ("--plan":rest) = parseSolArgs ModePlan tr res policy rest
+parseSolArgs _ tr res policy ("--check":rest) = parseSolArgs ModeCheck tr res policy rest
+parseSolArgs mode _ res policy ("--trace":rest) = parseSolArgs mode (Just Nothing) res policy rest
+parseSolArgs mode _ res policy (flag:rest) | "--trace=" `isPrefixOf` flag =
+  parseSolArgs mode (Just (Just (drop (length "--trace=") flag))) res policy rest
+parseSolArgs mode tr _ policy ("--resume":rest) = parseSolArgs mode tr True policy rest
+parseSolArgs mode tr res policy ("--":path:rest) = Right (mode,tr,res,policy,path,rest)
+parseSolArgs mode tr res _ (flag:rest) | "--retry-policy=" `isPrefixOf` flag =
+  parseRetryPolicy (drop (length "--retry-policy=") flag) >>= \policy -> parseSolArgs mode tr res policy rest
+parseSolArgs mode tr res policy (path:rest)
+  | not ("-" `isPrefixOf` path) = Right (mode,tr,res,policy,path,rest)
   | otherwise = Left ("unknown Sol option " ++ path ++ "; " ++ solUsage)
-parseSolArgs _ _ _ _ = Left solUsage
+parseSolArgs _ _ _ _ _ = Left solUsage
 
 solUsage :: String
-solUsage = "usage: sol [--asm] [--requirements] [--effects] [--plan] [--check] [--trace[=FILE]] [--retry-policy=guarded|legacy] <script.sol> [args] | -e <expr> [args] | --repl [args]"
+solUsage = "usage: sol [--asm] [--requirements] [--effects] [--plan] [--check] [--trace[=FILE]] [--resume] [--retry-policy=guarded|legacy] <script.sol> [args] | -e <expr> [args] | --repl [args]"
 
 solHelp :: String
 solHelp = unlines
@@ -288,6 +364,7 @@ solHelp = unlines
   , "--plan: inspect stages, transaction boundaries, providers, handlers, and performs without running."
   , "--check: run full static checking (effects, preconditions, types, safety, linearity) without running."
   , "--trace[=FILE]: record runtime stage, managed provider, perform/forward, and handler exit events (redacting secrets)."
+  , "--resume: resume an incomplete multi-stage workflow from its last committed stage checkpoint."
   , "Script arguments follow the script, without shell interpretation."
   , "-e / --eval <expr>: evaluate a Sol expression or snippet in one transaction."
   , "--repl: interactive session; one command, one transaction (Ctrl-D exits)."

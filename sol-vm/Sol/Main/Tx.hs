@@ -165,29 +165,35 @@ runTxAttempts cfg attempt = bracket newTx txCleanup $ \tx -> do
 -- A panic stops the run; statements already committed stay committed.
 -- (docs/2026-11-26-SOL-PROGRESSIVE-COMMITS.md)
 runTxLoop :: RetryPolicy -> FilePath -> [String] -> FilePath -> FilePath -> M.Map Name (Int, Int) -> M.Map Int [Name] -> BProg -> Prog -> Maybe JitCtx -> M.Map Name (Int, Int, Int) -> [Name] -> RtCounts -> Int -> IO ()
-runTxLoop retryPolicy base scriptArgs dataFile journalFile consTV shapeNames bprog core jc cons topNames _ attempt =
+runTxLoop = runTxLoopWithHooks (const (pure False)) (const (pure ()))
+
+runTxLoopWithHooks :: (Name -> IO Bool) -> (Name -> IO ()) -> RetryPolicy -> FilePath -> [String] -> FilePath -> FilePath -> M.Map Name (Int, Int) -> M.Map Int [Name] -> BProg -> Prog -> Maybe JitCtx -> M.Map Name (Int, Int, Int) -> [Name] -> RtCounts -> Int -> IO ()
+runTxLoopWithHooks shouldSkip onCommitted retryPolicy base scriptArgs dataFile journalFile consTV shapeNames bprog core jc cons topNames _ attempt =
   forM_ topNames $ \n -> do
-    let immediate = isImmediateStatement n
-    rt <- if immediate then newQuietRtCounts else newStrictRtCounts
-    runTxAttempts TxAttemptConfig
-      { txCfgRetryPolicy = retryPolicy,
-        txCfgMaxAttempts = if immediate then 1 else maxRetries,
-        txCfgBase = base,
-        txCfgScriptArgs = scriptArgs,
-        txCfgDataFile = dataFile,
-        txCfgJournalFile = journalFile,
-        txCfgConsTV = consTV,
-        txCfgShapeNames = shapeNames,
-        txCfgBProg = bprog,
-        txCfgCore = core,
-        txCfgJit = jc,
-        txCfgInitGpu = phaseIO "gpu-init" Gpu.initGPU,
-        txCfgCons = cons,
-        txCfgTopNames = [n],
-        txCfgRt = rt,
-        txCfgDumpTabStats = True,
-        txCfgAllowForceRetry = not immediate,
-        txCfgCommitOnExit = True,
-        txCfgExitOnFailure = True,
-        txCfgRetryNoun = if length topNames > 1 then "statement" else ""
-      } attempt
+    skip <- shouldSkip n
+    unless skip $ do
+      let immediate = isImmediateStatement n
+      rt <- if immediate then newQuietRtCounts else newStrictRtCounts
+      runTxAttempts TxAttemptConfig
+        { txCfgRetryPolicy = retryPolicy,
+          txCfgMaxAttempts = if immediate then 1 else maxRetries,
+          txCfgBase = base,
+          txCfgScriptArgs = scriptArgs,
+          txCfgDataFile = dataFile,
+          txCfgJournalFile = journalFile,
+          txCfgConsTV = consTV,
+          txCfgShapeNames = shapeNames,
+          txCfgBProg = bprog,
+          txCfgCore = core,
+          txCfgJit = jc,
+          txCfgInitGpu = phaseIO "gpu-init" Gpu.initGPU,
+          txCfgCons = cons,
+          txCfgTopNames = [n],
+          txCfgRt = rt,
+          txCfgDumpTabStats = True,
+          txCfgAllowForceRetry = not immediate,
+          txCfgCommitOnExit = True,
+          txCfgExitOnFailure = True,
+          txCfgRetryNoun = if length topNames > 1 then "statement" else ""
+        } attempt
+      onCommitted n
