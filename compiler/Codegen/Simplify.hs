@@ -365,6 +365,7 @@ dropPhantomLoopRegions prog =
         ONullary {} -> False
         OString {} -> False
         OBoxedFloat {} -> False
+        OBigInt {} -> False
         OReuse {} -> False -- overwrites a uniquely owned cell
         OAddress {} -> False
         OVectorView {} -> False
@@ -393,6 +394,8 @@ dropPhantomLoopRegions prog =
         OArithFits {} -> False
         OArithU {} -> False
         OBit {} -> False
+        OSarImm {} -> False
+        OShlImm {} -> False
         OShift {} -> False
         OCmp {} -> False
         OCmpVal {} -> False
@@ -884,6 +887,10 @@ foldConstantArith fn=fn {fnBlocks=snd (mapAccumL block next0 (fnBlocks fn))}
       Just (OTag u) | Just (OConstInt d)<-M.lookup u defs -> Just d
       _ -> Nothing
     small d=abs d<2^(28::Int)
+    -- 2^k for k in 1..62
+    power v=case M.lookup v defs of
+      Just (OConstInt d) -> lookup d [(2^j,j) | j<-[1..62::Int]]
+      _ -> Nothing
     compute op a b=case op of Add -> Just (a+b); Sub -> Just (a-b); Mul -> Just (a*b); _ -> Nothing
     known op x y=do
       a<-literal x; b<-literal y
@@ -895,6 +902,9 @@ foldConstantArith fn=fn {fnBlocks=snd (mapAccumL block next0 (fnBlocks fn))}
         (next+1,[Instr (Just (VId next,TInt)) (OConstInt r),Instr d (OTag (VId next))])
       Instr d@(Just (_,TInt)) (OArith op x y) | Just r<-known op x y -> (next,[Instr d (OConstInt r)])
       Instr d@(Just (_,TInt)) (OArithU op x y) | Just r<-known op x y -> (next,[Instr d (OConstInt r)])
+      -- an unchecked product by a power of two is a left shift
+      Instr d@(Just (_,TInt)) (OArithU Mul x y) | Just k<-power y -> (next,[Instr d (OShlImm x k)])
+                                                 | Just k<-power x -> (next,[Instr d (OShlImm y k)])
       _ -> (next,[i])
 
 -- raw loop-carried Ints, only where a header could carry one (a loop's

@@ -398,7 +398,7 @@ fmax _ b = b.
 
 # these four take a finite x with |x| < 2^52
 truncF : F64 -> F64 .
-truncF x = F64.ofInt (F64.toInt x).
+truncF x = case F64.toInt x of Some n -> F64.ofInt n | None -> x.
 floorF : F64 -> F64 .
 floorF x | truncF x > x = truncF x - 1.0.
 floorF x = truncF x.
@@ -409,7 +409,7 @@ ceilF x = truncF x.
 nearestF : F64 -> F64 .
 nearestF x | x - floorF x < 0.5 = floorF x.
 nearestF x | x - floorF x > 0.5 = floorF x + 1.0.
-nearestF x | band (F64.toInt (floorF x)) 1 == 0 = floorF x.
+nearestF x | band (case F64.toInt (floorF x) of Some n -> n | None -> 0) 1 == 0 = floorF x.
 nearestF x = floorF x + 1.0.
 
 # rounding to an integer keeps NaN, infinities, large values and the sign of zero
@@ -484,7 +484,7 @@ inRange (Ok v) = v.
 inRange (Err _) = zero64.
 
 intOfFloat : Bool -> ISz -> F64 -> Val .
-intOfFloat _ S32 x = VI32 (m32 (F64.toInt x)).
+intOfFloat _ S32 x = VI32 (m32 (case F64.toInt x of Some n -> n | None -> 0)).
 intOfFloat True S64 x = VI64 (I64.ofF64 x |> inRange).
 intOfFloat False S64 x = VI64 (I64.ofF64U x |> inRange).
 

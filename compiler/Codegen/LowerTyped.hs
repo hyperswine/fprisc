@@ -926,7 +926,7 @@ lowerVal cx env te = case view te of
   where
     int n
       | intFitsWidth (policyWidth (cxPolicy cx)) n = (\v -> (v, TInt)) <$> emit TInt (OConstInt n)
-      | otherwise = refuse ("the literal " ++ show n ++ " does not fit an Int")
+      | otherwise = (\v -> (v, TVal)) <$> emit TVal (OBigInt n)
     -- == and != are deep unless both sides are small TInt; orderings use OCmpVal when either side may be T_BIGINT
     compareWith o ra rb = do
       p <- case (o, snd ra, snd rb) of

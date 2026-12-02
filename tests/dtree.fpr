@@ -275,7 +275,7 @@ binGo col i n lo w nb acc = case i >= n of
 binPut : unsafe (Vector _) -> Int -> Int -> F64 -> F64 -> Int -> (Vector _) -> _ .
 binPut col i n lo w nb acc =
   (x, col2) = Vec.get i col;
-  binGo col2 (i + 1) n lo w nb (Vec.push (Int.min (nb - 1) (F64.toInt ((x - lo) / w))) acc).
+  binGo col2 (i + 1) n lo w nb (Vec.push (Int.min (nb - 1) (case F64.toInt ((x - lo) / w) of Some b -> b | None -> 0)) acc).
 
 # ---- prediction + accuracy --------------------------------------------------
 

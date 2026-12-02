@@ -184,6 +184,7 @@ data Op
   | ONullary Int Int -- :: TVal; the immortal object of a nullary constructor (typeid, variant)
   | OString String -- immortal byte-string object, same encoding as the source literal
   | OBoxedFloat Width Integer -- TVal: an immortal RV32 numeric leaf; IEEE width and unsigned bits (not an Int payload)
+  | OBigInt Integer -- TVal: an immortal big integer (T_BIGINT), a literal outside the small Int range
   | OMake Int Int [VId] -- allocate an immutable constructor with tagged fields
   | OMakeSpine VId [VId] -- private cell: raw variant ordinal, tagged payloads and tail
   | OReuse Int Int VId [VId] -- overwrite the fields of a constructor the program owns uniquely (Reuse.reuseFresh proved it), answer it; every field is evaluated before the first store
@@ -222,6 +223,8 @@ data Op
   | OArithFits ArithOp VId VId -- TInt TInt -> TPred: the exact result of a op b on two small Ints is a small Int (Div: and b /= 0); the raw-Int loop copies (Codegen.RawInts) branch on it before OArithU, and Codegen.Interval discharges it from the operands' bounds
   | OArithU ArithOp VId VId -- TInt TInt -> TInt, proven not to trap: no overflow check (Add/Sub: a difference-bound proof, Codegen.Interval; Div by a literal other than 0 and -1, and the Mul/Sub of a remainder by it: Simplify.foldDivisors), no zero test
   | OBit BitOp VId VId -- TInt TInt -> TInt: and, or, xor of the untagged values
+  | OSarImm VId Int -- TInt -> TInt: arithmetic shift right by 0..63, the floor of the quotient by 2^k
+  | OShlImm VId Int -- TInt -> TInt: shift left by 1..62, an unchecked product by 2^k (OArithU Mul proved not to overflow)
   | OBitVal BitOp VId VId -- TVal TVal -> TVal: exact Int band/bor/bxor (fast tagged path; slow path is bits.c, including T_BIGINT)
   | OShift ShiftOp VId VId -- TInt TInt -> TInt: value, count; the machine shift inside Lower.exactShift
   | OCmp CmpOp VId VId -- TInt TInt -> TPred
@@ -324,6 +327,7 @@ opEffect = \case
   ONullary _ _ -> Pure
   OString _ -> Pure
   OBoxedFloat _ _ -> Pure
+  OBigInt _ -> Pure
   OMakeSpine _ _ -> RuntimeCall
   OMake _ _ _ -> RuntimeCall
   OReuse _ _ _ _ -> Writes
@@ -356,6 +360,8 @@ opEffect = \case
   OArithU _ _ _ -> Pure -- proven: no zero divisor, no overflow
   OArithFits _ _ _ -> Pure
   OBit _ _ _ -> Pure
+  OSarImm _ _ -> Pure
+  OShlImm _ _ -> Pure
   OBitVal _ _ _ -> RuntimeCall -- slow path may allocate a T_BIGINT
   OShift _ _ _ -> MayTrap
   OCmp _ _ _ -> Pure
@@ -395,6 +401,7 @@ opUses = \case
   ONullary _ _ -> []
   OString _ -> []
   OBoxedFloat _ _ -> []
+  OBigInt _ -> []
   OMakeSpine v fs -> v:fs
   OMake _ _ fs -> fs
   OReuse _ _ r fs -> r : fs
@@ -427,6 +434,8 @@ opUses = \case
   OArithU _ a b -> [a, b]
   OArithFits _ a b -> [a, b]
   OBit _ a b -> [a, b]
+  OSarImm a _ -> [a]
+  OShlImm a _ -> [a]
   OBitVal _ a b -> [a, b]
   OShift _ a b -> [a, b]
   OCmp _ a b -> [a, b]
@@ -475,6 +484,7 @@ mapOpUses f = \case
   ONullary t v -> ONullary t v
   OString s -> OString s
   OBoxedFloat width bits -> OBoxedFloat width bits
+  OBigInt n -> OBigInt n
   OMakeSpine v fs -> OMakeSpine (f v) (map f fs)
   OMake t v fs -> OMake t v (map f fs)
   OReuse t v r fs -> OReuse t v (f r) (map f fs)
@@ -507,6 +517,8 @@ mapOpUses f = \case
   OArithU o a b -> OArithU o (f a) (f b)
   OArithFits o a b -> OArithFits o (f a) (f b)
   OBit o a b -> OBit o (f a) (f b)
+  OSarImm a k -> OSarImm (f a) k
+  OShlImm a k -> OShlImm (f a) k
   OBitVal o a b -> OBitVal o (f a) (f b)
   OShift o a b -> OShift o (f a) (f b)
   OCmp o a b -> OCmp o (f a) (f b)

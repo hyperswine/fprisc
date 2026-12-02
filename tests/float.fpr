@@ -47,6 +47,10 @@ addAll xs acc = case xs of Nil -> acc | x :: r -> addAll r (acc + x).
 
 swapF (a, b) = (b, a).
 
+# F64.toInt answers an Option (NaN and the infinities have no integer)
+whole : F64 -> Int .
+whole x = case F64.toInt x of Some n -> n | None -> 0.
+
 main =
   u0 = expect "lit+mul" (case half 3.0 == 1.5 of True -> 1 | False -> 0) 1;
   u1 = expect "hyp345" (case hyp 3.0 4.0 == 5.0 of True -> 1 | False -> 0) 1;
@@ -60,21 +64,22 @@ main =
   u5 = expect "nan-ne" (case nan == nan of True -> 0 | False -> 1) 1;
 
   # exact integer-valued floats accumulate exactly: 100000 * 0.5
-  u6 = expect "tco-sum" (F64.toInt (sumTo 0.0 100000)) 50000;
+  u6 = expect "tco-sum" (whole (sumTo 0.0 100000)) 50000;
 
   # conversions + F32 round-trip (0.5 is exact in both widths)
-  u7 = expect "conv" (F64.toInt (F64.ofInt 41) + F32.toInt (F32.ofInt 1)) 42;
+  u7 = expect "conv" (whole (F64.ofInt 41) + (case F32.toInt (F32.ofInt 1) of Some n -> n | None -> 0)) 42;
   u8 = expect "f32-rt" (case F64.ofF32 (F32.ofF64 0.5) == 0.5 of True -> 1 | False -> 0) 1;
 
   # wide float call: args 9/10 ride the argspill cells as raw bits
   w = wsum 1.0 1.0 1.0 1.0 1.0 1.0 1.0 1.0 1.0 1.0;
-  u9 = expect "wide-f" (F64.toInt w) 55;
+  u9 = expect "wide-f" (whole w) 55;
 
   # floats in structures: constructed, destructured, folded -- fine
   # (printing THEM would be the compile-time refusal, tested negatively below)
   (p, q) = swapF (1.5, 2.5);
-  ua = expect "tup-f" (F64.toInt (p * 2.0 + q * 4.0)) 11;
-  ub = expect "list-f" (F64.toInt (addAll [0.5, 1.5, 2.0] 0.0)) 4;
+  ua = expect "tup-f" (whole (p * 2.0 + q * 4.0)) 11;
+  ub = expect "list-f" (whole (addAll [0.5, 1.5, 2.0] 0.0)) 4;
+  uc = expect "nan-none" (case F64.toInt nan of None -> 1 | Some _ -> 0) 1;
 
   # a float function as a VALUE through the generic apply spine
   g = hyp;

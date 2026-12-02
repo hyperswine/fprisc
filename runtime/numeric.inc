@@ -143,27 +143,38 @@ static double fsqrt_(double x) {
 }
 V fpr_prim_fn_F64_x2esqrt(V a) { return bitsd(fsqrt_(dbits(a))); }
 V fpr_prim_fn_F64_x2eofInt(V a) { return bitsd(bi_to_double(a)); }
+/* Some value, as runtime/i32.c builds it for I32.ofInt */
+static V float_some(V value) {
+#if defined(FPR_BUILTIN_ARC) || defined(FPR_BUILTIN_RAW)
+  V r = fpr_builtin_alloc_adt(8 + sizeof(V), 1);
+#else
+  V r = fpr_alloc(8 + sizeof(V));
+#endif
+  ((hdr_t *)r)->tid = T_OPTION; ((hdr_t *)r)->var = 1;
+  FPR_FLD(r, 0) = value;
+  return r;
+}
 static V float_toInt(double d) {
-  /* Truncation toward zero, exact for every finite value
-   * (docs/2026-12-02-V1-INT-AND-ADDITIONS-AMENDMENT.md A7): a double past
-   * the machine range is a 53-bit integer times a power of two, so the
-   * answer is a big integer. NaN and the infinities have no integer. */
+  /* Truncation toward zero, exact for every finite value, as an Option
+   * (docs/2026-11-19-V1-CORE-SPEC.md §1.8; docs/2026-12-02-INT-EXACT-SURFACE.md):
+   * a double past the machine range is a 53-bit integer times a power of
+   * two, so the answer is a big integer. NaN and the infinities are None. */
   double machine_limit = (double)((uw)1 << (sizeof(uw) * 8 - 1));
   if (d >= -machine_limit && d < machine_limit) {
     sw n = (sw)d;
-    if (fits_int(n)) return TAG(n);
+    if (fits_int(n)) return float_some(TAG(n));
   }
   uint64_t bits;
   __builtin_memcpy(&bits, &d, sizeof bits);
   unsigned exponent = (unsigned)((bits >> 52) & 0x7ffu);
-  if (exponent == 0x7ffu) fpr_trap("float.toInt: not a finite number");
+  if (exponent == 0x7ffu) return V_NONE;
   /* here |d| >= 2^30, so the value is normal and has no fraction left
    * once the exponent passes 52; below that the shift drops the fraction */
   uint64_t mantissa = (bits & (((uint64_t)1 << 52) - 1u)) | ((uint64_t)1 << 52);
   int shift = (int)exponent - 1075;
   V magnitude = shift >= 0 ? fpr_int_shl(bi_from_u64(mantissa), TAG((sw)shift))
                            : bi_from_u64(mantissa >> (unsigned)(-shift));
-  return (bits >> 63) ? bi_sub(TAG(0), magnitude) : magnitude;
+  return float_some((bits >> 63) ? bi_sub(TAG(0), magnitude) : magnitude);
 }
 V fpr_prim_fn_F64_x2etoInt(V a) { return float_toInt(dbits(a)); }
 V fpr_prim_fn_F64_x2eofF32(V a) { return bitsd((double)fbits(a)); }

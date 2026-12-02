@@ -248,6 +248,12 @@ callFn width program name args = do
           y <- int env b
           when (o == Div && y == 0) (trap "division by zero")
           pure (Just (VInt (case o of Add -> x+y; Sub -> x-y; Mul -> x*y; Div -> x `div` y)))
+        OShlImm a k -> do
+          x <- int env a
+          pure (Just (VInt (x * 2 ^ k)))
+        OSarImm a k -> do
+          x <- int env a
+          pure (Just (VInt (x `div` 2 ^ k)))
         OBit o a b -> do
           x <- int env a
           y <- int env b
@@ -277,6 +283,7 @@ callFn width program name args = do
           pure (Just (VPred ((x == y) == eq)))
         OBits _ -> stuck "a raw-bits constant (an F64 literal): the evaluator models no floats"
         OBoxedFloat _ _ -> stuck "a boxed float constant: the evaluator models no floats"
+        OBigInt n -> pure (Just (VVal (RInt n)))
         OFloatBin _ _ _ -> stuck "an inline F64 operation: the evaluator models no floats (F64 values come from C entries it does not model either)"
         OFloatOfInt _ -> stuck "an inline Int to F64 conversion: the evaluator models no floats"
         OI64Arith _ _ _ -> stuck "an inline I64 operation: the evaluator models no I64 boxes (their bits come from C entries it does not model either)"

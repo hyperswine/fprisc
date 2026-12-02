@@ -59,7 +59,8 @@ data Sel = Sel
     selItems :: [Item], -- reversed
     selManaged :: S.Set VReg, -- virtual registers that hold tagged words
     selNullaries :: S.Set (Int, Int),
-    selStrings :: S.Set String -- the string literals the function names
+    selStrings :: S.Set String, -- the string literals the function names
+    selBigInts :: S.Set Integer -- the big-integer literals it names
   }
 
 type Se = StateT Sel (Either String)
@@ -229,7 +230,7 @@ computeSelectFacts fn = SelectFacts uses params consts tagSrc tagOnlyConsts lazy
 -- Shared 64-bit selection driver: validates policy, prepares initial Sel state
 -- and SelectFacts, pairs each block with its fallthrough successor, and runs
 -- the target's block selector.
-runSelect :: String -> Policy -> Fn -> (SelectFacts -> [(Block, Maybe BId)] -> Se ()) -> Either String (SFn, S.Set VReg, S.Set (Int, Int), S.Set String)
+runSelect :: String -> Policy -> Fn -> (SelectFacts -> [(Block, Maybe BId)] -> Se ()) -> Either String (SFn, S.Set VReg, S.Set (Int, Int), S.Set String, S.Set Integer)
 runSelect tag policy fn body = do
   validatePolicy policy
   when (polProfile policy `elem` [Builtin, Builtin32, BuiltinArc]) (Left "builtin native lowering requires RISC-V")
@@ -238,12 +239,12 @@ runSelect tag policy fn body = do
       tyMap = M.fromList (concatMap blockDefs (fnBlocks fn))
       managed0 = S.fromList [vreg v | (v, TVal) <- M.toList tyMap]
       params = [vreg v | (v, _) <- bParams (entryBlock tag fn)]
-      st0 = Sel maxV 0 [] managed0 S.empty S.empty
+      st0 = Sel maxV 0 [] managed0 S.empty S.empty S.empty
       facts = computeSelectFacts fn
       following = zip (fnBlocks fn) (map (Just . bId) (drop 1 (fnBlocks fn)) ++ [Nothing])
   when (length params > arityCeiling) (Left ("arity above " ++ show arityCeiling))
   (_, st) <- runStateT (body facts following) st0
-  pure (SFn (fnName fn) params (reverse (selItems st)), selManaged st, selNullaries st, selStrings st)
+  pure (SFn (fnName fn) params (reverse (selItems st)), selManaged st, selNullaries st, selStrings st, selBigInts st)
 
 -- Validate the entry/tick prefix of a block and emit the corresponding
 -- entry or mid-function tick pseudos, returning the remaining body instructions.

@@ -89,7 +89,7 @@ label :: BId -> Label
 label (BId n) = Label ("b" ++ show n)
 
 -- A function-local builder. Every temporary is an ordinary selected value.
-data Sel = Sel { nextV :: Int, nextL :: Int, items :: [Item], nulls :: S.Set (Int, Int), strings :: S.Set String, boxedFloats :: S.Set (Width,Integer) }
+data Sel = Sel { nextV :: Int, nextL :: Int, items :: [Item], nulls :: S.Set (Int, Int), strings :: S.Set String, boxedFloats :: S.Set (Width,Integer), bigInts :: S.Set Integer }
 type S = StateT Sel (Either String)
 emit :: SInstr -> S ()
 emit i = modify (\s -> s {items = I i : items s})
@@ -264,7 +264,7 @@ select cfg fn = do
       start = 1 + maximum (0 : [n | (VId n,_) <- defs])
   when (length params > arityCeiling) (Left ("arity above " ++ show arityCeiling))
   unless (all ((`elem` [TVal,TInt,TPred,TAddr]) . snd) defs) (Left "RV64: a raw or float-register value is not legalized")
-  (_, st) <- runStateT (mapM_ block (fnBlocks fn)) (Sel start 0 [] S.empty S.empty S.empty)
+  (_, st) <- runStateT (mapM_ block (fnBlocks fn)) (Sel start 0 [] S.empty S.empty S.empty S.empty)
   pure (SFn (fnName fn) params (reverse (items st)), managed, st)
   where
     w = toInteger (wordBytes cfg)
@@ -431,6 +431,7 @@ select cfg fn = do
           modify (\s -> s {nulls = S.insert (t,v) (nulls s)})
           address d (StaticObject (".Lnul_" ++ show t ++ "_" ++ show v))
       OString s -> modify (\st -> st {strings = S.insert s (strings st)}) >> address d (StaticObject (stringLabel s))
+      OBigInt n -> modify (\st -> st {bigInts = S.insert n (bigInts st)}) >> address d (StaticObject (bigIntLabel n))
       OBoxedFloat width bits -> do
         unless (cfgWidth cfg == W32) (lift (Left "boxed float constants require RV32"))
         modify (\st -> st {boxedFloats = S.insert (width,bits) (boxedFloats st)})
@@ -440,6 +441,8 @@ select cfg fn = do
       OTag v | Just n <- M.lookup v consts -> li d (2 * n + 1)
       OTag v -> do t <- fresh; ri R.ShiftLeftImmediate t (vreg v) 1; ri R.OrImmediate d t 1
       OUntag v -> ri R.ShiftRightArithmeticImmediate d (vreg v) 1
+      OSarImm v k -> ri R.ShiftRightArithmeticImmediate d (vreg v) (toInteger k)
+      OShlImm v k -> ri R.ShiftLeftImmediate d (vreg v) (toInteger k)
       ONot v -> ri R.XorImmediate d (vreg v) 1
       OIsInt v -> ri R.AndImmediate d (vreg v) 1
       OTruth v -> ri R.ShiftRightArithmeticImmediate d (vreg v) 8
@@ -864,7 +867,7 @@ emitFnRVWithSymbols symbols cfg fn = do
   let stack = Stack.selectedFrame Stack.LinkRegister ly (CodeSymbol (functionSymbol name))
         (["interposable-entry:"++functionSymbol name | visibilityFor (cfgWeak cfg) symbols name == WeakSymbol]
           ++ ["segmented-stack-reservation" | large]) body
-  pure (NativeFn name (header ++ map ("    " ++) prologue ++ concatMap snd rendered ++ refillCode ++ [reportLine name report, ""]) report stack (S.toList (nulls st)) (S.toList (strings st)) (S.toList (boxedFloats st)) (usesTick body) (usesBump body))
+  pure (NativeFn name (header ++ map ("    " ++) prologue ++ concatMap snd rendered ++ refillCode ++ [reportLine name report, ""]) report stack (S.toList (nulls st)) (S.toList (strings st)) (S.toList (boxedFloats st)) (S.toList (bigInts st)) (usesTick body) (usesBump body))
   where
     token _ (ILabel (Label l),_) = [TLabel l]
     token pools (I i,ls) = [TIns (instructionCost ls + (case bumpRefill pools i of Just _ -> 7; Nothing -> 0))

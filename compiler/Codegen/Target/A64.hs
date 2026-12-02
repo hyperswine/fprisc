@@ -237,7 +237,7 @@ computeA64Imms fn = A64Imms immediates bitImms immediateOnly
         all (immUse v) users
       ]
 
-select :: A64Config -> Fn -> Either String (SFn, S.Set VReg, S.Set (Int, Int), S.Set String)
+select :: A64Config -> Fn -> Either String (SFn, S.Set VReg, S.Set (Int, Int), S.Set String, S.Set Integer)
 select cfg fn =
   let imms = computeA64Imms fn
    in runSelect "a64" (cfgPolicy cfg) fn $ \facts following ->
@@ -536,6 +536,9 @@ selectInstrK cfg immediates bitImms small (Instr d op) = case op of
   OString text -> def $ \rd -> do
     modify (\st -> st {selStrings = S.insert text (selStrings st)})
     emitI (la rd (StaticObject (stringLabel text)))
+  OBigInt n -> def $ \rd -> do
+    modify (\st -> st {selBigInts = S.insert n (selBigInts st)})
+    emitI (la rd (StaticObject (bigIntLabel n)))
   OMake tid variant fields -> makeCell tid (Left variant) fields
   OMakeSpine ordinal fields
     | polProfile (cfgPolicy cfg)==HostedBase -> makeCell storedListTid (Right ordinal) fields
@@ -569,6 +572,8 @@ selectInstrK cfg immediates bitImms small (Instr d op) = case op of
     emitI (rri A.ShiftLeftImmediate t (vreg v) 1)
     emitI (rri A.OrImmediate r t 1)
   OUntag v -> def (\r -> emitI (rri A.ShiftRightArithmeticImmediate r (vreg v) 1))
+  OSarImm v k -> def (\r -> emitI (rri A.ShiftRightArithmeticImmediate r (vreg v) (toInteger k)))
+  OShlImm v k -> def (\r -> emitI (rri A.ShiftLeftImmediate r (vreg v) (toInteger k)))
   OBoolOf p -> def $ \r -> do
     sh <- freshV False
     emitI (rri A.ShiftLeftImmediate sh (vreg p) 8)
@@ -1273,7 +1278,7 @@ emitFnA64 cfg = emitFnA64WithSymbols (publicSymbols (cfgExports cfg)) cfg
 
 emitFnA64WithSymbols :: SymbolPolicy -> A64Config -> Fn -> Either String NativeFn
 emitFnA64WithSymbols symbols cfg fn = do
-  (sel0, managed, nulls, strs) <- select cfg fn
+  (sel0, managed, nulls, strs, bigs) <- select cfg fn
   let pooled = if polProfile (cfgPolicy cfg) == QosApp || not (tuneFpPool (cfgTune cfg)) then sel0 else floatPool sel0
       fpValues = S.fromList [v | I i <- sfBody pooled, OV v (Any FPR) <- siDefs i ++ siUses i]
       poolManaged = S.difference managed fpValues
@@ -1343,4 +1348,4 @@ emitFnA64WithSymbols symbols cfg fn = do
   let stack = Stack.selectedFrame Stack.LinkRegister ly (CodeSymbol (functionSymbol name))
         (["interposable-entry:"++functionSymbol name | visibilityFor (cfgWeak cfg) symbols name == WeakSymbol]
           ++ ["segmented-stack-reservation" | large] ++ ["darwin-tlv-boundary" | cfgHart cfg == HartTlvMachO]) body
-  pure (NativeFn name lines' report stack (S.toList nulls) (S.toList strs) [] (usesTick allocatedBody) (usesBump allocatedBody))
+  pure (NativeFn name lines' report stack (S.toList nulls) (S.toList strs) [] (S.toList bigs) (usesTick allocatedBody) (usesBump allocatedBody))

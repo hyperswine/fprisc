@@ -228,7 +228,7 @@ builtinEnv =
       ("F64.atan2", mono (TFn tF64 (TFn tF64 tF64))),
       ("F64.pow", mono (TFn tF64 (TFn tF64 tF64))),
       ("F64.ofInt", mono (TFn tInt tF64)),
-      ("F64.toInt", mono (TFn tF64 tInt)),
+      ("F64.toInt", mono (TFn tF64 (tcon "Option" [tInt]))),
       ("F64.ofF32", mono (TFn tF32 tF64)),
       ("F64.str", mono (TFn tF64 tStr)),
       ("F32.sqrt", mono (TFn tF32 tF32)),
@@ -244,7 +244,7 @@ builtinEnv =
       ("F32.atan2", mono (TFn tF32 (TFn tF32 tF32))),
       ("F32.pow", mono (TFn tF32 (TFn tF32 tF32))),
       ("F32.ofInt", mono (TFn tInt tF32)),
-      ("F32.toInt", mono (TFn tF32 tInt)),
+      ("F32.toInt", mono (TFn tF32 (tcon "Option" [tInt]))),
       ("F32.ofF64", mono (TFn tF64 tF32)),
       ("F32.str", mono (TFn tF32 tStr)),
       -- I32: exact wrapping 32-bit arithmetic. Distinct from Int even

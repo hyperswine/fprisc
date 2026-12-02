@@ -20,6 +20,8 @@ boolProg =
   "both a b = a and b.\n" +
   "loop : unsafe Int -> Int -> Int -> Int .\n" +
   "loop i n acc = if n == 0 then acc else loop (i - 1) (n - 1) (if both (isSmall i) (isSmall (i / 3)) then acc + 1 else acc).\n" +
+  "whole : F64 -> Int .\n" +
+  "whole x = case F64.toInt x of Some n -> n | None -> 0.\n" +
   "big : Unit -> Int .\n" +
   "big u = 4611686018427387903.\n" +
   "main : unsafe Unit -> Unit .\n" +
@@ -34,14 +36,16 @@ floatProg =
   "loop acc n = if n == 0 then acc else loop (acc * 0.5 + F64.ofInt (band n 7)) (n - 1).\n" +
   "sumTo : unsafe F64 -> Int -> Int -> F64 .\n" +
   "sumTo acc i n = if n == 0 then acc else sumTo (acc + F64.ofInt i) (i - 1) (n - 1).\n" +
+  "whole : F64 -> Int .\n" +
+  "whole x = case F64.toInt x of Some n -> n | None -> 0.\n" +
   "big : Unit -> Int .\n" +
   "big u = 4611686018427387903.\n" +
   "main : unsafe Unit -> Unit .\n" +
   "main u =\n" +
   "  b = big Unit;\n" +
-  "  _ = print (F64.toInt (loop 0.0 1000000));\n" +
-  "  _ = print (F64.toInt (sumTo 0.0 1000 10));\n" +
-  "  print (F64.toInt (sumTo 0.0 (b + 5) 10 * 0.0625) / 1000000000).\n".
+  "  _ = print (whole (loop 0.0 1000000));\n" +
+  "  _ = print (whole (sumTo 0.0 1000 10));\n" +
+  "  print (whole (sumTo 0.0 (b + 5) 10 * 0.0625) / 1000000000).\n".
 floatWant = "3\n9955\n2882303761\n".
 marker = "typed-ir: | fn ".
 fnName l = rest = Str.slice l (Str.len marker) (Str.len l); i = Str.find 32 rest;

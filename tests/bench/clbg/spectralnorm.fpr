@@ -45,7 +45,7 @@ digits9 n f acc = if n <= 0 then acc else digits9 (n - 1) (f / 10) (strcat (chr 
 
 fmt9 : F64 -> String .
 fmt9 x =
-  r = F64.toInt (x * 1000000000.0 + 0.5);
+  r = case F64.toInt (x * 1000000000.0 + 0.5) of Some v -> v | None -> 0;
   "{r / 1000000000}.{digits9 9 (r % 1000000000) ""}".
 
 main =

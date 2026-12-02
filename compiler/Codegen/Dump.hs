@@ -27,6 +27,7 @@ dumpFn fn =
       ONullary t v -> "nullary " ++ show t ++ " " ++ show v
       OString s -> "string " ++ show s
       OBoxedFloat width bits -> "boxed-float" ++ show (widthBits width) ++ " " ++ show bits
+      OBigInt n -> "bigint " ++ show n
       OMake t c fs -> "make " ++ show t ++ ":" ++ show c ++ args fs
       OMakeSpine v fs -> "make-spine " ++ value v ++ args fs
       OReuse t c r fs -> "reuse " ++ value r ++ " as " ++ show t ++ ":" ++ show c ++ args fs
@@ -59,6 +60,8 @@ dumpFn fn =
       OArithU o a b -> "arith! " ++ arithSymbol o ++ " " ++ value a ++ ", " ++ value b
       OArithFits o a b -> "fits " ++ arithSymbol o ++ " " ++ value a ++ ", " ++ value b
       OBit o a b -> "bit " ++ bitName o ++ " " ++ value a ++ ", " ++ value b
+      OSarImm a k -> "sar " ++ value a ++ ", " ++ show k
+      OShlImm a k -> "shl " ++ value a ++ ", " ++ show k
       OBitVal o a b -> "bitval " ++ bitName o ++ " " ++ value a ++ ", " ++ value b
       OShift o a b -> "shift " ++ shiftName o ++ " " ++ value a ++ ", " ++ value b
       OCmp o a b -> "cmp " ++ cmpSymbol o ++ " " ++ value a ++ ", " ++ value b

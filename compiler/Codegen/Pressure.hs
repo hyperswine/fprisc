@@ -43,7 +43,7 @@ data Pressure = Pressure
 clobbersRegisters :: Bool -> Op -> Bool
 clobbersRegisters inlineFloats = \case
   OConstInt {} -> False; OHartCell {} -> False; ORegionRoom {} -> False
-  ONullary {} -> False; OString {} -> False; OBoxedFloat {} -> False
+  ONullary {} -> False; OString {} -> False; OBoxedFloat {} -> False; OBigInt {} -> False
   OAddress {} -> False; OVectorView {} -> False; OIndex {} -> False; OIndexByte {} -> False; OLoad {} -> False; OLoadByte {} -> False
   OStore {} -> False; OSetField {} -> False; OField {} -> False; OTag {} -> False; OUntag {} -> False
   OBoolOf {} -> False; OTruth {} -> False; ONot {} -> False; OIsInt {} -> False

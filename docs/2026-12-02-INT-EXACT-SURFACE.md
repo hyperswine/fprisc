@@ -8,15 +8,12 @@
 A decimal literal has any size. The lexer no longer refuses one past
 `4611686018427387903` (`compiler/Frontend/Lexer.hs`).
 
-A literal past the small range is built where it is lowered
-(`compiler/Codegen/Lower.hs`): high part times a small base plus low part, by
-the exact `*` and `+`. So it is a big integer made each time the expression
-runs, and a unit that may not promote refuses it as it refuses any promotion.
-A literal pattern of that size compares by value. On RV32 the same rule
-applies past the 31-bit range.
-
-Not done: a static big-integer constant, built once. A large literal in a
-loop allocates on every pass.
+A literal past the small range is an immortal big-integer object in the
+unit's data, made once (`OBigInt` in `Codegen.IR`, emitted by
+`Codegen.Target.Common.bigIntObject` as runtime/fpr.h's `bigint_t`: type
+9009, sign, limb count, 64-bit limbs; a 32-bit word pads before the limbs).
+All three backends load it by label, as they do a string literal. A literal
+pattern of that size compares by value.
 
 ## Shifts
 
@@ -34,6 +31,28 @@ loop allocates on every pass.
   the machine shift. Everything else calls the C entry.
 - **Sol** has the same meaning (`sol-vm/Sol/Hal.hs`).
 
+With a literal count, which is how std and QOS write their shifts, the
+generated code is as short as before:
+
+- **To the left** by `k`, it is the exact product by the constant `2^k`, so
+  the range pass and the raw-Int loop copies read it, and an unchecked
+  product by a power of two becomes one left shift by an immediate
+  (`OShlImm`, in the pass `fold-constant-arithmetic`).
+- **To the right** by `k`, the floor of the quotient by `2^k` is the
+  arithmetic shift, so a small value needs no sign test. A raw operand stays
+  raw (`OSarImm`); a tagged one is tested for being small, untagged, shifted
+  and tagged.
+
+Measured on an M4 (best of five, the same output):
+
+| Workload | Before (572ebb32) | Now |
+|---|---|---|
+| bit mixing, 3 shifts a step, 3e8 steps | 0.44 s | 0.36 s |
+| `std/digest` SHA-256, 2e5 digests | 0.98 s | 0.96 s |
+
+The first version of this change, with the shifts on the general exact
+path, was 25% slower on both.
+
 What changed for existing programs:
 
 | Case | Before | Now |
@@ -46,21 +65,25 @@ What changed for existing programs:
 A program that relied on a left shift dropping bits, or on a right shift of a
 negative value being logical, changes its answers. std's users were read:
 `std/digest` masks to 32 bits before it shifts, and `std/hashmap` takes four
-bits at a shift of at most 60, where both shifts agree.
-
-The result of a shift is now a tagged value, where it was a raw word. A
-`band` of it takes the tagged path. Not measured.
+bits at a shift of at most 60, where both shifts agree. QOS's users are in
+`programs/mods/fprlive.fpr` and agree for the same reasons.
 
 ## Float to `Int`
 
-`F64.toInt` and `F32.toInt` truncate toward zero and are exact for every
-finite value (`runtime/numeric.inc`): `F64.toInt 1.0e30` is
-`1000000000000000019884624838656`. NaN and the infinities stop the program
-with `float.toInt: not a finite number`. Sol was already exact; its message
-now matches.
+`F64.toInt` and `F32.toInt` truncate toward zero, are exact for every finite
+value, and answer an `Option`, as §1.8 of the core spec says
+(`runtime/numeric.inc`): `F64.toInt 1.0e30` is
+`Some 1000000000000000019884624838656`, and NaN and the infinities are
+`None`. Sol is the same. `std/math`'s `truncate`, `floor`, `ceiling` and
+`round` answer an `Option` too.
 
-Not done: §1.8 of the core spec gives this conversion an `Option` result. The
-signature is unchanged, and the non-finite cases are a trap.
+Callers changed: the float tests, the two Benchmarks Game programs, the
+`dtree` and `parmap` tests, `loopcalls`, `extbase`, the raw-Int and layout
+Sol checks, and the WebAssembly interpreter example. Outside this tree:
+`terra-ii/training/fullmcts.fpr` and a QOS evidence file under `docs/` call
+`F64.toInt` and will need a `case` when they next build against this
+compiler. The program files under `docs/perf/` are measurement records and
+were left as written.
 
 ## `parseInt`
 
@@ -85,11 +108,21 @@ else stops the program with `parseInt: not an integer: "..."`.
   prelude's `wireInt` still refuses a value past 63 bits, on purpose: it
   reads untrusted wire input.
 
-No signature and no caller changed. One caller relied on the lenient parse:
+No signature changed. One caller here relied on the lenient parse:
 `examples/printer-dashboard/care.fpr` parsed a row's id before testing that
-it was digits; it now tests first. QOS's 53 uses were not read; a QOS caller
-that passes text which is not a number will stop where it used to get a
-partial answer, at QOS's next pin move.
+it was digits; it now tests first.
+
+QOS's native callers were read (its Sol scripts already had this meaning).
+The editor, the terminal, the Spectre boot shell, the Files service's stats
+reader and the Qlog memory test parse a number that more text may follow, or
+text that may not be a number; each now reads the leading digits explicitly
+(`leadInt`), which gives the same answers under both meanings, so QOS works
+with the compiler it pins today and with this one. Two hash-pinned QOS
+modules, `std/fs` and `std/storageprotocol`, parse a generation number from
+a frame QOS's own storage server writes and check it by printing it back;
+editing them changes their identity for every module that pins them, so they
+were left until those modules are next committed. A malformed frame there
+now stops the program instead of being reported.
 
 Why not `Option`: Sol's `parseInt` already stopped the program, the checked
 parses already answer a `Result`, and about 200 callers across three
@@ -107,5 +140,7 @@ repositories would have changed.
   range lowers and evaluates on RV32, where it was refused.
 - Every native answer in the conformance case was compared with Python's
   integers by hand.
+- The big-integer object was checked in the A64 assembly and the RV32
+  assembly, and the x86-64 and RV64 output assembles.
 
-`codegenRev` is 267.
+`codegenRev` is 268.

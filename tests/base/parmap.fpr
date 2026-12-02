@@ -55,7 +55,7 @@ main =
   _ = reduceCases 1027;
   _ = sizes [0,1,127,255,256,513,1027];
   floats = V.parMap (fn i -> {p={x=F64.ofInt i,y=1.5}, k=i}) (Vec.iota 513);
-  values = Vec.toList (V.parMap (fn r -> F64.toInt (r.p.x + r.p.y)) floats);
+  values = Vec.toList (V.parMap (fn r -> case F64.toInt (r.p.x + r.p.y) of Some n -> n | None -> 0) floats);
   _ = check (values == L.map (fn i -> i + 1) (L.range 0 512)) "float layouts";
   names = V.parMap (fn x -> "row-{x}") (Vec.iota 513);
   _ = check (Vec.toList names == L.map (fn x -> "row-{x}") (L.range 0 512)) "boxed result lifetime";

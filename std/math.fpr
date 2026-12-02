@@ -5,7 +5,8 @@
 #
 # Int functions are exact.  The rest are F64 (write literals with a point:
 # `2.0`), over the runtime's primitives; `Math.toFloat` / `Math.truncate`
-# cross between the two.  Nothing here panics: `sqrt` of a negative or `log`
+# cross between the two (`truncate`, `floor`, `ceiling` and `round` answer an
+# Option: NaN and the infinities have no integer).  Nothing here panics: `sqrt` of a negative or `log`
 # of zero answer what IEEE 754 says (NaN, -inf), and `isFinite` asks.
 
 # ---- Int ---------------------------------------------------------------------------
@@ -97,23 +98,23 @@ e = 2.718281828459045.
 toFloat : Int -> F64 .
 toFloat n = F64.ofInt n.
 
-# toward zero
-truncate : F64 -> Int .
+# toward zero; None for NaN and the infinities, which have no integer
+truncate : F64 -> Option Int .
 truncate x = F64.toInt x.
 
-floor : F64 -> Int .
-floor x =
-  t = F64.toInt x;
-  if F64.ofInt t > x then t - 1 else t.
+floor : F64 -> Option Int .
+floor x = case F64.toInt x of
+    None -> None
+  | Some t -> Some (if F64.ofInt t > x then t - 1 else t).
 
-ceiling : F64 -> Int .
-ceiling x =
-  t = F64.toInt x;
-  if F64.ofInt t < x then t + 1 else t.
+ceiling : F64 -> Option Int .
+ceiling x = case F64.toInt x of
+    None -> None
+  | Some t -> Some (if F64.ofInt t < x then t + 1 else t).
 
 # halves away from zero
-round : F64 -> Int .
-round x | x < 0.0 = 0 - floor (0.5 - x).
+round : F64 -> Option Int .
+round x | x < 0.0 = case floor (0.5 - x) of None -> None | Some t -> Some (0 - t).
 round x = floor (x + 0.5).
 
 sqrt : F64 -> F64 .

@@ -35,7 +35,7 @@ import Codegen.Policy (Profile (..), StackPolicy(..), Policy (..), m2Policy, pol
 import qualified Codegen.Target.X64 as X64
 import qualified Codegen.Target.RV as RV
 import Codegen.Target.A64 (A64Config (..), HartAccess, NativeFn (..), ObjectFormat (..), emitFnA64WithSymbols)
-import Codegen.Target.Common (rodataDirective, stringLabel, stringObjectWidth, boxedFloatObject)
+import Codegen.Target.Common (rodataDirective, stringLabel, stringObjectWidth, boxedFloatObject, bigIntObject)
 import Codegen.Bounds (Report (..))
 import qualified Codegen.Stack as Stack
 import Codegen.Verify (verifyProgramWidth, simdExprOk)
@@ -58,7 +58,7 @@ import Core.Opt.ProductParameters
 -- bump on ANY change to emitted code: it keys the build/units cache
 -- (a unit's content hash names its SOURCE, not its compilation)
 codegenRev :: Int
-codegenRev = 267 -- exact shifts (Lower.exactShift) and literals of any size; 266: String lengths as facts (one value per String, dead length fragments dropped); 265: assumptions read as range facts; bounded exact Int operations on raw words (264: small literal + - * folded in the IR)
+codegenRev = 268 -- big-integer literals as static objects (OBigInt), right shift by a literal as one arithmetic shift (OSarImm), F64.toInt answers an Option; 267: exact shifts and literals of any size; 266: String lengths as facts (one value per String, dead length fragments dropped); 265: assumptions read as range facts; bounded exact Int operations on raw words (264: small literal + - * folded in the IR)
 -- 253 merge of main's raw I64 locals (251) into the x64 closure fast path (252).
 -- 220 Forward range/map fusion.
 -- 219 -- QOS app images take the receive-loop form; slot-carried small messages (218: weighted ticks: a tick charges the worst-case instruction count of the code it covers 217: early IR loops and String-scan versioning (several strings) by default; raw loop-carried Ints (216: A64 compare-and-branch, one-word String guard))
@@ -533,6 +533,7 @@ emitTypedProductProgramWithImports typed placed reference products checked impor
       allFns = M.elems nativeFns ++ kernels
       strings = M.elems (M.fromList [(stringLabel str,str) | nf <- allFns,str <- nfStrings nf])
       floats = S.toList (S.fromList (concatMap nfBoxedFloats allFns))
+      bigInts = S.toList (S.fromList (concatMap nfBigInts allFns))
       format = case nmBackend nm of Just (DirectA64 fmt _) -> fmt; Just (DirectX64 fmt) -> fmt; _ -> ELF
       stackBounds = Stack.analyse (map nfStack allFns)
       stackLines = if not (tgtStackReport tgt) then [] else [Stack.reportLine f b | nf <- allFns, let f = nfStack nf,
@@ -568,6 +569,7 @@ emitTypedProductProgramWithImports typed placed reference products checked impor
       nativeText = RV.rvvPreamble rvv ++ ["    .text","    .balign 4",""] ++ fnText ++ fuelWrapper ++ allocWrapper ++ growWrapper
         ++ (if null strings then [] else rodataDirective format : concatMap (stringObjectWidth (policyWidth (tgtPolicy tgt)) format) strings)
         ++ (if null floats then [] else rodataDirective format : concatMap (uncurry boxedFloatObject) floats)
+        ++ (if null bigInts then [] else rodataDirective format : concatMap (bigIntObject (policyWidth (tgtPolicy tgt)) format) bigInts)
       dat = NativeData.emitStaticDataWithLayout format (policyWidth (tgtPolicy tgt)) (tgtArc tgt) (tgtWeak tgt) exports symbols
               (if polProfile (tgtPolicy tgt) `elem` [Builtin,Builtin32,BuiltinArc] then Nothing else Just (".Lfpr_layout_table",if polCompactCells (tgtPolicy tgt) then 8 else 16)) emitted
               (S.fromList (concatMap nfNullaries allFns))

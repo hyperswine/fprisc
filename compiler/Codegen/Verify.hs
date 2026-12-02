@@ -23,6 +23,8 @@ opSignature tyOf = \case
     pure (Just TInt)
   ONullary _ _ -> pure (Just TVal)
   OString _ -> pure (Just TVal)
+  -- a big integer is never in the small range (bigint.inc normalises)
+  OBigInt n -> if intFitsWidth W32 n then Left ("a big-integer constant inside the small range: " ++ show n) else pure (Just TVal)
   OBoxedFloat width bits -> do
     unless (bits >= 0 && bits < 2 ^ widthBits width) (Left "a boxed float has out-of-range IEEE bits")
     pure (Just TVal)
@@ -97,6 +99,8 @@ opSignature tyOf = \case
   OArithU _ a b -> expect a TInt >> expect b TInt >> pure (Just TInt)
   OArithFits _ a b -> expect a TInt >> expect b TInt >> pure (Just TPred)
   OBit _ a b -> expect a TInt >> expect b TInt >> pure (Just TInt)
+  OShlImm a k -> if k < 1 || k > 62 then Left ("shl by " ++ show k ++ " is outside 1..62") else expect a TInt >> pure (Just TInt)
+  OSarImm a k -> if k < 0 || k > 63 then Left ("sar by " ++ show k ++ " is outside 0..63") else expect a TInt >> pure (Just TInt)
   OBitVal _ a b -> expect a TVal >> expect b TVal >> pure (Just TVal)
   OShift _ a b -> expect a TInt >> expect b TInt >> pure (Just TInt)
   OCmp _ a b -> expect a TInt >> expect b TInt >> pure (Just TPred)

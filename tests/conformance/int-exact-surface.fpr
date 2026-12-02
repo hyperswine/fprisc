@@ -1,4 +1,4 @@
-# docs/2026-12-02-V1-INT-AND-ADDITIONS-AMENDMENT.md A7: Int is exact at its surface too. A literal has any size, a shift is the product or the floored quotient by 2^k on any Int, a finite float truncates to its exact integer, and parseInt reads a whole decimal integer of any size, as String.toInt does with a Result. Text that is not an integer stops parseInt (the last line).
+# docs/2026-12-02-V1-INT-AND-ADDITIONS-AMENDMENT.md A7: Int is exact at its surface too. A literal has any size, a shift is the product or the floored quotient by 2^k on any Int, a finite float truncates to its exact integer (an Option: NaN and the infinities are None), and parseInt reads a whole decimal integer of any size, as String.toInt does with a Result. Text that is not an integer stops parseInt (the last line).
 L = use "std/list".
 S = use "std/string".
 R = use "std/result".
@@ -24,7 +24,7 @@ main =
   _ = print "{shr 1024 3} {shr (0 - 8) 1} {shr (0 - 7) 1} {shr 5 64} {shr (0 - 5) 5000} {shr big 100} {shr (0 - big - 1) 128}";
   _ = print (L.map (fn k -> shr (shl 1 k) k) [0, 1, 61, 62, 63, 64, 127, 128, 129]);
   _ = print (L.map (fn k -> shr (0 - (shl 1 k) - 1) k) [0, 61, 62, 63, 64, 128]);
-  _ = print "{F64.toInt 3.9} {F64.toInt (0.0 - 3.9)} {F64.toInt 4611686018427387904.0} {F64.toInt (0.0 - 1.0e19)} {F64.toInt 1.0e30}";
+  _ = print "{F64.toInt 3.9} {F64.toInt (0.0 - 3.9)} {F64.toInt 4611686018427387904.0} {F64.toInt (0.0 - 1.0e19)} {F64.toInt 1.0e30} {F64.toInt (1.0 / 0.0)} {F64.toInt (0.0 / 0.0)}";
   _ = print "{parseInt "99999999999999999999999"} {parseInt "-4611686018427387905"} {parseInt "-7"} {parseInt "340282366920938463463374607431768211456" == big}";
   _ = print "{parseInt " 42"} {parseInt "17\n"} {parseInt "007"} {S.toInt "4611686018427387904"} {S.toInt "-99999999999999999999999"} {S.toInt "99999999999999999999x"} {S.toInt "1 "}";
   _ = print (R.isErr (S.toInt ""));

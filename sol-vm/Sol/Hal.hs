@@ -754,10 +754,11 @@ mkHal cons scriptArgs tx preempts rt =
        in if y == 0 then vmPanic "Num.div: division by zero" else pure (VNum (x / y))
     f32 :: Double -> Double
     f32 d = realToFrac (realToFrac d :: Float)
-    -- runtime float_toInt: truncation, exact for every finite value
+    -- runtime float_toInt: truncation, exact for every finite value; NaN
+    -- and the infinities are None
     floatToInt d
-      | isNaN d || isInfinite d = vmPanic "float.toInt: not a finite number"
-      | otherwise = pure (VInt (truncate d))
+      | isNaN d || isInfinite d = pure (VData 7 0 [])
+      | otherwise = pure (VData 7 1 [VInt (truncate d)])
     normalizeNum t = case t of
       ('.' : _) -> '0' : t
       ('-' : '.' : r) -> "-0." ++ r

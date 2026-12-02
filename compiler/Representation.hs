@@ -277,7 +277,7 @@ primitiveShape n = M.lookup n shapes
             [ [(p ++ x, sh [k, k] k) | x <- ["+", "-", "*", "/", "pow", "atan2"]]
                 ++ [(p ++ x, sh [k, k] b) | x <- ["<", ">", "<=", ">=", "==", "!="]]
                 ++ [(p ++ x, sh [k] k) | x <- ["sqrt", "log", "log2", "exp", "sin", "cos", "tan", "asin", "acos", "atan"]]
-                ++ [(p ++ "ofInt", sh [t] k), (p ++ "toInt", sh [k] t), (p ++ "str", sh [k] s)]
+                ++ [(p ++ "ofInt", sh [t] k), (p ++ "toInt", sh [k] o), (p ++ "str", sh [k] s)]
               | (p, k) <- [("F64.", d), ("F32.", f)]
             ]
           ++ [ ("I32." ++ x, sh [t, t] t)

@@ -41,11 +41,14 @@ zerosF n v = if n <= 0 then v else zerosF (n - 1) (Vec.push 0.0 v).
 fill : (n : Int) -> (i : Int | measure (n - i)) -> Vector Int -> Vector Int .
 fill n i v = if i >= n then v else fill n (i + 1) (Vec.set i (i * i - 7) v).
 
+whole : F64 -> Int .
+whole x = case F64.toInt x of Some n -> n | None -> 0.
+
 main =
   _ = print (Vec.toList (each3 4 0 (Vec.fromList [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12])));
   _ = print (Vec.toList (fill 6 0 (Vec.fromList [0, 0, 0, 0, 0, 0])));
   (total, g) = sums 5 0 0.0 (grid 5 0 (zerosF 25 (Vec.new Unit)));
   (corner, g1) = Vec.get 24 g;
   _ = Vec.free g1;
-  _ = print (F64.toInt (total * 1000000.0));
-  print (F64.toInt corner).
+  _ = print (whole (total * 1000000.0));
+  print (whole corner).

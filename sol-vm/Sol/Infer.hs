@@ -75,10 +75,10 @@ solBuiltins = M.union strict legacyTable
         ("Num.atan2", f2),
         ("Num.bits", mono (TFn tF64 tInt)),
         ("F64.atan2", f2), ("F64.pow", f2),
-        ("F64.ofInt", mono (TFn tInt tF64)), ("F64.toInt", mono (TFn tF64 tInt)),
+        ("F64.ofInt", mono (TFn tInt tF64)), ("F64.toInt", mono (TFn tF64 (tcon "Option" [tInt]))),
         ("F64.ofF32", mono (TFn tF32 tF64)), ("F64.str", mono (TFn tF64 tStr)),
         ("F32.atan2", g2), ("F32.pow", g2),
-        ("F32.ofInt", mono (TFn tInt tF32)), ("F32.toInt", mono (TFn tF32 tInt)),
+        ("F32.ofInt", mono (TFn tInt tF32)), ("F32.toInt", mono (TFn tF32 (tcon "Option" [tInt]))),
         ("F32.ofF64", mono (TFn tF64 tF32)), ("F32.str", mono (TFn tF32 tStr)),
         ("Try.parseF64", mono (TFn tStr (tcon "Result" [tF64, tStr])))
       ]

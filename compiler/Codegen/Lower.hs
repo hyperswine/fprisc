@@ -238,6 +238,30 @@ exactShift width o callee x y = do
   ScalarVector.begin b join [(result, TVal)]
   pure result
 
+-- A right shift of a tagged Int by a literal: a small value is untagged,
+-- shifted arithmetically (the floor) and tagged again; a big integer is the
+-- C entry, with the original values.
+shiftRightBy :: Width -> Int -> Callee -> VId -> VId -> L VId
+shiftRightBy _ k callee x y = do
+  let b = vectorBuilder
+      v = ScalarVector.value b
+  (join, result) <- ScalarVector.newJoin b TVal
+  slow <- ScalarVector.newLabel b
+  next <- ScalarVector.newLabel b
+  small <- v TPred (OIsInt x)
+  ScalarVector.end b (TCondBr small next [] slow [])
+  ScalarVector.begin b next []
+  raw <- v TInt (OUntag x)
+  shifted <- v TInt (OSarImm raw k)
+  fast <- v TVal (OTag shifted)
+  ScalarVector.end b (TBr join [fast])
+  ScalarVector.begin b slow []
+  ScalarVector.rare b slow
+  called <- v TVal (OCall callee [x, y])
+  ScalarVector.end b (TBr join [called])
+  ScalarVector.begin b join [(result, TVal)]
+  pure result
+
 vectorBuilder :: ScalarVector.Builder L
 vectorBuilder = ScalarVector.Builder emit (fst <$> newBlock []) newBlock1 newBlock open emitDo close chill
 
@@ -821,14 +845,9 @@ lowerVal cx env = \case
     | otherwise -> lowerGlobal cx x
   CInt n
     | intFitsWidth (policyWidth (cxPolicy cx)) n -> (\v -> (v, TInt)) <$> emit TInt (OConstInt n)
-    -- An Int literal past the small range is a big integer: it is built
-    -- exactly, high part times a small base plus low part, by the exact
-    -- operations (a unit that may not promote refuses those).
-    | otherwise ->
-        let base = (snd (intBounds (policyWidth (cxPolicy cx))) + 1) `div` 2
-            (high, low) = n `divMod` base
-            prim o a b = CApp (CApp (CVar o) a) b
-         in lowerVal cx env (prim "+" (prim "*" (CInt high) (CInt base)) (CInt low))
+    -- An Int literal past the small range is a big integer: an immortal
+    -- T_BIGINT object in the unit's data, made once
+    | otherwise -> (\v -> (v, TVal)) <$> emit TVal (OBigInt n)
   CStr s -> (\v -> (v, TVal)) <$> emit TVal (OString s)
   CMk t v [] -> nullary t v
   CMk tid variant fs -> do
@@ -950,10 +969,28 @@ lowerVal cx env = \case
               v <- emit TVal (OBitVal o x y)
               pure (v, TVal)
       | isPrim cx env h, Just o <- M.lookup h shiftOps, [a, b] <- args, Just (Prim 2 (Just sym) _) <- M.lookup h (cxHal cx) -> do
-          x <- lowerVal cx env a >>= asVal
-          y <- lowerVal cx env b >>= asVal
-          v <- exactShift (policyWidth (cxPolicy cx)) o (Callee h (Foreign sym) [TVal, TVal] TVal) x y
-          pure (v, TVal)
+          ra <- lowerVal cx env a
+          let width = policyWidth (cxPolicy cx)
+          case (o, b) of
+            -- to the right by a literal: the floor of the quotient by 2^k is
+            -- the arithmetic shift, with no slow path once the value is a
+            -- small Int; a raw operand stays raw
+            -- to the left by a literal: the exact product by the constant
+            -- 2^k, which the range pass and the raw-Int copies read
+            (Shl, CInt k) | k >= 0, k <= toInteger (intBits width) - 2 -> arithVal Mul a (CInt (2 ^ k))
+            (Shr, CInt k) | k >= 0, snd ra == TInt -> do
+              v <- emit TInt (OSarImm (fst ra) (fromInteger (min k (toInteger (widthBits width) - 1))))
+              pure (v, TInt)
+            (Shr, CInt k) | k >= 0 -> do
+              x <- asVal ra
+              y <- lowerVal cx env b >>= asVal
+              v <- shiftRightBy width (fromInteger (min k (toInteger (widthBits width) - 1))) (Callee h (Foreign sym) [TVal, TVal] TVal) x y
+              pure (v, TVal)
+            _ -> do
+              x <- asVal ra
+              y <- lowerVal cx env b >>= asVal
+              v <- exactShift width o (Callee h (Foreign sym) [TVal, TVal] TVal) x y
+              pure (v, TVal)
       -- F64 + - * / and comparisons on the 64-bit word: inline
       -- (floatBinOps/floatCmpOps);
       -- the values stay IEEE bits in TVal, nothing new crosses a call

@@ -5,7 +5,7 @@ module Codegen.Target.Common
     immediateNullary,
     stringLabel, stringObjectWidth, rodataDirective, shallowEntry, shallowFrameLimit,
     forwardEntry, entrySlot, utf8Bytes, shrinkWrap, Tune (..), noTune, dataSyntax,
-    boxedFloatLabel, boxedFloatObject, BumpRefills, planBumpRefills, bumpRefill,
+    boxedFloatLabel, boxedFloatObject, bigIntLabel, bigIntObject, BumpRefills, planBumpRefills, bumpRefill,
     weighTicks, tickWeightOf,
     SymbolPolicy,symbolPolicy,publicSymbols,symbolNames,
     Visibility(..),WeakSpelling(..),visibilityFor,visibilityLines ) where
@@ -151,6 +151,7 @@ data NativeFn = NativeFn
     nfNullaries :: [(Int, Int)], -- the unit-local nullary objects referenced
     nfStrings :: [String], -- the string literals referenced (an unreachable arm's reason); the unit emits one object per distinct text, `stringLabel`
     nfBoxedFloats :: [(IR.Width,Integer)], -- RV32 immutable numeric leaves, emitted once per IEEE width/bit pattern
+    nfBigInts :: [Integer], -- big-integer literals, emitted once per value (`bigIntObject`)
     nfTicks :: Bool, -- a fuel tick calls the unit's register-saving wrapper (fpr_fuel_save_local)
     nfBumps :: Bool -- an inline bump's refill calls the unit's register-saving wrapper (fpr_alloc_save_local)
   }
@@ -204,6 +205,22 @@ boxedFloatObject width bits =
    "    " ++ directive ++ " " ++ show (IR.widthBits width),
    "    " ++ directive ++ " " ++ show bits,""]
   where directive = if width == IR.W64 then ".quad" else ".word"
+
+-- A big-integer literal (Codegen.Lower, OBigInt) as an immortal T_BIGINT
+-- object in the unit's data: runtime/fpr.h bigint_t, {tid 9009, var (1 when
+-- negative), word length in limbs, 64-bit little-endian magnitude limbs}.
+-- The limbs are 8-aligned, so a 32-bit word pads after the length. One
+-- object per value; `.L` becomes the Mach-O private prefix as for strings.
+bigIntLabel :: Integer -> String
+bigIntLabel n = ".Ltirbig_" ++ (if n < 0 then "m" else "p") ++ showHex (abs n) ""
+
+bigIntObject :: IR.Width -> ObjectFormat -> Integer -> [String]
+bigIntObject width fmt n =
+  let label = case fmt of MachO -> drop 1 (bigIntLabel n); ELF -> bigIntLabel n
+      limbs = go (abs n) where go 0 = []; go m = (m `mod` 2 ^ (64 :: Int)) : go (m `div` 2 ^ (64 :: Int))
+      size = if width == IR.W64 then ["    .quad " ++ show (length limbs)] else ["    .long " ++ show (length limbs), "    .long 0"]
+   in ["    .balign 8", label ++ ":", "    .long 9009", "    .long " ++ (if n < 0 then "1" else "0")] ++ size
+        ++ ["    .quad " ++ show l | l <- limbs] ++ [""]
 
 -- the unit-local label of a string literal the native text names: by the
 -- text's FNV-1a hash, so two functions naming one text share one object

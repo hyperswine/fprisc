@@ -712,6 +712,7 @@ orElse Nothing y = y
 -- the float primitives that compute a word where a float is its bits
 floatBinaryNames, floatUnaryNames :: S.Set Name
 floatBinaryNames = S.fromList [w ++ op | w <- ["F64.","F32."], op <- ["+","-","*","/","<",">","<=",">=","==","!="]]
-floatUnaryNames = S.fromList [w ++ f | w <- ["F64.","F32."], f <- ["sqrt","ofInt","toInt"]]
+-- (toInt answers an Option of an exact Int: it may allocate)
+floatUnaryNames = S.fromList [w ++ f | w <- ["F64.","F32."], f <- ["sqrt","ofInt"]]
 wordBinaryNames :: S.Set Name
 wordBinaryNames = S.fromList ["band", "bor", "bxor", "BITSHIFTL", "BITSHIFTR"]
