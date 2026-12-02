@@ -5,10 +5,10 @@
 -- Surface grammar; normalization and lowering have separate owners.
 module Frontend.Parser where
 
-import Control.Monad ( when )
+import Control.Monad ( void, when )
 import Data.Bits ( shiftR, xor )
 import Data.Char ( isAlphaNum, isLower )
-import Data.List ( foldl' )
+import Data.List ( foldl', sort )
 import Frontend.Lexer
     ( P,
       sc,
@@ -94,17 +94,48 @@ expr = lamE <|> opExpr
   where
     lamE = do
       keyword "fn" -- word-boundary: `fnv1a ...` is an application, not a lambda
-      ps <- some lamParam
+      ps <- some lamParamPat
       _ <- symbol "->"
-      SLam ps <$> bindBlock -- open right edge: binding stmts only; wrap in (...) for bare Unit stmts
+      buildLam ps <$> bindBlock -- open right edge: binding stmts only; wrap in (...) for bare Unit stmts
 
--- a lambda parameter: a name, or `_` for one the body ignores. `_` becomes a
--- fresh name ('$' cannot occur in a source name, so the body cannot refer to it)
+-- a lambda parameter: a name, `_`, or an irrefutable pattern `(a, b)`, `{x, y}`.
+-- Simple names and `_` keep the exact existing AST; compound irrefutable
+-- patterns bind a fresh parameter and unpack in the lambda body.
 lamParam :: P String
 lamParam = lowerName <|> do
   o <- getOffset
   _ <- lexeme (char '_' <* notFollowedBy (satisfy identChar))
   pure ("_$" ++ show o)
+
+lamParamPat :: P (String, [SStmt])
+lamParamPat =
+  choice
+    [ (, []) <$> lowerName,
+      do
+        o <- getOffset
+        _ <- lexeme (char '_' <* notFollowedBy (satisfy identChar))
+        pure ("_$" ++ show o, []),
+      do
+        o <- getOffset
+        fs <- braces (lowerName `sepBy1` symbol ",")
+        let v = "$lp" ++ show o
+        pure (v, [SBindPat (PRec fs) (SVar v)]),
+      do
+        o <- getOffset
+        p <- parens $ do
+          p0 <- patOrP
+          ps' <- many (symbol "," *> patOrP)
+          pure $ if null ps' then p0 else PTupP (p0 : ps')
+        let v = "$lp" ++ show o
+        stmts <- either fail pure (irrefutableLamStmts v p)
+        pure (v, stmts)
+    ]
+
+buildLam :: [(String, [SStmt])] -> SExpr -> SExpr
+buildLam ps body =
+  let names = map fst ps
+      unpacks = concatMap snd ps
+   in SLam names (if null unpacks then body else SBlock unpacks body)
 
 opExpr :: P SExpr
 opExpr = dollarChain
@@ -117,9 +148,9 @@ opExpr = dollarChain
     pipeOperand =
       ( do
           keyword "fn"
-          ps <- some lamParam
+          ps <- some lamParamPat
           _ <- symbol "->"
-          SLam ps <$> expr
+          buildLam ps <$> expr
       )
         <|> orLayer
     pipeOp =
@@ -430,16 +461,23 @@ ifE = do
 
 caseE :: P SExpr
 caseE = do
+  caseOff <- getOffset
   _ <- keyword "case"
   scrut <- expr
   _ <- keyword "of"
-  arms <- arm `sepBy1` pipeSep
-  pure (SCase scrut arms)
+  rawArms <- arm `sepBy1` pipeSep
+  either fail pure (desugarCase caseOff scrut rawArms)
   where
     -- arm bodies take the open-right-edge block form (bindings then a final
     -- expression) so `_ = case ... of ... -> e;` never steals the outer ';'.
     -- Wrap an arm body in `(...)` to use bare Unit statements inside it.
-    arm = do p <- pattern'; _ <- symbol "->"; o <- getOffset; b <- bindBlock; pure (p, SMark o b)
+    arm = do
+      p <- patOrP
+      mGuard <- optional (try whenKw *> expr)
+      _ <- symbol "->"
+      o <- getOffset
+      b <- bindBlock
+      pure (p, mGuard, SMark o b)
 
 -- the expression inside `{...}`.  A failure here is reported AT ITS
 -- OWN POSITION: the statement around the string sits behind a `try`,
@@ -524,54 +562,268 @@ stringLit = lexeme $ do
 -- Patterns
 --------------------------------------------------------------------------------
 
-pattern' :: P SPat
-pattern' = do
-  p <- patApp
-  option p (try (symbol "::") *> (PCon "Cons" . (p :) . pure <$> pattern'))
+-- Surface-only pattern AST supporting or-patterns (`p1 | p2`) and contextual
+-- as-patterns (`pat as name`) before desugaring to `SPat` / `SCase`.
+data PPat
+  = PBase SPat
+  | PConP String [PPat]
+  | PTupP [PPat]
+  | POrP PPat PPat
+  | PAsP PPat String
+  deriving (Show)
 
-patApp :: P SPat
-patApp =
+asKw :: P ()
+asKw = void (lexeme (string "as" <* notFollowedBy (satisfy identChar)))
+
+whenKw :: P ()
+whenKw = void (lexeme (string "when" <* notFollowedBy (satisfy identChar)))
+
+patEnd :: P ()
+patEnd =
   choice
-    [ do c <- upperName; args <- many patAtom; pure (PCon c args),
-      patAtom
+    [ void (symbol "->"),
+      void pipeSep,
+      void (symbol ","),
+      void (symbol ")"),
+      void (symbol "]"),
+      void eqSign,
+      void (symbol "<-"),
+      whenKw
     ]
 
-patAtom :: P SPat
-patAtom =
+patOrP :: P PPat
+patOrP = do
+  p <- patAsP
+  option p (try pipeSep *> (POrP p <$> patOrP))
+
+patAsP :: P PPat
+patAsP = patConsP >>= go
+  where
+    go p =
+      ( do
+          n <- try (asKw *> (lowerName <|> ("_" <$ symbol "_")))
+          go (PAsP p n)
+      )
+        <|> pure p
+
+patConsP :: P PPat
+patConsP = do
+  p <- patAppP
+  option p (try (symbol "::") *> (PConP "Cons" . (p :) . pure <$> patConsP))
+
+patAppP :: P PPat
+patAppP =
   choice
-    [ PWild <$ symbol "_",
-      PInt <$> integer,
-      strPat,
-      listPat,
-      PRec <$> braces (lowerName `sepBy1` symbol ","),
-      parens patInParens,
-      flip PCon [] <$> upperName,
-      PVar <$> lowerName
+    [ do c <- upperName; args <- many (patAtomP True); pure (PConP c args),
+      patAtomP True
+    ]
+
+patAtomP :: Bool -> P PPat
+patAtomP stopAtAs =
+  choice
+    [ PBase PWild <$ symbol "_",
+      PBase . PInt <$> integer,
+      PBase <$> strPat,
+      listPatP,
+      PBase . PRec <$> braces (lowerName `sepBy1` symbol ","),
+      parens patInParensP,
+      PBase . flip PCon [] <$> upperName,
+      do
+        when stopAtAs $ do
+          notFollowedBy whenKw
+          notFollowedBy (try (asKw *> (void lowerName <|> void (symbol "_")) *> lookAhead patEnd))
+        PBase . PVar <$> lowerName
     ]
   where
-    listPat = do
-      ps <- between (symbol "[") (symbol "]") (pattern' `sepBy` symbol ",")
-      pure (foldr (\p acc -> PCon "Cons" [p, acc]) (PCon "Nil" []) ps)
+    listPatP = do
+      ps <- between (symbol "[") (symbol "]") (patOrP `sepBy` symbol ",")
+      pure (foldr (\p acc -> PConP "Cons" [p, acc]) (PBase (PCon "Nil" [])) ps)
     strPat = lexeme $ do
       _ <- char '"'
       s <- manyTill (satisfy (/= '"')) (char '"')
       pure (PStr s)
-    patInParens = try sigParam <|> tupleOrOne
+    patInParensP = try (PBase <$> sigParam) <|> tupleOrOneP
     sigParam = do
       n <- lowerName
       _ <- lexeme (char ':' <* notFollowedBy (char ':'))
       PSig n <$> upperName
-    tupleOrOne = do
-      p <- pattern'
-      ps <- many (symbol "," *> pattern')
-      pure $ if null ps then p else PTup (p : ps)
+    tupleOrOneP = do
+      p <- patOrP
+      ps <- many (symbol "," *> patOrP)
+      pure $ if null ps then p else PTupP (p : ps)
+
+pPatVars :: PPat -> [String]
+pPatVars = \case
+  PBase s -> spVars s
+  PConP _ ps -> concatMap pPatVars ps
+  PTupP ps -> concatMap pPatVars ps
+  POrP a _ -> pPatVars a
+  PAsP p n -> (if n == "_" then [] else [n]) ++ pPatVars p
+  where
+    spVars = \case
+      PVar n -> [n]
+      PRec fs -> fs
+      PSig n _ -> [n]
+      PCon _ ps -> concatMap spVars ps
+      PTup ps -> concatMap spVars ps
+      _ -> []
+
+expandOrP :: PPat -> Either String [PPat]
+expandOrP = \case
+  PBase s -> Right [PBase s]
+  PConP c ps -> map (PConP c) . sequence <$> mapM expandOrP ps
+  PTupP ps -> map PTupP . sequence <$> mapM expandOrP ps
+  PAsP p n -> map (`PAsP` n) <$> expandOrP p
+  POrP a b -> do
+    as <- expandOrP a
+    bs <- expandOrP b
+    let va = sort (pPatVars a)
+        vb = sort (pPatVars b)
+    if va /= vb
+      then Left ("or-pattern alternatives must bind the same variables: " ++ show va ++ " vs " ++ show vb)
+      else Right (as ++ bs)
+
+lowerNoAsP :: PPat -> Either String SPat
+lowerNoAsP = \case
+  PBase s -> Right s
+  PConP c ps -> PCon c <$> mapM lowerNoAsP ps
+  PTupP ps -> PTup <$> mapM lowerNoAsP ps
+  POrP _ _ -> Left "unexpected or-pattern in this position"
+  PAsP _ _ -> Left "as-pattern is not supported in this position"
+
+isIrrefutableSPat :: SPat -> Bool
+isIrrefutableSPat = \case
+  PVar _ -> True
+  PWild -> True
+  PRec _ -> True
+  PTup ps -> all isIrrefutableSPat ps
+  PSig _ _ -> True
+  _ -> False
+
+irrefutableLamStmts :: String -> PPat -> Either String [SStmt]
+irrefutableLamStmts v p0 =
+  case p0 of
+    POrP _ _ -> Left "refutable pattern in fn parameter (or-pattern); use 'fn x -> case x of ...'"
+    PAsP inner nm -> do
+      rest <- irrefutableLamStmts v inner
+      pure ([SBind nm [] (SVar v) | nm /= "_"] ++ rest)
+    _ -> do
+      (sp, asBinds) <- lowerPPatWithAs v p0
+      if not (isIrrefutableSPat sp)
+        then Left "refutable pattern in fn parameter; use 'fn x -> case x of ...'"
+        else Right (SBindPat sp (SVar v) : asBinds)
+
+-- Lower a `PPat` (with no `POrP`) to its exact `SPat` (so `Exhaust.hs` sees
+-- the exact constructor/tuple structure) plus `SStmt` bindings for any top-level
+-- or nested `pat as name` aliases extracted from `scVar`.
+lowerPPatWithAs :: String -> PPat -> Either String (SPat, [SStmt])
+lowerPPatWithAs scVar = go id True
+  where
+    go :: (SPat -> SPat) -> Bool -> PPat -> Either String (SPat, [SStmt])
+    go hole irref = \case
+      PBase s -> Right (s, [])
+      PConP c ps -> do
+        let n = length ps
+        res <-
+          mapM
+            ( \(k, p) ->
+                let hole' x = hole (PCon c (replicate k PWild ++ [x] ++ replicate (n - k - 1) PWild))
+                 in go hole' False p
+            )
+            (zip [0 :: Int ..] ps)
+        Right (PCon c (map fst res), concatMap snd res)
+      PTupP ps -> do
+        let n = length ps
+        res <-
+          mapM
+            ( \(k, p) ->
+                let hole' x = hole (PTup (replicate k PWild ++ [x] ++ replicate (n - k - 1) PWild))
+                 in go hole' irref p
+            )
+            (zip [0 :: Int ..] ps)
+        Right (PTup (map fst res), concatMap snd res)
+      PAsP inner nm -> do
+        (sp, more) <- go hole irref inner
+        let bindHere
+              | nm == "_" = []
+              | irref =
+                  let pat = hole (PVar nm)
+                   in case pat of
+                        PVar v -> [SBind v [] (SVar scVar)]
+                        _ -> [SBindPat pat (SVar scVar)]
+              | otherwise =
+                  let tmp = "$as_v"
+                      ext =
+                        SCase
+                          (SVar scVar)
+                          [ (hole (PVar tmp), SVar tmp),
+                            (PWild, SApp (SVar "error") (SStrI [SegStr "unreachable as-pattern"]))
+                          ]
+                   in [SBind nm [] ext]
+        Right (sp, bindHere ++ more)
+      POrP _ _ -> Left "unexpected or-pattern after expansion"
+
+desugarCase :: Int -> SExpr -> [(PPat, Maybe SExpr, SExpr)] -> Either String SExpr
+desugarCase caseOff scrut rawArms = do
+  let scVar = "$case_sc" ++ show caseOff
+  expanded <- concat <$> mapM (expandArm scVar) rawArms
+  let needsScrutVar = any (\(_, asBinds, mG, _) -> not (null asBinds) || maybe False (const True) mG) expanded
+  if not needsScrutVar
+    then Right (SCase scrut [(sp, b) | (sp, _, _, b) <- expanded])
+    else Right (SBlock [SBind scVar [] scrut] (buildCase scVar expanded))
+  where
+    expandArm scVar (p, mG, b) = do
+      ps <- expandOrP p
+      mapM
+        ( \p1 -> do
+            (sp, asBinds) <- lowerPPatWithAs scVar p1
+            pure (sp, asBinds, mG, b)
+        )
+        ps
+    prependStmts [] e = e
+    prependStmts ss e = SBlock ss e
+    buildCase _ [] = SCase (SVar "Unit") []
+    buildCase scVar arms =
+      let (plain, rest) = span isPlain arms
+          plainArms = [(sp, prependStmts asBinds b) | (sp, asBinds, _, b) <- plain]
+       in case rest of
+            [] -> SCase (SVar scVar) plainArms
+            ((sp, asBinds, mG, b) : more) ->
+              let fallback = buildCase scVar more
+                  bodyWithGuard = case mG of
+                    Nothing -> prependStmts asBinds b
+                    Just cond ->
+                      let cond' = prependStmts asBinds cond
+                          b' = prependStmts asBinds b
+                       in if null more
+                            then SCase cond' [(PCon "True" [], b')]
+                            else SCase cond' [(PCon "True" [], b'), (PCon "False" [], fallback)]
+                  armEntry = (sp, bodyWithGuard)
+                  tailArms =
+                    if isAlwaysMatch sp || null more
+                      then [armEntry]
+                      else [armEntry, (PWild, fallback)]
+               in SCase (SVar scVar) (plainArms ++ tailArms)
+    isPlain (_, _, mG, _) = maybe True (const False) mG
+    isAlwaysMatch (PVar _) = True
+    isAlwaysMatch PWild = True
+    isAlwaysMatch _ = False
+
+pattern' :: P SPat
+pattern' = patConsP >>= either fail pure . lowerNoAsP
+
+patApp :: P SPat
+patApp = patAppP >>= either fail pure . lowerNoAsP
+
+patAtom :: P SPat
+patAtom = patAtomP False >>= either fail pure . lowerNoAsP
 
 --------------------------------------------------------------------------------
 -- Top level
 --------------------------------------------------------------------------------
 
 program :: P [STop]
-program = sc *> (concat <$> many (layoutDecl <|> ((: []) <$> topDecl))) <* eof
+program = sc *> (concat <$> many (layoutDecl <|> ((: []) <$> topDecl) <|> bindingDecls)) <* eof
 
 topDecl :: P STop
 topDecl =
@@ -590,8 +842,7 @@ topDecl =
       try shapeAlias,
       try useDecl,
       try otherAlias,
-      try signature,
-      binding
+      try signature
     ]
 
 -- `unsafe program.` / `unsafe module.` — the blanket safety marker.
@@ -1013,15 +1264,21 @@ otherAlias = do
       rest <- many (satisfy identChar)
       pure (c : rest)
 
-binding :: P STop
-binding = do
+bindingDecls :: P [STop]
+bindingDecls = do
   n <- pName
-  pats <- many patAtom
+  pats <- many (patAtomP False)
   g <- option [] (pipeSep *> guardItem `sepBy1` symbol ",")
   eqSign
   body <- block
   dotTerm
-  pure (TBind n pats g body)
+  patCombos <- either fail pure (sequence <$> mapM expandOrP pats)
+  mapM
+    ( \ps -> do
+        sps <- either fail pure (mapM lowerNoAsP ps)
+        pure (TBind n sps g body)
+    )
+    patCombos
 
 -- `pat <- expr` (pattern-match binding) or a boolean condition
 guardItem :: P SGuard

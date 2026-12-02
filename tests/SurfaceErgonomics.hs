@@ -3,6 +3,7 @@
 module Main (main) where
 
 import Control.Monad (unless)
+import Data.List (isInfixOf)
 import qualified Data.Map.Strict as M
 import qualified Data.Set as S
 import FPRISC
@@ -10,7 +11,10 @@ import Frontend.Linearity (buildLinInfo, lcheck, liLinTys, liSigs)
 import Infer (aotProf, builtinLinShapes, inferTopsInterfaces)
 import Safety (safetyCheck)
 import Struct (expandStructs, sigTable, structTable)
-import System.Exit (exitFailure)
+import System.Directory (createDirectoryIfMissing, removeDirectoryRecursive)
+import System.Exit (ExitCode (..), exitFailure)
+import System.FilePath ((</>))
+import System.Process (readProcessWithExitCode)
 import Text.Megaparsec (errorBundlePretty, parse)
 
 assert :: String -> Bool -> IO ()
@@ -148,5 +152,71 @@ main = do
         ]
   let (_, leBadCap, _) = checkProgram preludeTops badCapSrc
   assert "Int.fold rejects callback capturing a linear Vector" (not (null leBadCap))
+
+  -- 5. Richer patterns (docs/2026-12-02-PATTERNS-AND-ENUMS-DESIGN.md): or-patterns, contextual as-patterns, when guards, irrefutable fn patterns
+  let parseFails src = case parse program "test" src of Left _ -> True; Right _ -> False
+      typeOrExhaustErrs src = let (te, _, _) = checkProgram preludeTops src in te
+
+  assert "or-pattern with mismatched variable bindings is refused" $
+    parseFails "f x = case x of Some a | None -> a."
+  assert "refutable fn (Ok x) -> is refused" $
+    parseFails "f = fn (Ok x) -> x."
+  assert "or-pattern in fn parameter is refused" $
+    parseFails "f = fn (True | False) -> 1."
+  assert "redundant or-pattern (Red | Red) is refused by Exhaust" $
+    not (null (typeOrExhaustErrs "Color = Type (Red | Green | Blue).\nf c = case c of Red | Red -> 1 | Green -> 2 | Blue -> 3."))
+  assert "non-exhaustive or-pattern (Red | Green) is refused by Exhaust" $
+    not (null (typeOrExhaustErrs "Color = Type (Red | Green | Blue).\nf c = case c of Red | Green -> 1."))
+  assert "guarded-only case arm does not count as covering in Exhaust" $
+    not (null (typeOrExhaustErrs "f n = case n of k when k > 0 -> k | 0 -> 0."))
+
+  let badLinAsSrc = unlines
+        [ "badLinAs : Vector Int -> Int."
+        , "badLinAs v = case v of x as y -> (Vec.free x; Vec.free y; 0)."
+        ]
+  let (_, leBadLinAs, _) = checkProgram preludeTops badLinAsSrc
+  assert "as-pattern on linear value rejects using both whole and inner" (not (null leBadLinAs))
+
+  let patParityDefs =
+        [ "UnitKind = Type (Wing | Scout | Interdictor | Tank | Infantry)."
+        , "Dir = Type (Left | Right | Up | Down)."
+        , "Ev = Type (Key Dir | Quit)."
+        , "Pair = Type (PairA Int Int | PairB Int Int)."
+        , "airWing (Wing | Scout | Interdictor) = True."
+        , "airWing _ = False."
+        , "evCode ev = case ev of Key (Left | Right) -> 1 | Key (Up | Down) -> 2 | Quit -> 0."
+        , "pairVal p = case p of PairA x y | PairB y x -> x * 10 + y."
+        , "absVal n = case n of k when k > 0 -> k | 0 -> 0 | k -> -k."
+        , "optClamp m = case m of Some n when n > 10 -> 10 | Some n -> n | None -> 0."
+        , "headAndAll xs = case xs of h :: _ as all -> (h, all) | Nil -> (0, Nil)."
+        , "nestedAs m = case m of Some (h :: _ as all) -> (h, all) | Some Nil -> (0, Nil) | None -> (0, Nil)."
+        , "asIdentCompat as bs = (fn as -> as + bs) as."
+        , "runPatChecks _ ="
+        , "  a = airWing Scout; b = airWing Tank;"
+        , "  c = evCode (Key Right) * 10 + evCode (Key Up);"
+        , "  d = pairVal (PairA 2 3) * 100 + pairVal (PairB 3 2);"
+        , "  e = absVal 5 * 100 + absVal 0 * 10 + absVal (-7);"
+        , "  f = optClamp (Some 25) * 100 + optClamp (Some 4) * 10 + optClamp None;"
+        , "  (h1, l1) = headAndAll [9, 8];"
+        , "  (h2, l2) = nestedAs (Some [7, 6]);"
+        , "  g = (fn (x, y) -> x + y) (11, 22);"
+        , "  h = (fn {x, y} -> x * y) {x = 3, y = 4};"
+        , "  k = asIdentCompat 5 6;"
+        , "  print \"{a}|{b}|{c}|{d}|{e}|{f}|{h1}|{l1}|{h2}|{l2}|{g}|{h}|{k}\"."
+        ]
+  let tmpDir = "/tmp/fprisc-patterns-test"
+  createDirectoryIfMissing True tmpDir
+  writeFile (tmpDir </> "pat.fpr") (unlines (patParityDefs ++ ["main = runPatChecks Unit."]))
+  writeFile (tmpDir </> "pat.sol") (unlines (patParityDefs ++ ["> runPatChecks Unit."]))
+  (ecB, outB, errB) <- readProcessWithExitCode "./fpr" ["build", tmpDir </> "pat.fpr", "-o", tmpDir </> "pat"] ""
+  assert ("native build succeeds for richer patterns: " ++ outB ++ errB) (ecB == ExitSuccess)
+  (ecN, outN, errN) <- readProcessWithExitCode (tmpDir </> "pat") [] ""
+  assert ("native binary runs for richer patterns: " ++ outN ++ errN) (ecN == ExitSuccess)
+  (ecS, outS, errS) <- readProcessWithExitCode "./fpr" ["sol", tmpDir </> "pat.sol"] ""
+  assert ("sol runs for richer patterns: " ++ outS ++ errS) (ecS == ExitSuccess)
+  assert ("native == sol output for richer patterns: native=" ++ show outN ++ " sol=" ++ show outS) (outN == outS)
+  assert ("richer patterns expected output verified: " ++ show outN)
+    ("True|False|12|2323|507|1040|9|[9, 8]|7|[7, 6]|33|12|11" `isInfixOf` outN)
+  removeDirectoryRecursive tmpDir
 
   putStrLn "SurfaceErgonomics: all cases passed"
