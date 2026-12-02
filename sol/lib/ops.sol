@@ -116,3 +116,74 @@ runAttempt attempt remaining spec =
             Retry -> runAttempt (attempt + 1) (remaining - 1) spec
           | RetryWith nextSpec -> runAttempt (attempt + 1) (remaining - 1) nextSpec
           | Abandon -> Err "abandoned after attempt {attempt}: {msg}" ).
+
+# ---- Dry-run, test fixture, and standard handler helpers (Milestone 6) ------
+
+# Pure no-op managed workspace provider for dry-run and unit tests.
+# Never creates or deletes directories on the host filesystem.
+dryRunWorkspace : String -> { acquire : Unit -> Result String String, release : String -> Result Unit String } | pure.
+dryRunWorkspace root =
+  { acquire = fn _ -> Ok root,
+    release = fn _ -> Ok Unit }.
+
+# In-memory fixture lookup for `Ops.FileRead.readText` in dry-run / test handlers.
+fixtureRead : (files : List (String, String) | measure files) -> String -> Result String String | pure.
+fixtureRead files path =
+  case files of
+    Nil -> Err "missing fixture file: {path}"
+  | (p, body) :: rest -> if p == path then Ok body else fixtureRead rest path.
+
+# In-memory fixture membership check for `Ops.FileRead.exists`.
+fixtureExists : (files : List (String, String) | measure files) -> String -> Bool | pure.
+fixtureExists files path =
+  case files of
+    Nil -> False
+  | (p, _) :: rest -> if p == path then True else fixtureExists rest path.
+
+# No-op `Ops.FileWrite` handlers for dry-run / test runs (never touch host disk).
+dryRunWrite : String -> String -> Result Unit String | pure.
+dryRunWrite _ _ = Ok Unit.
+
+dryRunRemove : String -> Result Unit String | pure.
+dryRunRemove _ = Ok Unit.
+
+# Standard transactional `Ops.FileRead` / `Ops.FileWrite` handlers for live Sol runs.
+transactionalRead : String -> Result String String.
+transactionalRead path = mapErr (fn e -> str e) (Try.readPath path).
+
+transactionalWrite : String -> String -> Result Unit String.
+transactionalWrite path content = (writePath path content; Ok Unit).
+
+transactionalRemove : String -> Result Unit String.
+transactionalRemove path = (rm path; Ok Unit).
+
+# Default conflict policy: keep identical files, replace generated artifacts, skip hand-edited files.
+defaultConflictPolicy : ConflictInfo -> ConflictDecision | pure.
+defaultConflictPolicy info =
+  if info.identical then KeepExisting
+  else if info.generated then Replace
+  else Skip.
+
+# Fixture-backed `Ops.Process.run` handler matching the executable (head of `argv`).
+mockProcessFrom : (table : List (String, ProcessResult) | measure table) -> ProcessSpec String -> Result ProcessResult String | pure.
+mockProcessFrom table spec =
+  case spec of
+    ProcessSpec argv _ _ _ _ ->
+      case argv of
+        Nil -> Err "mock process: empty argv"
+      | cmd :: _ -> lookupMockProc table cmd.
+
+lookupMockProc : (table : List (String, ProcessResult) | measure table) -> String -> Result ProcessResult String | pure.
+lookupMockProc table cmd =
+  case table of
+    Nil -> Err "mock process: unexpected command '{cmd}'"
+  | (name, res) :: rest -> if name == cmd then Ok res else lookupMockProc rest cmd.
+
+# Bounded retry policy for `Ops.ProcessFailure.resolve`.
+retryUpTo : Int -> ProcessFailureInfo -> ProcessDecision | pure.
+retryUpTo maxAttempts info =
+  if info.attempt < maxAttempts then Retry else Abandon.
+
+# Silent handler for `Ops.Warning.report`.
+ignoreWarning : String -> Unit | pure.
+ignoreWarning _ = Unit.

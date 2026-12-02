@@ -1118,5 +1118,48 @@ main = do
         && not ("super-secret-xyz" `isInfixOf` traceBody)
     )
 
+  -- 37. Milestone 6 Slice 3: `sol/lib/ops.sol` dry-run & test fixture handlers (zero host disk mutation / zero subprocesses)
+  writeFile
+    (tmpDir </> "sol_m6_dryrun.sol")
+    ( unlines
+        [ "Ops = use \"sol/lib/ops\".",
+          "P = use \"sol/lib/proc\".",
+          "dryWorkflow : Unit -> Result String String | coeffect Ops.Workspace | effect Ops.FileRead, Ops.FileWrite, Ops.FileConflict, Ops.Process, Ops.ProcessFailure, Ops.Warning.",
+          "dryWorkflow _ =",
+          "  outPath = Ops.workspacePath \"out.v\";",
+          "  perform Ops.Warning.report \"dry-run notice\";",
+          "  _ = Ops.writeChecked \"" ++ tmpDir ++ "/never_written.txt\" \"hello\" True;",
+          "  _ = Ops.writeChecked \"/virtual/existing.txt\" \"updated\" False;",
+          "  res = Ops.runWithRetry 2 (P.spec [\"yosys\", \"-V\"]);",
+          "  case res of",
+          "    Ok (ProcessResult 0 out _) -> Ok \"{outPath}:{out}\"",
+          "  | Ok (ProcessResult code _ _) -> Err \"code:{code}\"",
+          "  | Err e -> Err e.",
+          "> fixtures = [(\"/virtual/existing.txt\", \"original\")];",
+          "  procs = [(\"yosys\", ProcessResult 0 \"yosys-mock-ok\" \"\")];",
+          "  r = with managed (Ops.dryRunWorkspace \"/virtual/ws\") as Ops.Workspace in {",
+          "    handle",
+          "        Ops.FileRead.readText p -> Ops.fixtureRead fixtures p",
+          "      | Ops.FileRead.exists p -> Ops.fixtureExists fixtures p",
+          "      | Ops.FileWrite.writeText p s -> Ops.dryRunWrite p s",
+          "      | Ops.FileWrite.remove p -> Ops.dryRunRemove p",
+          "      | Ops.FileConflict.resolve info -> Ops.defaultConflictPolicy info",
+          "      | Ops.Process.run spec -> Ops.mockProcessFrom procs spec",
+          "      | Ops.ProcessFailure.resolve info -> Ops.retryUpTo 2 info",
+          "      | Ops.Warning.report msg -> Ops.ignoreWarning msg",
+          "    in {",
+          "      dryWorkflow Unit",
+          "    }",
+          "  };",
+          "  diskTouched = exists \"" ++ tmpDir ++ "/never_written.txt\";",
+          "  print \"{r}|{diskTouched}\"."
+        ]
+    )
+  (ec37, out37, err37) <- readProcessWithExitCode "./fpr" ["sol", tmpDir </> "sol_m6_dryrun.sol"] ""
+  expect ("sol ops dry-run workflow passes: " ++ out37 ++ err37) (ec37 == ExitSuccess)
+  expect
+    ("sol ops dry-run returned mocked output without touching host disk, got: " ++ show out37)
+    ("/virtual/ws/out.v:yosys-mock-ok" `isInfixOf` out37 && "|False" `isInfixOf` out37)
+
   removeDirectoryRecursive tmpDir
-  putStrLn "EffectsCheck: all 36 test groups passed!"
+  putStrLn "EffectsCheck: all 37 test groups passed!"
