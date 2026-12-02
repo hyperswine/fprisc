@@ -110,6 +110,9 @@ collectShapes tops = M.fromList (zip allShapes [100 ..])
       SList es -> concatMap exprShapes es
       SStrI segs -> concat [exprShapes e | SegExpr e <- segs]
       SWith _ p _ b -> exprShapes p ++ exprShapes b
+      SPerform _ _ _ as -> concatMap exprShapes as
+      SHandle arms b -> concatMap (\arm -> concatMap patShapes (shPats arm) ++ exprShapes (shBody arm)) arms ++ exprShapes b
+      SExit x -> exprShapes x
       _ -> []
     stmtShapes (SBind _ _ x) = exprShapes x
     stmtShapes (SBindPat p x) = patShapes p ++ exprShapes x
@@ -182,6 +185,8 @@ renameTops rn tops0 = map top tops0
       SVar v | not (S.member v bs) -> SVar (lookDotted v)
       SGet c -> SGet (look c)
       SWith m p c b -> SWith m p (look c) b
+      SPerform fwd ef op as -> SPerform fwd (look ef) op as
+      SHandle arms b -> SHandle [arm { shEffect = look (shEffect arm) } | arm <- arms] b
       -- a module's @Model.field / @Msg literal names its own type, as a type
       -- occurrence does: rename the root with the type (Modules.reSelf is the
       -- AOT twin); a sol file path (no renamed upper-case root) is untouched
@@ -271,6 +276,8 @@ qualifyUses aliases = map top
       SVar v | retgt v /= v, not (S.member (takeWhile (/= '.') v) bs) -> SVar (retgt v)
       SGet c -> SGet (retgt c)
       SWith m p c b -> SWith m p (retgt c) b
+      SPerform fwd ef op as -> SPerform fwd (retgt ef) op as
+      SHandle arms b -> SHandle [arm { shEffect = retgt (shEffect arm) } | arm <- arms] b
       _ -> e
 
 -- ---- Core builtin names across module splices --------------------------------

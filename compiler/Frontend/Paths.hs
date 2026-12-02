@@ -15,8 +15,9 @@ import Frontend.Syntax
       SPat(PWild, PStr, PCon, PTup, PVar),
       SStmt(SBindPat, SBind, SUnit),
       Seg(SegExpr, SegStr),
+      SHandlerArm(..),
       SExpr(SStrI, SInt, SVar, SMark, SApp, SLam, SBlock, SCase, SBin,
-            SUnary, SProj, STup, SList, SRec, SUpd, SWith),
+            SUnary, SProj, STup, SList, SRec, SUpd, SWith, SPerform, SHandle, SExit),
       mapGuardE )
 import qualified Data.Map.Strict as M
     ( (!), lookup, notMember, fromList, Map )
@@ -303,6 +304,9 @@ expandPathLits tbl ttbl tops = (nub (concatMap errsTop tops), map top tops)
       SUpd a us -> a : map snd us
       SStrI segs -> [x | SegExpr x <- segs]
       SWith _ p _ b -> [p, b]
+      SPerform _ _ _ as -> as
+      SHandle arms b -> map shBody arms ++ [b]
+      SExit x -> [x]
       _ -> []
       where
         sChildren (SBind _ _ x) = [x]
@@ -324,6 +328,9 @@ expandPathLits tbl ttbl tops = (nub (concatMap errsTop tops), map top tops)
       SUpd a us -> SUpd (goE a) [(f', goE x) | (f', x) <- us]
       SStrI segs -> SStrI (map seg segs)
       SWith m p c b -> SWith m (goE p) c (goE b)
+      SPerform fwd ef op as -> SPerform fwd ef op (map goE as)
+      SHandle arms b -> SHandle [arm { shBody = goE (shBody arm) } | arm <- arms] (goE b)
+      SExit x -> SExit (goE x)
       _ -> e
       where
         stmt (SBind x xs rhs) = SBind x xs (goE rhs)

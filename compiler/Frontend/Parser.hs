@@ -39,6 +39,7 @@ import Frontend.Syntax
       SPat(..),
       SStmt(SBindPat, SBind, SUnit),
       Seg(SegStr, SegExpr),
+      SHandlerArm(..),
       SExpr(..) )
 import GHC.Float ( castDoubleToWord64, castFloatToWord32 )
 import Text.Megaparsec
@@ -186,10 +187,10 @@ opExpr = dollarChain
 
     appLayer = do
       f <- term
-      as <- many (notFollowedBy boolOp *> term)
+      as <- many (notFollowedBy stopApp *> term)
       pure (foldl' SApp f as)
       where
-        boolOp = keyword "and" <|> keyword "or"
+        stopApp = keyword "and" <|> keyword "or" <|> keyword "in"
 
 chainl1' :: P a -> P (a -> a -> a) -> P a
 chainl1' p op = p >>= rest
@@ -227,6 +228,10 @@ term =
       ifE,
       withE,
       getE,
+      handleE,
+      performE,
+      forwardE,
+      exitE,
       listLit,
       recordish,
       parensOrTuple,
@@ -246,6 +251,20 @@ qualUpperName =
     )
     <|> upperName
 
+-- Parse `Eff.op`, `Mod.Eff.op`, or `m.Eff.op` into (effName, opName).
+qualEffectOp :: P (String, String)
+qualEffectOp = try $ do
+  raw <- qualUpperName
+  case break (== '.') (reverse raw) of
+    (revOp, '.' : revEff)
+      | let op = reverse revOp,
+        let eff = reverse revEff,
+        c : _ <- op,
+        not (null eff),
+        isLower c ->
+          pure (eff, op)
+    _ -> fail "expected Effect.operation"
+
 -- `get BuildConfig` / `get Mod.BuildConfig`: retrieve a named coeffect in scope.
 getE :: P SExpr
 getE = try $ do
@@ -264,6 +283,46 @@ withE = try $ do
   _ <- keyword "in"
   body <- try (braces block) <|> expr
   pure (SWith managed prov c body)
+
+-- `perform Eff.op arg1 ... argN`: invoke an algebraic effect operation.
+performE :: P SExpr
+performE = try $ do
+  _ <- keyword "perform"
+  (eff, op) <- qualEffectOp
+  args <- many (notFollowedBy (keyword "and" <|> keyword "or" <|> keyword "in") *> term)
+  pure (SPerform False eff op args)
+
+-- `forward Eff.op arg1 ... argN`: delegate to an outer handler from a handler arm.
+forwardE :: P SExpr
+forwardE = try $ do
+  _ <- keyword "forward"
+  (eff, op) <- qualEffectOp
+  args <- many (notFollowedBy (keyword "and" <|> keyword "or" <|> keyword "in") *> term)
+  pure (SPerform True eff op args)
+
+-- `exit val`: exit the enclosing `handle ... in` scope from a handler arm.
+exitE :: P SExpr
+exitE = try $ do
+  _ <- keyword "exit"
+  notFollowedBy (char '.')
+  SExit <$> term
+
+-- `handle Eff.op p1 ... -> body | ... in { expr }`.
+handleE :: P SExpr
+handleE = try $ do
+  _ <- keyword "handle"
+  arms <- handlerArm `sepBy1` pipeSep
+  _ <- keyword "in"
+  body <- try (braces block) <|> expr
+  pure (SHandle arms body)
+  where
+    handlerArm = do
+      (eff, op) <- qualEffectOp
+      ps <- many patAtom
+      _ <- symbol "->"
+      o <- getOffset
+      b <- bindBlock
+      pure (SHandlerArm eff op ps (SMark o b))
 
 -- ?name / ?? — typed holes.  Parsed as the shape
 --   SApp (SVar "?hole") (SStrI [SegStr name])     (name = "" for ??)

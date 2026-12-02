@@ -447,6 +447,15 @@ renameTops env qh tops = concatMap top tops
       SList es -> SList (map (expr bound) es)
       SGet c -> SGet (refCon env S.empty c)
       SWith m p c b -> SWith m (expr bound p) (refCon env S.empty c) (expr bound b)
+      SPerform fwd ef op as -> SPerform fwd (refCon env S.empty ef) op (map (expr bound) as)
+      SHandle arms b ->
+        SHandle
+          [ let (ps', b') = pats1 bound (shPats arm)
+             in SHandlerArm (refCon env S.empty (shEffect arm)) (shOp arm) ps' (expr b' (shBody arm))
+            | arm <- arms
+          ]
+          (expr bound b)
+      SExit x -> SExit (expr bound x)
       where
         seg (SegExpr e) = SegExpr (expr bound e)
         seg s = s

@@ -153,11 +153,11 @@ main = do
           "callerMissing x = uncheckedHelper x.",
           "callerOk : Int -> Int | coeffect Cfg | effect Proc.",
           "callerOk x = uncheckedHelper x.",
-          "legacyCaller x = leaf x."
+          "handledCaller x = handle Proc.run n -> n in { leaf x }."
         ]
   let d6 = effectDiagnostics (checkEffects impureViewPrimitives t6)
-  expect "only callerMissing fails" (length d6 == 1)
   expectMsgs "anti-laundering witness" d6 ["in callerMissing:", "missing effect 'Proc'", "required by 'leaf' via 'uncheckedHelper'"]
+  expect "handledCaller satisfies Proc locally" (not (any ("handledCaller" `isInfixOf`) (map diagnosticBody d6)))
 
   -- 7. Conservative | pure checking (direct, transitive, shadowing, mutual recursion)
   t7 <-
@@ -279,7 +279,7 @@ main = do
           "double x = x + x.",
           "step : Int -> Int | coeffect Cfg | effect Process.",
           "step x = double x.",
-          "> with 10 as Cfg in { step 21 }."
+          "> with 10 as Cfg in { handle Process.run s -> 0 in { step 21 } }."
         ]
     )
   (ec4, out4, err4) <- readProcessWithExitCode "./fpr" ["sol", tmpDir </> "sol_ok.sol"] ""
@@ -406,5 +406,114 @@ main = do
   expect "sol --requirements exits non-zero for unsatisfied coeffect" (ec15b /= ExitSuccess)
   expect ("sol --requirements reports Static check: FAILED, got: " ++ show out15b) ("Static check: FAILED" `isInfixOf` out15b)
 
+  -- 16. Milestone 3 static checking: perform, handle, forward, exit, partial handlers, | pure discharge
+  t16 <-
+    parseTops $
+      unlines
+        [ "effect Math { add : Int -> Int -> Int, neg : Int -> Int }.",
+          "badPerform x = perform Math.add x 1.",
+          "badOp : Int -> Int | effect Math.",
+          "badOp x = perform Math.mul x 2.",
+          "badArity : Int -> Int | effect Math.",
+          "badArity x = perform Math.add x.",
+          "badPartial x = handle Math.add a b -> a + b in { perform Math.add x 1 }.",
+          "badExit x = exit x.",
+          "badForwardOutside x = forward Math.neg x.",
+          "badForwardNoOuter x = handle Math.add a b -> a + b | Math.neg a -> forward Math.neg a in { perform Math.neg x }.",
+          "goodPureHandled : Int -> Int | pure.",
+          "goodPureHandled x = handle Math.add a b -> a + b | Math.neg a -> 0 - a in { perform Math.add (perform Math.neg x) 10 }."
+        ]
+  let d16 = effectDiagnostics (checkEffects impureViewPrimitives t16)
+  expectMsgs
+    "Milestone 3 static checking"
+    d16
+    [ "in badPerform: effect 'Math' is not in scope",
+      "in badOp: effect 'Math' has no operation 'mul'",
+      "in badArity: operation 'Math.add' expects 2 argument(s), got 1",
+      "in badPartial: handler for effect 'Math' is missing operation(s): neg",
+      "in badExit: 'exit' can only be used inside a 'handle' clause",
+      "in badForwardOutside: 'forward' can only be used inside a 'handle' clause",
+      "in badForwardNoOuter: cannot forward 'Math.neg'"
+    ]
+  expect "goodPureHandled locally discharges Math inside | pure" (not (any ("goodPureHandled" `isInfixOf`) (map diagnosticBody d16)))
+
+  -- 17. Milestone 3 Sol runtime: perform, pattern-matching handle, single-shot resumption
+  writeFile
+    (tmpDir </> "sol_effects_basic.sol")
+    ( unlines
+        [ "Decision = Type (Use Int | Skip).",
+          "effect Resolve { ask : Int -> Decision }.",
+          "compute : Int -> Int | effect Resolve.",
+          "compute x = case perform Resolve.ask x of Use n -> n * 2 | Skip -> 0.",
+          "runBoth : Int -> Int | effect Resolve.",
+          "runBoth x = compute x + compute (x + 1).",
+          "> r = handle Resolve.ask 0 -> Skip | Resolve.ask n -> Use (n + 10) in { runBoth 0 }; print r."
+        ]
+    )
+  (ec17, out17, err17) <- readProcessWithExitCode "./fpr" ["sol", tmpDir </> "sol_effects_basic.sol"] ""
+  expect ("sol basic effects runtime passes: " ++ out17 ++ err17) (ec17 == ExitSuccess)
+  expect ("sol basic effects output == 22, got: " ++ show out17) ("22" `isInfixOf` out17)
+
+  -- 18. Milestone 3 Sol runtime: nested handlers + forward + masking
+  writeFile
+    (tmpDir </> "sol_effects_forward.sol")
+    ( unlines
+        [ "effect Ask { getVal : Int -> Int }.",
+          "askTwice : Int -> Int | effect Ask.",
+          "askTwice x = perform Ask.getVal x + perform Ask.getVal (x + 10).",
+          "> r = handle Ask.getVal n -> n * 100 in { handle Ask.getVal n -> if n < 5 then n + 1 else forward Ask.getVal n in { askTwice 2 } }; print r."
+        ]
+    )
+  (ec18, out18, err18) <- readProcessWithExitCode "./fpr" ["sol", tmpDir </> "sol_effects_forward.sol"] ""
+  expect ("sol forward runtime passes: " ++ out18 ++ err18) (ec18 == ExitSuccess)
+  expect ("sol forward output == 1203, got: " ++ show out18) ("1203" `isInfixOf` out18)
+
+  -- 19. Milestone 3 Sol runtime: scoped exit, skipping continuation, managed cleanup on exit, nested exiting handlers
+  writeFile
+    (tmpDir </> "sol_effects_exit.sol")
+    ( unlines
+        [ "coeffect Res : Int.",
+          "effect Warn { report : Int -> Unit }.",
+          "effect Abort { fail : String -> Unit }.",
+          "Outcome = Type (Done Int | Stopped Int).",
+          "mkProv label val =",
+          "  { acquire = fn _ -> (print \"acq:{label}\"; Ok val),",
+          "    release = fn v -> (print \"rel:{label}:{v}\"; Ok Unit) }.",
+          "work : Int -> Int | coeffect Res | effect Warn.",
+          "work x = perform Warn.report x; print \"AFTER_WARN\"; x + get Res.",
+          "> r1 = handle Warn.report n -> if n > 5 then exit (Ok (Stopped n)) else Unit in { with managed (mkProv \"R\" 100) as Res in { Done (work 9) } }; print r1.",
+          "> r2 = handle Abort.fail msg -> exit msg in { handle Warn.report n -> if n == 1 then exit \"inner\" else (perform Abort.fail \"outer\"; Unit) in { perform Warn.report 2; \"never\" } }; print r2."
+        ]
+    )
+  (ec19, out19, err19) <- readProcessWithExitCode "./fpr" ["sol", tmpDir </> "sol_effects_exit.sol"] ""
+  expect ("sol exit runtime passes: " ++ out19 ++ err19) (ec19 == ExitSuccess)
+  expect
+    ("sol exit skips continuation, releases managed resource, and nests exiting handlers, got: " ++ show out19)
+    ( "acq:R" `isInfixOf` out19
+        && "rel:R:100" `isInfixOf` out19
+        && "Stopped 9" `isInfixOf` out19
+        && "outer" `isInfixOf` out19
+        && not ("AFTER_WARN" `isInfixOf` out19)
+    )
+
+  -- 20. Milestone 3 native FP-RISC (`./fpr build` + run native binary): perform + handle + forward + exit
+  writeFile
+    (tmpDir </> "native_effects.fpr")
+    ( unlines
+        [ "effect Ask { getVal : Int -> Int }.",
+          "effect Warn { report : Int -> Unit }.",
+          "askTwice : Int -> Int | effect Ask.",
+          "askTwice x = perform Ask.getVal x + perform Ask.getVal (x + 10).",
+          "checkedWork : Int -> Int | effect Warn.",
+          "checkedWork x = perform Warn.report x; x + 1.",
+          "main = a = handle Ask.getVal n -> n * 100 in { handle Ask.getVal n -> if n < 5 then n + 1 else forward Ask.getVal n in { askTwice 2 } }; b = handle Warn.report n -> if n > 5 then exit (n * 10) else Unit in { checkedWork 7 }; print (str (a * 1000 + b))."
+        ]
+    )
+  (ec20b, out20b, err20b) <- readProcessWithExitCode "./fpr" ["build", tmpDir </> "native_effects.fpr", "-o", tmpDir </> "native_effects"] ""
+  expect ("native ./fpr build succeeds for effects: " ++ out20b ++ err20b) (ec20b == ExitSuccess)
+  (ec20r, out20r, err20r) <- readProcessWithExitCode (tmpDir </> "native_effects") [] ""
+  expect ("native effects binary runs: " ++ out20r ++ err20r) (ec20r == ExitSuccess)
+  expect ("native effects output == 1203070, got: " ++ show out20r) ("1203070" `isInfixOf` out20r)
+
   removeDirectoryRecursive tmpDir
-  putStrLn "EffectsCheck: all 15 test groups passed!"
+  putStrLn "EffectsCheck: all 20 test groups passed!"

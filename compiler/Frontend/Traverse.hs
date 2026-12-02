@@ -13,8 +13,9 @@ import Frontend.Syntax
       SPat(PRec, PVar, PSig, PCon, PTup),
       SStmt(SBindPat, SBind, SUnit),
       Seg(SegExpr),
+      SHandlerArm(..),
       SExpr(SStrI, SVar, SMark, SApp, SLam, SBlock, SCase, SBin, SUnary, SProj,
-            SRec, SUpd, STup, SList, SGet, SWith),
+            SRec, SUpd, STup, SList, SGet, SWith, SPerform, SHandle, SExit),
       SGuard, mapGuardE )
 import qualified Data.Set as S ( Set, fromList, insert, union )
 
@@ -47,6 +48,9 @@ stripE = \case
   SList es -> SList (map stripE es)
   SStrI segs -> SStrI [case sg of SegExpr e -> SegExpr (stripE e); s -> s | sg <- segs]
   SWith m p c b -> SWith m (stripE p) c (stripE b)
+  SPerform fwd ef op as -> SPerform fwd ef op (map stripE as)
+  SHandle arms b -> SHandle [arm { shBody = stripE (shBody arm) } | arm <- arms] (stripE b)
+  SExit e -> SExit (stripE e)
   e -> e
   where
     stripS (SBind n ps e) = SBind n ps (stripE e)
@@ -78,6 +82,9 @@ sFree = nub . go
       SCase s arms -> go s ++ concatMap armF arms
       SBlock ss e -> blockF ss e
       SWith _ p _ b -> go p ++ go b
+      SPerform _ _ _ as -> concatMap go as
+      SHandle arms b -> concatMap (\arm -> filter (`notElem` concatMap patB (shPats arm)) (go (shBody arm))) arms ++ go b
+      SExit e -> go e
       _ -> []
     armF (p, e) = filter (`notElem` patB p) (go e)
     patB = \case
@@ -128,6 +135,14 @@ transformEP f pf = go
       SList es -> SList (map (go bs) es)
       SStrI segs -> SStrI [case s of SegExpr e -> SegExpr (go bs e); o -> o | s <- segs]
       SWith m p c b -> SWith m (go bs p) c (go bs b)
+      SPerform fwd ef op as -> SPerform fwd ef op (map (go bs) as)
+      SHandle arms b ->
+        SHandle
+          [ arm { shPats = map pf (shPats arm), shBody = go (bs `S.union` S.fromList (concatMap patVars (shPats arm))) (shBody arm) }
+            | arm <- arms
+          ]
+          (go bs b)
+      SExit e -> SExit (go bs e)
       other -> other
     goStmts bs [] = ([], bs)
     goStmts bs (SBind n ps x : rest) =
