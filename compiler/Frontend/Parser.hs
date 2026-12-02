@@ -232,6 +232,7 @@ term =
       performE,
       forwardE,
       exitE,
+      stageE,
       listLit,
       recordish,
       parensOrTuple,
@@ -323,6 +324,14 @@ handleE = try $ do
       o <- getOffset
       b <- bindBlock
       pure (SHandlerArm eff op ps (SMark o b))
+
+-- `stage "Synthesis" { body }`: named workflow stage boundary.
+stageE :: P SExpr
+stageE = try $ do
+  _ <- keyword "stage"
+  lbl <- term
+  body <- braces block
+  pure (SStage lbl body)
 
 -- ?name / ?? — typed holes.  Parsed as the shape
 --   SApp (SVar "?hole") (SStrI [SegStr name])     (name = "" for ??)

@@ -442,16 +442,17 @@ recoverJournal takeLocks j = do
         clearJournal j
       Just effs -> do
         let touched = sort (nub [p | e <- effs, Just p <- [effectPath e]])
-            recover = do
+        deferredRmdirs <- newIORef []
+        let recover = do
               stillThere <- doesFileExist j -- a concurrent reclaimer may have finished it
               when stillThere $ do
                 done <- readDone j
                 hPutStrLn stderr ("[sol] recovering interrupted commit from " ++ j ++ " (" ++ show (length effs) ++ " effect(s), " ++ show (IM.size done) ++ " shell(s) already done)")
-                _ <- replayEffs j True done Nothing (zip [0 ..] effs)
+                _ <- replayEffs deferredRmdirs j True done Nothing (zip [0 ..] effs)
                 clearJournal j -- file effects all applied even past a failed shell
         hold <- newIORef True
         if takeLocks
-          then withLocksHold hold (acquireGo False j) touched recover
+          then withLocksHold hold (acquireGo False j) touched recover >> flushDeferredRmdirs deferredRmdirs
           else recover
 
 -- ---- private writable recovery state ---------------------------------------
@@ -649,7 +650,8 @@ commit ref jpath = do
         forM_ (M.lookup p (txMetaReads s)) $ \ms -> do
           stale <- metaStaleIO ms p
           when stale $ modifyIORef' staleMeta (p :)
-  withLocksHold hold takeLock lockList $ do -- sorted: global lock order
+  deferredRmdirs <- newIORef []
+  res <- withLocksHold hold takeLock lockList $ do -- sorted: global lock order
     forM_ (S.toList orphans) $ \p -> forM_ (M.lookup p (txMetaReads s)) $ \ms -> do
       stale <- metaStaleIO ms p
       when stale $ modifyIORef' staleMeta (p :)
@@ -693,7 +695,7 @@ commit ref jpath = do
         when (not (null effs) || txSaga s /= Nothing) (writeJournal jpath effs >> writeIORef hold True)
         when (txSaga s /= Nothing) (sagaCrash "anchored")
         commitSaga ref jpath
-        (n, sfail, efail) <- replayEffs jpath False IM.empty crashAt (zip [0 ..] effs)
+        (n, sfail, efail) <- replayEffs deferredRmdirs jpath False IM.empty crashAt (zip [0 ..] effs)
         clearJournal jpath
         when (txSaga s /= Nothing) (sagaCrash "completed")
         forM_ (txSaga s) $ \_ -> removeFile (undoPath jpath) >> fsyncPath (parentOf jpath)
@@ -708,6 +710,8 @@ commit ref jpath = do
         let ncmd = length [() | e <- effs, deferredEffect e]
         pure (Committed n ncmd sfail efail)
       else pure (Conflict stale)
+  flushDeferredRmdirs deferredRmdirs
+  pure res
 
 -- Native effects have lockable paths as well as deferred-operation receipts.
 deferredEffect :: Effect -> Bool
@@ -795,8 +799,27 @@ filterOutProtocolDirs dir touched names = do
 -- treated the same way: later commands are skipped, and the run fails.
 -- What comes back is (file effects applied, a deferred command failed,
 -- a file effect failed); either failure makes the run exit non-zero.
-replayEffs :: FilePath -> Bool -> Done -> Maybe Int -> [(Int, Effect)] -> IO (Int, Bool, Bool)
-replayEffs j recovery done crashAt effs = do
+-- Directories logically emptied by ERmdir that still held .sol-lock dirs
+-- belonging to this commit are removed once withLocksHold releases the locks.
+flushDeferredRmdirs :: IORef [FilePath] -> IO ()
+flushDeferredRmdirs ref = do
+  dirs <- reverse <$> readIORef ref
+  forM_ dirs $ \d -> do
+    _ <- try (removeDirectory d) :: IO (Either IOException ())
+    pure ()
+
+onlyLockOrDeferred :: IORef [FilePath] -> FilePath -> IO Bool
+onlyLockOrDeferred ref dir = do
+  deferred <- S.fromList <$> readIORef ref
+  r <- try (listDirectory dir) :: IO (Either IOException [String])
+  case r of
+    Left _ -> pure False
+    Right es -> do
+      checks <- mapM (\entry -> if lockArtifact entry then pure True else do c <- canonicalizePath (dir </> entry); pure (S.member c deferred)) es
+      pure (and checks)
+
+replayEffs :: IORef [FilePath] -> FilePath -> Bool -> Done -> Maybe Int -> [(Int, Effect)] -> IO (Int, Bool, Bool)
+replayEffs deferredRmdirs j recovery done crashAt effs = do
   either (ioError . userError) pure (validatePlan (map snd effs))
   results <- newIORef done
   bad <- newIORef False
@@ -858,7 +881,16 @@ replayEffs j recovery done crashAt effs = do
         ERmdir p -> do
           _ <- try (removeDirectory p) :: IO (Either IOException ())
           still <- doesDirectoryExist p
-          if still then failed ("rmdir " ++ p ++ " (still exists — not empty?)") else next sf 1
+          if not still
+            then next sf 1
+            else do
+              logicallyEmpty <- onlyLockOrDeferred deferredRmdirs p
+              if logicallyEmpty
+                then do
+                  cp <- canonicalizePath p
+                  modifyIORef' deferredRmdirs (cp :)
+                  next sf 1
+                else failed ("rmdir " ++ p ++ " (still exists — not empty?)")
         EShell cmd -> external ("deferred command " ++ cmd) True
           (captureProcess (ProcessSpec ["/bin/sh","-c",cmd] Nothing [] "" Nothing))
         EShellAt cwd cmd -> external ("deferred command " ++ cmd) True

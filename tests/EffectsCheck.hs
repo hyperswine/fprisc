@@ -515,5 +515,125 @@ main = do
   expect ("native effects binary runs: " ++ out20r ++ err20r) (ec20r == ExitSuccess)
   expect ("native effects output == 1203070, got: " ++ show out20r) ("1203070" `isInfixOf` out20r)
 
+  -- 21. Milestone 4: sol/lib/ops.sol transactional file conflict recovery + commit stages + non-empty managed workspace cleanup
+  writeFile
+    (tmpDir </> "sol_ops_workflow.sol")
+    ( unlines
+        [ "Ops = use \"sol/lib/ops\".",
+          "P = use \"sol/lib/proc\".",
+          "> writePath \"" ++ tmpDir ++ "/existing.txt\" \"old-content\".",
+          "> r = with managed (Ops.tempWorkspace \"ops-m4\") as Ops.Workspace in {",
+          "    stage \"Generate RTL\" {",
+          "      wsDir = get Ops.Workspace;",
+          "      ws = Ops.workspacePath \"rtl.v\";",
+          "      nestedDir = Ops.workspacePath \"sub\";",
+          "      nestedFile = Ops.workspacePath \"sub/netlist.json\";",
+          "      mkdirp nestedDir;",
+          "      writePath ws \"module top; endmodule\";",
+          "      writePath nestedFile \"netlist-body\";",
+          "      handle",
+          "          Ops.FileRead.readText p -> mapErr (fn e -> str e) (Try.readPath p)",
+          "        | Ops.FileRead.exists p -> exists p",
+          "        | Ops.FileWrite.writeText p s -> (writePath p s; Ok Unit)",
+          "        | Ops.FileWrite.remove p -> (rm p; Ok Unit)",
+          "        | Ops.FileConflict.resolve info -> if info.generated then Ops.Replace else Ops.Skip",
+          "      in {",
+          "        _ = Ops.writeChecked \"" ++ tmpDir ++ "/existing.txt\" \"new-content\" False;",
+          "        _ = Ops.writeChecked \"" ++ tmpDir ++ "/generated.txt\" \"gen-v1\" True;",
+          "        wsDir",
+          "      }",
+          "    }",
+          "  };",
+          "  cleaned = case r of Ok d -> not (exists d) | Err _ -> False;",
+          "  c1 = readPath \"" ++ tmpDir ++ "/existing.txt\";",
+          "  c2 = readPath \"" ++ tmpDir ++ "/generated.txt\";",
+          "  print \"{c1}|{c2}|{cleaned}\"."
+        ]
+    )
+
+  (ec21, out21, err21) <- readProcessWithExitCode "./fpr" ["sol", tmpDir </> "sol_ops_workflow.sol"] ""
+  expect ("sol ops workflow passes: " ++ out21 ++ err21) (ec21 == ExitSuccess)
+  expect ("sol ops conflict policy preserved existing, wrote generated, and cleaned non-empty workspace, got: " ++ show out21) ("old-content|gen-v1|True" `isInfixOf` out21)
+
+  -- 22. Milestone 4: Ops.runWithRetry with ProcessFailure policy (mock Process handler)
+  writeFile
+    (tmpDir </> "sol_ops_retry.sol")
+    ( unlines
+        [ "Ops = use \"sol/lib/ops\".",
+          "P = use \"sol/lib/proc\".",
+          "> r = stage \"Synthesis\" {",
+          "    handle",
+          "        Ops.Process.run (ProcessSpec argv _ _ _ _) ->",
+          "          (case argv of",
+          "            \"fail-once\" :: _ -> Ok (ProcessResult 1 \"\" \"seed-clash\")",
+          "          | \"ok-seed\" :: _ -> Ok (ProcessResult 0 \"routed-ok\" \"\")",
+          "          | _ -> Err \"unexpected\")",
+          "      | Ops.ProcessFailure.resolve info ->",
+          "          if info.attempt < 3 then Ops.RetryWith (P.spec [\"ok-seed\"]) else Ops.Abandon",
+          "    in {",
+          "      Ops.runWithRetry 3 (P.spec [\"fail-once\"])",
+          "    }",
+          "  };",
+          "  print r."
+        ]
+    )
+  (ec22, out22, err22) <- readProcessWithExitCode "./fpr" ["sol", tmpDir </> "sol_ops_retry.sol"] ""
+  expect ("sol ops retry passes: " ++ out22 ++ err22) (ec22 == ExitSuccess)
+  expect ("sol ops retry recovered with RetryWith, got: " ++ show out22) ("routed-ok" `isInfixOf` out22)
+
+  -- 23. Milestone 4: `sol --requirements` reports Stages + handled effects + managed coeffects
+  (ec23, out23, err23) <- readProcessWithExitCode "./fpr" ["sol", "--requirements", tmpDir </> "sol_ops_workflow.sol"] ""
+  expect ("sol --requirements exits 0 on ops workflow: " ++ out23 ++ err23) (ec23 == ExitSuccess)
+  expect
+    ("sol --requirements lists Stages and handled effects, got: " ++ show out23)
+    ("Stages:" `isInfixOf` out23 && "Generate RTL" `isInfixOf` out23 && "[handled]" `isInfixOf` out23 && "[provided: managed]" `isInfixOf` out23)
+
+  -- 24. Milestone 4: Ops.runWithRetry precondition rejects maxAttempts < 1
+  writeFile
+    (tmpDir </> "sol_ops_retry_bad.sol")
+    ( unlines
+        [ "Ops = use \"sol/lib/ops\".",
+          "P = use \"sol/lib/proc\".",
+          "> handle",
+          "      Ops.Process.run _ -> Ok (ProcessResult 0 \"ok\" \"\")",
+          "    | Ops.ProcessFailure.resolve _ -> Ops.Abandon",
+          "  in {",
+          "    Ops.runWithRetry 0 (P.spec [\"echo\"])",
+          "  }."
+        ]
+    )
+  (ec24, out24, err24) <- readProcessWithExitCode "./fpr" ["sol", tmpDir </> "sol_ops_retry_bad.sol"] ""
+  expect ("sol rejects Ops.runWithRetry 0 via precondition: " ++ out24 ++ err24) (ec24 /= ExitSuccess)
+
+  -- 25. Milestone 4: Lightweight multi-stage workflow (`>` per stage):
+  --     stage 1 commits its artifact; stage 2 fails and rolls back its uncommitted write,
+  --     preserving stage 1's committed artifact.
+  writeFile
+    (tmpDir </> "sol_ops_stages_fail.sol")
+    ( unlines
+        [ "Ops = use \"sol/lib/ops\".",
+          "> stage \"Generate RTL\" {",
+          "    writePath \"" ++ tmpDir ++ "/stage1.rtl\" \"committed-rtl\"",
+          "  }.",
+          "> stage \"Synthesis\" {",
+          "    writePath \"" ++ tmpDir ++ "/stage2.netlist\" \"uncommitted-netlist\";",
+          "    error \"synthesis failed\"",
+          "  }."
+        ]
+    )
+  (ec25, out25, err25) <- readProcessWithExitCode "./fpr" ["sol", tmpDir </> "sol_ops_stages_fail.sol"] ""
+  expect ("sol multi-stage script exits non-zero when stage 2 fails: " ++ out25 ++ err25) (ec25 /= ExitSuccess)
+  writeFile
+    (tmpDir </> "sol_ops_stages_verify.sol")
+    ( unlines
+        [ "> s1 = readPath \"" ++ tmpDir ++ "/stage1.rtl\";",
+          "  s2 = exists \"" ++ tmpDir ++ "/stage2.netlist\";",
+          "  print \"{s1}|{s2}\"."
+        ]
+    )
+  (ec25v, out25v, err25v) <- readProcessWithExitCode "./fpr" ["sol", tmpDir </> "sol_ops_stages_verify.sol"] ""
+  expect ("stage verification script passes: " ++ out25v ++ err25v) (ec25v == ExitSuccess)
+  expect ("stage 1 artifact preserved and stage 2 uncommitted write rolled back, got: " ++ show out25v) ("committed-rtl|False" `isInfixOf` out25v)
+
   removeDirectoryRecursive tmpDir
-  putStrLn "EffectsCheck: all 20 test groups passed!"
+  putStrLn "EffectsCheck: all 25 test groups passed!"

@@ -15,7 +15,7 @@ import Frontend.Syntax
       Seg(SegExpr),
       SHandlerArm(..),
       SExpr(SBlock, SLam, SCase, SBin, SUnary, SProj, STup, SList, SRec, SUpd,
-            SStrI, SMark, SVar, SApp, SWith, SPerform, SHandle, SExit) )
+            SStrI, SMark, SVar, SApp, SWith, SPerform, SHandle, SExit, SStage) )
 import qualified Data.Map.Strict as M
     ( filterWithKey, lookup, toList, fromList )
 
@@ -70,6 +70,7 @@ aritySpill tops = (map top tops, notes)
       SPerform _ _ _ as -> any (refE' v) as
       SHandle arms b -> any (refE' v . shBody) arms || refE' v b
       SExit x -> refE' v x
+      SStage l b -> refE' v l || refE' v b
       _ -> False
       where es (SBind _ _ x) = [x]
             es (SBindPat _ x) = [x]
@@ -113,6 +114,7 @@ aritySpill tops = (map top tops, notes)
       SPerform fwd ef op as -> SPerform fwd ef op (map goE as)
       SHandle arms b -> SHandle [arm { shBody = goE (shBody arm) } | arm <- arms] (goE b)
       SExit x -> SExit (goE x)
+      SStage l b -> SStage (goE l) (goE b)
       _ -> e
       where
         stmt (SBind x xs rhs) = SBind x xs (goE rhs)
@@ -172,6 +174,7 @@ etaPrimitiveValues = map top
       SPerform fwd ef op as -> SPerform fwd ef op (map goE as)
       SHandle arms b -> SHandle [arm { shBody = goE (shBody arm) } | arm <- arms] (goE b)
       SExit x -> SExit (goE x)
+      SStage l b -> SStage (goE l) (goE b)
       e -> e
     stmt (SBind x ps rhs) = SBind x ps (goE rhs)
     stmt (SBindPat p rhs) = SBindPat p (goE rhs)

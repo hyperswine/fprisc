@@ -353,6 +353,7 @@ privilegedMentions tops = List.nub (concatMap topM tops)
       SPerform _ _ _ as -> concatMap exprM as
       SHandle arms b -> concatMap (exprM . shBody) arms ++ exprM b
       SExit x -> exprM x
+      SStage l b -> exprM l ++ exprM b
     stmtM = \case
       SBind _ _ e -> exprM e
       SBindPat _ e -> exprM e
@@ -420,6 +421,7 @@ viewPurityErrors gameApps impureNames tops
             SPerform _ _ _ as -> concatMap (checkExpr caller) as
             SHandle arms b -> concatMap (checkExpr caller . shBody) arms ++ checkExpr caller b
             SExit x -> checkExpr caller x
+            SStage l b -> checkExpr caller l ++ checkExpr caller b
             _ -> []
        in here ++ sub
     checkStmt caller = \case
@@ -470,6 +472,7 @@ viewPurityErrors gameApps impureNames tops
       SPerform _ _ _ as -> concatMap (exprRefs bs) as
       SHandle arms b -> concat [exprRefs (bs `S.union` S.fromList (concatMap patVars (shPats arm))) (shBody arm) | arm <- arms] ++ exprRefs bs b
       SExit x -> exprRefs bs x
+      SStage l b -> exprRefs bs l ++ exprRefs bs b
       SInt _ -> []
     stmtsRefs bs [] = ([], bs)
     stmtsRefs bs (SBind n ps e : rest) =

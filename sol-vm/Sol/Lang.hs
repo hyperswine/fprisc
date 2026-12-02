@@ -113,6 +113,7 @@ collectShapes tops = M.fromList (zip allShapes [100 ..])
       SPerform _ _ _ as -> concatMap exprShapes as
       SHandle arms b -> concatMap (\arm -> concatMap patShapes (shPats arm) ++ exprShapes (shBody arm)) arms ++ exprShapes b
       SExit x -> exprShapes x
+      SStage l b -> exprShapes l ++ exprShapes b
       _ -> []
     stmtShapes (SBind _ _ x) = exprShapes x
     stmtShapes (SBindPat p x) = patShapes p ++ exprShapes x

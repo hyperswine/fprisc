@@ -371,6 +371,7 @@ collectExitingEffects = foldl' S.union S.empty . map topExits
       SWith _ p _ b -> exprExits p `S.union` exprExits b
       SPerform _ _ _ as -> S.unions (map exprExits as)
       SExit e -> exprExits e
+      SStage l b -> exprExits l `S.union` exprExits b
       SApp a b -> exprExits a `S.union` exprExits b
       SLam _ e -> exprExits e
       SBlock ss e -> S.unions (exprExits e : map stmtExits ss)
@@ -395,6 +396,7 @@ exprHasExit :: SExpr -> Bool
 exprHasExit = \case
   SMark _ e -> exprHasExit e
   SExit _ -> True
+  SStage l b -> exprHasExit l || exprHasExit b
   SHandle _ b -> exprHasExit b
   SWith _ p _ b -> exprHasExit p || exprHasExit b
   SPerform _ _ _ as -> any exprHasExit as
@@ -733,6 +735,11 @@ lowerCoeffects res emitHelpers tops =
             body' <- lowerPureE cEnv bodyEEnv bs body
             pure (SBlock hStmts body')
       SExit e -> lowerPureE cEnv eEnv bs e -- unreachable after checkEffects
+      SStage lbl body -> do
+        lbl' <- lowerPureE cEnv eEnv bs lbl
+        sVar <- fresh "$stage_lbl"
+        body' <- lowerPureE cEnv eEnv bs body
+        pure (SBlock [SBind sVar [] (SApp (SVar "strlen") lbl')] body')
       SVar fn
         | S.notMember fn bs,
           not (null (coeffectsOf fn)) || not (null (effectsOf fn)) ->
@@ -807,6 +814,7 @@ lowerCoeffects res emitHelpers tops =
     exprMayExit bs = \case
       SMark _ e -> exprMayExit bs e
       SExit _ -> True
+      SStage l b -> exprMayExit bs l || exprMayExit bs b
       SPerform _ eff _ as -> S.member eff exitingEffs || any (exprMayExit bs) as
       SHandle arms b ->
         let handled = S.fromList (map shEffect arms)
@@ -849,6 +857,11 @@ lowerCoeffects res emitHelpers tops =
         evalListExit tagIn cEnv eEnv bs [v] $ \[v'] ->
           let payload = if tagIn then SApp (SVar "Ok") v' else v'
            in pure (SApp (SVar "Err") payload)
+      SStage lbl body ->
+        evalListExit tagIn cEnv eEnv bs [lbl] $ \[lbl'] -> do
+          sVar <- fresh "$stage_lbl"
+          body' <- lowerExitE tagIn cEnv eEnv bs body
+          pure (SBlock [SBind sVar [] (SApp (SVar "strlen") lbl')] body')
       SPerform _ eff op args ->
         evalListExit tagIn cEnv eEnv bs args $ \args' ->
           let hVar = M.findWithDefault ("$ef_missing." ++ eff) eff eEnv
@@ -1053,12 +1066,18 @@ formatRequirementsReport path res tops =
     ["Requirements for " ++ path ++ ":"]
       ++ coeffSection
       ++ effSection
+      ++ stageSection
       ++ contractSection
       ++ statusSection
   where
     coeffs = M.toList (effectDeclaredCoeffects res)
     effs = M.toList (effectDeclaredEffects res)
     contracts = M.toList (effectContractsMap res)
+    stagesAtTop = concatMap topStages tops
+    stageSection =
+      if null stagesAtTop
+        then []
+        else "  Stages:" : ["    - " ++ s | s <- stagesAtTop]
     providedAtTop =
       nub
         [ (c, managed)
@@ -1130,6 +1149,7 @@ formatRequirementsReport path res tops =
       SHandle arms b -> concatMap (exprProvides . shBody) arms ++ exprProvides b
       SPerform _ _ _ as -> concatMap exprProvides as
       SExit e -> exprProvides e
+      SStage l b -> exprProvides l ++ exprProvides b
       SApp a b -> exprProvides a ++ exprProvides b
       SLam _ e -> exprProvides e
       SBlock ss e -> concatMap stmtProvides ss ++ exprProvides e
@@ -1161,6 +1181,7 @@ formatRequirementsReport path res tops =
       SWith _ p _ b -> exprHandles p ++ exprHandles b
       SPerform _ _ _ as -> concatMap exprHandles as
       SExit e -> exprHandles e
+      SStage l b -> exprHandles l ++ exprHandles b
       SApp a b -> exprHandles a ++ exprHandles b
       SLam _ e -> exprHandles e
       SBlock ss e -> concatMap stmtHandles ss ++ exprHandles e
@@ -1178,6 +1199,42 @@ formatRequirementsReport path res tops =
       SBind _ _ e -> exprHandles e
       SBindPat _ e -> exprHandles e
       SUnit e -> exprHandles e
+
+    topStages = \case
+      TBind _ _ gs b -> concatMap guardStages gs ++ exprStages b
+      TEval e -> exprStages e
+      _ -> []
+    guardStages = \case
+      GBool e -> exprStages e
+      GPat _ e -> exprStages e
+    stageLabel = \case
+      SMark _ e -> stageLabel e
+      SStrI [SegStr s] -> s
+      _ -> "<dynamic>"
+    exprStages = \case
+      SMark _ e -> exprStages e
+      SStage l b -> stageLabel l : exprStages l ++ exprStages b
+      SWith _ p _ b -> exprStages p ++ exprStages b
+      SHandle arms b -> concatMap (exprStages . shBody) arms ++ exprStages b
+      SPerform _ _ _ as -> concatMap exprStages as
+      SExit e -> exprStages e
+      SApp a b -> exprStages a ++ exprStages b
+      SLam _ e -> exprStages e
+      SBlock ss e -> concatMap stmtStages ss ++ exprStages e
+      SCase x arms -> exprStages x ++ concatMap (exprStages . snd) arms
+      SBin _ a b -> exprStages a ++ exprStages b
+      SUnary _ a -> exprStages a
+      SProj e _ -> exprStages e
+      SRec fs -> concatMap (exprStages . snd) fs
+      SUpd m as -> exprStages m ++ concatMap (exprStages . snd) as
+      STup es -> concatMap exprStages es
+      SList es -> concatMap exprStages es
+      SStrI segs -> concat [exprStages e | SegExpr e <- segs]
+      _ -> []
+    stmtStages = \case
+      SBind _ _ e -> exprStages e
+      SBindPat _ e -> exprStages e
+      SUnit e -> exprStages e
 
 renderTy :: Ty -> String
 renderTy = \case
@@ -1248,6 +1305,7 @@ exprSites inH provC handE bs = \case
         bodySites = exprSites inH provC (handE `S.union` handled) bs b
      in SiteHandle armMeta : armSites ++ bodySites
   SExit e -> SiteExit inH : exprSites inH provC handE bs e
+  SStage l b -> exprSites inH provC handE bs l ++ exprSites inH provC handE bs b
   SApp a b -> exprSites inH provC handE bs a ++ exprSites inH provC handE bs b
   SLam ps e -> exprSites inH provC handE (bs `S.union` S.fromList ps) e
   SBlock ss e ->

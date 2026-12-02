@@ -456,6 +456,7 @@ renameTops env qh tops = concatMap top tops
           ]
           (expr bound b)
       SExit x -> SExit (expr bound x)
+      SStage l b -> SStage (expr bound l) (expr bound b)
       where
         seg (SegExpr e) = SegExpr (expr bound e)
         seg s = s

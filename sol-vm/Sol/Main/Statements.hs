@@ -215,6 +215,7 @@ exprVars = go
     go (SPerform _ _ _ as) = concatMap go as
     go (SHandle arms b) = concatMap (go . shBody) arms ++ go b
     go (SExit x) = go x
+    go (SStage l b) = go l ++ go b
     go _ = []
     stmt (SBind _ _ e) = go e
     stmt (SBindPat _ e) = go e

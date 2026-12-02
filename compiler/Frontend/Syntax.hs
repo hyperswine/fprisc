@@ -41,6 +41,7 @@ data SExpr
   | SPerform Bool Name Name [SExpr] -- False = `perform Eff.op args`, True = `forward Eff.op args`
   | SHandle [SHandlerArm] SExpr -- `handle Eff.op pat... -> body | ... in { expr }`
   | SExit SExpr -- `exit val` inside a handler arm
+  | SStage SExpr SExpr -- `stage "label" { body }`
   deriving (Show, Generic, NFData, Binary)
 
 data SHandlerArm = SHandlerArm

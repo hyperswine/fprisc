@@ -15,7 +15,7 @@ import Frontend.Syntax
       Seg(SegExpr),
       SHandlerArm(..),
       SExpr(SStrI, SVar, SMark, SApp, SLam, SBlock, SCase, SBin, SUnary, SProj,
-            SRec, SUpd, STup, SList, SGet, SWith, SPerform, SHandle, SExit),
+            SRec, SUpd, STup, SList, SGet, SWith, SPerform, SHandle, SExit, SStage),
       SGuard, mapGuardE )
 import qualified Data.Set as S ( Set, fromList, insert, union )
 
@@ -51,6 +51,7 @@ stripE = \case
   SPerform fwd ef op as -> SPerform fwd ef op (map stripE as)
   SHandle arms b -> SHandle [arm { shBody = stripE (shBody arm) } | arm <- arms] (stripE b)
   SExit e -> SExit (stripE e)
+  SStage l b -> SStage (stripE l) (stripE b)
   e -> e
   where
     stripS (SBind n ps e) = SBind n ps (stripE e)
@@ -85,6 +86,7 @@ sFree = nub . go
       SPerform _ _ _ as -> concatMap go as
       SHandle arms b -> concatMap (\arm -> filter (`notElem` concatMap patB (shPats arm)) (go (shBody arm))) arms ++ go b
       SExit e -> go e
+      SStage l b -> go l ++ go b
       _ -> []
     armF (p, e) = filter (`notElem` patB p) (go e)
     patB = \case
@@ -143,6 +145,7 @@ transformEP f pf = go
           ]
           (go bs b)
       SExit e -> SExit (go bs e)
+      SStage l b -> SStage (go bs l) (go bs b)
       other -> other
     goStmts bs [] = ([], bs)
     goStmts bs (SBind n ps x : rest) =
