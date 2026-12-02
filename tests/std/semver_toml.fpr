@@ -9,7 +9,7 @@ check why yes = if yes then print "PASS {why}" else error "FAIL {why}".
 
 mustOk r = case r of Ok x -> x | Err e -> error e.
 
-main : unsafe Unit .
+main : Unit .
 main =
   # std/semver
   v1 = mustOk (V.parse "0.13.0-rc.2");

@@ -1,8 +1,15 @@
 # Proposal: Restricted Effects and Coeffects for FP-RISC and Sol
 
-**Status:** Proposed
+**Status:** Implemented (Milestones 1–6)
 **Scope:** FP-RISC Core, Base, ExtBase and Sol
 **Primary application:** Systems programming, library development and operational scripting
+
+> **Implementation summary (Milestones 1–6):**
+> - **M1–M3 (`compiler/Effects.hs`, `compiler/Frontend/Parser.hs`)**: `coeffect`/`effect` declarations, `| pure` / `| coeffect` / `| effect` contracts, `with [managed] ... as C in { ... }`, `get`, `perform`, pattern-matching `handle ... in`, `forward`, `exit`, hidden-argument and handler-record lowering.
+> - **M4 (`sol/lib/ops.sol`, `sol-vm/Sol/Txn.hs`)**: Structured operational effects (`FileRead`, `FileWrite`, `Process`, `Warning`, `FileConflict`, `ProcessFailure`), `Ops.tempWorkspace` recursive cleanup, `Ops.writeChecked`, `Ops.runWithRetry`, and `stage "Name" { ... }` boundaries.
+> - **M5 (`compiler/Effects.hs`, `std/effect.fpr`)**: Restricted higher-order effect/coeffect parameter propagation, monomorphic `$exit` twins for exiting callbacks, `std/effect` traversals, native handler specialization, and 3-way Native AOT / Sol VM / Sol JIT conformance.
+> - **M6 (`sol-vm/Sol/Main.hs`, `sol-vm/Sol/Hal.hs`, `sol/lib/ops.sol`)**: `sol --requirements`, `--effects`, `--plan`, `--check`, `--trace[=FILE]` (with secret redaction), dry-run/fixture handler helpers, and stage journals with `sol --resume`.
+> - **Verification**: `tests/EffectsCheck.hs` (38 test groups) and `sol/examples/ops_pipeline.sol`.
 
 ## 1. Overview
 
