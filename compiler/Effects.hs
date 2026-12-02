@@ -222,7 +222,7 @@ builtinHofCallbacks =
 checkEffects :: S.Set Name -> [STop] -> EffectResult
 checkEffects impurePrims tops =
   EffectResult
-    { effectDiagnostics = declErrs ++ sigErrs ++ bodyErrs,
+    { effectDiagnostics = declErrs ++ sigErrs ++ bodyErrs ++ lambdaExitErrors contracts hofMap tops,
       effectContractsMap = contracts,
       effectHofMap = hofMap,
       effectDeclaredCoeffects = coeffMap,
@@ -441,7 +441,17 @@ checkEffects impurePrims tops =
                             [ inDefinition fn (diagnostic EffectError Nothing (mkMissing "effect" e callee Nothing isPure))
                               | e <- S.toList (propE `S.difference` availE)
                             ]
-                       in disallowedErr ++ missingCErrs ++ missingEErrs
+                          -- a `| pure` callee may call its callback: the
+                          -- callback must be shown pure, raw I/O included,
+                          -- and one the checker cannot see into is refused
+                          -- (review bug 3)
+                          calleePure = maybe False ecPure (M.lookup callee contracts)
+                          impureErr
+                            | not calleePure || not (S.null badC) || not (S.null badE) = []
+                            | otherwise = case argImpurity argSum of
+                                Nothing -> []
+                                Just why -> [inDefinition fn (diagnostic EffectError Nothing ("cannot pass this callback to '" ++ displayName callee ++ "', which is declared '| pure': " ++ why))]
+                       in disallowedErr ++ missingCErrs ++ missingEErrs ++ impureErr
              in concatMap checkArg indexedArgs
           SiteRef _ _ _ -> []
 
@@ -450,6 +460,41 @@ checkEffects impurePrims tops =
             [ if S.null cs then "" else "coeffect " ++ intercalate ", " (map displayName (sort (S.toList cs))),
               if S.null es then "" else "effect " ++ intercalate ", " (map displayName (sort (S.toList es)))
             ]
+
+        -- Why a callback is not known to be pure: it reaches an impure
+        -- primitive, performs or requires something, or is an expression
+        -- the checker cannot follow. Nothing when it is pure.
+        argImpurity :: ArgSummary -> Maybe String
+        argImpurity = \case
+          ArgOther -> Just "the checker cannot show that it is pure (pass a named function or a lambda)"
+          ArgVar target -> refImpurity S.empty target
+          ArgLam lamSites -> sitesImpurity S.empty lamSites
+
+        refImpurity :: S.Set Name -> Name -> Maybe String
+        refImpurity seen target
+          | S.member target seen = Nothing
+          | S.member target impurePrims = Just ("it reaches the impure primitive '" ++ displayName target ++ "'")
+          | Just c <- M.lookup target contracts, ecPure c = Nothing
+          | Just c <- M.lookup target contracts, not (S.null (ecEffects c)) || not (S.null (ecCoeffects c)) =
+              Just ("'" ++ displayName target ++ "' requires " ++ describeCaps (ecCoeffects c) (ecEffects c))
+          | Just nextSites <- M.lookup target helperSites =
+              fmap (\why -> why ++ " via '" ++ displayName target ++ "'") (sitesImpurity (S.insert target seen) nextSites)
+          | otherwise = Nothing
+
+        sitesImpurity :: S.Set Name -> [Site] -> Maybe String
+        sitesImpurity seen = go
+          where
+            go [] = Nothing
+            go (site : rest) = case site of
+              SiteRef _ _ t -> maybe (go rest) Just (refImpurity seen t)
+              SiteGet _ c -> Just ("it reads the coeffect '" ++ displayName c ++ "'")
+              SitePerform _ _ _ eff op _ -> Just ("it performs '" ++ displayName eff ++ "." ++ op ++ "'")
+              SiteCall _ _ t args ->
+                case refImpurity seen t of
+                  Just why -> Just why
+                  Nothing -> maybe (go rest) Just (listToMaybe' [why | (_, a) <- args, Just why <- [argImpurity a]])
+              _ -> go rest
+            listToMaybe' xs = case xs of [] -> Nothing; x : _ -> Just x
 
         argObligations :: ArgSummary -> (S.Set Name, S.Set Name)
         argObligations = \case
@@ -531,6 +576,94 @@ checkEffects impurePrims tops =
           case via of
             Nothing -> "function declared '| pure' cannot call impure primitive '" ++ displayName prim ++ "'"
             Just v -> "function declared '| pure' cannot reach impure primitive '" ++ displayName prim ++ "' via '" ++ displayName v ++ "'"
+
+--------------------------------------------------------------------------------
+-- `exit` cannot leave a function value
+--------------------------------------------------------------------------------
+
+-- An exiting handler (one whose arm uses `exit`) turns every `perform` of its
+-- effect into a call that may return early. That lowering reaches a function
+-- body and a callback passed where a higher-order function has an `$exit`
+-- twin; any other lambda is lowered as an ordinary function value, so an
+-- `exit` raised inside it was lost and the computation resumed
+-- (docs/2026-12-03-EFFECTS-IMPLEMENTATION-REVIEW.md, bug 1). Until `exit` is
+-- lowered per handler site, such a lambda is refused: a `perform` of an
+-- exiting effect, or a call to a function whose contract names one, inside
+-- a lambda that does not handle that effect itself.
+lambdaExitErrors :: M.Map Name EffectContract -> M.Map Name HofEffectSig -> [STop] -> [Diagnostic]
+lambdaExitErrors contracts hofMap tops
+  | S.null exiting = []
+  | otherwise = concat [topErrs fn ps gs b | TBind fn ps gs b <- tops] ++ concat [walk "<eval>" False S.empty S.empty e | TEval e <- tops]
+  where
+    exiting = collectExitingEffects tops
+    exitParams :: M.Map Name (S.Set Int)
+    exitParams =
+      M.fromList
+        [ (fn, ps)
+          | (fn, h) <- M.toList hofMap,
+            let varPs = M.keysSet (M.filter (not . S.null) (hofParamEffectVars h)),
+            let concPs = M.keysSet (M.filter (not . S.null . S.intersection exiting) (hofParamEffects h)),
+            let ps = varPs `S.union` concPs,
+            not (S.null ps)
+        ]
+    appSpine e = let walkApp acc x = case x of SApp a b -> walkApp (b : acc) a; SMark _ y -> walkApp acc y; _ -> (x, acc) in walkApp [] e
+    exitingOf f = maybe S.empty (S.intersection exiting . S.fromList . orderedEffects) (M.lookup f contracts)
+    topErrs fn ps gs b =
+      let bound = S.fromList (concatMap patVars ps)
+       in concat [walk fn False S.empty bound g | GBool g <- gs] ++ concat [walk fn False S.empty bound g | GPat _ g <- gs] ++ walk fn False S.empty bound b
+    refuse fn what eff =
+      [ inDefinition fn (diagnostic EffectError Nothing
+          ("'" ++ displayName what ++ "' inside a lambda can exit through a handler of '" ++ displayName eff
+             ++ "', and exit cannot leave a function value: handle '" ++ displayName eff
+             ++ "' inside the lambda, make it a named function, or pass it to an effectful traversal (std/effect)"))
+      ]
+    -- inLam: inside a lambda lowered as an ordinary function value;
+    -- handled: the effects handled inside that lambda
+    walk :: Name -> Bool -> S.Set Name -> S.Set Name -> SExpr -> [Diagnostic]
+    walk fn inLam handled bound expr = case expr of
+      SMark _ e -> go e
+      SPerform _ eff op as ->
+        (if inLam && S.member eff exiting && S.notMember eff handled then refuse fn (eff ++ "." ++ op) eff else [])
+          ++ concatMap go as
+      SHandle arms b ->
+        let handled' = if inLam then S.union handled (S.fromList (map shEffect arms)) else handled
+         in walk fn inLam handled' bound b ++ concat [walk fn inLam handled (S.union bound (S.fromList (concatMap patVars (shPats a)))) (shBody a) | a <- arms]
+      SLam ps b -> walk fn True S.empty (S.union bound (S.fromList ps)) b
+      SApp _ _
+        | (SVar f, args) <- appSpine expr, S.notMember f bound, Just effPs <- M.lookup f exitParams ->
+            concat [ case (S.member i effPs, a) of
+                       (True, SLam ps b) -> walk fn False S.empty (S.union bound (S.fromList ps)) b
+                       (True, SMark _ (SLam ps b)) -> walk fn False S.empty (S.union bound (S.fromList ps)) b
+                       _ -> go a
+                   | (i, a) <- zip [0 :: Int ..] args ]
+              ++ callErr f
+      SApp a b -> go a ++ go b
+      SVar v | inLam, S.notMember v bound, not (S.null (exitingOf v)) -> nameErr v
+      SWith _ p n b -> go p ++ walk fn inLam handled (S.insert n bound) b
+      SExit e -> go e
+      SStage l b -> go l ++ go b
+      SBlock ss e ->
+        let (errs, bound') = foldl' stmt ([], bound) ss
+         in errs ++ walk fn inLam handled bound' e
+      SCase x arms -> go x ++ concat [walk fn inLam handled (S.union bound (S.fromList (patVars p))) e | (p, e) <- arms]
+      SBin _ a b -> go a ++ go b
+      SUnary _ a -> go a
+      SProj e _ -> go e
+      SRec fs -> concatMap (go . snd) fs
+      SUpd m as -> go m ++ concatMap (go . snd) as
+      STup es -> concatMap go es
+      SList es -> concatMap go es
+      SStrI segs -> concat [go e | SegExpr e <- segs]
+      _ -> []
+      where
+        go = walk fn inLam handled bound
+        unhandled f = S.toList (exitingOf f `S.difference` handled)
+        nameErr v = concat [refuse fn v e | e <- take 1 (unhandled v)]
+        callErr f = if inLam then nameErr f else []
+        stmt (errs, b) st = case st of
+          SBind n ps e -> (errs ++ walk fn inLam handled (S.union b (S.fromList (n : ps))) e, S.insert n b)
+          SBindPat p e -> (errs ++ walk fn inLam handled b e, S.union b (S.fromList (patVars p)))
+          SUnit e -> (errs ++ walk fn inLam handled b e, b)
 
 --------------------------------------------------------------------------------
 -- Detect which effects have at least one `exit` in any handler across the program
@@ -1879,7 +2012,9 @@ exprSites inH provC handE bs = \case
     summarizeArg bound = \case
       SMark _ x -> summarizeArg bound x
       SVar v | S.notMember v bound -> ArgVar v
-      SLam ps body -> ArgLam (exprSites False S.empty S.empty (S.fromList ps) body)
+      -- the enclosing locals stay in scope: a captured parameter named like
+      -- a user's top-level function is not that function (review bug 2)
+      SLam ps body -> ArgLam (exprSites False S.empty S.empty (bound `S.union` S.fromList ps) body)
       x@(SApp _ _) -> case flattenAppSites x of
         (SVar v, _) | S.notMember v bound -> ArgVar v
         _ -> ArgOther

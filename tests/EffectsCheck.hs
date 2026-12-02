@@ -1210,5 +1210,59 @@ main = do
   expect ("sol --resume refuses modified script: " ++ out38d ++ err38d) (ec38d /= ExitSuccess)
   expect ("sol --resume explains script changed, got: " ++ show err38d) ("script source changed" `isInfixOf` err38d)
 
+  -- 39. Review fixes (docs/2026-12-03-EFFECTS-IMPLEMENTATION-REVIEW.md, bugs 1-3)
+  let checked src = checkEffects impureViewPrimitives <$> parseTops (unlines src)
+  -- bug 1: an exit that would have to leave a lambda is refused
+  r39a <- checked
+    [ "effect Abort { stop : String -> Unit }.",
+      "main = r = handle Abort.stop s -> exit (0 - 1) in {",
+      "  g = fn x -> (perform Abort.stop \"stop\"; x);",
+      "  g 5 };",
+      "  print \"r={r}\"." ]
+  expectMsgs "exit inside a lambda is refused" (effectDiagnostics r39a) ["inside a lambda can exit through a handler of 'Abort'"]
+  r39b <- checked
+    [ "effect Abort { stop : String -> Unit }.",
+      "mk : Int -> (Int -> Int) | effect Abort.",
+      "mk k = fn x -> (perform Abort.stop \"escaped\"; x + k).",
+      "main = r = handle Abort.stop s -> exit (0 - 1) in { f = mk 1; f 5 }; print \"r={r}\"." ]
+  expectMsgs "an escaping closure that performs an exiting effect is refused" (effectDiagnostics r39b) ["inside a lambda can exit through a handler of 'Abort'"]
+  r39c <- checked
+    [ "effect Abort { stop : String -> Unit }.",
+      "main = e = handle Abort.stop s -> exit (0 - 1) in { h = fn x -> handle Abort.stop t -> Unit in { (perform Abort.stop \"inner\"; x + 1) }; h 4 };",
+      "  print \"e={e}\"." ]
+  expect ("a lambda that handles the effect itself is accepted: " ++ show (map diagnosticBody (effectDiagnostics r39c))) (null (effectDiagnostics r39c))
+  r39d <- checked
+    [ "effect Abort { stop : String -> Unit }.",
+      "main = r = handle Abort.stop s -> Unit in { g = fn x -> (perform Abort.stop \"resume\"; x); g 5 }; print \"r={r}\"." ]
+  expect ("a lambda under a resuming handler is accepted: " ++ show (map diagnosticBody (effectDiagnostics r39d))) (null (effectDiagnostics r39d))
+  -- bug 2: a lambda's captured local is not a top-level function of the same name
+  r39e <- checked
+    [ "effect Log { info : String -> Unit }.",
+      "f : Int -> Int | effect Log.",
+      "f x = (perform Log.info \"f\"; x).",
+      "apply : (Int -> Int) -> Int -> Int.",
+      "apply f x = List.head (List.map (fn n -> f n) [x]).",
+      "main = print \"{handle Log.info s -> Unit in { f 1 }} {apply (fn n -> n * 2) 3}\"." ]
+  expect ("a captured parameter named like an effectful function is not that function: " ++ show (map diagnosticBody (effectDiagnostics r39e))) (null (effectDiagnostics r39e))
+  -- bug 3: callbacks passed to a `| pure` function must be shown pure
+  r39f <- checked
+    [ "noisy x = (print \"io\"; x).",
+      "viaArg : (Int -> Int) -> Int -> Int | pure.",
+      "viaArg g x = g x.",
+      "main = print \"{viaArg noisy 2}\"." ]
+  expectMsgs "a raw-I/O callback to a pure function is refused" (effectDiagnostics r39f) ["declared '| pure': it reaches the impure primitive 'print'"]
+  r39g <- checked
+    [ "quiet x = x + 1.",
+      "viaArg : (Int -> Int) -> Int -> Int | pure.",
+      "viaArg g x = g x.",
+      "main = r = { op = quiet }; print \"{viaArg r.op 2}\"." ]
+  expectMsgs "a callback the checker cannot follow is refused for a pure function" (effectDiagnostics r39g) ["the checker cannot show that it is pure"]
+  r39h <- checked
+    [ "quiet x = x + 1.",
+      "viaArg : (Int -> Int) -> Int -> Int | pure.",
+      "viaArg g x = g x.",
+      "main = print \"{viaArg quiet 2} {viaArg (fn x -> x * 3) 2}\"." ]
+  expect ("pure callbacks to a pure function are accepted: " ++ show (map diagnosticBody (effectDiagnostics r39h))) (null (effectDiagnostics r39h))
+
   removeDirectoryRecursive tmpDir
-  putStrLn "EffectsCheck: all 38 test groups passed!"
+  putStrLn "EffectsCheck: all 39 test groups passed!"
