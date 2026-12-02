@@ -59,6 +59,7 @@ applySites globals tgts = go
             case tgt of
               OpPrim "" -> go a
               OpPrim o -> call o (go a)
+              OpGlobal g -> SVar (checked g)
               OpDictionary _ es -> foldl SApp (go a) (map evidenceExpr es)
               OpVector builder evidence
                 | plainBuilder builder evidence->go a

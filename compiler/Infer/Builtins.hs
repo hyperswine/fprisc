@@ -128,6 +128,12 @@ builtinEnv =
       ("!", scheme [0] (TFn (tList (sv 0)) (TFn tInt (sv 0)))),
       -- Linear vectors carry their element type through every operation.
       ("Vec.new", scheme [0] (TFn tUnit (tVector (sv 0)))),
+      ("Enum.toInt", scheme [0] (TFn (sv 0) tInt)),
+      ("Enum.ofInt", scheme [0] (TFn tInt (tcon "Option" [sv 0]))),
+      ("Enum.all", scheme [0] (tList (sv 0))),
+      ("Enum.count", scheme [0] (TFn (sv 0) tInt)),
+      ("Enum.succ", scheme [0] (TFn (sv 0) (tcon "Option" [sv 0]))),
+      ("Enum.pred", scheme [0] (TFn (sv 0) (tcon "Option" [sv 0]))),
       ("Vec.newAs", scheme [0] (TFn tStr (tVector (sv 0)))),
       ("Vec.range", mono (TFn tInt (TFn tInt (tVector tInt)))),
       ("Vec.push", scheme [0] (TFn (sv 0) (TFn (tVector (sv 0)) (tVector (sv 0))))),

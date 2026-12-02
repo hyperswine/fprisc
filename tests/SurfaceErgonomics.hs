@@ -219,4 +219,41 @@ main = do
     ("True|False|12|2323|507|1040|9|[9, 8]|7|[7, 6]|33|12|11" `isInfixOf` outN)
   removeDirectoryRecursive tmpDir
 
+  -- 6. Payload-free enums: declaration-order < <= > >= and Enum.* builtins (Native == Sol parity)
+  assert "payload-bearing ADT rejects (<)" $
+    not (null (typeOrExhaustErrs "Msg = Type (Ping Int | Quit).\nf a b = a < b.\ng = f (Ping 1) Quit."))
+  assert "payload-bearing ADT rejects Enum.toInt" $
+    not (null (typeOrExhaustErrs "Msg = Type (Ping Int | Quit).\nf = Enum.toInt Quit."))
+
+  let enumParityDefs =
+        [ "Color = Type (Red | Green | Blue)."
+        , "allColors : List Color."
+        , "allColors = Enum.all."
+        , "colorFrom : Int -> Option Color."
+        , "colorFrom i = Enum.ofInt i."
+        , "runEnumChecks _ ="
+        , "  o1 = Red < Green and Green < Blue and Red <= Red and Blue >= Green and Blue > Red;"
+        , "  o2 = not (Blue < Red) and not (Green > Blue);"
+        , "  i0 = Enum.toInt Red; i2 = Enum.toInt Blue;"
+        , "  cnt = Enum.count Red;"
+        , "  s1 = Enum.succ Red; s2 = Enum.succ Blue;"
+        , "  p1 = Enum.pred Red; p2 = Enum.pred Blue;"
+        , "  f1 = colorFrom 1; f2 = colorFrom 9;"
+        , "  print \"{o1}|{o2}|{i0}|{i2}|{cnt}|{allColors}|{s1}|{s2}|{p1}|{p2}|{f1}|{f2}\"."
+        ]
+  let enumDir = "/tmp/fprisc-enums-test"
+  createDirectoryIfMissing True enumDir
+  writeFile (enumDir </> "enum.fpr") (unlines (enumParityDefs ++ ["main = runEnumChecks Unit."]))
+  writeFile (enumDir </> "enum.sol") (unlines (enumParityDefs ++ ["> runEnumChecks Unit."]))
+  (ecEB, outEB, errEB) <- readProcessWithExitCode "./fpr" ["build", enumDir </> "enum.fpr", "-o", enumDir </> "enum"] ""
+  assert ("native build succeeds for payload-free enums: " ++ outEB ++ errEB) (ecEB == ExitSuccess)
+  (ecEN, outEN, errEN) <- readProcessWithExitCode (enumDir </> "enum") [] ""
+  assert ("native binary runs for payload-free enums: " ++ outEN ++ errEN) (ecEN == ExitSuccess)
+  (ecES, outES, errES) <- readProcessWithExitCode "./fpr" ["sol", enumDir </> "enum.sol"] ""
+  assert ("sol runs for payload-free enums: " ++ outES ++ errES) (ecES == ExitSuccess)
+  assert ("native == sol output for payload-free enums: native=" ++ show outEN ++ " sol=" ++ show outES) (outEN == outES)
+  assert ("payload-free enum expected output verified: " ++ show outEN)
+    ("True|True|0|2|3|[Red, Green, Blue]|Some Green|None|None|Some Green|Some Green|None" `isInfixOf` outEN)
+  removeDirectoryRecursive enumDir
+
   putStrLn "SurfaceErgonomics: all cases passed"

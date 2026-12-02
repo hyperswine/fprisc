@@ -52,9 +52,11 @@ headCon _ = Nothing
 -- `V2 -> Int -> V2`, because that is what the site's types say.
 namedOpTargets :: TEnv -> Name -> Name -> [Name]
 namedOpTargets env tyName op =
-  case filter sameType cands of
-    [] -> cands
-    same -> same
+  let picked = case filter sameType cands of
+        [] -> cands
+        same -> same
+      userDefined = filter (not . ("$enum." `Data.List.isPrefixOf`)) picked
+   in if null userDefined then picked else userDefined
   where
     cands = Data.List.sort [g | (g, Forall _ _ t) <- M.toList env, isOpNamed g, firstArgIs t]
     isOpNamed g = ("." ++ op) `Data.List.isSuffixOf` g
@@ -194,7 +196,27 @@ resolveSites prof sigs env = do
       t <- zonk t0
       when (t == tI32 && M.notMember "I32.ofInt" (ipBuiltins prof)) $
         report "I32 requires a native Base or Builtin target; this profile has no I32 runtime"
-      if "vec-reference:" `Data.List.isPrefixOf` op
+      if "enum-value:" `Data.List.isPrefixOf` op
+        then
+          let fullName = drop (length "enum-value:") op
+              opSuffix = drop (length "Enum.") fullName
+              mEnumTy = case (fullName, t) of
+                ("Enum.toInt", TFn et _) -> Just et
+                ("Enum.count", TFn et _) -> Just et
+                ("Enum.succ", TFn et _) -> Just et
+                ("Enum.pred", TFn et _) -> Just et
+                ("Enum.ofInt", TFn _ (TAp (TC "Option") et)) -> Just et
+                ("Enum.all", TAp (TC "List") et) -> Just et
+                _ -> Nothing
+           in case mEnumTy >>= headCon of
+                Just tn
+                  | let target = "$enum." ++ tn ++ "." ++ opSuffix,
+                    M.member target env ->
+                      pure (OpGlobal target)
+                _ -> do
+                  p <- prettyT (maybe t id mEnumTy)
+                  OpPrim "" <$ report (fullName ++ " requires a concrete payload-free ADT, got " ++ p)
+      else if "vec-reference:" `Data.List.isPrefixOf` op
         then do
           requirements <- gets (IM.findWithDefault [] k . iVecRefs)
           OpDictionary (drop (length "vec-reference:") op) <$> mapM (evidence k) requirements

@@ -207,6 +207,7 @@ prepareChecked result = do
               args<-mapM layoutArgument proofs
               if null args then make (Ref ref) else make (HiddenReference ref args)
             [OpVector builder proof] | not (plainBuilder builder proof)->layoutArgument proof >>= make . VectorConstructor builder
+            [OpGlobal g]->global g (E.expressionType e) >>= make . Ref
             _->case (E.expressionReference e,applySites globals targets (E.expressionRewritten e)) of
               (Just (E.LocalReference _ uid),SVar n)->do
                 b<-binder uid

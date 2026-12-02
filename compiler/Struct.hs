@@ -99,12 +99,66 @@ expandStructs sigs tops = (errs, concatMap one tops)
       TStruct n _ fs ->
         [fieldBind (qual n f) e | (f, e) <- fs]
           ++ [TBind n [] [] (SRec [(f, SVar (qual n f)) | (f, _) <- fs])]
+      t@(TType n False [] ctors)
+        | not (null ctors), all (null . snd) ctors ->
+            t : enumHelpers n (map fst ctors)
       t -> [t]
     qual n f = n ++ "." ++ f
     -- a lambda field becomes a real n-ary global (direct CALLs, JITtable);
     -- anything else is a zero-arity CAF
     fieldBind g (SLam ps b) = TBind g (map PVar ps) [] b
     fieldBind g e = TBind g [] [] e
+    -- Synthesize declaration-order helpers for payload-free ADTs (e.g. Color = Type (Red | Green | Blue)).
+    enumHelpers :: Name -> [Name] -> [STop]
+    enumHelpers _ [] = []
+    enumHelpers tn ctors@(firstC : _) =
+      let ty = TCon tn []
+          optTy = TCon "Option" [ty]
+          listTy = TCon "List" [ty]
+          intTy = TCon "Int" []
+          boolTy = TCon "Bool" []
+          lastC = case reverse ctors of c : _ -> c; [] -> firstC
+          nm op = "$enum." ++ tn ++ "." ++ op
+          toIntN = nm "toInt"
+          toIntTops =
+            [ TSig toIntN ([ty], intTy) [],
+              TBind toIntN [PVar "$e"] [] (SCase (SVar "$e") [(PCon c [], SInt i) | (i, c) <- zip [0 ..] ctors])
+            ]
+          ofIntTops =
+            [ TSig (nm "ofInt") ([intTy], optTy) [],
+              TBind
+                (nm "ofInt")
+                [PVar "$i"]
+                []
+                (SCase (SVar "$i") ([(PInt i, SApp (SVar "Some") (SVar c)) | (i, c) <- zip [0 ..] ctors] ++ [(PWild, SVar "None")]))
+            ]
+          allTops =
+            [ TSig (nm "all") ([], listTy) [],
+              TBind (nm "all") [] [] (SList (map SVar ctors))
+            ]
+          countTops =
+            [ TSig (nm "count") ([ty], intTy) [],
+              TBind (nm "count") [PWild] [] (SInt (fromIntegral (length ctors)))
+            ]
+          succArms =
+            [(PCon c [], SApp (SVar "Some") (SVar nxt)) | (c, nxt) <- zip ctors (drop 1 ctors)]
+              ++ [(PCon lastC [], SVar "None")]
+          succTops =
+            [ TSig (nm "succ") ([ty], optTy) [],
+              TBind (nm "succ") [PVar "$e"] [] (SCase (SVar "$e") succArms)
+            ]
+          predArms =
+            (PCon firstC [], SVar "None")
+              : [(PCon c [], SApp (SVar "Some") (SVar prv)) | (prv, c) <- zip ctors (drop 1 ctors)]
+          predTops =
+            [ TSig (nm "pred") ([ty], optTy) [],
+              TBind (nm "pred") [PVar "$e"] [] (SCase (SVar "$e") predArms)
+            ]
+          cmpTops op =
+            [ TSig (nm op) ([ty, ty], boolTy) [],
+              TBind (nm op) [PVar "$a", PVar "$b"] [] (SBin op (SApp (SVar toIntN) (SVar "$a")) (SApp (SVar toIntN) (SVar "$b")))
+            ]
+       in toIntTops ++ ofIntTops ++ allTops ++ countTops ++ succTops ++ predTops ++ concatMap cmpTops ["<", "<=", ">", ">="]
 
 -- ---- specialization (compile-time search + monomorphization) ----------------
 

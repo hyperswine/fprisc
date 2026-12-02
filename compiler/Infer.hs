@@ -331,7 +331,10 @@ inferERaw ctx e0 = case e0 of
     case [ar | (c, ar) <- S.toList hc, c == n] of
       (ar : _) ->
         pure (t, foldr (\i b -> SLam ["?c" ++ show (i :: Int)] b) (SApp (SVar "error") (SStrI [SegStr (trapMessage (ConstructorHole n))])) [1 .. ar])
-      [] | ipVectorLayouts (icProf ctx) && n == "Vec.newAs" ->
+      [] | n `elem` ["Enum.toInt", "Enum.ofInt", "Enum.all", "Enum.count", "Enum.succ", "Enum.pred"] -> do
+             site <- newSite ("enum-value:" ++ n) t
+             pure (t, SApp (SVar (markerPrefix ++ show site ++ "#enum")) e')
+         | ipVectorLayouts (icProf ctx) && n == "Vec.newAs" ->
              (t, e') <$ report "Vec.newAs requires a literal layout; dynamic or aliased layout declarations are not type-safe"
          | ipVectorLayouts (icProf ctx) && n `elem` ["Vec.new", "Vec.fromList", "Vec.map"] -> do
              site <- newSite ("vec-value:" ++ n) t

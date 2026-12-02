@@ -80,7 +80,13 @@ solBuiltins = M.union strict legacyTable
         ("F32.atan2", g2), ("F32.pow", g2),
         ("F32.ofInt", mono (TFn tInt tF32)), ("F32.toInt", mono (TFn tF32 (tcon "Option" [tInt]))),
         ("F32.ofF64", mono (TFn tF64 tF32)), ("F32.str", mono (TFn tF32 tStr)),
-        ("Try.parseF64", mono (TFn tStr (tcon "Result" [tF64, tStr])))
+        ("Try.parseF64", mono (TFn tStr (tcon "Result" [tF64, tStr]))),
+        ("Enum.toInt", scheme [0] (TFn (sv 0) tInt)),
+        ("Enum.ofInt", scheme [0] (TFn tInt (tcon "Option" [sv 0]))),
+        ("Enum.all", scheme [0] (tList (sv 0))),
+        ("Enum.count", scheme [0] (TFn (sv 0) tInt)),
+        ("Enum.succ", scheme [0] (TFn (sv 0) (tcon "Option" [sv 0]))),
+        ("Enum.pred", scheme [0] (TFn (sv 0) (tcon "Option" [sv 0])))
       ]
       ++ [("Num." ++ f, f1) | f <- unary]
       ++ [("F64." ++ f, f1) | f <- unary]
