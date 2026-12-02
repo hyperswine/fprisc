@@ -44,7 +44,7 @@ import Infer.Session (CheckedDefinitions)
 import Mono (specializeFunctions)
 import Numeric (showHex)
 import Compiler.Compile.Support (impureViewPrimitives)
-import Effects (checkEffects, effectDiagnostics)
+import Effects (checkEffects, effectDiagnostics, formatRequirementsReport, lowerCoeffects)
 import Precond (applyPreconds, expandRefined, preInts, preTable, refinedErrors, refinedTable, refusals, validatePre, validatePreUses)
 import Safety (checkSafety, safetyDiagnostics, safetySuggestions, trustedLibraryChecker)
 import Sol.Bytecode
@@ -136,9 +136,10 @@ editorArguments = go False []
 runFileWith :: Editor.Report -> Bool -> [String] -> IO ()
 runFileWith report editor as = do
   configured <- maybe "guarded" id <$> lookupEnv "SOL_RETRY_POLICY"
-  (dumpAsm, retryPolicy, path, scriptArgs) <- case parseRetryPolicy configured >>= \policy -> parseSolArgs False policy as of
+  (dumpAsm, showReqs, retryPolicy, path, scriptArgs) <- case parseRetryPolicy configured >>= \policy -> parseSolArgs False False policy as of
     Right options -> pure options
-    Left why -> diagnostic why >> exitFailure >> pure (False, GuardedRetry, "", [])
+    Left why -> diagnostic why >> exitFailure >> pure (False, False, GuardedRetry, "", [])
+  when showReqs $ runRequirements report path
   prepared <- phase "startup" $ do
     src <- phase "source" (readFile path >>= evaluate . force)
     Editor.source report path src
@@ -216,23 +217,50 @@ endLinksOnAbort act = act `catch` \(e :: SomeException) -> do
     _ -> Serial.endAllLinks
   throwIO e
 
-parseSolArgs :: Bool -> RetryPolicy -> [String] -> Either String (Bool, RetryPolicy, FilePath, [String])
-parseSolArgs asm policy ("--asm":rest) = parseSolArgs True policy rest
-parseSolArgs asm policy ("--":path:rest) = Right (asm,policy,path,rest)
-parseSolArgs asm _ (flag:rest) | "--retry-policy=" `isPrefixOf` flag =
-  parseRetryPolicy (drop (length "--retry-policy=") flag) >>= \policy -> parseSolArgs asm policy rest
-parseSolArgs asm policy (path:rest)
-  | not ("-" `isPrefixOf` path) = Right (asm,policy,path,rest)
+runRequirements :: Editor.Report -> FilePath -> IO ()
+runRequirements report path = do
+  src <- readFile path >>= evaluate . force
+  utops <- do
+    parsed <- parseCachedSource path src
+    case parsed of
+      Left err -> diagnostic err >> exitFailure >> pure []
+      Right (_, tops) -> pure tops
+  seenRef <- newIORef M.empty
+  trustRef <- newIORef S.empty
+  stampsRef <- newIORef []
+  isTrusted <- unsafeInterleaveIO trustedLibraryChecker
+  expanded <- expandUsesWith report 8 "" isTrusted trustRef seenRef stampsRef (takeExtension path) (takeDirectory path) utops
+  ptops <- preludeTops
+  let (ptopsAll, utopsCore) = resolveCoreBuiltins ptops expanded
+      utopsX1 = aliasStructRefs utopsCore
+      (_, utopsXP) = expandPathLits (shapeTyTable utopsX1) (typeTyTable utopsX1) utopsX1
+      sigs = sigTable (ptopsAll ++ utopsXP)
+      refined = refinedTable (ptopsAll ++ utopsXP)
+      (_, ptopsExp) = expandRefined refined <$> expandStructs sigs ptopsAll
+      (_, topsExp) = expandRefined refined <$> expandStructs sigs utopsXP
+      effRes = checkEffects solImpurePrimitives (map evalForSafety (ptopsExp ++ topsExp))
+  putStr (formatRequirementsReport path effRes topsExp)
+  if null (effectDiagnostics effRes) then exitSuccess else exitFailure
+
+parseSolArgs :: Bool -> Bool -> RetryPolicy -> [String] -> Either String (Bool, Bool, RetryPolicy, FilePath, [String])
+parseSolArgs asm reqs policy ("--asm":rest) = parseSolArgs True reqs policy rest
+parseSolArgs asm _ policy ("--requirements":rest) = parseSolArgs asm True policy rest
+parseSolArgs asm reqs policy ("--":path:rest) = Right (asm,reqs,policy,path,rest)
+parseSolArgs asm reqs _ (flag:rest) | "--retry-policy=" `isPrefixOf` flag =
+  parseRetryPolicy (drop (length "--retry-policy=") flag) >>= \policy -> parseSolArgs asm reqs policy rest
+parseSolArgs asm reqs policy (path:rest)
+  | not ("-" `isPrefixOf` path) = Right (asm,reqs,policy,path,rest)
   | otherwise = Left ("unknown Sol option " ++ path ++ "; " ++ solUsage)
-parseSolArgs _ _ _ = Left solUsage
+parseSolArgs _ _ _ _ = Left solUsage
 
 solUsage :: String
-solUsage = "usage: sol [--asm] [--retry-policy=guarded|legacy] <script.sol> [args] | -e <expr> [args] | --repl [args]"
+solUsage = "usage: sol [--asm] [--requirements] [--retry-policy=guarded|legacy] <script.sol> [args] | -e <expr> [args] | --repl [args]"
 
 solHelp :: String
 solHelp = unlines
   [ solUsage
   , "       sol --help | --version | state | recover"
+  , "--requirements: inspect declared coeffects, effects, and static contracts without running."
   , "Script arguments follow the script, without shell interpretation."
   , "-e / --eval <expr>: evaluate a Sol expression or snippet in one transaction."
   , "--repl: interactive session; one command, one transaction (Ctrl-D exits)."
@@ -534,13 +562,23 @@ compileScriptSession session report slicing mLibShapes path src ptopsAll0 utops 
   let sigs = sigTable (ptops ++ utopsX0)
       structs = structTable (ptops ++ utopsX0)
       refined = refinedTable (ptops ++ utopsX0)
-      (perrs, ptopsExp) = expandRefined refined <$> expandStructs sigs ptops
-      (structErrs1, topsExp) = expandRefined refined <$> expandStructs sigs utopsX0
+      (perrs, ptopsExp0) = expandRefined refined <$> expandStructs sigs ptops
+      (structErrs1, topsExp0) = expandRefined refined <$> expandStructs sigs utopsX0
   unless (null (perrs ++ structErrs1)) $ do
     Editor.legacy report "sig-struct" (perrs ++ structErrs1)
     diagnostic "=== SIG/STRUCT: ERRORS ==="
     mapM_ (diagnostic . ("  * " ++)) (perrs ++ structErrs1)
     exitFailure
+
+  let effRes = checkEffects solImpurePrimitives (map evalForSafety (ptopsExp0 ++ topsExp0))
+      effErrs = effectDiagnostics effRes
+  unless (null effErrs) $ do
+    Editor.diagnostics report "effects" effErrs
+    diagnostic "=== EFFECTS: ERRORS ==="
+    mapM_ (diagnostic . ("  * " ++)) (anchoredDiagnostics effErrs)
+    exitFailure
+  let ptopsExp = lowerCoeffects effRes False ptopsExp0
+      topsExp = lowerCoeffects effRes True topsExp0
 
   let contracts = preTable (ptopsExp ++ topsExp)
       contractErrors = refinedErrors refined (ptops ++ utopsX0) ++ validatePre contracts ++ validatePreUses contracts (ptopsExp ++ topsExp)
@@ -614,12 +652,7 @@ compileScriptSession session report slicing mLibShapes path src ptopsAll0 utops 
           sug <- lookupEnv "FPR_UNSAFE_SUGGEST"
           when (sug == Just "1") $ mapM_ (diagnostic . ("SUGGEST " ++)) ssug
           exitFailure
-        let effErrs = effectDiagnostics (checkEffects solImpurePrimitives (map evalForSafety (ptopsExp ++ topsExp)))
-        unless (null effErrs) $ do
-          Editor.diagnostics report "effects" effErrs
-          diagnostic "=== EFFECTS: ERRORS ==="
-          mapM_ (diagnostic . ("  * " ++)) (anchoredDiagnostics effErrs)
-          exitFailure
+
         when showTypes $ do
           diagnostic "=== INFERRED TYPES ==="
           forM_ [nt | nt@(n, _) <- notes, S.member n userNames] $ \(n, t) ->

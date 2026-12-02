@@ -14,7 +14,7 @@ import Frontend.Syntax
       SStmt(SBind, SBindPat, SUnit),
       Seg(SegExpr),
       SExpr(SBlock, SLam, SCase, SBin, SUnary, SProj, STup, SList, SRec, SUpd,
-            SStrI, SMark, SVar, SApp) )
+            SStrI, SMark, SVar, SApp, SWith) )
 import qualified Data.Map.Strict as M
     ( filterWithKey, lookup, toList, fromList )
 
@@ -65,6 +65,7 @@ aritySpill tops = (map top tops, notes)
       SRec fs -> any (refE' v . snd) fs
       SUpd a us -> refE' v a || any (refE' v . snd) us
       SStrI segs -> or [refE' v e' | SegExpr e' <- segs]
+      SWith _ p _ b -> refE' v p || refE' v b
       _ -> False
       where es (SBind _ _ x) = [x]
             es (SBindPat _ x) = [x]
@@ -104,6 +105,7 @@ aritySpill tops = (map top tops, notes)
       SRec fs -> SRec [(f', goE x) | (f', x) <- fs]
       SUpd a us -> SUpd (goE a) [(f', goE x) | (f', x) <- us]
       SStrI segs -> SStrI (map seg segs)
+      SWith m p c b -> SWith m (goE p) c (goE b)
       _ -> e
       where
         stmt (SBind x xs rhs) = SBind x xs (goE rhs)
@@ -159,6 +161,7 @@ etaPrimitiveValues = map top
       SRec fs -> SRec [(k, goE v) | (k, v) <- fs]
       SUpd a us -> SUpd (goE a) [(k, goE v) | (k, v) <- us]
       SStrI segs -> SStrI (map seg segs)
+      SWith m p c b -> SWith m (goE p) c (goE b)
       e -> e
     stmt (SBind x ps rhs) = SBind x ps (goE rhs)
     stmt (SBindPat p rhs) = SBindPat p (goE rhs)

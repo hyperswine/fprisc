@@ -445,6 +445,8 @@ renameTops env qh tops = concatMap top tops
       SUpd m as -> SUpd (expr bound m) [(p, expr bound e) | (p, e) <- as]
       STup es -> STup (map (expr bound) es)
       SList es -> SList (map (expr bound) es)
+      SGet c -> SGet (refCon env S.empty c)
+      SWith m p c b -> SWith m (expr bound p) (refCon env S.empty c) (expr bound b)
       where
         seg (SegExpr e) = SegExpr (expr bound e)
         seg s = s

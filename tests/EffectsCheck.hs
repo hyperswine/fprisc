@@ -146,7 +146,7 @@ main = do
       unlines
         [ "coeffect Cfg : Int.",
           "effect Proc { run : Int -> Int }.",
-          "leaf : Int -> Int | coeffect Cfg | effect Proc.",
+          "leaf : Int -> Int | effect Proc.",
           "leaf x = x.",
           "uncheckedHelper x = leaf x.",
           "callerMissing : Int -> Int | coeffect Cfg.",
@@ -279,11 +279,132 @@ main = do
           "double x = x + x.",
           "step : Int -> Int | coeffect Cfg | effect Process.",
           "step x = double x.",
-          "> step 21."
+          "> with 10 as Cfg in { step 21 }."
         ]
     )
   (ec4, out4, err4) <- readProcessWithExitCode "./fpr" ["sol", tmpDir </> "sol_ok.sol"] ""
   expect ("sol accepts valid effect/coeffect/pure program: " ++ out4 ++ err4) (ec4 == ExitSuccess)
 
+  -- 11. Milestone 2 static checking: `get`, `with`, local discharge, unsatisfied coeffect
+  t11 <-
+    parseTops $
+      unlines
+        [ "coeffect Cfg : Int.",
+          "readCfg : Int -> Int | coeffect Cfg.",
+          "readCfg x = x + get Cfg.",
+          "badGet x = get Cfg + x.",
+          "badCall x = readCfg x.",
+          "goodPure : Int -> Int | pure.",
+          "goodPure x = with 10 as Cfg in { readCfg x }.",
+          "badUnknown x = with 1 as NoSuch in { x }."
+        ]
+  let d11 = effectDiagnostics (checkEffects impureViewPrimitives t11)
+  expectMsgs
+    "Milestone 2 static checking"
+    d11
+    [ "in badGet: coeffect 'Cfg' is not in scope",
+      "in badCall: missing coeffect 'Cfg' (required by 'readCfg')",
+      "in badUnknown: unknown coeffect 'NoSuch'"
+    ]
+  expect "goodPure locally satisfies Cfg via with" (not (any ("goodPure" `isInfixOf`) (map diagnosticBody d11)))
+
+  -- 12. Milestone 2 end-to-end Sol runtime: immutable `with`/`get`, distinct same-type
+  --     coeffects, nested shadowing, and unused-coeffect type checking
+  writeFile
+    (tmpDir </> "sol_coeffects.sol")
+    ( unlines
+        [ "coeffect ScaleA : Int.",
+          "coeffect ScaleB : Int.",
+          "applyA : Int -> Int | coeffect ScaleA.",
+          "applyA x = x * get ScaleA.",
+          "combine : Int -> Int | coeffect ScaleA, ScaleB.",
+          "combine x = applyA x + get ScaleB.",
+          "> print (with 3 as ScaleA in { with 5 as ScaleB in { a = combine 10; b = with 10 as ScaleA in { combine 10 }; a * 1000 + b } })."
+        ]
+    )
+  (ec12, out12, err12) <- readProcessWithExitCode "./fpr" ["sol", tmpDir </> "sol_coeffects.sol"] ""
+  expect ("sol coeffects runtime passes: " ++ out12 ++ err12) (ec12 == ExitSuccess)
+  expect ("sol coeffects output == 35105, got: " ++ show out12) ("35105" `isInfixOf` out12)
+
+  writeFile
+    (tmpDir </> "sol_wrong_ty.sol")
+    ( unlines
+        [ "coeffect ScaleA : Int.",
+          "> with \"oops\" as ScaleA in { 1 }."
+        ]
+    )
+  (ec12b, out12b, err12b) <- readProcessWithExitCode "./fpr" ["sol", tmpDir </> "sol_wrong_ty.sol"] ""
+  expect ("sol rejects wrong coeffect type even when unused: " ++ out12b ++ err12b) (ec12b /= ExitSuccess)
+
+  -- 13. Milestone 2 managed providers: acquire -> body -> release, failed acquire skips
+  --     body, nested failed inner acquire still releases outer resource
+  writeFile
+    (tmpDir </> "sol_managed.sol")
+    ( unlines
+        [ "coeffect ResA : Int.",
+          "coeffect ResB : Int.",
+          "mkProv label val ok =",
+          "  { acquire = fn _ -> (print \"acq:{label}\"; if ok then Ok val else Err \"fail:{label}\"),",
+          "    release = fn v -> (print \"rel:{label}:{v}\"; Ok Unit) }.",
+          "useBoth : Unit -> Int | coeffect ResA, ResB.",
+          "useBoth _ = get ResA + get ResB.",
+          "> r1 = with managed (mkProv \"A\" 10 True) as ResA in { with managed (mkProv \"B\" 32 True) as ResB in { useBoth Unit } }; print r1.",
+          "> r2 = with managed (mkProv \"Outer\" 7 True) as ResA in { with managed (mkProv \"Inner\" 9 False) as ResB in { print \"BODY_SHOULD_NOT_RUN\"; useBoth Unit } }; print r2."
+        ]
+    )
+  (ec13, out13, err13) <- readProcessWithExitCode "./fpr" ["sol", tmpDir </> "sol_managed.sol"] ""
+  expect ("sol managed providers runtime passes: " ++ out13 ++ err13) (ec13 == ExitSuccess)
+  expect
+    ("managed lifecycle order verified, got: " ++ show out13)
+    ( "acq:A" `isInfixOf` out13
+        && "acq:B" `isInfixOf` out13
+        && "rel:B:32" `isInfixOf` out13
+        && "rel:A:10" `isInfixOf` out13
+        && "acq:Outer" `isInfixOf` out13
+        && "acq:Inner" `isInfixOf` out13
+        && "rel:Outer:7" `isInfixOf` out13
+        && not ("BODY_SHOULD_NOT_RUN" `isInfixOf` out13)
+        && not ("rel:Inner" `isInfixOf` out13)
+    )
+
+  -- 14. Milestone 2 native FP-RISC (`./fpr build` + run native binary)
+  writeFile
+    (tmpDir </> "native_coeffects.fpr")
+    ( unlines
+        [ "coeffect ScaleA : Int.",
+          "coeffect ScaleB : Int.",
+          "applyA : Int -> Int | coeffect ScaleA.",
+          "applyA x = x * get ScaleA.",
+          "combine : Int -> Int | coeffect ScaleA, ScaleB.",
+          "combine x = applyA x + get ScaleB.",
+          "main = with 3 as ScaleA in { with 5 as ScaleB in { a = combine 10; b = with 10 as ScaleA in { combine 10 }; print (str (a * 1000 + b)) } }."
+        ]
+    )
+  (ec14b, out14b, err14b) <- readProcessWithExitCode "./fpr" ["build", tmpDir </> "native_coeffects.fpr", "-o", tmpDir </> "native_coeffects"] ""
+  expect ("native ./fpr build succeeds for coeffects: " ++ out14b ++ err14b) (ec14b == ExitSuccess)
+  (ec14r, out14r, err14r) <- readProcessWithExitCode (tmpDir </> "native_coeffects") [] ""
+  expect ("native coeffects binary runs: " ++ out14r ++ err14r) (ec14r == ExitSuccess)
+  expect ("native coeffects output matches Sol (35105), got: " ++ show out14r) ("35105" `isInfixOf` out14r)
+
+  -- 15. Milestone 2 `sol --requirements` inspection (valid and invalid)
+  (ec15a, out15a, err15a) <- readProcessWithExitCode "./fpr" ["sol", "--requirements", tmpDir </> "sol_managed.sol"] ""
+  expect ("sol --requirements exits 0 for valid script: " ++ out15a ++ err15a) (ec15a == ExitSuccess)
+  expect
+    ("sol --requirements lists coeffects and managed providers, got: " ++ show out15a)
+    ("ResA : Int  [provided: managed]" `isInfixOf` out15a && "Static check: OK" `isInfixOf` out15a && not ("acq:A" `isInfixOf` out15a))
+
+  writeFile
+    (tmpDir </> "sol_req_fail.sol")
+    ( unlines
+        [ "coeffect SecretCfg : String.",
+          "needCfg : Unit -> String | coeffect SecretCfg.",
+          "needCfg _ = get SecretCfg.",
+          "> needCfg Unit."
+        ]
+    )
+  (ec15b, out15b, err15b) <- readProcessWithExitCode "./fpr" ["sol", "--requirements", tmpDir </> "sol_req_fail.sol"] ""
+  expect "sol --requirements exits non-zero for unsatisfied coeffect" (ec15b /= ExitSuccess)
+  expect ("sol --requirements reports Static check: FAILED, got: " ++ show out15b) ("Static check: FAILED" `isInfixOf` out15b)
+
   removeDirectoryRecursive tmpDir
-  putStrLn "EffectsCheck: all 10 test groups passed!"
+  putStrLn "EffectsCheck: all 15 test groups passed!"

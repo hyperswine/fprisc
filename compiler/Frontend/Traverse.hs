@@ -14,7 +14,7 @@ import Frontend.Syntax
       SStmt(SBindPat, SBind, SUnit),
       Seg(SegExpr),
       SExpr(SStrI, SVar, SMark, SApp, SLam, SBlock, SCase, SBin, SUnary, SProj,
-            SRec, SUpd, STup, SList),
+            SRec, SUpd, STup, SList, SGet, SWith),
       SGuard, mapGuardE )
 import qualified Data.Set as S ( Set, fromList, insert, union )
 
@@ -46,6 +46,7 @@ stripE = \case
   STup es -> STup (map stripE es)
   SList es -> SList (map stripE es)
   SStrI segs -> SStrI [case sg of SegExpr e -> SegExpr (stripE e); s -> s | sg <- segs]
+  SWith m p c b -> SWith m (stripE p) c (stripE b)
   e -> e
   where
     stripS (SBind n ps e) = SBind n ps (stripE e)
@@ -76,6 +77,7 @@ sFree = nub . go
       SStrI segs -> concat [go e | SegExpr e <- segs]
       SCase s arms -> go s ++ concatMap armF arms
       SBlock ss e -> blockF ss e
+      SWith _ p _ b -> go p ++ go b
       _ -> []
     armF (p, e) = filter (`notElem` patB p) (go e)
     patB = \case
@@ -125,6 +127,7 @@ transformEP f pf = go
       STup es -> STup (map (go bs) es)
       SList es -> SList (map (go bs) es)
       SStrI segs -> SStrI [case s of SegExpr e -> SegExpr (go bs e); o -> o | s <- segs]
+      SWith m p c b -> SWith m (go bs p) c (go bs b)
       other -> other
     goStmts bs [] = ([], bs)
     goStmts bs (SBind n ps x : rest) =

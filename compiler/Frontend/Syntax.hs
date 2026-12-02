@@ -36,6 +36,8 @@ data SExpr
   | SUpd SExpr [([Name], SExpr)]
   | STup [SExpr]
   | SList [SExpr]
+  | SGet Name -- `get BuildConfig`
+  | SWith Bool SExpr Name SExpr -- `with [managed] prov as BuildConfig in { body }`
   deriving (Show, Generic, NFData, Binary)
 
 data Seg = SegStr String | SegExpr SExpr deriving (Show, Generic, NFData, Binary)

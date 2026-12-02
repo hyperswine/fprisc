@@ -211,6 +211,7 @@ exprVars = go
     go (STup es) = concatMap go es
     go (SList es) = concatMap go es
     go (SStrI segs) = concat [go e | SegExpr e <- segs]
+    go (SWith _ p _ b) = go p ++ go b
     go _ = []
     stmt (SBind _ _ e) = go e
     stmt (SBindPat _ e) = go e

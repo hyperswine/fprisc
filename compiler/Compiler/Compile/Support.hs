@@ -348,6 +348,8 @@ privilegedMentions tops = List.nub (concatMap topM tops)
       SUpd m as -> exprM m ++ concatMap (exprM . snd) as
       STup es -> concatMap exprM es
       SList es -> concatMap exprM es
+      SGet _ -> []
+      SWith _ p _ b -> exprM p ++ exprM b
     stmtM = \case
       SBind _ _ e -> exprM e
       SBindPat _ e -> exprM e
@@ -411,6 +413,7 @@ viewPurityErrors gameApps impureNames tops
             STup es -> concatMap (checkExpr caller) es
             SList es -> concatMap (checkExpr caller) es
             SStrI segs -> concat [checkExpr caller e | SegExpr e <- segs]
+            SWith _ p _ b -> checkExpr caller p ++ checkExpr caller b
             _ -> []
        in here ++ sub
     checkStmt caller = \case
@@ -456,6 +459,8 @@ viewPurityErrors gameApps impureNames tops
       STup es -> concatMap (exprRefs bs) es
       SList es -> concatMap (exprRefs bs) es
       SStrI segs -> concat [exprRefs bs e | SegExpr e <- segs]
+      SGet _ -> []
+      SWith _ p _ b -> exprRefs bs p ++ exprRefs bs b
       SInt _ -> []
     stmtsRefs bs [] = ([], bs)
     stmtsRefs bs (SBind n ps e : rest) =

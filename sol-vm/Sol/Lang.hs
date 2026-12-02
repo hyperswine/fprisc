@@ -109,6 +109,7 @@ collectShapes tops = M.fromList (zip allShapes [100 ..])
       STup es -> concatMap exprShapes es
       SList es -> concatMap exprShapes es
       SStrI segs -> concat [exprShapes e | SegExpr e <- segs]
+      SWith _ p _ b -> exprShapes p ++ exprShapes b
       _ -> []
     stmtShapes (SBind _ _ x) = exprShapes x
     stmtShapes (SBindPat p x) = patShapes p ++ exprShapes x
@@ -179,6 +180,8 @@ renameTops rn tops0 = map top tops0
     re = transformEP step rp
     step bs e = case e of
       SVar v | not (S.member v bs) -> SVar (lookDotted v)
+      SGet c -> SGet (look c)
+      SWith m p c b -> SWith m p (look c) b
       -- a module's @Model.field / @Msg literal names its own type, as a type
       -- occurrence does: rename the root with the type (Modules.reSelf is the
       -- AOT twin); a sol file path (no renamed upper-case root) is untouched
@@ -266,6 +269,8 @@ qualifyUses aliases = map top
              in if null rest then base else SProj base rest
       -- the same reference when the parser gave it as ONE dotted name
       SVar v | retgt v /= v, not (S.member (takeWhile (/= '.') v) bs) -> SVar (retgt v)
+      SGet c -> SGet (retgt c)
+      SWith m p c b -> SWith m p (retgt c) b
       _ -> e
 
 -- ---- Core builtin names across module splices --------------------------------

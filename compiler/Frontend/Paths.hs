@@ -16,7 +16,7 @@ import Frontend.Syntax
       SStmt(SBindPat, SBind, SUnit),
       Seg(SegExpr, SegStr),
       SExpr(SStrI, SInt, SVar, SMark, SApp, SLam, SBlock, SCase, SBin,
-            SUnary, SProj, STup, SList, SRec, SUpd),
+            SUnary, SProj, STup, SList, SRec, SUpd, SWith),
       mapGuardE )
 import qualified Data.Map.Strict as M
     ( (!), lookup, notMember, fromList, Map )
@@ -302,6 +302,7 @@ expandPathLits tbl ttbl tops = (nub (concatMap errsTop tops), map top tops)
       SRec fs -> map snd fs
       SUpd a us -> a : map snd us
       SStrI segs -> [x | SegExpr x <- segs]
+      SWith _ p _ b -> [p, b]
       _ -> []
       where
         sChildren (SBind _ _ x) = [x]
@@ -322,6 +323,7 @@ expandPathLits tbl ttbl tops = (nub (concatMap errsTop tops), map top tops)
       SRec fs -> SRec [(f', goE x) | (f', x) <- fs]
       SUpd a us -> SUpd (goE a) [(f', goE x) | (f', x) <- us]
       SStrI segs -> SStrI (map seg segs)
+      SWith m p c b -> SWith m (goE p) c (goE b)
       _ -> e
       where
         stmt (SBind x xs rhs) = SBind x xs (goE rhs)

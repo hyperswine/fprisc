@@ -225,12 +225,45 @@ term =
       stringLit,
       caseE,
       ifE,
+      withE,
+      getE,
       listLit,
       recordish,
       parensOrTuple,
       SVar <$> upperName,
       varOrProj
     ]
+
+qualUpperName :: P String
+qualUpperName =
+  try
+    ( do
+        c <- satisfy (\ch -> ch >= 'a' && ch <= 'z')
+        rest <- many (satisfy identChar)
+        _ <- char '.'
+        u <- upperName
+        pure ((c : rest) ++ "." ++ u)
+    )
+    <|> upperName
+
+-- `get BuildConfig` / `get Mod.BuildConfig`: retrieve a named coeffect in scope.
+getE :: P SExpr
+getE = try $ do
+  _ <- keyword "get"
+  SGet <$> qualUpperName
+
+-- `with prov as BuildConfig in { body }` (immutable context) or
+-- `with managed prov as MainDB in { body }` (managed provider lifecycle).
+withE :: P SExpr
+withE = try $ do
+  _ <- keyword "with"
+  managed <- option False (True <$ try (keyword "managed"))
+  prov <- term
+  _ <- keyword "as"
+  c <- qualUpperName
+  _ <- keyword "in"
+  body <- try (braces block) <|> expr
+  pure (SWith managed prov c body)
 
 -- ?name / ?? — typed holes.  Parsed as the shape
 --   SApp (SVar "?hole") (SStrI [SegStr name])     (name = "" for ??)
@@ -733,16 +766,6 @@ signature = do
         pureClause = do
           _ <- lexeme (string "pure" <* notFollowedBy (satisfy identChar))
           pure [Just ("$pure", SVar "$pure")]
-        qualUpperName =
-          try
-            ( do
-                c <- satisfy (\ch -> ch >= 'a' && ch <= 'z')
-                rest <- many (satisfy identChar)
-                _ <- char '.'
-                u <- upperName
-                pure ((c : rest) ++ "." ++ u)
-            )
-            <|> upperName
         bound e = case e of
           SBin "<=" lhs rhs | Just k <- kindOf lhs -> pure (Just ('$' : k, rhs))
           _ -> fail ("a signature clause is `coeffect ...`, `effect ...`, `pure`, or a bound `work/alloc/live/size " ++ n ++ " <= ...`")
