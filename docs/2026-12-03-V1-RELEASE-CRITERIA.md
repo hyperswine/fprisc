@@ -52,12 +52,12 @@ the language; ExtBase and application modules are not (Q7).
 | HAMT is `Map`, the tree is `SortedMap`; `MutMap`/`HashMap` names go | Q8, Q17 | not started |
 | Shift names, and fixed-width shift counts as a precondition instead of masking | Q15 | `Int` shifts done (2 Dec); fixed-width masking and the `shr`/`sar` names not done |
 | Named truncations are `truncN` | Q16 | `trunc` exists under the old names |
-| Typed `Actor msg`; `spawn` and `send` stop taking `Int` | Q4 | not started; changes the types of every actor program |
+| Typed `Actor msg`; `spawn` and `send` stop taking `Int` | Q4 | design page: [typed actors proposal](2026-12-02-TYPED-ACTORS-PROPOSAL.md) (2 Dec), not implemented; changes the types of every actor program |
 | `sendArc` becomes `sendFrozen`; `Rc.*`, `--arc`, `FPR_BUILTIN_ARC` go | ARC amendment A1-A5 | not started |
 | `String` is valid UTF-8, with a native `Bytes` for arbitrary bytes | D10 | not started; **blocked**: std/binary, std/ws and std/digest build byte strings with `chr`, so native needs `Bytes` first, and two choices are open (what `chr` becomes; a slice inside a code point) |
 | One alias scheme or none | D11 | three schemes exist |
 | std split by layer, modules moved | Q7 | std consolidated 107 to 66 instead; no layer declared |
-| Effects and coeffects: the reserved words and contract syntax | effects proposal (2 Dec), milestones 1-6 landed | landed; the proposal does not say whether it replaces Q3 (the two-level effect bit), see §5 |
+| Effects and coeffects: the reserved words and contract syntax | effects proposal (2 Dec), milestones 1-6 landed | landed; the [implementation review](2026-12-03-EFFECTS-IMPLEMENTATION-REVIEW.md) (3 Dec) says it is not Q3 and does not discharge it, see §5 |
 | Patterns and payload-free enums | design (2 Dec), slice 1 landed | in progress; any new reserved word or changed pattern meaning must land before |
 | `print` output: stable or not | semantics draft `[decide]` | not decided |
 
@@ -81,9 +81,11 @@ the language; ExtBase and application modules are not (Q7).
    criterion 5 (QOS on the release) are the ones most likely to be argued.
 3. **Effects and Q3.** Q3 decided "an inferred two-level effect (pure /
    effectful) carried on function types". The effects proposal landed
-   explicit named effects and coeffects instead. Say whether it replaces Q3,
-   and whether inference of `pure` is part of 1.0.
+   explicit named effects and coeffects instead, and its implementation
+   review (3 Dec) finds that it does not discharge Q3 and that there are now
+   several purity-like notions to reconcile. Say whether Q3 still stands
+   beside it, and whether inference of `pure` is part of 1.0.
 4. **D10 order.** Native `Bytes` first, then validity; or move D10 to 2.0
    and say in 1.0 that a `String` is bytes.
-5. **Q4 order.** Typed actors are the largest breaking change left; confirm
-   it is in 1.0 rather than 2.0.
+5. **Q4 order.** Typed actors are the largest breaking change left (design
+   page written 2 Dec); confirm they are in 1.0 rather than 2.0.
