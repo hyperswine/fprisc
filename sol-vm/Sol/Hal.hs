@@ -6,7 +6,7 @@
 -- dispatch stay separate from the host primitive surface.
 module Sol.Hal
   ( BStrTable, globalBst, bstInsert, bstLookup, bstDelete, veqIO,
-    mtimeT, vmPanic, mkHal, recordStatementResult
+    mtimeT, vmPanic, mkHal, recordStatementResult, setTraceSink, isTracingEnabled
   ) where
 
 import Control.Monad (unless, when)
@@ -41,6 +41,16 @@ import qualified Sol.Process as Process
 import qualified Sol.ScriptIO as ScriptIO
 import Sol.Txn
 import Sol.Val
+
+{-# NOINLINE effectTraceSink #-}
+effectTraceSink :: IORef (Maybe (Maybe FilePath))
+effectTraceSink = unsafePerformIO (newIORef Nothing)
+
+setTraceSink :: Maybe (Maybe FilePath) -> IO ()
+setTraceSink = writeIORef effectTraceSink
+
+isTracingEnabled :: IO Bool
+isTracingEnabled = maybe False (const True) <$> readIORef effectTraceSink
 
 vmPanic :: String -> IO a
 vmPanic m = ioError (userError ("*** SOL PANIC: " ++ m ++ " ***"))
@@ -326,6 +336,7 @@ mkHal cons scriptArgs tx preempts rt =
       ("Deferred.line", (2, deferredLineH)),
       ("Deferred.field", (3, deferredFieldH)),
       ("logTo", (2, logToH)),
+      ("EffectTrace.emit", (1, effectTraceEmitH)),
       ("NativeGit.headLater", (2, gitHeadLaterH)),
       ("NativeGit.tagAt", (4, gitTagAtH)),
       ("NativeGit.pushLater", (4, gitPushLaterH)),
@@ -1003,6 +1014,13 @@ mkHal cons scriptArgs tx preempts rt =
     deferredFieldH _ = vmPanic "Deferred.field needs a nonempty separator and positive one-based index"
     logToH [VStr path,value] = txLogTo tx path (render value) >> pure vUnit
     logToH _ = vmPanic "logTo: expected path and value"
+    effectTraceEmitH [VStr line] = do
+      sink <- readIORef effectTraceSink
+      case sink of
+        Nothing -> pure vUnit
+        Just Nothing -> hPutStrLn stderr line >> pure vUnit
+        Just (Just p) -> appendFile p (line ++ "\n") >> pure vUnit
+    effectTraceEmitH _ = vmPanic "EffectTrace.emit: expected string"
     procLaterH [VData t 0 [argvV,VStr cwdV,envV,VStr stdinV,VInt timeoutV]] | t == processSpecT = do
       argv <- argumentValues argvV
       envPairs <- envValues envV

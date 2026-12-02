@@ -40,6 +40,7 @@ module Effects
     checkEffects,
     lowerCoeffects,
     lowerEffects,
+    lowerEffectsTraced,
     formatRequirementsReport,
     formatEffectsReport,
     formatPlanReport,
@@ -52,7 +53,8 @@ where
 
 import Control.Monad.State.Strict (State, evalState, get, put)
 import Core.Syntax (Name)
-import Data.List (foldl', intercalate, isPrefixOf, nub, sort, (\\))
+import Data.Char (toLower)
+import Data.List (foldl', intercalate, isInfixOf, isPrefixOf, nub, sort, (\\))
 import qualified Data.Map.Strict as M
 import qualified Data.Set as S
 import Diagnostic.Syntax
@@ -624,12 +626,28 @@ wrapReturnResult exVar ret = TCon "Result" [ret, TVarT exVar]
 -- FP-RISC syntax (hidden coeffect arguments + typed handler records + tagged
 -- `Result` unwinding for exiting effects).
 lowerEffects :: EffectResult -> Bool -> [STop] -> [STop]
-lowerEffects = lowerCoeffects
+lowerEffects = lowerEffectsTraced False
 
 lowerCoeffects :: EffectResult -> Bool -> [STop] -> [STop]
-lowerCoeffects res emitHelpers tops =
+lowerCoeffects = lowerEffectsTraced False
+
+isSensitiveName :: Name -> Bool
+isSensitiveName n =
+  let low = map toLower n
+   in any (`isInfixOf` low) ["secret", "token", "password", "passwd", "apikey", "api_key", "cred", "private", "auth"]
+
+lowerEffectsTraced :: Bool -> EffectResult -> Bool -> [STop] -> [STop]
+lowerEffectsTraced tracing res emitHelpers tops =
   evalState (concat <$> mapM lowerTop tops) 0
   where
+    traceStmt :: String -> [SStmt]
+    traceStmt msg = [SUnit (SApp (SVar "EffectTrace.emit") (SStrI [SegStr msg])) | tracing]
+
+    traceStmtExpr :: SExpr -> [SStmt]
+    traceStmtExpr e = [SUnit (SApp (SVar "EffectTrace.emit") e) | tracing]
+
+    redactedLabel :: Name -> String
+    redactedLabel c = displayName c ++ if isSensitiveName c then " <redacted>" else ""
     coeffTypes = effectDeclaredCoeffects res
     effMap = effectDeclaredEffects res
     contracts = effectContractsMap res
@@ -900,7 +918,11 @@ lowerCoeffects res emitHelpers tops =
               if M.member c coeffTypes
                 then SApp (SVar (coeffectCheckName c)) prov'
                 else prov'
-        pure (SBlock [SBind v [] checkedProv] body')
+        if tracing
+          then do
+            rVar <- fresh "$ce_tr"
+            pure $ SBlock (SBind v [] checkedProv : traceStmt ("[trace] provide.enter " ++ redactedLabel c) ++ [SBind rVar [] body'] ++ traceStmt ("[trace] provide.exit " ++ displayName c)) (SVar rVar)
+          else pure (SBlock [SBind v [] checkedProv] body')
       SWith True prov c body -> do
         prov' <- lowerPureE cEnv eEnv bs prov
         pVar <- fresh "$ce_p"
@@ -918,15 +940,17 @@ lowerCoeffects res emitHelpers tops =
                 else SVar vVar
         pure $
           SBlock
-            [SBind pVar [] prov']
+            (SBind pVar [] prov' : traceStmt ("[trace] managed.acquire " ++ redactedLabel c))
             ( SCase
                 (SApp (SProj (SVar pVar) ["acquire"]) (SVar "Unit"))
-                [ (PCon "Err" [PVar eVar], SApp (SVar "Err") (SVar eVar)),
+                [ (PCon "Err" [PVar eVar], SBlock (traceStmt ("[trace] managed.acquire.err " ++ displayName c)) (SApp (SVar "Err") (SVar eVar))),
                   ( PCon "Ok" [PVar vVar],
                     SBlock
-                      [ SBind wVar [] checkedVal,
-                        SBind rVar [] body'
-                      ]
+                      ( [ SBind wVar [] checkedVal,
+                          SBind rVar [] body'
+                        ]
+                          ++ traceStmt ("[trace] managed.release " ++ displayName c)
+                      )
                       ( SCase
                           (SApp (SProj (SVar pVar) ["release"]) (SVar wVar))
                           [ (PCon "Err" [PVar reVar], SApp (SVar "Err") (SVar reVar)),
@@ -936,10 +960,12 @@ lowerCoeffects res emitHelpers tops =
                   )
                 ]
             )
-      SPerform _ eff op args -> do
+      SPerform isFwd eff op args -> do
         args' <- mapM (lowerPureE cEnv eEnv bs) args
         let hVar = M.findWithDefault ("$ef_missing." ++ eff) eff eEnv
-        pure (foldl' SApp (SProj (SVar hVar) [op]) args')
+            call = foldl' SApp (SProj (SVar hVar) [op]) args'
+            verb = if isFwd then "forward " else "perform "
+        pure (if tracing then SBlock (traceStmt ("[trace] " ++ verb ++ displayName eff ++ "." ++ op)) call else call)
       SHandle arms body -> do
         let thisHasExit = any (exprHasExit . shBody) arms
             handledEffs = S.fromList (map shEffect arms)
@@ -967,7 +993,21 @@ lowerCoeffects res emitHelpers tops =
         lbl' <- lowerPureE cEnv eEnv bs lbl
         sVar <- fresh "$stage_lbl"
         body' <- lowerPureE cEnv eEnv bs body
-        pure (SBlock [SBind sVar [] (SApp (SVar "strlen") lbl')] body')
+        if tracing
+          then do
+            lVar <- fresh "$stage_lv"
+            rVar <- fresh "$stage_rv"
+            pure $
+              SBlock
+                ( [ SBind lVar [] lbl',
+                    SBind sVar [] (SApp (SVar "strlen") (SVar lVar))
+                  ]
+                    ++ traceStmtExpr (SStrI [SegStr "[trace] stage.enter ", SegExpr (SVar lVar)])
+                    ++ [SBind rVar [] body']
+                    ++ traceStmtExpr (SStrI [SegStr "[trace] stage.exit ", SegExpr (SVar lVar)])
+                )
+                (SVar rVar)
+          else pure (SBlock [SBind sVar [] (SApp (SVar "strlen") lbl')] body')
       SVar fn
         | S.notMember fn bs,
           not (null (coeffectsOf fn)) || not (null (effectsOf fn)) ->
@@ -1139,19 +1179,34 @@ lowerCoeffects res emitHelpers tops =
       SExit v ->
         evalListExit exitCbs tagIn cEnv eEnv bs [v] $ \[v'] ->
           let payload = if tagIn then SApp (SVar "Ok") v' else v'
-           in pure (SApp (SVar "Err") payload)
+              res = SApp (SVar "Err") payload
+           in pure (if tracing then SBlock (traceStmt "[trace] handler.exit") res else res)
       SStage lbl body ->
         evalListExit exitCbs tagIn cEnv eEnv bs [lbl] $ \[lbl'] -> do
           sVar <- fresh "$stage_lbl"
           body' <- lowerExitE exitCbs tagIn cEnv eEnv bs body
-          pure (SBlock [SBind sVar [] (SApp (SVar "strlen") lbl')] body')
-      SPerform _ eff op args ->
+          if tracing
+            then do
+              lVar <- fresh "$stage_lv"
+              rVar <- fresh "$stage_rv"
+              pure $
+                SBlock
+                  ( [ SBind lVar [] lbl',
+                      SBind sVar [] (SApp (SVar "strlen") (SVar lVar))
+                    ]
+                      ++ traceStmtExpr (SStrI [SegStr "[trace] stage.enter ", SegExpr (SVar lVar)])
+                      ++ [SBind rVar [] body']
+                      ++ traceStmtExpr (SStrI [SegStr "[trace] stage.exit ", SegExpr (SVar lVar)])
+                  )
+                  (SVar rVar)
+            else pure (SBlock [SBind sVar [] (SApp (SVar "strlen") lbl')] body')
+      SPerform isFwd eff op args ->
         evalListExit exitCbs tagIn cEnv eEnv bs args $ \args' ->
           let hVar = M.findWithDefault ("$ef_missing." ++ eff) eff eEnv
               call = foldl' SApp (SProj (SVar hVar) [op]) args'
-           in if S.member eff exitingEffs
-                then pure call
-                else pure (SApp (SVar "Ok") call)
+              verb = if isFwd then "forward " else "perform "
+              wrapped = if S.member eff exitingEffs then call else SApp (SVar "Ok") call
+           in pure (if tracing then SBlock (traceStmt ("[trace] " ++ verb ++ displayName eff ++ "." ++ op)) wrapped else wrapped)
       SHandle arms body -> do
         let thisHasExit = any (exprHasExit . shBody) arms
         (hStmts, bodyEEnv) <- buildHandlers thisHasExit True cEnv eEnv bs arms
@@ -1182,7 +1237,11 @@ lowerCoeffects res emitHelpers tops =
                 if M.member c coeffTypes
                   then SApp (SVar (coeffectCheckName c)) prov'
                   else prov'
-          pure (SBlock [SBind v [] checkedProv] body')
+          if tracing
+            then do
+              rVar <- fresh "$ce_tr"
+              pure $ SBlock (SBind v [] checkedProv : traceStmt ("[trace] provide.enter " ++ redactedLabel c) ++ [SBind rVar [] body'] ++ traceStmt ("[trace] provide.exit " ++ displayName c)) (SVar rVar)
+            else pure (SBlock [SBind v [] checkedProv] body')
       SWith True prov c body ->
         evalListExit exitCbs tagIn cEnv eEnv bs [prov] $ \[prov'] -> do
           pVar <- fresh "$ce_p"
@@ -1203,15 +1262,17 @@ lowerCoeffects res emitHelpers tops =
           -- Acquire -> run body -> ALWAYS release (even on handler exit!)
           pure $
             SBlock
-              [SBind pVar [] prov']
+              (SBind pVar [] prov' : traceStmt ("[trace] managed.acquire " ++ redactedLabel c))
               ( SCase
                   (SApp (SProj (SVar pVar) ["acquire"]) (SVar "Unit"))
-                  [ (PCon "Err" [PVar eVar], SApp (SVar "Ok") (SApp (SVar "Err") (SVar eVar))),
+                  [ (PCon "Err" [PVar eVar], SBlock (traceStmt ("[trace] managed.acquire.err " ++ displayName c)) (SApp (SVar "Ok") (SApp (SVar "Err") (SVar eVar)))),
                     ( PCon "Ok" [PVar vVar],
                       SBlock
-                        [ SBind wVar [] checkedVal,
-                          SBind rVar [] bodyRes
-                        ]
+                        ( [ SBind wVar [] checkedVal,
+                            SBind rVar [] bodyRes
+                          ]
+                            ++ traceStmt ("[trace] managed.release " ++ displayName c)
+                        )
                         ( SCase
                             (SApp (SProj (SVar pVar) ["release"]) (SVar wVar))
                             [ ( PCon "Err" [PVar reVar],

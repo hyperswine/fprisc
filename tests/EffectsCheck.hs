@@ -1053,5 +1053,70 @@ main = do
   (ec35cb, out35cb, err35cb) <- readProcessWithExitCode "./fpr" ["sol", "--check", tmpDir </> "sol_m6_check_bad.sol"] ""
   expect ("sol --check rejects type error: " ++ out35cb ++ err35cb) (ec35cb /= ExitSuccess)
 
+  -- 36. Milestone 6 Slice 2: `sol --trace` (stderr) and `sol --trace=FILE` with secret redaction & zero-overhead default
+  writeFile
+    (tmpDir </> "sol_m6_trace.sol")
+    ( unlines
+        [ "coeffect ApiToken : String.",
+          "coeffect Ws : String.",
+          "effect Work { run : Int -> Int }.",
+          "effect Abort { stop : Int -> Unit }.",
+          "mkWs _ = { acquire = fn _ -> Ok \"/tmp/ws\", release = fn _ -> Ok Unit }.",
+          "doWork : Int -> Int | coeffect ApiToken, Ws | effect Work.",
+          "doWork x = _ = get ApiToken; _ = get Ws; perform Work.run x.",
+          "> stage \"Build\" {",
+          "    r1 = with \"super-secret-xyz\" as ApiToken in {",
+          "      with managed (mkWs Unit) as Ws in {",
+          "        handle Work.run n -> n * 10 in {",
+          "          handle Work.run n -> if n < 5 then n + 1 else forward Work.run n in {",
+          "            doWork 2 + doWork 6",
+          "          }",
+          "        }",
+          "      }",
+          "    };",
+          "    r2 = handle Abort.stop code -> exit code in {",
+          "      perform Abort.stop 42;",
+          "      0",
+          "    };",
+          "    print \"{r1}|{r2}\"",
+          "  }."
+        ]
+    )
+  -- Default run without --trace emits zero [trace] lines
+  (ec36off, out36off, err36off) <- readProcessWithExitCode "./fpr" ["sol", tmpDir </> "sol_m6_trace.sol"] ""
+  expect ("sol default run without --trace passes: " ++ out36off ++ err36off) (ec36off == ExitSuccess)
+  expect ("sol default run output == Ok 63|42 and no trace lines, got out=" ++ show out36off ++ " err=" ++ show err36off) ("Ok 63|42" `isInfixOf` out36off && not ("[trace]" `isInfixOf` (out36off ++ err36off)))
+  -- --trace writes structured events to stderr with secret redaction
+  (ec36err, out36err, err36err) <- readProcessWithExitCode "./fpr" ["sol", "--trace", tmpDir </> "sol_m6_trace.sol"] ""
+  expect ("sol --trace passes: " ++ out36err ++ err36err) (ec36err == ExitSuccess)
+  expect
+    ("sol --trace records stage, redacted secret coeffect, managed lifecycle, perform/forward, and handler exit, got: " ++ show err36err)
+    ( "Ok 63|42" `isInfixOf` out36err
+        && "[trace] stage.enter Build" `isInfixOf` err36err
+        && "[trace] stage.exit Build" `isInfixOf` err36err
+        && "[trace] provide.enter ApiToken <redacted>" `isInfixOf` err36err
+        && "[trace] provide.exit ApiToken" `isInfixOf` err36err
+        && "[trace] managed.acquire Ws" `isInfixOf` err36err
+        && "[trace] managed.release Ws" `isInfixOf` err36err
+        && "[trace] perform Work.run" `isInfixOf` err36err
+        && "[trace] forward Work.run" `isInfixOf` err36err
+        && "[trace] perform Abort.stop" `isInfixOf` err36err
+        && "[trace] handler.exit" `isInfixOf` err36err
+        && not ("super-secret-xyz" `isInfixOf` err36err)
+    )
+  -- --trace=FILE writes trace to file instead of stderr
+  let traceFile = tmpDir </> "run.trace"
+  (ec36f, out36f, err36f) <- readProcessWithExitCode "./fpr" ["sol", "--trace=" ++ traceFile, tmpDir </> "sol_m6_trace.sol"] ""
+  expect ("sol --trace=FILE passes: " ++ out36f ++ err36f) (ec36f == ExitSuccess)
+  traceBody <- readFile traceFile
+  expect
+    ("sol --trace=FILE writes events to file and keeps stderr clean, got file=" ++ show traceBody ++ " err=" ++ show err36f)
+    ( not ("[trace]" `isInfixOf` err36f)
+        && "[trace] stage.enter Build" `isInfixOf` traceBody
+        && "[trace] provide.enter ApiToken <redacted>" `isInfixOf` traceBody
+        && "[trace] handler.exit" `isInfixOf` traceBody
+        && not ("super-secret-xyz" `isInfixOf` traceBody)
+    )
+
   removeDirectoryRecursive tmpDir
-  putStrLn "EffectsCheck: all 35 test groups passed!"
+  putStrLn "EffectsCheck: all 36 test groups passed!"
