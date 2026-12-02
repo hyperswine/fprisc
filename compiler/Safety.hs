@@ -143,6 +143,7 @@ approvedLibraries =
     "std/crypto.fpr",
     "std/decode.fpr",
     "std/digest.fpr",
+    "std/effect.fpr",
     "std/encoding.fpr",
     "std/esp.fpr",
     "std/file.fpr",
