@@ -187,3 +187,62 @@ retryUpTo maxAttempts info =
 # Silent handler for `Ops.Warning.report`.
 ignoreWarning : String -> Unit | pure.
 ignoreWarning _ = Unit.
+
+# Console handler for `Ops.Warning.report`.
+logWarning : String -> Unit.
+logWarning msg = print "[warn] {msg}".
+
+# ---- Live process & immediate workspace helpers for real Sol scripts --------
+
+# Live `Ops.Process.run` handler capturing stdout/stderr via `Proc.runNow`.
+liveProcess : ProcessSpec String -> Result ProcessResult String.
+liveProcess spec = mapErr (fn e -> str e) (Proc.runNow spec).
+
+# Live `Ops.Process.run` handler streaming stdout/stderr via `Proc.streamNow`.
+streamProcess : ProcessSpec String -> Result ProcessResult String.
+streamProcess spec =
+  case Proc.streamNow spec of
+    Ok code -> Ok (ProcessResult code "" "")
+  | Err e -> Err (str e).
+
+# Perform `Ops.Process.run` for an argv command with optional env; error on non-zero exit.
+runCommandEnv : List (String, String) -> List String -> Unit | effect Process.
+runCommandEnv env argv =
+  case perform Process.run (ProcessSpec argv "" env "" 0) of
+    Ok (ProcessResult 0 _ _) -> Unit
+  | Ok (ProcessResult code _ err) -> error "exit {code}: {argv} {err}"
+  | Err msg -> error "{argv}: {msg}".
+
+# Perform `Ops.Process.run` for an argv command; error on non-zero exit.
+runCommand : List String -> Unit | effect Process.
+runCommand argv = runCommandEnv [] argv.
+
+# Perform `Ops.Process.run` and return trimmed stdout; error on non-zero exit.
+queryCommand : List String -> String | effect Process.
+queryCommand argv =
+  case perform Process.run (ProcessSpec argv "" [] "" 0) of
+    Ok (ProcessResult 0 out _) -> Str.trim out
+  | Ok (ProcessResult code _ err) -> error "exit {code}: {argv}: {err}"
+  | Err msg -> error "{argv}: {msg}".
+
+# Perform `Ops.Process.run` to test a filesystem predicate (`test <flag> <path>`).
+testPath : String -> String -> Bool | effect Process.
+testPath flag path =
+  case perform Process.run (ProcessSpec ["test", flag, path] "" [] "" 0) of
+    Ok (ProcessResult 0 _ _) -> True
+  | _ -> False.
+
+# Managed immediate temporary directory under `parent` (for `>!` scripts).
+# Acquires via `mktemp -d` and releases via `rm -rf` on scope exit.
+tempDirIn : String -> String -> { acquire : Unit -> Result String String, release : String -> Result Unit String }.
+tempDirIn parent prefix =
+  { acquire = fn _ ->
+      case Proc.runNow (ProcessSpec ["mktemp", "-d", "{parent}/{prefix}-XXXXXXXX"] "" [] "" 0) of
+        Ok (ProcessResult 0 out _) -> Ok (Str.trim out)
+      | Ok (ProcessResult code _ err) -> Err "mktemp exited {code}: {err}"
+      | Err e -> Err (str e),
+    release = fn dir ->
+      case Proc.runNow (ProcessSpec ["rm", "-rf", dir] "" [] "" 0) of
+        Ok (ProcessResult 0 _ _) -> Ok Unit
+      | Ok (ProcessResult code _ err) -> Err "rm -rf {dir} exited {code}: {err}"
+      | Err e -> Err (str e) }.

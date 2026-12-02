@@ -1,18 +1,45 @@
 # Reject repository-owned Python/shell files, including extensionless launchers.
-B = use "../sol/lib/build".
-query argv = ProcessResult code out err = unwrap (Proc.runNow (ProcessSpec argv "" [] "" 0));
-  if code == 0 or code == 1 then out else error "policy query failed: {err}".
+Ops = use "../sol/lib/ops".
+E = use "std/effect".
+
+gitQuery : List String -> String | effect Ops.Process.
+gitQuery argv =
+  case perform Ops.Process.run (ProcessSpec argv "" [] "" 0) of
+    Ok (ProcessResult code out err) ->
+      if code == 0 or code == 1 then out else error "policy query failed: {err}"
+  | Err msg -> error "policy query failed: {msg}".
+
 # The Python programs of the Benchmarks Game suite are what is measured, not tooling: the suite compares
 # the same eight programs across languages (tests/bench/clbg/SPEC.md).
+measured : String -> Bool | pure.
 measured path = Str.startsWith "tests/bench/clbg/python/" path.
+
+legacy : String -> Bool | pure.
 legacy path = (Str.endsWith ".py" path or Str.endsWith ".sh" path) and not (measured path).
-script path = if not (B.testPath "-f" path) then False else
-  first = case Str.lines (readPath path) of line :: _ -> line | [] -> "";
-  not (measured path) and Str.startsWith "#!" first and List.any (fn word -> Str.contains word first) ["/sh","bash","python"].
-main : unsafe Unit -> Unit .
-main Unit =
-  tracked = List.filter (fn p -> p != "" and B.testPath "-f" p) (Str.lines (query ["git","ls-files","--cached","--others","--exclude-standard","--","*.py","*.sh"]));
-  candidates = List.filter (fn p -> p != "") (Str.lines (query ["git","grep","--untracked","-I","-l","-E","^#!.*(bash|/sh|python)","--"]));
-  bad = List.append (List.filter legacy tracked) (List.filter script candidates);
+
+isLegacyScript : String -> Bool | effect Ops.FileRead.
+isLegacyScript path =
+  if not (perform Ops.FileRead.exists path) then False
+  else
+    first = case perform Ops.FileRead.readText path of
+      Ok body -> (case Str.lines body of line :: _ -> line | [] -> "")
+    | Err _ -> "";
+    not (measured path) and Str.startsWith "#!" first and List.any (fn word -> Str.contains word first) ["/sh","bash","python"].
+
+checkPolicy : Unit -> Unit | effect Ops.Process, Ops.FileRead.
+checkPolicy Unit =
+  trackedRaw = Str.lines (gitQuery ["git","ls-files","--cached","--others","--exclude-standard","--","*.py","*.sh"]);
+  tracked = E.filter (fn p -> p != "" and perform Ops.FileRead.exists p) trackedRaw;
+  candidates = List.filter (fn p -> p != "") (Str.lines (gitQuery ["git","grep","--untracked","-I","-l","-E","^#!.*(bash|/sh|python)","--"]));
+  bad = List.append (List.filter legacy tracked) (E.filter isLegacyScript candidates);
   if bad == [] then print "Sol-only script policy: passed" else error "retired script files: {bad}".
->! main Unit.
+
+>! stage "Policy Check" {
+  handle
+      Ops.Process.run spec -> Ops.liveProcess spec
+    | Ops.FileRead.readText p -> Ops.transactionalRead p
+    | Ops.FileRead.exists p -> exists p
+  in {
+    checkPolicy Unit
+  }
+}.
