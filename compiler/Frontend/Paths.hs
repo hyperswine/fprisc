@@ -13,10 +13,11 @@ import Frontend.Syntax
       STop(TStruct, TShape, TType, TBind, TEval),
       SGuard(GPat, GBool),
       SPat(PWild, PStr, PCon, PTup, PVar),
-      SStmt(SBindPat, SBind),
+      SStmt(SBindPat, SBind, SUnit),
       Seg(SegExpr, SegStr),
+      SHandlerArm(..),
       SExpr(SStrI, SInt, SVar, SMark, SApp, SLam, SBlock, SCase, SBin,
-            SProj, STup, SList, SRec, SUpd),
+            SUnary, SProj, STup, SList, SRec, SUpd, SWith, SPerform, SHandle, SExit, SStage),
       mapGuardE )
 import qualified Data.Map.Strict as M
     ( (!), lookup, notMember, fromList, Map )
@@ -295,16 +296,23 @@ expandPathLits tbl ttbl tops = (nub (concatMap errsTop tops), map top tops)
       SBlock ss fin -> concatMap sChildren ss ++ [fin]
       SCase sc arms -> sc : map snd arms
       SBin _ a b -> [a, b]
+      SUnary _ a -> [a]
       SProj a _ -> [a]
       STup xs -> xs
       SList xs -> xs
       SRec fs -> map snd fs
       SUpd a us -> a : map snd us
       SStrI segs -> [x | SegExpr x <- segs]
+      SWith _ p _ b -> [p, b]
+      SPerform _ _ _ as -> as
+      SHandle arms b -> map shBody arms ++ [b]
+      SExit x -> [x]
+      SStage l b -> [l, b]
       _ -> []
       where
         sChildren (SBind _ _ x) = [x]
         sChildren (SBindPat _ x) = [x]
+        sChildren (SUnit x) = [x]
 
     descend e = case e of
       SMark o a -> SMark o (goE a)
@@ -313,15 +321,22 @@ expandPathLits tbl ttbl tops = (nub (concatMap errsTop tops), map top tops)
       SBlock ss fin -> SBlock (map stmt ss) (goE fin)
       SCase sc arms -> SCase (goE sc) [(pt, goE x) | (pt, x) <- arms]
       SBin o a b -> SBin o (goE a) (goE b)
+      SUnary o a -> SUnary o (goE a)
       SProj a f' -> SProj (goE a) f'
       STup xs -> STup (map goE xs)
       SList xs -> SList (map goE xs)
       SRec fs -> SRec [(f', goE x) | (f', x) <- fs]
       SUpd a us -> SUpd (goE a) [(f', goE x) | (f', x) <- us]
       SStrI segs -> SStrI (map seg segs)
+      SWith m p c b -> SWith m (goE p) c (goE b)
+      SPerform fwd ef op as -> SPerform fwd ef op (map goE as)
+      SHandle arms b -> SHandle [arm { shBody = goE (shBody arm) } | arm <- arms] (goE b)
+      SExit x -> SExit (goE x)
+      SStage l b -> SStage (goE l) (goE b)
       _ -> e
       where
         stmt (SBind x xs rhs) = SBind x xs (goE rhs)
         stmt (SBindPat pt rhs) = SBindPat pt (goE rhs)
+        stmt (SUnit rhs) = SUnit (goE rhs)
         seg (SegExpr x) = SegExpr (goE x)
         seg s = s

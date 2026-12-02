@@ -59,8 +59,27 @@ Int = Struct Arith Eq Ord {
   max = fn a b -> case a > b of True -> a | False -> b,
   mod = fn a b -> q = a / b; case q < 0 of True -> (a - (q + 1) * b) + b | False -> a - q * b,
   neg = fn a -> 0 - a,
-  pow = fn a n -> intPow a n
+  pow = fn a n -> intPow a n,
+  foldRange = fn f z lo hi -> intFoldRange f z lo hi,
+  fold = fn f z n -> intFoldRange f z 0 n,
+  times = fn n f z -> intTimes n f z,
+  forRange = fn lo hi f -> intForRange lo hi f
 }.
+# Bounded half-open range iteration [lo, hi): i = lo, lo + 1, ..., hi - 1.
+# Verified total via `| measure`; linear accumulators thread cleanly through `z`.
+intFoldRange : (b -> Int -> b) -> b -> Int -> Int -> b .
+intFoldRange f z lo hi = case lo < hi of True -> intFoldRangeGo f z lo hi | False -> z.
+intFoldRangeGo : (b -> Int -> b) -> b -> (i : Int) -> (hi : Int | measure (hi - i)) -> b .
+intFoldRangeGo f z i hi = case i < hi of True -> intFoldRangeGo f (f z i) (i + 1) hi | False -> z.
+
+intTimes : Int -> (b -> b) -> b -> b .
+intTimes n f z = case n > 0 of True -> intTimesGo n f z | False -> z.
+intTimesGo : (n : Int | measure n) -> (b -> b) -> b -> b .
+intTimesGo n f z = case n > 0 of True -> intTimesGo (n - 1) f (f z) | False -> z.
+
+intForRange : Int -> Int -> (Int -> Unit) -> Unit .
+intForRange lo hi f = intFoldRange (fn u i -> f i) Unit lo hi.
+
 # `^` resolves here: exact exponentiation by squaring.  A negative
 # exponent has no exact answer and is refused by name, as in Sol.
 intPow : unsafe Int -> Int -> Int .

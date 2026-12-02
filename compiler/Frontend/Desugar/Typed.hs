@@ -103,6 +103,8 @@ data PNode = Ref T.Reference | LitInt Integer | LitString String
   | Binding T.Binder [T.Binder] EPlan EPlan | PatternBinding T.Pattern EPlan EPlan
   | RecursiveBinding T.Binder [T.Binder] EPlan EPlan
   | Pipe EPlan EPlan | Sequencing EPlan EPlan | Call2 String EPlan EPlan
+  | Call1 String EPlan | ProjectCall1 T.Binder String EPlan
+  | NegInt EPlan | NegF64 EPlan | NegF32 EPlan
   | OperatorCall EPlan EPlan EPlan | ProjectCall T.Binder String EPlan EPlan
   | ShortCircuit Bool EPlan EPlan | ResultPipe EPlan EPlan | Cons EPlan EPlan
   | Case EPlan [(T.Pattern,EPlan)] | Note EPlan
@@ -277,6 +279,9 @@ prepareChecked result = do
                   p<-site (BindingOf (E.expressionIdentity e) index) >>= patternOf
                   body<-block (index+1) rest more
                   pure (EP e (PatternBinding p rhs body))
+                block index (SUnit _:rest) (rhs:more)=do
+                  body<-block (index+1) rest more
+                  pure (EP e (Sequencing rhs body))
                 block _ _ _=corrupt "block derivation"
             block 0 ss cs
           SCase _ arms->children e >>= \case
@@ -301,6 +306,17 @@ prepareChecked result = do
                 [OpProj name field]->do p<-scoped (E.expressionScope e) name; make (ProjectCall p field a b)
                 _->corrupt "binary operator derivation"
               _->corrupt "binary operator child derivation"
+          SUnary op _->children e >>= \case
+            [a]->let key=if op=="-" then "neg" else op
+                 in case [elaborationTarget x | x<-M.findWithDefault [] (E.expressionIdentity e) at,elaborationOperation x==key] of
+                   [OpPrim "neg"]->make (NegInt a)
+                   [OpPrim "F64.neg"]->make (NegF64 a)
+                   [OpPrim "F32.neg"]->make (NegF32 a)
+                   [OpPrim name]->make (Call1 name a)
+                   [OpGlobal name]->make (Call1 (let checked=checkedName name 0 in if S.member checked globals then checked else name) a)
+                   [OpProj name field]->do p<-scoped (E.expressionScope e) name; make (ProjectCall1 p field a)
+                   _->corrupt "unary operator derivation"
+            _->corrupt "unary operator child derivation"
           STup _->children e >>= make . Tuple
           SList _->children e >>= make . List
           SRec fs->children e >>= \xs -> make (Record (zip (map fst fs) xs))
@@ -367,7 +383,8 @@ prepareChecked result = do
     uses uid (EP _ n)=case n of Ref (T.Local v)->v==uid; HiddenReference (T.Local v) _->v==uid; _->any (uses uid) (kids n)
     kids n=case n of
       Application a b->[a,b]; Lambda _ b->[b]; Binding _ _ a b->[a,b]; RecursiveBinding _ _ a b->[a,b]; PatternBinding _ a b->[a,b]
-      Pipe a b->[a,b]; Sequencing a b->[a,b]; Call2 _ a b->[a,b]; OperatorCall f a b->[f,a,b]
+      Pipe a b->[a,b]; Sequencing a b->[a,b]; Call2 _ a b->[a,b]; Call1 _ a->[a]; ProjectCall1 _ _ a->[a]
+      NegInt a->[a]; NegF64 a->[a]; NegF32 a->[a]; OperatorCall f a b->[f,a,b]
       ProjectCall _ _ a b->[a,b]; ShortCircuit _ a b->[a,b]; ResultPipe a b->[a,b]; Cons a b->[a,b]
       Case a bs->a:map snd bs; Note a->[a]; Tuple xs->xs; List xs->xs; Record fs->map snd fs
       Projection a _->[a]; Update a fs->a:map snd fs
@@ -537,6 +554,20 @@ typedFunction checked group@(name,clauses)=case M.lookup name (planEntries check
           Sequencing a b->T.Sequence (lower a) (lower b)
           Call2 name a b->let x=lower a;y=lower b;ft=TFn (ty a) (TFn (ty b) (E.expressionType e))
                          in apply2 (gen ft (call name ft)) x y (E.expressionType e)
+          Call1 name a->let x=lower a;ft=TFn (ty a) (E.expressionType e)
+                        in T.Apply (gen ft (call name ft)) x
+          ProjectCall1 p field a->let ft=TFn (ty a) (E.expressionType e)
+                                  in T.Apply (gen ft (T.RecordField (ref p) [field])) (lower a)
+          NegInt a->let z=gen (TC "Int") (T.IntValue 0); x=lower a; ft=TFn (TC "Int") (TFn (TC "Int") (TC "Int"))
+                    in apply2 (gen ft (call "-" ft)) z x (TC "Int")
+          NegF64 a->let fb=TFn (TC "Int") (TFn (TC "Int") (TC "F64"))
+                        z=gen (TC "F64") (apply2 (gen fb (call "f64frombits" fb)) (gen (TC "Int") (T.IntValue 0x80000000)) (gen (TC "Int") (T.IntValue 0)) (TC "F64"))
+                        x=lower a; ft=TFn (TC "F64") (TFn (TC "F64") (TC "F64"))
+                    in apply2 (gen ft (call "F64.-" ft)) z x (TC "F64")
+          NegF32 a->let fb=TFn (TC "Int") (TC "F32")
+                        z=gen (TC "F32") (T.Apply (gen fb (call "f32frombits" fb)) (gen (TC "Int") (T.IntValue 0x80000000)))
+                        x=lower a; ft=TFn (TC "F32") (TFn (TC "F32") (TC "F32"))
+                    in apply2 (gen ft (call "F32.-" ft)) z x (TC "F32")
           OperatorCall f a b->apply2 (lower f) (lower a) (lower b) (E.expressionType e)
           ProjectCall p field a b->let ft=TFn (ty a) (TFn (ty b) (E.expressionType e))
                                   in apply2 (gen ft (T.RecordField (ref p) [field])) (lower a) (lower b) (E.expressionType e)

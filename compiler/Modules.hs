@@ -366,12 +366,14 @@ renameTops env qh tops = concatMap top tops
       TSig n _ _ | isDeprecatedPragma n -> []
       TSkip -> []
       TShape n fs -> [TShape n [(f, ty t) | (f, t) <- fs]] -- structural: never qualified
-      TSig n (as, r) pres -> [TSig (qualSig n) (map ty as, ty r) pres]
+      TSig n (as, r) pres -> [TSig (qualSig n) (map ty as, ty r) (map renamePre pres)]
       TType n lin ps cons ->
         [TType (qual n) lin ps [(qual c, map ty ts) | (c, ts) <- cons]]
       TSigDef n fs -> [TSigDef (qual n) [(f, fmap ty mt) | (f, mt) <- fs]]
       -- the predicate names only its own binder, so it needs no renaming
       TRefine n v t p -> [TRefine (qual n) v (ty t) p]
+      TCoeffect n t -> [TCoeffect (qual n) (ty t)]
+      TEffect n ops -> [TEffect (qual n) [(op, ty t) | (op, t) <- ops]]
       -- NOTE: structs are expanded to flat globals + a record BEFORE
       -- module qualification (see loadProgram), so renameTops should not
       -- see a TStruct. Kept total for safety.
@@ -390,6 +392,12 @@ renameTops env qh tops = concatMap top tops
                 ([], bound)
                 g
          in [TBind (qual n) pats' g' (expr bound' body)]
+
+    renamePre = \case
+      Just (k, SVar c) | k `elem` ["$coeffect", "$effect"] -> Just (k, SVar (refCon env S.empty c))
+      Just (k, STup [idx, SVar c]) | k `elem` ["$paramCoeffect", "$paramEffect"] ->
+        Just (k, STup [idx, SVar (refCon env S.empty c)])
+      other -> other
 
     ty = \case
       TCon n ts -> TCon (refCon env S.empty n) (map ty ts)
@@ -433,11 +441,24 @@ renameTops env qh tops = concatMap top tops
       SCase s arms ->
         SCase (expr bound s) [let (p', b') = pat bound p in (p', expr b' e) | (p, e) <- arms]
       SBin o a b -> SBin o (expr bound a) (expr bound b)
+      SUnary o a -> SUnary o (expr bound a)
       SProj e fs -> SProj (expr bound e) fs
       SRec fs -> SRec [(f, expr bound e) | (f, e) <- fs]
       SUpd m as -> SUpd (expr bound m) [(p, expr bound e) | (p, e) <- as]
       STup es -> STup (map (expr bound) es)
       SList es -> SList (map (expr bound) es)
+      SGet c -> SGet (refCon env S.empty c)
+      SWith m p c b -> SWith m (expr bound p) (refCon env S.empty c) (expr bound b)
+      SPerform fwd ef op as -> SPerform fwd (refCon env S.empty ef) op (map (expr bound) as)
+      SHandle arms b ->
+        SHandle
+          [ let (ps', b') = pats1 bound (shPats arm)
+             in SHandlerArm (refCon env S.empty (shEffect arm)) (shOp arm) ps' (expr b' (shBody arm))
+            | arm <- arms
+          ]
+          (expr bound b)
+      SExit x -> SExit (expr bound x)
+      SStage l b -> SStage (expr bound l) (expr bound b)
       where
         seg (SegExpr e) = SegExpr (expr bound e)
         seg s = s
@@ -452,6 +473,10 @@ renameTops env qh tops = concatMap top tops
           (p', bound1) = pat bound p
           (rest', bound') = stmts bound1 rest
        in (SBindPat p' e' : rest', bound')
+    stmts bound (SUnit e : rest) =
+      let e' = expr bound e
+          (rest', bound') = stmts bound rest
+       in (SUnit e' : rest', bound')
 
     head' [] = ' '
     head' (c : _) = c
@@ -525,6 +550,8 @@ loadProgram preludeTops rootPath rootTops = do
               TStruct n _ _ -> [n]
               TType n _ _ cons -> n : map fst cons
               TRefine n _ _ _ -> [n]
+              TCoeffect n _ -> [n]
+              TEffect n _ -> [n]
               _ -> []
             | t <- tops
           ]

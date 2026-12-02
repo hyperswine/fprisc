@@ -127,9 +127,10 @@ collectSeeds tops = M.mapWithKey trim (foldl' top M.empty tops)
     goH = \case
       SMark _ e -> goE e
       SLam _ b -> goE b
-      SBlock stmts fin -> \a -> goE fin (foldl' (\ac st -> case st of SBind _ _ x -> goE x ac; SBindPat _ x -> goE x ac) a stmts)
+      SBlock stmts fin -> \a -> goE fin (foldl' (\ac st -> case st of SBind _ _ x -> goE x ac; SBindPat _ x -> goE x ac; SUnit x -> goE x ac) a stmts)
       SCase s as -> \a -> foldl' (\ac (_, x) -> goE x ac) (goE s a) as
       SBin _ a b -> \ac -> goE b (goE a ac)
+      SUnary _ a -> goE a
       SProj x _ -> goE x
       SRec fs -> \a -> foldl' (\ac (_, x) -> goE x ac) a fs
       SUpd m as -> \a -> foldl' (\ac (_, x) -> goE x ac) (goE m a) as
@@ -160,6 +161,12 @@ analyze tops =
     goE env = \case
       SInt n -> (exact n, mempty)
       SVar v -> (M.findWithDefault TopIv v env, mempty)
+      SUnary "-" a ->
+        let (ia, sa) = goE env a
+            r = case ia of TopIv -> TopIv; Iv lo hi -> Iv (negB hi) (negB lo)
+            site = if fitsI32 ia && fitsI32 r then WStats 1 0 else WStats 0 1
+         in (r, sa <> site)
+      SUnary _ a -> (TopIv, snd (goE env a))
       SBin op a b
         | op `elem` ["+", "-", "*", "/"] ->
             let (ia, sa) = goE env a
@@ -191,6 +198,10 @@ analyze tops =
             let (_, s) = goE e rhs
                 e' = M.union (M.fromList [(v, TopIv) | v <- patVars p]) e
                 (ir, sr) = goBlock e' rest
+             in (ir, s <> sr)
+          goBlock e (SUnit rhs : rest) =
+            let (_, s) = goE e rhs
+                (ir, sr) = goBlock e rest
              in (ir, s <> sr)
       SCase s as ->
         let (_, ss) = goE env s

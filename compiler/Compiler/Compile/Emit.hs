@@ -824,6 +824,7 @@ topNames t = case t of
       SBlock ss b -> concatMap stmtN ss ++ exprN b
       SCase x alts -> exprN x ++ concat [patN p ++ exprN a | (p, a) <- alts]
       SBin op a b -> op : exprN a ++ exprN b
+      SUnary op a -> op : exprN a
       SProj x ns -> exprN x ++ ns
       SRec fs -> concat [f : exprN x | (f, x) <- fs]
       SUpd x us -> exprN x ++ concat [fs ++ exprN y | (fs, y) <- us]
@@ -832,6 +833,7 @@ topNames t = case t of
     stmtN st = case st of
       SBind n ns x -> n : ns ++ exprN x
       SBindPat p x -> patN p ++ exprN x
+      SUnit x -> exprN x
     guardN g = case g of
       GBool x -> exprN x
       GPat p x -> patN p ++ exprN x

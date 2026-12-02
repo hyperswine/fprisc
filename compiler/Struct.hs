@@ -201,8 +201,10 @@ specialize sigs structs tops0 = go 0 tops0 (SpecSt S.empty [] [])
         where
           scope bs (SBind n _ _)=S.insert n bs
           scope bs (SBindPat p _)=bs `S.union` S.fromList (patVars p)
+          scope bs (SUnit _)=bs
           stmt (bs,SBind n ps x) (acc, s) = let (x', s') = rwE (bs `S.union` S.fromList (n:ps)) x s in (SBind n ps x' : acc, s')
           stmt (bs,SBindPat p x) (acc, s) = let (x', s') = rwE bs x s in (SBindPat p x' : acc, s')
+          stmt (bs,SUnit x) (acc, s) = let (x', s') = rwE bs x s in (SUnit x' : acc, s')
       SCase sc alts ->
         let (sc', s1) = rwE bound sc st
             (alts', s2) = foldr alt ([], s1) alts
@@ -211,6 +213,8 @@ specialize sigs structs tops0 = go 0 tops0 (SpecSt S.empty [] [])
           alt (p, e) (acc, s) = let (e', s') = rwE (bound `S.union` S.fromList (patVars p)) e s in ((p, e') : acc, s')
       SBin op a b ->
         let (a', s1) = rwE bound a st; (b', s2) = rwE bound b s1 in (SBin op a' b', s2)
+      SUnary op a ->
+        let (a', s1) = rwE bound a st in (SUnary op a', s1)
       SProj e path -> let (e', s) = rwE bound e st in (SProj e' path, s)
       SRec fs ->
         let (fs', s) = foldr fld ([], st) fs in (SRec fs', s)

@@ -110,6 +110,10 @@ ownedMapFolds tops
                 let (rhs', u1) = expr bd rhs
                     (rest', r', u2) = go (bd `S.union` S.fromList (patVars p)) rest
                 in (SBindPat p rhs' : rest', r', S.union u1 u2)
+              SUnit rhs ->
+                let (rhs', u1) = expr bd rhs
+                    (rest', r', u2) = go bd rest
+                in (SUnit rhs' : rest', r', S.union u1 u2)
             (ss', r'', u) = go bound ss
         in (SBlock ss' r'', u)
       SCase s arms ->
@@ -117,6 +121,7 @@ ownedMapFolds tops
             arms' = [(p, expr (bound `S.union` S.fromList (patVars p)) b) | (p, b) <- arms]
         in (SCase s' [(p, b) | (p, (b, _)) <- arms'], S.unions (u0 : map (snd . snd) arms'))
       SBin o a b -> let (a', u1) = expr bound a; (b', u2) = expr bound b in (SBin o a' b', S.union u1 u2)
+      SUnary o a -> let (a', u1) = expr bound a in (SUnary o a', u1)
       SProj a fs -> let (a', u) = expr bound a in (SProj a' fs, u)
       SRec fs -> let rs = [(n, expr bound v) | (n, v) <- fs] in (SRec [(n, v) | (n, (v, _)) <- rs], S.unions (map (snd . snd) rs))
       SUpd a fs -> let (a', u) = expr bound a; rs = [(p, expr bound v) | (p, v) <- fs]
@@ -208,11 +213,13 @@ stmtMentions :: Name -> SStmt -> Bool
 stmtMentions m s = case s of
   SBind _ _ rhs -> mentions m rhs
   SBindPat _ rhs -> mentions m rhs
+  SUnit rhs -> mentions m rhs
 
 stmtBinds :: SStmt -> [Name]
 stmtBinds s = case s of
   SBind n ps _ -> n : ps
   SBindPat p _ -> patVars p
+  SUnit _ -> []
 
 universe :: SExpr -> [SExpr]
 universe e = e : concatMap universe (children e)
@@ -221,9 +228,10 @@ universe e = e : concatMap universe (children e)
       SMark _ a -> [a]
       SApp a b -> [a, b]
       SLam _ b -> [b]
-      SBlock ss r -> [rhs | SBind _ _ rhs <- ss] ++ [rhs | SBindPat _ rhs <- ss] ++ [r]
+      SBlock ss r -> [rhs | SBind _ _ rhs <- ss] ++ [rhs | SBindPat _ rhs <- ss] ++ [rhs | SUnit rhs <- ss] ++ [r]
       SCase s arms -> s : map snd arms
       SBin _ a b -> [a, b]
+      SUnary _ a -> [a]
       SProj a _ -> [a]
       SRec fs -> map snd fs
       SUpd a fs -> a : map snd fs

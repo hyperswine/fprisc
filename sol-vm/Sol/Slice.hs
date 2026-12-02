@@ -26,6 +26,7 @@ injectedNames =
   [ "and", "or", "not", "and2", "or2", "error", "Ok", "Err", "Result", "Option", "None", "Some", "Cons", "Nil", "True", "False", "Unit", "Bool"
   , "Path", "Int.mod", "Int.pow", "String", "$cast", "$unsafe", "main"
   , "measure", "mulMV", "mulMM", "f64frombits", "f32frombits", "Vec.newAs", "Vec.map"
+  , "EffectTrace.emit"
   ]
 
 -- Every string literal in the shown syntax tree, plus its dotted prefixes
@@ -60,6 +61,8 @@ defines t = case t of
   TSigDef n _ -> [n]
   TStruct n _ ms -> [n ++ "." ++ m | (m, _) <- ms]
   TAlias n _ -> [n]
+  TCoeffect n _ -> [n]
+  TEffect n _ -> [n]
   _ -> []
 
 -- Members reachable WITHOUT their qualifier: `x.len` / `x + y` are resolved

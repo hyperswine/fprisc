@@ -20,7 +20,7 @@ import Frontend.Syntax
       STop(TBind, TAlias, TSig, TType),
       SGuard(GPat, GBool),
       SPat(..),
-      SStmt(SBindPat, SBind),
+      SStmt(SBindPat, SBind, SUnit),
       Seg(SegExpr),
       SExpr(..) )
 import Frontend.Traverse ( sFree, transformE, unmark )
@@ -377,11 +377,15 @@ linExpr li env0 = go env0
       SBin "|>" a f -> go env (SApp f a)
       SBin "::" a b -> go env (SApp (SApp (SVar "Cons") a) b)
       SBin ">>" a b ->
-        let (e1, c1, _) = go env a; (e2, c2, s2) = go env b
-         in (e1 ++ e2, plus c1 c2, s2)
+        let (e1, c1, s1) = go env a; (e2, c2, s2) = go env b
+            e1d = demandOwnership s1 "(>>) discards a linear value -- bind it and consume it (or drop it explicitly)"
+         in (e1 ++ e1d ++ e2, plus c1 c2, s2)
       SBin _ a b ->
         let (e1, c1, _) = go env a; (e2, c2, _) = go env b
          in (e1 ++ e2, plus c1 c2, LU)
+      SUnary _ a ->
+        let (e1, c1, _) = go env a
+         in (e1, c1, LU)
       SProj e field ->
         let (er, c, sh) = go env e
             (errs, result) = projectOwnership field sh
@@ -544,6 +548,11 @@ linExpr li env0 = go env0
             Just cc -> concat [demandOwnership (fromMaybe LU (lookup v binds)) ("linear variable '" ++ v ++ "' used " ++ show (M.findWithDefault 0 v cc) ++ " time(s), expected exactly 1") | v <- linear, M.findWithDefault 0 v cc /= 1]
           c2' = fmap (\cc -> foldr M.delete cc (map fst binds)) c2
        in (e1w ++ e2 ++ errs, plus c1 c2', shf)
+    goBlock env (SUnit rhs : rest) final =
+      let (e1, c1, sh) = go env rhs
+          e1d = demandOwnership sh "statement discards a linear value -- bind it and consume it (or drop it explicitly)"
+          (e2, c2, shf) = goBlock env rest final
+       in (e1 ++ e1d ++ e2, plus c1 c2, shf)
 
     appSpine env e =
       let (h, args) = flatten e []

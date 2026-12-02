@@ -43,6 +43,8 @@ import Infer.Result
 import Infer.Session (CheckedDefinitions)
 import Mono (specializeFunctions)
 import Numeric (showHex)
+import Compiler.Compile.Support (impureViewPrimitives)
+import Effects (EffectResult, checkEffects, effectDiagnostics, formatEffectsReport, formatPlanReport, formatRequirementsReport, lowerEffectsTraced)
 import Precond (applyPreconds, expandRefined, preInts, preTable, refinedErrors, refinedTable, refusals, validatePre, validatePreUses)
 import Safety (checkSafety, safetyDiagnostics, safetySuggestions, trustedLibraryChecker)
 import Sol.Bytecode
@@ -50,6 +52,7 @@ import Sol.Cache (Prepared (..), cached, cachedPrelude, checkedLibraries, phase,
 import Sol.Diagnostic (diagnostic, tryBufferedDiagnostics, verbose, withBufferedDiagnostics)
 import qualified Sol.Digest as Digest
 import qualified Sol.Gpu as Gpu
+import qualified Sol.Hal as Hal
 import Sol.HandJIT (JitCtx, initJIT)
 import Sol.Infer (builtinNames, inferResult, inferSession, solBuiltins)
 import Sol.Lang
@@ -131,12 +134,26 @@ editorArguments = go False []
       | "--" `isPrefixOf` arg = go enabled (arg:flags) rest
       | otherwise = (enabled,reverse flags ++ (arg:rest),arg)
 
+data SolMode = ModeRun | ModeAsm | ModeRequirements | ModeEffects | ModePlan | ModeCheck deriving (Eq)
+
 runFileWith :: Editor.Report -> Bool -> [String] -> IO ()
 runFileWith report editor as = do
   configured <- maybe "guarded" id <$> lookupEnv "SOL_RETRY_POLICY"
-  (dumpAsm, retryPolicy, path, scriptArgs) <- case parseRetryPolicy configured >>= \policy -> parseSolArgs False policy as of
+  (mode, traceTarget, retryPolicy, path, scriptArgs) <- case parseRetryPolicy configured >>= \policy -> parseSolArgs ModeRun Nothing policy as of
     Right options -> pure options
-    Left why -> diagnostic why >> exitFailure >> pure (False, GuardedRetry, "", [])
+    Left why -> diagnostic why >> exitFailure >> pure (ModeRun, Nothing, GuardedRetry, "", [])
+  case mode of
+    ModeRequirements -> runEffectInspection report path formatRequirementsReport
+    ModeEffects -> runEffectInspection report path formatEffectsReport
+    ModePlan -> runEffectInspection report path (\p r ts -> formatPlanReport p immediateMarker r ts)
+    _ -> pure ()
+  Hal.setTraceSink traceTarget
+  case traceTarget of
+    Just (Just traceFile) -> writeFile traceFile ""
+    _ -> pure ()
+  let dumpAsm = mode == ModeAsm
+      checkOnly = mode == ModeCheck
+      tracing = not (isNothing traceTarget)
   prepared <- phase "startup" $ do
     src <- phase "source" (readFile path >>= evaluate . force)
     Editor.source report path src
@@ -153,7 +170,7 @@ runFileWith report editor as = do
     isTrusted <- unsafeInterleaveIO (phaseIO "library-paths" trustedLibraryChecker)
     expanded <- phase "imports" $ expandUsesWith report 8 "" isTrusted trustRef seenRef stampsRef (takeExtension path) (takeDirectory path) utops
     stamps <- reverse <$> readIORef stampsRef
-    if editor then do
+    if editor || tracing then do
       trusted <- readIORef trustRef
       ptops <- preludeTops
       compileScriptWith report SliceNone Nothing path src ptops utops expanded trusted
@@ -162,6 +179,9 @@ runFileWith report editor as = do
       ptops <- phase "prelude-parse" preludeTops
       compilePrepared path src ptops utops expanded trusted
   when editor exitSuccess
+  when checkOnly $ do
+    putStrLn ("sol --check: " ++ path ++ " OK")
+    exitSuccess
   let Prepared cons shapes prog bprog runList _ = prepared
   -- user constructors only (the builtins have their own spellings in render),
   -- by their BASE name: `L.O.Some` prints as `Some`
@@ -214,23 +234,60 @@ endLinksOnAbort act = act `catch` \(e :: SomeException) -> do
     _ -> Serial.endAllLinks
   throwIO e
 
-parseSolArgs :: Bool -> RetryPolicy -> [String] -> Either String (Bool, RetryPolicy, FilePath, [String])
-parseSolArgs asm policy ("--asm":rest) = parseSolArgs True policy rest
-parseSolArgs asm policy ("--":path:rest) = Right (asm,policy,path,rest)
-parseSolArgs asm _ (flag:rest) | "--retry-policy=" `isPrefixOf` flag =
-  parseRetryPolicy (drop (length "--retry-policy=") flag) >>= \policy -> parseSolArgs asm policy rest
-parseSolArgs asm policy (path:rest)
-  | not ("-" `isPrefixOf` path) = Right (asm,policy,path,rest)
+runEffectInspection :: Editor.Report -> FilePath -> (FilePath -> EffectResult -> [STop] -> String) -> IO ()
+runEffectInspection report path formatter = do
+  src <- readFile path >>= evaluate . force
+  utops <- do
+    parsed <- parseCachedSource path src
+    case parsed of
+      Left err -> diagnostic err >> exitFailure >> pure []
+      Right (_, tops) -> pure tops
+  seenRef <- newIORef M.empty
+  trustRef <- newIORef S.empty
+  stampsRef <- newIORef []
+  isTrusted <- unsafeInterleaveIO trustedLibraryChecker
+  expanded <- expandUsesWith report 8 "" isTrusted trustRef seenRef stampsRef (takeExtension path) (takeDirectory path) utops
+  ptops <- preludeTops
+  let (ptopsAll, utopsCore) = resolveCoreBuiltins ptops expanded
+      utopsX1 = aliasStructRefs utopsCore
+      (_, utopsXP) = expandPathLits (shapeTyTable utopsX1) (typeTyTable utopsX1) utopsX1
+      sigs = sigTable (ptopsAll ++ utopsXP)
+      refined = refinedTable (ptopsAll ++ utopsXP)
+      (_, ptopsExp) = expandRefined refined <$> expandStructs sigs ptopsAll
+      (_, topsExp) = expandRefined refined <$> expandStructs sigs utopsXP
+      effRes = checkEffects solImpurePrimitives (map evalForSafety (ptopsExp ++ topsExp))
+  putStr (formatter path effRes topsExp)
+  if null (effectDiagnostics effRes) then exitSuccess else exitFailure
+
+parseSolArgs :: SolMode -> Maybe (Maybe FilePath) -> RetryPolicy -> [String] -> Either String (SolMode, Maybe (Maybe FilePath), RetryPolicy, FilePath, [String])
+parseSolArgs _ tr policy ("--asm":rest) = parseSolArgs ModeAsm tr policy rest
+parseSolArgs _ tr policy ("--requirements":rest) = parseSolArgs ModeRequirements tr policy rest
+parseSolArgs _ tr policy ("--effects":rest) = parseSolArgs ModeEffects tr policy rest
+parseSolArgs _ tr policy ("--plan":rest) = parseSolArgs ModePlan tr policy rest
+parseSolArgs _ tr policy ("--check":rest) = parseSolArgs ModeCheck tr policy rest
+parseSolArgs mode _ policy ("--trace":rest) = parseSolArgs mode (Just Nothing) policy rest
+parseSolArgs mode _ policy (flag:rest) | "--trace=" `isPrefixOf` flag =
+  parseSolArgs mode (Just (Just (drop (length "--trace=") flag))) policy rest
+parseSolArgs mode tr policy ("--":path:rest) = Right (mode,tr,policy,path,rest)
+parseSolArgs mode tr _ (flag:rest) | "--retry-policy=" `isPrefixOf` flag =
+  parseRetryPolicy (drop (length "--retry-policy=") flag) >>= \policy -> parseSolArgs mode tr policy rest
+parseSolArgs mode tr policy (path:rest)
+  | not ("-" `isPrefixOf` path) = Right (mode,tr,policy,path,rest)
   | otherwise = Left ("unknown Sol option " ++ path ++ "; " ++ solUsage)
-parseSolArgs _ _ _ = Left solUsage
+parseSolArgs _ _ _ _ = Left solUsage
 
 solUsage :: String
-solUsage = "usage: sol [--asm] [--retry-policy=guarded|legacy] <script.sol> [args] | -e <expr> [args] | --repl [args]"
+solUsage = "usage: sol [--asm] [--requirements] [--effects] [--plan] [--check] [--trace[=FILE]] [--retry-policy=guarded|legacy] <script.sol> [args] | -e <expr> [args] | --repl [args]"
 
 solHelp :: String
 solHelp = unlines
   [ solUsage
   , "       sol --help | --version | state | recover"
+  , "--requirements: inspect declared coeffects, effects, and static contracts without running."
+  , "--effects: inspect declared effects, handler coverage, and effectful contracts without running."
+  , "--plan: inspect stages, transaction boundaries, providers, handlers, and performs without running."
+  , "--check: run full static checking (effects, preconditions, types, safety, linearity) without running."
+  , "--trace[=FILE]: record runtime stage, managed provider, perform/forward, and handler exit events (redacting secrets)."
   , "Script arguments follow the script, without shell interpretation."
   , "-e / --eval <expr>: evaluate a Sol expression or snippet in one transaction."
   , "--repl: interactive session; one command, one transaction (Ctrl-D exits)."
@@ -401,7 +458,8 @@ trialErrorFamily held =
       "=== SIG/STRUCT: ERRORS ===",
       "=== PRECONDITION: ERRORS ===",
       "=== PATH LITERALS: ERRORS ===",
-      "=== LINEARITY: ERRORS ==="
+      "=== LINEARITY: ERRORS ===",
+      "=== EFFECTS: ERRORS ==="
     ]
 
 -- the ways an INCOMPLETE slice can manifest (docs/2026-10-29-SOL-INCREMENTAL-PRELUDE.md):
@@ -531,13 +589,24 @@ compileScriptSession session report slicing mLibShapes path src ptopsAll0 utops 
   let sigs = sigTable (ptops ++ utopsX0)
       structs = structTable (ptops ++ utopsX0)
       refined = refinedTable (ptops ++ utopsX0)
-      (perrs, ptopsExp) = expandRefined refined <$> expandStructs sigs ptops
-      (structErrs1, topsExp) = expandRefined refined <$> expandStructs sigs utopsX0
+      (perrs, ptopsExp0) = expandRefined refined <$> expandStructs sigs ptops
+      (structErrs1, topsExp0) = expandRefined refined <$> expandStructs sigs utopsX0
   unless (null (perrs ++ structErrs1)) $ do
     Editor.legacy report "sig-struct" (perrs ++ structErrs1)
     diagnostic "=== SIG/STRUCT: ERRORS ==="
     mapM_ (diagnostic . ("  * " ++)) (perrs ++ structErrs1)
     exitFailure
+
+  let effRes = checkEffects solImpurePrimitives (map evalForSafety (ptopsExp0 ++ topsExp0))
+      effErrs = effectDiagnostics effRes
+  unless (null effErrs) $ do
+    Editor.diagnostics report "effects" effErrs
+    diagnostic "=== EFFECTS: ERRORS ==="
+    mapM_ (diagnostic . ("  * " ++)) (anchoredDiagnostics effErrs)
+    exitFailure
+  tracing <- Hal.isTracingEnabled
+  let ptopsExp = lowerEffectsTraced tracing effRes False ptopsExp0
+      topsExp = lowerEffectsTraced tracing effRes True topsExp0
 
   let contracts = preTable (ptopsExp ++ topsExp)
       contractErrors = refinedErrors refined (ptops ++ utopsX0) ++ validatePre contracts ++ validatePreUses contracts (ptopsExp ++ topsExp)
@@ -611,6 +680,7 @@ compileScriptSession session report slicing mLibShapes path src ptopsAll0 utops 
           sug <- lookupEnv "FPR_UNSAFE_SUGGEST"
           when (sug == Just "1") $ mapM_ (diagnostic . ("SUGGEST " ++)) ssug
           exitFailure
+
         when showTypes $ do
           diagnostic "=== INFERRED TYPES ==="
           forM_ [nt | nt@(n, _) <- notes, S.member n userNames] $ \(n, t) ->
@@ -700,6 +770,27 @@ compileScriptSession session report slicing mLibShapes path src ptopsAll0 utops 
       complete <- evaluate (force prepared)
       readIORef candidateRef >>= evaluate . force >>= writeIORef ref
       pure complete
+
+-- Conservative set of impure Sol primitives for `| pure` checking.
+solImpurePrimitives :: S.Set Name
+solImpurePrimitives =
+  impureViewPrimitives
+    `S.union` immediateOperations
+    `S.union` S.fromList
+      [ "open", "readAll", "writeAll", "close", "args", "read", "write",
+        "Try.readPath", "Try.ls", "Try.stat", "Try.exists", "Try.lstat",
+        "Try.statKind", "Try.walk", "Try.tempDir", "Try.tempFile", "Try.sh",
+        "sh", "shStatus", "shq", "print", "log", "logTo", "input", "sleepMs",
+        "fuelPreempts", "readPath", "readPathOr", "writePath", "mkdirp", "rm",
+        "rmdir", "moveText", "mv", "ls", "stat", "exists", "isDir", "isLink",
+        "tempDir", "tempFile", "NativeGit.afterCommit", "NativeGit.query",
+        "NativeGit.headLater", "NativeGit.tagAt", "NativeGit.pushLater",
+        "NativeArchive.afterCommit", "Host.snapshot", "Proc.later", "Proc.query",
+        "Proc.queryReplayable", "Proc.afterCommit", "timeNow", "use", "run",
+        "View.serve", "View.live", "View.liveApp", "Env.get", "Env.all",
+        "Fs.cwd", "Fs.home", "Fs.tempDir", "Script.exit", "Script.args",
+        "Script.name", "IO.print", "IO.eprint", "IO.readAll"
+      ]
 
 -- Names reachable from the run roots through static calls, tail calls and
 -- globals-as-values. HCall targets are HAL symbols, not program functions.

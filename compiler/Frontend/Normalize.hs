@@ -11,10 +11,11 @@ import Frontend.Syntax
       STop(TBind, TSig, TEval, TStruct),
       SGuard(GPat, GBool),
       SPat(PVar, PTup),
-      SStmt(SBind, SBindPat),
+      SStmt(SBind, SBindPat, SUnit),
       Seg(SegExpr),
-      SExpr(SBlock, SLam, SCase, SBin, SProj, STup, SList, SRec, SUpd,
-            SStrI, SMark, SVar, SApp) )
+      SHandlerArm(..),
+      SExpr(SBlock, SLam, SCase, SBin, SUnary, SProj, STup, SList, SRec, SUpd,
+            SStrI, SMark, SVar, SApp, SWith, SPerform, SHandle, SExit, SStage) )
 import qualified Data.Map.Strict as M
     ( filterWithKey, lookup, toList, fromList )
 
@@ -58,15 +59,22 @@ aritySpill tops = (map top tops, notes)
       SBlock ss fin -> any (refE' v) (concatMap es ss) || refE' v fin
       SCase sc arms -> refE' v sc || any (refE' v . snd) arms
       SBin _ a b -> refE' v a || refE' v b
+      SUnary _ a -> refE' v a
       SProj a _ -> refE' v a
       STup xs -> any (refE' v) xs
       SList xs -> any (refE' v) xs
       SRec fs -> any (refE' v . snd) fs
       SUpd a us -> refE' v a || any (refE' v . snd) us
       SStrI segs -> or [refE' v e' | SegExpr e' <- segs]
+      SWith _ p _ b -> refE' v p || refE' v b
+      SPerform _ _ _ as -> any (refE' v) as
+      SHandle arms b -> any (refE' v . shBody) arms || refE' v b
+      SExit x -> refE' v x
+      SStage l b -> refE' v l || refE' v b
       _ -> False
       where es (SBind _ _ x) = [x]
             es (SBindPat _ x) = [x]
+            es (SUnit x) = [x]
     spillVar n = "_spill_" ++ n
     top (TBind n ps gs b)
       | Just _ <- M.lookup n spillable =
@@ -95,16 +103,23 @@ aritySpill tops = (map top tops, notes)
       SBlock ss fin -> SBlock (map stmt ss) (goE fin)
       SCase sc arms -> SCase (goE sc) [(p, goE x) | (p, x) <- arms]
       SBin o a b -> SBin o (goE a) (goE b)
+      SUnary o a -> SUnary o (goE a)
       SProj a f' -> SProj (goE a) f'
       STup xs -> STup (map goE xs)
       SList xs -> SList (map goE xs)
       SRec fs -> SRec [(f', goE x) | (f', x) <- fs]
       SUpd a us -> SUpd (goE a) [(f', goE x) | (f', x) <- us]
       SStrI segs -> SStrI (map seg segs)
+      SWith m p c b -> SWith m (goE p) c (goE b)
+      SPerform fwd ef op as -> SPerform fwd ef op (map goE as)
+      SHandle arms b -> SHandle [arm { shBody = goE (shBody arm) } | arm <- arms] (goE b)
+      SExit x -> SExit (goE x)
+      SStage l b -> SStage (goE l) (goE b)
       _ -> e
       where
         stmt (SBind x xs rhs) = SBind x xs (goE rhs)
         stmt (SBindPat p rhs) = SBindPat p (goE rhs)
+        stmt (SUnit rhs) = SUnit (goE rhs)
         seg (SegExpr x) = SegExpr (goE x)
         seg s = s
 
@@ -148,15 +163,22 @@ etaPrimitiveValues = map top
       SCase sc arms -> SCase (goE sc) [(p, goE e) | (p, e) <- arms]
       SBin "|>" a f -> SBin "|>" (goE a) (goHead f)
       SBin o a b -> SBin o (goE a) (goE b)
+      SUnary o a -> SUnary o (goE a)
       SProj a fs -> SProj (goE a) fs
       STup xs -> STup (map goE xs)
       SList xs -> SList (map goE xs)
       SRec fs -> SRec [(k, goE v) | (k, v) <- fs]
       SUpd a us -> SUpd (goE a) [(k, goE v) | (k, v) <- us]
       SStrI segs -> SStrI (map seg segs)
+      SWith m p c b -> SWith m (goE p) c (goE b)
+      SPerform fwd ef op as -> SPerform fwd ef op (map goE as)
+      SHandle arms b -> SHandle [arm { shBody = goE (shBody arm) } | arm <- arms] (goE b)
+      SExit x -> SExit (goE x)
+      SStage l b -> SStage (goE l) (goE b)
       e -> e
     stmt (SBind x ps rhs) = SBind x ps (goE rhs)
     stmt (SBindPat p rhs) = SBindPat p (goE rhs)
+    stmt (SUnit rhs) = SUnit (goE rhs)
     seg (SegExpr x) = SegExpr (goE x)
     seg s = s
 

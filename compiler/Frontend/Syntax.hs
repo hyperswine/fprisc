@@ -30,11 +30,26 @@ data SExpr
   | SBlock [SStmt] SExpr
   | SCase SExpr [(SPat, SExpr)]
   | SBin Name SExpr SExpr
+  | SUnary Name SExpr
   | SProj SExpr [Name]
   | SRec [(Name, SExpr)]
   | SUpd SExpr [([Name], SExpr)]
   | STup [SExpr]
   | SList [SExpr]
+  | SGet Name -- `get BuildConfig`
+  | SWith Bool SExpr Name SExpr -- `with [managed] prov as BuildConfig in { body }`
+  | SPerform Bool Name Name [SExpr] -- False = `perform Eff.op args`, True = `forward Eff.op args`
+  | SHandle [SHandlerArm] SExpr -- `handle Eff.op pat... -> body | ... in { expr }`
+  | SExit SExpr -- `exit val` inside a handler arm
+  | SStage SExpr SExpr -- `stage "label" { body }`
+  deriving (Show, Generic, NFData, Binary)
+
+data SHandlerArm = SHandlerArm
+  { shEffect :: Name,
+    shOp :: Name,
+    shPats :: [SPat],
+    shBody :: SExpr
+  }
   deriving (Show, Generic, NFData, Binary)
 
 data Seg = SegStr String | SegExpr SExpr deriving (Show, Generic, NFData, Binary)
@@ -42,6 +57,7 @@ data Seg = SegStr String | SegExpr SExpr deriving (Show, Generic, NFData, Binary
 data SStmt
   = SBind Name [Name] SExpr
   | SBindPat SPat SExpr
+  | SUnit SExpr
   deriving (Show, Generic, NFData, Binary)
 
 data SPat
@@ -77,6 +93,8 @@ data STop
   | TEval SExpr -- `> effect.`  top-level eval (the HostedBytecode/sol view; profile-gated in Main)
   | TSkip
   | TRefine Name Name Ty SExpr -- `Pos = Type (n : Int | n > 0).`  a refined alias (Precond.Refine)
+  | TCoeffect Name Ty -- `coeffect BuildConfig : Config.`
+  | TEffect Name [(Name, Ty)] -- `effect Process { run : ProcessSpec -> ProcessOutcome, ... }.`
   deriving (Show, Generic, NFData, Binary)
 
 data Ty

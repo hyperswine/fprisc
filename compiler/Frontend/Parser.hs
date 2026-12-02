@@ -34,11 +34,12 @@ import Frontend.Normalize ( profileNames )
 import Frontend.Syntax
     ( Ty(..),
       STop(TBind, TEval, TSigDef, TStruct, TUse, TSig, TType, TShape,
-           TAlias, TRefine),
+           TAlias, TRefine, TCoeffect, TEffect),
       SGuard(..),
       SPat(..),
-      SStmt(SBindPat, SBind),
+      SStmt(SBindPat, SBind, SUnit),
       Seg(SegStr, SegExpr),
+      SHandlerArm(..),
       SExpr(..) )
 import GHC.Float ( castDoubleToWord64, castFloatToWord32 )
 import Text.Megaparsec
@@ -95,7 +96,7 @@ expr = lamE <|> opExpr
       keyword "fn" -- word-boundary: `fnv1a ...` is an application, not a lambda
       ps <- some lamParam
       _ <- symbol "->"
-      SLam ps <$> block -- bindings allowed, same block form as arms
+      SLam ps <$> bindBlock -- open right edge: binding stmts only; wrap in (...) for bare Unit stmts
 
 -- a lambda parameter: a name, or `_` for one the body ignores. `_` becomes a
 -- fresh name ('$' cannot occur in a source name, so the body cannot refer to it)
@@ -154,7 +155,7 @@ opExpr = dollarChain
           SBin "-" <$ try (lexeme (char '-' <* notFollowedBy (char '>')))
         ]
 
-    mulLayer = chainl1' powLayer mulOp
+    mulLayer = chainl1' unaryLayer mulOp
     mulOp =
       choice
         [ SBin "*" <$ symbol "*",
@@ -162,10 +163,17 @@ opExpr = dollarChain
           SBin "%" <$ symbol "%"
         ]
 
+    -- Unary prefix `-` (looser than `^` and application, tighter than `*`/`/`):
+    -- tight negative literals (`-1`, `-2.5`, `-4611686018427387904`) still
+    -- parse via `negLit` in `term` for backward compatibility (`f -1`, minInt).
+    unaryLayer =
+      (try (lexeme (char '-' <* notFollowedBy (char '>' <|> digitChar))) *> (SUnary "-" <$> unaryLayer))
+        <|> powLayer
+
     -- `^` binds tighter than * / % and is RIGHT-associative: 2 ^ 3 ^ 2 = 2 ^ 9
     powLayer = do
       a <- bangLayer
-      option a (symbol "^" *> (SBin "^" a <$> powLayer))
+      option a (symbol "^" *> (SBin "^" a <$> unaryLayer))
 
     bangLayer = chainl1' btLayer bangOp
     bangOp = SBin "!" <$ try (lexeme (char '!' <* notFollowedBy (char '=')))
@@ -179,10 +187,10 @@ opExpr = dollarChain
 
     appLayer = do
       f <- term
-      as <- many (notFollowedBy boolOp *> term)
+      as <- many (notFollowedBy stopApp *> term)
       pure (foldl' SApp f as)
       where
-        boolOp = keyword "and" <|> keyword "or"
+        stopApp = keyword "and" <|> keyword "or" <|> keyword "in"
 
 chainl1' :: P a -> P (a -> a -> a) -> P a
 chainl1' p op = p >>= rest
@@ -218,12 +226,112 @@ term =
       stringLit,
       caseE,
       ifE,
+      withE,
+      getE,
+      handleE,
+      performE,
+      forwardE,
+      exitE,
+      stageE,
       listLit,
       recordish,
       parensOrTuple,
       SVar <$> upperName,
       varOrProj
     ]
+
+qualUpperName :: P String
+qualUpperName =
+  try
+    ( do
+        c <- satisfy (\ch -> ch >= 'a' && ch <= 'z')
+        rest <- many (satisfy identChar)
+        _ <- char '.'
+        u <- upperName
+        pure ((c : rest) ++ "." ++ u)
+    )
+    <|> upperName
+
+-- Parse `Eff.op`, `Mod.Eff.op`, or `m.Eff.op` into (effName, opName).
+qualEffectOp :: P (String, String)
+qualEffectOp = try $ do
+  raw <- qualUpperName
+  case break (== '.') (reverse raw) of
+    (revOp, '.' : revEff)
+      | let op = reverse revOp,
+        let eff = reverse revEff,
+        c : _ <- op,
+        not (null eff),
+        isLower c ->
+          pure (eff, op)
+    _ -> fail "expected Effect.operation"
+
+-- `get BuildConfig` / `get Mod.BuildConfig`: retrieve a named coeffect in scope.
+getE :: P SExpr
+getE = try $ do
+  _ <- keyword "get"
+  SGet <$> qualUpperName
+
+-- `with prov as BuildConfig in { body }` (immutable context) or
+-- `with managed prov as MainDB in { body }` (managed provider lifecycle).
+withE :: P SExpr
+withE = try $ do
+  _ <- keyword "with"
+  managed <- option False (True <$ try (keyword "managed"))
+  prov <- term
+  _ <- keyword "as"
+  c <- qualUpperName
+  _ <- keyword "in"
+  body <- try (braces block) <|> expr
+  pure (SWith managed prov c body)
+
+-- `perform Eff.op arg1 ... argN`: invoke an algebraic effect operation.
+performE :: P SExpr
+performE = try $ do
+  _ <- keyword "perform"
+  (eff, op) <- qualEffectOp
+  args <- many (notFollowedBy (keyword "and" <|> keyword "or" <|> keyword "in") *> term)
+  pure (SPerform False eff op args)
+
+-- `forward Eff.op arg1 ... argN`: delegate to an outer handler from a handler arm.
+forwardE :: P SExpr
+forwardE = try $ do
+  _ <- keyword "forward"
+  (eff, op) <- qualEffectOp
+  args <- many (notFollowedBy (keyword "and" <|> keyword "or" <|> keyword "in") *> term)
+  pure (SPerform True eff op args)
+
+-- `exit val`: exit the enclosing `handle ... in` scope from a handler arm.
+exitE :: P SExpr
+exitE = try $ do
+  _ <- keyword "exit"
+  notFollowedBy (char '.')
+  SExit <$> term
+
+-- `handle Eff.op p1 ... -> body | ... in { expr }`.
+handleE :: P SExpr
+handleE = try $ do
+  _ <- keyword "handle"
+  arms <- handlerArm `sepBy1` pipeSep
+  _ <- keyword "in"
+  body <- try (braces block) <|> expr
+  pure (SHandle arms body)
+  where
+    handlerArm = do
+      (eff, op) <- qualEffectOp
+      ps <- many patAtom
+      _ <- symbol "->"
+      o <- getOffset
+      b <- bindBlock
+      pure (SHandlerArm eff op ps (SMark o b))
+
+-- `stage "Synthesis" { body }`: named workflow stage boundary.
+stageE :: P SExpr
+stageE = try $ do
+  _ <- keyword "stage"
+  lbl <- term
+  body <- braces block
+  pure (SStage lbl body)
 
 -- ?name / ?? — typed holes.  Parsed as the shape
 --   SApp (SVar "?hole") (SStrI [SegStr name])     (name = "" for ??)
@@ -264,9 +372,26 @@ varOrProj = try $ do
 
 parensOrTuple :: P SExpr
 parensOrTuple = parens $ do
-  e <- expr
-  es <- many (symbol "," *> expr)
-  pure $ if null es then e else STup (e : es)
+  (stmts, e) <- parensItems
+  if null stmts
+    then do
+      es <- many (symbol "," *> expr)
+      pure $ if null es then e else STup (e : es)
+    else do
+      grouped <- either fail pure (localClauses stmts)
+      pure $ if null grouped then e else SBlock grouped e
+  where
+    parensItems =
+      (do st <- nameStmt <|> patStmt; (rest, fin) <- blockItems; pure (st : rest, fin))
+        <|> do
+          o <- getOffset
+          e <- expr
+          semi <- optional (symbol ";")
+          case semi of
+            Nothing -> pure ([], e)
+            Just _ -> do
+              (rest, fin) <- blockItems
+              pure (Right (SUnit (SMark o e)) : rest, fin)
 
 listLit :: P SExpr
 listLit = SList <$> brackets (expr `sepBy` symbol ",")
@@ -300,7 +425,7 @@ ifE = do
   a <- block
   _ <- keyword "else"
   o2 <- getOffset
-  b <- block
+  b <- bindBlock
   pure (SCase c [(PCon "True" [], SMark o1 a), (PCon "False" [], SMark o2 b)])
 
 caseE :: P SExpr
@@ -311,12 +436,10 @@ caseE = do
   arms <- arm `sepBy1` pipeSep
   pure (SCase scrut arms)
   where
-    -- arm bodies take the BLOCK form: bindings then a final
-    -- expression, exactly like a clause body.  The block is
-    -- self-delimiting (every stmt ends in ';' behind a try), so the
-    -- arm still stops cleanly at '|' or the clause terminator --
-    -- the doX/doX2 helper-splitting idiom is retired.
-    arm = do p <- pattern'; _ <- symbol "->"; o <- getOffset; b <- block; pure (p, SMark o b)
+    -- arm bodies take the open-right-edge block form (bindings then a final
+    -- expression) so `_ = case ... of ... -> e;` never steals the outer ';'.
+    -- Wrap an arm body in `(...)` to use bare Unit statements inside it.
+    arm = do p <- pattern'; _ <- symbol "->"; o <- getOffset; b <- bindBlock; pure (p, SMark o b)
 
 -- the expression inside `{...}`.  A failure here is reported AT ITS
 -- OWN POSITION: the statement around the string sits behind a `try`,
@@ -456,6 +579,8 @@ topDecl =
     [ try unsafeModuleDecl,
       try profileDecl,
       try deprecatedDecl,
+      try coeffectDecl,
+      try effectDecl,
       evalDecl,
       resultDecl,
       sigDecl,
@@ -509,6 +634,33 @@ deprecatedDecl = do
   spec <- rawString
   dotTerm
   pure (TSig ("$deprecated:" ++ spec) ([], TCon "Unit" []) [])
+
+-- `coeffect BuildConfig : Config.` — declares a named ambient read-only
+-- capability / context value (docs/2026-12-02-EFFECTS-PROPOSAL.md).
+coeffectDecl :: P STop
+coeffectDecl = do
+  _ <- lexeme (string "coeffect" <* notFollowedBy (satisfy identChar))
+  n <- upperName
+  _ <- lexeme (char ':' <* notFollowedBy (char ':'))
+  t <- foldr1 TArrT <$> tyApp `sepBy1` symbol "->"
+  dotTerm
+  pure (TCoeffect n t)
+
+-- `effect Process { run : ProcessSpec -> ProcessOutcome, ... }.` — declares
+-- a named algebraic effect and its typed operations.
+effectDecl :: P STop
+effectDecl = do
+  _ <- lexeme (string "effect" <* notFollowedBy (satisfy identChar))
+  n <- upperName
+  ops <- braces (opDecl `sepBy` symbol ",")
+  dotTerm
+  pure (TEffect n ops)
+  where
+    opDecl = do
+      op <- pName
+      _ <- lexeme (char ':' <* notFollowedBy (char ':'))
+      t <- foldr1 TArrT <$> tyApp `sepBy1` symbol "->"
+      pure (op, t)
 
 -- the profile a file declares, from either form
 evalDecl :: P STop
@@ -629,7 +781,7 @@ signature = do
       -- after the per-param list, like the $unsafe marker.  work and alloc
       -- are CHECKED against the derived cost; size (the result's length)
       -- is an ASSUMPTION callers substitute, reported as such.
-      bounds <- many (pipeSep *> (expr >>= bound))
+      bounds <- concat <$> many (pipeSep *> sigClause)
       dotTerm
       let mark = case mu of Just _ -> [Just ("$unsafe", SVar "$unsafe")]; Nothing -> []
       case parts of
@@ -641,10 +793,21 @@ signature = do
               pres' = [ case (mv, mp) of
                           (Just v, Just p) -> Just (v, earlierRefs i v p)
                           _ -> Nothing
-                      | (i, (_, mv, mp)) <- zip [0 :: Int ..] params ]
-              ty (t, _, _) = t
-           in pure (TSig n (map ty params, ty (last ps)) (pres' ++ mark ++ bounds))
+                      | (i, (_, mv, mp, _)) <- zip [0 :: Int ..] params ]
+              paramEffMarkers =
+                [ mkParamMarker i entry
+                  | (i, (_, _, _, ecs)) <- zip [0 :: Int ..] params,
+                    entry <- ecs
+                ]
+              ty (t, _, _, _) = t
+           in pure (TSig n (map ty params, ty (last ps)) (pres' ++ mark ++ bounds ++ paramEffMarkers))
             where
+              mkParamMarker i = \case
+                Just ("$coeffect", SVar c) -> Just ("$paramCoeffect", STup [SInt (fromIntegral i), SVar c])
+                Just ("$effect", SVar e) -> Just ("$paramEffect", STup [SInt (fromIntegral i), SVar e])
+                Just ("$coeffectVar", v) -> Just ("$paramCoeffectVar", STup [SInt (fromIntegral i), v])
+                Just ("$effectVar", v) -> Just ("$paramEffectVar", STup [SInt (fromIntegral i), v])
+                other -> other
               -- A value predicate may name another parameter of the same
               -- signature, before or after it: `(xs : List a) -> (i : Int |
               -- i < len xs)` or `(i : Int | i < len s) -> (s : String)`. The
@@ -656,26 +819,66 @@ signature = do
               -- which keeps every existing contract hash unchanged.
               earlierRefs i own = go
                 where
-                  earlier = [ (v, j) | (j, (_, Just v, _)) <- zip [0 :: Int ..] (init ps), j /= i, v /= own ]
+                  earlier = [ (v, j) | (j, (_, Just v, _, _)) <- zip [0 :: Int ..] (init ps), j /= i, v /= own ]
                   go e = case e of
                     SApp (SVar "measure") _ -> e
                     SVar v | Just j <- lookup v earlier -> SVar ("$arg" ++ show j ++ "." ++ v)
                     SVar _ -> e
                     SBin op a b -> SBin op (go a) (go b)
+                    SUnary op a -> SUnary op (go a)
                     SApp f a -> SApp (go f) (go a)
                     _ -> e
       where
+        sigClause =
+          try coeffectClause
+            <|> try effectClause
+            <|> try pureClause
+            <|> (expr >>= fmap pure . bound)
+        coeffectClause = do
+          _ <- lexeme (string "coeffect" <* notFollowedBy (satisfy identChar))
+          coeffectEntry `sepBy1` symbol ","
+        coeffectEntry =
+          (Just . ("$coeffect",) . SVar <$> try qualUpperName)
+            <|> (Just . ("$coeffectVar",) . SStrI . pure . SegStr <$> lowerName)
+        effectClause = do
+          _ <- lexeme (string "effect" <* notFollowedBy (satisfy identChar))
+          effectEntry `sepBy1` symbol ","
+        effectEntry =
+          (Just . ("$effect",) . SVar <$> try qualUpperName)
+            <|> (Just . ("$effectVar",) . SStrI . pure . SegStr <$> lowerName)
+        pureClause = do
+          _ <- lexeme (string "pure" <* notFollowedBy (satisfy identChar))
+          pure [Just ("$pure", SVar "$pure")]
         bound e = case e of
           SBin "<=" lhs rhs | Just k <- kindOf lhs -> pure (Just ('$' : k, rhs))
-          _ -> fail ("a signature bound is `work " ++ n ++ " <= ...`, `alloc " ++ n ++ " <= ...`, `live " ++ n ++ " <= ...` or `size " ++ n ++ " <= ...` (an upper bound in the parameters)")
+          _ -> fail ("a signature clause is `coeffect ...`, `effect ...`, `pure`, or a bound `work/alloc/live/size " ++ n ++ " <= ...`")
         kindOf = \case
           SVar k | k `elem` ["work", "alloc", "live", "size"] -> Just k
           SApp (SVar k) (SVar f) | f == n, k `elem` ["work", "alloc", "live", "size"] -> Just k
           _ -> Nothing
     -- a signature part is a type, optionally precondition-annotated:
-    --   (b : Int | b != 0)   -- name the param, constrain its value
+    --   (b : Int | b != 0)              -- name the param, constrain its value
+    --   (a -> b | effect e)             -- callback param with effect/coeffect clause
+    --   (f : a -> b | coeffect c)       -- named callback param with effect/coeffect clause
     sigPart =
-      try preParam <|> ((,Nothing,Nothing) <$> tyApp)
+      try callbackParam <|> try preParam <|> ((,Nothing,Nothing,[]) <$> tyApp)
+    callbackParam = parens $ do
+      mv <- optional (try (lowerName <* lexeme (char ':' <* notFollowedBy (char ':'))))
+      ts <- tyApp `sepBy1` symbol "->"
+      when (length ts < 2) (fail "callback parameter must be a function type")
+      ecs <- concat <$> some (pipeSep *> (try cbCoeffectClause <|> try cbEffectClause))
+      pure (foldr1 TArrT ts, mv, Nothing, ecs)
+      where
+        cbCoeffectClause = do
+          _ <- lexeme (string "coeffect" <* notFollowedBy (satisfy identChar))
+          ((Just . ("$coeffect",) . SVar <$> try qualUpperName)
+            <|> (Just . ("$coeffectVar",) . SStrI . pure . SegStr <$> lowerName))
+            `sepBy1` symbol ","
+        cbEffectClause = do
+          _ <- lexeme (string "effect" <* notFollowedBy (satisfy identChar))
+          ((Just . ("$effect",) . SVar <$> try qualUpperName)
+            <|> (Just . ("$effectVar",) . SStrI . pure . SegStr <$> lowerName))
+            `sepBy1` symbol ","
     preParam = parens $ do
       v <- lowerName
       _ <- lexeme (char ':' <* notFollowedBy (char ':'))
@@ -683,7 +886,7 @@ signature = do
       -- the precondition is optional: `(s : Add)` names a sig-carrier
       -- param in a signature (typed.fpr style) without constraining it
       mp <- optional (pipeSep *> expr)
-      pure (t, Just v, mp)
+      pure (t, Just v, mp, [])
 
 tyApp :: P Ty
 tyApp = do
@@ -826,30 +1029,56 @@ guardItem =
   try (GPat <$> pattern' <* symbol "<-" <*> expr)
     <|> (GBool <$> expr)
 
+-- Delimited block (clause body, Sol statement, `then` branch, `(...)`): allows
+-- binding statements (`x = e;`, `p = e;`) AND bare `Unit` statements (`e;`).
 block :: P SExpr
 block = do
-  stmts <- many (try stmt)
+  (stmts, e) <- blockItems
+  grouped <- either fail pure (localClauses stmts)
+  pure $ if null grouped then e else SBlock grouped e
+
+-- Open-right-edge block (`else`, `case` arm, `fn ->`): allows binding
+-- statements only, so `x = if c then a else b;` never steals the outer ';'.
+bindBlock :: P SExpr
+bindBlock = do
+  stmts <- many (nameStmt <|> patStmt)
   grouped <- either fail pure (localClauses stmts)
   e <- expr
   pure $ if null grouped then e else SBlock grouped e
-  where
-    stmt = try nameStmt <|> patStmt
-    nameStmt = do
-      n <- pName
-      ps <- many lowerName
-      g <- option [] (pipeSep *> guardItem `sepBy1` symbol ",")
-      eqSign
+
+blockItems :: P ([Either (String, [String], [SGuard], SExpr) SStmt], SExpr)
+blockItems =
+  (do st <- nameStmt <|> patStmt; (rest, fin) <- blockItems; pure (st : rest, fin))
+    <|> do
       o <- getOffset
       e <- expr
-      _ <- symbol ";"
-      pure (Left (n, ps, g, SMark o e))
-    patStmt = do
-      p <- pattern'
-      eqSign
-      o <- getOffset
-      e <- expr
-      _ <- symbol ";"
-      pure (Right (SBindPat p (SMark o e)))
+      semi <- optional (symbol ";")
+      case semi of
+        Nothing -> pure ([], e)
+        Just _ -> do
+          (rest, fin) <- blockItems
+          pure (Right (SUnit (SMark o e)) : rest, fin)
+
+nameStmt :: P (Either (String, [String], [SGuard], SExpr) SStmt)
+nameStmt = do
+  (n, ps, g) <- try $ do
+    n <- pName
+    ps <- many lowerName
+    g <- option [] (pipeSep *> guardItem `sepBy1` symbol ",")
+    eqSign
+    pure (n, ps, g)
+  o <- getOffset
+  e <- expr
+  _ <- symbol ";"
+  pure (Left (n, ps, g, SMark o e))
+
+patStmt :: P (Either (String, [String], [SGuard], SExpr) SStmt)
+patStmt = do
+  p <- try (pattern' <* eqSign)
+  o <- getOffset
+  e <- expr
+  _ <- symbol ";"
+  pure (Right (SBindPat p (SMark o e)))
 
 -- Local functions with guards (v1.0 decision 2, 27 Nov 2026): consecutive
 -- clauses of one local name form one function, as top-level clauses do.

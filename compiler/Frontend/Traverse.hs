@@ -11,10 +11,11 @@ import qualified Data.Map.Strict as M
 import Frontend.Syntax
     ( STop(TStruct, TBind, TEval),
       SPat(PRec, PVar, PSig, PCon, PTup),
-      SStmt(SBindPat, SBind),
+      SStmt(SBindPat, SBind, SUnit),
       Seg(SegExpr),
-      SExpr(SStrI, SVar, SMark, SApp, SLam, SBlock, SCase, SBin, SProj,
-            SRec, SUpd, STup, SList),
+      SHandlerArm(..),
+      SExpr(SStrI, SVar, SMark, SApp, SLam, SBlock, SCase, SBin, SUnary, SProj,
+            SRec, SUpd, STup, SList, SGet, SWith, SPerform, SHandle, SExit, SStage),
       SGuard, mapGuardE )
 import qualified Data.Set as S ( Set, fromList, insert, union )
 
@@ -39,16 +40,23 @@ stripE = \case
   SBlock ss e -> SBlock (map stripS ss) (stripE e)
   SCase s arms -> SCase (stripE s) [(p, stripE e) | (p, e) <- arms]
   SBin o a b -> SBin o (stripE a) (stripE b)
+  SUnary o a -> SUnary o (stripE a)
   SProj e fs -> SProj (stripE e) fs
   SRec fs -> SRec [(f, stripE e) | (f, e) <- fs]
   SUpd m as -> SUpd (stripE m) [(p, stripE e) | (p, e) <- as]
   STup es -> STup (map stripE es)
   SList es -> SList (map stripE es)
   SStrI segs -> SStrI [case sg of SegExpr e -> SegExpr (stripE e); s -> s | sg <- segs]
+  SWith m p c b -> SWith m (stripE p) c (stripE b)
+  SPerform fwd ef op as -> SPerform fwd ef op (map stripE as)
+  SHandle arms b -> SHandle [arm { shBody = stripE (shBody arm) } | arm <- arms] (stripE b)
+  SExit e -> SExit (stripE e)
+  SStage l b -> SStage (stripE l) (stripE b)
   e -> e
   where
     stripS (SBind n ps e) = SBind n ps (stripE e)
     stripS (SBindPat p e) = SBindPat p (stripE e)
+    stripS (SUnit e) = SUnit (stripE e)
 
 -- look through position wrappers: every SHAPE-SENSITIVE match (a pass
 -- recognizing a special form by syntax) goes through this first
@@ -65,6 +73,7 @@ sFree = nub . go
       SApp a b -> go a ++ go b
       SLam ps e -> filter (`notElem` ps) (go e)
       SBin _ a b -> go a ++ go b
+      SUnary _ a -> go a
       SProj e _ -> go e
       SRec fs -> concatMap (go . snd) fs
       SUpd m as -> go m ++ concatMap (go . snd) as
@@ -73,6 +82,11 @@ sFree = nub . go
       SStrI segs -> concat [go e | SegExpr e <- segs]
       SCase s arms -> go s ++ concatMap armF arms
       SBlock ss e -> blockF ss e
+      SWith _ p _ b -> go p ++ go b
+      SPerform _ _ _ as -> concatMap go as
+      SHandle arms b -> concatMap (\arm -> filter (`notElem` concatMap patB (shPats arm)) (go (shBody arm))) arms ++ go b
+      SExit e -> go e
+      SStage l b -> go l ++ go b
       _ -> []
     armF (p, e) = filter (`notElem` patB p) (go e)
     patB = \case
@@ -84,6 +98,7 @@ sFree = nub . go
     blockF [] e = go e
     blockF (SBind n ps rhs : rest) e = filter (`notElem` ps) (go rhs) ++ filter (/= n) (blockF rest e)
     blockF (SBindPat p rhs : rest) e = go rhs ++ filter (`notElem` patB p) (blockF rest e)
+    blockF (SUnit rhs : rest) e = go rhs ++ blockF rest e
 
 --------------------------------------------------------------------------------
 -- Generic expr traversal + pattern vars (shared by Struct/Infer)
@@ -114,12 +129,23 @@ transformEP f pf = go
          in SBlock stmts' (go bs' fin)
       SCase s alts -> SCase (go bs s) [(pf p, go (bs `S.union` S.fromList (patVars p)) e) | (p, e) <- alts]
       SBin op a b -> SBin op (go bs a) (go bs b)
+      SUnary op a -> SUnary op (go bs a)
       SProj e path -> SProj (go bs e) path
       SRec fs -> SRec [(n, go bs e) | (n, e) <- fs]
       SUpd m as -> SUpd (go bs m) [(p, go bs e) | (p, e) <- as]
       STup es -> STup (map (go bs) es)
       SList es -> SList (map (go bs) es)
       SStrI segs -> SStrI [case s of SegExpr e -> SegExpr (go bs e); o -> o | s <- segs]
+      SWith m p c b -> SWith m (go bs p) c (go bs b)
+      SPerform fwd ef op as -> SPerform fwd ef op (map (go bs) as)
+      SHandle arms b ->
+        SHandle
+          [ arm { shPats = map pf (shPats arm), shBody = go (bs `S.union` S.fromList (concatMap patVars (shPats arm))) (shBody arm) }
+            | arm <- arms
+          ]
+          (go bs b)
+      SExit e -> SExit (go bs e)
+      SStage l b -> SStage (go bs l) (go bs b)
       other -> other
     goStmts bs [] = ([], bs)
     goStmts bs (SBind n ps x : rest) =
@@ -130,6 +156,10 @@ transformEP f pf = go
       let x' = go bs x
           (rest', bs') = goStmts (bs `S.union` S.fromList (patVars p)) rest
        in (SBindPat (pf p) x' : rest', bs')
+    goStmts bs (SUnit x : rest) =
+      let x' = go bs x
+          (rest', bs') = goStmts bs rest
+       in (SUnit x' : rest', bs')
 
 -- Source clause order is part of first-match semantics. Shared by semantic
 -- lowering and the compatibility desugarer, without backend dependencies.

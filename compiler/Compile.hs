@@ -32,6 +32,7 @@ import Infer.Result
 import Frontend.Desugar.Typed (prepareChecked, specializeCheckedSource, specializedTops, checkedTransportCatalog, selectUnit, selectSpecialized)
 import Infer (inferTopsChecked, aotProf, builtinLinShapes, canonicalTypeWith)
 import Safety (measureCheck, checkSafety, safetyDiagnostics, safetySuggestions, trustedLibraryPaths)
+import Effects (checkEffects, effectDiagnostics, lowerCoeffects)
 import qualified Resource.Analysis as Resource
 import Manifest (Manifest (..), readManifest)
 import Struct (expandStructs, sigTable, structTable)
@@ -305,9 +306,9 @@ compileWithReport opts0 accepted report = do
           -- too so root' -- used for cons/tid tables -- matches what the
           -- root emits.  Notes are dropped here: the pass above already
           -- printed the same lines.
-          root' = expandU (etaPrimitiveValues (fst (aritySpill root0)))
-          units = [(h, expandU (etaPrimitiveValues (fst (aritySpill uts)))) | (h, uts) <- units0]
-          tops = expandU tops0
+          root0E = expandU (etaPrimitiveValues (fst (aritySpill root0)))
+          units0E = [(h, expandU (etaPrimitiveValues (fst (aritySpill uts)))) | (h, uts) <- units0]
+          tops0E = expandU tops0
       unless (null refinedErrs) $ do
         putStrLn "=== PRECONDITION: ERRORS ==="
         mapM_ (putStrLn . ("  * " ++)) (anchored refinedErrs)
@@ -318,6 +319,19 @@ compileWithReport opts0 accepted report = do
         mapM_ (putStrLn . ("  * " ++)) (anchored preludeExpErrs)
         Editor.legacy report "sig-struct" preludeExpErrs
         exitFailure
+      -- ---- effects & coeffects (checking + hidden context-arg lowering) ----
+      let foreignNames = S.fromList [n | TSig n _ _ <- foreignTops]
+          effRes = checkEffects (impureViewPrimitives `S.union` foreignNames) tops0E
+          effErrs = effectDiagnostics effRes
+      unless (oBuiltin opts || null effErrs) $ do
+        putStrLn "=== EFFECTS: ERRORS ==="
+        mapM_ (putStrLn . ("  * " ++)) (anchoredDiagnostics effErrs)
+        Editor.diagnostics report "effects" effErrs
+        exitFailure
+      let preludeEC = lowerCoeffects effRes True preludeE
+          root' = lowerCoeffects effRes True root0E
+          units = [(h, lowerCoeffects effRes True uts) | (h, uts) <- units0E]
+          tops = lowerCoeffects effRes True tops0E
       -- ---- preconditions (contracts): signatures may constrain params,
       -- (n : Int | n > 0).  Discharge obligations statically from local
       -- facts (clause guards, case discrimination, own preconditions),
@@ -352,7 +366,7 @@ compileWithReport opts0 accepted report = do
           removeShared = filter (\t -> case t of
             TBind n _ _ _ -> n `S.notMember` sharedEntryNames
             _ -> True)
-          preludeE' = removeShared (snd (applyPreconds preTab preIntTab preludeE))
+          preludeE' = removeShared (snd (applyPreconds preTab preIntTab preludeEC))
           root'' = removeShared (snd (applyPreconds preTab preIntTab root')) ++ sharedEntryTops
           units' = [(h, removeShared (snd (applyPreconds preTab preIntTab uts))) | (h, uts) <- units]
           rootBinds = S.fromList [fst3 b | b@TBind {} <- root']
@@ -444,7 +458,6 @@ compileWithReport opts0 accepted report = do
                   takeWhile (/= '@') n == "app",
                   ("std" </> "game.fpr") `List.isSuffixOf` p
               ]
-            foreignNames = S.fromList [n | TSig n _ _ <- foreignTops]
             vpErrs = viewPurityErrors gameApps (impureViewPrimitives `S.union` foreignNames) tops
         unless (null vpErrs) $ do
           putStrLn "=== VIEW PURITY: ERRORS ==="

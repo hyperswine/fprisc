@@ -103,14 +103,21 @@ collectShapes tops = M.fromList (zip allShapes [100 ..])
       SBlock ss e -> concatMap stmtShapes ss ++ exprShapes e
       SCase s as -> exprShapes s ++ concatMap (\(p, e) -> patShapes p ++ exprShapes e) as
       SBin _ a b -> exprShapes a ++ exprShapes b
+      SUnary _ a -> exprShapes a
       SProj e _ -> exprShapes e
       SUpd m as -> exprShapes m ++ concatMap (exprShapes . snd) as
       STup es -> concatMap exprShapes es
       SList es -> concatMap exprShapes es
       SStrI segs -> concat [exprShapes e | SegExpr e <- segs]
+      SWith _ p _ b -> exprShapes p ++ exprShapes b
+      SPerform _ _ _ as -> concatMap exprShapes as
+      SHandle arms b -> concatMap (\arm -> concatMap patShapes (shPats arm) ++ exprShapes (shBody arm)) arms ++ exprShapes b
+      SExit x -> exprShapes x
+      SStage l b -> exprShapes l ++ exprShapes b
       _ -> []
     stmtShapes (SBind _ _ x) = exprShapes x
     stmtShapes (SBindPat p x) = patShapes p ++ exprShapes x
+    stmtShapes (SUnit x) = exprShapes x
 
 
 -- ---- module splicing (Mod.hs): binder-aware rename + alias qualify ---------
@@ -153,15 +160,21 @@ renameTops rn tops0 = map top tops0
         let bs = S.fromList (concatMap patVars ps)
             (bs', g') = renGuards re rp bs g
          in TBind (look n) (map rp ps) g' (re bs' b)
-      TSig n (ps, r) pcs -> TSig (look n) (map rt ps, rt r) pcs
+      TSig n (ps, r) pcs -> TSig (look n) (map rt ps, rt r) (map rpre pcs)
       TType n l ps cs -> TType (look n) l ps [(look c, map rt tys) | (c, tys) <- cs]
       -- a record type's name and its field types are the module's too: a
       -- field `vary : List Variant` names this module's Variant
       TShape n fs -> TShape (look n) [(x, rt t) | (x, t) <- fs]
+      TCoeffect n t -> TCoeffect (look n) (rt t)
+      TEffect n ops -> TEffect (look n) [(op, rt t) | (op, t) <- ops]
       TEval e -> TEval (re S.empty e)
       TAlias t tgt -> TAlias (look t) (look tgt)
       TSigDef n fs -> TSigDef (look n) fs
       TStruct n sigs fs -> TStruct (look n) (map look sigs) [(f, re S.empty e) | (f, e) <- fs]
+      other -> other
+    rpre = \case
+      Just (k, SVar c) | k `elem` ["$coeffect", "$effect"] -> Just (k, SVar (look c))
+      Just (k, STup [idx, SVar c]) | k `elem` ["$paramCoeffect", "$paramEffect"] -> Just (k, STup [idx, SVar (look c)])
       other -> other
     rt = renameTypeNames look
     rp = \case
@@ -172,6 +185,10 @@ renameTops rn tops0 = map top tops0
     re = transformEP step rp
     step bs e = case e of
       SVar v | not (S.member v bs) -> SVar (lookDotted v)
+      SGet c -> SGet (look c)
+      SWith m p c b -> SWith m p (look c) b
+      SPerform fwd ef op as -> SPerform fwd (look ef) op as
+      SHandle arms b -> SHandle [arm { shEffect = look (shEffect arm) } | arm <- arms] b
       -- a module's @Model.field / @Msg literal names its own type, as a type
       -- occurrence does: rename the root with the type (Modules.reSelf is the
       -- AOT twin); a sol file path (no renamed upper-case root) is untouched
@@ -194,7 +211,9 @@ topNames tops =
       [n | TShape n _ <- tops],
       [t | TAlias t _ <- tops],
       [n | TSigDef n _ <- tops],
-      [n | TStruct n _ _ <- tops]
+      [n | TStruct n _ _ <- tops],
+      [n | TCoeffect n _ <- tops],
+      [n | TEffect n _ <- tops]
     ]
 
 -- A module reached TWICE (a diamond: json uses map and option, map uses option)
@@ -224,9 +243,11 @@ qualifyUses aliases = map top
         let bs = S.fromList (concatMap patVars ps)
             (bs', g') = renGuards re rp bs g
          in TBind n (map rp ps) g' (re bs' b)
-      TSig n (ps, r) pcs -> TSig n (map rt ps, rt r) pcs
+      TSig n (ps, r) pcs -> TSig n (map rt ps, rt r) (map qpre pcs)
       TType n l ps cs -> TType n l ps [(c, map rt tys) | (c, tys) <- cs]
       TShape n fs -> TShape n [(x, rt t) | (x, t) <- fs]
+      TCoeffect n t -> TCoeffect n (rt t)
+      TEffect n ops -> TEffect n [(op, rt t) | (op, t) <- ops]
       TStruct n sigs fs -> TStruct n sigs [(f, re S.empty e) | (f, e) <- fs]
       TEval e -> TEval (re S.empty e)
       -- the shared parser produces TUse for `m = use "spec".`; splicing
@@ -234,6 +255,10 @@ qualifyUses aliases = map top
       -- first-class Module values (`run m`) keep working
       TUse mn spec -> TBind mn [] [] (re S.empty (SApp (SVar "use") (SStrI [SegStr spec])))
       TAlias t tgt -> TAlias t (retgt tgt)
+      other -> other
+    qpre = \case
+      Just (k, SVar c) | k `elem` ["$coeffect", "$effect"] -> Just (k, SVar (retgt c))
+      Just (k, STup [idx, SVar c]) | k `elem` ["$paramCoeffect", "$paramEffect"] -> Just (k, STup [idx, SVar (retgt c)])
       other -> other
     retgt tgt = case break (== '.') tgt of
       (m, '.' : rest) | Just canon <- M.lookup m aliases, canon /= m -> canon ++ "." ++ rest
@@ -252,6 +277,10 @@ qualifyUses aliases = map top
              in if null rest then base else SProj base rest
       -- the same reference when the parser gave it as ONE dotted name
       SVar v | retgt v /= v, not (S.member (takeWhile (/= '.') v) bs) -> SVar (retgt v)
+      SGet c -> SGet (retgt c)
+      SWith m p c b -> SWith m p (retgt c) b
+      SPerform fwd ef op as -> SPerform fwd (retgt ef) op as
+      SHandle arms b -> SHandle [arm { shEffect = retgt (shEffect arm) } | arm <- arms] b
       _ -> e
 
 -- ---- Core builtin names across module splices --------------------------------

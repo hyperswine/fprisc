@@ -128,7 +128,7 @@ conTable cons =
 
 -- the operators numeric defaulting pins to Int when still at a bare variable
 defaultedOps :: [Name]
-defaultedOps = ["+", "-", "*", "/", "<", "<=", ">", ">="]
+defaultedOps = ["+", "-", "*", "/", "<", "<=", ">", ">=", "neg"]
 
 newSite :: Name -> Type -> I Int
 newSite op t = do
@@ -163,7 +163,7 @@ constrainCarrierSites sigs first = stabilize
     stabilize = do
       before<-gets (IM.size . iCarrierChoices)
       sites<-gets iSites
-      forM_ [(k,op,t) | (k,(op,t))<-IM.toList (snd (IM.split (first-1) sites)),op `elem` ["+","-","*","/","%","^","<","<=",">",">="]] $ \(k,op,t0)->do
+      forM_ [(k,op,t) | (k,(op,t))<-IM.toList (snd (IM.split (first-1) sites)),op `elem` ["+","-","*","/","%","^","<","<=",">",">=","neg"]] $ \(k,op,t0)->do
         chosen<-gets (IM.member k . iCarrierChoices)
         unless chosen $ do
           t<-zonk t0
@@ -187,7 +187,7 @@ constrainCarrierSites sigs first = stabilize
                   nerrors<-gets (length . iErrs)
                   case fieldType record [op] of
                     Just member->unify ("("++op++") member of sig "++carrierSignature c) member
-                      (TFn t (TFn t (if op `elem` ["<","<=",">",">="] then tBool else t)))
+                      (if op == "neg" then TFn t t else TFn t (TFn t (if op `elem` ["<","<=",">",">="] then tBool else t)))
                     Nothing->report ("("++op++") missing from its checked signature record")
                   modify (\st ->
                     let (previous,new)=splitAt nerrors (iErrs st)
@@ -401,6 +401,11 @@ inferERaw ctx e0 = case e0 of
         rememberExprPattern (`BindingOf` index) (bindPattern (icLocalIds restCtx) pat)
         (rest', fin', tfin) <- goBlock restCtx (index+1) rest
         pure (SBindPat p rhs' : rest', fin', tfin)
+      goBlock c index (SUnit rhs : rest) = do
+        (tr, rhs') <- inferE c rhs
+        unify "statement" (TC "Unit") tr
+        (rest', fin', tfin) <- goBlock c (index+1) rest
+        pure (SUnit rhs' : rest', fin', tfin)
       isLamE SLam {} = True
       isLamE _ = False
   SCase scrut arms -> do
@@ -420,6 +425,10 @@ inferERaw ctx e0 = case e0 of
     mapM_ report (checkArms (siblingsOf (conTable (icCons ctx))) (map fst arms))
     pure (res, SCase scrut' arms')
   SBin op a b -> inferBin ctx op a b
+  SUnary op a -> do
+    (ta, a') <- inferE ctx a
+    site <- newOperatorSite ctx (if op == "-" then "neg" else op) ta
+    pure (ta, SUnary (markerPrefix ++ show site ++ "#" ++ op) a')
   SProj e path -> do
     (te, e') <- inferE ctx e
     t <- foldM projOne te path
@@ -771,6 +780,7 @@ inferTopsSession session previous capture prof sigs structs tops =
                 SBlock stmts fin -> SBlock (map goS stmts) (go' fin)
                 SCase sc as -> SCase (go' sc) [(p, go' x) | (p, x) <- as]
                 SBin o a b -> SBin o (go' a) (go' b)
+                SUnary o a -> SUnary o (go' a)
                 SProj x fdn -> SProj (go' x) fdn
                 SRec fs -> SRec [(fdn, go' x) | (fdn, x) <- fs]
                 SUpd m as -> SUpd (go' m) [(fdn, go' x) | (fdn, x) <- as]
@@ -780,6 +790,7 @@ inferTopsSession session previous capture prof sigs structs tops =
                 other -> other
               goS (SBind n ps x) = SBind n ([v | PVar v <- hidden n] ++ ps) (go' x)
               goS (SBindPat p x) = SBindPat p (go' x)
+              goS (SUnit x) = SUnit (go' x)
       let rebuild (evs, bnds) t = case t of
             TEval _ -> case evs of
               (e : rest) -> ((rest, bnds), TEval (apE e))
@@ -1034,6 +1045,7 @@ inferTopsSession session previous capture prof sigs structs tops =
           SBlock stmts fin -> gos bs stmts fin
           SCase s as -> coll bs s ++ concat [coll (bs <> S.fromList (patVars p)) x | (p, x) <- as]
           SBin _ a b -> coll bs a ++ coll bs b
+          SUnary _ a -> coll bs a
           SProj x _ -> coll bs x
           SRec fs -> concatMap (coll bs . snd) fs
           SUpd m as -> coll bs m ++ concatMap (coll bs . snd) as
@@ -1044,4 +1056,5 @@ inferTopsSession session previous capture prof sigs structs tops =
         gos bs [] fin = coll bs fin
         gos bs (SBind n ps x : rest) fin = coll (bs <> S.fromList (n : ps)) x ++ gos (S.insert n bs) rest fin
         gos bs (SBindPat p x : rest) fin = coll bs x ++ gos (bs <> S.fromList (patVars p)) rest fin
+        gos bs (SUnit x : rest) fin = coll bs x ++ gos bs rest fin
 

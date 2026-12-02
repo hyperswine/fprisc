@@ -76,6 +76,18 @@ applySites globals tgts = go
               OpGlobal g -> SApp (call g (go a)) (go b)
               OpProj s o -> SApp (SApp (SProj (SVar s) [o]) (go a)) (go b)
         | otherwise -> SBin op (go a) (go b)
+      SUnary op a
+        | Just rest <- stripPrefix markerPrefix op,
+          (num, '#' : _rawOp) <- break (== '#') rest,
+          Just tgt <- IM.lookup (read num) tgts ->
+            case tgt of
+              OpPrim "neg" -> SBin "-" (SInt 0) (go a)
+              OpPrim "F64.neg" -> SBin "F64.-" (SApp (SApp (SVar "f64frombits") (SInt 0x80000000)) (SInt 0)) (go a)
+              OpPrim "F32.neg" -> SBin "F32.-" (SApp (SVar "f32frombits") (SInt 0x80000000)) (go a)
+              OpPrim o -> call o (go a)
+              OpGlobal g -> call g (go a)
+              OpProj s o -> SApp (SProj (SVar s) [o]) (go a)
+        | otherwise -> SUnary op (go a)
       SMark o e -> SMark o (go e)
       SApp a b -> SApp (go a) (go b)
       SLam ps b -> SLam ps (go b)
@@ -90,6 +102,7 @@ applySites globals tgts = go
       o -> o
     goS (SBind n ps e) = SBind n ps (go e)
     goS (SBindPat p e) = SBindPat p (go e)
+    goS (SUnit e) = SUnit (go e)
     seg (SegExpr e) = SegExpr (go e)
     seg o = o
     evidenceExpr (StaticLayout _ spec)=SStrI [SegStr spec]

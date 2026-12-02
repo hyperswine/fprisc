@@ -1,0 +1,1122 @@
+module Main (main) where
+
+import Compiler.Compile.Support (impureViewPrimitives)
+import Control.Monad (unless)
+import Data.List (isInfixOf)
+import qualified Data.Map.Strict as M
+import qualified Data.Set as S
+import Diagnostic.Syntax (Diagnostic (..), DiagnosticCode (EffectError), diagnosticBody)
+import Effects (EffectContract (..), EffectResult (..), checkEffects)
+import Frontend.Parser (program)
+import Frontend.Syntax (STop (..))
+import Modules (LoadResult (..), hashAST, loadProgram)
+import qualified Sol.Lang as SolLang
+import System.Directory (createDirectoryIfMissing, removeDirectoryRecursive)
+import System.Environment (getEnvironment)
+import System.Exit (ExitCode (..), exitFailure)
+import System.FilePath ((</>))
+import System.Process (CreateProcess (env), proc, readCreateProcessWithExitCode, readProcessWithExitCode)
+import Text.Megaparsec (errorBundlePretty, parse)
+
+parseTops :: String -> IO [STop]
+parseTops src = case parse program "<test>" src of
+  Left e -> putStrLn ("PARSE FAIL:\n" ++ errorBundlePretty e) >> exitFailure
+  Right ts -> pure ts
+
+expect :: String -> Bool -> IO ()
+expect label ok =
+  unless ok $ do
+    putStrLn ("FAIL: " ++ label)
+    exitFailure
+
+expectMsgs :: String -> [Diagnostic] -> [String] -> IO ()
+expectMsgs label ds needles = do
+  let bodies = map diagnosticBody ds
+  expect (label ++ " (expected EffectError code)") (all ((== EffectError) . diagnosticCode) ds)
+  mapM_
+    ( \needle ->
+        expect
+          (label ++ " (expected substring '" ++ needle ++ "', got: " ++ show bodies ++ ")")
+          (any (needle `isInfixOf`) bodies)
+    )
+    needles
+
+main :: IO ()
+main = do
+  -- 1. Parsing coeffect, effect, and trailing signature clauses
+  t1 <-
+    parseTops $
+      unlines
+        [ "coeffect BuildConfig : Int.",
+          "coeffect MainDB : String.",
+          "effect Process { run : String -> Int, query : String -> String }.",
+          "effect Marker {}.",
+          "deploy : Int -> Int | coeffect BuildConfig, MainDB | effect Process, Marker.",
+          "deploy x = x.",
+          "optimise : Int -> Int | pure.",
+          "optimise x = x + 1."
+        ]
+  let r1 = checkEffects impureViewPrimitives t1
+  expect "valid coeffect/effect/pure program passes" (null (effectDiagnostics r1))
+  expect "parsed 2 coeffects" (M.size (effectDeclaredCoeffects r1) == 2)
+  expect "parsed 2 effects" (M.size (effectDeclaredEffects r1) == 2)
+  expect
+    "deploy contract parsed"
+    ( M.lookup "deploy" (effectContractsMap r1)
+        == Just (EffectContract (S.fromList ["BuildConfig", "MainDB"]) (S.fromList ["Process", "Marker"]) False True)
+    )
+  expect
+    "optimise contract parsed"
+    ( M.lookup "optimise" (effectContractsMap r1)
+        == Just (EffectContract S.empty S.empty True True)
+    )
+
+  -- 2. Combining effect/coeffect/pure with preconditions and resource bounds
+  t2 <-
+    parseTops $
+      unlines
+        [ "coeffect Cfg : Int.",
+          "f : (n : Int | n > 0) -> Int | work f <= 10 | pure.",
+          "f n = n + 1.",
+          "g : Int -> Int | coeffect Cfg | alloc g <= 0.",
+          "g x = f x."
+        ]
+  expect "signature clauses combine with preconditions and bounds" (null (effectDiagnostics (checkEffects impureViewPrimitives t2)))
+
+  -- 3. Backward compatibility: local/fn names `effect`, `coeffect`, `pure` still parse,
+  --    and unchanged signatures keep identical AST hashes.
+  t3 <-
+    parseTops $
+      unlines
+        [ "effect x = x + 1.",
+          "coeffect y = y + 2.",
+          "pure z = effect z + coeffect z."
+        ]
+  expect "existing identifiers named effect/coeffect/pure still parse" (length t3 == 3)
+  tHashA <- parseTops "f : Int -> Int.\nf x = x.\n"
+  tHashB <- parseTops "f : Int -> Int.\nf x = x.\n"
+  expect "unchanged signature hash deterministic" (hashAST tHashA == hashAST tHashB)
+
+  -- 4. Declaration errors: duplicates, collisions, duplicate operations
+  t4 <-
+    parseTops $
+      unlines
+        [ "coeffect Cfg : Int.",
+          "coeffect Cfg : String.",
+          "effect Proc { run : Int -> Int, run : String -> Int }.",
+          "effect Proc { stop : Int -> Int }.",
+          "effect Cfg { ping : Int -> Int }."
+        ]
+  let d4 = effectDiagnostics (checkEffects impureViewPrimitives t4)
+  expectMsgs
+    "declaration diagnostics"
+    d4
+    [ "duplicate coeffect declaration 'Cfg'",
+      "duplicate effect declaration 'Proc'",
+      "declared as both a coeffect and an effect",
+      "duplicate operation 'run'"
+    ]
+
+  -- 5. Signature errors: unknown, misclassified, | pure conflict
+  t5 <-
+    parseTops $
+      unlines
+        [ "coeffect Cfg : Int.",
+          "effect Proc { run : Int -> Int }.",
+          "a : Int -> Int | coeffect MissingCfg | effect MissingEff.",
+          "a x = x.",
+          "b : Int -> Int | coeffect Proc | effect Cfg.",
+          "b x = x.",
+          "c : Int -> Int | pure | effect Proc.",
+          "c x = x."
+        ]
+  let d5 = effectDiagnostics (checkEffects impureViewPrimitives t5)
+  expectMsgs
+    "signature clause diagnostics"
+    d5
+    [ "unknown coeffect 'MissingCfg'",
+      "unknown effect 'MissingEff'",
+      "'Proc' is an effect, not a coeffect",
+      "'Cfg' is a coeffect, not an effect",
+      "cannot declare both '| pure' and coeffect/effect clauses"
+    ]
+
+  -- 6. Transitive checking & anti-laundering through unchecked helpers
+  t6 <-
+    parseTops $
+      unlines
+        [ "coeffect Cfg : Int.",
+          "effect Proc { run : Int -> Int }.",
+          "leaf : Int -> Int | effect Proc.",
+          "leaf x = x.",
+          "uncheckedHelper x = leaf x.",
+          "callerMissing : Int -> Int | coeffect Cfg.",
+          "callerMissing x = uncheckedHelper x.",
+          "callerOk : Int -> Int | coeffect Cfg | effect Proc.",
+          "callerOk x = uncheckedHelper x.",
+          "handledCaller x = handle Proc.run n -> n in { leaf x }."
+        ]
+  let d6 = effectDiagnostics (checkEffects impureViewPrimitives t6)
+  expectMsgs "anti-laundering witness" d6 ["in callerMissing:", "missing effect 'Proc'", "required by 'leaf' via 'uncheckedHelper'"]
+  expect "handledCaller satisfies Proc locally" (not (any ("handledCaller" `isInfixOf`) (map diagnosticBody d6)))
+
+  -- 7. Conservative | pure checking (direct, transitive, shadowing, mutual recursion)
+  t7 <-
+    parseTops $
+      unlines
+        [ "coeffect Cfg : Int.",
+          "usesCfg : Int -> Int | coeffect Cfg.",
+          "usesCfg x = x.",
+          "impureHelper x = print x.",
+          "pureBadPrim : Int -> Unit | pure.",
+          "pureBadPrim x = print x.",
+          "pureBadTrans : Int -> Unit | pure.",
+          "pureBadTrans x = impureHelper x.",
+          "pureBadCoeffect : Int -> Int | pure.",
+          "pureBadCoeffect x = usesCfg x.",
+          "pureShadowOk : Int -> Int | pure.",
+          "pureShadowOk print = print + 1.",
+          "cycA x = cycB x.",
+          "cycB x = cycA x + usesCfg x.",
+          "pureBadCycle : Int -> Int | pure.",
+          "pureBadCycle x = cycA x."
+        ]
+  let d7 = effectDiagnostics (checkEffects impureViewPrimitives t7)
+  expectMsgs
+    "pure checking diagnostics"
+    d7
+    [ "in pureBadPrim: function declared '| pure' cannot call impure primitive 'print'",
+      "in pureBadTrans: function declared '| pure' cannot reach impure primitive 'print' via 'impureHelper'",
+      "in pureBadCoeffect: function declared '| pure' cannot require coeffect 'Cfg' (required by 'usesCfg')",
+      "in pureBadCycle: function declared '| pure' cannot require coeffect 'Cfg' (required by 'usesCfg' via 'cycA')"
+    ]
+  expect "shadowed parameter print is not flagged" (not (any ("pureShadowOk" `isInfixOf`) (map diagnosticBody d7)))
+
+  -- 8. Module-qualified identity in native Modules.loadProgram
+  let tmpDir = "/tmp/fprisc-effects-check-test"
+  createDirectoryIfMissing True tmpDir
+  writeFile
+    (tmpDir </> "ModA.fpr")
+    ( unlines
+        [ "coeffect Config : Int.",
+          "effect Log { write : String -> Unit }.",
+          "work : Int -> Int | coeffect Config | effect Log.",
+          "work x = x + 1."
+        ]
+    )
+  writeFile
+    (tmpDir </> "ModB.fpr")
+    ( unlines
+        [ "coeffect Config : String."
+        ]
+    )
+  let rootOkSrc =
+        unlines
+          [ "A = use \"ModA\".",
+            "B = use \"ModB\".",
+            "runOk : Int -> Int | coeffect A.Config | effect A.Log.",
+            "runOk x = A.work x.",
+            "runWrongMod : Int -> Int | coeffect B.Config | effect A.Log.",
+            "runWrongMod x = A.work x."
+          ]
+  rootTops <- parseTops rootOkSrc
+  loaded <- loadProgram [] (tmpDir </> "Main.fpr") rootTops
+  case loaded of
+    Left err -> putStrLn ("FAIL: loadProgram failed: " ++ err) >> exitFailure
+    Right lr -> do
+      let dMod = effectDiagnostics (checkEffects impureViewPrimitives (lrTops lr))
+      expect "only runWrongMod fails across distinct module Configs" (length dMod == 1)
+      expectMsgs "module-qualified coeffect identity" dMod ["in runWrongMod:", "missing coeffect 'Config@"]
+
+  -- 9. Sol module renaming/qualification preserves coeffect/effect identities
+  solModTops <- parseTops "coeffect Cfg : Int.\neffect Log { write : Int -> Int }.\nf : Int -> Int | coeffect Cfg | effect Log.\nf x = x.\n"
+  let rn = M.fromList [(n, "m." ++ n) | n <- SolLang.topNames solModTops]
+      renamed = SolLang.renameTops rn solModTops
+  expect "Sol renameTops preserves valid qualified contracts" (null (effectDiagnostics (checkEffects impureViewPrimitives renamed)))
+
+  -- 10. End-to-end check with ./fpr check (native) and ./fpr sol (Sol)
+  writeFile
+    (tmpDir </> "native_ok.fpr")
+    ( unlines
+        [ "coeffect Cfg : Int.",
+          "add1 : Int -> Int | pure.",
+          "add1 x = x + 1.",
+          "main = add1 41."
+        ]
+    )
+  (ec1, out1, err1) <- readProcessWithExitCode "./fpr" ["check", tmpDir </> "native_ok.fpr"] ""
+  expect ("native ./fpr check passes valid pure program: " ++ out1 ++ err1) (ec1 == ExitSuccess)
+
+  writeFile
+    (tmpDir </> "native_bad.fpr")
+    ( unlines
+        [ "badPure : String -> Unit | pure.",
+          "badPure s = print s.",
+          "main = badPure \"hi\"."
+        ]
+    )
+  (ec2, out2, err2) <- readProcessWithExitCode "./fpr" ["check", tmpDir </> "native_bad.fpr"] ""
+  expect "native ./fpr check rejects impure | pure program" (ec2 /= ExitSuccess)
+  expect ("native error mentions EFFECTS: " ++ out2 ++ err2) ("=== EFFECTS: ERRORS ===" `isInfixOf` (out2 ++ err2))
+
+  writeFile
+    (tmpDir </> "sol_bad.sol")
+    ( unlines
+        [ "badPure : String -> Unit | pure.",
+          "badPure s = print s.",
+          "> badPure \"hi\"."
+        ]
+    )
+  (ec3, out3, err3) <- readProcessWithExitCode "./fpr" ["sol", tmpDir </> "sol_bad.sol"] ""
+  expect "sol rejects impure | pure program" (ec3 /= ExitSuccess)
+  expect ("sol error mentions EFFECTS: " ++ out3 ++ err3) ("=== EFFECTS: ERRORS ===" `isInfixOf` (out3 ++ err3))
+
+  writeFile
+    (tmpDir </> "sol_ok.sol")
+    ( unlines
+        [ "coeffect Cfg : Int.",
+          "effect Process { run : String -> Int }.",
+          "double : Int -> Int | pure.",
+          "double x = x + x.",
+          "step : Int -> Int | coeffect Cfg | effect Process.",
+          "step x = double x.",
+          "> with 10 as Cfg in { handle Process.run s -> 0 in { step 21 } }."
+        ]
+    )
+  (ec4, out4, err4) <- readProcessWithExitCode "./fpr" ["sol", tmpDir </> "sol_ok.sol"] ""
+  expect ("sol accepts valid effect/coeffect/pure program: " ++ out4 ++ err4) (ec4 == ExitSuccess)
+
+  -- 11. Milestone 2 static checking: `get`, `with`, local discharge, unsatisfied coeffect
+  t11 <-
+    parseTops $
+      unlines
+        [ "coeffect Cfg : Int.",
+          "readCfg : Int -> Int | coeffect Cfg.",
+          "readCfg x = x + get Cfg.",
+          "badGet x = get Cfg + x.",
+          "badCall x = readCfg x.",
+          "goodPure : Int -> Int | pure.",
+          "goodPure x = with 10 as Cfg in { readCfg x }.",
+          "badUnknown x = with 1 as NoSuch in { x }."
+        ]
+  let d11 = effectDiagnostics (checkEffects impureViewPrimitives t11)
+  expectMsgs
+    "Milestone 2 static checking"
+    d11
+    [ "in badGet: coeffect 'Cfg' is not in scope",
+      "in badCall: missing coeffect 'Cfg' (required by 'readCfg')",
+      "in badUnknown: unknown coeffect 'NoSuch'"
+    ]
+  expect "goodPure locally satisfies Cfg via with" (not (any ("goodPure" `isInfixOf`) (map diagnosticBody d11)))
+
+  -- 12. Milestone 2 end-to-end Sol runtime: immutable `with`/`get`, distinct same-type
+  --     coeffects, nested shadowing, and unused-coeffect type checking
+  writeFile
+    (tmpDir </> "sol_coeffects.sol")
+    ( unlines
+        [ "coeffect ScaleA : Int.",
+          "coeffect ScaleB : Int.",
+          "applyA : Int -> Int | coeffect ScaleA.",
+          "applyA x = x * get ScaleA.",
+          "combine : Int -> Int | coeffect ScaleA, ScaleB.",
+          "combine x = applyA x + get ScaleB.",
+          "> print (with 3 as ScaleA in { with 5 as ScaleB in { a = combine 10; b = with 10 as ScaleA in { combine 10 }; a * 1000 + b } })."
+        ]
+    )
+  (ec12, out12, err12) <- readProcessWithExitCode "./fpr" ["sol", tmpDir </> "sol_coeffects.sol"] ""
+  expect ("sol coeffects runtime passes: " ++ out12 ++ err12) (ec12 == ExitSuccess)
+  expect ("sol coeffects output == 35105, got: " ++ show out12) ("35105" `isInfixOf` out12)
+
+  writeFile
+    (tmpDir </> "sol_wrong_ty.sol")
+    ( unlines
+        [ "coeffect ScaleA : Int.",
+          "> with \"oops\" as ScaleA in { 1 }."
+        ]
+    )
+  (ec12b, out12b, err12b) <- readProcessWithExitCode "./fpr" ["sol", tmpDir </> "sol_wrong_ty.sol"] ""
+  expect ("sol rejects wrong coeffect type even when unused: " ++ out12b ++ err12b) (ec12b /= ExitSuccess)
+
+  -- 13. Milestone 2 managed providers: acquire -> body -> release, failed acquire skips
+  --     body, nested failed inner acquire still releases outer resource
+  writeFile
+    (tmpDir </> "sol_managed.sol")
+    ( unlines
+        [ "coeffect ResA : Int.",
+          "coeffect ResB : Int.",
+          "mkProv label val ok =",
+          "  { acquire = fn _ -> (print \"acq:{label}\"; if ok then Ok val else Err \"fail:{label}\"),",
+          "    release = fn v -> (print \"rel:{label}:{v}\"; Ok Unit) }.",
+          "useBoth : Unit -> Int | coeffect ResA, ResB.",
+          "useBoth _ = get ResA + get ResB.",
+          "> r1 = with managed (mkProv \"A\" 10 True) as ResA in { with managed (mkProv \"B\" 32 True) as ResB in { useBoth Unit } }; print r1.",
+          "> r2 = with managed (mkProv \"Outer\" 7 True) as ResA in { with managed (mkProv \"Inner\" 9 False) as ResB in { print \"BODY_SHOULD_NOT_RUN\"; useBoth Unit } }; print r2."
+        ]
+    )
+  (ec13, out13, err13) <- readProcessWithExitCode "./fpr" ["sol", tmpDir </> "sol_managed.sol"] ""
+  expect ("sol managed providers runtime passes: " ++ out13 ++ err13) (ec13 == ExitSuccess)
+  expect
+    ("managed lifecycle order verified, got: " ++ show out13)
+    ( "acq:A" `isInfixOf` out13
+        && "acq:B" `isInfixOf` out13
+        && "rel:B:32" `isInfixOf` out13
+        && "rel:A:10" `isInfixOf` out13
+        && "acq:Outer" `isInfixOf` out13
+        && "acq:Inner" `isInfixOf` out13
+        && "rel:Outer:7" `isInfixOf` out13
+        && not ("BODY_SHOULD_NOT_RUN" `isInfixOf` out13)
+        && not ("rel:Inner" `isInfixOf` out13)
+    )
+
+  -- 14. Milestone 2 native FP-RISC (`./fpr build` + run native binary)
+  writeFile
+    (tmpDir </> "native_coeffects.fpr")
+    ( unlines
+        [ "coeffect ScaleA : Int.",
+          "coeffect ScaleB : Int.",
+          "applyA : Int -> Int | coeffect ScaleA.",
+          "applyA x = x * get ScaleA.",
+          "combine : Int -> Int | coeffect ScaleA, ScaleB.",
+          "combine x = applyA x + get ScaleB.",
+          "main = with 3 as ScaleA in { with 5 as ScaleB in { a = combine 10; b = with 10 as ScaleA in { combine 10 }; print (str (a * 1000 + b)) } }."
+        ]
+    )
+  (ec14b, out14b, err14b) <- readProcessWithExitCode "./fpr" ["build", tmpDir </> "native_coeffects.fpr", "-o", tmpDir </> "native_coeffects"] ""
+  expect ("native ./fpr build succeeds for coeffects: " ++ out14b ++ err14b) (ec14b == ExitSuccess)
+  (ec14r, out14r, err14r) <- readProcessWithExitCode (tmpDir </> "native_coeffects") [] ""
+  expect ("native coeffects binary runs: " ++ out14r ++ err14r) (ec14r == ExitSuccess)
+  expect ("native coeffects output matches Sol (35105), got: " ++ show out14r) ("35105" `isInfixOf` out14r)
+
+  -- 15. Milestone 2 `sol --requirements` inspection (valid and invalid)
+  (ec15a, out15a, err15a) <- readProcessWithExitCode "./fpr" ["sol", "--requirements", tmpDir </> "sol_managed.sol"] ""
+  expect ("sol --requirements exits 0 for valid script: " ++ out15a ++ err15a) (ec15a == ExitSuccess)
+  expect
+    ("sol --requirements lists coeffects and managed providers, got: " ++ show out15a)
+    ("ResA : Int  [provided: managed]" `isInfixOf` out15a && "Static check: OK" `isInfixOf` out15a && not ("acq:A" `isInfixOf` out15a))
+
+  writeFile
+    (tmpDir </> "sol_req_fail.sol")
+    ( unlines
+        [ "coeffect SecretCfg : String.",
+          "needCfg : Unit -> String | coeffect SecretCfg.",
+          "needCfg _ = get SecretCfg.",
+          "> needCfg Unit."
+        ]
+    )
+  (ec15b, out15b, err15b) <- readProcessWithExitCode "./fpr" ["sol", "--requirements", tmpDir </> "sol_req_fail.sol"] ""
+  expect "sol --requirements exits non-zero for unsatisfied coeffect" (ec15b /= ExitSuccess)
+  expect ("sol --requirements reports Static check: FAILED, got: " ++ show out15b) ("Static check: FAILED" `isInfixOf` out15b)
+
+  -- 16. Milestone 3 static checking: perform, handle, forward, exit, partial handlers, | pure discharge
+  t16 <-
+    parseTops $
+      unlines
+        [ "effect Math { add : Int -> Int -> Int, neg : Int -> Int }.",
+          "badPerform x = perform Math.add x 1.",
+          "badOp : Int -> Int | effect Math.",
+          "badOp x = perform Math.mul x 2.",
+          "badArity : Int -> Int | effect Math.",
+          "badArity x = perform Math.add x.",
+          "badPartial x = handle Math.add a b -> a + b in { perform Math.add x 1 }.",
+          "badExit x = exit x.",
+          "badForwardOutside x = forward Math.neg x.",
+          "badForwardNoOuter x = handle Math.add a b -> a + b | Math.neg a -> forward Math.neg a in { perform Math.neg x }.",
+          "goodPureHandled : Int -> Int | pure.",
+          "goodPureHandled x = handle Math.add a b -> a + b | Math.neg a -> 0 - a in { perform Math.add (perform Math.neg x) 10 }."
+        ]
+  let d16 = effectDiagnostics (checkEffects impureViewPrimitives t16)
+  expectMsgs
+    "Milestone 3 static checking"
+    d16
+    [ "in badPerform: effect 'Math' is not in scope",
+      "in badOp: effect 'Math' has no operation 'mul'",
+      "in badArity: operation 'Math.add' expects 2 argument(s), got 1",
+      "in badPartial: handler for effect 'Math' is missing operation(s): neg",
+      "in badExit: 'exit' can only be used inside a 'handle' clause",
+      "in badForwardOutside: 'forward' can only be used inside a 'handle' clause",
+      "in badForwardNoOuter: cannot forward 'Math.neg'"
+    ]
+  expect "goodPureHandled locally discharges Math inside | pure" (not (any ("goodPureHandled" `isInfixOf`) (map diagnosticBody d16)))
+
+  -- 17. Milestone 3 Sol runtime: perform, pattern-matching handle, single-shot resumption
+  writeFile
+    (tmpDir </> "sol_effects_basic.sol")
+    ( unlines
+        [ "Decision = Type (Use Int | Skip).",
+          "effect Resolve { ask : Int -> Decision }.",
+          "compute : Int -> Int | effect Resolve.",
+          "compute x = case perform Resolve.ask x of Use n -> n * 2 | Skip -> 0.",
+          "runBoth : Int -> Int | effect Resolve.",
+          "runBoth x = compute x + compute (x + 1).",
+          "> r = handle Resolve.ask 0 -> Skip | Resolve.ask n -> Use (n + 10) in { runBoth 0 }; print r."
+        ]
+    )
+  (ec17, out17, err17) <- readProcessWithExitCode "./fpr" ["sol", tmpDir </> "sol_effects_basic.sol"] ""
+  expect ("sol basic effects runtime passes: " ++ out17 ++ err17) (ec17 == ExitSuccess)
+  expect ("sol basic effects output == 22, got: " ++ show out17) ("22" `isInfixOf` out17)
+
+  -- 18. Milestone 3 Sol runtime: nested handlers + forward + masking
+  writeFile
+    (tmpDir </> "sol_effects_forward.sol")
+    ( unlines
+        [ "effect Ask { getVal : Int -> Int }.",
+          "askTwice : Int -> Int | effect Ask.",
+          "askTwice x = perform Ask.getVal x + perform Ask.getVal (x + 10).",
+          "> r = handle Ask.getVal n -> n * 100 in { handle Ask.getVal n -> if n < 5 then n + 1 else forward Ask.getVal n in { askTwice 2 } }; print r."
+        ]
+    )
+  (ec18, out18, err18) <- readProcessWithExitCode "./fpr" ["sol", tmpDir </> "sol_effects_forward.sol"] ""
+  expect ("sol forward runtime passes: " ++ out18 ++ err18) (ec18 == ExitSuccess)
+  expect ("sol forward output == 1203, got: " ++ show out18) ("1203" `isInfixOf` out18)
+
+  -- 19. Milestone 3 Sol runtime: scoped exit, skipping continuation, managed cleanup on exit, nested exiting handlers
+  writeFile
+    (tmpDir </> "sol_effects_exit.sol")
+    ( unlines
+        [ "coeffect Res : Int.",
+          "effect Warn { report : Int -> Unit }.",
+          "effect Abort { fail : String -> Unit }.",
+          "Outcome = Type (Done Int | Stopped Int).",
+          "mkProv label val =",
+          "  { acquire = fn _ -> (print \"acq:{label}\"; Ok val),",
+          "    release = fn v -> (print \"rel:{label}:{v}\"; Ok Unit) }.",
+          "work : Int -> Int | coeffect Res | effect Warn.",
+          "work x = perform Warn.report x; print \"AFTER_WARN\"; x + get Res.",
+          "> r1 = handle Warn.report n -> if n > 5 then exit (Ok (Stopped n)) else Unit in { with managed (mkProv \"R\" 100) as Res in { Done (work 9) } }; print r1.",
+          "> r2 = handle Abort.fail msg -> exit msg in { handle Warn.report n -> if n == 1 then exit \"inner\" else (perform Abort.fail \"outer\"; Unit) in { perform Warn.report 2; \"never\" } }; print r2."
+        ]
+    )
+  (ec19, out19, err19) <- readProcessWithExitCode "./fpr" ["sol", tmpDir </> "sol_effects_exit.sol"] ""
+  expect ("sol exit runtime passes: " ++ out19 ++ err19) (ec19 == ExitSuccess)
+  expect
+    ("sol exit skips continuation, releases managed resource, and nests exiting handlers, got: " ++ show out19)
+    ( "acq:R" `isInfixOf` out19
+        && "rel:R:100" `isInfixOf` out19
+        && "Stopped 9" `isInfixOf` out19
+        && "outer" `isInfixOf` out19
+        && not ("AFTER_WARN" `isInfixOf` out19)
+    )
+
+  -- 20. Milestone 3 native FP-RISC (`./fpr build` + run native binary): perform + handle + forward + exit
+  writeFile
+    (tmpDir </> "native_effects.fpr")
+    ( unlines
+        [ "effect Ask { getVal : Int -> Int }.",
+          "effect Warn { report : Int -> Unit }.",
+          "askTwice : Int -> Int | effect Ask.",
+          "askTwice x = perform Ask.getVal x + perform Ask.getVal (x + 10).",
+          "checkedWork : Int -> Int | effect Warn.",
+          "checkedWork x = perform Warn.report x; x + 1.",
+          "main = a = handle Ask.getVal n -> n * 100 in { handle Ask.getVal n -> if n < 5 then n + 1 else forward Ask.getVal n in { askTwice 2 } }; b = handle Warn.report n -> if n > 5 then exit (n * 10) else Unit in { checkedWork 7 }; print (str (a * 1000 + b))."
+        ]
+    )
+  (ec20b, out20b, err20b) <- readProcessWithExitCode "./fpr" ["build", tmpDir </> "native_effects.fpr", "-o", tmpDir </> "native_effects"] ""
+  expect ("native ./fpr build succeeds for effects: " ++ out20b ++ err20b) (ec20b == ExitSuccess)
+  (ec20r, out20r, err20r) <- readProcessWithExitCode (tmpDir </> "native_effects") [] ""
+  expect ("native effects binary runs: " ++ out20r ++ err20r) (ec20r == ExitSuccess)
+  expect ("native effects output == 1203070, got: " ++ show out20r) ("1203070" `isInfixOf` out20r)
+
+  -- 21. Milestone 4: sol/lib/ops.sol transactional file conflict recovery + commit stages + non-empty managed workspace cleanup
+  writeFile
+    (tmpDir </> "sol_ops_workflow.sol")
+    ( unlines
+        [ "Ops = use \"sol/lib/ops\".",
+          "P = use \"sol/lib/proc\".",
+          "> writePath \"" ++ tmpDir ++ "/existing.txt\" \"old-content\".",
+          "> r = with managed (Ops.tempWorkspace \"ops-m4\") as Ops.Workspace in {",
+          "    stage \"Generate RTL\" {",
+          "      wsDir = get Ops.Workspace;",
+          "      ws = Ops.workspacePath \"rtl.v\";",
+          "      nestedDir = Ops.workspacePath \"sub\";",
+          "      nestedFile = Ops.workspacePath \"sub/netlist.json\";",
+          "      mkdirp nestedDir;",
+          "      writePath ws \"module top; endmodule\";",
+          "      writePath nestedFile \"netlist-body\";",
+          "      handle",
+          "          Ops.FileRead.readText p -> mapErr (fn e -> str e) (Try.readPath p)",
+          "        | Ops.FileRead.exists p -> exists p",
+          "        | Ops.FileWrite.writeText p s -> (writePath p s; Ok Unit)",
+          "        | Ops.FileWrite.remove p -> (rm p; Ok Unit)",
+          "        | Ops.FileConflict.resolve info -> if info.generated then Ops.Replace else Ops.Skip",
+          "      in {",
+          "        _ = Ops.writeChecked \"" ++ tmpDir ++ "/existing.txt\" \"new-content\" False;",
+          "        _ = Ops.writeChecked \"" ++ tmpDir ++ "/generated.txt\" \"gen-v1\" True;",
+          "        wsDir",
+          "      }",
+          "    }",
+          "  };",
+          "  cleaned = case r of Ok d -> not (exists d) | Err _ -> False;",
+          "  c1 = readPath \"" ++ tmpDir ++ "/existing.txt\";",
+          "  c2 = readPath \"" ++ tmpDir ++ "/generated.txt\";",
+          "  print \"{c1}|{c2}|{cleaned}\"."
+        ]
+    )
+
+  (ec21, out21, err21) <- readProcessWithExitCode "./fpr" ["sol", tmpDir </> "sol_ops_workflow.sol"] ""
+  expect ("sol ops workflow passes: " ++ out21 ++ err21) (ec21 == ExitSuccess)
+  expect ("sol ops conflict policy preserved existing, wrote generated, and cleaned non-empty workspace, got: " ++ show out21) ("old-content|gen-v1|True" `isInfixOf` out21)
+
+  -- 22. Milestone 4: Ops.runWithRetry with ProcessFailure policy (mock Process handler)
+  writeFile
+    (tmpDir </> "sol_ops_retry.sol")
+    ( unlines
+        [ "Ops = use \"sol/lib/ops\".",
+          "P = use \"sol/lib/proc\".",
+          "> r = stage \"Synthesis\" {",
+          "    handle",
+          "        Ops.Process.run (ProcessSpec argv _ _ _ _) ->",
+          "          (case argv of",
+          "            \"fail-once\" :: _ -> Ok (ProcessResult 1 \"\" \"seed-clash\")",
+          "          | \"ok-seed\" :: _ -> Ok (ProcessResult 0 \"routed-ok\" \"\")",
+          "          | _ -> Err \"unexpected\")",
+          "      | Ops.ProcessFailure.resolve info ->",
+          "          if info.attempt < 3 then Ops.RetryWith (P.spec [\"ok-seed\"]) else Ops.Abandon",
+          "    in {",
+          "      Ops.runWithRetry 3 (P.spec [\"fail-once\"])",
+          "    }",
+          "  };",
+          "  print r."
+        ]
+    )
+  (ec22, out22, err22) <- readProcessWithExitCode "./fpr" ["sol", tmpDir </> "sol_ops_retry.sol"] ""
+  expect ("sol ops retry passes: " ++ out22 ++ err22) (ec22 == ExitSuccess)
+  expect ("sol ops retry recovered with RetryWith, got: " ++ show out22) ("routed-ok" `isInfixOf` out22)
+
+  -- 23. Milestone 4: `sol --requirements` reports Stages + handled effects + managed coeffects
+  (ec23, out23, err23) <- readProcessWithExitCode "./fpr" ["sol", "--requirements", tmpDir </> "sol_ops_workflow.sol"] ""
+  expect ("sol --requirements exits 0 on ops workflow: " ++ out23 ++ err23) (ec23 == ExitSuccess)
+  expect
+    ("sol --requirements lists Stages and handled effects, got: " ++ show out23)
+    ("Stages:" `isInfixOf` out23 && "Generate RTL" `isInfixOf` out23 && "[handled]" `isInfixOf` out23 && "[provided: managed]" `isInfixOf` out23)
+
+  -- 24. Milestone 4: Ops.runWithRetry precondition rejects maxAttempts < 1
+  writeFile
+    (tmpDir </> "sol_ops_retry_bad.sol")
+    ( unlines
+        [ "Ops = use \"sol/lib/ops\".",
+          "P = use \"sol/lib/proc\".",
+          "> handle",
+          "      Ops.Process.run _ -> Ok (ProcessResult 0 \"ok\" \"\")",
+          "    | Ops.ProcessFailure.resolve _ -> Ops.Abandon",
+          "  in {",
+          "    Ops.runWithRetry 0 (P.spec [\"echo\"])",
+          "  }."
+        ]
+    )
+  (ec24, out24, err24) <- readProcessWithExitCode "./fpr" ["sol", tmpDir </> "sol_ops_retry_bad.sol"] ""
+  expect ("sol rejects Ops.runWithRetry 0 via precondition: " ++ out24 ++ err24) (ec24 /= ExitSuccess)
+
+  -- 25. Milestone 4: Lightweight multi-stage workflow (`>` per stage):
+  --     stage 1 commits its artifact; stage 2 fails and rolls back its uncommitted write,
+  --     preserving stage 1's committed artifact.
+  writeFile
+    (tmpDir </> "sol_ops_stages_fail.sol")
+    ( unlines
+        [ "Ops = use \"sol/lib/ops\".",
+          "> stage \"Generate RTL\" {",
+          "    writePath \"" ++ tmpDir ++ "/stage1.rtl\" \"committed-rtl\"",
+          "  }.",
+          "> stage \"Synthesis\" {",
+          "    writePath \"" ++ tmpDir ++ "/stage2.netlist\" \"uncommitted-netlist\";",
+          "    error \"synthesis failed\"",
+          "  }."
+        ]
+    )
+  (ec25, out25, err25) <- readProcessWithExitCode "./fpr" ["sol", tmpDir </> "sol_ops_stages_fail.sol"] ""
+  expect ("sol multi-stage script exits non-zero when stage 2 fails: " ++ out25 ++ err25) (ec25 /= ExitSuccess)
+  writeFile
+    (tmpDir </> "sol_ops_stages_verify.sol")
+    ( unlines
+        [ "> s1 = readPath \"" ++ tmpDir ++ "/stage1.rtl\";",
+          "  s2 = exists \"" ++ tmpDir ++ "/stage2.netlist\";",
+          "  print \"{s1}|{s2}\"."
+        ]
+    )
+  (ec25v, out25v, err25v) <- readProcessWithExitCode "./fpr" ["sol", tmpDir </> "sol_ops_stages_verify.sol"] ""
+  expect ("stage verification script passes: " ++ out25v ++ err25v) (ec25v == ExitSuccess)
+  expect ("stage 1 artifact preserved and stage 2 uncommitted write rolled back, got: " ++ show out25v) ("committed-rtl|False" `isInfixOf` out25v)
+
+  -- 26. Milestone 5 Slice 1: callback effect/coeffect syntax, unbound vars, pure HOF rejection, and polymorphic propagation
+  t26 <-
+    parseTops $
+      unlines
+        [ "coeffect Cfg : Int.",
+          "effect Ask { bump : Int -> Int }.",
+          "useAsk : Int -> Int | effect Ask.",
+          "useAsk x = perform Ask.bump x.",
+          "useCfg : Int -> Int | coeffect Cfg.",
+          "useCfg x = x + get Cfg.",
+          "pureHof : (Int -> Int) -> Int -> Int.",
+          "pureHof f x = f x.",
+          "polyTrav : (a -> b | coeffect c | effect e) -> List a -> List b | coeffect c | effect e.",
+          "polyTrav f xs = case xs of Nil -> Nil | x :: r -> f x :: polyTrav f r.",
+          "badUnboundEff : (Int -> Int) -> Int | effect e.",
+          "badUnboundEff f = f 1.",
+          "badUnboundCoeff : (Int -> Int) -> Int | coeffect c.",
+          "badUnboundCoeff f = f 1.",
+          "badPureVar : (Int -> Int | effect e) -> Int | pure | effect e.",
+          "badPureVar f = f 1.",
+          "badListMapNamed xs = handle Ask.bump n -> n + 1 in { List.map useAsk xs }.",
+          "badListMapLam xs = handle Ask.bump n -> n + 1 in { List.map (fn x -> perform Ask.bump x) xs }.",
+          "badUserPureHof x = with 5 as Cfg in { pureHof useCfg x }.",
+          "goodDischargedLam xs = List.map (fn x -> handle Ask.bump n -> n + 1 in { perform Ask.bump x }) xs.",
+          "goodPolyHandled xs = with 5 as Cfg in { handle Ask.bump n -> n + 1 in { polyTrav (fn x -> perform Ask.bump (x + get Cfg)) xs } }.",
+          "badPolyUnhandled xs = polyTrav useAsk xs.",
+          "badPolyInPure : List Int -> List Int | pure.",
+          "badPolyInPure xs = polyTrav useCfg xs."
+        ]
+  let d26 = effectDiagnostics (checkEffects impureViewPrimitives t26)
+  expectMsgs
+    "Milestone 5 Slice 1 static checking"
+    d26
+    [ "in badUnboundEff: unbound effect variable 'e' in signature",
+      "in badUnboundCoeff: unbound coeffect variable 'c' in signature",
+      "in badPureVar: signature cannot declare both '| pure' and coeffect/effect clauses",
+      "in badListMapNamed: cannot pass effectful/coeffectful callback to pure higher-order function 'List.map'",
+      "in badListMapLam: cannot pass effectful/coeffectful callback to pure higher-order function 'List.map'",
+      "in badUserPureHof: cannot pass effectful/coeffectful callback to pure higher-order function 'pureHof'",
+      "in badPolyUnhandled: missing effect 'Ask'",
+      "in badPolyInPure: function declared '| pure' cannot require coeffect 'Cfg'"
+    ]
+  expect "locally discharged lambda is accepted by pure List.map" (not (any ("goodDischargedLam" `isInfixOf`) (map diagnosticBody d26)))
+  expect "polyTrav with handled effect and provided coeffect passes" (not (any ("goodPolyHandled" `isInfixOf`) (map diagnosticBody d26)))
+
+  -- 27. Milestone 5 Slice 1 Sol runtime + --requirements for polymorphic traversal
+  writeFile
+    (tmpDir </> "sol_hof_poly.sol")
+    ( unlines
+        [ "coeffect Scale : Int.",
+          "effect Ask { bump : Int -> Int }.",
+          "traverse : (a -> b | coeffect c | effect e) -> (xs : List a | measure xs) -> List b | coeffect c | effect e.",
+          "traverse f xs = case xs of Nil -> Nil | x :: r -> f x :: traverse f r.",
+          "step : Int -> Int | coeffect Scale | effect Ask.",
+          "step x = perform Ask.bump (x * get Scale).",
+          "> r = with 10 as Scale in { handle Ask.bump n -> n + 2 in { traverse step [1, 2, 3] } }; print r."
+        ]
+    )
+  (ec27, out27, err27) <- readProcessWithExitCode "./fpr" ["sol", tmpDir </> "sol_hof_poly.sol"] ""
+  expect ("sol polymorphic traverse passes: " ++ out27 ++ err27) (ec27 == ExitSuccess)
+  expect ("sol polymorphic traverse output == [12, 22, 32], got: " ++ show out27) ("12" `isInfixOf` out27 && "22" `isInfixOf` out27 && "32" `isInfixOf` out27)
+  (ec27r, out27r, err27r) <- readProcessWithExitCode "./fpr" ["sol", "--requirements", tmpDir </> "sol_hof_poly.sol"] ""
+  expect ("sol --requirements exits 0 on polymorphic traverse: " ++ out27r ++ err27r) (ec27r == ExitSuccess)
+  expect ("sol --requirements prints polymorphic traverse contract, got: " ++ show out27r) ("traverse | coeffect c | effect e" `isInfixOf` out27r)
+
+  -- 28. Milestone 5 Slice 1 native FP-RISC (`./fpr build` + run) for polymorphic traversal
+  writeFile
+    (tmpDir </> "native_hof_poly.fpr")
+    ( unlines
+        [ "coeffect Scale : Int.",
+          "effect Ask { bump : Int -> Int }.",
+          "traverse : (a -> b | coeffect c | effect e) -> (xs : List a | measure xs) -> List b | coeffect c | effect e.",
+          "traverse f xs = case xs of Nil -> Nil | x :: r -> f x :: traverse f r.",
+          "step : Int -> Int | coeffect Scale | effect Ask.",
+          "step x = perform Ask.bump (x * get Scale).",
+          "sumList : (xs : List Int | measure xs) -> Int.",
+          "sumList xs = case xs of Nil -> 0 | x :: r -> x + sumList r.",
+          "main = ys = with 10 as Scale in { handle Ask.bump n -> n + 2 in { traverse step [1, 2, 3] } }; print (str (sumList ys))."
+        ]
+    )
+  (ec28b, out28b, err28b) <- readProcessWithExitCode "./fpr" ["build", tmpDir </> "native_hof_poly.fpr", "-o", tmpDir </> "native_hof_poly"] ""
+  expect ("native ./fpr build succeeds for polymorphic traverse: " ++ out28b ++ err28b) (ec28b == ExitSuccess)
+  (ec28r, out28r, err28r) <- readProcessWithExitCode (tmpDir </> "native_hof_poly") [] ""
+  expect ("native polymorphic traverse runs: " ++ out28r ++ err28r) (ec28r == ExitSuccess)
+  expect ("native polymorphic traverse sum == 66, got: " ++ show out28r) ("66" `isInfixOf` out28r)
+
+  -- 29. Milestone 5 Slice 2 Sol runtime: $exit twin lowering for polymorphic traverse & fold
+  --     with mid-list exit (named callback + inline lambda), managed cleanup, and zero-overhead pure call
+  writeFile
+    (tmpDir </> "sol_hof_exit.sol")
+    ( unlines
+        [ "coeffect Res : Int.",
+          "effect Check { inspect : Int -> Int }.",
+          "Outcome = Type (Done (List Int) | Aborted Int).",
+          "mkProv label val =",
+          "  { acquire = fn _ -> (print \"acq:{label}\"; Ok val),",
+          "    release = fn v -> (print \"rel:{label}:{v}\"; Ok Unit) }.",
+          "traverse : (a -> b | coeffect c | effect e) -> (xs : List a | measure xs) -> List b | coeffect c | effect e.",
+          "traverse f xs = case xs of Nil -> Nil | x :: r -> f x :: traverse f r.",
+          "foldE : (b -> a -> b | coeffect c | effect e) -> b -> (xs : List a | measure xs) -> b | coeffect c | effect e.",
+          "foldE f acc xs = case xs of Nil -> acc | x :: r -> foldE f (f acc x) r.",
+          "checkItem : Int -> Int | coeffect Res | effect Check.",
+          "checkItem x = print \"visit:{x}\"; perform Check.inspect x + get Res.",
+          "pureDouble : Int -> Int | pure.",
+          "pureDouble x = x * 2.",
+          "> pureRes = traverse pureDouble [1, 2, 3];",
+          "  r1 = handle Check.inspect n -> if n > 5 then exit (Ok (Aborted n)) else n * 10 in {",
+          "    with managed (mkProv \"W\" 1) as Res in {",
+          "      Done (traverse checkItem [2, 9, 4])",
+          "    }",
+          "  };",
+          "  r2 = handle Check.inspect n -> if n == 7 then exit (0 - 7) else n in {",
+          "    foldE (fn acc x -> (print \"fold:{x}\"; acc + perform Check.inspect x)) 0 [1, 2, 7, 99]",
+          "  };",
+          "  print \"{pureRes}|{r1}|{r2}\"."
+        ]
+    )
+  (ec29, out29, err29) <- readProcessWithExitCode "./fpr" ["sol", tmpDir </> "sol_hof_exit.sol"] ""
+  expect ("sol polymorphic HOF mid-list exit passes: " ++ out29 ++ err29) (ec29 == ExitSuccess)
+  expect
+    ("sol HOF mid-list exit short-circuits, releases managed resource, and keeps pure call unboxed, got: " ++ show out29)
+    ( "acq:W" `isInfixOf` out29
+        && "visit:2" `isInfixOf` out29
+        && "visit:9" `isInfixOf` out29
+        && not ("visit:4" `isInfixOf` out29)
+        && "rel:W:1" `isInfixOf` out29
+        && "Aborted 9" `isInfixOf` out29
+        && "fold:1" `isInfixOf` out29
+        && "fold:2" `isInfixOf` out29
+        && "fold:7" `isInfixOf` out29
+        && not ("fold:99" `isInfixOf` out29)
+        && "|-7" `isInfixOf` out29
+        && "[2, 4, 6]" `isInfixOf` out29
+    )
+
+  -- 30. Milestone 5 Slice 2 native FP-RISC (`./fpr build` + run): polymorphic traverse & fold mid-list exit
+  writeFile
+    (tmpDir </> "native_hof_exit.fpr")
+    ( unlines
+        [ "coeffect Res : Int.",
+          "effect Check { inspect : Int -> Int }.",
+          "mkProv val =",
+          "  { acquire = fn _ -> (print \"acq\"; Ok val),",
+          "    release = fn v -> (print \"rel:{v}\"; Ok Unit) }.",
+          "traverse : (a -> b | coeffect c | effect e) -> (xs : List a | measure xs) -> List b | coeffect c | effect e.",
+          "traverse f xs = case xs of Nil -> Nil | x :: r -> f x :: traverse f r.",
+          "foldE : (b -> a -> b | coeffect c | effect e) -> b -> (xs : List a | measure xs) -> b | coeffect c | effect e.",
+          "foldE f acc xs = case xs of Nil -> acc | x :: r -> foldE f (f acc x) r.",
+          "sumList : (xs : List Int | measure xs) -> Int.",
+          "sumList xs = case xs of Nil -> 0 | x :: r -> x + sumList r.",
+          "checkItem : Int -> Int | coeffect Res | effect Check.",
+          "checkItem x = print \"v:{x}\"; perform Check.inspect x + get Res.",
+          "pureDouble : Int -> Int | pure.",
+          "pureDouble x = x * 2.",
+          "main =",
+          "  p = sumList (traverse pureDouble [1, 2, 3]);",
+          "  r1 = handle Check.inspect n -> if n > 5 then exit (Ok (0 - n)) else n * 10 in {",
+          "    with managed (mkProv 1) as Res in {",
+          "      sumList (traverse checkItem [2, 9, 4])",
+          "    }",
+          "  };",
+          "  n1 = case r1 of Ok v -> v | Err _ -> 999;",
+          "  r2 = handle Check.inspect n -> if n == 7 then exit (0 - 7) else n in {",
+          "    foldE (fn acc x -> (print \"f:{x}\"; acc + perform Check.inspect x)) 0 [1, 2, 7, 99]",
+          "  };",
+          "  print \"{p}|{n1}|{r2}\"."
+        ]
+    )
+  (ec30b, out30b, err30b) <- readProcessWithExitCode "./fpr" ["build", tmpDir </> "native_hof_exit.fpr", "-o", tmpDir </> "native_hof_exit"] ""
+  expect ("native ./fpr build succeeds for polymorphic HOF mid-list exit: " ++ out30b ++ err30b) (ec30b == ExitSuccess)
+  (ec30r, out30r, err30r) <- readProcessWithExitCode (tmpDir </> "native_hof_exit") [] ""
+  expect ("native polymorphic HOF mid-list exit runs: " ++ out30r ++ err30r) (ec30r == ExitSuccess)
+  expect
+    ("native HOF mid-list exit matches Sol behavior, got: " ++ show out30r)
+    ( "acq" `isInfixOf` out30r
+        && "v:2" `isInfixOf` out30r
+        && "v:9" `isInfixOf` out30r
+        && not ("v:4" `isInfixOf` out30r)
+        && "rel:1" `isInfixOf` out30r
+        && "f:1" `isInfixOf` out30r
+        && "f:2" `isInfixOf` out30r
+        && "f:7" `isInfixOf` out30r
+        && not ("f:99" `isInfixOf` out30r)
+        && "12|-9|-7" `isInfixOf` out30r
+    )
+
+  -- 31. Milestone 5 Slice 3 Sol runtime: std/effect module (traverse, fold, each, filter, filterMap, any, all, foldRange, times + mid-list exit)
+  writeFile
+    (tmpDir </> "sol_std_effect.sol")
+    ( unlines
+        [ "E = use \"std/effect\".",
+          "coeffect Mul : Int.",
+          "effect Step { on : Int -> Int }.",
+          "scaled : Int -> Int | coeffect Mul | effect Step.",
+          "scaled x = perform Step.on (x * get Mul).",
+          "> r =",
+          "    with 2 as Mul in {",
+          "      handle Step.on n -> n + 1 in {",
+          "        t = E.traverse scaled [1, 2, 3];",
+          "        f = E.fold (fn acc x -> acc + scaled x) 0 [1, 2, 3];",
+          "        flt = E.filter (fn x -> scaled x > 4) [1, 2, 3];",
+          "        fm = E.filterMap (fn x -> if x == 2 then None else Some (scaled x)) [1, 2, 3];",
+          "        a1 = E.any (fn x -> scaled x == 5) [1, 2, 3];",
+          "        a2 = E.all (fn x -> scaled x > 0) [1, 2, 3];",
+          "        fr = E.foldRange (fn acc i -> acc + scaled i) 0 1 3;",
+          "        _ = E.each (fn x -> ( _ = scaled x; Unit )) [1, 2];",
+          "        _ = E.times 2 (fn i -> ( _ = scaled i; Unit ));",
+          "        (t, f, flt, fm, a1, a2, fr)",
+          "      }",
+          "    };",
+          "  ex = handle Step.on n -> if n > 4 then exit (0 - n) else n in {",
+          "    E.fold (fn acc x -> acc + perform Step.on x) 0 [1, 2, 6, 9]",
+          "  };",
+          "  print \"{r}|{ex}\"."
+        ]
+    )
+  (ec31, out31, err31) <- readProcessWithExitCode "./fpr" ["sol", tmpDir </> "sol_std_effect.sol"] ""
+  expect ("sol std/effect passes: " ++ out31 ++ err31) (ec31 == ExitSuccess)
+  expect
+    ("sol std/effect results verified, got: " ++ show out31)
+    ( "[3, 5, 7]" `isInfixOf` out31
+        && "15" `isInfixOf` out31
+        && "[2, 3]" `isInfixOf` out31
+        && "[3, 7]" `isInfixOf` out31
+        && "True" `isInfixOf` out31
+        && "|-6" `isInfixOf` out31
+    )
+
+  -- 32. Milestone 5 Slice 3 native FP-RISC (`./fpr build` + run): std/effect with handler + exit
+  writeFile
+    (tmpDir </> "native_std_effect.fpr")
+    ( unlines
+        [ "E = use \"std/effect\".",
+          "coeffect Mul : Int.",
+          "effect Step { on : Int -> Int }.",
+          "scaled : Int -> Int | coeffect Mul | effect Step.",
+          "scaled x = perform Step.on (x * get Mul).",
+          "sumList : (xs : List Int | measure xs) -> Int.",
+          "sumList xs = case xs of Nil -> 0 | x :: r -> x + sumList r.",
+          "main =",
+          "  res = with 2 as Mul in {",
+          "    handle Step.on n -> n + 1 in {",
+          "      t = sumList (E.traverse scaled [1, 2, 3]);",
+          "      f = E.fold (fn acc x -> acc + scaled x) 0 [1, 2, 3];",
+          "      fr = E.foldRange (fn acc i -> acc + scaled i) 0 1 3;",
+          "      t + f + fr",
+          "    }",
+          "  };",
+          "  ex = handle Step.on n -> if n > 4 then exit (0 - n) else n in {",
+          "    E.fold (fn acc x -> acc + perform Step.on x) 0 [1, 2, 6, 9]",
+          "  };",
+          "  print \"{res}|{ex}\"."
+        ]
+    )
+  (ec32b, out32b, err32b) <- readProcessWithExitCode "./fpr" ["build", tmpDir </> "native_std_effect.fpr", "-o", tmpDir </> "native_std_effect"] ""
+  expect ("native ./fpr build succeeds for std/effect: " ++ out32b ++ err32b) (ec32b == ExitSuccess)
+  (ec32r, out32r, err32r) <- readProcessWithExitCode (tmpDir </> "native_std_effect") [] ""
+  expect ("native std/effect binary runs: " ++ out32r ++ err32r) (ec32r == ExitSuccess)
+  expect ("native std/effect output == 45|-6, got: " ++ show out32r) ("45|-6" `isInfixOf` out32r)
+
+  -- 33. Milestone 5 Slice 4: 3-way conformance across Native AOT, Sol VM (SOL_JIT=0), and Sol JIT (SOL_JIT=1)
+  let sharedDefs =
+        [ "E = use \"std/effect\".",
+          "coeffect Bias : Int.",
+          "coeffect Res : Int.",
+          "effect Acc { step : Int -> Int }.",
+          "effect Gate { check : Int -> Int }.",
+          "mkProv val =",
+          "  { acquire = fn _ -> (print \"acq:{val}\"; Ok val),",
+          "    release = fn v -> (print \"rel:{v}\"; Ok Unit) }.",
+          "sumList : (xs : List Int | measure xs) -> Int.",
+          "sumList xs = case xs of Nil -> 0 | x :: r -> x + sumList r.",
+          "work : Int -> Int | coeffect Bias | effect Acc.",
+          "work x = perform Acc.step (x + get Bias).",
+          "checkItem : Int -> Int | coeffect Res | effect Gate.",
+          "checkItem x = print \"it:{x}\"; perform Gate.check x + get Res.",
+          "pureInc : Int -> Int | pure.",
+          "pureInc x = x + 1.",
+          "runAll : Unit -> Unit.",
+          "runAll _ =",
+          "  p = sumList (E.traverse pureInc [10, 20, 30]);",
+          "  hot = with 3 as Bias in {",
+          "    handle Acc.step n -> n * 10 in {",
+          "      handle Acc.step n -> if n < 50 then n + 1 else forward Acc.step n in {",
+          "        a = E.foldRange (fn acc i -> acc + work i) 0 1 200;",
+          "        b = with 10 as Bias in { work 5 };",
+          "        a + b",
+          "      }",
+          "    }",
+          "  };",
+          "  ex1 = handle Gate.check n -> if n > 5 then exit (Ok (0 - n)) else n * 2 in {",
+          "    with managed (mkProv 7) as Res in {",
+          "      sumList (E.traverse checkItem [2, 8, 4])",
+          "    }",
+          "  };",
+          "  v1 = case ex1 of Ok v -> v | Err _ -> 999;",
+          "  ex2 = handle Gate.check n -> if n == 6 then exit (0 - 6) else n in {",
+          "    E.fold (fn acc x -> (print \"f:{x}\"; acc + perform Gate.check x)) 0 [1, 2, 6, 99]",
+          "  };",
+          "  print \"{p}|{hot}|{v1}|{ex2}\"."
+        ]
+  writeFile (tmpDir </> "conform.fpr") (unlines (sharedDefs ++ ["main = runAll Unit."]))
+  writeFile (tmpDir </> "conform.sol") (unlines (sharedDefs ++ ["> runAll Unit."]))
+  (ec33b, out33b, err33b) <- readProcessWithExitCode "./fpr" ["build", tmpDir </> "conform.fpr", "-o", tmpDir </> "conform"] ""
+  expect ("native conformance build succeeds: " ++ out33b ++ err33b) (ec33b == ExitSuccess)
+  (ec33n, out33n, err33n) <- readProcessWithExitCode (tmpDir </> "conform") [] ""
+  expect ("native conformance binary runs: " ++ out33n ++ err33n) (ec33n == ExitSuccess)
+  baseEnv <- getEnvironment
+  let runSolJit val =
+        let env' = ("SOL_JIT", val) : filter ((/= "SOL_JIT") . fst) baseEnv
+         in readCreateProcessWithExitCode ((proc "./fpr" ["sol", tmpDir </> "conform.sol"]) {env = Just env'}) ""
+  (ec33v, out33v, err33v) <- runSolJit "0"
+  expect ("sol VM (SOL_JIT=0) conformance runs: " ++ out33v ++ err33v) (ec33v == ExitSuccess)
+  (ec33j, out33j, err33j) <- runSolJit "1"
+  expect ("sol JIT (SOL_JIT=1) conformance runs: " ++ out33j ++ err33j) (ec33j == ExitSuccess)
+  expect ("native == Sol VM stdout: native=" ++ show out33n ++ " vm=" ++ show out33v) (out33n == out33v)
+  expect ("native == Sol JIT stdout: native=" ++ show out33n ++ " jit=" ++ show out33j) (out33n == out33j)
+  expect ("conformance short-circuited and released managed resource: " ++ show out33n)
+    ("acq:7" `isInfixOf` out33n && "rel:7" `isInfixOf` out33n && not ("it:4" `isInfixOf` out33n) && not ("f:99" `isInfixOf` out33n))
+
+  -- 34. Milestone 5 Slice 4: Native handler + effectful HOF specialization remarks verification
+  writeFile
+    (tmpDir </> "spec_eff.fpr")
+    ( unlines
+        [ "E = use \"std/effect\".",
+          "coeffect Bias : Int.",
+          "effect Acc { step : Int -> Int }.",
+          "work : Int -> Int | coeffect Bias | effect Acc.",
+          "work x = perform Acc.step (x + get Bias).",
+          "main =",
+          "  r = with 3 as Bias in {",
+          "    handle Acc.step n -> n * 2 in {",
+          "      E.foldRange (fn acc i -> acc + work i) 0 1 200",
+          "    }",
+          "  };",
+          "  print \"{r}\"."
+        ]
+    )
+  (ec34b, out34b, err34b) <- readProcessWithExitCode "./fpr" ["build", "--remarks=all", tmpDir </> "spec_eff.fpr", "-o", tmpDir </> "spec_eff"] ""
+  expect ("native specialization build succeeds: " ++ out34b ++ err34b) (ec34b == ExitSuccess)
+  let remarks34 = out34b ++ err34b
+  expect ("foldRange specialized in native build: " ++ remarks34) ("callback specialization attempt for `foldRange" `isInfixOf` remarks34 && ": applied" `isInfixOf` remarks34)
+  expect ("foldRangeGo specialized in native build: " ++ remarks34) ("callback specialization attempt for `foldRangeGo" `isInfixOf` remarks34)
+  expect ("effectful helper work inlined into main: " ++ remarks34) ("inline attempt for `work`: applied" `isInfixOf` remarks34)
+  (ec34r, out34r, err34r) <- readProcessWithExitCode (tmpDir </> "spec_eff") [] ""
+  expect ("native specialized binary runs: " ++ out34r ++ err34r) (ec34r == ExitSuccess)
+  expect ("native specialized output == 41400, got: " ++ show out34r) ("41400" `isInfixOf` out34r)
+
+  -- 35. Milestone 6 Slice 1: `sol --effects`, `sol --plan`, and `sol --check` without executing side effects
+  writeFile
+    (tmpDir </> "sol_m6_inspect.sol")
+    ( unlines
+        [ "coeffect Ws : String.",
+          "effect Build { run : Int -> Int }.",
+          "effect Warn { emit : String -> Unit }.",
+          "mkWs _ = { acquire = fn _ -> Ok \"/tmp/ws\", release = fn _ -> Ok Unit }.",
+          "step : Int -> Int | coeffect Ws | effect Build, Warn.",
+          "step x =",
+          "  _ = get Ws;",
+          "  if x > 0 then (perform Warn.emit \"pos\"; perform Build.run x) else 0.",
+          ">! stage \"Preflight\" {",
+          "    print \"SHOULD_NOT_EXECUTE\";",
+          "    0",
+          "  }.",
+          "> stage \"Build\" {",
+          "    with managed (mkWs Unit) as Ws in {",
+          "      handle",
+          "          Build.run n -> n + 1",
+          "        | Warn.emit _ -> exit (0 - 1)",
+          "      in {",
+          "        step 5",
+          "      }",
+          "    }",
+          "  }."
+        ]
+    )
+  (ec35e, out35e, err35e) <- readProcessWithExitCode "./fpr" ["sol", "--effects", tmpDir </> "sol_m6_inspect.sol"] ""
+  expect ("sol --effects exits 0: " ++ out35e ++ err35e) (ec35e == ExitSuccess)
+  expect
+    ("sol --effects reports handled/exiting effects and contracts without running, got: " ++ show out35e)
+    ( "Effects for" `isInfixOf` out35e
+        && "Build { run : Int -> Int }  [handled]" `isInfixOf` out35e
+        && "Warn { emit : String -> Unit }  [handled]  [exiting]" `isInfixOf` out35e
+        && "step | effect Build, Warn" `isInfixOf` out35e
+        && "Static check: OK" `isInfixOf` out35e
+        && not ("SHOULD_NOT_EXECUTE" `isInfixOf` out35e)
+    )
+  (ec35p, out35p, err35p) <- readProcessWithExitCode "./fpr" ["sol", "--plan", tmpDir </> "sol_m6_inspect.sol"] ""
+  expect ("sol --plan exits 0: " ++ out35p ++ err35p) (ec35p == ExitSuccess)
+  expect
+    ("sol --plan reports immediate/transactional statements, stages, providers, handlers, and branches, got: " ++ show out35p)
+    ( "Statement 1 [immediate >!]" `isInfixOf` out35p
+        && "Stage: Preflight" `isInfixOf` out35p
+        && "Statement 2 [transactional >]" `isInfixOf` out35p
+        && "Stage: Build" `isInfixOf` out35p
+        && "Provide [managed]: Ws" `isInfixOf` out35p
+        && "Handle: Build, Warn" `isInfixOf` out35p
+        && "Conditional (2 branches)" `isInfixOf` out35p
+        && "Perform: Warn.emit" `isInfixOf` out35p
+        && "Perform: Build.run" `isInfixOf` out35p
+        && not ("SHOULD_NOT_EXECUTE" `isInfixOf` out35p)
+    )
+  (ec35c, out35c, err35c) <- readProcessWithExitCode "./fpr" ["sol", "--check", tmpDir </> "sol_m6_inspect.sol"] ""
+  expect ("sol --check exits 0 without running: " ++ out35c ++ err35c) (ec35c == ExitSuccess)
+  expect ("sol --check prints OK and skips execution, got: " ++ show out35c) ("OK" `isInfixOf` out35c && not ("SHOULD_NOT_EXECUTE" `isInfixOf` out35c))
+
+  writeFile
+    (tmpDir </> "sol_m6_check_bad.sol")
+    ( unlines
+        [ "addOne : Int -> Int.",
+          "addOne x = x + \"bad\".",
+          "> addOne 1."
+        ]
+    )
+  (ec35cb, out35cb, err35cb) <- readProcessWithExitCode "./fpr" ["sol", "--check", tmpDir </> "sol_m6_check_bad.sol"] ""
+  expect ("sol --check rejects type error: " ++ out35cb ++ err35cb) (ec35cb /= ExitSuccess)
+
+  -- 36. Milestone 6 Slice 2: `sol --trace` (stderr) and `sol --trace=FILE` with secret redaction & zero-overhead default
+  writeFile
+    (tmpDir </> "sol_m6_trace.sol")
+    ( unlines
+        [ "coeffect ApiToken : String.",
+          "coeffect Ws : String.",
+          "effect Work { run : Int -> Int }.",
+          "effect Abort { stop : Int -> Unit }.",
+          "mkWs _ = { acquire = fn _ -> Ok \"/tmp/ws\", release = fn _ -> Ok Unit }.",
+          "doWork : Int -> Int | coeffect ApiToken, Ws | effect Work.",
+          "doWork x = _ = get ApiToken; _ = get Ws; perform Work.run x.",
+          "> stage \"Build\" {",
+          "    r1 = with \"super-secret-xyz\" as ApiToken in {",
+          "      with managed (mkWs Unit) as Ws in {",
+          "        handle Work.run n -> n * 10 in {",
+          "          handle Work.run n -> if n < 5 then n + 1 else forward Work.run n in {",
+          "            doWork 2 + doWork 6",
+          "          }",
+          "        }",
+          "      }",
+          "    };",
+          "    r2 = handle Abort.stop code -> exit code in {",
+          "      perform Abort.stop 42;",
+          "      0",
+          "    };",
+          "    print \"{r1}|{r2}\"",
+          "  }."
+        ]
+    )
+  -- Default run without --trace emits zero [trace] lines
+  (ec36off, out36off, err36off) <- readProcessWithExitCode "./fpr" ["sol", tmpDir </> "sol_m6_trace.sol"] ""
+  expect ("sol default run without --trace passes: " ++ out36off ++ err36off) (ec36off == ExitSuccess)
+  expect ("sol default run output == Ok 63|42 and no trace lines, got out=" ++ show out36off ++ " err=" ++ show err36off) ("Ok 63|42" `isInfixOf` out36off && not ("[trace]" `isInfixOf` (out36off ++ err36off)))
+  -- --trace writes structured events to stderr with secret redaction
+  (ec36err, out36err, err36err) <- readProcessWithExitCode "./fpr" ["sol", "--trace", tmpDir </> "sol_m6_trace.sol"] ""
+  expect ("sol --trace passes: " ++ out36err ++ err36err) (ec36err == ExitSuccess)
+  expect
+    ("sol --trace records stage, redacted secret coeffect, managed lifecycle, perform/forward, and handler exit, got: " ++ show err36err)
+    ( "Ok 63|42" `isInfixOf` out36err
+        && "[trace] stage.enter Build" `isInfixOf` err36err
+        && "[trace] stage.exit Build" `isInfixOf` err36err
+        && "[trace] provide.enter ApiToken <redacted>" `isInfixOf` err36err
+        && "[trace] provide.exit ApiToken" `isInfixOf` err36err
+        && "[trace] managed.acquire Ws" `isInfixOf` err36err
+        && "[trace] managed.release Ws" `isInfixOf` err36err
+        && "[trace] perform Work.run" `isInfixOf` err36err
+        && "[trace] forward Work.run" `isInfixOf` err36err
+        && "[trace] perform Abort.stop" `isInfixOf` err36err
+        && "[trace] handler.exit" `isInfixOf` err36err
+        && not ("super-secret-xyz" `isInfixOf` err36err)
+    )
+  -- --trace=FILE writes trace to file instead of stderr
+  let traceFile = tmpDir </> "run.trace"
+  (ec36f, out36f, err36f) <- readProcessWithExitCode "./fpr" ["sol", "--trace=" ++ traceFile, tmpDir </> "sol_m6_trace.sol"] ""
+  expect ("sol --trace=FILE passes: " ++ out36f ++ err36f) (ec36f == ExitSuccess)
+  traceBody <- readFile traceFile
+  expect
+    ("sol --trace=FILE writes events to file and keeps stderr clean, got file=" ++ show traceBody ++ " err=" ++ show err36f)
+    ( not ("[trace]" `isInfixOf` err36f)
+        && "[trace] stage.enter Build" `isInfixOf` traceBody
+        && "[trace] provide.enter ApiToken <redacted>" `isInfixOf` traceBody
+        && "[trace] handler.exit" `isInfixOf` traceBody
+        && not ("super-secret-xyz" `isInfixOf` traceBody)
+    )
+
+  removeDirectoryRecursive tmpDir
+  putStrLn "EffectsCheck: all 36 test groups passed!"
