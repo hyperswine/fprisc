@@ -793,10 +793,21 @@ signature = do
               pres' = [ case (mv, mp) of
                           (Just v, Just p) -> Just (v, earlierRefs i v p)
                           _ -> Nothing
-                      | (i, (_, mv, mp)) <- zip [0 :: Int ..] params ]
-              ty (t, _, _) = t
-           in pure (TSig n (map ty params, ty (last ps)) (pres' ++ mark ++ bounds))
+                      | (i, (_, mv, mp, _)) <- zip [0 :: Int ..] params ]
+              paramEffMarkers =
+                [ mkParamMarker i entry
+                  | (i, (_, _, _, ecs)) <- zip [0 :: Int ..] params,
+                    entry <- ecs
+                ]
+              ty (t, _, _, _) = t
+           in pure (TSig n (map ty params, ty (last ps)) (pres' ++ mark ++ bounds ++ paramEffMarkers))
             where
+              mkParamMarker i = \case
+                Just ("$coeffect", SVar c) -> Just ("$paramCoeffect", STup [SInt (fromIntegral i), SVar c])
+                Just ("$effect", SVar e) -> Just ("$paramEffect", STup [SInt (fromIntegral i), SVar e])
+                Just ("$coeffectVar", v) -> Just ("$paramCoeffectVar", STup [SInt (fromIntegral i), v])
+                Just ("$effectVar", v) -> Just ("$paramEffectVar", STup [SInt (fromIntegral i), v])
+                other -> other
               -- A value predicate may name another parameter of the same
               -- signature, before or after it: `(xs : List a) -> (i : Int |
               -- i < len xs)` or `(i : Int | i < len s) -> (s : String)`. The
@@ -808,7 +819,7 @@ signature = do
               -- which keeps every existing contract hash unchanged.
               earlierRefs i own = go
                 where
-                  earlier = [ (v, j) | (j, (_, Just v, _)) <- zip [0 :: Int ..] (init ps), j /= i, v /= own ]
+                  earlier = [ (v, j) | (j, (_, Just v, _, _)) <- zip [0 :: Int ..] (init ps), j /= i, v /= own ]
                   go e = case e of
                     SApp (SVar "measure") _ -> e
                     SVar v | Just j <- lookup v earlier -> SVar ("$arg" ++ show j ++ "." ++ v)
@@ -825,12 +836,16 @@ signature = do
             <|> (expr >>= fmap pure . bound)
         coeffectClause = do
           _ <- lexeme (string "coeffect" <* notFollowedBy (satisfy identChar))
-          ns <- qualUpperName `sepBy1` symbol ","
-          pure [Just ("$coeffect", SVar c) | c <- ns]
+          coeffectEntry `sepBy1` symbol ","
+        coeffectEntry =
+          (Just . ("$coeffect",) . SVar <$> try qualUpperName)
+            <|> (Just . ("$coeffectVar",) . SStrI . pure . SegStr <$> lowerName)
         effectClause = do
           _ <- lexeme (string "effect" <* notFollowedBy (satisfy identChar))
-          ns <- qualUpperName `sepBy1` symbol ","
-          pure [Just ("$effect", SVar e) | e <- ns]
+          effectEntry `sepBy1` symbol ","
+        effectEntry =
+          (Just . ("$effect",) . SVar <$> try qualUpperName)
+            <|> (Just . ("$effectVar",) . SStrI . pure . SegStr <$> lowerName)
         pureClause = do
           _ <- lexeme (string "pure" <* notFollowedBy (satisfy identChar))
           pure [Just ("$pure", SVar "$pure")]
@@ -842,9 +857,28 @@ signature = do
           SApp (SVar k) (SVar f) | f == n, k `elem` ["work", "alloc", "live", "size"] -> Just k
           _ -> Nothing
     -- a signature part is a type, optionally precondition-annotated:
-    --   (b : Int | b != 0)   -- name the param, constrain its value
+    --   (b : Int | b != 0)              -- name the param, constrain its value
+    --   (a -> b | effect e)             -- callback param with effect/coeffect clause
+    --   (f : a -> b | coeffect c)       -- named callback param with effect/coeffect clause
     sigPart =
-      try preParam <|> ((,Nothing,Nothing) <$> tyApp)
+      try callbackParam <|> try preParam <|> ((,Nothing,Nothing,[]) <$> tyApp)
+    callbackParam = parens $ do
+      mv <- optional (try (lowerName <* lexeme (char ':' <* notFollowedBy (char ':'))))
+      ts <- tyApp `sepBy1` symbol "->"
+      when (length ts < 2) (fail "callback parameter must be a function type")
+      ecs <- concat <$> some (pipeSep *> (try cbCoeffectClause <|> try cbEffectClause))
+      pure (foldr1 TArrT ts, mv, Nothing, ecs)
+      where
+        cbCoeffectClause = do
+          _ <- lexeme (string "coeffect" <* notFollowedBy (satisfy identChar))
+          ((Just . ("$coeffect",) . SVar <$> try qualUpperName)
+            <|> (Just . ("$coeffectVar",) . SStrI . pure . SegStr <$> lowerName))
+            `sepBy1` symbol ","
+        cbEffectClause = do
+          _ <- lexeme (string "effect" <* notFollowedBy (satisfy identChar))
+          ((Just . ("$effect",) . SVar <$> try qualUpperName)
+            <|> (Just . ("$effectVar",) . SStrI . pure . SegStr <$> lowerName))
+            `sepBy1` symbol ","
     preParam = parens $ do
       v <- lowerName
       _ <- lexeme (char ':' <* notFollowedBy (char ':'))
@@ -852,7 +886,7 @@ signature = do
       -- the precondition is optional: `(s : Add)` names a sig-carrier
       -- param in a signature (typed.fpr style) without constraining it
       mp <- optional (pipeSep *> expr)
-      pure (t, Just v, mp)
+      pure (t, Just v, mp, [])
 
 tyApp :: P Ty
 tyApp = do

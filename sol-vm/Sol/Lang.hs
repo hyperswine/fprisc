@@ -174,6 +174,7 @@ renameTops rn tops0 = map top tops0
       other -> other
     rpre = \case
       Just (k, SVar c) | k `elem` ["$coeffect", "$effect"] -> Just (k, SVar (look c))
+      Just (k, STup [idx, SVar c]) | k `elem` ["$paramCoeffect", "$paramEffect"] -> Just (k, STup [idx, SVar (look c)])
       other -> other
     rt = renameTypeNames look
     rp = \case
@@ -257,6 +258,7 @@ qualifyUses aliases = map top
       other -> other
     qpre = \case
       Just (k, SVar c) | k `elem` ["$coeffect", "$effect"] -> Just (k, SVar (retgt c))
+      Just (k, STup [idx, SVar c]) | k `elem` ["$paramCoeffect", "$paramEffect"] -> Just (k, STup [idx, SVar (retgt c)])
       other -> other
     retgt tgt = case break (== '.') tgt of
       (m, '.' : rest) | Just canon <- M.lookup m aliases, canon /= m -> canon ++ "." ++ rest

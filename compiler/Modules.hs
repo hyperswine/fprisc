@@ -395,6 +395,8 @@ renameTops env qh tops = concatMap top tops
 
     renamePre = \case
       Just (k, SVar c) | k `elem` ["$coeffect", "$effect"] -> Just (k, SVar (refCon env S.empty c))
+      Just (k, STup [idx, SVar c]) | k `elem` ["$paramCoeffect", "$paramEffect"] ->
+        Just (k, STup [idx, SVar (refCon env S.empty c)])
       other -> other
 
     ty = \case

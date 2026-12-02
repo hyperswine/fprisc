@@ -635,5 +635,191 @@ main = do
   expect ("stage verification script passes: " ++ out25v ++ err25v) (ec25v == ExitSuccess)
   expect ("stage 1 artifact preserved and stage 2 uncommitted write rolled back, got: " ++ show out25v) ("committed-rtl|False" `isInfixOf` out25v)
 
+  -- 26. Milestone 5 Slice 1: callback effect/coeffect syntax, unbound vars, pure HOF rejection, and polymorphic propagation
+  t26 <-
+    parseTops $
+      unlines
+        [ "coeffect Cfg : Int.",
+          "effect Ask { bump : Int -> Int }.",
+          "useAsk : Int -> Int | effect Ask.",
+          "useAsk x = perform Ask.bump x.",
+          "useCfg : Int -> Int | coeffect Cfg.",
+          "useCfg x = x + get Cfg.",
+          "pureHof : (Int -> Int) -> Int -> Int.",
+          "pureHof f x = f x.",
+          "polyTrav : (a -> b | coeffect c | effect e) -> List a -> List b | coeffect c | effect e.",
+          "polyTrav f xs = case xs of Nil -> Nil | x :: r -> f x :: polyTrav f r.",
+          "badUnboundEff : (Int -> Int) -> Int | effect e.",
+          "badUnboundEff f = f 1.",
+          "badUnboundCoeff : (Int -> Int) -> Int | coeffect c.",
+          "badUnboundCoeff f = f 1.",
+          "badPureVar : (Int -> Int | effect e) -> Int | pure | effect e.",
+          "badPureVar f = f 1.",
+          "badListMapNamed xs = handle Ask.bump n -> n + 1 in { List.map useAsk xs }.",
+          "badListMapLam xs = handle Ask.bump n -> n + 1 in { List.map (fn x -> perform Ask.bump x) xs }.",
+          "badUserPureHof x = with 5 as Cfg in { pureHof useCfg x }.",
+          "goodDischargedLam xs = List.map (fn x -> handle Ask.bump n -> n + 1 in { perform Ask.bump x }) xs.",
+          "goodPolyHandled xs = with 5 as Cfg in { handle Ask.bump n -> n + 1 in { polyTrav (fn x -> perform Ask.bump (x + get Cfg)) xs } }.",
+          "badPolyUnhandled xs = polyTrav useAsk xs.",
+          "badPolyInPure : List Int -> List Int | pure.",
+          "badPolyInPure xs = polyTrav useCfg xs."
+        ]
+  let d26 = effectDiagnostics (checkEffects impureViewPrimitives t26)
+  expectMsgs
+    "Milestone 5 Slice 1 static checking"
+    d26
+    [ "in badUnboundEff: unbound effect variable 'e' in signature",
+      "in badUnboundCoeff: unbound coeffect variable 'c' in signature",
+      "in badPureVar: signature cannot declare both '| pure' and coeffect/effect clauses",
+      "in badListMapNamed: cannot pass effectful/coeffectful callback to pure higher-order function 'List.map'",
+      "in badListMapLam: cannot pass effectful/coeffectful callback to pure higher-order function 'List.map'",
+      "in badUserPureHof: cannot pass effectful/coeffectful callback to pure higher-order function 'pureHof'",
+      "in badPolyUnhandled: missing effect 'Ask'",
+      "in badPolyInPure: function declared '| pure' cannot require coeffect 'Cfg'"
+    ]
+  expect "locally discharged lambda is accepted by pure List.map" (not (any ("goodDischargedLam" `isInfixOf`) (map diagnosticBody d26)))
+  expect "polyTrav with handled effect and provided coeffect passes" (not (any ("goodPolyHandled" `isInfixOf`) (map diagnosticBody d26)))
+
+  -- 27. Milestone 5 Slice 1 Sol runtime + --requirements for polymorphic traversal
+  writeFile
+    (tmpDir </> "sol_hof_poly.sol")
+    ( unlines
+        [ "coeffect Scale : Int.",
+          "effect Ask { bump : Int -> Int }.",
+          "traverse : (a -> b | coeffect c | effect e) -> (xs : List a | measure xs) -> List b | coeffect c | effect e.",
+          "traverse f xs = case xs of Nil -> Nil | x :: r -> f x :: traverse f r.",
+          "step : Int -> Int | coeffect Scale | effect Ask.",
+          "step x = perform Ask.bump (x * get Scale).",
+          "> r = with 10 as Scale in { handle Ask.bump n -> n + 2 in { traverse step [1, 2, 3] } }; print r."
+        ]
+    )
+  (ec27, out27, err27) <- readProcessWithExitCode "./fpr" ["sol", tmpDir </> "sol_hof_poly.sol"] ""
+  expect ("sol polymorphic traverse passes: " ++ out27 ++ err27) (ec27 == ExitSuccess)
+  expect ("sol polymorphic traverse output == [12, 22, 32], got: " ++ show out27) ("12" `isInfixOf` out27 && "22" `isInfixOf` out27 && "32" `isInfixOf` out27)
+  (ec27r, out27r, err27r) <- readProcessWithExitCode "./fpr" ["sol", "--requirements", tmpDir </> "sol_hof_poly.sol"] ""
+  expect ("sol --requirements exits 0 on polymorphic traverse: " ++ out27r ++ err27r) (ec27r == ExitSuccess)
+  expect ("sol --requirements prints polymorphic traverse contract, got: " ++ show out27r) ("traverse | coeffect c | effect e" `isInfixOf` out27r)
+
+  -- 28. Milestone 5 Slice 1 native FP-RISC (`./fpr build` + run) for polymorphic traversal
+  writeFile
+    (tmpDir </> "native_hof_poly.fpr")
+    ( unlines
+        [ "coeffect Scale : Int.",
+          "effect Ask { bump : Int -> Int }.",
+          "traverse : (a -> b | coeffect c | effect e) -> (xs : List a | measure xs) -> List b | coeffect c | effect e.",
+          "traverse f xs = case xs of Nil -> Nil | x :: r -> f x :: traverse f r.",
+          "step : Int -> Int | coeffect Scale | effect Ask.",
+          "step x = perform Ask.bump (x * get Scale).",
+          "sumList : (xs : List Int | measure xs) -> Int.",
+          "sumList xs = case xs of Nil -> 0 | x :: r -> x + sumList r.",
+          "main = ys = with 10 as Scale in { handle Ask.bump n -> n + 2 in { traverse step [1, 2, 3] } }; print (str (sumList ys))."
+        ]
+    )
+  (ec28b, out28b, err28b) <- readProcessWithExitCode "./fpr" ["build", tmpDir </> "native_hof_poly.fpr", "-o", tmpDir </> "native_hof_poly"] ""
+  expect ("native ./fpr build succeeds for polymorphic traverse: " ++ out28b ++ err28b) (ec28b == ExitSuccess)
+  (ec28r, out28r, err28r) <- readProcessWithExitCode (tmpDir </> "native_hof_poly") [] ""
+  expect ("native polymorphic traverse runs: " ++ out28r ++ err28r) (ec28r == ExitSuccess)
+  expect ("native polymorphic traverse sum == 66, got: " ++ show out28r) ("66" `isInfixOf` out28r)
+
+  -- 29. Milestone 5 Slice 2 Sol runtime: $exit twin lowering for polymorphic traverse & fold
+  --     with mid-list exit (named callback + inline lambda), managed cleanup, and zero-overhead pure call
+  writeFile
+    (tmpDir </> "sol_hof_exit.sol")
+    ( unlines
+        [ "coeffect Res : Int.",
+          "effect Check { inspect : Int -> Int }.",
+          "Outcome = Type (Done (List Int) | Aborted Int).",
+          "mkProv label val =",
+          "  { acquire = fn _ -> (print \"acq:{label}\"; Ok val),",
+          "    release = fn v -> (print \"rel:{label}:{v}\"; Ok Unit) }.",
+          "traverse : (a -> b | coeffect c | effect e) -> (xs : List a | measure xs) -> List b | coeffect c | effect e.",
+          "traverse f xs = case xs of Nil -> Nil | x :: r -> f x :: traverse f r.",
+          "foldE : (b -> a -> b | coeffect c | effect e) -> b -> (xs : List a | measure xs) -> b | coeffect c | effect e.",
+          "foldE f acc xs = case xs of Nil -> acc | x :: r -> foldE f (f acc x) r.",
+          "checkItem : Int -> Int | coeffect Res | effect Check.",
+          "checkItem x = print \"visit:{x}\"; perform Check.inspect x + get Res.",
+          "pureDouble : Int -> Int | pure.",
+          "pureDouble x = x * 2.",
+          "> pureRes = traverse pureDouble [1, 2, 3];",
+          "  r1 = handle Check.inspect n -> if n > 5 then exit (Ok (Aborted n)) else n * 10 in {",
+          "    with managed (mkProv \"W\" 1) as Res in {",
+          "      Done (traverse checkItem [2, 9, 4])",
+          "    }",
+          "  };",
+          "  r2 = handle Check.inspect n -> if n == 7 then exit (0 - 7) else n in {",
+          "    foldE (fn acc x -> (print \"fold:{x}\"; acc + perform Check.inspect x)) 0 [1, 2, 7, 99]",
+          "  };",
+          "  print \"{pureRes}|{r1}|{r2}\"."
+        ]
+    )
+  (ec29, out29, err29) <- readProcessWithExitCode "./fpr" ["sol", tmpDir </> "sol_hof_exit.sol"] ""
+  expect ("sol polymorphic HOF mid-list exit passes: " ++ out29 ++ err29) (ec29 == ExitSuccess)
+  expect
+    ("sol HOF mid-list exit short-circuits, releases managed resource, and keeps pure call unboxed, got: " ++ show out29)
+    ( "acq:W" `isInfixOf` out29
+        && "visit:2" `isInfixOf` out29
+        && "visit:9" `isInfixOf` out29
+        && not ("visit:4" `isInfixOf` out29)
+        && "rel:W:1" `isInfixOf` out29
+        && "Aborted 9" `isInfixOf` out29
+        && "fold:1" `isInfixOf` out29
+        && "fold:2" `isInfixOf` out29
+        && "fold:7" `isInfixOf` out29
+        && not ("fold:99" `isInfixOf` out29)
+        && "|-7" `isInfixOf` out29
+        && "[2, 4, 6]" `isInfixOf` out29
+    )
+
+  -- 30. Milestone 5 Slice 2 native FP-RISC (`./fpr build` + run): polymorphic traverse & fold mid-list exit
+  writeFile
+    (tmpDir </> "native_hof_exit.fpr")
+    ( unlines
+        [ "coeffect Res : Int.",
+          "effect Check { inspect : Int -> Int }.",
+          "mkProv val =",
+          "  { acquire = fn _ -> (print \"acq\"; Ok val),",
+          "    release = fn v -> (print \"rel:{v}\"; Ok Unit) }.",
+          "traverse : (a -> b | coeffect c | effect e) -> (xs : List a | measure xs) -> List b | coeffect c | effect e.",
+          "traverse f xs = case xs of Nil -> Nil | x :: r -> f x :: traverse f r.",
+          "foldE : (b -> a -> b | coeffect c | effect e) -> b -> (xs : List a | measure xs) -> b | coeffect c | effect e.",
+          "foldE f acc xs = case xs of Nil -> acc | x :: r -> foldE f (f acc x) r.",
+          "sumList : (xs : List Int | measure xs) -> Int.",
+          "sumList xs = case xs of Nil -> 0 | x :: r -> x + sumList r.",
+          "checkItem : Int -> Int | coeffect Res | effect Check.",
+          "checkItem x = print \"v:{x}\"; perform Check.inspect x + get Res.",
+          "pureDouble : Int -> Int | pure.",
+          "pureDouble x = x * 2.",
+          "main =",
+          "  p = sumList (traverse pureDouble [1, 2, 3]);",
+          "  r1 = handle Check.inspect n -> if n > 5 then exit (Ok (0 - n)) else n * 10 in {",
+          "    with managed (mkProv 1) as Res in {",
+          "      sumList (traverse checkItem [2, 9, 4])",
+          "    }",
+          "  };",
+          "  n1 = case r1 of Ok v -> v | Err _ -> 999;",
+          "  r2 = handle Check.inspect n -> if n == 7 then exit (0 - 7) else n in {",
+          "    foldE (fn acc x -> (print \"f:{x}\"; acc + perform Check.inspect x)) 0 [1, 2, 7, 99]",
+          "  };",
+          "  print \"{p}|{n1}|{r2}\"."
+        ]
+    )
+  (ec30b, out30b, err30b) <- readProcessWithExitCode "./fpr" ["build", tmpDir </> "native_hof_exit.fpr", "-o", tmpDir </> "native_hof_exit"] ""
+  expect ("native ./fpr build succeeds for polymorphic HOF mid-list exit: " ++ out30b ++ err30b) (ec30b == ExitSuccess)
+  (ec30r, out30r, err30r) <- readProcessWithExitCode (tmpDir </> "native_hof_exit") [] ""
+  expect ("native polymorphic HOF mid-list exit runs: " ++ out30r ++ err30r) (ec30r == ExitSuccess)
+  expect
+    ("native HOF mid-list exit matches Sol behavior, got: " ++ show out30r)
+    ( "acq" `isInfixOf` out30r
+        && "v:2" `isInfixOf` out30r
+        && "v:9" `isInfixOf` out30r
+        && not ("v:4" `isInfixOf` out30r)
+        && "rel:1" `isInfixOf` out30r
+        && "f:1" `isInfixOf` out30r
+        && "f:2" `isInfixOf` out30r
+        && "f:7" `isInfixOf` out30r
+        && not ("f:99" `isInfixOf` out30r)
+        && "12|-9|-7" `isInfixOf` out30r
+    )
+
   removeDirectoryRecursive tmpDir
-  putStrLn "EffectsCheck: all 25 test groups passed!"
+  putStrLn "EffectsCheck: all 30 test groups passed!"
