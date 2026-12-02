@@ -11,9 +11,9 @@ import Frontend.Syntax
       STop(TBind, TSig, TEval, TStruct),
       SGuard(GPat, GBool),
       SPat(PVar, PTup),
-      SStmt(SBind, SBindPat),
+      SStmt(SBind, SBindPat, SUnit),
       Seg(SegExpr),
-      SExpr(SBlock, SLam, SCase, SBin, SProj, STup, SList, SRec, SUpd,
+      SExpr(SBlock, SLam, SCase, SBin, SUnary, SProj, STup, SList, SRec, SUpd,
             SStrI, SMark, SVar, SApp) )
 import qualified Data.Map.Strict as M
     ( filterWithKey, lookup, toList, fromList )
@@ -58,6 +58,7 @@ aritySpill tops = (map top tops, notes)
       SBlock ss fin -> any (refE' v) (concatMap es ss) || refE' v fin
       SCase sc arms -> refE' v sc || any (refE' v . snd) arms
       SBin _ a b -> refE' v a || refE' v b
+      SUnary _ a -> refE' v a
       SProj a _ -> refE' v a
       STup xs -> any (refE' v) xs
       SList xs -> any (refE' v) xs
@@ -67,6 +68,7 @@ aritySpill tops = (map top tops, notes)
       _ -> False
       where es (SBind _ _ x) = [x]
             es (SBindPat _ x) = [x]
+            es (SUnit x) = [x]
     spillVar n = "_spill_" ++ n
     top (TBind n ps gs b)
       | Just _ <- M.lookup n spillable =
@@ -95,6 +97,7 @@ aritySpill tops = (map top tops, notes)
       SBlock ss fin -> SBlock (map stmt ss) (goE fin)
       SCase sc arms -> SCase (goE sc) [(p, goE x) | (p, x) <- arms]
       SBin o a b -> SBin o (goE a) (goE b)
+      SUnary o a -> SUnary o (goE a)
       SProj a f' -> SProj (goE a) f'
       STup xs -> STup (map goE xs)
       SList xs -> SList (map goE xs)
@@ -105,6 +108,7 @@ aritySpill tops = (map top tops, notes)
       where
         stmt (SBind x xs rhs) = SBind x xs (goE rhs)
         stmt (SBindPat p rhs) = SBindPat p (goE rhs)
+        stmt (SUnit rhs) = SUnit (goE rhs)
         seg (SegExpr x) = SegExpr (goE x)
         seg s = s
 
@@ -148,6 +152,7 @@ etaPrimitiveValues = map top
       SCase sc arms -> SCase (goE sc) [(p, goE e) | (p, e) <- arms]
       SBin "|>" a f -> SBin "|>" (goE a) (goHead f)
       SBin o a b -> SBin o (goE a) (goE b)
+      SUnary o a -> SUnary o (goE a)
       SProj a fs -> SProj (goE a) fs
       STup xs -> STup (map goE xs)
       SList xs -> SList (map goE xs)
@@ -157,6 +162,7 @@ etaPrimitiveValues = map top
       e -> e
     stmt (SBind x ps rhs) = SBind x ps (goE rhs)
     stmt (SBindPat p rhs) = SBindPat p (goE rhs)
+    stmt (SUnit rhs) = SUnit (goE rhs)
     seg (SegExpr x) = SegExpr (goE x)
     seg s = s
 

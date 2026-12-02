@@ -11,9 +11,9 @@ import qualified Data.Map.Strict as M
 import Frontend.Syntax
     ( STop(TStruct, TBind, TEval),
       SPat(PRec, PVar, PSig, PCon, PTup),
-      SStmt(SBindPat, SBind),
+      SStmt(SBindPat, SBind, SUnit),
       Seg(SegExpr),
-      SExpr(SStrI, SVar, SMark, SApp, SLam, SBlock, SCase, SBin, SProj,
+      SExpr(SStrI, SVar, SMark, SApp, SLam, SBlock, SCase, SBin, SUnary, SProj,
             SRec, SUpd, STup, SList),
       SGuard, mapGuardE )
 import qualified Data.Set as S ( Set, fromList, insert, union )
@@ -39,6 +39,7 @@ stripE = \case
   SBlock ss e -> SBlock (map stripS ss) (stripE e)
   SCase s arms -> SCase (stripE s) [(p, stripE e) | (p, e) <- arms]
   SBin o a b -> SBin o (stripE a) (stripE b)
+  SUnary o a -> SUnary o (stripE a)
   SProj e fs -> SProj (stripE e) fs
   SRec fs -> SRec [(f, stripE e) | (f, e) <- fs]
   SUpd m as -> SUpd (stripE m) [(p, stripE e) | (p, e) <- as]
@@ -49,6 +50,7 @@ stripE = \case
   where
     stripS (SBind n ps e) = SBind n ps (stripE e)
     stripS (SBindPat p e) = SBindPat p (stripE e)
+    stripS (SUnit e) = SUnit (stripE e)
 
 -- look through position wrappers: every SHAPE-SENSITIVE match (a pass
 -- recognizing a special form by syntax) goes through this first
@@ -65,6 +67,7 @@ sFree = nub . go
       SApp a b -> go a ++ go b
       SLam ps e -> filter (`notElem` ps) (go e)
       SBin _ a b -> go a ++ go b
+      SUnary _ a -> go a
       SProj e _ -> go e
       SRec fs -> concatMap (go . snd) fs
       SUpd m as -> go m ++ concatMap (go . snd) as
@@ -84,6 +87,7 @@ sFree = nub . go
     blockF [] e = go e
     blockF (SBind n ps rhs : rest) e = filter (`notElem` ps) (go rhs) ++ filter (/= n) (blockF rest e)
     blockF (SBindPat p rhs : rest) e = go rhs ++ filter (`notElem` patB p) (blockF rest e)
+    blockF (SUnit rhs : rest) e = go rhs ++ blockF rest e
 
 --------------------------------------------------------------------------------
 -- Generic expr traversal + pattern vars (shared by Struct/Infer)
@@ -114,6 +118,7 @@ transformEP f pf = go
          in SBlock stmts' (go bs' fin)
       SCase s alts -> SCase (go bs s) [(pf p, go (bs `S.union` S.fromList (patVars p)) e) | (p, e) <- alts]
       SBin op a b -> SBin op (go bs a) (go bs b)
+      SUnary op a -> SUnary op (go bs a)
       SProj e path -> SProj (go bs e) path
       SRec fs -> SRec [(n, go bs e) | (n, e) <- fs]
       SUpd m as -> SUpd (go bs m) [(p, go bs e) | (p, e) <- as]
@@ -130,6 +135,10 @@ transformEP f pf = go
       let x' = go bs x
           (rest', bs') = goStmts (bs `S.union` S.fromList (patVars p)) rest
        in (SBindPat (pf p) x' : rest', bs')
+    goStmts bs (SUnit x : rest) =
+      let x' = go bs x
+          (rest', bs') = goStmts bs rest
+       in (SUnit x' : rest', bs')
 
 -- Source clause order is part of first-match semantics. Shared by semantic
 -- lowering and the compatibility desugarer, without backend dependencies.

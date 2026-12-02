@@ -282,6 +282,33 @@ resolveSites prof sigs env = do
                     p <- prettyT t
                     OpPrim "" <$ report ("str/print of " ++ p ++ ": render is tid-directed and floats are raw bits -- format float fields individually with F64.str/F32.str (v1)")
                   else pure (OpPrim "")
+      else if op == "neg"
+        then case t of
+          TC "Int" -> pure (OpPrim "neg")
+          TC "F64" -> pure (OpPrim "F64.neg")
+          TC "F32" -> pure (OpPrim "F32.neg")
+          TC "I64" -> pure (OpPrim "I64.neg")
+          TC "I32" -> pure (OpPrim "I32.neg")
+          TV v -> do
+            carriers <- carrierReps
+            case IM.lookup v carriers of
+              Just (Carrier pn sg _)
+                | "neg" `elem` maybe [] (map fst) (M.lookup sg sigs) -> pure (OpProj pn "neg")
+                | otherwise ->
+                    OpPrim "neg" <$ report ("unary (-) used at carrier of sig " ++ sg ++ ", which lacks `neg`")
+              Nothing -> do
+                unify "numeric default" (TV v) tInt
+                pure (OpPrim "neg")
+          other
+            | Just tn <- headCon other,
+              [g] <- namedOpTargets env tn "neg" ->
+                pure (OpGlobal g)
+            | Just tn <- headCon other,
+              gs@(_ : _ : _) <- namedOpTargets env tn "neg" ->
+                OpPrim "neg" <$ report (ambiguousOp "neg" tn gs)
+          other -> do
+            p <- prettyT other
+            OpPrim "neg" <$ report ("unary (-) is not defined for " ++ p)
       else case t of
         -- % and ^ have no opcode: they are the prelude's Int.mod / Int.pow
         -- (every backend sees an ordinary call; the JIT inlines it)
@@ -427,6 +454,7 @@ prepareVectorEvidence binds = do
       SBlock ss b -> concatMap stmt ss ++ markerIds b
       SCase a bs -> markerIds a ++ concatMap (markerIds . snd) bs
       SBin _ a b -> markerIds a ++ markerIds b
+      SUnary _ a -> markerIds a
       SProj a _ -> markerIds a
       SRec fs -> concatMap (markerIds . snd) fs
       SUpd a fs -> markerIds a ++ concatMap (markerIds . snd) fs
@@ -436,4 +464,5 @@ prepareVectorEvidence binds = do
       _ -> []
     stmt (SBind _ _ a) = markerIds a
     stmt (SBindPat _ a) = markerIds a
+    stmt (SUnit a) = markerIds a
 

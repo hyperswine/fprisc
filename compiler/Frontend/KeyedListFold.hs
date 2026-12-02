@@ -144,10 +144,15 @@ walkM f bound e = descend >>= f bound
                 rhs' <- w bd rhs
                 (rest', r') <- go (bd `S.union` S.fromList (patVars p)) rest
                 pure (SBindPat p rhs' : rest', r')
+              SUnit rhs -> do
+                rhs' <- w bd rhs
+                (rest', r') <- go bd rest
+                pure (SUnit rhs' : rest', r')
         (ss', r') <- go bound ss
         pure (SBlock ss' r')
       SCase s arms -> SCase <$> w bound s <*> mapM (\(p, b) -> (,) p <$> w (bound `S.union` S.fromList (patVars p)) b) arms
       SBin o a b -> SBin o <$> w bound a <*> w bound b
+      SUnary o a -> SUnary o <$> w bound a
       SProj a fs -> (`SProj` fs) <$> w bound a
       SRec fs -> SRec <$> mapM (\(n, v) -> (,) n <$> w bound v) fs
       SUpd a fs -> SUpd <$> w bound a <*> mapM (\(p, v) -> (,) p <$> w bound v) fs
@@ -326,6 +331,7 @@ cleanE mode env e = go e
       SBlock ss r -> all stmt ss && go r
       SCase s arms -> go s && and [go b | (_, b) <- arms]
       SBin _ a b -> go a && go b
+      SUnary _ a -> go a
       SProj a _ -> go a
       SRec fs -> all (go . snd) fs
       SUpd a fs -> go a && all (go . snd) fs
@@ -336,6 +342,7 @@ cleanE mode env e = go e
     stmt s = case s of
       SBind _ _ rhs -> go rhs
       SBindPat _ rhs -> go rhs
+      SUnit rhs -> go rhs
 
 pairE :: Mode -> SExpr -> Name -> SExpr
 pairE mode r kt = case mode of
@@ -402,6 +409,9 @@ prod prog mode suffix env e = case e of
           unless (cleanE mode en rhs) failC
           when (any (`M.member` eModels en) (patVars p)) failC
           (SBlock [st] <$> block (scope (patVars p) en) rest) >>= flat
+        SUnit rhs -> do
+          unless (cleanE mode en rhs) failC
+          (SBlock [st] <$> block en rest) >>= flat
   _ | Lst <- mode, writeShape -> tableWrite prog mode env e
   _ | (SVar f, args) <- spineP e, S.notMember f (eBound env), Just cls <- M.lookup f (pClauses prog),
       all (\(ps, _, _) -> length ps == length args) cls ->
@@ -625,12 +635,14 @@ effectFree prog bound0 e0 = go S.empty bound0 e0
       SLam ps b -> go seen (bound `S.union` S.fromList ps) b
       SBlock ss r -> let (ok, bd) = foldl (\(o, b) s -> case s of
                                               SBind v ps rhs -> (o && go seen (b `S.union` S.fromList (v : ps)) rhs, S.insert v b)
-                                              SBindPat p rhs -> (o && go seen b rhs, b `S.union` S.fromList (patVars p)))
+                                              SBindPat p rhs -> (o && go seen b rhs, b `S.union` S.fromList (patVars p))
+                                              SUnit rhs -> (o && go seen b rhs, b))
                                           (True, bound) ss
                      in ok && go seen bd r
       SCase s arms -> go seen bound s && and [go seen (bound `S.union` S.fromList (patVars p)) b | (p, b) <- arms]
       SBin "|>" a f -> go seen bound (SApp f a)
       SBin _ a b -> go seen bound a && go seen bound b
+      SUnary _ a -> go seen bound a
       SProj a _ -> go seen bound a
       SRec fs -> all (go seen bound . snd) fs
       SUpd a fs -> go seen bound a && all (go seen bound . snd) fs
@@ -684,6 +696,7 @@ exprEq a b = strip a `eqE` strip b
       SApp f g -> SApp (strip f) (strip g)
       SProj i fs -> SProj (strip i) fs
       SBin o l r -> SBin o (strip l) (strip r)
+      SUnary o a -> SUnary o (strip a)
       STup es -> STup (map strip es)
       _ -> x
 
@@ -710,6 +723,7 @@ substitute sub e0 = if clash then Nothing else Just (go e0)
       SBlock ss r -> SBlock (map st ss) (go r)
       SCase s arms -> SCase (go s) [(p, go b) | (p, b) <- arms]
       SBin o a b -> SBin o (go a) (go b)
+      SUnary o a -> SUnary o (go a)
       SProj a fs -> SProj (go a) fs
       SRec fs -> SRec [(f, go v) | (f, v) <- fs]
       SUpd a fs -> SUpd (go a) [(p, go v) | (p, v) <- fs]
@@ -720,6 +734,7 @@ substitute sub e0 = if clash then Nothing else Just (go e0)
     st s = case s of
       SBind v ps rhs -> SBind v ps (go rhs)
       SBindPat p rhs -> SBindPat p (go rhs)
+      SUnit rhs -> SUnit (go rhs)
 
 universe :: SExpr -> [SExpr]
 universe e = e : concatMap universe (children e)
@@ -728,9 +743,10 @@ universe e = e : concatMap universe (children e)
       SMark _ a -> [a]
       SApp a b -> [a, b]
       SLam _ b -> [b]
-      SBlock ss r -> [rhs | SBind _ _ rhs <- ss] ++ [rhs | SBindPat _ rhs <- ss] ++ [r]
+      SBlock ss r -> [rhs | SBind _ _ rhs <- ss] ++ [rhs | SBindPat _ rhs <- ss] ++ [rhs | SUnit rhs <- ss] ++ [r]
       SCase s arms -> s : map snd arms
       SBin _ a b -> [a, b]
+      SUnary _ a -> [a]
       SProj a _ -> [a]
       SRec fs -> map snd fs
       SUpd a fs -> a : map snd fs

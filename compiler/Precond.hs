@@ -418,6 +418,7 @@ validatePre tab =
       SApp (SVar f) (SVar _) | "$len:" `isPrefixOf` f -> True
       SApp (SVar f) (SVar _) | f `elem` ("len" : lenFns) -> True
       SBin op a b | op `elem` ["+", "-", "*"] -> okA a && okA b
+      SUnary "-" a -> okA a
       _ -> False
     -- a `len` left unlowered over a parameter: its type has no length atom
     -- (a free name gets the free-name error below instead)
@@ -490,6 +491,7 @@ renderP = \case
   SInt n -> show n
   SApp (SVar f) (SInt n) | ".trunc" `isSuffixOf` f -> show n
   SBin op a b -> renderP a ++ " " ++ op ++ " " ++ renderP b
+  SUnary op a -> op ++ renderP a
   SApp (SApp (SVar c) a) b
     | c `elem` ["and2", "or2"] ->
         "(" ++ renderP a ++ ") " ++ take (length c - 1) c ++ " (" ++ renderP b ++ ")"
@@ -527,6 +529,7 @@ eqA :: SExpr -> SExpr -> Bool
 eqA (SVar a) (SVar b) = a == b
 eqA (SInt a) (SInt b) = a == b
 eqA (SBin o a b) (SBin o' a' b') = o == o' && eqA a a' && eqA b b'
+eqA (SUnary o a) (SUnary o' a') = o == o' && eqA a a'
 eqA (SApp (SVar f) a) (SApp (SVar f') a') = f == f' && eqA a a'
 eqA _ _ = False
 
@@ -535,6 +538,7 @@ varsA :: SExpr -> S.Set Name
 varsA = \case
   SVar n -> S.singleton n
   SBin _ a b -> varsA a `S.union` varsA b
+  SUnary _ a -> varsA a
   SApp (SVar f) a -> S.insert f (varsA a)
   _ -> S.empty
 
@@ -567,6 +571,7 @@ evalR rng env = go
       SBin "+" a b -> step ((+) <$> go a <*> go b)
       SBin "-" a b -> step ((-) <$> go a <*> go b)
       SBin "*" a b -> step ((*) <$> go a <*> go b)
+      SUnary "-" a -> step (negate <$> go a)
       e -> truncConst e
     step r = case (rng, r) of
       (Just (lo, hi), Just k) | k < lo || k > hi -> Nothing
@@ -719,6 +724,7 @@ linOf = \case
   SApp (SVar f) (SVar x) | f `elem` lenFns -> Just (M.singleton (TL x) 1, 0)
   SBin "+" a b -> plus <$> linOf a <*> linOf b
   SBin "-" a b -> plus <$> linOf a <*> (scale (-1) <$> linOf b)
+  SUnary "-" a -> scale (-1) <$> linOf a
   SBin "*" a b -> do
     la@(ma, ka) <- linOf a
     lb@(mb, kb) <- linOf b
@@ -1001,9 +1007,10 @@ validatePreUses tab tops =
       SMark _ e -> names e
       SApp f x -> names f `S.union` names x
       SLam _ e -> names e
-      SBlock ss e -> names e `S.union` S.unions [names x | s <- ss, x <- case s of SBind _ _ q -> [q]; SBindPat _ q -> [q]]
+      SBlock ss e -> names e `S.union` S.unions [names x | s <- ss, x <- case s of SBind _ _ q -> [q]; SBindPat _ q -> [q]; SUnit q -> [q]]
       SCase s arms -> names s `S.union` S.unions (map (names . snd) arms)
       SBin _ a b -> names a `S.union` names b
+      SUnary _ a -> names a
       SProj e _ -> names e
       SRec fs -> S.unions (map (names . snd) fs)
       SUpd e fs -> names e `S.union` S.unions (map (names . snd) fs)
@@ -1020,6 +1027,7 @@ substV x e = go
       SVar v -> SVar v
       SInt n -> SInt n
       SBin op a b -> SBin op (go a) (go b)
+      SUnary op a -> SUnary op (go a)
       SApp a b -> SApp (go a) (go b)
       other -> other
 
@@ -1065,6 +1073,7 @@ goE tab ints caller = go
       SApp _ _ -> goSpine sh facts e
       SMark o e -> SMark o <$> go sh facts e
       SBin op a b -> SBin op <$> go sh facts a <*> go sh facts b
+      SUnary op a -> SUnary op <$> go sh facts a
       SLam ps b ->
         let sh' = S.union sh (S.fromList ps)
          in SLam ps <$> go sh' (dropFacts (S.fromList ps) facts) b
@@ -1092,7 +1101,7 @@ goE tab ints caller = go
         Just (c, msg) <- requireCall sh rhs = do
           (rhs', learned) <- settleRequire sh facts c msg
           let st' = bindIt rhs'
-              bound = case st of SBind x _ _ -> S.singleton x; SBindPat p _ -> pvars p
+              bound = case st of SBind x _ _ -> S.singleton x; SBindPat p _ -> pvars p; SUnit _ -> S.empty
               facts' = dropFacts bound facts ++ dropFacts bound learned
           (rest', sh'', facts'') <- goStmts (S.union sh bound) facts' rest
           pure (st' : rest', sh'', facts'')
@@ -1118,6 +1127,10 @@ goE tab ints caller = go
           sh' = S.union sh vs
       (rest', sh'', facts') <- goStmts sh' (dropFacts vs facts) rest
       pure (SBindPat p rhs' : rest', sh'', facts')
+    goStmts sh facts (SUnit rhs : rest) = do
+      rhs' <- go sh facts rhs
+      (rest', sh'', facts') <- goStmts sh facts rest
+      pure (SUnit rhs' : rest', sh'', facts')
 
     -- `require cond` (or `require cond message`): proved, it is Unit and
     -- costs nothing; decidably false, the unit is refused; otherwise one
@@ -1292,6 +1305,7 @@ stmtRhs :: SStmt -> Maybe (SExpr -> SStmt, SExpr)
 stmtRhs = \case
   SBind x [] rhs -> Just (SBind x [], rhs)
   SBindPat p rhs -> Just (SBindPat p, rhs)
+  SUnit rhs -> Just (SUnit, rhs)
   _ -> Nothing
 
 -- is an arg expression inside the arithmetic fragment (so substituting
@@ -1303,6 +1317,7 @@ fragA sh = \case
   e | Just _ <- truncConst e -> True
   SApp (SVar f) (SVar _) -> f `elem` lenFns && not (S.member f sh)
   SBin op a b | op `elem` ["+", "-", "*"] -> fragA sh a && fragA sh b
+  SUnary "-" a -> fragA sh a
   _ -> False
 
 -- every comparison side of a predicate is in the fragment
@@ -1320,6 +1335,7 @@ resolveRefs f = go
     go = \case
       SVar n | Just j <- argIndex n -> f j
       SBin op a b -> SBin op <$> go a <*> go b
+      SUnary op a -> SUnary op <$> go a
       SApp a b -> SApp <$> go a <*> go b
       e -> Just e
 

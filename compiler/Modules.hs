@@ -433,6 +433,7 @@ renameTops env qh tops = concatMap top tops
       SCase s arms ->
         SCase (expr bound s) [let (p', b') = pat bound p in (p', expr b' e) | (p, e) <- arms]
       SBin o a b -> SBin o (expr bound a) (expr bound b)
+      SUnary o a -> SUnary o (expr bound a)
       SProj e fs -> SProj (expr bound e) fs
       SRec fs -> SRec [(f, expr bound e) | (f, e) <- fs]
       SUpd m as -> SUpd (expr bound m) [(p, expr bound e) | (p, e) <- as]
@@ -452,6 +453,10 @@ renameTops env qh tops = concatMap top tops
           (p', bound1) = pat bound p
           (rest', bound') = stmts bound1 rest
        in (SBindPat p' e' : rest', bound')
+    stmts bound (SUnit e : rest) =
+      let e' = expr bound e
+          (rest', bound') = stmts bound rest
+       in (SUnit e' : rest', bound')
 
     head' [] = ' '
     head' (c : _) = c

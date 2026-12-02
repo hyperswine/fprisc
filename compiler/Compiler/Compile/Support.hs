@@ -340,6 +340,7 @@ privilegedMentions tops = List.nub (concatMap topM tops)
       SBlock ss e -> concatMap stmtM ss ++ exprM e
       SCase x arms -> exprM x ++ concatMap (exprM . snd) arms
       SBin _ a b -> exprM a ++ exprM b
+      SUnary _ a -> exprM a
       SProj e _ -> exprM e
       SRec fs -> concatMap (exprM . snd) fs
       SUpd m as -> exprM m ++ concatMap (exprM . snd) as
@@ -348,6 +349,7 @@ privilegedMentions tops = List.nub (concatMap topM tops)
     stmtM = \case
       SBind _ _ e -> exprM e
       SBindPat _ e -> exprM e
+      SUnit e -> exprM e
 
 -- ---- Game.app view purity --------------------------------------------------
 impureViewPrimitives :: S.Set Name
@@ -400,6 +402,7 @@ viewPurityErrors gameApps impureNames tops
             SBlock ss e -> concatMap (checkStmt caller) ss ++ checkExpr caller e
             SCase x arms -> checkExpr caller x ++ concatMap (checkExpr caller . snd) arms
             SBin _ a b -> checkExpr caller a ++ checkExpr caller b
+            SUnary _ a -> checkExpr caller a
             SProj e _ -> checkExpr caller e
             SRec fs -> concatMap (checkExpr caller . snd) fs
             SUpd m as -> checkExpr caller m ++ concatMap (checkExpr caller . snd) as
@@ -411,6 +414,7 @@ viewPurityErrors gameApps impureNames tops
     checkStmt caller = \case
       SBind _ _ e -> checkExpr caller e
       SBindPat _ e -> checkExpr caller e
+      SUnit e -> checkExpr caller e
     checkView caller viewArg =
       let seeds = [(Nothing, r) | r <- exprRefs S.empty viewArg]
        in bfs S.empty seeds
@@ -443,6 +447,7 @@ viewPurityErrors gameApps impureNames tops
       SBlock ss e -> let (rs, bs') = stmtsRefs bs ss in rs ++ exprRefs bs' e
       SCase x arms -> exprRefs bs x ++ concat [exprRefs (bs `S.union` S.fromList (patVars p)) e | (p, e) <- arms]
       SBin op a b -> [op | S.notMember op bs] ++ exprRefs bs a ++ exprRefs bs b
+      SUnary op a -> [op | S.notMember op bs] ++ exprRefs bs a
       SProj e _ -> exprRefs bs e
       SRec fs -> concatMap (exprRefs bs . snd) fs
       SUpd m as -> exprRefs bs m ++ concatMap (exprRefs bs . snd) as
@@ -460,4 +465,8 @@ viewPurityErrors gameApps impureNames tops
       let rs1 = exprRefs bs e
           bs1 = bs `S.union` S.fromList (patVars p)
           (rs2, bs2) = stmtsRefs bs1 rest
+       in (rs1 ++ rs2, bs2)
+    stmtsRefs bs (SUnit e : rest) =
+      let rs1 = exprRefs bs e
+          (rs2, bs2) = stmtsRefs bs rest
        in (rs1 ++ rs2, bs2)

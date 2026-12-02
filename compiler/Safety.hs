@@ -355,6 +355,7 @@ callGraphOf tops = CallGraph bindNames clausesOf callsOf sccs localRecOf
       SBlock stmts fin -> concatMap stmtRec stmts ++ recIn fin
       SCase s as -> recIn s ++ concatMap (recIn . snd) as
       SBin _ a b -> recIn a ++ recIn b
+      SUnary _ a -> recIn a
       SProj x _ -> recIn x
       SRec fs -> concatMap (recIn . snd) fs
       SUpd m as -> recIn m ++ concatMap (recIn . snd) as
@@ -366,6 +367,7 @@ callGraphOf tops = CallGraph bindNames clausesOf callsOf sccs localRecOf
       | not (null ps), n `elem` coll (S.fromList ps) x = n : recIn x
       | otherwise = recIn x
     stmtRec (SBindPat _ x) = recIn x
+    stmtRec (SUnit x) = recIn x
     coll :: S.Set Name -> SExpr -> [Name]
     coll bs = \case
       SMark _ x -> coll bs x
@@ -375,6 +377,7 @@ callGraphOf tops = CallGraph bindNames clausesOf callsOf sccs localRecOf
       SBlock stmts fin -> gos bs stmts fin
       SCase s as -> coll bs s ++ concat [coll (bs <> S.fromList (patVars p)) x | (p, x) <- as]
       SBin _ a b -> coll bs a ++ coll bs b
+      SUnary _ a -> coll bs a
       SProj x _ -> coll bs x
       SRec fs -> concatMap (coll bs . snd) fs
       SUpd m as -> coll bs m ++ concatMap (coll bs . snd) as
@@ -385,6 +388,7 @@ callGraphOf tops = CallGraph bindNames clausesOf callsOf sccs localRecOf
     gos bs [] fin = coll bs fin
     gos bs (SBind n ps x : rest) fin = coll (bs <> S.fromList (n : ps)) x ++ gos (S.insert n bs) rest fin
     gos bs (SBindPat p x : rest) fin = coll bs x ++ gos (bs <> S.fromList (patVars p)) rest fin
+    gos bs (SUnit x : rest) fin = coll bs x ++ gos bs rest fin
     sccs = stronglyConnComp [(n, n, callsOf n) | n <- bindNames]
 
 --------------------------------------------------------------------------------
@@ -575,11 +579,11 @@ measureErrs gtab n sigFacts cls = (concat es, concat ds)
                 _ -> []
             )
               ++ concatMap (mcollect facts smaller) as
-              ++ (case h of SLam _ lb -> mcollect facts smaller lb; SBin _ a bb -> mcollect facts smaller a ++ mcollect facts smaller bb; SProj a _ -> mcollect facts smaller a; STup es -> concatMap (mcollect facts smaller) es; SList es -> concatMap (mcollect facts smaller) es; SRec fs -> concatMap (mcollect facts smaller . snd) fs; SUpd a us -> mcollect facts smaller a ++ concatMap (mcollect facts smaller . snd) us; SStrI segs -> concat [mcollect facts smaller x | SegExpr x <- segs]; _ -> [])
+              ++ (case h of SLam _ lb -> mcollect facts smaller lb; SBin _ a bb -> mcollect facts smaller a ++ mcollect facts smaller bb; SUnary _ a -> mcollect facts smaller a; SProj a _ -> mcollect facts smaller a; STup es -> concatMap (mcollect facts smaller) es; SList es -> concatMap (mcollect facts smaller) es; SRec fs -> concatMap (mcollect facts smaller . snd) fs; SUpd a us -> mcollect facts smaller a ++ concatMap (mcollect facts smaller . snd) us; SStrI segs -> concat [mcollect facts smaller x | SegExpr x <- segs]; _ -> [])
       where
         goB f sm [] fin = mcollect f sm fin
         goB f sm (st : rest) fin =
-          (case st of SBind _ _ x -> mcollect f sm x; SBindPat _ x -> mcollect f sm x)
+          (case st of SBind _ _ x -> mcollect f sm x; SBindPat _ x -> mcollect f sm x; SUnit x -> mcollect f sm x)
             ++ goB f (sm `S.union` stSm sm st) rest fin
         stSm sm (SBindPat pt rhs) | SVar y <- unmark rhs, S.member y sm || isMeasVar y = subPat pt
         stSm _ _ = S.empty
@@ -601,6 +605,7 @@ linE e = case e of
   SVar v -> Just (M.singleton v (1 :: Integer), 0)
   SBin "+" a b -> comb (+) a b
   SBin "-" a b -> do (ca, ka) <- linE a; (cb, kb) <- linE b; Just (M.unionWith (+) ca (M.map negate cb), ka - kb)
+  SUnary "-" a -> do (ca, ka) <- linE a; Just (M.map negate ca, negate ka)
   SBin "*" (SInt k) b -> do (cb, kb) <- linE b; Just (M.map (* k) cb, k * kb)
   SBin "*" a (SInt k) -> do (ca, ka) <- linE a; Just (M.map (* k) ca, k * ka)
   _ -> Nothing
@@ -638,6 +643,7 @@ substMany sub = goSub
       SVar v -> M.findWithDefault (SVar v) v sub
       SApp a b -> SApp (goSub a) (goSub b)
       SBin o a b -> SBin o (goSub a) (goSub b)
+      SUnary o a -> SUnary o (goSub a)
       _ -> e
 renameVars ren = goR
   where
@@ -645,6 +651,7 @@ renameVars ren = goR
       SVar v -> SVar (M.findWithDefault v v ren)
       SApp a b -> SApp (goR a) (goR b)
       SBin o a b -> SBin o (goR a) (goR b)
+      SUnary o a -> SUnary o (goR a)
       _ -> e
 bindsAny vs e = case e of
   SMark _ x -> bindsAny vs x
@@ -652,11 +659,13 @@ bindsAny vs e = case e of
   SCase sc arms -> bindsAny vs sc || any (bindsAny vs . snd) arms
   SApp a b -> bindsAny vs a || bindsAny vs b
   SBin _ a b -> bindsAny vs a || bindsAny vs b
+  SUnary _ a -> bindsAny vs a
   SLam _ b -> bindsAny vs b
   _ -> False
   where
     stB (SBind x _ rhs) = S.member x vs || bindsAny vs rhs
     stB (SBindPat pt rhs) = any (`S.member` vs) (patVars pt) || bindsAny vs rhs
+    stB (SUnit rhs) = bindsAny vs rhs
 mspine (SMark _ e) acc = mspine e acc
 mspine (SApp f a) acc = mspine f (a : acc)
 mspine h acc = (h, acc)

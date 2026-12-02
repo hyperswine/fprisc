@@ -30,6 +30,7 @@ data SExpr
   | SBlock [SStmt] SExpr
   | SCase SExpr [(SPat, SExpr)]
   | SBin Name SExpr SExpr
+  | SUnary Name SExpr
   | SProj SExpr [Name]
   | SRec [(Name, SExpr)]
   | SUpd SExpr [([Name], SExpr)]
@@ -42,6 +43,7 @@ data Seg = SegStr String | SegExpr SExpr deriving (Show, Generic, NFData, Binary
 data SStmt
   = SBind Name [Name] SExpr
   | SBindPat SPat SExpr
+  | SUnit SExpr
   deriving (Show, Generic, NFData, Binary)
 
 data SPat

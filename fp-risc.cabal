@@ -655,3 +655,8 @@ test-suite OptRegression
   import:             unit-test
   type:               exitcode-stdio-1.0
   main-is:            OptRegression.hs
+
+test-suite SurfaceErgonomics
+  import:             unit-test
+  type:               exitcode-stdio-1.0
+  main-is:            SurfaceErgonomics.hs

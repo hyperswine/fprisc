@@ -155,6 +155,7 @@ snoc l acc e = case e of
     stmtOk st = case st of
       SBind v ps rhs -> acc `notElem` (v : ps) && not (mentions acc rhs)
       SBindPat p rhs -> acc `notElem` patVars p && not (mentions acc rhs)
+      SUnit rhs -> not (mentions acc rhs)
     -- e1, e2 .. are evaluated in order, then consed last first
     consed es
       | length (filter (not . trivial) es) <= 1 = foldl (\a x -> SBin "::" x a) (SVar acc) es

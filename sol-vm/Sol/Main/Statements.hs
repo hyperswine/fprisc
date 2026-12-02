@@ -204,6 +204,7 @@ exprVars = go
     go (SBlock ss b) = concatMap stmt ss ++ go b
     go (SCase s alts) = go s ++ concatMap (go . snd) alts
     go (SBin _ a b) = go a ++ go b
+    go (SUnary _ a) = go a
     go (SProj e _) = go e
     go (SRec fs) = concatMap (go . snd) fs
     go (SUpd e fs) = go e ++ concatMap (go . snd) fs
@@ -213,6 +214,7 @@ exprVars = go
     go _ = []
     stmt (SBind _ _ e) = go e
     stmt (SBindPat _ e) = go e
+    stmt (SUnit e) = go e
 
 -- Incremental REPL command parsing (formerly Sol.Main)
 appendCommand :: Int -> [STop] -> [STop] -> [STop]

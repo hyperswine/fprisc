@@ -278,7 +278,11 @@ prelude =
       "  trunc = fn x -> Num.trunc x,",
       "  sq = fn a -> a * a,",
       "  pow = fn a n -> case n != Num.trunc n of True -> error \"(^): the exponent is not an integer\" | False -> (case n < 0 of True -> error \"(^): negative exponent; the reciprocal is Num.div 1 (a ^ n), an F64\" | False -> Int.powGo a n),",
-      "  powGo = fn a n -> case n == 0 of True -> 1 | False -> (case Int.mod n 2 == 0 of True -> Int.sq (Int.powGo a (n / 2)) | False -> a * Int.powGo a (n - 1))",
+      "  powGo = fn a n -> case n == 0 of True -> 1 | False -> (case Int.mod n 2 == 0 of True -> Int.sq (Int.powGo a (n / 2)) | False -> a * Int.powGo a (n - 1)),",
+      "  foldRange = fn f z lo hi -> case lo < hi of True -> Int.foldRange f (f z lo) (lo + 1) hi | False -> z,",
+      "  fold = fn f z n -> Int.foldRange f z 0 n,",
+      "  times = fn n f z -> case n > 0 of True -> Int.times (n - 1) f (f z) | False -> z,",
+      "  forRange = fn lo hi f -> Int.foldRange (fn u i -> f i) Unit lo hi",
       "}.",
       -- ---- Vector operators: + - are elementwise (both operands consumed,
       -- one fresh column), * is the dot product; k * v scales.  The

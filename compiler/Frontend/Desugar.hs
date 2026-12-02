@@ -20,7 +20,7 @@ import Frontend.Syntax
     ( STop(TBind, TType, TShape),
       SGuard(..),
       SPat(..),
-      SStmt(SBindPat, SBind),
+      SStmt(SBindPat, SBind, SUnit),
       Seg(SegExpr, SegStr),
       SExpr(..),
       Ty(TCon) )
@@ -142,6 +142,7 @@ collectShapes tops = M.fromList [(fs, shapeIdFor fs) | fs <- allShapes]
       SBlock ss e -> concatMap stmtShapes ss ++ exprShapes e
       SCase s as -> exprShapes s ++ concatMap (\(p, e) -> patShapes p ++ exprShapes e) as
       SBin _ a b -> exprShapes a ++ exprShapes b
+      SUnary _ a -> exprShapes a
       SProj e _ -> exprShapes e
       SUpd m as -> exprShapes m ++ concatMap (exprShapes . snd) as
       STup es -> concatMap exprShapes es
@@ -150,6 +151,7 @@ collectShapes tops = M.fromList [(fs, shapeIdFor fs) | fs <- allShapes]
       _ -> []
     stmtShapes (SBind _ _ x) = exprShapes x
     stmtShapes (SBindPat p x) = patShapes p ++ exprShapes x
+    stmtShapes (SUnit x) = exprShapes x
 
 -- ---- first-class paths (docs/2026-08-27-PATHS.md) --------------------------------
 --
@@ -214,6 +216,10 @@ dExpr = \case
         k <- go rest
         body <- matchPat (CVar s) p k (CErr ("let pattern: no match; pattern was " ++ show p))
         pure (CLet s rhs' body)
+      go (SUnit rhs : rest) = do
+        rhs' <- dExpr rhs
+        u <- fresh "seq"
+        CLet u rhs' <$> go rest
   SCase scrut arms -> do
     s <- fresh "scrut"
     sc' <- dExpr scrut
@@ -242,6 +248,8 @@ dExpr = \case
     a' <- dExpr a
     b' <- dExpr b
     pure (CApp (CApp (CVar op) a') b')
+  SUnary "-" a -> dExpr (SBin "-" (SInt 0) a)
+  SUnary op a -> CApp (CVar op) <$> dExpr a
   SProj e path -> do
     e' <- dExpr e
     foldM projField e' path

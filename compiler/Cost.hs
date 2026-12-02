@@ -1091,6 +1091,7 @@ toCost coefs fn ren = go
       SApp (SVar "alloc") (SVar v) -> CA <$> param v
       SBin "+" a b -> (\x y -> CAdd [x, y]) <$> go a <*> go b
       SBin "-" a b -> (\x y -> CAdd [x, CMul [CN (-1), y]]) <$> go a <*> go b
+      SUnary "-" a -> (\x -> CMul [CN (-1), x]) <$> go a
       SBin "*" a b -> (\x y -> CMul [x, y]) <$> go a <*> go b
       SApp (SApp (SVar "max") a) b -> (\x y -> CMax [x, y]) <$> go a <*> go b
       e -> Left [fn ++ ": the bound uses `" ++ take 40 (show e) ++ "`; a bound is built from integers, parameters, len p, work p, alloc p, +, -, * and max"]

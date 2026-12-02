@@ -103,6 +103,7 @@ collectShapes tops = M.fromList (zip allShapes [100 ..])
       SBlock ss e -> concatMap stmtShapes ss ++ exprShapes e
       SCase s as -> exprShapes s ++ concatMap (\(p, e) -> patShapes p ++ exprShapes e) as
       SBin _ a b -> exprShapes a ++ exprShapes b
+      SUnary _ a -> exprShapes a
       SProj e _ -> exprShapes e
       SUpd m as -> exprShapes m ++ concatMap (exprShapes . snd) as
       STup es -> concatMap exprShapes es
@@ -111,6 +112,7 @@ collectShapes tops = M.fromList (zip allShapes [100 ..])
       _ -> []
     stmtShapes (SBind _ _ x) = exprShapes x
     stmtShapes (SBindPat p x) = patShapes p ++ exprShapes x
+    stmtShapes (SUnit x) = exprShapes x
 
 
 -- ---- module splicing (Mod.hs): binder-aware rename + alias qualify ---------

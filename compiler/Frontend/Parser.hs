@@ -37,7 +37,7 @@ import Frontend.Syntax
            TAlias, TRefine),
       SGuard(..),
       SPat(..),
-      SStmt(SBindPat, SBind),
+      SStmt(SBindPat, SBind, SUnit),
       Seg(SegStr, SegExpr),
       SExpr(..) )
 import GHC.Float ( castDoubleToWord64, castFloatToWord32 )
@@ -95,7 +95,7 @@ expr = lamE <|> opExpr
       keyword "fn" -- word-boundary: `fnv1a ...` is an application, not a lambda
       ps <- some lamParam
       _ <- symbol "->"
-      SLam ps <$> block -- bindings allowed, same block form as arms
+      SLam ps <$> bindBlock -- open right edge: binding stmts only; wrap in (...) for bare Unit stmts
 
 -- a lambda parameter: a name, or `_` for one the body ignores. `_` becomes a
 -- fresh name ('$' cannot occur in a source name, so the body cannot refer to it)
@@ -154,7 +154,7 @@ opExpr = dollarChain
           SBin "-" <$ try (lexeme (char '-' <* notFollowedBy (char '>')))
         ]
 
-    mulLayer = chainl1' powLayer mulOp
+    mulLayer = chainl1' unaryLayer mulOp
     mulOp =
       choice
         [ SBin "*" <$ symbol "*",
@@ -162,10 +162,17 @@ opExpr = dollarChain
           SBin "%" <$ symbol "%"
         ]
 
+    -- Unary prefix `-` (looser than `^` and application, tighter than `*`/`/`):
+    -- tight negative literals (`-1`, `-2.5`, `-4611686018427387904`) still
+    -- parse via `negLit` in `term` for backward compatibility (`f -1`, minInt).
+    unaryLayer =
+      (try (lexeme (char '-' <* notFollowedBy (char '>' <|> digitChar))) *> (SUnary "-" <$> unaryLayer))
+        <|> powLayer
+
     -- `^` binds tighter than * / % and is RIGHT-associative: 2 ^ 3 ^ 2 = 2 ^ 9
     powLayer = do
       a <- bangLayer
-      option a (symbol "^" *> (SBin "^" a <$> powLayer))
+      option a (symbol "^" *> (SBin "^" a <$> unaryLayer))
 
     bangLayer = chainl1' btLayer bangOp
     bangOp = SBin "!" <$ try (lexeme (char '!' <* notFollowedBy (char '=')))
@@ -264,9 +271,26 @@ varOrProj = try $ do
 
 parensOrTuple :: P SExpr
 parensOrTuple = parens $ do
-  e <- expr
-  es <- many (symbol "," *> expr)
-  pure $ if null es then e else STup (e : es)
+  (stmts, e) <- parensItems
+  if null stmts
+    then do
+      es <- many (symbol "," *> expr)
+      pure $ if null es then e else STup (e : es)
+    else do
+      grouped <- either fail pure (localClauses stmts)
+      pure $ if null grouped then e else SBlock grouped e
+  where
+    parensItems =
+      (do st <- nameStmt <|> patStmt; (rest, fin) <- blockItems; pure (st : rest, fin))
+        <|> do
+          o <- getOffset
+          e <- expr
+          semi <- optional (symbol ";")
+          case semi of
+            Nothing -> pure ([], e)
+            Just _ -> do
+              (rest, fin) <- blockItems
+              pure (Right (SUnit (SMark o e)) : rest, fin)
 
 listLit :: P SExpr
 listLit = SList <$> brackets (expr `sepBy` symbol ",")
@@ -300,7 +324,7 @@ ifE = do
   a <- block
   _ <- keyword "else"
   o2 <- getOffset
-  b <- block
+  b <- bindBlock
   pure (SCase c [(PCon "True" [], SMark o1 a), (PCon "False" [], SMark o2 b)])
 
 caseE :: P SExpr
@@ -311,12 +335,10 @@ caseE = do
   arms <- arm `sepBy1` pipeSep
   pure (SCase scrut arms)
   where
-    -- arm bodies take the BLOCK form: bindings then a final
-    -- expression, exactly like a clause body.  The block is
-    -- self-delimiting (every stmt ends in ';' behind a try), so the
-    -- arm still stops cleanly at '|' or the clause terminator --
-    -- the doX/doX2 helper-splitting idiom is retired.
-    arm = do p <- pattern'; _ <- symbol "->"; o <- getOffset; b <- block; pure (p, SMark o b)
+    -- arm bodies take the open-right-edge block form (bindings then a final
+    -- expression) so `_ = case ... of ... -> e;` never steals the outer ';'.
+    -- Wrap an arm body in `(...)` to use bare Unit statements inside it.
+    arm = do p <- pattern'; _ <- symbol "->"; o <- getOffset; b <- bindBlock; pure (p, SMark o b)
 
 -- the expression inside `{...}`.  A failure here is reported AT ITS
 -- OWN POSITION: the statement around the string sits behind a `try`,
@@ -662,6 +684,7 @@ signature = do
                     SVar v | Just j <- lookup v earlier -> SVar ("$arg" ++ show j ++ "." ++ v)
                     SVar _ -> e
                     SBin op a b -> SBin op (go a) (go b)
+                    SUnary op a -> SUnary op (go a)
                     SApp f a -> SApp (go f) (go a)
                     _ -> e
       where
@@ -826,30 +849,56 @@ guardItem =
   try (GPat <$> pattern' <* symbol "<-" <*> expr)
     <|> (GBool <$> expr)
 
+-- Delimited block (clause body, Sol statement, `then` branch, `(...)`): allows
+-- binding statements (`x = e;`, `p = e;`) AND bare `Unit` statements (`e;`).
 block :: P SExpr
 block = do
-  stmts <- many (try stmt)
+  (stmts, e) <- blockItems
+  grouped <- either fail pure (localClauses stmts)
+  pure $ if null grouped then e else SBlock grouped e
+
+-- Open-right-edge block (`else`, `case` arm, `fn ->`): allows binding
+-- statements only, so `x = if c then a else b;` never steals the outer ';'.
+bindBlock :: P SExpr
+bindBlock = do
+  stmts <- many (nameStmt <|> patStmt)
   grouped <- either fail pure (localClauses stmts)
   e <- expr
   pure $ if null grouped then e else SBlock grouped e
-  where
-    stmt = try nameStmt <|> patStmt
-    nameStmt = do
-      n <- pName
-      ps <- many lowerName
-      g <- option [] (pipeSep *> guardItem `sepBy1` symbol ",")
-      eqSign
+
+blockItems :: P ([Either (String, [String], [SGuard], SExpr) SStmt], SExpr)
+blockItems =
+  (do st <- nameStmt <|> patStmt; (rest, fin) <- blockItems; pure (st : rest, fin))
+    <|> do
       o <- getOffset
       e <- expr
-      _ <- symbol ";"
-      pure (Left (n, ps, g, SMark o e))
-    patStmt = do
-      p <- pattern'
-      eqSign
-      o <- getOffset
-      e <- expr
-      _ <- symbol ";"
-      pure (Right (SBindPat p (SMark o e)))
+      semi <- optional (symbol ";")
+      case semi of
+        Nothing -> pure ([], e)
+        Just _ -> do
+          (rest, fin) <- blockItems
+          pure (Right (SUnit (SMark o e)) : rest, fin)
+
+nameStmt :: P (Either (String, [String], [SGuard], SExpr) SStmt)
+nameStmt = do
+  (n, ps, g) <- try $ do
+    n <- pName
+    ps <- many lowerName
+    g <- option [] (pipeSep *> guardItem `sepBy1` symbol ",")
+    eqSign
+    pure (n, ps, g)
+  o <- getOffset
+  e <- expr
+  _ <- symbol ";"
+  pure (Left (n, ps, g, SMark o e))
+
+patStmt :: P (Either (String, [String], [SGuard], SExpr) SStmt)
+patStmt = do
+  p <- try (pattern' <* eqSign)
+  o <- getOffset
+  e <- expr
+  _ <- symbol ";"
+  pure (Right (SBindPat p (SMark o e)))
 
 -- Local functions with guards (v1.0 decision 2, 27 Nov 2026): consecutive
 -- clauses of one local name form one function, as top-level clauses do.
