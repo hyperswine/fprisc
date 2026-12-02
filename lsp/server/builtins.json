@@ -2576,18 +2576,18 @@
   }
  },
  "F64.toInt": {
-  "sig": "F64.toInt : F64 -> Int",
+  "sig": "F64.toInt : F64 -> Option Int",
   "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)",
   "doc": "Convert floating point to tagged Int. Operates in F64 precision.",
   "profile": "both",
   "variants": {
    "fpr": {
-    "sig": "F64.toInt : F64 -> Int",
+    "sig": "F64.toInt : F64 -> Option Int",
     "doc": "Convert floating point to tagged Int. Operates in F64 precision.",
     "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)"
    },
    "sol": {
-    "sig": "F64.toInt : F64 -> Int",
+    "sig": "F64.toInt : F64 -> Option Int",
     "doc": "Convert floating point to tagged Int. Operates in F64 precision.",
     "section": "Sol builtins (sol-vm/Sol/Infer.hs)"
    }
@@ -2864,18 +2864,18 @@
   }
  },
  "F32.toInt": {
-  "sig": "F32.toInt : F32 -> Int",
+  "sig": "F32.toInt : F32 -> Option Int",
   "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)",
   "doc": "Convert floating point to tagged Int. Operates in F32 precision.",
   "profile": "both",
   "variants": {
    "fpr": {
-    "sig": "F32.toInt : F32 -> Int",
+    "sig": "F32.toInt : F32 -> Option Int",
     "doc": "Convert floating point to tagged Int. Operates in F32 precision.",
     "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)"
    },
    "sol": {
-    "sig": "F32.toInt : F32 -> Int",
+    "sig": "F32.toInt : F32 -> Option Int",
     "doc": "Convert floating point to tagged Int. Operates in F32 precision.",
     "section": "Sol builtins (sol-vm/Sol/Infer.hs)"
    }
@@ -8115,7 +8115,7 @@
    },
    "fpr": {
     "sig": "parseInt : String -> Int",
-    "doc": "decimal, a leading \"-\" allowed, stops at the first non-digit; no digits is 0.\nThe lenient parse; wireInt above is the checked one.  It also stops at a\ndigit that would carry the value past the Int (Int arithmetic traps on\noverflow, docs/2026-10-12-INT-OVERFLOW.md; it used to wrap, and this parse\nanswered -1 for \"9223372036854775807\"), so the most negative Int is the one\nvalue it cannot read: use wireInt or String.toInt for a checked parse.",
+    "doc": "The whole string is one decimal integer of any size: spaces, an optional\n\"-\", at least one digit, then spaces, tabs or line ends.  Anything else\nstops the program, as Sol's parseInt does\n(docs/2026-12-02-INT-EXACT-SURFACE.md; it used to stop reading at the first\nnon-digit and at the digit that would pass 2^62 - 1, and answer what it\nhad).  wireInt above and String.toInt answer a Result instead.",
     "section": "FP-RISC prelude (core/prelude.fpr)"
    }
   }
@@ -11937,32 +11937,6 @@
    "fpr": {
     "sig": "strMatchAt : unsafe String -> String -> Int -> Int -> Int -> Int",
     "doc": "how many of p's characters match s's from i on (lp: all of them); an Int,\nso no Bool crosses the call",
-    "section": "FP-RISC prelude (core/prelude.fpr)"
-   }
-  }
- },
- "parseDigits": {
-  "sig": "parseDigits : unsafe String -> Int -> Int -> Int -> Int",
-  "section": "FP-RISC prelude (core/prelude.fpr)",
-  "doc": "Definition in FP-RISC prelude (core/prelude.fpr):\n\n```\nparseDigits s i acc hi = case i >= strlen s of\n    True -> acc\n  | False -> parseDigit s i acc (charAt s i) hi.\n```",
-  "profile": "fpr",
-  "variants": {
-   "fpr": {
-    "sig": "parseDigits : unsafe String -> Int -> Int -> Int -> Int",
-    "doc": "Definition in FP-RISC prelude (core/prelude.fpr):\n\n```\nparseDigits s i acc hi = case i >= strlen s of\n    True -> acc\n  | False -> parseDigit s i acc (charAt s i) hi.\n```",
-    "section": "FP-RISC prelude (core/prelude.fpr)"
-   }
-  }
- },
- "parseDigit": {
-  "sig": "parseDigit : unsafe String -> Int -> Int -> Int -> Int -> Int",
-  "section": "FP-RISC prelude (core/prelude.fpr)",
-  "doc": "Definition in FP-RISC prelude (core/prelude.fpr):\n\n```\nparseDigit s i acc c hi = case c >= 48 and c <= 57 and acc <= (hi - (c - 48)) / 10 of\n    True -> parseDigits s (i + 1) (acc * 10 + (c - 48)) hi\n  | False -> acc.\n```",
-  "profile": "fpr",
-  "variants": {
-   "fpr": {
-    "sig": "parseDigit : unsafe String -> Int -> Int -> Int -> Int -> Int",
-    "doc": "Definition in FP-RISC prelude (core/prelude.fpr):\n\n```\nparseDigit s i acc c hi = case c >= 48 and c <= 57 and acc <= (hi - (c - 48)) / 10 of\n    True -> parseDigits s (i + 1) (acc * 10 + (c - 48)) hi\n  | False -> acc.\n```",
     "section": "FP-RISC prelude (core/prelude.fpr)"
    }
   }

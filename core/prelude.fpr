@@ -208,32 +208,39 @@ strIndexOf p s = strIndexFrom p s 0.
 # had).  wireInt above and String.toInt answer a Result instead.
 parseInt : String -> Int .
 parseInt s = parseSigned s (parseSpaces s 0).
+# private: a helper of parseInt
 parseSpaces : unsafe String -> Int -> Int .
 parseSpaces s i = case i < strlen s and charAt s i == 32 of
     True -> parseSpaces s (i + 1)
   | False -> i.
+# private: a helper of parseInt
 parseSigned : String -> Int -> Int .
 parseSigned s i = case i < strlen s and charAt s i == 45 of
     True -> 0 - parseFirst s (i + 1)
   | False -> parseFirst s i.
+# private: a helper of parseInt
 parseFirst : String -> Int -> Int .
 parseFirst s i = case i < strlen s and charAt s i >= 48 and charAt s i <= 57 of
     True -> parseDigits s i 0
   | False -> parseBad s.
+# private: a helper of parseInt
 parseDigits : unsafe String -> Int -> Int -> Int .
 parseDigits s i acc = case i >= strlen s of
     True -> acc
   | False -> parseDigit s i acc (charAt s i).
+# private: a helper of parseInt
 parseDigit : unsafe String -> Int -> Int -> Int -> Int .
 parseDigit s i acc c = case c >= 48 and c <= 57 of
     True -> parseDigits s (i + 1) (acc * 10 + (c - 48))
   | False -> parseRest s i acc.
+# private: a helper of parseInt
 parseRest : unsafe String -> Int -> Int -> Int .
 parseRest s i acc = case i >= strlen s of
     True -> acc
   | False -> (case charAt s i == 32 or charAt s i == 9 or charAt s i == 10 or charAt s i == 13 of
       True -> parseRest s (i + 1) acc
     | False -> parseBad s).
+# private: a helper of parseInt
 parseBad : String -> Int .
 parseBad s = error (strcat "parseInt: not an integer: " (strcat (chr 34) (strcat s (chr 34)))).
 

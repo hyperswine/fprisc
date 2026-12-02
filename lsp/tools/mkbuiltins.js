@@ -219,7 +219,9 @@ function readPrelude(text) {
 // FP-RISC's core/prelude.fpr (the typed stdlib layered over the prims). Both
 // are ordinary surface syntax, so one reader serves them: a `name : TYPE .`
 // line is the signature, a `name args = body.` line the definition, and the
-// `#` comment block above a declaration is its doc.
+// `#` comment block above a declaration is its doc. A comment block that
+// starts `private:` marks a helper of the definitions near it: it is left
+// out of the editor's list.
 function readDecls(lines, section) {
   const out = new Map();
   let comment = [];
@@ -233,6 +235,7 @@ function readDecls(lines, section) {
     const sig = line.match(/^([A-Za-z_][\w.']*)\s*:\s*(.+?)\s*\.?$/);
     if (sig && !/^(case|of|fn)$/.test(sig[1])) {
       const e = out.get(sig[1]) || { name: sig[1], doc: '', section };
+      if (comment.length && /^private:/.test(comment[0])) e.private = true;
       e.sig = `${sig[1]} : ${sig[2].replace(/\s*\.$/, '')}`;
       if (!e.doc && comment.length) e.doc = comment.join('\n');
       out.set(sig[1], e);
@@ -340,8 +343,9 @@ const preamble = fs.readFileSync(path.join(root, 'sol-vm/Sol/Preamble.hs'), 'utf
 const prose = docProse([path.join(root, 'docs/archive'), path.join(root, 'docs')]);
 
 const entries = {};
+const privateNames = new Set();
 function put(e, profile, section) {
-  if (e.name.startsWith('$')) return;
+  if (e.name.startsWith('$') || e.private || privateNames.has(e.name)) return;
   const p = prose.get(e.name);
   const authored = describe(e.name, profile);
   const sourceDoc = e.source ? `Definition in ${section}:\n\n\`\`\`\n${clip(e.source)}\n\`\`\`` : '';
@@ -366,6 +370,7 @@ for (const e of readDecls(preambleLines(preamble), 'Sol prelude (sol-vm/Sol/Prea
 }
 try {
   const fprPrelude = fs.readFileSync(path.join(root, 'core/prelude.fpr'), 'utf8').split(/\r?\n/);
+  for (const e of readDecls(fprPrelude, 'FP-RISC prelude (core/prelude.fpr)')) if (e.private) privateNames.add(e.name);
   for (const e of readPrelude(fprPrelude.map(line => JSON.stringify(line)).join('\n'))) put(e, 'fpr', 'FP-RISC prelude (core/prelude.fpr)');
   for (const e of readDecls(fprPrelude, 'FP-RISC prelude (core/prelude.fpr)')) put(e, 'fpr', e.section);
 } catch (err) { throw new Error(`Cannot generate FP-RISC prelude reference: ${err.message}`); }
