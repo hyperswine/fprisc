@@ -44,7 +44,7 @@ import Infer.Session (CheckedDefinitions)
 import Mono (specializeFunctions)
 import Numeric (showHex)
 import Compiler.Compile.Support (impureViewPrimitives)
-import Effects (checkEffects, effectDiagnostics, formatRequirementsReport, lowerCoeffects)
+import Effects (EffectResult, checkEffects, effectDiagnostics, formatEffectsReport, formatPlanReport, formatRequirementsReport, lowerCoeffects)
 import Precond (applyPreconds, expandRefined, preInts, preTable, refinedErrors, refinedTable, refusals, validatePre, validatePreUses)
 import Safety (checkSafety, safetyDiagnostics, safetySuggestions, trustedLibraryChecker)
 import Sol.Bytecode
@@ -133,13 +133,21 @@ editorArguments = go False []
       | "--" `isPrefixOf` arg = go enabled (arg:flags) rest
       | otherwise = (enabled,reverse flags ++ (arg:rest),arg)
 
+data SolMode = ModeRun | ModeAsm | ModeRequirements | ModeEffects | ModePlan | ModeCheck deriving (Eq)
+
 runFileWith :: Editor.Report -> Bool -> [String] -> IO ()
 runFileWith report editor as = do
   configured <- maybe "guarded" id <$> lookupEnv "SOL_RETRY_POLICY"
-  (dumpAsm, showReqs, retryPolicy, path, scriptArgs) <- case parseRetryPolicy configured >>= \policy -> parseSolArgs False False policy as of
+  (mode, retryPolicy, path, scriptArgs) <- case parseRetryPolicy configured >>= \policy -> parseSolArgs ModeRun policy as of
     Right options -> pure options
-    Left why -> diagnostic why >> exitFailure >> pure (False, False, GuardedRetry, "", [])
-  when showReqs $ runRequirements report path
+    Left why -> diagnostic why >> exitFailure >> pure (ModeRun, GuardedRetry, "", [])
+  case mode of
+    ModeRequirements -> runEffectInspection report path formatRequirementsReport
+    ModeEffects -> runEffectInspection report path formatEffectsReport
+    ModePlan -> runEffectInspection report path (\p r ts -> formatPlanReport p immediateMarker r ts)
+    _ -> pure ()
+  let dumpAsm = mode == ModeAsm
+      checkOnly = mode == ModeCheck
   prepared <- phase "startup" $ do
     src <- phase "source" (readFile path >>= evaluate . force)
     Editor.source report path src
@@ -165,6 +173,9 @@ runFileWith report editor as = do
       ptops <- phase "prelude-parse" preludeTops
       compilePrepared path src ptops utops expanded trusted
   when editor exitSuccess
+  when checkOnly $ do
+    putStrLn ("sol --check: " ++ path ++ " OK")
+    exitSuccess
   let Prepared cons shapes prog bprog runList _ = prepared
   -- user constructors only (the builtins have their own spellings in render),
   -- by their BASE name: `L.O.Some` prints as `Some`
@@ -217,8 +228,8 @@ endLinksOnAbort act = act `catch` \(e :: SomeException) -> do
     _ -> Serial.endAllLinks
   throwIO e
 
-runRequirements :: Editor.Report -> FilePath -> IO ()
-runRequirements report path = do
+runEffectInspection :: Editor.Report -> FilePath -> (FilePath -> EffectResult -> [STop] -> String) -> IO ()
+runEffectInspection report path formatter = do
   src <- readFile path >>= evaluate . force
   utops <- do
     parsed <- parseCachedSource path src
@@ -239,28 +250,34 @@ runRequirements report path = do
       (_, ptopsExp) = expandRefined refined <$> expandStructs sigs ptopsAll
       (_, topsExp) = expandRefined refined <$> expandStructs sigs utopsXP
       effRes = checkEffects solImpurePrimitives (map evalForSafety (ptopsExp ++ topsExp))
-  putStr (formatRequirementsReport path effRes topsExp)
+  putStr (formatter path effRes topsExp)
   if null (effectDiagnostics effRes) then exitSuccess else exitFailure
 
-parseSolArgs :: Bool -> Bool -> RetryPolicy -> [String] -> Either String (Bool, Bool, RetryPolicy, FilePath, [String])
-parseSolArgs asm reqs policy ("--asm":rest) = parseSolArgs True reqs policy rest
-parseSolArgs asm _ policy ("--requirements":rest) = parseSolArgs asm True policy rest
-parseSolArgs asm reqs policy ("--":path:rest) = Right (asm,reqs,policy,path,rest)
-parseSolArgs asm reqs _ (flag:rest) | "--retry-policy=" `isPrefixOf` flag =
-  parseRetryPolicy (drop (length "--retry-policy=") flag) >>= \policy -> parseSolArgs asm reqs policy rest
-parseSolArgs asm reqs policy (path:rest)
-  | not ("-" `isPrefixOf` path) = Right (asm,reqs,policy,path,rest)
+parseSolArgs :: SolMode -> RetryPolicy -> [String] -> Either String (SolMode, RetryPolicy, FilePath, [String])
+parseSolArgs _ policy ("--asm":rest) = parseSolArgs ModeAsm policy rest
+parseSolArgs _ policy ("--requirements":rest) = parseSolArgs ModeRequirements policy rest
+parseSolArgs _ policy ("--effects":rest) = parseSolArgs ModeEffects policy rest
+parseSolArgs _ policy ("--plan":rest) = parseSolArgs ModePlan policy rest
+parseSolArgs _ policy ("--check":rest) = parseSolArgs ModeCheck policy rest
+parseSolArgs mode policy ("--":path:rest) = Right (mode,policy,path,rest)
+parseSolArgs mode _ (flag:rest) | "--retry-policy=" `isPrefixOf` flag =
+  parseRetryPolicy (drop (length "--retry-policy=") flag) >>= \policy -> parseSolArgs mode policy rest
+parseSolArgs mode policy (path:rest)
+  | not ("-" `isPrefixOf` path) = Right (mode,policy,path,rest)
   | otherwise = Left ("unknown Sol option " ++ path ++ "; " ++ solUsage)
-parseSolArgs _ _ _ _ = Left solUsage
+parseSolArgs _ _ _ = Left solUsage
 
 solUsage :: String
-solUsage = "usage: sol [--asm] [--requirements] [--retry-policy=guarded|legacy] <script.sol> [args] | -e <expr> [args] | --repl [args]"
+solUsage = "usage: sol [--asm] [--requirements] [--effects] [--plan] [--check] [--retry-policy=guarded|legacy] <script.sol> [args] | -e <expr> [args] | --repl [args]"
 
 solHelp :: String
 solHelp = unlines
   [ solUsage
   , "       sol --help | --version | state | recover"
   , "--requirements: inspect declared coeffects, effects, and static contracts without running."
+  , "--effects: inspect declared effects, handler coverage, and effectful contracts without running."
+  , "--plan: inspect stages, transaction boundaries, providers, handlers, and performs without running."
+  , "--check: run full static checking (effects, preconditions, types, safety, linearity) without running."
   , "Script arguments follow the script, without shell interpretation."
   , "-e / --eval <expr>: evaluate a Sol expression or snippet in one transaction."
   , "--repl: interactive session; one command, one transaction (Ctrl-D exits)."

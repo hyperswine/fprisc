@@ -984,5 +984,74 @@ main = do
   expect ("native specialized binary runs: " ++ out34r ++ err34r) (ec34r == ExitSuccess)
   expect ("native specialized output == 41400, got: " ++ show out34r) ("41400" `isInfixOf` out34r)
 
+  -- 35. Milestone 6 Slice 1: `sol --effects`, `sol --plan`, and `sol --check` without executing side effects
+  writeFile
+    (tmpDir </> "sol_m6_inspect.sol")
+    ( unlines
+        [ "coeffect Ws : String.",
+          "effect Build { run : Int -> Int }.",
+          "effect Warn { emit : String -> Unit }.",
+          "mkWs _ = { acquire = fn _ -> Ok \"/tmp/ws\", release = fn _ -> Ok Unit }.",
+          "step : Int -> Int | coeffect Ws | effect Build, Warn.",
+          "step x =",
+          "  _ = get Ws;",
+          "  if x > 0 then (perform Warn.emit \"pos\"; perform Build.run x) else 0.",
+          ">! stage \"Preflight\" {",
+          "    print \"SHOULD_NOT_EXECUTE\";",
+          "    0",
+          "  }.",
+          "> stage \"Build\" {",
+          "    with managed (mkWs Unit) as Ws in {",
+          "      handle",
+          "          Build.run n -> n + 1",
+          "        | Warn.emit _ -> exit (0 - 1)",
+          "      in {",
+          "        step 5",
+          "      }",
+          "    }",
+          "  }."
+        ]
+    )
+  (ec35e, out35e, err35e) <- readProcessWithExitCode "./fpr" ["sol", "--effects", tmpDir </> "sol_m6_inspect.sol"] ""
+  expect ("sol --effects exits 0: " ++ out35e ++ err35e) (ec35e == ExitSuccess)
+  expect
+    ("sol --effects reports handled/exiting effects and contracts without running, got: " ++ show out35e)
+    ( "Effects for" `isInfixOf` out35e
+        && "Build { run : Int -> Int }  [handled]" `isInfixOf` out35e
+        && "Warn { emit : String -> Unit }  [handled]  [exiting]" `isInfixOf` out35e
+        && "step | effect Build, Warn" `isInfixOf` out35e
+        && "Static check: OK" `isInfixOf` out35e
+        && not ("SHOULD_NOT_EXECUTE" `isInfixOf` out35e)
+    )
+  (ec35p, out35p, err35p) <- readProcessWithExitCode "./fpr" ["sol", "--plan", tmpDir </> "sol_m6_inspect.sol"] ""
+  expect ("sol --plan exits 0: " ++ out35p ++ err35p) (ec35p == ExitSuccess)
+  expect
+    ("sol --plan reports immediate/transactional statements, stages, providers, handlers, and branches, got: " ++ show out35p)
+    ( "Statement 1 [immediate >!]" `isInfixOf` out35p
+        && "Stage: Preflight" `isInfixOf` out35p
+        && "Statement 2 [transactional >]" `isInfixOf` out35p
+        && "Stage: Build" `isInfixOf` out35p
+        && "Provide [managed]: Ws" `isInfixOf` out35p
+        && "Handle: Build, Warn" `isInfixOf` out35p
+        && "Conditional (2 branches)" `isInfixOf` out35p
+        && "Perform: Warn.emit" `isInfixOf` out35p
+        && "Perform: Build.run" `isInfixOf` out35p
+        && not ("SHOULD_NOT_EXECUTE" `isInfixOf` out35p)
+    )
+  (ec35c, out35c, err35c) <- readProcessWithExitCode "./fpr" ["sol", "--check", tmpDir </> "sol_m6_inspect.sol"] ""
+  expect ("sol --check exits 0 without running: " ++ out35c ++ err35c) (ec35c == ExitSuccess)
+  expect ("sol --check prints OK and skips execution, got: " ++ show out35c) ("OK" `isInfixOf` out35c && not ("SHOULD_NOT_EXECUTE" `isInfixOf` out35c))
+
+  writeFile
+    (tmpDir </> "sol_m6_check_bad.sol")
+    ( unlines
+        [ "addOne : Int -> Int.",
+          "addOne x = x + \"bad\".",
+          "> addOne 1."
+        ]
+    )
+  (ec35cb, out35cb, err35cb) <- readProcessWithExitCode "./fpr" ["sol", "--check", tmpDir </> "sol_m6_check_bad.sol"] ""
+  expect ("sol --check rejects type error: " ++ out35cb ++ err35cb) (ec35cb /= ExitSuccess)
+
   removeDirectoryRecursive tmpDir
-  putStrLn "EffectsCheck: all 34 test groups passed!"
+  putStrLn "EffectsCheck: all 35 test groups passed!"

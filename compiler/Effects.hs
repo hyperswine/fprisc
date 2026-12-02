@@ -41,6 +41,8 @@ module Effects
     lowerCoeffects,
     lowerEffects,
     formatRequirementsReport,
+    formatEffectsReport,
+    formatPlanReport,
     effectContracts,
     hofEffectSigs,
     declaredCoeffects,
@@ -1536,6 +1538,185 @@ formatRequirementsReport path res tops =
       SBind _ _ e -> exprStages e
       SBindPat _ e -> exprStages e
       SUnit e -> exprStages e
+
+--------------------------------------------------------------------------------
+-- Effect summary (`sol --effects`) and execution plan (`sol --plan`)
+--------------------------------------------------------------------------------
+
+formatEffectsReport :: FilePath -> EffectResult -> [STop] -> String
+formatEffectsReport path res tops =
+  unlines $
+    ["Effects for " ++ path ++ ":"]
+      ++ effSection
+      ++ fnSection
+      ++ statusSection
+  where
+    effs = M.toList (effectDeclaredEffects res)
+    exiting = effectExitingEffects res
+    handledAtTop = S.fromList (concatMap topHandles tops)
+    effSection =
+      if null effs
+        then ["  Declared effects: (none)"]
+        else
+          "  Declared effects:"
+            : [ "    - "
+                  ++ displayName n
+                  ++ " { "
+                  ++ intercalate ", " [op ++ " : " ++ renderTy t | (op, t) <- ops]
+                  ++ " }"
+                  ++ (if S.member n handledAtTop then "  [handled]" else "")
+                  ++ (if S.member n exiting then "  [exiting]" else "")
+                | (n, ops) <- effs
+              ]
+    contracts = effectContractsMap res
+    hofs = effectHofMap res
+    effFns =
+      sort
+        [ fn
+          | fn <- nub (M.keys contracts ++ M.keys hofs),
+            let cs = maybe S.empty ecEffects (M.lookup fn contracts),
+            let vs = maybe S.empty hofEffectVars (M.lookup fn hofs),
+            let ps = maybe M.empty hofParamEffects (M.lookup fn hofs),
+            not (S.null cs) || not (S.null vs) || not (M.null ps)
+        ]
+    fnSection =
+      if null effFns
+        then ["  Effectful functions: (none)"]
+        else
+          "  Effectful functions:"
+            : [ "    - " ++ displayName fn ++ " | effect " ++ intercalate ", " (effList fn)
+                | fn <- effFns
+              ]
+    effList fn =
+      let cs = maybe [] (map displayName . sort . S.toList . ecEffects) (M.lookup fn contracts)
+          vs = maybe [] (sort . S.toList . hofEffectVars) (M.lookup fn hofs)
+       in cs ++ vs
+    statusSection =
+      case effectDiagnostics res of
+        [] -> ["Static check: OK"]
+        ds -> "Static check: FAILED" : ["  * " ++ diagnosticBody d | d <- ds]
+    topHandles = \case
+      TBind _ _ gs b -> concatMap guardHandles gs ++ exprHandles b
+      TEval e -> exprHandles e
+      _ -> []
+    guardHandles = \case
+      GBool e -> exprHandles e
+      GPat _ e -> exprHandles e
+    exprHandles = \case
+      SMark _ e -> exprHandles e
+      SHandle arms b -> map shEffect arms ++ concatMap (exprHandles . shBody) arms ++ exprHandles b
+      SWith _ p _ b -> exprHandles p ++ exprHandles b
+      SPerform _ _ _ as -> concatMap exprHandles as
+      SExit e -> exprHandles e
+      SStage l b -> exprHandles l ++ exprHandles b
+      SApp a b -> exprHandles a ++ exprHandles b
+      SLam _ e -> exprHandles e
+      SBlock ss e -> concatMap stmtHandles ss ++ exprHandles e
+      SCase x arms -> exprHandles x ++ concatMap (exprHandles . snd) arms
+      SBin _ a b -> exprHandles a ++ exprHandles b
+      SUnary _ a -> exprHandles a
+      SProj e _ -> exprHandles e
+      SRec fs -> concatMap (exprHandles . snd) fs
+      SUpd m as -> exprHandles m ++ concatMap (exprHandles . snd) as
+      STup es -> concatMap exprHandles es
+      SList es -> concatMap exprHandles es
+      SStrI segs -> concat [exprHandles e | SegExpr e <- segs]
+      _ -> []
+    stmtHandles = \case
+      SBind _ _ e -> exprHandles e
+      SBindPat _ e -> exprHandles e
+      SUnit e -> exprHandles e
+
+data PlanNode
+  = PlanStep String [PlanNode]
+  | PlanLeaf String
+  deriving (Eq, Show)
+
+formatPlanReport :: FilePath -> Name -> EffectResult -> [STop] -> String
+formatPlanReport path immMarker res tops =
+  unlines $
+    ["Execution plan for " ++ path ++ ":"]
+      ++ entryLines
+      ++ statusSection
+  where
+    fnBodies :: M.Map Name [SExpr]
+    fnBodies = M.fromListWith (++) [(fn, [b]) | TBind fn _ _ b <- tops]
+    evalEntries = [(i, e) | (i, TEval e) <- zip [1 :: Int ..] [t | t@(TEval _) <- tops]]
+    hasMain = any (\case TBind "main" [] _ _ -> True; _ -> False) tops
+    entryNodes
+      | not (null evalEntries) =
+          [ let (isImm, body) = unwrapImm e
+                modeTag = if isImm then "[immediate >!]" else "[transactional >]"
+                kids = planExpr S.empty body
+             in PlanStep ("Statement " ++ show i ++ " " ++ modeTag) (if null kids then [PlanLeaf "(pure / no stages or effects)"] else kids)
+            | (i, e) <- evalEntries
+          ]
+      | hasMain =
+          let kids = concatMap (planExpr S.empty) (M.findWithDefault [] "main" fnBodies)
+           in [PlanStep "Entry main [transactional]" (if null kids then [PlanLeaf "(pure / no stages or effects)"] else kids)]
+      | otherwise = [PlanLeaf "(no top-level statements or main)"]
+    unwrapImm = \case
+      SBlock (SBind m [] _ : rest) fin | m == immMarker -> (True, if null rest then fin else SBlock rest fin)
+      SMark _ e -> unwrapImm e
+      e -> (False, e)
+    entryLines = concatMap (renderNode "  ") entryNodes
+    renderNode indent = \case
+      PlanLeaf s -> [indent ++ "- " ++ s]
+      PlanStep s kids -> (indent ++ "- " ++ s) : concatMap (renderNode (indent ++ "  ")) kids
+    stageLabel = \case
+      SMark _ e -> stageLabel e
+      SStrI [SegStr s] -> s
+      _ -> "<dynamic>"
+    planExpr :: S.Set Name -> SExpr -> [PlanNode]
+    planExpr seen = \case
+      SMark _ e -> planExpr seen e
+      SStage l b ->
+        [PlanStep ("Stage: " ++ stageLabel l) (planExpr seen l ++ planExpr seen b)]
+      SWith managed p c b ->
+        let kind = if managed then "managed" else "immutable"
+         in [PlanStep ("Provide [" ++ kind ++ "]: " ++ displayName c) (planExpr seen p ++ planExpr seen b)]
+      SHandle arms b ->
+        let effNames = intercalate ", " (map displayName (nub (map shEffect arms)))
+            armNodes = concatMap (planExpr seen . shBody) arms
+            bodyNodes = planExpr seen b
+         in [PlanStep ("Handle: " ++ effNames) (bodyNodes ++ armNodes)]
+      SPerform isFwd eff op args ->
+        let verb = if isFwd then "Forward" else "Perform"
+         in concatMap (planExpr seen) args ++ [PlanLeaf (verb ++ ": " ++ displayName eff ++ "." ++ op)]
+      SExit e -> planExpr seen e ++ [PlanLeaf "Exit handler"]
+      SVar fn
+        | S.notMember fn seen, Just bs <- M.lookup fn fnBodies ->
+            concatMap (planExpr (S.insert fn seen)) bs
+      SApp a b -> planExpr seen a ++ planExpr seen b
+      SLam _ b -> planExpr seen b
+      SBlock ss fin -> concatMap (planStmt seen) ss ++ planExpr seen fin
+      SCase x arms ->
+        let scrutNodes = planExpr seen x
+            armNodes = [planExpr seen e | (_, e) <- arms]
+            interesting = any (not . null) armNodes
+         in scrutNodes
+              ++ [ PlanStep
+                     ("Conditional (" ++ show (length arms) ++ " branches)")
+                     [PlanStep ("Branch " ++ show idx) ns | (idx, ns) <- zip [1 :: Int ..] armNodes, not (null ns)]
+                   | interesting
+                 ]
+      SBin _ a b -> planExpr seen a ++ planExpr seen b
+      SUnary _ a -> planExpr seen a
+      SProj e _ -> planExpr seen e
+      SRec fs -> concatMap (planExpr seen . snd) fs
+      SUpd m as -> planExpr seen m ++ concatMap (planExpr seen . snd) as
+      STup es -> concatMap (planExpr seen) es
+      SList es -> concatMap (planExpr seen) es
+      SStrI segs -> concat [planExpr seen e | SegExpr e <- segs]
+      _ -> []
+    planStmt seen = \case
+      SBind _ _ e -> planExpr seen e
+      SBindPat _ e -> planExpr seen e
+      SUnit e -> planExpr seen e
+    statusSection =
+      case effectDiagnostics res of
+        [] -> ["Static check: OK"]
+        ds -> "Static check: FAILED" : ["  * " ++ diagnosticBody d | d <- ds]
 
 renderTy :: Ty -> String
 renderTy = \case
