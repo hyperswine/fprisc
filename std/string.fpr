@@ -281,7 +281,14 @@ toInt s =
   neg = isNeg s;
   v = toIntGo s neg;
   if v <= 0 then Ok (if neg then v else 0 - v)
-  else Err (toIntErr s v).
+  # past the small range: an Int has any size, so the digits are read
+  # exactly once the rest of the string is known to be digits
+  else if v == 2 and digitsLeft s (if neg then 1 else 0) (strlen s - (if neg then 1 else 0)) then Ok (parseInt s)
+  else Err (toIntErr s 1).
+digitsLeft : String -> Int -> (k : Int | measure k) -> Bool .
+digitsLeft s i k | k <= 0 = True.
+digitsLeft s i k | charAt s i >= 48 and charAt s i <= 57 = digitsLeft s (i + 1) (k - 1).
+digitsLeft s i k = False.
 isNeg : String -> Bool .
 isNeg s = strlen s > 0 and charAt s 0 == 45.
 toIntGo : String -> Bool -> Int .
@@ -294,11 +301,7 @@ toIntGo s neg =
 # the failures, apart, so toInt stays small enough to inline (a caller's
 # match on its Ok then needs no box)
 toIntErr : String -> Int -> String .
-toIntErr s v | v == 1 = "not a number: \"{s}\"".
-toIntErr s _ =
-  min63 = 0 - (2 ^ 62);
-  max63 = 2 ^ 62 - 1;
-  "out of range: \"{s}\" (an Int holds {min63}..{max63})".
+toIntErr s _ = "not a number: \"{s}\"".
 # The digits accumulate NEGATIVELY so the most negative Int is reachable,
 # which leaves the positive answers for the failures, unboxed: 1, not a
 # digit; 2, the value would pass the 63-bit Int (it used to wrap silently:

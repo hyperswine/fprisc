@@ -280,13 +280,12 @@ main = do
     (case lowerProgram m2Policy M.empty (M.singleton "band" (["a", "b"], app "band" [var "a", var "b"])) (M.singleton "band" (["a", "b"], app "band" [var "a", var "b"])) M.empty hal of
        (ir, []) -> "  br b0(" `isInfixOf` dumpFn (ir M.! "band")
        _ -> False)
-  check "a left shift keeps the low 63 bits" (bitEval "shl" 1 3 == Right (RInt 8) && bitEval "shl" 1 62 == Right (RInt intMin) && bitEval "shl" 3 63 == Right (RInt 0) && bitEval "shl" (-1) 1 == Right (RInt (-2)))
-  check "a right shift is logical on the 64-bit word, then wrapped" (bitEval "shr" (-1) 1 == Right (RInt (-1)) && bitEval "shr" (-8) 1 == Right (RInt (-4)) && bitEval "shr" 1024 3 == Right (RInt 128) && bitEval "shr" 5 63 == Right (RInt 0))
-  check "a count outside 0..63 traps with the primitive's text"
-    (bitEval "shl" 1 64 == Left (Trap "BITSHIFTL: shift must be 0..63") && bitEval "shl" 1 (-1) == Left (Trap "BITSHIFTL: shift must be 0..63")
-       && bitEval "shr" 5 64 == Left (Trap "BITSHIFTR: shift must be 0..63") && bitEval "shr" 5 (-7) == Left (Trap "BITSHIFTR: shift must be 0..63"))
-  check "the trap is an ordered event after the entry" (case ocEvents (evalProgram bitIr "shl" [RInt 1, RInt 64]) of
-    [EvCall "shl" _, EvStackCheck "shl", EvSafepoint "shl", EvTrap "BITSHIFTL: shift must be 0..63"] -> True
+  check "a left shift is the exact product by 2^k" (bitEval "shl" 1 3 == Right (RInt 8) && bitEval "shl" 1 62 == Right (RInt (2 ^ (62 :: Int))) && bitEval "shl" 3 63 == Right (RInt (3 * 2 ^ (63 :: Int))) && bitEval "shl" (-1) 1 == Right (RInt (-2)) && bitEval "shl" 1 64 == Right (RInt (2 ^ (64 :: Int))) && bitEval "shl" (2 ^ (70 :: Int)) 2 == Right (RInt (2 ^ (72 :: Int))))
+  check "a right shift is the floor of the quotient by 2^k" (bitEval "shr" (-1) 1 == Right (RInt (-1)) && bitEval "shr" (-8) 1 == Right (RInt (-4)) && bitEval "shr" (-7) 1 == Right (RInt (-4)) && bitEval "shr" 1024 3 == Right (RInt 128) && bitEval "shr" 5 63 == Right (RInt 0) && bitEval "shr" 5 64 == Right (RInt 0) && bitEval "shr" (-5) 500 == Right (RInt (-1)) && bitEval "shr" (2 ^ (72 :: Int)) 70 == Right (RInt 4))
+  check "a negative count traps with the primitive's text"
+    (bitEval "shl" 1 (-1) == Left (Trap "BITSHIFTL: shift must not be negative") && bitEval "shr" 5 (-7) == Left (Trap "BITSHIFTR: shift must not be negative"))
+  check "the trap is an ordered event after the entry" (case ocEvents (evalProgram bitIr "shl" [RInt 1, RInt (-1)]) of
+    EvCall "shl" _ : EvStackCheck "shl" : EvSafepoint "shl" : rest -> last rest == EvTrap "BITSHIFTL: shift must not be negative"
     _ -> False)
   check "an undeclared band is still the primitive, refused by name"
     (case lowerProgram m2Policy M.empty (M.singleton "andf" (["a", "b"], app "band" [var "a", var "b"])) (M.singleton "andf" (["a", "b"], app "band" [var "a", var "b"])) M.empty M.empty of
@@ -536,12 +535,15 @@ main = do
       hi32 = 1073741823
   check "RV32 lowering verifies under explicit width" (null failures32 && verifyProgramWidth W32 ir32 == Right ())
   check "RV32 exact Int promotes past the 31-bit boundary" (ocResult (evalProgramWidth W32 ir32 "addovf" [RInt hi32, RInt 1]) == Right (RInt (hi32 + 1)))
-  check "RV32 shifts use 32-bit logical width and 31-bit wrapping"
-    (ocResult (evalProgramWidth W32 bitIr "shr" [RInt (-1), RInt 31]) == Right (RInt 1)
-      && ocResult (evalProgramWidth W32 bitIr "shl" [RInt 1, RInt 30]) == Right (RInt (-1073741824))
-      && ocResult (evalProgramWidth W32 bitIr "shl" [RInt 1, RInt 32]) == Left (Trap "BITSHIFTL: shift must be 0..31"))
-  check "RV32 rejects a 64-bit source literal" (case lowerFn p32 M.empty M.empty M.empty M.empty "wideLiteral" ([], CInt 1073741824) of
-    Left _ -> True; _ -> False)
+  let (bitIr32, bitFail32) = lowerProgram p32 M.empty bitProg bitProg M.empty hal
+  check "RV32 shifts are exact past the 31-bit range"
+    (null bitFail32
+      && ocResult (evalProgramWidth W32 bitIr32 "shr" [RInt (-1), RInt 31]) == Right (RInt (-1))
+      && ocResult (evalProgramWidth W32 bitIr32 "shl" [RInt 1, RInt 30]) == Right (RInt 1073741824)
+      && ocResult (evalProgramWidth W32 bitIr32 "shl" [RInt 1, RInt 32]) == Right (RInt 4294967296))
+  check "RV32 builds a literal past the 31-bit range exactly" (case lowerFn p32 M.empty M.empty M.empty M.empty "wideLiteral" ([], CInt 1073741824) of
+    Right f -> ocResult (evalProgramWidth W32 (M.singleton "wideLiteral" f) "wideLiteral" []) == Right (RInt 1073741824)
+    _ -> False)
   check "nine parameters lower" (refused (map (: []) "abcdefghi", var "i") == "accepted")
   check "sixty-four parameters lower" (refused (["p" ++ show i | i <- [1 .. 64 :: Int]], var "p64") == "accepted")
   check "a sixty-fifth parameter is refused by name" ("arity above 64" `isInfixOf` refused (["p" ++ show i | i <- [1 .. 65 :: Int]], var "p65"))

@@ -45,8 +45,8 @@ unique xs = L.length (L.unique xs) == L.length xs.
 ordered next rows =
   result = L.fold (fn acc row ->
     id = row.id;
-    number = parseInt id;
     numeric = strlen id > 0 and strlen id <= 8 and L.all (fn i -> charAt id i >= 48 and charAt id i <= 57) (L.range 0 (strlen id - 1));
+    number = if numeric then parseInt id else 0;
     {ok = acc.ok and numeric and number > 0 and number < acc.previous, previous = number}) {ok = True, previous = next} rows;
   result.ok.
 valid state = state.schema == 1 and state.rev == L.length state.history and state.next == state.rev + 1 and

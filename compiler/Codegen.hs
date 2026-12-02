@@ -58,7 +58,7 @@ import Core.Opt.ProductParameters
 -- bump on ANY change to emitted code: it keys the build/units cache
 -- (a unit's content hash names its SOURCE, not its compilation)
 codegenRev :: Int
-codegenRev = 266 -- String lengths as facts (one value per String, dead length fragments dropped); 265: assumptions read as range facts; bounded exact Int operations on raw words (264: small literal + - * folded in the IR)
+codegenRev = 267 -- exact shifts (Lower.exactShift) and literals of any size; 266: String lengths as facts (one value per String, dead length fragments dropped); 265: assumptions read as range facts; bounded exact Int operations on raw words (264: small literal + - * folded in the IR)
 -- 253 merge of main's raw I64 locals (251) into the x64 closure fast path (252).
 -- 220 Forward range/map fusion.
 -- 219 -- QOS app images take the receive-loop form; slot-carried small messages (218: weighted ticks: a tick charges the worst-case instruction count of the code it covers 217: early IR loops and String-scan versioning (several strings) by default; raw loop-carried Ints (216: A64 compare-and-branch, one-word String guard))

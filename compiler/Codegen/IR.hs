@@ -144,9 +144,11 @@ intBits :: Width -> Int
 intBits W32 = 31
 intBits W64 = 63
 
--- BITSHIFTL / BITSHIFTR (runtime/bits.c h_shiftl, h_shiftr): the 64-bit
--- shift of the untagged value, wrapped to the 63-bit Int (`wrap63`); a
--- count outside 0..63 traps with the primitive's text
+-- The machine shift of two raw words, used inside the exact shift's inline
+-- path (Codegen.Lower.exactShift), which keeps the count in 0..61 and the
+-- shifted value in range: the 64-bit shift of the untagged value, logical to
+-- the right, wrapped to the 63-bit Int. A count outside 0..63 is the C
+-- entry (runtime/bits.c: exact, a negative count traps).
 data ShiftOp = Shl | Shr deriving (Eq, Ord, Show, Enum, Bounded)
 
 -- A logical entry kind and its representation signature. Local/imported and
@@ -221,7 +223,7 @@ data Op
   | OArithU ArithOp VId VId -- TInt TInt -> TInt, proven not to trap: no overflow check (Add/Sub: a difference-bound proof, Codegen.Interval; Div by a literal other than 0 and -1, and the Mul/Sub of a remainder by it: Simplify.foldDivisors), no zero test
   | OBit BitOp VId VId -- TInt TInt -> TInt: and, or, xor of the untagged values
   | OBitVal BitOp VId VId -- TVal TVal -> TVal: exact Int band/bor/bxor (fast tagged path; slow path is bits.c, including T_BIGINT)
-  | OShift ShiftOp VId VId -- TInt TInt -> TInt: value, count; the count outside 0..63 traps (bits.c)
+  | OShift ShiftOp VId VId -- TInt TInt -> TInt: value, count; the machine shift inside Lower.exactShift
   | OCmp CmpOp VId VId -- TInt TInt -> TPred
   | OCmpVal CmpOp VId VId -- TVal TVal -> TPred: exact Int < > <= >= (fast tagged path, slow path compares T_BIGINT)
   | OEqVal Bool VId VId -- TVal TVal -> TPred: deep structural equality (True) or inequality (False)

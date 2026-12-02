@@ -104,12 +104,10 @@ veqIO bst a b = do
 -- tids are passed in because the front-end assigns user-type ids in
 -- declaration order (prelude declares them first).
 -- Native's bit operations on Int (runtime/bits.c), reproduced exactly.
--- band/bor/bxor are exact two's-complement-infinite ops on any Int. The
--- others take a small Int (the 63-bit tagged range) and a bit index or shift
--- in 0..63, panicking otherwise by native's names; they work on the 64-bit
--- word, unsigned, and the result is cut back to the 63-bit range, as
--- TAG((sw)(uw ...)) does. So BITSHIFTR of a negative value is a logical
--- shift of its 64-bit pattern, as natively.
+-- band/bor/bxor and the two shifts are exact on any Int. The others take a
+-- small Int (the 63-bit tagged range) and a bit index in 0..63, panicking
+-- otherwise by native's names; they work on the 64-bit word, unsigned, and
+-- the result is cut back to the 63-bit range, as TAG((sw)(uw ...)) does.
 smallInt :: Integer -> Bool
 smallInt v = v >= -(2 ^ (62 :: Int)) && v < 2 ^ (62 :: Int)
 
@@ -127,6 +125,13 @@ bitWith who f v k
   | k < 0 || k > 63 = vmPanic (who ++ ": " ++ (if who `elem` ["BITSHIFTL", "BITSHIFTR"] then "shift" else "bit index") ++ " must be 0..63")
   | not (smallInt v) = vmPanic (who ++ ": not an Int")
   | otherwise = pure (tag63 (word64 (f (word64 v) k)))
+
+-- the shifts are exact on any Int, as natively (runtime/bigint.inc):
+-- a * 2^k and floor (a / 2^k); a negative count panics
+shiftExact :: String -> (Integer -> Integer -> Integer) -> Integer -> Integer -> IO Integer
+shiftExact who f v k
+  | k < 0 = vmPanic (who ++ ": shift must not be negative")
+  | otherwise = pure (f v k)
 
 bitTest :: Integer -> Integer -> IO Bool
 bitTest b k
@@ -366,8 +371,8 @@ mkHal cons scriptArgs tx preempts rt =
       ("BITSET", (2, \[VInt b, VInt i] -> VInt <$> bitWith "BITSET" (\w k -> w .|. bit63 k) b i)),
       ("BITCLEAR", (2, \[VInt b, VInt i] -> VInt <$> bitWith "BITCLEAR" (\w k -> w .&. complement (bit63 k)) b i)),
       ("BITMASK", (2, \[VInt w, VInt o] -> VInt <$> bitMask w o)),
-      ("BITSHIFTL", (2, \[VInt v, VInt k] -> VInt <$> bitWith "BITSHIFTL" (\x n -> x * 2 ^ n) v k)),
-      ("BITSHIFTR", (2, \[VInt v, VInt k] -> VInt <$> bitWith "BITSHIFTR" (\x n -> x `div` 2 ^ n) v k)),
+      ("BITSHIFTL", (2, \[VInt v, VInt k] -> VInt <$> shiftExact "BITSHIFTL" (\x n -> x * 2 ^ n) v k)),
+      ("BITSHIFTR", (2, \[VInt v, VInt k] -> VInt <$> shiftExact "BITSHIFTR" (\x n -> x `div` 2 ^ n) v k)),
       ("Num.bits", (1, \[a] -> pure (VInt (fromIntegral (fromIntegral (castDoubleToWord64 (toD a)) :: Int64))))),
       -- F64/F32 as native names them (docs/2026-11-27-SOL-F64.md): the
       -- same kernels as Num.* (Sol.FMath, bit for bit with runtime.c);
@@ -749,9 +754,9 @@ mkHal cons scriptArgs tx preempts rt =
        in if y == 0 then vmPanic "Num.div: division by zero" else pure (VNum (x / y))
     f32 :: Double -> Double
     f32 d = realToFrac (realToFrac d :: Float)
-    -- runtime.c float_toInt: truncation, refused outside the Int range
+    -- runtime float_toInt: truncation, exact for every finite value
     floatToInt d
-      | isNaN d || isInfinite d = vmPanic "float.toInt: does not fit an Int"
+      | isNaN d || isInfinite d = vmPanic "float.toInt: not a finite number"
       | otherwise = pure (VInt (truncate d))
     normalizeNum t = case t of
       ('.' : _) -> '0' : t
@@ -824,10 +829,19 @@ mkHal cons scriptArgs tx preempts rt =
         Left why -> shErr (-1 :: Int) "" why
     tryShH _ = vmPanic "Try.sh: arity"
 
+    -- native's parseInt (core/prelude.fpr): spaces, an optional "-", at
+    -- least one decimal digit, then spaces, tabs or line ends
+    wholeDecimal :: String -> Maybe Integer
+    wholeDecimal text =
+      let body = dropWhile (== ' ') text
+          (neg, unsigned) = case body of ('-' : r) -> (True, r); _ -> (False, body)
+          (digits, rest) = span (`elem` ['0' .. '9']) unsigned
+       in if null digits || not (all (`elem` " \t\n\r") rest) then Nothing
+          else Just ((if neg then negate else id) (foldl (\acc c -> acc * 10 + toInteger (fromEnum c - 48)) 0 digits))
     tryParseIntH [v] = do
       s <- vsStr v
-      case reads (dropWhile (== ' ') s) :: [(Integer, String)] of
-        [(n, rest)] | all (`elem` " \n\t") rest -> pure (vOk (VInt n))
+      case wholeDecimal s of
+        Just n -> pure (vOk (VInt n))
         _ -> pure (vErr ("parseInt: not an integer: " ++ show s))
     tryParseIntH _ = vmPanic "Try.parseInt: arity"
 
@@ -835,8 +849,8 @@ mkHal cons scriptArgs tx preempts rt =
     -- result is typed Int (Try.parseF64 reads those)
     tryParseNumH [v] = do
       s <- vsStr v
-      case reads (dropWhile (== ' ') s) :: [(Integer, String)] of
-        [(n, rest)] | all (`elem` " \n\t") rest -> pure (vOk (VInt n))
+      case wholeDecimal s of
+        Just n -> pure (vOk (VInt n))
         _ -> pure (vErr ("parseNum: not an integer: " ++ show s ++ " (Try.parseF64 reads a float)"))
     tryParseNumH _ = vmPanic "Try.parseNum: arity"
 

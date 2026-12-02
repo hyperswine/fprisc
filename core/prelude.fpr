@@ -200,26 +200,42 @@ strMatchAt p s i k lp = k.
 strIndexOf : String -> String -> Int .
 strIndexOf p s = strIndexFrom p s 0.
 
-# decimal, a leading "-" allowed, stops at the first non-digit; no digits is 0.
-# The lenient parse; wireInt above is the checked one.  It also stops at a
-# digit that would carry the value past the Int (Int arithmetic traps on
-# overflow, docs/2026-10-12-INT-OVERFLOW.md; it used to wrap, and this parse
-# answered -1 for "9223372036854775807"), so the most negative Int is the one
-# value it cannot read: use wireInt or String.toInt for a checked parse.
+# The whole string is one decimal integer of any size: spaces, an optional
+# "-", at least one digit, then spaces, tabs or line ends.  Anything else
+# stops the program, as Sol's parseInt does
+# (docs/2026-12-02-INT-EXACT-SURFACE.md; it used to stop reading at the first
+# non-digit and at the digit that would pass 2^62 - 1, and answer what it
+# had).  wireInt above and String.toInt answer a Result instead.
 parseInt : String -> Int .
-parseInt s = case strlen s == 0 of
-    True -> 0
-  | False -> (case charAt s 0 == 45 of
-      True -> 0 - parseDigits s 1 0 (2 ^ 62 - 1)
-    | False -> parseDigits s 0 0 (2 ^ 62 - 1)).
-parseDigits : unsafe String -> Int -> Int -> Int -> Int .
-parseDigits s i acc hi = case i >= strlen s of
+parseInt s = parseSigned s (parseSpaces s 0).
+parseSpaces : unsafe String -> Int -> Int .
+parseSpaces s i = case i < strlen s and charAt s i == 32 of
+    True -> parseSpaces s (i + 1)
+  | False -> i.
+parseSigned : String -> Int -> Int .
+parseSigned s i = case i < strlen s and charAt s i == 45 of
+    True -> 0 - parseFirst s (i + 1)
+  | False -> parseFirst s i.
+parseFirst : String -> Int -> Int .
+parseFirst s i = case i < strlen s and charAt s i >= 48 and charAt s i <= 57 of
+    True -> parseDigits s i 0
+  | False -> parseBad s.
+parseDigits : unsafe String -> Int -> Int -> Int .
+parseDigits s i acc = case i >= strlen s of
     True -> acc
-  | False -> parseDigit s i acc (charAt s i) hi.
-parseDigit : unsafe String -> Int -> Int -> Int -> Int -> Int .
-parseDigit s i acc c hi = case c >= 48 and c <= 57 and acc <= (hi - (c - 48)) / 10 of
-    True -> parseDigits s (i + 1) (acc * 10 + (c - 48)) hi
-  | False -> acc.
+  | False -> parseDigit s i acc (charAt s i).
+parseDigit : unsafe String -> Int -> Int -> Int -> Int .
+parseDigit s i acc c = case c >= 48 and c <= 57 of
+    True -> parseDigits s (i + 1) (acc * 10 + (c - 48))
+  | False -> parseRest s i acc.
+parseRest : unsafe String -> Int -> Int -> Int .
+parseRest s i acc = case i >= strlen s of
+    True -> acc
+  | False -> (case charAt s i == 32 or charAt s i == 9 or charAt s i == 10 or charAt s i == 13 of
+      True -> parseRest s (i + 1) acc
+    | False -> parseBad s).
+parseBad : String -> Int .
+parseBad s = error (strcat "parseInt: not an integer: " (strcat (chr 34) (strcat s (chr 34)))).
 
 # ---- module tables: lookup and compatibility (were C in runtime/mod.c) ------
 # mod.c is the registry and reads rows: Mod.plugs, Mod.hashAt, Mod.rows t and

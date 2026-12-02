@@ -576,6 +576,84 @@ static V bi_bit(V av, V bv, int op) {
   return res;
 }
 
+/* Exact shifts (docs/2026-12-02-V1-INT-AND-ADDITIONS-AMENDMENT.md A7):
+ * a << k is a * 2^k and a >> k is floor(a / 2^k), on any Int. A negative
+ * count traps with `who`. A count no machine word holds sets *huge. */
+static uw bi_shift_count(V k, const char *who, int *huge) {
+  *huge = 0;
+  if (ISINT(k)) {
+    sw n = UNTAG(k);
+    if (n < 0) fpr_trap(who);
+    return (uw)n;
+  }
+  int neg;
+  const uint64_t *limbs;
+  uw len;
+  uint64_t tmp;
+  bi_view(k, &neg, &limbs, &len, &tmp);
+  if (neg) fpr_trap(who);
+  *huge = 1;
+  return 0;
+}
+
+V fpr_int_shl(V av, V kv) {
+  int huge;
+  uw k = bi_shift_count(kv, "BITSHIFTL: shift must not be negative", &huge);
+  int neg;
+  const uint64_t *a;
+  uw an;
+  uint64_t atmp;
+  bi_view(av, &neg, &a, &an, &atmp);
+  if (an == 0) return TAG(0);
+  uw whole = k / 64u, part = k % 64u;
+  /* the result has an + whole + 1 limbs: one no memory holds fails here */
+  if (huge || whole > (~(uw)0) / sizeof(uint64_t) - an - 1u) fpr_trap("Int: shift size overflow");
+  uw n = an + whole + 1u;
+  uint64_t stack[BI_STACK_LIMBS];
+  uint64_t *buf = n <= BI_STACK_LIMBS ? stack : (uint64_t *)fpr_alloc_raw((V)(n * sizeof(uint64_t)));
+  for (uw i = 0; i < n; i++) buf[i] = 0;
+  for (uw i = 0; i < an; i++) {
+    buf[i + whole] |= a[i] << part;
+    if (part) buf[i + whole + 1u] |= a[i] >> (64u - part);
+  }
+  V res = bi_from_mag(neg, buf, n);
+  if (buf != stack) fpr_free_raw((V)buf);
+  return res;
+}
+
+V fpr_int_shr(V av, V kv) {
+  int huge;
+  uw k = bi_shift_count(kv, "BITSHIFTR: shift must not be negative", &huge);
+  int neg;
+  const uint64_t *a;
+  uw an;
+  uint64_t atmp;
+  bi_view(av, &neg, &a, &an, &atmp);
+  if (an == 0) return TAG(0);
+  uw whole = k / 64u, part = k % 64u;
+  /* every bit shifted out: floor gives 0, or -1 for a negative value */
+  if (huge || whole >= an) return neg ? TAG(-1) : TAG(0);
+  uw n = an - whole + 1u;
+  uint64_t stack[BI_STACK_LIMBS];
+  uint64_t *buf = n <= BI_STACK_LIMBS ? stack : (uint64_t *)fpr_alloc_raw((V)(n * sizeof(uint64_t)));
+  int dropped = 0;
+  for (uw i = 0; i < whole; i++) if (a[i]) dropped = 1;
+  if (part && (a[whole] & (((uint64_t)1 << part) - 1u))) dropped = 1;
+  for (uw i = 0; i + 1u < n; i++) {
+    uint64_t lo = a[i + whole] >> part;
+    uint64_t hi = (part && i + whole + 1u < an) ? a[i + whole + 1u] << (64u - part) : 0;
+    buf[i] = lo | hi;
+  }
+  buf[n - 1u] = 0;
+  /* floor of a negative value: the magnitude rounds up when bits were lost */
+  if (neg && dropped) {
+    for (uw i = 0; i < n; i++) { if (++buf[i] != 0) break; }
+  }
+  V res = bi_from_mag(neg, buf, n);
+  if (buf != stack) fpr_free_raw((V)buf);
+  return res;
+}
+
 V fpr_int_band(V a, V b) { return bi_bit(a, b, 0); }
 V fpr_int_bor(V a, V b) { return bi_bit(a, b, 1); }
 V fpr_int_bxor(V a, V b) { return bi_bit(a, b, 2); }

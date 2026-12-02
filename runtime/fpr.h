@@ -1165,6 +1165,8 @@ void fpr_int_overflow_kernel(void) __attribute__((noreturn)); /* a vector kernel
 void fpr_div_zero_kernel(void) __attribute__((noreturn));
 /* exact Int band/bor/bxor, including T_BIGINT (two's-complement infinite) */
 V fpr_int_band(V a, V b);
+V fpr_int_shl(V a, V k);
+V fpr_int_shr(V a, V k);
 V fpr_int_bor(V a, V b);
 V fpr_int_bxor(V a, V b);
 /* the /logs rings (runtime.c): sev 0 normal / 1 warn / 2 error / 3 host */

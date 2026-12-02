@@ -83,22 +83,14 @@ upperName = try $ do
 integer :: P Integer
 integer = integerN False
 
--- An Int is tagged: 63 bits, -4611686018427387904..4611686018427387903.
--- A literal past that is refused HERE, at its position, not deep in
--- codegen (which used to stop with a Haskell `error`).  `neg`: the
--- literal follows a minus sign, so the magnitude may reach 2^62.
-intMax :: Integer
-intMax = 2 ^ (62 :: Int) - 1
-
+-- An Int literal has any size (docs/2026-12-02-V1-INT-AND-ADDITIONS-AMENDMENT.md
+-- A7): one past the small range is built exactly where it is lowered.
 integerN :: Bool -> P Integer
-integerN neg = lexeme $ do
+integerN _ = lexeme $ do
   n <- L.decimal
   hex <- optional (lookAhead (try (oneOf ("xX" :: String) *> hexDigitChar)))
   when (n == 0 && hex /= Nothing) $
     fail "0x...: FP-RISC has no hexadecimal literal; write the number in decimal"
-  when (n > intMax + (if neg then 1 else 0)) $
-    fail ("integer literal " ++ (if neg then "-" else "") ++ show n
-          ++ " does not fit an Int (-4611686018427387904..4611686018427387903)")
   pure n
 
 -- 1.5 / 2.0e-3 : an F64 literal.  `try` in term backtracks cleanly on

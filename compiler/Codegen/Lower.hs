@@ -194,6 +194,50 @@ inlineFloat cx env h args =
           ("f32frombits",[CInt _]) -> True
           _ -> False
 
+-- An exact shift of tagged Ints (docs/2026-12-02-V1-INT-AND-ADDITIONS-AMENDMENT.md
+-- A7): a << k is a * 2^k and a >> k is floor(a / 2^k), on any Int. The
+-- inline path covers a small count and, to the right, a small value that is
+-- not negative (the machine's logical shift is then the floor). To the left
+-- it is the exact multiplication by 2^k, so a result past the small range
+-- promotes. Everything else (a big integer, a negative value shifted right,
+-- a large or negative count) is the C entry, with the original values.
+exactShift :: Width -> ShiftOp -> Callee -> VId -> VId -> L VId
+exactShift width o callee x y = do
+  let b = vectorBuilder
+      v = ScalarVector.value b
+  (join, result) <- ScalarVector.newJoin b TVal
+  slow <- ScalarVector.newLabel b
+  let guard p = do
+        next <- ScalarVector.newLabel b
+        ScalarVector.end b (TCondBr p next [] slow [])
+        ScalarVector.begin b next []
+  v TPred (OIsInt y) >>= guard
+  count <- v TInt (OUntag y)
+  zero <- v TInt (OConstInt 0)
+  v TPred (OCmp Ge count zero) >>= guard
+  -- 2^count is a small Int up to here; a right shift by more is the C entry's 0 or -1
+  limit <- v TInt (OConstInt (toInteger (intBits width) - 2))
+  v TPred (OCmp Le count limit) >>= guard
+  fast <- case o of
+    Shl -> do
+      one <- v TInt (OConstInt 1)
+      power <- v TInt (OShift Shl one count)
+      tagged <- v TVal (OTag power)
+      v TVal (OArithVal Mul x tagged)
+    Shr -> do
+      v TPred (OIsInt x) >>= guard
+      raw <- v TInt (OUntag x)
+      v TPred (OCmp Ge raw zero) >>= guard
+      shifted <- v TInt (OShift Shr raw count)
+      v TVal (OTag shifted)
+  ScalarVector.end b (TBr join [fast])
+  ScalarVector.begin b slow []
+  ScalarVector.rare b slow
+  called <- v TVal (OCall callee [x, y])
+  ScalarVector.end b (TBr join [called])
+  ScalarVector.begin b join [(result, TVal)]
+  pure result
+
 vectorBuilder :: ScalarVector.Builder L
 vectorBuilder = ScalarVector.Builder emit (fst <$> newBlock []) newBlock1 newBlock open emitDo close chill
 
@@ -777,7 +821,14 @@ lowerVal cx env = \case
     | otherwise -> lowerGlobal cx x
   CInt n
     | intFitsWidth (policyWidth (cxPolicy cx)) n -> (\v -> (v, TInt)) <$> emit TInt (OConstInt n)
-    | otherwise -> refuse ("the literal " ++ show n ++ " does not fit an Int")
+    -- An Int literal past the small range is a big integer: it is built
+    -- exactly, high part times a small base plus low part, by the exact
+    -- operations (a unit that may not promote refuses those).
+    | otherwise ->
+        let base = (snd (intBounds (policyWidth (cxPolicy cx))) + 1) `div` 2
+            (high, low) = n `divMod` base
+            prim o a b = CApp (CApp (CVar o) a) b
+         in lowerVal cx env (prim "+" (prim "*" (CInt high) (CInt base)) (CInt low))
   CStr s -> (\v -> (v, TVal)) <$> emit TVal (OString s)
   CMk t v [] -> nullary t v
   CMk tid variant fs -> do
@@ -898,11 +949,11 @@ lowerVal cx env = \case
               y <- asVal rb
               v <- emit TVal (OBitVal o x y)
               pure (v, TVal)
-      | isPrim cx env h, Just o <- M.lookup h shiftOps, [a, b] <- args, Just (Prim 2 _ _) <- M.lookup h (cxHal cx) -> do
-          x <- lowerVal cx env a >>= asInt
-          y <- lowerVal cx env b >>= asInt
-          v <- emit TInt (OShift o x y)
-          pure (v, TInt)
+      | isPrim cx env h, Just o <- M.lookup h shiftOps, [a, b] <- args, Just (Prim 2 (Just sym) _) <- M.lookup h (cxHal cx) -> do
+          x <- lowerVal cx env a >>= asVal
+          y <- lowerVal cx env b >>= asVal
+          v <- exactShift (policyWidth (cxPolicy cx)) o (Callee h (Foreign sym) [TVal, TVal] TVal) x y
+          pure (v, TVal)
       -- F64 + - * / and comparisons on the 64-bit word: inline
       -- (floatBinOps/floatCmpOps);
       -- the values stay IEEE bits in TVal, nothing new crosses a call

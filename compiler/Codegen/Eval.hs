@@ -324,6 +324,8 @@ callFn width program name args = do
               (trap ("charAt: index out of range (" ++ show n ++ ", length " ++ show (length bs) ++ ")"))
             pure (Just (VVal (RInt (toInteger (bs !! fromInteger n)))))
           _ -> trap "charAt: not a string"
+        (Foreign "fpr_g_BITSHIFTL_call2", [VVal (RInt x), VVal (RInt n)]) -> Just (Just . VVal . RInt <$> exactShiftInt Shl x n)
+        (Foreign "fpr_g_BITSHIFTR_call2", [VVal (RInt x), VVal (RInt n)]) -> Just (Just . VVal . RInt <$> exactShiftInt Shr x n)
         _ -> Nothing
       predicate env v = look env v >>= \case VPred b -> pure b; x -> stuck ("a predicate was needed, found " ++ show x)
   run (fnEntry fn) args M.empty
@@ -375,13 +377,20 @@ cmp = \case Lt -> (<); Gt -> (>); Le -> (<=); Ge -> (>=); Eq -> (==); Ne -> (/=)
 bit :: BitOp -> Integer -> Integer -> Integer
 bit = \case BAnd -> (.&.); BOr -> (.|.); BXor -> xor
 
--- BITSHIFTL / BITSHIFTR as bits.c states them: the count must be 0..63
--- (checked first, the primitive's text), then the 64-bit shift of the
--- untagged value, logical to the right, and the low 63 bits sign-extended
--- (TAG((sw)...) drops the top bit)
+-- The machine shift (OShift): the 64-bit shift of the untagged value,
+-- logical to the right, and the low 63 bits sign-extended. A count outside
+-- the word is the C entry: exact, and a negative count traps with its text.
 shift :: Width -> ShiftOp -> Integer -> Integer -> E Integer
 shift width o x n
-  | n < 0 || n >= toInteger (widthBits width) = trap (shiftName o ++ ": shift must be 0.." ++ show (widthBits width - 1))
+  | n < 0 || n >= toInteger (widthBits width) = exactShiftInt o x n
   | otherwise = pure $ case o of
       Shl -> wrapInt width (x `shiftL` fromInteger n)
       Shr -> wrapInt width ((x `mod` 2 ^ widthBits width) `shiftR` fromInteger n)
+
+-- runtime/bigint.inc fpr_int_shl / fpr_int_shr: a * 2^n and floor (a / 2^n)
+exactShiftInt :: ShiftOp -> Integer -> Integer -> E Integer
+exactShiftInt o x n
+  | n < 0 = trap (shiftName o ++ ": shift must not be negative")
+  | otherwise = pure $ case o of
+      Shl -> x * 2 ^ n
+      Shr -> x `div` 2 ^ n

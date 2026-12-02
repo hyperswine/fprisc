@@ -5,9 +5,10 @@
  * tagged fast path (OBitVal) otherwise, whose slow path is these C bodies
  * (also what a closure or a generic call reaches). band/bor/bxor implement
  * exact two's-complement-infinite ops, including T_BIGINT, via fpr_int_band
- * / bor / bxor. Shifts still require a small Int value and a count in
- * 0..XLEN-1: an index or shift outside that range is a named panic, never
- * C's undefined behaviour.  The Array Bit tier (bitsLE/bitsBE/bitlen/toInt)
+ * / bor / bxor. Shifts are exact on any Int (fpr_int_shl / fpr_int_shr):
+ * a << k is a * 2^k, a >> k is floor(a / 2^k), and a negative count is a
+ * named panic. The bit-index primitives still take a small Int and an index
+ * in 0..XLEN-1, a named panic otherwise, never C's undefined behaviour.  The Array Bit tier (bitsLE/bitsBE/bitlen/toInt)
  * had no users and is gone.
  */
 #include "fpr.h"
@@ -47,16 +48,8 @@ static V h_bitmask(V w, V o) {
   if (width < 0 || width > (sw)(sizeof(uw) * 8 - 1) || off < 0 || (uw)off >= sizeof(uw) * 8) fpr_trap("BITMASK: bad width/offset");
   return TAG((sw)(((width == (sw)(sizeof(uw) * 8 - 1) ? ~(uw)0 >> 1 : ((uw)1 << width) - 1)) << off));
 }
-static V h_shiftl(V v, V k) {
-  uw n = bit_index(k, "BITSHIFTL: shift must be 0.." BIT_LIMIT);
-  if (!ISINT(v)) fpr_cpanic("BITSHIFTL: not an Int");
-  return TAG((sw)((uw)UNTAG(v) << n));
-}
-static V h_shiftr(V v, V k) {
-  uw n = bit_index(k, "BITSHIFTR: shift must be 0.." BIT_LIMIT);
-  if (!ISINT(v)) fpr_cpanic("BITSHIFTR: not an Int");
-  return TAG((sw)((uw)UNTAG(v) >> n));
-}
+static V h_shiftl(V v, V k) { return fpr_int_shl(v, k); }
+static V h_shiftr(V v, V k) { return fpr_int_shr(v, k); }
 static V h_band(V a, V b) { return fpr_int_band(a, b); }
 static V h_bor(V a, V b) { return fpr_int_bor(a, b); }
 static V h_bxor(V a, V b) { return fpr_int_bxor(a, b); }
