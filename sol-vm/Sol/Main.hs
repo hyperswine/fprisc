@@ -43,6 +43,8 @@ import Infer.Result
 import Infer.Session (CheckedDefinitions)
 import Mono (specializeFunctions)
 import Numeric (showHex)
+import Compiler.Compile.Support (impureViewPrimitives)
+import Effects (checkEffects, effectDiagnostics)
 import Precond (applyPreconds, expandRefined, preInts, preTable, refinedErrors, refinedTable, refusals, validatePre, validatePreUses)
 import Safety (checkSafety, safetyDiagnostics, safetySuggestions, trustedLibraryChecker)
 import Sol.Bytecode
@@ -401,7 +403,8 @@ trialErrorFamily held =
       "=== SIG/STRUCT: ERRORS ===",
       "=== PRECONDITION: ERRORS ===",
       "=== PATH LITERALS: ERRORS ===",
-      "=== LINEARITY: ERRORS ==="
+      "=== LINEARITY: ERRORS ===",
+      "=== EFFECTS: ERRORS ==="
     ]
 
 -- the ways an INCOMPLETE slice can manifest (docs/2026-10-29-SOL-INCREMENTAL-PRELUDE.md):
@@ -611,6 +614,12 @@ compileScriptSession session report slicing mLibShapes path src ptopsAll0 utops 
           sug <- lookupEnv "FPR_UNSAFE_SUGGEST"
           when (sug == Just "1") $ mapM_ (diagnostic . ("SUGGEST " ++)) ssug
           exitFailure
+        let effErrs = effectDiagnostics (checkEffects solImpurePrimitives (map evalForSafety (ptopsExp ++ topsExp)))
+        unless (null effErrs) $ do
+          Editor.diagnostics report "effects" effErrs
+          diagnostic "=== EFFECTS: ERRORS ==="
+          mapM_ (diagnostic . ("  * " ++)) (anchoredDiagnostics effErrs)
+          exitFailure
         when showTypes $ do
           diagnostic "=== INFERRED TYPES ==="
           forM_ [nt | nt@(n, _) <- notes, S.member n userNames] $ \(n, t) ->
@@ -700,6 +709,27 @@ compileScriptSession session report slicing mLibShapes path src ptopsAll0 utops 
       complete <- evaluate (force prepared)
       readIORef candidateRef >>= evaluate . force >>= writeIORef ref
       pure complete
+
+-- Conservative set of impure Sol primitives for `| pure` checking.
+solImpurePrimitives :: S.Set Name
+solImpurePrimitives =
+  impureViewPrimitives
+    `S.union` immediateOperations
+    `S.union` S.fromList
+      [ "open", "readAll", "writeAll", "close", "args", "read", "write",
+        "Try.readPath", "Try.ls", "Try.stat", "Try.exists", "Try.lstat",
+        "Try.statKind", "Try.walk", "Try.tempDir", "Try.tempFile", "Try.sh",
+        "sh", "shStatus", "shq", "print", "log", "logTo", "input", "sleepMs",
+        "fuelPreempts", "readPath", "readPathOr", "writePath", "mkdirp", "rm",
+        "rmdir", "moveText", "mv", "ls", "stat", "exists", "isDir", "isLink",
+        "tempDir", "tempFile", "NativeGit.afterCommit", "NativeGit.query",
+        "NativeGit.headLater", "NativeGit.tagAt", "NativeGit.pushLater",
+        "NativeArchive.afterCommit", "Host.snapshot", "Proc.later", "Proc.query",
+        "Proc.queryReplayable", "Proc.afterCommit", "timeNow", "use", "run",
+        "View.serve", "View.live", "View.liveApp", "Env.get", "Env.all",
+        "Fs.cwd", "Fs.home", "Fs.tempDir", "Script.exit", "Script.args",
+        "Script.name", "IO.print", "IO.eprint", "IO.readAll"
+      ]
 
 -- Names reachable from the run roots through static calls, tail calls and
 -- globals-as-values. HCall targets are HAL symbols, not program functions.

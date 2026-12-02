@@ -34,7 +34,7 @@ import Frontend.Normalize ( profileNames )
 import Frontend.Syntax
     ( Ty(..),
       STop(TBind, TEval, TSigDef, TStruct, TUse, TSig, TType, TShape,
-           TAlias, TRefine),
+           TAlias, TRefine, TCoeffect, TEffect),
       SGuard(..),
       SPat(..),
       SStmt(SBindPat, SBind, SUnit),
@@ -478,6 +478,8 @@ topDecl =
     [ try unsafeModuleDecl,
       try profileDecl,
       try deprecatedDecl,
+      try coeffectDecl,
+      try effectDecl,
       evalDecl,
       resultDecl,
       sigDecl,
@@ -531,6 +533,33 @@ deprecatedDecl = do
   spec <- rawString
   dotTerm
   pure (TSig ("$deprecated:" ++ spec) ([], TCon "Unit" []) [])
+
+-- `coeffect BuildConfig : Config.` — declares a named ambient read-only
+-- capability / context value (docs/2026-12-02-EFFECTS-PROPOSAL.md).
+coeffectDecl :: P STop
+coeffectDecl = do
+  _ <- lexeme (string "coeffect" <* notFollowedBy (satisfy identChar))
+  n <- upperName
+  _ <- lexeme (char ':' <* notFollowedBy (char ':'))
+  t <- foldr1 TArrT <$> tyApp `sepBy1` symbol "->"
+  dotTerm
+  pure (TCoeffect n t)
+
+-- `effect Process { run : ProcessSpec -> ProcessOutcome, ... }.` — declares
+-- a named algebraic effect and its typed operations.
+effectDecl :: P STop
+effectDecl = do
+  _ <- lexeme (string "effect" <* notFollowedBy (satisfy identChar))
+  n <- upperName
+  ops <- braces (opDecl `sepBy` symbol ",")
+  dotTerm
+  pure (TEffect n ops)
+  where
+    opDecl = do
+      op <- pName
+      _ <- lexeme (char ':' <* notFollowedBy (char ':'))
+      t <- foldr1 TArrT <$> tyApp `sepBy1` symbol "->"
+      pure (op, t)
 
 -- the profile a file declares, from either form
 evalDecl :: P STop
@@ -651,7 +680,7 @@ signature = do
       -- after the per-param list, like the $unsafe marker.  work and alloc
       -- are CHECKED against the derived cost; size (the result's length)
       -- is an ASSUMPTION callers substitute, reported as such.
-      bounds <- many (pipeSep *> (expr >>= bound))
+      bounds <- concat <$> many (pipeSep *> sigClause)
       dotTerm
       let mark = case mu of Just _ -> [Just ("$unsafe", SVar "$unsafe")]; Nothing -> []
       case parts of
@@ -688,9 +717,35 @@ signature = do
                     SApp f a -> SApp (go f) (go a)
                     _ -> e
       where
+        sigClause =
+          try coeffectClause
+            <|> try effectClause
+            <|> try pureClause
+            <|> (expr >>= fmap pure . bound)
+        coeffectClause = do
+          _ <- lexeme (string "coeffect" <* notFollowedBy (satisfy identChar))
+          ns <- qualUpperName `sepBy1` symbol ","
+          pure [Just ("$coeffect", SVar c) | c <- ns]
+        effectClause = do
+          _ <- lexeme (string "effect" <* notFollowedBy (satisfy identChar))
+          ns <- qualUpperName `sepBy1` symbol ","
+          pure [Just ("$effect", SVar e) | e <- ns]
+        pureClause = do
+          _ <- lexeme (string "pure" <* notFollowedBy (satisfy identChar))
+          pure [Just ("$pure", SVar "$pure")]
+        qualUpperName =
+          try
+            ( do
+                c <- satisfy (\ch -> ch >= 'a' && ch <= 'z')
+                rest <- many (satisfy identChar)
+                _ <- char '.'
+                u <- upperName
+                pure ((c : rest) ++ "." ++ u)
+            )
+            <|> upperName
         bound e = case e of
           SBin "<=" lhs rhs | Just k <- kindOf lhs -> pure (Just ('$' : k, rhs))
-          _ -> fail ("a signature bound is `work " ++ n ++ " <= ...`, `alloc " ++ n ++ " <= ...`, `live " ++ n ++ " <= ...` or `size " ++ n ++ " <= ...` (an upper bound in the parameters)")
+          _ -> fail ("a signature clause is `coeffect ...`, `effect ...`, `pure`, or a bound `work/alloc/live/size " ++ n ++ " <= ...`")
         kindOf = \case
           SVar k | k `elem` ["work", "alloc", "live", "size"] -> Just k
           SApp (SVar k) (SVar f) | f == n, k `elem` ["work", "alloc", "live", "size"] -> Just k

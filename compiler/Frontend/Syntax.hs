@@ -79,6 +79,8 @@ data STop
   | TEval SExpr -- `> effect.`  top-level eval (the HostedBytecode/sol view; profile-gated in Main)
   | TSkip
   | TRefine Name Name Ty SExpr -- `Pos = Type (n : Int | n > 0).`  a refined alias (Precond.Refine)
+  | TCoeffect Name Ty -- `coeffect BuildConfig : Config.`
+  | TEffect Name [(Name, Ty)] -- `effect Process { run : ProcessSpec -> ProcessOutcome, ... }.`
   deriving (Show, Generic, NFData, Binary)
 
 data Ty

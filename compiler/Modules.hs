@@ -366,12 +366,14 @@ renameTops env qh tops = concatMap top tops
       TSig n _ _ | isDeprecatedPragma n -> []
       TSkip -> []
       TShape n fs -> [TShape n [(f, ty t) | (f, t) <- fs]] -- structural: never qualified
-      TSig n (as, r) pres -> [TSig (qualSig n) (map ty as, ty r) pres]
+      TSig n (as, r) pres -> [TSig (qualSig n) (map ty as, ty r) (map renamePre pres)]
       TType n lin ps cons ->
         [TType (qual n) lin ps [(qual c, map ty ts) | (c, ts) <- cons]]
       TSigDef n fs -> [TSigDef (qual n) [(f, fmap ty mt) | (f, mt) <- fs]]
       -- the predicate names only its own binder, so it needs no renaming
       TRefine n v t p -> [TRefine (qual n) v (ty t) p]
+      TCoeffect n t -> [TCoeffect (qual n) (ty t)]
+      TEffect n ops -> [TEffect (qual n) [(op, ty t) | (op, t) <- ops]]
       -- NOTE: structs are expanded to flat globals + a record BEFORE
       -- module qualification (see loadProgram), so renameTops should not
       -- see a TStruct. Kept total for safety.
@@ -390,6 +392,10 @@ renameTops env qh tops = concatMap top tops
                 ([], bound)
                 g
          in [TBind (qual n) pats' g' (expr bound' body)]
+
+    renamePre = \case
+      Just (k, SVar c) | k `elem` ["$coeffect", "$effect"] -> Just (k, SVar (refCon env S.empty c))
+      other -> other
 
     ty = \case
       TCon n ts -> TCon (refCon env S.empty n) (map ty ts)
@@ -530,6 +536,8 @@ loadProgram preludeTops rootPath rootTops = do
               TStruct n _ _ -> [n]
               TType n _ _ cons -> n : map fst cons
               TRefine n _ _ _ -> [n]
+              TCoeffect n _ -> [n]
+              TEffect n _ -> [n]
               _ -> []
             | t <- tops
           ]

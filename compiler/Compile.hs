@@ -32,6 +32,7 @@ import Infer.Result
 import Frontend.Desugar.Typed (prepareChecked, specializeCheckedSource, specializedTops, checkedTransportCatalog, selectUnit, selectSpecialized)
 import Infer (inferTopsChecked, aotProf, builtinLinShapes, canonicalTypeWith)
 import Safety (measureCheck, checkSafety, safetyDiagnostics, safetySuggestions, trustedLibraryPaths)
+import Effects (checkEffects, effectDiagnostics)
 import qualified Resource.Analysis as Resource
 import Manifest (Manifest (..), readManifest)
 import Struct (expandStructs, sigTable, structTable)
@@ -450,6 +451,12 @@ compileWithReport opts0 accepted report = do
           putStrLn "=== VIEW PURITY: ERRORS ==="
           mapM_ (putStrLn . ("  * " ++)) (anchored vpErrs)
           Editor.legacy report "view-purity" vpErrs
+          exitFailure
+        let effErrs = effectDiagnostics (checkEffects (impureViewPrimitives `S.union` foreignNames) tops)
+        unless (null effErrs) $ do
+          putStrLn "=== EFFECTS: ERRORS ==="
+          mapM_ (putStrLn . ("  * " ++)) (anchoredDiagnostics effErrs)
+          Editor.diagnostics report "effects" effErrs
           exitFailure
       -- One owned source product supplies the compatibility analyses and
       -- typed structure transformation. Units keep their checked projections;
