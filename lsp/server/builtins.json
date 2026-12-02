@@ -6377,6 +6377,78 @@
    }
   }
  },
+ "Int.foldRange": {
+  "sig": "Int.foldRange f z lo hi",
+  "section": "Sol prelude (sol-vm/Sol/Preamble.hs)",
+  "doc": "```\nInt.foldRange = fn f z lo hi -> case lo < hi of True -> Int.foldRange f (f z lo) (lo + 1) hi | False -> z\n```",
+  "profile": "both",
+  "variants": {
+   "sol": {
+    "sig": "Int.foldRange f z lo hi",
+    "doc": "```\nInt.foldRange = fn f z lo hi -> case lo < hi of True -> Int.foldRange f (f z lo) (lo + 1) hi | False -> z\n```",
+    "section": "Sol prelude (sol-vm/Sol/Preamble.hs)"
+   },
+   "fpr": {
+    "sig": "Int.foldRange f z lo hi",
+    "doc": "```\nInt.foldRange = fn f z lo hi -> intFoldRange f z lo hi\n```",
+    "section": "FP-RISC prelude (core/prelude.fpr)"
+   }
+  }
+ },
+ "Int.fold": {
+  "sig": "Int.fold f z n",
+  "section": "Sol prelude (sol-vm/Sol/Preamble.hs)",
+  "doc": "```\nInt.fold = fn f z n -> Int.foldRange f z 0 n\n```",
+  "profile": "both",
+  "variants": {
+   "sol": {
+    "sig": "Int.fold f z n",
+    "doc": "```\nInt.fold = fn f z n -> Int.foldRange f z 0 n\n```",
+    "section": "Sol prelude (sol-vm/Sol/Preamble.hs)"
+   },
+   "fpr": {
+    "sig": "Int.fold f z n",
+    "doc": "```\nInt.fold = fn f z n -> intFoldRange f z 0 n\n```",
+    "section": "FP-RISC prelude (core/prelude.fpr)"
+   }
+  }
+ },
+ "Int.times": {
+  "sig": "Int.times n f z",
+  "section": "Sol prelude (sol-vm/Sol/Preamble.hs)",
+  "doc": "```\nInt.times = fn n f z -> case n > 0 of True -> Int.times (n - 1) f (f z) | False -> z\n```",
+  "profile": "both",
+  "variants": {
+   "sol": {
+    "sig": "Int.times n f z",
+    "doc": "```\nInt.times = fn n f z -> case n > 0 of True -> Int.times (n - 1) f (f z) | False -> z\n```",
+    "section": "Sol prelude (sol-vm/Sol/Preamble.hs)"
+   },
+   "fpr": {
+    "sig": "Int.times n f z",
+    "doc": "```\nInt.times = fn n f z -> intTimes n f z\n```",
+    "section": "FP-RISC prelude (core/prelude.fpr)"
+   }
+  }
+ },
+ "Int.forRange": {
+  "sig": "Int.forRange lo hi f",
+  "section": "Sol prelude (sol-vm/Sol/Preamble.hs)",
+  "doc": "```\nInt.forRange = fn lo hi f -> Int.foldRange (fn u i -> f i) Unit lo hi\n```",
+  "profile": "both",
+  "variants": {
+   "sol": {
+    "sig": "Int.forRange lo hi f",
+    "doc": "```\nInt.forRange = fn lo hi f -> Int.foldRange (fn u i -> f i) Unit lo hi\n```",
+    "section": "Sol prelude (sol-vm/Sol/Preamble.hs)"
+   },
+   "fpr": {
+    "sig": "Int.forRange lo hi f",
+    "doc": "```\nInt.forRange = fn lo hi f -> intForRange lo hi f\n```",
+    "section": "FP-RISC prelude (core/prelude.fpr)"
+   }
+  }
+ },
  "VecOps.(+)": {
   "sig": "VecOps.(+) a b",
   "section": "Sol prelude (sol-vm/Sol/Preamble.hs)",
@@ -11794,6 +11866,71 @@
    "fpr": {
     "sig": "Seq     = Sig { fold : (b -> a -> b) -> b -> t a -> b, len : t a -> Int }.",
     "doc": "Definition in FP-RISC prelude (core/prelude.fpr):\n\n```\nSeq     = Sig { fold : (b -> a -> b) -> b -> t a -> b, len : t a -> Int }.\n```",
+    "section": "FP-RISC prelude (core/prelude.fpr)"
+   }
+  }
+ },
+ "intFoldRange": {
+  "sig": "intFoldRange : (b -> Int -> b) -> b -> Int -> Int -> b",
+  "section": "FP-RISC prelude (core/prelude.fpr)",
+  "doc": "Bounded half-open range iteration [lo, hi): i = lo, lo + 1, ..., hi - 1.\nVerified total via `| measure`; linear accumulators thread cleanly through `z`.",
+  "profile": "fpr",
+  "variants": {
+   "fpr": {
+    "sig": "intFoldRange : (b -> Int -> b) -> b -> Int -> Int -> b",
+    "doc": "Bounded half-open range iteration [lo, hi): i = lo, lo + 1, ..., hi - 1.\nVerified total via `| measure`; linear accumulators thread cleanly through `z`.",
+    "section": "FP-RISC prelude (core/prelude.fpr)"
+   }
+  }
+ },
+ "intFoldRangeGo": {
+  "sig": "intFoldRangeGo : (b -> Int -> b) -> b -> (i : Int) -> (hi : Int | measure (hi - i)) -> b",
+  "section": "FP-RISC prelude (core/prelude.fpr)",
+  "doc": "Definition in FP-RISC prelude (core/prelude.fpr):\n\n```\nintFoldRangeGo f z i hi = case i < hi of True -> intFoldRangeGo f (f z i) (i + 1) hi | False -> z.\n```",
+  "profile": "fpr",
+  "variants": {
+   "fpr": {
+    "sig": "intFoldRangeGo : (b -> Int -> b) -> b -> (i : Int) -> (hi : Int | measure (hi - i)) -> b",
+    "doc": "Definition in FP-RISC prelude (core/prelude.fpr):\n\n```\nintFoldRangeGo f z i hi = case i < hi of True -> intFoldRangeGo f (f z i) (i + 1) hi | False -> z.\n```",
+    "section": "FP-RISC prelude (core/prelude.fpr)"
+   }
+  }
+ },
+ "intTimes": {
+  "sig": "intTimes : Int -> (b -> b) -> b -> b",
+  "section": "FP-RISC prelude (core/prelude.fpr)",
+  "doc": "Definition in FP-RISC prelude (core/prelude.fpr):\n\n```\nintTimes n f z = case n > 0 of True -> intTimesGo n f z | False -> z.\n```",
+  "profile": "fpr",
+  "variants": {
+   "fpr": {
+    "sig": "intTimes : Int -> (b -> b) -> b -> b",
+    "doc": "Definition in FP-RISC prelude (core/prelude.fpr):\n\n```\nintTimes n f z = case n > 0 of True -> intTimesGo n f z | False -> z.\n```",
+    "section": "FP-RISC prelude (core/prelude.fpr)"
+   }
+  }
+ },
+ "intTimesGo": {
+  "sig": "intTimesGo : (n : Int | measure n) -> (b -> b) -> b -> b",
+  "section": "FP-RISC prelude (core/prelude.fpr)",
+  "doc": "Definition in FP-RISC prelude (core/prelude.fpr):\n\n```\nintTimesGo n f z = case n > 0 of True -> intTimesGo (n - 1) f (f z) | False -> z.\n```",
+  "profile": "fpr",
+  "variants": {
+   "fpr": {
+    "sig": "intTimesGo : (n : Int | measure n) -> (b -> b) -> b -> b",
+    "doc": "Definition in FP-RISC prelude (core/prelude.fpr):\n\n```\nintTimesGo n f z = case n > 0 of True -> intTimesGo (n - 1) f (f z) | False -> z.\n```",
+    "section": "FP-RISC prelude (core/prelude.fpr)"
+   }
+  }
+ },
+ "intForRange": {
+  "sig": "intForRange : Int -> Int -> (Int -> Unit) -> Unit",
+  "section": "FP-RISC prelude (core/prelude.fpr)",
+  "doc": "Definition in FP-RISC prelude (core/prelude.fpr):\n\n```\nintForRange lo hi f = intFoldRange (fn u i -> f i) Unit lo hi.\n```",
+  "profile": "fpr",
+  "variants": {
+   "fpr": {
+    "sig": "intForRange : Int -> Int -> (Int -> Unit) -> Unit",
+    "doc": "Definition in FP-RISC prelude (core/prelude.fpr):\n\n```\nintForRange lo hi f = intFoldRange (fn u i -> f i) Unit lo hi.\n```",
     "section": "FP-RISC prelude (core/prelude.fpr)"
    }
   }
