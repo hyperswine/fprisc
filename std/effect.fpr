@@ -1,0 +1,77 @@
+# std/effect.fpr -- Effectful & coeffectful higher-order traversals.
+#
+#   Effect = use "std/effect".
+#   Effect.traverse (fn x -> perform Log.info x) items
+#
+# Ordinary std/list functions (List.map, List.fold, ...) remain pure by
+# default. Use std/effect when a callback requires coeffects or performs
+# effects; requirements propagate directly to the caller's contract, and
+# exiting handlers short-circuit cleanly via monomorphic $exit twins.
+
+revOnto : (xs : List a | measure xs) -> List a -> List a | pure .
+revOnto xs acc = case xs of Nil -> acc | x :: r -> revOnto r (x :: acc).
+
+reverse : List a -> List a | pure .
+reverse xs = revOnto xs Nil.
+
+# ---- List traversals ---------------------------------------------------------
+
+traverse : (a -> b | coeffect c | effect e) -> List a -> List b | coeffect c | effect e .
+traverse f xs = traverseGo f xs Nil.
+
+traverseGo : (a -> b | coeffect c | effect e) -> (xs : List a | measure xs) -> List b -> List b | coeffect c | effect e .
+traverseGo f xs acc = case xs of Nil -> reverse acc | x :: r -> traverseGo f r (f x :: acc).
+
+each : (a -> Unit | coeffect c | effect e) -> List a -> Unit | coeffect c | effect e .
+each f xs = eachGo f xs.
+
+eachGo : (a -> Unit | coeffect c | effect e) -> (xs : List a | measure xs) -> Unit | coeffect c | effect e .
+eachGo f xs = case xs of Nil -> Unit | x :: r -> _ = f x; eachGo f r.
+
+fold : (b -> a -> b | coeffect c | effect e) -> b -> List a -> b | coeffect c | effect e .
+fold f z xs = foldGo f z xs.
+
+foldGo : (b -> a -> b | coeffect c | effect e) -> b -> (xs : List a | measure xs) -> b | coeffect c | effect e .
+foldGo f z xs = case xs of Nil -> z | x :: r -> foldGo f (f z x) r.
+
+filter : (a -> Bool | coeffect c | effect e) -> List a -> List a | coeffect c | effect e .
+filter p xs = filterGo p xs Nil.
+
+filterGo : (a -> Bool | coeffect c | effect e) -> (xs : List a | measure xs) -> List a -> List a | coeffect c | effect e .
+filterGo p xs acc = case xs of
+    Nil -> reverse acc
+  | x :: r -> if p x then filterGo p r (x :: acc) else filterGo p r acc.
+
+filterMap : (a -> Option b | coeffect c | effect e) -> List a -> List b | coeffect c | effect e .
+filterMap f xs = filterMapGo f xs Nil.
+
+filterMapGo : (a -> Option b | coeffect c | effect e) -> (xs : List a | measure xs) -> List b -> List b | coeffect c | effect e .
+filterMapGo f xs acc = case xs of
+    Nil -> reverse acc
+  | x :: r -> (case f x of Some y -> filterMapGo f r (y :: acc) | None -> filterMapGo f r acc).
+
+any : (a -> Bool | coeffect c | effect e) -> List a -> Bool | coeffect c | effect e .
+any p xs = anyGo p xs.
+
+anyGo : (a -> Bool | coeffect c | effect e) -> (xs : List a | measure xs) -> Bool | coeffect c | effect e .
+anyGo p xs = case xs of Nil -> False | x :: r -> if p x then True else anyGo p r.
+
+all : (a -> Bool | coeffect c | effect e) -> List a -> Bool | coeffect c | effect e .
+all p xs = allGo p xs.
+
+allGo : (a -> Bool | coeffect c | effect e) -> (xs : List a | measure xs) -> Bool | coeffect c | effect e .
+allGo p xs = case xs of Nil -> True | x :: r -> if p x then allGo p r else False.
+
+# ---- Bounded integer traversals ----------------------------------------------
+
+foldRange : (b -> Int -> b | coeffect c | effect e) -> b -> Int -> Int -> b | coeffect c | effect e .
+foldRange f z lo hi = if lo > hi then z else foldRangeGo f z lo hi.
+
+foldRangeGo : (b -> Int -> b | coeffect c | effect e) -> b -> (lo : Int) -> (hi : Int | measure (hi - lo)) -> b | coeffect c | effect e .
+foldRangeGo f z lo hi = if lo < hi then foldRangeGo f (f z lo) (lo + 1) hi else f z lo.
+
+times : Int -> (Int -> Unit | coeffect c | effect e) -> Unit | coeffect c | effect e .
+times n f = if n <= 0 then Unit else timesGo f 0 (n - 1).
+
+timesGo : (Int -> Unit | coeffect c | effect e) -> (i : Int) -> (hi : Int | measure (hi - i)) -> Unit | coeffect c | effect e .
+timesGo f i hi = _ = f i; if i < hi then timesGo f (i + 1) hi else Unit.

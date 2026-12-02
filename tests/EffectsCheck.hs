@@ -12,9 +12,10 @@ import Frontend.Syntax (STop (..))
 import Modules (LoadResult (..), hashAST, loadProgram)
 import qualified Sol.Lang as SolLang
 import System.Directory (createDirectoryIfMissing, removeDirectoryRecursive)
+import System.Environment (getEnvironment)
 import System.Exit (ExitCode (..), exitFailure)
 import System.FilePath ((</>))
-import System.Process (readProcessWithExitCode)
+import System.Process (CreateProcess (env), proc, readCreateProcessWithExitCode, readProcessWithExitCode)
 import Text.Megaparsec (errorBundlePretty, parse)
 
 parseTops :: String -> IO [STop]
@@ -821,5 +822,167 @@ main = do
         && "12|-9|-7" `isInfixOf` out30r
     )
 
+  -- 31. Milestone 5 Slice 3 Sol runtime: std/effect module (traverse, fold, each, filter, filterMap, any, all, foldRange, times + mid-list exit)
+  writeFile
+    (tmpDir </> "sol_std_effect.sol")
+    ( unlines
+        [ "E = use \"std/effect\".",
+          "coeffect Mul : Int.",
+          "effect Step { on : Int -> Int }.",
+          "scaled : Int -> Int | coeffect Mul | effect Step.",
+          "scaled x = perform Step.on (x * get Mul).",
+          "> r =",
+          "    with 2 as Mul in {",
+          "      handle Step.on n -> n + 1 in {",
+          "        t = E.traverse scaled [1, 2, 3];",
+          "        f = E.fold (fn acc x -> acc + scaled x) 0 [1, 2, 3];",
+          "        flt = E.filter (fn x -> scaled x > 4) [1, 2, 3];",
+          "        fm = E.filterMap (fn x -> if x == 2 then None else Some (scaled x)) [1, 2, 3];",
+          "        a1 = E.any (fn x -> scaled x == 5) [1, 2, 3];",
+          "        a2 = E.all (fn x -> scaled x > 0) [1, 2, 3];",
+          "        fr = E.foldRange (fn acc i -> acc + scaled i) 0 1 3;",
+          "        _ = E.each (fn x -> ( _ = scaled x; Unit )) [1, 2];",
+          "        _ = E.times 2 (fn i -> ( _ = scaled i; Unit ));",
+          "        (t, f, flt, fm, a1, a2, fr)",
+          "      }",
+          "    };",
+          "  ex = handle Step.on n -> if n > 4 then exit (0 - n) else n in {",
+          "    E.fold (fn acc x -> acc + perform Step.on x) 0 [1, 2, 6, 9]",
+          "  };",
+          "  print \"{r}|{ex}\"."
+        ]
+    )
+  (ec31, out31, err31) <- readProcessWithExitCode "./fpr" ["sol", tmpDir </> "sol_std_effect.sol"] ""
+  expect ("sol std/effect passes: " ++ out31 ++ err31) (ec31 == ExitSuccess)
+  expect
+    ("sol std/effect results verified, got: " ++ show out31)
+    ( "[3, 5, 7]" `isInfixOf` out31
+        && "15" `isInfixOf` out31
+        && "[2, 3]" `isInfixOf` out31
+        && "[3, 7]" `isInfixOf` out31
+        && "True" `isInfixOf` out31
+        && "|-6" `isInfixOf` out31
+    )
+
+  -- 32. Milestone 5 Slice 3 native FP-RISC (`./fpr build` + run): std/effect with handler + exit
+  writeFile
+    (tmpDir </> "native_std_effect.fpr")
+    ( unlines
+        [ "E = use \"std/effect\".",
+          "coeffect Mul : Int.",
+          "effect Step { on : Int -> Int }.",
+          "scaled : Int -> Int | coeffect Mul | effect Step.",
+          "scaled x = perform Step.on (x * get Mul).",
+          "sumList : (xs : List Int | measure xs) -> Int.",
+          "sumList xs = case xs of Nil -> 0 | x :: r -> x + sumList r.",
+          "main =",
+          "  res = with 2 as Mul in {",
+          "    handle Step.on n -> n + 1 in {",
+          "      t = sumList (E.traverse scaled [1, 2, 3]);",
+          "      f = E.fold (fn acc x -> acc + scaled x) 0 [1, 2, 3];",
+          "      fr = E.foldRange (fn acc i -> acc + scaled i) 0 1 3;",
+          "      t + f + fr",
+          "    }",
+          "  };",
+          "  ex = handle Step.on n -> if n > 4 then exit (0 - n) else n in {",
+          "    E.fold (fn acc x -> acc + perform Step.on x) 0 [1, 2, 6, 9]",
+          "  };",
+          "  print \"{res}|{ex}\"."
+        ]
+    )
+  (ec32b, out32b, err32b) <- readProcessWithExitCode "./fpr" ["build", tmpDir </> "native_std_effect.fpr", "-o", tmpDir </> "native_std_effect"] ""
+  expect ("native ./fpr build succeeds for std/effect: " ++ out32b ++ err32b) (ec32b == ExitSuccess)
+  (ec32r, out32r, err32r) <- readProcessWithExitCode (tmpDir </> "native_std_effect") [] ""
+  expect ("native std/effect binary runs: " ++ out32r ++ err32r) (ec32r == ExitSuccess)
+  expect ("native std/effect output == 45|-6, got: " ++ show out32r) ("45|-6" `isInfixOf` out32r)
+
+  -- 33. Milestone 5 Slice 4: 3-way conformance across Native AOT, Sol VM (SOL_JIT=0), and Sol JIT (SOL_JIT=1)
+  let sharedDefs =
+        [ "E = use \"std/effect\".",
+          "coeffect Bias : Int.",
+          "coeffect Res : Int.",
+          "effect Acc { step : Int -> Int }.",
+          "effect Gate { check : Int -> Int }.",
+          "mkProv val =",
+          "  { acquire = fn _ -> (print \"acq:{val}\"; Ok val),",
+          "    release = fn v -> (print \"rel:{v}\"; Ok Unit) }.",
+          "sumList : (xs : List Int | measure xs) -> Int.",
+          "sumList xs = case xs of Nil -> 0 | x :: r -> x + sumList r.",
+          "work : Int -> Int | coeffect Bias | effect Acc.",
+          "work x = perform Acc.step (x + get Bias).",
+          "checkItem : Int -> Int | coeffect Res | effect Gate.",
+          "checkItem x = print \"it:{x}\"; perform Gate.check x + get Res.",
+          "pureInc : Int -> Int | pure.",
+          "pureInc x = x + 1.",
+          "runAll : Unit -> Unit.",
+          "runAll _ =",
+          "  p = sumList (E.traverse pureInc [10, 20, 30]);",
+          "  hot = with 3 as Bias in {",
+          "    handle Acc.step n -> n * 10 in {",
+          "      handle Acc.step n -> if n < 50 then n + 1 else forward Acc.step n in {",
+          "        a = E.foldRange (fn acc i -> acc + work i) 0 1 200;",
+          "        b = with 10 as Bias in { work 5 };",
+          "        a + b",
+          "      }",
+          "    }",
+          "  };",
+          "  ex1 = handle Gate.check n -> if n > 5 then exit (Ok (0 - n)) else n * 2 in {",
+          "    with managed (mkProv 7) as Res in {",
+          "      sumList (E.traverse checkItem [2, 8, 4])",
+          "    }",
+          "  };",
+          "  v1 = case ex1 of Ok v -> v | Err _ -> 999;",
+          "  ex2 = handle Gate.check n -> if n == 6 then exit (0 - 6) else n in {",
+          "    E.fold (fn acc x -> (print \"f:{x}\"; acc + perform Gate.check x)) 0 [1, 2, 6, 99]",
+          "  };",
+          "  print \"{p}|{hot}|{v1}|{ex2}\"."
+        ]
+  writeFile (tmpDir </> "conform.fpr") (unlines (sharedDefs ++ ["main = runAll Unit."]))
+  writeFile (tmpDir </> "conform.sol") (unlines (sharedDefs ++ ["> runAll Unit."]))
+  (ec33b, out33b, err33b) <- readProcessWithExitCode "./fpr" ["build", tmpDir </> "conform.fpr", "-o", tmpDir </> "conform"] ""
+  expect ("native conformance build succeeds: " ++ out33b ++ err33b) (ec33b == ExitSuccess)
+  (ec33n, out33n, err33n) <- readProcessWithExitCode (tmpDir </> "conform") [] ""
+  expect ("native conformance binary runs: " ++ out33n ++ err33n) (ec33n == ExitSuccess)
+  baseEnv <- getEnvironment
+  let runSolJit val =
+        let env' = ("SOL_JIT", val) : filter ((/= "SOL_JIT") . fst) baseEnv
+         in readCreateProcessWithExitCode ((proc "./fpr" ["sol", tmpDir </> "conform.sol"]) {env = Just env'}) ""
+  (ec33v, out33v, err33v) <- runSolJit "0"
+  expect ("sol VM (SOL_JIT=0) conformance runs: " ++ out33v ++ err33v) (ec33v == ExitSuccess)
+  (ec33j, out33j, err33j) <- runSolJit "1"
+  expect ("sol JIT (SOL_JIT=1) conformance runs: " ++ out33j ++ err33j) (ec33j == ExitSuccess)
+  expect ("native == Sol VM stdout: native=" ++ show out33n ++ " vm=" ++ show out33v) (out33n == out33v)
+  expect ("native == Sol JIT stdout: native=" ++ show out33n ++ " jit=" ++ show out33j) (out33n == out33j)
+  expect ("conformance short-circuited and released managed resource: " ++ show out33n)
+    ("acq:7" `isInfixOf` out33n && "rel:7" `isInfixOf` out33n && not ("it:4" `isInfixOf` out33n) && not ("f:99" `isInfixOf` out33n))
+
+  -- 34. Milestone 5 Slice 4: Native handler + effectful HOF specialization remarks verification
+  writeFile
+    (tmpDir </> "spec_eff.fpr")
+    ( unlines
+        [ "E = use \"std/effect\".",
+          "coeffect Bias : Int.",
+          "effect Acc { step : Int -> Int }.",
+          "work : Int -> Int | coeffect Bias | effect Acc.",
+          "work x = perform Acc.step (x + get Bias).",
+          "main =",
+          "  r = with 3 as Bias in {",
+          "    handle Acc.step n -> n * 2 in {",
+          "      E.foldRange (fn acc i -> acc + work i) 0 1 200",
+          "    }",
+          "  };",
+          "  print \"{r}\"."
+        ]
+    )
+  (ec34b, out34b, err34b) <- readProcessWithExitCode "./fpr" ["build", "--remarks=all", tmpDir </> "spec_eff.fpr", "-o", tmpDir </> "spec_eff"] ""
+  expect ("native specialization build succeeds: " ++ out34b ++ err34b) (ec34b == ExitSuccess)
+  let remarks34 = out34b ++ err34b
+  expect ("foldRange specialized in native build: " ++ remarks34) ("callback specialization attempt for `foldRange" `isInfixOf` remarks34 && ": applied" `isInfixOf` remarks34)
+  expect ("foldRangeGo specialized in native build: " ++ remarks34) ("callback specialization attempt for `foldRangeGo" `isInfixOf` remarks34)
+  expect ("effectful helper work inlined into main: " ++ remarks34) ("inline attempt for `work`: applied" `isInfixOf` remarks34)
+  (ec34r, out34r, err34r) <- readProcessWithExitCode (tmpDir </> "spec_eff") [] ""
+  expect ("native specialized binary runs: " ++ out34r ++ err34r) (ec34r == ExitSuccess)
+  expect ("native specialized output == 41400, got: " ++ show out34r) ("41400" `isInfixOf` out34r)
+
   removeDirectoryRecursive tmpDir
-  putStrLn "EffectsCheck: all 30 test groups passed!"
+  putStrLn "EffectsCheck: all 34 test groups passed!"
