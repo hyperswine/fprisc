@@ -144,9 +144,9 @@ runFileWith report editor as = do
     Right options -> pure options
     Left why -> diagnostic why >> exitFailure >> pure (ModeRun, Nothing, False, GuardedRetry, "", [])
   case mode of
-    ModeRequirements -> runEffectInspection report path formatRequirementsReport
-    ModeEffects -> runEffectInspection report path formatEffectsReport
-    ModePlan -> runEffectInspection report path (\p r ts -> formatPlanReport p immediateMarker r ts)
+    ModeRequirements -> runEffectInspection report path (\p r _ userTs -> formatRequirementsReport p r userTs)
+    ModeEffects -> runEffectInspection report path (\p r _ userTs -> formatEffectsReport p r userTs)
+    ModePlan -> runEffectInspection report path (\p r allTs _ -> formatPlanReport p immediateMarker r allTs)
     _ -> pure ()
   Hal.setTraceSink traceTarget
   case traceTarget of
@@ -238,7 +238,7 @@ endLinksOnAbort act = act `catch` \(e :: SomeException) -> do
     _ -> Serial.endAllLinks
   throwIO e
 
-runEffectInspection :: Editor.Report -> FilePath -> (FilePath -> EffectResult -> [STop] -> String) -> IO ()
+runEffectInspection :: Editor.Report -> FilePath -> (FilePath -> EffectResult -> [STop] -> [STop] -> String) -> IO ()
 runEffectInspection report path formatter = do
   src <- readFile path >>= evaluate . force
   utops <- do
@@ -255,15 +255,18 @@ runEffectInspection report path formatter = do
   let (ptopsAll, utopsCore) = resolveCoreBuiltins ptops expanded
       utopsX1 = aliasStructRefs utopsCore
       (_, utopsXP) = expandPathLits (shapeTyTable utopsX1) (typeTyTable utopsX1) utopsX1
+      nLib = length expanded - length utops
+      userRaw = drop nLib utopsXP
       sigs = sigTable (ptopsAll ++ utopsXP)
       refined = refinedTable (ptopsAll ++ utopsXP)
       (_, ptopsExp) = expandRefined refined <$> expandStructs sigs ptopsAll
       (_, topsExp) = expandRefined refined <$> expandStructs sigs utopsXP
+      (_, userTopsExp) = expandRefined refined <$> expandStructs sigs userRaw
   trustedNames <- readIORef trustRef
   let trustedForEffects = trustedNames <> S.fromList [n | TBind n _ _ _ <- ptopsExp]
       userNames = S.fromList [m | TBind m _ _ _ <- utops]
       effRes = checkEffectsIn solImpurePrimitives (EffectEnv (`S.member` trustedForEffects) (`S.notMember` userNames)) (map evalForSafety (ptopsExp ++ topsExp))
-  putStr (formatter path effRes topsExp)
+  putStr (formatter path effRes topsExp userTopsExp)
   if null (effectDiagnostics effRes) then exitSuccess else exitFailure
 
 statementStageLabels :: [STop] -> M.Map Int String

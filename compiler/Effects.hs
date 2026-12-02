@@ -2044,6 +2044,53 @@ lowerEffectsTraced tracing res emitHelpers tops0 =
 -- Startup requirements report (`sol --requirements`)
 --------------------------------------------------------------------------------
 
+-- Scope a script report to the coeffects, effects, and functions actually
+-- declared or referenced in `tops` (the script's own top-level items), so
+-- unused declarations from imported libraries do not clutter the output.
+scriptReportScope :: EffectResult -> [STop] -> (S.Set Name, S.Set Name, S.Set Name)
+scriptReportScope res tops = (usedCoeffs, usedEffs, userFns)
+  where
+    contracts = effectContractsMap res
+    hofs = effectHofMap res
+    declCoeffs = S.fromList [c | TCoeffect c _ <- tops]
+    declEffs = S.fromList [e | TEffect e _ <- tops]
+    userFns =
+      S.fromList
+        ( [fn | TSig fn _ _ <- tops]
+            ++ [fn | TBind fn _ _ _ <- tops]
+        )
+    allSites =
+      concat
+        ( [clauseSites ps gs b | TBind _ ps gs b <- tops]
+            ++ [exprSites False S.empty S.empty S.empty e | TEval e <- tops]
+        )
+    siteCoeffs = S.unions (map siteC allSites)
+    siteEffs = S.unions (map siteE allSites)
+    siteC = \case
+      SiteGet _ c -> S.singleton c
+      SiteWith c -> S.singleton c
+      SiteRef _ _ f -> maybe S.empty ecCoeffects (M.lookup f contracts)
+      _ -> S.empty
+    siteE = \case
+      SitePerform _ _ _ e _ _ -> S.singleton e
+      SiteHandle arms -> S.fromList [e | (e, _, _) <- arms]
+      SiteRef _ _ f -> maybe S.empty ecEffects (M.lookup f contracts)
+      _ -> S.empty
+    sigCoeffs =
+      S.unions
+        [ maybe S.empty ecCoeffects (M.lookup fn contracts)
+            `S.union` maybe S.empty (S.unions . M.elems . hofParamCoeffects) (M.lookup fn hofs)
+          | fn <- S.toList userFns
+        ]
+    sigEffs =
+      S.unions
+        [ maybe S.empty ecEffects (M.lookup fn contracts)
+            `S.union` maybe S.empty (S.unions . M.elems . hofParamEffects) (M.lookup fn hofs)
+          | fn <- S.toList userFns
+        ]
+    usedCoeffs = S.unions [declCoeffs, siteCoeffs, sigCoeffs]
+    usedEffs = S.unions [declEffs, siteEffs, sigEffs]
+
 formatRequirementsReport :: FilePath -> EffectResult -> [STop] -> String
 formatRequirementsReport path res tops =
   unlines $
@@ -2054,9 +2101,10 @@ formatRequirementsReport path res tops =
       ++ contractSection
       ++ statusSection
   where
-    coeffs = M.toList (effectDeclaredCoeffects res)
-    effs = M.toList (effectDeclaredEffects res)
-    contracts = M.toList (effectContractsMap res)
+    (usedCoeffs, usedEffs, userFns) = scriptReportScope res tops
+    coeffs = [(n, ty) | (n, ty) <- M.toList (effectDeclaredCoeffects res), S.member n usedCoeffs]
+    effs = [(n, ops) | (n, ops) <- M.toList (effectDeclaredEffects res), S.member n usedEffs]
+    contracts = [(fn, c) | (fn, c) <- M.toList (effectContractsMap res), S.member fn userFns]
     stagesAtTop = concatMap topStages tops
     stageSection =
       if null stagesAtTop
@@ -2102,7 +2150,7 @@ formatRequirementsReport path res tops =
                   ++ (if S.member n handledAtTop then "  [handled]" else "")
                 | (n, ops) <- effs
               ]
-    hofs = effectHofMap res
+    hofs = M.filterWithKey (\fn _ -> S.member fn userFns) (effectHofMap res)
     contractNames = sort (nub (map fst contracts ++ M.keys hofs))
     contractSection =
       if null contractNames
@@ -2240,7 +2288,8 @@ formatEffectsReport path res tops =
       ++ fnSection
       ++ statusSection
   where
-    effs = M.toList (effectDeclaredEffects res)
+    (_, usedEffs, userFns) = scriptReportScope res tops
+    effs = [(n, ops) | (n, ops) <- M.toList (effectDeclaredEffects res), S.member n usedEffs]
     exiting = effectExitingEffects res
     handledAtTop = S.fromList (concatMap topHandles tops)
     effSection =
@@ -2257,8 +2306,8 @@ formatEffectsReport path res tops =
                   ++ (if S.member n exiting then "  [exiting]" else "")
                 | (n, ops) <- effs
               ]
-    contracts = effectContractsMap res
-    hofs = effectHofMap res
+    contracts = M.filterWithKey (\fn _ -> S.member fn userFns) (effectContractsMap res)
+    hofs = M.filterWithKey (\fn _ -> S.member fn userFns) (effectHofMap res)
     effFns =
       sort
         [ fn
