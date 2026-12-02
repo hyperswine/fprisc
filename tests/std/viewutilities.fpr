@@ -40,7 +40,7 @@ main = case P.args Unit of
   | ["bad-aspect"] -> _ = print (G.attrsOf [G.utilities [G.AspectRatio 16 0]]); 0
   | ["bad-weight"] -> _ = print (G.attrsOf [G.utilities [G.FontWeight 0]]); 0
   | _ ->
-      attrs = case primary of G.El _ as _ -> G.attrsOf as | _ -> "";
+      attrs = case primary of G.El _ given _ -> G.attrsOf given | _ -> "";
       css = G.cssFor tree;
       _ = check "palette is not global" (not (has css ":root\{") and not (has css ".day\{") and not (has css "body:has(.day)"));
       _ = check "later width wins" (has attrs (name 0 "width:220px") and not (has attrs (name 0 "width:180px")));

@@ -434,6 +434,13 @@ formats, unknown keys, consumed/expired challenges, origin/browser binding,
 expiry, rate limits, logout, and closure of an established WebSocket. These
 tests generate disposable keys and never read the real Mac private key.
 
+After a deploy, check the live site from outside (the public page is HTML,
+the status API refuses a request without a session; no credentials are sent):
+
+```sh
+./fpr sol examples/printer-dashboard/smoke.sol [BASE_URL]
+```
+
 No daemon is installed and nothing is published. Stopping the launcher stops
 the private FP-RISC listener, MQTT connections, camera streams and temporary
 snapshots. A print or motion test is outside this read-only dashboard’s scope.

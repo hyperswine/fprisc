@@ -347,3 +347,29 @@ binder has nowhere to live in erased Core.
    where a yield can happen, within the scheduling contract.
 3. F4's convention field needs QOS pin trials. Start it now, or hold it until
    the next planned pin move?
+
+## F2 measured before building (3 December 2026)
+
+F2's check named nbody and spectralnorm losing their integer slow-path
+sites. Before building it, the payoff was measured on an M4 at `46c08cbf`:
+a temporary build that treated every overflow test in the raw-Int loop
+copies (`OArithFits`) as passed, which is unsound and was not kept, against
+the normal build, best of three, the same output.
+
+| Benchmark | With the tests | Without |
+|---|---|---|
+| spectralnorm 2000 | 0.61 s | 0.60 s |
+| nbody 5,000,000 | 0.50 s | 0.53 s |
+
+The tests are well-predicted branches. spectralnorm's inner loop runs about
+ten of them an iteration (`a i j` computes `(i + j) * (i + j + 1) / 2 + i + 1`
+from counters bounded only by `n`, which comes from the command line), and
+removing all of them changes nothing measurable. So the first slice
+considered, a range test on `n` at the raw loop's entry that would let the
+range pass drop the per-operation tests, is not worth its code size, and was
+not built.
+
+What F2 can still buy is outside the loops: an `Int` that crosses a call
+boxed and tagged, and fields. Those were not measured here; a census of tag
+and untag work at call boundaries should come before any F2 slice.
+
