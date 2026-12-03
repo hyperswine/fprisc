@@ -66,7 +66,9 @@ packageBase Unit =
   _ = Ops.runCommand ["riscv64-unknown-elf-size",elf];
   Artifact.manifest (B.query ["pwd","-P"]) cfg.prog cfg.out cfg.width cfg.rvc cfg.clock cfg.soft.
 
->! _ = Preset.apply Unit;
+# Each stage is its own statement, so `sol --resume` skips the ones that
+# finished. The configuration statement runs again on every resume.
+cfg = >! _ = Preset.apply Unit;
   width = B.setting "FPR_XLEN" "64";
   abi = Board.abi width;
   (prog,out) = inputs width (args Unit);
@@ -78,11 +80,16 @@ packageBase Unit =
   uart = switch "FPR_QEMU" ["-DFPR_TANGNANO_QEMU"];
   diagnostic = switch "FPR_HEAP_REPORT" ["-DFPR_HEAP_REPORT","-DFPR_BUILTIN_HEAP_STATS"];
   soft = B.setting "FPR_SOFTFLOAT_ROOT" "{B.query ["pwd","-P"]}/build/tangnano20k-softfloat";
-  cfg = { width = width, abi = abi, prog = prog, out = out, clock = clock, rvc = rvc, isa = isa, soft = soft, uart = uart, diagnostic = diagnostic };
-  with cfg as BuildEnv in {
-    handle Ops.Process.run spec -> Ops.streamProcess spec in {
-      _ = ( compileBase Unit );
-      _ = ( linkBase Unit );
-      ( packageBase Unit )
-    }
-  }.
+  { width = width, abi = abi, prog = prog, out = out, clock = clock, rvc = rvc, isa = isa, soft = soft, uart = uart, diagnostic = diagnostic }.
+
+>! stage "Compile" {
+  with cfg as BuildEnv in { handle Ops.Process.run spec -> Ops.streamProcess spec in compileBase Unit }
+}.
+
+>! stage "Link" {
+  with cfg as BuildEnv in { handle Ops.Process.run spec -> Ops.streamProcess spec in linkBase Unit }
+}.
+
+>! stage "Package" {
+  with cfg as BuildEnv in { handle Ops.Process.run spec -> Ops.streamProcess spec in packageBase Unit }
+}.

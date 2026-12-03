@@ -29,19 +29,25 @@ buildLibrary _ =
   _ = Ops.runCommand ["make","-C",cfg.target,"clean"];
   Ops.runCommand ["make","-C",cfg.target,"-j4","CC={cfg.cc}","MARCH=rv{cfg.width}im","MABI={cfg.abi}","MAKELIB=riscv64-unknown-elf-ar crs $@"].
 
->! _ = Preset.apply Unit;
+# Each stage is its own statement, so `sol --resume` skips the ones that
+# finished. The configuration statement runs again on every resume.
+cfg = >! _ = Preset.apply Unit;
   width = B.setting "FPR_XLEN" "64";
   abi = Board.abi width;
   pwd = handle Ops.Process.run spec -> Ops.liveProcess spec in Ops.queryCommand ["pwd","-P"];
   out = B.setting "FPR_SOFTFLOAT_ROOT" "{pwd}/build/tangnano20k-softfloat";
   target = "{out}/build/Linux-RISCV{width}-GCC";
   cc = Str.join " " (List.append ["riscv64-unknown-elf-gcc","-mcmodel=medany","-ffunction-sections","-fdata-sections","-ffreestanding","-fno-builtin"] (Board.libc Unit));
-  cfg = { width = width, abi = abi, out = out, target = target, cc = cc };
-  with cfg as BuildEnv in {
-    _ = handle Ops.Process.run spec -> Ops.liveProcess spec in {
-      _ = ( fetchSource Unit );
-      ( prepareTarget Unit )
-    };
-    handle Ops.Process.run spec -> Ops.streamProcess spec in
-      ( buildLibrary Unit )
-  }.
+  { width = width, abi = abi, out = out, target = target, cc = cc }.
+
+>! stage "Fetch SoftFloat" {
+  with cfg as BuildEnv in { handle Ops.Process.run spec -> Ops.liveProcess spec in fetchSource Unit }
+}.
+
+>! stage "Prepare Target" {
+  with cfg as BuildEnv in { handle Ops.Process.run spec -> Ops.liveProcess spec in prepareTarget Unit }
+}.
+
+>! stage "Build SoftFloat" {
+  with cfg as BuildEnv in { handle Ops.Process.run spec -> Ops.streamProcess spec in buildLibrary Unit }
+}.

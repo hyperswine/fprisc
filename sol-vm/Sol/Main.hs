@@ -1,4 +1,4 @@
-{-# LANGUAGE LambdaCase, ScopedTypeVariables #-}
+{-# LANGUAGE LambdaCase, PatternSynonyms, ScopedTypeVariables #-}
 
 -- Main.hs — `sol script.sol`
 --
@@ -35,6 +35,7 @@ import qualified Data.Map.Strict as M
 import Data.Maybe (isNothing)
 import qualified Data.Set as S
 import Data.Time.Clock.POSIX (getPOSIXTime)
+import Data.Word (Word8)
 import qualified Diagnostic.Render as SourceDiagnostic
 import Frontend.Parser (immediateMarker)
 import GHC.IO.Encoding (setLocaleEncoding)
@@ -66,6 +67,7 @@ import qualified Sol.ScriptIO as ScriptIO
 import qualified Sol.Serial as Serial
 import Sol.Slice (injectedNames, mentions, orderedShapes, shapeSeed, sliceIndices)
 import Sol.Txn
+import Sol.Val (Value (..), pattern VStr)
 import Sol.VM hiding ()
 import qualified Sol.VM as VM
 import Sol.Width (widthReport)
@@ -166,7 +168,7 @@ runFileWith report editor as = do
   let dumpAsm = mode == ModeAsm
       checkOnly = mode == ModeCheck
       tracing = not (isNothing traceTarget)
-  (srcText, stageLabels, prepared) <- phase "startup" $ do
+  (srcText, (stageLabels, boundStages), prepared) <- phase "startup" $ do
     src <- phase "source" (readFile path >>= evaluate . force)
     Editor.source report path src
     utops <- phase "parse" $ do
@@ -174,7 +176,7 @@ runFileWith report editor as = do
       case parsed of
         Left err -> Editor.problem report "parse" err Nothing >> diagnostic err >> exitFailure >> pure []
         Right (_, tops) -> pure tops
-    let stages = statementStageLabels utops
+    let stages = (statementStageLabels utops, statementResultIndices utops)
     seenRef <- newIORef M.empty
     trustRef <- newIORef S.empty
     stampsRef <- newIORef []
@@ -230,7 +232,7 @@ runFileWith report editor as = do
   -- commit call); statements that already committed stay committed, and
   -- later statements do not run (docs/2026-11-26-SOL-PROGRESSIVE-COMMITS.md).
   unless dumpAsm $ do
-    (shouldSkip, onCommitted, onAllDone) <- prepareStageJournal path srcText stageLabels resumeMode
+    (shouldSkip, onCommitted, onAllDone) <- prepareStageJournal path srcText stageLabels boundStages resumeMode
     r <- try (phase "execute" $ endLinksOnAbort $ runTxLoopWithHooks shouldSkip onCommitted retryPolicy (takeDirectory path) scriptArgs dataFile journalFile consTV shapeNames bprog prog jc cons runList rt 0) :: IO (Either IOException ())
     case r of
       Right () -> onAllDone
@@ -280,20 +282,61 @@ runEffectInspection report path formatter = do
   putStr (formatter path effRes topsExp userTopsExp)
   if null (effectDiagnostics effRes) then exitSuccess else exitFailure
 
+-- Stage labels by statement index. Statements are numbered as numberEvals
+-- numbers them: every `> e.` and every result binding `x = > e.` takes the
+-- next index, so the journal names the statement that actually ran.
 statementStageLabels :: [STop] -> M.Map Int String
 statementStageLabels tops =
   M.fromList
     [ (i, lbl)
-      | (i, TEval e) <- zip [0 :: Int ..] [t | t@(TEval _) <- tops],
+      | (i, e) <- zip [0 :: Int ..] (concatMap statementBody tops),
         Just lbl <- [extractStageLabel e]
     ]
   where
+    statementBody = \case
+      TEval e -> [e]
+      TBind _ [] [] r | Just (_, e) <- resultBody r -> [e]
+      _ -> []
     extractStageLabel = \case
       SMark _ x -> extractStageLabel x
       SBlock [SBind m [] _] x | m == immediateMarker -> extractStageLabel x
       SStage (SStrI [SegStr lbl]) _ -> Just lbl
       SStage (SMark _ (SStrI [SegStr lbl])) _ -> Just lbl
       _ -> Nothing
+
+-- The indices of result-binding statements (`x = > e.`), numbered as above.
+statementResultIndices :: [STop] -> S.Set Int
+statementResultIndices tops =
+  S.fromList [i | (i, isResult) <- zip [0 :: Int ..] (concatMap kind tops), isResult]
+  where
+    kind = \case
+      TEval _ -> [False]
+      TBind _ [] [] r | Just _ <- resultBody r -> [True]
+      _ -> []
+
+-- A stage's committed result, as the stage journal keeps it so that
+-- `--resume` can skip the stage and still hand its value to later
+-- statements. Only plain data is kept; a stage whose result holds a handle,
+-- a function or a linear store is not marked done and runs again.
+data JournalValue = JInt Integer | JNum Double | JStr String | JBytes [Word8] | JData Int Int [JournalValue]
+  deriving (Show, Read)
+
+toJournalValue :: Value -> Maybe JournalValue
+toJournalValue = \case
+  VInt k -> Just (JInt k)
+  VNum d -> Just (JNum d)
+  VStr t -> Just (JStr t)
+  VBytes b -> Just (JBytes (BS.unpack b))
+  VData tag arity vs -> JData tag arity <$> mapM toJournalValue vs
+  _ -> Nothing
+
+fromJournalValue :: JournalValue -> Value
+fromJournalValue = \case
+  JInt k -> VInt k
+  JNum d -> VNum d
+  JStr t -> VStr t
+  JBytes ws -> VBytes (BS.pack ws)
+  JData tag arity vs -> VData tag arity (map fromJournalValue vs)
 
 hexDigest :: BS.ByteString -> IO String
 hexDigest bs = do
@@ -308,8 +351,8 @@ stageJournalPath scriptPath = do
   key <- hexDigest (BL.toStrict (Bin.encode canon))
   pure (dir </> (take 24 key ++ ".stagejournal"))
 
-prepareStageJournal :: FilePath -> String -> M.Map Int String -> Bool -> IO (Name -> IO Bool, Name -> IO (), IO ())
-prepareStageJournal path srcText stageLabels resumeMode
+prepareStageJournal :: FilePath -> String -> M.Map Int String -> S.Set Int -> Bool -> IO (Name -> IO Bool, Name -> IO (), IO ())
+prepareStageJournal path srcText stageLabels bound resumeMode
   | M.null stageLabels && not resumeMode = pure (const (pure False), const (pure ()), pure ())
   | otherwise = do
       jPath <- stageJournalPath path
@@ -332,6 +375,8 @@ prepareStageJournal path srcText stageLabels resumeMode
                     exitFailure
                   else do
                     let done = S.fromList [idx | l <- drop 1 ls, Just rest <- [stripPrefix "done:" l], let (numS, _) = break (== ':') rest, Just idx <- [readMaybe numS]]
+                        saved = [(idx, v) | l <- drop 1 ls, Just rest <- [stripPrefix "result:" l], let (numS, enc) = break (== ':') rest, Just idx <- [readMaybe numS], Just v <- [readMaybe (drop 1 enc)]]
+                    forM_ saved $ \(idx, v) -> Hal.recordStatementResult idx (fromJournalValue v)
                     pure done
           else do
             writeFile jPath ("hash:" ++ srcHash ++ "\n")
@@ -342,9 +387,15 @@ prepareStageJournal path srcText stageLabels resumeMode
               hPutStrLn stderr ("[sol --resume] skipping completed stage \"" ++ lbl ++ "\"")
               pure True
             _ -> pure False
+          -- A stage that binds a result is done only once its value is in
+          -- the journal; one whose value cannot be kept runs again.
           onCommitted n = case statementIndex n of
-            Just idx | Just lbl <- M.lookup idx stageLabels ->
-              appendFile jPath ("done:" ++ show idx ++ ":" ++ lbl ++ "\n")
+            Just idx | Just lbl <- M.lookup idx stageLabels -> do
+              result <- if idx `S.member` bound then Just . (>>= toJournalValue) <$> Hal.lookupStatementResult idx else pure Nothing
+              case result of
+                Nothing -> appendFile jPath ("done:" ++ show idx ++ ":" ++ lbl ++ "\n")
+                Just (Just v) -> appendFile jPath ("result:" ++ show idx ++ ":" ++ show v ++ "\n" ++ "done:" ++ show idx ++ ":" ++ lbl ++ "\n")
+                Just Nothing -> hPutStrLn stderr ("[sol] stage \"" ++ lbl ++ "\" binds a result that the stage journal cannot keep; --resume will run it again")
             _ -> pure ()
           onAllDone = do
             ex <- doesFileExist jPath

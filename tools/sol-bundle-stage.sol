@@ -31,10 +31,11 @@ stageFiles root binary bundle inventory =
   | Ok (PipelineResult code statuses _ _) -> error "source staging exited {code}: {statuses}"
   | Err why -> error "{why}".
 
->! case args Unit of
-    [root,binary,bundle,inventory] ->
-      ( stageFiles root binary bundle inventory )
+# One stage either way: a run stages a bundle or verifies one, never both.
+>! stage "Stage or Verify Sol Bundle" {
+  case args Unit of
+    [root,binary,bundle,inventory] -> stageFiles root binary bundle inventory
   | ["verify",bundle,staged] ->
-      handle Ops.Process.run spec -> Ops.liveProcess spec in
-        ( verifyBundle bundle staged )
-  | _ -> error "usage: sol-bundle-stage.sol ROOT BINARY BUNDLE INVENTORY".
+      handle Ops.Process.run spec -> Ops.liveProcess spec in verifyBundle bundle staged
+  | _ -> error "usage: sol-bundle-stage.sol ROOT BINARY BUNDLE INVENTORY"
+}.

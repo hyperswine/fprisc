@@ -20,6 +20,6 @@ sortFixture spec = case spec of
         else
           ( _ = check (p == "/preview/manifest.json" and Str.contains "\"a\": \"source\"" body) "wrong manifest"; Ok Unit )
   in {
-    (id,runner) = I.build "1.2.3" "Linux" "arm64" "paths" "hashes";
-    check (runner == "runner" and Str.startsWith "sol-0.14.0-dev-api1-linux-arm64-" id) "wrong bundle identity"
+    (id,runner) = I.build "Sol 1.2.3 (scripting API 1)" "Linux" "arm64" "paths" "hashes";
+    check (runner == "runner" and Str.startsWith "sol-1.2.3-api1-linux-arm64-" id) "wrong bundle identity"
   }.

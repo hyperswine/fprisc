@@ -6,7 +6,7 @@
 -- dispatch stay separate from the host primitive surface.
 module Sol.Hal
   ( BStrTable, globalBst, bstInsert, bstLookup, bstDelete, veqIO,
-    mtimeT, vmPanic, mkHal, recordStatementResult, setTraceSink, isTracingEnabled
+    mtimeT, vmPanic, mkHal, recordStatementResult, lookupStatementResult, setTraceSink, isTracingEnabled
   ) where
 
 import Control.Monad (unless, when)
@@ -182,6 +182,9 @@ statementResults = unsafePerformIO (newIORef IM.empty)
 
 recordStatementResult :: Int -> Value -> IO ()
 recordStatementResult i v = modifyIORef' statementResults (IM.insert i v)
+
+lookupStatementResult :: Int -> IO (Maybe Value)
+lookupStatementResult i = IM.lookup i <$> readIORef statementResults
 
 mkHal :: M.Map Name (Int, Int, Int) -> [String] -> IORef TxState -> IORef Int -> RtCounts -> M.Map Name (Int, [Value] -> IO Value)
 mkHal cons scriptArgs tx preempts rt =

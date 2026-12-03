@@ -294,3 +294,52 @@ main:
 Still to do: give each of those stages its own `>` statement, passing values
 between statements with result bindings, so `--resume` gets real boundaries.
 That needs the toolchains these scripts drive.
+
+## 12. One statement per stage (3 December, night)
+
+The six scripts from §11 now give each stage its own `>!` statement. A first
+statement binds the configuration (`cfg = >! ...`), and each stage provides it
+with `with cfg as ...`. A stage whose value later stages need binds it as a
+result: the ESP-IDF version (`version = >! stage "Copy Units" {...}`), and the
+bundle build's runner version and identity. `sol-bundle-stage.sol` either
+stages a bundle or verifies one in a run, so it has a single stage
+("Stage or Verify Sol Bundle") around its dispatch, as `sol-bundle-archive.sol`
+does.
+
+Splitting them found two faults in `--resume` itself (`sol-vm/Sol/Main.hs`):
+
+- Stage labels were numbered by counting only `> e.` statements, while the
+  run loop also numbers result bindings (`x = > e.`). In a script with a
+  result binding, the journal recorded the wrong statement, and `--resume`
+  skipped the wrong one.
+- A skipped stage's result was not restored, so a later statement that read
+  it panicked ("statement result read before its statement committed"). The
+  journal now saves a stage's result with its `done` line, as a
+  `result:INDEX:VALUE` line holding plain data (integers, floats, strings,
+  bytes, constructors and records of them). A stage whose result holds
+  anything else, such as a handle or a function, is not marked done and runs
+  again on `--resume`, with a note on stderr.
+
+Statements that are not stages, the configuration among them, run again on
+every resume. EffectsCheck group 38 has a case for both faults.
+
+`sol-bundle-build.sol` and `sol-bundle-identity.sol` still expected
+`Sol 0.14.0-dev`, so `sol-install.sol` had failed since the version moved on.
+The build now accepts any runner that reports `(scripting API 1)`, and the
+bundle id is derived from the version the runner reports
+(`sol-0.18.0-dev-api1-...`).
+
+All six were run on this Mac:
+
+- the SoftFloat and RV32 Tang Nano builds, plus a Link failure resumed with
+  Compile skipped;
+- the ESP-IDF image (with the vendor environment from the retired `env.sh`,
+  which `machine/esp-idf/README.md` still names);
+- the Linux arm64 archive, including the clean smoke test;
+- `sol-install.sol` into a scratch prefix, which runs the bundle build and
+  stage scripts.
+
+One gap remains: the per-block report from §9 does not look inside a function
+that handles its callback's effects (the `onHost` pattern). It lists those
+effects as needed from outside, so `linux-archive.sol` writes its handler in
+each stage instead of using such a function.

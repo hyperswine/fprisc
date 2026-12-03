@@ -47,25 +47,34 @@ buildIdf version =
      "-DFPR_ESP_DEBUG={B.setting "FPR_ESP_DEBUG" "0"}","-DFPR_ESP_IO_SMOKE={B.setting "FPR_ESP_IO_SMOKE" "0"}",
      "-DFPR_ESP_STACK_GUARD={B.setting "FPR_ESP_STACK_GUARD" "0"}","build"].
 
-build : String -> String -> Unit.
-build prog out =
+config : String -> String -> EspConfig.
+config prog out =
   root = handle Ops.Process.run spec -> Ops.liveProcess spec in Ops.queryCommand ["pwd","-P"];
-  cfg = { root = root, prog = prog, out = out, gen = "{out}/gen" };
+  { root = root, prog = prog, out = out, gen = "{out}/gen" }.
+
+# Each stage is its own statement, so `sol --resume` skips the ones that
+# finished. The configuration statement runs again on every resume.
+cfg = >! case args Unit of [prog,out] -> config prog out | _ -> error "expected absolute program and build directory".
+
+>! stage "Clean Generated Units" {
+  with cfg as BuildEnv in { handle Ops.Process.run spec -> Ops.liveProcess spec in cleanGen Unit }
+}.
+
+>! stage "Compile Program" {
+  with cfg as BuildEnv in { handle Ops.Process.run spec -> Ops.streamProcess spec in compile Unit }
+}.
+
+version = >! stage "Copy Units" {
   with cfg as BuildEnv in {
-    _ = handle Ops.Process.run spec -> Ops.liveProcess spec in {
-      _ = ( cleanGen Unit );
-      Unit
-    };
-    _ = handle Ops.Process.run spec -> Ops.streamProcess spec in
-      ( compile Unit );
-    version = handle Ops.Process.run spec -> Ops.liveProcess spec in {
-      _ = ( copyUnits Unit );
+    handle Ops.Process.run spec -> Ops.liveProcess spec in {
+      _ = copyUnits Unit;
       case unwrap (Env.get "ESP_IDF_VERSION") of
         EnvText value -> if value != "" then value else idfVersion (B.setting "IDF_PATH" "")
       | EnvMissing -> idfVersion (B.setting "IDF_PATH" "")
-    };
-    handle Ops.Process.run spec -> Ops.streamProcess spec in
-      ( buildIdf version )
-  }.
+    }
+  }
+}.
 
->! case args Unit of [prog,out] -> build prog out | _ -> error "expected absolute program and build directory".
+>! stage "Build ESP-IDF" {
+  with cfg as BuildEnv in { handle Ops.Process.run spec -> Ops.streamProcess spec in buildIdf version }
+}.

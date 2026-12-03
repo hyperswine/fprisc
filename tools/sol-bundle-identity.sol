@@ -38,6 +38,11 @@ decode line = case Str.split 32 line of
     [key,digest] -> quote (unwrap (Utf8.decode (unwrap (Hex.decode key)))) + ": " + quote digest
   | _ -> error "invalid sorted bundle entry".
 entries rows = List.map decode (List.filter (fn s -> s != "") (Str.split 10 rows)).
+# "Sol 0.18.0-dev (scripting API 1)" names its bundles sol-0.18.0-dev-api1-...
+release version = case Str.split 32 version of
+    ["Sol",number,"(scripting","API",api] -> "sol-{number}-api{Str.slice api 0 (Str.len api - 1)}"
+  | _ -> error "unexpected runner version {version}".
+
 build : String -> String -> String -> String -> String -> (String,String)
   | coeffect Ops.Workspace | effect Ops.FileRead, Ops.FileWrite, Ops.Process.
 build version system machine paths reference =
@@ -53,7 +58,7 @@ build version system machine paths reference =
         ProcessResult status out err = unwrap (perform Ops.Process.run spec);
         if uniqueStatus != 0 then error "deduplicating paths failed: {uniqueErr}" else if status != 0 then error "sort failed: {err}" else
           hash = identity runner (entries out);
-          id = "sol-0.14.0-dev-api1-{Str.lower system}-{machine}-{substr hash 0 16}";
+          id = "{release version}-{Str.lower system}-{machine}-{substr hash 0 16}";
           _ = metadata id version runner system machine (entries unique) names;
           (id,runner)
   | _ -> error "missing runner hash".

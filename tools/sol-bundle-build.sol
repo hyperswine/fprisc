@@ -32,7 +32,8 @@ verifyRunner bundle =
   ProcessResult status out err = unwrap (perform Ops.Process.run (ProcessSpec ["{bundle}/fpr","sol","--version"] "" [] "" 30000));
   version = Str.trim out;
   if status != 0 then error "runner version check failed: {err}"
-  else if version != "Sol 0.14.0-dev (scripting API 1)" then error "unexpected runner version {version}"
+  # Bundles depend on the scripting API, not on one release of it.
+  else if not (Str.startsWith "Sol " version and Str.endsWith " (scripting API 1)" version) then error "unexpected runner version {version}"
   else version.
 
 hashBundle bundle paths digests =
@@ -41,33 +42,48 @@ hashBundle bundle paths digests =
     Ok (PipelineResult 0 _ _ _) -> Unit
   | failed -> error "hashing bundle failed: {failed}".
 
-build _ =
+snapshotAndStage _ =
+  cfg = get BundleEnv;
+  _ = Ops.runCommand (tool "snapshot" [cfg.root,"{cfg.work}/paths"]);
+  Ops.runCommand (tool "stage" [cfg.root,cfg.binary,"{cfg.work}/bundle","{cfg.work}/paths"]).
+
+hashAndIdentify version =
   cfg = get BundleEnv;
   bundle = "{cfg.work}/bundle";
   paths = "{cfg.work}/paths";
   digests = "{cfg.work}/digests";
-  _ = (
-    _ = Ops.runCommand (tool "snapshot" [cfg.root,paths]);
-    Ops.runCommand (tool "stage" [cfg.root,cfg.binary,bundle,paths])
-  );
-  version = ( verifyRunner bundle );
-  result = (
-    _ = hashBundle bundle paths digests;
-    Ops.queryCommand (tool "identity" [bundle,version,Ops.queryCommand ["uname","-s"],Ops.queryCommand ["uname","-m"],paths,digests])
-  );
+  _ = hashBundle bundle paths digests;
+  Ops.queryCommand (tool "identity" [bundle,version,Ops.queryCommand ["uname","-s"],Ops.queryCommand ["uname","-m"],paths,digests]).
+
+publishBundle result =
+  cfg = get BundleEnv;
   case Str.split 10 result of
     [id,digest] ->
-      _ = (
-        _ = Ops.runCommand ["mv",bundle,"{cfg.work}/{id}"];
-        publish id
-      );
+      _ = Ops.runCommand ["mv","{cfg.work}/bundle","{cfg.work}/{id}"];
+      _ = publish id;
       print result
   | _ -> error "invalid bundle identity result".
 
->! case args Unit of
+# Each stage is its own statement, so `sol --resume` skips the ones that
+# finished and hands their results (the runner version, the identity) to the
+# rest. The configuration statement runs again on every resume.
+cfg = >! case args Unit of
     root :: binary :: work :: prefix :: output :: launcher ->
-      cfg = { root = root, binary = binary, work = work, prefix = prefix, output = output, launcher = launcher };
-      with cfg as BundleEnv in
-        handle Ops.Process.run spec -> Ops.liveProcess spec in
-          build Unit
+      { root = root, binary = binary, work = work, prefix = prefix, output = output, launcher = launcher }
   | _ -> error "expected ROOT BINARY WORK_DIRECTORY PREFIX OUTPUT SOL_COMMAND".
+
+>! stage "Snapshot & Stage" {
+  with cfg as BundleEnv in { handle Ops.Process.run spec -> Ops.liveProcess spec in snapshotAndStage Unit }
+}.
+
+version = >! stage "Verify Runner" {
+  handle Ops.Process.run spec -> Ops.liveProcess spec in verifyRunner "{cfg.work}/bundle"
+}.
+
+identity = >! stage "Hash & Identify" {
+  with cfg as BundleEnv in { handle Ops.Process.run spec -> Ops.liveProcess spec in hashAndIdentify version }
+}.
+
+>! stage "Publish Bundle" {
+  with cfg as BundleEnv in { handle Ops.Process.run spec -> Ops.liveProcess spec in publishBundle identity }
+}.

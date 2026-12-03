@@ -1218,6 +1218,30 @@ main = do
   (ec38d, out38d, err38d) <- runResume ["--resume", resumeScript]
   expect ("sol --resume refuses modified script: " ++ out38d ++ err38d) (ec38d /= ExitSuccess)
   expect ("sol --resume explains script changed, got: " ++ show err38d) ("script source changed" `isInfixOf` err38d)
+  -- Result bindings take statement numbers too: the journal must name the
+  -- stage that ran, and a skipped stage's result is restored for later ones.
+  let boundScript = tmpDir </> "sol_m6_resume_bound.sol"
+      boundCount = tmpDir </> "resume_bound.runs"
+  writeFile boundScript $ unlines
+    [ "cfg = > { name = \"chip\" }."
+    , "rtl = > stage \"Generate RTL\" {"
+    , "    prev = readPathOr \"\" \"" ++ boundCount ++ "\";"
+    , "    _ = writePath \"" ++ boundCount ++ "\" \"{prev}1\";"
+    , "    \"{cfg.name}.v\""
+    , "  }."
+    , "> stage \"Synthesis\" {"
+    , "    if exists \"" ++ failFlag ++ "\" then error \"synth-boom\" else print \"synth {rtl}\""
+    , "  }."
+    ]
+  writeFile failFlag "fail"
+  (ec38e, _, _) <- runResume [boundScript]
+  expect "bound-result run fails at Synthesis" (ec38e /= ExitSuccess)
+  _ <- readProcessWithExitCode "rm" ["-f", failFlag] ""
+  (ec38f, out38f, err38f) <- runResume ["--resume", boundScript]
+  boundRuns <- readFile boundCount
+  expect ("sol --resume restores a skipped stage's result: " ++ out38f ++ err38f)
+    (ec38f == ExitSuccess && "skipping completed stage \"Generate RTL\"" `isInfixOf` err38f
+      && "synth chip.v" `isInfixOf` out38f && boundRuns == "1")
 
   -- 39. Review fixes (docs/2026-12-03-EFFECTS-IMPLEMENTATION-REVIEW.md, bugs 1-3)
   let checked src = checkEffects impureViewPrimitives <$> parseTops (unlines src)

@@ -97,14 +97,33 @@ resolveConfig argv =
   version = CLI.valueOr "" "version" parsed;
   { platform = platform, rev = rev, out = out, cache = cache, version = version, root = root, source = source }.
 
->! cfg = handle Ops.Process.run spec -> Ops.liveProcess spec in { resolveConfig (args Unit) };
+# Each stage is its own statement, so `sol --resume` skips the ones that
+# finished. The configuration statement runs again on every resume.
+cfg = >! handle Ops.Process.run spec -> Ops.liveProcess spec in { resolveConfig (args Unit) }.
+
+>! stage "Build Image" {
   with cfg as ArchiveEnv in {
     handle
         Ops.Process.run spec -> Ops.streamProcess spec
       | Ops.Warning.report msg -> print "linux-archive: {msg}"
-    in {
-      _ = ( buildImage Unit );
-      _ = ( buildArchive Unit );
-      ( smokeTestArchive Unit )
-    }
-  }.
+    in buildImage Unit
+  }
+}.
+
+>! stage "Build Archive" {
+  with cfg as ArchiveEnv in {
+    handle
+        Ops.Process.run spec -> Ops.streamProcess spec
+      | Ops.Warning.report msg -> print "linux-archive: {msg}"
+    in buildArchive Unit
+  }
+}.
+
+>! stage "Clean Smoke Test" {
+  with cfg as ArchiveEnv in {
+    handle
+        Ops.Process.run spec -> Ops.streamProcess spec
+      | Ops.Warning.report msg -> print "linux-archive: {msg}"
+    in smokeTestArchive Unit
+  }
+}.
