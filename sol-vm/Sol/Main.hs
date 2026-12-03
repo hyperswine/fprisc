@@ -45,7 +45,7 @@ import Infer.Session (CheckedDefinitions)
 import Mono (specializeFunctions)
 import Numeric (showHex)
 import Compiler.Compile.Support (impureViewPrimitives)
-import Effects (EffectEnv (..), EffectResult, checkEffectsIn, effectDiagnostics, formatBlockRequirements, formatCapabilityReport, formatEffectsReport, formatPlanReport, formatRequirementsReport, fileHasEffects, lowerEffectsTraced)
+import Effects (EffectEnv (..), EffectResult, checkEffectsIn, formatMutationReport, solPrimitiveClasses, effectDiagnostics, formatBlockRequirements, formatCapabilityReport, formatEffectsReport, formatPlanReport, formatRequirementsReport, fileHasEffects, lowerEffectsTraced)
 import Precond (applyPreconds, expandRefined, preInts, preTable, refinedErrors, refinedTable, refusals, validatePre, validatePreUses)
 import Safety (checkSafety, safetyDiagnostics, safetySuggestions, trustedLibraryChecker)
 import Sol.Bytecode
@@ -176,8 +176,9 @@ runFileWith report editor as0 = do
           fallback = [("main", SVar "main") | null runs, TBind "main" [] [] _ <- userTs]
        in formatRequirementsReport p r userTs ++ formatBlockRequirements r helpers (entries ++ take 1 fallback)
             ++ formatCapabilityReport Cap.tokenFree ("capabilities" `elem` fileFeatures p userTs) userTs
-    ModeEffects -> runEffectInspection report path (\p r _ userTs -> formatEffectsReport p r userTs)
-    ModePlan -> runEffectInspection report path (\p r allTs _ -> formatPlanReport p immediateMarker r allTs)
+            ++ mutationSection allTs userTs
+    ModeEffects -> runEffectInspection report path (\p r allTs userTs -> formatEffectsReport p r userTs ++ mutationSection allTs userTs)
+    ModePlan -> runEffectInspection report path (\p r allTs userTs -> formatPlanReport p immediateMarker r allTs ++ mutationSection allTs userTs)
     _ -> pure ()
   Hal.setTraceSink traceTarget
   case traceTarget of
@@ -297,7 +298,7 @@ runEffectInspection report path formatter = do
   let trustedForEffects = trustedNames <> S.fromList [n | TBind n _ _ _ <- ptopsExp]
       userNames = S.fromList [m | TBind m _ _ _ <- utops]
   plain <- plainNames utops
-  let effRes = checkEffectsIn solImpurePrimitives (EffectEnv (`S.member` trustedForEffects) (`S.notMember` userNames) plain) (map evalForSafety (ptopsExp ++ topsExp))
+  let effRes = checkEffectsIn solImpurePrimitives (EffectEnv (`S.member` trustedForEffects) (`S.notMember` userNames) plain (`M.lookup` solPrimitiveClasses)) (map evalForSafety (ptopsExp ++ topsExp))
   putStr (formatter path effRes topsExp userTopsExp)
   if null (effectDiagnostics effRes) then exitSuccess else exitFailure
 
@@ -778,7 +779,7 @@ compileScriptSession session report slicing mLibShapes path src ptopsAll0 utops 
       -- the script's own functions have their contracts inferred; a library's must declare them
       userNames = S.fromList [m | TBind m _ _ _ <- utops]
   plain <- plainNames utops
-  let effRes = checkEffectsIn solImpurePrimitives (EffectEnv isTrustedForEffects (`S.notMember` userNames) plain) (map evalForSafety (ptopsExp0 ++ topsExp0))
+  let effRes = checkEffectsIn solImpurePrimitives (EffectEnv isTrustedForEffects (`S.notMember` userNames) plain (`M.lookup` solPrimitiveClasses)) (map evalForSafety (ptopsExp0 ++ topsExp0))
       -- Sol has effects by default: the pass always runs for a script
       effectsUsed = True
       effErrs = if effectsUsed then effectDiagnostics effRes else []
@@ -953,6 +954,20 @@ compileScriptSession session report slicing mLibShapes path src ptopsAll0 utops 
       complete <- evaluate (force prepared)
       readIORef candidateRef >>= evaluate . force >>= writeIORef ref
       pure complete
+
+-- the mutations section of the inspection reports: what each statement
+-- reaches, by class
+mutationSection :: [STop] -> [STop] -> String
+mutationSection allTs userTs = formatMutationReport (`M.lookup` solPrimitiveClasses) userTs helpers entries
+  where
+    (numbered, runs) = numberEvals userTs
+    entries = [(statementLabel n, e) | TBind n [] [] e <- numbered, n `elem` runs]
+      ++ [("main", SVar "main") | null runs, TBind "main" [] [] _ <- userTs]
+    -- a later statement reads a committed result; its producer is not run again
+    helpers = [t | t <- allTs, not (resultBinding t)]
+    resultBinding = \case
+      TBind _ [] [] e | Just _ <- resultBody e -> True
+      _ -> False
 
 -- Conservative set of impure Sol primitives for `| pure` checking.
 solImpurePrimitives :: S.Set Name

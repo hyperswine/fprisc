@@ -385,6 +385,7 @@ renameTops env qh tops = concatMap top tops
       TRefine n v t p -> [TRefine (qual n) v (ty t) p]
       TCoeffect n t -> [TCoeffect (qual n) (ty t)]
       TEffect n ops -> [TEffect (qual n) [(op, ty t) | (op, t) <- ops]]
+      TOpClass n cs -> [TOpClass (qual n) cs]
       -- NOTE: structs are expanded to flat globals + a record BEFORE
       -- module qualification (see loadProgram), so renameTops should not
       -- see a TStruct. Kept total for safety.

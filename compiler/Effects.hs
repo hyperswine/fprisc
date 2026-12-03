@@ -52,6 +52,10 @@ module Effects
     formatBlockRequirements,
     formatEffectsReport,
     formatPlanReport,
+    formatMutationReport,
+    solPrimitiveClasses,
+    className,
+    happensNow,
     effectContracts,
     hofEffectSigs,
     declaredCoeffects,
@@ -81,6 +85,7 @@ import Frontend.Syntax
     SGuard (..),
     SHandlerArm (..),
     SPat (..),
+    MutClass (..),
     SStmt (..),
     STop (..),
     Seg (..),
@@ -186,6 +191,7 @@ usesEffectSurface :: [STop] -> Bool
 usesEffectSurface = any $ \case
   TCoeffect {} -> True
   TEffect {} -> True
+  TOpClass {} -> True
   TSig n (_, ty) pres -> profileHasEffects n ty || any clause pres
   _ -> False
   where
@@ -300,11 +306,13 @@ builtinHofCallbacks =
 data EffectEnv = EffectEnv
   { envTrusted :: Name -> Bool,
     envLibrary :: Name -> Bool,
-    envPlain :: Name -> Bool
+    envPlain :: Name -> Bool,
+    -- the mutation class of a primitive, where the profile has a table
+    envClass :: Name -> Maybe MutClass
   }
 
 defaultEffectEnv :: EffectEnv
-defaultEffectEnv = EffectEnv (const False) (const False) (const False)
+defaultEffectEnv = EffectEnv (const False) (const False) (const False) (const Nothing)
 
 -- | Check with nothing trusted: `| trusted pure` is refused everywhere.
 checkEffects :: S.Set Name -> [STop] -> EffectResult
@@ -316,7 +324,7 @@ checkEffectsTrusting impurePrims isTrustedName = checkEffectsIn impurePrims defa
 checkEffectsIn :: S.Set Name -> EffectEnv -> [STop] -> EffectResult
 checkEffectsIn impurePrims env tops0 =
   EffectResult
-    { effectDiagnostics = declErrs ++ sigErrs ++ trustErrs ++ libraryErrs ++ featureErrs ++ bodyErrs ++ lambdaExitErrors allContracts hofMap tops ++ stageErrors tops ++ linearCoeffectErrors tops ++ managedEscapeErrors allContracts tops ++ capabilityErrors allContracts tops ++ capInferErrs,
+    { effectDiagnostics = declErrs ++ sigErrs ++ trustErrs ++ libraryErrs ++ featureErrs ++ bodyErrs ++ lambdaExitErrors allContracts hofMap tops ++ stageErrors tops ++ linearCoeffectErrors tops ++ managedEscapeErrors allContracts tops ++ capabilityErrors allContracts tops ++ capInferErrs ++ mutationErrors (envClass env) tops,
       effectContractsMap = allContracts,
       effectHofMap = hofMap,
       effectDeclaredCoeffects = coeffMap,
@@ -1252,6 +1260,165 @@ formatCapabilityReport tokenFree withFeature tops
       | withFeature = "  without a capability (each acts on anything; the form that takes a capability is named):" : ["    " ++ prim ++ "  in " ++ owner ++ "  -> " ++ with | (prim, with, owner) <- free]
       | otherwise = ["  capabilities are off for this file (`-capabilities`): " ++ show (length free) ++ " call(s) act without one"]
     unmark = \case SMark _ x -> unmark x; x -> x
+
+--------------------------------------------------------------------------------
+-- Mutation classes (docs/2026-12-04-MUTATION-CLASSES-AMENDMENT.md, section 12)
+--------------------------------------------------------------------------------
+
+className :: MutClass -> String
+className = \case
+  MTxn -> "txn"
+  MDeferred -> "deferred"
+  MObserve -> "observe"
+  MCompensable _ -> "compensable"
+  MIrreversible -> "irreversible"
+
+-- acts on the world when it is called, outside the statement's transaction
+happensNow :: MutClass -> Bool
+happensNow = \case
+  MTxn -> False
+  MDeferred -> False
+  _ -> True
+
+-- The classes of Sol's primitives. Reads through the transaction
+-- (`readPath`, `exists`, `ls`) and console output (`print`) have no class:
+-- any operation may be implemented with them. A capability token form has
+-- the class of the operation it guards. The names with a class that happens
+-- now are the statement rule's list (Sol.Main.Statements).
+solPrimitiveClasses :: M.Map Name MutClass
+solPrimitiveClasses =
+  M.fromList $
+    [(n, MTxn) | n <- ["writePath", "write", "writeAll", "mkdirp", "rm", "rmdir", "moveText", "mv", "logTo"]]
+      ++ [ (n, MDeferred)
+           | n <- [ "sh", "shq", "shStatus", "Try.sh", "Proc.later", "Proc.afterCommit", "NativeGit.afterCommit",
+                    "NativeGit.pushLater", "NativeGit.headLater", "NativeGit.tagAt", "NativeArchive.afterCommit" ]
+         ]
+      ++ [ (n, MObserve)
+           | n <- [ "readNow", "readLineNow", "Now", "NowLine", "IO.readLine", "Stream.stdin", "Stream.openRead",
+                    "Stream.readChunk", "Stream.readLine", "Stream.readCsv", "Sha256.stream", "Serial.read",
+                    "Serial.expect", "Child.read", "Child.expect", "Child.wait", "Proc.query", "Proc.queryReplayable",
+                    "NativeGit.query" ]
+         ]
+      ++ [(n, MCompensable "restore") | n <- ["Env.set", "Env.unset", "NativeGit.commitNow"]]
+      ++ [ (n, MIrreversible)
+           | n <- [ "writeNow", "appendNow", "shNow", "NowSet", "NowAdd", "NowSh", "Fs.copyNow", "Fs.copyPublishNow",
+                    "Fs.renameNow", "Stream.openWrite", "Stream.writeChunk", "Http.request", "Http.download",
+                    "Proc.runNow", "Proc.streamNow", "Proc.inheritNow", "Proc.pipeline", "Proc.start",
+                    "NativeGit.push", "Serial.open", "Serial.write", "Serial.close", "Child.open", "Child.write",
+                    "Child.kill", "Serial.openWith", "Proc.runWith", "Proc.streamWith", "Proc.inheritWith",
+                    "Http.requestWith", "Http.downloadWith", "Fs.copyWith", "Fs.renameWith" ]
+         ]
+
+-- the classes an effect's operations declare; an operation that declares
+-- none is irreversible
+declaredClasses :: [STop] -> M.Map (Name, Name) MutClass
+declaredClasses tops = M.fromList [((e, op), c) | TOpClass e cs <- tops, (op, c) <- cs]
+
+-- May an operation declared `want` be implemented by code of class `got`?
+-- (the table of section 12.2; code with no class is always allowed)
+mayImplement :: MutClass -> MutClass -> Bool
+mayImplement want got = case (want, got) of
+  (MIrreversible, _) -> True
+  (MCompensable _, MIrreversible) -> False
+  (MCompensable _, _) -> True
+  (MObserve, MObserve) -> True
+  (MObserve, _) -> False
+  (MDeferred, MTxn) -> True
+  (MDeferred, MDeferred) -> True
+  (MDeferred, _) -> False
+  (MTxn, MTxn) -> True
+  (MTxn, _) -> False
+
+allowedFor :: MutClass -> String
+allowedFor = \case
+  MTxn -> "pure or txn code"
+  MDeferred -> "pure, txn or deferred code"
+  MObserve -> "pure or observe code (nothing that writes)"
+  MCompensable _ -> "anything but irreversible code"
+  MIrreversible -> "any code"
+
+-- What an expression reaches that has a class: classified primitives, and
+-- the effect operations it performs (whose class is the declared one), by
+-- following top-level references. Each is paired with the name to show.
+-- `withPerforms` is False for a statement: every operation it performs is
+-- handled inside it, so what it reaches is what the handlers reach.
+classesReached :: Bool -> (Name -> Maybe MutClass) -> [STop] -> SExpr -> [(String, MutClass)]
+classesReached withPerforms primClass tops e0 = nub (go S.empty (sFree e0) (performs e0))
+  where
+    declared = declaredClasses tops
+    bodies = M.fromListWith (++) ([(n, b : guardExprs gs) | TBind n _ gs b <- tops] ++ [(n ++ "." ++ m, [b]) | TStruct n _ fs <- tops, (m, b) <- fs])
+    guardExprs gs = [g | GBool g <- gs] ++ [g | GPat _ g <- gs]
+    performs e = if not withPerforms then [] else [(displayName eff ++ "." ++ op, M.findWithDefault MIrreversible (eff, op) declared) | SPerform _ eff op _ <- universe e]
+    go _ [] acc = acc
+    go seen (n : rest) acc
+      | S.member n seen = go seen rest acc
+      | Just c <- primClass n = go (S.insert n seen) rest ((displayName n, c) : acc)
+      | Just bs <- M.lookup n bodies = go (S.insert n seen) (concatMap sFree bs ++ rest) (concatMap performs bs ++ acc)
+      | otherwise = go (S.insert n seen) rest acc
+
+mutationErrors :: (Name -> Maybe MutClass) -> [STop] -> [Diagnostic]
+mutationErrors primClass tops = declErrs ++ handlerErrs
+  where
+    effects = M.fromList [(n, ops) | TEffect n ops <- tops]
+    declared = declaredClasses tops
+    resultOf = \case TArrT _ r -> resultOf r; t -> t
+    firstArg = \case TArrT a _ -> Just a; _ -> Nothing
+    opErr e op msg = aboutDefinition e (diagnostic EffectError Nothing ("operation '" ++ displayName e ++ "." ++ op ++ "' " ++ msg))
+    declErrs =
+      concat
+        [ case c of
+            MDeferred -> case resultOf t of
+              TCon "Deferred" [_] -> []
+              r -> [opErr e op ("is declared deferred but returns '" ++ renderTy r ++ "': a deferred operation lands after the statement commits, so it returns `Deferred a`")]
+            MCompensable undo -> case lookup undo ops of
+              Nothing -> [opErr e op ("is compensable by '" ++ undo ++ "', which is not an operation of '" ++ displayName e ++ "'")]
+              Just ut
+                | undo == op -> [opErr e op "names itself as its own inverse"]
+                | Just (MCompensable _) <- M.lookup (e, undo) declared -> [opErr e op ("is compensable by '" ++ undo ++ "', which is itself compensable: an inverse is not undone")]
+                | fmap renderTy (firstArg ut) /= fmap renderTy (firstArg t) || renderTy (resultOf ut) /= "Unit" || arity ut /= 1 ->
+                    [opErr e op ("is compensable by '" ++ undo ++ " : " ++ renderTy ut ++ "': the inverse takes the operation's first argument and returns Unit")]
+                | otherwise -> []
+            _ -> []
+          | TOpClass e cs <- tops, Just ops <- [M.lookup e effects], (op, c) <- cs, Just t <- [lookup op ops]
+        ]
+    arity = \case TArrT _ r -> 1 + arity r; _ -> 0 :: Int
+    handlerErrs =
+      [ inDefinition owner (diagnostic EffectError Nothing
+          ("the handler of '" ++ displayName (shEffect arm) ++ "." ++ shOp arm ++ "' reaches " ++ intercalate ", " [n ++ " (" ++ className c ++ ")" | (n, c) <- bad]
+             ++ ": the operation is declared " ++ className want ++ ", which may be implemented by " ++ allowedFor want))
+        | (owner, body) <- owners, SHandle arms _ <- universe body, arm <- arms,
+          let want = M.findWithDefault MIrreversible (shEffect arm, shOp arm) declared,
+          want /= MIrreversible,
+          let bound = concatMap patVars (shPats arm),
+          let bad = [r | r@(_, c) <- classesReached True primClass tops (SLam bound (shBody arm)), not (mayImplement want c)],
+          not (null bad)
+      ]
+    owners = [(fn, b) | TBind fn _ _ b <- tops] ++ [("<statement>", e) | TEval e <- tops]
+
+-- The mutations section of `sol --requirements`, `--effects` and `--plan`:
+-- the classes the script's effects declare, and for each statement what it
+-- reaches, by class.
+formatMutationReport :: (Name -> Maybe MutClass) -> [STop] -> [STop] -> [(String, SExpr)] -> String
+formatMutationReport primClass userTops tops entries
+  | null declLines && null stmtLines = ""
+  | otherwise = unlines (["", "Mutations:"] ++ declLines ++ stmtLines)
+  where
+    effects = [(e, ops) | TEffect e ops <- userTops, not ("$" `isPrefixOf` e)]
+    declared = declaredClasses userTops
+    declLines =
+      [ "  " ++ displayName e ++ "." ++ op ++ " : " ++ shown c
+        | (e, ops) <- effects, any (\(op, _) -> M.member (e, op) declared) ops, (op, _) <- ops,
+          let c = M.findWithDefault MIrreversible (e, op) declared ]
+    shown = \case MCompensable undo -> "compensable (" ++ undo ++ ")"; c -> className c
+    order = ["irreversible", "compensable", "observe", "deferred", "txn"]
+    stmtLines =
+      concat
+        [ ("  " ++ label ++ ":") : rows
+          | (label, e) <- entries,
+            let reached = classesReached False primClass tops e,
+            let rows = [ "    " ++ k ++ ": " ++ intercalate ", " (sort ns) | k <- order, let ns = [n | (n, c) <- reached, className c == k], not (null ns) ],
+            not (null rows)
+        ]
 
 -- an expression and every expression inside it
 universe :: SExpr -> [SExpr]

@@ -135,3 +135,15 @@ the main-as-statement case, per-statement retry under `SOL_FORCE_RETRY`, quiet
   declared by `>!`. Making their individual steps transactional (queue processes
   with `Proc.afterCommit` and read the results in the next statement) waits on
   values between statements.
+
+## Added 4 December: an observation is allowed in `>`
+
+Rule 4's list is `immediateOperations` in `sol-vm/Sol/Main/Statements.hs`,
+with the capability token forms beside it (`tokenOperations`). Since stage 1
+of the
+[mutation classes](2026-12-04-MUTATION-CLASSES-AMENDMENT.md) (its §13), each
+name has a class, and rule 5 refuses a `>` statement only for the names that
+change something. A read on the list (`readNow`, `readLineNow`,
+`IO.readLine`, the stream and session reads, `Sha256.stream`) is allowed:
+the statement is then not re-run on a conflict, which is guarded retry's
+existing rule.

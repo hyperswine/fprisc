@@ -63,6 +63,7 @@ defines t = case t of
   TAlias n _ -> [n]
   TCoeffect n _ -> [n]
   TEffect n _ -> [n]
+  TOpClass n _ -> [n]
   _ -> []
 
 -- Members reachable WITHOUT their qualifier: `x.len` / `x + y` are resolved

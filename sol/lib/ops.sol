@@ -23,18 +23,23 @@ ConflictDecision = Type (Replace | KeepExisting | Rename String | Skip).
 ProcessFailureInfo = { attempt : Int, code : Int, stderr : String, spec : ProcessSpec String }.
 ProcessDecision = Type (Retry | RetryWith (ProcessSpec String) | Abandon).
 
+# Each operation declares its mutation class
+# (docs/2026-12-04-MUTATION-CLASSES-AMENDMENT.md, section 12): what a handler
+# of it may do. File operations go through the statement's transaction, so a
+# statement that performs them stays retryable. A process runs now and is
+# not undone. The two `resolve` operations decide; they may ask, not act.
 FileRead = Effect {
-  readText : String -> Result String String,
-  exists : String -> Bool
+  readText : String -> Result String String | txn,
+  exists : String -> Bool | txn
 }.
 
 FileWrite = Effect {
-  writeText : String -> String -> Result Unit String,
-  remove : String -> Result Unit String
+  writeText : String -> String -> Result Unit String | txn,
+  remove : String -> Result Unit String | txn
 }.
 
 Process = Effect {
-  run : ProcessSpec String -> Result ProcessResult String
+  run : ProcessSpec String -> Result ProcessResult String | irreversible
 }.
 
 Warning = Effect {
@@ -42,11 +47,11 @@ Warning = Effect {
 }.
 
 FileConflict = Effect {
-  resolve : ConflictInfo -> ConflictDecision
+  resolve : ConflictInfo -> ConflictDecision | observe
 }.
 
 ProcessFailure = Effect {
-  resolve : ProcessFailureInfo -> ProcessDecision
+  resolve : ProcessFailureInfo -> ProcessDecision | observe
 }.
 
 # Recursively remove a directory tree within the active transaction.

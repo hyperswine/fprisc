@@ -9,6 +9,8 @@ module Sol.Main.Statements where
 import Data.List (isPrefixOf, nub, stripPrefix)
 import qualified Data.Map.Strict as M
 import qualified Data.Set as S
+import Effects (solPrimitiveClasses)
+import Frontend.Syntax (MutClass (..))
 import Frontend.Parser (immediateMarker, statementResult)
 import qualified Frontend.Traverse as Traverse
 import Sol.Lang
@@ -130,7 +132,11 @@ transactionalEscapes tops roots =
   [ (r, found) | r <- roots, not (isImmediateStatement r)
   , let found = S.toList (S.intersection outside (reach r)), not (null found) ]
   where
-    outside = immediateOperations `S.union` tokenOperations
+    -- an observation is allowed: it changes nothing, and guarded retry
+    -- already fails a statement that looked outside instead of re-running it
+    -- (mutation classes, section 12.6). A compensable operation stays refused
+    -- until its undo is general (stage 3).
+    outside = S.filter (\n -> M.lookup n solPrimitiveClasses /= Just MObserve) (immediateOperations `S.union` tokenOperations)
     refs = M.fromListWith (++) ([(n, topVars t) | t@(TBind n _ _ _) <- tops] ++ [(n, topVars t) | t@(TStruct n _ _) <- tops])
     -- the Now wrappers are leaves: reaching one is the use; so is a statement
     -- result, which reads a committed value and does not run its statement

@@ -12,6 +12,8 @@ import Sol.Diagnostic (diagnostic)
 import Sol.Native
 import qualified Sol.Digest as Digest
 import Sol.Effects
+import Effects (solPrimitiveClasses)
+import Frontend.Syntax (MutClass (..))
 import qualified Sol.ScriptIO as ScriptIO
 import qualified Sol.Process as Process
 import Data.Bits ((.&.))
@@ -278,11 +280,24 @@ strictKey = "$transactional"
 noteEscape :: RtCounts -> String -> String -> IO ()
 noteEscape ref kind why = do
   m <- readIORef ref
-  when (M.member strictKey m) $
+  -- an observation is allowed in a transactional statement; anything else
+  -- that reaches one slipped past the compile-time check
+  when (M.member strictKey m && not (observes kind)) $
     ioError (userError ("*** SOL PANIC: " ++ kind ++ " is an immediate operation inside a transactional `>` statement; write the statement `>!` ***"))
-  when (not (M.member kind m) && not (M.member quietKey m)) $
+  when (not (M.member kind m) && not (M.member quietKey m) && not (M.member strictKey m)) $
     hPutStrLn stderr ("[sol] REALTIME: " ++ kind ++ " — " ++ why)
   atomicModifyIORef' ref (\mm -> (M.insertWith (+) kind 1 mm, ()))
+
+-- an escape kind that only reads (mutation class `observe`)
+observes :: String -> Bool
+observes kind = M.lookup kind solPrimitiveClasses == Just MObserve
+
+-- (observations, escapes that changed something), each as "kind xN"
+rtByClass :: RtCounts -> IO ([String], [String])
+rtByClass ref = do
+  m <- readIORef ref
+  let rows = [(k, k ++ " x" ++ show n) | (k, n) <- M.toList m, k /= quietKey, k /= strictKey, n > 0]
+  pure ([r | (k, r) <- rows, observes k], [r | (k, r) <- rows, not (observes k)])
 
 rtTotal :: RtCounts -> IO Int
 rtTotal ref = sum . M.elems <$> readIORef ref

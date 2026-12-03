@@ -114,9 +114,15 @@ runTxAttempts cfg attempt = bracket newTx txCleanup $ \tx -> do
       total <- rtTotal (txCfgRt cfg)
       quiet <- rtQuiet (txCfgRt cfg)
       when (total > 0 && not quiet) $ do
-        kinds <- rtReport (txCfgRt cfg)
-        diagnostic ("[sol] NOT atomic overall: " ++ show total
-                    ++ " realtime escape(s) — " ++ intercalate ", " kinds)
+        -- by mutation class: an observation changed nothing, so it does not
+        -- make the run non-atomic; it only means a conflict is not retried
+        (looked, changed) <- rtByClass (txCfgRt cfg)
+        unless (null changed) $ do
+          kinds <- rtReport (txCfgRt cfg)
+          diagnostic ("[sol] NOT atomic overall: " ++ show total
+                      ++ " realtime escape(s) — " ++ intercalate ", " kinds)
+        when (null changed && not (null looked)) $
+          verbose ("[sol] observed outside the transaction (not a snapshot; a conflict fails without a re-run): " ++ intercalate ", " looked)
       -- `log` lines mean what they say happened: only a run whose every
       -- effect reached its goal state emits them, once, after the commit
       logs <- txTakeLogs tx

@@ -167,6 +167,7 @@ renameTops rn tops0 = map top tops0
       TShape n fs -> TShape (look n) [(x, rt t) | (x, t) <- fs]
       TCoeffect n t -> TCoeffect (look n) (rt t)
       TEffect n ops -> TEffect (look n) [(op, rt t) | (op, t) <- ops]
+      TOpClass n cs -> TOpClass (look n) cs
       TEval e -> TEval (re S.empty e)
       TAlias t tgt -> TAlias (look t) (look tgt)
       TSigDef n fs -> TSigDef (look n) fs

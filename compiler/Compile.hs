@@ -343,7 +343,7 @@ compileWithReport opts0 accepted report = do
           isPlainE n = case dropWhile (/= '@') n of
             '@' : h -> S.member h plainHashesE
             _ -> not rootEffectsE
-          effRes = checkEffectsIn (impureViewPrimitives `S.union` foreignNames) (EffectEnv isTrustedE ('@' `elem`) isPlainE) tops0E
+          effRes = checkEffectsIn (impureViewPrimitives `S.union` foreignNames) (EffectEnv isTrustedE ('@' `elem`) isPlainE (const Nothing)) tops0E
           -- a program that uses none of the surface skips the pass
           effectsUsed = oSol opts || usesEffectSurface tops0E
           effErrs = if effectsUsed then effectDiagnostics effRes else []

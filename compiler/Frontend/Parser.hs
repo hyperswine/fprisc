@@ -42,7 +42,7 @@ import Frontend.Normalize ( declaredProfile, effectiveFeatures, featureNames, pr
 import Frontend.Syntax
     ( Ty(..),
       STop(TBind, TEval, TSigDef, TStruct, TUse, TSig, TType, TShape,
-           TAlias, TRefine, TCoeffect, TEffect),
+           TAlias, TRefine, TCoeffect, TEffect, TOpClass), MutClass (..),
       SGuard(..),
       SPat(..),
       SStmt(SBindPat, SBind, SUnit),
@@ -54,6 +54,7 @@ import Text.Megaparsec
     ( (<|>),
       empty,
       optional,
+      (<?>),
       anySingle,
       getOffset,
       oneOf,
@@ -904,7 +905,7 @@ programWith defaults = do
       parseError (NE.head errs)
 
 programP :: P [STop]
-programP = sc *> (concat <$> many (layoutDecl <|> ((: []) <$> topDecl) <|> bindingDecls)) <* eof
+programP = sc *> (concat <$> many (layoutDecl <|> effectFormer <|> try effectDecl <|> ((: []) <$> topDecl) <|> bindingDecls)) <* eof
 
 topDecl :: P STop
 topDecl =
@@ -913,9 +914,7 @@ topDecl =
       try profileDecl,
       try deprecatedDecl,
       coeffectFormer,
-      effectFormer,
       try coeffectDecl,
-      try effectDecl,
       evalDecl,
       resultDecl,
       sigDecl,
@@ -1002,37 +1001,52 @@ coeffectDecl = gated "coeffect" $ do
 
 -- `effect Process { run : ProcessSpec -> ProcessOutcome, ... }.` — declares
 -- a named algebraic effect and its typed operations.
-effectDecl :: P STop
+effectDecl :: P [STop]
 effectDecl = gated "effect" $ do
   _ <- lexeme (string "effect" <* notFollowedBy (satisfy identChar))
   n <- upperName
-  ops <- braces (opDecl `sepBy` symbol ",")
+  ops <- braces (effectOp `sepBy` symbol ",")
   dotTerm
-  pure (TEffect n ops)
+  pure (effectTops n ops)
+
+-- one operation of an effect: `name : Type`, then optionally its mutation
+-- class, `| txn`, `| deferred`, `| observe`, `| compensable (undo)` or
+-- `| irreversible` (docs/2026-12-04-MUTATION-CLASSES-AMENDMENT.md, 12.7).
+-- The class words mean something only here.
+effectOp :: P (String, Ty, Maybe MutClass)
+effectOp = do
+  op <- pName
+  _ <- lexeme (char ':' <* notFollowedBy (char ':'))
+  t <- foldr1 TArrT <$> tyApp `sepBy1` symbol "->"
+  c <- optional (symbol "|" *> mutClass)
+  pure (op, t, c)
   where
-    opDecl = do
-      op <- pName
-      _ <- lexeme (char ':' <* notFollowedBy (char ':'))
-      t <- foldr1 TArrT <$> tyApp `sepBy1` symbol "->"
-      pure (op, t)
+    mutClass =
+      choice
+        [ MTxn <$ keyword "txn",
+          MDeferred <$ keyword "deferred",
+          MObserve <$ keyword "observe",
+          MIrreversible <$ keyword "irreversible",
+          MCompensable <$> (keyword "compensable" *> parens pName)
+        ]
+        <?> "a mutation class: txn, deferred, observe, compensable (undo) or irreversible"
+
+-- the effect, and its classes as a second declaration when any is written
+effectTops :: String -> [(String, Ty, Maybe MutClass)] -> [STop]
+effectTops n ops =
+  TEffect n [(op, t) | (op, t, _) <- ops] : [TOpClass n cs | let cs = [(op, c) | (op, _, Just c) <- ops], not (null cs)]
 
 -- `Process = Effect { run : ProcessSpec -> ProcessOutcome }.` and
 -- `BuildEnv = Coeffect BoardConfig.`: the same declarations in the
 -- `Name = Former` style of Type, Sig, Struct and Layout
 -- (docs/2026-12-04-EFFECT-DECLARATION-SYNTAX.md). Committed once
 -- `Name = Effect` is read, so an error inside says what was expected.
-effectFormer :: P STop
+effectFormer :: P [STop]
 effectFormer = gated "Effect" $ do
   n <- try (upperName <* eqSign <* keyword "Effect")
-  ops <- braces (opDecl `sepBy` symbol ",")
+  ops <- braces (effectOp `sepBy` symbol ",")
   dotTerm
-  pure (TEffect n ops)
-  where
-    opDecl = do
-      op <- pName
-      _ <- lexeme (char ':' <* notFollowedBy (char ':'))
-      t <- foldr1 TArrT <$> tyApp `sepBy1` symbol "->"
-      pure (op, t)
+  pure (effectTops n ops)
 
 coeffectFormer :: P STop
 coeffectFormer = gated "Coeffect" $ do

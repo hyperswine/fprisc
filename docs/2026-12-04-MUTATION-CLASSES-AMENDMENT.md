@@ -585,3 +585,81 @@ allowed in `>`, and the statement may re-run only after every inverse
 succeeds; a key that started and did not finish stops `--resume` and asks;
 deferral is a second operation beside the immediate one. The revision is
 accepted and stage 1 is being built.
+
+## 13. Built: stage 1 (4 December)
+
+**The clause (§12.7).** `name : Type | txn`, `| deferred`, `| observe`,
+`| compensable (undo)` and `| irreversible` parse in `Name = Effect { ... }`
+and in the keyword form (`effectOp` in
+[compiler/Frontend/Parser.hs](../compiler/Frontend/Parser.hs)). The words are
+ordinary names everywhere else. The classes of an effect are a declaration
+of their own, `TOpClass`, placed last in `STop`
+([compiler/Frontend/Syntax.hs](../compiler/Frontend/Syntax.hs)), written
+only when an operation has a clause. A file with no clause therefore parses
+to exactly what it did, and its hash does not move.
+
+**The table (§12.5, without the new names).** `solPrimitiveClasses` in
+[compiler/Effects.hs](../compiler/Effects.hs) gives a class to each Sol
+primitive that has one. Two groups have none, and any operation may be
+implemented with them: reads through the transaction (`readPath`, `exists`,
+`ls`) and console output (`print`). `Env.set`, `Env.unset` and
+`NativeGit.commitNow` are `compensable`. A capability token form has the
+class of the operation it guards.
+
+**Declaration rules (§12.4, §12.7).** A `deferred` operation must return
+`Deferred a`. The inverse named by `compensable (undo)` must be another
+operation of the same effect, take the operation's first argument and
+nothing else, and return `Unit`.
+
+**The handler rule (§12.2).** `mutationErrors` in `compiler/Effects.hs`
+classifies each handler arm by following top-level references to classified
+primitives and to performed operations, and refuses what the table does not
+allow:
+
+```text
+the handler of 'Git.status' reaches writePath (txn): the operation is
+declared observe, which may be implemented by pure or observe code
+(nothing that writes)
+```
+
+It runs in every profile that has effects. A native file has no primitive
+table yet, so there only performed operations count.
+
+**The statement rule (§12.3, §12.6 point 2).** A `>` statement may now reach
+an `observe` primitive (`readNow`, `readLineNow`, `IO.readLine`, the stream
+and session reads, `Sha256.stream`). The run-time guard lets the same names
+through (`noteEscape` in [sol-vm/Sol/Escapes.hs](../sol-vm/Sol/Escapes.hs)),
+and the statement is marked as having looked outside, so guarded retry fails
+on a conflict without re-running it. Everything else on the list is
+refused as before, the `compensable` primitives included: their undo is
+stage 3.
+
+**Reports (§12.8 item 5).** `sol --requirements`, `--effects` and `--plan`
+end with a `Mutations:` section: the classes the script's own effects
+declare, then what each statement reaches by class, after its handlers. The
+exit summary keeps "NOT atomic overall" for a run that changed something
+outside its transaction. A run that only observed gets, under verbose
+output, "observed outside the transaction (not a snapshot; a conflict fails
+without a re-run)".
+
+**The library (§12.8 item 6).** `sol/lib/ops.sol`: `FileRead` and
+`FileWrite` operations are `txn`, `Process.run` is `irreversible`, the two
+`resolve` operations are `observe`. `Warning.report` has no clause.
+
+Tests: group 47 of [tests/EffectsCheck.hs](../tests/EffectsCheck.hs).
+
+**Different from §12:**
+
+- §12.7 said an inverse may not itself be `compensable` or `irreversible`.
+  That was wrong: undoing a change made now is a change made now. Built: an
+  inverse may be of any class except `compensable`.
+- §12.3's refusal that names the effect operation is not built. The
+  message is the one statements have today.
+- `immediateOperations` and `tokenOperations` are still two lists beside
+  the table, because the first also feeds the `| effect IO` check. A name
+  on a list that the table does not class is refused in `>`, so a gap
+  between them fails safe.
+- `Proc.pipeline`, `Proc.start` and `Fs.copyPublishNow` are `irreversible`.
+  `NativeGit.query` is `observe`.
+
+**Not built:** stages 2 and 3.

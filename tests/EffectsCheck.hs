@@ -2,16 +2,16 @@ module Main (main) where
 
 import Compiler.Compile.Support (impureViewPrimitives)
 import Control.Monad (unless)
-import Data.List (isInfixOf, isPrefixOf)
+import Data.List (intercalate, isInfixOf, isPrefixOf)
 import qualified Data.Map.Strict as M
 import qualified Data.Set as S
 import Diagnostic.Syntax (Diagnostic (..), DiagnosticCode (EffectError), diagnosticBody)
 import Effects (EffectContract (..), EffectEnv (..), EffectResult (..), checkEffects, checkEffectsIn, checkEffectsTrusting, defaultEffectEnv)
 import Frontend.Parser (programWith)
-import Frontend.Syntax (STop (..), Ty (..))
+import Frontend.Syntax (MutClass (..), STop (..), Ty (..))
 import Modules (LoadResult (..), hashAST, loadProgram)
 import qualified Sol.Lang as SolLang
-import System.Directory (createDirectoryIfMissing, removeDirectoryRecursive)
+import System.Directory (createDirectoryIfMissing, getCurrentDirectory, removeDirectoryRecursive)
 import System.Environment (getEnvironment)
 import System.Exit (ExitCode (..), exitFailure)
 import System.FilePath (takeExtension, (</>))
@@ -1769,5 +1769,127 @@ main = do
   expect ("a token form is refused in a `>` statement: " ++ outQ5 ++ errQ5)
     (ecQ5 /= ExitSuccess && "reaches immediate operation(s) Proc.runWith" `isInfixOf` (outQ5 ++ errQ5) && not ("first" `isInfixOf` outQ5))
 
+  -- 47. Mutation classes, stage 1
+  -- (docs/2026-12-04-MUTATION-CLASSES-AMENDMENT.md, section 12): an effect
+  -- operation declares how its change lands, a handler may not do more than
+  -- the declaration says, and a `>` statement may observe.
+  let mutDir = tmpDir </> "mut"
+      mutCheck src = do
+        writeFile (mutDir </> "rule.sol") src
+        (code, out, err) <- sol ["--check", mutDir </> "rule.sol"]
+        pure (code, out ++ err)
+      mutRefused label src needle = do
+        (code, out) <- mutCheck src
+        expect (label ++ ": " ++ out) (code /= ExitSuccess && needle `isInfixOf` out)
+      gitEffect = unlines
+        [ "Git = Effect {"
+        , "  status : Unit -> String | observe,"
+        , "  note : String -> Unit | txn,"
+        , "  add : String -> Unit | compensable (unstage),"
+        , "  unstage : String -> Unit,"
+        , "  push : String -> Result Unit String | irreversible"
+        , "}."
+        ]
+  createDirectoryIfMissing True mutDir
+  -- the clause parses in both forms and is a declaration of its own, so an
+  -- effect without one is the declaration it was
+  expect "a class clause parses in the former form" (parses ["effects"] gitEffect)
+  expect "a class clause parses in the keyword form" (parses ["effects"] "effect Git { status : Unit -> String | observe, push : String -> Unit }.\n")
+  let isSig t = case t of TSig {} -> True; _ -> False
+  classTops <- parseTops "Git = Effect { status : Unit -> String | observe, push : String -> Unit }.\n"
+  expect "the classes are a separate declaration"
+    (case [t | t <- classTops, not (isSig t)] of
+       [TEffect "Git" [("status", _), ("push", _)], TOpClass "Git" [("status", MObserve)]] -> True
+       _ -> False)
+  plainTops <- parseTops "Git = Effect { push : String -> Unit }.\n"
+  expect "an effect with no class clause has no class declaration"
+    (case [t | t <- plainTops, not (isSig t)] of [TEffect "Git" _] -> True; _ -> False)
+  expect "an unknown class is refused" (refusedWith ["effects"] "Git = Effect { push : String -> Unit | sometimes }.\n" "a mutation class")
+  expect "the class words stay ordinary names" (parses ["effects"] "observe x = x + 1.\ntxn = 2.\n> print (observe txn).\n")
+  -- declaration rules
+  mutRefused "a deferred operation returns Deferred"
+    "Git = Effect { later : String -> Unit | deferred }.\n" "is declared deferred but returns 'Unit'"
+  (ecM1, outM1) <- mutCheck "Git = Effect { later : String -> Deferred String | deferred }.\n"
+  expect ("a deferred operation that returns Deferred is accepted: " ++ outM1) (ecM1 == ExitSuccess)
+  mutRefused "an inverse is an operation of the effect"
+    "Git = Effect { add : String -> Unit | compensable (gone) }.\n" "is compensable by 'gone', which is not an operation of 'Git'"
+  mutRefused "an inverse takes the same argument and returns Unit"
+    "Git = Effect { add : String -> Unit | compensable (undo), undo : Int -> Unit }.\n" "the inverse takes the operation's first argument and returns Unit"
+  mutRefused "an inverse is not itself compensable"
+    "Git = Effect { add : String -> Unit | compensable (undo), undo : String -> Unit | compensable (add) }.\n" "which is itself compensable"
+  -- the handler rule (the table of 12.2)
+  -- every handler below is complete: `arms` replaces the default arm of the
+  -- operations it names
+  let defaults =
+        [ ("status", "Git.status u -> \"s\""), ("note", "Git.note s -> Unit"), ("add", "Git.add s -> Unit")
+        , ("unstage", "Git.unstage s -> Unit"), ("push", "Git.push r -> Ok Unit") ]
+      armsWith arms = intercalate " | " [maybe d id (lookup op arms) | (op, d) <- defaults]
+      handled mark arms = gitEffect ++ mark ++ " print (handle " ++ armsWith arms ++ " in { 1 }).\n"
+  (ecM2, outM2) <- mutCheck (handled ">" [("status", "Git.status u -> readNow \"m.txt\""), ("note", "Git.note s -> writePath \"n.txt\" s")])
+  expect ("handlers within their classes are accepted: " ++ outM2) (ecM2 == ExitSuccess)
+  mutRefused "an observe operation is not implemented by a write"
+    (handled ">" [("status", "Git.status u -> (_ = writePath \"n.txt\" \"x\"; \"s\")")]) "the handler of 'Git.status' reaches writePath (txn): the operation is declared observe"
+  mutRefused "a txn operation is not implemented by an immediate write"
+    (handled ">!" [("note", "Git.note s -> appendNow \"n.txt\" s")]) "the handler of 'Git.note' reaches appendNow (irreversible): the operation is declared txn"
+  mutRefused "a txn operation is not implemented by an observation"
+    (handled ">" [("note", "Git.note s -> (_ = readNow \"m.txt\"; Unit)")]) "reaches readNow (observe)"
+  mutRefused "a compensable operation is not implemented by irreversible code"
+    (handled ">!" [("add", "Git.add s -> writeNow \"n.txt\" s")]) "the handler of 'Git.add' reaches writeNow (irreversible)"
+  mutRefused "the rule follows a handler through a function"
+    (gitEffect ++ "look : Unit -> String .\nlook u = (_ = writePath \"n.txt\" \"x\"; \"s\").\n" ++ drop (length gitEffect) (handled ">" [("status", "Git.status u -> look u")])) "reaches writePath (txn)"
+  mutRefused "a handler that performs another operation takes its class"
+    (gitEffect ++ "viaPush : Unit -> String | effect Git .\nviaPush u = (_ = perform Git.push \"o\"; \"s\").\n" ++ drop (length gitEffect) (handled ">" [("status", "Git.status u -> viaPush u")]))
+    "the handler of 'Git.status' reaches Git.push (irreversible)"
+  (ecM3, outM3) <- mutCheck (handled ">!" [("push", "Git.push r -> (_ = writeNow \"n.txt\" r; Ok Unit)"), ("unstage", "Git.unstage s -> writeNow \"n.txt\" s")])
+  expect ("an irreversible operation, declared or by default, takes any handler: " ++ outM3) (ecM3 == ExitSuccess)
+  -- the statement rule: an observation is allowed in `>`, a change is not
+  writeFile (mutDir </> "m.txt") "seen\n"
+  writeFile (mutDir </> "observe.sol") ("> print (readNow \"" ++ (mutDir </> "m.txt") ++ "\").\n")
+  (ecM4, outM4, errM4) <- sol [mutDir </> "observe.sol"]
+  expect ("a `>` statement may observe: " ++ outM4 ++ errM4) (ecM4 == ExitSuccess && "seen" `isInfixOf` outM4 && not ("NOT atomic" `isInfixOf` errM4))
+  writeFile (mutDir </> "change.sol") ("> writeNow \"" ++ (mutDir </> "w.txt") ++ "\" \"x\".\n")
+  (ecM5, outM5, errM5) <- sol [mutDir </> "change.sol"]
+  expect ("a `>` statement may not change the world now: " ++ outM5 ++ errM5) (ecM5 /= ExitSuccess && "reaches immediate operation(s) writeNow" `isInfixOf` (outM5 ++ errM5))
+  writeFile (mutDir </> "env.sol") "> Env.set \"FPR_MUT\" \"1\".\n"
+  (ecM6, outM6, errM6) <- sol [mutDir </> "env.sol"]
+  expect ("a compensable primitive is still refused in `>`: " ++ outM6 ++ errM6) (ecM6 /= ExitSuccess && "reaches immediate operation(s) Env.set" `isInfixOf` (outM6 ++ errM6))
+  -- the reports say what each statement reaches, after its handlers
+  writeFile (mutDir </> "report.sol") (gitEffect ++ unlines
+    [ "work : Unit -> String | effect Git ."
+    , "work u = (_ = perform Git.note \"x\"; perform Git.status Unit)."
+    , "> print (handle " ++ armsWith [("status", "Git.status u -> readNow \"m.txt\""), ("note", "Git.note s -> writePath \"n.txt\" s")] ++ " in { work Unit })."
+    , ">! print (writeNow \"n.txt\" \"y\")."
+    ])
+  let mutSection out = dropWhile (/= "Mutations:") (lines out)
+      wanted =
+        [ "Mutations:"
+        , "  Git.status : observe"
+        , "  Git.note : txn"
+        , "  Git.add : compensable (unstage)"
+        , "  Git.unstage : irreversible"
+        , "  Git.push : irreversible"
+        , "  statement 1 (`>`):"
+        , "    observe: readNow"
+        , "    txn: writePath"
+        , "  statement 2 (`>!`):"
+        , "    irreversible: writeNow"
+        ]
+  (ecM7, outM7, _) <- sol ["--requirements", mutDir </> "report.sol"]
+  expect ("--requirements lists mutations: " ++ outM7) (ecM7 == ExitSuccess && mutSection outM7 == wanted)
+  (ecM8, outM8, _) <- sol ["--effects", mutDir </> "report.sol"]
+  expect ("--effects lists mutations: " ++ outM8) (ecM8 == ExitSuccess && mutSection outM8 == wanted)
+  (ecM9, outM9, _) <- sol ["--plan", mutDir </> "report.sol"]
+  expect ("--plan lists mutations: " ++ outM9) (ecM9 == ExitSuccess && mutSection outM9 == wanted)
+  -- the library's effects declare their classes: a file write through
+  -- Ops.FileWrite is transactional, so a handler may not make it immediate
+  cwdM <- getCurrentDirectory
+  writeFile (mutDir </> "ops.sol") (unlines
+    [ "Ops = use \"" ++ (cwdM </> "sol" </> "lib" </> "ops") ++ "\"."
+    , ">! print (handle Ops.FileWrite.writeText p s -> (_ = writeNow p s; Ok Unit) | Ops.FileWrite.remove p -> Ok Unit in { 1 })."
+    ])
+  (ecM10, outM10, errM10) <- sol ["--check", mutDir </> "ops.sol"]
+  expect ("Ops.FileWrite is declared txn: " ++ outM10 ++ errM10)
+    (ecM10 /= ExitSuccess && "the handler of 'Ops.FileWrite.writeText' reaches writeNow (irreversible)" `isInfixOf` (outM10 ++ errM10))
+
   removeDirectoryRecursive tmpDir
-  putStrLn "EffectsCheck: all 46 test groups passed!"
+  putStrLn "EffectsCheck: all 47 test groups passed!"

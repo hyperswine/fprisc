@@ -95,7 +95,20 @@ data STop
   | TRefine Name Name Ty SExpr -- `Pos = Type (n : Int | n > 0).`  a refined alias (Precond.Refine)
   | TCoeffect Name Ty -- `coeffect BuildConfig : Config.`
   | TEffect Name [(Name, Ty)] -- `effect Process { run : ProcessSpec -> ProcessOutcome, ... }.`
+  | TOpClass Name [(Name, MutClass)] -- the mutation classes an effect's operations declare (`run : T | observe`)
   deriving (Show, Generic, NFData, Binary)
+
+-- How an operation's change lands (docs/2026-12-04-MUTATION-CLASSES-AMENDMENT.md,
+-- section 12). An operation with no class is `MIrreversible`. The classes are
+-- a separate declaration, last in `STop`, so a file that declares none keeps
+-- the encoding (and the hash) it had.
+data MutClass
+  = MTxn -- buffered in the statement's transaction
+  | MDeferred -- runs after the statement commits
+  | MObserve -- reads the world now, changes nothing
+  | MCompensable Name -- happens now; the named operation of the same effect undoes it
+  | MIrreversible -- happens now and cannot be undone
+  deriving (Show, Eq, Ord, Generic, NFData, Binary)
 
 data Ty
   = TCon Name [Ty]
