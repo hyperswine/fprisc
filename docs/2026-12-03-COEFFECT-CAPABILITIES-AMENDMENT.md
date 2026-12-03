@@ -376,3 +376,104 @@ Docs only for this PR. If accepted:
 Size: the checker rules and `std/cap` are small; the HAL surface (adding a
 token argument to about twenty-five primitives, with compatibility forms) is the
 bulk of the work.
+
+## 11. Built: a first slice (4 December)
+
+This section records what is implemented, and where it differs from §3 to
+§6. The open points in §9 were taken as recommended unless noted. Sol only:
+the native profiles accept the `capabilities` feature name but have no
+capability primitives.
+
+**A capability is a coeffect whose type is a capability type.** There is no
+`capability` keyword
+([declaration syntax](2026-12-04-EFFECT-DECLARATION-SYNTAX.md) §2):
+`Board = Coeffect Cap.Serial.` The types are `Cap.Root`, `Cap.Serial`,
+`Cap.Net`, `Cap.Proc` and `Cap.Fs`, declared in the Sol preamble. Their
+values are made only by the VM ([sol-vm/Sol/Cap.hs](../sol-vm/Sol/Cap.hs)).
+
+**The root (differs from §4).** There is no `Root` coeffect. `Cap.root Unit`
+returns the run's root, and the checker lets only a top-level statement (or
+`main`) call it. A function that calls it is refused. The effect is the same
+as "statements receive `Root`": every function gets its authority from an
+argument or a capability coeffect.
+
+**Derivations.** `Cap.serial`, `Cap.net`, `Cap.proc`, `Cap.fs` take the root
+and return `Err` naming the missing `--allow` flag when the request is
+outside the grants. `Cap.readOnly`, `Cap.under` and `Cap.port` narrow.
+Paths are compared after resolving `.` and `..` in the text; symbolic links
+are not followed.
+
+**Primitives (differs from §5.1).** Sol has no overloading, so the forms
+that take a token have their own names. The token-free forms are unchanged.
+
+| Token-free | Takes a capability | Checked |
+|---|---|---|
+| `Serial.open` | `Serial.openWith : Cap.Serial -> Int -> ...` | opens the token's port |
+| `Http.request`, `Http.download` | `Http.requestWith`, `Http.downloadWith : Cap.Net -> ...` | the URL's host, and port when narrowed |
+| `Proc.runNow`, `Proc.streamNow`, `Proc.inheritNow` | `Proc.runWith`, `Proc.streamWith`, `Proc.inheritWith : Cap.Proc -> ...` | the first word of the command |
+| `Fs.copyNow`, `Fs.renameNow` | `Fs.copyWith`, `Fs.renameWith : Cap.Fs -> ...` | written paths are under the prefix; not read only |
+
+Not covered: `Proc.pipeline`, `Proc.start`, `Proc.query`,
+`Proc.afterCommit`, `Fs.copyPublishNow`, `Child.*`, streams, and the
+journalled `readPath` / `writePath` (§9.3 is still open). A redirect an HTTP
+request follows is not checked against the token.
+
+**Granting (§5.2, §6.1).** `sol --allow KIND=VALUE` (repeatable; kinds
+`serial`, `net`, `proc`, `fs`). Without it, the `[grants]` table of the
+nearest `fpr.toml` above the script:
+
+```toml
+[grants]
+"tools/radio_ota.sol" = ["serial=/dev/ttyACM0", "proc=esptool.py"]
+```
+
+The command line replaces the table. With neither, the root is empty and
+every derivation fails. The recorded-approval prompt and
+`--grant-from-requirements` are not built (§9.4 is open). `sol --sandbox`
+uses only the command line and makes a token-free primitive that has a
+token-taking form a panic.
+
+**Checker rules (§3).** In
+[compiler/Effects.hs](../compiler/Effects.hs), `capabilityErrors` and
+`capInferErrs`:
+
+- Never inferred (§3.1): "'helper' needs capability 'Board' (via 'flash')
+  but does not declare it". Other coeffects are still inferred.
+- Not forged: the preamble's token constructors may not be written, and a
+  forged value is a panic at the primitive.
+- Not stored (§3.2): a capability type may not be a field of a declared
+  type, may not sit inside another type in a coeffect, and may not be a
+  function's result.
+- No escape (§3.2): the `with` that provides a capability coeffect may not
+  return the capability or a function that reads it.
+
+Not caught: a closure that captured a token and is stored or passed
+somewhere other than the `with`'s result. The gap §3.2 says must close
+before this ships is still open. Actors and `Cap.delegate` (§5.3) are not
+built. Nothing stops a script sending a token in a message.
+
+**Report (§3.4).** `sol --requirements` ends with a `Capabilities:` section:
+the capability coeffects declared, each derivation from the root with its
+literal target, and the token-free primitives the script still calls with
+the form that takes a capability. It does not yet tie a derivation to the
+coeffect it is provided as.
+
+**The feature (§6).** `capabilities` is a feature name. The `sol` profile
+has `effects` and `capabilities` by default; `profile sol, -capabilities.`
+removes one; `capabilities` needs `effects`. In this slice the feature only
+changes the report: a file with `-capabilities` gets a count instead of the
+work list.
+
+**Migration (§6.2): phase C0, quieter than proposed.** Token-free primitives
+run as before, with no warning at run time. The 84 scripts that use them are
+unchanged and none was ported. The work list is the report. A warning per
+call site on every run would have changed the output of every build script
+and of the checks that compare it. No fixup tool was written.
+
+**First site (§10.5).** A new example,
+[sol/examples/capabilities.sol](../sol/examples/capabilities.sol), instead of
+`radio_ota.sol` or `check_power.sol`, which need hardware to run. Tests:
+group 46 of [tests/EffectsCheck.hs](../tests/EffectsCheck.hs).
+
+**Not built:** the QOS manifest root, revocation (§9.6), native-profile
+primitives.

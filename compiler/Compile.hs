@@ -140,7 +140,7 @@ compileWithReport opts0 accepted report = do
                 | otherwise -> Nothing
       refuse m = Editor.problem report "profile" m Nothing >> hPutStrLn stderr ("error: " ++ m) >> exitFailure
   profile <- case (declared, oProfileFlag opts0) of
-    (Just d, Just _) | f : _ <- filter (`notElem` fromMaybe [] (declaredFeatures rootTopsParsed)) (oFeaturesFlag opts0), isJust (declaredProfile rootTopsParsed) ->
+    (Just d, Just _) | f : _ <- filter (`notElem` fileFeatures inp rootTopsParsed) (oFeaturesFlag opts0), isJust (declaredProfile rootTopsParsed) ->
       refuse ("the file's profile line does not list `" ++ f ++ "` but the command line asks for it (the file decides: write `profile " ++ d ++ ", " ++ f ++ ".`)") >> pure d
     (Just d, Just f) | d /= f -> refuse ("the file declares `profile " ++ d ++ ".` but the command line asks for " ++ f) >> pure d
     (Just d, _) -> pure d

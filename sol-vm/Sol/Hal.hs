@@ -31,7 +31,9 @@ import qualified Sol.Serial as Serial
 import qualified Sol.FMath as FMath
 import System.IO.Unsafe (unsafePerformIO)
 
+import qualified Sol.Cap as Cap
 import qualified Sol.Digest as Digest
+import System.Directory (getCurrentDirectory)
 import qualified Sol.Format as Format
 import qualified Sol.Http as Http
 import Sol.Lang (Name)
@@ -276,6 +278,31 @@ mkHal cons scriptArgs tx preempts rt =
           markEscape "Serial.open" ("opens " ++ path ++ " now")
           r <- Serial.openPort path (fromIntegral baud)
           pure (resultV serialV r))),
+      -- Capabilities (Sol.Cap): the derivations, then the primitives that
+      -- take a token and act only on what it names.
+      ("Cap.root", (1, \[_] -> pure (VCap Cap.CapRoot))),
+      ("Cap.serial", (2, \[c, VStr path] -> capResult <$> (capOf c >>= \k -> Cap.serial k path))),
+      ("Cap.net", (2, \[c, VStr target] -> capResult <$> (capOf c >>= \k -> Cap.net k target))),
+      ("Cap.proc", (2, \[c, VStr exe] -> capResult <$> (capOf c >>= \k -> Cap.proc k exe))),
+      ("Cap.fs", (2, \[c, VStr path] -> do
+          cwd <- getCurrentDirectory
+          capResult <$> (capOf c >>= \k -> Cap.fs cwd k path))),
+      ("Cap.readOnly", (1, \[c] -> VCap . Cap.readOnly <$> capOf c)),
+      ("Cap.under", (2, \[VStr sub, c] -> capResult . Cap.under sub <$> capOf c)),
+      ("Cap.port", (2, \[VInt n, c] -> capResult . Cap.port (fromIntegral n) <$> capOf c)),
+      ("Serial.openWith", (2, \[c, VInt baud] -> capOf c >>= \case
+          Cap.CapSerial path -> Cap.withToken $ do
+            markEscape "Serial.open" ("opens " ++ path ++ " now")
+            r <- Serial.openPort path (fromIntegral baud)
+            pure (resultV serialV r)
+          _ -> vmPanic "Serial.openWith: not a serial capability")),
+      ("Proc.runWith", (2, \[c, v] -> procWith c v (procRunNowH [v]))),
+      ("Proc.streamWith", (2, \[c, v] -> procWith c v (procDirectH "Proc.streamNow" StreamIO [v]))),
+      ("Proc.inheritWith", (2, \[c, v] -> procWith c v (procDirectH "Proc.inheritNow" InheritIO [v]))),
+      ("Http.requestWith", (3, \[c, opts, request] -> httpWith c request (httpHal "Http.request" [opts, request]))),
+      ("Http.downloadWith", (5, \[c, opts, request, target, replace] -> httpWith c request (httpHal "Http.download" [opts, request, target, replace]))),
+      ("Fs.copyWith", (4, \[c, source, VStr target, cap] -> fsWith "copy" c [target] (scriptHal "Fs.copyNow" [source, VStr target, cap]))),
+      ("Fs.renameWith", (4, \[c, VStr source, VStr target, replace] -> fsWith "rename" c [source, target] (scriptHal "Fs.renameNow" [VStr source, VStr target, replace]))),
       ("Serial.write", (2, \[VBytes b, s] -> do
           k <- serialKey s
           r <- Serial.writePort k b 10000
@@ -662,7 +689,37 @@ mkHal cons scriptArgs tx preempts rt =
     textRead (Just s) = let (t,v) = conTV "LineText" in VData t v [VStr s]
     envValue Nothing = let (t,v) = conTV "EnvMissing" in VData t v []
     envValue (Just s) = let (t,v) = conTV "EnvText" in VData t v [VStr s]
-    markEscape name why = txMarkPivot tx >> txMarkExternal tx name >> noteEscape rt name why
+    -- `sol --sandbox`: a primitive that has a token-taking form acts only
+    -- through it
+    markEscape name why = do
+      strict <- Cap.sandboxed
+      tokened <- Cap.usingToken
+      when (strict && not tokened) $ case lookup name Cap.tokenFree of
+        Just with -> vmPanic ("--sandbox: " ++ name ++ " acts without a capability; use " ++ with ++ " with a capability the run was granted")
+        Nothing -> pure ()
+      txMarkPivot tx >> txMarkExternal tx name >> noteEscape rt name why
+    capOf = \case
+      VCap k -> pure k
+      _ -> vmPanic "a capability was forged: capabilities come only from Cap.root and the Cap.* derivations"
+    capResult = either vErr (vOk . VCap)
+    procWith c v act = do
+      k <- capOf c
+      spec <- decodeProcessSpec v
+      case Cap.allowsExecutable k (psArgv spec) of
+        Left why -> pure (vErr why)
+        Right () -> Cap.withToken act
+    httpWith c request act = do
+      k <- capOf c
+      Http.Request url _ _ _ <- httpRequest request
+      case Cap.allowsHost k url of
+        Left why -> pure (vErrV (httpError (Http.Failure 1 0 why)))
+        Right () -> Cap.withToken act
+    fsWith op c paths act = do
+      k <- capOf c
+      cwd <- getCurrentDirectory
+      case [(p, why) | p <- paths, Left why <- [Cap.allowsWrite cwd k p]] of
+        (p, why) : _ -> pure (vErrV (fsErrV (FsErr op p WhyOther why "")))
+        [] -> Cap.withToken act
     bst = globalBst
     (pathT, handleT) = (tidOf "Path", tidOf "Handle")
     bstrT = tidOf "BStr"

@@ -27,7 +27,32 @@ profileNames = ["builtin", "base", "extbase", "sol"]
 -- (`profile base, effects.`). A name retired after 1.0-rel stays here and
 -- becomes a no-op with a warning; it is never an unknown feature.
 featureNames :: [String]
-featureNames = ["effects"]
+featureNames = ["effects", "capabilities"]
+
+-- The features a profile has without listing them. Sol has named effects and
+-- capabilities; the other profiles opt in
+-- (docs/2026-12-03-COEFFECT-CAPABILITIES-AMENDMENT.md §6).
+profileDefaults :: String -> [String]
+profileDefaults lang = if lang == "sol" then ["effects", "capabilities"] else []
+
+-- The features in force for a profile line: the profile's defaults, plus the
+-- names the line lists, minus the ones it writes as `-name`. `capabilities`
+-- needs `effects`.
+effectiveFeatures :: String -> [String] -> [String]
+effectiveFeatures lang written =
+  let removed = [f | '-' : f <- written]
+      added = [f | f <- written, take 1 f /= "-"]
+      on = [f | f <- featureNames, f `elem` (profileDefaults lang ++ added), f `notElem` removed]
+   in if "effects" `elem` on then on else []
+
+-- The features of a file: its profile line decides; else the project default
+-- it relied on; else Sol's defaults for a Sol source and none for any other.
+fileFeatures :: FilePath -> [STop] -> [String]
+fileFeatures path tops = case declaredProfileLine tops of
+  Just (lang, written) -> effectiveFeatures lang written
+  Nothing -> case [[f | TCon f [] <- fs] | TSig "$profile" (_, TCon "$default" fs) _ <- tops] of
+    fs : _ -> effectiveFeatures "base" fs
+    [] -> if solSource path then profileDefaults "sol" else []
 
 declaredProfile :: [STop] -> Maybe String
 declaredProfile tops = fst <$> declaredProfileLine tops

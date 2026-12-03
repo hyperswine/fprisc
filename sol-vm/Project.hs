@@ -39,6 +39,7 @@ import Control.Concurrent.MVar (newEmptyMVar, putMVar, readMVar)
 import Control.Concurrent.QSem (newQSem, signalQSem, waitQSem)
 import Control.Exception (bracket_)
 import qualified Data.Map.Strict as M
+import qualified Sol.Cap
 import qualified Sol.Cache
 import qualified Sol.Txn
 import System.Directory
@@ -99,6 +100,9 @@ parseToml text = go "" (zip [1 ..] (lines text)) []
     go sec ((n, raw) : rest) acc =
       let l = trim (stripComment raw)
        in if null l then go sec rest acc
+          -- [grants] has its own line shape ("script.sol" = ["serial=..."]),
+          -- read and checked by Sol.Cap
+          else if sec == "grants" && not ("[" `isPrefixOf` l) then go sec rest acc
           else if "[" `isPrefixOf` l then
             if "]" `isSuffixOf` l && length l > 2 && all keyChar (trim (init (drop 1 l)))
               then go (trim (init (drop 1 l))) rest acc
@@ -158,6 +162,8 @@ trim = f . f where f = reverse . dropWhile isSpace
 parseManifest :: String -> Either String Manifest
 parseManifest text = do
   kvs <- parseToml text
+  grants <- Sol.Cap.manifestGrants text
+  forM_ (concatMap snd grants) (Sol.Cap.parseGrant "/")
   let known =
         [("", "manifest"), ("project", "name"), ("project", "version"), ("project", "kind"), ("project", "entry"), ("project", "profile"),
          ("toolchain", "fpr"), ("target", "name")]

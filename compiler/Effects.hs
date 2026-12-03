@@ -48,6 +48,7 @@ module Effects
     lowerEffects,
     lowerEffectsTraced,
     formatRequirementsReport,
+    formatCapabilityReport,
     formatBlockRequirements,
     formatEffectsReport,
     formatPlanReport,
@@ -63,7 +64,7 @@ where
 import Control.Monad.State.Strict (State, evalState, get, put)
 import Core.Syntax (Name)
 import Data.Char (toLower)
-import Frontend.Normalize (solSource)
+import Frontend.Normalize (effectiveFeatures, fileFeatures)
 import Data.List (foldl', intercalate, isInfixOf, isPrefixOf, nub, sort, (\\))
 import qualified Data.Map.Strict as M
 import qualified Data.Set as S
@@ -192,7 +193,8 @@ usesEffectSurface = any $ \case
       Just (k, _) -> S.member k contractKeys
       Nothing -> False
     profileHasEffects n = \case
-      TCon lang fs | n == "$profile" || "$module" `isInfixOf` n -> lang == "sol" || not (null [() | TCon "effects" [] <- fs])
+      TCon lang fs | n == "$profile" || "$module" `isInfixOf` n, lang /= "Unit" ->
+        "effects" `elem` effectiveFeatures (if lang == "$default" then "base" else lang) [f | TCon f [] <- fs]
       _ -> False
 
 -- Whether a file has the `effects` feature: its profile line lists it (or the
@@ -200,10 +202,7 @@ usesEffectSurface = any $ \case
 -- without saying so: `profile sol.` on the line, or a `.sol` script (and text
 -- given to `sol -e` or the REPL) that has no line.
 fileHasEffects :: FilePath -> [STop] -> Bool
-fileHasEffects path tops =
-  case [(lang, [f | TCon f [] <- fs]) | TSig n (_, TCon lang fs) _ <- tops, n == "$profile" || "$module" `isInfixOf` n, lang /= "Unit"] of
-    [] -> solSource path
-    declared -> or [lang == "sol" || "effects" `elem` fs | (lang, fs) <- declared]
+fileHasEffects path tops = "effects" `elem` fileFeatures path tops
 
 contractKeys :: S.Set String
 contractKeys =
@@ -317,7 +316,7 @@ checkEffectsTrusting impurePrims isTrustedName = checkEffectsIn impurePrims defa
 checkEffectsIn :: S.Set Name -> EffectEnv -> [STop] -> EffectResult
 checkEffectsIn impurePrims env tops0 =
   EffectResult
-    { effectDiagnostics = declErrs ++ sigErrs ++ trustErrs ++ libraryErrs ++ featureErrs ++ bodyErrs ++ lambdaExitErrors allContracts hofMap tops ++ stageErrors tops ++ linearCoeffectErrors tops ++ managedEscapeErrors allContracts tops,
+    { effectDiagnostics = declErrs ++ sigErrs ++ trustErrs ++ libraryErrs ++ featureErrs ++ bodyErrs ++ lambdaExitErrors allContracts hofMap tops ++ stageErrors tops ++ linearCoeffectErrors tops ++ managedEscapeErrors allContracts tops ++ capabilityErrors allContracts tops ++ capInferErrs,
       effectContractsMap = allContracts,
       effectHofMap = hofMap,
       effectDeclaredCoeffects = coeffMap,
@@ -413,6 +412,20 @@ checkEffectsIn impurePrims env tops0 =
             [] | hasHofInfo h || M.member t handled -> Just "a callback with named effects"
                | otherwise -> Nothing
             parts -> Just (intercalate " and " parts)
+    -- A capability is never inferred (capabilities amendment §3.1): a
+    -- function that reads one, or calls something that needs one, says so.
+    capCoeffects = capabilityCoeffects tops
+    capInferErrs =
+      [ inDefinition fn (diagnostic EffectError Nothing
+          ("'" ++ displayName fn ++ "' needs capability '" ++ displayName cap ++ "'" ++ via
+            ++ " but does not declare it; add '| coeffect " ++ displayName cap ++ "' or provide it with 'with'"))
+        | (fn, c) <- M.toList inferredContracts,
+          cap <- S.toList (ecCoeffects c),
+          S.member cap capCoeffects,
+          let via = case chainOf fn cap of
+                [] -> ""
+                chain -> " (via '" ++ intercalate "' via '" (map displayName chain) ++ "')"
+      ]
     libraryErrs =
       [ inDefinition fn (diagnostic EffectError Nothing
           ("'" ++ displayName fn ++ "' is in a library module and needs a declared contract: it requires "
@@ -1107,6 +1120,147 @@ managedEscapeErrors contracts tops = concat [walkTop fn b | TBind fn _ _ b <- to
       SMark _ x -> [x]
       SApp a b -> [a, b]
       SLam _ b -> [b]
+      SBlock ss x -> concatMap stmtE ss ++ [x]
+      SCase x arms -> x : map snd arms
+      SBin _ a b -> [a, b]
+      SUnary _ a -> [a]
+      SProj x _ -> [x]
+      SRec fs -> map snd fs
+      SUpd m as -> m : map snd as
+      STup es -> es
+      SList es -> es
+      SStrI segs -> [x | SegExpr x <- segs]
+      SWith _ p _ b -> [p, b]
+      SPerform _ _ _ as -> as
+      SHandle arms b -> b : map shBody arms
+      SExit x -> [x]
+      SStage l b -> [l, b]
+      _ -> []
+    stmtE = \case
+      SBind _ _ x -> [x]
+      SBindPat _ x -> [x]
+      SUnit x -> [x]
+
+--------------------------------------------------------------------------------
+-- Capabilities: coeffects whose value is a permission token
+--------------------------------------------------------------------------------
+
+-- The capability types (Sol.Cap; docs/2026-12-03-COEFFECT-CAPABILITIES-AMENDMENT.md §4).
+capabilityTypes :: S.Set Name
+capabilityTypes = S.fromList ["Cap.Root", "Cap.Serial", "Cap.Net", "Cap.Proc", "Cap.Fs"]
+
+-- the constructors the preamble declares those types with: never written
+capabilityConstructors :: S.Set Name
+capabilityConstructors = S.fromList ["CapRootToken", "CapSerialToken", "CapNetToken", "CapProcToken", "CapFsToken"]
+
+isCapabilityType :: Ty -> Bool
+isCapabilityType = \case
+  TCon n [] -> S.member n capabilityTypes
+  _ -> False
+
+mentionsCapability :: Ty -> Bool
+mentionsCapability = \case
+  TCon n as -> S.member n capabilityTypes || any mentionsCapability as
+  TTup ts -> any mentionsCapability ts
+  TArrT a b -> mentionsCapability a || mentionsCapability b
+  TVApp _ as -> any mentionsCapability as
+  TRecT fs _ -> any (mentionsCapability . snd) fs
+  _ -> False
+
+-- A coeffect is a capability when its type is a capability type: there is
+-- no separate keyword (docs/2026-12-04-EFFECT-DECLARATION-SYNTAX.md §2).
+capabilityCoeffects :: [STop] -> S.Set Name
+capabilityCoeffects tops = S.fromList [c | TCoeffect c t <- tops, isCapabilityType t]
+
+-- The rules that keep a capability a permission handed down, not a value
+-- kept (§3.2, §3.3 of the amendment):
+--  * a token is not written: its constructors are the runtime's;
+--  * `Cap.root` is read only by a top-level statement (or `main`), so every
+--    function gets its authority from its caller or from a coeffect;
+--  * a capability type is not stored: not a field of a declared type, not
+--    inside another type in a coeffect, and not a function's result (the
+--    `Cap.*` derivations are the only functions that return one);
+--  * the `with` that provides a capability coeffect does not return a
+--    function that reads it.
+-- Not caught: a closure that captured a token and is stored or sent
+-- somewhere other than the `with`'s result.
+capabilityErrors :: M.Map Name EffectContract -> [STop] -> [Diagnostic]
+capabilityErrors contracts tops = forged ++ rootUses ++ stored ++ escapes
+  where
+    caps = capabilityCoeffects tops
+    bodies = [(fn, b) | TBind fn _ _ b <- tops] ++ [("<statement>", e) | TEval e <- tops]
+    say owner msg = inDefinition owner (diagnostic EffectError Nothing msg)
+    forged =
+      [ say fn ("'" ++ c ++ "' builds a capability by hand: a capability comes only from `Cap.root` and the `Cap.*` derivations")
+        | (fn, b) <- bodies, SVar c <- universe b, S.member c capabilityConstructors ]
+    rootUses =
+      [ say fn ("'" ++ displayName fn ++ "' reads `Cap.root`: only a top-level statement holds the run's root capability; take the capability as an argument, or require it with a capability coeffect")
+        | TBind fn _ _ b <- tops, fn /= "main", any isRoot (universe b) ]
+    isRoot = \case SVar "Cap.root" -> True; _ -> False
+    stored =
+      [ aboutDefinition n (diagnostic EffectError Nothing
+          ("type '" ++ displayName n ++ "' has a capability field: a capability is passed as an argument or provided as a coeffect, not stored"))
+        | TType n _ _ cons <- tops, S.notMember n capabilityTypes, any (any mentionsCapability . snd) cons ]
+      ++ [ aboutDefinition c (diagnostic EffectError Nothing
+             ("coeffect '" ++ displayName c ++ "' holds a capability inside another type: a capability coeffect's type is the capability type itself"))
+           | TCoeffect c t <- tops, mentionsCapability t, not (isCapabilityType t) ]
+      ++ [ say fn ("'" ++ displayName fn ++ "' returns a capability: only the `Cap.*` derivations do; provide the capability with `with` where it is derived")
+           | TSig fn (_, r) _ <- tops, not ("Cap." `isPrefixOf` fn), not ("$" `isPrefixOf` fn), mentionsCapability (resultOf r) ]
+    resultOf = \case TArrT _ b -> resultOf b; t -> t
+    escapes =
+      [ say fn ("the capability '" ++ displayName c ++ "' is provided for this `with` only, but the `with` returns " ++ what ++ " that reads it")
+        | (fn, b0) <- bodies, SWith _ _ c b <- universe b0, S.member c caps, what <- results c b ]
+    results c = \case
+      SMark _ x -> results c x
+      SBlock _ x -> results c x
+      SCase _ arms -> concatMap (results c . snd) arms
+      STup es -> concatMap (results c) es
+      SList es -> concatMap (results c) es
+      SRec fs -> concatMap (results c . snd) fs
+      SLam _ body | any (reads c) (universe body) -> ["a function"]
+      SVar f | Just k <- M.lookup f contracts, S.member c (ecCoeffects k) -> ["'" ++ displayName f ++ "'"]
+      SGet g | g == c -> ["the capability itself"]
+      _ -> []
+    reads c = \case
+      SGet g -> g == c
+      SVar f | Just k <- M.lookup f contracts -> S.member c (ecCoeffects k)
+      _ -> False
+
+-- The capabilities section of `sol --requirements` (amendment §3.4): the
+-- capability coeffects the script declares, what it derives from the root
+-- (with the path, host or executable where that is written out), and the
+-- primitives it still calls without a capability. `tokenFree` pairs each
+-- such primitive with the one that takes a token; `withFeature` is whether
+-- the file has the `capabilities` feature (the last list is its work list).
+formatCapabilityReport :: [(Name, Name)] -> Bool -> [STop] -> String
+formatCapabilityReport tokenFree withFeature tops
+  | null declared && null derived && null free = ""
+  | otherwise = unlines (["", "Capabilities:"] ++ section "declared" declared ++ section "derived from the root" derived ++ freeLines)
+  where
+    bodies = [(displayName fn, b) | TBind fn _ _ b <- tops, not ("$" `isPrefixOf` fn)] ++ zip ["statement " ++ show i | i <- [1 :: Int ..]] [e | TEval e <- tops]
+    section title rows = if null rows then [] else ("  " ++ title ++ ":") : map ("    " ++) rows
+    declared = [displayName c ++ " : " ++ renderTy t | TCoeffect c t <- tops, isCapabilityType t]
+    derived = nub
+      [ kind ++ " " ++ target ++ "  (" ++ owner ++ ")"
+        | (owner, b) <- bodies, SApp (SApp (SVar d) _) arg <- map unmark (universe b),
+          Just kind <- [lookup d derivations],
+          let target = case unmark arg of SStrI [SegStr t] -> t; _ -> "(computed)" ]
+    derivations = [("Cap.serial", "serial"), ("Cap.net", "net"), ("Cap.proc", "process"), ("Cap.fs", "files")]
+    free = nub [(prim, with, owner) | (owner, b) <- bodies, SVar prim <- universe b, Just with <- [lookup prim tokenFree]]
+    freeLines
+      | null free = []
+      | withFeature = "  without a capability (each acts on anything; the form that takes a capability is named):" : ["    " ++ prim ++ "  in " ++ owner ++ "  -> " ++ with | (prim, with, owner) <- free]
+      | otherwise = ["  capabilities are off for this file (`-capabilities`): " ++ show (length free) ++ " call(s) act without one"]
+    unmark = \case SMark _ x -> unmark x; x -> x
+
+-- an expression and every expression inside it
+universe :: SExpr -> [SExpr]
+universe e = e : concatMap universe (kids e)
+  where
+    kids = \case
+      SMark _ x -> [x]
+      SLam _ b -> [b]
+      SApp f a -> [f, a]
       SBlock ss x -> concatMap stmtE ss ++ [x]
       SCase x arms -> x : map snd arms
       SBin _ a b -> [a, b]

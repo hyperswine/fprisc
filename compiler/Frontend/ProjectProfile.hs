@@ -21,7 +21,7 @@ import Data.IORef (IORef, atomicModifyIORef', newIORef, readIORef)
 import Data.List (dropWhileEnd, isPrefixOf)
 import qualified Data.Map.Strict as M
 import Data.Void (Void)
-import Frontend.Normalize (featureNames, profileNames)
+import Frontend.Normalize (effectiveFeatures, featureNames, profileNames)
 import Frontend.Parser (programWith)
 import Frontend.Syntax (STop)
 import System.Directory (doesFileExist, makeAbsolute)
@@ -36,8 +36,8 @@ parseProfileString s = case map trim (splitOn ',' s) of
   lang : features
     | lang `elem` featureNames -> Left ("`" ++ lang ++ "` is a feature, not a language profile: name the profile first (\"base, " ++ lang ++ "\")")
     | lang `notElem` profileNames -> Left ("unknown profile `" ++ lang ++ "` (known: " ++ unwords profileNames ++ ")")
-    | f : _ <- filter (`notElem` featureNames) features -> Left ("unknown feature `" ++ f ++ "` (known: " ++ unwords featureNames ++ ")")
-    | otherwise -> Right (lang, features)
+    | f : _ <- filter ((`notElem` featureNames) . dropWhile (== '-')) features -> Left ("unknown feature `" ++ f ++ "` (known: " ++ unwords featureNames ++ ")")
+    | otherwise -> Right (lang, effectiveFeatures lang features)
   where
     splitOn c xs = case break (== c) xs of
       (a, _ : rest) -> a : splitOn c rest

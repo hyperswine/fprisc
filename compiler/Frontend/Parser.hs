@@ -38,7 +38,7 @@ import Frontend.Lexer
       eqSign,
       keyword )
 import Frontend.MemoryLayout ( expandLayout )
-import Frontend.Normalize ( declaredProfile, featureNames, profileNames, solSource )
+import Frontend.Normalize ( declaredProfile, effectiveFeatures, featureNames, profileNames, solSource )
 import Frontend.Syntax
     ( Ty(..),
       STop(TBind, TEval, TSigDef, TStruct, TUse, TSig, TType, TShape,
@@ -945,7 +945,7 @@ unsafeModuleDecl = do
   -- `unsafe base, effects.` its features as that type's arguments
   features <- if what `elem` profileNames then profileFeatures else pure []
   dotTerm
-  when (what `elem` profileNames) $ setEffects (what == "sol" || "effects" `elem` features)
+  when (what `elem` profileNames) $ setEffects ("effects" `elem` effectiveFeatures what features)
   let carried = if what `elem` profileNames then what else "Unit"
   pure (TSig "$module" ([], TCon carried [TCon f [] | f <- features]) [Just ("$unsafe", SVar "$unsafe")])
 
@@ -964,17 +964,19 @@ profileDecl = do
   dotTerm
   -- the file's line decides, in both directions: `profile base.` turns a
   -- project default off. The sol profile has effects without listing them.
-  setEffects (name == "sol" || "effects" `elem` features)
+  setEffects ("effects" `elem` effectiveFeatures name features)
   pure (TSig "$profile" ([], TCon name [TCon f [] | f <- features]) [])
 
 -- `, effects` after the language profile: feature add-ons, each known.
 profileFeatures :: P [String]
 profileFeatures = many $ do
   _ <- symbol ","
+  -- `-name` takes a feature the profile has by default away
+  minus <- optional (char '-')
   f <- lowerNameRaw
   unless (f `elem` featureNames) $
     fail ("unknown feature `" ++ f ++ "` (known: " ++ unwords featureNames ++ ")")
-  pure f
+  pure (maybe f (const ('-' : f)) minus)
 
 -- `deprecated "std/binary".` — a compatibility module names its
 -- replacement.  Represented as a TSig for the reserved name

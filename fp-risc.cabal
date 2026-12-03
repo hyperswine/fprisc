@@ -299,6 +299,7 @@ library sol-vm
       Sol.Process
       Sol.Digest
       Sol.Format
+      Sol.Cap
       Sol.Http
       Sol.Effects
       Sol.Txn

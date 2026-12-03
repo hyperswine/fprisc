@@ -29,6 +29,7 @@ module Sol.Val where
 import qualified Data.Array as A
 import Data.Unique (Unique)
 import Sol.Effects (DeferredRef)
+import qualified Sol.Cap as Cap
 import qualified Sol.Digest as Digest
 import Data.Array.IO (IOArray, newArray_, readArray, writeArray)
 import Data.IORef
@@ -65,6 +66,7 @@ data Value
   | VByteReader Unique Int -- attempt-owned, unforgeable stream capability
   | VByteWriter Unique Int
   | VProcessJob Unique Int
+  | VCap Cap.Cap -- a capability token: made only by Sol.Cap, copyable, read only
   | VSha256 Digest.Context
   | VData !Int !Int [Value]
   | VPap String [Value] !Int -- global or HAL symbol, collected args, remaining
@@ -167,6 +169,7 @@ render (VBytes bs) = "<bytes " ++ show (BS.length bs) ++ ">"
 render (VByteReader _ _) = "<byte reader>"
 render (VByteWriter _ _) = "<byte writer>"
 render (VProcessJob _ _) = "<process job>"
+render (VCap c) = Cap.render c
 render (VSha256 _) = "<SHA-256 context>"
 render v@(VData t 1 [_, _]) | t == listT = "[" ++ intercalate ", " (renderList v) ++ "]"
   where

@@ -45,12 +45,14 @@ import Infer.Session (CheckedDefinitions)
 import Mono (specializeFunctions)
 import Numeric (showHex)
 import Compiler.Compile.Support (impureViewPrimitives)
-import Effects (EffectEnv (..), EffectResult, checkEffectsIn, effectDiagnostics, formatBlockRequirements, formatEffectsReport, formatPlanReport, formatRequirementsReport, fileHasEffects, lowerEffectsTraced)
+import Effects (EffectEnv (..), EffectResult, checkEffectsIn, effectDiagnostics, formatBlockRequirements, formatCapabilityReport, formatEffectsReport, formatPlanReport, formatRequirementsReport, fileHasEffects, lowerEffectsTraced)
 import Precond (applyPreconds, expandRefined, preInts, preTable, refinedErrors, refinedTable, refusals, validatePre, validatePreUses)
 import Safety (checkSafety, safetyDiagnostics, safetySuggestions, trustedLibraryChecker)
 import Sol.Bytecode
 import Sol.Cache (Prepared (..), cached, cachedPrelude, checkedLibraries, phase, phaseIO, recordCheckedLibraries)
 import Sol.Diagnostic (diagnostic, tryBufferedDiagnostics, verbose, withBufferedDiagnostics)
+import qualified Sol.Cap as Cap
+import Frontend.Normalize (fileFeatures)
 import qualified Sol.Digest as Digest
 import qualified Sol.Gpu as Gpu
 import qualified Sol.Hal as Hal
@@ -140,11 +142,26 @@ editorArguments = go False []
 data SolMode = ModeRun | ModeAsm | ModeRequirements | ModeEffects | ModePlan | ModeCheck deriving (Eq)
 
 runFileWith :: Editor.Report -> Bool -> [String] -> IO ()
-runFileWith report editor as = do
+runFileWith report editor as0 = do
   configured <- maybe "guarded" id <$> lookupEnv "SOL_RETRY_POLICY"
-  (mode, traceTarget, resumeMode, retryPolicy, path, scriptArgs) <- case parseRetryPolicy configured >>= \policy -> parseSolArgs ModeRun Nothing False policy as of
+  -- what the run may reach: `--allow KIND=VALUE` (repeatable), else the
+  -- project's [grants] for this script; `--sandbox` takes only the command
+  -- line (docs/2026-12-03-COEFFECT-CAPABILITIES-AMENDMENT.md §5.2, §6.1)
+  let grantArgs acc sandbox = \case
+        "--allow" : g : rest -> grantArgs (g : acc) sandbox rest
+        flag : rest | Just g <- stripPrefix "--allow=" flag -> grantArgs (g : acc) sandbox rest
+        "--sandbox" : rest -> grantArgs acc True rest
+        flag : rest | "--" `isPrefixOf` flag, flag /= "--" -> let (gs, sb, kept) = grantArgs acc sandbox rest in (gs, sb, flag : kept)
+        rest -> (reverse acc, sandbox, rest)
+      (allowed, sandbox, as') = grantArgs [] False as0
+  (mode, traceTarget, resumeMode, retryPolicy, path, scriptArgs) <- case parseRetryPolicy configured >>= \policy -> parseSolArgs ModeRun Nothing False policy as' of
     Right options -> pure options
     Left why -> diagnostic why >> exitFailure >> pure (ModeRun, Nothing, False, GuardedRetry, "", [])
+  cwd <- getCurrentDirectory
+  cliGrants <- either (\why -> diagnostic why >> exitFailure >> pure []) pure (mapM (Cap.parseGrant cwd) allowed)
+  fileGrants <- if sandbox || not (null allowed) then pure [] else Cap.projectGrants path >>= either (\why -> diagnostic why >> exitFailure >> pure []) pure
+  Cap.setGrants (cliGrants ++ fileGrants)
+  Cap.setSandbox sandbox
   case mode of
     ModeRequirements -> runEffectInspection report path $ \p r allTs userTs ->
       let (numbered, runs) = numberEvals userTs
@@ -158,6 +175,7 @@ runFileWith report editor as = do
           resultBinding _ = False
           fallback = [("main", SVar "main") | null runs, TBind "main" [] [] _ <- userTs]
        in formatRequirementsReport p r userTs ++ formatBlockRequirements r helpers (entries ++ take 1 fallback)
+            ++ formatCapabilityReport Cap.tokenFree ("capabilities" `elem` fileFeatures p userTs) userTs
     ModeEffects -> runEffectInspection report path (\p r _ userTs -> formatEffectsReport p r userTs)
     ModePlan -> runEffectInspection report path (\p r allTs _ -> formatPlanReport p immediateMarker r allTs)
     _ -> pure ()
@@ -431,7 +449,7 @@ parseSolArgs mode tr res policy (path:rest)
 parseSolArgs _ _ _ _ _ = Left solUsage
 
 solUsage :: String
-solUsage = "usage: sol [--asm] [--requirements] [--effects] [--plan] [--check] [--trace[=FILE]] [--resume] [--retry-policy=guarded|legacy] <script.sol> [args] | -e <expr> [args] | --repl [args]"
+solUsage = "usage: sol [--asm] [--requirements] [--effects] [--plan] [--check] [--trace[=FILE]] [--resume] [--allow KIND=VALUE]... [--sandbox] [--retry-policy=guarded|legacy] <script.sol> [args] | -e <expr> [args] | --repl [args]"
 
 solHelp :: String
 solHelp = unlines

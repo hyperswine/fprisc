@@ -1631,5 +1631,137 @@ main = do
   (ecT2, outT2, errT2) <- readProcessWithExitCode "./fpr" ["sol", "--check", "sol/lib/ops.sol"] ""
   expect ("sol/lib/ops.sol checks: " ++ outT2 ++ errT2) (ecT2 == ExitSuccess)
 
+  -- 46. Capabilities (docs/2026-12-03-COEFFECT-CAPABILITIES-AMENDMENT.md):
+  -- a coeffect whose type is a capability type is a permission the run was
+  -- granted and that is handed down, never inferred and never kept.
+  let capDir = tmpDir </> "cap"
+      sol args = readProcessWithExitCode "./fpr" ("sol" : args) ""
+      echoSpec = "(ProcessSpec [\"echo\", s] \"\" [] \"\" 5000)"
+  createDirectoryIfMissing True capDir
+  -- the feature: Sol has it; `-capabilities` takes it away; it needs effects
+  expect "`profile sol, -capabilities.` parses" (parses [] "profile sol, -capabilities.\n> print 1.\n")
+  expect "`profile base, effects, capabilities.` parses" (parses [] "profile base, effects, capabilities.\nmain = print 1.\n")
+  expect "an unknown feature after `-` is refused" (refusedWith [] "profile sol, -capabilitiez.\n> print 1.\n" "unknown feature `capabilitiez`")
+  expect "`profile sol, -effects.` turns the effect syntax off" (refusedWith [] "profile sol, -effects.\nBias = Coeffect Int.\n" needsFeature)
+  -- run: a derivation fails without the grant and names the flag; with the
+  -- grant the token-taking primitive acts on what the token names, and only
+  -- on that
+  let capScript = unlines
+        [ "Echo = Coeffect Cap.Proc."
+        , "say : String -> Result ProcessResult String | coeffect Echo ."
+        , "say s = Proc.runWith (get Echo) " ++ echoSpec ++ "."
+        , ">! case Cap.proc (Cap.root Unit) \"echo\" of"
+        , "     Err why -> print \"no: {why}\""
+        , "   | Ok c -> with c as Echo in { case say \"hi\" of Ok (ProcessResult code out err) -> print \"ran {out}\" | Err e -> print \"err {e}\" }."
+        , ">! case Cap.proc (Cap.root Unit) \"echo\" of"
+        , "     Err why -> print \"no: {why}\""
+        , "   | Ok c -> case Proc.runWith c (ProcessSpec [\"ls\"] \"\" [] \"\" 5000) of Ok _ -> print \"ran ls\" | Err e -> print \"refused: {e}\"."
+        ]
+  writeFile (capDir </> "run.sol") capScript
+  (ecC1, outC1, errC1) <- sol [capDir </> "run.sol"]
+  expect ("with nothing granted a derivation fails and names the flag: " ++ outC1 ++ errC1)
+    (ecC1 == ExitSuccess && "--allow proc=echo" `isInfixOf` outC1 && not ("ran hi" `isInfixOf` outC1))
+  (ecC2, outC2, errC2) <- sol ["--allow", "proc=echo", capDir </> "run.sol"]
+  expect ("a granted capability runs its executable and no other: " ++ outC2 ++ errC2)
+    (ecC2 == ExitSuccess && "ran hi" `isInfixOf` outC2 && "refused: this capability is for running echo, not ls" `isInfixOf` outC2)
+  (ecC3, outC3, errC3) <- sol ["--allow", "bogus=1", capDir </> "run.sol"]
+  expect ("a grant of an unknown kind is refused: " ++ outC3 ++ errC3) (ecC3 /= ExitSuccess && "KIND=VALUE" `isInfixOf` (outC3 ++ errC3))
+  -- files: writes stay under the prefix, a narrower prefix cannot be left,
+  -- a read-only capability does not write
+  writeFile (capDir </> "src.txt") "data\n"
+  createDirectoryIfMissing True (capDir </> "out" </> "inner")
+  writeFile (capDir </> "fs.sol") (unlines
+    [ "show r = case r of Ok n -> \"ok\" | Err _ -> \"refused\"."
+    , ">! case Cap.fs (Cap.root Unit) \"" ++ capDir </> "out" ++ "\" of"
+    , "     Err why -> print \"no: {why}\""
+    , "   | Ok out -> ("
+    , "       _ = print \"inside {show (Fs.copyWith out \"" ++ capDir </> "src.txt" ++ "\" \"" ++ capDir </> "out" </> "a.txt" ++ "\" 4096)}\";"
+    , "       _ = print \"outside {show (Fs.copyWith out \"" ++ capDir </> "src.txt" ++ "\" \"" ++ capDir </> "b.txt" ++ "\" 4096)}\";"
+    , "       _ = print \"dotdot {show (Fs.copyWith out \"" ++ capDir </> "src.txt" ++ "\" \"" ++ capDir </> "out" </> ".." </> "c.txt" ++ "\" 4096)}\";"
+    , "       _ = print \"readonly {show (Fs.copyWith (Cap.readOnly out) \"" ++ capDir </> "src.txt" ++ "\" \"" ++ capDir </> "out" </> "d.txt" ++ "\" 4096)}\";"
+    , "       _ = print (case Cap.under \"../elsewhere\" out of Ok _ -> \"under widened\" | Err _ -> \"under kept\");"
+    , "       print (case Cap.under \"inner\" out of Ok _ -> \"under narrowed\" | Err _ -> \"under failed\"))."
+    , ">! print (case Cap.fs (Cap.root Unit) \"" ++ capDir ++ "\" of Ok _ -> \"parent granted\" | Err _ -> \"parent not granted\")."
+    ])
+  (ecC4, outC4, errC4) <- sol ["--allow", "fs=" ++ (capDir </> "out"), capDir </> "fs.sol"]
+  expect ("a file capability writes only under its prefix: " ++ outC4 ++ errC4)
+    (ecC4 == ExitSuccess && all (`isInfixOf` outC4) ["inside ok", "outside refused", "dotdot refused", "readonly refused", "under kept", "under narrowed", "parent not granted"])
+  -- net: a capability for one host, narrowed to one port, checked against the URL
+  writeFile (capDir </> "net.sol") (unlines
+    [ "req url = HttpRequest \"GET\" url [] (Bytes.empty Unit)."
+    , "opts = HttpOptions 200 1024 1024 NoRedirect \"\" []."
+    , "why r = case r of Ok _ -> \"sent\" | Err (HttpError _ _ m) -> m."
+    , ">! case Cap.net (Cap.root Unit) \"127.0.0.1\" of"
+    , "     Err e -> print \"no: {e}\""
+    , "   | Ok host -> ("
+    , "       _ = print \"other: {why (Http.requestWith host opts (req \"http://example.invalid/\"))}\";"
+    , "       case Cap.port 9 host of Err e -> print e | Ok p -> print \"port: {why (Http.requestWith p opts (req \"http://127.0.0.1:10/\"))}\")."
+    , ">! print (case Cap.net (Cap.root Unit) \"example.invalid\" of Ok _ -> \"granted\" | Err _ -> \"not granted\")."
+    ])
+  (ecC5, outC5, errC5) <- sol ["--allow", "net=127.0.0.1", capDir </> "net.sol"]
+  expect ("a network capability reaches only its host and port: " ++ outC5 ++ errC5)
+    (ecC5 == ExitSuccess && all (`isInfixOf` outC5) ["other: this capability is for 127.0.0.1, not example.invalid", "port: this capability is for port 9 of 127.0.0.1, not 10", "not granted"])
+  -- --sandbox: a primitive that has a token-taking form acts only through it
+  writeFile (capDir </> "free.sol") ">! print (case Proc.runNow (ProcessSpec [\"echo\", \"x\"] \"\" [] \"\" 5000) of Ok _ -> \"ran\" | Err e -> e).\n"
+  (ecC6, outC6, _) <- sol [capDir </> "free.sol"]
+  expect "a token-free primitive still runs (migration phase C0)" (ecC6 == ExitSuccess && "ran" `isInfixOf` outC6)
+  (ecC7, outC7, errC7) <- sol ["--sandbox", capDir </> "free.sol"]
+  expect ("--sandbox refuses a token-free primitive: " ++ outC7 ++ errC7) (ecC7 /= ExitSuccess && "use Proc.runWith" `isInfixOf` (outC7 ++ errC7))
+  (ecC8, outC8, errC8) <- sol ["--sandbox", "--allow", "proc=echo", capDir </> "run.sol"]
+  expect ("--sandbox runs the token-taking form: " ++ outC8 ++ errC8) (ecC8 == ExitSuccess && "ran hi" `isInfixOf` outC8)
+  -- [grants] in fpr.toml gives a project's script its root; the command
+  -- line replaces it, and --sandbox ignores it
+  let grantProj = capDir </> "proj"
+  createDirectoryIfMissing True (grantProj </> "tools")
+  writeFile (grantProj </> "fpr.toml") (unlines
+    [ "manifest = 1", "", "[project]", "name = \"granted\"", "version = \"0.1.0\"", "kind = \"sol\"", "entry = \"tools/run.sol\"", ""
+    , "[toolchain]", "fpr = \"0.12.0\"", "", "[grants]", "\"tools/run.sol\" = [\"proc=echo\"]  # what this script may reach" ])
+  writeFile (grantProj </> "tools" </> "run.sol") capScript
+  (ecC9, outC9, errC9) <- sol [grantProj </> "tools" </> "run.sol"]
+  expect ("[grants] in fpr.toml grants the script: " ++ outC9 ++ errC9) (ecC9 == ExitSuccess && "ran hi" `isInfixOf` outC9)
+  (ecC10, outC10, _) <- sol ["--sandbox", grantProj </> "tools" </> "run.sol"]
+  expect "--sandbox ignores [grants]" (ecC10 == ExitSuccess && not ("ran hi" `isInfixOf` outC10))
+  (ecC11, outC11, _) <- sol ["--allow", "proc=ls", grantProj </> "tools" </> "run.sol"]
+  expect "--allow replaces [grants]" (ecC11 == ExitSuccess && not ("ran hi" `isInfixOf` outC11))
+  writeFile (grantProj </> "fpr.toml") (unlines
+    [ "manifest = 1", "", "[project]", "name = \"granted\"", "version = \"0.1.0\"", "kind = \"sol\"", "entry = \"tools/run.sol\"", ""
+    , "[toolchain]", "fpr = \"0.12.0\"", "", "[grants]", "\"tools/run.sol\" = [\"everything\"]" ])
+  (ecC12, outC12, errC12) <- sol [grantProj </> "tools" </> "run.sol"]
+  expect ("a malformed grant in fpr.toml is refused: " ++ outC12 ++ errC12) (ecC12 /= ExitSuccess && "KIND=VALUE" `isInfixOf` (outC12 ++ errC12))
+  -- the checker's rules
+  let capErrs src = do
+        writeFile (capDir </> "rule.sol") src
+        (code, out, err) <- sol ["--check", capDir </> "rule.sol"]
+        pure (code, out ++ err)
+      capDecl = "Echo = Coeffect Cap.Proc.\nsay : String -> Result ProcessResult String | coeffect Echo .\nsay s = Proc.runWith (get Echo) " ++ echoSpec ++ ".\n"
+      refusedRule label src needle = do
+        (code, out) <- capErrs src
+        expect (label ++ ": " ++ out) (code /= ExitSuccess && needle `isInfixOf` out)
+  (ecR0, outR0) <- capErrs (capDecl ++ "greet : String -> Result ProcessResult String | coeffect Echo .\ngreet s = say s.\n")
+  expect ("a declared capability requirement passes: " ++ outR0) (ecR0 == ExitSuccess)
+  refusedRule "a capability is never inferred" (capDecl ++ "helper s = say s.\n")
+    "'helper' needs capability 'Echo' (via 'say') but does not declare it"
+  (ecR1, outR1) <- capErrs "Bias = Coeffect Int.\nf n = n + get Bias.\ng n = f n.\n> with 1 as Bias in { print (g 1) }.\n"
+  expect ("other coeffects are still inferred: " ++ outR1) (ecR1 == ExitSuccess)
+  refusedRule "a function does not read the root" "sneaky u = Cap.proc (Cap.root Unit) \"rm\".\n" "'sneaky' reads `Cap.root`"
+  refusedRule "a token is not written by hand" "fake u = CapProcToken 1.\n" "builds a capability by hand"
+  refusedRule "a capability is not a field" "Bag = Type (Bag Cap.Proc Int).\n" "type 'Bag' has a capability field"
+  refusedRule "a capability coeffect is the capability itself" "Many = Coeffect List Cap.Proc.\n" "holds a capability inside another type"
+  refusedRule "a function does not return a capability" "give : Cap.Proc -> Cap.Proc .\ngive c = c.\n" "'give' returns a capability"
+  refusedRule "a capability does not leave its `with`"
+    (capDecl ++ ">! case Cap.proc (Cap.root Unit) \"echo\" of Err why -> print why | Ok c -> (k = with c as Echo in { fn s -> say s }; print 1).\n")
+    "the capability 'Echo' is provided for this `with` only"
+  -- the report lists what a script declares, derives and still does without
+  (ecQ1, outQ1, _) <- sol ["--requirements", capDir </> "run.sol"]
+  expect ("--requirements lists capabilities: " ++ outQ1)
+    (ecQ1 == ExitSuccess && all (`isInfixOf` outQ1) ["Capabilities:", "Echo : Cap.Proc", "process echo  (statement 1)"])
+  (ecQ2, outQ2, _) <- sol ["--requirements", capDir </> "free.sol"]
+  expect ("--requirements lists token-free primitives: " ++ outQ2) (ecQ2 == ExitSuccess && "Proc.runNow  in statement 1  -> Proc.runWith" `isInfixOf` outQ2)
+  writeFile (capDir </> "off.sol") ("profile sol, -capabilities.\n" ++ ">! print (case Proc.runNow (ProcessSpec [\"echo\", \"x\"] \"\" [] \"\" 5000) of Ok _ -> \"ran\" | Err e -> e).\n")
+  (ecQ3, outQ3, _) <- sol ["--requirements", capDir </> "off.sol"]
+  expect ("`-capabilities` is reported as off: " ++ outQ3) (ecQ3 == ExitSuccess && "capabilities are off for this file" `isInfixOf` outQ3)
+  (ecQ4, outQ4, errQ4) <- sol ["--allow", "proc=echo", "--allow=fs=/tmp", "--check", "sol/examples/capabilities.sol"]
+  expect ("the capabilities example checks: " ++ outQ4 ++ errQ4) (ecQ4 == ExitSuccess)
+
   removeDirectoryRecursive tmpDir
-  putStrLn "EffectsCheck: all 45 test groups passed!"
+  putStrLn "EffectsCheck: all 46 test groups passed!"

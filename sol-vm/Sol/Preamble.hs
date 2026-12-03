@@ -8,6 +8,7 @@ import qualified Data.Map.Strict as M
 import Sol.Lang (Name)
 import qualified Sol.ScriptIO as ScriptIO
 import qualified Sol.Process as Process
+import qualified Sol.Cap as Cap
 import qualified Sol.Digest as Digest
 import qualified Sol.Format as Format
 import qualified Sol.Http as Http
@@ -165,6 +166,15 @@ prelude =
       -- operation acts now, so they belong in `>!` statements. Timeouts are
       -- milliseconds; expect answers everything up to and including the text
       -- and keeps the bytes after it for the next read or expect.
+      -- Capability tokens (Sol.Cap): permission to open or reach one kind of
+      -- thing. The values are made only by the Cap.* derivations; a token
+      -- written with these constructors is refused by the checker and is
+      -- not a token at run time.
+      "Cap.Root = Type (CapRootToken Int).",
+      "Cap.Serial = Type (CapSerialToken Int).",
+      "Cap.Net = Type (CapNetToken Int).",
+      "Cap.Proc = Type (CapProcToken Int).",
+      "Cap.Fs = Type (CapFsToken Int).",
       "Serial 1 = Type (SerialPort Int).",
       "Serial.open : String -> Int -> Result Serial String.",
       "Serial.write : Bytes -> Serial -> (Result Unit String, Serial).",
@@ -466,7 +476,7 @@ prelude =
       "  gbIns = fn k x g -> case g of Nil -> [(k, [x])] | p :: rest -> (case p of (kk, vs) -> (case kk == k of True -> (kk, List.append vs [x]) :: rest | False -> p :: (List.gbIns k x rest)))",
       "}."
     ]
-    ++ [name ++ " : " ++ signature ++ "." | (name, _, signature) <- ScriptIO.api ++ Process.api ++ Digest.api ++ Format.api ++ Http.api]
+    ++ [name ++ " : " ++ signature ++ "." | (name, _, signature) <- ScriptIO.api ++ Process.api ++ Digest.api ++ Format.api ++ Http.api ++ Cap.api]
 
 -- HAL symbols + arities the bytecode compiler may emit saturated HCALLs for
 halArities :: M.Map Name Int
@@ -509,4 +519,4 @@ halArities =
       ("fixedmapStrings", 1), ("fixedmapInts", 1), ("fixedmapInsert", 3), ("fixedmapInsertWith", 4), ("fixedmapCapacity", 1), ("fixedmapGrowable", 1), ("fixedmapSlot", 2), ("fixedmapValueAt", 2), ("fixedmapSetAt", 3), ("fixedmapRemoveAt", 2), ("fixedmapRemove", 2), ("fixedmapSize", 1), ("fixedmapFold", 3), ("fixedmapToList", 1), ("fixedmapFree", 1),
       ("use", 1), ("run", 2), ("View.serve", 5), ("View.live", 5), ("View.liveApp", 6)
     ]
-    ++ [(name, arity) | (name, arity, _) <- ScriptIO.api ++ Process.api ++ Digest.api ++ Format.api ++ Http.api]
+    ++ [(name, arity) | (name, arity, _) <- ScriptIO.api ++ Process.api ++ Digest.api ++ Format.api ++ Http.api ++ Cap.api]
