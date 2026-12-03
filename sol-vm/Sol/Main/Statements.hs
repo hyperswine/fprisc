@@ -111,6 +111,16 @@ immediateOperations = S.fromList (realtimeNames ++
   -- the IO constructors behind the Now wrappers: `write p (NowSet s)` is writeNow
   , "Now", "NowSet", "NowAdd", "NowSh", "NowLine" ])
 
+-- The capability token forms of those operations (Sol.Cap). They are as
+-- immediate as the operation they guard, so the statement rule covers them.
+-- They are kept out of `immediateOperations` because that set also feeds the
+-- `| effect IO` check, and a function that holds a capability coeffect does
+-- not declare IO as well (capabilities amendment, section 11).
+tokenOperations :: S.Set Name
+tokenOperations = S.fromList
+  [ "Serial.openWith", "Proc.runWith", "Proc.streamWith", "Proc.inheritWith"
+  , "Http.requestWith", "Http.downloadWith", "Fs.copyWith", "Fs.renameWith" ]
+
 -- For each transactional statement (and a zero-arg `main` run as one), the
 -- immediate operations it can reach through top-level references. A
 -- statement that reaches one must be written `>!`; the check runs before
@@ -118,8 +128,9 @@ immediateOperations = S.fromList (realtimeNames ++
 transactionalEscapes :: [STop] -> [Name] -> [(Name, [Name])]
 transactionalEscapes tops roots =
   [ (r, found) | r <- roots, not (isImmediateStatement r)
-  , let found = S.toList (S.intersection immediateOperations (reach r)), not (null found) ]
+  , let found = S.toList (S.intersection outside (reach r)), not (null found) ]
   where
+    outside = immediateOperations `S.union` tokenOperations
     refs = M.fromListWith (++) ([(n, topVars t) | t@(TBind n _ _ _) <- tops] ++ [(n, topVars t) | t@(TStruct n _ _) <- tops])
     -- the Now wrappers are leaves: reaching one is the use; so is a statement
     -- result, which reads a committed value and does not run its statement
@@ -127,7 +138,7 @@ transactionalEscapes tops roots =
     reach r = grow (S.singleton r) [r]
     grow seen [] = seen
     grow seen (n : rest)
-      | n `S.member` immediateOperations || n `M.member` results = grow seen rest
+      | n `S.member` outside || n `M.member` results = grow seen rest
       | otherwise =
           let next = [m | m <- M.findWithDefault [] n refs, not (m `S.member` seen)]
            in grow (foldr S.insert seen next) (next ++ rest)

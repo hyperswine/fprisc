@@ -1762,6 +1762,12 @@ main = do
   expect ("`-capabilities` is reported as off: " ++ outQ3) (ecQ3 == ExitSuccess && "capabilities are off for this file" `isInfixOf` outQ3)
   (ecQ4, outQ4, errQ4) <- sol ["--allow", "proc=echo", "--allow=fs=/tmp", "--check", "sol/examples/capabilities.sol"]
   expect ("the capabilities example checks: " ++ outQ4 ++ errQ4) (ecQ4 == ExitSuccess)
+  -- a token form is as immediate as the operation it guards: refused in a
+  -- `>` statement before anything runs, not by a panic when reached
+  writeFile (capDir </> "txn.sol") ("> print \"first\".\n> case Cap.proc (Cap.root Unit) \"echo\" of Err why -> print why | Ok c -> print (case Proc.runWith c (ProcessSpec [\"echo\", \"x\"] \"\" [] \"\" 5000) of Ok _ -> \"ran\" | Err e -> e).\n")
+  (ecQ5, outQ5, errQ5) <- sol ["--allow", "proc=echo", capDir </> "txn.sol"]
+  expect ("a token form is refused in a `>` statement: " ++ outQ5 ++ errQ5)
+    (ecQ5 /= ExitSuccess && "reaches immediate operation(s) Proc.runWith" `isInfixOf` (outQ5 ++ errQ5) && not ("first" `isInfixOf` outQ5))
 
   removeDirectoryRecursive tmpDir
   putStrLn "EffectsCheck: all 46 test groups passed!"

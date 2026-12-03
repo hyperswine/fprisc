@@ -477,3 +477,12 @@ group 46 of [tests/EffectsCheck.hs](../tests/EffectsCheck.hs).
 
 **Not built:** the QOS manifest root, revocation (§9.6), native-profile
 primitives.
+
+**Added later on 4 December: token forms in the statement rule.** The token
+forms were missing from the `>` statement check, so a transactional
+statement that reached `Proc.runWith` failed with a panic when it got
+there. They are now refused before anything runs, like the operations they
+guard (`tokenOperations` in
+[sol-vm/Sol/Main/Statements.hs](../sol-vm/Sol/Main/Statements.hs)). They
+stay out of the `| effect IO` check: a function that holds a capability
+coeffect does not declare `IO` as well.

@@ -10,6 +10,12 @@ syntax of the [syntax amendment](2026-12-04-EFFECT-DECLARATION-SYNTAX.md)
 [capabilities amendment](2026-12-03-COEFFECT-CAPABILITIES-AMENDMENT.md)
 (PR #144).
 
+**Revised the same day in [§12](#12-revision-4-december-after-a-review-against-the-code).**
+§12 replaces the class order of §4, the deferring handler of §5.2, the
+default key of §5.4, the conditional rows of §3.1, the grant modes of §6 and
+the `--plan` of §8, and stages the work. Read §0 to §3 for the idea and §12
+for what is proposed to be built.
+
 ## 0. In one paragraph
 
 Every operation that changes or observes the world gets a **mutation class**:
@@ -280,3 +286,302 @@ Docs only for this PR. If accepted:
    transactional writes in one script) or `tools/sol-bundle-stage.sol`,
    with the publish step moved behind `Defer.run` in a `>` statement and the
    remaining irreversible steps keyed under `>!`.
+
+## 12. Revision (4 December, after a review against the code)
+
+The amendment was checked against the tree at `7cc473e0`. The idea holds.
+Four parts would not have worked as written, and four pieces of the runtime
+that already do part of the job were not counted. This section replaces
+those parts. Where it disagrees with §1 to §11, this section is the
+proposal.
+
+### 12.1 What the review found
+
+Would not work as written:
+
+1. **§5.2 changes an operation's result type.** `Git.push` returns
+   `Result Unit Err`; the handler `Defer.run (fn _ -> Git.push remote)`
+   returns `Deferred (Result Unit Err)`. Sol is type-checked, so a body that
+   matches on the result of `perform Git.push` no longer checks under that
+   handler, and a body that does not match on it today may start to
+   tomorrow. `Plan.record "git push {remote}" Unit` has the same fault: it
+   returns `Unit` where the operation returns a `Result`.
+2. **§4's order is not an order.** `txn < observe` lets a handler implement
+   an operation declared "changes nothing" with a file write. `deferred <
+   observe` ranks an operation that a `>` statement may always perform below
+   one it may not.
+3. **Some classes in §3.1 depend on a run-time value.** `Http.request` is
+   `observe` only when the method is `GET` or `HEAD`; `Fs.copyNow` is
+   `compensable` only when the target does not exist. A checker reads names,
+   not arguments. `--allow proc=git:observe` (§6) has the same fault:
+   nothing tells `git status` from `git push` by its argument vector.
+4. **§5.4's default key drops intended repeats.** Keyed on the operation and
+   its arguments, two `appendNow log "retrying"` calls in one stage are one
+   call on resume. "Returns its recorded outcome" also assumes the outcome
+   can be kept, and the stage journal keeps only plain data
+   (`JournalValue` in [sol-vm/Sol/Main.hs](../sol-vm/Sol/Main.hs)).
+
+Already in the runtime, and not counted in §1:
+
+- **`Deferred a` is a type today** (`Deferred a = Type (DeferredToken
+  Int).` in the preamble). `Proc.later : ProcessSpec Arg -> Deferred
+  ProcessResult` returns one, `Deferred.out`/`trim`/`line`/`field` project
+  it without looking inside, `From (Deferred String)` feeds it to a later
+  process, and a value from another transaction attempt is refused.
+- **Compensation exists for Git.** `NativeGit.commitNow` records a
+  `GitUndo` in a saga journal that recovery replays, and an immediate
+  operation after it is refused ("immediate pivot after compensable Git
+  commit refused; queue it for commit instead", `txMarkPivot` in
+  [sol-vm/Sol/TxnState.hs](../sol-vm/Sol/TxnState.hs)).
+- **Guarded retry** is the default: a statement that did external work is
+  not re-run on a conflict (`txExternal`), unless the work sat inside
+  `Script.replayable` or was `Proc.queryReplayable`.
+- **`sol --plan` exists** as a report that runs nothing
+  (`formatPlanReport` in [compiler/Effects.hs](../compiler/Effects.hs)).
+
+Two corrections of fact: `immediateOperations` is in
+[sol-vm/Sol/Main/Statements.hs](../sol-vm/Sol/Main/Statements.hs), not
+`Main.hs`; and it also lists the stream chunk and line operations and the
+`Serial.*` and `Child.*` sessions, which §3.1 leaves out. They are
+`irreversible`, except `Stream.readChunk`/`readLine`/`readCsv`,
+`Serial.read`/`expect` and `Child.read`/`expect`/`wait`, which are `observe`.
+
+### 12.2 Which class may implement which (replaces the order in §4)
+
+A class answers two questions: does the operation change the world, and can
+the runtime take the change back. There is no single line through the five
+answers, so the handler rule is a table. A handler clause for an operation
+of the declared class may reach code of the classes marked:
+
+| Declared | pure | `txn` | `deferred` | `observe` | `compensable` | `irreversible` |
+|---|---|---|---|---|---|---|
+| `txn` | yes | yes | | | | |
+| `deferred` | yes | yes | yes | | | |
+| `observe` | yes | | | yes | | |
+| `compensable` | yes | yes | yes | yes | yes | |
+| `irreversible` | yes | yes | yes | yes | yes | yes |
+
+Read by rows: an `observe` operation is never implemented by something that
+writes, even transactionally; a `txn` operation is never implemented by
+something that reads the world outside the transaction, because that would
+stop the statement being retried. "Pure" is what a mock or a dry-run
+handler is.
+
+The class of a handler clause is computed the way the statement rule
+computes it today: by following top-level references from the clause to
+classified primitives, and to effect operations, whose class is the
+declared one.
+
+### 12.3 The statement rule stays reachability (clarifies §5.1)
+
+§5.1 speaks of "the statement's contract after handlers". A statement has
+no contract; uncontracted code may use any primitive; and an operation left
+unhandled at a statement is already an error. So the rule is today's rule
+over the classified table:
+
+- A `>` statement may reach `txn` and `deferred` operations freely.
+- It may reach `observe` operations on today's terms (§12.6, point 2).
+- It may not reach an `irreversible` one. Whether it may reach a
+  `compensable` one is the owner's decision (§12.9, point 1).
+- A `>!` statement may reach anything.
+
+What classes add is the handler rule of §12.2. Today a `>` statement that
+handles `Ops.Process.run` with a mock passes only because the live handler
+is not reachable from it. With classes, the declaration says what any
+handler of the operation may do, and the refusal can name the operation:
+
+```text
+statement 2 (`>`) is a transaction but reaches irreversible operation
+Proc.runNow (through the handler of Ops.Process.run): write it `>!`,
+handle Ops.Process.run without running it, or use a deferred operation
+```
+
+The capability token forms (`Proc.runWith`, `Http.requestWith`,
+`Serial.openWith`, `Fs.copyWith` and the others) take the class of the
+operation they guard. Until this revision they were missing from the
+statement rule, and a `>` statement that reached one failed with a panic
+when it got there. They are now refused before anything runs
+(`tokenOperations` in `Statements.hs`, group 46 of `tests/EffectsCheck.hs`).
+
+### 12.4 Deferral is declared on the operation (replaces §5.2 and §5.3)
+
+A handler cannot change an operation's result type, so an operation that
+may land after the commit says so, in its class and in its type:
+
+```
+Git = Effect {
+  status    : Unit -> String                        | observe,
+  push      : String -> Result Unit Err             | irreversible,
+  pushLater : String -> Deferred (Result Unit Err)  | deferred
+}.
+```
+
+- An operation declared `deferred` must return `Deferred a`. The checker
+  refuses the declaration otherwise.
+- `Deferred a` is the existing type, widened from process output to any
+  value the journal can keep. It stays opaque inside the statement: it can
+  be passed on, projected with the `Deferred.*` functions, and returned as
+  the statement's result. `x = > ...` gives later statements `x : a`.
+- Two library forms build one. `Defer.run (fn _ -> e)` runs `e` after the
+  statement commits; `e` may be of any class. `Defer.done v` wraps a value
+  that is already known, for a dry-run handler or a test.
+- If the deferred work fails, the statement has already committed. That is
+  today's rule for `Proc.afterCommit` ("later deferred failure does not
+  undo applied files", `docs/SEMANTICS.md`): the run stops there and
+  reports it. A later statement that reads `x` sees the `Err`.
+
+This is the pair the primitives already have (`Proc.runNow` and
+`Proc.afterCommit`), carried to effects. Gap 2 closes because `publish`
+performs `Git.pushLater`, not because a handler bends `Git.push`.
+
+For an `irreversible` operation inside a `>` statement, a handler has two
+choices, both of which keep the type:
+
+```
+handle Git.push remote -> Plan.record "git push {remote}" (Ok Unit)   -- noted, not run; the stand-in result is written down
+     | Git.push remote -> exit (Refused "push needs >!")
+in { publish Unit }
+```
+
+`Plan.record label v` returns `v`, which must have the operation's result
+type, and adds `label` to the run's plan. It is a mock that leaves a note.
+A plan made this way is exact only as far as the stand-in is true, and the
+report says so by printing the stand-in.
+
+### 12.5 One class per name (replaces the conditional rows of §3.1 and the grant modes of §6)
+
+A name has one class. Where today's primitive is sometimes one thing and
+sometimes another, the weaker behaviour gets its own name, which refuses at
+run time what it cannot promise:
+
+| Today | Stays | New name | Class of the new name |
+|---|---|---|---|
+| `Http.request` | `irreversible` | `Http.get`, `Http.head`: the same request with the method fixed | `observe` |
+| `Fs.copyNow` | `irreversible` | `Fs.copyNew`: `Err` when the target exists | `compensable` (remove the copy) |
+| `Fs.renameNow` | `irreversible` | `Fs.renameNew`: `Err` when the target exists | `compensable` (rename back) |
+| `Http.download` | `irreversible` | none: its transactional twin is the answer | |
+
+`Env.set`/`Env.unset` are `compensable` without a condition (restore the
+previous value). `NativeGit.commitNow` is `compensable`: that is what the
+runtime's saga already does, with its rule that nothing immediate follows
+it in the same statement. This settles §10.2.
+
+Grant modes (`--allow proc=git:observe`) are withdrawn. A grant names an
+executable, and the runtime cannot classify a process by its arguments. The
+class comes from the effect operation whose handler uses the capability;
+`--requirements` prints the two side by side, as in §6's table. This
+settles §10.5.
+
+### 12.6 Built on what the runtime has (replaces §5.4, §5.5 and part of §8)
+
+1. **Compensation is the Git saga, made general.** One record per
+   `compensable` operation, in the statement's saga journal, undone in
+   reverse order on abort and by recovery after a crash. The existing pivot
+   rule becomes general: once a statement has done a `compensable`
+   operation, an `irreversible` one in the same statement is refused,
+   because an abort could no longer take the statement back as a whole. A
+   failing inverse is reported and the statement fails (§5.5 as written).
+2. **Observation keeps today's terms.** An `observe` operation in a `>`
+   statement marks the statement as having looked outside, and guarded
+   retry then fails on a conflict without re-running it. Inside
+   `Script.replayable`, or as `Proc.queryReplayable`, the author accepts
+   the repeat and retry stays. No record-and-replay log is added. This
+   settles §10.4. The compile-time rule changes in one place: the `observe`
+   names on today's list (`readNow`, `Stream.openRead`, `Http.get` and the
+   others) become legal in `>`, on the same terms `Proc.query` already has.
+3. **Journal keys count occurrences.** Inside a `stage` of a `>!`
+   statement, each `irreversible` operation is journalled under the stage,
+   the operation, a hash of its arguments, and how many times that triple
+   has occurred so far in the stage. Two equal appends are two entries.
+   `Stage.once "label" (fn _ -> ...)` gives an explicit key and journals the
+   result of the whole function.
+4. **Only outcomes the journal can keep.** An operation whose result is not
+   plain data (a handle, a function, a linear value) is not journalled
+   alone. It must sit inside a `Stage.once` whose result is plain data, or
+   the stage is reported as today: "binds a result that the stage journal
+   cannot keep; `--resume` will run it again".
+5. **The crash window is reported, not guessed.** The journal records
+   "started" before the operation and "done" with the outcome after. On
+   `--resume`, a done key returns its outcome. A key that started and did
+   not finish stops the resume and names the operation; the user re-runs
+   with `--resume --redo "KEY"` or `--resume --done "KEY"`, the second only
+   for operations that return `Unit` or for a `Stage.once` given a value.
+   If the resumed stage asks for a key the journal does not expect next,
+   the resume stops: the stage did not replay the same way.
+6. **`--plan` keeps its meaning.** It stays the report that runs nothing,
+   and gains the class of each operation it lists. Running the script with
+   every non-`txn` operation handled by `Plan.record` is a new flag,
+   `--dry-run`, and only covers operations reached through effects: a raw
+   `irreversible` primitive stops it, as §8 says of `>!`.
+
+### 12.7 Syntax and hashing
+
+`| observe`, `| deferred`, `| txn`, `| compensable (op)` and
+`| irreversible` are read only after the type of a field in
+`Name = Effect { ... }` and in the keyword form. The words are not
+reserved elsewhere. They are part of the `effects` feature. The class is
+part of the declaration, so it is part of the file's hash: adding a class
+to an operation changes the hash once. An operation with no clause is
+`irreversible`, so every existing declaration means what it meant.
+
+`compensable (op)`: `op` is an operation of the same effect that takes the
+performed operation's argument and returns `Unit`. The checker refuses a
+missing or wrongly typed inverse, and an inverse that is itself
+`compensable` or `irreversible`.
+
+### 12.8 Stages (replaces §11)
+
+**Stage 1: classes and the rule.** Small, and changes no script.
+
+1. The class clause in the parser and in `TEffect`.
+2. The primitive table: `immediateOperations` and `tokenOperations` become
+   one map from name to class, with the rows of §3.1 as corrected in §12.1
+   and §12.5 (without the new names).
+3. The handler rule of §12.2 and the declaration checks of §12.4 and
+   §12.7, in `compiler/Effects.hs`.
+4. The statement rule over the map, with the message of §12.3, and
+   `observe` names legal in `>`.
+5. Classes in `--effects`, `--requirements` and `--plan`; the exit summary
+   counts by class.
+6. `sol/lib/ops.sol` declares classes on its six effects.
+
+**Stage 2: deferred operations.** `Deferred a` over any journal-kept
+value, `Defer.run`, `Defer.done`, `Plan.record`, `--dry-run`. First site:
+`tools/publish-release-index-core.sol`, with the publish step as a
+deferred operation in a `>` statement.
+
+**Stage 3: undo and resume.** The general saga and pivot rule,
+`Fs.copyNew`, `Fs.renameNew`, `Http.get`, `Http.head`, journal keys,
+`Stage.once`, the crash-window flags.
+
+Each stage is useful alone. Stage 1 is ready to build. Stages 2 and 3 are
+specified here closely enough to estimate; stage 3 needs the decisions
+below.
+
+### 12.9 Open points, restated
+
+Settled by this revision: §10.2 (`commitNow` is compensable, as the runtime
+has it), §10.3 (occurrence counting, with `Stage.once` for an explicit
+key), §10.4 (today's terms, no replay log), §10.5 (no grant modes).
+
+Left for the owner:
+
+1. **Compensable in `>`** (§10.1, stage 3). Proposed: allowed. After every
+   inverse succeeds the statement may be re-run on a conflict; if one
+   fails it is not. The other choice is `>!` only, which keeps `>`
+   statements free of best-effort undo.
+2. **The crash window** (§12.6, point 5, stage 3). Proposed: stop and ask.
+   The other choice is to run the operation again and say so, which is
+   what happens today.
+3. **Twin operations for deferral** (§12.4, stage 2). Proposed: a second
+   operation (`pushLater`) beside the immediate one. The other choice is
+   that an effect offers only the deferred form and a `>!` caller reads the
+   value in the next statement.
+
+### 12.10 Decided (4 December)
+
+The owner took the three proposals of §12.9: compensable operations are
+allowed in `>`, and the statement may re-run only after every inverse
+succeeds; a key that started and did not finish stops `--resume` and asks;
+deferral is a second operation beside the immediate one. The revision is
+accepted and stage 1 is being built.
