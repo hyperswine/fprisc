@@ -1477,6 +1477,26 @@ main = do
   (missingCode, missingOut, _) <- readProcessWithExitCode "./fpr" ["sol", "--requirements", blockFile] ""
   expect "missing block requirement remains visible on check failure"
     (missingCode /= ExitSuccess && "needs from outside: coeffects Bias" `isInfixOf` missingOut)
+  -- A function that handles its callback's effects (the onHost pattern)
+  -- discharges them in the block report as an inline `handle` does.
+  writeFile blockFile $ unlines
+    [ "coeffect Bias : Int."
+    , "effect Ask { bump : Int -> Int }."
+    , "step n = perform Ask.bump (n + get Bias)."
+    , "onAsk : (Unit -> a | effect Ask) -> a ."
+    , "onAsk k = handle Ask.bump n -> n + 1 in { k Unit }."
+    , ">! with 10 as Bias in { print (onAsk (fn u -> step 2)) }."
+    , "stepU : Unit -> Int | coeffect Bias | effect Ask ."
+    , "stepU u = step 3."
+    , ">! with 10 as Bias in { print (onAsk stepU) }."
+    ]
+  (handledCode, handledOut, _) <- readProcessWithExitCode "./fpr" ["sol", "--requirements", blockFile] ""
+  expect ("a handling function's effects are not needed from outside: " ++ handledOut)
+    (handledCode == ExitSuccess && dropWhile (/= "Named requirements by execution block:") (lines handledOut) ==
+      [ "Named requirements by execution block:"
+      , "  statement 1 (`>!`)  coeffects: Bias  effects: Ask"
+      , "  statement 2 (`>!`)  coeffects: Bias  effects: Ask"
+      ])
 
   removeDirectoryRecursive tmpDir
   putStrLn "EffectsCheck: all 44 test groups passed!"

@@ -343,3 +343,19 @@ One gap remains: the per-block report from §9 does not look inside a function
 that handles its callback's effects (the `onHost` pattern). It lists those
 effects as needed from outside, so `linux-archive.sol` writes its handler in
 each stage instead of using such a function.
+
+## 13. The block report sees handling functions (3 December, late night)
+
+The gap at the end of §12 is closed. `formatBlockRequirements` now applies the
+same handled-param rewrite (`desugarHandledParamsWith`) that `sol --check`
+uses, to the helpers and to each statement, before it walks them. An argument
+at a handled position then sits inside its own `with`/`handle`, so effects a
+function like `onHost` handles are no longer listed as needed from outside.
+EffectsCheck group 44 has a case, both with a lambda and with a named function
+as the callback.
+
+`linux-archive.sol` goes back to one handler: `onLive` streams processes and
+prints warnings, and each stage is
+`>! stage "..." { with cfg as ArchiveEnv in { onLive buildImage } }.`.
+`sol --check` passes and `--requirements` prints the same four blocks as the
+inlined version, with nothing needed from outside.

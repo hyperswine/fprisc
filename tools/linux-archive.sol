@@ -101,29 +101,15 @@ resolveConfig argv =
 # finished. The configuration statement runs again on every resume.
 cfg = >! handle Ops.Process.run spec -> Ops.liveProcess spec in { resolveConfig (args Unit) }.
 
->! stage "Build Image" {
-  with cfg as ArchiveEnv in {
-    handle
-        Ops.Process.run spec -> Ops.streamProcess spec
-      | Ops.Warning.report msg -> print "linux-archive: {msg}"
-    in buildImage Unit
-  }
-}.
+# run `k` with its processes streamed live and its warnings printed
+onLive : (Unit -> a | effect Ops.Process, Ops.Warning) -> a | effect IO .
+onLive k = handle
+    Ops.Process.run spec -> Ops.streamProcess spec
+  | Ops.Warning.report msg -> print "linux-archive: {msg}"
+  in { k Unit }.
 
->! stage "Build Archive" {
-  with cfg as ArchiveEnv in {
-    handle
-        Ops.Process.run spec -> Ops.streamProcess spec
-      | Ops.Warning.report msg -> print "linux-archive: {msg}"
-    in buildArchive Unit
-  }
-}.
+>! stage "Build Image" { with cfg as ArchiveEnv in { onLive buildImage } }.
 
->! stage "Clean Smoke Test" {
-  with cfg as ArchiveEnv in {
-    handle
-        Ops.Process.run spec -> Ops.streamProcess spec
-      | Ops.Warning.report msg -> print "linux-archive: {msg}"
-    in smokeTestArchive Unit
-  }
-}.
+>! stage "Build Archive" { with cfg as ArchiveEnv in { onLive buildArchive } }.
+
+>! stage "Clean Smoke Test" { with cfg as ArchiveEnv in { onLive smokeTestArchive } }.

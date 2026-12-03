@@ -2102,8 +2102,15 @@ scriptReportScope res tops = (usedCoeffs, usedEffs, userFns)
 -- as contracts so that operations discharged inside a helper remain visible.
 formatBlockRequirements :: EffectResult -> [STop] -> [(String, SExpr)] -> String
 formatBlockRequirements _ _ [] = ""
-formatBlockRequirements res tops entries = unlines ("Named requirements by execution block:" : map render entries)
+formatBlockRequirements res tops0 entries0 = unlines ("Named requirements by execution block:" : map render entries)
   where
+    -- A function that handles its callback's effects (the onHost pattern)
+    -- is seen as `sol --check` sees it: after the handled-param rewrite each
+    -- argument at a handled position sits inside its own `with`/`handle`, so
+    -- what the function handles is not reported as needed from outside.
+    desugar = desugarHandledParamsWith (effectHandledParams res) (effectDeclaredCoeffects res) (effectDeclaredEffects res)
+    tops = desugar tops0
+    entries = zip (map fst entries0) [e | TEval e <- desugar [TEval e | (_, e) <- entries0]]
     bodies = M.fromListWith (++) [(n, clauseSites ps gs e) | TBind n ps gs e <- tops]
     names xs = if S.null xs then "none" else intercalate ", " (map displayName (S.toAscList xs))
     render (label, body) =
