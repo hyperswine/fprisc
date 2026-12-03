@@ -142,3 +142,27 @@ recorded here only because the syntax change makes it natural.
    alone shows it?
 3. **Pace.** Ship S0 and S1 together and S2 at 0.19, or move straight to S2
    since there are only 19 declarations?
+
+## 8. Built: phase S0 (4 December)
+
+`Name = Effect { op : T, ... }.` and `Name = Coeffect T.` parse
+(`effectFormer` and `coeffectFormer` in
+[compiler/Frontend/Parser.hs](../compiler/Frontend/Parser.hs)) and produce
+the same `TEffect` and `TCoeffect` declarations as the keyword forms, so a
+file's hash does not depend on which form it uses. Both are behind the
+`effects` feature, like the keyword forms. The keyword forms are still
+accepted, with no warning (S0).
+
+The 9 `effect` and 10 `coeffect` declarations in the tree's 12 `.sol` files
+and the 90 in groups 1-44 of `tests/EffectsCheck.hs` use the new form. Group
+45 keeps keyword-form sources and checks the two forms give the same
+declarations.
+
+The open points in §7 were taken as recommended: contract clauses stay
+lowercase, a capability is recognised by its type, and S1 and S2 are not
+done. No rewrite tool was written: the tree was converted with a regular
+expression, and nothing outside it is known to use the feature.
+
+One difference from §4: an error inside `Name = Effect { ... }` is reported
+where the parser got furthest across the alternatives, which is not always
+the field.

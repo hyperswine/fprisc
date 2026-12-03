@@ -15,7 +15,7 @@
 #   Ops.FileConflict   -- resolve (ConflictInfo -> ConflictDecision)
 #   Ops.ProcessFailure -- resolve (ProcessFailureInfo -> ProcessDecision)
 
-coeffect Workspace : String.
+Workspace = Coeffect String.
 
 ConflictInfo = { path : String, identical : Bool, generated : Bool }.
 ConflictDecision = Type (Replace | KeepExisting | Rename String | Skip).
@@ -23,29 +23,29 @@ ConflictDecision = Type (Replace | KeepExisting | Rename String | Skip).
 ProcessFailureInfo = { attempt : Int, code : Int, stderr : String, spec : ProcessSpec String }.
 ProcessDecision = Type (Retry | RetryWith (ProcessSpec String) | Abandon).
 
-effect FileRead {
+FileRead = Effect {
   readText : String -> Result String String,
   exists : String -> Bool
 }.
 
-effect FileWrite {
+FileWrite = Effect {
   writeText : String -> String -> Result Unit String,
   remove : String -> Result Unit String
 }.
 
-effect Process {
+Process = Effect {
   run : ProcessSpec String -> Result ProcessResult String
 }.
 
-effect Warning {
+Warning = Effect {
   report : String -> Unit
 }.
 
-effect FileConflict {
+FileConflict = Effect {
   resolve : ConflictInfo -> ConflictDecision
 }.
 
-effect ProcessFailure {
+ProcessFailure = Effect {
   resolve : ProcessFailureInfo -> ProcessDecision
 }.
 

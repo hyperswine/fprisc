@@ -4,7 +4,7 @@ Ops = use "../sol/lib/ops".
 # Effect.traverse stops where a caller's handler exits (a fallback policy can refuse)
 E = use "std/effect".
 # Exact-byte streaming is a separate operation from reading inventory text.
-effect FileDigest { sha256 : String -> Result String String }.
+FileDigest = Effect { sha256 : String -> Result String String }.
 
 files : String -> List String | coeffect Ops.Workspace | effect Ops.FileRead.
 files inventory =

@@ -912,6 +912,8 @@ topDecl =
     [ try unsafeModuleDecl,
       try profileDecl,
       try deprecatedDecl,
+      coeffectFormer,
+      effectFormer,
       try coeffectDecl,
       try effectDecl,
       evalDecl,
@@ -1011,6 +1013,31 @@ effectDecl = gated "effect" $ do
       _ <- lexeme (char ':' <* notFollowedBy (char ':'))
       t <- foldr1 TArrT <$> tyApp `sepBy1` symbol "->"
       pure (op, t)
+
+-- `Process = Effect { run : ProcessSpec -> ProcessOutcome }.` and
+-- `BuildEnv = Coeffect BoardConfig.`: the same declarations in the
+-- `Name = Former` style of Type, Sig, Struct and Layout
+-- (docs/2026-12-04-EFFECT-DECLARATION-SYNTAX.md). Committed once
+-- `Name = Effect` is read, so an error inside says what was expected.
+effectFormer :: P STop
+effectFormer = gated "Effect" $ do
+  n <- try (upperName <* eqSign <* keyword "Effect")
+  ops <- braces (opDecl `sepBy` symbol ",")
+  dotTerm
+  pure (TEffect n ops)
+  where
+    opDecl = do
+      op <- pName
+      _ <- lexeme (char ':' <* notFollowedBy (char ':'))
+      t <- foldr1 TArrT <$> tyApp `sepBy1` symbol "->"
+      pure (op, t)
+
+coeffectFormer :: P STop
+coeffectFormer = gated "Coeffect" $ do
+  n <- try (upperName <* eqSign <* keyword "Coeffect")
+  t <- foldr1 TArrT <$> tyApp `sepBy1` symbol "->"
+  dotTerm
+  pure (TCoeffect n t)
 
 -- the profile a file declares, from either form
 evalDecl :: P STop

@@ -18,7 +18,7 @@ Ops = use "sol/lib/ops".
 P = use "sol/lib/proc".
 E = use "std/effect".
 
-coeffect TargetBoard : String.
+TargetBoard = Coeffect String.
 
 emitModule : String -> Result String String
   | coeffect Ops.Workspace, TargetBoard

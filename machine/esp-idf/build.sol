@@ -3,7 +3,7 @@ B = use "../../sol/lib/build".
 Ops = use "../../sol/lib/ops".
 
 EspConfig = { root : String, prog : String, out : String, gen : String }.
-coeffect BuildEnv : EspConfig.
+BuildEnv = Coeffect EspConfig.
 
 idfVersion : String -> String | effect Ops.Process.
 idfVersion dir =

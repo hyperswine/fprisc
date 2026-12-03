@@ -2,7 +2,7 @@
 Ops = use "../sol/lib/ops".
 
 BundleConfig = { root : String, binary : String, work : String, prefix : String, output : String, launcher : List String }.
-coeffect BundleEnv : BundleConfig.
+BundleEnv = Coeffect BundleConfig.
 
 tool name argv =
   cfg = get BundleEnv;

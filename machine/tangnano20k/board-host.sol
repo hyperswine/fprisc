@@ -56,7 +56,7 @@ readFileBytes path = case Stream.openRead path 65536 of
 Opts = { image : String, port : String, root : String, isa : String, buildId : String,
          mhz : Int, settle : Int, timeout : Int, memMhz : Int, xlen : Int,
          args : List String, inputs : List String, env : List String }.
-coeffect RunOpts : Opts.
+RunOpts = Coeffect Opts.
 defaults = { image = "", port = "", root = ".", isa = "", buildId = "", mhz = 0, settle = 0,
              timeout = 120, memMhz = 0, xlen = 32, args = [], inputs = [], env = [] }.
 

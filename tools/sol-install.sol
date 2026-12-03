@@ -3,7 +3,7 @@ J = use "std/jsondoc".
 Ops = use "../sol/lib/ops".
 
 InstallConfig = { root : String, binary : String, prefix : String, output : String }.
-coeffect InstallEnv : InstallConfig.
+InstallEnv = Coeffect InstallConfig.
 
 usage = "sol-install.sol SOURCE_ROOT [--binary FPR] [--prefix PREFIX] [--output ARCHIVE]".
 

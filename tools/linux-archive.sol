@@ -28,7 +28,7 @@ ArchiveConfig = {
   source : String
 }.
 
-coeffect ArchiveEnv : ArchiveConfig.
+ArchiveEnv = Coeffect ArchiveConfig.
 
 buildSteps = Str.join " && " [
   "git config --global --add safe.directory /src", "git config --global --add safe.directory /src/.git",

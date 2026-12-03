@@ -18,7 +18,7 @@ systemLibrary name = List.has (M.base name) systemNames.
 # `glibcFloor` answer with the real tools through `onHost` (readelf, objdump,
 # od, test, realpath, find; Linux only); a test answers from a fixture, so the
 # checks run on any machine (tests/sol-checks/effects-scripts.sol).
-effect Host {
+Host = Effect {
   tool : List String -> String,
   isFile : String -> Bool,
   isDir : String -> Bool,

@@ -4,7 +4,7 @@ Board = use "build-tools".
 Preset = use "preset".
 
 SoftfloatConfig = { width : String, abi : String, out : String, target : String, cc : String }.
-coeffect BuildEnv : SoftfloatConfig.
+BuildEnv = Coeffect SoftfloatConfig.
 
 revision = "a0c6494cdc11865811dec815d5c0049fba9d82a8".
 

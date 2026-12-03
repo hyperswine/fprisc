@@ -59,10 +59,10 @@ main = do
   t1 <-
     parseTops $
       unlines
-        [ "coeffect BuildConfig : Int.",
-          "coeffect MainDB : String.",
-          "effect Process { run : String -> Int, query : String -> String }.",
-          "effect Marker {}.",
+        [ "BuildConfig = Coeffect Int.",
+          "MainDB = Coeffect String.",
+          "Process = Effect { run : String -> Int, query : String -> String }.",
+          "Marker = Effect {}.",
           "deploy : Int -> Int | coeffect BuildConfig, MainDB | effect Process, Marker.",
           "deploy x = x.",
           "optimise : Int -> Int | pure.",
@@ -87,7 +87,7 @@ main = do
   t2 <-
     parseTops $
       unlines
-        [ "coeffect Cfg : Int.",
+        [ "Cfg = Coeffect Int.",
           "f : (n : Int | n > 0) -> Int | work f <= 10 | pure.",
           "f n = n + 1.",
           "g : Int -> Int | coeffect Cfg | alloc g <= 0.",
@@ -113,11 +113,11 @@ main = do
   t4 <-
     parseTops $
       unlines
-        [ "coeffect Cfg : Int.",
-          "coeffect Cfg : String.",
-          "effect Proc { run : Int -> Int, run : String -> Int }.",
-          "effect Proc { stop : Int -> Int }.",
-          "effect Cfg { ping : Int -> Int }."
+        [ "Cfg = Coeffect Int.",
+          "Cfg = Coeffect String.",
+          "Proc = Effect { run : Int -> Int, run : String -> Int }.",
+          "Proc = Effect { stop : Int -> Int }.",
+          "Cfg = Effect { ping : Int -> Int }."
         ]
   let d4 = effectDiagnostics (checkEffects impureViewPrimitives t4)
   expectMsgs
@@ -133,8 +133,8 @@ main = do
   t5 <-
     parseTops $
       unlines
-        [ "coeffect Cfg : Int.",
-          "effect Proc { run : Int -> Int }.",
+        [ "Cfg = Coeffect Int.",
+          "Proc = Effect { run : Int -> Int }.",
           "a : Int -> Int | coeffect MissingCfg | effect MissingEff.",
           "a x = x.",
           "b : Int -> Int | coeffect Proc | effect Cfg.",
@@ -157,8 +157,8 @@ main = do
   t6 <-
     parseTops $
       unlines
-        [ "coeffect Cfg : Int.",
-          "effect Proc { run : Int -> Int }.",
+        [ "Cfg = Coeffect Int.",
+          "Proc = Effect { run : Int -> Int }.",
           "leaf : Int -> Int | effect Proc.",
           "leaf x = x.",
           "uncheckedHelper x = leaf x.",
@@ -176,7 +176,7 @@ main = do
   t7 <-
     parseTops $
       unlines
-        [ "coeffect Cfg : Int.",
+        [ "Cfg = Coeffect Int.",
           "usesCfg : Int -> Int | coeffect Cfg.",
           "usesCfg x = x.",
           "impureHelper x = print x.",
@@ -210,8 +210,8 @@ main = do
   writeSource
     (tmpDir </> "ModA.fpr")
     ( unlines
-        [ "coeffect Config : Int.",
-          "effect Log { write : String -> Unit }.",
+        [ "Config = Coeffect Int.",
+          "Log = Effect { write : String -> Unit }.",
           "work : Int -> Int | coeffect Config | effect Log.",
           "work x = x + 1."
         ]
@@ -219,7 +219,7 @@ main = do
   writeSource
     (tmpDir </> "ModB.fpr")
     ( unlines
-        [ "coeffect Config : String."
+        [ "Config = Coeffect String."
         ]
     )
   let rootOkSrc =
@@ -241,7 +241,7 @@ main = do
       expectMsgs "module-qualified coeffect identity" dMod ["in runWrongMod:", "missing coeffect 'Config@"]
 
   -- 9. Sol module renaming/qualification preserves coeffect/effect identities
-  solModTops <- parseTops "coeffect Cfg : Int.\neffect Log { write : Int -> Int }.\nf : Int -> Int | coeffect Cfg | effect Log.\nf x = x.\n"
+  solModTops <- parseTops "Cfg = Coeffect Int.\neffect Log { write : Int -> Int }.\nf : Int -> Int | coeffect Cfg | effect Log.\nf x = x.\n"
   let rn = M.fromList [(n, "m." ++ n) | n <- SolLang.topNames solModTops]
       renamed = SolLang.renameTops rn solModTops
   expect "Sol renameTops preserves valid qualified contracts" (null (effectDiagnostics (checkEffects impureViewPrimitives renamed)))
@@ -250,7 +250,7 @@ main = do
   writeSource
     (tmpDir </> "native_ok.fpr")
     ( unlines
-        [ "coeffect Cfg : Int.",
+        [ "Cfg = Coeffect Int.",
           "add1 : Int -> Int | pure.",
           "add1 x = x + 1.",
           "main = add1 41."
@@ -286,8 +286,8 @@ main = do
   writeSource
     (tmpDir </> "sol_ok.sol")
     ( unlines
-        [ "coeffect Cfg : Int.",
-          "effect Process { run : String -> Int }.",
+        [ "Cfg = Coeffect Int.",
+          "Process = Effect { run : String -> Int }.",
           "double : Int -> Int | pure.",
           "double x = x + x.",
           "step : Int -> Int | coeffect Cfg | effect Process.",
@@ -302,7 +302,7 @@ main = do
   t11 <-
     parseTops $
       unlines
-        [ "coeffect Cfg : Int.",
+        [ "Cfg = Coeffect Int.",
           "readCfg : Int -> Int | coeffect Cfg.",
           "readCfg x = x + get Cfg.",
           "badGet : Int -> Int | effect IO.",
@@ -328,8 +328,8 @@ main = do
   writeSource
     (tmpDir </> "sol_coeffects.sol")
     ( unlines
-        [ "coeffect ScaleA : Int.",
-          "coeffect ScaleB : Int.",
+        [ "ScaleA = Coeffect Int.",
+          "ScaleB = Coeffect Int.",
           "applyA : Int -> Int | coeffect ScaleA.",
           "applyA x = x * get ScaleA.",
           "combine : Int -> Int | coeffect ScaleA, ScaleB.",
@@ -344,7 +344,7 @@ main = do
   writeSource
     (tmpDir </> "sol_wrong_ty.sol")
     ( unlines
-        [ "coeffect ScaleA : Int.",
+        [ "ScaleA = Coeffect Int.",
           "> with \"oops\" as ScaleA in { 1 }."
         ]
     )
@@ -356,8 +356,8 @@ main = do
   writeSource
     (tmpDir </> "sol_managed.sol")
     ( unlines
-        [ "coeffect ResA : Int.",
-          "coeffect ResB : Int.",
+        [ "ResA = Coeffect Int.",
+          "ResB = Coeffect Int.",
           "mkProv label val ok =",
           "  { acquire = fn _ -> (print \"acq:{label}\"; if ok then Ok val else Err \"fail:{label}\"),",
           "    release = fn v -> (print \"rel:{label}:{v}\"; Ok Unit) }.",
@@ -386,8 +386,8 @@ main = do
   writeSource
     (tmpDir </> "native_coeffects.fpr")
     ( unlines
-        [ "coeffect ScaleA : Int.",
-          "coeffect ScaleB : Int.",
+        [ "ScaleA = Coeffect Int.",
+          "ScaleB = Coeffect Int.",
           "applyA : Int -> Int | coeffect ScaleA.",
           "applyA x = x * get ScaleA.",
           "combine : Int -> Int | coeffect ScaleA, ScaleB.",
@@ -411,7 +411,7 @@ main = do
   writeSource
     (tmpDir </> "sol_req_fail.sol")
     ( unlines
-        [ "coeffect SecretCfg : String.",
+        [ "SecretCfg = Coeffect String.",
           "needCfg : Unit -> String | coeffect SecretCfg.",
           "needCfg _ = get SecretCfg.",
           "> needCfg Unit."
@@ -425,7 +425,7 @@ main = do
   t16 <-
     parseTops $
       unlines
-        [ "effect Math { add : Int -> Int -> Int, neg : Int -> Int }.",
+        [ "Math = Effect { add : Int -> Int -> Int, neg : Int -> Int }.",
           "badPerform : Int -> Int | effect IO.",
           "badPerform x = perform Math.add x 1.",
           "badOp : Int -> Int | effect Math.",
@@ -459,7 +459,7 @@ main = do
     (tmpDir </> "sol_effects_basic.sol")
     ( unlines
         [ "Decision = Type (Use Int | Skip).",
-          "effect Resolve { ask : Int -> Decision }.",
+          "Resolve = Effect { ask : Int -> Decision }.",
           "compute : Int -> Int | effect Resolve.",
           "compute x = case perform Resolve.ask x of Use n -> n * 2 | Skip -> 0.",
           "runBoth : Int -> Int | effect Resolve.",
@@ -475,7 +475,7 @@ main = do
   writeSource
     (tmpDir </> "sol_effects_forward.sol")
     ( unlines
-        [ "effect Ask { getVal : Int -> Int }.",
+        [ "Ask = Effect { getVal : Int -> Int }.",
           "askTwice : Int -> Int | effect Ask.",
           "askTwice x = perform Ask.getVal x + perform Ask.getVal (x + 10).",
           "> r = handle Ask.getVal n -> n * 100 in { handle Ask.getVal n -> if n < 5 then n + 1 else forward Ask.getVal n in { askTwice 2 } }; print r."
@@ -489,9 +489,9 @@ main = do
   writeSource
     (tmpDir </> "sol_effects_exit.sol")
     ( unlines
-        [ "coeffect Res : Int.",
-          "effect Warn { report : Int -> Unit }.",
-          "effect Abort { fail : String -> Unit }.",
+        [ "Res = Coeffect Int.",
+          "Warn = Effect { report : Int -> Unit }.",
+          "Abort = Effect { fail : String -> Unit }.",
           "Outcome = Type (Done Int | Stopped Int).",
           "mkProv label val =",
           "  { acquire = fn _ -> (print \"acq:{label}\"; Ok val),",
@@ -517,8 +517,8 @@ main = do
   writeSource
     (tmpDir </> "native_effects.fpr")
     ( unlines
-        [ "effect Ask { getVal : Int -> Int }.",
-          "effect Warn { report : Int -> Unit }.",
+        [ "Ask = Effect { getVal : Int -> Int }.",
+          "Warn = Effect { report : Int -> Unit }.",
           "askTwice : Int -> Int | effect Ask.",
           "askTwice x = perform Ask.getVal x + perform Ask.getVal (x + 10).",
           "checkedWork : Int -> Int | effect Warn.",
@@ -656,8 +656,8 @@ main = do
   t26 <-
     parseTops $
       unlines
-        [ "coeffect Cfg : Int.",
-          "effect Ask { bump : Int -> Int }.",
+        [ "Cfg = Coeffect Int.",
+          "Ask = Effect { bump : Int -> Int }.",
           "useAsk : Int -> Int | effect Ask.",
           "useAsk x = perform Ask.bump x.",
           "useCfg : Int -> Int | coeffect Cfg.",
@@ -706,8 +706,8 @@ main = do
   writeSource
     (tmpDir </> "sol_hof_poly.sol")
     ( unlines
-        [ "coeffect Scale : Int.",
-          "effect Ask { bump : Int -> Int }.",
+        [ "Scale = Coeffect Int.",
+          "Ask = Effect { bump : Int -> Int }.",
           "traverse : (a -> b | coeffect c | effect e) -> (xs : List a | measure xs) -> List b | coeffect c | effect e.",
           "traverse f xs = case xs of Nil -> Nil | x :: r -> f x :: traverse f r.",
           "step : Int -> Int | coeffect Scale | effect Ask.",
@@ -726,8 +726,8 @@ main = do
   writeSource
     (tmpDir </> "native_hof_poly.fpr")
     ( unlines
-        [ "coeffect Scale : Int.",
-          "effect Ask { bump : Int -> Int }.",
+        [ "Scale = Coeffect Int.",
+          "Ask = Effect { bump : Int -> Int }.",
           "traverse : (a -> b | coeffect c | effect e) -> (xs : List a | measure xs) -> List b | coeffect c | effect e.",
           "traverse f xs = case xs of Nil -> Nil | x :: r -> f x :: traverse f r.",
           "step : Int -> Int | coeffect Scale | effect Ask.",
@@ -748,8 +748,8 @@ main = do
   writeSource
     (tmpDir </> "sol_hof_exit.sol")
     ( unlines
-        [ "coeffect Res : Int.",
-          "effect Check { inspect : Int -> Int }.",
+        [ "Res = Coeffect Int.",
+          "Check = Effect { inspect : Int -> Int }.",
           "Outcome = Type (Done (List Int) | Aborted Int).",
           "mkProv label val =",
           "  { acquire = fn _ -> (print \"acq:{label}\"; Ok val),",
@@ -796,8 +796,8 @@ main = do
   writeSource
     (tmpDir </> "native_hof_exit.fpr")
     ( unlines
-        [ "coeffect Res : Int.",
-          "effect Check { inspect : Int -> Int }.",
+        [ "Res = Coeffect Int.",
+          "Check = Effect { inspect : Int -> Int }.",
           "mkProv val =",
           "  { acquire = fn _ -> (print \"acq\"; Ok val),",
           "    release = fn v -> (print \"rel:{v}\"; Ok Unit) }.",
@@ -848,8 +848,8 @@ main = do
     (tmpDir </> "sol_std_effect.sol")
     ( unlines
         [ "E = use \"std/effect\".",
-          "coeffect Mul : Int.",
-          "effect Step { on : Int -> Int }.",
+          "Mul = Coeffect Int.",
+          "Step = Effect { on : Int -> Int }.",
           "scaled : Int -> Int | coeffect Mul | effect Step.",
           "scaled x = perform Step.on (x * get Mul).",
           "> r =",
@@ -890,8 +890,8 @@ main = do
     (tmpDir </> "native_std_effect.fpr")
     ( unlines
         [ "E = use \"std/effect\".",
-          "coeffect Mul : Int.",
-          "effect Step { on : Int -> Int }.",
+          "Mul = Coeffect Int.",
+          "Step = Effect { on : Int -> Int }.",
           "scaled : Int -> Int | coeffect Mul | effect Step.",
           "scaled x = perform Step.on (x * get Mul).",
           "sumList : (xs : List Int | measure xs) -> Int.",
@@ -920,10 +920,10 @@ main = do
   -- 33. Milestone 5 Slice 4: 3-way conformance across Native AOT, Sol VM (SOL_JIT=0), and Sol JIT (SOL_JIT=1)
   let sharedDefs =
         [ "E = use \"std/effect\".",
-          "coeffect Bias : Int.",
-          "coeffect Res : Int.",
-          "effect Acc { step : Int -> Int }.",
-          "effect Gate { check : Int -> Int }.",
+          "Bias = Coeffect Int.",
+          "Res = Coeffect Int.",
+          "Acc = Effect { step : Int -> Int }.",
+          "Gate = Effect { check : Int -> Int }.",
           "mkProv val =",
           "  { acquire = fn _ -> (print \"acq:{val}\"; Ok val),",
           "    release = fn v -> (print \"rel:{v}\"; Ok Unit) }.",
@@ -982,8 +982,8 @@ main = do
     (tmpDir </> "spec_eff.fpr")
     ( unlines
         [ "E = use \"std/effect\".",
-          "coeffect Bias : Int.",
-          "effect Acc { step : Int -> Int }.",
+          "Bias = Coeffect Int.",
+          "Acc = Effect { step : Int -> Int }.",
           "work : Int -> Int | coeffect Bias | effect Acc.",
           "work x = perform Acc.step (x + get Bias).",
           "main =",
@@ -1009,9 +1009,9 @@ main = do
   writeSource
     (tmpDir </> "sol_m6_inspect.sol")
     ( unlines
-        [ "coeffect Ws : String.",
-          "effect Build { run : Int -> Int }.",
-          "effect Warn { emit : String -> Unit }.",
+        [ "Ws = Coeffect String.",
+          "Build = Effect { run : Int -> Int }.",
+          "Warn = Effect { emit : String -> Unit }.",
           "mkWs _ = { acquire = fn _ -> Ok \"/tmp/ws\", release = fn _ -> Ok Unit }.",
           "step : Int -> Int | coeffect Ws | effect Build, Warn.",
           "step x =",
@@ -1078,10 +1078,10 @@ main = do
   writeSource
     (tmpDir </> "sol_m6_trace.sol")
     ( unlines
-        [ "coeffect ApiToken : String.",
-          "coeffect Ws : String.",
-          "effect Work { run : Int -> Int }.",
-          "effect Abort { stop : Int -> Unit }.",
+        [ "ApiToken = Coeffect String.",
+          "Ws = Coeffect String.",
+          "Work = Effect { run : Int -> Int }.",
+          "Abort = Effect { stop : Int -> Unit }.",
           "mkWs _ = { acquire = fn _ -> Ok \"/tmp/ws\", release = fn _ -> Ok Unit }.",
           "doWork : Int -> Int | coeffect ApiToken, Ws | effect Work.",
           "doWork x = _ = get ApiToken; _ = get Ws; perform Work.run x.",
@@ -1259,30 +1259,30 @@ main = do
   let checked src = checkEffects impureViewPrimitives <$> parseTops (unlines src)
   -- bug 1: an exit that would have to leave a lambda is refused
   r39a <- checked
-    [ "effect Abort { stop : String -> Unit }.",
+    [ "Abort = Effect { stop : String -> Unit }.",
       "main = r = handle Abort.stop s -> exit (0 - 1) in {",
       "  g = fn x -> (perform Abort.stop \"stop\"; x);",
       "  g 5 };",
       "  print \"r={r}\"." ]
   expectMsgs "exit inside a lambda is refused" (effectDiagnostics r39a) ["inside a lambda can exit through a handler of 'Abort'"]
   r39b <- checked
-    [ "effect Abort { stop : String -> Unit }.",
+    [ "Abort = Effect { stop : String -> Unit }.",
       "mk : Int -> (Int -> Int) | effect Abort.",
       "mk k = fn x -> (perform Abort.stop \"escaped\"; x + k).",
       "main = r = handle Abort.stop s -> exit (0 - 1) in { f = mk 1; f 5 }; print \"r={r}\"." ]
   expectMsgs "an escaping closure that performs an exiting effect is refused" (effectDiagnostics r39b) ["inside a lambda can exit through a handler of 'Abort'"]
   r39c <- checked
-    [ "effect Abort { stop : String -> Unit }.",
+    [ "Abort = Effect { stop : String -> Unit }.",
       "main = e = handle Abort.stop s -> exit (0 - 1) in { h = fn x -> handle Abort.stop t -> Unit in { (perform Abort.stop \"inner\"; x + 1) }; h 4 };",
       "  print \"e={e}\"." ]
   expect ("a lambda that handles the effect itself is accepted: " ++ show (map diagnosticBody (effectDiagnostics r39c))) (null (effectDiagnostics r39c))
   r39d <- checked
-    [ "effect Abort { stop : String -> Unit }.",
+    [ "Abort = Effect { stop : String -> Unit }.",
       "main = r = handle Abort.stop s -> Unit in { g = fn x -> (perform Abort.stop \"resume\"; x); g 5 }; print \"r={r}\"." ]
   expect ("a lambda under a resuming handler is accepted: " ++ show (map diagnosticBody (effectDiagnostics r39d))) (null (effectDiagnostics r39d))
   -- bug 2: a lambda's captured local is not a top-level function of the same name
   r39e <- checked
-    [ "effect Log { info : String -> Unit }.",
+    [ "Log = Effect { info : String -> Unit }.",
       "f : Int -> Int | effect Log.",
       "f x = (perform Log.info \"f\"; x).",
       "apply : (Int -> Int) -> Int -> Int.",
@@ -1311,27 +1311,27 @@ main = do
 
   -- 40. Review fixes, bugs 5, 7, 8, 9 and 12
   r40a <- checked
-    [ "coeffect Res : Int.",
+    [ "Res = Coeffect Int.",
       "prov = { acquire = fn _ -> Ok 42, release = fn v -> Ok Unit }.",
       "mk _ = with managed prov as Res in { fn x -> x + get Res }.",
       "main = print \"x\"." ]
   expectMsgs "a function reading a managed coeffect is not returned out of its with" (effectDiagnostics r40a) ["is released when its `with` ends"]
   r40b <- checked
-    [ "coeffect Res : Int.",
+    [ "Res = Coeffect Int.",
       "prov = { acquire = fn _ -> Ok 42, release = fn v -> Ok Unit }.",
       "mk _ = with managed prov as Res in { f = fn x -> x + get Res; f 1 + f 2 }.",
       "main = print \"x\"." ]
   expect ("a managed coeffect read inside its with is accepted: " ++ show (map diagnosticBody (effectDiagnostics r40b))) (null (effectDiagnostics r40b))
   r40c <- checked
-    [ "effect Log { info : String -> Unit }.",
-      "effect Abort { stop : String -> Unit }.",
+    [ "Log = Effect { info : String -> Unit }.",
+      "Abort = Effect { stop : String -> Unit }.",
       "step : Int -> Int | effect Log, Abort.",
       "step x = (perform Log.info \"s\"; x).",
       "main = r = handle Log.info m -> Unit | Abort.stop s -> exit (0 - 1) in { step 1 }; print \"{r}\"." ]
   expect ("only the effect whose arm exits is exiting: " ++ show (S.toList (effectExitingEffects r40c))) (effectExitingEffects r40c == S.fromList ["Abort"])
   r40d <- checked [ "main = stage \"A\" { print \"a\" }; stage \"B\" { print \"b\" }." ]
   expectMsgs "two stages in one statement are refused" (effectDiagnostics r40d) ["one statement holds 2 stages"]
-  r40e <- checked [ "Tok 1 = Type (Tok Int).", "coeffect Key : Tok.", "main = print \"x\"." ]
+  r40e <- checked [ "Tok 1 = Type (Tok Int).", "Key = Coeffect Tok.", "main = print \"x\"." ]
   expectMsgs "a linear coeffect is refused" (effectDiagnostics r40e) ["has the linear type 'Tok'"]
   r40f <- checked [ "Key = Type (Key | Other).", "get k = case k of Key -> 1 | Other -> 2.", "main = print \"{get Key}\"." ]
   expect ("a user function named get is called when its argument is not a coeffect: " ++ show (map diagnosticBody (effectDiagnostics r40f))) (null (effectDiagnostics r40f))
@@ -1364,13 +1364,13 @@ main = do
   r42d <- checkedTrusting ["par"] (parSrc ++ ["main = print \"{par (fn x -> myself x) 1}\"."])
   expectMsgs "a trusted-pure function still refuses an impure callback" (effectDiagnostics r42d) ["requires a pure callback: it reaches the impure primitive 'myself'"]
   r42e <- checked
-    [ "effect Log { info : String -> Unit }.",
+    [ "Log = Effect { info : String -> Unit }.",
       "step : Int -> Int | effect Log.",
       "step x = (_ = print \"raw\"; perform Log.info \"s\"; x).",
       "main = handle Log.info m -> Unit in { print \"{step 1}\" }." ]
   expectMsgs "a contract without IO refuses raw I/O" (effectDiagnostics r42e) ["missing effect 'IO': it reaches the impure primitive 'print'"]
   r42f <- checked
-    [ "effect Log { info : String -> Unit }.",
+    [ "Log = Effect { info : String -> Unit }.",
       "step : Int -> Int | effect Log, IO.",
       "step x = (_ = print \"raw\"; perform Log.info \"s\"; x).",
       "outer : Int -> Int | effect Log.",
@@ -1378,7 +1378,7 @@ main = do
       "main = handle Log.info m -> Unit in { print \"{step 1}\" }." ]
   expectMsgs "IO is checked through callees that declare it" (effectDiagnostics r42f) ["missing effect 'IO': it calls 'step', which declares IO"]
   r42g <- checked
-    [ "effect Log { info : String -> Unit }.",
+    [ "Log = Effect { info : String -> Unit }.",
       "step : Int -> Int | effect Log, IO.",
       "step x = (_ = print \"raw\"; perform Log.info \"s\"; x).",
       "helper x = (_ = print \"h\"; x).",
@@ -1387,12 +1387,12 @@ main = do
       "main = handle Log.info m -> Unit in { print \"{step 1} {cfg 2}\" }." ]
   expect ("a contract listing IO may do I/O, also through helpers: " ++ show (map diagnosticBody (effectDiagnostics r42g))) (null (effectDiagnostics r42g))
   r42h <- checked
-    [ "coeffect Dir : String.",
+    [ "Dir = Coeffect String.",
       "save : String -> Unit | coeffect Dir.",
       "save s = List.map (fn x -> print x) [get Dir, s].",
       "main = with \"/tmp\" as Dir in { save \"x\" }." ]
   expectMsgs "IO through a callback is found" (effectDiagnostics r42h) ["missing effect 'IO': it reaches the impure primitive 'print'"]
-  r42i <- checked [ "effect IO { go : Unit -> Unit }.", "main = print \"x\"." ]
+  r42i <- checked [ "IO = Effect { go : Unit -> Unit }.", "main = print \"x\"." ]
   expectMsgs "IO cannot be declared" (effectDiagnostics r42i) ["'IO' is the built-in effect of raw I/O"]
   r42j <- checked [ "f : Int -> Int | effect IO.", "f x = (perform IO.go Unit; x).", "main = print \"{f 1}\"." ]
   expectMsgs "IO cannot be performed" (effectDiagnostics r42j) ["'IO' has no operations"]
@@ -1415,8 +1415,8 @@ main = do
   -- 43. Scripts amendment A (inferred contracts) and B (transparent list
   --     traversals), and functions that handle their callback's effect
   let logSrc =
-        [ "effect Log { info : String -> Unit }.",
-          "coeffect OutDir : String.",
+        [ "Log = Effect { info : String -> Unit }.",
+          "OutDir = Coeffect String.",
           "line name = (_ = perform Log.info \"build {name}\"; \"{get OutDir}/{name}.o\").",
           "build name = line name.",
           "buildAll names = List.map build names.",
@@ -1435,12 +1435,12 @@ main = do
   expectMsgs "a library export needs a declared contract" d43c ["'build' is in a library module and needs a declared contract: it requires coeffect OutDir, effect Log"]
   expect "a script helper does not" (length d43c == 1)
   r43d <- checked
-    [ "effect Stop { stop : Int -> Int }.",
+    [ "Stop = Effect { stop : Int -> Int }.",
       "upTo xs = handle Stop.stop v -> exit [v] in { List.map (fn x -> if x > 2 then perform Stop.stop x else x) xs }.",
       "main = print \"{upTo [1, 2, 3]}\"." ]
   expectMsgs "a callback whose handler exits cannot go to List.map" (effectDiagnostics r43d) ["cannot pass a callback that may exit"]
   r43e <- checked
-    [ "effect Log { info : String -> Unit }.",
+    [ "Log = Effect { info : String -> Unit }.",
       "pureEach : (a -> b | pure) -> List a -> List b .",
       "pureEach f xs = List.map f xs.",
       "main = r = handle Log.info m -> Unit in { pureEach (fn x -> (perform Log.info \"x\"; x)) [1] }; print \"{r}\"." ]
@@ -1472,8 +1472,8 @@ main = do
   -- committed value later must not import the producer's capabilities.
   let blockFile = tmpDir </> "block_report.sol"
   writeSource blockFile $ unlines
-    [ "coeffect Bias : Int."
-    , "effect Ask { bump : Int -> Int }."
+    [ "Bias = Coeffect Int."
+    , "Ask = Effect { bump : Int -> Int }."
     , "step n = perform Ask.bump (n + get Bias)."
     , "answer = > with 10 as Bias in handle Ask.bump n -> n + 1 in { step 2 }."
     , ">! print answer."
@@ -1485,15 +1485,15 @@ main = do
       , "  statement 1 (`>`)  coeffects: Bias  effects: Ask"
       , "  statement 2 (`>!`)  coeffects: none  effects: none"
       ])
-  writeSource blockFile "coeffect Bias : Int.\nf n = n + get Bias.\n> f 1.\n"
+  writeSource blockFile "Bias = Coeffect Int.\nf n = n + get Bias.\n> f 1.\n"
   (missingCode, missingOut, _) <- readProcessWithExitCode "./fpr" ["sol", "--requirements", blockFile] ""
   expect "missing block requirement remains visible on check failure"
     (missingCode /= ExitSuccess && "needs from outside: coeffects Bias" `isInfixOf` missingOut)
   -- A function that handles its callback's effects (the onHost pattern)
   -- discharges them in the block report as an inline `handle` does.
   writeSource blockFile $ unlines
-    [ "coeffect Bias : Int."
-    , "effect Ask { bump : Int -> Int }."
+    [ "Bias = Coeffect Int."
+    , "Ask = Effect { bump : Int -> Int }."
     , "step n = perform Ask.bump (n + get Bias)."
     , "onAsk : (Unit -> a | effect Ask) -> a ."
     , "onAsk k = handle Ask.bump n -> n + 1 in { k Unit }."
@@ -1532,12 +1532,19 @@ main = do
   mapM_ (\(what, src) -> expect ("`" ++ what ++ "` needs the feature") (refusedWith [] src ("`" ++ what ++ "` " ++ needsFeature)))
     [ ("coeffect", "coeffect Bias : Int.\nmain = print 1.\n"),
       ("effect", "effect Log { info : String -> Unit }.\nmain = print 1.\n"),
+      ("Coeffect", "Bias = Coeffect Int.\nmain = print 1.\n"),
+      ("Effect", "Log = Effect { info : String -> Unit }.\nmain = print 1.\n"),
       ("with", "main = print (with 3 as Bias in { 1 }).\n"),
       ("handle", "main = print (handle Log.info s -> 1 in { 2 }).\n"),
       ("| coeffect", "f : Int -> Int | coeffect Bias .\nf n = n.\nmain = print 1.\n"),
       ("| effect", "f : Int -> Int | effect Log .\nf n = n.\nmain = print 1.\n") ]
   expect "`| pure`, `| trusted pure` and `| effect IO` are not gated"
     (parses [] "f : Int -> Int | pure .\nf n = n.\ng : Int -> Unit | effect IO .\ng n = print n.\nh : Int -> Int | trusted pure .\nh n = n.\nmain = g (f 1).\n")
+  -- the `Name = Former` declarations and the keyword ones are the same
+  -- declarations (docs/2026-12-04-EFFECT-DECLARATION-SYNTAX.md)
+  oldForm <- parseTops "coeffect Bias : List Int.\neffect Log { info : String -> Unit, level : Int }.\n"
+  newForm <- parseTops "Bias = Coeffect List Int.\nLog = Effect { info : String -> Unit, level : Int }.\n"
+  expect "both declaration forms parse to the same declarations" (hashAST oldForm == hashAST newForm)
   -- a project default serves a file with no line; the file's own line wins
   let gatedSrc = "coeffect Bias : Int.\nf n = n + get Bias.\nmain = print (with 3 as Bias in { f 1 }).\n"
   expect "a default turns the feature on for a file that says nothing" (parses ["effects"] gatedSrc)

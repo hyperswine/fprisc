@@ -18,7 +18,7 @@ BoardConfig = {
   diagnostic : List String
 }.
 
-coeffect BuildEnv : BoardConfig.
+BuildEnv = Coeffect BoardConfig.
 
 switch key yes = case B.setting key "0" of
   "0" -> [] | "1" -> yes | _ -> error "{key} must be 0 or 1".

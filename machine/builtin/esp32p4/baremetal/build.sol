@@ -18,7 +18,7 @@ unsafe program.
 C = use "check".
 
 # Every command of the build. The handler decides what running means.
-effect Cmd { run : String -> List String -> Unit }.
+Cmd = Effect { run : String -> List String -> Unit }.
 
 # an absolute path with "." and ".." resolved lexically, as `cd DIR && pwd` spells it
 logical path = parts = Str.split 47 (C.absolute path);
@@ -45,7 +45,7 @@ showCommand dir argv = print "({dir}) {Str.join " " argv}".
 Config = { root : String, here : String, build : String, cc : String, mode : String, heapStats : List String }.
 # the settings of this build, provided once by `build`; `compile` and `build`
 # need no contract: theirs (Conf and Cmd) is inferred and met by `entry`
-coeffect Conf : Config.
+Conf = Coeffect Config.
 
 compile source object extra = c = get Conf; perform Cmd.run c.build (List.concat [
   [c.cc, "-march=rv32imc_zicsr", "-mabi=ilp32", "-Os", "-ffreestanding",
