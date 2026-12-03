@@ -33,7 +33,7 @@ preparePrefix prefix =
     else if Ops.testPath "-e" target then error "refusing to replace unmanaged {target}" else Unit);
   versions.
 
-runBundleBuild : String -> List String -> Unit | coeffect InstallEnv, Ops.Workspace | effect Ops.Process.
+runBundleBuild : String -> List String -> Unit | coeffect InstallEnv, Ops.Workspace | effect Ops.Process, IO.
 runBundleBuild exe launcher =
   cfg = get InstallEnv;
   work = get Ops.Workspace;
@@ -45,7 +45,7 @@ runBundleBuild exe launcher =
   | Ok (ProcessResult code _ err) -> error "bundle build exited {code}: {err}"
   | Err why -> error "{why}".
 
-install : Unit -> Unit | coeffect InstallEnv | effect Ops.Process.
+install : Unit -> Unit | coeffect InstallEnv | effect Ops.Process, IO.
 install Unit =
   cfg = get InstallEnv;
   _ = (if and (cfg.prefix == "") (cfg.output == "") then error usage else Unit);

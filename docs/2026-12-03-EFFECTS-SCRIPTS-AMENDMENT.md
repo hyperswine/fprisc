@@ -203,3 +203,94 @@ about them changes code that does not opt in.
   `List.map` again, and its `--requirements` shows
   `build | effect Cmd (inferred)` (no `IO`).
 - The check's two fixture handlers became one `onFixture`.
+
+## 9. Inspecting Sol execution blocks (3 December)
+
+Run `./fpr sol --requirements script.sol` to see the named coeffects and effects
+for each execution block in source order. Each `>` starts a transaction, and
+`>!` runs an immediate statement. A result binding such as `answer = > expr.`
+has its own entry. Later uses of `answer` read its committed value. A script
+whose entry point is an implicit `main` gets a single entry.
+
+The summary follows helper calls and includes names supplied by `with` or
+handled by `handle`. A name still needed at the block boundary appears under
+`needs from outside`. The report considers possible branches and displays
+named contracts only. For example, direct `print` can appear in a block with
+no named effects. Inspection reads the script without executing its statements.
+
+## 10. Bundle tool port results (3 December)
+
+The bundle hash verifier and bundle identity generator now share the
+`Ops.Workspace` coeffect and the existing read/process handlers. The verifier
+declares one domain operation, `FileDigest.sha256`. Its live handler streams
+exact bytes, while a test can supply digests without creating files. The test
+drives the direct-read failure into the realpath fallback, verifies the exact
+process request, and then runs the same helper under a policy that exits before
+launching that process. The generator's test gives it a virtual output root,
+supplies inventory text, checks the sort/deduplication requests, and inspects
+manifest writes in memory. The command-line entry points retain their live
+handlers and output format.
+
+On a live fixture containing a duplicate entry, a symlink and a space in a
+filename, both tools reproduced the original hashes, printed bundle identity
+and two manifests byte for byte. A corrupted hash reference still failed.
+The two fixture checks ran under both the interpreter and JIT. Reproduce them
+with the Sol checks named `bundle-hash-effects` and `bundle-identity-effects`.
+
+The most useful separation was between a workflow and its failure policy:
+the caller could refuse a fallback without adding a branch to the verifier.
+The main ergonomic cost was handler completeness. A fixture interested only
+in reading text still needed an arm for `FileRead.exists`, and one inspecting
+writes needed an arm for `FileWrite.remove`. The block summaries cover the
+named operations; the CLI's direct printing is outside them.
+
+During fixture development, a separate minimal script importing
+`std/jsondoc` with just `> Unit.` exhausted a 350 MiB compiler heap under
+`sol --requirements` locally. That also occurred without the bundle code.
+The final write fixture inspects the emitted text directly. The compiler
+cost of the JSON import remains undiagnosed.
+
+## 11. Two implementations reconciled (3 December, evening)
+
+A and B had also been implemented in the main checkout, in two commits that
+were never pushed (`02a3fbb1`, `9b181563`). Their B made `std/list` and the
+prelude `List` effect-polymorphic, which the profile gate rules out. The
+design in §8 was kept.
+
+Brought over from that work, onto §8:
+
+- Patterns Slice 2 (payload-free enums).
+- The `sol/lib/ops.sol` helpers and about a dozen operational scripts ported
+  to effects, including `board-host.sol`.
+- `--requirements` and `--effects` reports limited to what the script itself
+  uses.
+- The per-block requirements report (§9).
+- The bundle tool ports with their two fixture checks (§10).
+- A fix for repeated walks in the callback-purity check (the `seen` set is
+  now passed on).
+- `List.each` in Sol's prelude `List` (with no effect signatures, which are
+  not needed under §8).
+- The script edits the two commits had made: contracts dropped where they
+  are inferred, `List.*` where they had used `std/effect`.
+
+Not kept: their changes to `compiler/Effects.hs` for A and B, the
+effect-polymorphic signatures in `core/prelude.fpr`, `std/list.fpr` and Sol's
+prelude, and the `std/effect` header that called its traversals
+transitional.
+
+Three adjustments were needed so the ported scripts pass the rules already on
+main:
+
+- Eleven declared contracts that do raw I/O now list `IO` (the Q3 decision).
+- `sol-bundle-hashes.sol` verifies digests with `Effect.traverse`, because its
+  fixture's fallback policy exits.
+- Six scripts had put several `stage`s in one statement or definition:
+  `esp-idf/build.sol`, `tangnano20k/build.sol`, `build-softfloat.sol`,
+  `linux-archive.sol`, `sol-bundle-build.sol` and `sol-bundle-stage.sol`. The
+  stage rule refuses that (review bug 8): the stages share one transaction, so
+  a later failure would undo an earlier stage. Their `stage` wrappers were
+  removed, which is how these scripts ran before the ports.
+
+Still to do: give each of those stages its own `>` statement, passing values
+between statements with result bindings, so `--resume` gets real boundaries.
+That needs the toolchains these scripts drive.

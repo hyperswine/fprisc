@@ -48,6 +48,7 @@ module Effects
     lowerEffects,
     lowerEffectsTraced,
     formatRequirementsReport,
+    formatBlockRequirements,
     formatEffectsReport,
     formatPlanReport,
     effectContracts,
@@ -672,18 +673,21 @@ checkEffectsIn impurePrims env tops0 =
         -- primitive, performs or requires something, or is an expression
         -- the checker cannot follow. Nothing when it is pure.
         argImpurity :: ArgSummary -> Maybe String
-        argImpurity = \case
+        argImpurity = argImpuritySeen S.empty
+
+        argImpuritySeen :: S.Set Name -> ArgSummary -> Maybe String
+        argImpuritySeen seen = \case
           ArgOther -> Just "the checker cannot show that it is pure (pass a named function or a lambda)"
           ArgLocal v
             | S.member v pureLocals -> Nothing
             | otherwise -> Just ("the checker cannot show that the local '" ++ v ++ "' is pure (declare that parameter `(a -> b | pure)`, or pass a named function or a lambda)")
-          ArgVar target -> refImpurity S.empty target
-          ArgLam lamSites -> sitesImpurity S.empty lamSites
+          ArgVar target -> refImpurity seen target
+          ArgLam lamSites -> sitesImpurity seen lamSites
 
-        nestedImpurity = \case
+        nestedImpurity seen = \case
           ArgLocal _ -> Nothing
           ArgOther -> Nothing
-          a -> argImpurity a
+          a -> argImpuritySeen seen a
 
         refImpurity :: S.Set Name -> Name -> Maybe String
         refImpurity seen target
@@ -710,16 +714,19 @@ checkEffectsIn impurePrims env tops0 =
               SiteCall _ _ t args ->
                 case refImpurity seen t of
                   Just why -> Just why
-                  Nothing -> maybe (go rest) Just (listToMaybe' [why | (_, a) <- args, Just why <- [nestedImpurity a]])
+                  Nothing -> maybe (go rest) Just (listToMaybe' [why | (_, a) <- args, Just why <- [nestedImpurity seen a]])
               _ -> go rest
             listToMaybe' xs = case xs of [] -> Nothing; x : _ -> Just x
 
         argObligations :: ArgSummary -> (S.Set Name, S.Set Name)
-        argObligations = \case
+        argObligations = argObligationsSeen S.empty
+
+        argObligationsSeen :: S.Set Name -> ArgSummary -> (S.Set Name, S.Set Name)
+        argObligationsSeen seen = \case
           ArgOther -> (S.empty, S.empty)
           ArgLocal _ -> (S.empty, S.empty)
-          ArgVar target -> refObligations S.empty target
-          ArgLam lamSites -> sitesObligations S.empty lamSites
+          ArgVar target -> refObligations seen target
+          ArgLam lamSites -> sitesObligations seen lamSites
 
         refObligations :: S.Set Name -> Name -> (S.Set Name, S.Set Name)
         refObligations seen target
@@ -743,7 +750,7 @@ checkEffectsIn impurePrims env tops0 =
                     foldArg (cA, eA) (i, aSum)
                       | S.notMember i cbPos = (cA, eA)
                       | otherwise =
-                          let (rC, rE) = argObligations aSum
+                          let (rC, rE) = argObligationsSeen seen aSum
                               pC' = if S.null (M.findWithDefault S.empty i (hofParamCoeffectVars hof)) then S.empty else rC `S.difference` pC
                               pE' = if S.null (M.findWithDefault S.empty i (hofParamEffectVars hof)) then S.empty else rE `S.difference` hE
                            in (cA `S.union` pC', eA `S.union` pE')
@@ -2090,6 +2097,42 @@ scriptReportScope res tops = (usedCoeffs, usedEffs, userFns)
         ]
     usedCoeffs = S.unions [declCoeffs, siteCoeffs, sigCoeffs]
     usedEffs = S.unions [declEffs, siteEffs, sigEffs]
+
+-- Sol supplies its numbered execution entries. Follow helper bodies as well
+-- as contracts so that operations discharged inside a helper remain visible.
+formatBlockRequirements :: EffectResult -> [STop] -> [(String, SExpr)] -> String
+formatBlockRequirements _ _ [] = ""
+formatBlockRequirements res tops entries = unlines ("Named requirements by execution block:" : map render entries)
+  where
+    bodies = M.fromListWith (++) [(n, clauseSites ps gs e) | TBind n ps gs e <- tops]
+    names xs = if S.null xs then "none" else intercalate ", " (map displayName (S.toAscList xs))
+    render (label, body) =
+      let sites = exprSites False S.empty S.empty S.empty body
+          (cs, es, openC, openE) = walk S.empty mempty [(S.empty, S.empty, site) | site <- sites]
+          external = ["coeffects " ++ names openC | not (S.null openC)]
+                  ++ ["effects " ++ names openE | not (S.null openE)]
+       in "  " ++ label ++ "  coeffects: " ++ names cs ++ "  effects: " ++ names es
+            ++ (if null external then "" else "  needs from outside: " ++ intercalate "; " external)
+    walk _ acc [] = acc
+    walk seen acc ((pc, he, site):rest) =
+      let add cs es supplied handled = acc <> (cs, es, cs S.\\ supplied, es S.\\ handled)
+          next extra = walk seen extra rest
+       in case site of
+            SiteGet local c -> next (add (S.singleton c) S.empty (pc <> local) he)
+            SitePerform _ _ local e _ _ -> next (add S.empty (S.singleton e) pc (he <> local))
+            SiteWith c -> next (acc <> (S.singleton c, mempty, mempty, mempty))
+            SiteHandle arms -> next (acc <> (mempty, S.fromList [e | (e,_,_) <- arms], mempty, mempty))
+            SiteRef localC localE fn ->
+              let supplied = pc <> localC
+                  handled = he <> localE
+                  key = (fn, supplied, handled)
+                  acc' = case M.lookup fn (effectContractsMap res) of
+                    Just c -> add (ecCoeffects c) (ecEffects c) supplied handled
+                    Nothing -> acc
+               in if S.member key seen then next acc' else
+                    walk (S.insert key seen) acc'
+                      ([(supplied, handled, s) | s <- M.findWithDefault [] fn bodies] ++ rest)
+            _ -> next acc
 
 formatRequirementsReport :: FilePath -> EffectResult -> [STop] -> String
 formatRequirementsReport path res tops =

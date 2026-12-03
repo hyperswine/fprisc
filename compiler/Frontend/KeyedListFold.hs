@@ -649,6 +649,7 @@ effectFree prog bound0 e0 = go S.empty bound0 e0
       STup es -> all (go seen bound) es
       SList es -> all (go seen bound) es
       SApp _ _ -> let (h, args) = spineP e in all (go seen bound) args && headOk seen bound h
+      _ -> False
     headOk seen bound h = case unmark h of
       SVar f
         | S.member f bound -> False

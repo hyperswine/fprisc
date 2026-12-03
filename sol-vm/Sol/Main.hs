@@ -44,7 +44,7 @@ import Infer.Session (CheckedDefinitions)
 import Mono (specializeFunctions)
 import Numeric (showHex)
 import Compiler.Compile.Support (impureViewPrimitives)
-import Effects (EffectEnv (..), EffectResult, checkEffectsIn, effectDiagnostics, formatEffectsReport, formatPlanReport, formatRequirementsReport, lowerEffectsTraced)
+import Effects (EffectEnv (..), EffectResult, checkEffectsIn, effectDiagnostics, formatBlockRequirements, formatEffectsReport, formatPlanReport, formatRequirementsReport, lowerEffectsTraced)
 import Precond (applyPreconds, expandRefined, preInts, preTable, refinedErrors, refinedTable, refusals, validatePre, validatePreUses)
 import Safety (checkSafety, safetyDiagnostics, safetySuggestions, trustedLibraryChecker)
 import Sol.Bytecode
@@ -144,7 +144,18 @@ runFileWith report editor as = do
     Right options -> pure options
     Left why -> diagnostic why >> exitFailure >> pure (ModeRun, Nothing, False, GuardedRetry, "", [])
   case mode of
-    ModeRequirements -> runEffectInspection report path (\p r _ userTs -> formatRequirementsReport p r userTs)
+    ModeRequirements -> runEffectInspection report path $ \p r allTs userTs ->
+      let (numbered, runs) = numberEvals userTs
+          entries = [(statementLabel n, e) | TBind n [] [] e <- numbered, n `elem` runs]
+          -- A later statement reads a committed result slot. Its producer
+          -- executed in its own statement and must not be visited again.
+          helpers = [t | t <- allTs, not (resultBinding t)]
+          resultBinding (TBind _ [] [] e) = case resultBody e of
+            Just _ -> True
+            Nothing -> False
+          resultBinding _ = False
+          fallback = [("main", SVar "main") | null runs, TBind "main" [] [] _ <- userTs]
+       in formatRequirementsReport p r userTs ++ formatBlockRequirements r helpers (entries ++ take 1 fallback)
     ModeEffects -> runEffectInspection report path (\p r _ userTs -> formatEffectsReport p r userTs)
     ModePlan -> runEffectInspection report path (\p r allTs _ -> formatPlanReport p immediateMarker r allTs)
     _ -> pure ()
@@ -365,7 +376,7 @@ solHelp :: String
 solHelp = unlines
   [ solUsage
   , "       sol --help | --version | state | recover"
-  , "--requirements: inspect declared coeffects, effects, and static contracts without running."
+  , "--requirements: inspect named coeffects and effects for each execution block without running."
   , "--effects: inspect declared effects, handler coverage, and effectful contracts without running."
   , "--plan: inspect stages, transaction boundaries, providers, handlers, and performs without running."
   , "--check: run full static checking (effects, preconditions, types, safety, linearity) without running."

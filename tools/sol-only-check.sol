@@ -1,6 +1,5 @@
 # Reject repository-owned Python/shell files, including extensionless launchers.
 Ops = use "../sol/lib/ops".
-E = use "std/effect".
 
 gitQuery : List String -> String | effect Ops.Process.
 gitQuery argv =
@@ -26,12 +25,12 @@ isLegacyScript path =
     | Err _ -> "";
     not (measured path) and Str.startsWith "#!" first and List.any (fn word -> Str.contains word first) ["/sh","bash","python"].
 
-checkPolicy : Unit -> Unit | effect Ops.Process, Ops.FileRead.
+checkPolicy : Unit -> Unit | effect Ops.Process, Ops.FileRead, IO.
 checkPolicy Unit =
   trackedRaw = Str.lines (gitQuery ["git","ls-files","--cached","--others","--exclude-standard","--","*.py","*.sh"]);
-  tracked = E.filter (fn p -> p != "" and perform Ops.FileRead.exists p) trackedRaw;
+  tracked = List.filter (fn p -> p != "" and perform Ops.FileRead.exists p) trackedRaw;
   candidates = List.filter (fn p -> p != "") (Str.lines (gitQuery ["git","grep","--untracked","-I","-l","-E","^#!.*(bash|/sh|python)","--"]));
-  bad = List.append (List.filter legacy tracked) (E.filter isLegacyScript candidates);
+  bad = List.append (List.filter legacy tracked) (List.filter isLegacyScript candidates);
   if bad == [] then print "Sol-only script policy: passed" else error "retired script files: {bad}".
 
 >! stage "Policy Check" {

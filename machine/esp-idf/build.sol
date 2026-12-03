@@ -1,6 +1,5 @@
 # Run from the FP-RISC checkout with the ESP-IDF vendor environment configured.
 B = use "../../sol/lib/build".
-E = use "std/effect".
 Ops = use "../../sol/lib/ops".
 
 EspConfig = { root : String, prog : String, out : String, gen : String }.
@@ -27,20 +26,20 @@ compile _ =
   ProcessResult code _ _ = unwrap (perform Ops.Process.run (ProcessSpec argv "" [("LC_ALL","C.UTF-8")] "" 0));
   if code == 0 then Unit else compileFailure cfg.out code.
 
-cleanGen : Unit -> Unit | coeffect BuildEnv | effect Ops.Process.
+cleanGen : Unit -> Unit | coeffect BuildEnv | effect Ops.Process, IO.
 cleanGen _ =
   cfg = get BuildEnv;
   _ = Ops.runCommand ["mkdir","-p",cfg.gen];
   stale = List.filter (Str.endsWith ".s") (ls cfg.gen);
-  E.each (fn name -> Ops.runCommand ["rm","-f","{cfg.gen}/{name}"]) stale.
+  List.each (fn name -> Ops.runCommand ["rm","-f","{cfg.gen}/{name}"]) stale.
 
-copyUnits : Unit -> Unit | coeffect BuildEnv | effect Ops.Process.
+copyUnits : Unit -> Unit | coeffect BuildEnv | effect Ops.Process, IO.
 copyUnits _ =
   cfg = get BuildEnv;
   units = List.filter (fn path -> path != "") (Str.lines (readPath "{cfg.gen}/prog.s.units"));
-  E.each (fn path -> Ops.runCommand ["cp",path,cfg.gen]) units.
+  List.each (fn path -> Ops.runCommand ["cp",path,cfg.gen]) units.
 
-buildIdf : String -> Unit | coeffect BuildEnv | effect Ops.Process.
+buildIdf : String -> Unit | coeffect BuildEnv | effect Ops.Process, IO.
 buildIdf version =
   cfg = get BuildEnv;
   Ops.runCommandEnv [("FPR_GEN_DIR",cfg.gen),("ESP_IDF_VERSION",version)]
@@ -54,19 +53,19 @@ build prog out =
   cfg = { root = root, prog = prog, out = out, gen = "{out}/gen" };
   with cfg as BuildEnv in {
     _ = handle Ops.Process.run spec -> Ops.liveProcess spec in {
-      _ = stage "Clean Generated Units" { cleanGen Unit };
+      _ = ( cleanGen Unit );
       Unit
     };
     _ = handle Ops.Process.run spec -> Ops.streamProcess spec in
-      stage "Compile Program" { compile Unit };
+      ( compile Unit );
     version = handle Ops.Process.run spec -> Ops.liveProcess spec in {
-      _ = stage "Copy Units" { copyUnits Unit };
+      _ = ( copyUnits Unit );
       case unwrap (Env.get "ESP_IDF_VERSION") of
         EnvText value -> if value != "" then value else idfVersion (B.setting "IDF_PATH" "")
       | EnvMissing -> idfVersion (B.setting "IDF_PATH" "")
     };
     handle Ops.Process.run spec -> Ops.streamProcess spec in
-      stage "Build ESP-IDF" { buildIdf version }
+      ( buildIdf version )
   }.
 
 >! case args Unit of [prog,out] -> build prog out | _ -> error "expected absolute program and build directory".

@@ -448,6 +448,7 @@ prelude =
       "  find = fn p xs -> case filter p xs of Nil -> [] | x :: rest -> [x],",
       "  any = fn p xs -> case filter p xs of Nil -> False | _ -> True,",
       "  all = fn p xs -> case filter (fn x -> case p x of True -> False | False -> True) xs of Nil -> True | _ -> False,",
+      "  each = fn f xs -> case xs of Nil -> Unit | x :: r -> (_ = f x; List.each f r),",
       "  len = fn xs -> foldl (fn n x -> n + 1) 0 xs,",
       "  take = fn n xs -> case n <= 0 of True -> [] | False -> (case xs of Nil -> [] | x :: r -> x :: List.take (n - 1) r),",
       "  drop = fn n xs -> case n <= 0 of True -> xs | False -> (case xs of Nil -> [] | x :: r -> List.drop (n - 1) r),",

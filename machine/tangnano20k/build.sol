@@ -42,7 +42,7 @@ compileBase Unit =
   _ = Ops.runCommand ["rm","-f","{cfg.out}/build-manifest.json"];
   Ops.runCommandEnv [("FPR_NO_F64_INLINE","1")] ["./fprc","--system=bare-metal","--profile=base","--target=rv{cfg.width}","--prelude=core/prelude.fpr",cfg.prog,"{cfg.out}/base.s"].
 
-linkBase : Unit -> Unit | coeffect BuildEnv | effect Ops.Process.
+linkBase : Unit -> Unit | coeffect BuildEnv | effect Ops.Process, IO.
 linkBase Unit =
   cfg = get BuildEnv;
   assembly = "{cfg.out}/base.s";
@@ -57,7 +57,7 @@ linkBase Unit =
      "-Wl,--gc-sections","-Wl,--no-warn-rwx-segments","-I","runtime","-I","machine/builtin","-T","machine/tangnano20k/link.ld"],
     sources,["-I{cfg.soft}/source/include","machine/tangnano20k/softfloat.c",assembly],units,[archive],support,["-o",elf]]).
 
-packageBase : Unit -> Unit | coeffect BuildEnv | effect Ops.Process.
+packageBase : Unit -> Unit | coeffect BuildEnv | effect Ops.Process, IO.
 packageBase Unit =
   cfg = get BuildEnv;
   elf = "{cfg.out}/base.elf";
@@ -81,8 +81,8 @@ packageBase Unit =
   cfg = { width = width, abi = abi, prog = prog, out = out, clock = clock, rvc = rvc, isa = isa, soft = soft, uart = uart, diagnostic = diagnostic };
   with cfg as BuildEnv in {
     handle Ops.Process.run spec -> Ops.streamProcess spec in {
-      _ = stage "Compile" { compileBase Unit };
-      _ = stage "Link" { linkBase Unit };
-      stage "Package" { packageBase Unit }
+      _ = ( compileBase Unit );
+      _ = ( linkBase Unit );
+      ( packageBase Unit )
     }
   }.

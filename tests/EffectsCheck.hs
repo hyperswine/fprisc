@@ -1432,5 +1432,27 @@ main = do
   expect ("native handling functions run: " ++ show out43r ++ err43r)
     (ec43r == ExitSuccess && lines out43r == ["log: build a", "log: build b", "[/out/a.o, /out/b.o] /q/c.o"])
 
+  -- 44. Numbered Sol execution blocks include result bindings. Reading the
+  -- committed value later must not import the producer's capabilities.
+  let blockFile = tmpDir </> "block_report.sol"
+  writeFile blockFile $ unlines
+    [ "coeffect Bias : Int."
+    , "effect Ask { bump : Int -> Int }."
+    , "step n = perform Ask.bump (n + get Bias)."
+    , "answer = > with 10 as Bias in handle Ask.bump n -> n + 1 in { step 2 }."
+    , ">! print answer."
+    ]
+  (blockCode, blockOut, _) <- readProcessWithExitCode "./fpr" ["sol", "--requirements", blockFile] ""
+  expect "Sol reports named dependencies per execution block"
+    (blockCode == ExitSuccess && dropWhile (/= "Named requirements by execution block:") (lines blockOut) ==
+      [ "Named requirements by execution block:"
+      , "  statement 1 (`>`)  coeffects: Bias  effects: Ask"
+      , "  statement 2 (`>!`)  coeffects: none  effects: none"
+      ])
+  writeFile blockFile "coeffect Bias : Int.\nf n = n + get Bias.\n> f 1.\n"
+  (missingCode, missingOut, _) <- readProcessWithExitCode "./fpr" ["sol", "--requirements", blockFile] ""
+  expect "missing block requirement remains visible on check failure"
+    (missingCode /= ExitSuccess && "needs from outside: coeffects Bias" `isInfixOf` missingOut)
+
   removeDirectoryRecursive tmpDir
-  putStrLn "EffectsCheck: all 43 test groups passed!"
+  putStrLn "EffectsCheck: all 44 test groups passed!"

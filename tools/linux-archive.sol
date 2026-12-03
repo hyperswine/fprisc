@@ -81,7 +81,7 @@ smokeTestArchive Unit =
   _ = Ops.runCommand ["docker","run","--rm","--platform",cfg.platform,"-v","{cfg.out}:/out:ro","debian:bookworm-slim","sh","-c",smokeSteps archive];
   perform Ops.Warning.report "passed ({cfg.out})".
 
-resolveConfig : List String -> ArchiveConfig | effect Ops.Process.
+resolveConfig : List String -> ArchiveConfig | effect Ops.Process, IO.
 resolveConfig argv =
   parsed = unwrap (CLI.parse (List.map (fn n -> CLI.Option n "" CLI.One) ["platform","rev","out","cache","version"]) argv);
   platform = CLI.valueOr "linux/amd64" "platform" parsed;
@@ -103,8 +103,8 @@ resolveConfig argv =
         Ops.Process.run spec -> Ops.streamProcess spec
       | Ops.Warning.report msg -> print "linux-archive: {msg}"
     in {
-      _ = stage "Build Image" { buildImage Unit };
-      _ = stage "Build Archive" { buildArchive Unit };
-      stage "Clean Smoke Test" { smokeTestArchive Unit }
+      _ = ( buildImage Unit );
+      _ = ( buildArchive Unit );
+      ( smokeTestArchive Unit )
     }
   }.

@@ -11,7 +11,7 @@ verifyLink bundle pair =
   actual = unwrap (Unix.readLink "{bundle}/{name}");
   if actual == target then Unit else error "unexpected bundle link {bundle}/{name}".
 
-verifyBundle : String -> String -> Unit | effect Ops.Process.
+verifyBundle : String -> String -> Unit | effect Ops.Process, IO.
 verifyBundle bundle staged =
   _ = Ops.runCommand ["cmp","-s","{bundle}/manifest.json","{staged}/manifest.json"];
   _ = List.map (verifyLink bundle) links;
@@ -33,8 +33,8 @@ stageFiles root binary bundle inventory =
 
 >! case args Unit of
     [root,binary,bundle,inventory] ->
-      stage "Stage Sol Bundle" { stageFiles root binary bundle inventory }
+      ( stageFiles root binary bundle inventory )
   | ["verify",bundle,staged] ->
       handle Ops.Process.run spec -> Ops.liveProcess spec in
-        stage "Verify Sol Bundle" { verifyBundle bundle staged }
+        ( verifyBundle bundle staged )
   | _ -> error "usage: sol-bundle-stage.sol ROOT BINARY BUNDLE INVENTORY".
