@@ -5,6 +5,7 @@
 # only system libraries or libraries inside the toolchain.
 # docs/2026-11-27-LINUX-RELEASE-ARCHIVE.md.
 B = use "../sol/lib/build".
+E = use "std/effect".
 J = use "std/jsondoc".
 F = use "toolchain-files".
 M = use "toolchain-macho".
@@ -13,16 +14,41 @@ M = use "toolchain-macho".
 systemNames = ["libc.so.6","libm.so.6","libpthread.so.0","libdl.so.2","librt.so.1","libresolv.so.2",
   "libutil.so.1","libgcc_s.so.1","ld-linux-x86-64.so.2","ld-linux-aarch64.so.1","linux-vdso.so.1"].
 systemLibrary name = List.has (M.base name) systemNames.
-isElf path = B.testPath "-f" path and Str.words (B.query ["od","-An","-tx1","-N4",path]) == ["7f","45","4c","46"].
+
+# What the checks below ask of the host. The public `needed`, `verify` and
+# `glibcFloor` answer with the real tools (readelf, objdump, od, test,
+# realpath, find; Linux only); a test answers from a fixture, so the checks
+# run on any machine (tests/sol-checks/effects-scripts.sol). The handler is
+# written out in each: a function cannot yet take a callback and handle its
+# effect.
+effect Host {
+  tool : List String -> String,
+  isFile : String -> Bool,
+  isDir : String -> Bool,
+  canonical : String -> String,
+  files : String -> List String
+}.
+
+isElf : String -> Bool | effect Host .
+isElf path = perform Host.isFile path and Str.words (perform Host.tool ["od","-An","-tx1","-N4",path]) == ["7f","45","4c","46"].
 # entries of `readelf -d` of one kind: NEEDED, RUNPATH or RPATH
-dynamic kind image =
+dynamicOn : String -> String -> List String | effect Host .
+dynamicOn kind image =
   marker = "({kind})";
   List.concat (List.map (fn line -> if Str.contains marker line then
       i = Str.indexOf "[" line; j = Str.indexOf "]" line;
       (if i >= 0 and j > i then [Str.slice line (i + 1) j] else [])
-    else []) (Str.lines (B.query ["readelf","-d",image]))).
-needed image = dynamic "NEEDED" image.
-runpaths image = List.concat (List.map (fn p -> Str.split 58 p) (List.append (dynamic "RUNPATH" image) (dynamic "RPATH" image))).
+    else []) (Str.lines (perform Host.tool ["readelf","-d",image]))).
+neededOn : String -> List String | effect Host .
+neededOn image = dynamicOn "NEEDED" image.
+needed image = handle Host.tool argv -> B.query argv
+  | Host.isFile p -> B.testPath "-f" p
+  | Host.isDir p -> B.testPath "-d" p
+  | Host.canonical p -> F.canonical p
+  | Host.files p -> F.files p
+  in { neededOn image }.
+runpathsOn : String -> List String | effect Host .
+runpathsOn image = List.concat (List.map (fn p -> Str.split 58 p) (List.append (dynamicOn "RUNPATH" image) (dynamicOn "RPATH" image))).
 # name -> resolved path for the whole closure, from the dynamic loader itself
 resolvedClosure image = List.concat (List.map (fn line -> case Str.words (Str.trim line) of
     name :: "=>" :: path :: _ -> if Str.startsWith "/" path then [(name, path)] else []
@@ -71,29 +97,45 @@ bundle sdk exe =
   J.JArr entries.
 expand image entry = if Str.startsWith "$ORIGIN" entry then M.parent image + Str.slice entry 7 (Str.len entry) else entry.
 inside root target = target == root or Str.startsWith "{root}/" target.
+problems : String -> String -> List String | effect Host .
 problems root relative =
   image = "{root}/{relative}";
-  dirs = List.map (expand image) (runpaths image);
-  bad = List.filter (fn d -> not (inside root (F.canonical d))) (List.filter (fn d -> B.testPath "-d" d) dirs);
-  missing = List.filter (fn n -> not (systemLibrary n) and not (List.any (fn d -> B.testPath "-f" "{d}/{n}") dirs)) (needed image);
+  dirs = List.map (expand image) (runpathsOn image);
+  bad = E.filter (fn d -> not (inside root (perform Host.canonical d))) (E.filter (fn d -> perform Host.isDir d) dirs);
+  missing = E.filter (fn n -> not (systemLibrary n) and not (E.any (fn d -> perform Host.isFile "{d}/{n}") dirs)) (neededOn image);
   List.append (List.map (fn d -> "{relative}: runpath {d} is outside the toolchain") bad)
               (List.map (fn n -> "{relative} loads {n}: not a system library and not inside the toolchain") missing).
+# what is wrong with the prefix's ELF images, if anything
+issuesOn : String -> List String | effect Host .
+issuesOn prefix =
+  root = perform Host.canonical prefix;
+  images = E.filter (fn name -> isElf "{root}/{name}") (perform Host.files root);
+  List.concat (E.traverse (fn image -> problems root image) images).
 # every ELF image in the prefix loads only system libraries or toolchain ones
-verify prefix binary =
-  root = F.canonical prefix;
-  images = List.filter (fn name -> isElf "{root}/{name}") (F.files root);
-  issues = List.concat (List.map (problems root) images);
+verify prefix binary = issues = handle Host.tool argv -> B.query argv
+  | Host.isFile p -> B.testPath "-f" p
+  | Host.isDir p -> B.testPath "-d" p
+  | Host.canonical p -> F.canonical p
+  | Host.files p -> F.files p
+  in { issuesOn prefix };
   if issues == [] then Unit else error (Str.join "; " issues).
 leadingDigits s = (n, stop) = List.fold (fn acc c -> (k, done) = acc; if done or c < 48 or c > 57 then (k, True) else (k + 1, False)) (0, False) (Str.codes s);
   Str.slice s 0 n.
 # the newest glibc symbol version any image needs: the oldest system it runs on
-glibcFloor prefix =
-  root = F.canonical prefix;
-  images = List.filter (fn name -> isElf "{root}/{name}") (F.files root);
-  versions = List.concat (List.map (fn name -> List.concat (List.map (fn line ->
+glibcFloorOn : String -> String | effect Host .
+glibcFloorOn prefix =
+  root = perform Host.canonical prefix;
+  images = E.filter (fn name -> isElf "{root}/{name}") (perform Host.files root);
+  versions = List.concat (E.traverse (fn name -> List.concat (List.map (fn line ->
       i = Str.indexOf "GLIBC_2." line;
       (if i < 0 then [] else
         rest = Str.slice line (i + 8) (Str.len line);
         digits = leadingDigits rest;
-        (if digits == "" then [] else [parseInt digits]))) (Str.lines (B.query ["objdump","-T","{root}/{name}"])))) images);
+        (if digits == "" then [] else [parseInt digits]))) (Str.lines (perform Host.tool ["objdump","-T","{root}/{name}"])))) images);
   "2." + str (List.fold (fn a v -> if v > a then v else a) 0 versions).
+glibcFloor prefix = handle Host.tool argv -> B.query argv
+  | Host.isFile p -> B.testPath "-f" p
+  | Host.isDir p -> B.testPath "-d" p
+  | Host.canonical p -> F.canonical p
+  | Host.files p -> F.files p
+  in { glibcFloorOn prefix }.

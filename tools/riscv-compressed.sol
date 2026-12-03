@@ -22,6 +22,9 @@ jump raw =
   imm = unsigned raw 21;
   bits imm 20 1 * 2147483648 + bits imm 1 10 * 2097152 + bits imm 11 1 * 1048576 + bits imm 12 8 * 4096 + 111.
 refuse = error "unsupported/reserved compressed instruction".
+# Checked pure (v1.0 Q3): the decoder and every helper it reaches do no I/O,
+# so linked-rv64's proofs can rely on it as a function of its argument.
+expand : Int -> Int | pure .
 expand h =
   _ = if h >= 0 and h <= 65535 and remainder h 4 != 3 then Unit else error "not a compressed instruction";
   f = bits h 13 3; rd = bits h 7 5; rs2 = bits h 2 5;
