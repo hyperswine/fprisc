@@ -37,6 +37,8 @@ data Report = Report Int Int Int Integer String deriving (Show,Read)
 api :: [(String,Int,String)]
 api = [("Http.backend",1,"Unit -> Result String HttpError")
       ,("Http.request",2,"HttpOptions -> HttpRequest -> Result HttpResponse HttpError")
+      ,("Http.get",2,"HttpOptions -> HttpRequest -> Result HttpResponse HttpError")
+      ,("Http.head",2,"HttpOptions -> HttpRequest -> Result HttpResponse HttpError")
       ,("Http.download",4,"HttpOptions -> HttpRequest -> String -> Bool -> Result HttpInfo HttpError")]
 
 foreign import ccall unsafe "sol_http_available" available :: IO CInt

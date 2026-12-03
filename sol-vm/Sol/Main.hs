@@ -155,13 +155,21 @@ runFileWith report editor as0 = do
         rest -> (False, rest)
       (dryRun, as0') = dryArg as0
   writeIORef VM.dryRunMode dryRun
+  -- `--redo KEY` (repeatable): with --resume, run again an operation the
+  -- earlier run started and did not finish
+  let redoArg = \case
+        "--redo" : k : rest -> let (ks, kept) = redoArg rest in (k : ks, kept)
+        "--allow" : g : rest -> let (ks, kept) = redoArg rest in (ks, "--allow" : g : kept)
+        flag : rest | "--" `isPrefixOf` flag, flag /= "--" -> let (ks, kept) = redoArg rest in (ks, flag : kept)
+        rest -> ([], rest)
+      (redoKeys, as0'') = redoArg as0'
   let grantArgs acc sandbox = \case
         "--allow" : g : rest -> grantArgs (g : acc) sandbox rest
         flag : rest | Just g <- stripPrefix "--allow=" flag -> grantArgs (g : acc) sandbox rest
         "--sandbox" : rest -> grantArgs acc True rest
         flag : rest | "--" `isPrefixOf` flag, flag /= "--" -> let (gs, sb, kept) = grantArgs acc sandbox rest in (gs, sb, flag : kept)
         rest -> (reverse acc, sandbox, rest)
-      (allowed, sandbox, as') = grantArgs [] False as0'
+      (allowed, sandbox, as') = grantArgs [] False as0''
   (mode, traceTarget, resumeMode, retryPolicy, path, scriptArgs) <- case parseRetryPolicy configured >>= \policy -> parseSolArgs ModeRun Nothing False policy as' of
     Right options -> pure options
     Left why -> diagnostic why >> exitFailure >> pure (ModeRun, Nothing, False, GuardedRetry, "", [])
@@ -259,7 +267,7 @@ runFileWith report editor as0 = do
   -- commit call); statements that already committed stay committed, and
   -- later statements do not run (docs/2026-11-26-SOL-PROGRESSIVE-COMMITS.md).
   unless dumpAsm $ do
-    (shouldSkip, onCommitted, onAllDone) <- prepareStageJournal path srcText stageLabels boundStages resumeMode
+    (shouldSkip, onCommitted, onAllDone) <- prepareStageJournal path srcText stageLabels boundStages resumeMode redoKeys
     r <- try (phase "execute" $ endLinksOnAbort $ runTxLoopWithHooks shouldSkip onCommitted retryPolicy (takeDirectory path) scriptArgs dataFile journalFile consTV shapeNames bprog prog jc cons runList rt 0) :: IO (Either IOException ())
     case r of
       -- a dry run finished no stage; what `Plan.record` noted is the plan
@@ -352,30 +360,6 @@ statementResultIndices tops =
       TBind _ [] [] r | Just _ <- resultBody r -> [True]
       _ -> []
 
--- A stage's committed result, as the stage journal keeps it so that
--- `--resume` can skip the stage and still hand its value to later
--- statements. Only plain data is kept; a stage whose result holds a handle,
--- a function or a linear store is not marked done and runs again.
-data JournalValue = JInt Integer | JNum Double | JStr String | JBytes [Word8] | JData Int Int [JournalValue]
-  deriving (Show, Read)
-
-toJournalValue :: Value -> Maybe JournalValue
-toJournalValue = \case
-  VInt k -> Just (JInt k)
-  VNum d -> Just (JNum d)
-  VStr t -> Just (JStr t)
-  VBytes b -> Just (JBytes (BS.unpack b))
-  VData tag arity vs -> JData tag arity <$> mapM toJournalValue vs
-  _ -> Nothing
-
-fromJournalValue :: JournalValue -> Value
-fromJournalValue = \case
-  JInt k -> VInt k
-  JNum d -> VNum d
-  JStr t -> VStr t
-  JBytes ws -> VBytes (BS.pack ws)
-  JData tag arity vs -> VData tag arity (map fromJournalValue vs)
-
 hexDigest :: BS.ByteString -> IO String
 hexDigest bs = do
   h <- Digest.hash bs
@@ -389,13 +373,13 @@ stageJournalPath scriptPath = do
   key <- hexDigest (BL.toStrict (Bin.encode canon))
   pure (dir </> (take 24 key ++ ".stagejournal"))
 
-prepareStageJournal :: FilePath -> String -> M.Map Int String -> S.Set Int -> Bool -> IO (Name -> IO Bool, Name -> IO (), IO ())
-prepareStageJournal path srcText stageLabels bound resumeMode
+prepareStageJournal :: FilePath -> String -> M.Map Int String -> S.Set Int -> Bool -> [String] -> IO (Name -> IO Bool, Name -> IO (), IO ())
+prepareStageJournal path srcText stageLabels bound resumeMode redoKeys
   | M.null stageLabels && not resumeMode = pure (const (pure False), const (pure ()), pure ())
   | otherwise = do
       jPath <- stageJournalPath path
       srcHash <- hexDigest (BL.toStrict (Bin.encode srcText))
-      doneSet <-
+      (doneSet, earlierOps) <-
         if resumeMode
           then do
             ex <- doesFileExist jPath
@@ -403,7 +387,7 @@ prepareStageJournal path srcText stageLabels bound resumeMode
               then do
                 hPutStrLn stderr ("[sol --resume] no incomplete stage journal found for " ++ path ++ "; starting fresh")
                 writeFile jPath ("hash:" ++ srcHash ++ "\n")
-                pure S.empty
+                pure (S.empty, [])
               else do
                 ls <- lines <$> readFile jPath
                 let savedHash = case ls of (l : _) -> stripPrefix "hash:" l; [] -> Nothing
@@ -414,17 +398,32 @@ prepareStageJournal path srcText stageLabels bound resumeMode
                   else do
                     let done = S.fromList [idx | l <- drop 1 ls, Just rest <- [stripPrefix "done:" l], let (numS, _) = break (== ':') rest, Just idx <- [readMaybe numS]]
                         saved = [(idx, v) | l <- drop 1 ls, Just rest <- [stripPrefix "result:" l], let (numS, enc) = break (== ':') rest, Just idx <- [readMaybe numS], Just v <- [readMaybe (drop 1 enc)]]
-                    forM_ saved $ \(idx, v) -> Hal.recordStatementResult idx (fromJournalValue v)
-                    pure done
+                        -- the irreversible operations of a stage that did
+                        -- not finish: the last line for a key is its state
+                        ops = [e | l <- drop 1 ls, Just rest <- [stripPrefix "op:" l], Just e <- [readMaybe rest]] :: [(Int, String, Maybe (Maybe VM.JournalValue))]
+                    forM_ saved $ \(idx, v) -> Hal.recordStatementResult idx (VM.fromJournalValue v)
+                    VM.opJournalLoad ops redoKeys
+                    pure (done, ops)
           else do
             writeFile jPath ("hash:" ++ srcHash ++ "\n")
-            pure S.empty
-      let shouldSkip n = case statementIndex n of
+            pure (S.empty, [])
+      let earlierKeys idx = nubOrd' [k | (i, k, _) <- earlierOps, i == idx]
+          nubOrd' = go S.empty where
+            go _ [] = []
+            go seen (k : ks) | S.member k seen = go seen ks
+                             | otherwise = k : go (S.insert k seen) ks
+          shouldSkip n = case statementIndex n of
             Just idx | S.member idx doneSet -> do
               let lbl = M.findWithDefault ("#" ++ show idx) idx stageLabels
               hPutStrLn stderr ("[sol --resume] skipping completed stage \"" ++ lbl ++ "\"")
+              VM.opJournalEnter Nothing []
               pure True
-            _ -> pure False
+            -- a `>!` statement that is a stage journals its irreversible
+            -- operations, so resuming it does not repeat them
+            Just idx | isImmediateStatement n, Just lbl <- M.lookup idx stageLabels -> do
+              VM.opJournalEnter (Just (idx, lbl, jPath)) (earlierKeys idx)
+              pure False
+            _ -> VM.opJournalEnter Nothing [] >> pure False
           -- A stage that binds a result is done only once its value is in
           -- the journal; one whose value cannot be kept runs again.
           onCommitted n = case statementIndex n of
@@ -436,6 +435,7 @@ prepareStageJournal path srcText stageLabels bound resumeMode
                 Just Nothing -> hPutStrLn stderr ("[sol] stage \"" ++ lbl ++ "\" binds a result that the stage journal cannot keep; --resume will run it again")
             _ -> pure ()
           onAllDone = do
+            VM.opJournalEnter Nothing []
             ex <- doesFileExist jPath
             when ex (removeFile jPath `catch` \(_ :: IOException) -> pure ())
       pure (shouldSkip, onCommitted, onAllDone)
@@ -997,7 +997,7 @@ solImpurePrimitives =
         "Proc.queryReplayable", "Proc.afterCommit", "timeNow", "use", "run",
         "View.serve", "View.live", "View.liveApp", "Env.get", "Env.all",
         "Fs.cwd", "Fs.home", "Fs.tempDir", "Script.exit", "Script.args",
-        "Script.name", "IO.print", "IO.eprint", "IO.readAll", "Defer.run", "Plan.record"
+        "Script.name", "IO.print", "IO.eprint", "IO.readAll", "Defer.run", "Plan.record", "Http.get", "Http.head", "Fs.copyNew", "Fs.renameNew", "Proc.runUndoable"
       ]
 
 -- Names reachable from the run roots through static calls, tail calls and

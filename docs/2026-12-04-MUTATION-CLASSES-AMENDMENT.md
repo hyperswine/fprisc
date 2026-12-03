@@ -746,3 +746,106 @@ and paper handlers. Tests: group 48 of
   without publishing.
 
 **Not built:** stage 3.
+
+## 15. Built: stage 3, undo and journalled operations (4 December)
+
+Stage 3 of §12.8, in two halves.
+
+**Undo.** Four primitives are `compensable`: they run at once, and the
+runtime keeps an inverse for each.
+
+| Primitive | What it does | Its inverse |
+|---|---|---|
+| `Env.set`, `Env.unset` | change the process environment | restore the earlier value |
+| `Fs.copyNew source target cap` | copy to a target that does not exist | remove the target |
+| `Fs.renameNew source target` | rename to a target that does not exist | rename back |
+| `Proc.runUndoable spec undoSpec` | run a process | run `undoSpec` |
+
+A `>` statement may now reach these. If the statement does not commit
+(a panic, an abort, a conflict, a dry run), the inverses run in reverse
+order, and then the statement fails or runs again as before. If an inverse
+fails, the run stops and says which one: the statement is not retried.
+When the statement commits, the inverses are dropped. The exit summary no
+longer calls such a run "NOT atomic overall"; that line is kept for
+irreversible changes.
+
+`Fs.copyNew` and `Fs.renameNew` answer `Err` when the target exists, so
+the inverse never removes something the statement did not make.
+
+Two more `observe` primitives, `Http.get` and `Http.head`, take the same
+arguments as `Http.request` and answer `Err` for any other method. They are
+legal in `>` on the terms of §12.6 point 2.
+
+`writeNow`, `appendNow`, `Fs.copyNow`, `NativeGit.commitNow` and the other
+irreversible names are still refused in `>`.
+
+**Journalled operations.** Inside a `>!` statement that is a stage, each
+irreversible operation is written to the stage journal: "started" before
+it runs, and its outcome after. `--resume` runs an unfinished stage again,
+and then:
+
+- an operation that finished answers its recorded outcome and does not
+  run (`[sol --resume] stage "release": not repeated: ...`);
+- one that failed runs again. Failed means it answered `Err`, a process
+  left with a code other than 0, or it panicked;
+- one that started and did not finish stops the resume, names the
+  operation and its key, and says to run with `--resume --redo 'KEY'` or
+  without `--resume`;
+- if the stage asks for an operation the journal does not expect next,
+  the resume stops: the stage did not replay the same way.
+
+The key is the operation, a hash of its arguments, and how many times
+that pair has occurred in the stage, for example
+`Proc.runNow#57f94e4fe4d9#1`. `Stage.once "label" (fn _ -> ...)` journals
+the result of the whole function under `once:label#1`, and the operations
+inside it are not journalled one by one. Outside a `>!` stage it just
+calls the function.
+
+Journalled by name: `Proc.runNow`, `Proc.streamNow`, `Proc.inheritNow`,
+`Proc.pipeline`, `Http.request`, `Http.download`, `Fs.copyNow`,
+`Fs.copyPublishNow`, `Fs.renameNow`, `NativeGit.push`, their token forms,
+and `writeNow`, `appendNow`, `shNow`. An operation whose arguments are not
+plain data (or a capability) is not journalled and runs again on resume.
+One whose result cannot be kept is journalled as run-again.
+
+Tests: group 49 of [tests/EffectsCheck.hs](../tests/EffectsCheck.hs).
+
+**Different from §12:**
+
+- **Undo comes from primitives, not from the declared inverse.**
+  `| compensable (undo)` on an effect operation is still checked by the
+  handler rule (§12.2), and the report shows it. The runtime does not
+  perform `undo` by itself when a statement aborts. What it undoes is the
+  compensable primitives the handler reached. A handler of a compensable
+  operation is therefore written with those primitives.
+- **No general pivot rule.** §12.6 point 1 refused an irreversible
+  operation after a compensable one. The undo log is kept only in `>`
+  statements, and `>` cannot reach an irreversible primitive, so the case
+  does not arise. In a `>!` statement the four primitives are ordinary
+  immediate operations and nothing is undone.
+- **The undo log is in memory.** It is not in the saga journal. A crash or
+  a kill between a compensable operation and the end of its statement
+  leaves the operation done. The Git saga keeps its own durable journal as
+  before.
+- **`Proc.runUndoable` trusts the author.** Nothing checks that `undoSpec`
+  takes back what `spec` did. It has no `unsafe` gate. See the open point
+  below.
+- **A failed operation runs again on resume.** §12.6 point 5 returned
+  every done outcome. Replaying a failure would stop the resumed stage at
+  the same place for ever, and trying the failed step again is what a
+  resume is for.
+- **No `--done KEY`.** Only `--redo KEY`. A value for the missing outcome
+  would have to be typed on the command line. The user who knows the
+  operation happened can start over without `--resume`, or wrap the step
+  in a check of their own.
+- **No token forms for the new primitives.** `--sandbox` refuses them.
+
+**Not built:**
+
+- Deferred work (`Defer.run`) is still not journalled. §14 said stage 3
+  would close the gap between a commit and its deferred work; it does not.
+  The journal here covers `>!` stages only.
+- Operations reached through `Stream.*` handles are not journalled.
+
+**Open for the owner:** whether `Proc.runUndoable` should need `unsafe`,
+or a grant, since its inverse is asserted and not checked.

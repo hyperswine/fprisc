@@ -103,9 +103,14 @@ api =
   , ("Defer.done", 1, "a -> Deferred a")
   , ("Defer.value", 1, "Deferred a -> a")
   , ("Plan.record", 2, "String -> a -> a")
+  -- in a `>!` stage: the function's result is journalled under the label,
+  -- so `--resume` does not run it twice (stage 3)
+  , ("Stage.once", 2, "String -> (Unit -> a) -> a")
   , ("Fs.copyNow", 3, "String -> String -> Int -> Result Int FsError")
   , ("Fs.copyPublishNow", 4, "String -> String -> Int -> Bool -> Result Int FsError")
   , ("Fs.renameNow", 3, "String -> String -> Bool -> Result Unit FsError")
+  , ("Fs.copyNew", 3, "String -> String -> Int -> Result Int FsError")
+  , ("Fs.renameNew", 2, "String -> String -> Result Unit FsError")
   ]
 
 -- Reader pending bytes are bounded by max(chunk cap, selected line limit).

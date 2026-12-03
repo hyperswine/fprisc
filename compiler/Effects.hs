@@ -1298,9 +1298,9 @@ solPrimitiveClasses =
            | n <- [ "readNow", "readLineNow", "Now", "NowLine", "IO.readLine", "Stream.stdin", "Stream.openRead",
                     "Stream.readChunk", "Stream.readLine", "Stream.readCsv", "Sha256.stream", "Serial.read",
                     "Serial.expect", "Child.read", "Child.expect", "Child.wait", "Proc.query", "Proc.queryReplayable",
-                    "NativeGit.query" ]
+                    "NativeGit.query", "Http.get", "Http.head" ]
          ]
-      ++ [(n, MCompensable "restore") | n <- ["Env.set", "Env.unset", "NativeGit.commitNow"]]
+      ++ [(n, MCompensable "restore") | n <- ["Env.set", "Env.unset", "NativeGit.commitNow", "Fs.copyNew", "Fs.renameNew", "Proc.runUndoable"]]
       ++ [ (n, MIrreversible)
            | n <- [ "writeNow", "appendNow", "shNow", "NowSet", "NowAdd", "NowSh", "Fs.copyNow", "Fs.copyPublishNow",
                     "Fs.renameNow", "Stream.openWrite", "Stream.writeChunk", "Http.request", "Http.download",

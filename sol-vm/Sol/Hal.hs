@@ -9,7 +9,7 @@ module Sol.Hal
     mtimeT, vmPanic, mkHal, recordStatementResult, lookupStatementResult, setTraceSink, isTracingEnabled
   ) where
 
-import Control.Monad (unless, when)
+import Control.Monad (forM_, unless, when)
 import Data.Array ((!))
 import Data.Bits (complement, shiftL, shiftR, xor, (.&.), (.|.))
 import Data.Word (Word32)
@@ -27,13 +27,14 @@ import GHC.Float (castDoubleToWord64, castWord32ToFloat, castWord64ToDouble)
 import Control.Concurrent (threadDelay)
 import System.IO (hFlush, hPutStrLn, stderr, stdout)
 import System.IO.Error (ioeGetFileName)
+import qualified Control.Exception as Exc
 import qualified Sol.Serial as Serial
 import qualified Sol.FMath as FMath
 import System.IO.Unsafe (unsafePerformIO)
 
 import qualified Sol.Cap as Cap
 import qualified Sol.Digest as Digest
-import System.Directory (getCurrentDirectory)
+import System.Directory (getCurrentDirectory, removeFile)
 import qualified Sol.Format as Format
 import qualified Sol.Http as Http
 import Sol.Lang (Name)
@@ -375,6 +376,7 @@ mkHal cons scriptArgs tx preempts rt =
       ("Proc.queryReplayable", (1, \args -> txReplayableScope tx (procQueryH args))),
       ("Proc.afterCommit", (1, procAfterCommitH)),
       ("Proc.runNow", (1, procRunNowH)),
+      ("Proc.runUndoable", (2, procRunUndoableH)),
       ("Proc.streamNow", (1, procDirectH "Proc.streamNow" StreamIO)),
       ("Proc.inheritNow", (1, procDirectH "Proc.inheritNow" InheritIO)),
       ("args", (1, \[_] -> pure (strList scriptArgs))),
@@ -480,6 +482,16 @@ mkHal cons scriptArgs tx preempts rt =
       case blocked of
         Just why -> pure (vErrV (httpError (Http.Failure 1 0 why)))
         Nothing -> httpResult httpResponse <$> Http.request options req
+    -- a request that only reads: the method is fixed, so the name has one class
+    httpHal name [opts,request] | name `elem` ["Http.get", "Http.head"] = do
+      options <- httpOptions opts
+      req@(Http.Request _ method _ _) <- httpRequest request
+      let want = if name == "Http.get" then "GET" else "HEAD"
+      if method /= want then pure (vErrV (httpError (Http.Failure 1 0 (name ++ " sends " ++ want ++ " only; this request is " ++ method)))) else do
+        blocked <- guardImmediate name
+        case blocked of
+          Just why -> pure (vErrV (httpError (Http.Failure 1 0 why)))
+          Nothing -> httpResult httpResponse <$> Http.request options req
     httpHal "Http.download" [opts,request,VStr target,replace] = do
       options <- httpOptions opts
       req <- httpRequest request
@@ -653,10 +665,18 @@ mkHal cons scriptArgs tx preempts rt =
       pure (resultV textRead r)
     scriptHal "IO.cwd" [_] = resultV VStr <$> ScriptIO.cwd
     scriptHal "Env.get" [VStr key] = resultV envValue <$> ScriptIO.environmentGet key
-    scriptHal "Env.set" [VStr key, VStr value] = direct "Env.set" $ do
-      io <- runtime; unitResult <$> ScriptIO.environmentSet io key (Just value)
-    scriptHal "Env.unset" [VStr key] = direct "Env.unset" $ do
-      io <- runtime; unitResult <$> ScriptIO.environmentSet io key Nothing
+    scriptHal "Env.set" [VStr key, VStr value] = envChange "Env.set" key (Just value)
+    scriptHal "Env.unset" [VStr key] = envChange "Env.unset" key Nothing
+    -- a copy onto a path that does not exist is undone by removing it; a
+    -- rename onto one by renaming back
+    scriptHal "Fs.copyNew" [VStr source, VStr target, VInt cap] = fileNew "Fs.copyNew" "copy" target
+      (ScriptIO.copyPublishNow source target (boundedCap cap) False)
+      (\_ -> ("remove " ++ target, either (Left . show) Right <$> (Exc.try (removeFile target) :: IO (Either Exc.SomeException ()))))
+      (VInt . fromIntegral) [target]
+    scriptHal "Fs.renameNew" [VStr source, VStr target] = fileNew "Fs.renameNew" "rename" target
+      (ScriptIO.renameNow source target False)
+      (\_ -> ("rename " ++ target ++ " back to " ++ source, either (Left . show) Right <$> ScriptIO.renameNow target source False))
+      (const vUnit) [source, target]
     scriptHal "Script.exit" [VInt code] = ScriptIO.requestExit (if code >= 0 && code <= 255 then fromInteger code else -1)
     scriptHal "Script.abort" [VInt code] = ScriptIO.requestAbort (if code >= 1 && code <= 255 then fromInteger code else -1)
     scriptHal "Fs.copyNow" [VStr source, VStr target, VInt cap] = fileImmediate "Fs.copyNow" "copy" target $ do
@@ -672,6 +692,23 @@ mkHal cons scriptArgs tx preempts rt =
       case r of Right _ -> txForget tx source >> txForget tx target >> pure (); _ -> pure ()
       pure (fmap (const vUnit) r)
     scriptHal name _ = vmPanic (name ++ ": invalid arguments")
+    envChange name key value = do
+      io <- runtime
+      before <- ScriptIO.environmentGet key
+      r <- compensable name "changes this process's environment now; it is put back if the statement is undone"
+             (ScriptIO.environmentSet io key value)
+             (\done -> case (done, before) of
+                (Right _, Right old) -> Just ("restore " ++ key, ScriptIO.environmentSet io key old)
+                _ -> Nothing)
+      pure (either vErr unitResult r)
+    fileNew name op target action undoOf shown forget = do
+      r <- compensable name "writes outside the transaction now; it is taken back if the statement is undone" action
+             (either (const Nothing) (Just . undoOf))
+      case r of
+        Left why -> pure (vErrV (fsErrV (FsErr op target WhyOther why "")))
+        Right done -> do
+          case done of Right _ -> mapM_ (txForget tx) forget; _ -> pure ()
+          pure (either (\e -> vErrV (fsErrV (classifyIO op (maybe target id (ioeGetFileName e)) e))) (vOk . shown) done)
     fileImmediate name op target action = do
       blocked <- guardImmediate name
       case blocked of
@@ -692,12 +729,26 @@ mkHal cons scriptArgs tx preempts rt =
     -- `sol --sandbox`: a primitive that has a token-taking form acts only
     -- through it
     markEscape name why = do
+      sandboxCheck name
+      txMarkPivot tx >> txMarkExternal tx name >> noteEscape rt name why
+    sandboxCheck name = do
       strict <- Cap.sandboxed
       tokened <- Cap.usingToken
       when (strict && not tokened) $ case lookup name Cap.tokenFree of
         Just with -> vmPanic ("--sandbox: " ++ name ++ " acts without a capability; use " ++ with ++ " with a capability the run was granted")
         Nothing -> pure ()
-      txMarkPivot tx >> txMarkExternal tx name >> noteEscape rt name why
+    -- A compensable operation (mutation classes, stage 3) acts at once and
+    -- can be taken back. In a `>` statement it is counted, its inverse is
+    -- kept, and it does not stop a retry: the inverses run first. In a `>!`
+    -- statement it is an immediate operation like any other.
+    compensable name why action undoOf = do
+      pending <- txPendingBrief tx
+      if not (null pending) then pure (Left (pendingOrderMsg name "" pending)) else do
+        inTxn <- rtStrict rt
+        if inTxn then sandboxCheck name >> noteEscape rt name why else markEscape name why
+        r <- action
+        when inTxn $ forM_ (undoOf r) (\(label, undo) -> txPushUndo tx label undo)
+        pure (Right r)
     capOf = \case
       VCap k -> pure k
       _ -> vmPanic "a capability was forged: capabilities come only from Cap.root and the Cap.* derivations"
@@ -1191,6 +1242,25 @@ mkHal cons scriptArgs tx preempts rt =
               ++ "guarded retry stops on a later conflict (deferred: Proc.afterCommit)")
           runProcessH spec
     procRunNowH _ = vmPanic "Proc.runNow: arity"
+
+    -- Run a process now, with the process that takes it back. The inverse
+    -- is kept when the process exits 0; it must exit 0 itself.
+    procRunUndoableH [v, undoV] = do
+      spec <- decodeProcessSpec v
+      undoSpec <- decodeProcessSpec undoV
+      r <- compensable "Proc.runUndoable" ("runs " ++ displayProcess spec ++ " now; undone by " ++ displayProcess undoSpec)
+             (runProcessSpec spec)
+             (\done -> case done of
+                Right (0, _, _) -> Just (displayProcess undoSpec, runProcessSpec undoSpec >>= \case
+                  Right (0, _, _) -> pure (Right ())
+                  Right (code, _, err) -> pure (Left ("exit " ++ show code ++ (if null err then "" else ": " ++ err)))
+                  Left err -> pure (Left err))
+                _ -> Nothing)
+      pure $ case r of
+        Left why -> vErr why
+        Right (Left err) -> vErr ("process " ++ displayProcess spec ++ ": " ++ err)
+        Right (Right (code, out, err)) -> vOk (VData processResultT 0 [VInt (fromIntegral code), VStr out, VStr err])
+    procRunUndoableH _ = vmPanic "Proc.runUndoable: arity"
 
     procDirectH name mode [v] = do
       spec <- decodeProcessSpec v

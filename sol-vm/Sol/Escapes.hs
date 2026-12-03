@@ -282,22 +282,32 @@ noteEscape ref kind why = do
   m <- readIORef ref
   -- an observation is allowed in a transactional statement; anything else
   -- that reaches one slipped past the compile-time check
-  when (M.member strictKey m && not (observes kind)) $
+  when (M.member strictKey m && not (observes kind) && kind `notElem` undoable) $
     ioError (userError ("*** SOL PANIC: " ++ kind ++ " is an immediate operation inside a transactional `>` statement; write the statement `>!` ***"))
   when (not (M.member kind m) && not (M.member quietKey m) && not (M.member strictKey m)) $
     hPutStrLn stderr ("[sol] REALTIME: " ++ kind ++ " — " ++ why)
   atomicModifyIORef' ref (\mm -> (M.insertWith (+) kind 1 mm, ()))
 
+-- the compensable operations a transactional statement may do at once: the
+-- runtime keeps the inverse of each (Sol.Hal `compensable`)
+undoable :: [String]
+undoable = ["Env.set", "Env.unset", "Fs.copyNew", "Fs.renameNew", "Proc.runUndoable"]
+
+rtStrict :: RtCounts -> IO Bool
+rtStrict ref = M.member strictKey <$> readIORef ref
+
 -- an escape kind that only reads (mutation class `observe`)
 observes :: String -> Bool
 observes kind = M.lookup kind solPrimitiveClasses == Just MObserve
 
--- (observations, escapes that changed something), each as "kind xN"
-rtByClass :: RtCounts -> IO ([String], [String])
+-- (observations, compensable operations of a transactional statement,
+-- escapes that changed something for good), each as "kind xN"
+rtByClass :: RtCounts -> IO ([String], [String], [String])
 rtByClass ref = do
   m <- readIORef ref
   let rows = [(k, k ++ " x" ++ show n) | (k, n) <- M.toList m, k /= quietKey, k /= strictKey, n > 0]
-  pure ([r | (k, r) <- rows, observes k], [r | (k, r) <- rows, not (observes k)])
+      kept k = M.member strictKey m && k `elem` undoable
+  pure ([r | (k, r) <- rows, observes k], [r | (k, r) <- rows, kept k], [r | (k, r) <- rows, not (observes k), not (kept k)])
 
 rtTotal :: RtCounts -> IO Int
 rtTotal ref = sum . M.elems <$> readIORef ref

@@ -137,6 +137,9 @@ data TxState = TxState
     txExternal :: S.Set String,
     txReplayableThreads :: M.Map ThreadId Int,
     txSaga :: Maybe GitUndo,
+    -- what this attempt did at once that it can take back, newest first: a
+    -- label and the inverse (mutation classes, stage 3)
+    txUndo :: [(String, IO (Either String ()))],
     txPivot :: !Bool,
     txLogs :: [String], -- REVERSED `log` lines: emitted only after a clean commit
     txBytesView :: M.Map FilePath BS.ByteString -- this txn's own writeBytes, exact
@@ -156,7 +159,7 @@ emptyTx = TxState
   , txHandles=IM.empty, txNextH=1, txNonText=S.empty, txSealed=False
   , txIdentity=Nothing, txNextStep=0, txTerminal=False, txPathLogs=[]
   , txSagaJournal=Nothing, txTemps=[], txIO=Nothing, txProcesses=Nothing, txRetryPolicy=GuardedRetry
-  , txExternal=S.empty, txReplayableThreads=M.empty, txSaga=Nothing, txPivot=False, txLogs=[], txBytesView=M.empty
+  , txExternal=S.empty, txReplayableThreads=M.empty, txSaga=Nothing, txUndo=[], txPivot=False, txLogs=[], txBytesView=M.empty
   }
 
 txRuntime :: IORef TxState -> IO ScriptIO.Runtime
@@ -185,6 +188,22 @@ txMarkExternal ref name = do
   atomicModifyIORef' ref $ \s ->
     (if M.findWithDefault 0 tid (txReplayableThreads s) > 0 then s
      else s {txExternal = S.insert name (txExternal s)}, ())
+
+txPushUndo :: IORef TxState -> String -> IO (Either String ()) -> IO ()
+txPushUndo ref label undo = atomicModifyIORef' ref (\s -> (s {txUndo = (label, undo) : txUndo s}, ()))
+
+-- Take back, newest first, what the attempt did at once. Answers the
+-- failures: an inverse that fails is reported and the rest still run.
+txRunUndo :: IORef TxState -> IO [String]
+txRunUndo ref = do
+  steps <- atomicModifyIORef' ref (\s -> (s {txUndo = []}, txUndo s))
+  concat <$> mapM (\(label, undo) -> do
+    r <- (undo `catch` \(e :: SomeException) -> pure (Left (show e)))
+    pure (either (\why -> [label ++ ": " ++ why]) (const []) r)) steps
+
+-- the attempt committed: what it did stays done
+txKeepDone :: IORef TxState -> IO Int
+txKeepDone ref = atomicModifyIORef' ref (\s -> (s {txUndo = []}, length (txUndo s)))
 
 txReplayableScope :: IORef TxState -> IO a -> IO a
 txReplayableScope ref action = mask $ \restore -> do

@@ -114,11 +114,14 @@ runTxAttempts cfg attempt = bracket newTx txCleanup $ \tx -> do
               mapM_ (putStrLn . ("  " ++)) queued
               mapM_ (putStrLn . ("  deferred: " ++)) later
               hFlush stdout
+              _ <- undoNow tx
               rollbackSaga tx
               pure (Committed 0 0 False False)
-          else phaseIO "transaction-commit" (commit tx (txCfgJournalFile cfg))) `onException` (cleanup `finally` rollbackSaga tx)
+          else phaseIO "transaction-commit" (commit tx (txCfgJournalFile cfg))) `onException` (cleanup `finally` (undoNow tx >> rollbackSaga tx))
   case res of
     Committed n ncmd sfail efail -> do
+      -- what the statement did at once stays done
+      _ <- txKeepDone tx
       -- the receipt names every effect class that landed: files AND the
       -- deferred commands that ran inside the commit (a script that only
       -- queued commands still did something at commit)
@@ -133,11 +136,15 @@ runTxAttempts cfg attempt = bracket newTx txCleanup $ \tx -> do
       when (total > 0 && not quiet) $ do
         -- by mutation class: an observation changed nothing, so it does not
         -- make the run non-atomic; it only means a conflict is not retried
-        (looked, changed) <- rtByClass (txCfgRt cfg)
+        (looked, kept, changed) <- rtByClass (txCfgRt cfg)
         unless (null changed) $ do
           kinds <- rtReport (txCfgRt cfg)
           diagnostic ("[sol] NOT atomic overall: " ++ show total
                       ++ " realtime escape(s) — " ++ intercalate ", " kinds)
+        -- a compensable operation would have been taken back had the
+        -- statement failed; now that it committed, it stays
+        when (null changed && not (null kept)) $
+          verbose ("[sol] done at once, outside the file transaction, and kept: " ++ intercalate ", " kept)
         when (null changed && not (null looked)) $
           verbose ("[sol] observed outside the transaction (not a snapshot; a conflict fails without a re-run): " ++ intercalate ", " looked)
       -- `log` lines mean what they say happened: only a run whose every
@@ -170,13 +177,24 @@ runTxAttempts cfg attempt = bracket newTx txCleanup $ \tx -> do
               Nothing -> pure ()
     Conflict stale -> do
       unsafe <- txRetryRefusal tx
+      -- take back what the attempt did at once; it may run again only if
+      -- every inverse succeeded
+      notUndone <- undoNow tx
       rollbackSaga tx `finally` txCleanup tx
+      unless (null notUndone) $ do
+        diagnostic ("[sol] conflict on " ++ show stale ++ "; the statement is not re-run, because not everything it did at once could be taken back")
+        when (txCfgExitOnFailure cfg) exitFailure
       unless (null unsafe) $ do
         diagnostic ("[sol] conflict on " ++ show stale ++ "; guarded retry refused after immediate external effects: " ++ intercalate ", " unsafe)
         diagnostic "[sol] partial external execution may have occurred; buffered file effects were discarded. Mark only known repeatable work with Script.replayable/Proc.queryReplayable, or explicitly select --retry-policy=legacy."
         when (txCfgExitOnFailure cfg) exitFailure
-      when (null unsafe) $ retry stale
+      when (null unsafe && null notUndone) $ retry stale
   where
+    -- run the inverses of the attempt's compensable operations, newest first
+    undoNow tx = do
+      failed <- txRunUndo tx
+      forM_ failed $ \why -> diagnostic ("[sol] could not undo: " ++ why)
+      pure failed
     maxA = txCfgMaxAttempts cfg
     noun = txCfgRetryNoun cfg
     retry stale

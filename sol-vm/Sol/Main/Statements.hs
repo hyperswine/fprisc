@@ -134,9 +134,10 @@ transactionalEscapes tops roots =
   where
     -- an observation is allowed: it changes nothing, and guarded retry
     -- already fails a statement that looked outside instead of re-running it
-    -- (mutation classes, section 12.6). A compensable operation stays refused
-    -- until its undo is general (stage 3).
-    outside = S.filter (\n -> M.lookup n solPrimitiveClasses /= Just MObserve) (immediateOperations `S.union` tokenOperations)
+    -- (mutation classes, section 12.6). So is a compensable operation whose
+    -- inverse the runtime keeps (stage 3); `NativeGit.commitNow` is not one
+    -- of those yet.
+    outside = S.filter (\n -> M.lookup n solPrimitiveClasses /= Just MObserve && n `notElem` ["Env.set", "Env.unset"]) (immediateOperations `S.union` tokenOperations)
     -- work handed to `Defer.run` lands after the commit, so the statement
     -- does not reach what it reaches
     refs = M.fromListWith (++) ([(n, topVars (later t)) | t@(TBind n _ _ _) <- tops] ++ [(n, topVars (later t)) | t@(TStruct n _ _) <- tops])

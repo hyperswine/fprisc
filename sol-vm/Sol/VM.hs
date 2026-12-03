@@ -26,7 +26,7 @@ where
 
 import qualified Control.Concurrent
 import Control.Concurrent.MVar (MVar, newMVar, putMVar)
-import Control.Exception (finally, mask)
+import Control.Exception (finally, mask, onException)
 import Control.Monad (foldM, unless, when)
 import Data.Array (Array, (!))
 import Data.IORef
@@ -54,6 +54,9 @@ import Sol.VM.Actors
 import Sol.VM.Vector
 import Sol.Val
 import Data.Unique (Unique, newUnique)
+import Data.Bits (xor)
+import qualified Data.ByteString as BS
+import Data.Word (Word8)
 import Sol.Web
 import System.Environment (lookupEnv)
 import System.Exit (exitSuccess)
@@ -410,6 +413,153 @@ deferCall g args = case (g, args) of
   ("Plan.record", [VStr label, v]) -> Just (atomicModifyIORef' deferState (\s -> (s {dsNotes = label : dsNotes s}, ())) >> pure v)
   _ -> Nothing
 
+-- A stage's committed result, as the stage journal keeps it so that
+-- `--resume` can skip the stage and still hand its value to later
+-- statements. Only plain data is kept; a stage whose result holds a handle,
+-- a function or a linear store is not marked done and runs again.
+data JournalValue = JInt Integer | JNum Double | JStr String | JBytes [Word8] | JData Int Int [JournalValue]
+  deriving (Show, Read)
+
+toJournalValue :: Value -> Maybe JournalValue
+toJournalValue = \case
+  VInt k -> Just (JInt k)
+  VNum d -> Just (JNum d)
+  VStr t -> Just (JStr t)
+  VBytes b -> Just (JBytes (BS.unpack b))
+  VData tag arity vs -> JData tag arity <$> mapM toJournalValue vs
+  _ -> Nothing
+
+fromJournalValue :: JournalValue -> Value
+fromJournalValue = \case
+  JInt k -> VInt k
+  JNum d -> VNum d
+  JStr t -> VStr t
+  JBytes ws -> VBytes (BS.pack ws)
+  JData tag arity vs -> VData tag arity (map fromJournalValue vs)
+
+-- ---- irreversible operations in a stage are journalled ----------------------
+-- (docs/2026-12-04-MUTATION-CLASSES-AMENDMENT.md, 12.6 points 3 to 5)
+--
+-- `--resume` runs again a stage that did not finish. Inside a `>!` statement
+-- that is a stage, each irreversible operation is therefore written to the
+-- stage journal: "started" before it runs, "done" with its outcome after.
+-- When the stage is resumed, an operation that is done answers its recorded
+-- outcome and does not run. One that started and did not finish stops the
+-- resume: it may or may not have happened, and the user decides.
+--
+-- The key is the operation, a hash of its arguments, and how many times that
+-- pair has occurred in the stage, so two equal calls are two entries.
+data OpJournal = OpJournal
+  { ojStage :: Maybe (Int, String, FilePath), -- the statement, its stage label, the journal file
+    ojKnown :: M.Map (Int, String) (Maybe (Maybe JournalValue)), -- from the earlier run: Nothing = started
+    ojExpect :: [String], -- the earlier run's keys for this stage, in order, not yet met
+    ojCount :: M.Map String Int,
+    ojRedo :: S.Set String, -- `--redo KEY`
+    ojInOnce :: Bool -- inside Stage.once: the whole function is one entry
+  }
+
+{-# NOINLINE opJournal #-}
+opJournal :: IORef OpJournal
+opJournal = unsafePerformIO (newIORef (OpJournal Nothing M.empty [] M.empty S.empty False))
+
+-- what the earlier run wrote (`--resume`), and the keys to run again
+opJournalLoad :: [(Int, String, Maybe (Maybe JournalValue))] -> [String] -> IO ()
+opJournalLoad entries redo =
+  atomicModifyIORef' opJournal (\s -> (s {ojKnown = M.fromList [((i, k), st) | (i, k, st) <- entries], ojRedo = S.fromList redo}, ()))
+
+-- a statement starts: `Just` when it is a `>!` stage, with the keys the
+-- earlier run recorded for it, in order
+opJournalEnter :: Maybe (Int, String, FilePath) -> [String] -> IO ()
+opJournalEnter stage expected =
+  atomicModifyIORef' opJournal (\s -> (s {ojStage = stage, ojExpect = expected, ojCount = M.empty, ojInOnce = False}, ()))
+
+opJournalLine :: Int -> String -> Maybe (Maybe JournalValue) -> String
+opJournalLine i key st = "op:" ++ show (i, key, st) ++ "\n"
+
+-- the primitives journalled by name; `write` and `read` are too when they
+-- carry an immediate constructor (writeNow, appendNow, shNow)
+journalNames :: S.Set Name
+journalNames =
+  S.fromList
+    [ "Proc.runNow", "Proc.streamNow", "Proc.inheritNow", "Proc.pipeline", "Proc.runWith", "Proc.streamWith",
+      "Proc.inheritWith", "Http.request", "Http.download", "Http.requestWith", "Http.downloadWith", "Fs.copyNow",
+      "Fs.copyPublishNow", "Fs.renameNow", "Fs.copyWith", "Fs.renameWith", "NativeGit.push", "write", "read" ]
+
+opJournalled :: VMEnv -> Name -> [Value] -> IO Value -> IO Value
+opJournalled env g args act
+  | not (S.member g journalNames) = act
+  | otherwise = do
+      s <- readIORef opJournal
+      case (ojStage s, ojInOnce s, opName) of
+        (Just _, False, Just name) | Just shown <- mapM keyText args -> journalRun (name ++ "#" ++ fnv (unwords shown)) (take 100 (unwords (name : map render args))) failed act
+        _ -> act
+  where
+    con c = M.lookup c (vmCons env)
+    opName = case (g, args) of
+      ("write", [_, VData t v _]) | Just (t, v) == con "NowSet" -> Just "writeNow"
+                                  | Just (t, v) == con "NowAdd" -> Just "appendNow"
+      ("write", _) -> Nothing
+      ("read", [VData t v _]) | Just (t, v) == con "NowSh" -> Just "shNow"
+      ("read", _) -> Nothing
+      _ -> Just g
+    -- an outcome that says the operation failed: an `Err`, or a process
+    -- that left with a code other than 0. A resumed stage tries it again.
+    failed v = case v of
+      VData t c _ | Just (t, c) == con "Err" -> True
+      VData _ _ [VData t c (VInt code : _)] | Just (t, c) == con "ProcessResult" -> code /= 0
+      _ -> False
+    -- an argument the key can be made from: plain data, or a capability
+    keyText v = case v of
+      VCap _ -> Just (render v)
+      _ -> show <$> toJournalValue v
+    fnv :: String -> String
+    fnv str = let h = foldl (\acc c -> ((acc `xor` fromIntegral (fromEnum c)) * 1099511628211) `mod` 18446744073709551616) (14695981039346656037 :: Integer) str
+               in drop 1 (showHexPadded h)
+    showHexPadded n = let d = "0123456789abcdef" in '#' : reverse (take 12 (go n ++ repeat '0'))
+      where go 0 = []; go k = (d' !! fromIntegral (k `mod` 16)) : go (k `div` 16); d' = "0123456789abcdef"
+
+stageOnce :: String -> IO Value -> IO Value
+stageOnce label act = do
+  s <- readIORef opJournal
+  case (ojStage s, ojInOnce s) of
+    (Just _, False) -> journalRun ("once:" ++ label) ("Stage.once \"" ++ label ++ "\"") (const False)
+      ((atomicModifyIORef' opJournal (\st -> (st {ojInOnce = True}, ())) >> act) `finally` atomicModifyIORef' opJournal (\st -> (st {ojInOnce = False}, ())))
+    _ -> act
+
+-- run one journalled operation, or answer what the earlier run recorded
+journalRun :: String -> String -> (Value -> Bool) -> IO Value -> IO Value
+journalRun base shown failed act = do
+  (stage, key, known, redo, mismatch) <- atomicModifyIORef' opJournal $ \s ->
+    let n = M.findWithDefault 0 base (ojCount s) + 1
+        key = base ++ "#" ++ show n
+        (expect', mismatch) = case ojExpect s of
+          [] -> ([], Nothing)
+          k : rest | k == key -> (rest, Nothing)
+                   | otherwise -> (k : rest, Just k)
+        idx = maybe 0 (\(i, _, _) -> i) (ojStage s)
+     in (s {ojCount = M.insert base n (ojCount s), ojExpect = expect'}, (ojStage s, key, M.lookup (idx, key) (ojKnown s), S.member key (ojRedo s), mismatch))
+  case stage of
+    Nothing -> act
+    Just (idx, label, path) -> do
+      let fresh = do
+            appendFile path (opJournalLine idx key Nothing)
+            -- a panic inside the operation is a failure too: only a run
+            -- that was killed leaves the entry at "started"
+            v <- act `onException` appendFile path (opJournalLine idx key (Just Nothing))
+            appendFile path (opJournalLine idx key (Just (if failed v then Nothing else toJournalValue v)))
+            pure v
+      case (mismatch, known) of
+        (Just wanted, _) -> vmPanic ("stage \"" ++ label ++ "\" did not replay the same way: the earlier run did " ++ wanted ++ " here, and this run asks for " ++ key ++ " (" ++ shown ++ "); run the script without --resume to start over")
+        (_, Just (Just (Just jv))) | not redo -> do
+          hPutStrLn stderr ("[sol --resume] stage \"" ++ label ++ "\": not repeated: " ++ shown)
+          pure (fromJournalValue jv)
+        (_, Just (Just Nothing)) | not redo -> do
+          hPutStrLn stderr ("[sol --resume] stage \"" ++ label ++ "\": runs again, because it failed or its result could not be kept: " ++ shown)
+          fresh
+        (_, Just Nothing) | not redo ->
+          vmPanic ("stage \"" ++ label ++ "\": " ++ shown ++ " started in the earlier run and did not finish, so it may or may not have happened. Run again with --resume --redo '" ++ key ++ "' to do it again, or without --resume to start over")
+        _ -> fresh
+
 arityOf :: VMEnv -> Name -> IO Int
 arityOf env g = case M.lookup g (vmProg env) of
   Just fn -> pure (fnArity fn)
@@ -432,10 +582,11 @@ callSym env g args
   | M.member g (vmProg env) = execFn env g args
   | g == "Script.replayable", [callback] <- args = txReplayableScope (vmTx env) (apply env callback vUnit)
   | Just act <- deferCall g args = act
+  | g == "Stage.once", [VStr label, work] <- args = stageOnce label (apply env work vUnit)
   | g `elem` ["Stream.foldChunks", "Stream.foldLines", "Stream.foldCsv"] = streamFoldCall env g args
   | M.member g builtinArities = builtinCall env g args
   | Just op <- M.lookup g arithOps, [a, b] <- args = arith op a b
-  | Just (_, f) <- M.lookup g (vmHal env) = f args
+  | Just (_, f) <- M.lookup g (vmHal env) = opJournalled env g args (f args)
   | otherwise = vmPanic ("call to unknown symbol: " ++ g)
 
 arith :: ArithOp -> Value -> Value -> IO Value
@@ -477,11 +628,12 @@ halCall :: VMEnv -> Name -> [Value] -> IO Value
 halCall env g args
   | g == "Script.replayable", [callback] <- args = txReplayableScope (vmTx env) (apply env callback vUnit)
   | Just act <- deferCall g args = act
+  | g == "Stage.once", [VStr label, work] <- args = stageOnce label (apply env work vUnit)
   | g `elem` ["Stream.foldChunks", "Stream.foldLines", "Stream.foldCsv"] = streamFoldCall env g args
   | M.member g builtinArities = builtinCall env g args
   | otherwise = case M.lookup g (vmHal env) of
       Just (ar, f)
-        | length args == ar -> f args
+        | length args == ar -> opJournalled env g args (f args)
         | otherwise -> vmPanic ("HCALL " ++ g ++ ": arity mismatch")
       Nothing -> vmPanic ("HCALL: unknown HAL symbol " ++ g)
 

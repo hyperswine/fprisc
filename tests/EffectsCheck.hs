@@ -1,7 +1,7 @@
 module Main (main) where
 
 import Compiler.Compile.Support (impureViewPrimitives)
-import Control.Monad (unless)
+import Control.Monad (forM_, unless, when)
 import Data.List (intercalate, isInfixOf, isPrefixOf)
 import qualified Data.Map.Strict as M
 import qualified Data.Set as S
@@ -11,7 +11,7 @@ import Frontend.Parser (programWith)
 import Frontend.Syntax (MutClass (..), STop (..), Ty (..))
 import Modules (LoadResult (..), hashAST, loadProgram)
 import qualified Sol.Lang as SolLang
-import System.Directory (createDirectoryIfMissing, getCurrentDirectory, removeDirectoryRecursive)
+import System.Directory (createDirectoryIfMissing, doesDirectoryExist, doesFileExist, getCurrentDirectory, removeDirectoryRecursive)
 import System.Environment (getEnvironment)
 import System.Exit (ExitCode (..), exitFailure)
 import System.FilePath (takeExtension, (</>))
@@ -1852,7 +1852,8 @@ main = do
   expect ("a `>` statement may not change the world now: " ++ outM5 ++ errM5) (ecM5 /= ExitSuccess && "reaches immediate operation(s) writeNow" `isInfixOf` (outM5 ++ errM5))
   writeFile (mutDir </> "env.sol") "> Env.set \"FPR_MUT\" \"1\".\n"
   (ecM6, outM6, errM6) <- sol [mutDir </> "env.sol"]
-  expect ("a compensable primitive is still refused in `>`: " ++ outM6 ++ errM6) (ecM6 /= ExitSuccess && "reaches immediate operation(s) Env.set" `isInfixOf` (outM6 ++ errM6))
+  -- (stage 1 refused this; since stage 3 the runtime keeps its inverse)
+  expect ("a compensable primitive is allowed in `>`: " ++ outM6 ++ errM6) (ecM6 == ExitSuccess)
   -- the reports say what each statement reaches, after its handlers
   writeFile (mutDir </> "report.sol") (gitEffect ++ unlines
     [ "work : Unit -> String | effect Git ."
@@ -1975,5 +1976,122 @@ main = do
   expect ("the deferred example runs: " ++ outD11 ++ errD11)
     (ecD11 == ExitSuccess && lines outD11 == ["built index.json", "uploading index.json", "published", "built notes.txt", "rehearsed", "[sol] planned, not run:", "  upload notes.txt (after the commit)"])
 
+  -- 49. Mutation classes, stage 3: undo and journalled operations
+  -- (docs/2026-12-04-MUTATION-CLASSES-AMENDMENT.md, section 15). A
+  -- compensable primitive runs at once in a `>` statement and is undone if
+  -- the statement does not commit; an irreversible operation in a `>!` stage
+  -- is journalled, so `--resume` does not repeat it.
+  let undoDir = tmpDir </> "undo"
+      uFile n = undoDir </> n
+      spec argv = "(ProcessSpec [" ++ intercalate ", " (map show argv) ++ "] \"\" [] \"\" 5000)"
+      okDef = "ok r = case r of Ok v -> v | Err e -> error \"failed: {e}\".\n"
+      undoBody end = okDef ++ "> (_ = ok (Fs.copyNew " ++ show (uFile "a.txt") ++ " " ++ show (uFile "b.txt") ++ " 4096);"
+        ++ " _ = ok (Fs.renameNew " ++ show (uFile "a.txt") ++ " " ++ show (uFile "c.txt") ++ ");"
+        ++ " _ = ok (Proc.runUndoable " ++ spec ["touch", uFile "t.txt"] ++ " " ++ spec ["rm", uFile "t.txt"] ++ ");"
+        ++ " _ = writePath " ++ show (uFile "log.txt") ++ " \"x\"; " ++ end ++ ").\n"
+      undoRun name src args extraEnv = do
+        writeFile (uFile name) src
+        envU <- getEnvironment
+        readCreateProcessWithExitCode ((proc "./fpr" ("sol" : args ++ [uFile name])) {env = Just (extraEnv ++ envU)}) ""
+      present = mapM (doesFileExist . uFile) ["a.txt", "b.txt", "c.txt", "t.txt", "log.txt"]
+      resetUndo = do
+        ex <- doesDirectoryExist undoDir
+        when ex (removeDirectoryRecursive undoDir)
+        createDirectoryIfMissing True undoDir
+        writeFile (uFile "a.txt") "alpha"
+  -- an aborted statement leaves nothing behind
+  resetUndo
+  (ecU1, outU1, errU1) <- undoRun "abort.sol" (undoBody "error \"stop\"") [] []
+  stU1 <- present
+  expect ("an aborted `>` statement undoes its compensable operations: " ++ outU1 ++ errU1 ++ show stU1)
+    (ecU1 /= ExitSuccess && stU1 == [True, False, False, False, False])
+  -- a committed one keeps them
+  resetUndo
+  (ecU2, outU2, errU2) <- undoRun "commit.sol" (undoBody "Unit") [] []
+  stU2 <- present
+  expect ("a committed `>` statement keeps them: " ++ outU2 ++ errU2 ++ show stU2)
+    (ecU2 == ExitSuccess && stU2 == [False, True, True, True, True])
+  -- a conflict undoes them and the statement runs again
+  resetUndo
+  (ecU3, outU3, errU3) <- undoRun "retry.sol" (undoBody "Unit") [] [("SOL_FORCE_RETRY", "1")]
+  stU3 <- present
+  logU3 <- readFile (uFile "log.txt")
+  expect ("a re-run statement undoes and does them again: " ++ outU3 ++ errU3 ++ show stU3)
+    (ecU3 == ExitSuccess && stU3 == [False, True, True, True, True] && logU3 == "x" && "retrying" `isInfixOf` errU3)
+  -- a dry run undoes them
+  resetUndo
+  (ecU4, outU4, errU4) <- undoRun "commit.sol" (undoBody "Unit") ["--dry-run"] []
+  stU4 <- present
+  expect ("a dry run undoes them: " ++ outU4 ++ errU4 ++ show stU4) (ecU4 == ExitSuccess && stU4 == [True, False, False, False, False])
+  -- the new names do not overwrite
+  resetUndo
+  writeFile (uFile "b.txt") "old"
+  (ecU5, outU5, errU5) <- undoRun "exists.sol" ("> print (Fs.copyNew " ++ show (uFile "a.txt") ++ " " ++ show (uFile "b.txt") ++ " 4096).\n") [] []
+  bU5 <- readFile (uFile "b.txt")
+  expect ("Fs.copyNew refuses a target that exists: " ++ outU5 ++ errU5) (ecU5 == ExitSuccess && "Err" `isInfixOf` outU5 && bU5 == "old")
+  -- Http.get is a GET and nothing else
+  (ecU6, outU6, errU6) <- undoRun "http.sol" "> print (Http.get (HttpOptions 1000 1000 1000 NoRedirect \"\" []) (HttpRequest \"POST\" \"http://127.0.0.1:1/\" [] (Bytes.empty Unit))).\n" [] []
+  expect ("Http.get refuses another method: " ++ outU6 ++ errU6) (ecU6 == ExitSuccess && "Err" `isInfixOf` outU6 && "GET" `isInfixOf` outU6)
+  -- what has no inverse is still refused in `>`
+  forM_ [("writeNow \"x\" \"y\"", "writeNow"), ("Fs.copyNow \"a\" \"b\" 1", "Fs.copyNow"), ("NativeGit.commitNow 1000 \".\" \"a\" \"b\" \"c\"", "NativeGit.commitNow")] $ \(call, name) -> do
+    (ecU7, outU7, errU7) <- undoRun "refused.sol" ("> " ++ call ++ ".\n") ["--check"] []
+    expect (name ++ " is still refused in a `>` statement: " ++ outU7 ++ errU7) (ecU7 /= ExitSuccess && name `isInfixOf` (outU7 ++ errU7))
+  -- the report names the class
+  (ecU8, outU8, errU8) <- undoRun "report.sol" ("> Fs.renameNew \"a\" \"b\".\n") ["--effects"] []
+  expect ("the report lists a compensable primitive: " ++ outU8 ++ errU8) (ecU8 == ExitSuccess && "compensable: Fs.renameNew" `isInfixOf` (outU8 ++ errU8))
+
+  -- journalled operations: the stage fails after two steps; resumed, the
+  -- steps that finished are not repeated and the one that failed is
+  let stState = undoDir </> "state"
+      stLog = uFile "steps.txt"
+      step tag = "Proc.runNow " ++ spec ["/bin/sh", "-c", "echo " ++ tag ++ " >> " ++ stLog]
+      gate = "Proc.runNow " ++ spec ["/bin/sh", "-c", "echo gate >> " ++ stLog ++ "; test -f " ++ uFile "go"]
+      stageSrc = okDef ++ unlines
+        [ "passed r = case r of Ok v -> v | Err e -> error \"gate\"."
+        , ">! stage \"release\" {"
+        , "   a = ok (" ++ step "one" ++ ");"
+        , "   b = Stage.once \"pair\" (fn u -> (x = ok (" ++ step "two" ++ "); ok (" ++ step "three" ++ ")));"
+        , "   c = ok (" ++ gate ++ ");"
+        , "   d = if exists " ++ show (uFile "go") ++ " then 0 else error \"no go file\";"
+        , "   ok (" ++ step "four" ++ ")"
+        , "  }."
+        , "> print \"released\"."
+        ]
+      stEnv = [("SOL_STATE_DIR", stState)]
+  resetUndo
+  (ecJ1, outJ1, errJ1) <- undoRun "stage.sol" stageSrc [] stEnv
+  logJ1 <- readFile stLog
+  expect ("the stage fails part way: " ++ outJ1 ++ errJ1) (ecJ1 /= ExitSuccess && lines logJ1 == ["one", "two", "three", "gate"])
+  writeFile (uFile "go") ""
+  (ecJ2, outJ2, errJ2) <- undoRun "stage.sol" stageSrc ["--resume"] stEnv
+  logJ2 <- readFile stLog
+  expect ("--resume does not repeat what finished, and tries again what failed: " ++ outJ2 ++ errJ2 ++ logJ2)
+    (ecJ2 == ExitSuccess && lines logJ2 == ["one", "two", "three", "gate", "gate", "four"] && "released" `isInfixOf` outJ2
+      && "not repeated: Stage.once \"pair\"" `isInfixOf` errJ2 && "runs again, because it failed" `isInfixOf` errJ2)
+  -- an operation that started and did not finish stops the resume until
+  -- the user says to do it again
+  resetUndo
+  let slowSrc = unlines
+        [ ">! stage \"push\" {"
+        , "   a = Proc.runNow " ++ spec ["/bin/sh", "-c", "echo first >> " ++ stLog] ++ ";"
+        , "   b = Proc.runNow " ++ spec ["/bin/sh", "-c", "echo second >> " ++ stLog ++ "; test -f " ++ uFile "fast" ++ " || kill -9 $PPID"] ++ ";"
+        , "   print \"pushed\""
+        , "  }."
+        ]
+  (ecJ3, outJ3, errJ3) <- undoRun "slow.sol" slowSrc [] stEnv
+  expect ("the run is killed inside an operation: " ++ outJ3 ++ errJ3) (ecJ3 /= ExitSuccess)
+  writeFile (uFile "fast") ""
+  (ecJ4, outJ4, errJ4) <- undoRun "slow.sol" slowSrc ["--resume"] stEnv
+  let redoKey = takeWhile (/= '\'') (drop 1 (dropWhile (/= '\'') (snd (breakOn "--redo " (outJ4 ++ errJ4)))))
+      breakOn pat str = case [i | i <- [0 .. length str], pat `isPrefixOf` drop i str] of
+        i : _ -> splitAt i str
+        [] -> (str, "")
+  expect ("--resume stops at an operation that may or may not have happened: " ++ outJ4 ++ errJ4)
+    (ecJ4 /= ExitSuccess && "started in the earlier run and did not finish" `isInfixOf` (outJ4 ++ errJ4) && "Proc.runNow#" `isPrefixOf` redoKey)
+  (ecJ5, outJ5, errJ5) <- undoRun "slow.sol" slowSrc ["--resume", "--redo", redoKey] stEnv
+  logJ5 <- readFile stLog
+  expect ("--redo runs it again and the first is still not repeated: " ++ outJ5 ++ errJ5 ++ logJ5)
+    (ecJ5 == ExitSuccess && lines logJ5 == ["first", "second", "second"] && "pushed" `isInfixOf` outJ5)
+
   removeDirectoryRecursive tmpDir
-  putStrLn "EffectsCheck: all 48 test groups passed!"
+  putStrLn "EffectsCheck: all 49 test groups passed!"

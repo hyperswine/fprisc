@@ -304,5 +304,11 @@ tokenFree =
     ("Proc.streamNow", "Proc.streamWith"),
     ("Proc.inheritNow", "Proc.inheritWith"),
     ("Fs.copyNow", "Fs.copyWith"),
-    ("Fs.renameNow", "Fs.renameWith")
+    ("Fs.renameNow", "Fs.renameWith"),
+    -- the stage 3 names have no token form yet: under --sandbox they are refused
+    ("Http.get", "Http.requestWith"),
+    ("Http.head", "Http.requestWith"),
+    ("Proc.runUndoable", "Proc.runWith"),
+    ("Fs.copyNew", "Fs.copyWith"),
+    ("Fs.renameNew", "Fs.renameWith")
   ]
