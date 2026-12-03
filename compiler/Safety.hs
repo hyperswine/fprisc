@@ -227,6 +227,11 @@ safetySuggestions (SafetyResult _ suggestions)=suggestions
 safetyCheck :: S.Set Name -> [STop] -> [(Name, String)] -> ([String], [String])
 safetyCheck names tops notes = let result=checkSafety names tops notes
   in (map Diagnostic.renderLegacyDiagnostic (safetyDiagnostics result),safetySuggestions result)
+-- primitives whose inverse is the author's word (Effects.assertedInverse):
+-- using one is a reason to be marked `unsafe`
+assertedInverses :: [Name]
+assertedInverses = ["Proc.runUndoable"]
+
 checkSafety :: S.Set Name -> [STop] -> [(Name, String)] -> SafetyResult
 checkSafety preludeNames tops notes = SafetyResult errs suggests
   where
@@ -292,6 +297,8 @@ checkSafety preludeNames tops notes = SafetyResult errs suggests
                n <- S.toList marked,
                not (S.member n required),
                not (n == "main" && taints n),
+               -- a marker that owns up to an unchecked inverse is not redundant
+               not (any (`elem` assertedInverses) (cgMentions cg n)),
                S.member n topSet,
                not (blessed n),
                not (moduleUnsafe n)
@@ -329,11 +336,13 @@ data CallGraph = CallGraph
     -- local functions (defined in a block) that call themselves: no local
     -- signature can mark or measure them, so their enclosing top-level
     -- function counts as recursive
-    cgLocalRec :: Name -> [Name]
+    cgLocalRec :: Name -> [Name],
+    -- every free name a function's bodies mention, primitives included
+    cgMentions :: Name -> [Name]
   }
 
 callGraphOf :: [STop] -> CallGraph
-callGraphOf tops = CallGraph bindNames clausesOf callsOf sccs localRecOf
+callGraphOf tops = CallGraph bindNames clausesOf callsOf sccs localRecOf mentionsOf
   where
     bindNames = nub [n | TBind n _ _ _ <- tops]
     topSet = S.fromList bindNames
@@ -346,6 +355,7 @@ callGraphOf tops = CallGraph bindNames clausesOf callsOf sccs localRecOf
           gExprs = [e | gd <- g, e <- case gd of GBool e' -> [e']; GPat _ e' -> [e']]
        in topRefs2 gbound b ++ concatMap (topRefs2 bound) gExprs
     callsOf n = nub (concatMap refs (clausesOf n))
+    mentionsOf n = nub (concat [coll (S.fromList (concatMap patVars ps)) b | (ps, _, b) <- clausesOf n])
     -- free applied top-level names (same recipe as Infer's SCC pass)
     topRefs2 bound e = [n | n <- coll bound e, S.member n topSet]
     localRecOf n = nub (concat [localRec (ps, g, b) | (ps, g, b) <- clausesOf n])

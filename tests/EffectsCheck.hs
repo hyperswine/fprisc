@@ -1985,7 +1985,7 @@ main = do
       uFile n = undoDir </> n
       spec argv = "(ProcessSpec [" ++ intercalate ", " (map show argv) ++ "] \"\" [] \"\" 5000)"
       okDef = "ok r = case r of Ok v -> v | Err e -> error \"failed: {e}\".\n"
-      undoBody end = okDef ++ "> (_ = ok (Fs.copyNew " ++ show (uFile "a.txt") ++ " " ++ show (uFile "b.txt") ++ " 4096);"
+      undoBody end = "unsafe program.\n" ++ okDef ++ "> (_ = ok (Fs.copyNew " ++ show (uFile "a.txt") ++ " " ++ show (uFile "b.txt") ++ " 4096);"
         ++ " _ = ok (Fs.renameNew " ++ show (uFile "a.txt") ++ " " ++ show (uFile "c.txt") ++ ");"
         ++ " _ = ok (Proc.runUndoable " ++ spec ["touch", uFile "t.txt"] ++ " " ++ spec ["rm", uFile "t.txt"] ++ ");"
         ++ " _ = writePath " ++ show (uFile "log.txt") ++ " \"x\"; " ++ end ++ ").\n"
@@ -2036,6 +2036,13 @@ main = do
   forM_ [("writeNow \"x\" \"y\"", "writeNow"), ("Fs.copyNow \"a\" \"b\" 1", "Fs.copyNow"), ("NativeGit.commitNow 1000 \".\" \"a\" \"b\" \"c\"", "NativeGit.commitNow")] $ \(call, name) -> do
     (ecU7, outU7, errU7) <- undoRun "refused.sol" ("> " ++ call ++ ".\n") ["--check"] []
     expect (name ++ " is still refused in a `>` statement: " ++ outU7 ++ errU7) (ecU7 /= ExitSuccess && name `isInfixOf` (outU7 ++ errU7))
+  -- an inverse that is only asserted needs `unsafe`
+  let undoable = "Proc.runUndoable " ++ spec ["true"] ++ " " ++ spec ["true"]
+  (ecU9, outU9, errU9) <- undoRun "asserted.sol" ("> " ++ undoable ++ ".\n") ["--check"] []
+  expect ("Proc.runUndoable is refused outside unsafe code: " ++ outU9 ++ errU9)
+    (ecU9 /= ExitSuccess && "uses Proc.runUndoable, whose inverse is asserted and not checked" `isInfixOf` (outU9 ++ errU9))
+  (ecU10, outU10, errU10) <- undoRun "asserted_fn.sol" ("go : unsafe Unit -> Result ProcessResult String | effect IO .\ngo u = " ++ undoable ++ ".\n> go Unit.\n") ["--check"] []
+  expect ("a function marked unsafe may use it: " ++ outU10 ++ errU10) (ecU10 == ExitSuccess)
   -- the report names the class
   (ecU8, outU8, errU8) <- undoRun "report.sol" ("> Fs.renameNew \"a\" \"b\".\n") ["--effects"] []
   expect ("the report lists a compensable primitive: " ++ outU8 ++ errU8) (ecU8 == ExitSuccess && "compensable: Fs.renameNew" `isInfixOf` (outU8 ++ errU8))

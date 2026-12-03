@@ -1369,7 +1369,7 @@ classesReached withPerforms primClass tops e00 = nub (go S.empty (sFree e0) (per
       | otherwise = go (S.insert n seen) rest acc
 
 mutationErrors :: (Name -> Maybe MutClass) -> [STop] -> [Diagnostic]
-mutationErrors primClass tops = declErrs ++ handlerErrs
+mutationErrors primClass tops = declErrs ++ handlerErrs ++ assertedErrs
   where
     effects = M.fromList [(n, ops) | TEffect n ops <- tops]
     declared = declaredClasses tops
@@ -1406,6 +1406,25 @@ mutationErrors primClass tops = declErrs ++ handlerErrs
           not (null bad)
       ]
     owners = [(fn, b) | TBind fn _ _ b <- tops] ++ [("<statement>", e) | TEval e <- tops]
+    -- An inverse the author asserts and nothing checks is a claim stronger
+    -- than the code proves (amendment section 7, point 2): its use sits in a
+    -- function marked `unsafe`, or in a file that starts `unsafe program.`
+    unsafeSigs = S.fromList [n | TSig n _ pres <- tops, any (\p -> (fst <$> p) == Just "$unsafe") pres]
+    assertedErrs =
+      [ inDefinition owner (diagnostic EffectError Nothing
+          ("uses " ++ prim ++ ", whose inverse is asserted and not checked: " ++ fix))
+        | not (S.member "$module" unsafeSigs),
+          prim <- assertedInverse, primClass prim /= Nothing,
+          (owner, body) <- owners, not (S.member owner unsafeSigs),
+          prim `elem` [v | SVar v <- universe body],
+          let fix = if owner == "<statement>"
+                then "call it from a function marked `unsafe`, or start the file with `unsafe program.`"
+                else "mark '" ++ displayName owner ++ "' `unsafe` in its signature, or start the file with `unsafe program.`"
+      ]
+
+-- primitives that are compensable only on the author's word
+assertedInverse :: [Name]
+assertedInverse = ["Proc.runUndoable"]
 
 -- The mutations section of `sol --requirements`, `--effects` and `--plan`:
 -- the classes the script's effects declare, and for each statement what it

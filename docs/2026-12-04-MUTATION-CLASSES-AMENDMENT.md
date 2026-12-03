@@ -849,3 +849,22 @@ Tests: group 49 of [tests/EffectsCheck.hs](../tests/EffectsCheck.hs).
 
 **Open for the owner:** whether `Proc.runUndoable` should need `unsafe`,
 or a grant, since its inverse is asserted and not checked.
+
+### 15.1 Decided: `Proc.runUndoable` needs `unsafe` (4 December)
+
+The owner settled the open point above. `Proc.runUndoable` is compensable
+on the author's word, which is the case §7 point 2 names: a class stronger
+than the code proves. Its use is now refused unless it sits in a function
+whose signature is marked `unsafe`, or in a file that starts
+`unsafe program.`:
+
+```
+undoableTouch : unsafe String -> Result ProcessResult String | effect IO .
+undoableTouch path = Proc.runUndoable (P.spec ["touch", path]) (P.spec ["rm", path]).
+```
+
+A statement that calls it directly gets the same message, and is told to
+move the call into a marked function or to mark the file. A statement may
+call a marked function, as `main` may. The safe/unsafe check no longer
+calls such a marker redundant. The other four compensable primitives have
+exact inverses kept by the runtime and need no marker.
