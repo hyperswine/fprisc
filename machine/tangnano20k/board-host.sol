@@ -22,6 +22,8 @@
 # byte, because the board's receiver holds one byte).
 # Exit status: 0 pass, 1 guest or check failure, 2 usage, 3 timeout.
 
+Ops = use "../../sol/lib/ops".
+
 maxPayload = 1048576.
 
 # ends the run: the exit status, after the message on stderr
@@ -54,6 +56,7 @@ readFileBytes path = case Stream.openRead path 65536 of
 Opts = { image : String, port : String, root : String, isa : String, buildId : String,
          mhz : Int, settle : Int, timeout : Int, memMhz : Int, xlen : Int,
          args : List String, inputs : List String, env : List String }.
+coeffect RunOpts : Opts.
 defaults = { image = "", port = "", root = ".", isa = "", buildId = "", mhz = 0, settle = 0,
              timeout = 120, memMhz = 0, xlen = 32, args = [], inputs = [], env = [] }.
 
@@ -100,12 +103,13 @@ parseOpts o argv = case argv of
 
 # ---- the virtual device ----------------------------------------------------------
 argBytes a = b = bytesOf a; Bytes.concat [Bytes.putU32le (Bytes.len b), b].
-encodedArgs o =
+encodedArgs u =
+  o = get RunOpts;
   out = Bytes.concat (Bytes.putU32le (List.len o.args) :: List.map argBytes o.args);
   if Bytes.len out > 65536 then die 2 "program arguments exceed 65536 encoded bytes" else out.
 
 realpath path =
-  ProcessResult status out err = unwrap (Proc.runNow (ProcessSpec ["realpath",path] "" [] "" 0));
+  ProcessResult status out err = unwrap (perform Ops.Process.run (ProcessSpec ["realpath",path] "" [] "" 0));
   if status == 0 then Ok (Str.trim out) else Err (Str.trim err).
 parentOf path = i = lastIndexOf 47 path; if i <= 0 then "" else Str.slice path 0 i.
 under root real = real == root or Str.startsWith "{root}/" real.
@@ -118,8 +122,10 @@ staysInside root probe = if probe == "" or probe == root then True else
 
 # A request path is relative, has no NUL, and stays inside the root both
 # lexically and after following symlinks of whatever already exists.
-devicePath : unsafe Opts -> String -> Result String String .
-devicePath o rel = case realpath o.root of
+devicePath : unsafe String -> Result String String .
+devicePath rel =
+  o = get RunOpts;
+  case realpath o.root of
     Err _ -> Err "virtual root is missing"
   | Ok root ->
       if rel == "" or Str.indexOf (chr 0) rel >= 0 or Str.startsWith "/" rel then Err "virtual path must be relative"
@@ -136,30 +142,32 @@ devicePath o rel = case realpath o.root of
             if staysInside root path then Ok path else Err "virtual path escapes root".
 
 # (status, reply): status 0 ok, 1 failure with the reason as the reply
-dispatch : unsafe Opts -> Int -> Bytes -> (Int, Bytes) .
-dispatch o op data = case op of
-    1 -> (case devicePath o (textOf data) of
+dispatch : unsafe Int -> Bytes -> (Int, Bytes) .
+dispatch op data =
+  o = get RunOpts;
+  case op of
+    1 -> (case devicePath (textOf data) of
             Err why -> (1, bytesOf why)
           | Ok path -> (case readFileBytes path of
                 Err why -> (1, bytesOf (str why))
               | Ok b -> if Bytes.len b > maxPayload then (1, bytesOf "virtual reply too large") else (0, b)))
-  | 2 -> (case devicePath o (textOf data) of Err why -> (1, bytesOf why) | Ok path -> (0, bytesOf (if exists path then "1" else "0")))
-  | 3 -> deviceWrite o True data
-  | 4 -> deviceWrite o False data
+  | 2 -> (case devicePath (textOf data) of Err why -> (1, bytesOf why) | Ok path -> (0, bytesOf (if exists path then "1" else "0")))
+  | 3 -> deviceWrite True data
+  | 4 -> deviceWrite False data
   | 5 -> name = textOf data;
          (case List.filter (fn kv -> Str.startsWith "{name}=" kv) o.env of
              kv :: _ -> (0, bytesOf (Str.slice kv (Str.len name + 1) (Str.len kv)))
            | [] -> (1, bytesOf "unset"))
   | 6 -> if Bytes.len data != 0 then (1, bytesOf "clock payload must be empty") else (0, bytesOf "{nowUs Unit}")
-  | 9 -> if Bytes.len data != 0 then (1, bytesOf "arguments payload must be empty") else (0, encodedArgs o)
+  | 9 -> if Bytes.len data != 0 then (1, bytesOf "arguments payload must be empty") else (0, encodedArgs Unit)
   | _ -> (1, bytesOf "virtual operation unavailable").
 # NAME \0 CONTENTS; replace or append
-deviceWrite : unsafe Opts -> Bool -> Bytes -> (Int, Bytes) .
-deviceWrite o replace data =
+deviceWrite : unsafe Bool -> Bytes -> (Int, Bytes) .
+deviceWrite replace data =
   text = textOf data;
   sep = Str.indexOf (chr 0) text;
   if sep < 0 then (1, bytesOf "write request has no path separator") else
-    case devicePath o (Str.slice text 0 sep) of
+    case devicePath (Str.slice text 0 sep) of
       Err why -> (1, bytesOf why)
     | Ok path ->
         body = Str.slice text (sep + 1) (Str.len text);
@@ -167,7 +175,7 @@ deviceWrite o replace data =
         (0, Bytes.empty Unit).
 
 # input lines are served in order: the next one is the count already served
-nextInput o served = if served >= List.len o.inputs then (1, bytesOf "eof") else (0, bytesOf (o.inputs ! served)).
+nextInput served = o = get RunOpts; if served >= List.len o.inputs then (1, bytesOf "eof") else (0, bytesOf (o.inputs ! served)).
 
 # ---- frames -------------------------------------------------------------------------
 hex8 n = padHex 8 n.
@@ -232,23 +240,23 @@ Serve = { pending : String, sequence : Int, served : Int, exits : Int }.
 
 # Serve the guest until the ROM's DONE (board) or end of stream (qemu): 0
 # for a pass, 1 for a failure, 3 for a timeout.
-serve : unsafe Opts -> Bool -> Int -> Serve -> Link -> (Int, Option Link) .
-serve o board deadline st l =
+serve : unsafe Bool -> Int -> Serve -> Link -> (Int, Option Link) .
+serve board deadline st l =
   nl = Str.indexOf "\n" st.pending;
   if nl >= 0 then
     line = Str.slice st.pending 0 nl;
     rest = Str.slice st.pending (nl + 1) (Str.len st.pending);
     (if Str.startsWith "@FPR1 " line then
       (seq, op, payload) = (case parseFrame line of Ok f -> f | Err why -> (0, 0 - 1, bytesOf why));
-      (status, reply) = (if op < 0 then (1, payload) else if op == 8 then (if Bytes.len payload != 0 then (1, bytesOf "input payload must be empty") else nextInput o st.served) else dispatch o op payload);
+      (status, reply) = (if op < 0 then (1, payload) else if op == 8 then (if Bytes.len payload != 0 then (1, bytesOf "input payload must be empty") else nextInput st.served) else dispatch op payload);
       served = (if op == 8 and status == 0 then st.served + 1 else st.served);
       l2 = (if op < 0 then fail l 1 (textOf payload)
             else if seq != st.sequence + 1 then fail l 1 "guest sequence out of order"
             else respond (makeFrame seq status reply) l);
-      serve o board deadline { st | pending = rest, sequence = seq, served = served } l2
+      serve board deadline { st | pending = rest, sequence = seq, served = served } l2
     else
       _ = print line;
-      serve o board deadline { st | pending = rest, exits = st.exits + (if line == "FPR EXIT 0" then 1 else 0) } l)
+      serve board deadline { st | pending = rest, exits = st.exits + (if line == "FPR EXIT 0" then 1 else 0) } l)
   else if board and Str.endsWith "DONE" st.pending then
     _ = print st.pending;
     _ = closeLink (st.exits == 0) l;
@@ -261,7 +269,7 @@ serve o board deadline st l =
   else
     (r, l2) = linkRead 4096 50 l;
     case r of
-      Ok chunk -> serve o board deadline { st | pending = st.pending + textOf chunk } l2
+      Ok chunk -> serve board deadline { st | pending = st.pending + textOf chunk } l2
     | Err why -> if board then fail l2 1 "serial port: {why}" else
         _ = (if st.pending != "" then print st.pending else Unit);
         # qemu: end of stream; the caller checks the exit
@@ -313,7 +321,8 @@ queryIdentity attempt l =
           Ok id -> (id, l3)
         | Err why -> fail l3 1 why.
 
-checkIdentity o id imageBytes =
+checkIdentity id imageBytes =
+  o = get RunOpts;
   padded = (imageBytes + 3) / 4 * 4;
   if id.isa != "rv32im" and id.isa != "rv32imc" then "unsupported board ISA {id.isa}"
   else if o.isa != "" and id.isa != o.isa then "board ISA mismatch: board reports {id.isa}, expected {o.isa}"
@@ -343,43 +352,51 @@ upload image mhzMilli l =
 cmdBoard : unsafe List String -> Int .
 cmdBoard argv =
   o = parseOpts defaults argv;
-  _ = (if o.port == "" or o.mhz <= 0 then die 2 "board needs --port and a positive --mhz" else Unit);
-  _ = encodedArgs o; # refuse bad arguments before touching the board
-  image = (case readFileBytes o.image of Ok b -> b | Err why -> die 2 "{o.image}: {why}");
-  _ = (if Bytes.len image == 0 or Bytes.len image > 2097152 then die 2 "image must contain 1..2 MiB" else Unit);
-  baud = (o.mhz * 1000 + 434) / 868;
-  port = (case Serial.open o.port baud of Ok p -> p | Err why -> die 1 why);
-  # Some USB bridges (the Arty S7's FTDI) drop what is written in roughly
-  # the first second after the port opens.
-  l0 = drain 10 (OnBoard port);
-  l1 = (if o.settle > 0 then _ = Sys.sleepUs (o.settle * 1000); drain 10 l0 else l0);
-  (id, l2) = queryIdentity 0 l1;
-  _ = eprint "board-host: SRID1 isa={id.isa} cpu={id.cpu} mem={id.mem} ram={id.ram} max={id.max} cap={id.cap} id={id.id}";
-  refused = checkIdentity o id (Bytes.len image);
-  l3 = (if refused != "" then fail l2 1 refused else upload image (o.mhz) l2);
-  l4 = sendAll (bytesOf "G") l3;
-  # 'G' answers ERR NOIMG at once when no verified image is held
-  (first, l5) = linkRead 256 20 l4;
-  start = (case first of Ok b -> textOf b | Err why -> "");
-  l6 = (if Str.startsWith "ERR NOIMG" start then fail l5 1 "ROM refused guarded execution ('G'): ERR NOIMG" else l5);
-  (code, rest) = serve o True (nowUs Unit + o.timeout * 1000000) { pending = start, sequence = 0, served = 0, exits = 0 } l6;
-  case rest of None -> code | Some l -> _ = closeLink False l; code.
+  with o as RunOpts in
+    handle Ops.Process.run spec -> Ops.liveProcess spec in
+      stage "Board Session" {
+        _ = (if o.port == "" or o.mhz <= 0 then die 2 "board needs --port and a positive --mhz" else Unit);
+        _ = encodedArgs Unit; # refuse bad arguments before touching the board
+        image = (case readFileBytes o.image of Ok b -> b | Err why -> die 2 "{o.image}: {why}");
+        _ = (if Bytes.len image == 0 or Bytes.len image > 2097152 then die 2 "image must contain 1..2 MiB" else Unit);
+        baud = (o.mhz * 1000 + 434) / 868;
+        port = (case Serial.open o.port baud of Ok p -> p | Err why -> die 1 why);
+        # Some USB bridges (the Arty S7's FTDI) drop what is written in roughly
+        # the first second after the port opens.
+        l0 = drain 10 (OnBoard port);
+        l1 = (if o.settle > 0 then _ = Sys.sleepUs (o.settle * 1000); drain 10 l0 else l0);
+        (id, l2) = queryIdentity 0 l1;
+        _ = eprint "board-host: SRID1 isa={id.isa} cpu={id.cpu} mem={id.mem} ram={id.ram} max={id.max} cap={id.cap} id={id.id}";
+        refused = checkIdentity id (Bytes.len image);
+        l3 = (if refused != "" then fail l2 1 refused else upload image (o.mhz) l2);
+        l4 = sendAll (bytesOf "G") l3;
+        # 'G' answers ERR NOIMG at once when no verified image is held
+        (first, l5) = linkRead 256 20 l4;
+        start = (case first of Ok b -> textOf b | Err why -> "");
+        l6 = (if Str.startsWith "ERR NOIMG" start then fail l5 1 "ROM refused guarded execution ('G'): ERR NOIMG" else l5);
+        (code, rest) = serve True (nowUs Unit + o.timeout * 1000000) { pending = start, sequence = 0, served = 0, exits = 0 } l6;
+        case rest of None -> code | Some l -> _ = closeLink False l; code
+      }.
 
 cmdQemu : unsafe List String -> Int .
 cmdQemu argv =
   o = parseOpts defaults argv;
-  _ = encodedArgs o;
-  exe = "qemu-system-riscv{o.xlen}";
-  child = (case Child.open [exe,"-machine","virt","-m","8M","-bios","none","-kernel",o.image,
-                            "-display","none","-monitor","none","-serial","stdio"] of Ok c -> c | Err why -> die 1 why);
-  (code, rest) = serve o False (nowUs Unit + o.timeout * 1000000) { pending = "", sequence = 0, served = 0, exits = 0 } (InQemu child);
-  case rest of
-    None -> code
-  | Some (InQemu c) -> (case Child.wait 5000 c of
-        Err why -> die 1 "QEMU did not exit: {why}"
-      | Ok 0 -> (if code == 0 then 0 else _ = eprint "board-host: no successful runtime exit"; 1)
-      | Ok status -> _ = eprint "board-host: QEMU exit status {status}"; 1)
-  | Some l -> _ = closeLink True l; code.
+  with o as RunOpts in
+    handle Ops.Process.run spec -> Ops.liveProcess spec in
+      stage "QEMU Session" {
+        _ = encodedArgs Unit;
+        exe = "qemu-system-riscv{o.xlen}";
+        child = (case Child.open [exe,"-machine","virt","-m","8M","-bios","none","-kernel",o.image,
+                                  "-display","none","-monitor","none","-serial","stdio"] of Ok c -> c | Err why -> die 1 why);
+        (code, rest) = serve False (nowUs Unit + o.timeout * 1000000) { pending = "", sequence = 0, served = 0, exits = 0 } (InQemu child);
+        case rest of
+          None -> code
+        | Some (InQemu c) -> (case Child.wait 5000 c of
+              Err why -> die 1 "QEMU did not exit: {why}"
+            | Ok 0 -> (if code == 0 then 0 else _ = eprint "board-host: no successful runtime exit"; 1)
+            | Ok status -> _ = eprint "board-host: QEMU exit status {status}"; 1)
+        | Some l -> _ = closeLink True l; code
+      }.
 
 # ---- classifier reference ------------------------------------------------------------
 # The same data and tree as the guest's classifier fixture, with Sol's
@@ -461,7 +478,7 @@ checkRuns logText repeats want tree =
   runs = (case grouped of (done, None) -> List.rev done | (done, Some ls) -> List.rev (List.rev ls :: done));
   _ = (if List.len runs > repeats then die 1 "classifier: more than {repeats} runs in the log" else Unit);
   elapsed = List.map (fn k -> run = runs ! k;
-      _ = List.map (fn w -> if List.len (List.filter (fn l -> l == w) run) != 1 then die 1 "classifier run {k + 1}: expected exactly one '{w}'" else Unit) want;
+      _ = List.each (fn w -> if List.len (List.filter (fn l -> l == w) run) != 1 then die 1 "classifier run {k + 1}: expected exactly one '{w}'" else Unit) want;
       _ = (case tree of
           Leaf _ -> if List.has "root: leaf" run then Unit else die 1 "classifier run {k + 1}: expected a leaf root"
         | Split col thr _ _ -> (case List.filter (Str.startsWith "root split: col ") run of
@@ -501,33 +518,35 @@ cmdDtree argv =
   train = parseInt (argv ! 0); test = parseInt (argv ! 1);
   bins = parseInt (argv ! 2); maxDepth = parseInt (argv ! 3); minLeaf = parseInt (argv ! 4);
   _ = (if train < 1 or test < 1 or minLeaf < 1 or bins < 2 or maxDepth < 1 or maxDepth > 12 then die 2 "positive sizes, bins >= 2 and depth 1..12 required" else Unit);
-  tr = dataset 42 train;
-  te = dataset 7 test;
-  (lo0, w0, codes0) = colStats bins (List.map (fn r -> (x, z, y) = r; x) tr);
-  (lo1, w1, codes1) = colStats bins (List.map (fn r -> (x, z, y) = r; z) tr);
-  rows = List.map (fn t -> (k0, rest) = t; (k1, r) = rest; (x, z, y) = r; (k0, k1, y)) (List.zip codes0 (List.zip codes1 tr));
-  c = { bins = bins, maxDepth = maxDepth, minLeaf = minLeaf, lo = [lo0, lo1], width = [w0, w1] };
-  tree = build c rows 0;
-  (nodes, depth) = shape tree;
-  (trHits, trDigest, trSha) = score tree tr;
-  (teHits, teDigest, teSha) = score tree te;
-  want = ["DTREE BEGIN train={train} test={test} bins={bins} depth={maxDepth} minLeaf={minLeaf}", "DTREE DATA READY",
-          "DTREE nodes={nodes} depth={depth}", "DTREE train hits={trHits}/{train} digest={trDigest}",
-          "DTREE test hits={teHits}/{test} digest={teDigest}"];
-  root = (case tree of Leaf v -> "\"root\":\{\"leaf\":{v}\}," | Split col thr _ _ -> "\"root\":\{\"column\":{col},\"threshold\":{thr}\},");
-  reference = "\{\"reference\":\{\"train_rows\":{train},\"test_rows\":{test},\"bins\":{bins},\"max_depth\":{maxDepth},\"min_leaf\":{minLeaf},"
-    + "\"nodes\":{nodes},\"depth\":{depth},"
-    + "\"train\":\{\"hits\":{trHits},\"rows\":{train},\"digest\":{trDigest},\"predictions_sha256\":\"{trSha}\"\},"
-    + "\"test\":\{\"hits\":{teHits},\"rows\":{test},\"digest\":{teDigest},\"predictions_sha256\":\"{teSha}\"\},"
-    + root + "\"entropy\":\"Sol Num.log2; the classifier uses its own 48-step log2\"\}";
-  checked = (if List.len argv == 7 then
-      repeats = parseInt (argv ! 6);
-      _ = (if repeats < 1 or repeats > 100 then die 2 "REPEATS must be 1..100" else Unit);
-      (elapsed, heap) = checkRuns (case readFileBytes (argv ! 5) of Ok b -> textOf b | Err why -> die 2 "{argv ! 5}: {why}") repeats want tree;
-      ",\"elapsed_us_runs\":[{strJoin "," (List.map str elapsed)}],\"heap_samples\":[{strJoin "," heap}]"
-    else "");
-  _ = print (reference + checked + "\}");
-  0.
+  stage "Decision Tree Reference" {
+    tr = dataset 42 train;
+    te = dataset 7 test;
+    (lo0, w0, codes0) = colStats bins (List.map (fn r -> (x, z, y) = r; x) tr);
+    (lo1, w1, codes1) = colStats bins (List.map (fn r -> (x, z, y) = r; z) tr);
+    rows = List.map (fn t -> (k0, rest) = t; (k1, r) = rest; (x, z, y) = r; (k0, k1, y)) (List.zip codes0 (List.zip codes1 tr));
+    c = { bins = bins, maxDepth = maxDepth, minLeaf = minLeaf, lo = [lo0, lo1], width = [w0, w1] };
+    tree = build c rows 0;
+    (nodes, depth) = shape tree;
+    (trHits, trDigest, trSha) = score tree tr;
+    (teHits, teDigest, teSha) = score tree te;
+    want = ["DTREE BEGIN train={train} test={test} bins={bins} depth={maxDepth} minLeaf={minLeaf}", "DTREE DATA READY",
+            "DTREE nodes={nodes} depth={depth}", "DTREE train hits={trHits}/{train} digest={trDigest}",
+            "DTREE test hits={teHits}/{test} digest={teDigest}"];
+    root = (case tree of Leaf v -> "\"root\":\{\"leaf\":{v}\}," | Split col thr _ _ -> "\"root\":\{\"column\":{col},\"threshold\":{thr}\},");
+    reference = "\{\"reference\":\{\"train_rows\":{train},\"test_rows\":{test},\"bins\":{bins},\"max_depth\":{maxDepth},\"min_leaf\":{minLeaf},"
+      + "\"nodes\":{nodes},\"depth\":{depth},"
+      + "\"train\":\{\"hits\":{trHits},\"rows\":{train},\"digest\":{trDigest},\"predictions_sha256\":\"{trSha}\"\},"
+      + "\"test\":\{\"hits\":{teHits},\"rows\":{test},\"digest\":{teDigest},\"predictions_sha256\":\"{teSha}\"\},"
+      + root + "\"entropy\":\"Sol Num.log2; the classifier uses its own 48-step log2\"\}";
+    checked = (if List.len argv == 7 then
+        repeats = parseInt (argv ! 6);
+        _ = (if repeats < 1 or repeats > 100 then die 2 "REPEATS must be 1..100" else Unit);
+        (elapsed, heap) = checkRuns (case readFileBytes (argv ! 5) of Ok b -> textOf b | Err why -> die 2 "{argv ! 5}: {why}") repeats want tree;
+        ",\"elapsed_us_runs\":[{strJoin "," (List.map str elapsed)}],\"heap_samples\":[{strJoin "," heap}]"
+      else "");
+    _ = print (reference + checked + "\}");
+    0
+  }.
 
 main : unsafe Unit -> Int .
 main u = case args Unit of
