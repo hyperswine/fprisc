@@ -1264,5 +1264,46 @@ main = do
       "main = print \"{viaArg quiet 2} {viaArg (fn x -> x * 3) 2}\"." ]
   expect ("pure callbacks to a pure function are accepted: " ++ show (map diagnosticBody (effectDiagnostics r39h))) (null (effectDiagnostics r39h))
 
+  -- 40. Review fixes, bugs 5, 7, 8, 9 and 12
+  r40a <- checked
+    [ "coeffect Res : Int.",
+      "prov = { acquire = fn _ -> Ok 42, release = fn v -> Ok Unit }.",
+      "mk _ = with managed prov as Res in { fn x -> x + get Res }.",
+      "main = print \"x\"." ]
+  expectMsgs "a function reading a managed coeffect is not returned out of its with" (effectDiagnostics r40a) ["is released when its `with` ends"]
+  r40b <- checked
+    [ "coeffect Res : Int.",
+      "prov = { acquire = fn _ -> Ok 42, release = fn v -> Ok Unit }.",
+      "mk _ = with managed prov as Res in { f = fn x -> x + get Res; f 1 + f 2 }.",
+      "main = print \"x\"." ]
+  expect ("a managed coeffect read inside its with is accepted: " ++ show (map diagnosticBody (effectDiagnostics r40b))) (null (effectDiagnostics r40b))
+  r40c <- checked
+    [ "effect Log { info : String -> Unit }.",
+      "effect Abort { stop : String -> Unit }.",
+      "step : Int -> Int | effect Log, Abort.",
+      "step x = (perform Log.info \"s\"; x).",
+      "main = r = handle Log.info m -> Unit | Abort.stop s -> exit (0 - 1) in { step 1 }; print \"{r}\"." ]
+  expect ("only the effect whose arm exits is exiting: " ++ show (S.toList (effectExitingEffects r40c))) (effectExitingEffects r40c == S.fromList ["Abort"])
+  r40d <- checked [ "main = stage \"A\" { print \"a\" }; stage \"B\" { print \"b\" }." ]
+  expectMsgs "two stages in one statement are refused" (effectDiagnostics r40d) ["one statement holds 2 stages"]
+  r40e <- checked [ "Tok 1 = Type (Tok Int).", "coeffect Key : Tok.", "main = print \"x\"." ]
+  expectMsgs "a linear coeffect is refused" (effectDiagnostics r40e) ["has the linear type 'Tok'"]
+  r40f <- checked [ "Key = Type (Key | Other).", "get k = case k of Key -> 1 | Other -> 2.", "main = print \"{get Key}\"." ]
+  expect ("a user function named get is called when its argument is not a coeffect: " ++ show (map diagnosticBody (effectDiagnostics r40f))) (null (effectDiagnostics r40f))
+
+  -- 41. Q3 slice: a callback parameter may require a pure callback
+  r41a <- checked
+    [ "apply2 : (a -> b | pure) -> a -> b.",
+      "apply2 f x = f x.",
+      "noisy x = (print \"io\"; x).",
+      "main = print \"{apply2 noisy 4}\"." ]
+  expectMsgs "an impure callback to a pure callback parameter is refused" (effectDiagnostics r41a) ["requires a pure callback: it reaches the impure primitive 'print'"]
+  r41b <- checked
+    [ "apply2 : (a -> b | pure) -> a -> b.",
+      "apply2 f x = f x.",
+      "quiet x = x + 1.",
+      "main = print \"{apply2 quiet 1} {apply2 (fn x -> x * 2) 3}\"." ]
+  expect ("pure callbacks to a pure callback parameter are accepted: " ++ show (map diagnosticBody (effectDiagnostics r41b))) (null (effectDiagnostics r41b))
+
   removeDirectoryRecursive tmpDir
-  putStrLn "EffectsCheck: all 39 test groups passed!"
+  putStrLn "EffectsCheck: all 41 test groups passed!"

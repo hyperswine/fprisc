@@ -74,8 +74,9 @@ import Frontend.Syntax
     STop (..),
     Seg (..),
     Ty (..),
+    mapGuardE,
   )
-import Frontend.Traverse (patVars)
+import Frontend.Traverse (patVars, transformEP)
 
 data EffectContract = EffectContract
   { ecCoeffects :: S.Set Name,
@@ -220,9 +221,9 @@ builtinHofCallbacks =
     ]
 
 checkEffects :: S.Set Name -> [STop] -> EffectResult
-checkEffects impurePrims tops =
+checkEffects impurePrims tops0 =
   EffectResult
-    { effectDiagnostics = declErrs ++ sigErrs ++ bodyErrs ++ lambdaExitErrors contracts hofMap tops,
+    { effectDiagnostics = declErrs ++ sigErrs ++ bodyErrs ++ lambdaExitErrors contracts hofMap tops ++ stageErrors tops ++ linearCoeffectErrors tops ++ managedEscapeErrors contracts tops,
       effectContractsMap = contracts,
       effectHofMap = hofMap,
       effectDeclaredCoeffects = coeffMap,
@@ -230,6 +231,7 @@ checkEffects impurePrims tops =
       effectExitingEffects = collectExitingEffects tops
     }
   where
+    tops = restoreGetCalls tops0
     coeffDecls = [(n, t) | TCoeffect n t <- tops]
     effDecls = [(n, ops) | TEffect n ops <- tops]
     coeffMap = M.fromList coeffDecls
@@ -242,6 +244,12 @@ checkEffects impurePrims tops =
         [ (fn, S.fromList [i | (i, TArrT _ _) <- zip [0 :: Int ..] as])
           | TSig fn (as, _) _ <- tops
         ]
+    -- callback parameters declared `(a -> b | pure)` (v1.0 Q3)
+    pureParams :: M.Map Name (S.Set Int)
+    pureParams =
+      M.fromListWith S.union
+        [ (fn, S.fromList [fromInteger i | Just ("$paramPure", SInt i) <- pres])
+          | TSig fn _ pres <- tops ]
     callbackPositionsOf fn =
       M.findWithDefault S.empty fn sigCallbackPositions
         `S.union` M.findWithDefault S.empty fn builtinHofCallbacks
@@ -446,11 +454,12 @@ checkEffects impurePrims tops =
                           -- and one the checker cannot see into is refused
                           -- (review bug 3)
                           calleePure = maybe False ecPure (M.lookup callee contracts)
+                            || S.member i (M.findWithDefault S.empty callee pureParams)
                           impureErr
                             | not calleePure || not (S.null badC) || not (S.null badE) = []
                             | otherwise = case argImpurity argSum of
                                 Nothing -> []
-                                Just why -> [inDefinition fn (diagnostic EffectError Nothing ("cannot pass this callback to '" ++ displayName callee ++ "', which is declared '| pure': " ++ why))]
+                                Just why -> [inDefinition fn (diagnostic EffectError Nothing ("cannot pass this callback to '" ++ displayName callee ++ "', which " ++ (if S.member i (M.findWithDefault S.empty callee pureParams) then "requires a pure callback" else "is declared '| pure'") ++ ": " ++ why))]
                        in disallowedErr ++ missingCErrs ++ missingEErrs ++ impureErr
              in concatMap checkArg indexedArgs
           SiteRef _ _ _ -> []
@@ -578,6 +587,165 @@ checkEffects impurePrims tops =
             Just v -> "function declared '| pure' cannot reach impure primitive '" ++ displayName prim ++ "' via '" ++ displayName v ++ "'"
 
 --------------------------------------------------------------------------------
+-- `get` of something that is not a coeffect is a call
+--------------------------------------------------------------------------------
+
+-- The parser reads `get K` as a coeffect read. When K is not a declared
+-- coeffect and a function named `get` is in scope (a top-level definition or
+-- a local), it is that function applied to K, as before the effects work
+-- (review bug 12).
+restoreGetCalls :: [STop] -> [STop]
+restoreGetCalls tops = map top tops
+  where
+    coeffs = S.fromList [n | TCoeffect n _ <- tops]
+    fixE = transformEP (\bs e -> case e of
+      SGet k | S.notMember k coeffs, S.member "get" bs || topGet -> SApp (SVar "get") (SVar k)
+      _ -> e) id
+    topGet = not (null [() | TBind "get" _ _ _ <- tops])
+    top = \case
+      TBind n ps gs b ->
+        let bs = S.fromList (concatMap patVars ps)
+         in TBind n ps (map (mapGuardE (fixE bs)) gs) (fixE bs b)
+      TEval e -> TEval (fixE S.empty e)
+      t -> t
+
+--------------------------------------------------------------------------------
+-- A stage is a publication boundary only as its statement's one stage
+--------------------------------------------------------------------------------
+
+-- In Sol a `>` statement is one transaction, and its stage journal records
+-- the statement. Two stages in one statement share its transaction, so a
+-- failure in the later one rolled back the earlier one's writes (review bug
+-- 8). A statement (and a native definition) may hold one stage.
+stageErrors :: [STop] -> [Diagnostic]
+stageErrors tops = concatMap top tops
+  where
+    top = \case
+      TBind fn _ gs b -> check fn (concat [stages g | GBool g <- gs] ++ concat [stages g | GPat _ g <- gs] ++ stages b)
+      TEval e -> check "<statement>" (stages e)
+      _ -> []
+    check fn ls
+      | length ls > 1 =
+          [ inDefinition fn (diagnostic EffectError Nothing
+              ("one statement holds " ++ show (length ls) ++ " stages (" ++ intercalate ", " ls
+                 ++ "): a stage commits with its statement, so a later stage's failure would undo an earlier one; put each stage in its own `>` statement"))
+          ]
+      | otherwise = []
+    stages e = [lbl l | SStage l _ <- universe e]
+    lbl = \case
+      SMark _ x -> lbl x
+      SStrI [SegStr t] -> show t
+      _ -> "a stage"
+    universe e = e : concatMap universe (children e)
+    children = \case
+      SMark _ x -> [x]
+      SApp a b -> [a, b]
+      SLam _ b -> [b]
+      SBlock ss x -> concatMap stmtE ss ++ [x]
+      SCase x arms -> x : map snd arms
+      SBin _ a b -> [a, b]
+      SUnary _ a -> [a]
+      SProj x _ -> [x]
+      SRec fs -> map snd fs
+      SUpd m as -> m : map snd as
+      STup es -> es
+      SList es -> es
+      SStrI segs -> [x | SegExpr x <- segs]
+      SWith _ p _ b -> [p, b]
+      SPerform _ _ _ as -> as
+      SHandle arms b -> b : map shBody arms
+      SExit x -> [x]
+      SStage l b -> [l, b]
+      _ -> []
+    stmtE = \case
+      SBind _ _ x -> [x]
+      SBindPat _ x -> [x]
+      SUnit x -> [x]
+
+--------------------------------------------------------------------------------
+-- A managed resource is not returned out of its scope
+--------------------------------------------------------------------------------
+
+-- `with managed p as C in { body }` releases C when the body ends. A function
+-- value the body returns that reads C (a lambda that `get`s it, or a named
+-- function whose contract requires it) would read it after the release
+-- (review bug 5). Refused where the body's result is such a value: through
+-- blocks, branches, and tuples, records and lists built in result position.
+-- A value stored elsewhere and called later is not caught by this rule.
+managedEscapeErrors :: M.Map Name EffectContract -> [STop] -> [Diagnostic]
+managedEscapeErrors contracts tops = concat [walkTop fn b | TBind fn _ _ b <- tops] ++ concat [walkTop "<eval>" e | TEval e <- tops]
+  where
+    walkTop fn = go
+      where
+        go e = case e of
+          SWith True p c b -> go p ++ escapes c b ++ go b
+          _ -> concatMap go (children e)
+        escapes c b = [ inDefinition fn (diagnostic EffectError Nothing
+                          ("the managed coeffect '" ++ displayName c ++ "' is released when its `with` ends, but the `with` returns "
+                             ++ what ++ " that reads it: read it inside the `with` and return the result instead"))
+                      | what <- results c b ]
+    results c = \case
+      SMark _ x -> results c x
+      SBlock _ x -> results c x
+      SCase _ arms -> concatMap (results c . snd) arms
+      STup es -> concatMap (results c) es
+      SList es -> concatMap (results c) es
+      SRec fs -> concatMap (results c . snd) fs
+      SLam _ body | reads c body -> ["a function"]
+      SVar f | Just k <- M.lookup f contracts, S.member c (ecCoeffects k) -> ["'" ++ displayName f ++ "'"]
+      _ -> []
+    reads c = \case
+      SGet c' -> c' == c
+      SVar f -> maybe False (S.member c . ecCoeffects) (M.lookup f contracts)
+      e -> any (reads c) (children e)
+    children = \case
+      SMark _ x -> [x]
+      SApp a b -> [a, b]
+      SLam _ b -> [b]
+      SBlock ss x -> concatMap stmtE ss ++ [x]
+      SCase x arms -> x : map snd arms
+      SBin _ a b -> [a, b]
+      SUnary _ a -> [a]
+      SProj x _ -> [x]
+      SRec fs -> map snd fs
+      SUpd m as -> m : map snd as
+      STup es -> es
+      SList es -> es
+      SStrI segs -> [x | SegExpr x <- segs]
+      SWith _ p _ b -> [p, b]
+      SPerform _ _ _ as -> as
+      SHandle arms b -> b : map shBody arms
+      SExit x -> [x]
+      SStage l b -> [l, b]
+      _ -> []
+    stmtE = \case
+      SBind _ _ x -> [x]
+      SBindPat _ x -> [x]
+      SUnit x -> [x]
+
+--------------------------------------------------------------------------------
+-- A coeffect is read-only context: not a linear value
+--------------------------------------------------------------------------------
+
+-- A coeffect is a hidden argument any number of callees may read, and a
+-- requiring function need not read it at all; a linear value must be used
+-- exactly once, so a linear coeffect failed with an error naming `$ce.0`
+-- (review bug 9). A resource is owned by whoever uses it (a managed
+-- provider, or an argument), not shared as context.
+linearCoeffectErrors :: [STop] -> [Diagnostic]
+linearCoeffectErrors tops =
+  [ aboutDefinition c (diagnostic EffectError Nothing
+      ("coeffect '" ++ displayName c ++ "' has the linear type '" ++ h
+         ++ "': a coeffect is read-only context that any callee may read, so it cannot hold a value that must be used exactly once"))
+    | TCoeffect c t <- tops, Just h <- [linearHead t]
+  ]
+  where
+    linear = S.fromList (["Vector", "Handle", "MutMap", "FixedMap"] ++ [n | TType n True _ _ <- tops])
+    linearHead = \case
+      TCon n _ | S.member n linear -> Just n
+      _ -> Nothing
+
+--------------------------------------------------------------------------------
 -- `exit` cannot leave a function value
 --------------------------------------------------------------------------------
 
@@ -682,10 +850,9 @@ collectExitingEffects = foldl' S.union S.empty . map topExits
     exprExits = \case
       SMark _ e -> exprExits e
       SHandle arms b ->
-        let here =
-              if any (exprHasExit . shBody) arms
-                then S.fromList (map shEffect arms)
-                else S.empty
+        -- only the effects whose own arm exits (review bug 7: a resuming
+        -- effect handled beside an exiting one was marked exiting too)
+        let here = S.fromList [shEffect a | a <- arms, exprHasExit (shBody a)]
          in S.unions (here : exprExits b : map (exprExits . shBody) arms)
       SWith _ p _ b -> exprExits p `S.union` exprExits b
       SPerform _ _ _ as -> S.unions (map exprExits as)
@@ -770,9 +937,10 @@ isSensitiveName n =
    in any (`isInfixOf` low) ["secret", "token", "password", "passwd", "apikey", "api_key", "cred", "private", "auth"]
 
 lowerEffectsTraced :: Bool -> EffectResult -> Bool -> [STop] -> [STop]
-lowerEffectsTraced tracing res emitHelpers tops =
+lowerEffectsTraced tracing res emitHelpers tops0 =
   evalState (concat <$> mapM lowerTop tops) 0
   where
+    tops = restoreGetCalls tops0
     traceStmt :: String -> [SStmt]
     traceStmt msg = [SUnit (SApp (SVar "EffectTrace.emit") (SStrI [SegStr msg])) | tracing]
 
@@ -859,10 +1027,10 @@ lowerEffectsTraced tracing res emitHelpers tops =
               Nothing -> []
               Just effPs ->
                 let asExit = [if S.member i effPs then wrapReturnResult "$ex" t else t | (i, t) <- zip [0 :: Int ..] as]
-                    keepMarker = \case
-                      Just (m, _) -> m `notElem` ["$work", "$alloc", "$live", "$size"]
-                      Nothing -> True
-                    presExit = replicate k Nothing ++ shiftedParamPres ++ filter keepMarker markers
+                    -- the twin keeps the declared work / alloc / live / size
+                    -- bounds: an exiting handler is not a route around them
+                    -- (review bug 7; proposal §21)
+                    presExit = replicate k Nothing ++ shiftedParamPres ++ markers
                  in [TSig (fn ++ "$exit") (cTys ++ eTys ++ asExit, TCon "Result" [r, TVarT "$ex"]) presExit]
          in pure (baseSig : exitTwinSig)
       TBind fn ps gs body ->

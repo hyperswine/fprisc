@@ -1058,6 +1058,7 @@ signature = do
                 Just ("$effect", SVar e) -> Just ("$paramEffect", STup [SInt (fromIntegral i), SVar e])
                 Just ("$coeffectVar", v) -> Just ("$paramCoeffectVar", STup [SInt (fromIntegral i), v])
                 Just ("$effectVar", v) -> Just ("$paramEffectVar", STup [SInt (fromIntegral i), v])
+                Just ("$pureCallback", _) -> Just ("$paramPure", SInt (fromIntegral i))
                 other -> other
               -- A value predicate may name another parameter of the same
               -- signature, before or after it: `(xs : List a) -> (i : Int |
@@ -1117,9 +1118,13 @@ signature = do
       mv <- optional (try (lowerName <* lexeme (char ':' <* notFollowedBy (char ':'))))
       ts <- tyApp `sepBy1` symbol "->"
       when (length ts < 2) (fail "callback parameter must be a function type")
-      ecs <- concat <$> some (pipeSep *> (try cbCoeffectClause <|> try cbEffectClause))
+      ecs <- concat <$> some (pipeSep *> (try cbCoeffectClause <|> try cbEffectClause <|> try cbPureClause))
       pure (foldr1 TArrT ts, mv, Nothing, ecs)
       where
+        -- `(a -> b | pure)`: the callback must be pure (v1.0 Q3)
+        cbPureClause = do
+          _ <- lexeme (string "pure" <* notFollowedBy (satisfy identChar))
+          pure [Just ("$pureCallback", SStrI [])]
         cbCoeffectClause = do
           _ <- lexeme (string "coeffect" <* notFollowedBy (satisfy identChar))
           ((Just . ("$coeffect",) . SVar <$> try qualUpperName)

@@ -323,7 +323,9 @@ compileWithReport opts0 accepted report = do
       let foreignNames = S.fromList [n | TSig n _ _ <- foreignTops]
           effRes = checkEffects (impureViewPrimitives `S.union` foreignNames) tops0E
           effErrs = effectDiagnostics effRes
-      unless (oBuiltin opts || null effErrs) $ do
+      -- every profile, builtin included (review bug 10: a builtin unit used
+      -- to fail later with an unbound `$ef_missing` name)
+      unless (null effErrs) $ do
         putStrLn "=== EFFECTS: ERRORS ==="
         mapM_ (putStrLn . ("  * " ++)) (anchoredDiagnostics effErrs)
         Editor.diagnostics report "effects" effErrs
