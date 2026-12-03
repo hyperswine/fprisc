@@ -19,6 +19,8 @@ or the function is refused. A capability value cannot leave the scope that
 provides it. Effects stay what they are. A capability says what code may
 touch; an effect says what happens and lets a handler decide. Dry-run and
 fixture handlers need no capabilities, so they cannot touch real devices.
+`profile sol` turns effects and capabilities on by default; the other
+profiles opt in (§6).
 
 ## 1. Why
 
@@ -195,25 +197,86 @@ capability field, so the transfer is visible in both actors' types (see the
 [typed actors proposal](2026-12-02-TYPED-ACTORS-PROPOSAL.md)). A plain
 `send` of a message containing a capability is refused under §3.2.
 
-## 6. Gating
+## 6. Gating: Sol implies both
 
-Per the [profile gating proposal](2026-12-03-EFFECTS-PROFILE-GATING-PROPOSAL.md)
-§6, where the comma list after the language profile is the extension point,
-capabilities are a second feature name:
+Owner's direction (4 December): **`profile sol` implies `effects` and
+`capabilities` together.** The other profiles do not.
 
-```
-profile sol, effects, capabilities.
-```
+| Profile line | `effects` | `capabilities` |
+|---|---|---|
+| `profile sol.`, or any `.sol` file with no line | on | on |
+| `profile base.` / `builtin.` / `extbase.` | off | off |
+| `profile base, effects.` | on | off |
+| `profile base, effects, capabilities.` | on | on |
+| `profile sol, -capabilities.` | on | off (migration escape, §6.2) |
 
-`capabilities` requires `effects`. Without it, `capability coeffect` is a
-profile error and the token-free primitives behave exactly as today. A
-program that does not opt in does not change meaning.
+This amends the
+[profile gating proposal](2026-12-03-EFFECTS-PROFILE-GATING-PROPOSAL.md),
+which defaults every feature to off. A profile now carries a default feature
+set, and the comma list adds to it or (with `-`) removes from it.
+`capabilities` requires `effects`; `profile sol, -effects.` therefore also
+turns capabilities off. In `fpr.toml`, `kind = "sol"` implies the same
+defaults, and `profile = "sol, -capabilities"` overrides them.
 
-At run time, `sol --sandbox` refuses token-free primitives in every unit,
-including ones without the feature, so a person can run an unknown script
-with only what they granted. That is a runtime guard: it reuses the existing
-`guardImmediate` check in `sol-vm/Sol/Hal.hs` that already blocks immediate
-I/O in some modes.
+Base programs do not change meaning. Sol programs do, which is intended:
+Sol is the profile for scripts that touch the outside world, so it is where
+declared authority pays off.
+
+### 6.1 Approving grants without long command lines
+
+If every Sol script needed `--allow` flags, routine build scripts would be
+tiresome to run. So a run's root comes from the first of these that applies:
+
+1. **`--allow …` on the command line** (§5.2), for one-off runs and CI.
+2. **`[grants]` in `fpr.toml`**, for a project's own scripts:
+   ```toml
+   [grants]
+   "tools/radio_ota.sol" = ["serial=/dev/ttyACM0", "proc=esptool.py", "net=192.168.4.1"]
+   ```
+3. **A recorded approval.** On an interactive run with neither of the
+   above, `sol` prints the script's `--requirements` capability list and
+   asks once. The answer is stored in `.fpr/grants` keyed by the script's
+   content hash, so the same script runs again without asking. When the script
+   changes, sol asks again only if its requirements grew; a change that only
+   narrows them reuses the approval. A non-interactive run never prompts: it
+   fails and prints the flags or the `[grants]` entry to add.
+
+`sol --sandbox` ignores 2 and 3 and uses only the command line, so an
+unknown script runs with exactly what was typed. It also refuses token-free
+primitives in every unit, through the existing `guardImmediate` check in
+`sol-vm/Sol/Hal.hs`.
+
+### 6.2 Migration
+
+Today 84 of the 266 `.sol` files in this repository call a token-free
+primitive (163 `Proc.*` uses in 73 files, 87 `Serial.*` in 16, 5 `Http.*`,
+7 `Fs.*Now`). Turning the default on in one step would break all of them.
+
+| Phase | Sol default | A token-free primitive in a Sol file |
+|---|---|---|
+| C0 | capabilities on | allowed, with one warning per call site naming the capability and derivation it needs; runs with a full root plus a warning line |
+| C1 | on | refused unless the contract says `\| effect IO`, or the file says `profile sol, -capabilities.` |
+| C2 | on | `-capabilities` itself warns; the 84 files are migrated |
+
+The C0 warnings double as the work list. A fixup tool in the style of
+`tools/unsafe-fixup.py` can do most of the mechanical part: add the
+capability coeffect, change `Proc.runNow argv` to
+`Proc.runNow (get Esptool) argv`, and insert the `with (Cap.proc (get Root) "esptool.py") as Esptool`
+at the entry. People still choose the coeffect names and the grant scopes.
+
+The Sol effect keywords also become reserved by default. About 20 files
+use `stage` or `get` as ordinary names (`tests/run.sol`, `sol/lib/proc.sol`,
+`sol/lib/http.sol`, the `get k = CLI.valueOr …` helpers, among others).
+Keeping those words contextual, the way `as` is, avoids most renames.
+
+### 6.3 What this commits to at 1.0
+
+The gating proposal promises that a program which does not opt in keeps its
+meaning through 1.x. With these defaults, every Sol script counts as opted
+in. So at 1.0-rel, either the effects and capabilities surface becomes a
+stable part of the Sol profile, or Sol as a whole stays explicitly
+experimental. Turning them on by default and then removing them later would
+break every Sol script.
 
 ## 7. With effects and handlers
 
@@ -259,8 +322,9 @@ else. `--requirements` lists the port and the executable. Run without
 - **§6.3 Resource ownership:** "a capability object" means a copyable token
   coeffect; the opened resource is a linear handle owned by its user.
 - **§7 Preflight:** `--requirements` reports capabilities and literal targets.
-- **§21 Tiers:** `capabilities` is opt-in in every profile; Builtin may use
-  it once the escape check (§3.2) holds there.
+- **§21 Tiers:** `capabilities` is on by default in `sol` and opt-in in the
+  other profiles (§6); Builtin may use it once the escape check (§3.2) holds
+  there.
 - **§24 Safety:** property 5 ("unchecked or native operations cannot
   silently bypass checked effect contracts") is met for capability files by
   §5.1; add "a capability cannot be forged, widened or retained past its
@@ -281,10 +345,13 @@ else. `--requirements` lists the port and the executable. Run without
    `Cap.Fs`? They are already journalled and atomic, so they are less
    dangerous, but they are still authority over the filesystem. Proposed:
    yes for writes, no for reads under the working directory.
-4. **Manifest field.** Grants in `fpr.toml` (`[grants]`) for project
-   scripts, or command line only? Recording grants in the manifest makes
-   routine runs shorter, but turns a reviewed decision into a default.
-5. **Revocation after `with managed`.** A token that survives through
+4. **Approval store.** §6.1 proposes `[grants]` in `fpr.toml` and
+   approvals recorded by content hash. Is a recorded approval acceptable,
+   or should every run outside `fpr.toml` need flags? Recording makes
+   routine runs painless but turns one review into a standing permission.
+5. **Migration pace.** How long C0 (warnings) lasts before C1 (refusals),
+   and whether C1 waits until the 84 files are migrated.
+6. **Revocation after `with managed`.** A token that survives through
    `unsafe` could be checked at use (a generation counter on the root).
    Worth the runtime cost, or rely on §3.2 alone?
 
@@ -299,8 +366,9 @@ Docs only for this PR. If accepted:
 3. Sol HAL (`sol-vm/Sol/Hal.hs`, `Sol/Http.hs`): token-taking forms of
    `Serial.*`, `Http.*`, `Proc.*` and the `Fs.*Now` writes; grant parsing
    for `--allow`; `--sandbox` through `guardImmediate`.
-4. The `capabilities` feature name on the profile line (after the gating
-   implementation lands).
+4. The `capabilities` feature name and per-profile defaults on the profile
+   line, with `-feature` removal (after the gating implementation lands);
+   `[grants]` in `fpr.toml`, the approval store and the C0 warnings (§6).
 5. A first site: `radio_ota.sol` or `check_power.sol` (serial plus process),
    ported with grants, a dry run with none, and a test that a helper without
    the declaration is refused.
