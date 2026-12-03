@@ -54,7 +54,10 @@ proveSizes :: M.Map Name Measure -> M.Map Name C.Cost -> Native.NativeCore -> Pr
 proveSizes measures candidates native = Proofs (Native.nativeProgram native) (foldl solve M.empty groups)
   where
     definitions = M.map Native.checkedFunction (Native.nativeDefinitions native)
-    sized = M.filter (maybe False (const True) . kind . T.exprType . T.functionBody) definitions
+    -- A function whose body has more paths than the budget gets no lemma: its
+    -- callers see its result size as unknown, as for any unproved function.
+    sized = M.filter (\f -> maybe False (const True) (kind (T.exprType (T.functionBody f)))
+                              && paths definitions (T.functionBody f) <= pathBudget) definitions
     refs e = (case T.exprNode e of
       T.Var (T.Global n _) -> S.singleton n
       T.CodeCall (T.CodeId n) _ _ -> S.singleton n
@@ -110,6 +113,54 @@ proveSizes measures candidates native = Proofs (Native.nativeProgram native) (fo
     verifies k bound (p,Sized k' value _) = k==k' &&
       C.checkBoundsAssuming (pathFacts p) (normal p value) (normal p bound)==C.Proven
     verifies _ _ _ = False
+
+-- `evaluate` follows every path on its own and never merges them, so branches
+-- that follow one another multiply: a body of n two-way branches in sequence
+-- has 2^n paths (a 100-line test `main` returning a String ran a compile past
+-- 40 GiB). `paths` counts them without following them: the same walk as
+-- `evaluate`, but every branch counted as taken (no condition prunes one), so
+-- the count is never below what `evaluate` would produce. It saturates just
+-- past the budget, which keeps the walk linear in the size of the body.
+pathBudget :: Integer
+pathBudget = 4096
+
+paths :: M.Map Name T.Function -> T.Expr -> Integer
+paths definitions = go
+  where
+    cap = min (pathBudget + 1)
+    times a b = cap (a * b)
+    product' = foldl (\a x -> times a (go x)) 1
+    go e = case T.exprNode e of
+      T.Note x -> go x
+      T.BoolTest _ x -> go x
+      T.TupleValue xs -> product' xs
+      T.RecordValue fs -> product' (map snd fs)
+      T.RecordField x _ -> go x
+      T.Construct "Cons" [_,tailExpr] -> go tailExpr
+      T.Let _ rhs body -> go rhs `times` go body
+      T.LetRec _ _ body -> go body
+      T.Sequence _ b -> go b
+      T.LetPattern _ rhs body -> go rhs `times` go body
+      T.If condition yes no -> go condition `times` cap (go yes + go no)
+      T.Match _ xs alternatives -> product' xs `times` alternativesOf alternatives
+      T.MatchTail _ xs alternatives fallback ->
+        cap ((product' xs `times` alternativesOf alternatives) + go fallback)
+      T.Apply {} -> case spine e [] of
+        (headExpr,_) | T.Var (T.Global "error" _) <- T.exprNode headExpr, M.notMember "error" definitions -> 0
+        (_,args) -> product' args
+      T.CodeCall _ _ xs -> product' xs
+      T.JoinCall _ _ xs -> product' xs
+      T.CallRegion x -> go x
+      T.Fail _ -> 0
+      _ -> 1
+    alternativesOf = foldl (\a alt -> cap (a + alternative alt)) 0
+    alternative (T.Alternative _ guards body) = foldl (\a g -> a `times` guard g) 1 guards `times` go body
+    guard (T.BoolGuard e) = go e
+    guard (T.PatternGuard _ e) = go e
+    spine e xs = case T.exprNode e of
+      T.Note x -> spine x xs
+      T.Apply f a -> spine f (a:xs)
+      _ -> (e,xs)
 
 initial fn = Path (M.fromList [(T.binderId b,value b) | b<-T.functionParameters fn]) M.empty []
   where
