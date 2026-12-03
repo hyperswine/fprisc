@@ -64,12 +64,15 @@ do not interact with linearity, because the linear part is the handle.
 ## 3. Declaring a capability
 
 ```
-capability coeffect Board : Cap.Serial.
-capability coeffect Station : Cap.Net.
-capability coeffect Esptool : Cap.Proc.
+Board   = Coeffect Cap.Serial.
+Station = Coeffect Cap.Net.
+Esptool = Coeffect Cap.Proc.
 ```
 
-`capability` marks a coeffect whose type is a capability type (§4). Four
+A coeffect is a capability coeffect when its type is a capability type (§4);
+no extra keyword is needed. The declarations use the `Name = Coeffect T`
+form from the [declaration syntax amendment](2026-12-04-EFFECT-DECLARATION-SYNTAX.md).
+(An earlier draft of this page spelled it `capability coeffect Board : Cap.Serial.`.) Four
 rules apply to it and to no other coeffect.
 
 **3.1 Never inferred.** Proposal A of the scripts amendment infers the
@@ -296,8 +299,8 @@ The split stays clean:
 Example, `radio_ota.sol` shaped:
 
 ```
-capability coeffect Board : Cap.Serial.
-capability coeffect Esptool : Cap.Proc.
+Board   = Coeffect Cap.Serial.
+Esptool = Coeffect Cap.Proc.
 
 flashSlot : Image -> Result Unit FlashErr
   | coeffect Board, Esptool | effect FlashFailure.
@@ -316,7 +319,8 @@ else. `--requirements` lists the port and the executable. Run without
 
 ## 8. Changes to the proposal, section by section
 
-- **§5.1:** add the `capability` modifier and its four rules (§3 here).
+- **§5.1:** a coeffect whose type is a capability type follows the four
+  rules in §3 here (declared as `Board = Coeffect Cap.Serial.`).
 - **§5.4 Propagation:** capability coeffects are excluded from contract
   inference (scripts amendment, Proposal A).
 - **§6.3 Resource ownership:** "a capability object" means a copyable token
@@ -359,7 +363,7 @@ else. `--requirements` lists the port and the executable. Run without
 
 Docs only for this PR. If accepted:
 
-1. `capability` modifier and the four rules in `compiler/Effects.hs`:
+1. Recognising capability-typed coeffects and the four rules in `compiler/Effects.hs`:
    exclusion from inference, the escape and storability check, the
    provision rule, and a capabilities section in the reports.
 2. `std/cap`: abstract types, the derivations, `Cap.delegate`.
