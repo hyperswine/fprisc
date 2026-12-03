@@ -15,7 +15,7 @@ import Sol.Diagnostic (diagnostic, verbose)
 import qualified Sol.Gpu as Gpu
 import Sol.HandJIT (JitCtx)
 import Sol.Lang (Name, Prog)
-import Sol.Main.Statements (isImmediateStatement, statementIndex)
+import Sol.Main.Statements (isImmediateStatement, statementIndex, statementLabel)
 import qualified Sol.ScriptIO as ScriptIO
 import Sol.Txn
 import Sol.VM
@@ -50,7 +50,9 @@ data TxAttemptConfig = TxAttemptConfig
     txCfgAllowForceRetry :: Bool,
     txCfgCommitOnExit :: Bool,
     txCfgExitOnFailure :: Bool,
-    txCfgRetryNoun :: String
+    txCfgRetryNoun :: String,
+    -- this attempt runs the work a committed statement deferred, not a statement
+    txCfgDeferredRun :: Bool
   }
 
 runTxAttempts :: TxAttemptConfig -> Int -> IO ()
@@ -65,9 +67,12 @@ runTxAttempts cfg attempt = bracket newTx txCleanup $ \tx -> do
   actors <- VM.newActorRuntime
   requestedExit <- newIORef (Nothing :: Maybe Int)
   pendingResults <- newIORef []
+  dry <- readIORef VM.dryRunMode
+  unless (txCfgDeferredRun cfg) VM.deferBegin
   let env = VMEnv (txCfgBase cfg) (txCfgDataFile cfg) (txCfgConsTV cfg) (txCfgShapeNames cfg) (txCfgBProg cfg) (txCfgCore cfg) (txCfgJit cfg) gpu tab (mkHal (txCfgCons cfg) (txCfgScriptArgs cfg) tx preempts (txCfgRt cfg)) fuel preempts tx actors
       cleanup = VM.shutdownActorRuntime actors
   res <- (do
+    when (txCfgDeferredRun cfg) (VM.runDeferred env)
     (forM_ (txCfgTopNames cfg) $ \n -> do
       v <- execFn env n []
       -- An auto-run `main` that answers an Int ends the run with it as the
@@ -99,6 +104,18 @@ runTxAttempts cfg attempt = bracket newTx txCleanup $ \tx -> do
           else pure (0 :: Int)
         if attempt < forced
           then pure (Conflict ["<forced>"]) -- discard this attempt's effects
+          else if dry
+            then do
+              -- a dry run commits nothing: say what would have landed
+              queued <- txPendingBrief tx
+              later <- VM.deferPending
+              let label = case txCfgTopNames cfg of n : _ -> statementLabel n; [] -> "the script"
+              putStrLn ("[sol --dry-run] " ++ label ++ ": " ++ (if null queued && null later then "nothing to commit" else "would commit " ++ show (length queued) ++ " effect(s)" ++ (if null later then "" else ", then run " ++ show (length later) ++ " deferred step(s)")))
+              mapM_ (putStrLn . ("  " ++)) queued
+              mapM_ (putStrLn . ("  deferred: " ++)) later
+              hFlush stdout
+              rollbackSaga tx
+              pure (Committed 0 0 False False)
           else phaseIO "transaction-commit" (commit tx (txCfgJournalFile cfg))) `onException` (cleanup `finally` rollbackSaga tx)
   case res of
     Committed n ncmd sfail efail -> do
@@ -131,8 +148,18 @@ runTxAttempts cfg attempt = bracket newTx txCleanup $ \tx -> do
           unless (null logs) $ diagnostic ("[sol] " ++ show (length logs) ++ " log line(s) withheld: the commit did not complete")
           when (txCfgExitOnFailure cfg) exitFailure
         else do
-          -- a statement's result exists once its statement has committed
-          readIORef pendingResults >>= mapM_ (uncurry recordStatementResult)
+          -- work the statement deferred runs now, as immediate work of its
+          -- own: never retried, and a failure leaves the statement committed
+          later <- if txCfgDeferredRun cfg || dry then pure [] else VM.deferPending
+          unless (null later) $ do
+            quietRt <- newQuietRtCounts
+            runTxAttempts cfg { txCfgDeferredRun = True, txCfgRt = quietRt, txCfgMaxAttempts = 1, txCfgTopNames = []
+                              , txCfgAllowForceRetry = False, txCfgDumpTabStats = False, txCfgCommitOnExit = False } 0
+              `onException` diagnostic ("[sol] deferred work failed after its statement committed (" ++ intercalate ", " later ++ "); the statement's own effects stay applied")
+          unless (txCfgDeferredRun cfg) VM.deferCommitNotes
+          -- a statement's result exists once its statement has committed,
+          -- and its deferred values are settled by then
+          readIORef pendingResults >>= mapM_ (\(i, v) -> VM.settleDeferred v >>= recordStatementResult i)
           mapM_ putStrLn logs >> hFlush stdout
           -- Script.exit ends the run here: later statements do not start
           when (txCfgCommitOnExit cfg) $ do
@@ -177,6 +204,12 @@ runTxLoopWithHooks :: (Name -> IO Bool) -> (Name -> IO ()) -> RetryPolicy -> Fil
 runTxLoopWithHooks shouldSkip onCommitted retryPolicy base scriptArgs dataFile journalFile consTV shapeNames bprog core jc cons topNames _ attempt =
   forM_ topNames $ \n -> do
     skip <- shouldSkip n
+    dry <- readIORef VM.dryRunMode
+    -- a dry run cannot go past a statement that acts at once
+    when (dry && not skip && isImmediateStatement n) $ do
+      putStrLn ("[sol --dry-run] stops at " ++ statementLabel n ++ ": it acts immediately, and a dry run changes nothing")
+      dryRunPlan
+      exitSuccess
     unless skip $ do
       let immediate = isImmediateStatement n
       rt <- if immediate then newQuietRtCounts else newStrictRtCounts
@@ -200,6 +233,8 @@ runTxLoopWithHooks shouldSkip onCommitted retryPolicy base scriptArgs dataFile j
           txCfgAllowForceRetry = not immediate,
           txCfgCommitOnExit = True,
           txCfgExitOnFailure = True,
-          txCfgRetryNoun = if length topNames > 1 then "statement" else ""
+          txCfgRetryNoun = if length topNames > 1 then "statement" else "",
+          txCfgDeferredRun = False
         } attempt
-      onCommitted n
+      -- a dry run committed nothing, so no stage is marked done
+      unless dry (onCommitted n)

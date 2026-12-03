@@ -260,5 +260,6 @@ replExecCommit base scriptArgs dataFile journalFile consTV shapeNames bprog prog
       txCfgAllowForceRetry = False,
       txCfgCommitOnExit = False,
       txCfgExitOnFailure = False,
-      txCfgRetryNoun = "command"
+      txCfgRetryNoun = "command",
+      txCfgDeferredRun = False
     } attempt

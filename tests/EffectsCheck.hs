@@ -1891,5 +1891,89 @@ main = do
   expect ("Ops.FileWrite is declared txn: " ++ outM10 ++ errM10)
     (ecM10 /= ExitSuccess && "the handler of 'Ops.FileWrite.writeText' reaches writeNow (irreversible)" `isInfixOf` (outM10 ++ errM10))
 
+  -- 48. Mutation classes, stage 2: deferred work
+  -- (docs/2026-12-04-MUTATION-CLASSES-AMENDMENT.md, section 14). `Defer.run`
+  -- queues work for the moment after the statement commits; the statement
+  -- stays a transaction; a later statement reads the value.
+  let defDir = tmpDir </> "defer"
+      defRun name src args = do
+        writeFile (defDir </> name) src
+        (code, out, err) <- sol (args ++ [defDir </> name])
+        pure (code, out, err)
+      pushEffect = "Git = Effect { push : String -> Result Unit String | irreversible, pushLater : String -> Deferred (Result Unit String) | deferred }.\n"
+      mark = defDir </> "pushed.txt"
+      built = defDir </> "built.txt"
+      publishScript = pushEffect ++ unlines
+        [ "publish : String -> Deferred (Result Unit String) | effect Git, IO ."
+        , "publish remote = (_ = writePath \"" ++ built ++ "\" \"built\"; perform Git.pushLater remote)."
+        , "pushed = > handle Git.push r -> Ok Unit"
+        , "  | Git.pushLater r -> Defer.run \"git push {r}\" (fn _ -> (_ = appendNow \"" ++ mark ++ "\" \"{r};\"; _ = print \"pushing {r}\"; Ok Unit))"
+        , "  in { publish \"origin\" }."
+        , "> print \"then {Defer.value pushed}\"."
+        ]
+  createDirectoryIfMissing True defDir
+  -- the irreversible work sits in a `>` statement, runs after its commit,
+  -- and a later statement reads the settled value
+  (ecD1, outD1, errD1) <- defRun "publish.sol" publishScript []
+  markD1 <- readFile mark
+  expect ("deferred work runs after the commit and its value is read later: " ++ outD1 ++ errD1)
+    (ecD1 == ExitSuccess && lines outD1 == ["pushing origin", "then Ok ()"] && markD1 == "origin;")
+  -- a statement re-run on a conflict runs its deferred work once
+  writeFile mark ""
+  envD <- getEnvironment
+  -- (only the first statement: the second prints, which guarded retry does not repeat)
+  writeFile (defDir </> "retry.sol") (unlines (takeWhile (not . isPrefixOf "> print") (lines publishScript)))
+  (ecD2, outD2, errD2) <- readCreateProcessWithExitCode ((proc "./fpr" ["sol", defDir </> "retry.sol"]) {env = Just (("SOL_FORCE_RETRY", "1") : envD)}) ""
+  markD2 <- readFile mark
+  expect ("a re-run statement runs its deferred work once: " ++ outD2 ++ errD2 ++ markD2)
+    (ecD2 == ExitSuccess && markD2 == "origin;" && length (filter (== "pushing origin") (lines outD2)) == 1 && "retrying" `isInfixOf` errD2)
+  -- a statement that aborts runs none of it
+  writeFile mark ""
+  (ecD3, outD3, errD3) <- defRun "abort.sol"
+    ("> (d = Defer.run \"never\" (fn _ -> appendNow \"" ++ mark ++ "\" \"ran\"); error \"stop\").\n") []
+  markD3 <- readFile mark
+  expect ("an aborted statement runs no deferred work: " ++ outD3 ++ errD3) (ecD3 /= ExitSuccess && markD3 == "")
+  -- a deferred value is not read in the statement that made it
+  (ecD4, outD4, errD4) <- defRun "early.sol" "> (d = Defer.run \"later\" (fn _ -> 1); print (Defer.value d)).\n" []
+  expect ("a deferred value is not read before its statement commits: " ++ outD4 ++ errD4)
+    (ecD4 /= ExitSuccess && "\"later\" has not run" `isInfixOf` (outD4 ++ errD4))
+  -- deferred work that fails leaves the statement committed and stops the run
+  writeFile built ""
+  (ecD5, outD5, errD5) <- defRun "fail.sol"
+    ("x = > (_ = writePath \"" ++ built ++ "\" \"kept\"; Defer.run \"boom\" (fn _ -> error \"no\")).\n> print \"not reached\".\n") []
+  builtD5 <- readFile built
+  expect ("failed deferred work leaves the statement committed: " ++ outD5 ++ errD5)
+    (ecD5 /= ExitSuccess && builtD5 == "kept" && "deferred work failed after its statement committed (boom)" `isInfixOf` errD5 && not ("not reached" `isInfixOf` outD5))
+  -- the checks do not count what deferred work reaches, and count what a
+  -- handler does at once
+  (ecD6, outD6, errD6) <- defRun "now.sol"
+    (pushEffect ++ "> print (handle Git.push r -> Ok Unit | Git.pushLater r -> (_ = appendNow \"" ++ mark ++ "\" r; Defer.done (Ok Unit)) in { 1 }).\n") ["--check"]
+  expect ("a deferred operation is not implemented by immediate code: " ++ outD6 ++ errD6)
+    (ecD6 /= ExitSuccess && "the handler of 'Git.pushLater' reaches appendNow (irreversible): the operation is declared deferred" `isInfixOf` (outD6 ++ errD6))
+  (ecD7, outD7, errD7) <- defRun "rule.sol" "> writeNow \"x\" \"y\".\n" ["--check"]
+  expect ("the same write outside Defer.run is still refused: " ++ outD7 ++ errD7) (ecD7 /= ExitSuccess)
+  -- Plan.record keeps the operation's type and notes the step
+  (ecD8, outD8, errD8) <- defRun "plan.sol"
+    (pushEffect ++ "> print (handle Git.push r -> Plan.record \"git push {r}\" (Ok Unit) | Git.pushLater r -> Defer.done (Ok Unit) in { perform Git.push \"origin\" }).\n") []
+  expect ("Plan.record answers its stand-in and the run lists the note: " ++ outD8 ++ errD8)
+    (ecD8 == ExitSuccess && lines outD8 == ["Ok ()", "[sol] planned, not run:", "  git push origin"])
+  -- a dry run commits nothing, runs no deferred work, and says where it stops
+  writeFile mark ""
+  writeFile built ""
+  (ecD9, outD9, errD9) <- defRun "publish.sol" publishScript ["--dry-run"]
+  markD9 <- readFile mark
+  builtD9 <- readFile built
+  expect ("a dry run commits nothing and runs no deferred work: " ++ outD9 ++ errD9)
+    (ecD9 == ExitSuccess && markD9 == "" && builtD9 == ""
+      && all (`isInfixOf` outD9) ["statement 1 (`>`): would commit 1 effect(s), then run 1 deferred step(s)", "  deferred: git push origin", "stops here: this statement reads the result of deferred work"])
+  (ecD10, outD10, errD10) <- defRun "now2.sol" ("> writePath \"" ++ built ++ "\" \"a\".\n>! appendNow \"" ++ mark ++ "\" \"b\".\n> print \"after\".\n") ["--dry-run"]
+  markD10 <- readFile mark
+  expect ("a dry run stops at the first `>!` statement: " ++ outD10 ++ errD10)
+    (ecD10 == ExitSuccess && markD10 == "" && "stops at statement 2 (`>!`)" `isInfixOf` outD10 && not ("after" `isInfixOf` outD10))
+  -- the example
+  (ecD11, outD11, errD11) <- sol ["sol/examples/deferred_publish.sol"]
+  expect ("the deferred example runs: " ++ outD11 ++ errD11)
+    (ecD11 == ExitSuccess && lines outD11 == ["built index.json", "uploading index.json", "published", "built notes.txt", "rehearsed", "[sol] planned, not run:", "  upload notes.txt (after the commit)"])
+
   removeDirectoryRecursive tmpDir
-  putStrLn "EffectsCheck: all 47 test groups passed!"
+  putStrLn "EffectsCheck: all 48 test groups passed!"

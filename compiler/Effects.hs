@@ -53,6 +53,7 @@ module Effects
     formatEffectsReport,
     formatPlanReport,
     formatMutationReport,
+    withoutDeferredWork,
     solPrimitiveClasses,
     className,
     happensNow,
@@ -1290,7 +1291,7 @@ solPrimitiveClasses =
   M.fromList $
     [(n, MTxn) | n <- ["writePath", "write", "writeAll", "mkdirp", "rm", "rmdir", "moveText", "mv", "logTo"]]
       ++ [ (n, MDeferred)
-           | n <- [ "sh", "shq", "shStatus", "Try.sh", "Proc.later", "Proc.afterCommit", "NativeGit.afterCommit",
+           | n <- [ "Defer.run", "sh", "shq", "shStatus", "Try.sh", "Proc.later", "Proc.afterCommit", "NativeGit.afterCommit",
                     "NativeGit.pushLater", "NativeGit.headLater", "NativeGit.tagAt", "NativeArchive.afterCommit" ]
          ]
       ++ [ (n, MObserve)
@@ -1308,6 +1309,16 @@ solPrimitiveClasses =
                     "Child.kill", "Serial.openWith", "Proc.runWith", "Proc.streamWith", "Proc.inheritWith",
                     "Http.requestWith", "Http.downloadWith", "Fs.copyWith", "Fs.renameWith" ]
          ]
+
+-- `Defer.run label work` does not run `work` where it stands: the work lands
+-- after the statement commits, as immediate work. So what `work` reaches is
+-- not something the statement, or a handler, reaches. This drops it.
+withoutDeferredWork :: SExpr -> SExpr
+withoutDeferredWork = transformEP (const cut) id S.empty
+  where
+    cut e = case e of
+      SApp f _ | SApp g _ <- unmark f, SVar "Defer.run" <- unmark g -> f
+      _ -> e
 
 -- the classes an effect's operations declare; an operation that declares
 -- none is irreversible
@@ -1343,10 +1354,11 @@ allowedFor = \case
 -- `withPerforms` is False for a statement: every operation it performs is
 -- handled inside it, so what it reaches is what the handlers reach.
 classesReached :: Bool -> (Name -> Maybe MutClass) -> [STop] -> SExpr -> [(String, MutClass)]
-classesReached withPerforms primClass tops e0 = nub (go S.empty (sFree e0) (performs e0))
+classesReached withPerforms primClass tops e00 = nub (go S.empty (sFree e0) (performs e0))
   where
+    e0 = withoutDeferredWork e00
     declared = declaredClasses tops
-    bodies = M.fromListWith (++) ([(n, b : guardExprs gs) | TBind n _ gs b <- tops] ++ [(n ++ "." ++ m, [b]) | TStruct n _ fs <- tops, (m, b) <- fs])
+    bodies = M.map (map withoutDeferredWork) (M.fromListWith (++) ([(n, b : guardExprs gs) | TBind n _ gs b <- tops] ++ [(n ++ "." ++ m, [b]) | TStruct n _ fs <- tops, (m, b) <- fs]))
     guardExprs gs = [g | GBool g <- gs] ++ [g | GPat _ g <- gs]
     performs e = if not withPerforms then [] else [(displayName eff ++ "." ++ op, M.findWithDefault MIrreversible (eff, op) declared) | SPerform _ eff op _ <- universe e]
     go _ [] acc = acc

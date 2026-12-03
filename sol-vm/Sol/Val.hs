@@ -73,6 +73,7 @@ data Value
   | VVec (IORef VecStore) -- the linear SoA vector
   | VMutMap (IORef MutMapStore) -- the linear hash table (Sol.MutMap; native: runtime/vec.c)
   | VDeferred Unique DeferredRef -- opaque transaction-local result reference
+  | VLater Unique Int -- the result of `Defer.run`: work that runs after the statement commits (Sol.VM)
   | VMod FilePath String -- content-addressed file module: path + AST hash
 
 pattern VStr :: String -> Value
@@ -202,6 +203,7 @@ render (VData t v fs)
 render (VData t v fs) = "<" ++ show t ++ "." ++ show v ++ (if null fs then "" else " " ++ unwords (map render fs)) ++ ">"
 render (VPap g _ n) = "<fn " ++ g ++ "/" ++ show n ++ ">"
 render (VDeferred _ _) = "<deferred>"
+render (VLater _ _) = "<deferred>"
 render (VVec _) = "<vector>"
 render (VMutMap _) = "<mutmap>"
 render (VMod p h) = "<module " ++ p ++ "#" ++ take 8 h ++ "...>"

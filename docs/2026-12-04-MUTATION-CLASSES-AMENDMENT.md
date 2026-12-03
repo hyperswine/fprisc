@@ -663,3 +663,86 @@ Tests: group 47 of [tests/EffectsCheck.hs](../tests/EffectsCheck.hs).
   `NativeGit.query` is `observe`.
 
 **Not built:** stages 2 and 3.
+
+## 14. Built: stage 2, deferred work (4 December)
+
+**What deferred work is.** `Defer.run label work` does not call `work`. It
+queues it and answers an opaque `Deferred a`. When the statement commits,
+the runner runs the queue in order, as immediate work of its own: a second
+transaction attempt with the rules of a `>!` statement, never retried
+(`runDeferred` in [sol-vm/Sol/VM.hs](../sol-vm/Sol/VM.hs), the commit branch
+of `runTxAttempts` in [sol-vm/Sol/Main/Tx.hs](../sol-vm/Sol/Main/Tx.hs)).
+
+- A statement re-run on a conflict starts a new attempt, so what the
+  abandoned attempt queued never runs. A statement that aborts runs none.
+- If deferred work fails, the statement stays committed, the run stops, and
+  the message names the work by its label.
+- Deferred work may not queue more deferred work.
+
+**The primitives.**
+
+| Name | Type | |
+|---|---|---|
+| `Defer.run` | `String -> (Unit -> a) -> Deferred a` | queue `work` under a label |
+| `Defer.done` | `a -> Deferred a` | a deferred value that is already known |
+| `Defer.value` | `Deferred a -> a` | read a settled value |
+| `Plan.record` | `String -> a -> a` | note a step that was not run; answer the stand-in |
+
+**The checks.** `Defer.run` is `deferred`. What its work reaches is not
+counted against the statement or against a handler (`withoutDeferredWork`
+in [compiler/Effects.hs](../compiler/Effects.hs)), so a `>` statement may
+hold `Defer.run "push" (fn _ -> Proc.runNow spec)`, and the handler of a
+`deferred` operation may be exactly that. Code beside it that acts at once
+is still counted.
+
+**`sol --dry-run`.** Each `>` statement runs and commits nothing. The run
+prints what would have landed and the labels of what was deferred:
+
+```text
+[sol --dry-run] statement 1 (`>`): would commit 1 effect(s), then run 1 deferred step(s)
+  write /work/built.txt
+  deferred: git push origin
+```
+
+It stops, with exit status 0, at the first `>!` statement and at the first
+read of a deferred value, and says which. No stage is marked done. A later
+statement sees the disk as it is, not as the earlier statements would have
+left it.
+
+**`Plan.record`.** Its notes are kept per attempt, join the run when the
+statement commits, and are printed when the run ends, as "planned, not
+run:". This happens in an ordinary run too, since a script may choose its
+paper handlers itself.
+
+**The example.** [sol/examples/deferred_publish.sol](../sol/examples/deferred_publish.sol):
+an effect with an immediate operation and its deferred twin, live handlers
+and paper handlers. Tests: group 48 of
+[tests/EffectsCheck.hs](../tests/EffectsCheck.hs).
+
+**Different from §12:**
+
+- **Reading the value.** §12.4 said `x = > ...` gives later statements
+  `x : a`. A statement's result has the type of its body, and the type
+  system has no way to take `Deferred` off it. Built: `x` stays
+  `Deferred a`, and a later statement writes `Defer.value x`. The runner
+  settles the result when the deferred work has run, so `Defer.value` then
+  answers at once. In the statement that made the value, `Defer.value`
+  stops the run and says to read it later. This is a run-time check, not a
+  type rule.
+- **`Defer.run` takes a label.** The plan, the dry run and a failure all
+  need a name for the work.
+- **Two kinds of `Deferred a`.** `Proc.later` and `NativeGit.headLater`
+  still answer the planned-step kind, which the commit journal runs and
+  recovers, and which is read with `Deferred.out` inside a plan.
+  `Defer.value` refuses it. `Defer.run` work is a closure: it is not in the
+  journal, so a crash between the commit and the deferred work loses the
+  work. Stage 3's keyed journal is where that closes.
+- **`--dry-run` does not install handlers.** §12.6 point 6 had it handle
+  every non-`txn` operation with `Plan.record`. A stand-in value cannot be
+  made up for an arbitrary result type, so the dry run runs the script's
+  own handlers and stops where it cannot go on.
+- **First site.** The example, not `tools/publish-release-index-core.sol`:
+  that tool signs and uploads a release index, and cannot be run here
+  without publishing.
+
+**Not built:** stage 3.

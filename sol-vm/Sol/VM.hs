@@ -53,9 +53,11 @@ import Sol.Txn
 import Sol.VM.Actors
 import Sol.VM.Vector
 import Sol.Val
+import Data.Unique (Unique, newUnique)
 import Sol.Web
 import System.Environment (lookupEnv)
-import System.IO (hPutStrLn, stderr)
+import System.Exit (exitSuccess)
+import System.IO (hFlush, hPutStrLn, stderr, stdout)
 import System.IO.Unsafe (unsafePerformIO)
 
 data VMEnv = VMEnv
@@ -304,6 +306,110 @@ runLoop env frame code = go
       Ret r -> rd r
       ErrI m -> vmPanic m
 
+-- ---- deferred work (docs/2026-12-04-MUTATION-CLASSES-AMENDMENT.md, 12.4) ----
+--
+-- `Defer.run label f` does not call `f`. It queues it for the moment after
+-- the statement commits and answers an opaque `Deferred a`. The statement
+-- runner (Sol.Main.Tx) then runs the queue as immediate work, in order, and
+-- settles the statement's result before a later statement can read it. A
+-- statement that is re-run on a conflict starts a new attempt, so nothing an
+-- abandoned attempt queued ever runs. A settled `Deferred a` is the plain
+-- value; `Defer.value` reads it, and refuses one that is not settled.
+data DeferCell = DeferPending String Value | DeferDone Value
+
+data DeferState = DeferState
+  { dsOwner :: Maybe Unique, -- the attempt the cells belong to
+    dsCells :: [(Int, DeferCell)], -- newest first
+    dsRunning :: Bool, -- the queue is being run: nothing more may be queued
+    dsNotes :: [String], -- this attempt's `Plan.record` labels, newest first
+    dsPlan :: [String] -- labels of committed statements, newest first
+  }
+
+{-# NOINLINE deferState #-}
+deferState :: IORef DeferState
+deferState = unsafePerformIO (newIORef (DeferState Nothing [] False [] []))
+
+-- `sol --dry-run`: statements run, nothing is committed, deferred work is
+-- listed and not run
+{-# NOINLINE dryRunMode #-}
+dryRunMode :: IORef Bool
+dryRunMode = unsafePerformIO (newIORef False)
+
+-- a new statement attempt: what an earlier attempt queued or noted is gone
+deferBegin :: IO ()
+deferBegin = do
+  u <- newUnique
+  atomicModifyIORef' deferState (\s -> (s {dsOwner = Just u, dsCells = [], dsRunning = False, dsNotes = []}, ()))
+
+-- the labels of the work still queued, in order
+deferPending :: IO [String]
+deferPending = (\s -> reverse [l | (_, DeferPending l _) <- dsCells s]) <$> readIORef deferState
+
+-- the statement committed: its notes join the run's plan
+deferCommitNotes :: IO ()
+deferCommitNotes = atomicModifyIORef' deferState (\s -> (s {dsPlan = dsNotes s ++ dsPlan s, dsNotes = []}, ()))
+
+-- every `Plan.record` label of the statements committed so far, in order
+planNotes :: IO [String]
+planNotes = reverse . dsPlan <$> readIORef deferState
+
+-- what `Plan.record` noted in the statements that completed
+dryRunPlan :: IO ()
+dryRunPlan = do
+  notes <- planNotes
+  unless (null notes) $ do
+    putStrLn "[sol] planned, not run:"
+    mapM_ (putStrLn . ("  " ++)) notes
+  hFlush stdout
+
+-- run the queue, oldest first (called after the commit, as immediate work)
+runDeferred :: VMEnv -> IO ()
+runDeferred env = do
+  atomicModifyIORef' deferState (\s -> (s {dsRunning = True}, ()))
+  queue <- (\s -> reverse [(i, l, f) | (i, DeferPending l f) <- dsCells s]) <$> readIORef deferState
+  (`finally` atomicModifyIORef' deferState (\s -> (s {dsRunning = False}, ()))) $
+    mapM_ (\(i, _, f) -> do
+      v <- apply env f vUnit
+      atomicModifyIORef' deferState (\s -> (s {dsCells = [(j, if j == i then DeferDone v else c) | (j, c) <- dsCells s]}, ()))) queue
+
+-- a statement's result once its deferred work has run: every settled
+-- `Deferred a` inside it becomes the plain value
+settleDeferred :: Value -> IO Value
+settleDeferred = \case
+  VLater u i -> do
+    s <- readIORef deferState
+    case (dsOwner s == Just u, lookup i (dsCells s)) of
+      (True, Just (DeferDone v)) -> settleDeferred v
+      _ -> pure (VLater u i)
+  VData t k fs -> VData t k <$> mapM settleDeferred fs
+  v -> pure v
+
+deferCall :: Name -> [Value] -> Maybe (IO Value)
+deferCall g args = case (g, args) of
+  ("Defer.run", [VStr label, f]) -> Just $ do
+    r <- atomicModifyIORef' deferState $ \s -> case dsOwner s of
+      Just u | not (dsRunning s) -> let i = length (dsCells s) in (s {dsCells = (i, DeferPending label f) : dsCells s}, Just (VLater u i))
+      _ -> (s, Nothing)
+    maybe (vmPanic ("Defer.run \"" ++ label ++ "\": deferred work cannot queue more deferred work")) pure r
+  ("Defer.done", [v]) -> Just (pure v)
+  ("Defer.value", [v]) -> Just $ case v of
+    VLater u i -> do
+      s <- readIORef deferState
+      case (dsOwner s == Just u, lookup i (dsCells s)) of
+        (True, Just (DeferDone x)) -> pure x
+        (True, Just (DeferPending label _)) -> vmPanic ("Defer.value: \"" ++ label ++ "\" has not run: deferred work runs after its statement commits, so read its value in a later statement")
+        _ -> do
+          dry <- readIORef dryRunMode
+          when dry $ do
+            putStrLn "[sol --dry-run] stops here: this statement reads the result of deferred work, which a dry run does not run"
+            dryRunPlan
+            exitSuccess
+          vmPanic "Defer.value: this deferred value belongs to an earlier statement and was not part of its result"
+    VDeferred _ _ -> vmPanic "Defer.value: a deferred process result is read with Deferred.out, inside the plan that uses it"
+    _ -> pure v
+  ("Plan.record", [VStr label, v]) -> Just (atomicModifyIORef' deferState (\s -> (s {dsNotes = label : dsNotes s}, ())) >> pure v)
+  _ -> Nothing
+
 arityOf :: VMEnv -> Name -> IO Int
 arityOf env g = case M.lookup g (vmProg env) of
   Just fn -> pure (fnArity fn)
@@ -325,6 +431,7 @@ callSym :: VMEnv -> Name -> [Value] -> IO Value
 callSym env g args
   | M.member g (vmProg env) = execFn env g args
   | g == "Script.replayable", [callback] <- args = txReplayableScope (vmTx env) (apply env callback vUnit)
+  | Just act <- deferCall g args = act
   | g `elem` ["Stream.foldChunks", "Stream.foldLines", "Stream.foldCsv"] = streamFoldCall env g args
   | M.member g builtinArities = builtinCall env g args
   | Just op <- M.lookup g arithOps, [a, b] <- args = arith op a b
@@ -369,6 +476,7 @@ arithN op a b = case op of
 halCall :: VMEnv -> Name -> [Value] -> IO Value
 halCall env g args
   | g == "Script.replayable", [callback] <- args = txReplayableScope (vmTx env) (apply env callback vUnit)
+  | Just act <- deferCall g args = act
   | g `elem` ["Stream.foldChunks", "Stream.foldLines", "Stream.foldCsv"] = streamFoldCall env g args
   | M.member g builtinArities = builtinCall env g args
   | otherwise = case M.lookup g (vmHal env) of

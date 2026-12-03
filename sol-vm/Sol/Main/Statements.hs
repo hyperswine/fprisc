@@ -9,7 +9,7 @@ module Sol.Main.Statements where
 import Data.List (isPrefixOf, nub, stripPrefix)
 import qualified Data.Map.Strict as M
 import qualified Data.Set as S
-import Effects (solPrimitiveClasses)
+import Effects (solPrimitiveClasses, withoutDeferredWork)
 import Frontend.Syntax (MutClass (..))
 import Frontend.Parser (immediateMarker, statementResult)
 import qualified Frontend.Traverse as Traverse
@@ -137,7 +137,13 @@ transactionalEscapes tops roots =
     -- (mutation classes, section 12.6). A compensable operation stays refused
     -- until its undo is general (stage 3).
     outside = S.filter (\n -> M.lookup n solPrimitiveClasses /= Just MObserve) (immediateOperations `S.union` tokenOperations)
-    refs = M.fromListWith (++) ([(n, topVars t) | t@(TBind n _ _ _) <- tops] ++ [(n, topVars t) | t@(TStruct n _ _) <- tops])
+    -- work handed to `Defer.run` lands after the commit, so the statement
+    -- does not reach what it reaches
+    refs = M.fromListWith (++) ([(n, topVars (later t)) | t@(TBind n _ _ _) <- tops] ++ [(n, topVars (later t)) | t@(TStruct n _ _) <- tops])
+    later = \case
+      TBind n ps gs e -> TBind n ps gs (withoutDeferredWork e)
+      TStruct n sigs fs -> TStruct n sigs [(f, withoutDeferredWork e) | (f, e) <- fs]
+      t -> t
     -- the Now wrappers are leaves: reaching one is the use; so is a statement
     -- result, which reads a committed value and does not run its statement
     results = statementResults' tops
