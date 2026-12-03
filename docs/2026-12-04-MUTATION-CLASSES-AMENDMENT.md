@@ -91,7 +91,7 @@ appears as `IO` in contracts, as raw I/O does today.
 | `Env.set` / `Env.unset` (process-local) | `compensable` (restore previous value) |
 | `Fs.copyNow` | `compensable` (remove the copy, when the target did not exist) |
 | `Fs.renameNow` | `compensable` (rename back, when the source path is still free) |
-| `NativeGit.commitNow` | `compensable` (`reset --soft` to the previous head), open point §10.2 |
+| `NativeGit.commitNow` | `compensable` (`reset --soft` to the previous head), open point §11.2 |
 | `writeNow`, `appendNow`, `shNow`, `Stream.openWrite`, `Fs.copyPublishNow` | `irreversible` |
 | `Proc.runNow` / `streamNow` / `inheritNow` / `pipeline` / `start` | `irreversible` unless a capability mode says otherwise (§6) |
 | `Http.request` with other methods, `Http.download` over an existing file, `Serial.write`, `NativeGit.push` | `irreversible` |
@@ -236,7 +236,138 @@ meaningless.
   `irreversible` operations sit behind `Defer.run`, and stops at the first
   `>!` statement otherwise, saying so.
 
-## 9. Changes to existing documents
+## 9. Worked examples
+
+These use the declaration syntax of PR #145 and the capability tokens of
+PR #144. They are modelled on scripts in this repository; none of them runs
+today.
+
+### 9.1 Build, then publish, in one retryable statement
+
+Today a final upload or `git push` forces its statement to `>!`, which
+loses retry on conflict. With `Defer.run` the upload happens only if the
+statement commits:
+
+```
+Release = Effect {
+  upload : Artifact -> Result Url Err | irreversible
+}.
+
+>! stage "Build" { buildAll Unit }.                  -- process runs need immediacy
+
+url = > handle Release.upload a -> Defer.run (fn _ -> Release.upload a)
+        in { _ = writePath "dist/index.json" (indexFor (artifacts Unit));   -- txn
+             Release.upload (bundle Unit) }.                                -- deferred
+
+> print "published at {url}".                        -- url : Url, after commit
+```
+
+If writing `index.json` conflicts, the statement re-runs and nothing has
+been uploaded. If it panics, nothing is uploaded. The upload happens once,
+after the index has committed. Inside the statement its result is a
+`Deferred (Result Url Err)` that cannot be matched on (§5.3); later
+statements see `url`.
+
+### 9.2 A git workflow that undoes itself
+
+```
+Git = Effect {
+  status   : Unit -> String            | observe,
+  add      : String -> Unit            | compensable (unstage),
+  unstage  : String -> Unit            | compensable (add),
+  commit   : String -> Sha             | compensable (uncommit),
+  uncommit : Sha -> Unit               | irreversible,
+  push     : String -> Result Unit Err | irreversible
+}.
+
+> _ = regenerateDocs Unit;                 -- txn writes under docs/
+  _ = List.each Git.add (changedDocs Unit);
+  sha = Git.commit "docs: regenerate";
+  validateDocs sha.                        -- may panic
+```
+
+On a panic in `validateDocs`, the file writes roll back, then the runtime
+runs `uncommit` and the `unstage`s in reverse order (§5.5). The exit summary
+reports "rolled back 3 files, compensated 2 git operations", which tells the
+reader this was best-effort compensation and not guaranteed rollback. The
+push is a separate decision, in its own `>!` statement or behind
+`Defer.run`.
+
+### 9.3 Flashing a board (shaped like `radio_ota.sol`)
+
+Some operations can be neither undone nor deferred. They run in `>!`,
+keyed so `--resume` does not repeat them (§5.4):
+
+```
+Flash = Effect {
+  probe  : Unit -> ChipInfo                      | observe,
+  write  : Slot -> Image -> Result Unit FlashErr | irreversible,
+  verify : Slot -> Image -> Bool                 | observe
+}.
+Board = Coeffect Cap.Serial.
+
+info = > Flash.probe Unit.                       -- observe: replayed if this statement re-runs
+
+>! stage "Flash" {
+  with (Cap.serial (get Root) port) as Board in
+  handle FlashFailure.resolve (VerifyMismatch _) -> RetryWith lowerBaud
+       | FlashFailure.resolve _                  -> exit (Restore backup)
+  in { _ = Stage.once "write slot {slot}" (fn _ -> Flash.write slot img);
+       if Flash.verify slot img then Ok Unit else perform FlashFailure.resolve (VerifyMismatch slot) }
+}.
+```
+
+If the run dies after the write and before verify, `sol --resume` returns
+the recorded outcome of `write slot 1` instead of flashing again, then
+continues with verify. `--requirements` lists
+`serial /dev/ttyACM0 · irreversible · stage Flash · journalled` before
+anything runs.
+
+### 9.4 The same script as a plan
+
+A script whose irreversible operations sit behind `Defer.run` can be
+previewed exactly (§8):
+
+```
+$ sol --plan release.sol
+statement 2 (>):
+  txn         write dist/index.json  (2.1 KB)
+  deferred    Release.upload bundle-0.18.2.tar.zst
+statement 3 (>):
+  print
+nothing irreversible runs before commit
+```
+
+`Plan.record` handles every operation that is not `txn`. Because deferred
+results cannot be inspected before commit, the plan cannot have skipped a
+branch that depended on one. For §9.3, `--plan` stops at the `>!` stage and
+says so.
+
+### 9.5 What the checker refuses
+
+```
+> _ = writePath "dist/index.json" idx;
+  Release.upload b.
+-- statement 2 (`>`) performs irreversible 'Release.upload' (via 'publish');
+--   defer it (Defer.run), record it (Plan.record), or write the statement `>!`
+
+-- with Release declared as  upload : Artifact -> Result Url Err | observe
+DryRelease = Struct Release { upload = fn a -> Http.post endpoint (body a) }
+-- 'DryRelease.upload' implements 'observe' operation 'Release.upload'
+--   with irreversible 'Http.post' (§4)
+
+> st = Git.status Unit; report st.          -- accepted: observe, recorded and replayed on re-run
+
+> Proc.runNow (ProcessSpec ["rm","-rf","out"] "" [] "" 0).
+-- 'Proc.runNow' is unclassified (IO), so irreversible: use `>!`, or a classified effect
+```
+
+The common shape: transactional work in `>`; what can be deferred or
+compensated, deferred or compensated; what cannot, isolated in keyed `>!`
+stages; and `--plan`, `--requirements` and the exit summary describing
+exactly that.
+
+## 10. Changes to existing documents
 
 - **Effects proposal §16.6:** the five external-operation options become
   the classes of §3, with compensation and irreversibility reported
@@ -248,7 +379,7 @@ meaningless.
   clause after their type (§4).
 - **Capabilities amendment:** grants may carry a class cap (§6).
 
-## 10. Open points for the owner
+## 11. Open points for the owner
 
 1. **Compensable in `>`.** Allow it with a warning (proposed), or only in
    `>!`? Allowing it keeps `git add`/`commit` style statements retryable;
@@ -263,7 +394,7 @@ meaningless.
 5. **Class caps on grants.** Worth having for processes (`git:observe`), or
    is per-executable granularity enough?
 
-## 11. Implementation sketch
+## 12. Implementation sketch
 
 Docs only for this PR. If accepted:
 
