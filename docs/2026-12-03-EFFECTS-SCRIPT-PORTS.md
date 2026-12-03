@@ -65,3 +65,18 @@ or fixture.
    scripts (`machine/*/build.sol`, a dry run each), the toolchain packaging
    helpers (`toolchain-macho`, `toolchain-linkage`: fixtures instead of
    `otool`), `tools/linux-archive.sol`.
+
+## 4. After the gaps closed (3 December, later)
+
+§2.1 to §2.3 were implemented the same day; see the
+[scripts amendment](2026-12-03-EFFECTS-SCRIPTS-AMENDMENT.md) §8.
+
+- `toolchain-elf` has one `onHost` handler function where it had three copies
+  of the handler, and plain `List` traversals.
+- The P4 build has no contracts at all: its requirements are inferred and met
+  by the entry.
+- The per-port cost is now what §3 predicted: the effect declaration, the
+  `perform`s and the handler, plus contracts on library exports.
+
+§2.4 (`IO` in a mixed contract) is gone for scripts that infer. An inferred
+contract does not list `IO`.

@@ -25,18 +25,16 @@ fxTool runpath extra argv = case argv of
   | ["objdump", "-T", "/fx/bin/fpr"] -> "0000 DF *UND* 0000 (GLIBC_2.34) pthread_create\n0000 DF *UND* 0000 (GLIBC_2.17) memcpy"
   | ["objdump", "-T", _] -> "0000 DF *UND* 0000 (GLIBC_2.2.5) free"
   | _ -> error "fixture: unexpected tool {argv}".
-issuesIn runpath extra = handle Elf.Host.tool argv -> fxTool runpath extra argv
+# answer toolchain-elf's Host effect from the fixture
+onFixture : String -> List String -> (Unit -> a | effect Elf.Host) -> a .
+onFixture runpath extra k = handle Elf.Host.tool argv -> fxTool runpath extra argv
   | Elf.Host.isFile p -> fxIsFile (norm p)
   | Elf.Host.isDir p -> fxIsDir (norm p)
   | Elf.Host.canonical p -> norm p
   | Elf.Host.files p -> fxFiles
-  in { Elf.issuesOn "/fx" }.
-floorIn u = handle Elf.Host.tool argv -> fxTool "$ORIGIN/../lib" [] argv
-  | Elf.Host.isFile p -> fxIsFile (norm p)
-  | Elf.Host.isDir p -> fxIsDir (norm p)
-  | Elf.Host.canonical p -> norm p
-  | Elf.Host.files p -> fxFiles
-  in { Elf.glibcFloorOn "/fx" }.
+  in { k Unit }.
+issuesIn runpath extra = onFixture runpath extra (fn u -> Elf.issuesOn "/fx").
+floorIn u = onFixture "$ORIGIN/../lib" [] (fn v -> Elf.glibcFloorOn "/fx").
 
 >! root = H.root Unit; work = tempDir "fpr-effects-scripts";
   # 1. the decoder is checked pure

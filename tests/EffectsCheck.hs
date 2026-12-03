@@ -6,7 +6,7 @@ import Data.List (isInfixOf)
 import qualified Data.Map.Strict as M
 import qualified Data.Set as S
 import Diagnostic.Syntax (Diagnostic (..), DiagnosticCode (EffectError), diagnosticBody)
-import Effects (EffectContract (..), EffectResult (..), checkEffects, checkEffectsTrusting)
+import Effects (EffectContract (..), EffectEnv (..), EffectResult (..), checkEffects, checkEffectsIn, checkEffectsTrusting, defaultEffectEnv)
 import Frontend.Parser (program)
 import Frontend.Syntax (STop (..))
 import Modules (LoadResult (..), hashAST, loadProgram)
@@ -293,7 +293,9 @@ main = do
         [ "coeffect Cfg : Int.",
           "readCfg : Int -> Int | coeffect Cfg.",
           "readCfg x = x + get Cfg.",
+          "badGet : Int -> Int | effect IO.",
           "badGet x = get Cfg + x.",
+          "badCall : Int -> Int | effect IO.",
           "badCall x = readCfg x.",
           "goodPure : Int -> Int | pure.",
           "goodPure x = with 10 as Cfg in { readCfg x }.",
@@ -412,6 +414,7 @@ main = do
     parseTops $
       unlines
         [ "effect Math { add : Int -> Int -> Int, neg : Int -> Int }.",
+          "badPerform : Int -> Int | effect IO.",
           "badPerform x = perform Math.add x 1.",
           "badOp : Int -> Int | effect Math.",
           "badOp x = perform Math.mul x 2.",
@@ -420,6 +423,7 @@ main = do
           "badPartial x = handle Math.add a b -> a + b in { perform Math.add x 1 }.",
           "badExit x = exit x.",
           "badForwardOutside x = forward Math.neg x.",
+          "badForwardNoOuter : Int -> Int | effect IO.",
           "badForwardNoOuter x = handle Math.add a b -> a + b | Math.neg a -> forward Math.neg a in { perform Math.neg x }.",
           "goodPureHandled : Int -> Int | pure.",
           "goodPureHandled x = handle Math.add a b -> a + b | Math.neg a -> 0 - a in { perform Math.add (perform Math.neg x) 10 }."
@@ -656,11 +660,15 @@ main = do
           "badUnboundCoeff f = f 1.",
           "badPureVar : (Int -> Int | effect e) -> Int | pure | effect e.",
           "badPureVar f = f 1.",
-          "badListMapNamed xs = handle Ask.bump n -> n + 1 in { List.map useAsk xs }.",
-          "badListMapLam xs = handle Ask.bump n -> n + 1 in { List.map (fn x -> perform Ask.bump x) xs }.",
-          "badUserPureHof x = with 5 as Cfg in { pureHof useCfg x }.",
+          "pureCb : (Int -> Int | pure) -> Int -> Int .",
+          "pureCb f x = f x.",
+          "goodListMapNamed xs = handle Ask.bump n -> n + 1 in { List.map useAsk xs }.",
+          "goodListMapLam xs = handle Ask.bump n -> n + 1 in { List.map (fn x -> perform Ask.bump x) xs }.",
+          "goodUserHof x = with 5 as Cfg in { pureHof useCfg x }.",
+          "badPureCb x = with 5 as Cfg in { pureCb useCfg x }.",
           "goodDischargedLam xs = List.map (fn x -> handle Ask.bump n -> n + 1 in { perform Ask.bump x }) xs.",
           "goodPolyHandled xs = with 5 as Cfg in { handle Ask.bump n -> n + 1 in { polyTrav (fn x -> perform Ask.bump (x + get Cfg)) xs } }.",
+          "badPolyUnhandled : List Int -> List Int | effect IO.",
           "badPolyUnhandled xs = polyTrav useAsk xs.",
           "badPolyInPure : List Int -> List Int | pure.",
           "badPolyInPure xs = polyTrav useCfg xs."
@@ -672,12 +680,13 @@ main = do
     [ "in badUnboundEff: unbound effect variable 'e' in signature",
       "in badUnboundCoeff: unbound coeffect variable 'c' in signature",
       "in badPureVar: signature cannot declare both '| pure' and coeffect/effect clauses",
-      "in badListMapNamed: cannot pass effectful/coeffectful callback to pure higher-order function 'List.map'",
-      "in badListMapLam: cannot pass effectful/coeffectful callback to pure higher-order function 'List.map'",
-      "in badUserPureHof: cannot pass effectful/coeffectful callback to pure higher-order function 'pureHof'",
+      "in badPureCb: cannot pass effectful/coeffectful callback to pure higher-order function 'pureCb'",
       "in badPolyUnhandled: missing effect 'Ask'",
       "in badPolyInPure: function declared '| pure' cannot require coeffect 'Cfg'"
     ]
+  expect "List.map is transparent to a handled callback (named)" (not (any ("goodListMapNamed" `isInfixOf`) (map diagnosticBody d26)))
+  expect "List.map is transparent to a handled callback (lambda)" (not (any ("goodListMapLam" `isInfixOf`) (map diagnosticBody d26)))
+  expect "a user higher-order function without | pure is transparent" (not (any ("goodUserHof" `isInfixOf`) (map diagnosticBody d26)))
   expect "locally discharged lambda is accepted by pure List.map" (not (any ("goodDischargedLam" `isInfixOf`) (map diagnosticBody d26)))
   expect "polyTrav with handled effect and provided coeffect passes" (not (any ("goodPolyHandled" `isInfixOf`) (map diagnosticBody d26)))
 
@@ -1367,5 +1376,61 @@ main = do
   expectMsgs "a parameter not declared pure is refused at a pure position" (effectDiagnostics r42l) ["the checker cannot show that the local 'g' is pure"]
   expect "a parameter declared pure may be passed on" (length (effectDiagnostics r42l) == 1)
 
+  -- 43. Scripts amendment A (inferred contracts) and B (transparent list
+  --     traversals), and functions that handle their callback's effect
+  let logSrc =
+        [ "effect Log { info : String -> Unit }.",
+          "coeffect OutDir : String.",
+          "line name = (_ = perform Log.info \"build {name}\"; \"{get OutDir}/{name}.o\").",
+          "build name = line name.",
+          "buildAll names = List.map build names.",
+          "quietly : (Unit -> a | effect Log) -> a .",
+          "quietly k = handle Log.info m -> Unit in { k Unit }.",
+          "loudly : (Unit -> a | effect Log) -> a .",
+          "loudly k = handle Log.info m -> print \"log: {m}\" in { k Unit }." ]
+  r43a <- checked (logSrc ++ ["main = r = with \"/out\" as OutDir in { loudly (fn u -> buildAll [\"a\"]) }; print \"{r}\"."])
+  expect ("helpers without contracts are inferred and met at the top: " ++ show (map diagnosticBody (effectDiagnostics r43a))) (null (effectDiagnostics r43a))
+  expect ("inferred names are recorded: " ++ show (effectInferred r43a)) (S.fromList ["line", "build", "buildAll"] `S.isSubsetOf` effectInferred r43a)
+  expect "a function handling its callback's effect needs nothing itself" (S.notMember "loudly" (effectInferred r43a))
+  r43b <- checked (logSrc ++ ["main = r = with \"/o\" as OutDir in { build \"a\" }; print r."])
+  expectMsgs "an unmet inferred requirement names the chain" (effectDiagnostics r43b) ["in main: missing effect 'Log' (required by 'line' via 'build')"]
+  r43c <- parseTops (unlines (logSrc ++ ["main = print \"x\"."]))
+  let d43c = effectDiagnostics (checkEffectsIn impureViewPrimitives defaultEffectEnv {envLibrary = (`elem` ["build"])} r43c)
+  expectMsgs "a library export needs a declared contract" d43c ["'build' is in a library module and needs a declared contract: it requires coeffect OutDir, effect Log"]
+  expect "a script helper does not" (length d43c == 1)
+  r43d <- checked
+    [ "effect Stop { stop : Int -> Int }.",
+      "upTo xs = handle Stop.stop v -> exit [v] in { List.map (fn x -> if x > 2 then perform Stop.stop x else x) xs }.",
+      "main = print \"{upTo [1, 2, 3]}\"." ]
+  expectMsgs "a callback whose handler exits cannot go to List.map" (effectDiagnostics r43d) ["cannot pass a callback that may exit"]
+  r43e <- checked
+    [ "effect Log { info : String -> Unit }.",
+      "pureEach : (a -> b | pure) -> List a -> List b .",
+      "pureEach f xs = List.map f xs.",
+      "main = r = handle Log.info m -> Unit in { pureEach (fn x -> (perform Log.info \"x\"; x)) [1] }; print \"{r}\"." ]
+  expectMsgs "a callback declared pure still refuses an effect" (effectDiagnostics r43e) ["cannot pass effectful/coeffectful callback to pure higher-order function 'pureEach'"]
+  writeFile (tmpDir </> "handled_sol.sol") (unlines (logSrc ++
+    [ "> r = with \"/out\" as OutDir in { loudly (fn u -> buildAll [\"a\", \"b\"]) }; print \"{r}\".",
+      "> r = with \"/q\" as OutDir in { quietly (fn u -> build \"c\") }; print r." ]))
+  (ec43s, out43s, err43s) <- readProcessWithExitCode "./fpr" ["sol", tmpDir </> "handled_sol.sol"] ""
+  expect ("sol runs inferred helpers, List.map and handling functions: " ++ out43s ++ err43s)
+    (ec43s == ExitSuccess && lines out43s == ["log: build a", "log: build b", "[/out/a.o, /out/b.o]", "/q/c.o"])
+  -- native, with the handling functions in a used module
+  writeFile (tmpDir </> "hlog.fpr") (unlines (take 2 logSrc ++ drop 5 logSrc))
+  writeFile (tmpDir </> "handled_native.fpr") (unlines
+    [ "H = use \"hlog\".",
+      "line name = (_ = perform H.Log.info \"build {name}\"; \"{get H.OutDir}/{name}.o\").",
+      "build name = line name.",
+      "buildAll names = List.map build names.",
+      "main =",
+      "  r = with \"/out\" as H.OutDir in { H.loudly (fn u -> buildAll [\"a\", \"b\"]) };",
+      "  q = with \"/q\" as H.OutDir in { H.quietly (fn u -> build \"c\") };",
+      "  print \"{r} {q}\"." ])
+  (ec43b, out43b, err43b) <- readProcessWithExitCode "./fpr" ["build", tmpDir </> "handled_native.fpr", "-o", tmpDir </> "handled_native"] ""
+  expect ("native build with a handling function from another module: " ++ out43b ++ err43b) (ec43b == ExitSuccess)
+  (ec43r, out43r, err43r) <- readProcessWithExitCode (tmpDir </> "handled_native") [] ""
+  expect ("native handling functions run: " ++ show out43r ++ err43r)
+    (ec43r == ExitSuccess && lines out43r == ["log: build a", "log: build b", "[/out/a.o, /out/b.o] /q/c.o"])
+
   removeDirectoryRecursive tmpDir
-  putStrLn "EffectsCheck: all 42 test groups passed!"
+  putStrLn "EffectsCheck: all 43 test groups passed!"

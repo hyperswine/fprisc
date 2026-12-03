@@ -1,8 +1,9 @@
-# Effects in everyday scripts: inferred contracts and effect-polymorphic lists (amendment, draft)
+# Effects in everyday scripts: inferred contracts and effect-polymorphic lists (amendment, decided)
 
 3 December 2026. Kind: **proposed amendment** to the
 [effects and coeffects proposal](2026-12-02-EFFECTS-PROPOSAL.md). Nothing here
-is decided. It follows the
+was decided when written; §8 records what was decided and built later the
+same day. It follows the
 [implementation review](2026-12-03-EFFECTS-IMPLEMENTATION-REVIEW.md) of the
 same day, and a trial of writing ordinary Sol scripts with the features.
 
@@ -114,3 +115,91 @@ Tests: `tests/EffectsCheck.hs` group 39.
 2. Proposal B, including retiring `std/effect`'s names after one release.
 3. Whether raw I/O becomes an effect before 1.0, since it decides how much a
    script's contract means.
+
+## 8. Decided and implemented (3 December, later)
+
+The owner accepted A and B ("do the handler gap and A and B"), together with
+the handler-abstraction gap found by the
+[script ports](2026-12-03-EFFECTS-SCRIPT-PORTS.md) (§2.1 there). All three
+are in `compiler/Effects.hs`; tests are `tests/EffectsCheck.hs` group 43.
+
+**A, as written.**
+
+- Only an effect clause is a contract (`| coeffect`, `| effect`, `| pure`,
+  `| trusted pure`). A plain type signature (`build : unsafe String -> Unit .`)
+  still infers.
+- The inferred contract is the least fixed point over the call graph the
+  checker already builds: what a function gets, performs and calls, less
+  what it provides or handles around each site. A contracted callee counts by
+  its contract.
+- An unmet requirement is reported where it reaches `main` or a `>`
+  statement, or a function with a declared contract, in the form the
+  unchecked-helper messages already used: "missing effect 'Log' (required by
+  'line' via 'build')", naming where the requirement starts and the first
+  function it passed through.
+- The library rule: an inferred requirement on a library name is an error
+  ("'f' is in a library module and needs a declared contract: it requires
+  ..."). For native code a library name is one from a `use`d unit; for Sol,
+  one not defined in the script being run.
+- `--requirements` and `--effects` list inferred contracts with
+  "(inferred)". `IO` is not shown for them: an uncontracted function may
+  always do raw I/O.
+
+**B, as checker transparency instead of new `std/list` signatures.** The
+[profile gate](2026-12-03-EFFECTS-PROFILE-GATING-PROPOSAL.md), decided the
+same day, keeps the prelude and `std/list` free of named effects, so their
+signatures cannot change. The gate is not needed: lowering is lexical (§31 of
+the proposal), so a `perform` inside a lambda already uses the handler of
+the function the lambda is written in, whatever higher-order function calls
+it. So:
+
+- A callback with requirements may be passed to any higher-order function
+  whose parameter is not declared `| pure`, and its requirements count at the
+  place it is written. `List.map build names` and a user's `apply f x` work
+  with effectful callbacks, and the requirement is inferred or checked as
+  usual.
+- A `| pure` callback parameter (`parMap`, `parMapReduce`, the vector
+  kernels, a user's `(a -> b | pure)`) still refuses one, as before.
+- Fusion does not reorder effectful callbacks: a lowered `perform` is a call
+  through a handler value, which `Core/Typed/FusionSafety.hs` refuses as an
+  unknown call.
+- One case stays refused: a callback whose handler **exits** cannot go to a
+  function without an `$exit` twin, because the exit would not stop the
+  traversal. The message points to `std/effect`'s traversals, which stop at
+  the exit. For that reason `std/effect`'s names are kept, not retired
+  (§3's alias plan is dropped).
+
+**The handler gap.** A function whose callback parameter has a concrete
+effect or coeffect missing from its own contract now discharges it for the
+callback:
+
+```
+onHost : (Unit -> a | effect Host) -> a .
+onHost k = handle Host.tool argv -> B.query argv | ... in { k Unit }.
+needed image = onHost (fn u -> neededOn image).
+```
+
+- The callback receives the handler (and the coeffect values) that are in
+  force where the function calls it. Each call site wraps its argument to use
+  them.
+- If the function does not handle or provide the effect around the call, the
+  requirement is the function's own: inferred, or refused by its declared
+  contract.
+- This is a source rewrite before checking and lowering, and it works
+  across modules on both back ends. A handling function is checked like any
+  other.
+
+**Under the gate.** All three are part of the named-effects pass, so once the
+gate is implemented they apply only in files that declare `effects`. Nothing
+about them changes code that does not opt in.
+
+**Effect on the ports.**
+
+- `tools/toolchain-elf.sol` has one `onHost` instead of three copies of the
+  handler. Its traversals are `List.filter`, `List.any` and `List.map` again,
+  and `std/effect` is no longer imported. It keeps its seven contracts,
+  because it is a library.
+- `machine/builtin/esp32p4/baremetal/build.sol` lost both contracts. It uses
+  `List.map` again, and its `--requirements` shows
+  `build | effect Cmd (inferred)` (no `IO`).
+- The check's two fixture handlers became one `onFixture`.

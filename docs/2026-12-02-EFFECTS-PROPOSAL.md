@@ -1414,3 +1414,10 @@ the details are in the [Q3 page](2026-12-03-Q3-PURITY-AND-EFFECTS.md) §7.
    purity it cannot show (it runs on actors or raw memory); the assertion is
    believed and refused elsewhere. `parMap` and `parMapReduce` use it and
    require `(a -> b | pure)` callbacks.
+5. **Inferred contracts, transparent traversals, handling functions**
+   (later the same day; [scripts amendment](2026-12-03-EFFECTS-SCRIPTS-AMENDMENT.md)
+   §8). A function without a contract has one inferred, and library names
+   must declare theirs. A higher-order function whose parameter is not
+   `| pure` accepts an effectful callback, and the callback's requirements
+   count where it is written. A function whose callback parameter names an
+   effect it does not list handles that effect for the callback.

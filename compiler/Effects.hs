@@ -39,6 +39,10 @@ module Effects
     EffectResult (..),
     checkEffects,
     checkEffectsTrusting,
+    checkEffectsIn,
+    EffectEnv (..),
+    defaultEffectEnv,
+    desugarHandledParams,
     ioEffect,
     lowerCoeffects,
     lowerEffects,
@@ -123,7 +127,12 @@ data EffectResult = EffectResult
     effectHofMap :: M.Map Name HofEffectSig,
     effectDeclaredCoeffects :: M.Map Name Ty,
     effectDeclaredEffects :: M.Map Name [(Name, Ty)],
-    effectExitingEffects :: S.Set Name
+    effectExitingEffects :: S.Set Name,
+    -- functions without a declared contract whose requirements were
+    -- inferred (scripts amendment, proposal A)
+    effectInferred :: S.Set Name,
+    -- callback parameters handled by their function (whole program)
+    effectHandledParams :: M.Map Name (M.Map Int ([Name], [Name]))
   }
   deriving (Show)
 
@@ -238,25 +247,107 @@ builtinHofCallbacks =
       ("Int.forRange", S.singleton 2)
     ]
 
+-- | What the checker is told about names: which come from modules on the
+-- trust list (the prelude and `approvedLibraries`; only they may declare
+-- `| trusted pure`), and which come from a library module rather than the
+-- program being compiled (a library function with requirements must declare
+-- its contract; the program's own functions have theirs inferred).
+data EffectEnv = EffectEnv
+  { envTrusted :: Name -> Bool,
+    envLibrary :: Name -> Bool
+  }
+
+defaultEffectEnv :: EffectEnv
+defaultEffectEnv = EffectEnv (const False) (const False)
+
 -- | Check with nothing trusted: `| trusted pure` is refused everywhere.
 checkEffects :: S.Set Name -> [STop] -> EffectResult
-checkEffects impurePrims = checkEffectsTrusting impurePrims (const False)
+checkEffects impurePrims = checkEffectsIn impurePrims defaultEffectEnv
 
--- | The second argument says which top-level names come from modules on the
--- trust list (the prelude and `approvedLibraries`); only they may declare
--- `| trusted pure`.
 checkEffectsTrusting :: S.Set Name -> (Name -> Bool) -> [STop] -> EffectResult
-checkEffectsTrusting impurePrims isTrustedName tops0 =
+checkEffectsTrusting impurePrims isTrustedName = checkEffectsIn impurePrims defaultEffectEnv {envTrusted = isTrustedName}
+
+checkEffectsIn :: S.Set Name -> EffectEnv -> [STop] -> EffectResult
+checkEffectsIn impurePrims env tops0 =
   EffectResult
-    { effectDiagnostics = declErrs ++ sigErrs ++ trustErrs ++ bodyErrs ++ lambdaExitErrors contracts hofMap tops ++ stageErrors tops ++ linearCoeffectErrors tops ++ managedEscapeErrors contracts tops,
-      effectContractsMap = contracts,
+    { effectDiagnostics = declErrs ++ sigErrs ++ trustErrs ++ libraryErrs ++ bodyErrs ++ lambdaExitErrors allContracts hofMap tops ++ stageErrors tops ++ linearCoeffectErrors tops ++ managedEscapeErrors allContracts tops,
+      effectContractsMap = allContracts,
       effectHofMap = hofMap,
       effectDeclaredCoeffects = coeffMap,
       effectDeclaredEffects = effMap,
-      effectExitingEffects = collectExitingEffects tops
+      effectExitingEffects = exitingSet,
+      effectInferred = M.keysSet inferredContracts,
+      effectHandledParams = handledParams tops0
     }
   where
-    tops = restoreGetCalls tops0
+    isTrustedName = envTrusted env
+    tops = restoreGetCalls (desugarHandledParams tops0)
+    exitingSet = collectExitingEffects tops
+
+    -- Proposal A: a function without a declared contract gets the
+    -- coeffects it reads and the effects it performs and does not handle,
+    -- through what it calls and the callbacks it holds, to a fixed point.
+    -- `main` and `>` statements are not inferred: what they leave unmet is
+    -- the error.
+    isRoot fn = fn == "main"
+    inferable fn = M.notMember fn contracts && not (isRoot fn)
+    capsOf cur t = case M.lookup t contracts of
+      Just c -> (ecCoeffects c, ecEffects c)
+      Nothing -> M.findWithDefault (S.empty, S.empty) t cur
+    reqOf cur = foldl' add (S.empty, S.empty)
+      where
+        add (cs, es) = \case
+          SiteGet pC c | S.notMember c pC, M.member c coeffMap -> (S.insert c cs, es)
+          SitePerform _ _ hE e _ _ | S.notMember e hE, M.member e effMap -> (cs, S.insert e es)
+          SiteRef pC hE t ->
+            let (tc, te) = capsOf cur t
+             in (cs `S.union` (tc `S.difference` pC), es `S.union` (te `S.difference` hE))
+          _ -> (cs, es)
+    inferredReqs :: M.Map Name (S.Set Name, S.Set Name)
+    inferredReqs = go M.empty (0 :: Int)
+      where
+        go cur n =
+          let next = M.fromList [(fn, reqOf cur sites) | (fn, sites) <- M.toList siteMap, inferable fn]
+           in if next == cur || n > 1000 then next else go next (n + 1)
+    inferredContracts :: M.Map Name EffectContract
+    inferredContracts =
+      M.fromList
+        [ (fn, EffectContract cs es False True False False)
+          | (fn, (cs, es)) <- M.toList inferredReqs,
+            not (S.null cs && S.null es)
+        ]
+    allContracts = contracts `M.union` inferredContracts
+    -- the callees through which an inferred function came to require `cap`
+    originsOf :: Name -> Name -> [Name]
+    originsOf fn cap =
+      [ t | SiteRef pC hE t <- M.findWithDefault [] fn siteMap,
+            let (tc, te) = capsOf inferredReqs t,
+            (S.member cap tc && S.notMember cap pC) || (S.member cap te && S.notMember cap hE)
+      ]
+    -- the path from an inferred function down to where `cap` is first required
+    -- (a declared contract, or the inferred function that gets/performs it)
+    chainOf :: Name -> Name -> [Name]
+    chainOf fn0 cap = maybe [] id (go (S.singleton fn0) fn0)
+      where
+        go seen fn =
+          let next = [t | t <- originsOf fn cap, S.notMember t seen]
+              declared = [t | t <- next, M.notMember t inferredContracts]
+           in case (next, declared) of
+                ([], _) -> if null (originsOf fn cap) then Just [] else Nothing
+                (_, t : _) -> Just [t]
+                _ -> firstJust [fmap (t :) (go (S.insert t seen) t) | t <- next]
+        firstJust xs = case [x | Just x <- xs] of
+          x : _ -> Just x
+          [] -> Nothing
+    libraryErrs =
+      [ inDefinition fn (diagnostic EffectError Nothing
+          ("'" ++ displayName fn ++ "' is in a library module and needs a declared contract: it requires "
+            ++ intercalate ", " (filter (not . null) [caps "coeffect" (ecCoeffects c), caps "effect" (ecEffects c)])))
+        | (fn, c) <- M.toList inferredContracts,
+          envLibrary env fn
+      ]
+      where
+        caps k xs = if S.null xs then "" else k ++ " " ++ intercalate ", " (map displayName (S.toList xs))
     coeffDecls = [(n, t) | TCoeffect n t <- tops]
     effDecls = [(n, ops) | TEffect n ops <- tops]
     coeffMap = M.fromList coeffDecls
@@ -395,7 +486,9 @@ checkEffectsTrusting impurePrims isTrustedName tops0 =
     checkFunction fn mContract sites =
       let (isChecked, isPure, baseC, baseE) = case mContract of
             Just c -> (True, ecPure c, ecCoeffects c, ecEffects c)
-            Nothing -> (False, False, S.empty, S.empty)
+            Nothing -> case M.lookup fn inferredContracts of
+              Just c -> (False, False, ecCoeffects c, ecEffects c)
+              Nothing -> (False, False, S.empty, S.empty)
           localErrs = concatMap (checkLocal baseC baseE isPure) sites
           seeds = [(Nothing, provC, handE, target) | SiteRef provC handE target <- sites]
           callErrs = bfs baseC baseE isChecked isPure (S.singleton (fn, S.empty, S.empty)) seeds
@@ -527,12 +620,23 @@ checkEffectsTrusting impurePrims isTrustedName tops0 =
                           allowEVars = M.findWithDefault S.empty i (hofParamEffectVars hof)
                           allowCConc = M.findWithDefault S.empty i (hofParamCoeffects hof)
                           allowEConc = M.findWithDefault S.empty i (hofParamEffects hof)
-                          badC = if S.null allowCVars then reqC `S.difference` allowCConc else S.empty
-                          badE = if S.null allowEVars then reqE `S.difference` allowEConc else S.empty
+                          -- Proposal B: handlers bind lexically, so a callback's
+                          -- effects and coeffects are its caller's, whatever the
+                          -- higher-order function. Two exceptions: a callee that
+                          -- requires purity, and an exiting effect where the
+                          -- callee has no `$exit` twin to stop at it.
+                          pureOnly = calleePure
+                          exitTwin = not (S.null allowEVars) || not (S.null (S.intersection allowEConc exitingSet))
+                          badC = if pureOnly then (if S.null allowCVars then reqC `S.difference` allowCConc else S.empty) else S.empty
+                          badE = if pureOnly then (if S.null allowEVars then reqE `S.difference` allowEConc else S.empty) else S.empty
+                          exitE = if pureOnly || exitTwin then S.empty else S.intersection reqE exitingSet
                           disallowedErr =
                             [ inDefinition fn (diagnostic EffectError Nothing ("cannot pass effectful/coeffectful callback to pure higher-order function '" ++ displayName callee ++ "' (" ++ describeCaps badC badE ++ "; discharge locally or use an effectful traversal)"))
                               | not (S.null badC) || not (S.null badE)
                             ]
+                              ++ [ inDefinition fn (diagnostic EffectError Nothing ("cannot pass a callback that may exit (" ++ describeCaps S.empty exitE ++ " has a handler that exits) to '" ++ displayName callee ++ "': it would not stop there; use a std/effect traversal such as Effect.traverse, which stops at the exit"))
+                                   | not (S.null exitE)
+                                 ]
                           propC = if S.null allowCVars then S.intersection reqC allowCConc else reqC
                           propE = if S.null allowEVars then S.intersection reqE allowEConc else reqE
                           missingCErrs =
@@ -587,7 +691,7 @@ checkEffectsTrusting impurePrims isTrustedName tops0 =
           | S.member target impurePrims = Just ("it reaches the impure primitive '" ++ displayName target ++ "'")
           | Just c <- M.lookup target contracts, ecPure c = Nothing
           | Just c <- M.lookup target contracts, ecIO c = Just ("'" ++ displayName target ++ "' declares IO")
-          | Just c <- M.lookup target contracts, not (S.null (ecEffects c)) || not (S.null (ecCoeffects c)) =
+          | Just c <- M.lookup target allContracts, not (S.null (ecEffects c)) || not (S.null (ecCoeffects c)) =
               Just ("'" ++ displayName target ++ "' requires " ++ describeCaps (ecCoeffects c) (ecEffects c))
           | Just nextSites <- M.lookup target helperSites =
               fmap (\why -> why ++ " via '" ++ displayName target ++ "'") (sitesImpurity (S.insert target seen) nextSites)
@@ -620,7 +724,7 @@ checkEffectsTrusting impurePrims isTrustedName tops0 =
         refObligations :: S.Set Name -> Name -> (S.Set Name, S.Set Name)
         refObligations seen target
           | S.member target seen = (S.empty, S.empty)
-          | Just c <- M.lookup target contracts = (ecCoeffects c, ecEffects c)
+          | Just c <- M.lookup target allContracts = (ecCoeffects c, ecEffects c)
           | Just nextSites <- M.lookup target helperSites = sitesObligations (S.insert target seen) nextSites
           | otherwise = (S.empty, S.empty)
 
@@ -650,7 +754,7 @@ checkEffectsTrusting impurePrims isTrustedName tops0 =
         bfs baseC baseE isChecked isPure seen ((via, provC, handE, target) : rest)
           | S.member (target, provC, handE) seen = bfs baseC baseE isChecked isPure seen rest
           -- Checked callee: inspect its declared contract and stop here
-          | Just calleeC <- M.lookup target contracts =
+          | Just calleeC <- M.lookup target allContracts =
               let availC = baseC `S.union` provC
                   availE = baseE `S.union` handE
                   missingC = S.toList (ecCoeffects calleeC `S.difference` availC)
@@ -680,9 +784,17 @@ checkEffectsTrusting impurePrims isTrustedName tops0 =
           | otherwise = bfs baseC baseE isChecked isPure (S.insert (target, provC, handE) seen) rest
 
         mkMissing kind cap callee via pureFn =
-          let loc = case via of
-                Nothing -> "required by '" ++ displayName callee ++ "'"
-                Just v -> "required by '" ++ displayName callee ++ "' via '" ++ displayName v ++ "'"
+          -- an inferred callee names where the requirement comes from, as an
+          -- unchecked helper used to: "required by ORIGIN via FIRST-HOP"
+          let path = if M.member callee inferredContracts then chainOf callee cap else []
+              origin = if null path then callee else last path
+              firstHop = case (via, path) of
+                (Just v, _) -> Just v
+                (Nothing, _ : _) -> Just callee
+                _ -> Nothing
+              loc = case firstHop of
+                Nothing -> "required by '" ++ displayName origin ++ "'"
+                Just v -> "required by '" ++ displayName origin ++ "' via '" ++ displayName v ++ "'"
            in if pureFn
                 then "function declared '| pure' cannot require " ++ kind ++ " '" ++ displayName cap ++ "' (" ++ loc ++ ")"
                 else "missing " ++ kind ++ " '" ++ displayName cap ++ "' (" ++ loc ++ ")"
@@ -691,6 +803,113 @@ checkEffectsTrusting impurePrims isTrustedName tops0 =
           case via of
             Nothing -> "function declared '| pure' cannot call impure primitive '" ++ displayName prim ++ "'"
             Just v -> "function declared '| pure' cannot reach impure primitive '" ++ displayName prim ++ "' via '" ++ displayName v ++ "'"
+
+--------------------------------------------------------------------------------
+-- Handled callback parameters (a function that handles its callback's effect)
+--------------------------------------------------------------------------------
+
+-- A callback parameter whose concrete effect or coeffect the function itself
+-- does not list is handled inside it:
+--
+--   onHost : (Unit -> a | effect Host) -> a .
+--   onHost k = handle Host.tool argv -> ... in { k Unit }.
+--
+-- Handlers bind lexically, so the callee's handler is handed to the callback
+-- as leading arguments: each use of `k` in the callee becomes `k R` where R
+-- is a record of `perform`s made in the callee's scope (and `get C` for a
+-- coeffect), and each argument passed in that position becomes
+-- `fn h -> handle Host.op x -> h.op x | ... in { arg }`, which re-handles the
+-- effect by forwarding to the record. The signature gains the record type.
+-- Resuming effects only: an exiting handler cannot be forwarded this way.
+handledParams :: [STop] -> M.Map Name (M.Map Int ([Name], [Name]))
+handledParams tops =
+  M.filter (not . M.null) $
+    M.fromListWith (M.unionWith (\(a, b) (c, d) -> (nub (a ++ c), nub (b ++ d))))
+      [ (fn, M.fromListWith (\(a, b) (c, d) -> (nub (a ++ c), nub (b ++ d))) entries)
+        | TSig fn _ pres <- tops,
+          S.member fn defined,
+          let ownC = [c | Just ("$coeffect", SVar c) <- pres]
+              ownE = [e | Just ("$effect", SVar e) <- pres]
+              entries =
+                [ (fromInteger i, ([c], []))
+                  | Just ("$paramCoeffect", STup [SInt i, SVar c]) <- pres, c `notElem` ownC, M.member c coeffMap ]
+                  ++ [ (fromInteger i, ([], [e]))
+                       | Just ("$paramEffect", STup [SInt i, SVar e]) <- pres, e `notElem` ownE, e /= ioEffect, M.member e effMap ]
+      ]
+  where
+    defined = S.fromList [n | TBind n _ _ _ <- tops]
+    coeffMap = declaredCoeffects tops
+    effMap = declaredEffects tops
+
+desugarHandledParams :: [STop] -> [STop]
+desugarHandledParams tops = desugarHandledParamsWith (handledParams tops) (declaredCoeffects tops) (declaredEffects tops) tops
+
+-- With whole-program tables, for lowering one unit at a time.
+desugarHandledParamsWith :: M.Map Name (M.Map Int ([Name], [Name])) -> M.Map Name Ty -> M.Map Name [(Name, Ty)] -> [STop] -> [STop]
+desugarHandledParamsWith handled coeffMap effMap tops
+  | M.null handled = tops
+  | otherwise = map top tops
+  where
+    ordered (cs, es) = (sort cs, sort es)
+    capsAt fn i = ordered <$> (M.lookup fn handled >>= M.lookup i)
+
+    top = \case
+      TSig fn (as, r) pres
+        | Just ps <- M.lookup fn handled ->
+            let as' = [maybe t (\caps -> extend caps t) (ordered <$> M.lookup i ps) | (i, t) <- zip [0 :: Int ..] as]
+                keep = \case
+                  Just ("$paramCoeffect", STup [SInt i, SVar c]) | Just (cs, _) <- M.lookup (fromInteger i) ps, c `elem` cs -> False
+                  Just ("$paramEffect", STup [SInt i, SVar e]) | Just (_, es) <- M.lookup (fromInteger i) ps, e `elem` es -> False
+                  _ -> True
+             in TSig fn (as', r) (filter keep pres)
+      TBind fn ps gs body ->
+        let uses = case M.lookup fn handled of
+              Nothing -> M.empty
+              Just hp -> M.fromList [(v, ordered caps) | (i, PVar v) <- zip [0 :: Int ..] ps, Just caps <- [M.lookup i hp]]
+            ex = rewrite uses
+         in TBind fn ps (map (mapGuardE ex) gs) (ex body)
+      TEval e -> TEval (rewrite M.empty e)
+      t -> t
+
+    extend (cs, es) t =
+      foldr TArrT t ([M.findWithDefault TOther c coeffMap | c <- cs] ++ [recTy e | e <- es])
+    recTy e = TRecT [(op, t) | (op, t) <- M.findWithDefault [] e effMap] Nothing
+
+    -- uses of a handled parameter get the handler; arguments passed to a
+    -- handled position get wrapped
+    rewrite uses = transformEP step id S.empty
+      where
+        step bs e = case e of
+          SVar v | Just caps <- M.lookup v uses, S.notMember v bs -> foldl' SApp e (handlerArgs caps)
+          SApp f arg
+            | (SVar callee, args) <- spine e,
+              S.notMember callee bs,
+              Just caps <- capsAt callee (length args - 1) ->
+                SApp f (wrapArg caps arg)
+          _ -> e
+        spine = \case
+          SMark _ x -> spine x
+          SApp f x -> let (h, xs) = spine f in (h, xs ++ [x])
+          x -> (x, [])
+
+    handlerArgs (cs, es) = [SGet c | c <- cs] ++ [handlerRecord e | e <- es]
+    handlerRecord e =
+      SRec
+        [ (op, SLam xs (SPerform False e op (map SVar xs)))
+          | (op, t) <- M.findWithDefault [] e effMap,
+            let xs = ["$hp.x" ++ show k | k <- [1 .. max 1 (tyArity t)]]
+        ]
+    wrapArg (cs, es) arg =
+      let cNames = ["$hp.c" ++ show k | (k, _) <- zip [0 :: Int ..] cs]
+          eNames = ["$hp.e" ++ show k | (k, _) <- zip [0 :: Int ..] es]
+          withEs = foldr (\(e, h) body -> SHandle (forwardArms e h) body) arg (zip es eNames)
+          withCs = foldr (\(c, h) body -> SWith False (SVar h) c body) withEs (zip cs cNames)
+       in SLam (cNames ++ eNames) withCs
+    forwardArms e h =
+      [ SHandlerArm e op (map PVar xs) (foldl' SApp (SProj (SVar h) [op]) (map SVar xs))
+        | (op, t) <- M.findWithDefault [] e effMap,
+          let xs = ["$hp.a" ++ show k | k <- [1 .. max 1 (tyArity t)]]
+      ]
 
 --------------------------------------------------------------------------------
 -- `get` of something that is not a coeffect is a call
@@ -1046,7 +1265,7 @@ lowerEffectsTraced :: Bool -> EffectResult -> Bool -> [STop] -> [STop]
 lowerEffectsTraced tracing res emitHelpers tops0 =
   evalState (concat <$> mapM lowerTop tops) 0
   where
-    tops = restoreGetCalls tops0
+    tops = restoreGetCalls (desugarHandledParamsWith (effectHandledParams res) (effectDeclaredCoeffects res) (effectDeclaredEffects res) tops0)
     traceStmt :: String -> [SStmt]
     traceStmt msg = [SUnit (SApp (SVar "EffectTrace.emit") (SStrI [SegStr msg])) | tracing]
 
@@ -1891,6 +2110,7 @@ formatRequirementsReport path res tops =
         else
           "  Checked functions:"
             : [ "    - " ++ displayName fn ++ renderContract (M.lookup fn (effectContractsMap res)) (M.lookup fn hofs)
+                  ++ (if S.member fn (effectInferred res) then "  (inferred)" else "")
                 | fn <- contractNames
               ]
     renderContract mC mH =
@@ -2055,6 +2275,7 @@ formatEffectsReport path res tops =
         else
           "  Effectful functions:"
             : [ "    - " ++ displayName fn ++ " | effect " ++ intercalate ", " (effList fn)
+                  ++ (if S.member fn (effectInferred res) then "  (inferred)" else "")
                 | fn <- effFns
               ]
     effList fn =

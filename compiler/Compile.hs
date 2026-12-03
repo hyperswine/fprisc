@@ -32,7 +32,7 @@ import Infer.Result
 import Frontend.Desugar.Typed (prepareChecked, specializeCheckedSource, specializedTops, checkedTransportCatalog, selectUnit, selectSpecialized)
 import Infer (inferTopsChecked, aotProf, builtinLinShapes, canonicalTypeWith)
 import Safety (measureCheck, checkSafety, safetyDiagnostics, safetySuggestions, trustedLibraryPaths)
-import Effects (checkEffectsTrusting, effectDiagnostics, lowerCoeffects)
+import Effects (EffectEnv (..), checkEffectsIn, effectDiagnostics, lowerCoeffects)
 import qualified Resource.Analysis as Resource
 import Manifest (Manifest (..), readManifest)
 import Struct (expandStructs, sigTable, structTable)
@@ -331,7 +331,9 @@ compileWithReport opts0 accepted report = do
           isTrustedE n = S.member n preludeNamesE || case dropWhile (/= '@') n of
             '@' : h -> S.member h trustedHashesE
             _ -> rootTrustedE
-          effRes = checkEffectsTrusting (impureViewPrimitives `S.union` foreignNames) isTrustedE tops0E
+          -- a name from a spliced unit carries `@hash`: a library function, whose
+          -- requirements must be declared rather than inferred
+          effRes = checkEffectsIn (impureViewPrimitives `S.union` foreignNames) (EffectEnv isTrustedE ('@' `elem`)) tops0E
           effErrs = effectDiagnostics effRes
       -- every profile, builtin included (review bug 10: a builtin unit used
       -- to fail later with an unbound `$ef_missing` name)

@@ -44,7 +44,7 @@ import Infer.Session (CheckedDefinitions)
 import Mono (specializeFunctions)
 import Numeric (showHex)
 import Compiler.Compile.Support (impureViewPrimitives)
-import Effects (EffectResult, checkEffectsTrusting, effectDiagnostics, formatEffectsReport, formatPlanReport, formatRequirementsReport, lowerEffectsTraced)
+import Effects (EffectEnv (..), EffectResult, checkEffectsIn, effectDiagnostics, formatEffectsReport, formatPlanReport, formatRequirementsReport, lowerEffectsTraced)
 import Precond (applyPreconds, expandRefined, preInts, preTable, refinedErrors, refinedTable, refusals, validatePre, validatePreUses)
 import Safety (checkSafety, safetyDiagnostics, safetySuggestions, trustedLibraryChecker)
 import Sol.Bytecode
@@ -261,7 +261,8 @@ runEffectInspection report path formatter = do
       (_, topsExp) = expandRefined refined <$> expandStructs sigs utopsXP
   trustedNames <- readIORef trustRef
   let trustedForEffects = trustedNames <> S.fromList [n | TBind n _ _ _ <- ptopsExp]
-      effRes = checkEffectsTrusting solImpurePrimitives (`S.member` trustedForEffects) (map evalForSafety (ptopsExp ++ topsExp))
+      userNames = S.fromList [m | TBind m _ _ _ <- utops]
+      effRes = checkEffectsIn solImpurePrimitives (EffectEnv (`S.member` trustedForEffects) (`S.notMember` userNames)) (map evalForSafety (ptopsExp ++ topsExp))
   putStr (formatter path effRes topsExp)
   if null (effectDiagnostics effRes) then exitSuccess else exitFailure
 
@@ -681,7 +682,9 @@ compileScriptSession session report slicing mLibShapes path src ptopsAll0 utops 
       -- a trust-listed script's own names are trusted too
       rootNames = S.fromList [m | TBind m _ _ _ <- topsExp0]
       isTrustedForEffects n = S.member n trustedForEffects || (rootTrusted && S.member n rootNames)
-      effRes = checkEffectsTrusting solImpurePrimitives isTrustedForEffects (map evalForSafety (ptopsExp0 ++ topsExp0))
+      -- the script's own functions have their contracts inferred; a library's must declare them
+      userNames = S.fromList [m | TBind m _ _ _ <- utops]
+      effRes = checkEffectsIn solImpurePrimitives (EffectEnv isTrustedForEffects (`S.notMember` userNames)) (map evalForSafety (ptopsExp0 ++ topsExp0))
       effErrs = effectDiagnostics effRes
   unless (null effErrs) $ do
     Editor.diagnostics report "effects" effErrs

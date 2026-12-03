@@ -16,7 +16,6 @@
 # holding the current directory).
 unsafe program.
 C = use "check".
-E = use "std/effect".
 
 # Every command of the build. The handler decides what running means.
 effect Cmd { run : String -> List String -> Unit }.
@@ -44,10 +43,10 @@ runCommand dir argv = status = unwrap (Proc.streamNow (ProcessSpec argv dir [] "
 showCommand dir argv = print "({dir}) {Str.join " " argv}".
 
 Config = { root : String, here : String, build : String, cc : String, mode : String, heapStats : List String }.
-# the settings of this build, provided once by `build`
+# the settings of this build, provided once by `build`; `compile` and `build`
+# need no contract: theirs (Conf and Cmd) is inferred and met by `entry`
 coeffect Conf : Config.
 
-compile : String -> String -> List String -> Unit | coeffect Conf | effect Cmd .
 compile source object extra = c = get Conf; perform Cmd.run c.build (List.concat [
   [c.cc, "-march=rv32imc_zicsr", "-mabi=ilp32", "-Os", "-ffreestanding",
    "-ffunction-sections", "-fdata-sections", "-ffixed-x27", "-msmall-data-limit=0", "-mno-relax",
@@ -56,7 +55,7 @@ compile source object extra = c = get Conf; perform Cmd.run c.build (List.concat
    "-I{c.root}/runtime", "-I{c.root}/machine/builtin"],
   extra, ["-c", source, "-o", object]]).
 
-build : unsafe String -> Unit | effect Cmd, IO .
+build : unsafe String -> Unit .
 build buildArg =
   root = C.findRoot Unit;
   here = "{root}/{C.here}";
@@ -75,7 +74,7 @@ build buildArg =
   with c as Conf in {
   _ = perform Cmd.run dir ["cmake", "-Dfpr={root}/fpr", "-Dsource={source}", "-Dcc={cc}", "-Dguest={dir}/guest.o",
                    "-P", "{root}/machine/builtin/esp32c3/main/compile.cmake"];
-  _ = E.each (fn job -> (src, obj, extra) = job; compile src obj extra) [
+  _ = List.map (fn job -> (src, obj, extra) = job; compile src obj extra) [
         ("{here}/start.S", "start.o", []), ("{here}/console.c", "console.o", []),
         ("{here}/sdio_probe.c", "sdio_probe.o", []), ("{here}/ble.c", "ble.o", []),
         ("{root}/machine/builtin/esp32c3/baremetal/radio/hci.c", "hci.o", []),
@@ -86,7 +85,7 @@ build buildArg =
         ("{root}/runtime/i32.c", "i32.o", []), ("{root}/machine/builtin/heap.c", "heap.o", []),
         ("{root}/machine/virt/memshim.c", "memshim.o", [])];
   flashLink = (if mode != "1" then [] else
-    _ = E.each (fn job -> (src, obj) = job; compile src obj []) [
+    _ = List.map (fn job -> (src, obj) = job; compile src obj []) [
           ("{here}/flash.c", "flash.o"), ("{here}/flash_boot.c", "flash_boot.o"),
           ("{root}/machine/builtin/esp32c3/main/log.c", "log.o"), ("{here}/journal_api.c", "journal_api.o")];
     ["-T", "{here}/flash_rom.ld", "flash.o", "flash_boot.o", "log.o", "journal_api.o"]);
