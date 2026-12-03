@@ -36,10 +36,11 @@ module Modules
     ModUnit (..),
     loadModule,
     hashAST,
+    solUnits,
   )
 where
 
-import Control.Monad (foldM, forM)
+import Control.Monad (foldM, forM, when)
 import Data.Bits (xor)
 import Data.Char (isUpper, ord)
 import Data.IORef
@@ -50,7 +51,9 @@ import qualified Data.Set as S
 import Data.Word (Word64)
 import Core.Syntax (Name)
 import Frontend.Syntax
-import Frontend.Parser (program)
+import Frontend.Normalize (solSource)
+import Frontend.ProjectProfile (programFor)
+import System.IO.Unsafe (unsafePerformIO)
 import Frontend.Traverse (stripPosTops)
 import Frontend.Diagnostics (Anchors, Sources, bindAnchors)
 import Numeric (showHex)
@@ -117,6 +120,12 @@ qualify h n = n ++ "@" ++ h
 --------------------------------------------------------------------------------
 -- Loading (IO): resolve, parse, hash, recurse
 --------------------------------------------------------------------------------
+
+-- hashes of the loaded units that are Sol scripts: they have the `effects`
+-- feature without a profile line (Effects.fileHasEffects)
+{-# NOINLINE solUnits #-}
+solUnits :: IORef (S.Set String)
+solUnits = unsafePerformIO (newIORef S.empty)
 
 data ModUnit = ModUnit
   { muHash :: String,
@@ -252,7 +261,8 @@ loadModule cache stack path0 = do
             Just mu -> pure (Right mu)
             Nothing -> do
               src <- readFile path
-              case parse program path src of
+              grammar <- programFor path
+              case parse grammar path src of
                 Left e -> pure (Left ("use: module " ++ path ++ " does not parse:\n" ++ errorBundlePretty e))
                 Right tops -> do
                   r <- loadDeps cache (path : stack) (takeDirectory path) tops
@@ -265,6 +275,7 @@ loadModule cache stack path0 = do
                           h = hashAST pinned
                           mu = ModUnit h tops aliases renames notes (bindAnchors path src tops) (path, src)
                       modifyIORef' cache (M.insert path mu)
+                      when (solSource path) $ modifyIORef' solUnits (S.insert h)
                       pure (Right mu)
   where
     pinUse aliases (TUse a spec) =

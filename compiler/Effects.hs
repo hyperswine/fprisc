@@ -55,12 +55,15 @@ module Effects
     hofEffectSigs,
     declaredCoeffects,
     declaredEffects,
+    usesEffectSurface,
+    fileHasEffects,
   )
 where
 
 import Control.Monad.State.Strict (State, evalState, get, put)
 import Core.Syntax (Name)
 import Data.Char (toLower)
+import Frontend.Normalize (solSource)
 import Data.List (foldl', intercalate, isInfixOf, isPrefixOf, nub, sort, (\\))
 import qualified Data.Map.Strict as M
 import qualified Data.Set as S
@@ -171,6 +174,43 @@ effectContracts tops =
           ecTrusted = ecTrusted a || ecTrusted b
         }
 
+-- Whether a program has anything for this pass to do: an effect or coeffect
+-- declaration, a contract clause (`| pure`, `| effect IO` and the callback
+-- clauses included), or a file with the `effects` feature on. A program with
+-- none of these has no effect nodes either (the parser admits them only
+-- under the feature), so checking finds nothing and lowering is the
+-- identity; callers skip both
+-- (docs/2026-12-03-EFFECTS-PROFILE-GATING-PROPOSAL.md §2).
+usesEffectSurface :: [STop] -> Bool
+usesEffectSurface = any $ \case
+  TCoeffect {} -> True
+  TEffect {} -> True
+  TSig n (_, ty) pres -> profileHasEffects n ty || any clause pres
+  _ -> False
+  where
+    clause = \case
+      Just (k, _) -> S.member k contractKeys
+      Nothing -> False
+    profileHasEffects n = \case
+      TCon lang fs | n == "$profile" || "$module" `isInfixOf` n -> lang == "sol" || not (null [() | TCon "effects" [] <- fs])
+      _ -> False
+
+-- Whether a file has the `effects` feature: its profile line lists it (or the
+-- project default it relied on did), or the file is Sol. Sol has effects
+-- without saying so: `profile sol.` on the line, or a `.sol` script (and text
+-- given to `sol -e` or the REPL) that has no line.
+fileHasEffects :: FilePath -> [STop] -> Bool
+fileHasEffects path tops =
+  case [(lang, [f | TCon f [] <- fs]) | TSig n (_, TCon lang fs) _ <- tops, n == "$profile" || "$module" `isInfixOf` n, lang /= "Unit"] of
+    [] -> solSource path
+    declared -> or [lang == "sol" || "effects" `elem` fs | (lang, fs) <- declared]
+
+contractKeys :: S.Set String
+contractKeys =
+  S.fromList
+    [ "$effect", "$coeffect", "$pure", "$trustedPure", "$effectVar", "$coeffectVar",
+      "$paramEffect", "$paramCoeffect", "$paramEffectVar", "$paramCoeffectVar", "$paramPure", "$pureCallback" ]
+
 -- The built-in effect of raw I/O (v1.0 Q3, option A3).
 ioEffect :: Name
 ioEffect = "IO"
@@ -253,13 +293,19 @@ builtinHofCallbacks =
 -- `| trusted pure`), and which come from a library module rather than the
 -- program being compiled (a library function with requirements must declare
 -- its contract; the program's own functions have theirs inferred).
+--
+-- `envPlain` says which names are defined in a file WITHOUT the `effects`
+-- feature. Such a file may use another file's pure and `IO`-only names, but
+-- not one whose contract or callback type needs a named effect or coeffect
+-- (docs/2026-12-03-EFFECTS-PROFILE-GATING-PROPOSAL.md §3).
 data EffectEnv = EffectEnv
   { envTrusted :: Name -> Bool,
-    envLibrary :: Name -> Bool
+    envLibrary :: Name -> Bool,
+    envPlain :: Name -> Bool
   }
 
 defaultEffectEnv :: EffectEnv
-defaultEffectEnv = EffectEnv (const False) (const False)
+defaultEffectEnv = EffectEnv (const False) (const False) (const False)
 
 -- | Check with nothing trusted: `| trusted pure` is refused everywhere.
 checkEffects :: S.Set Name -> [STop] -> EffectResult
@@ -271,7 +317,7 @@ checkEffectsTrusting impurePrims isTrustedName = checkEffectsIn impurePrims defa
 checkEffectsIn :: S.Set Name -> EffectEnv -> [STop] -> EffectResult
 checkEffectsIn impurePrims env tops0 =
   EffectResult
-    { effectDiagnostics = declErrs ++ sigErrs ++ trustErrs ++ libraryErrs ++ bodyErrs ++ lambdaExitErrors allContracts hofMap tops ++ stageErrors tops ++ linearCoeffectErrors tops ++ managedEscapeErrors allContracts tops,
+    { effectDiagnostics = declErrs ++ sigErrs ++ trustErrs ++ libraryErrs ++ featureErrs ++ bodyErrs ++ lambdaExitErrors allContracts hofMap tops ++ stageErrors tops ++ linearCoeffectErrors tops ++ managedEscapeErrors allContracts tops,
       effectContractsMap = allContracts,
       effectHofMap = hofMap,
       effectDeclaredCoeffects = coeffMap,
@@ -340,6 +386,33 @@ checkEffectsIn impurePrims env tops0 =
         firstJust xs = case [x | Just x <- xs] of
           x : _ -> Just x
           [] -> Nothing
+    -- The feature boundary: a function in a file without `effects` mentions a
+    -- name from a file with it, and that name needs a named effect or
+    -- coeffect (in its contract, declared or inferred, or on a callback
+    -- parameter). Mention is use. Reported once per pair, at the boundary:
+    -- the plain file's other functions that only call the first one are not
+    -- repeated.
+    featureErrs =
+      [ inDefinition fn (diagnostic EffectError Nothing
+          ("'" ++ displayName fn ++ "' uses '" ++ displayName t ++ "', which needs " ++ why
+            ++ ": this file needs the effects feature (declare `profile base, effects.`)"))
+        | (fn, sites) <- M.toList siteMap,
+          envPlain env fn,
+          t <- nub [t | SiteRef _ _ t <- sites],
+          not (envPlain env t),
+          Just why <- [namedNeed t]
+      ]
+    namedNeed t =
+      let c = M.lookup t allContracts
+          cs = maybe [] (S.toList . ecCoeffects) c
+          es = maybe [] (S.toList . ecEffects) c
+          h = M.findWithDefault emptyHofSig t hofMap
+          handled = handledParams tops0
+          named k xs = if null xs then [] else [k ++ " " ++ intercalate ", " (map displayName xs)]
+       in case named "coeffect" cs ++ named "effect" es of
+            [] | hasHofInfo h || M.member t handled -> Just "a callback with named effects"
+               | otherwise -> Nothing
+            parts -> Just (intercalate " and " parts)
     libraryErrs =
       [ inDefinition fn (diagnostic EffectError Nothing
           ("'" ++ displayName fn ++ "' is in a library module and needs a declared contract: it requires "

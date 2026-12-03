@@ -16,16 +16,37 @@ import Frontend.Syntax
       SHandlerArm(..),
       SExpr(SBlock, SLam, SCase, SBin, SUnary, SProj, STup, SList, SRec, SUpd,
             SStrI, SMark, SVar, SApp, SWith, SPerform, SHandle, SExit, SStage) )
+import Data.List ( isSuffixOf )
 import qualified Data.Map.Strict as M
     ( filterWithKey, lookup, toList, fromList )
 
 profileNames :: [String]
 profileNames = ["builtin", "base", "extbase", "sol"]
 
+-- Feature add-ons a profile line may list after its language profile
+-- (`profile base, effects.`). A name retired after 1.0-rel stays here and
+-- becomes a no-op with a warning; it is never an unknown feature.
+featureNames :: [String]
+featureNames = ["effects"]
+
 declaredProfile :: [STop] -> Maybe String
-declaredProfile tops =
-  case [n | TSig "$profile" (_, TCon n []) _ <- tops] ++ [n | TSig "$module" (_, TCon n []) _ <- tops, n /= "Unit"] of
-    (n : _) -> Just n
+declaredProfile tops = fst <$> declaredProfileLine tops
+
+-- the features of the file's profile line, or of the project default that
+-- applied to it; Nothing when neither
+declaredFeatures :: [STop] -> Maybe [String]
+declaredFeatures tops = case declaredProfileLine tops of
+  Just (_, fs) -> Just fs
+  Nothing -> case [[f | TCon f [] <- fs] | TSig "$profile" (_, TCon "$default" fs) _ <- tops] of
+    fs : _ -> Just fs
+    [] -> Nothing
+
+declaredProfileLine :: [STop] -> Maybe (String, [String])
+declaredProfileLine tops =
+  -- `$default` is not a line the file wrote: the project's default features
+  -- (Frontend.Parser.programWith) with the language profile still unsaid
+  case [(n, fs) | TSig "$profile" (_, TCon n fs) _ <- tops, n /= "$default"] ++ [(n, fs) | TSig "$module" (_, TCon n fs) _ <- tops, n /= "Unit"] of
+    ((n, fs) : _) -> Just (n, [f | TCon f [] <- fs])
     [] -> Nothing
 
 -- Up to 64 parameters use the native ABI. Larger arities retain 63 and
@@ -202,3 +223,9 @@ desugarEvals tops =
           let stmts = [SBind ("_top" ++ show i) [] e | (i, e) <- zip [(1 :: Int) ..] (init evs)]
               mainB = TBind "main" [] [] (SBlock stmts (last evs))
            in (rest ++ [mainB], length evs)
+
+-- A source the Sol VM reads as a script: a `.sol` file, or text with no file
+-- (`sol -e`, the REPL). Sol has the `effects` feature without saying so
+-- (docs/2026-12-03-EFFECTS-PROFILE-GATING-PROPOSAL.md §10).
+solSource :: FilePath -> Bool
+solSource path = ".sol" `isSuffixOf` path || path `elem` ["<eval>", "<repl>", "<cmd>", "<completion>"]

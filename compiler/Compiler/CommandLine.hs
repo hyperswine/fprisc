@@ -3,6 +3,7 @@
 module Compiler.CommandLine (CompileArguments(..), parseCompileArguments) where
 import Codegen (Target,rv32,rv64,tgtName)
 import Data.List (isPrefixOf)
+import Frontend.ProjectProfile (parseProfileString)
 import qualified System.Info
 
 data CompileArguments = CompileArguments
@@ -13,6 +14,7 @@ data CompileArguments = CompileArguments
     oSystem :: Maybe String, -- --system=bare-metal|qos-native|qos-portable|posix (docs/2026-09-19-PROFILES.md)
     oHost :: Maybe String, -- the posix system's HOST: Nothing is this machine (unix); Just "esp-idf" an ESP32 board (--host=)
     oProfileFlag :: Maybe String, -- --profile=builtin|base|extbase|sol, when the file does not say
+    oFeaturesFlag :: [String], -- --profile=base,effects: the features after the profile name
     oArc :: Bool,
     oRaw :: Bool, -- a RAW unit: allocation-free, no ownership instrumentation (Arc.lowerRaw)
     oLib :: Bool, -- a LIBRARY unit: the file is compiled as an imported module (names qualified), no main, weak shared stubs
@@ -53,7 +55,7 @@ parseCompileArguments = resolveHost . foldl step defaults . targetArgs
     targetArgs [] = []
     defaults = CompileArguments
       { oTarget=rv64, oTargetFlag=False, oBuiltin=False, oBase=False,
-        oSystem=Nothing, oHost=Nothing, oProfileFlag=Nothing,
+        oSystem=Nothing, oHost=Nothing, oProfileFlag=Nothing, oFeaturesFlag=[],
         oArc=False, oRaw=False, oLib=False, oExports=[], oHardFloat=False,
         oA64=False, oA64Mac=False, oX64=False, oX64Mac=False,
         oQosApp=False, oQosSingle=False, oPlugin=False, oRvv=False,
@@ -89,6 +91,10 @@ parseCompileArguments = resolveHost . foldl step defaults . targetArgs
     step o "--profile=base" = o {oProfileFlag = Just "base"}
     step o "--profile=extbase" = o {oProfileFlag = Just "extbase"}
     step o "--profile=sol" = o {oProfileFlag = Just "sol"}
+    -- the profile, then features: --profile=base,effects
+    -- (docs/2026-12-03-EFFECTS-PROFILE-GATING-PROPOSAL.md §1)
+    step o ('-' : '-' : 'p' : 'r' : 'o' : 'f' : 'i' : 'l' : 'e' : '=' : v)
+      | ',' `elem` v, Right (lang, features) <- parseProfileString v = o {oProfileFlag = Just lang, oFeaturesFlag = features}
     -- the 1.x spellings, kept: a system and (for builtin) a profile at once
     step o "--profile=bare-metal-builtin" = (step o "--system=bare-metal") {oProfileFlag = Just "builtin"}
     step o "--profile=bare-metal" = step o "--system=bare-metal"

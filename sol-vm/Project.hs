@@ -29,6 +29,7 @@ import Data.Maybe (fromMaybe, isJust)
 import qualified Build
 import qualified Compile
 import qualified Compiler.Options as Options
+import Frontend.ProjectProfile (parseProfileString)
 import Frontend.Syntax (STop (..))
 import Frontend.Traverse (stripPosTops)
 import Home (fprHome)
@@ -73,7 +74,8 @@ data Manifest = Manifest
     mEntry :: FilePath, -- relative to the project root
     mToolchain :: String, -- the oldest compatible fpr (same series: see `compatible`)
     mTarget :: String, -- "host", or a Build --target name
-    mDeps :: [(String, String)] -- name, "vX.Y#hash": a committed version (fpr commit / fpr pull)
+    mDeps :: [(String, String)], -- name, "vX.Y#hash": a committed version (fpr commit / fpr pull)
+    mProfile :: String -- the profile of files that declare none ("sol, effects"); "" when not given
   }
   deriving (Eq, Show)
 
@@ -157,7 +159,7 @@ parseManifest :: String -> Either String Manifest
 parseManifest text = do
   kvs <- parseToml text
   let known =
-        [("", "manifest"), ("project", "name"), ("project", "version"), ("project", "kind"), ("project", "entry"),
+        [("", "manifest"), ("project", "name"), ("project", "version"), ("project", "kind"), ("project", "entry"), ("project", "profile"),
          ("toolchain", "fpr"), ("target", "name")]
       line k = maybe "" (\(n, _) -> manifestFile ++ ":" ++ show n ++ ": ") (lookup k kvs)
   forM_ kvs $ \((sec, k), (n, _)) ->
@@ -191,6 +193,10 @@ parseManifest text = do
   let want = if kind == SolScript then ".sol" else ".fpr"
   unless (isRelative entry && ".." `notElem` splitDirectories entry && takeExtension entry == want) $
     Left (line ("project", "entry") ++ "the entry is a " ++ want ++ " file inside the project (a relative path)")
+  profile <- opt ("project", "profile") ""
+  case lookup ("project", "profile") kvs of
+    Nothing -> Right ()
+    Just _ -> either (\why -> Left (line ("project", "profile") ++ why)) (const (Right ())) (parseProfileString profile)
   tool <- need ("toolchain", "fpr")
   unless (isJust (toolchainVersion (pinVersion tool))) $
     Left (line ("toolchain", "fpr") ++ "the toolchain is a version: \"0.12.0\" (that or a later compatible release) or \"=0.12.3\" (exactly that release)")
@@ -202,7 +208,7 @@ parseManifest text = do
   deps <- forM [(k, v) | (("dependencies", k), v) <- kvs] $ \(k, (n, v)) -> case v of
     VStr s | validDep s -> Right (k, s)
     _ -> Left (manifestFile ++ ":" ++ show n ++ ": a dependency is \"vX.Y#HASH\", a committed version (fpr versions NAME)")
-  Right (Manifest format name version kind entry tool target deps)
+  Right (Manifest format name version kind entry tool target deps profile)
 
 validName :: String -> Bool
 validName n = case n of
@@ -224,8 +230,9 @@ renderManifest m =
       "name = " ++ q (mName m),
       "version = " ++ q (mVersion m),
       note ("kind = " ++ q (kindName (mKind m))) "cli | service | sol",
-      "entry = " ++ q (mEntry m),
-      "",
+      "entry = " ++ q (mEntry m)]
+      ++ ["profile = " ++ q (mProfile m) | not (null (mProfile m))]
+      ++ ["",
       "[toolchain]",
       note ("fpr = " ++ q (mToolchain m)) (if isExact (mToolchain m) then "exactly this fpr" else "this fpr or a later compatible one"),
       "",
@@ -422,7 +429,7 @@ templateFiles version template name =
     ++ body
   where
     manifest =
-      Manifest manifestFormat name "0.1.0" kind entry version "host" []
+      Manifest manifestFormat name "0.1.0" kind entry version "host" [] ""
     (kind, entry) = case template of
       TCli -> (Cli, "src/main.fpr")
       TService -> (Service, "src/main.fpr")

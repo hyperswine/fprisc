@@ -6,6 +6,7 @@
 module Frontend.Lexer where
 
 import Control.Monad ( when, void )
+import Control.Monad.State.Strict ( State, gets, lift, modify' )
 import Core.Syntax ( Name )
 import Data.Char ( isAlphaNum, isLetter, isLower, isUpper )
 import Data.List ( intercalate )
@@ -19,13 +20,30 @@ import Text.Megaparsec
       between,
       many,
       some,
-      Parsec,
+      ParsecT,
       MonadParsec(notFollowedBy, takeWhileP, lookAhead, try) )
 import Text.Megaparsec.Char ( char, hexDigitChar, space1, string )
 import qualified Text.Megaparsec.Char.Lexer as L
     ( decimal, skipLineComment, lexeme, space, symbol )
 
-type P = Parsec Void String
+-- The parser carries one bit of state: whether this file has the `effects`
+-- feature (`profile base, effects.`, docs/2026-12-03-EFFECTS-PROFILE-GATING-PROPOSAL.md).
+-- The profile line sets it; the named-effect productions read it, so with the
+-- feature off their words are ordinary identifiers.
+-- `gateUsed`: the file wrote effect syntax (so a project default it parsed
+-- under is part of what it means).
+data Gate = Gate { gateEffects :: Bool, gateUsed :: Bool }
+
+type P = ParsecT Void String (State Gate)
+
+effectsOn :: P Bool
+effectsOn = lift (gets gateEffects)
+
+setEffects :: Bool -> P ()
+setEffects on = lift (modify' (\g -> g { gateEffects = on }))
+
+usedEffects :: P ()
+usedEffects = lift (modify' (\g -> g { gateUsed = True }))
 
 sc :: P ()
 sc = L.space space1 (L.skipLineComment "#") empty

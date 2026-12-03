@@ -129,6 +129,7 @@ library
       Frontend.Lexer
       Frontend.Parser
       Frontend.Normalize
+      Frontend.ProjectProfile
       Frontend.MemoryLayout
       Frontend.Paths
       Frontend.Desugar

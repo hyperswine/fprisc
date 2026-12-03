@@ -5,12 +5,20 @@
 -- Surface grammar; normalization and lowering have separate owners.
 module Frontend.Parser where
 
-import Control.Monad ( void, when )
+import Control.Monad ( unless, void, when )
+import Control.Monad.State.Strict ( runState )
+import qualified Data.List.NonEmpty as NE
+import qualified Data.Set as Set
+import Data.Void ( Void )
 import Data.Bits ( shiftR, xor )
 import Data.Char ( isAlphaNum, isLower )
 import Data.List ( foldl', sort )
 import Frontend.Lexer
     ( P,
+      Gate(..),
+      effectsOn,
+      setEffects,
+      usedEffects,
       sc,
       lexeme,
       symbol,
@@ -30,7 +38,7 @@ import Frontend.Lexer
       eqSign,
       keyword )
 import Frontend.MemoryLayout ( expandLayout )
-import Frontend.Normalize ( profileNames )
+import Frontend.Normalize ( declaredProfile, featureNames, profileNames, solSource )
 import Frontend.Syntax
     ( Ty(..),
       STop(TBind, TEval, TSigDef, TStruct, TUse, TSig, TType, TShape,
@@ -50,6 +58,17 @@ import Text.Megaparsec
       getOffset,
       oneOf,
       registerParseError,
+      parseError,
+      getParserState,
+      setParserState,
+      runParserT',
+      Parsec,
+      ParseError(FancyError),
+      ErrorFancy(ErrorFail),
+      ParseErrorBundle(bundleErrors),
+      State(stateParseErrors, statePosState),
+      PosState(pstateSourcePos),
+      SourcePos(sourceName),
       satisfy,
       between,
       choice,
@@ -297,16 +316,45 @@ qualEffectOp = try $ do
           pure (eff, op)
     _ -> fail "expected Effect.operation"
 
+-- The named-effect surface is behind the `effects` feature
+-- (docs/2026-12-03-EFFECTS-PROFILE-GATING-PROPOSAL.md). With the feature off:
+--
+-- * `get`, `perform`, `forward` and `exit` are ordinary names, so `get Key`
+--   is an application (requireEffects makes their productions not apply);
+-- * a form no ordinary expression has (`with ... as ... in`, `handle ... in`,
+--   `stage "L" { ... }`, the declarations and contract clauses) still parses,
+--   and is reported at its own position as needing the feature (gated).
+requireEffects :: P ()
+requireEffects = effectsOn >>= \on -> unless on empty
+
+gated :: String -> P a -> P a
+gated = gatedUnless (const False)
+
+-- a contract clause naming only the built-in `IO`
+ioOnly :: [Maybe (String, SExpr)] -> Bool
+ioOnly = all (\case Just ("$effect", SVar "IO") -> True; _ -> False)
+
+gatedUnless :: (a -> Bool) -> String -> P a -> P a
+gatedUnless free what p = do
+  o <- getOffset
+  x <- p
+  on <- effectsOn
+  unless (free x) usedEffects
+  unless (on || free x) $ registerParseError (FancyError o (Set.singleton (ErrorFail
+    ("`" ++ what ++ "` is effect syntax, which needs the effects feature (declare `profile base, effects.`; Sol scripts have it)"))))
+  pure x
+
 -- `get BuildConfig` / `get Mod.BuildConfig`: retrieve a named coeffect in scope.
 getE :: P SExpr
 getE = try $ do
+  requireEffects
   _ <- keyword "get"
-  SGet <$> qualUpperName
+  SGet <$> qualUpperName <* usedEffects
 
 -- `with prov as BuildConfig in { body }` (immutable context) or
 -- `with managed prov as MainDB in { body }` (managed provider lifecycle).
 withE :: P SExpr
-withE = try $ do
+withE = try . gated "with" $ do
   _ <- keyword "with"
   managed <- option False (True <$ try (keyword "managed"))
   prov <- term
@@ -319,29 +367,34 @@ withE = try $ do
 -- `perform Eff.op arg1 ... argN`: invoke an algebraic effect operation.
 performE :: P SExpr
 performE = try $ do
+  requireEffects
   _ <- keyword "perform"
   (eff, op) <- qualEffectOp
   args <- many (notFollowedBy (keyword "and" <|> keyword "or" <|> keyword "in") *> term)
+  usedEffects
   pure (SPerform False eff op args)
 
 -- `forward Eff.op arg1 ... argN`: delegate to an outer handler from a handler arm.
 forwardE :: P SExpr
 forwardE = try $ do
+  requireEffects
   _ <- keyword "forward"
   (eff, op) <- qualEffectOp
   args <- many (notFollowedBy (keyword "and" <|> keyword "or" <|> keyword "in") *> term)
+  usedEffects
   pure (SPerform True eff op args)
 
 -- `exit val`: exit the enclosing `handle ... in` scope from a handler arm.
 exitE :: P SExpr
 exitE = try $ do
+  requireEffects
   _ <- keyword "exit"
   notFollowedBy (char '.')
-  SExit <$> term
+  SExit <$> term <* usedEffects
 
 -- `handle Eff.op p1 ... -> body | ... in { expr }`.
 handleE :: P SExpr
-handleE = try $ do
+handleE = try . gated "handle" $ do
   _ <- keyword "handle"
   arms <- handlerArm `sepBy1` pipeSep
   _ <- keyword "in"
@@ -358,7 +411,7 @@ handleE = try $ do
 
 -- `stage "Synthesis" { body }`: named workflow stage boundary.
 stageE :: P SExpr
-stageE = try $ do
+stageE = try . gated "stage" $ do
   _ <- keyword "stage"
   lbl <- term
   body <- braces block
@@ -822,8 +875,36 @@ patAtom = patAtomP False >>= either fail pure . lowerNoAsP
 -- Top level
 --------------------------------------------------------------------------------
 
-program :: P [STop]
-program = sc *> (concat <$> many (layoutDecl <|> ((: []) <$> topDecl) <|> bindingDecls)) <* eof
+-- A whole file. `program` is what callers run (`parse program path src`);
+-- the grammar underneath runs over the gate state (Frontend.Lexer.Gate).
+-- `programWith features` is for a file whose default comes from outside it:
+-- the project manifest or `--profile=`. The file's own profile line wins.
+program :: Parsec Void String [STop]
+program = programWith []
+
+programWith :: [String] -> Parsec Void String [STop]
+programWith defaults = do
+  st <- getParserState
+  let ((st', res), gate) = runState (runParserT' programP st) (Gate ("effects" `elem` defaults || solSource (sourceName (pstateSourcePos (statePosState st)))) False)
+  -- st' still holds the delayed errors the bundle reports; they are raised
+  -- again below, once
+  setParserState st' { stateParseErrors = [] }
+  case res of
+    -- a default the file relied on (it has no line of its own and wrote
+    -- effect syntax) is recorded in the tops, so later passes see the file's
+    -- features the same way whether the file or its project chose them. A
+    -- file that wrote none parses to the same tops in any project.
+    Right tops
+      | not (null defaults), gateUsed gate, Nothing <- declaredProfile tops ->
+          pure (TSig "$profile" ([], TCon "$default" [TCon f [] | f <- defaults]) [] : tops)
+      | otherwise -> pure tops
+    Left bundle -> do
+      let errs = bundleErrors bundle
+      mapM_ registerParseError (NE.tail errs)
+      parseError (NE.head errs)
+
+programP :: P [STop]
+programP = sc *> (concat <$> many (layoutDecl <|> ((: []) <$> topDecl) <|> bindingDecls)) <* eof
 
 topDecl :: P STop
 topDecl =
@@ -857,11 +938,14 @@ unsafeModuleDecl :: P STop
 unsafeModuleDecl = do
   _ <- lexeme (string "unsafe" <* notFollowedBy (satisfy identChar))
   what <- lexeme (choice (map (\w -> try (string w <* notFollowedBy (satisfy identChar))) ("program" : "module" : profileNames)))
-  dotTerm
   -- `unsafe base.` is the blanket marker AND the profile declaration in
-  -- one line: the $module sig carries the profile as its type
+  -- one line: the $module sig carries the profile as its type, and
+  -- `unsafe base, effects.` its features as that type's arguments
+  features <- if what `elem` profileNames then profileFeatures else pure []
+  dotTerm
+  when (what `elem` profileNames) $ setEffects (what == "sol" || "effects" `elem` features)
   let carried = if what `elem` profileNames then what else "Unit"
-  pure (TSig "$module" ([], TCon carried []) [Just ("$unsafe", SVar "$unsafe")])
+  pure (TSig "$module" ([], TCon carried [TCon f [] | f <- features]) [Just ("$unsafe", SVar "$unsafe")])
 
 -- `profile base.` -- what the program is written against (docs/2026-09-19-PROFILES.md):
 -- the surface it may use and the systems it may run on.  Represented as
@@ -871,9 +955,24 @@ unsafeModuleDecl = do
 profileDecl :: P STop
 profileDecl = do
   _ <- lexeme (string "profile" <* notFollowedBy (satisfy identChar))
-  name <- lexeme (choice (map (\w -> try (string w <* notFollowedBy (satisfy identChar))) profileNames))
+  name <- lexeme (choice (map (\w -> try (string w <* notFollowedBy (satisfy identChar))) (profileNames ++ featureNames)))
+  when (name `elem` featureNames) $
+    fail ("`" ++ name ++ "` is a feature, not a language profile: name the profile first (`profile base, " ++ name ++ ".`)")
+  features <- profileFeatures
   dotTerm
-  pure (TSig "$profile" ([], TCon name []) [])
+  -- the file's line decides, in both directions: `profile base.` turns a
+  -- project default off. The sol profile has effects without listing them.
+  setEffects (name == "sol" || "effects" `elem` features)
+  pure (TSig "$profile" ([], TCon name [TCon f [] | f <- features]) [])
+
+-- `, effects` after the language profile: feature add-ons, each known.
+profileFeatures :: P [String]
+profileFeatures = many $ do
+  _ <- symbol ","
+  f <- lowerNameRaw
+  unless (f `elem` featureNames) $
+    fail ("unknown feature `" ++ f ++ "` (known: " ++ unwords featureNames ++ ")")
+  pure f
 
 -- `deprecated "std/binary".` — a compatibility module names its
 -- replacement.  Represented as a TSig for the reserved name
@@ -889,7 +988,7 @@ deprecatedDecl = do
 -- `coeffect BuildConfig : Config.` — declares a named ambient read-only
 -- capability / context value (docs/2026-12-02-EFFECTS-PROPOSAL.md).
 coeffectDecl :: P STop
-coeffectDecl = do
+coeffectDecl = gated "coeffect" $ do
   _ <- lexeme (string "coeffect" <* notFollowedBy (satisfy identChar))
   n <- upperName
   _ <- lexeme (char ':' <* notFollowedBy (char ':'))
@@ -900,7 +999,7 @@ coeffectDecl = do
 -- `effect Process { run : ProcessSpec -> ProcessOutcome, ... }.` — declares
 -- a named algebraic effect and its typed operations.
 effectDecl :: P STop
-effectDecl = do
+effectDecl = gated "effect" $ do
   _ <- lexeme (string "effect" <* notFollowedBy (satisfy identChar))
   n <- upperName
   ops <- braces (opDecl `sepBy` symbol ",")
@@ -1087,13 +1186,15 @@ signature = do
             <|> try pureClause
             <|> try trustedPureClause
             <|> (expr >>= fmap pure . bound)
-        coeffectClause = do
+        coeffectClause = gated "| coeffect" $ do
           _ <- lexeme (string "coeffect" <* notFollowedBy (satisfy identChar))
           coeffectEntry `sepBy1` symbol ","
         coeffectEntry =
           (Just . ("$coeffect",) . SVar <$> try qualUpperName)
             <|> (Just . ("$coeffectVar",) . SStrI . pure . SegStr <$> lowerName)
-        effectClause = do
+        -- the built-in `IO` alone is default language (v1.0 Q3, option A);
+        -- a named effect needs the feature
+        effectClause = gatedUnless ioOnly "| effect" $ do
           _ <- lexeme (string "effect" <* notFollowedBy (satisfy identChar))
           effectEntry `sepBy1` symbol ","
         effectEntry =
@@ -1132,12 +1233,12 @@ signature = do
         cbPureClause = do
           _ <- lexeme (string "pure" <* notFollowedBy (satisfy identChar))
           pure [Just ("$pureCallback", SStrI [])]
-        cbCoeffectClause = do
+        cbCoeffectClause = gated "| coeffect" $ do
           _ <- lexeme (string "coeffect" <* notFollowedBy (satisfy identChar))
           ((Just . ("$coeffect",) . SVar <$> try qualUpperName)
             <|> (Just . ("$coeffectVar",) . SStrI . pure . SegStr <$> lowerName))
             `sepBy1` symbol ","
-        cbEffectClause = do
+        cbEffectClause = gatedUnless ioOnly "| effect" $ do
           _ <- lexeme (string "effect" <* notFollowedBy (satisfy identChar))
           ((Just . ("$effect",) . SVar <$> try qualUpperName)
             <|> (Just . ("$effectVar",) . SStrI . pure . SegStr <$> lowerName))

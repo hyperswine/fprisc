@@ -45,7 +45,7 @@ import Infer.Session (CheckedDefinitions)
 import Mono (specializeFunctions)
 import Numeric (showHex)
 import Compiler.Compile.Support (impureViewPrimitives)
-import Effects (EffectEnv (..), EffectResult, checkEffectsIn, effectDiagnostics, formatBlockRequirements, formatEffectsReport, formatPlanReport, formatRequirementsReport, lowerEffectsTraced)
+import Effects (EffectEnv (..), EffectResult, checkEffectsIn, effectDiagnostics, formatBlockRequirements, formatEffectsReport, formatPlanReport, formatRequirementsReport, fileHasEffects, lowerEffectsTraced)
 import Precond (applyPreconds, expandRefined, preInts, preTable, refinedErrors, refinedTable, refusals, validatePre, validatePreUses)
 import Safety (checkSafety, safetyDiagnostics, safetySuggestions, trustedLibraryChecker)
 import Sol.Bytecode
@@ -278,13 +278,23 @@ runEffectInspection report path formatter = do
   trustedNames <- readIORef trustRef
   let trustedForEffects = trustedNames <> S.fromList [n | TBind n _ _ _ <- ptopsExp]
       userNames = S.fromList [m | TBind m _ _ _ <- utops]
-      effRes = checkEffectsIn solImpurePrimitives (EffectEnv (`S.member` trustedForEffects) (`S.notMember` userNames)) (map evalForSafety (ptopsExp ++ topsExp))
+  plain <- plainNames utops
+  let effRes = checkEffectsIn solImpurePrimitives (EffectEnv (`S.member` trustedForEffects) (`S.notMember` userNames) plain) (map evalForSafety (ptopsExp ++ topsExp))
   putStr (formatter path effRes topsExp userTopsExp)
   if null (effectDiagnostics effRes) then exitSuccess else exitFailure
 
 -- Stage labels by statement index. Statements are numbered as numberEvals
 -- numbers them: every `> e.` and every result binding `x = > e.` takes the
 -- next index, so the journal names the statement that actually ran.
+-- Which names are defined in a file without the `effects` feature: a spliced
+-- module's names by its own profile line (Sol.Main.Imports.moduleEffects),
+-- every other name (the script's, its statements') by the script's.
+plainNames :: [STop] -> IO (Name -> Bool)
+plainNames utops = do
+  modules <- readIORef moduleEffects
+  let scriptOn = fileHasEffects "<eval>" utops
+  pure (\n -> not (M.findWithDefault scriptOn n modules))
+
 statementStageLabels :: [STop] -> M.Map Int String
 statementStageLabels tops =
   M.fromList
@@ -749,16 +759,19 @@ compileScriptSession session report slicing mLibShapes path src ptopsAll0 utops 
       isTrustedForEffects n = S.member n trustedForEffects || (rootTrusted && S.member n rootNames)
       -- the script's own functions have their contracts inferred; a library's must declare them
       userNames = S.fromList [m | TBind m _ _ _ <- utops]
-      effRes = checkEffectsIn solImpurePrimitives (EffectEnv isTrustedForEffects (`S.notMember` userNames)) (map evalForSafety (ptopsExp0 ++ topsExp0))
-      effErrs = effectDiagnostics effRes
+  plain <- plainNames utops
+  let effRes = checkEffectsIn solImpurePrimitives (EffectEnv isTrustedForEffects (`S.notMember` userNames) plain) (map evalForSafety (ptopsExp0 ++ topsExp0))
+      -- Sol has effects by default: the pass always runs for a script
+      effectsUsed = True
+      effErrs = if effectsUsed then effectDiagnostics effRes else []
   unless (null effErrs) $ do
     Editor.diagnostics report "effects" effErrs
     diagnostic "=== EFFECTS: ERRORS ==="
     mapM_ (diagnostic . ("  * " ++)) (anchoredDiagnostics effErrs)
     exitFailure
   tracing <- Hal.isTracingEnabled
-  let ptopsExp = lowerEffectsTraced tracing effRes False ptopsExp0
-      topsExp = lowerEffectsTraced tracing effRes True topsExp0
+  let ptopsExp = if effectsUsed then lowerEffectsTraced tracing effRes False ptopsExp0 else ptopsExp0
+      topsExp = if effectsUsed then lowerEffectsTraced tracing effRes True topsExp0 else topsExp0
 
   let contracts = preTable (ptopsExp ++ topsExp)
       contractErrors = refinedErrors refined (ptops ++ utopsX0) ++ validatePre contracts ++ validatePreUses contracts (ptopsExp ++ topsExp)

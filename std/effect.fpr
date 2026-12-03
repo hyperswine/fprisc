@@ -8,6 +8,7 @@
 # effects; requirements propagate directly to the caller's contract, and
 # exiting handlers short-circuit cleanly via monomorphic $exit twins.
 
+profile base, effects.
 revOnto : (xs : List a | measure xs) -> List a -> List a | pure .
 revOnto xs acc = case xs of Nil -> acc | x :: r -> revOnto r (x :: acc).
 

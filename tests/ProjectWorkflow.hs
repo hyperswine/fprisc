@@ -34,7 +34,7 @@ main = do
     Right m -> require (mName m == "hello" && mKind m == Cli && mTarget m == "host" && null (mDeps m)) ("base: " ++ show m)
     Left why -> error ("base refused: " ++ why)
   -- what render writes, parse reads back
-  let full = Manifest 1 "tool-2" "1.4.0-rc1" Service "src/srv.fpr" "0.12.0" "linux-aarch64" [("greet", "v1.2#3f2e7b4929116f16")]
+  let full = Manifest 1 "tool-2" "1.4.0-rc1" Service "src/srv.fpr" "0.12.0" "linux-aarch64" [("greet", "v1.2#3f2e7b4929116f16")] "sol, effects"
   require (parseManifest (renderManifest full) == Right full) "render/parse round trip"
   -- an exact pin parses, renders with its own note, and reads back
   let exact = full {mToolchain = "=0.12.3"}

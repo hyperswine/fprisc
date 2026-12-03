@@ -32,11 +32,11 @@ import Infer.Result
 import Frontend.Desugar.Typed (prepareChecked, specializeCheckedSource, specializedTops, checkedTransportCatalog, selectUnit, selectSpecialized)
 import Infer (inferTopsChecked, aotProf, builtinLinShapes, canonicalTypeWith)
 import Safety (measureCheck, checkSafety, safetyDiagnostics, safetySuggestions, trustedLibraryPaths)
-import Effects (EffectEnv (..), checkEffectsIn, effectDiagnostics, lowerCoeffects)
+import Effects (EffectEnv (..), checkEffectsIn, effectDiagnostics, fileHasEffects, lowerCoeffects, usesEffectSurface)
 import qualified Resource.Analysis as Resource
 import Manifest (Manifest (..), readManifest)
 import Struct (expandStructs, sigTable, structTable)
-import Modules (LoadResult (..), ModExport (..), hashAST, loadProgram)
+import Modules (LoadResult (..), ModExport (..), hashAST, loadProgram, solUnits)
 import Precond (PreInts (..), PreNote (..), PreStatus (..), applyPreconds, checkedName, entryNeeded, expandRefined, preInts, preTable, refinedErrors, refinedTable, refusals, renderNote, validatePre, validatePreUses)
 import Home (underHome)
 import System.Environment (getArgs, lookupEnv)
@@ -116,7 +116,7 @@ compileWithReport opts0 accepted report = do
     if ok then exitSuccess else exitFailure
   (inp, out) <- case oFiles opts0 of
     [i, o] -> pure (i, o)
-    _ -> putStrLn "usage: fprc [--system=posix|bare-metal|qos-native|qos-portable] [--host=unix|esp-idf] [--profile=builtin|base|extbase|sol] [--arc] [--target=rv32|riscv32imc|rv64|a64|a64mac|x64|x64mac|qx64|qrv64|qa64|qa64single|qa64mac] [--plugin] [--rvv] [--stdcheck] [--prelude=FILE] <in.fpr> <out.s>" >> exitFailure >> pure ("", "")
+    _ -> putStrLn "usage: fprc [--system=posix|bare-metal|qos-native|qos-portable] [--host=unix|esp-idf] [--profile=builtin|base|extbase|sol[,effects]] [--arc] [--target=rv32|riscv32imc|rv64|a64|a64mac|x64|x64mac|qx64|qrv64|qa64|qa64single|qa64mac] [--plugin] [--rvv] [--stdcheck] [--prelude=FILE] <in.fpr> <out.s>" >> exitFailure >> pure ("", "")
   remarkMode<-either (\why->hPutStrLn stderr ("error: "++why) >> exitFailure) pure (Remark.parseMode (oRemarks opts0))
   when (oCheckOnly opts0 && remarkMode/=Remark.Off) $
     hPutStrLn stderr "error: optimization remarks require native compilation; omit --check-only" >> exitFailure
@@ -130,7 +130,7 @@ compileWithReport opts0 accepted report = do
       native = Options.nativeOptions codegen
       diagnostic = Options.diagnosticOptions configuration
       timed = phaseTime (Options.diagTimings diagnostic)
-  (rootSrc0, rootTopsParsed) <- timed "parse-root" (parseFileSrcEditor report inp)
+  (rootSrc0, rootTopsParsed) <- timed "parse-root" (parseFileSrcEditorWith (oFeaturesFlag opts0) report inp)
   -- the PROFILE is the file's: `profile base.` (or `unsafe base.`), a
   -- .sol file is sol; the flag serves a file that says nothing, and
   -- may not contradict one that does.  Base is the default.
@@ -140,6 +140,8 @@ compileWithReport opts0 accepted report = do
                 | otherwise -> Nothing
       refuse m = Editor.problem report "profile" m Nothing >> hPutStrLn stderr ("error: " ++ m) >> exitFailure
   profile <- case (declared, oProfileFlag opts0) of
+    (Just d, Just _) | f : _ <- filter (`notElem` fromMaybe [] (declaredFeatures rootTopsParsed)) (oFeaturesFlag opts0), isJust (declaredProfile rootTopsParsed) ->
+      refuse ("the file's profile line does not list `" ++ f ++ "` but the command line asks for it (the file decides: write `profile " ++ d ++ ", " ++ f ++ ".`)") >> pure d
     (Just d, Just f) | d /= f -> refuse ("the file declares `profile " ++ d ++ ".` but the command line asks for " ++ f) >> pure d
     (Just d, _) -> pure d
     (Nothing, Just f) -> pure f
@@ -219,6 +221,7 @@ compileWithReport opts0 accepted report = do
     hPutStrLn stderr ("list rewrites: " ++ show (length nKeyed) ++ " keyed-list folds, " ++ show (length nShared) ++ " shared maps, " ++ show (length nSnoc) ++ " snoc folds"
                       ++ concat ["\n  " ++ kind ++ " in " ++ f | (kind, fs) <- [("keyed-list fold", nKeyed), ("shared map", nShared), ("snoc fold", nSnoc)], f <- fs])
   lr <- timed "load-imports" (loadProgram preludeTops inp rootTopsLoaded)
+  solUnitHashes <- readIORef solUnits
   case lr of
     Left e -> Editor.problem report "import" e Nothing >> putStrLn e >> exitFailure
     Right (LoadResult tops0RL exports notes units0L root0L rootHash unitAnchors rootAliases unitSources) -> do
@@ -333,8 +336,17 @@ compileWithReport opts0 accepted report = do
             _ -> rootTrustedE
           -- a name from a spliced unit carries `@hash`: a library function, whose
           -- requirements must be declared rather than inferred
-          effRes = checkEffectsIn (impureViewPrimitives `S.union` foreignNames) (EffectEnv isTrustedE ('@' `elem`)) tops0E
-          effErrs = effectDiagnostics effRes
+          -- which names are in a file without the `effects` feature: a unit's
+          -- names carry its hash, the root's (and the prelude's) none
+          plainHashesE = S.fromList [h | (h, uts) <- units0E, not (fileHasEffects (if S.member h solUnitHashes then ".sol" else "") uts)]
+          rootEffectsE = fileHasEffects inp root0E
+          isPlainE n = case dropWhile (/= '@') n of
+            '@' : h -> S.member h plainHashesE
+            _ -> not rootEffectsE
+          effRes = checkEffectsIn (impureViewPrimitives `S.union` foreignNames) (EffectEnv isTrustedE ('@' `elem`) isPlainE) tops0E
+          -- a program that uses none of the surface skips the pass
+          effectsUsed = oSol opts || usesEffectSurface tops0E
+          effErrs = if effectsUsed then effectDiagnostics effRes else []
       -- every profile, builtin included (review bug 10: a builtin unit used
       -- to fail later with an unbound `$ef_missing` name)
       unless (null effErrs) $ do
@@ -342,10 +354,11 @@ compileWithReport opts0 accepted report = do
         mapM_ (putStrLn . ("  * " ++)) (anchoredDiagnostics effErrs)
         Editor.diagnostics report "effects" effErrs
         exitFailure
-      let preludeEC = lowerCoeffects effRes True preludeE
-          root' = lowerCoeffects effRes True root0E
-          units = [(h, lowerCoeffects effRes True uts) | (h, uts) <- units0E]
-          tops = lowerCoeffects effRes True tops0E
+      let lowerE = if effectsUsed then lowerCoeffects effRes True else id
+          preludeEC = lowerE preludeE
+          root' = lowerE root0E
+          units = [(h, lowerE uts) | (h, uts) <- units0E]
+          tops = lowerE tops0E
       -- ---- preconditions (contracts): signatures may constrain params,
       -- (n : Int | n > 0).  Discharge obligations statically from local
       -- facts (clause guards, case discrimination, own preconditions),

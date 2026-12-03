@@ -132,6 +132,13 @@ commitMain args = do
     hPutStrLn stderr ("  fix: fpr pin " ++ file ++ " --deps   (pins every unpinned use above, dependencies first, in files under this directory)")
     exitFailure
   -- Check before any store/database mutation, including no-op commits.
+  -- A committed blob is read from the store, outside any project: it cannot
+  -- lean on this project's `profile` default
+  -- (docs/2026-12-03-EFFECTS-PROFILE-GATING-PROPOSAL.md §1).
+  unless (null [() | TSig "$profile" (_, TCon "$default" _) _ <- muTops mu]) $ do
+    hPutStrLn stderr ("commit refused: " ++ file ++ " uses effect syntax under the project's default profile (fpr.toml); a committed module states its own")
+    hPutStrLn stderr "  fix: start the file with `profile base, effects.`"
+    exitFailure
   let deprecated = deprecatedIntBounds (muTops mu)
   unless (null deprecated) $ do
     hPutStrLn stderr ("commit refused: " ++ intercalate ", " deprecated ++ " deprecated (Int is arbitrary-precision in v1.0); remove them before committing a new version")

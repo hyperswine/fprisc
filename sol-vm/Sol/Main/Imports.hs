@@ -12,12 +12,23 @@ import Data.IORef
 import Data.List (isPrefixOf)
 import qualified Data.Map.Strict as M
 import qualified Data.Set as S
+import Effects (fileHasEffects)
 import Sol.Cache (ImportStamp, sourceDigest)
 import Sol.Diagnostic (diagnostic, verbose)
 import Sol.Lang
 import Sol.Mod (parseCachedSource, resolveModuleParsedWith)
 import System.Exit (exitFailure)
 import System.FilePath (takeDirectory, takeExtension)
+import System.IO.Unsafe (unsafePerformIO)
+
+-- For every name a spliced module defines: whether that module's file has
+-- the `effects` feature. The effects check reads it to find the feature
+-- boundary (a file without the feature may not use a name that needs a
+-- named effect). One script runs per process, as with the statement
+-- results in Sol.Hal.
+{-# NOINLINE moduleEffects #-}
+moduleEffects :: IORef (M.Map Name Bool)
+moduleEffects = unsafePerformIO (newIORef M.empty)
 
 -- ---- compile-time module import ---------------------------------------------
 -- Recognize `m = use "name#hash".` at top level: resolve + hash-verify the
@@ -60,6 +71,8 @@ expandUsesWith report depth prefix isTrusted trustRef seenRef stampsRef impExt b
         when approved $ modifyIORef trustRef (<> S.fromList
           ([prefix ++ mn ++ "." ++ n | TBind n _ _ _ <- mtops0]
            ++ [prefix ++ mn ++ "." ++ n ++ "." ++ f | TStruct n _ fs <- mtops0, (f, _) <- fs]))
+        let featured = fileHasEffects mpath mtops0
+        modifyIORef' moduleEffects (M.union (M.fromList [(prefix ++ mn ++ "." ++ n, featured) | TBind n _ _ _ <- mtops0]))
         unless pinned $
           verbose ("[sol] use (compile): " ++ spec ++ " resolves to " ++ spec ++ "#" ++ h ++ " (pin this)")
         seen <- readIORef seenRef

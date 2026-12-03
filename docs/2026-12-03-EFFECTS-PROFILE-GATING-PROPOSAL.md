@@ -335,3 +335,121 @@ as asked.
    Alternative considered: leave the gate unfrozen so the line could
    be withdrawn after 1.0. That would break programs that opted in,
    even if the named surface itself had already gone.
+
+## 9. Built (3 December, night)
+
+The gate is implemented as decided in §8. This section records what was
+built and where it differs from the sketch in §7.
+
+(§10 changes one thing after this was written: the `sol` profile has the
+feature without listing it. Read the Sol parts of this section with §10.)
+
+**The line.** `profile LANG, effects.` and `unsafe LANG, effects.` parse;
+`profile effects.` is refused ("a feature, not a language profile") and an
+unknown feature is refused with the known list. `featureNames`,
+`declaredFeatures` and `declaredProfileLine` are in
+[compiler/Frontend/Normalize.hs](../compiler/Frontend/Normalize.hs).
+
+**The grammar.** The parser carries one flag
+([compiler/Frontend/Lexer.hs](../compiler/Frontend/Lexer.hs), `Gate`), set by
+the profile line. With the flag off:
+
+- `get`, `perform`, `forward` and `exit` are ordinary identifiers. Their
+  productions do not apply.
+- `with ... as ... in`, `handle ... in`, `stage "label" { }`, `coeffect` and
+  `effect` declarations, `| coeffect`, `| effect Name` and callback clauses
+  still parse, and each reports at its own position:
+  "`with` is effect syntax, which needs the effects feature (declare
+  `profile base, effects.`; Sol scripts have it)".
+  `stage` alone, `effect` and `coeffect` are usable as names.
+- `| pure`, `| trusted pure`, `(a -> b | pure)` and `| effect IO` are not
+  gated.
+
+`program` keeps its type; `programWith defaults` is the same grammar with a
+project default applied.
+
+**The project default.** `[project] profile = "base, effects"` in `fpr.toml`
+(format 1, optional; [sol-vm/Project.hs](../sol-vm/Project.hs) validates it).
+[compiler/Frontend/ProjectProfile.hs](../compiler/Frontend/ProjectProfile.hs)
+finds the nearest manifest above a source file. It applies to files with no
+profile line, in native builds and in Sol. It does not apply under `.fpr/`
+(fetched packages and the store), to `sol -e`, or to the REPL: text given
+there writes the line itself. A file that relied on the default has that
+recorded in its parsed form; a file with no effect syntax parses the same in
+any project, so its hash does not depend on where it sits.
+
+`fpr commit` refuses a module that relies on the project default, because a
+committed blob is read from the store, outside the project. The fix is the
+line in the file.
+
+**The flag.** `--profile=base,effects` (and `sol,effects`) serves a root file
+that has no line and no project default. If the file has a line that leaves
+the feature out, the compile is refused. The plain `--profile=base` spellings
+are unchanged.
+
+**The skip.** When a program has no effect declarations, no contract clauses
+and no file with the feature, the effect diagnostics and the lowering are not
+run ([compiler/Compile.hs](../compiler/Compile.hs), and the same in
+[sol-vm/Sol/Main.hs](../sol-vm/Sol/Main.hs)). The hello program's assembly is
+byte-identical with the pass skipped.
+
+**The import boundary (§3).** A file without the feature may use a module
+that has it. Using a name whose declared or inferred contract has a named
+effect or coeffect, or a function that takes a handled callback, is an
+effect error naming the function, the name and the requirement:
+"'helper' uses 'L.note', which needs effect L.Log: this file needs the
+effects feature". Names that are pure, `IO`-only, or that handle their own
+effects pass. `EffectEnv` gained `envPlain` for this.
+
+**The compiled interface (§8, decision 4).** There is no import path in the
+compiler today that checks an importer without parsing the imported unit:
+`use` loads source, including pinned versions from the store and `--lib`
+units. So the bit is the unit's profile line. It is part of the parsed unit,
+of the module hash, and of the signature `fpr commit` compares (adding or
+removing the feature is a signature change). If a source-less interface is
+added later, it must carry the same line.
+
+**Files that gained the line.** One: `std/effect.fpr`. The Sol scripts that
+use effects need none (§10). No other file in the tree needed a change.
+
+**Tests.** Group 45 of [tests/EffectsCheck.hs](../tests/EffectsCheck.hs):
+the line and its refusals; the effect words as names with the feature off;
+each gated form naming itself; the ungated clauses; the default, the
+file-wins rule and the recorded default; the manifest and the flag through
+`fpr compile`; the import boundary natively and in Sol; `std/effect.fpr` and
+`sol/lib/ops.sol` checking. The other 44 groups parse and write their
+programs with the feature on.
+
+**Left open.** The code examples in the effects pages of 3 December were
+written before the gate and do not show the line. The REPL has no way to
+turn the feature on for a session other than typing the line.
+
+## 10. Sol has effects by default (4 December)
+
+Owner decision, after §9 was built: every Sol script may use effects without
+opting in; other FP-RISC modules opt in. This replaces the part of §1 and §8
+that made a Sol script write `profile sol, effects.`.
+
+- The `sol` profile carries the feature. A `.sol` file with no profile line,
+  a file that writes `profile sol.`, and text given to `sol -e` or the REPL
+  all have it. `profile sol, effects.` still parses and means the same.
+- `base`, `extbase` and `builtin` are unchanged: off unless the line, the
+  project default or `--profile=base,effects` turns it on.
+- An `.fpr` module that a Sol script uses is still an `.fpr` module. It opts
+  in with its own line (as `std/effect.fpr` does).
+- A `.sol` file that writes `profile base.` has said it is not Sol, and is
+  off.
+- In Sol the effect words (`get`, `exit`, `perform`, `stage`, ...) are
+  reserved again, as they were before the gate. They are ordinary names only
+  in files without the feature.
+- The effect pass always runs for a Sol script. The skip in §9 applies to
+  native programs.
+- At the import boundary a Sol file is never a plain file. The rule in §3
+  now only refuses `.fpr` files without the line.
+
+Where: `solSource` in
+[compiler/Frontend/Normalize.hs](../compiler/Frontend/Normalize.hs) (what
+counts as a Sol source), the initial gate in `programWith`, `profileDecl`,
+and `fileHasEffects` in [compiler/Effects.hs](../compiler/Effects.hs). The
+20 Sol scripts that had gained the line in §9 lost it again. Tests: the Sol
+cases in group 45 of [tests/EffectsCheck.hs](../tests/EffectsCheck.hs).

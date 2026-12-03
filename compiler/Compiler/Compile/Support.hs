@@ -8,7 +8,7 @@
 -- orchestration (Compile.compileWithArguments/compileWithReport); these
 -- are the leaves it calls.
 module Compiler.Compile.Support
-  ( dedupeUnits, symbolize, parseFile, parseFileSrc, parseFileSrcEditor,
+  ( dedupeUnits, symbolize, parseFile, parseFileSrc, parseFileSrcEditor, parseFileSrcEditorWith,
     arities, isMain, bindNames, phaseTime,
     fst3, writeWhole, nativeSummary, posixPic,
     privilegedBuiltins, privilegedBuiltinModules, canonicalPathOr,
@@ -19,7 +19,6 @@ module Compiler.Compile.Support
 import Compiler.Editor (Report)
 import Struct
 import Core.Syntax
-import FPRISC (program)
 import Text.Megaparsec (parse)
 import Text.Megaparsec (errorBundlePretty, parse)
 import Data.List (isPrefixOf, isSuffixOf, isInfixOf)
@@ -92,7 +91,8 @@ import qualified Compiler.Options as Options
 import Compiler.CommandLine
 import Core.Identity (Namespace(..))
 import Frontend.Syntax
-import Frontend.Parser (program)
+import Frontend.Parser (programWith)
+import Frontend.ProjectProfile (projectFeatures)
 import Frontend.Desugar
 import Frontend.OwnedMapFold (ownedMapFolds)
 import Frontend.KeyedListFold (keyedListFolds)
@@ -174,7 +174,12 @@ parseFileSrc :: FilePath -> IO (String, [STop])
 parseFileSrc = parseFileSrcEditor Editor.disabled
 
 parseFileSrcEditor :: Editor.Report -> FilePath -> IO (String, [STop])
-parseFileSrcEditor report p = do
+parseFileSrcEditor = parseFileSrcEditorWith []
+
+-- `flagged`: the features `--profile=base,effects` asks for, which serve a
+-- file that has no profile line and no project default.
+parseFileSrcEditorWith :: [String] -> Editor.Report -> FilePath -> IO (String, [STop])
+parseFileSrcEditorWith flagged report p = do
   bytes <- BS.readFile p
   -- a source file is UTF-8 text; a byte order mark is skipped (an editor
   -- wrote it, it is not a character) and a byte that is not UTF-8 is
@@ -187,7 +192,9 @@ parseFileSrcEditor report p = do
       hPutStrLn stderr ("error: " ++ p ++ ": byte " ++ show bad ++ " is not UTF-8 (a source file is UTF-8 text)")
       exitFailure
   Editor.source report p src
-  case parse program p src of
+  defaults <- projectFeatures p
+  let grammar = programWith (if null defaults then flagged else defaults)
+  case parse grammar p src of
     Left e -> do
       Editor.problem report "parse" (errorBundlePretty e) (Just (Source.pointSpan p (Source.SourceOffset (errorOffset (NE.head (bundleErrors e))))))
       putStrLn (errorBundlePretty e) >> exitFailure >> pure (src, [])

@@ -30,7 +30,9 @@ import Data.Char (ord)
 import Data.List (foldl', isPrefixOf, isSuffixOf, partition)
 import Home (inHome, inPackages, underHome)
 import Data.Word (Word64)
-import Sol.Lang (STop, program, stripPosTops)
+import Frontend.Parser (programWith)
+import Frontend.ProjectProfile (featuresTag, projectFeatures)
+import Sol.Lang (STop, stripPosTops)
 import Sol.Txn (childCommitMarker, ProcessSpec(..), RetryPolicy, retryPolicyName, runProcessSpec)
 import Sol.Cache (cachedModule)
 import Numeric (showHex)
@@ -71,9 +73,11 @@ parseModuleSourceWith record path = do
 
 -- Roots and imported files share the same parse artifact and AST pin hash.
 parseCachedSource :: FilePath -> String -> IO (Either String (String, [STop]))
-parseCachedSource path src = cachedModule path src $ pure $ case parse program path src of
-  Left e -> Left (errorBundlePretty e)
-  Right tops -> Right (hashAST tops, tops)
+parseCachedSource path src = do
+  features <- projectFeatures path
+  cachedModule path (src ++ featuresTag features) $ pure $ case parse (programWith features) path src of
+    Left e -> Left (errorBundlePretty e)
+    Right tops -> Right (hashAST tops, tops)
 
 -- "name", "name#hash", "dir/name#hash", "name.sol#hash" — resolved
 -- relative to the importing script's directory.  An extensionless spec

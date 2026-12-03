@@ -2,26 +2,38 @@ module Main (main) where
 
 import Compiler.Compile.Support (impureViewPrimitives)
 import Control.Monad (unless)
-import Data.List (isInfixOf)
+import Data.List (isInfixOf, isPrefixOf)
 import qualified Data.Map.Strict as M
 import qualified Data.Set as S
 import Diagnostic.Syntax (Diagnostic (..), DiagnosticCode (EffectError), diagnosticBody)
 import Effects (EffectContract (..), EffectEnv (..), EffectResult (..), checkEffects, checkEffectsIn, checkEffectsTrusting, defaultEffectEnv)
-import Frontend.Parser (program)
-import Frontend.Syntax (STop (..))
+import Frontend.Parser (programWith)
+import Frontend.Syntax (STop (..), Ty (..))
 import Modules (LoadResult (..), hashAST, loadProgram)
 import qualified Sol.Lang as SolLang
 import System.Directory (createDirectoryIfMissing, removeDirectoryRecursive)
 import System.Environment (getEnvironment)
 import System.Exit (ExitCode (..), exitFailure)
-import System.FilePath ((</>))
+import System.FilePath (takeExtension, (</>))
 import System.Process (CreateProcess (env), proc, readCreateProcessWithExitCode, readProcessWithExitCode)
 import Text.Megaparsec (errorBundlePretty, parse)
 
+-- These programs are about the named-effects surface, so they are parsed
+-- and written with the `effects` feature on (the gate itself is group 45).
 parseTops :: String -> IO [STop]
-parseTops src = case parse program "<test>" src of
+parseTops src = case parse (programWith ["effects"]) "<test>" src of
   Left e -> putStrLn ("PARSE FAIL:\n" ++ errorBundlePretty e) >> exitFailure
   Right ts -> pure ts
+
+-- An .fpr file gets the profile line on its first line, before the text, so
+-- the line numbers a test expects do not move. Sol has effects by default.
+writeSource :: FilePath -> String -> IO ()
+writeSource path src
+  | declares = writeFile path src
+  | takeExtension path == ".fpr" = writeFile path ("profile base, effects. " ++ src)
+  | otherwise = writeFile path src
+  where
+    declares = any (`isPrefixOf` src) ["profile ", "unsafe "]
 
 expect :: String -> Bool -> IO ()
 expect label ok =
@@ -195,7 +207,7 @@ main = do
   -- 8. Module-qualified identity in native Modules.loadProgram
   let tmpDir = "/tmp/fprisc-effects-check-test"
   createDirectoryIfMissing True tmpDir
-  writeFile
+  writeSource
     (tmpDir </> "ModA.fpr")
     ( unlines
         [ "coeffect Config : Int.",
@@ -204,7 +216,7 @@ main = do
           "work x = x + 1."
         ]
     )
-  writeFile
+  writeSource
     (tmpDir </> "ModB.fpr")
     ( unlines
         [ "coeffect Config : String."
@@ -235,7 +247,7 @@ main = do
   expect "Sol renameTops preserves valid qualified contracts" (null (effectDiagnostics (checkEffects impureViewPrimitives renamed)))
 
   -- 10. End-to-end check with ./fpr check (native) and ./fpr sol (Sol)
-  writeFile
+  writeSource
     (tmpDir </> "native_ok.fpr")
     ( unlines
         [ "coeffect Cfg : Int.",
@@ -247,7 +259,7 @@ main = do
   (ec1, out1, err1) <- readProcessWithExitCode "./fpr" ["check", tmpDir </> "native_ok.fpr"] ""
   expect ("native ./fpr check passes valid pure program: " ++ out1 ++ err1) (ec1 == ExitSuccess)
 
-  writeFile
+  writeSource
     (tmpDir </> "native_bad.fpr")
     ( unlines
         [ "badPure : String -> Unit | pure.",
@@ -259,7 +271,7 @@ main = do
   expect "native ./fpr check rejects impure | pure program" (ec2 /= ExitSuccess)
   expect ("native error mentions EFFECTS: " ++ out2 ++ err2) ("=== EFFECTS: ERRORS ===" `isInfixOf` (out2 ++ err2))
 
-  writeFile
+  writeSource
     (tmpDir </> "sol_bad.sol")
     ( unlines
         [ "badPure : String -> Unit | pure.",
@@ -271,7 +283,7 @@ main = do
   expect "sol rejects impure | pure program" (ec3 /= ExitSuccess)
   expect ("sol error mentions EFFECTS: " ++ out3 ++ err3) ("=== EFFECTS: ERRORS ===" `isInfixOf` (out3 ++ err3))
 
-  writeFile
+  writeSource
     (tmpDir </> "sol_ok.sol")
     ( unlines
         [ "coeffect Cfg : Int.",
@@ -313,7 +325,7 @@ main = do
 
   -- 12. Milestone 2 end-to-end Sol runtime: immutable `with`/`get`, distinct same-type
   --     coeffects, nested shadowing, and unused-coeffect type checking
-  writeFile
+  writeSource
     (tmpDir </> "sol_coeffects.sol")
     ( unlines
         [ "coeffect ScaleA : Int.",
@@ -329,7 +341,7 @@ main = do
   expect ("sol coeffects runtime passes: " ++ out12 ++ err12) (ec12 == ExitSuccess)
   expect ("sol coeffects output == 35105, got: " ++ show out12) ("35105" `isInfixOf` out12)
 
-  writeFile
+  writeSource
     (tmpDir </> "sol_wrong_ty.sol")
     ( unlines
         [ "coeffect ScaleA : Int.",
@@ -341,7 +353,7 @@ main = do
 
   -- 13. Milestone 2 managed providers: acquire -> body -> release, failed acquire skips
   --     body, nested failed inner acquire still releases outer resource
-  writeFile
+  writeSource
     (tmpDir </> "sol_managed.sol")
     ( unlines
         [ "coeffect ResA : Int.",
@@ -371,7 +383,7 @@ main = do
     )
 
   -- 14. Milestone 2 native FP-RISC (`./fpr build` + run native binary)
-  writeFile
+  writeSource
     (tmpDir </> "native_coeffects.fpr")
     ( unlines
         [ "coeffect ScaleA : Int.",
@@ -396,7 +408,7 @@ main = do
     ("sol --requirements lists coeffects and managed providers, got: " ++ show out15a)
     ("ResA : Int  [provided: managed]" `isInfixOf` out15a && "Static check: OK" `isInfixOf` out15a && not ("acq:A" `isInfixOf` out15a))
 
-  writeFile
+  writeSource
     (tmpDir </> "sol_req_fail.sol")
     ( unlines
         [ "coeffect SecretCfg : String.",
@@ -443,7 +455,7 @@ main = do
   expect "goodPureHandled locally discharges Math inside | pure" (not (any ("goodPureHandled" `isInfixOf`) (map diagnosticBody d16)))
 
   -- 17. Milestone 3 Sol runtime: perform, pattern-matching handle, single-shot resumption
-  writeFile
+  writeSource
     (tmpDir </> "sol_effects_basic.sol")
     ( unlines
         [ "Decision = Type (Use Int | Skip).",
@@ -460,7 +472,7 @@ main = do
   expect ("sol basic effects output == 22, got: " ++ show out17) ("22" `isInfixOf` out17)
 
   -- 18. Milestone 3 Sol runtime: nested handlers + forward + masking
-  writeFile
+  writeSource
     (tmpDir </> "sol_effects_forward.sol")
     ( unlines
         [ "effect Ask { getVal : Int -> Int }.",
@@ -474,7 +486,7 @@ main = do
   expect ("sol forward output == 1203, got: " ++ show out18) ("1203" `isInfixOf` out18)
 
   -- 19. Milestone 3 Sol runtime: scoped exit, skipping continuation, managed cleanup on exit, nested exiting handlers
-  writeFile
+  writeSource
     (tmpDir </> "sol_effects_exit.sol")
     ( unlines
         [ "coeffect Res : Int.",
@@ -502,7 +514,7 @@ main = do
     )
 
   -- 20. Milestone 3 native FP-RISC (`./fpr build` + run native binary): perform + handle + forward + exit
-  writeFile
+  writeSource
     (tmpDir </> "native_effects.fpr")
     ( unlines
         [ "effect Ask { getVal : Int -> Int }.",
@@ -521,7 +533,7 @@ main = do
   expect ("native effects output == 1203070, got: " ++ show out20r) ("1203070" `isInfixOf` out20r)
 
   -- 21. Milestone 4: sol/lib/ops.sol transactional file conflict recovery + commit stages + non-empty managed workspace cleanup
-  writeFile
+  writeSource
     (tmpDir </> "sol_ops_workflow.sol")
     ( unlines
         [ "Ops = use \"sol/lib/ops\".",
@@ -561,7 +573,7 @@ main = do
   expect ("sol ops conflict policy preserved existing, wrote generated, and cleaned non-empty workspace, got: " ++ show out21) ("old-content|gen-v1|True" `isInfixOf` out21)
 
   -- 22. Milestone 4: Ops.runWithRetry with ProcessFailure policy (mock Process handler)
-  writeFile
+  writeSource
     (tmpDir </> "sol_ops_retry.sol")
     ( unlines
         [ "Ops = use \"sol/lib/ops\".",
@@ -594,7 +606,7 @@ main = do
     ("Stages:" `isInfixOf` out23 && "Generate RTL" `isInfixOf` out23 && "[handled]" `isInfixOf` out23 && "[provided: managed]" `isInfixOf` out23)
 
   -- 24. Milestone 4: Ops.runWithRetry precondition rejects maxAttempts < 1
-  writeFile
+  writeSource
     (tmpDir </> "sol_ops_retry_bad.sol")
     ( unlines
         [ "Ops = use \"sol/lib/ops\".",
@@ -613,7 +625,7 @@ main = do
   -- 25. Milestone 4: Lightweight multi-stage workflow (`>` per stage):
   --     stage 1 commits its artifact; stage 2 fails and rolls back its uncommitted write,
   --     preserving stage 1's committed artifact.
-  writeFile
+  writeSource
     (tmpDir </> "sol_ops_stages_fail.sol")
     ( unlines
         [ "Ops = use \"sol/lib/ops\".",
@@ -628,7 +640,7 @@ main = do
     )
   (ec25, out25, err25) <- readProcessWithExitCode "./fpr" ["sol", tmpDir </> "sol_ops_stages_fail.sol"] ""
   expect ("sol multi-stage script exits non-zero when stage 2 fails: " ++ out25 ++ err25) (ec25 /= ExitSuccess)
-  writeFile
+  writeSource
     (tmpDir </> "sol_ops_stages_verify.sol")
     ( unlines
         [ "> s1 = readPath \"" ++ tmpDir ++ "/stage1.rtl\";",
@@ -691,7 +703,7 @@ main = do
   expect "polyTrav with handled effect and provided coeffect passes" (not (any ("goodPolyHandled" `isInfixOf`) (map diagnosticBody d26)))
 
   -- 27. Milestone 5 Slice 1 Sol runtime + --requirements for polymorphic traversal
-  writeFile
+  writeSource
     (tmpDir </> "sol_hof_poly.sol")
     ( unlines
         [ "coeffect Scale : Int.",
@@ -711,7 +723,7 @@ main = do
   expect ("sol --requirements prints polymorphic traverse contract, got: " ++ show out27r) ("traverse | coeffect c | effect e" `isInfixOf` out27r)
 
   -- 28. Milestone 5 Slice 1 native FP-RISC (`./fpr build` + run) for polymorphic traversal
-  writeFile
+  writeSource
     (tmpDir </> "native_hof_poly.fpr")
     ( unlines
         [ "coeffect Scale : Int.",
@@ -733,7 +745,7 @@ main = do
 
   -- 29. Milestone 5 Slice 2 Sol runtime: $exit twin lowering for polymorphic traverse & fold
   --     with mid-list exit (named callback + inline lambda), managed cleanup, and zero-overhead pure call
-  writeFile
+  writeSource
     (tmpDir </> "sol_hof_exit.sol")
     ( unlines
         [ "coeffect Res : Int.",
@@ -781,7 +793,7 @@ main = do
     )
 
   -- 30. Milestone 5 Slice 2 native FP-RISC (`./fpr build` + run): polymorphic traverse & fold mid-list exit
-  writeFile
+  writeSource
     (tmpDir </> "native_hof_exit.fpr")
     ( unlines
         [ "coeffect Res : Int.",
@@ -832,7 +844,7 @@ main = do
     )
 
   -- 31. Milestone 5 Slice 3 Sol runtime: std/effect module (traverse, fold, each, filter, filterMap, any, all, foldRange, times + mid-list exit)
-  writeFile
+  writeSource
     (tmpDir </> "sol_std_effect.sol")
     ( unlines
         [ "E = use \"std/effect\".",
@@ -874,7 +886,7 @@ main = do
     )
 
   -- 32. Milestone 5 Slice 3 native FP-RISC (`./fpr build` + run): std/effect with handler + exit
-  writeFile
+  writeSource
     (tmpDir </> "native_std_effect.fpr")
     ( unlines
         [ "E = use \"std/effect\".",
@@ -946,8 +958,8 @@ main = do
           "  };",
           "  print \"{p}|{hot}|{v1}|{ex2}\"."
         ]
-  writeFile (tmpDir </> "conform.fpr") (unlines (sharedDefs ++ ["main = runAll Unit."]))
-  writeFile (tmpDir </> "conform.sol") (unlines (sharedDefs ++ ["> runAll Unit."]))
+  writeSource (tmpDir </> "conform.fpr") (unlines (sharedDefs ++ ["main = runAll Unit."]))
+  writeSource (tmpDir </> "conform.sol") (unlines (sharedDefs ++ ["> runAll Unit."]))
   (ec33b, out33b, err33b) <- readProcessWithExitCode "./fpr" ["build", tmpDir </> "conform.fpr", "-o", tmpDir </> "conform"] ""
   expect ("native conformance build succeeds: " ++ out33b ++ err33b) (ec33b == ExitSuccess)
   (ec33n, out33n, err33n) <- readProcessWithExitCode (tmpDir </> "conform") [] ""
@@ -966,7 +978,7 @@ main = do
     ("acq:7" `isInfixOf` out33n && "rel:7" `isInfixOf` out33n && not ("it:4" `isInfixOf` out33n) && not ("f:99" `isInfixOf` out33n))
 
   -- 34. Milestone 5 Slice 4: Native handler + effectful HOF specialization remarks verification
-  writeFile
+  writeSource
     (tmpDir </> "spec_eff.fpr")
     ( unlines
         [ "E = use \"std/effect\".",
@@ -994,7 +1006,7 @@ main = do
   expect ("native specialized output == 41400, got: " ++ show out34r) ("41400" `isInfixOf` out34r)
 
   -- 35. Milestone 6 Slice 1: `sol --effects`, `sol --plan`, and `sol --check` without executing side effects
-  writeFile
+  writeSource
     (tmpDir </> "sol_m6_inspect.sol")
     ( unlines
         [ "coeffect Ws : String.",
@@ -1051,7 +1063,7 @@ main = do
   expect ("sol --check exits 0 without running: " ++ out35c ++ err35c) (ec35c == ExitSuccess)
   expect ("sol --check prints OK and skips execution, got: " ++ show out35c) ("OK" `isInfixOf` out35c && not ("SHOULD_NOT_EXECUTE" `isInfixOf` out35c))
 
-  writeFile
+  writeSource
     (tmpDir </> "sol_m6_check_bad.sol")
     ( unlines
         [ "addOne : Int -> Int.",
@@ -1063,7 +1075,7 @@ main = do
   expect ("sol --check rejects type error: " ++ out35cb ++ err35cb) (ec35cb /= ExitSuccess)
 
   -- 36. Milestone 6 Slice 2: `sol --trace` (stderr) and `sol --trace=FILE` with secret redaction & zero-overhead default
-  writeFile
+  writeSource
     (tmpDir </> "sol_m6_trace.sol")
     ( unlines
         [ "coeffect ApiToken : String.",
@@ -1128,7 +1140,7 @@ main = do
     )
 
   -- 37. Milestone 6 Slice 3: `sol/lib/ops.sol` dry-run & test fixture handlers (zero host disk mutation / zero subprocesses)
-  writeFile
+  writeSource
     (tmpDir </> "sol_m6_dryrun.sol")
     ( unlines
         [ "Ops = use \"sol/lib/ops\".",
@@ -1194,8 +1206,8 @@ main = do
             "    writePath \"" ++ s3Out ++ "\" \"bit-v1\"",
             "  }."
           ]
-  writeFile resumeScript resumeSrc
-  writeFile failFlag "fail"
+  writeSource resumeScript resumeSrc
+  writeSource failFlag "fail"
   -- Run 1: Stage 1 commits, Stage 2 fails -> non-zero exit, journal retained
   (ec38a, out38a, err38a) <- runResume [resumeScript]
   expect ("stage-journal run 1 fails at stage 2: " ++ out38a ++ err38a) (ec38a /= ExitSuccess)
@@ -1211,10 +1223,10 @@ main = do
   expect ("Stage 1 ran exactly once across initial + resume, got: " ++ show c1Runs) (c1Runs == "1")
   expect ("Stages 2 and 3 wrote expected outputs, got: " ++ show (c2Body, c3Body)) (c2Body == "netlist-v1" && c3Body == "bit-v1")
   -- Run 3: Trigger failure again, modify script, verify --resume refuses stale checkpoint
-  writeFile failFlag "fail"
+  writeSource failFlag "fail"
   (ec38c, _, _) <- runResume [resumeScript]
   expect "run 3 fails at stage 2" (ec38c /= ExitSuccess)
-  writeFile resumeScript (resumeSrc ++ "# modified\n")
+  writeSource resumeScript (resumeSrc ++ "# modified\n")
   (ec38d, out38d, err38d) <- runResume ["--resume", resumeScript]
   expect ("sol --resume refuses modified script: " ++ out38d ++ err38d) (ec38d /= ExitSuccess)
   expect ("sol --resume explains script changed, got: " ++ show err38d) ("script source changed" `isInfixOf` err38d)
@@ -1222,7 +1234,7 @@ main = do
   -- stage that ran, and a skipped stage's result is restored for later ones.
   let boundScript = tmpDir </> "sol_m6_resume_bound.sol"
       boundCount = tmpDir </> "resume_bound.runs"
-  writeFile boundScript $ unlines
+  writeSource boundScript $ unlines
     [ "cfg = > { name = \"chip\" }."
     , "rtl = > stage \"Generate RTL\" {"
     , "    prev = readPathOr \"\" \"" ++ boundCount ++ "\";"
@@ -1233,7 +1245,7 @@ main = do
     , "    if exists \"" ++ failFlag ++ "\" then error \"synth-boom\" else print \"synth {rtl}\""
     , "  }."
     ]
-  writeFile failFlag "fail"
+  writeSource failFlag "fail"
   (ec38e, _, _) <- runResume [boundScript]
   expect "bound-result run fails at Synthesis" (ec38e /= ExitSuccess)
   _ <- readProcessWithExitCode "rm" ["-f", failFlag] ""
@@ -1433,15 +1445,15 @@ main = do
       "pureEach f xs = List.map f xs.",
       "main = r = handle Log.info m -> Unit in { pureEach (fn x -> (perform Log.info \"x\"; x)) [1] }; print \"{r}\"." ]
   expectMsgs "a callback declared pure still refuses an effect" (effectDiagnostics r43e) ["cannot pass effectful/coeffectful callback to pure higher-order function 'pureEach'"]
-  writeFile (tmpDir </> "handled_sol.sol") (unlines (logSrc ++
+  writeSource (tmpDir </> "handled_sol.sol") (unlines (logSrc ++
     [ "> r = with \"/out\" as OutDir in { loudly (fn u -> buildAll [\"a\", \"b\"]) }; print \"{r}\".",
       "> r = with \"/q\" as OutDir in { quietly (fn u -> build \"c\") }; print r." ]))
   (ec43s, out43s, err43s) <- readProcessWithExitCode "./fpr" ["sol", tmpDir </> "handled_sol.sol"] ""
   expect ("sol runs inferred helpers, List.map and handling functions: " ++ out43s ++ err43s)
     (ec43s == ExitSuccess && lines out43s == ["log: build a", "log: build b", "[/out/a.o, /out/b.o]", "/q/c.o"])
   -- native, with the handling functions in a used module
-  writeFile (tmpDir </> "hlog.fpr") (unlines (take 2 logSrc ++ drop 5 logSrc))
-  writeFile (tmpDir </> "handled_native.fpr") (unlines
+  writeSource (tmpDir </> "hlog.fpr") (unlines (take 2 logSrc ++ drop 5 logSrc))
+  writeSource (tmpDir </> "handled_native.fpr") (unlines
     [ "H = use \"hlog\".",
       "line name = (_ = perform H.Log.info \"build {name}\"; \"{get H.OutDir}/{name}.o\").",
       "build name = line name.",
@@ -1459,7 +1471,7 @@ main = do
   -- 44. Numbered Sol execution blocks include result bindings. Reading the
   -- committed value later must not import the producer's capabilities.
   let blockFile = tmpDir </> "block_report.sol"
-  writeFile blockFile $ unlines
+  writeSource blockFile $ unlines
     [ "coeffect Bias : Int."
     , "effect Ask { bump : Int -> Int }."
     , "step n = perform Ask.bump (n + get Bias)."
@@ -1473,13 +1485,13 @@ main = do
       , "  statement 1 (`>`)  coeffects: Bias  effects: Ask"
       , "  statement 2 (`>!`)  coeffects: none  effects: none"
       ])
-  writeFile blockFile "coeffect Bias : Int.\nf n = n + get Bias.\n> f 1.\n"
+  writeSource blockFile "coeffect Bias : Int.\nf n = n + get Bias.\n> f 1.\n"
   (missingCode, missingOut, _) <- readProcessWithExitCode "./fpr" ["sol", "--requirements", blockFile] ""
   expect "missing block requirement remains visible on check failure"
     (missingCode /= ExitSuccess && "needs from outside: coeffects Bias" `isInfixOf` missingOut)
   -- A function that handles its callback's effects (the onHost pattern)
   -- discharges them in the block report as an inline `handle` does.
-  writeFile blockFile $ unlines
+  writeSource blockFile $ unlines
     [ "coeffect Bias : Int."
     , "effect Ask { bump : Int -> Int }."
     , "step n = perform Ask.bump (n + get Bias)."
@@ -1498,5 +1510,119 @@ main = do
       , "  statement 2 (`>!`)  coeffects: Bias  effects: Ask"
       ])
 
+  -- 45. The profile gate (docs/2026-12-03-EFFECTS-PROFILE-GATING-PROPOSAL.md):
+  -- named effects are a feature a file opts into on its profile line. These
+  -- files are written as they are (writeFile, not writeSource).
+  let gateDir = tmpDir </> "gate"
+      parseWith defaults src = parse (programWith defaults) "<gate>" src
+      parses defaults src = either (const False) (const True) (parseWith defaults src)
+      refusedWith defaults src needle = either ((needle `isInfixOf`) . errorBundlePretty) (const False) (parseWith defaults src)
+      needsFeature = "is effect syntax, which needs the effects feature"
+      compileCheck extra file = readProcessWithExitCode "./fpr" (["compile", "--system=posix", "--check-only"] ++ extra ++ [file, "/dev/null"]) ""
+  createDirectoryIfMissing True gateDir
+  -- the line: one language profile, then features
+  expect "profile line with a feature parses" (parses [] "profile base, effects.\nmain = print 1.\n")
+  expect "unsafe module line with a feature parses" (parses [] "unsafe base, effects.\nmain = print 1.\n")
+  expect "a feature is not a profile" (refusedWith [] "profile effects.\nmain = print 1.\n" "is a feature, not a language profile")
+  expect "an unknown feature is refused by name" (refusedWith [] "profile base, effectz.\nmain = print 1.\n" "unknown feature `effectz`")
+  -- with the feature off, the effect words are ordinary names
+  expect "get, exit, perform, stage and effect are identifiers without the feature"
+    (parses [] "get : Int -> Int .\nget n = n + 1.\nexit n = n * 2.\nperform effect = effect + 1.\nmain = stage = 4; print \"{get 1} {exit 2} {perform 3} {stage}\".\n")
+  -- gated syntax without the feature names itself
+  mapM_ (\(what, src) -> expect ("`" ++ what ++ "` needs the feature") (refusedWith [] src ("`" ++ what ++ "` " ++ needsFeature)))
+    [ ("coeffect", "coeffect Bias : Int.\nmain = print 1.\n"),
+      ("effect", "effect Log { info : String -> Unit }.\nmain = print 1.\n"),
+      ("with", "main = print (with 3 as Bias in { 1 }).\n"),
+      ("handle", "main = print (handle Log.info s -> 1 in { 2 }).\n"),
+      ("| coeffect", "f : Int -> Int | coeffect Bias .\nf n = n.\nmain = print 1.\n"),
+      ("| effect", "f : Int -> Int | effect Log .\nf n = n.\nmain = print 1.\n") ]
+  expect "`| pure`, `| trusted pure` and `| effect IO` are not gated"
+    (parses [] "f : Int -> Int | pure .\nf n = n.\ng : Int -> Unit | effect IO .\ng n = print n.\nh : Int -> Int | trusted pure .\nh n = n.\nmain = g (f 1).\n")
+  -- a project default serves a file with no line; the file's own line wins
+  let gatedSrc = "coeffect Bias : Int.\nf n = n + get Bias.\nmain = print (with 3 as Bias in { f 1 }).\n"
+  expect "a default turns the feature on for a file that says nothing" (parses ["effects"] gatedSrc)
+  expect "the file's own line wins over the default" (refusedWith ["effects"] ("profile base.\n" ++ gatedSrc) needsFeature)
+  expect "a default the file relied on is recorded"
+    (either (const False) (\ts -> not (null [() | TSig "$profile" (_, TCon "$default" _) _ <- ts])) (parseWith ["effects"] gatedSrc))
+  expect "a file with no effect syntax parses the same under any default"
+    (either (const False) (\ts -> null [() | TSig "$profile" _ _ <- ts]) (parseWith ["effects"] "main = print 1.\n"))
+  -- the manifest: `[project] profile = "base, effects"`
+  let projDir = gateDir </> "proj"
+      manifest profileLine = unlines (["manifest = 1", "", "[project]", "name = \"gated\"", "version = \"0.1.0\"", "kind = \"cli\"", "entry = \"main.fpr\""] ++ profileLine ++ ["", "[toolchain]", "fpr = \"0.12.0\""])
+  createDirectoryIfMissing True projDir
+  writeFile (projDir </> "fpr.toml") (manifest ["profile = \"base, effects\""])
+  writeFile (projDir </> "main.fpr") gatedSrc
+  writeFile (projDir </> "off.fpr") ("profile base.\n" ++ gatedSrc)
+  (ecP1, outP1, errP1) <- compileCheck [] (projDir </> "main.fpr")
+  expect ("the manifest default serves a file with no line: " ++ outP1 ++ errP1) (ecP1 == ExitSuccess)
+  (ecP2, outP2, _) <- compileCheck [] (projDir </> "off.fpr")
+  expect "the file wins over the manifest" (ecP2 /= ExitSuccess && needsFeature `isInfixOf` outP2)
+  -- outside a project: the command line serves a file that says nothing
+  writeFile (gateDir </> "bare.fpr") gatedSrc
+  (ecF0, outF0, _) <- compileCheck [] (gateDir </> "bare.fpr")
+  expect "no line, no project, no flag: off" (ecF0 /= ExitSuccess && needsFeature `isInfixOf` outF0)
+  (ecF1, outF1, errF1) <- compileCheck ["--profile=base,effects"] (gateDir </> "bare.fpr")
+  expect ("--profile=base,effects serves a file that says nothing: " ++ outF1 ++ errF1) (ecF1 == ExitSuccess)
+  writeFile (gateDir </> "plain.fpr") "profile base.\nmain = print 1.\n"
+  (ecF2, outF2, errF2) <- compileCheck ["--profile=base,effects"] (gateDir </> "plain.fpr")
+  expect ("the flag may not add a feature the file's line leaves out: " ++ outF2 ++ errF2)
+    (ecF2 /= ExitSuccess && "does not list `effects`" `isInfixOf` (outF2 ++ errF2))
+  -- the import boundary: a plain file may use a module that has the feature,
+  -- its pure names, its IO names and names that handle their own effects;
+  -- a name that needs a named effect or coeffect needs the feature here too
+  writeFile (gateDir </> "lib.fpr") (unlines
+    [ "profile base, effects.",
+      "effect Log { info : String -> Unit }.",
+      "coeffect Bias : Int.",
+      "double : Int -> Int | pure .",
+      "double n = n * 2.",
+      "shout : String -> Unit | effect IO .",
+      "shout s = print s.",
+      "note : String -> Unit | effect Log .",
+      "note s = perform Log.info s.",
+      "biased : Int -> Int | coeffect Bias .",
+      "biased n = n + get Bias.",
+      "quiet : Int -> Int .",
+      "quiet n = r = handle Log.info s -> print \"log: {s}\" in { _ = note \"x\"; n }; with 5 as Bias in { biased r }.",
+      "onLog : (Unit -> a | effect Log) -> a .",
+      "onLog k = handle Log.info s -> print \"log: {s}\" in { k Unit }." ])
+  writeFile (gateDir </> "ok.fpr") "L = use \"lib\".\nmain = _ = L.shout \"hi\"; print \"{L.double 2} {L.quiet 1}\".\n"
+  (ecB1, outB1, errB1) <- readProcessWithExitCode "./fpr" ["run", gateDir </> "ok.fpr"] ""
+  expect ("a plain file uses an effects module's pure, IO and self-handling names: " ++ outB1 ++ errB1)
+    (ecB1 == ExitSuccess && lines outB1 == ["hi", "log: x", "4 6"])
+  writeFile (gateDir </> "bad.fpr") "L = use \"lib\".\nhelper s = L.note s.\nmain = _ = helper \"a\"; _ = L.onLog (fn _ -> 1); print (L.biased 1).\n"
+  (ecB2, outB2, errB2) <- compileCheck [] (gateDir </> "bad.fpr")
+  let badOut = outB2 ++ errB2
+  expect ("a plain file may not use names that need named effects: " ++ badOut)
+    (ecB2 /= ExitSuccess && all (`isInfixOf` badOut) ["'note@", "'onLog@", "'biased@", "this file needs the effects feature"])
+  -- Sol has the feature without a line: a script, `profile sol.`, `sol -e`
+  let solSrc = "coeffect Bias : Int.\nf n = n + get Bias.\n> print (with 3 as Bias in { f 1 }).\n"
+  expect "a .sol source parses effect syntax with no line" (either (const False) (const True) (parse (programWith []) "script.sol" solSrc))
+  expect "`profile sol.` has effects" (parses [] ("profile sol.\n" ++ solSrc))
+  expect "a .sol source that declares `profile base.` does not" (either ((needsFeature `isInfixOf`) . errorBundlePretty) (const False) (parse (programWith []) "script.sol" ("profile base.\n" ++ solSrc)))
+  writeFile (gateDir </> "lib.sol") (unlines
+    [ "effect Log { info : String -> Unit }.",
+      "double n = n * 2.",
+      "note : String -> Unit | effect Log .",
+      "note s = perform Log.info s.",
+      "quiet n = handle Log.info s -> print \"log: {s}\" in { _ = note \"x\"; n }." ])
+  writeFile (gateDir </> "ok.sol") "L = use \"lib\".\nhelper s = L.note s.\n> print \"{L.double 2} {L.quiet 1}\".\n> handle L.Log.info s -> print \"got {s}\" in { helper \"a\" }.\n"
+  (ecS1, outS1, errS1) <- readProcessWithExitCode "./fpr" ["sol", gateDir </> "ok.sol"] ""
+  expect ("Sol scripts and modules use effects with no line: " ++ outS1 ++ errS1)
+    (ecS1 == ExitSuccess && all (`isInfixOf` outS1) ["4 1", "got a"])
+  (ecS2, outS2, errS2) <- readProcessWithExitCode "./fpr" ["sol", "-e", "coeffect Bias : Int. f n = n + get Bias. > print (with 3 as Bias in { f 1 })."] ""
+  expect ("sol -e has effects: " ++ outS2 ++ errS2) (ecS2 == ExitSuccess && "4" `isInfixOf` outS2)
+  -- an .fpr module a Sol script uses still opts in
+  writeFile (gateDir </> "plainmod.fpr") "effect Log { info : String -> Unit }.\nnote s = perform Log.info s.\n"
+  writeFile (gateDir </> "usesplain.sol") "M = use \"plainmod.fpr\".\n> print 1.\n"
+  (ecS3, outS3, errS3) <- readProcessWithExitCode "./fpr" ["sol", gateDir </> "usesplain.sol"] ""
+  expect ("an .fpr module used from Sol still needs the line: " ++ outS3 ++ errS3)
+    (ecS3 /= ExitSuccess && needsFeature `isInfixOf` (outS3 ++ errS3))
+  -- the tree's own effect modules carry the line
+  (ecT1, outT1, errT1) <- compileCheck ["--lib"] "std/effect.fpr"
+  expect ("std/effect.fpr checks: " ++ outT1 ++ errT1) (ecT1 == ExitSuccess)
+  (ecT2, outT2, errT2) <- readProcessWithExitCode "./fpr" ["sol", "--check", "sol/lib/ops.sol"] ""
+  expect ("sol/lib/ops.sol checks: " ++ outT2 ++ errT2) (ecT2 == ExitSuccess)
+
   removeDirectoryRecursive tmpDir
-  putStrLn "EffectsCheck: all 44 test groups passed!"
+  putStrLn "EffectsCheck: all 45 test groups passed!"
