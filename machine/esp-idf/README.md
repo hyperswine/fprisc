@@ -3,11 +3,11 @@
 This directory is the esp-idf **host** of the posix system, `--host=esp-idf`
 (docs/2026-09-19-PROFILES.md; `--system=esp-idf` is the 1.x spelling and
 still works): boot, harts, park and wake, the heap, the context switch and the
-flash filesystem, plus the IDF project and the console tools. Everything else
+flash filesystem, plus the IDF project. Everything else
 a program sees is the same `machine/posix` and `runtime/` a unix program is
 built from. `fpr build` turns a program into an ESP-IDF application, the rv32
-code generator's output linked with those, as one IDF project, and `fpr run`
-flashes it and becomes its console.
+code generator's output linked with those, as one IDF project. Flashing and
+the console are ESP-IDF's own tools for now (below).
 
 Why it is built this way, and the workarounds ESP-IDF forced, are in
 docs/2026-09-23-ESP-IDF.md; its fixed limits are registered in docs/2026-09-19-BOUNDS.md.
@@ -18,42 +18,65 @@ console on UART0 through a CH343 bridge.
 
 ## Build, flash, run
 
-ESP-IDF 5.3 (tested with 5.3.2 under `~/.espressif`). `env.sh` sets up
-its tools without `export.sh`, which refuses to run without openocd; `fpr`
-sources it when `IDF_PATH` is not set.
+ESP-IDF 5.3 (tested with 5.3.2 under `~/.espressif`). `fpr` does not set up
+ESP-IDF itself: `idf.py`, the `riscv32-esp-elf` compiler, cmake and ninja
+must be on PATH, with `IDF_PATH` set, before you build.
+
+The usual way is ESP-IDF's own scripts, run once to install the tools for
+the chip and then in each shell:
 
 ```sh
-fpr run machine/esp-idf/examples/cores.fpr --host=esp-idf
+~/.espressif/esp-idf/v5.3.2/install.sh esp32p4
+. ~/.espressif/esp-idf/v5.3.2/export.sh
 ```
 
-That builds, flashes and becomes the program's console, like `fpr run` of a
-posix program:
+`export.sh` refuses to run while any tool it lists, such as openocd or gdb,
+is missing, even though building and flashing need neither. On an
+installation without them, set the environment yourself. This is what the
+retired `env.sh` did:
 
-- The program's output goes to stdout. The runtime's own `[fpr]` lines and
-  ESP-IDF's error lines go to stderr; `-v` shows the build and everything
-  else.
-- Lines on stdin are typed into the board's console.
-- `fpr` exits with the program's status, as `fpr run` does on unix: `main`'s
-  Int result, `Program.exit 3` exits 3, a panic
-  exits 1. A board reset under the program exits 2. `FPR_ESP_TIMEOUT=N`
-  stops waiting after N seconds and exits 124.
-- The port is `--port P`, else `FPR_ESP_PORT`, else the one USB serial
-  device attached.
-- The build goes to `build/esp-idf/<program>`, or `-o DIR`.
-- The board has one console, so a program's stderr lines arrive on stdout.
+```sh
+export IDF_PATH=~/.espressif/esp-idf/v5.3.2
+T=~/.espressif/tools
+export IDF_PYTHON_ENV_PATH=$(ls -d ~/.espressif/python_env/idf5.3_py3* | head -1)
+export ESP_ROM_ELF_DIR=$(ls -d $T/esp-rom-elfs/* | head -1)/
+export PATH="$IDF_PYTHON_ENV_PATH/bin:$IDF_PATH/tools:$(ls -d $T/riscv32-esp-elf/*/riscv32-esp-elf/bin | head -1):$(ls -d $T/cmake/*/CMake.app/Contents/bin | head -1):$(ls -d $T/ninja/* | head -1):$PATH"
+```
 
-`fpr build prog.fpr --host=esp-idf [-o DIR]` builds without flashing. The
-parts underneath are `build.sh` (compile, then `idf.py`), `run.sh` (build,
-`esptool` flash, console) and `console.py`, all in this directory.
+Then, from the FP-RISC checkout:
 
-`tests/check_esp_board.py` runs every example on an attached board this way
-and checks their output and exit status. It skips, exit 0, when no board is
-attached; `--quick` leaves out the radio examples.
+```sh
+fpr build machine/esp-idf/examples/cores.fpr --host=esp-idf [-o DIR]
+```
+
+That runs `machine/esp-idf/build.sol`: it compiles the program, copies the
+generated units into the project and runs `idf.py build`. The build goes to
+`build/esp-idf/<program>`, or `-o DIR`, and the image is `DIR/idf/fpr_esp.bin`.
+`build.sol` can also be run directly with an absolute program path and build
+directory: `fpr sol machine/esp-idf/build.sol PROGRAM DIR`. Each step is its
+own stage, so after a failure `fpr sol --resume machine/esp-idf/build.sol
+PROGRAM DIR` skips the steps that finished.
+
+`fpr run --host=esp-idf`, which built, flashed and became the program's
+console, is retired until its serial transport is written in Sol; it stops
+with a message. The scripts it used (`build.sh`, `run.sh`, `console.py`) and
+the board suite `tests/check_esp_board.py` were removed by the Sol-only
+cutover (commit 1b4aca16); `git show 1b4aca16^:PATH` recovers them. Until then, flash and watch the console with
+ESP-IDF's tools, in the same environment:
+
+```sh
+cd DIR/idf
+python -m esptool --chip esp32p4 -b 460800 --before default_reset --after hard_reset write_flash "@flash_args"
+python -m esp_idf_monitor -p PORT fpr_esp.elf
+```
+
+The board has one console: the program's output, the runtime's own `[fpr]`
+lines and ESP-IDF's log lines all arrive on it.
 
 The first build fetches the pinned components listed in
 `project/main/idf_component.yml` (ESP-Hosted, esp_wifi_remote and their
 dependencies, about 11 MB) from the Espressif component registry.
-`FPR_ESP_DEBUG=1 build.sh ...` adds boot markers, a per-second report of
+`FPR_ESP_DEBUG=1 fpr build ... --host=esp-idf` adds boot markers, a per-second report of
 each hart, and a report of any failed allocation.
 
 `sdkconfig.defaults` applies only when a build directory has no sdkconfig
@@ -151,9 +174,8 @@ The following opt-in test initializes lwIP loopback and links a TLS probe:
 
 ```sh
 make fpr
-. machine/esp-idf/env.sh
-FPR_ESP_IO_SMOKE=1 machine/esp-idf/build.sh machine/esp-idf/examples/posix-io.fpr /tmp/fpr-posix-io
-# Flash using the normal command above, with this build directory.
+FPR_ESP_IO_SMOKE=1 ./fpr build machine/esp-idf/examples/posix-io.fpr --host=esp-idf -o /tmp/fpr-posix-io
+# Flash with the esptool command above, from /tmp/fpr-posix-io/idf.
 ```
 
 On ESP32-P4 rev 1.3 / IDF 5.3.2, a fresh flash/reset passed TCP request/reply
@@ -172,8 +194,7 @@ normal library imports and a real readiness watcher, as described below.
 ## Shared TCP / Stream / Poller milestone (2026-09-25)
 
 ```sh
-. machine/esp-idf/env.sh
-FPR_ESP_IO_SMOKE=1 machine/esp-idf/build.sh machine/esp-idf/examples/posix-poller.fpr /tmp/fpr-posix-poller
+FPR_ESP_IO_SMOKE=1 fpr build machine/esp-idf/examples/posix-poller.fpr --host=esp-idf -o /tmp/fpr-posix-poller
 ```
 
 Flash using the normal command with this build directory. This test uses the
@@ -212,9 +233,8 @@ made before this keeps its old sdkconfig and the 1 MiB app partition, which
 the current image no longer fits. Delete `BUILD_DIR/sdkconfig` once.
 
 ```sh
-. machine/esp-idf/env.sh
-machine/esp-idf/build.sh machine/esp-idf/examples/ap-server.fpr build/esp-ap
-machine/esp-idf/build.sh machine/esp-idf/examples/files.fpr build/esp-files
+fpr build machine/esp-idf/examples/ap-server.fpr --host=esp-idf -o build/esp-ap
+fpr build machine/esp-idf/examples/files.fpr --host=esp-idf -o build/esp-files
 ```
 
 - `examples/ap-server.fpr` checks the access point's password rule, starts
@@ -238,7 +258,7 @@ password changes each time a monitor attaches. Read it from the `READY` line.
 program that runs on both:
 
 ```sh
-machine/esp-idf/build.sh machine/esp-idf/examples/console.fpr build/esp-console
+fpr build machine/esp-idf/examples/console.fpr --host=esp-idf -o build/esp-console
 ```
 
 Type into the serial console; Enter ends a line. A program that does not use
@@ -251,7 +271,7 @@ does starts it on its first radio call, which takes about 2 s longer.
   holds 12 loopback connections at once; the 16th pair outruns its 32
   sockets. Clients from other devices get about 31. A server out of
   sockets now says so on stderr and keeps serving.
-- `FPR_ESP_STACK_GUARD=1 fpr run ... --host=esp-idf` arms a watchpoint on
+- `FPR_ESP_STACK_GUARD=1 fpr build ... --host=esp-idf` arms a watchpoint on
   the running actor's stack bottom, so C code that overruns it stops the
   board by name. It costs about a third of compute speed, so it is for
   development builds; `examples/stack-guard.fpr` shows it, with the probe
