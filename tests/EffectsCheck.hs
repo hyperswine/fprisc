@@ -6,7 +6,7 @@ import Data.List (isInfixOf)
 import qualified Data.Map.Strict as M
 import qualified Data.Set as S
 import Diagnostic.Syntax (Diagnostic (..), DiagnosticCode (EffectError), diagnosticBody)
-import Effects (EffectContract (..), EffectResult (..), checkEffects)
+import Effects (EffectContract (..), EffectResult (..), checkEffects, checkEffectsTrusting)
 import Frontend.Parser (program)
 import Frontend.Syntax (STop (..))
 import Modules (LoadResult (..), hashAST, loadProgram)
@@ -63,12 +63,12 @@ main = do
   expect
     "deploy contract parsed"
     ( M.lookup "deploy" (effectContractsMap r1)
-        == Just (EffectContract (S.fromList ["BuildConfig", "MainDB"]) (S.fromList ["Process", "Marker"]) False True)
+        == Just (EffectContract (S.fromList ["BuildConfig", "MainDB"]) (S.fromList ["Process", "Marker"]) False True False False)
     )
   expect
     "optimise contract parsed"
     ( M.lookup "optimise" (effectContractsMap r1)
-        == Just (EffectContract S.empty S.empty True True)
+        == Just (EffectContract S.empty S.empty True True False False)
     )
 
   -- 2. Combining effect/coeffect/pure with preconditions and resource bounds
@@ -480,7 +480,7 @@ main = do
           "mkProv label val =",
           "  { acquire = fn _ -> (print \"acq:{label}\"; Ok val),",
           "    release = fn v -> (print \"rel:{label}:{v}\"; Ok Unit) }.",
-          "work : Int -> Int | coeffect Res | effect Warn.",
+          "work : Int -> Int | coeffect Res | effect Warn, IO.",
           "work x = perform Warn.report x; print \"AFTER_WARN\"; x + get Res.",
           "> r1 = handle Warn.report n -> if n > 5 then exit (Ok (Stopped n)) else Unit in { with managed (mkProv \"R\" 100) as Res in { Done (work 9) } }; print r1.",
           "> r2 = handle Abort.fail msg -> exit msg in { handle Warn.report n -> if n == 1 then exit \"inner\" else (perform Abort.fail \"outer\"; Unit) in { perform Warn.report 2; \"never\" } }; print r2."
@@ -737,7 +737,7 @@ main = do
           "traverse f xs = case xs of Nil -> Nil | x :: r -> f x :: traverse f r.",
           "foldE : (b -> a -> b | coeffect c | effect e) -> b -> (xs : List a | measure xs) -> b | coeffect c | effect e.",
           "foldE f acc xs = case xs of Nil -> acc | x :: r -> foldE f (f acc x) r.",
-          "checkItem : Int -> Int | coeffect Res | effect Check.",
+          "checkItem : Int -> Int | coeffect Res | effect Check, IO.",
           "checkItem x = print \"visit:{x}\"; perform Check.inspect x + get Res.",
           "pureDouble : Int -> Int | pure.",
           "pureDouble x = x * 2.",
@@ -786,7 +786,7 @@ main = do
           "foldE f acc xs = case xs of Nil -> acc | x :: r -> foldE f (f acc x) r.",
           "sumList : (xs : List Int | measure xs) -> Int.",
           "sumList xs = case xs of Nil -> 0 | x :: r -> x + sumList r.",
-          "checkItem : Int -> Int | coeffect Res | effect Check.",
+          "checkItem : Int -> Int | coeffect Res | effect Check, IO.",
           "checkItem x = print \"v:{x}\"; perform Check.inspect x + get Res.",
           "pureDouble : Int -> Int | pure.",
           "pureDouble x = x * 2.",
@@ -910,7 +910,7 @@ main = do
           "sumList xs = case xs of Nil -> 0 | x :: r -> x + sumList r.",
           "work : Int -> Int | coeffect Bias | effect Acc.",
           "work x = perform Acc.step (x + get Bias).",
-          "checkItem : Int -> Int | coeffect Res | effect Gate.",
+          "checkItem : Int -> Int | coeffect Res | effect Gate, IO.",
           "checkItem x = print \"it:{x}\"; perform Gate.check x + get Res.",
           "pureInc : Int -> Int | pure.",
           "pureInc x = x + 1.",
@@ -1305,5 +1305,67 @@ main = do
       "main = print \"{apply2 quiet 1} {apply2 (fn x -> x * 2) 3}\"." ]
   expect ("pure callbacks to a pure callback parameter are accepted: " ++ show (map diagnosticBody (effectDiagnostics r41b))) (null (effectDiagnostics r41b))
 
+  -- 42. Q3 option A: trusted pure, IO, local callbacks
+  let checkedTrusting trusted src = checkEffectsTrusting impureViewPrimitives (`elem` trusted) <$> parseTops (unlines src)
+      parSrc =
+        [ "par : (a -> b | pure) -> a -> b | trusted pure.",
+          "par f x = (_ = print \"worker\"; f x)." ]
+  r42a <- checked (parSrc ++ ["main = print \"{par (fn x -> x) 1}\"."])
+  expectMsgs "trusted pure outside the trust list is refused" (effectDiagnostics r42a) ["allowed only in modules on the trust list"]
+  r42b <- checkedTrusting ["par"] (parSrc ++ ["main = print \"{par (fn x -> x) 1}\"."])
+  expect ("trusted pure on the trust list is believed: " ++ show (map diagnosticBody (effectDiagnostics r42b))) (null (effectDiagnostics r42b))
+  r42c <- checkedTrusting ["par"] (parSrc ++ ["nested x = par (fn y -> y) x.", "main = print \"{par nested 1}\"."])
+  expect ("a callback that calls a trusted-pure function is pure: " ++ show (map diagnosticBody (effectDiagnostics r42c))) (null (effectDiagnostics r42c))
+  r42d <- checkedTrusting ["par"] (parSrc ++ ["main = print \"{par (fn x -> myself x) 1}\"."])
+  expectMsgs "a trusted-pure function still refuses an impure callback" (effectDiagnostics r42d) ["requires a pure callback: it reaches the impure primitive 'myself'"]
+  r42e <- checked
+    [ "effect Log { info : String -> Unit }.",
+      "step : Int -> Int | effect Log.",
+      "step x = (_ = print \"raw\"; perform Log.info \"s\"; x).",
+      "main = handle Log.info m -> Unit in { print \"{step 1}\" }." ]
+  expectMsgs "a contract without IO refuses raw I/O" (effectDiagnostics r42e) ["missing effect 'IO': it reaches the impure primitive 'print'"]
+  r42f <- checked
+    [ "effect Log { info : String -> Unit }.",
+      "step : Int -> Int | effect Log, IO.",
+      "step x = (_ = print \"raw\"; perform Log.info \"s\"; x).",
+      "outer : Int -> Int | effect Log.",
+      "outer x = step x.",
+      "main = handle Log.info m -> Unit in { print \"{step 1}\" }." ]
+  expectMsgs "IO is checked through callees that declare it" (effectDiagnostics r42f) ["missing effect 'IO': it calls 'step', which declares IO"]
+  r42g <- checked
+    [ "effect Log { info : String -> Unit }.",
+      "step : Int -> Int | effect Log, IO.",
+      "step x = (_ = print \"raw\"; perform Log.info \"s\"; x).",
+      "helper x = (_ = print \"h\"; x).",
+      "cfg : Int -> Int | effect IO.",
+      "cfg x = helper x.",
+      "main = handle Log.info m -> Unit in { print \"{step 1} {cfg 2}\" }." ]
+  expect ("a contract listing IO may do I/O, also through helpers: " ++ show (map diagnosticBody (effectDiagnostics r42g))) (null (effectDiagnostics r42g))
+  r42h <- checked
+    [ "coeffect Dir : String.",
+      "save : String -> Unit | coeffect Dir.",
+      "save s = List.map (fn x -> print x) [get Dir, s].",
+      "main = with \"/tmp\" as Dir in { save \"x\" }." ]
+  expectMsgs "IO through a callback is found" (effectDiagnostics r42h) ["missing effect 'IO': it reaches the impure primitive 'print'"]
+  r42i <- checked [ "effect IO { go : Unit -> Unit }.", "main = print \"x\"." ]
+  expectMsgs "IO cannot be declared" (effectDiagnostics r42i) ["'IO' is the built-in effect of raw I/O"]
+  r42j <- checked [ "f : Int -> Int | effect IO.", "f x = (perform IO.go Unit; x).", "main = print \"{f 1}\"." ]
+  expectMsgs "IO cannot be performed" (effectDiagnostics r42j) ["'IO' has no operations"]
+  r42k <- checked
+    [ "apply2 : (a -> b | pure) -> a -> b.",
+      "apply2 f x = f x.",
+      "main = marker = fn x -> x + 1; noisy = fn x -> (print \"n\"; x); print \"{apply2 marker 1} {apply2 noisy 2}\"." ]
+  expectMsgs "a local bound to a lambda is judged by the lambda" (effectDiagnostics r42k) ["requires a pure callback: it reaches the impure primitive 'print'"]
+  expect "the pure local lambda is accepted" (length (effectDiagnostics r42k) == 1)
+  r42l <- checked
+    [ "apply2 : (a -> b | pure) -> a -> b.",
+      "apply2 f x = f x.",
+      "wrap : (a -> b | pure) -> a -> b.",
+      "wrap g x = apply2 g x.",
+      "loose g x = apply2 g x.",
+      "main = print \"{wrap (fn x -> x) 1} {loose (fn x -> x) 1}\"." ]
+  expectMsgs "a parameter not declared pure is refused at a pure position" (effectDiagnostics r42l) ["the checker cannot show that the local 'g' is pure"]
+  expect "a parameter declared pure may be passed on" (length (effectDiagnostics r42l) == 1)
+
   removeDirectoryRecursive tmpDir
-  putStrLn "EffectsCheck: all 41 test groups passed!"
+  putStrLn "EffectsCheck: all 42 test groups passed!"

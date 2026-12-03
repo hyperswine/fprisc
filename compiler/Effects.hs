@@ -38,6 +38,8 @@ module Effects
     HofEffectSig (..),
     EffectResult (..),
     checkEffects,
+    checkEffectsTrusting,
+    ioEffect,
     lowerCoeffects,
     lowerEffects,
     lowerEffectsTraced,
@@ -76,13 +78,19 @@ import Frontend.Syntax
     Ty (..),
     mapGuardE,
   )
-import Frontend.Traverse (patVars, transformEP)
+import Frontend.Traverse (patVars, sFree, transformEP, unmark)
 
 data EffectContract = EffectContract
   { ecCoeffects :: S.Set Name,
     ecEffects :: S.Set Name,
     ecPure :: Bool,
-    ecChecked :: Bool
+    ecChecked :: Bool,
+    -- `| effect IO`: the function may reach raw I/O (an impure primitive).
+    -- IO is built in, has no operations, and is never lowered.
+    ecIO :: Bool,
+    -- `| trusted pure`: the purity is believed, not checked; allowed only
+    -- in modules on the trust list (v1.0 Q3, option A1)
+    ecTrusted :: Bool
   }
   deriving (Eq, Show)
 
@@ -136,17 +144,26 @@ effectContracts tops =
   where
     parseContract pres =
       let coeffs = S.fromList [c | Just ("$coeffect", SVar c) <- pres]
-          effs = S.fromList [e | Just ("$effect", SVar e) <- pres]
+          effsAll = S.fromList [e | Just ("$effect", SVar e) <- pres]
+          isIO = S.member ioEffect effsAll
+          effs = S.delete ioEffect effsAll
           isPure = any (\case Just ("$pure", _) -> True; _ -> False) pres
-          checked = isPure || not (S.null coeffs) || not (S.null effs)
-       in EffectContract coeffs effs isPure checked
+          isTrusted = any (\case Just ("$trustedPure", _) -> True; _ -> False) pres
+          checked = isPure || isIO || not (S.null coeffs) || not (S.null effs)
+       in EffectContract coeffs effs isPure checked isIO isTrusted
     mergeContract a b =
       EffectContract
         { ecCoeffects = ecCoeffects a `S.union` ecCoeffects b,
           ecEffects = ecEffects a `S.union` ecEffects b,
           ecPure = ecPure a || ecPure b,
-          ecChecked = ecChecked a || ecChecked b
+          ecChecked = ecChecked a || ecChecked b,
+          ecIO = ecIO a || ecIO b,
+          ecTrusted = ecTrusted a || ecTrusted b
         }
+
+-- The built-in effect of raw I/O (v1.0 Q3, option A3).
+ioEffect :: Name
+ioEffect = "IO"
 
 hofEffectSigs :: [STop] -> M.Map Name HofEffectSig
 hofEffectSigs tops =
@@ -162,7 +179,7 @@ hofEffectSigs tops =
         { hofCoeffectVars = S.fromList [v | Just ("$coeffectVar", SStrI [SegStr v]) <- pres],
           hofEffectVars = S.fromList [v | Just ("$effectVar", SStrI [SegStr v]) <- pres],
           hofParamCoeffects = M.fromListWith S.union [(fromInteger i, S.singleton c) | Just ("$paramCoeffect", STup [SInt i, SVar c]) <- pres],
-          hofParamEffects = M.fromListWith S.union [(fromInteger i, S.singleton e) | Just ("$paramEffect", STup [SInt i, SVar e]) <- pres],
+          hofParamEffects = M.fromListWith S.union [(fromInteger i, S.singleton e) | Just ("$paramEffect", STup [SInt i, SVar e]) <- pres, e /= ioEffect],
           hofParamCoeffectVars = M.fromListWith S.union [(fromInteger i, S.singleton v) | Just ("$paramCoeffectVar", STup [SInt i, SStrI [SegStr v]]) <- pres],
           hofParamEffectVars = M.fromListWith S.union [(fromInteger i, S.singleton v) | Just ("$paramEffectVar", STup [SInt i, SStrI [SegStr v]]) <- pres]
         }
@@ -183,6 +200,7 @@ tyArity _ = 0
 -- Summary of a callback argument passed at a higher-order call site.
 data ArgSummary
   = ArgVar Name
+  | ArgLocal Name -- a parameter or local of the enclosing function
   | ArgLam [Site]
   | ArgOther
   deriving (Eq, Show)
@@ -220,10 +238,17 @@ builtinHofCallbacks =
       ("Int.forRange", S.singleton 2)
     ]
 
+-- | Check with nothing trusted: `| trusted pure` is refused everywhere.
 checkEffects :: S.Set Name -> [STop] -> EffectResult
-checkEffects impurePrims tops0 =
+checkEffects impurePrims = checkEffectsTrusting impurePrims (const False)
+
+-- | The second argument says which top-level names come from modules on the
+-- trust list (the prelude and `approvedLibraries`); only they may declare
+-- `| trusted pure`.
+checkEffectsTrusting :: S.Set Name -> (Name -> Bool) -> [STop] -> EffectResult
+checkEffectsTrusting impurePrims isTrustedName tops0 =
   EffectResult
-    { effectDiagnostics = declErrs ++ sigErrs ++ bodyErrs ++ lambdaExitErrors contracts hofMap tops ++ stageErrors tops ++ linearCoeffectErrors tops ++ managedEscapeErrors contracts tops,
+    { effectDiagnostics = declErrs ++ sigErrs ++ trustErrs ++ bodyErrs ++ lambdaExitErrors contracts hofMap tops ++ stageErrors tops ++ linearCoeffectErrors tops ++ managedEscapeErrors contracts tops,
       effectContractsMap = contracts,
       effectHofMap = hofMap,
       effectDeclaredCoeffects = coeffMap,
@@ -272,7 +297,21 @@ checkEffects impurePrims tops0 =
         | (n, ops) <- effDecls,
           op <- duplicates (map fst ops)
       ]
-    declErrs = dupCoeffErrs ++ dupEffErrs ++ bothErrs ++ dupOpErrs
+    ioDeclErrs =
+      [ aboutDefinition n (diagnostic EffectError Nothing "'IO' is the built-in effect of raw I/O and cannot be declared")
+        | n <- map fst coeffDecls ++ map fst effDecls,
+          displayName n == ioEffect
+      ]
+    declErrs = dupCoeffErrs ++ dupEffErrs ++ bothErrs ++ dupOpErrs ++ ioDeclErrs
+
+    -- `| trusted pure` only where `unsafe` would be trusted (v1.0 Q3, A1)
+    trustErrs =
+      [ inDefinition fn (diagnostic EffectError Nothing "'| trusted pure' is allowed only in modules on the trust list; use '| pure', which is checked")
+        | (fn, c) <- M.toList contracts,
+          ecTrusted c,
+          not (isTrustedName fn)
+      ]
+    trustedPure fn = maybe False (\c -> ecTrusted c && isTrustedName fn) (M.lookup fn contracts)
 
     -- 2. Signature clause diagnostics
     sigErrs = concatMap checkSig tops
@@ -293,11 +332,15 @@ checkEffects impurePrims tops0 =
           badCoeffs =
             [ inDefinition fn (diagnostic EffectError Nothing (unknownCoeffectMsg c))
               | c <- nub (coeffs ++ pCoeffs),
+                c /= ioEffect,
                 M.notMember c coeffMap
             ]
+              ++ [ inDefinition fn (diagnostic EffectError Nothing "'IO' is an effect, not a coeffect")
+                   | ioEffect `elem` (coeffs ++ pCoeffs) ]
           badEffs =
             [ inDefinition fn (diagnostic EffectError Nothing (unknownEffectMsg e))
               | e <- nub (effs ++ pEffs),
+                e /= ioEffect,
                 M.notMember e effMap
             ]
           unboundCoeffVars =
@@ -318,7 +361,9 @@ checkEffects impurePrims tops0 =
         then "'" ++ displayName c ++ "' is an effect, not a coeffect"
         else "unknown coeffect '" ++ displayName c ++ "'"
 
-    unknownEffectMsg e =
+    unknownEffectMsg e
+      | e == ioEffect = "'IO' has no operations: it cannot be performed or handled (raw I/O primitives perform it)"
+      | otherwise =
       if M.member e coeffMap
         then "'" ++ displayName e ++ "' is a coeffect, not an effect"
         else "unknown effect '" ++ displayName e ++ "'"
@@ -328,10 +373,10 @@ checkEffects impurePrims tops0 =
     siteMap =
       M.map nub $
         M.fromListWith (++)
-          ( [ (fn, clauseSites ps gs body)
+          ( [ (fn, clauseSites ps (map (mapGuardE inlineLocalCallbacks) gs) (inlineLocalCallbacks body))
               | TBind fn ps gs body <- tops
             ]
-              ++ [ ("main", exprSites False S.empty S.empty S.empty e)
+              ++ [ ("main", exprSites False S.empty S.empty S.empty (inlineLocalCallbacks e))
                    | TEval e <- tops
                  ]
           )
@@ -342,7 +387,8 @@ checkEffects impurePrims tops0 =
     bodyErrs =
       concat
         [ checkFunction fn (M.lookup fn contracts) sites
-          | (fn, sites) <- M.toList siteMap
+          | (fn, sites) <- M.toList siteMap,
+            not (trustedPure fn)
         ]
 
     checkFunction :: Name -> Maybe EffectContract -> [Site] -> [Diagnostic]
@@ -353,8 +399,56 @@ checkEffects impurePrims tops0 =
           localErrs = concatMap (checkLocal baseC baseE isPure) sites
           seeds = [(Nothing, provC, handE, target) | SiteRef provC handE target <- sites]
           callErrs = bfs baseC baseE isChecked isPure (S.singleton (fn, S.empty, S.empty)) seeds
-       in nub (localErrs ++ callErrs)
+          -- a declared contract without IO is a promise of no raw I/O
+          -- (v1.0 Q3, option A3); `main`, `>` statements and functions
+          -- without a contract may do I/O
+          ioErrs
+            | not isChecked || isPure || maybe False ecIO mContract = []
+            | otherwise = case ioReach S.empty sites of
+                Nothing -> []
+                Just why -> [inDefinition fn (diagnostic EffectError Nothing ("missing effect 'IO': " ++ why ++ " (declare '| effect IO')"))]
+       in nub (localErrs ++ callErrs ++ ioErrs)
       where
+        -- parameters declared `(a -> b | pure)` may be passed on as pure
+        pureLocals :: S.Set Name
+        pureLocals =
+          S.fromList
+            [ v
+              | TBind f ps _ _ <- tops,
+                f == fn,
+                (i, PVar v) <- zip [0 :: Int ..] ps,
+                S.member i (M.findWithDefault S.empty fn pureParams)
+            ]
+
+        -- Why this body may reach raw I/O: an impure primitive, a callee
+        -- whose contract lists IO, or either through an unannotated helper
+        -- or a callback it passes. Callees with a contract without IO stop
+        -- the walk: their own check covers them.
+        ioReach :: S.Set Name -> [Site] -> Maybe String
+        ioReach seen = firstJust . map site
+          where
+            site = \case
+              SiteRef _ _ t -> ioRef seen t
+              SiteCall _ _ t args -> firstJust (ioRef seen t : [ioArg seen a | (_, a) <- args])
+              _ -> Nothing
+
+        ioArg seen = \case
+          ArgVar t -> ioRef seen t
+          ArgLam ss -> ioReach seen ss
+          _ -> Nothing
+
+        ioRef :: S.Set Name -> Name -> Maybe String
+        ioRef seen t
+          | S.member t seen = Nothing
+          | S.member t impurePrims = Just ("it reaches the impure primitive '" ++ displayName t ++ "'")
+          | Just c <- M.lookup t contracts = if ecIO c then Just ("it calls '" ++ displayName t ++ "', which declares IO") else Nothing
+          | Just ss <- M.lookup t helperSites = fmap (++ " via '" ++ displayName t ++ "'") (ioReach (S.insert t seen) ss)
+          | otherwise = Nothing
+
+        firstJust xs = case [x | Just x <- xs] of
+          [] -> Nothing
+          x : _ -> Just x
+
         checkLocal baseC baseE isPure = \case
           SiteWith c
             | M.notMember c coeffMap ->
@@ -476,14 +570,23 @@ checkEffects impurePrims tops0 =
         argImpurity :: ArgSummary -> Maybe String
         argImpurity = \case
           ArgOther -> Just "the checker cannot show that it is pure (pass a named function or a lambda)"
+          ArgLocal v
+            | S.member v pureLocals -> Nothing
+            | otherwise -> Just ("the checker cannot show that the local '" ++ v ++ "' is pure (declare that parameter `(a -> b | pure)`, or pass a named function or a lambda)")
           ArgVar target -> refImpurity S.empty target
           ArgLam lamSites -> sitesImpurity S.empty lamSites
+
+        nestedImpurity = \case
+          ArgLocal _ -> Nothing
+          ArgOther -> Nothing
+          a -> argImpurity a
 
         refImpurity :: S.Set Name -> Name -> Maybe String
         refImpurity seen target
           | S.member target seen = Nothing
           | S.member target impurePrims = Just ("it reaches the impure primitive '" ++ displayName target ++ "'")
           | Just c <- M.lookup target contracts, ecPure c = Nothing
+          | Just c <- M.lookup target contracts, ecIO c = Just ("'" ++ displayName target ++ "' declares IO")
           | Just c <- M.lookup target contracts, not (S.null (ecEffects c)) || not (S.null (ecCoeffects c)) =
               Just ("'" ++ displayName target ++ "' requires " ++ describeCaps (ecCoeffects c) (ecEffects c))
           | Just nextSites <- M.lookup target helperSites =
@@ -498,16 +601,19 @@ checkEffects impurePrims tops0 =
               SiteRef _ _ t -> maybe (go rest) Just (refImpurity seen t)
               SiteGet _ c -> Just ("it reads the coeffect '" ++ displayName c ++ "'")
               SitePerform _ _ _ eff op _ -> Just ("it performs '" ++ displayName eff ++ "." ++ op ++ "'")
+              -- a local or computed callback passed on inside a helper or a
+              -- lambda came from upstream: its own call site is checked
               SiteCall _ _ t args ->
                 case refImpurity seen t of
                   Just why -> Just why
-                  Nothing -> maybe (go rest) Just (listToMaybe' [why | (_, a) <- args, Just why <- [argImpurity a]])
+                  Nothing -> maybe (go rest) Just (listToMaybe' [why | (_, a) <- args, Just why <- [nestedImpurity a]])
               _ -> go rest
             listToMaybe' xs = case xs of [] -> Nothing; x : _ -> Just x
 
         argObligations :: ArgSummary -> (S.Set Name, S.Set Name)
         argObligations = \case
           ArgOther -> (S.empty, S.empty)
+          ArgLocal _ -> (S.empty, S.empty)
           ArgVar target -> refObligations S.empty target
           ArgLam lamSites -> sitesObligations S.empty lamSites
 
@@ -1791,8 +1897,9 @@ formatRequirementsReport path res tops =
       let isP = maybe False ecPure mC
           cs = maybe [] (map displayName . sort . S.toList . ecCoeffects) mC ++ maybe [] (sort . S.toList . hofCoeffectVars) mH
           es = maybe [] (map displayName . sort . S.toList . ecEffects) mC ++ maybe [] (sort . S.toList . hofEffectVars) mH
+                 ++ [ioEffect | maybe False ecIO mC]
        in if isP
-            then " | pure"
+            then (if maybe False ecTrusted mC then " | trusted pure" else " | pure")
             else
               (if null cs then "" else " | coeffect " ++ intercalate ", " cs)
                 ++ (if null es then "" else " | effect " ++ intercalate ", " es)
@@ -1939,7 +2046,8 @@ formatEffectsReport path res tops =
             let cs = maybe S.empty ecEffects (M.lookup fn contracts),
             let vs = maybe S.empty hofEffectVars (M.lookup fn hofs),
             let ps = maybe M.empty hofParamEffects (M.lookup fn hofs),
-            not (S.null cs) || not (S.null vs) || not (M.null ps)
+            let io = maybe False ecIO (M.lookup fn contracts),
+            io || not (S.null cs) || not (S.null vs) || not (M.null ps)
         ]
     fnSection =
       if null effFns
@@ -1952,7 +2060,7 @@ formatEffectsReport path res tops =
     effList fn =
       let cs = maybe [] (map displayName . sort . S.toList . ecEffects) (M.lookup fn contracts)
           vs = maybe [] (sort . S.toList . hofEffectVars) (M.lookup fn hofs)
-       in cs ++ vs
+       in cs ++ vs ++ [ioEffect | maybe False ecIO (M.lookup fn contracts)]
     statusSection =
       case effectDiagnostics res of
         [] -> ["Static check: OK"]
@@ -2113,6 +2221,66 @@ displayName n =
     (base, '@' : h) | not (null h) -> base ++ "@" ++ take 8 h
     _ -> n
 
+-- For site collection only: a block-local name bound to a lambda, a local
+-- function, a named function or a partial application is replaced by its
+-- definition where it is used, so a callback passed by a local name is
+-- judged by what it is (`marker = fn x -> ...; L.parMap marker xs`).
+-- Recursive locals are left alone, and an entry is dropped under a binder
+-- that would capture one of its names.
+inlineLocalCallbacks :: SExpr -> SExpr
+inlineLocalCallbacks = go M.empty
+  where
+    go env e = case e of
+      SVar v | Just r <- M.lookup v env -> r
+      SVar _ -> e
+      SMark o x -> SMark o (go env x)
+      SApp a b -> SApp (go env a) (go env b)
+      SLam ps b -> SLam ps (go (hide ps env) b)
+      SBlock ss fin -> let (ss', env') = stmts env ss in SBlock ss' (go env' fin)
+      SCase x alts -> SCase (go env x) [(p, go (hide (patVars p) env) a) | (p, a) <- alts]
+      SBin op a b -> SBin op (go env a) (go env b)
+      SUnary op a -> SUnary op (go env a)
+      SProj x path -> SProj (go env x) path
+      SRec fs -> SRec [(n, go env x) | (n, x) <- fs]
+      SUpd m as -> SUpd (go env m) [(p, go env x) | (p, x) <- as]
+      STup es -> STup (map (go env) es)
+      SList es -> SList (map (go env) es)
+      SStrI segs -> SStrI [case sg of SegExpr x -> SegExpr (go env x); o -> o | sg <- segs]
+      SWith m p c b -> SWith m (go env p) c (go env b)
+      SPerform fwd ef op as -> SPerform fwd ef op (map (go env) as)
+      SHandle arms b ->
+        SHandle [arm {shBody = go (hide (concatMap patVars (shPats arm)) env) (shBody arm)} | arm <- arms] (go env b)
+      SExit x -> SExit (go env x)
+      SStage l b -> SStage (go env l) (go env b)
+      other -> other
+    hide ns env =
+      let ns' = S.fromList ns
+       in M.filter (\r -> not (any (`S.member` ns') (sFree r))) (foldr M.delete env ns)
+    stmts env [] = ([], env)
+    stmts env (st : rest) = case st of
+      SBind n ps x ->
+        let x' = go (hide (n : ps) env) x
+            rhs = if null ps then x' else SLam ps x'
+            env1 = hide [n] env
+            env2 = if callbackish rhs && n `notElem` sFree rhs then M.insert n rhs env1 else env1
+            (rest', env3) = stmts env2 rest
+         in (SBind n ps x' : rest', env3)
+      SBindPat p x ->
+        let (rest', env') = stmts (hide (patVars p) env) rest
+         in (SBindPat p (go env x) : rest', env')
+      SUnit x ->
+        let (rest', env') = stmts env rest
+         in (SUnit (go env x) : rest', env')
+    callbackish r = case unmark r of
+      SLam _ _ -> True
+      SVar _ -> True
+      SApp _ _ -> case headOf r of SVar _ -> True; _ -> False
+      _ -> False
+    headOf = \case
+      SMark _ x -> headOf x
+      SApp f _ -> headOf f
+      x -> x
+
 clauseSites :: [SPat] -> [SGuard] -> SExpr -> [Site]
 clauseSites ps gs body =
   let b0 = S.fromList (concatMap patVars ps)
@@ -2180,11 +2348,13 @@ exprSites inH provC handE bs = \case
     summarizeArg bound = \case
       SMark _ x -> summarizeArg bound x
       SVar v | S.notMember v bound -> ArgVar v
+      SVar v -> ArgLocal v
       -- the enclosing locals stay in scope: a captured parameter named like
       -- a user's top-level function is not that function (review bug 2)
       SLam ps body -> ArgLam (exprSites False S.empty S.empty (bound `S.union` S.fromList ps) body)
       x@(SApp _ _) -> case flattenAppSites x of
         (SVar v, _) | S.notMember v bound -> ArgVar v
+        (SVar v, _) -> ArgLocal v
         _ -> ArgOther
       _ -> ArgOther
 

@@ -85,6 +85,9 @@ the language; ExtBase and application modules are not (Q7).
    review (3 Dec) finds that it does not discharge Q3 and that there are now
    several purity-like notions to reconcile. Say whether Q3 still stands
    beside it, and whether inference of `pure` is part of 1.0.
+   **Decided 3 December:** Q3 is amended to a contract-level property for 1.0
+   (option A of the [Q3 page](2026-12-03-Q3-PURITY-AND-EFFECTS.md), built the
+   same day); the bit on function types moves to 2.0.
 4. **D10 order.** Native `Bytes` first, then validity; or move D10 to 2.0
    and say in 1.0 that a `String` is bytes.
 5. **Q4 order.** Typed actors are the largest breaking change left (design

@@ -28,7 +28,9 @@ reduceCases n =
   _ = check (L.parMapReduce score best zero xs == winner) "list stable maximum";
   check (V.parMapReduce score best zero (Vec.iota n) == winner) "vector stable maximum".
 # Worker identities are test instrumentation. Successive batches share the pool.
-participants u = L.unique (L.parMap (fn x -> myself x) (L.range 0 1023)).
+# The callback is impure on purpose, so it goes to the prelude's parMapList,
+# which L.parMap wraps, instead of L.parMap (which requires a pure callback).
+participants u = L.unique (parMapList L.length L.splitAt (fn chunk -> L.map (fn x -> myself x) chunk) L.append (L.range 0 1023)).
 repeatPool baseline n = if n == 0 then Unit else
   _ = Sys.arena (fn u -> check (participants u == baseline) "pool actors changed");
   repeatPool baseline (n - 1).
@@ -71,7 +73,7 @@ main =
   # Death notification precedes reaping. Allow the owner cleanup to release the lease.
   _ = Sys.sleepUs 10000;
   # Instrumentation only: sample the executing hart to catch a sequential stub.
-  harts = V.parMap (fn x -> hartId x) (Vec.iota 1024) |> Vec.toList;
+  harts = parMapVector (fn x -> hartId x) (Vec.iota 1024) |> Vec.toList;
   _ = check (L.length (L.unique harts) == Int.min 8 (Sys.harts Unit)) "worker placement";
   _ = repeatFailure me 24;
   fallback = participants Unit;

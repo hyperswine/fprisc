@@ -1085,6 +1085,7 @@ signature = do
           try coeffectClause
             <|> try effectClause
             <|> try pureClause
+            <|> try trustedPureClause
             <|> (expr >>= fmap pure . bound)
         coeffectClause = do
           _ <- lexeme (string "coeffect" <* notFollowedBy (satisfy identChar))
@@ -1101,9 +1102,15 @@ signature = do
         pureClause = do
           _ <- lexeme (string "pure" <* notFollowedBy (satisfy identChar))
           pure [Just ("$pure", SVar "$pure")]
+        -- `| trusted pure`: believed, not checked; trust-listed modules
+        -- only (v1.0 Q3, option A1)
+        trustedPureClause = do
+          _ <- lexeme (string "trusted" <* notFollowedBy (satisfy identChar))
+          _ <- lexeme (string "pure" <* notFollowedBy (satisfy identChar))
+          pure [Just ("$pure", SVar "$pure"), Just ("$trustedPure", SStrI [])]
         bound e = case e of
           SBin "<=" lhs rhs | Just k <- kindOf lhs -> pure (Just ('$' : k, rhs))
-          _ -> fail ("a signature clause is `coeffect ...`, `effect ...`, `pure`, or a bound `work/alloc/live/size " ++ n ++ " <= ...`")
+          _ -> fail ("a signature clause is `coeffect ...`, `effect ...`, `pure`, `trusted pure`, or a bound `work/alloc/live/size " ++ n ++ " <= ...`")
         kindOf = \case
           SVar k | k `elem` ["work", "alloc", "live", "size"] -> Just k
           SApp (SVar k) (SVar f) | f == n, k `elem` ["work", "alloc", "live", "size"] -> Just k

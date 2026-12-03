@@ -2,7 +2,8 @@
 
 3 December 2026. Kind: **design page with decisions for the owner**. It
 follows the [effects implementation review](2026-12-03-EFFECTS-IMPLEMENTATION-REVIEW.md)
-and records the fixes made the same day. Nothing in §4 is decided.
+and records the fixes made the same day. **Decided the same day: option A and
+every recommendation in §6; what was built is in §7.**
 
 ## 1. What Q3 decided, and what it is for
 
@@ -122,3 +123,65 @@ Tests: `tests/EffectsCheck.hs` groups 39 to 41.
 3. Bug 6: keep lexical handler binding and document it (recommended).
 4. Bug 11: record in the proposal that a panic does not release managed
    providers.
+
+## 7. Decided and built (3 December, later)
+
+The owner took every recommendation in §6. Q3 now reads as a contract-level
+property; the bit on function types (option B) is deferred to 2.0, unless
+the alias and stored-function holes of §3 turn out to matter for `parMap`
+safety in real programs.
+
+**A1, trusted pure.** A signature may end `| trusted pure`. Its purity is
+believed and its body is not checked, and it is allowed only on names from the
+prelude, a module on the trust list (`approvedLibraries`, `core/trusted-modules.txt`)
+or a trust-listed file compiled as the root; anywhere else it is refused
+("allowed only in modules on the trust list"). A `| trusted pure` function is
+`| pure` to its callers, so a callback that calls it stays pure.
+
+**A2, `parMap`.** `parMap` and `parMapReduce`, list (`std/list`) and vector
+(`std/vector`), are `unsafe (a -> b | pure) -> ... | trusted pure`; the
+combining function of `parMapReduce` is `(b -> b -> b | pure)` too. A
+callback must be shown pure. Two gaps of the 3 December slice were closed to
+make this usable:
+
+- a block-local name bound to a lambda, a local function, a named function
+  or a partial application is judged by its definition
+  (`marker = fn x -> ...; L.parMapReduce marker combine "" xs`);
+- a parameter declared `(a -> b | pure)` may be passed on to another pure
+  position; an undeclared one is refused with a hint to declare it. Inside a
+  helper or a lambda, a callback passed on from upstream is not judged again:
+  its own call site is.
+
+`tests/base/parmap.fpr` sampled `myself` and `hartId` inside parMap callbacks
+as instrumentation; those two probes now call the prelude's `parMapList` and
+`parMapVector` directly, which carry no purity requirement.
+
+**A3, raw I/O is the built-in effect `IO`.** A function with a declared
+contract (`| effect ...` or `| coeffect ...`) that reaches an impure
+primitive must list `IO` (`| effect Log, IO`), else: "missing effect 'IO':
+it reaches the impure primitive 'print' (declare '| effect IO')". The walk
+goes through unannotated helpers and through the callbacks the function
+passes, and stops at callees with a contract (a callee that lists `IO`
+counts as I/O). `main`, `>` statements and functions without a contract may
+do I/O as before. `IO` has no operations: it cannot be declared, performed
+or handled, and it is never lowered (no hidden argument). `| effect E` is
+now a real bound: such a function does no raw I/O.
+
+**A4, fusion.** Nothing to build. Typed list and vector fusion
+(`Core/Typed/Fusion.hs`, `Core/Typed/ListFusion.hs`) already fuse only when
+`Core/Typed/FusionSafety.hs` proves every callback uses arithmetic and
+comparison primitives only, which is stricter than "pure" (it also refuses
+callbacks that may trap, for rules that drop calls).
+
+**Bug 6.** Handlers bind lexically, where a closure is made; this is the
+rule, recorded in the effects proposal §31. With bug 1 fixed, an escaping
+closure can no longer exit into a dead handler.
+
+**Bug 11.** A panic ends the actor; it is not unwinding, and managed
+providers are not released by it. Recorded in the effects proposal §31.
+
+Tests: `tests/EffectsCheck.hs` group 42 (12 cases); the existing groups gained
+`IO` in three contracts that print.
+
+What is still open: aliases and stored functions (§3), `exit` lowered per
+handler site (bug 7), and a value stored outside its `with managed` (bug 5).

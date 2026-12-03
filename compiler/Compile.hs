@@ -32,7 +32,7 @@ import Infer.Result
 import Frontend.Desugar.Typed (prepareChecked, specializeCheckedSource, specializedTops, checkedTransportCatalog, selectUnit, selectSpecialized)
 import Infer (inferTopsChecked, aotProf, builtinLinShapes, canonicalTypeWith)
 import Safety (measureCheck, checkSafety, safetyDiagnostics, safetySuggestions, trustedLibraryPaths)
-import Effects (checkEffects, effectDiagnostics, lowerCoeffects)
+import Effects (checkEffectsTrusting, effectDiagnostics, lowerCoeffects)
 import qualified Resource.Analysis as Resource
 import Manifest (Manifest (..), readManifest)
 import Struct (expandStructs, sigTable, structTable)
@@ -40,6 +40,7 @@ import Modules (LoadResult (..), ModExport (..), hashAST, loadProgram)
 import Precond (PreInts (..), PreNote (..), PreStatus (..), applyPreconds, checkedName, entryNeeded, expandRefined, preInts, preTable, refinedErrors, refinedTable, refusals, renderNote, validatePre, validatePreUses)
 import Home (underHome)
 import System.Environment (getArgs, lookupEnv)
+import System.Directory (canonicalizePath)
 import StdBridge (runStdCheck)
 import System.Exit (exitFailure, exitSuccess)
 import Control.Exception (evaluate)
@@ -320,8 +321,17 @@ compileWithReport opts0 accepted report = do
         Editor.legacy report "sig-struct" preludeExpErrs
         exitFailure
       -- ---- effects & coeffects (checking + hidden context-arg lowering) ----
+      -- `| trusted pure` is believed only in the prelude and in units on
+      -- the trust list (v1.0 Q3, option A1)
+      trustedPathsE <- trustedLibraryPaths
+      rootTrustedE <- (`S.member` trustedPathsE) <$> canonicalizePath inp
       let foreignNames = S.fromList [n | TSig n _ _ <- foreignTops]
-          effRes = checkEffects (impureViewPrimitives `S.union` foreignNames) tops0E
+          trustedHashesE = S.fromList [drop 1 h | (n, (p, _)) <- M.toList unitAnchors, S.member p trustedPathsE, let h = dropWhile (/= '@') n, not (null h)]
+          preludeNamesE = S.fromList [n | TBind n _ _ _ <- preludeE]
+          isTrustedE n = S.member n preludeNamesE || case dropWhile (/= '@') n of
+            '@' : h -> S.member h trustedHashesE
+            _ -> rootTrustedE
+          effRes = checkEffectsTrusting (impureViewPrimitives `S.union` foreignNames) isTrustedE tops0E
           effErrs = effectDiagnostics effRes
       -- every profile, builtin included (review bug 10: a builtin unit used
       -- to fail later with an unbound `$ef_missing` name)

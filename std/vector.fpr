@@ -24,11 +24,12 @@ sortWith cmp v = sortVecWith cmp v.
 sortBy : (k -> k -> Ord.Ordering) -> (a -> k) -> Vector a -> Vector a .
 sortBy cmp key v = sortVecWith (Ord.by key cmp) v.
 
-parMap : unsafe (a -> b) -> Vector a -> Vector b .
+# The callback must be shown pure (v1.0 Q3); the purity of parMap itself is trusted.
+parMap : unsafe (a -> b | pure) -> Vector a -> Vector b | trusted pure .
 parMap f v = parMapVector f v.
 
 # Ordered chunk reduction. combine must be associative with two-sided identity zero.
-parMapReduce : unsafe (a -> b) -> (b -> b -> b) -> b -> Vector a -> b .
+parMapReduce : unsafe (a -> b | pure) -> (b -> b -> b | pure) -> b -> Vector a -> b | trusted pure .
 parMapReduce project combine zero xs = parVectorRun (fn chunk -> reduceChunk project combine zero chunk) combine xs.
 reduceChunk project combine zero chunk =
   (value, consumed) = Vec.fold (fn acc x -> combine acc (project x)) zero chunk;

@@ -1389,3 +1389,28 @@ Combined with explicit transaction stages and managed resources, these mechanism
 The guiding principle is that ordinary pure programming should remain simple, while interactions with external systems should become more explicit, inspectable and dependable.
 
 The language should not pretend that the external world is deterministic or fully reversible. It should instead provide a precise vocabulary for describing its requirements, interactions, uncertainties and guarantees.
+
+---
+
+## 31. Amendments (3 December 2026)
+
+Decided by the owner after the [implementation review](2026-12-03-EFFECTS-IMPLEMENTATION-REVIEW.md);
+the details are in the [Q3 page](2026-12-03-Q3-PURITY-AND-EFFECTS.md) §7.
+
+1. **Handlers bind lexically.** A `perform` inside a closure is handled by
+   the handlers in scope where the closure was made, not where it is called
+   (review bug 6). An `exit` that would leave a lambda is refused unless the
+   lambda is passed where an effectful traversal has an `$exit` twin, so a
+   closure cannot exit into a handler that has returned.
+2. **A panic is not unwinding.** A panic (a failed `require`, `error`, a
+   trap) ends the actor. Handlers do not see it and `with managed` providers
+   are not released by it (review bug 11); resources an actor owns are the
+   runtime's to reclaim when it ends.
+3. **Raw I/O is the built-in effect `IO`.** A declared contract that
+   reaches an impure primitive must list `IO`. `main`, `>` statements and
+   functions without a contract provide it implicitly. `IO` has no
+   operations and is not lowered.
+4. **`| trusted pure`.** A function in a trust-listed module may assert
+   purity it cannot show (it runs on actors or raw memory); the assertion is
+   believed and refused elsewhere. `parMap` and `parMapReduce` use it and
+   require `(a -> b | pure)` callbacks.
