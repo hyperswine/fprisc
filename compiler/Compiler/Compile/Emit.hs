@@ -62,7 +62,7 @@ import Frontend.Desugar.Typed (CheckedPlans, CheckedUnit, SourceSelection, check
 import Frontend.Syntax (SExpr (..), SGuard (..), SPat (..), STop (..), SStmt (..), Seg (..))
 import Frontend.Traverse (stripPosTops)
 import Infer (builtinEnv, canonicalTypeWith)
-import Inline (inlineCompatibilityWithImports, inlineSmall, vecPeekCompatibility)
+import Inline (inlineSmall)
 import Modules (ModExport (..), hashAST)
 import Mono (qualifyAux, specializeCompatibilityWithProducts)
 import Precond (PreTable, checkedName)
@@ -332,8 +332,7 @@ emitNative ei = do
       unitDir = takeDirectory out </> "units"
       arcPrepared = NativeRep.prepareFor (not (oRaw opts)) (Linked.artifactCore (artifactOf Linked.RootArtifact))
       arcSignatures = fmap (\(signatures, layouts, _, _) -> (signatures, layouts)) arcPrepared
-      own = ownWith M.empty
-      ownWith imports prog =
+      own prog =
         if oArc opts
           then do
             (signatures, layouts, evidence, _) <- either (\e -> hPutStrLn stderr e >> exitFailure) pure arcPrepared
@@ -360,15 +359,13 @@ emitNative ei = do
               hPutStrLn stderr ("core " ++ n ++ ": " ++ show d ++ "\nnormalized: " ++ show (fmap normArc d))
             pure lowered
           else do
-            let inl =
-                  (if oNoInline opts then id else inlineCompatibilityWithImports checkedCallbackTargets imports pureOutside 3 24)
-                    (if not (Options.cgVecPeek codegen) then prog else vecPeekCompatibility checkedCallbackTargets prog)
+            -- checked entries were inlined and had their vector reads planned
+            -- before erasure (Core.Typed.Inline, Core.Typed.VectorRead)
+            let inl = prog
             let dump = Options.diagCore diagnostic
             forM_ [(n, d) | Just want <- [dump], (n, d) <- M.toList inl, takeWhile (/= '@') n == want] $ \(n, d) ->
               hPutStrLn stderr ("core " ++ n ++ ": " ++ show d)
             pure inl
-      pureOutside g = maybe False (> 0) (M.lookup g extFor) || maybe False (> 0) (M.lookup g halAr) || g `elem` corePrimNames
-      corePrimNames = ["+", "-", "*", "/", "==", "!=", "<", ">", "<=", ">=", "strcat", "str", "String.len"]
       resultProducts placed = (if Options.cgTypeSpec codegen && oBase opts then id else withoutVariantResults) (Regions.resultProductParameters placed)
       mono products ns ext p = if not (Options.cgSpecialize codegen) || oArc opts then (p, products) else specializeCompatibilityWithProducts products checkedCallbackTargets importedPrivateNames ns halAr ext p
       checkedCallbackTargets =
@@ -661,7 +658,6 @@ emitNative ei = do
       else case symbolize importedCore of
         Left e -> hPutStrLn stderr ("error: " ++ e) >> exitFailure
         Right p -> pure p
-  let borrowed = M.restrictKeys importedSym importedPrivateNames
   boundarySignatures <-
     if oArc opts && not (oRaw opts)
       then either (\e -> hPutStrLn stderr e >> exitFailure) (pure . fst) arcSignatures
@@ -681,7 +677,8 @@ emitNative ei = do
           [resultProducts placed | (key, placed) <- M.toList regionArtifacts, key /= Linked.RootArtifact]
           (resultProducts (artifactRegions Linked.RootArtifact))
       (rootSpecialized, rootProductParameters) = mono rootFacts ("root" ++ take 12 rootHash) importedSym rootProgSym
-  rootProg <- ownWith borrowed rootSpecialized
+  let borrowed = M.restrictKeys importedSym importedPrivateNames
+  rootProg <- own rootSpecialized
   rootReady <-
     ready
       borrowed

@@ -9,6 +9,7 @@ import Frontend.Parser (program)
 import Frontend.Desugar
 import Frontend.Desugar.Typed
 import Compiler.Native.Core
+import CheckedProducts
 import qualified Data.Map.Strict as M
 import qualified Data.Set as S
 import Control.Monad (unless)

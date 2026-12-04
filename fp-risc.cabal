@@ -510,11 +510,13 @@ test-suite TypedCalls
   import:             unit-test
   type:               exitcode-stdio-1.0
   main-is:            TypedCalls.hs
+  other-modules:      CheckedProducts
 
 test-suite TypedCore
   import:             unit-test
   type:               exitcode-stdio-1.0
   main-is:            TypedCore.hs
+  other-modules:      CheckedProducts
 
 test-suite TypedTrmc
   import:             unit-test
@@ -590,6 +592,7 @@ test-suite TypedLayouts
   import:             unit-test
   type:               exitcode-stdio-1.0
   main-is:            TypedLayouts.hs
+  other-modules:      CheckedProducts
 
 test-suite TypedProgram
   import:             unit-test
@@ -606,16 +609,19 @@ test-suite TypedStructs
   import:             unit-test
   type:               exitcode-stdio-1.0
   main-is:            TypedStructs.hs
+  other-modules:      CheckedProducts
 
 test-suite TypedTraps
   import:             unit-test
   type:               exitcode-stdio-1.0
   main-is:            TypedTraps.hs
+  other-modules:      CheckedProducts
 
 test-suite TypedUnits
   import:             unit-test
   type:               exitcode-stdio-1.0
   main-is:            TypedUnits.hs
+  other-modules:      CheckedProducts
 
 test-suite WorkersCheck
   import:             unit-test

@@ -1,13 +1,9 @@
 {-# LANGUAGE FlexibleContexts #-}
--- The native compatibility boundary. Checked semantic programs remain owned
+-- The native erasure boundary. Checked semantic programs remain owned
 -- through layout/closing; only this adapter publishes erased Core downstream.
 module Compiler.Native.Core
-  (NativeCore,eraseDefinitions,compileSelection,compileSelectionAt,compileSelectionBase,compileSelectionTypeSpecialized,compileSelectionTypeSpecializedKeepingEntries,specializeNativeWith,specializeNativeProgramsWithDecisions,inlineNativePrograms,inlineNativeProgramsWithDecisions,planNativeVectorReads,normalizeNative,caseKnownNative,fuseNativePrograms,fuseListNativeProgramsWithHelpers,trmcNativePrograms,nativeProgram,nativeJoins,nativeClosed,nativeCompatibility,nativeDeclarations,nativeConstructors,nativeFresh,nativeTypeSpecNotes,nativeTypeInstances,annotatedProgram,
-   CheckedDefinition,nativeDefinitions,checkedOwner,checkedFunction,checkedContracts,nativeTypeInstanceDeclarations,
-   Desugared,desugaredCore,desugaredTyped,desugaredClosed,desugaredTypeContext,
-   desugarCheckedUnit,lowerCheckedUnit,desugarCheckedUnitWith,lowerCheckedUnitWith,
-   desugarSpecialized,lowerSpecialized,desugarSpecializedWith,lowerSpecializedWith,
-   compileTopChecked,lowerToUntyped) where
+  (NativeCore,eraseDefinitions,compileSelection,compileSelectionAt,compileSelectionBase,compileSelectionTypeSpecialized,compileSelectionTypeSpecializedKeepingEntries,specializeNativeWith,specializeNativeProgramsWithDecisions,inlineNativePrograms,inlineNativeProgramsWithDecisions,planNativeVectorReads,normalizeNative,caseKnownNative,fuseNativePrograms,fuseListNativeProgramsWithHelpers,trmcNativePrograms,nativeProgram,nativeJoins,nativeClosed,nativeConstructors,nativeFresh,nativeTypeSpecNotes,nativeTypeInstances,annotatedProgram,
+   CheckedDefinition,nativeDefinitions,checkedOwner,checkedFunction,checkedContracts,nativeTypeInstanceDeclarations) where
 import qualified Core.Typed.Syntax as T
 import Core.Typed.Program
 import Core.Typed.Pipeline
@@ -22,12 +18,9 @@ import Core.Typed.Fusion (FusionNote)
 import Core.Typed.Erase
 import Core.Typed.Walk (allBinders,mapChildrenM)
 import Core.Syntax
-import Frontend.Syntax (STop)
 import qualified Type.Syntax as Calling
 import Compiler.DataLayout
 import Frontend.Desugar.Typed
-import qualified Frontend.Desugar as Legacy
-import qualified Frontend.Desugar.Typed as TypedDesugar
 import Control.Monad.State.Strict
 import Control.Monad (unless)
 import Data.Functor.Const (Const(..))
@@ -35,24 +28,22 @@ import qualified Data.Map.Strict as M
 import qualified Data.Set as S
 import Type.Syntax (Type,Scheme)
 
-data NativeCore=NativeCore ClosedProgram Prog (S.Set String) (M.Map String String) (M.Map String Calling.Calling) (S.Set String) Int [(String,String)] (M.Map String (String,Scheme,Int))
-nativeProgram (NativeCore _ p _ _ _ _ _ _ _)=p
-nativeJoins (NativeCore _ _ js _ _ _ _ _ _)=js
-nativeClosed (NativeCore p _ _ _ _ _ _ _ _)=p
-nativeCompatibility (NativeCore _ _ _ cs _ _ _ _ _)=cs
-nativeDeclarations (NativeCore _ _ _ _ ds _ _ _ _)=ds
-nativeConstructors (NativeCore _ _ _ _ _ ns _ _ _)=ns
-nativeFresh (NativeCore _ _ _ _ _ _ n _ _)=n
-nativeTypeSpecNotes (NativeCore _ _ _ _ _ _ _ notes _)=notes
+data NativeCore=NativeCore ClosedProgram Prog (S.Set String) (S.Set String) Int [(String,String)] (M.Map String (String,Scheme,Int))
+nativeProgram (NativeCore _ p _ _ _ _ _)=p
+nativeJoins (NativeCore _ _ js _ _ _ _)=js
+nativeClosed (NativeCore p _ _ _ _ _ _)=p
+nativeConstructors (NativeCore _ _ _ ns _ _ _)=ns
+nativeFresh (NativeCore _ _ _ _ n _ _)=n
+nativeTypeSpecNotes (NativeCore _ _ _ _ _ notes _)=notes
 -- Includes local instances and declarations from the shared checked catalog.
 -- Transformations must not discard imported provenance:
 -- otherwise a lost home could be mistaken for an undeclared runtime external.
 nativeTypeInstances=M.map (\(origin,_,_)->origin) . typeInstanceCatalog
 nativeTypeInstanceDeclarations=M.map (\(_,schema,arity)->(schema,arity)) . typeInstanceCatalog
-typeInstanceCatalog (NativeCore _ _ _ _ _ _ _ _ instances)=instances
+typeInstanceCatalog (NativeCore _ _ _ _ _ _ instances)=instances
 
-inheritTypeInstances available (NativeCore closed p js cs ds ns serial notes instances)=
-  NativeCore closed p js cs ds ns serial notes (instances `M.union` available)
+inheritTypeInstances available (NativeCore closed p js ns serial notes instances)=
+  NativeCore closed p js ns serial notes (instances `M.union` available)
 
 -- A flattened checked entry retains its language owner and complete code
 -- context. Consumers do not assemble body/owner/contract tuples themselves.
@@ -98,36 +89,23 @@ compileSelectionBase catalog reporting pinned=compileSelectionWith 0 (Just speci
       pure (output,notes++more,origins `M.union` instances)
 
 compileSelectionWith first specialization mode layouts selected=do
-  let compatibility=selectionCompatibility selected
-      lower=do
-        roots<-M.fromList <$> mapM (Legacy.compileGroup . fmap compatibilityClauses) (M.toAscList compatibility)
-        Legacy.liftFix roots
-      initial=Legacy.DEnv first (constructorLayouts layouts) (shapeLayouts layouts) [] [] (i64FieldLayouts layouts)
-      (fallback,state)=if M.null compatibility then (M.empty,initial) else runState lower initial
-      retained=selectionConstructors selected `S.union` S.fromList (concatMap (freeVars . snd) (M.elems fallback))
+  let retained=selectionConstructors selected
   (input,notes,typeInstances)<-case specialization of
     Nothing->pure (selectionProgram selected,[],M.empty)
     Just specialize->specialize retained (selectionProgram selected)
   closed<-closeProgram mode layouts input
-  covered<-eraseClosed closed
-  let collisions=M.keysSet covered `S.intersection` M.keysSet fallback
-  unless (S.null collisions) (Left ("native Core: checked/compatibility symbol collision: "++unwords (S.toList collisions)))
+  output<-eraseClosed closed
   let roots=closedDefinitions closed
       joins=S.fromList [name | f<-M.elems roots,c<-M.elems (closedCode f),T.codeKind c==T.JoinCode,let T.CodeId name=T.codeId c]
-        <>S.fromList (Legacy.dJoins state)
-      output=covered `M.union` fallback
-      declarations=M.mapMaybe compatibilityDeclaration compatibility
-  mapM_ (\(name,d)->unless (Just (Calling.callingArity d)==(length . fst <$> M.lookup name fallback))
-    (Left ("native Core: checked compatibility declaration changed physical arity: "++name))) (M.toList declarations)
   unless (all (noLambda . snd) (M.elems output)) (Left "native Core: implicit lambda remains at erasure boundary")
   let instances=M.mapWithKey (\name origin->(origin,programSchemas input M.! name,programArities input M.! name)) typeInstances
-  pure (NativeCore closed output joins (M.map compatibilityReason compatibility) declarations (selectionConstructors selected) (Legacy.dFresh state) notes instances)
+  pure (NativeCore closed output joins (selectionConstructors selected) first notes instances)
 
 specializeNativeWith :: CallbackMode -> [NativeCore] -> NativeCore -> Either String NativeCore
 specializeNativeWith PreserveCallbacks _ input=pure input
-specializeNativeWith mode providers (NativeCore closed p js compatibility declarations constructors serial notes typeInstances)=do
+specializeNativeWith mode providers (NativeCore closed p js constructors serial notes typeInstances)=do
   specialized<-specializeProgramWith mode (map nativeClosed providers) closed
-  inheritTypeInstances (M.unions (map typeInstanceCatalog providers)) <$> replaceClosed specialized (NativeCore closed p js compatibility declarations constructors serial notes typeInstances)
+  inheritTypeInstances (M.unions (map typeInstanceCatalog providers)) <$> replaceClosed specialized (NativeCore closed p js constructors serial notes typeInstances)
 
 specializeNativeProgramsWithDecisions :: Ord key => Bool -> CallbackMode -> M.Map key (S.Set String,NativeCore) -> Either String (M.Map key NativeCore)
 specializeNativeProgramsWithDecisions reporting mode inputs=do
@@ -184,7 +162,7 @@ fuseNativePrograms inputs=do
     pure (result,notes)) inputs
 
 replaceClosed :: ClosedProgram -> NativeCore -> Either String NativeCore
-replaceClosed specialized (NativeCore closed p js compatibility declarations constructors serial notes typeInstances)=do
+replaceClosed specialized (NativeCore closed p js constructors serial notes typeInstances)=do
   let checkedNames=M.keysSet (closedDefinitions closed)<>
         S.fromList [name | f<-M.elems (closedDefinitions closed),T.CodeId name<-M.keys (closedCode f)]
       newDefinitions=closedDefinitions specialized
@@ -194,14 +172,12 @@ replaceClosed specialized (NativeCore closed p js compatibility declarations con
       kept=S.fromList [label | (name,f)<-M.toList newDefinitions,S.notMember name touched,
         label<-name:[n | T.CodeId n<-M.keys (closedCode f)]]
   erasedChanged<-eraseDefinitions specialized (S.toList touched)
-  let legacy=M.withoutKeys p checkedNames
-      checkedAfter=erasedChanged `M.union` M.restrictKeys p kept
+  let checkedAfter=erasedChanged `M.union` M.restrictKeys p kept
       joins=S.fromList [name | f<-M.elems newDefinitions,c<-M.elems (closedCode f),
         T.codeKind c==T.JoinCode,let T.CodeId name=T.codeId c]
         <> (js S.\\ checkedNames)
-  unless (S.null (M.keysSet legacy `S.intersection` M.keysSet checkedAfter))
-    (Left "native Core: callback clone collides with compatibility definition")
-  pure (NativeCore specialized (checkedAfter `M.union` legacy) joins compatibility declarations constructors serial notes typeInstances)
+  unless (S.null (M.keysSet p S.\\ checkedNames)) (Left "native Core: erased entry without a checked owner")
+  pure (NativeCore specialized checkedAfter joins constructors serial notes typeInstances)
 
 eraseClosed :: ClosedProgram -> Either String Prog
 eraseClosed closed=eraseDefinitions closed (M.keys (closedDefinitions closed))
@@ -255,41 +231,3 @@ noLambda e=case e of
   CTagEq _ _ x->noLambda x
   CProj _ x->noLambda x
   _->True
-
--- Test/migration compatibility facade (formerly Frontend.Desugar.Checked)
-newtype Desugared=Desugared NativeCore
-desugaredCore (Desugared p)=nativeProgram p
-desugaredTyped (Desugared p)=programFunctions (closedInput (nativeClosed p))
-desugaredClosed (Desugared p)=closedDefinitions (nativeClosed p)
-desugaredTypeContext (Desugared p)=programTypes (closedInput (nativeClosed p))
-
-bridge :: Callback.CallbackMode -> (S.Set String -> Either String TypedDesugar.SourceSelection) -> Legacy.D Desugared
-bridge mode select=do
-  state<-get
-  selected<-either error pure (select (M.keysSet (Legacy.dCons state)))
-  output<-either error pure (compileSelectionAt (Legacy.dFresh state) mode (Layouts (Legacy.dCons state) (Legacy.dShapes state) (Legacy.dI64 state)) selected)
-  modify (\s->s {Legacy.dFresh=nativeFresh output,Legacy.dJoins=S.toList (nativeJoins output)++Legacy.dJoins s})
-  pure (Desugared output)
-
-desugarCheckedUnit :: TypedDesugar.CheckedUnit -> Legacy.D Desugared
-desugarCheckedUnit=desugarCheckedUnitWith Callback.PreserveCallbacks
-desugarCheckedUnitWith :: Callback.CallbackMode -> TypedDesugar.CheckedUnit -> Legacy.D Desugared
-desugarCheckedUnitWith mode unit=bridge mode (\constructors->TypedDesugar.selectUnit constructors unit)
-lowerCheckedUnit :: TypedDesugar.CheckedUnit -> Legacy.D Prog
-lowerCheckedUnit=lowerCheckedUnitWith Callback.PreserveCallbacks
-lowerCheckedUnitWith :: Callback.CallbackMode -> TypedDesugar.CheckedUnit -> Legacy.D Prog
-lowerCheckedUnitWith mode=fmap desugaredCore . desugarCheckedUnitWith mode
-
-desugarSpecialized :: TypedDesugar.SpecializedSource -> S.Set String -> Legacy.D Desugared
-desugarSpecialized=desugarSpecializedWith Callback.PreserveCallbacks
-desugarSpecializedWith :: Callback.CallbackMode -> TypedDesugar.SpecializedSource -> S.Set String -> Legacy.D Desugared
-desugarSpecializedWith mode source names=bridge mode (\constructors->TypedDesugar.selectSpecialized constructors source names)
-lowerSpecialized :: TypedDesugar.SpecializedSource -> S.Set String -> Legacy.D Prog
-lowerSpecialized=lowerSpecializedWith Callback.PreserveCallbacks
-lowerSpecializedWith :: Callback.CallbackMode -> TypedDesugar.SpecializedSource -> S.Set String -> Legacy.D Prog
-lowerSpecializedWith mode source names=desugaredCore <$> desugarSpecializedWith mode source names
-
-compileTopChecked :: TypedDesugar.CheckedPlans -> [STop] -> Legacy.D Desugared
-compileTopChecked plans tops=bridge Callback.PreserveCallbacks (\constructors->TypedDesugar.selectClauses constructors plans tops)
-lowerToUntyped :: TypedDesugar.CheckedPlans -> [STop] -> Legacy.D Prog
-lowerToUntyped plans tops=desugaredCore <$> compileTopChecked plans tops

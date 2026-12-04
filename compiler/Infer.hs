@@ -374,7 +374,10 @@ inferERaw ctx e0 = case e0 of
         let cRec = localCtx cRec0
         pvs <- mapM (const freshT) ps
         let env' = M.fromList (zip ps (map mono pvs))
-        rhsCtx <- extendScoped Evidence.ClauseParameter env' cRec
+        -- A value binding is not in scope in its own right side: `e = e + 1`
+        -- names the previous `e`. Only a function binding is recursive.
+        let value = null ps && not (isLamE (unmarked rhs))
+        rhsCtx <- extendScoped Evidence.ClauseParameter env' (if value then c else cRec)
         (tb, rhs') <- inferE rhsCtx rhs
         let t = foldr TFn tb pvs
         unify ("local " ++ n) a t
@@ -411,6 +414,8 @@ inferERaw ctx e0 = case e0 of
         pure (SUnit rhs' : rest', fin', tfin)
       isLamE SLam {} = True
       isLamE _ = False
+      unmarked (SMark _ e) = unmarked e
+      unmarked e = e
   SCase scrut arms -> do
     (ts, scrut') <- inferE ctx scrut
     res <- freshT

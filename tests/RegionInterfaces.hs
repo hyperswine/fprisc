@@ -294,14 +294,6 @@ main=do
   check "physical arguments do not consume arrows belonging to the result"
     (maybe False (\c->Calling.callingArity c==1 && Calling.callingResult c==fn) call
       && maybe True (const False) (Calling.calling 3 (TFn int fn)))
-  let layoutNative=native "layout" "make n = ignored = ignored; fn value -> Vec.push value (Vec.new Unit)." (S.singleton "make")
-      layoutInput=right (R.prepare layoutNative)
-  check "declaration-only layout arguments cannot consume a returned function's arrow"
-    (case M.lookup "make" (R.programInterfaces layoutInput) of
-      Just f->interfaceProvenance f==SourceDeclaration "make" && interfaceArity f==2
-        && (case interfaceArguments f of TLayout _:_->True;_->False)
-        && (case interfaceResult f of TFn _ _->True;_->False)
-      _->False)
   let body="counter n = loop = (fn k -> _ = str k; if k == 0 then 0 else loop (k - 1)); loop n."
       compiled=native "physical" body (S.singleton "counter")
       input=right (R.prepare compiled)
@@ -521,45 +513,20 @@ main=do
       changedLayoutInput=right (R.prepare (right (Native.compileSelection PreserveCallbacks changedLayouts physicalSelection)))
   check "a region context cannot borrow a different physical layout authority"
     (failed (R.place (R.Options True True True Nothing False) (R.context M.empty input) changedLayoutInput))
-  let collisionName="$loop.in."++fst (head private)
-      collisionSelection=right (selectClauses (M.keysSet (constructorLayouts physicalLayouts)) physicalPlans
-        (physicalTops++[TBind collisionName [] [] (SInt 7)]))
-      collisionInput=right (R.prepare (right (Native.compileSelection PreserveCallbacks physicalLayouts collisionSelection)))
-  check "generated region names cannot silently overwrite an input definition"
-    (case R.place (R.Options True False True Nothing False) (R.context M.empty collisionInput) collisionInput of
-      Left reason->"generated helper collides" `isInfixOf` reason
-      Right _->False)
   let names=["p"++show i | i<-[0..62]]
       wide="wide "++unwords names++" = _ = str p0; if p0 == 0 then 0 else wide (p0 - 1) "++unwords (tail names)++"."
       wideResult=place (right (R.prepare (native "wide" wide (S.singleton "wide"))))
   check "loop control cells never exceed the physical argument convention"
     (M.null (R.resultGenerated wideResult) && any (isInfixOf "loop control cells exceed") (R.resultNotes wideResult))
-  -- A strict recursive value is intentionally deferred by semantic lowering.
-  -- Its checked declaration is not evidence that the legacy body is typed.
-  let scopeSource="entry : Int -> Int -> Int. other : Int -> Int -> Int. entry n = ignored = ignored; fn x -> x + n. other n = ignored = ignored; fn x -> x - n."
+  let scopeSource="entry : Int -> Int -> Int. other : Int -> Int -> Int. entry n = fn x -> x + n. other n = fn x -> x - n."
       a=right (R.prepare (native "scope" scopeSource (S.singleton "entry")))
       b=right (R.prepare (native "scope" scopeSource (S.singleton "other")))
-      scopeResult=right (R.place (R.Options True True True Nothing False) (R.context M.empty a) b)
-      scopeProjection=maybe M.empty R.analysisProgram (R.resultAnalysis scopeResult)
-  check "deferred source bodies retain only their exact checked declaration"
-    (case M.lookup "entry" (R.programInterfaces a) of
-      Just f->interfaceProvenance f==SourceDeclaration "entry" && interfaceArity f==1
-        && maybe True (const False) (interfaceParameters f) && interfaceResult f==fn
-      _->False)
-  check "independent compatibility counters remain distinct in cost/effect analysis"
-    (length (filter (isSuffixOf "lifted_1") (M.keys scopeProjection))==2)
   let (plans,tops)=prepareSource "borrow" "entry n = n + 1."
       layouts=Layouts (collectCons "unit" tops) (collectShapes tops) M.empty
-      changed=right (selectClauses (M.keysSet (constructorLayouts layouts)) plans
-        (parseSource "entry n = _ = str n; if n == 0 then (fn x -> x) else entry (n - 1)."))
-      changedNative=right (Native.compileSelection PreserveCallbacks layouts changed)
-      changedInput=right (R.prepare changedNative)
-      original=right (R.prepare (native "borrow" "entry n = n + 1." (S.singleton "entry")))
-      changedResult=right (R.place (R.Options True False True Nothing False) (R.context M.empty original) changedInput)
-  check "changed compatibility clauses cannot borrow their old interface from a context"
-    (M.null (Native.nativeDeclarations changedNative) && "entry" `M.notMember` R.programInterfaces changedInput
-      && M.null (R.resultGenerated changedResult)
-      && any (isInfixOf "no checked physical interface") (R.resultNotes changedResult))
+      changed=selectClauses (M.keysSet (constructorLayouts layouts)) plans
+        (parseSource "entry n = _ = str n; if n == 0 then (fn x -> x) else entry (n - 1).")
+  check "changed clauses cannot borrow their old interface: selection refuses them"
+    (either (isInfixOf "entry has no typed plan") (const False) changed)
   let scoped=qualifyPrivate "$scope." (S.singleton "entry") (M.fromList
         [("entry",([],CLet "lifted_1" (CVar "lifted_1") (CVar "lifted_1"))),
          ("lifted_1",(["x"],CVar "x"))])
@@ -568,7 +535,7 @@ main=do
   let batch=right (R.placePrograms (R.Options True True True Nothing False) M.empty (M.fromList [("left",a),("right",b)]))
       views=[view | result<-M.elems batch,Just view<-[R.resultAnalysis result]]
   check "post-linked artifacts share the complete scoped cost snapshot"
-    (length views==2 && all (\view->length (filter (isSuffixOf "lifted_1") (M.keys (R.analysisProgram view)))==2) views
+    (length views==2 && all (\view->length (filter (isInfixOf "typed_lifted") (M.keys (R.analysisProgram view)))==2) views
       && all (\view->R.analysisProgram view==R.analysisProgram (head views)
         && R.analysisCosts view==R.analysisCosts (head views)) views)
   check "shared equations equal an independent solve over the exact snapshot"

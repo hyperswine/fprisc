@@ -1,13 +1,17 @@
 -- Runtime layout vocabulary shared by native lowering and compatibility APIs.
-module Compiler.DataLayout (Layouts(..),tupWideBase,wideTup,smallTupleLayouts,storedListTid,storedListVariant,i64Store,i64Load,i64StoreAt,i64Fields) where
-import Data.Char (isDigit)
+module Compiler.DataLayout (Layouts(..),tupWideBase,wideTup,smallTupleLayouts,storedListTid,storedListVariant,i64Store,i64Load,i64StoreAt,i64Fields,fnv32,tidFor,collectI64Fields) where
+import Data.Bits (xor)
+import Data.Char (isDigit,ord)
+import Data.List (foldl')
+import Data.Word (Word32)
+import Frontend.Syntax (STop(..),Ty(..))
 import Core.Syntax (Core(..))
 import qualified Data.Map.Strict as M
 
 data Layouts=Layouts
   { constructorLayouts :: M.Map String (Int,Int,Int), shapeLayouts :: M.Map [String] Int,
     -- C6 stage 3c: the fields of each constructor declared I64, stored as the
-    -- integer's raw bits (Frontend.Desugar.collectI64Fields); empty where the
+    -- integer's raw bits (collectI64Fields); empty where the
     -- image publishes no raw-field masks, so every I64 field stays a box
     i64FieldLayouts :: M.Map String [Int] }
 tupWideBase :: Int
@@ -47,3 +51,23 @@ i64StoreAt is xs=[if i `elem` is then i64Store x else x | (i,x)<-zip [0..] xs]
 -- a constructor's fields declared I64 and stored raw, from the layouts
 i64Fields :: Layouts -> String -> [Int]
 i64Fields layouts c=M.findWithDefault [] c (i64FieldLayouts layouts)
+
+-- Content-addressed type ids (the id ranges are listed in Frontend.Desugar).
+fnv32 :: String -> Int
+fnv32 = fromIntegral . foldl' step (0x811c9dc5 :: Word32)
+  where step acc c = (acc `xor` fromIntegral (ord c)) * 0x01000193
+
+tidFor :: String -> String -> Int
+tidFor h n = 0x20000000 + fnv32 (h ++ "." ++ n) `mod` 0x5F000000
+
+
+-- C6 stage 3c: each constructor's fields declared I64 (the first 64), the
+-- ones collectRawFields marks raw when I64 fields are unboxed. Erasure and
+-- desugaring store such a field through I64.toField and bind it through
+-- I64.ofField. Only the declared type counts (Decision 3): a type variable
+-- instantiated at I64 stays a box.
+collectI64Fields :: [STop] -> M.Map String [Int]
+collectI64Fields tops = M.fromList
+  [ (c, is) | TType _ _ _ cs <- tops, (c, tys) <- cs
+  , let is = [ i | (i, TCon "I64" []) <- zip [0 :: Int ..] tys, i < 64 ], not (null is) ]
+

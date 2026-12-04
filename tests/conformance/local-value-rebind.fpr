@@ -1,0 +1,15 @@
+# clause: v1.0 semantics (local bindings; decided 5 Dec 2026). A local value
+# binding is not in scope in its own right side: `e = e + 1` names the previous
+# `e`. Only a function binding (parameters, or a lambda) is recursive.
+count : Int -> Int .
+count n =
+  go = fn k -> if k <= 0 then 0 else 1 + go (k - 1);
+  go n.
+main =
+  e = 1;
+  e = e + 1;
+  e = e * 10;
+  s = "a";
+  s = "{s}b";
+  step = (fn k -> if k <= 0 then e else step (k - 1));
+  print "{e} {s} {count 3} {step 2}".

@@ -5,7 +5,7 @@ import Data.Maybe (fromMaybe, isJust)
 import System.IO (hPutStrLn, stderr)
 import Core.Typed.Callback (CallbackMode (..))
 import qualified Compiler.Native.Core as NativeCore
-import Compiler.DataLayout (Layouts (..))
+import Compiler.DataLayout (Layouts (..), collectI64Fields, tidFor)
 import qualified Compiler.Native.Regions as Regions
 import qualified Codegen as Backend (tgtW)
 import Control.Monad (forM, forM_, unless, when)

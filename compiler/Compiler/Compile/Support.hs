@@ -58,7 +58,7 @@ import qualified Compiler.Native.Linked as Linked
 import qualified Compiler.Native.Imports as NativeImports
 import Compiler.DataLayout (Layouts(..), i64StoreAt)
 import Mono (specializeCompatibilityWithProducts, qualifyAux)
-import Inline (inlineSmall, inlineCompatibilityWithImports, vecPeekCompatibility)
+import Inline (inlineSmall)
 import qualified Compiler.Native.Regions as Regions
 import qualified Compiler.Native.Regions.Typed as TypedRegions
 import qualified Compiler.Native.TypedLowering as TypedLowering

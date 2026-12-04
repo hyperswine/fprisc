@@ -25,11 +25,11 @@ check :: String -> Bool -> IO ()
 check message ok=unless ok (error message)
 main :: IO ()
 main=do
-  let remark=Remark.Remark "owner" Remark.RecursiveGroup (Remark.CompatibilityLowering "quote\"\n\\🙂")
+  let remark=Remark.Remark "owner" Remark.RecursiveGroup (Remark.TypeSpecializationFallback "quote\"\n\\🙂")
       projected=Remark.toDiagnostic remark
       encoded=Remark.renderJSON M.empty M.empty remark
   check "remarks are advisory structured diagnostics"
-    (D.diagnosticSeverity projected==D.Note && D.diagnosticCode projected==D.OptimizationRemark D.PathRemark)
+    (D.diagnosticSeverity projected==D.Note && D.diagnosticCode projected==D.OptimizationRemark D.TypeSpecRemark)
   check "unknown remark locations stay unknown and JSON escapes controls"
     ("\"file\":null" `isInfixOf` encoded && "quote\\\"\\u000a\\\\🙂" `isInfixOf` encoded)
   check "remark visibility is independent of codegen"

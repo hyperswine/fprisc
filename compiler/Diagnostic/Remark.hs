@@ -28,7 +28,6 @@ data EffectCause=UnknownFunction | Primitive | Partial | UnknownCall
   | FunctionValue | Recursive | Failure | Unsupported deriving (Eq,Ord,Show)
 data Reason=InlineAttempt String D.InlineReason | CallbackAttempt String D.CallbackReason
   | TypeSpecializationFallback String | TypeSpecializationInstance String
-  | CompatibilityLowering String
   | CallbackEffect String EffectCause String | CaptureEffect | CaptureBudget
   | LoopRegionPlaced | ReceiveRegionPlaced | ReceiveTrampolinePlaced
   deriving (Eq,Ord,Show)
@@ -38,16 +37,14 @@ kind r=case reason r of
   InlineAttempt {}->InlineRemark;CallbackAttempt {}->CallbackRemark
   TypeSpecializationInstance {}->TypeSpecRemark
   TypeSpecializationFallback {}->TypeSpecRemark
-  CompatibilityLowering _->PathRemark
   CallbackEffect {}->FusionRemark;CaptureEffect->FusionRemark;CaptureBudget->FusionRemark
   _->RegionRemark
-kindName PathRemark="path"
 kindName FusionRemark="not-fused"
 kindName RegionRemark="region"
 kindName InlineRemark="inline"
 kindName CallbackRemark="generic-call"
 kindName TypeSpecRemark="type-spec"
-pass r=case kind r of PathRemark->"typed-lowering";FusionRemark->"typed-fusion";RegionRemark->"regions";InlineRemark->"typed-inline-attempt";CallbackRemark->"typed-callback-attempt";TypeSpecRemark->"typed-monomorphization"
+pass r=case kind r of FusionRemark->"typed-fusion";RegionRemark->"regions";InlineRemark->"typed-inline-attempt";CallbackRemark->"typed-callback-attempt";TypeSpecRemark->"typed-monomorphization"
 applied r=case reason r of
   InlineAttempt _ D.Inlined->True
   CallbackAttempt _ D.Specialized->True
@@ -62,7 +59,6 @@ message r=case reason r of
   CallbackAttempt target why->"callback specialization attempt for `"++target++"`: "++callbackMessage why
   TypeSpecializationInstance name->"checked private instance "++name
   TypeSpecializationFallback detail->detail
-  CompatibilityLowering detail->"compatibility lowering: "++detail
   CallbackEffect callback _ detail->"callback `"++callback++"` prevents fusion: "++detail
   CaptureEffect->"passes not fused: capture evaluation can have effects or fail"
   CaptureBudget->"passes not fused: combined capture budget exceeded"
@@ -98,7 +94,6 @@ reasonJSON r=object $ ("tag",string tag):fields
       CallbackAttempt target why->let (tag,fields)=callbackReason why in (tag,("callee",string target):fields)
       TypeSpecializationInstance name->("TypeSpecializationInstance",[("instance",string name)])
       TypeSpecializationFallback detail->("TypeSpecializationFallback",[("detail",string detail)])
-      CompatibilityLowering detail->("CompatibilityLowering",[("detail",string detail)])
       CallbackEffect name cause detail->("CallbackEffect",[("callback",string name),
         ("cause",object [("tag",string (show cause)),("detail",string detail)])])
       CaptureEffect->("CaptureEffect",[]);CaptureBudget->("CaptureBudget",[])

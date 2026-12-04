@@ -9,6 +9,7 @@ import Control.Monad ( when, foldM, unless )
 import Control.Monad.State.Strict
     ( gets, modify, MonadState(put, get), State )
 import qualified Compiler.DataLayout as DataLayout
+import Compiler.DataLayout (fnv32, tidFor)
 import Frontend.Traverse (sourceGroups)
 import Core.Syntax ( Prog, Core(..), Name, assumptionText, freeVars )
 import Data.Bits ( Bits(xor) )
@@ -71,13 +72,6 @@ builtinCons =
 --   record shapes : 0x00010000 + fnv32(fields)  mod 0x0FF00000
 --   unit types    : 0x20000000 + fnv32(hash.T)  mod 0x5F000000
 -- Main checks the merged maps for collisions and aborts loudly.
-fnv32 :: String -> Int
-fnv32 = fromIntegral . foldl' step (0x811c9dc5 :: Word32)
-  where step acc c = (acc `xor` fromIntegral (ord c)) * 0x01000193
-
-tidFor :: String -> Name -> Int
-tidFor h n = 0x20000000 + fnv32 (h ++ "." ++ n) `mod` 0x5F000000
-
 collectCons :: String -> [STop] -> M.Map Name (Int, Int, Int)
 collectCons unitHash tops = M.union builtinCons (M.fromList user)
   where
@@ -105,16 +99,6 @@ collectRawFields i64 unitHash tops = M.fromList
   where
     rawNames = ["F64", "F32"] ++ ["I64" | i64]
     mask names tys = sum [ 2 ^ i | (i, TCon t []) <- zip [0 :: Int ..] tys, t `elem` names, i < 64 ]
-
--- C6 stage 3c: each constructor's fields declared I64 (the first 64), the
--- ones collectRawFields marks raw when I64 fields are unboxed. Erasure and
--- desugaring store such a field through I64.toField and bind it through
--- I64.ofField. Only the declared type counts (Decision 3): a type variable
--- instantiated at I64 stays a box.
-collectI64Fields :: [STop] -> M.Map Name [Int]
-collectI64Fields tops = M.fromList
-  [ (c, is) | TType _ _ _ cs <- tops, (c, tys) <- cs
-  , let is = [ i | (i, TCon "I64" []) <- zip [0 :: Int ..] tys, i < 64 ], not (null is) ]
 
 collectShapes :: [STop] -> M.Map [Name] Int
 collectShapes tops = M.fromList [(fs, shapeIdFor fs) | fs <- allShapes]

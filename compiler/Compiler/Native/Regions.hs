@@ -42,8 +42,8 @@ prepare native=do
   let closed=Native.nativeClosed native
       source=closedInput closed
       p=eraseLayoutCasts (Native.nativeProgram native)
-      interfaces=closedInterfaces closed `M.union` M.mapWithKey declaredInterface (Native.nativeDeclarations native)
-      shared=M.keysSet interfaces<>M.keysSet (Native.nativeCompatibility native)
+      interfaces=closedInterfaces closed
+      shared=M.keysSet interfaces
   model<-Region.valueModel (programTypes source)
   mapM_ (\(name,f)->case M.lookup name p of
     Just (ps,_) | length ps==interfaceArity f->case interfaceParameters f of

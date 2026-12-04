@@ -48,7 +48,6 @@ prepareFor uniform native=do
   where
     expressionTypes e=Core.exprType e:getConst (mapChildrenM (Const . expressionTypes) e)
     interfaces=M.mapWithKey checked (Native.nativeDefinitions native)
-      `M.union` M.map declaration (Native.nativeDeclarations native)
     checked name definition=
       let fn=Native.checkedFunction definition
           ps=map Core.binderType (Core.functionParameters fn)

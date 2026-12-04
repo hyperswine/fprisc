@@ -11,7 +11,6 @@ import Core.Typed.Erase
 import Core.Identity
 import qualified Core.VectorRead as Read
 import Core.Syntax (Core(..))
-import Inline (vecPeekCompatibility)
 import Type.Syntax
 import Ownership.TypeShape (linShapeT)
 import qualified Codegen.Lower as Lower
@@ -53,11 +52,6 @@ checkVectorReads compile=do
       && Native.nativeJoins before==Native.nativeJoins after
       && identities before==identities after)
   check "planning is idempotent" (Native.nativeProgram (right (Native.planNativeVectorReads S.empty after))==Native.nativeProgram after)
-  let protected=M.keysSet (Native.nativeDefinitions after)
-      raw=M.fromList [("checked",(["v"],CLet "p" (CApp (CVar "Vec.len") (CVar "v"))
-        (CIf (CTagEq 4 0 (CVar "p")) (CProj 0 (CVar "p")) (CErr "bad"))))]
-  check "erased compatibility pass cannot mutate checked owners"
-    (vecPeekCompatibility (S.insert "checked" protected) raw==raw)
   -- A deliberately colliding display spelling tests physical handle reuse
   -- independently of the closure converter's usual alpha-renaming.
   let context=T.TypeContext ["Vector"] M.empty
