@@ -2100,5 +2100,45 @@ main = do
   expect ("--redo runs it again and the first is still not repeated: " ++ outJ5 ++ errJ5 ++ logJ5)
     (ecJ5 == ExitSuccess && lines logJ5 == ["first", "second", "second"] && "pushed" `isInfixOf` outJ5)
 
+  -- regression: --dry-run does not clobber an existing stage journal
+  resetUndo
+  let dryResSrc = unlines
+        [ "> stage \"one\" { _ = writePath " ++ show (uFile "d1.txt") ++ " \"ok\"; Unit }."
+        , "> stage \"two\" { if exists " ++ show (uFile "d2go") ++ " then writePath " ++ show (uFile "d2.txt") ++ " \"ok\" else error \"wait\" }."
+        ]
+  (ecJ6a, _, _) <- undoRun "dryres.sol" dryResSrc [] stEnv
+  expect "stage 2 fails before dry-run" (ecJ6a /= ExitSuccess)
+  writeFile (uFile "d2go") ""
+  (ecJ6b, outJ6b, errJ6b) <- undoRun "dryres.sol" dryResSrc ["--dry-run"] stEnv
+  expect ("--dry-run succeeds without touching journal: " ++ outJ6b ++ errJ6b) (ecJ6b == ExitSuccess)
+  (ecJ6c, outJ6c, errJ6c) <- undoRun "dryres.sol" dryResSrc ["--resume"] stEnv
+  expect ("--resume still skips stage 1 after an intervening --dry-run: " ++ outJ6c ++ errJ6c)
+    (ecJ6c == ExitSuccess && "skipping completed stage \"one\"" `isInfixOf` errJ6c)
+
+  -- regression: Proc.streamNow non-zero exit is treated as failed and retried on --resume
+  resetUndo
+  let streamSrc = unlines
+        [ ">! stage \"stream\" {"
+        , "   r = Proc.streamNow " ++ spec ["/bin/sh", "-c", "echo s >> " ++ stLog ++ "; test -f " ++ uFile "sgo"] ++ ";"
+        , "   case r of Ok 0 -> print \"stream-ok\" | _ -> error \"stream-fail\""
+        , "  }."
+        ]
+  (ecJ7a, _, _) <- undoRun "stream.sol" streamSrc [] stEnv
+  expect "stream stage fails on first run" (ecJ7a /= ExitSuccess)
+  writeFile (uFile "sgo") ""
+  (ecJ7b, outJ7b, errJ7b) <- undoRun "stream.sol" streamSrc ["--resume"] stEnv
+  logJ7 <- readFile stLog
+  expect ("--resume retries failed Proc.streamNow: " ++ outJ7b ++ errJ7b ++ logJ7)
+    (ecJ7b == ExitSuccess && lines logJ7 == ["s", "s"] && "stream-ok" `isInfixOf` outJ7b && "runs again, because it failed" `isInfixOf` errJ7b)
+
+  -- regression: --redo before --dry-run is accepted in any flag order
+  (ecJ8, outJ8, errJ8) <- undoRun "flagorder.sol" "> print \"ok\".\n" ["--redo", "foo", "--dry-run"] stEnv
+  expect ("--redo KEY --dry-run flag ordering accepted: " ++ outJ8 ++ errJ8) (ecJ8 == ExitSuccess)
+
+  -- regression: Proc.runUndoable in a function guard is still refused without unsafe
+  (ecJ9, outJ9, errJ9) <- undoRun "guard_undoable.sol" ("g x | Ok _ <- " ++ undoable ++ " = x.\n> g 1.\n") ["--check"] []
+  expect ("Proc.runUndoable in a guard is refused outside unsafe code: " ++ outJ9 ++ errJ9)
+    (ecJ9 /= ExitSuccess && "uses Proc.runUndoable, whose inverse is asserted and not checked" `isInfixOf` (outJ9 ++ errJ9))
+
   removeDirectoryRecursive tmpDir
   putStrLn "EffectsCheck: all 49 test groups passed!"

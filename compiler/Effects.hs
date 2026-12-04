@@ -1405,7 +1405,12 @@ mutationErrors primClass tops = declErrs ++ handlerErrs ++ assertedErrs
           let bad = [r | r@(_, c) <- classesReached True primClass tops (SLam bound (shBody arm)), not (mayImplement want c)],
           not (null bad)
       ]
-    owners = [(fn, b) | TBind fn _ _ b <- tops] ++ [("<statement>", e) | TEval e <- tops]
+    guardExprs gs = [g | GBool g <- gs] ++ [g | GPat _ g <- gs]
+    owners =
+      [(fn, e) | TBind fn _ gs b <- tops, e <- b : guardExprs gs]
+        ++ [(n ++ "." ++ m, b) | TStruct n _ fs <- tops, (m, b) <- fs]
+        ++ [("<statement>", e) | TEval e <- tops]
+    ownersByName = M.toList (M.fromListWith (++) [(o, [e]) | (o, e) <- owners])
     -- An inverse the author asserts and nothing checks is a claim stronger
     -- than the code proves (amendment section 7, point 2): its use sits in a
     -- function marked `unsafe`, or in a file that starts `unsafe program.`
@@ -1415,8 +1420,8 @@ mutationErrors primClass tops = declErrs ++ handlerErrs ++ assertedErrs
           ("uses " ++ prim ++ ", whose inverse is asserted and not checked: " ++ fix))
         | not (S.member "$module" unsafeSigs),
           prim <- assertedInverse, primClass prim /= Nothing,
-          (owner, body) <- owners, not (S.member owner unsafeSigs),
-          prim `elem` [v | SVar v <- universe body],
+          (owner, exprs) <- ownersByName, not (S.member owner unsafeSigs),
+          any (\body -> prim `elem` [v | SVar v <- universe body]) exprs,
           let fix = if owner == "<statement>"
                 then "call it from a function marked `unsafe`, or start the file with `unsafe program.`"
                 else "mark '" ++ displayName owner ++ "' `unsafe` in its signature, or start the file with `unsafe program.`"

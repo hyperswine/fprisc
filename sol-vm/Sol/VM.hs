@@ -507,6 +507,12 @@ opJournalled env g args act
     failed v = case v of
       VData t c _ | Just (t, c) == con "Err" -> True
       VData _ _ [VData t c (VInt code : _)] | Just (t, c) == con "ProcessResult" -> code /= 0
+      VData _ _ [VData t c (VInt code : _)] | Just (t, c) == con "PipelineResult" -> code /= 0
+      VData t c [VInt code]
+        | Just (t, c) == con "Ok",
+          g `elem` ["Proc.streamNow", "Proc.inheritNow", "Proc.streamWith", "Proc.inheritWith"] ->
+            code /= 0
+      VInt code | opName == Just "shNow" -> code /= 0
       _ -> False
     -- an argument the key can be made from: plain data, or a capability
     keyText v = case v of

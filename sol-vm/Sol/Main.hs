@@ -135,6 +135,8 @@ editorArguments = go False []
     go enabled flags [] = (enabled,reverse flags,"<input>")
     go enabled flags ("--":file:rest) = (enabled,reverse flags ++ ("--":file:rest),file)
     go _ flags ("--editor-json":rest) = go True flags rest
+    go enabled flags ("--allow":g:rest) = go enabled (g:"--allow":flags) rest
+    go enabled flags ("--redo":k:rest) = go enabled (k:"--redo":flags) rest
     go enabled flags (arg:rest)
       | "--" `isPrefixOf` arg = go enabled (arg:flags) rest
       | otherwise = (enabled,reverse flags ++ (arg:rest),arg)
@@ -147,29 +149,21 @@ runFileWith report editor as0 = do
   -- what the run may reach: `--allow KIND=VALUE` (repeatable), else the
   -- project's [grants] for this script; `--sandbox` takes only the command
   -- line (docs/2026-12-03-COEFFECT-CAPABILITIES-AMENDMENT.md §5.2, §6.1)
-  -- `--dry-run`, among the flags before the script
-  let dryArg = \case
-        "--dry-run" : rest -> (True, rest)
-        "--allow" : g : rest -> let (d, kept) = dryArg rest in (d, "--allow" : g : kept)
-        flag : rest | "--" `isPrefixOf` flag, flag /= "--" -> let (d, kept) = dryArg rest in (d, flag : kept)
-        rest -> (False, rest)
-      (dryRun, as0') = dryArg as0
+  -- `--dry-run`, `--redo KEY` (repeatable), `--allow KIND=VALUE` (repeatable),
+  -- and `--sandbox`, in any order before the script
+  let scanPreArgs dry redos grants sb = \case
+        "--dry-run" : rest -> scanPreArgs True redos grants sb rest
+        "--redo" : k : rest -> scanPreArgs dry (k : redos) grants sb rest
+        flag : rest | Just k <- stripPrefix "--redo=" flag -> scanPreArgs dry (k : redos) grants sb rest
+        "--allow" : g : rest -> scanPreArgs dry redos (g : grants) sb rest
+        flag : rest | Just g <- stripPrefix "--allow=" flag -> scanPreArgs dry redos (g : grants) sb rest
+        "--sandbox" : rest -> scanPreArgs dry redos grants True rest
+        flag : rest | "--" `isPrefixOf` flag, flag /= "--" ->
+          let (d, ks, gs, s, kept) = scanPreArgs dry redos grants sb rest
+           in (d, ks, gs, s, flag : kept)
+        rest -> (dry, reverse redos, reverse grants, sb, rest)
+      (dryRun, redoKeys, allowed, sandbox, as') = scanPreArgs False [] [] False as0
   writeIORef VM.dryRunMode dryRun
-  -- `--redo KEY` (repeatable): with --resume, run again an operation the
-  -- earlier run started and did not finish
-  let redoArg = \case
-        "--redo" : k : rest -> let (ks, kept) = redoArg rest in (k : ks, kept)
-        "--allow" : g : rest -> let (ks, kept) = redoArg rest in (ks, "--allow" : g : kept)
-        flag : rest | "--" `isPrefixOf` flag, flag /= "--" -> let (ks, kept) = redoArg rest in (ks, flag : kept)
-        rest -> ([], rest)
-      (redoKeys, as0'') = redoArg as0'
-  let grantArgs acc sandbox = \case
-        "--allow" : g : rest -> grantArgs (g : acc) sandbox rest
-        flag : rest | Just g <- stripPrefix "--allow=" flag -> grantArgs (g : acc) sandbox rest
-        "--sandbox" : rest -> grantArgs acc True rest
-        flag : rest | "--" `isPrefixOf` flag, flag /= "--" -> let (gs, sb, kept) = grantArgs acc sandbox rest in (gs, sb, flag : kept)
-        rest -> (reverse acc, sandbox, rest)
-      (allowed, sandbox, as') = grantArgs [] False as0''
   (mode, traceTarget, resumeMode, retryPolicy, path, scriptArgs) <- case parseRetryPolicy configured >>= \policy -> parseSolArgs ModeRun Nothing False policy as' of
     Right options -> pure options
     Left why -> diagnostic why >> exitFailure >> pure (ModeRun, Nothing, False, GuardedRetry, "", [])
@@ -267,7 +261,10 @@ runFileWith report editor as0 = do
   -- commit call); statements that already committed stay committed, and
   -- later statements do not run (docs/2026-11-26-SOL-PROGRESSIVE-COMMITS.md).
   unless dumpAsm $ do
-    (shouldSkip, onCommitted, onAllDone) <- prepareStageJournal path srcText stageLabels boundStages resumeMode redoKeys
+    (shouldSkip, onCommitted, onAllDone) <-
+      if dryRun
+        then pure (const (pure False), const (pure ()), pure ())
+        else prepareStageJournal path srcText stageLabels boundStages resumeMode redoKeys
     r <- try (phase "execute" $ endLinksOnAbort $ runTxLoopWithHooks shouldSkip onCommitted retryPolicy (takeDirectory path) scriptArgs dataFile journalFile consTV shapeNames bprog prog jc cons runList rt 0) :: IO (Either IOException ())
     case r of
       -- a dry run finished no stage; what `Plan.record` noted is the plan
@@ -459,7 +456,7 @@ parseSolArgs mode tr res policy (path:rest)
 parseSolArgs _ _ _ _ _ = Left solUsage
 
 solUsage :: String
-solUsage = "usage: sol [--asm] [--requirements] [--effects] [--plan] [--check] [--trace[=FILE]] [--resume] [--dry-run] [--allow KIND=VALUE]... [--sandbox] [--retry-policy=guarded|legacy] <script.sol> [args] | -e <expr> [args] | --repl [args]"
+solUsage = "usage: sol [--asm] [--requirements] [--effects] [--plan] [--check] [--trace[=FILE]] [--resume] [--redo KEY]... [--dry-run] [--allow KIND=VALUE]... [--sandbox] [--retry-policy=guarded|legacy] <script.sol> [args] | -e <expr> [args] | --repl [args]"
 
 solHelp :: String
 solHelp = unlines
@@ -472,6 +469,7 @@ solHelp = unlines
   , "--trace[=FILE]: record runtime stage, managed provider, perform/forward, and handler exit events (redacting secrets)."
   , "--dry-run: run each `>` statement and commit nothing; list what would land and what was deferred. Stops at the first `>!` statement."
   , "--resume: resume an incomplete multi-stage workflow from its last committed stage checkpoint."
+  , "--redo KEY: with --resume, run again an operation that started in the earlier run and did not finish."
   , "Script arguments follow the script, without shell interpretation."
   , "-e / --eval <expr>: evaluate a Sol expression or snippet in one transaction."
   , "--repl: interactive session; one command, one transaction (Ctrl-D exits)."

@@ -355,7 +355,18 @@ callGraphOf tops = CallGraph bindNames clausesOf callsOf sccs localRecOf mention
           gExprs = [e | gd <- g, e <- case gd of GBool e' -> [e']; GPat _ e' -> [e']]
        in topRefs2 gbound b ++ concatMap (topRefs2 bound) gExprs
     callsOf n = nub (concatMap refs (clausesOf n))
-    mentionsOf n = nub (concat [coll (S.fromList (concatMap patVars ps)) b | (ps, _, b) <- clausesOf n])
+    mentionsOf n =
+      nub
+        ( concat
+            [ coll gbound b ++ concatMap (coll bound) gExprs
+              | (ps, g, b) <- clausesOf n,
+                let bound = S.fromList (concatMap patVars ps),
+                let gPatVars (GPat p _) = patVars p
+                    gPatVars (GBool _) = [],
+                let gbound = S.union bound (S.fromList (concatMap gPatVars g)),
+                let gExprs = [e | gd <- g, e <- case gd of GBool e' -> [e']; GPat _ e' -> [e']]
+            ]
+        )
     -- free applied top-level names (same recipe as Infer's SCC pass)
     topRefs2 bound e = [n | n <- coll bound e, S.member n topSet]
     localRecOf n = nub (concat [localRec (ps, g, b) | (ps, g, b) <- clausesOf n])
