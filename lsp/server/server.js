@@ -265,6 +265,25 @@ function loadModule(fromUri, usePath) {
   } catch (e) { return null; }
 }
 
+// A dotted name declared by signature alone (`Sys.pidOf : Int -> Int .`) is a
+// global: every module that imports the declaring one, at any depth, may use
+// it. Names of that shape from the imports of `doc`, plus the foreign file's.
+function globalDeclarations(doc) {
+  const names = new Set(foreignDeclarations(doc.uri));
+  const seen = new Set([doc.uri]);
+  const queue = [doc];
+  while (queue.length && seen.size < 512) {
+    const at = queue.shift();
+    for (const d of at.decls) {
+      if (at !== doc && d.name.includes('.')) names.add(d.name);
+      if (!d.usePath) continue;
+      const target = loadModule(at.uri, d.usePath);
+      if (target && target.uri && !seen.has(target.uri)) { seen.add(target.uri); queue.push(target); }
+    }
+  }
+  return names;
+}
+
 // Foreign declarations (sndMusic, glInit, sndPlay, ...) live in the project's
 // FPR_FOREIGN file: the compiler is given it, no `use` names it, and a name
 // declared there is not unresolved.  Cached by the file's mtime.
@@ -342,9 +361,13 @@ function effectOperations(clean, from, to) {
   return ops;
 }
 
+const LONG_LINE = 20000;
 function analyze(uri, text) {
   const lines = text.split(/\r?\n/);
   const { clean, code, inString } = scanLines(lines);
+  // A line of megabytes (generated data, a fuzz case) would cost the pattern
+  // scans below quadratic time. Its names are left to the compiler.
+  for (let i = 0; i < lines.length; i++) if (lines[i].length > LONG_LINE) clean[i] = code[i] = '';
 
   // top-level starts: identifier at col 0, or a `>` transaction opener --
   // never a line that begins inside a string, so a giant multi-line string
@@ -987,8 +1010,8 @@ function unresolvedDiagnostics(doc) {
   const masked = doc.code.map(l => l.replace(/@[^\s;,)\]}]*/g, x => ' '.repeat(x.length)));
   const scopes = scopesOf(doc);
   const types = new Set(['Int', 'List', 'String', 'Bool', 'Unit', 'F32', 'F64', 'I32', 'I64', 'Word', 'Addr', 'Vector', 'SString', 'Result', 'True', 'False', 'Nil', 'Cons', 'Ok', 'Err']);
-  const namespaces = new Set([...Object.keys(BUILTINS).filter(n => builtinFor(doc.uri, n) && n.includes('.')), ...doc.decls.map(d => d.name).filter(n => n.includes('.'))].map(n => n.split('.')[0]));
-  const foreignNames = foreignDeclarations(doc.uri);
+  const foreignNames = globalDeclarations(doc);
+  const namespaces = new Set([...Object.keys(BUILTINS).filter(n => builtinFor(doc.uri, n) && n.includes('.')), ...doc.decls.map(d => d.name).filter(n => n.includes('.')), ...[...foreignNames].filter(n => n.includes('.'))].map(n => n.split('.')[0]));
   const diagnostics = [];
   for (const d of doc.decls) {
     if (!d.clauses) continue;
@@ -1157,7 +1180,9 @@ function flushPublish() {
 function publishNow(uri, doc) {
   const diags = moduleSettings.unresolvedNames === false ? [] : unresolvedDiagnostics(doc);
   if (moduleSettings.unsafeCalls === true) diags.push(...unsafeCalls(doc, { locallyBound, resolveName, builtinFor }));
-  const qre = /([A-Za-z_][\w']*)\.([a-z_][\w']*)/g;
+  const globals = moduleSettings.unresolvedNames !== false ? globalDeclarations(doc) : new Set();
+  // `Elf.Host.tool` is an operation of the module's effect, not `Host.tool`
+  const qre = /(?<![\w'.])([A-Za-z_][\w']*)\.([a-z_][\w']*)/g;
   for (let li = 0; moduleSettings.unresolvedNames !== false && li < doc.code.length; li++) {
     let m;
     qre.lastIndex = 0;
@@ -1167,7 +1192,7 @@ function publishNow(uri, doc) {
       if (!alias) {
         const namespace = Object.keys(BUILTINS).some(n => n.startsWith(qual + '.') && builtinFor(uri, n));
         if (namespace && !resolveName(doc, qual, 3) && !builtinFor(uri, qual + '.' + member) && !doc.decls.some(d => d.name === qual + '.' + member)
-            && !foreignDeclarations(uri).has(qual + '.' + member)) {
+            && !globals.has(qual + '.' + member)) {
           const col = m.index + qual.length + 1;
           diags.push({ range: { start: { line: li, character: col }, end: { line: li, character: col + member.length } }, severity: 3, source: 'fpr', code: 'unresolved-name', message: `Cannot resolve '${qual}.${member}' (best-effort source scan).` });
         }

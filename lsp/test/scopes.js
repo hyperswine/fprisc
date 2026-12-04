@@ -149,5 +149,25 @@ const textAt = (source, d) => source.split('\n')[d.range.start.line].slice(d.ran
   const hostedSource = 'stop u = Sys.shutdownBegin u.\nstart u = glInit 1 2.\nwrong u = Sys.shutdownNever u.\n';
   open(hosted, hostedSource);
   assert.deepEqual((await hints(hosted)).map(d => textAt(hostedSource, d)), ['shutdownNever'], 'foreign declarations resolve');
+  // a dotted name an imported module declares by signature alone is a global,
+  // through any depth of imports
+  fs.writeFileSync(path.join(temp, 'leaf.fpr'), 'Sys.pidOf : Int -> Int .\nPin.count : Unit -> Int .\nleaf n = Sys.pidOf n.\n');
+  fs.writeFileSync(path.join(temp, 'mid.fpr'), 'L = use "./leaf".\nmid n = L.leaf n.\n');
+  const top = path.join(temp, 'top.fpr');
+  const topSource = 'M = use "./mid".\nowner n = Sys.pidOf (M.mid n) + Pin.count Unit.\nwrong n = Sys.pidNever n.\n';
+  open(top, topSource);
+  assert.deepEqual((await hints(top)).map(d => textAt(topSource, d)), ['pidNever'], 'globals declared by imported modules resolve');
+  // a column-0 `else` continues its definition; a lambda binding may call
+  // itself; `profile` and `stage` may be ordinary names
+  const shapes = path.join(temp, 'layout.fpr');
+  open(shapes, 'ping me p k = if k == 0 then\n  me\nelse\n  t = k - 1;\n  ping me p t.\nanonymous n = loop = (fn k -> if k == 0 then n else loop (k - 1)); loop 3.\n');
+  assert.deepEqual(await hints(shapes), [], 'parameters reach past a column-0 else; a lambda binding sees itself');
+  const words = path.join(temp, 'words.sol');
+  open(words, 'profile sdk abi = case sdk of\n  names ->\n    stage = [abi];\n    out = case names of [a, b] -> a | other -> abi;\n    (stage, out).\nonFixture k = handle Elf.Host.tool argv -> argv | Elf.Host.isFile p -> p in { k Unit }.\n');
+  assert.deepEqual((await hints(words)).map(d => d.message), ["Cannot resolve 'Elf' (best-effort source scan).", "Cannot resolve 'Elf' (best-effort source scan)."], 'profile and stage as names; a nested effect operation is not a builtin space');
+  // a megabyte line answers at once: its names are left to the compiler
+  const long = path.join(temp, 'long.fpr');
+  open(long, 'unsafe base.\nmain = print "' + 'x'.repeat(2000000) + '".\nnext n = n + 1.\n');
+  assert.deepEqual(await hints(long), [], 'a very long line does not stall the scan');
   console.log('scopes: local bindings, patterns, bounds and imported members PASS');
 })().catch(error => { console.error(error); process.exitCode = 1; }).finally(() => { clearTimeout(timer); srv.kill(); fs.rmSync(temp, { recursive: true, force: true }); });

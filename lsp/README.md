@@ -23,6 +23,15 @@ the server, the project's settings or the code.
   name (`Sys.shutdownBegin`) no longer raises an unresolved-name hint.
 - `Cmd.None`, a builtin type's constructor reached through the type's name,
   colours as a constructor and hovers as the type.
+- A dotted name that an imported module declares by signature alone
+  (`Sys.pidOf : Int -> Int .`) is a global: it resolves in every module that
+  imports the declaring one, at any depth.
+- The scope scan follows a definition past a column-0 `else`, lets a lambda
+  binding call itself (`loop = (fn k -> ... loop (k - 1))`), and accepts
+  `profile` and `stage` as ordinary names. A nested effect operation
+  (`Elf.Host.tool`) is not read as the builtin space `Host`.
+- A line longer than 20,000 characters is left out of the name scan. A 2 MB
+  line used to keep the server busy for minutes.
 - The optional unsafe-call hints (`fpr.unsafeCalls`) use the scope scanner:
   a local bound by a pattern shadows an unsafe global, and a string nested in
   an interpolation no longer hides or invents calls. `server/case-bindings.js`

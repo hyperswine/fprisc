@@ -140,7 +140,8 @@ function scanScopes(doc) {
         if (v === '|' && j > i) { bar = true; continue; }
         if (v === '->' || v === 'case' || v === 'if' || v === 'fn') return -1;
         if (bar && v === ',') continue;          // guard items
-        if (stops.has(v) || (effects && (v === 'in' || v === 'handle' || v === 'with' || v === 'stage' || v === 'perform'))) return -1;
+        // `stage = ProcessSpec ...;` binds a variable called stage
+        if (stops.has(v) || (effects && val(j + 1) !== '=' && (v === 'in' || v === 'handle' || v === 'with' || v === 'stage' || v === 'perform'))) return -1;
         if (!bar && (v === '<-' || v === '"')) return -1;
       }
       if (OPEN[v]) depth++;
@@ -190,7 +191,9 @@ function scanScopes(doc) {
       pending.push(bind(i, 'function', pos(i), null));
       for (let j = i + 1; j < bar; j++) inner.push(bind(j, 'parameter', pos(i), null));
     } else if (named) {
-      pending.push(bind(i, 'variable', null, null));
+      // `loop = (fn k -> ... loop (k - 1) ...);` may call itself
+      const lambda = val(eq + 1) === 'fn' || (val(eq + 1) === '(' && val(eq + 2) === 'fn');
+      pending.push(bind(i, 'variable', lambda ? pos(i) : null, null));
     } else {
       for (const j of binders(i, bar)) pending.push(bind(j, 'variable', null, null));
       for (let j = i; j < bar; j++) fields(T[j]);
@@ -455,7 +458,8 @@ function scanScopes(doc) {
     END = { line: last.line, col: last.col + last.v.length };
     const head = T[0].v;
     if (head === '>' || head === '>!') { block(1, false); return; }
-    if (/^(?:profile|deprecated)$/.test(head)) return;
+    // `profile sol.` is a directive; `profile sdk abi = ...` defines a function
+    if (/^(?:profile|deprecated)$/.test(head) && !T.some(t => t.v === '=' || t.v === ':')) return;
     if (head === 'unsafe' && /^(?:program|module|base|builtin|extbase|sol)$/.test(val(1) || '')) return;
     if ((head === 'effect' || head === 'coeffect') && UPPER.test(val(1) || '')) { typeExpr(2, false); return; }
     if (val(1) === ':') { signature(2); return; }
@@ -485,7 +489,10 @@ function scanScopes(doc) {
 
   const starts = [];
   for (let i = 0; i < code.length; i++)
-    if (!(doc.inString && doc.inString[i]) && /^[A-Za-z_>]/.test(doc.lines[i] || '')) starts.push(i);
+    // a line that opens with `else`, `then`, `of`, `in`, `and` or `or` continues
+    // the definition above it, at whatever column it stands
+    if (!(doc.inString && doc.inString[i]) && /^[A-Za-z_>]/.test(doc.lines[i] || '')
+        && !/^(?:else|then|of|in|and|or)\b/.test(doc.lines[i])) starts.push(i);
   starts.push(code.length);
   for (let s = 0; s + 1 < starts.length; s++) {
     try { unit(starts[s], starts[s + 1] - 1); } catch (e) { /* one unit's scan never costs the others */ }
