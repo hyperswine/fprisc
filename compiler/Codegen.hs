@@ -297,8 +297,8 @@ x64Tune nm
   | x64Frames nm = (nmTune nm) {tuneShrinkWrap = True}
   | otherwise = (nmTune nm) {tuneSplit = False}
 
-nativeSelect :: M.Map String (Fn, ([String], Core)) -> S.Set String -> Prog -> Target -> Bool -> NativeMode -> CheckedKinds -> ScalarSignatures -> M.Map String Int -> SymbolPolicy -> Prog -> Prog -> ([(String, SpecPlan)], M.Map String NativeFn, [(String, String)], [String], [Heap.Equation], Prog, M.Map String Fn, TypedUse)
-nativeSelect typed placed reference tgt spec nm vkinds sigs ext exps prog emitted =
+nativeSelect :: M.Map String (Fn, ([String], Core)) -> (S.Set String,S.Set String) -> Prog -> S.Set String -> Prog -> Target -> Bool -> NativeMode -> CheckedKinds -> ScalarSignatures -> M.Map String Int -> SymbolPolicy -> Prog -> Prog -> ([(String, SpecPlan)], M.Map String NativeFn, [(String, String)], [String], [Heap.Equation], Prog, M.Map String Fn, TypedUse)
+nativeSelect typed (early,late) input placed reference tgt spec nm vkinds sigs ext exps prog emitted =
   (\(a,b,c,d,e) -> (a,b,c,d,e,eligible,lowered0,typedUse)) $ case verifyProgramWidth (policyWidth (tgtPolicy tgt)) lowered0 >> verifyProgramWidth (policyWidth (tgtPolicy tgt)) lowered of
     Left err -> error ("typed-ir: " ++ err)
     Right () -> case nmBackend nm of
@@ -374,18 +374,18 @@ nativeSelect typed placed reference tgt spec nm vkinds sigs ext exps prog emitte
     -- ways and makes a difference a compiler error: the assertion the
     -- typed-lowering check and the unit tests run.
     lowerErased defs = lowerProgram (tgtPolicy tgt) sigs lookupProg defs ext (M.union kernelPrims (foreignEntries tgt))
-    authoritative = if tgtTypedCompare tgt || tgtArc tgt then S.empty else M.keysSet (M.filterWithKey samePlan typed)
-    -- the plan's Core is the boundary erasure and the Core handed to
-    -- lowering. A worker wrapper, a reused cell and a placed function are
-    -- other Core by construction and keep the comparison below.
-    samePlan n (_, planned) = case M.lookup n eligible of
-      Just body@(_, b) ->
-        not (any (\v -> "$worker." `isPrefixOf` v || "$reuse." `isPrefixOf` v) (freeVars b))
-          && S.notMember n placed
-          && comparable body == plan
-          && maybe True (\source -> source == body || boundary source == plan) (M.lookup n reference)
-        where plan = comparable planned
-      Nothing -> False
+    authoritative = if tgtTypedCompare tgt || tgtArc tgt then S.empty else M.keysSet (M.filterWithKey standing typed)
+    -- The plan stands for the function unless something gave it another
+    -- shape after erasure: region placement, an optimizer pass that is not
+    -- one of the plan's own two rewrites, or a vector kernel site. The
+    -- plan's Core is not built for this. A function no pass touched needs
+    -- no comparison at all; one the passes before normalization touched
+    -- (`early`) stands when the optimizer's result is still what the plan's
+    -- two rewrites make of the optimizer's input. The comparison with the
+    -- plan itself is the checking mode's (`tgtTypedCompare`), below.
+    standing n _ = S.notMember n placed && S.notMember n late && maybe False (null . snd) (M.lookup n rewritten)
+      && maybe False (\body -> M.lookup n emitted == Just body
+           && (S.notMember n early || fmap (rewriteErased (planRewrites tgt)) (M.lookup n input) == Just body)) (M.lookup n eligible)
     (erased0, loweringFailures) = lowerErased (M.withoutKeys eligible authoritative)
     decisions = M.mapWithKey decide typed
     decide n (t, planned)
@@ -402,6 +402,9 @@ nativeSelect typed placed reference tgt spec nm vkinds sigs ext exps prog emitte
             -- owned one (`$reuse.fresh`): P4 plans it on typed facts
             | Just (_, b) <- M.lookup n eligible, any ("$reuse." `isPrefixOf`) (freeVars b) -> Left (Left "reuse")
             | S.member n placed -> Left (Left "placed")
+            -- outside the checking mode the plan's Core is never built: a
+            -- function that reaches here was reshaped
+            | not (tgtTypedCompare tgt) -> Left (Left "optimized")
             -- the plan stands for other Core than erasure gave this function:
             -- a planning disagreement
             | Just source <- M.lookup n reference, boundary source /= comparable planned -> Left (Right (e, t))
@@ -532,7 +535,7 @@ emitTypedProductProgramWithImports typed placed reference products checked impor
       context=prog `M.union` imports
       -- checked callback kinds for the vector planner (P2 bridge slice 5)
       vkinds=checkedKinds context products
-      (requests,nativeFns,failures,notes,heapFacts,eligibleBodies,loweredFns,typedUse) = nativeSelect typed placed reference tgt spec nm vkinds workerSigs ext symbols context emitted
+      (requests,nativeFns,failures,notes,heapFacts,eligibleBodies,loweredFns,typedUse) = nativeSelect typed (optimizationReshaped optimized) prog0 placed reference tgt spec nm vkinds workerSigs ext symbols context emitted
       (kernels,kernelFailures,kernelNotes) = emitSpecs tgt rvv ext symbols context requests
       allFns = M.elems nativeFns ++ kernels
       strings = M.elems (M.fromList [(stringLabel str,str) | nf <- allFns,str <- nfStrings nf])

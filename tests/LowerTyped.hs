@@ -269,18 +269,21 @@ main = do
       prog = M.singleton "pick" (["n"], pickErased)
       typedOf fn = (either error id (Typed.lowerFn Typed.allRewrites (tgtPolicy target) layout prog M.empty (foreignEntries target) fn),
                     either error id (Typed.planCore Typed.allRewrites layout fn))
-      emitWith typed = emitTypedProductProgramWithImports typed S.empty prog emptyProductParameters S.empty M.empty target False True []
+      emitOn tgt typed = emitTypedProductProgramWithImports typed S.empty prog emptyProductParameters S.empty M.empty tgt False True []
         M.empty (publicSymbols S.empty) S.empty prog
+      emitWith = emitOn target
       good = emitWith (M.singleton "pick" (typedOf pick))
       plain = emitWith M.empty
       -- a typed function for a different body under the same name
-      wrong = emitWith (M.singleton "pick" (typedOf (pick {functionBody = ex tInt (MatchTail CaseMatch [local n]
+      -- (the checking mode compares; outside it a function no pass reshaped
+      -- is emitted from its plan unseen)
+      wrong = emitOn (target {tgtTypedCompare = True}) (M.singleton "pick" (typedOf (pick {functionBody = ex tInt (MatchTail CaseMatch [local n]
         [ Alternative [Pattern tInt "0" (IntegerPattern 0)] [] (int 1),
           Alternative [Pattern tInt "m" (Bind m)] [BoolGuard (call tBool ">" [local m, int 5])] (local m) ]
         (int 8))})))
   check "emission takes the agreeing typed function" (tuTyped (emTypedUse good) == ["pick"] && null (tuDisagree (emTypedUse good)))
   check "the typed function emits the same code" (emNative good == emNative plain)
-  check "a differing typed function is a disagreement and the erased code stays"
+  check "in the checking mode a differing typed function is a disagreement and the erased code stays"
     (map (\(f, _, _) -> f) (tuDisagree (emTypedUse wrong)) == ["pick"] && null (tuTyped (emTypedUse wrong)) && emNative wrong == emNative plain)
   -- authoritative: a plan that is the Core handed to lowering is emitted
   -- without lowering the erased Core; FPR_TYPED_LOWER_CHECK lowers both.

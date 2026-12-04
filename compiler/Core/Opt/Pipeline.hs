@@ -3,7 +3,7 @@
 -- signatures from another stage. This is a structural check, not Core typing.
 module Core.Opt.Pipeline
   (OptimizationOptions(..), CorePass(..), PassReport(..), OptimizedCore,
-   optimizeCore,optimizeCoreWithImports,optimizeCoreWithCheckedImports,optimizeCoreWithProducts, optimizedProgram, optimizedSignatures, optimizationNotes,
+   optimizeCore,optimizeCoreWithImports,optimizeCoreWithCheckedImports,optimizeCoreWithProducts, optimizedProgram, optimizedSignatures, optimizationNotes, optimizationReshaped,
    optimizationReports, verifyPassResult, buildStringsIn) where
 import Core.Syntax
 import Core.Opt.Normalize (normIn)
@@ -39,16 +39,26 @@ data PassReport = PassReport
 
 -- Use ordinary accessors rather than exported record fields: record updates
 -- would otherwise let clients combine a program with unrelated signatures.
-data OptimizedCore = OptimizedCore Prog ScalarSignatures [PassReport]
+data OptimizedCore = OptimizedCore Prog ScalarSignatures [PassReport] (S.Set Name,S.Set Name)
 
 optimizedProgram :: OptimizedCore -> Prog
-optimizedProgram (OptimizedCore p _ _) = p
+optimizedProgram (OptimizedCore p _ _ _) = p
 
 optimizedSignatures :: OptimizedCore -> ScalarSignatures
-optimizedSignatures (OptimizedCore _ sigs _) = sigs
+optimizedSignatures (OptimizedCore _ sigs _ _) = sigs
 
 optimizationReports :: OptimizedCore -> [PassReport]
-optimizationReports (OptimizedCore _ _ reports) = reports
+optimizationReports (OptimizedCore _ _ reports _) = reports
+
+-- The definitions a pass changed or added, apart from let normalization and
+-- string building (the typed plan makes those two rewrites itself,
+-- Codegen.LowerTyped). First: by the passes before normalization. The worker
+-- pass moves lets in many definitions it gives no worker, and normalization
+-- then gives them the form the untouched definition would have had, so these
+-- are only candidates. Second: by the passes after it (reused cells, product
+-- returns and packs), which is final.
+optimizationReshaped :: OptimizedCore -> (S.Set Name,S.Set Name)
+optimizationReshaped (OptimizedCore _ _ _ reshaped) = reshaped
 
 optimizationNotes :: OptimizedCore -> [String]
 optimizationNotes = concatMap passNotes . optimizationReports
@@ -62,7 +72,7 @@ optimizeCoreWithCheckedImports=optimizeCoreWithProducts emptyProductParameters
 optimizeCoreWithProducts :: ProductParameters -> S.Set Name -> Prog -> OptimizationOptions -> S.Set Name -> Prog -> Either String OptimizedCore
 optimizeCoreWithProducts products _checked imports opts elide input = do
   verifyPassResult input input M.empty
-  fst <$> foldM run (OptimizedCore input M.empty [],products)
+  fst <$> foldM run (OptimizedCore input M.empty [] (S.empty,S.empty),products)
     [LocalProducts, MakeWorkers, NormalizeForReuse, ReuseConstructors, BuildStrings, PairReturns, LocalPacks]
   where
     run (state,facts) pass = do
@@ -103,7 +113,13 @@ optimizeCoreWithProducts products _checked imports opts elide input = do
       case verifyPassResult before after sigs of
         Left err -> Left (show pass ++ ": " ++ err)
         Right () -> Right (OptimizedCore after sigs
-          (optimizationReports state ++ [PassReport pass enabled notes]), if pass==MakeWorkers then workerFacts else facts)
+          (optimizationReports state ++ [PassReport pass enabled notes])
+          (let (early,late)=optimizationReshaped state
+               changed=M.keysSet (M.differenceWith (\new old->if new==old then Nothing else Just new) after before)
+           in if not enabled || pass `elem` [NormalizeForReuse,BuildStrings] then (early,late)
+              else if pass `elem` [LocalProducts,MakeWorkers] then (early `S.union` changed,late)
+              else (early,late `S.union` changed)),
+          if pass==MakeWorkers then workerFacts else facts)
 
 -- Passes may add private functions, but must retain existing entry arities.
 -- Workers record representations at creation time: check their names and

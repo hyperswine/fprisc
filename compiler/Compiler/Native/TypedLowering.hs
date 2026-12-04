@@ -21,7 +21,6 @@ import qualified Compiler.Native.Regions.Typed as RT
 import qualified Core.Region.Syntax as R
 import Core.Syntax (Core (..), Prog)
 import Core.Alpha (canonical)
-import Core.Opt.Normalize (normIn)
 import qualified Data.Map.Strict as M
 import qualified Data.Map.Lazy as ML
 import qualified Data.Set as S
