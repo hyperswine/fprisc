@@ -2,7 +2,7 @@
 -- The native erasure boundary. Checked semantic programs remain owned
 -- through layout/closing; only this adapter publishes erased Core downstream.
 module Compiler.Native.Core
-  (NativeCore,eraseDefinitions,compileSelection,compileSelectionAt,compileSelectionBase,compileSelectionTypeSpecialized,compileSelectionTypeSpecializedKeepingEntries,specializeNativeWith,specializeNativeProgramsWithDecisions,inlineNativePrograms,inlineNativeProgramsWithDecisions,planNativeVectorReads,normalizeNative,caseKnownNative,fuseNativePrograms,fuseListNativeProgramsWithHelpers,trmcNativePrograms,nativeProgram,nativeJoins,nativeClosed,nativeConstructors,nativeFresh,nativeTypeSpecNotes,nativeTypeInstances,annotatedProgram,
+  (NativeCore,eraseDefinitions,compileSelection,compileSelectionAt,compileSelectionBase,compileSelectionTypeSpecialized,compileSelectionTypeSpecializedKeepingEntries,specializeNativeWith,specializeNativeProgramsWithDecisions,inlineNativePrograms,inlineNativeProgramsWithDecisions,planNativeVectorReads,normalizeNative,caseKnownNative,resolveKnownNative,nativeArities,fuseNativePrograms,fuseListNativeProgramsWithHelpers,trmcNativePrograms,nativeProgram,nativeJoins,nativeClosed,nativeConstructors,nativeFresh,nativeTypeSpecNotes,nativeTypeInstances,annotatedProgram,
    CheckedDefinition,nativeDefinitions,checkedOwner,checkedFunction,checkedContracts,nativeTypeInstanceDeclarations) where
 import qualified Core.Typed.Syntax as T
 import Core.Typed.Program
@@ -133,6 +133,15 @@ normalizeNative elided input=normalizeProgram elided (nativeClosed input) >>= (`
 caseKnownNative :: S.Set String -> NativeCore -> Either String (Maybe NativeCore)
 caseKnownNative elided input=do
   stepped<-caseKnownProgram elided (nativeClosed input)
+  if S.null (closedTouched stepped) then pure Nothing else Just <$> replaceClosed stepped input
+
+nativeArities :: NativeCore -> M.Map String Int
+nativeArities=closedArities . nativeClosed
+
+-- Nothing when the pass resolved no call.
+resolveKnownNative :: M.Map String Int -> S.Set String -> NativeCore -> Either String (Maybe NativeCore)
+resolveKnownNative builtins elided input=do
+  stepped<-resolveKnownProgram builtins elided (nativeClosed input)
   if S.null (closedTouched stepped) then pure Nothing else Just <$> replaceClosed stepped input
 
 fuseListNativeProgramsWithHelpers :: Ord key => Bool -> Bool -> M.Map key (S.Set String,S.Set String,NativeCore) -> Either String (M.Map key (NativeCore,[FusionNote]))

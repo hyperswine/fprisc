@@ -6,7 +6,6 @@ module Core.Opt.Pipeline
    optimizeCore,optimizeCoreWithImports,optimizeCoreWithCheckedImports,optimizeCoreWithProducts, optimizedProgram, optimizedSignatures, optimizationNotes,
    optimizationReports, verifyPassResult, buildStringsIn) where
 import Core.Syntax
-import Core.Opt.Fusion (fuseCompatibilityWithImports)
 import Core.Opt.Normalize (normIn)
 import Core.Opt.PairReturns (productReturnProgramWithVariants)
 import Workers (ScalarSignatures, workerizeWithResultFacts, internalWorker)
@@ -21,7 +20,7 @@ import Compiler.DataLayout (tupWideBase)
 import Core.Syntax (packName)
 
 data OptimizationOptions = OptimizationOptions
-  { optFusion :: Bool, optWorkers :: Bool, optFieldWorkers :: Bool, optTupleScalars :: Bool,
+  { optWorkers :: Bool, optFieldWorkers :: Bool, optTupleScalars :: Bool,
     optScalarWorkers :: Bool, optPairReturns :: Bool, optProductWidth :: Int, optNormalize :: Bool, optReuse :: Bool,
     -- known pool resetters beyond this program and its imports (the linked
     -- program's, Reuse.poolResetters): reuse never spans a call to one
@@ -31,7 +30,7 @@ data OptimizationOptions = OptimizationOptions
     optMapBodies :: Prog }
   deriving (Eq, Show)
 
-data CorePass = LocalProducts | FuseVectors | MakeWorkers | NormalizeForReuse | ReuseConstructors | BuildStrings | PairReturns | LocalPacks
+data CorePass = LocalProducts | MakeWorkers | NormalizeForReuse | ReuseConstructors | BuildStrings | PairReturns | LocalPacks
   deriving (Eq, Show)
 
 data PassReport = PassReport
@@ -61,10 +60,10 @@ optimizeCoreWithImports=optimizeCoreWithCheckedImports S.empty
 optimizeCoreWithCheckedImports :: S.Set Name -> Prog -> OptimizationOptions -> S.Set Name -> Prog -> Either String OptimizedCore
 optimizeCoreWithCheckedImports=optimizeCoreWithProducts emptyProductParameters
 optimizeCoreWithProducts :: ProductParameters -> S.Set Name -> Prog -> OptimizationOptions -> S.Set Name -> Prog -> Either String OptimizedCore
-optimizeCoreWithProducts products checked imports opts elide input = do
+optimizeCoreWithProducts products _checked imports opts elide input = do
   verifyPassResult input input M.empty
   fst <$> foldM run (OptimizedCore input M.empty [],products)
-    [LocalProducts, FuseVectors, MakeWorkers, NormalizeForReuse, ReuseConstructors, BuildStrings, PairReturns, LocalPacks]
+    [LocalProducts, MakeWorkers, NormalizeForReuse, ReuseConstructors, BuildStrings, PairReturns, LocalPacks]
   where
     run (state,facts) pass = do
       let before = optimizedProgram state
@@ -76,8 +75,6 @@ optimizeCoreWithProducts products checked imports opts elide input = do
             -- (with private products, trees of two to eight fields wait for
             -- LocalPacks: one copy that hands every field to a join)
             LocalProducts -> (if optReuse opts then localProductsWith (\n->not (optPairReturns opts) || n<2 || n>8) Nothing before else before,optimizedSignatures state,[],optReuse opts)
-            FuseVectors -> let (p,ns) = if optFusion opts then fuseCompatibilityWithImports (checkedKinds (M.union before imports) products) checked imports before else (before,[])
-                           in (p,optimizedSignatures state,ns,optFusion opts)
             MakeWorkers -> let fields = optWorkers opts && optFieldWorkers opts
                                scalars = optWorkers opts && optScalarWorkers opts
                            in (workers,workerSigs,workerNotes,fields || scalars)

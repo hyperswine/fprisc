@@ -38,7 +38,7 @@ data CodegenOptions = CodegenOptions
   { nativeOptions :: NativeOptions, cgIndexedMemory :: Bool, cgFloatInline :: Bool,
     cgSimd :: Bool, cgFusion :: Bool, cgListFuse :: Bool, cgCaseKnown :: Bool, cgTypeSpec :: Bool, cgTypedCase :: Bool, cgVecPeek :: Bool, cgVectorFast :: Bool, cgStringFast :: Bool, cgInterval :: Bool, cgLoopMotion :: Bool, cgEarlyLoops :: Bool, cgFramelessEntry :: Bool, cgStringScan :: Bool,
     cgScalarWorkers :: Bool, cgTrmc :: Bool, cgTickBatch :: Bool, cgTickWeight :: Bool, cgPairReturns :: Bool, cgFieldWorkers :: Bool, cgTupleScalars :: Bool, cgPipelineInline :: Bool,
-    cgReuse :: Bool, cgSpecialize :: Bool, cgReceiveTurns :: Bool, cgBumpAlloc :: Bool, cgCompactCells :: Bool,
+    cgReuse :: Bool, cgSpecialize :: Bool, cgKnownCalls :: Bool, cgReceiveTurns :: Bool, cgBumpAlloc :: Bool, cgCompactCells :: Bool,
     cgPersistentLoop :: Maybe String, cgLoopRegions :: Bool, cgCallRegions :: Bool, cgInline :: Bool, cgOwnedMapFold :: Bool,
     -- keyed-list folds, shared-suffix maps, snoc folds (Frontend/KeyedListFold.hs,
     -- Frontend/ListRewrites.hs); on unless FPR_NO_KEYED_LIST_FOLD / FPR_NO_SNOC_FOLD=1;
@@ -94,7 +94,7 @@ parseCompilerOptions env = do
           cgEarlyLoops=on "FPR_TYPED_IR_EARLY_LOOPS" && nativeSelfLoops native,
           cgFramelessEntry=yes "FPR_TYPED_IR_FRAMELESS_ENTRY",
           cgScalarWorkers=yes "FPR_SCALAR_WORKERS", cgTrmc=enabled "TRMC", cgTickBatch=enabled "TICK_BATCH", cgTickWeight=enabled "TICK_WEIGHT", cgPairReturns=enabled "PAIR_RETURNS", cgFieldWorkers=enabled "FIELD_WORKERS", cgTupleScalars=enabled "TUPLE_SCALARS",
-          cgPipelineInline=enabled "PIPELINE_INLINE", cgReuse=enabled "REUSE", cgSpecialize=enabled "SPEC",
+          cgPipelineInline=enabled "PIPELINE_INLINE", cgReuse=enabled "REUSE", cgSpecialize=enabled "SPEC", cgKnownCalls=enabled "KNOWN_CALLS",
           cgReceiveTurns=enabled "RECEIVE_TURNS", cgBumpAlloc=enabled "BUMP_ALLOC", cgCompactCells=env "FPR_COMPACT_CELLS" /= Just "0", cgLoopRegions=enabled "LOOP_REGIONS",
           cgPersistentLoop=if enabled "PERSISTENT_COPY_OUT" then Just (maybe "*" id (env "FPR_PERSISTENT_LOOP")) else Nothing, cgCallRegions=enabled "CALL_REGIONS", cgInline=enabled "INLINE", cgOwnedMapFold=enabled "OWNED_MAP_FOLD",
           cgKeyedListFold=enabled "KEYED_LIST_FOLD", cgSharedMap=yes "FPR_SHARED_MAP", cgSnocFold=enabled "SNOC_FOLD",
@@ -160,7 +160,7 @@ optimizationFlags c = (case cgPersistentLoop c of { Just "*" -> ""; Just n -> "-
      (cgTrmc c,"-notrmc"),(cgTickBatch c,"-notickbatch"),(cgTickWeight c,"-notickweight"),(cgPairReturns c,"-nopairret"),(cgFieldWorkers c,"-nofields"),(cgTupleScalars c,"-notuplescalars"),
      (cgTypeSpec c,"-notypespec"),(cgTypedCase c,"-notypedcase"),(cgBumpAlloc c,"-nobump"),(cgIndexedMemory c,"-noidx"),(cgReceiveTurns c,"-nort"),
      (cgLoopRegions c,"-nolr"),(cgCallRegions c,"-nocr"),
-     (cgSpecialize c,"-nospec"),(cgInline c,"-noinl"),
+     (cgSpecialize c,"-nospec"),(cgKnownCalls c,"-noknowncalls"),(cgInline c,"-noinl"),
      (cgFloatInline c,"-nof64"),(cgVecPeek c,"-novp"),(cgVectorFast c,"-novecfast"),(cgStringFast c,"-nostrfast"),(cgInterval c,"-nointerval"),(cgAssume c,"-noassume")]] ++ flag (cgAssumeCheck c) "-assumecheck"
 vectorOptionFlags :: CodegenOptions -> String
 vectorOptionFlags c = flag (not (cgSimd c)) "-nosimd" ++ flag (not (cgFusion c)) "-nofuse" ++ flag (not (cgListFuse c)) "-nolistfuse" ++ flag (not (cgCaseKnown c)) "-nocaseknown"

@@ -2,7 +2,7 @@
 -- Native semantic passes operate on a complete owned program before erasure.
 -- Layout authority stays attached to the closed product it helped construct.
 module Core.Typed.Pipeline
-  (ClosedProgram,closeProgram,specializeProgramWith,specializeProgramsWithDecisions,inlineProgramsWithDecisions,closedDecisions,closedTouched,planVectorReads,normalizeProgram,caseKnownProgram,fusePrograms,fuseListProgramsWithHelpers,trmcPrograms,closedInput,closedDefinitions,closedLayouts,verifyClosedProgram) where
+  (ClosedProgram,closeProgram,specializeProgramWith,specializeProgramsWithDecisions,inlineProgramsWithDecisions,closedDecisions,closedTouched,planVectorReads,normalizeProgram,caseKnownProgram,resolveKnownProgram,closedArities,fusePrograms,fuseListProgramsWithHelpers,trmcPrograms,closedInput,closedDefinitions,closedLayouts,verifyClosedProgram) where
 import qualified Core.Typed.Syntax as D
 import Core.Typed.Program
 import Core.Typed.Syntax
@@ -203,6 +203,20 @@ caseKnownProgram elided input=do
   let types=programTypes (closedInput input)
   stepped<-M.traverseWithKey (\name f->if name `S.member` elided then pure (f,False)
     else CaseKnown.caseKnownClosed types f) (closedDefinitions input)
+  let output=ClosedProgram (closedInput input) (closedLayouts input) (M.map fst stepped) (closedDecisions input)
+        (S.fromList [name | (name,(_,changed))<-M.toList stepped,changed])
+  verifyLinkedStep output
+  pure output
+
+-- the physical arity of every definition this product owns
+closedArities :: ClosedProgram -> M.Map String Int
+closedArities=programArities . closedInput
+
+resolveKnownProgram :: M.Map String Int -> S.Set String -> ClosedProgram -> Either String ClosedProgram
+resolveKnownProgram linked elided input=do
+  let types=programTypes (closedInput input)
+  stepped<-M.traverseWithKey (\name f->if name `S.member` elided then pure (f,False)
+    else resolveKnownClosed types (programArities (closedInput input) `M.union` linked) f) (closedDefinitions input)
   let output=ClosedProgram (closedInput input) (closedLayouts input) (M.map fst stepped) (closedDecisions input)
         (S.fromList [name | (name,(_,changed))<-M.toList stepped,changed])
   verifyLinkedStep output

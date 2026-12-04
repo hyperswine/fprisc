@@ -64,7 +64,8 @@ import Frontend.Traverse (stripPosTops)
 import Infer (builtinEnv, canonicalTypeWith)
 import Inline (inlineSmall)
 import Modules (ModExport (..), hashAST)
-import Mono (qualifyAux, specializeCompatibilityWithProducts)
+import Core.Opt.LocalNames (localNames)
+import Core.Analysis (qualifyPrivate)
 import Precond (PreTable, checkedName)
 import Reuse (mapBodiesOf, poolResetters, spineBuilders)
 import Safety (measureCheck)
@@ -367,7 +368,7 @@ emitNative ei = do
               hPutStrLn stderr ("core " ++ n ++ ": " ++ show d)
             pure inl
       resultProducts placed = (if Options.cgTypeSpec codegen && oBase opts then id else withoutVariantResults) (Regions.resultProductParameters placed)
-      mono products ns ext p = if not (Options.cgSpecialize codegen) || oArc opts then (p, products) else specializeCompatibilityWithProducts products checkedCallbackTargets importedPrivateNames ns halAr ext p
+      mono products ns ext p = if not (Options.cgSpecialize codegen) || oArc opts then (p, products) else localNames products importedPrivateNames ns ext p
       checkedCallbackTargets =
         typedRegionNames
           `S.union` S.fromList
@@ -463,7 +464,7 @@ emitNative ei = do
           }
       importedCore =
         M.unions
-          [ qualifyAux
+          [ qualifyPrivate
               (prefix key)
               (Linked.artifactExports a `S.union` allCons `S.union` NativeImports.preservedCode declarations key)
               (Regions.resultProgram (artifactRegions key))

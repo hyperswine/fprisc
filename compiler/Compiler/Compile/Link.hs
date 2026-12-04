@@ -61,12 +61,17 @@ linkAndOptimize opts codegen irPolicy remarkMode callbackMode artifactResults = 
       else do
         (fused, vecNotes) <- checkedStage "checked vector fusion" (Linked.fuseLinked knownAfterNorm)
         pure (fused, listNotes ++ vecNotes)
+  -- calls of a closure the optimizer has brought next to its call
+  resolved <-
+    if not (Options.cgSpecialize codegen) || not (Options.cgKnownCalls codegen) || oArc opts
+      then pure fused
+      else checkedStage "checked known closure calls" (Linked.resolveKnownLinked fused)
   -- ARC erasure routes the proven store through its consuming adapter.
   -- The allocation-free raw runtime and 32-bit ABI remain excluded.
   (built, trmcNotes) <-
     if oRaw opts || polProfile irPolicy `notElem` [HostedBase, QosApp, Builtin, BuiltinArc] || Backend.tgtW (oTarget opts) /= 8 || not (Options.cgTrmc codegen)
-      then pure (fused, [])
-      else checkedStage "checked TRMC" (Linked.trmcLinked fused)
+      then pure (resolved, [])
+      else checkedStage "checked TRMC" (Linked.trmcLinked resolved)
   pure (built, notes, trmcNotes)
   where
     checkedStage label = either (Left . ((label ++ ": ") ++)) Right

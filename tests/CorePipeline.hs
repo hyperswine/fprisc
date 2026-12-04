@@ -22,7 +22,7 @@ app n = foldl CApp (CVar n)
 right = either error id
 failed (Left _) = True
 failed _ = False
-none = OptimizationOptions False False False False False False 2 False False S.empty M.empty M.empty
+none = OptimizationOptions False False False False False 2 False False S.empty M.empty M.empty
 
 main = do
   checkExports
@@ -67,8 +67,8 @@ main = do
     Left (ErrorCall msg) -> "cannot verify" `isInfixOf` msg
     Right _ -> False)
   check "named pass order" (map passName (optimizationReports result)==
-    [LocalProducts,FuseVectors,MakeWorkers,NormalizeForReuse,ReuseConstructors,BuildStrings,PairReturns,LocalPacks])
-  check "pass activation" (map passEnabled (optimizationReports result)==[True,False,True,True,True,True,False,False])
+    [LocalProducts,MakeWorkers,NormalizeForReuse,ReuseConstructors,BuildStrings,PairReturns,LocalPacks])
+  check "pass activation" (map passEnabled (optimizationReports result)==[True,True,True,True,True,False,False])
   check "missing function refused" (failed (verifyPassResult source M.empty M.empty))
   check "entry arity drift refused" (failed (verifyPassResult source (M.singleton "sum" (["n"],CInt 0)) M.empty))
   check "duplicate parameters refused" (failed (optimizeCore none S.empty (M.singleton "f" (["x","x"],v "x"))))
@@ -197,14 +197,6 @@ main = do
   check "existing private symbol cannot be replaced" (treeOpt 4 collided M.! deepEntry==collided M.! deepEntry)
   check "strict let cannot be both a packet and an ordinary effect argument"
     (M.notMember deepEntry (treeOpt 4 (M.insert "tree" conflict treeProg)))
-  let nested=app "Vec.map" [v "inc",app "Vec.map" [v "double",v "xs"]]
-      fusionInput=M.fromList [("inc",(["x"],app "+" [v "x",CInt 1])),
-                             ("double",(["x"],app "*" [v "x",CInt 2])),
-                             ("checked",(["xs"],nested)),("compatibility",(["xs"],nested))]
-      fusionOutput=optimizedProgram (right (optimizeCoreWithCheckedImports (S.singleton "checked") M.empty
-        (none {optFusion=True}) S.empty fusionInput))
-  check "checked owners bypass erased callback composition" (fusionOutput M.! "checked"==fusionInput M.! "checked")
-  check "compatibility owner still composes callbacks" (fusionOutput M.! "compatibility"/=fusionInput M.! "compatibility")
   -- Typed operation payloads: mixed pipelines retain stage/capture order.
   let callbacks=M.fromList [("inc",(["x"],app "+" [v "x",CInt 1])),
                             ("pos",(["x"],app ">" [v "x",CInt 0]))]

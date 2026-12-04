@@ -3,7 +3,7 @@
 -- one artifact emits each symbol. Private code keeps its source owner/contract.
 module Compiler.Native.Linked
   (ArtifactId(..),NativeArtifact,artifact,artifactId,artifactCore,artifactExports,artifactElided,
-   LinkedProgram,linkArtifacts,specializeLinked,specializeLinkedWithDecisions,inlineLinked,inlineLinkedWithDecisions,planVectorReadsLinked,normalizeLinked,caseKnownLinked,fuseLinked,fuseListLinkedWithHelpers,trmcLinked,linkedArtifacts,linkedSymbols,SymbolKey(..),SymbolOwner(..),Definition(..)) where
+   LinkedProgram,linkArtifacts,specializeLinked,specializeLinkedWithDecisions,inlineLinked,inlineLinkedWithDecisions,planVectorReadsLinked,normalizeLinked,caseKnownLinked,resolveKnownLinked,fuseLinked,fuseListLinkedWithHelpers,trmcLinked,linkedArtifacts,linkedSymbols,SymbolKey(..),SymbolOwner(..),Definition(..)) where
 import Compiler.Native.Core
 import Compiler.DataLayout
 import Core.Typed.Program
@@ -193,6 +193,17 @@ caseKnownLinked :: LinkedProgram -> Either String LinkedProgram
 caseKnownLinked p=do
   stepped<-mapM (\a->do
     core<-caseKnownNative (artifactElided a) (artifactCore a)
+    case core of
+      Nothing->pure (a,False)
+      Just c->(\x->(x,True)) <$> artifact (artifactId a) (artifactExports a) (artifactElided a) c) (M.elems (linkedArtifacts p))
+  if any snd stepped then linkArtifacts (map fst stepped) else pure p
+
+resolveKnownLinked :: LinkedProgram -> Either String LinkedProgram
+resolveKnownLinked p=do
+  -- a global is a function when its linked definition takes parameters
+  let linked=M.unions [nativeArities (artifactCore a) | a<-M.elems (linkedArtifacts p)]
+  stepped<-mapM (\a->do
+    core<-resolveKnownNative linked (artifactElided a) (artifactCore a)
     case core of
       Nothing->pure (a,False)
       Just c->(\x->(x,True)) <$> artifact (artifactId a) (artifactExports a) (artifactElided a) c) (M.elems (linkedArtifacts p))

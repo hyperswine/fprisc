@@ -1,6 +1,6 @@
 {-# LANGUAGE LambdaCase #-}
 {-# LANGUAGE TupleSections #-}
-module Core.Opt.Vector (vecSpec, pipelinePlan, nestPipelinesWithImports, specUsesFloat, arithClosure, planCapKinds) where
+module Core.Opt.Vector (vecSpec, pipelinePlan, specUsesFloat, arithClosure, planCapKinds) where
 import Core.Syntax
 import Core.Syntax
 import Core.Primitives
@@ -79,41 +79,6 @@ pipelinePlan checked prog local expr = do
                             let calls=fromMaybe S.empty (bodyOK prog (S.fromList ps) b)])
     isAcyclic (AcyclicSCC _) = True
     isAcyclic _ = False
-
--- Only adjacent, single-consumer lets are nested; a successfully planned
--- pipeline proves that moved captures/seed are already values. Bindings remain
--- lexical, and a retained intermediate prevents this rewrite.
-nestPipelinesWithImports :: CheckedKinds -> Prog -> Prog -> Prog
-nestPipelinesWithImports checked imports prog = M.map (\(ps,b)->(ps,go (S.fromList ps) b)) prog
-  where
-    go bound e = join bound $ case e of
-      CLet n a b -> CLet n (go bound a) (go (S.insert n bound) b)
-      CApp a b -> CApp (go bound a) (go bound b)
-      CIf c a b -> CIf (go bound c) (go bound a) (go bound b)
-      CMk t v xs -> CMk t v (map (go bound) xs)
-      CTagEq t v x -> CTagEq t v (go bound x)
-      CProj k x -> CProj k (go bound x)
-      _ -> e
-    join bound e@(CLet x producer body) =
-      let replace consumer = case spineOf consumer of
-            (CVar op,args) | op `elem` ["Vec.map","Vec.filter","Vec.fold"],
-              not (null args), all (not . occurs x) (init args) -> do
-                input <- if last args==CVar x then Just producer else replace (last args)
-                pure (foldl' CApp (CVar op) (init args++[input]))
-            _ -> Nothing
-          plug consumer = do
-            candidate <- replace consumer
-            _ <- pipelinePlan checked (prog `M.union` imports) (`S.member` bound) candidate
-            pure candidate
-      in case body of
-        -- Reject non-pipelines before inspecting the suffix. Checking free
-        -- variables at every let in an ordinary straight-line block made
-        -- this vector pass cubic, even when there was no vector operation.
-        CLet y consumer rest | Just candidate<-plug consumer, not (occurs x rest) ->
-          go bound (CLet y candidate rest)
-        _ | Just candidate<-plug body -> go bound candidate
-        _ -> e
-    join _ e = e
 
 vecSpec :: Bool -> CheckedKinds -> Prog -> (String -> Bool) -> Core -> Maybe (SpecPlan, [Core])
 vecSpec fusion checked prog isLocal e = do

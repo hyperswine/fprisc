@@ -11,7 +11,7 @@ import Workers (workerizeWithProducts)
 import qualified Codegen.Eval as Eval
 import qualified Codegen.Lower as Lower
 import Codegen.Policy (m2Policy)
-import Mono (specializeCompatibilityWithProducts)
+import Core.Opt.LocalNames (localNames)
 import qualified Type.Syntax as Calling
 import qualified Compiler.Native.Core as Native
 import qualified Compiler.Native.Regions as R
@@ -221,7 +221,7 @@ main=do
     (evaluate productOut arg==evaluate productProg arg))
     [Eval.RObj cellTid cellVariant [Eval.RInt 7],Eval.RObj (cellTid+1) cellVariant [Eval.RInt 7],
      Eval.RObj cellTid (cellVariant+1) [Eval.RInt 7],Eval.RInt 7]
-  let (localized,localizedProducts)=specializeCompatibilityWithProducts products S.empty S.empty "test" M.empty M.empty productProg
+  let (localized,localizedProducts)=localNames products S.empty "test" M.empty productProg
   check "compatibility alpha-renaming explicitly transports checked parameters"
     (M.member "$worker.fields.getCell" (optimize localizedProducts localized)
       && not (M.member "$worker.fields.getCell" (optimize products localized)))

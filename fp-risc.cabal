@@ -55,9 +55,9 @@ library
       Core.Primitives
       Core.VectorRead
       Core.Opt.Normalize
-      Core.Opt.Fusion
       Core.Opt.Vector
       Core.Opt.Vector.Plan
+      Core.Opt.LocalNames
       Core.Opt.Pipeline
       Core.Opt.ProductParameters
       Core.Opt.PairReturns
