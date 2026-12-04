@@ -8,7 +8,7 @@ M = use "../std/map".
 entry spec = case List.rev (Str.split 58 spec) of
     size :: rest ->
       name = Str.join ":" (List.rev rest);
-      _ = RV.require (name != "" and size != "" and List.all (fn c -> c >= 48 and c <= 57) (Str.codes size)) "entry must be symbol:positive-bytes";
+      _ = RV.insist (name != "" and size != "" and List.all (fn c -> c >= 48 and c <= 57) (Str.codes size)) "entry must be symbol:positive-bytes";
       (name,Str.parse size)
   | _ -> error "entry must be symbol:positive-bytes".
 main : unsafe Unit -> Unit .
@@ -19,9 +19,9 @@ main : unsafe Unit -> Unit .
   img = RV.image bytes;
   entries = List.map entry (Str.words (Str.replace "," " " (opt "stack-entries")));
   names = List.map (fn p -> (name,_) = p; name) entries;
-  _ = RV.require (entries != [] and List.len (List.fold (fn xs name -> if List.has name xs then xs else name::xs) [] names) == List.len names) "missing/duplicate stack entries";
+  _ = RV.insist (entries != [] and List.len (List.fold (fn xs name -> if List.has name xs then xs else name::xs) [] names) == List.len names) "missing/duplicate stack entries";
   reports = List.map (fn pair -> (name,limit) = pair;
-    _ = RV.require (M.member name img.symbols) "missing stack entry: {name}";
+    _ = RV.insist (M.member name img.symbols) "missing stack entry: {name}";
     RV.stackReport img physical name limit) entries;
   rows = List.concat (List.map (fn report -> unwrap (J.get "entries" report |>? J.items)) reports);
   functions = List.concat (List.map (fn report -> unwrap (J.get "functions" report |>? J.items)) reports);
