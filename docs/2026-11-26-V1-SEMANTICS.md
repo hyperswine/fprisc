@@ -28,6 +28,13 @@ function; line numbers rot. The alpha 2 contract, [SEMANTICS.md](SEMANTICS.md),
 was the starting point: where it is still right it is restated here, and §11
 lists where it is wrong ([Version names](2026-11-26-VERSION-NAMES.md) rule 3).
 
+Amended 4 December 2026 for the effect syntax (§1 effect words, §2 rows,
+§3 effect expressions, §8 rewritten), checked against `main` at `18d3c7fc`
+(`fpr 0.19.0-dev`): `compiler/Frontend/Parser.hs` (`effectDecl`,
+`effectOp`, the `Effect`/`Coeffect` formers, `sigClause`, `callbackParam`,
+`getE`, `withE`, `performE`, `forwardE`, `exitE`, `handleE`, `stageE`) and
+the Sol statement forms in `sol-vm`. The clauses added that day say so.
+
 ---
 
 ## 1. Lexical structure
@@ -45,6 +52,17 @@ lists where it is wrong ([Version names](2026-11-26-VERSION-NAMES.md) rule 3).
   `and`, `or`, `unsafe`, `measure`, `profile`, `deprecated`, `Layout`,
   `program`, `module` are words with a meaning in one position only and may be
   used as names elsewhere.
+- **[is] Effect words** (added 4 December). `perform`, `forward`, `exit`,
+  `get`, `handle`, `with`, `managed`, `as`, `in` and `stage` are syntax only
+  where the effects feature is on: a native file that declares
+  `profile base, effects.` (or `unsafe base, effects.`, or gets the feature
+  from `fpr.toml`), and every Sol file. Elsewhere `get`, `perform`, `forward`
+  and `exit` are ordinary names, and `with`, `handle`, `stage`, effect and
+  coeffect declarations and named-effect clauses are refused with "needs the
+  effects feature". `Effect` and `Coeffect` are formers in declaration
+  position only. The operation classes `txn`, `deferred`, `observe`,
+  `compensable` and `irreversible` mean something only after `|` in an
+  effect operation; `pure` and `trusted` only after `|` in a signature.
 - **[defect] A name beginning with `case`, `of` or `Type` does not parse** in
   an expression (`cases`, `casesArg`): those three keywords are matched
   without a word boundary (`Frontend/Parser.hs`).
@@ -78,7 +96,10 @@ Definitions may appear in any order.
 | Name alias | `T = M.T.` |
 | Interfaces | `N = Sig { f : T -> U }.` and `N = Struct Sig1 { f = e }.` |
 | Layout | `N = Layout { f : T @off }.` |
-| File marker | `unsafe program.`, `unsafe module.`, `profile base.` (also `builtin`, `extbase`, `sol`), `deprecated "path".` |
+| File marker | `unsafe program.`, `unsafe module.`, `profile base.` (also `builtin`, `extbase`, `sol`), `deprecated "path".`; a feature list may follow the profile: `profile base, effects.` |
+| Effect | `E = Effect { op : T -> U, op2 : T \| class }.`; the older `effect E { op : T -> U }.` is still accepted |
+| Coeffect | `C = Coeffect T.`; the older `coeffect C : T.` is still accepted |
+| Sol statement | `> e.` (a transaction), `>! e.` (immediate), `x = > e.` and `x = >! e.` (a statement whose result later statements use) |
 
 - **[is] All clauses of one name form one function**, even when other
   definitions sit between them. Clauses of different arity are a type error.
@@ -86,6 +107,23 @@ Definitions may appear in any order.
   The predicate is a precondition (§7). `measure e` inside it is a
   termination measure. Trailing bounds are `work f <= e`, `alloc f <= e`,
   `live f <= e`, `size f <= e`. A malformed signature is a parse error.
+- **[is] Effect and coeffect declarations** (added 4 December). An
+  operation is `name : type`, optionally followed by its mutation class:
+  `| txn`, `| deferred`, `| observe`, `| compensable (undo)` naming the
+  operation that undoes it, or `| irreversible`
+  ([mutation classes](2026-12-04-MUTATION-CLASSES-AMENDMENT.md) §13-15).
+  Operations are separated by commas. The `Name = Former` forms and the
+  keyword forms parse to the same declarations
+  ([declaration syntax](2026-12-04-EFFECT-DECLARATION-SYNTAX.md) §8). A
+  coeffect whose type is `Cap.Serial`, `Cap.Net`, `Cap.Proc` or `Cap.Fs` is
+  a capability (Sol only).
+- **[is] Contract clauses** (added 4 December) follow a signature's last
+  part after `|`, like resource bounds: `| effect E, M.F` (effects it may
+  perform; a lowercase name is an effect variable), `| coeffect C` (context
+  it needs), `| pure`, and `| trusted pure` (believed, not checked;
+  trust-listed modules only). `| effect IO` alone needs no feature. A
+  callback parameter takes the same clauses inside its parentheses:
+  `(a -> b | effect e)`, `(f : a -> b | coeffect c)`, `(a -> b | pure)`.
 - **[is] Types:** application, tuples `(a, b)`, functions `a -> b`, records
   `{f : T}` and open rows `{f : T | r}`, `_` for a hole.
 - **[is] `main`** is an ordinary nullary definition and the entry. If it
@@ -131,6 +169,23 @@ Precedence, loosest first:
 - **[is] Records:** `{a = 1, b = 2}`; update `{r | b = 2, p.q = 9}`; access
   `r.b.c`. **Lists:** `[a, b]`, `h :: t`. **Tuples:** `(a, b, …)` of any width.
 - **[is] `spawn`, `send`, `receive`, `print` are functions**, not syntax.
+- **[is] Effect expressions** (added 4 December; only with the effects
+  feature, §1). Each starts where an application may start.
+  - `perform E.op a b` performs operation `op` of effect `E` (or `M.E.op`
+    for an imported one). Its arguments are terms, read up to `and`, `or`
+    or `in`.
+  - `forward E.op a b`, inside a handler arm, passes the operation on to the
+    next handler out.
+  - `exit v`, inside a handler arm, leaves the enclosing `handle` with `v`.
+  - `handle E.op p q -> block | F.op2 r -> block in { block }` installs
+    handlers for the body. An arm's parameters are patterns; the body is a
+    braced block or an expression.
+  - `with e as C in { block }` provides the value `e` as coeffect `C` to
+    the body. `with managed e as C in { block }` does the same for a managed
+    provider, which is acquired before the body and released after it.
+  - `get C` reads coeffect `C` (or `M.C`) from the nearest `with`.
+  - `stage "label" { block }` names a workflow stage. The label is a term
+    and the body must be braced.
 
 ## 4. Evaluation
 
@@ -324,9 +379,19 @@ Precedence, loosest first:
 
 ## 8. Effects and trust
 
-- **[is] Types carry no effect.** `print`, `send`, `receive` and file
-  operations are ordinary functions; a function's type does not say whether
-  it has effects. Core spec Q3 decides an effect bit; it is not designed.
+- **[is] Types carry no effect; contracts do** (amended 4 December; until
+  then this clause read "Types carry no effect", and core spec Q3 was
+  undesigned). `print`, `send`, `receive` and file operations are still
+  ordinary functions, and an inferred type says nothing about effects. A
+  signature may now state a contract (§2): the named effects and coeffects a
+  function needs, or `| pure`. `| pure`, `| trusted pure` and `| effect IO`
+  are default language; named effects and coeffects are checked where the
+  effects feature is on. Contracts are inferred for functions without one;
+  library exports must declare them
+  ([scripts amendment](2026-12-03-EFFECTS-SCRIPTS-AMENDMENT.md) §8). For what
+  a contract-level check does not see (aliases, stored functions, raw I/O
+  not routed through an effect), see
+  [Q3 and the effects work](2026-12-03-Q3-PURITY-AND-EFFECTS.md).
 - **[is] One purity check exists:** the `view` of a `std/game` app may not
   reach a listed effectful primitive or foreign name. The list in
   `Compiler/Compile/Support.hs` is the only enumeration of effectful

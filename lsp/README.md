@@ -8,6 +8,23 @@ If you installed an older `jasen.fpr-lang` VSIX, disable or uninstall it before
 installing this extension. The publisher ID changed because `jasen` is unavailable
 to this publisher account; existing installations do not automatically migrate.
 
+## Version 0.9.3: effect syntax
+
+Highlighting, outline, hovers, go-to-definition and the unresolved-name hints
+know the effects syntax (fprisc 0.19.0-dev):
+
+- `Process = Effect { run : Spec -> Int | txn, ... }.` and `Config = Coeffect T.`,
+  plus the older `effect N { }.` and `coeffect N : T.` forms. Effects appear in the
+  outline with their operations and mutation classes; coeffects with their type.
+- `perform`, `forward`, `exit`, `handle ... in { }`, `with [managed] ... as C in { }`,
+  `get C` and `stage "label" { }`. Handler-arm parameters count as bindings.
+  In a `.fpr` file these words are keywords only under `profile base, effects.`;
+  without it they are ordinary names. Sol files always have them.
+- Signature clauses `| effect E`, `| coeffect C`, `| pure`, `| trusted pure`.
+- `Process.run` and `H.Process.run` (an effect from an imported module) hover
+  and jump to the operation.
+- Sol `>!` immediate statements, with their `stage` blocks as outline children.
+
 ## Version 0.9.2: current compiler compatibility
 
 The installed 0.9.1 package only accepted editor report format 1. Current FP-RISC

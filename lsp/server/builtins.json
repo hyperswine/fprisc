@@ -1080,6 +1080,114 @@
    }
   }
  },
+ "Enum.toInt": {
+  "sig": "Enum.toInt : a -> Int",
+  "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)",
+  "doc": "| Name | Type | Meaning |\n|---|---|---|\n| `Enum.all` | `List t` | constructors in declaration order |\n| `Enum.count` | `Int` | `List.length Enum.all` |\n| `Enum.toInt` | `t -> Int` | `0 .. count-1`, same order |\n| `Enum.ofInt` | `Int -> Option t` | `None` out of range |\n| `Enum.succ` / `Enum.pred` | `t -> Option t` | neighbour, `None` at the ends |",
+  "profile": "both",
+  "variants": {
+   "fpr": {
+    "sig": "Enum.toInt : a -> Int",
+    "doc": "| Name | Type | Meaning |\n|---|---|---|\n| `Enum.all` | `List t` | constructors in declaration order |\n| `Enum.count` | `Int` | `List.length Enum.all` |\n| `Enum.toInt` | `t -> Int` | `0 .. count-1`, same order |\n| `Enum.ofInt` | `Int -> Option t` | `None` out of range |\n| `Enum.succ` / `Enum.pred` | `t -> Option t` | neighbour, `None` at the ends |",
+    "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)"
+   },
+   "sol": {
+    "sig": "Enum.toInt : a -> Int",
+    "doc": "| Name | Type | Meaning |\n|---|---|---|\n| `Enum.all` | `List t` | constructors in declaration order |\n| `Enum.count` | `Int` | `List.length Enum.all` |\n| `Enum.toInt` | `t -> Int` | `0 .. count-1`, same order |\n| `Enum.ofInt` | `Int -> Option t` | `None` out of range |\n| `Enum.succ` / `Enum.pred` | `t -> Option t` | neighbour, `None` at the ends |",
+    "section": "Sol builtins (sol-vm/Sol/Infer.hs)"
+   }
+  }
+ },
+ "Enum.ofInt": {
+  "sig": "Enum.ofInt : Int -> Option a",
+  "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)",
+  "doc": "| Name | Type | Meaning |\n|---|---|---|\n| `Enum.all` | `List t` | constructors in declaration order |\n| `Enum.count` | `Int` | `List.length Enum.all` |\n| `Enum.toInt` | `t -> Int` | `0 .. count-1`, same order |\n| `Enum.ofInt` | `Int -> Option t` | `None` out of range |\n| `Enum.succ` / `Enum.pred` | `t -> Option t` | neighbour, `None` at the ends |",
+  "profile": "both",
+  "variants": {
+   "fpr": {
+    "sig": "Enum.ofInt : Int -> Option a",
+    "doc": "| Name | Type | Meaning |\n|---|---|---|\n| `Enum.all` | `List t` | constructors in declaration order |\n| `Enum.count` | `Int` | `List.length Enum.all` |\n| `Enum.toInt` | `t -> Int` | `0 .. count-1`, same order |\n| `Enum.ofInt` | `Int -> Option t` | `None` out of range |\n| `Enum.succ` / `Enum.pred` | `t -> Option t` | neighbour, `None` at the ends |",
+    "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)"
+   },
+   "sol": {
+    "sig": "Enum.ofInt : Int -> Option a",
+    "doc": "| Name | Type | Meaning |\n|---|---|---|\n| `Enum.all` | `List t` | constructors in declaration order |\n| `Enum.count` | `Int` | `List.length Enum.all` |\n| `Enum.toInt` | `t -> Int` | `0 .. count-1`, same order |\n| `Enum.ofInt` | `Int -> Option t` | `None` out of range |\n| `Enum.succ` / `Enum.pred` | `t -> Option t` | neighbour, `None` at the ends |",
+    "section": "Sol builtins (sol-vm/Sol/Infer.hs)"
+   }
+  }
+ },
+ "Enum.all": {
+  "sig": "Enum.all : List a",
+  "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)",
+  "doc": "| Name | Type | Meaning |\n|---|---|---|\n| `Enum.all` | `List t` | constructors in declaration order |\n| `Enum.count` | `Int` | `List.length Enum.all` |\n| `Enum.toInt` | `t -> Int` | `0 .. count-1`, same order |\n| `Enum.ofInt` | `Int -> Option t` | `None` out of range |\n| `Enum.succ` / `Enum.pred` | `t -> Option t` | neighbour, `None` at the ends |",
+  "profile": "both",
+  "variants": {
+   "fpr": {
+    "sig": "Enum.all : List a",
+    "doc": "| Name | Type | Meaning |\n|---|---|---|\n| `Enum.all` | `List t` | constructors in declaration order |\n| `Enum.count` | `Int` | `List.length Enum.all` |\n| `Enum.toInt` | `t -> Int` | `0 .. count-1`, same order |\n| `Enum.ofInt` | `Int -> Option t` | `None` out of range |\n| `Enum.succ` / `Enum.pred` | `t -> Option t` | neighbour, `None` at the ends |",
+    "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)"
+   },
+   "sol": {
+    "sig": "Enum.all : List a",
+    "doc": "| Name | Type | Meaning |\n|---|---|---|\n| `Enum.all` | `List t` | constructors in declaration order |\n| `Enum.count` | `Int` | `List.length Enum.all` |\n| `Enum.toInt` | `t -> Int` | `0 .. count-1`, same order |\n| `Enum.ofInt` | `Int -> Option t` | `None` out of range |\n| `Enum.succ` / `Enum.pred` | `t -> Option t` | neighbour, `None` at the ends |",
+    "section": "Sol builtins (sol-vm/Sol/Infer.hs)"
+   }
+  }
+ },
+ "Enum.count": {
+  "sig": "Enum.count : a -> Int",
+  "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)",
+  "doc": "| Name | Type | Meaning |\n|---|---|---|\n| `Enum.all` | `List t` | constructors in declaration order |\n| `Enum.count` | `Int` | `List.length Enum.all` |\n| `Enum.toInt` | `t -> Int` | `0 .. count-1`, same order |\n| `Enum.ofInt` | `Int -> Option t` | `None` out of range |\n| `Enum.succ` / `Enum.pred` | `t -> Option t` | neighbour, `None` at the ends |",
+  "profile": "both",
+  "variants": {
+   "fpr": {
+    "sig": "Enum.count : a -> Int",
+    "doc": "| Name | Type | Meaning |\n|---|---|---|\n| `Enum.all` | `List t` | constructors in declaration order |\n| `Enum.count` | `Int` | `List.length Enum.all` |\n| `Enum.toInt` | `t -> Int` | `0 .. count-1`, same order |\n| `Enum.ofInt` | `Int -> Option t` | `None` out of range |\n| `Enum.succ` / `Enum.pred` | `t -> Option t` | neighbour, `None` at the ends |",
+    "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)"
+   },
+   "sol": {
+    "sig": "Enum.count : a -> Int",
+    "doc": "| Name | Type | Meaning |\n|---|---|---|\n| `Enum.all` | `List t` | constructors in declaration order |\n| `Enum.count` | `Int` | `List.length Enum.all` |\n| `Enum.toInt` | `t -> Int` | `0 .. count-1`, same order |\n| `Enum.ofInt` | `Int -> Option t` | `None` out of range |\n| `Enum.succ` / `Enum.pred` | `t -> Option t` | neighbour, `None` at the ends |",
+    "section": "Sol builtins (sol-vm/Sol/Infer.hs)"
+   }
+  }
+ },
+ "Enum.succ": {
+  "sig": "Enum.succ : a -> Option a",
+  "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)",
+  "doc": "| Name | Type | Meaning |\n|---|---|---|\n| `Enum.all` | `List t` | constructors in declaration order |\n| `Enum.count` | `Int` | `List.length Enum.all` |\n| `Enum.toInt` | `t -> Int` | `0 .. count-1`, same order |\n| `Enum.ofInt` | `Int -> Option t` | `None` out of range |\n| `Enum.succ` / `Enum.pred` | `t -> Option t` | neighbour, `None` at the ends |",
+  "profile": "both",
+  "variants": {
+   "fpr": {
+    "sig": "Enum.succ : a -> Option a",
+    "doc": "| Name | Type | Meaning |\n|---|---|---|\n| `Enum.all` | `List t` | constructors in declaration order |\n| `Enum.count` | `Int` | `List.length Enum.all` |\n| `Enum.toInt` | `t -> Int` | `0 .. count-1`, same order |\n| `Enum.ofInt` | `Int -> Option t` | `None` out of range |\n| `Enum.succ` / `Enum.pred` | `t -> Option t` | neighbour, `None` at the ends |",
+    "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)"
+   },
+   "sol": {
+    "sig": "Enum.succ : a -> Option a",
+    "doc": "| Name | Type | Meaning |\n|---|---|---|\n| `Enum.all` | `List t` | constructors in declaration order |\n| `Enum.count` | `Int` | `List.length Enum.all` |\n| `Enum.toInt` | `t -> Int` | `0 .. count-1`, same order |\n| `Enum.ofInt` | `Int -> Option t` | `None` out of range |\n| `Enum.succ` / `Enum.pred` | `t -> Option t` | neighbour, `None` at the ends |",
+    "section": "Sol builtins (sol-vm/Sol/Infer.hs)"
+   }
+  }
+ },
+ "Enum.pred": {
+  "sig": "Enum.pred : a -> Option a",
+  "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)",
+  "doc": "| Name | Type | Meaning |\n|---|---|---|\n| `Enum.all` | `List t` | constructors in declaration order |\n| `Enum.count` | `Int` | `List.length Enum.all` |\n| `Enum.toInt` | `t -> Int` | `0 .. count-1`, same order |\n| `Enum.ofInt` | `Int -> Option t` | `None` out of range |\n| `Enum.succ` / `Enum.pred` | `t -> Option t` | neighbour, `None` at the ends |",
+  "profile": "both",
+  "variants": {
+   "fpr": {
+    "sig": "Enum.pred : a -> Option a",
+    "doc": "| Name | Type | Meaning |\n|---|---|---|\n| `Enum.all` | `List t` | constructors in declaration order |\n| `Enum.count` | `Int` | `List.length Enum.all` |\n| `Enum.toInt` | `t -> Int` | `0 .. count-1`, same order |\n| `Enum.ofInt` | `Int -> Option t` | `None` out of range |\n| `Enum.succ` / `Enum.pred` | `t -> Option t` | neighbour, `None` at the ends |",
+    "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)"
+   },
+   "sol": {
+    "sig": "Enum.pred : a -> Option a",
+    "doc": "| Name | Type | Meaning |\n|---|---|---|\n| `Enum.all` | `List t` | constructors in declaration order |\n| `Enum.count` | `Int` | `List.length Enum.all` |\n| `Enum.toInt` | `t -> Int` | `0 .. count-1`, same order |\n| `Enum.ofInt` | `Int -> Option t` | `None` out of range |\n| `Enum.succ` / `Enum.pred` | `t -> Option t` | neighbour, `None` at the ends |",
+    "section": "Sol builtins (sol-vm/Sol/Infer.hs)"
+   }
+  }
+ },
  "Vec.newAs": {
   "sig": "Vec.newAs : String -> Vector a",
   "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)",
@@ -7452,6 +7560,19 @@
    }
   }
  },
+ "List.each": {
+  "sig": "List.each f xs",
+  "section": "Sol prelude (sol-vm/Sol/Preamble.hs)",
+  "doc": "```\nList.each = fn f xs -> case xs of Nil -> Unit | x :: r -> (_ = f x; List.each f r)\n```",
+  "profile": "sol",
+  "variants": {
+   "sol": {
+    "sig": "List.each f xs",
+    "doc": "```\nList.each = fn f xs -> case xs of Nil -> Unit | x :: r -> (_ = f x; List.each f r)\n```",
+    "section": "Sol prelude (sol-vm/Sol/Preamble.hs)"
+   }
+  }
+ },
  "List.len": {
   "sig": "List.len xs",
   "section": "Sol prelude (sol-vm/Sol/Preamble.hs)",
@@ -8639,6 +8760,71 @@
    }
   }
  },
+ "Cap.Root": {
+  "sig": "Cap.Root = Type (CapRootToken Int).",
+  "section": "Sol prelude (sol-vm/Sol/Preamble.hs)",
+  "doc": "Definition in Sol prelude (sol-vm/Sol/Preamble.hs):\n\n```\nCap.Root = Type (CapRootToken Int).\n```",
+  "profile": "sol",
+  "variants": {
+   "sol": {
+    "sig": "Cap.Root = Type (CapRootToken Int).",
+    "doc": "Definition in Sol prelude (sol-vm/Sol/Preamble.hs):\n\n```\nCap.Root = Type (CapRootToken Int).\n```",
+    "section": "Sol prelude (sol-vm/Sol/Preamble.hs)"
+   }
+  }
+ },
+ "Cap.Serial": {
+  "sig": "Cap.Serial = Type (CapSerialToken Int).",
+  "section": "Sol prelude (sol-vm/Sol/Preamble.hs)",
+  "doc": "Definition in Sol prelude (sol-vm/Sol/Preamble.hs):\n\n```\nCap.Serial = Type (CapSerialToken Int).\n```",
+  "profile": "sol",
+  "variants": {
+   "sol": {
+    "sig": "Cap.Serial = Type (CapSerialToken Int).",
+    "doc": "Definition in Sol prelude (sol-vm/Sol/Preamble.hs):\n\n```\nCap.Serial = Type (CapSerialToken Int).\n```",
+    "section": "Sol prelude (sol-vm/Sol/Preamble.hs)"
+   }
+  }
+ },
+ "Cap.Net": {
+  "sig": "Cap.Net = Type (CapNetToken Int).",
+  "section": "Sol prelude (sol-vm/Sol/Preamble.hs)",
+  "doc": "Definition in Sol prelude (sol-vm/Sol/Preamble.hs):\n\n```\nCap.Net = Type (CapNetToken Int).\n```",
+  "profile": "sol",
+  "variants": {
+   "sol": {
+    "sig": "Cap.Net = Type (CapNetToken Int).",
+    "doc": "Definition in Sol prelude (sol-vm/Sol/Preamble.hs):\n\n```\nCap.Net = Type (CapNetToken Int).\n```",
+    "section": "Sol prelude (sol-vm/Sol/Preamble.hs)"
+   }
+  }
+ },
+ "Cap.Proc": {
+  "sig": "Cap.Proc = Type (CapProcToken Int).",
+  "section": "Sol prelude (sol-vm/Sol/Preamble.hs)",
+  "doc": "Definition in Sol prelude (sol-vm/Sol/Preamble.hs):\n\n```\nCap.Proc = Type (CapProcToken Int).\n```",
+  "profile": "sol",
+  "variants": {
+   "sol": {
+    "sig": "Cap.Proc = Type (CapProcToken Int).",
+    "doc": "Definition in Sol prelude (sol-vm/Sol/Preamble.hs):\n\n```\nCap.Proc = Type (CapProcToken Int).\n```",
+    "section": "Sol prelude (sol-vm/Sol/Preamble.hs)"
+   }
+  }
+ },
+ "Cap.Fs": {
+  "sig": "Cap.Fs = Type (CapFsToken Int).",
+  "section": "Sol prelude (sol-vm/Sol/Preamble.hs)",
+  "doc": "Definition in Sol prelude (sol-vm/Sol/Preamble.hs):\n\n```\nCap.Fs = Type (CapFsToken Int).\n```",
+  "profile": "sol",
+  "variants": {
+   "sol": {
+    "sig": "Cap.Fs = Type (CapFsToken Int).",
+    "doc": "Definition in Sol prelude (sol-vm/Sol/Preamble.hs):\n\n```\nCap.Fs = Type (CapFsToken Int).\n```",
+    "section": "Sol prelude (sol-vm/Sol/Preamble.hs)"
+   }
+  }
+ },
  "Serial": {
   "sig": "Serial 1 = Type (SerialPort Int).",
   "section": "Sol prelude (sol-vm/Sol/Preamble.hs)",
@@ -9107,6 +9293,19 @@
    }
   }
  },
+ "EffectTrace.emit": {
+  "sig": "EffectTrace.emit : String -> Unit",
+  "section": "Sol prelude (sol-vm/Sol/Preamble.hs)",
+  "doc": "Write one effect-trace line (the compiler inserts these calls for traced effect operations). Goes nowhere unless tracing is on; then to stderr or appended to the trace file. Not transactional.",
+  "profile": "sol",
+  "variants": {
+   "sol": {
+    "sig": "EffectTrace.emit : String -> Unit",
+    "doc": "Write one effect-trace line (the compiler inserts these calls for traced effect operations). Goes nowhere unless tracing is on; then to stderr or appended to the trace file. Not transactional.",
+    "section": "Sol prelude (sol-vm/Sol/Preamble.hs)"
+   }
+  }
+ },
  "NativeGit.headLater": {
   "sig": "NativeGit.headLater : Int -> String -> Deferred String",
   "section": "Sol prelude (sol-vm/Sol/Preamble.hs)",
@@ -9207,6 +9406,19 @@
    "sol": {
     "sig": "Proc.runNow : ProcessSpec String -> Result ProcessResult String",
     "doc": "Immediacy is also an ORDERING claim, and that is the trap the runtime now\ncloses.  Queued effects -- file writes, `shq`, `Proc.afterCommit` -- happen\nat commit, so a realtime escape necessarily runs *before* all of them.  A\nscript that queued a Git commit and then pushed in the same run published\nthe pre-commit head and reported success.  So `Proc.runNow` refuses while\nany effect is pending, returning an `Err` that names what is still queued,\nand `shNow` -- which answers an exit code and cannot refuse -- prints the\nsame inversion to stderr.  Either queue the operation as well, or split the\nwork into two script runs.",
+    "section": "Sol prelude (sol-vm/Sol/Preamble.hs)"
+   }
+  }
+ },
+ "Proc.runUndoable": {
+  "sig": "Proc.runUndoable : ProcessSpec String -> ProcessSpec String -> Result ProcessResult String",
+  "section": "Sol prelude (sol-vm/Sol/Preamble.hs)",
+  "doc": "- **Undo comes from primitives, not from the declared inverse.**\n  `| compensable (undo)` on an effect operation is still checked by the\n  handler rule (§12.2), and the report shows it. The runtime does not\n  perform `undo` by itself when a statement aborts. What it undoes is the\n  compensable primitives the handler reached. A handler of a compensable\n  operation is therefore written with those primitives.\n- **No general pivot rule.** §12.6 point 1 refused an irreversible\n  operation after a compensable one. The undo log is kept only in `>`\n  statements, and `>` cannot reach an irreversible primitive, so the case\n  does not arise. …",
+  "profile": "sol",
+  "variants": {
+   "sol": {
+    "sig": "Proc.runUndoable : ProcessSpec String -> ProcessSpec String -> Result ProcessResult String",
+    "doc": "- **Undo comes from primitives, not from the declared inverse.**\n  `| compensable (undo)` on an effect operation is still checked by the\n  handler rule (§12.2), and the report shows it. The runtime does not\n  perform `undo` by itself when a statement aborts. What it undoes is the\n  compensable primitives the handler reached. A handler of a compensable\n  operation is therefore written with those primitives.\n- **No general pivot rule.** §12.6 point 1 refused an irreversible\n  operation after a compensable one. The undo log is kept only in `>`\n  statements, and `>` cannot reach an irreversible primitive, so the case\n  does not arise. …",
     "section": "Sol prelude (sol-vm/Sol/Preamble.hs)"
    }
   }
@@ -13671,6 +13883,78 @@
   "sig": "> effect.",
   "section": "Sol transactions",
   "doc": "A top-level effect in a .sol script. Effects run in file order and the WHOLE SCRIPT is one atomic transaction over the filesystem: writes land at commit, a conflict retries the script.",
+  "profile": "sol"
+ },
+ "Effect": {
+  "sig": "Process = Effect { run : ProcessSpec String -> Result ProcessResult String }.",
+  "section": "Effects",
+  "doc": "Declares an effect: named operations, each `op : Type`, optionally followed by a mutation class (`| txn`, `| deferred`, `| observe`, `| compensable (undo)`, `| irreversible`). Code calls an operation with `perform Process.run spec`; a `handle` expression gives it meaning. The keyword form `effect Process { ... }.` is still accepted.",
+  "profile": "both"
+ },
+ "Coeffect": {
+  "sig": "BuildEnv = Coeffect BoardConfig.",
+  "section": "Effects",
+  "doc": "Declares a coeffect: a named, read-only value a function needs from its caller. Read it with `get BuildEnv`, provide it with `with value as BuildEnv in { ... }`, and name it in a signature with `| coeffect BuildEnv`. A coeffect whose type is a `Cap.*` capability type is never inferred and cannot escape. The keyword form `coeffect BuildEnv : BoardConfig.` is still accepted.",
+  "profile": "both"
+ },
+ "perform": {
+  "sig": "perform Effect.op arg ...",
+  "section": "Effects",
+  "doc": "Calls an effect operation. The innermost enclosing `handle` for that operation answers it; the calling function must declare the effect (`| effect Effect`) unless a handler inside it covers the call.",
+  "profile": "both"
+ },
+ "forward": {
+  "sig": "forward Effect.op arg ...",
+  "section": "Effects",
+  "doc": "Inside a handler arm: passes the operation on to the next handler out, instead of answering it here.",
+  "profile": "both"
+ },
+ "exit": {
+  "sig": "exit value",
+  "section": "Effects",
+  "doc": "Inside a handler arm: leaves the whole `handle ... in { ... }` expression with this value.",
+  "profile": "both"
+ },
+ "handle": {
+  "sig": "handle Effect.op p ... -> answer | Other.op q -> answer in { body }",
+  "section": "Effects",
+  "doc": "Runs `body` with these arms answering its `perform`s. Each arm names an operation, binds its arguments by pattern and gives the answer. The arms' own effects and the body's remaining ones belong to the enclosing function.",
+  "profile": "both"
+ },
+ "with": {
+  "sig": "with value as Coeffect in { body } / with managed provider as Coeffect in { body }",
+  "section": "Effects",
+  "doc": "Provides a coeffect to `body`. With `managed`, the provider is a record `{ acquire, release }`: `acquire` runs first, the result is the coeffect, and `release` runs when the body ends. The whole expression answers `Result body String`.",
+  "profile": "both"
+ },
+ "managed": {
+  "sig": "with managed provider as Coeffect in { body }",
+  "section": "Effects",
+  "doc": "A provider with a lifecycle: `{ acquire : Unit -> Result a String, release : a -> Result Unit String }`. The body sees the acquired value as the coeffect; release runs when the body ends.",
+  "profile": "both"
+ },
+ "get": {
+  "sig": "get Coeffect",
+  "section": "Effects",
+  "doc": "Reads a coeffect provided by an enclosing `with`. The function must declare it (`| coeffect Coeffect`).",
+  "profile": "both"
+ },
+ "stage": {
+  "sig": ">! stage \"label\" { a; b; c }.",
+  "section": "Effects",
+  "doc": "A named step of a Sol workflow. A failed run resumes with `sol --resume` from the last stage that committed; journalled operations inside a stage are not repeated.",
+  "profile": "both"
+ },
+ "pure": {
+  "sig": "f : A -> B | pure .",
+  "section": "Effects",
+  "doc": "A signature clause: the function performs no effect and reads no coeffect, which the checker verifies. `| trusted pure` is believed without checking and is accepted only from trust-listed modules.",
+  "profile": "both"
+ },
+ ">!": {
+  "sig": ">! statement.",
+  "section": "Sol transactions",
+  "doc": "An immediate top-level statement: it may run immediate operations (`Proc.runNow`, `writeNow`, network calls) and is never retried. A plain `>` statement is a transaction and refuses them. `>! stage \"label\" { ... }.` divides one into resumable stages.",
   "profile": "sol"
  },
  "#:": {

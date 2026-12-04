@@ -19,6 +19,9 @@
       "include": "#pathLiteral"
     },
     {
+      "include": "#effectKeywordDecl"
+    },
+    {
       "include": "#typeDecl"
     },
     {
@@ -34,10 +37,19 @@
       "include": "#topDef"
     },
     {
+      "include": "#contractClause"
+    },
+    {
+      "include": "#mutationClass"
+    },
+    {
       "include": "#hole"
     },
     {
       "include": "#unsafeKw"
+    },
+    {
+      "include": "#effectKeywords"
     },
     {
       "include": "#keywords"
@@ -95,7 +107,7 @@
       ]
     },
     "typeDecl": {
-      "match": "^([A-Z][A-Za-z0-9_']*)\\s*(1)?\\s*(?:[a-z_][A-Za-z0-9_']*\\s+)*(=)\\s*(Type|Sig|Struct|Layout)\\b",
+      "match": "^([A-Z][A-Za-z0-9_']*)\\s*(1)?\\s*(?:[a-z_][A-Za-z0-9_']*\\s+)*(=)\\s*(Type|Sig|Struct|Layout|Effect|Coeffect)\\b",
       "captures": {
         "1": {
           "name": "entity.name.type.fpr"
@@ -145,7 +157,7 @@
       "name": "keyword.control.fpr"
     },
     "storage": {
-      "match": "\\b(Type|Sig|Struct|Layout)\\b",
+      "match": "\\b(Type|Sig|Struct|Layout|Effect|Coeffect)\\b",
       "name": "storage.type.fpr"
     },
     "constructor": {
@@ -206,7 +218,7 @@
       "name": "string.other.path.fpr"
     },
     "profile": {
-      "match": "^\\s*(profile|unsafe)\\s+(builtin|base|extbase|sol|program|module)\\s*\\.",
+      "match": "^\\s*(profile|unsafe)\\s+(builtin|base|extbase|sol|program|module)(?:\\s*,\\s*[a-z][A-Za-z0-9_]*)*\\s*\\.",
       "name": "storage.modifier.profile.fpr"
     },
     "valueDef": {
@@ -229,6 +241,9 @@
         },
         {
           "include": "#unsafeKw"
+        },
+        {
+          "include": "#effectKeywords"
         },
         {
           "include": "#keywords"
@@ -263,6 +278,46 @@
           "include": "#interpolationBody"
         }
       ]
+    },
+    "effectKeywordDecl": {
+      "match": "^(effect|coeffect)\\s+([A-Z][A-Za-z0-9_']*)",
+      "captures": {
+        "1": {
+          "name": "storage.type.effect.fpr"
+        },
+        "2": {
+          "name": "entity.name.type.fpr"
+        }
+      }
+    },
+    "contractClause": {
+      "match": "(\\|)\\s*(?:(trusted)\\s+)?(effect|coeffect|pure)\\b",
+      "captures": {
+        "1": {
+          "name": "keyword.operator.fpr"
+        },
+        "2": {
+          "name": "storage.modifier.contract.fpr"
+        },
+        "3": {
+          "name": "storage.modifier.contract.fpr"
+        }
+      }
+    },
+    "mutationClass": {
+      "match": "(\\|)\\s*(txn|deferred|observe|irreversible|compensable)\\b",
+      "captures": {
+        "1": {
+          "name": "keyword.operator.fpr"
+        },
+        "2": {
+          "name": "storage.modifier.mutation-class.fpr"
+        }
+      }
+    },
+    "effectKeywords": {
+      "match": "(?<![.\\w'])(perform|forward|handle|with|managed|get|stage|exit|as|in)\\b(?!')",
+      "name": "keyword.control.effect.fpr"
     }
   }
 }

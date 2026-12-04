@@ -96,15 +96,17 @@ async function request(method, params) {
   let count = 0;
   for (const profile of ['fpr', 'sol']) {
     const names = Object.keys(db).filter(n => db[n].profile === profile || db[n].profile === 'both');
-    const lines = names.map((n, i) => n === '#:' ? '#: expect hello' : n === '>' ? '> print 1.' : `probe${i} = ${n === '@' ? '@Message' : n === '!' ? 'xs ! 0' : n}.`);
+    const lines = names.map((n, i) => n === '#:' ? '#: expect hello' : n === '>' ? '> print 1.' : n === '>!' ? '>! print 1.' : `probe${i} = ${n === '@' ? '@Message' : n === '!' ? 'xs ! 0' : n}.`);
     const uri = pathToFileURL(path.join(dir, `all.${profile}`)).href;
-    send('textDocument/didOpen', { textDocument: { uri, languageId: profile, version: 1, text: lines.join('\n') } });
+    // The effect words (perform, get, ...) are syntax only with the feature on.
+    const header = profile === 'fpr' ? 'profile base, effects.\n' : '';
+    send('textDocument/didOpen', { textDocument: { uri, languageId: profile, version: 1, text: header + lines.join('\n') } });
     for (let line = 0; line < names.length; line++) {
       const name = names[line];
-      const start = lines[line].indexOf(name === '@' ? '@Message' : name, name === '#:' || name === '>' ? 0 : lines[line].indexOf('=') + 1);
+      const start = lines[line].indexOf(name === '@' ? '@Message' : name, name === '#:' || name === '>' || name === '>!' ? 0 : lines[line].indexOf('=') + 1);
       // Hit the member/operator itself, not the qualifier.
       const character = start + (name.includes('.') ? name.lastIndexOf('.') + 1 : 0);
-      const hover = await request('textDocument/hover', { textDocument: { uri }, position: { line, character } });
+      const hover = await request('textDocument/hover', { textDocument: { uri }, position: { line: line + (profile === 'fpr' ? 1 : 0), character } });
       assert(hover?.contents?.value, `${profile}: no hover for ${name}`);
       const variant = db[name].variants?.[profile] || db[name];
       assert(hover.contents.value.includes(variant.doc), `${profile}: wrong/missing docs for ${name}`);

@@ -63,6 +63,9 @@ function builtinFor(uri, name) {
   const alternate = operator && (operator[2] ? `${operator[1]}.${operator[2]}` : `${operator[1]}.(${operator[3]})`);
   const b = BUILTINS[name] || (alternate && BUILTINS[alternate]);
   if (!b) return null;
+  // get, perform, handle, ... are syntax only where the effects feature is on;
+  // elsewhere they are ordinary names a file may define (or misspell).
+  if (EFFECT_KEYWORDS.has(name) && docs.has(uri) && !docs.get(uri).effects) return null;
   const want = extOf(uri) === '.sol' ? 'sol' : 'fpr';
   if (b.profile && b.profile !== 'both' && b.profile !== want) return null;
   return b.variants && b.variants[want] ? { ...b, ...b.variants[want] } : b;
@@ -306,6 +309,35 @@ const { scanLines } = require('./source-scan');
 function stripComment(line) { return scanLines([line]).clean[0]; }
 function blankStrings(line) { return scanLines([line]).code[0]; }
 
+// The operations of an effect declaration on lines from..to: the fields of
+// its outer braces, split at commas outside any nesting. Each is
+// { name, text (the type and class after the colon), line, col }.
+function effectOperations(clean, from, to) {
+  const body = clean.slice(from, to + 1).join('\n');
+  const open = body.indexOf('{');
+  if (open === -1) return [];
+  const ops = [];
+  let depth = 0, start = open + 1;
+  const field = (end) => {
+    const raw = body.slice(start, end);
+    const m = /^(\s*)([a-z_][\w']*)\s*:(?!:)([\s\S]*)$/.exec(raw);
+    if (m) {
+      const at = offsetToLineCol(body, start + m[1].length);
+      ops.push({ name: m[2], text: m[3], line: from + at.line, col: at.col });
+    }
+  };
+  for (let k = open + 1; k < body.length; k++) {
+    const c = body[k];
+    if ('([{'.includes(c)) depth++;
+    else if (')]}'.includes(c)) {
+      if (depth === 0) { field(k); return ops; }
+      depth--;
+    } else if (c === ',' && depth === 0) { field(k); start = k + 1; }
+  }
+  field(body.length);
+  return ops;
+}
+
 function analyze(uri, text) {
   const lines = text.split(/\r?\n/);
   const { clean, code, inString } = scanLines(lines);
@@ -341,11 +373,17 @@ function analyze(uri, text) {
     const head = clean[i];
     let m;
 
-    // `>` transaction block
+    // `>` transaction block, or a `>!` immediate statement; the stages of a
+    // `>! stage "L" { ... }` workflow are its children
     if (head[0] === '>') {
+      const immediate = head[1] === '!';
+      const children = [];
+      for (let li = i; li <= endLine; li++)
+        for (const sm of clean[li].matchAll(/\bstage\s+("[^"]*")/g))
+          children.push({ name: `stage ${sm[1]}`, kind: SymbolKind.Event, line: li, col: sm.index });
       decls.push({
-        name: '> transaction', kind: SymbolKind.Event, line: i, endLine,
-        detail: head.slice(1).trim().slice(0, 40), children: [], doc: docAbove(i),
+        name: immediate ? '>! immediate' : '> transaction', kind: SymbolKind.Event, line: i, endLine,
+        detail: head.slice(immediate ? 2 : 1).trim().slice(0, 40), children, doc: docAbove(i),
       });
       continue;
     }
@@ -388,6 +426,35 @@ function analyze(uri, text) {
       decls.push({ name: m[1], kind: SymbolKind.Struct, line: i, endLine, children, detail: 'record type', doc: docAbove(i) });
       continue;
     }
+    // `Name = Effect { op : T | class, ... }.`, or the keyword form
+    // `effect Name { ... }.` (docs/2026-12-04-EFFECT-DECLARATION-SYNTAX.md)
+    if ((m = head.match(/^([A-Z][\w']*)\s*=\s*Effect\b/)) || (m = head.match(/^effect\s+([A-Z][\w']*)/))) {
+      const name = m[1];
+      const decl = {
+        name, line: i, endLine, children: [], doc: docAbove(i), kind: SymbolKind.Interface,
+        detail: 'Effect', col: head.startsWith('effect') ? head.indexOf(name) : 0, effect: true,
+      };
+      for (const f of effectOperations(clean, i, endLine)) {
+        const cls = (f.text.match(/\|\s*(txn|deferred|observe|irreversible|compensable\s*\([^)]*\))\s*$/) || [])[1];
+        decl.children.push({
+          name: f.name, kind: SymbolKind.Method, line: f.line, col: f.col,
+          detail: f.text.replace(/\|\s*(txn|deferred|observe|irreversible|compensable\s*\([^)]*\))\s*$/, '').replace(/\s+/g, ' ').trim() + (cls ? ` | ${cls.replace(/\s+/g, ' ')}` : ''),
+          doc: docAbove(f.line),
+        });
+      }
+      decls.push(decl);
+      continue;
+    }
+    // `Name = Coeffect T.`, or the keyword form `coeffect Name : T.`
+    if ((m = head.match(/^([A-Z][\w']*)\s*=\s*Coeffect\b\s*(.*)$/)) || (m = head.match(/^coeffect\s+([A-Z][\w']*)\s*:(?!:)\s*(.*)$/))) {
+      const type = clean.slice(i, endLine + 1).join(' ').replace(/^.*?(?:Coeffect\b|:)/, '').replace(/\.\s*$/, '').replace(/\s+/g, ' ').trim();
+      decls.push({
+        name: m[1], line: i, endLine, children: [], doc: docAbove(i), kind: SymbolKind.Class,
+        detail: `Coeffect ${type}`, col: head.startsWith('coeffect') ? head.indexOf(m[1]) : 0, coeffect: true,
+      });
+      continue;
+    }
+
     // Type / Sig / Struct
     if ((m = head.match(/^([A-Z][\w']*)\s*(1\s*)?(?:[a-z_][\w']*\s+)*=\s*(Type|Sig|Struct|Layout)\b/))) {
       const name = m[1], form = m[3], linear = !!m[2];
@@ -471,7 +538,12 @@ function analyze(uri, text) {
   }
   decls.sort((a, b) => a.line - b.line || (a.col || 0) - (b.col || 0));
 
-  return { uri, text, lines, clean, code, decls };
+  // The effect expression words are keywords in Sol and in a native file
+  // that declares the feature (`profile base, effects.`); elsewhere they are
+  // ordinary names (docs/2026-12-03-EFFECTS-PROFILE-GATING-PROPOSAL.md).
+  const effects = uri.endsWith('.sol') || clean.some(l => /^\s*(?:profile|unsafe)\s+[a-z]+(?:\s*,\s*[a-z]+)*\s*,\s*effects\b/.test(l));
+
+  return { uri, text, lines, clean, code, decls, effects };
 }
 
 function offsetToLineCol(s, off) {
@@ -547,6 +619,19 @@ function resolveName(doc, name, depth) {
   return { kind: 'local', doc, decl: d };
 }
 
+// resolve a dotted qualifier: `Process` in `Process.run`, and also
+// `Ops.Process` in `Ops.Process.run`, where `Ops` is a use alias and
+// `Process` a declaration (an effect, a Sig, a Type) of that module.
+function resolveQualifier(doc, qualifier) {
+  const parts = qualifier.split('.');
+  let r = resolveName(doc, parts[0], 3);
+  for (const part of parts.slice(1)) {
+    if (!r || r.kind !== 'module') return null;
+    r = resolveName(r.doc, part, 3);
+  }
+  return r;
+}
+
 // Bodyless qualified signatures are global foreign declarations in native
 // compilation. Sol splices them under each use-alias instead. Traverse only
 // reachable imports, never unrelated workspace declarations. Recompute per
@@ -613,7 +698,7 @@ function findDefinition(uri, doc, pos, wantDeclaration) {
       const d = direct.decl;
       return loc(direct.doc.uri, wantDeclaration && d.sigLine !== undefined ? d.sigLine : d.line, d.col || 0, (d.col || 0) + d.name.length);
     }
-    const r = resolveName(doc, qualifier, 3);
+    const r = resolveQualifier(doc, qualifier);
     if (r) {
       const owner = r.kind === 'module' ? null : r.decl;
       if (r.kind === 'module') {
@@ -689,7 +774,7 @@ function hoverFor(uri, doc, pos) {
   for (const match of clean.matchAll(symbol)) {
     if (pos.character < match.index || pos.character >= match.index + match[0].length) continue;
     // '>' describes a Sol top-level effect only, never a comparison.
-    if (match[0] === '>' && clean.slice(0, match.index).trim()) continue;
+    if ((match[0] === '>' || match[0] === '>!') && clean.slice(0, match.index).trim()) continue;
     if (match.index && /[.]/.test(clean[match.index - 1])) continue;
     const b = builtinFor(uri, match[0]);
     if (b) return { contents: { kind: 'markdown', value: renderBuiltin(match[0], b, uri) } };
@@ -731,7 +816,7 @@ function hoverFor(uri, doc, pos) {
   if (qualifier) {
     const direct = qualifiedDeclarations(doc).get(`${qualifier}.${word}`);
     if (direct) return md(renderDecl(direct.decl, direct.doc, `${qualifier}.${word}`, uri));
-    const r = resolveName(doc, qualifier, 3);
+    const r = resolveQualifier(doc, qualifier);
     if (r) {
       if (r.kind === 'module') {
         const remote = r.doc.decls.find((x) => x.name === word);
@@ -740,6 +825,7 @@ function hoverFor(uri, doc, pos) {
         const member = r.decl.children && r.decl.children.find((c) => c.name === word);
         if (member) {
           const memberDoc = member.doc ? '\n\n' + member.doc : '';
+          if (r.decl.effect) return md(renderOperation(r.decl, member, uri) + memberDoc);
           const line = (r.doc.clean[member.line] || '').trim().replace(/,\s*$/, '');
           return md('```' + fenceOf(uri) + '\n' + line + '\n```' + memberDoc + `\n\n*member of \`${r.decl.name}\`*`);
         }
@@ -759,6 +845,7 @@ function hoverFor(uri, doc, pos) {
   for (const d of doc.decls) {
     const c = d.children.find((cc) => cc.name === word);
     if (c) {
+      if (d.effect) return md(renderOperation(d, c, uri) + (c.doc ? '\n\n' + c.doc : ''));
       const line = (doc.clean[c.line] || '').trim();
       return md('```' + fenceOf(uri) + '\n' + line + '\n```' + (c.doc ? '\n\n' + c.doc : '') + `\n\n*member of \`${d.name}\`*`);
     }
@@ -771,6 +858,12 @@ function hoverFor(uri, doc, pos) {
   return null;
 }
 
+
+// an effect operation: `perform Process.run : ProcessSpec -> Result ... | txn`
+function renderOperation(effect, op, uri) {
+  return '```' + fenceOf(uri) + '\n' + `${effect.name}.${op.name} : ${op.detail}` + '\n```' +
+    `\n\n*operation of the effect \`${effect.name}\`: \`perform ${effect.name}.${op.name} ...\`, handled by \`handle ${effect.name}.${op.name} ... -> ... in { ... }\`*`;
+}
 
 function resourceHover(summary) {
   // Keep equations as code, including unknown dependencies; never label these
@@ -883,12 +976,17 @@ function unresolvedDiagnostics(doc) {
       for (const m of block.matchAll(
         /^\s*([A-Z][\w']*(?:\.[A-Za-z_][\w']*)*\s+[a-z_][\w']*(?:\s+[a-z_][\w']*)*)\s*=(?!=)/gm))
         for (const name of m[1].match(/[a-z_][\w']*/g) || []) additional.add(name);
+      // a handler arm binds its parameters:
+      // `handle Process.run spec -> ... | Log.say msg -> ... in { ... }`
+      if (doc.effects)
+        for (const m of block.matchAll(/(?:\bhandle|\|)\s*[A-Z][\w']*(?:\.[A-Za-z_][\w']*)*\.[a-z_][\w']*((?:\s+[a-z_][\w']*)*)\s*->/g))
+          for (const name of m[1].match(/[a-z_][\w']*/g) || []) additional.add(name);
       for (const name of foreignNames) additional.add(name);
       for (let li = from; li <= to; li++) {
         const source = masked[li] || '';
         for (const m of source.matchAll(/[A-Za-z_][\w']*/g)) {
           const name = m[0], col = m.index;
-          if (covered.has(`${li}:${col}`) || KEYWORDS.has(name) || types.has(name) || namespaces.has(name) || name === '_' || additional.has(name)) continue;
+          if (covered.has(`${li}:${col}`) || isKeyword(doc, name) || types.has(name) || namespaces.has(name) || name === '_' || additional.has(name)) continue;
           // Field selections need inferred record types. Path literals, holes,
           // record labels and type annotations are not free expression names.
           const before = source.slice(0, col), after = source.slice(col + name.length);
@@ -1082,7 +1180,10 @@ function builtinToken(name) {
   return /^[A-Z][\w']*$/.test(name) ? TT.type : TT.function;
 }
 
-const KEYWORDS = new Set(['case', 'of', 'fn', 'use', 'Type', 'Sig', 'Struct', 'Layout', 'if', 'then', 'else', 'and', 'or', 'profile', 'unsafe', 'measure']);
+const KEYWORDS = new Set(['case', 'of', 'fn', 'use', 'Type', 'Sig', 'Struct', 'Layout', 'Effect', 'Coeffect', 'if', 'then', 'else', 'and', 'or', 'profile', 'unsafe', 'measure']);
+// effect expression words: keywords only where the feature is on (doc.effects)
+const EFFECT_KEYWORDS = new Set(['perform', 'forward', 'exit', 'handle', 'with', 'managed', 'as', 'in', 'get', 'stage']);
+function isKeyword(doc, word) { return KEYWORDS.has(word) || (doc.effects && EFFECT_KEYWORDS.has(word)); }
 
 // pattern binders of one clause head line: lowercase idents in the
 // pattern region (before the first top-level `=` body marker), except
@@ -1202,8 +1303,8 @@ function scanSemanticTokens(doc) {
     while ((m = idRe.exec(line)) !== null) {
       const word = m[0];
       const col = m.index;
-      if (KEYWORDS.has(word)) continue;
       const before = line[col - 1];
+      if (before !== '.' && isKeyword(doc, word)) continue;
       const qualified = before === '.';
 
       if (qualified) {
@@ -1219,7 +1320,7 @@ function scanSemanticTokens(doc) {
           push(li, col, word.length, declarationToken(d), isDeclaration ? TM.declaration : 0); continue;
         }
         if (namespaces.has(qual + '.' + word)) { push(li, col, word.length, TT.namespace); continue; }
-        const r = resolveName(doc, qual, 3);
+        const r = resolveQualifier(doc, qual);
         if (r && r.kind === 'module') {
           const remote = r.doc.decls.find((x) => x.name === word);
           if (remote) push(li, col, word.length, declarationToken(remote));
@@ -1289,7 +1390,7 @@ function scanSemanticTokens(doc) {
 function documentSymbols(doc) {
   return doc.decls.map((d) => {
     const col = nameColOnLine(doc, d.line, d.kind === SymbolKind.Event ? '>' : d.name, d.col);
-    const nameLen = d.kind === SymbolKind.Event ? 1 : d.name.length;
+    const nameLen = d.kind === SymbolKind.Event ? (d.name.startsWith('>!') ? 2 : 1) : d.name.length;
     return {
       name: d.name,
       detail: d.detail || '',
@@ -1303,7 +1404,7 @@ function documentSymbols(doc) {
         end: { line: d.line, character: col + nameLen },
       },
       children: d.children.map((c) => ({
-        name: c.name, detail: '', kind: c.kind,
+        name: c.name, detail: c.detail || '', kind: c.kind,
         range: { start: { line: c.line, character: c.col }, end: { line: c.line, character: c.col + c.name.length } },
         selectionRange: { start: { line: c.line, character: c.col }, end: { line: c.line, character: c.col + c.name.length } },
         children: [],
@@ -1322,7 +1423,7 @@ function completions(doc, pos) {
     if (locallyBound(doc, match[1].split('.')[0], pos)) return [];
     for (const [name, entry] of qualifiedDeclarations(doc))
       if (name.startsWith(match[1] + '.' + match[2])) add(name.slice(match[1].length + 1), entry.decl.detail, entry.decl.doc || '');
-    const resolved = resolveName(doc, match[1], 3);
+    const resolved = resolveQualifier(doc, match[1]);
     if (resolved) {
       const declarations = resolved.kind === 'module' ? resolved.doc.decls : resolved.decl.children || [];
       for (const d of declarations) if (d.name.startsWith(match[2]) && !items.has(d.name)) add(d.name, d.detail || d.name, d.doc || '');
