@@ -29,9 +29,10 @@ compile _ =
 cleanGen : Unit -> Unit | coeffect BuildEnv | effect Ops.Process, IO.
 cleanGen _ =
   cfg = get BuildEnv;
-  _ = Ops.runCommand ["mkdir","-p",cfg.gen];
-  stale = List.filter (Str.endsWith ".s") (ls cfg.gen);
-  List.each (fn name -> Ops.runCommand ["rm","-f","{cfg.gen}/{name}"]) stale.
+  # One command, and no listing read by this script: a listing taken here and
+  # then changed by the removals is a conflict when the stage commits, which
+  # failed every second build into the same directory.
+  Ops.runCommand ["sh","-c","mkdir -p \"$1\" && rm -f \"$1\"/*.s","fpr-clean",cfg.gen].
 
 copyUnits : Unit -> Unit | coeffect BuildEnv | effect Ops.Process, IO.
 copyUnits _ =

@@ -520,20 +520,27 @@ fnvBytes = B.foldl' (\h c -> (h `xor` fromIntegral c) * 1099511628211) 146959810
 fnv64 :: String -> Word64
 fnv64 = foldl' (\h c -> (h `xor` fromIntegral (fromEnum c)) * 1099511628211) 14695981039346656037
 
--- ESP-IDF builds use Sol; vendor tools must already be on PATH.
--- Flash/console automation is archived until its Sol transport is implemented.
+-- ESP-IDF builds and board runs are Sol scripts in machine/esp-idf: build.sol
+-- makes the image (vendor tools must already be on PATH), run.sol builds,
+-- flashes and becomes the program's console (it finds ESP-IDF under
+-- ~/.espressif when IDF_PATH is not set). FPR_ESP_TIMEOUT and --input are
+-- run.sol's own; see its header.
 espIdf :: String -> Plan -> [String] -> IO ()
-espIdf action p _ = do
-  when (action /= "build.sol") $ do
-    hPutStrLn stderr "ESP-IDF flash/console automation is retired pending a Sol implementation; use idf.py directly or the archived release"
-    exitFailure
+espIdf action p port = do
   home <- fprHome
   source <- makeAbsolute (pSource p)
   out <- makeAbsolute (fromMaybe (home </> "build" </> "esp-idf" </> takeBaseName (pSource p)) (pOut p))
   self <- getExecutablePath
-  (_, _, _, ph) <- createProcess (proc self ["sol", home </> "machine" </> "esp-idf" </> "build.sol", source, out]) {cwd = Just home}
+  let script name = home </> "machine" </> "esp-idf" </> name
+      argv
+        | action == "build.sol" = ["sol", script "build.sol", source, out]
+        | otherwise =
+            ["sol", script "run.sol", source, "--out", out]
+              ++ concatMap (\d -> ["--port", d]) port
+              ++ ["--verbose" | pVerbose p]
+  (_, _, _, ph) <- createProcess (proc self argv) {cwd = Just home}
   code <- waitForProcess ph
-  when (code == ExitSuccess) $
+  when (action == "build.sol" && code == ExitSuccess) $
     hPutStrLn stderr ("fpr build: " ++ (out </> "idf" </> "fpr_esp.bin"))
   exitWith code
 

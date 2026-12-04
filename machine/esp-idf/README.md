@@ -6,8 +6,8 @@ still works): boot, harts, park and wake, the heap, the context switch and the
 flash filesystem, plus the IDF project. Everything else
 a program sees is the same `machine/posix` and `runtime/` a unix program is
 built from. `fpr build` turns a program into an ESP-IDF application, the rv32
-code generator's output linked with those, as one IDF project. Flashing and
-the console are ESP-IDF's own tools for now (below).
+code generator's output linked with those, as one IDF project, and `fpr run`
+flashes it and is its console (below).
 
 Why it is built this way, and the workarounds ESP-IDF forced, are in
 docs/2026-09-23-ESP-IDF.md; its fixed limits are registered in docs/2026-09-19-BOUNDS.md.
@@ -57,12 +57,35 @@ directory: `fpr sol machine/esp-idf/build.sol PROGRAM DIR`. Each step is its
 own stage, so after a failure `fpr sol --resume machine/esp-idf/build.sol
 PROGRAM DIR` skips the steps that finished.
 
-`fpr run --host=esp-idf`, which built, flashed and became the program's
-console, is retired until its serial transport is written in Sol; it stops
-with a message. The scripts it used (`build.sh`, `run.sh`, `console.py`) and
-the board suite `tests/check_esp_board.py` were removed by the Sol-only
-cutover (commit 1b4aca16); `git show 1b4aca16^:PATH` recovers them. Until then, flash and watch the console with
-ESP-IDF's tools, in the same environment:
+To build, flash and watch a program in one step, with no environment set
+up (the script finds ESP-IDF under `~/.espressif` when `IDF_PATH` is not set):
+
+```sh
+fpr run machine/esp-idf/examples/cores.fpr --host=esp-idf [--port PORT] [-o DIR] [-v]
+fpr sol machine/esp-idf/run.sol PROGRAM.fpr [--port PORT] [--out DIR] [--timeout SECONDS] [--input LINE]... [--verbose] [--console-only]
+```
+
+`fpr run --host=esp-idf` is `machine/esp-idf/run.sol` (the Sol port of the
+`run.sh` and `console.py` that commit 1b4aca16 removed). The board program
+then behaves like a posix one: its output on stdout, the runtime's `[fpr]`
+lines and ESP-IDF's errors on stderr, its exit status as the status. A board
+that resets under the program is status 2, a program still running after
+`--timeout` (or `FPR_ESP_TIMEOUT`) seconds is 124. Console input is given as
+`--input LINE`, typed in once the runtime is up; `fpr run` does not forward
+its own stdin. The port is `--port`, else `FPR_ESP_PORT`, else the one USB
+serial device attached. `build.log` and `flash.log` stay in the build
+directory.
+
+The board suite is `machine/esp-idf/examples.sol` (the port of
+`tests/check_esp_board.py`): each example on the board, checked by its exit
+status and output.
+
+```sh
+fpr sol machine/esp-idf/examples.sol [--quick] [--port PORT] [--only NAME,NAME...]
+```
+
+`--quick` leaves out the radio examples. By hand, with ESP-IDF's tools in
+the environment above:
 
 ```sh
 cd DIR/idf
