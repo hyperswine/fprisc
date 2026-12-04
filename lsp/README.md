@@ -8,6 +8,35 @@ If you installed an older `jasen.fpr-lang` VSIX, disable or uninstall it before
 installing this extension. The publisher ID changed because `jasen` is unavailable
 to this publisher account; existing installations do not automatically migrate.
 
+## Version 0.9.5: workspace sweep
+
+Every FP-RISC and Sol repository on one machine was opened as a workspace
+(about 2,000 files in 19 runs, compiler check on) and each complaint traced to
+the server, the project's settings or the code.
+
+- The compiler's two output streams are read separately. They used to share
+  one buffer, so the JSON report on stderr could land in the middle of a
+  stdout line: the report was then not found and a line of raw JSON was shown
+  as a safety error on line 1.
+- Foreign declarations named by a `--foreign=FILE` entry in `fpr.checkArgs`
+  resolve, as those from `FPR_FOREIGN` already did, and a qualified foreign
+  name (`Sys.shutdownBegin`) no longer raises an unresolved-name hint.
+- `Cmd.None`, a builtin type's constructor reached through the type's name,
+  colours as a constructor and hovers as the type.
+- The optional unsafe-call hints (`fpr.unsafeCalls`) use the scope scanner:
+  a local bound by a pattern shadows an unsafe global, and a string nested in
+  an interpolation no longer hides or invents calls. `server/case-bindings.js`
+  is removed.
+
+Settings found wrong in the sweep, for reference: a compiler checkout needs
+`fpr.home` set to itself (else the installed release checks the checkout's
+std); a QOS checkout needs `fpr.home`, `fpr.compilerPath`, `fpr.modulePaths`
+and `fpr.checkArgs` with its target, prelude and `--foreign=`; programs that
+import siblings staged from another directory need that directory in
+`fpr.modulePaths`. A module that is only ever imported is still checked as a
+program, so a top-level `read` or `write`, or an approved library's unsafe
+helpers, report errors the importing program does not have.
+
 ## Version 0.9.4: local scopes
 
 An audit ran the server over 265 compiling files (std, examples, conformance

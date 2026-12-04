@@ -36,8 +36,10 @@ const log=event=>fs.appendFileSync(${JSON.stringify(events)},JSON.stringify({eve
 log('start');process.on('exit',()=>log('end'));
 if(text.includes('IGNORETERM'))process.on('SIGTERM',()=>{});
 setTimeout(()=>{if(text.includes('HUGE'))process.stdout.write('x'.repeat(20000));
+if(text.includes('SPLIT')){process.stdout.write('=== TYPE ERRORS ===\\n  * '+name+':1: in main: bad ');
+setTimeout(()=>process.stderr.write('note: on the other stream\\n'),30);setTimeout(()=>process.stdout.write('value\\n'),60);}
 if(text.includes('FAIL'))console.log('=== TYPE ERRORS ===\\n  * '+name+':1: in main: bad value');
-process.exitCode=text.includes('FAIL')?1:0;},Number(/WAIT=(\\d+)/.exec(text)?.[1]||40));
+process.exitCode=/FAIL|SPLIT/.test(text)?1:0;},Number(/WAIT=(\\d+)/.exec(text)?.[1]||40));
 `);
     fs.chmodSync(compiler, 0o755);
     const root = write('root.fpr', 'D = use "./dep".\nmain = D.value.\n');
@@ -89,6 +91,10 @@ process.exitCode=text.includes('FAIL')?1:0;},Number(/WAIT=(\\d+)/.exec(text)?.[1
     checker.check(failure); await until(() => done(failure).length === 1, 'failed check');
     checker.check(failure); await until(() => done(failure).length === 2, 'failed check retried');
     assert.equal(starts('failure.fpr').length, 2);
+    // stderr arriving in the middle of a stdout line must not split that line
+    const split = write('split.fpr', '# SPLIT\nmain = bad.\n');
+    checker.check(split); await until(() => done(split).length === 1, 'split streams');
+    assert.deepEqual(done(split)[0].report.get(split).map(d => d.message), ['in main: bad value']);
     const stale = write('stale.fpr', '# WAIT=250\nD = use "./leaf".\nmain = D.value.\n');
     checker.check(stale); await until(() => starts('stale.fpr').length === 1, 'stale start');
     write('leaf.fpr', 'value = 5.\n'); await sleep(350); assert.equal(done(stale).length, 0, 'disk changed in flight: discard result');

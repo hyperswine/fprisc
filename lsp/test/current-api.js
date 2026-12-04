@@ -233,6 +233,8 @@ j = fn danger -> danger 1.
 k x = Blanket.run x.
 reference = danger.
 text = "danger 1". # danger 1
+l x = (danger, other) = x; danger other.
+m x = "{safe "a"} {danger 1}".
 `;
     send('workspace/didChangeConfiguration', { settings: { fpr: { home, unresolvedNames:false } } });
     open(file, source);
@@ -241,12 +243,12 @@ text = "danger 1". # danger 1
     send('workspace/didChangeConfiguration', { settings: { fpr: { home, unresolvedNames:false, unsafeCalls:true } } });
     await ask('documentSymbol', file);
     const got = diagnostics.get(uri(file));
-    assert.deepEqual(got.map(d=>d.range.start.line), [3,6,7,8,9,10,16], `${ext}: only unsafe call sites`);
+    assert.deepEqual(got.map(d=>d.range.start.line), [3,6,7,8,9,10,16,20], `${ext}: only unsafe call sites`);
     assert(got.every(d=>d.code==='unsafe-call' && d.severity===3));
-    assert.deepEqual(got.map(d=>source.split('\n')[d.range.start.line].slice(d.range.start.character,d.range.end.character)), ['danger','danger','danger','alias','danger','danger','run'], 'underline symbol only');
+    assert.deepEqual(got.map(d=>source.split('\n')[d.range.start.line].slice(d.range.start.character,d.range.end.character)), ['danger','danger','danger','alias','danger','danger','run','danger'], 'underline symbol only');
     open(lib, 'danger : Int -> Int.\ndanger x = x.\nsafe x = x.');
     await ask('documentSymbol', file);
-    assert.deepEqual(diagnostics.get(uri(file)).map(d=>d.range.start.line), [3,6,9,10,16], 'import signature changes refresh callers');
+    assert.deepEqual(diagnostics.get(uri(file)).map(d=>d.range.start.line), [3,6,9,10,16,20], 'import signature changes refresh callers');
     send('workspace/didChangeConfiguration', { settings: { fpr: { home, unresolvedNames:false, unsafeCalls:false } } });
     await ask('documentSymbol', file);
     assert.deepEqual(diagnostics.get(uri(file)), [], 'switching off clears underlines');

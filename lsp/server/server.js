@@ -28,7 +28,6 @@
 
 const fs = require('fs');
 const path = require('path');
-const { caseBindings } = require('./case-bindings');
 const { scanScopes } = require('./scopes');
 const { unsafeCalls } = require('./unsafe-calls');
 const { createChecker, compilerContext, projectRoot } = require('./compiler-check');
@@ -274,7 +273,10 @@ function foreignDeclarations(uri) {
   const from = uriToPath(uri);
   if (!from) return new Set();
   const context = compilerContext(from, moduleSettings, projectRoot(from, rootPath));
-  const file = (context.env && context.env.FPR_FOREIGN) || '';
+  // the environment's file, else the one a `--foreign=FILE` check argument names
+  const args = context.settings.checkArgs || [];
+  const flag = args.map((a, i) => a.startsWith('--foreign=') ? a.slice(10) : a === '--foreign' ? args[i + 1] : '').find(Boolean);
+  const file = (context.env && context.env.FPR_FOREIGN) || (flag ? path.resolve(projectRoot(from, rootPath), flag) : '');
   if (!file) return new Set();
   try {
     const st = fs.statSync(file);
@@ -755,6 +757,14 @@ function coreMember(uri, name) {
   return b && (b.section === 'Constructors' || b.section === 'Types') ? b : null;
 }
 
+// `Cmd.None`: a constructor of a builtin type, named through the type (Sol
+// writes "no command" this way; a bare None is the Option constructor).
+function builtinConstructor(uri, type, name) {
+  const b = /^[A-Z]/.test(name) && builtinFor(uri, type);
+  const body = b && /=\s*Type\s*\((.*)\)/.exec(b.sig || '');
+  return body && body[1].split('|').some(c => c.trim().split(/\s+/)[0] === name) ? b : null;
+}
+
 function memberOf(srcDoc, name) {
   for (const decl of srcDoc.decls) {
     const child = decl.children && decl.children.find((c) => c.name === name);
@@ -858,6 +868,8 @@ function hoverFor(uri, doc, pos) {
     if (r) return null; // A source namespace shadows the builtin namespace.
     const q = builtinFor(uri, `${qualifier}.${word}`);
     if (q) return md(renderBuiltin(`${qualifier}.${word}`, q, uri));
+    const owner = builtinConstructor(uri, qualifier, word);
+    if (owner) return md(renderBuiltin(qualifier, owner, uri));
     return null;
   }
 
@@ -1144,7 +1156,7 @@ function flushPublish() {
 }
 function publishNow(uri, doc) {
   const diags = moduleSettings.unresolvedNames === false ? [] : unresolvedDiagnostics(doc);
-  if (moduleSettings.unsafeCalls === true) diags.push(...unsafeCalls(doc, { clauseBinders, clauseLocals, resolveName, builtinFor, caseBindings }));
+  if (moduleSettings.unsafeCalls === true) diags.push(...unsafeCalls(doc, { locallyBound, resolveName, builtinFor }));
   const qre = /([A-Za-z_][\w']*)\.([a-z_][\w']*)/g;
   for (let li = 0; moduleSettings.unresolvedNames !== false && li < doc.code.length; li++) {
     let m;
@@ -1154,7 +1166,8 @@ function publishNow(uri, doc) {
       const alias = doc.decls.find((d) => d.name === qual && d.usePath);
       if (!alias) {
         const namespace = Object.keys(BUILTINS).some(n => n.startsWith(qual + '.') && builtinFor(uri, n));
-        if (namespace && !resolveName(doc, qual, 3) && !builtinFor(uri, qual + '.' + member) && !doc.decls.some(d => d.name === qual + '.' + member)) {
+        if (namespace && !resolveName(doc, qual, 3) && !builtinFor(uri, qual + '.' + member) && !doc.decls.some(d => d.name === qual + '.' + member)
+            && !foreignDeclarations(uri).has(qual + '.' + member)) {
           const col = m.index + qual.length + 1;
           diags.push({ range: { start: { line: li, character: col }, end: { line: li, character: col + member.length } }, severity: 3, source: 'fpr', code: 'unresolved-name', message: `Cannot resolve '${qual}.${member}' (best-effort source scan).` });
         }
@@ -1228,73 +1241,6 @@ const KEYWORDS = new Set(['case', 'of', 'fn', 'use', 'Type', 'Sig', 'Struct', 'L
 // effect expression words: keywords only where the feature is on (doc.effects)
 const EFFECT_KEYWORDS = new Set(['perform', 'forward', 'exit', 'handle', 'with', 'managed', 'as', 'in', 'get', 'stage']);
 function isKeyword(doc, word) { return KEYWORDS.has(word) || (doc.effects && EFFECT_KEYWORDS.has(word)); }
-
-// pattern binders of one clause head line: lowercase idents in the
-// pattern region (before the first top-level `=` body marker), except
-// guard EXPRESSIONS -- in `| e1, p <- e2` only p binds; e1/e2 are uses.
-function clauseBinders(headLine, fnName) {
-  const binders = new Set();
-  // body starts at an `=` that is not ==, <=, >=, <-
-  let eq = -1;
-  for (let i = 0; i < headLine.length; i++) {
-    if (headLine[i] === '=' && headLine[i + 1] !== '=' &&
-        headLine[i - 1] !== '=' && headLine[i - 1] !== '<' && headLine[i - 1] !== '>' && headLine[i - 1] !== '!') {
-      eq = i; break;
-    }
-  }
-  const head = eq === -1 ? headLine : headLine.slice(0, eq);
-  const bar = head.indexOf('|');
-  const patPart = bar === -1 ? head : head.slice(0, bar);
-  const collect = (txt) => {
-    const re = /[a-z_][\w']*/g;
-    let m;
-    while ((m = re.exec(txt)) !== null) {
-      if (m[0] !== fnName && !KEYWORDS.has(m[0])) binders.add(m[0]);
-    }
-  };
-  collect(patPart.replace(new RegExp('^\\s*' + escapeRe(fnName) + "(?![\\w'])"), ''));
-  if (bar !== -1) {
-    // guards: only the LHS of each `<-` binds
-    for (const g of head.slice(bar + 1).split(',')) {
-      const arrow = g.indexOf('<-');
-      if (arrow !== -1) collect(g.slice(0, arrow));
-    }
-  }
-  return binders;
-}
-
-// Simple sequential bindings in the outer clause body. Delimiter tracking keeps
-// record fields and bindings in nested expressions out of the enclosing scope.
-function clauseLocals(doc, from, to) {
-  const body = doc.code.slice(from, to + 1).join('\n');
-  const assignment = /(?<![=<>!])=(?!=)/.exec(body);
-  if (!assignment) return [];
-  const locals = [];
-  let depth = 0, start = true, pending = null;
-  for (let i = assignment.index + 1; i < body.length; i++) {
-    const c = body[i];
-    if (start && depth === 0 && !/\s/.test(c)) {
-      const match = /^([a-z_][\w']*)\s*=(?!=)/.exec(body.slice(i));
-      if (match && !KEYWORDS.has(match[1])) {
-        const site = offsetToLineCol(body, i);
-        pending = { name: match[1], line: from + site.line, col: site.col };
-        locals.push(pending);
-      }
-      start = false;
-    }
-    if ('([{'.includes(c)) depth++;
-    else if (')]}'.includes(c)) depth--;
-    else if (c === ';' && depth === 0) {
-      if (pending) {
-        const visible = offsetToLineCol(body, i + 1);
-        pending.visible = { line: from + visible.line, col: visible.col };
-        pending = null;
-      }
-      start = true;
-    }
-  }
-  return locals;
-}
 
 // One edit publishes diagnostics twice (the new buffer, then the cancelled
 // check's republish) and both scan the tokens: keep them for one message.
@@ -1379,6 +1325,7 @@ function scanSemanticTokens(doc) {
         }
         if (builtinFor(doc.uri, qual + '.' + word)) { push(li, col, word.length, builtinToken(qual + '.' + word), TM.defaultLibrary); continue; }
         if (builtinSpaces.has(qual + '.' + word)) push(li, col, word.length, TT.namespace, TM.defaultLibrary);
+        else if (builtinConstructor(doc.uri, qual, word)) push(li, col, word.length, TT.enumMember, TM.defaultLibrary);
         continue;
       }
 

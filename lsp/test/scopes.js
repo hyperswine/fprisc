@@ -43,7 +43,8 @@ const textAt = (source, d) => source.split('\n')[d.range.start.line].slice(d.ran
 // Local scopes: every binding form colours as a local, resolves to its
 // binder, and raises no unresolved-name hint.
 (async () => {
-  const caps = await request('initialize', { rootUri: uri(temp), initializationOptions: { home } });
+  fs.writeFileSync(path.join(temp, 'hal.fpr'), 'Sys.shutdownBegin : Unit -> Unit .\nglInit : Int -> Int -> Int .\n');
+  const caps = await request('initialize', { rootUri: uri(temp), initializationOptions: { home, checkArgs: ['--system=posix', '--foreign=hal.fpr'] } });
   send('initialized', {});
   const legend = caps.capabilities.semanticTokensProvider.legend.tokenTypes;
   async function tokensOf(file) {
@@ -136,10 +137,17 @@ const textAt = (source, d) => source.split('\n')[d.range.start.line].slice(d.ran
   assert.equal((await ask('definition', user, 2, 10)).uri, uri(path.join(temp, 'shapes.fpr')), 'definition of an imported constructor');
   assert.deepEqual(await hints(user), [], 'imported constructors are resolved');
   const script = path.join(temp, 'host.sol');
-  open(script, 'text bytes = Utf8.decode bytes.\nget name = name.\nuse = get "x".\n');
+  open(script, 'text bytes = Utf8.decode bytes.\nget name = name.\nuse = get "x".\nidle m = (m, Cmd.None).\n');
   assert((await ask('hover', script, 0, 19)).contents.value.includes('Utf8.decode'), 'Sol host primitives have hovers');
   const st = await tokensOf(script);
   assert.equal(st.get('0:13'), 'namespace', 'a builtin namespace head');
+  assert.equal(st.get('3:17'), 'enumMember', 'a builtin type\'s constructor through the type name');
+  assert((await ask('hover', script, 3, 18)).contents.value.includes('Cmd = Type'), 'Cmd.None hovers as its type');
   assert.deepEqual(await hints(script), [], 'a definition may be named after an effect word');
+  // a host's primitives, declared in the file a `--foreign=` check argument names
+  const hosted = path.join(temp, 'hosted.fpr');
+  const hostedSource = 'stop u = Sys.shutdownBegin u.\nstart u = glInit 1 2.\nwrong u = Sys.shutdownNever u.\n';
+  open(hosted, hostedSource);
+  assert.deepEqual((await hints(hosted)).map(d => textAt(hostedSource, d)), ['shutdownNever'], 'foreign declarations resolve');
   console.log('scopes: local bindings, patterns, bounds and imported members PASS');
 })().catch(error => { console.error(error); process.exitCode = 1; }).finally(() => { clearTimeout(timer); srv.kill(); fs.rmSync(temp, { recursive: true, force: true }); });

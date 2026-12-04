@@ -432,20 +432,22 @@ function createChecker({ settings, workspaceRoot, readText, readOpen = () => nul
     }
     const job = { child, input, superseded: false, error: null };
     running.set(file, job); jobs.add(job);
-    const chunks = [];
+    // One buffer per stream: a chunk of the stderr report must not land in
+    // the middle of a stdout line (the report then is no line of its own).
+    const out = [], err = [];
     let size = 0;
     function fail(message) {
       if (job.failure) return;
       job.failure = message; clearTimeout(limit); stop(job);
     }
     const limit = setTimeout(() => fail('Compiler check timed out; save to retry.'), timeout);
-    const collect = c => {
+    const collect = chunks => c => {
       size += c.length;
       if (size > maxOutput) { if (!job.failure) fail('Compiler check output exceeded its limit; save to retry.'); }
       else chunks.push(c);
     };
-    if (child.stdout) child.stdout.on('data', collect);
-    child.stderr.on('data', collect);
+    if (child.stdout) child.stdout.on('data', collect(out));
+    child.stderr.on('data', collect(err));
     child.on('error', (e) => {
       job.error = e;
     });
@@ -458,7 +460,7 @@ function createChecker({ settings, workspaceRoot, readText, readOpen = () => nul
         if (!now.dirty && now.key === input.key) {
           if (job.error) { missing(compiler, job.error); onResult(file, null); }
           else if (job.failure || code !== null) {
-            const output = job.failure ? 'error: ' + job.failure : Buffer.concat(chunks).toString('utf8');
+            const output = job.failure ? 'error: ' + job.failure : [out, err].map(c => Buffer.concat(c).toString('utf8')).filter(Boolean).join('\n');
             const options = { cwd, mainPath: file, readText, failed: code !== 0 };
             let parsed, reportError;
             try { parsed = readReport(output, { readText, readOpen, failed: code !== 0 }); }

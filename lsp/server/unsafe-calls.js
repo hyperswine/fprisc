@@ -4,10 +4,13 @@
 // This intentionally does not infer the safety of arbitrary function values.
 function unsafeCalls(doc, api) {
   const tokens = [];
-  const lex = /#[^\n]*|"(?:\\[\s\S]|[^"\\])*"|[A-Za-z_][\w']*(?:\.[A-Za-z_][\w']*)*|\d+(?:\.\d+)?|->|<-|::|\|>\?|\|>|\|\||&&|==|!=|<=|>=|[^\s]/g;
-  for (const m of doc.text.matchAll(lex)) if (!m[0].startsWith('#')) tokens.push({ value: m[0], at: m.index });
+  // The code view: comments cut and string text blanked by the scan that
+  // knows a string can hold "{interpolated "code"}"; interpolated calls stay.
+  const text = doc.code.join('\n');
+  const lex = /[A-Za-z_][\w']*(?:\.[A-Za-z_][\w']*)*|\d+(?:\.\d+)?|->|<-|::|\|>\?|\|>|\|\||&&|==|!=|<=|>=|[^\s]/g;
+  for (const m of text.matchAll(lex)) tokens.push({ value: m[0], at: m.index });
   const lineStarts = [0];
-  for (let i = 0; i < doc.text.length; i++) if (doc.text[i] === '\n') lineStarts.push(i + 1);
+  for (let i = 0; i < text.length; i++) if (text[i] === '\n') lineStarts.push(i + 1);
   const position = at => {
     let lo = 0, hi = lineStarts.length;
     while (lo + 1 < hi) { const mid = (lo + hi) >> 1; if (lineStarts[mid] <= at) lo = mid; else hi = mid; }
@@ -19,8 +22,7 @@ function unsafeCalls(doc, api) {
     const text = doc.code.slice(from, to + 1).join('\n');
     const eq = /(?<![=<>!])=(?!=)/.exec(text);
     if (!eq) continue;
-    scopes.push({ from, to, start: lineStarts[from] + eq.index + 1,
-      params: api.clauseBinders(doc.code[from], d.name), locals: api.clauseLocals(doc, from, to) });
+    scopes.push({ from, to, start: lineStarts[from] + eq.index + 1 });
   }
   function signature(src, d) {
     const start = d.sigLine ?? d.line;
@@ -58,7 +60,6 @@ function unsafeCalls(doc, api) {
     const builtin = api.builtinFor(src.uri, name);
     return !!builtin && /:\s*unsafe\b/.test(builtin.sig);
   }
-  const caseBinding = api.caseBindings(doc.text);
   const diagnostics = [];
   for (let ti = 0; ti < tokens.length; ti++) {
     const t = tokens[ti];
@@ -67,12 +68,9 @@ function unsafeCalls(doc, api) {
     const scope = scopes.find(s => t.at >= s.start && pos.line <= s.to);
     if (!scope) continue;
     const first = t.value.split('.')[0];
-    if (scope.params.has(first) || caseBinding(first, t.at)) continue;
-    if (scope.locals.some(b => b.name === first && b.visible &&
-      (pos.line > b.visible.line || (pos.line === b.visible.line && pos.character >= b.visible.col)))) continue;
-    // Lambda parameters are unknown function values. Stay quiet when shadowed.
-    const preceding = doc.text.slice(scope.start, t.at);
-    if ([...preceding.matchAll(/\bfn\s+([a-z_][\w']*(?:\s+[a-z_][\w']*)*)\s*->/g)].some(m => m[1].split(/\s+/).includes(first))) continue;
+    // A parameter, a pattern or statement binding, a lambda parameter: an
+    // unknown function value, and it shadows a global of its name.
+    if (api.locallyBound(doc, first, pos.line, pos.character)) continue;
     let after = ti + 1, before = ti - 1;
     while (tokens[before]?.value === '(' && tokens[after]?.value === ')') { before--; after++; }
     const next = tokens[after]?.value || '';
