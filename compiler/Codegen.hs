@@ -6,7 +6,7 @@
 -- Static PAPs, constructor constants and module registries have a separate
 -- native data owner. Refusals are diagnostics; no text translator is retained.
 
-module Codegen (emitProgram, emitProgramWith,emitProgramWithSymbols,emitProgramWithImports,emitCheckedProgramWithImports,emitProductProgramWithImports, emitTypedProductProgramWithImports, TypedUse (..), Emission (..), NativeMode (..), NativeBackend (..), Granularity (..), Strict (..), externals, Target (..), rv64, rv32, codegenRev, productBackendWidth, foreignEntries, normalizesLiterals) where
+module Codegen (emitProgram, emitProgramWith,emitProgramWithSymbols,emitProgramWithImports,emitCheckedProgramWithImports,emitProductProgramWithImports, emitTypedProductProgramWithImports, TypedUse (..), Emission (..), NativeMode (..), NativeBackend (..), Granularity (..), Strict (..), externals, Target (..), rv64, rv32, codegenRev, productBackendWidth, foreignEntries, normalizesLiterals, planRewrites) where
 -- NOTE: emitProgram's `spec` flag gates Vec.map/filter/fold loop
 -- specialization. All scalar backends support the shared saved-register
 -- convention; x64 uses its XMM shadow bank for s6..s11.
@@ -53,6 +53,7 @@ import Core.Opt.Normalize (normIn, indexedMemory)
 import Core.Opt.Vector
 import Core.Opt.Vector.Plan
 import Core.Opt.Pipeline
+import Codegen.LowerTyped (Rewrites (..), rewriteErased)
 import Core.Opt.ProductParameters
 
 -- bump on ANY change to emitted code: it keys the build/units cache
@@ -249,6 +250,10 @@ reuses tgt = tgtReuse tgt && tgtW tgt == 8 && tgtFuel tgt && not (tgtArc tgt)
 normalizesLiterals :: Target -> Bool
 normalizesLiterals tgt = reuses tgt && tgtScalarFast tgt
 
+-- the erased optimizer's rewrites the typed plan is given on this target
+planRewrites :: Target -> Rewrites
+planRewrites tgt = Rewrites {rewriteLets = normalizesLiterals tgt, rewriteStrings = reuses tgt}
+
 foreignEntries :: Target -> M.Map String Prim
 foreignEntries tgt =
   M.union
@@ -410,7 +415,7 @@ nativeSelect typed placed reference tgt spec nm vkinds sigs ext exps prog emitte
     -- the boundary erasure as the plan sees it: where the optimizer's
     -- normalization runs, the plan has had the same let rewrites
     -- (Codegen.LowerTyped.normalizePlan)
-    boundary (ps, b) = comparable (ps, if normalizesLiterals tgt then normIn (S.fromList ps) b else b)
+    boundary = comparable . rewriteErased (planRewrites tgt)
     lowered0 = M.union (M.mapMaybe (either (const Nothing) Just) decisions) erased0
     typedUse = TypedUse
       { tuTyped = [n | (n, Right _) <- M.toList decisions],

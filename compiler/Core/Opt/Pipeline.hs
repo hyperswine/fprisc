@@ -4,7 +4,7 @@
 module Core.Opt.Pipeline
   (OptimizationOptions(..), CorePass(..), PassReport(..), OptimizedCore,
    optimizeCore,optimizeCoreWithImports,optimizeCoreWithCheckedImports,optimizeCoreWithProducts, optimizedProgram, optimizedSignatures, optimizationNotes,
-   optimizationReports, verifyPassResult) where
+   optimizationReports, verifyPassResult, buildStringsIn) where
 import Core.Syntax
 import Core.Opt.Fusion (fuseCompatibilityWithImports)
 import Core.Opt.Normalize (normIn)
@@ -136,7 +136,11 @@ verifyPassResult before after sigs = do
 -- piece is already its String: Infer's str! sites). Three or four pieces
 -- are the arguments of $strcat3 / $strcat4 instead: no tuple is allocated.
 buildStrings :: Prog -> Prog
-buildStrings=M.map (\fn@(ps,b)->if hasStrcat b then (ps,go b) else fn)
+buildStrings=M.map (\(ps,b)->(ps,buildStringsIn b))
+
+-- one body
+buildStringsIn :: Core -> Core
+buildStringsIn b0=if hasStrcat b0 then go b0 else b0
   where
     go e=case collectChain e of
       Just (ticks, leaves) ->

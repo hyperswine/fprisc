@@ -7,7 +7,7 @@ module Compiler.Compile.TypedReport
   )
 where
 
-import Codegen (Emission (..), Target (..), TypedUse (..), foreignEntries, normalizesLiterals, tgtName, tgtPolicy)
+import Codegen (Emission (..), Target (..), TypedUse (..), foreignEntries, planRewrites, tgtName, tgtPolicy)
 import Codegen.IR (Fn)
 import Compiler.CommandLine (CompileArguments (..))
 import qualified Compiler.Native.Core as NativeCore
@@ -101,7 +101,7 @@ prepareTypedInput linkedTgt result emitted extArities local = do
   let placedNames = Regions.resultPlacedNames result
       lowered =
         TypedLowering.typedFunctions
-          (normalizesLiterals linkedTgt)
+          (planRewrites linkedTgt)
           (tgtPolicy linkedTgt)
           extArities
           (foreignEntries linkedTgt)
@@ -157,13 +157,19 @@ reportTypedLowering linkedTgt lowered result emitted extArities label stages emi
             kind = Alpha.rewriteKind (snd (comparableCore planned)) (snd (comparableCore eligible))
             diff = if kind == "same" then Alpha.firstTextDifference (raw planned) (raw eligible) else Alpha.firstTextDifference (comparableCore planned) (comparableCore eligible)
         putStrLn ("# typed lowering optimized " ++ f ++ ": " ++ kind ++ "; " ++ diff)
+  -- FPR_TYPED_LOWER_OPTIMIZED_SHOW=NAME: both Cores of one function
+  showPlan <- lookupEnv "FPR_TYPED_LOWER_OPTIMIZED_SHOW"
+  forM_ showPlan $ \f -> unless skip $
+    forM_ ((,) <$> M.lookup f (TypedLowering.loweredCores lowered) <*> M.lookup f (emEligible emission)) $ \(planned, eligible) -> do
+      putStrLn ("# plan " ++ f ++ ": " ++ show (comparableCore planned))
+      putStrLn ("# lowered " ++ f ++ ": " ++ show (comparableCore eligible))
   -- slice 2 count: where the emitted bodies of the S1 functions change
   traceStages <- (== Just "1") <$> lookupEnv "FPR_TYPED_LOWER_STAGES"
   showName <- lookupEnv "FPR_TYPED_LOWER_STAGES_SHOW"
   when (traceStages || isJust showName) $ do
     let report =
           TypedLowering.check
-            (normalizesLiterals linkedTgt)
+            (planRewrites linkedTgt)
             (tgtPolicy linkedTgt)
             extArities
             (foreignEntries linkedTgt)

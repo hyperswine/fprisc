@@ -10,7 +10,7 @@
 -- authoritative; optimized and ownership/region exemptions remain explicit.
 -- Pattern evaluation and failure order follow Core.Typed.Erase, with typed
 -- leaves and binder identities retained through planning.
-module Codegen.LowerTyped (lowerFn, planCore, lowerRegionFn, planRegionCore, Layout (..)) where
+module Codegen.LowerTyped (lowerFn, planCore, lowerRegionFn, planRegionCore, Layout (..), Rewrites (..), allRewrites, noRewrites, rewriteErased) where
 
 import Compiler.DataLayout (tupWideBase)
 import Core.Region.Syntax (Hook (..), hookName)
@@ -23,6 +23,9 @@ import Codegen.Lower (Prim, Reason, L, Cx (..), lowerEntry, refuse, ended, newBl
 import Codegen.Policy
 import Core.Identity (BinderId (..), Namespace (..))
 import Core.Primitives (entryTickName)
+import Core.Opt.Normalize (normIn)
+import Core.Opt.Pipeline (buildStringsIn)
+import qualified Data.Set as RS
 import Core.Syntax (Core (..), Prog)
 import Core.Typed.Syntax hiding (Local)
 import qualified Core.Typed.Syntax as T
@@ -127,21 +130,8 @@ normalizePlan = go M.empty
       _ -> (n, pend)
     usedHere env here y = M.member y here || any (\v -> case M.lookup v env of Just (PRef y') -> y' == y; _ -> False) (M.keys here)
     counts e = M.fromListWith (+) [(k, 1 :: Int) | k <- keysInto e []]
-    keysInto e acc = case e of
-      PRef k -> k : acc
-      PApp _ as -> foldr keysInto acc as
-      PIf a b c -> keysInto a (keysInto b (keysInto c acc))
-      PLet _ a b -> keysInto a (keysInto b acc)
-      PEqInt a _ -> keysInto a acc
-      PTag _ _ a -> keysInto a acc
-      PMk _ _ fs -> foldr keysInto acc fs
-      PProj _ a -> keysInto a acc
-      PStrEq a _ -> keysInto a acc
-      PList xs -> foldr keysInto acc xs
-      PCall f as -> keysInto f (foldr keysInto acc as)
-      PLam _ b -> keysInto b acc
-      _ -> acc
-    occurs k e = k `elem` keysInto e []
+    keysInto = planKeys
+    occurs = planOccurs
     rw e = case e of
       PLet x a (PRef y) | x == y -> a
       PLet x a (PIf (PTag tid var (PRef y)) th el)
@@ -151,6 +141,148 @@ normalizePlan = go M.empty
       PIf (PLet x a c) th el
         | not (occurs x th), not (occurs x el) -> rw (PLet x a (rw (PIf c th el)))
       _ -> e
+
+planKeys :: TE -> [Key] -> [Key]
+planKeys e acc = case e of
+  PRef k -> k : acc
+  PApp _ as -> foldr planKeys acc as
+  PIf a b c -> planKeys a (planKeys b (planKeys c acc))
+  PLet _ a b -> planKeys a (planKeys b acc)
+  PEqInt a _ -> planKeys a acc
+  PTag _ _ a -> planKeys a acc
+  PMk _ _ fs -> foldr planKeys acc fs
+  PProj _ a -> planKeys a acc
+  PStrEq a _ -> planKeys a acc
+  PList xs -> foldr planKeys acc xs
+  PCall f as -> planKeys f (foldr planKeys acc as)
+  PLam _ b -> planKeys b acc
+  _ -> acc
+planOccurs :: Key -> TE -> Bool
+planOccurs k e = k `elem` planKeys e []
+
+-- Which of the erased optimizer's rewrites the plan is given, so that it
+-- stands for the Core that optimizer hands to lowering on this target.
+data Rewrites = Rewrites
+  { rewriteLets :: Bool -- Core.Opt.Normalize.normIn (Codegen.normalizesLiterals)
+  , rewriteStrings :: Bool -- Core.Opt.Pipeline's string building (Codegen.reuses)
+  }
+
+allRewrites, noRewrites :: Rewrites
+allRewrites = Rewrites True True
+noRewrites = Rewrites False False
+
+-- the same rewrites on one erased definition: the Core the plan stands for
+rewriteErased :: Rewrites -> ([String], Core) -> ([String], Core)
+rewriteErased r (ps, b) = (ps, (if rewriteStrings r then buildStringsIn else id) (if rewriteLets r then normIn (RS.fromList ps) b else b))
+
+rewritePlan :: Rewrites -> TE -> TE
+rewritePlan r = (if rewriteStrings r then buildStringsPlan else id) . (if rewriteLets r then normalizePlan else id)
+
+-- Core.Opt.Pipeline.buildStringsIn on the plan, rule for rule: an
+-- interpolation or (+) chain becomes one runtime call over its pieces
+-- (docs/2026-12-05-PIPELINE-STEP-2.md).
+buildStringsPlan :: TE -> TE
+buildStringsPlan = go
+  where
+    go e = case collectChain e of
+      Just (ticks, leaves) ->
+        let built = case foldLits (map go leaves) of
+              [x] -> x
+              [a, b] -> PApp "strcat" [a, b]
+              xs@[_, _, _] -> PApp "$strcat3" (map unstr xs)
+              xs@[_, _, _, _] -> PApp "$strcat4" (map unstr xs)
+              xs -> PApp "$strcatT" [PMk (tupleTid (length xs)) 0 (map unstr xs)]
+         in wrapFuel ticks built
+      Nothing -> case e of
+        PApp h as -> PApp h (map go as)
+        PIf a b c -> PIf (go a) (go b) (go c)
+        PLet k a b -> PLet k (go a) (go b)
+        PEqInt a i -> PEqInt (go a) i
+        PTag tid var a -> PTag tid var (go a)
+        PMk tid var fs -> PMk tid var (map go fs)
+        PProj i a -> PProj i (go a)
+        PStrEq a str -> PStrEq (go a) str
+        PList xs -> PList (map go xs)
+        PCall f as -> PCall (go f) (map go as)
+        PLam ks b -> PLam ks (go b)
+        _ -> e
+    cat t = case t of
+      PApp "strcat" [a, b] -> Just (a, b)
+      PCall (PGlobal "strcat") [a, b] -> Just (a, b)
+      _ -> Nothing
+    isFuel t = case t of PTick -> True; _ -> False
+    stripFuel t = case t of
+      PLet k a rest | isFuel a, not (planOccurs k rest) -> let (ts, core) = stripFuel rest in ((k, a) : ts, core)
+      _ -> ([], t)
+    wrapFuel ts body = foldr (\(k, a) acc -> PLet k a acc) body ts
+    enough ls = length ls >= 3 || hasAdjLits ls
+    collectChain e = case chainFromRhs' e of
+      Just (ts, ls) | enough ls -> Just (ts, ls)
+      _ -> Nothing
+    -- a chain headed here: a strcat, or a single-use let that the next
+    -- strcat consumes on its left
+    chainFromRhs' e = case stripFuel e of
+      (ts, x) | Just (a, b) <- cat x ->
+        let (tsA, lsA) = chainArg a
+            (tsB, lsB) = chainArg b
+         in Just (ts ++ tsA ++ tsB, lsA ++ lsB)
+      (ts, PLet k rhs body)
+        | not (isFuel rhs),
+          Just (tsR, lsR) <- chainFromRhs rhs,
+          all (\(b, _) -> not (planOccurs b body)) tsR,
+          Just (tsB, lsB) <- consumeLeft k body ->
+            Just (ts ++ tsR ++ tsB, lsR ++ lsB)
+      _ -> Nothing
+    chainArg x = case chainFromRhs' x of
+      Just r -> r
+      Nothing -> ([], [x])
+    chainFromRhs rhs = case stripFuel rhs of
+      (ts, x) | Just (a, b) <- cat x ->
+        let (tsA, lsA) = chainArg a
+            (tsB, lsB) = chainArg b
+         in Just (ts ++ tsA ++ tsB, lsA ++ lsB)
+      (ts, PLet k r1 b1)
+        | not (isFuel r1),
+          Just (ts1, ls1) <- chainFromRhs r1,
+          all (\(b, _) -> not (planOccurs b b1)) ts1,
+          Just (ts2, ls2) <- consumeLeft k b1 ->
+            Just (ts ++ ts1 ++ ts2, ls1 ++ ls2)
+      -- a leading let of a value may move outside the combined call
+      (ts, PLet k r1 b1)
+        | not (isFuel r1),
+          isValue r1,
+          Just (ts2, ls2) <- chainFromRhs b1 ->
+            Just (ts ++ ((k, go r1) : ts2), ls2)
+      _ -> Nothing
+    isValue t = case t of
+      PRef _ -> True
+      PGlobal _ -> True
+      PInt _ -> True
+      PStr _ -> True
+      PLam _ _ -> True
+      _ -> False
+    consumeLeft k body = case stripFuel body of
+      (ts, x) | Just (PRef v, b) <- cat x, v == k, not (planOccurs k b) ->
+        let (tsB, lsB) = chainArg b in Just (ts ++ tsB, lsB)
+      (ts, PLet k2 rhs2 rest2)
+        | not (isFuel rhs2), not (planOccurs k rest2),
+          Just (tsR, lsR) <- consumeLeft k rhs2,
+          all (\(b, _) -> not (planOccurs b rest2)) tsR,
+          Just (tsRest, lsRest) <- consumeLeft k2 rest2 ->
+            Just (ts ++ tsR ++ tsRest, lsR ++ lsRest)
+      _ -> Nothing
+    foldLits (PStr a : PStr b : rest) = foldLits (PStr (a ++ b) : rest)
+    foldLits (x : rest) = x : foldLits rest
+    foldLits [] = []
+    hasAdjLits (PStr _ : PStr _ : _) = True
+    hasAdjLits (_ : rest) = hasAdjLits rest
+    hasAdjLits [] = False
+    unstr t = case t of
+      PApp "str" [x] -> x
+      PCall (PGlobal "str") [x] -> x
+      _ -> t
+    -- runtime/fpr.h: Tup2 4, Tup3 5, Tup4..Tup8 10..14, wider T_TUPN + n
+    tupleTid n | n == 2 = 4 | n == 3 = 5 | n <= 8 = n + 6 | otherwise = tupWideBase + n
 
 pLet :: Key -> TE -> TE -> TE
 pLet k a b = case a of
@@ -213,10 +345,10 @@ data V
 
 type TEnv = M.Map Key (VId, Ty)
 
-lowerFn :: Bool -> Policy -> Layout -> Prog -> M.Map String Int -> M.Map String Prim -> Function -> Either Reason Fn
+lowerFn :: Rewrites -> Policy -> Layout -> Prog -> M.Map String Int -> M.Map String Prim -> Function -> Either Reason Fn
 -- the Core the plan stands for (parameters and body): what the erased
 -- lowering would be given for the same function before any optimization
-planCore :: Bool -> Layout -> Function -> Either Reason ([String], Core)
+planCore :: Rewrites -> Layout -> Function -> Either Reason ([String], Core)
 planCore normalizes layout f = do
   planned <- plan normalizes layout (functionBody f)
   pure (map (keyName . KBinder . binderId) (functionParameters f), toCore planned)
@@ -226,12 +358,12 @@ lowerFn normalizes policy layout prog ext hal f = do
   lowerEntry policy M.empty prog ext hal (functionName f) (map binderName (functionParameters f)) $ \cx pvs ->
     lowerTail cx (M.fromList (zip (map (KBinder . binderId) (functionParameters f)) pvs)) planned
 
-planRegionCore :: Bool -> Layout -> R.Function -> Either Reason ([String], Core)
+planRegionCore :: Rewrites -> Layout -> R.Function -> Either Reason ([String], Core)
 planRegionCore normalizes layout rf = do
   planned <- planRegion normalizes layout rf
   pure (map (keyName . KBinder . R.parameterId) (R.functionParameters rf), toCore planned)
 
-lowerRegionFn :: Bool -> Policy -> Layout -> Prog -> M.Map String Int -> M.Map String Prim -> R.Function -> Either Reason Fn
+lowerRegionFn :: Rewrites -> Policy -> Layout -> Prog -> M.Map String Int -> M.Map String Prim -> R.Function -> Either Reason Fn
 lowerRegionFn normalizes policy layout prog ext hal rf = do
   planned <- planRegion normalizes layout rf
   lowerEntry policy M.empty prog ext hal (R.functionLabel rf) (map R.parameterName (R.functionParameters rf)) $ \cx pvs ->
@@ -240,11 +372,11 @@ lowerRegionFn normalizes policy layout prog ext hal rf = do
 -- Plan the whole body once, before lowering, with one supply of scrutinee
 -- names: the plan is pure, and erasure's fallback duplication lowers the same
 -- subtree more than once.
-plan :: Bool -> Layout -> Expr -> Either Reason TE
-plan normalizes layout body = (if normalizes then normalizePlan else id) . fst <$> planExpr layout 0 body
+plan :: Rewrites -> Layout -> Expr -> Either Reason TE
+plan normalizes layout body = rewritePlan normalizes . fst <$> planExpr layout 0 body
 
-planRegion :: Bool -> Layout -> R.Function -> Either Reason TE
-planRegion normalizes layout rf = (if normalizes then normalizePlan else id) . fst <$> planRegionBody layout rf
+planRegion :: Rewrites -> Layout -> R.Function -> Either Reason TE
+planRegion normalizes layout rf = rewritePlan normalizes . fst <$> planRegionBody layout rf
 
 planRegionBody :: Layout -> R.Function -> Either Reason (TE, Int)
 planRegionBody layout rf = case R.functionBody rf of

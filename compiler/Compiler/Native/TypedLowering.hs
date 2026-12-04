@@ -40,7 +40,7 @@ data Report = Report
 
 -- `emitted`: the names the unit emits; `ext`: the imported arities the
 -- emission uses.
-check :: Bool -> Policy -> M.Map String Int -> M.Map String Prim -> Native.NativeCore -> S.Set String -> Report
+check :: Typed.Rewrites -> Policy -> M.Map String Int -> M.Map String Prim -> Native.NativeCore -> S.Set String -> Report
 check normalizes policy ext hal native emitted =
   Report (censusNote (census known functions)) (S.size s1) (count isAgreed)
     [(n, r) | (n, Refused r) <- outcomes] (count isBoth) (count isErase) [d | (_, Disagree d) <- outcomes]
@@ -67,7 +67,7 @@ check normalizes policy ext hal native emitted =
       _ -> EraseRefused
     -- the plan has the optimizer's let normalization where the target
     -- runs it, so the erasure it is compared with is given the same
-    normalized (ps, b) = (ps, if normalizes then normIn (S.fromList ps) b else b)
+    normalized = Typed.rewriteErased normalizes
     -- erase each owner alone, so one owner's refusal cannot hide the rest
     erasedOf n = do
       def <- maybe (Left "absent") Right (M.lookup n definitions)
@@ -97,7 +97,7 @@ data Lowered = Lowered
 -- program does not (Mono's compatibility clones, an imported template), or
 -- defines with another arity, is called as a local function there, so the
 -- typed lowering's call table is that one first.
-typedFunctions :: Bool -> Policy -> M.Map String Int -> M.Map String Prim -> Native.NativeCore -> Maybe RT.Program -> S.Set String -> S.Set String -> Prog -> Lowered
+typedFunctions :: Typed.Rewrites -> Policy -> M.Map String Int -> M.Map String Prim -> Native.NativeCore -> Maybe RT.Program -> S.Set String -> S.Set String -> Prog -> Lowered
 typedFunctions normalizes policy ext hal native regions placed emitted local =
   Lowered (censusNote (census known functions)) (S.size s1)
     (M.fromList [(n, fn) | (n, Right fn) <- allResults]) [(n, why) | (n, Left why) <- allResults]

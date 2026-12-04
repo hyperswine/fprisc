@@ -65,7 +65,7 @@ lowerings fn erased0 =
       params = map binderName (functionParameters fn)
       prog = M.singleton name (params, erased)
       e = Lower.lowerFn m2Policy M.empty prog M.empty M.empty name (params, erased)
-      t = Typed.lowerFn True m2Policy layout prog M.empty M.empty fn
+      t = Typed.lowerFn Typed.allRewrites m2Policy layout prog M.empty M.empty fn
    in (show <$> e, show <$> t)
 
 agrees :: Function -> Core -> Bool
@@ -101,9 +101,26 @@ main = do
   -- without the normalization it is the erasure as written
   let sameCore (ps, a) b = canonical (ps, a) == canonical (["n"], b)
   check "the normalized plan is the normalized erasure"
-    (either (const False) (`sameCore` normIn (S.singleton "n") pickErased) (Typed.planCore True layout pick))
+    (either (const False) (`sameCore` normIn (S.singleton "n") pickErased) (Typed.planCore Typed.allRewrites layout pick))
   check "the plain plan is the erasure as written"
-    (either (const False) (`sameCore` pickErased) (Typed.planCore False layout pick))
+    (either (const False) (`sameCore` pickErased) (Typed.planCore Typed.noRewrites layout pick))
+
+  -- say a b = "<" + a + str b + ">" + "!": the plan carries the optimizer's
+  -- string building (one call over the pieces, adjacent literals folded)
+  let tStr = TC "String"
+      sa = binder 30 "a" tStr
+      sb = binder 31 "b" tInt
+      lit = ex tStr . StringValue
+      cat x y = call tStr "strcat" [x, y]
+      say = Function "say" [sa, sb] (cat (cat (cat (lit "<") (local sa)) (call tStr "str" [local sb])) (cat (lit ">") (lit "!")))
+      sayErased = app "strcat" [app "strcat" [app "strcat" [CStr "<", CVar "a"], app "str" [CVar "b"]], app "strcat" [CStr ">", CStr "!"]]
+      sayBuilt = app "$strcat4" [CStr "<", CVar "a", CVar "b", CStr ">!"]
+      sameSay (ps, a) b = canonical (ps, a) == canonical (["a", "b"], b)
+  check "the plan builds a string chain as the optimizer does"
+    (either (const False) (`sameSay` sayBuilt) (Typed.planCore Typed.allRewrites layout say)
+      && snd (Typed.rewriteErased Typed.allRewrites (["a", "b"], sayErased)) == sayBuilt)
+  check "the plain plan keeps the chain"
+    (either (const False) (`sameSay` sayErased) (Typed.planCore Typed.noRewrites layout say))
 
   -- flag b = case b of True -> 1; False -> 0 (the last arm is covered: no test)
   let b = binder 2 "b" tBool
@@ -138,7 +155,7 @@ main = do
       built = Function "lit" [lx] (ex listT (ListBuilder (binderId lx) (binderId lx) (ex listT (ListValue [local lx, int 1]))))
       listProg = M.fromList [("lit", (["x"], litErased)), ("Cons", (["h", "t"], CMk 3 1 [CVar "h", CVar "t"])), ("Nil", ([], CMk 3 0 []))]
       erasedLit = Lower.lowerFn m2Policy M.empty listProg M.empty M.empty "lit" (["x"], litErased)
-      typedOfList fn = Typed.lowerFn True m2Policy layout listProg M.empty M.empty fn
+      typedOfList fn = Typed.lowerFn Typed.allRewrites m2Policy layout listProg M.empty M.empty fn
       sameFn x y = case (x, y) of (Right x', Right y') -> x' {I.fnSourceParams = []} == y' {I.fnSourceParams = []}; _ -> False
   check ("a list literal agrees (slice 3f): " ++ show (erasedLit, typedOfList lit)) (sameFn erasedLit (typedOfList lit))
   check "a list builder agrees with its body (slice 3f)" (sameFn erasedLit (typedOfList built))
@@ -155,7 +172,7 @@ main = do
       -- the hooks are HAL primitives in a compile (tgtHal), as here
       hal = foreignEntries rv64 {tgtHal = M.fromList [("$callPend", 1), ("$callLeave", 2)]}
       erasedCaller = Lower.lowerFn m2Policy M.empty regionProg M.empty hal "caller" (["n"], callerErased)
-      typedCaller = Typed.lowerFn True m2Policy layout regionProg M.empty hal caller
+      typedCaller = Typed.lowerFn Typed.allRewrites m2Policy layout regionProg M.empty hal caller
   check ("a call region agrees: " ++ show (erasedCaller, typedCaller))
     (case (erasedCaller, typedCaller) of (Right a, Right b) -> a {I.fnSourceParams = []} == b {I.fnSourceParams = []}; _ -> False)
 
@@ -171,7 +188,7 @@ main = do
       maskErased = app "band" [CVar "x", app "+" [CInt 1, CInt 1]]
       maskProg = M.singleton "mask" (["x"], maskErased)
       erasedMask = Lower.lowerFn m2Policy M.empty maskProg M.empty bitHal "mask" (["x"], maskErased)
-      typedMask = Typed.lowerFn True m2Policy layout maskProg M.empty bitHal mask
+      typedMask = Typed.lowerFn Typed.allRewrites m2Policy layout maskProg M.empty bitHal mask
   check ("a delegated primitive with a substituted literal agrees: " ++ show (erasedMask, typedMask))
     (case (erasedMask, typedMask) of (Right a, Right b) -> a {I.fnSourceParams = []} == b {I.fnSourceParams = []}; _ -> False)
   -- a target without the optimizer's normalization (RV32, fuel-free, ARC)
@@ -179,7 +196,7 @@ main = do
   let keptErased = CLet "k" (CInt 1) (app "band" [CVar "x", app "+" [CVar "k", CInt 1]])
       keptProg = M.singleton "mask" (["x"], keptErased)
       erasedKept = Lower.lowerFn m2Policy M.empty keptProg M.empty bitHal "mask" (["x"], keptErased)
-      typedKept = Typed.lowerFn False m2Policy layout keptProg M.empty bitHal mask
+      typedKept = Typed.lowerFn Typed.noRewrites m2Policy layout keptProg M.empty bitHal mask
   check ("without normalization the literal let is kept: " ++ show (erasedKept, typedKept))
     (case (erasedKept, typedKept) of (Right a, Right b) -> a {I.fnSourceParams = []} == b {I.fnSourceParams = []}; _ -> False)
   -- With exact-Int OBitVal, `let k = 1 in band x (k + 1)` and `band x (1 + 1)`
@@ -208,7 +225,7 @@ main = do
         (CErr "case: no matching pattern; arms were [Pair a b]"))
       swapProg = M.singleton "swap" (["p"], swapErased)
       erasedSwap = Lower.lowerFn m2Policy M.empty swapProg M.empty M.empty "swap" (["p"], swapErased)
-      typedSwap = Typed.lowerFn True m2Policy pairLayout swapProg M.empty M.empty swap
+      typedSwap = Typed.lowerFn Typed.allRewrites m2Policy pairLayout swapProg M.empty M.empty swap
   check ("a constructor match and value agree: " ++ show (erasedSwap, typedSwap))
     (case (erasedSwap, typedSwap) of (Right x', Right y') -> x' {I.fnSourceParams = []} == y' {I.fnSourceParams = []}; _ -> False)
 
@@ -230,18 +247,18 @@ main = do
   let readProg = M.singleton "readVector" (["handle"], readCore)
       hal = M.insert "$vec.at.int" (Lower.Prim 2 (Just "fpr_g_vec_at") Nothing) (foreignEntries rv64)
       readErased = Lower.lowerFn m2Policy M.empty readProg M.empty hal "readVector" (["handle"],normIn (S.singleton "handle") readCore)
-      readTyped = Typed.lowerFn True m2Policy layout readProg M.empty hal readFn
+      readTyped = Typed.lowerFn Typed.allRewrites m2Policy layout readProg M.empty hal readFn
   check ("pair-free vector access agrees and preserves the read: " ++ show (readErased,readTyped))
     (case (readErased,readTyped) of (Right a,Right b) -> a == b; _ -> False)
   check "a pair-free read cannot escape its binding"
-    (isLeft (Typed.planCore True layout (Function "badVector" [handle]
+    (isLeft (Typed.planCore Typed.allRewrites layout (Function "badVector" [handle]
       (ex pairTy (VectorReadPair Read.At [int 0] (local handle))))))
   check "vector read with the wrong index arity refuses"
-    (isLeft (Typed.planCore True layout (readFn {functionBody=ex tInt (LetPattern pairPat
+    (isLeft (Typed.planCore Typed.allRewrites layout (readFn {functionBody=ex tInt (LetPattern pairPat
       (ex pairTy (VectorReadPair Read.At [] (local handle))) (local element))})))
   let builder = Function "vectorBuilder" [] (ex (TFn tInt vecTy)
         (VectorBuild BuildEmpty (ex (TLayout tInt) (LayoutLiteral ""))))
-  check "vector layout and builder plan agree" (case Typed.planCore True layout builder of
+  check "vector layout and builder plan agree" (case Typed.planCore Typed.allRewrites layout builder of
     Right ([], body) -> body == app (builderRuntimeName BuildEmpty) [CStr ""]
     _ -> False)
 
@@ -250,8 +267,8 @@ main = do
   let mode = NativeMode PerFunction StrictOff "typed-probe" (Just (DirectRV W64 HartTp)) False noTune False True False False
       target = rv64 {tgtNative = Just mode}
       prog = M.singleton "pick" (["n"], pickErased)
-      typedOf fn = (either error id (Typed.lowerFn True (tgtPolicy target) layout prog M.empty (foreignEntries target) fn),
-                    either error id (Typed.planCore True layout fn))
+      typedOf fn = (either error id (Typed.lowerFn Typed.allRewrites (tgtPolicy target) layout prog M.empty (foreignEntries target) fn),
+                    either error id (Typed.planCore Typed.allRewrites layout fn))
       emitWith typed = emitTypedProductProgramWithImports typed S.empty prog emptyProductParameters S.empty M.empty target False True []
         M.empty (publicSymbols S.empty) S.empty prog
       good = emitWith (M.singleton "pick" (typedOf pick))
@@ -335,7 +352,7 @@ main = do
         (R.ReceiveThunk cState cTick [R.LiveSlot n 0] (R.Value (local n))) M.empty []
       regionAgrees name rf =
         let e = Lower.lowerFn m2Policy M.empty rProg M.empty rHal name (rProg M.! name)
-            t = Typed.lowerRegionFn True m2Policy layout rProg M.empty rHal rf
+            t = Typed.lowerRegionFn Typed.allRewrites m2Policy layout rProg M.empty rHal rf
          in sameFn e t
   check "LoopEntry region lowering agrees" (regionAgrees "loop" loopEntryRf)
   check "LoopInner region lowering agrees" (regionAgrees "$loop.in" loopInnerRf)
