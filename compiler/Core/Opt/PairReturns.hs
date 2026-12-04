@@ -11,7 +11,7 @@ import Core.Opt.ProductParameters (VariantLayout)
 import qualified Core.Opt.NestedReturns as Nested
 import Control.Applicative ((<|>))
 import Workers (ScalarSignatures)
-import KernelKinds (Kind(..))
+import Compiler.DataLayout (Kind(..))
 import Data.Graph (flattenSCC, stronglyConnComp)
 import Data.List (foldl', stripPrefix)
 import Text.Read (readMaybe)

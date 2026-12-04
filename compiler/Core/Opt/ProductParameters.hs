@@ -4,7 +4,7 @@
 -- step, not an eager tree of every instantiated recursive type.
 module Core.Opt.ProductParameters
   (ProductParameters,emptyProductParameters,checkedProductParameters,parameterProduct,
-   CheckedKinds,checkedKinds,rawKind,
+   CheckedKinds,checkedKinds,withCheckedKinds,rawKind,
    VariantLayout,StorageLayout(..),StorageField(..),storagePlans,storageLists,variantResults,withImportedVariantResults,withCloneVariantResults,withoutVariantResults,renameProductParameters,expandProductParameter,productParameterKey) where
 import Compiler.DataLayout
 import Core.Syntax (Prog)
@@ -14,7 +14,7 @@ import Ownership.TypeShape (linShapeT)
 import Type.Substitution (variables)
 import Core.Region.Interface
 import Type.Syntax
-import KernelKinds (Kind(..))
+import Compiler.DataLayout (Kind(..))
 import Control.DeepSeq (deepseq)
 import qualified Data.Map.Strict as M
 import qualified Data.Set as S
@@ -54,6 +54,12 @@ rawKind ty=case ty of
   TC "F32"->Just KS
   TC "Bool"->Just KB
   _->Nothing
+
+-- Checked kinds stated directly, for unit tests that build erased Core by hand
+-- and so have no checked interface to read them from.
+withCheckedKinds :: [(String,[String],([Maybe Kind],Maybe Kind))] -> ProductParameters -> ProductParameters
+withCheckedKinds given (ProductParameters a b c d e f kinds)=
+  ProductParameters a b c d e f (M.union (M.fromList [(n,(ps,k)) | (n,ps,k)<-given]) kinds)
 
 -- The checked kinds of the functions whose parameters still match.
 checkedKinds :: Prog -> ProductParameters -> CheckedKinds

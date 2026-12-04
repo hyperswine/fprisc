@@ -1,11 +1,12 @@
 import ExportPlans (checkExports)
 import Core.Syntax
 import Core.Opt.Pipeline
+import Core.Opt.ProductParameters (emptyProductParameters, withCheckedKinds)
 import Core.Opt.PairReturns (productWorkerWidth,productReturnProgramWithVariants)
 import Core.Opt.Vector (vecSpec, pipelinePlan)
 import Core.Opt.Vector.Plan
 import Core.Primitives
-import KernelKinds (Kind(..))
+import Compiler.DataLayout (Kind(..))
 import Control.Monad (unless, forM_)
 import Control.Exception (ErrorCall(..), evaluate, try)
 import Workers (Agreement(..), scalarWorkersWith)
@@ -32,39 +33,40 @@ main = do
         (app "sum" [app "-" [v "n",CInt 1],app "+" [v "a",v "n"]])
       source=M.singleton "sum" (["n","a"],sumBody)
       opts=none {optWorkers=True,optScalarWorkers=True,optNormalize=True,optReuse=True}
-      result=right (optimizeCore opts S.empty source)
+      checkedSum=withCheckedKinds [("sum",["n","a"],([Just KI,Just KI],Just KI))] emptyProductParameters
+      result=right (optimizeCoreWithProducts checkedSum S.empty M.empty opts S.empty source)
       sigs=optimizedSignatures result
       worker="$worker.scalar.sum"
   check "private worker created" (M.member worker (optimizedProgram result))
   check "worker ABI retained through normalization and reuse" (M.lookup worker sigs==Just ([KI,KI],KI))
   check "public entry retained" (fst (optimizedProgram result M.! "sum")==["n","a"])
-  -- P2 signature bridge: checked kinds are the worker authority, KernelKinds the assertion
+  -- Signature bridge: checked kinds are the only source of worker signatures
   let bridge ck prog=scalarWorkersWith (M.fromList ck) prog
-      counts (_,_,a)=(agreed a,guarded a,unchecked a,checkedOnly a)
+      counts (_,_,a)=agreed a
       sigsOf (_,s,_)=s
       intSum=[("sum",([Just KI,Just KI],Just KI))]
-  check "bridge: checked Int signature is the authority and agrees" (counts (bridge intSum source)==(1,0,0,0))
+  check "bridge: checked Int signature is the authority" (counts (bridge intSum source)==1)
   check "bridge: the checked signature is the worker signature" (M.lookup worker (sigsOf (bridge intSum source))==Just ([KI,KI],KI))
-  check "bridge: a non-raw checked parameter stays guarded" (counts (bridge [("sum",([Nothing,Just KI],Just KI))] source)==(0,1,0,0))
-  check "bridge: no checked interface is unchecked" (counts (bridge [] source)==(0,0,1,0))
-  check "bridge: an arity mismatch is not authoritative" (counts (bridge [("sum",([Just KI],Just KI))] source)==(0,1,0,0))
+  let noWorker ck=counts (bridge ck source)==0 && M.null (sigsOf (bridge ck source))
+  check "bridge: a non-raw checked parameter has no worker" (noWorker [("sum",([Nothing,Just KI],Just KI))])
+  check "bridge: no checked interface has no worker" (noWorker [])
+  check "bridge: an arity mismatch has no worker" (noWorker [("sum",([Just KI],Just KI))])
   conflict <- try (evaluate (agreed (let (_,_,a)=bridge [("sum",([Just KB,Just KI],Just KI))] source in a)))
-  check "bridge: a disagreement stops the compile" (case conflict of
+  check "bridge: checked kinds the body contradicts stop the compile (sum)" (case conflict of
     Left (ErrorCall msg) -> "signature bridge" `isInfixOf` msg
     Right _ -> False)
-  -- n is returned and passed along but never constrained: KernelKinds cannot
-  -- infer the loop, the checked Int signature admits it once KernelKinds
-  -- verifies the body under it (slice 4).
+  -- n is returned and passed along but never constrained: the checked Int
+  -- signature admits it once the body is verified under it.
   let carryBody=CIf (app "==" [v "k",CInt 0]) (v "n") (app "carry" [v "n",app "-" [v "k",CInt 1]])
       carry=M.singleton "carry" (["n","k"],carryBody)
       carried=bridge [("carry",([Just KI,Just KI],Just KI))] carry
-  check "bridge: a checked-only component is counted" (counts carried==(0,0,0,1))
+  check "bridge: a pass-through component is counted" (counts carried==1)
   check "bridge: a checked-only component gets its worker" (M.lookup "$worker.scalar.carry" (sigsOf carried)==Just ([KI,KI],KI))
-  check "bridge: a pass-through Bool is admitted" (counts (bridge [("carry",([Just KB,Just KI],Just KB))] carry)==(0,0,0,1))
+  check "bridge: a pass-through Bool is admitted" (counts (bridge [("carry",([Just KB,Just KI],Just KB))] carry)==1)
   -- n is returned, so a checked Int result with a Bool n cannot be verified
-  unverified <- try (evaluate (checkedOnly (let (_,_,a)=bridge [("carry",([Just KB,Just KI],Just KI))] carry in a)))
+  unverified <- try (evaluate (agreed (let (_,_,a)=bridge [("carry",([Just KB,Just KI],Just KI))] carry in a)))
   check "bridge: checked kinds the body contradicts stop the compile" (case unverified of
-    Left (ErrorCall msg) -> "cannot verify" `isInfixOf` msg
+    Left (ErrorCall msg) -> "cannot be verified" `isInfixOf` msg
     Right _ -> False)
   check "named pass order" (map passName (optimizationReports result)==
     [LocalProducts,MakeWorkers,NormalizeForReuse,ReuseConstructors,BuildStrings,PairReturns,LocalPacks])
@@ -201,35 +203,33 @@ main = do
   let callbacks=M.fromList [("inc",(["x"],app "+" [v "x",CInt 1])),
                             ("pos",(["x"],app ">" [v "x",CInt 0]))]
       expr=app "Vec.map" [v "inc",app "Vec.filter" [v "pos",v "xs"]]
-      (plan,args)=maybe (error "pipeline admission") id (pipelinePlan M.empty callbacks (=="xs") expr)
+      callbackKinds=M.fromList [("inc",([Just KI],Just KI)),("pos",([Just KI],Just KB))]
+      (plan,args)=maybe (error "pipeline admission") id (pipelinePlan callbackKinds callbacks (=="xs") expr)
       expected="pipeline@PipePlan {pipeStages = [(\"filter\",\"pos\",[]),(\"map\",\"inc\",[])], pipeElement = KI, pipeAccumulator = Nothing}"
   check "typed pipeline stages" (case spOp plan of
     FusedPipeline p -> pipeStages p==[(Filter,"pos",[]),(Map,"inc",[])]
     _ -> False)
   check "entry vector order" (args==[v "xs"])
   check "existing symbol serialization" (operationKey (spOp plan)==expected)
-  check "shadowed primitive declines" (case pipelinePlan M.empty callbacks (`elem` ["xs","Vec.map"]) expr of Nothing->True; _->False)
+  check "shadowed primitive declines" (case pipelinePlan callbackKinds callbacks (`elem` ["xs","Vec.map"]) expr of Nothing->True; _->False)
   check "layout payload survives punctuation" (operationKey (LayoutMap "a@b")=="mapAs@a@b")
   let layoutExpr=app "Vec.mapAs" [CStr "a@b",v "inc",v "xs"]
   check "layout plan has typed payload" (case vecSpec False M.empty callbacks (=="xs") layoutExpr of
     Just (p,_) -> spOp p==LayoutMap "a@b"
     _ -> False)
-  -- P2 bridge slice 5: a callback that only moves its argument gives the
-  -- lenient solver nothing, so it guessed Int; the checked F64 kinds win.
+  -- A callback that only moves its argument constrains nothing; its kinds
+  -- come from the checked interface or it has no raw-word kernel.
   let pickProg=M.fromList [("pick",(["acc","x"],v "x"))]
       foldExpr=app "Vec.fold" [v "pick",CInt 0,v "xs"]
       kindsWith ck=fmap (spKinds . fst) (vecSpec False (M.fromList ck) pickProg (=="xs") foldExpr)
-  check "vector callback: lenient kinds guess Int" (kindsWith []==Just (Just ([KI,KI],KI)))
+  check "vector callback: no checked interface, no kernel" (kindsWith []==Nothing)
   check "vector callback: checked F64 kinds are the authority"
     (kindsWith [("pick",([Just KD,Just KD],Just KD))]==Just (Just ([KD,KD],KD)))
-  check "vector callback: an incomplete checked signature keeps the lenient kinds"
-    (kindsWith [("pick",([Nothing,Just KD],Just KD))]==Just (Just ([KI,KI],KI)))
-  contradiction <- try (evaluate (kindsWith [("plus1",([Just KD],Just KD))] `seq`
-    fmap (spKinds . fst) (vecSpec False (M.fromList [("inc",([Just KD],Just KD))]) callbacks (=="xs")
-      (app "Vec.map" [v "inc",v "xs"]))))
-  check "vector callback: checked kinds strict inference contradicts stop the compile" (case contradiction of
-    Left (ErrorCall msg) -> "signature bridge" `isInfixOf` msg
-    Right _ -> False)
+  check "vector callback: an incomplete checked signature has no kernel"
+    (kindsWith [("pick",([Nothing,Just KD],Just KD))]==Nothing)
+  check "vector callback: checked kinds the body contradicts have no kernel"
+    (fmap (spKinds . fst) (vecSpec False (M.fromList [("inc",([Just KD],Just KD))]) callbacks (=="xs")
+      (app "Vec.map" [v "inc",v "xs"]))==Nothing)
   check "float primitive inventory" ("F32.+" `elem` fPrimsOf Float32 && "F64.+" `notElem` fPrimsOf Float32)
   -- A checked-in byte oracle made from the previous FPRISC.Core definition.
   -- Every constructor appears, including Unicode and multi-byte integers.

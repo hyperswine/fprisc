@@ -1,18 +1,22 @@
--- Kinds of the raw-word callback ABI, solved independently for every argument
--- and result. Conflicts/unsupported Core decline to the ordinary tagged path.
+-- Kinds of the raw-word callback ABI. `verifyComponent` checks kinds given by
+-- checked interfaces against erased bodies and infers nothing. `signature` is
+-- the one remaining inference: the derived bodies of record-map fields and
+-- SoA duals in Core.Opt.Vector, which have no checked name
+-- (docs/2026-12-05-PIPELINE-STEP-4.md). Unsupported Core declines to the
+-- ordinary tagged path.
 --
 -- Cross-reference: AOT raw-word specialization uses `Kind` (KI/KD/KS/KB:
 -- raw Int, F64, F32, boxed), whereas Sol's JIT uses `Sol.JitCore.JTy`
 -- (JB/JI/JD/JW: bottom, exact i64, inexact f64, ambiguous numeric). They are
 -- intentionally separate lattices; see `compiler/Sol/JitCore.hs`.
-module KernelKinds (Kind(..), signature, signatureStrict, componentSignatures, verifyComponent) where
+module KernelKinds (signature, verifyComponent) where
 import Core.Syntax (Core(..), Prog)
+import Compiler.DataLayout (Kind(..))
 import Control.Monad.State.Strict
 import Control.Monad (guard, zipWithM_)
 import Core.Primitives (entryTickName)
 import qualified Data.Map.Strict as M
 
-data Kind = KI | KD | KS | KB deriving (Eq,Show)
 data Term = Var Int | Known Kind deriving (Eq)
 data Solve = Solve Int (M.Map Int Term) (M.Map String ([Term],Term))
 type K = StateT Solve Maybe
@@ -83,33 +87,6 @@ signature prog ps body = evalStateT solve (Solve 0 M.empty M.empty)
       result <- expr False prog (M.fromList (zip ps args)) body
       let kind t = do r <- resolve t; pure (case r of Known k -> k; Var _ -> KI)
       ks <- mapM kind args; k <- kind result; pure (ks,k)
-
--- Ordinary functions can be representation-polymorphic. Unlike a guarded
--- vector column, an unconstrained parameter supplies no integer evidence.
-signatureStrict :: Prog -> [String] -> Core -> Maybe ([Kind],Kind)
-signatureStrict prog ps body = evalStateT solve (Solve 0 M.empty M.empty)
-  where
-    solve = do
-      args <- mapM (const fresh) ps
-      result <- expr True prog (M.fromList (zip ps args)) body
-      let kind t = resolve t >>= \r -> case r of Known k -> pure k; _ -> lift Nothing
-      ks <- mapM kind args; k <- kind result; pure (ks,k)
-
--- Solve one recursive component in a single constraint environment. Callees
--- outside it have independently proved signatures. An unresolved component
--- declines as a unit, so evidence from its callers can never pin a generic
--- callee to a representation. Each function body is visited once.
-componentSignatures :: Prog -> [String] -> M.Map String ([Kind],Kind)
-                    -> Maybe (M.Map String ([Kind],Kind))
-componentSignatures prog names imports = evalStateT solve (Solve 0 M.empty known)
-  where
-    known = M.map (\(args,result) -> (map Known args,Known result)) imports
-    solve = do
-      terms <- traverse (function True prog) names
-      kinds <- traverse concrete terms
-      pure (M.fromList (zip names kinds))
-    concrete (args,result) = (,) <$> traverse kind args <*> kind result
-    kind t = resolve t >>= \r -> case r of Known k -> pure k; Var _ -> lift Nothing
 
 -- Check given signatures for one component instead of inferring them: every
 -- member body must type under its own signature, with callees inside the

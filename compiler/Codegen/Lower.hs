@@ -37,7 +37,7 @@ import Control.Monad.Except (ExceptT, catchError, runExceptT, throwError)
 import Control.Monad.State.Strict
 import Data.List (isPrefixOf)
 import qualified Data.Map.Strict as M
-import KernelKinds (Kind (..))
+import Compiler.DataLayout (Kind(..))
 import Workers (ScalarSignatures)
 import Core.Opt.PairReturns (productWorkerWidth)
 import Core.Syntax (ProductMarker(..),productMarker,storedNodeName)

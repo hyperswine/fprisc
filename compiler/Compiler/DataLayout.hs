@@ -1,5 +1,5 @@
 -- Runtime layout vocabulary shared by native lowering and compatibility APIs.
-module Compiler.DataLayout (Layouts(..),tupWideBase,wideTup,smallTupleLayouts,storedListTid,storedListVariant,i64Store,i64Load,i64StoreAt,i64Fields,fnv32,tidFor,collectI64Fields) where
+module Compiler.DataLayout (Kind(..),Layouts(..),tupWideBase,wideTup,smallTupleLayouts,storedListTid,storedListVariant,i64Store,i64Load,i64StoreAt,i64Fields,fnv32,tidFor,collectI64Fields) where
 import Data.Bits (xor)
 import Data.Char (isDigit,ord)
 import Data.List (foldl')
@@ -7,6 +7,13 @@ import Data.Word (Word32)
 import Frontend.Syntax (STop(..),Ty(..))
 import Core.Syntax (Core(..))
 import qualified Data.Map.Strict as M
+
+-- The kind of one argument or result in the raw-word ABI of scalar workers
+-- and vector kernels: a raw Int, a raw F64, a raw F32, or a boxed (tagged)
+-- value. Checked interfaces give them (Core.Opt.ProductParameters
+-- checkedKinds); KernelKinds.verifyComponent checks erased bodies under them.
+-- Sol's JIT has its own lattice (Sol.JitCore.JTy).
+data Kind = KI | KD | KS | KB deriving (Eq,Show)
 
 data Layouts=Layouts
   { constructorLayouts :: M.Map String (Int,Int,Int), shapeLayouts :: M.Map [String] Int,

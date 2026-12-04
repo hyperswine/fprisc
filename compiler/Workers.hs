@@ -7,10 +7,11 @@ import Codegen.IR (arityCeiling)
 import Core.Primitives (scalarPrimitives, entryTickName)
 import Core.Syntax (Core(..), Prog)
 import Core.Opt.ProductParameters
-import KernelKinds (Kind(..), componentSignatures, verifyComponent)
+import Compiler.DataLayout (Kind(..))
+import KernelKinds (verifyComponent)
 import qualified Data.Map.Strict as M
 import qualified Data.Set as S
-import Data.List (foldl',intercalate,isPrefixOf,sortOn)
+import Data.List (foldl',isPrefixOf,sortOn)
 import Data.Maybe (mapMaybe)
 import Data.Graph (SCC(..), flattenSCC, stronglyConnComp)
 
@@ -221,47 +222,24 @@ workerizeWithResultFacts products fields tupleScalars scalars prog =
   in bridge `seq` (q,["# private workers: fields="++show nf++" scalar="++show (M.size sigs)]
         ++ [bridgeNote bridge | scalars] ++ fieldNotes, sigs, products')
 
--- P2 signature bridge (docs/2026-11-08-P2-SIGNATURE-BRIDGE.md). Slice 2: a
--- scalar worker's signature comes from its checked interface. KernelKinds
--- still solves the same component from erased Core, as an assertion:
---   agreed      the checked kinds give the signature and KernelKinds agrees;
---   guarded     a member's checked type is not all raw words (a type
---               variable, say), so KernelKinds' solution is used, and it must
---               agree with every checked raw position; the wrapper's runtime
---               test still selects the general body (semantic policy Rule 2);
---   unchecked   no checked interface: KernelKinds' solution is used;
---   checkedOnly the checked kinds admit a component KernelKinds cannot infer
---               (a parameter only passed along). Admitted since slice 4 once
---               KernelKinds verifies every member body under them.
--- A disagreement on a checked raw position stops the compile.
--- uncheckedNames lists the unchecked functions, so the bridge note shows which
--- source functions still rely on KernelKinds alone.
-data Agreement = Agreement { agreed :: !Int, guarded :: !Int, unchecked :: !Int, checkedOnly :: !Int
-                           , uncheckedNames :: [String] }
+-- A scalar worker's signature comes from its checked interface
+-- (docs/2026-11-08-P2-SIGNATURE-BRIDGE.md, docs/2026-12-05-PIPELINE-STEP-4.md):
+-- every member of the component must be checked as all raw words, and the kind
+-- checker (KernelKinds.verifyComponent) must accept every member body under
+-- those kinds. Nothing is inferred from erased Core: a component with an
+-- incomplete checked interface has no worker. Checked kinds the bodies
+-- contradict stop the compile.
+newtype Agreement = Agreement { agreed :: Int }
 
 noAgreement :: Agreement
-noAgreement = Agreement 0 0 0 0 []
-
--- Every position the checked interface fixes must match KernelKinds' kind.
--- Right True: every position is checked. Right False: some are not raw words.
-agreeWith :: CheckedKinds -> String -> ([Kind], Kind) -> Either String Bool
-agreeWith checked name (ks, r) = case M.lookup name checked of
-  Just (cks, cr) | length cks == length ks ->
-    let positions = zip (cr : cks) (r : ks)
-    in if or [c /= k | (Just c, k) <- positions]
-         then Left ("signature bridge: KernelKinds solved " ++ show (ks, r) ++ " for " ++ name
-                    ++ " but its checked interface says " ++ show (cks, cr))
-         else Right (all ((/= Nothing) . fst) positions)
-  _ -> Right False
+noAgreement = Agreement 0
 
 -- For tests: the scalar worker pass with explicit checked kinds.
 scalarWorkersWith :: CheckedKinds -> Prog -> (Prog,ScalarSignatures,Agreement)
 scalarWorkersWith = scalarWorkers
 
 bridgeNote :: Agreement -> String
-bridgeNote a = "# signature bridge: agreed=" ++ show (agreed a) ++ " guarded=" ++ show (guarded a)
-  ++ " unchecked=" ++ show (unchecked a) ++ " checked_only=" ++ show (checkedOnly a)
-  ++ concat [" unchecked_names=" ++ intercalate "," (uncheckedNames a) | not (null (uncheckedNames a))]
+bridgeNote a = "# signature bridge: checked=" ++ show (agreed a)
 
 -- Successive field plans need not publish a quadratic chain of general
 -- fallback bodies. A generated guard entry used ONLY by its parent can join
@@ -648,25 +626,12 @@ scalarWorkers checked prog = (M.union wrapped workers,M.mapKeys worker chosen,br
     solve (known, b) component
       | S.disjoint members wanted = (known, b)
       | M.size imports /= S.size external = (known, b)
-      | otherwise = case (fromChecked, inferred) of
-          (Just sigs, Just ks)
-            | sigs == ks -> (M.union sigs known, b { agreed = agreed b + M.size sigs })
-            | otherwise -> error ("signature bridge: KernelKinds solved " ++ show ks
-                                  ++ " but the checked interfaces say " ++ show sigs)
-          -- Slice 4: the checked kinds admit what inference declines (a
-          -- parameter only passed along), once KernelKinds verifies every
-          -- member body under them.
-          (Just sigs, Nothing)
-            | verifyComponent prog sigs imports -> (M.union sigs known, b { checkedOnly = checkedOnly b + M.size sigs })
+      | otherwise = case fromChecked of
+          Just sigs
+            | verifyComponent prog sigs imports -> (M.union sigs known, b { agreed = agreed b + M.size sigs })
             | otherwise -> error ("signature bridge: the checked interfaces say " ++ show sigs
-                                  ++ " but KernelKinds cannot verify the bodies under them")
-          (Nothing, Just ks) -> case traverse (uncurry (agreeWith checked)) (M.toList ks) of
-            Left err -> error err
-            Right _
-              | any (`M.member` checked) names -> (M.union ks known, b { guarded = guarded b + M.size ks })
-              | otherwise -> (M.union ks known, b { unchecked = unchecked b + M.size ks
-                                                  , uncheckedNames = uncheckedNames b ++ M.keys ks })
-          (Nothing, Nothing) -> (known, b)
+                                  ++ " but the bodies cannot be verified under them")
+          Nothing -> (known, b)
       where names = flattenSCC component
             members = S.fromList names
             external = S.unions (map edges names) `S.difference` members
@@ -682,10 +647,6 @@ scalarWorkers checked prog = (M.union wrapped workers,M.mapKeys worker chosen,br
               ks <- sequence cks
               r <- cr
               if length ks == length ps then Just (n, (ks, r)) else Nothing
-            -- the assertion: KernelKinds' solution from erased Core
-            inferred = do
-              sigs <- componentSignatures prog names imports
-              if all scalarKinds (M.elems sigs) then Just sigs else Nothing
     chosen = M.restrictKeys signatures (reachable S.empty (filter (`M.member` signatures) loops))
     worker n = prefix++"scalar."++n
     raw (CInt n) = app "$scalar.unbox" [CInt n]

@@ -6,7 +6,8 @@ import Core.Syntax
 import Core.Primitives
 import Core.Analysis
 import Core.Opt.Vector.Plan
-import KernelKinds (Kind(..), signature, signatureStrict, verifyComponent)
+import Compiler.DataLayout (Kind(..))
+import KernelKinds (signature, verifyComponent)
 import Core.Opt.ProductParameters (CheckedKinds)
 import qualified Data.Map.Strict as M
 import qualified Data.Set as S
@@ -88,24 +89,16 @@ vecSpec fusion checked prog isLocal e = do
   typed <- typePlan checked prog p
   pure (typed,args)
 
--- P2 signature bridge, slice 5: a named callback's raw-word kinds come from
--- its checked interface once KernelKinds verifies the body under them. The
--- lenient solver defaults every unconstrained position to Int, so an F64
--- callback that only moves its argument (`pick acc x = x`) was planned as Int
--- and its kernel always fell back at the runtime kind guard. A callback with
--- no complete checked interface (a lambda, a record-map field, a type
--- variable) keeps the lenient solution. A checked signature that strict
--- inference contradicts stops the compile.
+-- A named callback's raw-word kinds come from its checked interface, once
+-- the kind checker (KernelKinds.verifyComponent) accepts the body under them.
+-- Nothing is inferred: a callback whose checked interface is incomplete (a
+-- type variable, a boxed position) or whose body cannot be verified has no
+-- raw-word kernel and keeps the ordinary tagged path.
 callbackKinds :: CheckedKinds -> Prog -> String -> [String] -> Core -> Maybe ([Kind],Kind)
-callbackKinds checked prog f ps b = case M.lookup f checked of
-  Just (cks,cr) | Just ks <- sequence cks, Just r <- cr, length ks == length ps ->
-    if verifyComponent prog (M.singleton f (ks,r)) M.empty then Just (ks,r)
-    else case signatureStrict prog ps b of
-      Just inferred | inferred /= (ks,r) ->
-        error ("signature bridge: vector callback " ++ f ++ " is checked as " ++ show (ks,r)
-               ++ " but KernelKinds infers " ++ show inferred)
-      _ -> signature prog ps b
-  _ -> signature prog ps b
+callbackKinds checked prog f ps _ = case M.lookup f checked of
+  Just (cks,cr) | Just ks <- sequence cks, Just r <- cr, length ks == length ps
+                , verifyComponent prog (M.singleton f (ks,r)) M.empty -> Just (ks,r)
+  _ -> Nothing
 
 -- The soft-float switch covers column kernels as well as scalar primitives.
 -- A comparison can return Bool/Int while still consuming floats; record maps
