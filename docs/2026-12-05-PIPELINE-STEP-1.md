@@ -83,3 +83,24 @@ by the identity and the assembly of every program compared.
   resolves some modules through its own home and compiles a different set.)
 - `make unit-tests`, and `tests/run.sol`: 50 run, 0 unexpected.
 - Not run: the QOS sweep.
+
+## Starting point for Step 2
+
+`examples/logbook.fpr`, posix, this commit:
+
+- `# typed lowering` totals: s1=2517, typed=2491, direct=2328, optimized=116,
+  worker=87, refused=0.
+- `FPR_TYPED_LOWER_OPTIMIZED=1` lists 279 reshaped functions: 162 `same`,
+  68 `plan application vs lowered application`, 38 single-use lets sunk,
+  3 `plan constructor vs lowered application`, 8 lets that differ.
+- `FPR_TYPED_LOWER_STAGES=1` (root unit): s1=410, first changed at
+  placed=108, at mono=19, at optimized=151.
+
+The 19 "mono" functions are the erased specializer's share. Step 2 has to
+port that rewrite as well as `BuildStrings` and the fusion cases.
+
+## Open
+
+- The local-binding rule is a language rule. It matches what the old lowering
+  did and the "shadowing is silent" line of the v1 semantics draft, but it was
+  chosen here, not by the owner.

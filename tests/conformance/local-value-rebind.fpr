@@ -1,4 +1,4 @@
-# clause: v1.0 semantics (local bindings; decided 5 Dec 2026). A local value
+# clause: v1.0 semantics (local bindings; 5 Dec 2026, as the lowering always behaved). A local value
 # binding is not in scope in its own right side: `e = e + 1` names the previous
 # `e`. Only a function binding (parameters, or a lambda) is recursive.
 count : Int -> Int .

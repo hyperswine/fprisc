@@ -1,4 +1,4 @@
-# clause: v1.0 semantics (local bindings; decided 5 Dec 2026). A value binding
+# clause: v1.0 semantics (local bindings; 5 Dec 2026, as the lowering always behaved). A value binding
 # that names itself with no earlier binding of that name is an unbound name,
 # not a recursive value.
 main =
