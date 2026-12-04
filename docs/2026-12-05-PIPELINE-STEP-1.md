@@ -99,8 +99,7 @@ by the identity and the assembly of every program compared.
 The 19 "mono" functions are the erased specializer's share. Step 2 has to
 port that rewrite as well as `BuildStrings` and the fusion cases.
 
-## Open
+## Decided (owner, 5 December)
 
-- The local-binding rule is a language rule. It matches what the old lowering
-  did and the "shadowing is silent" line of the v1 semantics draft, but it was
-  chosen here, not by the owner.
+- The local-binding rule above is the language rule.
+- The erased specializer's port is part of Step 2.
