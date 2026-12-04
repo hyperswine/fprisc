@@ -7783,6 +7783,1371 @@
    }
   }
  },
+ "Cap.root": {
+  "sig": "Cap.root : Unit -> Cap.Root",
+  "section": "Sol host primitives (sol-vm/Sol/Cap.hs)",
+  "doc": "The root capability, readable only by a top-level statement. Its grants come from `sol --allow KIND=VALUE` or the project file; `Cap.serial`, `Cap.net`, `Cap.proc` and `Cap.fs` derive narrower capabilities from it.",
+  "profile": "sol",
+  "variants": {
+   "sol": {
+    "sig": "Cap.root : Unit -> Cap.Root",
+    "doc": "The root capability, readable only by a top-level statement. Its grants come from `sol --allow KIND=VALUE` or the project file; `Cap.serial`, `Cap.net`, `Cap.proc` and `Cap.fs` derive narrower capabilities from it.",
+    "section": "Sol host primitives (sol-vm/Sol/Cap.hs)"
+   }
+  }
+ },
+ "Cap.serial": {
+  "sig": "Cap.serial : Cap.Root -> String -> Result Cap.Serial String",
+  "section": "Sol host primitives (sol-vm/Sol/Cap.hs)",
+  "doc": "The signature says this function opens the board and runs esptool, nothing\nelse. `--requirements` lists the port and the executable. Run without\n`--allow serial=…`, it fails at `Cap.serial` with the flag to add.",
+  "profile": "sol",
+  "variants": {
+   "sol": {
+    "sig": "Cap.serial : Cap.Root -> String -> Result Cap.Serial String",
+    "doc": "The signature says this function opens the board and runs esptool, nothing\nelse. `--requirements` lists the port and the executable. Run without\n`--allow serial=…`, it fails at `Cap.serial` with the flag to add.",
+    "section": "Sol host primitives (sol-vm/Sol/Cap.hs)"
+   }
+  }
+ },
+ "Cap.net": {
+  "sig": "Cap.net : Cap.Root -> String -> Result Cap.Net String",
+  "section": "Sol host primitives (sol-vm/Sol/Cap.hs)",
+  "doc": "**Derivations.** `Cap.serial`, `Cap.net`, `Cap.proc`, `Cap.fs` take the root\nand return `Err` naming the missing `--allow` flag when the request is\noutside the grants. `Cap.readOnly`, `Cap.under` and `Cap.port` narrow.\nPaths are compared after resolving `.` and `..` in the text; symbolic links\nare not followed.",
+  "profile": "sol",
+  "variants": {
+   "sol": {
+    "sig": "Cap.net : Cap.Root -> String -> Result Cap.Net String",
+    "doc": "**Derivations.** `Cap.serial`, `Cap.net`, `Cap.proc`, `Cap.fs` take the root\nand return `Err` naming the missing `--allow` flag when the request is\noutside the grants. `Cap.readOnly`, `Cap.under` and `Cap.port` narrow.\nPaths are compared after resolving `.` and `..` in the text; symbolic links\nare not followed.",
+    "section": "Sol host primitives (sol-vm/Sol/Cap.hs)"
+   }
+  }
+ },
+ "Cap.proc": {
+  "sig": "Cap.proc : Cap.Root -> String -> Result Cap.Proc String",
+  "section": "Sol host primitives (sol-vm/Sol/Cap.hs)",
+  "doc": "**Derivations.** `Cap.serial`, `Cap.net`, `Cap.proc`, `Cap.fs` take the root\nand return `Err` naming the missing `--allow` flag when the request is\noutside the grants. `Cap.readOnly`, `Cap.under` and `Cap.port` narrow.\nPaths are compared after resolving `.` and `..` in the text; symbolic links\nare not followed.",
+  "profile": "sol",
+  "variants": {
+   "sol": {
+    "sig": "Cap.proc : Cap.Root -> String -> Result Cap.Proc String",
+    "doc": "**Derivations.** `Cap.serial`, `Cap.net`, `Cap.proc`, `Cap.fs` take the root\nand return `Err` naming the missing `--allow` flag when the request is\noutside the grants. `Cap.readOnly`, `Cap.under` and `Cap.port` narrow.\nPaths are compared after resolving `.` and `..` in the text; symbolic links\nare not followed.",
+    "section": "Sol host primitives (sol-vm/Sol/Cap.hs)"
+   }
+  }
+ },
+ "Cap.fs": {
+  "sig": "Cap.fs : Cap.Root -> String -> Result Cap.Fs String",
+  "section": "Sol host primitives (sol-vm/Sol/Cap.hs)",
+  "doc": "**Derivations.** `Cap.serial`, `Cap.net`, `Cap.proc`, `Cap.fs` take the root\nand return `Err` naming the missing `--allow` flag when the request is\noutside the grants. `Cap.readOnly`, `Cap.under` and `Cap.port` narrow.\nPaths are compared after resolving `.` and `..` in the text; symbolic links\nare not followed.",
+  "profile": "sol",
+  "variants": {
+   "sol": {
+    "sig": "Cap.fs : Cap.Root -> String -> Result Cap.Fs String",
+    "doc": "**Derivations.** `Cap.serial`, `Cap.net`, `Cap.proc`, `Cap.fs` take the root\nand return `Err` naming the missing `--allow` flag when the request is\noutside the grants. `Cap.readOnly`, `Cap.under` and `Cap.port` narrow.\nPaths are compared after resolving `.` and `..` in the text; symbolic links\nare not followed.",
+    "section": "Sol host primitives (sol-vm/Sol/Cap.hs)"
+   }
+  }
+ },
+ "Cap.readOnly": {
+  "sig": "Cap.readOnly : Cap.Fs -> Cap.Fs",
+  "section": "Sol host primitives (sol-vm/Sol/Cap.hs)",
+  "doc": "**Derivations.** `Cap.serial`, `Cap.net`, `Cap.proc`, `Cap.fs` take the root\nand return `Err` naming the missing `--allow` flag when the request is\noutside the grants. `Cap.readOnly`, `Cap.under` and `Cap.port` narrow.\nPaths are compared after resolving `.` and `..` in the text; symbolic links\nare not followed.",
+  "profile": "sol",
+  "variants": {
+   "sol": {
+    "sig": "Cap.readOnly : Cap.Fs -> Cap.Fs",
+    "doc": "**Derivations.** `Cap.serial`, `Cap.net`, `Cap.proc`, `Cap.fs` take the root\nand return `Err` naming the missing `--allow` flag when the request is\noutside the grants. `Cap.readOnly`, `Cap.under` and `Cap.port` narrow.\nPaths are compared after resolving `.` and `..` in the text; symbolic links\nare not followed.",
+    "section": "Sol host primitives (sol-vm/Sol/Cap.hs)"
+   }
+  }
+ },
+ "Cap.under": {
+  "sig": "Cap.under : String -> Cap.Fs -> Result Cap.Fs String",
+  "section": "Sol host primitives (sol-vm/Sol/Cap.hs)",
+  "doc": "**Derivations.** `Cap.serial`, `Cap.net`, `Cap.proc`, `Cap.fs` take the root\nand return `Err` naming the missing `--allow` flag when the request is\noutside the grants. `Cap.readOnly`, `Cap.under` and `Cap.port` narrow.\nPaths are compared after resolving `.` and `..` in the text; symbolic links\nare not followed.",
+  "profile": "sol",
+  "variants": {
+   "sol": {
+    "sig": "Cap.under : String -> Cap.Fs -> Result Cap.Fs String",
+    "doc": "**Derivations.** `Cap.serial`, `Cap.net`, `Cap.proc`, `Cap.fs` take the root\nand return `Err` naming the missing `--allow` flag when the request is\noutside the grants. `Cap.readOnly`, `Cap.under` and `Cap.port` narrow.\nPaths are compared after resolving `.` and `..` in the text; symbolic links\nare not followed.",
+    "section": "Sol host primitives (sol-vm/Sol/Cap.hs)"
+   }
+  }
+ },
+ "Cap.port": {
+  "sig": "Cap.port : Int -> Cap.Net -> Result Cap.Net String",
+  "section": "Sol host primitives (sol-vm/Sol/Cap.hs)",
+  "doc": "**Derivations.** `Cap.serial`, `Cap.net`, `Cap.proc`, `Cap.fs` take the root\nand return `Err` naming the missing `--allow` flag when the request is\noutside the grants. `Cap.readOnly`, `Cap.under` and `Cap.port` narrow.\nPaths are compared after resolving `.` and `..` in the text; symbolic links\nare not followed.",
+  "profile": "sol",
+  "variants": {
+   "sol": {
+    "sig": "Cap.port : Int -> Cap.Net -> Result Cap.Net String",
+    "doc": "**Derivations.** `Cap.serial`, `Cap.net`, `Cap.proc`, `Cap.fs` take the root\nand return `Err` naming the missing `--allow` flag when the request is\noutside the grants. `Cap.readOnly`, `Cap.under` and `Cap.port` narrow.\nPaths are compared after resolving `.` and `..` in the text; symbolic links\nare not followed.",
+    "section": "Sol host primitives (sol-vm/Sol/Cap.hs)"
+   }
+  }
+ },
+ "Serial.openWith": {
+  "sig": "Serial.openWith : Cap.Serial -> Int -> Result Serial String",
+  "section": "Sol host primitives (sol-vm/Sol/Cap.hs)",
+  "doc": "The capability token forms (`Proc.runWith`, `Http.requestWith`,\n`Serial.openWith`, `Fs.copyWith` and the others) take the class of the\noperation they guard. Until this revision they were missing from the\nstatement rule, and a `>` statement that reached one failed with a panic\nwhen it got there. They are now refused before anything runs\n(`tokenOperations` in `Statements.hs`, group 46 of `tests/EffectsCheck.hs`).",
+  "profile": "sol",
+  "variants": {
+   "sol": {
+    "sig": "Serial.openWith : Cap.Serial -> Int -> Result Serial String",
+    "doc": "The capability token forms (`Proc.runWith`, `Http.requestWith`,\n`Serial.openWith`, `Fs.copyWith` and the others) take the class of the\noperation they guard. Until this revision they were missing from the\nstatement rule, and a `>` statement that reached one failed with a panic\nwhen it got there. They are now refused before anything runs\n(`tokenOperations` in `Statements.hs`, group 46 of `tests/EffectsCheck.hs`).",
+    "section": "Sol host primitives (sol-vm/Sol/Cap.hs)"
+   }
+  }
+ },
+ "Http.requestWith": {
+  "sig": "Http.requestWith : Cap.Net -> HttpOptions -> HttpRequest -> Result HttpResponse HttpError",
+  "section": "Sol host primitives (sol-vm/Sol/Cap.hs)",
+  "doc": "| Token-free | Takes a capability | Checked |\n|---|---|---|\n| `Serial.open` | `Serial.openWith : Cap.Serial -> Int -> ...` | opens the token's port |\n| `Http.request`, `Http.download` | `Http.requestWith`, `Http.downloadWith : Cap.Net -> ...` | the URL's host, and port when narrowed |\n| `Proc.runNow`, `Proc.streamNow`, `Proc.inheritNow` | `Proc.runWith`, `Proc.streamWith`, `Proc.inheritWith : Cap.Proc -> ...` | the first word of the command |\n| `Fs.copyNow`, `Fs.renameNow` | `Fs.copyWith`, `Fs.renameWith : Cap.Fs -> ...` | written paths are under the prefix; not read only |",
+  "profile": "sol",
+  "variants": {
+   "sol": {
+    "sig": "Http.requestWith : Cap.Net -> HttpOptions -> HttpRequest -> Result HttpResponse HttpError",
+    "doc": "| Token-free | Takes a capability | Checked |\n|---|---|---|\n| `Serial.open` | `Serial.openWith : Cap.Serial -> Int -> ...` | opens the token's port |\n| `Http.request`, `Http.download` | `Http.requestWith`, `Http.downloadWith : Cap.Net -> ...` | the URL's host, and port when narrowed |\n| `Proc.runNow`, `Proc.streamNow`, `Proc.inheritNow` | `Proc.runWith`, `Proc.streamWith`, `Proc.inheritWith : Cap.Proc -> ...` | the first word of the command |\n| `Fs.copyNow`, `Fs.renameNow` | `Fs.copyWith`, `Fs.renameWith : Cap.Fs -> ...` | written paths are under the prefix; not read only |",
+    "section": "Sol host primitives (sol-vm/Sol/Cap.hs)"
+   }
+  }
+ },
+ "Http.downloadWith": {
+  "sig": "Http.downloadWith : Cap.Net -> HttpOptions -> HttpRequest -> String -> Bool -> Result HttpInfo HttpError",
+  "section": "Sol host primitives (sol-vm/Sol/Cap.hs)",
+  "doc": "`Http.download` with a `Cap.Net` capability first: options, request, target path, replace flag. Streams the body to the file and publishes it only when a 2xx response arrived whole. Immediate; allowed under `--sandbox`.",
+  "profile": "sol",
+  "variants": {
+   "sol": {
+    "sig": "Http.downloadWith : Cap.Net -> HttpOptions -> HttpRequest -> String -> Bool -> Result HttpInfo HttpError",
+    "doc": "`Http.download` with a `Cap.Net` capability first: options, request, target path, replace flag. Streams the body to the file and publishes it only when a 2xx response arrived whole. Immediate; allowed under `--sandbox`.",
+    "section": "Sol host primitives (sol-vm/Sol/Cap.hs)"
+   }
+  }
+ },
+ "Proc.runWith": {
+  "sig": "Proc.runWith : Cap.Proc -> ProcessSpec String -> Result ProcessResult String",
+  "section": "Sol host primitives (sol-vm/Sol/Cap.hs)",
+  "doc": "| Token-free | Takes a capability | Checked |\n|---|---|---|\n| `Serial.open` | `Serial.openWith : Cap.Serial -> Int -> ...` | opens the token's port |\n| `Http.request`, `Http.download` | `Http.requestWith`, `Http.downloadWith : Cap.Net -> ...` | the URL's host, and port when narrowed |\n| `Proc.runNow`, `Proc.streamNow`, `Proc.inheritNow` | `Proc.runWith`, `Proc.streamWith`, `Proc.inheritWith : Cap.Proc -> ...` | the first word of the command |\n| `Fs.copyNow`, `Fs.renameNow` | `Fs.copyWith`, `Fs.renameWith : Cap.Fs -> ...` | written paths are under the prefix; not read only |",
+  "profile": "sol",
+  "variants": {
+   "sol": {
+    "sig": "Proc.runWith : Cap.Proc -> ProcessSpec String -> Result ProcessResult String",
+    "doc": "| Token-free | Takes a capability | Checked |\n|---|---|---|\n| `Serial.open` | `Serial.openWith : Cap.Serial -> Int -> ...` | opens the token's port |\n| `Http.request`, `Http.download` | `Http.requestWith`, `Http.downloadWith : Cap.Net -> ...` | the URL's host, and port when narrowed |\n| `Proc.runNow`, `Proc.streamNow`, `Proc.inheritNow` | `Proc.runWith`, `Proc.streamWith`, `Proc.inheritWith : Cap.Proc -> ...` | the first word of the command |\n| `Fs.copyNow`, `Fs.renameNow` | `Fs.copyWith`, `Fs.renameWith : Cap.Fs -> ...` | written paths are under the prefix; not read only |",
+    "section": "Sol host primitives (sol-vm/Sol/Cap.hs)"
+   }
+  }
+ },
+ "Proc.streamWith": {
+  "sig": "Proc.streamWith : Cap.Proc -> ProcessSpec String -> Result Int String",
+  "section": "Sol host primitives (sol-vm/Sol/Cap.hs)",
+  "doc": "| Token-free | Takes a capability | Checked |\n|---|---|---|\n| `Serial.open` | `Serial.openWith : Cap.Serial -> Int -> ...` | opens the token's port |\n| `Http.request`, `Http.download` | `Http.requestWith`, `Http.downloadWith : Cap.Net -> ...` | the URL's host, and port when narrowed |\n| `Proc.runNow`, `Proc.streamNow`, `Proc.inheritNow` | `Proc.runWith`, `Proc.streamWith`, `Proc.inheritWith : Cap.Proc -> ...` | the first word of the command |\n| `Fs.copyNow`, `Fs.renameNow` | `Fs.copyWith`, `Fs.renameWith : Cap.Fs -> ...` | written paths are under the prefix; not read only |",
+  "profile": "sol",
+  "variants": {
+   "sol": {
+    "sig": "Proc.streamWith : Cap.Proc -> ProcessSpec String -> Result Int String",
+    "doc": "| Token-free | Takes a capability | Checked |\n|---|---|---|\n| `Serial.open` | `Serial.openWith : Cap.Serial -> Int -> ...` | opens the token's port |\n| `Http.request`, `Http.download` | `Http.requestWith`, `Http.downloadWith : Cap.Net -> ...` | the URL's host, and port when narrowed |\n| `Proc.runNow`, `Proc.streamNow`, `Proc.inheritNow` | `Proc.runWith`, `Proc.streamWith`, `Proc.inheritWith : Cap.Proc -> ...` | the first word of the command |\n| `Fs.copyNow`, `Fs.renameNow` | `Fs.copyWith`, `Fs.renameWith : Cap.Fs -> ...` | written paths are under the prefix; not read only |",
+    "section": "Sol host primitives (sol-vm/Sol/Cap.hs)"
+   }
+  }
+ },
+ "Proc.inheritWith": {
+  "sig": "Proc.inheritWith : Cap.Proc -> ProcessSpec String -> Result Int String",
+  "section": "Sol host primitives (sol-vm/Sol/Cap.hs)",
+  "doc": "`Proc.inheritNow` with a `Cap.Proc` capability first: runs the process now with the script's own stdin, stdout and stderr, and answers its exit status. Immediate; allowed under `--sandbox`.",
+  "profile": "sol",
+  "variants": {
+   "sol": {
+    "sig": "Proc.inheritWith : Cap.Proc -> ProcessSpec String -> Result Int String",
+    "doc": "`Proc.inheritNow` with a `Cap.Proc` capability first: runs the process now with the script's own stdin, stdout and stderr, and answers its exit status. Immediate; allowed under `--sandbox`.",
+    "section": "Sol host primitives (sol-vm/Sol/Cap.hs)"
+   }
+  }
+ },
+ "Fs.copyWith": {
+  "sig": "Fs.copyWith : Cap.Fs -> String -> String -> Int -> Result Int FsError",
+  "section": "Sol host primitives (sol-vm/Sol/Cap.hs)",
+  "doc": "| Token-free | Takes a capability | Checked |\n|---|---|---|\n| `Serial.open` | `Serial.openWith : Cap.Serial -> Int -> ...` | opens the token's port |\n| `Http.request`, `Http.download` | `Http.requestWith`, `Http.downloadWith : Cap.Net -> ...` | the URL's host, and port when narrowed |\n| `Proc.runNow`, `Proc.streamNow`, `Proc.inheritNow` | `Proc.runWith`, `Proc.streamWith`, `Proc.inheritWith : Cap.Proc -> ...` | the first word of the command |\n| `Fs.copyNow`, `Fs.renameNow` | `Fs.copyWith`, `Fs.renameWith : Cap.Fs -> ...` | written paths are under the prefix; not read only |",
+  "profile": "sol",
+  "variants": {
+   "sol": {
+    "sig": "Fs.copyWith : Cap.Fs -> String -> String -> Int -> Result Int FsError",
+    "doc": "| Token-free | Takes a capability | Checked |\n|---|---|---|\n| `Serial.open` | `Serial.openWith : Cap.Serial -> Int -> ...` | opens the token's port |\n| `Http.request`, `Http.download` | `Http.requestWith`, `Http.downloadWith : Cap.Net -> ...` | the URL's host, and port when narrowed |\n| `Proc.runNow`, `Proc.streamNow`, `Proc.inheritNow` | `Proc.runWith`, `Proc.streamWith`, `Proc.inheritWith : Cap.Proc -> ...` | the first word of the command |\n| `Fs.copyNow`, `Fs.renameNow` | `Fs.copyWith`, `Fs.renameWith : Cap.Fs -> ...` | written paths are under the prefix; not read only |",
+    "section": "Sol host primitives (sol-vm/Sol/Cap.hs)"
+   }
+  }
+ },
+ "Fs.renameWith": {
+  "sig": "Fs.renameWith : Cap.Fs -> String -> String -> Bool -> Result Unit FsError",
+  "section": "Sol host primitives (sol-vm/Sol/Cap.hs)",
+  "doc": "`Fs.renameNow` with a `Cap.Fs` capability first: source, target, replace flag. An atomic rename on one filesystem, with no copy-and-delete fallback across devices. Immediate, outside the transaction.",
+  "profile": "sol",
+  "variants": {
+   "sol": {
+    "sig": "Fs.renameWith : Cap.Fs -> String -> String -> Bool -> Result Unit FsError",
+    "doc": "`Fs.renameNow` with a `Cap.Fs` capability first: source, target, replace flag. An atomic rename on one filesystem, with no copy-and-delete fallback across devices. Immediate, outside the transaction.",
+    "section": "Sol host primitives (sol-vm/Sol/Cap.hs)"
+   }
+  }
+ },
+ "Hex.encode": {
+  "sig": "Hex.encode : Bytes -> String",
+  "section": "Sol host primitives (sol-vm/Sol/Digest.hs)",
+  "doc": "Lowercase hexadecimal text of the bytes, two digits per byte.",
+  "profile": "sol",
+  "variants": {
+   "sol": {
+    "sig": "Hex.encode : Bytes -> String",
+    "doc": "Lowercase hexadecimal text of the bytes, two digits per byte.",
+    "section": "Sol host primitives (sol-vm/Sol/Digest.hs)"
+   }
+  }
+ },
+ "Hex.decode": {
+  "sig": "Hex.decode : String -> Result Bytes String",
+  "section": "Sol host primitives (sol-vm/Sol/Digest.hs)",
+  "doc": "Bytes from hexadecimal text. Err on an odd length or a character that is not a hex digit.",
+  "profile": "sol",
+  "variants": {
+   "sol": {
+    "sig": "Hex.decode : String -> Result Bytes String",
+    "doc": "Bytes from hexadecimal text. Err on an odd length or a character that is not a hex digit.",
+    "section": "Sol host primitives (sol-vm/Sol/Digest.hs)"
+   }
+  }
+ },
+ "Base64.encode": {
+  "sig": "Base64.encode : Bytes -> String",
+  "section": "Sol host primitives (sol-vm/Sol/Digest.hs)",
+  "doc": "Canonical padded base64 text of the bytes.",
+  "profile": "sol",
+  "variants": {
+   "sol": {
+    "sig": "Base64.encode : Bytes -> String",
+    "doc": "Canonical padded base64 text of the bytes.",
+    "section": "Sol host primitives (sol-vm/Sol/Digest.hs)"
+   }
+  }
+ },
+ "Base64.decode": {
+  "sig": "Base64.decode : String -> Result Bytes String",
+  "section": "Sol host primitives (sol-vm/Sol/Digest.hs)",
+  "doc": "Bytes from canonical padded base64. Err on malformed padding or unused bits.",
+  "profile": "sol",
+  "variants": {
+   "sol": {
+    "sig": "Base64.decode : String -> Result Bytes String",
+    "doc": "Bytes from canonical padded base64. Err on malformed padding or unused bits.",
+    "section": "Sol host primitives (sol-vm/Sol/Digest.hs)"
+   }
+  }
+ },
+ "Sha256.init": {
+  "sig": "Sha256.init : Unit -> Sha256",
+  "section": "Sol host primitives (sol-vm/Sol/Digest.hs)",
+  "doc": "A fresh SHA-256 context. The context is linear: thread it through `Sha256.update` and end with `Sha256.finish`.",
+  "profile": "sol",
+  "variants": {
+   "sol": {
+    "sig": "Sha256.init : Unit -> Sha256",
+    "doc": "A fresh SHA-256 context. The context is linear: thread it through `Sha256.update` and end with `Sha256.finish`.",
+    "section": "Sol host primitives (sol-vm/Sol/Digest.hs)"
+   }
+  }
+ },
+ "Sha256.update": {
+  "sig": "Sha256.update : Bytes -> Sha256 -> Result Sha256 String",
+  "section": "Sol host primitives (sol-vm/Sol/Digest.hs)",
+  "doc": "Feed bytes to a SHA-256 context and answer the new context.",
+  "profile": "sol",
+  "variants": {
+   "sol": {
+    "sig": "Sha256.update : Bytes -> Sha256 -> Result Sha256 String",
+    "doc": "Feed bytes to a SHA-256 context and answer the new context.",
+    "section": "Sol host primitives (sol-vm/Sol/Digest.hs)"
+   }
+  }
+ },
+ "Sha256.finish": {
+  "sig": "Sha256.finish : Sha256 -> Bytes",
+  "section": "Sol host primitives (sol-vm/Sol/Digest.hs)",
+  "doc": "Consume a SHA-256 context and answer the 32-byte digest.",
+  "profile": "sol",
+  "variants": {
+   "sol": {
+    "sig": "Sha256.finish : Sha256 -> Bytes",
+    "doc": "Consume a SHA-256 context and answer the 32-byte digest.",
+    "section": "Sol host primitives (sol-vm/Sol/Digest.hs)"
+   }
+  }
+ },
+ "Sha256.bytes": {
+  "sig": "Sha256.bytes : Bytes -> Bytes",
+  "section": "Sol host primitives (sol-vm/Sol/Digest.hs)",
+  "doc": "The 32-byte SHA-256 digest of the bytes, in one call. `Hex.encode` gives the usual text form.",
+  "profile": "sol",
+  "variants": {
+   "sol": {
+    "sig": "Sha256.bytes : Bytes -> Bytes",
+    "doc": "The 32-byte SHA-256 digest of the bytes, in one call. `Hex.encode` gives the usual text form.",
+    "section": "Sol host primitives (sol-vm/Sol/Digest.hs)"
+   }
+  }
+ },
+ "Sha256.stream": {
+  "sig": "Sha256.stream : ByteReader -> (Result Bytes String, ByteReader)",
+  "section": "Sol host primitives (sol-vm/Sol/Digest.hs)",
+  "doc": "1. **Statements run in file order**, and each sees what earlier statements\n   committed (`sol/examples/txn_iso.sol` shows both kinds of visibility).\n2. **`Script.exit`** commits its statement and ends the run; later statements do\n   not start.\n3. **Statements share definitions, not values.** A binding inside a statement is\n   local to it. Data passes between statements through top-level definitions,\n   which are pure, or through the files a statement committed.\n4. …",
+  "profile": "sol",
+  "variants": {
+   "sol": {
+    "sig": "Sha256.stream : ByteReader -> (Result Bytes String, ByteReader)",
+    "doc": "1. **Statements run in file order**, and each sees what earlier statements\n   committed (`sol/examples/txn_iso.sol` shows both kinds of visibility).\n2. **`Script.exit`** commits its statement and ends the run; later statements do\n   not start.\n3. **Statements share definitions, not values.** A binding inside a statement is\n   local to it. Data passes between statements through top-level definitions,\n   which are pure, or through the files a statement committed.\n4. …",
+    "section": "Sol host primitives (sol-vm/Sol/Digest.hs)"
+   }
+  }
+ },
+ "Format.json": {
+  "sig": "Format.json : Int -> Int -> Int -> Int -> String -> Result Unit String",
+  "section": "Sol host primitives (sol-vm/Sol/Format.hs)",
+  "doc": "What changed:\n- **Numbers.** `JNum` is an exact Int. A number with a fraction or exponent, an\n  integer past 62 bits, or `-0` is `JReal` with its text, and renders as\n  written. Before, Sol held these as inexact numbers inside `JNum`, so `1.5e3`\n  came back as `1500.0`. `J.num` refuses a `JReal`; `J.real` gives the text of\n  either kind. Sol still lets a script put an inexact number in `JNum`, which\n  renders but parses back as `JReal` (`sol/examples/jsoncsv.sol` shows it).\n- **Admission** is checked by the parser itself, so it works natively: text\n  bytes, nesting depth, items per container and decoded string bytes. …",
+  "profile": "sol",
+  "variants": {
+   "sol": {
+    "sig": "Format.json : Int -> Int -> Int -> Int -> String -> Result Unit String",
+    "doc": "What changed:\n- **Numbers.** `JNum` is an exact Int. A number with a fraction or exponent, an\n  integer past 62 bits, or `-0` is `JReal` with its text, and renders as\n  written. Before, Sol held these as inexact numbers inside `JNum`, so `1.5e3`\n  came back as `1500.0`. `J.num` refuses a `JReal`; `J.real` gives the text of\n  either kind. Sol still lets a script put an inexact number in `JNum`, which\n  renders but parses back as `JReal` (`sol/examples/jsoncsv.sol` shows it).\n- **Admission** is checked by the parser itself, so it works natively: text\n  bytes, nesting depth, items per container and decoded string bytes. …",
+    "section": "Sol host primitives (sol-vm/Sol/Format.hs)"
+   }
+  }
+ },
+ "Format.csv": {
+  "sig": "Format.csv : Int -> Int -> Int -> Int -> Int -> String -> Result (List (List String)) String",
+  "section": "Sol host primitives (sol-vm/Sol/Format.hs)",
+  "doc": "Parse CSV text into rows of fields under explicit budgets (input bytes, records, fields per record, bytes per field, bytes per record, then the text). Quoted CR and LF survive. Err when a budget is exceeded or the text is malformed.",
+  "profile": "sol",
+  "variants": {
+   "sol": {
+    "sig": "Format.csv : Int -> Int -> Int -> Int -> Int -> String -> Result (List (List String)) String",
+    "doc": "Parse CSV text into rows of fields under explicit budgets (input bytes, records, fields per record, bytes per field, bytes per record, then the text). Quoted CR and LF survive. Err when a budget is exceeded or the text is malformed.",
+    "section": "Sol host primitives (sol-vm/Sol/Format.hs)"
+   }
+  }
+ },
+ "Stream.readCsv": {
+  "sig": "Stream.readCsv : Int -> Int -> Int -> ByteReader -> (Result CsvRead String, ByteReader)",
+  "section": "Sol host primitives (sol-vm/Sol/Format.hs)",
+  "doc": "Read one CSV record from a byte reader under budgets (fields per record, bytes per field, bytes per record). Answers `CsvRow fields` or `EndCsv`, with the reader to keep using.",
+  "profile": "sol",
+  "variants": {
+   "sol": {
+    "sig": "Stream.readCsv : Int -> Int -> Int -> ByteReader -> (Result CsvRead String, ByteReader)",
+    "doc": "Read one CSV record from a byte reader under budgets (fields per record, bytes per field, bytes per record). Answers `CsvRow fields` or `EndCsv`, with the reader to keep using.",
+    "section": "Sol host primitives (sol-vm/Sol/Format.hs)"
+   }
+  }
+ },
+ "Stream.foldCsv": {
+  "sig": "Stream.foldCsv : (a -> List String -> a) -> a -> Int -> Int -> Int -> ByteReader -> (Result a String, ByteReader)",
+  "section": "Sol host primitives (sol-vm/Sol/Format.hs)",
+  "doc": "Fold a function over every CSV record left in a byte reader, under the same budgets as `Stream.readCsv`. Answers the final state and the reader, which still has to be closed.",
+  "profile": "sol",
+  "variants": {
+   "sol": {
+    "sig": "Stream.foldCsv : (a -> List String -> a) -> a -> Int -> Int -> Int -> ByteReader -> (Result a String, ByteReader)",
+    "doc": "Fold a function over every CSV record left in a byte reader, under the same budgets as `Stream.readCsv`. Answers the final state and the reader, which still has to be closed.",
+    "section": "Sol host primitives (sol-vm/Sol/Format.hs)"
+   }
+  }
+ },
+ "Http.backend": {
+  "sig": "Http.backend : Unit -> Result String HttpError",
+  "section": "Sol host primitives (sol-vm/Sol/Http.hs)",
+  "doc": "The HTTP backend's version text, or Err when the linked libcurl cannot do HTTP/HTTPS with TLS.",
+  "profile": "sol",
+  "variants": {
+   "sol": {
+    "sig": "Http.backend : Unit -> Result String HttpError",
+    "doc": "The HTTP backend's version text, or Err when the linked libcurl cannot do HTTP/HTTPS with TLS.",
+    "section": "Sol host primitives (sol-vm/Sol/Http.hs)"
+   }
+  }
+ },
+ "Http.request": {
+  "sig": "Http.request : HttpOptions -> HttpRequest -> Result HttpResponse HttpError",
+  "section": "Sol host primitives (sol-vm/Sol/Http.hs)",
+  "doc": "1. **Statements run in file order**, and each sees what earlier statements\n   committed (`sol/examples/txn_iso.sol` shows both kinds of visibility).\n2. **`Script.exit`** commits its statement and ends the run; later statements do\n   not start.\n3. **Statements share definitions, not values.** A binding inside a statement is\n   local to it. Data passes between statements through top-level definitions,\n   which are pure, or through the files a statement committed.\n4. …",
+  "profile": "sol",
+  "variants": {
+   "sol": {
+    "sig": "Http.request : HttpOptions -> HttpRequest -> Result HttpResponse HttpError",
+    "doc": "1. **Statements run in file order**, and each sees what earlier statements\n   committed (`sol/examples/txn_iso.sol` shows both kinds of visibility).\n2. **`Script.exit`** commits its statement and ends the run; later statements do\n   not start.\n3. **Statements share definitions, not values.** A binding inside a statement is\n   local to it. Data passes between statements through top-level definitions,\n   which are pure, or through the files a statement committed.\n4. …",
+    "section": "Sol host primitives (sol-vm/Sol/Http.hs)"
+   }
+  }
+ },
+ "Http.get": {
+  "sig": "Http.get : HttpOptions -> HttpRequest -> Result HttpResponse HttpError",
+  "section": "Sol host primitives (sol-vm/Sol/Http.hs)",
+  "doc": "Suggested surface: `Git.commit`, `Git.push` (immediate or clearly named\n`pushNow`), `Fs.write`, `Http.get` (query, retryable) vs `Http.post`\n(irreversible unless the caller supplies a compensator), `Proc.query` vs\n`Proc.afterCommit` vs `Proc.runNow` (already close to this), and a\npackage-manager module that only pins and unpin-compensates. Formal work can\nstart as a Markdown semantics for this classification plus the statement\nrules, with Lean 4 later on a Core subset; do not block the wrappers on Lean.",
+  "profile": "sol",
+  "variants": {
+   "sol": {
+    "sig": "Http.get : HttpOptions -> HttpRequest -> Result HttpResponse HttpError",
+    "doc": "Suggested surface: `Git.commit`, `Git.push` (immediate or clearly named\n`pushNow`), `Fs.write`, `Http.get` (query, retryable) vs `Http.post`\n(irreversible unless the caller supplies a compensator), `Proc.query` vs\n`Proc.afterCommit` vs `Proc.runNow` (already close to this), and a\npackage-manager module that only pins and unpin-compensates. Formal work can\nstart as a Markdown semantics for this classification plus the statement\nrules, with Lean 4 later on a Core subset; do not block the wrappers on Lean.",
+    "section": "Sol host primitives (sol-vm/Sol/Http.hs)"
+   }
+  }
+ },
+ "Http.head": {
+  "sig": "Http.head : HttpOptions -> HttpRequest -> Result HttpResponse HttpError",
+  "section": "Sol host primitives (sol-vm/Sol/Http.hs)",
+  "doc": "| Today | Stays | New name | Class of the new name |\n|---|---|---|---|\n| `Http.request` | `irreversible` | `Http.get`, `Http.head`: the same request with the method fixed | `observe` |\n| `Fs.copyNow` | `irreversible` | `Fs.copyNew`: `Err` when the target exists | `compensable` (remove the copy) |\n| `Fs.renameNow` | `irreversible` | `Fs.renameNew`: `Err` when the target exists | `compensable` (rename back) |\n| `Http.download` | `irreversible` | none: its transactional twin is the answer | |",
+  "profile": "sol",
+  "variants": {
+   "sol": {
+    "sig": "Http.head : HttpOptions -> HttpRequest -> Result HttpResponse HttpError",
+    "doc": "| Today | Stays | New name | Class of the new name |\n|---|---|---|---|\n| `Http.request` | `irreversible` | `Http.get`, `Http.head`: the same request with the method fixed | `observe` |\n| `Fs.copyNow` | `irreversible` | `Fs.copyNew`: `Err` when the target exists | `compensable` (remove the copy) |\n| `Fs.renameNow` | `irreversible` | `Fs.renameNew`: `Err` when the target exists | `compensable` (rename back) |\n| `Http.download` | `irreversible` | none: its transactional twin is the answer | |",
+    "section": "Sol host primitives (sol-vm/Sol/Http.hs)"
+   }
+  }
+ },
+ "Http.download": {
+  "sig": "Http.download : HttpOptions -> HttpRequest -> String -> Bool -> Result HttpInfo HttpError",
+  "section": "Sol host primitives (sol-vm/Sol/Http.hs)",
+  "doc": "| Token-free | Takes a capability | Checked |\n|---|---|---|\n| `Serial.open` | `Serial.openWith : Cap.Serial -> Int -> ...` | opens the token's port |\n| `Http.request`, `Http.download` | `Http.requestWith`, `Http.downloadWith : Cap.Net -> ...` | the URL's host, and port when narrowed |\n| `Proc.runNow`, `Proc.streamNow`, `Proc.inheritNow` | `Proc.runWith`, `Proc.streamWith`, `Proc.inheritWith : Cap.Proc -> ...` | the first word of the command |\n| `Fs.copyNow`, `Fs.renameNow` | `Fs.copyWith`, `Fs.renameWith : Cap.Fs -> ...` | written paths are under the prefix; not read only |",
+  "profile": "sol",
+  "variants": {
+   "sol": {
+    "sig": "Http.download : HttpOptions -> HttpRequest -> String -> Bool -> Result HttpInfo HttpError",
+    "doc": "| Token-free | Takes a capability | Checked |\n|---|---|---|\n| `Serial.open` | `Serial.openWith : Cap.Serial -> Int -> ...` | opens the token's port |\n| `Http.request`, `Http.download` | `Http.requestWith`, `Http.downloadWith : Cap.Net -> ...` | the URL's host, and port when narrowed |\n| `Proc.runNow`, `Proc.streamNow`, `Proc.inheritNow` | `Proc.runWith`, `Proc.streamWith`, `Proc.inheritWith : Cap.Proc -> ...` | the first word of the command |\n| `Fs.copyNow`, `Fs.renameNow` | `Fs.copyWith`, `Fs.renameWith : Cap.Fs -> ...` | written paths are under the prefix; not read only |",
+    "section": "Sol host primitives (sol-vm/Sol/Http.hs)"
+   }
+  }
+ },
+ "Proc.pipeline": {
+  "sig": "Proc.pipeline : PipelineSpec -> Result PipelineResult ProcessError",
+  "section": "Sol host primitives (sol-vm/Sol/Process.hs)",
+  "doc": "Not covered: `Proc.pipeline`, `Proc.start`, `Proc.query`,\n`Proc.afterCommit`, `Fs.copyPublishNow`, `Child.*`, streams, and the\njournalled `readPath` / `writePath` (§9.3 is still open). A redirect an HTTP\nrequest follows is not checked against the token.",
+  "profile": "sol",
+  "variants": {
+   "sol": {
+    "sig": "Proc.pipeline : PipelineSpec -> Result PipelineResult ProcessError",
+    "doc": "Not covered: `Proc.pipeline`, `Proc.start`, `Proc.query`,\n`Proc.afterCommit`, `Fs.copyPublishNow`, `Child.*`, streams, and the\njournalled `readPath` / `writePath` (§9.3 is still open). A redirect an HTTP\nrequest follows is not checked against the token.",
+    "section": "Sol host primitives (sol-vm/Sol/Process.hs)"
+   }
+  }
+ },
+ "Proc.start": {
+  "sig": "Proc.start : PipelineSpec -> Result ProcessJob ProcessError",
+  "section": "Sol host primitives (sol-vm/Sol/Process.hs)",
+  "doc": "`Proc.start` returns `Result ProcessJob ProcessError`; this acknowledges an owned\nworker, not successful spawn of every stage. `ProcessJob` is linear and carries\nan unforgeable attempt identity. `Proc.wait` consumes it and returns the same\nresult as synchronous execution. `Proc.poll` returns `(Result Bool ProcessError,\nProcessJob)`, retaining the owner. `Proc.cancel` consumes it, cancels, joins and\nreturns `Result Unit ProcessError`. All remaining jobs are swept before commit,\non retry/abort/error and Ctrl-C, including when Script.exit skips syntactic close.",
+  "profile": "sol",
+  "variants": {
+   "sol": {
+    "sig": "Proc.start : PipelineSpec -> Result ProcessJob ProcessError",
+    "doc": "`Proc.start` returns `Result ProcessJob ProcessError`; this acknowledges an owned\nworker, not successful spawn of every stage. `ProcessJob` is linear and carries\nan unforgeable attempt identity. `Proc.wait` consumes it and returns the same\nresult as synchronous execution. `Proc.poll` returns `(Result Bool ProcessError,\nProcessJob)`, retaining the owner. `Proc.cancel` consumes it, cancels, joins and\nreturns `Result Unit ProcessError`. All remaining jobs are swept before commit,\non retry/abort/error and Ctrl-C, including when Script.exit skips syntactic close.",
+    "section": "Sol host primitives (sol-vm/Sol/Process.hs)"
+   }
+  }
+ },
+ "Proc.wait": {
+  "sig": "Proc.wait : ProcessJob -> Result PipelineResult ProcessError",
+  "section": "Sol host primitives (sol-vm/Sol/Process.hs)",
+  "doc": "`Proc.start` returns `Result ProcessJob ProcessError`; this acknowledges an owned\nworker, not successful spawn of every stage. `ProcessJob` is linear and carries\nan unforgeable attempt identity. `Proc.wait` consumes it and returns the same\nresult as synchronous execution. `Proc.poll` returns `(Result Bool ProcessError,\nProcessJob)`, retaining the owner. `Proc.cancel` consumes it, cancels, joins and\nreturns `Result Unit ProcessError`. All remaining jobs are swept before commit,\non retry/abort/error and Ctrl-C, including when Script.exit skips syntactic close.",
+  "profile": "sol",
+  "variants": {
+   "sol": {
+    "sig": "Proc.wait : ProcessJob -> Result PipelineResult ProcessError",
+    "doc": "`Proc.start` returns `Result ProcessJob ProcessError`; this acknowledges an owned\nworker, not successful spawn of every stage. `ProcessJob` is linear and carries\nan unforgeable attempt identity. `Proc.wait` consumes it and returns the same\nresult as synchronous execution. `Proc.poll` returns `(Result Bool ProcessError,\nProcessJob)`, retaining the owner. `Proc.cancel` consumes it, cancels, joins and\nreturns `Result Unit ProcessError`. All remaining jobs are swept before commit,\non retry/abort/error and Ctrl-C, including when Script.exit skips syntactic close.",
+    "section": "Sol host primitives (sol-vm/Sol/Process.hs)"
+   }
+  }
+ },
+ "Proc.poll": {
+  "sig": "Proc.poll : ProcessJob -> (Result Bool ProcessError, ProcessJob)",
+  "section": "Sol host primitives (sol-vm/Sol/Process.hs)",
+  "doc": "`Proc.start` returns `Result ProcessJob ProcessError`; this acknowledges an owned\nworker, not successful spawn of every stage. `ProcessJob` is linear and carries\nan unforgeable attempt identity. `Proc.wait` consumes it and returns the same\nresult as synchronous execution. `Proc.poll` returns `(Result Bool ProcessError,\nProcessJob)`, retaining the owner. `Proc.cancel` consumes it, cancels, joins and\nreturns `Result Unit ProcessError`. All remaining jobs are swept before commit,\non retry/abort/error and Ctrl-C, including when Script.exit skips syntactic close.",
+  "profile": "sol",
+  "variants": {
+   "sol": {
+    "sig": "Proc.poll : ProcessJob -> (Result Bool ProcessError, ProcessJob)",
+    "doc": "`Proc.start` returns `Result ProcessJob ProcessError`; this acknowledges an owned\nworker, not successful spawn of every stage. `ProcessJob` is linear and carries\nan unforgeable attempt identity. `Proc.wait` consumes it and returns the same\nresult as synchronous execution. `Proc.poll` returns `(Result Bool ProcessError,\nProcessJob)`, retaining the owner. `Proc.cancel` consumes it, cancels, joins and\nreturns `Result Unit ProcessError`. All remaining jobs are swept before commit,\non retry/abort/error and Ctrl-C, including when Script.exit skips syntactic close.",
+    "section": "Sol host primitives (sol-vm/Sol/Process.hs)"
+   }
+  }
+ },
+ "Proc.cancel": {
+  "sig": "Proc.cancel : ProcessJob -> Result Unit ProcessError",
+  "section": "Sol host primitives (sol-vm/Sol/Process.hs)",
+  "doc": "`Proc.start` returns `Result ProcessJob ProcessError`; this acknowledges an owned\nworker, not successful spawn of every stage. `ProcessJob` is linear and carries\nan unforgeable attempt identity. `Proc.wait` consumes it and returns the same\nresult as synchronous execution. `Proc.poll` returns `(Result Bool ProcessError,\nProcessJob)`, retaining the owner. `Proc.cancel` consumes it, cancels, joins and\nreturns `Result Unit ProcessError`. All remaining jobs are swept before commit,\non retry/abort/error and Ctrl-C, including when Script.exit skips syntactic close.",
+  "profile": "sol",
+  "variants": {
+   "sol": {
+    "sig": "Proc.cancel : ProcessJob -> Result Unit ProcessError",
+    "doc": "`Proc.start` returns `Result ProcessJob ProcessError`; this acknowledges an owned\nworker, not successful spawn of every stage. `ProcessJob` is linear and carries\nan unforgeable attempt identity. `Proc.wait` consumes it and returns the same\nresult as synchronous execution. `Proc.poll` returns `(Result Bool ProcessError,\nProcessJob)`, retaining the owner. `Proc.cancel` consumes it, cancels, joins and\nreturns `Result Unit ProcessError`. All remaining jobs are swept before commit,\non retry/abort/error and Ctrl-C, including when Script.exit skips syntactic close.",
+    "section": "Sol host primitives (sol-vm/Sol/Process.hs)"
+   }
+  }
+ },
+ "Bytes.empty": {
+  "sig": "Bytes.empty : Unit -> Bytes",
+  "section": "Sol host primitives (sol-vm/Sol/ScriptIO.hs)",
+  "doc": "The empty byte string.",
+  "profile": "sol",
+  "variants": {
+   "sol": {
+    "sig": "Bytes.empty : Unit -> Bytes",
+    "doc": "The empty byte string.",
+    "section": "Sol host primitives (sol-vm/Sol/ScriptIO.hs)"
+   }
+  }
+ },
+ "Bytes.fromList": {
+  "sig": "Bytes.fromList : List Int -> Result Bytes String",
+  "section": "Sol host primitives (sol-vm/Sol/ScriptIO.hs)",
+  "doc": "Bytes from a list of integers. Err if any value is outside 0..255.",
+  "profile": "sol",
+  "variants": {
+   "sol": {
+    "sig": "Bytes.fromList : List Int -> Result Bytes String",
+    "doc": "Bytes from a list of integers. Err if any value is outside 0..255.",
+    "section": "Sol host primitives (sol-vm/Sol/ScriptIO.hs)"
+   }
+  }
+ },
+ "Bytes.toList": {
+  "sig": "Bytes.toList : Bytes -> List Int",
+  "section": "Sol host primitives (sol-vm/Sol/ScriptIO.hs)",
+  "doc": "The bytes as a list of integers 0..255.",
+  "profile": "sol",
+  "variants": {
+   "sol": {
+    "sig": "Bytes.toList : Bytes -> List Int",
+    "doc": "The bytes as a list of integers 0..255.",
+    "section": "Sol host primitives (sol-vm/Sol/ScriptIO.hs)"
+   }
+  }
+ },
+ "Bytes.len": {
+  "sig": "Bytes.len : Bytes -> Int",
+  "section": "Sol host primitives (sol-vm/Sol/ScriptIO.hs)",
+  "doc": "The number of bytes.",
+  "profile": "sol",
+  "variants": {
+   "sol": {
+    "sig": "Bytes.len : Bytes -> Int",
+    "doc": "The number of bytes.",
+    "section": "Sol host primitives (sol-vm/Sol/ScriptIO.hs)"
+   }
+  }
+ },
+ "Bytes.at": {
+  "sig": "Bytes.at : Int -> Bytes -> Result Int String",
+  "section": "Sol host primitives (sol-vm/Sol/ScriptIO.hs)",
+  "doc": "The byte at a zero-based index, as an integer. Err when the index is out of range.",
+  "profile": "sol",
+  "variants": {
+   "sol": {
+    "sig": "Bytes.at : Int -> Bytes -> Result Int String",
+    "doc": "The byte at a zero-based index, as an integer. Err when the index is out of range.",
+    "section": "Sol host primitives (sol-vm/Sol/ScriptIO.hs)"
+   }
+  }
+ },
+ "Bytes.slice": {
+  "sig": "Bytes.slice : Int -> Int -> Bytes -> Result Bytes String",
+  "section": "Sol host primitives (sol-vm/Sol/ScriptIO.hs)",
+  "doc": "`Bytes.slice start count bytes`: a copy of `count` bytes from the zero-based `start`. Err when the range does not fit.",
+  "profile": "sol",
+  "variants": {
+   "sol": {
+    "sig": "Bytes.slice : Int -> Int -> Bytes -> Result Bytes String",
+    "doc": "`Bytes.slice start count bytes`: a copy of `count` bytes from the zero-based `start`. Err when the range does not fit.",
+    "section": "Sol host primitives (sol-vm/Sol/ScriptIO.hs)"
+   }
+  }
+ },
+ "Bytes.concat": {
+  "sig": "Bytes.concat : List Bytes -> Bytes",
+  "section": "Sol host primitives (sol-vm/Sol/ScriptIO.hs)",
+  "doc": "Join a list of byte strings into one.",
+  "profile": "sol",
+  "variants": {
+   "sol": {
+    "sig": "Bytes.concat : List Bytes -> Bytes",
+    "doc": "Join a list of byte strings into one.",
+    "section": "Sol host primitives (sol-vm/Sol/ScriptIO.hs)"
+   }
+  }
+ },
+ "Bytes.contains": {
+  "sig": "Bytes.contains : Bytes -> Bytes -> Bool",
+  "section": "Sol host primitives (sol-vm/Sol/ScriptIO.hs)",
+  "doc": "`Bytes.contains needle haystack`: does the first occur anywhere inside the second?",
+  "profile": "sol",
+  "variants": {
+   "sol": {
+    "sig": "Bytes.contains : Bytes -> Bytes -> Bool",
+    "doc": "`Bytes.contains needle haystack`: does the first occur anywhere inside the second?",
+    "section": "Sol host primitives (sol-vm/Sol/ScriptIO.hs)"
+   }
+  }
+ },
+ "Bytes.u8": {
+  "sig": "Bytes.u8 : Int -> Bytes -> Option Int",
+  "section": "Sol host primitives (sol-vm/Sol/ScriptIO.hs)",
+  "doc": "| Operation | Type | Notes |\n|---|---|---|\n| `Bytes.u8`, `u16le`, `u16be`, `u32le`, `u32be`, `u64le`, `u64be` | `Int -> Bytes -> Option Int` | `std/binary`'s names and rule: a read past the end is `None` |\n| `Bytes.putU8` ... `putU64be` | `Int -> Bytes` | the low bits; negatives wrap as two's complement, as `std/binary`'s writers |\n| `Bytes.set` | `Int -> Int -> Bytes -> Result Bytes String` | one byte; index and value checked |\n| `Bytes.patch` | `Int -> Bytes -> Bytes -> Result Bytes String` | overwrite a range; bounds checked |\n| `Bytes.crc32` | `Bytes -> Int` | IEEE 802.3, zlib's (check value of \"123456789\" is 0xCBF43926) |\n| `readBytes` | `String -> Result Bytes String` | transactional: …",
+  "profile": "sol",
+  "variants": {
+   "sol": {
+    "sig": "Bytes.u8 : Int -> Bytes -> Option Int",
+    "doc": "| Operation | Type | Notes |\n|---|---|---|\n| `Bytes.u8`, `u16le`, `u16be`, `u32le`, `u32be`, `u64le`, `u64be` | `Int -> Bytes -> Option Int` | `std/binary`'s names and rule: a read past the end is `None` |\n| `Bytes.putU8` ... `putU64be` | `Int -> Bytes` | the low bits; negatives wrap as two's complement, as `std/binary`'s writers |\n| `Bytes.set` | `Int -> Int -> Bytes -> Result Bytes String` | one byte; index and value checked |\n| `Bytes.patch` | `Int -> Bytes -> Bytes -> Result Bytes String` | overwrite a range; bounds checked |\n| `Bytes.crc32` | `Bytes -> Int` | IEEE 802.3, zlib's (check value of \"123456789\" is 0xCBF43926) |\n| `readBytes` | `String -> Result Bytes String` | transactional: …",
+    "section": "Sol host primitives (sol-vm/Sol/ScriptIO.hs)"
+   }
+  }
+ },
+ "Bytes.u16le": {
+  "sig": "Bytes.u16le : Int -> Bytes -> Option Int",
+  "section": "Sol host primitives (sol-vm/Sol/ScriptIO.hs)",
+  "doc": "Read an unsigned 16-bit little-endian integer at a zero-based offset. None when it would run past the end.",
+  "profile": "sol",
+  "variants": {
+   "sol": {
+    "sig": "Bytes.u16le : Int -> Bytes -> Option Int",
+    "doc": "Read an unsigned 16-bit little-endian integer at a zero-based offset. None when it would run past the end.",
+    "section": "Sol host primitives (sol-vm/Sol/ScriptIO.hs)"
+   }
+  }
+ },
+ "Bytes.u16be": {
+  "sig": "Bytes.u16be : Int -> Bytes -> Option Int",
+  "section": "Sol host primitives (sol-vm/Sol/ScriptIO.hs)",
+  "doc": "Read an unsigned 16-bit big-endian integer at a zero-based offset. None when it would run past the end.",
+  "profile": "sol",
+  "variants": {
+   "sol": {
+    "sig": "Bytes.u16be : Int -> Bytes -> Option Int",
+    "doc": "Read an unsigned 16-bit big-endian integer at a zero-based offset. None when it would run past the end.",
+    "section": "Sol host primitives (sol-vm/Sol/ScriptIO.hs)"
+   }
+  }
+ },
+ "Bytes.u32le": {
+  "sig": "Bytes.u32le : Int -> Bytes -> Option Int",
+  "section": "Sol host primitives (sol-vm/Sol/ScriptIO.hs)",
+  "doc": "Read an unsigned 32-bit little-endian integer at a zero-based offset. None when it would run past the end.",
+  "profile": "sol",
+  "variants": {
+   "sol": {
+    "sig": "Bytes.u32le : Int -> Bytes -> Option Int",
+    "doc": "Read an unsigned 32-bit little-endian integer at a zero-based offset. None when it would run past the end.",
+    "section": "Sol host primitives (sol-vm/Sol/ScriptIO.hs)"
+   }
+  }
+ },
+ "Bytes.u32be": {
+  "sig": "Bytes.u32be : Int -> Bytes -> Option Int",
+  "section": "Sol host primitives (sol-vm/Sol/ScriptIO.hs)",
+  "doc": "Read an unsigned 32-bit big-endian integer at a zero-based offset. None when it would run past the end.",
+  "profile": "sol",
+  "variants": {
+   "sol": {
+    "sig": "Bytes.u32be : Int -> Bytes -> Option Int",
+    "doc": "Read an unsigned 32-bit big-endian integer at a zero-based offset. None when it would run past the end.",
+    "section": "Sol host primitives (sol-vm/Sol/ScriptIO.hs)"
+   }
+  }
+ },
+ "Bytes.u64le": {
+  "sig": "Bytes.u64le : Int -> Bytes -> Option Int",
+  "section": "Sol host primitives (sol-vm/Sol/ScriptIO.hs)",
+  "doc": "Read an unsigned 64-bit little-endian integer at a zero-based offset. None when it would run past the end.",
+  "profile": "sol",
+  "variants": {
+   "sol": {
+    "sig": "Bytes.u64le : Int -> Bytes -> Option Int",
+    "doc": "Read an unsigned 64-bit little-endian integer at a zero-based offset. None when it would run past the end.",
+    "section": "Sol host primitives (sol-vm/Sol/ScriptIO.hs)"
+   }
+  }
+ },
+ "Bytes.u64be": {
+  "sig": "Bytes.u64be : Int -> Bytes -> Option Int",
+  "section": "Sol host primitives (sol-vm/Sol/ScriptIO.hs)",
+  "doc": "Read an unsigned 64-bit big-endian integer at a zero-based offset. None when it would run past the end.",
+  "profile": "sol",
+  "variants": {
+   "sol": {
+    "sig": "Bytes.u64be : Int -> Bytes -> Option Int",
+    "doc": "Read an unsigned 64-bit big-endian integer at a zero-based offset. None when it would run past the end.",
+    "section": "Sol host primitives (sol-vm/Sol/ScriptIO.hs)"
+   }
+  }
+ },
+ "Bytes.putU8": {
+  "sig": "Bytes.putU8 : Int -> Bytes",
+  "section": "Sol host primitives (sol-vm/Sol/ScriptIO.hs)",
+  "doc": "| Operation | Type | Notes |\n|---|---|---|\n| `Bytes.u8`, `u16le`, `u16be`, `u32le`, `u32be`, `u64le`, `u64be` | `Int -> Bytes -> Option Int` | `std/binary`'s names and rule: a read past the end is `None` |\n| `Bytes.putU8` ... `putU64be` | `Int -> Bytes` | the low bits; negatives wrap as two's complement, as `std/binary`'s writers |\n| `Bytes.set` | `Int -> Int -> Bytes -> Result Bytes String` | one byte; index and value checked |\n| `Bytes.patch` | `Int -> Bytes -> Bytes -> Result Bytes String` | overwrite a range; bounds checked |\n| `Bytes.crc32` | `Bytes -> Int` | IEEE 802.3, zlib's (check value of \"123456789\" is 0xCBF43926) |\n| `readBytes` | `String -> Result Bytes String` | transactional: …",
+  "profile": "sol",
+  "variants": {
+   "sol": {
+    "sig": "Bytes.putU8 : Int -> Bytes",
+    "doc": "| Operation | Type | Notes |\n|---|---|---|\n| `Bytes.u8`, `u16le`, `u16be`, `u32le`, `u32be`, `u64le`, `u64be` | `Int -> Bytes -> Option Int` | `std/binary`'s names and rule: a read past the end is `None` |\n| `Bytes.putU8` ... `putU64be` | `Int -> Bytes` | the low bits; negatives wrap as two's complement, as `std/binary`'s writers |\n| `Bytes.set` | `Int -> Int -> Bytes -> Result Bytes String` | one byte; index and value checked |\n| `Bytes.patch` | `Int -> Bytes -> Bytes -> Result Bytes String` | overwrite a range; bounds checked |\n| `Bytes.crc32` | `Bytes -> Int` | IEEE 802.3, zlib's (check value of \"123456789\" is 0xCBF43926) |\n| `readBytes` | `String -> Result Bytes String` | transactional: …",
+    "section": "Sol host primitives (sol-vm/Sol/ScriptIO.hs)"
+   }
+  }
+ },
+ "Bytes.putU16le": {
+  "sig": "Bytes.putU16le : Int -> Bytes",
+  "section": "Sol host primitives (sol-vm/Sol/ScriptIO.hs)",
+  "doc": "The 2 bytes of an unsigned 16-bit integer, little-endian.",
+  "profile": "sol",
+  "variants": {
+   "sol": {
+    "sig": "Bytes.putU16le : Int -> Bytes",
+    "doc": "The 2 bytes of an unsigned 16-bit integer, little-endian.",
+    "section": "Sol host primitives (sol-vm/Sol/ScriptIO.hs)"
+   }
+  }
+ },
+ "Bytes.putU16be": {
+  "sig": "Bytes.putU16be : Int -> Bytes",
+  "section": "Sol host primitives (sol-vm/Sol/ScriptIO.hs)",
+  "doc": "The 2 bytes of an unsigned 16-bit integer, big-endian.",
+  "profile": "sol",
+  "variants": {
+   "sol": {
+    "sig": "Bytes.putU16be : Int -> Bytes",
+    "doc": "The 2 bytes of an unsigned 16-bit integer, big-endian.",
+    "section": "Sol host primitives (sol-vm/Sol/ScriptIO.hs)"
+   }
+  }
+ },
+ "Bytes.putU32le": {
+  "sig": "Bytes.putU32le : Int -> Bytes",
+  "section": "Sol host primitives (sol-vm/Sol/ScriptIO.hs)",
+  "doc": "The 4 bytes of an unsigned 32-bit integer, little-endian.",
+  "profile": "sol",
+  "variants": {
+   "sol": {
+    "sig": "Bytes.putU32le : Int -> Bytes",
+    "doc": "The 4 bytes of an unsigned 32-bit integer, little-endian.",
+    "section": "Sol host primitives (sol-vm/Sol/ScriptIO.hs)"
+   }
+  }
+ },
+ "Bytes.putU32be": {
+  "sig": "Bytes.putU32be : Int -> Bytes",
+  "section": "Sol host primitives (sol-vm/Sol/ScriptIO.hs)",
+  "doc": "The 4 bytes of an unsigned 32-bit integer, big-endian.",
+  "profile": "sol",
+  "variants": {
+   "sol": {
+    "sig": "Bytes.putU32be : Int -> Bytes",
+    "doc": "The 4 bytes of an unsigned 32-bit integer, big-endian.",
+    "section": "Sol host primitives (sol-vm/Sol/ScriptIO.hs)"
+   }
+  }
+ },
+ "Bytes.putU64le": {
+  "sig": "Bytes.putU64le : Int -> Bytes",
+  "section": "Sol host primitives (sol-vm/Sol/ScriptIO.hs)",
+  "doc": "The 8 bytes of an unsigned 64-bit integer, little-endian.",
+  "profile": "sol",
+  "variants": {
+   "sol": {
+    "sig": "Bytes.putU64le : Int -> Bytes",
+    "doc": "The 8 bytes of an unsigned 64-bit integer, little-endian.",
+    "section": "Sol host primitives (sol-vm/Sol/ScriptIO.hs)"
+   }
+  }
+ },
+ "Bytes.putU64be": {
+  "sig": "Bytes.putU64be : Int -> Bytes",
+  "section": "Sol host primitives (sol-vm/Sol/ScriptIO.hs)",
+  "doc": "The 8 bytes of an unsigned 64-bit integer, big-endian.",
+  "profile": "sol",
+  "variants": {
+   "sol": {
+    "sig": "Bytes.putU64be : Int -> Bytes",
+    "doc": "The 8 bytes of an unsigned 64-bit integer, big-endian.",
+    "section": "Sol host primitives (sol-vm/Sol/ScriptIO.hs)"
+   }
+  }
+ },
+ "Bytes.set": {
+  "sig": "Bytes.set : Int -> Int -> Bytes -> Result Bytes String",
+  "section": "Sol host primitives (sol-vm/Sol/ScriptIO.hs)",
+  "doc": "| Operation | Type | Notes |\n|---|---|---|\n| `Bytes.u8`, `u16le`, `u16be`, `u32le`, `u32be`, `u64le`, `u64be` | `Int -> Bytes -> Option Int` | `std/binary`'s names and rule: a read past the end is `None` |\n| `Bytes.putU8` ... `putU64be` | `Int -> Bytes` | the low bits; negatives wrap as two's complement, as `std/binary`'s writers |\n| `Bytes.set` | `Int -> Int -> Bytes -> Result Bytes String` | one byte; index and value checked |\n| `Bytes.patch` | `Int -> Bytes -> Bytes -> Result Bytes String` | overwrite a range; bounds checked |\n| `Bytes.crc32` | `Bytes -> Int` | IEEE 802.3, zlib's (check value of \"123456789\" is 0xCBF43926) |\n| `readBytes` | `String -> Result Bytes String` | transactional: …",
+  "profile": "sol",
+  "variants": {
+   "sol": {
+    "sig": "Bytes.set : Int -> Int -> Bytes -> Result Bytes String",
+    "doc": "| Operation | Type | Notes |\n|---|---|---|\n| `Bytes.u8`, `u16le`, `u16be`, `u32le`, `u32be`, `u64le`, `u64be` | `Int -> Bytes -> Option Int` | `std/binary`'s names and rule: a read past the end is `None` |\n| `Bytes.putU8` ... `putU64be` | `Int -> Bytes` | the low bits; negatives wrap as two's complement, as `std/binary`'s writers |\n| `Bytes.set` | `Int -> Int -> Bytes -> Result Bytes String` | one byte; index and value checked |\n| `Bytes.patch` | `Int -> Bytes -> Bytes -> Result Bytes String` | overwrite a range; bounds checked |\n| `Bytes.crc32` | `Bytes -> Int` | IEEE 802.3, zlib's (check value of \"123456789\" is 0xCBF43926) |\n| `readBytes` | `String -> Result Bytes String` | transactional: …",
+    "section": "Sol host primitives (sol-vm/Sol/ScriptIO.hs)"
+   }
+  }
+ },
+ "Bytes.patch": {
+  "sig": "Bytes.patch : Int -> Bytes -> Bytes -> Result Bytes String",
+  "section": "Sol host primitives (sol-vm/Sol/ScriptIO.hs)",
+  "doc": "| Operation | Type | Notes |\n|---|---|---|\n| `Bytes.u8`, `u16le`, `u16be`, `u32le`, `u32be`, `u64le`, `u64be` | `Int -> Bytes -> Option Int` | `std/binary`'s names and rule: a read past the end is `None` |\n| `Bytes.putU8` ... `putU64be` | `Int -> Bytes` | the low bits; negatives wrap as two's complement, as `std/binary`'s writers |\n| `Bytes.set` | `Int -> Int -> Bytes -> Result Bytes String` | one byte; index and value checked |\n| `Bytes.patch` | `Int -> Bytes -> Bytes -> Result Bytes String` | overwrite a range; bounds checked |\n| `Bytes.crc32` | `Bytes -> Int` | IEEE 802.3, zlib's (check value of \"123456789\" is 0xCBF43926) |\n| `readBytes` | `String -> Result Bytes String` | transactional: …",
+  "profile": "sol",
+  "variants": {
+   "sol": {
+    "sig": "Bytes.patch : Int -> Bytes -> Bytes -> Result Bytes String",
+    "doc": "| Operation | Type | Notes |\n|---|---|---|\n| `Bytes.u8`, `u16le`, `u16be`, `u32le`, `u32be`, `u64le`, `u64be` | `Int -> Bytes -> Option Int` | `std/binary`'s names and rule: a read past the end is `None` |\n| `Bytes.putU8` ... `putU64be` | `Int -> Bytes` | the low bits; negatives wrap as two's complement, as `std/binary`'s writers |\n| `Bytes.set` | `Int -> Int -> Bytes -> Result Bytes String` | one byte; index and value checked |\n| `Bytes.patch` | `Int -> Bytes -> Bytes -> Result Bytes String` | overwrite a range; bounds checked |\n| `Bytes.crc32` | `Bytes -> Int` | IEEE 802.3, zlib's (check value of \"123456789\" is 0xCBF43926) |\n| `readBytes` | `String -> Result Bytes String` | transactional: …",
+    "section": "Sol host primitives (sol-vm/Sol/ScriptIO.hs)"
+   }
+  }
+ },
+ "Bytes.crc32": {
+  "sig": "Bytes.crc32 : Bytes -> Int",
+  "section": "Sol host primitives (sol-vm/Sol/ScriptIO.hs)",
+  "doc": "| Operation | Type | Notes |\n|---|---|---|\n| `Bytes.u8`, `u16le`, `u16be`, `u32le`, `u32be`, `u64le`, `u64be` | `Int -> Bytes -> Option Int` | `std/binary`'s names and rule: a read past the end is `None` |\n| `Bytes.putU8` ... `putU64be` | `Int -> Bytes` | the low bits; negatives wrap as two's complement, as `std/binary`'s writers |\n| `Bytes.set` | `Int -> Int -> Bytes -> Result Bytes String` | one byte; index and value checked |\n| `Bytes.patch` | `Int -> Bytes -> Bytes -> Result Bytes String` | overwrite a range; bounds checked |\n| `Bytes.crc32` | `Bytes -> Int` | IEEE 802.3, zlib's (check value of \"123456789\" is 0xCBF43926) |\n| `readBytes` | `String -> Result Bytes String` | transactional: …",
+  "profile": "sol",
+  "variants": {
+   "sol": {
+    "sig": "Bytes.crc32 : Bytes -> Int",
+    "doc": "| Operation | Type | Notes |\n|---|---|---|\n| `Bytes.u8`, `u16le`, `u16be`, `u32le`, `u32be`, `u64le`, `u64be` | `Int -> Bytes -> Option Int` | `std/binary`'s names and rule: a read past the end is `None` |\n| `Bytes.putU8` ... `putU64be` | `Int -> Bytes` | the low bits; negatives wrap as two's complement, as `std/binary`'s writers |\n| `Bytes.set` | `Int -> Int -> Bytes -> Result Bytes String` | one byte; index and value checked |\n| `Bytes.patch` | `Int -> Bytes -> Bytes -> Result Bytes String` | overwrite a range; bounds checked |\n| `Bytes.crc32` | `Bytes -> Int` | IEEE 802.3, zlib's (check value of \"123456789\" is 0xCBF43926) |\n| `readBytes` | `String -> Result Bytes String` | transactional: …",
+    "section": "Sol host primitives (sol-vm/Sol/ScriptIO.hs)"
+   }
+  }
+ },
+ "readBytes": {
+  "sig": "readBytes : String -> Result Bytes String",
+  "section": "Sol host primitives (sol-vm/Sol/ScriptIO.hs)",
+  "doc": "Read a whole file as Bytes, as part of the transaction: the read joins the statement's snapshot like `readPath`.",
+  "profile": "sol",
+  "variants": {
+   "sol": {
+    "sig": "readBytes : String -> Result Bytes String",
+    "doc": "Read a whole file as Bytes, as part of the transaction: the read joins the statement's snapshot like `readPath`.",
+    "section": "Sol host primitives (sol-vm/Sol/ScriptIO.hs)"
+   }
+  }
+ },
+ "writeBytes": {
+  "sig": "writeBytes : String -> Bytes -> Unit",
+  "section": "Sol host primitives (sol-vm/Sol/ScriptIO.hs)",
+  "doc": "Write Bytes to a file at commit, as part of the transaction: nothing lands if the statement fails or retries. Use `Stream.*` for immediate writes.",
+  "profile": "sol",
+  "variants": {
+   "sol": {
+    "sig": "writeBytes : String -> Bytes -> Unit",
+    "doc": "Write Bytes to a file at commit, as part of the transaction: nothing lands if the statement fails or retries. Use `Stream.*` for immediate writes.",
+    "section": "Sol host primitives (sol-vm/Sol/ScriptIO.hs)"
+   }
+  }
+ },
+ "Utf8.encode": {
+  "sig": "Utf8.encode : String -> Result Bytes String",
+  "section": "Sol host primitives (sol-vm/Sol/ScriptIO.hs)",
+  "doc": "- **The index holds bytes.** A Sol string is Haskell text plus a lazily built\n  index (`Sol.Val`); the index now holds the string's UTF-8 bytes rather than\n  its characters.\n- **Invalid bytes are escapes.** A byte that is not part of valid UTF-8 (from\n  `chr` above 127, or a slice through a character) is held as the lone surrogate\n  U+DC00+byte, the round-trip scheme Python also uses.\n  - Every encoder writes an escape back as its raw byte: `encodeRoundTrip`,\n    `Utf8.encode`, and the standard handles and locale, which Sol now sets to\n    GHC's `UTF-8//ROUNDTRIP`.\n- **One spelling per text.** Building a string decodes escapes that together form\n  valid UTF-8, so two halves of a character jo …",
+  "profile": "sol",
+  "variants": {
+   "sol": {
+    "sig": "Utf8.encode : String -> Result Bytes String",
+    "doc": "- **The index holds bytes.** A Sol string is Haskell text plus a lazily built\n  index (`Sol.Val`); the index now holds the string's UTF-8 bytes rather than\n  its characters.\n- **Invalid bytes are escapes.** A byte that is not part of valid UTF-8 (from\n  `chr` above 127, or a slice through a character) is held as the lone surrogate\n  U+DC00+byte, the round-trip scheme Python also uses.\n  - Every encoder writes an escape back as its raw byte: `encodeRoundTrip`,\n    `Utf8.encode`, and the standard handles and locale, which Sol now sets to\n    GHC's `UTF-8//ROUNDTRIP`.\n- **One spelling per text.** Building a string decodes escapes that together form\n  valid UTF-8, so two halves of a character jo …",
+    "section": "Sol host primitives (sol-vm/Sol/ScriptIO.hs)"
+   }
+  }
+ },
+ "Utf8.decode": {
+  "sig": "Utf8.decode : Bytes -> Result String String",
+  "section": "Sol host primitives (sol-vm/Sol/ScriptIO.hs)",
+  "doc": "Text from UTF-8 bytes. Err on malformed input; `Utf8.decodeReplace` substitutes instead.",
+  "profile": "sol",
+  "variants": {
+   "sol": {
+    "sig": "Utf8.decode : Bytes -> Result String String",
+    "doc": "Text from UTF-8 bytes. Err on malformed input; `Utf8.decodeReplace` substitutes instead.",
+    "section": "Sol host primitives (sol-vm/Sol/ScriptIO.hs)"
+   }
+  }
+ },
+ "Utf8.decodeReplace": {
+  "sig": "Utf8.decodeReplace : Bytes -> String",
+  "section": "Sol host primitives (sol-vm/Sol/ScriptIO.hs)",
+  "doc": "Text from UTF-8 bytes, with U+FFFD in place of each malformed sequence. Never fails.",
+  "profile": "sol",
+  "variants": {
+   "sol": {
+    "sig": "Utf8.decodeReplace : Bytes -> String",
+    "doc": "Text from UTF-8 bytes, with U+FFFD in place of each malformed sequence. Never fails.",
+    "section": "Sol host primitives (sol-vm/Sol/ScriptIO.hs)"
+   }
+  }
+ },
+ "Utf8.decodeChunk": {
+  "sig": "Utf8.decodeChunk : Bytes -> Bytes -> Bool -> Result (String, Bytes) String",
+  "section": "Sol host primitives (sol-vm/Sol/ScriptIO.hs)",
+  "doc": "Incremental strict decoding: `Utf8.decodeChunk carry chunk final` answers the text and the at most three trailing bytes of an incomplete sequence, to pass as `carry` with the next chunk. With `final` True a truncated sequence is an Err.",
+  "profile": "sol",
+  "variants": {
+   "sol": {
+    "sig": "Utf8.decodeChunk : Bytes -> Bytes -> Bool -> Result (String, Bytes) String",
+    "doc": "Incremental strict decoding: `Utf8.decodeChunk carry chunk final` answers the text and the at most three trailing bytes of an incomplete sequence, to pass as `carry` with the next chunk. With `final` True a truncated sequence is an Err.",
+    "section": "Sol host primitives (sol-vm/Sol/ScriptIO.hs)"
+   }
+  }
+ },
+ "Utf8.decodeChunkReplace": {
+  "sig": "Utf8.decodeChunkReplace : Bytes -> Bytes -> Bool -> Result (String, Bytes) String",
+  "section": "Sol host primitives (sol-vm/Sol/ScriptIO.hs)",
+  "doc": "`Utf8.decodeChunk` that substitutes U+FFFD for malformed input instead of failing.",
+  "profile": "sol",
+  "variants": {
+   "sol": {
+    "sig": "Utf8.decodeChunkReplace : Bytes -> Bytes -> Bool -> Result (String, Bytes) String",
+    "doc": "`Utf8.decodeChunk` that substitutes U+FFFD for malformed input instead of failing.",
+    "section": "Sol host primitives (sol-vm/Sol/ScriptIO.hs)"
+   }
+  }
+ },
+ "Stream.openRead": {
+  "sig": "Stream.openRead : String -> Int -> Result ByteReader String",
+  "section": "Sol host primitives (sol-vm/Sol/ScriptIO.hs)",
+  "doc": "1. **Statements run in file order**, and each sees what earlier statements\n   committed (`sol/examples/txn_iso.sol` shows both kinds of visibility).\n2. **`Script.exit`** commits its statement and ends the run; later statements do\n   not start.\n3. **Statements share definitions, not values.** A binding inside a statement is\n   local to it. Data passes between statements through top-level definitions,\n   which are pure, or through the files a statement committed.\n4. …",
+  "profile": "sol",
+  "variants": {
+   "sol": {
+    "sig": "Stream.openRead : String -> Int -> Result ByteReader String",
+    "doc": "1. **Statements run in file order**, and each sees what earlier statements\n   committed (`sol/examples/txn_iso.sol` shows both kinds of visibility).\n2. **`Script.exit`** commits its statement and ends the run; later statements do\n   not start.\n3. **Statements share definitions, not values.** A binding inside a statement is\n   local to it. Data passes between statements through top-level definitions,\n   which are pure, or through the files a statement committed.\n4. …",
+    "section": "Sol host primitives (sol-vm/Sol/ScriptIO.hs)"
+   }
+  }
+ },
+ "Stream.openWrite": {
+  "sig": "Stream.openWrite : String -> Int -> Result ByteWriter String",
+  "section": "Sol host primitives (sol-vm/Sol/ScriptIO.hs)",
+  "doc": "- `Str.words` does not split on tabs. `ldd` indents its lines with a tab, so\n  the Pi SDK packager named every bundled library `\\tlibgmp.so.10` and so on:\n  nothing could load, and libc escaped the system-library filter (fixed in qos\n  by replacing tabs first).\n- Defining a prelude name (`input`, `collect`) silently shadows it; the error,\n  if any, appears far from the definition. Defining `input` made a build script\n  hang reading stdin.\n- `writePath` is transactional: the write lands at commit, and running a\n  process after a queued write is refused. …",
+  "profile": "sol",
+  "variants": {
+   "sol": {
+    "sig": "Stream.openWrite : String -> Int -> Result ByteWriter String",
+    "doc": "- `Str.words` does not split on tabs. `ldd` indents its lines with a tab, so\n  the Pi SDK packager named every bundled library `\\tlibgmp.so.10` and so on:\n  nothing could load, and libc escaped the system-library filter (fixed in qos\n  by replacing tabs first).\n- Defining a prelude name (`input`, `collect`) silently shadows it; the error,\n  if any, appears far from the definition. Defining `input` made a build script\n  hang reading stdin.\n- `writePath` is transactional: the write lands at commit, and running a\n  process after a queued write is refused. …",
+    "section": "Sol host primitives (sol-vm/Sol/ScriptIO.hs)"
+   }
+  }
+ },
+ "Stream.stdin": {
+  "sig": "Stream.stdin : Int -> Result ByteReader String",
+  "section": "Sol host primitives (sol-vm/Sol/ScriptIO.hs)",
+  "doc": "1. **Statements run in file order**, and each sees what earlier statements\n   committed (`sol/examples/txn_iso.sol` shows both kinds of visibility).\n2. **`Script.exit`** commits its statement and ends the run; later statements do\n   not start.\n3. **Statements share definitions, not values.** A binding inside a statement is\n   local to it. Data passes between statements through top-level definitions,\n   which are pure, or through the files a statement committed.\n4. …",
+  "profile": "sol",
+  "variants": {
+   "sol": {
+    "sig": "Stream.stdin : Int -> Result ByteReader String",
+    "doc": "1. **Statements run in file order**, and each sees what earlier statements\n   committed (`sol/examples/txn_iso.sol` shows both kinds of visibility).\n2. **`Script.exit`** commits its statement and ends the run; later statements do\n   not start.\n3. **Statements share definitions, not values.** A binding inside a statement is\n   local to it. Data passes between statements through top-level definitions,\n   which are pure, or through the files a statement committed.\n4. …",
+    "section": "Sol host primitives (sol-vm/Sol/ScriptIO.hs)"
+   }
+  }
+ },
+ "Stream.stdout": {
+  "sig": "Stream.stdout : Int -> Result ByteWriter String",
+  "section": "Sol host primitives (sol-vm/Sol/ScriptIO.hs)",
+  "doc": "A byte writer on standard output, with the given buffer cap in bytes. Writes are immediate and add no newline.",
+  "profile": "sol",
+  "variants": {
+   "sol": {
+    "sig": "Stream.stdout : Int -> Result ByteWriter String",
+    "doc": "A byte writer on standard output, with the given buffer cap in bytes. Writes are immediate and add no newline.",
+    "section": "Sol host primitives (sol-vm/Sol/ScriptIO.hs)"
+   }
+  }
+ },
+ "Stream.stderr": {
+  "sig": "Stream.stderr : Int -> Result ByteWriter String",
+  "section": "Sol host primitives (sol-vm/Sol/ScriptIO.hs)",
+  "doc": "A byte writer on standard error, with the given buffer cap in bytes. Writes are immediate and add no newline.",
+  "profile": "sol",
+  "variants": {
+   "sol": {
+    "sig": "Stream.stderr : Int -> Result ByteWriter String",
+    "doc": "A byte writer on standard error, with the given buffer cap in bytes. Writes are immediate and add no newline.",
+    "section": "Sol host primitives (sol-vm/Sol/ScriptIO.hs)"
+   }
+  }
+ },
+ "Stream.readChunk": {
+  "sig": "Stream.readChunk : ByteReader -> (Result ByteRead String, ByteReader)",
+  "section": "Sol host primitives (sol-vm/Sol/ScriptIO.hs)",
+  "doc": "Two corrections of fact: `immediateOperations` is in\n[sol-vm/Sol/Main/Statements.hs](../sol-vm/Sol/Main/Statements.hs), not\n`Main.hs`; and it also lists the stream chunk and line operations and the\n`Serial.*` and `Child.*` sessions, which §3.1 leaves out. They are\n`irreversible`, except `Stream.readChunk`/`readLine`/`readCsv`,\n`Serial.read`/`expect` and `Child.read`/`expect`/`wait`, which are `observe`.",
+  "profile": "sol",
+  "variants": {
+   "sol": {
+    "sig": "Stream.readChunk : ByteReader -> (Result ByteRead String, ByteReader)",
+    "doc": "Two corrections of fact: `immediateOperations` is in\n[sol-vm/Sol/Main/Statements.hs](../sol-vm/Sol/Main/Statements.hs), not\n`Main.hs`; and it also lists the stream chunk and line operations and the\n`Serial.*` and `Child.*` sessions, which §3.1 leaves out. They are\n`irreversible`, except `Stream.readChunk`/`readLine`/`readCsv`,\n`Serial.read`/`expect` and `Child.read`/`expect`/`wait`, which are `observe`.",
+    "section": "Sol host primitives (sol-vm/Sol/ScriptIO.hs)"
+   }
+  }
+ },
+ "Stream.readLine": {
+  "sig": "Stream.readLine : Int -> ByteReader -> (Result ByteRead String, ByteReader)",
+  "section": "Sol host primitives (sol-vm/Sol/ScriptIO.hs)",
+  "doc": "`Stream.readLine limit reader`: the next line of at most `limit` bytes as `ChunkBytes`, keeping its LF, or `EndBytes` at the end. A blank line is not the end. Answers the reader to keep using.",
+  "profile": "sol",
+  "variants": {
+   "sol": {
+    "sig": "Stream.readLine : Int -> ByteReader -> (Result ByteRead String, ByteReader)",
+    "doc": "`Stream.readLine limit reader`: the next line of at most `limit` bytes as `ChunkBytes`, keeping its LF, or `EndBytes` at the end. A blank line is not the end. Answers the reader to keep using.",
+    "section": "Sol host primitives (sol-vm/Sol/ScriptIO.hs)"
+   }
+  }
+ },
+ "Stream.writeChunk": {
+  "sig": "Stream.writeChunk : Bytes -> ByteWriter -> (Result Unit String, ByteWriter)",
+  "section": "Sol host primitives (sol-vm/Sol/ScriptIO.hs)",
+  "doc": "Write bytes to a byte writer now. Answers the result and the writer to keep using. Immediate: not undone if the statement fails.",
+  "profile": "sol",
+  "variants": {
+   "sol": {
+    "sig": "Stream.writeChunk : Bytes -> ByteWriter -> (Result Unit String, ByteWriter)",
+    "doc": "Write bytes to a byte writer now. Answers the result and the writer to keep using. Immediate: not undone if the statement fails.",
+    "section": "Sol host primitives (sol-vm/Sol/ScriptIO.hs)"
+   }
+  }
+ },
+ "Stream.closeRead": {
+  "sig": "Stream.closeRead : ByteReader -> Result Unit String",
+  "section": "Sol host primitives (sol-vm/Sol/ScriptIO.hs)",
+  "doc": "Close a byte reader. Readers are linear and attempt-owned: close each one, though the attempt's end closes what is left.",
+  "profile": "sol",
+  "variants": {
+   "sol": {
+    "sig": "Stream.closeRead : ByteReader -> Result Unit String",
+    "doc": "Close a byte reader. Readers are linear and attempt-owned: close each one, though the attempt's end closes what is left.",
+    "section": "Sol host primitives (sol-vm/Sol/ScriptIO.hs)"
+   }
+  }
+ },
+ "Stream.closeWrite": {
+  "sig": "Stream.closeWrite : ByteWriter -> Result Unit String",
+  "section": "Sol host primitives (sol-vm/Sol/ScriptIO.hs)",
+  "doc": "Close a byte writer, flushing it. Writers are linear and attempt-owned.",
+  "profile": "sol",
+  "variants": {
+   "sol": {
+    "sig": "Stream.closeWrite : ByteWriter -> Result Unit String",
+    "doc": "Close a byte writer, flushing it. Writers are linear and attempt-owned.",
+    "section": "Sol host primitives (sol-vm/Sol/ScriptIO.hs)"
+   }
+  }
+ },
+ "Stream.foldChunks": {
+  "sig": "Stream.foldChunks : (a -> Bytes -> a) -> a -> ByteReader -> (Result a String, ByteReader)",
+  "section": "Sol host primitives (sol-vm/Sol/ScriptIO.hs)",
+  "doc": "Fold a function over every chunk left in a byte reader. Answers the final state and the reader, which still has to be closed.",
+  "profile": "sol",
+  "variants": {
+   "sol": {
+    "sig": "Stream.foldChunks : (a -> Bytes -> a) -> a -> ByteReader -> (Result a String, ByteReader)",
+    "doc": "Fold a function over every chunk left in a byte reader. Answers the final state and the reader, which still has to be closed.",
+    "section": "Sol host primitives (sol-vm/Sol/ScriptIO.hs)"
+   }
+  }
+ },
+ "Stream.foldLines": {
+  "sig": "Stream.foldLines : (a -> Bytes -> a) -> a -> Int -> ByteReader -> (Result a String, ByteReader)",
+  "section": "Sol host primitives (sol-vm/Sol/ScriptIO.hs)",
+  "doc": "Fold a function over every line left in a byte reader, each at most the given limit in bytes and keeping its LF. Answers the final state and the reader.",
+  "profile": "sol",
+  "variants": {
+   "sol": {
+    "sig": "Stream.foldLines : (a -> Bytes -> a) -> a -> Int -> ByteReader -> (Result a String, ByteReader)",
+    "doc": "Fold a function over every line left in a byte reader, each at most the given limit in bytes and keeping its LF. Answers the final state and the reader.",
+    "section": "Sol host primitives (sol-vm/Sol/ScriptIO.hs)"
+   }
+  }
+ },
+ "IO.stdout": {
+  "sig": "IO.stdout : Bytes -> Result Unit String",
+  "section": "Sol host primitives (sol-vm/Sol/ScriptIO.hs)",
+  "doc": "Write exactly these bytes to standard output, now, with no newline added.",
+  "profile": "sol",
+  "variants": {
+   "sol": {
+    "sig": "IO.stdout : Bytes -> Result Unit String",
+    "doc": "Write exactly these bytes to standard output, now, with no newline added.",
+    "section": "Sol host primitives (sol-vm/Sol/ScriptIO.hs)"
+   }
+  }
+ },
+ "IO.stderr": {
+  "sig": "IO.stderr : Bytes -> Result Unit String",
+  "section": "Sol host primitives (sol-vm/Sol/ScriptIO.hs)",
+  "doc": "Write exactly these bytes to standard error, now, with no newline added.",
+  "profile": "sol",
+  "variants": {
+   "sol": {
+    "sig": "IO.stderr : Bytes -> Result Unit String",
+    "doc": "Write exactly these bytes to standard error, now, with no newline added.",
+    "section": "Sol host primitives (sol-vm/Sol/ScriptIO.hs)"
+   }
+  }
+ },
+ "IO.stdoutText": {
+  "sig": "IO.stdoutText : String -> Result Unit String",
+  "section": "Sol host primitives (sol-vm/Sol/ScriptIO.hs)",
+  "doc": "Write text to standard output as UTF-8, now, with no newline added.",
+  "profile": "sol",
+  "variants": {
+   "sol": {
+    "sig": "IO.stdoutText : String -> Result Unit String",
+    "doc": "Write text to standard output as UTF-8, now, with no newline added.",
+    "section": "Sol host primitives (sol-vm/Sol/ScriptIO.hs)"
+   }
+  }
+ },
+ "IO.stderrText": {
+  "sig": "IO.stderrText : String -> Result Unit String",
+  "section": "Sol host primitives (sol-vm/Sol/ScriptIO.hs)",
+  "doc": "Write text to standard error as UTF-8, now, with no newline added.",
+  "profile": "sol",
+  "variants": {
+   "sol": {
+    "sig": "IO.stderrText : String -> Result Unit String",
+    "doc": "Write text to standard error as UTF-8, now, with no newline added.",
+    "section": "Sol host primitives (sol-vm/Sol/ScriptIO.hs)"
+   }
+  }
+ },
+ "IO.readLine": {
+  "sig": "IO.readLine : Int -> Result TextRead String",
+  "section": "Sol host primitives (sol-vm/Sol/ScriptIO.hs)",
+  "doc": "1. **Statements run in file order**, and each sees what earlier statements\n   committed (`sol/examples/txn_iso.sol` shows both kinds of visibility).\n2. **`Script.exit`** commits its statement and ends the run; later statements do\n   not start.\n3. **Statements share definitions, not values.** A binding inside a statement is\n   local to it. Data passes between statements through top-level definitions,\n   which are pure, or through the files a statement committed.\n4. …",
+  "profile": "sol",
+  "variants": {
+   "sol": {
+    "sig": "IO.readLine : Int -> Result TextRead String",
+    "doc": "1. **Statements run in file order**, and each sees what earlier statements\n   committed (`sol/examples/txn_iso.sol` shows both kinds of visibility).\n2. **`Script.exit`** commits its statement and ends the run; later statements do\n   not start.\n3. **Statements share definitions, not values.** A binding inside a statement is\n   local to it. Data passes between statements through top-level definitions,\n   which are pure, or through the files a statement committed.\n4. …",
+    "section": "Sol host primitives (sol-vm/Sol/ScriptIO.hs)"
+   }
+  }
+ },
+ "IO.cwd": {
+  "sig": "IO.cwd : Unit -> Result String String",
+  "section": "Sol host primitives (sol-vm/Sol/ScriptIO.hs)",
+  "doc": "The directory the script was invoked from. Relative data paths resolve against it.",
+  "profile": "sol",
+  "variants": {
+   "sol": {
+    "sig": "IO.cwd : Unit -> Result String String",
+    "doc": "The directory the script was invoked from. Relative data paths resolve against it.",
+    "section": "Sol host primitives (sol-vm/Sol/ScriptIO.hs)"
+   }
+  }
+ },
+ "Env.get": {
+  "sig": "Env.get : String -> Result EnvValue String",
+  "section": "Sol host primitives (sol-vm/Sol/ScriptIO.hs)",
+  "doc": "Look up an environment variable: `EnvText value` or `EnvMissing`. Err only when the name itself is invalid.",
+  "profile": "sol",
+  "variants": {
+   "sol": {
+    "sig": "Env.get : String -> Result EnvValue String",
+    "doc": "Look up an environment variable: `EnvText value` or `EnvMissing`. Err only when the name itself is invalid.",
+    "section": "Sol host primitives (sol-vm/Sol/ScriptIO.hs)"
+   }
+  }
+ },
+ "Env.set": {
+  "sig": "Env.set : String -> String -> Result Unit String",
+  "section": "Sol host primitives (sol-vm/Sol/ScriptIO.hs)",
+  "doc": "1. **Statements run in file order**, and each sees what earlier statements\n   committed (`sol/examples/txn_iso.sol` shows both kinds of visibility).\n2. **`Script.exit`** commits its statement and ends the run; later statements do\n   not start.\n3. **Statements share definitions, not values.** A binding inside a statement is\n   local to it. Data passes between statements through top-level definitions,\n   which are pure, or through the files a statement committed.\n4. …",
+  "profile": "sol",
+  "variants": {
+   "sol": {
+    "sig": "Env.set : String -> String -> Result Unit String",
+    "doc": "1. **Statements run in file order**, and each sees what earlier statements\n   committed (`sol/examples/txn_iso.sol` shows both kinds of visibility).\n2. **`Script.exit`** commits its statement and ends the run; later statements do\n   not start.\n3. **Statements share definitions, not values.** A binding inside a statement is\n   local to it. Data passes between statements through top-level definitions,\n   which are pure, or through the files a statement committed.\n4. …",
+    "section": "Sol host primitives (sol-vm/Sol/ScriptIO.hs)"
+   }
+  }
+ },
+ "Env.unset": {
+  "sig": "Env.unset : String -> Result Unit String",
+  "section": "Sol host primitives (sol-vm/Sol/ScriptIO.hs)",
+  "doc": "| Primitive | Class |\n|---|---|\n| `writePath`, `remove`, transactional file twins | `txn` |\n| `Proc.afterCommit`, `Proc.later`, `NativeGit.afterCommit`, `NativeArchive.afterCommit` | `deferred` |\n| `Proc.query`, `Proc.queryReplayable`, `readNow`, `readLineNow`, `IO.readLine`, `Stream.openRead`, `Stream.stdin`, `Sha256.stream`, `Http.request` with `GET`/`HEAD` | `observe` |\n| `Env.set` / `Env.unset` (process-local) | `compensable` (restore previous value) |\n| `Fs.copyNow` | `compensable` (remove the copy, when the target did not exist) |\n| `Fs.renameNow` | `compensable` (rename back, when the source path is still free) |\n| `NativeGit.commitNow` | `compensable` (`reset --soft` to the previous …",
+  "profile": "sol",
+  "variants": {
+   "sol": {
+    "sig": "Env.unset : String -> Result Unit String",
+    "doc": "| Primitive | Class |\n|---|---|\n| `writePath`, `remove`, transactional file twins | `txn` |\n| `Proc.afterCommit`, `Proc.later`, `NativeGit.afterCommit`, `NativeArchive.afterCommit` | `deferred` |\n| `Proc.query`, `Proc.queryReplayable`, `readNow`, `readLineNow`, `IO.readLine`, `Stream.openRead`, `Stream.stdin`, `Sha256.stream`, `Http.request` with `GET`/`HEAD` | `observe` |\n| `Env.set` / `Env.unset` (process-local) | `compensable` (restore previous value) |\n| `Fs.copyNow` | `compensable` (remove the copy, when the target did not exist) |\n| `Fs.renameNow` | `compensable` (rename back, when the source path is still free) |\n| `NativeGit.commitNow` | `compensable` (`reset --soft` to the previous …",
+    "section": "Sol host primitives (sol-vm/Sol/ScriptIO.hs)"
+   }
+  }
+ },
+ "Script.exit": {
+  "sig": "Script.exit : Int -> Unit",
+  "section": "Sol host primitives (sol-vm/Sol/ScriptIO.hs)",
+  "doc": "1. **Statements run in file order**, and each sees what earlier statements\n   committed (`sol/examples/txn_iso.sol` shows both kinds of visibility).\n2. **`Script.exit`** commits its statement and ends the run; later statements do\n   not start.\n3. **Statements share definitions, not values.** A binding inside a statement is\n   local to it. Data passes between statements through top-level definitions,\n   which are pure, or through the files a statement committed.\n4. …",
+  "profile": "sol",
+  "variants": {
+   "sol": {
+    "sig": "Script.exit : Int -> Unit",
+    "doc": "1. **Statements run in file order**, and each sees what earlier statements\n   committed (`sol/examples/txn_iso.sol` shows both kinds of visibility).\n2. **`Script.exit`** commits its statement and ends the run; later statements do\n   not start.\n3. **Statements share definitions, not values.** A binding inside a statement is\n   local to it. Data passes between statements through top-level definitions,\n   which are pure, or through the files a statement committed.\n4. …",
+    "section": "Sol host primitives (sol-vm/Sol/ScriptIO.hs)"
+   }
+  }
+ },
+ "Script.abort": {
+  "sig": "Script.abort : Int -> Unit",
+  "section": "Sol host primitives (sol-vm/Sol/ScriptIO.hs)",
+  "doc": "Stop the script with status 1..255 and discard its buffered work: nothing commits.",
+  "profile": "sol",
+  "variants": {
+   "sol": {
+    "sig": "Script.abort : Int -> Unit",
+    "doc": "Stop the script with status 1..255 and discard its buffered work: nothing commits.",
+    "section": "Sol host primitives (sol-vm/Sol/ScriptIO.hs)"
+   }
+  }
+ },
+ "Script.replayable": {
+  "sig": "Script.replayable : (Unit -> a) -> a",
+  "section": "Sol host primitives (sol-vm/Sol/ScriptIO.hs)",
+  "doc": "- **`Deferred a` is a type today** (`Deferred a = Type (DeferredToken\n  Int).` in the preamble). `Proc.later : ProcessSpec Arg -> Deferred\n  ProcessResult` returns one, `Deferred.out`/`trim`/`line`/`field` project\n  it without looking inside, `From (Deferred String)` feeds it to a later\n  process, and a value from another transaction attempt is refused.\n- **Compensation exists for Git.** `NativeGit.commitNow` records a\n  `GitUndo` in a saga journal that recovery replays, and an immediate\n  operation after it is refused (\"immediate pivot after compensable Git\n  commit refused; queue it for commit instead\", `txMarkPivot` in\n  [sol-vm/Sol/TxnState.hs](../sol-vm/Sol/TxnState.hs)).\n- **Guarded re …",
+  "profile": "sol",
+  "variants": {
+   "sol": {
+    "sig": "Script.replayable : (Unit -> a) -> a",
+    "doc": "- **`Deferred a` is a type today** (`Deferred a = Type (DeferredToken\n  Int).` in the preamble). `Proc.later : ProcessSpec Arg -> Deferred\n  ProcessResult` returns one, `Deferred.out`/`trim`/`line`/`field` project\n  it without looking inside, `From (Deferred String)` feeds it to a later\n  process, and a value from another transaction attempt is refused.\n- **Compensation exists for Git.** `NativeGit.commitNow` records a\n  `GitUndo` in a saga journal that recovery replays, and an immediate\n  operation after it is refused (\"immediate pivot after compensable Git\n  commit refused; queue it for commit instead\", `txMarkPivot` in\n  [sol-vm/Sol/TxnState.hs](../sol-vm/Sol/TxnState.hs)).\n- **Guarded re …",
+    "section": "Sol host primitives (sol-vm/Sol/ScriptIO.hs)"
+   }
+  }
+ },
+ "Defer.run": {
+  "sig": "Defer.run : String -> (Unit -> a) -> Deferred a",
+  "section": "Sol host primitives (sol-vm/Sol/ScriptIO.hs)",
+  "doc": "work that lands after the statement commits (mutation classes, stage 2)",
+  "profile": "sol",
+  "variants": {
+   "sol": {
+    "sig": "Defer.run : String -> (Unit -> a) -> Deferred a",
+    "doc": "work that lands after the statement commits (mutation classes, stage 2)",
+    "section": "Sol host primitives (sol-vm/Sol/ScriptIO.hs)"
+   }
+  }
+ },
+ "Defer.done": {
+  "sig": "Defer.done : a -> Deferred a",
+  "section": "Sol host primitives (sol-vm/Sol/ScriptIO.hs)",
+  "doc": "work that lands after the statement commits (mutation classes, stage 2)",
+  "profile": "sol",
+  "variants": {
+   "sol": {
+    "sig": "Defer.done : a -> Deferred a",
+    "doc": "work that lands after the statement commits (mutation classes, stage 2)",
+    "section": "Sol host primitives (sol-vm/Sol/ScriptIO.hs)"
+   }
+  }
+ },
+ "Defer.value": {
+  "sig": "Defer.value : Deferred a -> a",
+  "section": "Sol host primitives (sol-vm/Sol/ScriptIO.hs)",
+  "doc": "work that lands after the statement commits (mutation classes, stage 2)",
+  "profile": "sol",
+  "variants": {
+   "sol": {
+    "sig": "Defer.value : Deferred a -> a",
+    "doc": "work that lands after the statement commits (mutation classes, stage 2)",
+    "section": "Sol host primitives (sol-vm/Sol/ScriptIO.hs)"
+   }
+  }
+ },
+ "Plan.record": {
+  "sig": "Plan.record : String -> a -> a",
+  "section": "Sol host primitives (sol-vm/Sol/ScriptIO.hs)",
+  "doc": "work that lands after the statement commits (mutation classes, stage 2)",
+  "profile": "sol",
+  "variants": {
+   "sol": {
+    "sig": "Plan.record : String -> a -> a",
+    "doc": "work that lands after the statement commits (mutation classes, stage 2)",
+    "section": "Sol host primitives (sol-vm/Sol/ScriptIO.hs)"
+   }
+  }
+ },
+ "Stage.once": {
+  "sig": "Stage.once : String -> (Unit -> a) -> a",
+  "section": "Sol host primitives (sol-vm/Sol/ScriptIO.hs)",
+  "doc": "work that lands after the statement commits (mutation classes, stage 2) in a `>!` stage: the function's result is journalled under the label, so `--resume` does not run it twice (stage 3)",
+  "profile": "sol",
+  "variants": {
+   "sol": {
+    "sig": "Stage.once : String -> (Unit -> a) -> a",
+    "doc": "work that lands after the statement commits (mutation classes, stage 2) in a `>!` stage: the function's result is journalled under the label, so `--resume` does not run it twice (stage 3)",
+    "section": "Sol host primitives (sol-vm/Sol/ScriptIO.hs)"
+   }
+  }
+ },
+ "Fs.copyNow": {
+  "sig": "Fs.copyNow : String -> String -> Int -> Result Int FsError",
+  "section": "Sol host primitives (sol-vm/Sol/ScriptIO.hs)",
+  "doc": "work that lands after the statement commits (mutation classes, stage 2) in a `>!` stage: the function's result is journalled under the label, so `--resume` does not run it twice (stage 3)",
+  "profile": "sol",
+  "variants": {
+   "sol": {
+    "sig": "Fs.copyNow : String -> String -> Int -> Result Int FsError",
+    "doc": "work that lands after the statement commits (mutation classes, stage 2) in a `>!` stage: the function's result is journalled under the label, so `--resume` does not run it twice (stage 3)",
+    "section": "Sol host primitives (sol-vm/Sol/ScriptIO.hs)"
+   }
+  }
+ },
+ "Fs.copyPublishNow": {
+  "sig": "Fs.copyPublishNow : String -> String -> Int -> Bool -> Result Int FsError",
+  "section": "Sol host primitives (sol-vm/Sol/ScriptIO.hs)",
+  "doc": "work that lands after the statement commits (mutation classes, stage 2) in a `>!` stage: the function's result is journalled under the label, so `--resume` does not run it twice (stage 3)",
+  "profile": "sol",
+  "variants": {
+   "sol": {
+    "sig": "Fs.copyPublishNow : String -> String -> Int -> Bool -> Result Int FsError",
+    "doc": "work that lands after the statement commits (mutation classes, stage 2) in a `>!` stage: the function's result is journalled under the label, so `--resume` does not run it twice (stage 3)",
+    "section": "Sol host primitives (sol-vm/Sol/ScriptIO.hs)"
+   }
+  }
+ },
+ "Fs.renameNow": {
+  "sig": "Fs.renameNow : String -> String -> Bool -> Result Unit FsError",
+  "section": "Sol host primitives (sol-vm/Sol/ScriptIO.hs)",
+  "doc": "work that lands after the statement commits (mutation classes, stage 2) in a `>!` stage: the function's result is journalled under the label, so `--resume` does not run it twice (stage 3)",
+  "profile": "sol",
+  "variants": {
+   "sol": {
+    "sig": "Fs.renameNow : String -> String -> Bool -> Result Unit FsError",
+    "doc": "work that lands after the statement commits (mutation classes, stage 2) in a `>!` stage: the function's result is journalled under the label, so `--resume` does not run it twice (stage 3)",
+    "section": "Sol host primitives (sol-vm/Sol/ScriptIO.hs)"
+   }
+  }
+ },
+ "Fs.copyNew": {
+  "sig": "Fs.copyNew : String -> String -> Int -> Result Int FsError",
+  "section": "Sol host primitives (sol-vm/Sol/ScriptIO.hs)",
+  "doc": "work that lands after the statement commits (mutation classes, stage 2) in a `>!` stage: the function's result is journalled under the label, so `--resume` does not run it twice (stage 3)",
+  "profile": "sol",
+  "variants": {
+   "sol": {
+    "sig": "Fs.copyNew : String -> String -> Int -> Result Int FsError",
+    "doc": "work that lands after the statement commits (mutation classes, stage 2) in a `>!` stage: the function's result is journalled under the label, so `--resume` does not run it twice (stage 3)",
+    "section": "Sol host primitives (sol-vm/Sol/ScriptIO.hs)"
+   }
+  }
+ },
+ "Fs.renameNew": {
+  "sig": "Fs.renameNew : String -> String -> Result Unit FsError",
+  "section": "Sol host primitives (sol-vm/Sol/ScriptIO.hs)",
+  "doc": "work that lands after the statement commits (mutation classes, stage 2) in a `>!` stage: the function's result is journalled under the label, so `--resume` does not run it twice (stage 3)",
+  "profile": "sol",
+  "variants": {
+   "sol": {
+    "sig": "Fs.renameNew : String -> String -> Result Unit FsError",
+    "doc": "work that lands after the statement commits (mutation classes, stage 2) in a `>!` stage: the function's result is journalled under the label, so `--resume` does not run it twice (stage 3)",
+    "section": "Sol host primitives (sol-vm/Sol/ScriptIO.hs)"
+   }
+  }
+ },
  "Path": {
   "sig": "Path = Type (Path String).",
   "section": "Sol prelude (sol-vm/Sol/Preamble.hs)",
@@ -13951,6 +15316,18 @@
   "doc": "A signature clause: the function performs no effect and reads no coeffect, which the checker verifies. `| trusted pure` is believed without checking and is accepted only from trust-listed modules.",
   "profile": "both"
  },
+ "IO": {
+  "sig": "f : A -> B | effect IO .",
+  "section": "Effects",
+  "doc": "The built-in effect of raw input and output. `| effect IO` in a signature is default language and needs no feature; named effects need `profile base, effects.` in a native file.",
+  "profile": "both"
+ },
+ "require": {
+  "sig": "_ = require (n > 2) \"why\";",
+  "section": "Safety",
+  "doc": "The precondition builtin, in a body: the condition is proved at compile time, refused when provably false, or checked once at run time, and is a known fact for the statements after it. `require` is reserved: a definition may not take the name.",
+  "profile": "fpr"
+ },
  ">!": {
   "sig": ">! statement.",
   "section": "Sol transactions",
@@ -13978,13 +15355,13 @@
  "F32": {
   "sig": "F32",
   "section": "Types",
-  "profile": "fpr",
+  "profile": "both",
   "doc": "IEEE-754 single-precision floating-point type. Use F32 conversions to cross numeric types."
  },
  "F64": {
   "sig": "F64",
   "section": "Types",
-  "profile": "fpr",
+  "profile": "both",
   "doc": "IEEE-754 double-precision floating-point type. Use F64 conversions to cross numeric types."
  },
  "Addr": {
@@ -14004,6 +15381,12 @@
   "section": "Types",
   "profile": "both",
   "doc": "Boolean type with constructors True and False."
+ },
+ "Option": {
+  "sig": "Option",
+  "section": "Types",
+  "profile": "both",
+  "doc": "Option value = None | Some value: a value that may be absent. A Core builtin type, in scope everywhere; std/option adds functions over it, and `O.Option`, `O.None` and `O.Some` through its alias name the same things."
  },
  "Result": {
   "sig": "Result",

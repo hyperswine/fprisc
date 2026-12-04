@@ -8,6 +8,42 @@ If you installed an older `jasen.fpr-lang` VSIX, disable or uninstall it before
 installing this extension. The publisher ID changed because `jasen` is unavailable
 to this publisher account; existing installations do not automatically migrate.
 
+## Version 0.9.4: local scopes
+
+An audit ran the server over 265 compiling files (std, examples, conformance
+cases, Sol tools) and counted identifiers with no semantic token and
+unresolved-name hints, each of which is a false alarm on code that compiles.
+Before: 82.3% of identifiers highlighted and 438 false hints. After: 100.0% and
+one, which is real (an undefined type in a Sol example). The hints also found a
+broken call: `tools/linked-stack.sol` called `RV.require`, renamed to `insist`.
+
+- Local bindings come from a scanner that follows the block grammar
+  (`server/scopes.js`) in place of per-line patterns. Statements that bind
+  through a pattern now colour, hover and jump to their binder:
+  `ProcessResult status out err = run x;`, `(a, b) = p;`, `x :: rest = xs;`,
+  `{ name, size } = r;`, `whole as (a, b) = p;`, lambda patterns `fn (k, v) -> ...`,
+  case arms with `when` guards and or-patterns, guarded local functions, handler
+  arms, `with ... as c in`.
+- Hover on a local says what it is (parameter, local binding, local function)
+  and where it was bound. A local no longer borrows the hover of a global or
+  builtin of the same name.
+- Record labels and field selections are properties; type variables in
+  signatures are type parameters; `len`, `max`, `min` in a bound, and the clause
+  parameters a bound names (`| work get <= len k + len m`), resolve.
+- Constructors through a module alias (`S.Circle`) colour, hover and jump to the
+  module; `O.Some`, `O.None`, `O.Option` resolve to the Core type.
+- Builtin namespaces (`Vec.`, `F64.`, `Str.`) colour as namespaces.
+- The Sol host primitives (`Utf8.decode`, `Hex.encode`, `Sha256.hex`,
+  `Http.downloadWith`, `Fs.renameWith`, ...) have hovers: 57 entries read from
+  the `api` tables in `sol-vm/Sol/*.hs`. `F32`, `F64`, `Option`, `IO` and
+  `require` are documented for the profiles that have them.
+- The hint scan reads strings the way the compiler does, so a string inside an
+  interpolation (`"{f "x"}"`) no longer hides or invents names.
+- Several definitions on one line (`keyE = 18.  keyR = 19.`,
+  `a = K.a.  b = K.b.`) are all declared; names ending in `'` are whole names;
+  a function called `valueOf` or `constructor` is an ordinary name; a local
+  function may be called `get`.
+
 ## Version 0.9.3: effect syntax
 
 Highlighting, outline, hovers, go-to-definition and the unresolved-name hints

@@ -29,6 +29,7 @@
 const fs = require('fs');
 const path = require('path');
 const { caseBindings } = require('./case-bindings');
+const { scanScopes } = require('./scopes');
 const { unsafeCalls } = require('./unsafe-calls');
 const { createChecker, compilerContext, projectRoot } = require('./compiler-check');
 const toolchains = require('./toolchains');
@@ -61,7 +62,8 @@ function builtinFor(uri, name) {
   // Prelude record members are stored in the latter form. Accept both.
   const operator = name.match(/^([A-Za-z_][\w']*)\.(?:\(([-+*/%^!<>=&|:~]+)\)|([-+*/%^!<>=&|:~]+))$/);
   const alternate = operator && (operator[2] ? `${operator[1]}.${operator[2]}` : `${operator[1]}.(${operator[3]})`);
-  const b = BUILTINS[name] || (alternate && BUILTINS[alternate]);
+  const own = n => (Object.prototype.hasOwnProperty.call(BUILTINS, n) ? BUILTINS[n] : null);
+  const b = own(name) || (alternate && own(alternate));
   if (!b) return null;
   // get, perform, handle, ... are syntax only where the effects feature is on;
   // elsewhere they are ordinary names a file may define (or misspell).
@@ -402,7 +404,7 @@ function analyze(uri, text) {
         });
         consumed = true;
       }
-      const aliasRe = /(?:^|\.\s+)([A-Za-z_][\w']*)\s*=\s*([A-Za-z_][\w']*)\.([A-Za-z_][\w']*)\s*\./g;
+      const aliasRe = /(?:^|(?<=\.)\s+)([A-Za-z_][\w']*)\s*=\s*([A-Za-z_][\w']*)\.([A-Za-z_][\w']*)\s*\./g;
       let am;
       while ((am = aliasRe.exec(code[i])) !== null) {
         const col = am.index + am[0].indexOf(am[1]);
@@ -500,7 +502,7 @@ function analyze(uri, text) {
     }
 
     // function clause
-    if ((m = head.match(/^([A-Za-z_][\w']*(?:\.[A-Za-z_][\w']*)*)\b/))) {
+    if ((m = head.match(/^([A-Za-z_][\w']*(?:\.[A-Za-z_][\w']*)*)(?![\w'])/))) {
       const block = clean.slice(i, endLine + 1).join('\n');
       if (!/=/.test(block)) continue;
       const name = m[1];
@@ -516,6 +518,16 @@ function analyze(uri, text) {
           name, kind, line: i, endLine,
           detail: '', children: [], doc: docAbove(i), clauses: [i],
         });
+      }
+      // several definitions may share a line:  keyE = 18.   keyR = 19.
+      {
+        for (const more of code[i].matchAll(/(?<=\.)\s+([a-z_][\w']*)((?:\s+[a-z_][\w']*)*)\s*=(?!=)/g)) {
+          const col = more.index + more[0].indexOf(more[1]);
+          decls.push({
+            name: more[1], kind: more[2].trim() ? SymbolKind.Function : SymbolKind.Variable, line: i, endLine: i,
+            col, detail: '', children: [], doc: null,
+          });
+        }
       }
       continue;
     }
@@ -543,7 +555,7 @@ function analyze(uri, text) {
   // ordinary names (docs/2026-12-03-EFFECTS-PROFILE-GATING-PROPOSAL.md).
   const effects = uri.endsWith('.sol') || clean.some(l => /^\s*(?:profile|unsafe)\s+[a-z]+(?:\s*,\s*[a-z]+)*\s*,\s*effects\b/.test(l));
 
-  return { uri, text, lines, clean, code, decls, effects };
+  return { uri, text, lines, clean, code, inString, decls, effects };
 }
 
 function offsetToLineCol(s, off) {
@@ -661,30 +673,23 @@ function qualifiedDeclarations(doc) {
   return declarations;
 }
 
-// Conservative local shadowing guard for source/type hovers and namespaces.
-// Unresolved local types are omitted instead of borrowing a global's type.
-function locallyBound(doc, name, pos) {
-  if (!doc.localScopes) {
-    doc.localScopes = [];
-    for (const d of doc.decls) for (let i = 0; i < (d.clauses || []).length; i++) {
-      const from = d.clauses[i], to = i + 1 < d.clauses.length ? d.clauses[i + 1] - 1 : d.endLine;
-      doc.localScopes.push({ from, to, binders: clauseBinders(doc.code[from], d.name), locals: clauseLocals(doc, from, to) });
-    }
-    doc.caseScope = caseBindings(doc.text);
-    doc.lineOffsets = [0];
-    for (let i = 0; i < doc.text.length; i++) if (doc.text[i] === '\n') doc.lineOffsets.push(i + 1);
-  }
-  if (doc.caseScope(name, doc.lineOffsets[pos.line] + pos.character)) return true;
-  const scope = doc.localScopes.find(s => pos.line >= s.from && pos.line <= s.to);
-  if (!scope) return false;
-  if (scope.binders.has(name)) return true;
-  if (scope.locals.some(b => b.name === name && b.visible &&
-    (pos.line > b.visible.line || (pos.line === b.visible.line && pos.character >= b.visible.col)))) return true;
-  // Lambda scopes are not yet represented by the scanner. Suppress a global
-  // answer if a same-named lambda parameter occurs earlier in this clause.
-  const before = doc.code.slice(scope.from, pos.line).concat((doc.code[pos.line] || '').slice(0, pos.character)).join('\n');
-  return [...before.matchAll(/\bfn\s+([^=]*?)\s*->/g)].some(m => m[1].split(/\s+/).includes(name));
+// The local scopes of a document (server/scopes.js), scanned once.
+function scopesOf(doc) {
+  if (!doc.scopes) doc.scopes = scanScopes(doc);
+  return doc.scopes;
 }
+// The local binding (a parameter, a statement or pattern binding, a local
+// function) that `name` starting at line:col refers to, or null.
+function localAt(doc, name, line, col) {
+  return scopesOf(doc).lookup(name, line, col);
+}
+// Local shadowing guard for hovers, definitions, namespaces and completion:
+// `col` is where the name starts.
+function locallyBound(doc, name, line, col) {
+  return !!localAt(doc, name, line, col);
+}
+// where the head of the (possibly qualified) word under the cursor starts
+function headStart(w) { return w.start - (w.qualifier ? w.qualifier.length + 1 : 0); }
 
 function findDefinition(uri, doc, pos, wantDeclaration) {
   const w = wordAt(doc, pos);
@@ -692,7 +697,7 @@ function findDefinition(uri, doc, pos, wantDeclaration) {
   const { word, qualifier } = w;
 
   if (qualifier) {
-    if (locallyBound(doc, qualifier.split('.')[0], pos)) return null;
+    if (locallyBound(doc, qualifier.split('.')[0], pos.line, headStart(w))) return null;
     const direct = qualifiedDeclarations(doc).get(`${qualifier}.${word}`);
     if (direct) {
       const d = direct.decl;
@@ -705,6 +710,9 @@ function findDefinition(uri, doc, pos, wantDeclaration) {
         // qualifier is a use-alias: member is a top-level of the imported file
         const remote = r.doc.decls.find((x) => x.name === word);
         if (remote) return loc(r.doc.uri, remote.line, nameColOnLine(r.doc, remote.line, remote.name, remote.col), nameColOnLine(r.doc, remote.line, remote.name, remote.col) + word.length);
+        // a constructor (or field) of one of the module's types: JS.Name
+        const member = memberOf(r.doc, word);
+        if (member) return loc(r.doc.uri, member.child.line, member.child.col, member.child.col + word.length);
         // fall back to the use line itself
         return loc(uri, r.decl.line, r.decl.col || 0, (r.decl.col || 0) + qualifier.length);
       }
@@ -719,6 +727,10 @@ function findDefinition(uri, doc, pos, wantDeclaration) {
     return null;
   }
 
+  // a parameter, a pattern or statement binding, a local function
+  const local = localAt(doc, word, pos.line, w.start);
+  if (local) return loc(uri, local.binding.line, local.binding.col, local.binding.col + word.length);
+
   const top = doc.decls.find((d) => d.name === word);
   if (top) {
     if (wantDeclaration && top.sigLine !== undefined) return loc(uri, top.sigLine, 0, word.length);
@@ -730,25 +742,23 @@ function findDefinition(uri, doc, pos, wantDeclaration) {
     const c = d.children.find((cc) => cc.name === word);
     if (c) return loc(uri, c.line, c.col, c.col + word.length);
   }
+  return null;
+}
 
-  // best-effort local bind / clause param, inside the enclosing block
-  const encl = doc.decls.find((d) => pos.line >= d.line && pos.line <= d.endLine);
-  if (encl) {
-    for (let li = pos.line; li >= encl.line; li--) {
-      const l = doc.code[li];
-      const eq = l.search(/=[^=<>]/);
-      if (eq === -1) continue;
-      const lhs = l.slice(0, eq);
-      let m = null, best = null;
-      const re = new RegExp("(?:^|[\\s(,>])(" + escapeRe(word) + ")(?=[\\s),])", 'g');
-      // An empty match would leave lastIndex in place and spin forever.
-      while ((m = re.exec(lhs)) !== null) { best = m; if (!m[0]) re.lastIndex++; }
-      if (best) {
-        const col = best.index + best[0].indexOf(word);
-        if (li === pos.line && col === w.start) continue;
-        return loc(uri, li, col, col + word.length);
-      }
-    }
+// A constructor, field or operation `name` declared inside one of a module's
+// declarations: { decl, child }.
+// A Core type or constructor (Option, Some, None, Result, ...) by its bare
+// name: `O.Some` resolves to it when module O declares no Some of its own.
+function coreMember(uri, name) {
+  if (!/^[A-Z]/.test(name)) return null;
+  const b = builtinFor(uri, name);
+  return b && (b.section === 'Constructors' || b.section === 'Types') ? b : null;
+}
+
+function memberOf(srcDoc, name) {
+  for (const decl of srcDoc.decls) {
+    const child = decl.children && decl.children.find((c) => c.name === name);
+    if (child) return { decl, child };
   }
   return null;
 }
@@ -810,7 +820,13 @@ function hoverFor(uri, doc, pos) {
   const range = { start: { line: pos.line, character: w.start }, end: { line: pos.line, character: w.end } };
   const md = (s) => ({ contents: { kind: 'markdown', value: s }, range });
 
-  if (locallyBound(doc, (qualifier || word).split('.')[0], pos)) return null;
+  const local = localAt(doc, (qualifier || word).split('.')[0], pos.line, headStart(w));
+  if (local) {
+    if (qualifier) return null;      // a field of a local record: its type is the compiler's to say
+    const what = { parameter: 'parameter', variable: 'local binding', function: 'local function' }[local.binding.kind];
+    const site = (doc.clean[local.binding.line] || '').trim().replace(/\s+/g, ' ');
+    return md('```' + fenceOf(uri) + '\n' + word + '\n```\n\n*' + what + (local.declaration ? '' : `, bound at line ${local.binding.line + 1}: \`${site.slice(0, 80).replace(/`/g, "'")}\``) + '*');
+  }
 
   // 1. qualified through a declaration or module/alias
   if (qualifier) {
@@ -821,6 +837,14 @@ function hoverFor(uri, doc, pos) {
       if (r.kind === 'module') {
         const remote = r.doc.decls.find((x) => x.name === word);
         if (remote) return md(renderDecl(remote, r.doc, `${qualifier}.${word}`, uri));
+        const member = memberOf(r.doc, word);
+        if (member) {
+          if (member.decl.effect) return md(renderOperation(member.decl, member.child, uri));
+          const line = (r.doc.clean[member.child.line] || '').trim().replace(/,\s*$/, '');
+          return md('```' + fenceOf(uri) + '\n' + line + '\n```' + (member.child.doc ? '\n\n' + member.child.doc : '') + `\n\n*member of \`${qualifier}.${member.decl.name}\`*`);
+        }
+        const core = coreMember(uri, word);
+        if (core) return md(renderBuiltin(word, core, uri));
       } else {
         const member = r.decl.children && r.decl.children.find((c) => c.name === word);
         if (member) {
@@ -945,8 +969,11 @@ function unresolvedDiagnostics(doc) {
     line += data[i]; col = data[i] ? data[i + 1] : col + data[i + 1];
     covered.add(`${line}:${col}`);
   }
-  const masked = doc.text.replace(/#[^\n]*|"(?:\\[\s\S]|[^"\\])*"/g,
-    text => text.replace(/[^\r\n]/g, ' ')).split(/\r?\n/);
+  // The code view: comments cut and string TEXT blanked, by the one scan that
+  // knows a string can hold "{interpolated "code"}" with strings of its own.
+  // Interpolated code stays: its names are uses. Path literals are not names.
+  const masked = doc.code.map(l => l.replace(/@[^\s;,)\]}]*/g, x => ' '.repeat(x.length)));
+  const scopes = scopesOf(doc);
   const types = new Set(['Int', 'List', 'String', 'Bool', 'Unit', 'F32', 'F64', 'I32', 'I64', 'Word', 'Addr', 'Vector', 'SString', 'Result', 'True', 'False', 'Nil', 'Cons', 'Ok', 'Err']);
   const namespaces = new Set([...Object.keys(BUILTINS).filter(n => builtinFor(doc.uri, n) && n.includes('.')), ...doc.decls.map(d => d.name).filter(n => n.includes('.'))].map(n => n.split('.')[0]));
   const foreignNames = foreignDeclarations(doc.uri);
@@ -987,6 +1014,7 @@ function unresolvedDiagnostics(doc) {
         for (const m of source.matchAll(/[A-Za-z_][\w']*/g)) {
           const name = m[0], col = m.index;
           if (covered.has(`${li}:${col}`) || isKeyword(doc, name) || types.has(name) || namespaces.has(name) || name === '_' || additional.has(name)) continue;
+          if (name === 'when' || scopes.specWords.has(`${li}:${col}`) || scopes.lookup(name, li, col)) continue;
           // Field selections need inferred record types. Path literals, holes,
           // record labels and type annotations are not free expression names.
           const before = source.slice(0, col), after = source.slice(col + name.length);
@@ -1162,7 +1190,7 @@ function publishNow(uri, doc) {
 // Anything ambiguous emits nothing and keeps its TextMate color.
 // ---------------------------------------------------------------------------
 
-const TOKEN_TYPES = ['namespace', 'type', 'enumMember', 'function', 'parameter', 'variable', 'property'];
+const TOKEN_TYPES = ['namespace', 'type', 'enumMember', 'function', 'parameter', 'variable', 'property', 'typeParameter'];
 const TOKEN_MODS = ['defaultLibrary', 'declaration'];
 const TT = Object.fromEntries(TOKEN_TYPES.map((t, i) => [t, i]));
 const TM = { defaultLibrary: 1, declaration: 2 };
@@ -1173,6 +1201,22 @@ function declarationToken(d) {
   if (d.kind === SymbolKind.Variable || d.kind === SymbolKind.Constant) return TT.variable;
   if (d.kind === SymbolKind.Constructor) return TT.enumMember;
   return TT.type;
+}
+// The namespaces builtin names live in, for a file's profile: `Vec` and
+// `Proc`, and `Cap` of `Cap.Serial`. Computed once per profile.
+const builtinSpaceCache = new Map();
+function builtinNamespaces(uri) {
+  const profile = extOf(uri);
+  if (!builtinSpaceCache.has(profile)) {
+    const spaces = new Set();
+    for (const name of Object.keys(BUILTINS)) {
+      if (!/^[A-Za-z_][\w']*\./.test(name) || !builtinFor(profile === '.sol' ? 'x.sol' : 'x.fpr', name)) continue;
+      const parts = name.split('.');
+      for (let i = 1; i < parts.length; i++) if (/^[A-Za-z_][\w']*$/.test(parts[i - 1])) spaces.add(parts.slice(0, i).join('.'));
+    }
+    builtinSpaceCache.set(profile, spaces);
+  }
+  return builtinSpaceCache.get(profile);
 }
 function builtinToken(name) {
   // Prelude type/structure names also occur in the reference database.
@@ -1260,9 +1304,7 @@ function semanticTokens(doc) {
   return tokenCache.get(doc);
 }
 function scanSemanticTokens(doc) {
-  const caseBindingAt = caseBindings(doc.text);
-  const lineOffsets = [0];
-  for (let i = 0; i < doc.text.length; i++) if (doc.text[i] === '\n') lineOffsets.push(i + 1);
+  const scopes = scopesOf(doc);
   // absolute tokens [line, col, len, type, mods], sorted later, then delta-encoded
   const toks = [];
   const push = (line, col, len, type, mods) => toks.push([line, col, len, type, mods || 0]);
@@ -1274,6 +1316,7 @@ function scanSemanticTokens(doc) {
     const parts = name.split('.');
     for (let i = 1; i < parts.length; i++) namespaces.add(parts.slice(0, i).join('.'));
   }
+  const builtinSpaces = builtinNamespaces(doc.uri);
   const byName = new Map();
   for (const d of doc.decls) {
     if (!byName.has(d.name)) byName.set(d.name, d);
@@ -1282,18 +1325,7 @@ function scanSemanticTokens(doc) {
   for (const d of doc.decls) for (const c of d.children) {
     if (c.kind === SymbolKind.Constructor && !ctorOwner.has(c.name)) ctorOwner.set(c.name, d);
   }
-
-  // per-clause binder sets, precomputed
-  const clauseRanges = []; // { from, to, binders }
-  for (const d of doc.decls) {
-    if (!d.clauses) continue;
-    for (let ci = 0; ci < d.clauses.length; ci++) {
-      const from = d.clauses[ci];
-      const to = ci + 1 < d.clauses.length ? d.clauses[ci + 1] - 1 : d.endLine;
-      clauseRanges.push({ from, to, binders: clauseBinders(doc.code[from], d.name), locals: clauseLocals(doc, from, to) });
-    }
-  }
-  const clauseAt = (line) => clauseRanges.find((c) => line >= c.from && line <= c.to);
+  const LOCAL = { parameter: TT.parameter, variable: TT.variable, function: TT.function };
 
   const idRe = /[A-Za-z_][\w']*/g;
   for (let li = 0; li < doc.code.length; li++) {
@@ -1304,15 +1336,21 @@ function scanSemanticTokens(doc) {
       const word = m[0];
       const col = m.index;
       const before = line[col - 1];
-      if (before !== '.' && isKeyword(doc, word)) continue;
+      if (/[0-9]/.test(before || '')) continue;          // 10f, 1e3: a literal's suffix
+      if (before !== '.' && isKeyword(doc, word) && !(EFFECT_KEYWORDS.has(word) && scopes.lookup(word, li, col))) continue;
       const qualified = before === '.';
+      const key = `${li}:${col}`;
+      // a record label or a field selection; a type variable
+      if (scopes.props.has(key)) { push(li, col, word.length, TT.property); continue; }
+      if (scopes.typeParams.has(key)) { push(li, col, word.length, TT.typeParameter); continue; }
+      if (scopes.specWords.has(key)) { push(li, col, word.length, TT.function, 1); continue; }
 
       if (qualified) {
         // find the qualifier
         let qa = col - 1;
         while (qa > 0 && /[\w'.]/.test(line[qa - 1])) qa--;
         const qual = line.slice(qa, col - 1);
-        if (!qual || locallyBound(doc, qual.split('.')[0], { line: li, character: qa })) continue;
+        if (!qual || locallyBound(doc, qual.split('.')[0], li, qa)) continue;
         const direct = qualifiedDecls.get(qual + '.' + word);
         if (direct) {
           const d = direct.decl;
@@ -1323,52 +1361,49 @@ function scanSemanticTokens(doc) {
         const r = resolveQualifier(doc, qual);
         if (r && r.kind === 'module') {
           const remote = r.doc.decls.find((x) => x.name === word);
-          if (remote) push(li, col, word.length, declarationToken(remote));
+          if (remote) { push(li, col, word.length, declarationToken(remote)); continue; }
+          // a constructor or field of one of the module's types: JS.Name
+          const member = memberOf(r.doc, word);
+          if (member) push(li, col, word.length, member.child.kind === SymbolKind.Constructor ? TT.enumMember : TT.property);
+          else {
+            // O.Some, O.Option: a Core type or constructor, reachable
+            // through a module that does not declare it
+            const core = coreMember(doc.uri, word);
+            if (core) push(li, col, word.length, core.section === 'Constructors' ? TT.enumMember : TT.type, TM.defaultLibrary);
+          }
           continue;
         }
         if (r && r.decl.children && r.decl.children.some((c) => c.name === word)) {
           push(li, col, word.length, TT.property);
           continue;
         }
-        if (builtinFor(doc.uri, qual + '.' + word)) push(li, col, word.length, builtinToken(qual + '.' + word), TM.defaultLibrary);
+        if (builtinFor(doc.uri, qual + '.' + word)) { push(li, col, word.length, builtinToken(qual + '.' + word), TM.defaultLibrary); continue; }
+        if (builtinSpaces.has(qual + '.' + word)) push(li, col, word.length, TT.namespace, TM.defaultLibrary);
         continue;
       }
 
-      const caseBinding = caseBindingAt(word, lineOffsets[li] + col);
-      if (caseBinding) {
-        push(li, col, word.length, TT.variable, caseBinding.declaration ? TM.declaration : 0);
+      // a parameter, a pattern or statement binding, a local function:
+      // these shadow declarations and builtins alike
+      const local = scopes.lookup(word, li, col);
+      if (local) {
+        push(li, col, word.length, LOCAL[local.binding.kind], local.declaration ? TM.declaration : 0);
         continue;
       }
-      const scope = clauseAt(li);
-      if (scope) {
-        const local = [...scope.locals].reverse().find(b => b.name === word &&
-          ((b.line === li && b.col === col) || (b.visible &&
-            (li > b.visible.line || (li === b.visible.line && col >= b.visible.col)))));
-        if (local) {
-          push(li, col, word.length, TT.variable, local.line === li && local.col === col ? TM.declaration : 0);
-          continue;
-        }
-        // Parameters also shadow builtins, including on the clause head.
-        if (scope.binders.has(word)) { push(li, col, word.length, TT.parameter); continue; }
-      }
-      if (line[col + word.length] === '.' && namespaces.has(word)) { push(li, col, word.length, TT.namespace); continue; }
+      // a qualifier: `Int.toString`, not the `Int.` that ends a signature
+      const dotted = line[col + word.length] === '.' && /[A-Za-z_(]/.test(line[col + word.length + 1] || '');
+      if (dotted && namespaces.has(word)) { push(li, col, word.length, TT.namespace); continue; }
       const d = byName.get(word);
       if (d) {
         const isDeclSite = li === d.line && col === (d.col !== undefined ? d.col : nameColOnLine(doc, d.line, d.name));
         const mods = isDeclSite ? TM.declaration : 0;
         if (d.usePath || d.aliasOf) { push(li, col, word.length, TT.namespace, mods); continue; }
-        if (d.kind === SymbolKind.Function || d.kind === SymbolKind.Variable) {
-          // a clause binder shadows a top-level name inside its clause
-          const cl = clauseAt(li);
-          if (cl && cl.binders.has(word) && !isDeclSite && !(li === cl.from)) { push(li, col, word.length, TT.parameter); continue; }
-          push(li, col, word.length, declarationToken(d), mods); continue;
-        }
+        if (d.kind === SymbolKind.Function || d.kind === SymbolKind.Variable) { push(li, col, word.length, declarationToken(d), mods); continue; }
         push(li, col, word.length, TT.type, mods); continue;
       }
       if (ctorOwner.has(word)) { push(li, col, word.length, TT.enumMember); continue; }
+      // Vec.push, F64.sqrt: the head of a builtin's qualified name
+      if (dotted && builtinSpaces.has(word) && /^[A-Z]/.test(word)) { push(li, col, word.length, TT.namespace, TM.defaultLibrary); continue; }
       if (builtinFor(doc.uri, word)) { push(li, col, word.length, builtinToken(word), TM.defaultLibrary); continue; }
-      const cl = clauseAt(li);
-      if (cl && cl.binders.has(word)) { push(li, col, word.length, TT.parameter); continue; }
       // unknown: emit nothing
     }
   }
@@ -1420,7 +1455,7 @@ function completions(doc, pos) {
   const items = new Map();
   const add = (name, detail, documentation) => items.set(name, { label: name, kind: 3, detail, documentation });
   if (match) {
-    if (locallyBound(doc, match[1].split('.')[0], pos)) return [];
+    if (locallyBound(doc, match[1].split('.')[0], pos.line, before.length - match[0].length)) return [];
     for (const [name, entry] of qualifiedDeclarations(doc))
       if (name.startsWith(match[1] + '.' + match[2])) add(name.slice(match[1].length + 1), entry.decl.detail, entry.decl.doc || '');
     const resolved = resolveQualifier(doc, match[1]);

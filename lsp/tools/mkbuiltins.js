@@ -184,6 +184,30 @@ function readSolTable(text) {
   return [...readTable(text, 'legacyTable').filter(e => !replaced.has(e.name)), ...strict];
 }
 
+// Sol's host modules each carry their primitives in one table,
+//   api :: [(String, Int, String)]      -- ("Utf8.decode", 1, "Bytes -> Result String String")
+// with the type already in surface syntax: Bytes, Utf8, Stream, IO, Env,
+// Script, Defer, Fs (ScriptIO.hs), Hex and Sha256 (Digest.hs), Http, Proc
+// pipelines (Process.hs), Cap, Format. A `--` comment line inside the table
+// documents the entries under it, up to the next comment or blank line.
+function readApiTable(text, file) {
+  const head = text.search(/^api ::\s*\[\(String,\s*Int,\s*String\)\]/m);
+  if (head === -1) return [];
+  const lines = text.slice(head).split(/\r?\n/).slice(1);
+  const out = [];
+  let comment = '';
+  for (const line of lines) {
+    if (out.length && /^\S/.test(line) && !/^api\b/.test(line)) break;     // the next top-level definition
+    const note = /^\s*--\s?(.*)$/.exec(line);
+    if (note) { comment = comment ? `${comment} ${note[1]}` : note[1]; continue; }
+    const rows = [...line.matchAll(/\("([^"]+)"\s*,\s*(\d+)\s*,\s*"([^"]*)"\)/g)];
+    if (!rows.length) { if (!line.trim()) comment = ''; continue; }
+    for (const m of rows) out.push({ name: m[1], type: m[3], doc: comment, section: `Sol host primitives (sol-vm/Sol/${file})` });
+    if (/\]\s*$/.test(line) && !/\[\s*\(/.test(line.replace(/^api\s*=\s*/, ''))) break;
+  }
+  return out;
+}
+
 // the sol prelude records (Preamble.hs): `"  name = fn a b -> ...,"` inside a
 // `X = {` block -- the Str./List./Numeric. surface users actually type
 function readPrelude(text) {
@@ -364,6 +388,8 @@ for (const e of readTable(infer, 'builtinEnv')) put(e, 'fpr', 'FP-RISC builtins 
 for (const e of readTable(infer, "builtinCons'")) { put(e, 'fpr', 'Constructors'); put(e, 'sol', 'Constructors'); }
 for (const e of readSolTable(solInfer)) put(e, 'sol', 'Sol builtins (sol-vm/Sol/Infer.hs)');
 for (const e of readPrelude(preamble)) put(e, 'sol', 'Sol prelude (sol-vm/Sol/Preamble.hs)');
+for (const file of fs.readdirSync(path.join(root, 'sol-vm/Sol')).filter(f => f.endsWith('.hs')).sort())
+  for (const e of readApiTable(fs.readFileSync(path.join(root, 'sol-vm/Sol', file), 'utf8'), file)) put(e, 'sol', e.section);
 // the declaration tier: Sol's IO/transaction surface, then FP-RISC's stdlib
 for (const e of readDecls(preambleLines(preamble), 'Sol prelude (sol-vm/Sol/Preamble.hs)')) {
   put(e, 'sol', e.section);
@@ -419,6 +445,10 @@ const SYNTAX = {
     'A named step of a Sol workflow. A failed run resumes with `sol --resume` from the last stage that committed; journalled operations inside a stage are not repeated.'],
   pure: ['f : A -> B | pure .', 'Effects', 'both',
     'A signature clause: the function performs no effect and reads no coeffect, which the checker verifies. `| trusted pure` is believed without checking and is accepted only from trust-listed modules.'],
+  IO: ['f : A -> B | effect IO .', 'Effects', 'both',
+    'The built-in effect of raw input and output. `| effect IO` in a signature is default language and needs no feature; named effects need `profile base, effects.` in a native file.'],
+  require: ['_ = require (n > 2) "why";', 'Safety', 'fpr',
+    'The precondition builtin, in a body: the condition is proved at compile time, refused when provably false, or checked once at run time, and is a known fact for the statements after it. `require` is reserved: a definition may not take the name.'],
   '>!': ['>! statement.', 'Sol transactions', 'sol',
     'An immediate top-level statement: it may run immediate operations (`Proc.runNow`, `writeNow`, network calls) and is never retried. A plain `>` statement is a transaction and refuses them. `>! stage "label" { ... }.` divides one into resumable stages.'],
   '#:': ['#: directive args', 'Program directives', 'both',
@@ -434,11 +464,12 @@ const TYPES = {
   Int: ['both', 'Exact integer of any size, in FP-RISC and Sol. I32 and I64 are the wrapping fixed-width types.'],
   I32: ['fpr', 'Distinct signed 32-bit integer with wrapping arithmetic. Construct with I32.ofInt or I32.parse; it never implicitly mixes with Int.'],
   I64: ['fpr', 'Distinct signed 64-bit integer with wrapping arithmetic. Construct with I64.ofInt or I64.parse; it never implicitly mixes with Int.'],
-  F32: ['fpr', 'IEEE-754 single-precision floating-point type. Use F32 conversions to cross numeric types.'],
-  F64: ['fpr', 'IEEE-754 double-precision floating-point type. Use F64 conversions to cross numeric types.'],
+  F32: ['both', 'IEEE-754 single-precision floating-point type. Use F32 conversions to cross numeric types.'],
+  F64: ['both', 'IEEE-754 double-precision floating-point type. Use F64 conversions to cross numeric types.'],
   Addr: ['fpr', 'Raw machine address, distinct from integer data. Use Addr and Mem operations; the caller is responsible for valid access.'],
   String: ['both', 'Byte string. Lengths and indexes in the primitive string APIs count bytes rather than Unicode characters.'],
   Bool: ['both', 'Boolean type with constructors True and False.'],
+  Option: ['both', 'Option value = None | Some value: a value that may be absent. A Core builtin type, in scope everywhere; std/option adds functions over it, and `O.Option`, `O.None` and `O.Some` through its alias name the same things.'],
   Result: ['both', 'Result value error = Ok value | Err error. Pattern-match both cases to handle fallible operations.'],
   Atom: ['fpr', 'Interned atom value used by the compiler/runtime.'],
 };

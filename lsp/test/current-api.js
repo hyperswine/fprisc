@@ -136,7 +136,7 @@ inline days = first = days; second = first; second.
     }
     assert(!tokens.has('11:13'), 'locals do not leak to another clause');
     for (const m of lines[12].matchAll(/\bstr\b/g)) assert.equal(tokens.get(`12:${m.index}`)?.type, 'variable', 'locals shadow builtin functions');
-    assert(!tokens.has(`13:${lines[13].indexOf('field')}`), 'record fields are not local variables');
+    assert.equal(tokens.get(`13:${lines[13].indexOf('field')}`)?.type, 'property', 'record fields are properties, not local variables');
     assert(!tokens.has(`15:${lines[15].indexOf('inside')}`), 'nested locals do not leak');
     for (const m of lines[16].matchAll(/\b(first|second)\b/g)) assert.equal(tokens.get(`16:${m.index}`)?.type, 'variable', 'inline sequential bindings');
   }
