@@ -187,7 +187,7 @@ card v p =
         El "span" [UI.muted, UI.text 11] [Dyn "{List.length (List.filter (fn t -> t.printer == id and Care.isDue v.now t) v.care.tasks)} due · {List.length (List.filter (fn i -> i.printer == id and not i.resolved) v.care.issues)} open issues"]]
     , El "section" (Att "id" "details-{id}" :: UI.hidden (not expanded) :: UI.details)
         [El "dl" UI.detailGrid
-          [row "Nozzle target" (reading 0 "nozzle_target" p + " °C"), row "Bed target" (reading 0 "bed_target" p + " °C"), row "Fans" (text "fans" p), row "Print error" (text "error" p), row "Filament" (text "filament" p), row "Active spool" (text "filament_source" p), row "Reports received" (number "reports" p), row "Last report (UTC)" (text "last_report_iso" p)]
+          [row "Nozzle target" (reading 0 "nozzle_target" p + " °C"), row "Bed target" (reading 0 "bed_target" p + " °C"), row "Fans" (text "fans" p), row "Print error" (text "error" p), row "Filament" (text "filament" p), row "Active spool" (text "filament_source" p), row "Filament left" (text "filament_left" p), row "Reports received" (number "reports" p), row "Last report (UTC)" (text "last_report_iso" p)]
         , El "p" UI.notice [Dyn (text "note" p)]
         , El "div" [UI.divider, UI.hidden (not camera)]
           [El "div" UI.cameraHeading [Dyn (if text "camera_mode" p == "snapshot" then "PERIODIC SNAPSHOTS" else "LIVE VIEW"), El "span" [UI.muted] [Dyn (if text "camera_mode" p == "snapshot" then "About every 10 seconds" else if text "camera_mode" p == "h264" then "H.264 video" else "Native camera cadence")]]

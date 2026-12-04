@@ -1,0 +1,20 @@
+unsafe base.
+Filament = use "examples/printer-dashboard/filamentledger".
+J = use "../std/json".
+P = use "../std/program".
+O = use "../std/option".
+S = use "../std/string".
+check label yes = if yes then Unit else P.fail 1 "FAIL: {label}".
+need result = case result of Ok value -> value | Err why -> P.fail 1 why.
+refused result = case result of Err _ -> True | _ -> False.
+main =
+  ledger = need (Filament.parse "\{\"schema\": 1, \"updated\": \"2026-12-04T21:00:00+1100\", \"printers\": [\{\"id\": \"a1\", \"spools\": [\{\"feed\": \"AMS 1 slot 1\", \"unit\": 0, \"slot\": 0, \"external\": false, \"material\": \"PLA\", \"colour\": \"FFFFFFFF\", \"idx\": \"GFSNL04\", \"remaining_g\": 950.6, \"used_g\": 49.4, \"since\": \"2026-12-04T20:00:00+1100\"\}, \{\"feed\": \"External spool\", \"material\": \"PLA\", \"colour\": \"123ABCFF\", \"remaining_g\": null, \"used_g\": 5, \"since\": \"2026-12-04T20:00:00+1100\"\}]\}, \{\"id\": \"x1c\", \"spools\": [\{\"feed\": \"External spool\", \"material\": \"PETG\", \"colour\": \"000000FF\", \"remaining_g\": -12.4, \"used_g\": 1012.4, \"since\": \"\"\}, \{\"feed\": \"\", \"material\": \"PLA\"\}]\}]\}");
+  _ = check "known mass rounds to whole grams: {Filament.text "a1" ledger}" (Filament.text "a1" ledger == "AMS 1 slot 1 white PLA: 951 g left; External spool #123abc PLA: 5 g used since 2026-12-04 (spool mass not set)");
+  _ = check "an estimate past empty says so: {Filament.text "x1c" ledger}" (Filament.text "x1c" ledger == "External spool black PETG: empty by estimate (12 g over)");
+  _ = check "a printer with no entry is not tracked" (Filament.text "p1s" ledger == "Not tracked");
+  _ = check "whole grams" (Filament.grams (J.Integer 42) == O.Some 42 and Filament.grams (J.Real "23.5") == O.Some 24 and Filament.grams (J.Real "23.49") == O.Some 23);
+  _ = check "exponents and text are not grams" (Filament.grams (J.Real "1e9") == O.None and Filament.grams (J.Text "12") == O.None and Filament.grams J.Null == O.None);
+  _ = check "another schema is refused" (refused (Filament.parse "\{\"schema\": 2, \"printers\": []\}"));
+  _ = check "malformed text is refused" (refused (Filament.parse "\{\"schema\": 1, "));
+  _ = check "deep nesting is refused" (refused (Filament.parse (S.repeat 40 "[" + S.repeat 40 "]")));
+  print "printer filament ledger: ok".

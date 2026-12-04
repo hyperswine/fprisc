@@ -10,16 +10,18 @@ Clock = use "std/clock".
 # collector takes the request with TakeStop and reports what it did with
 # Outcome. A request not taken within `stopWindowMs` is dropped, so a stop can
 # never reach a job that started after it was asked for.
-Command = Type (Telemetry String J.Value | Camera String J.Value | Snapshot | Stop String | TakeStop String | Outcome String String).
+# Filament carries the text of the filament-mass ledger for one printer
+# (filamentledger.fpr); it is shown as given and never read back.
+Command = Type (Telemetry String J.Value | Camera String J.Value | Snapshot | Stop String | TakeStop String | Outcome String String | Filament String String).
 stopWindowMs = 10000.
 Reply = Type (Saved | Value J.Value).
 merge a b = case (a, b) of (J.Object x, J.Object y) -> J.Object (M.fold (fn acc key value -> M.insert key value acc) x y) | _ -> a.
-initial rows demo auth = {rows = L.map (fn row -> {id = row.id, metadata = row.metadata, telemetry = J.object Nil, camera = J.object Nil, seen = 0, stopAt = 0, control = "", controlAt = 0}) rows, demo = demo, auth = auth}.
+initial rows demo auth = {rows = L.map (fn row -> {id = row.id, metadata = row.metadata, telemetry = J.object Nil, camera = J.object Nil, seen = 0, stopAt = 0, control = "", controlAt = 0, filament = "Not tracked"}) rows, demo = demo, auth = auth}.
 snapshot state = J.object [("schema", J.Integer 1), ("generated_at", J.Integer (Clock.now Unit)), ("demo", J.Boolean state.demo), ("auth", state.auth),
   ("printers", J.Sequence (L.map (fn row ->
     now = Sys.timeUs Unit / 1000;
     telemetry = if now - row.seen > 2000 and not state.demo then merge row.telemetry (J.object [("connection", J.Text "OFFLINE"), ("note", J.Text "Native telemetry unavailable. Last values retained.")]) else row.telemetry;
-    merge (merge (merge row.metadata telemetry) row.camera) (J.object [("control_note", J.Text row.control), ("control_at", J.Integer row.controlAt)])) state.rows))].
+    merge (merge (merge row.metadata telemetry) row.camera) (J.object [("control_note", J.Text row.control), ("control_at", J.Integer row.controlAt), ("filament_left", J.Text row.filament)])) state.rows))].
 step me state =
   message = receive me;
   (from, id, borrowed) = message;
@@ -31,6 +33,7 @@ step me state =
     | Stop who -> {state | rows = L.map (fn row -> if row.id == who then {row | stopAt = Sys.timeUs Unit / 1000, control = "Cancel requested; waiting for the printer connection.", controlAt = Clock.now Unit} else row) state.rows}
     | TakeStop who -> {state | rows = L.map (fn row -> if row.id == who then {row | stopAt = 0} else row) state.rows}
     | Outcome who text -> {state | rows = L.map (fn row -> if row.id == who then {row | control = S.left 160 text, controlAt = Clock.now Unit} else row) state.rows}
+    | Filament who text -> {state | rows = L.map (fn row -> if row.id == who then {row | filament = S.left 400 text} else row) state.rows}
     | _ -> state;
   wanted = case command of
       TakeStop who -> L.any (fn row -> row.id == who and row.stopAt > 0 and Sys.timeUs Unit / 1000 - row.stopAt <= stopWindowMs) state.rows

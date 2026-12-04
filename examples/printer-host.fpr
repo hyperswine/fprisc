@@ -12,6 +12,7 @@ Player = use "printer-dashboard/videoplayer".
 Collector = use "examples/printer-telemetry".
 View = use "examples/printers".
 Care = use "printer-dashboard/care".
+Filament = use "printer-dashboard/filamentledger".
 CareProgram = use "printer-dashboard/careprogram".
 Login = use "printer-dashboard/loginview".
 LoginProgram = use "printer-dashboard/loginprogram".
@@ -149,7 +150,7 @@ exportAssets path =
   _ = need (F.writeText "{path}/printer_login.html" (Login.html Unit));
   print "generated printer browser assets".
 main =
-  defaults = J.object [("port", J.Integer 6730), ("address", J.Text "127.0.0.1"), ("origin", J.Text "https://3dprint.cswine.cloud"), ("auth", J.Text "examples/printer-dashboard/auth.json"), ("config", J.Text ""), ("credentials-env-file", J.Text ""), ("store", J.Text "printer-native.kvlog"), ("maintenance-store", J.Text ""), ("session-store", J.Text ""), ("demo", J.Boolean False), ("export-assets", J.Text "")];
+  defaults = J.object [("port", J.Integer 6730), ("address", J.Text "127.0.0.1"), ("origin", J.Text "https://3dprint.cswine.cloud"), ("auth", J.Text "examples/printer-dashboard/auth.json"), ("config", J.Text ""), ("credentials-env-file", J.Text ""), ("store", J.Text "printer-native.kvlog"), ("maintenance-store", J.Text ""), ("session-store", J.Text ""), ("filament-ledger", J.Text ""), ("demo", J.Boolean False), ("export-assets", J.Text "")];
   v = need (Config.load {defaults = defaults, file = O.None, envPrefix = "PRINTER_HOST_", args = P.args Unit});
   if text "export-assets" v != "" then exportAssets (text "export-assets" v) else run v.
 run v =
@@ -163,6 +164,8 @@ run v =
   codes = credentials (text "credentials-env-file" v) (L.map (fn row -> row.codeEnv) printers);
   registry = Registry.start printers demo keyValues;
   care = Care.start (field (text "store" v + ".care.json") "maintenance-store" v) (L.map (fn row -> row.metadata) printers);
+  # Filament left on each spool: a file CoScad's print driver copies here (see filamentledger.fpr).
+  _ = Filament.start registry (field (text "store" v + ".filament.json") "filament-ledger" v) (L.map (fn row -> row.id) printers);
   cameras = L.filterMap (fn row ->
     code = O.withDefault (P.envOr "" row.codeEnv) ((L.find (fn pair -> case pair of (name, _) -> name == row.codeEnv) codes |> O.map (fn pair -> case pair of (_, code) -> code)));
     _ = if not demo and (strlen code < 1 or strlen code > 32) then P.fail 2 "printer host: runtime credential unavailable" else Unit;
