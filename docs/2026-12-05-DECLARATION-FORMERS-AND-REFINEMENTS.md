@@ -9,9 +9,10 @@ amendment: a named thing is declared as `Name = Former …`, and `:` is reserved
 for signatures. A survey of the grammar (`compiler/Frontend/Parser.hs`,
 `Lexer.hs`, `Syntax.hs`, the language docs and every `.fpr` / `.sol` file in the
 tree) found three declaration forms that still break that rule, and one
-that breaks it on purpose. §2–§7 settle the syntax. §8–§11 answer a second
+that breaks it on purpose. §2–§7 settle the syntax. §8–§10 answer a second
 question: whether a refinement could be written `MyInt = (i : Int) where i > 0`,
-and how it should be checked.
+and how it should be checked. §11 is the growth plan for `Refine`, approved
+later the same day: it grows, instead of adding a separate `where` mechanism.
 
 Two clauses in this page repeat and extend decisions that already exist:
 [`Int` amendment](2026-12-02-V1-INT-AND-ADDITIONS-AMENDMENT.md) A10.4 (refined
@@ -36,9 +37,13 @@ Taken by the owner, 5 December 2026:
 5. **Migration is the same as for effect declarations:** S0 accepts both
    forms, S1 accepts the old form with a warning, S2 refuses it, and S2 lands
    before the 1.0-rel freeze (§6).
+6. **`Refine` grows; there is no separate `where` form.** Planned work is §11:
+   results and Shape fields, generated `Pos.check` / `Pos.must`, then length
+   and cross-field predicates; later, type arguments and Refine of Refine.
 
-§8–§11 (refinements) are a recommendation, not a decision. Their open points
-are in §12.
+§8–§10 (how a refinement is checked, and the `|` spelling) are a
+recommendation. §11 is decided in outline, not built. Remaining open points
+are in §13.
 
 ## 2. The rule, and where it stands after this change
 
@@ -441,11 +446,11 @@ prevents explicit code.
 
    This is a sketch of intended behaviour, not something the compiler does
    today.
-5. **`Refine` stays a declaration, not a constructor generator.** It does not
-   add `Pos.check` or `Pos.must`. If usage shows boilerplate after results and
-   fields land, the former can generate exactly the two definitions above as
-   sugar, with no new semantics (§12.1). The repo already uses `must` for
-   "unwrap or trap" (`tests/base/admission.fpr:8-9`).
+5. **Generated helpers come after results and fields**, not in the first
+   slice of `Refine`. §11.2 adds `Pos.check` and `Pos.must` as sugar for the
+   two functions above (the fallible one as `Int -> Option Pos`, once that
+   result is legal). They add no new outcomes. The repo already uses `must`
+   for "unwrap or trap" (`tests/base/admission.fpr:8-9`).
 6. **A two-sided bound is also a representation.** `Ratio = Refine (n : Int |
    n >= 0 and n <= 100).` is a bound the compiler may keep raw, and a field of
    that type is stored raw (`Int` amendment A1, A4, A10.3). A one-sided
@@ -487,12 +492,12 @@ resource path distrusts an unproved size annotation
 ### 9.5 What this does not give
 
 Refined type arguments (`Option Pos`, `List Pos`, closure captures, uniform
-slots) stay refused: nothing could check them at the construction of a
+slots) stay refused today: nothing could check them at the construction of a
 polymorphic container, and `Int` amendment A2 item 4 keeps uniform slots tagged.
-Predicates outside the fragment (`isEmail s`, anything calling a function) are
-a compile error on the declaration, as now. Relations between fields
-(`lo < hi` over two record fields) need a predicate over a whole value, which
-the single-binder form `(v : T | p)` does not express.
+They are later work (§11.4). Predicates outside the fragment (`isEmail s`,
+anything calling a function) remain a compile error on the declaration.
+Cross-field predicates are planned as §11.3; the form `(v : T | p)` can
+already name a whole record, but the prover cannot read field projections yet.
 
 ## 10. The spelling of the predicate: `|`, not `where`
 
@@ -531,7 +536,196 @@ Reasons for the first:
   word, so it is the `Name = {…}` irregularity again (§3): nothing after `=`
   says what is being declared.
 
-## 11. What does not change
+## 11. Expanding `Refine`
+
+Decided in outline by the owner, 5 December 2026, after the recommendation in
+§8–§10: there is no separate `where` mechanism. `Refine` itself grows, under
+the hybrid rule (proved is free, decidably false is refused, otherwise one
+listed run-time check). Nothing here is built. The steps are in order; later
+work is after 0.19.
+
+### 11.1 Results and Shape fields (A10.4)
+
+The [`Int` amendment](2026-12-02-V1-INT-AND-ADDITIONS-AMENDMENT.md) A10.4
+already decided this, on 2 December: "Refined types are allowed in results and
+in fields (A4, A5), checked at return and at construction with the usual three
+outcomes: proved, refused, or one blamed run-time check." A11 puts results,
+then fields, after F2. Today both are refused
+(`refinedErrors`, `Precond.hs:283-311`, and the probes in §8).
+
+A result is a postcondition (A5): checked where the function returns, blamed
+on the function, and a fact at every call site. So `double : Pos -> Pos` with
+`double n = n * 2` has to prove or check `n * 2 > 0` at the return, and a
+caller may treat the result as a `Pos` without re-proving it.
+
+A field is a boundary at construction and at update:
+
+```
+NonNeg  = Refine (n : Int | n >= 0).
+Account = Shape { balance : NonNeg }.
+
+opened  : Account.
+opened  = { balance = 0 }.          # literal 0 proves n >= 0: no check
+
+credit  : Account -> Int -> Account.
+credit a n = { a | balance = a.balance + n }.
+```
+
+The literal `{ balance = 0 }` is a record construction (`SRec`,
+`Parser.hs:487-488`). `{ a | balance = a.balance + n }` is a record update
+(`SUpd`, `Parser.hs:489-497`, including a nested path
+`{acc | account.balance = n}`). Infer already types the updated field
+(`Infer.hs:451-466`). The precondition pass already walks both forms
+(`Precond.hs:1088-1089`) but attaches no field predicate, because a refined
+field is refused (`Precond.hs:299`: "in a field of " the shape). Under the
+hybrid rule, each field whose type is a refinement is a boundary: the assigned
+expression is proved, refused, or given one listed check, and after a
+successful construction or update the field is a fact where it is read.
+
+The same check applies to a constructor field (`Type (Ok NonNeg | Err)`),
+which A10.4 also covers; the `Account` shape is the representative case.
+A field whose type is a *two-sided* refinement is stored raw (A10.3, A4).
+
+This step is the prerequisite of §11.2: `Pos.must` is a function whose result
+is a refinement.
+
+### 11.2 Generated helpers `Pos.check` and `Pos.must`
+
+Once results (and, for a fact-preserving `check`, a `Pos` payload) exist,
+`Refine` generates two members, with no new outcomes:
+
+```
+Pos.check : Int -> Option Pos.
+Pos.must  : Int -> Pos.
+```
+
+`must` is the trapping constructor of §9.2 item 4 (`mustPos n = n`): the
+return is the boundary, blamed on `Pos.must`. `check` is the fallible one:
+`None` when the predicate fails, `Some p` when it holds, and `p` carries the
+fact. The prover still discharges at a call where it can: `Pos.must 5` and
+`Pos.check 5` are proved (the literal is a fact, as `double 5` is today, §8);
+`Pos.must 0` is refused; `Pos.must k` is one listed check. This answers §13.1.
+
+The names follow the struct expansion already in the compiler:
+`expandStructs` turns `Int = Struct { min = … }` into a global `Int.min` and
+a record (`Struct.hs:83-107`, `qual n f = n ++ "." ++ f`). `Pos.check` and
+`Pos.must` are the same kind of qualified global, generated from the `TRefine`
+rather than from a `TStruct`. A user definition of the same name is a
+duplicate and is refused.
+
+**No-visibility does not make these a confidentiality boundary.** The grammar
+has no `private` or export form (§8). Once results are legal, anyone can still
+write `f : Int -> Pos; f n = n`, and the hybrid check at `f`'s return is what
+stops a bad value: `f 0` is refused, `f k` is one listed check, just as
+`Pos.must` is. Raw values therefore flow *in* only through a boundary, whether
+the function is generated or written by hand. The helpers are sugar, not a
+hidden constructor. Values also flow *out* freely: a `Pos` erases to `Int`
+(§9.2 item 1).
+
+**`Option Pos` and this step.** `Pos.check : Int -> Option Pos` puts `Pos` in
+a type argument of `Option` (a Core builtin, `std/option.fpr:10-12`), which
+`refinedErrors` refuses today and which §11.4 leaves until after typed
+binders. `Pos.must : Int -> Pos` needs only §11.1. For `check` to ship in
+this step rather than wait for §11.4, either:
+
+- allow `Option R`, when `R` is a refinement, as a first slice of §11.4, used
+  as a result (narrower than `List Pos` in a container), or
+- generate a dedicated sum `Pos.Checked = Type (Some Pos | None)`, whose
+  payload is a constructor field, already legal under A10.4 / §11.1.
+
+The first matches the signature above; the second needs no type-argument
+rule. Which one is an open point (§13.1).
+
+### 11.3 Beyond `Int`: lengths, and cross-field predicates
+
+Two extensions share a prerequisite: growing the decidable fragment
+(`validatePre` / `okA`, `Precond.hs:366, 414-424`). They do not change the
+hybrid rule.
+
+**Length refinements.** The form already exists and already works as a
+parameter contract. Run on the built compiler:
+
+```
+NonEmpty = Type (s : String | len s > 0).
+first : NonEmpty -> Int.
+first s = charAt s 0.
+```
+
+`len` on a `String` or `List` is in the fragment (`okA` accepts
+`len` / `listLen` / `strlen`, `Precond.hs:419-420`; `Vector` is not, because
+it is linear, `Precond.hs:232-246` and `validatePre`'s message at `:389-395`).
+`if strlen t > 0 then first t else 0` is proved. The gap is that **the length
+of a string literal is not a fact** (§8, §9.3): `first "hi"` inserts a check,
+and `first ""` is only a check, not refused as decidably false. Closing that
+gap is a prerequisite of this step: without it, `NonEmpty` is much less useful
+at literal call sites, which is where a length refinement should be free or a
+compile error. After the former change the declaration is
+`NonEmpty = Refine (s : String | len s > 0).`; the meaning does not change.
+A `List` analogue is the same atom (`len xs > 0`).
+
+**Cross-field predicates.** A refinement of a whole record, for example:
+
+```
+Range = Refine (r : Shape { lo : Int, hi : Int } | r.lo <= r.hi).
+```
+
+or, equivalently, a named shape as the base: `Box = Shape { lo : Int, hi : Int }.`
+then `Range = Refine (r : Box | r.lo <= r.hi).`
+
+The second form, and the inline record type `{ lo : Int, hi : Int }` in the
+base (already in `tyApp` as `recordTy`, `Parser.hs:1333-1345`), already
+parse as today's `Type (r : { lo : Int, hi : Int } | r.lo <= r.hi)`. Run on
+the built compiler, both are refused:
+
+```
+precondition on span (r): outside the decidable fragment: <pred> <= <pred>
+```
+
+`okA` (`Precond.hs:414-424`) and `fragA` (`Precond.hs:1313-1320`) accept
+variables, literals, `len`, and `+ - *`. They do not accept a field
+projection (`SProj`, `Syntax.hs:34`). `renderP` (`Precond.hs:488-499`)
+therefore prints the projection as `<pred>`. Writing `Shape { … }` as a type (not only as a
+declaration) is a small grammar addition; the blocker is the fragment, not
+the binder form `(v : T | p)`, which already names the whole record as `v`.
+
+For the fragment to decide `r.lo <= r.hi` it needs: `r.f` as an atom when
+`r` is a record variable and `f` a field; facts `r.f == e` (or bounds on
+`r.f`) from a construction `{ lo = e, hi = e' }` and from an update
+`{ r | lo = e }`; and the usual interval and difference reasoning over those
+atoms. A path update is the same at the last field. After a value is a
+`Range`, `r.lo <= r.hi` is a fact in the body, as a `Pos` parameter is today
+(`ownFacts`, `Precond.hs:910`).
+
+### 11.4 Later: refined type arguments
+
+`List Pos` and `Option Pos` stay refused until typed binders exist, after
+0.19. A polymorphic container would have to check the predicate at each
+`Cons` or `Some`, and `Int` amendment A2 item 4 keeps uniform slots tagged.
+This is a type-system change, not a declaration-syntax one. A narrow `Option R`
+used only as the result of `R.check` may come earlier, as §11.2; general
+`List Pos` does not.
+
+### 11.5 Later: Refine of Refine
+
+```
+Port = Refine (p : Pos | p <= 65535).
+```
+
+Today this is refused: "the refined type Pos is used as the base of Port"
+(`refinedErrors` on `TRefine`, `Precond.hs:300`). `expandRefined` only
+rewrites a *parameter* whose type is a refinement, and only looks at a
+nullary alias (`TCon a []`, `Precond.hs:274-281`).
+
+The intended meaning is inheritance by conjunction, which is already how a
+refined parameter with its own predicate is expanded
+(`Precond.hs:280`: `SBin "and" (substV v (SVar u) q) p`). `Port` would erase
+to `Int` with `p > 0 and p <= 65535`; a `Port` would be usable as a `Pos`,
+and a `Pos` used as a `Port` would be a boundary on the remaining conjunct
+`p <= 65535`. Nesting is flattening, not a new kind of type. It waits until
+results and fields exist, so a `Port` result is checked against the full
+conjunction.
+
+## 12. What does not change
 
 - Expressions, signatures, `Sig`, `Struct`, `Layout`, `Effect`, `Coeffect`,
   `use`, aliases and file markers.
@@ -550,19 +744,21 @@ When S0 is built, update v1.0 semantics §1 (the formers list and the `use`
 exception) and the §2 rows for Type, Record shape and refined aliases.
 
 Order of work: (1) S0 for the three forms with the tree converted and tests, as
-one change; (2) refined results (A5), then fields (A4), after F2; (3) the two
-prover gaps, in any order; (4) S1, then S2 before 1.0-rel.
+one change; (2) the planned steps of §11, in that order, after F2; (3) S1, then
+S2 before 1.0-rel. The string-literal length gap is a prerequisite of §11.3
+and can land at any time.
 
-## 12. Open points for the owner
+## 13. Open points for the owner
 
-1. **Generated members.** Leave `Pos.check` and `Pos.must` out (recommended;
-   explicit code is §9.2 item 4), or have `Refine` generate them as sugar once
-   results and fields exist? A generated member also needs a type name and a
-   `Struct`-style namespace to coexist (`Int = Struct Arith Eq Ord`,
-   `core/prelude.fpr:48`); that has not been checked.
-2. **Refined type arguments.** Keep `Option Pos` and `List Pos` refused until
-   typed binders exist (recommended), or allow them with a check at each
-   construction?
+1. **Generated members.** Decided (§11.2): `Refine` generates `Pos.check` and
+   `Pos.must` once results and fields exist, as `Int.min`-style qualified
+   globals (`Struct.hs:83-107`). Remaining: can `Pos.check : Int -> Option Pos`
+   ship in that step by allowing `Option R` as a result only (a first slice of
+   §11.4), or does it wait, or does it use a dedicated sum
+   `Type (Some Pos | None)` under §11.1?
+2. **Refined type arguments.** Moved to later work (§11.4): keep `List Pos`
+   and general `Option Pos` refused until typed binders exist, after 0.19.
+   The only question left is the narrow `Option R` slice in (1).
 3. **Default for the unproved case.** Keep the implicit, listed check in Base
    and above (recommended; it is what parameters do today), or add an opt-in
    strict mode that refuses every unproved refinement, through the profile line
@@ -571,3 +767,8 @@ prover gaps, in any order; (4) S1, then S2 before 1.0-rel.
    at 0.19, or go from S0 straight to S2 because the counts are small (205, 9
    and 20 declarations)? The effects amendment asked the same question
    (its §7.3).
+5. **Inline `Shape` in a type.** `Range = Refine (r : Shape { lo : Int, hi : Int } | …)`
+   needs `Shape { … }` as a type. The same declaration already parses with the
+   existing inline record type (`r : { lo : Int, hi : Int }`, §11.3). Allow the
+   `Shape` word there for symmetry with the former, or keep the braces-only
+   type and use a named shape as the base?
