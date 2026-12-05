@@ -8,7 +8,7 @@ module Core.Opt.Pipeline
 import Core.Syntax
 import Core.Opt.Normalize (normIn)
 import Core.Opt.PairReturns (productReturnProgramWithVariants)
-import Workers (ScalarSignatures, workerizeWithResultFacts, internalWorker)
+import Workers (ScalarSignatures, workerizeWithProducts, internalWorker)
 import Core.Opt.StoredLists (storeLists)
 import Core.Opt.ProductParameters
 import Reuse (reuseProgramWithImports, poolResetters)
@@ -20,7 +20,7 @@ import Compiler.DataLayout (tupWideBase)
 import Core.Syntax (packName)
 
 data OptimizationOptions = OptimizationOptions
-  { optWorkers :: Bool, optFieldWorkers :: Bool, optTupleScalars :: Bool,
+  { optWorkers :: Bool,
     optScalarWorkers :: Bool, optPairReturns :: Bool, optProductWidth :: Int, optNormalize :: Bool, optReuse :: Bool,
     -- known pool resetters beyond this program and its imports (the linked
     -- program's, Reuse.poolResetters): reuse never spans a call to one
@@ -77,17 +77,14 @@ optimizeCoreWithProducts products _checked imports opts elide input = do
   where
     run (state,facts) pass = do
       let before = optimizedProgram state
-          (workers,workerNotes,workerSigs,workerFacts) = workerizeWithResultFacts facts
-            (optWorkers opts && optFieldWorkers opts) (optTupleScalars opts) (optWorkers opts && optScalarWorkers opts) before
+          (workers,workerNotes,workerSigs) = workerizeWithProducts facts (optWorkers opts && optScalarWorkers opts) before
           (after,sigs,notes,enabled) = case pass of
             -- a tuple built in each branch and taken apart at once: its
             -- fields, each from its own copy of the (cheap, pure) branches
             -- (with private products, trees of two to eight fields wait for
             -- LocalPacks: one copy that hands every field to a join)
             LocalProducts -> (if optReuse opts then localProductsWith (\n->not (optPairReturns opts) || n<2 || n>8) Nothing before else before,optimizedSignatures state,[],optReuse opts)
-            MakeWorkers -> let fields = optWorkers opts && optFieldWorkers opts
-                               scalars = optWorkers opts && optScalarWorkers opts
-                           in (workers,workerSigs,workerNotes,fields || scalars)
+            MakeWorkers -> (workers,workerSigs,workerNotes,optWorkers opts && optScalarWorkers opts)
             NormalizeForReuse ->
               let enabled = optReuse opts && optNormalize opts
                   p = if enabled then M.map (\(ps,b)->(ps,normIn (S.fromList ps) b)) before else before
@@ -119,7 +116,7 @@ optimizeCoreWithProducts products _checked imports opts elide input = do
            in if not enabled || pass `elem` [NormalizeForReuse,BuildStrings] then (early,late)
               else if pass `elem` [LocalProducts,MakeWorkers] then (early `S.union` changed,late)
               else (early,late `S.union` changed)),
-          if pass==MakeWorkers then workerFacts else facts)
+          facts)
 
 -- Passes may add private functions, but must retain existing entry arities.
 -- Workers record representations at creation time: check their names and

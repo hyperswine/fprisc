@@ -72,6 +72,13 @@ linkAndOptimize opts codegen irPolicy remarkMode callbackMode artifactResults = 
     if oRaw opts || polProfile irPolicy `notElem` [HostedBase, QosApp, Builtin, BuiltinArc] || Backend.tgtW (oTarget opts) /= 8 || not (Options.cgTrmc codegen)
       then pure (resolved, [])
       else checkedStage "checked TRMC" (Linked.trmcLinked resolved)
-  pure (built, notes, trmcNotes)
+  -- A product parameter rebuilt at every recursive call travels as its
+  -- fields (FPR_NO_FIELD_WORKERS=1 keeps the functions as written). On the
+  -- targets the optimizer's private workers serve: 64-bit, not ARC.
+  (fielded, fieldNotes) <-
+    if oArc opts || oBuiltin opts || Backend.tgtW (oTarget opts) /= 8 || not (Options.cgFieldWorkers codegen)
+      then pure (built, [])
+      else checkedStage "checked field workers" (Linked.fieldWorkersLinked built)
+  pure (fielded, notes, trmcNotes ++ fieldNotes)
   where
     checkedStage label = either (Left . ((label ++ ": ") ++)) Right

@@ -2,7 +2,7 @@
 -- Native semantic passes operate on a complete owned program before erasure.
 -- Layout authority stays attached to the closed product it helped construct.
 module Core.Typed.Pipeline
-  (ClosedProgram,closeProgram,specializeProgramWith,specializeProgramsWithDecisions,inlineProgramsWithDecisions,closedDecisions,closedTouched,planVectorReads,normalizeProgram,caseKnownProgram,resolveKnownProgram,closedArities,fusePrograms,fuseListProgramsWithHelpers,trmcPrograms,closedInput,closedDefinitions,closedLayouts,verifyClosedProgram) where
+  (ClosedProgram,closeProgram,specializeProgramWith,specializeProgramsWithDecisions,inlineProgramsWithDecisions,closedDecisions,closedTouched,planVectorReads,normalizeProgram,caseKnownProgram,resolveKnownProgram,closedArities,fusePrograms,fuseListProgramsWithHelpers,trmcPrograms,fieldWorkersPrograms,closedInput,closedDefinitions,closedLayouts,verifyClosedProgram) where
 import qualified Core.Typed.Syntax as D
 import Core.Typed.Program
 import Core.Typed.Syntax
@@ -19,12 +19,14 @@ import qualified Core.Typed.CaseKnown as CaseKnown
 import qualified Core.Typed.Fusion as Fusion
 import qualified Core.Typed.ListFusion as ListFusion
 import qualified Core.Typed.Trmc as Trmc
+import qualified Core.Typed.FieldWorkers as FieldWorkers
 import Core.Typed.Verify (sameType)
 import Core.Typed.Walk (allBinders,mapChildrenM)
 import Compiler.DataLayout
 import Control.Monad.State.Strict
 import Control.Monad (unless)
 import Data.Functor.Const (Const(..))
+import Data.List (nub)
 import qualified Data.Map.Strict as M
 import qualified Data.Set as S
 
@@ -295,6 +297,62 @@ trmcPrograms inputs=case map snd (M.elems inputs) of
             (S.fromList [name | (name,(_,_,_,rewritten))<-M.toList changed,rewritten])
       verifyLinkedStep output
       pure (output,(sum [l | (_,l,_,_)<-M.elems changed],sum [a | (_,_,a,_)<-M.elems changed]))) inputs
+
+-- Field workers are private entries of the definition they serve. The pass
+-- sees the whole image: a product built at a call in one artifact is a
+-- reason for a worker in another, and that call then reaches the worker.
+-- Rounds: a worker made in one round is a reason for a worker in the next,
+-- for a function that hands its parameter on. Then every call in the image
+-- that builds a wrapper's product reaches the worker. Nothing: the artifact
+-- is as it was. The count is the workers.
+fieldWorkersPrograms :: Ord key => M.Map key (S.Set String,ClosedProgram) -> Either String (M.Map key (Maybe ClosedProgram),Int)
+fieldWorkersPrograms inputs=case map snd (M.elems inputs) of
+  []->pure (M.empty,0)
+  base:programs->do
+    mapM_ (\p->unless (programNamespace (closedInput p)==programNamespace (closedInput base)
+      && constructorLayouts (closedLayouts p)==constructorLayouts (closedLayouts base)
+      && shapeLayouts (closedLayouts p)==shapeLayouts (closedLayouts base))
+        (Left "typed field workers pipeline: checking namespace/layout mismatch")) programs
+    let owned=M.map (\(elided,p)->M.withoutKeys (closedDefinitions p) elided) inputs
+        types=programTypes (closedInput base)
+        namespace=programNamespace (closedInput base)
+        blocked=FieldWorkers.blockedCallees (concatMap M.elems (M.elems owned))
+        sole=FieldWorkers.soleConstructors types
+    unless (M.size (M.unions (M.elems owned))==sum (map M.size (M.elems owned))) (Left "typed field workers pipeline: duplicate source owner")
+    rounds types namespace sole blocked (8::Int) M.empty owned 0 S.empty
+  where
+    rounds types namespace sole blocked left forwards owned made touched
+      | left<=0=finish types forwards owned made touched
+      | otherwise=do
+          let everything=concatMap M.elems (M.elems owned)
+              supplied=spread sole (concatMap FieldWorkers.passedClosed everything)
+                (M.map nub (M.unionsWith (++) (map (FieldWorkers.suppliedClosed types) everything)))
+          library<-codeLibrary (if M.null forwards then [] else everything)
+          stepped<-traverse (traverse (FieldWorkers.fieldWorkersClosed namespace types sole blocked forwards library supplied)) owned
+          let results=concatMap M.toList (M.elems stepped)
+              new=sum [n | (_,(_,n,_))<-results]
+          if new==0 then finish types forwards owned made touched
+          else rounds types namespace sole blocked (left-1) (M.fromList (concat [fs | (_,(_,_,fs))<-results]) `M.union` forwards)
+            (M.map (M.map (\(f,_,_)->f)) stepped) (made+new) (touched `S.union` S.fromList [name | (name,(_,n,_))<-results,n>0])
+    -- What reaches a parameter reaches the callee the parameter is passed to,
+    -- when it is the shape the type always has.
+    spread sole passes supplied=
+      let more=M.fromListWith (++) [((g,j),[(m,pr)]) | ((f,i,n),(g,j,m))<-passes,(k,pr)<-M.findWithDefault [] (f,i) supplied,k==n,FieldWorkers.always sole pr]
+          next=M.unionWith (\a b->nub (a++b)) supplied more
+      in if next==supplied then supplied else spread sole passes next
+    finish types forwards owned made touched
+      | made==0=pure (M.map (const Nothing) inputs,0)
+      | otherwise=do
+          library<-codeLibrary (concatMap M.elems (M.elems owned))
+          redirected<-traverse (traverse (FieldWorkers.redirectClosed types forwards library)) owned
+          outputs<-M.traverseWithKey (\key defs->do
+            let (_,p)=inputs M.! key
+                changed=S.fromList [name | (name,(_,moved))<-M.toList defs,moved || name `S.member` touched]
+            if S.null changed then pure Nothing else do
+              let output=ClosedProgram (closedInput p) (closedLayouts p) (M.map fst defs `M.union` closedDefinitions p) (closedDecisions p) changed
+              verifyLinkedStep output
+              pure (Just output)) redirected
+          pure (outputs,made)
 
 verifyClosedProgram :: ClosedProgram -> Either String ()
 verifyClosedProgram result=do

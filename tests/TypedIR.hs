@@ -559,7 +559,7 @@ main = do
         (app "boolEq" [app "-" [var "n",CInt 1],var "b"]))
   mapM_ (\def -> do
     let (p,_,sigs) = workerizeWithProducts (withCheckedKinds [("mixed",fst def,([Just KI,Just KB],Just KI))] emptyProductParameters)
-                       False True True (M.singleton "mixed" def)
+                       True (M.singleton "mixed" def)
         (ir,declined) = lowerProgram m2Policy sigs p p M.empty M.empty
     check "producer preserves mixed parameter order" (M.lookup "$worker.scalar.mixed" sigs == Just ([KI,KB],KI))
     check "mixed worker and wrapper both lower" (null declined && M.size ir == 2)
@@ -568,7 +568,7 @@ main = do
     check "mixed worker false" (ocResult (evalProgram ir "mixed" [RInt 2,rvBool False]) == Right (RInt 2)))
     [mixed "z" "a", mixed "a" "z"]
   let (bp,_,bsigs) = workerizeWithProducts (withCheckedKinds [("boolEq",fst boolEq,([Just KI,Just KB],Just KB))] emptyProductParameters)
-                       False True True (M.singleton "boolEq" boolEq)
+                       True (M.singleton "boolEq" boolEq)
       (bir,bfail) = lowerProgram m2Policy bsigs bp bp M.empty M.empty
       (_,missing) = lowerProgram m2Policy M.empty bp bp M.empty M.empty
   check "Bool equality signature from producer" (M.lookup "$worker.scalar.boolEq" bsigs == Just ([KI,KB],KB))

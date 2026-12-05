@@ -2,7 +2,7 @@
 -- The native erasure boundary. Checked semantic programs remain owned
 -- through layout/closing; only this adapter publishes erased Core downstream.
 module Compiler.Native.Core
-  (NativeCore,eraseDefinitions,compileSelection,compileSelectionAt,compileSelectionBase,compileSelectionTypeSpecialized,compileSelectionTypeSpecializedKeepingEntries,specializeNativeWith,specializeNativeProgramsWithDecisions,inlineNativePrograms,inlineNativeProgramsWithDecisions,planNativeVectorReads,normalizeNative,caseKnownNative,resolveKnownNative,nativeArities,fuseNativePrograms,fuseListNativeProgramsWithHelpers,trmcNativePrograms,nativeProgram,nativeJoins,nativeClosed,nativeConstructors,nativeFresh,nativeTypeSpecNotes,nativeTypeInstances,annotatedProgram,
+  (NativeCore,eraseDefinitions,compileSelection,compileSelectionAt,compileSelectionBase,compileSelectionTypeSpecialized,compileSelectionTypeSpecializedKeepingEntries,specializeNativeWith,specializeNativeProgramsWithDecisions,inlineNativePrograms,inlineNativeProgramsWithDecisions,planNativeVectorReads,normalizeNative,caseKnownNative,resolveKnownNative,nativeArities,fuseNativePrograms,fuseListNativeProgramsWithHelpers,trmcNativePrograms,fieldWorkersNativePrograms,nativeProgram,nativeJoins,nativeClosed,nativeConstructors,nativeFresh,nativeTypeSpecNotes,nativeTypeInstances,annotatedProgram,
    CheckedDefinition,nativeDefinitions,checkedOwner,checkedFunction,checkedContracts,nativeTypeInstanceDeclarations) where
 import qualified Core.Typed.Syntax as T
 import Core.Typed.Program
@@ -160,6 +160,15 @@ trmcNativePrograms inputs=do
     let (closed,notes)=changed M.! key
     result<-replaceClosed closed core
     pure (result,notes)) inputs
+
+-- Nothing when no worker was made.
+fieldWorkersNativePrograms :: Ord key => M.Map key (S.Set String,NativeCore) -> Either String (M.Map key (Maybe NativeCore),Int)
+fieldWorkersNativePrograms inputs=do
+  (stepped,made)<-fieldWorkersPrograms (M.map (\(elided,core)->(elided,nativeClosed core)) inputs)
+  outputs<-M.traverseWithKey (\key (_,core)->case M.findWithDefault Nothing key stepped of
+    Nothing->pure Nothing
+    Just closed->Just <$> replaceClosed closed core) inputs
+  pure (outputs,made)
 
 fuseNativePrograms :: Ord key => M.Map key (S.Set String,NativeCore) -> Either String (M.Map key (NativeCore,[FusionNote]))
 fuseNativePrograms inputs=do

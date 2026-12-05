@@ -26,7 +26,7 @@ main=do
   -- Every code-affecting environment control must distinguish an executable
   -- cache entry. The receive-turn control was absent from Build's old list.
   forM_ ([ ("FPR_NO_"++name,"1") | name<-
-    ["PIPELINE_INLINE","REUSE","VEC_FUSE","VEC_SIMD","TRMC","TICK_BATCH","PAIR_RETURNS","FIELD_WORKERS","TUPLE_SCALARS","TYPE_SPEC","TYPED_CASE",
+    ["PIPELINE_INLINE","REUSE","VEC_FUSE","VEC_SIMD","TRMC","TICK_BATCH","PAIR_RETURNS","FIELD_WORKERS","TYPE_SPEC","TYPED_CASE",
      "F64_INLINE","INLINE","VEC_PEEK","VEC_FAST","SPEC","INDEXED_MEMORY","RECEIVE_TURNS","LOOP_REGIONS","CALL_REGIONS","PERSISTENT_COPY_OUT"]]
     ++ [("FPR_TYPED_IR_"++name,value) | (name,value)<-
       [("BACKEND","1"),("STRICT","all"),("SELF_LOOPS","0"),("FP_POOL","0"),

@@ -23,7 +23,7 @@ app n = foldl CApp (CVar n)
 right = either error id
 failed (Left _) = True
 failed _ = False
-none = OptimizationOptions False False False False False 2 False False S.empty M.empty M.empty
+none = OptimizationOptions False False False 2 False False S.empty M.empty M.empty
 
 main = do
   checkExports
@@ -83,7 +83,7 @@ main = do
       normalized=right (optimizeCore (none {optNormalize=True,optReuse=True}) S.empty aliases)
   check "reuse opt-out retains Core" (optimizedProgram disabled==aliases)
   check "reuse input is normalized" (snd (optimizedProgram normalized M.! "entry")==v "x")
-  check "disabled worker diagnostic retained" (optimizationNotes disabled==["# private workers: fields=0 scalar=0"])
+  check "disabled worker diagnostic retained" (optimizationNotes disabled==["# private workers: scalar=0"])
   -- Batched fuel ticks are decided after lowering (Codegen.Placement, tests/Placement.hs).
   -- A pair answered to a caller that only decides its shape and reads its
   -- fields is answered in two registers (the $worker.ret2 twin).

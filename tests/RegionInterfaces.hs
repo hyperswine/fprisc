@@ -7,11 +7,9 @@ import Core.Opt.StoredLists (storeLists)
 import qualified Core.Typed.Parametric as Parametric
 import Core.Opt.ProductParameters
 import Core.CacheIdentity
-import Workers (workerizeWithProducts)
 import qualified Codegen.Eval as Eval
 import qualified Codegen.Lower as Lower
 import Codegen.Policy (m2Policy)
-import Core.Opt.LocalNames (localNames)
 import qualified Type.Syntax as Calling
 import qualified Compiler.Native.Core as Native
 import qualified Compiler.Native.Regions as R
@@ -111,14 +109,9 @@ main=do
         (S.fromList ["makeChoice","getCell","genericCell","getChoice","getPair","twoCells","nestedCell","getRow","main"])
       productsInput=right (R.prepare productsNative)
       products=R.resultProductParameters (R.bypass productsInput)
-      -- Constructor inlining precedes field workers in the linked pipeline.
       productProg=M.insert "main" ([],CApp (CVar "getCell") (CMk cellTid cellVariant [CInt 7])) (R.programCore productsInput)
       shape name=parameterProduct products name (fst (productProg M.! name)) 0
       Just (cellTid,cellVariant,1)=shape "getCell"
-      optimize facts p=let (q,_,_)=workerizeWithProducts facts True True False p in q
-      productOut=optimize products productProg
-      evaluate p argument=let (ir,_)=Lower.lowerProgram m2Policy M.empty p p M.empty M.empty
-        in Eval.ocResult (Eval.evalProgram ir "getCell" [argument])
   check "Base checked products use complete nominal definitions even with generic fields"
     (shape "genericCell"==shape "getCell" && case shape "getPair" of Just (_,_,2)->True;_->False)
   let resultEvidence=variantResults productProg products
@@ -215,52 +208,6 @@ main=do
   check "unrelated product evidence does not invalidate a unit"
     (identity products (M.singleton "unrelated" ([],CInt 1))==
      identity emptyProductParameters (M.singleton "unrelated" ([],CInt 1)))
-  check "a checked nonrecursive product helper gets a private field entry"
-    (M.member "$worker.fields.getCell" productOut && not (M.member "$worker.fields.genericCell" productOut))
-  mapM_ (\arg->check "checked product entry retains exact general fallback answers"
-    (evaluate productOut arg==evaluate productProg arg))
-    [Eval.RObj cellTid cellVariant [Eval.RInt 7],Eval.RObj (cellTid+1) cellVariant [Eval.RInt 7],
-     Eval.RObj cellTid (cellVariant+1) [Eval.RInt 7],Eval.RInt 7]
-  let (localized,localizedProducts)=localNames products S.empty "test" M.empty productProg
-  check "compatibility alpha-renaming explicitly transports checked parameters"
-    (M.member "$worker.fields.getCell" (optimize localizedProducts localized)
-      && not (M.member "$worker.fields.getCell" (optimize products localized)))
-  check "nonrecursive products need a constructor call benefit"
-    (not (M.member "$worker.fields.getCell" (optimize products (M.delete "main" productProg))))
-  let cell=CMk cellTid cellVariant . (:[])
-      calls=CLet "first" (CApp (CApp (CVar "twoCells") (cell (CInt 7))) (cell (CInt 9)))
-        (CApp (CVar "nestedCell") (cell (cell (CInt 7))))
-      many=M.insert "main" ([],calls) productProg
-      manyOut=optimize products many
-      evalMany p name arguments=let (ir,_)=Lower.lowerProgram m2Policy M.empty p p M.empty M.empty
-        in Eval.ocResult (Eval.evalProgram ir name arguments)
-      obj=Eval.RObj cellTid cellVariant . (:[])
-  check "checked field steps retain remaining and instantiated nested parameter plans"
-    (all (`M.member` manyOut) ["$worker.fields.$worker.fields.twoCells","$worker.fields.$worker.fields.nestedCell"])
-  mapM_ (\(name,args,expected)->check "multiple/nested entries preserve independently specified fallback results"
-    (evalMany many name args==Right (Eval.RInt expected) && evalMany manyOut name args==Right (Eval.RInt expected)))
-    [("twoCells",[obj (Eval.RInt 7),obj (Eval.RInt 9)],16),
-     ("twoCells",[obj (Eval.RInt 7),Eval.RInt 9],88),
-     ("twoCells",[Eval.RInt 7,obj (Eval.RInt 9)],99),
-     ("nestedCell",[obj (obj (Eval.RInt 7))],7),
-     ("nestedCell",[obj (Eval.RInt 7)],88),("nestedCell",[Eval.RInt 7],99)]
-  check "unique intermediate field guards coalesce using their recorded lineage"
-    (all (`M.notMember` manyOut) ["$worker.fields.twoCells","$worker.fields.nestedCell"])
-  let safepoints p name arguments=let (ir,_)=Lower.lowerProgram m2Policy M.empty p p M.empty M.empty
-        in length [() | Eval.EvSafepoint _<-Eval.ocEvents (Eval.evalProgram ir name arguments)]
-  mapM_ (\(name,args,expected)->check "coalesced guards retain each conditional entry fuel tick"
-    (safepoints manyOut name args==expected))
-    [("twoCells",[obj (Eval.RInt 7),obj (Eval.RInt 9)],3),
-     ("twoCells",[obj (Eval.RInt 7),Eval.RInt 9],2),
-     ("twoCells",[Eval.RInt 7,obj (Eval.RInt 9)],1),
-     ("nestedCell",[obj (obj (Eval.RInt 7))],3),
-     ("nestedCell",[obj (Eval.RInt 7)],2),("nestedCell",[Eval.RInt 7],1)]
-  let shared=M.insert "partial" (["b"],CApp (CApp (CVar "twoCells") (cell (CInt 7))) (CVar "b")) many
-      sharedOut=optimize products shared
-  check "a private intermediate with another caller retains its own guarded entry"
-    (M.member "$worker.fields.twoCells" sharedOut
-      && evalMany sharedOut "partial" [obj (Eval.RInt 9)]==Right (Eval.RInt 16)
-      && evalMany sharedOut "partial" [Eval.RInt 9]==Right (Eval.RInt 88))
   let latent field=right (R.prepare (native "latent"
         ("Cell a = Type (Cell a). Outer = Type (Outer "++field++"). opaque : Outer -> Int. opaque p = 1.")
         (S.singleton "opaque")))
