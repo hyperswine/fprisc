@@ -528,9 +528,8 @@ Reasons for the first:
   predicate. It also reads as a local-definitions clause to anyone who knows
   Haskell, where this language writes guards with `|`.
 - **No former breaks the rule.** `Pos = (n : Int) where n > 0.` has no former
-  word, so it is the `Name = {…}` irregularity again (§3) and is
-  indistinguishable until the `where` from an ordinary parenthesised
-  expression.
+  word, so it is the `Name = {…}` irregularity again (§3): nothing after `=`
+  says what is being declared.
 
 ## 11. What does not change
 
