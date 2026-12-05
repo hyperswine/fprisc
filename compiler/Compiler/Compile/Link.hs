@@ -18,9 +18,11 @@ linkAndOptimize ::
   CallbackMode ->
   -- the widest product the target answers in registers; 0: none
   Int ->
+  -- region placement: its plan, and the program with the plan's call regions
+  (Linked.LinkedProgram -> Either String (Linked.LinkedProgram, plan)) ->
   [Either String Linked.NativeArtifact] ->
-  Either String (Linked.LinkedProgram, [FusionNote], [String])
-linkAndOptimize opts codegen irPolicy remarkMode callbackMode productWidth artifactResults = do
+  Either String (Linked.LinkedProgram, plan, [FusionNote], [String])
+linkAndOptimize opts codegen irPolicy remarkMode callbackMode productWidth regions artifactResults = do
   base <- sequence artifactResults >>= Linked.linkArtifacts
   (listed, listNotes) <-
     if oArc opts || oBuiltin opts || not (Options.cgListFuse codegen)
@@ -81,13 +83,18 @@ linkAndOptimize opts codegen irPolicy remarkMode callbackMode productWidth artif
     if oArc opts || oBuiltin opts || Backend.tgtW (oTarget opts) /= 8 || not (Options.cgFieldWorkers codegen)
       then pure (built, [])
       else checkedStage "checked field workers" (Linked.fieldWorkersLinked built)
+  -- Where the regions go is decided here, on the program the stages above
+  -- made. The call regions are written into the checked code; the loops'
+  -- regions are placed from the plan at emission. The stages below see the
+  -- call regions and keep the planned loops' functions as they are.
+  (regioned, plan) <- checkedStage "checked regions" (regions fielded)
   -- A function that answers one product on every path answers its fields in
   -- registers to the pattern bindings that take it apart
   -- (FPR_NO_PAIR_RETURNS=1 keeps the allocation).
   (returned, returnNotes) <-
     if productWidth < 2
-      then pure (fielded, [])
-      else checkedStage "checked product returns" (Linked.productReturnsLinked productWidth fielded)
-  pure (returned, notes, trmcNotes ++ fieldNotes ++ returnNotes)
+      then pure (regioned, [])
+      else checkedStage "checked product returns" (Linked.productReturnsLinked productWidth regioned)
+  pure (returned, plan, notes, trmcNotes ++ fieldNotes ++ returnNotes)
   where
     checkedStage label = either (Left . ((label ++ ": ") ++)) Right

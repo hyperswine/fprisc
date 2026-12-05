@@ -2,7 +2,7 @@
 -- Native semantic passes operate on a complete owned program before erasure.
 -- Layout authority stays attached to the closed product it helped construct.
 module Core.Typed.Pipeline
-  (ClosedProgram,closeProgram,specializeProgramWith,specializeProgramsWithDecisions,inlineProgramsWithDecisions,closedDecisions,closedTouched,planVectorReads,normalizeProgram,caseKnownProgram,resolveKnownProgram,closedArities,fusePrograms,fuseListProgramsWithHelpers,trmcPrograms,fieldWorkersPrograms,productReturnsPrograms,closedInput,closedDefinitions,closedLayouts,verifyClosedProgram) where
+  (ClosedProgram,closeProgram,specializeProgramWith,specializeProgramsWithDecisions,inlineProgramsWithDecisions,closedDecisions,closedTouched,planVectorReads,normalizeProgram,caseKnownProgram,resolveKnownProgram,closedArities,fusePrograms,fuseListProgramsWithHelpers,trmcPrograms,fieldWorkersPrograms,productReturnsPrograms,callRegionsProgram,closedInput,closedDefinitions,closedLayouts,verifyClosedProgram) where
 import qualified Core.Typed.Syntax as D
 import Core.Typed.Program
 import Core.Typed.Syntax
@@ -21,6 +21,7 @@ import qualified Core.Typed.ListFusion as ListFusion
 import qualified Core.Typed.Trmc as Trmc
 import qualified Core.Typed.FieldWorkers as FieldWorkers
 import qualified Core.Typed.ProductReturns as ProductReturns
+import qualified Core.Region.Flow as RegionFlow
 import Core.Typed.Verify (sameType)
 import Core.Typed.Walk (allBinders,mapChildrenM)
 import Compiler.DataLayout
@@ -303,6 +304,32 @@ trmcPrograms inputs=case map snd (M.elems inputs) of
 -- gets a twin that answers the fields in registers, and pattern bindings of
 -- its calls anywhere in the image call the twin. `most`: the widest product
 -- the target returns in registers. The count is the twins.
+-- Call regions, where region placement planned them
+-- (Compiler.Native.Regions.planPrograms): `targets` gives, for a function, the
+-- callees whose saturated calls in it wait under a pending region. The
+-- functions of the planned loops (`members`) are left as they are: their
+-- bodies are copied into the loop's helpers when the plan is settled.
+-- Nothing: no call was wrapped.
+callRegionsProgram :: M.Map String Int -> M.Map String (S.Set String) -> S.Set String -> S.Set String -> ClosedProgram -> Either String (Maybe ClosedProgram)
+callRegionsProgram arities targets members elided p=do
+  stepped<-traverse one (M.withoutKeys (closedDefinitions p) elided)
+  let changed=M.keysSet (M.filter snd stepped)
+  if S.null changed then pure Nothing else do
+    let output=ClosedProgram (closedInput p) (closedLayouts p) (M.map fst stepped `M.union` closedDefinitions p) (closedDecisions p) changed
+    verifyLinkedStep output
+    pure (Just output)
+  where
+    types=programTypes (closedInput p)
+    wrap f
+      | functionName f `S.member` members=(functionBody f,False)
+      | otherwise=RegionFlow.wrapCalls arities (M.findWithDefault S.empty (functionName f) targets) (RegionFlow.scope f) (functionBody f)
+    one f=do
+      let (rootBody,rootChanged)=wrap (closedRoot f)
+          codes=M.map (wrap . codeAsFunction) (closedCode f)
+      if not (rootChanged || any snd (M.elems codes)) then pure (f,False) else do
+        g<-rewriteClosed types (\root owned->Right (root {functionBody=rootBody},M.mapWithKey (\k c->c {codeBody=fst (codes M.! k)}) owned)) f
+        pure (g,True)
+
 productReturnsPrograms :: Ord key => Int -> M.Map key (S.Set String,ClosedProgram) -> Either String (M.Map key (Maybe ClosedProgram),Int)
 productReturnsPrograms most inputs=case map snd (M.elems inputs) of
   []->pure (M.empty,0)

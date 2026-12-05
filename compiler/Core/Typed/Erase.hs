@@ -99,7 +99,7 @@ eraseWith annotation region contracts types layout f = runExceptT $ do
         unless (all (`M.notMember` names) (map hookName [CallPending,CallLeave]))
           (throwError "typed Core erasure: display spelling would capture a region operation")
         tok<-fresh "$call.token"
-        call<-go env names (regionCall body)
+        call<-go env names body
         pure (CLet tok (hook CallPending [CInt 0]) (hook CallLeave [CVar tok,call]))
       VectorBuild builder evidence -> CApp (CVar (builderRuntimeName builder)) <$> go env names evidence
       VectorReadPair {}->throwError "typed Core erasure: pair-free read escaped its binding"

@@ -22,7 +22,7 @@ module ReceiveTurns
   (Rewrite,receiveTurns,rewriteProgram,rewriteNotes,rewriteGenerated,
    Generated,GeneratedKind(..),generatedKind,generatedSource,generatedParameters,
    generatedState,generatedSourceInterface,Group,groupMembers,groupPure,groupLooped,groupBoundaries,
-   groupInvariants,groupLive,rewriteGroups,rewriteCallTargets,rewriteInput,validateSource,publish) where
+   groupInvariants,groupLive,rewriteGroups,rewriteCallTargets,rewriteInput,validateSource,publish,rebase,rewriteMembers) where
 
 import Data.List (intercalate)
 import Data.Graph (SCC (..), stronglyConnComp)
@@ -53,28 +53,56 @@ data Group=Group
     -- loops always; receive loops too, except in a QOS process image (its
     -- plane memory reclaims per turn through the $receiveLoop trampoline)
     groupLooped :: Bool } deriving Show
-data Authority=Authority Prog (S.Set Name) Prog (S.Set Name)
+-- the planner's input, the members of its groups, the image, the shared
+-- names, and the globals an earlier form of the input named (rebase)
+data Authority=Authority Prog (S.Set Name) Prog (S.Set Name) (S.Set Name)
 data Rewrite=Rewrite Prog [String] (M.Map Name Generated) [Group] (M.Map Name (S.Set Name)) Authority
 rewriteProgram (Rewrite p _ _ _ _ _)=p
 rewriteNotes (Rewrite _ ns _ _ _ _)=ns
 rewriteGenerated (Rewrite _ _ gs _ _ _)=gs
 rewriteGroups (Rewrite _ _ _ gs _ _)=gs
 rewriteCallTargets (Rewrite _ _ _ _ ts _)=ts
-rewriteInput (Rewrite _ _ _ _ _ (Authority p _ _ _))=p
+rewriteInput (Rewrite _ _ _ _ _ (Authority p _ _ _ _))=p
 -- Publish a checked producer's new projection, preserving the planner's
 -- source/liveness authority and checking every physical helper declaration.
 publish :: Rewrite -> Prog -> Either String Rewrite
-publish (Rewrite _ notes generated groups targets authority@(Authority before _ _ _)) after=do
+publish (Rewrite _ notes generated groups targets authority@(Authority before _ _ _ _)) after=do
   let facts=M.mapWithKey (\name g->g {generatedParameters=maybe (generatedParameters g) fst (M.lookup name after)}) generated
       result=Rewrite after notes facts groups targets authority
   verifyRewrite before result
   pure result
 
+-- Every function of a planned group: the functions a later checked stage
+-- must leave with their parameters and their calls in result position.
+rewriteMembers :: Rewrite -> S.Set Name
+rewriteMembers r=S.fromList (concatMap groupMembers (rewriteGroups r))
+
+-- Carry a plan over to the program a later checked stage made of its input.
+-- The groups must still hold there (validateSource). The program of the
+-- result is that input with the planned bodies of the groups and their
+-- helpers as they were; the typed region program then publishes its own.
+rebase :: Rewrite -> Prog -> Either String Rewrite
+rebase rewrite@(Rewrite planned notes generated groups targets (Authority before membership context shared earlier)) input=do
+  let members=S.fromList (concatMap groupMembers groups)
+      names=M.keysSet generated<>members
+      -- a planned body may name a function the later stage no longer calls
+      -- by that name (a call that now goes to a private twin)
+      known=earlier<>programGlobals before
+  -- The proofs are about the groups' own functions. A stage that left every
+  -- one of them as it was (and removed nothing: publish checks the names)
+  -- left the proofs standing.
+  unless (M.restrictKeys input members==M.restrictKeys before members) (validateSource rewrite input)
+  -- unverified here: the typed region program publishes the program
+  pure (Rewrite (M.restrictKeys planned names `M.union` input) notes generated groups targets (Authority input membership context shared known))
+
+programGlobals :: Prog -> S.Set Name
+programGlobals p=S.unions [S.fromList (freeVars body) S.\\ S.fromList ps | (ps,body)<-M.elems p]
+
 -- Helper-body passes may simplify a logical source graph, but cannot use the
 -- old region contract after making a dead slot live, weakening invariance,
 -- adding an unmanaged cycle, or invalidating a non-returning result proof.
 validateSource :: Rewrite -> Prog -> Either String ()
-validateSource (Rewrite _ _ _ groups _ (Authority before membership context shared)) current=do
+validateSource (Rewrite _ _ _ groups _ (Authority before membership context shared _)) current=do
   let bad why=Left ("typed region proof: "++why)
       liveNow=Analysis.liveParameters membership current
       refs (ps,b)=S.fromList (freeVars b) S.\\ S.fromList ps
@@ -108,7 +136,7 @@ validateSource (Rewrite _ _ _ groups _ (Authority before membership context shar
 receiveTurns :: Bool -> Bool -> Bool -> Bool -> Maybe String -> M.Map Name (CostEq,CostEq) -> M.Map Name Interface
              -> Region.ValueModel -> Sites.CallSites -> S.Set Name -> Prog -> S.Set Name -> Prog -> Either String Rewrite
 receiveTurns rawFloats loopRegions callRegionsOn receiveLoops persistentLoop contextEqs interfaces model sites shared context joins prog = do
-  let result=Rewrite final (notes++callNotes) generated selectedGroups callTargets (Authority prog (M.keysSet membership) context shared)
+  let result=Rewrite final (notes++callNotes) generated selectedGroups callTargets (Authority prog (M.keysSet membership) context shared S.empty)
   verifyRewrite prog result
   pure result
   where
@@ -681,7 +709,7 @@ spine = go [] where go as (CApp f a) = go (a:as) f; go as h = (h,as)
 -- Scope/physical checks here do not claim that erased helper bodies are typed
 -- Core; their checked source interfaces and runtime protocol roles stay distinct.
 verifyRewrite :: Prog -> Rewrite -> Either String ()
-verifyRewrite before (Rewrite after _ generated _ _ _)=do
+verifyRewrite before (Rewrite after _ generated _ _ (Authority _ _ _ _ earlier))=do
   let bad why=Left ("region rewrite: "++why)
       newNames=M.keysSet generated
   unless (S.null (newNames `S.intersection` M.keysSet before)) (bad "generated helper collides with an input definition")
@@ -692,14 +720,9 @@ verifyRewrite before (Rewrite after _ generated _ _ _)=do
   mapM_ (\(n,(ps,_))->unless (length ps==S.size (S.fromList ps)
     && (n `M.notMember` generated || length ps<=64))
     (bad ("invalid physical parameters: "++n))) (M.toList after)
-  let globals p=S.unions [S.fromList (freeVars body) S.\\ S.fromList ps | (ps,body)<-M.elems p]
+  let globals=programGlobals
       hooks=S.fromList ["$callPend","$callLeave","$loopLeave","$regionSeq","$regionOpen","$regionMark","$regionRoom","$receiveReady","$regionCycle","$receiveLoop"]
-      -- a product-return twin called under a call region is the function
-      -- it was made from (Core.Typed.Syntax.regionCall): same definition
-      plain n=case splitAt 11 n of
-        ("$worker.ret",d:'.':rest) | d `elem` "2345678"->[rest]
-        _->[]
-      unknown=globals after S.\\ (globals before<>S.fromList (concatMap plain (S.toList (globals before)))<>M.keysSet after<>hooks)
+      unknown=globals after S.\\ (globals before<>earlier<>M.keysSet after<>hooks)
   unless (S.null unknown) (bad ("unbound generated references: "++unwords (S.toList unknown)))
 
 -- State bundling keeps the step at two arguments, including its dummy Unit,

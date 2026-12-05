@@ -3,7 +3,7 @@
 -- one artifact emits each symbol. Private code keeps its source owner/contract.
 module Compiler.Native.Linked
   (ArtifactId(..),NativeArtifact,artifact,artifactId,artifactCore,artifactExports,artifactElided,
-   LinkedProgram,linkArtifacts,specializeLinked,specializeLinkedWithDecisions,inlineLinked,inlineLinkedWithDecisions,planVectorReadsLinked,normalizeLinked,caseKnownLinked,resolveKnownLinked,fuseLinked,fuseListLinkedWithHelpers,trmcLinked,fieldWorkersLinked,productReturnsLinked,linkedArtifacts,linkedSymbols,SymbolKey(..),SymbolOwner(..),Definition(..)) where
+   LinkedProgram,linkArtifacts,specializeLinked,specializeLinkedWithDecisions,inlineLinked,inlineLinkedWithDecisions,planVectorReadsLinked,normalizeLinked,caseKnownLinked,resolveKnownLinked,fuseLinked,fuseListLinkedWithHelpers,trmcLinked,fieldWorkersLinked,productReturnsLinked,callRegionsLinked,linkedArtifacts,linkedSymbols,SymbolKey(..),SymbolOwner(..),Definition(..)) where
 import Compiler.Native.Core
 import Compiler.DataLayout
 import Core.Typed.Program
@@ -243,6 +243,19 @@ productReturnsLinked most p=do
       Just core->artifact key (artifactExports a) (artifactElided a) core) (linkedArtifacts p)
     output<-linkArtifacts (M.elems artifacts)
     pure (output,["# typed product returns: "++show made])
+
+-- The call regions of a region plan, written into the checked code of each
+-- artifact: per artifact, the arities the plan read, caller -> callees under
+-- a region, and the functions of the planned loops (left as they are).
+callRegionsLinked :: (ArtifactId -> (M.Map String Int,M.Map String (S.Set String),S.Set String)) -> LinkedProgram -> Either String LinkedProgram
+callRegionsLinked planned p=do
+  changed<-M.traverseWithKey (\key a->let (arities,targets,members)=planned key
+    in callRegionsNative arities targets members (artifactElided a) (artifactCore a)) (linkedArtifacts p)
+  if all (maybe True (const False)) (M.elems changed) then pure p else do
+    artifacts<-M.traverseWithKey (\key a->case changed M.! key of
+      Nothing->pure a
+      Just core->artifact key (artifactExports a) (artifactElided a) core) (linkedArtifacts p)
+    linkArtifacts (M.elems artifacts)
 
 fuseLinked :: LinkedProgram -> Either String (LinkedProgram,[FusionNote])
 fuseLinked p=do

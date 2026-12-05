@@ -17,10 +17,12 @@
 -- In typed Core the twin has the function's own type: the verifier checks
 -- it as any closed code. Twins are made only where a call site reaches them.
 --
--- Region placement runs later. A twin call it puts under a call region
--- becomes a call of the function itself (Core.Typed.Syntax.regionCall): the
--- region's exit hands one value out. A twin whose own result comes through a
--- region exit reads its fields from that value (Codegen.Lower.unpackProduct).
+-- Region placement has run (Compiler.Compile.Link, "checked regions"): the
+-- call regions are in the code. A region's exit hands one value out, so a
+-- call under a region stays a call of the function itself: a pattern binding
+-- of it is not a site, and a twin whose result comes through a region exit
+-- reads its fields from that value (Codegen.Lower.unpackProduct). The call
+-- still says which product the value is.
 module Core.Typed.ProductReturns
   (Answer(..),Leaf(..),answersClosed,admitted,sitesClosed,twinKey,twinsClosed,redirectReturnsClosed) where
 import Core.Typed.Syntax
@@ -77,8 +79,11 @@ answersClosed (TypeContext _ constructors) input=
     leaf e
       | failing e=Just Trap
       | Just pr<-made constructors e=Just (Make pr)
-      | Just (callee,_)<-calleeOf (unNote e)=Just (Call callee)
+      | Just (callee,_)<-calleeOf (regional (unNote e))=Just (Call callee)
       | otherwise=Nothing
+    regional x=case exprNode x of
+      CallRegion y->unNote y
+      _->x
     -- the list-builder protocol names its own results
     ordinary e=case exprNode e of
       ListBuilder {}->False
@@ -89,11 +94,12 @@ answersClosed (TypeContext _ constructors) input=
 -- every path, written in place or answered by another such entry.
 --
 -- A function that reaches itself through its calls in result position is a
--- loop, and is left out, with what forwards to it. Region placement runs
--- after this pass and may give the loop a region; its exit hands one value
--- out, so the product is built all the same and a twin would be the loop a
--- second time. The pass that runs after placement (Core.Opt.PairReturns)
--- gives a twin to the loops that got no region.
+-- loop, and is left out, with what forwards to it. Region placement may have
+-- planned a region for the loop: its functions are then copied into the
+-- region's helpers at emission, and the region's exit hands one value out,
+-- so the product is built all the same. The pass that runs after the loops'
+-- regions are in place (Core.Opt.PairReturns) gives a twin to the loops
+-- that got none.
 admitted :: Int -> Int -> M.Map Callee Answer -> M.Map Callee Product
 admitted least most answers=prune (M.filterWithKey (\f _->not (looping f)) (M.mapMaybe one (grow start)))
   where

@@ -400,6 +400,32 @@ main=do
       regionCount e=(case T.exprNode e of T.CallRegion _->1;_->0)+getSum (getConst (mapChildrenM (Const . Sum . regionCount) e))
   check "call regions retain checked operands and notes do not duplicate a saturated call"
     (regionCount calls==1 && any (isInfixOf "client: 1 call(s)") (R.resultNotes callResult))
+  -- the link pipeline's order: the plan first, its call regions written into
+  -- the checked code, the plan settled on the program that came of it
+  let options=R.Options True True True Nothing False
+      planOf input=right (R.planPrograms options M.empty (M.singleton () input)) M.! ()
+      callInput=right (R.prepare callNative)
+      callPlan=planOf callInput
+      callStaged=maybe (error "no call region written") id
+        (right (Native.callRegionsNative (R.planArities callPlan) (R.planCallTargets callPlan) (R.planMembers callPlan) S.empty callNative))
+      stagedClient=T.functionBody (Native.checkedFunction (Native.nativeDefinitions callStaged M.! "client"))
+      callSettled=right (R.settle callPlan (right (R.prepare callStaged)))
+      settledClient=Typed.programFunctions (maybe (error "missing settled product") id (R.resultTyped callSettled)) M.! "client"
+  check "a plan's call regions go into the checked code, and the plan settles on that code as it is"
+    (regionCount stagedClient==1
+      && (case IR.functionBody settledClient of IR.Original->True;_->False)
+      && M.keysSet (R.resultProgram callSettled)==M.keysSet (R.resultProgram callResult)
+      && any (isInfixOf "$callPend") [show (R.resultProgram callSettled M.! "client")])
+  let loopNative=native "loop-plan" "go n acc = if n == 0 then acc else go (n - 1) (acc + strlen (str n)). run n = go n 0." (S.fromList ["go","run"])
+      loopInput=right (R.prepare loopNative)
+      loopPlan=planOf loopInput
+      loopSettled=right (R.settle loopPlan loopInput)
+      loopPlaced=place loopInput
+  check "a planned loop is left out of the call region stage and settles into the same helpers"
+    (R.planMembers loopPlan==S.singleton "go"
+      && M.member "$loop.in.go" (R.resultProgram loopSettled)
+      && M.keysSet (R.resultProgram loopSettled)==M.keysSet (R.resultProgram loopPlaced)
+      && M.keysSet (R.resultGenerated loopSettled)==M.keysSet (R.resultGenerated loopPlaced))
   let listNative=native "list-builder" (unlines
         ["revOnto : List Int -> List Int -> List Int ."
         ,"revOnto xs acc = case xs of Nil -> acc | h :: t -> revOnto t (h :: acc)."

@@ -64,7 +64,7 @@ main=do
       known=admitted 2 8 as
       two=Product TupleShape 2
   check "a function that writes a tuple at its result is admitted" (M.lookup (DefinitionCallee "split") known==Just two)
-  check "a loop is left to the pass that runs after region placement" (M.notMember (DefinitionCallee "walk") known
+  check "a loop is left to the pass that runs once the loops' regions are in place" (M.notMember (DefinitionCallee "walk") known
     && M.notMember (DefinitionCallee "around") known)
   check "a result that is a call of an admitted function is that function's product" (M.lookup (DefinitionCallee "through") known==Just two)
   check "a result from a function that is not admitted keeps the function as it is" (M.notMember (DefinitionCallee "mixed") known)
@@ -110,12 +110,18 @@ main=do
           Sequence _ rest | LetPattern _ rhs _<-exprNode rest,CodeCall (CodeId "$worker.ret2.split") [] _<-exprNode rhs->True
           _->False))
 
-  -- under a call region the product cannot stay in registers
-  let twinCall=e pair (CodeCall (CodeId "$worker.ret2.split") [] [ref x,ref x])
-  check "a twin called under a region is the function itself" (case exprNode (regionCall twinCall) of
-    CodeCall (CodeId "split") [] [_,_]->True
-    _->False)
-  check "any other call under a region is left alone" (case exprNode (regionCall (e pair (CodeCall (CodeId "$worker.fields.split") [] [ref x,ref x]))) of
-    CodeCall (CodeId "$worker.fields.split") [] _->True
-    _->False)
+  -- a region's exit hands one value out
+  let u=b 19 int;q3=b 20 int;r3=b 21 int;v=b 22 int
+      region inner=e (exprType inner) (CallRegion inner)
+      heldFn=close (Function "held" [u] (takes [q3,r3] (region (invoke pair "split" [ref u,ref u])) (ref q3)))
+      overFn=close (Function "over" [v] (region (invoke pair "split" [ref v,ref v])))
+      as2=answers (overFn:functions)
+      known2=admitted 2 8 as2
+  check "a pattern binding of a call under a region is not a site" (S.null (sitesClosed known as heldFn))
+  check "a result through a region exit is the callee's product" (M.lookup (DefinitionCallee "over") known2==Just two)
+  let (overTwinned,overMade)=twin known2 as2 [DefinitionCallee "over"] overFn
+      image2=right (codeLibrary [splitAfter,overTwinned])
+      (overAfter,_)=right (redirectReturnsClosed types known2 as2 image2 overTwinned)
+  check "a twin's result under a region stays a call of the function itself" (overMade==1
+    && maybe False (\c->not (names "$worker.ret2.split" (codeBody c)) && names "CallRegion" (codeBody c)) (code "$worker.ret2.over" overAfter))
   putStrLn "typed product return admission, twin, site and region checks PASS"

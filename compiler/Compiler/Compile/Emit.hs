@@ -418,34 +418,40 @@ emitNative ei = do
         if Options.cgPairReturns codegen && Options.cgTypedReturns codegen && not (oArc opts) && not (oRaw opts) && Backend.tgtW (oTarget opts) == 8 && polProfile irPolicy == HostedBase
           then productBackendWidth (nativeMode >>= nmBackend)
           else 0
-      linkedResult = linkAndOptimize opts codegen irPolicy remarkMode callbackMode typedProductWidth artifactResults
-      (linked, fusionNotes, trmcNotes) = either error id linkedResult
+      -- Region placement, in the link pipeline: the plan is made on the
+      -- program as it stands after the field workers, its call regions go
+      -- into the checked code, and the plan is settled on the linked
+      -- program below (regionArtifacts).
+      regionOptions =
+        Regions.Options
+          (Options.cgLoopRegions codegen)
+          (Options.cgCallRegions codegen)
+          True
+          (if oQosApp opts || oBuiltin opts then Nothing else Options.cgPersistentLoop codegen)
+          (Backend.tgtW (oTarget opts) == 8)
+      planRegions program
+        | oBuiltin opts || oArc opts || not (Options.cgReceiveTurns codegen) = pure (program, Nothing)
+        | otherwise = do
+            inputs <- traverse (Regions.prepare . Linked.artifactCore) (Linked.linkedArtifacts program)
+            plans <- Regions.planPrograms regionOptions (fst (measureCheck tops)) inputs
+            regioned <-
+              Linked.callRegionsLinked
+                (\key -> let plan = plans M.! key in (Regions.planArities plan, Regions.planCallTargets plan, Regions.planMembers plan))
+                program
+            pure (regioned, Just plans)
+      linkedResult = linkAndOptimize opts codegen irPolicy remarkMode callbackMode typedProductWidth planRegions artifactResults
+      (linked, regionPlans, fusionNotes, trmcNotes) = either error id linkedResult
       declarationsResult = do
-        (verified, _, _) <- linkedResult
+        (verified, _, _, _) <- linkedResult
         base <- NativeImports.codeDeclarations verified
         NativeImports.withRegions typedRegionPrograms base
       declarations = either error id declarationsResult
       artifactOf key = Linked.linkedArtifacts linked M.! key
       artifactRaw = prepareRegions . Linked.artifactCore
       regionInputs = M.map artifactRaw (Linked.linkedArtifacts linked)
-      regionArtifacts =
-        if oBuiltin opts || oArc opts || not (Options.cgReceiveTurns codegen)
-          then M.map Regions.bypass regionInputs
-          else
-            either
-              error
-              id
-              ( Regions.placePrograms
-                  ( Regions.Options
-                      (Options.cgLoopRegions codegen)
-                      (Options.cgCallRegions codegen)
-                      True
-                      (if oQosApp opts || oBuiltin opts then Nothing else Options.cgPersistentLoop codegen)
-                      (Backend.tgtW (oTarget opts) == 8)
-                  )
-                  (fst (measureCheck tops))
-                  regionInputs
-              )
+      regionArtifacts = case regionPlans of
+        Nothing -> M.map Regions.bypass regionInputs
+        Just plans -> either error id (M.traverseWithKey (\key input -> Regions.settle (plans M.! key) input) regionInputs)
       typedRegionPrograms = M.mapMaybe Regions.resultTyped regionArtifacts
       artifactRegions key = regionArtifacts M.! key
       ready templates key exps prog =

@@ -2,7 +2,7 @@
 -- Checked region control is a distinct program product. Source expressions
 -- retain their annotations; protocol sorts never enter the source type system.
 module Compiler.Native.Regions.Typed
-  (Program,build,programFunctions,programHelpers,verifyProgram,rewriteHelpers,emitProgram) where
+  (Program,build,rebuild,programFunctions,programHelpers,verifyProgram,rewriteHelpers,emitProgram) where
 import qualified Compiler.Native.Core as Native
 import qualified Core.Typed.Syntax as T
 import Core.Region.Flow
@@ -37,7 +37,18 @@ rewriteHelpers pass (Program native rewrite fs helpers blocked)=do
   pure result
 
 build :: Native.NativeCore -> M.Map Name Int -> Turns.Rewrite -> Either String Program
-build native arities rewrite=do
+build=buildWith True
+
+-- The region program of a plan carried over to a later program
+-- (Turns.rebase). The call regions of the functions outside the planned
+-- groups are in that program's own code already
+-- (Core.Typed.Pipeline.callRegionsProgram); a group's members take theirs
+-- here, as their bodies are copied into the helpers without them.
+rebuild :: Native.NativeCore -> M.Map Name Int -> Turns.Rewrite -> Either String Program
+rebuild=buildWith False
+
+buildWith :: Bool -> Native.NativeCore -> M.Map Name Int -> Turns.Rewrite -> Either String Program
+buildWith everywhere native arities rewrite=do
   unless (eraseLayoutCasts (Native.nativeProgram native)==Turns.rewriteInput rewrite)
     (Left "typed regions: plan belongs to another input projection")
   (functions,_)<-runStateT make 0
@@ -84,7 +95,10 @@ build native arities rewrite=do
       name<-label n (if Turns.groupLooped g then Turns.LoopInner else if boundary then Turns.ReceiveThunk else Turns.ReceiveJoin)
       pure (R.Route n name boundary (live g n) (T.functionParameters (Native.checkedFunction (available M.! n)))))
       (M.fromList [(n,n) | n<-Turns.groupMembers g])
-    calls name=M.findWithDefault S.empty name (Turns.rewriteCallTargets rewrite)
+    members=Turns.rewriteMembers rewrite
+    calls name
+      | everywhere || name `S.member` members=M.findWithDefault S.empty name (Turns.rewriteCallTargets rewrite)
+      | otherwise=S.empty
     wrap name f=let (body,changed)=wrapCalls arities (calls name) (scope f) (T.functionBody f)
                 in (f {T.functionBody=body},changed)
     make=do

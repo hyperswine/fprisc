@@ -617,7 +617,7 @@ planExpr layout = go
       -- around the call (Core.Typed.Erase); the two operations are lowered
       -- as foreign calls (regionHooks)
       CallRegion x -> do
-        (x', n1) <- go (n + 1) (regionCall x)
+        (x', n1) <- go (n + 1) x
         let k = KScrut n
         pure (PLet k (PApp (hookName CallPending) [PInt 0]) (PApp (hookName CallLeave) [PRef k, x']), n1)
       Match CaseMatch [arg] alts -> do
