@@ -40,6 +40,12 @@ Taken by the owner, 5 December 2026:
 6. **`Refine` grows; there is no separate `where` form.** Planned work is §11:
    results and Shape fields, generated `Pos.check` / `Pos.must`, then length
    and cross-field predicates; later, type arguments and Refine of Refine.
+7. **`Shape` is a declaration former only** (option 1 of the old §13.5).
+   Named shapes are the documented base for a cross-field refinement
+   (`Bounds = Shape { lo : Int, hi : Int }.` then
+   `Range = Refine (r : Bounds | r.lo <= r.hi).`). Bare `{ f : T, … }` stays
+   the inline record type. Inline `Shape { … }` is not accepted in type
+   position (§11.3, §13.5).
 
 §8–§10 (how a refinement is checked, and the `|` spelling) are a
 recommendation. §11 is decided in outline, not built. Remaining open points
@@ -103,7 +109,7 @@ commit once `Name = Shape` is read, as `layoutDecl` does after `Name = Layout`,
 so an error inside the braces says what was expected. It also separates three
 things that share braces today: a shape declaration, a record value
 `{x = 1}`, and an inline record type in a signature `{x : Int}`. Those last
-two do not change.
+two do not change. `Shape` is not written in type position (§1.7).
 
 Shapes take no parameters and no `Sig`-style untyped fields. Every field has a
 type, as now. The parser produces the same `TShape`, so no hash moves.
@@ -253,13 +259,18 @@ file uses. In `compiler/Frontend/Parser.hs`:
   (`Compiler/Compile/Support.hs:196`, `Frontend/ProjectProfile.hs:99`). The
   warnings must not enter the parsed tops, or the module hash would depend on
   the spelling. This is the one real cost of S1; S0 and S2 need nothing like it.
+- **`tyApp` is unchanged**, except for a refusal: `Shape { … }` in type
+  position is a parse error that points at a named `Shape` declaration
+  (§1.7). `Shape` as a type name stays legal (`tests/eq.fpr:14`). Do not
+  add a production that reads `Shape { … }` as a record type.
 - **Nothing is gated.** These are core forms, not an opt-in feature like
   `effects`. They do not touch the profile line.
 
 Cost: three small productions, one lifted helper and the warning channel.
 Tests: the old and new forms parse to equal `STop` lists (as group 45 of
-`tests/EffectsCheck.hs` does for effects), the `1` in either position, and the
-refusals (both positions, multiplicity 2).
+`tests/EffectsCheck.hs` does for effects), the `1` in either position, the
+refusals (both positions, multiplicity 2), and that `Shape { … }` in type
+position is refused.
 
 ## 8. What a refinement is today
 
@@ -663,19 +674,21 @@ compile error. After the former change the declaration is
 `NonEmpty = Refine (s : String | len s > 0).`; the meaning does not change.
 A `List` analogue is the same atom (`len xs > 0`).
 
-**Cross-field predicates.** A refinement of a whole record, for example:
+**Cross-field predicates.** A refinement of a whole named shape, for example:
 
 ```
-Range = Refine (r : Shape { lo : Int, hi : Int } | r.lo <= r.hi).
+Bounds = Shape { lo : Int, hi : Int }.
+Range  = Refine (r : Bounds | r.lo <= r.hi).
 ```
 
-or, equivalently, a named shape as the base: `Box = Shape { lo : Int, hi : Int }.`
-then `Range = Refine (r : Box | r.lo <= r.hi).`
-
-The second form, and the inline record type `{ lo : Int, hi : Int }` in the
-base (already in `tyApp` as `recordTy`, `Parser.hs:1333-1345`), already
-parse as today's `Type (r : { lo : Int, hi : Int } | r.lo <= r.hi)`. Run on
-the built compiler, both are refused:
+`Shape` is a declaration former only (§1.7): `Refine (r : Shape { lo : Int, hi : Int } | …)`
+is not accepted. Bare `{ f : T, … }` stays the inline record type (already
+in `tyApp` as `recordTy`, `Parser.hs:1333-1345`). A refinement of one also
+already parses, as today's `Type (r : { lo : Int, hi : Int } | r.lo <= r.hi)`,
+and remains possible; it is just not the documented form. Run on the built
+compiler, both the named-shape base (`Box = { lo : Int, hi : Int }.` then
+`Range = Type (r : Box | r.lo <= r.hi).`) and the bare inline record type
+are refused by the fragment, not the binder:
 
 ```
 precondition on span (r): outside the decidable fragment: <pred> <= <pred>
@@ -684,9 +697,9 @@ precondition on span (r): outside the decidable fragment: <pred> <= <pred>
 `okA` (`Precond.hs:414-424`) and `fragA` (`Precond.hs:1313-1320`) accept
 variables, literals, `len`, and `+ - *`. They do not accept a field
 projection (`SProj`, `Syntax.hs:34`). `renderP` (`Precond.hs:488-499`)
-therefore prints the projection as `<pred>`. Writing `Shape { … }` as a type (not only as a
-declaration) is a small grammar addition; the blocker is the fragment, not
-the binder form `(v : T | p)`, which already names the whole record as `v`.
+therefore prints the projection as `<pred>`. The blocker is the fragment,
+not the binder form `(v : T | p)`, which already names the whole record as
+`v`.
 
 For the fragment to decide `r.lo <= r.hi` it needs: `r.f` as an atom when
 `r` is a record variable and `f` a field; facts `r.f == e` (or bounds on
@@ -727,8 +740,9 @@ conjunction.
 
 ## 12. What does not change
 
-- Expressions, signatures, `Sig`, `Struct`, `Layout`, `Effect`, `Coeffect`,
-  `use`, aliases and file markers.
+- Expressions, signatures (including the inline record type `{ f : T }`),
+  `Sig`, `Struct`, `Layout`, `Effect`, `Coeffect`, `use`, aliases and file
+  markers. `Shape` is not added as a type constructor (§1.7).
 - The predicate fragment and the prover (§8). Growing them is separate work
   (§9.3).
 - Signature clause forms (`name : unsafe T`, `| pure`, …) are a different
@@ -767,8 +781,11 @@ and can land at any time.
    at 0.19, or go from S0 straight to S2 because the counts are small (205, 9
    and 20 declarations)? The effects amendment asked the same question
    (its §7.3).
-5. **Inline `Shape` in a type.** `Range = Refine (r : Shape { lo : Int, hi : Int } | …)`
-   needs `Shape { … }` as a type. The same declaration already parses with the
-   existing inline record type (`r : { lo : Int, hi : Int }`, §11.3). Allow the
-   `Shape` word there for symmetry with the former, or keep the braces-only
-   type and use a named shape as the base?
+5. **Inline `Shape` in a type.** Decided (§1.7, option 1): named shapes only.
+   `Shape` is a declaration former; bare `{ f : T, … }` stays the inline type;
+   inline `Shape { … }` is not accepted in type position. That avoids two
+   spellings of the same type, keeps a structural record type from looking
+   nominal, keeps signatures quieter, and needs no extra normalisation for
+   module hashes, `--lib` interfaces or the LSP. A refinement of a bare
+   inline record type already parses and remains possible; the documented
+   form is a named shape (§11.3).
