@@ -560,6 +560,17 @@ planExpr layout = go
         (b, n1) <- go n base
         (v, n2) <- go n1 value
         pure (PApp "$trmc.setTail" [b, v], n2)
+      -- a product built over a local's cell, as erasure marks it
+      ReuseCell root x -> do
+        (x', n1) <- go n x
+        let over c = case c of
+              PLet k a b -> PLet k a <$> over b
+              PIf t a b -> PIf t <$> over a <*> over b
+              PErr _ -> pure c
+              PMk _ _ (_ : _) -> pure (PApp "$reuse.fresh" [PRef (KBinder root), c])
+              _ -> Left "typed lowering: reuse of a value that is not written in place"
+        built <- over x'
+        pure (built, n1)
       Let p a b -> do
         (a', n1) <- go n a
         (b', n2) <- go n1 b
@@ -877,6 +888,7 @@ formName = \case
   CallRegion _ -> "call region"
   ListBuilder {} -> "list builder"
   SetField {} -> "field store"
+  ReuseCell {} -> "cell reuse"
   _ -> "node"
 
 -- A primitive application other than the integer operators (slice 3c) is

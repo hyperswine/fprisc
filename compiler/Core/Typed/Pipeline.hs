@@ -2,7 +2,7 @@
 -- Native semantic passes operate on a complete owned program before erasure.
 -- Layout authority stays attached to the closed product it helped construct.
 module Core.Typed.Pipeline
-  (ClosedProgram,closeProgram,specializeProgramWith,specializeProgramsWithDecisions,inlineProgramsWithDecisions,closedDecisions,closedTouched,planVectorReads,normalizeProgram,caseKnownProgram,resolveKnownProgram,closedArities,fusePrograms,fuseListProgramsWithHelpers,trmcPrograms,fieldWorkersPrograms,productReturnsPrograms,callRegionsProgram,closedInput,closedDefinitions,closedLayouts,verifyClosedProgram) where
+  (ClosedProgram,closeProgram,specializeProgramWith,specializeProgramsWithDecisions,inlineProgramsWithDecisions,closedDecisions,closedTouched,planVectorReads,normalizeProgram,caseKnownProgram,resolveKnownProgram,closedArities,fusePrograms,fuseListProgramsWithHelpers,trmcPrograms,fieldWorkersPrograms,productReturnsPrograms,reuseProgram,callRegionsProgram,closedInput,closedDefinitions,closedLayouts,verifyClosedProgram) where
 import qualified Core.Typed.Syntax as D
 import Core.Typed.Program
 import Core.Typed.Syntax
@@ -21,6 +21,7 @@ import qualified Core.Typed.ListFusion as ListFusion
 import qualified Core.Typed.Trmc as Trmc
 import qualified Core.Typed.FieldWorkers as FieldWorkers
 import qualified Core.Typed.ProductReturns as ProductReturns
+import qualified Core.Typed.Reuse as Reuse
 import qualified Core.Region.Flow as RegionFlow
 import Core.Typed.Verify (sameType)
 import Core.Typed.Walk (allBinders,mapChildrenM)
@@ -329,6 +330,18 @@ callRegionsProgram arities targets members elided p=do
       if not (rootChanged || any snd (M.elems codes)) then pure (f,False) else do
         g<-rewriteClosed types (\root owned->Right (root {functionBody=rootBody},M.mapWithKey (\k c->c {codeBody=fst (codes M.! k)}) owned)) f
         pure (g,True)
+
+-- Constructor reuse (Core.Typed.Reuse) in the definitions this product
+-- owns. `resetting`: the functions that may reset the pool, over the whole
+-- image. Nothing: no product is built over a cell.
+reuseProgram :: (Int -> Bool) -> S.Set String -> S.Set String -> ClosedProgram -> Either String (Maybe ClosedProgram,Int)
+reuseProgram scalarized resetting elided p=do
+  stepped<-traverse (Reuse.reuseClosed (programNamespace (closedInput p)) (programTypes (closedInput p)) scalarized resetting) (M.withoutKeys (closedDefinitions p) elided)
+  let changed=M.keysSet (M.filter ((>0) . snd) stepped)
+  if S.null changed then pure (Nothing,0) else do
+    let output=ClosedProgram (closedInput p) (closedLayouts p) (M.map fst stepped `M.union` closedDefinitions p) (closedDecisions p) changed
+    verifyLinkedStep output
+    pure (Just output,sum (map snd (M.elems stepped)))
 
 productReturnsPrograms :: Ord key => Int -> M.Map key (S.Set String,ClosedProgram) -> Either String (M.Map key (Maybe ClosedProgram),Int)
 productReturnsPrograms most inputs=case map snd (M.elems inputs) of

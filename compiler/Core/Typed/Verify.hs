@@ -28,6 +28,7 @@ verifyFunctionWith contracts (TypeContext linearTypes constructors) f = do
     bad reason = Left ("typed Core " ++ functionName f ++ ": " ++ reason)
     require reason ok = unless ok (bad reason)
     regionModel=Region.valueModel (TypeContext linearTypes constructors)
+    plain x=case exprNode x of Note y->plain y;_->x
     introduce env used bs = foldM step (env,used) bs
       where
         step (scope,seen) b = do
@@ -63,6 +64,17 @@ verifyFunctionWith contracts (TypeContext linearTypes constructors) f = do
           _->False)
         require "builder store result" (sameType (exprType e) (TC "Unit"))
         check env used base >>= \u->check env u value
+      ReuseCell root body -> do
+        require "reuse over an out-of-scope local" (M.member root env)
+        require "reuse of a value that is not a product written in place" (case exprNode (plain body) of
+          Construct _ (_:_)->True
+          TupleValue (_:_)->True
+          RecordValue (_:_)->True
+          RecordUpdate base _ | Var (Local uid)<-exprNode (plain base)->uid==root
+          PlannedUpdate base _ | Var (Local uid)<-exprNode (plain base)->uid==root
+          _->False)
+        require "reuse changes the type" (sameType (exprType body) (exprType e))
+        check env used body
       Apply fn arg -> do
         u <- check env used fn >>= \u -> check env u arg
         case exprType fn of

@@ -36,6 +36,7 @@ mapChildrenM f e = (\node -> e {exprNode=node}) <$> case exprNode e of
   CallRegion x->CallRegion <$> f x
   ListBuilder root cursor x->ListBuilder root cursor <$> f x
   SetField base index value->SetField <$> f base <*> pure index <*> f value
+  ReuseCell root x->ReuseCell root <$> f x
   n->pure n
   where
     alt (Alternative ps gs b)=Alternative ps <$> traverse guard gs <*> f b
@@ -60,6 +61,7 @@ localUses = nub . go S.empty
       ClosureValue _ captures->filter (`S.notMember` scope) captures
       JoinCall _ captures xs->filter (`S.notMember` scope) captures++concatMap (go scope) xs
       CodeCall _ captures xs->filter (`S.notMember` scope) captures++concatMap (go scope) xs
+      ReuseCell root x->[root | root `S.notMember` scope]++go scope x
       Lambda ps b->go (bind ps scope) b
       Let p a b->go scope a++go (bind [p] scope) b
       LetRec p a b->let scoped=bind [p] scope in go scoped a++go scoped b
@@ -82,6 +84,7 @@ pinnedLocals e=(case exprNode e of
   JoinCall _ ids _->S.fromList ids
   MatchTail _ xs _ _->S.fromList [uid | x<-xs,Var (Local uid)<-[exprNode x]]
   VectorReadPair _ _ x->S.fromList [uid | Var (Local uid)<-[exprNode x]]
+  ReuseCell root _->S.singleton root
   _->S.empty)<>getConst (mapChildrenM (Const . pinnedLocals) e)
 
 allBinders :: Expr -> [Binder]
@@ -105,6 +108,7 @@ renameUses names e=runIdentity $ do
     ClosureValue label captures->ClosureValue label (map name captures)
     JoinCall label captures xs->JoinCall label (map name captures) xs
     ListBuilder root cursor x->ListBuilder (name root) (name cursor) x
+    ReuseCell root x->ReuseCell (name root) x
     CodeCall label captures xs->CodeCall label (map name captures) xs
     n->n}
   where name uid=M.findWithDefault uid uid names

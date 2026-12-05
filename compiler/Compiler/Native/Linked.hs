@@ -3,7 +3,7 @@
 -- one artifact emits each symbol. Private code keeps its source owner/contract.
 module Compiler.Native.Linked
   (ArtifactId(..),NativeArtifact,artifact,artifactId,artifactCore,artifactExports,artifactElided,
-   LinkedProgram,linkArtifacts,specializeLinked,specializeLinkedWithDecisions,inlineLinked,inlineLinkedWithDecisions,planVectorReadsLinked,normalizeLinked,caseKnownLinked,resolveKnownLinked,fuseLinked,fuseListLinkedWithHelpers,trmcLinked,fieldWorkersLinked,productReturnsLinked,callRegionsLinked,linkedArtifacts,linkedSymbols,SymbolKey(..),SymbolOwner(..),Definition(..)) where
+   LinkedProgram,linkArtifacts,specializeLinked,specializeLinkedWithDecisions,inlineLinked,inlineLinkedWithDecisions,planVectorReadsLinked,normalizeLinked,caseKnownLinked,resolveKnownLinked,fuseLinked,fuseListLinkedWithHelpers,trmcLinked,fieldWorkersLinked,productReturnsLinked,reuseLinked,callRegionsLinked,linkedArtifacts,linkedSymbols,SymbolKey(..),SymbolOwner(..),Definition(..)) where
 import Compiler.Native.Core
 import Compiler.DataLayout
 import Core.Typed.Program
@@ -15,6 +15,7 @@ import Core.Typed.Fusion (FusionNote)
 import Core.Typed.Syntax
 import Core.Typed.Verify (instanceOf)
 import Core.Typed.Walk (allBinders,mapChildrenM)
+import Reuse.Analysis (poolResettersWith)
 import Core.Identity
 import Type.Syntax
 import Control.Monad (unless,forM_)
@@ -243,6 +244,25 @@ productReturnsLinked most p=do
       Just core->artifact key (artifactExports a) (artifactElided a) core) (linkedArtifacts p)
     output<-linkArtifacts (M.elems artifacts)
     pure (output,["# typed product returns: "++show made])
+
+-- Constructor reuse in the checked code of every artifact. `planned`: the
+-- functions of the planned loops, which reset the pool once the plan is
+-- settled. The functions that reach a reset are read from the erased
+-- projection of the whole image (Reuse.Analysis.poolResetters); a name two
+-- artifacts define counts as one that resets.
+reuseLinked :: (Int -> Bool) -> S.Set String -> LinkedProgram -> Either String (LinkedProgram,[String])
+reuseLinked scalarized planned p=do
+  let programs=map (nativeProgram . artifactCore) (M.elems (linkedArtifacts p))
+      shared=M.keysSet (M.filter null (M.unionsWith (\a b->if a==b then a else Nothing) (map (M.map Just) programs)))
+      resetting=poolResettersWith (planned `S.union` shared) (M.unions programs)
+  changed<-traverse (\a->reuseNative scalarized resetting (artifactElided a) (artifactCore a)) (linkedArtifacts p)
+  let made=sum (map snd (M.elems changed))
+  if made==0 then pure (p,[]) else do
+    artifacts<-M.traverseWithKey (\key a->case fst (changed M.! key) of
+      Nothing->pure a
+      Just core->artifact key (artifactExports a) (artifactElided a) core) (linkedArtifacts p)
+    output<-linkArtifacts (M.elems artifacts)
+    pure (output,["# typed constructor reuse: "++show made])
 
 -- The call regions of a region plan, written into the checked code of each
 -- artifact: per artifact, the arities the plan read, caller -> callees under

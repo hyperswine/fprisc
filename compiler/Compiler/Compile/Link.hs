@@ -8,6 +8,7 @@ import qualified Compiler.Options as Options
 import Core.Typed.Callback (CallbackMode)
 import Core.Typed.Fusion (FusionNote)
 import qualified Data.Map.Strict as M
+import qualified Data.Set as S
 import qualified Diagnostic.Remark as Remark
 
 linkAndOptimize ::
@@ -20,9 +21,14 @@ linkAndOptimize ::
   Int ->
   -- region placement: its plan, and the program with the plan's call regions
   (Linked.LinkedProgram -> Either String (Linked.LinkedProgram, plan)) ->
+  -- constructor reuse on the checked code: the functions of the plan's
+  -- loops, where the target has reuse
+  -- and the widths whose cheap local products the erased optimizer keeps
+  -- in registers
+  Maybe (plan -> S.Set String, Int -> Bool) ->
   [Either String Linked.NativeArtifact] ->
   Either String (Linked.LinkedProgram, plan, [FusionNote], [String])
-linkAndOptimize opts codegen irPolicy remarkMode callbackMode productWidth regions artifactResults = do
+linkAndOptimize opts codegen irPolicy remarkMode callbackMode productWidth regions reuse artifactResults = do
   base <- sequence artifactResults >>= Linked.linkArtifacts
   (listed, listNotes) <-
     if oArc opts || oBuiltin opts || not (Options.cgListFuse codegen)
@@ -95,6 +101,12 @@ linkAndOptimize opts codegen irPolicy remarkMode callbackMode productWidth regio
     if productWidth < 2
       then pure (regioned, [])
       else checkedStage "checked product returns" (Linked.productReturnsLinked productWidth regioned)
-  pure (returned, plan, notes, trmcNotes ++ fieldNotes ++ returnNotes)
+  -- A product built from the fields of a local that holds a cell of its own
+  -- is written over that cell (FPR_NO_TYPED_REUSE=1 leaves it to the erased
+  -- pass). Last: it reads the regions, and the twins build nothing.
+  (reused, reuseNotes) <- case reuse of
+    Just (members, scalarized) | Options.cgTypedReuse codegen -> checkedStage "checked reuse" (Linked.reuseLinked scalarized (members plan) returned)
+    _ -> pure (returned, [])
+  pure (reused, plan, notes, trmcNotes ++ fieldNotes ++ returnNotes ++ reuseNotes)
   where
     checkedStage label = either (Left . ((label ++ ": ") ++)) Right

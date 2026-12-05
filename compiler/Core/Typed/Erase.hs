@@ -94,6 +94,20 @@ eraseWith annotation region contracts types layout f = runExceptT $ do
       ListBuilder _ _ body -> go env names body
       SetField base 1 value -> CApp <$> (CApp (CVar "$trmc.setTail") <$> go env names base) <*> go env names value
       SetField {} -> throwError "typed Core erasure: unsupported builder field"
+      -- the marker lowering reads (Codegen.Lower): the product's fields
+      -- first, then the stores into the local's cell. An update tests the
+      -- local's layout in each arm, so every arm builds over it.
+      ReuseCell root body -> do
+        n<-maybe (throwError "typed Core erasure: absent reuse root") pure (M.lookup root env)
+        unless (M.lookup n names==Just root) (throwError "typed Core erasure: display spelling would capture a reuse root")
+        unless (M.notMember "$reuse.fresh" names) (throwError "typed Core erasure: display spelling would capture the reuse operation")
+        let over c=case c of
+              CLet y a b->CLet y a <$> over b
+              CIf t a b->CIf t <$> over a <*> over b
+              CErr _->pure c
+              CMk _ _ (_:_)->pure (CApp (CApp (CVar "$reuse.fresh") (CVar n)) c)
+              _->throwError "typed Core erasure: reuse of a value that is not written in place"
+        go env names body >>= over
       LayoutLiteral spec -> pure (CStr spec)
       CallRegion body->do
         unless (all (`M.notMember` names) (map hookName [CallPending,CallLeave]))

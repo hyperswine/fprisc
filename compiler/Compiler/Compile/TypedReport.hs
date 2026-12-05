@@ -157,6 +157,11 @@ reportTypedLowering linkedTgt lowered result emitted extArities label stages emi
             kind = Alpha.rewriteKind (snd (comparableCore planned)) (snd (comparableCore eligible))
             diff = if kind == "same" then Alpha.firstTextDifference (raw planned) (raw eligible) else Alpha.firstTextDifference (comparableCore planned) (comparableCore eligible)
         putStrLn ("# typed lowering optimized " ++ f ++ ": " ++ kind ++ "; " ++ diff)
+  -- FPR_TYPED_LOWER_KEPT=1: the functions kept on the erased lowering, by reason
+  showKept <- (== Just "1") <$> lookupEnv "FPR_TYPED_LOWER_KEPT"
+  when (showKept && not skip) $
+    forM_ [("worker", tuWorker use), ("reuse", tuReuse use), ("optimized", tuOptimized use), ("placed", tuPlaced use)] $ \(why, names) ->
+      unless (null names) (putStrLn ("# typed lowering kept " ++ why ++ " unit=" ++ label ++ ": " ++ unwords names))
   -- FPR_TYPED_LOWER_OPTIMIZED_SHOW=NAME: both Cores of one function
   showPlan <- lookupEnv "FPR_TYPED_LOWER_OPTIMIZED_SHOW"
   forM_ showPlan $ \f -> unless skip $

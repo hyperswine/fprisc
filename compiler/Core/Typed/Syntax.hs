@@ -65,6 +65,11 @@ data Node
   -- LShape describes owned payloads, not unique list-cell provenance.
   | ListBuilder BinderId BinderId Expr
   | SetField Expr Int Expr
+  -- A product written in place (a constructor, tuple or record value, or an
+  -- update of the local itself), built over the cell the local holds. The
+  -- cell is the local's alone and the local is not read afterwards
+  -- (Core.Typed.Reuse proves both).
+  | ReuseCell BinderId Expr
   deriving (Show)
 -- Layout copies retain opaque row fields without inventing language types for
 -- them. Only replacements contain expressions, each with its checked type.
