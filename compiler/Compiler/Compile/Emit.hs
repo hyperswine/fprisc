@@ -439,16 +439,18 @@ emitNative ei = do
                 (\key -> let plan = plans M.! key in (Regions.planArities plan, Regions.planCallTargets plan, Regions.planMembers plan))
                 program
             pure (regioned, Just plans)
-      -- as the erased optimizer's local products (Codegen: optPairReturns)
+      -- as the erased optimizer's local packs (Codegen: optPairReturns): the
+      -- widths whose cheap local products it keeps in registers
       erasedPairs =
         Options.cgPairReturns codegen && Backend.tgtW (oTarget opts) == 8 && not (oArc opts)
           && polProfile irPolicy == HostedBase && productBackendWidth (nativeMode >>= nmBackend) >= 2
       -- as the erased pass (Codegen.reuses): 64-bit, fuelled, not ARC
       typedReuse
         | Options.cgReuse codegen && Backend.tgtW (oTarget opts) == 8 && not (oBuiltin opts) && not (oArc opts) =
-            Just (maybe S.empty (S.unions . map Regions.planMembers . M.elems), \n -> not erasedPairs || n < 2 || n > 8)
+            Just (loopMembers, \n -> erasedPairs && n >= 2 && n <= 8)
         | otherwise = Nothing
-      linkedResult = linkAndOptimize opts codegen irPolicy remarkMode callbackMode typedProductWidth planRegions typedReuse artifactResults
+      loopMembers = maybe S.empty (S.unions . map Regions.planMembers . M.elems)
+      linkedResult = linkAndOptimize opts codegen irPolicy remarkMode callbackMode (typedProductWidth, loopMembers) planRegions typedReuse artifactResults
       (linked, regionPlans, fusionNotes, trmcNotes) = either error id linkedResult
       declarationsResult = do
         (verified, _, _, _) <- linkedResult

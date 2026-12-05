@@ -23,22 +23,22 @@ app n = foldl CApp (CVar n)
 right = either error id
 failed (Left _) = True
 failed _ = False
-none = OptimizationOptions False False False 2 False False S.empty M.empty M.empty
+none = OptimizationOptions False 2 False False S.empty M.empty M.empty
 
 main = do
   checkExports
-  -- Generated worker metadata must survive later passes and describe its ABI.
+  -- The scalar worker of a checked Int loop (Workers, as the signature
+  -- bridge reads it; the erased pipeline no longer makes it).
   let v=CVar
       sumBody=CIf (app "==" [v "n",CInt 0]) (v "a")
         (app "sum" [app "-" [v "n",CInt 1],app "+" [v "a",v "n"]])
       source=M.singleton "sum" (["n","a"],sumBody)
-      opts=none {optWorkers=True,optScalarWorkers=True,optNormalize=True,optReuse=True}
-      checkedSum=withCheckedKinds [("sum",["n","a"],([Just KI,Just KI],Just KI))] emptyProductParameters
-      result=right (optimizeCoreWithProducts checkedSum S.empty M.empty opts S.empty source)
-      sigs=optimizedSignatures result
+      opts=none {optNormalize=True,optReuse=True}
+      result=right (optimizeCoreWithProducts emptyProductParameters S.empty M.empty opts S.empty source)
       worker="$worker.scalar.sum"
-  check "private worker created" (M.member worker (optimizedProgram result))
-  check "worker ABI retained through normalization and reuse" (M.lookup worker sigs==Just ([KI,KI],KI))
+      sigs=M.singleton worker ([KI,KI],KI)
+      withWorker=M.insert worker (["n","a"],sumBody) source
+  check "the erased pipeline makes no scalar worker" (M.notMember worker (optimizedProgram result))
   check "public entry retained" (fst (optimizedProgram result M.! "sum")==["n","a"])
   -- Signature bridge: checked kinds are the only source of worker signatures
   let bridge ck prog=scalarWorkersWith (M.fromList ck) prog
@@ -69,13 +69,14 @@ main = do
     Left (ErrorCall msg) -> "cannot be verified" `isInfixOf` msg
     Right _ -> False)
   check "named pass order" (map passName (optimizationReports result)==
-    [LocalProducts,MakeWorkers,NormalizeForReuse,ReuseConstructors,BuildStrings,PairReturns,LocalPacks])
-  check "pass activation" (map passEnabled (optimizationReports result)==[True,True,True,True,True,False,False])
+    [NormalizeForReuse,ReuseConstructors,BuildStrings,PairReturns,LocalPacks])
+  check "pass activation" (map passEnabled (optimizationReports result)==[True,True,True,False,False])
   check "missing function refused" (failed (verifyPassResult source M.empty M.empty))
   check "entry arity drift refused" (failed (verifyPassResult source (M.singleton "sum" (["n"],CInt 0)) M.empty))
   check "duplicate parameters refused" (failed (optimizeCore none S.empty (M.singleton "f" (["x","x"],v "x"))))
   check "dangling worker ABI refused" (failed (verifyPassResult source source sigs))
-  check "mismatched worker ABI refused" (failed (verifyPassResult source (optimizedProgram result) (M.singleton worker ([KI],KI))))
+  check "matching worker ABI accepted" (not (failed (verifyPassResult source withWorker sigs)))
+  check "mismatched worker ABI refused" (failed (verifyPassResult source withWorker (M.singleton worker ([KI],KI))))
   check "public function cannot acquire private ABI" (failed (verifyPassResult source source (M.singleton "sum" ([KI,KI],KI))))
   -- Preserve the established opt-out: normalization belongs to reuse here.
   let aliases=M.singleton "entry" (["x"],CLet "alias" (v "x") (v "alias"))
@@ -83,7 +84,7 @@ main = do
       normalized=right (optimizeCore (none {optNormalize=True,optReuse=True}) S.empty aliases)
   check "reuse opt-out retains Core" (optimizedProgram disabled==aliases)
   check "reuse input is normalized" (snd (optimizedProgram normalized M.! "entry")==v "x")
-  check "disabled worker diagnostic retained" (optimizationNotes disabled==["# private workers: scalar=0"])
+  check "a disabled pipeline says nothing" (null (optimizationNotes disabled))
   -- Batched fuel ticks are decided after lowering (Codegen.Placement, tests/Placement.hs).
   -- A pair answered to a caller that only decides its shape and reads its
   -- fields is answered in two registers (the $worker.ret2 twin).

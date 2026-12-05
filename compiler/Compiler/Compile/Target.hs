@@ -7,7 +7,7 @@ module Compiler.Compile.Target
   ) where
 
 import Arc (arcRev)
-import Codegen (Target, codegenRev, NativeBackend (..), NativeMode (..), tgtArc, tgtFloatInline, tgtFuel, tgtFusion, tgtHal, tgtHeapProof, tgtIndexedMemory, tgtName, tgtNative, tgtPairReturns, tgtPipelineInline, tgtPolicy, tgtReuse, tgtScalarFast, tgtScalarWorkers, tgtSimd, tgtStackReport, tgtTypedCompare, tgtTypedIr, tgtWeak)
+import Codegen (Target, codegenRev, NativeBackend (..), NativeMode (..), tgtArc, tgtFloatInline, tgtFuel, tgtFusion, tgtHal, tgtHeapProof, tgtIndexedMemory, tgtName, tgtNative, tgtPairReturns, tgtPipelineInline, tgtPolicy, tgtReuse, tgtScalarFast, tgtSimd, tgtStackReport, tgtTypedCompare, tgtTypedIr, tgtWeak)
 import Codegen.Policy (Policy (..), Profile (..), StackPolicy (..), policyWidth, registerBudget)
 import Codegen.Target.A64 (HartAccess (..), ObjectFormat (..), a64HostedInterfaceRev, a64InterfaceRev, a64SelectionRev)
 import Codegen.Target.Common (Tune (..))
@@ -181,7 +181,6 @@ buildTargetConfig opts codegen native diagnostic espHost heapBudget halAr contra
         tgtFusion = Options.cgFusion codegen,
         tgtScalarFast = True,
         tgtIndexedMemory = Options.cgIndexedMemory codegen,
-        tgtScalarWorkers = Options.cgScalarWorkers codegen,
         tgtPairReturns = Options.cgPairReturns codegen,
         tgtPipelineInline = Options.cgPipelineInline codegen,
         tgtReuse = Options.cgReuse codegen,

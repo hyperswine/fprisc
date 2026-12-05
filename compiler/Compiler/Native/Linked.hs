@@ -3,7 +3,7 @@
 -- one artifact emits each symbol. Private code keeps its source owner/contract.
 module Compiler.Native.Linked
   (ArtifactId(..),NativeArtifact,artifact,artifactId,artifactCore,artifactExports,artifactElided,
-   LinkedProgram,linkArtifacts,specializeLinked,specializeLinkedWithDecisions,inlineLinked,inlineLinkedWithDecisions,planVectorReadsLinked,normalizeLinked,caseKnownLinked,resolveKnownLinked,fuseLinked,fuseListLinkedWithHelpers,trmcLinked,fieldWorkersLinked,productReturnsLinked,reuseLinked,callRegionsLinked,linkedArtifacts,linkedSymbols,SymbolKey(..),SymbolOwner(..),Definition(..)) where
+   LinkedProgram,linkArtifacts,specializeLinked,specializeLinkedWithDecisions,inlineLinked,inlineLinkedWithDecisions,planVectorReadsLinked,normalizeLinked,caseKnownLinked,localProductsLinked,resolveKnownLinked,fuseLinked,fuseListLinkedWithHelpers,trmcLinked,fieldWorkersLinked,productReturnsLinked,reuseLinked,callRegionsLinked,linkedArtifacts,linkedSymbols,SymbolKey(..),SymbolOwner(..),Definition(..)) where
 import Compiler.Native.Core
 import Compiler.DataLayout
 import Core.Typed.Program
@@ -199,6 +199,19 @@ caseKnownLinked p=do
       Just c->(\x->(x,True)) <$> artifact (artifactId a) (artifactExports a) (artifactElided a) c) (M.elems (linkedArtifacts p))
   if any snd stepped then linkArtifacts (map fst stepped) else pure p
 
+-- A tuple or record built only to be taken apart gets a local per field
+-- (Core.Typed.LocalProducts); `copied`: the widths whose cheap trees are
+-- copied per field.
+localProductsLinked :: (Int -> Bool) -> LinkedProgram -> Either String (LinkedProgram,Int)
+localProductsLinked copied p=do
+  stepped<-mapM (\a->do
+    core<-localProductsNative copied (artifactElided a) (artifactCore a)
+    case core of
+      Nothing->pure (a,False)
+      Just c->(\x->(x,True)) <$> artifact (artifactId a) (artifactExports a) (artifactElided a) c) (M.elems (linkedArtifacts p))
+  let n=length (filter snd stepped)
+  if n>0 then (\q->(q,n)) <$> linkArtifacts (map fst stepped) else pure (p,0)
+
 resolveKnownLinked :: LinkedProgram -> Either String LinkedProgram
 resolveKnownLinked p=do
   -- a global is a function when its linked definition takes parameters
@@ -235,9 +248,10 @@ fieldWorkersLinked p=do
     output<-linkArtifacts (M.elems artifacts)
     pure (output,["# typed field workers: "++show made])
 
-productReturnsLinked :: Int -> LinkedProgram -> Either String (LinkedProgram,[String])
-productReturnsLinked most p=do
-  (changed,made)<-productReturnsNativePrograms most (M.map (\a->(artifactElided a,artifactCore a)) (linkedArtifacts p))
+-- `planned`: the functions of the planned loop regions, whose loops get no twin
+productReturnsLinked :: S.Set String -> Int -> LinkedProgram -> Either String (LinkedProgram,[String])
+productReturnsLinked planned most p=do
+  (changed,made)<-productReturnsNativePrograms planned most (M.map (\a->(artifactElided a,artifactCore a)) (linkedArtifacts p))
   if made==0 then pure (p,[]) else do
     artifacts<-M.traverseWithKey (\key a->case M.findWithDefault Nothing key changed of
       Nothing->pure a

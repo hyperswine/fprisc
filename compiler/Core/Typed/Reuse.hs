@@ -36,7 +36,7 @@
 --
 -- Not here yet, and still found by the erased pass that runs after erasure:
 -- list spines, elements and owned maps (Reuse.ListSpine).
-module Core.Typed.Reuse (reuseClosed,Plan(..),planClosed,handedClosed,workerClosed,consuming) where
+module Core.Typed.Reuse (reuseClosed,Plan(..),planClosed,handedClosed,workerClosed,consuming,cheapTree) where
 import Core.Typed.Syntax
 import Core.Typed.Close
 import Core.Typed.Walk
@@ -325,6 +325,7 @@ cheapTree e=bounded 64 e && tree e
       Let _ a b->cheap a && tree b
       If c a b->cheap c && tree a && tree b
       Match CaseMatch [s] alts->cheap s && and [tree arm | Alternative _ [] arm<-alts] && all (\(Alternative _ gs _)->null gs) alts
+      MatchTail CaseMatch [s] alts k->cheap s && and [tree arm | Alternative _ [] arm<-alts] && all (\(Alternative _ gs _)->null gs) alts && tree k
       _ | failing x->True
         | Just _<-productOf x->all cheap (kids x)
         | otherwise->False

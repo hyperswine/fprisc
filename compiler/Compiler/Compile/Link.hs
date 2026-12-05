@@ -17,8 +17,9 @@ linkAndOptimize ::
   Policy ->
   Remark.Mode ->
   CallbackMode ->
-  -- the widest product the target answers in registers; 0: none
-  Int ->
+  -- the widest product the target answers in registers (0: none), and
+  -- the functions of a region plan's loops
+  (Int, plan -> S.Set String) ->
   -- region placement: its plan, and the program with the plan's call regions
   (Linked.LinkedProgram -> Either String (Linked.LinkedProgram, plan)) ->
   -- constructor reuse on the checked code: the functions of the plan's
@@ -28,7 +29,7 @@ linkAndOptimize ::
   Maybe (plan -> S.Set String, Int -> Bool) ->
   [Either String Linked.NativeArtifact] ->
   Either String (Linked.LinkedProgram, plan, [FusionNote], [String])
-linkAndOptimize opts codegen irPolicy remarkMode callbackMode productWidth regions reuse artifactResults = do
+linkAndOptimize opts codegen irPolicy remarkMode callbackMode (productWidth, loopMembers) regions reuse artifactResults = do
   base <- sequence artifactResults >>= Linked.linkArtifacts
   (listed, listNotes) <-
     if oArc opts || oBuiltin opts || not (Options.cgListFuse codegen)
@@ -76,12 +77,21 @@ linkAndOptimize opts codegen irPolicy remarkMode callbackMode productWidth regio
     if not (Options.cgSpecialize codegen) || not (Options.cgKnownCalls codegen) || oArc opts
       then pure fused
       else checkedStage "checked known closure calls" (Linked.resolveKnownLinked fused)
+  -- A tuple or record built only to be taken apart is kept in locals, one
+  -- per field (Core.Typed.LocalProducts); where the target has reuse, as
+  -- the erased optimizer's local products were. Cheap trees are copied per
+  -- field at the widths the erased optimizer's packs do not take.
+  (local, localNotes) <- case reuse of
+    Just (_, packed) | Options.cgLocalProducts codegen -> do
+      (out, n) <- checkedStage "checked local products" (Linked.localProductsLinked (not . packed) resolved)
+      pure (out, ["# typed local products: artifacts=" ++ show n | n > 0])
+    _ -> pure (resolved, [])
   -- ARC erasure routes the proven store through its consuming adapter.
   -- The allocation-free raw runtime and 32-bit ABI remain excluded.
   (built, trmcNotes) <-
     if oRaw opts || polProfile irPolicy `notElem` [HostedBase, QosApp, Builtin, BuiltinArc] || Backend.tgtW (oTarget opts) /= 8 || not (Options.cgTrmc codegen)
-      then pure (resolved, [])
-      else checkedStage "checked TRMC" (Linked.trmcLinked resolved)
+      then pure (local, [])
+      else checkedStage "checked TRMC" (Linked.trmcLinked local)
   -- A product parameter rebuilt at every recursive call travels as its
   -- fields (FPR_NO_FIELD_WORKERS=1 keeps the functions as written). On the
   -- targets the optimizer's private workers serve: 64-bit, not ARC.
@@ -100,13 +110,13 @@ linkAndOptimize opts codegen irPolicy remarkMode callbackMode productWidth regio
   (returned, returnNotes) <-
     if productWidth < 2
       then pure (regioned, [])
-      else checkedStage "checked product returns" (Linked.productReturnsLinked productWidth regioned)
+      else checkedStage "checked product returns" (Linked.productReturnsLinked (loopMembers plan) productWidth regioned)
   -- A product built from the fields of a local that holds a cell of its own
   -- is written over that cell (FPR_NO_TYPED_REUSE=1 leaves it to the erased
   -- pass). Last: it reads the regions, and the twins build nothing.
   (reused, reuseNotes) <- case reuse of
     Just (members, scalarized) | Options.cgTypedReuse codegen -> checkedStage "checked reuse" (Linked.reuseLinked scalarized (members plan) returned)
     _ -> pure (returned, [])
-  pure (reused, plan, notes, trmcNotes ++ fieldNotes ++ returnNotes ++ reuseNotes)
+  pure (reused, plan, notes, localNotes ++ trmcNotes ++ fieldNotes ++ returnNotes ++ reuseNotes)
   where
     checkedStage label = either (Left . ((label ++ ": ") ++)) Right

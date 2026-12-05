@@ -8,7 +8,7 @@ module Core.Opt.Pipeline
 import Core.Syntax
 import Core.Opt.Normalize (normIn)
 import Core.Opt.PairReturns (productReturnProgramWithVariants)
-import Workers (ScalarSignatures, workerizeWithProducts, internalWorker)
+import Workers (ScalarSignatures, internalWorker)
 import Core.Opt.StoredLists (storeLists)
 import Core.Opt.ProductParameters
 import Reuse (reuseProgramWithImports, poolResetters)
@@ -20,8 +20,7 @@ import Compiler.DataLayout (tupWideBase)
 import Core.Syntax (packName)
 
 data OptimizationOptions = OptimizationOptions
-  { optWorkers :: Bool,
-    optScalarWorkers :: Bool, optPairReturns :: Bool, optProductWidth :: Int, optNormalize :: Bool, optReuse :: Bool,
+  { optPairReturns :: Bool, optProductWidth :: Int, optNormalize :: Bool, optReuse :: Bool,
     -- known pool resetters beyond this program and its imports (the linked
     -- program's, Reuse.poolResetters): reuse never spans a call to one
     optPoolResetters :: S.Set Name, optSpineBuilders :: M.Map Name (Int,Int),
@@ -30,7 +29,11 @@ data OptimizationOptions = OptimizationOptions
     optMapBodies :: Prog }
   deriving (Eq, Show)
 
-data CorePass = LocalProducts | MakeWorkers | NormalizeForReuse | ReuseConstructors | BuildStrings | PairReturns | LocalPacks
+-- The erased optimizer's scalar workers and local products are gone:
+-- scalar workers were opt-in and measured neutral, and checked code takes
+-- local products apart (Core.Typed.LocalProducts); see
+-- docs/2026-12-06-PIPELINE-STEP-6-LOCAL-PRODUCTS.md.
+data CorePass = NormalizeForReuse | ReuseConstructors | BuildStrings | PairReturns | LocalPacks
   deriving (Eq, Show)
 
 data PassReport = PassReport
@@ -52,11 +55,9 @@ optimizationReports (OptimizedCore _ _ reports _) = reports
 
 -- The definitions a pass changed or added, apart from let normalization and
 -- string building (the typed plan makes those two rewrites itself,
--- Codegen.LowerTyped). First: by the passes before normalization. The worker
--- pass moves lets in many definitions it gives no worker, and normalization
--- then gives them the form the untouched definition would have had, so these
--- are only candidates. Second: by the passes after it (reused cells, product
--- returns and packs), which is final.
+-- Codegen.LowerTyped). First: by the passes before normalization (none are
+-- left). Second: by the passes after it (reused cells, product returns and
+-- packs), which is final.
 optimizationReshaped :: OptimizedCore -> (S.Set Name,S.Set Name)
 optimizationReshaped (OptimizedCore _ _ _ reshaped) = reshaped
 
@@ -73,18 +74,11 @@ optimizeCoreWithProducts :: ProductParameters -> S.Set Name -> Prog -> Optimizat
 optimizeCoreWithProducts products _checked imports opts elide input = do
   verifyPassResult input input M.empty
   fst <$> foldM run (OptimizedCore input M.empty [] (S.empty,S.empty),products)
-    [LocalProducts, MakeWorkers, NormalizeForReuse, ReuseConstructors, BuildStrings, PairReturns, LocalPacks]
+    [NormalizeForReuse, ReuseConstructors, BuildStrings, PairReturns, LocalPacks]
   where
     run (state,facts) pass = do
       let before = optimizedProgram state
-          (workers,workerNotes,workerSigs) = workerizeWithProducts facts (optWorkers opts && optScalarWorkers opts) before
           (after,sigs,notes,enabled) = case pass of
-            -- a tuple built in each branch and taken apart at once: its
-            -- fields, each from its own copy of the (cheap, pure) branches
-            -- (with private products, trees of two to eight fields wait for
-            -- LocalPacks: one copy that hands every field to a join)
-            LocalProducts -> (if optReuse opts then localProductsWith (\n->not (optPairReturns opts) || n<2 || n>8) Nothing before else before,optimizedSignatures state,[],optReuse opts)
-            MakeWorkers -> (workers,workerSigs,workerNotes,optWorkers opts && optScalarWorkers opts)
             NormalizeForReuse ->
               let enabled = optReuse opts && optNormalize opts
                   p = if enabled then M.map (\(ps,b)->(ps,normIn (S.fromList ps) b)) before else before
@@ -114,7 +108,6 @@ optimizeCoreWithProducts products _checked imports opts elide input = do
           (let (early,late)=optimizationReshaped state
                changed=M.keysSet (M.differenceWith (\new old->if new==old then Nothing else Just new) after before)
            in if not enabled || pass `elem` [NormalizeForReuse,BuildStrings] then (early,late)
-              else if pass `elem` [LocalProducts,MakeWorkers] then (early `S.union` changed,late)
               else (early,late `S.union` changed)),
           facts)
 

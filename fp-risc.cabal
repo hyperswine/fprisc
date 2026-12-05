@@ -213,6 +213,7 @@ library
       Core.Typed.FieldWorkers
       Core.Typed.ProductReturns
       Core.Typed.Reuse
+      Core.Typed.LocalProducts
       Core.Typed.TrmcProof
       Core.Typed.ListFusion
       Core.Typed.Specialize
@@ -540,6 +541,11 @@ test-suite TypedReuse
   import:             unit-test
   type:               exitcode-stdio-1.0
   main-is:            TypedReuse.hs
+
+test-suite TypedLocalProducts
+  import:             unit-test
+  type:               exitcode-stdio-1.0
+  main-is:            TypedLocalProducts.hs
 
 test-suite TypedIR
   import:             unit-test

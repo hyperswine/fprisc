@@ -160,7 +160,8 @@ reportTypedLowering linkedTgt lowered result emitted extArities label stages emi
   -- FPR_TYPED_LOWER_KEPT=1: the functions kept on the erased lowering, by reason
   showKept <- (== Just "1") <$> lookupEnv "FPR_TYPED_LOWER_KEPT"
   when (showKept && not skip) $
-    forM_ [("worker", tuWorker use), ("reuse", tuReuse use), ("optimized", tuOptimized use), ("placed", tuPlaced use)] $ \(why, names) ->
+    forM_ [("worker", tuWorker use), ("reuse", tuReuse use), ("optimized", tuOptimized use), ("placed", tuPlaced use),
+           ("untyped", filter (`notElem` tuTyped use) (M.keys (emEligible emission)))] $ \(why, names) ->
       unless (null names) (putStrLn ("# typed lowering kept " ++ why ++ " unit=" ++ label ++ ": " ++ unwords names))
   -- FPR_TYPED_LOWER_OPTIMIZED_SHOW=NAME: both Cores of one function
   showPlan <- lookupEnv "FPR_TYPED_LOWER_OPTIMIZED_SHOW"

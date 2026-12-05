@@ -2,7 +2,7 @@
 -- Native semantic passes operate on a complete owned program before erasure.
 -- Layout authority stays attached to the closed product it helped construct.
 module Core.Typed.Pipeline
-  (ClosedProgram,closeProgram,specializeProgramWith,specializeProgramsWithDecisions,inlineProgramsWithDecisions,closedDecisions,closedTouched,planVectorReads,normalizeProgram,caseKnownProgram,resolveKnownProgram,closedArities,fusePrograms,fuseListProgramsWithHelpers,trmcPrograms,fieldWorkersPrograms,productReturnsPrograms,reusePrograms,callRegionsProgram,closedInput,closedDefinitions,closedLayouts,verifyClosedProgram) where
+  (ClosedProgram,closeProgram,specializeProgramWith,specializeProgramsWithDecisions,inlineProgramsWithDecisions,closedDecisions,closedTouched,planVectorReads,normalizeProgram,caseKnownProgram,localProductsProgram,resolveKnownProgram,closedArities,fusePrograms,fuseListProgramsWithHelpers,trmcPrograms,fieldWorkersPrograms,productReturnsPrograms,reusePrograms,callRegionsProgram,closedInput,closedDefinitions,closedLayouts,verifyClosedProgram) where
 import qualified Core.Typed.Syntax as D
 import Core.Typed.Program
 import Core.Typed.Syntax
@@ -16,6 +16,7 @@ import qualified Core.Typed.Inline as Inline
 import qualified Core.Typed.VectorRead as VectorRead
 import qualified Core.Typed.Normalize as Normalize
 import qualified Core.Typed.CaseKnown as CaseKnown
+import qualified Core.Typed.LocalProducts as LocalProducts
 import qualified Core.Typed.Fusion as Fusion
 import qualified Core.Typed.ListFusion as ListFusion
 import qualified Core.Typed.Trmc as Trmc
@@ -215,6 +216,19 @@ caseKnownProgram elided input=do
   verifyLinkedStep output
   pure output
 
+-- Local products (Core.Typed.LocalProducts); `copied`: the widths whose
+-- cheap trees are copied per field.
+localProductsProgram :: (Int -> Bool) -> S.Set String -> ClosedProgram -> Either String ClosedProgram
+localProductsProgram copied elided input=do
+  let types=programTypes (closedInput input)
+      namespace=programNamespace (closedInput input)
+  stepped<-M.traverseWithKey (\name f->if name `S.member` elided then pure (f,False)
+    else LocalProducts.localProductsClosed namespace types copied f) (closedDefinitions input)
+  let output=ClosedProgram (closedInput input) (closedLayouts input) (M.map fst stepped) (closedDecisions input)
+        (S.fromList [name | (name,(_,changed))<-M.toList stepped,changed])
+  verifyLinkedStep output
+  pure output
+
 -- the physical arity of every definition this product owns
 closedArities :: ClosedProgram -> M.Map String Int
 closedArities=programArities . closedInput
@@ -386,8 +400,8 @@ reusePrograms scalarized resetting inputs=case map snd (M.elems inputs) of
         workers=length [() | defs<-M.elems withWorkers,(_,True)<-M.elems defs]
     pure (outputs,total,["# typed consuming workers: "++show workers | workers>0]++["# typed consuming worker not made: "++name | name<-refused])
 
-productReturnsPrograms :: Ord key => Int -> M.Map key (S.Set String,ClosedProgram) -> Either String (M.Map key (Maybe ClosedProgram),Int)
-productReturnsPrograms most inputs=case map snd (M.elems inputs) of
+productReturnsPrograms :: Ord key => S.Set String -> Int -> M.Map key (S.Set String,ClosedProgram) -> Either String (M.Map key (Maybe ClosedProgram),Int)
+productReturnsPrograms planned most inputs=case map snd (M.elems inputs) of
   []->pure (M.empty,0)
   base:programs->do
     mapM_ (\p->unless (programNamespace (closedInput p)==programNamespace (closedInput base)
@@ -399,7 +413,7 @@ productReturnsPrograms most inputs=case map snd (M.elems inputs) of
         namespace=programNamespace (closedInput base)
         everything=concatMap M.elems (M.elems owned)
         answers=M.fromList (concatMap (ProductReturns.answersClosed types) everything)
-        known=ProductReturns.admitted 2 most answers
+        known=ProductReturns.admitted planned 2 most answers
         sites=S.unions (map (ProductReturns.sitesClosed known answers) everything)
         -- a twin's calls in result position reach other twins
         reach seen=

@@ -61,16 +61,19 @@ main=do
       aroundFn=close (Function "around" [h,hflag] (invoke pair "walk" [ref h,ref hflag]))
   let functions=[splitFn,walkFn,mixedFn,sameFn,wideFn,throughFn,aroundFn]
       as=answers functions
-      known=admitted 2 8 as
+      known=admitted (S.singleton "walk") 2 8 as
       two=Product TupleShape 2
   check "a function that writes a tuple at its result is admitted" (M.lookup (DefinitionCallee "split") known==Just two)
-  check "a loop is left to the pass that runs once the loops' regions are in place" (M.notMember (DefinitionCallee "walk") known
+  check "a loop with a planned region is left out, with what forwards to it" (M.notMember (DefinitionCallee "walk") known
     && M.notMember (DefinitionCallee "around") known)
+  let loops=admitted S.empty 2 8 as
+  check "a loop without a planned region is admitted, with what forwards to it" (M.lookup (DefinitionCallee "walk") loops==Just two
+    && M.lookup (DefinitionCallee "around") loops==Just two)
   check "a result that is a call of an admitted function is that function's product" (M.lookup (DefinitionCallee "through") known==Just two)
   check "a result from a function that is not admitted keeps the function as it is" (M.notMember (DefinitionCallee "mixed") known)
   check "a result that is a value passed in keeps the function as it is" (M.notMember (DefinitionCallee "same") known)
   check "the width bounds are kept" (M.lookup (DefinitionCallee "wide") known==Just (Product TupleShape 3)
-    && M.notMember (DefinitionCallee "wide") (admitted 2 2 as) && M.member (DefinitionCallee "split") (admitted 2 2 as))
+    && M.notMember (DefinitionCallee "wide") (admitted S.empty 2 2 as) && M.member (DefinitionCallee "split") (admitted S.empty 2 2 as))
 
   -- use x = let (q, r) = split x x in q
   let x=b 10 int;q=b 11 int;r=b 12 int
@@ -116,7 +119,7 @@ main=do
       heldFn=close (Function "held" [u] (takes [q3,r3] (region (invoke pair "split" [ref u,ref u])) (ref q3)))
       overFn=close (Function "over" [v] (region (invoke pair "split" [ref v,ref v])))
       as2=answers (overFn:functions)
-      known2=admitted 2 8 as2
+      known2=admitted S.empty 2 8 as2
   check "a pattern binding of a call under a region is not a site" (S.null (sitesClosed known as heldFn))
   check "a result through a region exit is the callee's product" (M.lookup (DefinitionCallee "over") known2==Just two)
   let (overTwinned,overMade)=twin known2 as2 [DefinitionCallee "over"] overFn
@@ -124,4 +127,8 @@ main=do
       (overAfter,_)=right (redirectReturnsClosed types known2 as2 image2 overTwinned)
   check "a twin's result under a region stays a call of the function itself" (overMade==1
     && maybe False (\c->not (names "$worker.ret2.split" (codeBody c)) && names "CallRegion" (codeBody c)) (code "$worker.ret2.over" overAfter))
+  -- a loop's twin is the loop: its call of itself goes to the twin
+  let (walkTwinned,walkMade)=twin loops as [DefinitionCallee "walk"] walkFn
+  check "a loop's twin calls itself" (walkMade==1 && verifyClosed types walkTwinned==Right ()
+    && maybe False (names "$worker.ret2.walk" . codeBody) (code "$worker.ret2.walk" walkTwinned))
   putStrLn "typed product return admission, twin, site and region checks PASS"

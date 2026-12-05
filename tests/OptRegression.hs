@@ -339,7 +339,7 @@ g5Strcat = do
       core0 = compile "g5" src (S.fromList ["lit", "len", "chain", "three", "five"])
       inlined = right (Native.inlineNativePrograms 3 24 64 (M.singleton () (S.empty, S.empty, core0))) M.! ()
       -- BuildStrings (G5 n-ary $strcatT) runs under optReuse.
-      opts = Opt.OptimizationOptions False False False 2 True True S.empty M.empty M.empty
+      opts = Opt.OptimizationOptions False 2 True True S.empty M.empty M.empty
       opted = Opt.optimizedProgram (right (Opt.optimizeCore opts S.empty (Native.nativeProgram inlined)))
   check "G5: a literal + chain folds to one string or one $strcatT"
     (case M.lookup "lit" opted of
@@ -596,7 +596,7 @@ hardening = do
   let cat a b = CApp (CApp (CVar "strcat") a) b
       coreF = M.singleton "f" (["x"], cat (cat (CStr "L") (CErr "left"))
                                            (CLet "k" (CErr "right") (cat (CVar "k") (CStr "R"))))
-      opts = Opt.OptimizationOptions False False False 2 True True S.empty M.empty M.empty
+      opts = Opt.OptimizationOptions False 2 True True S.empty M.empty M.empty
       opted = Opt.optimizedProgram (right (Opt.optimizeCore opts S.empty coreF))
       body = maybe (error "no f") snd (M.lookup "f" opted)
       -- A wrong hoist would wrap the n-ary build ($strcat4 here) in

@@ -2,7 +2,7 @@
 -- The native erasure boundary. Checked semantic programs remain owned
 -- through layout/closing; only this adapter publishes erased Core downstream.
 module Compiler.Native.Core
-  (NativeCore,eraseDefinitions,compileSelection,compileSelectionAt,compileSelectionBase,compileSelectionTypeSpecialized,compileSelectionTypeSpecializedKeepingEntries,specializeNativeWith,specializeNativeProgramsWithDecisions,inlineNativePrograms,inlineNativeProgramsWithDecisions,planNativeVectorReads,normalizeNative,caseKnownNative,resolveKnownNative,nativeArities,fuseNativePrograms,fuseListNativeProgramsWithHelpers,trmcNativePrograms,fieldWorkersNativePrograms,productReturnsNativePrograms,reuseNativePrograms,callRegionsNative,nativeProgram,nativeJoins,nativeClosed,nativeConstructors,nativeFresh,nativeTypeSpecNotes,nativeTypeInstances,annotatedProgram,
+  (NativeCore,eraseDefinitions,compileSelection,compileSelectionAt,compileSelectionBase,compileSelectionTypeSpecialized,compileSelectionTypeSpecializedKeepingEntries,specializeNativeWith,specializeNativeProgramsWithDecisions,inlineNativePrograms,inlineNativeProgramsWithDecisions,planNativeVectorReads,normalizeNative,caseKnownNative,localProductsNative,resolveKnownNative,nativeArities,fuseNativePrograms,fuseListNativeProgramsWithHelpers,trmcNativePrograms,fieldWorkersNativePrograms,productReturnsNativePrograms,reuseNativePrograms,callRegionsNative,nativeProgram,nativeJoins,nativeClosed,nativeConstructors,nativeFresh,nativeTypeSpecNotes,nativeTypeInstances,annotatedProgram,
    CheckedDefinition,nativeDefinitions,checkedOwner,checkedFunction,checkedContracts,nativeTypeInstanceDeclarations) where
 import qualified Core.Typed.Syntax as T
 import Core.Typed.Program
@@ -135,6 +135,12 @@ caseKnownNative elided input=do
   stepped<-caseKnownProgram elided (nativeClosed input)
   if S.null (closedTouched stepped) then pure Nothing else Just <$> replaceClosed stepped input
 
+-- Nothing when no local product was taken apart.
+localProductsNative :: (Int -> Bool) -> S.Set String -> NativeCore -> Either String (Maybe NativeCore)
+localProductsNative copied elided input=do
+  stepped<-localProductsProgram copied elided (nativeClosed input)
+  if S.null (closedTouched stepped) then pure Nothing else Just <$> replaceClosed stepped input
+
 nativeArities :: NativeCore -> M.Map String Int
 nativeArities=closedArities . nativeClosed
 
@@ -186,9 +192,9 @@ reuseNativePrograms scalarized resetting inputs=do
   pure (outputs,made,notes)
 
 -- Nothing when no twin was made.
-productReturnsNativePrograms :: Ord key => Int -> M.Map key (S.Set String,NativeCore) -> Either String (M.Map key (Maybe NativeCore),Int)
-productReturnsNativePrograms most inputs=do
-  (stepped,made)<-productReturnsPrograms most (M.map (\(elided,core)->(elided,nativeClosed core)) inputs)
+productReturnsNativePrograms :: Ord key => S.Set String -> Int -> M.Map key (S.Set String,NativeCore) -> Either String (M.Map key (Maybe NativeCore),Int)
+productReturnsNativePrograms planned most inputs=do
+  (stepped,made)<-productReturnsPrograms planned most (M.map (\(elided,core)->(elided,nativeClosed core)) inputs)
   outputs<-M.traverseWithKey (\key (_,core)->case M.findWithDefault Nothing key stepped of
     Nothing->pure Nothing
     Just closed->Just <$> replaceClosed closed core) inputs

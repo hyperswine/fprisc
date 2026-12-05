@@ -16,6 +16,7 @@
 --
 -- In typed Core the twin has the function's own type: the verifier checks
 -- it as any closed code. Twins are made only where a call site reaches them.
+-- A loop's twin is the loop, its calls of itself reaching the twin.
 --
 -- Region placement has run (Compiler.Compile.Link, "checked regions"): the
 -- call regions are in the code. A region's exit hands one value out, so a
@@ -94,22 +95,24 @@ answersClosed (TypeContext _ constructors) input=
 -- every path, written in place or answered by another such entry.
 --
 -- A function that reaches itself through its calls in result position is a
--- loop, and is left out, with what forwards to it. Region placement may have
--- planned a region for the loop: its functions are then copied into the
--- region's helpers at emission, and the region's exit hands one value out,
--- so the product is built all the same. The pass that runs after the loops'
--- regions are in place (Core.Opt.PairReturns) gives a twin to the loops
--- that got none.
-admitted :: Int -> Int -> M.Map Callee Answer -> M.Map Callee Product
-admitted least most answers=prune (M.filterWithKey (\f _->not (looping f)) (M.mapMaybe one (grow start)))
+-- loop. Its twin is the loop again, its calls of itself going to the twin,
+-- which lowering makes a jump. Region placement has run: a loop whose cycle
+-- has a planned region (`planned`, the plan's loop members) is copied into
+-- the region's helpers at emission, and the region's exit hands one value
+-- out, so the product is built all the same. Such a loop is left out, with
+-- what forwards to it.
+admitted :: S.Set String -> Int -> Int -> M.Map Callee Answer -> M.Map Callee Product
+admitted planned least most answers=prune (M.filterWithKey (\f _->not (regioned f)) (M.mapMaybe one (grow start)))
   where
     paths=M.mapMaybe answerLeaves answers
     calls f=[g | Call g<-M.findWithDefault [] f paths]
-    looping f=go S.empty (calls f)
-      where go _ []=False
-            go seen (g:rest) | g==f=True
-                             | g `S.member` seen=go seen rest
+    reachable f=go S.empty (calls f)
+      where go seen []=seen
+            go seen (g:rest) | g `S.member` seen=go seen rest
                              | otherwise=go (S.insert g seen) (calls g++rest)
+    -- a loop whose cycle holds a function of a planned loop region
+    regioned f=f `S.member` there && any (\g->label g `S.member` planned) (f:[g | g<-S.toList there,f `S.member` reachable g])
+      where there=reachable f
     start=M.map (\ls->S.fromList [pr | Make pr<-ls]) paths
     grow shapes=
       let next=M.mapWithKey (\f own->S.unions (own:[M.findWithDefault S.empty g shapes | g<-calls f])) shapes
