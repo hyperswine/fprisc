@@ -2,7 +2,7 @@
 -- Native semantic passes operate on a complete owned program before erasure.
 -- Layout authority stays attached to the closed product it helped construct.
 module Core.Typed.Pipeline
-  (ClosedProgram,closeProgram,specializeProgramWith,specializeProgramsWithDecisions,inlineProgramsWithDecisions,closedDecisions,closedTouched,planVectorReads,normalizeProgram,caseKnownProgram,resolveKnownProgram,closedArities,fusePrograms,fuseListProgramsWithHelpers,trmcPrograms,fieldWorkersPrograms,closedInput,closedDefinitions,closedLayouts,verifyClosedProgram) where
+  (ClosedProgram,closeProgram,specializeProgramWith,specializeProgramsWithDecisions,inlineProgramsWithDecisions,closedDecisions,closedTouched,planVectorReads,normalizeProgram,caseKnownProgram,resolveKnownProgram,closedArities,fusePrograms,fuseListProgramsWithHelpers,trmcPrograms,fieldWorkersPrograms,productReturnsPrograms,closedInput,closedDefinitions,closedLayouts,verifyClosedProgram) where
 import qualified Core.Typed.Syntax as D
 import Core.Typed.Program
 import Core.Typed.Syntax
@@ -20,6 +20,7 @@ import qualified Core.Typed.Fusion as Fusion
 import qualified Core.Typed.ListFusion as ListFusion
 import qualified Core.Typed.Trmc as Trmc
 import qualified Core.Typed.FieldWorkers as FieldWorkers
+import qualified Core.Typed.ProductReturns as ProductReturns
 import Core.Typed.Verify (sameType)
 import Core.Typed.Walk (allBinders,mapChildrenM)
 import Compiler.DataLayout
@@ -297,6 +298,48 @@ trmcPrograms inputs=case map snd (M.elems inputs) of
             (S.fromList [name | (name,(_,_,_,rewritten))<-M.toList changed,rewritten])
       verifyLinkedStep output
       pure (output,(sum [l | (_,l,_,_)<-M.elems changed],sum [a | (_,_,a,_)<-M.elems changed]))) inputs
+
+-- Product returns: a function that answers one product shape on every path
+-- gets a twin that answers the fields in registers, and pattern bindings of
+-- its calls anywhere in the image call the twin. `most`: the widest product
+-- the target returns in registers. The count is the twins.
+productReturnsPrograms :: Ord key => Int -> M.Map key (S.Set String,ClosedProgram) -> Either String (M.Map key (Maybe ClosedProgram),Int)
+productReturnsPrograms most inputs=case map snd (M.elems inputs) of
+  []->pure (M.empty,0)
+  base:programs->do
+    mapM_ (\p->unless (programNamespace (closedInput p)==programNamespace (closedInput base)
+      && constructorLayouts (closedLayouts p)==constructorLayouts (closedLayouts base)
+      && shapeLayouts (closedLayouts p)==shapeLayouts (closedLayouts base))
+        (Left "typed product returns pipeline: checking namespace/layout mismatch")) programs
+    let owned=M.map (\(elided,p)->M.withoutKeys (closedDefinitions p) elided) inputs
+        types=programTypes (closedInput base)
+        namespace=programNamespace (closedInput base)
+        everything=concatMap M.elems (M.elems owned)
+        answers=M.fromList (concatMap (ProductReturns.answersClosed types) everything)
+        known=ProductReturns.admitted 2 most answers
+        sites=S.unions (map (ProductReturns.sitesClosed known answers) everything)
+        -- a twin's calls in result position reach other twins
+        reach seen=
+          let next=seen `S.union` S.fromList [g | f<-S.toList seen,Just ls<-[ProductReturns.answerLeaves =<< M.lookup f answers],ProductReturns.Call g<-ls]
+          in if next==seen then seen else reach next
+        wanted=reach sites
+    unless (M.size (M.unions (M.elems owned))==sum (map M.size (M.elems owned))) (Left "typed product returns pipeline: duplicate source owner")
+    if S.null wanted then pure (M.map (const Nothing) inputs,0) else do
+      library<-codeLibrary everything
+      twinned<-traverse (traverse (ProductReturns.twinsClosed namespace types known answers wanted library)) owned
+      let made=sum [n | defs<-M.elems twinned,(_,n)<-M.elems defs]
+      library'<-codeLibrary (concat [map fst (M.elems defs) | defs<-M.elems twinned])
+      redirected<-traverse (traverse (\(f,n)->do
+        (g,moved)<-ProductReturns.redirectReturnsClosed types known answers library' f
+        pure (g,moved || n>0))) twinned
+      outputs<-M.traverseWithKey (\key defs->do
+        let (_,p)=inputs M.! key
+            changed=S.fromList [name | (name,(_,True))<-M.toList defs]
+        if S.null changed then pure Nothing else do
+          let output=ClosedProgram (closedInput p) (closedLayouts p) (M.map fst defs `M.union` closedDefinitions p) (closedDecisions p) changed
+          verifyLinkedStep output
+          pure (Just output)) redirected
+      pure (outputs,made)
 
 -- Field workers are private entries of the definition they serve. The pass
 -- sees the whole image: a product built at a call in one artifact is a

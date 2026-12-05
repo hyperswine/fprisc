@@ -617,7 +617,7 @@ planExpr layout = go
       -- around the call (Core.Typed.Erase); the two operations are lowered
       -- as foreign calls (regionHooks)
       CallRegion x -> do
-        (x', n1) <- go (n + 1) x
+        (x', n1) <- go (n + 1) (regionCall x)
         let k = KScrut n
         pure (PLet k (PApp (hookName CallPending) [PInt 0]) (PApp (hookName CallLeave) [PRef k, x']), n1)
       Match CaseMatch [arg] alts -> do
@@ -947,6 +947,8 @@ lowerTail cx env expr = ended (go expr) >> pure ()
             (env', core) <- delegate cx env h args
             Lower.lowerTail cx env' core
       VApp h args@(_ : _)
+        | Just c <- calleeOf cx h (length args), h /= cxSelf cx, Lower.wholeFor (cxResult cx) (calleeResult c) ->
+            lowerVal cx env te >>= Lower.unpackProduct cx (coreEnv env) (cxResult cx) >>= close . TRetProduct
         | Just c <- calleeOf cx h (length args) -> do
             as <- mapM (lowerVal cx env) args
             if h == cxSelf cx
@@ -964,7 +966,19 @@ lowerTail cx env expr = ended (go expr) >> pure ()
 
 lowerBind :: Cx -> TEnv -> Key -> TE -> L TEnv
 lowerBind cx env k a = case view a of
-  VVar y | Just b <- M.lookup y env -> pure (M.insert k b env)
+  VVar y | Just b <- M.lookup y env -> pure $ case snd b of
+    -- another name for a product answered in registers names its words too
+    TProduct n -> M.union (M.fromList
+      [(KFact (Lower.productField (keyName k) i), value) | i <- [0 .. n - 1], Just value <- [M.lookup (KFact (Lower.productField (keyName y) i)) env]]) (M.insert k b env)
+    _ -> M.insert k b env
+  -- A call of a product twin answers its fields in registers: the words are
+  -- bound under the names the shared lowering reads projections from.
+  _ | Just _ <- Lower.productWidth cx (coreEnv env) (toCore a) -> do
+        let name = keyName k
+        env' <- Lower.lowerBind cx (coreEnv env) name (toCore a)
+        value <- maybe (refuse "internal: a product binding without its value") pure (M.lookup name env')
+        let facts = M.fromList [(KFact f, v) | (f, v) <- M.toList env', (name ++ "$result") `isPrefixOf` f]
+        pure (M.insert k value (M.union facts env))
   _ | Just access <- Lower.vectorAccess cx (coreEnv env) (toCore a) -> do
         (env', result) <- Lower.lowerVector cx (coreEnv env) access
         let facts = M.fromList [(KFact f, v) | (f, v) <- M.toList env', "\0vector." `isPrefixOf` f]
@@ -987,6 +1001,8 @@ lowerVal cx env te = case view te of
   VBool b -> nullaryValue 1 (if b then 1 else 0)
   VErr msg -> close (TUnreachable msg) >> throwError ()
   VTick -> when (polFuel (cxPolicy cx)) (emitDo OSafepoint) >> nullaryValue 0 0
+  -- no cell to test: the twin answers the one shape the pattern names (Codegen.Lower)
+  VTag _ _ c | VVar k <- view c, Just (_, TProduct _) <- M.lookup k env -> nullaryValue 1 1
   VTag 1 variant c -> do
     value@(x, ty) <- lowerVal cx env c
     p <- case (ty, variant) of

@@ -48,7 +48,8 @@ leaves width bound e = case e of
 productFunctions :: Int -> Prog -> M.Map Name Shape
 productFunctions width prog = foldl' admit M.empty components
   where
-    candidates = M.mapMaybe candidate prog
+    -- a twin made on typed Core (Core.Typed.ProductReturns) already answers in registers
+    candidates = M.mapMaybe candidate (M.filterWithKey (\name _ -> productWorkerWidth name == Nothing) prog)
     candidate ([], _) = Nothing
     candidate (ps, b) = leaves width (S.fromList ps) b
     components = map flattenSCC $ stronglyConnComp
@@ -72,7 +73,11 @@ productFunctions width prog = foldl' admit M.empty components
           (ps, _) <- M.lookup h prog
           if length ps /= k then Nothing else
             if S.member h members then Just [] else (:[]) <$> M.lookup h known
-        available fields n = M.notMember (productWorkerName fields n) prog
+        -- A register twin that is already there was made on typed Core
+        -- (Core.Typed.ProductReturns) for the same function and width: the
+        -- sites this pass finds (a case, a binding read by field) call it.
+        -- Any other name already taken keeps the function as it is.
+        available fields n = M.notMember (productWorkerName fields n) prog || fields >= 2
         uncaptured fields (Call h _ bound) = S.notMember (productWorkerName fields h) bound
         uncaptured _ _ = True
 

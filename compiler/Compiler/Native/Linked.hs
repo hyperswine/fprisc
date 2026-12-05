@@ -3,7 +3,7 @@
 -- one artifact emits each symbol. Private code keeps its source owner/contract.
 module Compiler.Native.Linked
   (ArtifactId(..),NativeArtifact,artifact,artifactId,artifactCore,artifactExports,artifactElided,
-   LinkedProgram,linkArtifacts,specializeLinked,specializeLinkedWithDecisions,inlineLinked,inlineLinkedWithDecisions,planVectorReadsLinked,normalizeLinked,caseKnownLinked,resolveKnownLinked,fuseLinked,fuseListLinkedWithHelpers,trmcLinked,fieldWorkersLinked,linkedArtifacts,linkedSymbols,SymbolKey(..),SymbolOwner(..),Definition(..)) where
+   LinkedProgram,linkArtifacts,specializeLinked,specializeLinkedWithDecisions,inlineLinked,inlineLinkedWithDecisions,planVectorReadsLinked,normalizeLinked,caseKnownLinked,resolveKnownLinked,fuseLinked,fuseListLinkedWithHelpers,trmcLinked,fieldWorkersLinked,productReturnsLinked,linkedArtifacts,linkedSymbols,SymbolKey(..),SymbolOwner(..),Definition(..)) where
 import Compiler.Native.Core
 import Compiler.DataLayout
 import Core.Typed.Program
@@ -233,6 +233,16 @@ fieldWorkersLinked p=do
       Just core->artifact key (artifactExports a) (artifactElided a) core) (linkedArtifacts p)
     output<-linkArtifacts (M.elems artifacts)
     pure (output,["# typed field workers: "++show made])
+
+productReturnsLinked :: Int -> LinkedProgram -> Either String (LinkedProgram,[String])
+productReturnsLinked most p=do
+  (changed,made)<-productReturnsNativePrograms most (M.map (\a->(artifactElided a,artifactCore a)) (linkedArtifacts p))
+  if made==0 then pure (p,[]) else do
+    artifacts<-M.traverseWithKey (\key a->case M.findWithDefault Nothing key changed of
+      Nothing->pure a
+      Just core->artifact key (artifactExports a) (artifactElided a) core) (linkedArtifacts p)
+    output<-linkArtifacts (M.elems artifacts)
+    pure (output,["# typed product returns: "++show made])
 
 fuseLinked :: LinkedProgram -> Either String (LinkedProgram,[FusionNote])
 fuseLinked p=do

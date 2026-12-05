@@ -176,6 +176,11 @@ main = do
         ("outer",(["n"],CLet "$worker.ret1.unary" (CInt 1) (app "unary" [v "n"])))]
   check "existing private return name preserves original calls" (returnOpt collision==collision)
   check "tail worker cannot capture a lexical binding" (returnOpt captureTail==captureTail)
+  let two=(["x"],CMk 4 0 [v "x",CInt 1])
+      present=M.fromList [("two",two),("$worker.ret2.two",two),("reader",reader "two")]
+      presentOutput=returnOpt present
+  check "a register twin already there is called and left as it is"
+    (presentOutput M.! "$worker.ret2.two"==two && presentOutput M.! "reader"==(["n"],CLet "r" (app "$worker.ret2.two" [v "n"]) (CProj 0 (v "r"))))
   let pair a b = CMk 4 0 [a,b]
       makeTree=( ["x"],pair (pair (v "x") (CInt 2)) (pair (CInt 3) (CInt 4)))
       treeReader=(["x"],CLet "result" (app "tree" [v "x"])

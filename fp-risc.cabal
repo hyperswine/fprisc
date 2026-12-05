@@ -211,6 +211,7 @@ library
       Core.Typed.FusionSafety
       Core.Typed.Trmc
       Core.Typed.FieldWorkers
+      Core.Typed.ProductReturns
       Core.Typed.TrmcProof
       Core.Typed.ListFusion
       Core.Typed.Specialize
@@ -528,6 +529,11 @@ test-suite TypedFieldWorkers
   import:             unit-test
   type:               exitcode-stdio-1.0
   main-is:            TypedFieldWorkers.hs
+
+test-suite TypedProductReturns
+  import:             unit-test
+  type:               exitcode-stdio-1.0
+  main-is:            TypedProductReturns.hs
 
 test-suite TypedIR
   import:             unit-test

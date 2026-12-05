@@ -1,0 +1,227 @@
+-- Product returns on typed Core.
+--
+--     divmod a b = (a / b, a % b)
+--     (q, r) = divmod x y
+--
+-- builds a tuple only for the caller to take it apart. A function whose every
+-- result is one product shape (a tuple, a record, one constructor with its
+-- fields: two to eight of them), written in place or answered by a call of
+-- another such function, gets a private twin `$worker.retN.NAME`: the same
+-- body, its calls in result position going to the twins. The name is the
+-- contract with lowering (Core.Opt.PairReturns.productWorkerWidth): the twin
+-- answers its N fields in registers and builds nothing. A pattern binding
+-- whose value is a call of such a function and whose pattern is that shape
+-- calls the twin. Lowering binds the fields from the registers
+-- (Codegen.LowerTyped.lowerBind, Codegen.Lower.lowerProduct).
+--
+-- In typed Core the twin has the function's own type: the verifier checks
+-- it as any closed code. Twins are made only where a call site reaches them.
+--
+-- Region placement runs later. A twin call it puts under a call region
+-- becomes a call of the function itself (Core.Typed.Syntax.regionCall): the
+-- region's exit hands one value out. A twin whose own result comes through a
+-- region exit reads its fields from that value (Codegen.Lower.unpackProduct).
+module Core.Typed.ProductReturns
+  (Answer(..),Leaf(..),answersClosed,admitted,sitesClosed,twinKey,twinsClosed,redirectReturnsClosed) where
+import Core.Typed.Syntax
+import Core.Typed.Close
+import Core.Typed.Walk
+import Core.Typed.FieldWorkers (Callee(..),Product(..),Shape(..),calleeOf,leaves,nodes,failing,unNote,closedRow,fits)
+import Core.Identity
+import Type.Syntax
+import Ownership.TypeShape (linShapeT)
+import Control.Monad.State.Strict
+import qualified Data.Map.Strict as M
+import qualified Data.Set as S
+
+-- Where a result comes from.
+data Leaf=Make Product | Call Callee | Trap deriving (Eq,Show)
+
+-- An entry without captures: its types and, when every result is a product
+-- written in place, a call or a failure, those results.
+data Answer=Answer {answerParameters :: [Type],answerResult :: Type,answerLeaves :: Maybe [Leaf]}
+
+label :: Callee -> String
+label (DefinitionCallee n)=n
+label (CodeCallee (CodeId n))=n
+
+twinKey :: Int -> Callee -> CodeId
+twinKey n callee=CodeId ("$worker.ret"++show n++"."++label callee)
+
+-- A product written in place, whatever the order its fields are written in:
+-- the twin keeps the expression, only its place changes.
+made :: M.Map String Scheme -> Expr -> Maybe Product
+made constructors e=case exprNode x of
+  TupleValue xs->Just (Product TupleShape (length xs))
+  RecordValue fs | Just row<-closedRow (exprType x),length row==length fs->Just (Product (RecordShape (map fst row)) (length fs))
+  Construct n xs->Just (Product (ConstructorShape n) (length xs))
+  Apply {} | Just (DefinitionCallee n,args)<-calleeOf x,Just k<-arity n,k==length args->Just (Product (ConstructorShape n) k)
+  _->Nothing
+  where
+    x=unNote e
+    arity name=case M.lookup name constructors of
+      Just (Forall _ _ t)->Just (count t)
+      Nothing->Nothing
+    count (TFn _ t)=1+count t
+    count _=0::Int
+
+entries :: ClosedFunction -> [(Callee,[Binder],Expr)]
+entries input=(DefinitionCallee (functionName root),functionParameters root,functionBody root)
+  :[(CodeCallee k,codeParameters c,codeBody c) | (k,c)<-M.toList (closedCode input),null (codeCaptures c),codeKind c==EntryCode]
+  where root=closedRoot input
+
+answersClosed :: TypeContext -> ClosedFunction -> [(Callee,Answer)]
+answersClosed (TypeContext _ constructors) input=
+  [(callee,Answer (map binderType ps) (exprType body) (if null ps || not (all ordinary (nodes body)) then Nothing else mapM leaf (leaves body))) | (callee,ps,body)<-entries input]
+  where
+    leaf e
+      | failing e=Just Trap
+      | Just pr<-made constructors e=Just (Make pr)
+      | Just (callee,_)<-calleeOf (unNote e)=Just (Call callee)
+      | otherwise=Nothing
+    -- the list-builder protocol names its own results
+    ordinary e=case exprNode e of
+      ListBuilder {}->False
+      SetField {}->False
+      _->True
+
+-- The entries that answer one product shape of `least` to `most` fields on
+-- every path, written in place or answered by another such entry.
+--
+-- A function that reaches itself through its calls in result position is a
+-- loop, and is left out, with what forwards to it. Region placement runs
+-- after this pass and may give the loop a region; its exit hands one value
+-- out, so the product is built all the same and a twin would be the loop a
+-- second time. The pass that runs after placement (Core.Opt.PairReturns)
+-- gives a twin to the loops that got no region.
+admitted :: Int -> Int -> M.Map Callee Answer -> M.Map Callee Product
+admitted least most answers=prune (M.filterWithKey (\f _->not (looping f)) (M.mapMaybe one (grow start)))
+  where
+    paths=M.mapMaybe answerLeaves answers
+    calls f=[g | Call g<-M.findWithDefault [] f paths]
+    looping f=go S.empty (calls f)
+      where go _ []=False
+            go seen (g:rest) | g==f=True
+                             | g `S.member` seen=go seen rest
+                             | otherwise=go (S.insert g seen) (calls g++rest)
+    start=M.map (\ls->S.fromList [pr | Make pr<-ls]) paths
+    grow shapes=
+      let next=M.mapWithKey (\f own->S.unions (own:[M.findWithDefault S.empty g shapes | g<-calls f])) shapes
+      in if next==shapes then shapes else grow next
+    one shapes=case S.toList shapes of
+      [pr] | productWidth pr>=least,productWidth pr<=most->Just pr
+      _->Nothing
+    -- every call in result position answers the same product
+    prune known=
+      let keep=M.filterWithKey (\f pr->and [M.lookup g known==Just pr | g<-calls f]) known
+      in if M.size keep==M.size known then known else prune keep
+
+fitsPattern :: Pattern -> Product -> Bool
+fitsPattern q pr=case (patNode q,productShape pr) of
+  (TuplePattern qs,TupleShape)->length qs==productWidth pr
+  (ConstructorPattern n qs,ConstructorShape m)->n==m && length qs==productWidth pr
+  (RecordPattern _,RecordShape _)->True
+  _->False
+
+-- A pattern binding of a call of an admitted function, the pattern its shape.
+-- The call may come after bindings and statements of the bound expression
+-- (an inlined wrapper leaves its entry tick there); they are returned
+-- outermost first, to be moved in front of the binding.
+site :: M.Map Callee Product -> M.Map Callee Answer -> Expr -> Maybe (Callee,Product,[Expr],[Expr -> Expr])
+site known answers e=case exprNode e of
+  LetPattern q rhs _ | (before,call)<-prefix rhs,Just (callee,args)<-calleeOf call,Just pr<-M.lookup callee known,fitsPattern q pr,
+                       Just answer<-M.lookup callee answers,length args==length (answerParameters answer),
+                       fits False (answerParameters answer) (answerResult answer) (map exprType args) (exprType call)->
+    Just (callee,pr,args,before)
+  _->Nothing
+  where
+    prefix x=case exprNode x of
+      Note y->prefix y
+      Sequence a y->let (ws,call)=prefix y in (around (Sequence a):ws,call)
+      Let b a y->let (ws,call)=prefix y in (around (Let b a):ws,call)
+      _->([],x)
+    around node body=Expr (exprType body) (exprShape body) Generated Nothing (node body)
+
+bodies :: ClosedFunction -> [Expr]
+bodies input=functionBody (closedRoot input):map codeBody (M.elems (closedCode input))
+
+-- The functions whose twins the call sites of one closed function reach.
+sitesClosed :: M.Map Callee Product -> M.Map Callee Answer -> ClosedFunction -> S.Set Callee
+sitesClosed known answers input=S.fromList [callee | body<-bodies input,e<-nodes body,Just (callee,_,_,_)<-[site known answers e]]
+
+-- Rewrite the values an expression may end in (Core.Typed.FieldWorkers.leaves).
+mapLeaves :: (Expr -> Expr) -> Expr -> Expr
+mapLeaves f e=case exprNode e of
+  Let b a rest->e {exprNode=Let b a (mapLeaves f rest)}
+  LetPattern q a rest->e {exprNode=LetPattern q a (mapLeaves f rest)}
+  Sequence a b->e {exprNode=Sequence a (mapLeaves f b)}
+  Note x->e {exprNode=Note (mapLeaves f x)}
+  If c a b->e {exprNode=If c (mapLeaves f a) (mapLeaves f b)}
+  MatchTail s xs alts fallback->e {exprNode=MatchTail s xs [Alternative qs gs (mapLeaves f arm) | Alternative qs gs arm<-alts] (mapLeaves f fallback)}
+  Match s xs alts->e {exprNode=Match s xs [Alternative qs gs (mapLeaves f arm) | Alternative qs gs arm<-alts]}
+  _->f e
+
+-- A call in result position answers through the callee's twin, where that
+-- twin is among `present`.
+forward :: TypeContext -> M.Map Callee Product -> M.Map Callee Answer -> (CodeId -> Bool) -> Expr -> Expr
+forward (TypeContext linears _) known answers present e=case calleeOf x of
+  Just (g,args) | Just pr<-M.lookup g known,Just answer<-M.lookup g answers,length args==length (answerParameters answer),
+                  present (twinKey (productWidth pr) g),
+                  fits False (answerParameters answer) (answerResult answer) (map exprType args) (exprType x)->
+    Expr (exprType x) (linShapeT linears (exprType x)) Generated Nothing (CodeCall (twinKey (productWidth pr) g) [] args)
+  _->e
+  where x=unNote e
+
+-- Add the twins of the entries of one closed function that are wanted. Their
+-- calls in result position reach the twins of this closed function only; the
+-- rest of the image's twins do not exist yet (redirectReturnsClosed). The
+-- count is the twins.
+twinsClosed :: Namespace -> TypeContext -> M.Map Callee Product -> M.Map Callee Answer -> S.Set Callee -> CodeLibrary -> ClosedFunction
+  -> Either String (ClosedFunction,Int)
+twinsClosed (Namespace ns) types known answers wanted library input
+  | M.null twins=pure (input,0)
+  | otherwise=do
+      output<-rewriteClosed types (\root codes->Right (root,codes `M.union` twins)) (mergeClosedLibrary library input)
+      pure (output,M.size twins)
+  where
+    owner=functionName (closedRoot input)
+    space=Namespace (ns++"/returns/"++owner)
+    chosen=[(callee,pr,ps,body) | (callee,ps,body)<-entries input,callee `S.member` wanted,
+      Just pr<-[M.lookup callee known],twinKey (productWidth pr) callee `M.notMember` closedCode input]
+    here=S.fromList [twinKey (productWidth pr) callee | (callee,pr,_,_)<-chosen]<>M.keysSet (closedCode input)
+    twins=M.fromList (evalState (mapM twin chosen) 0)
+    twin :: (Callee,Product,[Binder],Expr) -> State Int (CodeId,CodeFunction)
+    twin (callee,pr,ps,body)=do
+      let originals=ps++allBinders body
+      copies<-mapM (\b->do
+        n<-get
+        put (n+1)
+        pure b {binderId=BinderId space n}) originals
+      let renames=M.fromList (zip (map binderId originals) (map binderId copies))
+          key=twinKey (productWidth pr) callee
+          body'=mapLeaves (forward types known answers (`S.member` here)) (renameBinders renames body)
+      pure (key,CodeFunction key EntryCode [] (take (length ps) copies) body')
+
+-- The call sites of one closed function call the twins, and its twins' calls
+-- in result position reach the twins of the image (`library` holds them).
+-- True: something changed.
+redirectReturnsClosed :: TypeContext -> M.Map Callee Product -> M.Map Callee Answer -> CodeLibrary -> ClosedFunction -> Either String (ClosedFunction,Bool)
+redirectReturnsClosed types known answers library input
+  | S.null (sitesClosed known answers input) && not (any isTwin (M.keys (closedCode input)))=pure (input,False)
+  | otherwise=do
+      output<-rewriteClosed types (\root codes->Right (root {functionBody=go (functionBody root)},M.mapWithKey code codes)) merged
+      pure (output,True)
+  where
+    merged=mergeClosedLibrary library input
+    twinKeys=S.fromList [twinKey (productWidth pr) callee | (callee,pr)<-M.toList known]
+    isTwin=(`S.member` twinKeys)
+    present key=M.member key (closedCode input) || M.member key (closedImports merged)
+    code key c
+      | isTwin key=c {codeBody=mapLeaves (forward types known answers present) (go (codeBody c))}
+      | otherwise=c {codeBody=go (codeBody c)}
+    go e=let e'=runIdentityChildren e in case site known answers e' of
+      Just (callee,pr,args,before) | LetPattern q rhs rest<-exprNode e',present (twinKey (productWidth pr) callee)->
+        let call=Expr (exprType rhs) (exprShape rhs) Generated Nothing (CodeCall (twinKey (productWidth pr) callee) [] args)
+        in foldr ($) (e' {exprNode=LetPattern q call rest}) before
+      _->e'
+    runIdentityChildren e=evalState (mapChildrenM (pure . go) e) ()

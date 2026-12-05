@@ -25,7 +25,8 @@
 -- of the function, where it is built once from the fields. Anything else (a
 -- capture, an unknown call) keeps the function as it is.
 module Core.Typed.FieldWorkers
-  (fieldWorkersClosed,redirectClosed,suppliedClosed,passedClosed,always,soleConstructors,blockedCallees,Callee(..),Forward,Supplied,Product) where
+  (fieldWorkersClosed,redirectClosed,suppliedClosed,passedClosed,always,soleConstructors,blockedCallees,Callee(..),Forward,Supplied,Product(..),Shape(..),
+   calleeOf,leaves,nodes,failing,unNote,closedRow,fits) where
 import Core.Typed.Syntax
 import Core.Typed.Close
 import Core.Typed.Walk
@@ -54,7 +55,7 @@ deepest=8
 data Shape=TupleShape | ConstructorShape String | RecordShape [String] deriving (Eq,Ord,Show)
 -- Field types are read from the type of the value at each place: a function
 -- and the calls of it name the same product at different instances.
-data Product=Product {productShape :: Shape,productWidth :: Int} deriving (Eq,Show)
+data Product=Product {productShape :: Shape,productWidth :: Int} deriving (Eq,Ord,Show)
 
 -- The field types of a product at a type, when the type is that product's.
 fieldsAt :: M.Map String Scheme -> Product -> Type -> Maybe [Type]

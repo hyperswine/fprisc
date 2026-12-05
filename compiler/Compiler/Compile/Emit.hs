@@ -27,6 +27,7 @@ import Codegen.Target.Common (dataSyntax, functionSymbol)
 import Codegen.Target.RV.Export (adapterHeap, adapterStack, renderAdapter)
 import Compiler.CommandLine (CompileArguments (..))
 import Compiler.Compile.Link (linkAndOptimize)
+import Codegen.Policy (Policy (..), Profile (..))
 import Compiler.Compile.Support (arities, bindNames, fst3, nativeSummary, phaseTime, symbolize, writeWhole)
 import Compiler.Compile.Tables (renderRootTables)
 import Compiler.Compile.Target (TargetConfig (..), buildTargetConfig)
@@ -412,7 +413,12 @@ emitNative ei = do
                | (h, uts, unit) <- checkedUnits,
                  unitsEmitted
              ]
-      linkedResult = linkAndOptimize opts codegen irPolicy remarkMode callbackMode artifactResults
+      -- as the erased pass (Codegen: optPairReturns): hosted Base on the 64-bit direct backends
+      typedProductWidth =
+        if Options.cgPairReturns codegen && Options.cgTypedReturns codegen && not (oArc opts) && not (oRaw opts) && Backend.tgtW (oTarget opts) == 8 && polProfile irPolicy == HostedBase
+          then productBackendWidth (nativeMode >>= nmBackend)
+          else 0
+      linkedResult = linkAndOptimize opts codegen irPolicy remarkMode callbackMode typedProductWidth artifactResults
       (linked, fusionNotes, trmcNotes) = either error id linkedResult
       declarationsResult = do
         (verified, _, _) <- linkedResult

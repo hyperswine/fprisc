@@ -250,6 +250,13 @@ consumeListSpines linked mapBodies definitions resetting excluded program = rewr
     importedWalkers=M.filterWithKey (\n _ -> '@' `elem` n && S.member (drop 1 (dropWhile (/='@') n)) leafHashes
                                             && not (any (`isPrefixOf` n) ["Leaf@","Node@","balance@","node@","rot"]))
                       (M.map (\(ps,b)->(ps,dropAliases M.empty b)) (mapBodies `M.difference` program))
+    -- A walker's product-return twin (Core.Typed.ProductReturns) is the
+    -- walker with its result in registers: a call of it on an owned map goes
+    -- to the walker twin all the same, which answers one value; the fields
+    -- are read from it as from any tuple.
+    home n=case splitAt 11 n of
+      ("$worker.ret",d:'.':rest) | d `elem` "2345678", M.member rest walkers -> rest
+      _ -> n
     wTwin n | M.member n program = walkerTwin n
             | otherwise = walkerTwin n++"."++unitTag
     -- (FNV-1a over the unit's own names: two units never hold the same set)
@@ -520,7 +527,7 @@ consumeListSpines linked mapBodies definitions resetting excluded program = rewr
         worker=(case tier of 0 -> "$worker.mapown.op."; 1 -> "$worker.mapown.loop."; _ -> "$worker.mapown.entry.")++name
         treeVars x=S.fromList [k | CLet k (CProj 2 (CVar y)) _<-nodes body, y==x]
         walkerCall x e=case spine e of
-          (CVar w,args) | Just (j,_,(wps,_))<-M.lookup w walkers, length args==length wps,
+          (CVar w0,args) | let w=home w0, Just (j,_,(wps,_))<-M.lookup w walkers, length args==length wps,
             treeArg x (args!!j), not (any (mentions x) (take j args++drop (j+1) args)) -> Just (wTwin w,args)
           (CVar o,args) | tier>=1, Just (j,ow,(ops,_))<-M.lookup o mapOps, length args==length ops,
             args!!j==CVar x, not (any (mentions x) (take j args++drop (j+1) args)) -> Just (ow,args)
@@ -579,7 +586,7 @@ consumeListSpines linked mapBodies definitions resetting excluded program = rewr
                         CIf c a d -> not (mentions k c) && (if mentions k a then moved a else moved d)
                         _ -> False
               -- the consumer in a is a walker keeping the d == 2 contract
-              contracted a=or [S.member w contractWalkers | n<-nodes a, (CVar w,_)<-[spine n], M.member w walkers]
+              contracted a=or [S.member w contractWalkers | n<-nodes a, (CVar w0,_)<-[spine n], let w=home w0, M.member w walkers]
               afterConsume ok2 rs ds e=case e of
                 CLet k a c -> not (mentions x a) && uses False a &&
                   afterConsume ok2 (if a `elem` map CVar (S.toList rs) then S.insert k rs else rs)

@@ -694,7 +694,12 @@ verifyRewrite before (Rewrite after _ generated _ _ _)=do
     (bad ("invalid physical parameters: "++n))) (M.toList after)
   let globals p=S.unions [S.fromList (freeVars body) S.\\ S.fromList ps | (ps,body)<-M.elems p]
       hooks=S.fromList ["$callPend","$callLeave","$loopLeave","$regionSeq","$regionOpen","$regionMark","$regionRoom","$receiveReady","$regionCycle","$receiveLoop"]
-      unknown=globals after S.\\ (globals before<>M.keysSet after<>hooks)
+      -- a product-return twin called under a call region is the function
+      -- it was made from (Core.Typed.Syntax.regionCall): same definition
+      plain n=case splitAt 11 n of
+        ("$worker.ret",d:'.':rest) | d `elem` "2345678"->[rest]
+        _->[]
+      unknown=globals after S.\\ (globals before<>S.fromList (concatMap plain (S.toList (globals before)))<>M.keysSet after<>hooks)
   unless (S.null unknown) (bad ("unbound generated references: "++unwords (S.toList unknown)))
 
 -- State bundling keeps the step at two arguments, including its dummy Unit,

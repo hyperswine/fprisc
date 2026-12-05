@@ -5,7 +5,7 @@ module Core.Typed.Syntax
   ( Binder(..), Reference(..), Origin(..), Expr(..), Node(..), Function(..), TypeContext(..), Pattern(..), PatNode(..), Alternative(..), Guard(..), MatchStyle(..), patternBinders, assumedArm,
     CodeId(..), CodeKind(..), CodeFunction(..), CodeContract(..), codeContract, codeAsFunction,
     UpdatePlan(..), UpdateBranch(..), UpdateField(..),
-    binderType, functionType, lambdaView,
+    binderType, functionType, lambdaView, regionCall,
   Decision(..), InlineReason(..), CallbackReason(..)
 ) where
 import Source.Span (SourceOffset)
@@ -150,3 +150,16 @@ data CallbackReason=Specialized | OverArity Int Int | TooDeep Int Int
   deriving (Eq,Ord,Show)
 data Decision=InlineDecision String String InlineReason
   | CallbackDecision String String CallbackReason deriving (Eq,Ord,Show)
+
+-- A product in registers cannot leave a call region: the region's exit takes
+-- one value. A product-return twin called under a region is the function it
+-- was made from (same parameters, same result as one value).
+regionCall :: Expr -> Expr
+regionCall e=case exprNode e of
+  Note x->e {exprNode=Note (regionCall x)}
+  CodeCall (CodeId name) [] args | Just plain<-untwinned name->e {exprNode=CodeCall (CodeId plain) [] args}
+  _->e
+  where
+    untwinned name=case splitAt 11 name of
+      ("$worker.ret",d:'.':rest) | d `elem` "2345678"->Just rest
+      _->Nothing

@@ -16,9 +16,11 @@ linkAndOptimize ::
   Policy ->
   Remark.Mode ->
   CallbackMode ->
+  -- the widest product the target answers in registers; 0: none
+  Int ->
   [Either String Linked.NativeArtifact] ->
   Either String (Linked.LinkedProgram, [FusionNote], [String])
-linkAndOptimize opts codegen irPolicy remarkMode callbackMode artifactResults = do
+linkAndOptimize opts codegen irPolicy remarkMode callbackMode productWidth artifactResults = do
   base <- sequence artifactResults >>= Linked.linkArtifacts
   (listed, listNotes) <-
     if oArc opts || oBuiltin opts || not (Options.cgListFuse codegen)
@@ -79,6 +81,13 @@ linkAndOptimize opts codegen irPolicy remarkMode callbackMode artifactResults = 
     if oArc opts || oBuiltin opts || Backend.tgtW (oTarget opts) /= 8 || not (Options.cgFieldWorkers codegen)
       then pure (built, [])
       else checkedStage "checked field workers" (Linked.fieldWorkersLinked built)
-  pure (fielded, notes, trmcNotes ++ fieldNotes)
+  -- A function that answers one product on every path answers its fields in
+  -- registers to the pattern bindings that take it apart
+  -- (FPR_NO_PAIR_RETURNS=1 keeps the allocation).
+  (returned, returnNotes) <-
+    if productWidth < 2
+      then pure (fielded, [])
+      else checkedStage "checked product returns" (Linked.productReturnsLinked productWidth fielded)
+  pure (returned, notes, trmcNotes ++ fieldNotes ++ returnNotes)
   where
     checkedStage label = either (Left . ((label ++ ": ") ++)) Right
