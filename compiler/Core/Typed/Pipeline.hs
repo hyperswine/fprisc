@@ -2,7 +2,7 @@
 -- Native semantic passes operate on a complete owned program before erasure.
 -- Layout authority stays attached to the closed product it helped construct.
 module Core.Typed.Pipeline
-  (ClosedProgram,closeProgram,specializeProgramWith,specializeProgramsWithDecisions,inlineProgramsWithDecisions,closedDecisions,closedTouched,planVectorReads,normalizeProgram,caseKnownProgram,resolveKnownProgram,closedArities,fusePrograms,fuseListProgramsWithHelpers,trmcPrograms,fieldWorkersPrograms,productReturnsPrograms,reuseProgram,callRegionsProgram,closedInput,closedDefinitions,closedLayouts,verifyClosedProgram) where
+  (ClosedProgram,closeProgram,specializeProgramWith,specializeProgramsWithDecisions,inlineProgramsWithDecisions,closedDecisions,closedTouched,planVectorReads,normalizeProgram,caseKnownProgram,resolveKnownProgram,closedArities,fusePrograms,fuseListProgramsWithHelpers,trmcPrograms,fieldWorkersPrograms,productReturnsPrograms,reusePrograms,callRegionsProgram,closedInput,closedDefinitions,closedLayouts,verifyClosedProgram) where
 import qualified Core.Typed.Syntax as D
 import Core.Typed.Program
 import Core.Typed.Syntax
@@ -30,6 +30,8 @@ import Control.Monad.State.Strict
 import Control.Monad (unless)
 import Data.Functor.Const (Const(..))
 import Data.List (nub)
+import Data.Maybe (mapMaybe)
+import Core.Typed.Contract (contractVariables)
 import qualified Data.Map.Strict as M
 import qualified Data.Set as S
 
@@ -334,14 +336,55 @@ callRegionsProgram arities targets members elided p=do
 -- Constructor reuse (Core.Typed.Reuse) in the definitions this product
 -- owns. `resetting`: the functions that may reset the pool, over the whole
 -- image. Nothing: no product is built over a cell.
-reuseProgram :: (Int -> Bool) -> S.Set String -> S.Set String -> ClosedProgram -> Either String (Maybe ClosedProgram,Int)
-reuseProgram scalarized resetting elided p=do
-  stepped<-traverse (Reuse.reuseClosed (programNamespace (closedInput p)) (programTypes (closedInput p)) scalarized resetting) (M.withoutKeys (closedDefinitions p) elided)
-  let changed=M.keysSet (M.filter ((>0) . snd) stepped)
-  if S.null changed then pure (Nothing,0) else do
-    let output=ClosedProgram (closedInput p) (closedLayouts p) (M.map fst stepped `M.union` closedDefinitions p) (closedDecisions p) changed
-    verifyLinkedStep output
-    pure (Just output,sum (map snd (M.elems stepped)))
+-- Constructor reuse over every artifact of the image. A definition whose
+-- result can be built over a parameter's cell gets a consuming worker
+-- (Core.Typed.Reuse.Plan) where some call in the image would hand it a cell;
+-- the worker lives with its definition, and callers import its contract.
+-- The count: products built over a cell and cells handed to a worker. The
+-- notes name the workers that were planned and not made.
+reusePrograms :: Ord key => (Int -> Bool) -> S.Set String -> M.Map key (S.Set String,ClosedProgram) -> Either String (M.Map key (Maybe ClosedProgram),Int,[String])
+reusePrograms scalarized resetting inputs=case map snd (M.elems inputs) of
+  []->pure (M.empty,0,[])
+  base:_->do
+    let owned=M.map (\(elided,p)->M.withoutKeys (closedDefinitions p) elided) inputs
+        types=programTypes (closedInput base)
+        namespace=programNamespace (closedInput base)
+        everything=concatMap M.elems (M.elems owned)
+        candidates=M.fromList (take 128 (mapMaybe (Reuse.planClosed resetting) everything))
+        -- only a definition that calls a candidate can hand it a cell
+        calls f=or [M.member g candidates | body<-functionBody (closedRoot f):map codeBody (M.elems (closedCode f)),
+          x<-FieldWorkers.nodes body,Just (FieldWorkers.DefinitionCallee g,_)<-[FieldWorkers.calleeOf x]]
+        reached=S.unions [Reuse.handedClosed namespace scalarized resetting candidates f | not (M.null candidates),f<-everything,calls f]
+        wanted=M.restrictKeys candidates reached
+        attempt f=either (const (f,Nothing)) (\(g,n)->(g,if n>0 then Just g else Nothing)) (Reuse.workerClosed namespace types resetting wanted f)
+        made=M.map (M.map attempt) owned
+        contracts=M.unions [closedOwnedContracts g | defs<-M.elems made,(_,Just g)<-M.elems defs]
+        -- a worker is used only where it is as general as its definition
+        general c=contractVariables c==(S.empty,S.empty)
+        plans=M.mapMaybe (\plan->case M.lookup (Reuse.planKey plan) contracts of
+          Just c | general c->Just plan {Reuse.planContract=Just c}
+          _->Nothing) wanted
+        refused=[name | name<-M.keys wanted,M.notMember name plans]
+        -- a worker that is not used is not kept
+        keep defs=M.mapWithKey (\name (f,g)->case g of
+          Just w | M.member name plans->(w,True)
+          _->(original name f,False)) defs
+        original name f=M.findWithDefault f name (M.unions (M.elems owned))
+        withWorkers=M.map keep made
+    library<-codeLibrary [w | defs<-M.elems withWorkers,(w,True)<-M.elems defs]
+    stepped<-traverse (traverse (\(f,worker)->do
+      (g,n)<-Reuse.reuseClosed namespace types scalarized resetting plans (if M.null plans then f else mergeClosedLibrary library f)
+      pure (if n>0 then g else f,n,worker || n>0))) withWorkers
+    outputs<-M.traverseWithKey (\key defs->do
+      let (_,p)=inputs M.! key
+          changed=S.fromList [name | (name,(_,_,True))<-M.toList defs]
+      if S.null changed then pure Nothing else do
+        let output=ClosedProgram (closedInput p) (closedLayouts p) (M.map (\(f,_,_)->f) defs `M.union` closedDefinitions p) (closedDecisions p) changed
+        verifyLinkedStep output
+        pure (Just output)) stepped
+    let total=sum [n | defs<-M.elems stepped,(_,n,_)<-M.elems defs]
+        workers=length [() | defs<-M.elems withWorkers,(_,True)<-M.elems defs]
+    pure (outputs,total,["# typed consuming workers: "++show workers | workers>0]++["# typed consuming worker not made: "++name | name<-refused])
 
 productReturnsPrograms :: Ord key => Int -> M.Map key (S.Set String,ClosedProgram) -> Either String (M.Map key (Maybe ClosedProgram),Int)
 productReturnsPrograms most inputs=case map snd (M.elems inputs) of

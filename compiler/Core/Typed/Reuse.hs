@@ -27,16 +27,23 @@
 -- Fields are evaluated before the store (Codegen.Lower), so a field may read
 -- the cell it is written into.
 --
+-- Consuming workers: a definition that, on every path, returns its
+-- parameter's cell or a product built over it gets a private entry
+-- (`$worker.consume.N.f`) that owns that parameter. A caller whose root is
+-- that argument, and not used after the call, hands the cell to the worker
+-- (Plan, planClosed, workerClosed; Core.Typed.Pipeline.reusePrograms makes
+-- the workers some call in the image reaches).
+--
 -- Not here yet, and still found by the erased pass that runs after erasure:
--- consuming workers (a callee that rebuilds its argument in place), list
--- spines, elements and owned maps.
-module Core.Typed.Reuse (reuseClosed) where
+-- list spines, elements and owned maps (Reuse.ListSpine).
+module Core.Typed.Reuse (reuseClosed,Plan(..),planClosed,handedClosed,workerClosed,consuming) where
 import Core.Typed.Syntax
 import Core.Typed.Close
 import Core.Typed.Walk
-import Core.Typed.FieldWorkers (Product(..),Shape(..),closedRow,failing,unNote)
+import Core.Typed.FieldWorkers (Product(..),Shape(..),Callee(..),calleeOf,closedRow,failing,unNote)
 import Core.Identity (BinderId(..),Namespace(..))
-import Type.Syntax (Scheme(..))
+import Type.Syntax (Scheme(..),Type(..))
+import Core.Typed.Contract (checkInstance)
 import Control.Monad.State.Strict
 import Compiler.VectorLayout (builderRuntimeName)
 import Data.Functor.Const (Const(..))
@@ -51,31 +58,147 @@ import qualified Data.Set as S
 -- both are left as they are.
 -- `scalarized`: the widths whose cheap local products the erased optimizer
 -- keeps in registers (Core.Opt.Pipeline.localProductsWith); such a local
--- needs no cell, so it is not made a root.
-reuseClosed :: Namespace -> TypeContext -> (Int -> Bool) -> S.Set String -> ClosedFunction -> Either String (ClosedFunction,Int)
-reuseClosed (Namespace ns) types scalarized resetting input=do
-  let (root,next)=function start (closedRoot input)
-      (codes,_)=runState (traverse (\c->state (code c)) (closedCode input)) next
-      changed=snd root || any snd (M.elems codes)
+-- needs no cell, so it is not made a root, unless it is updated.
+-- `plans`: the consuming workers a call may hand its root to; the input
+-- imports their contracts.
+reuseClosed :: Namespace -> TypeContext -> (Int -> Bool) -> S.Set String -> M.Map String Plan -> ClosedFunction -> Either String (ClosedFunction,Int)
+reuseClosed space types scalarized resetting plans input=do
+  let (root,codes,changed)=rewritten space scalarized resetting plans input
   if not changed then pure (input,0) else do
-    result<-rewriteClosed types (\_ _->Right (fst root,M.map fst codes)) input
+    result<-rewriteClosed types (\_ _->Right (root,codes)) input
     pure (result,total result-total input)
   where
+    total f=sum (map marks (functionBody (closedRoot f):map codeBody (M.elems (closedCode f))))
+
+-- The definitions whose consuming workers the closed function's calls
+-- would reach, before the workers are made (nothing is checked).
+handedClosed :: Namespace -> (Int -> Bool) -> S.Set String -> M.Map String Plan -> ClosedFunction -> S.Set String
+handedClosed space scalarized resetting plans input=
+  let (root,codes,_)=rewritten space scalarized resetting plans input
+      keys=S.fromList [k | body<-functionBody root:map codeBody (M.elems codes),x<-nodes body,CodeCall k _ _<-[exprNode x],consuming k]
+  in S.fromList [name | (name,plan)<-M.toList plans,S.member (planKey plan) keys]
+
+rewritten :: Namespace -> (Int -> Bool) -> S.Set String -> M.Map String Plan -> ClosedFunction -> (Function,M.Map CodeId CodeFunction,Bool)
+rewritten (Namespace ns) scalarized resetting plans input=(fst root,M.map fst codes,snd root || any snd (M.elems codes))
+  where
+    (root,next)=function start (closedRoot input)
+    (codes,_)=runState (traverse (\c->state (code c)) (closedCode input)) next
     owner=functionName (closedRoot input)
     space=ns++"/reuse/"++owner
     everyBinder=concat [functionParameters f++allBinders (functionBody f) | f<-closedRoot input:map codeAsFunction (M.elems (closedCode input))]
     start=1+maximum (0:[n | b<-everyBinder,BinderId (Namespace s) n<-[binderId b],s==space])
-    function n f=let (body,n')=one n (functionName f) (functionBody f) in ((f {functionBody=body},sites body>sites (functionBody f)),n')
+    function n f=let (body,n')=one n (functionName f) (functionBody f) in ((f {functionBody=body},marks body>marks (functionBody f)),n')
     code c n=let CodeId name=codeId c
                  (body,n')=one n name (codeBody c)
-             in ((c {codeBody=body},sites body>sites (codeBody c)),n')
+             in ((c {codeBody=body},marks body>marks (codeBody c)),n')
+    -- a consuming worker's body was proved when it was made
     one n name body
-      | "$worker.ret" `isPrefixOf` name || builder body=(body,n)
-      | otherwise=runState (rewrite (Namespace space) owner scalarized resetting body) n
-    total f=sum (map sites (functionBody (closedRoot f):map codeBody (M.elems (closedCode f))))
+      | "$worker.ret" `isPrefixOf` name || "$worker.consume." `isPrefixOf` name || builder body=(body,n)
+      | otherwise=runState (rewrite (Namespace space) owner scalarized (Env resetting plans) body) n
+
+-- What the proof reads: the functions that may reset the pool, and the
+-- consuming workers there are.
+data Env=Env {envResetting :: S.Set String,envPlans :: M.Map String Plan}
+
+-- A consuming worker: a private entry of the definition, its parameter at
+-- `planSlot` owned. Every path returns that parameter's cell, or a product
+-- of `planShape` built over it, so a caller that hands it a cell gets the
+-- same cell back. Other parameters stay borrowed.
+-- `planContract`: the worker's, once it is made; a call is handed to it
+-- only as an instance of it, as Core.Typed.Verify checks the call.
+data Plan=Plan {planSlot :: Int,planShape :: Product,planArity :: Int,planKey :: CodeId,planContract :: Maybe CodeContract}
+
+consumeKey :: Int -> String -> CodeId
+consumeKey i name=CodeId ("$worker.consume."++show i++"."++name)
+
+-- The first parameter of a definition whose cell its result can be built
+-- over, as the erased pass chooses it (Reuse.reuseProgramWithImports).
+planClosed :: S.Set String -> ClosedFunction -> Maybe (String,Plan)
+planClosed resetting input
+  | "$worker." `isPrefixOf` name || null ps || length ps>64 || not (bounded 256 body) || builder body=Nothing
+  | otherwise=case [plan | (i,p)<-zip [0..] ps,Just plan<-[candidate i p]] of
+      plan:_->Just (name,plan)
+      []->Nothing
+  where
+    root=closedRoot input
+    name=functionName root
+    ps=functionParameters root
+    body=functionBody root
+    candidate i p=do
+      shape<-maybe (recursiveShape name i body) Just (freshShape body)
+      let plan=Plan i shape (length ps) (consumeKey i name) Nothing
+      _<-consumingBody resetting name plan (binderId p) body
+      pure plan
+
+-- The one product shape the definition's calls of itself pass at the slot.
+recursiveShape :: String -> Int -> Expr -> Maybe Product
+recursiveShape name slot e=case S.toList shapes of
+  [p] | productWidth p>0,productWidth p<=64->Just p
+  _->Nothing
+  where shapes=S.fromList [p | x<-nodes e,Just (DefinitionCallee f,args)<-[calleeOf x],f==name,a:_<-[drop slot args],Just p<-[productOf a]]
+
+-- The worker's body: the parameter is the root. A call of the definition
+-- itself whose argument at the slot is a product of the shape built from
+-- the root calls the worker with that product built over the cell.
+consumingBody :: S.Set String -> String -> Plan -> BinderId -> Expr -> Maybe Expr
+consumingBody resetting name plan root=go
+  where
+    roots=S.singleton root
+    safe=quiet resetting roots
+    i=planSlot plan
+    go e=case exprNode e of
+      Note x->(\x'->e {exprNode=Note x'}) <$> go x
+      If c a b | safe c->(\a' b'->e {exprNode=If c a' b'}) <$> go a <*> go b
+      _ | Just (DefinitionCallee f,args)<-calleeOf e,f==name,length args==planArity plan,all safe args,
+          not (any (mentions roots) (drop (i+1) args)),Just arg<-cell (args!!i)->
+          Just (e {exprNode=CodeCall (planKey plan) [] (take i args++[arg]++drop (i+1) args)})
+      _->consume (Env resetting M.empty) root roots (planShape plan) e
+    -- only a product written in place, or an update of the root, is built
+    -- over a cell (Core.Typed.Verify)
+    cell a=case exprNode (unNote a) of
+      Construct {} | fits->over
+      TupleValue {} | fits->over
+      RecordValue {} | fits->over
+      RecordUpdate b _ | fits,isRoot roots b->over
+      PlannedUpdate b _ | fits,isRoot roots b->over
+      _->Nothing
+      where fits=productOf a==Just (planShape plan)
+            over=Just (a {exprNode=ReuseCell root a})
+
+-- The workers of the definition among `plans`, made as its private
+-- entries: a copy of the body under fresh binders, proved again. The
+-- count is the workers.
+workerClosed :: Namespace -> TypeContext -> S.Set String -> M.Map String Plan -> ClosedFunction -> Either String (ClosedFunction,Int)
+workerClosed (Namespace ns) types resetting plans input=case M.lookup name plans of
+  Just plan | M.notMember (planKey plan) (closedCode input)->do
+    let originals=ps++allBinders (functionBody root)
+        copies=[b {binderId=BinderId (Namespace space) n} | (b,n)<-zip originals [0..]]
+        renames=M.fromList (zip (map binderId originals) (map binderId copies))
+        params=take (length ps) copies
+        body=renameBinders renames (functionBody root)
+    out<-maybe (Left ("typed reuse: the worker of "++name++" no longer proves")) Right
+      (consumingBody resetting name plan (binderId (params!!planSlot plan)) body)
+    output<-rewriteClosed types (\r codes->Right (r,M.insert (planKey plan) (CodeFunction (planKey plan) EntryCode [] params out) codes)) input
+    pure (output,1)
+  _->pure (input,0)
+  where
+    root=closedRoot input
+    name=functionName root
+    ps=functionParameters root
+    space=ns++"/consume/"++name
 
 sites :: Expr -> Int
 sites e=length [() | x<-nodes e,ReuseCell {}<-[exprNode x]]
+
+-- Cells built over, and cells handed to a consuming worker.
+marks :: Expr -> Int
+marks e=length [() | x<-nodes e,case exprNode x of
+  ReuseCell {}->True
+  CodeCall k _ _->consuming k
+  _->False]
+
+consuming :: CodeId -> Bool
+consuming (CodeId k)="$worker.consume." `isPrefixOf` k
 
 builder :: Expr -> Bool
 builder e=or [True | x<-nodes e,case exprNode x of ListBuilder {}->True;SetField {}->True;_->False]
@@ -89,8 +212,8 @@ nodes e=e:concatMap nodes (kids e)
 bounded :: Int -> Expr -> Bool
 bounded n e=length (take (n+1) (nodes e))<=n
 
-rewrite :: Namespace -> String -> (Int -> Bool) -> S.Set String -> Expr -> State Int Expr
-rewrite space owner scalarized resetting=go
+rewrite :: Namespace -> String -> (Int -> Bool) -> Env -> Expr -> State Int Expr
+rewrite space owner scalarized env=go
   where
     go :: Expr -> State Int Expr
     go e=case exprNode e of
@@ -99,7 +222,7 @@ rewrite space owner scalarized resetting=go
       Let x a b->do
         a'<-go a
         b'<-go b
-        pure e {exprNode=Let x a' (maybe b' (\shape->tryRoot resetting (binderId x) shape b') (root a'))}
+        pure e {exprNode=Let x a' (maybe b' (\shape->tryRoot env (binderId x) shape b') (rootIn (binderId x) a' b'))}
       -- a product taken apart where it is built has no name: it is given
       -- one when the cell is then built over
       LetPattern p a b | not (whole p)->do
@@ -114,6 +237,11 @@ rewrite space owner scalarized resetting=go
     root a=case freshShape a of
       Just shape | not (scalarized (productWidth shape) && cheapTree a)->Just shape
       _->Nothing
+    -- the erased optimizer takes apart only a local whose every use reads
+    -- a field: one updated, passed or returned keeps its cell
+    rootIn x a b=case freshShape a of
+      Just shape | not (projected (S.singleton x) b)->Just shape
+      _->root a
     guard (BoolGuard x)=BoolGuard <$> go x
     guard (PatternGuard p x)=PatternGuard p <$> go x
     whole p=case patNode p of Bind _->True;_->False
@@ -127,13 +255,29 @@ rewrite space owner scalarized resetting=go
         let uid=BinderId space n
             x=Binder uid ("$reuse_"++show n++"."++owner) (Forall [] [] (exprType a)) (exprShape a)
             body=use (a {exprOrigin=Generated,exprOffset=Nothing,exprNode=Var (Local uid)})
-            tried=tryRoot resetting uid shape body
-        if sites tried>sites body then put (n+1) >> pure (plain {exprNode=Let x a tried}) else pure plain
+            tried=tryRoot env uid shape body
+        if marks tried>marks body then put (n+1) >> pure (plain {exprNode=Let x a tried}) else pure plain
 
-tryRoot :: S.Set String -> BinderId -> Product -> Expr -> Expr
-tryRoot resetting x shape b
-  | bounded 256 b=fromMaybe b (useRoot resetting x (S.singleton x) shape b)
+tryRoot :: Env -> BinderId -> Product -> Expr -> Expr
+tryRoot env x shape b
+  | bounded 256 b=fromMaybe b (useRoot env x (S.singleton x) shape b)
   | otherwise=b
+
+-- Is every use of the local, or of a name bound to it, a field read or a
+-- pattern that takes it apart?
+projected :: S.Set BinderId -> Expr -> Bool
+projected xs e=case exprNode e of
+  Var (Local u)->S.notMember u xs
+  RecordField b _ | isRoot xs b->True
+  Let y a b | isRoot xs a->projected (S.insert (binderId y) xs) b
+  LetPattern p a b | isRoot xs a->projected (bindWhole p xs) b
+  Match _ ys alts | any (isRoot xs) ys->all (alternative ys) alts
+  MatchTail _ ys alts k | any (isRoot xs) ys->all (alternative ys) alts && projected xs k
+  _->all (projected xs) (kids e)
+  where
+    alternative ys (Alternative ps gs body)=let rs=altRoots xs ys ps in all (guard rs) gs && projected rs body
+    guard rs (BoolGuard g)=projected rs g
+    guard rs (PatternGuard _ g)=isRoot rs g || projected rs g
 
 -- The product a value is, when it is written in place.
 productOf :: Expr -> Maybe Product
@@ -143,6 +287,8 @@ productOf e=case exprNode x of
   RecordValue fs@(_:_) | Just row<-closedRow (exprType x),length row==length fs->Just (Product (RecordShape (map fst row)) (length fs))
   RecordUpdate {} | Just row@(_:_)<-closedRow (exprType x)->Just (Product (RecordShape (map fst row)) (length row))
   PlannedUpdate {} | Just row@(_:_)<-closedRow (exprType x)->Just (Product (RecordShape (map fst row)) (length row))
+  -- an open row with one layout: the plan names the fields it writes
+  PlannedUpdate _ (UpdatePlan _ [UpdateBranch _ fs@(_:_)])->Just (Product (RecordShape (map fst fs)) (length fs))
   ReuseCell _ y->productOf y
   _->Nothing
   where x=unNote e
@@ -227,7 +373,7 @@ resets resetting=go
       CallRegion _->True
       Var (Global f _)->S.member f resetting
       ClosureValue (CodeId l) _->S.member l resetting
-      CodeCall (CodeId l) _ xs->S.member l resetting || any go xs
+      CodeCall (CodeId l) _ xs->S.member (served l) resetting || any go xs
       JoinCall (CodeId l) _ xs->S.member l resetting || any go xs
       Apply {}->let (h,args)=spine e [] in dynamic h || any go (h:args)
       Lambda {}->True
@@ -239,6 +385,9 @@ resets resetting=go
     spine x acc=case exprNode x of
       Apply f a->spine f (a:acc)
       _->(x,acc)
+    -- a consuming worker runs its definition's body
+    served l | consuming (CodeId l)=drop 1 (dropWhile (/='.') (drop (length "$worker.consume.") l))
+             | otherwise=l
     -- a call through a value may be a call of anything
     dynamic h=case exprNode (unNote h) of
       Var (Global _ _)->False
@@ -298,8 +447,8 @@ arms resetting f roots xs alts
 -- Every path that returns hands back the root's cell: the root itself, or a
 -- product of its shape built over it. A value that hands the cell to a `let`
 -- makes that local the next root, when nothing after it names the old one.
-consume :: S.Set String -> BinderId -> S.Set BinderId -> Product -> Expr -> Maybe Expr
-consume resetting root roots shape e=case exprNode e of
+consume :: Env -> BinderId -> S.Set BinderId -> Product -> Expr -> Maybe Expr
+consume env root roots shape e=case exprNode e of
   Note x->put . Note <$> again roots x
   Var (Local y) | S.member y roots->Just e
   Construct {} | productOf e==Just shape,all ro (kids e)->Just (over root)
@@ -313,27 +462,45 @@ consume resetting root roots shape e=case exprNode e of
     | ro a->put . Let y a <$> again roots b
     | not (mentions roots b)->do
         a'<-again roots a
-        put . Let y a' <$> consume resetting (binderId y) (S.singleton (binderId y)) shape b
+        put . Let y a' <$> consume env (binderId y) (S.singleton (binderId y)) shape b
   LetPattern p a b
     | isRoot roots a->put . LetPattern p a <$> again (bindWhole p roots) b
     | ro a->put . LetPattern p a <$> again roots b
   Sequence a b | ro a->put . Sequence a <$> again roots b
   If c a b | ro c->(\a' b'->put (If c a' b')) <$> again roots a <*> again roots b
-  Match style xs alts->put . Match style xs <$> arms resetting again roots xs alts
-  MatchTail style xs alts k->(\alts' k'->put (MatchTail style xs alts' k')) <$> arms resetting again roots xs alts <*> again roots k
+  Match style xs alts->put . Match style xs <$> arms (envResetting env) again roots xs alts
+  MatchTail style xs alts k->(\alts' k'->put (MatchTail style xs alts' k')) <$> arms (envResetting env) again roots xs alts <*> again roots k
   Fail _->Just e
+  -- the cell is handed to a callee whose worker builds its result over it
+  _ | Just (DefinitionCallee f,args)<-calleeOf e,Just plan<-M.lookup f (envPlans env),planShape plan==shape,
+      length args==planArity plan,isRoot roots (args!!planSlot plan),
+      and [ro a | (j,a)<-zip [0..] args,j/=planSlot plan],
+      maybe True (\c->either (const False) (const True) (checkInstance c [] (foldr (TFn . exprType) (exprType e) args))) (planContract plan)->
+        Just (put (CodeCall (planKey plan) [] args))
   _->Nothing
   where
     put node=e {exprNode=node}
     over y=e {exprNode=ReuseCell y e}
-    ro=quiet resetting roots
-    again rs=consume resetting root rs shape
+    ro=quiet (envResetting env) roots
+    again rs=consume env root rs shape
+
+-- The argument `depth` applications down the spine, replaced.
+setArg :: Int -> Expr -> Expr -> Expr
+setArg depth new e=case exprNode e of
+  Apply f a | depth==0->e {exprNode=Apply f new}
+            | otherwise->e {exprNode=Apply (setArg (depth-1) new f) a}
+  _->e
+
+spine :: Expr -> [Expr] -> (Expr,[Expr])
+spine x acc=case exprNode x of
+  Apply f a->spine f (a:acc)
+  _->(x,acc)
 
 -- The root's last use may feed any continuation. That does not show the
 -- whole expression returns the root's cell, so this is kept apart from
 -- `consume`, whose result may be the next root.
-useRoot :: S.Set String -> BinderId -> S.Set BinderId -> Product -> Expr -> Maybe Expr
-useRoot resetting root roots shape e=case consume resetting root roots shape e of
+useRoot :: Env -> BinderId -> S.Set BinderId -> Product -> Expr -> Maybe Expr
+useRoot env root roots shape e=case consume env root roots shape e of
   Just out->Just out
   Nothing->case exprNode e of
     Note x->put . Note <$> again roots x
@@ -341,18 +508,27 @@ useRoot resetting root roots shape e=case consume resetting root roots shape e o
       | isRoot roots a->put . Let y a <$> again (S.insert (binderId y) roots) b
       | ro a->put . Let y a <$> again roots b
       | not (mentions roots b)->do
-          a'<-consume resetting root roots shape a
-          Just (put (Let y a' (tryRoot resetting (binderId y) shape b)))
+          a'<-consume env root roots shape a
+          Just (put (Let y a' (tryRoot env (binderId y) shape b)))
     LetPattern p a b
       | isRoot roots a->put . LetPattern p a <$> again (bindWhole p roots) b
       | ro a->put . LetPattern p a <$> again roots b
     Sequence a b | ro a->put . Sequence a <$> again roots b
     If c a b | ro c->(\a' b'->put (If c a' b')) <$> again roots a <*> again roots b
-    Match style xs alts | Just alts'<-arms resetting again roots xs alts->Just (put (Match style xs alts'))
-    MatchTail style xs alts k | Just alts'<-arms resetting again roots xs alts,Just k'<-again roots k->Just (put (MatchTail style xs alts' k'))
+    Match style xs alts | Just alts'<-arms (envResetting env) again roots xs alts->Just (put (Match style xs alts'))
+    MatchTail style xs alts k | Just alts'<-arms (envResetting env) again roots xs alts,Just k'<-again roots k->Just (put (MatchTail style xs alts' k'))
     _ | ro e->Just e
-      | otherwise->Nothing
+    -- the root's last use is an argument that hands the cell on (to a
+    -- consuming worker, or a product built over it): the other
+    -- arguments do not name the root and reset nothing, whatever order
+    -- they are evaluated in
+    Apply {} | (h,args)<-spine e [],Var (Global _ _)<-exprNode (unNote h),
+               [(k,a)]<-[(k,a) | (k,a)<-zip [0..] args,mentions roots a],
+               and [ro x | (j,x)<-zip [0..] args,j/=k]->do
+      a'<-consume env root roots shape a
+      if marks a'>marks a then Just (setArg (length args-1-k) a' e) else Nothing
+    _->Nothing
   where
     put node=e {exprNode=node}
-    ro=quiet resetting roots
-    again rs=useRoot resetting root rs shape
+    ro=quiet (envResetting env) roots
+    again rs=useRoot env root rs shape

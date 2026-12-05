@@ -255,14 +255,13 @@ reuseLinked scalarized planned p=do
   let programs=map (nativeProgram . artifactCore) (M.elems (linkedArtifacts p))
       shared=M.keysSet (M.filter null (M.unionsWith (\a b->if a==b then a else Nothing) (map (M.map Just) programs)))
       resetting=poolResettersWith (planned `S.union` shared) (M.unions programs)
-  changed<-traverse (\a->reuseNative scalarized resetting (artifactElided a) (artifactCore a)) (linkedArtifacts p)
-  let made=sum (map snd (M.elems changed))
-  if made==0 then pure (p,[]) else do
-    artifacts<-M.traverseWithKey (\key a->case fst (changed M.! key) of
+  (changed,made,notes)<-reuseNativePrograms scalarized resetting (M.map (\a->(artifactElided a,artifactCore a)) (linkedArtifacts p))
+  if made==0 then pure (p,notes) else do
+    artifacts<-M.traverseWithKey (\key a->case M.findWithDefault Nothing key changed of
       Nothing->pure a
       Just core->artifact key (artifactExports a) (artifactElided a) core) (linkedArtifacts p)
     output<-linkArtifacts (M.elems artifacts)
-    pure (output,["# typed constructor reuse: "++show made])
+    pure (output,("# typed constructor reuse: "++show made):notes)
 
 -- The call regions of a region plan, written into the checked code of each
 -- artifact: per artifact, the arities the plan read, caller -> callees under

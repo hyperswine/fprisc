@@ -37,7 +37,7 @@ close fn=right (evalState (closeFunction space freshName types fn) 0)
   where freshName _=do n<-get;put (n+1);pure ("closed"++show (n::Int))
 nodes x=x:concatMap nodes (getConst (mapChildrenM (\c->Const [c]) x))
 roots f=[r | x<-nodes (functionBody (closedRoot f)),ReuseCell r _<-[exprNode x]]
-run resetting fn=right (reuseClosed space types (const False) (S.fromList resetting) (close fn))
+run resetting fn=right (reuseClosed space types (const False) (S.fromList resetting) M.empty (close fn))
 
 main=do
   let a=b 0 int;x=b 1 pair
@@ -102,5 +102,31 @@ main=do
   let unused=Function "unused" [a] (e int (LetPattern (Pattern pair "p" (TuplePattern [bindP q,bindP r])) (tuple [ref a,ref a]) (ref q)))
   check "no name is made where nothing is built over the cell" (snd (run [] unused)==0)
   -- where the erased optimizer keeps a cheap local pair in registers, it needs no cell
-  check "a cheap local product the optimizer scalarizes is not made a root" (snd (right (reuseClosed space types (==2) S.empty (close bump)))==0)
+  check "a cheap local product the optimizer scalarizes is not made a root" (snd (right (reuseClosed space types (==2) S.empty M.empty (close bump)))==0)
+  -- opened m = let x = { m | a = 1 } in { x | b = 2 }, over an open row
+  -- with one layout, where every width is scalarized (no pair returns):
+  -- the plan names the product, and an updated local is never scalarized
+  let row=TRec (RExt "a" int (RExt "b" int (RV 7)))
+      m=b 8 row;o=b 9 row
+      plan k v=UpdatePlan [k] [UpdateBranch 5 [(n,if n==k then ReplaceField (e int (IntValue v)) else KeepField) | n<-["a","b"]]]
+      opened=Function "opened" [m] (letIn o (e row (PlannedUpdate (ref m) (plan "a" 1))) (e row (PlannedUpdate (ref o) (plan "b" 2))))
+      (openedOut,n5)=right (reuseClosed space types (const True) S.empty M.empty (close opened))
+  check "an update over an open row with one layout is built over an updated local" (n5==1 && roots openedOut==[binderId o])
+  -- step p = (p.1, p.0 + 1); caller a = let x = (a, a) in step x:
+  -- step gets a consuming worker, and the caller hands it x's cell
+  let sp=b 10 pair
+      step=Function "step" [sp] (tuple [field 30 1 sp,invoke int "+" [field 31 0 sp,e int (IntValue 1)]])
+      caller=Function "caller" [a] (letIn x (tuple [ref a,ref a]) (invoke pair "step" [ref x]))
+      Just (stepName,plan)=planClosed S.empty (close step)
+      (stepWorker,made)=right (workerClosed space types S.empty (M.singleton stepName plan) (close step))
+      contract=closedOwnedContracts stepWorker M.! planKey plan
+      library=right (codeLibrary [stepWorker])
+      plans=M.singleton stepName plan {planContract=Just contract}
+      (handed,n6)=right (reuseClosed space types (const False) S.empty plans (mergeClosedLibrary library (close caller)))
+      calls f=[k | x<-nodes (functionBody (closedRoot f)),CodeCall k _ _<-[exprNode x]]
+  check "a definition that rebuilds its parameter gets a consuming worker" (planSlot plan==0 && made==1 && M.member (planKey plan) (closedCode stepWorker))
+  check "a fresh local passed to a consuming definition is handed to its worker" (n6==1 && calls handed==[planKey plan])
+  -- passed on: caller2 a = let x = (a, a) in (step x, x.0) reads x after the call
+  let caller2=Function "caller2" [a] (letIn x (tuple [ref a,ref a]) (e (TTupT [pair,int]) (TupleValue [invoke pair "step" [ref x],field 32 0 x])))
+  check "a local read after the call keeps its cell" (snd (right (reuseClosed space types (const False) S.empty plans (mergeClosedLibrary library (close caller2))))==0)
   putStrLn "typed reuse: ok"

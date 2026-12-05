@@ -52,6 +52,8 @@ reuseProgramWithImports linked mapBodies imports resetting excluded prog = (spin
       -- Do not assume calls, closures or other parameters are disjoint from
       -- a borrowed input. The caller establishes disjointness for the clone.
       let worker="$worker.consume."++show i++"."++name
+      -- made on the checked code already (Core.Typed.Reuse)
+      if M.member worker prog then Nothing else pure ()
       _ <- consumingBody name ps i shape worker b'
       pure (i,shape,length ps,worker)
     consumingBody name ps i shape worker = go
