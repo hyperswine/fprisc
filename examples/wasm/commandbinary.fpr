@@ -1,0 +1,116 @@
+# Decoder for the wasm32 WASI command profile used by QOS qsh. The declaration
+# contract is exact. Only the instruction subset below enters the existing VM.
+unsafe module.
+V = use "wasmvm".
+S = use "std/string".
+L = use "std/list".
+M = use "std/map".
+R = use "std/result".
+
+bytes = S.fromCodes.
+# Sections 1,2,3,5,7. The signatures are (i32,i32,i32,i32)->i32 and ()->().
+section id payload = strcat (bytes [id,strlen payload]) payload.
+importField name = strJoin "" [bytes [22],"wasi_snapshot_preview1",bytes [strlen name],name,bytes [0,0]].
+declarations = strJoin "" [
+  bytes [0,97,115,109,1,0,0,0],
+  section 1 (bytes [2,96,4,127,127,127,127,1,127,96,0,0]),
+  section 2 (strJoin "" [bytes [2],importField "fd_write",importField "fd_read"]),
+  section 3 (bytes [1,1]), section 5 (bytes [1,1,1,1]),
+  section 7 (strJoin "" [bytes [2,6],"memory",bytes [2,0,6],"_start",bytes [0,2]])].
+at s p = if p >= 0 and p < strlen s then charAt s p else 0 - 1.
+# Only nonnegative constants and lengths fitting the one-page profile.
+leb signed s p = lebAt signed s p 0 1.
+lebAt signed s p total scale =
+  b = at s p;
+  if b < 0 or scale > 16384 then Err "invalid or truncated LEB" else
+  value = total + (b % 128) * scale;
+  if b >= 128 then lebAt signed s (p + 1) value (scale * 128) else
+  if value > 65536 or (signed and b >= 64) then Err "integer outside command profile" else Ok (value,p + 1).
+
+# Consume a length-delimited region before decoding its contents.
+chunk s p = leb False s p |> R.andThen (fn pair ->
+  (n,start) = pair;
+  if n > strlen s - start then Err "truncated region" else Ok (substr s start n,start + n)).
+readSection id s p = if at s p != id then Err "expected section {id}" else chunk s (p + 1).
+
+instructions body p depth acc =
+  op = at body p;
+  if op == 11 then Ok (L.reverse acc,p + 1)
+  else if op == 65 then leb True body (p + 1) |> R.andThen (fn pair ->
+    (n,next) = pair; instructions body next depth (V.Const (V.VI32 n) :: acc))
+  else if op == 2 or op == 3 or op == 4 then
+    if depth >= 8 or at body (p + 1) != 64 then Err "unsupported block type or depth" else
+      instructions body (p + 2) (depth + 1) Nil |> R.andThen (fn pair ->
+        (inner,next) = pair; bt = V.BT Nil Nil;
+        instr = if op == 2 then V.Block bt inner else if op == 3 then V.Loop bt inner else V.If bt inner Nil;
+        instructions body next depth (instr :: acc))
+  else if op == 32 or op == 33 then
+    index = at body (p + 1);
+    if index < 0 or index > 3 then Err "invalid local" else
+    instructions body (p + 2) depth ((if op == 32 then V.LocalGet index else V.LocalSet index) :: acc)
+  else if op == 45 or op == 58 then
+    if at body (p + 1) != 0 or at body (p + 2) != 0 then Err "unsupported byte memory operand" else
+    instructions body (p + 3) depth ((if op == 45 then V.Load V.TI32 1 False 0 else V.Store V.TI32 1 0) :: acc)
+  else if op == 106 or op == 107 or op == 110 or op == 112 or op == 70 then
+    arithmetic = case op of 106 -> V.IAdd | 107 -> V.ISub | 110 -> V.IDivU | _ -> V.IRemU;
+    instructions body (p + 1) depth ((if op == 70 then V.IRelop V.S32 V.IEq else V.IBinop V.S32 arithmetic) :: acc)
+  else if op == 40 or op == 54 then
+    if at body (p + 1) != 2 or at body (p + 2) != 0 then Err "unsupported memory operand" else
+    instructions body (p + 3) depth ((if op == 40 then V.Load V.TI32 4 False 0 else V.Store V.TI32 4 0) :: acc)
+  else if op == 12 or op == 13 or op == 16 then
+    arg = at body (p + 1);
+    if arg < 0 or (if op == 16 then arg > 1 else arg >= depth) then Err "invalid call or branch" else
+    instructions body (p + 2) depth ((if op == 16 then V.Call arg else if op == 12 then V.Br arg else V.BrIf arg) :: acc)
+  else if op == 0 or op == 69 or op == 71 then
+    instructions body (p + 1) depth ((if op == 0 then V.Unreachable else if op == 69 then V.IEqz V.S32 else V.IRelop V.S32 V.INe) :: acc)
+  else Err "unsupported or missing opcode at {p}".
+
+# Every supported operand is i32 and every block has an empty signature.
+# Each nested body starts with zero available operands. A terminal branch
+# may discard the current stack. Reject dead instruction suffixes in v1.
+checkStack Nil height = if height == 0 then Ok Unit else Err "unbalanced operand stack".
+checkStack (op :: rest) height = case op of
+    V.Const _ -> checkStack rest (height + 1)
+  | V.LocalGet _ -> checkStack rest (height + 1)
+  | V.LocalSet _ -> stackEffect 1 0 rest height
+  | V.Load _ _ _ _ -> stackEffect 1 1 rest height
+  | V.Store _ _ _ -> stackEffect 2 0 rest height
+  | V.IBinop _ _ -> stackEffect 2 1 rest height
+  | V.IRelop _ _ -> stackEffect 2 1 rest height
+  | V.IEqz _ -> stackEffect 1 1 rest height
+  | V.Call _ -> stackEffect 4 1 rest height
+  | V.BrIf _ -> stackEffect 1 0 rest height
+  | V.Br _ -> terminal rest
+  | V.Unreachable -> terminal rest
+  | V.Loop _ inner -> checkStack inner 0 |> R.andThen (fn u -> checkStack rest height)
+  | V.Block _ inner -> checkStack inner 0 |> R.andThen (fn u -> checkStack rest height)
+  | V.If _ inner _ -> checkStack inner 0 |> R.andThen (fn u -> stackEffect 1 0 rest height)
+  | _ -> Err "unexpected validation opcode".
+stackEffect consumed produced rest height = if height < consumed then Err "operand stack underflow" else checkStack rest (height - consumed + produced).
+terminal Nil = Ok Unit.
+terminal _ = Err "unsupported unreachable instruction suffix".
+
+function code = if at code 0 != 1 then Err "expected one function" else
+  chunk code 1 |> R.andThen (fn pair ->
+    (body,end) = pair;
+    if end != strlen code or strlen body < 3 or substr body 0 3 != bytes [1,4,127] then Err "unexpected locals or trailing code" else
+    instructions body 3 0 Nil |> R.andThen (fn parsed ->
+      (ops,next) = parsed; if next == strlen body then checkStack ops 0 |> R.map (fn u -> ops) else Err "trailing function instructions")).
+
+segment data = if at data 0 != 1 or at data 1 != 0 or at data 2 != 65 then Err "expected one active data segment" else
+  leb True data 3 |> R.andThen (fn pair ->
+    (offset,p) = pair; if at data p != 11 then Err "invalid data offset" else
+    chunk data (p + 1) |> R.andThen (fn item ->
+      (payload,end) = item; if end != strlen data or offset + strlen payload > 65536 then Err "invalid data segment" else Ok (offset,payload))).
+
+program ops seg =
+  io = V.FuncType [V.TI32,V.TI32,V.TI32,V.TI32] [V.TI32]; start = V.FuncType Nil Nil;
+  V.Program {types = [io,start], imports = [V.Import "wasi_snapshot_preview1" "fd_write" io,V.Import "wasi_snapshot_preview1" "fd_read" io],
+    funcs = M.insert 0 (V.Func start [V.TI32,V.TI32,V.TI32,V.TI32] ops) M.ints, tableSize = 0, table = M.ints, memMin = 1, memMax = 1,
+    globals = Nil, datas = [seg], exports = M.insert "_start" 2 M.strings, start = 0 - 1}.
+
+decode src = if strlen src > 16384 or not (S.startsWith declarations src) then Err "unsupported wasm32 command declarations or size" else
+  readSection 10 src (strlen declarations) |> R.andThen (fn item ->
+    (code,p) = item; function code |> R.andThen (fn ops ->
+      readSection 11 src p |> R.andThen (fn last ->
+        (data,end) = last; if end != strlen src then Err "trailing sections" else segment data |> R.map (program ops)))).
