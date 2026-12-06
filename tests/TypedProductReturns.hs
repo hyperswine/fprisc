@@ -165,6 +165,24 @@ main=do
         (caseTail (ref t8) [Alternative [bindP p8] [] (invoke int "observe" [ref p8])]))))
   check "a local also read whole in an arm is not a site" (S.null (sitesClosed known as escapes))
   check "a case whose pattern binds the value whole is not a site" (S.null (sitesClosed known as binds))
+  -- an inlined clause function matches all its parameters at once:
+  --   also (q, r) y = q + y      let t = split x x in (also's match over t and x)
+  let x10=b 90 int;t10=b 91 pair;q10=b 92 int;r10=b 93 int;y10=b 94 int;p10=b 95 pair
+      clauseTail ss alts=e int (MatchTail (FunctionMatch "also") ss alts (e int (Fail "no matching clause for also")))
+      inlined=close (Function "inlined" [x10] (e int (Let t10 (invoke pair "split" [ref x10,ref x10])
+        (clauseTail [ref t10,ref x10] [Alternative [tupleP [q10,r10],bindP y10] [] (invoke int "+" [ref q10,ref y10])]))))
+      (inlinedAfter,inlinedMoved)=right (redirectReturnsClosed types known as library inlined)
+      clauseWhole=close (Function "clauseWhole" [x10] (e int (Let t10 (invoke pair "split" [ref x10,ref x10])
+        (clauseTail [ref t10,ref x10] [Alternative [bindP p10,bindP y10] [] (invoke int "observe" [ref p10])]))))
+      clauseTwice=close (Function "clauseTwice" [x10] (e int (Let t10 (invoke pair "split" [ref x10,ref x10])
+        (clauseTail [ref t10,ref t10] [Alternative [tupleP [q10,r10],wild] [] (ref q10)]))))
+  check "a clause match that takes the product apart at one parameter is a site" (sitesClosed known as inlined==S.singleton (DefinitionCallee "split"))
+  check "the let of a clause match's parameter calls the twin" (inlinedMoved && verifyClosed types inlinedAfter==Right ()
+    && (case exprNode (functionBody (closedRoot inlinedAfter)) of
+          Let _ rhs _ | CodeCall (CodeId "$worker.ret2.split") [] _<-exprNode rhs->True
+          _->False))
+  check "a clause match that binds the product whole is not a site" (S.null (sitesClosed known as clauseWhole))
+  check "a clause match over the product at two parameters is not a site" (S.null (sitesClosed known as clauseTwice))
   -- a record's fields read by name
   let rec=TRec (RExt "a" int (RExt "c" int RNil))
       ra=b 40 int;rc=b 41 int

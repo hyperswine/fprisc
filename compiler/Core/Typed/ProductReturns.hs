@@ -224,8 +224,9 @@ live :: Product -> [Alternative] -> Bool
 live pr alts=or [not (other pr q) | Alternative [q] _ _<-alts]
 
 -- A local read only as the scrutinee of cases whose arms take the product
--- apart (directly or through another name for it), or, for a record, by its
--- fields; and read at least once. Elaboration binds a case's scrutinee to
+-- apart (directly or through another name for it), as one parameter of an
+-- inlined clause function's match whose clauses take it apart there, or, for
+-- a record, by its fields; and read at least once. Elaboration binds a case's scrutinee to
 -- such a local: `case f x of (a, b) -> ...` is `let t = f x in case t of ...`.
 readable :: Product -> BinderId -> Expr -> Bool
 readable pr t body=any (mentions t) (nodes body) && ok (S.singleton t) body
@@ -236,6 +237,10 @@ readable pr t body=any (mentions t) (nodes body) && ok (S.singleton t) body
       LetPattern q s rest | named xs s,fitsPattern q pr->ok xs rest
       Match CaseMatch [s] alts | named xs s->all (arm xs) alts && live pr alts
       MatchTail CaseMatch [s] alts k | named xs s->all (arm xs) alts && live pr alts && ok xs k
+      -- an inlined clause function matches all its parameters at once
+      -- (`also (m, cs) more = ...`): one of them is the product
+      Match (FunctionMatch _) ss alts | productWidth pr>=2,Just i<-position xs ss->all (ok xs) (dropAt i ss) && all (clause xs i) alts
+      MatchTail (FunctionMatch _) ss alts k | productWidth pr>=2,Just i<-position xs ss->all (ok xs) (dropAt i ss) && all (clause xs i) alts && ok xs k
       RecordField s (_:_) | RecordShape _<-productShape pr,named xs s->True
       ClosureValue _ cs->not (any (`S.member` xs) cs)
       CodeCall _ cs args->not (any (`S.member` xs) cs) && all (ok xs) args
@@ -243,6 +248,13 @@ readable pr t body=any (mentions t) (nodes body) && ok (S.singleton t) body
       ReuseCell root x->root `S.notMember` xs && ok xs x
       _->all (ok xs) (kids e)
     arm xs alt@(Alternative _ gs body')=shaped pr alt && all (guarded xs) gs && ok xs body'
+    position xs ss=case [i | (i,s)<-zip [0::Int ..] ss,named xs s] of
+      [i]->Just i
+      _->Nothing
+    dropAt i ss=[s | (j,s)<-zip [0..] ss,j/=i]
+    clause xs i (Alternative qs gs body')=case drop i qs of
+      q:_->shaped pr (Alternative [q] [] body') && all (guarded xs) gs && ok xs body'
+      []->False
     guarded xs g=case g of
       BoolGuard x->ok xs x
       PatternGuard _ x->ok xs x
