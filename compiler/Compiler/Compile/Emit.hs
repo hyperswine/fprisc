@@ -295,7 +295,7 @@ emitNative ei = do
         | otherwise = nativeUnit ("unit." ++ h) (unitConsOf h) unit
       reportTurnsOf = reportTurns opts codegen diagnostic
       typedInput = prepareTypedInput linkedTgt
-      typedLowering = reportTypedLowering linkedTgt
+      typedLowering = reportTypedLowering
       checkWidth = checkBuiltinWidth opts
       -- Checked entries can be owned by the root (including contracts
       -- added to prelude functions). Every unit also needs the physical
@@ -542,7 +542,6 @@ emitNative ei = do
                     typedFns
                     typedAgain
                     placedNames
-                    unitProgram
                     productParameters
                     (if oArc opts then S.empty else checkedCallbackTargets)
                     (NativeImports.readyTemplates prepared)
@@ -559,14 +558,7 @@ emitNative ei = do
             let packed = T.pack asm
             T.length packed `seq` directCheck ("unit " ++ takeFileName path) emission
             mapM_ putStrLn vnotes
-            typedLowering
-              lowered
-              placed
-              (M.keysSet unitProgram `S.difference` elide)
-              unitExt
-              (takeFileName path)
-              [("placed", unitProgram), ("mono", specialized), ("own", prog), ("ready", NativeImports.readyProgram prepared)]
-              emission
+            typedLowering lowered (takeFileName path) emission
             writeWhole path (T.unpack packed)
             nativeSummary (Options.diagNativeInsns diagnostic) ("unit " ++ takeFileName path) (T.unpack packed)
             applyReport (takeFileName path) (T.unpack packed)
@@ -708,7 +700,6 @@ emitNative ei = do
           rootTypedFns
           rootTypedAgain
           rootPlacedNames
-          (Regions.resultProgram (artifactRegions Linked.RootArtifact))
           rootProductParameters
           (if oArc opts then S.empty else checkedCallbackTargets)
           (NativeImports.readyTemplates rootReady)
@@ -760,20 +751,7 @@ emitNative ei = do
             (emHeapEquations rootEmission ++ map (adapterHeap . Exports.exportAdapter) checkedExports)
         )
   mapM_ putStrLn rootVNotes
-  typedLowering
-    rootLowered
-    (artifactRegions Linked.RootArtifact)
-    rootEmitted
-    rootExt
-    "root"
-    [ ("placed", Regions.resultProgram (artifactRegions Linked.RootArtifact)),
-      ("raw", rootProgRaw),
-      ("symbolized", rootProgSym),
-      ("mono", rootSpecialized),
-      ("own", rootProg),
-      ("ready", NativeImports.readyProgram rootReady)
-    ]
-    rootEmission
+  typedLowering rootLowered "root" rootEmission
   applyReport "root" rootAsm
   let admissionNotes =
         [ "# native-stack-budget-v1: " ++ codeName entry ++ " peak=" ++ show bytes ++ " limit=" ++ show limit ++ " scope=c-entry-closed-unit"

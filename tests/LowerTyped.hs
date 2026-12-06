@@ -16,6 +16,9 @@ import Core.Identity (BinderId (..), Namespace (..))
 import qualified Core.Region.Syntax as R
 import Core.Syntax (Core (..))
 import Core.Opt.Normalize (normIn)
+import Core.Opt.Pipeline (buildStringsIn)
+import Control.Exception (ErrorCall (..), evaluate, try)
+import Data.List (isInfixOf)
 import Core.Alpha (canonical)
 import Core.Typed.Syntax
 import Ownership.Shape (LShape (..))
@@ -118,7 +121,7 @@ main = do
       sameSay (ps, a) b = canonical (ps, a) == canonical (["a", "b"], b)
   check "the plan builds a string chain as the optimizer does"
     (either (const False) (`sameSay` sayBuilt) (Typed.planCore Typed.allRewrites layout say)
-      && snd (Typed.rewriteErased Typed.allRewrites (["a", "b"], sayErased)) == sayBuilt)
+      && buildStringsIn (normIn (S.fromList ["a", "b"]) sayErased) == sayBuilt)
   check "the plain plan keeps the chain"
     (either (const False) (`sameSay` sayErased) (Typed.planCore Typed.noRewrites layout say))
 
@@ -262,56 +265,27 @@ main = do
     Right ([], body) -> body == app (builderRuntimeName BuildEmpty) [CStr ""]
     _ -> False)
 
-  -- slice 2: emission takes the typed function where the erased lowering
-  -- of the same function agrees, keeps the erased one where it does not
+  -- emission emits a function from the typed lowering it is handed, and
+  -- from nothing else: with lowerings handed over, a function that has none
+  -- is a compiler error; with none handed over (`Nothing`), the program is
+  -- Core to lower as it is.
   let mode = NativeMode PerFunction StrictOff "typed-probe" (Just (DirectRV W64 HartTp)) False noTune False True False False
       target = rv64 {tgtNative = Just mode}
       prog = M.singleton "pick" (["n"], pickErased)
       typedOf fn = (either error id (Typed.lowerFn Typed.allRewrites (tgtPolicy target) layout prog M.empty (foreignEntries target) fn),
                     either error id (Typed.planCore Typed.allRewrites layout fn))
-      emitOn tgt typed = emitTypedProductProgramWithImports typed M.empty S.empty prog emptyProductParameters S.empty M.empty tgt False True []
+      emitWith typed = emitTypedProductProgramWithImports typed M.empty S.empty emptyProductParameters S.empty M.empty target False True []
         M.empty (publicSymbols S.empty) S.empty prog
-      emitWith = emitOn target
-      good = emitWith (M.singleton "pick" (typedOf pick))
-      plain = emitWith M.empty
-      -- a typed function for a different body under the same name
-      -- (the checking mode compares; outside it a function no pass reshaped
-      -- is emitted from its plan unseen)
-      wrong = emitOn (target {tgtTypedCompare = True}) (M.singleton "pick" (typedOf (pick {functionBody = ex tInt (MatchTail CaseMatch [local n]
-        [ Alternative [Pattern tInt "0" (IntegerPattern 0)] [] (int 1),
-          Alternative [Pattern tInt "m" (Bind m)] [BoolGuard (call tBool ">" [local m, int 5])] (local m) ]
-        (int 8))})))
-  check "emission takes the agreeing typed function" (tuTyped (emTypedUse good) == ["pick"] && null (tuDisagree (emTypedUse good)))
-  check "the typed function emits the same code" (emNative good == emNative plain)
-  check "in the checking mode a differing typed function is a disagreement and the erased code stays"
-    (map (\(f, _, _) -> f) (tuDisagree (emTypedUse wrong)) == ["pick"] && null (tuTyped (emTypedUse wrong)) && emNative wrong == emNative plain)
-  -- authoritative: a plan that is the Core handed to lowering is emitted
-  -- without lowering the erased Core; FPR_TYPED_LOWER_CHECK lowers both.
-  -- `zero` has no alias for the optimizer to substitute, and `planned` is
-  -- the program whose Core is its plan.
-  let zero = pick {functionBody = ex tInt (MatchTail CaseMatch [local n]
-        [Alternative [Pattern tInt "0" (IntegerPattern 0)] [] (int 1)] (int 7))}
-      planned = M.singleton "pick" (snd (typedOf zero))
-      emitPlanned tgt typed = emitTypedProductProgramWithImports typed M.empty S.empty planned emptyProductParameters S.empty M.empty tgt False True []
-        M.empty (publicSymbols S.empty) S.empty planned
-      comparing = target {tgtTypedCompare = True}
-      own = M.singleton "pick" (typedOf zero)
-      -- another function's native code under this plan
-      forged = M.singleton "pick" (fst (typedOf (pick {functionBody = int 8})), snd (typedOf zero))
-      plainPlanned = emitPlanned target M.empty
-  -- pick's erasure aliases its scrutinee; the optimizer substitutes the
-  -- alias, and so does the plan (normalizePlan)
-  check "a plan normalized as the optimizer normalizes is emitted directly" (tuDirect (emTypedUse good) == ["pick"])
-  check "a plan that is the lowered Core is emitted directly"
-    (tuDirect (emTypedUse (emitPlanned target own)) == ["pick"] && emNative (emitPlanned target own) == emNative plainPlanned)
-  check "the compare mode lowers both ways and emits the same code"
-    (tuTyped (emTypedUse (emitPlanned comparing own)) == ["pick"] && null (tuDirect (emTypedUse (emitPlanned comparing own)))
-      && emNative (emitPlanned comparing own) == emNative plainPlanned)
-  check "a direct function is not compared"
-    (tuDirect (emTypedUse (emitPlanned target forged)) == ["pick"] && emNative (emitPlanned target forged) /= emNative plainPlanned)
-  check "the compare mode reports a lowering that differs under the same plan"
-    (map (\(f, _, _) -> f) (tuDisagree (emTypedUse (emitPlanned comparing forged))) == ["pick"]
-      && emNative (emitPlanned comparing forged) == emNative plainPlanned)
+      good = emitWith (Just (M.singleton "pick" (typedOf pick)))
+      plain = emitWith Nothing
+      other = emitWith (Just (M.singleton "pick" (fst (typedOf (pick {functionBody = int 8})), snd (typedOf pick))))
+  check "emission takes the typed function" (tuTyped (emTypedUse good) == ["pick"] && null (tuCore (emTypedUse good)))
+  check "the typed function emits the same code as the Core's lowering" (emNative good == emNative plain)
+  check "Core handed over without lowerings is lowered as it is" (tuCore (emTypedUse plain) == ["pick"] && null (tuTyped (emTypedUse plain)))
+  check "the typed function is what is emitted, not the Core's lowering" (tuTyped (emTypedUse other) == ["pick"] && emNative other /= emNative plain)
+  missing <- try (evaluate (length (emNative (emitWith (Just M.empty)))))
+  check "a function without a typed lowering is a compiler error"
+    (case missing of Left (ErrorCall why) -> "no typed lowering stands for: pick" `isInfixOf` why; Right _ -> False)
 
   -- typed region bodies: LoopEntry, LoopInner, LoopCycle, ReceiveEntry, ReceiveThunk
   let cMark = R.Control (BinderId (Namespace "test") 50) "$mark" R.Mark

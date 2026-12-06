@@ -146,11 +146,9 @@ linkAndOptimize opts codegen irPolicy remarkMode callbackMode (productWidth, loo
   -- A function that answers a small sum (an Option, a Result) on every path
   -- answers its discriminant and fields in registers to the cases that read
   -- it (Core.Typed.VariantReturns; FPR_NO_PAIR_RETURNS=1 keeps the cells).
-  -- After reuse: a local that reuse writes a product over holds a cell. Only
-  -- the typed lowering reads a twin's words, so FPR_NO_TYPED_LOWER=1 keeps
-  -- the cells too.
+  -- After reuse: a local that reuse writes a product over holds a cell.
   (variants, variantNotes) <-
-    if productWidth < 2 || not (Options.cgTypedLower codegen)
+    if productWidth < 2
       then pure (reused, [])
       else checkedStage "checked variant returns" (Linked.variantReturnsLinked (loopMembers plan) productWidth reused)
   -- A local whose value is a cheap tree of tests ending in one tuple or

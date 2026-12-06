@@ -10,7 +10,7 @@
 -- authoritative; optimized and ownership/region exemptions remain explicit.
 -- Pattern evaluation and failure order follow Core.Typed.Erase, with typed
 -- leaves and binder identities retained through planning.
-module Codegen.LowerTyped (lowerFn, planCore, lowerRegionFn, planRegionCore, Layout (..), Rewrites (..), KernelSites, allRewrites, noRewrites, rewriteErased) where
+module Codegen.LowerTyped (lowerFn, planCore, lowerRegionFn, planRegionCore, Layout (..), Rewrites (..), KernelSites, allRewrites, noRewrites) where
 
 import Compiler.DataLayout (tupWideBase, smallTupleLayouts)
 import Core.Opt.PairReturns (productWorkerWidth)
@@ -28,9 +28,6 @@ import Codegen.Lower (Prim, Reason, L, Cx (..), lowerEntry, refuse, ended, newBl
 import Codegen.Policy
 import Core.Identity (BinderId (..), Namespace (..))
 import Core.Primitives (entryTickName)
-import Core.Opt.Normalize (normIn)
-import Core.Opt.Pipeline (buildStringsIn)
-import qualified Data.Set as RS
 import Core.Syntax (Core (..), Prog)
 import Core.Typed.Syntax hiding (Local)
 import qualified Core.Typed.Syntax as T
@@ -184,9 +181,6 @@ allRewrites, noRewrites :: Rewrites
 allRewrites = Rewrites True True Nothing
 noRewrites = Rewrites False False Nothing
 
--- the same rewrites on one erased definition: the Core the plan stands for
-rewriteErased :: Rewrites -> ([String], Core) -> ([String], Core)
-rewriteErased r (ps, b) = (ps, (if rewriteStrings r then buildStringsIn else id) (if rewriteLets r then normIn (RS.fromList ps) b else b))
 
 rewritePlan :: Rewrites -> TE -> TE
 rewritePlan r = maybe id kernelPlan (rewriteKernels r) . (if rewriteStrings r then buildStringsPlan else id) . (if rewriteLets r then normalizePlan else id)

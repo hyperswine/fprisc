@@ -7,7 +7,7 @@ module Compiler.Compile.Target
   ) where
 
 import Arc (arcRev)
-import Codegen (Target, codegenRev, NativeBackend (..), NativeMode (..), tgtArc, tgtFloatInline, tgtFuel, tgtFusion, tgtHal, tgtHeapProof, tgtIndexedMemory, tgtName, tgtNative, tgtPipelineInline, tgtPolicy, tgtReuse, tgtScalarFast, tgtSimd, tgtStackReport, tgtTypedCompare, tgtTypedIr, tgtWeak)
+import Codegen (Target, codegenRev, NativeBackend (..), NativeMode (..), tgtArc, tgtFloatInline, tgtFuel, tgtFusion, tgtHal, tgtHeapProof, tgtIndexedMemory, tgtName, tgtNative, tgtPipelineInline, tgtPolicy, tgtReuse, tgtScalarFast, tgtSimd, tgtStackReport, tgtTypedIr, tgtWeak)
 import Codegen.Policy (Policy (..), Profile (..), StackPolicy (..), policyWidth, registerBudget)
 import Codegen.Target.A64 (HartAccess (..), ObjectFormat (..), a64HostedInterfaceRev, a64InterfaceRev, a64SelectionRev)
 import Codegen.Target.Common (Tune (..))
@@ -184,7 +184,6 @@ buildTargetConfig opts codegen native diagnostic espHost heapBudget halAr contra
         tgtPipelineInline = Options.cgPipelineInline codegen,
         tgtReuse = Options.cgReuse codegen,
         tgtTypedIr = Options.diagTypedIr diagnostic,
-        tgtTypedCompare = Options.diagTypedCompare diagnostic,
         tgtPolicy = irPolicy,
         tgtNative = nativeMode
       }
