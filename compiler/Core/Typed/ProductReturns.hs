@@ -34,16 +34,28 @@
 -- of it is not a site, and a twin whose result comes through a region exit
 -- reads its fields from that value (Codegen.Lower.unpackProduct). The call
 -- still says which product the value is.
+--
+-- A product of one field (a constructor of one field, a record of one) has a
+-- twin `$worker.ret1.NAME` too, which answers the field as any function
+-- answers a value: the twin's type is the field's, not the function's, and
+-- lowering knows no such name. Its results give their fields (a field still
+-- evaluates where it did), its calls in result position go to the twins,
+-- and any other result is taken apart where it is. At a site the field is
+-- what the pattern's field pattern binds, what the arms of a `case` match
+-- (an arm of another constructor of the type never runs and goes), and what
+-- the local holds, its reads reading it.
 module Core.Typed.ProductReturns
   (Answer(..),Leaf(..),answersClosed,admitted,sitesClosed,twinKey,twinsClosed,redirectReturnsClosed,mapLeaves) where
 import Core.Typed.Syntax
 import Core.Typed.Close
 import Core.Typed.Walk
-import Core.Typed.FieldWorkers (Callee(..),Product(..),Shape(..),calleeOf,leaves,nodes,failing,unNote,closedRow,fits)
+import Core.Typed.FieldWorkers (Callee(..),Product(..),Shape(..),calleeOf,leaves,nodes,failing,unNote,closedRow,fits,fieldsAt)
 import Core.Identity
 import Type.Syntax
 import Ownership.TypeShape (linShapeT)
+import Ownership.Shape (LShape)
 import Control.Monad.State.Strict
+import Data.Maybe (isJust,mapMaybe)
 import qualified Data.Map.Strict as M
 import qualified Data.Set as S
 
@@ -67,6 +79,12 @@ label (CodeCallee (CodeId n))=n
 
 twinKey :: Int -> Callee -> CodeId
 twinKey n callee=CodeId ("$worker.ret"++show n++"."++label callee)
+
+-- The type of a one-field product's field, at the product's type.
+field :: TypeContext -> Product -> Type -> Maybe (Type,LShape)
+field (TypeContext linears constructors) pr t=case fieldsAt constructors pr t of
+  Just [f]->Just (f,linShapeT linears f)
+  _->Nothing
 
 -- A product written in place, whatever the order its fields are written in:
 -- the twin keeps the expression, only its place changes.
@@ -99,13 +117,14 @@ entries input=Entry (DefinitionCallee (functionName root)) False [] (functionPar
   where root=closedRoot input
 
 answersClosed :: TypeContext -> ClosedFunction -> [(Callee,Answer)]
-answersClosed (TypeContext _ constructors) input=
-  [(callee,Answer (map binderType ps) (exprType body) (if (null ps && not join) || not (all ordinary (nodes body)) then Nothing else mapM leaf (leaves body)))
+answersClosed types@(TypeContext _ constructors) input=
+  [(callee,Answer (map binderType ps) (exprType body) (if (null ps && not join) || not (all ordinary (nodes body)) then Nothing else mapM (leaf (exprType body)) (leaves body)))
   | Entry callee join _ ps body<-entries input]
   where
-    leaf e
+    leaf result e
       | failing e=Just Trap
-      | Just pr<-made constructors e=Just (Make pr)
+      -- a one-field product's twin answers the field: its type must be known
+      | Just pr<-made constructors e=if productWidth pr/=1 || isJust (field types pr result) then Just (Make pr) else Nothing
       | JoinCall k _ _<-exprNode (unNote e)=Just (Call (CodeCallee k))
       | Just (callee,_,_)<-callOf (regional (unNote e))=Just (Call callee)
       | otherwise=Nothing
@@ -170,7 +189,7 @@ site :: M.Map Callee Product -> M.Map Callee Answer -> Expr -> Maybe (Callee,Pro
 site known answers e=case exprNode e of
   LetPattern q rhs _ | Just found@(_,pr,_,_,_)<-called rhs,fitsPattern q pr->Just found
   Let t rhs body | Just found@(_,pr,_,_,_)<-called rhs,readable pr (binderId t) body->Just found
-  Match CaseMatch [rhs] alts@(_:_) | Just found@(_,pr,_,_,_)<-called rhs,all (shaped pr) alts->Just found
+  Match CaseMatch [rhs] alts@(_:_) | Just found@(_,pr,_,_,_)<-called rhs,all (shaped pr) alts,live pr alts->Just found
   _->Nothing
   where
     called rhs
@@ -185,12 +204,24 @@ site known answers e=case exprNode e of
       _->([],x)
     around node body=Expr (exprType body) (exprShape body) Generated Nothing (node body)
 
--- An arm that takes the product apart, or does not look at it.
+-- An arm that takes the product apart, or does not look at it. A one-field
+-- constructor's site takes an arm of another constructor of the type as
+-- well: it never runs, and the site leaves it out.
 shaped :: Product -> Alternative -> Bool
 shaped pr (Alternative [q] _ _)=case patNode q of
   Wildcard->True
-  _->fitsPattern q pr
+  _->fitsPattern q pr || other pr q
 shaped _ _=False
+
+-- A pattern of another constructor of a one-field constructor's type.
+other :: Product -> Pattern -> Bool
+other pr q=case (patNode q,productShape pr) of
+  (ConstructorPattern m _,ConstructorShape n)->productWidth pr==1 && m/=n
+  _->False
+
+-- Some arm is left once the arms that never run go.
+live :: Product -> [Alternative] -> Bool
+live pr alts=or [not (other pr q) | Alternative [q] _ _<-alts]
 
 -- A local read only as the scrutinee of cases whose arms take the product
 -- apart (directly or through another name for it), or, for a record, by its
@@ -203,8 +234,8 @@ readable pr t body=any (mentions t) (nodes body) && ok (S.singleton t) body
       Var (Local u)->u `S.notMember` xs
       Let a rhs rest | named xs rhs->ok (S.insert (binderId a) xs) rest
       LetPattern q s rest | named xs s,fitsPattern q pr->ok xs rest
-      Match CaseMatch [s] alts | named xs s->all (arm xs) alts
-      MatchTail CaseMatch [s] alts k | named xs s->all (arm xs) alts && ok xs k
+      Match CaseMatch [s] alts | named xs s->all (arm xs) alts && live pr alts
+      MatchTail CaseMatch [s] alts k | named xs s->all (arm xs) alts && live pr alts && ok xs k
       RecordField s (_:_) | RecordShape _<-productShape pr,named xs s->True
       ClosureValue _ cs->not (any (`S.member` xs) cs)
       CodeCall _ cs args->not (any (`S.member` xs) cs) && all (ok xs) args
@@ -272,7 +303,8 @@ twinsClosed (Namespace ns) types known answers wanted library input
     owner=functionName (closedRoot input)
     space=Namespace (ns++"/returns/"++owner)
     chosen=[(en,pr) | en<-entries input,entryCallee en `S.member` wanted,
-      Just pr<-[M.lookup (entryCallee en) known],twinKey (productWidth pr) (entryCallee en) `M.notMember` closedCode input]
+      Just pr<-[M.lookup (entryCallee en) known],productWidth pr/=1 || isJust (field types pr (exprType (entryBody en))),
+      twinKey (productWidth pr) (entryCallee en) `M.notMember` closedCode input]
     here=S.fromList [twinKey (productWidth pr) (entryCallee en) | (en,pr)<-chosen]<>M.keysSet (closedCode input)
     twins=M.fromList (evalState (mapM twin chosen) 0)
     twin :: (Entry,Product) -> State Int (CodeId,CodeFunction)
@@ -284,9 +316,126 @@ twinsClosed (Namespace ns) types known answers wanted library input
         pure b {binderId=BinderId space n}) originals
       let renames=M.fromList (zip (map binderId originals) (map binderId copies))
           key=twinKey (productWidth pr) callee
-          body'=mapLeaves (forward types known answers (`S.member` here)) (renameBinders renames body)
+          renamed=renameBinders renames body
           (cs',rest)=splitAt (length cs) copies
+      body'<-if productWidth pr==1 then unwrapResults space types known answers (`S.member` here) pr renamed
+        else pure (mapLeaves (forward types known answers (`S.member` here)) renamed)
       pure (key,CodeFunction key (if join then JoinCode else EntryCode) cs' (take (length ps) rest) body')
+
+-- The body of a one-field product's twin: each result answers the field,
+-- the twin's type being the field's. A product written in place gives its
+-- field, which still evaluates where it did; a jump to a join or a call in
+-- result position goes to that entry's twin; a failure stays one. Any other
+-- result (a call under a region, or a call whose twin another function
+-- holds) is taken apart where it is, by a pattern binding: a site, once
+-- that twin is there (redirectReturnsClosed).
+unwrapResults :: Namespace -> TypeContext -> M.Map Callee Product -> M.Map Callee Answer -> (CodeId -> Bool) -> Product -> Expr -> State Int Expr
+unwrapResults space types@(TypeContext _ constructors) known answers present pr body=case field types pr (exprType body) of
+  Just (t,s)->results t s body
+  Nothing->pure body
+  where
+    results,result,project :: Type -> LShape -> Expr -> State Int Expr
+    results t s e=let e'=e {exprType=t,exprShape=s} in case exprNode e of
+      Let b a rest->(\r->e' {exprNode=Let b a r}) <$> results t s rest
+      LetPattern q a rest->(\r->e' {exprNode=LetPattern q a r}) <$> results t s rest
+      Sequence a b->(\r->e' {exprNode=Sequence a r}) <$> results t s b
+      Note x->(\r->e' {exprNode=Note r}) <$> results t s x
+      If c a b->(\a' b'->e' {exprNode=If c a' b'}) <$> results t s a <*> results t s b
+      MatchTail st xs alts fallback->(\alts' f->e' {exprNode=MatchTail st xs alts' f}) <$> mapM (arm t s) alts <*> results t s fallback
+      Match st xs alts->(\alts'->e' {exprNode=Match st xs alts'}) <$> mapM (arm t s) alts
+      _->result t s e
+    arm :: Type -> LShape -> Alternative -> State Int Alternative
+    arm t s (Alternative qs gs x)=Alternative qs gs <$> results t s x
+    result t s e
+      | Just _<-made constructors x=pure (fieldOf x)
+      | failing e=pure (Expr t s (exprOrigin x) (exprOffset x) (exprNode x))
+      | JoinCall k cs args<-exprNode x,M.member (CodeCallee k) known,present (twinKey 1 (CodeCallee k))=
+          pure (Expr t s Generated Nothing (JoinCall (twinKey 1 (CodeCallee k)) cs args))
+      | Just (g,cs,args)<-callOf x,Just pr'<-M.lookup g known,productWidth pr'==1,Just answer<-M.lookup g answers,
+        length args==length (answerParameters answer),present (twinKey 1 g),
+        fits False (answerParameters answer) (answerResult answer) (map exprType args) (exprType x)=
+          pure (Expr t s Generated Nothing (CodeCall (twinKey 1 g) cs args))
+      | otherwise=project t s e
+      where x=unNote e
+    fieldOf x=case exprNode x of
+      Construct _ [f]->f
+      RecordValue [(_,f)]->f
+      _ | Just (_,[f])<-calleeOf x->f
+      _->x
+    project t s e=case productShape pr of
+      RecordShape [f]->pure (Expr t s Generated Nothing (RecordField e [f]))
+      ConstructorShape k->do
+        n<-get
+        put (n+1)
+        let b=Binder (BinderId space n) "field" (Forall [] [] t) s
+            q=Pattern (exprType e) k (ConstructorPattern k [Pattern t "field" (Bind b)])
+        pure (Expr t s Generated Nothing (LetPattern q e (Expr t s Generated Nothing (Var (Local (binderId b))))))
+      TupleShape->pure e
+
+-- A site of a one-field product's function calls the twin, which answers
+-- the field: a pattern binding binds it with the field's pattern; a `case`
+-- matches it, the arms of other constructors going; a local holds it, and
+-- its reads read it (unwrapReads).
+unwrapSite :: TypeContext -> Product -> CodeId -> [BinderId] -> [Expr] -> Expr -> Maybe Expr
+unwrapSite types pr key cs args e=case exprNode e of
+  LetPattern q rhs rest->do
+    (t,s)<-field types pr (exprType rhs)
+    inner<-fieldPattern t q
+    pure (e {exprNode=bindField inner (call t s) rest})
+  Let b rhs rest->do
+    (t,s)<-field types pr (exprType rhs)
+    pure (e {exprNode=Let (retype t s b) (call t s) (unwrapReads pr t s (binderId b) rest)})
+  Match style [rhs] alts->do
+    (t,s)<-field types pr (exprType rhs)
+    pure (e {exprNode=Match style [call t s] (mapMaybe (unwrapArm pr t) alts)})
+  _->Nothing
+  where call t s=Expr t s Generated Nothing (CodeCall key cs args)
+
+-- The local holds the field now. A `case` over it (or over another name
+-- for it) matches the field, a pattern binding of it binds the field, and a
+-- record's field read is the field. `readable` admitted no other read.
+unwrapReads :: Product -> Type -> LShape -> BinderId -> Expr -> Expr
+unwrapReads pr t s x=go (S.singleton x)
+  where
+    go xs e=case exprNode e of
+      Let a rhs rest | Just v<-named xs rhs->e {exprNode=Let (retype t s a) (ref v) (go (S.insert (binderId a) xs) rest)}
+      LetPattern q rhs rest | Just v<-named xs rhs,Just inner<-fieldPattern t q->e {exprNode=bindField inner (ref v) (go xs rest)}
+      Match CaseMatch [rhs] alts | Just v<-named xs rhs->e {exprNode=Match CaseMatch [ref v] (arms xs alts)}
+      MatchTail CaseMatch [rhs] alts k | Just v<-named xs rhs->e {exprNode=MatchTail CaseMatch [ref v] (arms xs alts) (go xs k)}
+      RecordField rhs (_:path) | Just v<-named xs rhs->if null path then e {exprNode=exprNode v} else e {exprNode=RecordField (ref v) path}
+      _->evalState (mapChildrenM (pure . go xs) e) ()
+    named xs rhs=case exprNode (unNote rhs) of
+      Var (Local u) | u `S.member` xs->Just (unNote rhs)
+      _->Nothing
+    ref v=v {exprType=t,exprShape=s}
+    arms xs alts=[Alternative qs (map (guard xs) gs) (go xs body) | Just (Alternative qs gs body)<-map (unwrapArm pr t) alts]
+    guard xs g=case g of
+      BoolGuard y->BoolGuard (go xs y)
+      PatternGuard q y->PatternGuard q (go xs y)
+
+-- An arm over the field: the product's pattern gives its field's pattern, a
+-- `_` matches the field, and an arm of another constructor goes.
+unwrapArm :: Product -> Type -> Alternative -> Maybe Alternative
+unwrapArm pr t (Alternative [q] gs body)
+  | Wildcard<-patNode q=Just (Alternative [q {patType=t}] gs body)
+  | other pr q=Nothing
+  | Just inner<-fieldPattern t q=Just (Alternative [inner] gs body)
+unwrapArm _ _ alt=Just alt
+
+-- The pattern of a one-field product's field.
+fieldPattern :: Type -> Pattern -> Maybe Pattern
+fieldPattern t q=case patNode q of
+  ConstructorPattern _ [inner]->Just inner
+  RecordPattern [(_,b)]->Just (Pattern t (binderName b) (Bind b))
+  _->Nothing
+
+bindField :: Pattern -> Expr -> Expr -> Node
+bindField q value rest=case patNode q of
+  Bind b->Let b value rest
+  _->LetPattern q value rest
+
+retype :: Type -> LShape -> Binder -> Binder
+retype t s b=b {binderScheme=Forall [] [] t,binderShape=s}
 
 -- The call sites of one closed function call the twins, and its twins' calls
 -- in result position reach the twins of the image (`library` holds them).
@@ -299,14 +448,17 @@ redirectReturnsClosed types known answers library input
       pure (output,True)
   where
     merged=mergeClosedLibrary library input
-    twinKeys=S.fromList [twinKey (productWidth pr) callee | (callee,pr)<-M.toList known]
-    isTwin=(`S.member` twinKeys)
+    widths=M.fromList [(twinKey (productWidth pr) callee,productWidth pr) | (callee,pr)<-M.toList known]
+    isTwin=(`M.member` widths)
     present key=M.member key (closedCode input) || M.member key (closedImports merged)
+    -- a one-field twin's results are fields, not calls to forward
     code key c
-      | isTwin key=c {codeBody=mapLeaves (forward types known answers present) (go (codeBody c))}
+      | M.findWithDefault 0 key widths>=2=c {codeBody=mapLeaves (forward types known answers present) (go (codeBody c))}
       | otherwise=c {codeBody=go (codeBody c)}
     go e=let e'=runIdentityChildren e in case site known answers e' of
-      Just (callee,pr,cs,args,before) | present (twinKey (productWidth pr) callee)->
+      Just (callee,pr,cs,args,before) | productWidth pr==1,present (twinKey 1 callee),
+                                        Just e''<-unwrapSite types pr (twinKey 1 callee) cs args e'->foldr ($) e'' before
+      Just (callee,pr,cs,args,before) | productWidth pr>=2,present (twinKey (productWidth pr) callee)->
         let call rhs=Expr (exprType rhs) (exprShape rhs) Generated Nothing (CodeCall (twinKey (productWidth pr) callee) cs args)
         in case exprNode e' of
           LetPattern q rhs rest->foldr ($) (e' {exprNode=LetPattern q (call rhs) rest}) before

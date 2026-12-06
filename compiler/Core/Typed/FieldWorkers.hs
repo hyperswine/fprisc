@@ -26,7 +26,7 @@
 -- capture, an unknown call) keeps the function as it is.
 module Core.Typed.FieldWorkers
   (fieldWorkersClosed,redirectClosed,suppliedClosed,passedClosed,always,soleConstructors,blockedCallees,Callee(..),Forward,Supplied,Product(..),Shape(..),
-   calleeOf,leaves,nodes,failing,unNote,closedRow,fits) where
+   calleeOf,leaves,nodes,failing,unNote,closedRow,fits,fieldsAt) where
 import Core.Typed.Syntax
 import Core.Typed.Close
 import Core.Typed.Walk

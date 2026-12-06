@@ -433,7 +433,7 @@ productReturnsPrograms planned most inputs=case map snd (M.elems inputs) of
         namespace=programNamespace (closedInput base)
         everything=concatMap M.elems (M.elems owned)
         answers=M.fromList (concatMap (ProductReturns.answersClosed types) everything)
-        known=ProductReturns.admitted planned 2 most answers
+        known=ProductReturns.admitted planned 1 most answers
         sites=S.unions (map (ProductReturns.sitesClosed known answers) everything)
         -- a twin's calls in result position reach other twins
         reach seen=

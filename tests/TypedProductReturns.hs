@@ -1,6 +1,6 @@
 -- Product returns on typed Core (Core.Typed.ProductReturns): which functions
--- answer in registers, which call sites reach the twins, and that every
--- result is checked closed code.
+-- answer in registers (or, for one field, answer the field), which call
+-- sites reach the twins, and that every result is checked closed code.
 import Core.Typed.Syntax
 import Core.Typed.Close
 import Core.Typed.FieldWorkers (Callee(..),Product(..),Shape(..),nodes)
@@ -244,4 +244,107 @@ main=do
     && maybe False (\c->codeKind c==EntryCode && map binderType (codeCaptures c)==[int]) (M.lookup twinId (closedCode outerTwinned)))
   check "the site hands the twin the captures it handed the entry" (outerMoved && verifyClosed types outerAfter==Right ()
     && calls (functionBody (closedRoot outerAfter))==[(twinId,[binderId k12])])
+  -- one field: the twin answers the field, as any function answers a value
+  --   Box = Type (Box Int).   Opt = Type (Some Int | None).
+  let boxT=TC "Box";optT=TC "Opt"
+      types1=TypeContext [] (M.fromList [("Box",Forall [] [] (TFn int boxT)),("Some",Forall [] [] (TFn int optT)),("None",Forall [] [] optT)])
+      close1 fn=right (evalState (closeFunction space freshName types1 fn) 0)
+        where freshName _=do n<-get;put (n+1);pure ("closed1."++show (n::Int))
+      answers1 fs=M.fromList (concatMap (answersClosed types1) fs)
+      twin1 known' as' wanted f=right (twinsClosed space types1 known' as' (S.fromList wanted) none f)
+      box x=e boxT (Construct "Box" [x])
+      boxP v=Pattern boxT "Box v" (ConstructorPattern "Box" [bindP v])
+      someP v=Pattern optT "Some v" (ConstructorPattern "Some" [bindP v])
+      noneP=Pattern optT "None" (ConstructorPattern "None" [])
+      one k=Product (ConstructorShape k) 1
+      result c f=fmap (exprType . codeBody) (M.lookup (CodeId c) (closedCode f))
+  --   boxed a = Box (a + 1)          some a = Some a
+  --   pickBox flag a = if flag then Box a else fail
+  --   thru a = boxed a               overBox a = boxed a, under a region
+  let a20=b 61 int;a21=b 62 int;f22=b 63 bool;a22=b 64 int;a23=b 65 int;a24=b 66 int
+      boxedFn=close1 (Function "boxed" [a20] (box (invoke int "+" [ref a20,e int (IntValue 1)])))
+      someFn=close1 (Function "some" [a21] (e optT (Construct "Some" [ref a21])))
+      pickFn=close1 (Function "pickBox" [f22,a22] (e boxT (If (ref f22) (box (ref a22)) (e boxT (Fail "no box")))))
+      thruFn=close1 (Function "thru" [a23] (invoke boxT "boxed" [ref a23]))
+      overBoxFn=close1 (Function "overBox" [a24] (e boxT (CallRegion (invoke boxT "boxed" [ref a24]))))
+      ones=[boxedFn,someFn,pickFn,thruFn,overBoxFn]
+      as7=answers1 ones
+      known7=admitted S.empty 1 8 as7
+  check "a function that writes a one-field constructor is admitted from width one" (M.lookup (DefinitionCallee "boxed") known7==Just (one "Box")
+    && M.lookup (DefinitionCallee "some") known7==Just (one "Some") && M.lookup (DefinitionCallee "pickBox") known7==Just (one "Box")
+    && M.lookup (DefinitionCallee "thru") known7==Just (one "Box") && M.lookup (DefinitionCallee "overBox") known7==Just (one "Box"))
+  check "a one-field product is not admitted from width two" (M.notMember (DefinitionCallee "boxed") (admitted S.empty 2 8 as7))
+  let (boxedTwinned,boxedMade)=twin1 known7 as7 [DefinitionCallee "boxed"] boxedFn
+  check "a one-field twin answers the field: its type is the field's" (boxedMade==1 && verifyClosed types1 boxedTwinned==Right ()
+    && result "$worker.ret1.boxed" boxedTwinned==Just int && not (names "Construct" (fmap codeBody (code "$worker.ret1.boxed" boxedTwinned))))
+  let (pickTwinned1,_)=twin1 known7 as7 [DefinitionCallee "pickBox"] pickFn
+  check "a failure in a one-field twin is a failure of the field's type" (verifyClosed types1 pickTwinned1==Right ()
+    && result "$worker.ret1.pickBox" pickTwinned1==Just int && names "Fail" (fmap codeBody (code "$worker.ret1.pickBox" pickTwinned1)))
+  -- useBox x = let Box v = boxed x in v
+  let x13=b 67 int;v13=b 68 int
+      useBox=close1 (Function "useBox" [x13] (e int (LetPattern (boxP v13) (invoke boxT "boxed" [ref x13]) (ref v13))))
+      lib7=right (codeLibrary [boxedTwinned])
+      (useBoxAfter,useBoxMoved)=right (redirectReturnsClosed types1 known7 as7 lib7 useBox)
+  check "a one-field pattern binding of a call is a site" (sitesClosed known7 as7 useBox==S.singleton (DefinitionCallee "boxed"))
+  check "the binding binds the field the twin answers" (useBoxMoved && verifyClosed types1 useBoxAfter==Right ()
+    && (case exprNode (functionBody (closedRoot useBoxAfter)) of
+          Let v rhs _ | CodeCall (CodeId "$worker.ret1.boxed") [] _<-exprNode rhs->binderId v==binderId v13 && exprType rhs==int
+          _->False))
+  -- useSome x = case some x of Some v -> v | None -> 0
+  let x14=b 69 int;v14=b 70 int
+      useSome=close1 (Function "useSome" [x14] (e int (Match CaseMatch [invoke optT "some" [ref x14]]
+        [Alternative [someP v14] [] (ref v14),Alternative [noneP] [] (e int (IntValue 0))])))
+      (someTwinned,_)=twin1 known7 as7 [DefinitionCallee "some"] someFn
+      (useSomeAfter,useSomeMoved)=right (redirectReturnsClosed types1 known7 as7 (right (codeLibrary [someTwinned])) useSome)
+  check "a case whose other arms are of other constructors is a one-field site" (sitesClosed known7 as7 useSome==S.singleton (DefinitionCallee "some"))
+  check "the case matches the field, and the arms of other constructors go" (useSomeMoved && verifyClosed types1 useSomeAfter==Right ()
+    && (case exprNode (functionBody (closedRoot useSomeAfter)) of
+          -- closing binds the scrutinee: the local holds the field, one arm is left
+          Let t rhs body | CodeCall (CodeId "$worker.ret1.some") [] _<-exprNode rhs,exprType rhs==int,
+            MatchTail CaseMatch [s] [Alternative [q] [] _] _<-exprNode body,Var (Local u)<-exprNode s,u==binderId t,Bind _<-patNode q->True
+          Match CaseMatch [s] [Alternative [q] [] _] | CodeCall (CodeId "$worker.ret1.some") [] _<-exprNode s,Bind _<-patNode q->True
+          _->False))
+  -- caseSome x = let t = some x in case t of None -> 0 | Some v -> v
+  let x15=b 71 int;t15=b 72 optT;v15=b 73 int
+      caseSome=close1 (Function "caseSome" [x15] (e int (Let t15 (invoke optT "some" [ref x15])
+        (e int (MatchTail CaseMatch [ref t15] [Alternative [noneP] [] (e int (IntValue 0)),Alternative [someP v15] [] (ref v15)]
+          (e int (Fail "case: no matching pattern")))))))
+      (caseSomeAfter,caseSomeMoved)=right (redirectReturnsClosed types1 known7 as7 (right (codeLibrary [someTwinned])) caseSome)
+  check "a local read only by cases is a one-field site" (sitesClosed known7 as7 caseSome==S.singleton (DefinitionCallee "some"))
+  check "the local holds the field, and its case matches it" (caseSomeMoved && verifyClosed types1 caseSomeAfter==Right ()
+    && (case exprNode (functionBody (closedRoot caseSomeAfter)) of
+          Let t rhs body | CodeCall (CodeId "$worker.ret1.some") [] _<-exprNode rhs,binderType t==int,
+                           MatchTail CaseMatch [_] [Alternative [_] [] _] _<-exprNode body->True
+          _->False))
+  --   onlyNone x = case some x of None -> 0
+  let x16=b 74 int
+      onlyNone=close1 (Function "onlyNone" [x16] (e int (Match CaseMatch [invoke optT "some" [ref x16]] [Alternative [noneP] [] (e int (IntValue 0))])))
+  check "a case left with no arm that runs is not a site" (S.null (sitesClosed known7 as7 onlyNone))
+  -- a forwarding twin takes the callee's answer apart until the callee's twin is there
+  let (thruTwinned,thruMade)=twin1 known7 as7 [DefinitionCallee "thru"] thruFn
+      (thruAfter,_)=right (redirectReturnsClosed types1 known7 as7 (right (codeLibrary [boxedTwinned,thruTwinned])) thruTwinned)
+  check "a one-field twin's result call waits for the callee's twin" (thruMade==1 && verifyClosed types1 thruTwinned==Right ()
+    && result "$worker.ret1.thru" thruTwinned==Just int && not (names "$worker.ret1.boxed" (fmap codeBody (code "$worker.ret1.thru" thruTwinned))))
+  check "then it calls the callee's twin" (verifyClosed types1 thruAfter==Right ()
+    && names "$worker.ret1.boxed" (fmap codeBody (code "$worker.ret1.thru" thruAfter)))
+  let (overBoxTwinned,_)=twin1 known7 as7 [DefinitionCallee "overBox"] overBoxFn
+      (overBoxAfter,_)=right (redirectReturnsClosed types1 known7 as7 (right (codeLibrary [boxedTwinned,overBoxTwinned])) overBoxTwinned)
+  check "a one-field twin's result under a region is taken apart where it is" (verifyClosed types1 overBoxAfter==Right ()
+    && result "$worker.ret1.overBox" overBoxAfter==Just int
+    && maybe False (\c->names "CallRegion" (codeBody c) && not (names "$worker.ret1.boxed" (codeBody c))) (code "$worker.ret1.overBox" overBoxAfter))
+  -- a record of one field read by its field
+  --   rec1 a = { a = a }        recRead x = let t = rec1 x in t.a
+  let rec1T=TRec (RExt "a" int RNil)
+      a25=b 75 int;x17=b 76 int;t17=b 77 rec1T
+      rec1Fn=close1 (Function "rec1" [a25] (e rec1T (RecordValue [("a",ref a25)])))
+      recRead=close1 (Function "recRead" [x17] (e int (Let t17 (invoke rec1T "rec1" [ref x17]) (e int (RecordField (ref t17) ["a"])))))
+      as8=answers1 [rec1Fn]
+      known8=admitted S.empty 1 8 as8
+      (rec1Twinned,_)=twin1 known8 as8 [DefinitionCallee "rec1"] rec1Fn
+      (recReadAfter,recReadMoved)=right (redirectReturnsClosed types1 known8 as8 (right (codeLibrary [rec1Twinned])) recRead)
+  check "a record of one field read by its field is a site" (M.lookup (DefinitionCallee "rec1") known8==Just (Product (RecordShape ["a"]) 1)
+    && sitesClosed known8 as8 recRead==S.singleton (DefinitionCallee "rec1"))
+  check "the field read is the field the twin answers" (recReadMoved && verifyClosed types1 recReadAfter==Right ()
+    && verifyClosed types1 rec1Twinned==Right () && result "$worker.ret1.rec1" rec1Twinned==Just int
+    && not (names "RecordField" (functionBody (closedRoot recReadAfter))))
   putStrLn "typed product return admission, twin, site and region checks PASS"
