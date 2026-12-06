@@ -21,10 +21,11 @@
 -- the result is proved to stay there, the operation is done on raw words
 -- with no slow path, and an exact comparison of two such values is a raw
 -- one. An inequality against zero is a fact about the divisor it guards.
-module Codegen.Interval (discharge) where
+module Codegen.Interval (discharge, dischargeWith) where
 
 import Codegen.IR
 import Codegen.ControlFlow
+import Codegen.Summary
 import Codegen.StringRead (stringTypeId, stringLengthOffset, lengthEntry)
 import Data.List (foldl', isPrefixOf, mapAccumL)
 import Data.Maybe (catMaybes)
@@ -72,12 +73,17 @@ distances adj src = go (M.size adj + 1) (M.singleton src 0) [src]
        in go (n - 1) (M.union better d) (M.keys better)
 
 discharge :: Width -> Fn -> Fn
-discharge width fn
+discharge width = dischargeWith width . summarize
+
+-- with the function's shared facts (Codegen.Summary)
+dischargeWith :: Width -> Summary -> Fn
+dischargeWith width summary
   | not changed = fn
   | otherwise = sweep rewritten
   where
+    fn = summaryFn summary
     (lo, hi) = intBounds width
-    flow = analyze fn
+    flow = summaryFlow summary
     doms = dominators flow
     liveBlocks = reachable flow
     byId = M.fromList [(bId b, b) | b <- fnBlocks fn]
@@ -718,6 +724,6 @@ discharge width fn
     rewritten = fn {fnBlocks = map snd results}
     -- threading a branch can orphan its untaken arm's blocks
     sweep f =
-      let live = reachable (analyze f)
+      let live = reachable (summaryFlow (carry summary f))
           kept = [b | b <- fnBlocks f, S.member (bId b) live]
        in if length kept == length (fnBlocks f) then f else sweep f {fnBlocks = kept}

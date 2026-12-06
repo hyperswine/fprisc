@@ -224,6 +224,7 @@ library
       Codegen.VectorRead
       Codegen.StringRead
       Codegen.ControlFlow
+      Codegen.Summary
       Codegen.Interval
       Codegen.RawInts
       Codegen.LoopOptimize
@@ -615,6 +616,11 @@ test-suite InlineCalls
   import:             unit-test
   type:               exitcode-stdio-1.0
   main-is:            InlineCalls.hs
+
+test-suite Summary
+  import:             unit-test
+  type:               exitcode-stdio-1.0
+  main-is:            Summary.hs
 
 test-suite LoopForm
   import:             unit-test

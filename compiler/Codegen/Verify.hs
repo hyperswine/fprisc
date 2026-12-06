@@ -7,10 +7,11 @@
 -- operation signatures and result types, terminators and their edges,
 -- block-argument counts and types, reachability, and dominance of every
 -- use by its definition.
-module Codegen.Verify (verifyFn, verifyProgram, verifyProgramWidth, opSignature, simdExprOk) where
+module Codegen.Verify (verifyFn, verifyFnWith, verifyProgram, verifyProgramWidth, opSignature, simdExprOk) where
 
 import Codegen.IR
-import Codegen.ControlFlow (analyze,reachable,dominators)
+import Codegen.ControlFlow (reachable,dominators)
+import Codegen.Summary (Summary, summarize, summaryFn, summaryFlow)
 import Control.Monad (forM_, unless, when)
 import qualified Data.Map.Strict as M
 import qualified Data.Set as S
@@ -172,7 +173,11 @@ opSignature tyOf = \case
       unless (t' == t) (Left (show v ++ " is " ++ show t' ++ ", " ++ show t ++ " needed"))
 
 verifyFn :: Program -> Fn -> Either String ()
-verifyFn program fn = mapLeft (("verify " ++ fnName fn ++ ": ") ++) $ do
+verifyFn program = verifyFnWith program . summarize
+
+-- with the function's shared facts (Codegen.Summary)
+verifyFnWith :: Program -> Summary -> Either String ()
+verifyFnWith program summary = let fn = summaryFn summary in mapLeft (("verify " ++ fnName fn ++ ": ") ++) $ do
   let blocks = fnBlocks fn
       ids = map bId blocks
   when (null blocks) (Left "no blocks")
@@ -238,7 +243,7 @@ verifyFn program fn = mapLeft (("verify " ++ fnName fn ++ ": ") ++) $ do
         packets (_:xs) = packets xs
     packets (bInstrs b)
   -- reachability and dominance
-  let flow = analyze fn
+  let flow = summaryFlow summary
   forM_ blocks $ \b -> unless (S.member (bId b) (reachable flow)) (Left (show (bId b) ++ " is unreachable"))
   let doms = dominators flow
       definedIn = M.fromList [(v, bId b) | b <- blocks, (v, _) <- blockDefs b]

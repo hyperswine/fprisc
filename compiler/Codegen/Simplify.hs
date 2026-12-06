@@ -27,22 +27,23 @@
 -- results, traps and event order are unchanged by construction and are
 -- checked to be so: tests/TypedIR.hs runs both programs on the fixtures,
 -- and FPR_TYPED_IR's eval report runs both and errors on a difference.
-module Codegen.Simplify (Options(..),defaultOptions,policyOptions,simplifyFn,simplifyProgram,simplifyFnWith,simplifyProgramWith,passes) where
+module Codegen.Simplify (Options(..),defaultOptions,policyOptions,simplifyFn,simplifyProgram,simplifyFnWith,simplifyProgramWith,passes,passesWith) where
 
 import Codegen.IR
 import Core.Syntax (isAssumption)
 import Data.List (mapAccumL)
 import Codegen.ControlFlow (analyze,dominators,predecessors,reachable)
-import Codegen.StringScan (versionScan)
+import Codegen.StringScan (versionScanWith)
+import Codegen.Summary
 import Codegen.StringRead (stringTypeId, stringLengthOffset, lengthEntry)
 import Codegen.VectorRead (expandViews)
-import Codegen.Interval (discharge)
-import Codegen.RawInts (versionRawIntsWith)
-import Codegen.LoopOptimize (moveInvariants, moveViews, carryRaw, carryRawI64, dropUnusedParameters)
+import Codegen.Interval (discharge, dischargeWith)
+import Codegen.RawInts (versionRawIntsOn)
+import Codegen.LoopOptimize (moveInvariants, moveInvariantsWith, moveViewsWith, carryRawWith, carryRawI64With, dropUnusedParameters)
 import Codegen.Policy (Policy (..), Profile (..), RegisterBudget, policyWidth)
 import Codegen.Pressure (clobbersRegisters)
 import Codegen.Target.Common (immediateNullary)
-import Codegen.Verify (verifyFn)
+import Codegen.Verify (verifyFn, verifyFnWith)
 import Codegen.Dump (dumpFn)
 import Control.Monad (when)
 import Data.List (foldl')
@@ -61,46 +62,53 @@ policyOptions p=Options (polLoopMotion p) (polRegisters p) (polFloatInline p) (i
 
 -- the passes in order, by name
 passes :: [(String, Fn -> Fn)]
-passes=passesWith defaultOptions
+passes=[(name,pass . summarize) | (name,pass)<-passesWith defaultOptions]
 
-passesWith :: Options -> [(String,Fn -> Fn)]
+-- Each pass reads the function and its shared facts (Codegen.Summary: flow,
+-- dominators, loops, whether there is a cycle) and answers a function. The
+-- driver carries the summary over the answer, so the verifier and the next
+-- pass read the same facts, and the facts are computed again only when a
+-- pass changed the function's shape. `on` is a pass that reads no fact.
+passesWith :: Options -> [(String,Summary -> Fn)]
 passesWith options=
-  [ ("fold-conversions", dropDeadPure . foldConversions . foldDivisors),
-    ("forward-i64-bits", forwardI64Bits),
-    ("forward-empty-blocks", forwardEmptyBlocks),
-    ("forward-single-valued-parameters", forwardSingleValued),
-    ("branch-on-comparison", dropDeadPure . threadBooleanJoins),
-    ("share-pure-in-block", dropDeadPure . sharePureInBlock)
+  [ ("fold-conversions", on (dropDeadPure . foldConversions . foldDivisors)),
+    ("forward-i64-bits", on forwardI64Bits),
+    ("forward-empty-blocks", on forwardEmptyBlocks),
+    ("forward-single-valued-parameters", on forwardSingleValued),
+    ("branch-on-comparison", on (dropDeadPure . threadBooleanJoins)),
+    ("share-pure-in-block", on (dropDeadPure . sharePureInBlock))
   ] -- assumptions (Precond.assumeAtoms): read as facts, then gone, before
     -- any pass that looks at the shape of a loop
-    ++ [("assume-facts", \f -> if hasAssumption f then dropDeadPure (sharePureInBlock (dropDeadLengths (dropDeadPure (dropDeadComparisons (sharePureInBlock (trustAssumptions (assumptionTests f) (maybe f (\width -> dropDeadPure (discharge width f)) (intervalWidth options)))))))) else f) | not (checkAssumptions options)]
-    ++ [("hoist-vector-views",\f -> if hasView f && hasCycle f then moveViews f else f)]
-    ++ [("move-loop-invariants",\f -> if hasCycle f then dropDeadPure (moveInvariants (registerBudget options) (inlineFloats options) f) else f) | moveLoopInvariants options]
+    ++ [("assume-facts", \s -> let f = summaryFn s in if hasAssumption f then dropDeadPure (sharePureInBlock (dropDeadLengths (dropDeadPure (dropDeadComparisons (sharePureInBlock (trustAssumptions (assumptionTests f) (maybe f (\width -> dropDeadPure (dischargeWith width s)) (intervalWidth options)))))))) else f) | not (checkAssumptions options)]
+    ++ [("hoist-vector-views",\s -> let f = summaryFn s in if hasView f && summaryCyclic s then moveViewsWith s else f)]
+    ++ [("move-loop-invariants",\s -> if summaryCyclic s then dropDeadPure (moveInvariantsWith (registerBudget options) (inlineFloats options) s) else summaryFn s) | moveLoopInvariants options]
     -- raw-word copies of Int loops (Codegen.RawInts), before the proof
     -- that drops the copies' fit tests
-    ++ [("version-raw-ints", \f -> if hasCycle f then dropDeadPure (versionRawIntsWith (inlineFloats options) f) else f) | Just W64 <- [intervalWidth options]]
-    ++ [("discharge-proven-checks", dropDeadPure . dropDeadComparisons . discharge width) | Just width <- [intervalWidth options]]
-    ++ [("share-pure-across-blocks", dropDeadPure . sharePureAcrossBlocks (inlineFloats options)) | intervalWidth options /= Nothing]
+    ++ [("version-raw-ints", \s -> if summaryCyclic s then dropDeadPure (versionRawIntsOn (inlineFloats options) s) else summaryFn s) | Just W64 <- [intervalWidth options]]
+    ++ [("discharge-proven-checks", dropDeadPure . dropDeadComparisons . dischargeWith width) | Just width <- [intervalWidth options]]
+    ++ [("share-pure-across-blocks", dropDeadPure . sharePureAcrossBlocksWith (inlineFloats options)) | intervalWidth options /= Nothing]
     -- a versioned function's fast copy has no slow-path calls, so its
     -- invariants fit now: move them again, then discharge any arithmetic
     -- checks proven in the fast copy and share duplicate pure ops
-    ++ [("version-string-scan", \f -> let f'=dropDeadPure (versionScan f)
+    ++ [("version-string-scan", \s -> let f=summaryFn s
+                                          f'=dropDeadPure (versionScanWith s)
                                           f1=if f'==f || not (moveLoopInvariants options) then f'
-                                             else dropDeadPure (moveInvariants (registerBudget options) (inlineFloats options) (carryRawAll f'))
+                                             else dropDeadPure (moveInvariants (registerBudget options) (inlineFloats options) (carryRawAll (carry s f')))
                                        in case intervalWidth options of
                                             Just width | f'/=f -> dropDeadPure (sharePureAcrossBlocks (inlineFloats options) (dropDeadPure (threadBooleanJoins (dropDeadPure (discharge width f1)))))
                                             _ -> f1)
        | stringScan options]
     ++ [("carry-raw-ints", carryRawAll)]
-    ++ [("carry-raw-i64", \f -> if hasCycle f && hasI64Box f then forwardI64Bits (dropUnusedParameters (dropDeadPure (carryRawI64 f))) else f)]
-    ++ [("fold-constant-arithmetic", dropDeadPure . foldConstantArith)]
-    ++ [("fold-constant-divisors", dropDeadPure . foldConversions . foldDivisors)]
-    ++ [("fuse-float-trees", dropDeadPure . fuseFloatTrees)]
-    ++ [("forward-empty-blocks-again", forwardEmptyBlocks)]
-    ++ [("hoist-variant-dispatch", hoistVariantDispatch)]
+    ++ [("carry-raw-i64", \s -> let f = summaryFn s in if summaryCyclic s && hasI64Box f then forwardI64Bits (dropUnusedParameters (dropDeadPure (carryRawI64With s))) else f)]
+    ++ [("fold-constant-arithmetic", on (dropDeadPure . foldConstantArith))]
+    ++ [("fold-constant-divisors", on (dropDeadPure . foldConversions . foldDivisors))]
+    ++ [("fuse-float-trees", on (dropDeadPure . fuseFloatTrees))]
+    ++ [("forward-empty-blocks-again", on forwardEmptyBlocks)]
+    ++ [("hoist-variant-dispatch", on hoistVariantDispatch)]
     -- last: a vector view is one operation for every pass above (shared,
     -- moved out of loops) and its tests and loads for the targets
-    ++ [("expand-vector-views", \f -> let f' = expandViews f in if f' == f then f else dropUnusedParameters (dropDeadPure (foldConversions f')))]
+    ++ [("expand-vector-views", on (\f -> let f' = expandViews f in if f' == f then f else dropUnusedParameters (dropDeadPure (foldConversions f'))))]
+  where on pass = pass . summaryFn
 
 -- ---- assumptions ---------------------------------------------------------
 
@@ -302,22 +310,29 @@ simplifyFn :: Program -> Fn -> Either String (Fn, Int)
 simplifyFn=simplifyFnWith defaultOptions
 
 simplifyFnWith :: Options -> Program -> Fn -> Either String (Fn,Int)
-simplifyFnWith options program fn0 = go False fn0 (passesWith options)
+simplifyFnWith options program fn0 = (\(s, k) -> (summaryFn s, k)) <$> simplifySummary options program fn0
+
+-- the simplified function with its facts, for what reads them next
+simplifySummary :: Options -> Program -> Fn -> Either String (Summary,Int)
+simplifySummary options program fn0 = go False (summarize fn0) (passesWith options)
   where
     size f = sum (map (length . bInstrs) (fnBlocks f))
-    go _ f [] = Right (f, size fn0 - size f)
-    go verified f ((name, pass) : rest) =
-      let f' = pass f
+    go _ s [] = Right (s, size fn0 - size (summaryFn s))
+    go verified s ((name, pass) : rest) =
+      let f = summaryFn s
+          f' = pass s
+          -- the edit is carried: the facts stay when the shape did
+          s' = carry s f'
        -- A pass that answers the function it was given changed nothing, and
        -- that function has verified already: no second verification. The
        -- first pass's result is always verified (the lowered function is
        -- not known to verify), so every function is verified at least once.
-       in if verified && f' == f then go True f rest else case verifyFn program f' of
+       in if verified && f' == f then go True s rest else case verifyFnWith program s' of
             -- the function before and after the pass, for the report: this is
             -- a compiler error, and the IR is what a fix needs
             Left err -> Left ("simplify " ++ name ++ " on " ++ fnName f ++ ": " ++ err
                                ++ "\n-- before " ++ name ++ ":\n" ++ dumpFn f ++ "-- after:\n" ++ dumpFn f')
-            Right () -> go True f' rest
+            Right () -> go True s' rest
 
 -- every function; the callers' conventions do not change (entry
 -- parameters and results are untouched), so the program verifies whole
@@ -326,10 +341,13 @@ simplifyProgram=simplifyProgramWith defaultOptions
 
 simplifyProgramWith :: Options -> Program -> Either String (Program,M.Map Name Int)
 simplifyProgramWith options program = do
-  results <- mapM (\(n, f) -> (\(f', k) -> (n, (f', k))) <$> simplifyFnWith options program f) (M.toList program)
-  let simplified0 = M.fromList [(n, f) | (n, (f, _)) <- results]
-      (simplified, droppedRegions) = dropPhantomLoopRegions simplified0
-  mapM_ (\(n, f) -> when (M.lookup n simplified0 /= Just f) $ case verifyFn simplified f of
+  results <- mapM (\(n, f) -> (\(s, k) -> (n, (s, k))) <$> simplifySummary options program f) (M.toList program)
+  -- each function's facts go on to the program-level pass and its
+  -- verification (Codegen.Summary)
+  let summaries = M.fromList [(n, s) | (n, (s, _)) <- results]
+      simplified0 = M.map summaryFn summaries
+      (simplified, droppedRegions) = dropPhantomLoopRegions summaries
+  mapM_ (\(n, f) -> when (M.lookup n simplified0 /= Just f) $ case verifyFnWith simplified (carry (summaries M.! n) f) of
     Left err -> Left ("simplify drop-phantom-loop-regions on " ++ n ++ ": " ++ err)
     Right () -> Right ()) (M.toList simplified)
   pure (simplified, M.unionWith (+) (M.fromList [(n, k) | (n, (_, k)) <- results, k > 0]) droppedRegions)
@@ -339,15 +357,17 @@ simplifyProgramWith options program = do
 -- allocation inside a loop, its ORegionRoom back-edge check is always true.
 -- Drop the check (and its dead cycle edge) whenever neither the entry path
 -- to the check nor any cycle through its taken arm can allocate on the heap.
-dropPhantomLoopRegions :: Program -> (Program, M.Map Name Int)
-dropPhantomLoopRegions prog =
-  let allocFreeFns = fix (M.keysSet prog)
+dropPhantomLoopRegions :: M.Map Name Summary -> (Program, M.Map Name Int)
+dropPhantomLoopRegions summaries =
+  let prog = M.map summaryFn summaries
+      allocFreeFns = fix (M.keysSet prog)
         where
           fix s =
-            let s' = S.filter (\n -> maybe False (fnAllocFree s) (M.lookup n prog)) s
+            let s' = S.filter (\n -> maybe False (fnAllocFree s) (M.lookup n summaries)) s
              in if s' == s then s else fix s'
-          fnAllocFree s fn =
-            let live = reachable (analyze fn)
+          fnAllocFree s summary =
+            let fn = summaryFn summary
+                live = reachable (summaryFlow summary)
              in all (\b -> S.notMember (bId b) live || not (blockAllocates s b)) (fnBlocks fn)
       -- Exhaustive over Op/Term: a new allocating constructor is a missing
       -- pattern (GHC warning), not a silent False that would drop a live
@@ -729,8 +749,12 @@ sharePureInBlock fn =
 -- constants (OConstInt, ONullary, OBits, OSymbol, OFunValue) and hart/region
 -- reads stay block-local so register live ranges never lengthen across calls.
 sharePureAcrossBlocks :: Bool -> Fn -> Fn
-sharePureAcrossBlocks inlineFloats fn =
-  let flow = analyze fn
+sharePureAcrossBlocks inlineFloats = sharePureAcrossBlocksWith inlineFloats . summarize
+
+sharePureAcrossBlocksWith :: Bool -> Summary -> Fn
+sharePureAcrossBlocksWith inlineFloats summary =
+  let fn = summaryFn summary
+      flow = summaryFlow summary
       doms = dominators flow
       preds = predecessors flow
       live = reachable flow
@@ -908,15 +932,14 @@ foldConstantArith fn=fn {fnBlocks=snd (mapAccumL block next0 (fnBlocks fn))}
 
 -- raw loop-carried Ints, only where a header could carry one (a loop's
 -- header parameter is a tagged word some back edge tags)
-carryRawAll :: Fn -> Fn
-carryRawAll f
-  | not (hasCycle f) = f
+carryRawAll :: Summary -> Fn
+carryRawAll s
+  | not (summaryCyclic s) = f
   | not (any (\b -> any ((==TVal) . snd) (bParams b)) (fnBlocks f)) = f
   | not (any (\(Instr _ o) -> case o of OTag _ -> True; _ -> False) (concatMap bInstrs (fnBlocks f))) = f
-  | otherwise = dropDeadPure (dropUnusedParameters (carryRaw f))
+  | otherwise = dropDeadPure (dropUnusedParameters (carryRawWith s))
+  where f = summaryFn s
 
--- a loop at all (a depth-first walk from the entry, linear): the loop
--- passes compute dominators, which most functions do not need
 -- Multi-arm ADT/enum dispatch (G7): hoist the pointer-tag check, typeid
 -- check, and 32-bit variant load out of a linear chain of 2+ OVariantTest /
 -- OTagTest checks on the same (tid, scrutinee) into a single OVariantOf,
@@ -971,15 +994,3 @@ hoistVariantDispatch fn
                   claimed' = S.union claimed (S.fromList (map fst chainBlocks))
                in (nextV', claimed', M.union (M.fromList chainBlocks) acc)
       | otherwise = st
-
-hasCycle :: Fn -> Bool
-hasCycle f = go S.empty S.empty [(fnEntry f, False)]
-  where
-    succs = M.fromList [(bId b, map fst (termSuccs (bTerm b))) | b <- fnBlocks f]
-    go _ _ [] = False
-    go done onPath ((b, leaving) : rest)
-      | leaving = go (S.insert b done) (S.delete b onPath) rest
-      | S.member b onPath = True
-      | S.member b done = go done onPath rest
-      | otherwise = let next = M.findWithDefault [] b succs
-                    in any (`S.member` onPath) next || go done (S.insert b onPath) ([(n, False) | n <- next, S.notMember n done] ++ (b, True) : rest)

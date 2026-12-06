@@ -26,9 +26,10 @@
 -- Core.Typed.VariantReturns) are one function answering two ways. A
 -- recursive call the twins pass redirects goes from the function to its
 -- twin, so a call of the twin is a call of the function itself here.
-module Codegen.Placement (placeTicks, tickBodyBound) where
+module Codegen.Placement (placeTicks, placeTicksWith, tickBodyBound) where
 
 import Codegen.ControlFlow
+import Codegen.Summary
 import Codegen.IR
 import Codegen.Policy
 import Data.Char (isDigit)
@@ -43,7 +44,11 @@ tickBodyBound :: Int
 tickBodyBound = 1024
 
 placeTicks :: Policy -> Fn -> Fn
-placeTicks policy fn
+placeTicks policy = placeTicksWith policy . summarize
+
+-- with the function's shared facts (Codegen.Summary)
+placeTicksWith :: Policy -> Summary -> Fn
+placeTicksWith policy summary
   | not (polFuel policy && polTickBatch policy) = fn
   -- nothing to place: no tick beyond the entry's (the CFG analysis below is
   -- paid only by functions that inlined a callee)
@@ -56,8 +61,9 @@ placeTicks policy fn
   | all stillTicks loops = fn {fnBlocks = stripped}
   | otherwise = fn
   where
+    fn = summaryFn summary
     blocks = fnBlocks fn
-    loops = naturalLoops fn (analyze fn)
+    loops = summaryLoops summary
     jumpsToEntry = or [target == fnEntry fn | b <- blocks, (target, _) <- termSuccs (bTerm b)]
     self c = family (calleeName c) == family (fnName fn)
     callees op = case op of OCall c _ -> [c]; OCallProduct c _ -> [c]; _ -> []

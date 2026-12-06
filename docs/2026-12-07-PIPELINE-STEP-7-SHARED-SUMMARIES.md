@@ -1,0 +1,75 @@
+# Pipeline consolidation, Step 7 slice 7a: shared function summaries
+
+7 December 2026. Branch `pipeline-consolidation`.
+
+## The problem
+
+The SSA passes each worked out the same facts about a function for
+themselves. `Codegen.ControlFlow.analyze` (successors, predecessors,
+reachability, dominators) and `naturalLoops` were called from the verifier,
+the range pass, loop motion, raw-Int versioning, the string scan, tick
+placement and several simplifier passes. The simplifier's driver verified
+each pass's result, which analyzed it, and the next pass analyzed the same
+function again. The program-level pass that drops phantom region checks
+analyzed every function once per round of its fixpoint. Nothing said when a
+fact was still good after an edit; each pass just started over.
+
+## What changed
+
+`Codegen.Summary` holds the facts of one function:
+
+- `summaryFlow`: successors, predecessors, reachability, dominators;
+- `summaryLoops`: natural loops with their preheaders;
+- `summaryCyclic`: a cycle reachable from the entry.
+
+A `Summary` is made only by `summarize` and `carry`, and every field is
+lazy, so a consumer that reads nothing pays nothing.
+
+Invalidation is explicit and checked. A pass answers a function; the driver
+hands it to `carry` with the summary the pass started from. These facts
+depend only on the function's shape: its entry, its blocks in order, how
+each block ends and where it goes. `carry` compares the two shapes. The
+same shape keeps the facts; any other shape drops all of them. No pass
+asserts that it preserved anything.
+
+Consumers, each with an entry that takes a `Summary` (the old `Fn` entry
+stays and summarizes):
+
+| Module | Entry |
+|---|---|
+| `Codegen.Verify` | `verifyFnWith` |
+| `Codegen.Interval` | `dischargeWith` |
+| `Codegen.LoopOptimize` | `moveInvariantsWith`, `moveViewsWith`, `carryRawWith`, `carryRawI64With` |
+| `Codegen.RawInts` | `versionRawIntsOn` |
+| `Codegen.StringScan` | `versionScanWith` |
+| `Codegen.Placement` | `placeTicksWith` |
+| `Codegen.Simplify` | every pass is `Summary -> Fn`; `sharePureAcrossBlocksWith`; the phantom-region pass reads each function's summary |
+
+The simplifier's driver carries one summary through the pass list, so the
+verifier and the next pass read the same facts, and the per-function
+summaries go on to the program-level pass. The simplifier's own `hasCycle`
+is gone (`summaryCyclic`).
+
+## Checks
+
+- `tests/Summary.hs` (new suite): after every simplification pass, on four
+  policies, the carried summary equals a fresh analysis of the function it
+  holds; an edit of instructions alone keeps the facts; another entry drops
+  them. 61 unit suites pass.
+- Code is byte-identical to slice 6t on the posix corpus (151 programs),
+  the QOS corpus (161) and `examples/pos1.fpr`. `codegenRev` stays 290.
+- pos1 compile allocation: 71.05 GB (6t: 71.46 GB, down 0.6%).
+- Sol checks, which include the stack and heap budget admission checks:
+  see the commit.
+
+## Not in this slice
+
+- Facts that depend on instructions (definitions, uses) are still built by
+  each pass. They would need a second tier that any edit drops.
+- `Codegen.nativeSelect` still verifies the whole program before and after
+  simplification without the summaries; `Codegen.Split` and a few inner
+  steps of the simplifier that analyze a function they have just rebuilt
+  still call `analyze` directly.
+- Effects were already one table (`Codegen.IR.opEffect`). Stack and heap
+  admission (`Codegen.Stack`, `Codegen.Heap`) work on frames and
+  equations after selection and are unchanged.
