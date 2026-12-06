@@ -257,6 +257,12 @@ consumeListSpines linked mapBodies definitions resetting excluded program = rewr
     home n=case splitAt 11 n of
       ("$worker.ret",d:'.':rest) | d `elem` "2345678", M.member rest walkers -> rest
       _ -> n
+    -- A walker's own recursive cases call its product-return twin too (a
+    -- `case` over the call is a site): a call of the twin is a call of the
+    -- walker, and becomes the walker twin's call.
+    unTwin n=case splitAt 11 n of
+      ("$worker.ret",d:'.':rest) | d `elem` "2345678" -> rest
+      _ -> n
     wTwin n | M.member n program = walkerTwin n
             | otherwise = walkerTwin n++"."++unitTag
     -- (FNV-1a over the unit's own names: two units never hold the same set)
@@ -290,8 +296,8 @@ consumeListSpines linked mapBodies definitions resetting excluded program = rewr
           -- the recursive call: this walker, or a walker already planned
           -- (its twin, its tree slot); the tree argument comes first here
           selfCall e=case spine e of
-            (CVar f,args) | f==name, length args==length ps -> Just (args!!j:take j args++drop (j+1) args)
-            (CVar f,args) | Just (jc,_,(cps,_))<-M.lookup f known, length args==length cps ->
+            (CVar f,args) | unTwin f==name, length args==length ps -> Just (args!!j:take j args++drop (j+1) args)
+            (CVar f,args) | Just (jc,_,(cps,_))<-M.lookup (unTwin f) known, length args==length cps ->
               Just (args!!jc:take jc args++drop (jc+1) args)
             _ -> Nothing
           -- children: read by number, each handed to one recursive call
@@ -327,7 +333,7 @@ consumeListSpines linked mapBodies definitions resetting excluded program = rewr
           copies=[() | n<-nodes rest, Just _<-[withT n]]
       if null copies || not (childrenOk && uses rest && tails rest && not (mentions t leafCase)) then Nothing else Just ()
       let rename e=case e of
-            CVar v | v==name || M.member v known -> CVar (wTwin v)
+            CVar v | unTwin v==name || M.member (unTwin v) known -> CVar (wTwin (unTwin v))
             CLet k a b -> CLet k (rename a) (rename b)
             CApp f a -> CApp (rename f) (rename a)
             CIf c a b -> CIf (rename c) (rename a) (rename b)
@@ -359,7 +365,7 @@ consumeListSpines linked mapBodies definitions resetting excluded program = rewr
       if name `elem` ps || t==name || not (bounded 4096 body) || M.member (wTwin name) definitions then Nothing else Just ()
       let children=S.fromList [k | CLet k (CProj i (CVar y)) _<-nodes nodeCase, y==t, i==1 || i==4]
           selfCall e=case spine e of
-            (CVar f,args) | f==name, length args==length ps -> Just args
+            (CVar f,args) | unTwin f==name, length args==length ps -> Just args
             _ -> Nothing
           -- t's own uses: projections, the Leaf/Node test, a tuple's first field
           tUses=and [ok n | n<-nodes body]
@@ -374,10 +380,10 @@ consumeListSpines linked mapBodies definitions resetting excluded program = rewr
                                         CVar c -> S.member c children && not (any (mentions t) (take j args++drop (j+1) args))
                                         _ -> False
                          Nothing -> True
-                     | n<-nodes nodeCase, (CVar f,_)<-[spine n], f==name ]
+                     | n<-nodes nodeCase, (CVar f,_)<-[spine n], unTwin f==name ]
       if not (tUses && selfOk) then Nothing else Just ()
       let rename e=case e of
-            CVar v | v==name -> CVar (wTwin name)
+            CVar v | unTwin v==name -> CVar (wTwin name)
             CLet k a b -> CLet k (rename a) (rename b)
             CApp f a -> CApp (rename f) (rename a)
             CIf c a b -> CIf (rename c) (rename a) (rename b)

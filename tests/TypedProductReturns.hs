@@ -131,4 +131,49 @@ main=do
   let (walkTwinned,walkMade)=twin loops as [DefinitionCallee "walk"] walkFn
   check "a loop's twin calls itself" (walkMade==1 && verifyClosed types walkTwinned==Right ()
     && maybe False (names "$worker.ret2.walk" . codeBody) (code "$worker.ret2.walk" walkTwinned))
+
+  -- elaboration binds a case's scrutinee: case split x x of (q, r) -> q is
+  -- let t = split x x in case t of (q, r) -> q | _ -> fail
+  let tupleP qs=Pattern pair "p" (TuplePattern (map bindP qs))
+      wild=Pattern pair "_" Wildcard
+      caseTail s alts=e int (MatchTail CaseMatch [s] alts (e int (Fail "case: no matching pattern")))
+      x5=b 23 int;t5=b 24 pair;q5=b 25 int;r5=b 26 int
+      bound=close (Function "bound" [x5] (e int (Let t5 (invoke pair "split" [ref x5,ref x5])
+        (caseTail (ref t5) [Alternative [tupleP [q5,r5]] [] (ref q5)]))))
+      (boundAfter,boundMoved)=right (redirectReturnsClosed types known as library bound)
+  check "a let read only as a case's scrutinee is a site" (sitesClosed known as bound==S.singleton (DefinitionCallee "split"))
+  check "the let of a case's scrutinee calls the twin" (boundMoved && verifyClosed types boundAfter==Right ()
+    && (case exprNode (functionBody (closedRoot boundAfter)) of
+          Let _ rhs _ | CodeCall (CodeId "$worker.ret2.split") [] _<-exprNode rhs->True
+          _->False))
+  -- an alias of the local counts as the local; a wildcard arm does not read it
+  let x6=b 27 int;t6=b 28 pair;t7=b 29 pair;q6=b 30 int;r6=b 31 int
+      aliased=close (Function "aliased" [x6] (e int (Let t6 (invoke pair "split" [ref x6,ref x6])
+        (e int (Let t7 (ref t6) (caseTail (ref t7) [Alternative [tupleP [q6,r6]] [] (ref r6),Alternative [wild] [] (ref x6)]))))))
+  check "a case through another name for the local is a site" (sitesClosed known as aliased==S.singleton (DefinitionCallee "split"))
+  -- a case written over the call itself
+  let x7=b 32 int;q7=b 33 int;r7=b 34 int
+      direct=close (Function "direct" [x7] (e int (Match CaseMatch [invoke pair "split" [ref x7,ref x7]] [Alternative [tupleP [q7,r7]] [] (ref q7)])))
+      (directAfter,directMoved)=right (redirectReturnsClosed types known as library direct)
+  check "a case over a call is a site" (sitesClosed known as direct==S.singleton (DefinitionCallee "split")
+    && directMoved && verifyClosed types directAfter==Right () && names "$worker.ret2.split" (functionBody (closedRoot directAfter)))
+  -- the local read whole, in an arm or by a pattern that binds it
+  let x8=b 35 int;t8=b 36 pair;q8=b 37 int;r8=b 38 int;p8=b 39 pair
+      escapes=close (Function "escapes" [x8] (e int (Let t8 (invoke pair "split" [ref x8,ref x8])
+        (caseTail (ref t8) [Alternative [tupleP [q8,r8]] [] (invoke int "observe" [ref t8])]))))
+      binds=close (Function "binds" [x8] (e int (Let t8 (invoke pair "split" [ref x8,ref x8])
+        (caseTail (ref t8) [Alternative [bindP p8] [] (invoke int "observe" [ref p8])]))))
+  check "a local also read whole in an arm is not a site" (S.null (sitesClosed known as escapes))
+  check "a case whose pattern binds the value whole is not a site" (S.null (sitesClosed known as binds))
+  -- a record's fields read by name
+  let rec=TRec (RExt "a" int (RExt "c" int RNil))
+      ra=b 40 int;rc=b 41 int
+      record=close (Function "record" [ra,rc] (e rec (RecordValue [("a",ref ra),("c",ref rc)])))
+      x9=b 42 int;t9=b 43 rec
+      field name=e int (RecordField (ref t9) [name])
+      reads=close (Function "reads" [x9] (e int (Let t9 (invoke rec "record" [ref x9,ref x9]) (invoke int "+" [field "a",field "c"]))))
+      as3=answers [record]
+      known3=admitted S.empty 2 8 as3
+  check "a let of a record read by its fields is a site" (M.member (DefinitionCallee "record") known3
+    && sitesClosed known3 as3 reads==S.singleton (DefinitionCallee "record"))
   putStrLn "typed product return admission, twin, site and region checks PASS"

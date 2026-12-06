@@ -10,8 +10,9 @@
 -- body, its calls in result position going to the twins. The name is the
 -- contract with lowering (Core.Opt.PairReturns.productWorkerWidth): the twin
 -- answers its N fields in registers and builds nothing. A pattern binding
--- whose value is a call of such a function and whose pattern is that shape
--- calls the twin. Lowering binds the fields from the registers
+-- whose value is a call of such a function and whose pattern is that shape,
+-- or a `case` over such a call whose arms all have that shape or `_`, calls
+-- the twin. Lowering binds the fields from the registers
 -- (Codegen.LowerTyped.lowerBind, Codegen.Lower.lowerProduct).
 --
 -- In typed Core the twin has the function's own type: the verifier checks
@@ -132,24 +133,68 @@ fitsPattern q pr=case (patNode q,productShape pr) of
   (RecordPattern _,RecordShape _)->True
   _->False
 
--- A pattern binding of a call of an admitted function, the pattern its shape.
+-- A pattern binding of a call of an admitted function, the pattern its shape;
+-- or a `case` over such a call whose every arm's pattern is that shape or
+-- `_`. Either way the value is only taken apart: no pattern binds it whole.
 -- The call may come after bindings and statements of the bound expression
 -- (an inlined wrapper leaves its entry tick there); they are returned
--- outermost first, to be moved in front of the binding.
+-- outermost first, to be moved in front of the binding or the `case`.
 site :: M.Map Callee Product -> M.Map Callee Answer -> Expr -> Maybe (Callee,Product,[Expr],[Expr -> Expr])
 site known answers e=case exprNode e of
-  LetPattern q rhs _ | (before,call)<-prefix rhs,Just (callee,args)<-calleeOf call,Just pr<-M.lookup callee known,fitsPattern q pr,
-                       Just answer<-M.lookup callee answers,length args==length (answerParameters answer),
-                       fits False (answerParameters answer) (answerResult answer) (map exprType args) (exprType call)->
-    Just (callee,pr,args,before)
+  LetPattern q rhs _ | Just found@(_,pr,_,_)<-called rhs,fitsPattern q pr->Just found
+  Let t rhs body | Just found@(_,pr,_,_)<-called rhs,readable pr (binderId t) body->Just found
+  Match CaseMatch [rhs] alts@(_:_) | Just found@(_,pr,_,_)<-called rhs,all (shaped pr) alts->Just found
   _->Nothing
   where
+    called rhs
+      | (before,call)<-prefix rhs,Just (callee,args)<-calleeOf call,Just pr<-M.lookup callee known,
+        Just answer<-M.lookup callee answers,length args==length (answerParameters answer),
+        fits False (answerParameters answer) (answerResult answer) (map exprType args) (exprType call)=Just (callee,pr,args,before)
+      | otherwise=Nothing
     prefix x=case exprNode x of
       Note y->prefix y
       Sequence a y->let (ws,call)=prefix y in (around (Sequence a):ws,call)
       Let b a y->let (ws,call)=prefix y in (around (Let b a):ws,call)
       _->([],x)
     around node body=Expr (exprType body) (exprShape body) Generated Nothing (node body)
+
+-- An arm that takes the product apart, or does not look at it.
+shaped :: Product -> Alternative -> Bool
+shaped pr (Alternative [q] _ _)=case patNode q of
+  Wildcard->True
+  _->fitsPattern q pr
+shaped _ _=False
+
+-- A local read only as the scrutinee of cases whose arms take the product
+-- apart (directly or through another name for it), or, for a record, by its
+-- fields; and read at least once. Elaboration binds a case's scrutinee to
+-- such a local: `case f x of (a, b) -> ...` is `let t = f x in case t of ...`.
+readable :: Product -> BinderId -> Expr -> Bool
+readable pr t body=any (mentions t) (nodes body) && ok (S.singleton t) body
+  where
+    ok xs e=case exprNode e of
+      Var (Local u)->u `S.notMember` xs
+      Let a rhs rest | named xs rhs->ok (S.insert (binderId a) xs) rest
+      LetPattern q s rest | named xs s,fitsPattern q pr->ok xs rest
+      Match CaseMatch [s] alts | named xs s->all (arm xs) alts
+      MatchTail CaseMatch [s] alts k | named xs s->all (arm xs) alts && ok xs k
+      RecordField s (_:_) | RecordShape _<-productShape pr,named xs s->True
+      ClosureValue _ cs->not (any (`S.member` xs) cs)
+      CodeCall _ cs args->not (any (`S.member` xs) cs) && all (ok xs) args
+      JoinCall _ cs args->not (any (`S.member` xs) cs) && all (ok xs) args
+      ReuseCell root x->root `S.notMember` xs && ok xs x
+      _->all (ok xs) (kids e)
+    arm xs alt@(Alternative _ gs body')=shaped pr alt && all (guarded xs) gs && ok xs body'
+    guarded xs g=case g of
+      BoolGuard x->ok xs x
+      PatternGuard _ x->ok xs x
+    named xs x=case exprNode (unNote x) of
+      Var (Local u)->u `S.member` xs
+      _->False
+    mentions u x=case exprNode x of
+      Var (Local v)->u==v
+      _->False
+    kids x=reverse (execState (mapChildrenM (\c->modify (c:) >> pure c) x) [])
 
 bodies :: ClosedFunction -> [Expr]
 bodies input=functionBody (closedRoot input):map codeBody (M.elems (closedCode input))
@@ -229,8 +274,12 @@ redirectReturnsClosed types known answers library input
       | isTwin key=c {codeBody=mapLeaves (forward types known answers present) (go (codeBody c))}
       | otherwise=c {codeBody=go (codeBody c)}
     go e=let e'=runIdentityChildren e in case site known answers e' of
-      Just (callee,pr,args,before) | LetPattern q rhs rest<-exprNode e',present (twinKey (productWidth pr) callee)->
-        let call=Expr (exprType rhs) (exprShape rhs) Generated Nothing (CodeCall (twinKey (productWidth pr) callee) [] args)
-        in foldr ($) (e' {exprNode=LetPattern q call rest}) before
+      Just (callee,pr,args,before) | present (twinKey (productWidth pr) callee)->
+        let call rhs=Expr (exprType rhs) (exprShape rhs) Generated Nothing (CodeCall (twinKey (productWidth pr) callee) [] args)
+        in case exprNode e' of
+          LetPattern q rhs rest->foldr ($) (e' {exprNode=LetPattern q (call rhs) rest}) before
+          Let t rhs rest->foldr ($) (e' {exprNode=Let t (call rhs) rest}) before
+          Match style [rhs] alts->foldr ($) (e' {exprNode=Match style [call rhs] alts}) before
+          _->e'
       _->e'
     runIdentityChildren e=evalState (mapChildrenM (pure . go) e) ()
