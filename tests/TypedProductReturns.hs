@@ -3,7 +3,7 @@
 -- result is checked closed code.
 import Core.Typed.Syntax
 import Core.Typed.Close
-import Core.Typed.FieldWorkers (Callee(..),Product(..),Shape(..))
+import Core.Typed.FieldWorkers (Callee(..),Product(..),Shape(..),nodes)
 import Core.Typed.ProductReturns
 import Core.Identity
 import Type.Syntax
@@ -222,4 +222,26 @@ main=do
     && sitesClosed known5 as5 useBoth==S.singleton (DefinitionCallee "both"))
   check "the call of a row-open function calls its twin" (bothMade==1 && verifyClosed types bothTwinned==Right ()
     && useBothMoved && verifyClosed types useBothAfter==Right () && names "$worker.ret2.both" (functionBody (closedRoot useBothAfter)))
+  -- a code entry that keeps a value of its caller, as callback specialization
+  -- copies a walker:
+  --   outer k x = let (q, s) = entry[k] x in q        entry[k] y = (y + k, k)
+  let base=close (Function "outer" [b 55 int,b 56 int] (e int (IntValue 0)))
+      [k12,x12]=functionParameters (closedRoot base)
+      q12=b 57 int;s12=b 58 int;kc=b 59 int;y12=b 60 int
+      entryId=CodeId "$typed.mono.outer.0"
+      entry=CodeFunction entryId EntryCode [kc] [y12] (tuple [invoke int "+" [ref y12,ref kc],ref kc])
+      callEntry=e pair (CodeCall entryId [binderId k12] [ref x12])
+      outer=right (rewriteClosed types (\root codes->Right (root {functionBody=takes [q12,s12] callEntry (ref q12)},M.insert entryId entry codes)) base)
+      as6=answers [outer]
+      known6=admitted S.empty 2 8 as6
+      twinId=CodeId "$worker.ret2.$typed.mono.outer.0"
+      (outerTwinned,outerMade)=twin known6 as6 [CodeCallee entryId] outer
+      (outerAfter,outerMoved)=right (redirectReturnsClosed types known6 as6 none outerTwinned)
+      calls x=[(k,cs) | CodeCall k cs _<-map exprNode (nodes x)]
+  check "a code entry with captures is admitted" (M.lookup (CodeCallee entryId) known6==Just two)
+  check "a call that hands a code entry its captures is a site" (sitesClosed known6 as6 outer==S.singleton (CodeCallee entryId))
+  check "the code entry's twin is a code entry with the same captures" (outerMade==1 && verifyClosed types outerTwinned==Right ()
+    && maybe False (\c->codeKind c==EntryCode && map binderType (codeCaptures c)==[int]) (M.lookup twinId (closedCode outerTwinned)))
+  check "the site hands the twin the captures it handed the entry" (outerMoved && verifyClosed types outerAfter==Right ()
+    && calls (functionBody (closedRoot outerAfter))==[(twinId,[binderId k12])])
   putStrLn "typed product return admission, twin, site and region checks PASS"

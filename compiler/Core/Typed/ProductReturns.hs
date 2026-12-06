@@ -23,7 +23,10 @@
 -- functions, Core.Typed.Close) is an entry as well. A function whose result
 -- comes through a join answers what the join answers. Its twin jumps to the
 -- join's twin `$worker.retN.$typed_join...`, a join with the same captures
--- and parameters, whose results answer in registers in turn.
+-- and parameters, whose results answer in registers in turn. A code entry
+-- with captures (a walker into which callback specialization copied its
+-- callback, `$typed.mono...`) is the same: its twin has its captures, and a
+-- call hands the twin the captures it handed the entry.
 --
 -- Region placement has run (Compiler.Compile.Link, "checked regions"): the
 -- call regions are in the code. A region's exit hands one value out, so a
@@ -47,9 +50,16 @@ import qualified Data.Set as S
 -- Where a result comes from.
 data Leaf=Make Product | Call Callee | Trap deriving (Eq,Show)
 
--- An entry without captures: its types and, when every result is a product
--- written in place, a call or a failure, those results.
+-- An entry: its types (without its captures) and, when every result is a
+-- product written in place, a call or a failure, those results.
 data Answer=Answer {answerParameters :: [Type],answerResult :: Type,answerLeaves :: Maybe [Leaf]}
+
+-- A call that names its callee: a function of the program, or a code entry
+-- with the captures the caller hands it.
+callOf :: Expr -> Maybe (Callee,[BinderId],[Expr])
+callOf e=case exprNode e of
+  CodeCall k cs args->Just (CodeCallee k,cs,args)
+  _->(\(callee,args)->(callee,[],args)) <$> calleeOf e
 
 label :: Callee -> String
 label (DefinitionCallee n)=n
@@ -75,14 +85,17 @@ made constructors e=case exprNode x of
     count (TFn _ t)=1+count t
     count _=0::Int
 
--- The entries of one closed function: the function itself, its code without
--- captures, and its join points, which reach their captures by position.
+-- The entries of one closed function: the function itself, its code entries
+-- and its join points. A code entry or a join reaches its captures by
+-- position, and its twin has the same captures: a callback specialized into
+-- a walker (Core.Typed.Callback) is a code entry that keeps values of its
+-- caller.
 data Entry=Entry {entryCallee :: Callee,entryJoin :: Bool,entryCaptures :: [Binder],entryParameters :: [Binder],entryBody :: Expr}
 
 entries :: ClosedFunction -> [Entry]
 entries input=Entry (DefinitionCallee (functionName root)) False [] (functionParameters root) (functionBody root)
   :[Entry (CodeCallee k) (codeKind c==JoinCode) (codeCaptures c) (codeParameters c) (codeBody c) | (k,c)<-M.toList (closedCode input),
-    (null (codeCaptures c) && codeKind c==EntryCode) || codeKind c==JoinCode]
+    codeKind c==EntryCode || codeKind c==JoinCode]
   where root=closedRoot input
 
 answersClosed :: TypeContext -> ClosedFunction -> [(Callee,Answer)]
@@ -94,7 +107,7 @@ answersClosed (TypeContext _ constructors) input=
       | failing e=Just Trap
       | Just pr<-made constructors e=Just (Make pr)
       | JoinCall k _ _<-exprNode (unNote e)=Just (Call (CodeCallee k))
-      | Just (callee,_)<-calleeOf (regional (unNote e))=Just (Call callee)
+      | Just (callee,_,_)<-callOf (regional (unNote e))=Just (Call callee)
       | otherwise=Nothing
     regional x=case exprNode x of
       CallRegion y->unNote y
@@ -151,18 +164,19 @@ fitsPattern q pr=case (patNode q,productShape pr) of
 -- `_`. Either way the value is only taken apart: no pattern binds it whole.
 -- The call may come after bindings and statements of the bound expression
 -- (an inlined wrapper leaves its entry tick there); they are returned
--- outermost first, to be moved in front of the binding or the `case`.
-site :: M.Map Callee Product -> M.Map Callee Answer -> Expr -> Maybe (Callee,Product,[Expr],[Expr -> Expr])
+-- outermost first, to be moved in front of the binding or the `case`. A
+-- code entry's call comes with the captures it hands over.
+site :: M.Map Callee Product -> M.Map Callee Answer -> Expr -> Maybe (Callee,Product,[BinderId],[Expr],[Expr -> Expr])
 site known answers e=case exprNode e of
-  LetPattern q rhs _ | Just found@(_,pr,_,_)<-called rhs,fitsPattern q pr->Just found
-  Let t rhs body | Just found@(_,pr,_,_)<-called rhs,readable pr (binderId t) body->Just found
-  Match CaseMatch [rhs] alts@(_:_) | Just found@(_,pr,_,_)<-called rhs,all (shaped pr) alts->Just found
+  LetPattern q rhs _ | Just found@(_,pr,_,_,_)<-called rhs,fitsPattern q pr->Just found
+  Let t rhs body | Just found@(_,pr,_,_,_)<-called rhs,readable pr (binderId t) body->Just found
+  Match CaseMatch [rhs] alts@(_:_) | Just found@(_,pr,_,_,_)<-called rhs,all (shaped pr) alts->Just found
   _->Nothing
   where
     called rhs
-      | (before,call)<-prefix rhs,Just (callee,args)<-calleeOf call,Just pr<-M.lookup callee known,
+      | (before,call)<-prefix rhs,Just (callee,cs,args)<-callOf call,Just pr<-M.lookup callee known,
         Just answer<-M.lookup callee answers,length args==length (answerParameters answer),
-        fits False (answerParameters answer) (answerResult answer) (map exprType args) (exprType call)=Just (callee,pr,args,before)
+        fits False (answerParameters answer) (answerResult answer) (map exprType args) (exprType call)=Just (callee,pr,cs,args,before)
       | otherwise=Nothing
     prefix x=case exprNode x of
       Note y->prefix y
@@ -214,7 +228,7 @@ bodies input=functionBody (closedRoot input):map codeBody (M.elems (closedCode i
 
 -- The functions whose twins the call sites of one closed function reach.
 sitesClosed :: M.Map Callee Product -> M.Map Callee Answer -> ClosedFunction -> S.Set Callee
-sitesClosed known answers input=S.fromList [callee | body<-bodies input,e<-nodes body,Just (callee,_,_,_)<-[site known answers e]]
+sitesClosed known answers input=S.fromList [callee | body<-bodies input,e<-nodes body,Just (callee,_,_,_,_)<-[site known answers e]]
 
 -- Rewrite the values an expression may end in (Core.Typed.FieldWorkers.leaves).
 mapLeaves :: (Expr -> Expr) -> Expr -> Expr
@@ -229,16 +243,17 @@ mapLeaves f e=case exprNode e of
   _->f e
 
 -- A call in result position answers through the callee's twin, where that
--- twin is among `present`. A jump to a join goes to the join's twin, with
--- the same captures and arguments.
+-- twin is among `present`. A jump to a join goes to the join's twin, and a
+-- call of a code entry to the entry's twin, with the same captures and
+-- arguments.
 forward :: TypeContext -> M.Map Callee Product -> M.Map Callee Answer -> (CodeId -> Bool) -> Expr -> Expr
-forward (TypeContext linears _) known answers present e=case (exprNode x,calleeOf x) of
+forward (TypeContext linears _) known answers present e=case (exprNode x,callOf x) of
   (JoinCall k cs args,_) | Just pr<-M.lookup (CodeCallee k) known,present (twinKey (productWidth pr) (CodeCallee k))->
     x {exprNode=JoinCall (twinKey (productWidth pr) (CodeCallee k)) cs args}
-  (_,Just (g,args)) | Just pr<-M.lookup g known,Just answer<-M.lookup g answers,length args==length (answerParameters answer),
+  (_,Just (g,cs,args)) | Just pr<-M.lookup g known,Just answer<-M.lookup g answers,length args==length (answerParameters answer),
                   present (twinKey (productWidth pr) g),
                   fits False (answerParameters answer) (answerResult answer) (map exprType args) (exprType x)->
-    Expr (exprType x) (linShapeT linears (exprType x)) Generated Nothing (CodeCall (twinKey (productWidth pr) g) [] args)
+    Expr (exprType x) (linShapeT linears (exprType x)) Generated Nothing (CodeCall (twinKey (productWidth pr) g) cs args)
   _->e
   where x=unNote e
 
@@ -291,8 +306,8 @@ redirectReturnsClosed types known answers library input
       | isTwin key=c {codeBody=mapLeaves (forward types known answers present) (go (codeBody c))}
       | otherwise=c {codeBody=go (codeBody c)}
     go e=let e'=runIdentityChildren e in case site known answers e' of
-      Just (callee,pr,args,before) | present (twinKey (productWidth pr) callee)->
-        let call rhs=Expr (exprType rhs) (exprShape rhs) Generated Nothing (CodeCall (twinKey (productWidth pr) callee) [] args)
+      Just (callee,pr,cs,args,before) | present (twinKey (productWidth pr) callee)->
+        let call rhs=Expr (exprType rhs) (exprShape rhs) Generated Nothing (CodeCall (twinKey (productWidth pr) callee) cs args)
         in case exprNode e' of
           LetPattern q rhs rest->foldr ($) (e' {exprNode=LetPattern q (call rhs) rest}) before
           Let t rhs rest->foldr ($) (e' {exprNode=Let t (call rhs) rest}) before
