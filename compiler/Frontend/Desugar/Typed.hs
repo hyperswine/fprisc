@@ -25,7 +25,7 @@ import qualified Type.Substitution as Type
 import Ownership.Shape (LShape(..))
 import Ownership.TypeShape (linShapeT)
 import Frontend.Syntax
-import Frontend.Traverse (sFree,sourceGroups)
+import Frontend.Traverse (sourceGroups)
 import Infer.Result
 import qualified Infer.Evidence as E
 import Infer.Elaboration
@@ -54,9 +54,10 @@ data CheckedPlans = Plans
     planDeclarations :: M.Map String Calling.Calling }
 data SpecializedSource=SpecializedSource CheckedPlans [STop] Specialize.Specialized (M.Map String T.Function)
 specializeCheckedSource :: CheckedPlans -> Either [String] SpecializedSource
+specializeCheckedSource plans | declines@(_:_)<-checkedDeclines plans=Left [name++": "++why | (name,why)<-declines]
 specializeCheckedSource plans=case Struct.specialize (planSignatures plans) (planStructures plans) (planSource plans) of
   ([],tops)->do
-    let templates=M.fromList [(name,f) | group@(name,_)<-sourceGroups (Struct.erasePSig (planSource plans)),Just f<-[typedFunction plans group]]
+    let templates=M.mapWithKey (lowerPlan plans) (planEntries plans)
     typed<-either (Left . (:[])) Right (Specialize.specialize (planNamespace plans) (planSpecialization plans) templates)
     Right (SpecializedSource plans (Struct.erasePSig tops) typed templates)
   (errors,_)->Left errors
@@ -102,6 +103,7 @@ data PNode = Ref T.Reference | LitInt Integer | LitString String
   | GeneratedTrap TrapPlan | Assumed String
   | Binding T.Binder [T.Binder] EPlan EPlan | PatternBinding T.Pattern EPlan EPlan
   | RecursiveBinding T.Binder [T.Binder] EPlan EPlan
+  | RecursiveLeaf T.Binder EPlan
   | Pipe EPlan EPlan | Sequencing EPlan EPlan | Call2 String EPlan EPlan
   | Call1 String EPlan | ProjectCall1 T.Binder String EPlan
   | NegInt EPlan | NegF64 EPlan | NegF32 EPlan
@@ -274,8 +276,10 @@ prepareChecked result = do
                       isLambda (EP _ (Note x))=isLambda x
                       isLambda (EP _ (Lambda (_:_) _))=True
                       isLambda _=False
-                  unless (not recursive || not (null ps) || isLambda rhs) (defer "strict recursive value is not a function initializer")
-                  pure (EP e ((if recursive then RecursiveBinding else Binding) b ps rhs body))
+                  if recursive && null ps && not (isLambda rhs) then do
+                    initializer<-tieInitializer b rhs
+                    pure (EP e (Binding b [] initializer body))
+                  else pure (EP e ((if recursive then RecursiveBinding else Binding) b ps rhs body))
                 block index (SBindPat _ _:rest) (rhs:more)=do
                   p<-site (BindingOf (E.expressionIdentity e) index) >>= patternOf
                   body<-block (index+1) rest more
@@ -381,9 +385,22 @@ prepareChecked result = do
     defer=Left . Deferred
     corrupt=Left . Corrupt
     planType (EP e _)=E.expressionType e
-    uses uid (EP _ n)=case n of Ref (T.Local v)->v==uid; HiddenReference (T.Local v) _->v==uid; _->any (uses uid) (kids n)
+    uses uid (EP _ n)=(case n of Ref (T.Local v)->v==uid; HiddenReference (T.Local v) _->v==uid; ProjectCall1 p _ _->T.binderId p==uid; ProjectCall p _ _ _->T.binderId p==uid; _->False) || any (uses uid) (kids n)
+    -- Evaluate the selector and block prefixes exactly once, then tie the
+    -- selected closure to itself. No recursive value exists in strict prefixes.
+    tieInitializer b rhs@(EP e n)
+      | not (uses (T.binderId b) rhs)=Right rhs
+      | otherwise=case n of
+          Lambda (_:_) _->Right (EP e (RecursiveLeaf b rhs))
+          Note x->EP e . Note <$> tieInitializer b x
+          Case x arms | ready x->EP e . Case x <$> mapM (traverse (tieInitializer b)) arms
+          Binding p ps x y | ready x->EP e . Binding p ps x <$> tieInitializer b y
+          PatternBinding p x y | ready x->EP e . PatternBinding p x <$> tieInitializer b y
+          Sequencing x y | ready x->EP e . Sequencing x <$> tieInitializer b y
+          _->defer ("recursive initializer for "++T.binderName b++" must produce a function without reading itself during initialization")
+      where ready x=not (uses (T.binderId b) x)
     kids n=case n of
-      Application a b->[a,b]; Lambda _ b->[b]; Binding _ _ a b->[a,b]; RecursiveBinding _ _ a b->[a,b]; PatternBinding _ a b->[a,b]
+      Application a b->[a,b]; Lambda _ b->[b]; Binding _ _ a b->[a,b]; RecursiveBinding _ _ a b->[a,b]; RecursiveLeaf _ x->[x]; PatternBinding _ a b->[a,b]
       Pipe a b->[a,b]; Sequencing a b->[a,b]; Call2 _ a b->[a,b]; Call1 _ a->[a]; ProjectCall1 _ _ a->[a]
       NegInt a->[a]; NegF64 a->[a]; NegF32 a->[a]; OperatorCall f a b->[f,a,b]
       ProjectCall _ _ a b->[a,b]; ShortCircuit _ a b->[a,b]; ResultPipe a b->[a,b]; Cons a b->[a,b]
@@ -413,7 +430,15 @@ selectionCompatibility (SourceSelection _ cs _)=cs
 selectionConstructors (SourceSelection _ _ ns)=ns
 
 selectUnit :: S.Set String -> CheckedUnit -> Either String SourceSelection
-selectUnit constructors (CheckedUnit plans tops _)=selectClauses constructors plans tops
+selectUnit constructors (CheckedUnit plans _ names)=do
+  let owned=M.restrictKeys (planEntries plans) names
+  requirePlanned plans (names S.\\ M.keysSet owned)
+  assemble constructors plans (Specialize.globalSchemes (planSpecialization plans)) (callingArities plans)
+    (M.mapWithKey (lowerPlan plans) owned) M.empty
+
+requirePlanned plans missing=unless (S.null missing) (Left (unlines
+  [name++": "++M.findWithDefault "no checked source plan" name declines | name<-S.toAscList missing]))
+  where declines=M.fromList (checkedDeclines plans)
 
 -- Compatibility callers may submit changed clauses; exact evidence ownership
 -- decides whether they can enter the checked program. Native owned callers use
@@ -441,19 +466,12 @@ selectSpecialized constructors (SpecializedSource checked legacy specialized _) 
       wanted=M.restrictKeys typed (sourceNames `S.union` cloneNames)
       fallbackSource=sourceNames S.\\ M.keysSet typed
       legacyOnly=available S.\\ original S.\\ M.keysSet typed
-      refs clauses=S.fromList (concat [sFree b++concatMap (\g->case g of GBool e->sFree e;GPat _ e->sFree e) gs | (_,gs,b)<-clauses])
-      dependencies=M.map refs legacyGroups
       globalRefs e=(case T.exprNode e of T.Var (T.Global n _)->S.singleton n;_->S.empty)
         `S.union` getConst (Walk.mapChildrenM (Const . globalRefs) e)
-      roots=S.unions ([M.findWithDefault S.empty n dependencies | n<-S.toList fallbackSource]
-        ++map (globalRefs . T.functionBody) (M.elems wanted))
-      reach names=
-        let more=S.unions [M.findWithDefault S.empty n dependencies | n<-S.toList names]
-            next=names `S.union` (more `S.intersection` legacyOnly)
-        in if next==names then names else reach next
-      fallbackNames=fallbackSource `S.union` reach (roots `S.intersection` legacyOnly)
-      fallback=M.mapWithKey (\name cs->compatibilityFor checked name cs "compatibility-only structure expansion") (M.restrictKeys legacyGroups fallbackNames)
-  assemble constructors checked (Specialize.callingSchemes specialized) arities wanted fallback
+      missingHelpers=S.intersection legacyOnly (S.unions (map (globalRefs . T.functionBody) (M.elems wanted)))
+  requirePlanned checked fallbackSource
+  unless (S.null missingHelpers) (Left ("structure expansion lacks checked definitions: "++unwords (S.toAscList missingHelpers)))
+  assemble constructors checked (Specialize.callingSchemes specialized) arities wanted M.empty
 
 assemble constructors plans schemas arities typed compatibility=do
   -- Value lookup prefers source bindings to constructors. Keep layout
@@ -477,8 +495,12 @@ constructorDefinition plans name=maybe (Left ("typed source: missing constructor
   (constructorFunction (planNamespace plans) (planTypes plans) name)
 
 typedFunction :: CheckedPlans -> (String,[([SPat],[SGuard],SExpr)]) -> Maybe T.Function
-typedFunction checked group@(name,clauses)=case M.lookup name (planEntries checked) of
-  Just (Plan hidden cls expected) | encode clauses==encode expected->
+typedFunction checked (name,clauses)=case M.lookup name (planEntries checked) of
+  Just p@(Plan _ _ expected) | encode clauses==encode expected->Just (lowerPlan checked name p)
+  _->Nothing
+
+lowerPlan :: CheckedPlans -> String -> Plan -> T.Function
+lowerPlan checked name (Plan hidden cls _)=
     let args=case cls of
           Clause ps _ _:_->[T.Binder (BinderId (Namespace (ns++"/core/"++name)) i) ("$typed_argument_"++show i)
             (Forall [] [] (T.patType p)) (shape (T.patType p)) | (i,p)<-zip [0..] ps]
@@ -486,8 +508,7 @@ typedFunction checked group@(name,clauses)=case M.lookup name (planEntries check
         alts=[T.Alternative ps (map lowerGuard gs) (lower b) | Clause ps gs b<-cls]
         body=case cls of Clause _ _ b:_->gen (ty b) (T.Match (T.FunctionMatch name) (map ref args) alts); _->error "empty typed clauses"
         fn=T.Function name (hidden++args) body
-    in Just fn
-  _->Nothing
+    in fn
   where
     Namespace ns=planNamespace checked
     types=planTypes checked
@@ -511,6 +532,11 @@ typedFunction checked group@(name,clauses)=case M.lookup name (planEntries check
     apply2 f a b result=T.Apply (gen (TFn (T.exprType b) result) (T.Apply f a)) b
     lowerGuard (Boolean e)=T.BoolGuard (lower e)
     lowerGuard (Matching p e)=T.PatternGuard p (lower e)
+    lower (EP e (RecursiveLeaf outer initializer))=
+      let ExprId (Namespace home) index=E.expressionIdentity e
+          inner=outer {T.binderId=BinderId (Namespace (home++"/recursive-initializer")) index}
+          lambda=Walk.renameUses (M.singleton (T.binderId outer) (T.binderId inner)) (lower initializer)
+      in gen (T.exprType lambda) (T.LetRec inner lambda (gen (T.exprType lambda) (T.Var (T.Local (T.binderId inner)))))
     lower (EP e n)=T.Expr (E.expressionType e) (E.expressionTypeShape e) (T.Checked (E.expressionIdentity e)) (E.expressionOffset e) node
       where
         node=case n of

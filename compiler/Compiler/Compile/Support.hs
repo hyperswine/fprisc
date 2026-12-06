@@ -93,7 +93,6 @@ import Core.Identity (Namespace(..))
 import Frontend.Syntax
 import Frontend.Parser (programWith)
 import Frontend.ProjectProfile (projectFeatures)
-import Frontend.Desugar
 import Frontend.OwnedMapFold (ownedMapFolds)
 import Frontend.KeyedListFold (keyedListFolds)
 import Frontend.ListRewrites (sharedMaps, snocFolds)

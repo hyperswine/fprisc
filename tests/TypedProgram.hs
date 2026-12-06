@@ -522,11 +522,25 @@ main=do
   let (plans,tops)=prepare "changed" "entry x = x + 1."
       cons=collectCons "unit" tops
       changed=right (selectClauses (M.keysSet cons) plans [TBind "entry" [PVar "x"] [] (SInt 7)])
-      changedOutput=right (Native.compileSelection PreserveCallbacks (Layouts cons (collectShapes tops) M.empty) changed)
+      changedOutput=right (Native.compileSelectionAt 0 PreserveCallbacks (Layouts cons (collectShapes tops) M.empty) changed)
   check "changed compatibility clauses cannot reuse checked annotations"
     ("entry" `M.notMember` P.programFunctions (selectionProgram changed)
       && "entry" `M.member` Native.nativeCompatibility changedOutput
       && answer (Native.nativeProgram changedOutput) "entry" [Eval.RInt 99]==Right (Eval.RInt 7))
+  let (deferredPlans,_)=prepare "deferred" "entry n = ignored = ignored; fn x -> x + n."
+  check "strict recursive initializer is rejected before specialized native lowering"
+    (case specializeCheckedSource deferredPlans of
+      Left reasons->any (isInfixOf "without reading itself during initialization") reasons
+      Right _->False)
+  check "ordinary native selection refuses changed clauses"
+    (failed (Native.compileSelection PreserveCallbacks (Layouts cons (collectShapes tops) M.empty) changed))
+  let (_,rebound)=compile "rebound" "entry x = x = x + 1; x = (x, x + 1); x." (S.singleton "entry")
+  check "strict shadowing reads the previous value and may change its type"
+    (answer (Native.nativeProgram rebound) "entry" [Eval.RInt 2]==Right (Eval.RObj 4 0 [Eval.RInt 3,Eval.RInt 4]))
+  let (_,computed)=compile "computed" "entry n = loop = if n == 0 then (fn x -> x) else (fn x -> if x == 0 then n else loop (x - 1)); loop 3." (S.singleton "entry")
+  check "computed recursive initializer selects once and captures its environment"
+    (answer (Native.nativeProgram computed) "entry" [Eval.RInt 0]==Right (Eval.RInt 3)
+      && answer (Native.nativeProgram computed) "entry" [Eval.RInt 7]==Right (Eval.RInt 7))
   let recursive="left : unsafe Int -> Int. right : unsafe Bool -> Int. left n = if n == 0 then 0 else right n. right b = left 0."
       (recSelected,recOutput)=compile "recursive" recursive (S.fromList ["left","right"])
       recProgram=selectionProgram recSelected

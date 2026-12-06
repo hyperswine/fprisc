@@ -5,7 +5,7 @@ import Data.Maybe (fromMaybe, isJust)
 import System.IO (hPutStrLn, stderr)
 import Core.Typed.Callback (CallbackMode (..))
 import qualified Compiler.Native.Core as NativeCore
-import Compiler.DataLayout (Layouts (..))
+import Compiler.DataLayout (Layouts (..), builtinCons, tidFor, collectCons, collectRawFields, collectI64Fields, collectShapes)
 import qualified Compiler.Native.Regions as Regions
 import qualified Codegen as Backend (tgtW)
 import Control.Monad (forM, forM_, unless, when)
@@ -17,7 +17,6 @@ import qualified Compiler.Options as Options
 import Compiler.CommandLine
 import Core.Identity (Namespace (..))
 import Frontend.Syntax
-import Frontend.Desugar
 import Frontend.OwnedMapFold (ownedMapFolds)
 import Frontend.KeyedListFold (keyedListFolds)
 import Frontend.ListRewrites (sharedMaps, snocFolds)

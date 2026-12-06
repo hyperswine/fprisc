@@ -66,6 +66,12 @@ native ns source names=
       layouts=Layouts (collectCons "unit" tops) (collectShapes tops) M.empty
       selected=right (selectUnit (M.keysSet (constructorLayouts layouts)) (right (selectCheckedUnit plans names)))
   in right (Native.compileSelection PreserveCallbacks layouts selected)
+legacyNative ns source name=
+  let (plans,tops)=prepareSource ns source
+      layouts=Layouts (collectCons "unit" tops) (collectShapes tops) M.empty
+      unit=right (selectCheckedUnit plans (S.singleton name))
+      selected=right (selectClauses (M.keysSet (constructorLayouts layouts)) plans (checkedUnitTops unit))
+  in right (Native.compileSelectionAt 0 PreserveCallbacks layouts selected)
 place input=right (R.place (R.Options True True True Nothing False) (R.context M.empty input) input)
 -- a QOS process image: receive loops keep the $receiveLoop trampoline
 placeQos input=right (R.place (R.Options True True False Nothing False) (R.context M.empty input) input)
@@ -294,7 +300,7 @@ main=do
   check "physical arguments do not consume arrows belonging to the result"
     (maybe False (\c->Calling.callingArity c==1 && Calling.callingResult c==fn) call
       && maybe True (const False) (Calling.calling 3 (TFn int fn)))
-  let layoutNative=native "layout" "make n = ignored = ignored; fn value -> Vec.push value (Vec.new Unit)." (S.singleton "make")
+  let layoutNative=legacyNative "layout" "make n = ignored = ignored; fn value -> Vec.push value (Vec.new Unit)." "make"
       layoutInput=right (R.prepare layoutNative)
   check "declaration-only layout arguments cannot consume a returned function's arrow"
     (case M.lookup "make" (R.programInterfaces layoutInput) of
@@ -524,7 +530,7 @@ main=do
   let collisionName="$loop.in."++fst (head private)
       collisionSelection=right (selectClauses (M.keysSet (constructorLayouts physicalLayouts)) physicalPlans
         (physicalTops++[TBind collisionName [] [] (SInt 7)]))
-      collisionInput=right (R.prepare (right (Native.compileSelection PreserveCallbacks physicalLayouts collisionSelection)))
+      collisionInput=right (R.prepare (right (Native.compileSelectionAt 0 PreserveCallbacks physicalLayouts collisionSelection)))
   check "generated region names cannot silently overwrite an input definition"
     (case R.place (R.Options True False True Nothing False) (R.context M.empty collisionInput) collisionInput of
       Left reason->"generated helper collides" `isInfixOf` reason
@@ -537,8 +543,8 @@ main=do
   -- A strict recursive value is intentionally deferred by semantic lowering.
   -- Its checked declaration is not evidence that the legacy body is typed.
   let scopeSource="entry : Int -> Int -> Int. other : Int -> Int -> Int. entry n = ignored = ignored; fn x -> x + n. other n = ignored = ignored; fn x -> x - n."
-      a=right (R.prepare (native "scope" scopeSource (S.singleton "entry")))
-      b=right (R.prepare (native "scope" scopeSource (S.singleton "other")))
+      a=right (R.prepare (legacyNative "scope" scopeSource "entry"))
+      b=right (R.prepare (legacyNative "scope" scopeSource "other"))
       scopeResult=right (R.place (R.Options True True True Nothing False) (R.context M.empty a) b)
       scopeProjection=maybe M.empty R.analysisProgram (R.resultAnalysis scopeResult)
   check "deferred source bodies retain only their exact checked declaration"
@@ -552,7 +558,7 @@ main=do
       layouts=Layouts (collectCons "unit" tops) (collectShapes tops) M.empty
       changed=right (selectClauses (M.keysSet (constructorLayouts layouts)) plans
         (parseSource "entry n = _ = str n; if n == 0 then (fn x -> x) else entry (n - 1)."))
-      changedNative=right (Native.compileSelection PreserveCallbacks layouts changed)
+      changedNative=right (Native.compileSelectionAt 0 PreserveCallbacks layouts changed)
       changedInput=right (R.prepare changedNative)
       original=right (R.prepare (native "borrow" "entry n = n + 1." (S.singleton "entry")))
       changedResult=right (R.place (R.Options True False True Nothing False) (R.context M.empty original) changedInput)

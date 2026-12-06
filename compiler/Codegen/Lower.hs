@@ -488,7 +488,7 @@ i64Box bits = do
 scalarPrefix :: String
 scalarPrefix = "$scalar."
 
--- Content-addressed nominal ADTs (Frontend.Desugar.tidFor: 0x20000000 ..
+-- Content-addressed nominal ADTs (Compiler.DataLayout.tidFor: 0x20000000 ..
 -- 0x7EFFFFFF) and the builtin sum types List (2) and Result (3) have
 -- disjoint type IDs from record shapes (0x00010000 .. 0x0FF0FFFF) and
 -- single-constructor tuples (4, 5, 10..14, 0x10000000+). A scrutinee

@@ -69,12 +69,29 @@ nativeDefinitions native=M.fromList (concatMap entries (M.toList (closedDefiniti
         entry fn=(T.functionName fn,CheckedDefinition owner fn contracts)
 
 compileSelection :: CallbackMode -> Layouts -> SourceSelection -> Either String NativeCore
-compileSelection=compileSelectionAt 0
+compileSelection=compileSelectionWith 0 Nothing
 
 -- The compatibility facade may share a legacy fresh supply with its caller.
 -- Fully checked programs never consume it.
 compileSelectionAt :: Int -> CallbackMode -> Layouts -> SourceSelection -> Either String NativeCore
-compileSelectionAt first=compileSelectionWith first Nothing
+compileSelectionAt first mode layouts selected
+  | M.null compatibility=compileSelectionWith first Nothing mode layouts selected
+  | otherwise=do
+      let lower=do
+            roots<-mapM (Legacy.compileGroup . fmap compatibilityClauses) (M.toAscList compatibility)
+            Legacy.liftFix (M.fromList roots)
+          initial=Legacy.DEnv first (constructorLayouts layouts) (shapeLayouts layouts) [] [] (i64FieldLayouts layouts)
+          (fallback,state)=runState lower initial
+          declarations=M.mapMaybe compatibilityDeclaration compatibility
+      mapM_ (\(name,d)->unless (Just (Calling.callingArity d)==(length . fst <$> M.lookup name fallback))
+        (Left ("native Core: checked compatibility declaration changed physical arity: "++name))) (M.toList declarations)
+      NativeCore closed covered joins _ _ cs _ notes instances<-compileTyped first Nothing mode layouts selected
+      let collisions=M.keysSet covered `S.intersection` M.keysSet fallback
+      unless (S.null collisions) (Left ("native Core: checked/compatibility symbol collision: "++unwords (S.toList collisions)))
+      unless (all (noLambda . snd) (M.elems fallback)) (Left "native Core: implicit lambda remains in compatibility clauses")
+      pure (NativeCore closed (covered `M.union` fallback) (joins<>S.fromList (Legacy.dJoins state))
+        (M.map compatibilityReason compatibility) declarations cs (Legacy.dFresh state) notes instances)
+  where compatibility=selectionCompatibility selected
 
 compileSelectionTypeSpecialized :: S.Set String -> CallbackMode -> Layouts -> SourceSelection -> Either String NativeCore
 compileSelectionTypeSpecialized pinned=compileSelectionWith 0 (Just (Monomorphize.monomorphizeWithOrigins pinned))
@@ -98,30 +115,21 @@ compileSelectionBase catalog reporting pinned=compileSelectionWith 0 (Just speci
       pure (output,notes++more,origins `M.union` instances)
 
 compileSelectionWith first specialization mode layouts selected=do
-  let compatibility=selectionCompatibility selected
-      lower=do
-        roots<-M.fromList <$> mapM (Legacy.compileGroup . fmap compatibilityClauses) (M.toAscList compatibility)
-        Legacy.liftFix roots
-      initial=Legacy.DEnv first (constructorLayouts layouts) (shapeLayouts layouts) [] [] (i64FieldLayouts layouts)
-      (fallback,state)=if M.null compatibility then (M.empty,initial) else runState lower initial
-      retained=selectionConstructors selected `S.union` S.fromList (concatMap (freeVars . snd) (M.elems fallback))
+  unless (M.null (selectionCompatibility selected)) (Left "native Core requires checked source clauses")
+  compileTyped first specialization mode layouts selected
+
+compileTyped first specialization mode layouts selected=do
+  let retained=selectionConstructors selected
   (input,notes,typeInstances)<-case specialization of
     Nothing->pure (selectionProgram selected,[],M.empty)
     Just specialize->specialize retained (selectionProgram selected)
   closed<-closeProgram mode layouts input
   covered<-eraseClosed closed
-  let collisions=M.keysSet covered `S.intersection` M.keysSet fallback
-  unless (S.null collisions) (Left ("native Core: checked/compatibility symbol collision: "++unwords (S.toList collisions)))
   let roots=closedDefinitions closed
       joins=S.fromList [name | f<-M.elems roots,c<-M.elems (closedCode f),T.codeKind c==T.JoinCode,let T.CodeId name=T.codeId c]
-        <>S.fromList (Legacy.dJoins state)
-      output=covered `M.union` fallback
-      declarations=M.mapMaybe compatibilityDeclaration compatibility
-  mapM_ (\(name,d)->unless (Just (Calling.callingArity d)==(length . fst <$> M.lookup name fallback))
-    (Left ("native Core: checked compatibility declaration changed physical arity: "++name))) (M.toList declarations)
-  unless (all (noLambda . snd) (M.elems output)) (Left "native Core: implicit lambda remains at erasure boundary")
+  unless (all (noLambda . snd) (M.elems covered)) (Left "native Core: implicit lambda remains at erasure boundary")
   let instances=M.mapWithKey (\name origin->(origin,programSchemas input M.! name,programArities input M.! name)) typeInstances
-  pure (NativeCore closed output joins (M.map compatibilityReason compatibility) declarations (selectionConstructors selected) (Legacy.dFresh state) notes instances)
+  pure (NativeCore closed covered joins M.empty M.empty (selectionConstructors selected) first notes instances)
 
 specializeNativeWith :: CallbackMode -> [NativeCore] -> NativeCore -> Either String NativeCore
 specializeNativeWith PreserveCallbacks _ input=pure input

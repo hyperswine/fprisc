@@ -374,7 +374,11 @@ inferERaw ctx e0 = case e0 of
         let cRec = localCtx cRec0
         pvs <- mapM (const freshT) ps
         let env' = M.fromList (zip ps (map mono pvs))
-        rhsCtx <- extendScoped Evidence.ClauseParameter env' cRec
+        -- A strict rebinding reads the previous value, as in m = insert k v m.
+        -- Function definitions bind their own name for recursive calls.
+        let rhsScope | null ps && not (isLamE rhs) && M.member n (icEnv c) = c
+                     | otherwise = cRec
+        rhsCtx <- extendScoped Evidence.ClauseParameter env' rhsScope
         (tb, rhs') <- inferE rhsCtx rhs
         let t = foldr TFn tb pvs
         unify ("local " ++ n) a t
