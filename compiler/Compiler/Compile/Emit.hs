@@ -546,10 +546,11 @@ emitNative ei = do
             prog <- own specialized
             prepared <- ready M.empty (Linked.artifactId artifact) exps (prog `M.union` erasedConstructorStubs prog)
             let unitExt = NativeImports.importArities prepared `M.union` M.union (if oArc opts then arcExterns else M.empty) ext
-            (lowered, typedFns, placedNames) <- typedInput placed (M.keysSet unitProgram `S.difference` elide) unitExt (NativeImports.readyProgram prepared `M.union` NativeImports.readyTemplates prepared)
+            (lowered, typedFns, typedAgain, placedNames) <- typedInput placed (M.keysSet unitProgram `S.difference` elide) unitExt (NativeImports.readyProgram prepared `M.union` NativeImports.readyTemplates prepared)
             let emission =
                   emitTypedProductProgramWithImports
                     typedFns
+                    typedAgain
                     placedNames
                     unitProgram
                     productParameters
@@ -711,10 +712,11 @@ emitNative ei = do
       (rootProg `M.union` erasedConstructorStubs rootProg)
   let rootEmitted = M.keysSet (Regions.resultProgram (artifactRegions Linked.RootArtifact)) `S.difference` Linked.artifactElided (artifactOf Linked.RootArtifact)
       rootExt = NativeImports.importArities rootReady `M.union` extFor
-  (rootLowered, rootTypedFns, rootPlacedNames) <- typedInput (artifactRegions Linked.RootArtifact) rootEmitted rootExt (NativeImports.readyProgram rootReady `M.union` NativeImports.readyTemplates rootReady)
+  (rootLowered, rootTypedFns, rootTypedAgain, rootPlacedNames) <- typedInput (artifactRegions Linked.RootArtifact) rootEmitted rootExt (NativeImports.readyProgram rootReady `M.union` NativeImports.readyTemplates rootReady)
   let rootEmission =
         emitTypedProductProgramWithImports
           rootTypedFns
+          rootTypedAgain
           rootPlacedNames
           (Regions.resultProgram (artifactRegions Linked.RootArtifact))
           rootProductParameters

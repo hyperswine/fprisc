@@ -85,7 +85,10 @@ data Lowered = Lowered
     -- placement's typed result
     loweredPlaced :: S.Set String,
     -- the Core each typed function's plan stands for
-    loweredCores :: M.Map String ([String], Core) }
+    loweredCores :: M.Map String ([String], Core),
+    -- each typed function lowered again with other rewrites and
+    -- primitives: emission's vector kernel sites (Codegen.nativeSelect)
+    loweredAgain :: M.Map String (Typed.Rewrites -> M.Map String Prim -> Either String (Fn, ([String], Core))) }
 
 -- `regions`: placement's typed result, `placed`: the definitions placement
 -- rewrote. A placed S1 function whose typed region body is an ordinary
@@ -107,6 +110,11 @@ typedFunctions normalizes policy ext hal native regions placed emitted local =
       ([ (n, either (const ([], CErr "typed lowering: no plan")) id (Typed.planRegionCore normalizes layout rf))
        | (n, Right _) <- regionResults, Just rf <- [M.lookup n fromRegions] ]
        ++ [ (n, either (const ([], CErr "typed lowering: no plan")) id (Typed.planCore normalizes layout fn))
+          | (n, Right _) <- plainResults, Just fn <- [M.lookup n functions] ]))
+    (M.fromList
+      ([ (n, \r h -> (,) <$> Typed.lowerRegionFn r policy layout calls ext h rf <*> Typed.planRegionCore r layout rf)
+       | (n, Right _) <- regionResults, Just rf <- [M.lookup n fromRegions] ]
+       ++ [ (n, \r h -> (,) <$> Typed.lowerFn r policy layout calls ext h fn <*> Typed.planCore r layout fn)
           | (n, Right _) <- plainResults, Just fn <- [M.lookup n functions] ]))
   where
     (functions, prog, known, layout) = context ext native emitted

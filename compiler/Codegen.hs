@@ -254,7 +254,12 @@ normalizesLiterals tgt = reuses tgt && tgtScalarFast tgt
 
 -- the erased optimizer's rewrites the typed plan is given on this target
 planRewrites :: Target -> Rewrites
-planRewrites tgt = Rewrites {rewriteLets = normalizesLiterals tgt, rewriteStrings = reuses tgt}
+planRewrites tgt = Rewrites {rewriteLets = normalizesLiterals tgt, rewriteStrings = reuses tgt, rewriteKernels = Nothing}
+
+-- A typed function lowered again with other plan rewrites and primitives
+-- (Compiler.Native.TypedLowering.loweredAgain): its native function and the
+-- Core its plan then stands for.
+type Relower = Rewrites -> M.Map String Prim -> Either String (Fn, ([String], Core))
 
 foreignEntries :: Target -> M.Map String Prim
 foreignEntries tgt =
@@ -299,8 +304,8 @@ x64Tune nm
   | x64Frames nm = (nmTune nm) {tuneShrinkWrap = True}
   | otherwise = (nmTune nm) {tuneSplit = False}
 
-nativeSelect :: M.Map String (Fn, ([String], Core)) -> (S.Set String,S.Set String) -> Prog -> S.Set String -> Prog -> Target -> Bool -> NativeMode -> CheckedKinds -> ScalarSignatures -> M.Map String Int -> SymbolPolicy -> Prog -> Prog -> ([(String, SpecPlan)], M.Map String NativeFn, [(String, String)], [String], [Heap.Equation], Prog, M.Map String Fn, TypedUse)
-nativeSelect typed (early,late) input placed reference tgt spec nm vkinds sigs ext exps prog emitted =
+nativeSelect :: M.Map String (Fn, ([String], Core)) -> M.Map String Relower -> (S.Set String,S.Set String) -> Prog -> S.Set String -> Prog -> Target -> Bool -> NativeMode -> CheckedKinds -> ScalarSignatures -> M.Map String Int -> SymbolPolicy -> Prog -> Prog -> ([(String, SpecPlan)], M.Map String NativeFn, [(String, String)], [String], [Heap.Equation], Prog, M.Map String Fn, TypedUse)
+nativeSelect typed0 again (early,late) input placed reference tgt spec nm vkinds sigs ext exps prog emitted =
   (\(a,b,c,d,e) -> (a,b,c,d,e,eligible,lowered0,typedUse)) $ case verifyProgramWidth (policyWidth (tgtPolicy tgt)) lowered0 >> verifyProgramWidth (policyWidth (tgtPolicy tgt)) lowered of
     Left err -> error ("typed-ir: " ++ err)
     Right () -> case nmBackend nm of
@@ -392,9 +397,24 @@ nativeSelect typed (early,late) input placed reference tgt spec nm vkinds sigs e
     -- (`early`) stands when the optimizer's result is still what the plan's
     -- two rewrites make of the optimizer's input. The comparison with the
     -- plan itself is the checking mode's (`tgtTypedCompare`), below.
-    standing n _ = S.notMember n placed && S.notMember n late && maybe False (null . snd) (M.lookup n rewritten)
-      && maybe False (\body -> M.lookup n emitted == Just body
+    -- A function with vector kernel sites stands when its plan, lowered
+    -- again with the sites (kernelTyped), stands for the Core with them.
+    standing n _ = S.notMember n placed && S.notMember n late
+      && maybe False (\(_, ks) -> null ks || M.member n kernelTyped) (M.lookup n rewritten)
+      && maybe False (\body -> fmap fst (M.lookup n rewritten) == Just body
            && (S.notMember n early || fmap (rewriteErased (planRewrites tgt)) (M.lookup n input) == Just body)) (M.lookup n eligible)
+    -- Vector kernel sites on the typed plan (Codegen.LowerTyped.kernelPlan):
+    -- a function with sites is lowered again, its plan given the sites this
+    -- emission makes, from the same decisions (kernelOracle), so that it
+    -- calls the same kernels.
+    kernelTyped = M.fromList
+      [ (n, relowered)
+      | (n, (_, _ : _)) <- M.toList rewritten, M.member n typed0, Just relower <- [M.lookup n again],
+        Right relowered <- [relower (planRewrites tgt) {rewriteKernels = Just kernelOracle} (M.union kernelPrims (foreignEntries tgt))] ]
+    typed = M.union kernelTyped typed0
+    kernelOracle bound e = case vecSpec (tgtFusion tgt) vkinds prog (`S.member` bound) e of
+      Just (plan, args) | (tgtW tgt == 8 && tgtFloatInline tgt) || not (specUsesFloat prog plan) -> Just (specSymbol plan, args)
+      _ -> Nothing
     (erased0, loweringFailures)
       | not (null variantMissing) = error ("typed-ir: variant returns without a typed lowering: " ++ intercalate ", " variantMissing)
       | otherwise = lowerErased (M.withoutKeys eligible authoritative)
@@ -418,7 +438,7 @@ nativeSelect typed (early,late) input placed reference tgt spec nm vkinds sigs e
             | not (tgtTypedCompare tgt) -> Left (Left "optimized")
             -- the plan stands for other Core than erasure gave this function:
             -- a planning disagreement
-            | Just source <- M.lookup n reference, boundary source /= comparable planned -> Left (Right (e, t))
+            | Just source <- M.lookup n reference, boundaryOf n source /= comparable planned -> Left (Right (e, t))
             -- the optimizer reshaped the body (let sinking, inlining, ...): the
             -- Core lowered is not the Core erasure and the plan agree on. The
             -- typed optimizer is a separate P2 slice.
@@ -430,6 +450,10 @@ nativeSelect typed (early,late) input placed reference tgt spec nm vkinds sigs e
     -- normalization runs, the plan has had the same let rewrites
     -- (Codegen.LowerTyped.normalizePlan)
     boundary = comparable . rewriteErased (planRewrites tgt)
+    -- with the kernel sites, where the plan was given them
+    boundaryOf n source
+      | M.member n kernelTyped = let (ps, b) = rewriteErased (planRewrites tgt) source in comparable (ps, fst (kernelSites (S.fromList ps) b))
+      | otherwise = boundary source
     lowered0 = M.union (M.mapMaybe (either (const Nothing) Just) decisions) erased0
     typedUse = TypedUse
       { tuTyped = [n | (n, Right _) <- M.toList decisions],
@@ -521,14 +545,15 @@ emitCheckedProgramWithImports :: S.Set String -> Prog -> Target -> Bool -> Bool 
 emitCheckedProgramWithImports=emitProductProgramWithImports emptyProductParameters
 
 emitProductProgramWithImports :: ProductParameters -> S.Set String -> Prog -> Target -> Bool -> Bool -> [ModExport] -> M.Map String Int -> SymbolPolicy -> S.Set String -> Prog -> Emission
-emitProductProgramWithImports = emitTypedProductProgramWithImports M.empty S.empty M.empty
+emitProductProgramWithImports = emitTypedProductProgramWithImports M.empty M.empty S.empty M.empty
 
 -- `typed`: typed native functions to emit in place of the erased lowering's
--- where the two agree, each with the Core its plan stands for; `placed`:
+-- where the two agree, each with the Core its plan stands for; `again`: each
+-- of them lowered again with other rewrites (vector kernel sites); `placed`:
 -- the names region placement rewrote; `reference`: the unit's Core before
 -- the emission's optimization (placement's result)
-emitTypedProductProgramWithImports :: M.Map String (Fn, ([String], Core)) -> S.Set String -> Prog -> ProductParameters -> S.Set String -> Prog -> Target -> Bool -> Bool -> [ModExport] -> M.Map String Int -> SymbolPolicy -> S.Set String -> Prog -> Emission
-emitTypedProductProgramWithImports typed placed reference products checked imports tgt rvv spec exports ext symbols elide prog0 =
+emitTypedProductProgramWithImports :: M.Map String (Fn, ([String], Core)) -> M.Map String Relower -> S.Set String -> Prog -> ProductParameters -> S.Set String -> Prog -> Target -> Bool -> Bool -> [ModExport] -> M.Map String Int -> SymbolPolicy -> S.Set String -> Prog -> Emission
+emitTypedProductProgramWithImports typed again placed reference products checked imports tgt rvv spec exports ext symbols elide prog0 =
   let opts = OptimizationOptions
         { optPairReturns = tgtPairReturns tgt && tgtW tgt == 8 && not (tgtArc tgt) && polProfile (tgtPolicy tgt) == HostedBase && productBackendWidth (tgtNative tgt >>= nmBackend) >= 2,
           optProductWidth = productBackendWidth (tgtNative tgt >>= nmBackend),
@@ -550,7 +575,7 @@ emitTypedProductProgramWithImports typed placed reference products checked impor
       context=prog `M.union` imports
       -- checked callback kinds for the vector planner (P2 bridge slice 5)
       vkinds=checkedKinds context products
-      (requests,nativeFns,failures,notes,heapFacts,eligibleBodies,loweredFns,typedUse) = nativeSelect typed (optimizationReshaped optimized) prog0 placed reference tgt spec nm vkinds workerSigs ext symbols context emitted
+      (requests,nativeFns,failures,notes,heapFacts,eligibleBodies,loweredFns,typedUse) = nativeSelect typed again (optimizationReshaped optimized) prog0 placed reference tgt spec nm vkinds workerSigs ext symbols context emitted
       (kernels,kernelFailures,kernelNotes) = emitSpecs tgt rvv ext symbols context requests
       allFns = M.elems nativeFns ++ kernels
       strings = M.elems (M.fromList [(stringLabel str,str) | nf <- allFns,str <- nfStrings nf])

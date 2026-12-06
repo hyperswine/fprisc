@@ -269,7 +269,7 @@ main = do
       prog = M.singleton "pick" (["n"], pickErased)
       typedOf fn = (either error id (Typed.lowerFn Typed.allRewrites (tgtPolicy target) layout prog M.empty (foreignEntries target) fn),
                     either error id (Typed.planCore Typed.allRewrites layout fn))
-      emitOn tgt typed = emitTypedProductProgramWithImports typed S.empty prog emptyProductParameters S.empty M.empty tgt False True []
+      emitOn tgt typed = emitTypedProductProgramWithImports typed M.empty S.empty prog emptyProductParameters S.empty M.empty tgt False True []
         M.empty (publicSymbols S.empty) S.empty prog
       emitWith = emitOn target
       good = emitWith (M.singleton "pick" (typedOf pick))
@@ -292,7 +292,7 @@ main = do
   let zero = pick {functionBody = ex tInt (MatchTail CaseMatch [local n]
         [Alternative [Pattern tInt "0" (IntegerPattern 0)] [] (int 1)] (int 7))}
       planned = M.singleton "pick" (snd (typedOf zero))
-      emitPlanned tgt typed = emitTypedProductProgramWithImports typed S.empty planned emptyProductParameters S.empty M.empty tgt False True []
+      emitPlanned tgt typed = emitTypedProductProgramWithImports typed M.empty S.empty planned emptyProductParameters S.empty M.empty tgt False True []
         M.empty (publicSymbols S.empty) S.empty planned
       comparing = target {tgtTypedCompare = True}
       own = M.singleton "pick" (typedOf zero)
@@ -390,4 +390,29 @@ main = do
         (CIf (CTagEq 1 1 (CProj 0 (CVar (key 42)))) (CLet (key 43) (CProj 1 (CVar (key 42))) (CVar (key 43))) (CInt 0))))
   check "variant site: a value read whole is refused" (isLeft (Typed.planCore Typed.noRewrites vLayout escapeFn))
   check "variant site: a local not read keeps its words unread" (isRight (Typed.planCore Typed.noRewrites vLayout unreadFn))
-  putStrLn "LowerTyped: fib, guarded match tail, covered Bool case, and typed region bodies agree with erased lowering; refusals hold; emission takes agreeing typed functions and reports a differing one"
+
+  -- vector kernel sites (Codegen.kernelSites on the plan): the emission's
+  -- decision, made on the erased form a plan node stands for, calls the
+  -- kernel with the plan nodes its arguments stand for, innermost first
+  let tVec = TAp (TC "Vector") tInt
+      vv = binder 50 "v" tVec
+      vecKey = "%typed.binder.test.50"
+      mapOf f x = call tVec "Vec.map" [global f (TFn tInt tInt), x]
+      scale = Function "scale" [vv] (mapOf "double" (mapOf "inc" (local vv)))
+      sites _ e = case e of
+        CApp (CApp (CVar "Vec.map") (CVar f)) a | f `elem` ["double", "inc"] -> Just ("k." ++ f, [a])
+        _ -> Nothing
+      kernels = Typed.allRewrites {Typed.rewriteKernels = Just sites}
+      kernelHal = M.fromList [("$vkernel:k." ++ f, Lower.Prim 1 (Just ("k." ++ f)) Nothing) | f <- ["double", "inc"]]
+  check "kernel sites: each vector operation calls its kernel, the inner one too"
+    (fmap snd (Typed.planCore kernels layout scale) == Right (app "$vkernel:k.double" [app "$vkernel:k.inc" [CVar vecKey]]))
+  check "kernel sites: without them the plan keeps the vector operations"
+    (fmap snd (Typed.planCore Typed.allRewrites layout scale) == Right (app "Vec.map" [CVar "double", app "Vec.map" [CVar "inc", CVar vecKey]]))
+  check "kernel sites: the typed lowering calls the kernels as the erased lowering does"
+    (let erased = app "$vkernel:k.double" [app "$vkernel:k.inc" [CVar "v"]]
+         prog = M.singleton "scale" (["v"], erased)
+     in case (Lower.lowerFn m2Policy M.empty prog M.empty kernelHal "scale" (["v"], erased),
+              Typed.lowerFn kernels m2Policy layout prog M.empty kernelHal scale) of
+          (Right a, Right b) -> show a == show b
+          _ -> False)
+  putStrLn "LowerTyped: fib, guarded match tail, covered Bool case, and typed region bodies agree with erased lowering; refusals hold; emission takes agreeing typed functions and reports a differing one; kernel sites"

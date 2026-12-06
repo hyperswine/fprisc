@@ -9,6 +9,8 @@ where
 
 import Codegen (Emission (..), Target (..), TypedUse (..), foreignEntries, planRewrites, tgtName, tgtPolicy)
 import Codegen.IR (Fn)
+import Codegen.Lower (Prim)
+import Codegen.LowerTyped (Rewrites)
 import Compiler.CommandLine (CompileArguments (..))
 import qualified Compiler.Native.Core as NativeCore
 import qualified Compiler.Native.Regions as Regions
@@ -95,7 +97,7 @@ reportTurns opts codegen diagnostic result =
 -- stops the compile. FPR_TYPED_LOWER_CHECK=1 lowers every one both ways;
 -- FPR_NO_TYPED_LOWER=1 emits the erased functions
 -- (docs/2026-12-01-TYPED-LOWERING-AUTHORITATIVE.md).
-prepareTypedInput :: Target -> Regions.Result -> S.Set String -> M.Map String Int -> Prog -> IO (TypedLowering.Lowered, M.Map String (Fn, ([String], Core)), S.Set String)
+prepareTypedInput :: Target -> Regions.Result -> S.Set String -> M.Map String Int -> Prog -> IO (TypedLowering.Lowered, M.Map String (Fn, ([String], Core)), M.Map String (Rewrites -> M.Map String Prim -> Either String (Fn, ([String], Core))), S.Set String)
 prepareTypedInput linkedTgt result emitted extArities local = do
   skip <- (== Just "1") <$> lookupEnv "FPR_NO_TYPED_LOWER"
   let placedNames = Regions.resultPlacedNames result
@@ -113,6 +115,7 @@ prepareTypedInput linkedTgt result emitted extArities local = do
   pure
     ( lowered,
       if skip then M.empty else ML.intersectionWith (,) (TypedLowering.loweredFns lowered) (TypedLowering.loweredCores lowered),
+      if skip then M.empty else TypedLowering.loweredAgain lowered,
       placedNames `S.difference` TypedLowering.loweredPlaced lowered
     )
 

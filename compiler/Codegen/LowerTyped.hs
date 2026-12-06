@@ -10,7 +10,7 @@
 -- authoritative; optimized and ownership/region exemptions remain explicit.
 -- Pattern evaluation and failure order follow Core.Typed.Erase, with typed
 -- leaves and binder identities retained through planning.
-module Codegen.LowerTyped (lowerFn, planCore, lowerRegionFn, planRegionCore, Layout (..), Rewrites (..), allRewrites, noRewrites, rewriteErased) where
+module Codegen.LowerTyped (lowerFn, planCore, lowerRegionFn, planRegionCore, Layout (..), Rewrites (..), KernelSites, allRewrites, noRewrites, rewriteErased) where
 
 import Compiler.DataLayout (tupWideBase, smallTupleLayouts)
 import Core.Opt.PairReturns (productWorkerWidth)
@@ -170,18 +170,72 @@ planOccurs k e = k `elem` planKeys e []
 data Rewrites = Rewrites
   { rewriteLets :: Bool -- Core.Opt.Normalize.normIn (Codegen.normalizesLiterals)
   , rewriteStrings :: Bool -- Core.Opt.Pipeline's string building (Codegen.reuses)
+    -- the vector kernel sites emission rewrites (Codegen.kernelSites), last:
+    -- given only where the function has one
+  , rewriteKernels :: Maybe KernelSites
   }
 
+-- A vector operation that calls a column kernel (Core.Opt.Vector.vecSpec):
+-- given the locals in scope and an erased expression, the kernel's symbol
+-- and its arguments, each one a part of the expression (or a literal).
+type KernelSites = S.Set String -> Core -> Maybe (String, [Core])
+
 allRewrites, noRewrites :: Rewrites
-allRewrites = Rewrites True True
-noRewrites = Rewrites False False
+allRewrites = Rewrites True True Nothing
+noRewrites = Rewrites False False Nothing
 
 -- the same rewrites on one erased definition: the Core the plan stands for
 rewriteErased :: Rewrites -> ([String], Core) -> ([String], Core)
 rewriteErased r (ps, b) = (ps, (if rewriteStrings r then buildStringsIn else id) (if rewriteLets r then normIn (RS.fromList ps) b else b))
 
 rewritePlan :: Rewrites -> TE -> TE
-rewritePlan r = (if rewriteStrings r then buildStringsPlan else id) . (if rewriteLets r then normalizePlan else id)
+rewritePlan r = maybe id kernelPlan (rewriteKernels r) . (if rewriteStrings r then buildStringsPlan else id) . (if rewriteLets r then normalizePlan else id)
+
+-- Codegen.kernelSites on the plan, rule for rule: a vector operation whose
+-- callback has a column kernel calls the kernel (`$vkernel:SYM`, a
+-- primitive of the emission) with the arguments the kernel takes, every
+-- site, innermost arguments first. The decision is the emission's, made on
+-- the erased form each plan node stands for; a kernel argument is the plan
+-- node that stands for it.
+kernelPlan :: KernelSites -> TE -> TE
+kernelPlan sites = go S.empty
+  where
+    go bound t = case sites bound (toCore t) of
+      Just (sym, args) | Just as <- mapM (argument t) args -> PApp ("$vkernel:" ++ sym) (map (go bound) as)
+      _ -> descend bound t
+    descend bound t = case t of
+      PApp h as -> PApp h (map (go bound) as)
+      PIf a b c -> PIf (go bound a) (go bound b) (go bound c)
+      PLet k a b -> PLet k (go bound a) (go (S.insert (keyName k) bound) b)
+      PEqInt a i -> PEqInt (go bound a) i
+      PTag tid var a -> PTag tid var (go bound a)
+      PMk tid var fs -> PMk tid var (map (go bound) fs)
+      PProj i a -> PProj i (go bound a)
+      PStrEq a str -> PStrEq (go bound a) str
+      PList xs -> PList (map (go bound) xs)
+      PCall f as -> PCall (go bound f) (map (go bound) as)
+      PLam ks b -> PLam ks (go (foldr (S.insert . keyName) bound ks) b)
+      _ -> t
+    -- the node a kernel argument stands for; a literal argument (a dead
+    -- capture slot) is its own
+    argument t a = case [u | u <- planNodes t, toCore u == a] of
+      u : _ -> Just u
+      [] -> case a of
+        CInt n -> Just (PInt n)
+        _ -> Nothing
+    planNodes t = t : case t of
+      PApp _ as -> concatMap planNodes as
+      PIf a b c -> concatMap planNodes [a, b, c]
+      PLet _ a b -> planNodes a ++ planNodes b
+      PEqInt a _ -> planNodes a
+      PTag _ _ a -> planNodes a
+      PMk _ _ fs -> concatMap planNodes fs
+      PProj _ a -> planNodes a
+      PStrEq a _ -> planNodes a
+      PList xs -> concatMap planNodes xs
+      PCall f as -> concatMap planNodes (f : as)
+      PLam _ b -> planNodes b
+      _ -> []
 
 -- Core.Opt.Pipeline.buildStringsIn on the plan, rule for rule: an
 -- interpolation or (+) chain becomes one runtime call over its pieces
