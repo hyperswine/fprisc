@@ -83,15 +83,8 @@ data Target = Target
     tgtFloatInline :: Bool, -- F64 fast paths; false keeps the C primitives for differential checks
     tgtScalarFast :: Bool, -- normalize Core and enable private scalar workers
     tgtIndexedMemory :: Bool, -- fuse private manual Addr.add/access/release
-    tgtPairReturns :: Bool, -- Core.Opt.PairReturns: a pair answered in two registers
     tgtPipelineInline :: Bool,
     tgtReuse :: Bool,
-    -- every function that may reset the pool, over the whole linked program
-    -- (Reuse.poolResetters): constructor reuse never spans a call to one
-    tgtPoolResetters :: S.Set String, tgtSpineBuilders :: M.Map String (Int,Int),
-    -- std/map's balance and node bodies from the linked program (owned maps;
-    -- named by module hash, so a changed std/map changes the unit's Core)
-    tgtMapBodies :: M.Map String ([String], Core),
     tgtTypedIr :: Maybe String, -- optional lowering report; does not change emitted code
     tgtTypedCompare :: Bool, -- lower every S1 function both ways and compare (FPR_TYPED_LOWER_CHECK=1)
     tgtHal :: M.Map String Int, -- primitive name -> arity (builtin schemes and
@@ -162,7 +155,7 @@ data TypedUse = TypedUse
 rv64, rv32 :: Target
 rv64 = Target {tgtW=8,tgtName="rv64",tgtFuel=True,tgtArc=False,tgtWeak=False,tgtHeapProof=False,tgtStackReport=False,
   tgtSimd=False,tgtFusion=True,tgtFloatInline=True,tgtScalarFast=True,tgtIndexedMemory=True,
-  tgtPairReturns=True,tgtPipelineInline=True,tgtReuse=True,tgtSpineBuilders=M.empty,tgtMapBodies=M.empty,tgtPoolResetters=S.singleton "Sys.poolReset",
+  tgtPipelineInline=True,tgtReuse=True,
   tgtTypedIr=Nothing,tgtTypedCompare=False,tgtHal=M.empty,tgtPolicy=m2Policy,
   tgtNative=Just (defaultMode (DirectRV (policyWidth m2Policy) RV.HartTp))}
 rv32 = rv64 {tgtW=4,tgtName="rv32",tgtFloatInline=False,
@@ -304,8 +297,8 @@ x64Tune nm
   | x64Frames nm = (nmTune nm) {tuneShrinkWrap = True}
   | otherwise = (nmTune nm) {tuneSplit = False}
 
-nativeSelect :: M.Map String (Fn, ([String], Core)) -> M.Map String Relower -> (S.Set String,S.Set String) -> Prog -> S.Set String -> Prog -> Target -> Bool -> NativeMode -> CheckedKinds -> ScalarSignatures -> M.Map String Int -> SymbolPolicy -> Prog -> Prog -> ([(String, SpecPlan)], M.Map String NativeFn, [(String, String)], [String], [Heap.Equation], Prog, M.Map String Fn, TypedUse)
-nativeSelect typed0 again (early,late) input placed reference tgt spec nm vkinds sigs ext exps prog emitted =
+nativeSelect :: M.Map String (Fn, ([String], Core)) -> M.Map String Relower -> S.Set String -> Prog -> Target -> Bool -> NativeMode -> CheckedKinds -> ScalarSignatures -> M.Map String Int -> SymbolPolicy -> Prog -> Prog -> ([(String, SpecPlan)], M.Map String NativeFn, [(String, String)], [String], [Heap.Equation], Prog, M.Map String Fn, TypedUse)
+nativeSelect typed0 again placed reference tgt spec nm vkinds sigs ext exps prog emitted =
   (\(a,b,c,d,e) -> (a,b,c,d,e,eligible,lowered0,typedUse)) $ case verifyProgramWidth (policyWidth (tgtPolicy tgt)) lowered0 >> verifyProgramWidth (policyWidth (tgtPolicy tgt)) lowered of
     Left err -> error ("typed-ir: " ++ err)
     Right () -> case nmBackend nm of
@@ -399,10 +392,9 @@ nativeSelect typed0 again (early,late) input placed reference tgt spec nm vkinds
     -- plan itself is the checking mode's (`tgtTypedCompare`), below.
     -- A function with vector kernel sites stands when its plan, lowered
     -- again with the sites (kernelTyped), stands for the Core with them.
-    standing n _ = S.notMember n placed && S.notMember n late
+    standing n _ = S.notMember n placed
       && maybe False (\(_, ks) -> null ks || M.member n kernelTyped) (M.lookup n rewritten)
-      && maybe False (\body -> fmap fst (M.lookup n rewritten) == Just body
-           && (S.notMember n early || fmap (rewriteErased (planRewrites tgt)) (M.lookup n input) == Just body)) (M.lookup n eligible)
+      && maybe False (\body -> fmap fst (M.lookup n rewritten) == Just body) (M.lookup n eligible)
     -- Vector kernel sites on the typed plan (Codegen.LowerTyped.kernelPlan):
     -- a function with sites is lowered again, its plan given the sites this
     -- emission makes, from the same decisions (kernelOracle), so that it
@@ -555,11 +547,8 @@ emitProductProgramWithImports = emitTypedProductProgramWithImports M.empty M.emp
 emitTypedProductProgramWithImports :: M.Map String (Fn, ([String], Core)) -> M.Map String Relower -> S.Set String -> Prog -> ProductParameters -> S.Set String -> Prog -> Target -> Bool -> Bool -> [ModExport] -> M.Map String Int -> SymbolPolicy -> S.Set String -> Prog -> Emission
 emitTypedProductProgramWithImports typed again placed reference products checked imports tgt rvv spec exports ext symbols elide prog0 =
   let opts = OptimizationOptions
-        { optPairReturns = tgtPairReturns tgt && tgtW tgt == 8 && not (tgtArc tgt) && polProfile (tgtPolicy tgt) == HostedBase && productBackendWidth (tgtNative tgt >>= nmBackend) >= 2,
-          optProductWidth = productBackendWidth (tgtNative tgt >>= nmBackend),
-          optNormalize = tgtScalarFast tgt,
-          optReuse = reuses tgt,
-          optPoolResetters = tgtPoolResetters tgt, optSpineBuilders = tgtSpineBuilders tgt, optMapBodies = tgtMapBodies tgt }
+        { optNormalize = tgtScalarFast tgt,
+          optReuse = reuses tgt }
       -- Variant twins and the functions that call them (Core.Typed
       -- .VariantReturns) are written only by the typed lowering. The erased
       -- optimizer reads them, as imports, and changes or copies none of them:
@@ -567,15 +556,16 @@ emitTypedProductProgramWithImports typed again placed reference products checked
       -- that reads a cell where the typed code answers words.
       variantUsers = M.filterWithKey (\n (_, b) -> isVariantTwin n || any isVariantTwin (freeVars b)) prog0
       optimized = either (error . ("Core optimization: " ++)) id
-        (optimizeCoreWithImports (imports `M.union` variantUsers) opts elide (M.withoutKeys prog0 (M.keysSet variantUsers)))
+        (optimizeCore opts (M.withoutKeys prog0 (M.keysSet variantUsers)))
       prog = optimizedProgram optimized `M.union` variantUsers
-      workerSigs = optimizedSignatures optimized
+      -- (the erased optimizer made scalar workers once; none are left)
+      workerSigs = M.empty
       emitted = M.withoutKeys prog elide
       nm = fromMaybe (error "typed-ir: no native backend selected") (tgtNative tgt)
       context=prog `M.union` imports
       -- checked callback kinds for the vector planner (P2 bridge slice 5)
       vkinds=checkedKinds context products
-      (requests,nativeFns,failures,notes,heapFacts,eligibleBodies,loweredFns,typedUse) = nativeSelect typed again (optimizationReshaped optimized) prog0 placed reference tgt spec nm vkinds workerSigs ext symbols context emitted
+      (requests,nativeFns,failures,notes,heapFacts,eligibleBodies,loweredFns,typedUse) = nativeSelect typed again placed reference tgt spec nm vkinds workerSigs ext symbols context emitted
       (kernels,kernelFailures,kernelNotes) = emitSpecs tgt rvv ext symbols context requests
       allFns = M.elems nativeFns ++ kernels
       strings = M.elems (M.fromList [(stringLabel str,str) | nf <- allFns,str <- nfStrings nf])

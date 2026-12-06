@@ -13,10 +13,7 @@ import Codegen
     emitTypedProductProgramWithImports,
     externals,
     productBackendWidth,
-    tgtMapBodies,
     tgtName,
-    tgtPoolResetters,
-    tgtSpineBuilders,
   )
 import qualified Codegen as Backend (tgtW)
 import Codegen.Export.Plan (FloatABI (..))
@@ -44,7 +41,7 @@ import qualified Compiler.Native.Representation as NativeRep
 import qualified Compiler.Options as Options
 import qualified Compiler.Remarks as Remarks
 import Control.Monad (forM, forM_, unless, when)
-import Core.CacheIdentity (CallArities (..), coreCacheIdentityWithBuilders)
+import Core.CacheIdentity (CallArities (..), coreCacheIdentityWithProducts)
 import Core.Opt.Normalize (normArc)
 import Core.Opt.ProductParameters (withImportedVariantResults, withoutVariantResults)
 import Core.Opt.Representation (eraseLayoutCasts)
@@ -68,7 +65,6 @@ import Modules (ModExport (..), hashAST)
 import Core.Opt.LocalNames (localNames)
 import Core.Analysis (qualifyPrivate)
 import Precond (PreTable, checkedName)
-import Reuse (mapBodiesOf, poolResetters, spineBuilders)
 import Safety (measureCheck)
 import Control.Exception (SomeException, try)
 import Data.Bits (xor)
@@ -478,13 +474,7 @@ emitNative ei = do
           then either error (\(_, _, _, p) -> eraseLayoutCasts p) arcPrepared
           else Regions.resultProgram (artifactRegions Linked.RootArtifact)
       linkedProgram = M.unions [Regions.resultProgram (artifactRegions key) | key <- M.keys (Linked.linkedArtifacts linked)]
-      resetting = poolResetters linkedProgram
-      linkedTgt =
-        tgt
-          { tgtPoolResetters = resetting,
-            tgtSpineBuilders = M.filterWithKey (\name _ -> '@' `elem` name) (spineBuilders resetting (linkedProgram `M.union` erasedConstructorStubs linkedProgram)),
-            tgtMapBodies = mapBodiesOf linkedProgram
-          }
+      linkedTgt = tgt
       importedCore =
         M.unions
           [ qualifyPrivate
@@ -530,7 +520,7 @@ emitNative ei = do
             path =
               pathBase
                 ++ "-c"
-                ++ coreCacheIdentityWithBuilders (tgtSpineBuilders linkedTgt) unitProducts (tgtPoolResetters linkedTgt) elide (CallArities ext halAr) unitProgram
+                ++ coreCacheIdentityWithProducts unitProducts S.empty elide (CallArities ext halAr) unitProgram
                 ++ "-"
                 ++ tag
                 ++ ".s"

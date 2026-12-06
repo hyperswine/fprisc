@@ -3,119 +3,77 @@
 -- signatures from another stage. This is a structural check, not Core typing.
 module Core.Opt.Pipeline
   (OptimizationOptions(..), CorePass(..), PassReport(..), OptimizedCore,
-   optimizeCore,optimizeCoreWithImports, optimizedProgram, optimizedSignatures, optimizationNotes, optimizationReshaped,
+   optimizeCore, optimizedProgram, optimizationNotes,
    optimizationReports, verifyPassResult, buildStringsIn) where
 import Core.Syntax
 import Core.Opt.Normalize (normIn)
-import Core.Opt.PairReturns (productReturnProgram)
-import Workers (ScalarSignatures, internalWorker)
-import Reuse (reuseProgramWithImports, poolResetters)
 import Control.Monad (foldM, unless)
 import qualified Data.Map.Strict as M
 import qualified Data.Set as S
 import Compiler.DataLayout (tupWideBase)
 
+-- `optReuse`: the target has the runtime's string building and the cells
+-- typed reuse writes (64-bit, fuelled, no ARC); `optNormalize`: let
+-- normalization runs with it.
 data OptimizationOptions = OptimizationOptions
-  { optPairReturns :: Bool, optProductWidth :: Int, optNormalize :: Bool, optReuse :: Bool,
-    -- known pool resetters beyond this program and its imports (the linked
-    -- program's, Reuse.poolResetters): reuse never spans a call to one
-    optPoolResetters :: S.Set Name, optSpineBuilders :: M.Map Name (Int,Int),
-    -- std/map's balance and node, from the linked program: the owned-map
-    -- walker inlines them to rebuild a rebalanced node in place (Reuse)
-    optMapBodies :: Prog }
+  { optNormalize :: Bool, optReuse :: Bool }
   deriving (Eq, Show)
 
--- The erased optimizer's scalar workers, local products and local packs
--- are gone: scalar workers were opt-in and measured neutral, and checked
--- code takes local products apart and packs the rest
--- (Core.Typed.LocalProducts); see
--- docs/2026-12-06-PIPELINE-STEP-6-LOCAL-PRODUCTS.md and
--- docs/2026-12-06-PIPELINE-STEP-6-LOCAL-PACKS.md.
-data CorePass = NormalizeForReuse | ReuseConstructors | BuildStrings | PairReturns
+-- What is left of the erased optimizer: the two rewrites the typed plan
+-- makes itself (Codegen.LowerTyped), for the Core that is still lowered
+-- from its erased form. Scalar workers, local products and packs, variant
+-- and product returns, constructor reuse, consuming workers, list spines
+-- and owned maps are made on checked code (Core.Typed.*); see
+-- docs/2026-12-07-PIPELINE-STEP-6-ERASED-PASSES.md.
+data CorePass = NormalizeForReuse | BuildStrings
   deriving (Eq, Show)
 
 data PassReport = PassReport
   { passName :: CorePass, passEnabled :: Bool, passNotes :: [String] }
   deriving (Eq, Show)
 
--- Use ordinary accessors rather than exported record fields: record updates
--- would otherwise let clients combine a program with unrelated signatures.
-data OptimizedCore = OptimizedCore Prog ScalarSignatures [PassReport] (S.Set Name,S.Set Name)
+data OptimizedCore = OptimizedCore Prog [PassReport]
 
 optimizedProgram :: OptimizedCore -> Prog
-optimizedProgram (OptimizedCore p _ _ _) = p
-
-optimizedSignatures :: OptimizedCore -> ScalarSignatures
-optimizedSignatures (OptimizedCore _ sigs _ _) = sigs
+optimizedProgram (OptimizedCore p _) = p
 
 optimizationReports :: OptimizedCore -> [PassReport]
-optimizationReports (OptimizedCore _ _ reports _) = reports
-
--- The definitions a pass changed or added, apart from let normalization and
--- string building (the typed plan makes those two rewrites itself,
--- Codegen.LowerTyped). First: by the passes before normalization (none are
--- left). Second: by the passes after it (reused cells, product returns and
--- packs), which is final.
-optimizationReshaped :: OptimizedCore -> (S.Set Name,S.Set Name)
-optimizationReshaped (OptimizedCore _ _ _ reshaped) = reshaped
+optimizationReports (OptimizedCore _ reports) = reports
 
 optimizationNotes :: OptimizedCore -> [String]
 optimizationNotes = concatMap passNotes . optimizationReports
 
-optimizeCore :: OptimizationOptions -> S.Set Name -> Prog -> Either String OptimizedCore
-optimizeCore=optimizeCoreWithImports M.empty
-optimizeCoreWithImports :: Prog -> OptimizationOptions -> S.Set Name -> Prog -> Either String OptimizedCore
-optimizeCoreWithImports imports opts elide input = do
-  verifyPassResult input input M.empty
-  foldM run (OptimizedCore input M.empty [] (S.empty,S.empty))
-    [NormalizeForReuse, ReuseConstructors, BuildStrings, PairReturns]
+optimizeCore :: OptimizationOptions -> Prog -> Either String OptimizedCore
+optimizeCore opts input = do
+  verifyPassResult input input
+  foldM run (OptimizedCore input []) [NormalizeForReuse, BuildStrings]
   where
     run state pass = do
       let before = optimizedProgram state
-          (after,sigs,notes,enabled) = case pass of
+          (after,notes,enabled) = case pass of
             NormalizeForReuse ->
               let enabled = optReuse opts && optNormalize opts
                   p = if enabled then M.map (\(ps,b)->(ps,normIn (S.fromList ps) b)) before else before
-              in (p,optimizedSignatures state,[],enabled)
-            ReuseConstructors -> let (p,ns) = if optReuse opts then reuseProgramWithImports (optSpineBuilders opts) (optMapBodies opts) imports (optPoolResetters opts `S.union` poolResetters (M.union before imports)) elide before else (before,[])
-                                 in (p,optimizedSignatures state,ns,optReuse opts)
+              in (p,[],enabled)
             -- strcat chains into one call over a tuple of the pieces; on
             -- where reuse is (64-bit, fuelled, no ARC: the runtime has it)
             BuildStrings -> let p=if optReuse opts then buildStrings before else before
-                            in (p,optimizedSignatures state,["string pieces: "++n | (n,b)<-M.toList p, M.lookup n before /= Just b],optReuse opts)
-            PairReturns
-              | optPairReturns opts ->
-                  let (out,ss,ns)=productReturnProgram (optProductWidth opts) before (optimizedSignatures state)
-                  in (out,ss,ns,True)
-              | otherwise -> (before,optimizedSignatures state,[],False)
-      case verifyPassResult before after sigs of
+                            in (p,["string pieces: "++n | (n,b)<-M.toList p, M.lookup n before /= Just b],optReuse opts)
+      case verifyPassResult before after of
         Left err -> Left (show pass ++ ": " ++ err)
-        Right () -> Right (OptimizedCore after sigs
-          (optimizationReports state ++ [PassReport pass enabled notes])
-          (let (early,late)=optimizationReshaped state
-               changed=M.keysSet (M.differenceWith (\new old->if new==old then Nothing else Just new) after before)
-           in if not enabled || pass `elem` [NormalizeForReuse,BuildStrings] then (early,late)
-              else (early,late `S.union` changed)))
+        Right () -> Right (OptimizedCore after (optimizationReports state ++ [PassReport pass enabled notes]))
 
--- Passes may add private functions, but must retain existing entry arities.
--- Workers record representations at creation time: check their names and
--- parameter counts instead of guessing those representations after rewriting.
-verifyPassResult :: Prog -> Prog -> ScalarSignatures -> Either String ()
-verifyPassResult before after sigs = do
+-- A pass must retain existing entry arities.
+verifyPassResult :: Prog -> Prog -> Either String ()
+verifyPassResult before after = do
   mapM_ retained (M.toList before)
   mapM_ parameters (M.toList after)
-  mapM_ worker (M.toList sigs)
   where
     retained (n,(ps,_)) = case M.lookup n after of
       Nothing -> Left ("removed function " ++ n)
       Just (qs,_) -> unless (length ps == length qs) (Left ("changed entry arity of " ++ n))
     parameters (n,(ps,_)) = unless (length ps == S.size (S.fromList ps))
       (Left ("duplicate parameters in " ++ n))
-    worker (n,(ks,_)) = do
-      unless (internalWorker n) (Left ("scalar signature on non-worker " ++ n))
-      case M.lookup n after of
-        Nothing -> Left ("signature without worker " ++ n)
-        Just (ps,_) -> unless (length ps == length ks) (Left ("worker signature arity for " ++ n))
 
 -- An interpolation or (+) chain becomes one runtime call over a tuple of
 -- its pieces (with adjacent string literals folded at compile time): one

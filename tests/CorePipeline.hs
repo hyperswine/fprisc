@@ -23,7 +23,7 @@ app n = foldl CApp (CVar n)
 right = either error id
 failed (Left _) = True
 failed _ = False
-none = OptimizationOptions False 2 False False S.empty M.empty M.empty
+none = OptimizationOptions False False
 
 main = do
   checkExports
@@ -34,10 +34,8 @@ main = do
         (app "sum" [app "-" [v "n",CInt 1],app "+" [v "a",v "n"]])
       source=M.singleton "sum" (["n","a"],sumBody)
       opts=none {optNormalize=True,optReuse=True}
-      result=right (optimizeCoreWithImports M.empty opts S.empty source)
+      result=right (optimizeCore opts source)
       worker="$worker.scalar.sum"
-      sigs=M.singleton worker ([KI,KI],KI)
-      withWorker=M.insert worker (["n","a"],sumBody) source
   check "the erased pipeline makes no scalar worker" (M.notMember worker (optimizedProgram result))
   check "public entry retained" (fst (optimizedProgram result M.! "sum")==["n","a"])
   -- Signature bridge: checked kinds are the only source of worker signatures
@@ -69,97 +67,24 @@ main = do
     Left (ErrorCall msg) -> "cannot be verified" `isInfixOf` msg
     Right _ -> False)
   check "named pass order" (map passName (optimizationReports result)==
-    [NormalizeForReuse,ReuseConstructors,BuildStrings,PairReturns])
-  check "pass activation" (map passEnabled (optimizationReports result)==[True,True,True,False])
-  check "missing function refused" (failed (verifyPassResult source M.empty M.empty))
-  check "entry arity drift refused" (failed (verifyPassResult source (M.singleton "sum" (["n"],CInt 0)) M.empty))
-  check "duplicate parameters refused" (failed (optimizeCore none S.empty (M.singleton "f" (["x","x"],v "x"))))
-  check "dangling worker ABI refused" (failed (verifyPassResult source source sigs))
-  check "matching worker ABI accepted" (not (failed (verifyPassResult source withWorker sigs)))
-  check "mismatched worker ABI refused" (failed (verifyPassResult source withWorker (M.singleton worker ([KI],KI))))
-  check "public function cannot acquire private ABI" (failed (verifyPassResult source source (M.singleton "sum" ([KI,KI],KI))))
+    [NormalizeForReuse,BuildStrings])
+  check "pass activation" (map passEnabled (optimizationReports result)==[True,True])
+  check "missing function refused" (failed (verifyPassResult source M.empty))
+  check "entry arity drift refused" (failed (verifyPassResult source (M.singleton "sum" (["n"],CInt 0))))
+  check "duplicate parameters refused" (failed (optimizeCore none (M.singleton "f" (["x","x"],v "x"))))
   -- Preserve the established opt-out: normalization belongs to reuse here.
   let aliases=M.singleton "entry" (["x"],CLet "alias" (v "x") (v "alias"))
-      disabled=right (optimizeCore (none {optNormalize=True}) S.empty aliases)
-      normalized=right (optimizeCore (none {optNormalize=True,optReuse=True}) S.empty aliases)
+      disabled=right (optimizeCore (none {optNormalize=True}) aliases)
+      normalized=right (optimizeCore (none {optNormalize=True,optReuse=True}) aliases)
   check "reuse opt-out retains Core" (optimizedProgram disabled==aliases)
   check "reuse input is normalized" (snd (optimizedProgram normalized M.! "entry")==v "x")
   check "a disabled pipeline says nothing" (null (optimizationNotes disabled))
   -- Batched fuel ticks are decided after lowering (Codegen.Placement, tests/Placement.hs).
-  -- A pair answered to a caller that only decides its shape and reads its
-  -- fields is answered in two registers (the $worker.ret2 twin).
-  let pairF=(["n"],CIf (app "==" [v "n",CInt 0]) (CMk 4 0 [CInt 0,CInt 0])
-        (CLet "t" (app "pairf" [app "-" [v "n",CInt 1]])
-          (CIf (CTagEq 4 0 (v "t"))
-            (CLet "s" (CProj 0 (v "t")) (CLet "c" (CProj 1 (v "t")) (CMk 4 0 [app "+" [v "s",v "n"],app "+" [v "c",CInt 1]])))
-            (CErr "no match"))))
-      escapes=(["n"],CLet "t" (app "pairf" [v "n"]) (CMk 4 0 [v "t",v "t"]))
-      partialPair=(["n"],CLet "unused" (CVar "pairf") (CInt 42))
-      shadowPair=(["pairf","x"],app "pairf" [v "x"])
-      pairInput=M.fromList [("pairf",pairF),("escapes",escapes),("partialPair",partialPair),("shadowPair",shadowPair)]
-      pairOnResult=right (optimizeCore (none {optPairReturns=True}) S.empty pairInput)
-      pairOn=optimizedProgram pairOnResult
-      callsTwin name=maybe False (("$worker.ret2.pairf" `isInfixOf`) . show . snd) (M.lookup name pairOn)
-  check "pair returns create a twin for the recursive pair function" (M.member "$worker.ret2.pairf" pairOn)
-  check "pair returns route the recursive call through the twin" (callsTwin "$worker.ret2.pairf")
-  check "pair returns keep the original function" (fmap fst (M.lookup "pairf" pairOn)==Just ["n"])
-  check "pair returns leave an escaping pair alone" (M.lookup "escapes" pairOn==Just escapes)
-  check "pair returns do not rewrite partial or unused applications" (M.lookup "partialPair" pairOn==Just partialPair)
-  check "pair returns do not misclassify shadowed local calls" (not (M.member "$worker.ret2.shadowPair" pairOn))
-  check "pair returns report their decision" (any ("# pair returns:" `isInfixOf`) (optimizationNotes pairOnResult))
-  check "pair returns rollback keeps the word ABI" (not (M.member "$worker.ret2.pairf" (optimizedProgram (right (optimizeCore none S.empty pairInput)))))
+  -- Return twins are made on typed Core (tests/TypedProductReturns.hs);
+  -- the naming contract with lowering is what is left here.
   check "unary return workers retain the ordinary tagged-value convention"
     (productWorkerWidth "$worker.ret1.product" == Nothing)
-  forM_ [1..9] $ \n -> do
-    let shape = CMk 4 0 [app "+" [v "n", CInt (toInteger i)] | i <- [0..n-1]]
-        source = M.fromList [("product",(["n"],shape)),
-          ("reader",(["n"],CLet "p" (app "product" [v "n"]) (CProj (n-1) (v "p")))),
-          ("escape",(["n"],CLet "p" (app "product" [v "n"]) (v "p")))]
-    forM_ [1,2,8] $ \width -> do
-      let output = optimizedProgram (right (optimizeCore (none {optPairReturns=True,optProductWidth=width}) S.empty source))
-          twin = "$worker.ret" ++ show n ++ ".product"
-      check "target width controls product admission" (M.member twin output == (n <= width))
-      check "escaping products retain their tagged call" (output M.! "escape" == source M.! "escape")
-      check "original product entry stays available" (output M.! "product" == source M.! "product")
-      if n==1 then do
-        check "unary worker returns its evaluated payload"
-          (M.lookup twin output == Just (["n"],app "+" [v "n",CInt 0]))
-        check "unary reader uses the returned value without projecting it"
-          (M.lookup "reader" output == Just (["n"],CLet "p" (app twin [v "n"]) (v "p")))
-      else pure ()
-  let unary=(["n"],CMk 999 0 [v "n"])
-      prefixed=(["n"],CLet "box" (CLet "arg" (app "print" [v "n"]) (app "unary" [v "arg"]))
-        (CProj 0 (v "box")))
-      capture=(["arg"],CLet "box" (CLet "arg" (CInt 7) (app "unary" [v "arg"]))
-        (app "+" [CProj 0 (v "box"),v "arg"]))
-      shadow=(["n"],CLet "box" (CLet "unary" (v "n") (app "unary" [CInt 7])) (CProj 0 (v "box")))
-      privateShadow=(["n"],CLet "box" (CLet "$worker.ret1.unary" (v "n") (app "unary" [CInt 7])) (CProj 0 (v "box")))
-      unaryInput=M.fromList [("unary",unary),("prefixed",prefixed),("capture",capture),("shadow",shadow),("privateShadow",privateShadow)]
-      unaryOutput=optimizedProgram (right (optimizeCore (none {optPairReturns=True}) S.empty unaryInput))
-  check "strict producer prefixes keep effects before the payload call"
-    (unaryOutput M.! "prefixed" == (["n"],CLet "arg" (app "print" [v "n"])
-      (CLet "box" (app "$worker.ret1.unary" [v "arg"]) (v "box"))))
-  check "producer prefix cannot capture a consumer's outer variable" (unaryOutput M.! "capture"==capture)
-  check "producer prefix shadowing cannot supply a known return shape" (unaryOutput M.! "shadow"==shadow)
-  check "producer prefix cannot capture the new worker reference" (unaryOutput M.! "privateShadow"==privateShadow)
-  let returnOpt p = optimizedProgram (right (optimizeCore (none {optPairReturns=True}) S.empty p))
-      longResult=foldr (\i b -> CLet ("v"++show i) (app "+" [v "n",CInt i]) b) (snd unary) [1..300]
-      reader f=(["n"],CLet "r" (app f [v "n"]) (CProj 0 (v "r")))
-      chain=[("h"++show i,(["n"],app ("h"++show (i+1)) [v "n"])) | i<-[0..159::Int]]
-      longGraph=M.fromList (("reader",reader "h0"):("h160",(["n"],longResult)):chain)
-      longOutput=returnOpt longGraph
-  check "large result and every reachable forwarding worker are admitted"
-    (all (\i -> M.member ("$worker.ret1.h"++show i) longOutput) [0..160::Int])
-  let collision=M.insert "$worker.ret1.unary" (["x"],CInt 0) (M.fromList [("unary",unary),("reader",reader "unary")])
-      captureTail=M.fromList [("unary",unary),("reader",reader "outer"),
-        ("outer",(["n"],CLet "$worker.ret1.unary" (CInt 1) (app "unary" [v "n"])))]
-  check "existing private return name preserves original calls" (returnOpt collision==collision)
-  check "tail worker cannot capture a lexical binding" (returnOpt captureTail==captureTail)
-  let two=(["x"],CMk 4 0 [v "x",CInt 1])
-      present=M.fromList [("two",two),("$worker.ret2.two",two),("reader",reader "two")]
-      presentOutput=returnOpt present
-  check "a register twin already there is called and left as it is"
-    (presentOutput M.! "$worker.ret2.two"==two && presentOutput M.! "reader"==(["n"],CLet "r" (app "$worker.ret2.two" [v "n"]) (CProj 0 (v "r"))))
+  check "a return twin's name carries its width" (productWorkerWidth "$worker.ret3.product" == Just 3)
   -- Typed operation payloads: mixed pipelines retain stage/capture order.
   let callbacks=M.fromList [("inc",(["x"],app "+" [v "x",CInt 1])),
                             ("pos",(["x"],app ">" [v "x",CInt 0]))]

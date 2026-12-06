@@ -107,9 +107,7 @@ library
       Codegen.Target.A64
       KernelKinds
       Workers
-      Reuse
       Reuse.Analysis
-      Reuse.ListSpine
       Commit
       Compile
       Compiler.Options
@@ -480,11 +478,6 @@ test-suite RegionInterfaces
   import:             unit-test
   type:               exitcode-stdio-1.0
   main-is:            RegionInterfaces.hs
-
-test-suite ReuseCheck
-  import:             unit-test
-  type:               exitcode-stdio-1.0
-  main-is:            ReuseCheck.hs
 
 test-suite SelectedIR
   import:             unit-test
