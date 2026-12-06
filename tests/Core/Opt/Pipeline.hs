@@ -1,6 +1,7 @@
--- Ordered Core transformations and their ABI metadata. A result can only be
--- obtained through the checked driver; consumers cannot pair a program with
--- signatures from another stage. This is a structural check, not Core typing.
+-- A test oracle, not part of the compiler: the let normalization and string
+-- building the erased optimizer made. No compile runs it; the typed plan
+-- makes both rewrites itself (Codegen.LowerTyped), and the unit tests compare
+-- the plan's with these (docs/2026-12-07-PIPELINE-STEP-6-ONE-LOWERING.md).
 module Core.Opt.Pipeline
   (OptimizationOptions(..), CorePass(..), PassReport(..), OptimizedCore,
    optimizeCore, optimizedProgram, optimizationNotes,
@@ -19,12 +20,6 @@ data OptimizationOptions = OptimizationOptions
   { optNormalize :: Bool, optReuse :: Bool }
   deriving (Eq, Show)
 
--- What is left of the erased optimizer: the two rewrites the typed plan
--- makes itself (Codegen.LowerTyped), for the Core that is still lowered
--- from its erased form. Scalar workers, local products and packs, variant
--- and product returns, constructor reuse, consuming workers, list spines
--- and owned maps are made on checked code (Core.Typed.*); see
--- docs/2026-12-07-PIPELINE-STEP-6-ERASED-PASSES.md.
 data CorePass = NormalizeForReuse | BuildStrings
   deriving (Eq, Show)
 

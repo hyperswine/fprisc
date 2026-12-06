@@ -166,7 +166,7 @@ planOccurs k e = k `elem` planKeys e []
 -- stands for the Core that optimizer hands to lowering on this target.
 data Rewrites = Rewrites
   { rewriteLets :: Bool -- Core.Opt.Normalize.normIn (Codegen.normalizesLiterals)
-  , rewriteStrings :: Bool -- Core.Opt.Pipeline's string building (Codegen.reuses)
+  , rewriteStrings :: Bool -- the string building (Codegen.reuses)
     -- the vector kernel sites emission rewrites (Codegen.kernelSites), last:
     -- given only where the function has one
   , rewriteKernels :: Maybe KernelSites
@@ -231,7 +231,8 @@ kernelPlan sites = go S.empty
       PLam _ b -> planNodes b
       _ -> []
 
--- Core.Opt.Pipeline.buildStringsIn on the plan, rule for rule: an
+-- The erased optimizer's string building (tests/Core/Opt/Pipeline.hs keeps
+-- it as the oracle) on the plan, rule for rule: an
 -- interpolation or (+) chain becomes one runtime call over its pieces
 -- (docs/2026-12-05-PIPELINE-STEP-2.md).
 buildStringsPlan :: TE -> TE

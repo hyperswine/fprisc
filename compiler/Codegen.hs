@@ -51,7 +51,6 @@ import Core.Primitives (corePrims, primArities, entryTickName)
 import Core.Opt.Normalize (normIn, indexedMemory)
 import Core.Opt.Vector
 import Core.Opt.Vector.Plan
-import Core.Opt.Pipeline
 import Codegen.LowerTyped (Rewrites (..))
 import Core.Typed.VariantReturns (isVariantTwin)
 import Core.Opt.ProductParameters
@@ -143,18 +142,25 @@ rv32 = rv64 {tgtW=4,tgtName="rv32",tgtFloatInline=False,
 defaultMode :: NativeBackend -> NativeMode
 defaultMode backend = NativeMode PerFunction StrictAll "native" (Just backend) False noTune False True False False
 
--- The typed-IR lowering of M1 (docs/2026-10-20-TYPED-NATIVE-IR-PLAN.md), as a
--- diagnostic report: which functions lower, why the others
--- do not, their dumps (`dump`) and the reference evaluator's answer for
--- `eval:<fn>:<int>...`.  A verifier failure is a compiler error, never a
--- fallback.  Nothing here changes what is emitted.
-typedIrNotes :: Maybe String -> Policy -> ScalarSignatures -> M.Map String Int -> M.Map String Prim -> Prog -> Prog -> [String]
-typedIrNotes Nothing _ _ _ _ _ _ = []
-typedIrNotes (Just mode) policy sigs ext hal prog emitted =
+-- FPR_TYPED_IR: a report of the typed IR the emission lowered and
+-- simplified (docs/2026-10-20-TYPED-NATIVE-IR-PLAN.md): which functions
+-- lowered, why the others did not, their dumps (`dump`, `dumplowered`) and
+-- the reference evaluator's answer for `eval:<fn>:<int>...`. These are the
+-- functions the backend was given (Codegen.nativeSelect), not a second
+-- lowering. Nothing here changes what is emitted.
+data LoweredIR = LoweredIR
+  { irLowered :: M.Map String Fn, -- as lowered, calls inlined
+    irSimplified :: M.Map String Fn, -- what the backend consumes
+    irRemoved :: M.Map String Int, -- instructions simplification removed
+    irFailures :: [(String, String)] }
+
+typedIrNotes :: Maybe String -> Policy -> Int -> LoweredIR -> [String]
+typedIrNotes Nothing _ _ _ = []
+typedIrNotes (Just mode) policy emittedCount (LoweredIR lowered simplified removed failures) =
   case verifyProgramWidth (policyWidth policy) lowered >> verifyProgramWidth (policyWidth policy) simplified of
     Left err -> error ("typed-ir: " ++ err)
     Right () ->
-      ["typed-ir: coverage " ++ show (M.size simplified) ++ "/" ++ show (M.size emitted) ++ " functions"]
+      ["typed-ir: coverage " ++ show (M.size simplified) ++ "/" ++ show emittedCount ++ " functions"]
         ++ ["typed-ir: " ++ n ++ " lowered (" ++ show (length (fnBlocks f)) ++ " blocks, " ++ show (sum (map (length . bInstrs) (fnBlocks f))) ++ " instructions"
               ++ maybe "" (\k -> ", " ++ show k ++ " removed by simplification") (M.lookup n removed) ++ ")" | (n, f) <- M.toList simplified]
         ++ ["typed-ir: " ++ n ++ " fallback: " ++ r | (n, r) <- failures]
@@ -162,11 +168,7 @@ typedIrNotes (Just mode) policy sigs ext hal prog emitted =
         ++ (if "dumplowered" `elem` ws then concatMap (map ("typed-ir: lowered | " ++) . lines . dumpFn) (M.elems lowered) else [])
         ++ concatMap evalNote ws
   where
-    (lowered0, failures) = lowerProgram policy sigs prog emitted ext hal
-    lowered = inlineFor policy lowered0
-    -- the simplified program is what the backend consumes; the lowered one
-    -- is kept beside it as the differential oracle of every evaluation
-    (simplified, removed) = either (\e -> error ("typed-ir: " ++ e)) id (Simplify.simplifyProgramWith (Simplify.policyOptions policy) lowered)
+    -- the lowered program is the differential oracle of every evaluation
     ws = words mode
     evalNote w = case splitOn ':' w of
       ("eval" : fn : args) | Just ns <- mapM readMaybe args ->
@@ -214,9 +216,8 @@ externals ext prog = S.toList (S.fromList (concat [go (S.fromList ps) b [] | (_,
 -- Runtime entries for saturated primitive calls and first-class primitive
 -- values. Core primitives use fpr_prim_fn_/fpr_prim_obj_; foreign declarations
 -- use fpr_g_ with the runtime's C ABI arity limit.
--- constructor reuse, and the normalization run with it (Core.Opt.Pipeline:
--- NormalizeForReuse needs both): the typed lowering's plan substitutes Int
--- literal lets exactly when normIn runs (normalizesLiterals)
+-- Where typed reuse writes cells and the runtime builds strings, and where
+-- let normalization goes with it: the plan's two rewrites (planRewrites).
 reuses :: Target -> Bool
 reuses tgt = tgtReuse tgt && tgtW tgt == 8 && tgtFuel tgt && not (tgtArc tgt)
 
@@ -275,9 +276,9 @@ x64Tune nm
   | x64Frames nm = (nmTune nm) {tuneShrinkWrap = True}
   | otherwise = (nmTune nm) {tuneSplit = False}
 
-nativeSelect :: Maybe (M.Map String (Fn, ([String], Core))) -> M.Map String Relower -> S.Set String -> Target -> Bool -> NativeMode -> CheckedKinds -> ScalarSignatures -> M.Map String Int -> SymbolPolicy -> Prog -> Prog -> ([(String, SpecPlan)], M.Map String NativeFn, [(String, String)], [String], [Heap.Equation], TypedUse)
+nativeSelect :: Maybe (M.Map String (Fn, ([String], Core))) -> M.Map String Relower -> S.Set String -> Target -> Bool -> NativeMode -> CheckedKinds -> ScalarSignatures -> M.Map String Int -> SymbolPolicy -> Prog -> Prog -> ([(String, SpecPlan)], M.Map String NativeFn, [(String, String)], [String], [Heap.Equation], TypedUse, LoweredIR)
 nativeSelect plans again placed tgt spec nm vkinds sigs ext exps prog emitted =
-  (\(a,b,c,d,e) -> (a,b,c,d,e,typedUse)) $ case verifyProgramWidth (policyWidth (tgtPolicy tgt)) lowered0 >> verifyProgramWidth (policyWidth (tgtPolicy tgt)) lowered of
+  (\(a,b,c,d,e) -> (a,b,c,d,e,typedUse,loweredIR)) $ case verifyProgramWidth (policyWidth (tgtPolicy tgt)) lowered0 >> verifyProgramWidth (policyWidth (tgtPolicy tgt)) lowered of
     Left err -> error ("typed-ir: " ++ err)
     Right () -> case nmBackend nm of
       Nothing -> ([], M.empty, [(n, "no typed-IR native backend for " ++ nmTargetName nm) | n <- M.keys emitted], [], [])
@@ -435,7 +436,9 @@ nativeSelect plans again placed tgt spec nm vkinds sigs ext exps prog emitted =
           _ -> (e, [])
     -- the simplification passes (Codegen.Simplify), each verified; a
     -- failure is a compiler error
-    lowered1 = either (\e -> error ("typed-ir: " ++ e)) fst (Simplify.simplifyProgramWith (Simplify.policyOptions (tgtPolicy tgt)) (inlineFor (tgtPolicy tgt) lowered0))
+    inlined = inlineFor (tgtPolicy tgt) lowered0
+    (lowered1, removed) = either (\e -> error ("typed-ir: " ++ e)) id (Simplify.simplifyProgramWith (Simplify.policyOptions (tgtPolicy tgt)) inlined)
+    loweredIR = LoweredIR inlined lowered1 removed loweringFailures
     -- FPR_TYPED_IR_SPLIT_ENTRY: verified like the simplification (a refusal is a compiler error)
     lowered
       | x64Frames nm = M.map (splitEntryValuesWith (\op -> callLike op && not (preservedOnX64 op))) lowered1
@@ -489,18 +492,11 @@ emitProductProgramWithImports = emitTypedProductProgramWithImports Nothing M.emp
 -- Core to lower as it is (the ARC profile's ownership Core, IR tests)
 emitTypedProductProgramWithImports :: Maybe (M.Map String (Fn, ([String], Core))) -> M.Map String Relower -> S.Set String -> ProductParameters -> S.Set String -> Prog -> Target -> Bool -> Bool -> [ModExport] -> M.Map String Int -> SymbolPolicy -> S.Set String -> Prog -> Emission
 emitTypedProductProgramWithImports typed again placed products checked imports tgt rvv spec exports ext symbols elide prog0 =
-  let opts = OptimizationOptions
-        { optNormalize = tgtScalarFast tgt,
-          optReuse = reuses tgt }
-      -- Variant twins and the functions that call them (Core.Typed
-      -- .VariantReturns) are written only by the typed lowering. The erased
-      -- optimizer reads them, as imports, and changes or copies none of them:
-      -- a worker or twin it made from one would be lowered from erased Core
-      -- that reads a cell where the typed code answers words.
-      variantUsers = M.filterWithKey (\n (_, b) -> isVariantTwin n || any isVariantTwin (freeVars b)) prog0
-      optimized = either (error . ("Core optimization: " ++)) id
-        (optimizeCore opts (M.withoutKeys prog0 (M.keysSet variantUsers)))
-      prog = optimizedProgram optimized `M.union` variantUsers
+  let -- The erased program is read as it is: for vector kernel sites,
+      -- callback kinds, static data and names. No erased optimizer runs;
+      -- the let normalization and string building it made are the typed
+      -- plan's own rewrites (planRewrites).
+      prog = prog0
       -- (the erased optimizer made scalar workers once; none are left)
       workerSigs = M.empty
       emitted = M.withoutKeys prog elide
@@ -508,7 +504,7 @@ emitTypedProductProgramWithImports typed again placed products checked imports t
       context=prog `M.union` imports
       -- checked callback kinds for the vector planner (P2 bridge slice 5)
       vkinds=checkedKinds context products
-      (requests,nativeFns,failures,notes,heapFacts,typedUse) = nativeSelect typed again placed tgt spec nm vkinds workerSigs ext symbols context emitted
+      (requests,nativeFns,failures,notes,heapFacts,typedUse,loweredIR) = nativeSelect typed again placed tgt spec nm vkinds workerSigs ext symbols context emitted
       (kernels,kernelFailures,kernelNotes) = emitSpecs tgt rvv ext symbols context requests
       allFns = M.elems nativeFns ++ kernels
       strings = M.elems (M.fromList [(stringLabel str,str) | nf <- allFns,str <- nfStrings nf])
@@ -554,8 +550,8 @@ emitTypedProductProgramWithImports typed again placed products checked imports t
               (if polProfile (tgtPolicy tgt) `elem` [Builtin,Builtin32,BuiltinArc] then Nothing else Just (".Lfpr_layout_table",if polCompactCells (tgtPolicy tgt) then 8 else 16)) emitted
               (S.fromList (concatMap nfNullaries allFns))
    in Emission
-      { emNotes = optimizationNotes optimized ++ concat [declines tgt spec vkinds prog fn b | (fn,(_,b)) <- M.toList emitted]
-          ++ kernelNotes ++ typedIrNotes (tgtTypedIr tgt) (tgtPolicy tgt) workerSigs ext (foreignEntries tgt) prog emitted ++ notes,
+      { emNotes = concat [declines tgt spec vkinds prog fn b | (fn,(_,b)) <- M.toList emitted]
+          ++ kernelNotes ++ typedIrNotes (tgtTypedIr tgt) (tgtPolicy tgt) (M.size emitted) loweredIR ++ notes,
         emNative = nativeText,
         emNativeNames = M.keys nativeFns,
         emHeapEquations = if tgtHeapProof tgt then heapFacts else [],

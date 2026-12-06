@@ -58,7 +58,6 @@ library
       Core.Opt.Vector
       Core.Opt.Vector.Plan
       Core.Opt.LocalNames
-      Core.Opt.Pipeline
       Core.Opt.ProductParameters
       Core.Opt.PairReturns
       Codegen
@@ -436,12 +435,13 @@ test-suite CorePipeline
   import:             unit-test
   type:               exitcode-stdio-1.0
   main-is:            CorePipeline.hs
-  other-modules:      ExportPlans
+  other-modules:      ExportPlans, Core.Opt.Pipeline
 
 test-suite LowerTyped
   import:             unit-test
   type:               exitcode-stdio-1.0
   main-is:            LowerTyped.hs
+  other-modules:      Core.Opt.Pipeline
 
 test-suite RepresentationSpecialization
   import:             unit-test
@@ -702,6 +702,7 @@ test-suite OptRegression
   import:             unit-test
   type:               exitcode-stdio-1.0
   main-is:            OptRegression.hs
+  other-modules:      Core.Opt.Pipeline
 
 test-suite SurfaceErgonomics
   import:             unit-test
