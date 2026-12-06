@@ -93,6 +93,9 @@ made constructors e=case exprNode x of
   TupleValue xs->Just (Product TupleShape (length xs))
   RecordValue fs | Just row<-closedRow (exprType x),length row==length fs->Just (Product (RecordShape (map fst row)) (length fs))
   Construct n xs->Just (Product (ConstructorShape n) (length xs))
+  -- a list literal of one element or more is its first cell (the twin writes
+  -- it as one: consCell)
+  ListValue (_:_)->Just (Product (ConstructorShape "Cons") 2)
   Apply {} | Just (DefinitionCallee n,args)<-calleeOf x,Just k<-arity n,k==length args->Just (Product (ConstructorShape n) k)
   _->Nothing
   where
@@ -213,11 +216,45 @@ shaped pr (Alternative [q] _ _)=case patNode q of
   _->fitsPattern q pr || other pr q
 shaped _ _=False
 
--- A pattern of another constructor of a one-field constructor's type.
+-- A pattern of another constructor of the product's type: `Nil` in a case
+-- over a call that answers a list literal.
 other :: Product -> Pattern -> Bool
 other pr q=case (patNode q,productShape pr) of
-  (ConstructorPattern m _,ConstructorShape n)->productWidth pr==1 && m/=n
+  (ConstructorPattern m _,ConstructorShape n)->m/=n
   _->False
+
+-- A site of a product of two fields or more keeps its arms but those of
+-- other constructors, which never run: at the `case` over the call, and at
+-- the cases over a local that holds it (or another name for it).
+dropOthers :: Product -> Expr -> Expr
+dropOthers pr e=case exprNode e of
+  Match s xs alts->e {exprNode=Match s xs (keep alts)}
+  _->e
+  where keep alts=[alt | alt@(Alternative qs _ _)<-alts,not (any (other pr) qs)]
+
+dropOtherReads :: Product -> BinderId -> Expr -> Expr
+dropOtherReads pr x=go (S.singleton x)
+  where
+    go xs e=case exprNode e of
+      Let a rhs rest | named xs rhs->e {exprNode=Let a rhs (go (S.insert (binderId a) xs) rest)}
+      Match CaseMatch [rhs] alts | named xs rhs->e {exprNode=Match CaseMatch [rhs] (map (arm xs) (keep alts))}
+      MatchTail CaseMatch [rhs] alts k | named xs rhs->e {exprNode=MatchTail CaseMatch [rhs] (map (arm xs) (keep alts)) (go xs k)}
+      _->evalState (mapChildrenM (pure . go xs) e) ()
+    keep alts=[alt | alt@(Alternative qs _ _)<-alts,not (any (other pr) qs)]
+    arm xs (Alternative qs gs body)=Alternative qs (map (guard xs) gs) (go xs body)
+    guard xs g=case g of
+      BoolGuard y->BoolGuard (go xs y)
+      PatternGuard q y->PatternGuard q (go xs y)
+    named xs rhs=case exprNode (unNote rhs) of
+      Var (Local u)->u `S.member` xs
+      _->False
+
+-- The twin writes a list literal it answers as its first cell.
+consCell :: Expr -> Expr
+consCell e=case exprNode x of
+  ListValue (y:ys)->x {exprNode=Construct "Cons" [y,x {exprOrigin=Generated,exprOffset=Nothing,exprNode=ListValue ys}]}
+  _->e
+  where x=unNote e
 
 -- Some arm is left once the arms that never run go.
 live :: Product -> [Alternative] -> Bool
@@ -253,7 +290,7 @@ readable pr t body=any (mentions t) (nodes body) && ok (S.singleton t) body
       _->Nothing
     dropAt i ss=[s | (j,s)<-zip [0..] ss,j/=i]
     clause xs i (Alternative qs gs body')=case drop i qs of
-      q:_->shaped pr (Alternative [q] [] body') && all (guarded xs) gs && ok xs body'
+      q:_->shaped pr (Alternative [q] [] body') && not (other pr q) && all (guarded xs) gs && ok xs body'
       []->False
     guarded xs g=case g of
       BoolGuard x->ok xs x
@@ -331,7 +368,7 @@ twinsClosed (Namespace ns) types known answers wanted library input
           renamed=renameBinders renames body
           (cs',rest)=splitAt (length cs) copies
       body'<-if productWidth pr==1 then unwrapResults space types known answers (`S.member` here) pr renamed
-        else pure (mapLeaves (forward types known answers (`S.member` here)) renamed)
+        else pure (mapLeaves (consCell . forward types known answers (`S.member` here)) renamed)
       pure (key,CodeFunction key (if join then JoinCode else EntryCode) cs' (take (length ps) rest) body')
 
 -- The body of a one-field product's twin: each result answers the field,
@@ -465,7 +502,7 @@ redirectReturnsClosed types known answers library input
     present key=M.member key (closedCode input) || M.member key (closedImports merged)
     -- a one-field twin's results are fields, not calls to forward
     code key c
-      | M.findWithDefault 0 key widths>=2=c {codeBody=mapLeaves (forward types known answers present) (go (codeBody c))}
+      | M.findWithDefault 0 key widths>=2=c {codeBody=mapLeaves (consCell . forward types known answers present) (go (codeBody c))}
       | otherwise=c {codeBody=go (codeBody c)}
     go e=let e'=runIdentityChildren e in case site known answers e' of
       Just (callee,pr,cs,args,before) | productWidth pr==1,present (twinKey 1 callee),
@@ -474,8 +511,8 @@ redirectReturnsClosed types known answers library input
         let call rhs=Expr (exprType rhs) (exprShape rhs) Generated Nothing (CodeCall (twinKey (productWidth pr) callee) cs args)
         in case exprNode e' of
           LetPattern q rhs rest->foldr ($) (e' {exprNode=LetPattern q (call rhs) rest}) before
-          Let t rhs rest->foldr ($) (e' {exprNode=Let t (call rhs) rest}) before
-          Match style [rhs] alts->foldr ($) (e' {exprNode=Match style [call rhs] alts}) before
+          Let t rhs rest->foldr ($) (e' {exprNode=Let t (call rhs) (dropOtherReads pr (binderId t) rest)}) before
+          Match style [rhs] alts->foldr ($) (dropOthers pr (e' {exprNode=Match style [call rhs] alts})) before
           _->e'
       _->e'
     runIdentityChildren e=evalState (mapChildrenM (pure . go) e) ()

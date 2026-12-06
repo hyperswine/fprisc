@@ -365,4 +365,32 @@ main=do
   check "the field read is the field the twin answers" (recReadMoved && verifyClosed types1 recReadAfter==Right ()
     && verifyClosed types1 rec1Twinned==Right () && result "$worker.ret1.rec1" rec1Twinned==Just int
     && not (names "RecordField" (functionBody (closedRoot recReadAfter))))
+  -- a list literal answered is its first cell
+  --   three a = [a, a, a]
+  --   useThree x = let t = three x in case t of Nil -> 0 | Cons h r -> h
+  let listT=TAp (TC "List") int
+      types2=TypeContext [] (M.fromList [("Nil",Forall [0] [] (TAp (TC "List") (TV 0))),
+        ("Cons",Forall [0] [] (TFn (TV 0) (TFn (TAp (TC "List") (TV 0)) (TAp (TC "List") (TV 0)))))])
+      close2 fn=right (evalState (closeFunction space freshName2 types2 fn) 0)
+      freshName2 _=do n<-get;put (n+1);pure ("closed"++show (n::Int))
+      a26=b 78 int;x18=b 79 int;t18=b 80 listT;h18=b 81 int;r18=b 82 listT
+      threeFn=close2 (Function "three" [a26] (e listT (ListValue [ref a26,ref a26,ref a26])))
+      nilP=Pattern listT "Nil" (ConstructorPattern "Nil" [])
+      consP=Pattern listT "Cons h r" (ConstructorPattern "Cons" [bindP h18,bindP r18])
+      useThree=close2 (Function "useThree" [x18] (e int (Let t18 (invoke listT "three" [ref x18])
+        (e int (MatchTail CaseMatch [ref t18] [Alternative [nilP] [] (e int (IntValue 0)),Alternative [consP] [] (ref h18)]
+          (e int (Fail "case: no matching pattern")))))))
+      as9=M.fromList (concatMap (answersClosed types2) [threeFn])
+      known9=admitted S.empty 2 8 as9
+      (threeTwinned,threeMade)=right (twinsClosed space types2 known9 as9 (S.singleton (DefinitionCallee "three")) none threeFn)
+      (useThreeAfter,useThreeMoved)=right (redirectReturnsClosed types2 known9 as9 (right (codeLibrary [threeTwinned])) useThree)
+  check "a list literal of one element or more is a Cons product" (M.lookup (DefinitionCallee "three") known9==Just (Product (ConstructorShape "Cons") 2))
+  check "the twin writes the literal as its first cell" (threeMade==1 && verifyClosed types2 threeTwinned==Right ()
+    && maybe False (\c->case exprNode (codeBody c) of
+         Construct "Cons" [_,rest] | ListValue [_,_]<-exprNode rest->True
+         _->False) (code "$worker.ret2.three" threeTwinned))
+  check "a case over it whose other arm is Nil is a site" (sitesClosed known9 as9 useThree==S.singleton (DefinitionCallee "three"))
+  check "the site calls the twin and the Nil arm goes" (useThreeMoved && verifyClosed types2 useThreeAfter==Right ()
+    && names "$worker.ret2.three" (functionBody (closedRoot useThreeAfter))
+    && not (names "\"Nil\"" (functionBody (closedRoot useThreeAfter))))
   putStrLn "typed product return admission, twin, site and region checks PASS"
