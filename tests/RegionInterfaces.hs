@@ -355,7 +355,7 @@ main=do
         ,"copy : List Int -> List Int -> List Int ."
         ,"copy xs acc = case xs of Nil -> revOnto acc Nil | h :: t -> copy t (h :: acc)."])
         (S.fromList ["revOnto","copy"])
-      (listTrmc,(loopCount,_))=right (Native.trmcNativePrograms (M.singleton () (S.empty,listNative))) M.! ()
+      (listTrmc,(loopCount,_))=right (Native.trmcNativePrograms True (M.singleton () (S.empty,listNative))) M.! ()
       listInput=right (R.prepare listTrmc)
       builders=M.filter builderRegionEntry (R.programInterfaces listInput)
       listRegions=place listInput

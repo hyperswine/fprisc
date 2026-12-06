@@ -50,8 +50,11 @@ linkAndOptimize opts codegen irPolicy remarkMode callbackMode (productWidth, loo
             if M.size (Linked.linkedSymbols specialized3) == M.size (Linked.linkedSymbols inlined2)
               then pure specialized3
               else checkedStage "checked Base inlining round 3" (Linked.inlineLinkedWithDecisions (remarkMode /= Remark.Off) 1 24 64 specialized3)
+  -- case of known constructor: here, after normalization, and after TRMC
+  -- builds an append (Core.Typed.CaseKnown)
+  let caseKnownOn = Options.cgCaseKnown codegen && not ((oArc opts || oBuiltin opts) && not (Options.cgTypeSpec codegen))
   known <-
-    if not (Options.cgCaseKnown codegen) || ((oArc opts || oBuiltin opts) && not (Options.cgTypeSpec codegen))
+    if not caseKnownOn
       then pure inlined
       else checkedStage "checked case of known constructor" (Linked.caseKnownLinked inlined)
   vectors <-
@@ -63,7 +66,7 @@ linkAndOptimize opts codegen irPolicy remarkMode callbackMode (productWidth, loo
       then pure vectors
       else checkedStage "checked Base normalization" (Linked.normalizeLinked vectors)
   knownAfterNorm <-
-    if not (Options.cgCaseKnown codegen) || ((oArc opts || oBuiltin opts) && not (Options.cgTypeSpec codegen))
+    if not caseKnownOn
       then pure normalized
       else checkedStage "checked case of known constructor after normalization" (Linked.caseKnownLinked normalized)
   (fused, notes) <-
@@ -91,7 +94,7 @@ linkAndOptimize opts codegen irPolicy remarkMode callbackMode (productWidth, loo
   (built, trmcNotes) <-
     if oRaw opts || polProfile irPolicy `notElem` [HostedBase, QosApp, Builtin, BuiltinArc] || Backend.tgtW (oTarget opts) /= 8 || not (Options.cgTrmc codegen)
       then pure (local, [])
-      else checkedStage "checked TRMC" (Linked.trmcLinked local)
+      else checkedStage "checked TRMC" (Linked.trmcLinked caseKnownOn local)
   -- A product parameter rebuilt at every recursive call travels as its
   -- fields (FPR_NO_FIELD_WORKERS=1 keeps the functions as written). On the
   -- targets the optimizer's private workers serve: 64-bit, not ARC.

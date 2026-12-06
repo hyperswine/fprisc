@@ -243,9 +243,11 @@ fuseListLinkedWithHelpers reporting helpers p=do
   output<-linkArtifacts (M.elems artifacts)
   pure (output,concatMap snd (M.elems changed))
 
-trmcLinked :: LinkedProgram -> Either String (LinkedProgram,[String])
-trmcLinked p=do
-  changed<-trmcNativePrograms (M.map (\a->(artifactElided a,artifactCore a)) (linkedArtifacts p))
+-- `known`: a function where an append was built gets the case of known
+-- constructor after TRMC (Core.Typed.CaseKnown.caseKnownAfterTrmcClosed)
+trmcLinked :: Bool -> LinkedProgram -> Either String (LinkedProgram,[String])
+trmcLinked known p=do
+  changed<-trmcNativePrograms known (M.map (\a->(artifactElided a,artifactCore a)) (linkedArtifacts p))
   artifacts<-M.traverseWithKey (\key a->artifact key (artifactExports a) (artifactElided a) (fst (changed M.! key))) (linkedArtifacts p)
   output<-linkArtifacts (M.elems artifacts)
   pure (output,["# trmc: loops="++show (sum [l | (_, (l,_))<-M.elems changed])++" appends="++show (sum [a | (_, (_,a))<-M.elems changed])])

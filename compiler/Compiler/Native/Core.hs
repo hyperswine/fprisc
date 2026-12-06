@@ -165,9 +165,10 @@ fuseListNativeProgramsWithHelpers reporting helpers inputs=do
     result<-inheritTypeInstances available <$> replaceClosed closed core
     pure (result,notes)) inputs
 
-trmcNativePrograms :: Ord key => M.Map key (S.Set String,NativeCore) -> Either String (M.Map key (NativeCore,(Int,Int)))
-trmcNativePrograms inputs=do
-  changed<-trmcPrograms (M.map (\(elided,core)->(elided,nativeClosed core)) inputs)
+-- `known`: the case of known constructor after an append (trmcPrograms)
+trmcNativePrograms :: Ord key => Bool -> M.Map key (S.Set String,NativeCore) -> Either String (M.Map key (NativeCore,(Int,Int)))
+trmcNativePrograms known inputs=do
+  changed<-trmcPrograms known (M.map (\(elided,core)->(elided,nativeClosed core)) inputs)
   M.traverseWithKey (\key (_,core)->do
     let (closed,notes)=changed M.! key
     result<-replaceClosed closed core

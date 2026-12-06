@@ -308,8 +308,11 @@ fuseListProgramsWithHelpers reporting helpers inputs=case [p | (_,_,p)<-M.elems 
       verifyLinkedStep output
       pure (output,concatMap (\(_,notes,_,_)->notes) (M.elems changed))) inputs
 
-trmcPrograms :: Ord key => M.Map key (S.Set String,ClosedProgram) -> Either String (M.Map key (ClosedProgram,(Int,Int)))
-trmcPrograms inputs=case map snd (M.elems inputs) of
+-- `known`: a function where an append was built gets the case of known
+-- constructor after TRMC (CaseKnown.caseKnownAfterTrmcClosed): where the
+-- first list is a literal, its first cell is not built.
+trmcPrograms :: Ord key => Bool -> M.Map key (S.Set String,ClosedProgram) -> Either String (M.Map key (ClosedProgram,(Int,Int)))
+trmcPrograms known inputs=case map snd (M.elems inputs) of
   []->pure M.empty
   base:programs->do
     mapM_ (\p->unless (programNamespace (closedInput p)==programNamespace (closedInput base)
@@ -324,7 +327,11 @@ trmcPrograms inputs=case map snd (M.elems inputs) of
     let plan=Trmc.planTrmc snapshot
     traverse (\(elided,p)->do
       changed<-M.traverseWithKey (\name f->if S.member name elided then pure (f,0,0,False)
-        else Trmc.trmcClosed (programNamespace (closedInput p)) types plan f) (closedDefinitions p)
+        else do
+          stepped@(f',loops,appends,rewritten)<-Trmc.trmcClosed (programNamespace (closedInput p)) types plan f
+          if not known || appends==0 then pure stepped else do
+            (f'',_)<-CaseKnown.caseKnownAfterTrmcClosed (programNamespace (closedInput p)) types f'
+            pure (f'',loops,appends,rewritten)) (closedDefinitions p)
       let output=ClosedProgram (closedInput p) (closedLayouts p) (M.map (\(f,_,_,_)->f) changed) (closedDecisions p)
             (S.fromList [name | (name,(_,_,_,rewritten))<-M.toList changed,rewritten])
       verifyLinkedStep output
