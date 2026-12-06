@@ -19,6 +19,12 @@
 -- it as any closed code. Twins are made only where a call site reaches them.
 -- A loop's twin is the loop, its calls of itself reaching the twin.
 --
+-- A join point (the shared rest of a match whose arms have guards: clause
+-- functions, Core.Typed.Close) is an entry as well. A function whose result
+-- comes through a join answers what the join answers. Its twin jumps to the
+-- join's twin `$worker.retN.$typed_join...`, a join with the same captures
+-- and parameters, whose results answer in registers in turn.
+--
 -- Region placement has run (Compiler.Compile.Link, "checked regions"): the
 -- call regions are in the code. A region's exit hands one value out, so a
 -- call under a region stays a call of the function itself: a pattern binding
@@ -69,18 +75,25 @@ made constructors e=case exprNode x of
     count (TFn _ t)=1+count t
     count _=0::Int
 
-entries :: ClosedFunction -> [(Callee,[Binder],Expr)]
-entries input=(DefinitionCallee (functionName root),functionParameters root,functionBody root)
-  :[(CodeCallee k,codeParameters c,codeBody c) | (k,c)<-M.toList (closedCode input),null (codeCaptures c),codeKind c==EntryCode]
+-- The entries of one closed function: the function itself, its code without
+-- captures, and its join points, which reach their captures by position.
+data Entry=Entry {entryCallee :: Callee,entryJoin :: Bool,entryCaptures :: [Binder],entryParameters :: [Binder],entryBody :: Expr}
+
+entries :: ClosedFunction -> [Entry]
+entries input=Entry (DefinitionCallee (functionName root)) False [] (functionParameters root) (functionBody root)
+  :[Entry (CodeCallee k) (codeKind c==JoinCode) (codeCaptures c) (codeParameters c) (codeBody c) | (k,c)<-M.toList (closedCode input),
+    (null (codeCaptures c) && codeKind c==EntryCode) || codeKind c==JoinCode]
   where root=closedRoot input
 
 answersClosed :: TypeContext -> ClosedFunction -> [(Callee,Answer)]
 answersClosed (TypeContext _ constructors) input=
-  [(callee,Answer (map binderType ps) (exprType body) (if null ps || not (all ordinary (nodes body)) then Nothing else mapM leaf (leaves body))) | (callee,ps,body)<-entries input]
+  [(callee,Answer (map binderType ps) (exprType body) (if (null ps && not join) || not (all ordinary (nodes body)) then Nothing else mapM leaf (leaves body)))
+  | Entry callee join _ ps body<-entries input]
   where
     leaf e
       | failing e=Just Trap
       | Just pr<-made constructors e=Just (Make pr)
+      | JoinCall k _ _<-exprNode (unNote e)=Just (Call (CodeCallee k))
       | Just (callee,_)<-calleeOf (regional (unNote e))=Just (Call callee)
       | otherwise=Nothing
     regional x=case exprNode x of
@@ -216,10 +229,13 @@ mapLeaves f e=case exprNode e of
   _->f e
 
 -- A call in result position answers through the callee's twin, where that
--- twin is among `present`.
+-- twin is among `present`. A jump to a join goes to the join's twin, with
+-- the same captures and arguments.
 forward :: TypeContext -> M.Map Callee Product -> M.Map Callee Answer -> (CodeId -> Bool) -> Expr -> Expr
-forward (TypeContext linears _) known answers present e=case calleeOf x of
-  Just (g,args) | Just pr<-M.lookup g known,Just answer<-M.lookup g answers,length args==length (answerParameters answer),
+forward (TypeContext linears _) known answers present e=case (exprNode x,calleeOf x) of
+  (JoinCall k cs args,_) | Just pr<-M.lookup (CodeCallee k) known,present (twinKey (productWidth pr) (CodeCallee k))->
+    x {exprNode=JoinCall (twinKey (productWidth pr) (CodeCallee k)) cs args}
+  (_,Just (g,args)) | Just pr<-M.lookup g known,Just answer<-M.lookup g answers,length args==length (answerParameters answer),
                   present (twinKey (productWidth pr) g),
                   fits False (answerParameters answer) (answerResult answer) (map exprType args) (exprType x)->
     Expr (exprType x) (linShapeT linears (exprType x)) Generated Nothing (CodeCall (twinKey (productWidth pr) g) [] args)
@@ -240,13 +256,13 @@ twinsClosed (Namespace ns) types known answers wanted library input
   where
     owner=functionName (closedRoot input)
     space=Namespace (ns++"/returns/"++owner)
-    chosen=[(callee,pr,ps,body) | (callee,ps,body)<-entries input,callee `S.member` wanted,
-      Just pr<-[M.lookup callee known],twinKey (productWidth pr) callee `M.notMember` closedCode input]
-    here=S.fromList [twinKey (productWidth pr) callee | (callee,pr,_,_)<-chosen]<>M.keysSet (closedCode input)
+    chosen=[(en,pr) | en<-entries input,entryCallee en `S.member` wanted,
+      Just pr<-[M.lookup (entryCallee en) known],twinKey (productWidth pr) (entryCallee en) `M.notMember` closedCode input]
+    here=S.fromList [twinKey (productWidth pr) (entryCallee en) | (en,pr)<-chosen]<>M.keysSet (closedCode input)
     twins=M.fromList (evalState (mapM twin chosen) 0)
-    twin :: (Callee,Product,[Binder],Expr) -> State Int (CodeId,CodeFunction)
-    twin (callee,pr,ps,body)=do
-      let originals=ps++allBinders body
+    twin :: (Entry,Product) -> State Int (CodeId,CodeFunction)
+    twin (Entry callee join cs ps body,pr)=do
+      let originals=cs++ps++allBinders body
       copies<-mapM (\b->do
         n<-get
         put (n+1)
@@ -254,7 +270,8 @@ twinsClosed (Namespace ns) types known answers wanted library input
       let renames=M.fromList (zip (map binderId originals) (map binderId copies))
           key=twinKey (productWidth pr) callee
           body'=mapLeaves (forward types known answers (`S.member` here)) (renameBinders renames body)
-      pure (key,CodeFunction key EntryCode [] (take (length ps) copies) body')
+          (cs',rest)=splitAt (length cs) copies
+      pure (key,CodeFunction key (if join then JoinCode else EntryCode) cs' (take (length ps) rest) body')
 
 -- The call sites of one closed function call the twins, and its twins' calls
 -- in result position reach the twins of the image (`library` holds them).

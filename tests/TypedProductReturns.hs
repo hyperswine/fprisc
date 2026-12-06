@@ -176,4 +176,50 @@ main=do
       known3=admitted S.empty 2 8 as3
   check "a let of a record read by its fields is a site" (M.member (DefinitionCallee "record") known3
     && sitesClosed known3 as3 reads==S.singleton (DefinitionCallee "record"))
+  -- clauses with a guard share their rest through a join point:
+  --   pick 0 flag | flag = (0, 0)
+  --   pick n _ = (n, n)
+  let n0=b 44 int;f0=b 45 bool;n1=b 46 int;f1=b 47 bool
+      zero=Pattern int "0" (IntegerPattern 0)
+      clauses=close (Function "pick" [n0,f0] (e pair (Match (FunctionMatch "pick") [ref n0,ref f0]
+        [Alternative [zero,bindP f1] [BoolGuard (ref f1)] (tuple [ref n0,ref n0])
+        ,Alternative [bindP n1,Pattern bool "_" Wildcard] [] (tuple [ref n1,ref n1])])))
+      joins=[k | (k,c)<-M.toList (closedCode clauses),codeKind c==JoinCode]
+      as4=answers [clauses]
+      known4=admitted S.empty 2 8 as4
+  check "clauses with a guard share their rest through a join point" (length joins==1)
+  let [join]=joins
+      CodeId joinName=join
+      wanted4=[DefinitionCallee "pick",CodeCallee join]
+      (pickTwinned,pickMade)=twin known4 as4 wanted4 clauses
+      joinTwin=code ("$worker.ret2."++joinName) pickTwinned
+  check "a result through a join point is the join's product" (M.lookup (DefinitionCallee "pick") known4==Just two
+    && M.lookup (CodeCallee join) known4==Just two)
+  check "the join point gets a twin that is a join point with the same captures" (pickMade==2 && verifyClosed types pickTwinned==Right ()
+    && maybe False (\c->codeKind c==JoinCode && length (codeCaptures c)==maybe 0 (length . codeCaptures) (M.lookup join (closedCode clauses))) joinTwin)
+  check "the function's twin jumps to the join point's twin" (maybe False (names ("$worker.ret2."++joinName) . codeBody) (code "$worker.ret2.pick" pickTwinned))
+  check "a join point no twin reaches gets no twin" (snd (twin known4 as4 [] clauses)==0)
+  let x10=b 48 int;q10=b 49 int;r10=b 50 int
+      usePick=close (Function "usePick" [x10] (takes [q10,r10] (invoke pair "pick" [ref x10,e bool (BoolValue True)]) (ref q10)))
+      (usePickAfter,usePickMoved)=right (redirectReturnsClosed types known4 as4 (right (codeLibrary [pickTwinned])) usePick)
+  check "a site of a function with a join point calls its twin" (usePickMoved && verifyClosed types usePickAfter==Right ()
+    && names "$worker.ret2.pick" (functionBody (closedRoot usePickAfter)))
+  -- a parameter open in its row takes a record with more fields:
+  --   both r = (r.a, r.a)            r : { a : Int | p }
+  --   useBoth x = let (q, s) = both { a = x, c = x } in q
+  let open=TRec (RExt "a" int (RV 9))
+      closedRec=TRec (RExt "a" int (RExt "c" int RNil))
+      r11=b 51 open
+      bothFn=close (Function "both" [r11] (tuple [e int (RecordField (ref r11) ["a"]),e int (RecordField (ref r11) ["a"])]))
+      x11=b 52 int;q11=b 53 int;s11=b 54 int
+      record11=e closedRec (RecordValue [("a",ref x11),("c",ref x11)])
+      useBoth=close (Function "useBoth" [x11] (takes [q11,s11] (invoke pair "both" [record11]) (ref q11)))
+      as5=answers [bothFn]
+      known5=admitted S.empty 2 8 as5
+      (bothTwinned,bothMade)=twin known5 as5 [DefinitionCallee "both"] bothFn
+      (useBothAfter,useBothMoved)=right (redirectReturnsClosed types known5 as5 (right (codeLibrary [bothTwinned])) useBoth)
+  check "a call that gives a row-open parameter more fields is a site" (M.member (DefinitionCallee "both") known5
+    && sitesClosed known5 as5 useBoth==S.singleton (DefinitionCallee "both"))
+  check "the call of a row-open function calls its twin" (bothMade==1 && verifyClosed types bothTwinned==Right ()
+    && useBothMoved && verifyClosed types useBothAfter==Right () && names "$worker.ret2.both" (functionBody (closedRoot useBothAfter)))
   putStrLn "typed product return admission, twin, site and region checks PASS"

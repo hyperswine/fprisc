@@ -34,6 +34,8 @@ import Core.Typed.Verify (sameType)
 import Core.Analysis (safePrimitives,safePrimitiveArity)
 import Core.Identity
 import Type.Syntax
+import Type.Relation (instanceOf)
+import Type.Substitution (variables)
 import Ownership.TypeShape (linShapeT)
 import Ownership.Shape (isLin)
 import Control.Monad (zipWithM,foldM)
@@ -99,24 +101,19 @@ data Forward=Forward {forwardKey :: CodeId,forwardAt :: Int,forwardArity :: Int,
 -- A call of a code entry is checked as one instance of its contract, where
 -- an application is checked argument by argument. A call is turned into a
 -- worker call only when its arguments and result are one instance of the
--- worker's types. `rigid`: the entry has captures, whose types fix the
--- variables, so the types must be the worker's own.
+-- worker's types: every type and row variable of the worker's types may
+-- stand for a type or a row (a record parameter open in its row, `{ dir :
+-- String | q }`, takes a record with more fields). `rigid`: the entry has
+-- captures, whose types fix the variables, so the types must be the
+-- worker's own.
 fits :: Bool -> [Type] -> Type -> [Type] -> Type -> Bool
 fits rigid parameters result actuals actual
   | length parameters/=length actuals=False
   | rigid=and (zipWith sameType (result:parameters) (actual:actuals))
-  | otherwise=maybe False (const True) (foldM (\env (a,b)->go env a b) M.empty (zip (result:parameters) (actual:actuals)))
+  | otherwise=instanceOf (Forall (S.toList types) (S.toList rows) template) (foldr TFn actual actuals)
   where
-    go env (TV v) t=case M.lookup v env of
-      Nothing->Just (M.insert v t env)
-      Just old | sameType old t->Just env
-      _->Nothing
-    go env (TAp f a) (TAp g b)=go env f g >>= \env'->go env' a b
-    go env (TFn a b) (TFn x y)=go env a x >>= \env'->go env' b y
-    go env (TTupT xs) (TTupT ys) | length xs==length ys=foldM (\env' (a,b)->go env' a b) env (zip xs ys)
-    go env (TLayout a) (TLayout b)=go env a b
-    go env a b | sameType a b=Just env
-    go _ _ _=Nothing
+    template=foldr TFn result parameters
+    (types,rows)=variables template
 -- Products built in place at calls of a callee: by argument position, with
 -- the number of arguments of the call.
 type Supplied=M.Map (Callee,Int) [(Int,Product)]

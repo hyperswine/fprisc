@@ -70,7 +70,13 @@ reuseProgramWithImports linked mapBodies imports resetting excluded prog = (spin
           in Just (foldl CApp (CVar worker) (take i args++[updated]++drop (i+1) args))
         go expr=consume resetting M.empty scope root shape expr
     plans = M.fromList (take 128 (mapMaybe choose (M.toAscList prog)))
-    rewritten = M.map (\(ps,b)->(ps,rewrite resetting plans (S.fromList ps) b)) prog
+    -- A return twin made on typed Core (`$worker.retN.f`, a join point's
+    -- included) answers its result in registers: a product built there is
+    -- no cell to write over a dead one, and the typed lowering that emits
+    -- the twin has no store for it. The typed pass leaves twins alone for
+    -- the same reason (Core.Typed.Reuse).
+    rewritten = M.mapWithKey (\name (ps,b)->if "$worker.ret" `isPrefixOf` name then (ps,b)
+                                            else (ps,rewrite resetting plans (S.fromList ps) b)) prog
     used = S.fromList [f | (_,(_,b))<-M.toList rewritten, e<-nodes b,
                           (CVar f,_)<-[spine e], "$worker.consume." `isPrefixOf` f]
     additions = M.fromList [(worker,(ps,out)) |

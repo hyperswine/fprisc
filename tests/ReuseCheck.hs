@@ -117,6 +117,12 @@ main = do
       mismatched=CLet "r" (CIf (v "flag") initial (CMk 99 0 [CInt 0])) rebuild
   check "fresh branch join" (has (reuseFresh freshBranch))
   check "different-shape branch join declined" (not (has (reuseFresh mismatched)))
+  -- A return twin made on typed Core answers its result in registers: the
+  -- product it ends in is no cell to write over the dead one. The function
+  -- it is a twin of still reuses.
+  let twins=compile (M.fromList [("$worker.ret2.pair",(["flag"],local rebuild)),("pair",(["flag"],local rebuild))])
+  check "return twin left as it is" (M.lookup "$worker.ret2.pair" twins==Just (["flag"],local rebuild))
+  check "its function still reuses" (has (snd (twins M.! "pair")))
   -- A transfer followed by a scalar result must not become a proof that the
   -- scalar is the original allocation, even if another helper accepts it.
   let scalarTail=CLet "u" call (CInt 9)
