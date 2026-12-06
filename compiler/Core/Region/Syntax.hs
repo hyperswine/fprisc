@@ -5,7 +5,7 @@ module Core.Region.Syntax
   (ControlType(..),Control(..),Parameter(..),Result(..),Cell(..),Contract(..),Route(..),Boundary(..),ReceiveProbe(..),boundaryLabel,
    Call,makeCall,callWitness,callRoute,callArguments,decodeCall,Flow(..),Alternative(..),Slot(..),Body(..),Function(..),
    parameterId,parameterName,functionContract,
-  Hook(..), hookName, packState, receiveReady
+  Hook(..), hookName, packState, receiveReady, mutatedSlot, mutationBits
 ) where
 import Core.Syntax (Core(..))
 import Compiler.DataLayout (tupWideBase)
@@ -15,6 +15,8 @@ import Type.Syntax (Type,Scheme)
 import Ownership.Shape (LShape)
 import qualified Data.Map.Strict as M
 import Control.Monad (unless)
+import Data.Char (isDigit)
+import Data.List (isPrefixOf)
 
 data ControlType=Mark | Sequence | Tick | State [Scheme] deriving Show
 data Control=Control {controlId :: BinderId,controlName :: String,controlType :: ControlType} deriving Show
@@ -116,3 +118,28 @@ receiveReady probe params=foldl CApp (CVar (hookName ReceiveReady)) [CInt mode,p
 packState []=CInt 0
 packState [x]=x
 packState xs=CMk (case length xs of 2->4;3->5;n | n<=8->n+6;n->tupWideBase+n) 0 xs
+
+-- A loop that writes its state in place (Core.Typed.OwnedMaps: the twin of a
+-- loop that owns a map, `$worker.mapown.loop.SLOT.NAME`). Its region is
+-- opened, and cycled, with the runtime's REGION_MUT_BIT on the sequence
+-- number, and a cycle says which component of the packed state is written
+-- (runtime.c REGION_MUT_SHIFT: k+1 for the kth of several, 63 for a state
+-- of one value, 0 when it cannot say).
+mutatedSlot :: String -> Maybe Int
+mutatedSlot name
+  | prefix `isPrefixOf` name,(ds@(_:_),'.':_)<-span isDigit (drop (length prefix) name)=Just (read ds)
+  | "$loop.in." `isPrefixOf` name=mutatedSlot (drop (length "$loop.in.") name)
+  | "$loop.cycle." `isPrefixOf` name=mutatedSlot (drop (length "$loop.cycle.") name)
+  | otherwise=Nothing
+  where prefix="$worker.mapown.loop."
+
+-- The bits a mutating loop adds to its region's sequence number: at entry
+-- (`changing` Nothing), or at a cycle that packs these parameters.
+mutationBits :: String -> Maybe [Int] -> Maybe Integer
+mutationBits name changing=do
+  slot<-mutatedSlot name
+  let component=case changing of
+        Just [only] | only==slot->63
+        Just several | Just k<-lookup slot (zip several [1..])->k
+        _->0
+  pure (2^(58::Int)+component*2^(52::Int))

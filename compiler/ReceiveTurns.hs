@@ -24,7 +24,7 @@ module ReceiveTurns
    generatedState,generatedSourceInterface,Group,groupMembers,groupPure,groupLooped,groupBoundaries,
    groupInvariants,groupLive,rewriteGroups,rewriteCallTargets,rewriteInput,validateSource,publish,rebase,rewriteMembers) where
 
-import Data.List (intercalate)
+import Data.List (intercalate, isInfixOf)
 import Data.Graph (SCC (..), stronglyConnComp)
 import qualified Data.Map.Strict as M
 import qualified Data.Set as S
@@ -211,9 +211,16 @@ receiveTurns rawFloats loopRegions callRegionsOn receiveLoops persistentLoop con
     callCandidateSet=S.fromList callCandidates
     callTargets=if not callRegionsOn then M.empty else M.fromList
       [(n,targets) | (n,body)<-M.toList prog,M.member n interfaces,not (nestedOwner n),
-        let targets=S.filter (\g->g `S.member` callCandidateSet && copyableAt n g && not (sameGroup n g)) (refs (fst body) (snd body)),
+        let targets=S.filter (\g->g `S.member` callCandidateSet && copyableAt n g && not (sameGroup n g) && not (writesOwned n g)) (refs (fst body) (snd body)),
         not (S.null targets)]
     sameGroup a b=case (M.lookup a sccIx,M.lookup b sccIx) of (Just x,Just y)->x==y;_->False
+    -- A twin that owns a map (Core.Typed.OwnedMaps) writes the map's cells
+    -- in place. Those cells may be older than a region around a call of the
+    -- twin (the map was bound before the call, or is the caller's own), and
+    -- what the call allocates would hang from them when the region drops it:
+    -- no call region around a call of a twin.
+    writesOwned _ callee=ownedTwin callee
+    ownedTwin name="$worker.mapown." `isInfixOf` name
     -- a function its callers wrap needs no call region of its own around a
     -- call: the callee's scratch dies with the enclosing pending region a few
     -- frames up.  Only for a function outside every recursion, so what waits
@@ -485,7 +492,7 @@ receiveTurns rawFloats loopRegions callRegionsOn receiveLoops persistentLoop con
         sameGroup a b = case (M.lookup a sccIx, M.lookup b sccIx) of (Just x, Just y) -> x == y; _ -> False
         -- wrap: (expression, sites so far) -> (expression', sites)
         wrap n bound k e = case spine e of
-          (CVar g, as@(_ : _)) | S.notMember g bound, not (sameGroup n g), S.notMember g quiet, copyableAt n g, costly g (length as) ->
+          (CVar g, as@(_ : _)) | S.notMember g bound, not (sameGroup n g), S.notMember g quiet, copyableAt n g, costly g (length as), not (writesOwned n g) ->
             -- the arguments are evaluated inside the pending region, as part
             -- of the call: a trip moves only later allocations to the arena,
             -- and the arguments die with the call (unbound, so the field
@@ -721,7 +728,7 @@ verifyRewrite before (Rewrite after _ generated _ _ (Authority _ _ _ _ earlier))
     && (n `M.notMember` generated || length ps<=64))
     (bad ("invalid physical parameters: "++n))) (M.toList after)
   let globals=programGlobals
-      hooks=S.fromList ["$callPend","$callLeave","$loopLeave","$regionSeq","$regionOpen","$regionMark","$regionRoom","$receiveReady","$regionCycle","$receiveLoop"]
+      hooks=S.fromList ["$callPend","$callLeave","$loopLeave","$regionSeq","$regionOpen","$regionMark","$regionRoom","$receiveReady","$regionCycle","$receiveLoop","bor"]
       unknown=globals after S.\\ (globals before<>earlier<>M.keysSet after<>hooks)
   unless (S.null unknown) (bad ("unbound generated references: "++unwords (S.toList unknown)))
 

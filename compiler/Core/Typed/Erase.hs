@@ -244,13 +244,14 @@ eraseWith annotation region contracts types layout f = runExceptT $ do
               next=if R.routeBoundary route then CMk 4 0 [CMk 1 1 [],CApp (CVar (R.routeLabel route)) state]
                    else foldl CApp (CVar (R.routeLabel route)) (map CVar saved)
           pure (foldr (\(name,value) rest->CLet name value rest) next (zip saved args))
+    marked bits seqValue=maybe seqValue (\k->CApp (CApp (CVar "bor") seqValue) (CInt k)) bits
     goRegion env names body=case body of
       R.Original->go env names (functionBody f)
       R.Ordinary e->go env names e
       R.LoopEntry eager inner ps mark seqn->pure
         -- a receive loop opens its region at entry and runs on the sequence
         -- number $regionOpen returns, which keeps the call
-        (CLet (R.controlName seqn) (if eager then hook Open [hook SequenceNumber [CInt 0]] else hook SequenceNumber [CInt 0])
+        (CLet (R.controlName seqn) (marked (R.mutationBits inner Nothing) (if eager then hook Open [hook SequenceNumber [CInt 0]] else hook SequenceNumber [CInt 0]))
           (CLet (R.controlName mark) (hook PoolMark [CInt 0])
             (hook LoopLeave [CVar (R.controlName seqn),foldl CApp (CVar inner)
               (vars ps++map (CVar . R.controlName) [mark,seqn])])) )
@@ -267,9 +268,10 @@ eraseWith annotation region contracts types layout f = runExceptT $ do
         let slot i=case lookup i (zip changing [0..]) of
               Nothing->CVar (binderName (ps!!i))
               Just k->if length changing==1 then CVar packed else CProj k (CVar packed)
-        pure (CLet packed (hook Cycle [CVar (R.controlName seqn),packState [CVar (binderName (ps!!i)) | i<-changing]])
+            seqNow=marked (R.mutationBits inner (Just changing)) (CVar (R.controlName seqn))
+        pure (CLet packed (hook Cycle [seqNow,packState [CVar (binderName (ps!!i)) | i<-changing]])
           (CLet mark2 (hook PoolMark [CInt 0]) (foldl CApp (CVar inner)
-            ([slot i | i<-[0..length ps-1]]++[CVar mark2,CVar (R.controlName seqn)]))))
+            ([slot i | i<-[0..length ps-1]]++[CVar mark2,seqNow]))))
       R.ReceiveEntry helper ps live->pure (hook ReceiveLoop
         [CApp (CVar helper) (packState [CVar (binderName (ps!!i)) | i<-live]),CInt (fromIntegral (length live))])
       R.ReceiveThunk state _ slots flow->do

@@ -114,7 +114,15 @@ linkAndOptimize opts codegen irPolicy remarkMode callbackMode (productWidth, loo
   -- made. The call regions are written into the checked code; the loops'
   -- regions are placed from the plan at emission. The stages below see the
   -- call regions and keep the planned loops' functions as they are.
-  (regioned, plan) <- checkedStage "checked regions" (regions fielded)
+  -- A std/map threaded from an empty map through a loop has one holder for
+  -- every node: twins of the loop and of the walkers it calls write the
+  -- nodes in place (Core.Typed.OwnedMaps). Before the regions, so a twin
+  -- loop gets a region as any loop does; where reuse serves, as its twins
+  -- write over cells.
+  (owned, ownedNotes) <- case reuse of
+    Just _ | Options.cgTypedReuse codegen -> checkedStage "checked owned maps" (Linked.ownedMapsLinked fielded)
+    _ -> pure (fielded, [])
+  (regioned, plan) <- checkedStage "checked regions" (regions owned)
   -- A function that answers one product on every path answers its fields in
   -- registers to the pattern bindings that take it apart
   -- (FPR_NO_PAIR_RETURNS=1 keeps the allocation).
@@ -149,6 +157,6 @@ linkAndOptimize opts codegen irPolicy remarkMode callbackMode (productWidth, loo
       (out, n) <- checkedStage "checked local packs" (Linked.localPacksLinked packed variants)
       pure (out, ["# typed local packs: artifacts=" ++ show n | n > 0])
     _ -> pure (variants, [])
-  pure (packs, plan, notes, ["# typed map lookups: " ++ show lookups | lookups > 0] ++ localNotes ++ trmcNotes ++ fieldNotes ++ returnNotes ++ reuseNotes ++ variantNotes ++ packNotes)
+  pure (packs, plan, notes, ["# typed map lookups: " ++ show lookups | lookups > 0] ++ localNotes ++ trmcNotes ++ fieldNotes ++ ownedNotes ++ returnNotes ++ reuseNotes ++ variantNotes ++ packNotes)
   where
     checkedStage label = either (Left . ((label ++ ": ") ++)) Right

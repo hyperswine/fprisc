@@ -646,7 +646,8 @@ planRegionBody layout rf = case R.functionBody rf of
   R.LoopEntry eager inner ps mark seqn ->
     let kSeq = KBinder (R.controlId seqn)
         kMark = KBinder (R.controlId mark)
-        seqExpr = if eager then PApp (hookName Open) [PApp (hookName SequenceNumber) [PInt 0]]
+        seqExpr = marked (R.mutationBits inner Nothing) $
+                  if eager then PApp (hookName Open) [PApp (hookName SequenceNumber) [PInt 0]]
                   else PApp (hookName SequenceNumber) [PInt 0]
      in pure (PLet kSeq seqExpr
           (PLet kMark (PApp (hookName PoolMark) [PInt 0])
@@ -670,9 +671,11 @@ planRegionBody layout rf = case R.functionBody rf of
         slot i = case lookup i (zip changing [0 :: Int ..]) of
           Nothing -> PRef (KBinder (binderId (ps !! i)))
           Just k -> if length changing == 1 then PRef kPacked else PProj k (PRef kPacked)
-     in pure (PLet kPacked (PApp (hookName Cycle) [PRef kSeq, packStateTE [PRef (KBinder (binderId (ps !! i))) | i <- changing]])
+        -- a loop that writes its state in place says so, and which component
+        seqNow = marked (R.mutationBits inner (Just changing)) (PRef kSeq)
+     in pure (PLet kPacked (PApp (hookName Cycle) [seqNow, packStateTE [PRef (KBinder (binderId (ps !! i))) | i <- changing]])
           (PLet kMark2 (PApp (hookName PoolMark) [PInt 0])
-            (PApp inner ([slot i | i <- [0 .. length ps - 1]] ++ [PRef kMark2, PRef kSeq]))), 2)
+            (PApp inner ([slot i | i <- [0 .. length ps - 1]] ++ [PRef kMark2, seqNow]))), 2)
   R.ReceiveEntry helper ps live ->
     pure (PApp (hookName ReceiveLoop)
       [PCall (PGlobal helper) [packStateTE [PRef (KBinder (binderId (ps !! i))) | i <- live]], PInt (fromIntegral (length live))], 0)
@@ -685,6 +688,10 @@ planRegionBody layout rf = case R.functionBody rf of
           R.LiveSlot b i -> PLet (KBinder (binderId b)) (if count == 1 then PRef kState else PProj i (PRef kState)) rest
     pure (foldr one result slots, n1)
   R.ReceiveLocal flow -> planFlow layout True Nothing 0 flow
+
+-- the sequence number of a region whose loop writes its state in place
+marked :: Maybe Integer -> TE -> TE
+marked bits seqValue = maybe seqValue (\k -> PApp "bor" [seqValue, PInt k]) bits
 
 packStateTE :: [TE] -> TE
 packStateTE [] = PInt 0
