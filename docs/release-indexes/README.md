@@ -36,9 +36,10 @@ of an FP-RISC release instead of the macOS one: the script reads
 `release-linux-ARCH.json`, checks its `host` is that platform, uses its
 `minimumGlibc` as the entry's `minimumOS` (fprmeta 0.3.0 and later compare it
 with the host's glibc) and writes `requires: []`. Linux entry files are
-`fprisc-VERSION-linux-ARCH-entry.json`; the macOS ones keep their names. For QOS Portable on Linux ARM64 use `--platform linux-arm64 qos:VERSION`.
+`fprisc-VERSION-linux-ARCH-entry.json`; the macOS ones keep their names. For QOS Portable, select the Linux archive with
+`--platform linux-x86_64 qos:VERSION` or `--platform linux-arm64 qos:VERSION`.
 Its platform manifest records `os`, `architecture` and `minimumGlibc`.
-The publisher verifies the archive against `SHA256SUMS-linux-arm64`, so an
+The publisher verifies the archive against the corresponding `SHA256SUMS-linux-ARCH` file, so an
 additional architecture can be released without changing existing checksums. Run the script once per platform; each run signs the index again.
 `--dry-run` prints the entries it would write.
 

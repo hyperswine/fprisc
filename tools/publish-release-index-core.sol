@@ -37,7 +37,7 @@ usage = "usage: fpr sol tools/publish-release-index.sol [options] SPEC...\n\n" +
   "  --key PATH          OpenSSH private key; comment must be fpr-release. Required to sign.\n" +
   "                      The key never leaves this machine; it is only passed to ssh-keygen.\n" +
   "  --pub PATH          Public key used to verify signatures (default: TAP/toolchains/release.pub)\n" +
-  "  --platform NAME     macos-arm64 (default), linux-x86_64 or linux-arm64 (QOS also supports linux-arm64).\n" +
+  "  --platform NAME     macos-arm64 (default), linux-x86_64 or linux-arm64.\n" +
   "                      Linux reads release-linux-ARCH.json; its minimumGlibc is the entry's minimumOS.\n" +
   "  --cache DIR         Download cache (default: $TMPDIR/fpr-release-index)\n" +
   "  --assets DIR        Pre-fetched manifest (release.json or release-linux-ARCH.json), SHA256SUMS\n" +
@@ -510,7 +510,6 @@ ensureArchive path url sha fetchMissing =
 
 buildEntry : unsafe String -> String -> String -> String -> String -> Bool -> Bool -> Result (String, String, String, String, String, Int, String, List String, Bool) String .
 buildEntry component version platform assets cache skip fetchMissing =
-  _ = (if platform == "linux-x86_64" and component == "qos-portable" then error "QOS Portable has no Linux x86-64 release" else Unit);
   dir0 = if assets != "" then findAssetDir assets component version platform else "";
   dir1 = if dir0 != "" then dir0 else if cache != "" then findAssetDir cache component version platform else "";
   work = if dir1 != "" then dir1 else "{cache}/{component}-{version}";
