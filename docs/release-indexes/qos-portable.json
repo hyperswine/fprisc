@@ -145,6 +145,17 @@
         "homebrew:glfw"
       ],
       "yanked": false
+    },
+    {
+      "component": "qos-portable",
+      "version": "0.6.5",
+      "platform": "linux-arm64",
+      "url": "https://github.com/hyperswine/qos/releases/download/desktop-v0.6.5/qos-portable-0.6.5-linux-arm64.tar.gz",
+      "sha256": "b88e4a252884ec1b76b32dc4e96ecced9649678564b155e66329aae34a6642ff",
+      "size": 20425910,
+      "minimumOS": "2.34",
+      "requires": [],
+      "yanked": false
     }
   ]
 }
