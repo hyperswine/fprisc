@@ -219,18 +219,13 @@ occurrences x e=length [() | CVar y<-nodes e, y==x]
 mapBodiesOf :: Prog -> Prog
 mapBodiesOf linked=M.union roots (M.restrictKeys linked (named `S.union` stubs))
   where
-    roots=M.filterWithKey (\name _ -> any (`isPrefixOf` name) (["balance@","node@","insGo@","altGo@","alter@","update@","insertWith@","rotRight@","rotLeft@","strings@","ints@","empty@"]++lookupRoots)) linked
+    roots=M.filterWithKey (\name _ -> any (`isPrefixOf` name) ["balance@","node@","insGo@","altGo@","alter@","update@","insertWith@","rotRight@","rotLeft@","strings@","ints@","empty@"]) linked
     named0=S.fromList [g | (n,(_,b))<-M.toList roots, any (`isPrefixOf` n) ["strings@","ints@","empty@","altGo@"], CVar g<-nodes b, '@' `elem` g]
     -- and the helpers those call, two levels (Reuse expandCmp)
     refsOf ns=S.fromList [g | (_,(_,b))<-M.toList (M.restrictKeys linked ns), CVar g<-nodes b, '@' `elem` g]
     named=let n1=refsOf named0 in S.unions [named0,n1,refsOf n1]
     -- and the globals those name (the comparators' constructor stubs)
     stubs=S.fromList [c | (_,(_,b))<-M.toList (M.restrictKeys linked named), CVar c<-nodes b, Just ([],_)<-[M.lookup c linked]]
-
--- the lookups that get a version for a known comparator (Reuse lookupTwins)
--- and their walkers
-lookupRoots :: [String]
-lookupRoots=["get@","getGo@","getOr@","getOrGo@","member@","memberGo@"]
 
 inlineCall :: String -> ([Name],Core) -> [Core] -> Core
 inlineCall pre (ps,b) args=foldr (\(p,a) r->CLet (pre++p) a r) (renameBinders pre (M.fromList [(p,pre++p) | p<-ps]) b) (zip ps args)

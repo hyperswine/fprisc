@@ -269,7 +269,7 @@ verifyClosed types product@(ClosedFunction root codes _ imports origins)=do
   unless (all monomorphic ordinary) (Left "typed closure: ordinary parameter requires a monomorphic scheme")
   unless (all (\code->codeKind code/=ClosureCode || not (null (codeParameters code))) (M.elems codes))
     (Left "typed closure: a callable code entry requires an ordinary parameter")
-  unless (length identities==S.size (S.fromList identities)) (Left "typed closure: binder identity reused between functions")
+  unless (distinctBinderIds identities) (Left "typed closure: binder identity reused between functions")
   unless (M.notMember (CodeId (functionName root)) codes) (Left "typed closure: root and code entry share a label")
   unless (S.null (M.keysSet codes `S.intersection` M.keysSet imports)) (Left "typed closure: code is both owned and imported")
   mapM_ (\(label,origin)->case M.lookup label codes of

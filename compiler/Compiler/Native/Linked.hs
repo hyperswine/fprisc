@@ -3,7 +3,7 @@
 -- one artifact emits each symbol. Private code keeps its source owner/contract.
 module Compiler.Native.Linked
   (ArtifactId(..),NativeArtifact,artifact,artifactId,artifactCore,artifactExports,artifactElided,
-   LinkedProgram,linkArtifacts,specializeLinked,specializeLinkedWithDecisions,inlineLinked,inlineLinkedWithDecisions,planVectorReadsLinked,normalizeLinked,caseKnownLinked,localProductsLinked,localPacksLinked,resolveKnownLinked,fuseLinked,fuseListLinkedWithHelpers,trmcLinked,fieldWorkersLinked,productReturnsLinked,variantReturnsLinked,reuseLinked,callRegionsLinked,linkedArtifacts,linkedSymbols,SymbolKey(..),SymbolOwner(..),Definition(..)) where
+   LinkedProgram,linkArtifacts,specializeLinked,specializeLinkedWithDecisions,inlineLinked,inlineLinkedWithDecisions,planVectorReadsLinked,normalizeLinked,caseKnownLinked,mapLookupsLinked,localProductsLinked,localPacksLinked,resolveKnownLinked,fuseLinked,fuseListLinkedWithHelpers,trmcLinked,fieldWorkersLinked,productReturnsLinked,variantReturnsLinked,reuseLinked,callRegionsLinked,linkedArtifacts,linkedSymbols,SymbolKey(..),SymbolOwner(..),Definition(..)) where
 import Compiler.Native.Core
 import Compiler.DataLayout
 import Core.Typed.Program
@@ -14,12 +14,14 @@ import Core.Typed.Callback (CallbackMode(..))
 import Core.Typed.Fusion (FusionNote)
 import Core.Typed.Syntax
 import Core.Typed.Verify (instanceOf)
+import Core.Typed.MapLookups (stdMapHashes,mapTypesOf,mapValueName,scanFunction,originalOfMap)
 import Core.Typed.Walk (allBinders,mapChildrenM)
 import Reuse.Analysis (poolResettersWith)
 import Core.Identity
 import Type.Syntax
 import Control.Monad (unless,forM_)
 import Data.Functor.Const (Const(..))
+import Data.Maybe (listToMaybe)
 import qualified Data.Map.Strict as M
 import qualified Data.Set as S
 
@@ -74,13 +76,13 @@ linkArtifacts inputs=do
     unless (constructorLayouts (layouts a)==constructorLayouts common
       && shapeLayouts (layouts a)==shapeLayouts common) (bad "artifacts disagree on layout authority")
   unless (length definitions==M.size symbols) (bad "symbol has more than one emitting artifact")
-  unless (length identities==S.size (S.fromList identities)) (bad "binder identity shared by artifacts")
+  unless (distinctBinderIds identities) (bad "binder identity shared by artifacts")
   -- An elided constructor must actually have an owner in this image.
   unless (elisions `S.isSubsetOf` S.fromList [name | ExportedSymbol name<-M.keys symbols]) (bad "elided definition has no emitting owner")
   forM_ inputs $ \a->do
     checkReferences a
     forM_ (owned a) $ \(_,f)->forM_ (M.toList (closedImports f)) $ \(key@(CodeId name),contract)->
-      case [c | (_,SymbolOwner _ (PrivateDefinition _ k c))<-M.toList symbols,k==key] of
+      case M.findWithDefault [] key privateContracts of
         [published] | sameContract contract published->pure ()
         _->bad ("imported private contract disagrees with its home at "++name)
   pure (LinkedProgram artifacts symbols)
@@ -116,6 +118,8 @@ linkArtifacts inputs=do
       | (ArtifactSymbol home name,SymbolOwner _ (TypeInstanceDefinition _ _ published contract))<-M.toList symbols]
     privateNames=S.fromList [name | ArtifactSymbol _ name<-M.keys symbols]
     elisions=S.unions [artifactElided a `S.intersection` M.keysSet (nativeProgram (artifactCore a)) | a<-inputs]
+    -- each private code identity with the contracts its owners publish
+    privateContracts=M.fromListWith (++) [(k,[c]) | SymbolOwner _ (PrivateDefinition _ k c)<-M.elems symbols]
     references e=(case exprNode e of Var (Global name _)->S.singleton name;_->S.empty)
       <>getConst (mapChildrenM (Const . references) e)
     equivalent a@(Forall _ _ at) b@(Forall _ _ bt)=instanceOf a bt && instanceOf b at
@@ -198,6 +202,39 @@ caseKnownLinked p=do
       Nothing->pure (a,False)
       Just c->(\x->(x,True)) <$> artifact (artifactId a) (artifactExports a) (artifactElided a) c) (M.elems (linkedArtifacts p))
   if any snd stepped then linkArtifacts (map fst stepped) else pure p
+
+-- Lookups by a known comparator (Core.Typed.MapLookups). std/map is known
+-- by its definitions in the image. Each artifact's candidates are read
+-- from its own code (std/map's own definitions aside), as the erased pass
+-- read each unit's: the maps an artifact builds are the ones its lookups
+-- most likely see. The number of calls that got the test.
+mapLookupsLinked :: LinkedProgram -> Either String (LinkedProgram,Int)
+mapLookupsLinked p=do
+  let as=M.elems (linkedArtifacts p)
+      closed a=nativeClosed (artifactCore a)
+      owned a=M.withoutKeys (closedDefinitions (closed a)) (artifactElided a)
+      hashes=stdMapHashes (S.unions (map (M.keysSet . owned) as))
+      -- the image's schemes and arities, read where they are declared
+      mapTypes=mapTypesOf hashes [programSchemas (closedInput (closed a)) | a<-as]
+      arityOf g=listToMaybe [n | a<-as,Just n<-[M.lookup g (nativeArities (artifactCore a))]]
+      values=M.unions [M.map functionBody (M.filterWithKey (\n _->mapValueName hashes n) (programFunctions (closedInput (closed a)))) | a<-as]
+      bodies f=functionBody (closedRoot f):map codeBody (M.elems (closedCode f))
+      -- one walk per function: the artifact's candidates by rank, and the
+      -- functions that name a walker
+      scanned a=let found=[(name,scanFunction hashes mapTypes arityOf values (bodies f))
+                            | (name,f)<-M.toList (owned a),not (originalOfMap hashes name)]
+                in ([M.unions [r | (_,(r,_,_))<-found],M.unions [r | (_,(_,r,_))<-found]],
+                    S.fromList [name | (name,(_,_,True))<-found])
+  if S.null hashes then pure (p,0) else do
+    stepped<-mapM (\a->do
+      let (ranks,callers)=scanned a
+      core<-if all M.null ranks || S.null callers then pure Nothing
+        else mapLookupsNative hashes ranks callers (artifactElided a) (artifactCore a)
+      case core of
+        Nothing->pure (a,0)
+        Just (c,n)->(\x->(x,n)) <$> artifact (artifactId a) (artifactExports a) (artifactElided a) c) as
+    let n=sum (map snd stepped)
+    if n>0 then (\q->(q,n)) <$> linkArtifacts (map fst stepped) else pure (p,0)
 
 -- A tuple or record built only to be taken apart gets a local per field
 -- (Core.Typed.LocalProducts); `copied`: the widths whose cheap trees are

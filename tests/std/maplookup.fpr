@@ -1,8 +1,9 @@
-# Map lookups by a known comparator (Reuse lookupTwins): this unit's own
-# empty maps all carry Ord.int, so its Map.get / getOr / member calls go to
-# twins with Ord.int inlined, behind a run-time check of the map's
-# comparator.  Maps built elsewhere with another comparator (a reversed one,
-# a captured one) must take the general walk and still find their keys.
+# Map lookups by a known comparator (Core.Typed.MapLookups): this unit's
+# own empty maps all carry Ord.int, so its Map.get / getOr / member calls go
+# to clones of the walkers with Ord.int inlined, behind a run-time check of
+# the map's comparator.  Maps built elsewhere with another comparator (a
+# reversed one, a captured one) must take the general walk and still find
+# their keys.
 Map = use "std/map".
 Ord = use "std/order".
 List = use "std/list".

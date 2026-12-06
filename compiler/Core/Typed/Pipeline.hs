@@ -2,7 +2,7 @@
 -- Native semantic passes operate on a complete owned program before erasure.
 -- Layout authority stays attached to the closed product it helped construct.
 module Core.Typed.Pipeline
-  (ClosedProgram,closeProgram,specializeProgramWith,specializeProgramsWithDecisions,inlineProgramsWithDecisions,closedDecisions,closedTouched,planVectorReads,normalizeProgram,caseKnownProgram,localProductsProgram,localPacksProgram,resolveKnownProgram,closedArities,fusePrograms,fuseListProgramsWithHelpers,trmcPrograms,fieldWorkersPrograms,productReturnsPrograms,variantReturnsPrograms,reusePrograms,callRegionsProgram,closedInput,closedDefinitions,closedLayouts,verifyClosedProgram) where
+  (ClosedProgram,closeProgram,specializeProgramWith,specializeProgramsWithDecisions,inlineProgramsWithDecisions,closedDecisions,closedTouched,planVectorReads,normalizeProgram,caseKnownProgram,mapLookupsProgram,localProductsProgram,localPacksProgram,resolveKnownProgram,closedArities,fusePrograms,fuseListProgramsWithHelpers,trmcPrograms,fieldWorkersPrograms,productReturnsPrograms,variantReturnsPrograms,reusePrograms,callRegionsProgram,closedInput,closedDefinitions,closedLayouts,verifyClosedProgram) where
 import qualified Core.Typed.Syntax as D
 import Core.Typed.Program
 import Core.Typed.Syntax
@@ -16,6 +16,7 @@ import qualified Core.Typed.Inline as Inline
 import qualified Core.Typed.VectorRead as VectorRead
 import qualified Core.Typed.Normalize as Normalize
 import qualified Core.Typed.CaseKnown as CaseKnown
+import qualified Core.Typed.MapLookups as MapLookups
 import qualified Core.Typed.LocalProducts as LocalProducts
 import qualified Core.Typed.Fusion as Fusion
 import qualified Core.Typed.ListFusion as ListFusion
@@ -26,7 +27,9 @@ import qualified Core.Typed.VariantReturns as VariantReturns
 import qualified Core.Typed.Reuse as Reuse
 import qualified Core.Region.Flow as RegionFlow
 import Core.Typed.Verify (sameType)
+import Type.Syntax (Scheme)
 import Core.Typed.Walk (allBinders,mapChildrenM)
+import Core.Identity (distinctBinderIds)
 import Compiler.DataLayout
 import Control.Monad.State.Strict
 import Control.Monad (unless)
@@ -216,6 +219,25 @@ caseKnownProgram elided input=do
         (S.fromList [name | (name,(_,changed))<-M.toList stepped,changed])
   verifyLinkedStep output
   pure output
+
+-- Lookups by a known comparator (Core.Typed.MapLookups): `hashes`, the
+-- std/map modules; `candidates`, the comparators of the artifact's empty
+-- maps by rank, of which a function uses those its program declares;
+-- `callers`, the definitions that name a walker (no other is looked at).
+-- std/map's own code and the clones made from it are left as they are.
+-- The number of calls that got the test.
+mapLookupsProgram :: S.Set String -> [M.Map String Scheme] -> S.Set String -> S.Set String -> ClosedProgram -> Either String (ClosedProgram,Int)
+mapLookupsProgram hashes candidates callers elided input=do
+  let types=programTypes (closedInput input)
+      visible=[M.restrictKeys (programSchemas (closedInput input)) (M.keysSet rank) | rank<-candidates]
+      sites=M.restrictKeys (closedDefinitions input)
+        (S.filter (\name->name `S.notMember` elided && not (MapLookups.ownedByMap hashes name)) callers)
+  stepped<-traverse (MapLookups.mapLookupsClosed types hashes visible) sites
+  let changed=M.filter ((>0) . snd) stepped
+      output=ClosedProgram (closedInput input) (closedLayouts input) (M.map fst changed `M.union` closedDefinitions input)
+        (closedDecisions input) (M.keysSet changed)
+  unless (M.null changed) (verifyLinkedStep output)
+  pure (output,sum (map snd (M.elems changed)))
 
 -- Local products (Core.Typed.LocalProducts); `copied`: the widths whose
 -- cheap trees are copied per field.
@@ -562,7 +584,7 @@ verifyClosedProgram result=do
   verifyProgram input
   unless (M.keysSet definitions==M.keysSet source) (Left "typed pipeline: closed/source owner mismatch")
   unless (length labels==S.size (S.fromList labels)) (Left "typed pipeline: code label shared by definitions")
-  unless (length ids==S.size (S.fromList ids)) (Left "typed pipeline: binder identity shared by definitions")
+  unless (distinctBinderIds ids) (Left "typed pipeline: binder identity shared by definitions")
   mapM_ one (M.toList definitions)
   where
     input=closedInput result;definitions=closedDefinitions result;source=programFunctions input
@@ -588,7 +610,7 @@ verifyLinkedStep :: ClosedProgram -> Either String ()
 verifyLinkedStep result=do
   unless (M.keysSet definitions==M.keysSet source) (Left "typed pipeline: closed/source owner mismatch")
   unless (length labels==S.size (S.fromList labels)) (Left "typed pipeline: code label shared by definitions")
-  unless (length ids==S.size (S.fromList ids)) (Left "typed pipeline: binder identity shared by definitions")
+  unless (distinctBinderIds ids) (Left "typed pipeline: binder identity shared by definitions")
   mapM_ one [(name,f) | (name,f)<-M.toList definitions,S.member name (closedTouched result)]
   where
     input=closedInput result;definitions=closedDefinitions result;source=programFunctions input

@@ -204,6 +204,7 @@ library
       Core.Typed.VectorRead
       Core.Typed.Normalize
       Core.Typed.CaseKnown
+      Core.Typed.MapLookups
       Core.Typed.Fusion
       Core.Typed.FusionSafety
       Core.Typed.Trmc
@@ -534,6 +535,11 @@ test-suite TypedProductReturns
   import:             unit-test
   type:               exitcode-stdio-1.0
   main-is:            TypedProductReturns.hs
+
+test-suite TypedMapLookups
+  import:             unit-test
+  type:               exitcode-stdio-1.0
+  main-is:            TypedMapLookups.hs
 
 test-suite TypedVariantReturns
   import:             unit-test

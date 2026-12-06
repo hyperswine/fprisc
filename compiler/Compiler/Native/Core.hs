@@ -2,7 +2,7 @@
 -- The native erasure boundary. Checked semantic programs remain owned
 -- through layout/closing; only this adapter publishes erased Core downstream.
 module Compiler.Native.Core
-  (NativeCore,eraseDefinitions,compileSelection,compileSelectionAt,compileSelectionBase,compileSelectionTypeSpecialized,compileSelectionTypeSpecializedKeepingEntries,specializeNativeWith,specializeNativeProgramsWithDecisions,inlineNativePrograms,inlineNativeProgramsWithDecisions,planNativeVectorReads,normalizeNative,caseKnownNative,localProductsNative,localPacksNative,resolveKnownNative,nativeArities,fuseNativePrograms,fuseListNativeProgramsWithHelpers,trmcNativePrograms,fieldWorkersNativePrograms,productReturnsNativePrograms,variantReturnsNativePrograms,reuseNativePrograms,callRegionsNative,nativeProgram,nativeJoins,nativeClosed,nativeConstructors,nativeFresh,nativeTypeSpecNotes,nativeTypeInstances,annotatedProgram,
+  (NativeCore,eraseDefinitions,compileSelection,compileSelectionAt,compileSelectionBase,compileSelectionTypeSpecialized,compileSelectionTypeSpecializedKeepingEntries,specializeNativeWith,specializeNativeProgramsWithDecisions,inlineNativePrograms,inlineNativeProgramsWithDecisions,planNativeVectorReads,normalizeNative,caseKnownNative,mapLookupsNative,localProductsNative,localPacksNative,resolveKnownNative,nativeArities,fuseNativePrograms,fuseListNativeProgramsWithHelpers,trmcNativePrograms,fieldWorkersNativePrograms,productReturnsNativePrograms,variantReturnsNativePrograms,reuseNativePrograms,callRegionsNative,nativeProgram,nativeJoins,nativeClosed,nativeConstructors,nativeFresh,nativeTypeSpecNotes,nativeTypeInstances,annotatedProgram,
    CheckedDefinition,nativeDefinitions,checkedOwner,checkedFunction,checkedContracts,nativeTypeInstanceDeclarations) where
 import qualified Core.Typed.Syntax as T
 import Core.Typed.Program
@@ -134,6 +134,13 @@ caseKnownNative :: S.Set String -> NativeCore -> Either String (Maybe NativeCore
 caseKnownNative elided input=do
   stepped<-caseKnownProgram elided (nativeClosed input)
   if S.null (closedTouched stepped) then pure Nothing else Just <$> replaceClosed stepped input
+
+-- Nothing when no lookup got the test (Core.Typed.MapLookups); else the
+-- number that did.
+mapLookupsNative :: S.Set String -> [M.Map String Scheme] -> S.Set String -> S.Set String -> NativeCore -> Either String (Maybe (NativeCore,Int))
+mapLookupsNative hashes candidates callers elided input=do
+  (stepped,n)<-mapLookupsProgram hashes candidates callers elided (nativeClosed input)
+  if S.null (closedTouched stepped) then pure Nothing else (\c->Just (c,n)) <$> replaceClosed stepped input
 
 -- Nothing when no local product was taken apart.
 localProductsNative :: (Int -> Bool) -> S.Set String -> NativeCore -> Either String (Maybe NativeCore)

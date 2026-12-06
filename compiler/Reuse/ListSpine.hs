@@ -10,7 +10,7 @@ import Core.Primitives (entryTickName)
 import Core.Region.Syntax (Hook(..), hookName)
 import qualified Data.Map.Strict as M
 import qualified Data.Set as S
-import Data.List (isPrefixOf, stripPrefix)
+import Data.List (isPrefixOf)
 import Data.Bits (xor)
 import Numeric (showHex)
 import Data.Maybe (fromMaybe, listToMaybe, isJust)
@@ -832,7 +832,7 @@ consumeListSpines linked mapBodies definitions resetting excluded program = rewr
       CIf c a b->CIf (renameHead from to c) (renameHead from to a) (renameHead from to b)
       _->e
     twinsOf em=M.fromList ([(worker,body) | (_,worker,body)<-M.elems (plans em)++M.elems (starters em)] ++ M.elems (cursors em)) `M.union` cycleTwins em
-    twins=twinsOf False `M.union` twinsOf True `M.union` mapTwins `M.union` lookupTwins
+    twins=twinsOf False `M.union` twinsOf True `M.union` mapTwins
     builders=spineBuildersWith linked resetting definitions
     -- Element freshness: every element of the spine is stored in that spine
     -- only (a fresh constructor, or an element moved out of a unique spine).
@@ -988,91 +988,7 @@ consumeListSpines linked mapBodies definitions resetting excluded program = rewr
         CIf c a b->CIf (rewriteCall scope c) (rewriteCall scope a) (rewriteCall scope b)
         CApp f x->CApp (rewriteCall scope f) (rewriteCall scope x)
         _->e
-    rewritten=M.map (\(ps,b)->(ps,versionLookups (rewriteCall (S.fromList ps) b))) program
-    -- Lookups by a known comparator. When every empty map the unit names
-    -- carries one comparator g (directComparator's condition), a saturated
-    -- Map.get / getOr / member call goes to a private twin that asks once,
-    -- at run time, whether the map's comparator is g ($fnIs: the same code,
-    -- nothing captured) and then walks with g inlined; any other map (one
-    -- built elsewhere, with another comparator) takes the original walk.
-    lookupPlans=case S.toList ownedComparators of
-      [g] | g/="?" -> M.fromList [(f,plan) | (f,(fps,fb))<-M.toList mapBodies,
-                                   any (`isPrefixOf` f) ["get@","getOr@","member@"],
-                                   S.member (drop 1 (dropWhile (/='@') f)) leafHashes,
-                                   Just plan<-[lookupPlan g f fps (dropAliases M.empty fb)]]
-      _ -> M.empty
-    lookupPlan g f fps fb=case [(e,go,args,i) | e<-nodes fb, (CVar go,args)<-[spine e],
-                                 any (`isPrefixOf` go) ["getGo@","getOrGo@","memberGo@"],
-                                 Just (gps,_)<-[M.lookup go mapBodies], length args==length gps,
-                                 Just i<-[walkerComparator go]] of
-      [(call,go,args,i)] | CVar c<-args!!i ->
-        let worker="$worker.maplookup."++f
-            walker="$worker.maplookup."++go
-            fast=foldl CApp (CVar walker) (dropAt i args)
-            guarded=CIf (CApp (CApp (CVar "$fnIs") (CVar c)) (CVar g)) fast call
-        in Just (worker,(fps,replaceExpr call guarded fb),walker,lookupWalker g go i walker)
-      _ -> Nothing
-    -- the walker's comparator: the parameter applied to two arguments and
-    -- handed on unchanged to its own saturated calls
-    walkerComparator go=case fmap (fmap (dropAliases M.empty)) (M.lookup go mapBodies) of
-      Just (gps,gb) -> listToMaybe [i | (i,p)<-zip [0..] gps, any (appliedTwice p) (nodes gb),
-                                     and [args!!i==CVar p | n<-nodes gb, (CVar h,args)<-[spine n], h==go, length args==length gps]]
-      Nothing -> Nothing
-    lookupWalker g go i walker=
-      let (gps,gb)=mapBodies M.! go
-          p=gps!!i
-          self e=case e of
-            _ | (CVar h,args)<-spine e, h==go, length args==length gps -> foldl CApp (CVar walker) (map self (dropAt i args))
-            CLet k a b -> CLet k (self a) (self b)
-            CApp a b -> CApp (self a) (self b)
-            CIf c a b -> CIf (self c) (self a) (self b)
-            CMk t v fs -> CMk t v (map self fs)
-            CProj k a -> CProj k (self a)
-            CTagEq t v a -> CTagEq t v (self a)
-            _ -> e
-          -- (where the walker hands its comparator to a helper, the helper
-          -- gets the known function: the parameter is gone)
-          known e=case e of
-            CVar v | v==p -> CVar g
-            CLet k a b -> CLet k (known a) (known b)
-            CApp a b -> CApp (known a) (known b)
-            CIf c a b -> CIf (known c) (known a) (known b)
-            CMk t v fs -> CMk t v (map known fs)
-            CProj k a -> CProj k (known a)
-            CTagEq t v a -> CTagEq t v (known a)
-            CLam qs b | p `notElem` qs -> CLam qs (known b)
-            _ -> e
-      in (dropAt i gps,known (inlineComparator g (self (substCall p g (dropAliases M.empty gb)))))
-    dropAt i xs=take i xs++drop (i+1) xs
-    replaceExpr from to e
-      | e==from = to
-      | otherwise = case e of
-          CLet k a b -> CLet k (replaceExpr from to a) (replaceExpr from to b)
-          CApp a b -> CApp (replaceExpr from to a) (replaceExpr from to b)
-          CIf c a b -> CIf (replaceExpr from to c) (replaceExpr from to a) (replaceExpr from to b)
-          CMk t v fs -> CMk t v (map (replaceExpr from to) fs)
-          CProj k a -> CProj k (replaceExpr from to a)
-          CTagEq t v a -> CTagEq t v (replaceExpr from to a)
-          _ -> e
-    lookupTwins=M.fromList (concat [[(w,wb),(k,kb)] | (w,wb,k,kb)<-M.elems lookupPlans])
-    -- the walkers themselves, where an inlined Map.get calls one directly
-    walkerPlans=M.fromList [(go,(k,i)) | (_,_,k,_)<-M.elems lookupPlans, Just go<-[stripPrefix "$worker.maplookup." k],
-                                         Just i<-[walkerComparator go]]
-    versionLookups e=case e of
-      _ | (CVar f,args)<-spine e, Just (w,(fps,_),_,_)<-M.lookup f lookupPlans, length args==length fps ->
-            foldl CApp (CVar w) (map versionLookups args)
-        | (CVar f,args)<-spine e, Just (k,i)<-M.lookup f walkerPlans, Just (gps,_)<-M.lookup f mapBodies,
-          length args==length gps, CVar c<-args!!i, [g]<-S.toList ownedComparators ->
-            let args'=map versionLookups args
-            in CIf (CApp (CApp (CVar "$fnIs") (CVar c)) (CVar g)) (foldl CApp (CVar k) (dropAt i args')) (foldl CApp (CVar f) args')
-      CLet k a b -> CLet k (versionLookups a) (versionLookups b)
-      CApp a b -> CApp (versionLookups a) (versionLookups b)
-      CIf c a b -> CIf (versionLookups c) (versionLookups a) (versionLookups b)
-      CMk t v fs -> CMk t v (map versionLookups fs)
-      CProj k a -> CProj k (versionLookups a)
-      CTagEq t v a -> CTagEq t v (versionLookups a)
-      CLam qs b -> CLam qs (versionLookups b)
-      _ -> e
+    rewritten=M.map (\(ps,b)->(ps,rewriteCall (S.fromList ps) b)) program
     references p=S.fromList [w | (_,b)<-M.elems p,CVar w<-nodes b,M.member w twins]
     reachable seen pending
       | S.null pending=seen
