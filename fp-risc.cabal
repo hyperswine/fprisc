@@ -61,8 +61,6 @@ library
       Core.Opt.Pipeline
       Core.Opt.ProductParameters
       Core.Opt.PairReturns
-      Core.Opt.StoredLists
-      Core.Opt.NestedReturns
       Codegen
       Codegen.Kernel
       Codegen.Kernel.Plan

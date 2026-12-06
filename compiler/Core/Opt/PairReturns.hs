@@ -6,8 +6,6 @@
 module Core.Opt.PairReturns (productReturnProgram, productWorkerWidth) where
 import Core.Syntax (Core(..), Prog, Name)
 import Core.Syntax (spineOf)
-import qualified Core.Opt.NestedReturns as Nested
-import Control.Applicative ((<|>))
 import Workers (ScalarSignatures)
 import Compiler.DataLayout (Kind(..))
 import Data.Graph (flattenSCC, stronglyConnComp)
@@ -140,8 +138,8 @@ productUses (tid, var, width) t body = do
 
 -- every saturated let that binds a product function's call and reads it as above
 -- calls the twin instead
-rewriteLets :: M.Map Name Int -> M.Map Name Shape -> M.Map Name Nested.Nested -> S.Set Name -> Core -> (Core, Int)
-rewriteLets arities products nested = go
+rewriteLets :: M.Map Name Int -> M.Map Name Shape -> S.Set Name -> Core -> (Core, Int)
+rewriteLets arities products = go
   where
     go bound e = case e of
       CLet t a b
@@ -170,9 +168,7 @@ rewriteLets arities products nested = go
           Just ar <- M.lookup q arities, length args == ar,
           let productSite = do
                 shape@(_,_,width) <- M.lookup q products
-                let deep = do plan <- M.lookup q nested
-                              use (Nested.nestedName plan) (Nested.nestedReader plan t body)
-                deep <|> use (productWorkerName width q) (productUses shape t body)
+                use (productWorkerName width q) (productUses shape t body)
               use name readBody = if S.member name bound then Nothing else (,) name <$> readBody,
           Just (entry,body') <- productSite ->
             let (args',n1) = goAll bound args
@@ -207,12 +203,10 @@ productReturnProgram width prog sigs
     arities = M.map (length . fst) prog
     products = productFunctions (min 8 width) prog
     twinName f = let (_,_,n) = products M.! f in productWorkerName n f
-    (nested,adapters) = Nested.nestedPlans (min 8 width) prog (M.keysSet products)
-    rewritten = M.mapWithKey (\_ (ps, b) -> let (b', n) = rewriteLets arities products nested (S.fromList ps) b in ((ps, b'), n)) prog
+    rewritten = M.mapWithKey (\_ (ps, b) -> let (b', n) = rewriteLets arities products (S.fromList ps) b in ((ps, b'), n)) prog
     sites = sum (map snd (M.elems rewritten))
     bodies = M.map fst rewritten
-    allTwins = M.unions [adapters, M.fromList [(Nested.nestedName plan,Nested.nestedCode plan) | plan<-M.elems nested], shallowTwins]
-    shallowTwins = M.fromList
+    allTwins = M.fromList
       [ (twinName f, (ps, twinBody arities products (S.fromList ps) b))
       | (f, (ps, b)) <- M.toList bodies, M.member f products ]
     -- only the twins a rewritten call reaches, through the twins' own calls
@@ -237,6 +231,6 @@ productReturnProgram width prog sigs
     twinSigs = M.fromList
       [ (entry, (ks, KB))
       | (f, (ks, r)) <- M.toList sigs, M.member f products, r == KB,
-        entry <- twinName f : maybe [] ((:[]) . Nested.nestedName) (M.lookup f nested), M.member entry twins ]
+        let entry = twinName f, M.member entry twins ]
     sigs' = M.union sigs twinSigs
     note = "# pair returns: functions=" ++ show (M.size products) ++ " twins=" ++ show (M.size twins) ++ " sites=" ++ show sites

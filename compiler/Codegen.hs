@@ -542,7 +542,7 @@ emitTypedProductProgramWithImports typed placed reference products checked impor
       -- that reads a cell where the typed code answers words.
       variantUsers = M.filterWithKey (\n (_, b) -> isVariantTwin n || any isVariantTwin (freeVars b)) prog0
       optimized = either (error . ("Core optimization: " ++)) id
-        (optimizeCoreWithProducts products checked (imports `M.union` variantUsers) opts elide (M.withoutKeys prog0 (M.keysSet variantUsers)))
+        (optimizeCoreWithImports (imports `M.union` variantUsers) opts elide (M.withoutKeys prog0 (M.keysSet variantUsers)))
       prog = optimizedProgram optimized `M.union` variantUsers
       workerSigs = optimizedSignatures optimized
       emitted = M.withoutKeys prog elide

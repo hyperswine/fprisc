@@ -34,7 +34,7 @@ main = do
         (app "sum" [app "-" [v "n",CInt 1],app "+" [v "a",v "n"]])
       source=M.singleton "sum" (["n","a"],sumBody)
       opts=none {optNormalize=True,optReuse=True}
-      result=right (optimizeCoreWithProducts emptyProductParameters S.empty M.empty opts S.empty source)
+      result=right (optimizeCoreWithImports M.empty opts S.empty source)
       worker="$worker.scalar.sum"
       sigs=M.singleton worker ([KI,KI],KI)
       withWorker=M.insert worker (["n","a"],sumBody) source
@@ -160,29 +160,6 @@ main = do
       presentOutput=returnOpt present
   check "a register twin already there is called and left as it is"
     (presentOutput M.! "$worker.ret2.two"==two && presentOutput M.! "reader"==(["n"],CLet "r" (app "$worker.ret2.two" [v "n"]) (CProj 0 (v "r"))))
-  let pair a b = CMk 4 0 [a,b]
-      makeTree=( ["x"],pair (pair (v "x") (CInt 2)) (pair (CInt 3) (CInt 4)))
-      treeReader=(["x"],CLet "result" (app "tree" [v "x"])
-        (CLet "l" (CProj 0 (v "result")) (CLet "alias" (v "l")
-          (CIf (CTagEq 4 0 (v "alias")) (app "+" [CProj 1 (v "alias"),CProj 0 (CProj 1 (v "result"))]) (CErr "bad")))))
-      treeProg=M.fromList [("tree",makeTree),("reader",treeReader)]
-      treeOpt w p=optimizedProgram (right (optimizeCore (none {optPairReturns=True,optProductWidth=w}) S.empty p))
-      deepEntry="$worker.ret4.$nested.result.tree"
-      flat=treeOpt 4 treeProg
-      innerEscape=(["x"],CLet "result" (app "tree" [v "x"]) (CProj 0 (v "result")))
-      tagMismatch=(["x"],CLet "result" (app "tree" [v "x"]) (CIf (CTagEq 999 0 (CProj 0 (v "result"))) (CInt 1) (CInt 0)))
-      captureTree=(["x"],CLet "result" (app "tree" [v "x"]) (CLam [] (CProj 0 (CProj 0 (v "result")))))
-  check "nested packet follows aliases and maps projections to flat words"
-    (M.lookup "reader" flat == Just (["x"],CLet "result" (app deepEntry [v "x"]) (app "+" [CProj 1 (v "result"),CProj 2 (v "result")])))
-  check "nested packet retains public entry" (flat M.! "tree"==makeTree)
-  check "flattened width must fit the target" (M.notMember deepEntry (treeOpt 2 treeProg))
-  mapM_ (\reader -> check "inner escape, capture or foreign tag cannot use a flat packet"
-    (M.notMember deepEntry (treeOpt 4 (M.insert "reader" reader treeProg)))) [innerEscape,captureTree,tagMismatch]
-  let collided=M.insert deepEntry (["x"],v "x") treeProg
-      conflict=(["x"],CLet "inner" (pair (CInt 1) (CInt 2)) (CLet "effect" (app "print" [v "inner"]) (pair (v "inner") (pair (v "x") (v "x")))))
-  check "existing private symbol cannot be replaced" (treeOpt 4 collided M.! deepEntry==collided M.! deepEntry)
-  check "strict let cannot be both a packet and an ordinary effect argument"
-    (M.notMember deepEntry (treeOpt 4 (M.insert "tree" conflict treeProg)))
   -- Typed operation payloads: mixed pipelines retain stage/capture order.
   let callbacks=M.fromList [("inc",(["x"],app "+" [v "x",CInt 1])),
                             ("pos",(["x"],app ">" [v "x",CInt 0]))]

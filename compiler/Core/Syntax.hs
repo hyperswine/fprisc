@@ -5,7 +5,7 @@
 -- The native Core syntax and lexical queries, independent of parsing/inference.
 -- Constructor order and Binary encoding remain compatible with FPRISC.Core.
 module Core.Syntax (Name, Core(..), Prog, occurs, freeVars, assumptionText, isAssumption, withoutAssumptions,
-  ProductMarker(..), productMarker, packName, valueName, storedNodeName, spineOf, floatLitBits
+  ProductMarker(..), productMarker, packName, valueName, spineOf, floatLitBits
 ) where
 import Data.List (isPrefixOf, stripPrefix)
 import Control.DeepSeq (NFData)
@@ -106,9 +106,6 @@ productMarker name = do
   suffix <- stripPrefix "$product." name
   lookup suffix ([("pack"++show n,PackWords n) | n<-[2..8]]
     ++ [("value"++show n,JoinWords n) | n<-[2..8]])
-
-storedNodeName :: String
-storedNodeName="$storage.makeNode"
 
 -- Core utilities (formerly Core.Syntax)
 spineOf :: Core -> (Core, [Core])

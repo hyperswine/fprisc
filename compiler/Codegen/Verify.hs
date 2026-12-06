@@ -33,11 +33,6 @@ opSignature tyOf = \case
     when (null fields) (Left "an empty constructor uses nullary")
     mapM_ (`expect` TVal) fields
     pure (Just TVal)
-  OMakeSpine variant fields -> do
-    unless (length fields>=2 && length fields<=9) (Left "stored list requires 1..8 payload slots and a tail")
-    expect variant TInt
-    mapM_ (`expect` TVal) fields
-    pure (Just TVal)
   OReuse tid variant root fields -> do
     when (tid < 0 || variant < 0) (Left "constructor header is outside signed 32-bit layout")
     when (null fields) (Left "a reuse of a nullary constructor")
@@ -285,7 +280,6 @@ verifyProgramWidth width program = do
       OLoad _ _ n -> aligned n
       OStore _ _ n _ -> aligned n
       OConstInt n -> unless (intFitsWidth width n) (Left ("verify " ++ fnName fn ++ ": literal exceeds " ++ show width ++ " Int range"))
-      OMakeSpine {} -> unless (width == W64) (Left "private stored lists require the 64-bit word policy")
       OBoxedFloat _ _ -> unless (width == W32) (Left "boxed float constants require the 32-bit word policy")
       _ -> pure ()
   where

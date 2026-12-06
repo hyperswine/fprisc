@@ -42,8 +42,7 @@ import qualified Data.Map.Strict as M
 import Compiler.DataLayout (Kind(..))
 import Workers (ScalarSignatures)
 import Core.Opt.PairReturns (productWorkerWidth)
-import Core.Syntax (ProductMarker(..),productMarker,storedNodeName)
-import Compiler.DataLayout (storedListTid)
+import Core.Syntax (ProductMarker(..),productMarker)
 import Core.Syntax (Core (..), Prog)
 
 type Reason = String
@@ -501,7 +500,7 @@ scalarPrefix = "$scalar."
 -- So OVariantTest still rejects an Int and checks the type_id; it only
 -- compares type_id and variant as one 64-bit header word.
 isStaticNominalTid :: Int -> Bool
-isStaticNominalTid t = t == storedListTid || t == 2 || t == 3 || (t >= 0x20000000 && t < 0x7F000000)
+isStaticNominalTid t = t == 2 || t == 3 || (t >= 0x20000000 && t < 0x7F000000)
 
 -- The producer's ordered signatures survive normalization and reuse.
 -- Unsupported kinds remain absent, causing explicit worker fallback.
@@ -956,13 +955,6 @@ lowerVal cx env = \case
     (CVar h, args)
       -- a local head: the generic application through the runtime
       | Just r <- M.lookup h env -> applyGeneric r args
-      | h==storedNodeName, M.notMember h (cxProg cx), ordinal:fields<-args -> do
-          when (polProfile (cxPolicy cx)/=HostedBase || length fields<2 || length fields>9)
-            (refuse "unsupported private list node layout or profile")
-          tag<-lowerVal cx env ordinal >>= asInt
-          fs<-mapM (\x->lowerVal cx env x >>= asVal) fields
-          value<-emit TVal (OMakeSpine tag fs)
-          pure (value,TVal)
       | workerPrefix `isPrefixOf` h, M.notMember h (cxSigs cx) ->
           refuse ("call to scalar worker `" ++ h ++ "` without representation metadata")
       | Just (pts, _) <- M.lookup h (cxSigs cx), length pts /= length args ->

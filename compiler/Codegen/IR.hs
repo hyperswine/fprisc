@@ -186,7 +186,6 @@ data Op
   | OBoxedFloat Width Integer -- TVal: an immortal RV32 numeric leaf; IEEE width and unsigned bits (not an Int payload)
   | OBigInt Integer -- TVal: an immortal big integer (T_BIGINT), a literal outside the small Int range
   | OMake Int Int [VId] -- allocate an immutable constructor with tagged fields
-  | OMakeSpine VId [VId] -- private cell: raw variant ordinal, tagged payloads and tail
   | OReuse Int Int VId [VId] -- overwrite the fields of a constructor the program owns uniquely (Reuse.reuseFresh proved it), answer it; every field is evaluated before the first store
   | OAddress VId -- TVal -> TAddr; internal lowering, after the object/representation guard
   | OVectorView ViewPart VId -- TVal -> TInt, TAddr, TInt: one part of a vector handle's flat view (Codegen.VectorRead). Total: any
@@ -328,7 +327,6 @@ opEffect = \case
   OString _ -> Pure
   OBoxedFloat _ _ -> Pure
   OBigInt _ -> Pure
-  OMakeSpine _ _ -> RuntimeCall
   OMake _ _ _ -> RuntimeCall
   OReuse _ _ _ _ -> Writes
   OAddress _ -> Pure
@@ -402,7 +400,6 @@ opUses = \case
   OString _ -> []
   OBoxedFloat _ _ -> []
   OBigInt _ -> []
-  OMakeSpine v fs -> v:fs
   OMake _ _ fs -> fs
   OReuse _ _ r fs -> r : fs
   OAddress v -> [v]
@@ -485,7 +482,6 @@ mapOpUses f = \case
   OString s -> OString s
   OBoxedFloat width bits -> OBoxedFloat width bits
   OBigInt n -> OBigInt n
-  OMakeSpine v fs -> OMakeSpine (f v) (map f fs)
   OMake t v fs -> OMake t v (map f fs)
   OReuse t v r fs -> OReuse t v (f r) (map f fs)
   OAddress v -> OAddress (f v)

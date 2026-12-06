@@ -12,7 +12,6 @@ module Codegen.Target.A64
     renderItem,
   ) where
 
-import Compiler.DataLayout (storedListTid)
 import qualified Codegen.Calling as Calling
 import Codegen.Calling (CallConvention(FprCall), FuelEntry(..), TransferResult(..))
 import qualified Codegen.Call as Call
@@ -539,10 +538,7 @@ selectInstrK cfg immediates bitImms small (Instr d op) = case op of
   OBigInt n -> def $ \rd -> do
     modify (\st -> st {selBigInts = S.insert n (selBigInts st)})
     emitI (la rd (StaticObject (bigIntLabel n)))
-  OMake tid variant fields -> makeCell tid (Left variant) fields
-  OMakeSpine ordinal fields
-    | polProfile (cfgPolicy cfg)==HostedBase -> makeCell storedListTid (Right ordinal) fields
-    | otherwise -> refuse "private stored lists require hosted Base"
+  OMake tid variant fields -> makeCell tid variant fields
   OReuse _ _ root fields -> def $ \rd -> do
     forM_ (zip [0..] fields) $ \(index, value) ->
       emitI (plain (O.A64 A.StoreField) [] [any' (vreg root), any' (vreg value), OI (8 + 8 * index)])
@@ -854,17 +850,7 @@ selectInstrK cfg immediates bitImms small (Instr d op) = case op of
           emitI (li size raw)
           call (CodeSymbol "fpr_alloc") Calling.RuntimeCall [size] (Just rd)
       storeHeader 0 =<< literal tid
-      header <- case variant of
-        Left v -> literal v
-        Right v -> do
-          shifted <- freshV False
-          emitI (rri A.ShiftLeftImmediate shifted (vreg v) 3)
-          if length fields==2 then pure shifted else do
-            extra <- literal (length fields-2)
-            encoded <- freshV False
-            emitI (rrr A.Add encoded shifted extra)
-            pure encoded
-      storeHeader 4 header
+      storeHeader 4 =<< literal variant
       forM_ (zip [0..] fields) $ \(index, value) ->
         emitI (plain (O.A64 A.StoreField) [] [any' rd, any' (vreg value), OI (8 + 8 * index)])
     def k = case d of

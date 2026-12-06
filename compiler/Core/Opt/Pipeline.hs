@@ -3,14 +3,12 @@
 -- signatures from another stage. This is a structural check, not Core typing.
 module Core.Opt.Pipeline
   (OptimizationOptions(..), CorePass(..), PassReport(..), OptimizedCore,
-   optimizeCore,optimizeCoreWithImports,optimizeCoreWithCheckedImports,optimizeCoreWithProducts, optimizedProgram, optimizedSignatures, optimizationNotes, optimizationReshaped,
+   optimizeCore,optimizeCoreWithImports, optimizedProgram, optimizedSignatures, optimizationNotes, optimizationReshaped,
    optimizationReports, verifyPassResult, buildStringsIn) where
 import Core.Syntax
 import Core.Opt.Normalize (normIn)
 import Core.Opt.PairReturns (productReturnProgram)
 import Workers (ScalarSignatures, internalWorker)
-import Core.Opt.StoredLists (storeLists)
-import Core.Opt.ProductParameters
 import Reuse (reuseProgramWithImports, poolResetters)
 import Control.Monad (foldM, unless)
 import qualified Data.Map.Strict as M
@@ -67,16 +65,12 @@ optimizationNotes = concatMap passNotes . optimizationReports
 optimizeCore :: OptimizationOptions -> S.Set Name -> Prog -> Either String OptimizedCore
 optimizeCore=optimizeCoreWithImports M.empty
 optimizeCoreWithImports :: Prog -> OptimizationOptions -> S.Set Name -> Prog -> Either String OptimizedCore
-optimizeCoreWithImports=optimizeCoreWithCheckedImports S.empty
-optimizeCoreWithCheckedImports :: S.Set Name -> Prog -> OptimizationOptions -> S.Set Name -> Prog -> Either String OptimizedCore
-optimizeCoreWithCheckedImports=optimizeCoreWithProducts emptyProductParameters
-optimizeCoreWithProducts :: ProductParameters -> S.Set Name -> Prog -> OptimizationOptions -> S.Set Name -> Prog -> Either String OptimizedCore
-optimizeCoreWithProducts products _checked imports opts elide input = do
+optimizeCoreWithImports imports opts elide input = do
   verifyPassResult input input M.empty
-  fst <$> foldM run (OptimizedCore input M.empty [] (S.empty,S.empty),products)
+  foldM run (OptimizedCore input M.empty [] (S.empty,S.empty))
     [NormalizeForReuse, ReuseConstructors, BuildStrings, PairReturns]
   where
-    run (state,facts) pass = do
+    run state pass = do
       let before = optimizedProgram state
           (after,sigs,notes,enabled) = case pass of
             NormalizeForReuse ->
@@ -91,10 +85,8 @@ optimizeCoreWithProducts products _checked imports opts elide input = do
                             in (p,optimizedSignatures state,["string pieces: "++n | (n,b)<-M.toList p, M.lookup n before /= Just b],optReuse opts)
             PairReturns
               | optPairReturns opts ->
-                  let width=optProductWidth opts
-                      (stored,notes)=storeLists products width before
-                      (out,ss,ns)=productReturnProgram width stored (optimizedSignatures state)
-                  in (out,ss,notes++ns,True)
+                  let (out,ss,ns)=productReturnProgram (optProductWidth opts) before (optimizedSignatures state)
+                  in (out,ss,ns,True)
               | otherwise -> (before,optimizedSignatures state,[],False)
       case verifyPassResult before after sigs of
         Left err -> Left (show pass ++ ": " ++ err)
@@ -103,8 +95,7 @@ optimizeCoreWithProducts products _checked imports opts elide input = do
           (let (early,late)=optimizationReshaped state
                changed=M.keysSet (M.differenceWith (\new old->if new==old then Nothing else Just new) after before)
            in if not enabled || pass `elem` [NormalizeForReuse,BuildStrings] then (early,late)
-              else (early,late `S.union` changed)),
-          facts)
+              else (early,late `S.union` changed)))
 
 -- Passes may add private functions, but must retain existing entry arities.
 -- Workers record representations at creation time: check their names and

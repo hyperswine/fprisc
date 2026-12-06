@@ -355,7 +355,6 @@ dropPhantomLoopRegions prog =
       -- when a runtime path could promote or build a cell.
       opAllocates s = \case
         OMake {} -> True
-        OMakeSpine {} -> True
         OApply {} -> True
         OArithVal {} -> True -- T_BIGINT promotion
         OBitVal {} -> True -- T_BIGINT slow path (fpr_int_band/bor/bxor)

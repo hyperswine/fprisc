@@ -1,5 +1,5 @@
 -- Runtime layout vocabulary shared by native lowering and compatibility APIs.
-module Compiler.DataLayout (Kind(..),Layouts(..),tupWideBase,wideTup,smallTupleLayouts,storedListTid,storedListVariant,i64Store,i64Load,i64StoreAt,i64Fields,fnv32,tidFor,collectI64Fields) where
+module Compiler.DataLayout (Kind(..),Layouts(..),tupWideBase,wideTup,smallTupleLayouts,i64Store,i64Load,i64StoreAt,i64Fields,fnv32,tidFor,collectI64Fields) where
 import Data.Bits (xor)
 import Data.Char (isDigit,ord)
 import Data.List (foldl')
@@ -33,14 +33,6 @@ wideTup c=case c of
 -- The hosted runtime reserves these ids for its two- to eight-field tuples.
 smallTupleLayouts :: M.Map String (Int,Int,Int)
 smallTupleLayouts=M.fromList [("Tup"++show n,(tid,0,n)) | (n,tid)<-zip [2..8] [4,5,10,11,12,13,14]]
-
-
--- Matches the runtime's T_STORED_LIST. The width belongs to the actual
--- allocation even when its nominal variant is supplied in a register.
-storedListTid :: Int
-storedListTid=9008
-storedListVariant :: Int -> Int -> Int
-storedListVariant payloads variant=8*variant+payloads-1
 
 
 -- C6 stage 3c: a constructor field declared I64 holds the integer's bits.

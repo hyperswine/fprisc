@@ -6,7 +6,6 @@
 module Codegen.Target.RV
   ( RVConfig (..), RVHart (..), rvSelectionRev, rvvPreamble, emitFnRV, emitFnRVWithSymbols, fuelSaveWrapper, allocSaveWrapper ) where
 
-import Compiler.DataLayout (storedListTid)
 import qualified Codegen.Calling as Calling
 import Codegen.Calling (CallConvention(FprCall), FuelEntry(..), TransferResult(..))
 import qualified Codegen.Call as Call
@@ -379,14 +378,7 @@ select cfg fn = do
             call (CodeSymbol "fpr_builtin_alloc_adt") Calling.RuntimeCall [size,count] (Just dest) False
           else call (CodeSymbol "fpr_alloc") Calling.RuntimeCall [size] (Just dest) False
       hdr<-fresh;li hdr (fromIntegral tid);storeAt R.Store32 dest hdr 0
-      hdrVariant<-fresh
-      case variant of
-        Left n->li hdrVariant (fromIntegral n)
-        Right ordinal | length fields==2->ri R.ShiftLeftImmediate hdrVariant (vreg ordinal) 3
-                      | otherwise->do
-                          shifted<-fresh;ri R.ShiftLeftImmediate shifted (vreg ordinal) 3
-                          ri R.OrImmediate hdrVariant shifted (fromIntegral (length fields-2))
-      storeAt R.Store32 dest hdrVariant 4
+      hdrVariant<-fresh;li hdrVariant (fromIntegral variant);storeAt R.Store32 dest hdrVariant 4
       forM_ (zip [0..] fields) $ \(n,v)->storeAt stWord dest (vreg v) (8+w*n)
     instruction (Instr result op) = case op of
       OStore _ a n v -> storeAt stWord (vreg a) (vreg v) (fromIntegral n)
@@ -482,10 +474,7 @@ select cfg fn = do
         loadAt R.Load32 actual (vreg v) 0; li want (fromIntegral t); rr (R.Compare Ne) bad actual want; branch bad miss
         loadAt R.Load32 d (vreg v) 4; jump done
         mark miss; li d (-1); mark done
-      OMake tid variant fields -> makeCell d tid (Left variant) fields
-      OMakeSpine ordinal fields
-        | polProfile (cfgPolicy cfg)==HostedBase && cfgWidth cfg==W64 -> makeCell d storedListTid (Right ordinal) fields
-        | otherwise -> lift (Left "private stored lists require hosted RV64 Base")
+      OMake tid variant fields -> makeCell d tid variant fields
       OReuse _ _ root fs -> do
         forM_ (zip [0..] fs) $ \(n,v) -> storeAt stWord (vreg root) (vreg v) (8+w*n)
         emit (plain (O.RV R.Move) [anyV d] [anyV (vreg root)])

@@ -3,7 +3,6 @@ import qualified Core.Typed.Syntax as T
 import Core.Typed.Callback (CallbackMode(..))
 import qualified Core.Region.Types as V
 import Core.Region.Interface
-import Core.Opt.StoredLists (storeLists)
 import qualified Core.Typed.Parametric as Parametric
 import Core.Opt.ProductParameters
 import Core.CacheIdentity
@@ -122,82 +121,6 @@ main=do
   check "sum layout authority refuses replaced parameters and participates in the cache key"
     (M.notMember "makeChoice" (variantResults (M.singleton "makeChoice" (["other"],CInt 0)) products)
       && productParameterKey productProg products/=productParameterKey productProg (withoutVariantResults products))
-  let storageNative=native "stored-lists" (unlines
-        ["W = Type (W Int).","mk n = [W n].","score xs = case xs of [] -> 0 | W x :: rest -> x.",
-         "main = xs = mk 2; score xs."]) (S.fromList ["mk","score","main"])
-      storageInput=right (R.prepare storageNative)
-      storageFacts=R.resultProductParameters (R.bypass storageInput)
-      originals=R.programCore storageInput
-      ([n],_)=originals M.! "mk"
-      ([arg],_)=originals M.! "score"
-      (entries,_)=storageLists originals storageFacts
-      (wid,_)=entries M.! "mk"
-      makeBody=CMk 2 1 [CMk wid 0 [CVar n],CMk 2 0 []]
-      readBody=CIf (CTagEq 2 0 (CVar arg)) (CInt 0) (CLet "h" (CProj 0 (CVar arg)) (CProj 0 (CVar "h")))
-      site body=CLet "xs" (CApp (CVar "mk") (CInt 7)) body
-      readCall=CApp (CVar "score") (CVar "xs")
-      storageProg=M.fromList [("mk",([n],makeBody)),("score",([arg],readBody)),
-        ("main",([],site (CMk 4 0 [readCall,readCall]))),
-        ("escapes",([],site (CMk 4 0 [readCall,CVar "xs"]))),
-        ("capture",([],site (CLam ["u"] readCall))),
-        ("shadow",(["$worker.storage.list.mk"],site readCall)),
-        ("readerShadow",(["score"],site readCall))]
-      transform p=fst (storeLists storageFacts 8 p)
-      stored=transform storageProg
-  check "checked private list shares one producer with both consumers"
-    (all (\name->M.member name stored) ["$worker.storage.list.mk","$worker.storage.read.score"]
-      && stored M.! "mk"==storageProg M.! "mk" && stored M.! "score"==storageProg M.! "score")
-  mapM_ (\name->check ("storage fallback: "++name) (stored M.! name==storageProg M.! name))
-    ["escapes","capture","shadow","readerShadow"]
-  let blocked p=not (M.member "$worker.storage.list.mk" (transform p))
-  check "storage refuses unproved tails and mixed normal/private head demand"
-    (blocked (M.insert "mk" ([n],CApp (CVar "foreignList") (CVar n)) storageProg)
-      && blocked (M.insert "mk" ([n],CLet "item" (CMk wid 0 [CVar n]) (CLet "observe" (CApp (CVar "print") (CVar "item"))
-         (CMk 2 1 [CVar "item",CMk 2 0 []]))) storageProg))
-  check "storage requires evidence of a nonempty spine before a field load"
-    (blocked (M.insert "score" ([arg],CProj 0 (CProj 0 (CVar arg))) storageProg))
-  check "storage requires a reachable nonempty constructor"
-    (blocked (M.insert "mk" ([n],CMk 2 0 []) storageProg))
-  check "storage refuses stale binder evidence and private-name collisions"
-    (blocked (M.insert "mk" (["different"],makeBody) storageProg)
-      && let collision=M.insert "$worker.storage.list.mk" ([],CInt 9) storageProg in transform collision==collision)
-  let fieldNative=native "stored-fields" (unlines
-        ["W = Type (First Int | Last Int).","T = Type (Empty | Fork T W T).",
-         "build n = Fork Empty (First n) Empty.","readT t = case t of Empty -> 0 | Fork l w r -> case w of First x -> x | Last y -> y.",
-         "main = t = build 3; readT t."]) (S.fromList ["build","readT","main"])
-      fieldInput=right (R.prepare fieldNative)
-      fieldFacts=R.resultProductParameters (R.bypass fieldInput)
-      fieldCore=R.programCore fieldInput
-      ([count],_)=fieldCore M.! "build"
-      ([tree],_)=fieldCore M.! "readT"
-      (fieldOwners,_)=storagePlans fieldCore fieldFacts
-      FieldStorage tid fork [empty] roles (vt,variants)=fieldOwners M.! "build"
-      leaf=CMk tid empty []
-      srcNode=CMk tid fork [leaf,CMk vt (fst (M.findMin variants)) [CVar count],leaf]
-      tested=CIf (CTagEq tid empty (CVar tree)) (CInt 0)
-        (CLet "h" (CProj 1 (CVar tree)) (CProj 0 (CVar "h")))
-      consumer=CApp (CVar "readT") (CVar "t")
-      rootUse body=CLet "t" (CApp (CVar "build") (CInt 9)) body
-      treeProg=M.fromList [("build",([count],srcNode)),("readT",([tree],tested)),
-        ("main",([],rootUse (CMk 4 0 [consumer,consumer]))),
-        ("escape",([],rootUse (CMk 4 0 [consumer,CVar "t"])))]
-      convert=fst . storeLists fieldFacts 8
-      treeResult=convert treeProg
-      fieldWorker="$worker.storage.aggregate.build"
-      refused p=M.notMember fieldWorker (convert p)
-  check "private aggregate evidence separates managed children and the known scalar field"
-    (roles==[ChildField,InlineField,ChildField] && M.member fieldWorker treeResult
-      && treeResult M.! "escape"==treeProg M.! "escape" && treeResult M.! "build"==treeProg M.! "build")
-  check "private aggregate projections need constructor evidence and exact binder agreement"
-    (refused (M.insert "readT" ([tree],CProj 1 (CVar tree)) treeProg)
-      && refused (M.insert "build" (["replaced"],srcNode) treeProg)
-      && refused (M.insert "readT" ([tree],CIf (CTagEq tid empty (CVar tree)) (CInt 0)
-           (CApp (CVar "foreign") (CProj 0 (CVar tree)))) treeProg))
-  check "incompatible shared field demand and unproved recursive children reject the whole candidate"
-    (refused (M.insert "build" ([count],CMk tid fork [CApp (CVar "opaque") (CVar count),
-          CMk vt (fst (M.findMin variants)) [CVar count],leaf]) treeProg)
-      && refused (M.insert "readT" ([tree],CIf (CTagEq tid empty (CVar tree)) (CInt 0)
-           (CLet "h" (CProj 1 (CVar tree)) (CVar "h"))) treeProg))
   check "Base checked products refuse sum and open-row shape guesses"
     (shape "getChoice"==Nothing && shape "getRow"==Nothing)
   check "Base checked product evidence refuses changed physical binders"
