@@ -81,4 +81,20 @@ main=do
       (boxedOut,changed6)=run (const False) boxed
       constructs f=length [() | x<-nodes (functionBody (closedRoot f)),Construct _ _<-[exprNode x]]
   check "a constructor built only to be matched gets a local per field" (changed6 && constructs boxedOut==0)
+
+  -- updated a c = let w = { a = a, c = c } in { w | c = a + 1 }.c
+  let rec=TRec (RExt "a" int (RExt "c" int RNil))
+      w=b 9 rec
+      written=e rec (RecordValue [("a",ref a),("c",ref c)])
+      plan=UpdatePlan ["c"] [UpdateBranch 0 [("a",KeepField),("c",ReplaceField (plus (ref a) (e int (IntValue 1))))]]
+      update=e rec (PlannedUpdate (ref w) plan)
+      updated=Function "updated" [a,c] (letIn w written (e int (RecordField update ["c"])))
+      (updatedOut,changed7)=run (const False) updated
+      records f=length [() | x<-nodes (functionBody (closedRoot f)),RecordValue _<-[exprNode x]]
+      updates f=length [() | x<-nodes (functionBody (closedRoot f)),PlannedUpdate _ _<-[exprNode x]]
+  check "an update of a record taken apart is a record of its fields" (changed7 && updates updatedOut==0 && records updatedOut==1)
+  -- direct a c = { { a = a, c = c } | c = a + 1 }
+  let direct=Function "direct" [a,c] (e rec (PlannedUpdate written plan))
+      (directOut,changed8)=run (const False) direct
+  check "an update of a record written in place builds one record" (changed8 && updates directOut==0 && records directOut==1)
   putStrLn "typed local products: ok"

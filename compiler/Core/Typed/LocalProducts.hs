@@ -40,6 +40,7 @@ import Data.Functor.Const (Const(..))
 import qualified Data.Map.Strict as M
 import qualified Data.Set as S
 import Data.Maybe (isJust)
+import Data.List (sort)
 
 -- True: something changed.
 localProductsClosed :: Namespace -> TypeContext -> (Int -> Bool) -> ClosedFunction -> Either String (ClosedFunction,Bool)
@@ -71,6 +72,14 @@ localProductsClosed (Namespace ns) types@(TypeContext linears _) copied input
         LetPattern p rhs body | Just c<-headTest rhs->tested c rhs e (\rhs'->case tree rhs' of
           Just shape | copied (width shape),Just names<-taken shape p->Just (copyInto e shape rhs' names body)
           _->Nothing)
+        -- an update of a record written in place: a record of its fields
+        -- (each evaluated, in order, before the replacements) and the
+        -- replacements. Closing has planned every update.
+        PlannedUpdate b plan | (front,x)<-prefix b,Just shape@(Record names)<-owned x,Just fs<-planned names plan->do
+          (wrap,refs)<-fields shape (inPlace x)
+          bump
+          let mine=zip names refs
+          pure (front (ticked x (wrap (e {exprNode=RecordValue [(n,case u of ReplaceField v->v;_->own mine n) | (n,u)<-fs]}))))
         Match style [s] alts | Just shape<-owned s,Just alts'<-mapM (expanded shape [True]) alts->do
           (wrap,refs)<-fields shape (inPlace s)
           bump
@@ -109,6 +118,8 @@ localProductsClosed (Namespace ns) types@(TypeContext linears _) copied input
     -- the entry ticks in front of a product (an inlined constructor
     -- function's) still run first, in front of its fields
     ticked x out=foldr (\t rest->Expr (exprType rest) (exprShape rest) Generated Nothing (Sequence t rest)) out (fst (ticks x))
+
+    own mine n=maybe (error "local products: no such field") id (lookup n mine)
 
     bump :: State (Int,Int) ()
     bump=modify (\(n,k)->(n,k+1))
@@ -303,6 +314,7 @@ readOnly x0 shape body
       Var (Local u)->u `S.notMember` xs
       Let _ a rest | isX a->ok rest
       RecordField b (f:_) | isX b,Record names<-shape->f `elem` names
+      PlannedUpdate b plan | isX b,Record names<-shape,Just fields<-planned names plan->all ok [x | (_,ReplaceField x)<-fields]
       LetPattern p b rest | isX b->isJust (taken shape p) && ok rest
       Match _ ss alts | any isX ss->scrutinized ss alts
       MatchTail _ ss alts k | any isX ss->scrutinized ss alts && ok k
@@ -372,8 +384,14 @@ replace x0 shape locals _ body=go body
     index f=case shape of
       Record names->lookup f (zip names [0..])
       _->Nothing
+    field n=maybe (error "local products: no such field") (ref . (locals!!)) (index n)
+    rebuilt e fs=e {exprNode=RecordValue fs}
     go e=case exprNode e of
       Let _ a rest | isX a->go rest
+      -- an update of the record: a record of its fields and the
+      -- replacements (both erase in field-name order)
+      PlannedUpdate b plan | isX b,Record names<-shape,Just fields<-planned names plan->
+        rebuilt e [(n,case u of ReplaceField v->go v;_->field n) | (n,u)<-fields]
       RecordField b (f:rest) | isX b,Just i<-index f->
         let v=ref (locals!!i)
         in if null rest then v {exprType=exprType e,exprShape=exprShape e} else e {exprNode=RecordField v rest}
@@ -400,3 +418,11 @@ replace x0 shape locals _ body=go body
 -- Field patterns of the fields' own types.
 agrees :: [Type] -> [Pattern] -> Bool
 agrees tys qs=length tys==length qs && and (zipWith (\t q->patType q==t) tys qs)
+
+-- The fields of the one branch of an update plan over this record, when
+-- none is a nested update.
+planned :: [String] -> UpdatePlan -> Maybe [(String,UpdateField)]
+planned names (UpdatePlan _ branches)=case [fs | UpdateBranch _ fs<-branches,sort (map fst fs)==sort names] of
+  [fs] | and [simple u | (_,u)<-fs]->Just fs
+  _->Nothing
+  where simple u=case u of NestedUpdate _->False;_->True
