@@ -17,6 +17,7 @@ import qualified Data.Map.Strict as M
 import Control.Monad (unless)
 import Data.Char (isDigit)
 import Data.List (isPrefixOf)
+import Data.Maybe (listToMaybe)
 
 data ControlType=Mark | Sequence | Tick | State [Scheme] deriving Show
 data Control=Control {controlId :: BinderId,controlName :: String,controlType :: ControlType} deriving Show
@@ -120,18 +121,19 @@ packState [x]=x
 packState xs=CMk (case length xs of 2->4;3->5;n | n<=8->n+6;n->tupWideBase+n) 0 xs
 
 -- A loop that writes its state in place (Core.Typed.OwnedMaps: the twin of a
--- loop that owns a map, `$worker.mapown.loop.SLOT.NAME`). Its region is
+-- loop that owns a map, `$worker.mapown.loop.SLOT.NAME`; Core.Typed.OwnedLists:
+-- of a loop that owns a list, `$worker.spine.loop.SLOT.NAME`). Its region is
 -- opened, and cycled, with the runtime's REGION_MUT_BIT on the sequence
 -- number, and a cycle says which component of the packed state is written
 -- (runtime.c REGION_MUT_SHIFT: k+1 for the kth of several, 63 for a state
 -- of one value, 0 when it cannot say).
 mutatedSlot :: String -> Maybe Int
 mutatedSlot name
-  | prefix `isPrefixOf` name,(ds@(_:_),'.':_)<-span isDigit (drop (length prefix) name)=Just (read ds)
+  | Just rest<-listToMaybe [drop (length prefix) name | prefix<-prefixes,prefix `isPrefixOf` name],(ds@(_:_),'.':_)<-span isDigit rest=Just (read ds)
   | "$loop.in." `isPrefixOf` name=mutatedSlot (drop (length "$loop.in.") name)
   | "$loop.cycle." `isPrefixOf` name=mutatedSlot (drop (length "$loop.cycle.") name)
   | otherwise=Nothing
-  where prefix="$worker.mapown.loop."
+  where prefixes=["$worker.mapown.loop.","$worker.spine.loop."]
 
 -- The bits a mutating loop adds to its region's sequence number: at entry
 -- (`changing` Nothing), or at a cycle that packs these parameters.

@@ -14,7 +14,7 @@
 --     inlined, their Nodes taking the cells of `t`, of the trees its own
 --     calls answered, and of the Nodes taken apart from those.
 module Core.Typed.OwnedMaps
-  (label,Helpers,helperNames,Entry(..),entriesOf,callOf,walkerTwinKey,walkerTwin,trieWalkerTwin,walkerContract,
+  (label,Helpers,helperNames,Entry(..),entriesOf,callOf,selfCall,walkerTwinKey,walkerTwin,trieWalkerTwin,walkerContract,
    Tier(..),Twin(..),Twins,ownerTwin,ownedSites) where
 import Core.Typed.Syntax
 import Core.Typed.Close

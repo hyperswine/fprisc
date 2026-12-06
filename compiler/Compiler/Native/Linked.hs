@@ -3,7 +3,7 @@
 -- one artifact emits each symbol. Private code keeps its source owner/contract.
 module Compiler.Native.Linked
   (ArtifactId(..),NativeArtifact,artifact,artifactId,artifactCore,artifactExports,artifactElided,
-   LinkedProgram,linkArtifacts,specializeLinked,specializeLinkedWithDecisions,inlineLinked,inlineLinkedWithDecisions,planVectorReadsLinked,normalizeLinked,caseKnownLinked,mapLookupsLinked,localProductsLinked,localPacksLinked,resolveKnownLinked,fuseLinked,fuseListLinkedWithHelpers,trmcLinked,fieldWorkersLinked,ownedMapsLinked,productReturnsLinked,variantReturnsLinked,reuseLinked,callRegionsLinked,linkedArtifacts,linkedSymbols,SymbolKey(..),SymbolOwner(..),Definition(..)) where
+   LinkedProgram,linkArtifacts,specializeLinked,specializeLinkedWithDecisions,inlineLinked,inlineLinkedWithDecisions,planVectorReadsLinked,normalizeLinked,caseKnownLinked,mapLookupsLinked,localProductsLinked,localPacksLinked,resolveKnownLinked,fuseLinked,fuseListLinkedWithHelpers,trmcLinked,fieldWorkersLinked,ownedMapsLinked,ownedListsLinked,productReturnsLinked,variantReturnsLinked,reuseLinked,callRegionsLinked,linkedArtifacts,linkedSymbols,SymbolKey(..),SymbolOwner(..),Definition(..)) where
 import Compiler.Native.Core
 import Compiler.DataLayout
 import Core.Typed.Program
@@ -360,6 +360,18 @@ fuseLinked p=do
   artifacts<-M.traverseWithKey (\key a->artifact key (artifactExports a) (artifactElided a) (fst (changed M.! key))) (linkedArtifacts p)
   output<-linkArtifacts (M.elems artifacts)
   pure (output,concatMap snd (M.elems changed))
+
+-- Owned lists: a list a loop maps over and hands to its next turn is
+-- written in place by twins of the loop and of the map.
+ownedListsLinked :: LinkedProgram -> Either String (LinkedProgram,[String])
+ownedListsLinked p=do
+  (changed,made,notes)<-ownedListsNativePrograms (M.map (\a->(artifactElided a,artifactCore a)) (linkedArtifacts p))
+  if made==0 then pure (p,notes) else do
+    artifacts<-M.traverseWithKey (\key a->case M.findWithDefault Nothing key changed of
+      Nothing->pure a
+      Just core->artifact key (artifactExports a) (artifactElided a) core) (linkedArtifacts p)
+    output<-linkArtifacts (M.elems artifacts)
+    pure (output,notes)
 
 -- Owned maps: std/map threaded from an empty map through a loop is written
 -- in place by twins of the loop and of the walkers it calls.

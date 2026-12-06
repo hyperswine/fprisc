@@ -119,9 +119,16 @@ linkAndOptimize opts codegen irPolicy remarkMode callbackMode (productWidth, loo
   -- nodes in place (Core.Typed.OwnedMaps). Before the regions, so a twin
   -- loop gets a region as any loop does; where reuse serves, as its twins
   -- write over cells.
-  (owned, ownedNotes) <- case reuse of
+  (ownedMaps, ownedMapNotes) <- case reuse of
     Just _ | Options.cgTypedReuse codegen -> checkedStage "checked owned maps" (Linked.ownedMapsLinked fielded)
     _ -> pure (fielded, [])
+  -- A list a loop maps over and hands to its own next turn has one holder
+  -- for every cell and element: twins of the loop and of the map write
+  -- them in place (Core.Typed.OwnedLists).
+  (owned, ownedListNotes) <- case reuse of
+    Just _ | Options.cgTypedReuse codegen -> checkedStage "checked owned lists" (Linked.ownedListsLinked ownedMaps)
+    _ -> pure (ownedMaps, [])
+  let ownedNotes = ownedMapNotes ++ ownedListNotes
   (regioned, plan) <- checkedStage "checked regions" (regions owned)
   -- A function that answers one product on every path answers its fields in
   -- registers to the pattern bindings that take it apart

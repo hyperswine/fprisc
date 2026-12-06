@@ -2,7 +2,7 @@
 -- Native semantic passes operate on a complete owned program before erasure.
 -- Layout authority stays attached to the closed product it helped construct.
 module Core.Typed.Pipeline
-  (ClosedProgram,closeProgram,specializeProgramWith,specializeProgramsWithDecisions,inlineProgramsWithDecisions,closedDecisions,closedTouched,planVectorReads,normalizeProgram,caseKnownProgram,mapLookupsProgram,localProductsProgram,localPacksProgram,resolveKnownProgram,closedArities,fusePrograms,fuseListProgramsWithHelpers,trmcPrograms,fieldWorkersPrograms,ownedMapsPrograms,productReturnsPrograms,variantReturnsPrograms,reusePrograms,callRegionsProgram,closedInput,closedDefinitions,closedLayouts,verifyClosedProgram) where
+  (ClosedProgram,closeProgram,specializeProgramWith,specializeProgramsWithDecisions,inlineProgramsWithDecisions,closedDecisions,closedTouched,planVectorReads,normalizeProgram,caseKnownProgram,mapLookupsProgram,localProductsProgram,localPacksProgram,resolveKnownProgram,closedArities,fusePrograms,fuseListProgramsWithHelpers,trmcPrograms,fieldWorkersPrograms,ownedMapsPrograms,ownedListsPrograms,productReturnsPrograms,variantReturnsPrograms,reusePrograms,callRegionsProgram,closedInput,closedDefinitions,closedLayouts,verifyClosedProgram) where
 import qualified Core.Typed.Syntax as D
 import Core.Typed.Program
 import Core.Typed.Syntax
@@ -26,6 +26,7 @@ import qualified Core.Typed.ProductReturns as ProductReturns
 import qualified Core.Typed.VariantReturns as VariantReturns
 import qualified Core.Typed.Reuse as Reuse
 import qualified Core.Typed.OwnedMaps as OwnedMaps
+import qualified Core.Typed.OwnedLists as OwnedLists
 import qualified Core.Region.Flow as RegionFlow
 import Core.Typed.Verify (sameType)
 import Type.Syntax (Scheme)
@@ -628,6 +629,23 @@ ownedMapsPrograms inputs=case map snd (M.elems inputs) of
             verifyLinkedStep output
             pure (Just output)) owned
         pure (outputs,entered,["# typed owned maps: "++show entered++" sites, "++show (S.size used)++" twins"])
+
+-- Owned lists (Core.Typed.OwnedLists): twins local to one function.
+ownedListsPrograms :: Ord key => M.Map key (S.Set String,ClosedProgram) -> Either String (M.Map key (Maybe ClosedProgram),Int,[String])
+ownedListsPrograms inputs=do
+  outputs<-traverse (\(elided,p)->do
+    let types=programTypes (closedInput p)
+        namespace=programNamespace (closedInput p)
+        plans=M.mapMaybe (\f->OwnedLists.ownedLists namespace (closedRoot f) (closedCode f)) (M.withoutKeys (closedDefinitions p) elided)
+    if M.null plans then pure (Nothing,0,0) else do
+      rewritten<-M.traverseWithKey (\name (root,codes,_)->
+        rewriteClosed types (\_ old->pure (root,codes `M.union` old)) (closedDefinitions p M.! name)) plans
+      let output=ClosedProgram (closedInput p) (closedLayouts p) (rewritten `M.union` closedDefinitions p) (closedDecisions p) (M.keysSet plans)
+      verifyLinkedStep output
+      pure (Just output,sum [n | (_,_,n)<-M.elems plans],sum [M.size codes | (_,codes,_)<-M.elems plans])) inputs
+  let entered=sum [n | (_,n,_)<-M.elems outputs]
+      twins=sum [n | (_,_,n)<-M.elems outputs]
+  pure (M.map (\(o,_,_)->o) outputs,entered,["# typed owned lists: "++show entered++" sites, "++show twins++" code entries" | entered>0])
 
 fieldWorkersPrograms :: Ord key => M.Map key (S.Set String,ClosedProgram) -> Either String (M.Map key (Maybe ClosedProgram),Int)
 fieldWorkersPrograms inputs=case map snd (M.elems inputs) of

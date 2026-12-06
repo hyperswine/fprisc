@@ -2,7 +2,7 @@
 -- The native erasure boundary. Checked semantic programs remain owned
 -- through layout/closing; only this adapter publishes erased Core downstream.
 module Compiler.Native.Core
-  (NativeCore,eraseDefinitions,compileSelection,compileSelectionAt,compileSelectionBase,compileSelectionTypeSpecialized,compileSelectionTypeSpecializedKeepingEntries,specializeNativeWith,specializeNativeProgramsWithDecisions,inlineNativePrograms,inlineNativeProgramsWithDecisions,planNativeVectorReads,normalizeNative,caseKnownNative,mapLookupsNative,localProductsNative,localPacksNative,resolveKnownNative,nativeArities,fuseNativePrograms,fuseListNativeProgramsWithHelpers,trmcNativePrograms,fieldWorkersNativePrograms,ownedMapsNativePrograms,productReturnsNativePrograms,variantReturnsNativePrograms,reuseNativePrograms,callRegionsNative,nativeProgram,nativeJoins,nativeClosed,nativeConstructors,nativeFresh,nativeTypeSpecNotes,nativeTypeInstances,annotatedProgram,
+  (NativeCore,eraseDefinitions,compileSelection,compileSelectionAt,compileSelectionBase,compileSelectionTypeSpecialized,compileSelectionTypeSpecializedKeepingEntries,specializeNativeWith,specializeNativeProgramsWithDecisions,inlineNativePrograms,inlineNativeProgramsWithDecisions,planNativeVectorReads,normalizeNative,caseKnownNative,mapLookupsNative,localProductsNative,localPacksNative,resolveKnownNative,nativeArities,fuseNativePrograms,fuseListNativeProgramsWithHelpers,trmcNativePrograms,fieldWorkersNativePrograms,ownedMapsNativePrograms,ownedListsNativePrograms,productReturnsNativePrograms,variantReturnsNativePrograms,reuseNativePrograms,callRegionsNative,nativeProgram,nativeJoins,nativeClosed,nativeConstructors,nativeFresh,nativeTypeSpecNotes,nativeTypeInstances,annotatedProgram,
    CheckedDefinition,nativeDefinitions,checkedOwner,checkedFunction,checkedContracts,nativeTypeInstanceDeclarations) where
 import qualified Core.Typed.Syntax as T
 import Core.Typed.Program
@@ -200,6 +200,14 @@ callRegionsNative arities targets members elided input=do
 ownedMapsNativePrograms :: Ord key => M.Map key (S.Set String,NativeCore) -> Either String (M.Map key (Maybe NativeCore),Int,[String])
 ownedMapsNativePrograms inputs=do
   (stepped,made,notes)<-ownedMapsPrograms (M.map (\(elided,core)->(elided,nativeClosed core)) inputs)
+  outputs<-M.traverseWithKey (\key (_,core)->case M.findWithDefault Nothing key stepped of
+    Nothing->pure Nothing
+    Just closed->Just <$> replaceClosed closed core) inputs
+  pure (outputs,made,notes)
+
+ownedListsNativePrograms :: Ord key => M.Map key (S.Set String,NativeCore) -> Either String (M.Map key (Maybe NativeCore),Int,[String])
+ownedListsNativePrograms inputs=do
+  (stepped,made,notes)<-ownedListsPrograms (M.map (\(elided,core)->(elided,nativeClosed core)) inputs)
   outputs<-M.traverseWithKey (\key (_,core)->case M.findWithDefault Nothing key stepped of
     Nothing->pure Nothing
     Just closed->Just <$> replaceClosed closed core) inputs

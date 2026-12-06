@@ -220,7 +220,7 @@ receiveTurns rawFloats loopRegions callRegionsOn receiveLoops persistentLoop con
     -- what the call allocates would hang from them when the region drops it:
     -- no call region around a call of a twin.
     writesOwned _ callee=ownedTwin callee
-    ownedTwin name="$worker.mapown." `isInfixOf` name
+    ownedTwin name="$worker.mapown." `isInfixOf` name || "$worker.spine." `isInfixOf` name
     -- a function its callers wrap needs no call region of its own around a
     -- call: the callee's scratch dies with the enclosing pending region a few
     -- frames up.  Only for a function outside every recursion, so what waits

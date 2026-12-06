@@ -206,6 +206,7 @@ library
       Core.Typed.CaseKnown
       Core.Typed.MapLookups
       Core.Typed.OwnedMaps
+      Core.Typed.OwnedLists
       Core.Typed.Fusion
       Core.Typed.FusionSafety
       Core.Typed.Trmc
@@ -546,6 +547,11 @@ test-suite TypedOwnedMaps
   import:             unit-test
   type:               exitcode-stdio-1.0
   main-is:            TypedOwnedMaps.hs
+
+test-suite TypedOwnedLists
+  import:             unit-test
+  type:               exitcode-stdio-1.0
+  main-is:            TypedOwnedLists.hs
 
 test-suite TypedVariantReturns
   import:             unit-test

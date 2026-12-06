@@ -14,7 +14,9 @@ import qualified Data.Map.Strict as M
 children e=getConst (mapChildrenM (Const . (:[])) e)
 local u e=case exprNode e of Var (Local v)->u==v;_->False
 nil e=case exprNode e of Construct "Nil" []->True;_->False
-fresh e=case exprNode e of Construct "Cons" [_,t]->nil t;_->False
+-- (a cell written over one of a list the function owns is as new:
+-- Core.Typed.OwnedLists)
+fresh e=case exprNode e of Construct "Cons" [_,t]->nil t;ReuseCell _ x->fresh x;_->False
 require why ok=unless ok (Left ("typed TRMC proof: "++why))
 
 builderView :: Function -> Maybe (BinderId,BinderId,Expr)
