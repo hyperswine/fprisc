@@ -543,7 +543,9 @@ ownedMapsPrograms inputs=case map snd (M.elems inputs) of
         types=programTypes (closedInput base)
         namespace=programNamespace (closedInput base)
         current=M.unions (M.elems owned)
-        hashes=MapLookups.stdMapHashes (M.keysSet current)
+        -- std/map, and std/hashmap: the module whose insGo builds with `pair`
+        hashes=MapLookups.stdMapHashes (M.keysSet current) `S.union`
+          S.fromList [h | n<-M.keys current,("insGo",'@':h)<-[break (=='@') n],M.member ("pair@"++h) current]
         nothing=(M.map (const Nothing) inputs,0,[])
     if S.null hashes then pure nothing else do
       let definitions=M.fromList [(name,closedRoot f) | (name,f)<-M.toList current,M.null (closedCode f)]
@@ -562,8 +564,17 @@ ownedMapsPrograms inputs=case map snd (M.elems inputs) of
           sitable=or (map snd (M.elems summaries))
           entries=[(name,e) | sitable,(name,f)<-M.toList current,e<-OwnedMaps.entriesOf f]
           arity=length . OwnedMaps.entryParameters
-          walkerTwins=[(name,OwnedMaps.entryCallee e,OwnedMaps.Twin slot (codeId code) (arity e) (OwnedMaps.walkerContract hashes e),code)
+          mapWalkers=[(name,OwnedMaps.entryCallee e,OwnedMaps.Twin slot (codeId code) (arity e) (OwnedMaps.walkerContract hashes e),code)
             | (name,e)<-entries,Just (Right (slot,code))<-[OwnedMaps.walkerTwin namespace types hashes definitions e]]
+          -- trie walkers (std/hashmap), in two tiers: a copy specialized to
+          -- its first step calls the general walker
+          copying name e=S.member (FieldWorkers.DefinitionCallee "nodeWith") (fst (summaryOf name e))
+          trie known=[(name,OwnedMaps.entryCallee e,OwnedMaps.Twin slot (codeId code) (arity e) contract,code)
+            | (name,e)<-entries,copying name e,M.notMember (OwnedMaps.entryCallee e) known,
+              Just (slot,contract,code)<-[OwnedMaps.trieWalkerTwin namespace hashes known e]]
+          tries0=trie M.empty
+          tries1=if null tries0 then [] else trie (twinsOf tries0)
+          walkerTwins=mapWalkers++tries0++tries1
           twinsOf made=M.fromList [(callee,twin) | (_,callee,twin,_)<-made]
           walkers=twinsOf walkerTwins
           tier t callable=[(name,OwnedMaps.entryCallee e,OwnedMaps.Twin slot (codeId code) (arity e) False,code)

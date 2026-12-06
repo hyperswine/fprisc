@@ -14,7 +14,7 @@
 --     inlined, their Nodes taking the cells of `t`, of the trees its own
 --     calls answered, and of the Nodes taken apart from those.
 module Core.Typed.OwnedMaps
-  (Helpers,helperNames,Entry(..),entriesOf,callOf,walkerTwinKey,walkerTwin,walkerContract,
+  (label,Helpers,helperNames,Entry(..),entriesOf,callOf,walkerTwinKey,walkerTwin,trieWalkerTwin,walkerContract,
    Tier(..),Twin(..),Twins,ownerTwin,ownedSites) where
 import Core.Typed.Syntax
 import Core.Typed.Close
@@ -309,8 +309,13 @@ boolArms alts=case alts of
 -- map it consumed.
 walkerContract :: S.Set String -> Entry -> Bool
 walkerContract hashes (Entry _ _ ps body)=case shape hashes ps body of
-  Nothing->False
-  Just sh->tails (shapeNames sh) M.empty S.empty (shapeLeaf sh) && tails (shapeNames sh) M.empty S.empty (shapeNode sh)
+  Just sh->contractTails (shapeNames sh) (shapeLeaf sh) && contractTails (shapeNames sh) (shapeNode sh)
+  Nothing->case trieShape hashes ps body of
+    Just (names,_,_,top)->contractTails names top
+    Nothing->False
+
+contractTails :: S.Set BinderId -> Expr -> Bool
+contractTails names0=tails names0 M.empty S.empty
   where
     tails names tests notTwo e=case exprNode e of
       Note x->tails names tests notTwo x
@@ -341,6 +346,190 @@ walkerContract hashes (Entry _ _ ps body)=case shape hashes ps body of
               "*"->Just (u*v)
               _->Nothing
       _->Nothing
+
+-- A trie walker (std/hashmap): a match on a tree parameter t with a Leaf
+-- arm. The names of the tree, its slot, the module, and the match (under
+-- the lets that only name the tree again).
+trieShape :: S.Set String -> [Binder] -> Expr -> Maybe (S.Set BinderId,Int,String,Expr)
+trieShape hashes ps=go S.empty
+  where
+    slots=M.fromList (zip (map binderId ps) [0..])
+    go names e=case exprNode e of
+      Note x->go names x
+      Let b a rest | Just u<-local a,S.member u names || M.member u slots->
+        go (S.insert (binderId b) (S.insert u names)) rest
+      MatchTail _ [x] alts k | failing k->found names x alts e
+      Match _ [x] alts->found names x alts e
+      _->Nothing
+    found names x alts e=do
+      u<-local x
+      let all'=S.insert u names
+      -- one parameter, under one or more names
+      [j]<-Just [j | n<-S.toList all',Just j<-[M.lookup n slots]]
+      h:_<-Just [h | Alternative [q] [] _<-alts,ConstructorPattern ('L':'e':'a':'f':'@':h) []<-[patNode q],S.member h hashes]
+      pure (all',j,h,e)
+
+-- The twin of a trie walker. The walker reads one child of a node by
+-- number (`nodeGet i t`), calls itself (or a walker that has a twin) on
+-- it, and answers `(nodeWith n i t c2, d)`: a copy of t with that child
+-- replaced. On an owned map t has one holder, so the twin stores into t
+-- (`nodeSet i t c2`). What makes the store unobservable:
+--   * the copy is the first field of a tail tuple: nothing reads t after;
+--   * t is otherwise only matched, read by number, or answered whole;
+--   * the child goes only to the call, and what is stored is that call's
+--     tree, used once, at the number the child was read at: no subtree
+--     ends up under two parents.
+-- A tail tuple that builds again the constructor an arm has shown t to be,
+-- from fields that do not name t, is built over t. Where t is answered
+-- whole after a call, the calls keep the contract (`contractTails`): the
+-- code 2 says nothing was written below.
+trieWalkerTwin :: Namespace -> S.Set String -> Twins -> Entry -> Maybe (Int,Bool,CodeFunction)
+trieWalkerTwin (Namespace ns) hashes known entry@(Entry self cs ps body0)=do
+  (_,slot0,_,_)<-trieShape hashes ps body0
+  let arity=length ps
+  guard (or [True | x<-nodes body0,Var (Global "nodeWith" _)<-[exprNode x]])
+  guard (selfCallsOnly self arity body0)
+  -- a copy under binders of its own, its calls going to the twins
+  let key=walkerTwinKey self
+      space=Namespace (ns++"/ownedmap/"++label self)
+      originals=cs++ps++allBinders body0
+      copies=[b {binderId=BinderId space i} | (i,b)<-zip [0..] originals]
+      renames=M.fromList (zip (map binderId originals) (map binderId copies))
+      (cs',rest0)=splitAt (length cs) copies
+      ps'=take arity rest0
+      twinCall e=case selfCall self arity e of
+        Just (ids,args)->e {exprOrigin=Generated,exprNode=CodeCall key ids args}
+        Nothing->case callOf e of
+          Just (c,ids,args) | Just w<-M.lookup c known,length args==twinArity w->
+            e {exprOrigin=Generated,exprNode=CodeCall (twinKey w) ids args}
+          _->e
+      redirect e=twinCall (evalState (mapChildrenM (pure . redirect) e) ())
+      body=renameBinders renames (redirect body0)
+      treeSlots=M.insert key slot0 (M.fromList [(twinKey w,twinSlot w) | w<-M.elems known])
+      contracts=M.insert key own (M.fromList [(twinKey w,twinContract w) | w<-M.elems known])
+      own=walkerContract hashes entry
+  (names,slot,_,_)<-trieShape hashes ps' body
+  let everything=nodes body
+      clean x=not (mentions names x)
+      withT x=case calleeOf (unNote x) of
+        Just (DefinitionCallee "nodeWith",[_,i,y,c]) | Just u<-local y,S.member u names->Just (i,c)
+        _->Nothing
+      getT x=case calleeOf (unNote x) of
+        Just (DefinitionCallee "nodeGet",[i,y]) | Just u<-local y,S.member u names->Just i
+        _->Nothing
+      -- a call of a twin: its key, captures, tree argument and the others
+      recursive x=case exprNode x of
+        CodeCall k ids args | Just j<-M.lookup k treeSlots,j<length args->Just (k,ids,args!!j,take j args++drop (j+1) args)
+        _->Nothing
+      occurrences u=length [() | x<-everything,Var (Local v)<-[exprNode x],v==u]
+      -- children: read by number, each handed to one call
+      childIx=M.fromList [(binderId c,i) | x<-everything,Let c a _<-[exprNode x],Just i<-[getT a]]
+      onChild x=case recursive x of
+        Just (k,_,a,_) | Just c<-local a,M.member c childIx->Just (k,c)
+        _->Nothing
+      childrenOk=and [occurrences c==1 && length [() | x<-everything,Just (_,c')<-[onChild x],c'==c]==1 | c<-M.keys childIx]
+      callsOk=and [isJust (onChild x) | x<-everything,isJust (recursive x)]
+      -- the results of the calls and the trees taken from them
+      tailOf x=case exprNode x of
+        Let _ _ b->tailOf b
+        Sequence _ b->tailOf b
+        Note b->tailOf b
+        _->x
+      results=M.fromList [(binderId r,c) | x<-everything,Let r a _<-[exprNode x],Just (_,c)<-[onChild (tailOf a)]]
+      first q=case patNode q of
+        TuplePattern [q0,_] | Bind b<-patNode q0->[binderId b]
+        _->[]
+      trees=M.fromList (concat [[(c2,c) | Alternative [q] _ _<-alts,c2<-first q]
+        | x<-everything,Just (a,alts)<-[scrutinized x],Just r<-[local a],Just c<-[M.lookup r results]])
+      scrutinized x=case exprNode x of
+        Match _ [a] alts->Just (a,alts)
+        MatchTail _ [a] alts _->Just (a,alts)
+        _->Nothing
+      resultsOk=and [occurrences r==1 | r<-M.keys results]
+      stored i c=case local c of
+        Just c2 | Just child<-M.lookup c2 trees,Just i'<-M.lookup child childIx,Just a<-local i,Just b<-local i'->a==b && occurrences c2==1
+        _->False
+      -- a pattern on the tree binds no subtree
+      plainArm x (Alternative qs gs _)=null gs && and [case patNode q of
+        ConstructorPattern _ subs->and [case patNode sub of
+          Bind b->binderType b/=exprType x
+          Wildcard->True
+          _->False | sub<-subs]
+        Wildcard->True
+        _->False | q<-qs]
+      -- every mention of the tree is one of the allowed uses
+      uses tl e=case exprNode e of
+        Note x->uses tl x
+        Sequence a b->uses False a && uses tl b
+        Let c a b | Just u<-local a,S.member u names->S.member (binderId c) names && uses tl b
+        Let _ a b->uses False a && uses tl b
+        LetPattern _ a b->uses False a && uses tl b
+        If c a b->uses False c && uses tl a && uses tl b
+        Match _ [x] alts | Just u<-local x,S.member u names->all (plainArm x) alts && and [uses tl b | Alternative _ _ b<-alts]
+        MatchTail _ [x] alts k | Just u<-local x,S.member u names->all (plainArm x) alts && and [uses tl b | Alternative _ _ b<-alts] && uses tl k
+        Match _ xs alts->all (uses False) xs && and [null gs && uses tl b | Alternative _ gs b<-alts]
+        MatchTail _ xs alts k->all (uses False) xs && and [null gs && uses tl b | Alternative _ gs b<-alts] && uses tl k
+        TupleValue [f0,f1] | tl,Just u<-local f0,S.member u names->clean f1
+        TupleValue [f0,f1] | tl,Just (i,c)<-withT f0->clean i && clean f1 && stored i c
+        _ | Just i<-getT e->clean i
+        _ | Just (_,ids,_,others)<-recursive e->not (any (`S.member` names) ids) && all clean others
+        Var (Local u)->u `S.notMember` names
+        ClosureValue _ ids->not (any (`S.member` names) ids)
+        CodeCall _ ids xs->not (any (`S.member` names) ids) && all (uses False) xs
+        JoinCall _ ids xs->not (any (`S.member` names) ids) && all (uses False) xs
+        ReuseCell root x->root `S.notMember` names && uses False x
+        ListBuilder root cursor x->root `S.notMember` names && cursor `S.notMember` names && uses False x
+        _->all (uses False) (kids e)
+      -- the tree answered whole after a call: the callee said, by the
+      -- code, whether it wrote below
+      answered called e=case exprNode e of
+        Let _ a b->answered called a || answered (called || calls a) b
+        LetPattern _ a b->answered called a || answered (called || calls a) b
+        Sequence a b->answered called a || answered (called || calls a) b
+        TupleValue (f0:_) | Just u<-local f0,S.member u names->called
+        _->any (answered called) (kids e)
+      calls x=any (isJust . recursive) (nodes x)
+      keepers=and [M.findWithDefault False k contracts | x<-everything,Just (k,_,_,_)<-[recursive x]]
+      t=binderId (ps'!!slot)
+      gen ty node=Expr ty (exprShape body) Generated Nothing node
+      -- the constructor the tree is known to be, built again over it
+      over c n x=case exprNode x of
+        Note y->(\y'->x {exprNode=Note y'}) <$> over c n y
+        Sequence a b | clean a->(\b'->x {exprNode=Sequence a b'}) <$> over c n b
+        Let b a r | clean a->(\r'->x {exprNode=Let b a r'}) <$> over c n r
+        Construct c' fs | c'==c,length fs==n,all clean fs->Just ((gen (exprType x) (ReuseCell t x)) {exprShape=exprShape x})
+        _->Nothing
+      -- `nodeWith n i t c2` as `nodeSet i t c2`
+      setOf x=case exprNode (unNote x) of
+        Apply f3 c | Apply f2 y<-exprNode (unNote f3),Apply f1 i<-exprNode (unNote f2),Apply f0 _<-exprNode (unNote f1),
+                     Var (Global "nodeWith" (Forall vs rs (TFn _ sig)))<-exprNode (unNote f0)->
+          let u3=unNote f3;u2=unNote f2;u1=unNote f1
+          in Just ((unNote x) {exprOrigin=Generated,exprNode=Apply (u3 {exprNode=Apply (u2 {exprNode=Apply
+               (u1 {exprOrigin=Generated,exprNode=Var (Global "nodeSet" (Forall vs rs sig))}) i}) y}) c})
+        _->Nothing
+      rewrite :: Maybe (String,Int) -> Expr -> State Int Expr
+      rewrite is e=case exprNode e of
+        Note x->(\r->e {exprNode=Note r}) <$> rewrite is x
+        Sequence a b->(\r->e {exprNode=Sequence a r}) <$> rewrite is b
+        Let b a r->(\r'->e {exprNode=Let b a r'}) <$> rewrite is r
+        LetPattern q a r->(\r'->e {exprNode=LetPattern q a r'}) <$> rewrite is r
+        If c a b->(\a' b'->e {exprNode=If c a' b'}) <$> rewrite is a <*> rewrite is b
+        Match st xs alts->(\alts'->e {exprNode=Match st xs alts'}) <$> mapM (arm is xs) alts
+        MatchTail st xs alts k->(\alts' k'->e {exprNode=MatchTail st xs alts' k'}) <$> mapM (arm is xs) alts <*> rewrite is k
+        TupleValue [f0,f1] | Just _<-withT f0,Just f0'<-setOf f0->modify (+1) >> pure e {exprNode=TupleValue [f0',f1]}
+        TupleValue [f0,f1] | Just (c,n)<-is,clean f1,Just f0'<-over c n f0->modify (+1) >> pure e {exprNode=TupleValue [f0',f1]}
+        _->pure e
+      arm is xs (Alternative qs gs b)=Alternative qs gs <$> rewrite (case (xs,qs) of
+        ([x],[q]) | Just u<-local x,S.member u names->case patNode q of
+          ConstructorPattern c subs | not (null subs)->Just (c,length subs)
+          _->Nothing
+        _->is) b
+      (twin,written)=runState (rewrite Nothing body) 0
+      copiesMade=[() | x<-everything,Just _<-[withT x]]
+  guard (not (null copiesMade) && childrenOk && callsOk && resultsOk && uses True body)
+  guard (not (answered False body) || keepers)
+  guard (written>0)
+  pure (slot,own,CodeFunction key EntryCode cs' ps' twin)
 
 data Tier=OpTier | LoopTier | EntryTier deriving (Eq,Show)
 -- A twin: the slot of the tree (a walker) or of the map, the twin's code,
@@ -620,9 +809,10 @@ ownedSites (Namespace ns) types hashes definitions plans owner binders body
       Var (Local u) | Just a<-M.lookup u lets->emptyMap a
       Var (Global g _) | named "strings" g || named "ints" g,Just f<-M.lookup g definitions,null (functionParameters f)->
         Just (inline f [] (unNote e)>>=expand)
-      Apply {} | Just (DefinitionCallee g,[cmp])<-calleeOf (unNote e),named "empty" g,Just f<-M.lookup g definitions,
-                 length (functionParameters f)==1,Var (Global _ _)<-exprNode (unNote cmp)->
-        Just (inline f [cmp] (unNote e))
+      Apply {} | Just (DefinitionCallee g,fns)<-calleeOf (unNote e),named "empty" g,Just f<-M.lookup g definitions,
+                 length (functionParameters f)==length fns,and [True | x<-fns,Var (Global _ _)<-[exprNode (unNote x)]],
+                 length [() | x<-fns,Var (Global _ _)<-[exprNode (unNote x)]]==length fns->
+        Just (inline f fns (unNote e))
       _->Nothing
     -- `empty cmp` at the end of the body of `strings`, inlined in its turn
     expand :: Expr -> Build Expr
@@ -630,8 +820,8 @@ ownedSites (Namespace ns) types hashes definitions plans owner binders body
       Let b a r->(\r'->e {exprNode=Let b a r'}) <$> expand r
       Sequence a r->(\r'->e {exprNode=Sequence a r'}) <$> expand r
       Note r->(\r'->e {exprNode=Note r'}) <$> expand r
-      Apply {} | Just (DefinitionCallee g,[cmp])<-calleeOf e,named "empty" g,Just f<-M.lookup g definitions,
-                 length (functionParameters f)==1->inline f [cmp] e
+      Apply {} | Just (DefinitionCallee g,fns)<-calleeOf e,named "empty" g,Just f<-M.lookup g definitions,
+                 length (functionParameters f)==length fns->inline f fns e
       _->pure e
     -- a wrapper built here, around no tree
     fresh e=go M.empty e

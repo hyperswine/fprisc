@@ -49,7 +49,7 @@ yes body=arm (conP bool "True" []) body
 no body=arm (conP bool "False" []) body
 pairP x y=Pattern answer "p" (TuplePattern [bindP x,bindP y])
 types=TypeContext [] (M.fromList [(name,Forall [] [] (foldr TFn result fields)) | (name,fields,result)<-
-  [("Leaf@h",[],tree),("Node@h",[int,tree,int,int,tree],tree),("Map@h",[cmpT,int,tree],mapT),("True",[],bool),("False",[],bool)]])
+  [("Leaf@h",[],tree),("Node@h",[int,tree,int,int,tree],tree),("Tip@h",[int,int],tree),("Map@h",[cmpT,int,tree],mapT),("True",[],bool),("False",[],bool)]])
 space=Namespace "pass"
 hashes=S.fromList ["h"]
 close fn=right (evalState (closeFunction space freshName types fn) 0)
@@ -86,6 +86,19 @@ balance=Function "balance@h" [l,k,v,r] (cases (ref l)
         ll=b 24 tree;lk=b 25 int;lv=b 26 int;lr=b 27 tree
 helpers=M.fromList [("balance@h",balance)]
 twinOf fn=walkerTwin space types hashes helpers (entry fn)
+
+-- a trie walker (std/hashmap): tins i v t reads child i of a node, calls
+-- itself on it and answers a copy of the node with that child replaced
+tip fs=e tree (Construct "Tip@h" fs)
+trieWalker name answerNode=Function name [i,v,t] (cases (ref t)
+    [arm (conP tree "Leaf@h" []) (tuple [tip [ref i,ref v],num 1]),
+     arm (conP tree "Tip@h" [bindP k2,bindP v2]) (tuple [tip [ref k2,ref v],num 0]),
+     arm (wild tree) (letIn result (letIn c (invoke tree "nodeGet" [ref i,ref t]) (invoke answer name [ref i,ref v,ref c]))
+       (cases (ref result) [arm (pairP c2 a) (answerNode (i,v,t) c2 a)]))])
+  where i=b 50 int;v=b 51 int;t=b 52 tree;k2=b 53 int;v2=b 54 int
+        result=b 55 answer;c=b 56 tree;c2=b 57 tree;a=b 58 int
+copyAt ix (_,_,t) c2=invoke tree "nodeWith" [num 16,ref ix,ref t,ref c2]
+trieTwinOf fn=trieWalkerTwin space hashes M.empty (entry fn)
 
 -- the functions that own a map m, with `insert` written out:
 -- Map c n t -> (t2, a) = WALKER c i i t; REBUILD
@@ -139,6 +152,28 @@ main=do
   check "insert's walker answers no tree back and keeps no contract" (not (walkerContract hashes (entry ins)))
   check "a contract walker that answers its tree has a twin" (maybe False (either (const False) (const True)) (twinOf alt))
   check "one that breaks the contract and answers its tree has none" (maybe True (const False) (twinOf lying))
+
+  -- a trie walker stores the child its call answered into the node
+  let tins=trieWalker "tins@h" (\ps@(i,_,_) c2 a->tuple [copyAt i ps c2,ref a])
+      Just (trieSlot,trieContract,trieTwin)=trieTwinOf tins
+      trieBody=codeBody trieTwin
+  check "a trie walker has a twin that takes the tree at its slot"
+    (trieSlot==2 && codeId trieTwin==walkerTwinKey (DefinitionCallee "tins@h") && not trieContract)
+  check "the copy of the node is a store into it" (names "\"nodeSet\"" trieBody && not (names "\"nodeWith\"" trieBody))
+  check "the trie twin calls itself" (names "CodeCall (CodeId \"$worker.mapown.walk.tins@h\")" trieBody && not (names "Global \"tins@h\"" trieBody))
+  check "a Tip built where the tree is a Tip is written over it" (roots trieBody==[binderId (codeParameters trieTwin!!2)])
+  check "the trie twin is checked code of the walker" (M.member (codeId trieTwin) (closedCode (installed noLibrary tins trieTwin)))
+  let elsewhere=trieWalker "tother@h" (\ps@(_,v,_) c2 a->tuple [copyAt v ps c2,ref a])
+  check "a child stored at another number: no twin" (maybe True (const False) (trieTwinOf elsewhere))
+  let twice=trieWalker "ttwice@h" (\ps@(i,_,_) c2 a->letIn (b 59 int) (invoke int "keep" [ref c2]) (tuple [copyAt i ps c2,ref a]))
+  check "the answered tree used twice: no twin" (maybe True (const False) (trieTwinOf twice))
+  let after name code=trieWalker name (\ps@(i,_,t) c2 a->let same=b 60 bool in
+        letIn same (invoke bool "==" [ref a,num 2]) (cases (ref same)
+          [yes (tuple [ref t,num 2]),no (tuple [copyAt i ps c2,code a])]))
+      keeps=after "tkeeps@h" ref
+  check "a trie walker that answers its tree after its call needs the contract"
+    (maybe True (const False) (trieTwinOf (after "tlies@h" (const (num 2)))))
+  check "and has a twin when it keeps it" (maybe False (\(_,contract,_)->contract) (trieTwinOf keeps))
 
   -- a loop that owns its map
   let loop=loopOf "go" (\i m->again "go" i (taking "ins@h" m i rebuilt))
