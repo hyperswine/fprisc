@@ -7,7 +7,6 @@
 # IDF_PATH names ESP-IDF; CC the C compiler (default cc). The check's own
 # exit status is this script's. This directory is found from the command
 # line; FPR_C3_BOARD (the board directory) overrides it.
-unsafe program.
 CB = use "../check_board".
 L = use "std/list".
 Ord = use "std/order".
