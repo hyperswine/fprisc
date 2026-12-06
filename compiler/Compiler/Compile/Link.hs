@@ -117,6 +117,16 @@ linkAndOptimize opts codegen irPolicy remarkMode callbackMode (productWidth, loo
   (reused, reuseNotes) <- case reuse of
     Just (members, scalarized) | Options.cgTypedReuse codegen -> checkedStage "checked reuse" (Linked.reuseLinked scalarized (members plan) returned)
     _ -> pure (returned, [])
-  pure (reused, plan, notes, localNotes ++ trmcNotes ++ fieldNotes ++ returnNotes ++ reuseNotes)
+  -- A function that answers a small sum (an Option, a Result) on every path
+  -- answers its discriminant and fields in registers to the cases that read
+  -- it (Core.Typed.VariantReturns; FPR_NO_PAIR_RETURNS=1 keeps the cells).
+  -- After reuse: a local that reuse writes a product over holds a cell. Only
+  -- the typed lowering reads a twin's words, so FPR_NO_TYPED_LOWER=1 keeps
+  -- the cells too.
+  (variants, variantNotes) <-
+    if productWidth < 2 || not (Options.cgTypedLower codegen)
+      then pure (reused, [])
+      else checkedStage "checked variant returns" (Linked.variantReturnsLinked (loopMembers plan) productWidth reused)
+  pure (variants, plan, notes, localNotes ++ trmcNotes ++ fieldNotes ++ returnNotes ++ reuseNotes ++ variantNotes)
   where
     checkedStage label = either (Left . ((label ++ ": ") ++)) Right

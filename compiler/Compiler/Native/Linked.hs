@@ -3,7 +3,7 @@
 -- one artifact emits each symbol. Private code keeps its source owner/contract.
 module Compiler.Native.Linked
   (ArtifactId(..),NativeArtifact,artifact,artifactId,artifactCore,artifactExports,artifactElided,
-   LinkedProgram,linkArtifacts,specializeLinked,specializeLinkedWithDecisions,inlineLinked,inlineLinkedWithDecisions,planVectorReadsLinked,normalizeLinked,caseKnownLinked,localProductsLinked,resolveKnownLinked,fuseLinked,fuseListLinkedWithHelpers,trmcLinked,fieldWorkersLinked,productReturnsLinked,reuseLinked,callRegionsLinked,linkedArtifacts,linkedSymbols,SymbolKey(..),SymbolOwner(..),Definition(..)) where
+   LinkedProgram,linkArtifacts,specializeLinked,specializeLinkedWithDecisions,inlineLinked,inlineLinkedWithDecisions,planVectorReadsLinked,normalizeLinked,caseKnownLinked,localProductsLinked,resolveKnownLinked,fuseLinked,fuseListLinkedWithHelpers,trmcLinked,fieldWorkersLinked,productReturnsLinked,variantReturnsLinked,reuseLinked,callRegionsLinked,linkedArtifacts,linkedSymbols,SymbolKey(..),SymbolOwner(..),Definition(..)) where
 import Compiler.Native.Core
 import Compiler.DataLayout
 import Core.Typed.Program
@@ -258,6 +258,19 @@ productReturnsLinked planned most p=do
       Just core->artifact key (artifactExports a) (artifactElided a) core) (linkedArtifacts p)
     output<-linkArtifacts (M.elems artifacts)
     pure (output,["# typed product returns: "++show made])
+
+-- Variant returns, the last stage: a function that answers a small sum
+-- answers its discriminant and fields in registers to the cases that read
+-- them. `planned`: the functions of the planned loop regions.
+variantReturnsLinked :: S.Set String -> Int -> LinkedProgram -> Either String (LinkedProgram,[String])
+variantReturnsLinked planned most p=do
+  (changed,made)<-variantReturnsNativePrograms planned most (M.map (\a->(artifactElided a,artifactCore a)) (linkedArtifacts p))
+  if made==0 then pure (p,[]) else do
+    artifacts<-M.traverseWithKey (\key a->case M.findWithDefault Nothing key changed of
+      Nothing->pure a
+      Just core->artifact key (artifactExports a) (artifactElided a) core) (linkedArtifacts p)
+    output<-linkArtifacts (M.elems artifacts)
+    pure (output,["# typed variant returns: "++show made])
 
 -- Constructor reuse in the checked code of every artifact. `planned`: the
 -- functions of the planned loops, which reset the pool once the plan is

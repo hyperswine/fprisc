@@ -3,11 +3,9 @@
 -- The original tagged entry
 -- remains available for escapes and unsupported target widths. This is a
 -- call-site allocation optimization, not checked builtin aggregate storage.
-module Core.Opt.PairReturns (productReturnProgramWithVariants, productWorkerWidth) where
+module Core.Opt.PairReturns (productReturnProgram, productWorkerWidth) where
 import Core.Syntax (Core(..), Prog, Name)
 import Core.Syntax (spineOf)
-import qualified Core.Opt.VariantReturns as Variant
-import Core.Opt.ProductParameters (VariantLayout)
 import qualified Core.Opt.NestedReturns as Nested
 import Control.Applicative ((<|>))
 import Workers (ScalarSignatures)
@@ -142,8 +140,8 @@ productUses (tid, var, width) t body = do
 
 -- every saturated let that binds a product function's call and reads it as above
 -- calls the twin instead
-rewriteLets :: Prog -> M.Map Name Variant.Plan -> M.Map Name Int -> M.Map Name Shape -> M.Map Name Nested.Nested -> S.Set Name -> Core -> (Core, Int)
-rewriteLets prog variants arities products nested = go
+rewriteLets :: M.Map Name Int -> M.Map Name Shape -> M.Map Name Nested.Nested -> S.Set Name -> Core -> (Core, Int)
+rewriteLets arities products nested = go
   where
     go bound e = case e of
       CLet t a b
@@ -168,15 +166,6 @@ rewriteLets prog variants arities products nested = go
         (next,n) <- binding (S.insert x bound) t rest body
         let (a',na) = go bound a
         Just (CLet x a' next,n+na)
-      CApp (CApp (CVar "$callLeave") (CVar tok)) call
-        | S.member tok bound, (CVar q,args) <- spineOf call, Just plan <- M.lookup q variants -> do
-          let entry=Variant.entry plan
-          if S.member q bound || S.member entry bound || M.lookup q arities/=Just (length args) then Nothing else do
-            body' <- Variant.reader prog bound plan t body
-            let (args',n1)=goAll bound args
-                (body'',n2)=go (S.insert t bound) body'
-            rhs' <- Variant.regionResult prog bound plan t tok (foldl CApp (CVar entry) args')
-            Just (CLet t rhs' body'',1+n1+n2)
       _ | (CVar q,args) <- spineOf rhs, q `S.notMember` bound,
           Just ar <- M.lookup q arities, length args == ar,
           let productSite = do
@@ -184,10 +173,8 @@ rewriteLets prog variants arities products nested = go
                 let deep = do plan <- M.lookup q nested
                               use (Nested.nestedName plan) (Nested.nestedReader plan t body)
                 deep <|> use (productWorkerName width q) (productUses shape t body)
-              variant = do plan <- M.lookup q variants
-                           use (Variant.entry plan) (Variant.reader prog bound plan t body)
               use name readBody = if S.member name bound then Nothing else (,) name <$> readBody,
-          Just (entry,body') <- productSite <|> variant ->
+          Just (entry,body') <- productSite ->
             let (args',n1) = goAll bound args
                 (body'',n2) = go (S.insert t bound) body'
             in Just (CLet t (foldl CApp (CVar entry) args') body'',1+n1+n2)
@@ -211,20 +198,20 @@ twinBody arities products = go
               foldl CApp (CVar (productWorkerName width h)) args
         _ -> e
 
-productReturnProgramWithVariants :: M.Map Name VariantLayout -> Int -> Prog -> ScalarSignatures -> (Prog,ScalarSignatures,[String])
-productReturnProgramWithVariants checked width prog sigs
-  | (M.null products && M.null variants) || sites == 0 = (prog, sigs, [])
+-- Variant returns are made on typed Core (Core.Typed.VariantReturns).
+productReturnProgram :: Int -> Prog -> ScalarSignatures -> (Prog,ScalarSignatures,[String])
+productReturnProgram width prog sigs
+  | M.null products || sites == 0 = (prog, sigs, [])
   | otherwise = (prog', sigs', [note])
   where
     arities = M.map (length . fst) prog
     products = productFunctions (min 8 width) prog
     twinName f = let (_,_,n) = products M.! f in productWorkerName n f
     (nested,adapters) = Nested.nestedPlans (min 8 width) prog (M.keysSet products)
-    (variants,variantTwins)=Variant.plans (min 8 width) prog checked
-    rewritten = M.mapWithKey (\_ (ps, b) -> let (b', n) = rewriteLets prog variants arities products nested (S.fromList ps) b in ((ps, b'), n)) prog
+    rewritten = M.mapWithKey (\_ (ps, b) -> let (b', n) = rewriteLets arities products nested (S.fromList ps) b in ((ps, b'), n)) prog
     sites = sum (map snd (M.elems rewritten))
     bodies = M.map fst rewritten
-    allTwins = M.unions [variantTwins,adapters, M.fromList [(Nested.nestedName plan,Nested.nestedCode plan) | plan<-M.elems nested], shallowTwins]
+    allTwins = M.unions [adapters, M.fromList [(Nested.nestedName plan,Nested.nestedCode plan) | plan<-M.elems nested], shallowTwins]
     shallowTwins = M.fromList
       [ (twinName f, (ps, twinBody arities products (S.fromList ps) b))
       | (f, (ps, b)) <- M.toList bodies, M.member f products ]

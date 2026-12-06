@@ -62,7 +62,6 @@ library
       Core.Opt.ProductParameters
       Core.Opt.PairReturns
       Core.Opt.StoredLists
-      Core.Opt.VariantReturns
       Core.Opt.NestedReturns
       Codegen
       Codegen.Kernel
@@ -212,6 +211,7 @@ library
       Core.Typed.Trmc
       Core.Typed.FieldWorkers
       Core.Typed.ProductReturns
+      Core.Typed.VariantReturns
       Core.Typed.Reuse
       Core.Typed.LocalProducts
       Core.Typed.TrmcProof
@@ -536,6 +536,11 @@ test-suite TypedProductReturns
   import:             unit-test
   type:               exitcode-stdio-1.0
   main-is:            TypedProductReturns.hs
+
+test-suite TypedVariantReturns
+  import:             unit-test
+  type:               exitcode-stdio-1.0
+  main-is:            TypedVariantReturns.hs
 
 test-suite TypedReuse
   import:             unit-test

@@ -54,12 +54,13 @@ import Core.Opt.Vector
 import Core.Opt.Vector.Plan
 import Core.Opt.Pipeline
 import Codegen.LowerTyped (Rewrites (..), rewriteErased)
+import Core.Typed.VariantReturns (isVariantTwin)
 import Core.Opt.ProductParameters
 
 -- bump on ANY change to emitted code: it keys the build/units cache
 -- (a unit's content hash names its SOURCE, not its compilation)
 codegenRev :: Int
-codegenRev = 277 -- an update of a record written in place builds one record (Core.Typed.LocalProducts); 276: the erased scalar workers and local products are gone; tuples, records and constructors built only to be taken apart are taken apart on typed Core (Core.Typed.LocalProducts, before TRMC); typed product returns cover loops without a planned loop region; 275: consuming workers made on typed Core (Core.Typed.Reuse.Plan; a fresh local handed to a definition that rebuilds its parameter calls the definition's private worker); typed reuse of an update over an open row with one layout; cheap local products are left to the erased optimizer only when every use reads a field; 274: constructor reuse made on typed Core after product returns (Core.Typed.ReuseCell; a product built from the fields of a local that holds a cell of its own is written over it; cheap local products the erased optimizer scalarizes are left alone); 273: region placement planned in the link pipeline before product returns (call regions in the checked code, loop regions settled from the plan at emission); a call under a region is never a twin site; 272: product-return twins of non-loop functions made on typed Core (Core.Typed.ProductReturns), across the image; an imported twin answers in registers; 271: field workers made on typed Core (Core.Typed.FieldWorkers), across the image; the erased field-worker pass is gone; 270: known calls resolved before erasure (closures, partial applications, function names; the erased specializer and erased vector fusion are gone); 268: big-integer literals as static objects (OBigInt), right shift by a literal as one arithmetic shift (OSarImm), F64.toInt answers an Option; 267: exact shifts and literals of any size; 266: String lengths as facts (one value per String, dead length fragments dropped); 265: assumptions read as range facts; bounded exact Int operations on raw words (264: small literal + - * folded in the IR)
+codegenRev = 278 -- variant returns made on typed Core (Core.Typed.VariantReturns, the last link stage; the erased Core.Opt.VariantReturns is gone): a twin and every function that calls one are emitted from the typed lowering; a site may follow entry ticks; 277: an update of a record written in place builds one record (Core.Typed.LocalProducts); 276: the erased scalar workers and local products are gone; tuples, records and constructors built only to be taken apart are taken apart on typed Core (Core.Typed.LocalProducts, before TRMC); typed product returns cover loops without a planned loop region; 275: consuming workers made on typed Core (Core.Typed.Reuse.Plan; a fresh local handed to a definition that rebuilds its parameter calls the definition's private worker); typed reuse of an update over an open row with one layout; cheap local products are left to the erased optimizer only when every use reads a field; 274: constructor reuse made on typed Core after product returns (Core.Typed.ReuseCell; a product built from the fields of a local that holds a cell of its own is written over it; cheap local products the erased optimizer scalarizes are left alone); 273: region placement planned in the link pipeline before product returns (call regions in the checked code, loop regions settled from the plan at emission); a call under a region is never a twin site; 272: product-return twins of non-loop functions made on typed Core (Core.Typed.ProductReturns), across the image; an imported twin answers in registers; 271: field workers made on typed Core (Core.Typed.FieldWorkers), across the image; the erased field-worker pass is gone; 270: known calls resolved before erasure (closures, partial applications, function names; the erased specializer and erased vector fusion are gone); 268: big-integer literals as static objects (OBigInt), right shift by a literal as one arithmetic shift (OSarImm), F64.toInt answers an Option; 267: exact shifts and literals of any size; 266: String lengths as facts (one value per String, dead length fragments dropped); 265: assumptions read as range facts; bounded exact Int operations on raw words (264: small literal + - * folded in the IR)
 -- 253 merge of main's raw I64 locals (251) into the x64 closure fast path (252).
 -- 220 Forward range/map fusion.
 -- 219 -- QOS app images take the receive-loop form; slot-carried small messages (218: weighted ticks: a tick charges the worst-case instruction count of the code it covers 217: early IR loops and String-scan versioning (several strings) by default; raw loop-carried Ints (216: A64 compare-and-branch, one-word String guard))
@@ -146,6 +147,10 @@ data Emission = Emission
 data TypedUse = TypedUse
   { tuTyped :: [String],
     tuDirect :: [String], -- of tuTyped: emitted without lowering the erased Core
+    -- of tuTyped: variant twins and the functions that call one, which only
+    -- the typed lowering can write (Core.Typed.VariantReturns): never
+    -- compared, not even by FPR_TYPED_LOWER_CHECK=1
+    tuVariant :: [String],
     tuWorker :: [String],
     tuReuse :: [String],
     tuOptimized :: [String],
@@ -371,7 +376,14 @@ nativeSelect typed (early,late) input placed reference tgt spec nm vkinds sigs e
     -- ways and makes a difference a compiler error: the assertion the
     -- typed-lowering check and the unit tests run.
     lowerErased defs = lowerProgram (tgtPolicy tgt) sigs lookupProg defs ext (M.union kernelPrims (foreignEntries tgt))
-    authoritative = if tgtTypedCompare tgt || tgtArc tgt then S.empty else M.keysSet (M.filterWithKey standing typed)
+    authoritative = (if tgtTypedCompare tgt || tgtArc tgt then S.empty else M.keysSet (M.filterWithKey standing typed)) `S.union` variantFns
+    -- Variant returns are made on typed Core (Core.Typed.VariantReturns) and
+    -- written only by the typed lowering: a twin's erased body still builds
+    -- its constructors, and a site's erased body reads a cell. A twin, or a
+    -- function that calls one, is emitted from its typed lowering, and has
+    -- to have one.
+    variantFns = M.keysSet (M.filterWithKey (\n (_, b) -> isVariantTwin n || any isVariantTwin (freeVars b)) eligible)
+    variantMissing = [n | n <- S.toList variantFns, M.notMember n typed]
     -- The plan stands for the function unless something gave it another
     -- shape after erasure: region placement, an optimizer pass that is not
     -- one of the plan's own two rewrites, or a vector kernel site. The
@@ -383,7 +395,9 @@ nativeSelect typed (early,late) input placed reference tgt spec nm vkinds sigs e
     standing n _ = S.notMember n placed && S.notMember n late && maybe False (null . snd) (M.lookup n rewritten)
       && maybe False (\body -> M.lookup n emitted == Just body
            && (S.notMember n early || fmap (rewriteErased (planRewrites tgt)) (M.lookup n input) == Just body)) (M.lookup n eligible)
-    (erased0, loweringFailures) = lowerErased (M.withoutKeys eligible authoritative)
+    (erased0, loweringFailures)
+      | not (null variantMissing) = error ("typed-ir: variant returns without a typed lowering: " ++ intercalate ", " variantMissing)
+      | otherwise = lowerErased (M.withoutKeys eligible authoritative)
     decisions = M.mapWithKey decide typed
     decide n (t, planned)
       | S.member n authoritative = Right t
@@ -419,7 +433,8 @@ nativeSelect typed (early,late) input placed reference tgt spec nm vkinds sigs e
     lowered0 = M.union (M.mapMaybe (either (const Nothing) Just) decisions) erased0
     typedUse = TypedUse
       { tuTyped = [n | (n, Right _) <- M.toList decisions],
-        tuDirect = S.toAscList authoritative,
+        tuDirect = S.toAscList (authoritative `S.difference` variantFns),
+        tuVariant = S.toAscList variantFns,
         tuWorker = kept "worker", tuReuse = kept "reuse", tuOptimized = kept "optimized", tuPlaced = kept "placed", tuArc = kept "arc", tuAbsent = kept "absent",
         tuDisagree = [(n, e, t) | (n, Left (Right (e, t))) <- M.toList decisions] }
     kept why = [n | (n, Left (Left w)) <- M.toList decisions, w == why]
@@ -520,8 +535,15 @@ emitTypedProductProgramWithImports typed placed reference products checked impor
           optNormalize = tgtScalarFast tgt,
           optReuse = reuses tgt,
           optPoolResetters = tgtPoolResetters tgt, optSpineBuilders = tgtSpineBuilders tgt, optMapBodies = tgtMapBodies tgt }
-      optimized = either (error . ("Core optimization: " ++)) id (optimizeCoreWithProducts products checked imports opts elide prog0)
-      prog = optimizedProgram optimized
+      -- Variant twins and the functions that call them (Core.Typed
+      -- .VariantReturns) are written only by the typed lowering. The erased
+      -- optimizer reads them, as imports, and changes or copies none of them:
+      -- a worker or twin it made from one would be lowered from erased Core
+      -- that reads a cell where the typed code answers words.
+      variantUsers = M.filterWithKey (\n (_, b) -> isVariantTwin n || any isVariantTwin (freeVars b)) prog0
+      optimized = either (error . ("Core optimization: " ++)) id
+        (optimizeCoreWithProducts products checked (imports `M.union` variantUsers) opts elide (M.withoutKeys prog0 (M.keysSet variantUsers)))
+      prog = optimizedProgram optimized `M.union` variantUsers
       workerSigs = optimizedSignatures optimized
       emitted = M.withoutKeys prog elide
       nm = fromMaybe (error "typed-ir: no native backend selected") (tgtNative tgt)

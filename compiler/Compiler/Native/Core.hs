@@ -2,7 +2,7 @@
 -- The native erasure boundary. Checked semantic programs remain owned
 -- through layout/closing; only this adapter publishes erased Core downstream.
 module Compiler.Native.Core
-  (NativeCore,eraseDefinitions,compileSelection,compileSelectionAt,compileSelectionBase,compileSelectionTypeSpecialized,compileSelectionTypeSpecializedKeepingEntries,specializeNativeWith,specializeNativeProgramsWithDecisions,inlineNativePrograms,inlineNativeProgramsWithDecisions,planNativeVectorReads,normalizeNative,caseKnownNative,localProductsNative,resolveKnownNative,nativeArities,fuseNativePrograms,fuseListNativeProgramsWithHelpers,trmcNativePrograms,fieldWorkersNativePrograms,productReturnsNativePrograms,reuseNativePrograms,callRegionsNative,nativeProgram,nativeJoins,nativeClosed,nativeConstructors,nativeFresh,nativeTypeSpecNotes,nativeTypeInstances,annotatedProgram,
+  (NativeCore,eraseDefinitions,compileSelection,compileSelectionAt,compileSelectionBase,compileSelectionTypeSpecialized,compileSelectionTypeSpecializedKeepingEntries,specializeNativeWith,specializeNativeProgramsWithDecisions,inlineNativePrograms,inlineNativeProgramsWithDecisions,planNativeVectorReads,normalizeNative,caseKnownNative,localProductsNative,resolveKnownNative,nativeArities,fuseNativePrograms,fuseListNativeProgramsWithHelpers,trmcNativePrograms,fieldWorkersNativePrograms,productReturnsNativePrograms,variantReturnsNativePrograms,reuseNativePrograms,callRegionsNative,nativeProgram,nativeJoins,nativeClosed,nativeConstructors,nativeFresh,nativeTypeSpecNotes,nativeTypeInstances,annotatedProgram,
    CheckedDefinition,nativeDefinitions,checkedOwner,checkedFunction,checkedContracts,nativeTypeInstanceDeclarations) where
 import qualified Core.Typed.Syntax as T
 import Core.Typed.Program
@@ -195,6 +195,15 @@ reuseNativePrograms scalarized resetting inputs=do
 productReturnsNativePrograms :: Ord key => S.Set String -> Int -> M.Map key (S.Set String,NativeCore) -> Either String (M.Map key (Maybe NativeCore),Int)
 productReturnsNativePrograms planned most inputs=do
   (stepped,made)<-productReturnsPrograms planned most (M.map (\(elided,core)->(elided,nativeClosed core)) inputs)
+  outputs<-M.traverseWithKey (\key (_,core)->case M.findWithDefault Nothing key stepped of
+    Nothing->pure Nothing
+    Just closed->Just <$> replaceClosed closed core) inputs
+  pure (outputs,made)
+
+-- Nothing when no twin was made.
+variantReturnsNativePrograms :: Ord key => S.Set String -> Int -> M.Map key (S.Set String,NativeCore) -> Either String (M.Map key (Maybe NativeCore),Int)
+variantReturnsNativePrograms planned most inputs=do
+  (stepped,made)<-variantReturnsPrograms planned most (M.map (\(elided,core)->(elided,nativeClosed core)) inputs)
   outputs<-M.traverseWithKey (\key (_,core)->case M.findWithDefault Nothing key stepped of
     Nothing->pure Nothing
     Just closed->Just <$> replaceClosed closed core) inputs

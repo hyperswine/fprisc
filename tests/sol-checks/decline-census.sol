@@ -66,7 +66,7 @@ precond work = ls = rows (shell "cat \"$0\"/*/err \"$0\"/*/out | grep '^precond:
   [plain "precond" "obligations" (at 1), plain "precond" "discharged" (at 3), plain "precond" "runtime-checked" (at 5), plain "precond" "builtin traps" (at 7)].
 
 # typed lowering: "# typed lowering: s1=N typed=N direct=N ... unit=NAME"
-typedFields = ["s1", "typed", "direct", "worker", "reuse", "optimized", "placed", "refused"].
+typedFields = ["s1", "typed", "direct", "variant", "worker", "reuse", "optimized", "placed", "refused"].
 fieldOf name l = case List.filter (fn w -> Str.startsWith "{name}=" w) (Str.words l) of w :: _ -> num (Str.slice w (Str.len name + 1) (Str.len w)) | [] -> 0.
 typed work = ls = rows (shell "grep -h '^# typed lowering:' \"$0\"/*/out | grep -v 'unit=root' | sort -u; grep -h '^# typed lowering:.*unit=root' \"$0\"/*/out" [work]);
   List.map (fn name -> plain "typed" name (sum (List.map (fieldOf name) ls))) typedFields.

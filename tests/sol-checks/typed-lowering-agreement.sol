@@ -2,7 +2,10 @@
 # (docs/2026-12-01-TYPED-LOWERING-AUTHORITATIVE.md). A compile emits a
 # typed-class function from its typed lowering without lowering its erased
 # Core when the two stand for the same Core. FPR_TYPED_LOWER_CHECK=1 lowers
-# every one both ways and stops on a difference. Each program is compiled cold
+# every one both ways and stops on a difference. Variant twins and the
+# functions that call one have only a typed lowering (they answer words where
+# the erased Core builds a cell) and are reported as `variant=`, not
+# `direct=` (docs/2026-12-06-PIPELINE-STEP-6-VARIANT-RETURNS.md). Each program is compiled cold
 # both ways: the check mode must pass with nothing emitted directly, the
 # ordinary mode must emit some functions directly, and the assembly of the two
 # must be the same.

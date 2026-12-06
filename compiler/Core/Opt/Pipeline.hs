@@ -7,7 +7,7 @@ module Core.Opt.Pipeline
    optimizationReports, verifyPassResult, buildStringsIn) where
 import Core.Syntax
 import Core.Opt.Normalize (normIn)
-import Core.Opt.PairReturns (productReturnProgramWithVariants)
+import Core.Opt.PairReturns (productReturnProgram)
 import Workers (ScalarSignatures, internalWorker)
 import Core.Opt.StoredLists (storeLists)
 import Core.Opt.ProductParameters
@@ -98,7 +98,7 @@ optimizeCoreWithProducts products _checked imports opts elide input = do
               | optPairReturns opts ->
                   let width=optProductWidth opts
                       (stored,notes)=storeLists products width before
-                      (out,ss,ns)=productReturnProgramWithVariants (variantResults before facts) width stored (optimizedSignatures state)
+                      (out,ss,ns)=productReturnProgram width stored (optimizedSignatures state)
                   in (out,ss,notes++ns,True)
               | otherwise -> (before,optimizedSignatures state,[],False)
       case verifyPassResult before after sigs of

@@ -2,7 +2,7 @@ import ExportPlans (checkExports)
 import Core.Syntax
 import Core.Opt.Pipeline
 import Core.Opt.ProductParameters (emptyProductParameters, withCheckedKinds)
-import Core.Opt.PairReturns (productWorkerWidth,productReturnProgramWithVariants)
+import Core.Opt.PairReturns (productWorkerWidth)
 import Core.Opt.Vector (vecSpec, pipelinePlan)
 import Core.Opt.Vector.Plan
 import Core.Primitives
@@ -108,28 +108,6 @@ main = do
   check "pair returns do not misclassify shadowed local calls" (not (M.member "$worker.ret2.shadowPair" pairOn))
   check "pair returns report their decision" (any ("# pair returns:" `isInfixOf`) (optimizationNotes pairOnResult))
   check "pair returns rollback keeps the word ABI" (not (M.member "$worker.ret2.pairf" (optimizedProgram (right (optimizeCore none S.empty pairInput)))))
-  let sumLayout=(887,M.fromList [(0,0),(1,1),(2,2)])
-      sumFacts=M.singleton "produce" sumLayout
-      payload=v "payload"
-      choose=(["n"],CIf (v "n") (CMk 887 0 []) (CMk 887 2 [CInt 4,CInt 5]))
-      guarded=CIf (CTagEq 887 2 payload) (CProj 1 payload) (CInt 14)
-      readSum params expr=(params,CLet "payload" (app "produce" [CInt 1]) expr)
-      variantEntry="$worker.ret3.$variant.produce"
-      inputs=M.fromList [("produce",choose),("good",readSum [] guarded),
-        ("badField",readSum [] (CProj 0 payload)),("capture",readSum [] (CLam ["z"] guarded)),
-        ("escape",readSum [] payload),("privateShadow",readSum [variantEntry] guarded),
-        ("eqShadow",readSum ["=="] guarded),("calleeShadow",readSum ["produce"] guarded)]
-      transformed facts program=let (p,_,_)=productReturnProgramWithVariants facts 8 program M.empty in p
-      resultSums=transformed sumFacts inputs
-  check "variant reader retains a discriminant and admits dominated fields"
-    (M.member variantEntry resultSums && M.lookup "good" inputs/=M.lookup "good" resultSums)
-  forM_ ["badField","capture","escape","privateShadow","eqShadow","calleeShadow"] $ \name->
-    check ("variant fallback at "++name) (M.lookup name inputs==M.lookup name resultSums)
-  check "ordinary sum calls and colliding private names retain the public ABI"
-    (M.lookup "produce" resultSums==Just choose
-      && let collision=M.insert variantEntry ([],CInt 99) inputs in transformed sumFacts collision==collision)
-  check "source constructor observations alone cannot choose a smaller sum layout"
-    (transformed M.empty inputs==inputs)
   check "unary return workers retain the ordinary tagged-value convention"
     (productWorkerWidth "$worker.ret1.product" == Nothing)
   forM_ [1..9] $ \n -> do

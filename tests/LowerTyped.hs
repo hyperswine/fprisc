@@ -21,7 +21,7 @@ import Core.Typed.Syntax
 import Ownership.Shape (LShape (..))
 import Type.Syntax (Type (..), Scheme (..))
 import Control.Monad (unless)
-import Data.Either (isLeft)
+import Data.Either (isLeft, isRight)
 import qualified Data.Map.Strict as M
 
 check :: String -> Bool -> IO ()
@@ -362,4 +362,32 @@ main = do
   check "LoopCycle region lowering agrees" (regionAgrees "$loop.cycle" loopCycleRf)
   check "ReceiveEntry region lowering agrees" (regionAgrees "recv" recvEntryRf)
   check "ReceiveThunk region lowering agrees" (regionAgrees "$recv.thunk" recvThunkRf)
+  -- variant returns (Core.Typed.VariantReturns): a twin answers its
+  -- discriminant and fields as words, and a site reads them
+  let optT = TAp (TC "Opt") tInt
+      vLayout = Typed.Layout (`M.lookup` M.fromList [("True", (1, 1, 0)), ("False", (1, 0, 0)), ("None", (900, 0, 0)), ("Some", (900, 1, 1))])
+        ["True", "False", "None", "Some"] M.empty (const [])
+      key i = "%typed.binder.test." ++ show (i :: Int)
+      vFlag = binder 40 "flag" tBool
+      vA = binder 41 "a" tInt
+      vT = binder 42 "t" optT
+      vV = binder 43 "v" tInt
+      twinName = "$worker.ret2.$variant.pick"
+      twinFn = Function twinName [vA, vFlag]
+        (ex optT (If (local vFlag) (ex optT (Construct "Some" [local vA])) (global "None" optT)))
+      siteOf body = Function "look" [vA] (ex tInt (Let vT (ex optT (CodeCall (CodeId twinName) [] [local vA, ex tBool (BoolValue True)])) body))
+      someArm = Alternative [Pattern optT "Some" (ConstructorPattern "Some" [Pattern tInt "v" (Bind vV)])] [] (local vV)
+      noneArm = Alternative [Pattern optT "None" (ConstructorPattern "None" [])] [] (int 0)
+      lookFn = siteOf (ex tInt (Match CaseMatch [local vT] [someArm, noneArm]))
+      escapeFn = siteOf (call tInt "observe" [local vT])
+      unreadFn = siteOf (int 3)
+  check "variant twin: each constructor is the discriminant, its fields and zero padding"
+    (Typed.planCore Typed.noRewrites vLayout twinFn == Right ([key 41, key 40],
+      CIf (CVar (key 40)) (app "$product.pack2" [CMk 1 1 [], CVar (key 41)]) (app "$product.pack2" [CMk 1 0 [], CInt 0])))
+  check "variant site: a test reads the discriminant and a field the word after it"
+    (Typed.planCore Typed.noRewrites vLayout lookFn == Right ([key 41],
+      CLet (key 42) (app twinName [CVar (key 41), CMk 1 1 []])
+        (CIf (CTagEq 1 1 (CProj 0 (CVar (key 42)))) (CLet (key 43) (CProj 1 (CVar (key 42))) (CVar (key 43))) (CInt 0))))
+  check "variant site: a value read whole is refused" (isLeft (Typed.planCore Typed.noRewrites vLayout escapeFn))
+  check "variant site: a local not read keeps its words unread" (isRight (Typed.planCore Typed.noRewrites vLayout unreadFn))
   putStrLn "LowerTyped: fib, guarded match tail, covered Bool case, and typed region bodies agree with erased lowering; refusals hold; emission takes agreeing typed functions and reports a differing one"

@@ -25,7 +25,7 @@
 -- reads its fields from that value (Codegen.Lower.unpackProduct). The call
 -- still says which product the value is.
 module Core.Typed.ProductReturns
-  (Answer(..),Leaf(..),answersClosed,admitted,sitesClosed,twinKey,twinsClosed,redirectReturnsClosed) where
+  (Answer(..),Leaf(..),answersClosed,admitted,sitesClosed,twinKey,twinsClosed,redirectReturnsClosed,mapLeaves) where
 import Core.Typed.Syntax
 import Core.Typed.Close
 import Core.Typed.Walk
