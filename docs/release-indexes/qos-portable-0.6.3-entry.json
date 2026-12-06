@@ -1,0 +1,16 @@
+{
+  "component": "qos-portable",
+  "version": "0.6.3",
+  "platform": "macos-arm64",
+  "url": "https://github.com/hyperswine/qos/releases/download/desktop-v0.6.3/qos-portable-0.6.3-macos-arm64.tar.gz",
+  "sha256": "1ff53e5ba0bc837fa67ec4115c5fbff84bb3a49bc3cdeac99e9e548fb1514664",
+  "size": 22983941,
+  "minimumOS": "27.2",
+  "requires": [
+    "xcode-clt",
+    "homebrew:libgit2",
+    "homebrew:libarchive",
+    "homebrew:glfw"
+  ],
+  "yanked": false
+}
