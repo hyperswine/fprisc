@@ -778,6 +778,18 @@ planExpr layout = go
               _ -> Left "typed lowering: reuse of a value that is not written in place"
         built <- over x'
         pure (built, n1)
+      -- a local pack, as erasure marks it: each product of the tree is its
+      -- fields in registers (lowerBind gives the tree one join)
+      LocalPack x -> do
+        (x', n1) <- go n x
+        let over c = case c of
+              PLet k a b -> PLet k a <$> over b
+              PIf t a b -> PIf t <$> over a <*> over b
+              PErr _ -> pure c
+              PMk _ _ fs | length fs >= 2, length fs <= 8 -> pure (PApp (packName (length fs)) fs)
+              _ -> Left "typed lowering: a local pack that does not end in products"
+        packed <- over x'
+        pure (packed, n1)
       Let p a b -> do
         (a', n1) <- go n a
         (b', n2) <- go n1 b
@@ -1096,6 +1108,7 @@ formName = \case
   ListBuilder {} -> "list builder"
   SetField {} -> "field store"
   ReuseCell {} -> "cell reuse"
+  LocalPack {} -> "local pack"
   _ -> "node"
 
 -- A primitive application other than the integer operators (slice 3c) is

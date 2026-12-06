@@ -2,7 +2,7 @@
 -- Native semantic passes operate on a complete owned program before erasure.
 -- Layout authority stays attached to the closed product it helped construct.
 module Core.Typed.Pipeline
-  (ClosedProgram,closeProgram,specializeProgramWith,specializeProgramsWithDecisions,inlineProgramsWithDecisions,closedDecisions,closedTouched,planVectorReads,normalizeProgram,caseKnownProgram,localProductsProgram,resolveKnownProgram,closedArities,fusePrograms,fuseListProgramsWithHelpers,trmcPrograms,fieldWorkersPrograms,productReturnsPrograms,variantReturnsPrograms,reusePrograms,callRegionsProgram,closedInput,closedDefinitions,closedLayouts,verifyClosedProgram) where
+  (ClosedProgram,closeProgram,specializeProgramWith,specializeProgramsWithDecisions,inlineProgramsWithDecisions,closedDecisions,closedTouched,planVectorReads,normalizeProgram,caseKnownProgram,localProductsProgram,localPacksProgram,resolveKnownProgram,closedArities,fusePrograms,fuseListProgramsWithHelpers,trmcPrograms,fieldWorkersPrograms,productReturnsPrograms,variantReturnsPrograms,reusePrograms,callRegionsProgram,closedInput,closedDefinitions,closedLayouts,verifyClosedProgram) where
 import qualified Core.Typed.Syntax as D
 import Core.Typed.Program
 import Core.Typed.Syntax
@@ -225,6 +225,18 @@ localProductsProgram copied elided input=do
       namespace=programNamespace (closedInput input)
   stepped<-M.traverseWithKey (\name f->if name `S.member` elided then pure (f,False)
     else LocalProducts.localProductsClosed namespace types copied f) (closedDefinitions input)
+  let output=ClosedProgram (closedInput input) (closedLayouts input) (M.map fst stepped) (closedDecisions input)
+        (S.fromList [name | (name,(_,changed))<-M.toList stepped,changed])
+  verifyLinkedStep output
+  pure output
+
+-- Local packs (Core.Typed.LocalProducts.localPacksClosed), the last link
+-- stage; `packed`: the widths whose cheap trees answer in registers.
+localPacksProgram :: (Int -> Bool) -> S.Set String -> ClosedProgram -> Either String ClosedProgram
+localPacksProgram packed elided input=do
+  let types=programTypes (closedInput input)
+  stepped<-M.traverseWithKey (\name f->if name `S.member` elided then pure (f,False)
+    else LocalProducts.localPacksClosed types packed f) (closedDefinitions input)
   let output=ClosedProgram (closedInput input) (closedLayouts input) (M.map fst stepped) (closedDecisions input)
         (S.fromList [name | (name,(_,changed))<-M.toList stepped,changed])
   verifyLinkedStep output

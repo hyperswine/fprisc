@@ -12,7 +12,7 @@ import Core.Region.Syntax (Hook(..),hookName,packState,receiveReady)
 import Core.Typed.Verify (verifyFunctionWith)
 import Core.Typed.Layout (recordShapes,closedRowShape)
 import Type.Relation (fieldType)
-import Core.Syntax (Core(..))
+import Core.Syntax (Core(..),packName)
 import Control.Monad (unless, foldM, forM)
 import Control.Monad.Except
 import Control.Monad.State.Strict (lift)
@@ -107,6 +107,19 @@ eraseWith annotation region contracts types layout f = runExceptT $ do
               CErr _->pure c
               CMk _ _ (_:_)->pure (CApp (CApp (CVar "$reuse.fresh") (CVar n)) c)
               _->throwError "typed Core erasure: reuse of a value that is not written in place"
+        go env names body >>= over
+      -- a local pack: each product of the tree is its fields in registers,
+      -- `$product.packN`, which the lowering gives one join with a
+      -- parameter per field (Codegen.Lower.lowerProduct)
+      LocalPack body -> do
+        let over c=case c of
+              CLet y a b->CLet y a <$> over b
+              CIf t a b->CIf t <$> over a <*> over b
+              CErr _->pure c
+              CMk _ _ fs | length fs>=2,length fs<=8->do
+                unless (M.notMember (packName (length fs)) names) (throwError "typed Core erasure: display spelling would capture a pack")
+                pure (foldl CApp (CVar (packName (length fs))) fs)
+              _->throwError "typed Core erasure: a local pack that does not end in products"
         go env names body >>= over
       LayoutLiteral spec -> pure (CStr spec)
       CallRegion body->do

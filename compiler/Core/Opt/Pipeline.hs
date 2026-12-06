@@ -15,9 +15,7 @@ import Reuse (reuseProgramWithImports, poolResetters)
 import Control.Monad (foldM, unless)
 import qualified Data.Map.Strict as M
 import qualified Data.Set as S
-import Data.Maybe (isJust)
 import Compiler.DataLayout (tupWideBase)
-import Core.Syntax (packName)
 
 data OptimizationOptions = OptimizationOptions
   { optPairReturns :: Bool, optProductWidth :: Int, optNormalize :: Bool, optReuse :: Bool,
@@ -29,11 +27,13 @@ data OptimizationOptions = OptimizationOptions
     optMapBodies :: Prog }
   deriving (Eq, Show)
 
--- The erased optimizer's scalar workers and local products are gone:
--- scalar workers were opt-in and measured neutral, and checked code takes
--- local products apart (Core.Typed.LocalProducts); see
--- docs/2026-12-06-PIPELINE-STEP-6-LOCAL-PRODUCTS.md.
-data CorePass = NormalizeForReuse | ReuseConstructors | BuildStrings | PairReturns | LocalPacks
+-- The erased optimizer's scalar workers, local products and local packs
+-- are gone: scalar workers were opt-in and measured neutral, and checked
+-- code takes local products apart and packs the rest
+-- (Core.Typed.LocalProducts); see
+-- docs/2026-12-06-PIPELINE-STEP-6-LOCAL-PRODUCTS.md and
+-- docs/2026-12-06-PIPELINE-STEP-6-LOCAL-PACKS.md.
+data CorePass = NormalizeForReuse | ReuseConstructors | BuildStrings | PairReturns
   deriving (Eq, Show)
 
 data PassReport = PassReport
@@ -74,7 +74,7 @@ optimizeCoreWithProducts :: ProductParameters -> S.Set Name -> Prog -> Optimizat
 optimizeCoreWithProducts products _checked imports opts elide input = do
   verifyPassResult input input M.empty
   fst <$> foldM run (OptimizedCore input M.empty [] (S.empty,S.empty),products)
-    [NormalizeForReuse, ReuseConstructors, BuildStrings, PairReturns, LocalPacks]
+    [NormalizeForReuse, ReuseConstructors, BuildStrings, PairReturns]
   where
     run (state,facts) pass = do
       let before = optimizedProgram state
@@ -89,11 +89,6 @@ optimizeCoreWithProducts products _checked imports opts elide input = do
             -- where reuse is (64-bit, fuelled, no ARC: the runtime has it)
             BuildStrings -> let p=if optReuse opts then buildStrings before else before
                             in (p,optimizedSignatures state,["string pieces: "++n | (n,b)<-M.toList p, M.lookup n before /= Just b],optReuse opts)
-            -- after every pass that reads call results: the twins are the last functions made
-            LocalPacks
-              | optReuse opts && optPairReturns opts ->
-                  (localProductsWith (\n->n>=2 && n<=8) (Just packName) before,optimizedSignatures state,[],True)
-              | otherwise -> (before,optimizedSignatures state,[],False)
             PairReturns
               | optPairReturns opts ->
                   let width=optProductWidth opts
@@ -261,131 +256,3 @@ buildStringsIn b0=if hasStrcat b0 then go b0 else b0
     unstr x=x
     -- runtime/fpr.h: Tup2 4, Tup3 5, Tup4..Tup8 10..14, wider T_TUPN + n
     tupleTid n | n==2=4 | n==3=5 | n<=8=n+6 | otherwise=tupWideBase+n
-
--- Local products. A let whose value is a tree of lets and ifs ending in one
--- constructor shape (a tuple, a record), used only through projections,
--- never needs the cell: each field gets a let of its own, over a copy of
--- the tree that keeps that field. Only for trees that are cheap and pure
--- (arithmetic, comparisons, projections, tests, ticks; no call, no
--- allocation): the copies repeat that work instead of allocating. The
--- first copy evaluates what the original did up to its first field, so
--- the first trap is the original's. (An inlined pair-returning helper,
--- sim's bounce, leaves this shape.)
---
--- With a pack (LocalPacks, the last pass: private products exist), a tree of
--- two to eight fields is not copied: its leaves become $product.packN and
--- the typed lowering gives the tree one join with a parameter per field
--- (Codegen.Lower productWidth). The branches are tested once, as written.
-localProductsWith :: (Int -> Bool) -> Maybe (Int -> Name) -> Prog -> Prog
-localProductsWith wanted pack=M.map (\fn@(ps,b)->if any isCandidate (lets b) then (ps,go (uses b) b) else fn)
-  where
-    lets b=[(t,rhs) | CLet t rhs _<-nodesOf b]
-    nodesOf x=x:concatMap nodesOf (kids x)
-    isCandidate (_,rhs)=case prefix rhs of (_,tree) -> isJust (shape tree)
-    -- each variable's uses, in one walk: projected fields, shapes tested
-    -- (as an if's condition), and whether it is used any other way
-    uses b=M.fromListWith merge (walk b)
-    merge (a1,b1,c1) (a2,b2,c2)=(max a1 a2,S.union b1 b2,c1 || c2)
-    walk x=case x of
-      CProj i (CVar y) -> [(y,(i,S.empty,i<0))]
-      CIf (CTagEq tg v (CVar y)) a b -> (y,(-1,S.singleton (tg,v),False)):walk a++walk b
-      CVar y -> [(y,(-1,S.empty,True))]
-      _ -> concatMap walk (kids x)
-    go info e=case e of
-      -- the lets in front of the branches run once, outside (typed
-      -- binders are unique: floating them captures nothing); only the
-      -- branching part is copied
-      CLet t rhs body | (front,tree)<-prefix rhs, Just sh@(tg,v,n)<-shape tree, n>=1, wanted n, Just mk<-pack, cheapTree tree,
-                        projectedOnly info t sh ->
-        go info (front (CLet t (leaves (foldl CApp (CVar (mk n))) tree) (tests t sh body)))
-      CLet t rhs body | (front,tree)<-prefix rhs, Just sh@(tg,v,n)<-shape tree, n>=1, wanted n, cheapTree tree,
-                        size tree<=64, projectedOnly info t sh ->
-        let names=[t++"#"++show i | i<-[0..n-1]]
-            copies=[rename (t++"#"++show i++".") M.empty (leaves (!!i) tree) | i<-[0..n-1]]
-            body'=subst t sh names body
-        in go info (front (foldr (\(nm,c) b->CLet nm c b) body' (zip names copies)))
-      CLet k a b -> CLet k (go info a) (go info b)
-      CApp f a -> CApp (go info f) (go info a)
-      CIf c a b -> CIf (go info c) (go info a) (go info b)
-      CMk t v fs -> CMk t v (map (go info) fs)
-      CProj k a -> CProj k (go info a)
-      CTagEq t v a -> CTagEq t v (go info a)
-      CLam qs b -> CLam qs (go info b)
-      _ -> e
-    prefix x=case x of
-      CLet k a b | CIf _ _ _<-a -> (id,x)
-                 | otherwise -> let (f,t')=prefix b in (CLet k a . f,t')
-      _ -> (id,x)
-    shape x=case x of
-      CLet _ _ b -> shape b
-      CIf _ a b -> case (shape a,shape b) of
-        (Just sa,Just sb) | sa==sb -> Just sa
-        (Just sa,Nothing) | isErr b -> Just sa
-        (Nothing,Just sb) | isErr a -> Just sb
-        _ -> Nothing
-      CMk t v fs -> Just (t,v,length fs)
-      _ -> Nothing
-    isErr x=case x of CErr _ -> True; CLet _ _ b -> isErr b; _ -> False
-    leaves f x=case x of
-      CLet k a b -> CLet k a (leaves f b)
-      CIf c a b -> CIf c (leaves f a) (leaves f b)
-      CMk _ _ fs -> f fs
-      _ -> x
-    cheapTree x=case x of
-      CLet _ a b -> cheap a && cheapTree b
-      CIf c a b -> cheap c && cheapTree a && cheapTree b
-      CMk _ _ fs -> all cheap fs
-      CErr _ -> True
-      _ -> False
-    cheap x=case x of
-      CVar _ -> True
-      CInt _ -> True
-      CProj _ a -> cheap a
-      CTagEq _ _ a -> cheap a
-      CLet _ a b -> cheap a && cheap b
-      CIf c a b -> cheap c && cheap a && cheap b
-      CApp (CVar "$fuel") (CInt _) -> True
-      CApp (CApp (CVar op) a) b | op `elem` ["+","-","*","/","==","!=","<",">","<=",">="] -> cheap a && cheap b
-      _ -> False
-    size x=1+sum (map size (kids x))
-    kids x=case x of
-      CLet _ a b -> [a,b]; CIf c a b -> [c,a,b]; CApp f a -> [f,a]; CMk _ _ fs -> fs
-      CProj _ a -> [a]; CTagEq _ _ a -> [a]; CLam _ b -> [b]; _ -> []
-    -- every use of t a projection of one of its n fields, or a test of
-    -- its shape (an if's condition: always true); typed binders are unique,
-    -- so the function-wide walk speaks for t's scope
-    projectedOnly info t (tg,v,n)=case M.lookup t info of
-      Nothing -> True
-      Just (maxField,shapes,other) -> not other && maxField<n && all (==(tg,v)) (S.toList shapes)
-    -- only the shape tests go (always true); projections stay, of the pack
-    tests t sh@(tg,v,_) x=let tests' = tests t sh in case x of
-      CIf (CTagEq tg' v' (CVar y)) a _ | y==t, (tg',v')==(tg,v) -> tests' a
-      CLet k a b -> CLet k (tests' a) (tests' b)
-      CApp f a -> CApp (tests' f) (tests' a)
-      CIf c a b -> CIf (tests' c) (tests' a) (tests' b)
-      CMk tg2 v2 fs -> CMk tg2 v2 (map tests' fs)
-      CProj k a -> CProj k (tests' a)
-      CTagEq tg2 v2 a -> CTagEq tg2 v2 (tests' a)
-      CLam qs b -> CLam qs (tests' b)
-      _ -> x
-    subst t sh@(tg,v,_) names x=let subst' = subst t sh names in case x of
-      CIf (CTagEq tg' v' (CVar y)) a _ | y==t, (tg',v')==(tg,v) -> subst' a
-      CProj i (CVar y) | y==t -> CVar (names!!i)
-      CLet k a b -> CLet k (subst' a) (subst' b)
-      CApp f a -> CApp (subst' f) (subst' a)
-      CIf c a b -> CIf (subst' c) (subst' a) (subst' b)
-      CMk tg2 v2 fs -> CMk tg2 v2 (map subst' fs)
-      CProj k a -> CProj k (subst' a)
-      CTagEq tg2 v2 a -> CTagEq tg2 v2 (subst' a)
-      CLam qs b -> CLam qs (subst' b)
-      _ -> x
-    -- a copy's binders under a prefix of its own (binders stay unique)
-    rename pre env x=case x of
-      CVar v -> CVar (M.findWithDefault v v env)
-      CLet k a b -> let k'=pre++k in CLet k' (rename pre env a) (rename pre (M.insert k k' env) b)
-      CApp f a -> CApp (rename pre env f) (rename pre env a)
-      CIf c a b -> CIf (rename pre env c) (rename pre env a) (rename pre env b)
-      CMk tg v fs -> CMk tg v (map (rename pre env) fs)
-      CProj k a -> CProj k (rename pre env a)
-      CTagEq tg v a -> CTagEq tg v (rename pre env a)
-      _ -> x

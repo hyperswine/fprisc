@@ -37,6 +37,7 @@ mapChildrenM f e = (\node -> e {exprNode=node}) <$> case exprNode e of
   ListBuilder root cursor x->ListBuilder root cursor <$> f x
   SetField base index value->SetField <$> f base <*> pure index <*> f value
   ReuseCell root x->ReuseCell root <$> f x
+  LocalPack x->LocalPack <$> f x
   n->pure n
   where
     alt (Alternative ps gs b)=Alternative ps <$> traverse guard gs <*> f b

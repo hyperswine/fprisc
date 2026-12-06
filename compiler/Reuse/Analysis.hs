@@ -5,7 +5,7 @@
 module Reuse.Analysis where
 
 import Core.Opt.Normalize (normIn)
-import Core.Syntax (Core(..), Prog, Name)
+import Core.Syntax (Core(..), Prog, Name, packName)
 import Core.Primitives (primArities, entryTickName)
 import Core.Region.Syntax (Hook(..), hookName)
 import qualified Data.Map.Strict as M
@@ -39,8 +39,9 @@ poolResettersWith planned prog = go initial
   where
     base=planned `S.union` S.fromList ("Sys.poolReset":map hookName [CallLeave,LoopLeave,Cycle,ReceiveLoop])
     -- `$reuse.fresh` is a store, not a call (Core.Typed.Reuse writes it
-    -- before this analysis runs)
-    safe=S.fromList (entryTickName:"$fnIs":"$reuse.fresh":map fst primArities++map hookName [CallPending,SequenceNumber,Open,PoolMark,HasRoom])
+    -- before this analysis runs); nor is `$product.packN`, a product's
+    -- fields in registers (Core.Typed.LocalProducts writes it, slice 6f)
+    safe=S.fromList (entryTickName:"$fnIs":"$reuse.fresh":map packName [2..8]++map fst primArities++map hookName [CallPending,SequenceNumber,Open,PoolMark,HasRoom])
     facts=M.map (\(ps,b)->references (S.fromList ps) b) prog
     calls=M.map fst facts
     unknown=S.unions (M.elems calls) S.\\ (M.keysSet prog `S.union` safe)

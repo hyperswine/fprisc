@@ -4,7 +4,7 @@
 --     zipV xs ys = case (xs, ys) of (x :: xr, y :: yr) -> ... | _ -> Nil
 --     inner = if row then (w + g, h) else (w, h + g); (iw, ih) = inner
 --
--- Two rewrites:
+-- Three rewrites:
 --
 -- 1. A local (or a case scrutinee) whose value is a tuple, record or
 --    constructor (not of a linear type) written in place, read only by
@@ -19,19 +19,34 @@
 --    most 64 nodes): each field gets a copy of the tree that keeps that
 --    field. The copies repeat the tests instead of allocating. The first
 --    copy evaluates what the original did up to its first field, so the
---    first trap is the original's. Lets in front of the first test run once,
---    outside. Only at the widths `copied` admits: where private products
---    exist, the erased optimizer's packs answer a tree of two to eight
---    fields through one join (Core.Opt.Pipeline, LocalPacks).
+--    first trap is the original's. Lets, pattern bindings and entry ticks
+--    in front of the first test run once, outside. Only at the widths
+--    `copied` admits: where private products exist, a tree of two to eight
+--    fields is left to rewrite 3.
+-- 3. Local packs (`localPacksClosed`, the last link stage): a local whose
+--    value is such a tree, of any size, at a width the copies leave alone
+--    (two to eight fields, where the target answers products in
+--    registers), read only by field, keeps the tree as it is, marked
+--    (`LocalPack`). Its fields answer in registers: the branches meet in
+--    one join with a parameter per field (Codegen.Lower.lowerProduct), the
+--    tests run once, as written, and no cell is built. What is in front of
+--    the first test runs once, outside, as for the copies. A pack may also
+--    end in an update of a record planned over one layout
+--    (`{ r | f = x }`), which erasure writes as one product. A value that
+--    is only evaluated (the first part of a sequence) is packed the same
+--    way: no field is read, and no cell is built. Erasure writes each
+--    product of the tree as `$product.packN`, as the erased optimizer's
+--    packs did.
 --
--- This is the erased optimizer's LocalProducts, on checked code, so the
--- functions it serves keep the typed lowering.
-module Core.Typed.LocalProducts (localProductsClosed) where
+-- These were the erased optimizer's LocalProducts and LocalPacks passes,
+-- deleted in slices 6a and 6f. On checked code, the functions they serve
+-- keep the typed lowering.
+module Core.Typed.LocalProducts (localProductsClosed,localPacksClosed) where
 import Core.Typed.Syntax
 import Core.Typed.Close
 import Core.Typed.Walk
 import Core.Typed.FieldWorkers (closedRow)
-import Core.Typed.Reuse (cheapTree)
+import Core.Typed.Reuse (cheapTree,cheapBranches)
 import Core.Identity
 import Type.Syntax (Type(..),Scheme(..))
 import Ownership.TypeShape (linShapeT)
@@ -101,6 +116,7 @@ localProductsClosed (Namespace ns) types@(TypeContext linears _) copied input
     hoist t x=case exprNode x of
       Note y->hoist t y
       Let b a rest->x {exprNode=Let b a (hoist t rest)}
+      LetPattern p a rest->x {exprNode=LetPattern p a (hoist t rest)}
       If c a b->bindTo t c (x {exprNode=If (ref t) a b})
       Match CaseMatch [c] alts->bindTo t c (x {exprNode=Match CaseMatch [ref t] alts})
       MatchTail CaseMatch [c] alts k->bindTo t c (x {exprNode=MatchTail CaseMatch [ref t] alts k})
@@ -200,13 +216,46 @@ localProductsClosed (Namespace ns) types@(TypeContext linears _) copied input
       (Record names,_) | Just row<-closedRow ty,i<length names,Just t<-lookup (names!!i) row->t
       _->ty
 
-    -- lets and entry ticks in front of the first test run once
-    prefix t=case exprNode t of
-      Note x->prefix x
-      Let b a rest->let (f,r)=prefix rest in (\inner->Expr (exprType inner) (exprShape inner) Generated Nothing (Let b a (f inner)),r)
-      Sequence a rest | EntryTick<-exprNode (unNote a)->
-        let (f,r)=prefix rest in (\inner->Expr (exprType inner) (exprShape inner) Generated Nothing (Sequence a (f inner)),r)
-      _->(id,t)
+-- Rewrite 3, the last link stage: a local (or a pattern binding, or a value
+-- only evaluated) whose value is a cheap tree of one tuple or record shape
+-- (or an update planned over one record layout), at a width `packed` admits,
+-- read only by field (taken apart by the pattern), keeps the tree, marked
+-- as a local pack. True: something changed.
+localPacksClosed :: TypeContext -> (Int -> Bool) -> ClosedFunction -> Either String (ClosedFunction,Bool)
+localPacksClosed types packed input
+  | count==0=pure (input,False)
+  | otherwise=do
+      output<-rewriteClosed types (\_ _->Right (root',codes')) input
+      pure (output,True)
+  where
+    root=closedRoot input
+    ((root',codes'),count)=runState (do
+      body<-go (functionBody root)
+      codes<-traverse (\c->(\b->c {codeBody=b}) <$> go (codeBody c)) (closedCode input)
+      pure (root {functionBody=body},codes)) (0::Int)
+    go :: Expr -> State Int Expr
+    go e0=do
+      e<-mapChildrenM go e0
+      case exprNode e of
+        Let b rhs body | Just shape<-candidate rhs,isJust (readOnly (binderId b) shape body),readsField (binderId b) shape body->
+          mark rhs (\x->e {exprNode=Let b x body})
+        LetPattern p rhs body | Just shape<-candidate rhs,Just names<-taken shape p,any isJust names->
+          mark rhs (\x->e {exprNode=LetPattern p x body})
+        -- a value only evaluated, such as a field a pattern binding leaves
+        -- out (rewrite 1): its products need no cell either
+        Sequence a rest | Just _<-candidate a->
+          mark a (\x->e {exprNode=Sequence x rest})
+        _->pure e
+    candidate rhs=case treeWith packLeaf cheapBranches rhs of
+      Just shape | packable shape,packed (width shape),joinFree (branching rhs)->Just shape
+      _->Nothing
+    packable shape=case shape of Tuple _->True;Record _->True;Con _ _->False
+    -- what is in front of the first test runs once, outside
+    mark rhs rebuild=do
+      modify (+1)
+      let (front,branching')=prefix rhs
+          marked=Expr (exprType branching') (exprShape branching') Generated Nothing (LocalPack branching')
+      pure (front (rebuild marked))
 
 -- A product shape: a tuple of n fields, or a record with its field names in
 -- layout order.
@@ -223,6 +272,54 @@ width (Con _ tys)=length tys
 unNote :: Expr -> Expr
 unNote e=case exprNode e of Note x->unNote x;_->e
 
+-- A pack ends in products on every path. Erasure gives an arm of a `case`
+-- that needs more than one test, and is not the last, a join for the arms
+-- after it (Core.Typed.Erase.caseArmsWith): a lambda, which is not a
+-- product. A `case` with such an arm is not packed.
+joinFree :: Expr -> Bool
+joinFree x=case exprNode x of
+  Note y->joinFree y
+  Let _ _ b->joinFree b
+  Sequence _ b->joinFree b
+  If _ a b->joinFree a && joinFree b
+  Match CaseMatch [_] alts->
+    and [tests p+length gs<=1 | Alternative [p] gs _<-drop 1 (reverse alts)] && all (\(Alternative _ _ arm)->joinFree arm) alts
+  MatchTail CaseMatch [_] alts k->joinFree k && all (\(Alternative _ _ arm)->joinFree arm) alts
+  _->True
+  where
+    tests p=case patNode p of
+      IntegerPattern _->1::Int
+      StringPattern _->1
+      ConstructorPattern _ ps->1+sum (map tests ps)
+      TuplePattern ps->1+sum (map tests ps)
+      _->0
+
+-- Some field of the local is read. A local only tested for its shape is
+-- not packed: the let normalization after the link stages
+-- (Core.Opt.Normalize.normIn, and the typed plan's copy of it) moves the
+-- value of a let read only by a tag test into the test, and a pack is
+-- lowered only where it is bound.
+readsField :: BinderId -> Shape -> Expr -> Bool
+readsField x0 shape body=any here (everything body)
+  where
+    xs=aliases x0 body
+    everything n=n:concatMap everything (getConst (mapChildrenM (\c->Const [c]) n))
+    here n=case exprNode n of
+      RecordField b (_:_)->isX b
+      PlannedUpdate b (UpdatePlan _ branches)->isX b && or [kept u | UpdateBranch _ fs<-branches,(_,u)<-fs]
+      LetPattern p b _->isX b && splits p
+      Match _ ss alts->or [isX s && any (place i) alts | (i,s)<-zip [0..] ss]
+      MatchTail _ ss alts _->or [isX s && any (place i) alts | (i,s)<-zip [0..] ss]
+      _->False
+    kept u=case u of ReplaceField _->False;_->True
+    place i (Alternative ps _ _)=case drop i ps of
+      p:_->splits p
+      []->False
+    splits p=maybe False (any isJust) (taken shape p)
+    isX b=case exprNode (unNote b) of
+      Var (Local u)->u `S.member` xs
+      _->False
+
 trivial :: Expr -> Bool
 trivial e=case exprNode (unNote e) of
   Var (Local _)->True
@@ -237,6 +334,7 @@ headTest :: Expr -> Maybe Expr
 headTest e=case exprNode e of
   Note x->headTest x
   Let _ _ rest->headTest rest
+  LetPattern _ _ rest->headTest rest
   If c _ _ | not (variable c)->Just c
   Match CaseMatch [c] _ | not (variable c)->Just c
   MatchTail CaseMatch [c] _ _ | not (variable c)->Just c
@@ -266,8 +364,30 @@ written e=case exprNode x of
 -- entry ticks in front of its first test run once, outside the copies, so only what comes
 -- after them must be cheap.
 tree :: Expr -> Maybe Shape
-tree e
-  | not (cheapTree (branching e))=Nothing
+tree=treeWith copyable cheapTree
+
+-- The products a copy keeps one field of: a tuple or record written in
+-- place.
+copyable :: Expr -> Maybe Shape
+copyable x=case written x of
+  Just (Con _ _)->Nothing
+  shape->shape
+
+-- The products a pack ends in: those, and an update of a record planned
+-- over one layout, which erasure writes in place, a product of every field
+-- of that layout (Core.Typed.Erase.plannedUpdate). Field reads of such a
+-- record have that layout only, so the pack answers them all.
+packLeaf :: Expr -> Maybe Shape
+packLeaf x=case exprNode (unNote x) of
+  PlannedUpdate _ (UpdatePlan _ [UpdateBranch _ fs@(_:_)])->Just (Record (map fst fs))
+  _->copyable x
+
+-- `leaf`: the products the tree may end in; `cheapEnough`: the test of
+-- what comes after the lets in front (a tree that is copied is bounded in
+-- size, a pack is not)
+treeWith :: (Expr -> Maybe Shape) -> (Expr -> Bool) -> Expr -> Maybe Shape
+treeWith leaf cheapEnough e
+  | not (cheapEnough (branching e))=Nothing
   | otherwise=case shapes e of
       Just [s]->Just s
       _->Nothing
@@ -276,20 +396,33 @@ tree e
       Note y->shapes y
       Let _ _ b->shapes b
       Sequence t b | EntryTick<-exprNode (unNote t)->shapes b
+      LetPattern _ _ b->shapes b
       If _ a b->merge <$> shapes a <*> shapes b
       Match CaseMatch [_] alts->foldr merge [] <$> traverse (\(Alternative _ _ arm)->shapes arm) alts
       MatchTail CaseMatch [_] alts k->foldr merge [] <$> traverse shapes (k:[arm | Alternative _ _ arm<-alts])
       Fail _->Just []
-      _->case written x of
-        Just (Con _ _)->Nothing
-        shape->(:[]) <$> shape
+      _->(:[]) <$> leaf x
     merge a b=foldr (\s acc->if s `elem` acc then acc else s:acc) b a
 
--- A tree without the lets and entry ticks in front of its first test.
+-- The lets, pattern bindings and entry ticks in front of the first test of
+-- a tree, which run once, outside the copies or the pack, and what follows
+-- them.
+prefix :: Expr -> (Expr -> Expr,Expr)
+prefix t=case exprNode t of
+  Note x->prefix x
+  Let b a rest->let (f,r)=prefix rest in (\inner->Expr (exprType inner) (exprShape inner) Generated Nothing (Let b a (f inner)),r)
+  LetPattern p a rest->let (f,r)=prefix rest in (\inner->Expr (exprType inner) (exprShape inner) Generated Nothing (LetPattern p a (f inner)),r)
+  Sequence a rest | EntryTick<-exprNode (unNote a)->
+    let (f,r)=prefix rest in (\inner->Expr (exprType inner) (exprShape inner) Generated Nothing (Sequence a (f inner)),r)
+  _->(id,t)
+
+-- A tree without the lets, pattern bindings and entry ticks in front of its
+-- first test.
 branching :: Expr -> Expr
 branching e=case exprNode e of
   Note x->branching x
   Let _ _ rest->branching rest
+  LetPattern _ _ rest->branching rest
   Sequence t rest | EntryTick<-exprNode (unNote t)->branching rest
   _->e
 

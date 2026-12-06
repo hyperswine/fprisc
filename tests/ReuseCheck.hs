@@ -37,6 +37,12 @@ main = do
                                 ("tidy",(["p"],CApp (v "boundary") (v "p"))),("other",(["q"],v "q"))])
       `S.intersection` S.fromList ["boundary","tidy","other"] == S.fromList ["boundary","tidy"])
   check "unknown foreign call is a reset barrier" (not (marked (CLet "z" (CApp (v "foreignReset") (CInt 0)) rebuild)))
+  -- a local pack is a product's fields in registers, not a call (slice 6f)
+  let packed=CApp (CApp (v "$product.pack2") (CInt 0)) (CInt 1)
+  check "a local pack is not a reset barrier" (marked (CLet "z" packed rebuild))
+  check "a function with a local pack does not reset the pool"
+    ("move" `S.notMember` poolResetters (M.singleton "move" (["a","b"],
+      CLet "t" (CApp (CApp (v "$product.pack2") (v "a")) (v "b")) (CProj 0 (v "t")))))
   check "borrowed parameter unchanged" (reuseFresh rebuild==rebuild)
   let width n = CLet "r" (mk (replicate n (CInt 0)))
         (mk [CProj i (v "r") | i<-[0..n-1]])

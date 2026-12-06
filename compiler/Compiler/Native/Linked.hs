@@ -3,7 +3,7 @@
 -- one artifact emits each symbol. Private code keeps its source owner/contract.
 module Compiler.Native.Linked
   (ArtifactId(..),NativeArtifact,artifact,artifactId,artifactCore,artifactExports,artifactElided,
-   LinkedProgram,linkArtifacts,specializeLinked,specializeLinkedWithDecisions,inlineLinked,inlineLinkedWithDecisions,planVectorReadsLinked,normalizeLinked,caseKnownLinked,localProductsLinked,resolveKnownLinked,fuseLinked,fuseListLinkedWithHelpers,trmcLinked,fieldWorkersLinked,productReturnsLinked,variantReturnsLinked,reuseLinked,callRegionsLinked,linkedArtifacts,linkedSymbols,SymbolKey(..),SymbolOwner(..),Definition(..)) where
+   LinkedProgram,linkArtifacts,specializeLinked,specializeLinkedWithDecisions,inlineLinked,inlineLinkedWithDecisions,planVectorReadsLinked,normalizeLinked,caseKnownLinked,localProductsLinked,localPacksLinked,resolveKnownLinked,fuseLinked,fuseListLinkedWithHelpers,trmcLinked,fieldWorkersLinked,productReturnsLinked,variantReturnsLinked,reuseLinked,callRegionsLinked,linkedArtifacts,linkedSymbols,SymbolKey(..),SymbolOwner(..),Definition(..)) where
 import Compiler.Native.Core
 import Compiler.DataLayout
 import Core.Typed.Program
@@ -206,6 +206,18 @@ localProductsLinked :: (Int -> Bool) -> LinkedProgram -> Either String (LinkedPr
 localProductsLinked copied p=do
   stepped<-mapM (\a->do
     core<-localProductsNative copied (artifactElided a) (artifactCore a)
+    case core of
+      Nothing->pure (a,False)
+      Just c->(\x->(x,True)) <$> artifact (artifactId a) (artifactExports a) (artifactElided a) c) (M.elems (linkedArtifacts p))
+  let n=length (filter snd stepped)
+  if n>0 then (\q->(q,n)) <$> linkArtifacts (map fst stepped) else pure (p,0)
+
+-- Local packs, the last stage (Core.Typed.LocalProducts.localPacksClosed):
+-- `packed`, the widths whose cheap trees answer their fields in registers.
+localPacksLinked :: (Int -> Bool) -> LinkedProgram -> Either String (LinkedProgram,Int)
+localPacksLinked packed p=do
+  stepped<-mapM (\a->do
+    core<-localPacksNative packed (artifactElided a) (artifactCore a)
     case core of
       Nothing->pure (a,False)
       Just c->(\x->(x,True)) <$> artifact (artifactId a) (artifactExports a) (artifactElided a) c) (M.elems (linkedArtifacts p))

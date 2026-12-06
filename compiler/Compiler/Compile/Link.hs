@@ -80,7 +80,7 @@ linkAndOptimize opts codegen irPolicy remarkMode callbackMode (productWidth, loo
   -- A tuple or record built only to be taken apart is kept in locals, one
   -- per field (Core.Typed.LocalProducts); where the target has reuse, as
   -- the erased optimizer's local products were. Cheap trees are copied per
-  -- field at the widths the erased optimizer's packs do not take.
+  -- field at the widths the local packs (the last stage) do not take.
   (local, localNotes) <- case reuse of
     Just (_, packed) | Options.cgLocalProducts codegen -> do
       (out, n) <- checkedStage "checked local products" (Linked.localProductsLinked (not . packed) resolved)
@@ -127,6 +127,17 @@ linkAndOptimize opts codegen irPolicy remarkMode callbackMode (productWidth, loo
     if productWidth < 2 || not (Options.cgTypedLower codegen)
       then pure (reused, [])
       else checkedStage "checked variant returns" (Linked.variantReturnsLinked (loopMembers plan) productWidth reused)
-  pure (variants, plan, notes, localNotes ++ trmcNotes ++ fieldNotes ++ returnNotes ++ reuseNotes ++ variantNotes)
+  -- A local whose value is a cheap tree of tests ending in one tuple or
+  -- record (or an update over one record layout), at a width the copies
+  -- above leave alone, and read only by field or only evaluated, answers
+  -- its fields in registers (Core.Typed.LocalProducts, local packs). Last,
+  -- as the erased optimizer's packs were (slice 6f deleted them): the
+  -- twins are all made.
+  (packs, packNotes) <- case reuse of
+    Just (_, packed) | Options.cgLocalProducts codegen, any packed [2 .. 8] -> do
+      (out, n) <- checkedStage "checked local packs" (Linked.localPacksLinked packed variants)
+      pure (out, ["# typed local packs: artifacts=" ++ show n | n > 0])
+    _ -> pure (variants, [])
+  pure (packs, plan, notes, localNotes ++ trmcNotes ++ fieldNotes ++ returnNotes ++ reuseNotes ++ variantNotes ++ packNotes)
   where
     checkedStage label = either (Left . ((label ++ ": ") ++)) Right

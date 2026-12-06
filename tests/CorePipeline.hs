@@ -69,8 +69,8 @@ main = do
     Left (ErrorCall msg) -> "cannot be verified" `isInfixOf` msg
     Right _ -> False)
   check "named pass order" (map passName (optimizationReports result)==
-    [NormalizeForReuse,ReuseConstructors,BuildStrings,PairReturns,LocalPacks])
-  check "pass activation" (map passEnabled (optimizationReports result)==[True,True,True,False,False])
+    [NormalizeForReuse,ReuseConstructors,BuildStrings,PairReturns])
+  check "pass activation" (map passEnabled (optimizationReports result)==[True,True,True,False])
   check "missing function refused" (failed (verifyPassResult source M.empty M.empty))
   check "entry arity drift refused" (failed (verifyPassResult source (M.singleton "sum" (["n"],CInt 0)) M.empty))
   check "duplicate parameters refused" (failed (optimizeCore none S.empty (M.singleton "f" (["x","x"],v "x"))))

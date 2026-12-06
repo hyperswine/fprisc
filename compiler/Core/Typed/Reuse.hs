@@ -36,7 +36,7 @@
 --
 -- Not here yet, and still found by the erased pass that runs after erasure:
 -- list spines, elements and owned maps (Reuse.ListSpine).
-module Core.Typed.Reuse (reuseClosed,Plan(..),planClosed,handedClosed,workerClosed,consuming,cheapTree) where
+module Core.Typed.Reuse (reuseClosed,Plan(..),planClosed,handedClosed,workerClosed,consuming,cheapTree,cheapBranches) where
 import Core.Typed.Syntax
 import Core.Typed.Close
 import Core.Typed.Walk
@@ -56,9 +56,9 @@ import qualified Data.Set as S
 -- over a cell. Twins that answer their fields in registers build nothing at
 -- their results, and the list builders' cells follow their own protocol:
 -- both are left as they are.
--- `scalarized`: the widths whose cheap local products the erased optimizer
--- keeps in registers (Core.Opt.Pipeline.localProductsWith); such a local
--- needs no cell, so it is not made a root, unless it is updated.
+-- `scalarized`: the widths whose cheap local products the last link stage
+-- keeps in registers (Core.Typed.LocalProducts.localPacksClosed); such a
+-- local needs no cell, so it is not made a root, unless it is updated.
 -- `plans`: the consuming workers a call may hand its root to; the input
 -- imports their contracts.
 reuseClosed :: Namespace -> TypeContext -> (Int -> Bool) -> S.Set String -> M.Map String Plan -> ClosedFunction -> Either String (ClosedFunction,Int)
@@ -318,7 +318,12 @@ freshShape e
 -- An approximation from above: a local it leaves out is reused by the
 -- erased pass as before.
 cheapTree :: Expr -> Bool
-cheapTree e=bounded 64 e && tree e
+cheapTree e=bounded 64 e && cheapBranches e
+
+-- The same at any size: a tree that is not copied (a local pack,
+-- Core.Typed.LocalProducts.localPacksClosed).
+cheapBranches :: Expr -> Bool
+cheapBranches=tree
   where
     tree x=case exprNode x of
       Note y->tree y
