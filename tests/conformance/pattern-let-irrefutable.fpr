@@ -1,0 +1,20 @@
+# Clause: semantics §6 / patterns design "Refutable block lets": a block `let`
+# whose pattern is irrefutable (a variable, `_`, a tuple, a record, or a
+# constructor of a one-constructor type with irrefutable fields) compiles with
+# no warning and binds every name.
+Pt = Type (Pt Int Int).
+Box = Type (Box Pt String).
+sumPt p =
+  Pt a b = p;
+  a + b.
+unbox bx =
+  Box (Pt x y) label = bx;
+  (_, z) = (x, y);
+  "{label}={x + z}".
+fields r =
+  {name, size} = r;
+  "{name}:{size}".
+main =
+  _ = print (sumPt (Pt 2 3));
+  _ = print (unbox (Box (Pt 4 5) "b"));
+  print (fields {name = "n", size = 7}).

@@ -6,6 +6,8 @@
 #   NAME.exit       optional: the expected exit code of the run (default 0)
 #   NAME.refused    instead of .expected: the program must NOT compile, and the
 #                   compiler's output must contain this file's text
+#   NAME.warned     optional: the build must warn with this file's text; a case
+#                   without one must build with no refutable-binding warning
 #
 # Each program is built once with ./fpr (in parallel) and run one at a time.
 # Native posix only for now; running the same cases under Sol is the next step
@@ -30,6 +32,10 @@ runCase root dir work builds name =
   refusal = "{dir}/{name}.refused";
   if H.isFile refusal then refusedCase name (Str.trim (readPath refusal)) bcode bout berr
   else if bcode != 0 then fail name "build failed: exit {bcode}\n{tail 1500 bout}{tail 1500 berr}"
+  else if H.isFile "{dir}/{name}.warned" and not (Str.contains (Str.trim (readPath "{dir}/{name}.warned")) "{bout}{berr}")
+    then fail name "built, but without the warning \"{Str.trim (readPath "{dir}/{name}.warned")}\"\n{tail 1500 berr}"
+  else if not (H.isFile "{dir}/{name}.warned") and Str.contains "refutable pattern in a binding" "{bout}{berr}"
+    then fail name "unexpected refutable-binding warning\n{tail 1500 berr}"
   else
     results = H.parallel 1 [(name, ["{work}/{name}"], work, [("FPR_HOME",root)], 120000)];
     (l, code, out, err) = (case results of [r] -> r | _ -> error "no result");
