@@ -22,9 +22,9 @@ import Core.Region.Syntax (Hook (..), hookName)
 import qualified Core.Region.Syntax as R
 import qualified Codegen.Lower as Lower
 import Codegen.IR
-import Codegen.Lower (Prim, Reason, L, Cx (..), lowerEntry, refuse, ended, newBlock, newBlock1,
-  open, suspend, resume, emit, emitDo, close, coerce, asVal, asInt, asPred, unify, calleeOf, isPrimName,
-  lowerGlobal, nullaryValue, arithOps, cmpOps, isStaticNominalTid)
+import Codegen.Lower (Prim, Reason, L, Cx (..), lowerEntry, refuse, ended,
+  emitDo, close, coerce, asPred, calleeOf, isPrimName,
+  lowerGlobal, nullaryValue, arithOps, cmpOps)
 import Codegen.Placement (fuelTick)
 import Codegen.Policy
 import Core.Identity (BinderId (..), Namespace (..))
@@ -1218,13 +1218,7 @@ lowerTail cx env expr = ended (go expr) >> pure ()
     go te = case view te of
       VCore -> Lower.lowerTail cx (coreEnv env) (toCore te)
       VLet k a b -> lowerBind cx env k a >>= \env' -> lowerTail cx env' b
-      VIf c t f -> do
-        p <- lowerCond cx env c
-        (bt, _) <- newBlock []
-        (bf, _) <- newBlock []
-        close (TCondBr p bt [] bf [])
-        open bt [] >> lowerTail cx env t
-        open bf [] >> lowerTail cx env f
+      VIf c t f -> lowerCond cx env c >>= \p -> Lower.branchTail p (lowerTail cx env t) (lowerTail cx env f)
       VErr msg -> close (TUnreachable msg)
       VGlobal h | polProfile (cxPolicy cx) == BuiltinArc,
         not (case M.lookup h (cxProg cx) of Just ([], CMk _ _ []) -> True; _ -> False),
@@ -1237,17 +1231,8 @@ lowerTail cx env expr = ended (go expr) >> pure ()
             Lower.lowerTail cx env' core
       VApp h args@(_ : _)
         | Just c <- calleeOf cx h (length args), h /= cxSelf cx, Lower.wholeFor (cxResult cx) (calleeResult c) ->
-            lowerVal cx env te >>= Lower.unpackProduct cx (coreEnv env) (cxResult cx) >>= close . TRetProduct
-        | Just c <- calleeOf cx h (length args) -> do
-            as <- mapM (lowerVal cx env) args
-            if h == cxSelf cx
-              then do
-                as' <- mapM (uncurry coerce) (zip as (cxEntryTys cx))
-                close (TBr (cxEntry cx) as')
-              else do
-                when (calleeResult c /= cxResult cx) $ refuse ("a tail call to " ++ h ++ " answers " ++ show (calleeResult c) ++ ", this function " ++ show (cxResult cx))
-                as' <- mapM (uncurry coerce) (zip as (calleeParams c))
-                close (TTailCall c as')
+            lowerVal cx env te >>= Lower.unpackProduct (cxResult cx) >>= close . TRetProduct
+        | Just c <- calleeOf cx h (length args) -> mapM (lowerVal cx env) args >>= Lower.tailCall cx c
       _ -> do
         r <- lowerVal cx env te
         v <- coerce r (cxResult cx)
@@ -1297,90 +1282,24 @@ lowerVal cx env te = case view te of
   VTick -> mapM_ emitDo (fuelTick (cxPolicy cx)) >> nullaryValue 0 0
   -- no cell to test: the twin answers the one shape the pattern names (Codegen.Lower)
   VTag _ _ c | VVar k <- view c, Just (_, TProduct _) <- M.lookup k env -> nullaryValue 1 1
-  VTag 1 variant c -> do
-    value@(x, ty) <- lowerVal cx env c
-    p <- case (ty, variant) of
-      (TPred, 1) -> pure x
-      (TPred, 0) -> emit TPred (ONot x)
-      _ -> asVal value >>= emit TPred . OTagTest 1 variant
-    pure (p, TPred)
-  VTag t v c -> do
-    x <- lowerVal cx env c >>= asVal
-    let op = if polTypedCase (cxPolicy cx) && isStaticNominalTid t then OVariantTest t v x else OTagTest t v x
-    p <- emit TPred op
-    pure (p, TPred)
+  VTag t v c -> lowerVal cx env c >>= Lower.tagValue (cxPolicy cx) t v
   VLet k a b -> lowerBind cx env k a >>= \env' -> lowerVal cx env' b
-  VIf c t f -> do
-    p <- lowerCond cx env c
-    (bt, _) <- newBlock []
-    (bf, _) <- newBlock []
-    close (TCondBr p bt [] bf [])
-    open bt []
-    rt <- ended (lowerVal cx env t)
-    st <- traverse (const suspend) rt
-    open bf []
-    rf <- ended (lowerVal cx env f)
-    sf <- traverse (const suspend) rf
-    case (rt, rf, st, sf) of
-      (Just r, Nothing, Just c', _) -> resume c' >> pure r
-      (Nothing, Just r, _, Just c') -> resume c' >> pure r
-      (Just r1, Just r2, Just c1, Just c2) -> do
-        let jty = unify (snd r1) (snd r2)
-        (bj, vj) <- newBlock1 jty
-        resume c1
-        vt <- coerce r1 jty
-        close (TBr bj [vt])
-        resume c2
-        vf <- coerce r2 jty
-        close (TBr bj [vf])
-        open bj [(vj, jty)]
-        pure (vj, jty)
-      (Nothing, Nothing, _, _) -> throwError ()
-      _ -> refuse "internal: inconsistent branch termination"
+  VIf c t f -> lowerCond cx env c >>= \p -> Lower.branchValue p (lowerVal cx env t) (lowerVal cx env f)
   VEqInt s n -> do
     ra <- lowerVal cx env s
     rb <- int n
-    compareWith Eq ra rb
+    Lower.compareValues Eq ra rb
   VApp h args
-    | isPrimName cx h, Just o <- M.lookup h arithOps, [a, b] <- args -> do
-        x <- lowerVal cx env a >>= asVal
-        y <- lowerVal cx env b >>= asVal
-        v <- emit TVal (OArithVal o x y)
-        pure (v, TVal)
+    | isPrimName cx h, Just o <- M.lookup h arithOps, [a, b] <- args ->
+        Lower.exactArithmetic o (lowerVal cx env a) (lowerVal cx env b)
     | isPrimName cx h, Just o <- M.lookup h cmpOps, [a, b] <- args -> do
         ra <- lowerVal cx env a
         rb <- lowerVal cx env b
-        compareWith o ra rb
+        Lower.compareValues o ra rb
     | isPrimName cx h -> do
         (env', core) <- delegate cx env h args
         Lower.lowerVal cx env' core
-    | Just c <- calleeOf cx h (length args) -> do
-        when (case calleeResult c of TProduct _ -> True; _ -> False) (refuse ("a product worker call " ++ h ++ " outside a let binding"))
-        as <- mapM (lowerVal cx env) args
-        as' <- mapM (uncurry coerce) (zip as (calleeParams c))
-        v <- emit (calleeResult c) (OCall c as')
-        pure (v, calleeResult c)
-    | otherwise -> do
-        f <- lowerGlobal cx h >>= asVal
-        as <- mapM (\a -> lowerVal cx env a >>= asVal) args
-        v <- emit TVal (OApply f as)
-        pure (v, TVal)
+    | Just c <- calleeOf cx h (length args) -> Lower.callValueWith c (mapM (lowerVal cx env) args)
+    | otherwise -> lowerGlobal cx h >>= \hd -> Lower.applyValue hd (map (lowerVal cx env) args)
   where
-    int n
-      | intFitsWidth (policyWidth (cxPolicy cx)) n = (\v -> (v, TInt)) <$> emit TInt (OConstInt n)
-      | otherwise = (\v -> (v, TVal)) <$> emit TVal (OBigInt n)
-    -- == and != are deep unless both sides are small TInt; orderings use OCmpVal when either side may be T_BIGINT
-    compareWith o ra rb = do
-      p <- case (o, snd ra, snd rb) of
-        (Eq, ta, tb) | ta /= TInt || tb /= TInt -> deep True ra rb
-        (Ne, ta, tb) | ta /= TInt || tb /= TInt -> deep False ra rb
-        (_, TInt, TInt) -> emit TPred (OCmp o (fst ra) (fst rb))
-        _ -> do
-          x <- asVal ra
-          y <- asVal rb
-          emit TPred (OCmpVal o x y)
-      pure (p, TPred)
-    deep eq ra rb = do
-      x <- asVal ra
-      y <- asVal rb
-      emit TPred (OEqVal eq x y)
+    int = Lower.integerValue (cxPolicy cx)

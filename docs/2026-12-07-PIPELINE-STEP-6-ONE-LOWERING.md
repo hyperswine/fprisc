@@ -180,3 +180,22 @@ The RV64 ownership fixture passed ARC_CHECK on a 16 KiB heap. With the reviewed
 fingerprints for Placement and Protocol, the four-step static-arena sequence
 again returned 9 with its 624-byte heap and 448-byte stack. Its loadable bytes
 matched the preceding build.
+
+## Shared native function builder
+
+Ordinary functions, scalar and record vector kernels, and layout-map kernels
+now allocate SSA values and blocks, open and close blocks, and emit entry
+obligations through Codegen.Builder. The kernel-specific block accumulator
+has been removed. Checked expressions and ownership-plan Core also share
+the emission of scalar branches, tail transfers, applications, integer
+arithmetic, comparisons and nominal tag tests. Unpacking a boxed product
+emits its field loads directly.
+
+Against 0a30119f, seven fixtures on five targets produced 30 byte-identical
+root and imported assembly comparisons and five matching linear-send
+refusals. The independent RV32 and RV64 oracles each passed 700 scalar
+cases, the division-by-zero check and 1,500 record cases. The five lowering,
+placement and selection suites and 32 native conformance cases passed.
+RV64 QEMU passed the ARC ownership check and returned 9 for the four-step
+static-arena sequence. A freshly built hello.qa returned 55 in QOS Portable.
+Record-column callbacks still enter lowering through planner-generated Core.

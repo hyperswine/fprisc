@@ -17,17 +17,19 @@ module Codegen.Lower
   ( lowerFn, lowerProgram, Reason, Prim (..),
     -- shared with Codegen.LowerTyped (P2 typed lowering): the emission state,
     -- its helpers, the entry sequence and the global-name lowering
-    L, St (..), Cx (..), lowerEntry, refuse, ended, fresh, freshB, newBlock, newBlock1,
+    L, Cx (..), lowerEntry, refuse, ended, fresh, freshB, newBlock, newBlock1,
     open, suspend, resume, emit, emitDo, close, coerce, asVal, asInt, asPred, unify,
     calleeOf, isPrimName, lowerGlobal, nullaryValue, arithOps, cmpOps, isStaticNominalTid,
+    branchTail, branchValue, tailCall, callValueWith, applyValue, integerValue, tagValue, exactArithmetic, compareValues,
     -- the primitive dispatch, which the typed lowering delegates to
     Env, lowerVal, lowerTail, VectorAccess, vectorAccess, lowerVector,
     -- products answered in registers
     lowerBind, productWidth, productField, wholeFor, unpackProduct ) where
 
+import Codegen.Builder
 import Codegen.IR
 import Codegen.LoopOptimize (formSelfLoop)
-import Codegen.Placement (entryObligations, fuelTick, placeTicks)
+import Codegen.Placement (fuelTick, placeTicks)
 import Core.Primitives (entryTickName)
 import Codegen.Policy
 import qualified Codegen.VectorRead as ScalarVector
@@ -35,17 +37,15 @@ import qualified Codegen.StringRead as StringRead
 import qualified Core.VectorRead as VectorRead
 import Codegen.Target.Common (mangleName, functionSymbol)
 import Control.Monad (when)
-import Control.Monad.Except (ExceptT, catchError, runExceptT, throwError)
-import Control.Monad.State.Strict
+import Control.Monad.Except (throwError)
 import Data.List (isPrefixOf)
 import qualified Data.Map.Strict as M
 import Compiler.DataLayout (Kind(..))
 import Workers (ScalarSignatures)
 import Core.Opt.PairReturns (productWorkerWidth)
 import Core.Syntax (ProductMarker(..),productMarker)
-import Core.Syntax (Core (..), Prog)
+import Core.Syntax (Core (..), Prog, spineOf)
 
-type Reason = String
 
 -- a primitive the unit may name: its arity, the direct C entry a saturated
 -- call takes (fpr_prim_fn_<name> for a core primitive, fpr_g_<name>_call<n>
@@ -54,15 +54,6 @@ type Reason = String
 -- the names without one)
 data Prim = Prim {primArity :: Int, primEntry :: Maybe String, primObject :: Maybe String}
   deriving (Eq, Show)
-
-data Cur = Cur !BId ![(VId, Ty)] ![Instr] -- instructions reversed
-
--- stCold: blocks named as rarely run (a vector access's C entry), laid out after the rest
-data St = St {stV :: !Int, stB :: !Int, stCur :: !(Maybe Cur), stDone :: ![Block], stCold :: ![BId]}
-
--- A terminated expression has no value. Keep its closed blocks and prior
--- effects; a lowering refusal still discards the whole function.
-type L = ExceptT () (StateT St (Either Reason))
 
 data Cx = Cx
   { cxProg :: Prog,
@@ -78,66 +69,6 @@ data Cx = Cx
 
 type Env = M.Map Name (VId, Ty)
 
-refuse :: String -> L a
-refuse = lift . lift . Left
-
-ended :: L a -> L (Maybe a)
-ended action = catchError (Just <$> action) (\() -> pure Nothing)
-
-fresh :: L VId
-fresh = do
-  n <- gets stV
-  modify' (\s -> s {stV = n + 1})
-  pure (VId n)
-
-freshB :: L BId
-freshB = do
-  n <- gets stB
-  modify' (\s -> s {stB = n + 1})
-  pure (BId n)
-
-newBlock :: [Ty] -> L (BId, [VId])
-newBlock tys = do
-  b <- freshB
-  vs <- mapM (const fresh) tys
-  pure (b, vs)
-
-newBlock1 :: Ty -> L (BId, VId)
-newBlock1 t = do
-  b <- freshB
-  v <- fresh
-  pure (b, v)
-
-open :: BId -> [(VId, Ty)] -> L ()
-open b ps = do
-  cur <- gets stCur
-  case cur of
-    Nothing -> modify' (\s -> s {stCur = Just (Cur b ps [])})
-    Just _ -> refuse "internal: a block is already open"
-
-suspend :: L Cur
-suspend = do
-  cur <- gets stCur
-  case cur of
-    Just c -> modify' (\s -> s {stCur = Nothing}) >> pure c
-    Nothing -> refuse "internal: no block to suspend"
-
-resume :: Cur -> L ()
-resume c = do
-  cur <- gets stCur
-  case cur of
-    Nothing -> modify' (\s -> s {stCur = Just c})
-    Just _ -> refuse "internal: a block is already open"
-
-emit :: Ty -> Op -> L VId
-emit t op = do
-  v <- fresh
-  push (Instr (Just (v, t)) op)
-  pure v
-
-emitDo :: Op -> L ()
-emitDo op = push (Instr Nothing op)
-
 -- the loop region's clock (runtime/fpr.h region_bytes, hart cell 58: directly
 -- after the spill cells and stk_lo/stk_span) masked to the tagged Int range;
 -- ORegionRoom compares it against a 64 KiB slab (runtime.c FPR_REGION_SLAB)
@@ -152,26 +83,6 @@ regionClock cx = do
   raw <- emit TInt (OHartCell regionCell)
   mask <- emit TInt (OConstInt (regionMask cx))
   emit TInt (OBit BAnd raw mask)
-
-push :: Instr -> L ()
-push i = do
-  cur <- gets stCur
-  case cur of
-    Just (Cur b ps is) -> modify' (\s -> s {stCur = Just (Cur b ps (i : is))})
-    Nothing -> refuse "internal: no open block"
-
-close :: Term -> L ()
-close t = do
-  cur <- gets stCur
-  case cur of
-    Just (Cur b ps is) -> modify' (\s -> s {stCur = Nothing, stDone = Block b ps (reverse is) t : stDone s})
-    Nothing -> refuse "internal: no open block to close"
-
-spineOf :: Core -> (Core, [Core])
-spineOf = go []
-  where
-    go acc (CApp f a) = go (a : acc) f
-    go acc f = (f, acc)
 
 arithOps :: M.Map String ArithOp
 arithOps = M.fromList [("+", Add), ("-", Sub), ("*", Mul), ("/", Div)]
@@ -266,8 +177,7 @@ shiftRightBy _ k callee x y = do
 vectorBuilder :: ScalarVector.Builder L
 vectorBuilder = ScalarVector.Builder emit (fst <$> newBlock []) newBlock1 newBlock open emitDo close chill
 
-chill :: BId -> L ()
-chill b = modify' (\s -> s {stCold = b : stCold s})
+
 
 -- An element read (`$vec.get`, `$vec.at`, and their names for an Int or a
 -- float element) or an in-place store (`Vec.set`, `Vec.put`) of a flat
@@ -535,28 +445,12 @@ lowerEntry policy sigs prog ext hal name params lowerBody
   | length params > arityCeiling = Left ("arity above " ++ show arityCeiling ++ " (eight registers and the hart spill cells)")
   | workerPrefix `isPrefixOf` name, M.notMember name sigs = Left "a scalar worker without representation metadata"
   | length ptys /= length params = Left "worker representation metadata has the wrong arity"
-  | otherwise = do
-      result <- evalStateT (runExceptT go) (St 0 0 Nothing [] [])
-      either (const (Left "internal: uncaught terminated function")) (Right . placeTicks policy . formSelfLoop policy) result
+  | otherwise = placeTicks policy . formSelfLoop policy <$>
+      buildFunction policy name (zip params ptys) rty
+        (\entry -> lowerBody (Cx prog ext hal policy name entry ptys rty sigs))
   where
     (ptys, rty0) = M.findWithDefault (map (const TVal) params, TVal) name sigs
     rty = maybe rty0 TProduct (productWorkerWidth name)
-    go = do
-      pvs <- mapM (const fresh) params
-      entry <- freshB
-      open entry (zip pvs ptys)
-      -- the entry sequence the policy states: the headroom check, then the
-      -- fuel tick, both after the parameters are the entry's values
-      -- Keep the obligation explicit until native frame layout can prove
-      -- the shallow-entry exemption. Lowering cannot know the frame size.
-      mapM_ emitDo (entryObligations policy)
-      let cx = Cx prog ext hal policy name entry ptys rty sigs
-      lowerBody cx (zip pvs ptys)
-      done <- gets (reverse . stDone)
-      rare <- gets stCold
-      -- the rarely run blocks go last, so the common path falls through
-      let blocks = [b | b <- done, bId b `notElem` rare] ++ [b | b <- done, bId b `elem` rare]
-      pure Fn {fnName = name, fnSourceParams = params, fnResult = rty, fnEntry = entry, fnBlocks = blocks}
 
 -- Private names for product components, inaccessible from source identifiers.
 productField :: Name -> Int -> Name
@@ -662,13 +556,7 @@ lowerTail cx env expr = ended (go expr) >> pure ()
   go = \case
     e | Just fused <- fusedSend cx env e -> go fused
     CLet x a b -> lowerBind cx env x a >>= \env' -> lowerTail cx env' b
-    CIf c t f -> do
-      p <- lowerCond cx env c
-      (bt, _) <- newBlock []
-      (bf, _) <- newBlock []
-      close (TCondBr p bt [] bf [])
-      open bt [] >> lowerTail cx env t
-      open bf [] >> lowerTail cx env f
+    CIf c t f -> lowerCond cx env c >>= \p -> branchTail p (lowerTail cx env t) (lowerTail cx env f)
     -- a dead arm: exhaustiveness proved it unreachable; if ever reached it
     -- traps with this text (fpr_panic, runtime/runtime.c)
     CErr msg -> close (TUnreachable msg)
@@ -690,17 +578,8 @@ lowerTail cx env expr = ended (go expr) >> pure ()
         Nothing <- nodeAccess cx env h args,
         Just c <- calleeOf cx h (length args) -> do
          if h /= cxSelf cx && wholeFor (cxResult cx) (calleeResult c)
-          then lowerVal cx env e >>= unpackProduct cx env (cxResult cx) >>= close . TRetProduct
-          else do
-          as <- mapM (lowerVal cx env) args
-          if h == cxSelf cx
-            then do
-              as' <- mapM (uncurry coerce) (zip as (cxEntryTys cx))
-              close (TBr (cxEntry cx) as')
-            else do
-              when (calleeResult c /= cxResult cx) $ refuse ("a tail call to " ++ h ++ " answers " ++ show (calleeResult c) ++ ", this function " ++ show (cxResult cx))
-              as' <- mapM (uncurry coerce) (zip as (calleeParams c))
-              close (TTailCall c as')
+          then lowerVal cx env e >>= unpackProduct (cxResult cx) >>= close . TRetProduct
+          else mapM (lowerVal cx env) args >>= tailCall cx c
       | TProduct n <- cxResult cx -> lowerProduct cx env n e >>= close . TRetProduct
       | otherwise -> do
           r <- lowerVal cx env e
@@ -796,7 +675,7 @@ lowerProduct cx env width expr = case expr of
         first <- emit TVal (OCallProduct c passed)
         rest <- mapM (emit TVal . OResult) [1..width-1]
         pure (first:rest)
-      Nothing | Just _ <- calleeOf cx h (length args) -> lowerVal cx env expr >>= unpackProduct cx env (TProduct width)
+      Nothing | Just _ <- calleeOf cx h (length args) -> lowerVal cx env expr >>= unpackProduct (TProduct width)
       _ -> refuse "a product value requires a private product entry"
     _ -> refuse "unsupported private product value"
 
@@ -808,19 +687,123 @@ wholeFor :: Ty -> Ty -> Bool
 wholeFor (TProduct _) TVal = True
 wholeFor _ _ = False
 
-unpackProduct :: Cx -> Env -> Ty -> (VId, Ty) -> L [VId]
-unpackProduct cx env result r = case result of
+unpackProduct :: Ty -> (VId, Ty) -> L [VId]
+unpackProduct result r = case result of
   TProduct n -> do
     v <- asVal r
-    let whole = "$product.whole"
-        env' = M.insert whole (v, TVal) env
-    mapM (\i -> lowerVal cx env' (CProj i (CVar whole)) >>= asVal) [0 .. n - 1]
+    mapM (\i -> emit TVal (OField i v)) [0 .. n - 1]
   _ -> refuse "internal: a whole value for a function that answers one"
 
--- an arm of a branch in value position: a dead arm (CErr, after its lets)
--- closes the block with the unreachable terminator and yields no value
-lowerArm :: Cx -> Env -> Core -> L (Maybe (VId, Ty))
-lowerArm cx env e = ended (lowerVal cx env e)
+-- Both expression representations supply computations for the operands.
+-- These builders own evaluation order, branch termination and result ABI.
+branchBlocks :: VId -> L (BId,BId)
+branchBlocks p = do
+  (bt, _) <- newBlock []
+  (bf, _) <- newBlock []
+  close (TCondBr p bt [] bf [])
+  pure (bt,bf)
+
+branchTail :: VId -> L () -> L () -> L ()
+branchTail p yes no = do
+  (bt,bf) <- branchBlocks p
+  open bt [] >> yes
+  open bf [] >> no
+
+branchValue :: VId -> L (VId,Ty) -> L (VId,Ty) -> L (VId,Ty)
+branchValue p yes no = do
+  (bt,bf) <- branchBlocks p
+  open bt []
+  rt <- ended yes
+  st <- traverse (const suspend) rt
+  open bf []
+  rf <- ended no
+  sf <- traverse (const suspend) rf
+  case (rt, rf, st, sf) of
+    -- a dead arm closed its block with the trap: the live arm's block
+    -- simply continues, no join is needed
+    (Just r, Nothing, Just c', _) -> resume c' >> pure r
+    (Nothing, Just r, _, Just c') -> resume c' >> pure r
+    (Just r1, Just r2, Just c1, Just c2) -> do
+      let jty = unify (snd r1) (snd r2)
+      (bj, vj) <- newBlock1 jty
+      resume c1
+      vt <- coerce r1 jty
+      close (TBr bj [vt])
+      resume c2
+      vf <- coerce r2 jty
+      close (TBr bj [vf])
+      open bj [(vj, jty)]
+      pure (vj, jty)
+    (Nothing, Nothing, _, _) -> throwError ()
+    _ -> refuse "internal: inconsistent branch termination"
+
+tailCall :: Cx -> Callee -> [(VId,Ty)] -> L ()
+tailCall cx c as =
+  if calleeName c == cxSelf cx
+    then do
+      as' <- mapM (uncurry coerce) (zip as (cxEntryTys cx))
+      close (TBr (cxEntry cx) as')
+    else do
+      when (calleeResult c /= cxResult cx) $ refuse ("a tail call to " ++ calleeName c ++ " answers " ++ show (calleeResult c) ++ ", this function " ++ show (cxResult cx))
+      as' <- mapM (uncurry coerce) (zip as (calleeParams c))
+      close (TTailCall c as')
+
+callValueWith :: Callee -> L [(VId,Ty)] -> L (VId,Ty)
+callValueWith c arguments = do
+  case calleeResult c of
+    TProduct _ -> refuse ("a product worker call " ++ calleeName c ++ " outside a let binding")
+    _ -> pure ()
+  as <- arguments
+  words' <- mapM (uncurry coerce) (zip as (calleeParams c))
+  v <- emit (calleeResult c) (OCall c words')
+  pure (v, calleeResult c)
+
+applyValue :: (VId,Ty) -> [L (VId,Ty)] -> L (VId,Ty)
+applyValue hd args = do
+  f <- asVal hd
+  as <- mapM (>>= asVal) args
+  v <- emit TVal (OApply f as)
+  pure (v,TVal)
+
+integerValue :: Policy -> Integer -> L (VId,Ty)
+integerValue policy n
+  | intFitsWidth (policyWidth policy) n = (\v -> (v,TInt)) <$> emit TInt (OConstInt n)
+  | otherwise = (\v -> (v,TVal)) <$> emit TVal (OBigInt n)
+
+tagValue :: Policy -> Int -> Int -> (VId,Ty) -> L (VId,Ty)
+tagValue policy tid variant value@(x,ty) = do
+  p <- case (tid,ty,variant) of
+    (1,TPred,1) -> pure x
+    (1,TPred,0) -> emit TPred (ONot x)
+    _ -> do
+      v <- asVal value
+      let test = if polTypedCase policy && isStaticNominalTid tid then OVariantTest else OTagTest
+      emit TPred (test tid variant v)
+  pure (p,TPred)
+
+exactArithmetic :: ArithOp -> L (VId,Ty) -> L (VId,Ty) -> L (VId,Ty)
+exactArithmetic op left right = do
+  x <- left >>= asVal
+  y <- right >>= asVal
+  v <- emit TVal (OArithVal op x y)
+  pure (v,TVal)
+
+compareValues :: CmpOp -> (VId,Ty) -> (VId,Ty) -> L (VId,Ty)
+compareValues o ra rb = do
+  p <- case (o, snd ra, snd rb) of
+    (Eq, ta, tb) | ta /= TInt || tb /= TInt -> deep True ra rb
+    (Ne, ta, tb) | ta /= TInt || tb /= TInt -> deep False ra rb
+    (_, TInt, TInt) -> emit TPred (OCmp o (fst ra) (fst rb))
+    _ -> do
+      x <- asVal ra
+      y <- asVal rb
+      emit TPred (OCmpVal o x y)
+  pure (p, TPred)
+  where
+    deep eq a b = do
+      x <- asVal a
+      y <- asVal b
+      emit TPred (OEqVal eq x y)
 
 -- condition position: a predicate
 lowerCond :: Cx -> Env -> Core -> L VId
@@ -865,11 +848,7 @@ lowerVal cx env = \case
   CVar x
     | Just r <- M.lookup x env -> pure r
     | otherwise -> lowerGlobal cx x
-  CInt n
-    | intFitsWidth (policyWidth (cxPolicy cx)) n -> (\v -> (v, TInt)) <$> emit TInt (OConstInt n)
-    -- An Int literal past the small range is a big integer: an immortal
-    -- T_BIGINT object in the unit's data, made once
-    | otherwise -> (\v -> (v, TVal)) <$> emit TVal (OBigInt n)
+  CInt n -> integerValue (cxPolicy cx) n
   CStr s -> (\v -> (v, TVal)) <$> emit TVal (OString s)
   CMk t v [] -> nullary t v
   CMk tid variant fs -> do
@@ -903,53 +882,9 @@ lowerVal cx env = \case
   -- one shape, and only a pattern of that shape is given the twin
   -- (Core.Typed.ProductReturns); the erased pass removes such tests itself.
   CTagEq _ _ (CVar x) | Just (_, TProduct _) <- M.lookup x env -> nullaryValue 1 1
-  CTagEq 1 variant c -> do
-    value@(x,ty) <- lowerVal cx env c
-    -- A pattern can inspect a hidden/received payload of another type. Only
-    -- a real predicate proves Bool; a tagged value needs the nominal test,
-    -- including the Int guard. OTruth alone can dereference an immediate.
-    p <- case (ty,variant) of
-      (TPred,1) -> pure x
-      (TPred,0) -> emit TPred (ONot x)
-      _ -> asVal value >>= emit TPred . OTagTest 1 variant
-    pure (p,TPred)
-  CTagEq t v c -> do
-    x <- lowerVal cx env c >>= asVal
-    let op = if polTypedCase (cxPolicy cx) && isStaticNominalTid t
-               then OVariantTest t v x
-               else OTagTest t v x
-    p <- emit TPred op
-    pure (p, TPred)
+  CTagEq t v c -> lowerVal cx env c >>= tagValue (cxPolicy cx) t v
   CLet x a b -> lowerBind cx env x a >>= \env' -> lowerVal cx env' b
-  CIf c t f -> do
-    p <- lowerCond cx env c
-    (bt, _) <- newBlock []
-    (bf, _) <- newBlock []
-    close (TCondBr p bt [] bf [])
-    open bt []
-    rt <- lowerArm cx env t
-    st <- traverse (const suspend) rt
-    open bf []
-    rf <- lowerArm cx env f
-    sf <- traverse (const suspend) rf
-    case (rt, rf, st, sf) of
-      -- a dead arm closed its block with the trap: the live arm's block
-      -- simply continues, no join is needed
-      (Just r, Nothing, Just c', _) -> resume c' >> pure r
-      (Nothing, Just r, _, Just c') -> resume c' >> pure r
-      (Just r1, Just r2, Just c1, Just c2) -> do
-        let jty = unify (snd r1) (snd r2)
-        (bj, vj) <- newBlock1 jty
-        resume c1
-        vt <- coerce r1 jty
-        close (TBr bj [vt])
-        resume c2
-        vf <- coerce r2 jty
-        close (TBr bj [vf])
-        open bj [(vj, jty)]
-        pure (vj, jty)
-      (Nothing, Nothing, _, _) -> throwError ()
-      _ -> refuse "internal: inconsistent branch termination"
+  CIf c t f -> lowerCond cx env c >>= \p -> branchValue p (lowerVal cx env t) (lowerVal cx env f)
   e@(CApp _ _) -> case spineOf e of
     (CVar h, args)
       -- a local head: the generic application through the runtime
@@ -1173,12 +1108,7 @@ lowerVal cx env = \case
           p <- emit TPred (ORegionRoom mark)
           pure (p, TPred)
       -- a saturated known call
-      | M.notMember h env, Just c <- calleeOf cx h (length args) -> do
-          when (case calleeResult c of TProduct _ -> True; _ -> False) (refuse ("a product worker call " ++ h ++ " outside a let binding"))
-          as <- mapM (lowerVal cx env) args
-          as' <- mapM (uncurry coerce) (zip as (calleeParams c))
-          v <- emit (calleeResult c) (OCall c as')
-          pure (v, calleeResult c)
+      | M.notMember h env, Just c <- calleeOf cx h (length args) -> callValueWith c (mapM (lowerVal cx env) args)
       -- a partial or over-saturated application of a known function: the
       -- whole spine is staged for one fpr_applyN
       | M.member h (cxProg cx) || M.member h (cxExt cx) -> lowerVal cx env (CVar h) >>= \r -> applyGeneric r args
@@ -1198,11 +1128,7 @@ lowerVal cx env = \case
     -- fpr_applyN over the head and every argument as tagged words, the
     -- arguments evaluated left to right after the head (Codegen.genT's
     -- generic CApp case)
-    applyGeneric hd args = do
-      f <- asVal hd
-      as <- mapM (\a -> lowerVal cx env a >>= asVal) args
-      v <- emit TVal (OApply f as)
-      pure (v, TVal)
+    applyGeneric hd args = applyValue hd (map (lowerVal cx env) args)
     symbolValue sym = (\x -> (x, TVal)) <$> emit TVal (OSymbol sym)
     boxedFloat width bits = (\x -> (x,TVal)) <$> emit TVal (OBoxedFloat width (bits `mod` (2 ^ widthBits width)))
     arith o a b = do
@@ -1210,25 +1136,8 @@ lowerVal cx env = \case
       y <- lowerVal cx env b >>= asInt
       v <- emit TInt (OArith o x y)
       pure (v, TInt)
-    arithVal o a b = do
-      x <- lowerVal cx env a >>= asVal
-      y <- lowerVal cx env b >>= asVal
-      v <- emit TVal (OArithVal o x y)
-      pure (v, TVal)
-    -- == and != are deep unless both sides are small TInt; orderings use OCmpVal when either side may be T_BIGINT
+    arithVal o a b = exactArithmetic o (lowerVal cx env a) (lowerVal cx env b)
     compare' o a b = do
       ra <- lowerVal cx env a
       rb <- lowerVal cx env b
-      p <- case (o, snd ra, snd rb) of
-        (Eq, ta, tb) | ta /= TInt || tb /= TInt -> deep True ra rb
-        (Ne, ta, tb) | ta /= TInt || tb /= TInt -> deep False ra rb
-        (_, TInt, TInt) -> emit TPred (OCmp o (fst ra) (fst rb))
-        _ -> do
-          x <- asVal ra
-          y <- asVal rb
-          emit TPred (OCmpVal o x y)
-      pure (p, TPred)
-    deep eq ra rb = do
-      x <- asVal ra
-      y <- asVal rb
-      emit TPred (OEqVal eq x y)
+      compareValues o ra rb

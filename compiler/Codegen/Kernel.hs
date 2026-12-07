@@ -7,14 +7,14 @@ import Codegen.IR
 import Codegen.Summary (Summary, summarize, summaryFn)
 import Codegen.InlineCalls (inlineGeneratedCalls)
 import Codegen.Target.Common (mangleName)
-import Codegen.Placement (entryObligations, fuelTick)
+import Codegen.Placement (fuelTick)
 import Codegen.Policy
 import Compiler.VectorABI
 import Codegen.Kernel.Plan
 import Codegen.Verify
 import qualified Codegen.Simplify as Simplify
 import Compiler.DataLayout (Kind(..))
-import Control.Monad.State.Strict
+import Codegen.Builder (L, buildFunction, fresh, freshB, open, close, emit, emitDo)
 import Control.Monad (forM, forM_, unless, when, foldM)
 import qualified Data.Map.Strict as M
 
@@ -38,42 +38,30 @@ kernelCallbacks program = M.map convert program
     convert fn = fn {fnName = "$vkernel:" ++ callbackSymbol (fnName fn),
       fnBlocks = [b {bInstrs = [Instr d (operation op) | Instr d op <- bInstrs b], bTerm = term (bTerm b)} | b <- fnBlocks fn]}
 
-data Build = Build Int Int BId [(VId,Ty)] [Instr] [Block]
-type B = State Build
-fresh :: Ty -> B (VId,Ty)
-fresh ty = do Build v b cur ps ins bs <- get; put (Build (v+1) b cur ps ins bs); pure (VId v,ty)
-label :: B BId
-label = do Build v b cur ps ins bs <- get; put (Build v (b+1) cur ps ins bs); pure (BId b)
-value :: Ty -> Op -> B VId
-value ty op = do d <- fresh ty; instruction (Instr (Just d) op); pure (fst d)
-instruction :: Instr -> B ()
-instruction i = modify (\(Build v b cur ps ins bs) -> Build v b cur ps (i:ins) bs)
-effect :: Op -> B ()
-effect = instruction . Instr Nothing
-end :: Term -> B ()
-end term = modify (\(Build v b cur ps ins bs) -> Build v b cur ps [] (Block cur ps (reverse ins) term:bs))
-begin :: BId -> [(VId,Ty)] -> B ()
-begin cur ps = modify (\(Build v b _ _ _ bs) -> Build v b cur ps [] bs)
-constant :: Integer -> B VId
-constant = value TInt . OConstInt
-assertGuard :: BId -> VId -> B ()
-assertGuard fallback pred = do next <- label; end (TCondBr pred next [] fallback []); begin next []
-load :: Ty -> VId -> Int -> B VId
-load ty a off = value ty (OLoad ty a off)
+freshParam :: Ty -> L (VId,Ty)
+freshParam ty = do
+  v <- fresh
+  pure (v,ty)
+
+constant :: Integer -> L VId
+constant = emit TInt . OConstInt
+assertGuard :: BId -> VId -> L ()
+assertGuard fallback pred = do next <- freshB; close (TCondBr pred next [] fallback []); open next []
+load :: Ty -> VId -> Int -> L VId
+load ty a off = emit ty (OLoad ty a off)
 
 -- Callback calls use the generated ABI even when the target is too large
 -- to inline. Ordinary and record kernels splice their eligible sites together
 -- once the enclosing CFG is available.
-callback :: Name -> [VId] -> B VId
-callback name args = value TVal (OCall (Callee name (Generated (callbackSymbol name)) (replicate (length args) TVal) TVal) args)
+callback :: Name -> [VId] -> L VId
+callback name args = emit TVal (OCall (Callee name (Generated (callbackSymbol name)) (replicate (length args) TVal) TVal) args)
 
-finishKernel :: Policy -> Program -> String -> Int -> ([VId] -> B ()) -> Either String Summary
+finishKernel :: Policy -> Program -> String -> Int -> ([VId] -> L ()) -> Either String Summary
 finishKernel policy callbacks symbol arity build = do
-  let params = [(VId i,TVal) | i <- [0..arity-1]]
-      body = mapM_ effect (entryObligations policy) >> build (map fst params)
-      Build _ _ _ _ _ blocks = execState body (Build arity 1 (BId 0) params [] [])
-      kernel = Fn ("$vkernel:" ++ symbol) (map (('a':) . show) [0..arity-1]) TVal (BId 0) (reverse blocks)
-      small fn = sum (map (length . bInstrs) (fnBlocks fn)) <= 80
+  let params = [('a' : show i,TVal) | i <- [0..arity-1]]
+  kernel <- buildFunction policy ("$vkernel:" ++ symbol) params TVal
+    (\_ args -> build (map fst args))
+  let small fn = sum (map (length . bInstrs) (fnBlocks fn)) <= 80
       candidates = M.filter small callbacks
       resolve c | calleeKind c == Generated (callbackSymbol (calleeName c)) = M.lookup (calleeName c) candidates
                 | otherwise = Nothing
@@ -100,59 +88,59 @@ lowerCheckedKernel plan = finishKernel policy callbacks (kernelSymbol k) (length
     w = if policyWidth policy == W32 then 4 else 8
     elemTy = if kernelElement k == KI then TInt else TVal
     build args = do
-      fallback <- label
+      fallback <- freshB
       -- Integer captures/accumulator have runtime guards; float captures
       -- rely on the checked callback signature.
       forM_ (zip args (kernelCaptures k)) $ \(a,ty) -> case ty of
-        KI -> value TPred (OIsInt a) >>= assertGuard fallback
+        KI -> emit TPred (OIsInt a) >>= assertGuard fallback
         KB -> do
-          p <- value TPred (OTagTest 1 0 a)
-          yes <- label; checkTrue <- label
-          end (TCondBr p yes [] checkTrue [])
-          begin checkTrue []
-          value TPred (OTagTest 1 1 a) >>= assertGuard fallback
-          end (TBr yes []); begin yes []
+          p <- emit TPred (OTagTest 1 0 a)
+          yes <- freshB; checkTrue <- freshB
+          close (TCondBr p yes [] checkTrue [])
+          open checkTrue []
+          emit TPred (OTagTest 1 1 a) >>= assertGuard fallback
+          close (TBr yes []); open yes []
         _ -> pure ()
       let vec = last args
-      value TPred (OTagTest vectorTypeId (if kernelElement k == KI then 1 else 4) vec) >>= assertGuard fallback
-      addr <- value TAddr (OAddress vec)
+      emit TPred (OTagTest vectorTypeId (if kernelElement k == KI then 1 else 4) vec) >>= assertGuard fallback
+      addr <- emit TAddr (OAddress vec)
       kinds <- load TAddr addr (kindsOffset w)
-      kind <- value TInt (OLoadByte kinds 0)
+      kind <- emit TInt (OLoadByte kinds 0)
       want <- constant (kindByteOf (kernelElement k))
-      value TPred (OCmp Eq kind want) >>= assertGuard fallback
+      emit TPred (OCmp Eq kind want) >>= assertGuard fallback
       count <- load TInt addr 8
       zero <- constant 0; one <- constant 1
-      acc0 <- maybe (value TVal (ONullary 0 0)) (pure . (args !!) . fst) (kernelAccumulator k)
-      done <- label; setup <- label; loop <- label; body <- label; next <- label
-      resultAcc <- fresh TVal; resultKept <- fresh TInt
-      empty <- value TPred (OCmp Eq count zero)
-      end (TCondBr empty done [acc0,zero] setup [])
-      begin setup []
+      acc0 <- maybe (emit TVal (ONullary 0 0)) (pure . (args !!) . fst) (kernelAccumulator k)
+      done <- freshB; setup <- freshB; loop <- freshB; body <- freshB; next <- freshB
+      resultAcc <- freshParam TVal; resultKept <- freshParam TInt
+      empty <- emit TPred (OCmp Eq count zero)
+      close (TCondBr empty done [acc0,zero] setup [])
+      open setup []
       cols <- load TAddr addr (columnsOffset w)
       col <- load TAddr cols 0
       base <- load TAddr col (columnBaseOffset w)
-      i <- fresh TInt; kept <- fresh TInt; acc <- fresh TVal
+      i <- freshParam TInt; kept <- freshParam TInt; acc <- freshParam TVal
       (iStart,accStart) <- case (kernelSimd k, kernelRvvSum k) of
         (Just simd,_) -> simdPrefix args base count zero acc0 simd
         (_,True) -> rvvPrefix base count zero acc0
         _ -> pure (zero,acc0)
-      end (TBr loop [iStart,iStart,accStart])
-      begin loop [i,kept,acc]
-      more <- value TPred (OCmp Lt (fst i) count)
-      end (TCondBr more body [] done [fst acc,fst kept])
-      begin body []
-      cursor <- value TAddr (OIndex base (fst i))
+      close (TBr loop [iStart,iStart,accStart])
+      open loop [i,kept,acc]
+      more <- emit TPred (OCmp Lt (fst i) count)
+      close (TCondBr more body [] done [fst acc,fst kept])
+      open body []
+      cursor <- emit TAddr (OIndex base (fst i))
       raw <- load elemTy cursor 0
-      element <- if elemTy == TInt then value TVal (OTag raw) else pure raw
-      nextKept <- fresh TInt; nextAcc <- fresh TVal
+      element <- if elemTy == TInt then emit TVal (OTag raw) else pure raw
+      nextKept <- freshParam TInt; nextAcc <- freshParam TVal
       let step (el,a) (Stage op f caps) = do
             out <- callback f (map (args !!) caps ++ (if op == Fold then [a,el] else [el]))
             case op of
               Filter -> do
-                keep <- value TPred (OTruth out)
-                pass <- label
-                end (TCondBr keep pass [] next [fst kept,a])
-                begin pass []
+                keep <- emit TPred (OTruth out)
+                pass <- freshB
+                close (TCondBr keep pass [] next [fst kept,a])
+                open pass []
                 pure (el,a)
               Fold -> pure (el,out)
               Map -> pure (out,a)
@@ -160,52 +148,52 @@ lowerCheckedKernel plan = finishKernel policy callbacks (kernelSymbol k) (length
       -- A standalone fold does not mutate its input. A fused pipeline
       -- compacts the final mapped values and preserves their order.
       unless (all (\(Stage op _ _) -> op == Fold) stages) $ do
-        dest <- value TAddr (OIndex base (fst kept))
-        output <- if elemTy == TInt then value TInt (OUntag el) else pure el
-        effect (OStore elemTy dest 0 output)
-      kept' <- value TInt (OKernelArith Add (fst kept) one)
-      end (TBr next [kept',a])
-      begin next [nextKept,nextAcc]
-      i' <- value TInt (OKernelArith Add (fst i) one)
-      end (TBr loop [i',fst nextKept,fst nextAcc])
-      begin done [resultAcc,resultKept]
-      unless (all (\(Stage op _ _) -> op == Fold) stages) (effect (OStore TInt addr 8 (fst resultKept)))
+        dest <- emit TAddr (OIndex base (fst kept))
+        output <- if elemTy == TInt then emit TInt (OUntag el) else pure el
+        emitDo (OStore elemTy dest 0 output)
+      kept' <- emit TInt (OKernelArith Add (fst kept) one)
+      close (TBr next [kept',a])
+      open next [nextKept,nextAcc]
+      i' <- emit TInt (OKernelArith Add (fst i) one)
+      close (TBr loop [i',fst nextKept,fst nextAcc])
+      open done [resultAcc,resultKept]
+      unless (all (\(Stage op _ _) -> op == Fold) stages) (emitDo (OStore TInt addr 8 (fst resultKept)))
       result <- case kernelAccumulator k of
         Nothing -> pure vec
-        Just _ -> value TVal (OMake 4 0 [fst resultAcc,vec])
-      end (TRet result)
-      begin fallback []
+        Just _ -> emit TVal (OMake 4 0 [fst resultAcc,vec])
+      close (TRet result)
+      open fallback []
       -- Preserve the whole original vector and boxed arguments until guards
       -- pass. A failed guard executes the generic passes in source order.
       let generic v (Stage op f caps) = do
-            fun <- value TVal (OFunValue f)
-            closure <- foldM (\h arg -> value TVal (OApply h [args !! arg])) fun caps
+            fun <- emit TVal (OFunValue f)
+            closure <- foldM (\h arg -> emit TVal (OApply h [args !! arg])) fun caps
             let inputs = [closure] ++ (case (op,kernelAccumulator k) of
                   (Fold,Just (n,_)) -> [args !! n,v]
                   _ -> [v])
-            value TVal (OCall (stageFallback op) inputs)
-      foldM generic vec stages >>= end . TRet
+            emit TVal (OCall (stageFallback op) inputs)
+      foldM generic vec stages >>= close . TRet
     -- the SIMD pair loop ahead of the scalar loop: two lanes a step while two
     -- remain, each step charged both elements' entry ticks (two
     -- per pair); the scalar loop takes the tail from where the pairs stopped
     simdPrefix args base count zero acc0 (expr,ticks) = do
       caps <- forM (take (length (kernelCaptures k)) args) $ \a ->
-        if kernelElement k == KI then value TInt (OUntag a) else pure a
-      pairLoop <- label; pairBody <- label; after <- label
-      i2 <- fresh TInt
-      end (TBr pairLoop [zero])
-      begin pairLoop [i2]
-      remaining <- value TInt (OKernelArith Sub count (fst i2))
+        if kernelElement k == KI then emit TInt (OUntag a) else pure a
+      pairLoop <- freshB; pairBody <- freshB; after <- freshB
+      i2 <- freshParam TInt
+      close (TBr pairLoop [zero])
+      open pairLoop [i2]
+      remaining <- emit TInt (OKernelArith Sub count (fst i2))
       two <- constant 2
-      enough <- value TPred (OCmp Ge remaining two)
-      end (TCondBr enough pairBody [] after [])
-      begin pairBody []
-      when (polFuel policy) (effect (OSafepointN (2*(ticks+1))))
-      cursor <- value TAddr (OIndex base (fst i2))
-      effect (OSimdPair (kernelElement k == KI) expr caps cursor)
-      i2' <- value TInt (OKernelArith Add (fst i2) two)
-      end (TBr pairLoop [i2'])
-      begin after []
+      enough <- emit TPred (OCmp Ge remaining two)
+      close (TCondBr enough pairBody [] after [])
+      open pairBody []
+      when (polFuel policy) (emitDo (OSafepointN (2*(ticks+1))))
+      cursor <- emit TAddr (OIndex base (fst i2))
+      emitDo (OSimdPair (kernelElement k == KI) expr caps cursor)
+      i2' <- emit TInt (OKernelArith Add (fst i2) two)
+      close (TBr pairLoop [i2'])
+      open after []
       pure (fst i2, acc0)
     -- the RISC-V V strip loop for an Int sum: up to 64 lanes a strip, the
     -- lanes loaded and bound-checked (rvvLaneBound) and the accumulator kept
@@ -214,47 +202,47 @@ lowerCheckedKernel plan = finishKernel policy callbacks (kernelSymbol k) (length
     -- fails a bound hands the REST of the vector to the scalar loop, whose
     -- checked adds trap in source order
     rvvPrefix base count zero acc0 = do
-      vl0 <- value TInt ORvvVlMax
+      vl0 <- emit TInt ORvvVlMax
       cap <- constant 64
-      useVl <- label; useCap <- label; haveMax <- label
-      vmax <- fresh TInt
-      capLt <- value TPred (OCmp Lt vl0 cap)
-      end (TCondBr capLt useVl [] useCap [])
-      begin useVl []; end (TBr haveMax [vl0])
-      begin useCap []; end (TBr haveMax [cap])
-      begin haveMax [vmax]
-      stripLoop <- label; stripBody <- label; pickRem <- label; pickMax <- label; picked <- label
-      c1 <- label; c2 <- label; fast <- label; after <- label
-      i3 <- fresh TInt; acc3 <- fresh TVal; n <- fresh TInt; iOut <- fresh TInt; accOut <- fresh TVal
-      end (TBr stripLoop [zero,acc0])
-      begin stripLoop [i3,acc3]
-      remaining <- value TInt (OKernelArith Sub count (fst i3))
-      more <- value TPred (OCmp Gt remaining zero)
-      end (TCondBr more stripBody [] after [fst i3,fst acc3])
-      begin stripBody []
-      mapM_ effect (fuelTick policy)
-      small <- value TPred (OCmp Lt remaining (fst vmax))
-      end (TCondBr small pickRem [] pickMax [])
-      begin pickRem []; end (TBr picked [remaining])
-      begin pickMax []; end (TBr picked [fst vmax])
-      begin picked [n]
-      cursor <- value TAddr (OIndex base (fst i3))
-      ok <- value TPred (ORvvLanes cursor (fst n))
-      rawAcc <- value TInt (OUntag (fst acc3))
+      useVl <- freshB; useCap <- freshB; haveMax <- freshB
+      vmax <- freshParam TInt
+      capLt <- emit TPred (OCmp Lt vl0 cap)
+      close (TCondBr capLt useVl [] useCap [])
+      open useVl []; close (TBr haveMax [vl0])
+      open useCap []; close (TBr haveMax [cap])
+      open haveMax [vmax]
+      stripLoop <- freshB; stripBody <- freshB; pickRem <- freshB; pickMax <- freshB; picked <- freshB
+      c1 <- freshB; c2 <- freshB; fast <- freshB; after <- freshB
+      i3 <- freshParam TInt; acc3 <- freshParam TVal; n <- freshParam TInt; iOut <- freshParam TInt; accOut <- freshParam TVal
+      close (TBr stripLoop [zero,acc0])
+      open stripLoop [i3,acc3]
+      remaining <- emit TInt (OKernelArith Sub count (fst i3))
+      more <- emit TPred (OCmp Gt remaining zero)
+      close (TCondBr more stripBody [] after [fst i3,fst acc3])
+      open stripBody []
+      mapM_ emitDo (fuelTick policy)
+      small <- emit TPred (OCmp Lt remaining (fst vmax))
+      close (TCondBr small pickRem [] pickMax [])
+      open pickRem []; close (TBr picked [remaining])
+      open pickMax []; close (TBr picked [fst vmax])
+      open picked [n]
+      cursor <- emit TAddr (OIndex base (fst i3))
+      ok <- emit TPred (ORvvLanes cursor (fst n))
+      rawAcc <- emit TInt (OUntag (fst acc3))
       hi <- constant (rvvAccBound (policyWidth policy)); lo <- constant (negate (rvvAccBound (policyWidth policy)))
-      below <- value TPred (OCmp Lt rawAcc hi)
-      above <- value TPred (OCmp Gt rawAcc lo)
-      end (TCondBr ok c1 [] after [fst i3,fst acc3])
-      begin c1 []
-      end (TCondBr below c2 [] after [fst i3,fst acc3])
-      begin c2 []
-      end (TCondBr above fast [] after [fst i3,fst acc3])
-      begin fast []
-      total <- value TInt (ORvvSumLoaded rawAcc)
-      tagged <- value TVal (OTag total)
-      i3' <- value TInt (OKernelArith Add (fst i3) (fst n))
-      end (TBr stripLoop [i3',tagged])
-      begin after [iOut,accOut]
+      below <- emit TPred (OCmp Lt rawAcc hi)
+      above <- emit TPred (OCmp Gt rawAcc lo)
+      close (TCondBr ok c1 [] after [fst i3,fst acc3])
+      open c1 []
+      close (TCondBr below c2 [] after [fst i3,fst acc3])
+      open c2 []
+      close (TCondBr above fast [] after [fst i3,fst acc3])
+      open fast []
+      total <- emit TInt (ORvvSumLoaded rawAcc)
+      tagged <- emit TVal (OTag total)
+      i3' <- emit TInt (OKernelArith Add (fst i3) (fst n))
+      close (TBr stripLoop [i3',tagged])
+      open after [iOut,accOut]
       pure (fst iOut, fst accOut)
 
 
@@ -280,149 +268,149 @@ lowerCheckedRecord plan = finishKernel policy callbacks (recordSymbol k) argc bu
     baseIndices = M.keys (M.fromList [(n,()) | n <- map fst columns ++ [0..cachedColumnCount-1]])
     accumulatorKinds = case operation of RecordFold _ ty -> [ty]; _ -> []
     w = if policyWidth policy == W32 then 4 else 8
-    indexed a i = value TAddr (OIndex a i)
+    indexed a i = emit TAddr (OIndex a i)
     at a n = constant (fromIntegral n) >>= indexed a
     guardKind fallback a ty = case ty of
-      KI -> value TPred (OIsInt a) >>= assertGuard fallback
+      KI -> emit TPred (OIsInt a) >>= assertGuard fallback
       KB -> do
-        yes <- label; other <- label
-        p <- value TPred (OTagTest 1 0 a)
-        end (TCondBr p yes [] other [])
-        begin other []
-        value TPred (OTagTest 1 1 a) >>= assertGuard fallback
-        end (TBr yes []); begin yes []
+        yes <- freshB; other <- freshB
+        p <- emit TPred (OTagTest 1 0 a)
+        close (TCondBr p yes [] other [])
+        open other []
+        emit TPred (OTagTest 1 1 a) >>= assertGuard fallback
+        close (TBr yes []); open yes []
       _ -> pure ()
     equal fallback a n = do
       b <- constant (fromIntegral n)
-      value TPred (OCmp Eq a b) >>= assertGuard fallback
+      emit TPred (OCmp Eq a b) >>= assertGuard fallback
     baseAt cols idx = do
       slot <- indexed cols idx
       col <- load TAddr slot 0
       load TAddr col w
     readColumn bases i (n,ty) = do
       cursor <- indexed (bases M.! n) i
-      if ty == KI then load TInt cursor 0 >>= value TVal . OTag
+      if ty == KI then load TInt cursor 0 >>= emit TVal . OTag
                   else load TVal cursor 0
     build args = do
-      fallback <- label
+      fallback <- freshB
       let vec = last args
           capCount = length (recordCaptures k)
       forM_ (zip args (recordCaptures k ++ accumulatorKinds)) $ \(a,ty) -> guardKind fallback a ty
-      value TPred (OTagTest vectorTypeId 3 vec) >>= assertGuard fallback
-      addr <- value TAddr (OAddress vec)
+      emit TPred (OTagTest vectorTypeId 3 vec) >>= assertGuard fallback
+      addr <- emit TAddr (OAddress vec)
       let (tid,var) = recordShape k
       when (tid >= 0) $ do
         load TInt addr (8+w) >>= \v -> equal fallback v tid
         load TInt addr (8+2*w) >>= \v -> equal fallback v var
       ncols <- load TInt addr (columnCountOffset w)
       required <- constant (fromIntegral (maximum (map fst columns)+1))
-      value TPred (OCmp Ge ncols required) >>= assertGuard fallback
+      emit TPred (OCmp Ge ncols required) >>= assertGuard fallback
       kinds <- load TAddr addr (kindsOffset w)
       forM_ columns $ \(n,ty) -> do
         -- Byte offsets are bounded in the IR; indexing keeps wide records
         -- independent of target load-immediate limits.
         ptr <- at kinds (n `div` w)
-        kind <- value TInt (OLoadByte ptr (n `mod` w))
+        kind <- emit TInt (OLoadByte ptr (n `mod` w))
         equal fallback kind (kindByteOf ty)
       count <- load TInt addr 8
       zero <- constant 0; one <- constant 1
-      acc0 <- case operation of RecordFold _ _ -> pure (args !! capCount); _ -> value TVal (ONullary 0 0)
-      setup <- label; loop <- label; body <- label; done <- label; next <- label
-      resultAcc <- fresh TVal; resultKept <- fresh TInt
-      empty <- value TPred (OCmp Eq count zero)
-      end (TCondBr empty done [acc0,zero] setup [])
-      begin setup []
+      acc0 <- case operation of RecordFold _ _ -> pure (args !! capCount); _ -> emit TVal (ONullary 0 0)
+      setup <- freshB; loop <- freshB; body <- freshB; done <- freshB; next <- freshB
+      resultAcc <- freshParam TVal; resultKept <- freshParam TInt
+      empty <- emit TPred (OCmp Eq count zero)
+      close (TCondBr empty done [acc0,zero] setup [])
+      open setup []
       cols <- load TAddr addr (columnsOffset w)
       bases <- M.fromList <$> forM baseIndices (\n -> do idx <- constant (fromIntegral n); b <- baseAt cols idx; pure (n,b))
-      i <- fresh TInt; kept <- fresh TInt; acc <- fresh TVal
+      i <- freshParam TInt; kept <- freshParam TInt; acc <- freshParam TVal
       -- the GPU hook answers a tagged Int when it took the fold, 0 when it declined
       when (recordGpuPairSum k) $ do
-        seed <- value TInt (OUntag acc0)
-        answer <- value TVal (OCall (Callee "fpr_gpu_vec_fold_pair_sum_tagged" (Foreign "fpr_gpu_vec_fold_pair_sum_tagged") [TAddr,TAddr,TInt,TInt] TVal)
+        seed <- emit TInt (OUntag acc0)
+        answer <- emit TVal (OCall (Callee "fpr_gpu_vec_fold_pair_sum_tagged" (Foreign "fpr_gpu_vec_fold_pair_sum_tagged") [TAddr,TAddr,TInt,TInt] TVal)
                                 [bases M.! 0, bases M.! 1, count, seed])
-        taken <- value TPred (OIsInt answer)
-        cpu <- label
-        end (TCondBr taken done [answer,zero] cpu [])
-        begin cpu []
-      end (TBr loop [zero,zero,acc0])
-      begin loop [i,kept,acc]
-      more <- value TPred (OCmp Lt (fst i) count)
-      end (TCondBr more body [] done [fst acc,fst kept])
-      begin body []
-      mapM_ effect (fuelTick policy)
+        taken <- emit TPred (OIsInt answer)
+        cpu <- freshB
+        close (TCondBr taken done [answer,zero] cpu [])
+        open cpu []
+      close (TBr loop [zero,zero,acc0])
+      open loop [i,kept,acc]
+      more <- emit TPred (OCmp Lt (fst i) count)
+      close (TCondBr more body [] done [fst acc,fst kept])
+      open body []
+      mapM_ emitDo (fuelTick policy)
       values <- M.fromList <$> forM columns (\col@(n,_) -> do v <- readColumn bases (fst i) col; pure (n,v))
-      nextKept <- fresh TInt; nextAcc <- fresh TVal
+      nextKept <- freshParam TInt; nextAcc <- freshParam TVal
       case operation of
         RecordFold f _ -> do
           a <- callback f (take capCount args ++ [fst acc] ++ map ((values M.!) . fst) columns)
-          end (TBr next [fst kept,a])
+          close (TBr next [fst kept,a])
         RecordMap fields -> do
           -- Compute EVERY result from the original row before the first
           -- store. Updating a column early changes cross-field expressions.
           outputs <- forM fields $ \(f,projs,reads) -> do
-            caps <- mapM (\n -> value TVal (OField n (args !! 0))) projs
+            caps <- mapM (\n -> emit TVal (OField n (args !! 0))) projs
             callback f (caps ++ map (values M.!) reads)
           forM_ (zip columns outputs) $ \((n,ty),out) -> do
             dest <- indexed (bases M.! n) (fst i)
-            raw <- if ty == KI then value TInt (OUntag out) else pure out
-            effect (OStore (if ty == KI then TInt else TVal) dest 0 raw)
-          end (TBr next [fst kept,fst acc])
+            raw <- if ty == KI then emit TInt (OUntag out) else pure out
+            emitDo (OStore (if ty == KI then TInt else TVal) dest 0 raw)
+          close (TBr next [fst kept,fst acc])
         RecordFilter f -> do
           out <- callback f (map ((values M.!) . fst) columns)
-          keep <- value TPred (OTruth out)
-          copy <- label; copyPrefix <- label; copyLoop <- label; copyBody <- label; copied <- label
-          end (TCondBr keep copy [] next [fst kept,fst acc])
-          begin copy []
-          same <- value TPred (OCmp Eq (fst i) (fst kept))
-          end (TCondBr same copied [] copyPrefix [])
-          begin copyPrefix []
+          keep <- emit TPred (OTruth out)
+          copy <- freshB; copyPrefix <- freshB; copyLoop <- freshB; copyBody <- freshB; copied <- freshB
+          close (TCondBr keep copy [] next [fst kept,fst acc])
+          open copy []
+          same <- emit TPred (OCmp Eq (fst i) (fst kept))
+          close (TCondBr same copied [] copyPrefix [])
+          open copyPrefix []
           -- Copy all cached columns, including fields unused by the predicate.
           -- Pay this bounded strip's column ticks before its ordered stores.
           -- No callback or checked arithmetic occurs inside the strip; the
           -- fixed cap keeps its selected segment finite. Unknown tail columns
           -- still yield individually in the dynamic loop below.
-          when (polFuel policy) (effect (OSafepointN cachedColumnCount))
+          when (polFuel policy) (emitDo (OSafepointN cachedColumnCount))
           forM_ [0..cachedColumnCount-1] $ \n -> do
             src <- indexed (bases M.! n) (fst i)
             dst <- indexed (bases M.! n) (fst kept)
             word <- load TVal src 0
-            effect (OStore TVal dst 0 word)
+            emitDo (OStore TVal dst 0 word)
           firstDynamic <- constant (fromIntegral cachedColumnCount)
-          end (TBr copyLoop [firstDynamic])
-          j <- fresh TInt
-          begin copyLoop [j]
-          moreCols <- value TPred (OCmp Lt (fst j) ncols)
-          end (TCondBr moreCols copyBody [] copied [])
-          begin copyBody []
+          close (TBr copyLoop [firstDynamic])
+          j <- freshParam TInt
+          open copyLoop [j]
+          moreCols <- emit TPred (OCmp Lt (fst j) ncols)
+          close (TCondBr moreCols copyBody [] copied [])
+          open copyBody []
           -- The width is dynamic, so keep this inner loop fuel-bounded too.
-          mapM_ effect (fuelTick policy)
+          mapM_ emitDo (fuelTick policy)
           base <- baseAt cols (fst j)
           src <- indexed base (fst i); dst <- indexed base (fst kept)
           word <- load TVal src 0
-          effect (OStore TVal dst 0 word)
-          j' <- value TInt (OKernelArith Add (fst j) one)
-          end (TBr copyLoop [j'])
-          begin copied []
-          kept' <- value TInt (OKernelArith Add (fst kept) one)
-          end (TBr next [kept',fst acc])
-      begin next [nextKept,nextAcc]
-      i' <- value TInt (OKernelArith Add (fst i) one)
-      end (TBr loop [i',fst nextKept,fst nextAcc])
-      begin done [resultAcc,resultKept]
+          emitDo (OStore TVal dst 0 word)
+          j' <- emit TInt (OKernelArith Add (fst j) one)
+          close (TBr copyLoop [j'])
+          open copied []
+          kept' <- emit TInt (OKernelArith Add (fst kept) one)
+          close (TBr next [kept',fst acc])
+      open next [nextKept,nextAcc]
+      i' <- emit TInt (OKernelArith Add (fst i) one)
+      close (TBr loop [i',fst nextKept,fst nextAcc])
+      open done [resultAcc,resultKept]
       result <- case operation of
-        RecordFold _ _ -> value TVal (OMake 4 0 [fst resultAcc,vec])
-        RecordFilter _ -> effect (OStore TInt addr 8 (fst resultKept)) >> pure vec
+        RecordFold _ _ -> emit TVal (OMake 4 0 [fst resultAcc,vec])
+        RecordFilter _ -> emitDo (OStore TInt addr 8 (fst resultKept)) >> pure vec
         RecordMap _ -> pure vec
-      end (TRet result)
-      begin fallback []
-      fun <- value TVal (OFunValue (recordOriginal k))
+      close (TRet result)
+      open fallback []
+      fun <- emit TVal (OFunValue (recordOriginal k))
       let caps = case operation of RecordMap _ -> [args !! 0 | recordHasCapture k]; _ -> take capCount args
-      closure <- foldM (\h a -> value TVal (OApply h [a])) fun caps
+      closure <- foldM (\h a -> emit TVal (OApply h [a])) fun caps
       let (op,inputs) = case operation of
             RecordFold _ _ -> (Fold,[closure,args !! capCount,vec])
             RecordFilter _ -> (Filter,[closure,vec])
             RecordMap _ -> (Map,[closure,vec])
-      value TVal (OCall (stageFallback op) inputs) >>= end . TRet
+      emit TVal (OCall (stageFallback op) inputs) >>= close . TRet
 
 
 -- Vec.mapAs layout f v: a layout-changing map. The output vector is built
@@ -443,61 +431,61 @@ lowerCheckedMapAs plan = finishKernel policy M.empty (mapAsSymbol k) (mapAsCaptu
     w = if policyWidth policy == W32 then 4 else 8
     hal name arity = Callee name (Foreign ("fpr_g_" ++ mangleName name ++ "_call" ++ show arity)) (replicate arity TVal) TVal
     build args = do
-      fallback <- label
+      fallback <- freshB
       let caps = init args; vec = last args
       -- an Int (1), boxed (2) or float (4) column; a record vector goes generic
-      isInt <- value TPred (OTagTest vectorTypeId 1 vec)
-      ready <- label; boxedTest <- label; floatTest <- label
-      end (TCondBr isInt ready [] boxedTest [])
-      begin boxedTest []
-      isBoxed <- value TPred (OTagTest vectorTypeId 2 vec)
-      end (TCondBr isBoxed ready [] floatTest [])
-      begin floatTest []
-      value TPred (OTagTest vectorTypeId 4 vec) >>= assertGuard fallback
-      end (TBr ready [])
-      begin ready []
-      addr <- value TAddr (OAddress vec)
+      isInt <- emit TPred (OTagTest vectorTypeId 1 vec)
+      ready <- freshB; boxedTest <- freshB; floatTest <- freshB
+      close (TCondBr isInt ready [] boxedTest [])
+      open boxedTest []
+      isBoxed <- emit TPred (OTagTest vectorTypeId 2 vec)
+      close (TCondBr isBoxed ready [] floatTest [])
+      open floatTest []
+      emit TPred (OTagTest vectorTypeId 4 vec) >>= assertGuard fallback
+      close (TBr ready [])
+      open ready []
+      addr <- emit TAddr (OAddress vec)
       count <- load TInt addr 8
       out0 <- if null (mapAsLayout k)
-        then do unit <- value TVal (ONullary 0 0); value TVal (OCall (hal "Vec.new" 1) [unit])
-        else do spec <- value TVal (OString (mapAsLayout k)); value TVal (OCall (hal "Vec.newAs" 1) [spec])
+        then do unit <- emit TVal (ONullary 0 0); emit TVal (OCall (hal "Vec.new" 1) [unit])
+        else do spec <- emit TVal (OString (mapAsLayout k)); emit TVal (OCall (hal "Vec.newAs" 1) [spec])
       zero <- constant 0; one <- constant 1
-      setup <- label; loop <- label; body <- label; done <- label
-      tagIt <- label; rawIt <- label; joined <- label
-      resultOut <- fresh TVal
-      empty <- value TPred (OCmp Eq count zero)
-      end (TCondBr empty done [out0] setup [])
-      begin setup []
+      setup <- freshB; loop <- freshB; body <- freshB; done <- freshB
+      tagIt <- freshB; rawIt <- freshB; joined <- freshB
+      resultOut <- freshParam TVal
+      empty <- emit TPred (OCmp Eq count zero)
+      close (TCondBr empty done [out0] setup [])
+      open setup []
       cols <- load TAddr addr (columnsOffset w)
       col0 <- load TAddr cols 0
       base <- load TAddr col0 w
-      i <- fresh TInt; out <- fresh TVal
-      end (TBr loop [zero,out0])
-      begin loop [i,out]
-      more <- value TPred (OCmp Lt (fst i) count)
-      end (TCondBr more body [] done [fst out])
-      begin body []
-      mapM_ effect (fuelTick policy)
-      cursor <- value TAddr (OIndex base (fst i))
-      end (TCondBr isInt tagIt [] rawIt [])
-      begin tagIt []
+      i <- freshParam TInt; out <- freshParam TVal
+      close (TBr loop [zero,out0])
+      open loop [i,out]
+      more <- emit TPred (OCmp Lt (fst i) count)
+      close (TCondBr more body [] done [fst out])
+      open body []
+      mapM_ emitDo (fuelTick policy)
+      cursor <- emit TAddr (OIndex base (fst i))
+      close (TCondBr isInt tagIt [] rawIt [])
+      open tagIt []
       raw <- load TInt cursor 0
-      tagged <- value TVal (OTag raw)
-      end (TBr joined [tagged])
-      begin rawIt []
+      tagged <- emit TVal (OTag raw)
+      close (TBr joined [tagged])
+      open rawIt []
       word <- load TVal cursor 0
-      end (TBr joined [word])
-      element <- fresh TVal
-      begin joined [element]
-      mapped <- value TVal (OCall (Callee (mapAsOriginal k) Local (replicate (length args) TVal) TVal) (caps ++ [fst element]))
-      out' <- value TVal (OCall (hal "Vec.push" 2) [mapped,fst out])
-      i' <- value TInt (OKernelArith Add (fst i) one)
-      end (TBr loop [i',out'])
-      begin done [resultOut]
-      _ <- value TVal (OCall (hal "Vec.free" 1) [vec])
-      end (TRet (fst resultOut))
-      begin fallback []
-      fun <- value TVal (OFunValue (mapAsOriginal k))
-      closure <- foldM (\h a -> value TVal (OApply h [a])) fun caps
-      spec <- value TVal (OString (mapAsLayout k))
-      value TVal (OCall (hal "Vec.mapAs" 3) [spec,closure,vec]) >>= end . TRet
+      close (TBr joined [word])
+      element <- freshParam TVal
+      open joined [element]
+      mapped <- emit TVal (OCall (Callee (mapAsOriginal k) Local (replicate (length args) TVal) TVal) (caps ++ [fst element]))
+      out' <- emit TVal (OCall (hal "Vec.push" 2) [mapped,fst out])
+      i' <- emit TInt (OKernelArith Add (fst i) one)
+      close (TBr loop [i',out'])
+      open done [resultOut]
+      _ <- emit TVal (OCall (hal "Vec.free" 1) [vec])
+      close (TRet (fst resultOut))
+      open fallback []
+      fun <- emit TVal (OFunValue (mapAsOriginal k))
+      closure <- foldM (\h a -> emit TVal (OApply h [a])) fun caps
+      spec <- emit TVal (OString (mapAsLayout k))
+      emit TVal (OCall (hal "Vec.mapAs" 3) [spec,closure,vec]) >>= close . TRet
