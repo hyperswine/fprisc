@@ -39,11 +39,13 @@ plain `let`, where `e` means the previous `e`. So the two halves disagreed, and
 `x = x + 1` with no earlier `x` passed the checker and failed later with an
 unrelated message.
 
-Now (`compiler/Infer.hs`): a local binding with no parameters whose right side
-is not a lambda is checked with its own name out of scope. `e = e + 1` names
-the previous `e`; with no previous `e` it is `unbound name`. A function binding
-(`go k = ...`, `go = fn k -> ...`) is recursive as before. Conformance cases:
-`tests/conformance/local-value-rebind`, `local-value-self`.
+The integrated checker preserves strict rebinding: `e = e + 1` reads the
+previous `e`. With no previous value the checker rejects an eager self-read
+during initialization. Parameterized locals and direct lambdas can recurse.
+A computed initializer can also select a recursive closure. Its selector
+runs once per binding, and each call uses the selected closure and its
+captures. The native conformance cases are `local-value-rebind`,
+`local-value-self` and `local-selected-recursion`.
 
 After this, both corpora report zero entries.
 

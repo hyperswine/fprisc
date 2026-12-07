@@ -19,6 +19,7 @@ deprecated "examples/checkdemo".
 
 # the builtin scheme's honest definition for ordinary compilation;
 # --stdcheck intercepts the NAME and uses the generic Fold bound.
+foldRange : (lo : Int | measure (hi - lo)) -> (hi : Int) -> (Int -> a -> a) -> a -> a .
 foldRange lo hi f acc = if lo > hi
   then acc
   else foldRange (lo + 1) hi f (f lo acc).
@@ -29,6 +30,7 @@ foldRange lo hi f acc = if lo > hi
 
 fact_acc : (x : Int | x >= 0 and measure x) -> (acc : Int | acc >= 1) -> Int.
 post_fact_acc : (r : Int | r >= 1) -> Int.
+post_fact_acc r = r.
 fact_acc x acc = if x == 0
   then acc
   else fact_acc (x - 1) (acc * x).
@@ -40,6 +42,7 @@ mul_step i acc = i * acc.
 
 fact_fold : (x : Int | x >= 0) -> Int.
 post_fact_fold : (r : Int | r >= 1) -> Int.
+post_fact_fold r = r.
 fact_fold x = foldRange 1 x mul_step 1.
 
 # ---- a caller with an UNCONSTRAINED argument ------------------------
@@ -77,7 +80,7 @@ try_step i acc = acc + 1.
 
 bounded_retry : (n : Int | n >= 1) -> Int.
 bounded_retry n = foldRange 1 n try_step 0.
-main : unsafe Unit .
+main : Int .
 main = fact_acc 5 1.
 
 # the raw tier: DEFINED so the file compiles, but core_* is always an

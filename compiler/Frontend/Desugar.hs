@@ -3,28 +3,24 @@
 {-# LANGUAGE LambdaCase, TupleSections #-}
 
 -- Surface-to-Core lowering, data layout and closure/join lifting.
-module Frontend.Desugar where
+module Frontend.Desugar (module Frontend.Desugar, builtinCons, fnv32, tidFor, collectCons, collectRawFields, collectI64Fields, collectShapes) where
 
 import Control.Monad ( when, foldM, unless )
 import Control.Monad.State.Strict
     ( gets, modify, MonadState(put, get), State )
+import Compiler.DataLayout (builtinCons, fnv32, tidFor, collectCons, collectRawFields, collectI64Fields, collectShapes)
 import qualified Compiler.DataLayout as DataLayout
-import Compiler.DataLayout (fnv32, tidFor)
 import Frontend.Traverse (sourceGroups)
 import Core.Syntax ( Prog, Core(..), Name, assumptionText, freeVars )
-import Data.Bits ( Bits(xor) )
-import Data.Char ( ord )
 import Data.List
-    ( foldl', intercalate, isPrefixOf, nub, sort, sortOn )
-import Data.Word ( Word32 )
+    ( foldl', isPrefixOf, nub, sort, sortOn )
 import Frontend.Syntax
-    ( STop(TBind, TType, TShape),
+    ( STop(TBind),
       SGuard(..),
       SPat(..),
       SStmt(SBindPat, SBind, SUnit),
       Seg(SegExpr, SegStr),
-      SExpr(..),
-      Ty(TCon) )
+      SExpr(..) )
 import qualified Data.Map.Strict as M
     ( keysSet, lookup, toList, union, fromList, traverseWithKey, Map )
 import qualified Data.Set as S ( fromList, union )
@@ -49,93 +45,6 @@ fresh pre = do
   s <- get
   put s {dFresh = dFresh s + 1}
   pure (pre ++ "_" ++ show (dFresh s))
-
-builtinCons :: M.Map Name (Int, Int, Int)
-builtinCons =
-  M.fromList
-    [ ("Unit", (0, 0, 0)),
-      ("False", (1, 0, 0)),
-      ("True", (1, 1, 0)),
-      ("Nil", (2, 0, 0)),
-      ("Cons", (2, 1, 2)),
-      ("Ok", (3, 0, 1)),
-      ("Err", (3, 1, 1)),
-      ("None", (7, 0, 0)),
-      ("Some", (7, 1, 1))
-    ] `M.union` DataLayout.smallTupleLayouts
-
--- CONTENT-ADDRESSED typeids (separate compilation): a type's id is a
--- function of (owning unit's hash, type name), so the defining unit and
--- every importer -- compiled separately -- assign the same id from the
--- same inputs, with no shared counter.  Ranges (all u32, disjoint from
--- builtins 0..14 (incl. Tup4..Tup8 at 10..14) and runtime 9000..):
---   record shapes : 0x00010000 + fnv32(fields)  mod 0x0FF00000
---   unit types    : 0x20000000 + fnv32(hash.T)  mod 0x5F000000
--- Main checks the merged maps for collisions and aborts loudly.
-collectCons :: String -> [STop] -> M.Map Name (Int, Int, Int)
-collectCons unitHash tops = M.union builtinCons (M.fromList user)
-  where
-    tdecls = [(n, cs) | TType n _ _ cs <- tops]
-    user = concat [one (tidFor unitHash n) cs | (n, cs) <- tdecls]
-    one tid cs = [(c, (tid, v, length tys)) | ((c, tys), v) <- zip cs [0 ..]]
-
--- C6 stage 3a: the raw fields of every constructor, by (tid, variant): the
--- mask of fields declared F64 or F32, and the mask of those declared F32. On a
--- 64-bit target a float is its IEEE bit pattern in an ordinary word
--- (tests/float.fpr), so that word is never a pointer, whatever it looks like.
--- Only a field the definition itself names as a float is marked: a type
--- variable instantiated at F64 (the head of a `List F64`) is not, and stays a
--- conservatively walked word. The map is a pure function of the declarations
--- (the unboxing proposal's Decision 3), and a row with no raw field is left
--- out. Fields past the 64th are not marked.
---
--- C6 stage 3c: with `i64` set, a field declared I64 is raw as well (its own
--- third mask), and holds the integer's bits instead of a box; the same
--- declarations then give collectI64Fields' constructor map.
-collectRawFields :: Bool -> String -> [STop] -> M.Map (Int, Int) (Integer, Integer, Integer)
-collectRawFields i64 unitHash tops = M.fromList
-  [ ((tidFor unitHash n, v), (mask (rawNames) tys, mask ["F32"] tys, mask ["I64" | i64] tys))
-  | TType n _ _ cs <- tops, ((_, tys), v) <- zip cs [0 ..], mask rawNames tys /= 0 ]
-  where
-    rawNames = ["F64", "F32"] ++ ["I64" | i64]
-    mask names tys = sum [ 2 ^ i | (i, TCon t []) <- zip [0 :: Int ..] tys, t `elem` names, i < 64 ]
-
-collectShapes :: [STop] -> M.Map [Name] Int
-collectShapes tops = M.fromList [(fs, shapeIdFor fs) | fs <- allShapes]
-  where
-    shapeIdFor fs = 0x00010000 + fnv32 (intercalate "," fs) `mod` 0x0FF00000
-    allShapes = nub (concatMap topShapes tops)
-    topShapes (TShape _ fs) = [sort (map fst fs)]
-    topShapes (TBind _ ps g b) =
-      concatMap patShapes ps
-        ++ concatMap gShapes g
-        ++ exprShapes b
-      where
-        gShapes (GBool e) = exprShapes e
-        gShapes (GPat p e) = patShapes p ++ exprShapes e
-    topShapes _ = []
-    patShapes = \case
-      PCon _ ps -> concatMap patShapes ps
-      PTup ps -> concatMap patShapes ps
-      _ -> []
-    exprShapes = \case
-      SMark _ e -> exprShapes e
-      SRec fs -> [sort (map fst fs)] ++ concatMap (exprShapes . snd) fs
-      SApp a b -> exprShapes a ++ exprShapes b
-      SLam _ e -> exprShapes e
-      SBlock ss e -> concatMap stmtShapes ss ++ exprShapes e
-      SCase s as -> exprShapes s ++ concatMap (\(p, e) -> patShapes p ++ exprShapes e) as
-      SBin _ a b -> exprShapes a ++ exprShapes b
-      SUnary _ a -> exprShapes a
-      SProj e _ -> exprShapes e
-      SUpd m as -> exprShapes m ++ concatMap (exprShapes . snd) as
-      STup es -> concatMap exprShapes es
-      SList es -> concatMap exprShapes es
-      SStrI segs -> concat [exprShapes e | SegExpr e <- segs]
-      _ -> []
-    stmtShapes (SBind _ _ x) = exprShapes x
-    stmtShapes (SBindPat p x) = patShapes p ++ exprShapes x
-    stmtShapes (SUnit x) = exprShapes x
 
 -- ---- first-class paths (docs/2026-08-27-PATHS.md) --------------------------------
 --

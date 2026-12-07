@@ -1,6 +1,6 @@
 # clause: v1.0 semantics (local bindings; decided 5 Dec 2026). A local value
 # binding is not in scope in its own right side: `e = e + 1` names the previous
-# `e`. Only a function binding (parameters, or a lambda) is recursive.
+# `e`. A selected recursive closure can refer to itself when called.
 count : Int -> Int .
 count n =
   go = fn k -> if k <= 0 then 0 else 1 + go (k - 1);

@@ -363,16 +363,9 @@ nativeSelect plans again placed tgt spec nm vkinds sigs ext exps prog emitted =
     -- to have one.
     variantFns = M.keysSet (M.filterWithKey (\n (_, b) -> isVariantTwin n || any isVariantTwin (freeVars b)) eligible)
     variantMissing = [n | n <- S.toList variantFns, M.notMember n typed]
-    -- The plan stands for the function unless something gave it another
-    -- shape after erasure: region placement, an optimizer pass that is not
-    -- one of the plan's own two rewrites, or a vector kernel site. The
-    -- plan's Core is not built for this. A function no pass touched needs
-    -- no comparison at all; one the passes before normalization touched
-    -- (`early`) stands when the optimizer's result is still what the plan's
-    -- two rewrites make of the optimizer's input. The comparison with the
-    -- plan itself is the checking mode's (`tgtTypedCompare`), below.
-    -- A function with vector kernel sites stands when its plan, lowered
-    -- again with the sites (kernelTyped), stands for the Core with them.
+    -- Region placement must be accounted for, and the selected body must
+    -- match the kernel rewrite. A kernel site also needs its typed lowering
+    -- with that site installed (kernelTyped).
     standing n _ = S.notMember n placed
       && maybe False (\(_, ks) -> null ks || M.member n kernelTyped) (M.lookup n rewritten)
       && maybe False (\body -> fmap fst (M.lookup n rewritten) == Just body) (M.lookup n eligible)

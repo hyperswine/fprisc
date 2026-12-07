@@ -1,4 +1,3 @@
-unsafe program.
 L = use "std/list".
 V = use "std/vector".
 choose a b = if a.score >= b.score then a else b.

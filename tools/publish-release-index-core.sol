@@ -37,7 +37,7 @@ usage = "usage: fpr sol tools/publish-release-index.sol [options] SPEC...\n\n" +
   "  --key PATH          OpenSSH private key; comment must be fpr-release. Required to sign.\n" +
   "                      The key never leaves this machine; it is only passed to ssh-keygen.\n" +
   "  --pub PATH          Public key used to verify signatures (default: TAP/toolchains/release.pub)\n" +
-  "  --platform NAME     macos-arm64 (default), linux-x86_64 or linux-arm64 (fprisc only).\n" +
+  "  --platform NAME     macos-arm64 (default), linux-x86_64 or linux-arm64.\n" +
   "                      Linux reads release-linux-ARCH.json; its minimumGlibc is the entry's minimumOS.\n" +
   "  --cache DIR         Download cache (default: $TMPDIR/fpr-release-index)\n" +
   "  --assets DIR        Pre-fetched manifest (release.json or release-linux-ARCH.json), SHA256SUMS\n" +
@@ -142,7 +142,12 @@ payloadPlatform meta =
 
 checkPayloadPlatform : String -> J.Json -> String -> Result Unit String .
 checkPayloadPlatform component meta platform =
-  if component != "fprisc" then Ok Unit else
+  if component == "qos-portable" then
+    J.get "os" meta |>? J.text |>? (fn os ->
+      J.get "architecture" meta |>? J.text |>? (fn machine ->
+        found = "{if os == "darwin" then "macos" else os}-{if machine == "aarch64" then "arm64" else machine}";
+        if found == platform then Ok Unit else Err "SDK manifest host is {found}, not {platform}"))
+  else
     case payloadPlatform meta of
       Ok found -> if found == platform then Ok Unit else Err "release manifest host is {found}, not {platform}"
     | Err why -> if isLinux platform then Err "release manifest has no host: {why}" else Ok Unit.
@@ -436,12 +441,13 @@ assetCandidates root component version =
     ["{root}/{component}-{version}", "{root}/{component}/{version}", "{root}/{prefixOf component}-{version}"]
     (List.append (List.map (fn name -> "{root}/{name}") (aliasDirs component version)) [root]).
 
-hasReleaseFiles : String -> String -> Bool .
-hasReleaseFiles dir platform = B.testPath "-f" "{dir}/SHA256SUMS" and B.testPath "-f" "{dir}/{manifestOf platform}".
+checksumFile component platform = if component == "qos-portable" and isLinux platform then "SHA256SUMS-{platform}" else "SHA256SUMS".
+hasReleaseFiles : String -> String -> String -> Bool .
+hasReleaseFiles dir component platform = B.testPath "-f" "{dir}/{checksumFile component platform}" and B.testPath "-f" "{dir}/{manifestOf platform}".
 
 findAssetDir : String -> String -> String -> String -> String .
 findAssetDir root component version platform =
-  List.fold (fn acc dir -> if acc != "" then acc else if hasReleaseFiles dir platform then dir else "") "" (assetCandidates root component version).
+  List.fold (fn acc dir -> if acc != "" then acc else if hasReleaseFiles dir component platform then dir else "") "" (assetCandidates root component version).
 
 githubSize : String -> String -> Result Int String .
 githubSize text name =
@@ -459,7 +465,7 @@ githubSize text name =
 loadMeta : unsafe String -> String -> String -> String -> Result (String, String, List String, J.Json, String) String .
 loadMeta dir component version platform =
   archive = archiveOf component version platform;
-  readText "{dir}/SHA256SUMS" |>? (fn sums ->
+  readText "{dir}/{checksumFile component platform}" |>? (fn sums ->
   parseSha256Sums sums archive |>? (fn sha ->
   readJson "{dir}/{manifestOf platform}" |>? (fn meta ->
   payloadRelease meta |>? (fn release ->
@@ -481,11 +487,11 @@ finishEntry component version platform sha minimum requires archivePath givenSiz
 
 ensureMeta : String -> String -> String -> String -> Bool -> String -> Unit .
 ensureMeta work component version platform fetchMissing assets =
-  if hasReleaseFiles work platform then Unit
+  if hasReleaseFiles work component platform then Unit
   else if not fetchMissing then error "no {manifestOf platform}/SHA256SUMS for {component} {version} under {assets}"
   else
     _ = ensureDir work;
-    _ = unwrap (downloadFile (assetUrl component version "SHA256SUMS") "{work}/SHA256SUMS" True);
+    _ = unwrap (downloadFile (assetUrl component version (checksumFile component platform)) "{work}/{checksumFile component platform}" True);
     _ = unwrap (downloadFile (assetUrl component version (manifestOf platform)) "{work}/{manifestOf platform}" True);
     Unit.
 
@@ -504,7 +510,6 @@ ensureArchive path url sha fetchMissing =
 
 buildEntry : unsafe String -> String -> String -> String -> String -> Bool -> Bool -> Result (String, String, String, String, String, Int, String, List String, Bool) String .
 buildEntry component version platform assets cache skip fetchMissing =
-  _ = (if isLinux platform and component != "fprisc" then error "{component} {version}: QOS Portable publishes no Linux archives; --platform {platform} is for fprisc only" else Unit);
   dir0 = if assets != "" then findAssetDir assets component version platform else "";
   dir1 = if dir0 != "" then dir0 else if cache != "" then findAssetDir cache component version platform else "";
   work = if dir1 != "" then dir1 else "{cache}/{component}-{version}";

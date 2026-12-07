@@ -33,6 +33,140 @@
         "homebrew:glfw"
       ],
       "yanked": false
+    },
+    {
+      "component": "qos-portable",
+      "version": "0.5.0",
+      "platform": "macos-arm64",
+      "url": "https://github.com/hyperswine/qos/releases/download/desktop-v0.5.0/qos-portable-0.5.0-macos-arm64.tar.gz",
+      "sha256": "feaca4b07fd8e47cee4ffc625d7cf9a41f605047c3550bd4149fea892ff73273",
+      "size": 24167429,
+      "minimumOS": "27.2",
+      "requires": [
+        "xcode-clt",
+        "homebrew:libgit2",
+        "homebrew:libarchive",
+        "homebrew:glfw"
+      ],
+      "yanked": false
+    },
+    {
+      "component": "qos-portable",
+      "version": "0.6.0",
+      "platform": "macos-arm64",
+      "url": "https://github.com/hyperswine/qos/releases/download/desktop-v0.6.0/qos-portable-0.6.0-macos-arm64.tar.gz",
+      "sha256": "56741c06fda59957c3e3e977115d435401361d3960a7203fee7a59e5e8e001e3",
+      "size": 24164782,
+      "minimumOS": "27.2",
+      "requires": [
+        "xcode-clt",
+        "homebrew:libgit2",
+        "homebrew:libarchive",
+        "homebrew:glfw"
+      ],
+      "yanked": false
+    },
+    {
+      "component": "qos-portable",
+      "version": "0.6.1",
+      "platform": "macos-arm64",
+      "url": "https://github.com/hyperswine/qos/releases/download/desktop-v0.6.1/qos-portable-0.6.1-macos-arm64.tar.gz",
+      "sha256": "fabae15b3aa46b2ddba0687a345c0b9a377965fb68792a3cfcb9f8cef301e81e",
+      "size": 24246556,
+      "minimumOS": "27.2",
+      "requires": [
+        "xcode-clt",
+        "homebrew:libgit2",
+        "homebrew:libarchive",
+        "homebrew:glfw"
+      ],
+      "yanked": false
+    },
+    {
+      "component": "qos-portable",
+      "version": "0.6.2",
+      "platform": "macos-arm64",
+      "url": "https://github.com/hyperswine/qos/releases/download/desktop-v0.6.2/qos-portable-0.6.2-macos-arm64.tar.gz",
+      "sha256": "82876558f38113084dd8751150e8a6cce23226de05d8f9cb3d5b121556c8d2b2",
+      "size": 22983925,
+      "minimumOS": "27.2",
+      "requires": [
+        "xcode-clt",
+        "homebrew:libgit2",
+        "homebrew:libarchive",
+        "homebrew:glfw"
+      ],
+      "yanked": false
+    },
+    {
+      "component": "qos-portable",
+      "version": "0.6.3",
+      "platform": "macos-arm64",
+      "url": "https://github.com/hyperswine/qos/releases/download/desktop-v0.6.3/qos-portable-0.6.3-macos-arm64.tar.gz",
+      "sha256": "1ff53e5ba0bc837fa67ec4115c5fbff84bb3a49bc3cdeac99e9e548fb1514664",
+      "size": 22983941,
+      "minimumOS": "27.2",
+      "requires": [
+        "xcode-clt",
+        "homebrew:libgit2",
+        "homebrew:libarchive",
+        "homebrew:glfw"
+      ],
+      "yanked": false
+    },
+    {
+      "component": "qos-portable",
+      "version": "0.6.4",
+      "platform": "macos-arm64",
+      "url": "https://github.com/hyperswine/qos/releases/download/desktop-v0.6.4/qos-portable-0.6.4-macos-arm64.tar.gz",
+      "sha256": "4085e50ab129344f6fd19b7ffd4a14c630c8069461077fecff6c7b80c8a8aa4c",
+      "size": 22983937,
+      "minimumOS": "27.2",
+      "requires": [
+        "xcode-clt",
+        "homebrew:libgit2",
+        "homebrew:libarchive",
+        "homebrew:glfw"
+      ],
+      "yanked": false
+    },
+    {
+      "component": "qos-portable",
+      "version": "0.6.5",
+      "platform": "macos-arm64",
+      "url": "https://github.com/hyperswine/qos/releases/download/desktop-v0.6.5/qos-portable-0.6.5-macos-arm64.tar.gz",
+      "sha256": "7313231417ba06e075654256b32d055f07d5de688ec0e3709f110d9d0664498f",
+      "size": 22984448,
+      "minimumOS": "27.2",
+      "requires": [
+        "xcode-clt",
+        "homebrew:libgit2",
+        "homebrew:libarchive",
+        "homebrew:glfw"
+      ],
+      "yanked": false
+    },
+    {
+      "component": "qos-portable",
+      "version": "0.6.5",
+      "platform": "linux-arm64",
+      "url": "https://github.com/hyperswine/qos/releases/download/desktop-v0.6.5/qos-portable-0.6.5-linux-arm64.tar.gz",
+      "sha256": "b88e4a252884ec1b76b32dc4e96ecced9649678564b155e66329aae34a6642ff",
+      "size": 20425910,
+      "minimumOS": "2.34",
+      "requires": [],
+      "yanked": false
+    },
+    {
+      "component": "qos-portable",
+      "version": "0.6.5",
+      "platform": "linux-x86_64",
+      "url": "https://github.com/hyperswine/qos/releases/download/desktop-v0.6.5/qos-portable-0.6.5-linux-x86_64.tar.gz",
+      "sha256": "444730db42e650be447d5c46c4b8348d9258eafbc0d00da46151384ad2a28e72",
+      "size": 13112639,
+      "minimumOS": "2.34",
+      "requires": [],
+      "yanked": false
     }
   ]
 }

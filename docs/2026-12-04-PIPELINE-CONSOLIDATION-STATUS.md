@@ -8,6 +8,17 @@
 
 ---
 
+## Integration update
+
+The inventory below describes the original baseline. The integrated native
+compiler emits ordinary functions from the typed plan. The erased optimizer
+is now a test oracle. ARC still emits its ownership-transformed Core, and
+vector kernel callbacks still consume erased Core. See the
+[Step 6 emission gate](2026-12-07-PIPELINE-STEP-6-NO-ERASED-OPTIMIZER.md)
+and [Step 7 shared summaries](2026-12-07-PIPELINE-STEP-7-SHARED-SUMMARIES.md)
+for the remaining work. Recursive local initializers and eager rebinding
+are covered by [the desugaring census](2026-12-06-NATIVE-DESUGARING-CENSUS.md).
+
 ## 1. Current Status
 
 The compiler is **halfway to a single clean pipeline**. Structural monoliths have been split and P2 typed lowering is now authoritative for the majority of functions, but the compiler still executes a **dual typed + erased architecture** with duplicate passes and legacy compatibility seams still wired in.

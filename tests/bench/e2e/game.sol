@@ -4,7 +4,6 @@
 # gamedrive's JSON line (frames, frames a second, the host's time in a frame,
 # resident memory at the start, peak and end) and the process totals from
 # /usr/bin/time. SPEC.md says what the scripts are.
-unsafe program.
 B = use "../../../sol/lib/build".
 # evdev codes: 28 Enter, 103 up, 108 down, 105 left, 106 right, 57 Space, 16 Q, 1 Escape, 19 R
 script name =
