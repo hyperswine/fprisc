@@ -741,3 +741,15 @@ A separate differential compared the full physical output or refusal for
 1,920 generated units in each mode against 672e4352. All matched. Owned
 mode admitted 1,008 and raw mode admitted 276. The binary encoding of a
 fixture covering all thirteen pre-existing Core constructors also matched.
+
+### Field projection constraints
+
+Eager projection inference and deferred propagation now use the same field
+constraint. Deferred propagation stops after a sweep adds no type-variable
+or data-instance bindings. A resolved representative gains a parent only
+once, and merging instances is the only way this sweep creates fields.
+
+On generated units with 20, 60 and 120 field projections, the complete solver
+results matched the preceding revision. In one interpreted microbenchmark
+the 120-projection case took 470 ms before and 54 ms after, including forcing
+the result. These timings cover the solver fixture only.

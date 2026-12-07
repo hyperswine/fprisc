@@ -25,7 +25,7 @@ module Representation
     primitiveShape,
   ) where
 
-import Control.Monad (foldM, forM, forM_, mapAndUnzipM, replicateM_, unless, when, zipWithM_)
+import Control.Monad (foldM, forM, forM_, mapAndUnzipM, unless, when, zipWithM_)
 import Control.Monad.State.Strict
 import Core.Identity (freshLocalName)
 import Core.Syntax (Core (..), Name, Prog, spineOf, representationNode, traverseCoreChildren)
@@ -282,16 +282,7 @@ solveUnit shapes layouts typeSpec pinned constructors (UniformBoundary.EntryPlan
 
       -- Projections may also acquire a data type through another projection.
       ps <- gets projections
-      replicateM_ (length ps + 1) $ forM_ ps $ \(obj, i, result) -> do
-        t <- resolve obj
-        case t of
-          Data tid inst -> do
-            inst' <- resolveData inst
-            fs <- gets fields
-            let candidates = [v | ((t', i', _, i''), v) <- M.toList fs, t' == tid, i' == inst', i'' == i]
-            mapM_ (unify result) candidates
-          Var _ -> pure ()
-          _ -> err "projection from a non-algebraic representation"
+      solveProjections ps
       forM_ ps $ \(obj, _, _) ->
         resolve obj >>= \t -> case t of
           Var _ -> err "cannot determine projected data layout; use a concrete data type"
@@ -318,6 +309,24 @@ solveUnit shapes layouts typeSpec pinned constructors (UniformBoundary.EntryPlan
       results <- if M.null table then pure M.empty else traverse (fmap productFor . resolve . snd) finalSigs
       notes <- gets (reverse . declined)
       pure (finalProg, UnitFacts values arguments results, notes)
+
+    -- Unification only attaches unresolved type variables or data instances.
+    -- Each attachment adds a key. A sweep with no new keys leaves every
+    -- projection's inputs and candidate fields unchanged.
+    solveProjections pending = do
+      let bindings s = (M.size (subs s), M.size (dataSubs s))
+      before <- gets bindings
+      forM_ pending $ \(object,index,result) -> resolve object >>= \case
+        Data tid inst -> constrainField tid inst index result
+        Var _ -> pure ()
+        _ -> err "projection from a non-algebraic representation"
+      after <- gets bindings
+      when (before /= after) (solveProjections pending)
+
+    constrainField tid inst index result = do
+      table <- gets fields
+      forM_ (M.toList table) $ \((t,i,_,k),value) ->
+        when (t==tid && i==inst && k==index) (unify result value)
 
     -- Inference-instance ids connect solved occurrences to checked definitions.
     productInstances
@@ -664,11 +673,7 @@ solveUnit shapes layouts typeSpec pinned constructors (UniformBoundary.EntryPlan
           else do
             b <- fresh
             case ra of
-              Data tid inst -> do
-                inst' <- resolveData inst
-                fs <- gets fields
-                let candidates = [v | ((t', i', _, i''), v) <- M.toList fs, t' == tid, i' == inst', i'' == i]
-                mapM_ (unify b) candidates
+              Data tid inst -> constrainField tid inst i b
               _ -> pure ()
             modify (\s -> s {projections = (a, i, b) : projections s})
             pure (CProj i x', b)
