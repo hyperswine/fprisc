@@ -4,6 +4,12 @@ Kind: **proposed amendment**. Written 5 December 2026. The decisions in §1 were
 taken by the owner the same day. Nothing here changes code. Read against fprisc
 `main` at `2d842ae8`.
 
+**Status (8 December 2026):** the [v1.0 goal amendment](2026-12-08-V1-GOAL-AMENDMENT.md)
+§§1.3, 1.9 keeps §1 (including S2 before the 1.0-rel freeze) and §11.1
+(refined results and Shape fields, A10.4) as **1.0 must-land**. Generated
+`Pos.check` / `Pos.must` (§11.2) and later Refine growth (§11.3–11.5) are
+**1.x**. Still not built.
+
 It continues the [effect and coeffect declaration syntax](2026-12-04-EFFECT-DECLARATION-SYNTAX.md)
 amendment: a named thing is declared as `Name = Former …`, and `:` is reserved
 for signatures. A survey of the grammar (`compiler/Frontend/Parser.hs`,

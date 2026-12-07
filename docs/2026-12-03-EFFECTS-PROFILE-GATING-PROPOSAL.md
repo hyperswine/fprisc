@@ -3,6 +3,14 @@
 Kind: **proposal**. Written 3 December 2026. Decisions in §8 taken
 the same day. Nothing here changes code.
 
+**Amended 8 December 2026** ([v1.0 goal amendment](2026-12-08-V1-GOAL-AMENDMENT.md)
+§1.2): the gate itself, and `| pure` / `| trusted pure` / `IO`, freeze at
+1.0-rel, as §8.5 already promised for the gate. The named effects surface
+stays experimental. **§10 ("Sol has effects by default", 4 December) is
+reversed for 1.0:** Sol opts in with `profile sol, effects.` (or the
+equivalent) like other profiles. That default change is breaking for
+scripts that use the named surface and is not built yet.
+
 The named effects and coeffects system landed on 2–3 December
 ([the 2 December proposal](2026-12-02-EFFECTS-PROPOSAL.md)). The
 [implementation review](2026-12-03-EFFECTS-IMPLEMENTATION-REVIEW.md)
@@ -425,6 +433,11 @@ written before the gate and do not show the line. The REPL has no way to
 turn the feature on for a session other than typing the line.
 
 ## 10. Sol has effects by default (4 December)
+
+**Superseded for 1.0-rel** by the 8 December
+[goal amendment](2026-12-08-V1-GOAL-AMENDMENT.md) §1.2: Sol must opt in, like
+other profiles. The text below is the 4 December decision as it was taken
+and as the compiler still behaves at `bb980031`.
 
 Owner decision, after §9 was built: every Sol script may use effects without
 opting in; other FP-RISC modules opt in. This replaces the part of §1 and §8

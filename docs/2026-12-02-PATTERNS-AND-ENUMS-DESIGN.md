@@ -1,11 +1,18 @@
 # Patterns and payload-free enums
 
-Kind: **design**, not implemented. Written 2 December 2026 against fprisc
+Kind: **design**. Written 2 December 2026 against fprisc
 main `e2925c9`. It proposes the language work from items 3 and 4 of the
 2 December expressiveness review: richer patterns, and a way to stop
 encoding enumerations as `Int`. Counts below are grep line counts from
 that review (clones of fprisc, terra-ii, newstorygame, qos, printer,
 inventory, grapher, dungeon, logbook on 2 December) and are approximate.
+
+**Status (8 December 2026):** Patterns Slice 1 has landed (`46c08cbf`:
+or-patterns, contextual `as`-patterns, case `when` guards, irrefutable
+`fn` patterns including `_`). The [v1.0 goal amendment](2026-12-08-V1-GOAL-AMENDMENT.md)
+§1.9 makes the **refutable-`let` compile error** a 1.0 must-land (breaking,
+not built). Catch-all lint stays a warning through 1.0. Payload-free
+`Enum.*` / derived `<` are **1.x** additive.
 
 This page does not decide syntax by itself. A clause becomes a rule when
 it is accepted and has a conformance case, as

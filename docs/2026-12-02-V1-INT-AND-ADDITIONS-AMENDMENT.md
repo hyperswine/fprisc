@@ -4,6 +4,12 @@ Kind: **spec amendment** to the living register [2026-11-19-V1-CORE-SPEC.md](202
 
 Status: **Part A decided** (Jack, 2 Dec 2026). A0 is the owner's direction ("conceptually a BigNum by default, but it should compile to unboxed machine integers if size is bounded, which is expected in most cases"), and the seven decisions of §A10 were taken the same day, each as proposed. **Part B: a status record**, with no new decisions except where a row says one is needed. Nothing in the code changed with this page; §A12 records the work that followed.
 
+**Amended 8 December 2026** ([v1.0 goal amendment](2026-12-08-V1-GOAL-AMENDMENT.md)
+§§1.3, 1.5): A10.4 (refined types in results and fields) and A10.3 (raw
+storage for a two-sided refined `Int` field) are **1.0 must-land**, not 1.x.
+The UTF-8-valid `String` guarantee (D10) moves to **2.0**; 1.0 `String` is
+bytes, and native `Bytes` still lands before the freeze.
+
 Three statements below were checked by running programs on macOS arm64 on 2 December and are marked *(run)*. Everything else is from the pages it links and from the code.
 
 ---

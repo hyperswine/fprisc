@@ -1,11 +1,20 @@
 # Typed actors: `Actor q`, `Self q` and typed replies
 
-Kind: proposal. Design, not implemented. Written against `bb9b3ae` (2 Dec 2026).
-Fills the gap the core spec names: Q4 decided "a typed `Actor msg` handle with
-typed `receive`, and `Int` handles only as an unsafe escape"
-([core spec](2026-11-19-V1-CORE-SPEC.md) §Q4, line 352), and its status table
-lists that row as **not started, no design page** (line 399). This page is that
-design page. Where it and Q4 differ, Q4's decision stands and this page is wrong.
+Kind: **1.x design**, not implemented. Written against `bb9b3ae` (2 Dec 2026).
+
+**Status (8 December 2026):** Q4 was amended by the
+[v1.0 goal amendment](2026-12-08-V1-GOAL-AMENDMENT.md) §1.4. 1.0-rel **freezes
+the current actor API** (`Int` handles, as implemented). Typed actors ship in
+**1.x as an additive typed wrapper** over that API, not as a 1.0 breaking
+change that replaces `spawn` / `send` / `receive`. `Int` handles remain part
+of the 1.0 surface, not merely an unsafe escape. This page remains the 1.x
+design. Where it would replace the frozen `Int` API rather than wrap it, the
+8 December amendment wins and this page should be read as a wrapper design.
+
+Fills the gap the core spec originally named: Q4 decided "a typed `Actor msg`
+handle with typed `receive`, and `Int` handles only as an unsafe escape"
+([core spec](2026-11-19-V1-CORE-SPEC.md) §Q4). That one-line decision is
+superseded for 1.0 as above. This page is still the design for the 1.x wrapper.
 
 ## 0. The proposal in one paragraph
 
