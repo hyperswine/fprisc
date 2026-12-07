@@ -9,8 +9,9 @@ import Codegen.Frame (Layout(..))
 import qualified Codegen.Opcode as O
 import Codegen.Protocol (embedded,Embedded(..))
 import Codegen.Selected
-import Data.Graph (SCC(..),stronglyConnComp)
-import Data.List (foldl',intercalate)
+import Codegen.ResourceGraph (solveComponents)
+import Data.Graph (flattenSCC)
+import Data.List (intercalate)
 import qualified Data.Map.Strict as M
 import qualified Data.Set as S
 
@@ -57,7 +58,7 @@ selectedFrame abi ly sym extra items = Frame sym local edges unknown
 analyse :: [Frame] -> M.Map CodeSymbol Bound
 analyse frames
   | M.size table/=length frames = M.map (const (Unproved ["duplicate-code-symbol"])) table
-  | otherwise = knownBad `M.union` M.mapWithKey (\sym _->results M.! (owners M.! sym)) candidates
+  | otherwise = knownBad `M.union` solveComponents frameSymbol targets evaluate (M.elems candidates)
   where
     table = M.fromList [(frameSymbol f,f) | f<-frames]
     -- A known local runtime boundary needs no call-graph construction. In
@@ -66,36 +67,26 @@ analyse frames
     -- graph, so removing them cannot turn a broken cycle into a finite proof.
     (badFrames,candidates)=M.partition (not . null . frameUnknown) table
     knownBad=M.map (Unproved . S.toAscList . S.fromList . frameUnknown) badFrames
-    sccs = stronglyConnComp [(f,frameSymbol f,map edgeTarget (frameEdges f)) | f<-M.elems candidates]
-    groups = M.fromList (zip [0::Int ..] [case s of AcyclicSCC f->[f];CyclicSCC fs->fs | s<-sccs])
-    owners = M.fromList [(frameSymbol f,k) | (k,fs)<-M.toList groups,f<-fs]
-    results = foldl' (\memo k->fst (visit memo k)) M.empty (M.keys groups)
-    visit memo k | Just b<-M.lookup k memo = (memo,b)
-    visit memo k =
-      let fs = groups M.! k
-          es = [(f,e) | f<-fs,e<-frameEdges f]
-          localProblems = concatMap frameUnknown fs
-            ++ ["invalid-frame-size" | f<-fs,frameLocal f<0]
-            ++ ["invalid-retained-size" | (_,e)<-es,edgeRetained e<0]
-            ++ ["missing:"++codeName (edgeTarget e) | (_,e)<-es,M.notMember (edgeTarget e) table]
-            ++ concat [ps | (_,e)<-es,Just (Unproved ps)<-[M.lookup (edgeTarget e) knownBad]]
-            ++ ["recursive-stack:"++codeName (frameSymbol f) | (f,e)<-es,
-                 M.lookup (edgeTarget e) owners==Just k,edgeRetained e>0]
-          outgoing = [(edgeRetained e,j) | (_,e)<-es,Just j<-[M.lookup (edgeTarget e) owners],j/=k]
-          step (m,bs) (retained,j) = let (m',b)=visit m j in
-            (m',case b of Bounded n->Bounded (retained+n):bs;_->b:bs)
-          (memo',children) = foldl' step (memo,[]) outgoing
-          problems = S.toAscList (S.fromList (localProblems++concat [ps | Unproved ps<-children]))
-          bound | null problems = Bounded (maximum (0:map frameLocal fs++[n | Bounded n<-children]))
-                | otherwise = Unproved problems
-      -- A local refusal already proves this component unadmittable. Do not
-      -- accumulate every descendant's runtime reason into it (hosted entry
-      -- checks make that wasted work in almost every function). Each child
-      -- still gets its own report from the outer fold. No finite answer is
-      -- inferred by skipping these edges.
-      in if null localProblems then (M.insert k bound memo',bound)
-         else let refused=Unproved (S.toAscList (S.fromList localProblems))
-              in (M.insert k refused memo,refused)
+    targets = map edgeTarget . frameEdges
+    evaluate component known
+      | not (null localProblems) = refused localProblems
+      | not (null childProblems) = refused childProblems
+      | otherwise = Bounded (maximum (0 : map frameLocal fs ++ childPeaks))
+      where
+        fs = flattenSCC component
+        members = S.fromList (map frameSymbol fs)
+        es = [(f,e) | f <- fs, e <- frameEdges f]
+        localProblems =
+          ["invalid-frame-size" | f <- fs, frameLocal f<0]
+          ++ ["invalid-retained-size" | (_,e) <- es, edgeRetained e<0]
+          ++ ["missing:" ++ codeName (edgeTarget e) | (_,e) <- es, M.notMember (edgeTarget e) table]
+          ++ concat [ps | (_,e) <- es, Just (Unproved ps) <- [M.lookup (edgeTarget e) knownBad]]
+          ++ ["recursive-stack:" ++ codeName (frameSymbol f) | (f,e) <- es,
+               edgeRetained e>0, S.member (edgeTarget e) members]
+        children = [(edgeRetained e,b) | (_,e) <- es, Just b <- [M.lookup (edgeTarget e) known]]
+        childProblems = concat [ps | (_,Unproved ps) <- children]
+        childPeaks = [retained+n | (retained,Bounded n) <- children]
+        refused = Unproved . S.toAscList . S.fromList
 
 -- Bounds for one closed set of physical frames, including public adapters.
 -- Only the analyser constructs this value; admission and reports share it.

@@ -94,6 +94,7 @@ library
       Codegen.Allocate
       Codegen.Bounds
       Codegen.Heap
+      Codegen.ResourceGraph
       Codegen.Stack
       Codegen.Target.Common
       Codegen.Target.Select

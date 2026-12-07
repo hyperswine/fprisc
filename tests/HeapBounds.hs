@@ -28,6 +28,13 @@ main=do
          [e 0 (H.Demand (-1) 0) [] [] []], [e 0 H.zero [] [] ["runtime"]],
          [e 0 H.zero [] [] [],e 0 H.zero [] [] []],
          [e 0 H.zero [k 1] [] [],e 1 H.zero [k 0] [] ["runtime"]]] $ \es->need (refused es) "unsafe graph admitted"
+  -- A cycle can have zero local cost but execute an allocating or
+  -- unproved callee on every lap. Check both input orders.
+  let loop = [e 0 H.zero [k 2] [k 1] [],e 1 H.zero [] [k 0] []]
+  forM_ [id,reverse] $ \order -> do
+    need (refused (order (e 2 unit [] [] [] : loop))) "allocating child of cycle admitted"
+    check (order (e 2 H.zero [] [] ["runtime:unknown"] : loop)) (H.Unproved ["runtime:unknown"])
+    check (order (e 2 H.zero [] [] [] : loop)) (H.Bounded H.zero)
   -- Exhaust all acyclic three-node graphs with repeated sequential calls.
   -- The independent oracle literally expands every call and chooses a flow
   -- path; its pair of scalar maxima is an upper bound, not a correlated pair.

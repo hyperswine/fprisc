@@ -9,7 +9,8 @@ import qualified Codegen.IR as I
 import Codegen.IR (CodeSymbol(..))
 import Codegen.Target.Common (calleeCodeSymbol,functionSymbol)
 import Codegen.Target.RV.ScalarAdapters (scalarAdapter)
-import Data.Graph (SCC(..),stronglyConnComp)
+import Codegen.ResourceGraph (solveComponents)
+import Data.Graph (SCC(..), flattenSCC)
 import Data.List (foldl')
 import qualified Data.Map.Strict as M
 import qualified Data.Set as S
@@ -75,36 +76,27 @@ fromFn weak fn = Equation (Entry symbol) zero [] [local (I.fnEntry fn)]
 analyse :: [Equation] -> M.Map Key Bound
 analyse equations
   | M.size table/=length equations = M.map (const (Unproved ["duplicate-allocation-key"])) table
-  | otherwise = M.mapWithKey (\k _->results M.! (owners M.! k)) table
+  | otherwise = solveComponents key deps evaluate equations
   where
     table=M.fromList [(key e,e) | e<-equations]
     deps e=calls e++flow e
-    sccs=stronglyConnComp [(e,key e,deps e) | e<-equations]
-    groups=M.fromList (zip [0::Int ..] [case s of AcyclicSCC e->[e];CyclicSCC es->es | s<-sccs])
-    owners=M.fromList [(key e,i) | (i,es)<-M.toList groups,e<-es]
-    results=foldl' (\m i->fst (visit m i)) M.empty (M.keys groups)
-    visit memo i | Just b<-M.lookup i memo = (memo,b)
-    visit memo i =
-      let es=groups M.! i
-          outside=[k | e<-es,k<-deps e,Just j<-[M.lookup k owners],j/=i]
-          step m k=fst (visit m (owners M.! k))
-          children=foldl' step memo outside
-          boundOf k=children M.! (owners M.! k)
-          localProblems=concatMap unknown es
-            ++ ["negative-allocation-demand" | e<-es,requests (own e)<0 || requestedBytes (own e)<0]
-            ++ ["missing:"++show k | e<-es,k<-deps e,M.notMember k table]
-          problems=S.toAscList (S.fromList (localProblems++concat [p | k<-outside,Unproved p<-[boundOf k]]))
-          recursive=length es>1 || any (\e->key e `elem` deps e) es
-          positive=any ((/=zero) . own) es || any (\k->case boundOf k of Bounded d->d/=zero;_->False) outside
-          cost e=foldl' plus (own e) [d | k<-calls e,Bounded d<-[boundOf k]]
-            `plus` maximumDemand [d | k<-flow e,Bounded d<-[boundOf k]]
-          firstKey = case es of (e0 : _) -> show (key e0); [] -> "?"
-          answer | not (null problems) = Unproved problems
-                 | recursive && positive = Unproved ["allocating-cycle:"++firstKey]
-                 | recursive = Bounded zero
-                 | (e0 : _) <- es = Bounded (cost e0)
-                 | otherwise = Bounded zero
-      in (M.insert i answer children,answer)
+    evaluate component known
+      | not (null problems) = Unproved problems
+      | otherwise = case component of
+          AcyclicSCC e -> Bounded (cost e)
+          CyclicSCC (first:_) | positive -> Unproved ["allocating-cycle:" ++ show (key first)]
+          CyclicSCC _ -> Bounded zero
+      where
+        es = flattenSCC component
+        children = [b | e <- es, k <- deps e, Just b <- [M.lookup k known]]
+        problems = S.toAscList (S.fromList (concatMap unknown es
+          ++ ["negative-allocation-demand" | e <- es, requests (own e)<0 || requestedBytes (own e)<0]
+          ++ ["missing:" ++ show k | e <- es, k <- deps e, M.notMember k table]
+          ++ concat [ps | Unproved ps <- children]))
+        positive = any ((/=zero) . own) es || any (/=zero) [d | Bounded d <- children]
+        -- Only an acyclic, fully proved equation reaches this calculation.
+        cost e = foldl' plus (own e) (demands (calls e)) `plus` maximumDemand (demands (flow e))
+        demands keys = [d | k <- keys, Bounded d <- [known M.! k]]
 
 -- Audited builtin C ARC contracts. Generic aggregate conversions and arbitrary
 -- primitives are deliberately absent: they can allocate a data-dependent graph.

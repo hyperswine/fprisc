@@ -185,3 +185,27 @@ refused admission and preserved the published image and receipt.
 A freshly built macOS ARM64 QOS Portable host ran the hello application,
 returning 55 for the fold and clamp. The older local host correctly refused
 the application because it required ABI 24.296 and the host used 24.268.
+
+## Heap and stack evidence
+
+The two native resource analyses now use Codegen.ResourceGraph to solve
+strongly connected components in dependency order. The previous per-analysis
+component indexes and recursive memoized walks are gone. Heap equations
+sum sequential allocations and take maxima over alternative branches.
+Stack equations combine retained caller bytes with the peak callee frame.
+An unknown callee still prevents admission. A zero-cost cycle which calls
+an allocating child has unproved heap demand, even when every local
+allocation count inside the cycle is zero.
+
+The independent stack oracle covered all 19,683 three-node graphs and the
+heap oracle covered 1,728 path-expansion combinations. The new heap cycle
+regression passed with both equation orders. In QEMU, the ARC stress test
+passed and the static sequence returned 9 at 624 bytes of heap and 448
+bytes of stack. Reducing either limit by 16 bytes refused publication and
+preserved the previous ELF and receipt. The loadable bytes matched bf26c856.
+The audited heap contract now includes the shared solver's source digest.
+
+All 61 Cabal suites, 32 native conformance cases, compile budgets and the
+QOS checkout sweep passed. All 23 AArch64 corpus entries matched byte for
+byte. The five-target matrix gave 30 identical builds and five matching
+refusals.

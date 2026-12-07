@@ -2,7 +2,8 @@
   "schema": "builtin-rv64-c-heap-v1",
   "description": "Audited cumulative RV64 C heap and ARC scalar-boundary contract; update only after requalifying geometry, ownership and allocation demand.",
   "sources_sha256": {
-    "compiler/Codegen/Heap.hs": "f632d25e04e7b996e1e83ee13e85aba3b07401897185bbfb3f1e52433d9a214d",
+    "compiler/Codegen/Heap.hs": "8375008e0a3c73a5b28e741d201800f9d87ebeec8475dff4ca10ef2a72d15b67",
+    "compiler/Codegen/ResourceGraph.hs": "c45004bfb6a26dd193fc399873ef2537916a7d42d8960885e1619f97b1a14acb",
     "machine/builtin/heap.c": "f3aa047a5a666d751eda12b3caa0b8a1fd5dfa459a10478652f9ebaf89a1c432",
     "machine/builtin/arc.c": "2b82bd58d6b443ee324b7c2a3019ecad7c401b3e8acd2fb758c7f9dbdc7fdfe9",
     "machine/builtin/builtin.h": "fb7099bfda0f5c6b671ddba5a981970d58aafe7036b843492d18dbb16ba1ed57",
