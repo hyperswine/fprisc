@@ -48,6 +48,13 @@ main=do
         "forward#TypedFloats","left#TypedInts","right#TypedInts","poly#TypedInts","capture#TypedOffset",
         "local#TypedInts","polyLocal#TypedInts","shape#TypedInts","constant#TypedInts",
         "generic#TypedIdentity","generic#TypedWide","specific#TypedIdentity","makeVec#TypedFloats","getVector#TypedVector"]
+  let (surfaceErrors,discovered)=Struct.specialize sigs structs resolved
+      clauses ts=M.fromListWith (++) [(n,[show t]) | t@(TBind n _ _ _)<-ts]
+  check "projecting checked clones preserves source-analysis clauses"
+    (null surfaceErrors && clauses (specializedTops prepared)==clauses (erasePSig discovered))
+  check "every projected definition has a checked physical arity"
+    (M.keysSet (specializedArities prepared)==selected &&
+     all (\(n,a)->M.lookup n (M.map (length . T.functionParameters) typed)==Just a) (M.toList (specializedArities prepared)))
   check ("typed specialization coverage: "++show (M.keys typed)) (names `S.isSubsetOf` M.keysSet typed)
   check "closed product covers every typed clone" (names `S.isSubsetOf` M.keysSet (desugaredClosed lowered))
   check "closed products verify" (all (not . failed . verifyClosed (desugaredTypeContext lowered)) (M.elems (desugaredClosed lowered)))

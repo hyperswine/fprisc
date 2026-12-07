@@ -4,7 +4,7 @@
 module Frontend.Desugar.Typed
   (CheckedPlans,prepareChecked,checkedNames,checkedDeclines,checkedCallArities,
    CheckedUnit,selectCheckedUnit,checkedUnitTops,checkedUnitNames,
-   SpecializedSource,specializeCheckedSource,specializedTops,checkedTransportCatalog,
+   SpecializedSource,specializeCheckedSource,specializedTops,specializedArities,checkedTransportCatalog,
    SourceSelection,selectionProgram,selectionConstructors,selectUnit,selectSpecialized,selectClauses) where
 import Core.Identity
 import qualified Type.Syntax as Calling
@@ -53,14 +53,21 @@ data CheckedPlans = Plans
 data SpecializedSource=SpecializedSource CheckedPlans [STop] Specialize.Specialized (M.Map String T.Function)
 specializeCheckedSource :: CheckedPlans -> Either [String] SpecializedSource
 specializeCheckedSource plans | declines@(_:_)<-checkedDeclines plans=Left [name++": "++why | (name,why)<-declines]
-specializeCheckedSource plans=case Struct.specialize (planSignatures plans) (planStructures plans) (planSource plans) of
-  ([],tops)->do
-    let templates=M.mapWithKey (lowerPlan plans) (planEntries plans)
-    typed<-either (Left . (:[])) Right (Specialize.specialize (planNamespace plans) (planSpecialization plans) templates)
-    Right (SpecializedSource plans (Struct.erasePSig tops) typed templates)
-  (errors,_)->Left errors
+specializeCheckedSource plans=do
+  let templates=M.mapWithKey (lowerPlan plans) (planEntries plans)
+  typed<-either (Left . (:[])) Right (Specialize.specialize (planNamespace plans) (planSpecialization plans) templates)
+  unless (null (Specialize.declines typed)) (Left [name++": "++why | (name,why)<-Specialize.declines typed])
+  let (errors,tops)=Struct.projectSpecialization (Specialize.cloneRecipes typed)
+        (planSignatures plans) (planStructures plans) (planSource plans)
+  case errors of
+    []->Right (SpecializedSource plans (Struct.erasePSig tops) typed templates)
+    _->Left errors
+
 specializedTops :: SpecializedSource -> [STop]
 specializedTops (SpecializedSource _ tops _ _)=tops
+specializedArities :: SpecializedSource -> M.Map String Int
+specializedArities (SpecializedSource _ _ typed _)=M.map (length . T.functionParameters) (Specialize.functions typed)
+
 -- The actual checked source of separately emitted imports, prior to layout or
 -- callback specialization. Neither signatures nor an absent fallback body
 -- certify what a library does with its abstract argument.
@@ -442,22 +449,12 @@ selectClauses constructors plans tops=do
   assemble constructors plans (Specialize.globalSchemes (planSpecialization plans)) (callingArities plans) typed
 
 selectSpecialized :: S.Set String -> SpecializedSource -> S.Set String -> Either String SourceSelection
-selectSpecialized constructors (SpecializedSource checked legacy specialized _) selected=do
-  let original=S.fromList [n | TBind n _ _ _<-planSource checked]
-      legacyGroups=M.fromList (sourceGroups legacy)
-      available=M.keysSet legacyGroups
-  unless (selected `S.isSubsetOf` available) (Left "typed specialization: requested an absent source owner")
+selectSpecialized constructors source@(SpecializedSource checked _ specialized _) selected=do
   let typed=Specialize.functions specialized
-      arities=M.map (length . T.functionParameters) typed `M.union`
-        M.fromList [(n,length ps) | TBind n ps _ _<-legacy] `M.union` callingArities checked
-      cloneNames=Specialize.cloneNames specialized
-      sourceNames=selected `S.intersection` original
-      wanted=M.restrictKeys typed (sourceNames `S.union` cloneNames)
-      fallbackSource=sourceNames S.\\ M.keysSet typed
-      legacyOnly=available S.\\ original S.\\ M.keysSet typed
-      missingHelpers=S.intersection legacyOnly (S.unions (map (Walk.referencedGlobals . T.functionBody) (M.elems wanted)))
-  requirePlanned checked fallbackSource
-  unless (S.null missingHelpers) (Left ("structure expansion lacks checked definitions: "++unwords (S.toAscList missingHelpers)))
+      available=M.keysSet typed
+  unless (selected `S.isSubsetOf` available) (Left "typed specialization: requested an absent source owner")
+  let wanted=M.restrictKeys typed (selected `S.union` Specialize.cloneNames specialized)
+      arities=specializedArities source `M.union` callingArities checked
   assemble constructors checked (Specialize.callingSchemes specialized) arities wanted
 
 assemble constructors plans schemas arities typed=do

@@ -28,7 +28,7 @@ import qualified Diagnostic.Render as Diagnostic
 import qualified Compiler.Editor as Editor
 import qualified Diagnostic.Remark as Remark
 import Infer.Result
-import Frontend.Desugar.Typed (prepareChecked, specializeCheckedSource, specializedTops, checkedTransportCatalog, selectUnit, selectSpecialized)
+import Frontend.Desugar.Typed (prepareChecked, specializeCheckedSource, specializedTops, specializedArities, checkedTransportCatalog, selectUnit, selectSpecialized)
 import Infer (inferTopsChecked, aotProf, builtinLinShapes, canonicalTypeWith)
 import Safety (measureCheck, checkSafety, safetyMeasures, safetyDiagnostics, safetySuggestions, trustedLibraryPaths)
 import Effects (EffectEnv (..), checkEffectsIn, effectDiagnostics, fileHasEffects, lowerCoeffects, usesEffectSurface)
@@ -570,14 +570,15 @@ compileWithReport opts0 accepted report = do
             | oBase opts && not (oSol opts) = NativeCore.compileSelectionBase catalog (remarkMode/=Remark.Off) pinnedTypeSpec
             | otherwise = NativeCore.compileSelection
           prepareRegions result=either error id (Regions.prepare result)
-          selectRoot uts=selectSpecialized rootCons specialized (bindNames uts)
+          definitionArities=specializedArities specialized
+          selectRoot=selectSpecialized rootCons specialized
           -- The whole-program raw view (cost bounds, region context) still
           -- carries every constructor stub: the analyzer costs constructor
           -- calls from their bodies.
           -- Merging units makes private helpers visible that separate emission
           -- may have to decline. Public cost contracts must cover that tagged
           -- execution as well, including its original constructor allocation.
-          costInput=prepareRegions (compileWithCatalog Nothing PreserveCallbacks (selectSpecialized allCons specialized (bindNames finalTops)))
+          costInput=prepareRegions (compileWithCatalog Nothing PreserveCallbacks (selectSpecialized allCons specialized (M.keysSet definitionArities)))
           callbackMode=if Options.cgSpecialize codegen && not (oArc opts) then SpecializeCallbacks else PreserveCallbacks
           nativeUnit home cons unit=compileSelected home PreserveCallbacks (selectUnit cons unit)
           regionContext=Regions.context measures costInput
@@ -697,7 +698,7 @@ compileWithReport opts0 accepted report = do
           eiMeasures = measures,
           eiTops = tops,
           eiTops0RL = tops0RL,
-          eiFinalTops = finalTops,
+          eiDefinitionArities = definitionArities,
           eiPreludeTops = preludeTops,
           eiForeignTops = foreignTops,
           eiPreludeE' = preludeE',

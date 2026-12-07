@@ -33,6 +33,7 @@
 
 module Struct where
 
+import Data.Maybe (isJust)
 import Data.List (foldl', intercalate, (\\))
 import qualified Data.Map.Strict as M
 import qualified Data.Set as S
@@ -162,6 +163,8 @@ expandStructs sigs tops = (errs, concatMap one tops)
 
 -- ---- specialization (compile-time search + monomorphization) ----------------
 
+type CloneRecipes = M.Map Name (Name, [(Int, Name)])
+
 specName :: Name -> [(Int, Name)] -> Name
 specName f chosen = f ++ concat ["#" ++ s | (_, s) <- chosen]
 
@@ -193,7 +196,22 @@ data SpecSt = SpecSt
   }
 
 specialize :: Sigs -> Structs -> [STop] -> ([String], [STop])
-specialize sigs structs tops0 = go 0 tops0 (SpecSt S.empty [] [])
+specialize = specializeSurface Nothing
+
+-- Native compilation already has a verified clone catalogue. Materialize its
+-- source clauses for the surface analyses without running another discovery loop.
+projectSpecialization :: CloneRecipes -> Sigs -> Structs -> [STop] -> ([String], [STop])
+projectSpecialization recipes = specializeSurface (Just recipes)
+
+specializeSurface :: Maybe CloneRecipes -> Sigs -> Structs -> [STop] -> ([String], [STop])
+specializeSurface plan sigs structs tops0
+  | M.null generics0 = ([],tops0)
+  | Just recipes <- plan =
+      let projected = [(nm,mkClone f picks nm) | (nm,(f,picks)) <- M.toAscList recipes]
+          missing = ["missing checked structure template for " ++ nm | (nm,Nothing) <- projected]
+          (tops,st) = rewriteTops (tops0 ++ [t | (_,Just t) <- projected]) (SpecSt (M.keysSet recipes) [] [])
+      in (missing ++ spErrs st,tops)
+  | otherwise = go 0 tops0 (SpecSt S.empty [] [])
   where
     -- Preconditions have already been inserted before inference. Cloning
     -- a generic record projection must select the same checked function
@@ -315,7 +333,7 @@ specialize sigs structs tops0 = go 0 tops0 (SpecSt S.empty [] [])
                         else
                           if S.member nm (spSeen st1)
                             then (call, st1)
-                            else case mkClone f picks nm of
+                            else if isJust plan then (rebuilt, st1) else case mkClone f picks nm of
                               Nothing -> (rebuilt, st1) -- no body (HAL?) — leave it
                               Just clone ->
                                 ( call,

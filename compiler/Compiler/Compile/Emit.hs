@@ -99,7 +99,7 @@ data EmitInputs = EmitInputs
     eiMeasures :: M.Map Name Measure,
     eiTops :: [STop],
     eiTops0RL :: [STop],
-    eiFinalTops :: [STop],
+    eiDefinitionArities :: M.Map Name Int,
     eiPreludeTops :: [STop],
     eiForeignTops :: [STop],
     eiPreludeE' :: [STop],
@@ -125,7 +125,7 @@ data EmitInputs = EmitInputs
     eiPinnedTypeSpec :: S.Set Name,
     eiCallbackMode :: CallbackMode,
     eiCompileSelected :: String -> CallbackMode -> Either String SourceSelection -> NativeCore.NativeCore,
-    eiSelectRoot :: [STop] -> Either String SourceSelection,
+    eiSelectRoot :: S.Set Name -> Either String SourceSelection,
     eiNativeUnit :: String -> S.Set Name -> CheckedUnit -> NativeCore.NativeCore,
     eiPrepareRegions :: NativeCore.NativeCore -> Regions.Program
   }
@@ -168,7 +168,7 @@ emitNative ei = do
       interfaceName = eiInterfaceName ei
       tops = eiTops ei
       tops0RL = eiTops0RL ei
-      finalTops = eiFinalTops ei
+      definitionArities = eiDefinitionArities ei
       preludeTops = eiPreludeTops ei
       foreignTops = eiForeignTops ei
       preludeE' = eiPreludeE' ei
@@ -302,7 +302,7 @@ emitNative ei = do
       -- Checked entries can be owned by the root (including contracts
       -- added to prelude functions). Every unit also needs the physical
       -- arity of any checked global it references, including root entries.
-      checkedExt = arities [t | t@(TBind n _ _ _) <- finalTops, "$precond" `isPrefixOf` n]
+      checkedExt = M.filterWithKey (\n _ -> "$precond" `isPrefixOf` n) definitionArities
       sourceExt = M.union checkedExt (checkedCallArities checkedLowering)
       extFor = M.union (if oArc opts then arcExterns else M.empty) sourceExt
       halAr =
@@ -354,13 +354,11 @@ emitNative ei = do
       rootLoweredNames = bindNames root''
       unitNames = S.fromList (concat [[fst3 b | b@(TBind {}) <- uts] | (_, uts) <- units'])
       preludeNames = bindNames preludeE'
-      rootProgTops =
-        [ t
-          | t@(TBind n _ _ _) <- finalTops,
-            S.member n rootLoweredNames
-              || (not (S.member n unitNames) && not (S.member n preludeNames))
-        ]
-      rootNative = compileSelected ("root." ++ rootHash) PreserveCallbacks (selectRoot (if oArc opts then finalTops else rootProgTops))
+      rootOwners
+        | oArc opts = M.keysSet definitionArities
+        | otherwise = S.filter (\n -> S.member n rootLoweredNames ||
+            (S.notMember n unitNames && S.notMember n preludeNames)) (M.keysSet definitionArities)
+      rootNative = compileSelected ("root." ++ rootHash) PreserveCallbacks (selectRoot rootOwners)
       artifactResults =
         Linked.artifact
           Linked.RootArtifact
@@ -572,10 +570,11 @@ emitNative ei = do
       extFor
       (artifactOf (Linked.DependencyArtifact h))
   let rootExports =
-        [ ModExport rootHash n n (length ps) ""
+        [ ModExport rootHash n n arity ""
           | oPlugin opts,
-            TBind n ps _ _ <- rootProgTops,
-            S.member n rootNames
+            TBind n _ _ _ <- root',
+            S.member n rootOwners,
+            Just arity <- [M.lookup n definitionArities]
         ]
       rawExports = [e {meArity = M.findWithDefault (meArity e) (meQual e) extFor} | e <- exports, S.notMember (meQual e) prunedNames] ++ rootExports
       checkedTypes = M.fromList interfaces

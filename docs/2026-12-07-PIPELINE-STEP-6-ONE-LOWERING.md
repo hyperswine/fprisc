@@ -898,3 +898,20 @@ interrupt handler after lowering. Each phase checks its own program using
 the same unit mode. An unused product parameter can occupy multiple argument
 registers even when every expression in the body is scalar. Physical arity
 therefore has to be checked independently of which expressions use products.
+
+### Checked structure specialization owns the native clone catalogue
+
+When a checked generic function is specialized, the compiler records its
+source owner and the dictionary chosen for each specialized parameter.
+Linearity and resource checks receive source clauses projected from those
+recipes in one pass. Recursive clones can refer to each other because the
+complete catalogue exists before projection. Sol's surface compiler still
+discovers its own clones.
+
+Native root selection, cost-program selection and checked entry arities read
+the typed definitions. Plugin exports retain their source declaration order.
+TypedStructs compares projected clauses with independently discovered clauses
+and checks the physical arities. TypedStructs and TypedProgram passed. On
+macOS AArch64 the structure fixture's root and prelude assembly matched the
+previous compiler byte for byte. A two-definition plugin with a multi-clause
+export also produced identical assembly.
