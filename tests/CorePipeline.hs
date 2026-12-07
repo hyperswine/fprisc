@@ -108,6 +108,19 @@ main = do
        _ -> False)
   check "a shared callback plan respects a shadowing binder at the use site"
     (choose (=="inc") (mapInc "typedInput") == Nothing)
+  let foldCallbacks = M.insert "sum" (["a","b"],app "+" [v "a",v "b"]) callbacks
+      foldKinds = M.insert "sum" ([Just KI,Just KI],Just KI) callbackKinds
+      mapped = mapInc "xs"
+      foldMap program = vecSpec True foldKinds noColumns program (=="xs")
+        (app "Vec.fold" [v "sum",CInt 0,mapped])
+  check "writeback fold fuses the primitive map"
+    (case foldMap foldCallbacks of
+       Just (p,_) -> spOp p == WritebackFold "inc"
+       _ -> False)
+  check "writeback fold preserves a user-defined Vec.map"
+    (case foldMap (M.insert "Vec.map" (["f","xs"],v "xs") foldCallbacks) of
+       Just (p,operands) -> spOp p == ScalarOp Fold && operands == [CInt 0,mapped]
+       _ -> False)
   check "layout payload survives punctuation" (operationKey (LayoutMap "a@b")=="mapAs@a@b")
   let layoutExpr=app "Vec.mapAs" [CStr "a@b",v "inc",v "xs"]
   check "layout plan has typed payload" (case vecSpec False M.empty noColumns callbacks (=="xs") layoutExpr of

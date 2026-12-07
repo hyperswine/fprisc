@@ -9,6 +9,8 @@ import Core.LoweringPlan (TE(..),Key(KFact),toCore,substitutePlan)
 import Core.Syntax
 import Core.Primitives
 import Core.Analysis
+import qualified Core.Opt.Vector.Site as Site
+import Core.Opt.Vector.Site (Site, siteSpine, Atom(Named,Number,Product))
 import Core.Opt.Vector.Plan
 import Compiler.DataLayout (Kind(..))
 import KernelKinds (verifyBody, verifyComponent)
@@ -23,7 +25,7 @@ import Data.Maybe (fromMaybe, isJust)
 -- A bounded, same-element-kind scalar pipeline. Entry arguments are flattened
 -- outermost-first, just like source evaluation; stages execute innermost-first.
 -- Captures and seed must already be values, so let nesting cannot move effects.
-pipelinePlan :: CheckedKinds -> Prog -> (String -> Bool) -> Core -> Maybe (SpecPlan,[Core])
+pipelinePlan :: Site e => CheckedKinds -> Prog -> (String -> Bool) -> e -> Maybe (SpecPlan,[e])
 pipelinePlan checked prog local expr = do
   (stages,args,kinds,acc,vector) <- collect True 0 expr
   -- Start with genuinely mixed, filtering pipelines. Keep map-only chains
@@ -47,26 +49,30 @@ pipelinePlan checked prog local expr = do
   pure (plan,args++[vector])
   where
     primitive op = not (local op) && M.notMember op prog
-    value (CVar n) = local n
-    value (CInt _) = True
-    value (CMk 1 _ []) = True
-    value e = isJust (floatLitBits e)
+    value e = case siteSpine e of
+      (Named n,[]) -> local n
+      (Number _,[]) -> True
+      (Product 1 _ False,[]) -> True
+      (Named "f64frombits",[hi,lo]) -> literal hi && literal lo
+      (Named "f32frombits",[bits]) -> literal bits
+      _ -> False
+    literal e = case siteSpine e of (Number _,[]) -> True; _ -> False
     callback count fe = do
-      (CVar f,caps) <- Just (spineOf fe)
+      (Named f,caps) <- Just (siteSpine fe)
       (ps,b) <- M.lookup f prog
       if local f || length ps/=length caps+count || length ps>8 || not (all value caps)
         then Nothing else Just ()
       sig <- callbackKinds checked prog f ps b
       pure (f,caps,sig)
-    collect top offset e = case spineOf e of
-      (CVar op,[fe,z,v]) | top, op=="Vec.fold", primitive op -> do
+    collect top offset e = case siteSpine e of
+      (Named op,[fe,z,v]) | top, op=="Vec.fold", primitive op -> do
         (f,caps,(ks,out)) <- callback 2 fe
         let n=length caps; ak=ks!!n
         if not (value z) || ak/=out || out==KB then Nothing else Just ()
         (ss,as,ts,_,input) <- collect False (offset+n+1) v
         pure (ss++[(Fold,f,[offset..offset+n-1],ks)],caps++[z]++as,
               take n ks++[ak]++ts,Just (offset+n,ak),input)
-      (CVar op,[fe,v]) | op `elem` ["Vec.map","Vec.filter"], primitive op -> do
+      (Named op,[fe,v]) | op `elem` ["Vec.map","Vec.filter"], primitive op -> do
         (f,caps,(ks,out)) <- callback 1 fe
         let n=length caps; short=if op=="Vec.map" then Map else Filter
         if (short==Map && (last ks/=out || out==KB)) ||
@@ -94,21 +100,21 @@ vecSpec fusion checked fields prog local expr = Cache.evalState (vectorPlanner f
 -- key. The lazy table also shares refusals and only builds requested plans.
 data CallbackKey = CallbackKey ElementOp Name Int (Maybe (Int,Int)) deriving (Eq,Ord)
 
-callbackSite :: Core -> Maybe (Name, CallbackKey, [Core])
-callbackSite expr = case spineOf expr of
-  (CVar "Vec.map",[fe,v]) -> site "Vec.map" Map fe [v]
-  (CVar "Vec.filter",[fe,v]) -> site "Vec.filter" Filter fe [v]
-  (CVar "Vec.fold",[fe,z,v]) -> site "Vec.fold" Fold fe [z,v]
+callbackSite :: Site e => e -> Maybe (Name, CallbackKey, [e])
+callbackSite expr = case siteSpine expr of
+  (Named "Vec.map",[fe,v]) -> site "Vec.map" Map fe [v]
+  (Named "Vec.filter",[fe,v]) -> site "Vec.filter" Filter fe [v]
+  (Named "Vec.fold",[fe,z,v]) -> site "Vec.fold" Fold fe [z,v]
   _ -> Nothing
   where
     site name op fe trailing = do
-      (CVar f,caps) <- Just (spineOf fe)
+      (Named f,caps) <- Just (siteSpine fe)
       let shape = case (op,caps) of (Map,[cap]) -> capShapeOf cap; _ -> Nothing
       pure (name,CallbackKey op f (length caps) shape,caps ++ trailing)
 
 type PlanCache = M.Map CallbackKey (Maybe SpecPlan)
 
-vectorPlanner :: Bool -> CheckedKinds -> ColumnKinds -> Prog -> (Name -> Bool) -> Core -> Cache.State PlanCache (Maybe (SpecPlan,[Core]))
+vectorPlanner :: Site e => Bool -> CheckedKinds -> ColumnKinds -> Prog -> (Name -> Bool) -> e -> Cache.State PlanCache (Maybe (SpecPlan,[e]))
 vectorPlanner fusion checked fields prog local e = case if fusion then pipelinePlan checked prog local e else Nothing of
   Just result -> pure (Just result)
   Nothing -> case specialSite fusion prog local e of
@@ -123,7 +129,7 @@ vectorPlanner fusion checked fields prog local e = case if fusion then pipelineP
               let found = checkedCallbackPlan checked fields prog key
               Cache.modify' (M.insert key found)
               pure found
-          pure (fmap (\p -> (p,if isJust (spMv p) && caps == 0 then CInt 0 : args else args)) plan)
+          pure (fmap (\p -> (p,if isJust (spMv p) && caps == 0 then Site.zeroCapture : args else args)) plan)
       _ -> pure Nothing
 
 checkedCallbackPlan :: CheckedKinds -> ColumnKinds -> Prog -> CallbackKey -> Maybe SpecPlan
@@ -216,10 +222,10 @@ typePlan checked fields prog captureShape p
       guard (verifyBody prog ps sig (toCore (projectedBody b)))
       pure sig
 
-specialSite :: Bool -> Prog -> (Name -> Bool) -> Core -> Maybe (SpecPlan,[Core])
-specialSite fusion prog isLocal e = case spineOf e of
-  (CVar "Vec.mapAs", [CStr layout, fe, v])
-    | (CVar f, caps) <- spineOf fe,
+specialSite :: Site e => Bool -> Prog -> (Name -> Bool) -> e -> Maybe (SpecPlan,[e])
+specialSite fusion prog isLocal e = case siteSpine e of
+  (Named "Vec.mapAs", [descriptor, fe, v])
+    | (Site.Text layout,[]) <- siteSpine descriptor, (Named f, caps) <- siteSpine fe,
       okOp "Vec.mapAs", okFn f (length caps + 1), length caps + 1 <= 8 ->
         Just (SpecPlan (LayoutMap layout) f False S.empty Nothing Nothing Nothing Nothing (length caps) Nothing, caps ++ [v])
   -- WRITE-BACK FOLD: Vec.fold f z (Vec.map g v) fuses into ONE pass
@@ -229,10 +235,11 @@ specialSite fusion prog isLocal e = case spineOf e of
   -- open item 1).  Scalar int tier only in v1; anything else falls
   -- through to the plain fold plan below, whose map argument then
   -- specializes on its own.
-  (CVar "Vec.fold", [CVar f, z, me])
-    | fusion, (CVar "Vec.map", [CVar g, v]) <- spineOf me,
+  (Named "Vec.fold", [foldFn, z, me])
+    | fusion, (Named "Vec.map", [mapFn, v]) <- siteSpine me,
+      (Named f,[]) <- siteSpine foldFn, (Named g,[]) <- siteSpine mapFn,
       okOp "Vec.fold",
-      not (isLocal "Vec.map"),
+      okOp "Vec.map",
       okFn f 2,
       okFn g 1,
       fusionSafe prog f,
@@ -493,9 +500,9 @@ inlineRowHelpers prog owner predicateRow = inline (8 :: Int)
 -- a captured record's shape, when the call site constructs it: the element
 -- fn's projections of the capture may be shape dispatches (another record
 -- type carries the same field name), and only the capture's own arm is right
-capShapeOf :: Core -> Maybe (Int, Int)
-capShapeOf = \case
-  CMk t v (_ : _) -> Just (t, v)
+capShapeOf :: Site e => e -> Maybe (Int, Int)
+capShapeOf e = case siteSpine e of
+  (Product t v True,[]) -> Just (t, v)
   _ -> Nothing
 
 data MapCapture = NoCapture | TupleCapture (Maybe (Int,Int)) deriving (Eq,Ord)

@@ -11,6 +11,7 @@ import Codegen.Target.Common (noTune, publicSymbols)
 import Compiler.DataLayout (Kind (KI))
 import Core.Opt.ProductParameters (emptyProductParameters, withCheckedKinds)
 import qualified Data.Set as S
+import qualified Core.Opt.Vector.Site as Site
 import qualified Core.LoweringPlan as P
 import qualified Codegen.Expression as Lower
 import qualified Codegen.LowerTyped as Typed
@@ -386,16 +387,27 @@ main = do
   check "variant site: a value read whole is refused" (isLeft (Typed.planCore Typed.noRewrites vLayout escapeFn))
   check "variant site: a local not read keeps its words unread" (isRight (Typed.planCore Typed.noRewrites vLayout unreadFn))
 
-  -- vector kernel sites (Codegen.kernelSites on the plan): the emission's
-  -- decision, made on the erased form a plan node stands for, calls the
-  -- kernel with the plan nodes its arguments stand for, innermost first
+  -- Kernel operands retain their checked identity, including when two
+  -- different operations have the same erased representation.
+  let ordinary = P.PApp "==" [P.PInt 2,P.PInt 2]
+      patternTest = P.PEqInt (P.PInt 2) 2
+      input = P.PGlobal "xs"
+      captures = P.PCall (P.PGlobal "pick") [ordinary,patternTest]
+      select _ site = pure $ case Site.siteSpine site of
+        (Site.Named "Vec.map",[f,v]) | (Site.Named "pick",cs) <- Site.siteSpine f ->
+          Just (pure "pick",cs ++ [v])
+        _ -> Nothing
+      selected = runIdentity (Site.walkSites select S.empty (P.PApp "Vec.map" [captures,input]))
+  check "kernel operands distinguish a source equality call from a pattern test"
+    (P.toCore ordinary == P.toCore patternTest &&
+     selected == P.PApp "$vkernel:pick" [ordinary,patternTest,input])
   let tVec = TAp (TC "Vector") tInt
       vv = binder 50 "v" tVec
       vecKey = "%typed.binder.test.50"
       mapOf f x = call tVec "Vec.map" [global f (TFn tInt tInt), x]
       scale = Function "scale" [vv] (mapOf "double" (mapOf "inc" (local vv)))
-      sites _ e = case e of
-        CApp (CApp (CVar "Vec.map") (CVar f)) a | f `elem` ["double", "inc"] -> Just ("k." ++ f, [a])
+      sites _ e = case Site.siteSpine e of
+        (Site.Named "Vec.map",[callback,a]) | (Site.Named f,[]) <- Site.siteSpine callback, f `elem` ["double", "inc"] -> Just ("k." ++ f, [a])
         _ -> Nothing
       kernelHal = M.fromList [("$vkernel:k." ++ f, Lower.Prim 1 (Just ("k." ++ f)) Nothing) | f <- ["double", "inc"]]
       erased = app "$vkernel:k.double" [app "$vkernel:k.inc" [CVar "v"]]

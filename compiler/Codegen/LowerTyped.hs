@@ -17,6 +17,7 @@ import Codegen.IR
 import Codegen.Expression (Prim, Reason, lowerEntry, lowerPlanTail)
 import Codegen.Policy
 import Core.Identity (BinderId (..))
+import Core.Opt.Vector.Site (walkSites)
 import Core.LoweringPlan
 import Core.Syntax (Core (..), Prog)
 import Core.Typed.Syntax hiding (Local)
@@ -140,7 +141,7 @@ data PreparedFunction = PreparedFunction [String] TE (TE -> M.Map String Prim ->
 lowerPrepared (PreparedFunction _ body emit) = emit body
 
 visitKernels sites (PreparedFunction params body emit) = do
-  body' <- walkKernels sites (S.fromList params) body
+  body' <- walkSites sites (S.fromList params) body
   pure (PreparedFunction params body' emit)
 
 allRewrites, noRewrites :: Rewrites
@@ -149,45 +150,6 @@ noRewrites = Rewrites False False
 
 rewritePlan :: Rewrites -> TE -> TE
 rewritePlan r = (if rewriteStrings r then buildStringsPlan else id) . (if rewriteLets r then normalizePlan else id)
-
--- Only publish an admitted kernel after its operands have been recovered
--- from the checked plan. This keeps nested requests in evaluation order.
-walkKernels :: Monad m => (S.Set String -> Core -> m (Maybe (m String,[Core]))) -> S.Set String -> TE -> m TE
-walkKernels sites = go
-  where
-    go bound t = case t of
-      PApp {} -> application bound t
-      PCall {} -> application bound t
-      _ -> descend bound t
-    application bound t = do
-      choice <- sites bound (toCore t)
-      case choice of
-        Just (publish,args) | Just operands <- traverse (argument t) args -> do
-          lowered <- traverse (go bound) operands
-          sym <- publish
-          pure (PApp ("$vkernel:" ++ sym) lowered)
-        _ -> descend bound t
-    descend bound t = let walk = go bound in case t of
-      PApp h as -> PApp h <$> traverse walk as
-      PIf a b c -> PIf <$> walk a <*> walk b <*> walk c
-      PLet k a b -> PLet k <$> walk a <*> go (S.insert (keyName k) bound) b
-      PEqInt a i -> flip PEqInt i <$> walk a
-      PTag tid var a -> PTag tid var <$> walk a
-      PMk tid var fs -> PMk tid var <$> traverse walk fs
-      PProj i a -> PProj i <$> walk a
-      PStrEq a str -> flip PStrEq str <$> walk a
-      PList xs -> PList <$> traverse walk xs
-      PCall f as -> PCall <$> walk f <*> traverse walk as
-      PLam ks b -> PLam ks <$> go (foldr (S.insert . keyName) bound ks) b
-      _ -> pure t
-    -- the node a kernel argument stands for; a literal argument (a dead
-    -- capture slot) is its own
-    argument t a = case [u | u <- planNodes t, toCore u == a] of
-      u : _ -> Just u
-      [] -> case a of
-        CInt n -> Just (PInt n)
-        _ -> Nothing
-    planNodes t = t : concatMap planNodes (planChildren t)
 
 -- The erased optimizer's string building (tests/Core/Opt/Pipeline.hs keeps
 -- it as the oracle) on the plan, rule for rule: an

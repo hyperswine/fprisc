@@ -58,6 +58,7 @@ library
       Core.Opt.Vector
       Core.LoweringPlan
       Core.Opt.Vector.Plan
+      Core.Opt.Vector.Site
       Core.Opt.LocalNames
       Core.Opt.ProductParameters
       Core.Opt.PairReturns

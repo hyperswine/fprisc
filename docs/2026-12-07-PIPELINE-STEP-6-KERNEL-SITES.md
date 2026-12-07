@@ -192,3 +192,23 @@ on GHC 9.8.2 macOS ARM64.
 Column selection still examines the source callback through Core. Revision
 298 subsequently removed projected signature inference, including for open
 rows. See [Step 4 retirement](2026-12-05-PIPELINE-STEP-4.md#retirement-in-compiler-revision-298).
+
+## Revision 300. Preserve checked operands during kernel selection
+
+The checked and ARC ownership inputs now share one scoped traversal for
+selecting kernel calls. It asks the planner for operands from the input
+tree and publishes each kernel after its operands. Previously the checked
+path erased an application and searched its subtrees for the first one
+whose erasure matched each argument. That could substitute a source call
+to an overloaded equality function for an integer pattern test. A regression
+uses both expressions as captures in the same call and checks their order
+and identities. A second regression checks that a user-defined Vec.map
+survives inside Vec.fold while the primitive map still fuses.
+
+Against dea84536, 30 builds across five native targets produced identical
+assembly, with five matching refusals. All 61 Cabal suites and 32 native
+conformance cases passed. All 23 AArch64 pipeline corpus entries matched
+after normalization of embedded compiler revisions. The independent RV32
+and RV64 kernel oracles, RV64 ARC stress fixture, static-arena sequence and
+the QOS checkout sweep at 406693a6 passed. Callback body analysis for
+column layout and the upstream ARC ownership transformation still read Core.
