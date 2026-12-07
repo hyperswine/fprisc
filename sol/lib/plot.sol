@@ -52,6 +52,7 @@ fmax a b = if a > b then a else b.
 # `isNil xs` would compare a list of floats, which == does not reach
 isNil xs = case xs of [] -> True | _ -> False.
 
+bGo : (a -> b -> a) -> (xs : List b | measure xs) -> a -> a .
 bGo f xs a = case xs of [] -> a | x :: r -> bGo f r (f a x).
 # an empty list has no bound: the panic names it instead of a failed binding
 bMin xs = case xs of [] -> error "plot: no values" | x :: r -> bGo (fn a b -> fmin a b) r x.
@@ -86,6 +87,7 @@ sx bx v = (x1, x2, y1, y2) = bx; pL + (v - x1) * (pR - pL) / (x2 - x1).
 sy bx v = (x1, x2, y1, y2) = bx; pB - (v - y1) * (pB - pT) / (y2 - y1).
 
 # "x,y x,y ..." pixel-mapped SMIL/polyline point list
+ptsStr : (F64, F64, F64, F64) -> (pts : List (F64, F64) | measure pts) -> BStr -> BStr .
 ptsStr bx pts b = case pts of
     [] -> b
   | p :: r -> (x, y) = p;
@@ -102,12 +104,14 @@ svgOpen title b =
 # 5 ticks per axis: recessive grid lines + secondary-ink labels
 tickVals lo hi = [lo, lo + (hi - lo) / 4.0, lo + (hi - lo) / 2.0, lo + 3.0 * (hi - lo) / 4.0, hi].
 
+gridX : (F64, F64, a, b) -> (vs : List F64 | measure vs) -> BStr -> BStr .
 gridX bx vs b = case vs of
     [] -> b
   | v :: r -> px = fmtN (sx bx v);
   b2 = BStr.append "<line x1=\"{px}\" y1=\"{pT}\" x2=\"{px}\" y2=\"{pB}\" stroke=\"{gridC}\" stroke-width=\"1\"/>{base.nl}" b;
   gridX bx r (BStr.append "<text x=\"{px}\" y=\"{pB + 18.0}\" fill=\"{inkS}\" font-size=\"11\" text-anchor=\"middle\">{fmtN v}</text>{base.nl}" b2).
 
+gridY : (a, b, F64, F64) -> (vs : List F64 | measure vs) -> BStr -> BStr .
 gridY bx vs b = case vs of
     [] -> b
   | v :: r -> py = fmtN (sy bx v);
@@ -120,6 +124,7 @@ axes bx b =
   gridY (x1, x2, y1, y2) (tickVals y1 y2) b2.
 
 legend named b = legGo named 0 b.
+legGo : (named : List a | measure named) -> Int -> BStr -> BStr .
 legGo named i b = case named of
     [] -> b
   | nm :: r ->
@@ -134,6 +139,7 @@ svgClose b = BStr.toStr (BStr.append "</svg>{base.nl}" b).
 polyline bx col pts b =
   BStr.append "<polyline points=\"{ptsS bx pts}\" fill=\"none\" stroke=\"{col}\" stroke-width=\"2\" stroke-linejoin=\"round\"/>{base.nl}" b.
 
+markers : (F64, F64, F64, F64) -> a -> (pts : List (F64, F64) | measure pts) -> BStr -> BStr .
 markers bx col pts b = case pts of
     [] -> b
   | p :: r -> (x, y) = p;
@@ -153,6 +159,7 @@ pSeries title named =
   b = axes bx (svgOpen title (BStr.new Unit));
   b2 = serGo bx named 0 b;
   svgClose (legend (map (fn s -> fst2 s) named) b2).
+serGo : (F64, F64, F64, F64) -> (named : List (a, List (F64, F64)) | measure named) -> Int -> BStr -> BStr .
 serGo bx named i b = case named of
     [] -> b
   | s :: r -> (nm, pts) = s;
@@ -173,6 +180,7 @@ pAnim title dur frames =
   first = ptsS bx (frames ! 0);
   b2 = BStr.append "<polyline points=\"{first}\" fill=\"none\" stroke=\"{colAt 0}\" stroke-width=\"2\" stroke-linejoin=\"round\"><animate attributeName=\"points\" dur=\"{dur}s\" repeatCount=\"indefinite\" values=\"{vals}\"/></polyline>{base.nl}" b;
   svgClose b2.
+valsGo : (F64, F64, F64, F64) -> (frames : List (List (F64, F64)) | measure frames) -> BStr -> BStr .
 valsGo bx frames b = case frames of
     [] -> b
   | f :: r ->
@@ -186,11 +194,13 @@ pAnimDots title dur tracks =
   b = axes bx (svgOpen title (BStr.new Unit));
   b2 = trailGo bx tracks 0 b;
   svgClose (dotGo bx tracks 0 dur b2).
+trailGo : (F64, F64, F64, F64) -> (tracks : List (List (F64, F64)) | measure tracks) -> Int -> BStr -> BStr .
 trailGo bx tracks i b = case tracks of
     [] -> b
   | t :: r ->
   b2 = BStr.append "<polyline points=\"{ptsS bx t}\" fill=\"none\" stroke=\"{colAt i}\" stroke-width=\"1\" opacity=\"0.25\"/>{base.nl}" b;
   trailGo bx r (i + 1) b2.
+dotGo : (F64, F64, F64, F64) -> (tracks : List (List (F64, F64)) | measure tracks) -> Int -> a -> BStr -> BStr .
 dotGo bx tracks i dur b = case tracks of
     [] -> b
   | t :: r -> (x0, y0) = t ! 0;
@@ -198,6 +208,7 @@ dotGo bx tracks i dur b = case tracks of
   cys = joinSemi (map (fn p -> fmtN (sy bx (snd2 p))) t);
   b2 = BStr.append "<circle cx=\"{fmtN (sx bx x0)}\" cy=\"{fmtN (sy bx y0)}\" r=\"6\" fill=\"{colAt i}\"><animate attributeName=\"cx\" dur=\"{dur}s\" repeatCount=\"indefinite\" values=\"{cxs}\"/><animate attributeName=\"cy\" dur=\"{dur}s\" repeatCount=\"indefinite\" values=\"{cys}\"/></circle>{base.nl}" b;
   dotGo bx r (i + 1) dur b2.
+joinSemi : (xs : List a | measure xs) -> String .
 joinSemi xs = case xs of
     [] -> ""
   | x :: r -> (if isNil r then "{x}" else "{x};{joinSemi r}").
@@ -218,6 +229,7 @@ pChart title specs =
   b2 = specGo bx specs 0 b;
   svgClose (legend (map fstS specs) b2).
 
+specGo : (F64, F64, F64, F64) -> (specs : List (a, Bool, List (F64, F64)) | measure specs) -> Int -> BStr -> BStr .
 specGo bx specs i b = case specs of
     [] -> b
   | s :: r -> (t, asLine, pts) = s;
