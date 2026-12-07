@@ -18,9 +18,7 @@ module Arc
     primitiveContracts,
   ) where
 
-import Control.Monad.State.Strict
 import Control.Monad (unless)
-import Data.List (isPrefixOf)
 import qualified Data.Map.Strict as M
 import qualified Data.Set as S
 import Interrupt (checkInterruptWithProducts, checkRawUnitWithProducts, checkLoweredProducts, rawRoots)
@@ -28,7 +26,7 @@ import Representation (representWithProductEvidence)
 import qualified Arc.Products as Products
 import qualified Arc.Uniform as Uniform
 import Representation.Types
-import Core.Syntax (Core(..), Prog)
+import Core.Syntax (Core(..), Prog, spineOf)
 
 -- Closed set of audited borrowed-input primitives with owned-result adapters.
 -- The third component names the generated C adapter, not the original ABI.
@@ -143,27 +141,7 @@ arcExterns = M.fromList $ [("$arc.retain",1),("$arc.release",1),("$arc.setLayout
 
 -- Bump when ownership lowering or its runtime ABI changes: keys unit caches.
 arcRev :: Int
-arcRev = 26
-
-type G = StateT Int (Either String)
-fresh :: G String
-fresh = do n <- get; put (n+1); pure ("$arc.local." ++ show n)
-failArc :: String -> G a
-failArc = lift . Left . ("automatic ARC: " ++)
-call :: String -> [Core] -> Core
-call n = foldl CApp (CVar n)
-bind :: Core -> (Core -> G Core) -> G Core
-bind e k = do n <- fresh; CLet n e <$> k (CVar n)
-release :: [String] -> Core -> G Core
-release [] body = pure body
-release (n:ns) body = do
-  rest <- release ns body
-  ignored <- fresh
-  pure (CLet ignored (call "$arc.release" [CVar n]) rest)
-spine :: Core -> (Core,[Core])
-spine = go [] where
-  go as (CApp f x) = go (x:as) f
-  go as f = (f,as)
+arcRev = 27
 
 lowerArc :: M.Map String Int -> Prog -> Either String Prog
 lowerArc = lowerArcWith M.empty
@@ -182,17 +160,7 @@ lowerArcWithEvidence :: M.Map String Rep -> LayoutTable -> Bool -> S.Set String 
 lowerArcWithEvidence=lowerArcWithProductEvidence 0
 
 lowerArcWithProductEvidence :: Int -> M.Map String Rep -> LayoutTable -> Bool -> S.Set String -> M.Map String CallSignature -> M.Map String Int -> Prog -> Either String (Prog, [(String,String)])
-lowerArcWithProductEvidence capacity evidence layouts typeSpec pinned declarations _external input = do
-  (uniformDeclarations,uniformInput) <- Uniform.entriesWithLayouts layouts pinned declarations (exposeConstructors capacity evidence layouts input)
-  ((prog,ann,paramKinds,immortals,immortalArgs,scalars,decls),products) <- representWithProductEvidence capacity evidence layouts typeSpec pinned uniformDeclarations uniformInput
-  checkInterruptWithProducts scalars (productValues products) prog
-  result <- if M.null (productValues products)
-    then lowerRepresented True prog ann paramKinds immortals immortalArgs scalars
-    else Products.lowerProducts True pinned prog ann paramKinds immortals immortalArgs scalars products primitiveContracts
-  unless (M.null (productValues products) || M.notMember "machineInterrupt" result) $
-    checkLoweredProducts True primitiveContracts ["machineInterrupt"] result
-  let managed = maybe True ((== Managed) . (ann M.!)) (snd <$> M.lookup "main" prog)
-  pure (M.insert "$arc.mainManaged" ([],CInt (if managed then 1 else 0)) result, decls)
+lowerArcWithProductEvidence = lowerUnit OwnedUnit
 
 -- a raw unit: representation kinds as under --arc (Word/Addr/floats
 -- unboxed, prims through the raw adapters), the allocation-free contract
@@ -205,17 +173,31 @@ lowerRawWithEvidence :: M.Map String Rep -> LayoutTable -> Bool -> S.Set String 
 lowerRawWithEvidence=lowerRawWithProductEvidence 0
 
 lowerRawWithProductEvidence :: Int -> M.Map String Rep -> LayoutTable -> Bool -> S.Set String -> M.Map String CallSignature -> M.Map String Int -> Prog -> Either String (Prog, [(String,String)])
-lowerRawWithProductEvidence capacity evidence layouts typeSpec pinned declarations _external input = do
-  ((prog,ann,paramKinds,_,_,scalars,decls),products) <- representWithProductEvidence capacity evidence layouts typeSpec pinned declarations (exposeConstructors capacity evidence layouts input)
-  checkRawUnitWithProducts scalars (productValues products) pinned prog
-  result <- if M.null (productValues products)
-    then lowerRepresented False prog ann paramKinds S.empty M.empty scalars
-    else do
-      lowered <- Products.lowerProducts False pinned prog ann paramKinds S.empty M.empty scalars products primitiveContracts
-      checkLoweredProducts False primitiveContracts
-        (map (Products.productEntryName pinned products) (rawRoots pinned prog)) lowered
-      pure lowered
-  pure (M.insert "$arc.mainManaged" ([],CInt 0) result, decls)
+lowerRawWithProductEvidence = lowerUnit RawUnit
+
+data UnitMode = OwnedUnit | RawUnit deriving Eq
+
+lowerUnit :: UnitMode -> Int -> M.Map String Rep -> LayoutTable -> Bool -> S.Set String -> M.Map String CallSignature -> M.Map String Int -> Prog -> Either String (Prog, [(String,String)])
+lowerUnit mode capacity evidence layouts typeSpec pinned declarations _external input = do
+  let exposed = exposeConstructors capacity evidence layouts input
+      instrument = mode == OwnedUnit
+  (signatures, entries) <- case mode of
+    OwnedUnit -> Uniform.entriesWithLayouts layouts pinned declarations exposed
+    RawUnit -> pure (declarations, exposed)
+  ((prog,ann,paramKinds,immortals,immortalArgs,scalars,decls),products) <-
+    representWithProductEvidence capacity evidence layouts typeSpec pinned signatures entries
+  let values = productValues products
+  case mode of
+    OwnedUnit -> checkInterruptWithProducts scalars values prog
+    RawUnit -> checkRawUnitWithProducts scalars values pinned prog
+  result <- Products.lowerProducts instrument pinned prog ann paramKinds immortals immortalArgs scalars products primitiveContracts
+  unless (M.null values) $ do
+    let roots = case mode of
+          OwnedUnit -> ["machineInterrupt" | M.member "machineInterrupt" result]
+          RawUnit -> map (Products.productEntryName pinned products) (rawRoots pinned prog)
+    checkLoweredProducts instrument primitiveContracts roots result
+  let managedMain = instrument && maybe True ((== Managed) . (ann M.!)) (snd <$> M.lookup "main" prog)
+  pure (M.insert "$arc.mainManaged" ([],CInt (if managedMain then 1 else 0)) result, decls)
 
 -- Only the builtin pipeline, after scheduling decisions, may expose these
 -- exact constructor bodies. No effect, entry tick or boundary adapter is
@@ -232,7 +214,7 @@ exposeConstructors capacity evidence layouts input=M.map (\(ps,b)->(ps,walk (S.f
     strip (CApp (CVar marker) value) | M.member marker evidence=strip value
     strip value=value
     walk bound e=case e of
-      CApp f x->case spine e of
+      CApp f x->case spineOf e of
         (CVar n,args) | S.notMember n bound,Just (tid,v,arity)<-M.lookup n stubs,arity==length args->
           CMk tid v (map (walk bound) args)
         _->CApp (walk bound f) (walk bound x)
@@ -243,95 +225,3 @@ exposeConstructors capacity evidence layouts input=M.map (\(ps,b)->(ps,walk (S.f
       CTagEq t v x->CTagEq t v (walk bound x)
       CLam ps b->CLam ps (walk (bound `S.union` S.fromList ps) b)
       _->e
-
-lowerRepresented :: Bool -> Prog -> M.Map Core Kind -> M.Map String [Kind] -> S.Set Core -> M.Map String [Bool] -> M.Map Core (Int,Int) -> Either String Prog
-lowerRepresented instrument prog ann paramKinds immortals immortalArgs scalars = evalStateT (M.traverseWithKey lower prog) 0
-  where
-    managed e = instrument && ann M.! e == Managed
-    owned e = managed e && S.notMember e immortals
-    rel ns body = if instrument then release ns body else pure body
-    ownersFor n ps = [p | (p,k,immortal) <- zip3 ps (paramKinds M.! n) (M.findWithDefault (repeat False) n immortalArgs), k == Managed, not immortal]
-    arities = M.map (length . fst) prog
-    prims = M.fromList [(n,(a,"$arc."++adapter)) | (n,a,adapter) <- primitiveContracts]
-    lower name (ps,body) = do
-      ps' <- mapM (const fresh) ps
-      body' <- tailE (M.fromList (zip ps ps')) (ownersFor name ps') body
-      pure (ps',body')
-      -- Each function is independent; fresh names also prevent source shadowing
-      -- from releasing a newer binding in place of an older owner.
-    target env f args = case f of
-      CVar n | M.notMember n env ->
-        case M.lookup n arities of
-          Just ar | ar == length args -> pure n
-                  | otherwise -> failArc ("partial/over-application of " ++ n ++ " is not supported yet")
-          Nothing -> case M.lookup n prims of
-            Just (ar,adapter) | ar == length args -> case (n,args) of
-              (op,[a,_]) | op `elem` ["==","!="], not (managed a) ->
-                pure (case M.lookup a ann of
-                  Just RawF64 -> "$arc.F64" ++ if op == "==" then "eq" else "ne"
-                  Just RawF32 -> "$arc.F32" ++ if op == "==" then "eq" else "ne"
-                  _ -> if op == "==" then "$arc.rawEq" else "$arc.rawNe")
-              (op,[a]) | op `elem` ["str","print"], not (managed a) ->
-                if M.lookup a ann `elem` [Just RawWord,Just RawAddr]
-                  then pure (if op == "str" then "$arc.wordStr" else "$arc.wordPrint")
-                  else pure ("$arc." ++ (if M.lookup a ann==Just RawF64 then "F64" else "F32") ++ op)
-              _ -> pure adapter
-            _ -> failArc ("unsupported primitive or application: " ++ n)
-      _ -> failArc "indirect calls and partial applications are not supported yet"
-    argsE _ [] k = k []
-    argsE env (x:xs) k = eval env x $ \v -> argsE env xs (k . (v:))
-    -- Non-tail evaluation supplies exactly one owned value to its continuation.
-    eval env expr k = case expr of
-      CVar n -> case M.lookup n env of
-        Just owner -> if owned expr then bind (call "$arc.retain" [CVar owner]) k else k (CVar owner)
-        Nothing | "$sym." `isPrefixOf` n -> k expr -- a link-time address: raw, never owned
-        Nothing -> case M.lookup n arities of
-          Just 0 -> bind (CVar n) k
-          _ -> failArc ("function values or unsupported global: " ++ n)
-      CInt _ -> k expr
-      CStr _ -> k expr
-      CLet x a b -> eval env a $ \v -> do
-        owner <- fresh
-        body <- eval (M.insert x owner env) b $ \result -> do
-          rest <- k result
-          rel [owner | owned a] rest
-        pure (CLet owner v body)
-      CIf c t f -> eval env c $ \cv -> do
-        yes <- eval env t pure >>= releaseValue c cv
-        no <- eval env f pure >>= releaseValue c cv
-        bind (CIf cv yes no) k
-      CMk tid variant [field] | Just shape<-M.lookup expr scalars ->
-        if shape==(tid,variant) then eval env field k else failArc "scalar constructor disagrees with checked layout"
-      CMk tid variant fields -> argsE env fields $ \vs -> bind (CMk tid variant vs) $ \v ->
-        if null fields || not instrument then k v else bind (call "$arc.setLayout" [v,CStr [kindTag (ann M.! f) | f <- fields]]) (const (k v))
-      CProj i obj | M.member obj scalars ->
-        if i==0 then eval env obj k else failArc "scalar projection exceeds checked layout"
-      CProj i obj -> eval env obj $ \v ->
-        bind (if owned expr then call "$arc.retain" [CProj i v] else CProj i v) $ \r -> k r >>= releaseValue obj v
-      CTagEq tid variant obj | Just shape<-M.lookup obj scalars ->
-        eval env obj (const (k (CMk 1 (if shape==(tid,variant) then 1 else 0) [])))
-      CTagEq tid variant obj -> eval env obj $ \v ->
-        bind (CTagEq tid variant v) $ \r -> k r >>= releaseValue obj v
-      CApp {} -> let (f,as) = spine expr in do
-        n <- target env f as
-        argsE env as $ \vs -> bind (call n vs) k
-      CErr _ -> pure expr -- panic terminates the whole standalone execution
-      CLam {} -> failArc "lambda survived lifting"
-    releaseValue original (CVar n) body = rel [n | owned original] body
-    releaseValue _ _ body = pure body -- immediate or immortal literal
-    -- Keep direct saturated calls in tail position after all owners are dropped.
-    tailE env owners expr = case expr of
-      CVar n | M.notMember n env, Just 0 <- M.lookup n arities -> rel owners (CVar n)
-      CLet x a b -> eval env a $ \v -> do
-        owner <- fresh
-        body <- tailE (M.insert x owner env) (if owned a then owner:owners else owners) b
-        pure (CLet owner v body)
-      CIf c t f -> eval env c $ \cv -> do
-        yes <- tailE env owners t >>= releaseValue c cv
-        no <- tailE env owners f >>= releaseValue c cv
-        pure (CIf cv yes no)
-      CApp {} -> let (f,as) = spine expr in do
-        n <- target env f as
-        argsE env as $ \vs -> rel owners (call n vs)
-      CErr _ -> pure expr
-      _ -> eval env expr $ \v -> rel owners v

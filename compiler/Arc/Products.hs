@@ -1,4 +1,5 @@
 {-# LANGUAGE FlexibleContexts #-}
+-- First-order ownership lowering for single words and product packets.
 -- Checked product values travel as ordered words through private calls
 -- and locals. Heap fields and ordinary/generic entries keep real nominal boxes.
 -- This lowering runs only after representation inference has fixed every shape.
@@ -21,9 +22,6 @@ fresh = do n <- get; put (n+1); pure ("$arc.product.local."++show n)
 bad :: String -> G a
 bad = lift . Left . ("automatic ARC products: "++)
 call n = foldl CApp (CVar n)
-spine = go [] where
-  go as (CApp f x) = go (x:as) f
-  go as f = (f,as)
 width shape = let (_,_,ks)=productParts shape in length ks
 -- Source fields retain their nominal boundaries while private values occupy
 -- a flat leaf vector. Each slice records its starting leaf offset.
@@ -191,7 +189,7 @@ lowerProducts instrument pinned prog ann paramKinds immortals immortalArgs scala
         (Just expected,Packet actual fields) | expected==actual -> rest fields
         _ -> bad "call argument lost its checked product shape"
     argsE _ _ _ _ = bad "call argument shape arity mismatch"
-    withCall env expr k = let (f,args)=spine expr in do
+    withCall env expr k = let (f,args)=spineOf expr in do
       (_,name,params,result) <- target env f args
       argsE env args params (\vs -> k name vs result)
     callValue env expr k = withCall env expr $ \name args result -> case result of

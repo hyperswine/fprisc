@@ -85,3 +85,20 @@ Seven native host fixtures matched their previous runtime output. The scalar
 kernel fixture emitted six native kernels and byte-identical root assembly
 on each of AArch64, x86-64, RV64 and bare-metal RV32. Code generation revision
 291 invalidates cached artifacts from the former callback-lowering path.
+
+## ARC single-word and product ownership
+
+ARC revision 27 removes the scalar-only ownership walker in Arc.hs. The
+same lowering handles ordinary words, managed references and product
+packets, including in units with no product values. Managed and raw units
+share the representation and lowering driver. Each profile retains its own
+entry ABI and admission checks. The output still crosses the ownership
+Core boundary before native selection.
+
+Compared with a820a4d3, the managed fixture produced identical RV64
+assembly with product returns enabled and disabled. Both images ran the
+10,000-iteration fixture in QEMU with a 16 KiB heap and ARC_CHECK enabled,
+including the zero-live-allocation check after main. The RV32 managed
+assembly and RV64 raw I32 assembly also matched. The raw I32 probe passed
+against C in QEMU. RepresentationSpecialization, TypedProgram, CorePipeline
+(including export plans), and HeapBounds passed.
