@@ -1,0 +1,8 @@
+# Clause: patterns design "Refutable block lets" (v1.0 goal amendment §1.9):
+# a refutable pattern in a block `let` is reported at compile time with the
+# value it misses and the `case` rewrite. 0.18 warns and still compiles (the
+# run below takes the matching path); before the 1.0 freeze it is an error.
+first xs =
+  h :: _ = xs;
+  h.
+main = print (first [5, 6]).
