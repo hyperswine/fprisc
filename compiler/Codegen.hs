@@ -6,13 +6,13 @@
 -- Static PAPs, constructor constants and module registries have a separate
 -- native data owner. Refusals are diagnostics; no text translator is retained.
 
-module Codegen (emitProgram, emitNativeUnit, NativeInput(..), TypedUse (..), Emission (..), NativeMode (..), NativeBackend (..), Granularity (..), Strict (..), externals, Target (..), rv64, rv32, codegenRev, productBackendWidth, foreignEntries, normalizesLiterals, planRewrites) where
+module Codegen (emitProgram, emitNativeUnit, NativeInput(..), TypedUse (..), Emission (..), NativeMode (..), NativeBackend (..), Granularity (..), externals, Target (..), rv64, rv32, codegenRev, productBackendWidth, foreignEntries, normalizesLiterals, planRewrites) where
 -- NOTE: emitProgram's `spec` flag gates Vec.map/filter/fold loop
 -- specialization. All scalar backends support the shared saved-register
 -- convention; x64 uses its XMM shadow bank for s6..s11.
 
 import Modules (ModExport (..))
-import Compiler.Options (Granularity(..), Strict(..))
+import Compiler.Options (Granularity(..))
 
 import Control.Monad (when, unless)
 import Control.Monad.Writer.Lazy (WriterT, runWriterT, tell)
@@ -43,7 +43,7 @@ import Codegen.Target.A64 (A64Config (..), HartAccess, NativeFn (..), ObjectForm
 import Codegen.Target.Common (rodataDirective, stringLabel, stringObjectWidth, boxedFloatObject, bigIntObject)
 import Codegen.Bounds (Report (..))
 import qualified Codegen.Stack as Stack
-import Codegen.Verify (verifySummariesWidth)
+import Codegen.Verify (checkSummaries, recheckSummaries)
 import Codegen.Dump (dumpFn)
 import Codegen.Eval (Outcome (..), Failure (..), Event (..), RV (..), evalProgramWidth)
 import Compiler.DataLayout (Kind(..))
@@ -96,14 +96,13 @@ data Target = Target
                         -- foreign declarations): a saturated call to one is
                         -- a direct `call fpr_g_<name>_call<n>` (fpr.h FPR_FN)
     tgtPolicy :: Policy, -- the profile the typed-IR lowering states (Codegen.Policy)
-    tgtNative :: Maybe NativeMode -- native target plan; CLI compilation always supplies one
+    tgtNative :: NativeMode
   }
 
 data NativeBackend = DirectA64 ObjectFormat HartAccess | DirectX64 ObjectFormat | DirectQX64 | DirectRV Width RV.RVHart deriving (Show)
 
 data NativeMode = NativeMode
   { nmGranularity :: Granularity,
-    nmStrict :: Strict,
     nmTargetName :: String,
     nmBackend :: Maybe NativeBackend, -- Nothing: no native implementation for this requested target
     nmForwardParams :: Bool, -- preserve forwarding arguments only on entry slow paths
@@ -123,7 +122,6 @@ data Emission = Emission
 
     emInstructionReports :: [(String, Report)],
     emStackEvidence :: Stack.Evidence,
-    emScalarFallbacks :: [(String, String)], -- scalar selection refusals, before kernel diagnostics
     emRefusals :: [(String, String)], -- functions and kernels it did not emit natively, with reasons
     emData :: [String], -- static objects in the selected target syntax
     emTypedUse :: TypedUse
@@ -144,13 +142,13 @@ rv64 = Target {tgtW=8,tgtName="rv64",tgtFuel=True,tgtArc=False,tgtWeak=False,tgt
   tgtSimd=False,tgtFusion=True,tgtFloatInline=True,tgtScalarFast=True,tgtIndexedMemory=True,
   tgtPipelineInline=True,tgtReuse=True,
   tgtTypedIr=Nothing,tgtHal=M.empty,tgtPolicy=m2Policy,
-  tgtNative=Just (defaultMode (DirectRV (policyWidth m2Policy) RV.HartTp))}
+  tgtNative=defaultMode (DirectRV W64 RV.HartTp)}
 rv32 = rv64 {tgtW=4,tgtName="rv32",tgtFloatInline=False,
   tgtPolicy=m2Policy {polProfile=Rv32},
-  tgtNative=Just (defaultMode (DirectRV (policyWidth (m2Policy {polProfile=Rv32})) RV.HartTp))}
+  tgtNative=defaultMode (DirectRV W32 RV.HartTp)}
 
 defaultMode :: NativeBackend -> NativeMode
-defaultMode backend = NativeMode PerFunction StrictAll "native" (Just backend) False noTune False True False False
+defaultMode backend = NativeMode PerFunction "native" (Just backend) False noTune False True False False
 
 -- FPR_TYPED_IR: a report of the typed IR the emission lowered and
 -- simplified (docs/2026-10-20-TYPED-NATIVE-IR-PLAN.md): which functions
@@ -167,16 +165,13 @@ data LoweredIR = LoweredIR
 typedIrNotes :: Maybe String -> Policy -> Int -> LoweredIR -> [String]
 typedIrNotes Nothing _ _ _ = []
 typedIrNotes (Just mode) policy emittedCount (LoweredIR input output removed failures) =
-  case verifySummariesWidth (policyWidth policy) input >> verifySummariesWidth (policyWidth policy) output of
-    Left err -> error ("typed-ir: " ++ err)
-    Right () ->
-      ["typed-ir: coverage " ++ show (M.size simplified) ++ "/" ++ show emittedCount ++ " functions"]
-        ++ ["typed-ir: " ++ n ++ " lowered (" ++ show (length (fnBlocks f)) ++ " blocks, " ++ show (sum (map (length . bInstrs) (fnBlocks f))) ++ " instructions"
-              ++ maybe "" (\k -> ", " ++ show k ++ " removed by simplification") (M.lookup n removed) ++ ")" | (n, f) <- M.toList simplified]
-        ++ ["typed-ir: " ++ n ++ " fallback: " ++ r | (n, r) <- failures]
-        ++ (if "dump" `elem` ws then concatMap (map ("typed-ir: | " ++) . lines . dumpFn) (M.elems simplified) else [])
-        ++ (if "dumplowered" `elem` ws then concatMap (map ("typed-ir: lowered | " ++) . lines . dumpFn) (M.elems lowered) else [])
-        ++ concatMap evalNote ws
+  ["typed-ir: coverage " ++ show (M.size simplified) ++ "/" ++ show emittedCount ++ " functions"]
+    ++ ["typed-ir: " ++ n ++ " lowered (" ++ show (length (fnBlocks f)) ++ " blocks, " ++ show (sum (map (length . bInstrs) (fnBlocks f))) ++ " instructions"
+          ++ maybe "" (\k -> ", " ++ show k ++ " removed by simplification") (M.lookup n removed) ++ ")" | (n, f) <- M.toList simplified]
+    ++ ["typed-ir: " ++ n ++ " fallback: " ++ r | (n, r) <- failures]
+    ++ (if "dump" `elem` ws then concatMap (map ("typed-ir: | " ++) . lines . dumpFn) (M.elems simplified) else [])
+    ++ (if "dumplowered" `elem` ws then concatMap (map ("typed-ir: lowered | " ++) . lines . dumpFn) (M.elems lowered) else [])
+    ++ concatMap evalNote ws
   where
     lowered = M.map summaryFn input
     simplified = M.map summaryFn output
@@ -291,9 +286,9 @@ data KernelInputs = KernelInputs [(String,SpecPlan)] (String -> Either String Fn
 
 nativeSelect :: NativeInput -> Target -> Bool -> NativeMode -> ProductParameters -> M.Map String Int -> SymbolPolicy -> Prog -> Prog -> (KernelInputs, M.Map String NativeFn, [(String, String)], [String], [Heap.Equation], TypedUse, LoweredIR)
 nativeSelect source tgt spec nm products ext exps prog emitted =
-  (\(a,b,c,d,e) -> (KernelInputs a resolveCallback,b,c,declineNotes ++ d,e,typedUse,loweredIR)) $ case verifySummariesWidth (policyWidth (tgtPolicy tgt)) initialFacts >> verifySummariesWidth (policyWidth (tgtPolicy tgt)) finalFacts of
+  (\(a,b,c,d,e) -> (KernelInputs a resolveCallback,b,c,declineNotes ++ d,e,typedUse,loweredIR)) $ case checkedStages of
     Left err -> error ("typed-ir: " ++ err)
-    Right () -> case nmBackend nm of
+    Right _ -> case nmBackend nm of
       Nothing -> ([], M.empty, [(n, "no typed-IR native backend for " ++ nmTargetName nm) | n <- M.keys emitted], [], [])
       Just backend ->
         let results = shallowResults
@@ -451,6 +446,12 @@ nativeSelect source tgt spec nm products ext exps prog emitted =
 
     -- the simplification passes (Codegen.Simplify), each verified; a
     -- failure is a compiler error
+    checkedStages = do
+      initial <- checkSummaries (policyWidth (tgtPolicy tgt)) initialFacts
+      reported <- case tgtTypedIr tgt of
+        Nothing -> pure initial
+        Just _ -> recheckSummaries initial inlinedFacts >>= flip recheckSummaries simplifiedFacts
+      recheckSummaries reported finalFacts
     initialFacts = M.map summarize lowered0
     inlinedFacts
       | polProfile policy == BuiltinArc || (polProfile policy `elem` [HostedBase, QosApp] && policyWidth policy == W64) =
@@ -491,7 +492,7 @@ data NativeInput = OwnershipProgram | CheckedFunctions (M.Map String FunctionBui
 emitNativeUnit :: [Stack.Frame] -> NativeInput -> ProductParameters -> Prog -> Target -> Bool -> Bool -> [ModExport] -> M.Map String Int -> SymbolPolicy -> S.Set String -> Prog -> Emission
 emitNativeUnit adapters source products imports tgt rvv spec exports ext symbols elide prog =
   let emitted = M.withoutKeys prog elide
-      nm = fromMaybe (error "typed-ir: no native backend selected") (tgtNative tgt)
+      nm = tgtNative tgt
       templates = prog `M.union` imports
       -- checked callback kinds for the vector planner (P2 bridge slice 5)
       (requests,nativeFns,failures,notes,heapFacts,typedUse,loweredIR) = nativeSelect source tgt spec nm products ext symbols templates emitted
@@ -546,7 +547,6 @@ emitNativeUnit adapters source products imports tgt rvv spec exports ext symbols
         emHeapEquations = if tgtHeapProof tgt then heapFacts else [],
         emInstructionReports = [(nfName f, nfReport f) | f <- allFns],
         emStackEvidence = stackProof,
-        emScalarFallbacks = failures,
         emRefusals = failures ++ kernelFailures,
         emData = dat,
         emTypedUse = typedUse }
@@ -612,7 +612,7 @@ simdPlan tgt callbacks p = do
   if tgtSimd tgt && spOp p==ScalarOp Map then Just () else Nothing
   (ks,kind) <- spKinds p
   if kind `elem` [KI,KD] && length ks==spCaps p+1 && all (==kind) ks then Just () else Nothing
-  let budget=case tgtNative tgt >>= nmBackend of Just (DirectX64 _) -> 7; Just DirectQX64 -> 7; _ -> 15
+  let budget=case nmBackend (tgtNative tgt) of Just (DirectX64 _) -> 7; Just DirectQX64 -> 7; _ -> 15
   K.simdCallback (polFuel (tgtPolicy tgt)) budget kind callbacks (spFn p) (spCaps p)
 
 typedKernelPlan :: String -> SpecPlan -> Either String K.Kernel
@@ -697,9 +697,9 @@ emitSpecs tgt rvv ext exps prog (KernelInputs requested resolveCallback) =
                 then Left "native-insns-v1 is UNBOUNDED"
                 else Right nfs
          in [(pair,plan >>= finish) | (pair,plan) <- prepared]
-      results = case tgtNative tgt of
-        Just nm | Just backend <- nmBackend nm -> nativeResults nm backend
-        _ -> [(pair,Left "typed backend unavailable") | pair <- requested]
+      results = case nmBackend (tgtNative tgt) of
+        Just backend -> nativeResults (tgtNative tgt) backend
+        Nothing -> [(pair,Left "typed backend unavailable") | pair <- requested]
       errors = [sym ++ ": " ++ e | ((sym,_),Left e) <- results, "compiler error:" `isPrefixOf` e]
       natives = M.elems (M.fromList [(nfName nf,nf) | (_,Right nfs) <- results, nf <- nfs])
       -- the planned raw-word kinds, so a test can see which signature won

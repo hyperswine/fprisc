@@ -137,9 +137,9 @@ main = do
   unless (foldPlan columns M.empty (CLet "+" (CInt 0) sumCall) == Nothing) $
     error "a locally shadowed operator cannot be admitted as primitive arithmetic"
   forM_ [DirectA64 ELF HartX28, DirectX64 ELF, DirectX64 MachO, DirectRV W64 HartTp, DirectRV W32 HartTp] $ \backend -> do
-    let mode = NativeMode WholeUnit StrictOff "kernel-probe" (Just backend) False noTune False True False False
+    let mode = NativeMode WholeUnit "kernel-probe" (Just backend) False noTune False True False False
         base = case backend of DirectRV W32 _ -> rv32 {tgtPolicy=m2Policy {polProfile=Rv32}}; _ -> rv64
-        target = base {tgtNative=Just mode}
+        target = base {tgtNative=mode}
         -- hand-built Core has no checked interface: state inc's kinds
         checked = withCheckedKinds [("inc",["c","x"],([Just KI,Just KI],Just KI))] emptyProductParameters
         emit = emitNativeUnit [] OwnershipProgram checked M.empty target False True [] M.empty (publicSymbols S.empty) S.empty

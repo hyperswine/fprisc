@@ -8,7 +8,7 @@
 -- use a fixed stack with manual ownership or nonmoving conservative GC.
 -- ARC uses the same fixed-stack contract after explicit ownership lowering.
 module Codegen.Policy
-  ( Profile (..), StackPolicy (..), Policy (..), RegisterBudget (..), registerBudget, m2Policy, validatePolicy, profileName, policyWidth, bumpAllocates,
+  ( Profile (..), StackPolicy (..), Policy (..), RegisterBudget (..), registerBudget, m2Policy, validatePolicy, policyWidth, bumpAllocates,
   ) where
 
 import Codegen.IR (Width (..))
@@ -69,38 +69,20 @@ registerBudget = \case
 m2Policy :: Policy
 m2Policy = Policy HostedBase True True StackCheckEveryEntry True False False False True True True True True True True Nothing False
 
-profileName :: Profile -> String
-profileName = \case
-  HostedBase -> "hosted Base"
-  Builtin -> "builtin"
-  Builtin32 -> "builtin RV32"
-  BuiltinArc -> "builtin with ARC"
-  QosApp -> "QOS app"
-  Rv32 -> "rv32"
-
 -- Admit each runtime contract explicitly.
 validatePolicy :: Policy -> Either String ()
-validatePolicy p = if polProfile p `elem` [HostedBase,QosApp,Rv32] && polStackCheck p == StackStatic
-  then Left "a hosted profile requires stack-growth checks"
-  else case polProfile p of
-  HostedBase
-    | not (polFuel p) -> Left "the hosted Base profile without fuel is not a supported policy"
-    | otherwise -> Right ()
-  -- a loaded QOS app keeps hosted Base's contract: fuel, growable stacks and
-  -- allocation through the app-side runtime, which delegates to the plane
-  -- (NATIVE-IR-CONTRACTS "Managed values and profile-specific roots");
-  -- the hart arrives by x28 or the global cell (Codegen.Target.A64)
-  QosApp
-    | not (polFuel p) -> Left "a QOS app without fuel is not a supported policy"
-    | otherwise -> Right ()
+validatePolicy p = case polProfile p of
+  HostedBase -> hosted "the hosted Base profile without fuel is not a supported policy"
+  QosApp -> hosted "a QOS app without fuel is not a supported policy"
+  Rv32 -> hosted "RV32 builtin ownership/allocator policy is not implemented"
   Builtin -> builtin
   Builtin32 -> builtin
   BuiltinArc -> builtin
-  Rv32
-    | polFuel p -> Right ()
-    | otherwise -> Left "RV32 builtin ownership/allocator policy is not implemented"
-  other -> Left ("the " ++ profileName other ++ " profile has no typed-IR native lowering in M2")
   where
+    hosted withoutFuel
+      | polStackCheck p == StackStatic = Left "a hosted profile requires stack-growth checks"
+      | not (polFuel p) = Left withoutFuel
+      | otherwise = Right ()
     builtin
       | polFuel p = Left "builtin code has no actor fuel"
       | polStackCheck p /= StackStatic = Left "builtin code requires the fixed-stack policy"

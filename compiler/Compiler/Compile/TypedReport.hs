@@ -54,14 +54,11 @@ checkBuiltinWidth opts p = do
     exitFailure
 
 directCheck :: String -> Emission -> IO ()
-directCheck what emission = do
-  strictCheck what (emScalarFallbacks emission)
-  strictCheck what (emRefusals emission)
-  where
-    strictCheck label fallbacks = unless (null fallbacks) $ do
-      hPutStrLn stderr ("typed-ir strict: " ++ label ++ ": " ++ show (length fallbacks) ++ " function(s) did not take the native backend:")
-      mapM_ (\(n, r) -> hPutStrLn stderr ("  " ++ n ++ ": " ++ r)) fallbacks
-      exitFailure
+directCheck label emission = unless (null refused) $ do
+  hPutStrLn stderr ("typed-ir strict: " ++ label ++ ": " ++ show (length refused) ++ " function(s) did not take the native backend:")
+  mapM_ (\(name, reason) -> hPutStrLn stderr ("  " ++ name ++ ": " ++ reason)) refused
+  exitFailure
+  where refused = emRefusals emission
 
 -- --cost: every boundary placed, by rule, and a count of the pure
 -- groups declined; FPR_RECEIVE_NOTES=1 lists the declined ones too

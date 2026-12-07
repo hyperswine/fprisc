@@ -8,7 +8,8 @@ module Codegen.Kernel.Plan
 import Compiler.VectorABI
 import Codegen.IR
 import Codegen.Policy
-import Codegen.Verify (simdExprOk, verifyProgramWidth)
+import Codegen.Verify (simdExprOk, VerifiedProgram, checkSummaries)
+import Codegen.Summary (summarize)
 import Compiler.DataLayout (Kind(..))
 import Control.Monad (unless, when, forM_)
 import qualified Data.Map.Strict as M
@@ -22,8 +23,8 @@ data Kernel = Kernel
     kernelSimd :: Maybe (SimdExpr, Int), kernelRvvSum :: Bool }
   deriving Show
 
-data CheckedKernel = CheckedKernel Policy Program Kernel
-kernelInput :: CheckedKernel -> (Policy, Program, Kernel)
+data CheckedKernel = CheckedKernel Policy VerifiedProgram Kernel
+kernelInput :: CheckedKernel -> (Policy, VerifiedProgram, Kernel)
 kernelInput (CheckedKernel p fs k) = (p,fs,k)
 
 checkKernel :: Policy -> Program -> Kernel -> Either String CheckedKernel
@@ -59,8 +60,8 @@ checkKernel policy callbacks k = do
     unless (ops == [Fold] && captures == [KI] && kernelElement k == KI
       && kernelAccumulator k == Just (0,KI) && all (\(Stage _ _ slots) -> null slots) stages)
       (Left "an RVV sum strip needs a capture-free Int fold")
-  checkCallbacks policy callbacks [(name,length slots + elementCallbackArity op) | Stage op name slots <- stages]
-  pure (CheckedKernel policy callbacks k)
+  verified <- checkCallbacks policy callbacks [(name,length slots + elementCallbackArity op) | Stage op name slots <- stages]
+  pure (CheckedKernel policy verified k)
   where
     captures = kernelCaptures k
     stages = kernelStages k
@@ -92,8 +93,8 @@ data RecordKernel = RecordKernel
     recordGpuPairSum :: Bool -- a capture-free Int fold of acc + column 0 + column 1: offered to the GPU hook first (vec.c fpr_gpu_vec_fold_pair_sum)
   } deriving Show
 
-data CheckedRecord = CheckedRecord Policy Program RecordKernel
-recordInput :: CheckedRecord -> (Policy, Program, RecordKernel)
+data CheckedRecord = CheckedRecord Policy VerifiedProgram RecordKernel
+recordInput :: CheckedRecord -> (Policy, VerifiedProgram, RecordKernel)
 recordInput (CheckedRecord p fs k) = (p,fs,k)
 
 checkRecordKernel :: Policy -> Program -> RecordKernel -> Either String CheckedRecord
@@ -137,8 +138,8 @@ checkRecordKernel policy callbacks k = do
               RowTemp i -> require "record map reads unavailable temporary" (i >= 0 && i < available)
             pure (name,length inputs)
       traverse check (zip [0..] bindings ++ [(length bindings,f) | f <- fields])
-  checkCallbacks policy callbacks calls
-  pure (CheckedRecord policy callbacks k)
+  verified <- checkCallbacks policy callbacks calls
+  pure (CheckedRecord policy verified k)
   where
     columns = recordColumns k
     operation = recordOperation k
@@ -164,7 +165,7 @@ checkMapAsKernel policy k = do
 -- Absent bodies deliberately use generated calls (the pipeline inline
 -- opt-out). Available bodies must match their boxed callback interfaces.
 -- Verify before cloning: every operand/edge must exist in the copier's maps.
-checkCallbacks :: Policy -> Program -> [(Name,Int)] -> Either String ()
+checkCallbacks :: Policy -> Program -> [(Name,Int)] -> Either String VerifiedProgram
 checkCallbacks policy callbacks calls = do
   forM_ calls $ \(name,arity) -> do
     require "empty callback symbol" (not (null name))
@@ -174,5 +175,5 @@ checkCallbacks policy callbacks calls = do
         (fnResult fn == TVal && case [bParams b | b <- fnBlocks fn, bId b == fnEntry fn] of
           [ps] -> map snd ps == replicate arity TVal
           _ -> False)
-  either (Left . ("compiler error: " ++)) Right (verifyProgramWidth (policyWidth policy) callbacks)
+  either (Left . ("compiler error: " ++)) Right (checkSummaries (policyWidth policy) (M.map summarize callbacks))
   where require why ok = unless ok (Left ("compiler error: typed kernel: " ++ why))

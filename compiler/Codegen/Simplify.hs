@@ -311,7 +311,10 @@ simplifyFnWith options program fn0 = (\(s, k) -> (summaryFn s, k)) <$> simplifyS
 
 -- the simplified function with its facts, for what reads them next
 simplifySummary :: Options -> Program -> Summary -> Either String (Summary,Int)
-simplifySummary options program input = go False input (passesWith options)
+simplifySummary options program = simplifyChecked options (verifyFnWith program)
+
+simplifyChecked :: Options -> (Summary -> Either String ()) -> Summary -> Either String (Summary,Int)
+simplifyChecked options verify input = go False input (passesWith options)
   where
     size f = sum (map (length . bInstrs) (fnBlocks f))
     go _ s [] = Right (s, size (summaryFn input) - size (summaryFn s))
@@ -324,7 +327,7 @@ simplifySummary options program input = go False input (passesWith options)
        -- that function has verified already: no second verification. The
        -- first pass's result is always verified (the lowered function is
        -- not known to verify), so every function is verified at least once.
-       in if verified && f' == f then go True s rest else case verifyFnWith program s' of
+       in if verified && f' == f then go True s rest else case verify s' of
             -- the function before and after the pass, for the report: this is
             -- a compiler error, and the IR is what a fix needs
             Left err -> Left ("simplify " ++ name ++ " on " ++ fnName f ++ ": " ++ err
@@ -347,10 +350,11 @@ simplifySummaries options input = do
   results <- traverse (simplifySummary options program) input
   let summaries = M.map fst results
       (simplified, droppedRegions) = dropPhantomLoopRegions summaries
+      verifyEdited = verifyFnWith simplified
       check n f = let old = summaries M.! n in
         if f == summaryFn old then Right old else do
           let edited = carry old f
-          case verifyFnWith simplified edited of
+          case verifyEdited edited of
             Left err -> Left ("simplify drop-phantom-loop-regions on " ++ n ++ ": " ++ err)
             Right () -> Right edited
   final <- M.traverseWithKey check simplified

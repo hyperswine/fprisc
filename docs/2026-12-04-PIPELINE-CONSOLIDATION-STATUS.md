@@ -15,7 +15,8 @@ compiler emits ordinary functions from the typed plan. The erased optimizer
 is now a test oracle. Revision 299 removed the separate checked-expression
 emitter. ARC's instrumented Core and checked plans now enter the same
 expression-to-SSA implementation. ARC still constructs its ownership plan
-in Core, and the vector planner still examines callback Core before emission.
+in named Core. Native preparation binds it once. Vector selection reads the
+scoped callback bodies used for SSA emission, including imported bodies.
 See [shared native expression emission](2026-12-07-PIPELINE-STEP-6-ONE-LOWERING.md#shared-native-expression-emission), the
 [Step 6 emission gate](2026-12-07-PIPELINE-STEP-6-NO-ERASED-OPTIMIZER.md)
 and [Step 7 shared summaries](2026-12-07-PIPELINE-STEP-7-SHARED-SUMMARIES.md)

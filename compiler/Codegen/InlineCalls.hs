@@ -79,14 +79,6 @@ inlineSummaries policy program = foldl component M.empty (stronglyConnComp [(s,n
               _ -> expanded
          in foldl (\d s -> M.insert (name s) s d) done merged
 
-blockCallees :: Block -> [Callee]
-blockCallees b = [c | Instr _ op <- bInstrs b, c <- opCallee op] ++ (case bTerm b of TTailCall c _ -> [c]; _ -> [])
-  where
-    opCallee op = case op of
-      OCall c _ -> [c]
-      OCallProduct c _ -> [c]
-      _ -> []
-
 expandWith :: InlinePolicy -> (Name -> Int) -> M.Map Name Summary -> Summary -> Summary
 expandWith policy limit done = go
   where

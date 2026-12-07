@@ -3,11 +3,10 @@
 -- Compatibility spellings remain at this boundary, not in backend passes.
 module Compiler.Options
   (CompilerOptions(..), CodegenOptions(..), NativeOptions(..), DiagnosticOptions(..), DriverOptions(..),
-   Granularity(..), Strict(..), OptionError(..), parseCompilerOptions, readCompilerOptions,
+   Granularity(..), OptionError(..), parseCompilerOptions, readCompilerOptions,
    renderOptionError, nativeOptionFlags, optimizationFlags, vectorOptionFlags,
    codegenCacheIdentity, disableInlining) where
 import Data.Bits (xor)
-import Data.List (intercalate)
 import Data.Word (Word64)
 import Numeric (showHex)
 import System.Environment (getEnvironment)
@@ -17,9 +16,8 @@ import System.IO (hPutStrLn,stderr)
 -- Diagnostic selection granularity; CLI emission always requires complete
 -- native coverage. Refusals never select another generator.
 data Granularity = WholeUnit | PerFunction deriving (Eq,Show)
-data Strict = StrictOff | StrictAll | StrictNames [String] deriving (Eq,Show)
 data NativeOptions = NativeOptions
-  { nativeGranularity :: Granularity, nativeStrict :: Strict,
+  { nativeGranularity :: Granularity,
     nativeSelfLoops :: Bool, nativeForwardParams :: Bool, nativeShallowStack :: Bool,
     nativeEntryArgs :: Bool, nativeSplitEntry :: Bool, nativeShrinkWrap :: Bool,
     nativeFpPool :: Bool, nativeLinkPairs :: Bool,
@@ -74,11 +72,8 @@ parseCompilerOptions env = do
     Just "1"->Right WholeUnit
     Just s | s `elem` ["legacy","0","off"]->Left RetiredBackend
     Just s->Left (UnknownBackend s)
-  let strict=case env "FPR_TYPED_IR_STRICT" of
-        Nothing->StrictOff; Just ""->StrictOff; Just "all"->StrictAll
-        Just names->StrictNames (filter (not . null) (split ',' names))
-      native=NativeOptions
-        { nativeGranularity=granularity, nativeStrict=strict,
+  let native=NativeOptions
+        { nativeGranularity=granularity,
           nativeSelfLoops=on "FPR_TYPED_IR_SELF_LOOPS", nativeForwardParams=yes "FPR_TYPED_IR_FORWARD_PARAMS",
           nativeShallowStack=yes "FPR_TYPED_IR_SHALLOW_STACK", nativeEntryArgs=yes "FPR_TYPED_IR_ENTRY_ARGS",
           nativeSplitEntry=yes "FPR_TYPED_IR_SPLIT_ENTRY", nativeShrinkWrap=yes "FPR_TYPED_IR_SHRINK_WRAP",
@@ -146,9 +141,6 @@ nativeOptionFlags fpAvailable n =
   ++ flag (not (nativeX64Ra n)) "-nox64ra"
   ++ flag (not (nativeX64Split n)) "-nox64split"
   ++ flag (not (nativeShallowDefault n)) "-noshallow"
-  ++ case nativeStrict n of
-    StrictOff->""; StrictAll->"-strictall"
-    StrictNames names->"-strict"++take 12 (showHex (fnv (intercalate "," names)) "")
 
 optimizationFlags :: CodegenOptions -> String
 optimizationFlags c = (case cgPersistentLoop c of { Just "*" -> ""; Just n -> "-persist" ++ showHex (fnv n) ""; Nothing -> "-nopersist" }) ++ flag (not (cgCompactCells c)) "-c16" ++ flag (cgLoopMotion c) "-licm" ++ flag (not (cgEarlyLoops c)) "-noearlyloops" ++ flag (not (cgStringScan c)) "-nostrscan" ++ flag (cgFramelessEntry c) "-frameless" ++ concat

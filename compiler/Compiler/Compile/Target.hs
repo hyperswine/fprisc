@@ -23,9 +23,7 @@ import System.Exit (exitFailure)
 import System.IO (hPutStrLn, stderr)
 
 data TargetConfig = TargetConfig
-  { tcPolicy :: Policy,
-    tcNativeMode :: Maybe NativeMode,
-    tcTarget :: Target,
+  { tcTarget :: Target,
     tcTargetName :: String,
     tcCacheTag :: String,
     tcRvv :: Bool,
@@ -102,9 +100,7 @@ buildTargetConfig
   -> TargetConfig
 buildTargetConfig opts codegen native diagnostic espHost heapBudget halAr contractHash compilerStamp =
   TargetConfig
-    { tcPolicy = irPolicy,
-      tcNativeMode = nativeMode,
-      tcTarget = tgt,
+    { tcTarget = tgt,
       tcTargetName = tname,
       tcCacheTag = tag,
       tcRvv = rvv,
@@ -147,9 +143,8 @@ buildTargetConfig opts codegen native diagnostic espHost heapBudget halAr contra
         polAssumeCheck = Options.cgAssumeCheck codegen
       }
 
-    nativeMode = Just NativeMode
+    nativeMode = NativeMode
       { nmGranularity = Options.nativeGranularity native,
-        nmStrict = Options.nativeStrict native,
         nmTargetName = if x64 then "x64" else if a64 then "a64" else tgtName (oTarget opts),
         nmBackend = if a64 && not qapp
                       then Just (DirectA64 (if a64mac then MachO else ELF) (if oBase opts then HartX28 else if a64mac then HartTlvMachO else HartTlsElf))

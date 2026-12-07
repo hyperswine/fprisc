@@ -137,22 +137,23 @@ load ty a off = emit ty (OLoad ty a off)
 callback :: Name -> [VId] -> L VId
 callback name args = emit TVal (OCall (Callee name (Generated (callbackSymbol name)) (replicate (length args) TVal) TVal) args)
 
-finishKernel :: Policy -> Program -> String -> Int -> ([VId] -> L ()) -> Either String Summary
-finishKernel policy callbacks symbol arity build = do
+finishKernel :: Policy -> VerifiedProgram -> String -> Int -> ([VId] -> L ()) -> Either String Summary
+finishKernel policy verified symbol arity build = do
   let params = [('a' : show i,TVal) | i <- [0..arity-1]]
   kernel <- buildFunction policy ("$vkernel:" ++ symbol) params TVal
     (\_ args -> build (map fst args))
   let small fn = sum (map (length . bInstrs) (fnBlocks fn)) <= 80
+      callbackFacts = verifiedSummaries verified
+      callbacks = M.map summaryFn callbackFacts
       candidates = M.filter small callbacks
       resolve c | calleeKind c == Generated (callbackSymbol (calleeName c)) = M.lookup (calleeName c) candidates
                 | otherwise = Nothing
       expanded = summarize (inlineGeneratedCalls resolve kernel)
-      callbackFacts = M.map summarize callbacks
-      verify facts = checked (verifySummariesWidth (policyWidth policy) (M.insert (fnName kernel) facts callbackFacts))
+      withKernel facts = M.insert (fnName kernel) facts callbackFacts
       checked = either (Left . ("compiler error: " ++)) Right
-  verify expanded
+  expandedProgram <- checked (recheckSummaries verified (withKernel expanded))
   (simplified,_) <- checked (Simplify.simplifySummary (Simplify.policyOptions policy) callbacks expanded)
-  verify simplified
+  _ <- checked (recheckSummaries expandedProgram (withKernel simplified))
   pure simplified
 
 lowerKernel :: Policy -> Program -> Kernel -> Either String Fn
@@ -512,7 +513,9 @@ mapAsKernelSummary :: Policy -> MapAsKernel -> Either String Summary
 mapAsKernelSummary policy k = checkMapAsKernel policy k >>= lowerCheckedMapAs
 
 lowerCheckedMapAs :: CheckedMapAs -> Either String Summary
-lowerCheckedMapAs plan = finishKernel policy M.empty (mapAsSymbol k) (mapAsCaptures k + 1) build
+lowerCheckedMapAs plan = do
+  empty <- checkSummaries (policyWidth policy) M.empty
+  finishKernel policy empty (mapAsSymbol k) (mapAsCaptures k + 1) build
   where
     (policy,k) = mapAsInput plan
     w = if policyWidth policy == W32 then 4 else 8

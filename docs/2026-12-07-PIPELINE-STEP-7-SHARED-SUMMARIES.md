@@ -364,3 +364,24 @@ A differential check against d3773f47 matched all three metrics and foreign
 call counts on 4,096 three-instruction streams with branches, cycles, exits,
 ticks and call-like resets. A separate straight-line block with 50,000 ticks
 returned all 50,000 expected weights.
+
+### Verification across SSA edits
+
+A verified program records its target width, function summaries and local
+call signatures. At the next compiler stage the verifier checks new and
+edited functions, plus unchanged callers whose local callee has acquired,
+lost or changed its signature. The simplifier shares the entry-signature
+lookup across its pass checks. Kernel admission carries the verified callback
+program into expansion and simplification. The reference evaluator still
+compares the observed result and events before and after simplification.
+
+Native emission always requires complete coverage. The driver now reports
+scalar and kernel refusals together. The obsolete strict-mode setting no
+longer creates a separate cache entry. Every target carries its native mode
+directly, with an unavailable backend still producing a selection refusal.
+
+Summary tests compare fresh and incremental validation after edits, including
+an out-of-range RV32 literal and a change that invalidates an unchanged
+caller. Hosted RV64 and macOS AArch64 produced byte-identical assembly with
+and without IR diagnostics for the increment fixture. Differential evaluation
+reported 42 for an input of 41 on both targets.

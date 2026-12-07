@@ -13,7 +13,7 @@ import Codegen
     NativeInput(..), emitNativeUnit,
     externals,
     productBackendWidth,
-    tgtName, tgtArc,
+    tgtName, tgtArc, tgtPolicy, tgtNative,
   )
 import qualified Codegen as Backend (tgtW)
 import Codegen.Export.Plan (FloatABI (..))
@@ -322,8 +322,8 @@ emitNative ei = do
       contractHash = hashAST [t | t@(TSig n _ _) <- tops, M.member n preTab]
       targetCfg = buildTargetConfig opts codegen native diagnostic espHost heapBudget halAr contractHash compilerStamp
       tgt = tcTarget targetCfg
-      irPolicy = tcPolicy targetCfg
-      nativeMode = tcNativeMode targetCfg
+      irPolicy = tgtPolicy tgt
+      backend = nmBackend (tgtNative tgt)
       tname = tcTargetName targetCfg
       tag = tcCacheTag targetCfg
       rvv = tcRvv targetCfg
@@ -334,7 +334,7 @@ emitNative ei = do
         Nothing -> dumpCore False prog
         Just (signatures,layouts,_) -> do
           let lower = if oRaw opts then lowerRawWithProducts else lowerArcWithProducts
-              capacity = if Options.cgPairReturns codegen then productBackendWidth (nativeMode >>= nmBackend) else 0
+              capacity = if Options.cgPairReturns codegen then productBackendWidth backend else 0
           (lowered,declined) <- either (\e -> hPutStrLn stderr e >> exitFailure) pure
             (lower capacity layouts (Options.cgTypeSpec codegen) pinnedTypeSpec
               (M.restrictKeys signatures (M.keysSet prog)) sourceExt prog)
@@ -385,7 +385,7 @@ emitNative ei = do
       -- as the erased pass (Codegen: optPairReturns): hosted Base on the 64-bit direct backends
       typedProductWidth =
         if Options.cgPairReturns codegen && Options.cgTypedReturns codegen && not (oArc opts) && not (oRaw opts) && Backend.tgtW (oTarget opts) == 8 && polProfile irPolicy == HostedBase
-          then productBackendWidth (nativeMode >>= nmBackend)
+          then productBackendWidth backend
           else 0
       -- Region placement, in the link pipeline: the plan is made on the
       -- program as it stands after the field workers, its call regions go
@@ -412,7 +412,7 @@ emitNative ei = do
       -- widths whose cheap local products it keeps in registers
       erasedPairs =
         Options.cgPairReturns codegen && Backend.tgtW (oTarget opts) == 8 && not (oArc opts)
-          && polProfile irPolicy == HostedBase && productBackendWidth (nativeMode >>= nmBackend) >= 2
+          && polProfile irPolicy == HostedBase && productBackendWidth backend >= 2
       -- as the erased pass (Codegen.reuses): 64-bit, fuelled, not ARC
       typedReuse
         | Options.cgReuse codegen && Backend.tgtW (oTarget opts) == 8 && not (oBuiltin opts) && not (oArc opts) =

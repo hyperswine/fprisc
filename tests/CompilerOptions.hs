@@ -29,7 +29,7 @@ main=do
     ["PIPELINE_INLINE","REUSE","VEC_FUSE","VEC_SIMD","TRMC","TICK_BATCH","PAIR_RETURNS","FIELD_WORKERS","LOCAL_PRODUCTS","TYPE_SPEC","TYPED_CASE",
      "F64_INLINE","INLINE","VEC_PEEK","VEC_FAST","SPEC","INDEXED_MEMORY","RECEIVE_TURNS","LOOP_REGIONS","CALL_REGIONS","PERSISTENT_COPY_OUT"]]
     ++ [("FPR_TYPED_IR_"++name,value) | (name,value)<-
-      [("BACKEND","1"),("STRICT","all"),("SELF_LOOPS","0"),("FP_POOL","0"),
+      [("BACKEND","1"),("SELF_LOOPS","0"),("FP_POOL","0"),
        ("SHALLOW_STACK","1"),("FORWARD_PARAMS","1"),("ENTRY_ARGS","1"),
        ("SPLIT_ENTRY","1"),("SHRINK_WRAP","1"),("LINK_PAIRS","0"),("LOOP_MOTION","1"),("EARLY_LOOPS","0"),("STRING_SCAN","0")]]) $ \value ->
     require (identity [value]/=baseline) ("missing cache control: "++show value)
@@ -41,7 +41,8 @@ main=do
   require (identity [("FPR_TYPED_IR_EARLY_LOOPS","1"),("FPR_TYPED_IR_SELF_LOOPS","0")]==identity [("FPR_TYPED_IR_SELF_LOOPS","0")]) "self-loop disable must also disable early formation"
   require (nativeOptionFlags True native=="mixed-fpregs" && nativeOptionFlags False native=="mixed") "default unit native tag changed"
   require (optimizationFlags (codegenOptions defaults)=="" && vectorOptionFlags (codegenOptions defaults)=="") "default optimization tag changed"
-  require (nativeStrict (nativeOptions (codegenOptions (options [("FPR_TYPED_IR_STRICT",",f,,g,")])) )==StrictNames ["f","g"]) "strict names parsing"
+  forM_ ["all",",f,,g,"] $ \setting ->
+    require (identity [("FPR_TYPED_IR_STRICT",setting)] == baseline) "retired strict switch split the native cache"
   require (not (cgInline (codegenOptions (disableInlining True defaults)))) "CLI inline disable ignored"
   require (not (cgInline (codegenOptions (disableInlining False (options [("FPR_NO_INLINE","1")]))))) "CLI re-enabled disabled inlining"
   require (driverForeign (driverOptions (options [("FPR_FOREIGN",":one::two:")]))==["one","two"]) "foreign path normalization"

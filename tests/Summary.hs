@@ -8,7 +8,7 @@ import Codegen.ControlFlow
 import Codegen.Expression (lowerProgram)
 import Codegen.Simplify
 import Codegen.Summary
-import Codegen.Verify (verifySummariesWidth)
+import Codegen.Verify (verifySummariesWidth, checkSummaries, recheckSummaries)
 import Core.Syntax
 import Control.Monad (foldM, unless, forM_)
 import Data.Bits (testBit)
@@ -49,8 +49,33 @@ fresh s = let f = summaryFn s; flow = analyze f
              && definitionBlocks s == M.fromList [(v,bId b) | b <- fnBlocks f, (v,_) <- blockDefs b]
              && instructionDefs s == M.fromList defs && all (\(v,n) -> useCount s v == n) (M.toList counts) && summaryFlow s == flow && summaryLoops s == naturalLoops flow
 
+checkVerificationEdits :: IO ()
+checkVerificationEdits = do
+  let one name args term = Fn name [] TInt (BId 0) [Block (BId 0) args [] term]
+      x = VId 0
+      target = one "target" [(x,TInt)] (TRet x)
+      call = Callee "target" Local [TInt] TInt
+      caller = one "caller" [(x,TInt)] (TTailCall call [x])
+      literal n = Fn "target" [] TInt (BId 0)
+        [Block (BId 0) [(x,TInt)] [Instr (Just (VId 1,TInt)) (OConstInt n)] (TRet (VId 1))]
+      program fs = M.fromList [(fnName f, summarize f) | f <- fs]
+      baseline = program [caller,target]
+      checked p = either error id (checkSummaries W32 p)
+      agrees old new = (() <$ recheckSummaries (checked old) new) == verifySummariesWidth W32 new
+      noTarget = program [caller]
+      differentEntry = program [caller,target {fnResult=TVal, fnBlocks=[Block (BId 0) [(x,TVal)] [] (TRet x)]}]
+      tooWide = program [caller,literal (2^(40::Int))]
+  check "unchanged and edited functions retain verification agreement"
+    (all (agrees baseline) [baseline, program [caller,literal 4], tooWide, noTarget])
+  check "incremental verification retains target width checks"
+    (either (const True) (const False) (recheckSummaries (checked baseline) tooWide))
+  check "adding or changing a local callee invalidates an unchanged caller"
+    (all (\old -> agrees old differentEntry &&
+      either (const True) (const False) (recheckSummaries (checked old) differentEntry)) [baseline,noTarget])
+
 main :: IO ()
 main = do
+  checkVerificationEdits
   totals <- fmap concat $ mapM run
     [m2Policy, m2Policy {polEarlyLoops = True}, m2Policy {polProfile = Rv32},
      m2Policy {polProfile = Builtin, polFuel = False, polStackCheck = StackStatic}]

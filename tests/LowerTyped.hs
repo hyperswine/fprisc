@@ -3,7 +3,7 @@
 import Compiler.VectorLayout (VectorBuilder(..), builderRuntimeName)
 import qualified Core.VectorRead as Read
 import Codegen.Policy
-import Codegen (emitNativeUnit, NativeInput(..), Emission (..), TypedUse (..), NativeMode (..), NativeBackend (..), Granularity (..), Strict (..), Target (..), rv64, foreignEntries)
+import Codegen (emitNativeUnit, NativeInput(..), Emission (..), TypedUse (..), NativeMode (..), NativeBackend (..), Granularity (..), Target (..), rv64, foreignEntries)
 import Codegen.IR (Width (..))
 import qualified Codegen.IR as I
 import Codegen.Target.A64 (ObjectFormat(ELF),HartAccess(HartX28))
@@ -391,8 +391,8 @@ main = do
   -- from nothing else: with lowerings handed over, a function that has none
   -- is a compiler error; with none handed over (`Nothing`), the program is
   -- Core to lower as it is.
-  let mode = NativeMode PerFunction StrictOff "typed-probe" (Just (DirectRV W64 HartTp)) False noTune False True False False
-      target = rv64 {tgtNative = Just mode}
+  let mode = NativeMode PerFunction "typed-probe" (Just (DirectRV W64 HartTp)) False noTune False True False False
+      target = rv64 {tgtNative = mode}
       prog = M.singleton "pick" (["n"], pickErased)
       typedOf = Typed.prepareFn (tgtPolicy target) layout prog M.empty
       emitWith typed = emitNativeUnit [] (maybe OwnershipProgram (flip CheckedFunctions S.empty) typed) emptyProductParameters M.empty target False True []
@@ -545,7 +545,7 @@ main = do
     (case absent of Left (ErrorCall why) -> "missing typed kernel callback: inc" `isInfixOf` why; Right _ -> False)
   check "changing the imported typed body changes native kernel emission"
     (null (emRefusals (borrowed 7)) && emNative (borrowed 7) /= emNative (borrowed 9))
-  let simdTarget=target {tgtSimd=True,tgtNative=Just mode {nmBackend=Just (DirectA64 ELF HartX28)}}
+  let simdTarget=target {tgtSimd=True,tgtNative=mode {nmBackend=Just (DirectA64 ELF HartX28)}}
       x=binder 51 "x" tInt
       simdOwner body=emitNativeUnit []
         (CheckedFunctions (M.fromList [("scale",fromTyped caller),("inc",fromTyped (Function "inc" [x] body))]) S.empty)

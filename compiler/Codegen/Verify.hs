@@ -7,7 +7,7 @@
 -- operation signatures and result types, terminators and their edges,
 -- block-argument counts and types, reachability, and dominance of every
 -- use by its definition.
-module Codegen.Verify (verifyFn, verifyFnWith, verifyProgram, verifyProgramWidth, verifySummariesWidth, opSignature, simdExprOk) where
+module Codegen.Verify (verifyFn, verifyFnWith, verifyProgram, verifyProgramWidth, verifySummariesWidth, VerifiedProgram, verifiedSummaries, checkSummaries, recheckSummaries, opSignature, simdExprOk) where
 
 import Codegen.IR
 import Codegen.ControlFlow (reachable,dominators)
@@ -177,7 +177,10 @@ verifyFn program = verifyFnWith program . summarize
 
 -- with the function's shared facts (Codegen.Summary)
 verifyFnWith :: Program -> Summary -> Either String ()
-verifyFnWith program summary = let fn = summaryFn summary in mapLeft (("verify " ++ fnName fn ++ ": ") ++) $ do
+verifyFnWith = verifyWithEntries . M.mapMaybe entrySignature
+
+verifyWithEntries :: Entries -> Summary -> Either String ()
+verifyWithEntries entries summary = let fn = summaryFn summary in mapLeft (("verify " ++ fnName fn ++ ": ") ++) $ do
   let blocks = fnBlocks fn
       ids = map bId blocks
   when (null blocks) (Left "no blocks")
@@ -260,20 +263,17 @@ verifyFnWith program summary = let fn = summaryFn summary in mapLeft (("verify "
           go (maybe seen (\(v, _) -> S.insert v seen) d) rest
     go (S.fromList (map fst (bParams b))) (bInstrs b)
   -- a known local callee that is in the program must agree on its convention
-  forM_ blocks $ \b -> do
-    let callees = [c | Instr _ (OCall c _) <- bInstrs b] ++ [c | Instr _ (OCallProduct c _) <- bInstrs b] ++ [c | TTailCall c _ <- [bTerm b]]
-    forM_ callees $ \c -> case M.lookup (calleeName c) program of
-      Just f | calleeKind c == Local, (entryOf : _) <- [x | x <- fnBlocks f, bId x == fnEntry f] -> do
-        let ps = map snd (bParams entryOf)
+  forM_ (concatMap blockCallees blocks) $ \c -> case M.lookup (calleeName c) entries of
+      Just (ps,result) | calleeKind c == Local -> do
         unless (ps == calleeParams c) (Left ("call " ++ calleeName c ++ ": declared " ++ show (calleeParams c) ++ ", its entry takes " ++ show ps))
-        unless (fnResult f == calleeResult c) (Left ("call " ++ calleeName c ++ ": declared to answer " ++ show (calleeResult c) ++ ", it answers " ++ show (fnResult f)))
+        unless (result == calleeResult c) (Left ("call " ++ calleeName c ++ ": declared to answer " ++ show (calleeResult c) ++ ", it answers " ++ show result))
       _ -> pure ()
   pure ()
   where
     mapLeft f = either (Left . f) Right
 
 verifyProgram :: Program -> Either String ()
-verifyProgram p = mapM_ (verifyFn p) (M.elems p)
+verifyProgram p = mapM_ (verifyFnWith p) (M.elems (M.map summarize p))
 
 -- Width is an explicit compilation policy, shared by lowering, validation,
 -- evaluation and target selection. Do not admit a 63-bit constant in RV32.
@@ -281,16 +281,54 @@ verifyProgramWidth :: Width -> Program -> Either String ()
 verifyProgramWidth width = verifySummariesWidth width . M.map summarize
 
 verifySummariesWidth :: Width -> M.Map Name Summary -> Either String ()
-verifySummariesWidth width summaries = do
-  let program = M.map summaryFn summaries
-  mapM_ (verifyFnWith program) (M.elems summaries)
-  forM_ (M.elems program) $ \fn -> forM_ (fnBlocks fn) $ \b ->
+verifySummariesWidth width summaries = () <$ checkSummaries width summaries
+
+-- These are all the facts about another function that verifyFnWith reads.
+entrySignature :: Fn -> Maybe ([Ty], Ty)
+entrySignature f = case [b | b <- fnBlocks f, bId b == fnEntry f] of
+  b : _ -> Just (map snd (bParams b), fnResult f)
+  [] -> Nothing
+
+-- Only successful validation constructs a snapshot. Its width stays fixed
+-- across edits. A changed local call interface invalidates callers too.
+type Entries = M.Map Name ([Ty], Ty)
+
+data VerifiedProgram = VerifiedProgram Width (M.Map Name Summary) Entries
+
+verifiedSummaries :: VerifiedProgram -> M.Map Name Summary
+verifiedSummaries (VerifiedProgram _ summaries _) = summaries
+
+summaryEntries :: M.Map Name Summary -> Entries
+summaryEntries = M.mapMaybe (entrySignature . summaryFn)
+
+checkSummaries :: Width -> M.Map Name Summary -> Either String VerifiedProgram
+checkSummaries width summaries = checkMembers width (summaryEntries summaries) summaries summaries
+
+recheckSummaries :: VerifiedProgram -> M.Map Name Summary -> Either String VerifiedProgram
+recheckSummaries (VerifiedProgram width previous previousEntries) current =
+  checkMembers width entries current changed
+  where
+    entries = summaryEntries current
+    entriesChanged = previousEntries /= entries
+    changed = M.filterWithKey needsCheck current
+    needsCheck name s = case M.lookup name previous of
+      Nothing -> True
+      Just old -> summaryFn old /= summaryFn s ||
+        (entriesChanged && any affected (concatMap blockCallees (fnBlocks (summaryFn s))))
+    affected c = calleeKind c == Local && M.lookup name previousEntries /= M.lookup name entries
+      where name = calleeName c
+
+checkMembers :: Width -> Entries -> M.Map Name Summary -> M.Map Name Summary -> Either String VerifiedProgram
+checkMembers width entries whole members = do
+  mapM_ (verifyWithEntries entries) (M.elems members)
+  forM_ (M.elems members) $ \summary -> forM_ (fnBlocks (summaryFn summary)) $ \b ->
     forM_ (bInstrs b) $ \(Instr _ op) -> case op of
       OLoad _ _ n -> aligned n
       OStore _ _ n _ -> aligned n
-      OConstInt n -> unless (intFitsWidth width n) (Left ("verify " ++ fnName fn ++ ": literal exceeds " ++ show width ++ " Int range"))
+      OConstInt n -> unless (intFitsWidth width n) (Left ("verify " ++ fnName (summaryFn summary) ++ ": literal exceeds " ++ show width ++ " Int range"))
       OBoxedFloat _ _ -> unless (width == W32) (Left "boxed float constants require the 32-bit word policy")
       _ -> pure ()
+  pure (VerifiedProgram width whole entries)
   where
     aligned n = unless (n `mod` (widthBits width `div` 8) == 0) (Left "unaligned word memory operation")
 
