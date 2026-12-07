@@ -260,14 +260,14 @@ inferERaw ctx e0 = case e0 of
         k <- gets (length . iHoles)
         pure (a, SApp (SVar "?trap!") (SInt (fromIntegral k - 1)))
       else pure (a, e0)
-  SApp (SVar "Vec.newAs") (SStrI [SegStr spec]) | ipVectorLayouts (icProf ctx) -> do
+  SApp (SVar "Vector.newAs") (SStrI [SegStr spec]) | ipVectorLayouts (icProf ctx) -> do
     ts <- mapM (\c -> case c of
       'i' -> pure tInt
       'd' -> pure tF64
       's' -> pure tF32
       'b' -> freshT
-      _ -> freshT <* report "Vec.newAs: layout chars must be i, d, s, or b") spec
-    when (null spec) (report "Vec.newAs: layout must name at least one column")
+      _ -> freshT <* report "Vector.newAs: layout chars must be i, d, s, or b") spec
+    when (null spec) (report "Vector.newAs: layout must name at least one column")
     let el = case ts of [t] -> t; _ -> TTupT ts
     site <- newSite ("vec-declared:" ++ spec) el
     pure (tVector el, SApp (SVar (markerPrefix ++ show site ++ "#vec")) e0)
@@ -334,12 +334,12 @@ inferERaw ctx e0 = case e0 of
       [] | n `elem` ["Enum.toInt", "Enum.ofInt", "Enum.all", "Enum.count", "Enum.succ", "Enum.pred"] -> do
              site <- newSite ("enum-value:" ++ n) t
              pure (t, SApp (SVar (markerPrefix ++ show site ++ "#enum")) e')
-         | ipVectorLayouts (icProf ctx) && n == "Vec.newAs" ->
-             (t, e') <$ report "Vec.newAs requires a literal layout; dynamic or aliased layout declarations are not type-safe"
-         | ipVectorLayouts (icProf ctx) && n `elem` ["Vec.new", "Vec.fromList", "Vec.map"] -> do
+         | ipVectorLayouts (icProf ctx) && n == "Vector.newAs" ->
+             (t, e') <$ report "Vector.newAs requires a literal layout; dynamic or aliased layout declarations are not type-safe"
+         | ipVectorLayouts (icProf ctx) && n `elem` ["Vector.new", "Vector.fromList", "Vector.map"] -> do
              site <- newSite ("vec-value:" ++ n) t
              pure (t, SApp (SVar (markerPrefix ++ show site ++ "#vec")) e')
-         | n == "Vec.mapSame" -> pure (t, SVar "Vec.map")
+         | n == "Vector.mapSame" -> pure (t, SVar "Vector.map")
          | ipVectorLayouts (icProf ctx), Just key <- M.lookup n (icEvidence ctx) -> do
              site <- newSite ("vec-reference:" ++ key) t
              pure (t, SApp (SVar (markerPrefix ++ show site ++ "#vec")) (SVar key))
@@ -526,7 +526,7 @@ inferBin ctx op a b = case op of
         (tb, b') <- inferE ctx b
         -- MATRIX * VECTOR: `*` on the Mat4/Vec4 shapes elaborates to
         -- the library multiply, so `mvp * vert` is real syntax and the
-        -- Vec.map specializer sees an ordinary known call it can lower
+        -- Vector.map specializer sees an ordinary known call it can lower
         -- to fused multiply-add column loops (the axpb shape).
         za <- zonk ta
         zb <- zonk tb

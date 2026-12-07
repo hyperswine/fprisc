@@ -5,7 +5,7 @@ programs root = [
   ("inferred_return_discard", "\nmakeUnannotated u = Token 7.\nmain = t = makeUnannotated 0; print \"unexpected execution\".\n", ""),
   ("inferred_tuple_duplicate", "\nmakePair u = (Token 7, 8).\nmain = (t, n) = makePair 0; print (consume t, consume t, n).\n", ""),
   ("inferred_eval_duplicate", "\nmakeUnannotated u = Token 7.\n> t = makeUnannotated 0; print (consume t, consume t).\n", ""),
-  ("logic_marks_lost_successor", "\nL = use \"{root}/sol/lib/logic.sol\".\nmain = hp = Vec.new Unit; tr = Vec.new Unit;\n       (hm, tm, _) = L.marks (hp, 0, 0, tr, 0, 0);\n       print (hm, tm).\n", ""),
+  ("logic_marks_lost_successor", "\nL = use \"{root}/sol/lib/logic.sol\".\nmain = hp = Vector.new Unit; tr = Vector.new Unit;\n       (hm, tm, _) = L.marks (hp, 0, 0, tr, 0, 0);\n       print (hm, tm).\n", ""),
   ("inferred_composition", "\nmakeUnannotated u = Token 7.\nnextUnannotated owner = Token value = owner; Token (value + 1).\nmain = original = makeUnannotated 0;\n       next = nextUnannotated original;\n       print (consume next).\n", "8\n"),
   ("inferred_tuple_composition", "\nmakePair u = (Token 7, 8).\n> (t, n) = makePair 0; print (consume t + n).\n", "15\n")].
 check work compiler (name, body, expected) =

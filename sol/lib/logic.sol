@@ -1,4 +1,4 @@
-# logic.sol — a Prolog engine on Sol's linear mutable Vec.
+# logic.sol — a Prolog engine on Sol's linear mutable Vector.
 #
 # The WAM's state model maps directly onto linear types: ONE heap of tagged
 # cells, destructively bound, threaded linearly through the whole search;
@@ -77,10 +77,10 @@ halloc t v m =
   if ht < hl then hallocSet t v hp ht hl tr tt tl
   else hallocPush t v hp ht hl tr tt tl.
 hallocSet t v hp ht hl tr tt tl =
-  hp2 = Vec.set ht (cellRec t v) hp;
+  hp2 = Vector.set ht (cellRec t v) hp;
   ((hp2, ht + 1, hl, tr, tt, tl), ht).
 hallocPush t v hp ht hl tr tt tl =
-  hp2 = Vec.push (cellRec t v) hp;
+  hp2 = Vector.push (cellRec t v) hp;
   ((hp2, ht + 1, hl + 1, tr, tt, tl), ht).
 
 freshVar m =
@@ -89,12 +89,12 @@ freshVar m =
 
 cellAt a m =
   (hp, ht, hl, tr, tt, tl) = m;
-  (c, hp2) = Vec.get a hp;
+  (c, hp2) = Vector.get a hp;
   ((hp2, ht, hl, tr, tt, tl), c.tag, c.val).
 
 setCell a t v m =
   (hp, ht, hl, tr, tt, tl) = m;
-  hp2 = Vec.set a (cellRec t v) hp;
+  hp2 = Vector.set a (cellRec t v) hp;
   (hp2, ht, hl, tr, tt, tl).
 
 # record a binding on the trail (soft top, reuse or push)
@@ -102,8 +102,8 @@ trailPush a m =
   (hp, ht, hl, tr, tt, tl) = m;
   if tt < tl then trSet a hp ht hl tr tt tl
   else trPush a hp ht hl tr tt tl.
-trSet a hp ht hl tr tt tl = tr2 = Vec.set tt a tr; (hp, ht, hl, tr2, tt + 1, tl).
-trPush a hp ht hl tr tt tl = tr2 = Vec.push a tr; (hp, ht, hl, tr2, tt + 1, tl + 1).
+trSet a hp ht hl tr tt tl = tr2 = Vector.set tt a tr; (hp, ht, hl, tr2, tt + 1, tl).
+trPush a hp ht hl tr tt tl = tr2 = Vector.push a tr; (hp, ht, hl, tr2, tt + 1, tl + 1).
 
 bind a t v m = trailPush a (setCell a t v m).
 
@@ -124,8 +124,8 @@ unwind tmark m =
   else unwind1 tmark hp ht hl tr tt tl.
 unwind1 : unsafe Int -> Vector _ -> a -> b -> Vector Int -> Int -> c -> (Vector _, a, b, Vector Int, Int, c) .
 unwind1 tmark hp ht hl tr tt tl =
-  (a, tr2) = Vec.get (tt - 1) tr;
-  hp2 = Vec.set a (cellRec 0 a) hp;
+  (a, tr2) = Vector.get (tt - 1) tr;
+  hp2 = Vector.set a (cellRec 0 a) hp;
   unwind tmark (hp2, ht, hl, tr2, tt - 1, tl).
 resetTops hmark tmark m =
   (hp, ht, hl, tr, tt, tl) = m;
@@ -409,15 +409,15 @@ base2append xs ys = case xs of [] -> ys | x :: r -> x :: base2append r ys.
 # returns (solutions in order, fuelLeft)
 runQuery : unsafe List (Int, PT, List PT, Int) -> List (String, Int) -> List PT -> Int -> List (a, Int) -> Int -> (List String, Int) .
 runQuery db syms goalsPT nqv qpairs fuel =
-  hp = Vec.new Unit;
-  tr = Vec.new Unit;
+  hp = Vector.new Unit;
+  tr = Vector.new Unit;
   m0 = (hp, 0, 0, tr, 0, 0);
   m1 = allocVars nqv m0;
   (m2, gaddrs) = instArgs goalsPT 0 m1;
   (m3, fuelLeft, sols) = solveG db syms m2 gaddrs fuel qpairs [];
   (hp2, ht, hl, tr2, tt, tl) = m3;
-  u1 = Vec.free hp2;
-  u2 = Vec.free tr2;
+  u1 = Vector.free hp2;
+  u2 = Vector.free tr2;
   (rev [] sols, fuelLeft).
 
 rev : unsafe List a -> List a -> List a .

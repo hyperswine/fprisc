@@ -1,20 +1,20 @@
 # mlpipe.sol — the TRANSPARENT ML pipeline: standardize, fit, deploy —
 # no tier annotations anywhere.  The engine places every stage itself:
 #
-#   Vec.range 1 n                native bulk fill (one unboxed column —
+#   Vector.range 1 n                native bulk fill (one unboxed column —
 #                                the push-per-element loop this replaces
 #                                was ~97% of the old wall time)
-#   Vec.map (std mu sd) / (predict a b c)
+#   Vector.map (std mu sd) / (predict a b c)
 #                                GPU f64 compute shader when a device
 #                                (or llvmpipe) is up and n >= SOL_GPU_MIN
 #                                — the captured statistics/model ride
 #                                DOUBLE UNIFORMS, so the cached shader
 #                                survives changing parameters; JIT
 #                                otherwise
-#   Vec.fold (gA a b c) ...      LLVM-JIT typed duals over the record's
+#   Vector.fold (gA a b c) ...      LLVM-JIT typed duals over the record's
 #                                SoA columns ({z,y} = two f64 columns),
 #                                captured weights as extras
-#   Vec.map (mkPt mu sd) ...     the vecmapr MULTI-OUTPUT dual: a map
+#   Vector.map (mkPt mu sd) ...     the vecmapr MULTI-OUTPUT dual: a map
 #                                that RETURNS a record compiles one
 #                                typed dual per field and writes k
 #                                native columns -- SoA construction
@@ -57,9 +57,9 @@ gB a b c acc p = acc + resid a b c p.z p.y * p.z.
 gC a b c acc p = acc + resid a b c p.z p.y.
 
 epoch n lr a b c v =
-  (s1, v1) = Vec.fold (gA a b c) 0.0 v;
-  (s2, v2) = Vec.fold (gB a b c) 0.0 v1;
-  (s3, v3) = Vec.fold (gC a b c) 0.0 v2;
+  (s1, v1) = Vector.fold (gA a b c) 0.0 v;
+  (s2, v2) = Vector.fold (gB a b c) 0.0 v1;
+  (s3, v3) = Vector.fold (gC a b c) 0.0 v2;
   m = F64.ofInt n;
   (a - lr * (s1 / m), b - lr * (s2 / m), c - lr * (s3 / m), v3).
 
@@ -80,14 +80,14 @@ chkClose name got want tol = case fabs (got - want) < tol of
 
 > n = 120000;
   # feature statistics: two JIT folds (the second with mu captured)
-  raw = Vec.map toZ (Vec.range 1 n);
-  (s0, raw1) = Vec.fold plus 0.0 raw;
+  raw = Vector.map toZ (Vector.range 1 n);
+  (s0, raw1) = Vector.fold plus 0.0 raw;
   mu = s0 / F64.ofInt n;
-  (sq, raw2) = Vec.fold (sqDev mu) 0.0 raw1;
+  (sq, raw2) = Vector.fold (sqDev mu) 0.0 raw1;
   sd = Num.sqrt (sq / F64.ofInt n);
-  u0 = Vec.free raw2;
+  u0 = Vector.free raw2;
   # build the standardized {z, y} rows (vecmapr: native SoA construction)
-  pts = Vec.map (mkPt mu sd) (Vec.range 1 n);
+  pts = Vector.map (mkPt mu sd) (Vector.range 1 n);
   # fit: 120 epochs of three captured JIT folds each
   (a, b, c, pts2) = train 120 n 0.3 0.0 0.0 0.0 pts;
   u1 = print "learned a {a}  b {b}  c {c}";
@@ -96,9 +96,9 @@ chkClose name got want tol = case fabs (got - want) < tol of
   k3 = chkClose "c" c trueC 0.1;
   # deploy: standardize a fresh grid and score it — the captured
   # statistics AND the learned model ride GPU uniforms
-  grid = Vec.map (std mu sd) (Vec.map toZ (Vec.range 1 n));
-  preds = Vec.map (predict a b c) grid;
-  (psum, preds2) = Vec.fold plus 0.0 preds;
+  grid = Vector.map (std mu sd) (Vector.map toZ (Vector.range 1 n));
+  preds = Vector.map (predict a b c) grid;
+  (psum, preds2) = Vector.fold plus 0.0 preds;
   u2 = print "mlpipe: pred-checksum {psum}";
-  u3 = Vec.free pts2;
-  Vec.free preds2 .
+  u3 = Vector.free pts2;
+  Vector.free preds2 .

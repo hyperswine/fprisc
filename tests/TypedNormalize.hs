@@ -39,8 +39,8 @@ checkNormalization compile=do
          "escaped n = alias = n; fn x -> alias + x.",
          "shadow n = old = n; hidden = 9; (old,hidden).",
          "Token 1 = Type Int.","linear n = a = Token n; alias = a; alias.",
-         "vec input = alias = input; (n,next) = Vec.len alias; (n,next).",
-         "mapped input = a = Vec.map (fn x -> x + 1) input; b = Vec.map (fn x -> x * 2) a; Vec.free b."]
+         "vec input = alias = input; (n,next) = Vector.len alias; (n,next).",
+         "mapped input = a = Vector.map (fn x -> x + 1) input; b = Vector.map (fn x -> x * 2) a; Vector.free b."]
       names=S.fromList ["simple","alias","sink","first","second","order","dead","caf","cafOK","deadCaf","once","deadAlloc","captured","matched","poly","escaped","shadow","linear","vec","mapped"]
       (_,before)=compile "typed-normalization" source names
       after=right (Native.normalizeNative S.empty before)

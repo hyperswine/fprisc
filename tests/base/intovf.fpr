@@ -18,22 +18,22 @@ run which = case which of
   | "div" -> print "{small Unit / (0 - 1)}"
   | "neg" -> print "{0 - small Unit}"
   | "kernel" ->
-      (n, v) = Vec.len (Vec.map shift (Vec.iota 1000));
-      _ = Vec.free v;
+      (n, v) = Vector.len (Vector.map shift (Vector.iota 1000));
+      _ = Vector.free v;
       print "kernel {n}"
   | "kernel2" ->
-      (n, v) = Vec.len (Vec.map twist (Vec.map shift (Vec.iota 1000)));
-      _ = Vec.free v;
+      (n, v) = Vector.len (Vector.map twist (Vector.map shift (Vector.iota 1000)));
+      _ = Vector.free v;
       print "kernel2 {n}"
   | "fold" ->
-      (t, v) = Vec.fold sum 4611686018427387000 (Vec.iota 1000);
-      _ = Vec.free v;
+      (t, v) = Vector.fold sum 4611686018427387000 (Vector.iota 1000);
+      _ = Vector.free v;
       print "fold {t}"
   | "chr" -> print "{strlen (chr 256)}"
   | "exit" -> Sys.exit 300
   | _ ->
       # the edges themselves are fine
-      (t, v) = Vec.fold sum 0 (Vec.iota 1000);
-      _ = Vec.free v;
+      (t, v) = Vector.fold sum 0 (Vector.iota 1000);
+      _ = Vector.free v;
       print "ok {big Unit - 1 + 1} {small Unit + 1 - 1} {(0 - 1) * (small Unit + 1) / (0 - 1)} {2147483647 * 2147483647} {small Unit / 2} {chr 65}{chr 255 == chr 255} {t}".
 main = run (case Sys.args Unit of a :: _ -> a | Nil -> "ok").

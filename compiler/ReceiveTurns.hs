@@ -321,7 +321,7 @@ receiveTurns rawFloats loopRegions callRegionsOn receiveLoops persistentLoop con
           -- a read named for an Int or float element is of a flat column by its type
           (_, [_, _]) | VectorRead.peekElement g /= VectorRead.AnyElement -> Just False
           -- an in-place store into a flat column writes one word (vec.c h_set)
-          (_, [_, _, CVar h]) | g `elem` ["Vec.set","Vec.put"], M.notMember g prog, flatVector h -> Just False
+          (_, [_, _, CVar h]) | g `elem` ["Vector.set","Vector.put"], M.notMember g prog, flatVector h -> Just False
           -- a store named for an Int or float element is into a flat column by its type
           (_, [_, _, _]) | Just (_, element) <- VectorRead.storeElement g, element /= VectorRead.AnyElement -> Just False
           -- Where a float is its bits in the word, float arithmetic, comparison

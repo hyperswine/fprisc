@@ -6,10 +6,10 @@ step x = x / 2 + 1 .
 plus a b = a + b .
 fill : unsafe (Vector _) -> Int -> Int -> (Vector _) .
 fill v i lim | i > lim = v.
-fill v i lim = fill (Vec.push (i * 13) v) (i + 1) lim.
+fill v i lim = fill (Vector.push (i * 13) v) (i + 1) lim.
 
-> xs = fill (Vec.new Unit) 1 90000;
-  ys = Vec.map step xs;
-  (s, ys2) = Vec.fold plus 0 ys;
+> xs = fill (Vector.new Unit) 1 90000;
+  ys = Vector.map step xs;
+  (s, ys2) = Vector.fold plus 0 ys;
   u = print "handint: checksum = {s}";
-  Vec.free ys2 .
+  Vector.free ys2 .

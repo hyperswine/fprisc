@@ -16,35 +16,35 @@ plus a b = a + b.
 # build: push_back with doubling realloc, entirely in place (linear!)
 fill : (Vector _) -> (i : Int | measure (lim - i)) -> (lim : Int) -> (Vector _) .
 fill v i lim | i > lim = v.
-fill v i lim = fill (Vec.push (mkStudent i) v) (i + 1) lim.
+fill v i lim = fill (Vector.push (mkStudent i) v) (i + 1) lim.
 
-> v = fill (Vec.new Unit) 1 500;
-  (n, v2) = Vec.len v;
+> v = fill (Vector.new Unit) 1 500;
+  (n, v2) = Vector.len v;
   u = print "students: {n}";
 
   # explicit access RECONSTRUCTS the product from the columns (slower path)
-  (s, v3) = Vec.get 2 v2;           # 0-based: the third row, mkStudent 3
+  (s, v3) = Vector.get 2 v2;           # 0-based: the third row, mkStudent 3
   u2 = print "student 3 reconstructed: age {s.age}, {s.name}";
 
   # DUALIZED filter: the predicate runs natively over the ages column only;
   # kept-row indices come back and ALL columns (incl. names) gather by row
-  adults = Vec.filter (fn s -> s.age >= 18) v3;
-  (m, adults2) = Vec.len adults;
+  adults = Vector.filter (fn s -> s.age >= 18) v3;
+  (m, adults2) = Vector.len adults;
   u3 = print "adults: {m}";
-  (a1, adults3) = Vec.get 0 adults2;
+  (a1, adults3) = Vector.get 0 adults2;
   u4 = print "first adult: {a1.name} age {a1.age}";
 
   # DUALIZED map: fn s -> s.age + 1 becomes (cols, i) -> ages[i] + 1
-  aged = Vec.map (fn s -> s.age + 1) adults3;
-  (total, aged2) = Vec.fold plus 0 aged;
+  aged = Vector.map (fn s -> s.age + 1) adults3;
+  (total, aged2) = Vector.fold plus 0 aged;
   u5 = print "sum of adult ages+1: {total}";
-  Vec.free aged2.
+  Vector.free aged2.
 
 # scalar int vectors: same machinery, one unboxed column
-> nums = Vec.fromList (iota 1000);
-  doubled = Vec.map (fn x -> x * 2) nums;
-  (s, d2) = Vec.fold plus 0 doubled;
+> nums = Vector.fromList (iota 1000);
+  doubled = Vector.map (fn x -> x * 2) nums;
+  (s, d2) = Vector.fold plus 0 doubled;
   u = print "sum doubled 1..1000: {s}";
-  (first, d3) = Vec.get 0 d2;
-  _ = Vec.free d3;
+  (first, d3) = Vector.get 0 d2;
+  _ = Vector.free d3;
   first.

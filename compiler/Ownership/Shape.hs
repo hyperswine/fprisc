@@ -279,7 +279,7 @@ callableArity s = case fnResultArity s of
 -- like `Sys.arena` or `spawn`, is not listed.)
 repeatedCallbackPrims :: [String]
 repeatedCallbackPrims =
-  ["Vec.map", "Vec.mapSame", "Vec.filter", "Vec.fold", "Sys.loop", "Sys.loopWith",
+  ["Vector.map", "Vector.mapSame", "Vector.filter", "Vector.fold", "Sys.loop", "Sys.loopWith",
    -- std/mutmap's fold engine: once per entry
    "mutmapFold", "fixedmapFold",
    -- HostedBytecode's list schemes (Sol.Infer.solBuiltins), which the

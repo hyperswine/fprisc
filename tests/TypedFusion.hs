@@ -42,14 +42,14 @@ checkFusion compile=do
         ["plus x = x + 1.","twice x = x * 2.","positive x = x > 0.",
          "effect x = _ = print x; x.","crash x = 10 / x.",
          "adder k x = x + k.","scale k x = x * k.","mark k = _ = print k; k.",
-         "maps v = a = Vec.map twice v; b = Vec.map plus a; b.",
-         "filters v = Vec.filter positive (Vec.filter positive v).",
-         "captured v k = offset x = x + k; scale x = x * k; Vec.map offset (Vec.map scale v).",
-         "chain v = Vec.map plus (Vec.map twice (Vec.map plus v)).",
-         "computed v = Vec.map plus (Vec.map (adder (2 + 1)) (Vec.map (scale (4 - 2)) v)).",
-         "staged v = callback = adder (mark 3); Vec.map twice (Vec.map callback v).",
-         "effects v = a = Vec.map effect v; Vec.map twice a.",
-         "failure v = Vec.map plus (Vec.map crash v)."]
+         "maps v = a = Vector.map twice v; b = Vector.map plus a; b.",
+         "filters v = Vector.filter positive (Vector.filter positive v).",
+         "captured v k = offset x = x + k; scale x = x * k; Vector.map offset (Vector.map scale v).",
+         "chain v = Vector.map plus (Vector.map twice (Vector.map plus v)).",
+         "computed v = Vector.map plus (Vector.map (adder (2 + 1)) (Vector.map (scale (4 - 2)) v)).",
+         "staged v = callback = adder (mark 3); Vector.map twice (Vector.map callback v).",
+         "effects v = a = Vector.map effect v; Vector.map twice a.",
+         "failure v = Vector.map plus (Vector.map crash v)."]
       names=S.fromList ["plus","twice","positive","effect","crash","adder","scale","mark","maps","filters","captured","chain","computed","staged","effects","failure"]
       (_,before)=compile "typed-fusion" source names
       (after,notes)=right (Native.fuseNativePrograms (M.singleton () (S.empty,before))) M.! ()

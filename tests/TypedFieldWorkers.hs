@@ -122,7 +122,7 @@ main=do
 
   -- a function named inside a vector operation is read by the vector planner as written
   let v=b 30 list
-      mapper=close (Function "mapper" [v] (invoke list "Vec.map" [e (TFn pair int) (Var (Global "first" (Forall [] [] (TFn pair int)))),ref v]))
+      mapper=close (Function "mapper" [v] (invoke list "Vector.map" [e (TFn pair int) (Var (Global "first" (Forall [] [] (TFn pair int)))),ref v]))
   check "vector callbacks are blocked" (DefinitionCallee "first" `S.member` blockedCallees [firstFn,mapper])
   let (blockedAfter,blockedMade,_)=right (fieldWorkersClosed space types sole (blockedCallees [firstFn,mapper]) M.empty none supplied firstFn)
   check "a blocked function gets no worker" (blockedMade==0 && null (workers blockedAfter))

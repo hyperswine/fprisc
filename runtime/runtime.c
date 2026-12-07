@@ -35,7 +35,7 @@
  * exact-fit free lists by size class (16-byte steps up to the bucket
  * ceiling); blocks ABOVE the ceiling recycle through the pool's
  * exact-fit bigfree LIFO (the "larger blocks leak by design" PoC rule
- * is retired -- Vec.free of a big column block comes back).  Actor
+ * is retired -- Vector.free of a big column block comes back).  Actor
  * stacks were never the leak: they ride the stack pool. */
 /* The heap's span is a run-time fact, not a link-time one: the machine layer
  * says where it is (hal_heap_span) and how big -- RAM on a board, a

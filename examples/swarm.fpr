@@ -13,8 +13,8 @@
 # means it, written three ways so the tiers can be compared on one game:
 #
 #   records   ONE `Vector Mote` of four-field records (a column per field by
-#             construction) and ordinary element functions: `Vec.map step`
-#             with five scalars captured, `Vec.fold bite`, a fold whose
+#             construction) and ordinary element functions: `Vector.map step`
+#             with five scalars captured, `Vector.fold bite`, a fold whose
 #             accumulator is the screen.  The naive spelling: the record
 #             kernel takes one capture, so this map runs on rows.
 #   captured  the same, with the five scalars as ONE captured record whose
@@ -77,16 +77,16 @@ mote : Int -> Int -> Int -> Mote .
 mote w h i = { x = spread i 7919 (w * sc), y = spread i 104729 (h * sc),
                vx = spread i 31 (2 * maxV) - maxV, vy = spread i 37 (2 * maxV) - maxV }.
 records : Int -> Int -> Int -> Swarm .
-records n w h = Records (Vec.map (mote w h) (Vec.iota n)).
+records n w h = Records (Vector.map (mote w h) (Vector.iota n)).
 columns : Int -> Int -> Int -> Swarm .
-columns n w h = Columns (Vec.map (fn i -> spread i 7919 (w * sc)) (Vec.iota n)) (Vec.map (fn i -> spread i 104729 (h * sc)) (Vec.iota n))
-                        (Vec.map (fn i -> spread i 31 (2 * maxV) - maxV) (Vec.iota n)) (Vec.map (fn i -> spread i 37 (2 * maxV) - maxV) (Vec.iota n)).
+columns n w h = Columns (Vector.map (fn i -> spread i 7919 (w * sc)) (Vector.iota n)) (Vector.map (fn i -> spread i 104729 (h * sc)) (Vector.iota n))
+                        (Vector.map (fn i -> spread i 31 (2 * maxV) - maxV) (Vector.iota n)) (Vector.map (fn i -> spread i 37 (2 * maxV) - maxV) (Vector.iota n)).
 swarmOf : Int -> Int -> Int -> Int -> Swarm .
 swarmOf mode n w h = if mode == 1 then columns n w h else records n w h.
 freeSwarm : Swarm -> Unit .
 freeSwarm s = case s of
-    Records v -> Vec.free v
-  | Columns xs ys vxs vys -> _ = Vec.free xs; _ = Vec.free ys; _ = Vec.free vxs; Vec.free vys.
+    Records v -> Vector.free v
+  | Columns xs ys vxs vys -> _ = Vector.free xs; _ = Vector.free ys; _ = Vector.free vxs; Vector.free vys.
 
 clamp lo hi v = if v < lo then lo else if v > hi then hi else v.
 
@@ -130,49 +130,49 @@ stepK k m =
 # hands each back by name.
 stepCols : Int -> Int -> Int -> Int -> Int -> Vector Int -> Vector Int -> Vector Int -> Vector Int -> (Vector Int, Vector Int, Vector Int, Vector Int) .
 stepCols px py pulse w h xs ys vxs vys =
-  (xa, xb) = Vec.dup xs;
-  (ya, yb) = Vec.dup ys;
-  dx = Vec.axpb (0 - 1) px xa;                  # px - x
-  dy = Vec.axpb (0 - 1) py ya;
-  (dx1, dx2) = Vec.dup dx;
-  (dx3, dx4) = Vec.dup dx2;
-  (dx5, dx6) = Vec.dup dx4;
-  (dy1, dy2) = Vec.dup dy;
-  (dy3, dy4) = Vec.dup dy2;
-  (dy5, dy6) = Vec.dup dy4;
-  far = Vec.ges pulse (Vec.zipAdd (Vec.zipMul dx1 dx3) (Vec.zipMul dy1 dy3));   # dx*dx + dy*dy >= pulse
-  (farX, farY) = Vec.dup far;
-  ax = Vec.blend farX (Vec.sar 7 dx5) (Vec.axpb (0 - 1) 0 (Vec.sar 2 dx6));      # far ? dx/128 : -(dx/4)
-  ay = Vec.blend farY (Vec.sar 7 dy5) (Vec.axpb (0 - 1) 0 (Vec.sar 2 dy6));
-  (vx1, vx2) = Vec.dup (Vec.maxS (0 - 192) (Vec.minS 192 (Vec.zipAdd vxs ax)));
-  (vy1, vy2) = Vec.dup (Vec.maxS (0 - 192) (Vec.minS 192 (Vec.zipAdd vys ay)));
-  (Vec.maxS 0 (Vec.minS (w * 256 - 1) (Vec.zipAdd xb vx1)), Vec.maxS 0 (Vec.minS (h * 256 - 1) (Vec.zipAdd yb vy1)), vx2, vy2).
+  (xa, xb) = Vector.dup xs;
+  (ya, yb) = Vector.dup ys;
+  dx = Vector.axpb (0 - 1) px xa;                  # px - x
+  dy = Vector.axpb (0 - 1) py ya;
+  (dx1, dx2) = Vector.dup dx;
+  (dx3, dx4) = Vector.dup dx2;
+  (dx5, dx6) = Vector.dup dx4;
+  (dy1, dy2) = Vector.dup dy;
+  (dy3, dy4) = Vector.dup dy2;
+  (dy5, dy6) = Vector.dup dy4;
+  far = Vector.ges pulse (Vector.zipAdd (Vector.zipMul dx1 dx3) (Vector.zipMul dy1 dy3));   # dx*dx + dy*dy >= pulse
+  (farX, farY) = Vector.dup far;
+  ax = Vector.blend farX (Vector.sar 7 dx5) (Vector.axpb (0 - 1) 0 (Vector.sar 2 dx6));      # far ? dx/128 : -(dx/4)
+  ay = Vector.blend farY (Vector.sar 7 dy5) (Vector.axpb (0 - 1) 0 (Vector.sar 2 dy6));
+  (vx1, vx2) = Vector.dup (Vector.maxS (0 - 192) (Vector.minS 192 (Vector.zipAdd vxs ax)));
+  (vy1, vy2) = Vector.dup (Vector.maxS (0 - 192) (Vector.minS 192 (Vector.zipAdd vys ay)));
+  (Vector.maxS 0 (Vector.minS (w * 256 - 1) (Vector.zipAdd xb vx1)), Vector.maxS 0 (Vector.minS (h * 256 - 1) (Vector.zipAdd yb vy1)), vx2, vy2).
 # the cell of every mote, as one Int column; the two position columns come back
 cellsOf : Int -> Vector Int -> Vector Int -> (Vector Int, Vector Int, Vector Int) .
 cellsOf w xs ys =
-  (xa, xb) = Vec.dup xs;
-  (ya, yb) = Vec.dup ys;
-  (Vec.zipAdd (Vec.axpb w 0 (Vec.sar 8 ya)) (Vec.sar 8 xa), xb, yb).
+  (xa, xb) = Vector.dup xs;
+  (ya, yb) = Vector.dup ys;
+  (Vector.zipAdd (Vector.axpb w 0 (Vector.sar 8 ya)) (Vector.sar 8 xa), xb, yb).
 # how many lanes equal the player's cell: a 0/1 mask summed
 bitesIn : Int -> Vector Int -> Int .
 bitesIn pc idx =
-  (n, mask) = Vec.fold (fn a b -> a + b) 0 (Vec.eqS pc idx);
-  _ = Vec.free mask;
+  (n, mask) = Vector.fold (fn a b -> a + b) 0 (Vector.eqS pc idx);
+  _ = Vector.free mask;
   n.
 
 # ---- the picture: how many motes in each cell ------------------------------------
 bump : Int -> Vector Int -> Vector Int .
-bump i s = (c, s2) = Vec.at i s; Vec.put i (c + 1) s2.
-blankScreen w h = Vec.axpb 0 0 (Vec.iota (w * h)).
+bump i s = (c, s2) = Vector.at i s; Vector.put i (c + 1) s2.
+blankScreen w h = Vector.axpb 0 0 (Vector.iota (w * h)).
 pictureRecords : Vector Mote -> Int -> Int -> Int -> Int -> (List String, Vector Mote) .
 pictureRecords v w h px py =
-  (screen, v2) = Vec.fold (fn s m -> bump ((m.y / 256) * w + m.x / 256) s) (blankScreen w h) v;
-  (rows (Vec.toList screen) w h 0 (py / 256) (px / 256), v2).
+  (screen, v2) = Vector.fold (fn s m -> bump ((m.y / 256) * w + m.x / 256) s) (blankScreen w h) v;
+  (rows (Vector.toList screen) w h 0 (py / 256) (px / 256), v2).
 pictureCells : Vector Int -> Int -> Int -> Int -> Int -> List String .
 pictureCells idx w h px py =
-  (screen, idx2) = Vec.fold (fn s i -> bump i s) (blankScreen w h) idx;
-  _ = Vec.free idx2;
-  rows (Vec.toList screen) w h 0 (py / 256) (px / 256).
+  (screen, idx2) = Vector.fold (fn s i -> bump i s) (blankScreen w h) idx;
+  _ = Vector.free idx2;
+  rows (Vector.toList screen) w h 0 (py / 256) (px / 256).
 rows : List Int -> Int -> (k : Int | measure k) -> Int -> Int -> Int -> List String .
 rows cells w k r prow pcol = if k <= 0 then Nil else
   S.concat (List.indexedMap (fn c d -> if r == prow and c == pcol then "@" else glyph d) (List.take w cells))
@@ -189,9 +189,9 @@ tick mode px py pulse w fieldH s = case s of
 tickRecords : Int -> Int -> Int -> Int -> Int -> Vector Mote -> (Answer, Swarm) .
 tickRecords px py pulse w fieldH v0 =
   t0 = Sys.timeUs Unit;
-  v1 = Vec.map (step px py pulse w fieldH) v0;
+  v1 = Vector.map (step px py pulse w fieldH) v0;
   t1 = Sys.timeUs Unit;
-  (bites, v2) = Vec.fold (bite px py) 0 v1;
+  (bites, v2) = Vector.fold (bite px py) 0 v1;
   t2 = Sys.timeUs Unit;
   (pic, v3) = pictureRecords v2 w fieldH px py;
   t3 = Sys.timeUs Unit;
@@ -199,9 +199,9 @@ tickRecords px py pulse w fieldH v0 =
 tickCaptured : Int -> Int -> Int -> Int -> Int -> Vector Mote -> (Answer, Swarm) .
 tickCaptured px py pulse w fieldH v0 =
   t0 = Sys.timeUs Unit;
-  v1 = Vec.map (stepK { px = px, py = py, pulse = pulse, w = w, h = fieldH }) v0;
+  v1 = Vector.map (stepK { px = px, py = py, pulse = pulse, w = w, h = fieldH }) v0;
   t1 = Sys.timeUs Unit;
-  (bites, v2) = Vec.fold (bite px py) 0 v1;
+  (bites, v2) = Vector.fold (bite px py) 0 v1;
   t2 = Sys.timeUs Unit;
   (pic, v3) = pictureRecords v2 w fieldH px py;
   t3 = Sys.timeUs Unit;
@@ -212,7 +212,7 @@ tickCols px py pulse w fieldH xs ys vxs vys =
   (xs1, ys1, vxs1, vys1) = stepCols px py pulse w fieldH xs ys vxs vys;
   t1 = Sys.timeUs Unit;
   (idx, xs2, ys2) = cellsOf w xs1 ys1;
-  (idxA, idxB) = Vec.dup idx;
+  (idxA, idxB) = Vector.dup idx;
   bites = bitesIn ((py / 256) * w + px / 256) idxA;
   t2 = Sys.timeUs Unit;
   pic = pictureCells idxB w fieldH px py;

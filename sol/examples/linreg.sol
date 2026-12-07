@@ -24,7 +24,7 @@ mkRow s =
 
 fill : (Vector _) -> Int -> (k : Int | measure k) -> (Vector _) .
 fill v s k | k <= 0 = v.
-fill v s k = fill (Vec.push (mkRow (Rand.next (s + k * 100003))) v) s (k - 1).
+fill v s k = fill (Vector.push (mkRow (Rand.next (s + k * 100003))) v) s (k - 1).
 
 # this is the residual of a single sample, given the current weights and bias
 resid : F64 -> F64 -> F64 -> F64 -> F64 -> F64 -> F64 .
@@ -37,9 +37,9 @@ sqErr w1 w2 b acc p = r = resid w1 w2 b p.x1 p.x2 p.y; acc + r * r.
 
 # one epoch: three gradient folds, weights step by lr * grad / n
 epoch n lr w1 w2 b v =
-  (s1, v1) = Vec.fold (gW1 w1 w2 b) 0.0 v;
-  (s2, v2) = Vec.fold (gW2 w1 w2 b) 0.0 v1;
-  (s3, v3) = Vec.fold (gB w1 w2 b) 0.0 v2;
+  (s1, v1) = Vector.fold (gW1 w1 w2 b) 0.0 v;
+  (s2, v2) = Vector.fold (gW2 w1 w2 b) 0.0 v1;
+  (s3, v3) = Vector.fold (gB w1 w2 b) 0.0 v2;
   m = F64.ofInt n;
   (w1 - lr * (s1 / m), w2 - lr * (s2 / m), b - lr * (s3 / m), v3).
 
@@ -57,15 +57,15 @@ chkClose name got want tol = case fabs (got - want) < tol of
 
 > n = 300;
   lr = 0.8;
-  train_v = fill (Vec.new Unit) 20260716 n;
+  train_v = fill (Vector.new Unit) 20260716 n;
   (w1, w2, b, v2) = train 80 n lr 0.0 0.0 0.0 train_v;
   u1 = print "learned  w1 {w1}  w2 {w2}  b {b}";
   u2 = print "true     w1 {trueW1}  w2 {trueW2}  b {trueB}";
   c1 = chkClose "w1" w1 trueW1 0.1;
   c2 = chkClose "w2" w2 trueW2 0.1;
   c3 = chkClose "b"  b  trueB  0.1;
-  test_v = fill (Vec.new Unit) 777991 100;
-  (sse, t2) = Vec.fold (sqErr w1 w2 b) 0.0 test_v;
+  test_v = fill (Vector.new Unit) 777991 100;
+  (sse, t2) = Vector.fold (sqErr w1 w2 b) 0.0 test_v;
   u3 = print "test MSE {sse / 100.0}";
-  u4 = Vec.free t2;
-  Vec.free v2.
+  u4 = Vector.free t2;
+  Vector.free v2.

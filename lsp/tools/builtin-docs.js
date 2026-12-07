@@ -381,7 +381,7 @@ module.exports = function describe(name, profile) {
     const maths = { sqrt: 'Square root', tan: 'Tangent of an angle in radians', asin: 'Arc sine, in radians', acos: 'Arc cosine, in radians', atan: 'Arc tangent, in radians', atan2: 'Angle of the point (second argument, first argument), in radians', log: 'Natural logarithm', log2: 'Base-two logarithm', exp: 'Exponential (e raised to the argument)', sin: 'Sine of an angle in radians', cos: 'Cosine of an angle in radians', pow: 'Raise the first argument to the second power', ofInt: 'Convert tagged Int to floating point', toInt: 'Convert floating point to tagged Int', ofF32: 'Widen an F32 to F64', ofF64: 'Round an F64 to F32' };
     if (maths[member]) return `${maths[member]}. Operates in ${family === 'Num' ? 'F64' : family} precision.`;
   }
-  if (family === 'Vec' && vectors[member]) return vectors[member] + ' Preserve linear ownership using the returned vector(s); inputs are consumed as shown by the signature.';
+  if (family === 'Vector' && vectors[member]) return vectors[member] + ' Preserve linear ownership using the returned vector(s); inputs are consumed as shown by the signature.';
   if (/^Mem\.(read|write)(8|16|32|64)$/.test(name)) return `${member.startsWith('read') ? 'Read' : 'Write'} ${member.match(/\d+/)[0]} bits at an Addr. A misaligned address traps; the caller is responsible for a valid address and access permissions.`;
   const bitAliases = { band: 'and', bor: 'or', bxor: 'xor', BITSHIFTL: 'shl', BITSHIFTR: 'shr' };
   if (bitAliases[name]) return bits[bitAliases[name]] + ' on Int bit patterns.';

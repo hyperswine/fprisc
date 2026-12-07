@@ -92,7 +92,7 @@ main =
   rec = {at = I64.trunc 7, n = 2};
   _ = expect "record field" "{rec.at}" "7";
   _ = expect "tuple ==" "{(one, max64) == (one, big)}" "True";
-  _ = expect "vector" (Vec.fromList [one, max64, minus1] |> Vec.toList |> List.map I64.str |> strJoin ",") "1,9223372036854775807,-1";
+  _ = expect "vector" (Vector.fromList [one, max64, minus1] |> Vector.toList |> List.map I64.str |> strJoin ",") "1,9223372036854775807,-1";
   _ = expect "send near 2^40" (roundTrip near40) "True [1099511631872, -1099511631872]";
   _ = expect "send min" (roundTrip min64) "True [-9223372036854775808, -9223372036854775808]";
   print "i64: all ok".

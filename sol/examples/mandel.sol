@@ -51,9 +51,9 @@ rowOf cs r = cs |> List.drop (r * w) |> List.take w |> rowStr.
 
 # pix maps 1..(w*h) to the escape count for each pixel. The counts are collected
 # into a Vec, folded to compute the checksum, and printed row by row.
-> v = Vec.fromList (List.range 1 (w * h));
-  counts = Vec.map pix v;
-  (checksum, c2) = Vec.fold plus 0 counts;
-  cl = Vec.toList c2;
+> v = Vector.fromList (List.range 1 (w * h));
+  counts = Vector.map pix v;
+  (checksum, c2) = Vector.fold plus 0 counts;
+  cl = Vector.toList c2;
   u = print (List.range 0 (h - 1) |> List.map (rowOf cl) |> Str.join (Str.fromCode 10));
   print "checksum: {checksum} ({w}x{h}, {maxIter} iters)".

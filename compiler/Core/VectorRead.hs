@@ -14,7 +14,7 @@ data Element=AnyElement | IntElement | FloatElement deriving (Eq,Ord,Show,Enum,B
 reads :: [Read]
 reads=[At,Get,Length]
 sourceName :: Read -> String
-sourceName op=case op of At->"Vec.at";Get->"Vec.get";Length->"Vec.len"
+sourceName op=case op of At->"Vector.at";Get->"Vector.get";Length->"Vector.len"
 fromSourceName :: String -> Maybe Read
 fromSourceName name=lookup name [(sourceName op,op) | op<-reads]
 peekName :: Read -> String
@@ -43,13 +43,13 @@ indexArity Length=0
 indexArity _=1
 peekArities :: [(String,Int)]
 peekArities=[(name,indexArity op+1) | (name,(op,_))<-names]++[(name,3) | (name,(_,element))<-stores,element/=AnyElement]
--- An in-place store (`Vec.set`, `Vec.put`) into a `Vector Int` or a float
+-- An in-place store (`Vector.set`, `Vector.put`) into a `Vector Int` or a float
 -- vector has its own name too, for the same reason; each is the same runtime
 -- entry as its source name (vec.c h_set, h_put). A store keeps its source
 -- name where the element's type says nothing.
 stores :: [(String,(String,Element))]
-stores=[(name,(name,AnyElement)) | name<-["Vec.set","Vec.put"]]
-  ++[(stem++suffix,(name,element)) | (name,stem)<-[("Vec.set","$vec.set"),("Vec.put","$vec.put")],
+stores=[(name,(name,AnyElement)) | name<-["Vector.set","Vector.put"]]
+  ++[(stem++suffix,(name,element)) | (name,stem)<-[("Vector.set","$vec.set"),("Vector.put","$vec.put")],
       (suffix,element)<-[(".int",IntElement),(".float",FloatElement)]]
 storeNames :: [String]
 storeNames=map fst stores

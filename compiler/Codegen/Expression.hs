@@ -175,7 +175,7 @@ vectorBuilder = ScalarVector.Builder emit (fst <$> newBlock []) newBlock1 newBlo
 
 
 -- An element read (`$vec.get`, `$vec.at`, and their names for an Int or a
--- float element) or an in-place store (`Vec.set`, `Vec.put`) of a flat
+-- float element) or an in-place store (`Vector.set`, `Vector.put`) of a flat
 -- vector, lowered through the handle's view.
 data VectorAccess = ReadElement VectorRead.Element Callee Plan.TE Plan.TE | StoreElement VectorRead.Element Callee Plan.TE Plan.TE Plan.TE
 

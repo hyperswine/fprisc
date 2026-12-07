@@ -57,7 +57,7 @@ showHead label n m =
   u5 = print "a rows [0,2,4] x cols [p,r]: {selS}";
   u6 = M.free sel4;
 
-  # elementwise map — one Vec.map over the cells column (the JIT path)
+  # elementwise map — one Vector.map over the cells column (the JIT path)
   centered = M.map (fn x -> x - 50) a3;
 
   # row/col maps: double row 1, zero col 3 (0-based: the second row, the last col)

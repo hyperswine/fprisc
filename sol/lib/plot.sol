@@ -23,7 +23,7 @@
 # in FIXED slot order, recessive grid, thin 2px lines, >=8px markers,
 # text in ink tokens (never series color), legend whenever there are
 # >= 2 series.  Data is LISTS at this boundary — Vec/Matrix data
-# arrives via Vec.toList / M.mapRows, the same convention as matmul's
+# arrives via Vector.toList / M.mapRows, the same convention as matmul's
 # row algebra.
 
 base = use "base".
