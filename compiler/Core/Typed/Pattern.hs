@@ -1,6 +1,6 @@
 -- Checked pattern decisions shared by closure conversion, native emission
 -- and the named projection consumed by ownership and resource analysis.
-module Core.Typed.Pattern (Target(..), multipleTests, match, matchCase, Binding(..), Temporary(..), bindPattern) where
+module Core.Typed.Pattern (Target(..), multipleTests, match, matchCase, Binding(..), Temporary(..), bindPattern, Arms(..), caseArms, functionArms) where
 
 import Core.Typed.Syntax
 import Control.Monad (unless)
@@ -103,3 +103,44 @@ bindPattern t p rhs continuation failure = case (exprNode rhs, patNode p) of
     temporary t PatternValue original $ \value -> do
       next <- continuation
       matchValue t value p next failure
+
+-- A named projection can introduce a join here. Direct native entry plans
+-- require closure conversion to have introduced it already.
+data Arms m e a = Arms
+  { trivialFallback :: e -> Bool,
+    withJoin :: e -> (e -> m e) -> m e,
+    guardedBody :: [Pattern] -> [Guard] -> a -> e -> m e,
+    wrongArity :: m e
+  }
+
+caseArms :: Monad m => Arms m e a -> (Bool -> Pattern -> e -> e -> m e)
+  -> Bool -> e -> [([Pattern],[Guard],a)] -> m e
+caseArms t lowerPattern = lowerArms t clause
+  where
+    clause [p] = Just (\lastAfterEarlier -> lowerPattern lastAfterEarlier p)
+    clause _ = Nothing
+
+functionArms :: Monad m => Arms m e a -> (e -> Pattern -> e -> e -> m e)
+  -> [e] -> Bool -> e -> [([Pattern],[Guard],a)] -> m e
+functionArms t lowerPattern args = lowerArms t clause
+  where
+    clause ps = Just $ \_ ok failure ->
+      foldr (\(x,p) rest -> rest >>= \b -> lowerPattern x p b failure)
+        (pure ok) (zip args ps)
+
+lowerArms :: Monad m => Arms m e a
+  -> ([Pattern] -> Maybe (Bool -> e -> e -> m e))
+  -> Bool -> e -> [([Pattern],[Guard],a)] -> m e
+lowerArms t clause makeJoins bottom = loop True
+  where
+    loop _ [] = pure bottom
+    loop first ((ps,gs,body):rest) = case clause ps of
+      Nothing -> wrongArity t
+      Just lowerPatterns -> do
+        next <- loop False rest
+        let build failure = do
+              ok <- guardedBody t ps gs body failure
+              lowerPatterns (null rest && not first) ok failure
+        if makeJoins && multipleTests ps gs && not (trivialFallback t next)
+          then withJoin t next build
+          else build next

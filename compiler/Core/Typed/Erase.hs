@@ -325,24 +325,24 @@ eraseWith annotation region contracts types layout f = runExceptT $ do
     functionArmsWith :: forall a. (M.Map BinderId String -> M.Map String BinderId -> a -> ExceptT String m Core)
       -> Bool -> Core -> M.Map BinderId String -> M.Map String BinderId -> String -> [Core]
       -> [([Pattern],[Guard],a)] -> ExceptT String m Core
-    functionArmsWith emit makeJoins bottom env names owner args = loop
+    functionArmsWith emit makeJoins bottom env names owner args =
+      Pattern.functionArms target matchPat args makeJoins bottom
       where
-        loop []=pure bottom
-        loop ((ps,gs,body):rest)=do
-          next<-loop rest
-          fallback<-if makeJoins && Pattern.multipleTests ps gs && not (trivial next)
-            then do
-              jn<-fresh (owner++"_fb")
-              let params=[n | CVar n<-args]
-              unless (length params==length args) (throwError "typed Core function match arguments must be entry variables")
-              lift (registerJoin layout jn params next)
-              pure (foldl CApp (CVar jn) args)
-            else pure next
-          let (allEnv,allNames)=allScopes ps gs env names
-          b<-emit allEnv allNames body
-          let (pEnv,pNames)=patScopes ps env names
-          guarded<-guards pEnv pNames gs b fallback
-          foldr (\(x,p) k -> k >>= \b -> matchPat x p b fallback) (pure guarded) (zip args ps)
+        target = armTarget emit env names join "typed Core function clause arity"
+        join next build = do
+          jn <- fresh (owner++"_fb")
+          let params = [n | CVar n <- args]
+          unless (length params == length args)
+            (throwError "typed Core function match arguments must be entry variables")
+          lift (registerJoin layout jn params next)
+          build (foldl CApp (CVar jn) args)
+    armTarget emit env names join arityError = Pattern.Arms trivial join guarded (throwError arityError)
+      where
+        guarded ps gs body failure = do
+          let (e,n) = allScopes ps gs env names
+              (pe,pn) = patScopes ps env names
+          b <- emit e n body
+          guards pe pn gs b failure
     guards _ _ [] ok _=pure ok
     guards env names (g:rest) ok fallback=do
       let (nextEnv,nextNames)=case g of PatternGuard p _ -> patScopes [p] env names; _ -> (env,names)
@@ -355,22 +355,15 @@ eraseWith annotation region contracts types layout f = runExceptT $ do
     caseArmsWith :: forall a. (M.Map BinderId String -> M.Map String BinderId -> a -> ExceptT String m Core)
       -> Bool -> Core -> M.Map BinderId String -> M.Map String BinderId -> Core
       -> [([Pattern],[Guard],a)] -> ExceptT String m Core
-    caseArmsWith emit makeJoins fallback env names scrut alts=loop True alts
+    caseArmsWith emit makeJoins fallback env names scrut alts=
+      Pattern.caseArms target lowerPattern makeJoins fallback alts
       where
-        loop _ []=pure fallback
-        loop first (([p],gs,body):rest)=do
-          next<-loop False rest
-          let build fail'=do
-                let (e,n)=allScopes [p] gs env names
-                b<-emit e n body
-                let (pe,pn)=patScopes [p] env names
-                inner<-guards pe pn gs b fail'
-                Pattern.matchCase patternTarget family (null rest && not first) alts scrut p inner fail'
-          if makeJoins && not (trivial next) && Pattern.multipleTests [p] gs then do
-            jn<-fresh "$case_fb"; unit<-fresh "$case_unit"
-            matched<-build (CApp (CVar jn) (CInt 0))
-            pure (CLet jn (CLam [unit] next) matched)
-          else build next
-        loop _ _=throwError "typed Core case pattern arity"
+        target = armTarget emit env names join "typed Core case pattern arity"
+        lowerPattern lastAfterEarlier = Pattern.matchCase patternTarget family lastAfterEarlier alts scrut
+        join next build = do
+          jn <- fresh "$case_fb"
+          unit <- fresh "$case_unit"
+          matched <- build (CApp (CVar jn) (CInt 0))
+          pure (CLet jn (CLam [unit] next) matched)
         family tid=[c | c<-M.keys constructors,Just (t,_,_)<-[constructorLayout layout c],t==tid]
           where TypeContext _ constructors=types

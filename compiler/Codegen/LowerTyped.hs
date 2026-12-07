@@ -25,7 +25,7 @@ import Core.LoweringPlan
 import Core.Syntax (Prog)
 import Core.Typed.Syntax hiding (Local)
 import qualified Core.Typed.Syntax as T
-import Control.Monad (when)
+import Control.Monad (unless, when)
 import Data.List (intercalate, isPrefixOf, sort, sortOn)
 import Control.Monad (foldM)
 import qualified Core.Typed.Layout as Record
@@ -698,33 +698,31 @@ recordTarget layout = Record.RecordTarget
       let key=KScrut n in Right (PLet key value (body (PRef key)), n+1) }
 
 planCaseArmsWith :: Layout -> (Int -> a -> Either Reason (TE, Int)) -> Int -> Bool -> TE -> TE -> [([Pattern], [Guard], a)] -> Either Reason (TE, Int)
-planCaseArmsWith layout emitBody n0 makeJoins fallback scrut alts = loop n0 True alts
+planCaseArmsWith layout emitBody n0 makeJoins fallback scrut alts =
+  runStateT (Pattern.caseArms target lowerPattern makeJoins fallback alts) n0
   where
-    loop n _ [] = pure (fallback, n)
-    loop n first (([p], gs, body) : rest) = do
-      (next, n1) <- loop n False rest
-      when (makeJoins && not (planTrivial next) && Pattern.multipleTests [p] gs)
-        (Left "typed lowering: a case fallback join (erasure builds a lambda)")
-      (body', n2) <- emitBody n1 body
-      (inner, n3) <- planGuards layout n2 gs body' next
-      matched <- Pattern.matchCase (patternTarget layout) family (null rest && not first) alts scrut p inner next
-      pure (matched, n3)
-    loop _ _ _ = Left "typed lowering: a case pattern arity"
+    target = planArmTarget layout emitBody (const True) "a case pattern arity"
+      "a case fallback join (erasure builds a lambda)"
+    lowerPattern lastAfterEarlier p ok bad =
+      lift (Pattern.matchCase (patternTarget layout) family lastAfterEarlier alts scrut p ok bad)
     family tid=[c | c<-layoutConstructors layout,Just (t,_,_)<-[layoutConstructor layout c],t==tid]
 
 planFunctionArmsWith :: Layout -> (Int -> a -> Either Reason (TE, Int)) -> Int -> Bool -> TE -> [TE] -> [([Pattern], [Guard], a)] -> Either Reason (TE, Int)
-planFunctionArmsWith layout emitBody n0 makeJoins bottom args alts = loop n0 alts
+planFunctionArmsWith layout emitBody n0 makeJoins bottom args alts =
+  runStateT (Pattern.functionArms target lowerPattern args makeJoins bottom alts) n0
   where
-    loop n [] = pure (bottom, n)
-    loop n ((ps, gs, body) : rest) = do
-      (next, n1) <- loop n rest
-      when (makeJoins && Pattern.multipleTests ps gs && not (planTrivial next))
-        (Left "typed lowering: a function clause join")
-      when (length ps /= length args) (Left "typed lowering: a function clause arity")
-      (body', n2) <- emitBody n1 body
-      (inner, n3) <- planGuards layout n2 gs body' next
-      matched <- foldr (\(x, p) k -> k >>= \b -> planMatchPat layout x p b next) (pure inner) (zip args ps)
-      pure (matched, n3)
+    target = planArmTarget layout emitBody ((== length args) . length)
+      "a function clause arity" "a function clause join"
+    lowerPattern x p ok bad = lift (planMatchPat layout x p ok bad)
+
+planArmTarget layout emitBody validArity arityError joinError =
+  Pattern.Arms planTrivial (\_ _ -> refuse joinError) guarded (refuse arityError)
+  where
+    refuse msg = lift (Left ("typed lowering: " ++ msg))
+    guarded ps gs body failure = do
+      unless (validArity ps) (refuse arityError)
+      ok <- StateT (\n -> emitBody n body)
+      StateT (\n -> planGuards layout n gs ok failure)
 
 planGuards :: Layout -> Int -> [Guard] -> TE -> TE -> Either Reason (TE, Int)
 planGuards _ n [] ok _ = pure (ok, n)
