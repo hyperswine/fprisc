@@ -453,3 +453,15 @@ The compiler lowers each RV64 C export adapter once. Assembly, stack edges
 and heap equations consume its ordered transfers. Public-entry budget
 admission shares limit validation, entry lookup and the final byte comparison.
 Stack depth and heap allocation demand retain their separate solvers.
+
+At the closeout checkpoint, exporting `seed:public_seed` from
+`examples/static-arena/word-state.fpr` on builtin RV64 gave the following
+results. Each refusal returned a nonzero compiler exit status.
+
+| Profile and check | Accepted limit | Refused limit | Measured demand |
+| --- | ---: | ---: | --- |
+| ARC heap | 416 bytes | 415 bytes | Two requests, 48 requested bytes, 416 arena bytes |
+| ARC with `--raw`, stack | 32 bytes | 31 bytes | 32 bytes at the public entry |
+
+For the ordinary ARC entry, both stack limits returned `UNPROVED`. Its
+boxing and unboxing runtime calls have no stack bounds in this build.
