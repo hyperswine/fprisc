@@ -1,0 +1,95 @@
+# std layers (v1.0 core spec Q7, §2.2; goal amendment 8 Dec 2026 §1).
+# One row per std module: MODULE<TAB>LAYER[<TAB>note]. LAYER is one of
+#   core      option/result/order: no imports outside core
+#   builtin   pure libraries, collections and board drivers (no OS)
+#   base      the hosted OS layer: files, processes, sockets, actors
+#   extbase   UI, browser and live apps on top of base
+#   app       application-specific; leaves std (Q7), nothing else imports it
+# tests/sol-checks/std-layers.sol checks that every module has exactly one
+# row and that a module only imports modules of its own layer or below.
+option	core
+order	core
+result	core
+binary	builtin
+cli	builtin	not in the 19 Nov map; placed by its imports
+color	builtin	not in the 19 Nov map; placed by its imports
+decode	builtin
+effect	builtin	not in the 19 Nov map; placed by its imports
+encoding	builtin
+fixedmap	builtin
+geom	builtin	not in the 19 Nov map; placed by its imports
+glob	builtin	not in the 19 Nov map; placed by its imports
+gpio	builtin	board, unsafe tier
+hashmap	builtin
+json	builtin
+jsondoc	builtin	not in the 19 Nov map; placed by its imports
+keyedlist	builtin
+keys	builtin	not in the 19 Nov map; placed by its imports
+lens	builtin
+list	builtin
+map	builtin
+math	builtin
+mutmap	builtin
+pagination	builtin
+parse	builtin	not in the 19 Nov map; placed by its imports
+path	builtin
+semver	builtin	not in the 19 Nov map; placed by its imports
+std	builtin	not in the 19 Nov map; placed by its imports
+string	builtin
+tangnano20k/fat	builtin	board, unsafe tier
+tangnano20k/pin76	builtin	board; not in the 19 Nov map
+tangnano20k/sd	builtin	board, unsafe tier
+test	builtin
+toml	builtin	not in the 19 Nov map; placed by its imports
+vector	builtin
+wire	builtin
+actor	base
+clock	base
+config	base
+crypto	base
+digest	base
+esp	base	device host
+file	base
+http	base
+job	base
+journal	base
+kvlog	base
+log	base
+mqtt	base
+os	base
+ownedtransport	base
+poller	base
+proc	base
+program	base
+readiness	base
+store	base
+stream	base
+supervisor	base
+task	base
+tcp	base
+term	base
+tls	base
+transport	base
+ws	base
+appearance	extbase
+browser	extbase
+clientcalc	extbase
+game	extbase
+javascript	extbase
+live	extbase
+livejs	extbase
+livereload	extbase
+money	extbase
+mvu	extbase
+reload	extbase
+reloadcatalog	extbase
+sessionauth	extbase
+ui	extbase
+view	extbase
+watch	extbase
+checkdemo	app	application-specific; leaves std (Q7)
+gitrevision	app	application-specific; leaves std (Q7)
+mjpeg	app	application-specific; leaves std (Q7)
+printeralertcodes	app	application-specific; leaves std (Q7)
+printeralerts	app	application-specific; leaves std (Q7)
+printertelemetry	app	application-specific; leaves std (Q7)
