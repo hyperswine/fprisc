@@ -85,12 +85,12 @@ lowerEntry instrument prog facts entries primitives (name,(ps,body)) = do
     fresh :: G String
     fresh = freshLocalName "$arc.product.local." (`M.member` prog) (state (\n -> (n,n+1)))
     nullary n = maybe False ((== 0) . entryArity) (M.lookup n entries)
-    values = expressionFacts facts M.! name
-    shapeOf e = M.lookup e values >>= valueProduct
-    scalarOf e = M.lookup e values >>= valueScalar
-    kindOf e = valueKind <$> M.lookup e values
-    managed e = instrument && valueKind (values M.! e) == Managed
-    owned e = instrument && ownedWord (values M.! e)
+    fact = solvedValue facts
+    shapeOf = valueProduct . fact
+    scalarOf = valueScalar . fact
+    kindOf = valueKind . fact
+    managed e = instrument && kindOf e == Managed
+    owned e = instrument && ownedWord (fact e)
     ownedWord v = valueKind v == Managed && not (valueImmortal v) && valueProduct v == Nothing
     release [] body = pure body
     release _ body | not instrument = pure body
@@ -159,10 +159,10 @@ lowerEntry instrument prog facts entries primitives (name,(ps,body)) = do
     -- Borrow here; each consuming use still retains through ordinary evaluation
     -- before the enclosing owners are released. A nested packet alias borrows
     -- its exact leaf slice from those same live parent owners.
-    borrowedBinding env expr = case expr of
+    borrowedBinding env expr = case representationNode expr of
       CVar n | Just packetValue@(Packet _ _)<-M.lookup n env -> Just packetValue
-      CProj i obj@(CVar n)
-        | Just shape<-shapeOf obj,
+      CProj i obj
+        | CVar n <- representationNode obj, Just shape<-shapeOf obj,
           Just (Packet actual fields)<-M.lookup n env,
           actual==shape,i>=0,
           (_,field,values):_<-drop i (fieldSlices shape fields) ->case (field,values) of
@@ -182,13 +182,13 @@ lowerEntry instrument prog facts entries primitives (name,(ps,body)) = do
             let selected = case (n,args) of
                   (op,[a,_]) | op `elem` ["==","!="], not (managed a) ->
                     case kindOf a of
-                      Just RawF64 -> "$arc.F64"++if op=="==" then "eq" else "ne"
-                      Just RawF32 -> "$arc.F32"++if op=="==" then "eq" else "ne"
+                      RawF64 -> "$arc.F64"++if op=="==" then "eq" else "ne"
+                      RawF32 -> "$arc.F32"++if op=="==" then "eq" else "ne"
                       _ -> if op=="==" then "$arc.rawEq" else "$arc.rawNe"
                   (op,[a]) | op `elem` ["str","print"], not (managed a) ->
-                    if kindOf a `elem` [Just RawWord,Just RawAddr]
+                    if kindOf a `elem` [RawWord,RawAddr]
                     then if op=="str" then "$arc.wordStr" else "$arc.wordPrint"
-                    else "$arc."++(if kindOf a==Just RawF64 then "F64" else "F32")++op
+                    else "$arc."++(if kindOf a==RawF64 then "F64" else "F32")++op
                   _ -> adapter
             pure (selected,replicate ar Nothing,Nothing)
           _ -> bad ("unsupported primitive or application: "++n)
@@ -201,7 +201,7 @@ lowerEntry instrument prog facts entries primitives (name,(ps,body)) = do
         (Just expected,Packet actual fields) | expected==actual -> rest fields
         _ -> bad "call argument lost its checked product shape"
     argsE _ _ _ _ = bad "call argument shape arity mismatch"
-    withCall env expr k = let (f,args)=spineOf expr in do
+    withCall env expr k = let (f,args)=spineOf (representationNode expr) in do
       (name,params,result) <- target env f args
       argsE env args params (\vs -> k name vs result)
     callValue env expr k = withCall env expr $ \name args result -> case result of
@@ -243,7 +243,7 @@ lowerEntry instrument prog facts entries primitives (name,(ps,body)) = do
         bind (if instrument then call "$arc.retain" [CProj i v] else CProj i v) $ \child -> do
           rest <- unpack shape child k
           releaseValue obj (One v) rest
-      CErr _ -> pure expr
+      CErr _ -> pure (representationNode expr)
       CApp {} -> callValue env expr $ \value -> case value of
         Packet actual _ | actual==shape -> k value
         One boxed -> unpack shape boxed k
@@ -258,11 +258,11 @@ lowerEntry instrument prog facts entries primitives (name,(ps,body)) = do
       CVar n -> case M.lookup n env of
         Just (One v) -> if owned expr then bind (call "$arc.retain" [v]) (k . One) else k (One v)
         Just (Packet shape fields) -> clonePacket shape fields k
-        Nothing | "$sym." `isPrefixOf` n -> k (One expr)
+        Nothing | "$sym." `isPrefixOf` n -> k (One (representationNode expr))
         Nothing | nullary n -> callValue env expr k
         Nothing -> bad ("function values or unsupported global: "++n)
-      CInt _ -> k (One expr)
-      CStr _ -> k (One expr)
+      CInt _ -> k (One (representationNode expr))
+      CStr _ -> k (One (representationNode expr))
       CLet x a b -> scopedBinding (\env' -> eval env' b) env x a k
       CIf c t f -> branch env c (wordE env t pure) (wordE env f pure) (\joined -> bind joined (k . One))
       CMk tid variant [field] | Just shape<-scalarOf expr ->
@@ -270,7 +270,7 @@ lowerEntry instrument prog facts entries primitives (name,(ps,body)) = do
       CMk tid variant fields -> argsE env fields (replicate (length fields) Nothing) $ \vs ->
         bind (CMk tid variant vs) $ \v ->
           if null fields || not instrument then k (One v)
-          else bind (call "$arc.setLayout" [v,CStr [kindTag (valueKind (values M.! f)) | f<-fields]]) (const (k (One v)))
+          else bind (call "$arc.setLayout" [v,CStr [kindTag (kindOf f) | f<-fields]]) (const (k (One v)))
       CProj i obj | Just _ <- scalarOf obj -> if i==0 then eval env obj k else bad "scalar projection exceeds checked layout"
       CProj i obj | Just shape<-shapeOf obj ->
         if i<0 || i>=length (productFields shape) then bad "product projection exceeds checked layout"
@@ -278,7 +278,7 @@ lowerEntry instrument prog facts entries primitives (name,(ps,body)) = do
                    (_,ProductWord _ ownedField,[v])->if retain then retainField ownedField v (k . One) else k (One v)
                    (_,ProductNested child,values)->if retain then clonePacket child values k else k (Packet child values)
                    _->bad "incomplete projected product field"
-             in case obj of
+             in case representationNode obj of
           CVar n | Just (Packet actual fields)<-M.lookup n env,actual==shape ->
             project fields True
           _ -> productE shape env obj $ \value -> case value of
@@ -292,13 +292,13 @@ lowerEntry instrument prog facts entries primitives (name,(ps,body)) = do
         eval env obj (const (k (One (CMk 1 (if shape==(tid,variant) then 1 else 0) []))))
       CTagEq tid variant obj | Just shape<-shapeOf obj ->
         let (t,v,_)=productParts shape;answer=One (CMk 1 (if (tid,variant)==(t,v) then 1 else 0) []) in
-        case obj of
+        case representationNode obj of
           CVar n | Just (Packet actual _)<-M.lookup n env,actual==shape -> k answer
           _ -> eval env obj (\value->k answer >>= releaseValue obj value)
       CTagEq tid variant obj -> wordE env obj $ \v ->
         bind (CTagEq tid variant v) $ \r -> k (One r) >>= releaseValue obj (One v)
       CApp {} -> callValue env expr k
-      CErr _ -> pure expr
+      CErr _ -> pure (representationNode expr)
       CRepOccurrence {} -> bad "nested representation occurrence"
       CRequireRep {} -> bad "unconsumed representation requirement"
       CConvertRep {} -> bad "unresolved representation conversion"
@@ -308,13 +308,13 @@ lowerEntry instrument prog facts entries primitives (name,(ps,body)) = do
       (Just expected,Packet actual fields) | expected==actual -> release owners (encode (Packet actual fields))
       (Nothing,_) -> word value (release owners)
       _ -> bad "function result lost its checked product shape"
-    tailE wanted env owners expr = case expr of
+    tailE wanted env owners expr = case representationNode expr of
       CLet x a b -> withBinding env x a $ \env' pending ->
         tailE wanted env' (pending++owners) b
       CIf c t f -> branch env c (tailE wanted env owners t) (tailE wanted env owners f) pure
-      CErr _ -> pure expr
-      _ | CApp {}<-expr -> tailCall
-        | CVar n<-expr, M.notMember n env, nullary n -> tailCall
+      CErr _ -> pure (representationNode expr)
+      _ | CApp {}<-representationNode expr -> tailCall
+        | CVar n<-representationNode expr, M.notMember n env, nullary n -> tailCall
         | otherwise -> eval env expr (finish wanted owners)
       where
         tailCall = withCall env expr $ \name args result ->

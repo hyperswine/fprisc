@@ -1,4 +1,5 @@
 module ExportPlans (checkExports) where
+import RepresentationEvidence (solvedValues)
 import qualified Representation as Representation
 import qualified Representation.Types as Rep
 import qualified Arc
@@ -113,7 +114,7 @@ checkRepresentations=do
     let (_,facts,_)=right (Representation.solveDirect 0 M.empty False mempty (sig kind) body)
         lowered=right (Arc.lowerArcWith (sig kind) M.empty body)
     check "checked scalar representation survives an otherwise unconstrained identity"
-      (fmap (map Rep.valueKind) (M.lookup "identity" (Rep.parameterFacts facts))==Just [kind] && all ((==kind) . Rep.valueKind) (Rep.expressionFacts facts M.! "identity"))
+      (fmap (map Rep.valueKind) (M.lookup "identity" (Rep.parameterFacts facts))==Just [kind] && all ((==kind) . Rep.valueKind) (Rep.expressionFacts facts))
     check "raw scalar ownership never retains or releases the value"
       (not ("$arc.retain" `isInfixOf` show lowered) && not ("$arc.release" `isInfixOf` show lowered))
   let (_,unknown,_)=right (Representation.solveDirect 0 M.empty False mempty
@@ -147,10 +148,10 @@ checkRepresentations=do
          ("buildW",(["n"],Core.CMk 2 1 [Core.CApp (Core.CVar "I64.trunc") (Core.CVar "n"),Core.CMk 2 0 []])),
          ("main",([],Core.CLet "xs" (Core.CApp (Core.CVar "buildI") (Core.CInt 1))
                      (Core.CLet "ys" (Core.CApp (Core.CVar "buildW") (Core.CInt 2)) (Core.CInt 0))))]
-      (_,listFacts,listDeclined)=right (Representation.solveDirect 0 M.empty True mempty M.empty listProg)
-      listKinds=M.map Rep.valueKind (M.unions (M.elems (Rep.expressionFacts listFacts)))
-      wordFields=[k | (Core.CApp (Core.CVar "I64.trunc") _,k)<-M.toList listKinds]
-      nominalTids=[tid | expr<-M.keys listKinds, Core.CMk tid _ _<-[Core.representationNode expr]]
+      (listProgram,listFacts,listDeclined)=right (Representation.solveDirect 0 M.empty True mempty M.empty listProg)
+      listKinds=concatMap (solvedValues listProgram listFacts) (M.keys listProgram)
+      wordFields=[k | (Core.CApp (Core.CVar "I64.trunc") _,k)<-listKinds]
+      nominalTids=[tid | (Core.CMk tid _ _,_)<-listKinds]
   -- The two instances stay apart through the per-instance field table, not
   -- through a synthetic runtime type id: every walker in runtime.c recognises
   -- a List by its nominal tid, so a synthetic id is C1 piece 2 work.

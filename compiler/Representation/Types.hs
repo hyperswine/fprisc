@@ -3,10 +3,11 @@
 module Representation.Types
   (Kind(..),Rep(..),LayoutDef(..),layoutParts,layoutReferences,scalarLayout,layoutKind,LayoutTable,
    ProductShape(..),ProductField(..),productParts,productOwners,productFields,productFieldWidth,
-   ValueFacts(..),UnitFacts(..),productLayout,productLayouts,
+   OccurrenceFacts,occurrenceFact,solvedValue,ValueFacts(..),UnitFacts(..),productLayout,productLayouts,
    CallSignature(..),signatureParts,ShapeType(..),PrimitiveShape(..),kindTag) where
 import Representation.Contract
-import Core.Syntax (Core)
+import Core.Syntax (Core(..))
+import qualified Data.IntMap.Strict as IM
 import qualified Data.Map.Strict as M
 import qualified Data.Map.Lazy as L
 import qualified Data.Set as S
@@ -53,8 +54,21 @@ data ValueFacts = ValueFacts
     valueProduct :: Maybe ProductShape
   } deriving (Eq,Show)
 
+type OccurrenceFacts a = IM.IntMap a
+
+occurrenceFact :: OccurrenceFacts a -> Core -> Maybe a
+occurrenceFact table (CRepOccurrence key _) = IM.lookup key table
+occurrenceFact _ _ = Nothing
+
+-- Every evaluated operand handed to ownership lowering has been marked.
+-- Call heads and partial application spines are syntax, never operands.
+solvedValue :: UnitFacts -> Core -> ValueFacts
+solvedValue unit expr = case occurrenceFact (expressionFacts unit) expr of
+  Just value -> value
+  Nothing -> error "missing solved value for ownership lowering"
+
 data UnitFacts = UnitFacts
-  { expressionFacts :: M.Map String (M.Map Core ValueFacts),
+  { expressionFacts :: OccurrenceFacts ValueFacts,
     parameterFacts :: M.Map String [ValueFacts],
     resultProducts :: M.Map String (Maybe ProductShape)
   } deriving (Eq,Show)

@@ -8,6 +8,8 @@ import Data.List (isInfixOf)
 import qualified Data.Map.Strict as M
 import qualified Data.Set as S
 import Core.Syntax
+import RepresentationEvidence (solvedValues)
+import Data.Maybe (fromJust)
 import qualified Representation as R
 import qualified Arc
 import qualified Interrupt
@@ -56,7 +58,7 @@ main = do
          ("main", ([], sequenceOf [call "identity" [CInt 1], call "identity" [word 2]]))]
       (shadowed, _, _) = right (solve shadow)
   check "specialization preserves a parameter shadowing its function name"
-    (M.size shadowed==3 && all (\(ps,b)->case ps of [x]->b==CVar x; _->True) (M.elems shadowed))
+    (M.size shadowed==3 && all (\(ps,b)->case ps of [x]->representationNode b==CVar x; _->True) (M.elems shadowed))
   let reserved = ["$rep."++show n | n<-[0..32::Int]]
         ++ ["$arc.product.local."++show n | n<-[0..32::Int]]
       collision = M.fromList ([(n,(["v"],CVar "v")) | n<-reserved] ++
@@ -64,6 +66,7 @@ main = do
       (logical,_,_)=right (solve collision)
       physical=right (Arc.lowerArc M.empty collision)
       disjoint p=all (\(ps,b)->all (\x->M.notMember x p) (ps++lets b)) (M.elems p)
+      lets (CRepOccurrence _ expr)=lets expr
       lets (CLet n a b)=n:lets a++lets b
       lets (CApp a b)=lets a++lets b
       lets _=[]
@@ -119,10 +122,18 @@ main = do
         [("abort", (["x"], CErr "stop")),
          ("main", ([], sequenceOf [call "abort" [CInt 1], call "abort" [word 2]]))]
       outputs = M.singleton "abort" (CallSignature [Nothing] (Just (ScalarRep RawAddr)))
-      (_, resultFacts, _) = right (R.solveDirect 0 M.empty True S.empty outputs unreachable)
-      resultKinds = [k | (CApp (CVar n) _, k) <- M.toList (M.map valueKind (expressionFacts resultFacts M.! "main")), "abort" `isInfixOf` n]
+      (resultProgram, resultFacts, _) = right (R.solveDirect 0 M.empty True S.empty outputs unreachable)
+      resultKinds = [k | (CApp (CVar n) _, k) <- solvedValues resultProgram resultFacts "main", "abort" `isInfixOf` n]
   check "every clone retains concrete checked result evidence"
     (length resultKinds == 2 && all (== RawAddr) resultKinds)
+  let stop = CErr "same failure"
+      annotated kind = CRequireRep (ScalarRep kind) stop
+      twoUses = M.singleton "main" ([], CLet "unused" (annotated RawAddr) (annotated RawWord))
+      (twoBodies,twoFacts,_) = right (solve twoUses)
+      occurrences = solvedValues twoBodies twoFacts "main"
+  check "identical non-returning expressions keep independent checked result kinds"
+    ([kind | (CErr "same failure",kind) <- occurrences] == [RawAddr,RawWord]
+     && length occurrences == length (expressionFacts twoFacts))
   putStrLn "C2: large finite graphs, finite/growing recursion, checked boundaries and clone results passed"
 
 immortalOwnership = do
@@ -177,9 +188,9 @@ checkedLayouts = do
       [(0,[]),(1,[Just listRep,Just (LayoutRep (key nested))])])))
   let declaration=M.singleton "head" (ClosedSignature [Just listRep] Nothing)
       headOnly=M.singleton "head" (["xs"],CProj 0 (CVar "xs"))
-      (_,fieldFacts,_)=right (R.solveDirect 0 table True S.empty declaration headOnly)
+      (fieldProgram,fieldFacts,_)=right (R.solveDirect 0 table True S.empty declaration headOnly)
   check "an uncalled projection gets its Word field from the type, without a constructed cell"
-    ([k | (CProj {},k)<-M.toList (M.map valueKind (expressionFacts fieldFacts M.! "head"))]==[RawWord])
+    ([k | (CProj {},k)<-solvedValues fieldProgram fieldFacts "head"]==[RawWord])
   refused "missing checked graph" "missing checked layout"
     (R.solveDirect 0 M.empty True S.empty declaration headOnly)
   refused "aggregate external ABI without conversion" "no uniform conversion"
@@ -405,7 +416,7 @@ scalarStorage = do
     let (p,storageFacts,_)=right (R.solveDirect 0 layouts enabled S.empty signatures source)
         (lowered,_)=right (Arc.lowerArcWithLayouts layouts enabled S.empty signatures M.empty source)
     check "nested checked wrappers use their leaf register kind"
-      (fmap (map valueKind) (M.lookup "get" (parameterFacts storageFacts))==Just [RawWord] && any (any ((/=Nothing) . valueScalar)) (expressionFacts storageFacts))
+      (fmap (map valueKind) (M.lookup "get" (parameterFacts storageFacts))==Just [RawWord] && any ((/=Nothing) . valueScalar) (expressionFacts storageFacts))
     check "wrapper construction/projection disappears while printing keeps the nominal boxes"
       (not ("CMk 41" `isInfixOf` show (lowered M.! "make"))
        && not ("CProj" `isInfixOf` show (lowered M.! "get"))
@@ -433,9 +444,9 @@ scalarStorage = do
         let use layout = CRequireRep (LayoutRep layout) constructor
             program = M.singleton "main" ([],foldr (CLet "unused" . use) (CInt 0) order)
             (solved,facts,_) = right (R.solveDirect 0 storage True S.empty M.empty program)
-            layoutsInOrder (CLet _ rhs rest) =
-              valueScalar (expressionFacts facts M.! "main" M.! rhs) : layoutsInOrder rest
-            layoutsInOrder _ = []
+            layoutsInOrder expr = case representationNode expr of
+              CLet _ rhs rest -> valueScalar (fromJust (occurrenceFact (expressionFacts facts) rhs)) : layoutsInOrder rest
+              _ -> []
             (physical,_) = right (Arc.lowerArcWithLayouts storage True S.empty M.empty M.empty program)
             countBoxes (CMk 42 0 _) = 1 :: Int
             countBoxes (CLet _ a b) = countBoxes a + countBoxes b
@@ -527,7 +538,7 @@ productValuesCheck = do
     (Arc.lowerRawWithProducts 8 ownedLayouts True S.empty ownedSignatures M.empty ownedProgram)
   let (ownedRepresented,ownedProof,_)=right (R.solveDirect 8 ownedLayouts True S.empty ownedSignatures ownedProgram)
   refused "owned products in interrupt entry" "owned-reference products"
-    (Interrupt.checkInterruptWithProducts (M.singleton "machineInterrupt" (expressionFacts ownedProof M.! "identity"))
+    (Interrupt.checkInterruptWithProducts (expressionFacts ownedProof)
       (M.singleton "machineInterrupt" (ownedRepresented M.! "identity")))
   check "product capacity is a target constraint"
     (productLayout 1 layout "pair"==Nothing && productLayout 2 layout "pair"==Just (ProductShape 901 0 [RawWord,RawWord]))
@@ -598,7 +609,7 @@ rawProductsCheck = do
   refused "a raw public boxed parameter is refused" "pinned boundary"
     (lower (S.singleton "get") signatures source)
   refused "an exported constructor stub is checked even when unused" "heap construction"
-    (Interrupt.checkRawUnitWithProducts M.empty (S.singleton "make") (M.restrictKeys source (S.singleton "make")))
+    (Interrupt.checkRawUnitWithProducts mempty (S.singleton "make") (M.restrictKeys source (S.singleton "make")))
   let wide=M.insert "wide" (["a","b","c","d","e"],CProj 0 (CVar "a")) source
       wideSigs=M.insert "wide" (ClosedSignature (replicate 5 pair) wordRep) signatures
   refused "raw physical arguments are checked after expansion" "after product expansion"

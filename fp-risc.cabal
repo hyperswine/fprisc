@@ -446,7 +446,7 @@ test-suite CorePipeline
   import:             unit-test
   type:               exitcode-stdio-1.0
   main-is:            CorePipeline.hs
-  other-modules:      ExportPlans, Core.Opt.Pipeline
+  other-modules:      ExportPlans, RepresentationEvidence, Core.Opt.Pipeline
 
 test-suite LowerTyped
   import:             unit-test
@@ -458,6 +458,7 @@ test-suite RepresentationSpecialization
   import:             unit-test
   type:               exitcode-stdio-1.0
   main-is:            RepresentationSpecialization.hs
+  other-modules:      RepresentationEvidence
 
 test-suite Diagnostics
   import:             unit-test

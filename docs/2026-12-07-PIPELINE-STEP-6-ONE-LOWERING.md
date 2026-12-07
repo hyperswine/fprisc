@@ -753,3 +753,23 @@ On generated units with 20, 60 and 120 field projections, the complete solver
 results matched the preceding revision. In one interpreted microbenchmark
 the 120-projection case took 470 ms before and 54 ms after, including forcing
 the result. These timings cover the solver fixture only.
+
+### Ownership evidence for all value occurrences
+
+ARC revision 32 removes the structural Core keys and per-definition mark
+tables. Every evaluated expression gets an integer occurrence ID. The unit
+has one table for those IDs, shared by inference, ownership lowering and
+raw/interrupt admission. Generated conversion operands get IDs as they are
+built. Call heads and intermediate application spines remain syntax. The
+independent post-lowering verifier still inspects the physical program.
+
+On dd6340b9, two occurrences of the same non-returning expression checked
+as an address and a word left a single word entry. The regression now checks
+both kinds in source order. Across 1,920 other generated units in each of
+owned and raw mode, the physical output or refusal matched dd6340b9 for all
+3,840 comparisons. CorePipeline and RepresentationSpecialization passed.
+Representation inference and ownership instrumentation still take named Core
+as their input.
+
+The RV64 ownership stress image ran in QEMU with ARC_CHECK and a 16 KiB
+heap, reporting AUTOMATIC ARC HOLDS.
