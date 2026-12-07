@@ -1,9 +1,8 @@
 {-# LANGUAGE LambdaCase #-}
 
--- A tail-recursive receive SCC becomes a trampoline of value-only PAPs.
--- This runs AFTER checking source types and BEFORE specialization/inlining.
--- The private runtime protocol is existential: (True, next PAP) or
--- (False, the original result). It is not a polymorphic source primitive.
+-- Plan boundaries in the checked native link pipeline. The region emitter
+-- constructs the loop and receive helpers from these decisions. The receive
+-- trampoline returns either the next continuation or the original result.
 --
 -- Stage 2 of docs/2026-10-23-COST-SIZED-REGIONS.md (docs/2026-10-24-REGIONS-STAGE2.md)
 -- widens what becomes a turn:
@@ -19,7 +18,7 @@
 --     it (vec_movable_here) and copied otherwise;
 --   * the notes say which rule placed each boundary; --cost prints them.
 module ReceiveTurns
-  (Rewrite,receiveTurns,rewriteProgram,rewriteNotes,rewriteGenerated,
+  (Rewrite,receiveTurns,rewriteNotes,rewriteGenerated,
    Generated,GeneratedKind(..),generatedKind,generatedSource,generatedParameters,
    generatedState,generatedSourceInterface,Group,groupMembers,groupPure,groupLooped,groupBoundaries,
    groupInvariants,groupLive,rewriteGroups,rewriteCallTargets,rewriteInput,validateSource,publish,rebase,rewriteMembers) where
@@ -29,11 +28,8 @@ import Data.Graph (SCC (..), stronglyConnComp)
 import qualified Data.Map.Strict as M
 import qualified Data.Set as S
 import Core.Syntax
-import Compiler.DataLayout (tupWideBase)
 import Core.Region.Interface
 import qualified Core.VectorRead as VectorRead
-import Core.Region.Syntax (receiveReady)
-import qualified Core.Region.Receive as Receive
 import qualified Core.Region.Types as Region
 import qualified Core.Region.CallSites as Sites
 import Type.Syntax (Type (..))
@@ -56,20 +52,23 @@ data Group=Group
 -- the planner's input, the members of its groups, the image, the shared
 -- names, and the globals an earlier form of the input named (rebase)
 data Authority=Authority Prog (S.Set Name) Prog (S.Set Name) (S.Set Name)
-data Rewrite=Rewrite Prog [String] (M.Map Name Generated) [Group] (M.Map Name (S.Set Name)) Authority
-rewriteProgram (Rewrite p _ _ _ _ _)=p
-rewriteNotes (Rewrite _ ns _ _ _ _)=ns
-rewriteGenerated (Rewrite _ _ gs _ _ _)=gs
-rewriteGroups (Rewrite _ _ _ gs _ _)=gs
-rewriteCallTargets (Rewrite _ _ _ _ ts _)=ts
-rewriteInput (Rewrite _ _ _ _ _ (Authority p _ _ _ _))=p
--- Publish a checked producer's new projection, preserving the planner's
--- source/liveness authority and checking every physical helper declaration.
+data Rewrite=Rewrite [String] (M.Map Name Generated) [Group] (M.Map Name (S.Set Name)) Authority
+rewriteNotes (Rewrite ns _ _ _ _)=ns
+rewriteGenerated (Rewrite _ gs _ _ _)=gs
+rewriteGroups (Rewrite _ _ gs _ _)=gs
+rewriteCallTargets (Rewrite _ _ _ ts _)=ts
+rewriteInput (Rewrite _ _ _ _ (Authority p _ _ _ _))=p
+
+-- Count the pending regions that actually reached emission, including sites
+-- in specialised helpers and sites retained by intervening checked stages.
 publish :: Rewrite -> Prog -> Either String Rewrite
-publish (Rewrite _ notes generated groups targets authority@(Authority before _ _ _ _)) after=do
+publish (Rewrite notes generated groups targets authority@(Authority before _ _ _ _)) after=do
   let facts=M.mapWithKey (\name g->g {generatedParameters=maybe (generatedParameters g) fst (M.lookup name after)}) generated
-      result=Rewrite after notes facts groups targets authority
-  verifyRewrite before result
+      callNotes=["call-regions: "++name++": "++show count++" call(s) under a pending region"
+        | (name,(ps,body))<-M.toAscList after, "$callPend" `notElem` ps,
+          let count=length (filter (=="$callPend") (freeVars body)),count>0]
+      result=Rewrite (notes++callNotes) facts groups targets authority
+  verifyRewrite before after result
   pure result
 
 -- Every function of a planned group: the functions a later checked stage
@@ -78,13 +77,10 @@ rewriteMembers :: Rewrite -> S.Set Name
 rewriteMembers r=S.fromList (concatMap groupMembers (rewriteGroups r))
 
 -- Carry a plan over to the program a later checked stage made of its input.
--- The groups must still hold there (validateSource). The program of the
--- result is that input with the planned bodies of the groups and their
--- helpers as they were; the typed region program then publishes its own.
+-- Recheck group proofs if their source functions changed.
 rebase :: Rewrite -> Prog -> Either String Rewrite
-rebase rewrite@(Rewrite planned notes generated groups targets (Authority before membership context shared earlier)) input=do
-  let members=S.fromList (concatMap groupMembers groups)
-      names=M.keysSet generated<>members
+rebase rewrite@(Rewrite notes generated groups targets (Authority before membership context shared earlier)) input=do
+  let members=rewriteMembers rewrite
       -- a planned body may name a function the later stage no longer calls
       -- by that name (a call that now goes to a private twin)
       known=earlier<>programGlobals before
@@ -93,7 +89,7 @@ rebase rewrite@(Rewrite planned notes generated groups targets (Authority before
   -- left the proofs standing.
   unless (M.restrictKeys input members==M.restrictKeys before members) (validateSource rewrite input)
   -- unverified here: the typed region program publishes the program
-  pure (Rewrite (M.restrictKeys planned names `M.union` input) notes generated groups targets (Authority input membership context shared known))
+  pure (Rewrite notes generated groups targets (Authority input membership context shared known))
 
 programGlobals :: Prog -> S.Set Name
 programGlobals p=S.unions [S.fromList (freeVars body) S.\\ S.fromList ps | (ps,body)<-M.elems p]
@@ -102,7 +98,7 @@ programGlobals p=S.unions [S.fromList (freeVars body) S.\\ S.fromList ps | (ps,b
 -- old region contract after making a dead slot live, weakening invariance,
 -- adding an unmanaged cycle, or invalidating a non-returning result proof.
 validateSource :: Rewrite -> Prog -> Either String ()
-validateSource (Rewrite _ _ _ groups _ (Authority before membership context shared _)) current=do
+validateSource (Rewrite _ _ groups _ (Authority before membership context shared _)) current=do
   let bad why=Left ("typed region proof: "++why)
       liveNow=Analysis.liveParameters membership current
       refs (ps,b)=S.fromList (freeVars b) S.\\ S.fromList ps
@@ -137,9 +133,7 @@ receiveTurns :: Bool -> Bool -> Bool -> Bool -> Maybe String -> M.Map Name (Cost
              -> Region.ValueModel -> Sites.CallSites -> Prog -> S.Set Name -> Prog -> Either String Rewrite
 receiveTurns rawFloats loopRegions callRegionsOn receiveLoops persistentLoop contextEqs interfaces model sites context joins prog = do
   unless (M.keysSet prog `S.isSubsetOf` M.keysSet interfaces) (Left "region planner: missing checked interface")
-  let result=Rewrite final (notes++callNotes) generated selectedGroups callTargets (Authority prog (M.keysSet membership) context shared S.empty)
-  verifyRewrite prog result
-  pure result
+  pure (Rewrite notes generated selectedGroups callTargets (Authority prog (M.keysSet membership) context shared S.empty))
   where
     -- Region.copyable/bounded walk nominal declarations afresh on every
     -- call, and the boundary checks ask about the same few interface types
@@ -176,8 +170,7 @@ receiveTurns rawFloats loopRegions callRegionsOn receiveLoops persistentLoop con
     -- received die when the region cycles, once a slab has filled
     looped ns = isPure ns || receiveLoops
     membership = M.fromList [(n,S.fromList ns) | ns <- groups, n <- ns]
-    results = map transform groups
-    rewritten = M.unions [p | (ns, Right p) <- zip groups results, loopRegions || not (isPure ns)]
+    results = map admitGroup groups
     -- a declined pure group is noise in a --cost report (every list helper in
     -- the closure is one): those lines carry a "(declined)" tag the driver
     -- prints only under FPR_RECEIVE_NOTES, with a count under --cost
@@ -199,10 +192,8 @@ receiveTurns rawFloats loopRegions callRegionsOn receiveLoops persistentLoop con
       Just "*" -> True
       Just m -> m == n
       Nothing -> False
-    turned = M.union rewritten prog
     -- the loops that got a region: a call into one needs no call region
     loopEntries = S.fromList (concat [ns | (ns, Right _) <- zip groups results, isPure ns, loopRegions])
-    (final, callNotes) = if callRegionsOn then callRegions turned else (turned, [])
     generated=M.fromList (concat
       [describe ns | (ns,Right _)<-zip groups results,loopRegions || not (isPure ns)])
     selectedGroups=[Group ns (isPure ns) (entries ns) (invariants ns) (M.restrictKeys live (S.fromList ns)) (looped ns)
@@ -211,7 +202,7 @@ receiveTurns rawFloats loopRegions callRegionsOn receiveLoops persistentLoop con
     callCandidateSet=S.fromList callCandidates
     callTargets=if not callRegionsOn then M.empty else M.fromList
       [(n,targets) | (n,body)<-M.toList prog,
-        let targets=S.filter (\g->g `S.member` callCandidateSet && copyableAt n g && not (sameGroup n g) && not (writesOwned n g)) (refs (fst body) (snd body)),
+        let targets=S.filter (\g->g `S.member` callCandidateSet && Sites.mayCopyResult sites n g && not (sameGroup n g) && not (writesOwned n g)) (refs (fst body) (snd body)),
         not (S.null targets)]
     sameGroup a b=case (M.lookup a sccIx,M.lookup b sccIx) of (Just x,Just y)->x==y;_->False
     -- A twin that owns a map (Core.Typed.OwnedMaps) writes the map's cells
@@ -444,40 +435,6 @@ receiveTurns rawFloats loopRegions callRegionsOn receiveLoops persistentLoop con
             -- and leave the arena. Neither is put under a pending region.
             && S.notMember g receivers && S.notMember g managed
       _->False
-    copyableAt owner g=Sites.mayCopyResult sites (maybe owner generatedSource (M.lookup owner generated)) g
-    callRegions p = (M.mapWithKey site p, [ "call-regions: " ++ n ++ ": " ++ show k ++ " call(s) under a pending region"
-                                          | (n, k) <- M.toList counts, k > 0 ])
-      where
-        -- every function, the loop bodies included: a costly call inside a loop
-        -- is where a region pays most (dtree's `run` inside repeatRuns); the
-        -- loop's own boundary only reclaims per slab of its iteration.  Not the
-        -- generated bookkeeping helpers. Their explicit roles, rather than
-        -- a spelling convention, decide which bodies can contain call regions.
-        eligible n = M.member n prog
-        rewritten' = M.mapWithKey (\n (ps, b) -> if eligible n then let (b', k) = wrap n (S.fromList ps) 0 b in ((ps, b'), k) else ((ps, b), 0)) p
-        site n _ = fst (rewritten' M.! n)
-        counts = M.map snd rewritten'
-        -- wrap: (expression, sites so far) -> (expression', sites)
-        wrap n bound k e = case spineOf e of
-          (CVar g, as@(_ : _)) | S.notMember g bound, not (sameGroup n g), S.notMember g quiet, copyableAt n g, costly g (length as), not (writesOwned n g) ->
-            -- the arguments are evaluated inside the pending region, as part
-            -- of the call: a trip moves only later allocations to the arena,
-            -- and the arguments die with the call (unbound, so the field
-            -- workers still see a literal constructor argument)
-            let (as', k') = wrapList n bound k as
-                tok = "$call." ++ show k' ++ ".t"
-                callE = foldl CApp (CVar g) as'
-             in (CLet tok (CApp (CVar "$callPend") (CInt 0)) (CApp (CApp (CVar "$callLeave") (CVar tok)) callE), k' + 1)
-          _ -> case e of
-            CApp a b' -> let (a', k1) = wrap n bound k a; (b2, k2) = wrap n bound k1 b' in (CApp a' b2, k2)
-            CLam xs b' -> let (b2, k1) = wrap n (bound `S.union` S.fromList xs) k b' in (CLam xs b2, k1)
-            CLet x a b' -> let (a', k1) = wrap n bound k a; (b2, k2) = wrap n (S.insert x bound) k1 b' in (CLet x a' b2, k2)
-            CIf c t f -> let (c', k1) = wrap n bound k c; (t', k2) = wrap n bound k1 t; (f', k3) = wrap n bound k2 f in (CIf c' t' f', k3)
-            CMk a b' fs -> let (fs', k1) = wrapList n bound k fs in (CMk a b' fs', k1)
-            CTagEq a b' x -> let (x', k1) = wrap n bound k x in (CTagEq a b' x', k1)
-            CProj i x -> let (x', k1) = wrap n bound k x in (CProj i x', k1)
-            _ -> (e, k)
-        wrapList n bound k = foldl (\(acc, kk) x -> let (x', kk') = wrap n bound kk x in (acc ++ [x'], kk')) ([], k)
     -- A pure group needs a back-edge test only where every cycle passes: its
     -- members called from outside the group (in this program or, by source
     -- name, the whole program), then as few more as break every remaining
@@ -525,7 +482,7 @@ receiveTurns rawFloats loopRegions callRegionsOn receiveLoops persistentLoop con
         close known = let next = known `S.union` S.fromList
                                 [n | n <- ns, not (S.null ((graph M.! n) `S.intersection` joins `S.intersection` known))]
                        in if next == known then known else close next
-    transform ns
+    admitGroup ns
       | any (\n->maybe False builderRegionEntry (M.lookup n interfaces)) ns = Left "private list builder state cannot cross a region boundary; unchanged"
       | any (`S.member` managed) ns = Left "explicit region management; unchanged"
       -- A TRMC map's entry keeps everything it builds: copy-out would only
@@ -540,111 +497,20 @@ receiveTurns rawFloats loopRegions callRegionsOn receiveLoops persistentLoop con
                                      ++ (if S.null invariant then "" else "; invariant: " ++ unwords [n ++ "#" ++ show (i + 1) | (n, i) <- S.toList invariant]))
       | any (\n -> length (fst (prog M.! n)) > 64) ns = Left "requires at most 64 parameters after arity spilling; unchanged"
       | looped ns && any (\n -> length (fst (prog M.! n))+2>64) ns = Left "loop control cells exceed the physical argument convention; unchanged"
-      | looped ns = do
-          bodies <- mapM (\n -> let (ps,b) = prog M.! n in (,) n <$> loopE (S.fromList ps) b) ns
-          pure (M.fromList (concatMap pureMake bodies))
-      | otherwise = do
-          bodies <- mapM (\n -> let (ps,b) = prog M.! n in (,) n <$> tailE (S.fromList ps) b) ns
-          pure (M.fromList (concatMap make bodies))
+      | otherwise = forM_ ns $ \n -> let (ps,body)=prog M.! n in checkTail (S.fromList ps) body
       where
         group = S.fromList ns
         boundaries = entries ns
         invariant = invariants ns
         problems = concatMap (typedProblems (isPure ns) invariant) (S.toList boundaries)
-        helper n = receiveName (n `S.member` boundaries) n
         mentions bound e = not . S.null $ (S.fromList (freeVars e) S.\\ bound) `S.intersection` group
-        tailE bound = \case
-          CLet x a b | not (mentions bound a) -> CLet x a <$> tailE (S.insert x bound) b
-          CIf c t f | not (mentions bound c) -> CIf c <$> tailE bound t <*> tailE bound f
-          e | (CVar n, args) <- spineOf e,
-              n `S.member` group, n `S.notMember` bound,
-              length args == length (fst (prog M.! n)),
-              not (any (mentions bound) args) ->
-                -- Calls are strict, left to right. Evaluate arguments BEFORE
-                -- constructing the PAP; otherwise effects could be delayed
-                -- until after the boundary and dead locals would be captured.
-                let saved = ["$receive.arg." ++ show i | i <- [0 .. length args - 1]]
-                    ps = fst (prog M.! n)
-                    state = [CVar v | (p,v) <- zip ps saved, p `elem` kept n]
-                    next = if n `S.notMember` boundaries
-                           then foldl CApp (CVar (helper n)) (map CVar saved)
-                           else CMk 4 0 [CMk 1 1 [], CApp (CVar (helper n)) (pack state)]
-                 in Right (foldr (\(v,a) b -> CLet v a b) next (zip saved args))
-            | not (mentions bound e) -> Right (CMk 4 0 [CMk 1 0 [], e])
+        checkTail bound = \case
+          CLet x a b | not (mentions bound a) -> checkTail (S.insert x bound) b
+          CIf c t f | not (mentions bound c) -> checkTail bound t >> checkTail bound f
+          e | (CVar n,args)<-spineOf e, n `S.member` group, n `S.notMember` bound,
+              length args==length (fst (prog M.! n)), not (any (mentions bound) args) -> Right ()
+            | not (mentions bound e) -> Right ()
             | otherwise -> Left "non-tail, partial or escaping recursive call; unchanged"
-        -- A PURE loop keeps its tail calls as tail calls (the typed IR makes a
-        -- self tail call a jump): each member gets an inner version with two
-        -- more parameters, the pool mark and the activation's sequence
-        -- number, and a tail call to a boundary member tests the mark first.
-        -- Only when a slab has been allocated since does the cold branch run:
-        -- $regionCycle opens the region (first time) or copies the changing
-        -- arguments out and resets it, and the mark is read again.  The
-        -- entry takes a sequence number and a mark; $loopLeave closes the
-        -- region, if one opened, copying the result out.  Invariant arguments
-        -- are passed as they are: they were built before the loop, outside
-        -- every region it opens.
-        inName = loopName
-        loopE bound = \case
-          CLet x a b | not (mentions bound a) -> CLet x a <$> loopE (S.insert x bound) b
-          CIf c t f | not (mentions bound c) -> CIf c <$> loopE bound t <*> loopE bound f
-          e | (CVar g, args) <- spineOf e,
-              g `S.member` group, g `S.notMember` bound,
-              length args == length (fst (prog M.! g)),
-              not (any (mentions bound) args) ->
-                -- a direct tail call evaluates its arguments strictly, left to
-                -- right, as it did: no binding needed (the receive trampoline
-                -- binds them because its call is delayed inside a closure)
-                Right (foldl CApp (CVar (inName g)) (args ++ [CVar "$loop.mark", CVar "$loop.seq"]))
-            | not (mentions bound e) -> Right e
-            | otherwise -> Left "non-tail, partial or escaping recursive call; unchanged"
-        -- the test sits at a boundary member's entry, every call to it a plain
-        -- tail call: the members stay small (a mutual pair still merges into
-        -- one loop), and the cold path is a function of its own
-        cycName = cycleName
-        pureMake (n,b) =
-          let ps = fst (prog M.! n)
-              extra = ["$loop.mark", "$loop.seq"]
-              vars = [i | (i, p) <- zip [0 :: Int ..] ps, p `elem` kept n, not (S.member (n, i) invariant)]
-              slot i = case lookup i (zip vars [0 :: Int ..]) of
-                Nothing -> CVar (ps !! i)
-                Just k -> if length vars == 1 then CVar "$loop.packed" else CProj k (CVar "$loop.packed")
-              cycBody = CLet "$loop.packed" (CApp (CApp (CVar "$regionCycle") (CVar "$loop.seq")) (pack [CVar (ps !! i) | i <- vars]))
-                          (CLet "$loop.mark2" (CApp (CVar "$regionMark") (CInt 0))
-                            (foldl CApp (CVar (inName n)) ([slot i | i <- [0 .. length ps - 1]] ++ [CVar "$loop.mark2", CVar "$loop.seq"])))
-              cold = foldl CApp (CVar (cycName n)) (map CVar (ps ++ extra))
-              ready = if isPure ns then b else CIf (receiveReady (Receive.coreProbe ps (snd (prog M.! n))) ps) b cold
-              tested = CIf (CApp (CVar "$regionRoom") (CVar "$loop.mark")) ready cold
-              inner = (inName n, (ps ++ extra, if n `S.member` boundaries then tested else b))
-              cycle = (cycName n, (ps ++ extra, cycBody))
-              -- a receive loop opens its region at entry, so the messages
-              -- it receives belong to its scope from the first turn: the
-              -- loop runs on the sequence number $regionOpen returns, which
-              -- keeps the call (an unused one would be dead code)
-              sequence = CApp (CVar "$regionSeq") (CInt 0)
-              entryE = CLet "$loop.seq.0" (if isPure ns then sequence else CApp (CVar "$regionOpen") sequence)
-                         (CLet "$loop.mark.0" (CApp (CVar "$regionMark") (CInt 0))
-                           (CApp (CApp (CVar "$loopLeave") (CVar "$loop.seq.0"))
-                             (foldl CApp (CVar (inName n)) (map CVar ps ++ [CVar "$loop.mark.0", CVar "$loop.seq.0"]))))
-           in if n `S.member` boundaries then [(n, (ps, entryE)), inner, cycle] else [inner]
-        make (n,b)
-          -- A generated join is ordinary control flow INSIDE this turn,
-          -- never a copied continuation. This preserves the shared DAG and
-          -- needs no invented ownership types for its scratch captures.
-          | n `S.notMember` boundaries = [(helper n, (fst (prog M.! n), b))]
-          | otherwise =
-              let ps = fst (prog M.! n)
-                  ks = kept n
-                  thunk = CApp (CVar (helper n)) (pack (map CVar ks))
-                  slots = M.fromList (zip ks [0..])
-                  unpack p = case M.lookup p slots of
-                    Nothing -> CInt 0 -- dead (possibly polymorphic) forwarding slot
-                    Just i -> if length ks == 1 then CVar "$receive.state" else CProj i (CVar "$receive.state")
-                  unpacked = foldr (\p body -> CLet p (unpack p) body) b ps
-                  -- the runtime frees the thunk and, when the stub packed
-                  -- two or more live parameters, the tuple it made for them
-                  -- (runtime.c g_receive_loop): the count says which
-               in [(n, (ps, CApp (CApp (CVar "$receiveLoop") thunk) (CInt (fromIntegral (length ks))))),
-                   (helper n, (["$receive.state", "$receive.unit"], unpacked))]
 
     -- Only live, closed first-order values cross a turn. Unknown captures
     -- still cannot smuggle a Vector into state; generated joins stay inside
@@ -680,8 +546,8 @@ receiveTurns rawFloats loopRegions callRegionsOn receiveLoops persistentLoop con
 -- A region result has one explicit declaration for every generated helper.
 -- Scope/physical checks here do not claim that erased helper bodies are typed
 -- Core; their checked source interfaces and runtime protocol roles stay distinct.
-verifyRewrite :: Prog -> Rewrite -> Either String ()
-verifyRewrite before (Rewrite after _ generated _ _ (Authority _ _ _ _ earlier))=do
+verifyRewrite :: Prog -> Prog -> Rewrite -> Either String ()
+verifyRewrite before after (Rewrite _ generated _ _ (Authority _ _ _ _ earlier))=do
   let bad why=Left ("region rewrite: "++why)
       newNames=M.keysSet generated
   unless (S.null (newNames `S.intersection` M.keysSet before)) (bad "generated helper collides with an input definition")
@@ -696,14 +562,6 @@ verifyRewrite before (Rewrite after _ generated _ _ (Authority _ _ _ _ earlier))
       hooks=S.fromList ["$callPend","$callLeave","$loopLeave","$regionSeq","$regionOpen","$regionMark","$regionRoom","$receiveReady","$regionCycle","$receiveLoop","bor"]
       unknown=globals after S.\\ (globals before<>earlier<>M.keysSet after<>hooks)
   unless (S.null unknown) (bad ("unbound generated references: "++unwords (S.toList unknown)))
-
--- State bundling keeps the step at two arguments, including its dummy Unit,
--- even for the 64-argument native convention. Arity spilling has already
--- reduced larger source calls; tuples use the same wide tags as desugaring.
-pack :: [Core] -> Core
-pack [] = CInt 0 -- Unit: a capture-free step still stays delayed.
-pack [x] = x
-pack xs = CMk (case length xs of 2 -> 4; 3 -> 5; n | n <= 8 -> n + 6; n -> tupWideBase + n) 0 xs
 
 orElse :: Maybe a -> Maybe a -> Maybe a
 orElse (Just x) _ = Just x

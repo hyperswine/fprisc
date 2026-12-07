@@ -338,7 +338,8 @@ main=do
     (regionCount stagedClient==1
       && (case IR.functionBody settledClient of IR.Original->True;_->False)
       && M.keysSet (R.resultProgram callSettled)==M.keysSet (R.resultProgram callResult)
-      && any (isInfixOf "$callPend") [show (R.resultProgram callSettled M.! "client")])
+      && length (filter (=="$callPend") (freeVars (snd (R.resultProgram callSettled M.! "client"))))==1
+      && filter (isInfixOf "client:") (R.resultNotes callSettled)==["call-regions: client: 1 call(s) under a pending region"])
   let loopNative=native "loop-plan" "go n acc = if n == 0 then acc else go (n - 1) (acc + strlen (str n)). run n = go n 0." (S.fromList ["go","run"])
       loopInput=right (R.prepare loopNative)
       loopPlan=planOf loopInput
@@ -395,13 +396,33 @@ main=do
       plan=right (planFor (R.programInterfaces input))
       changedParent=native "physical" "counter n = loop = (fn k -> _ = str k; if k == 0 then 0 else loop (k - 2)); loop n." (S.singleton "counter")
       projected=right (Typed.emitProgram typed)
-      legacy=Turns.rewriteProgram plan
+      -- Reference expansion captured from the independent erased emitter.
+      -- Alpha equivalence allows the checked emitter to choose fresh locals.
+      loop=case S.toList (Turns.rewriteMembers plan) of
+        [name]->name
+        names->error ("expected one recursive counter, got "++show names)
+      inner="$loop.in."++loop
+      cycleHelper="$loop.cycle."++loop
+      v=CVar
+      call name=foldl CApp (v name)
+      step=CLet "scratch" (call "str" [v "k"])
+        (CLet "done" (call "==" [v "k",CInt 0])
+          (CIf (CTagEq 1 1 (v "done")) (CInt 0)
+            (call inner [call "-" [v "k",CInt 1],v "mark",v "seq"])))
+      innerBody=CIf (call "$regionRoom" [v "mark"]) step (call cycleHelper (map v ["k","mark","seq"]))
+      cycleBody=CLet "packed" (call "$regionCycle" [v "seq",v "k"])
+        (CLet "fresh" (call "$regionMark" [CInt 0]) (call inner (map v ["packed","fresh","seq"])))
+      entryBody=CLet "seq" (call "$regionSeq" [CInt 0])
+        (CLet "mark" (call "$regionMark" [CInt 0])
+          (call "$loopLeave" [v "seq",call inner (map v ["k","mark","seq"])]))
+      reference=M.fromList [(loop,(["k"],entryBody)),(inner,(["k","mark","seq"],innerBody)),
+        (cycleHelper,(["k","mark","seq"],cycleBody))] `M.union` planProg
   check "region planning rejects an input with a missing checked owner"
     (case planFor (M.delete "counter" (R.programInterfaces input)) of
        Left message -> "missing checked interface" `isInfixOf` message
        Right _ -> False)
   check "typed loop lowering agrees with the existing independent representation oracle"
-    (M.keysSet projected==M.keysSet legacy && and [sameFunction row (projected M.! name) | (name,row)<-M.toList legacy])
+    (M.keysSet projected==M.keysSet reference && and [sameFunction row (projected M.! name) | (name,row)<-M.toList reference])
   check "region decisions cannot borrow a different checked body's projection"
     (failed (Typed.build changedParent (M.map interfaceArity (R.programInterfaces input)) plan))
   let other=right (R.prepare (native "other" body (S.singleton "counter")))

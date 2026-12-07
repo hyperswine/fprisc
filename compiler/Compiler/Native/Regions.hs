@@ -86,41 +86,41 @@ derive measures p=Analysis p (Cost.costProgram measures M.empty p)
 -- plane's process images were never built as QOS app targets)
 -- rawFloats: a float is its bits in the word (64-bit targets), so float arithmetic allocates nothing
 data Options=Options {loopRegions :: Bool,callRegions :: Bool,receiveLoops :: Bool,persistentLoop :: Maybe String,rawFloats :: Bool} deriving (Eq,Show)
-data Result=Bypassed Program | Placed Program Analysis Turns.Rewrite Typed.Program
+data Result=Bypassed Program | Placed Program Analysis Turns.Rewrite Typed.Program C.Prog
 -- The typed program the result was placed from (typed lowering census).
 resultNative :: Result -> Native.NativeCore
 resultNative (Bypassed p)=programNative p
-resultNative (Placed p _ _ _)=programNative p
+resultNative (Placed p _ _ _ _)=programNative p
 resultProgram :: Result -> C.Prog
 resultProgram (Bypassed p)=programCore p
-resultProgram (Placed _ _ r _)=Turns.rewriteProgram r
+resultProgram (Placed _ _ _ _ projection)=projection
 -- the definitions region placement rewrote (P2 typed lowering, slice 2:
 -- these keep the erased lowering)
 resultPlacedNames :: Result -> S.Set Name
 resultPlacedNames (Bypassed _)=S.empty
-resultPlacedNames (Placed _ _ r _)=M.keysSet (M.differenceWith (\a b->if a==b then Nothing else Just a) (Turns.rewriteProgram r) (Turns.rewriteInput r))
+resultPlacedNames (Placed _ _ r _ projection)=M.keysSet (M.differenceWith (\a b->if a==b then Nothing else Just a) projection (Turns.rewriteInput r))
 resultProductParameters :: Result -> ProductParameters
 resultProductParameters result=case result of
   Bypassed p->fromProgram p
-  Placed p _ _ _->fromProgram p
+  Placed p _ _ _ _->fromProgram p
   where
     fromProgram (Program native _ layouts _ interfaces _ _)=
       checkedProductParameters layouts (programTypes (closedInput (Native.nativeClosed native))) interfaces
 resultNotes :: Result -> [String]
 resultNotes (Bypassed _)=[]
-resultNotes (Placed _ _ r _)=Turns.rewriteNotes r
+resultNotes (Placed _ _ r _ _)=Turns.rewriteNotes r
 resultGroups :: Result -> [Turns.Group]
 resultGroups (Bypassed _)=[]
-resultGroups (Placed _ _ r _)=Turns.rewriteGroups r
+resultGroups (Placed _ _ r _ _)=Turns.rewriteGroups r
 resultGenerated :: Result -> M.Map Name Turns.Generated
 resultGenerated (Bypassed _)=M.empty
-resultGenerated (Placed _ _ r _)=Turns.rewriteGenerated r
+resultGenerated (Placed _ _ r _ _)=Turns.rewriteGenerated r
 resultAnalysis :: Result -> Maybe Analysis
 resultAnalysis (Bypassed _)=Nothing
-resultAnalysis (Placed _ a _ _)=Just a
+resultAnalysis (Placed _ a _ _ _)=Just a
 resultTyped :: Result -> Maybe Typed.Program
 resultTyped (Bypassed _)=Nothing
-resultTyped (Placed _ _ _ p)=Just p
+resultTyped (Placed _ _ _ p _)=Just p
 bypass :: Program -> Result
 bypass=Bypassed
 
@@ -173,7 +173,7 @@ finish input view arities rewrite make=do
   typed<-make (programNative input) arities rewrite
   projection<-Typed.emitProgram typed
   published<-Turns.publish rewrite projection
-  pure (Placed input view published typed)
+  pure (Placed input view published typed projection)
 
 sameAuthority :: Program -> Program -> Either String ()
 sameAuthority (Program _ worldNs worldLayouts worldModel _ _ _) (Program _ ns layouts model _ _ _)=

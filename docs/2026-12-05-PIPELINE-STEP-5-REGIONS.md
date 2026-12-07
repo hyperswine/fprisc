@@ -180,10 +180,12 @@ The pair for this slice is this commit + qos `0121251`.
   exactly the checked definitions and the planned helpers, and rejects a
   missing owner or a helper name collision. Linked artifacts share a cost
   analysis of the merged definitions.
-- **The planner still constructs an erased reference rewrite.** The planner
-  verifies it before checked emission, and publication verifies the emitted
-  program. Moving reference construction into the tests would remove this
-  remaining duplicate traversal.
+- **Only the checked emitter constructs region bodies.** The planner
+  validates tail positions and records group membership, boundary roles,
+  live state and eligible call targets. Publication checks the emitted
+  declarations, parameters and free globals, and counts pending regions in
+  the actual bodies. The counter regression has an independent expected
+  expansion for its entry, inner loop and cold cycle helper.
 - **Loop twins** stay on `Core.Opt.PairReturns`, with the rest of the
   slice 2 remainder.
 - Next: constructor reuse on typed Core as a link stage after "checked
