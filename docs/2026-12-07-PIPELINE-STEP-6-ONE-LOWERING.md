@@ -681,3 +681,16 @@ image admission at 34,508 load bytes. A differential comparison on 3,840
 inputs matched the old Core rule and its resolved plan equivalent, with
 48 fusions. Inputs included shadowed primitives, extra uses of the address
 and a write argument with effects.
+
+### Kernel selection and callbacks
+
+Checked and ARC-instrumented functions now use the same traversal to select
+vector kernel sites. Native callbacks use the selected function or its recorded
+lowering failure. Imported callbacks use the same preparation and emission
+steps on demand. A synthetic record-field projection still needs a generated
+body. The representation solver and ownership instrumentation upstream still
+operate on named Core.
+
+The KernelIR suite exercises kernel emission. A separate comparison with
+revision 442e4a3c matched all 288 generated units, including 216 that selected
+kernels. It covered local and imported callbacks and elided nullary constructors.
