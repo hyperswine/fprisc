@@ -389,11 +389,17 @@ main=do
     (failed (evalState (Erase.eraseFunction (T.TypeContext [] M.empty) layout regionShadow) 0))
   let planProg=R.programCore input
       modelInput=right (V.valueModel (Source.programTypes (closedInput (Native.nativeClosed compiled))))
-      plan=right (Turns.receiveTurns False True True True Nothing (Cost.costProgram M.empty M.empty planProg)
-        (R.programInterfaces input) modelInput (Sites.compatibilitySites (M.keysSet planProg)) (M.keysSet (R.programInterfaces input)) planProg (Native.nativeJoins compiled) planProg)
+      sites=right (Sites.callSites modelInput (M.map (length . fst) planProg) (M.map Native.checkedFunction (Native.nativeDefinitions compiled)))
+      planFor faces=Turns.receiveTurns False True True True Nothing (Cost.costProgram M.empty M.empty planProg)
+        faces modelInput sites planProg (Native.nativeJoins compiled) planProg
+      plan=right (planFor (R.programInterfaces input))
       changedParent=native "physical" "counter n = loop = (fn k -> _ = str k; if k == 0 then 0 else loop (k - 2)); loop n." (S.singleton "counter")
       projected=right (Typed.emitProgram typed)
       legacy=Turns.rewriteProgram plan
+  check "region planning rejects an input with a missing checked owner"
+    (case planFor (M.delete "counter" (R.programInterfaces input)) of
+       Left message -> "missing checked interface" `isInfixOf` message
+       Right _ -> False)
   check "typed loop lowering agrees with the existing independent representation oracle"
     (M.keysSet projected==M.keysSet legacy && and [sameFunction row (projected M.! name) | (name,row)<-M.toList legacy])
   check "region decisions cannot borrow a different checked body's projection"

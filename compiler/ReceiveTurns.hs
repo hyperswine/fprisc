@@ -134,8 +134,9 @@ validateSource (Rewrite _ _ _ groups _ (Authority before membership context shar
       unless (length oldPs==length newPs && newLive `S.isSubsetOf` oldLive) (bad ("dead argument became observable at "++n))
 
 receiveTurns :: Bool -> Bool -> Bool -> Bool -> Maybe String -> M.Map Name (CostEq,CostEq) -> M.Map Name Interface
-             -> Region.ValueModel -> Sites.CallSites -> S.Set Name -> Prog -> S.Set Name -> Prog -> Either String Rewrite
-receiveTurns rawFloats loopRegions callRegionsOn receiveLoops persistentLoop contextEqs interfaces model sites shared context joins prog = do
+             -> Region.ValueModel -> Sites.CallSites -> Prog -> S.Set Name -> Prog -> Either String Rewrite
+receiveTurns rawFloats loopRegions callRegionsOn receiveLoops persistentLoop contextEqs interfaces model sites context joins prog = do
+  unless (M.keysSet prog `S.isSubsetOf` M.keysSet interfaces) (Left "region planner: missing checked interface")
   let result=Rewrite final (notes++callNotes) generated selectedGroups callTargets (Authority prog (M.keysSet membership) context shared S.empty)
   verifyRewrite prog result
   pure result
@@ -154,16 +155,15 @@ receiveTurns rawFloats loopRegions callRegionsOn receiveLoops persistentLoop con
     reaches graph seeds = fix seeds
       where fix known = let next = known `S.union` M.keysSet (M.filter (not . S.null . S.intersection known) graph)
                          in if next == known then known else fix next
-    -- Only explicit shared identities cross the context boundary. Checked
-    -- private code has a stable owner; compatibility counters remain local.
+    shared = M.keysSet interfaces
     effect names =
       let seeds = S.fromList names
           external = reaches (edges context) seeds `S.intersection` shared
        in reaches (edges prog) (seeds `S.union` external)
     receivers = effect ["receive", "receiveFrom", "receiveRes", "receiveNow", "receiveFromRes", "receiveFromNow", "receiveUntil", "receiveFromUntil"]
     managed = effect ["Sys.poolReset", "Sys.arena", "Sys.loop", "Sys.loopWith", "$receiveLoop", "$loopLeave"]
-    recGroups = [ns | CyclicSCC ns <- stronglyConnComp
-                  [(n, n, S.toList (refs ps b `S.intersection` M.keysSet prog)) | (n,(ps,b)) <- M.toList prog]]
+    components = stronglyConnComp [(n,n,S.toList refsN) | (n,refsN)<-M.toList (edges prog)]
+    recGroups = [ns | CyclicSCC ns <- components]
     receiveGroups = [ns | ns <- recGroups, any (`S.member` receivers) ns]
     -- a pure tail-recursive group is a boundary when its iteration allocates
     -- (rule 2 of the proposal: the arguments are the state, the rest scratch)
@@ -210,7 +210,7 @@ receiveTurns rawFloats loopRegions callRegionsOn receiveLoops persistentLoop con
     callCandidates=[g | (g,(ps,_))<-M.toList (prog `M.union` context),costly g (length ps)]
     callCandidateSet=S.fromList callCandidates
     callTargets=if not callRegionsOn then M.empty else M.fromList
-      [(n,targets) | (n,body)<-M.toList prog,M.member n interfaces,not (nestedOwner n),
+      [(n,targets) | (n,body)<-M.toList prog,
         let targets=S.filter (\g->g `S.member` callCandidateSet && copyableAt n g && not (sameGroup n g) && not (writesOwned n g)) (refs (fst body) (snd body)),
         not (S.null targets)]
     sameGroup a b=case (M.lookup a sccIx,M.lookup b sccIx) of (Just x,Just y)->x==y;_->False
@@ -221,37 +221,6 @@ receiveTurns rawFloats loopRegions callRegionsOn receiveLoops persistentLoop con
     -- no call region around a call of a twin.
     writesOwned _ callee=ownedTwin callee
     ownedTwin name="$worker.mapown." `isInfixOf` name || "$worker.spine." `isInfixOf` name
-    -- a function its callers wrap needs no call region of its own around a
-    -- call: the callee's scratch dies with the enclosing pending region a few
-    -- frames up.  Only for a function outside every recursion, so what waits
-    -- for that region is bounded by its static call sites (a recursive one
-    -- would hold its callees' scratch for the whole recursion).
-    -- and only for a function no other unit can name, every reference to it
-    -- in this unit a saturated call some caller wraps: an entry point, a
-    -- function value or a call a caller does not wrap keeps its regions
-    nestedOwner n=S.notMember n recursive && S.notMember n shared && case M.lookup n prog of
-      Just (ps,_) | costly n (length ps) ->
-        let users=[m | (m,(_,b))<-M.toList prog, m/=n, S.member n (refs [] b)]
-        in not (null users) && all (\m->wraps m n (length ps)) users
-      _ -> False
-    wraps m n k=case M.lookup m prog of
-      Just (mps,b) -> M.member m interfaces && not (nestedOwner m) && copyableAt m n && not (sameGroup m n)
-                      && onlySaturated n k (S.fromList mps) b
-      Nothing -> False
-    -- every occurrence of n is the head of a call with k arguments
-    onlySaturated n k bound e=case spine e of
-      (CVar g,as) | g==n -> S.notMember n bound && length as==k && all (onlySaturated n k bound) as
-      (h,as@(_:_)) -> onlySaturated n k bound h && all (onlySaturated n k bound) as
-      _ -> case e of
-        CVar g -> g/=n || S.member n bound
-        CLam xs b -> onlySaturated n k (bound `S.union` S.fromList xs) b
-        CLet x a b -> onlySaturated n k bound a && onlySaturated n k (S.insert x bound) b
-        CIf c a b -> all (onlySaturated n k bound) [c,a,b]
-        CMk _ _ fs -> all (onlySaturated n k bound) fs
-        CTagEq _ _ x -> onlySaturated n k bound x
-        CProj _ x -> onlySaturated n k bound x
-        _ -> True
-    recursive=S.fromList (concat [c | CyclicSCC c<-stronglyConnComp [(m,m,S.toList (refs ps b `S.intersection` M.keysSet prog)) | (m,(ps,b))<-M.toList prog]])
     describe ns=concatMap one ns
       where
         boundaries=entries ns
@@ -297,7 +266,7 @@ receiveTurns rawFloats loopRegions callRegionsOn receiveLoops persistentLoop con
     -- result)? What such a value does when applied is not known here.
     appliesValue n = let (ps, b) = prog M.! n in go (S.fromList ps) b
       where
-        go bound e = case spine e of
+        go bound e = case spineOf e of
           (h, as@(_ : _)) -> (case h of CVar g -> S.member g bound; _ -> True) || any (go bound) as
           _ -> case e of
             CLet x a b' -> go bound a || go (S.insert x bound) b'
@@ -372,7 +341,7 @@ receiveTurns rawFloats loopRegions callRegionsOn receiveLoops persistentLoop con
           ("f64frombits", [_, _]) | rawFloats, M.notMember g prog -> Just False
           ("f32frombits", [_]) | rawFloats, M.notMember g prog -> Just False
           _ -> Nothing
-        groupCall bound e = case spine e of
+        groupCall bound e = case spineOf e of
           (CVar g, as) | not (S.member g bound), S.member g group, not (null as) -> Just as
           _ -> Nothing
         reach bound e = case groupCall bound e of
@@ -425,7 +394,7 @@ receiveTurns rawFloats loopRegions callRegionsOn receiveLoops persistentLoop con
              in (if asRes then argAlloc bound a else rawAlloc bound a) || argAlloc bound' b'
           CIf c t f -> rawAlloc bound c || argAlloc bound t || argAlloc bound f
           _ -> rawAlloc bound e
-        rawAlloc bound e = case spine e of
+        rawAlloc bound e = case spineOf e of
           (CVar g, as) | not (S.member g bound), not (null as) ->
             if S.member g group then any (argAlloc bound) as
             else if S.member g still && fmap (length . fst) (M.lookup g prog) == Just (length as) then any (rawAlloc bound) as
@@ -460,7 +429,7 @@ receiveTurns rawFloats loopRegions callRegionsOn receiveLoops persistentLoop con
     -- function of the program) or an unknown argument ("?..."); an
     -- undeclared primitive is a constant (I64 boxing, a string op's result)
     growingOmega nm = M.member nm prog || M.member nm context || take 1 nm == "?"
-    sccIx = M.fromList [(n, i) | (i, c) <- zip [0 :: Int ..] (stronglyConnComp [(n, n, S.toList (refs ps b `S.intersection` M.keysSet prog)) | (n, (ps, b)) <- M.toList prog]), n <- flat c]
+    sccIx = M.fromList [(n, i) | (i, c) <- zip [0 :: Int ..] components, n <- flat c]
       where flat (AcyclicSCC n) = [n]; flat (CyclicSCC ns) = ns
     costly g arity = case (M.lookup g prog `orElse` M.lookup g context,M.lookup g interfaces,M.lookup g callEqs) of
       (Just (ps,_),Just signature,Just (_,eq)) | length ps==arity,interfaceArity signature==arity,
@@ -484,14 +453,12 @@ receiveTurns rawFloats loopRegions callRegionsOn receiveLoops persistentLoop con
         -- loop's own boundary only reclaims per slab of its iteration.  Not the
         -- generated bookkeeping helpers. Their explicit roles, rather than
         -- a spelling convention, decide which bodies can contain call regions.
-        eligible n = M.member n prog && not (nestedOwner n) && (M.member n interfaces ||
-          maybe False ((==LoopInner) . generatedKind) (M.lookup n generated))
+        eligible n = M.member n prog
         rewritten' = M.mapWithKey (\n (ps, b) -> if eligible n then let (b', k) = wrap n (S.fromList ps) 0 b in ((ps, b'), k) else ((ps, b), 0)) p
         site n _ = fst (rewritten' M.! n)
         counts = M.map snd rewritten'
-        sameGroup a b = case (M.lookup a sccIx, M.lookup b sccIx) of (Just x, Just y) -> x == y; _ -> False
         -- wrap: (expression, sites so far) -> (expression', sites)
-        wrap n bound k e = case spine e of
+        wrap n bound k e = case spineOf e of
           (CVar g, as@(_ : _)) | S.notMember g bound, not (sameGroup n g), S.notMember g quiet, copyableAt n g, costly g (length as), not (writesOwned n g) ->
             -- the arguments are evaluated inside the pending region, as part
             -- of the call: a trip moves only later allocations to the arena,
@@ -589,7 +556,7 @@ receiveTurns rawFloats loopRegions callRegionsOn receiveLoops persistentLoop con
         tailE bound = \case
           CLet x a b | not (mentions bound a) -> CLet x a <$> tailE (S.insert x bound) b
           CIf c t f | not (mentions bound c) -> CIf c <$> tailE bound t <*> tailE bound f
-          e | (CVar n, args) <- spine e,
+          e | (CVar n, args) <- spineOf e,
               n `S.member` group, n `S.notMember` bound,
               length args == length (fst (prog M.! n)),
               not (any (mentions bound) args) ->
@@ -620,7 +587,7 @@ receiveTurns rawFloats loopRegions callRegionsOn receiveLoops persistentLoop con
         loopE bound = \case
           CLet x a b | not (mentions bound a) -> CLet x a <$> loopE (S.insert x bound) b
           CIf c t f | not (mentions bound c) -> CIf c <$> loopE bound t <*> loopE bound f
-          e | (CVar g, args) <- spine e,
+          e | (CVar g, args) <- spineOf e,
               g `S.member` group, g `S.notMember` bound,
               length args == length (fst (prog M.! g)),
               not (any (mentions bound) args) ->
@@ -710,8 +677,6 @@ receiveTurns rawFloats loopRegions callRegionsOn receiveLoops persistentLoop con
     -- ending at a join is not proof that the join itself cannot return.
     nonReturning n = Analysis.nonReturning prog (M.findWithDefault S.empty n membership)
 
-spine :: Core -> (Core,[Core])
-spine = go [] where go as (CApp f a) = go (a:as) f; go as h = (h,as)
 -- A region result has one explicit declaration for every generated helper.
 -- Scope/physical checks here do not claim that erased helper bodies are typed
 -- Core; their checked source interfaces and runtime protocol roles stay distinct.

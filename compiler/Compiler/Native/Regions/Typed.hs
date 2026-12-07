@@ -23,16 +23,16 @@ import qualified Data.Set as S
 import Control.Monad.State.Strict
 import Control.Monad (unless, forM)
 
-data Program=Program Native.NativeCore Turns.Rewrite (M.Map Name R.Function) (S.Set Name) (S.Set Name)
-programFunctions (Program _ _ fs _ _)=fs
-programHelpers (Program _ _ fs names _)=M.map R.functionContract (M.restrictKeys fs names)
+data Program=Program Native.NativeCore Turns.Rewrite (M.Map Name R.Function) (S.Set Name)
+programFunctions (Program _ _ fs _)=fs
+programHelpers (Program _ _ fs names)=M.map R.functionContract (M.restrictKeys fs names)
 
 -- Later helper-body passes publish and verify a complete changed graph.
 -- Original parent definitions are not editable through this projection.
 rewriteHelpers :: (R.Function -> Either String R.Function) -> Program -> Either String Program
-rewriteHelpers pass (Program native rewrite fs helpers blocked)=do
+rewriteHelpers pass (Program native rewrite fs helpers)=do
   changed<-M.traverseWithKey (\name f->if name `S.member` helpers then pass f else Right f) fs
-  let result=Program native rewrite changed helpers blocked
+  let result=Program native rewrite changed helpers
   verifyProgram result
   pure result
 
@@ -51,17 +51,16 @@ buildWith :: Bool -> Native.NativeCore -> M.Map Name Int -> Turns.Rewrite -> Eit
 buildWith everywhere native arities rewrite=do
   unless (eraseLayoutCasts (Native.nativeProgram native)==Turns.rewriteInput rewrite)
     (Left "typed regions: plan belongs to another input projection")
+  unless (Turns.rewriteMembers rewrite `S.isSubsetOf` M.keysSet available)
+    (Left "typed regions: planned group has no checked source entry")
   (functions,_)<-runStateT make 0
-  let result=Program native rewrite functions helperNames blocked
+  let result=Program native rewrite functions helperNames
   verifyProgram result
   pure result
   where
     available=Native.nativeDefinitions native
-    selected=[g | g<-Turns.rewriteGroups rewrite,all (`M.member` available) (Turns.groupMembers g)]
-    blocked=S.unions [S.fromList (Turns.groupMembers g) | g<-Turns.rewriteGroups rewrite,
-      not (all (`M.member` available) (Turns.groupMembers g))]
-    groups=M.fromList [(n,g) | g<-selected,n<-Turns.groupMembers g]
-    helpers=M.filter ((`M.member` groups) . Turns.generatedSource) (Turns.rewriteGenerated rewrite)
+    groups=M.fromList [(n,g) | g<-Turns.rewriteGroups rewrite,n<-Turns.groupMembers g]
+    helpers=Turns.rewriteGenerated rewrite
     helperNames=M.keysSet helpers
     closed=Native.nativeClosed native
     source=closedInput closed
@@ -72,7 +71,7 @@ buildWith everywhere native arities rewrite=do
     namespace=choose (0::Int)
       where choose n=let ns=Namespace (parent++"/regions/"++show n)
                      in if ns `S.member` namespaces then choose (n+1) else ns
-    occupied=S.fromList (map T.binderName binders)<>M.keysSet (Turns.rewriteProgram rewrite)
+    occupied=S.fromList (map T.binderName binders)<>M.keysSet available<>helperNames
     freshId=do n<-get;put (n+1);pure (BinderId namespace n)
     control stem ty=do
       uid@(BinderId _ n)<-freshId
@@ -102,7 +101,7 @@ buildWith everywhere native arities rewrite=do
     wrap name f=let (body,changed)=wrapCalls arities (calls name) (scope f) (T.functionBody f)
                 in (f {T.functionBody=body},changed)
     make=do
-      originals<-forM (M.toList (M.withoutKeys available blocked)) $ \(name,definition)->do
+      originals<-forM (M.toList available) $ \(name,definition)->do
         let owner=Native.checkedOwner definition;f=Native.checkedFunction definition;contracts=Native.checkedContracts definition
         let (original,changed)=wrap name f
             ps=T.functionParameters original
@@ -157,12 +156,10 @@ buildWith everywhere native arities rewrite=do
       pure (M.fromList (originals++generated))
 
 verifyProgram :: Program -> Either String ()
-verifyProgram (Program native rewrite fs helpers blocked)=Verify.verifyRegions native rewrite fs helpers blocked
+verifyProgram (Program native rewrite fs helpers)=Verify.verifyRegions native rewrite fs helpers
 
 emitProgram :: Program -> Either String Prog
-emitProgram (Program native rewrite fs _ _)=do
-  outputs<-traverse one fs
-  pure (eraseLayoutCasts outputs `M.union` Turns.rewriteProgram rewrite)
+emitProgram (Program native rewrite fs _)=eraseLayoutCasts <$> traverse one fs
   where
     closed=Native.nativeClosed native;input=closedInput closed;types=Source.programTypes input;layouts=closedLayouts closed
     one f=do

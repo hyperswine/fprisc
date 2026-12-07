@@ -174,10 +174,16 @@ The pair for this slice is this commit + qos `0121251`.
   receive state) that are not source types, so they stay in the region
   program (`Core.Region.Syntax`). A typed stage after placement reads the
   plan to know which functions are loop members.
-- **A group with a member that has no checked definition** keeps the erased
-  bodies the planner made for it, from the program as it was at the plan.
-  They are valid in the final program (no stage removes a definition), but a
-  call in them does not reach a twin made later.
+- **Every placed function has a checked owner.** Preparation requires a
+  checked interface for each local definition. Call-region evidence comes
+  from the caller's checked body. Emission verifies that the result contains
+  exactly the checked definitions and the planned helpers, and rejects a
+  missing owner or a helper name collision. Linked artifacts share a cost
+  analysis of the merged definitions.
+- **The planner still constructs an erased reference rewrite.** The planner
+  verifies it before checked emission, and publication verifies the emitted
+  program. Moving reference construction into the tests would remove this
+  remaining duplicate traversal.
 - **Loop twins** stay on `Core.Opt.PairReturns`, with the rest of the
   slice 2 remainder.
 - Next: constructor reuse on typed Core as a link stage after "checked

@@ -24,8 +24,8 @@ import Control.Monad (unless,forM_)
 import qualified Data.Map.Strict as M
 import qualified Data.Set as S
 
-verifyRegions :: Native.NativeCore -> Turns.Rewrite -> M.Map Name R.Function -> S.Set Name -> S.Set Name -> Either String ()
-verifyRegions native rewrite fs helpers blocked=do
+verifyRegions :: Native.NativeCore -> Turns.Rewrite -> M.Map Name R.Function -> S.Set Name -> Either String ()
+verifyRegions native rewrite fs helpers=do
   let closed=Native.nativeClosed native;input=closedInput closed;types=Source.programTypes input
       original=Native.nativeDefinitions native
       plannedGroups=M.fromList [(n,g) | g<-Turns.rewriteGroups rewrite,n<-Turns.groupMembers g]
@@ -33,7 +33,9 @@ verifyRegions native rewrite fs helpers blocked=do
       bad why=Left ("typed region program: "++why)
       protocolNames=helpers<>S.fromList (map hookName [CallPending,CallLeave,LoopLeave,SequenceNumber,Open,PoolMark,HasRoom,ReceiveReady,Cycle,ReceiveLoop])
   unless (length ids==S.size (S.fromList ids)) (bad "binder identity shared by emitted functions")
-  unless ((M.keysSet original S.\\ blocked) `S.isSubsetOf` M.keysSet fs) (bad "lost a checked source entry")
+  unless (helpers==M.keysSet (Turns.rewriteGenerated rewrite) &&
+          M.keysSet fs==M.keysSet original<>helpers &&
+          S.null (helpers `S.intersection` M.keysSet original)) (bad "checked source and planned helper entries do not match")
   forM_ (M.toList fs) $ \(name,f)->do
     let source=R.functionSource f
         ps=T.functionParameters source

@@ -152,19 +152,18 @@ checkInlining compile=do
       known=T.Function "known" [] (application (TC "String"))
       owned=T.Function "owned" [] (application (TC "Token"))
       mixed=T.Function "mixed" [] (expression (TV 701) (T.Sequence (T.functionBody known) (T.functionBody unknown)))
-      arities=M.fromList [("callee",1),("unknown",0),("known",0),("owned",0),("mixed",0),("compat",0)]
+      arities=M.fromList [("callee",1),("unknown",0),("known",0),("owned",0),("mixed",0)]
       model=right (Region.valueModel context)
       sites=right (Sites.callSites model arities (M.fromList
-        [("unknown",Just unknown),("known",Just known),("owned",Just owned),("mixed",Just mixed),("compat",Nothing)]))
+        [("unknown",unknown),("known",known),("owned",owned),("mixed",mixed)]))
   check "region call-site witnesses are independently well typed"
     (all ((==Right ()).verifyFunction context) [unknown,known,owned,mixed])
   check "known copyable occurrences authorize regions" (Sites.mayCopyResult sites "known" "callee")
   check "unknown, owned, mixed or absent checked sites do not inherit ABI copyability"
     (all (\owner->not (Sites.mayCopyResult sites owner "callee")) ["unknown","owned","mixed","absent"]
       && not (Sites.mayCopyResult sites "known" "other"))
-  check "compatibility retains its explicit declaration-only boundary" (Sites.mayCopyResult sites "compat" "callee")
   check "region call-site owner/arity mismatches refuse"
-    (failed (Sites.callSites model (M.insert "known" 1 arities) (M.singleton "known" (Just known))))
+    (failed (Sites.callSites model (M.insert "known" 1 arities) (M.singleton "known" known)))
   -- The second callback pass sees aliases introduced by inlining. A dead
   -- callback formal can still appear syntactically through an unused staged
   -- match slot; remove that slot/alias before removing the formal itself.

@@ -20,7 +20,6 @@ import qualified Core.Region.CallSites as Sites
 import qualified Core.Region.Types as Region
 import Core.Opt.Representation (eraseLayoutCasts)
 import Core.Opt.ProductParameters
-import Core.Analysis (qualifyPrivate,programNames)
 import Core.Analysis (sameFunction)
 import qualified ReceiveTurns as Turns
 import qualified Cost
@@ -30,13 +29,13 @@ import Data.List (foldl')
 import qualified Data.Map.Strict as M
 import qualified Data.Set as S
 
-data Program=Program Native.NativeCore Namespace Layouts Region.ValueModel (M.Map Name Interface) (S.Set Name) C.Prog (S.Set Name)
+data Program=Program Native.NativeCore Namespace Layouts Region.ValueModel (M.Map Name Interface) C.Prog (S.Set Name)
 programNative :: Program -> Native.NativeCore
-programNative (Program native _ _ _ _ _ _ _)=native
+programNative (Program native _ _ _ _ _ _)=native
 programCore :: Program -> C.Prog
-programCore (Program _ _ _ _ _ _ p _)=p
+programCore (Program _ _ _ _ _ p _)=p
 programInterfaces :: Program -> M.Map Name Interface
-programInterfaces (Program _ _ _ _ fs _ _ _)=fs
+programInterfaces (Program _ _ _ _ fs _ _)=fs
 
 prepare :: Native.NativeCore -> Either String Program
 prepare native=do
@@ -44,14 +43,14 @@ prepare native=do
       source=closedInput closed
       p=eraseLayoutCasts (Native.nativeProgram native)
       interfaces=closedInterfaces closed
-      shared=M.keysSet interfaces
+  unless (M.keysSet p == M.keysSet interfaces) (Left "region input: definitions and checked owners differ")
   model<-Region.valueModel (programTypes source)
   mapM_ (\(name,f)->case M.lookup name p of
     Just (ps,_) | length ps==interfaceArity f->case interfaceParameters f of
       Just bs->unless (ps==map T.binderName bs) (Left ("region input: binder/erasure identity mismatch at "++name))
       Nothing->pure ()
     _->Left ("region input: physical interface mismatch at "++name)) (M.toList interfaces)
-  pure (Program native (programNamespace source) (closedLayouts closed) model interfaces shared p (Native.nativeJoins native))
+  pure (Program native (programNamespace source) (closedLayouts closed) model interfaces p (Native.nativeJoins native))
 
 data Analysis=Analysis C.Prog (M.Map Name (Cost.CostEq,Cost.CostEq))
 analysisProgram :: Analysis -> C.Prog
@@ -60,8 +59,7 @@ analysisCosts :: Analysis -> M.Map Name (Cost.CostEq,Cost.CostEq)
 analysisCosts (Analysis _ costs)=costs
 data Context=Context Program (M.Map Name Measure) Analysis
 context :: M.Map Name Measure -> Program -> Context
-context measures source=let p=analysis "$region.context." S.empty source
-                       in Context source measures (derive measures p)
+context measures source=Context source measures (derive measures (programCore source))
 -- Type instances substitute annotations and rename calls without changing
 -- parameter positions or source descent. Use the transformation's explicit
 -- origin map, never a name suffix, to carry verified measures into costing.
@@ -106,7 +104,7 @@ resultProductParameters result=case result of
   Bypassed p->fromProgram p
   Placed p _ _ _->fromProgram p
   where
-    fromProgram (Program native _ layouts _ interfaces _ _ _)=
+    fromProgram (Program native _ layouts _ interfaces _ _)=
       checkedProductParameters layouts (programTypes (closedInput (Native.nativeClosed native))) interfaces
 resultNotes :: Result -> [String]
 resultNotes (Bypassed _)=[]
@@ -126,9 +124,7 @@ resultTyped (Placed _ _ _ p)=Just p
 bypass :: Program -> Result
 bypass=Bypassed
 
--- Batch placement consumes the exact post-linked snapshots. Each private
--- compatibility namespace is scoped once, then ONE fixed-point analysis is
--- shared by every artifact. No per-artifact fallback can re-solve it.
+-- All linked artifacts share the costs of the same checked program.
 placePrograms :: Ord key => Options -> M.Map Name Measure -> M.Map key Program -> Either String (M.Map key Result)
 placePrograms opts measures programs=do
   plans<-planPrograms opts measures programs
@@ -150,18 +146,12 @@ planArities (Plan _ arities _)=arities
 planPrograms :: Ord key => Options -> M.Map Name Measure -> M.Map key Program -> Either String (M.Map key Plan)
 planPrograms opts measures programs=case M.elems programs of
   []->Right M.empty
-  first@(Program native ns layouts model _ _ p joins):_->do
-    mapM_ (sameAuthority first) (M.elems programs)
-    let reserved=S.unions (map (programNames . programCore) (M.elems programs))
-        scoped=M.fromList [(key,analysis ("$region.linked."++show i++".") reserved input)
-          | (i,(key,input))<-zip [0::Int ..] (M.toAscList programs)]
-        faces=M.unions (map programInterfaces (M.elems programs))
-        shared=S.unions [names | Program _ _ _ _ _ names _ _<-M.elems programs]
-        source=Program native ns layouts model faces shared p joins
-    world<-foldM merge M.empty (M.elems scoped)
+  first:rest->do
+    mapM_ (sameAuthority first) rest
+    let faces=M.unions (map programInterfaces (M.elems programs))
+    world<-foldM merge M.empty (map programCore (M.elems programs))
     let view=derive measures world
-        snapshot=Context source measures view
-    traverse (\input->planWith opts snapshot input view) programs
+    traverse (\input->planWith opts faces input view) programs
   where
     merge world local=do
       forM_ (M.toList (M.intersectionWith (,) world local)) $ \(name,(a,b))->
@@ -186,48 +176,28 @@ finish input view arities rewrite make=do
   pure (Placed input view published typed)
 
 sameAuthority :: Program -> Program -> Either String ()
-sameAuthority (Program _ worldNs worldLayouts worldModel _ _ _ _) (Program _ ns layouts model _ _ _ _)=
+sameAuthority (Program _ worldNs worldLayouts worldModel _ _ _) (Program _ ns layouts model _ _ _)=
   unless (ns==worldNs && model==worldModel && constructorLayouts layouts==constructorLayouts worldLayouts
     && shapeLayouts layouts==shapeLayouts worldLayouts) (Left "region context: checking namespace/layout model mismatch")
 
 -- Standalone/report clients may supply a different local body. Such a body
 -- still derives its own view and cannot borrow stale costs or interfaces.
 place :: Options -> Context -> Program -> Either String Result
-place opts context@(Context source measures base) input=do
+place opts (Context source measures base) input=do
   sameAuthority source input
   let world=analysisProgram base
-      local=analysis "$region.local." (programNames world) input
+      local=programCore input
       view=if M.isSubmapOfBy (==) local world then base else derive measures (local `M.union` world)
-  placeWith opts context input view
-
-placeWith :: Options -> Context -> Program -> Analysis -> Either String Result
-placeWith opts context input view=do
-  Plan _ arities rewrite<-planWith opts context input view
+  Plan _ arities rewrite<-planWith opts (programInterfaces source) input view
   finish input view arities rewrite Typed.build
 
-planWith :: Options -> Context -> Program -> Analysis -> Either String Plan
-planWith opts (Context source@(Program _ _ _ _ worldFaces worldShared _ _) _ _)
-      input@(Program _ _ _ model faces shared p joins) view=do
-  sameAuthority source input
+planWith :: Options -> M.Map Name Interface -> Program -> Analysis -> Either String Plan
+planWith opts worldFaces (Program native _ _ model faces p joins) view=do
   let allCode=analysisProgram view
-      -- Changed compatibility bodies cannot acquire an interface merely
-      -- because another checked artifact uses the same spelling.
-      signatures=faces `M.union` M.withoutKeys worldFaces (M.keysSet p)
+      signatures=faces `M.union` worldFaces
       arities=M.map (length . fst) allCode
-      checked=Native.nativeDefinitions (programNative input)
-  sites<-Sites.callSites model arities (M.mapWithKey (\name _->Native.checkedFunction <$> M.lookup name checked) p)
+      checked=M.map Native.checkedFunction (Native.nativeDefinitions native)
+  sites<-Sites.callSites model arities checked
   rewrite<-Turns.receiveTurns (rawFloats opts) (loopRegions opts) (callRegions opts) (receiveLoops opts) (persistentLoop opts) (analysisCosts view) signatures model sites
-    (shared<>worldShared) allCode joins p
+    allCode joins p
   pure (Plan view (M.map interfaceArity signatures) rewrite)
-
--- Scope only compatibility auxiliaries for cross-view cost/effect analysis.
--- The emitted program is untouched. In particular, two independent legacy
--- fresh counters cannot accidentally identify each other's lifted_1.
-analysis :: String -> S.Set Name -> Program -> C.Prog
-analysis stem reserved (Program _ _ _ _ _ shared p _)=qualifyPrivate prefix shared p
-  where
-    occupied=reserved<>programNames p
-    private=M.keysSet p S.\\ shared
-    prefix=fresh (0::Int)
-    fresh n=let candidate=stem++show n++"."
-            in if S.null (S.map (candidate++) private `S.intersection` occupied) then candidate else fresh (n+1)
