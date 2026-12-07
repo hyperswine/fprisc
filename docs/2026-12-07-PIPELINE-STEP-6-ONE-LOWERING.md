@@ -55,3 +55,17 @@ erased lowering is no longer a fallback and nothing is lowered twice.
   (`tests/builtin_arc.fpr`, bare-metal builtin).
 - pos1 compile allocation: 71.57 GB, unchanged (the comparison never ran in
   a default compile). `codegenRev` stays 290.
+
+## Vector kernel callers
+
+Native selection now gives each typed function builder its final rewrite
+options and primitive table before lowering. Functions with vector kernel
+sites used to require a successful ordinary lowering followed by a second
+lowering with the kernel symbols installed. Production callers no longer
+request either an initial CFG or a reconstructed Core plan. The independent
+LowerTyped tests still compare typed and erased lowering.
+
+Six POSIX fixtures covering scalar, F32, record, floating-point record,
+map-as and pair-sum kernels produced identical root and imported assembly
+before and after the change. All 22 native kernel selections matched.
+Kernel callback bodies still pass through the separate path in emitSpecs.

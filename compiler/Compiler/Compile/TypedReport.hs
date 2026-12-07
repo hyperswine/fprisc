@@ -7,10 +7,8 @@ module Compiler.Compile.TypedReport
   )
 where
 
-import Codegen (Emission (..), Target (..), TypedUse (..), foreignEntries, planRewrites, tgtName, tgtPolicy)
-import Codegen.IR (Fn)
-import Codegen.Lower (Prim)
-import Codegen.LowerTyped (Rewrites)
+import Codegen (Emission (..), Target (..), TypedUse (..), tgtName, tgtPolicy)
+import Codegen.LowerTyped (FunctionBuilder)
 import Compiler.CommandLine (CompileArguments (..))
 import qualified Compiler.Native.Regions as Regions
 import qualified Compiler.Native.TypedLowering as TypedLowering
@@ -18,7 +16,6 @@ import qualified Compiler.Options as Options
 import Control.Monad (unless, when)
 import Core.Syntax (Core (..), Prog)
 import Data.List (intercalate, isPrefixOf)
-import qualified Data.Map.Lazy as ML
 import qualified Data.Map.Strict as M
 import qualified Data.Set as S
 import System.Exit (exitFailure)
@@ -89,24 +86,20 @@ reportTurns opts codegen diagnostic result =
 -- The typed lowering of a unit: every function it emits, lowered from its
 -- typed body (docs/2026-12-07-PIPELINE-STEP-6-ONE-LOWERING.md). The ARC
 -- profile is given none: its program is the ownership pass's Core.
-prepareTypedInput :: Target -> Regions.Result -> S.Set String -> M.Map String Int -> Prog -> IO (TypedLowering.Lowered, Maybe (M.Map String (Fn, ([String], Core))), M.Map String (Rewrites -> M.Map String Prim -> Either String (Fn, ([String], Core))), S.Set String)
+prepareTypedInput :: Target -> Regions.Result -> S.Set String -> M.Map String Int -> Prog -> IO (TypedLowering.Lowered, Maybe (M.Map String FunctionBuilder), S.Set String)
 prepareTypedInput linkedTgt result emitted extArities local = do
   let placedNames = Regions.resultPlacedNames result
       lowered =
         TypedLowering.typedFunctions
-          (planRewrites linkedTgt)
           (tgtPolicy linkedTgt)
           extArities
-          (foreignEntries linkedTgt)
           (Regions.resultNative result)
           (Regions.resultTyped result)
-          placedNames
           emitted
           local
   pure
     ( lowered,
-      if tgtArc linkedTgt then Nothing else Just (ML.intersectionWith (,) (TypedLowering.loweredFns lowered) (TypedLowering.loweredCores lowered)),
-      if tgtArc linkedTgt then M.empty else TypedLowering.loweredAgain lowered,
+      if tgtArc linkedTgt then Nothing else Just (TypedLowering.loweredBuilders lowered),
       placedNames `S.difference` TypedLowering.loweredPlaced lowered
     )
 
@@ -121,10 +114,7 @@ reportTypedLowering lowered label emission = do
         ++ " variant=" ++ n (tuVariant use)
         ++ " regions=" ++ show (S.size (TypedLowering.loweredPlaced lowered))
         ++ " core=" ++ n (tuCore use)
-        ++ " refused=" ++ n (TypedLowering.loweredRefused lowered)
-        ++ concat
-          [ " refused_by=" ++ intercalate ";" (take 3 [f ++ ":" ++ why | (f, why) <- TypedLowering.loweredRefused lowered])
-            | not (null (TypedLowering.loweredRefused lowered))
-          ]
+        ++ " refused=" ++ n (tuRefused use)
+        ++ concat [" refused_by=" ++ intercalate ";" (take 3 [f ++ ":" ++ why | (f, why) <- tuRefused use]) | not (null (tuRefused use))]
         ++ " unit=" ++ label
     )

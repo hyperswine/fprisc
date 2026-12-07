@@ -51,7 +51,7 @@ import Core.Primitives (corePrims, primArities, entryTickName)
 import Core.Opt.Normalize (normIn, indexedMemory)
 import Core.Opt.Vector
 import Core.Opt.Vector.Plan
-import Codegen.LowerTyped (Rewrites (..))
+import Codegen.LowerTyped (FunctionBuilder, Rewrites (..))
 import Core.Typed.VariantReturns (isVariantTwin)
 import Core.Opt.ProductParameters
 
@@ -127,7 +127,8 @@ data Emission = Emission
 data TypedUse = TypedUse
   { tuTyped :: [String],
     tuVariant :: [String],
-    tuCore :: [String] }
+    tuCore :: [String],
+    tuRefused :: [(String, String)] }
 
 rv64, rv32 :: Target
 rv64 = Target {tgtW=8,tgtName="rv64",tgtFuel=True,tgtArc=False,tgtWeak=False,tgtHeapProof=False,tgtStackReport=False,
@@ -228,11 +229,6 @@ normalizesLiterals tgt = reuses tgt && tgtScalarFast tgt
 planRewrites :: Target -> Rewrites
 planRewrites tgt = Rewrites {rewriteLets = normalizesLiterals tgt, rewriteStrings = reuses tgt, rewriteKernels = Nothing}
 
--- A typed function lowered again with other plan rewrites and primitives
--- (Compiler.Native.TypedLowering.loweredAgain): its native function and the
--- Core its plan then stands for.
-type Relower = Rewrites -> M.Map String Prim -> Either String (Fn, ([String], Core))
-
 foreignEntries :: Target -> M.Map String Prim
 foreignEntries tgt =
   M.union
@@ -276,8 +272,8 @@ x64Tune nm
   | x64Frames nm = (nmTune nm) {tuneShrinkWrap = True}
   | otherwise = (nmTune nm) {tuneSplit = False}
 
-nativeSelect :: Maybe (M.Map String (Fn, ([String], Core))) -> M.Map String Relower -> S.Set String -> Target -> Bool -> NativeMode -> CheckedKinds -> ScalarSignatures -> M.Map String Int -> SymbolPolicy -> Prog -> Prog -> ([(String, SpecPlan)], M.Map String NativeFn, [(String, String)], [String], [Heap.Equation], TypedUse, LoweredIR)
-nativeSelect plans again placed tgt spec nm vkinds sigs ext exps prog emitted =
+nativeSelect :: Maybe (M.Map String FunctionBuilder) -> S.Set String -> Target -> Bool -> NativeMode -> CheckedKinds -> ScalarSignatures -> M.Map String Int -> SymbolPolicy -> Prog -> Prog -> ([(String, SpecPlan)], M.Map String NativeFn, [(String, String)], [String], [Heap.Equation], TypedUse, LoweredIR)
+nativeSelect plans placed tgt spec nm vkinds sigs ext exps prog emitted =
   (\(a,b,c,d,e) -> (a,b,c,d,e,typedUse,loweredIR)) $ case verifyProgramWidth (policyWidth (tgtPolicy tgt)) lowered0 >> verifyProgramWidth (policyWidth (tgtPolicy tgt)) lowered of
     Left err -> error ("typed-ir: " ++ err)
     Right () -> case nmBackend nm of
@@ -354,7 +350,14 @@ nativeSelect plans again placed tgt spec nm vkinds sigs ext exps prog emitted =
     -- representation selection) or an IR test's, lowered by the shared
     -- emission core.
     lowerCore defs = lowerProgram (tgtPolicy tgt) sigs lookupProg defs ext (M.union kernelPrims (foreignEntries tgt))
-    typed0 = fromMaybe M.empty plans
+    typed = M.mapWithKey build (M.restrictKeys (fromMaybe M.empty plans) (M.keysSet eligible))
+    build n builder = case builder rewrites prims of
+      Left why -> error ("typed-ir: " ++ n ++ ": " ++ why)
+      Right fn -> fn
+      where
+        (rewrites, prims) = case M.lookup n rewritten of
+          Just (_, _ : _) -> ((planRewrites tgt) {rewriteKernels = Just kernelOracle}, M.union kernelPrims (foreignEntries tgt))
+          _ -> (planRewrites tgt, foreignEntries tgt)
     authoritative = M.keysSet (M.filterWithKey standing typed) `S.union` variantFns
     -- Variant returns are made on typed Core (Core.Typed.VariantReturns) and
     -- written only by the typed lowering: a twin's erased body still builds
@@ -364,33 +367,26 @@ nativeSelect plans again placed tgt spec nm vkinds sigs ext exps prog emitted =
     variantFns = M.keysSet (M.filterWithKey (\n (_, b) -> isVariantTwin n || any isVariantTwin (freeVars b)) eligible)
     variantMissing = [n | n <- S.toList variantFns, M.notMember n typed]
     -- Region placement must be accounted for, and the selected body must
-    -- match the kernel rewrite. A kernel site also needs its typed lowering
-    -- with that site installed (kernelTyped).
+    -- match the kernel rewrite.
     standing n _ = S.notMember n placed
-      && maybe False (\(_, ks) -> null ks || M.member n kernelTyped) (M.lookup n rewritten)
       && maybe False (\body -> fmap fst (M.lookup n rewritten) == Just body) (M.lookup n eligible)
-    -- Vector kernel sites on the typed plan (Codegen.LowerTyped.kernelPlan):
-    -- a function with sites is lowered again, its plan given the sites this
-    -- emission makes, from the same decisions (kernelOracle), so that it
-    -- calls the same kernels.
-    kernelTyped = M.fromList
-      [ (n, relowered)
-      | (n, (_, _ : _)) <- M.toList rewritten, M.member n typed0, Just relower <- [M.lookup n again],
-        Right relowered <- [relower (planRewrites tgt) {rewriteKernels = Just kernelOracle} (M.union kernelPrims (foreignEntries tgt))] ]
-    typed = M.union kernelTyped typed0
-    kernelOracle bound e = case vecSpec (tgtFusion tgt) vkinds prog (`S.member` bound) e of
-      Just (plan, args) | (tgtW tgt == 8 && tgtFloatInline tgt) || not (specUsesFloat prog plan) -> Just (specSymbol plan, args)
+    kernelOracle bound e = do
+      (plan, args) <- kernelCandidate bound e
+      pure (specSymbol plan, args)
+    kernelCandidate bound e = case vecSpec (tgtFusion tgt) vkinds prog (`S.member` bound) e of
+      Just (plan, args) | (tgtW tgt == 8 && tgtFloatInline tgt) || not (specUsesFloat prog plan) -> Just (plan, args)
       _ -> Nothing
     unplanned = M.keys (M.withoutKeys eligible authoritative)
     (lowered0, loweringFailures)
       | not (null variantMissing) = error ("typed-ir: variant returns without a typed lowering: " ++ intercalate ", " variantMissing)
       | Nothing <- plans = lowerCore eligible
       | not (null unplanned) = error ("typed-ir: no typed lowering stands for: " ++ intercalate ", " unplanned)
-      | otherwise = (M.map fst (M.restrictKeys typed authoritative), [])
+      | otherwise = (M.restrictKeys typed authoritative, [])
     typedUse = TypedUse
       { tuTyped = S.toAscList (authoritative `S.difference` variantFns),
         tuVariant = S.toAscList variantFns,
-        tuCore = maybe (M.keys eligible) (const []) plans }
+        tuCore = maybe (M.keys eligible) (const []) plans,
+        tuRefused = loweringFailures }
     -- The same Core equivalences the ownership-aware generator uses,
     -- before typed lowering. In particular a nullary constructor remains
     -- an immortal object, while effectful nullary definitions remain calls.
@@ -413,8 +409,7 @@ nativeSelect plans again placed tgt spec nm vkinds sigs ext exps prog emitted =
     kernelName sym = "$vkernel:" ++ sym
     -- every site, innermost arguments first, in source evaluation order
     kernelSites bound e
-      | Just (plan, args) <- vecSpec (tgtFusion tgt) vkinds prog (`S.member` bound) e,
-        (tgtW tgt == 8 && tgtFloatInline tgt) || not (specUsesFloat prog plan) =
+      | Just (plan, args) <- kernelCandidate bound e =
           let sym = specSymbol plan
               (args', ks) = unzip (map (kernelSites bound) args)
            in (foldl CApp (CVar (kernelName sym)) args', concat ks ++ [(sym, plan, args')])
@@ -476,15 +471,12 @@ emitCheckedProgramWithImports :: S.Set String -> Prog -> Target -> Bool -> Bool 
 emitCheckedProgramWithImports=emitProductProgramWithImports emptyProductParameters
 
 emitProductProgramWithImports :: ProductParameters -> S.Set String -> Prog -> Target -> Bool -> Bool -> [ModExport] -> M.Map String Int -> SymbolPolicy -> S.Set String -> Prog -> Emission
-emitProductProgramWithImports = emitTypedProductProgramWithImports Nothing M.empty S.empty
+emitProductProgramWithImports = emitTypedProductProgramWithImports Nothing S.empty
 
--- `typed`: typed native functions to emit in place of the erased lowering's
--- where the two agree, each with the Core its plan stands for; `again`: each
--- of them lowered again with other rewrites (vector kernel sites); `placed`:
--- the names region placement rewrote. `Nothing` for `typed`: the program is
--- Core to lower as it is (the ARC profile's ownership Core, IR tests)
-emitTypedProductProgramWithImports :: Maybe (M.Map String (Fn, ([String], Core))) -> M.Map String Relower -> S.Set String -> ProductParameters -> S.Set String -> Prog -> Target -> Bool -> Bool -> [ModExport] -> M.Map String Int -> SymbolPolicy -> S.Set String -> Prog -> Emission
-emitTypedProductProgramWithImports typed again placed products checked imports tgt rvv spec exports ext symbols elide prog0 =
+-- Builders receive the final kernel sites and primitive table before lowering.
+-- A Core-only input is used for the ARC ownership program and IR tests.
+emitTypedProductProgramWithImports :: Maybe (M.Map String FunctionBuilder) -> S.Set String -> ProductParameters -> S.Set String -> Prog -> Target -> Bool -> Bool -> [ModExport] -> M.Map String Int -> SymbolPolicy -> S.Set String -> Prog -> Emission
+emitTypedProductProgramWithImports typed placed products checked imports tgt rvv spec exports ext symbols elide prog0 =
   let -- The erased program is read as it is: for vector kernel sites,
       -- callback kinds, static data and names. No erased optimizer runs;
       -- the let normalization and string building it made are the typed
@@ -497,7 +489,7 @@ emitTypedProductProgramWithImports typed again placed products checked imports t
       context=prog `M.union` imports
       -- checked callback kinds for the vector planner (P2 bridge slice 5)
       vkinds=checkedKinds context products
-      (requests,nativeFns,failures,notes,heapFacts,typedUse,loweredIR) = nativeSelect typed again placed tgt spec nm vkinds workerSigs ext symbols context emitted
+      (requests,nativeFns,failures,notes,heapFacts,typedUse,loweredIR) = nativeSelect typed placed tgt spec nm vkinds workerSigs ext symbols context emitted
       (kernels,kernelFailures,kernelNotes) = emitSpecs tgt rvv ext symbols context requests
       allFns = M.elems nativeFns ++ kernels
       strings = M.elems (M.fromList [(stringLabel str,str) | nf <- allFns,str <- nfStrings nf])

@@ -10,7 +10,7 @@
 -- authoritative; optimized and ownership/region exemptions remain explicit.
 -- Pattern evaluation and failure order follow Core.Typed.Erase, with typed
 -- leaves and binder identities retained through planning.
-module Codegen.LowerTyped (lowerFn, planCore, lowerRegionFn, planRegionCore, Layout (..), Rewrites (..), KernelSites, allRewrites, noRewrites) where
+module Codegen.LowerTyped (lowerFn, planCore, lowerRegionFn, planRegionCore, Layout (..), Rewrites (..), KernelSites, FunctionBuilder, allRewrites, noRewrites) where
 
 import Compiler.DataLayout (tupWideBase, smallTupleLayouts)
 import Core.Opt.PairReturns (productWorkerWidth)
@@ -171,6 +171,9 @@ data Rewrites = Rewrites
     -- given only where the function has one
   , rewriteKernels :: Maybe KernelSites
   }
+
+-- Emission supplies the target rewrites and the final primitive table.
+type FunctionBuilder = Rewrites -> M.Map String Prim -> Either String Fn
 
 -- A vector operation that calls a column kernel (Core.Opt.Vector.vecSpec):
 -- given the locals in scope and an erased expression, the kernel's symbol

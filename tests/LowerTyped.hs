@@ -272,13 +272,12 @@ main = do
   let mode = NativeMode PerFunction StrictOff "typed-probe" (Just (DirectRV W64 HartTp)) False noTune False True False False
       target = rv64 {tgtNative = Just mode}
       prog = M.singleton "pick" (["n"], pickErased)
-      typedOf fn = (either error id (Typed.lowerFn Typed.allRewrites (tgtPolicy target) layout prog M.empty (foreignEntries target) fn),
-                    either error id (Typed.planCore Typed.allRewrites layout fn))
-      emitWith typed = emitTypedProductProgramWithImports typed M.empty S.empty emptyProductParameters S.empty M.empty target False True []
+      typedOf fn rewrites prims = Typed.lowerFn rewrites (tgtPolicy target) layout prog M.empty prims fn
+      emitWith typed = emitTypedProductProgramWithImports typed S.empty emptyProductParameters S.empty M.empty target False True []
         M.empty (publicSymbols S.empty) S.empty prog
       good = emitWith (Just (M.singleton "pick" (typedOf pick)))
       plain = emitWith Nothing
-      other = emitWith (Just (M.singleton "pick" (fst (typedOf (pick {functionBody = int 8})), snd (typedOf pick))))
+      other = emitWith (Just (M.singleton "pick" (typedOf (pick {functionBody = int 8}))))
   check "emission takes the typed function" (tuTyped (emTypedUse good) == ["pick"] && null (tuCore (emTypedUse good)))
   check "the typed function emits the same code as the Core's lowering" (emNative good == emNative plain)
   check "Core handed over without lowerings is lowered as it is" (tuCore (emTypedUse plain) == ["pick"] && null (tuTyped (emTypedUse plain)))
@@ -286,6 +285,10 @@ main = do
   missing <- try (evaluate (length (emNative (emitWith (Just M.empty)))))
   check "a function without a typed lowering is a compiler error"
     (case missing of Left (ErrorCall why) -> "no typed lowering stands for: pick" `isInfixOf` why; Right _ -> False)
+
+  refused <- try (evaluate (length (emNative (emitWith (Just (M.singleton "pick" (\_ _ -> Left "probe refusal")))))))
+  check "a failed builder reports its function and reason"
+    (case refused of Left (ErrorCall why) -> "pick: probe refusal" `isInfixOf` why; Right _ -> False)
 
   -- typed region bodies: LoopEntry, LoopInner, LoopCycle, ReceiveEntry, ReceiveThunk
   let cMark = R.Control (BinderId (Namespace "test") 50) "$mark" R.Mark

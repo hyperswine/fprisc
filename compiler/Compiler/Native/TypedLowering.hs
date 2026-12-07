@@ -4,9 +4,6 @@
 -- with Codegen.LowerTyped. These are the functions the unit emits.
 module Compiler.Native.TypedLowering (Lowered (..), typedFunctions) where
 
-import Codegen.IR (Fn (..))
-import Codegen.Lower (Prim)
-import qualified Codegen.Lower as Lower
 import qualified Codegen.LowerTyped as Typed
 import Codegen.Policy (Policy)
 import qualified Compiler.Native.Core as Native
@@ -18,54 +15,22 @@ import Core.Typed.Syntax (TypeContext (..), Function (..))
 import qualified Compiler.Native.Regions.Typed as RT
 import qualified Core.Region.Syntax as R
 import Core.Syntax (Core (..), Prog)
-import Core.Alpha (canonical)
 import qualified Data.Map.Strict as M
-import qualified Data.Map.Lazy as ML
 import qualified Data.Set as S
-import Data.List (intercalate)
 
--- The typed native function of every S1 definition the unit emits: the
--- function emission emits (Codegen.nativeSelect).
+-- Each builder captures a checked function or its placed region body.
 data Lowered = Lowered
   { loweredCensus :: String,
     loweredS1 :: Int,
-    loweredFns :: M.Map String Fn,
-    loweredRefused :: [(String, String)],
-    -- the S1 functions region placement rewrote that were lowered from
-    -- placement's typed result
-    loweredPlaced :: S.Set String,
-    -- the Core each typed function's plan stands for
-    loweredCores :: M.Map String ([String], Core),
-    -- each typed function lowered again with other rewrites and
-    -- primitives: emission's vector kernel sites (Codegen.nativeSelect)
-    loweredAgain :: M.Map String (Typed.Rewrites -> M.Map String Prim -> Either String (Fn, ([String], Core))) }
+    loweredBuilders :: M.Map String Typed.FunctionBuilder,
+    loweredPlaced :: S.Set String }
 
--- `regions`: placement's typed result, `placed`: the definitions placement
--- rewrote. A placed S1 function whose typed region body is an ordinary
--- expression is lowered from that body.
--- `local` is the call table emission's erased lowering uses: the program
--- after the erased Mono and ownership passes plus the read-only imported
--- templates (Codegen: `context`). A function it defines that the placed
--- program does not (Mono's compatibility clones, an imported template), or
--- defines with another arity, is called as a local function there, so the
--- typed lowering's call table is that one first.
-typedFunctions :: Typed.Rewrites -> Policy -> M.Map String Int -> M.Map String Prim -> Native.NativeCore -> Maybe RT.Program -> S.Set String -> S.Set String -> Prog -> Lowered
-typedFunctions normalizes policy ext hal native regions placed emitted local =
+-- Prefer the emitted program and imported templates when resolving local
+-- calls. Region placement supplies replacement bodies and generated helpers.
+typedFunctions :: Policy -> M.Map String Int -> Native.NativeCore -> Maybe RT.Program -> S.Set String -> Prog -> Lowered
+typedFunctions policy ext native regions emitted local =
   Lowered (censusNote (census known functions)) (S.size s1)
-    (M.fromList [(n, fn) | (n, Right fn) <- allResults]) [(n, why) | (n, Left why) <- allResults]
-    (S.fromList [n | (n, Right _) <- regionResults])
-    -- lazy: read only for the few functions whose typed and erased native
-    -- functions differ (a plan that lowered also plans)
-    (ML.fromList
-      ([ (n, either (const ([], CErr "typed lowering: no plan")) id (Typed.planRegionCore normalizes layout rf))
-       | (n, Right _) <- regionResults, Just rf <- [M.lookup n fromRegions] ]
-       ++ [ (n, either (const ([], CErr "typed lowering: no plan")) id (Typed.planCore normalizes layout fn))
-          | (n, Right _) <- plainResults, Just fn <- [M.lookup n functions] ]))
-    (M.fromList
-      ([ (n, \r h -> (,) <$> Typed.lowerRegionFn r policy layout calls ext h rf <*> Typed.planRegionCore r layout rf)
-       | (n, Right _) <- regionResults, Just rf <- [M.lookup n fromRegions] ]
-       ++ [ (n, \r h -> (,) <$> Typed.lowerFn r policy layout calls ext h fn <*> Typed.planCore r layout fn)
-          | (n, Right _) <- plainResults, Just fn <- [M.lookup n functions] ]))
+    (M.union regionBuilders plainBuilders) (M.keysSet regionBuilders)
   where
     (functions, prog, known, layout) = context ext native emitted
     s1 = s1Functions known functions
@@ -78,9 +43,9 @@ typedFunctions normalizes policy ext hal native regions placed emitted local =
       | (n, rf) <- M.toList regionFns
       , S.member (R.functionSourceName rf) s1
       , case R.functionBody rf of R.Original -> False; _ -> True ]
-    regionResults = [(n, Typed.lowerRegionFn normalizes policy layout calls ext hal rf) | (n, rf) <- M.toList fromRegions]
-    plainResults = [(n, Typed.lowerFn normalizes policy layout calls ext hal fn) | n <- S.toAscList s1, M.notMember n fromRegions, Just fn <- [M.lookup n functions]]
-    allResults = regionResults ++ plainResults
+    regionBuilders = M.map (\rf r h -> Typed.lowerRegionFn r policy layout calls ext h rf) fromRegions
+    plainBuilders = M.map (\fn r h -> Typed.lowerFn r policy layout calls ext h fn)
+      (M.restrictKeys functions (s1 `S.difference` M.keysSet fromRegions))
 
 -- the checked functions the unit emits, the boundary program with the
 -- constructor stubs emission adds (Compile.erasedConstructorStubs), the
