@@ -2,6 +2,7 @@
 -- makes their handles one value (forward-single-valued-parameters), and the
 -- dominators both lean on (Codegen.ControlFlow).
 module Main where
+import Codegen.Summary (summarize, summaryFn)
 import Codegen.IR
 import Codegen.ControlFlow
 import Codegen.InlineCalls
@@ -146,10 +147,10 @@ main=do
           instr 1 TVal (OCall c [v 0]),instr 2 TVal (OCall c [v 1])] (TRet (v 2))]
       localCall = callee "step" 1
       generated = localCall {calleeKind = Generated "private_step"}
-      resolve c | c == generated = Just step
+      resolve c | c == generated = Just (summarize step)
                 | otherwise = Nothing
       direct = program [half,step,chained localCall]
-      copied = program [half,inlineGeneratedCalls resolve (chained generated)]
+      copied = program [half,summaryFn (inlineGeneratedCalls resolve (summarize (chained generated)))]
   check "both generated calls splice into a single block with distinct join values"
     (verifyProgram copied == Right () && calls (copied M.! "chain") == ["half","half"])
   forM_ [W32,W64] $ \width -> forM_ [7,9,10,13,18] $ \x ->

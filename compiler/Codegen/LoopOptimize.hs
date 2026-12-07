@@ -273,8 +273,8 @@ formSelfLoop policy fn
   | polEarlyLoops policy = fromMaybe fn (splitLoopEntry (EarlyLoop policy) (summarize fn))
   | otherwise = fn
 
-splitInlinedLoop :: Fn -> Fn
-splitInlinedLoop fn = fromMaybe fn (splitLoopEntry InlinedLoop (summarize fn))
+splitInlinedLoop :: Summary -> Summary
+splitInlinedLoop facts = maybe facts (carry facts) (splitLoopEntry InlinedLoop facts)
 
 rawLoopEntry :: Summary -> Maybe Fn
 rawLoopEntry = splitLoopEntry RawLoop

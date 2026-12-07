@@ -73,8 +73,8 @@ inlineSummaries policy program = foldl component M.empty (stronglyConnComp [(s,n
             merged = case userFns of
               (_ : _ : _) ->
                 let headSummary = minimumBy (comparing name) userFns
-                    peers = M.fromList [(name s,summaryFn s) | s <- userFns, name s /= name headSummary]
-                    result = carry headSummary (splitInlinedLoop (expandMutualTail peers (summaryFn headSummary)))
+                    peers = M.fromList [(name s,s) | s <- userFns, name s /= name headSummary]
+                    result = splitInlinedLoop (expandMutualTail peers headSummary)
                  in [if name s == name headSummary then result else s | s <- expanded]
               _ -> expanded
          in foldl (\d s -> M.insert (name s) s d) done merged
@@ -92,27 +92,28 @@ expandWith policy limit done = go
           small callee = let g = summaryFn callee in policy == OwnershipCalls && size g + length (fnBlocks g) <= 40
             && all (all ((/= Local) . calleeKind) . blockCallees) (fnBlocks g)
             && S.null (summaryCycleBlocks callee)
-          candidates b = [splice fn b k results args g
+          candidates b = [splice facts b k results args factsG
                          | (k,c,results,args) <- sites (bInstrs b),
                            calleeKind c == Local, Just factsG <- [M.lookup (calleeName c) done], let g = summaryFn factsG,
-                           size g <= room, fits c (length results) g,
+                           size g <= room, fits c (length results) factsG,
                            small factsG || (S.member (bId b) cyclic && size g <= limit (calleeName c))]
-                       ++ [spliceTail fn b g
+                       ++ [spliceTail facts b factsG
                          | policy == OwnershipCalls, TTailCall c _ <- [bTerm b], calleeKind c == Local,
                            Just factsG <- [M.lookup (calleeName c) done], let g = summaryFn factsG, small factsG, size g <= room,
                            fnResult fn == calleeResult c,
                            let n = case calleeResult c of TProduct w -> w; _ -> 1,
-                           fits c n g]
+                           fits c n factsG]
        in case concatMap candidates (fnBlocks fn) of
             fn' : _ -> Just fn'
             [] -> Nothing
 
 -- Only inspect the kernel's original sites. Calls in a copied callback keep
 -- their calling convention, including calls back to the same callback.
-inlineGeneratedCalls :: (Callee -> Maybe Fn) -> Fn -> Fn
-inlineGeneratedCalls resolve fn = fn {fnBlocks = concat blocks}
+inlineGeneratedCalls :: (Callee -> Maybe Summary) -> Summary -> Summary
+inlineGeneratedCalls resolve facts = carry facts (fn {fnBlocks = concat blocks})
   where
-    (_, blocks) = mapAccumL expand (freshIds fn) (fnBlocks fn)
+    fn = summaryFn facts
+    (_, blocks) = mapAccumL expand (freshIds facts) (fnBlocks fn)
     expand ids block = spliceSites ids block
       [(k,rs,args,g) | (k,c,rs,args) <- sites (bInstrs block),
                         Generated _ <- [calleeKind c], Just g <- [resolve c], fits c (length rs) g]
@@ -120,18 +121,21 @@ inlineGeneratedCalls resolve fn = fn {fnBlocks = concat blocks}
 -- the calls of a block: where each is, what it calls, the values it defines
 -- (one word, or the words of a product: the call and the results after it)
 sites :: [Instr] -> [(Int, Callee, [VId], [VId])]
-sites instrs = [site | (k, i) <- zip [0 ..] instrs, site <- at k i]
+sites = go 0
   where
-    at k i = case i of
-      Instr (Just (r, TVal)) (OCall c args) | calleeResult c == TVal -> [(k, c, [r], args)]
-      Instr first (OCallProduct c args) | Right (rs, _) <- productCallResults c first (drop (k + 1) instrs) -> [(k, c, rs, args)]
-      _ -> []
+    go _ [] = []
+    go k (Instr d op : rest) = case (d,op) of
+      (Just (r,TVal), OCall c args) | calleeResult c == TVal ->
+        (k,c,[r],args) : go (k+1) rest
+      (_, OCallProduct c args) | Right (rs,more) <- productCallResults c d rest ->
+        (k,c,rs,args) : go (k+length rs) more
+      _ -> go (k+1) rest
 
 -- the call passes what the entry takes, and every way out of the callee
 -- answers what the call defines: one word, or the n words of a product
-fits :: Callee -> Int -> Fn -> Bool
-fits c n g = entrySignature g == Just (calleeParams c,answers)
-  && all (way . bTerm) (fnBlocks g)
+fits :: Callee -> Int -> Summary -> Bool
+fits c n facts = summaryEntrySignature facts == Just (calleeParams c,answers)
+  && all (way . bTerm) (fnBlocks (summaryFn facts))
   where
     answers = calleeResult c
     way term = case term of
@@ -142,18 +146,19 @@ fits c n g = entrySignature g == Just (calleeParams c,answers)
 
 -- Replace the call at instruction k of block b, which defines `results`, by
 -- the callee.
-splice :: Fn -> Block -> Int -> [VId] -> [VId] -> Fn -> Fn
-splice fn b k results args g = fn {fnBlocks = concatMap replace (fnBlocks fn)}
+splice :: Summary -> Block -> Int -> [VId] -> [VId] -> Summary -> Fn
+splice facts b k results args factsG = fn {fnBlocks = concatMap replace (fnBlocks fn)}
   where
-    replace x | bId x == bId b = snd (spliceSites (freshIds fn) x [(k,results,args,g)])
+    fn = summaryFn facts
+    replace x | bId x == bId b = snd (spliceSites (freshIds facts) x [(k,results,args,factsG)])
               | otherwise = [x]
 
-freshIds :: Fn -> (Int,Int)
-freshIds fn = let s=summarize fn in (nextValue s,nextBlock s)
+freshIds :: Summary -> (Int,Int)
+freshIds s = (nextValue s,nextBlock s)
 
 -- Split the original instruction stream at each selected call. The join
 -- receives the original result IDs, including every word of a product.
-spliceSites :: (Int,Int) -> Block -> [(Int,[VId],[VId],Fn)] -> ((Int,Int),[Block])
+spliceSites :: (Int,Int) -> Block -> [(Int,[VId],[VId],Summary)] -> ((Int,Int),[Block])
 spliceSites ids block = go ids 0 block
   where
     go supply _ current [] = (supply,[current])
@@ -166,11 +171,12 @@ spliceSites ids block = go ids 0 block
           (end,rest) = go next (k+n) suffix more
       in (end,prefix : copies ++ rest)
 
-cloneForCall :: (Int,Int) -> Int -> [VId] -> Fn -> ((Int,Int),Term,[Block],BId)
-cloneForCall (firstV,firstB) n args g =
+cloneForCall :: (Int,Int) -> Int -> [VId] -> Summary -> ((Int,Int),Term,[Block],BId)
+cloneForCall (firstV,firstB) n args facts =
   ((firstAnswer + blockCount*n, joinId+1), TBr (label (fnEntry g)) args, map (cloneBlock value label exit) (entryFirst g), rest)
   where
-    (valueCount,blockCount) = freshIds g
+    g = summaryFn facts
+    (valueCount,blockCount) = freshIds facts
     firstAnswer = firstV + valueCount
     joinId = firstB + blockCount
     rest = BId joinId
@@ -204,32 +210,33 @@ cloneBlock value label exit b = Block (label (bId b)) (map rename (bParams b)) (
 -- Break small mutual tail-recursion cycles (e.g. ev <-> od) into a direct
 -- self-loop in the canonical SCC member so self-loop formation and RawInts
 -- apply. Each peer is spliced at most once, preserving every safepoint.
-expandMutualTail :: M.Map Name Fn -> Fn -> Fn
+expandMutualTail :: M.Map Name Summary -> Summary -> Summary
 expandMutualTail peers = go S.empty
   where
-    go seen fn =
-      let room = callerLimit - size fn
-       in case [ (b, g)
+    go seen facts =
+      let fn = summaryFn facts
+          room = callerLimit - size fn
+       in case [ (b, factsG)
                | b <- fnBlocks fn,
                  TTailCall c args <- [bTerm b],
                  calleeKind c == Local,
                  S.notMember (calleeName c) seen,
-                 Just g <- [M.lookup (calleeName c) peers],
+                 Just factsG <- [M.lookup (calleeName c) peers], let g = summaryFn factsG,
                  size g <= mutualLimit, size g <= room,
-                 entrySignature g == Just (calleeParams c,fnResult fn),
+                 summaryEntrySignature factsG == Just (calleeParams c,fnResult fn),
                  length args == length (calleeParams c) ] of
-            (b, g) : _ -> go (S.insert (fnName g) seen) (spliceTail fn b g)
-            [] -> fn
+            (b, factsG) : _ -> go (S.insert (fnName (summaryFn factsG)) seen) (carry facts (spliceTail facts b factsG))
+            [] -> facts
 
-spliceTail :: Fn -> Block -> Fn -> Fn
-spliceTail fn b g = fn {fnBlocks = concatMap place (fnBlocks fn)}
+spliceTail :: Summary -> Block -> Summary -> Fn
+spliceTail facts b factsG = fn {fnBlocks = concatMap place (fnBlocks fn)}
   where
-    (firstV,firstB) = freshIds fn
+    fn = summaryFn facts
+    g = summaryFn factsG
+    (firstV,firstB) = freshIds facts
     value (VId i) = VId (i + firstV)
     label (BId i) = BId (i + firstB)
-    selfTys = case [x | x <- fnBlocks fn, bId x == fnEntry fn] of
-      [e] -> Just (map snd (bParams e))
-      _ -> Nothing
+    selfTys = fst <$> summaryEntrySignature facts
     place x
       | bId x /= bId b = [x]
       | TTailCall _ args <- bTerm b =

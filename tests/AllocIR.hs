@@ -198,6 +198,8 @@ isReg _ = False
 
 main :: IO ()
 main = do
+  check "fresh virtual registers reserve unused parameter IDs"
+    (nextVReg (SFn "sparse" [v 42] [I (plain "copy" [gpr 2] [gpr 1])]) == 43)
   -- liveness on a loop with a block parameter and a call inside
   let loopFn =
         fn [v 0, v 1]

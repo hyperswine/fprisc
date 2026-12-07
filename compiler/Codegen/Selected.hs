@@ -38,7 +38,7 @@ module Codegen.Selected
     Flags (..), Control (..), Call (..), CallEffect(..),callSafepoint,callRuntime,callPreserves,
     CodeSymbol(..),AddressSymbol(..),addressName, Annotation(..), AllocationEvent(..),
     SInstr (..), Item (..), Label (..), SFn (..),
-    RegisterFile (..), plain, plainOpcode, siOp, checkFn, itemLabels, instrVRegs, operandVReg,
+    RegisterFile (..), plain, plainOpcode, siOp, checkFn, itemLabels, nextVReg, instrVRegs, operandVReg,
     FuelEntry(..), CallConvention(..), TransferResult(..), Transfer(..), ArgumentCell(..),
   ) where
 
@@ -148,6 +148,11 @@ operandVReg = \case
 
 instrVRegs :: SInstr -> [(VReg, Constraint)]
 instrVRegs i = [x | o <- siDefs i ++ siUses i, Just x <- [operandVReg o]]
+
+-- Parameters reserve their IDs even when they have no instruction uses.
+nextVReg :: SFn -> Int
+nextVReg fn = 1 + maximum (0 : [n | VReg n <- sfParams fn] ++
+  [n | I i <- sfBody fn, (VReg n,_) <- instrVRegs i])
 
 itemLabels :: [Item] -> [Label]
 itemLabels items = [l | ILabel l <- items]

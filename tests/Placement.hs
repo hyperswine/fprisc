@@ -2,7 +2,7 @@ module Main where
 import Codegen.IR
 import Codegen.Placement (placeTicks)
 import Codegen.LoopOptimize (rawLoopEntry, splitInlinedLoop)
-import Codegen.Summary (summarize)
+import Codegen.Summary (summarize, summaryFn)
 import Codegen.Policy
 import Codegen.ControlFlow
 import Codegen.Expression (lowerProgram)
@@ -84,7 +84,7 @@ main=forM_ [m2Policy,m2Policy {polProfile=Rv32},m2Policy {polEarlyLoops=True}] $
           Block left [] [] (TBr header [boxed]), exit ]
         , fnEntry=header }
         where [Block _ ps (_stack:ins) _,exit]=fnBlocks count
-      inlined = splitInlinedLoop direct
+      inlined = summaryFn (splitInlinedLoop (summarize direct))
       run f = evalProgramWidth width (M.singleton "count" f) "count" [RInt 5]
   check "an inlined callee's leading tick runs on every iteration"
     (verifyFn M.empty inlined==Right () && run direct==run inlined &&

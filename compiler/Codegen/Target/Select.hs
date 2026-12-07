@@ -29,7 +29,7 @@ module Codegen.Target.Select
     frameCeiling,
     SelectFacts (..),
     computeSelectFacts, computeSelectFactsWith,
-    runSelect, runSelectWith,
+    runSelect, runSelectWith, floatPoolValues, wordMove,
     checkBlockEntry,
     parallelMovesWith,
     condBranchWith,
@@ -311,3 +311,37 @@ condBranchWith movI jumpI paramsMap next whenTrue whenFalse t as e bs = case (nu
     movesT = moves t as
     movesE = moves e bs
     jumpOn target = unless (Just target == next) (emitI (jumpI (blockLabel target)))
+
+-- Only unconstrained word moves can carry a value into the float pool.
+wordMove :: O.Opcode -> SInstr -> Maybe (VReg,VReg)
+wordMove move i = case (siDefs i,siUses i) of
+  ([OV dest (Any GPR)],[OV src (Any GPR)]) | siOpcode i == move -> Just (dest,src)
+  _ -> Nothing
+
+-- Propagate floating-point uses backwards across moves. A destination with
+-- multiple definitions qualifies only when every definition is a move.
+-- Targets supply the operations they can produce, consume or load as floats.
+floatPoolValues :: SFn -> O.Opcode -> (O.Opcode -> Bool) -> (O.Opcode -> Bool)
+                -> (O.Opcode -> Bool) -> S.Set VReg -> S.Set VReg
+floatPoolValues fn move produces consumes loadable initial = propagate seeds
+  where
+    instructions = [i | I i <- sfBody fn]
+    seeds = initial `S.union` S.fromList [v | i <- instructions, produces (siOpcode i), OV v _ <- siDefs i]
+      `S.union` S.fromList [v | i <- instructions, loadable (siOpcode i), [OV v (Any GPR)] <- [siDefs i],
+                            S.notMember v pinned, onlyFloatReads 1 v]
+    pinned = S.fromList (sfParams fn ++ [v | i <- instructions, (v,c) <- instrVRegs i, c /= Any GPR])
+    moves = [(d,src) | i <- instructions, Just (d,src) <- [wordMove move i]]
+    sources = M.fromListWith (++) ([(d,[Just src]) | (d,src) <- moves] ++
+      [(v,[Nothing]) | i <- instructions, Nothing <- [wordMove move i], OV v _ <- siDefs i])
+    counts = M.fromListWith add [(v,(1::Int,fromEnum (consumes (siOpcode i)))) | i <- instructions, OV v _ <- siUses i]
+    add (a,b) (c,d) = (a+c,b+d)
+    floatReads = M.keysSet (M.filter ((>0) . snd) counts)
+    onlyFloatReads minimumReads v = case M.lookup v counts of
+      Just (total,floating) -> floating >= minimumReads && total == floating
+      Nothing -> False
+    propagate have =
+      let wanted = floatReads `S.union` S.fromList [src | (d,src) <- moves, S.member d have]
+          more = S.fromList [v | (v,from) <- M.toList sources, S.notMember v pinned, S.member v wanted,
+                              all (/=Nothing) from, any (maybe False (`S.member` have)) from || onlyFloatReads 2 v]
+          next = have `S.union` more
+      in if next == have then have else propagate next

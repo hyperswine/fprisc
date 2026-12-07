@@ -1201,35 +1201,16 @@ floatPool fn
       O.A64 (A.TreeOutput {}) -> True; O.A64 (A.TreeLeaf {}) -> True
       _ -> False
     floatItem _ = False
-    produced = S.fromList [v | I i <- sfBody fn, floatingDef (siOpcode i), OV v _ <- siDefs i]
     floatingDef (O.A64 (A.FloatBinary O.WordBits _ _)) = True
     floatingDef (O.A64 (A.TreeOutput O.WordBits _)) = True
     floatingDef _ = False
-    plainMove i = case (siOpcode i, siDefs i, siUses i) of
-      (O.A64 A.Move, [OV d (Any GPR)], [OV src (Any GPR)]) -> Just (d, src)
-      _ -> Nothing
-    pinned = S.fromList (sfParams fn) `S.union` S.fromList
-      [v | I i <- sfBody fn, OV v c <- siDefs i ++ siUses i, c /= Any GPR]
-    sources = M.fromListWith (++) ([(d, [Just src]) | I i <- sfBody fn, Just (d, src) <- [plainMove i]]
-      ++ [(v, [Nothing]) | I i <- sfBody fn, Nothing <- [plainMove i], OV v _ <- siDefs i])
-    floatRead = S.fromList [v | I i <- sfBody fn, floatContext (siOpcode i), OV v _ <- siUses i]
     floatContext (O.A64 (A.FloatBinary O.WordBits _ _)) = True
     floatContext (O.A64 (A.FloatCompare O.WordBits _ _)) = True
     floatContext (O.A64 (A.TreeLeaf O.WordBits _)) = True
     floatContext _ = False
-    carried have =
-      let wanted = floatRead `S.union` S.fromList [src | I i <- sfBody fn, Just (d, src) <- [plainMove i], S.member d have]
-          more = S.fromList [v | (v, from) <- M.toList sources, S.notMember v pinned, S.member v wanted,
-                                 all (/= Nothing) from,
-                                 or [S.member src have | Just src <- from] || onlyFloatReads v]
-          next = have `S.union` more
-       in if next == have then have else carried next
-    readCounts = M.fromListWith (\(a, b) (c, d) -> (a + c, b + d)) [(v, (1 :: Int, if floatContext (siOpcode i) then 1 else 0 :: Int)) | I i <- sfBody fn, OV v _ <- siUses i]
-    onlyFloatReads v = case M.lookup v readCounts of
-      Just (every, floating) -> floating >= 2 && every == floating
-      Nothing -> False
-    floats = carried produced
-    start = 1 + maximum (0 : [n | I i <- sfBody fn, OV (VReg n) _ <- siDefs i ++ siUses i])
+    plainMove = wordMove (O.A64 A.Move)
+    floats = floatPoolValues fn (O.A64 A.Move) floatingDef floatContext (const False) S.empty
+    start = nextVReg fn
     fresh :: RegClass -> State Int Operand
     fresh cls = do n <- get; put (n+1); pure (OV (VReg n) (Any cls))
     fp v = OV v (Any FPR)

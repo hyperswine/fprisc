@@ -146,13 +146,15 @@ finishKernel policy inlining verified symbol arity build = do
     (\_ args -> build (map fst args))
   let small fn = sum (map (length . bInstrs) (fnBlocks fn)) <= 80
       callbackFacts = verifiedSummaries verified
-      callbacks = case inlining of
-        InlineCallbacks -> M.map summaryFn callbackFacts
+      inlineFacts = case inlining of
+        InlineCallbacks -> callbackFacts
         CallCallbacks -> M.empty
-      candidates = M.filter small callbacks
+      callbacks = M.map summaryFn inlineFacts
+      candidates = M.filter (small . summaryFn) inlineFacts
       resolve c | calleeKind c == Generated (callbackSymbol (calleeName c)) = M.lookup (calleeName c) candidates
                 | otherwise = Nothing
-      expanded = summarize (if M.null candidates then kernel else inlineGeneratedCalls resolve kernel)
+      initial = summarize kernel
+      expanded = if M.null candidates then initial else inlineGeneratedCalls resolve initial
       withKernel facts = M.insert (fnName kernel) facts callbackFacts
       checked = either (Left . ("compiler error: " ++)) Right
   expandedProgram <- checked (recheckSummaries verified (withKernel expanded))

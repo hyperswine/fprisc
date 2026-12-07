@@ -421,7 +421,7 @@ loopForm cfg here fn = case acSelfLoop cfg of
     isCellStore i sym = null (siDefs i) && null (siCalls i) && siControl i == Next && case siUses i of
       [OV _ _, key] -> key == sym && siOpcode i == Opcode.Common (case sym of OC _ -> Opcode.StoreCell; _ -> Opcode.StoreSpill)
       _ -> False
-    maxV = maximum (0 : [n | VReg n <- params] ++ [n | I i <- sfBody fn, (VReg n, _) <- instrVRegs i]) + 1
+    maxV = nextVReg fn
     -- the entry pseudo is the first instruction of the body (after the
     -- entry block's label); the label goes between its halves
     splitEntry items = case break isInstr items of

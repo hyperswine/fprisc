@@ -1088,7 +1088,6 @@ floatPool fn0
     clobbering l = l
     floatItem (I i) = floatingDef (siOpcode i) || floatContext (siOpcode i)
     floatItem _ = False
-    produced = S.fromList [v | I i <- sfBody fn, floatingDef (siOpcode i), OV v _ <- siDefs i]
     floatingDef = \case
       O.X64 (O.FloatBinary O.WordBits O.Float64 _) -> True
       O.X64 (O.TreeOutput O.WordBits O.Float64) -> True
@@ -1100,34 +1099,9 @@ floatPool fn0
       O.X64 (O.FloatTest O.WordBits O.Float64) -> True
       O.X64 (O.TreeLeaf O.WordBits O.Float64) -> True
       _ -> False
-    plainMove i = case (siOpcode i, siDefs i, siUses i) of
-      (O.X64 O.Move, [OV d (Any GPR)], [OV src (Any GPR)]) -> Just (d, src)
-      _ -> Nothing
-    pinned = S.fromList (sfParams fn) `S.union` S.fromList
-      [v | I i <- sfBody fn, OV v c <- siDefs i ++ siUses i, c /= Any GPR]
-    sources = M.fromListWith (++) ([(d, [Just src]) | I i <- sfBody fn, Just (d, src) <- [plainMove i]]
-      ++ [(v, [Nothing]) | I i <- sfBody fn, Nothing <- [plainMove i], OV v _ <- siDefs i])
-    floatRead = S.fromList [v | I i <- sfBody fn, floatContext (siOpcode i), OV v _ <- siUses i]
-    carried have =
-      let wanted = floatRead `S.union` S.fromList [src | I i <- sfBody fn, Just (d, src) <- [plainMove i], S.member d have]
-          more = S.fromList [v | (v, from) <- M.toList sources, S.notMember v pinned, S.member v wanted,
-                                 all (/= Nothing) from,
-                                 or [S.member src have | Just src <- from] || onlyFloatReads v]
-          next = have `S.union` more
-       in if next == have then have else carried next
-    readCounts = M.fromListWith (\(a, b) (c, d) -> (a + c, b + d)) [(v, (1 :: Int, if floatContext (siOpcode i) then 1 else 0 :: Int)) | I i <- sfBody fn, OV v _ <- siUses i]
-    onlyFloatReads v = case M.lookup v readCounts of
-      Just (every, floating) -> floating >= 2 && every == floating
-      Nothing -> False
-    literals = S.fromList [v | I i <- sfBody fn, O.X64 O.Literal <- [siOpcode i], [OV v (Any GPR)] <- [siDefs i],
-                               S.notMember v pinned, everyFloat v]
-    everyFloat v = case M.lookup v readCounts of
-      Just (every, floating) -> floating >= 1 && every == floating
-      Nothing -> False
-    loads = S.fromList [v | I i <- sfBody fn, O.X64 O.LoadField <- [siOpcode i], [OV v (Any GPR)] <- [siDefs i],
-                            S.notMember v pinned, everyFloat v]
-    floats = carried (produced `S.union` literals `S.union` loads `S.union` hoisted)
-    start = 1 + maximum (0 : [n | I i <- sfBody fn, OV (VReg n) _ <- siDefs i ++ siUses i])
+    plainMove = wordMove (O.X64 O.Move)
+    floats = floatPoolValues fn (O.X64 O.Move) floatingDef floatContext (`elem` [O.X64 O.Literal,O.X64 O.LoadField]) hoisted
+    start = nextVReg fn
     fresh :: RegClass -> State (Int, M.Map Integer Operand) Operand
     fresh cls = do (n, m) <- get; put (n + 1, m); pure (OV (VReg n) (Any cls))
     slotOf :: Integer -> State (Int, M.Map Integer Operand) (Maybe Operand)
@@ -1255,7 +1229,7 @@ hoistFloatParams floatContext fn
     floatReads k = case M.lookup k arr of
       Just (I i) | floatContext (siOpcode i) -> [v | OV v _ <- siUses i, S.member v params]
       _ -> []
-    start0 = 1 + maximum (0 : [m | I i <- items, OV (VReg m) _ <- siDefs i ++ siUses i] ++ [m | VReg m <- sfParams fn])
+    start0 = nextVReg fn
     candidates = M.toList (M.fromListWith S.union
       [ (h, S.fromList vs) | (h, j) <- loops, let vs = concatMap floatReads [h .. j], not (null vs) ])
     plans = assign start0 [ (h, out, S.toList vs) | (h, vs) <- candidates, h > 0, let out = outside h, entryOk h out ]
