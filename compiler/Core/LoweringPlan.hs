@@ -1,7 +1,9 @@
 -- Expression plans consumed by native lowering. Source binders keep their
 -- checked identity; compiler-generated entries may use reserved names.
-module Core.LoweringPlan (Key(..), TE(..), keyName, planSpine, traversePlanChildren, foldPlanChildren, substitutePlan) where
+module Core.LoweringPlan (Key(..), TE(..), keyName, ownershipExpression, planSpine, traversePlanChildren, foldPlanChildren, substitutePlan) where
 
+import Core.Syntax (Core(..), Name, spineOf)
+import qualified Data.Set as S
 import Core.Identity (BinderId(..), Namespace(..))
 import Data.Functor.Const (Const(..))
 import Data.Functor.Identity (Identity(..))
@@ -40,6 +42,28 @@ keyName k = case k of
   KScrut n -> "%typed.scrut." ++ show n
   KField (BinderId (Namespace ns) i) -> "%typed.field." ++ ns ++ "." ++ show i
   KFact s -> s
+
+-- Ownership instrumentation produces named Core. Resolve its lexical locals
+-- once before kernel analysis or SSA emission, including local call heads.
+ownershipExpression :: S.Set Name -> Core -> TE
+ownershipExpression scope e = case e of
+  CVar n | S.member n scope -> PRef (KFact n)
+         | otherwise -> PGlobal n
+  CInt n -> PInt n
+  CStr s -> PStr s
+  CApp {} -> case spineOf e of
+    (CVar h,args) | S.notMember h scope -> PApp h (map walk args)
+    (h,args) -> PCall (walk h) (map walk args)
+  CLet n a b -> PLet (KFact n) (walk a) (ownershipExpression (S.insert n scope) b)
+  CLam ps b -> PLam (map KFact ps) (ownershipExpression (S.union scope (S.fromList ps)) b)
+  CIf c a b -> PIf (walk c) (walk a) (walk b)
+  CMk 1 0 [] -> PBool False
+  CMk 1 1 [] -> PBool True
+  CMk t v xs -> PMk t v (map walk xs)
+  CTagEq t v x -> PTag t v (walk x)
+  CProj i x -> PProj i (walk x)
+  CErr msg -> PErr msg
+  where walk = ownershipExpression scope
 
 -- Peel nested applications while retaining the identity of a local head.
 planSpine :: TE -> [TE] -> (TE,[TE])

@@ -41,7 +41,7 @@ import Data.List (isPrefixOf)
 import qualified Data.Map.Strict as M
 import Core.Opt.PairReturns (productWorkerWidth)
 import Core.Syntax (ProductMarker(..),productMarker)
-import Core.Syntax (Core (..), Prog, spineOf)
+import Core.Syntax (Core (..), Prog)
 
 
 -- a primitive the unit may name: its arity, the direct C entry a saturated
@@ -87,7 +87,7 @@ cmpOps = M.fromList [("<", Lt), (">", Gt), ("<=", Le), (">=", Ge), ("==", Eq), (
 
 -- an F64 operation or literal the value lowering expands inline: in tail
 -- position too it is a value, never a tail call of the C entry
-inlineFloat :: Cx -> Env -> Name -> [Expression] -> Bool
+inlineFloat :: Cx -> Env -> Name -> [Plan.TE] -> Bool
 inlineFloat cx env h args =
   isPrim cx env h && ((policyWidth (cxPolicy cx) == W32 && literal)
     || (polFloatInline (cxPolicy cx) && policyWidth (cxPolicy cx) == W64 && case map (form env) args of
@@ -177,18 +177,18 @@ vectorBuilder = ScalarVector.Builder emit (fst <$> newBlock []) newBlock1 newBlo
 -- An element read (`$vec.get`, `$vec.at`, and their names for an Int or a
 -- float element) or an in-place store (`Vec.set`, `Vec.put`) of a flat
 -- vector, lowered through the handle's view.
-data VectorAccess = ReadElement VectorRead.Element Callee Expression Expression | StoreElement VectorRead.Element Callee Expression Expression Expression
+data VectorAccess = ReadElement VectorRead.Element Callee Plan.TE Plan.TE | StoreElement VectorRead.Element Callee Plan.TE Plan.TE Plan.TE
 
 vectorAccess :: Cx -> Env -> Core -> Maybe VectorAccess
-vectorAccess cx env = expressionAccess cx env . Ownership
+vectorAccess cx env = expressionAccess cx env . Plan.ownershipExpression (M.keysSet env)
 
-expressionAccess :: Cx -> Env -> Expression -> Maybe VectorAccess
+expressionAccess :: Cx -> Env -> Plan.TE -> Maybe VectorAccess
 expressionAccess cx env e = case form env e of
   Apply hd args | GlobalName h <- form env hd -> vectorAccessOf cx env h args
   _ -> Nothing
 
 -- the name is tested first: this is asked of every application
-vectorAccessOf :: Cx -> Env -> Name -> [Expression] -> Maybe VectorAccess
+vectorAccessOf :: Cx -> Env -> Name -> [Plan.TE] -> Maybe VectorAccess
 vectorAccessOf cx env h args = case args of
   [index, vec]
     | "$vec." `isPrefixOf` h,
@@ -273,7 +273,7 @@ lowerVector cx env access = case access of
 -- g_nodeGet, g_nodeSet; only std/hashmap may name them). Inline it is the
 -- runtime's one guard, the field number below 64, then the word at that
 -- field; a number outside goes to the C entry, which traps by name.
-nodeAccess :: Cx -> Env -> Name -> [Expression] -> Maybe (Callee, Expression, Expression, Maybe Expression)
+nodeAccess :: Cx -> Env -> Name -> [Plan.TE] -> Maybe (Callee, Plan.TE, Plan.TE, Maybe Plan.TE)
 nodeAccess cx env h args
   | h /= "nodeGet" && h /= "nodeSet" = Nothing
   | policyWidth (cxPolicy cx) /= W64 || polProfile (cxPolicy cx) `notElem` [HostedBase, QosApp]
@@ -289,7 +289,7 @@ nodeAccess cx env h args
         calleeResult callee == TVal, calleeParams callee == replicate n TVal = Just callee
       | otherwise = Nothing
 
-lowerNode :: Cx -> Env -> Callee -> Expression -> Expression -> Maybe Expression -> L (VId, Ty)
+lowerNode :: Cx -> Env -> Callee -> Plan.TE -> Plan.TE -> Maybe Plan.TE -> L (VId, Ty)
 lowerNode cx env callee index cell stored = do
   number <- emitValue cx env index
   node <- emitValue cx env cell >>= asVal
@@ -503,7 +503,7 @@ unify a b
 
 -- A declared fused HAL entry opts the unit into direct outgoing construction.
 -- Preserve the ordinary argument order and leave every shadowed name alone.
-fusedSend :: Cx -> Env -> Name -> [Expression] -> Maybe Expression
+fusedSend :: Cx -> Env -> Name -> [Plan.TE] -> Maybe Plan.TE
 fusedSend cx env "send" [target,payload]
   | polProfile (cxPolicy cx) == HostedBase, isPrim cx env "send",
     Just (Prim 2 (Just "fpr_g_send_call2") _) <- M.lookup "send" (cxHal cx) =
@@ -516,66 +516,51 @@ fusedSend cx env "send" [target,payload]
   where
     combine name symbol left right
       | isPrim cx env name, Just (Prim 3 (Just entry) _) <- M.lookup name (cxHal cx),
-        entry == symbol = Just (Direct name [target,left,right])
+        entry == symbol = Just (Plan.PApp name [target,left,right])
       | otherwise = Nothing
 fusedSend _ _ _ _ = Nothing
 
--- Both inputs retain their original operand tree for layout-sensitive intrinsics.
--- Checked locals and built-in pattern comparisons keep their resolved meaning.
-data Expression = Ownership Core | Planned Plan.TE | Direct Name [Expression]
+-- The native emitter reads one scoped plan, including for ARC bodies.
 data Form
   = LocalWord Name (VId,Ty) | GlobalName Name | MissingLocal
-  | IntegerWord Integer | StringWord String | Construct Int Int [Expression]
-  | Project Int Expression | TagTest Int Int Expression | EqualLiteral Expression Expression
-  | Binding Name Expression Expression | Branch Expression Expression Expression
-  | Trap String | Tick | Lambda | Apply Expression [Expression]
+  | IntegerWord Integer | StringWord String | Construct Int Int [Plan.TE]
+  | Project Int Plan.TE | TagTest Int Int Plan.TE | EqualLiteral Plan.TE Plan.TE
+  | Binding Name Plan.TE Plan.TE | Branch Plan.TE Plan.TE Plan.TE
+  | Trap String | Tick | Lambda | Apply Plan.TE [Plan.TE]
 
-form :: Env -> Expression -> Form
-form _ (Direct name args) = Apply (Planned (Plan.PGlobal name)) args
-form env (Ownership e) = case e of
-  CVar n -> maybe (GlobalName n) (LocalWord n) (M.lookup n env)
-  CInt n -> IntegerWord n
-  CStr s -> StringWord s
-  CMk t v fs -> Construct t v (map Ownership fs)
-  CProj i x -> Project i (Ownership x)
-  CTagEq t v x -> TagTest t v (Ownership x)
-  CLet n a b -> Binding n (Ownership a) (Ownership b)
-  CIf c t f -> Branch (Ownership c) (Ownership t) (Ownership f)
-  CErr msg -> Trap msg
-  CLam {} -> Lambda
-  CApp {} -> let (h,args) = spineOf e in Apply (Ownership h) (map Ownership args)
-form env (Planned e) = case e of
+form :: Env -> Plan.TE -> Form
+form env e = case e of
   Plan.PRef k -> let n = Plan.keyName k in maybe MissingLocal (LocalWord n) (M.lookup n env)
   Plan.PGlobal n -> GlobalName n
   Plan.PInt n -> IntegerWord n
   Plan.PStr s -> StringWord s
   Plan.PBool b -> Construct 1 (if b then 1 else 0) []
-  Plan.PMk t v fs -> Construct t v (map Planned fs)
-  Plan.PProj i x -> Project i (Planned x)
-  Plan.PTag t v x -> TagTest t v (Planned x)
-  Plan.PEqInt x n -> EqualLiteral (Planned x) (Planned (Plan.PInt n))
-  Plan.PLet k a b -> Binding (Plan.keyName k) (Planned a) (Planned b)
-  Plan.PIf c t f -> Branch (Planned c) (Planned t) (Planned f)
+  Plan.PMk t v fs -> Construct t v fs
+  Plan.PProj i x -> Project i x
+  Plan.PTag t v x -> TagTest t v x
+  Plan.PEqInt x n -> EqualLiteral x (Plan.PInt n)
+  Plan.PLet k a b -> Binding (Plan.keyName k) a b
+  Plan.PIf c t f -> Branch c t f
   Plan.PErr msg -> Trap msg
   Plan.PTick -> Tick
   Plan.PLam {} -> Lambda
-  Plan.PApp h args -> Apply (Planned (Plan.PGlobal h)) (map Planned args)
+  Plan.PApp h args -> Apply (Plan.PGlobal h) args
   Plan.PCall headPlan args -> case Plan.planSpine headPlan args of
-    (h,[]) -> form env (Planned h)
-    (h,as) -> Apply (Planned h) (map Planned as)
+    (h,[]) -> form env h
+    (h,as) -> Apply h as
   Plan.PList [] -> GlobalName "Nil"
   Plan.PList (x:xs) -> named "Cons" [x,Plan.PList xs]
-  Plan.PStrEq x str -> EqualLiteral (Planned x) (Planned (Plan.PStr str))
+  Plan.PStrEq x str -> EqualLiteral x (Plan.PStr str)
   where
-    named h args = Apply (Planned (Plan.PGlobal h)) (map Planned args)
+    named h args = Apply (Plan.PGlobal h) args
 
 lowerTail :: Cx -> Env -> Core -> L ()
-lowerTail cx env = emitTail cx env . Ownership
+lowerTail cx env = emitTail cx env . Plan.ownershipExpression (M.keysSet env)
 
 lowerPlanTail :: Cx -> Env -> Plan.TE -> L ()
-lowerPlanTail cx env = emitTail cx env . Planned
+lowerPlanTail = emitTail
 
-emitTail :: Cx -> Env -> Expression -> L ()
+emitTail :: Cx -> Env -> Plan.TE -> L ()
 emitTail cx env expr = ended (go (form env expr)) >> pure ()
   where
     go node = case node of
@@ -597,22 +582,21 @@ emitTail cx env expr = ended (go (form env expr)) >> pure ()
             lowerProduct cx env width expr >>= close . TRetProduct
         | otherwise -> valueForm cx env node >>= flip coerce (cxResult cx) >>= close . TRet
 
-bindExpression :: Cx -> Env -> Name -> Expression -> L Env
+bindExpression :: Cx -> Env -> Name -> Plan.TE -> L Env
 bindExpression cx env n rhs = bindWith cx env n rhs (emitValue cx env rhs)
 
-condition :: Cx -> Env -> Expression -> L VId
+condition :: Cx -> Env -> Plan.TE -> L VId
 condition cx env expr = emitValue cx env expr >>= asPred
 
 -- a let binder: a local alias shares the value; anything else is lowered
 lowerBind :: Cx -> Env -> Name -> Core -> L Env
-lowerBind cx env x = bindExpression cx env x . Ownership
+lowerBind cx env x = bindExpression cx env x . Plan.ownershipExpression (M.keysSet env)
 
--- Ownership Core and checked expression plans use the same binding and
--- fact environment. Only the ordinary RHS needs its source-specific emitter.
+-- Public Core entry point for callers supplying their ordinary RHS action.
 bindValue :: Cx -> Env -> Name -> Core -> L (VId,Ty) -> L Env
-bindValue cx env x = bindWith cx env x . Ownership
+bindValue cx env x = bindWith cx env x . Plan.ownershipExpression (M.keysSet env)
 
-bindWith :: Cx -> Env -> Name -> Expression -> L (VId,Ty) -> L Env
+bindWith :: Cx -> Env -> Name -> Plan.TE -> L (VId,Ty) -> L Env
 bindWith cx env x a ordinary = case form env a of
   -- an element read or store keeps the handle's flat view for the body
   Apply hd args | GlobalName h <- form env hd, Just access <- vectorAccessOf cx env h args -> do
@@ -637,9 +621,9 @@ bindWith cx env x a ordinary = case form env a of
 -- Product values exist only in the environment as separately defined words.
 -- A join carries all fields as block arguments; it never allocates a cell.
 productWidth :: Cx -> Env -> Core -> Maybe Int
-productWidth cx env = expressionWidth cx env . Ownership
+productWidth cx env = expressionWidth cx env . Plan.ownershipExpression (M.keysSet env)
 
-expressionWidth :: Cx -> Env -> Expression -> Maybe Int
+expressionWidth :: Cx -> Env -> Plan.TE -> Maybe Int
 expressionWidth cx env expr = case form env expr of
   LocalWord _ (_,TProduct n) -> Just n
   Binding x a b ->
@@ -667,7 +651,7 @@ expressionWidth cx env expr = case form env expr of
                 calleeResult c == TProduct n -> Just n
       Nothing -> Nothing
 
-lowerProduct :: Cx -> Env -> Int -> Expression -> L [VId]
+lowerProduct :: Cx -> Env -> Int -> Plan.TE -> L [VId]
 lowerProduct cx env width expr = case form env expr of
   LocalWord x (_,TProduct n) | n==width ->
     mapM (\i -> maybe (refuse "internal: incomplete product binding") (pure . fst) (M.lookup (productField x i) env)) [0..width-1]
@@ -889,9 +873,9 @@ isPrimName cx h = M.notMember h (cxProg cx) && M.notMember h (cxExt cx)
 
 -- value position: the natural representation of the expression
 lowerVal :: Cx -> Env -> Core -> L (VId, Ty)
-lowerVal cx env = emitValue cx env . Ownership
+lowerVal cx env = emitValue cx env . Plan.ownershipExpression (M.keysSet env)
 
-emitValue :: Cx -> Env -> Expression -> L (VId,Ty)
+emitValue :: Cx -> Env -> Plan.TE -> L (VId,Ty)
 emitValue cx env expr = valueForm cx env (form env expr)
 
 valueForm :: Cx -> Env -> Form -> L (VId,Ty)
@@ -932,7 +916,7 @@ valueForm cx env node = case node of
   Apply hd args -> applicationValue cx env hd args
   where value = emitValue cx env
 
-applicationValue :: Cx -> Env -> Expression -> [Expression] -> L (VId,Ty)
+applicationValue :: Cx -> Env -> Plan.TE -> [Plan.TE] -> L (VId,Ty)
 applicationValue cx env headExpr arguments = case form env headExpr of
     GlobalName h
       | Just fused <- fusedSend cx env h arguments -> emitValue cx env fused

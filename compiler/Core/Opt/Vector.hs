@@ -5,7 +5,7 @@ import Codegen.IR (arityCeiling)
 import Control.Monad (guard)
 import Control.Monad.State.Strict (lift)
 import Control.Monad.Writer.Strict (WriterT, runWriterT, tell)
-import Core.LoweringPlan (TE(..),Key(KFact),keyName,planSpine,substitutePlan,traversePlanChildren,foldPlanChildren)
+import Core.LoweringPlan (TE(..),Key(KFact),keyName,ownershipExpression,planSpine,substitutePlan,traversePlanChildren,foldPlanChildren)
 import Core.Syntax
 import Core.Primitives
 import Core.Analysis
@@ -38,24 +38,7 @@ data Callbacks = Callbacks
 callbacksFor :: Prog -> Callbacks
 callbacksFor prog = callbackCatalog prog (ML.map convert prog)
   where
-    convert (ps,b) = Just (map KFact ps, expression (S.fromList ps) b)
-    expression scope e = case e of
-      CVar n | S.member n scope -> PRef (KFact n)
-             | otherwise -> PGlobal n
-      CInt n -> PInt n
-      CStr s -> PStr s
-      CApp {} -> case spineOf e of
-        (CVar h,args) | S.notMember h scope -> PApp h (map walk args)
-        (h,args) -> PCall (walk h) (map walk args)
-      CLet n a b -> PLet (KFact n) (walk a) (expression (S.insert n scope) b)
-      CLam ps b -> PLam (map KFact ps) (expression (S.union scope (S.fromList ps)) b)
-      CIf c a b -> PIf (walk c) (walk a) (walk b)
-      CMk 1 v [] -> boolean v
-      CMk t v xs -> PMk t v (map walk xs)
-      CTagEq t v x -> PTag t v (walk x)
-      CProj i x -> PProj i (walk x)
-      CErr msg -> PErr msg
-      where walk = expression scope
+    convert (ps,b) = Just (map KFact ps, ownershipExpression (S.fromList ps) b)
 
 checkedCallbacks :: Prog -> M.Map Name (Either String ([Key],TE)) -> Callbacks
 checkedCallbacks prog owners = callbackCatalog prog (ML.mapWithKey definition prog)

@@ -112,6 +112,13 @@ agrees fn erased = case lowerings fn erased of
 
 main :: IO ()
 main = do
+  let ref = PRef . P.KFact
+      shadow = CLet "+" (app "+" [CVar "arg",CInt 1])
+                 (CApp (CVar "+") (CApp (CVar "arg") (CVar "global")))
+  check "ARC plan resolves the initializer outside the let and the body inside it"
+    (P.ownershipExpression (S.singleton "arg") shadow ==
+      PLet (P.KFact "+") (PApp "+" [ref "arg",PInt 1])
+        (PCall (ref "+") [PCall (ref "arg") [PGlobal "global"]]))
   -- fib n = if n < 2 then n else fib (n - 1) + fib (n - 2)
   let n = binder 0 "n" tInt
       fibBody = ex tInt (If (call tBool "<" [local n, int 2]) (local n)

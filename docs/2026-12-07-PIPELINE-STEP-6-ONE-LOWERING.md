@@ -313,3 +313,24 @@ entries matched. The 60 compiler suites, 32 conformance cases and the QOS
 checkout sweep at 406693a6 passed. RV64 QEMU passed the ARC stress case
 and returned 9 for the static-arena sequence. Reducing either admission
 limit by 16 bytes preserved the accepted ELF and receipt.
+
+## One expression input for native emission
+
+The native emitter now accepts scoped lowering plans throughout. The former
+ownership-Core expression reader and the wrapper tree used for generated calls
+are gone. ARC resolves named locals, globals and application heads with the same
+conversion used by its vector planner. Public entry points taking Core still
+accept Core. A regression exercises a local call that shadows a global operator
+and checks which definition the initializer sees.
+
+Compared with a4500533, the owned ARC fixture, machine primitives, C-exported
+library and manual-memory fixture emitted byte-identical assembly. RV64 QEMU
+passed the ARC stress test with a 16 KiB heap and returned 9 for the static
+arena. Both loadable images matched the previous compiler byte for byte.
+Reducing either arena limit by 16 bytes preserved the ELF and receipt.
+
+All 60 Cabal suites, 32 conformance cases, allocation budgets and the QOS
+checkout sweep passed. The 23 AArch64 corpus entries, particle simulation
+and swarm matched at assembly level. The five-target comparison reproduced
+45 assemblies and five refusals. Upstream ARC representation selection and
+ownership instrumentation still operate on annotated Core.
