@@ -1263,15 +1263,10 @@ emitFnX64WithSummary symbols cfg summary = do
         | cfgFrames cfg = (pooled {sfBody = [case it of I i -> I (Protocol.keepingEntryWith (tuneSplit (cfgTune cfg)) Calling.X86_64 i); _ -> it | it <- sfBody pooled]}, [])
         | otherwise = forwardEntry (cfgForwardParams cfg) (tuneEntryArgs (cfgTune cfg)) argRegs fn pooled
   checkForms (fnName fn) (sfBody sel)
-  either (Left . ("compiler error: " ++)) Right (checkFn x64RegisterFile sel)
   let ac = allocConfig (cfgFrames cfg && tuneSplit (cfgTune cfg)) (if cfgSelfLoops cfg then Just (CodeSymbol (functionSymbol (fnName fn))) else Nothing) (S.difference managed fpValues)
-  alloc <- either (Left . ("compiler error: " ++)) Right (allocateFn ac sel)
-  either (Left . ("compiler error: " ++)) Right (checkAllocation ac (fnName fn) (alBody alloc))
-  let saves = savedObjs (alSaved alloc)
-      objs = saves ++ alSlots alloc ++ entrySlots
-  NativeFrame large ly _ <- nativeFrame A64X64Frame (polStackCheck (cfgPolicy cfg)) objs
-  let (shallow, shallowBody) = shallowEntry (polStackCheck (cfgPolicy cfg)) (lyBytes ly) (alBody alloc)
-      allocatedBody = if cfgFrames cfg then keepLive shallowBody else shallowBody
+  AllocatedFrame alloc saves (NativeFrame large ly _) shallow shallowBody <-
+    allocateFrame A64X64Frame (polStackCheck (cfgPolicy cfg)) x64RegisterFile ac sel entrySlots
+  let allocatedBody = if cfgFrames cfg then keepLive shallowBody else shallowBody
       name = fnName fn
       sym = gsym (cfgHart cfg) (functionSymbol name)
       saveOff o = show (M.findWithDefault (error "X64: a saved register without an offset") (foRef o) (lyOffset ly)) ++ "(%rbp)"

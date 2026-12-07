@@ -1257,15 +1257,10 @@ emitFnA64WithSummary symbols cfg summary = do
       (sel, entrySlots) = forwardEntry (cfgForwardParams cfg && cfgHart cfg /= HartTlvMachO) (tuneEntryArgs (cfgTune cfg)) (map x [0..7]) fn pooled
   checkForms a64RegisterFile (fnName fn) (sfBody sel0)
   checkForms a64RegisterFile (fnName fn) (sfBody sel)
-  either (\e -> Left ("compiler error: " ++ e)) Right (checkFn a64RegisterFile sel)
   let ac = allocConfig (if cfgSelfLoops cfg then Just (CodeSymbol (functionSymbol (fnName fn))) else Nothing) poolManaged
-  alloc <- either (\e -> Left ("compiler error: " ++ e)) Right (allocateFn ac sel)
-  either (\e -> Left ("compiler error: " ++ e)) Right (checkAllocation ac (fnName fn) (alBody alloc))
-  let saves = savedObjs (alSaved alloc)
-      objs = saves ++ alSlots alloc ++ entrySlots
-  NativeFrame large ly _ <- nativeFrame A64X64Frame (polStackCheck (cfgPolicy cfg)) objs
-  let (shallow, allocatedBody) = shallowEntry (polStackCheck (cfgPolicy cfg)) (lyBytes ly) (alBody alloc)
-      name = fnName fn
+  AllocatedFrame alloc saves (NativeFrame large ly _) shallow allocatedBody <-
+    allocateFrame A64X64Frame (polStackCheck (cfgPolicy cfg)) a64RegisterFile ac sel entrySlots
+  let name = fnName fn
       sym = functionSymbol name
       pairs = savePairs ly saves
       saveItems = [I ((plain (O.A64 A.Save) [] []) {siAnnotation = SaveGroup k}) | (k, _) <- zip [0 :: Int ..] pairs]

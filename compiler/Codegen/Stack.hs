@@ -9,6 +9,7 @@ import Codegen.Frame (Layout(..))
 import qualified Codegen.Opcode as O
 import Codegen.Protocol (embedded,Embedded(..))
 import Codegen.Selected
+import qualified Resource.NativeBudget as Budget
 import Codegen.ResourceGraph (solveComponents)
 import Data.Graph (flattenSCC)
 import Data.List (intercalate)
@@ -106,18 +107,13 @@ admit :: Integer -> [CodeSymbol] -> [Frame] -> Either String [(CodeSymbol,Intege
 admit limit roots = admitEvidence limit roots . evidence
 
 admitEvidence :: Integer -> [CodeSymbol] -> Evidence -> Either String [(CodeSymbol,Integer)]
-admitEvidence limit roots (Evidence bounds)
-  | limit<=0 = Left "stack budget must be a positive byte count"
-  | null roots = Left "stack budget has no public callback entries"
-  | length roots/=S.size (S.fromList roots) = Left "stack budget has duplicate public callback entries"
-  | otherwise = traverse one roots
+admitEvidence limit roots (Evidence bounds) = do
+  rows <- Budget.admitEntries Budget.Stack limit roots lookupBound Right
+  pure [(root,bytes) | (root,_,bytes) <- rows]
   where
-    one root = case snd <$> M.lookup root bounds of
-      Nothing->Left ("stack budget "++codeName root++": missing native entry")
-      Just (Unproved reasons)->Left ("stack budget "++codeName root++": UNPROVED ("++intercalate ", " reasons++")")
-      Just (Bounded n)
-        | n<=limit->Right (root,n)
-        | otherwise->Left ("stack budget "++codeName root++": needs "++show n++" bytes, limit "++show limit)
+    lookupBound root = toResult . snd <$> M.lookup root bounds
+    toResult (Bounded bytes) = Right bytes
+    toResult (Unproved reasons) = Left ("(" ++ intercalate ", " reasons ++ ")")
 
 reportLine :: Frame -> Bound -> String
 reportLine f = renderLine (frameSymbol f) (frameLocal f)

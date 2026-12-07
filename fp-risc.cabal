@@ -255,6 +255,7 @@ library
       Safety
       Effects
       Cost
+      Resource.NativeBudget
       Resource.Analysis
       Resource.ResultSize
       Manifest

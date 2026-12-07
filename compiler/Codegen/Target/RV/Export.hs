@@ -1,7 +1,7 @@
 {-# OPTIONS_GHC -Werror=incomplete-patterns #-}
 -- Final assembly for an already checked RV64 C adapter. No source types,
 -- argument-bank counting, arity admission or placement decisions live here.
-module Codegen.Target.RV.Export (renderAdapter, adapterStack, adapterHeap) where
+module Codegen.Target.RV.Export (LoweredAdapter, lowerAdapter, adapterAssembly, loweredStack, loweredHeap, renderAdapter, adapterStack, adapterHeap) where
 import Codegen.Export.Plan
 import Codegen.Selected (Phys(..),CodeSymbol(..))
 import qualified Codegen.Stack as Stack
@@ -11,37 +11,48 @@ import qualified Codegen.Heap as Heap
 -- conversion that calls the runtime is visible to both resource analyses.
 data Step = Asm String | Runtime CodeSymbol | Implementation CodeSymbol
 
-adapterStack :: CheckedAdapter -> Stack.Frame
-adapterStack checked = Stack.Frame (CodeSymbol public) bytes
-  [Stack.Edge symbol bytes | Implementation symbol <- steps]
-  ["runtime:" ++ codeName symbol | Runtime symbol <- steps]
+-- Keep the transfer stream shared across the renderer and both proofs.
+-- The evidence fields are lazy when a build only needs assembly.
+data LoweredAdapter = LoweredAdapter
+  { adapterAssembly :: [String]
+  , loweredStack :: Stack.Frame
+  , loweredHeap :: Heap.Equation
+  }
+
+lowerAdapter :: CheckedAdapter -> LoweredAdapter
+lowerAdapter checked = LoweredAdapter (map render steps) stack heap
   where
     plan = adapterPlan checked
     CExportSymbol public = adapterPublic plan
+    symbol = CodeSymbol public
     bytes = toInteger (frameBytes (adapterFrame plan))
     steps = adapterSteps checked
+    implementations = [target | Implementation target <- steps]
+    runtime = [target | Runtime target <- steps]
+    boundary target = "runtime:" ++ codeName target
+    stack = Stack.Frame symbol bytes [Stack.Edge target bytes | target <- implementations]
+      (map boundary runtime)
+    demands = [(target,Heap.runtimeDemand target) | target <- runtime]
+    heap = Heap.Equation (Heap.Entry symbol)
+      (foldr Heap.plus Heap.zero [d | (_,Just d) <- demands])
+      (map Heap.Entry implementations) [] [boundary target | (target,Nothing) <- demands]
+    render (Asm line) = line
+    render (Runtime target) = "    call " ++ codeName target
+    render (Implementation target) = "    call " ++ codeName target
+
+renderAdapter :: CheckedAdapter -> [String]
+renderAdapter = adapterAssembly . lowerAdapter
+
+adapterStack :: CheckedAdapter -> Stack.Frame
+adapterStack = loweredStack . lowerAdapter
 
 adapterHeap :: CheckedAdapter -> Heap.Equation
-adapterHeap checked = Heap.Equation (Heap.Entry (CodeSymbol public))
-  (foldr Heap.plus Heap.zero [d | (_,Just d) <- demands])
-  [Heap.Entry symbol | Implementation symbol <- steps] []
-  ["runtime:" ++ codeName symbol | (symbol,Nothing) <- demands]
-  where
-    CExportSymbol public = adapterPublic (adapterPlan checked)
-    steps = adapterSteps checked
-    demands = [(symbol, Heap.runtimeDemand symbol) | Runtime symbol <- steps]
+adapterHeap = loweredHeap . lowerAdapter
 
 uniformHelper :: String -> CKind -> String
 uniformHelper direction kind="fpr_fn__x24arc_x2euniform"++direction++case kind of
   KWord->"Word";KAddr->"Addr";KF64->"F64";KF32->"F32"
   _->error "checked RV64 export: non-raw uniform conversion"
-
-renderAdapter :: CheckedAdapter -> [String]
-renderAdapter = map render . adapterSteps
-  where
-    render (Asm line) = line
-    render (Runtime symbol) = "    call " ++ codeName symbol
-    render (Implementation symbol) = "    call " ++ codeName symbol
 
 adapterSteps :: CheckedAdapter -> [Step]
 adapterSteps checked=

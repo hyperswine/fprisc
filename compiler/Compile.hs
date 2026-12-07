@@ -32,6 +32,7 @@ import Frontend.Desugar.Typed (prepareChecked, specializeCheckedSource, speciali
 import Infer (inferTopsChecked, aotProf, builtinLinShapes, canonicalTypeWith)
 import Safety (measureCheck, checkSafety, safetyMeasures, safetyDiagnostics, safetySuggestions, trustedLibraryPaths)
 import Effects (EffectEnv (..), checkEffectsIn, effectDiagnostics, fileHasEffects, lowerCoeffects, usesEffectSurface)
+import qualified Resource.NativeBudget as Budget
 import qualified Resource.Analysis as Resource
 import Manifest (Manifest (..), readManifest)
 import Struct (expandStructs, sigTable, structTable)
@@ -100,18 +101,11 @@ compileWithReport :: CompileArguments -> ([(Name, String)] -> IO ()) -> Editor.R
 compileWithReport opts0 accepted report = do
   setLocaleEncoding utf8
   let checkOnly = oCheckOnly opts0
-  stackBudget <- case oStackBudget opts0 of
-    Nothing->pure Nothing
-    Just raw->case reads raw of
-      [(n,"")] | not (null raw), all (`elem` ['0'..'9']) raw, n>0,
-                  not (checkOnly || oStdCheck opts0)->pure (Just n)
-      _->hPutStrLn stderr "error: --stack-budget needs a positive decimal byte count and native compilation" >> exitFailure
-  heapBudget <- case oHeapBudget opts0 of
-    Nothing->pure Nothing
-    Just raw->case reads raw of
-      [(n,"")] | not (null raw), all (`elem` ['0'..'9']) raw, n>0, n<2^(64::Int),
-                  not (checkOnly || oStdCheck opts0)->pure (Just n)
-      _->hPutStrLn stderr "error: --heap-budget needs a positive RV64 decimal byte count and native compilation" >> exitFailure
+      native = not (checkOnly || oStdCheck opts0)
+      budget resource = either (\why -> hPutStrLn stderr ("error: " ++ why) >> exitFailure) pure
+        . traverse (Budget.parseLimit resource native)
+  stackBudget <- budget Budget.Stack (oStackBudget opts0)
+  heapBudget <- budget Budget.Heap (oHeapBudget opts0)
   -- --stdcheck: parse the single file and run the std proof pass
   -- (StdBridge lowers the checkable fragment into StdCheck's interval /
   -- measure / WCET engine); no code is generated.

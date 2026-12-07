@@ -47,7 +47,6 @@ import qualified Compiler.Native.Representation as NativeRep
 import Core.Typed.Callback (CallbackMode(..))
 import qualified Compiler.Native.Exports as Exports
 import Codegen.Export.Plan (FloatABI(..))
-import Codegen.Target.RV.Export (renderAdapter,adapterStack,adapterHeap)
 import qualified Codegen.Stack as Stack
 import qualified Codegen.Heap as Heap
 import Codegen.Selected (CodeSymbol(..))

@@ -795,17 +795,11 @@ emitFnRVWithSummary :: SymbolPolicy -> RVConfig -> SSA.Summary -> Either String 
 emitFnRVWithSummary symbols cfg summary = do
   let fn = SSA.summaryFn summary
   (sf, managed, st) <- select cfg summary
-  let checked = either (Left . ("compiler error: " ++)) Right
-      ac = allocConfig cfg fn managed
+  let ac = allocConfig cfg fn managed
   checkForms regFile (fnName fn) (sfBody sf)
-  checked (checkFn regFile sf)
-  allocation <- checked (allocateFn ac sf)
-  checked (checkAllocation ac (fnName fn) (alBody allocation))
-  let saveObjects = Select.savedObjsFor (cfgWidth cfg) (alSaved allocation)
-      objects = saveObjects ++ alSlots allocation
-  NativeFrame large ly ordinaryBytes <- nativeFrame (RVFrame (cfgWidth cfg)) (polStackCheck (cfgPolicy cfg)) objects
-  let (shallow, body) = shallowEntry (polStackCheck (cfgPolicy cfg)) (lyBytes ly) (alBody allocation)
-      reg (Phys r) = r
+  Select.AllocatedFrame allocation saveObjects (NativeFrame large ly ordinaryBytes) shallow body <-
+    Select.allocateFrame (RVFrame (cfgWidth cfg)) (polStackCheck (cfgPolicy cfg)) regFile ac sf []
+  let reg (Phys r) = r
       off ref = toInteger (lyOffset ly M.! ref)
       w = toInteger (wordBytes cfg)
       ld = if cfgWidth cfg == W32 then "lw" else "ld"

@@ -25,7 +25,7 @@ module Codegen.Target.Select
     headerFits,
     nullarySymbol,
     entryBlock,
-    savedObjs, savedObjsFor,
+    AllocatedFrame(..), allocateFrame, savedObjs, savedObjsFor,
     frameCeiling,
     SelectFacts (..),
     computeSelectFacts, computeSelectFactsWith,
@@ -37,15 +37,16 @@ module Codegen.Target.Select
 where
 
 import Codegen.Placement (planBlockEntry)
-import Codegen.Frame (FrameKind (SavedRegister), FrameObj (..), FrameRef (..), frameCeiling)
+import Codegen.Allocate (AllocConfig, Allocation(..), allocateFn, checkAllocation)
+import Codegen.Frame (FrameTarget(..), NativeFrame(..), Layout(..), nativeFrame, FrameKind (SavedRegister), FrameObj (..), FrameRef (..), frameCeiling)
 import Codegen.ControlFlow (edgeCounts)
 import qualified Codegen.Summary as Summary
 import Codegen.IR
 import qualified Codegen.Opcode as O
-import Codegen.Policy (Policy (..), Profile (..), policyWidth, validatePolicy)
+import Codegen.Policy (Policy (..), StackPolicy, Profile (..), policyWidth, validatePolicy)
 import qualified Codegen.Protocol as Protocol
 import Codegen.Selected
-import Codegen.Target.Common (mangleName)
+import Codegen.Target.Common (mangleName, shallowEntry)
 import Control.Monad (forM_, unless, when)
 import Control.Monad.State.Strict hiding (fix)
 import qualified Data.Map.Strict as M
@@ -149,13 +150,29 @@ entryBlock tag fn = case [b | b <- fnBlocks fn, bId b == fnEntry fn] of
   (b : _) -> b
   [] -> error (tag ++ ": missing entry block " ++ show (fnEntry fn))
 
--- the saved callee-saved registers as frame objects, one word each,
--- adjacent in creation order
+-- All native selectors verify the selected stream and the allocated physical
+-- registers before laying out saved registers, spills and incoming arguments.
+data AllocatedFrame = AllocatedFrame Allocation [FrameObj] NativeFrame Bool [Item]
+
+allocateFrame :: FrameTarget -> StackPolicy -> RegisterFile -> AllocConfig -> SFn -> [FrameObj]
+              -> Either String AllocatedFrame
+allocateFrame target policy registers config selected entrySlots = do
+  let checked = either (Left . ("compiler error: " ++)) Right
+  checked (checkFn registers selected)
+  allocation <- checked (allocateFn config selected)
+  checked (checkAllocation config (sfName selected) (alBody allocation))
+  let width = case target of A64X64Frame -> W64; RVFrame w -> w
+      saves = savedObjsFor width (alSaved allocation)
+  frame <- nativeFrame target policy (saves ++ alSlots allocation ++ entrySlots)
+  let (shallow,body) = shallowEntry policy (lyBytes (frameLayout frame)) (alBody allocation)
+  pure (AllocatedFrame allocation saves frame shallow body)
+
 savedObjs :: [Phys] -> [FrameObj]
 savedObjs = savedObjsFor W64
 
 savedObjsFor :: Width -> [Phys] -> [FrameObj]
-savedObjsFor width saved = [FrameObj (FrameRef (negate (k + 1))) word word (SavedRegister p) False False | (k, Phys p) <- zip [0 ..] saved]
+savedObjsFor width saved = [FrameObj (FrameRef (-index)) word word (SavedRegister name) False False
+                           | (index, Phys name) <- zip [1..] saved]
   where word = widthBits width `div` 8
 
 -- ---- shared whole-function selection facts -----------------------------

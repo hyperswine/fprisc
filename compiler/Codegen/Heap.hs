@@ -9,6 +9,7 @@ import qualified Codegen.IR as I
 import Codegen.IR (CodeSymbol(..))
 import Codegen.Target.Common (calleeCodeSymbol,functionSymbol)
 import Codegen.Target.RV.ScalarAdapters (scalarAdapter)
+import qualified Resource.NativeBudget as Budget
 import Codegen.ResourceGraph (solveComponents)
 import Data.Graph (SCC(..), flattenSCC)
 import Data.List (foldl')
@@ -132,17 +133,9 @@ arenaBytes (Demand n b)
       where next=blocks+bitmap spanBytes
 
 admit :: Integer -> [CodeSymbol] -> [Equation] -> Either String [(CodeSymbol,Demand,Integer)]
-admit limit roots equations
-  | limit<=0 || limit>=2^(64::Int) = Left "heap budget must fit a positive RV64 byte count"
-  | null roots = Left "heap budget has no public callback entries"
-  | length roots/=S.size (S.fromList roots) = Left "heap budget has duplicate public callback entries"
-  | otherwise = traverse one roots
+admit limit roots equations = Budget.admitEntries Budget.Heap limit roots lookupBound arenaBytes
   where
-    bounds=analyse equations
-    one root = case M.lookup (Entry root) bounds of
-      Nothing -> Left ("heap budget "++codeName root++": missing native entry")
-      Just (Unproved reasons) -> Left ("heap budget "++codeName root++": UNPROVED "++show reasons)
-      Just (Bounded d) -> do
-        need<-arenaBytes d
-        if need<=limit then Right (root,d,need)
-          else Left ("heap budget "++codeName root++": needs "++show need++" bytes, limit "++show limit)
+    bounds = analyse equations
+    lookupBound root = toResult <$> M.lookup (Entry root) bounds
+    toResult (Bounded demand) = Right demand
+    toResult (Unproved reasons) = Left (show reasons)

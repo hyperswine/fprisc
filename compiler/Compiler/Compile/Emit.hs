@@ -25,7 +25,7 @@ import qualified Codegen.Heap as Heap
 import Codegen.Selected (CodeSymbol (..))
 import qualified Codegen.Stack as Stack
 import Codegen.Target.Common (dataSyntax, functionSymbol)
-import Codegen.Target.RV.Export (adapterHeap, adapterStack, renderAdapter)
+import Codegen.Target.RV.Export (loweredHeap, loweredStack, lowerAdapter, adapterAssembly)
 import Compiler.CommandLine (CompileArguments (..))
 import Compiler.Compile.Link (linkAndOptimize)
 import Codegen.Policy (Policy (..), Profile (..))
@@ -664,12 +664,12 @@ emitNative ei = do
           (Linked.artifactElided (artifactOf Linked.RootArtifact))
           (NativeImports.readyProgram rootReady)
       rootVNotes = emNotes rootEmission
-      adapterFrames = map (adapterStack . Exports.exportAdapter) checkedExports
+      adapters = map (lowerAdapter . Exports.exportAdapter) checkedExports
+      adapterFrames = map loweredStack adapters
+      publicEntries = map Stack.frameSymbol adapterFrames
       stackProof = emStackEvidence rootEmission
-      callbackNotes = Stack.evidenceLines stackProof (map Stack.frameSymbol adapterFrames)
-  tramps <- forM checkedExports $ \entry -> do
-    putStrLn (Exports.exportDescription entry)
-    pure (renderAdapter (Exports.exportAdapter entry))
+      callbackNotes = Stack.evidenceLines stackProof publicEntries
+  mapM_ (putStrLn . Exports.exportDescription) checkedExports
   let dir = if tgtName tgt == "rv32" then ".word" else ".quad"
       rootTables = renderRootTables (oBuiltin opts) (oLib opts) (oPlugin opts) dir consAll shapes rawAll
       rootAsm =
@@ -681,21 +681,21 @@ emitNative ei = do
                   ++ dataSyntax (tcDirectFormat targetCfg) rootTables
               )
           )
-          ++ unlines (concat tramps ++ callbackNotes)
+          ++ unlines (concatMap adapterAssembly adapters ++ callbackNotes)
   directCheck "root" rootEmission
   admitted <- case stackBudget of
     Nothing -> pure []
     Just limit ->
       either (\why -> hPutStrLn stderr ("error: " ++ why) >> exitFailure) pure
-        (Stack.admitEvidence limit (map Stack.frameSymbol adapterFrames) stackProof)
+        (Stack.admitEvidence limit publicEntries stackProof)
   heapAdmitted <- case heapBudget of
     Nothing -> pure []
     Just limit ->
       either (\why -> hPutStrLn stderr ("error: " ++ why) >> exitFailure) pure
         ( Heap.admit
             limit
-            (map Stack.frameSymbol adapterFrames)
-            (emHeapEquations rootEmission ++ map (adapterHeap . Exports.exportAdapter) checkedExports)
+            publicEntries
+            (emHeapEquations rootEmission ++ map loweredHeap adapters)
         )
   mapM_ putStrLn rootVNotes
   typedLowering rootLowered "root" rootEmission

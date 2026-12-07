@@ -15,8 +15,9 @@ import qualified Codegen.Target.RV as RV
 import Codegen.Target.X64 (x64InterfaceRev, x64SelectionRev)
 import Compiler.CommandLine
 import Compiler.Compile.Support (posixPic)
+import qualified Resource.NativeBudget as Budget
 import qualified Compiler.Options as Options
-import Control.Monad (when)
+import Control.Monad (when, forM_)
 import qualified Data.Map.Strict as M
 import Data.Maybe (isJust)
 import System.Exit (exitFailure)
@@ -80,12 +81,11 @@ validateProfileMatrix opts0 opts profile system espHost checkOnly stackBudget he
   when (oArc opts && oPlugin opts) $ do
     hPutStrLn stderr "--arc does not yet support plugin/foreign ownership boundaries"
     exitFailure
-  when (isJust stackBudget && not (oBuiltin opts && oArc opts && oLib opts && not (null (oExports opts))
-                                  && tgtName (oTarget opts) == "rv64" && not (oA64 opts || oX64 opts || oQosApp opts || oRvv opts))) $
-    refuse "--stack-budget requires builtin RV64 --arc --lib with explicit --export entries"
-  when (isJust heapBudget && not (oBuiltin opts && oArc opts && oLib opts && not (null (oExports opts))
-                                  && tgtName (oTarget opts) == "rv64" && not (oA64 opts || oX64 opts || oQosApp opts || oRvv opts))) $
-    refuse "--heap-budget requires builtin RV64 --arc --lib with explicit --export entries"
+  let budgetTarget = oBuiltin opts && oArc opts && oLib opts && not (null (oExports opts))
+                  && tgtName (oTarget opts) == "rv64" && not (oA64 opts || oX64 opts || oQosApp opts || oRvv opts)
+  forM_ [(Budget.Stack,stackBudget),(Budget.Heap,heapBudget)] $ \(resource,limit) ->
+    when (isJust limit && not budgetTarget) $
+      refuse (Budget.flagName resource ++ " requires builtin RV64 --arc --lib with explicit --export entries")
 
 buildTargetConfig
   :: CompileArguments

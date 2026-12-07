@@ -441,3 +441,15 @@ The scalar pipeline and vector kernel conversion start from the same SSA
 function summary. Rewriting a callback for the generated calling convention
 reindexes its operands and retains flow facts when its control flow permits.
 Kernel verification still checks the converted callbacks.
+
+### Native frames and public-entry budgets
+
+AArch64, x86-64, RV32 and RV64 use the same sequence to verify selected
+instructions, allocate registers, run the independent physical-register
+check and lay out the final frame. The shallow-entry decision reads that
+layout. Each backend supplies its register policy and incoming argument slots.
+
+The compiler lowers each RV64 C export adapter once. Assembly, stack edges
+and heap equations consume its ordered transfers. Public-entry budget
+admission shares limit validation, entry lookup and the final byte comparison.
+Stack depth and heap allocation demand retain their separate solvers.
