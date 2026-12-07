@@ -132,3 +132,20 @@ Kernel admission now runs on the checked call with its parameters in scope.
 The [caller validation](2026-12-07-PIPELINE-STEP-6-ONE-LOWERING.md#checked-vector-kernel-sites)
 records the captured pipeline that changed as a result. Projected callback
 bodies used by record kernels still have their own lowering.
+
+## Shared native callback inlining
+
+Revision 296 removes the kernel builder's private CFG inliner. Kernel sites
+now emit a call to the private callback symbol. The ordinary native inliner
+splices eligible bodies into the original call sites, preserving join values,
+tail transfers and fuel charges. Both ordinary and tail-call inlining share
+the same block copier. Scalar, fused, record and layout kernel builders also
+share their verification and simplification sequence.
+
+The InlineCalls regression exercises consecutive calls to a branching callback
+on both word widths. InlineCalls, KernelIR, LowerTyped, Placement and NativeStack
+passed, as did all 32 native host conformance cases. On each of RV32 and RV64,
+QEMU ran 700 scalar cases, a division-by-zero trap and 1,500 record cases.
+The record oracle checks simultaneous updates, captured callbacks and opaque
+unread cells across 9-, 64- and 300-column filters. Record projection itself
+still constructs specialised callback bodies before this shared inliner runs.

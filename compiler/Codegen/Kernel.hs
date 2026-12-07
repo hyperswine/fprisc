@@ -4,6 +4,7 @@
 module Codegen.Kernel (Kernel(..), Stage(..), ElementOp(..), RecordKernel(..), RecordOp(..), MapAsKernel(..), SimdExpr(..), kernelCallbacks, lowerKernel, lowerRecordKernel, lowerMapAsKernel) where
 
 import Codegen.IR
+import Codegen.InlineCalls (inlineGeneratedCalls)
 import Codegen.Target.Common (mangleName)
 import Codegen.Placement (entryObligations, fuelTick)
 import Codegen.Policy
@@ -59,51 +60,35 @@ assertGuard fallback pred = do next <- label; end (TCondBr pred next [] fallback
 load :: Ty -> VId -> Int -> B VId
 load ty a off = value ty (OLoad ty a off)
 
--- Inline one lowered callback, including its fuel ticks, branches and traps.
--- Calls inside it keep their original convention; recursion is not expanded.
--- Each return (including a tail call) joins through a typed result parameter.
--- Large callbacks retain an ordinary generated call instead.
-callback :: Program -> Name -> [VId] -> B VId
-callback program name args
-  | Just fn <- M.lookup name program,
-    sum (map (length . bInstrs) (fnBlocks fn)) <= 80 = do
-      defs <- forM (concatMap blockDefs (fnBlocks fn)) $ \(v,t) -> do (v',_) <- fresh t; pure (v,v')
-      bids <- forM (fnBlocks fn) $ \b -> do l <- label; pure (bId b,l)
-      join <- label
-      result <- fresh TVal
-      let vs = M.fromList defs; ls = M.fromList bids
-          v x = vs M.! x; l x = ls M.! x
-      end (TBr (l (fnEntry fn)) args)
-      forM_ (fnBlocks fn) $ \b -> do
-        begin (l (bId b)) [(v x,t) | (x,t) <- bParams b]
-        forM_ (bInstrs b) $ \(Instr d op) ->
-          unless (op == OStackCheck) (instruction (Instr (fmap (\(x,t) -> (v x,t)) d) (mapOpUses v op)))
-        case mapTermUses v (bTerm b) of
-          TRet x -> end (TBr join [x])
-          TTailCall c xs -> value TVal (OCall c xs) >>= \x -> end (TBr join [x])
-          TBr b xs -> end (TBr (l b) xs)
-          TCondBr p t ts f fs -> end (TCondBr p (l t) ts (l f) fs)
-          TUnreachable msg -> end (TUnreachable msg)
-      begin join [result]
-      pure (fst result)
-  | otherwise = value TVal (OCall (Callee name (Generated (callbackSymbol name)) (replicate (length args) TVal) TVal) args)
+-- Callback calls use the generated ABI even when the target is too large
+-- to inline. Ordinary and record kernels splice their eligible sites together
+-- once the enclosing CFG is available.
+callback :: Name -> [VId] -> B VId
+callback name args = value TVal (OCall (Callee name (Generated (callbackSymbol name)) (replicate (length args) TVal) TVal) args)
+
+finishKernel :: Policy -> Program -> String -> Int -> ([VId] -> B ()) -> Either String Fn
+finishKernel policy callbacks symbol arity build = do
+  let params = [(VId i,TVal) | i <- [0..arity-1]]
+      Build _ _ _ _ _ blocks = execState (build (map fst params)) (Build arity 1 (BId 0) params [] [])
+      kernel = Fn ("$vkernel:" ++ symbol) (map (('a':) . show) [0..arity-1]) TVal (BId 0) (reverse blocks)
+      small fn = sum (map (length . bInstrs) (fnBlocks fn)) <= 80
+      candidates = M.filter small callbacks
+      resolve c | calleeKind c == Generated (callbackSymbol (calleeName c)) = M.lookup (calleeName c) candidates
+                | otherwise = Nothing
+      expanded = inlineGeneratedCalls resolve kernel
+      verify fn = checked (verifyProgramWidth (policyWidth policy) (M.insert (fnName fn) fn callbacks))
+      checked = either (Left . ("compiler error: " ++)) Right
+  verify expanded
+  (simplified,_) <- checked (Simplify.simplifyFnWith (Simplify.policyOptions policy) callbacks expanded)
+  verify simplified
+  pure simplified
 
 lowerKernel :: Policy -> Program -> Kernel -> Either String Fn
 lowerKernel policy callbacks k = checkKernel policy callbacks k >>= lowerCheckedKernel
 
 lowerCheckedKernel :: CheckedKernel -> Either String Fn
-lowerCheckedKernel plan = do
-  let ps = [(VId i,TVal) | i <- [0..length (kernelCaptures k)]]
-      initial = Build (length ps) 1 (BId 0) ps [] []
-      Build _ _ _ _ _ blocks = execState (build (map fst ps)) initial
-      fn = Fn ("$vkernel:" ++ kernelSymbol k) (map (('a':) . show) [0..length ps-1]) TVal (BId 0) (reverse blocks)
-  checked (verifyProgramWidth (policyWidth policy) (M.insert (fnName fn) fn callbacks))
-  -- Simplification removes tag/untag pairs across the inlined callbacks.
-  (simplified, _) <- checked (Simplify.simplifyFnWith (Simplify.policyOptions policy) callbacks fn)
-  checked (verifyProgramWidth (policyWidth policy) (M.insert (fnName fn) simplified callbacks))
-  pure simplified
+lowerCheckedKernel plan = finishKernel policy callbacks (kernelSymbol k) (length (kernelCaptures k) + 1) build
   where
-    checked = either (Left . ("compiler error: " ++)) Right
     (policy,callbacks,k) = kernelInput plan
     stages = kernelStages k
     w = if policyWidth policy == W32 then 4 else 8
@@ -156,7 +141,7 @@ lowerCheckedKernel plan = do
       element <- if elemTy == TInt then value TVal (OTag raw) else pure raw
       nextKept <- fresh TInt; nextAcc <- fresh TVal
       let step (el,a) (Stage op f caps) = do
-            out <- callback callbacks f (map (args !!) caps ++ (if op == Fold then [a,el] else [el]))
+            out <- callback f (map (args !!) caps ++ (if op == Fold then [a,el] else [el]))
             case op of
               Filter -> do
                 keep <- value TPred (OTruth out)
@@ -272,18 +257,10 @@ lowerRecordKernel :: Policy -> Program -> RecordKernel -> Either String Fn
 lowerRecordKernel policy callbacks k = checkRecordKernel policy callbacks k >>= lowerCheckedRecord
 
 lowerCheckedRecord :: CheckedRecord -> Either String Fn
-lowerCheckedRecord plan = do
-  let argc = case operation of RecordMap _ -> 2; _ -> length (recordCaptures k) + length accumulatorKinds + 1
-      ps = [(VId i,TVal) | i <- [0..argc-1]]
-      Build _ _ _ _ _ blocks = execState (build (map fst ps)) (Build argc 1 (BId 0) ps [] [])
-      fn = Fn ("$vkernel:" ++ recordSymbol k) (map (('a':) . show) [0..argc-1]) TVal (BId 0) (reverse blocks)
-  checked (verifyProgramWidth (policyWidth policy) (M.insert (fnName fn) fn callbacks))
-  (simplified,_) <- checked (Simplify.simplifyFnWith (Simplify.policyOptions policy) callbacks fn)
-  checked (verifyProgramWidth (policyWidth policy) (M.insert (fnName fn) simplified callbacks))
-  pure simplified
+lowerCheckedRecord plan = finishKernel policy callbacks (recordSymbol k) argc build
   where
     (policy,callbacks,k) = recordInput plan
-    checked = either (Left . ("compiler error: " ++)) Right
+    argc = case operation of RecordMap _ -> 2; _ -> length (recordCaptures k) + length accumulatorKinds + 1
     columns = recordColumns k
     operation = recordOperation k
     -- The descriptor guarantees at least the highest predicate column. Cache
@@ -370,21 +347,21 @@ lowerCheckedRecord plan = do
       nextKept <- fresh TInt; nextAcc <- fresh TVal
       case operation of
         RecordFold f _ -> do
-          a <- callback callbacks f (take capCount args ++ [fst acc] ++ map ((values M.!) . fst) columns)
+          a <- callback f (take capCount args ++ [fst acc] ++ map ((values M.!) . fst) columns)
           end (TBr next [fst kept,a])
         RecordMap fields -> do
           -- Compute EVERY result from the original row before the first
           -- store. Updating a column early changes cross-field expressions.
           outputs <- forM fields $ \(f,projs,reads) -> do
             caps <- mapM (\n -> value TVal (OField n (args !! 0))) projs
-            callback callbacks f (caps ++ map (values M.!) reads)
+            callback f (caps ++ map (values M.!) reads)
           forM_ (zip columns outputs) $ \((n,ty),out) -> do
             dest <- indexed (bases M.! n) (fst i)
             raw <- if ty == KI then value TInt (OUntag out) else pure out
             effect (OStore (if ty == KI then TInt else TVal) dest 0 raw)
           end (TBr next [fst kept,fst acc])
         RecordFilter f -> do
-          out <- callback callbacks f (map ((values M.!) . fst) columns)
+          out <- callback f (map ((values M.!) . fst) columns)
           keep <- value TPred (OTruth out)
           copy <- label; copyPrefix <- label; copyLoop <- label; copyBody <- label; copied <- label
           end (TCondBr keep copy [] next [fst kept,fst acc])
@@ -450,18 +427,9 @@ lowerMapAsKernel :: Policy -> MapAsKernel -> Either String Fn
 lowerMapAsKernel policy k = checkMapAsKernel policy k >>= lowerCheckedMapAs
 
 lowerCheckedMapAs :: CheckedMapAs -> Either String Fn
-lowerCheckedMapAs plan = do
-  let argc = mapAsCaptures k + 1
-      ps = [(VId i,TVal) | i <- [0..argc-1]]
-      Build _ _ _ _ _ blocks = execState (build (map fst ps)) (Build argc 1 (BId 0) ps [] [])
-      fn = Fn ("$vkernel:" ++ mapAsSymbol k) (map (('a':) . show) [0..argc-1]) TVal (BId 0) (reverse blocks)
-  checked (verifyProgramWidth (policyWidth policy) (M.singleton (fnName fn) fn))
-  (simplified,_) <- checked (Simplify.simplifyFnWith (Simplify.policyOptions policy) M.empty fn)
-  checked (verifyProgramWidth (policyWidth policy) (M.singleton (fnName fn) simplified))
-  pure simplified
+lowerCheckedMapAs plan = finishKernel policy M.empty (mapAsSymbol k) (mapAsCaptures k + 1) build
   where
     (policy,k) = mapAsInput plan
-    checked = either (Left . ("compiler error: " ++)) Right
     w = if policyWidth policy == W32 then 4 else 8
     hal name arity = Callee name (Foreign ("fpr_g_" ++ mangleName name ++ "_call" ++ show arity)) (replicate arity TVal) TVal
     build args = do

@@ -141,6 +141,20 @@ main=do
       (seen (evalProgramWidth W64 shared "twice" [RInt n,RInt x])
         == seen (evalProgramWidth W64 owned "twice" [RInt n,RInt x]))
   check "a function is not merged into its own recursion" (inlineCalls (program [self])==program [self])
+  let chained c = Fn "chain" ["x"] TVal (b 0)
+        [Block (b 0) [(v 0,TVal)] [Instr Nothing OStackCheck,
+          instr 1 TVal (OCall c [v 0]),instr 2 TVal (OCall c [v 1])] (TRet (v 2))]
+      localCall = callee "step" 1
+      generated = localCall {calleeKind = Generated "private_step"}
+      resolve c | c == generated = Just step
+                | otherwise = Nothing
+      direct = program [half,step,chained localCall]
+      copied = program [half,inlineGeneratedCalls resolve (chained generated)]
+  check "both generated calls splice into a single block with distinct join values"
+    (verifyProgram copied == Right () && calls (copied M.! "chain") == ["half","half"])
+  forM_ [W32,W64] $ \width -> forM_ [7,9,10,13,18] $ \x ->
+    check "consecutive callback splices preserve returned values, traps and fuel"
+      (seen (evalProgramWidth width direct "chain" [RInt x]) == seen (evalProgramWidth width copied "chain" [RInt x]))
   let products=program [pair,sums]
       mergedProducts=inlineCalls products
   check "a product call is merged" (calls (mergedProducts M.! "sums")==[] && verifyProgram mergedProducts==Right ())
