@@ -10,8 +10,10 @@ import Codegen.Simplify
 import Codegen.Summary
 import Codegen.Verify (verifySummariesWidth)
 import Core.Syntax
-import Control.Monad (foldM, unless)
+import Control.Monad (foldM, unless, forM_)
+import Data.Bits (testBit)
 import qualified Data.Map.Strict as M
+import qualified Data.Set as S
 
 check :: String -> Bool -> IO ()
 check label ok = unless ok (error ("summary: " ++ label))
@@ -71,6 +73,21 @@ main = do
         [Block zero [] [] (TCondBr word one [] one []), Block one [] [] (TRet word)]
       both = summarize duplicate
       single = carry both (duplicate {fnBlocks = [Block zero [] [] (TBr one []), Block one [] [] (TRet word)]})
+  -- A cycle through a vertex of a three-vertex graph has a simple witness
+  -- of at most three edges. Enumerate those paths independently of SCCs.
+  forM_ [0..511 :: Int] $ \mask -> do
+    let edges i = [j | j <- [0..2], testBit mask (3*i+j)]
+        returns i = any (elem i) (take 3 (tail (iterate (concatMap edges) [i])))
+        graph = [(BId i,map BId (edges i)) | i <- [0..2]]
+    check ("cycle membership for graph " ++ show mask)
+      (cycleBlocks graph == S.fromList [BId i | i <- [0..2], returns i])
+  let loop = Block one [] [] (TBr one [])
+      disconnected = summarize (duplicate {fnBlocks = [Block zero [] [Instr (Just (word,TInt)) (OConstInt 0)] (TRet word),loop]})
+      connected = carry disconnected (duplicate {fnBlocks = [Block zero [] [] (TBr one []),loop]})
+  check "unreachable cycles count for inlining but not entry reachability"
+    (summaryCycleBlocks disconnected == S.singleton one && not (summaryCyclic disconnected))
+  check "an entry edge changes cycle reachability without changing cycle membership"
+    (summaryCycleBlocks connected == S.singleton one && summaryCyclic connected)
   check "instruction-only edits still get independent width verification"
     (verify W32 fits == Right () && verify W64 wide == Right () && either (const True) (const False) (verify W32 wide))
   check "edge multiplicity survives shared analysis and changes after a branch edit"

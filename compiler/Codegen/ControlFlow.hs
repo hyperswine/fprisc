@@ -1,7 +1,8 @@
 -- Shared CFG facts. Dominance includes the defining block itself; natural
 -- loops merge every back edge to one header and reject irreducible entries.
-module Codegen.ControlFlow (Flow(..),NaturalLoop(..),analyze,incomingEdges,hasCycleFrom,naturalLoops) where
+module Codegen.ControlFlow (Flow(..),NaturalLoop(..),analyze,incomingEdges,cycleBlocks,naturalLoops) where
 import Codegen.IR
+import Data.Graph (SCC(..), stronglyConnComp)
 import qualified Data.Map.Strict as M
 import qualified Data.Set as S
 
@@ -50,19 +51,10 @@ analyze fn=Flow succs preds (incomingEdges fn) live (fix start)
           in if S.size new==S.size (dm M.! b) then (dm,changed) else (M.insert b new dm,True)
     fix dm=let (next,changed)=sweep dm in if changed then fix next else next
 
--- Search all paths from the supplied roots, including irreducible cycles.
--- An edge to a vertex currently on the DFS path closes a cycle.
-hasCycleFrom :: M.Map BId [BId] -> [BId] -> Bool
-hasCycleFrom succs roots = go S.empty S.empty [(root, False) | root <- roots]
-  where
-    go _ _ [] = False
-    go done path ((b, leaving) : rest)
-      | leaving = go (S.insert b done) (S.delete b path) rest
-      | S.member b path = True
-      | S.member b done = go done path rest
-      | otherwise = let next = M.findWithDefault [] b succs
-                    in any (`S.member` path) next ||
-                       go done (S.insert b path) ([(n, False) | n <- next, S.notMember n done] ++ (b, True) : rest)
+-- All members of cyclic components of this graph, including self-loops.
+-- Fuel placement supplies its graph of uncharged blocks here.
+cycleBlocks :: [(BId,[BId])] -> S.Set BId
+cycleBlocks edges = S.fromList [b | CyclicSCC bs <- stronglyConnComp [(n,n,ts) | (n,ts) <- edges], b <- bs]
 
 naturalLoops :: Fn -> Flow -> [NaturalLoop]
 naturalLoops fn flow=

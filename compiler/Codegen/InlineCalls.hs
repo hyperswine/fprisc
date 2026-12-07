@@ -21,9 +21,10 @@
 -- callee (its entry tick stays, so fuel is charged as before). The callee's
 -- stack check goes: the copy lives in the caller's frame, which the
 -- caller's own entry checked.
-module Codegen.InlineCalls (inlineCalls, InlinePolicy(..), inlineCallsWith) where
+module Codegen.InlineCalls (inlineCalls, InlinePolicy(..), inlineCallsWith, inlineSummaries) where
 
 import Codegen.IR
+import Codegen.Summary
 import Data.Graph (SCC (..), stronglyConnComp)
 import Data.List (isPrefixOf, minimumBy)
 import Data.Ord (comparing)
@@ -52,27 +53,30 @@ inlineCalls = inlineCallsWith LoopCalls
 data InlinePolicy = LoopCalls | OwnershipCalls deriving (Eq)
 
 inlineCallsWith :: InlinePolicy -> Program -> Program
-inlineCallsWith policy program = foldl component M.empty (stronglyConnComp [(f, n, called f) | (n, f) <- M.toList program])
+inlineCallsWith policy = M.map summaryFn . inlineSummaries policy . M.map summarize
+
+inlineSummaries :: InlinePolicy -> M.Map Name Summary -> M.Map Name Summary
+inlineSummaries policy program = foldl component M.empty (stronglyConnComp [(s,n,called (summaryFn s)) | (n,s) <- M.toList program])
   where
-    -- how often the program names each function: its calls and its uses as a value
-    named = M.fromListWith (+) [(n, 1 :: Int) | f <- M.elems program, b <- fnBlocks f,
+    named = M.fromListWith (+) [(n, 1 :: Int) | s <- M.elems program, b <- fnBlocks (summaryFn s),
                                  n <- map calleeName (blockCallees b) ++ [v | Instr _ (OFunValue v) <- bInstrs b]]
     limit n = if M.lookup n named == Just 1 then calleeLimit else 0
-    expand done = expandWith policy limit done
+    expand = expandWith policy limit
     called f = S.toList (S.fromList [calleeName c | b <- fnBlocks f, c <- blockCallees b, M.member (calleeName c) program])
+    name = fnName . summaryFn
     component done scc = case scc of
-      AcyclicSCC f -> M.insert (fnName f) (expand done f) done
+      AcyclicSCC s -> M.insert (name s) (expand done s) done
       CyclicSCC fs ->
         let expanded = map (expand done) fs
-            userFns = filter (not . ("$loop." `isPrefixOf`) . fnName) expanded
+            userFns = filter (not . ("$loop." `isPrefixOf`) . name) expanded
             merged = case userFns of
               (_ : _ : _) ->
-                let headFn = minimumBy (comparing fnName) userFns
-                    peers = M.fromList [(fnName g, g) | g <- userFns, fnName g /= fnName headFn]
-                    headFn' = splitSelfLoop (expandMutualTail peers headFn)
-                 in [if fnName f == fnName headFn then headFn' else f | f <- expanded]
+                let headSummary = minimumBy (comparing name) userFns
+                    peers = M.fromList [(name s,summaryFn s) | s <- userFns, name s /= name headSummary]
+                    result = carry headSummary (splitSelfLoop (expandMutualTail peers (summaryFn headSummary)))
+                 in [if name s == name headSummary then result else s | s <- expanded]
               _ -> expanded
-         in foldl (\d f -> M.insert (fnName f) f d) done merged
+         in foldl (\d s -> M.insert (name s) s d) done merged
 
 blockCallees :: Block -> [Callee]
 blockCallees b = [c | Instr _ op <- bInstrs b, c <- opCallee op] ++ (case bTerm b of TTailCall c _ -> [c]; _ -> [])
@@ -82,26 +86,27 @@ blockCallees b = [c | Instr _ op <- bInstrs b, c <- opCallee op] ++ (case bTerm 
       OCallProduct c _ -> [c]
       _ -> []
 
-expandWith :: InlinePolicy -> (Name -> Int) -> Program -> Fn -> Fn
+expandWith :: InlinePolicy -> (Name -> Int) -> M.Map Name Summary -> Summary -> Summary
 expandWith policy limit done = go
   where
-    go fn = maybe fn go (firstSite fn)
-    firstSite fn =
-      let cyclic = onCycle fn
+    go facts = maybe facts (go . carry facts) (firstSite facts)
+    firstSite facts =
+      let fn = summaryFn facts
+          cyclic = summaryCycleBlocks facts
           room = callerLimit - size fn
           -- Ownership lowering introduces small field accessors shared by
           -- many callers. Their straight-line effects can live at the call site.
-          small g = policy == OwnershipCalls && size g + length (fnBlocks g) <= 40
+          small callee = let g = summaryFn callee in policy == OwnershipCalls && size g + length (fnBlocks g) <= 40
             && all (all ((/= Local) . calleeKind) . blockCallees) (fnBlocks g)
-            && S.null (onCycle g)
+            && S.null (summaryCycleBlocks callee)
           candidates b = [splice fn b k results args g
                          | (k,c,results,args) <- sites (bInstrs b),
-                           calleeKind c == Local, Just g <- [M.lookup (calleeName c) done],
+                           calleeKind c == Local, Just factsG <- [M.lookup (calleeName c) done], let g = summaryFn factsG,
                            size g <= room, fits c (length results) g,
-                           small g || (S.member (bId b) cyclic && size g <= limit (calleeName c))]
+                           small factsG || (S.member (bId b) cyclic && size g <= limit (calleeName c))]
                        ++ [spliceTail fn b g
                          | policy == OwnershipCalls, TTailCall c _ <- [bTerm b], calleeKind c == Local,
-                           Just g <- [M.lookup (calleeName c) done], small g, size g <= room,
+                           Just factsG <- [M.lookup (calleeName c) done], let g = summaryFn factsG, small factsG, size g <= room,
                            fnResult fn == calleeResult c,
                            let n = case calleeResult c of TProduct w -> w; _ -> 1,
                            fits c n g]
@@ -118,10 +123,6 @@ sites instrs = [site | (k, i) <- zip [0 ..] instrs, site <- at k i]
       Instr (Just (r, TVal)) (OCall c args) | calleeResult c == TVal -> [(k, c, [r], args)]
       Instr first (OCallProduct c args) | Right (rs, _) <- productCallResults c first (drop (k + 1) instrs) -> [(k, c, rs, args)]
       _ -> []
-
--- the blocks that lie on a cycle of the function's graph
-onCycle :: Fn -> S.Set BId
-onCycle fn = S.fromList (concat [bs | CyclicSCC bs <- stronglyConnComp [(bId b, bId b, map fst (termSuccs (bTerm b))) | b <- fnBlocks fn]])
 
 -- the call passes what the entry takes, and every way out of the callee
 -- answers what the call defines: one word, or the n words of a product

@@ -31,7 +31,7 @@ import qualified Codegen.NativeData as NativeData
 import qualified Codegen.Kernel as K
 import Codegen.Lower (lowerFn, lowerProgram, Prim (..))
 import qualified Codegen.Simplify as Simplify
-import Codegen.InlineCalls (InlinePolicy(..), inlineCallsWith)
+import Codegen.InlineCalls (InlinePolicy(..), inlineSummaries)
 import Codegen.Summary (Summary, summarize, carry, summaryFn)
 import Codegen.Split (splitEntrySummary, callLike, preservedOnX64)
 import Codegen.Target.Common (Tune (..), noTune, mangleName,SymbolPolicy,publicSymbols,symbolNames,visibilityFor,Visibility(..))
@@ -461,8 +461,7 @@ nativeSelect plans placed tgt spec nm vkinds sigs ext exps prog emitted =
     initialFacts = M.map summarize lowered0
     inlinedFacts
       | polProfile policy == BuiltinArc || (polProfile policy `elem` [HostedBase, QosApp] && policyWidth policy == W64) =
-          M.mergeWithKey (\_ old fn -> Just (carry old fn)) (const M.empty) (M.map summarize)
-            initialFacts (inlineCallsWith callPolicy lowered0)
+          inlineSummaries callPolicy initialFacts
       | otherwise = initialFacts
       where
         policy = tgtPolicy tgt

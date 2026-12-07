@@ -131,3 +131,24 @@ RISC-V now shares the tagged constant and deferred-tag analysis with the
 other selectors. The selector uses the SSA summary for operand multiplicity
 and incoming edges. Classifying candidates walks the instruction operands
 once per predicate instead of walking the whole function for every candidate.
+
+## Cycle membership through inlining
+
+The native inliner now takes the SSA summaries produced by lowering and
+returns the summaries used by simplification. Ordinary call-site selection keeps the summary while the function is
+unchanged. A splice updates the function and invalidates flow facts
+when the graph changes. Callers considering the same small ARC helper can
+share its cycle membership across call sites.
+
+The summary distinguishes all blocks on cycles from cycles reachable from
+the function entry. Fuel placement applies the same strongly connected
+component algorithm to the graph remaining after charged blocks are removed.
+The independent summary test enumerates every three-block directed graph
+and compares cycle membership with paths of one to three edges. It also
+checks that connecting an unreachable loop changes the entry's cycle answer.
+
+The Summary, Placement, InlineCalls, LoopOptimize, NativeStack, HeapBounds,
+CorePipeline, KernelIR and LowerTyped suites passed. Two kernel fixtures
+produced identical root and imported assembly on all five target configurations
+after this SSA change. The RV64 ownership fixture and the static-arena
+sequence both passed in QEMU with their existing heap and stack budgets.

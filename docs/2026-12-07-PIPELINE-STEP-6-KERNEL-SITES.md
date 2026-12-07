@@ -126,3 +126,9 @@ RV32 and QOS Portable qa64mac gave 30 byte-identical root and imported
 assembly results and five matching existing `vecwide` refusals. LowerTyped,
 KernelIR, CorePipeline, TypedCallbacks and all 31 host conformance cases
 passed. CorePipeline covers caller-local renaming and shadowing.
+
+Revision 295 removes the erased caller inventory for checked native functions.
+Kernel admission now runs on the checked call with its parameters in scope.
+The [caller validation](2026-12-07-PIPELINE-STEP-6-ONE-LOWERING.md#checked-vector-kernel-sites)
+records the captured pipeline that changed as a result. Projected callback
+bodies used by record kernels still have their own lowering.

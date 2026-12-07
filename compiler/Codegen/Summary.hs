@@ -14,9 +14,10 @@
 -- is the check; a pass never asserts that it preserved anything.
 module Codegen.Summary
   ( Summary, summarize, carry, kept,
-    summaryFn, summaryFlow, summaryLoops, summaryCyclic, useCount ) where
+    summaryFn, summaryFlow, summaryLoops, summaryCyclic, summaryCycleBlocks, useCount ) where
 import Codegen.ControlFlow
 import Codegen.IR
+import qualified Data.Set as S
 import Data.List (foldl')
 import qualified Data.IntMap.Strict as IM
 import qualified Data.Map.Strict as M
@@ -30,6 +31,8 @@ data Summary = Summary
     summaryLoops :: [NaturalLoop],
     -- a cycle reachable from the entry, reducible or not
     summaryCyclic :: Bool,
+    -- All blocks on a cycle, including disconnected components.
+    summaryCycleBlocks :: S.Set BId,
     operandUses :: IM.IntMap Int }
 
 -- Operand counts include terminators and repeated operands. Even an edit
@@ -54,23 +57,23 @@ shapeOf fn = (fnEntry fn, [(bId b, plain (bTerm b), map fst (termSuccs (bTerm b)
   where plain t = case t of TBr {} -> True; _ -> False
 
 summarize :: Fn -> Summary
-summarize fn = Summary fn sh flow (naturalLoops fn flow) (cyclic sh) (countOperands fn)
+summarize fn = summarizeShape fn (shapeOf fn)
+
+summarizeShape :: Fn -> Shape -> Summary
+summarizeShape fn sh = Summary fn sh flow (naturalLoops fn flow) hasReachableCycle cycles (countOperands fn)
   where
-    sh = shapeOf fn
     flow = analyze fn
+    cycles = cycleBlocks [(n,ts) | (n,_,ts) <- snd sh]
+    hasReachableCycle = not (S.null cycles) && not (S.disjoint cycles (reachable flow))
 
 -- Flow facts survive edits that preserve the shape. Every edit invalidates
 -- operand counts.
 carry :: Summary -> Fn -> Summary
 carry old fn
   | sh == shape old = old {summaryFn = fn, shape = sh, operandUses = countOperands fn}
-  | otherwise = summarize fn
+  | otherwise = summarizeShape fn sh
   where sh = shapeOf fn
 
 -- whether `carry old fn` keeps the flow facts (for tests and counts)
 kept :: Summary -> Fn -> Bool
 kept old fn = shapeOf fn == shape old
-
-cyclic :: Shape -> Bool
-cyclic (entry, blocks) = hasCycleFrom succs [entry]
-  where succs = M.fromList [(b, ts) | (b, _, ts) <- blocks]

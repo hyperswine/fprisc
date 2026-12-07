@@ -67,7 +67,7 @@ placeTicksWith policy summary
   -- those shapes, or a direct self call, is present
   | not (selfCall || jumpsToEntry || polEarlyLoops policy) = fn
   | not recursive || size > tickBodyBound = fn
-  | not (hasCycleFrom uncharged (M.keys uncharged)) = fn {fnBlocks = stripped}
+  | S.null (cycleBlocks uncharged) = fn {fnBlocks = stripped}
   | otherwise = fn
   where
     fn = summaryFn summary
@@ -97,7 +97,7 @@ placeTicksWith policy summary
     -- A header may have several latches, and a natural loop can contain
     -- another cycle. Removing every charging block must break every cycle,
     -- including cycles entered after the entry block's own tick.
-    uncharged = M.fromList [(bId b, map fst (termSuccs (bTerm b))) | b <- stripped,
+    uncharged = [(bId b, map fst (termSuccs (bTerm b))) | b <- stripped,
       S.member (bId b) (reachable (summaryFlow summary)), not (any (\(Instr _ op) -> charges op) (bInstrs b))]
     charges op = case op of OSafepoint -> True; OSafepointN n -> n > 0; _ -> False
 
