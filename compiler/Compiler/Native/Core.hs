@@ -41,6 +41,9 @@ ordinary :: Projection -> Prog
 ordinary (Plain p)=p
 ordinary (WithRequirements _ entries)=M.map fst entries
 
+projectionNames (Plain p)=M.keysSet p
+projectionNames (WithRequirements _ entries)=M.keysSet entries
+
 arcProjection :: NativeCore -> Either String (Bool,(Rep -> Bool) -> Prog)
 arcProjection NativeCore{nativeProjection=WithRequirements uniform entries}=Right (uniform,projectEntries)
   where
@@ -59,8 +62,7 @@ data NativeCore=NativeCore
   }
 
 nativeProgram=ordinary . nativeProjection
-nativeJoins native=S.fromList [name | f<-M.elems (closedDefinitions (nativeClosed native)),
-  c<-M.elems (closedCode f), T.codeKind c==T.JoinCode, let T.CodeId name=T.codeId c]
+nativeJoins = M.keysSet . M.filter checkedJoin . nativeDefinitions
 -- Local instances and declarations share the checked catalog with imports.
 nativeTypeInstances=M.map (\(origin,_,_)->origin) . typeInstanceCatalog
 nativeTypeInstanceDeclarations=M.map (\(_,schema,arity)->(schema,arity)) . typeInstanceCatalog
@@ -69,17 +71,20 @@ inheritTypeInstances available core=core {typeInstanceCatalog=typeInstanceCatalo
 
 -- A flattened checked entry retains its language owner and complete code
 -- context. Consumers do not assemble body/owner/contract tuples themselves.
-data CheckedDefinition=CheckedDefinition Name T.Function (M.Map T.CodeId T.CodeContract)
-checkedOwner (CheckedDefinition owner _ _)=owner
-checkedFunction (CheckedDefinition _ function _)=function
-checkedContracts (CheckedDefinition _ _ contracts)=contracts
-checkedEntries :: ClosedProgram -> M.Map Name CheckedDefinition
-checkedEntries = M.fromList . concatMap entries . M.toList . closedDefinitions
+data CheckedDefinition=CheckedDefinition
+  { checkedOwner :: Name,
+    checkedFunction :: T.Function,
+    checkedContracts :: M.Map T.CodeId T.CodeContract,
+    checkedJoin :: Bool
+  }
+checkedEntries :: M.Map Name ClosedFunction -> M.Map Name CheckedDefinition
+checkedEntries = M.fromList . concatMap entries . M.toList
   where
-    entries (owner,f)=entry (closedRoot f):map (entry . T.codeAsFunction) (M.elems (closedCode f))
+    entries (owner,f)=entry False (closedRoot f):map generated (M.elems (closedCode f))
       where
         contracts=closedContracts f
-        entry fn=(T.functionName fn,CheckedDefinition owner fn contracts)
+        generated code=entry (T.codeKind code==T.JoinCode) (T.codeAsFunction code)
+        entry isJoin fn=(T.functionName fn,CheckedDefinition owner fn contracts isJoin)
 
 compileSelection :: CallbackMode -> Layouts -> SourceSelection -> Either String NativeCore
 compileSelection=compileSelectionWith Nothing Nothing
@@ -111,7 +116,7 @@ compileSelectionWith evidence specialization mode layouts selected=do
     Nothing->pure (selectionProgram selected,[],M.empty)
     Just specialize->specialize retained (selectionProgram selected)
   closed<-closeProgram mode layouts input
-  let entries=checkedEntries closed
+  let entries=checkedEntries (closedDefinitions closed)
   output<-project evidence closed entries
   unless (all (noLambda . snd) (M.elems (ordinary output))) (Left "native Core: implicit lambda remains at erasure boundary")
   let instances=M.mapWithKey (\name origin->(origin,programSchemas input M.! name,programArities input M.! name)) typeInstances
@@ -263,14 +268,18 @@ replaceChangedPrograms inputs changed = M.traverseWithKey replace inputs
 replaceClosed :: ClosedProgram -> NativeCore -> Either String NativeCore
 replaceClosed specialized native=do
   let previous=nativeProjection native
-      entries=checkedEntries specialized
-      (changed,unchanged)=M.partition (\entry -> S.member (checkedOwner entry) (closedTouched specialized)) entries
+      owners=closedDefinitions specialized
+      touched=closedTouched specialized
+      changed=checkedEntries (M.restrictKeys owners touched)
+      keep entry=let owner=checkedOwner entry in M.member owner owners && S.notMember owner touched
+      unchanged=M.filter keep (nativeDefinitions native)
+      entries=changed `M.union` unchanged
       combine new old=new `M.union` M.restrictKeys old (M.keysSet unchanged)
   checkedAfter<-case previous of
     Plain old->Plain . (`combine` old) <$> eraseDefinitionsWith (const id) specialized changed
     WithRequirements uniform old->WithRequirements uniform . (`combine` old) <$> eraseRequirements uniform specialized changed
-  unless (M.keysSet (ordinary previous) `S.isSubsetOf` M.keysSet (nativeDefinitions native))
-    (Left "native Core: erased entry without a checked owner")
+  unless (projectionNames checkedAfter == M.keysSet entries)
+    (Left "native Core: checked and erased entry sets differ")
   pure native {nativeClosed=specialized,nativeDefinitions=entries,nativeProjection=checkedAfter}
 
 project Nothing closed entries=Plain <$> eraseDefinitionsWith (const id) closed entries

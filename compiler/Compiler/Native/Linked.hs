@@ -37,11 +37,9 @@ artifactElided (NativeArtifact _ _ ns _)=ns
 artifactCore :: NativeArtifact -> NativeCore
 artifactCore (NativeArtifact _ _ _ p)=p
 
--- Compatibility definitions deliberately have no invented typed contract.
 data Definition=SourceDefinition String Scheme Int
   | PrivateDefinition String CodeId CodeContract
   | TypeInstanceDefinition String CodeId Scheme CodeContract
-  | CompatibilityDefinition Int
   deriving Show
 data SymbolKey=ExportedSymbol String | ArtifactSymbol ArtifactId String deriving (Eq,Ord,Show)
 data SymbolOwner=SymbolOwner {symbolArtifact :: ArtifactId,symbolDefinition :: Definition}
@@ -75,12 +73,18 @@ linkArtifacts inputs=do
     unless (programNamespace (source a)==namespace) (bad "artifacts have different checking namespaces")
     unless (constructorLayouts (layouts a)==constructorLayouts common
       && shapeLayouts (layouts a)==shapeLayouts common) (bad "artifacts disagree on layout authority")
+  definitions<-concat <$> mapM entries inputs
+  let symbols=M.fromList definitions
+      typeInstances=M.fromListWith (++) [(name,[(home,published,contract)])
+        | (ArtifactSymbol home name,SymbolOwner _ (TypeInstanceDefinition _ _ published contract))<-M.toList symbols]
+      privateNames=S.fromList [name | ArtifactSymbol _ name<-M.keys symbols]
+      privateContracts=M.fromListWith (++) [(k,[c]) | SymbolOwner _ (PrivateDefinition _ k c)<-M.elems symbols]
   unless (length definitions==M.size symbols) (bad "symbol has more than one emitting artifact")
   unless (distinctBinderIds identities) (bad "binder identity shared by artifacts")
   -- An elided constructor must actually have an owner in this image.
   unless (elisions `S.isSubsetOf` S.fromList [name | ExportedSymbol name<-M.keys symbols]) (bad "elided definition has no emitting owner")
   forM_ inputs $ \a->do
-    checkReferences a
+    checkReferences symbols typeInstances privateNames a
     forM_ (owned a) $ \(_,f)->forM_ (M.toList (closedImports f)) $ \(key@(CodeId name),contract)->
       case M.findWithDefault [] key privateContracts of
         [published] | sameContract contract published->pure ()
@@ -93,41 +97,36 @@ linkArtifacts inputs=do
     layouts=closedLayouts . nativeClosed . artifactCore
     namespace=case inputs of a:_->programNamespace (source a);[]->Namespace "empty"
     common=case inputs of a:_->layouts a;[]->Layouts M.empty M.empty M.empty
-    emitted a=M.withoutKeys (nativeProgram (artifactCore a)) (artifactElided a)
-    owned a=[(name,f) | (name,f)<-M.toList (closedDefinitions (nativeClosed (artifactCore a))),name `S.notMember` artifactElided a]
-    functions a=concat [[closedRoot f]++map codeAsFunction (M.elems (closedCode f)) | (_,f)<-owned a]
+    owned a=M.toList (M.withoutKeys (closedDefinitions (nativeClosed (artifactCore a))) (artifactElided a))
+    emitted a=M.withoutKeys (nativeDefinitions (artifactCore a)) (artifactElided a)
+    functions a=map checkedFunction (M.elems (emitted a))
     identities=[binderId b | a<-inputs,f<-functions a,b<-functionParameters f++allBinders (functionBody f)]
-    definitions=concatMap entries inputs
-    entries a=
-      let p=source a
-          instances=nativeTypeInstances (artifactCore a)
-          typed=M.fromList ([(name,sourceDefinition instances a p name f) | (name,f)<-owned a]
-            ++[(name,PrivateDefinition owner k c) | (owner,f)<-owned a,(k@(CodeId name),c)<-M.toList (closedOwnedContracts f)])
-      in [(key name,SymbolOwner (artifactId a) (M.findWithDefault (CompatibilityDefinition (length ps)) name typed))
-          | (name,(ps,_))<-M.toList (emitted a)]
-      where key name=if name `S.member` artifactExports a then ExportedSymbol name else ArtifactSymbol (artifactId a) name
-    sourceDefinition instances a p name f
+    entries a=mapM symbol (M.toList (emitted a))
+      where
+        symbol (name,entry)=do
+          let owner=checkedOwner entry
+              k=CodeId name
+              key=if name `S.member` artifactExports a then ExportedSymbol name else ArtifactSymbol (artifactId a) name
+          definition<-if name==owner then pure (sourceDefinition (nativeTypeInstances (artifactCore a)) a (source a) name (checkedFunction entry))
+            else case M.lookup k (checkedContracts entry) of
+              Just contract->pure (PrivateDefinition owner k contract)
+              Nothing->bad ("generated entry lacks its checked calling contract: "++name)
+          pure (key,SymbolOwner (artifactId a) definition)
+    sourceDefinition instances a p name fn
       | name `S.notMember` artifactExports a,
         Just original<-M.lookup name instances =
-          let fn=closedRoot f
-              code=CodeFunction (CodeId name) ClosureCode [] (functionParameters fn) (functionBody fn)
+          let code=CodeFunction (CodeId name) ClosureCode [] (functionParameters fn) (functionBody fn)
           in TypeInstanceDefinition original (CodeId name) (programSchemas p M.! name) (codeContract code)
-      | otherwise = SourceDefinition name (programSchemas p M.! name) (length (functionParameters (closedRoot f)))
-    symbols=M.fromList definitions
-    typeInstances=M.fromListWith (++) [(name,[(home,published,contract)])
-      | (ArtifactSymbol home name,SymbolOwner _ (TypeInstanceDefinition _ _ published contract))<-M.toList symbols]
-    privateNames=S.fromList [name | ArtifactSymbol _ name<-M.keys symbols]
+      | otherwise = SourceDefinition name (programSchemas p M.! name) (length (functionParameters fn))
     elisions=S.unions [artifactElided a `S.intersection` M.keysSet (nativeProgram (artifactCore a)) | a<-inputs]
-    -- each private code identity with the contracts its owners publish
-    privateContracts=M.fromListWith (++) [(k,[c]) | SymbolOwner _ (PrivateDefinition _ k c)<-M.elems symbols]
     references e=(case exprNode e of Var (Global name _)->S.singleton name;_->S.empty)
       <>getConst (mapChildrenM (Const . references) e)
     equivalent a@(Forall _ _ at) b@(Forall _ _ bt)=instanceOf a bt && instanceOf b at
-    checkReferences a=forM_ (S.toList (S.unions (map (references . functionBody) (functions a)))) $ \name->
+    checkReferences symbols typeInstances privateNames a=forM_ (S.toList (S.unions (map (references . functionBody) (functions a)))) $ \name->
       case M.lookup (ArtifactSymbol (artifactId a) name) symbols of
         Just _->pure ()
-        Nothing->external a name
-    external a name=case M.lookup (ExportedSymbol name) symbols of
+        Nothing->external symbols typeInstances privateNames a name
+    external symbols typeInstances privateNames a name=case M.lookup (ExportedSymbol name) symbols of
         Just (SymbolOwner home definition) | home/=artifactId a->do
           let provider=artifacts M.! home
           unless (name `S.member` artifactExports provider) (bad ("cross-artifact reference to private symbol "++name))
@@ -138,10 +137,6 @@ linkArtifacts inputs=do
                 _->bad ("imported calling scheme disagrees at "++name)
               unless (M.lookup name (programArities (source a))==Just arity)
                 (bad ("imported physical arity disagrees at "++name))
-            -- This boundary cannot promote compatibility code or a private
-            -- closure contract into a checked public source interface.
-            CompatibilityDefinition arity->unless (M.lookup name (programArities (source a))==Just arity)
-              (bad ("compatibility physical arity disagrees at "++name))
             PrivateDefinition {}->bad ("private code needs an explicit imported declaration: "++name)
             TypeInstanceDefinition {}->bad ("private type instance cannot be a public source entry: "++name)
         Just _->pure ()

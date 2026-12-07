@@ -378,6 +378,11 @@ main=do
       arc = right (Native.compileSelectionArc True Nothing PreserveCallbacks (closedLayouts closed) selected)
       (_,_,annotated) = right (NativeRep.prepareFor arc)
   check "join metadata matches the checked join entries" (Native.nativeJoins output == joins)
+  let (_,guarded)=compile "join" "pick 0 flag | flag = 17. pick n _ = n." (S.singleton "pick")
+      expectedJoins=S.fromList [name | owner<-M.elems (closedDefinitions (Native.nativeClosed guarded)),
+        code<-M.elems (closedCode owner), T.codeKind code==T.JoinCode, let T.CodeId name=T.codeId code]
+  check "guarded clauses retain their generated join in the native catalogue"
+    (not (S.null expectedJoins) && Native.nativeJoins guarded==expectedJoins)
   check "ordinary and annotated projections contain exactly the checked entries"
     (M.keysSet erased == checkedNames && M.keysSet annotated == checkedNames &&
      Native.nativeProgram arc == erased)

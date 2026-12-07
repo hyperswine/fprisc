@@ -688,23 +688,8 @@ fieldWorkersPrograms inputs=case map snd (M.elems inputs) of
 verifyClosedProgram :: ClosedProgram -> Either String ()
 verifyClosedProgram result=do
   verifyProgram input
-  unless (M.keysSet definitions==M.keysSet source) (Left "typed pipeline: closed/source owner mismatch")
-  unless (length labels==S.size (S.fromList labels)) (Left "typed pipeline: code label shared by definitions")
-  unless (distinctBinderIds ids) (Left "typed pipeline: binder identity shared by definitions")
-  mapM_ one (M.toList definitions)
-  where
-    input=closedInput result;definitions=closedDefinitions result;source=programFunctions input
-    functions=concat [[closedRoot f]++map codeAsFunction (M.elems (closedCode f)) | f<-M.elems definitions]
-    labels=map functionName functions
-    ids=[binderId b | f<-functions,b<-functionParameters f++allBinders (functionBody f)]
-    one (name,f)=do
-      let expected=source M.! name;actual=closedRoot f
-      unless (name==functionName actual && sameType (functionType expected) (functionType actual)
-        && map binderId (functionParameters expected)==map binderId (functionParameters actual))
-        (Left ("typed pipeline "++name++": changed root interface"))
-      verifyClosed (programTypes input) f
-      mapM_ (verifyProgramCalls input name . functionBody)
-        (closedRoot f:map codeAsFunction (M.elems (closedCode f)))
+  verifyClosedEntries result (closedDefinitions result) (verifyClosed (programTypes input))
+  where input=closedInput result
 
 -- A linked pass re-checks only what its producers do not already guarantee.
 -- Every ClosedFunction arrives verified by the transform that built it
@@ -713,14 +698,20 @@ verifyClosedProgram result=do
 -- remains per pass: the cross-definition identity checks and, only for the
 -- definitions the pass touched, the source interface and calling contracts.
 verifyLinkedStep :: ClosedProgram -> Either String ()
-verifyLinkedStep result=do
+verifyLinkedStep result=verifyClosedEntries result touched (const (pure ()))
+  where touched=M.restrictKeys (closedDefinitions result) (closedTouched result)
+
+verifyClosedEntries :: ClosedProgram -> M.Map String ClosedFunction
+  -> (ClosedFunction -> Either String ()) -> Either String ()
+verifyClosedEntries result selected verifyBody=do
   unless (M.keysSet definitions==M.keysSet source) (Left "typed pipeline: closed/source owner mismatch")
   unless (length labels==S.size (S.fromList labels)) (Left "typed pipeline: code label shared by definitions")
   unless (distinctBinderIds ids) (Left "typed pipeline: binder identity shared by definitions")
-  mapM_ one [(name,f) | (name,f)<-M.toList definitions,S.member name (closedTouched result)]
+  mapM_ one (M.toList selected)
   where
     input=closedInput result;definitions=closedDefinitions result;source=programFunctions input
-    functions=concat [[closedRoot f]++map codeAsFunction (M.elems (closedCode f)) | f<-M.elems definitions]
+    entries f=closedRoot f:map codeAsFunction (M.elems (closedCode f))
+    functions=concatMap entries (M.elems definitions)
     labels=map functionName functions
     ids=[binderId b | f<-functions,b<-functionParameters f++allBinders (functionBody f)]
     one (name,f)=do
@@ -728,5 +719,5 @@ verifyLinkedStep result=do
       unless (name==functionName actual && sameType (functionType expected) (functionType actual)
         && map binderId (functionParameters expected)==map binderId (functionParameters actual))
         (Left ("typed pipeline "++name++": changed root interface"))
-      mapM_ (verifyProgramCalls input name . functionBody)
-        (closedRoot f:map codeAsFunction (M.elems (closedCode f)))
+      verifyBody f
+      mapM_ (verifyProgramCalls input name . functionBody) (entries f)

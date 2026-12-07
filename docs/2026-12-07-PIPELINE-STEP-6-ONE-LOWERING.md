@@ -805,3 +805,16 @@ different requirements, and incremental replacement beside an unchanged
 definition. TypedProgram and RegionInterfaces passed. The RV64 ARC stress
 fixture passed ARC_CHECK in QEMU with a 16 KiB heap. All 41,368 binary bytes
 matched the preceding build. ARC still operates on named Core.
+
+The native linker now builds its symbol table directly from checked definitions.
+Source entries carry their checked schema and arity. Generated entries carry
+their owner's code contract, and the linker rejects a missing contract.
+The arity-only compatibility definition has been removed. Join classification
+also comes from the checked entry. Incremental passes rebuild catalogue rows
+only for touched owners and check that the resulting erased and checked entry
+names agree.
+
+Closed-program verification and incremental verification share the global
+ownership, label, binder and calling-interface checks. Full verification still
+checks the source program and each closed body. Incremental verification checks
+the changed interfaces and relies on each transform's closed-body verification.
