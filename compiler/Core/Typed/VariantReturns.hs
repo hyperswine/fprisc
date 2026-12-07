@@ -30,16 +30,16 @@
 module Core.Typed.VariantReturns
   (Variants(..),variantWidth,variantsOf,isVariantTwin,Leaf(..),Answer(..),answersClosed,admitted,sitesClosed,twinKey,twinsClosed,redirectClosed) where
 import Core.Typed.Syntax
+import Core.Typed.ReturnGraph (returnGroups)
 import Core.Typed.Close
 import Core.Typed.Walk
-import Core.Typed.FieldWorkers (Callee(..),calleeOf,leaves,nodes,failing,unNote,fits)
+import Core.Typed.FieldWorkers (Callee(..),calleeLabel,calleeOf,leaves,nodes,failing,unNote,fits)
 import Core.Typed.ProductReturns (mapLeaves)
 import Core.Identity
 import Type.Syntax
 import Ownership.TypeShape (linShapeT)
 import Control.Monad (guard)
 import Control.Monad.State.Strict
-import Data.Graph (flattenSCC,stronglyConnComp)
 import Data.List (foldl',isInfixOf,isPrefixOf)
 import qualified Data.Map.Strict as M
 import qualified Data.Set as S
@@ -102,12 +102,8 @@ typeSpine t=go t []
 isVariantTwin :: String -> Bool
 isVariantTwin name="$worker.ret" `isPrefixOf` name && ".$variant." `isInfixOf` name
 
-label :: Callee -> String
-label (DefinitionCallee n)=n
-label (CodeCallee (CodeId n))=n
-
 twinKey :: Variants -> Callee -> CodeId
-twinKey vs callee=CodeId ("$worker.ret"++show (variantWidth vs)++".$variant."++label callee)
+twinKey vs callee=CodeId ("$worker.ret"++show (variantWidth vs)++".$variant."++calleeLabel callee)
 
 -- Where a result comes from: a constructor of the sum, or a call (its
 -- argument and result types, to check it is an instance of the callee).
@@ -162,11 +158,8 @@ answersClosed types layouts most input=
 admitted :: S.Set String -> M.Map Callee Answer -> M.Map Callee Variants
 admitted planned answers=foldl' admit M.empty groups
   where
-    -- a regioned loop is no candidate, so what forwards to it is not valid
-    candidates=M.filterWithKey (\f _->not (regioned f)) results
-    results=M.mapMaybe (\a->(,) <$> answerVariants a <*> answerLeaves a) answers
-    calls f=[g | Forward g _ _<-maybe [] snd (M.lookup f results)]
-    groups=map flattenSCC (stronglyConnComp [(f,f,[g | g<-calls f,M.member g candidates]) | f<-M.keys candidates])
+    candidates=M.mapMaybe (\a->(,) <$> answerVariants a <*> answerLeaves a) answers
+    groups=returnGroups planned (M.map (\(_,ls)->[g | Forward g _ _<-ls]) candidates)
     admit known names
       | all valid ends && any productive ends=foldl' (\m n->M.insert n (fst (candidates M.! n)) m) known names
       | otherwise=known
@@ -179,13 +172,6 @@ admitted planned answers=foldl' admit M.empty groups
         productive (_,Constructed)=True
         productive (_,Forward g _ _)=M.member g known
         same n g=(fst <$> M.lookup g candidates)==Just (fst (candidates M.! n))
-    reachable f=go S.empty (calls f)
-      where go seen []=seen
-            go seen (g:rest) | g `S.member` seen=go seen rest
-                             | otherwise=go (S.insert g seen) (calls g++rest)
-    regioned f=f `S.member` there && any (\g->label g `S.member` planned) (f:[g | g<-S.toList there,f `S.member` reachable g])
-      where there=reachable f
-
 -- A call of an admitted entry, under a call region or not, whose arguments
 -- and result are one instance of the entry's types.
 callOf :: M.Map Callee Variants -> M.Map Callee Answer -> Expr -> Maybe (Callee,Variants,[Expr],Bool)

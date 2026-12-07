@@ -40,6 +40,26 @@ names text x=text `isInfixOf` show x
 takes q rhs body=e (exprType body) (LetPattern (Pattern pair "p" (TuplePattern (map bindP q))) rhs body)
 
 main=do
+  -- A mutually recursive group gets one return convention. A planned
+  -- acyclic callee can still supply it; a planned member excludes the cycle.
+  let root = DefinitionCallee "root"
+      join = CodeCallee (CodeId "join")
+      leaf = DefinitionCallee "leaf"
+      pairShape = Product TupleShape 2
+      graph xs = M.fromList [(root,answer [Call join]),(join,answer (Call root:xs)),
+                              (leaf,answer [Make pairShape])]
+      answer ls = Answer [int] pair (Just ls)
+      choose names = admitted (S.fromList names) 1 8
+      good = graph [Call leaf]
+      allPairs = M.fromList [(k,pairShape) | k <- [root,join,leaf]]
+  check "recursive return group uses a productive external dependency"
+    (choose ["leaf"] good == allPairs)
+  check "planned lifted member excludes its whole recursive group"
+    (choose ["join"] good == M.singleton leaf pairShape)
+  check "unproductive, missing and conflicting returns refuse the group"
+    (all ((== M.singleton leaf pairShape) . choose [])
+      [graph [Trap],graph [Call leaf,Call (DefinitionCallee "absent")],
+       graph [Call leaf,Make (Product TupleShape 3)]])
   -- split a b = (a + b, a)
   let a=b 0 int;c=b 1 int
       splitFn=close (Function "split" [a,c] (tuple [invoke int "+" [ref a,ref c],ref a]))

@@ -20,7 +20,7 @@ import Core.Typed.Syntax
 import Core.Typed.Close
 import Core.Typed.Contract (instantiateContract,instanceFresh,instanceSolution)
 import Core.Typed.Instantiate (instantiateFunction,substituteFunction,functionVariables)
-import Core.Typed.FieldWorkers (Callee(..),calleeOf,nodes,unNote,failing)
+import Core.Typed.FieldWorkers (Callee(..),calleeLabel,calleeOf,nodes,unNote,failing)
 import Core.Typed.Walk
 import Core.Identity
 import Type.Syntax
@@ -48,8 +48,7 @@ entriesOf f=Entry (DefinitionCallee (functionName root)) [] (functionParameters 
   where root=closedRoot f
 
 label :: Callee -> String
-label (DefinitionCallee n)=n
-label (CodeCallee (CodeId n))=n
+label = calleeLabel
 
 walkerTwinKey :: Callee -> CodeId
 walkerTwinKey c=CodeId ("$worker.mapown.walk."++label c)

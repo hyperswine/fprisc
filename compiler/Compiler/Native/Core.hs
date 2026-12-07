@@ -187,9 +187,7 @@ trmcNativePrograms known inputs=do
 fieldWorkersNativePrograms :: Ord key => M.Map key (S.Set String,NativeCore) -> Either String (M.Map key (Maybe NativeCore),Int)
 fieldWorkersNativePrograms inputs=do
   (stepped,made)<-fieldWorkersPrograms (M.map (\(elided,core)->(elided,nativeClosed core)) inputs)
-  outputs<-M.traverseWithKey (\key (_,core)->case M.findWithDefault Nothing key stepped of
-    Nothing->pure Nothing
-    Just closed->Just <$> replaceClosed closed core) inputs
+  outputs<-replaceChangedPrograms inputs stepped
   pure (outputs,made)
 
 -- Nothing when no call took a region.
@@ -202,43 +200,33 @@ callRegionsNative arities targets members elided input=do
 ownedMapsNativePrograms :: Ord key => M.Map key (S.Set String,NativeCore) -> Either String (M.Map key (Maybe NativeCore),Int,[String])
 ownedMapsNativePrograms inputs=do
   (stepped,made,notes)<-ownedMapsPrograms (M.map (\(elided,core)->(elided,nativeClosed core)) inputs)
-  outputs<-M.traverseWithKey (\key (_,core)->case M.findWithDefault Nothing key stepped of
-    Nothing->pure Nothing
-    Just closed->Just <$> replaceClosed closed core) inputs
+  outputs<-replaceChangedPrograms inputs stepped
   pure (outputs,made,notes)
 
 ownedListsNativePrograms :: Ord key => M.Map key (S.Set String,NativeCore) -> Either String (M.Map key (Maybe NativeCore),Int,[String])
 ownedListsNativePrograms inputs=do
   (stepped,made,notes)<-ownedListsPrograms (M.map (\(elided,core)->(elided,nativeClosed core)) inputs)
-  outputs<-M.traverseWithKey (\key (_,core)->case M.findWithDefault Nothing key stepped of
-    Nothing->pure Nothing
-    Just closed->Just <$> replaceClosed closed core) inputs
+  outputs<-replaceChangedPrograms inputs stepped
   pure (outputs,made,notes)
 
 reuseNativePrograms :: Ord key => (Int -> Bool) -> S.Set String -> M.Map key (S.Set String,NativeCore) -> Either String (M.Map key (Maybe NativeCore),Int,[String])
 reuseNativePrograms scalarized resetting inputs=do
   (stepped,made,notes)<-reusePrograms scalarized resetting (M.map (\(elided,core)->(elided,nativeClosed core)) inputs)
-  outputs<-M.traverseWithKey (\key (_,core)->case M.findWithDefault Nothing key stepped of
-    Nothing->pure Nothing
-    Just closed->Just <$> replaceClosed closed core) inputs
+  outputs<-replaceChangedPrograms inputs stepped
   pure (outputs,made,notes)
 
 -- Nothing when no twin was made.
 productReturnsNativePrograms :: Ord key => S.Set String -> Int -> M.Map key (S.Set String,NativeCore) -> Either String (M.Map key (Maybe NativeCore),Int)
 productReturnsNativePrograms planned most inputs=do
   (stepped,made)<-productReturnsPrograms planned most (M.map (\(elided,core)->(elided,nativeClosed core)) inputs)
-  outputs<-M.traverseWithKey (\key (_,core)->case M.findWithDefault Nothing key stepped of
-    Nothing->pure Nothing
-    Just closed->Just <$> replaceClosed closed core) inputs
+  outputs<-replaceChangedPrograms inputs stepped
   pure (outputs,made)
 
 -- Nothing when no twin was made.
 variantReturnsNativePrograms :: Ord key => S.Set String -> Int -> M.Map key (S.Set String,NativeCore) -> Either String (M.Map key (Maybe NativeCore),Int)
 variantReturnsNativePrograms planned most inputs=do
   (stepped,made)<-variantReturnsPrograms planned most (M.map (\(elided,core)->(elided,nativeClosed core)) inputs)
-  outputs<-M.traverseWithKey (\key (_,core)->case M.findWithDefault Nothing key stepped of
-    Nothing->pure Nothing
-    Just closed->Just <$> replaceClosed closed core) inputs
+  outputs<-replaceChangedPrograms inputs stepped
   pure (outputs,made)
 
 fuseNativePrograms :: Ord key => M.Map key (S.Set String,NativeCore) -> Either String (M.Map key (NativeCore,[FusionNote]))
@@ -249,6 +237,14 @@ fuseNativePrograms inputs=do
     let (closed,notes)=changed M.! key
     result<-inheritTypeInstances available <$> replaceClosed closed core
     pure (result,notes)) inputs
+
+-- Keep the artifact keys, including those for which the linked pass
+-- produced no replacement. Only changed programs need a new projection.
+replaceChangedPrograms :: Ord key => M.Map key (S.Set String,NativeCore)
+  -> M.Map key (Maybe ClosedProgram) -> Either String (M.Map key (Maybe NativeCore))
+replaceChangedPrograms inputs changed = M.traverseWithKey replace inputs
+  where
+    replace key (_,core) = traverse (`replaceClosed` core) (M.findWithDefault Nothing key changed)
 
 replaceClosed :: ClosedProgram -> NativeCore -> Either String NativeCore
 replaceClosed specialized (NativeCore closed p constructors serial notes typeInstances)=do

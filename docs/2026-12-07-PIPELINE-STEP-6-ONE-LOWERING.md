@@ -377,3 +377,28 @@ stress and static-arena images ran in QEMU with identical loadable bytes.
 All 60 Cabal suites, 32 conformance cases and the QOS sweep at 406693a6
 passed. Ownership instrumentation still consumes representation-annotated
 Core when checked layouts require local evidence.
+
+## Checked product and variant returns
+
+Both return conventions now use one linked-program pass to check ownership,
+find the private workers demanded by call sites, install their checked
+contracts and redirect callers. Six native passes share the operation that
+projects a changed checked program back into its artifact.
+
+Admission processes the strongly connected components of the graph of
+calls in return position, with callees before callers. A planned region
+excludes its recursive component. A group returning a product needs at
+least one concrete shape and every returning edge must agree on it. A
+variant group also checks the type instantiation of each forwarded result.
+
+Against db52d7a5, the admitted maps agreed on 20,000 seeded graphs for each
+return convention. On a chain of 500 functions forwarding one tuple shape,
+median CPU time for product admission across five runs fell from 89.78 ms
+to 0.35 ms. This measurement covers the admission function alone.
+
+The recursive product and variant example emitted byte-identical assembly
+on AArch64, x86-64, RV64, RV32 and QOS Portable ARM64. The first four targets
+selected both workers. QOS retained ordinary returns for this example.
+On the host, the same code split between a provider and a caller linked
+successfully and printed the expected 44. All 60 compiler suites, 32
+conformance cases and the QOS checkout sweep passed.

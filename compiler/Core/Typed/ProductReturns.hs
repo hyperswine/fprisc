@@ -47,14 +47,16 @@
 module Core.Typed.ProductReturns
   (Answer(..),Leaf(..),answersClosed,admitted,sitesClosed,twinKey,twinsClosed,redirectReturnsClosed,mapLeaves) where
 import Core.Typed.Syntax
+import Core.Typed.ReturnGraph (returnGroups)
 import Core.Typed.Close
 import Core.Typed.Walk
-import Core.Typed.FieldWorkers (Callee(..),Product(..),Shape(..),calleeOf,leaves,nodes,failing,unNote,closedRow,fits,fieldsAt)
+import Core.Typed.FieldWorkers (Callee(..),calleeLabel,Product(..),Shape(..),calleeOf,leaves,nodes,failing,unNote,closedRow,fits,fieldsAt)
 import Core.Identity
 import Type.Syntax
 import Ownership.TypeShape (linShapeT)
 import Ownership.Shape (LShape)
 import Control.Monad.State.Strict
+import Data.List (foldl')
 import Data.Maybe (isJust,mapMaybe)
 import qualified Data.Map.Strict as M
 import qualified Data.Set as S
@@ -73,12 +75,8 @@ callOf e=case exprNode e of
   CodeCall k cs args->Just (CodeCallee k,cs,args)
   _->(\(callee,args)->(callee,[],args)) <$> calleeOf e
 
-label :: Callee -> String
-label (DefinitionCallee n)=n
-label (CodeCallee (CodeId n))=n
-
 twinKey :: Int -> Callee -> CodeId
-twinKey n callee=CodeId ("$worker.ret"++show n++"."++label callee)
+twinKey n callee=CodeId ("$worker.ret"++show n++"."++calleeLabel callee)
 
 -- The type of a one-field product's field, at the product's type.
 field :: TypeContext -> Product -> Type -> Maybe (Type,LShape)
@@ -151,28 +149,21 @@ answersClosed types@(TypeContext _ constructors) input=
 -- out, so the product is built all the same. Such a loop is left out, with
 -- what forwards to it.
 admitted :: S.Set String -> Int -> Int -> M.Map Callee Answer -> M.Map Callee Product
-admitted planned least most answers=prune (M.filterWithKey (\f _->not (regioned f)) (M.mapMaybe one (grow start)))
+admitted planned least most answers = foldl' admit M.empty groups
   where
-    paths=M.mapMaybe answerLeaves answers
-    calls f=[g | Call g<-M.findWithDefault [] f paths]
-    reachable f=go S.empty (calls f)
-      where go seen []=seen
-            go seen (g:rest) | g `S.member` seen=go seen rest
-                             | otherwise=go (S.insert g seen) (calls g++rest)
-    -- a loop whose cycle holds a function of a planned loop region
-    regioned f=f `S.member` there && any (\g->label g `S.member` planned) (f:[g | g<-S.toList there,f `S.member` reachable g])
-      where there=reachable f
-    start=M.map (\ls->S.fromList [pr | Make pr<-ls]) paths
-    grow shapes=
-      let next=M.mapWithKey (\f own->S.unions (own:[M.findWithDefault S.empty g shapes | g<-calls f])) shapes
-      in if next==shapes then shapes else grow next
-    one shapes=case S.toList shapes of
-      [pr] | productWidth pr>=least,productWidth pr<=most->Just pr
-      _->Nothing
-    -- every call in result position answers the same product
-    prune known=
-      let keep=M.filterWithKey (\f pr->and [M.lookup g known==Just pr | g<-calls f]) known
-      in if M.size keep==M.size known then known else prune keep
+    paths = M.mapMaybe answerLeaves answers
+    calls = M.map (\ls -> [g | Call g <- ls]) paths
+    groups = returnGroups planned calls
+    admit known names =
+      let members = S.fromList names
+          leavesHere = concat [paths M.! f | f <- names]
+          built = [pr | Make pr <- leavesHere]
+          forwarded = [g | Call g <- leavesHere, S.notMember g members]
+      in case traverse (`M.lookup` known) forwarded of
+        Just others | [pr] <- S.toList (S.fromList (built ++ others)),
+                      productWidth pr >= least, productWidth pr <= most ->
+          foldl' (\m n -> M.insert n pr m) known names
+        _ -> known
 
 fitsPattern :: Pattern -> Product -> Bool
 fitsPattern q pr=case (patNode q,productShape pr) of

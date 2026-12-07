@@ -22,6 +22,7 @@ import qualified Core.Typed.Fusion as Fusion
 import qualified Core.Typed.ListFusion as ListFusion
 import qualified Core.Typed.Trmc as Trmc
 import qualified Core.Typed.FieldWorkers as FieldWorkers
+import Core.Typed.ReturnGraph (reachableReturns)
 import qualified Core.Typed.ProductReturns as ProductReturns
 import qualified Core.Typed.VariantReturns as VariantReturns
 import qualified Core.Typed.Reuse as Reuse
@@ -445,82 +446,70 @@ reusePrograms scalarized resetting inputs=case map snd (M.elems inputs) of
     pure (outputs,total,["# typed consuming workers: "++show workers | workers>0]++["# typed consuming worker not made: "++name | name<-refused])
 
 productReturnsPrograms :: Ord key => S.Set String -> Int -> M.Map key (S.Set String,ClosedProgram) -> Either String (M.Map key (Maybe ClosedProgram),Int)
-productReturnsPrograms planned most inputs=case map snd (M.elems inputs) of
-  []->pure (M.empty,0)
-  base:programs->do
-    mapM_ (\p->unless (programNamespace (closedInput p)==programNamespace (closedInput base)
-      && constructorLayouts (closedLayouts p)==constructorLayouts (closedLayouts base)
-      && shapeLayouts (closedLayouts p)==shapeLayouts (closedLayouts base))
-        (Left "typed product returns pipeline: checking namespace/layout mismatch")) programs
-    let owned=M.map (\(elided,p)->M.withoutKeys (closedDefinitions p) elided) inputs
-        types=programTypes (closedInput base)
-        namespace=programNamespace (closedInput base)
-        everything=concatMap M.elems (M.elems owned)
-        answers=M.fromList (concatMap (ProductReturns.answersClosed types) everything)
-        known=ProductReturns.admitted planned 1 most answers
-        sites=S.unions (map (ProductReturns.sitesClosed known answers) everything)
-        -- a twin's calls in result position reach other twins
-        reach seen=
-          let next=seen `S.union` S.fromList [g | f<-S.toList seen,Just ls<-[ProductReturns.answerLeaves =<< M.lookup f answers],ProductReturns.Call g<-ls]
-          in if next==seen then seen else reach next
-        wanted=reach sites
-    unless (M.size (M.unions (M.elems owned))==sum (map M.size (M.elems owned))) (Left "typed product returns pipeline: duplicate source owner")
-    if S.null wanted then pure (M.map (const Nothing) inputs,0) else do
-      library<-codeLibrary everything
-      twinned<-traverse (traverse (ProductReturns.twinsClosed namespace types known answers wanted library)) owned
-      let made=sum [n | defs<-M.elems twinned,(_,n)<-M.elems defs]
-      library'<-codeLibrary (concat [map fst (M.elems defs) | defs<-M.elems twinned])
-      redirected<-traverse (traverse (\(f,n)->do
-        (g,moved)<-ProductReturns.redirectReturnsClosed types known answers library' f
-        pure (g,moved || n>0))) twinned
-      outputs<-M.traverseWithKey (\key defs->do
-        let (_,p)=inputs M.! key
-            changed=S.fromList [name | (name,(_,True))<-M.toList defs]
-        if S.null changed then pure Nothing else do
-          let output=ClosedProgram (closedInput p) (closedLayouts p) (M.map fst defs `M.union` closedDefinitions p) (closedDecisions p) changed
-          verifyLinkedStep output
-          pure (Just output)) redirected
-      pure (outputs,made)
+productReturnsPrograms planned most = returnPrograms "product" plan
+  where
+    plan base functions =
+      let input = closedInput base
+          types = programTypes input
+          answers = M.fromList (concatMap (ProductReturns.answersClosed types) functions)
+          known = ProductReturns.admitted planned 1 most answers
+          sites = S.unions (map (ProductReturns.sitesClosed known answers) functions)
+          calls f = [g | Just ls <- [ProductReturns.answerLeaves =<< M.lookup f answers], ProductReturns.Call g <- ls]
+          wanted = reachableReturns calls sites
+      in ReturnPlan wanted
+           (ProductReturns.twinsClosed (programNamespace input) types known answers wanted)
+           (ProductReturns.redirectReturnsClosed types known answers)
 
--- Variant returns (Core.Typed.VariantReturns) across the image, as product
--- returns: the answers and the admitted functions are the image's, a site in
--- one artifact wants a twin in another, and a twin's calls in result position
--- want the twins they reach. Nothing: the artifact is as it was. The count
--- is the twins.
 variantReturnsPrograms :: Ord key => S.Set String -> Int -> M.Map key (S.Set String,ClosedProgram) -> Either String (M.Map key (Maybe ClosedProgram),Int)
-variantReturnsPrograms planned most inputs=case map snd (M.elems inputs) of
-  []->pure (M.empty,0)
-  base:programs->do
-    mapM_ (\p->unless (programNamespace (closedInput p)==programNamespace (closedInput base)
-      && constructorLayouts (closedLayouts p)==constructorLayouts (closedLayouts base)
-      && shapeLayouts (closedLayouts p)==shapeLayouts (closedLayouts base))
-        (Left "typed variant returns pipeline: checking namespace/layout mismatch")) programs
-    let owned=M.map (\(elided,p)->M.withoutKeys (closedDefinitions p) elided) inputs
-        types=programTypes (closedInput base)
-        layouts=constructorLayouts (closedLayouts base)
-        namespace=programNamespace (closedInput base)
-        everything=concatMap M.elems (M.elems owned)
-        answers=M.fromList (concatMap (VariantReturns.answersClosed types layouts most) everything)
-        known=VariantReturns.admitted planned answers
-        sites=S.unions (map (VariantReturns.sitesClosed layouts known answers) everything)
-        reach seen=
-          let next=seen `S.union` S.fromList [g | f<-S.toList seen,Just ls<-[VariantReturns.answerLeaves =<< M.lookup f answers],VariantReturns.Forward g _ _<-ls]
-          in if next==seen then seen else reach next
-        wanted=reach sites
-    unless (M.size (M.unions (M.elems owned))==sum (map M.size (M.elems owned))) (Left "typed variant returns pipeline: duplicate source owner")
+variantReturnsPrograms planned most = returnPrograms "variant" plan
+  where
+    plan base functions =
+      let input = closedInput base
+          types = programTypes input
+          layouts = constructorLayouts (closedLayouts base)
+          answers = M.fromList (concatMap (VariantReturns.answersClosed types layouts most) functions)
+          known = VariantReturns.admitted planned answers
+          sites = S.unions (map (VariantReturns.sitesClosed layouts known answers) functions)
+          calls f = [g | Just ls <- [VariantReturns.answerLeaves =<< M.lookup f answers], VariantReturns.Forward g _ _ <- ls]
+          wanted = reachableReturns calls sites
+      in ReturnPlan wanted
+           (VariantReturns.twinsClosed (programNamespace input) types known answers wanted)
+           (VariantReturns.redirectClosed types layouts known answers)
+
+data ReturnPlan = ReturnPlan (S.Set FieldWorkers.Callee)
+  (CodeLibrary -> ClosedFunction -> Either String (ClosedFunction,Int))
+  (CodeLibrary -> ClosedFunction -> Either String (ClosedFunction,Bool))
+
+-- Create demanded workers with their owner before redirecting any callers.
+-- The second library includes the new contracts, including cross-unit ones.
+returnPrograms :: Ord key => String -> (ClosedProgram -> [ClosedFunction] -> ReturnPlan)
+  -> M.Map key (S.Set String,ClosedProgram) -> Either String (M.Map key (Maybe ClosedProgram),Int)
+returnPrograms kind plan inputs = case map snd (M.elems inputs) of
+  [] -> pure (M.empty,0)
+  base:rest -> do
+    let compatible p = programNamespace (closedInput p) == programNamespace (closedInput base)
+                    && constructorLayouts (closedLayouts p) == constructorLayouts (closedLayouts base)
+                    && shapeLayouts (closedLayouts p) == shapeLayouts (closedLayouts base)
+        problem why = Left ("typed " ++ kind ++ " returns pipeline: " ++ why)
+        owned = M.map (\(elided,p) -> M.withoutKeys (closedDefinitions p) elided) inputs
+        functions = concatMap M.elems (M.elems owned)
+    unless (all compatible rest) (problem "checking namespace/layout mismatch")
+    unless (M.size (M.unions (M.elems owned)) == sum (map M.size (M.elems owned))) (problem "duplicate source owner")
+    let ReturnPlan wanted make redirect = plan base functions
     if S.null wanted then pure (M.map (const Nothing) inputs,0) else do
-      library<-codeLibrary everything
-      twinned<-traverse (traverse (VariantReturns.twinsClosed namespace types known answers wanted library)) owned
-      let made=sum [n | defs<-M.elems twinned,(_,n)<-M.elems defs]
-      library'<-codeLibrary (concat [map fst (M.elems defs) | defs<-M.elems twinned])
-      redirected<-traverse (traverse (\(f,n)->do
-        (g,moved)<-VariantReturns.redirectClosed types layouts known answers library' f
-        pure (g,moved || n>0))) twinned
-      outputs<-M.traverseWithKey (\key defs->do
-        let (_,p)=inputs M.! key
-            changed=S.fromList [name | (name,(_,True))<-M.toList defs]
+      sourceLibrary <- codeLibrary functions
+      workers <- traverse (traverse (make sourceLibrary)) owned
+      let made = sum [n | defs <- M.elems workers, (_,n) <- M.elems defs]
+      workerLibrary <- codeLibrary [f | defs <- M.elems workers, (f,_) <- M.elems defs]
+      redirected <- traverse (traverse (\(f,n) -> do
+        (g,moved) <- redirect workerLibrary f
+        pure (g,moved || n > 0))) workers
+      outputs <- M.traverseWithKey (\key defs -> do
+        let (_,p) = inputs M.! key
+            changed = M.keysSet (M.filter snd defs)
         if S.null changed then pure Nothing else do
-          let output=ClosedProgram (closedInput p) (closedLayouts p) (M.map fst defs `M.union` closedDefinitions p) (closedDecisions p) changed
+          let output = ClosedProgram (closedInput p) (closedLayouts p)
+                (M.map fst defs `M.union` closedDefinitions p) (closedDecisions p) changed
           verifyLinkedStep output
           pure (Just output)) redirected
       pure (outputs,made)

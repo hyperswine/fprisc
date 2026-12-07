@@ -25,7 +25,7 @@
 -- of the function, where it is built once from the fields. Anything else (a
 -- capture, an unknown call) keeps the function as it is.
 module Core.Typed.FieldWorkers
-  (fieldWorkersClosed,redirectClosed,suppliedClosed,passedClosed,always,soleConstructors,blockedCallees,Callee(..),Forward,Supplied,Product(..),Shape(..),
+  (fieldWorkersClosed,redirectClosed,suppliedClosed,passedClosed,always,soleConstructors,blockedCallees,Callee(..),calleeLabel,Forward,Supplied,Product(..),Shape(..),
    calleeOf,leaves,nodes,failing,unNote,closedRow,fits,fieldsAt) where
 import Core.Typed.Syntax
 import Core.Typed.Close
@@ -93,6 +93,11 @@ fieldsAt constructors (Product shape width) actual=case shape of
 
 -- A function any code of the unit can name: a definition, or a code entry.
 data Callee=DefinitionCallee String | CodeCallee CodeId deriving (Eq,Ord,Show)
+
+calleeLabel :: Callee -> String
+calleeLabel (DefinitionCallee name) = name
+calleeLabel (CodeCallee (CodeId name)) = name
+
 -- A wrapper: a call of the callee whose argument at `forwardAt` is this
 -- product may call the worker with the fields instead.
 data Forward=Forward {forwardKey :: CodeId,forwardAt :: Int,forwardArity :: Int,forwardProduct :: Product,
