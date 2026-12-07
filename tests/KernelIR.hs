@@ -19,6 +19,7 @@ import KernelKinds (verifyProjected,usesPrimitive)
 import qualified Data.Map.Strict as M
 import qualified Data.Set as S
 import Data.List (isInfixOf)
+import qualified Control.Monad.State.Lazy as Cache
 import Control.Monad (forM_, unless)
 
 main :: IO ()
@@ -63,7 +64,7 @@ main = do
   let key = P.KFact "x"
       intMatch = P.PEqInt (P.PRef key) 0
       templates = M.fromList [("match",(["v"],CInt 99)),("==",(["a","b"],CErr "source equality"))]
-      owners body = Vector.checkedCallbacks templates (M.singleton "match" (Right (["x"],body)))
+      owners body = Vector.checkedCallbacks templates (M.singleton "match" (Right ([key],body)))
   unless (Vector.arithClosure (owners intMatch) ["match"] == Just (S.singleton "match")
           && verifyProjected (Vector.scalarBodies (owners intMatch)) ["x"] ([KI],KB) intMatch
           && not (verifyProjected M.empty ["x"] ([KB],KB) intMatch)
@@ -92,6 +93,27 @@ main = do
   unless (fmap (map (snd . fst) . VPlan.mvFields) (mapPlan "swapTwice") ==
           Just [[0],[1]]) $
     error "composing a column swap twice must read the original columns"
+  let row = P.KFact "row"
+      recordTemplates = M.fromList [("update",updateRow 81),("helper",updateRow 82)]
+      checkedRows helper = Vector.checkedCallbacks recordTemplates (M.fromList
+        [("update",Right ([row],P.PCall (P.PGlobal "helper") [P.PRef row])),
+         ("helper",Right ([row],helper))])
+      checkedMap helper = Cache.evalState (Vector.vectorPlanner False M.empty columns
+        (checkedRows helper) (const False) (app "Vec.map" [CVar "update",CVar "v"])) M.empty
+      checkedRecord = P.PMk 99 0 [P.PProj 1 (P.PRef row),P.PProj 0 (P.PRef row)]
+  unless (case checkedMap checkedRecord >>= VPlan.spMv . fst of
+            Just mp -> VPlan.mvTid mp == (99,0) && map (snd . fst) (VPlan.mvFields mp) == [[1],[0]]
+            Nothing -> False) $
+    error "record layout and columns must follow the checked imported helper"
+  unless (checkedMap (P.PErr "unsupported helper") == Nothing) $
+    error "an erased record template cannot admit an unsupported checked owner"
+  unless (checkedMap (P.PLet (P.KFact "unused") division checkedRecord) == Nothing &&
+          checkedMap (P.PIf (P.PErr "strict test") checkedRecord checkedRecord) == Nothing) $
+    error "record map projection must preserve discarded strict initializers and conditions"
+  let temp = P.KFact "strict"
+      conditionalUse = P.PIf (P.PEqInt (P.PProj 0 (P.PRef row)) 0) (P.PRef temp) (P.PInt 1)
+  unless (checkedMap (P.PLet temp division (P.PMk 99 0 [conditionalUse])) == Nothing) $
+    error "a strict division cannot be moved into a single conditional arm"
   let swapFields = (["r"],CMk 83 0 [CProj 1 (CVar "r"),CProj 0 (CVar "r")])
       floatColumns _ _ _ = M.fromList [(0,KD),(1,KD)]
       swapPlan = Vector.vecSpec False M.empty floatColumns (M.singleton "swap" swapFields)

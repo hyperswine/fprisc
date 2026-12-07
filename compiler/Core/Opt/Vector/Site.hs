@@ -3,7 +3,7 @@
 module Core.Opt.Vector.Site
   (Site(..), Atom(..), kernelArity, walkSites) where
 
-import Core.LoweringPlan (TE(..), keyName, traversePlanChildren)
+import Core.LoweringPlan (TE(..), keyName, planSpine, traversePlanChildren)
 import Core.Syntax (Core(..), Name, spineOf)
 import qualified Data.Set as S
 
@@ -36,17 +36,15 @@ instance Site Core where
     _ -> pure e
 
 instance Site TE where
-  siteSpine e = spine e []
+  siteSpine e = let (h,args) = planSpine e [] in (atom h,args)
     where
-      spine (PCall h args) rest = spine h (args ++ rest)
-      spine (PApp h args) rest = (Named h,args ++ rest)
-      spine (PGlobal h) rest = (Named h,rest)
-      spine (PRef k) rest = (Named (keyName k),rest)
-      spine (PInt n) rest = (Number n,rest)
-      spine (PStr s) rest = (Text s,rest)
-      spine (PBool b) rest = (Product 1 (fromEnum b) False,rest)
-      spine (PMk t v fs) rest = (Product t v (not (null fs)),rest)
-      spine _ rest = (Other,rest)
+      atom (PGlobal h) = Named h
+      atom (PRef k) = Named (keyName k)
+      atom (PInt n) = Number n
+      atom (PStr s) = Text s
+      atom (PBool b) = Product 1 (fromEnum b) False
+      atom (PMk t v fs) = Product t v (not (null fs))
+      atom _ = Other
   zeroCapture = PInt 0
   kernelCall = PApp
   children go bound = traversePlanChildren under

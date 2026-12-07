@@ -1,6 +1,6 @@
 -- Expression plans consumed by native lowering. Source binders keep their
 -- checked identity; compiler-generated entries may use reserved names.
-module Core.LoweringPlan (Key(..), TE(..), keyName, traversePlanChildren, foldPlanChildren, substitutePlan) where
+module Core.LoweringPlan (Key(..), TE(..), keyName, planSpine, traversePlanChildren, foldPlanChildren, substitutePlan) where
 
 import Core.Identity (BinderId(..), Namespace(..))
 import Data.Functor.Const (Const(..))
@@ -40,6 +40,12 @@ keyName k = case k of
   KScrut n -> "%typed.scrut." ++ show n
   KField (BinderId (Namespace ns) i) -> "%typed.field." ++ ns ++ "." ++ show i
   KFact s -> s
+
+-- Peel nested applications while retaining the identity of a local head.
+planSpine :: TE -> [TE] -> (TE,[TE])
+planSpine (PCall h prefix) rest = planSpine h (prefix ++ rest)
+planSpine (PApp h prefix) rest = (PGlobal h,prefix ++ rest)
+planSpine h rest = (h,rest)
 
 -- Visit immediate children in evaluation order, with the keys newly bound
 -- at each child. Consumers decide how to combine those keys with their scope.

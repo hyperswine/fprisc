@@ -261,3 +261,43 @@ conformance cases, RV64 vector reduction, ARC stress, compile budgets and
 the QOS checkout sweep passed. Static arena execution passed at 624 heap
 bytes and 448 stack bytes. Reducing either by 16 preserved the image and
 admission receipt and returned the expected refusal.
+
+## Revision 305. Record kernels use checked callback bodies
+
+Record maps, filters and folds now use the same callback definitions as
+scalar kernel admission. This includes helpers expanded inside a field and
+both sides of a composed map. The compiler uses the prepared parameter keys
+to distinguish row reads, captures and local bindings. Import declarations
+still supply arity and layout evidence. The explanatory message for a declined
+map also inspects the checked body. ARC converts its ownership-instrumented
+callback into the same expression representation at the planner boundary.
+
+The import regression gives the outer callback and its helper misleading
+record templates. The emitted plan takes the helper's checked shape and
+swaps its two columns. Replacing that checked definition with an unsupported
+body declines the kernel. Strictness regressions cover an unused division,
+a division used in only one branch and an equal-arm conditional with a
+trapping test.
+
+A product tag test can have a known Boolean result while its scrutinee still
+requires arithmetic. The particle simulation exercises this case in its
+bounce helper. The map retains the native column loop and performs the
+required tests before writing the first field.
+
+On the macOS ARM64 host, eight interleaved timed runs per compiler of the
+20,000-particle, 2,000-step benchmark produced identical totals. Median
+elapsed time increased from 0.2316 seconds at b491ccd4 to 0.2755 seconds
+(19%). The first output field now evaluates guards that field computations
+also need. Sharing those evaluated conditions across fields is open
+performance work. Swarm retained its record kernel and changed only in the
+encoded interface revision.
+
+All 60 Cabal suites, 32 native conformance cases, the compile allocation
+budget and the QOS checkout sweep passed. In the five-target comparison,
+45 builds emitted identical assembly and five retained the same refusal.
+Of 23 AArch64 corpus entries, 17 matched exactly and six changed only in the
+interface revision. Independent RV32 and RV64 execution each passed 700
+scalar cases, 1,500 record cases and the division trap. RV64 retained the
+vector reduction, passed ARC stress and returned 9 for the static-arena
+sequence. Lowering either its 624-byte heap or its 448-byte stack by 16
+bytes refused admission and preserved the ELF and receipt.

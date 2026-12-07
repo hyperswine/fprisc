@@ -560,16 +560,14 @@ form env (Planned e) = case e of
   Plan.PTick -> Tick
   Plan.PLam {} -> Lambda
   Plan.PApp h args -> Apply (Planned (Plan.PGlobal h)) (map Planned args)
-  Plan.PCall headPlan args -> plannedCall headPlan args
+  Plan.PCall headPlan args -> case Plan.planSpine headPlan args of
+    (h,[]) -> form env (Planned h)
+    (h,as) -> Apply (Planned h) (map Planned as)
   Plan.PList [] -> GlobalName "Nil"
   Plan.PList (x:xs) -> named "Cons" [x,Plan.PList xs]
   Plan.PStrEq x str -> EqualLiteral (Planned x) (Planned (Plan.PStr str))
   where
     named h args = Apply (Planned (Plan.PGlobal h)) (map Planned args)
-    plannedCall (Plan.PCall h prefix) rest = plannedCall h (prefix ++ rest)
-    plannedCall (Plan.PApp h prefix) rest = plannedCall (Plan.PGlobal h) (prefix ++ rest)
-    plannedCall h [] = form env (Planned h)
-    plannedCall h args = Apply (Planned h) (map Planned args)
 
 lowerTail :: Cx -> Env -> Core -> L ()
 lowerTail cx env = emitTail cx env . Ownership

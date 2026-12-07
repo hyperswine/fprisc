@@ -115,15 +115,15 @@ data Rewrites = Rewrites
 
 -- Emission supplies the target rewrites and the final primitive table.
 type FunctionBuilder = Rewrites -> Either String PreparedFunction
-data PreparedFunction = PreparedFunction [String] TE (TE -> M.Map String Prim -> Either String Fn)
+data PreparedFunction = PreparedFunction [Key] TE (TE -> M.Map String Prim -> Either String Fn)
 
-preparedExpression :: PreparedFunction -> ([String],TE)
+preparedExpression :: PreparedFunction -> ([Key],TE)
 preparedExpression (PreparedFunction params body _) = (params,body)
 
 lowerPrepared (PreparedFunction _ body emit) = emit body
 
 visitKernels sites (PreparedFunction params body emit) = do
-  body' <- walkSites sites (S.fromList params) body
+  body' <- walkSites sites (S.fromList (map keyName params)) body
   pure (PreparedFunction params body' emit)
 
 allRewrites, noRewrites :: Rewrites
@@ -266,7 +266,7 @@ prepareCallback :: Policy -> Prog -> M.Map String Int -> String -> ([String],TE)
 prepareCallback policy prog ext name (params,body) =
   bindPlan policy prog ext name [(KFact param,param) | param <- params] body
 
-bindPlan policy prog ext name params body = PreparedFunction (map (keyName . fst) params) body emit
+bindPlan policy prog ext name params body = PreparedFunction (map fst params) body emit
   where
     emit expr hal = lowerEntry policy prog ext hal name (map snd params) $ \cx pvs ->
       lowerPlanTail cx (M.fromList (zip (map (keyName . fst) params) pvs)) expr
