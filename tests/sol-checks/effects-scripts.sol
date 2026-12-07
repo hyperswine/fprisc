@@ -2,6 +2,7 @@
 # the RV64 compressed decoder is checked pure, the ESP32-P4 build runs as a
 # dry run through its Cmd handler (no toolchain), and toolchain-elf's library
 # checks run on a fixture tree through their Host effect (no readelf).
+profile sol, effects.
 H = use "helpers".
 Elf = use "../../tools/toolchain-elf".
 must what ok detail = if ok then Unit else error "effects-scripts: {what}\n{detail}".

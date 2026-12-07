@@ -1,3 +1,4 @@
+profile sol, effects.
 B = use "../../sol/lib/build".
 Ops = use "../../sol/lib/ops".
 Board = use "build-tools".

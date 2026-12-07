@@ -14,7 +14,7 @@
 # heap statistics), P4_FLASH_CHECK=1 (link for the flash bench; the program
 # defaults to flash_sample.fpr), and FPRISC_ROOT (default: the repository
 # holding the current directory).
-unsafe program.
+unsafe sol, effects.
 C = use "check".
 
 # Every command of the build. The handler decides what running means.

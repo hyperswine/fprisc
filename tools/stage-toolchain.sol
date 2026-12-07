@@ -1,4 +1,5 @@
 # Stage a standalone SDK and record the exact compiler, input plan and staged files.
+profile sol, effects.
 B = use "../sol/lib/build".
 CLI = use "../sol/lib/cli".
 D = use "../sol/lib/digest".

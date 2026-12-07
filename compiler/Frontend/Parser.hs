@@ -38,7 +38,7 @@ import Frontend.Lexer
       eqSign,
       keyword )
 import Frontend.MemoryLayout ( expandLayout )
-import Frontend.Normalize ( declaredProfile, effectiveFeatures, featureNames, profileNames, solSource )
+import Frontend.Normalize ( declaredProfile, effectiveFeatures, featureNames, profileDefaults, profileNames, solSource )
 import Frontend.Syntax
     ( Ty(..),
       STop(TBind, TEval, TSigDef, TStruct, TUse, TSig, TType, TShape,
@@ -342,7 +342,7 @@ gatedUnless free what p = do
   on <- effectsOn
   unless (free x) usedEffects
   unless (on || free x) $ registerParseError (FancyError o (Set.singleton (ErrorFail
-    ("`" ++ what ++ "` is effect syntax, which needs the effects feature (declare `profile base, effects.`; Sol scripts have it)"))))
+    ("`" ++ what ++ "` is effect syntax, which needs the effects feature (declare `profile base, effects.`, or `profile sol, effects.` in a Sol script)"))))
   pure x
 
 -- `get BuildConfig` / `get Mod.BuildConfig`: retrieve a named coeffect in scope.
@@ -886,7 +886,7 @@ program = programWith []
 programWith :: [String] -> Parsec Void String [STop]
 programWith defaults = do
   st <- getParserState
-  let ((st', res), gate) = runState (runParserT' programP st) (Gate ("effects" `elem` defaults || solSource (sourceName (pstateSourcePos (statePosState st)))) False)
+  let ((st', res), gate) = runState (runParserT' programP st) (Gate ("effects" `elem` defaults || (solSource (sourceName (pstateSourcePos (statePosState st))) && "effects" `elem` profileDefaults "sol")) False)
   -- st' still holds the delayed errors the bundle reports; they are raised
   -- again below, once
   setParserState st' { stateParseErrors = [] }
@@ -962,7 +962,7 @@ profileDecl = do
   features <- profileFeatures
   dotTerm
   -- the file's line decides, in both directions: `profile base.` turns a
-  -- project default off. The sol profile has effects without listing them.
+  -- project default off. No profile has effects without listing them.
   setEffects ("effects" `elem` effectiveFeatures name features)
   pure (TSig "$profile" ([], TCon name [TCon f [] | f <- features]) [])
 

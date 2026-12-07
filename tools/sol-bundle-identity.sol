@@ -1,5 +1,6 @@
 # Existing bundle IDs hash ASCII JSON with sorted keys and a space after
 # commas and colons. Keep that wire representation stable across installers.
+profile sol, effects.
 Ops = use "../sol/lib/ops".
 hex n = substr "0123456789abcdef" n 1.
 escaped16 n = "\\u{hex (n / 4096)}{hex (n / 256 % 16)}{hex (n / 16 % 16)}{hex (n % 16)}".

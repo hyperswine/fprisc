@@ -205,9 +205,8 @@ usesEffectSurface = any $ \case
       _ -> False
 
 -- Whether a file has the `effects` feature: its profile line lists it (or the
--- project default it relied on did), or the file is Sol. Sol has effects
--- without saying so: `profile sol.` on the line, or a `.sol` script (and text
--- given to `sol -e` or the REPL) that has no line.
+-- project default it relied on did). Sol opts in like every other profile
+-- (v1 goal amendment 8 Dec 2026 §1.2): `profile sol, effects.`.
 fileHasEffects :: FilePath -> [STop] -> Bool
 fileHasEffects path tops = "effects" `elem` fileFeatures path tops
 
@@ -403,7 +402,7 @@ checkEffectsIn impurePrims env tops0 =
     featureErrs =
       [ inDefinition fn (diagnostic EffectError Nothing
           ("'" ++ displayName fn ++ "' uses '" ++ displayName t ++ "', which needs " ++ why
-            ++ ": this file needs the effects feature (declare `profile base, effects.`)"))
+            ++ ": this file needs the effects feature (declare `profile base, effects.`, or `profile sol, effects.` in a Sol script)"))
         | (fn, sites) <- M.toList siteMap,
           envPlain env fn,
           t <- nub [t | SiteRef _ _ t <- sites],
