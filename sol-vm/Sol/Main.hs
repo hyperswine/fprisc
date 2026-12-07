@@ -856,6 +856,8 @@ compileScriptSession session report slicing mLibShapes path src ptopsAll0 utops 
           diagnostic "=== TYPE ERRORS ==="
           mapM_ (diagnostic . ("  * " ++)) (anchoredDiagnostics terrs)
           exitFailure
+        -- non-fatal inference findings (refutable block lets in 0.18)
+        mapM_ (diagnostic . ("warning: " ++)) (anchoredDiagnostics (inferenceWarnings result))
         let namedHoles = [(n, t) | (n, t) <- holes, not (null n)]
         unless (null namedHoles) $ do
           Editor.legacy report "typed-hole" ["got into a typed hole, ?" ++ n ++ " : " ++ t | (n,t) <- namedHoles]

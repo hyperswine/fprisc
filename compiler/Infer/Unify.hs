@@ -37,6 +37,12 @@ reportCode code message = modify (\s ->
   let d=Diag.diagnostic code (iHere s) message
       located=maybe d (\owner -> Diag.inDefinition owner d) (iCurrentOwner s)
   in s {iErrs=iErrs s++[located]})
+-- a warning at the current point: shown with the build, never fatal
+warnCode :: Diag.DiagnosticCode -> String -> I ()
+warnCode code message = modify (\s ->
+  let d=(Diag.diagnostic code (iHere s) message) {Diag.diagnosticSeverity=Diag.Warning}
+      located=maybe d (\owner -> Diag.inDefinition owner d) (iCurrentOwner s)
+  in if located `elem` iWarns s then s else s {iWarns=iWarns s++[located]})
 reportIn :: Name -> Diag.DiagnosticCode -> String -> I ()
 reportIn owner code message = do
   before<-gets (length . iErrs)
