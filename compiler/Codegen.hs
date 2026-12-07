@@ -668,19 +668,20 @@ emitSpecs tgt rvv ext exps prog (KernelInputs requested resolveCallback) =
             pure (\callbacks -> K.recordKernelSummary (tgtPolicy tgt) callbacks kernel, defs, M.keys defs)
           else do
             kernel0 <- typedKernelPlan sym p
-            let kernel callbacks = kernel0 {K.kernelSimd = simdPlan tgt callbacks p,
+            let kernel bodies = kernel0 {K.kernelSimd = simdPlan tgt bodies p,
                                   K.kernelRvvSum = rvv && spOp p==ScalarOp Fold && spCaps p==0
                                     && spKinds p==Just ([KI,KI],KI)
-                                    && K.sumCallback (polFuel (tgtPolicy tgt)) callbacks (spFn p)}
-            pure (\callbacks -> K.kernelSummary (tgtPolicy tgt)
-                    (if isJust (pipelineOf p) && not (tgtPipelineInline tgt) then M.empty else callbacks) (kernel callbacks),
+                                    && K.sumCallback (polFuel (tgtPolicy tgt)) bodies (spFn p)}
+                inlining | isJust (pipelineOf p) && not (tgtPipelineInline tgt) = K.CallCallbacks
+                         | otherwise = K.InlineCallbacks
+            pure (\callbacks -> K.kernelSummary (tgtPolicy tgt) inlining callbacks (kernel (ML.map summaryFn callbacks)),
                   M.empty, [f | K.Stage _ f _ <- K.kernelStages kernel0])
         let names = spClosure p <> S.fromList roots
             projected = M.mapWithKey (prepareCallback (tgtPolicy tgt) prog ext) extra
             required name = case M.lookup name projected of
               Just body -> lowerPrepared body (foreignEntries tgt)
               Nothing -> resolveCallback name
-        callbacks <- K.kernelCallbacks <$> traverse required (M.fromSet id names)
+        callbacks <- ML.map summarize . K.kernelCallbacks <$> traverse required (M.fromSet id names)
         fn <- builder callbacks
         pure (fn,M.elems callbacks)
       prepared = [(pair,prepare pair) | pair <- requested]
@@ -688,10 +689,10 @@ emitSpecs tgt rvv ext exps prog (KernelInputs requested resolveCallback) =
         let emit = emitNative tgt nm exps backend
             -- Private calls can be rewritten differently in different closures.
             -- Share emission by the complete converted CFG within this target.
-            callbacks = ML.fromSet (emit . summarize) (S.fromList [cb | (_,Right (_,cbs)) <- prepared, cb <- cbs])
+            callbacks = ML.map emit (ML.fromList [(summaryFn cb,cb) | (_,Right (_,cbs)) <- prepared, cb <- cbs])
             finish (fn,cbs) = do
               kernel <- emit fn
-              private <- traverse (callbacks ML.!) cbs
+              private <- traverse ((callbacks ML.!) . summaryFn) cbs
               let nfs = kernel : private
               if polFuel (tgtPolicy tgt) && any ((== Nothing) . rSegMax . nfReport) nfs
                 then Left "native-insns-v1 is UNBOUNDED"

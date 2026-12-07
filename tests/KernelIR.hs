@@ -3,6 +3,7 @@
 import Codegen
 import qualified Codegen.Kernel as K
 import qualified Codegen.Kernel.Plan as Plan
+import Codegen.Summary (summarize)
 import Codegen.Kernel.Row (mapCalls)
 import qualified Codegen.IR as I
 import Compiler.DataLayout (Kind(..))
@@ -192,6 +193,10 @@ checkColumnPlans = do
         Left msg | detail `isInfixOf` msg -> pure ()
         other -> error (label ++ ": expected " ++ detail ++ ", got " ++ show other)
   accept "captured map/filter/fold" (K.lowerKernel m2Policy bodies pipeline)
+  let badOutOfLine = M.insert "map" (callback "map" 1 I.TVal) bodies
+  case K.kernelSummary m2Policy K.CallCallbacks (M.map summarize badOutOfLine) pipeline of
+    Left msg | "callback interface disagrees" `isInfixOf` msg -> pure ()
+    _ -> error "out-of-line pipeline accepted a mismatched callback interface"
   accept "out-of-line callbacks remain supported" (K.lowerKernel m2Policy M.empty pipeline)
   forM_ [[],[K.Map],[K.Filter],[K.Map,K.Filter],[K.Filter,K.Map]] $ \prefix -> do
     -- Fold-free and terminal-fold chains both retain their operation order.

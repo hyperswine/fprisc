@@ -11,7 +11,7 @@ module Codegen.Verify (verifyFn, verifyFnWith, verifyProgram, verifyProgramWidth
 
 import Codegen.IR
 import Codegen.ControlFlow (reachable,dominators)
-import Codegen.Summary (Summary, summarize, summaryFn, summaryFlow, summaryBlocks, definitionBlocks, valueTypes)
+import Codegen.Summary (Summary, summarize, summaryFn, summaryFlow, summaryBlocks, summaryEntrySignature, definitionBlocks, valueTypes)
 import Control.Monad (forM_, unless, when)
 import qualified Data.Map.Strict as M
 import qualified Data.Set as S
@@ -273,7 +273,8 @@ verifyWithEntries entries summary = let fn = summaryFn summary in mapLeft (("ver
     mapLeft f = either (Left . f) Right
 
 verifyProgram :: Program -> Either String ()
-verifyProgram p = mapM_ (verifyFnWith p) (M.elems (M.map summarize p))
+verifyProgram p = mapM_ (verifyWithEntries (summaryEntries summaries)) (M.elems summaries)
+  where summaries = M.map summarize p
 
 -- Width is an explicit compilation policy, shared by lowering, validation,
 -- evaluation and target selection. Do not admit a 63-bit constant in RV32.
@@ -282,12 +283,6 @@ verifyProgramWidth width = verifySummariesWidth width . M.map summarize
 
 verifySummariesWidth :: Width -> M.Map Name Summary -> Either String ()
 verifySummariesWidth width summaries = () <$ checkSummaries width summaries
-
--- These are all the facts about another function that verifyFnWith reads.
-entrySignature :: Fn -> Maybe ([Ty], Ty)
-entrySignature f = case [b | b <- fnBlocks f, bId b == fnEntry f] of
-  b : _ -> Just (map snd (bParams b), fnResult f)
-  [] -> Nothing
 
 -- Only successful validation constructs a snapshot. Its width stays fixed
 -- across edits. A changed local call interface invalidates callers too.
@@ -299,7 +294,7 @@ verifiedSummaries :: VerifiedProgram -> M.Map Name Summary
 verifiedSummaries (VerifiedProgram _ summaries _) = summaries
 
 summaryEntries :: M.Map Name Summary -> Entries
-summaryEntries = M.mapMaybe (entrySignature . summaryFn)
+summaryEntries = M.mapMaybe summaryEntrySignature
 
 checkSummaries :: Width -> M.Map Name Summary -> Either String VerifiedProgram
 checkSummaries width summaries = checkMembers width (summaryEntries summaries) summaries summaries

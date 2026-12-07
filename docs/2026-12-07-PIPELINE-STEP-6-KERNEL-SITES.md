@@ -346,3 +346,17 @@ calls the direct C map, filter and fold entries. Layout-changing maps use
 the same boxed HAL symbol convention as ordinary foreign declarations and
 the string, vector and node-access paths. KernelIR independently checks the
 direct C fallback symbols and signatures.
+
+### Callback evidence during native emission
+
+After converting a callback to the kernel ABI, the compiler builds one SSA
+summary for that converted body. Kernel admission reads its boxed argument
+and result types, the verifier checks its instructions and edges, and native
+emission consumes the same summary. Private callback emission is shared only
+when the complete converted functions agree. A closure can change a direct
+call from a local entry to a generated entry, so its source name alone cannot
+identify the code to emit.
+
+Disabling pipeline inlining still verifies the converted callbacks and their
+interfaces. Only the splice into the kernel is disabled. KernelIR exercises
+this distinction with a callback whose arity disagrees with its stage.

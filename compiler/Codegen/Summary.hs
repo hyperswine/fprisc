@@ -14,7 +14,7 @@
 -- is the check; a pass never asserts that it preserved anything.
 module Codegen.Summary
   ( Summary, summarize, carry, kept,
-    summaryFn, summaryFlow, summaryOrder, pruneUnreachable, mergeLinearEdge, summaryLoops, summaryCyclic, summaryCycleBlocks, summaryBlocks, valueTypes, nextValue, nextBlock, definitionBlocks, instructionDefs, useCount ) where
+    summaryFn, summaryEntrySignature, summaryFlow, summaryOrder, pruneUnreachable, mergeLinearEdge, summaryLoops, summaryCyclic, summaryCycleBlocks, summaryBlocks, valueTypes, nextValue, nextBlock, definitionBlocks, instructionDefs, useCount ) where
 import Codegen.ControlFlow
 import Codegen.IR
 import qualified Data.Set as S
@@ -41,7 +41,8 @@ data Summary = Summary
 -- Replacing them together on an edit prevents a stale index from surviving
 -- a change that leaves the control-flow shape intact. Each index is lazy.
 data BodyFacts = BodyFacts
-  { operandUses :: IM.IntMap Int,
+  { bodyEntrySignature :: Maybe ([Ty],Ty),
+    operandUses :: IM.IntMap Int,
     operations :: M.Map VId Op,
     homes :: M.Map VId BId,
     types :: M.Map VId Ty,
@@ -49,12 +50,15 @@ data BodyFacts = BodyFacts
     blocks :: M.Map BId Block }
 
 indexBody :: Fn -> BodyFacts
-indexBody fn = BodyFacts (countOperands fn)
+indexBody fn = BodyFacts (entrySignature fn) (countOperands fn)
   (M.fromList [(v,op) | b <- fnBlocks fn, Instr (Just (v,_)) op <- bInstrs b])
   (M.fromList [(v,bId b) | b <- fnBlocks fn, (v,_) <- blockDefs b])
   (M.fromList (concatMap blockDefs (fnBlocks fn)))
   (1 + maximum (0 : [n | b <- fnBlocks fn, (VId n,_) <- blockDefs b]))
   (M.fromList [(bId b,b) | b <- fnBlocks fn])
+
+summaryEntrySignature :: Summary -> Maybe ([Ty],Ty)
+summaryEntrySignature = bodyEntrySignature . bodyFacts
 
 valueTypes :: Summary -> M.Map VId Ty
 valueTypes = types . bodyFacts

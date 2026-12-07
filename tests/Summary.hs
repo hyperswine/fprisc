@@ -43,6 +43,7 @@ fresh s = let f = summaryFn s; flow = analyze f
               counts = M.fromListWith (+) [(v, 1 :: Int) | v <- operands]
               defs = [(v,op) | b <- fnBlocks f, Instr (Just (v,_)) op <- bInstrs b]
           in summaryBlocks s == M.fromList [(bId b,b) | b <- fnBlocks f]
+             && summaryEntrySignature s == entrySignature f
              && valueTypes s == M.fromList (concatMap blockDefs (fnBlocks f))
              && nextValue s == 1 + maximum (0:[i | b<-fnBlocks f,(VId i,_)<-blockDefs b])
              && nextBlock s == 1 + maximum (0:[i | b<-fnBlocks f,let BId i=bId b])

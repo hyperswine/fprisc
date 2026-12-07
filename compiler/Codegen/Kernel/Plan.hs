@@ -9,7 +9,7 @@ import Compiler.VectorABI
 import Codegen.IR
 import Codegen.Policy
 import Codegen.Verify (simdExprOk, VerifiedProgram, checkSummaries)
-import Codegen.Summary (summarize)
+import Codegen.Summary (Summary, summaryEntrySignature)
 import Compiler.DataLayout (Kind(..))
 import Control.Monad (unless, when, forM_)
 import qualified Data.Map.Strict as M
@@ -27,7 +27,7 @@ data CheckedKernel = CheckedKernel Policy VerifiedProgram Kernel
 kernelInput :: CheckedKernel -> (Policy, VerifiedProgram, Kernel)
 kernelInput (CheckedKernel p fs k) = (p,fs,k)
 
-checkKernel :: Policy -> Program -> Kernel -> Either String CheckedKernel
+checkKernel :: Policy -> M.Map Name Summary -> Kernel -> Either String CheckedKernel
 checkKernel policy callbacks k = do
   validatePolicy policy
   unless (kernelElement k `elem` [KI,KD,KS] && all (`elem` [KI,KD,KS,KB]) captures)
@@ -97,7 +97,7 @@ data CheckedRecord = CheckedRecord Policy VerifiedProgram RecordKernel
 recordInput :: CheckedRecord -> (Policy, VerifiedProgram, RecordKernel)
 recordInput (CheckedRecord p fs k) = (p,fs,k)
 
-checkRecordKernel :: Policy -> Program -> RecordKernel -> Either String CheckedRecord
+checkRecordKernel :: Policy -> M.Map Name Summary -> RecordKernel -> Either String CheckedRecord
 checkRecordKernel policy callbacks k = do
   validatePolicy policy
   unless (not (null columns) && all ((>=0) . fst) columns)
@@ -165,15 +165,13 @@ checkMapAsKernel policy k = do
 -- Absent bodies deliberately use generated calls (the pipeline inline
 -- opt-out). Available bodies must match their boxed callback interfaces.
 -- Verify before cloning: every operand/edge must exist in the copier's maps.
-checkCallbacks :: Policy -> Program -> [(Name,Int)] -> Either String VerifiedProgram
+checkCallbacks :: Policy -> M.Map Name Summary -> [(Name,Int)] -> Either String VerifiedProgram
 checkCallbacks policy callbacks calls = do
   forM_ calls $ \(name,arity) -> do
     require "empty callback symbol" (not (null name))
     require ("callback arity exceeds native ceiling at " ++ name) (arity >= 0 && arity <= arityCeiling)
-    forM_ (M.lookup name callbacks) $ \fn ->
+    forM_ (M.lookup name callbacks) $ \facts ->
       require ("callback interface disagrees at " ++ name)
-        (fnResult fn == TVal && case [bParams b | b <- fnBlocks fn, bId b == fnEntry fn] of
-          [ps] -> map snd ps == replicate arity TVal
-          _ -> False)
-  either (Left . ("compiler error: " ++)) Right (checkSummaries (policyWidth policy) (M.map summarize callbacks))
+        (summaryEntrySignature facts == Just (replicate arity TVal,TVal))
+  either (Left . ("compiler error: " ++)) Right (checkSummaries (policyWidth policy) callbacks)
   where require why ok = unless ok (Left ("compiler error: typed kernel: " ++ why))

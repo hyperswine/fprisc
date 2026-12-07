@@ -1,7 +1,7 @@
 -- Column kernels are ordinary typed CFGs. No target registers or assembly
 -- enter this module. The only memory operations follow descriptor guards;
 -- the hosted/loaded-app profiles have non-moving storage across safepoints.
-module Codegen.Kernel (Kernel(..), Stage(..), ElementOp(..), RecordKernel(..), RecordOp(..), RowCall(..), RowArg(..), MapAsKernel(..), SimdExpr(..), kernelCallbacks, simdCallback, sumCallback, lowerKernel, lowerRecordKernel, lowerMapAsKernel, kernelSummary, recordKernelSummary, mapAsKernelSummary) where
+module Codegen.Kernel (CallbackInlining(..), Kernel(..), Stage(..), ElementOp(..), RecordKernel(..), RecordOp(..), RowCall(..), RowArg(..), MapAsKernel(..), SimdExpr(..), kernelCallbacks, simdCallback, sumCallback, lowerKernel, lowerRecordKernel, lowerMapAsKernel, kernelSummary, recordKernelSummary, mapAsKernelSummary) where
 
 import Codegen.IR
 import Codegen.Summary (Summary, summarize, summaryFn)
@@ -137,18 +137,22 @@ load ty a off = emit ty (OLoad ty a off)
 callback :: Name -> [VId] -> L VId
 callback name args = emit TVal (OCall (Callee name (Generated (callbackSymbol name)) (replicate (length args) TVal) TVal) args)
 
-finishKernel :: Policy -> VerifiedProgram -> String -> Int -> ([VId] -> L ()) -> Either String Summary
-finishKernel policy verified symbol arity build = do
+data CallbackInlining = InlineCallbacks | CallCallbacks
+
+finishKernel :: Policy -> CallbackInlining -> VerifiedProgram -> String -> Int -> ([VId] -> L ()) -> Either String Summary
+finishKernel policy inlining verified symbol arity build = do
   let params = [('a' : show i,TVal) | i <- [0..arity-1]]
   kernel <- buildFunction policy ("$vkernel:" ++ symbol) params TVal
     (\_ args -> build (map fst args))
   let small fn = sum (map (length . bInstrs) (fnBlocks fn)) <= 80
       callbackFacts = verifiedSummaries verified
-      callbacks = M.map summaryFn callbackFacts
+      callbacks = case inlining of
+        InlineCallbacks -> M.map summaryFn callbackFacts
+        CallCallbacks -> M.empty
       candidates = M.filter small callbacks
       resolve c | calleeKind c == Generated (callbackSymbol (calleeName c)) = M.lookup (calleeName c) candidates
                 | otherwise = Nothing
-      expanded = summarize (inlineGeneratedCalls resolve kernel)
+      expanded = summarize (if M.null candidates then kernel else inlineGeneratedCalls resolve kernel)
       withKernel facts = M.insert (fnName kernel) facts callbackFacts
       checked = either (Left . ("compiler error: " ++)) Right
   expandedProgram <- checked (recheckSummaries verified (withKernel expanded))
@@ -157,13 +161,13 @@ finishKernel policy verified symbol arity build = do
   pure simplified
 
 lowerKernel :: Policy -> Program -> Kernel -> Either String Fn
-lowerKernel policy callbacks k = summaryFn <$> kernelSummary policy callbacks k
+lowerKernel policy callbacks k = summaryFn <$> kernelSummary policy InlineCallbacks (M.map summarize callbacks) k
 
-kernelSummary :: Policy -> Program -> Kernel -> Either String Summary
-kernelSummary policy callbacks k = checkKernel policy callbacks k >>= lowerCheckedKernel
+kernelSummary :: Policy -> CallbackInlining -> M.Map Name Summary -> Kernel -> Either String Summary
+kernelSummary policy inlining callbacks k = checkKernel policy callbacks k >>= lowerCheckedKernel inlining
 
-lowerCheckedKernel :: CheckedKernel -> Either String Summary
-lowerCheckedKernel plan = finishKernel policy callbacks (kernelSymbol k) (length (kernelCaptures k) + 1) build
+lowerCheckedKernel :: CallbackInlining -> CheckedKernel -> Either String Summary
+lowerCheckedKernel inlining plan = finishKernel policy inlining callbacks (kernelSymbol k) (length (kernelCaptures k) + 1) build
   where
     (policy,callbacks,k) = kernelInput plan
     stages = kernelStages k
@@ -329,13 +333,13 @@ lowerCheckedKernel plan = finishKernel policy callbacks (kernelSymbol k) (length
 
 
 lowerRecordKernel :: Policy -> Program -> RecordKernel -> Either String Fn
-lowerRecordKernel policy callbacks k = summaryFn <$> recordKernelSummary policy callbacks k
+lowerRecordKernel policy callbacks k = summaryFn <$> recordKernelSummary policy (M.map summarize callbacks) k
 
-recordKernelSummary :: Policy -> Program -> RecordKernel -> Either String Summary
+recordKernelSummary :: Policy -> M.Map Name Summary -> RecordKernel -> Either String Summary
 recordKernelSummary policy callbacks k = checkRecordKernel policy callbacks k >>= lowerCheckedRecord
 
 lowerCheckedRecord :: CheckedRecord -> Either String Summary
-lowerCheckedRecord plan = finishKernel policy callbacks (recordSymbol k) argc build
+lowerCheckedRecord plan = finishKernel policy InlineCallbacks callbacks (recordSymbol k) argc build
   where
     (policy,callbacks,k) = recordInput plan
     argc = case operation of RecordMap {} -> 2; _ -> length (recordCaptures k) + length accumulatorKinds + 1
@@ -515,7 +519,7 @@ mapAsKernelSummary policy k = checkMapAsKernel policy k >>= lowerCheckedMapAs
 lowerCheckedMapAs :: CheckedMapAs -> Either String Summary
 lowerCheckedMapAs plan = do
   empty <- checkSummaries (policyWidth policy) M.empty
-  finishKernel policy empty (mapAsSymbol k) (mapAsCaptures k + 1) build
+  finishKernel policy CallCallbacks empty (mapAsSymbol k) (mapAsCaptures k + 1) build
   where
     (policy,k) = mapAsInput plan
     w = if policyWidth policy == W32 then 4 else 8

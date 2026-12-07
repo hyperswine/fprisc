@@ -27,7 +27,7 @@ module Codegen.IR
   ( Name, VId (..), BId (..), Width (..), Ty (..),
     ArithOp (..), CmpOp (..), BitOp (..), ShiftOp (..), FloatOp (..), SimdExpr (..), FloatTree (..), FloatStep (..), simdCaptures, simdRegisters, ftreeLeaves, ftreeMap, ftreeRegisters, ftreeSchedule, ftreeScheduleAt, ftreeScratch, rvvLaneBound, rvvAccBound, intBits, Callee (..), CalleeKind (..), isForeign, calleeConvention,
     productCallResults, Op (..), ViewPart (..), headerWord, Instr (..), Term (..), Block (..), Fn (..), Program,
-    Effect (..), opEffect, opUses, termUses, termSuccs, blockDefs, blockCallees, mapOpUses, mapTermUses,
+    Effect (..), opEffect, opUses, termUses, termSuccs, entrySignature, blockDefs, blockCallees, mapOpUses, mapTermUses,
     intMin, intMax, intFits64, intBounds, intFitsWidth, widthBits, wrapInt, arithSymbol, cmpSymbol, bitName, shiftName, arityCeiling,
     EntryConvention (..), FuelEntry (..),
     CodeSymbol (..), AddressSymbol (..), addressName,
@@ -561,6 +561,12 @@ termSuccs = \case
   TCondBr _ t as e bs -> [(t, as), (e, bs)]
   TTailCall _ _ -> []
   TUnreachable _ -> []
+
+-- The argument and result types of a function with one entry block.
+entrySignature :: Fn -> Maybe ([Ty], Ty)
+entrySignature f = case [b | b <- fnBlocks f, bId b == fnEntry f] of
+  [b] -> Just (map snd (bParams b), fnResult f)
+  _ -> Nothing
 
 blockCallees :: Block -> [Callee]
 blockCallees b = [c | Instr _ op <- bInstrs b, c <- opCallee op] ++ (case bTerm b of TTailCall c _ -> [c]; _ -> [])

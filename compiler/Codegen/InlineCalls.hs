@@ -130,10 +130,7 @@ sites instrs = [site | (k, i) <- zip [0 ..] instrs, site <- at k i]
 -- the call passes what the entry takes, and every way out of the callee
 -- answers what the call defines: one word, or the n words of a product
 fits :: Callee -> Int -> Fn -> Bool
-fits c n g = fnResult g == answers
-  && case [b | b <- fnBlocks g, bId b == fnEntry g] of
-       [entry] -> map snd (bParams entry) == calleeParams c
-       _ -> False
+fits c n g = entrySignature g == Just (calleeParams c,answers)
   && all (way . bTerm) (fnBlocks g)
   where
     answers = calleeResult c
@@ -210,9 +207,6 @@ cloneBlock value label exit b = Block (label (bId b)) (map rename (bParams b)) (
 expandMutualTail :: M.Map Name Fn -> Fn -> Fn
 expandMutualTail peers = go S.empty
   where
-    entryTys f = case [b | b <- fnBlocks f, bId b == fnEntry f] of
-      [e] -> Just (map snd (bParams e))
-      _ -> Nothing
     go seen fn =
       let room = callerLimit - size fn
        in case [ (b, g)
@@ -222,8 +216,7 @@ expandMutualTail peers = go S.empty
                  S.notMember (calleeName c) seen,
                  Just g <- [M.lookup (calleeName c) peers],
                  size g <= mutualLimit, size g <= room,
-                 fnResult g == fnResult fn,
-                 entryTys g == Just (calleeParams c),
+                 entrySignature g == Just (calleeParams c,fnResult fn),
                  length args == length (calleeParams c) ] of
             (b, g) : _ -> go (S.insert (fnName g) seen) (spliceTail fn b g)
             [] -> fn
