@@ -1,8 +1,11 @@
 -- Expression plans consumed by native lowering. Source binders keep their
 -- checked identity; compiler-generated entries may use reserved names.
-module Core.LoweringPlan (Key(..), TE(..), keyName, substitutePlan) where
+module Core.LoweringPlan (Key(..), TE(..), keyName, traversePlanChildren, foldPlanChildren, substitutePlan) where
 
 import Core.Identity (BinderId(..), Namespace(..))
+import Data.Functor.Const (Const(..))
+import Data.Functor.Identity (Identity(..))
+import Data.Monoid (Endo(..))
 import qualified Data.Map.Strict as M
 
 -- A local the lowering bound: a checked binder, or a scrutinee the match
@@ -38,6 +41,34 @@ keyName k = case k of
   KField (BinderId (Namespace ns) i) -> "%typed.field." ++ ns ++ "." ++ show i
   KFact s -> s
 
+-- Visit immediate children in evaluation order, with the keys newly bound
+-- at each child. Consumers decide how to combine those keys with their scope.
+traversePlanChildren :: Applicative f => ([Key] -> TE -> f TE) -> TE -> f TE
+traversePlanChildren visit t = case t of
+  PApp h as -> PApp h <$> traverse walk as
+  PIf c a b -> PIf <$> walk c <*> walk a <*> walk b
+  PLet k a b -> PLet k <$> walk a <*> visit [k] b
+  PEqInt a i -> flip PEqInt i <$> walk a
+  PTag tid var a -> PTag tid var <$> walk a
+  PMk tid var fs -> PMk tid var <$> traverse walk fs
+  PProj i a -> PProj i <$> walk a
+  PStrEq a str -> flip PStrEq str <$> walk a
+  PList xs -> PList <$> traverse walk xs
+  PCall f as -> PCall <$> walk f <*> traverse walk as
+  PLam ks b -> PLam ks <$> visit ks b
+  PRef _ -> pure t
+  PGlobal _ -> pure t
+  PInt _ -> pure t
+  PBool _ -> pure t
+  PTick -> pure t
+  PErr _ -> pure t
+  PStr _ -> pure t
+  where walk = visit []
+
+foldPlanChildren :: (TE -> a -> a) -> a -> TE -> a
+foldPlanChildren step acc t =
+  appEndo (getConst (traversePlanChildren (const (Const . Endo . step)) t)) acc
+
 -- Simultaneous substitution of plan locals. An inserted expression keeps
 -- its original references. Callers choose whether rebuilding a let folds it.
 substitutePlan :: (Key -> TE -> TE -> TE) -> M.Map Key TE -> TE -> TE
@@ -46,16 +77,6 @@ substitutePlan bind = go
     go env t | M.null env = t
     go env t = case t of
       PRef k -> M.findWithDefault t k env
-      PApp h as -> PApp h (map walk as)
-      PIf c a b -> PIf (walk c) (walk a) (walk b)
-      PLet k a b -> bind k (walk a) (go (M.delete k env) b)
-      PEqInt a i -> PEqInt (walk a) i
-      PTag tid var a -> PTag tid var (walk a)
-      PMk tid var fs -> PMk tid var (map walk fs)
-      PProj i a -> PProj i (walk a)
-      PStrEq a str -> PStrEq (walk a) str
-      PList xs -> PList (map walk xs)
-      PCall f as -> PCall (walk f) (map walk as)
-      PLam ks b -> PLam ks (go (foldr M.delete env ks) b)
-      _ -> t
-      where walk = go env
+      PLet k a b -> bind k (go env a) (go (M.delete k env) b)
+      _ -> runIdentity (traversePlanChildren child t)
+      where child ks = Identity . go (foldr M.delete env ks)

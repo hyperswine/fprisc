@@ -296,3 +296,20 @@ gave the same loadable bytes as 3bdb4089 and returned 9. Reducing its heap
 or stack budget by 16 bytes preserved the accepted ELF and receipt.
 Upstream ARC still builds representations and inserts ownership operations
 on the annotated Core projection.
+
+## One traversal for lowering-plan expressions
+
+Core.LoweringPlan now enumerates the children of each expression in one
+place. The traversal visits the function before its arguments and exposes
+the new binders at each child. A let binds its key only in the body, and a
+lambda binds its parameters throughout its body. Normalization, string
+building, variant-return lowering, substitution, reference collection and
+kernel-site discovery use this traversal. Each pass retains its own decisions
+about rewriting or declining a node.
+
+Compared with 9e0315f7, 45 builds on five targets emitted byte-identical
+assembly, and five reproduced the same refusal. All 23 AArch64 corpus
+entries matched. The 60 compiler suites, 32 conformance cases and the QOS
+checkout sweep at 406693a6 passed. RV64 QEMU passed the ARC stress case
+and returned 9 for the static-arena sequence. Reducing either admission
+limit by 16 bytes preserved the accepted ELF and receipt.

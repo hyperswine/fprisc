@@ -18,6 +18,7 @@ import Codegen.Expression (Prim, Reason, lowerEntry, lowerPlanTail)
 import Codegen.Policy
 import Core.Identity (BinderId (..))
 import Core.Opt.Vector.Site (walkSites)
+import Data.Functor.Identity (Identity(..))
 import Core.LoweringPlan
 import Core.Syntax (Prog)
 import Core.Typed.Syntax hiding (Local)
@@ -63,21 +64,9 @@ normalizePlan = go M.empty
   where
     go env e = case e of
       PLet x a b -> letChain env (counts e) [] x a b
-      _ -> rw (descend env e)
-    descend env t = case t of
-      PRef k -> M.findWithDefault t k env
-      PApp h as -> PApp h (map (go env) as)
-      PIf a b c -> PIf (go env a) (go env b) (go env c)
-      PLet x a b -> letChain env (counts t) [] x a b
-      PEqInt a i -> PEqInt (go env a) i
-      PTag tid var a -> PTag tid var (go env a)
-      PMk tid var fs -> PMk tid var (map (go env) fs)
-      PProj i a -> PProj i (go env a)
-      PStrEq a str -> PStrEq (go env a) str
-      PList xs -> PList (map (go env) xs)
-      PCall f as -> PCall (go env f) (map (go env) as)
-      PLam ks b -> PLam ks (go (foldr M.delete env ks) b)
-      _ -> t
+      PRef k -> M.findWithDefault e k env
+      _ -> rw (runIdentity (traversePlanChildren child e))
+      where child ks = Identity . go (foldr M.delete env ks)
     -- `left`: the occurrences of every key in what remains of the chain;
     -- `pend`: the bindings kept so far, innermost first
     letChain env left pend x a b =
@@ -112,18 +101,8 @@ normalizePlan = go M.empty
 planKeys :: TE -> [Key] -> [Key]
 planKeys e acc = case e of
   PRef k -> k : acc
-  PApp _ as -> foldr planKeys acc as
-  PIf a b c -> planKeys a (planKeys b (planKeys c acc))
-  PLet _ a b -> planKeys a (planKeys b acc)
-  PEqInt a _ -> planKeys a acc
-  PTag _ _ a -> planKeys a acc
-  PMk _ _ fs -> foldr planKeys acc fs
-  PProj _ a -> planKeys a acc
-  PStrEq a _ -> planKeys a acc
-  PList xs -> foldr planKeys acc xs
-  PCall f as -> planKeys f (foldr planKeys acc as)
-  PLam _ b -> planKeys b acc
-  _ -> acc
+  _ -> foldPlanChildren planKeys acc e
+
 planOccurs :: Key -> TE -> Bool
 planOccurs k e = k `elem` planKeys e []
 
@@ -170,19 +149,7 @@ buildStringsPlan = go
               xs@[_, _, _, _] -> PApp "$strcat4" (map unstr xs)
               xs -> PApp "$strcatT" [PMk (tupleTid (length xs)) 0 (map unstr xs)]
          in wrapFuel ticks built
-      Nothing -> case e of
-        PApp h as -> PApp h (map go as)
-        PIf a b c -> PIf (go a) (go b) (go c)
-        PLet k a b -> PLet k (go a) (go b)
-        PEqInt a i -> PEqInt (go a) i
-        PTag tid var a -> PTag tid var (go a)
-        PMk tid var fs -> PMk tid var (map go fs)
-        PProj i a -> PProj i (go a)
-        PStrEq a str -> PStrEq (go a) str
-        PList xs -> PList (map go xs)
-        PCall f as -> PCall (go f) (map go as)
-        PLam ks b -> PLam ks (go b)
-        _ -> e
+      Nothing -> runIdentity (traversePlanChildren (const (Identity . go)) e)
     cat t = case t of
       PApp "strcat" [a, b] -> Just (a, b)
       PCall (PGlobal "strcat") [a, b] -> Just (a, b)
@@ -273,18 +240,8 @@ rekey from to = go
     k' k = if k == from then to else k
     go t = case t of
       PRef k -> PRef (k' k)
-      PApp h as -> PApp h (map go as)
-      PIf a b c -> PIf (go a) (go b) (go c)
       PLet k a b -> PLet (k' k) (go a) (go b)
-      PEqInt a i -> PEqInt (go a) i
-      PTag tid var a -> PTag tid var (go a)
-      PMk tid var fs -> PMk tid var (map go fs)
-      PProj i a -> PProj i (go a)
-      PStrEq a str -> PStrEq (go a) str
-      PList xs -> PList (map go xs)
-      PCall f as -> PCall (go f) (map go as)
-      PLam ks b -> PLam ks (go b)
-      _ -> t
+      _ -> runIdentity (traversePlanChildren (const (Identity . go)) t)
 
 data EntryPlan = EntryPlan String [(BinderId,String)] TE
 
@@ -426,18 +383,7 @@ readVariants layout = go
   where
     go e = case e of
       PLet t rhs body | Just rewritten <- site t rhs body -> rewritten
-      PLet k a b -> PLet k <$> go a <*> go b
-      PApp h as -> PApp h <$> mapM go as
-      PIf a b c -> PIf <$> go a <*> go b <*> go c
-      PEqInt a i -> (`PEqInt` i) <$> go a
-      PTag tid v a -> PTag tid v <$> go a
-      PMk tid v fs -> PMk tid v <$> mapM go fs
-      PProj i a -> PProj i <$> go a
-      PStrEq a str -> (`PStrEq` str) <$> go a
-      PList xs -> PList <$> mapM go xs
-      PCall f as -> PCall <$> go f <*> mapM go as
-      PLam ks b -> PLam ks <$> go b
-      _ -> pure e
+      _ -> traversePlanChildren (const go) e
     site t rhs body = case rhs of
       PLet x a rest | not (planOccurs x body), Just inner <- site t rest body -> Just (PLet x <$> go a <*> inner)
       PApp leave [PRef tok, call] | leave == hookName CallLeave, Just (_, w, _) <- variantCall call -> Just $ do
@@ -464,22 +410,7 @@ readVariants layout = go
     firstTag t e = case e of
       PTag tid _ (PRef x) | x == t -> Just tid
       PLet a (PRef x) b | x == t -> firstTag t (rekey a t b)
-      _ -> foldr (\c acc -> maybe acc Just (firstTag t c)) Nothing (planChildren e)
-
-planChildren :: TE -> [TE]
-planChildren e = case e of
-  PApp _ as -> as
-  PIf a b c -> [a, b, c]
-  PLet _ a b -> [a, b]
-  PEqInt a _ -> [a]
-  PTag _ _ a -> [a]
-  PMk _ _ fs -> fs
-  PProj _ a -> [a]
-  PStrEq a _ -> [a]
-  PList xs -> xs
-  PCall f as -> f : as
-  PLam _ b -> [b]
-  _ -> []
+      _ -> foldPlanChildren (\c acc -> maybe acc Just (firstTag t c)) Nothing e
 
 -- The words read in place of the value: tests of the constructor read the
 -- discriminant, decided where an enclosing test already decided it; a field
@@ -510,17 +441,7 @@ variantReader variants tid t = go variants
       PLet a (PRef x) b | x == t -> go possible (rekey a t b)
       PLam ks b | planOccurs t b -> Nothing
                 | otherwise -> pure (PLam ks b)
-      PApp h as -> PApp h <$> mapM (go possible) as
-      PIf a b c -> PIf <$> go possible a <*> go possible b <*> go possible c
-      PLet k a b -> PLet k <$> go possible a <*> go possible b
-      PEqInt a i -> (`PEqInt` i) <$> go possible a
-      PTag tid' v a -> PTag tid' v <$> go possible a
-      PMk tid' v fs -> PMk tid' v <$> mapM (go possible) fs
-      PProj i a -> PProj i <$> go possible a
-      PStrEq a str -> (`PStrEq` str) <$> go possible a
-      PList xs -> PList <$> mapM (go possible) xs
-      PCall f as -> PCall <$> go possible f <*> mapM (go possible) as
-      _ -> pure e
+      _ -> traversePlanChildren (const (go possible)) e
 
 planRegionBody :: Layout -> R.Function -> Either Reason (TE, Int)
 planRegionBody layout rf = case R.functionBody rf of

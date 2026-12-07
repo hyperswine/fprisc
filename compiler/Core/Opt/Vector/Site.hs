@@ -3,7 +3,7 @@
 module Core.Opt.Vector.Site
   (Site(..), Atom(..), kernelArity, walkSites) where
 
-import Core.LoweringPlan (TE(..), keyName)
+import Core.LoweringPlan (TE(..), keyName, traversePlanChildren)
 import Core.Syntax (Core(..), Name, spineOf)
 import qualified Data.Set as S
 
@@ -49,19 +49,9 @@ instance Site TE where
       spine _ rest = (Other,rest)
   zeroCapture = PInt 0
   kernelCall = PApp
-  children go bound t = let walk = go bound in case t of
-    PApp h as -> PApp h <$> traverse walk as
-    PIf a b c -> PIf <$> walk a <*> walk b <*> walk c
-    PLet k a b -> PLet k <$> walk a <*> go (S.insert (keyName k) bound) b
-    PEqInt a i -> flip PEqInt i <$> walk a
-    PTag tid var a -> PTag tid var <$> walk a
-    PMk tid var fs -> PMk tid var <$> traverse walk fs
-    PProj i a -> PProj i <$> walk a
-    PStrEq a str -> flip PStrEq str <$> walk a
-    PList xs -> PList <$> traverse walk xs
-    PCall f as -> PCall <$> walk f <*> traverse walk as
-    PLam ks b -> PLam ks <$> go (foldr (S.insert . keyName) bound ks) b
-    _ -> pure t
+  children go bound = traversePlanChildren under
+    where under keys = go (foldr (S.insert . keyName) bound keys)
+
 
 kernelArity :: Name -> Maybe Int
 kernelArity h = lookup h [("Vec.map",2),("Vec.filter",2),("Vec.fold",3),("Vec.mapAs",3)]
