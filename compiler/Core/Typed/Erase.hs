@@ -9,7 +9,8 @@ import Core.Primitives (linkerSymbolPrefix, entryTickName)
 import qualified Core.VectorRead as Read
 import qualified Core.Region.Syntax as R
 import Core.Region.Flow (functionFlow,flowSource)
-import Core.Region.Syntax (Hook(..),hookName,packState,receiveReady)
+import Core.Region.Syntax (Hook(..),hookName)
+import qualified Core.Region.Lower as Region
 import Core.Typed.Verify (verifyFunctionWith)
 import qualified Core.Typed.Layout as Record
 import Type.Relation (fieldType)
@@ -22,6 +23,13 @@ import Data.List (sort,sortOn,intercalate)
 import qualified Data.Map.Strict as M
 import Compiler.VectorLayout (builderRuntimeName)
 import Compiler.DataLayout (i64StoreAt,i64Load)
+
+regionTerms :: Region.Terms String Core
+regionTerms = Region.Terms
+  { Region.binder = binderName, Region.control = R.controlName, Region.ref = CVar
+  , Region.bind = CLet, Region.integer = CInt, Region.boolean = \b -> CMk 1 (fromEnum b) []
+  , Region.branch = CIf, Region.project = CProj, Region.construct = CMk
+  , Region.call = foldl CApp . CVar, Region.applyOne = CApp . CVar }
 
 -- Runtime layout authority and fresh/control-flow effects are supplied by the
 -- owning desugaring stage. Core typing is independent of content-addressed IDs.
@@ -188,83 +196,31 @@ eraseWith annotation region contracts types layout f = runExceptT $ do
       BoolTest b x -> CTagEq 1 (if b then 1 else 0) <$> go env names x
       Note x -> go env names x
     hook h=foldl CApp (CVar (hookName h))
-    vars=map (CVar . binderName)
     finish False e=e
     finish True (CLet n a b)=CLet n a (finish True b)
     finish True (CIf c a b)=CIf c (finish True a) (finish True b)
     finish True e=CMk 4 0 [CMk 1 0 [],e]
-    goFlow receiving controls env names flow=case flow of
-      R.Value e->finish receiving <$> go env names e
-      R.Bind b rhs body->let (env',names')=scope b env names
-                        in CLet (binderName b) <$> go env names rhs <*> goFlow receiving controls env' names' body
-      R.BindPattern p rhs body->do
-        let (env',names')=patScopes [p] env names
-        bindPattern "$region.bind" env names p rhs (goFlow receiving controls env' names' body)
-          (finish receiving (CErr ("let pattern: no match; pattern was "++patDisplay p)))
-      R.Then a b->do
-        value<-go env names a;tmp<-fresh "$region.seq"
-        CLet tmp value <$> goFlow receiving controls env names b
-      R.Branch c a b->CIf <$> go env names c <*> goFlow receiving controls env names a <*> goFlow receiving controls env names b
-      R.Note body->goFlow receiving controls env names body
-      R.Match style args alternatives fallback->do
-        xs<-mapM (go env names) args
-        next<-goFlow receiving controls env names fallback
-        let alts=[(ps,gs,body) | R.Alternative ps gs body<-alternatives]
-            emit=goFlow receiving controls
-        case (style,xs) of
-          (CaseMatch,[scrut])->caseArmsWith emit False next env names scrut alts
-          (FunctionMatch owner,_)->functionArmsWith emit False next env names owner xs alts
-          _->throwError "typed region erasure: match arity"
-      R.Tail call->do
-        args<-mapM (go env names) (R.callArguments call)
-        let route=R.callRoute call
-        if not receiving then case controls of
-          Just (mark,seqn)->pure (foldl CApp (CVar (R.routeLabel route)) (args++[CVar mark,CVar seqn]))
-          Nothing->throwError "typed region erasure: absent loop control cells"
-        else do
-          saved<-mapM (const (fresh "$receive.arg")) args
-          let state=packState [CVar (saved!!i) | i<-R.routeLive route]
-              next=if R.routeBoundary route then CMk 4 0 [CMk 1 1 [],CApp (CVar (R.routeLabel route)) state]
-                   else foldl CApp (CVar (R.routeLabel route)) (map CVar saved)
-          pure (foldr (\(name,value) rest->CLet name value rest) next (zip saved args))
-    marked bits seqValue=maybe seqValue (\k->CApp (CApp (CVar "bor") seqValue) (CInt k)) bits
-    goRegion env names body=case body of
-      R.Original->go env names (functionBody f)
-      R.Ordinary e->go env names e
-      R.LoopEntry eager inner ps mark seqn->pure
-        -- a receive loop opens its region at entry and runs on the sequence
-        -- number $regionOpen returns, which keeps the call
-        (CLet (R.controlName seqn) (marked (R.mutationBits inner Nothing) (if eager then hook Open [hook SequenceNumber [CInt 0]] else hook SequenceNumber [CInt 0]))
-          (CLet (R.controlName mark) (hook PoolMark [CInt 0])
-            (hook LoopLeave [CVar (R.controlName seqn),foldl CApp (CVar inner)
-              (vars ps++map (CVar . R.controlName) [mark,seqn])])) )
-      R.LoopInner boundary ps mark seqn flow->do
-        inner<-goFlow False (Just (R.controlName mark,R.controlName seqn)) env names flow
-        pure $ case boundary of
-          Nothing->inner
-          Just gate->let cold=foldl CApp (CVar (R.boundaryLabel gate)) (vars ps++map (CVar . R.controlName) [mark,seqn])
-                         ready=case gate of R.AllocationBoundary _->inner
-                                            R.ReceiveBoundary _ probe->CIf (receiveReady probe (map binderName ps)) inner cold
-                     in CIf (hook HasRoom [CVar (R.controlName mark)]) ready cold
-      R.LoopCycle inner ps changing _ seqn->do
-        packed<-fresh "$loop.packed";mark2<-fresh "$loop.mark"
-        let slot i=case lookup i (zip changing [0..]) of
-              Nothing->CVar (binderName (ps!!i))
-              Just k->if length changing==1 then CVar packed else CProj k (CVar packed)
-            seqNow=marked (R.mutationBits inner (Just changing)) (CVar (R.controlName seqn))
-        pure (CLet packed (hook Cycle [seqNow,packState [CVar (binderName (ps!!i)) | i<-changing]])
-          (CLet mark2 (hook PoolMark [CInt 0]) (foldl CApp (CVar inner)
-            ([slot i | i<-[0..length ps-1]]++[CVar mark2,seqNow]))))
-      R.ReceiveEntry helper ps live->pure (hook ReceiveLoop
-        [CApp (CVar helper) (packState [CVar (binderName (ps!!i)) | i<-live]),CInt (fromIntegral (length live))])
-      R.ReceiveThunk state _ slots flow->do
-        result<-goFlow True Nothing env names flow
-        let count=length [() | R.LiveSlot {}<-slots]
-            one slot rest=case slot of
-              R.DeadSlot b->CLet (binderName b) (CInt 0) rest
-              R.LiveSlot b i->CLet (binderName b) (if count==1 then CVar (R.controlName state) else CProj i (CVar (R.controlName state))) rest
-        pure (foldr one result slots)
-      R.ReceiveLocal flow->goFlow True Nothing env names flow
+    goRegion env names = Region.lowerBody regionTerms fresh (go env names (functionBody f))
+      (go env names) (\receiving controls -> Region.lowerFlow regionTerms target receiving controls (env,names))
+      where
+        target = Region.FlowTarget
+          { Region.expression = uncurry go
+          , Region.enter = \scopePair b -> uncurry (scope b) scopePair
+          , Region.patternBody = \(e,n) p rhs body bad ->
+              bindPattern "$region.bind" e n p rhs (body (patScopes [p] e n)) bad
+          , Region.sequenceValue = \emit -> do
+              value <- emit
+              tmp <- fresh "$region.seq"
+              pure (tmp,value)
+          , Region.matchBody = \(e,n) walk style args alts next ->
+              let lower e' n' = walk (e',n')
+              in case (style,args) of
+                (CaseMatch,[scrut]) -> caseArmsWith lower False next e n scrut alts
+                (FunctionMatch owner,_) -> functionArmsWith lower False next e n owner args alts
+                _ -> throwError "typed region erasure: match arity"
+          , Region.finishValue = finish, Region.failure = CErr
+          , Region.saveArgument = fresh "$receive.arg"
+          , Region.absentControls = throwError "typed region erasure: absent loop control cells" }
     capture env names uid = do
       n<-maybe (throwError "typed Core erasure: absent capture identity") pure (M.lookup uid env)
       unless (M.lookup n names==Just uid) (throwError "typed Core erasure: capture spelling is shadowed")

@@ -23,6 +23,10 @@ and [Step 7 shared summaries](2026-12-07-PIPELINE-STEP-7-SHARED-SUMMARIES.md)
 for the remaining work. Recursive local initializers and eager rebinding
 are covered by [the desugaring census](2026-12-06-NATIVE-DESUGARING-CENSUS.md).
 
+The [7 December checkpoint](2026-12-07-PIPELINE-STEP-6-ONE-LOWERING.md#region-control-and-the-eight-hour-checkpoint)
+records the shared region control path, focused target checks and the
+remaining ARC and Sol boundaries.
+
 ## 1. Current Status
 
 The compiler is **halfway to a single clean pipeline**. Structural monoliths have been split and P2 typed lowering is now authoritative for the majority of functions, but the compiler still executes a **dual typed + erased architecture** with duplicate passes and legacy compatibility seams still wired in.

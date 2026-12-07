@@ -180,6 +180,7 @@ library
       Compiler.Native.TypedLowering
       Core.Region.Interface
       Core.Region.Types
+      Core.Region.Lower
       Core.Region.Syntax
       Core.Region.Analysis
       Core.Region.Flow

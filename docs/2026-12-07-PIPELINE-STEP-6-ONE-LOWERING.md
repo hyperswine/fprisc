@@ -959,3 +959,33 @@ expression in `Core.LoweringPlan.Normalize`. The erased let implementation
 lives in the test oracle. `FPR_DUMP_CORE=name` prints the input Core and the
 prepared expression that SSA lowering consumes. A cached unit containing
 the requested function is lowered again for that diagnostic.
+
+### Region control and the eight-hour checkpoint
+
+The native emitter and the named Core projection now use
+`Core.Region.Lower` for loop entry, boundary probes, cycles, receive
+continuations and the control-flow walk. Each target supplies its binder
+representation, match lowering and fresh temporaries. Live state travels
+as zero, one word or a tuple according to its arity. The tuple constructor
+table, region state and native string builder use the same tuple IDs.
+The region verifier still checks the input protocol and binder provenance.
+
+`RegionInterfaces` and `LowerTyped` passed. A native macOS run of the
+actor ping-pong fixture shortened to 250 request/replies returned 31625.
+Against the compiler immediately before region consolidation (859f997c),
+the root and imported assembly matched byte for byte for the macOS actor
+fixture (two files) and the QOS Portable precondition/length fixture (six
+files). Requesting a diagnostic on a warm build printed both imported
+`length` plans and preserved all six outputs. The QOS checkout's
+`apps/hello_proc.fpr` compiled for qa64mac. The bare-metal RV64 ARC image
+ran in QEMU with allocation checks, a 16 KiB heap and 44,576 load bytes.
+
+The outstanding representation boundary is visible in
+`Arc.Products.lowerProducts` and `Codegen.nativeSelect`. ARC produces a
+named ownership program, which `ownershipExpression` binds into the shared
+native plan. A direct plan producer must preserve the physical export
+arities, product ownership transfers and public resource certificates.
+The Sol bytecode frontend also still uses `compileTop` and
+`specializeFunctions` for its surface program. Its next comparison should
+cover both top-level statements and staged execution. The full compiler
+and QOS regression sweeps remain for the separate validation goal.

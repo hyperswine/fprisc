@@ -1,6 +1,6 @@
 {-# LANGUAGE LambdaCase #-}
 -- Runtime layout vocabulary shared by native lowering and compatibility APIs.
-module Compiler.DataLayout (Kind(..),Layouts(..), builtinCons, fnv32, tidFor, collectCons, collectRawFields, collectI64Fields, collectShapes,tupWideBase,wideTup,smallTupleLayouts,i64Store,i64Load,i64StoreAt,i64Fields,constructorStubs) where
+module Compiler.DataLayout (Kind(..),Layouts(..), builtinCons, fnv32, tidFor, collectCons, collectRawFields, collectI64Fields, collectShapes,tupleTypeId,tupWideBase,wideTup,smallTupleLayouts,i64Store,i64Load,i64StoreAt,i64Fields,constructorStubs) where
 import Data.Char (isDigit,ord)
 import Data.Bits (xor)
 import Data.List (foldl',intercalate,nub,sort)
@@ -24,16 +24,26 @@ data Layouts=Layouts
     i64FieldLayouts :: M.Map String [Int] }
 tupWideBase :: Int
 tupWideBase=0x10000000
+-- Runtime tuple constructor IDs (runtime/fpr.h). Single live values travel
+-- directly. Callers constructing a tuple always supply at least two fields.
+tupleTypeId :: Int -> Int
+tupleTypeId n
+  | n == 2 = 4
+  | n == 3 = 5
+  | n >= 4 && n <= 8 = n + 6
+  | n > 8 = tupWideBase + n
+  | otherwise = error "tuple constructor requires at least two fields"
+
 wideTup :: String -> Maybe (Int,Int,Int)
 wideTup c=case c of
-  'T':'u':'p':ds | not (null ds),all isDigit ds,n>8->Just (tupWideBase+n,0,n)
+  'T':'u':'p':ds | not (null ds),all isDigit ds,n>8->Just (tupleTypeId n,0,n)
     where n=read ds
   _->Nothing
 
 
 -- The hosted runtime reserves these ids for its two- to eight-field tuples.
 smallTupleLayouts :: M.Map String (Int,Int,Int)
-smallTupleLayouts=M.fromList [("Tup"++show n,(tid,0,n)) | (n,tid)<-zip [2..8] [4,5,10,11,12,13,14]]
+smallTupleLayouts=M.fromList [("Tup"++show n,(tupleTypeId n,0,n)) | n<-[2..8]]
 
 
 -- C6 stage 3c: a constructor field declared I64 holds the integer's bits.

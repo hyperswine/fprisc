@@ -7,7 +7,7 @@ module Codegen.LowerTyped (lowerFn, EntryPlan(..), functionPlan, lowerRegionFn, 
 
 import Core.Primitives (linkerSymbolPrefix)
 import qualified Core.Typed.Pattern as Pattern
-import Compiler.DataLayout (tupWideBase, smallTupleLayouts)
+import Compiler.DataLayout (tupleTypeId, smallTupleLayouts)
 import Core.Opt.PairReturns (productWorkerWidth)
 import Core.Syntax (packName)
 import Core.LoweringPlan.Normalize (normalizePlan)
@@ -16,6 +16,7 @@ import Control.Monad (guard)
 import qualified Data.Set as S
 import Core.Region.Syntax (Hook (..), hookName)
 import qualified Core.Region.Syntax as R
+import qualified Core.Region.Lower as Region
 import Codegen.IR
 import Codegen.Expression (Prim, Reason, lowerEntry, lowerPlanTail)
 import Codegen.Policy
@@ -91,7 +92,7 @@ buildStringsPlan = go
               [a, b] -> PApp "strcat" [a, b]
               xs@[_, _, _] -> PApp "$strcat3" (map unstr xs)
               xs@[_, _, _, _] -> PApp "$strcat4" (map unstr xs)
-              xs -> PApp "$strcatT" [PMk (tupleTid (length xs)) 0 (map unstr xs)]
+              xs -> PApp "$strcatT" [PMk (tupleTypeId (length xs)) 0 (map unstr xs)]
          in wrapFuel ticks built
       Nothing -> runIdentity (traversePlanChildren (const (Identity . go)) e)
     cat t = case t of
@@ -169,8 +170,6 @@ buildStringsPlan = go
       PApp "str" [x] -> x
       PCall (PGlobal "str") [x] -> x
       _ -> t
-    -- runtime/fpr.h: Tup2 4, Tup3 5, Tup4..Tup8 10..14, wider T_TUPN + n
-    tupleTid n | n == 2 = 4 | n == 3 = 5 | n <= 8 = n + 6 | otherwise = tupWideBase + n
 
 pLet :: Key -> TE -> TE -> TE
 pLet k a b = case a of
@@ -388,125 +387,40 @@ variantReader variants tid t = go variants
       _ -> traversePlanChildren (const (go possible)) e
 
 planRegionBody :: Layout -> R.Function -> Either Reason (TE, Int)
-planRegionBody layout rf = case R.functionBody rf of
-  R.Original -> planExpr layout 0 (functionBody (R.functionSource rf))
-  R.Ordinary e -> planExpr layout 0 e
-  R.LoopEntry eager inner ps mark seqn ->
-    let kSeq = KBinder (R.controlId seqn)
-        kMark = KBinder (R.controlId mark)
-        seqExpr = marked (R.mutationBits inner Nothing) $
-                  if eager then PApp (hookName Open) [PApp (hookName SequenceNumber) [PInt 0]]
-                  else PApp (hookName SequenceNumber) [PInt 0]
-     in pure (PLet kSeq seqExpr
-          (PLet kMark (PApp (hookName PoolMark) [PInt 0])
-            (PApp (hookName LoopLeave) [PRef kSeq, PApp inner (map (PRef . KBinder . binderId) ps ++ [PRef kMark, PRef kSeq])])), 0)
-  R.LoopInner boundary ps mark seqn flow -> do
-    let kMark = KBinder (R.controlId mark)
-        kSeq = KBinder (R.controlId seqn)
-    (inner, n1) <- planFlow layout False (Just (kMark, kSeq)) 0 flow
-    pure $ case boundary of
-      Nothing -> (inner, n1)
-      Just gate ->
-        let cold = PApp (R.boundaryLabel gate) (map (PRef . KBinder . binderId) ps ++ [PRef kMark, PRef kSeq])
-            ready = case gate of
-              R.AllocationBoundary _ -> inner
-              R.ReceiveBoundary _ probe -> PIf (receiveReadyTE probe ps) inner cold
-         in (PIf (PApp (hookName HasRoom) [PRef kMark]) ready cold, n1)
-  R.LoopCycle inner ps changing _ seqn ->
-    let kPacked = KScrut 0
-        kMark2 = KScrut 1
-        kSeq = KBinder (R.controlId seqn)
-        slot i = case lookup i (zip changing [0 :: Int ..]) of
-          Nothing -> PRef (KBinder (binderId (ps !! i)))
-          Just k -> if length changing == 1 then PRef kPacked else PProj k (PRef kPacked)
-        -- a loop that writes its state in place says so, and which component
-        seqNow = marked (R.mutationBits inner (Just changing)) (PRef kSeq)
-     in pure (PLet kPacked (PApp (hookName Cycle) [seqNow, packStateTE [PRef (KBinder (binderId (ps !! i))) | i <- changing]])
-          (PLet kMark2 (PApp (hookName PoolMark) [PInt 0])
-            (PApp inner ([slot i | i <- [0 .. length ps - 1]] ++ [PRef kMark2, seqNow]))), 2)
-  R.ReceiveEntry helper ps live ->
-    pure (PApp (hookName ReceiveLoop)
-      [PCall (PGlobal helper) [packStateTE [PRef (KBinder (binderId (ps !! i))) | i <- live]], PInt (fromIntegral (length live))], 0)
-  R.ReceiveThunk state _ slots flow -> do
-    (result, n1) <- planFlow layout True Nothing 0 flow
-    let count = length [() | R.LiveSlot {} <- slots]
-        kState = KBinder (R.controlId state)
-        one slot rest = case slot of
-          R.DeadSlot b -> PLet (KBinder (binderId b)) (PInt 0) rest
-          R.LiveSlot b i -> PLet (KBinder (binderId b)) (if count == 1 then PRef kState else PProj i (PRef kState)) rest
-    pure (foldr one result slots, n1)
-  R.ReceiveLocal flow -> planFlow layout True Nothing 0 flow
-
--- the sequence number of a region whose loop writes its state in place
-marked :: Maybe Integer -> TE -> TE
-marked bits seqValue = maybe seqValue (\k -> PApp "bor" [seqValue, PInt k]) bits
-
-packStateTE :: [TE] -> TE
-packStateTE [] = PInt 0
-packStateTE [x] = x
-packStateTE xs = PMk (case length xs of 2 -> 4; 3 -> 5; k | k <= 8 -> k + 6; k -> tupWideBase + k) 0 xs
-
-receiveReadyTE :: R.ReceiveProbe -> [Binder] -> TE
-receiveReadyTE probe ps = PApp (hookName ReceiveReady) [PInt mode, peer]
+planRegionBody layout rf = runStateT
+  (Region.lowerBody regionTerms fresh (expression (functionBody (R.functionSource rf))) expression flow (R.functionBody rf)) 0
   where
-    (mode, peer) = case probe of
-      R.UnknownReceive -> (0, PInt 0)
-      R.AnyMessage -> (1, PInt 0)
-      R.SenderMessage i -> (2, PRef (KBinder (binderId (ps !! i))))
-      R.SenderMessageOrDead i -> (3, PRef (KBinder (binderId (ps !! i))))
-      R.ResultMessage -> (4, PInt 0)
-      R.NonBlocking -> (5, PInt 0)
+    expression e = StateT (\n -> planExpr layout n e)
+    flow receiving controls = Region.lowerFlow regionTerms target receiving controls ()
+    target = Region.FlowTarget
+      { Region.expression = const expression
+      , Region.enter = \() _ -> ()
+      , Region.patternBody = \() p rhs body bad -> StateT $ \n ->
+          planBindPattern layout n p rhs (runStateT (body ())) bad
+      , Region.sequenceValue = \emit -> (,) <$> fresh "$region.seq" <*> emit
+      , Region.matchBody = \() walk style args alts next -> StateT $ \n ->
+          let lower k body = runStateT (walk () body) k
+          in case (style,args) of
+            (CaseMatch,[scrut]) -> planCaseArmsWith layout lower n False next scrut alts
+            (FunctionMatch _,_) -> planFunctionArmsWith layout lower n False next args alts
+            _ -> Left "typed lowering: a malformed region match arity"
+      , Region.finishValue = finishTE, Region.failure = PErr
+      , Region.saveArgument = fresh "$receive.arg"
+      , Region.absentControls = lift (Left "typed lowering: absent loop control cells") }
+    fresh _ = StateT (\n -> Right (KScrut n,n+1))
+
+regionTerms :: Region.Terms Key TE
+regionTerms = Region.Terms
+  { Region.binder = KBinder . binderId, Region.control = KBinder . R.controlId, Region.ref = PRef
+  , Region.bind = PLet, Region.integer = PInt, Region.boolean = PBool
+  , Region.branch = PIf, Region.project = PProj, Region.construct = PMk
+  , Region.call = PApp, Region.applyOne = \name arg -> PCall (PGlobal name) [arg] }
 
 finishTE :: Bool -> TE -> TE
 finishTE False e = e
 finishTE True (PLet k a b) = PLet k a (finishTE True b)
 finishTE True (PIf c a b) = PIf c (finishTE True a) (finishTE True b)
 finishTE True e = PMk 4 0 [PBool False, e]
-
-planFlow :: Layout -> Bool -> Maybe (Key, Key) -> Int -> R.Flow -> Either Reason (TE, Int)
-planFlow layout receiving controls n flow = case flow of
-  R.Value e -> do
-    (e', n1) <- planExpr layout n e
-    pure (finishTE receiving e', n1)
-  R.Bind b rhs body -> do
-    (rhs', n1) <- planExpr layout n rhs
-    (body', n2) <- planFlow layout receiving controls n1 body
-    pure (PLet (KBinder (binderId b)) rhs' body', n2)
-  R.BindPattern p rhs body ->
-    planBindPattern layout n p rhs (\k -> planFlow layout receiving controls k body)
-      (finishTE receiving (PErr ("let pattern: no match; pattern was " ++ patDisplay p)))
-  R.Then a b -> do
-    (a', n1) <- planExpr layout (n + 1) a
-    (b', n2) <- planFlow layout receiving controls n1 b
-    pure (PLet (KScrut n) a' b', n2)
-  R.Branch c a b -> do
-    (c', n1) <- planExpr layout n c
-    (a', n2) <- planFlow layout receiving controls n1 a
-    (b', n3) <- planFlow layout receiving controls n2 b
-    pure (PIf c' a' b', n3)
-  R.Note body -> planFlow layout receiving controls n body
-  R.Match style args alternatives fallback -> do
-    (xs, n1) <- planExprList layout n args
-    (next, n2) <- planFlow layout receiving controls n1 fallback
-    let alts = [(ps, gs, body) | R.Alternative ps gs body <- alternatives]
-        emitBody = planFlow layout receiving controls
-    case (style, xs) of
-      (CaseMatch, [scrut]) -> planCaseArmsWith layout emitBody n2 False next scrut alts
-      (FunctionMatch _, _) -> planFunctionArmsWith layout emitBody n2 False next xs alts
-      _ -> Left "typed lowering: a malformed region match arity"
-  R.Tail call -> do
-    (args, n1) <- planExprList layout n (R.callArguments call)
-    let route = R.callRoute call
-    if not receiving then case controls of
-      Just (kMark, kSeq) -> pure (PApp (R.routeLabel route) (args ++ [PRef kMark, PRef kSeq]), n1)
-      Nothing -> Left "typed lowering: absent loop control cells"
-    else do
-      let saved = [KScrut (n1 + i) | i <- [0 .. length args - 1]]
-          state = packStateTE [PRef (saved !! i) | i <- R.routeLive route]
-          next = if R.routeBoundary route
-            then PMk 4 0 [PBool True, PCall (PGlobal (R.routeLabel route)) [state]]
-            else PApp (R.routeLabel route) (map PRef saved)
-      pure (foldr (\(k, v) rest -> PLet k v rest) next (zip saved args), n1 + length args)
 
 planExpr :: Layout -> Int -> Expr -> Either Reason (TE, Int)
 planExpr layout = go
