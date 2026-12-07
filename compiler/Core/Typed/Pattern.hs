@@ -1,9 +1,10 @@
 -- Checked pattern decisions shared by closure conversion, native emission
 -- and the named projection consumed by ownership and resource analysis.
-module Core.Typed.Pattern (Target(..), multipleTests, match, matchCase) where
+module Core.Typed.Pattern (Target(..), multipleTests, match, matchCase, Binding(..), Temporary(..), bindPattern) where
 
 import Core.Typed.Syntax
 import Control.Monad (unless)
+import qualified Core.VectorRead as Read
 
 data Target m e = Target
   { bind :: Binder -> e -> e -> e,
@@ -72,3 +73,33 @@ lower t covered scrut p success failure = case patNode p of
           next <- rest
           let value = project t i scrut
           match t (if i `elem` raw then loadI64 t value else value) child next failure
+
+data Temporary = SavedHandle | PatternValue
+
+data Binding m e = Binding
+  { emit :: Expr -> m e,
+    temporary :: Temporary -> e -> (e -> m e) -> m e,
+    reader :: String -> m ([e] -> e),
+    badReadArity :: m (),
+    matchValue :: e -> Pattern -> e -> e -> m e
+  }
+
+-- Snapshot the incoming handle before either pattern binder can shadow it.
+-- Even a wildcard must evaluate the read and its bounds check.
+bindPattern :: Monad m => Binding m e -> Pattern -> Expr -> m e -> e -> m e
+bindPattern t p rhs continuation failure = case (exprNode rhs, patNode p) of
+  (VectorReadPair op indices handle, TuplePattern [valuePat,handlePat]) -> do
+    unless (length indices == Read.indexArity op) (badReadArity t)
+    call <- reader t (Read.peekNameAs (Read.elementOf (exprType handle)) op)
+    args <- traverse (emit t) indices
+    original <- emit t handle
+    temporary t SavedHandle original $ \saved ->
+      temporary t PatternValue (call (args ++ [saved])) $ \value -> do
+        next <- continuation
+        afterHandle <- matchValue t saved handlePat next failure
+        matchValue t value valuePat afterHandle failure
+  _ -> do
+    original <- emit t rhs
+    temporary t PatternValue original $ \value -> do
+      next <- continuation
+      matchValue t value p next failure

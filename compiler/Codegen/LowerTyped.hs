@@ -744,25 +744,17 @@ planGuards layout n (g : rest) ok fallback = case g of
 -- Pair-free reads snapshot the old handle before matching either binder.
 -- Keep the read/check even when its element is discarded.
 planBindPattern :: Layout -> Int -> Pattern -> Expr -> (Int -> Either Reason (TE, Int)) -> TE -> Either Reason (TE, Int)
-planBindPattern layout n p rhs continuation failure = case (exprNode rhs, patNode p) of
-  (VectorReadPair op indices handle, TuplePattern [valuePat, handlePat]) -> do
-    when (length indices /= Read.indexArity op)
-      (Left "typed lowering: vector read index arity")
-    (args, n1) <- planExprList layout n indices
-    (original, n2) <- planExpr layout n1 handle
-    let saved = KScrut n2
-        value = KScrut (n2 + 1)
-    (next, n3) <- continuation (n2 + 2)
-    afterHandle <- planMatchPat layout (PRef saved) handlePat next failure
-    matched <- planMatchPat layout (PRef value) valuePat afterHandle failure
-    pure (PLet saved original (PLet value
-      (PApp (Read.peekNameAs (Read.elementOf (exprType handle)) op) (args ++ [PRef saved])) matched), n3)
-  _ -> do
-    (v, n1) <- planExpr layout n rhs
-    let k = KScrut n1
-    (next, n2) <- continuation (n1 + 1)
-    matched <- planMatchPat layout (PRef k) p next failure
-    pure (PLet k v matched, n2)
+planBindPattern layout n p rhs continuation failure =
+  runStateT (Pattern.bindPattern target p rhs (StateT continuation) failure) n
+  where
+    target = Pattern.Binding
+      { Pattern.emit = \e -> StateT (\i -> planExpr layout i e),
+        Pattern.temporary = \_ value k -> do
+          tmp <- StateT (\i -> Right (KScrut i,i+1))
+          PLet tmp value <$> k (PRef tmp),
+        Pattern.reader = pure . PApp,
+        Pattern.badReadArity = lift (Left "typed lowering: vector read index arity"),
+        Pattern.matchValue = \v pat ok bad -> lift (planMatchPat layout v pat ok bad) }
 
 planMatchPat :: Layout -> TE -> Pattern -> TE -> TE -> Either Reason TE
 planMatchPat layout = Pattern.match (patternTarget layout)

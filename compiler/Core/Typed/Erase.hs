@@ -286,27 +286,17 @@ eraseWith annotation region contracts types layout f = runExceptT $ do
       n<-maybe (throwError "typed Core erasure: absent capture identity") pure (M.lookup uid env)
       unless (M.lookup n names==Just uid) (throwError "typed Core erasure: capture spelling is shadowed")
       pure (CVar n)
-    bindPattern stem env names p rhs continuation failure=case (exprNode rhs,patNode p) of
-      (VectorReadPair op indices handle,TuplePattern [valuePat,handlePat])->do
-        unless (M.notMember (Read.peekNameAs (Read.elementOf (exprType handle)) op) names)
-          (throwError "typed Core erasure: display spelling would capture a vector read operation")
-        args<-mapM (go env names) indices
-        original<-go env names handle
-        saved<-fresh "$vec.handle"
-        value<-fresh stem
-        next<-continuation
-        afterHandle<-matchPat (CVar saved) handlePat next failure
-        matched<-matchPat (CVar value) valuePat afterHandle failure
-        -- Snapshot the old handle before pattern binders can shadow its
-        -- display spelling. The input is a verified evaluated local.
-        pure (CLet saved original (CLet value
-          (foldl CApp (CVar (Read.peekNameAs (Read.elementOf (exprType handle)) op)) (args++[CVar saved])) matched))
-      _->do
-        value<-go env names rhs
-        tmp<-fresh stem
-        next<-continuation
-        matched<-matchPat (CVar tmp) p next failure
-        pure (CLet tmp value matched)
+    bindPattern stem env names = Pattern.bindPattern Pattern.Binding
+      { Pattern.emit = go env names,
+        Pattern.temporary = \role value k -> do
+          tmp <- fresh (case role of Pattern.SavedHandle -> "$vec.handle"; Pattern.PatternValue -> stem)
+          CLet tmp value <$> k (CVar tmp),
+        Pattern.reader = \op -> do
+          unless (M.notMember op names)
+            (throwError "typed Core erasure: display spelling would capture a vector read operation")
+          pure (foldl CApp (CVar op)),
+        Pattern.badReadArity = throwError "typed lowering: vector read index arity",
+        Pattern.matchValue = matchPat }
     project=Record.projectField recordTarget
     recordTarget=Record.RecordTarget
       { Record.shapesOf=recordLayouts layout, Record.slot=CProj, Record.pack=CMk,
@@ -359,10 +349,7 @@ eraseWith annotation region contracts types layout f = runExceptT $ do
       inner<-guards nextEnv nextNames rest ok fallback
       case g of
         BoolGuard e -> do x<-go env names e; pure (CIf x inner fallback)
-        PatternGuard p e -> do
-          x<-go env names e; v<-fresh "gp"
-          m<-matchPat (CVar v) p inner fallback
-          pure (CLet v x m)
+        PatternGuard p e -> bindPattern "gp" env names p e (pure inner) fallback
     caseArms env names scrut alts=caseArmsWith go True
       (CErr ("case: no matching pattern; arms were ["++intercalate "," [patDisplay p | Alternative [p] _ _<-alts]++"]")) env names scrut (map arm alts)
     caseArmsWith :: forall a. (M.Map BinderId String -> M.Map String BinderId -> a -> ExceptT String m Core)
