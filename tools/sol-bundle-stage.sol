@@ -1,5 +1,6 @@
 # Stream the selected source files between tar processes. NUL-separated names
 # preserve whitespace, and tar retains relative symlinks and executable bits.
+profile sol, effects.
 Ops = use "../sol/lib/ops".
 Unix = use "../sol/lib/unix".
 

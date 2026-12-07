@@ -9,6 +9,7 @@
 # directory. Only a top-level statement can read the run's root (`Cap.root`),
 # and every function that needs a capability says so in its contract.
 
+profile sol, effects, capabilities.
 Echo = Coeffect Cap.Proc.
 Scratch = Coeffect Cap.Fs.
 

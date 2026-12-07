@@ -1,3 +1,4 @@
+profile sol, effects.
 B = use "../sol/lib/build".
 J = use "std/jsondoc".
 Ops = use "../sol/lib/ops".

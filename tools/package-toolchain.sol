@@ -1,3 +1,4 @@
+profile sol, effects.
 B = use "../sol/lib/build".
 CLI = use "../sol/lib/cli".
 D = use "../sol/lib/digest".
