@@ -8,10 +8,10 @@ const { readReport } = require('../server/editor-report');
 const root = path.resolve(__dirname, '../..');
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fpr-resource-editor-'));
 const readText = f => fs.readFileSync(f, 'utf8');
-function check(name, extra = [], budget = '1000') {
+function check(name, extra = [], budget = '1000', env = {}) {
   const p = spawnSync(path.join(root, 'fpr'), ['compile', '--system=posix', '--check-only', '--editor-json', ...extra,
     path.isAbsolute(name) ? name : path.join(root, name), path.join(dir, 'never.s')],
-  { encoding: 'utf8', timeout: 30000, env: { ...process.env, FPR_HOME: root, FPR_EDITOR_RESOURCE_BUDGET_MS: budget } });
+  { encoding: 'utf8', timeout: 30000, env: { ...process.env, ...env, FPR_HOME: root, FPR_EDITOR_RESOURCE_BUDGET_MS: budget } });
   assert(!p.error, p.error);
   const r = readReport(p.stdout + '\n' + p.stderr, { readText, readOpen: () => null, failed: p.status !== 0 }).report;
   return { p, r };
@@ -46,7 +46,14 @@ try {
   }
   const domain = path.join(dir, 'domain.fpr');
   fs.writeFileSync(domain, 'identity : (n : Int | n >= 0) -> Int.\nidentity n = n.\n');
-  assert(check(domain).r.resources.find(x => x.name === 'identity').summary.domains.some(x => x.includes('>= 0')));
+  for (const [debug, expected] of [['0', '0'], ['1', '3']]) {
+    const { p, r } = check(domain, ['--cost'], '1000', { FPR_ASSUME_CHECK: debug });
+    assert.equal(p.status, 0, p.stdout + p.stderr);
+    const identity = r.resources.find(x => x.name === 'identity').summary;
+    assert(identity.domains.some(x => x.includes('>= 0')));
+    assert.equal(identity.inferred.work.display, expected);
+    assert(p.stdout.includes('identity  work  <= ' + expected));
+  }
   const legacy = { ...r, editorVersion: 1 };
   const parse = report => readReport(JSON.stringify(report), { readText, readOpen: () => null, failed: false });
   assert.deepEqual(parse(legacy).report.resources, []); assert(parse(legacy).report.types.length);

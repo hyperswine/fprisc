@@ -70,7 +70,7 @@ import Modules (ModExport (..), hashAST)
 import Core.Opt.LocalNames (localNames)
 import Core.Analysis (qualifyPrivate)
 import Precond (PreTable, checkedName)
-import Safety (measureCheck)
+import Safety (Measure)
 import Control.Exception (SomeException, try)
 import Data.Bits (xor)
 import Data.Char (ord)
@@ -99,6 +99,7 @@ data EmitInputs = EmitInputs
     eiPreTab :: PreTable,
     eiInterfaces :: [(Name, Type)],
     eiInterfaceName :: Name -> Name,
+    eiMeasures :: M.Map Name Measure,
     eiTops :: [STop],
     eiTops0RL :: [STop],
     eiFinalTops :: [STop],
@@ -433,7 +434,7 @@ emitNative ei = do
         | oBuiltin opts || oArc opts || not (Options.cgReceiveTurns codegen) = pure (program, Nothing)
         | otherwise = do
             inputs <- traverse (Regions.prepare . Linked.artifactCore) (Linked.linkedArtifacts program)
-            plans <- Regions.planPrograms regionOptions (fst (measureCheck tops)) inputs
+            plans <- Regions.planPrograms regionOptions (eiMeasures ei) inputs
             regioned <-
               Linked.callRegionsLinked
                 (\key -> let plan = plans M.! key in (Regions.planArities plan, Regions.planCallTargets plan, Regions.planMembers plan))

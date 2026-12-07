@@ -29,7 +29,7 @@
 -- FPR_UNSAFE_SUGGEST=1 prints paste-ready signatures (with the
 -- INFERRED types) for every violation, so adopting the discipline is
 -- mechanical rather than archaeological.
-module Safety (SafetyResult, checkSafety, safetyDiagnostics, safetySuggestions, safetyCheck, trustedLibraryPaths, trustedLibraryChecker, Measure (..), MeasureKind (..), measureCheck) where
+module Safety (SafetyResult, checkSafety, safetyMeasures, safetyDiagnostics, safetySuggestions, safetyCheck, trustedLibraryPaths, trustedLibraryChecker, Measure (..), MeasureKind (..), measureCheck) where
 
 import Data.Char (isHexDigit)
 import Data.IORef (newIORef, readIORef, writeIORef)
@@ -217,11 +217,11 @@ approvedLibraries =
     "std/ws.fpr"
   ]
 
-data SafetyResult = SafetyResult [Diagnostic.Diagnostic] [String]
-safetyDiagnostics :: SafetyResult -> [Diagnostic.Diagnostic]
-safetyDiagnostics (SafetyResult ds _)=ds
-safetySuggestions :: SafetyResult -> [String]
-safetySuggestions (SafetyResult _ suggestions)=suggestions
+data SafetyResult = SafetyResult
+  { safetyDiagnostics :: [Diagnostic.Diagnostic],
+    safetySuggestions :: [String],
+    safetyMeasures :: M.Map Name Measure
+  }
 
 -- String projection for older callers. Native/Sol consume the named product.
 safetyCheck :: S.Set Name -> [STop] -> [(Name, String)] -> ([String], [String])
@@ -233,7 +233,7 @@ assertedInverses :: [Name]
 assertedInverses = ["Proc.runUndoable"]
 
 checkSafety :: S.Set Name -> [STop] -> [(Name, String)] -> SafetyResult
-checkSafety preludeNames tops notes = SafetyResult errs suggests
+checkSafety preludeNames tops notes = SafetyResult errs suggests measTable
   where
     cg = callGraphOf tops
     bindNames = cgBinds cg

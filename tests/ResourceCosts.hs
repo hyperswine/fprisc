@@ -85,6 +85,22 @@ checkResourceCosts = do
   check "local shadow and unlifted lambda stay unproved"
     (C.hasOmega (allocs shadows "local") && C.hasOmega (allocs shadows "lambda"))
 
+  let queryProgram = M.fromList
+        [ ("seed", ([], CInt 3))
+        , ("left", (["n"], CIf cond (v "seed") (app "right" [dec])))
+        , ("right", (["n"], CIf cond (v "seed") (app "left" [dec])))
+        , ("callback", (["callback"], app "callback" [CInt 0]))
+        , ("unused", ([], CInt 0)) ]
+      contract = M.singleton "seed" (C.Declared (Just (C.CN 8)) Nothing Nothing Nothing)
+      (firstQuery, more) = C.costQueries M.empty (S.singleton "seed") mutual contract queryProgram
+      direct roots = C.costProgramFor roots mutual contract queryProgram
+      report = more (S.fromList ["left","callback","missing"])
+  check "an editor query extends checked components with a whole reachable cycle"
+    (firstQuery == direct (S.singleton "seed") && report == direct (S.fromList ["right","callback"])
+      && M.keysSet report == S.fromList ["seed","left","right","callback"] && M.null (more S.empty))
+  check "a callback sharing its enclosing function name introduces no recursion"
+    (C.ceAlloc (fst (report M.! "callback")) == C.CA "callback")
+
   -- A measure bounds recursive depth only above its floor. A negative entry
   -- still executes the base case, and must never make its cost negative.
   let signedBody = CIf cond (node [CInt 0]) (app "grow" [dec])

@@ -30,7 +30,7 @@ import qualified Diagnostic.Remark as Remark
 import Infer.Result
 import Frontend.Desugar.Typed (prepareChecked, specializeCheckedSource, specializedTops, checkedTransportCatalog, selectUnit, selectSpecialized)
 import Infer (inferTopsChecked, aotProf, builtinLinShapes, canonicalTypeWith)
-import Safety (measureCheck, checkSafety, safetyDiagnostics, safetySuggestions, trustedLibraryPaths)
+import Safety (measureCheck, checkSafety, safetyMeasures, safetyDiagnostics, safetySuggestions, trustedLibraryPaths)
 import Effects (EffectEnv (..), checkEffectsIn, effectDiagnostics, fileHasEffects, lowerCoeffects, usesEffectSurface)
 import qualified Resource.Analysis as Resource
 import Manifest (Manifest (..), readManifest)
@@ -457,7 +457,7 @@ compileWithReport opts0 accepted report = do
         mapM_ (\(_, t) -> putStrLn ("note: ?? hole (runtime trap) : " ++ t)) [h | h@(n, _) <- holes, null n]
       -- the safe/unsafe line (Safety.hs): recursion and unsafe-taint
       -- must be DECLARED.  --no-safety exists for transition only.
-      unless (oNoSafety opts || oBuiltin opts) $ timed "safety" $ do
+      measures <- if oNoSafety opts || oBuiltin opts then pure (fst (measureCheck tops)) else timed "safety" $ do
         trustedPaths <- trustedLibraryPaths
         let trustedAnchors = filter (\(_, (p, _)) -> S.member p trustedPaths) (M.toList unitAnchors)
         let trustedHashes = S.fromList [drop 1 h | (n, _) <- trustedAnchors, let h = dropWhile (/= '@') n, not (null h)]
@@ -477,6 +477,7 @@ compileWithReport opts0 accepted report = do
             putStrLn "-- paste-ready signatures (inferred types):"
             mapM_ (putStrLn . ("SUGGEST " ++)) ssug
           exitFailure
+        pure (safetyMeasures safety)
       unless (oBuiltin opts) $ do
         let gameApps = S.fromList
               [ n
@@ -567,21 +568,22 @@ compileWithReport opts0 accepted report = do
           -- Merging units makes private helpers visible that separate emission
           -- may have to decline. Public cost contracts must cover that tagged
           -- execution as well, including its original constructor allocation.
-          compileRaw uts=prepareRegions (compileWithCatalog Nothing PreserveCallbacks (selectSpecialized allCons specialized (bindNames uts)))
+          costInput=prepareRegions (compileWithCatalog Nothing PreserveCallbacks (selectSpecialized allCons specialized (bindNames finalTops)))
           callbackMode=if Options.cgSpecialize codegen && not (oArc opts) then SpecializeCallbacks else PreserveCallbacks
           nativeUnit home cons unit=compileSelected home PreserveCallbacks (selectUnit cons unit)
-          regionContext=Regions.context (fst (measureCheck tops)) (compileRaw finalTops)
+          regionContext=Regions.context measures costInput
           -- Receive loops take the loop form on every target. QOS app images
           -- (qa64/qx64/qrv64, --system=qos-portable) are hosted by qosp and own
           -- their heap, so the region hooks work there; they kept the per-turn
           -- trampoline until 2026-11-09, at about 120 ns per round trip
           -- (QOS docs/2026-11-09-ACTOR-ROUND-TRIP.md).
-          runTurnsWith regions input=if oBuiltin opts || oArc opts || not (Options.cgReceiveTurns codegen)
-            then Regions.bypass input
+          costTurns = if oBuiltin opts || oArc opts || not (Options.cgReceiveTurns codegen)
+            then Regions.bypass costInput
             else either error id (Regions.place
-              (Regions.Options (regions && Options.cgLoopRegions codegen) (regions && Options.cgCallRegions codegen) True (if oQosApp opts || oBuiltin opts then Nothing else Options.cgPersistentLoop codegen) (Backend.tgtW (oTarget opts)==8)) regionContext input)
-          regionProjection result=(Regions.resultProgram result,Regions.resultNotes result)
-          turnPassWith regions=regionProjection . runTurnsWith regions
+              (Regions.Options False False True (if oQosApp opts then Nothing else Options.cgPersistentLoop codegen) (Backend.tgtW (oTarget opts)==8)) regionContext costInput)
+          costProg
+            | Options.cgAssumeCheck codegen = Regions.resultProgram costTurns
+            | otherwise = M.map (fmap withoutAssumptions) (Regions.resultProgram costTurns)
           -- tid collision check (fnv32 is probabilistic; fail LOUDLY)
           tidDecls =
             [ (t, ownerT ++ "." ++ n)
@@ -640,11 +642,11 @@ compileWithReport opts0 accepted report = do
               body <- readFile path
               Editor.source report path body
               pure (Just m)
-      when (oCost opts || declaredAny) $ do
-        -- an assumption emits no code, so it has no cost
-        let costInput = compileRaw finalTops
-            costProg = M.map (fmap withoutAssumptions) (fst (turnPassWith False costInput))
-        runCostAnalysis opts manifest finalTops tops preTab rootBinds anchored costInput costProg
+      let (analysis, extraResources) = Resource.analyze
+            (if oCost opts then M.keysSet costProg else S.empty)
+            measures (maybe M.empty mCoefs manifest) finalTops (Regions.programNative costInput) costProg
+      when (oCost opts || declaredAny) $
+        runCostAnalysis opts manifest preTab rootBinds anchored costProg analysis
       -- A root-declared nominal type changes its runtime tid with unit hash,
       -- even when its written constructor shape is identical. Structural
       -- records keep their field-based identity; imported nominals already
@@ -664,12 +666,8 @@ compileWithReport opts0 accepted report = do
         else accepted [(n, canonicalTypeWith interfaceName t) | (n, t) <- interfaces, S.member n rootBinds]
       -- Optional editor inference cannot bypass or time-limit the required
       -- contract checks above. No native emission is needed for this report.
-      when (oEditorJSON opts && not (oSol opts) && not (oBuiltin opts)) $ do
-        let input = compileRaw finalTops
-            prog = fst (turnPassWith False input)
-            analysis = Resource.analyze rootBinds
-              (fst (measureCheck tops)) (maybe M.empty mCoefs manifest) finalTops (Regions.programNative input) prog
-        Editor.resources report (Resource.surfaceNames finalTops) prog preTab analysis
+      when (oEditorJSON opts && not (oSol opts) && not (oBuiltin opts)) $
+        Editor.resources report costProg preTab (extraResources rootBinds)
       Editor.types report notes
       unless checkOnly $ emitNative EmitInputs
         { eiOpts = opts,
@@ -687,6 +685,7 @@ compileWithReport opts0 accepted report = do
           eiPreTab = preTab,
           eiInterfaces = interfaces,
           eiInterfaceName = interfaceName,
+          eiMeasures = measures,
           eiTops = tops,
           eiTops0RL = tops0RL,
           eiFinalTops = finalTops,

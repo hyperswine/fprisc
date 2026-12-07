@@ -27,15 +27,16 @@
 -- structurally is `len p`.  Arguments to callees substitute into the
 -- callee's equation when they are linear in the caller's parameters;
 -- anything else is the opaque `?`.
-module Cost (Cost (..), CostEq (..), Declared (..), Verdict (..), costProgram, costProgramFor, costProgramForWithSizes, simplifyCost, substituteCost, checkBoundsAssuming, declaredBounds, checkBounds, checkBoundsWith, checkBoundsUnderWith, renderVerdict, substCoefs, coefsIn, resolvePrims, evalConst, omegas, prettyCost, prettyIn, renameC, renderReport, hasOmega, primAllocates, allocGrows) where
+module Cost (Cost (..), CostEq (..), Declared (..), Verdict (..), costProgram, costProgramFor, costProgramForWithSizes, costQueries, simplifyCost, substituteCost, checkBoundsAssuming, declaredBounds, checkBounds, checkBoundsWith, checkBoundsUnderWith, renderVerdict, substCoefs, coefsIn, resolvePrims, evalConst, omegas, prettyCost, prettyIn, inSourceNames, renameC, renderReport, hasOmega, primAllocates, allocGrows) where
 
 import Data.Graph (SCC (..), stronglyConnComp)
 import Data.List (intercalate, nub, sort, isPrefixOf, stripPrefix)
+import qualified Data.Map.Lazy as Lazy
 import qualified Data.Map.Strict as M
 import Data.Maybe (fromMaybe)
 import qualified Data.Set as S
 import Data.Ratio (denominator, numerator)
-import Core.Syntax (Core(..), Name, Prog)
+import Core.Syntax (Core(..), Name, Prog, freeVars, spineOf)
 import Core.Primitives (entryTickName)
 import Frontend.Syntax (SExpr(..), STop(..))
 import Safety (Measure (..), MeasureKind (..))
@@ -385,14 +386,32 @@ costProgramFor = costProgramForWithSizes M.empty
 -- Result sizes enter only through a separately verified fact table. Source
 -- annotations alone are never evidence for a caller's resource equation.
 costProgramForWithSizes :: M.Map Name Cost -> S.Set Name -> M.Map Name Measure -> M.Map Name Declared -> Prog -> M.Map Name (CostEq, CostEq)
-costProgramForWithSizes verifiedSizes roots measures declared allProg = M.mapWithKey (\n e -> (e, effective n e)) final
+costProgramForWithSizes verifiedSizes roots measures declared prog =
+  fst (costQueries verifiedSizes roots measures declared prog)
+
+-- The first query is closed over its dependencies. A subsequent report may
+-- request other roots and reuse every solved component of the first query.
+-- Keep the extra traversal lazy so an editor timeout cannot affect admission.
+costQueries :: M.Map Name Cost -> S.Set Name -> M.Map Name Measure -> M.Map Name Declared -> Prog ->
+  (M.Map Name (CostEq,CostEq), S.Set Name -> M.Map Name (CostEq,CostEq))
+costQueries verifiedSizes roots measures declared prog = (report initial, additional)
   where
-    prog = M.restrictKeys allProg (needed S.empty (S.toList roots))
+    report = M.mapWithKey (\n e -> (e,effective n e))
+    dependencies = Lazy.map (\(ps,body) -> S.toList
+      (S.fromList (freeVars (CLam ps body)) `S.intersection` globals)) prog
     needed seen [] = seen
-    needed seen (n : rest)
-      | n `S.member` seen = needed seen rest
-      | Just (_, body) <- M.lookup n allProg = needed (S.insert n seen) (calleesOf body ++ rest)
+    needed seen (n:rest)
+      | S.member n seen = needed seen rest
+      | Just edges <- M.lookup n dependencies = needed (S.insert n seen) (edges++rest)
       | otherwise = needed seen rest
+    reachable = needed S.empty . S.toList
+    initial = solve M.empty (reachable roots)
+    additional requested =
+      let selected = reachable requested
+          missing = selected `S.difference` M.keysSet initial
+      in report (M.restrictKeys (solve initial missing) selected)
+    solve known names = foldl step known (stronglyConnComp
+      [(n,n,dependencies M.! n) | n <- S.toList names])
     effective n e@(CostEq w a l _) = case M.lookup n declared of
       Just d -> e {ceWork = fromMaybe w (dWork d), ceAlloc = fromMaybe a (dAlloc d), ceLive = fromMaybe l (dLive d)}
       Nothing -> e
@@ -400,32 +419,9 @@ costProgramForWithSizes verifiedSizes roots measures declared allProg = M.mapWit
     sizeOf g = M.lookup g verifiedSizes
     -- what a CALLER substitutes for g: its declaration if it has one
     seen done g = effective g <$> M.lookup g done
-    globals = M.keysSet allProg
-    calleesOf body = S.toList (S.fromList [g | g <- freeGlobals body])
-    freeGlobals = go S.empty
-      where
-        go bound = \case
-          CVar v | not (S.member v bound), S.member v globals -> [v]
-          CVar _ -> []
-          CInt _ -> []
-          CStr _ -> []
-          CApp a b -> go bound a ++ go bound b
-          CLam ps b -> go (bound `S.union` S.fromList ps) b
-          CLet x a b -> go bound a ++ go (S.insert x bound) b
-          CIf c t e -> go bound c ++ go bound t ++ go bound e
-          CMk _ _ fs -> concatMap (go bound) fs
-          CTagEq _ _ e -> go bound e
-          CProj _ e -> go bound e
-          CErr _ -> []
-    sccs = stronglyConnComp [(n, n, calleesOf body) | (n, (_, body)) <- M.toList prog]
-    -- callees first: stronglyConnComp returns reverse topological order
-    final = foldl step M.empty sccs
-    step done = \case
-      AcyclicSCC n
-        | selfCalls n -> recursiveGroup done [n]
-        | otherwise -> M.insert n (plain done S.empty n) done
-      CyclicSCC ns -> recursiveGroup done ns
-    selfCalls n = n `elem` calleesOf (snd (prog M.! n))
+    globals = M.keysSet prog
+    step done (AcyclicSCC n) = M.insert n (plain done S.empty n) done
+    step done (CyclicSCC ns) = recursiveGroup done ns
 
     -- a function whose calls into `grp` cost one unit (the call-count
     -- factor is applied by the caller of this helper)
@@ -579,7 +575,7 @@ costProgramForWithSizes verifiedSizes roots measures declared allProg = M.mapWit
       where
         go bound = \case
           app@CApp {} ->
-            let (h, args) = spine app []
+            let (h, args) = spineOf app
              in case h of
                   CVar g | S.member g grp && S.notMember g bound -> True
                   _ -> any (go bound) (h : args)
@@ -589,8 +585,6 @@ costProgramForWithSizes verifiedSizes roots measures declared allProg = M.mapWit
           CTagEq _ _ x -> go bound x
           CProj _ x -> go bound x
           _ -> False
-        spine (CApp f a) args = spine f (a : args)
-        spine h args = (h, args)
 
     -- per parameter, the most list cells any self-call conses in front of
     -- it (0: forwarded unchanged); absent when some self-call passes anything
@@ -615,7 +609,7 @@ costProgramForWithSizes verifiedSizes roots measures declared allProg = M.mapWit
           CTagEq _ _ x -> edgesOf bound al x
           CProj _ x -> edgesOf bound al x
           app@CApp {} ->
-            let (h, args) = spine app []
+            let (h, args) = spineOf app
              in case h of
                   CVar g | S.member g grp && S.notMember g bound ->
                     if g == owner && length args == arity
@@ -629,18 +623,16 @@ costProgramForWithSizes verifiedSizes roots measures declared allProg = M.mapWit
           CVar x | Just g <- M.lookup x al -> Just g
                  | x `elem` ps, S.notMember x bound -> Just (x, 0)
           CMk 2 1 [_, rest] -> bump <$> shape bound al rest
-          e -> case spine e [] of
+          e -> case spineOf e of
             (CVar c, [_, rest]) | S.notMember c bound, isCons c -> bump <$> shape bound al rest
             _ -> Nothing
         bump (p, k) = (p, k + 1)
-        isCons c = case M.lookup c allProg of
+        isCons c = case M.lookup c prog of
           Just (cps, CMk 2 1 fs) -> length cps == 2 && length fs == 2
           _ -> False
         growth p = \case
           Just (q, k) | q == p -> Just k
           _ -> Nothing
-        spine (CApp f a) args = spine f (a : args)
-        spine h args = (h, args)
 
     stableArgs grp owner (ps,body) = scan (S.fromList ps) (M.fromList [(p,p) | p<-ps]) body
       where
@@ -658,15 +650,13 @@ costProgramForWithSizes verifiedSizes roots measures declared allProg = M.mapWit
           CTagEq _ _ x -> scan bound aliases x
           CProj _ x -> scan bound aliases x
           app@CApp {} ->
-            let (h,args) = spine app []
+            let (h,args) = spineOf app
                 nested = meet (map (scan bound aliases) (h:args))
             in case h of
               CVar n | S.member n grp && S.notMember n bound -> nested `S.intersection`
                 (if n == owner then S.fromList [p | (p,a)<-zip ps args, value aliases a == Just p] else S.empty)
               _ -> nested
           _ -> allParams
-        spine (CApp f a) args = spine f (a:args)
-        spine h args = (h,args)
 
     -- A termination measure bounds recursive DEPTH, not the number of
     -- invocations in a branching call tree. The linear multiplier above is
@@ -692,14 +682,12 @@ costProgramForWithSizes verifiedSizes roots measures declared allProg = M.mapWit
           CProj _ x -> count bound x
           CLam ps b -> case count (bound<>S.fromList ps) b of Just 0 -> Just 0; _ -> Nothing
           app@CApp {} ->
-            let (h,args) = spine app []
+            let (h,args) = spineOf app
                 nested = total (map (count bound) args)
             in case h of
               CVar n | S.member n grp && S.notMember n bound ->
                 if length args == length (fst (prog M.! n)) then add (Just 1) nested else Nothing
               _ -> add (count bound h) nested
-        spine (CApp f a) args = spine f (a:args)
-        spine h args = (h,args)
 
     -- the measure as a cost over this function's CORE parameter names
     measureFor n = do
@@ -746,10 +734,7 @@ costProgramForWithSizes verifiedSizes roots measures declared allProg = M.mapWit
           CMk _ _ fs -> plus (alloc (CN 1) (CN (cellBytes (length fs)))) (sumR (map go fs))
           CTagEq _ _ x -> plus (alloc (CN 1) (CN 0)) (go x)
           CProj _ x -> plus (alloc (CN 1) (CN 0)) (go x)
-          CApp {} -> app (spine e [])
-
-        spine (CApp f a) acc = spine f (a : acc)
-        spine h acc = (h, acc)
+          CApp {} -> app (spineOf e)
 
         app (h, args) =
           let rargs = sumR (map go args)
@@ -850,7 +835,7 @@ costProgramForWithSizes verifiedSizes roots measures declared allProg = M.mapWit
           CStr str -> CN (fromIntegral (length str))
           CMk 2 0 [] -> CN 0 -- builtin Nil, not any nullary constructor
           CMk 2 1 [_, rest] -> CAdd [CN 1, lenOf rest] -- a cons cell: a literal list
-          _ -> case spine a [] of
+          _ -> case spineOf a of
             -- constructors are globals whose body is the cell: a literal
             -- list is Cons applied to an element and the rest
             (CVar c, [_, rest]) | isListCon c 1 2 -> CAdd [CN 1, lenOf rest]
@@ -882,7 +867,7 @@ costProgramForWithSizes verifiedSizes roots measures declared allProg = M.mapWit
           CStr _ -> True
           CMk 2 0 [] -> True
           CMk 2 1 [_,rest] -> exactLength rest
-          a -> case spine a [] of
+          a -> case spineOf a of
             (CVar c,[]) | isListCon c 0 0 -> True
             (CVar c,[_,rest]) | isListCon c 1 2 -> exactLength rest
             _ -> False
@@ -896,11 +881,11 @@ costProgramForWithSizes verifiedSizes roots measures declared allProg = M.mapWit
           Just (ps, CMk 2 actual fs) -> actual == variant && length ps == ar && length fs == ar
           _ -> False
         -- the per-application cost of a function-valued argument
-        fnWork a = case spine a [] of
+        fnWork a = case spineOf a of
           (CVar g, []) | Just p <- paramOf g -> CW p
           (CVar g, _) | S.member g globals, M.notMember g sub -> opaqueParams (ceWork (fromMaybe (opaqueEq g) (seen done g)))
           _ -> CO "?"
-        fnAlloc a = case spine a [] of
+        fnAlloc a = case spineOf a of
           (CVar g, []) | Just p <- paramOf g -> CA p
           (CVar g, _) | S.member g globals, M.notMember g sub -> opaqueParams (ceAlloc (fromMaybe (opaqueEq g) (seen done g)))
           _ -> CO "?"
@@ -909,12 +894,12 @@ costProgramForWithSizes verifiedSizes roots measures declared allProg = M.mapWit
         -- answers (result, map); the map is field 1 of the pair.
         sameMutMap a = case a of
           CProj 1 (CVar t) -> M.lookup (mutmapReadKey t) params
-          _ -> case spine a [] of
+          _ -> case spineOf a of
             (CVar g, args@(_ : _))
               | g `elem` ["mutmapSetAt", "mutmapRemoveAt", "mutmapRemove",
                           "fixedmapSetAt", "fixedmapRemoveAt", "fixedmapRemove", "fixedmapGrowable"], CVar v <- last args -> paramOf v
             _ -> Nothing
-        mutmapRead a = case spine a [] of
+        mutmapRead a = case spineOf a of
           (CVar g, args@(_ : _))
             | g `elem` ["mutmapSlot", "mutmapValueAt", "mutmapSize", "mutmapCapacity", "mutmapFold", "mutmapToList",
                         -- a FixedMap never grows, so its inserts answer (stored?, the same map)
@@ -1005,9 +990,11 @@ data R = R Cost Cost Cost [(Cost, Cost, Cost)]
 
 -- | A cost of function n, printed in n's surface parameter names.
 prettyIn :: M.Map Name [Name] -> Prog -> Name -> Cost -> String
-prettyIn surfaceNames prog n c =
-  let ren = M.fromList (zip (fst (M.findWithDefault ([], CErr "") n prog)) (M.findWithDefault [] n surfaceNames))
-   in prettyCost (renameC ren c)
+prettyIn surface prog n = prettyCost . inSourceNames surface prog n
+
+inSourceNames :: M.Map Name [Name] -> Prog -> Name -> Cost -> Cost
+inSourceNames surface prog n = renameC (M.fromList (zip params (M.findWithDefault [] n surface)))
+  where params = maybe [] fst (M.lookup n prog)
 
 renameC :: M.Map Name Name -> Cost -> Cost
 renameC ren = go
@@ -1038,8 +1025,7 @@ renderReport surfaceNames prog eqs liveDeclared names =
         ++ [pad "" ++ "  opaque: " ++ intercalate ", " os | let os = nub (omegas w ++ omegas a ++ omegas l), not (null os)]
       | n <- names,
         Just (CostEq w a l steps) <- [M.lookup n eqs],
-        let ren = M.fromList (zip (fst (M.findWithDefault ([], CErr "") n prog)) (M.findWithDefault [] n surfaceNames))
-            rename = renameC ren
+        let rename = inSourceNames surfaceNames prog n
     ]
   where
     width = maximum (8 : map length names)

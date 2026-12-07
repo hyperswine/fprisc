@@ -12,7 +12,8 @@ import qualified Data.Map.Strict as M
 import qualified Data.Set as S
 
 data Analysis = Analysis
-  { declarations :: M.Map Name Cost.Declared
+  { parameters :: M.Map Name [Name]
+  , declarations :: M.Map Name Cost.Declared
   , declarationErrors :: [String]
   , sizes :: M.Map Name Cost.Cost
   , equations :: M.Map Name (Cost.CostEq, Cost.CostEq)
@@ -26,10 +27,11 @@ surfaceNames tops = M.fromList
       [(n,t) | t@(TBind n _ _ _) <- tops])]
 
 analyze :: S.Set Name -> M.Map Name Measure -> M.Map Name Integer
-        -> [STop] -> NativeCore.NativeCore -> Prog -> Analysis
+        -> [STop] -> NativeCore.NativeCore -> Prog -> (Analysis,S.Set Name -> Analysis)
 analyze requested measTable coefs finalTops native costProg =
-  Analysis declared declErrs verifiedSizes eqs
+  (summary eqs,summary . more . S.union contractRoots)
   where
+    summary = Analysis surface declared declErrs verifiedSizes
     surface = surfaceNames finalTops
     (declared0, declErrs) = Cost.declaredBounds (M.keysSet coefs) surface costProg finalTops
     -- the manifest binds the coefficients; without one a bound that
@@ -51,6 +53,6 @@ analyze requested measTable coefs finalTops native costProg =
           (M.fromList (zip ps (map Cost.CLen qs))) bound)) declared
     sizeProofs = ResultSize.proveSizes measTable sizeCandidates native
     verifiedSizes = ResultSize.verifiedBounds sizeProofs
-    eqs = Cost.costProgramForWithSizes verifiedSizes
+    (eqs,more) = Cost.costQueries verifiedSizes
       (S.union requested contractRoots)
       measTable declared costProg

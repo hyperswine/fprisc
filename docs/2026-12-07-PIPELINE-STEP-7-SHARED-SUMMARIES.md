@@ -282,3 +282,18 @@ requalified. The QEMU ARC stress image and static-arena image had identical
 loadable bytes to the preceding validation. The arena ran at 624 heap bytes
 and 448 stack bytes. Reducing either bound by 16 bytes preserved the prior
 image and receipt and produced the expected refusal.
+
+### Shared termination and resource evidence
+
+Safety checking publishes its verified recursion measures. Native region
+planning, contract admission and resource reporting consume that table.
+The CLI and editor use the same cost program and verified result-size facts.
+Mandatory contracts are checked first. An editor request solves only the
+additional reachable components within its reporting budget. Parameter
+shadowing no longer introduces false recursive edges.
+
+On a refined integer identity function, the previous CLI reported zero work
+and the editor reported three operations for the same compiled body. Both
+now report zero for the ordinary build and three when assumption checks are
+retained. The independent image-level stack and heap checks still inspect the
+physical artifact.

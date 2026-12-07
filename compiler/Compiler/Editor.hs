@@ -6,7 +6,7 @@ import Control.Exception (try, catch, IOException, displayException, evaluate)
 import Control.Monad (forM)
 import qualified Resource.Analysis as Resource
 import qualified Cost as C
-import Core.Syntax (Prog, Name, Core(CErr))
+import Core.Syntax (Prog, Name)
 import qualified Precond
 import System.Timeout (timeout)
 import System.Environment (lookupEnv)
@@ -99,17 +99,16 @@ digest s=let h=BS.foldl' (\v b->(v `xor` fromIntegral b)*1099511628211) (1469598
 
 -- Fully force optional summaries inside the budget. Required contract checks
 -- have already completed; timeout discards only resource presentation.
-resources :: Report -> M.Map Name [Name] -> Prog -> Precond.PreTable -> Resource.Analysis -> IO ()
-resources Nothing _ _ _ _ = pure ()
-resources (Just ref) surface prog predicates analysis = do
+resources :: Report -> Prog -> Precond.PreTable -> Resource.Analysis -> IO ()
+resources Nothing _ _ _ = pure ()
+resources (Just ref) prog predicates analysis = do
   configured <- lookupEnv "FPR_EDITOR_RESOURCE_BUDGET_MS"
-  let budget = maybe 1000 (max 0 . min 10000) (configured >>= readMaybe)
+  let surface = Resource.parameters analysis
+      budget = maybe 1000 (max 0 . min 10000) (configured >>= readMaybe)
       rows = [(n, summary n derived effective) | (n,(derived,effective)) <- M.toAscList (Resource.equations analysis)]
       force = sum [sum (map ord (n ++ json)) | (n,json) <- rows]
       summary n derived effective =
-        let rename = C.renameC (M.fromList (zip
-              (fst (M.findWithDefault ([], CErr "") n prog))
-              (M.findWithDefault [] n surface)))
+        let rename = C.inSourceNames surface prog n
             bound unit cost = let c = rename cost in object
               [("unit",string unit),("status",string (if null (C.omegas c) && null (C.coefsIn c) then "proved" else "unknown")),
                ("display",string (C.prettyCost c)),("expression",costJSON c),

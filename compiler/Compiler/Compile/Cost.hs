@@ -3,40 +3,30 @@
 module Compiler.Compile.Cost (runCostAnalysis) where
 
 import Compiler.CommandLine (CompileArguments (..))
-import qualified Compiler.Native.Regions as Regions
 import Control.Monad (unless, when)
 import Core.Syntax (Core (..), Prog)
 import qualified Cost
 import Data.List (intercalate)
 import qualified Data.Map.Strict as M
-import Data.Maybe (isJust)
 import qualified Data.Set as S
-import Frontend.Syntax (SExpr (..), STop (..))
+import Frontend.Syntax (SExpr (..))
 import Manifest (Manifest (..), renderNs)
 import qualified Precond
 import qualified Resource.Analysis as Resource
-import Safety (measureCheck)
 import System.Exit (exitFailure)
 
 runCostAnalysis
   :: CompileArguments
   -> Maybe Manifest
-  -> [STop] -- ^ finalTops
-  -> [STop] -- ^ tops (pre-precondition, for measureCheck)
   -> Precond.PreTable
   -> S.Set String -- ^ rootBinds
   -> ([String] -> [String]) -- ^ anchored
-  -> Regions.Program -- ^ costInput = compileRaw finalTops
-  -> Prog -- ^ costProg = fst (turnPassWith False costInput)
+  -> Prog
+  -> Resource.Analysis
   -> IO ()
-runCostAnalysis opts manifest finalTops tops preTab rootBinds anchored costInput costProg = do
-  let (measTable, _) = measureCheck tops
-      surface = Resource.surfaceNames finalTops
-      coefs = maybe M.empty mCoefs manifest
+runCostAnalysis opts manifest preTab rootBinds anchored costProg analysis = do
+  let surface = Resource.parameters analysis
       prims = maybe M.empty mPrims manifest
-      analysis = Resource.analyze
-        (if oCost opts || isJust manifest then M.keysSet costProg else S.empty)
-        measTable coefs finalTops (Regions.programNative costInput) costProg
       declared = Resource.declarations analysis
       declErrs = Resource.declarationErrors analysis
       verifiedSizes = Resource.sizes analysis
@@ -60,16 +50,7 @@ runCostAnalysis opts manifest finalTops tops preTab rootBinds anchored costInput
                 (M.findWithDefault [] n preTab),
               Precond.entails (Precond.conjuncts predicate) (SBin ">=" (SVar v) (SInt 0))
         ]
-      renamerFor n =
-        let ren = M.fromList (zip (fst (M.findWithDefault ([], CErr "") n costProg)) (M.findWithDefault [] n surface))
-            r p = M.findWithDefault p p ren
-            rn c = case c of
-              Cost.CP p -> Cost.CP (r p)
-              Cost.CLen p -> Cost.CLen (r p)
-              Cost.CW p -> Cost.CW (r p)
-              Cost.CA p -> Cost.CA (r p)
-              _ -> c
-         in rn
+      renamerFor = Cost.inSourceNames surface costProg
       failed = [v | v@(_, _, _, _, verdict) <- verdicts, verdict /= Cost.Proven]
       renderV (n, kind, d, c, v) =
         n ++ ": declared " ++ kind ++ " <= " ++ Cost.prettyIn surface costProg n c
