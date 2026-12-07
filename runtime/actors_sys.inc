@@ -4,7 +4,8 @@ FPR_FN(fpr_g_spawnHeap, a_spawn_heap, 2);
 FPR_FN(fpr_g_spawnCap, a_spawn_cap, 3);
 FPR_FN(fpr_g_spawnCapOn, a_spawn_cap_on, 4);
 FPR_FN(fpr_g_spawnOn, a_spawn_at, 2);
-/* sendArc: SHARE by explicit promotion (docs/2026-08-25-MEMORY.md v2) -- the
+/* sendFrozen (formerly sendArc, still accepted as a deprecated alias):
+ * SHARE by explicit promotion (docs/2026-08-25-MEMORY.md v2) -- the
  * only path by which an object becomes cross-actor shared.  The
  * pointer itself crosses (no copy); the object is FROZEN BY CONTRACT
  * from this send onward (writes after sharing are races the runtime
@@ -15,9 +16,9 @@ FPR_FN(fpr_g_spawnOn, a_spawn_at, 2);
  * share flat records/tuples, or accept pool lifetime for the rest. */
 static V a_send_arc(V av, V m) {
   if (fpr_plane_actors) return fpr_plane_actors->send_arc(av, m);
-  if (ISINT(av) || TID(av) != T_ACTOR) fpr_trap("sendArc: target is not an actor");
+  if (ISINT(av) || TID(av) != T_ACTOR) fpr_trap("sendFrozen: target is not an actor");
   if (!ISINT(m) && fpr_in_heap(m) && TID(m) == T_VEC)
-    fpr_cpanic("sendArc: a Vector is linear bulk -- sendLinear moves it, send copies it");
+    fpr_cpanic("sendFrozen: a Vector is linear bulk -- sendLinear moves it, send copies it");
   acb_t *a = (acb_t *)av;
   if (__atomic_load_n(&a->var, __ATOMIC_ACQUIRE) == ST_DEAD)
     return send_err("dead actor"); /* no promotion happened; sender keeps sole ownership */
@@ -52,7 +53,8 @@ static V a_send_arc(V av, V m) {
 
 FPR_FN(fpr_g_send, a_send, 2);
 FPR_FN(fpr_g_sendLinear, a_send_linear, 2);
-FPR_FN(fpr_g_sendArc, a_send_arc, 2);
+FPR_FN(fpr_g_sendFrozen, a_send_arc, 2);
+FPR_FN(fpr_g_sendArc, a_send_arc, 2); /* deprecated alias of sendFrozen */
 FPR_FN(fpr_g_receive, a_receive, 1);
 FPR_FN(fpr_g_receiveFrom, a_receive_from, 2);
 FPR_FN(fpr_g_receiveRes, a_receive_res, 1);

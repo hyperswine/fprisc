@@ -788,7 +788,8 @@ compileScriptSession session report slicing mLibShapes path src ptopsAll0 utops 
       userNames = S.fromList [m | TBind m _ _ _ <- utops]
   plain <- plainNames utops
   let effRes = checkEffectsIn solImpurePrimitives (EffectEnv isTrustedForEffects (`S.notMember` userNames) plain (`M.lookup` solPrimitiveClasses)) (map evalForSafety (ptopsExp0 ++ topsExp0))
-      -- Sol has effects by default: the pass always runs for a script
+      -- the pass always runs for a script: `| pure` / `IO` contracts need no
+      -- feature, and the feature boundary is checked per file inside it
       effectsUsed = True
       effErrs = if effectsUsed then effectDiagnostics effRes else []
   unless (null effErrs) $ do

@@ -29,11 +29,13 @@ profileNames = ["builtin", "base", "extbase", "sol"]
 featureNames :: [String]
 featureNames = ["effects", "capabilities"]
 
--- The features a profile has without listing them. Sol has named effects and
--- capabilities; the other profiles opt in
--- (docs/2026-12-03-COEFFECT-CAPABILITIES-AMENDMENT.md §6).
+-- The features a profile has without listing them: none. The named effects,
+-- coeffects and capabilities surface is experimental at 1.0, so every
+-- profile, Sol included, opts in with `profile LANG, effects.` (v1 goal
+-- amendment 8 Dec 2026 §1.2, reversing the 4 December "Sol has effects by
+-- default"; docs/2026-12-03-COEFFECT-CAPABILITIES-AMENDMENT.md §6.3).
 profileDefaults :: String -> [String]
-profileDefaults lang = if lang == "sol" then ["effects", "capabilities"] else []
+profileDefaults _ = []
 
 -- The features in force for a profile line: the profile's defaults, plus the
 -- names the line lists, minus the ones it writes as `-name`. `capabilities`

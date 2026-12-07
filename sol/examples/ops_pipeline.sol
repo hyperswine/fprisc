@@ -14,6 +14,7 @@
 #       ./fpr sol --trace        sol/examples/ops_pipeline.sol
 #       ./fpr sol                sol/examples/ops_pipeline.sol
 
+profile sol, effects.
 Ops = use "sol/lib/ops".
 P = use "sol/lib/proc".
 E = use "std/effect".

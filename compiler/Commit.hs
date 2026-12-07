@@ -143,6 +143,10 @@ commitMain args = do
   unless (null deprecated) $ do
     hPutStrLn stderr ("commit refused: " ++ intercalate ", " deprecated ++ " deprecated (Int is arbitrary-precision in v1.0); remove them before committing a new version")
     exitFailure
+  let renamed = deprecatedRenames (muTops mu)
+  unless (null renamed) $ do
+    hPutStrLn stderr ("commit refused: deprecated names " ++ intercalate ", " [old ++ " (now " ++ new ++ ")" | (old, new) <- renamed] ++ "; rename them before committing a new version")
+    exitFailure
   inferred <- checkedOrRefuse ("commit refused: " ++ file ++ " does not pass the checker (diagnostics above); nothing was written") (Compile.checkedInterface file)
   let name = takeBaseName file
       h = muHash mu
@@ -420,7 +424,18 @@ rewriteUse old new = go
 -- Free references to deprecated intMax/intMin in a module being committed.
 -- Local bindings (e.g. a module defining its own `intMax`) shadow the builtin.
 deprecatedIntBounds :: [STop] -> [String]
-deprecatedIntBounds tops = nub (concatMap top tops)
+deprecatedIntBounds = freeBuiltinUses ["intMax", "intMin"]
+
+-- Builtins renamed before 1.0 whose old name is still accepted as a
+-- deprecated alias (old, new). A new commit uses the new name.
+renamedBuiltins :: [(String, String)]
+renamedBuiltins = [("sendArc", "sendFrozen")]
+
+deprecatedRenames :: [STop] -> [(String, String)]
+deprecatedRenames tops = [(old, new) | old <- freeBuiltinUses (map fst renamedBuiltins) tops, Just new <- [lookup old renamedBuiltins]]
+
+freeBuiltinUses :: [String] -> [STop] -> [String]
+freeBuiltinUses names tops = nub (concatMap top tops)
   where
     defined = S.fromList [n | TBind n _ _ _ <- tops]
     top = \case
@@ -442,7 +457,7 @@ deprecatedIntBounds tops = nub (concatMap top tops)
       _ -> b
     expr b = \case
       SMark _ e -> expr b e
-      SVar n | n `elem` ["intMax", "intMin"], S.notMember n b -> [n]
+      SVar n | n `elem` names, S.notMember n b -> [n]
       SStrI segs -> concat [expr b e | SegExpr e <- segs]
       SApp f a -> expr b f ++ expr b a
       SLam ps body -> expr (foldr S.insert b ps) body

@@ -9,6 +9,7 @@
 #          adds minimumGlibc (this build system's glibc) and systemPackages
 #          (the Debian packages owning that closure). Built in the bookworm
 #          container by tools/linux-fprmeta.sol (docs/2026-11-29-FPRMETA-0.3.0.md).
+profile sol, effects.
 B = use "../sol/lib/build".
 CLI = use "../sol/lib/cli".
 D = use "../sol/lib/digest".

@@ -784,20 +784,38 @@
    }
   }
  },
+ "sendFrozen": {
+  "sig": "sendFrozen : Int -> a -> Result Unit String",
+  "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)",
+  "doc": "Share a deeply immutable message with another actor (no copy within a process; a copy across processes). A Vector is refused: move it with sendLinear or copy it with send. Return the enqueue Result.",
+  "profile": "both",
+  "variants": {
+   "fpr": {
+    "sig": "sendFrozen : Int -> a -> Result Unit String",
+    "doc": "Share a deeply immutable message with another actor (no copy within a process; a copy across processes). A Vector is refused: move it with sendLinear or copy it with send. Return the enqueue Result.",
+    "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)"
+   },
+   "sol": {
+    "sig": "sendFrozen : Int -> a -> Result Unit String",
+    "doc": "Share a deeply immutable message with another actor (no copy within a process; a copy across processes). A Vector is refused: move it with sendLinear or copy it with send. Return the enqueue Result.",
+    "section": "Sol builtins (sol-vm/Sol/Infer.hs)"
+   }
+  }
+ },
  "sendArc": {
   "sig": "sendArc : Int -> a -> Result Unit String",
   "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)",
-  "doc": "Send a message through the reference-counted actor transport. Return the enqueue Result.",
+  "doc": "Deprecated name of sendFrozen (refused by fpr commit). Share a deeply immutable message with another actor. Return the enqueue Result.",
   "profile": "both",
   "variants": {
    "fpr": {
     "sig": "sendArc : Int -> a -> Result Unit String",
-    "doc": "Send a message through the reference-counted actor transport. Return the enqueue Result.",
+    "doc": "Deprecated name of sendFrozen (refused by fpr commit). Share a deeply immutable message with another actor. Return the enqueue Result.",
     "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)"
    },
    "sol": {
     "sig": "sendArc : Int -> a -> Result Unit String",
-    "doc": "Send a message through the reference-counted actor transport. Return the enqueue Result.",
+    "doc": "Deprecated name of sendFrozen (refused by fpr commit). Share a deeply immutable message with another actor. Return the enqueue Result.",
     "section": "Sol builtins (sol-vm/Sol/Infer.hs)"
    }
   }

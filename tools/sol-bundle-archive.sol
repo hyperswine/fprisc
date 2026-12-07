@@ -1,4 +1,5 @@
 # Publish only a completely written archive, including when replacing one.
+profile sol, effects.
 Ops = use "../sol/lib/ops".
 
 pack : String -> String -> String -> Unit | effect Ops.Process.

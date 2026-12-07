@@ -15,6 +15,7 @@
 #   Ops.FileConflict   -- resolve (ConflictInfo -> ConflictDecision)
 #   Ops.ProcessFailure -- resolve (ProcessFailureInfo -> ProcessDecision)
 
+profile sol, effects.
 Workspace = Coeffect String.
 
 ConflictInfo = { path : String, identical : Bool, generated : Bool }.

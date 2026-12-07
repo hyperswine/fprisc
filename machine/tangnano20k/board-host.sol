@@ -22,6 +22,7 @@
 # byte, because the board's receiver holds one byte).
 # Exit status: 0 pass, 1 guest or check failure, 2 usage, 3 timeout.
 
+profile sol, effects.
 Ops = use "../../sol/lib/ops".
 
 maxPayload = 1048576.

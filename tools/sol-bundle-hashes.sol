@@ -1,4 +1,5 @@
 # Relative source paths are NUL-delimited so names can contain newlines.
+profile sol, effects.
 D = use "../sol/lib/digest".
 Ops = use "../sol/lib/ops".
 # Effect.traverse stops where a caller's handler exits (a fallback policy can refuse)

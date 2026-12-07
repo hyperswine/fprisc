@@ -1,4 +1,5 @@
 # Run from the FP-RISC checkout with the ESP-IDF vendor environment configured.
+profile sol, effects.
 B = use "../../sol/lib/build".
 Ops = use "../../sol/lib/ops".
 

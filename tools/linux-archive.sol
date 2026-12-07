@@ -15,6 +15,7 @@
 # The build tree and cabal store persist under --cache (default
 # ~/.cache/fprisc-linux/<arch>), which must be a directory the container
 # runtime shares (colima shares $HOME). Uses whatever `docker` context is set.
+profile sol, effects.
 CLI = use "../sol/lib/cli".
 Ops = use "../sol/lib/ops".
 

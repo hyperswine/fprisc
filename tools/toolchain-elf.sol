@@ -4,6 +4,7 @@
 # point every image's RUNPATH at $ORIGIN, and check that every image loads
 # only system libraries or libraries inside the toolchain.
 # docs/2026-11-27-LINUX-RELEASE-ARCHIVE.md.
+profile sol, effects.
 B = use "../sol/lib/build".
 J = use "std/jsondoc".
 F = use "toolchain-files".
