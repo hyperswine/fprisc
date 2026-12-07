@@ -54,7 +54,7 @@ data ValueFacts = ValueFacts
   } deriving (Eq,Show)
 
 data UnitFacts = UnitFacts
-  { expressionFacts :: M.Map Core ValueFacts,
+  { expressionFacts :: M.Map String (M.Map Core ValueFacts),
     parameterFacts :: M.Map String [ValueFacts],
     resultProducts :: M.Map String (Maybe ProductShape)
   } deriving (Eq,Show)

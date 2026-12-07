@@ -44,13 +44,9 @@ lowerProducts instrument pinned prog facts contracts =
   evalStateT (do
     forM_ (M.toList names) $ \(old,new) ->
       when (old/=new && M.member new prog) (bad ("reserved entry collision at "++new))
-    lowered <- mapM lower (M.toList prog)
+    lowered <- mapM (lowerEntry instrument prog facts entries primitives) (M.toList prog)
     pure (M.fromList lowered, names)) 0
   where
-    values = expressionFacts facts
-    shapeOf e = M.lookup e values >>= valueProduct
-    scalarOf e = M.lookup e values >>= valueScalar
-    kindOf e = valueKind <$> M.lookup e values
     entries = M.mapWithKey plan prog
     names = M.map entryName entries
     plan name (ps,_) = Entry physical (length ps) (zip logical abi) result
@@ -65,10 +61,34 @@ lowerProducts instrument pinned prog facts contracts =
           Nothing -> name
           Just shape | width shape == 1 -> "$worker.payload.$product."++name
                      | otherwise -> "$worker.ret"++show (width shape)++".$product."++name
+    primitives = M.fromList [(n,(a,"$arc."++adapter)) | (n,a,adapter)<-contracts]
+
+lowerEntry :: Bool -> Prog -> UnitFacts -> M.Map Name Entry -> M.Map Name (Int,Name) ->
+  (Name,([Name],Core)) -> G (Name,([Name],Core))
+lowerEntry instrument prog facts entries primitives (name,(ps,body)) = do
+  let entry = entries M.! name
+  slots <- forM (zip ps (entryParameters entry)) $ \(source,(shape,abi)) -> do
+    physical <- mapM (const fresh) [1..maybe 1 width abi]
+    pure (source,shape,abi,physical)
+  let parameters = concat [ns | (_,_,_,ns)<-slots]
+      owners = [n0 | ((_,_,_,n0:_),v)<-zip slots (parameterFacts facts M.! name), ownedWord v]
+      enter [] env pending = tailE (entryResult entry) env pending body
+      enter ((source,shape,abi,ns):rest) env pending = case (shape,abi,ns) of
+        (Just sh,Just sh',_) | sh==sh' ->
+          enter rest (M.insert source (Packet sh (map CVar ns)) env) (packetOwners sh (map CVar ns)++pending)
+        (Just sh,Nothing,[n]) -> unpack sh (CVar n) (\v -> enter rest (M.insert source v env) (owner v body++pending))
+        (Nothing,Nothing,[n]) -> enter rest (M.insert source (One (CVar n)) env) pending
+        _ -> bad "inconsistent checked product parameter ABI"
+  output <- enter slots M.empty owners
+  pure (entryName entry,(parameters,output))
+  where
     fresh :: G String
     fresh = freshLocalName "$arc.product.local." (`M.member` prog) (state (\n -> (n,n+1)))
     nullary n = maybe False ((== 0) . entryArity) (M.lookup n entries)
-    primitives = M.fromList [(n,(a,"$arc."++adapter)) | (n,a,adapter)<-contracts]
+    values = expressionFacts facts M.! name
+    shapeOf e = M.lookup e values >>= valueProduct
+    scalarOf e = M.lookup e values >>= valueScalar
+    kindOf e = valueKind <$> M.lookup e values
     managed e = instrument && valueKind (values M.! e) == Managed
     owned e = instrument && ownedWord (values M.! e)
     ownedWord v = valueKind v == Managed && not (valueImmortal v) && valueProduct v == Nothing
@@ -150,23 +170,6 @@ lowerProducts instrument pinned prog facts contracts =
             (ProductNested child,_) | shapeOf expr==Just child->Just (Packet child values)
             _->Nothing
       _ -> Nothing
-
-    lower (name,(ps,body)) = do
-      let entry = entries M.! name
-      slots <- forM (zip ps (entryParameters entry)) $ \(source,(shape,abi)) -> do
-        physical <- mapM (const fresh) [1..maybe 1 width abi]
-        pure (source,shape,abi,physical)
-      let parameters = concat [ns | (_,_,_,ns)<-slots]
-          owners = [n0 | ((_,_,_,n0:_),v)<-zip slots (parameterFacts facts M.! name), ownedWord v]
-          enter [] env pending = tailE (entryResult entry) env pending body
-          enter ((source,shape,abi,ns):rest) env pending = case (shape,abi,ns) of
-            (Just sh,Just sh',_) | sh==sh' ->
-              enter rest (M.insert source (Packet sh (map CVar ns)) env) (packetOwners sh (map CVar ns)++pending)
-            (Just sh,Nothing,[n]) -> unpack sh (CVar n) (\v -> enter rest (M.insert source v env) (owner v body++pending))
-            (Nothing,Nothing,[n]) -> enter rest (M.insert source (One (CVar n)) env) pending
-            _ -> bad "inconsistent checked product parameter ABI"
-      output <- enter slots M.empty owners
-      pure (entryName entry,(parameters,output))
 
     target env f args = case f of
       CVar n | M.notMember n env -> case M.lookup n entries of

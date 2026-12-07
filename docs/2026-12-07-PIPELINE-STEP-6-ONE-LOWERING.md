@@ -707,3 +707,19 @@ specialization notes. The six representWith* interfaces and their separate
 ProductEvidence report have been removed. The export and specialization tests
 now exercise the same result that ownership lowering consumes. CorePipeline
 and RepresentationSpecialization passed.
+
+### Scope expression evidence to its checked function
+
+ARC revision 30 keeps each definition's evidence separate, including while
+inference recursively enters a callee or specializes a clone. Conversion
+lowering carries annotations forward while rewriting the function body. It
+previously rewrote every annotated subtree separately and then the whole body.
+Raw and interrupt admission switch to the callee's facts when following a call.
+The final physical verifier still inspects the actual lowered code.
+
+On 08c05a6d two identical constructor bodies with different checked storage
+layouts both boxed their value. Swapping their names made both return a raw
+word. The regression now requires the scalar entry to return its payload and
+the heap entry to allocate its constructor under both names. CorePipeline and
+RepresentationSpecialization passed. Within a single definition, expression
+facts are still keyed by structural Core.

@@ -120,7 +120,7 @@ main = do
          ("main", ([], sequenceOf [call "abort" [CInt 1], call "abort" [word 2]]))]
       outputs = M.singleton "abort" (CallSignature [Nothing] (Just (ScalarRep RawAddr)))
       (_, resultFacts, _) = right (R.solveDirect 0 M.empty True S.empty outputs unreachable)
-      resultKinds = [k | (CApp (CVar n) _, k) <- M.toList (M.map valueKind (expressionFacts resultFacts)), "abort" `isInfixOf` n]
+      resultKinds = [k | (CApp (CVar n) _, k) <- M.toList (M.map valueKind (expressionFacts resultFacts M.! "main")), "abort" `isInfixOf` n]
   check "every clone retains concrete checked result evidence"
     (length resultKinds == 2 && all (== RawAddr) resultKinds)
   putStrLn "C2: large finite graphs, finite/growing recursion, checked boundaries and clone results passed"
@@ -179,7 +179,7 @@ checkedLayouts = do
       headOnly=M.singleton "head" (["xs"],CProj 0 (CVar "xs"))
       (_,fieldFacts,_)=right (R.solveDirect 0 table True S.empty declaration headOnly)
   check "an uncalled projection gets its Word field from the type, without a constructed cell"
-    ([k | (CProj {},k)<-M.toList (M.map valueKind (expressionFacts fieldFacts))]==[RawWord])
+    ([k | (CProj {},k)<-M.toList (M.map valueKind (expressionFacts fieldFacts M.! "head"))]==[RawWord])
   refused "missing checked graph" "missing checked layout"
     (R.solveDirect 0 M.empty True S.empty declaration headOnly)
   refused "aggregate external ABI without conversion" "no uniform conversion"
@@ -405,7 +405,7 @@ scalarStorage = do
     let (p,storageFacts,_)=right (R.solveDirect 0 layouts enabled S.empty signatures source)
         (lowered,_)=right (Arc.lowerArcWithLayouts layouts enabled S.empty signatures M.empty source)
     check "nested checked wrappers use their leaf register kind"
-      (fmap (map valueKind) (M.lookup "get" (parameterFacts storageFacts))==Just [RawWord] && any ((/=Nothing) . valueScalar) (expressionFacts storageFacts))
+      (fmap (map valueKind) (M.lookup "get" (parameterFacts storageFacts))==Just [RawWord] && any (any ((/=Nothing) . valueScalar)) (expressionFacts storageFacts))
     check "wrapper construction/projection disappears while printing keeps the nominal boxes"
       (not ("CMk 41" `isInfixOf` show (lowered M.! "make"))
        && not ("CProj" `isInfixOf` show (lowered M.! "get"))
@@ -415,6 +415,20 @@ scalarStorage = do
         (raw,_)=right (Arc.lowerRawWithLayouts layouts enabled (S.fromList ["make","get"]) signatures M.empty rawSource)
     check "fixed scalar wrappers are allocation-free in raw units"
       (not ("CMk" `isInfixOf` show raw || "CProj" `isInfixOf` show raw))) [False,True]
+  -- Identical Core can require different storage in separately checked entries.
+  let payload = ScalarRep RawWord
+      storage = M.fromList [("word", ScalarLayoutDef 42 0 payload),
+                            ("heap", LayoutDef 42 (M.singleton 0 [Just payload]))]
+      constructor = CMk 42 0 [word 7]
+      twins = M.fromList [(n,([],constructor)) | n <- ["a","b"]]
+      checkTwins (scalar,boxed) = do
+        let signatures = M.fromList [(n,ClosedSignature [] (Just (LayoutRep layout))) |
+                                     (n,layout) <- [(scalar,"word"),(boxed,"heap")]]
+            (physical,_) = right (Arc.lowerArcWithLayouts storage True S.empty signatures M.empty twins)
+            hasBox n = "CMk 42" `isInfixOf` show (physical M.! n)
+        check "constructor lowering uses the owning entry's storage choice"
+          (hasBox boxed && not (hasBox scalar))
+  mapM_ checkTwins [("a","b"),("b","a")]
   refused "recursive scalar authority" "cyclic scalar layout"
     (R.solveDirect 0 (M.singleton "wrapper" (ScalarLayoutDef 40 0 wrapper)) True S.empty M.empty M.empty)
   refused "managed scalar authority" "managed payload"
@@ -496,7 +510,7 @@ productValuesCheck = do
     (Arc.lowerRawWithProducts 8 ownedLayouts True S.empty ownedSignatures M.empty ownedProgram)
   let (ownedRepresented,ownedProof,_)=right (R.solveDirect 8 ownedLayouts True S.empty ownedSignatures ownedProgram)
   refused "owned products in interrupt entry" "owned-reference products"
-    (Interrupt.checkInterruptWithProducts (expressionFacts ownedProof)
+    (Interrupt.checkInterruptWithProducts (M.singleton "machineInterrupt" (expressionFacts ownedProof M.! "identity"))
       (M.singleton "machineInterrupt" (ownedRepresented M.! "identity")))
   check "product capacity is a target constraint"
     (productLayout 1 layout "pair"==Nothing && productLayout 2 layout "pair"==Just (ProductShape 901 0 [RawWord,RawWord]))

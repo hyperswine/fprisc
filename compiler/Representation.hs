@@ -62,7 +62,8 @@ data St = St
   { next :: Int,
     subs :: M.Map Int Ty,
     dataSubs :: M.Map Int Int,
-    marks :: M.Map Core Ty,
+    marks :: M.Map Core Ty, -- current definition, saved across recursive inference
+    definitionMarks :: M.Map Name (M.Map Core Ty),
     fields :: M.Map (Int, Int, Int, Int) Ty,
     projections :: [(Ty, Int, Ty)],
     progDefs :: Prog,
@@ -210,7 +211,7 @@ solveUnit :: M.Map String ProductShape -> LayoutTable -> Bool -> S.Set String ->
   M.Map Name (Int,Int,Int) -> UniformBoundary.EntryPlan -> Either String (Prog,UnitFacts,[(String,String)])
 solveUnit shapes layouts typeSpec pinned constructors (UniformBoundary.EntryPlan declarations workers input) = do
   mapM_ (layoutKind layouts) (M.keys layouts)
-  evalStateT work (St 0 M.empty M.empty M.empty M.empty [] M.empty M.empty M.empty S.empty S.empty [] [] layouts M.empty M.empty M.empty)
+  evalStateT work (St 0 M.empty M.empty M.empty M.empty M.empty [] M.empty M.empty M.empty S.empty S.empty [] [] layouts M.empty M.empty M.empty)
   where
     -- Disabling cloning does not erase the distinction between a checked raw
     -- graph and a tagged generic graph. Conversion can coexist with rollback.
@@ -312,7 +313,7 @@ solveUnit shapes layouts typeSpec pinned constructors (UniformBoundary.EntryPlan
                   pure (ValueFacts (valueKind payload) True (Just (tid,variant)) (productFor nominal))
                 Nothing -> pure (ValueFacts Managed (tid == 0 || tid == 1) Nothing (productFor nominal))
             _ -> pure (ValueFacts Managed False Nothing Nothing)
-      values <- gets marks >>= traverse facts
+      values <- gets definitionMarks >>= traverse (traverse facts)
       arguments <- traverse (mapM facts . fst) finalSigs
       results <- if M.null table then pure M.empty else traverse (fmap productFor . resolve . snd) finalSigs
       notes <- gets (reverse . declined)
@@ -474,49 +475,55 @@ solveUnit shapes layouts typeSpec pinned constructors (UniformBoundary.EntryPlan
 
     realizeConversions=do
       pending<-gets conversions
-      oldMarks<-gets marks
-      displays<-M.mapMaybe id . M.fromList <$> mapM (\(arg,ty)->do
-        hasScalar<-containsScalar S.empty ty
-        shape<-if hasScalar then Just <$> conversionShape ty else pure Nothing
-        pure (arg,shape))
-        [(arg,ty) | CApp (CVar op) arg<-M.keys oldMarks,op `elem` ["print","str"],Just ty<-[M.lookup arg oldMarks]]
-      -- Most checked scalar programs need neither nominal formatting nor a
-      -- boundary adapter. Preserve their graph without rebuilding every mark.
-      unless (M.null pending && M.null displays) $ do
-        plans<-traverse (\(a,b)->do x<-conversionShape a;y<-conversionShape b;pure (x,y,b)) pending
-        modify (\s->s {marks=M.empty})
-        let rewrite expr=case expr of
-              CApp (CVar op) argument | op `elem` ["print","str"],Just (rep,table)<-M.lookup argument displays->do
-                value<-rewrite argument
-                let promoted=UniformBoundary.convert table "box" rep value
-                annotate value Uniform promoted
-                pure (CApp (CVar op) promoted)
-              CConvertRep key argument -> do
-                ((source,sourceTable),(target,targetTable),result) <- maybe (err "missing conversion plan") pure (M.lookup key plans)
-                value<-rewrite argument
-                let converted=UniformBoundary.convertChecked targetTable "unbox" target
-                      (UniformBoundary.convert sourceTable "box" source value)
-                annotate value result converted
-                pure converted
-              CRequireRep {}->err "unconsumed requirement during conversion lowering"
-              _->traverseCoreChildren (const rewrite) expr
-            annotate original result expr | expr==original=pure ()
-            annotate original result expr=do
-              ty<-case expr of
-                CStr _->pure Text
-                CInt _->pure (Scalar Managed)
-                CMk tid _ fs->mapM_ (annotate original result) fs >> pure (Data tid 0)
-                CApp {}->case spineOf expr of
-                  (CVar name,args)->do
-                    mapM_ (annotate original result) args
-                    pure (if "$uniform.box" `isPrefixOf` name then Uniform else result)
-                  _->err "invalid generated uniform conversion"
-                _->err "unexpected generated uniform value"
-              modify (\s->s {marks=M.insert expr ty (marks s)})
-        rewrittenMarks<-mapM (\(e,t)->do e'<-rewrite e;pure (e',t)) (M.toList oldMarks)
-        p<-gets progDefs
-        p'<-traverse (\(ps,b)->(,) ps <$> rewrite b) p
-        modify (\s->s {progDefs=p',marks=marks s `M.union` M.fromList rewrittenMarks})
+      plans<-traverse (\(a,b)->do x<-conversionShape a;y<-conversionShape b;pure (x,y,b)) pending
+      definitions<-gets progDefs
+      forM_ (M.toList definitions) $ \(name,(params,body))->do
+        oldMarks<-gets ((M.! name) . definitionMarks)
+        displays<-M.mapMaybe id . M.fromList <$> mapM (\(arg,ty)->do
+          hasScalar<-containsScalar S.empty ty
+          shape<-if hasScalar then Just <$> conversionShape ty else pure Nothing
+          pure (arg,shape))
+          [(arg,ty) | CApp (CVar op) arg<-M.keys oldMarks,op `elem` ["print","str"],Just ty<-[M.lookup arg oldMarks]]
+        -- Most checked scalar programs need neither nominal formatting nor a
+        -- boundary adapter. Preserve their graph without rebuilding every mark.
+        unless (M.null pending && M.null displays) $ do
+          modify (\s->s {marks=M.empty})
+          let rewrite expr=do
+                rewritten<-rewriteNode expr
+                forM_ (M.lookup expr oldMarks) $ \ty ->
+                  modify (\s->s {marks=M.insertWith (\_ existing->existing) rewritten ty (marks s)})
+                pure rewritten
+              rewriteNode expr=case expr of
+                CApp (CVar op) argument | op `elem` ["print","str"],Just (rep,table)<-M.lookup argument displays->do
+                  value<-rewrite argument
+                  let promoted=UniformBoundary.convert table "box" rep value
+                  annotate value Uniform promoted
+                  pure (CApp (CVar op) promoted)
+                CConvertRep key argument -> do
+                  ((source,sourceTable),(target,targetTable),result) <- maybe (err "missing conversion plan") pure (M.lookup key plans)
+                  value<-rewrite argument
+                  let converted=UniformBoundary.convertChecked targetTable "unbox" target
+                        (UniformBoundary.convert sourceTable "box" source value)
+                  annotate value result converted
+                  pure converted
+                CRequireRep {}->err "unconsumed requirement during conversion lowering"
+                _->traverseCoreChildren (const rewrite) expr
+              annotate original result expr | expr==original=pure ()
+              annotate original result expr=do
+                ty<-case expr of
+                  CStr _->pure Text
+                  CInt _->pure (Scalar Managed)
+                  CMk tid _ fs->mapM_ (annotate original result) fs >> pure (Data tid 0)
+                  CApp {}->case spineOf expr of
+                    (CVar name,args)->do
+                      mapM_ (annotate original result) args
+                      pure (if "$uniform.box" `isPrefixOf` name then Uniform else result)
+                    _->err "invalid generated uniform conversion"
+                  _->err "unexpected generated uniform value"
+                modify (\s->s {marks=M.insert expr ty (marks s)})
+          rewritten<-rewrite body
+          modify (\s->s {progDefs=M.insert name (params,rewritten) (progDefs s),
+                         definitionMarks=M.insert name (marks s) (definitionMarks s),marks=M.empty})
 
     inferFunction n = inferDefinition n n
 
@@ -531,6 +538,8 @@ solveUnit shapes layouts typeSpec pinned constructors (UniformBoundary.EntryPlan
         case (M.lookup n pMap, M.lookup n sMap) of
           (Just (ps, b), Just (as, r)) -> do
             modify (\s -> s {activeFns = S.insert n (activeFns s)})
+            callerMarks <- gets marks
+            modify (\s -> s {marks = M.empty})
             ns <- mapM (const freshName) ps
             let env = M.fromList (zip ps (zip ns as))
                 -- Generated wrappers already call their worker. The constructor
@@ -547,6 +556,8 @@ solveUnit shapes layouts typeSpec pinned constructors (UniformBoundary.EntryPlan
               ( \s ->
                   s
                     { progDefs = M.insert n (ns, b'') (progDefs s),
+                      definitionMarks = M.insert n (marks s) (definitionMarks s),
+                      marks = callerMarks,
                       inferredFns = S.insert n (inferredFns s),
                       activeFns = S.delete n (activeFns s)
                     }
