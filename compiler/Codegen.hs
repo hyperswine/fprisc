@@ -19,14 +19,15 @@ import Control.Monad.State.Strict (evalStateT,get,put,lift)
 import Data.List (intercalate, isPrefixOf, sort)
 import qualified Codegen.Heap as Heap
 import qualified Codegen.Target.A64 as A64
+import qualified Data.Map.Lazy as ML
 import qualified Data.Map.Strict as M
 import qualified Data.Set as S
 import Text.Read (readMaybe)
 import Data.Maybe (fromMaybe, isJust)
-import Codegen.IR (Fn (..), Block (..), Instr (..), Op (OFunValue), Width (..), ArithOp (..), FloatOp (..), simdRegisters)
+import Codegen.IR (Program, Fn (..), Block (..), Instr (..), Op (OFunValue), Width (..), ArithOp (..), FloatOp (..), simdRegisters)
 import qualified Codegen.NativeData as NativeData
 import qualified Codegen.Kernel as K
-import Codegen.Lower (lowerProgram, Prim (..))
+import Codegen.Lower (lowerFn, lowerProgram, Prim (..))
 import qualified Codegen.Simplify as Simplify
 import Codegen.InlineCalls (inlineCalls)
 import Codegen.Split (splitEntryValues, splitEntryValuesWith, callLike, preservedOnX64)
@@ -58,7 +59,7 @@ import Core.Opt.ProductParameters
 -- bump on ANY change to emitted code: it keys the build/units cache
 -- (a unit's content hash names its SOURCE, not its compilation)
 codegenRev :: Int
-codegenRev = 290 -- owned lists made on typed Core (Core.Typed.OwnedLists, a link stage before regions): a loop that hands `List.map f ps` to its own next turn gets twins `$worker.spine.{loop.N,map,cursor}..` that write each cell over the cell read and a record or tuple element over the old one; a twin loop's region carries the mutating bit; no call region around a call of a twin; 289: trie walker twins on typed Core (Core.Typed.OwnedMaps.trieWalkerTwin): a std/hashmap walker's `nodeWith n i t c2` in a tail tuple becomes `nodeSet i t c2`, and a Tip or More built where the tree is one is written over it; std/hashmap is known by insGo and pair; an empty map may take several functions (`empty hash cmp`); the erased trie twins of Reuse.ListSpine no longer apply; 288: owned maps made on typed Core (Core.Typed.OwnedMaps, a link stage before regions): a std/map that starts empty and is threaded through a loop gets twins `$worker.mapown.{walk,op,loop,entry}..` that write tree nodes and the Map wrapper in place, lowered from typed plans; a twin loop's region carries the mutating bit and the written component (Core.Region.Syntax.mutationBits); no call region around a call of a twin; the erased std/map twins of Reuse.ListSpine no longer apply; 287: a list literal answered is a Cons product (Core.Typed.ProductReturns): a function whose every result is a list literal of one element or more gets a twin `$worker.ret2.NAME` that writes the literal as its first cell; a site keeps its arms but those of other constructors (`Nil`), which never run; the erased return twins of `stopSource` in std/browser go; 286: std/map lookups by a known comparator on typed Core (Core.Typed.MapLookups): a saturated getGo/getOrGo/memberGo call whose comparator is a local, with exactly one candidate of its type among the global comparators of the artifact's empty maps, becomes `if $fnIs c g then walker g .. else walker c ..`, and callback specialization clones the walker with g inlined; the erased Reuse lookup twins (lookupTwins, walkerPlans) go; 285: product-return sites in inlined clause functions (Core.Typed.ProductReturns.readable): a local bound to the call and read as one parameter of a clause match (`Match (FunctionMatch _)`) whose clauses take it apart at that parameter, or do not look at it, and that no other parameter reads, calls the twin, for products of two fields or more; the erased twins of `toast` sites in inventory and of `slice` in the wasm actors go; 284: one-field return twins made on typed Core (Core.Typed.ProductReturns): a function whose every result is one constructor or record of one field gets a twin `$worker.ret1.NAME` that answers the field as an ordinary value; a pattern binding, a `case` (arms of other constructors go) or a local read only by its field or cases calls the twin; the erased `ret1` twins go; 283: list literals taken apart after TRMC (Core.Typed.CaseKnown.caseKnownAfterTrmcClosed, in the TRMC stage, where TRMC built an append): the case of known constructor knows a list literal as a constructor, and a local bound to a constructor or list literal and read only as the scrutinee of cases gets a local per field that is not a local or a literal; the erased `$worker.ret2.Cons` twins of literals go; 282: product twins of code entries with captures (Core.Typed.ProductReturns): a walker into which callback specialization copied its callback (`$typed.mono...`) gets a return twin with the same captures, and a site hands the twin the captures it handed the entry; 281: local packs made on typed Core (Core.Typed.LocalProducts.localPacksClosed, the last link stage; the erased LocalPacks pass is gone): a let or pattern binding whose value is a cheap tree of tests ending in one tuple or record of two to eight fields, or in an update of a record planned over one layout, read only by field, keeps the tree and answers its fields in registers from the typed lowering; the copies take a tree after pattern bindings in front; the erased pool-reset analysis does not count a pack as a call (Reuse.Analysis.poolResetters); 280: product twins of join points (Core.Typed.ProductReturns): a result that comes through a join point answers in registers, the twin jumping to the join point's twin; a call fits an entry when a row variable stands for a record's extra fields (Type.Relation.instanceOf), for return twins, field workers and variant twins; the erased reuse pass leaves return twins alone (Reuse.hs); 279: product-return sites through `case` (Core.Typed.ProductReturns): a call whose answer a `case` takes apart, or a record read only by its fields, calls the twin; a call of a return twin is the function's own call for owned-map walkers (Reuse.ListSpine) and tick batching (Codegen.Placement); 278: variant returns made on typed Core (Core.Typed.VariantReturns, the last link stage; the erased Core.Opt.VariantReturns is gone): a twin and every function that calls one are emitted from the typed lowering; a site may follow entry ticks; 277: an update of a record written in place builds one record (Core.Typed.LocalProducts); 276: the erased scalar workers and local products are gone; tuples, records and constructors built only to be taken apart are taken apart on typed Core (Core.Typed.LocalProducts, before TRMC); typed product returns cover loops without a planned loop region; 275: consuming workers made on typed Core (Core.Typed.Reuse.Plan; a fresh local handed to a definition that rebuilds its parameter calls the definition's private worker); typed reuse of an update over an open row with one layout; cheap local products are left to the erased optimizer only when every use reads a field; 274: constructor reuse made on typed Core after product returns (Core.Typed.ReuseCell; a product built from the fields of a local that holds a cell of its own is written over it; cheap local products the erased optimizer scalarizes are left alone); 273: region placement planned in the link pipeline before product returns (call regions in the checked code, loop regions settled from the plan at emission); a call under a region is never a twin site; 272: product-return twins of non-loop functions made on typed Core (Core.Typed.ProductReturns), across the image; an imported twin answers in registers; 271: field workers made on typed Core (Core.Typed.FieldWorkers), across the image; the erased field-worker pass is gone; 270: known calls resolved before erasure (closures, partial applications, function names; the erased specializer and erased vector fusion are gone); 268: big-integer literals as static objects (OBigInt), right shift by a literal as one arithmetic shift (OSarImm), F64.toInt answers an Option; 267: exact shifts and literals of any size; 266: String lengths as facts (one value per String, dead length fragments dropped); 265: assumptions read as range facts; bounded exact Int operations on raw words (264: small literal + - * folded in the IR)
+codegenRev = 291 -- vector kernel callbacks use the original selected CFG or their checked home builder; 290: owned lists made on typed Core (Core.Typed.OwnedLists, a link stage before regions): a loop that hands `List.map f ps` to its own next turn gets twins `$worker.spine.{loop.N,map,cursor}..` that write each cell over the cell read and a record or tuple element over the old one; a twin loop's region carries the mutating bit; no call region around a call of a twin; 289: trie walker twins on typed Core (Core.Typed.OwnedMaps.trieWalkerTwin): a std/hashmap walker's `nodeWith n i t c2` in a tail tuple becomes `nodeSet i t c2`, and a Tip or More built where the tree is one is written over it; std/hashmap is known by insGo and pair; an empty map may take several functions (`empty hash cmp`); the erased trie twins of Reuse.ListSpine no longer apply; 288: owned maps made on typed Core (Core.Typed.OwnedMaps, a link stage before regions): a std/map that starts empty and is threaded through a loop gets twins `$worker.mapown.{walk,op,loop,entry}..` that write tree nodes and the Map wrapper in place, lowered from typed plans; a twin loop's region carries the mutating bit and the written component (Core.Region.Syntax.mutationBits); no call region around a call of a twin; the erased std/map twins of Reuse.ListSpine no longer apply; 287: a list literal answered is a Cons product (Core.Typed.ProductReturns): a function whose every result is a list literal of one element or more gets a twin `$worker.ret2.NAME` that writes the literal as its first cell; a site keeps its arms but those of other constructors (`Nil`), which never run; the erased return twins of `stopSource` in std/browser go; 286: std/map lookups by a known comparator on typed Core (Core.Typed.MapLookups): a saturated getGo/getOrGo/memberGo call whose comparator is a local, with exactly one candidate of its type among the global comparators of the artifact's empty maps, becomes `if $fnIs c g then walker g .. else walker c ..`, and callback specialization clones the walker with g inlined; the erased Reuse lookup twins (lookupTwins, walkerPlans) go; 285: product-return sites in inlined clause functions (Core.Typed.ProductReturns.readable): a local bound to the call and read as one parameter of a clause match (`Match (FunctionMatch _)`) whose clauses take it apart at that parameter, or do not look at it, and that no other parameter reads, calls the twin, for products of two fields or more; the erased twins of `toast` sites in inventory and of `slice` in the wasm actors go; 284: one-field return twins made on typed Core (Core.Typed.ProductReturns): a function whose every result is one constructor or record of one field gets a twin `$worker.ret1.NAME` that answers the field as an ordinary value; a pattern binding, a `case` (arms of other constructors go) or a local read only by its field or cases calls the twin; the erased `ret1` twins go; 283: list literals taken apart after TRMC (Core.Typed.CaseKnown.caseKnownAfterTrmcClosed, in the TRMC stage, where TRMC built an append): the case of known constructor knows a list literal as a constructor, and a local bound to a constructor or list literal and read only as the scrutinee of cases gets a local per field that is not a local or a literal; the erased `$worker.ret2.Cons` twins of literals go; 282: product twins of code entries with captures (Core.Typed.ProductReturns): a walker into which callback specialization copied its callback (`$typed.mono...`) gets a return twin with the same captures, and a site hands the twin the captures it handed the entry; 281: local packs made on typed Core (Core.Typed.LocalProducts.localPacksClosed, the last link stage; the erased LocalPacks pass is gone): a let or pattern binding whose value is a cheap tree of tests ending in one tuple or record of two to eight fields, or in an update of a record planned over one layout, read only by field, keeps the tree and answers its fields in registers from the typed lowering; the copies take a tree after pattern bindings in front; the erased pool-reset analysis does not count a pack as a call (Reuse.Analysis.poolResetters); 280: product twins of join points (Core.Typed.ProductReturns): a result that comes through a join point answers in registers, the twin jumping to the join point's twin; a call fits an entry when a row variable stands for a record's extra fields (Type.Relation.instanceOf), for return twins, field workers and variant twins; the erased reuse pass leaves return twins alone (Reuse.hs); 279: product-return sites through `case` (Core.Typed.ProductReturns): a call whose answer a `case` takes apart, or a record read only by its fields, calls the twin; a call of a return twin is the function's own call for owned-map walkers (Reuse.ListSpine) and tick batching (Codegen.Placement); 278: variant returns made on typed Core (Core.Typed.VariantReturns, the last link stage; the erased Core.Opt.VariantReturns is gone): a twin and every function that calls one are emitted from the typed lowering; a site may follow entry ticks; 277: an update of a record written in place builds one record (Core.Typed.LocalProducts); 276: the erased scalar workers and local products are gone; tuples, records and constructors built only to be taken apart are taken apart on typed Core (Core.Typed.LocalProducts, before TRMC); typed product returns cover loops without a planned loop region; 275: consuming workers made on typed Core (Core.Typed.Reuse.Plan; a fresh local handed to a definition that rebuilds its parameter calls the definition's private worker); typed reuse of an update over an open row with one layout; cheap local products are left to the erased optimizer only when every use reads a field; 274: constructor reuse made on typed Core after product returns (Core.Typed.ReuseCell; a product built from the fields of a local that holds a cell of its own is written over it; cheap local products the erased optimizer scalarizes are left alone); 273: region placement planned in the link pipeline before product returns (call regions in the checked code, loop regions settled from the plan at emission); a call under a region is never a twin site; 272: product-return twins of non-loop functions made on typed Core (Core.Typed.ProductReturns), across the image; an imported twin answers in registers; 271: field workers made on typed Core (Core.Typed.FieldWorkers), across the image; the erased field-worker pass is gone; 270: known calls resolved before erasure (closures, partial applications, function names; the erased specializer and erased vector fusion are gone); 268: big-integer literals as static objects (OBigInt), right shift by a literal as one arithmetic shift (OSarImm), F64.toInt answers an Option; 267: exact shifts and literals of any size; 266: String lengths as facts (one value per String, dead length fragments dropped); 265: assumptions read as range facts; bounded exact Int operations on raw words (264: small literal + - * folded in the IR)
 -- 253 merge of main's raw I64 locals (251) into the x64 closure fast path (252).
 -- 220 Forward range/map fusion.
 -- 219 -- QOS app images take the receive-loop form; slot-carried small messages (218: weighted ticks: a tick charges the worst-case instruction count of the code it covers 217: early IR loops and String-scan versioning (several strings) by default; raw loop-carried Ints (216: A64 compare-and-branch, one-word String guard))
@@ -150,14 +151,15 @@ defaultMode backend = NativeMode PerFunction StrictAll "native" (Just backend) F
 -- functions the backend was given (Codegen.nativeSelect), not a second
 -- lowering. Nothing here changes what is emitted.
 data LoweredIR = LoweredIR
-  { irLowered :: M.Map String Fn, -- as lowered, calls inlined
+  { irFunctions :: Program, -- selected bodies before cross-function inlining
+    irLowered :: M.Map String Fn, -- as lowered, calls inlined
     irSimplified :: M.Map String Fn, -- what the backend consumes
     irRemoved :: M.Map String Int, -- instructions simplification removed
     irFailures :: [(String, String)] }
 
 typedIrNotes :: Maybe String -> Policy -> Int -> LoweredIR -> [String]
 typedIrNotes Nothing _ _ _ = []
-typedIrNotes (Just mode) policy emittedCount (LoweredIR lowered simplified removed failures) =
+typedIrNotes (Just mode) policy emittedCount (LoweredIR _ lowered simplified removed failures) =
   case verifyProgramWidth (policyWidth policy) lowered >> verifyProgramWidth (policyWidth policy) simplified of
     Left err -> error ("typed-ir: " ++ err)
     Right () ->
@@ -426,7 +428,7 @@ nativeSelect plans placed tgt spec nm vkinds sigs ext exps prog emitted =
     -- failure is a compiler error
     inlined = inlineFor (tgtPolicy tgt) lowered0
     (lowered1, removed) = either (\e -> error ("typed-ir: " ++ e)) id (Simplify.simplifyProgramWith (Simplify.policyOptions (tgtPolicy tgt)) inlined)
-    loweredIR = LoweredIR inlined lowered1 removed loweringFailures
+    loweredIR = LoweredIR lowered0 inlined lowered1 removed loweringFailures
     -- FPR_TYPED_IR_SPLIT_ENTRY: verified like the simplification (a refusal is a compiler error)
     lowered
       | x64Frames nm = M.map (splitEntryValuesWith (\op -> callLike op && not (preservedOnX64 op))) lowered1
@@ -490,7 +492,7 @@ emitTypedProductProgramWithImports typed placed products checked imports tgt rvv
       -- checked callback kinds for the vector planner (P2 bridge slice 5)
       vkinds=checkedKinds context products
       (requests,nativeFns,failures,notes,heapFacts,typedUse,loweredIR) = nativeSelect typed placed tgt spec nm vkinds workerSigs ext symbols context emitted
-      (kernels,kernelFailures,kernelNotes) = emitSpecs tgt rvv ext symbols context requests
+      (kernels,kernelFailures,kernelNotes) = emitSpecs tgt rvv ext symbols context typed (irFunctions loweredIR) requests
       allFns = M.elems nativeFns ++ kernels
       strings = M.elems (M.fromList [(stringLabel str,str) | nf <- allFns,str <- nfStrings nf])
       floats = S.toList (S.fromList (concatMap nfBoxedFloats allFns))
@@ -696,8 +698,8 @@ typedRecordPlan tgt prog sym p
   | otherwise = Left ("typed " ++ operationKey (spOp p) ++ " record/SIMD kernel not implemented")
   where dual = "$record:" ++ sym
 
-emitSpecs :: Target -> Bool -> M.Map String Int -> SymbolPolicy -> Prog -> [(String,SpecPlan)] -> ([NativeFn],[(String,String)],[String])
-emitSpecs tgt rvv ext exps prog requested =
+emitSpecs :: Target -> Bool -> M.Map String Int -> SymbolPolicy -> Prog -> Maybe (M.Map String FunctionBuilder) -> Program -> [(String,SpecPlan)] -> ([NativeFn],[(String,String)],[String])
+emitSpecs tgt rvv ext exps prog typed selected requested =
   let native pair@(sym,p) = case tgtNative tgt of
         Just nm | Just backend <- nmBackend nm -> do
           (builder, extra, roots) <- case spOp p of
@@ -713,12 +715,13 @@ emitSpecs tgt rvv ext exps prog requested =
               pure (\callbacks -> K.lowerKernel (tgtPolicy tgt)
                       (if isJust (pipelineOf p) && not (tgtPipelineInline tgt) then M.empty else callbacks) kernel,
                     M.empty, [f | K.Stage _ f _ <- K.kernelStages kernel])
-          let names = S.toList (spClosure p) ++ roots
-              available = M.union extra prog
-              chosen = M.filterWithKey (\n _ -> n `elem` names) available
-              (loweredCallbacks, failures) = lowerProgram (tgtPolicy tgt) M.empty available chosen ext (foreignEntries tgt)
-              callbacks = K.kernelCallbacks loweredCallbacks
-          when (not (null failures)) (Left ("callback lowering: " ++ show failures))
+          let names = spClosure p <> S.fromList roots
+              -- Record duals are new functions over column arguments. Only
+              -- these planner-generated bodies need lowering at this site.
+              dual n = lowerFn (tgtPolicy tgt) M.empty (M.union extra prog) ext (foreignEntries tgt) n
+          duals <- M.traverseWithKey dual extra
+          ordinary <- traverse id (M.restrictKeys callbackBodies (names `S.difference` M.keysSet extra))
+          let callbacks = K.kernelCallbacks (M.union duals ordinary)
           fn <- builder callbacks
           -- These implementations are only called inside this artifact.
           -- Different units may specialize the same home callback; exporting
@@ -728,6 +731,14 @@ emitSpecs tgt rvv ext exps prog requested =
             then Left "native-insns-v1 is UNBOUNDED"
             else Right nfs
         _ -> Left "typed backend unavailable"
+      -- A callback shared by several kernels has one original CFG. Imported
+      -- and elided definitions acquire it on demand from their checked owner.
+      callbackBodies = M.union (M.map Right selected) (ML.mapWithKey external prog)
+      external n def = case typed of
+        Just builders -> case M.lookup n builders of
+          Just make -> make (planRewrites tgt) (foreignEntries tgt)
+          Nothing -> Left ("missing typed kernel callback: " ++ n)
+        Nothing -> lowerFn (tgtPolicy tgt) M.empty prog ext (foreignEntries tgt) n def
       results = [(pair,native pair) | pair <- requested]
       errors = [sym ++ ": " ++ e | ((sym,_),Left e) <- results, "compiler error:" `isPrefixOf` e]
       natives = M.elems (M.fromList [(nfName nf,nf) | (_,Right nfs) <- results, nf <- nfs])

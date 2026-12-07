@@ -294,7 +294,6 @@ emitNative ei = do
         | pruneUnits = usedNative M.! h
         | otherwise = nativeUnit ("unit." ++ h) (unitConsOf h) unit
       reportTurnsOf = reportTurns opts codegen diagnostic
-      typedInput = prepareTypedInput linkedTgt
       typedLowering = reportTypedLowering
       checkWidth = checkBuiltinWidth opts
       -- Checked entries can be owned by the root (including contracts
@@ -461,6 +460,19 @@ emitNative ei = do
         Just plans -> either error id (M.traverseWithKey (\key input -> Regions.settle (plans M.! key) input) regionInputs)
       typedRegionPrograms = M.mapMaybe Regions.resultTyped regionArtifacts
       artifactRegions key = regionArtifacts M.! key
+      typedInput here prepared ext =
+        let local = NativeImports.readyProgram prepared `M.union` NativeImports.readyTemplates prepared
+            homeNames = M.keysSet (Regions.resultProgram (artifactRegions here))
+            byOwner = M.fromListWith S.union
+              [(NativeImports.declarationHome entry, S.singleton n)
+              | (n, entry) <- M.toList (M.restrictKeys (NativeImports.readyImports prepared)
+                  (M.keysSet (NativeImports.readyTemplates prepared)))]
+            forOwner key names = prepareTypedInput linkedTgt (artifactRegions key) names ext local
+            elided = Linked.artifactElided (artifactOf here) `S.intersection` homeNames
+            (report, ownBuilders, placed) = forOwner here (homeNames `S.difference` elided)
+            extraOwners = if S.null elided then byOwner else M.insert here elided byOwner
+            builders = [bs | (key, names) <- M.toList extraOwners, (_, Just bs, _) <- [forOwner key names]]
+        in (report, fmap (\bs -> M.unions (bs : builders)) ownBuilders, placed)
       ready templates key exps prog =
         either (\reason -> hPutStrLn stderr reason >> exitFailure) pure (NativeImports.prepareEmissionWithImports templates declarations key exps prog)
       importedPrivateNames =
@@ -536,7 +548,7 @@ emitNative ei = do
             prog <- own specialized
             prepared <- ready M.empty (Linked.artifactId artifact) exps (prog `M.union` erasedConstructorStubs prog)
             let unitExt = NativeImports.importArities prepared `M.union` M.union (if oArc opts then arcExterns else M.empty) ext
-            (lowered, typedFns, placedNames) <- typedInput placed (M.keysSet unitProgram `S.difference` elide) unitExt (NativeImports.readyProgram prepared `M.union` NativeImports.readyTemplates prepared)
+            let (lowered, typedFns, placedNames) = typedInput (Linked.artifactId artifact) prepared unitExt
             let emission =
                   emitTypedProductProgramWithImports
                     typedFns
@@ -691,9 +703,8 @@ emitNative ei = do
       Linked.RootArtifact
       (if oArc opts then M.keysSet rootProg else Linked.artifactExports (artifactOf Linked.RootArtifact))
       (rootProg `M.union` erasedConstructorStubs rootProg)
-  let rootEmitted = M.keysSet (Regions.resultProgram (artifactRegions Linked.RootArtifact)) `S.difference` Linked.artifactElided (artifactOf Linked.RootArtifact)
-      rootExt = NativeImports.importArities rootReady `M.union` extFor
-  (rootLowered, rootTypedFns, rootPlacedNames) <- typedInput (artifactRegions Linked.RootArtifact) rootEmitted rootExt (NativeImports.readyProgram rootReady `M.union` NativeImports.readyTemplates rootReady)
+  let rootExt = NativeImports.importArities rootReady `M.union` extFor
+  let (rootLowered, rootTypedFns, rootPlacedNames) = typedInput Linked.RootArtifact rootReady rootExt
   let rootEmission =
         emitTypedProductProgramWithImports
           rootTypedFns

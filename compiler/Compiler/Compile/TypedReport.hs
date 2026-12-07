@@ -86,8 +86,8 @@ reportTurns opts codegen diagnostic result =
 -- The typed lowering of a unit: every function it emits, lowered from its
 -- typed body (docs/2026-12-07-PIPELINE-STEP-6-ONE-LOWERING.md). The ARC
 -- profile is given none: its program is the ownership pass's Core.
-prepareTypedInput :: Target -> Regions.Result -> S.Set String -> M.Map String Int -> Prog -> IO (TypedLowering.Lowered, Maybe (M.Map String FunctionBuilder), S.Set String)
-prepareTypedInput linkedTgt result emitted extArities local = do
+prepareTypedInput :: Target -> Regions.Result -> S.Set String -> M.Map String Int -> Prog -> (TypedLowering.Lowered, Maybe (M.Map String FunctionBuilder), S.Set String)
+prepareTypedInput linkedTgt result emitted extArities local =
   let placedNames = Regions.resultPlacedNames result
       lowered =
         TypedLowering.typedFunctions
@@ -97,8 +97,7 @@ prepareTypedInput linkedTgt result emitted extArities local = do
           (Regions.resultTyped result)
           emitted
           local
-  pure
-    ( lowered,
+  in ( lowered,
       if tgtArc linkedTgt then Nothing else Just (TypedLowering.loweredBuilders lowered),
       placedNames `S.difference` TypedLowering.loweredPlaced lowered
     )

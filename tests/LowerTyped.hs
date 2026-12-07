@@ -8,7 +8,8 @@ import Codegen.IR (Width (..))
 import qualified Codegen.IR as I
 import Codegen.Target.RV (RVHart (..))
 import Codegen.Target.Common (noTune, publicSymbols)
-import Core.Opt.ProductParameters (emptyProductParameters)
+import Compiler.DataLayout (Kind (KI))
+import Core.Opt.ProductParameters (emptyProductParameters, withCheckedKinds)
 import qualified Data.Set as S
 import qualified Codegen.Lower as Lower
 import qualified Codegen.LowerTyped as Typed
@@ -392,4 +393,20 @@ main = do
               Typed.lowerFn kernels m2Policy layout prog M.empty kernelHal scale) of
           (Right a, Right b) -> show a == show b
           _ -> False)
+  -- The template supplies eligibility information. Its owner's builder supplies
+  -- the native callback, even when the owner emits in a different artifact.
+  let caller = scale {functionBody = mapOf "inc" (local vv)}
+      callers = M.singleton "scale" (["v"], app "Vec.map" [CVar "inc", CVar "v"])
+      template = M.singleton "inc" (["x"], app "+" [CVar "x", CInt 1])
+      kinds = withCheckedKinds [("inc", ["x"], ([Just KI], Just KI))] emptyProductParameters
+      fromTyped fn r h = Typed.lowerFn r (tgtPolicy target) layout (M.union callers template) M.empty h fn
+      emitBorrowed callbacks = emitTypedProductProgramWithImports
+        (Just (M.insert "scale" (fromTyped caller) callbacks)) S.empty kinds S.empty template
+        target False True [] M.empty (publicSymbols S.empty) S.empty callers
+      borrowed k = emitBorrowed (M.singleton "inc" (fromTyped (Function "inc" [binder 51 "x" tInt] (int k))))
+      absent = emRefusals (emitBorrowed M.empty)
+  check "borrowed kernel callback requires a typed owner"
+    (any ((== "missing typed kernel callback: inc") . snd) absent)
+  check "changing the imported typed body changes native kernel emission"
+    (null (emRefusals (borrowed 7)) && emNative (borrowed 7) /= emNative (borrowed 9))
   putStrLn "LowerTyped: fib, guarded match tail, covered Bool case, and typed region bodies agree with erased lowering; refusals hold; emission takes agreeing typed functions and reports a differing one; kernel sites"
