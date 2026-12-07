@@ -889,3 +889,12 @@ word ownership from the parameter plan and flat-product ownership from its field
 CorePipeline and RepresentationSpecialization passed. The checked RV64 ARC
 fixture printed `AUTOMATIC ARC HOLDS` in QEMU with a 16 KiB heap. All 41,368
 load bytes matched the previous fixture image.
+
+
+### Physical admission of raw functions and interrupt handlers
+
+ARC revision 34 verifies the physical call graph of every raw root and
+interrupt handler after lowering. Each phase checks its own program using
+the same unit mode. An unused product parameter can occupy multiple argument
+registers even when every expression in the body is scalar. Physical arity
+therefore has to be checked independently of which expressions use products.

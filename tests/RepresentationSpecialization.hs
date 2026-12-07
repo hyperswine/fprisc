@@ -538,7 +538,7 @@ productValuesCheck = do
     (Arc.lowerUnit Arc.RawUnit 8 ownedLayouts True S.empty ownedSignatures ownedProgram)
   let (ownedRepresented,ownedProof,_)=right (R.solveDirect 8 ownedLayouts True S.empty ownedSignatures ownedProgram)
   refused "owned products in interrupt entry" "owned-reference products"
-    (Interrupt.checkInterruptWithProducts (expressionFacts ownedProof)
+    (Interrupt.checkSource Arc.OwnedUnit (expressionFacts ownedProof) S.empty
       (M.singleton "machineInterrupt" (ownedRepresented M.! "identity")))
   check "product capacity is a target constraint"
     (productLayout 1 layout "pair"==Nothing && productLayout 2 layout "pair"==Just (ProductShape 901 0 [ProductWord RawWord False,ProductWord RawWord False]))
@@ -609,18 +609,24 @@ rawProductsCheck = do
   refused "a raw public boxed parameter is refused" "pinned boundary"
     (lower (S.singleton "get") signatures source)
   refused "an exported constructor stub is checked even when unused" "heap construction"
-    (Interrupt.checkRawUnitWithProducts mempty (S.singleton "make") (M.restrictKeys source (S.singleton "make")))
+    (Interrupt.checkSource Arc.RawUnit mempty (S.singleton "make") (M.restrictKeys source (S.singleton "make")))
   let wide=M.insert "wide" (["a","b","c","d","e"],CProj 0 (CVar "a")) source
       wideSigs=M.insert "wide" (ClosedSignature (replicate 5 pair) wordRep) signatures
   refused "raw physical arguments are checked after expansion" "after product expansion"
     (lower S.empty wideSigs wide)
+  let unusedSignature=M.singleton "wide" (ClosedSignature (wordRep:replicate 4 pair) wordRep)
+      unusedBody=M.singleton "wide" (["w","a","b","c","d"],CVar "w")
+      (_,unusedFacts,_)=right (R.solveDirect 8 layouts True S.empty unusedSignature unusedBody)
+  check "unused product parameters leave no product expression" (all ((==Nothing) . valueProduct) (expressionFacts unusedFacts))
+  refused "unused product parameters still consume physical argument registers" "after product expansion"
+    (lower S.empty unusedSignature unusedBody)
   let handler=M.insert "machineInterrupt" (["cause","pc","value"],call "Mem.write64"
         [call "Addr.ofI64" [CVar "pc"],call "get" [call "make" [CVar "cause"]]]) source
       handlerSigs=M.insert "machineInterrupt" (ClosedSignature (replicate 3 wordRep) (Just (DataRep 0))) signatures
       (lowered,_)=right (Arc.lowerUnit Arc.OwnedUnit 8 layouts True S.empty handlerSigs handler)
   check "interrupt helpers use checked products without materialization"
     (not ("CMk 901" `isInfixOf` show lowered))
-  let interrupt params body=Interrupt.checkInterruptWithProducts mempty
+  let interrupt params body=Interrupt.checkSource Arc.OwnedUnit mempty S.empty
         (M.fromList [("machineInterrupt",(params,body)),("helper",([],CStr "heap value"))])
   check "handler parameters and lets shadow global helper names"
     (interrupt ["helper"] (CVar "helper")==Right ["machineInterrupt"] &&
@@ -629,7 +635,7 @@ rawProductsCheck = do
     (interrupt [] (CLet "helper" (CVar "helper") (CInt 1)))
   refused "shadowed panic is an indirect call" "indirect application"
     (interrupt ["error"] (call "error" [CStr "literal"]))
-  let physical p=Interrupt.checkLoweredProducts False ["entry"] (M.singleton "entry" ([],p))
+  let physical p=Interrupt.checkLowered Arc.RawUnit ["entry"] (M.singleton "entry" ([],p))
   check "raw equality adapters are declared and admitted at their physical arity"
     (all (\n -> M.lookup n Arc.arcExterns == Just 2 &&
       physical (call n [CInt 0,CInt 1]) == Right ()) ["$arc.rawEq","$arc.rawNe","$arc.F32eq","$arc.F64ne"])

@@ -10,17 +10,15 @@ module Arc
     arcRev,
   ) where
 
-import Control.Monad (when)
-import Data.Maybe (isJust)
 import qualified Data.Map.Strict as M
 import qualified Data.Set as S
-import Interrupt (checkInterruptWithProducts, checkRawUnitWithProducts, checkLoweredProducts)
+import Interrupt (UnitMode(..), checkSource, checkLowered)
 import Representation (solveUnit)
 import qualified Arc.Products as Products
 import qualified Arc.Uniform as Uniform
 import Representation.Primitives (adapterArities)
 import Representation.Types
-import Core.Syntax (Core(..), Prog, Name)
+import Core.Syntax (Core(..), Prog, Name, directConstructor)
 
 arcExterns :: M.Map String Int
 arcExterns = M.fromList [("$arc.retain",1),("$arc.release",1),("$arc.setLayout",2)]
@@ -28,9 +26,7 @@ arcExterns = M.fromList [("$arc.retain",1),("$arc.release",1),("$arc.setLayout",
 
 -- Bump when ownership lowering or its runtime ABI changes: keys unit caches.
 arcRev :: Int
-arcRev = 33
-
-data UnitMode = OwnedUnit | RawUnit deriving Eq
+arcRev = 34
 
 lowerUnit :: UnitMode -> Int -> LayoutTable -> Bool -> S.Set String -> M.Map String CallSignature -> Prog -> Either String (Prog, [(String,String)])
 lowerUnit mode capacity layouts typeSpec pinned declarations input = do
@@ -42,13 +38,9 @@ lowerUnit mode capacity layouts typeSpec pinned declarations input = do
     RawUnit -> pure (Uniform.directEntries declarations input)
   (prog,facts,decls) <-
     solveUnit shapes layouts typeSpec pinned constructors entries
-  let values = expressionFacts facts
-  roots <- case mode of
-    OwnedUnit -> checkInterruptWithProducts values prog
-    RawUnit -> checkRawUnitWithProducts values pinned prog
+  roots <- checkSource mode (expressionFacts facts) pinned prog
   (result, entryNames) <- Products.lowerProducts instrument pinned prog facts
-  when (not (null roots) && any (isJust . valueProduct) values) $
-    checkLoweredProducts instrument (map (entryNames M.!) roots) result
+  checkLowered mode (map (entryNames M.!) roots) result
   let managedMain = instrument && maybe True ((== Managed) . valueKind . solvedValue facts) (snd <$> M.lookup "main" prog)
   pure (M.insert "$arc.mainManaged" ([],CInt (if managedMain then 1 else 0)) result, decls)
 
@@ -61,8 +53,8 @@ constructorStubs shapes layouts input=M.mapMaybe stub input
   where
     eligible=S.fromList ([(tid,v) | ScalarLayoutDef tid v _<-M.elems layouts]
       ++ [(tid,v) | shape<-M.elems shapes,let (tid,v,_)=productParts shape])
-    stub (ps,b)=case strip b of
-      CMk tid v fs | S.member (tid,v) eligible,map strip fs==map CVar ps->Just (tid,v,length ps)
-      _->Nothing
+    stub def = do
+      con@(tid,v,_) <- directConstructor strip def
+      if S.member (tid,v) eligible then Just con else Nothing
     strip (CRequireRep _ value)=strip value
     strip value=value

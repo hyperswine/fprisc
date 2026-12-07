@@ -4,7 +4,7 @@
 {-# LANGUAGE LambdaCase #-}
 -- The native Core syntax and lexical queries, independent of parsing/inference.
 -- Constructor order and Binary encoding remain compatible with FPRISC.Core.
-module Core.Syntax (Name, Core(..), Prog, representationNode, traverseCoreChildren, substituteCore, occurs, freeVars, assumptionText, isAssumption, withoutAssumptions,
+module Core.Syntax (Name, Core(..), Prog, directConstructor, representationNode, traverseCoreChildren, substituteCore, occurs, freeVars, assumptionText, isAssumption, withoutAssumptions,
   ProductMarker(..), productMarker, packName, valueName, spineOf, floatLitBits
 ) where
 import Representation.Contract (Rep)
@@ -36,6 +36,14 @@ data Core
   deriving (Show, Eq, Ord, Generic, NFData, Binary)
 
 type Prog = M.Map Name ([Name], Core)
+
+-- Recognize a constructor forwarding its parameters once, in source order.
+-- Each phase specifies which representation annotations it may look through.
+directConstructor :: (Core -> Core) -> ([Name],Core) -> Maybe (Int,Int,Int)
+directConstructor inspect (params,body) = case inspect body of
+  CMk tid variant fields | map inspect fields == map CVar params ->
+    Just (tid,variant,length params)
+  _ -> Nothing
 
 -- Inspect the operation while keeping the original occurrence for evidence lookup.
 representationNode :: Core -> Core

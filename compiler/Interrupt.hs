@@ -3,13 +3,11 @@
 -- on lifted Core before ownership instrumentation. Raw memory remains unsafe:
 -- the programmer must not touch the allocator, ARC objects or reserved stacks.
 module Interrupt
-  (checkInterruptWithProducts, checkRawUnitWithProducts,
-   checkLoweredProducts) where
+  (UnitMode(..), checkSource, checkLowered) where
 import Core.Primitives (linkerSymbolPrefix)
-import Core.Syntax (Core(..), Prog, spineOf, representationNode)
+import Core.Syntax (Core(..), Prog, directConstructor, spineOf, representationNode, ProductMarker(..), productMarker)
 import Representation.Primitives (primitiveShape, adapterArities)
 import Representation.Types (OccurrenceFacts,occurrenceFact,ValueFacts(..),productOwners,productParts,productFields)
-import Core.Syntax (ProductMarker(..),productMarker)
 import Core.Opt.PairReturns (productWorkerWidth)
 import Control.Monad.State.Strict (evalStateT,get,modify,lift)
 import Control.Monad (foldM, unless)
@@ -17,15 +15,17 @@ import Data.List (isPrefixOf)
 import qualified Data.Map.Strict as M
 import qualified Data.Set as S
 
-checkInterruptWithProducts :: OccurrenceFacts ValueFacts -> Prog -> Either String [String]
-checkInterruptWithProducts facts prog
-  | M.notMember "machineInterrupt" prog = Right []
-  | otherwise = checkFrom facts "interrupt contract" handlerPrim prog ["machineInterrupt"]
+data UnitMode = OwnedUnit | RawUnit deriving Eq
+
+contractName :: UnitMode -> String
+contractName OwnedUnit = "interrupt contract"
+contractName RawUnit = "raw unit"
 
 -- Known representation conversions may allocate on promotion or release on
 -- demotion. Both checks exclude them, including their physical adapters.
-admittedPrimitive :: (String -> Bool) -> String -> Bool
-admittedPrimitive policy n = not ("$uniform." `isPrefixOf` n) && primitiveShape n /= Nothing && policy n
+admittedPrimitive :: UnitMode -> String -> Bool
+admittedPrimitive mode n = not ("$uniform." `isPrefixOf` n) && primitiveShape n /= Nothing &&
+  case mode of OwnedUnit -> handlerPrim n; RawUnit -> rawPrim n
 
 -- A handler may not touch the allocator or interrupt control.
 handlerPrim :: String -> Bool
@@ -47,29 +47,21 @@ rawPrim n = n `notElem`
 -- temporaries, which is the allocator, which ... (the first heap.fpr
 -- image died exactly that way).  Unlike a handler, a raw unit may touch
 -- CSRs and interrupt control: drivers live here.
-checkRawUnitWithProducts :: OccurrenceFacts ValueFacts -> S.Set String -> Prog -> Either String [String]
-checkRawUnitWithProducts facts pinned prog =
-  checkFrom facts "raw unit" rawPrim prog (rawRoots pinned prog)
-
--- Uncalled constructor stubs may be present in every unit. An exported stub
--- is callable from outside, so it must satisfy the raw contract as a root.
-rawRoots :: S.Set String -> Prog -> [String]
-rawRoots pinned prog = [n | (n,(ps,b))<-M.toList prog, S.member n pinned || not (isStub ps (representationNode b))]
+checkSource :: UnitMode -> OccurrenceFacts ValueFacts -> S.Set String -> Prog -> Either String [String]
+checkSource mode facts pinned prog = roots <$ foldM visit S.empty roots
   where
-    isStub ps (CMk _ _ fs) = map representationNode fs == map CVar ps
-    isStub _ _ = False
-
-checkFrom :: OccurrenceFacts ValueFacts -> String -> (String -> Bool) -> Prog -> [String] -> Either String [String]
-checkFrom facts what allowedPrim prog roots = roots <$ foldM visit S.empty roots
-  where
-    bad msg = Left ("automatic ARC: " ++ what ++ ": " ++ msg)
+    roots = case mode of
+      OwnedUnit -> ["machineInterrupt" | M.member "machineInterrupt" prog]
+      -- A pinned constructor is callable from outside the raw unit.
+      RawUnit -> [n | (n,def)<-M.toList prog, S.member n pinned || directConstructor representationNode def == Nothing]
+    bad msg = Left ("automatic ARC: " ++ contractName mode ++ ": " ++ msg)
     visit seen n
       | S.member n seen = Right seen
       | otherwise = case M.lookup n prog of
           Just (ps,b) -> do
             unless (length ps <= 8) $ bad (n ++ " exceeds the register-only argument ABI")
             either (Left . (++ " (in " ++ n ++ ")")) Right (walk (S.fromList ps) (S.insert n seen) b)
-          Nothing -> if admittedPrimitive allowedPrim n || linkerSymbolPrefix `isPrefixOf` n then Right seen else bad ("call to " ++ n ++ " may allocate or alter interrupt control")
+          Nothing -> if admittedPrimitive mode n || linkerSymbolPrefix `isPrefixOf` n then Right seen else bad ("call to " ++ n ++ " may allocate or alter interrupt control")
     walk bound seen e | Just shape<-(occurrenceFact facts e >>= valueProduct),or (productOwners shape) =
       bad "owned-reference products are not admitted here"
     walk bound seen e = case representationNode e of
@@ -108,14 +100,12 @@ checkFrom facts what allowedPrim prog roots = roots <$ foldM visit S.empty roots
 -- establishes that ordinary values are raw scalars or immortal/tagged values.
 data PhysicalValue = WordValue | ProductValue Int | Stops deriving (Eq,Show)
 
-checkLoweredProducts :: Bool -> [String] -> Prog -> Either String ()
-checkLoweredProducts handler roots prog = evalStateT (mapM_ visit roots) S.empty
+checkLowered :: UnitMode -> [String] -> Prog -> Either String ()
+checkLowered mode roots prog = evalStateT (mapM_ visit roots) S.empty
   where
-    what=if handler then "interrupt contract" else "raw unit"
-    bad msg=lift (Left ("automatic ARC: "++what++": "++msg))
-    allowedSource = admittedPrimitive (if handler then handlerPrim else rawPrim)
-    adapters=adapterArities allowedSource `M.union`
-      M.fromList [(n,1) | handler,n<-["$arc.retain","$arc.release"]]
+    bad msg=lift (Left ("automatic ARC: "++contractName mode++": "++msg))
+    adapters=adapterArities (admittedPrimitive mode) `M.union`
+      M.fromList [(n,1) | mode==OwnedUnit,n<-["$arc.retain","$arc.release"]]
     result n=maybe WordValue ProductValue (productWorkerWidth n)
     compatible Stops _=True
     compatible a b=a==b
