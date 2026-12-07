@@ -50,6 +50,27 @@ fresh s = let f = summaryFn s; flow = analyze f
              && definitionBlocks s == M.fromList [(v,bId b) | b <- fnBlocks f, (v,_) <- blockDefs b]
              && instructionDefs s == M.fromList defs && all (\(v,n) -> useCount s v == n) (M.toList counts) && summaryFlow s == flow && summaryLoops s == naturalLoops flow
 
+checkEdgeEdits :: IO ()
+checkEdgeEdits = do
+  let entry = BId 0
+      join = BId 1
+      dead = BId 2
+      predV = VId 0
+      x = VId 1
+      y = VId 2
+      result = VId 3
+      branch arg = Block entry [(predV,TPred),(x,TInt),(y,TInt)] []
+        (TCondBr predV join [x] join [arg])
+      body arg = Fn "edgeArgs" [] TInt entry
+        [branch arg, Block join [(result,TInt)] [] (TRet result), Block dead [(VId 4,TInt)] [] (TBr join [VId 4])]
+      old = summarize (body y)
+      new = carry old (body x)
+      atJoin index s = M.findWithDefault [] join (index s)
+  check "parallel edges retain independent operands and a disconnected predecessor"
+    (atJoin incomingArguments old == [(dead,[VId 4]),(entry,[y]),(entry,[x])])
+  check "operand edits refresh incoming arguments without invalidating flow"
+    (kept old (body x) && atJoin liveIncomingArguments new == [(entry,[x]),(entry,[x])])
+
 checkVerificationEdits :: IO ()
 checkVerificationEdits = do
   let one name args term = Fn name [] TInt (BId 0) [Block (BId 0) args [] term]
@@ -76,6 +97,7 @@ checkVerificationEdits = do
 
 main :: IO ()
 main = do
+  checkEdgeEdits
   checkVerificationEdits
   totals <- fmap concat $ mapM run
     [m2Policy, m2Policy {polEarlyLoops = True}, m2Policy {polProfile = Rv32},

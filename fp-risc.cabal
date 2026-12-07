@@ -236,6 +236,7 @@ library
       Codegen.VectorRead
       Codegen.StringRead
       Codegen.ControlFlow
+      Codegen.ValueLiveness
       Codegen.Summary
       Codegen.Interval
       Codegen.RawInts

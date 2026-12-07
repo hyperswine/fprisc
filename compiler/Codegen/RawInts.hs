@@ -40,6 +40,7 @@ module Codegen.RawInts (versionRawInts, versionRawIntsWith, versionRawIntsOn, si
 
 import Codegen.ControlFlow
 import Codegen.LoopOptimize (rawLoopEntry)
+import qualified Codegen.ValueLiveness as VL
 import Codegen.Summary
 import Codegen.IR
 import Control.Monad (forM, forM_, replicateM, unless, zipWithM)
@@ -128,23 +129,6 @@ closeBlock t = modify (\s -> s {stOut = Block (stCur s) (stParams s) (reverse (s
 setCv :: VId -> Rep -> Build ()
 setCv v r = modify (\s -> s {stCv = M.insert v r (stCv s)})
 
--- the values a block needs on entry (of `tracked`), given what it must
--- leave live; `from` skips the instructions before that index
-liveFrom :: S.Set VId -> Block -> Int -> S.Set VId -> S.Set VId
-liveFrom tracked b from out = foldr step (S.union out (track (termUses (bTerm b)))) (drop from (bInstrs b))
-  where
-    step (Instr d op) live = S.union (maybe live (\(v, _) -> S.delete v live) d) (track (opUses op))
-    track = S.fromList . filter (`S.member` tracked)
-
-liveIns :: S.Set VId -> [Block] -> M.Map BId (S.Set VId)
-liveIns tracked blocks = go (M.fromList [(bId b, S.empty) | b <- blocks])
-  where
-    go m =
-      let m' = foldr (\b acc -> M.insert (bId b) (inOf acc b) acc) m blocks
-       in if m' == m then m else go m'
-    inOf m b = S.difference (liveFrom tracked b 0 (outOf m b)) (S.fromList (map fst (bParams b)))
-    outOf m b = S.unions [M.findWithDefault S.empty t m | (t, _) <- termSuccs (bTerm b)]
-
 -- F64.ofInt's runtime entry (Codegen.Expression: an operand not statically TInt)
 ofIntCall :: Bool -> Op -> Maybe VId
 ofIntCall True (OCall (Callee _ (Foreign "fpr_prim_fn_F64_x2eofInt") _ _) [a]) = Just a
@@ -174,14 +158,15 @@ versionAt floats summary h
     defOp = instructionDefs summary
     tyOf v = M.findWithDefault TVal v defTy
     inR v = maybe False inRegion (M.lookup v defBlock)
-    outsideEdges = [() | b <- fnBlocks fn, S.member (bId b) live, not (inRegion (bId b)), (t, _) <- termSuccs (bTerm b), t == h]
+    incoming = liveIncomingArguments summary
+    outsideEdges = filter (not . inRegion . fst) (M.findWithDefault [] h incoming)
     nextV = nextValue summary
     nextB = nextBlock summary
 
     -- every edge's arguments, by the parameter they bind
     argsOf = M.fromListWith (++)
-      [ (p, [(bId b, a)])
-      | b <- fnBlocks fn, S.member (bId b) live, (t, as) <- termSuccs (bTerm b)
+      [ (p, [(source, a)])
+      | (t, edges) <- M.toList incoming, (source, as) <- edges
       , Just tb <- [M.lookup t byId], ((p, _), a) <- zip (bParams tb) as ]
     paramBlock = M.fromList [(p, bId b) | b <- fnBlocks fn, (p, _) <- bParams b]
 
@@ -245,9 +230,9 @@ versionAt floats summary h
       | b <- regionBlocks, (k, Instr (Just (v, TVal)) op) <- zip [0 ..] (bInstrs b)
       , case op of OTag {} -> False; _ -> True ]
     regionDefs = S.fromList [v | b <- regionBlocks, (v, _) <- blockDefs b]
-    liveIn0 = liveIns regionDefs regionBlocks
-    liveAfter b k = liveFrom regionDefs b (k + 1)
-      (S.unions [M.findWithDefault S.empty t liveIn0 | (t, _) <- termSuccs (bTerm b)])
+    liveIn0 = VL.liveIns (`S.member` regionDefs) regionBlocks
+    liveAfter b k = VL.liveFrom (`S.member` regionDefs) b (k + 1)
+      (VL.liveOut liveIn0 b)
     -- a split carries the live values as parameters: tagged and raw words
     -- and predicates (a test before the branch on an earlier comparison, as
     -- when both arguments of `both (p x) (q x)` are evaluated first); no
@@ -354,7 +339,7 @@ versionAt floats summary h
           reach seen (x : xs)
             | S.member x seen || x == h || S.notMember x genericIds = reach seen xs
             | otherwise = reach (S.insert x seen) (maybe [] (map fst . termSuccs . bTerm) (M.lookup x genById) ++ xs)
-          liveG = liveIns regionDefs generic0
+          liveG = VL.liveIns (`S.member` regionDefs) generic0
           extra x = S.toList (M.findWithDefault S.empty x liveG)
       -- 2. those blocks take their live values as parameters
       hats <- fmap M.fromList $ forM [(x, v) | x <- S.toList rc, v <- extra x] $ \k -> (k,) <$> freshV

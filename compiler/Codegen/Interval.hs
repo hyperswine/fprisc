@@ -91,11 +91,7 @@ dischargeWith width summary
     rawDefs = M.fromList [(v, op) | Instr (Just (v, _)) op <- instrs]
     -- Single-edge block parameters (such as splitEntryValues copies) denote
     -- the exact value passed on that unique dominating edge.
-    inEdgesMap = M.fromListWith (++)
-      [ (target, [(bId b, args)])
-      | b <- fnBlocks fn
-      , S.member (bId b) liveBlocks
-      , (target, args) <- termSuccs (bTerm b) ]
+    inEdgesMap = liveIncomingArguments summary
     aliasesWith pre = M.fromList
       [ (param, arg)
       | b <- fnBlocks fn

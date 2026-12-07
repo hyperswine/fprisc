@@ -19,6 +19,7 @@ module Codegen.Pressure
   ( Pressure (..), loopPressure, fitsBudget, clobbersRegisters,
   ) where
 
+import qualified Codegen.ValueLiveness as VL
 import Codegen.IR
 import Codegen.Policy (RegisterBudget (..))
 import Data.List (foldl')
@@ -75,21 +76,10 @@ loopPressure budget inlineFloats fn members =
     isFloat v = M.findWithDefault False v classes
     count vs = let (f, g) = S.partition isFloat vs in (S.size g, S.size f)
     params b = S.fromList (map fst (bParams b))
-    -- block live-in sets by the usual backward fixpoint; a terminator's
-    -- arguments are uses in its block, a target's parameters are defined
-    -- at the target's entry
-    transfer out b =
-      let tailLive = S.union out (S.fromList (termUses (bTerm b)))
-          inner = foldr (\(Instr d op) live -> S.union (S.fromList (opUses op)) (maybe live (\(v, _) -> S.delete v live) d)) tailLive (bInstrs b)
-       in inner S.\\ params b
-    liveOut ins b = S.unions [M.findWithDefault S.empty t ins | (t, _) <- termSuccs (bTerm b)]
-    fixpoint ins =
-      let next = M.fromList [(bId b, transfer (liveOut ins b) b) | b <- fnBlocks fn]
-       in if next == ins then ins else fixpoint next
-    ins0 = fixpoint (M.fromList [(bId b, S.empty) | b <- fnBlocks fn])
+    ins0 = VL.liveIns (const True) (fnBlocks fn)
     -- walk one block backwards, recording each point
     visit acc b =
-      let out = S.union (liveOut ins0 b) (S.fromList (termUses (bTerm b)))
+      let out = S.union (VL.liveOut ins0 b) (S.fromList (termUses (bTerm b)))
           step (live, p) (Instr d op) =
             let born = maybe S.empty (S.singleton . fst) d
                 after = live S.\\ born

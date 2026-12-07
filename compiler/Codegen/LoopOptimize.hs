@@ -40,12 +40,12 @@ moveWhere wanted budget inlineFloats summary=
           members=loopBlocks loop
           defs=definitionBlocks current
           dominates d b=S.member d (M.findWithDefault S.empty b (dominators flow))
-          incoming=M.fromListWith (++) [(target,[args]) | b<-fnBlocks f,(target,args)<-termSuccs (bTerm b)]
+          incoming=incomingArguments current
           -- Inlined callbacks take captures as block parameters. Resolve
           -- single-source copies only when their source strictly dominates
           -- the parameter; loop-carried/conditional phis stay untouched.
           aliases=M.fromList [(param,arg) | b<-fnBlocks f,bId b/=fnEntry f,
-            Just [args]<-[M.lookup (bId b) incoming],((param,_),arg)<-zip (bParams b) args,
+            Just [(_,args)]<-[M.lookup (bId b) incoming],((param,_),arg)<-zip (bParams b) args,
             Just d<-[M.lookup arg defs],d/=bId b,dominates d (bId b)]
           resolve v=maybe v resolve (M.lookup v aliases)
           available moved v=S.member v moved || maybe False (\d->S.notMember d members && dominates d pre) (M.lookup (resolve v) defs)
@@ -163,7 +163,7 @@ carryRawWith s0=go s0 (12::Int)
       preBlock<-M.lookup pre byId
       TBr h' preArgs<-Just (bTerm preBlock)
       if h'==h && h/=fnEntry fn then Just () else Nothing
-      let latchArgs=[args | b<-fnBlocks fn,bId b/=pre,(t,args)<-termSuccs (bTerm b),t==h]
+      let latchArgs=[args | (source,args)<-M.findWithDefault [] h (incomingArguments s),source/=pre]
           tagged a=case M.lookup a defs of Just (OTag x)->Just x; _->Nothing
           untags p=[w | b<-fnBlocks fn,Instr (Just (w,TInt)) (OUntag q)<-bInstrs b,q==p]
       (k,(p,_))<-listToMaybe [(k,pt) | (k,pt@(p,TVal))<-zip [0..] (bParams header),
@@ -216,7 +216,7 @@ carryRawI64With s0=go s0 (12::Int)
       preBlock<-M.lookup pre byId
       TBr h' preArgs<-Just (bTerm preBlock)
       if h'==h && h/=fnEntry fn then Just () else Nothing
-      let latchArgs=[args | b<-fnBlocks fn,bId b/=pre,(t,args)<-termSuccs (bTerm b),t==h]
+      let latchArgs=[args | (source,args)<-M.findWithDefault [] h (incomingArguments s),source/=pre]
           boxed a=case M.lookup a defs of Just (OMake 9004 4 [_,x])->Just x; _->Nothing
           -- the OAddress of p and the bit loads through it
           addrs p=S.fromList [a | b<-fnBlocks fn,Instr (Just (a,TAddr)) (OAddress q)<-bInstrs b,q==p]

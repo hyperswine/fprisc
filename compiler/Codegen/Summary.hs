@@ -14,7 +14,7 @@
 -- is the check; a pass never asserts that it preserved anything.
 module Codegen.Summary
   ( Summary, summarize, carry, kept,
-    summaryFn, summaryEntrySignature, summaryFlow, summaryOrder, pruneUnreachable, mergeLinearEdge, summaryLoops, summaryCyclic, summaryCycleBlocks, summaryBlocks, valueTypes, nextValue, nextBlock, definitionBlocks, instructionDefs, useCount ) where
+    summaryFn, summaryEntrySignature, summaryFlow, summaryOrder, pruneUnreachable, mergeLinearEdge, summaryLoops, summaryCyclic, summaryCycleBlocks, summaryBlocks, incomingArguments, liveIncomingArguments, valueTypes, nextValue, nextBlock, definitionBlocks, instructionDefs, useCount ) where
 import Codegen.ControlFlow
 import Codegen.IR
 import qualified Data.Set as S
@@ -47,6 +47,7 @@ data BodyFacts = BodyFacts
     homes :: M.Map VId BId,
     types :: M.Map VId Ty,
     nextValueNumber :: Int,
+    incoming :: M.Map BId [(BId,[VId])],
     blocks :: M.Map BId Block }
 
 indexBody :: Fn -> BodyFacts
@@ -55,6 +56,7 @@ indexBody fn = BodyFacts (entrySignature fn) (countOperands fn)
   (M.fromList [(v,bId b) | b <- fnBlocks fn, (v,_) <- blockDefs b])
   (M.fromList (concatMap blockDefs (fnBlocks fn)))
   (1 + maximum (0 : [n | b <- fnBlocks fn, (VId n,_) <- blockDefs b]))
+  (M.fromListWith (++) [(target,[(bId b,args)]) | b <- fnBlocks fn, (target,args) <- termSuccs (bTerm b)])
   (M.fromList [(bId b,b) | b <- fnBlocks fn])
 
 summaryEntrySignature :: Summary -> Maybe ([Ty],Ty)
@@ -72,6 +74,15 @@ instructionDefs = operations . bodyFacts
 
 definitionBlocks :: Summary -> M.Map VId BId
 definitionBlocks = homes . bodyFacts
+
+-- Parallel edges may carry different arguments even with the same target.
+-- Operand edits invalidate this index even when the control-flow shape survives.
+incomingArguments :: Summary -> M.Map BId [(BId,[VId])]
+incomingArguments = incoming . bodyFacts
+
+liveIncomingArguments :: Summary -> M.Map BId [(BId,[VId])]
+liveIncomingArguments summary = M.map (filter (\(source,_) -> S.member source live)) (incomingArguments summary)
+  where live = reachable (summaryFlow summary)
 
 summaryBlocks :: Summary -> M.Map BId Block
 summaryBlocks = blocks . bodyFacts

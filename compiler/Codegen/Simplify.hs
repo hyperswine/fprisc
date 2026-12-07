@@ -73,7 +73,7 @@ passesWith options=
   [ ("fold-conversions", cleanAfter foldDivisionConversions),
     ("forward-i64-bits", forwardI64Bits),
     ("forward-empty-blocks", on forwardEmptyBlocks),
-    ("forward-single-valued-parameters", on forwardSingleValued),
+    ("forward-single-valued-parameters", forwardSingleValued),
     ("branch-on-comparison", cleanAfter threadBooleanJoins),
     ("share-pure-in-block", cleanAfter (on sharePureInBlock))
   ] -- assumptions (Precond.assumeAtoms): read as facts, then gone, before
@@ -270,12 +270,13 @@ forwardEmptyBlocks fn = case M.keys forwards of
 -- edges come from blocks the parameter's block dominates. This is what makes
 -- a vector handle carried unchanged through nested loops, or handed back by
 -- an inlined callee's every exit, one value: its view is then formed once.
-forwardSingleValued :: Fn -> Fn
-forwardSingleValued fn
+forwardSingleValued :: Summary -> Fn
+forwardSingleValued summary
   | M.null final = fn
-  | otherwise = forwardSingleValued fn {fnBlocks = map rewrite (fnBlocks fn)}
+  | otherwise = forwardSingleValued (carry summary fn {fnBlocks = map rewrite (fnBlocks fn)})
   where
-    incoming = M.fromListWith (++) [(t, [as]) | b <- fnBlocks fn, (t, as) <- termSuccs (bTerm b)]
+    fn = summaryFn summary
+    incoming = M.map (map snd) (incomingArguments summary)
     single = M.fromList
       [ (p, x)
       | b <- fnBlocks fn, bId b /= fnEntry fn,

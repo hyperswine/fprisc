@@ -385,3 +385,16 @@ an out-of-range RV32 literal and a change that invalidates an unchanged
 caller. Hosted RV64 and macOS AArch64 produced byte-identical assembly with
 and without IR diagnostics for the increment fixture. Differential evaluation
 reported 42 for an input of 41 on both targets.
+
+### Branch arguments and SSA value liveness
+
+Each function summary indexes incoming branch arguments by destination and
+source. Two arms that branch to the same block retain their separate operand
+lists. Changing only an operand refreshes this index while preserving dominance
+and reachability. Parameter forwarding and loop motion use every incoming
+edge. Interval proofs and raw-integer loop versioning use reachable sources.
+
+Register-pressure estimation and raw-integer loop versioning now use the same
+backwards SSA value-liveness analysis. A region supplies its blocks and the
+values it tracks. Each block's definitions and upward-exposed uses are
+computed once per analysis, before the fixed point propagates successor uses.
