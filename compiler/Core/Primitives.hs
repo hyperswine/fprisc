@@ -1,8 +1,12 @@
-module Core.Primitives (corePrims, primArities, uPrims, fPrimsOf, fPrims, FloatWidth(..), floatWidthName,entryTickName) where
+module Core.Primitives (corePrims, primArities, uPrims, fPrimsOf, fPrims, FloatWidth(..), floatWidthName,entryTickName,linkerSymbolPrefix) where
 
 -- Compatibility spelling at the erasure boundary; typed Core uses EntryTick.
 entryTickName :: String
 entryTickName = "$fuel"
+
+-- Erased Core reserves this prefix for a literal native linker address.
+linkerSymbolPrefix :: String
+linkerSymbolPrefix = "$sym."
 
 data FloatWidth = Float32 | Float64 deriving (Eq, Show)
 floatWidthName :: FloatWidth -> String

@@ -80,6 +80,7 @@ verifyFunctionWith contracts (TypeContext linearTypes constructors) f = do
         require "global reference type disagrees with its scheme" (instanceOf sc (exprType e))
         pure used
       IntValue _ -> fixed (TC "Int")
+      LinkerAddress _ -> fixed (TC "Addr")
       StringValue _ -> fixed (TC "String")
       BoolValue _ -> fixed (TC "Bool")
       EntryTick -> fixed (TC "Unit")

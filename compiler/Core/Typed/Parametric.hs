@@ -154,6 +154,7 @@ transportClosure catalog name original physical = do
           Note x -> walk x
           BoolTest _ x -> walk x
           Fail _ -> pure ()
+          LinkerAddress _ -> pure ()
           IntValue _ -> pure ()
           StringValue _ -> pure ()
           BoolValue _ -> pure ()

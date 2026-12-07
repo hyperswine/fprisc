@@ -29,7 +29,7 @@ import Codegen.Target.RV.Export (adapterHeap, adapterStack, renderAdapter)
 import Compiler.CommandLine (CompileArguments (..))
 import Compiler.Compile.Link (linkAndOptimize)
 import Codegen.Policy (Policy (..), Profile (..))
-import Compiler.Compile.Support (arities, bindNames, fst3, nativeSummary, phaseTime, symbolize, writeWhole)
+import Compiler.Compile.Support (arities, bindNames, fst3, nativeSummary, phaseTime, writeWhole)
 import Compiler.Compile.Tables (renderRootTables)
 import Compiler.Compile.Target (TargetConfig (..), buildTargetConfig)
 import Compiler.Compile.TypedReport (checkBuiltinWidth, directCheck, prepareTypedInput, reportTurns, reportTypedLowering)
@@ -332,41 +332,24 @@ emitNative ei = do
       moduleFinal = tcModuleFinal targetCfg
       spec = True
       unitDir = takeDirectory out </> "units"
-      arcPrepared = NativeRep.prepareFor (Linked.artifactCore (artifactOf Linked.RootArtifact))
-      arcSignatures = fmap (\(signatures, layouts, _) -> (signatures, layouts)) arcPrepared
-      own prog =
-        if oArc opts
-          then do
-            (signatures, layouts, _) <- either (\e -> hPutStrLn stderr e >> exitFailure) pure arcPrepared
-            (lowered, declined) <-
-              either
-                (\e -> hPutStrLn stderr e >> exitFailure)
-                pure
-                ( ( (if oRaw opts then lowerRawWithProducts else lowerArcWithProducts)
-                      (if Options.cgPairReturns codegen then productBackendWidth (nativeMode >>= nmBackend) else 0)
-                  )
-                    layouts
-                    (Options.cgTypeSpec codegen)
-                    pinnedTypeSpec
-                    (M.restrictKeys signatures (M.keysSet prog))
-                    sourceExt
-                    prog
-                )
-            when (remarkMode /= Remark.Off) $
-              forM_ declined $ \(fn, why) ->
-                hPutStrLn stderr ("remark[type-spec] " ++ fn ++ ": " ++ why)
-            let dump = Options.diagCore diagnostic
-            forM_ [(n, d) | Just want <- [dump], (n, d) <- M.toList lowered, takeWhile (/= '@') n == want] $ \(n, d) ->
-              hPutStrLn stderr ("core " ++ n ++ ": " ++ show d ++ "\nnormalized: " ++ show (fmap normArc d))
-            pure lowered
-          else do
-            -- checked entries were inlined and had their vector reads planned
-            -- before erasure (Core.Typed.Inline, Core.Typed.VectorRead)
-            let inl = prog
-            let dump = Options.diagCore diagnostic
-            forM_ [(n, d) | Just want <- [dump], (n, d) <- M.toList inl, takeWhile (/= '@') n == want] $ \(n, d) ->
-              hPutStrLn stderr ("core " ++ n ++ ": " ++ show d)
-            pure inl
+      own arc prog = case arc of
+        Nothing -> dumpCore False prog
+        Just (signatures,layouts,_) -> do
+          let lower = if oRaw opts then lowerRawWithProducts else lowerArcWithProducts
+              capacity = if Options.cgPairReturns codegen then productBackendWidth (nativeMode >>= nmBackend) else 0
+          (lowered,declined) <- either (\e -> hPutStrLn stderr e >> exitFailure) pure
+            (lower capacity layouts (Options.cgTypeSpec codegen) pinnedTypeSpec
+              (M.restrictKeys signatures (M.keysSet prog)) sourceExt prog)
+          when (remarkMode /= Remark.Off) $
+            forM_ declined $ \(fn, why) ->
+              hPutStrLn stderr ("remark[type-spec] " ++ fn ++ ": " ++ why)
+          dumpCore True lowered
+      dumpCore normalized prog = do
+        forM_ (Options.diagCore diagnostic) $ \want ->
+          forM_ (M.toList prog) $ \(n,d) -> when (takeWhile (/= '@') n == want) $
+            hPutStrLn stderr ("core " ++ n ++ ": " ++ show d ++
+              if normalized then "\nnormalized: " ++ show (fmap normArc d) else "")
+        pure prog
       resultProducts placed = (if Options.cgTypeSpec codegen && oBase opts then id else withoutVariantResults) (Regions.resultProductParameters placed)
       mono products ns ext p = if not (Options.cgSpecialize codegen) || oArc opts then (p, products) else localNames products importedPrivateNames ns ext p
       checkedCallbackTargets =
@@ -485,10 +468,6 @@ emitNative ei = do
             | key <- M.keys (Linked.linkedArtifacts linked),
               key /= Linked.RootArtifact
           ]
-      rootProgRaw =
-        if oArc opts
-          then either error (\(_, _, p) -> p) arcPrepared
-          else Regions.resultProgram (artifactRegions Linked.RootArtifact)
       linkedProgram = M.unions [Regions.resultProgram (artifactRegions key) | key <- M.keys (Linked.linkedArtifacts linked)]
       linkedTgt = tgt
       importedCore =
@@ -539,16 +518,16 @@ emitNative ei = do
             pure (path, "cached")
           else do
             let (specialized, productParameters) = mono unitProducts (takeFileName path) M.empty unitProgram
-            prog <- own specialized
+            prog <- dumpCore False specialized
             prepared <- ready M.empty (Linked.artifactId artifact) exps (prog `M.union` erasedConstructorStubs prog)
-            let unitExt = NativeImports.importArities prepared `M.union` M.union (if oArc opts then arcExterns else M.empty) ext
+            let unitExt = NativeImports.importArities prepared `M.union` ext
             let (lowered, typedFns, placedNames) = typedInput (Linked.artifactId artifact) prepared unitExt
             let emission =
                   emitTypedProductProgramWithImports
                     typedFns
                     placedNames
                     productParameters
-                    (if oArc opts then S.empty else checkedCallbackTargets)
+                    checkedCallbackTargets
                     (NativeImports.readyTemplates prepared)
                     linkedTgt
                     rvv
@@ -569,10 +548,9 @@ emitNative ei = do
             applyReport (takeFileName path) (T.unpack packed)
             let count = M.size prog
             count `seq` pure (path, show count ++ " supercombinators")
-  timed "link-and-opt" $ do
+  arc <- timed "link-and-opt" $ do
     either (\reason -> hPutStrLn stderr reason >> exitFailure) (const (pure ())) linkedResult
     when (isJust (oCallables opts)) (CallableReport.writeReport (oCallables opts == Just "json") anchors linked)
-    when (oArc opts) $ either (\reason -> hPutStrLn stderr reason >> exitFailure) (const (pure ())) arcPrepared
     when (remarkMode `elem` [Remark.Hot, Remark.All]) (mapM_ (hPutStrLn stderr) trmcNotes)
     Remarks.writeRemarks
       remarkMode
@@ -584,6 +562,11 @@ emitNative ei = do
           fusionNotes
       )
     either (\reason -> hPutStrLn stderr reason >> exitFailure) (const (pure ())) declarationsResult
+    if oArc opts
+      then either (\reason -> hPutStrLn stderr reason >> exitFailure) (pure . Just)
+        (NativeRep.prepareFor (Linked.artifactCore (artifactOf Linked.RootArtifact)))
+      else pure Nothing
+  let rootProgRaw = maybe (Regions.resultProgram (artifactRegions Linked.RootArtifact)) (\(_,_,p) -> p) arc
   createDirectoryIfMissing True unitDir
   preludeOut <- timed "emit-prelude" $
     if oArc opts || null preludeTops
@@ -661,36 +644,25 @@ emitNative ei = do
     exitFailure
   checkWidth rootProgRaw
   reportTurnsOf (artifactRegions Linked.RootArtifact)
-  rootProgSym <- case symbolize rootProgRaw of
-    Left e -> hPutStrLn stderr ("error: " ++ e) >> exitFailure
-    Right p -> pure p
-  importedSym <-
-    if not (Options.cgSpecialize codegen) || oArc opts
-      then pure M.empty
-      else case symbolize importedCore of
-        Left e -> hPutStrLn stderr ("error: " ++ e) >> exitFailure
-        Right p -> pure p
-  boundarySignatures <-
-    if oArc opts && not (oRaw opts)
-      then either (\e -> hPutStrLn stderr e >> exitFailure) (pure . fst) arcSignatures
-      else pure M.empty
+  let importedTemplates = if Options.cgSpecialize codegen && not (oArc opts) then importedCore else M.empty
+  let boundarySignatures = maybe M.empty (\(signatures,_,_) -> signatures) arc
   checkedExports <-
     case (if oArc opts && not (oRaw opts) then Exports.prepareUniformExportsWith boundarySignatures else Exports.prepareExports)
       (if oHardFloat opts then HardFloat else SoftFloat)
       (oExports opts)
       tops0RL
-      (M.map (length . fst) rootProgSym)
+      (M.map (length . fst) rootProgRaw)
       (functionSymbol . checkedTarget) of
       Left err -> hPutStrLn stderr ("export " ++ Exports.exportSource err ++ ": " ++ Exports.exportMessage err) >> exitFailure
       Right checked -> pure checked
   let rootFacts =
         withImportedVariantResults
-          importedSym
+          importedTemplates
           [resultProducts placed | (key, placed) <- M.toList regionArtifacts, key /= Linked.RootArtifact]
           (resultProducts (artifactRegions Linked.RootArtifact))
-      (rootSpecialized, rootProductParameters) = mono rootFacts ("root" ++ take 12 rootHash) importedSym rootProgSym
-  let borrowed = M.restrictKeys importedSym importedPrivateNames
-  rootProg <- own rootSpecialized
+      (rootSpecialized, rootProductParameters) = mono rootFacts ("root" ++ take 12 rootHash) importedTemplates rootProgRaw
+  let borrowed = M.restrictKeys importedTemplates importedPrivateNames
+  rootProg <- own arc rootSpecialized
   rootReady <-
     ready
       borrowed
@@ -710,7 +682,7 @@ emitNative ei = do
           rvv
           spec
           imageExports
-          (NativeImports.importArities rootReady `M.union` extFor)
+          rootExt
           (NativeImports.readySymbols rootReady)
           (Linked.artifactElided (artifactOf Linked.RootArtifact))
           (NativeImports.readyProgram rootReady)

@@ -204,6 +204,7 @@ analyze limits roots templates = Analysis summaries finalSites status rounds lim
         Match _ xs alts->match old owner path env xs alts Nothing
         MatchTail _ xs alts fallback->match old owner path env xs alts (Just fallback)
         Fail _->pure emptyValue
+        LinkerAddress _->pure emptyValue
         IntValue _->pure emptyValue
         StringValue _->pure emptyValue
         BoolValue _->pure emptyValue

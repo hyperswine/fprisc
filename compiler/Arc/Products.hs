@@ -5,6 +5,7 @@
 -- This lowering runs only after representation inference has fixed every shape.
 module Arc.Products (lowerProducts) where
 
+import Core.Primitives (linkerSymbolPrefix)
 import Core.Syntax
 import Core.Identity (freshLocalName)
 import Representation.Primitives (primitiveAdapter)
@@ -249,7 +250,7 @@ lowerEntry instrument prog facts entries (name,(ps,body)) = do
       CVar n -> case M.lookup n env of
         Just (One v) -> if owned expr then bind (call "$arc.retain" [v]) (k . One) else k (One v)
         Just (Packet shape fields) -> clonePacket shape fields k
-        Nothing | "$sym." `isPrefixOf` n -> k (One (representationNode expr))
+        Nothing | linkerSymbolPrefix `isPrefixOf` n -> k (One (representationNode expr))
         Nothing | nullary n -> callValue env expr k
         Nothing -> bad ("function values or unsupported global: "++n)
       CInt _ -> k (One (representationNode expr))

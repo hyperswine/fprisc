@@ -103,6 +103,11 @@ planFunction (Namespace ns) shapes types input=do
         pure (binderId b,BinderId namespace n)
       pure (renameBinders (M.fromList names) x)
     go e=case exprNode e of
+      Apply fn arg | Var (Global "Addr.symbol" _) <- exprNode (unNote fn) ->
+        case exprNode (unNote arg) of
+          StringValue name -> pure e {exprNode=LinkerAddress name}
+          _ -> throwError "Addr.symbol takes a string literal naming a linker symbol"
+      Var (Global "Addr.symbol" _) -> throwError "Addr.symbol is not a function value: apply it to a string literal"
       RecordUpdate base fields->do
         base'<-go base
         tree<-plan (Just (exprType base)) fields

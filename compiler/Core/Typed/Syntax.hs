@@ -28,6 +28,7 @@ data Expr = Expr
 data Node
   = Var Reference
   | IntValue Integer
+  | LinkerAddress String
   | StringValue String
   | Apply Expr Expr
   | Lambda [Binder] Expr

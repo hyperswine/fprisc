@@ -5,6 +5,7 @@
 module Interrupt
   (checkInterruptWithProducts, checkRawUnitWithProducts,
    checkLoweredProducts) where
+import Core.Primitives (linkerSymbolPrefix)
 import Core.Syntax (Core(..), Prog, spineOf, representationNode)
 import Representation.Primitives (primitiveShape, adapterArities)
 import Representation.Types (OccurrenceFacts,occurrenceFact,ValueFacts(..),productOwners,productParts,productFields)
@@ -68,7 +69,7 @@ checkFrom facts what allowedPrim prog roots = roots <$ foldM visit S.empty roots
           Just (ps,b) -> do
             unless (length ps <= 8) $ bad (n ++ " exceeds the register-only argument ABI")
             either (Left . (++ " (in " ++ n ++ ")")) Right (walk (S.fromList ps) (S.insert n seen) b)
-          Nothing -> if admittedPrimitive allowedPrim n || "$sym." `isPrefixOf` n then Right seen else bad ("call to " ++ n ++ " may allocate or alter interrupt control")
+          Nothing -> if admittedPrimitive allowedPrim n || linkerSymbolPrefix `isPrefixOf` n then Right seen else bad ("call to " ++ n ++ " may allocate or alter interrupt control")
     walk bound seen e | Just shape<-(occurrenceFact facts e >>= valueProduct),or (productOwners shape) =
       bad "owned-reference products are not admitted here"
     walk bound seen e = case representationNode e of
@@ -139,7 +140,7 @@ checkLoweredProducts handler roots prog = evalStateT (mapM_ visit roots) S.empty
       _->bad ("lowered call to "++n++" may allocate or alter interrupt control")
     walk env expr=case expr of
       CVar n | Just value<-M.lookup n env->pure value
-             | "$sym." `isPrefixOf` n->pure WordValue
+             | linkerSymbolPrefix `isPrefixOf` n->pure WordValue
              | otherwise->invoke env n []
       CInt _->pure WordValue
       CStr _->bad "string values are not admitted after product lowering"

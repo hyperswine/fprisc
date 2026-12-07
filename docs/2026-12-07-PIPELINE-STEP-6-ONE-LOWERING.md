@@ -818,3 +818,23 @@ Closed-program verification and incremental verification share the global
 ownership, label, binder and calling-interface checks. Full verification still
 checks the source program and each closed body. Incremental verification checks
 the changed interfaces and relies on each transform's closed-body verification.
+
+### Literal linker addresses
+
+Native layout planning resolves a global `Addr.symbol` applied to a string
+literal into a checked `LinkerAddress` of type `Addr`. Both direct SSA
+lowering and the ARC projection consume it. This removes the post-erasure
+symbol rewrite over the root and imported templates. A local function with
+the same spelling keeps its lexical identity. Computed symbol names and a
+bare intrinsic are rejected during native selection.
+
+ARC emission prepares the whole-program root once and uses the resulting
+signatures for its exports and ownership lowering. Separate hosted dependency
+emission no longer contains an unreachable ARC branch.
+
+LowerTyped and TypedProgram passed. The literal-address regression checks the
+SSA symbol operand. The RV64 C-export fixture for a single address produced
+identical assembly. The RV64 ARC stress image, including the raw heap library
+that uses the linker address, passed in QEMU with ARC_CHECK and a 16 KiB heap.
+Its 41,368 load bytes matched the previous image. A hosted two-module smoke
+program printed 42.

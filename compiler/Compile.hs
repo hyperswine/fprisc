@@ -42,7 +42,7 @@ import System.Environment (getArgs, lookupEnv)
 import System.Directory (canonicalizePath)
 import StdBridge (runStdCheck)
 import System.Exit (exitFailure, exitSuccess)
-import Control.Exception (evaluate)
+import Control.Exception (Exception, catch, evaluate, throw)
 import Data.IORef (newIORef, readIORef, writeIORef)
 import System.FilePath (takeExtension, takeFileName, (</>))
 import GHC.IO.Encoding (setLocaleEncoding, utf8)
@@ -82,10 +82,19 @@ recordedInterface file = do
   compileWithArguments opts (writeIORef ref)
   readIORef ref
 
+-- Native selection is lazy across root and dependency artifacts. Carry a
+-- checked refusal to the driver that owns stderr and the editor report.
+newtype NativeSelectionError = NativeSelectionError String deriving Show
+instance Exception NativeSelectionError
+
 compileWithArguments :: CompileArguments -> ([(Name, String)] -> IO ()) -> IO ()
 compileWithArguments options accepted = do
   let root = case oFiles options of f:_ -> f; _ -> "<input>"
-  Editor.run (oEditorJSON options) root (compileWithReport options accepted)
+  Editor.run (oEditorJSON options) root $ \report ->
+    compileWithReport options accepted report `catch` \(NativeSelectionError reason) -> do
+      Editor.problem report "native" reason Nothing
+      hPutStrLn stderr ("error: " ++ reason)
+      exitFailure
 
 compileWithReport :: CompileArguments -> ([(Name, String)] -> IO ()) -> Editor.Report -> IO ()
 compileWithReport opts0 accepted report = do
@@ -550,7 +559,7 @@ compileWithReport opts0 accepted report = do
           pinnedTypeSpec=S.fromList ("main" : "machineInterrupt" : exportEntries
             ++ [checkedName q 0 | q<-exportEntries,M.member q preTab])
           compileSelected home=compileWithCatalog (fmap ((,) home) carrierCatalog)
-          compileWithCatalog catalog mode selected=either error id (selected >>= specializeSelection catalog mode nativeLayouts)
+          compileWithCatalog catalog mode selected=either (throw . NativeSelectionError) id (selected >>= specializeSelection catalog mode nativeLayouts)
           carrierCatalog
             | not (oPlugin opts || oLib opts || oQosApp opts) && Options.cgPairReturns codegen
               && Backend.tgtW (oTarget opts)==8=Just (checkedTransportCatalog specialized)

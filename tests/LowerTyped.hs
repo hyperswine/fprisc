@@ -27,6 +27,7 @@ import Core.Opt.Pipeline (buildStringsIn)
 import Control.Exception (ErrorCall (..), evaluate, try)
 import Data.List (isInfixOf)
 import Core.Alpha (canonical)
+import qualified Core.Typed.Layout as CheckedLayout
 import Core.Typed.Syntax
 import Ownership.Shape (LShape (..))
 import Type.Syntax (Type (..), Scheme (..))
@@ -117,6 +118,26 @@ main = do
       cast t x = ex t (Apply (global "$cast" (TFn (exprType x) t)) x)
       localCast = binder 401 "$cast" fnType
       planned ps body = fmap snd (planCore Typed.noRewrites layout (Function "castTest" ps body))
+  let addr=TC "Addr"
+      str=TC "String"
+      symbol=global "Addr.symbol" (TFn str addr)
+      literal=ex str (StringValue "_test_link")
+      address arg=ex addr (Apply symbol arg)
+      planAddress ps body=CheckedLayout.plannedFunction <$> CheckedLayout.planFunction (Namespace "address") M.empty
+        (TypeContext [] M.empty) (Function "address" ps body)
+      arg=binder 402 "s" str
+      localSymbol=binder 403 "Addr.symbol" (TFn str addr)
+      arcPolicy=m2Policy {polProfile=BuiltinArc,polFuel=False,polStackCheck=StackStatic}
+  check "literal address lowers through the typed path to a linker relocation"
+    (case fmap (Typed.lowerFn Typed.noRewrites arcPolicy layout M.empty M.empty M.empty) (planAddress [] (address literal)) of
+      Right (Right ir) -> [sym | b<-I.fnBlocks ir, I.Instr _ (I.OSymbol sym)<-I.bInstrs b]==["_test_link"]
+      _ -> False)
+  check "the linker intrinsic rejects a computed name and a bare function reference"
+    (isLeft (planAddress [arg] (address (local arg))) && isLeft (planAddress [] symbol))
+  check "a local with the intrinsic spelling remains a normal call"
+    (case planAddress [localSymbol] (ex addr (Apply (local localSymbol) literal)) of
+      Right fn -> case exprNode (functionBody fn) of Apply _ _ -> True; _ -> False
+      Left _ -> False)
   check "nested layout casts preserve one evaluation of the operand"
     (planned [] (cast tInt (cast tInt effect)) == Right (app "next" [CInt 1]))
   check "a cast result can be applied to another argument"

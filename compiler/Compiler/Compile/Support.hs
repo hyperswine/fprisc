@@ -8,7 +8,7 @@
 -- orchestration (Compile.compileWithArguments/compileWithReport); these
 -- are the leaves it calls.
 module Compiler.Compile.Support
-  ( dedupeUnits, symbolize, parseFile, parseFileSrc, parseFileSrcEditor, parseFileSrcEditorWith,
+  ( dedupeUnits, parseFile, parseFileSrc, parseFileSrcEditor, parseFileSrcEditorWith,
     arities, isMain, bindNames, phaseTime,
     fst3, writeWhole, nativeSummary, posixPic,
     privilegedBuiltins, privilegedBuiltinModules, canonicalPathOr,
@@ -137,20 +137,6 @@ dedupeUnits = go S.empty
     go seen ((h, u) : r)
       | S.member h seen = go seen r
       | otherwise = (h, u) : go (S.insert h seen) r
-
--- `Addr.symbol "name"` -> CVar "$sym.name": the address of a linker symbol,
--- the builtin profile's `extern char name[]`.  Rewritten on lifted Core
--- before ownership lowering; Representation types it 'a', Arc passes it
--- through unowned, Codegen emits one `la`.  A non-literal argument is a
--- compile error: the name IS the link, there is nothing to compute.
-symbolize :: Prog -> Either String Prog
-symbolize = traverse (\(ps, b) -> (,) ps <$> go b)
-  where
-    go e = case e of
-      CApp (CVar "Addr.symbol") (CStr s) -> Right (CVar ("$sym." ++ s))
-      CApp (CVar "Addr.symbol") _ -> Left "Addr.symbol takes a string literal naming a linker symbol"
-      CVar "Addr.symbol" -> Left "Addr.symbol is not a function value: apply it to a string literal"
-      _ -> traverseCoreChildren (const go) e
 
 parseFile :: FilePath -> IO [STop]
 parseFile p = snd <$> parseFileSrc p

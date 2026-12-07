@@ -5,7 +5,7 @@ module Core.Typed.Erase (Layout(..), eraseFunction, eraseFunctionWith, eraseFunc
 import qualified Core.Typed.Pattern as Pattern
 import Core.Typed.Syntax
 import Core.Identity (BinderId)
-import Core.Primitives (entryTickName)
+import Core.Primitives (linkerSymbolPrefix, entryTickName)
 import qualified Core.VectorRead as Read
 import qualified Core.Region.Syntax as R
 import Core.Region.Flow (functionFlow,flowSource)
@@ -141,6 +141,7 @@ eraseWith annotation region contracts types layout f = runExceptT $ do
           (FunctionMatch owner,_)->functionArmsWith go False next env names owner xs (map arm alts)
           _->throwError "typed Core erasure: malformed explicit match tail"
       IntValue n -> pure (CInt n)
+      LinkerAddress name -> pure (CVar (linkerSymbolPrefix++name))
       StringValue s -> pure (CStr s)
       BoolValue b -> pure (CMk 1 (if b then 1 else 0) [])
       Construct name xs -> do

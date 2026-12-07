@@ -5,6 +5,7 @@
 -- leaves and binder identities retained through planning.
 module Codegen.LowerTyped (lowerFn, EntryPlan(..), functionPlan, lowerRegionFn, Layout (..), Rewrites (..), FunctionBuilder, PreparedFunction, preparedExpression, prepareFn, prepareRegionFn, rewritePrepared, visitKernels, lowerPrepared, prepareCallback, allRewrites, noRewrites) where
 
+import Core.Primitives (linkerSymbolPrefix)
 import qualified Core.Typed.Pattern as Pattern
 import Compiler.DataLayout (tupWideBase, smallTupleLayouts)
 import Core.Opt.PairReturns (productWorkerWidth)
@@ -513,6 +514,7 @@ planExpr layout = go
     go n e = case exprNode e of
       Note x -> go n x
       Var (T.Local uid) -> pure (PRef (KBinder uid), n)
+      LinkerAddress name -> pure (PGlobal (linkerSymbolPrefix++name), n)
       Var (Global name _) -> pure (PGlobal name, n)
       IntValue i -> pure (PInt i, n)
       BoolValue b -> pure (PBool b, n)

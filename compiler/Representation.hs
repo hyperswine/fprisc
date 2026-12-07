@@ -25,6 +25,7 @@ module Representation
     primitiveShape,
   ) where
 
+import Core.Primitives (linkerSymbolPrefix)
 import Control.Monad (foldM, forM, forM_, mapAndUnzipM, unless, when, zipWithM_)
 import Control.Monad.State.Strict
 import Core.Identity (freshLocalName)
@@ -742,7 +743,7 @@ solveUnit shapes layouts typeSpec pinned constructors (UniformBoundary.EntryPlan
                 _ -> do
                   (target,resT) <- instantiateClone n key (map snd views) actual
                   pure (target,actualExprs,resT)
-        Nothing | "$sym." `isPrefixOf` n -> do
+        Nothing | linkerSymbolPrefix `isPrefixOf` n -> do
           unless (null actual) $ err ("partial/over-application of " ++ n ++ " is not supported yet")
           pure (n, [], Scalar RawAddr)
         Nothing -> case primitiveShape n of

@@ -142,6 +142,7 @@ bodyFacts e = (here <> patterns, globals, codeLabels) <> getConst (mapChildrenM 
       _ -> S.empty
     here = case exprNode e of
       Var _ -> S.empty
+      LinkerAddress _ -> S.empty
       IntValue _ -> S.empty
       BoolValue _ -> S.empty
       BoolTest _ _ -> S.empty

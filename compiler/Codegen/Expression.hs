@@ -29,7 +29,7 @@ import Codegen.IR
 import Codegen.LoopOptimize (formSelfLoop)
 import Codegen.Placement (fuelTick, placeTicks)
 import qualified Core.LoweringPlan as Plan
-import Core.Primitives (entryTickName)
+import Core.Primitives (linkerSymbolPrefix, entryTickName)
 import Codegen.Policy
 import qualified Codegen.VectorRead as ScalarVector
 import qualified Codegen.StringRead as StringRead
@@ -472,7 +472,7 @@ foreignName h = not (any (`isPrefixOf` h) expanded) && h `notElem` inlined
     -- memory forms, link-time symbols and the inlined entry tick. F64/F32 use the declared runtime V ABI, not raw FP registers.
     -- A `$`-name outside them ($receiveLoop, $vec.at/get/len)
     -- is a direct C entry
-    expanded = ["$arc.", "$mem.", "$sym.", "$trmc.", entryTickName]
+    expanded = ["$arc.", "$mem.", linkerSymbolPrefix, "$trmc.", entryTickName]
     -- the plain names lowered in place (arithOps, cmpOps, bitOps, shiftOps, the string primitives, deprecated int bounds)
     inlined = ["+", "-", "*", "/", "<", ">", "<=", ">=", "==", "!=", "charAt", "strlen", "intMin", "intMax", "band", "bor", "bxor", "BITSHIFTL", "BITSHIFTR"]
 
@@ -845,7 +845,7 @@ compareValues o ra rb = do
 -- static PAP, or a primitive's object
 lowerGlobal :: Cx -> Name -> L (VId, Ty)
 lowerGlobal cx x
-    | polProfile (cxPolicy cx) == BuiltinArc, "$sym." `isPrefixOf` x = symbolValue (drop 5 x)
+    | polProfile (cxPolicy cx) == BuiltinArc, linkerSymbolPrefix `isPrefixOf` x = symbolValue (drop (length linkerSymbolPrefix) x)
     | Just ([], CMk t v []) <- M.lookup x (cxProg cx) = nullaryValue t v
     -- a nullary definition is evaluated by a call (`fpr_fn_<x>`)
     | Just ([], _) <- M.lookup x (cxProg cx) = callValue (Callee x Local [] TVal)
