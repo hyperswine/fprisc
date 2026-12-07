@@ -30,9 +30,11 @@ recordsChecked rs = case rs of
   | hdr :: body ->
       if duplicate hdr [] then Err "csv: duplicate header"
       else recordRows hdr body 2 [].
+duplicate : (xs : List a | measure xs) -> List a -> Bool .
 duplicate xs seen = case xs of
     [] -> False
   | x :: rest -> if List.has x seen then True else duplicate rest (x :: seen).
+recordRows : List a -> (rows : List (List b) | measure rows) -> Int -> List (List (a, b)) -> Result (List (List (a, b))) String .
 recordRows hdr rows n acc = case rows of
     [] -> Ok (List.rev acc)
   | r :: rest ->

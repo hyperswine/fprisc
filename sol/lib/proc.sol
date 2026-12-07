@@ -38,7 +38,7 @@ succeeded result = case result of
 
 # Run one command and capture raw stdout and stderr, with a byte limit per
 # channel. A completed child returns its actual exit code, including nonzero.
-captureBytesNow : unsafe Int -> ProcessSpec String -> Result (Int, Bytes, Bytes) String.
+captureBytesNow : Int -> ProcessSpec String -> Result (Int, Bytes, Bytes) String.
 captureBytesNow limit (ProcessSpec argv dir env stdin timeoutMs) =
   case Utf8.encode stdin of
     Err why -> Err why
