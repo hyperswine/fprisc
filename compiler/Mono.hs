@@ -4,7 +4,7 @@
 -- retain the open-world callable ABI. Budgets always fall back to original calls.
 module Mono (specializeFunctions,specializeFunctionsWithImports,specializeCompatibility,specializeCompatibilityWithProducts, qualifyAux, references) where
 
-import Core.Syntax (Core(..), Name, Prog, freeVars)
+import Core.Syntax (Core(..), Name, Prog, freeVars, substituteCore)
 import Core.Analysis (qualifyPrivate)
 import Core.Opt.ProductParameters
 import Data.Graph (SCC(..), stronglyConnComp)
@@ -156,7 +156,7 @@ specializeCompatibilityWithProducts products checked importedCode namespace arit
           captures <- mapM (\(i,h,cs) -> do ns <- mapM (const (fresh "param")) cs; pure (i,h,ns)) choices
           let replacement = M.fromList [(renamed !! i, app h (map CVar ns)) | (i,h,ns) <- captures]
               params = concat [maybe [p] (\(_,_,ns) -> ns) (findIndex i captures) | (i,p) <- zip [0..] renamed]
-              fixed = substitute replacement renamedBody
+              fixed = substituteCore replacement renamedBody
           -- Register before visiting the clone, so self and mutual recursion
           -- converge to the same identities rather than unrolling.
           modify (\w -> w {seen = M.insert key name (seen w), weight = weight w + nodes body})
@@ -185,18 +185,6 @@ nodes = \case
   CTagEq _ _ x -> 1 + nodes x
   CProj _ x -> 1 + nodes x
   _ -> 1
-substitute :: M.Map Name Core -> Core -> Core
-substitute m = \case
-  CVar n -> M.findWithDefault (CVar n) n m
-  CApp f a -> CApp (substitute m f) (substitute m a)
-  CLet n a b -> CLet n (substitute m a) (substitute (M.delete n m) b)
-  CLam ps b -> CLam ps (substitute (foldr M.delete m ps) b)
-  CIf c t f -> CIf (substitute m c) (substitute m t) (substitute m f)
-  CMk t v xs -> CMk t v (map (substitute m) xs)
-  CTagEq t v x -> CTagEq t v (substitute m x)
-  CProj i x -> CProj i (substitute m x)
-  e -> e
-
 -- Alpha-renaming before callback substitution prevents a callee-local binder
 -- from capturing the global callback supplied by the caller.
 alpha :: M.Map Name Name -> (Name -> Name) -> Core -> Core
@@ -241,8 +229,8 @@ callableParameters program = fix initial
       CVar n -> M.findWithDefault (CVar n) n scope /= CVar wanted
       CApp _ _ ->
         let (h,args) = spine e
-            head' = substitute scope h
-            forwarded i a = case substitute scope a of
+            head' = substituteCore scope h
+            forwarded i a = case substituteCore scope a of
               CVar n | n == wanted -> case head' of
                 CVar target | Just (ps,_) <- M.lookup target program,
                   length ps == length args -> i `S.member` M.findWithDefault S.empty target roles
@@ -251,7 +239,7 @@ callableParameters program = fix initial
         in (head' == CVar wanted || safe roles wanted scope h)
            && and [forwarded i a | (i,a)<-zip [0..] args]
       CLet n a b ->
-        let rhs = substitute scope a
+        let rhs = substituteCore scope a
             alias = case rhs of CVar _ -> rhs; _ -> CVar ("$analysis.local." ++ n)
         in (rhs == CVar wanted || safe roles wanted scope a)
            && safe roles wanted (M.insert n alias scope) b
@@ -287,11 +275,11 @@ calls ps = go (M.fromList [(n,CVar (token n)) | n <- ps])
     go scope e = case e of
       CApp _ _ ->
         let (h,args) = spine e
-            normalized = map (substitute scope) args
-            site = case substitute scope h of CVar n -> [(n,normalized)]; _ -> []
+            normalized = map (substituteCore scope) args
+            site = case substituteCore scope h of CVar n -> [(n,normalized)]; _ -> []
         in site ++ concatMap (go scope) (h:args)
       CLet n a b ->
-        let rhs = substitute scope a
+        let rhs = substituteCore scope a
             alias = case rhs of CVar _ -> rhs; _ -> CVar ("$analysis.local." ++ n)
         in go scope a ++ go (M.insert n alias scope) b
       CLam names b -> go (M.union (M.fromList [(n,CVar ("$analysis.local." ++ n)) | n <- names]) scope) b

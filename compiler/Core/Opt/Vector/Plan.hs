@@ -53,7 +53,7 @@ data SpecPlan = SpecPlan
     -- their IEEE bits. Each argument has an independent kind in spKinds.  0 for the capture-free and record-captured plans.
     spCaps :: Int,
     spKinds :: Maybe ([Kind], Kind) -- captures, accumulator/columns, result
-  }
+  } deriving (Eq)
 
 -- Stage order is execution order; capture indices refer to entry arguments
 -- saved in frame slots. Those arguments retain source evaluation order.

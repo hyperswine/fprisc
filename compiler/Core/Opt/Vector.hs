@@ -1,7 +1,10 @@
 {-# LANGUAGE LambdaCase #-}
 {-# LANGUAGE TupleSections #-}
-module Core.Opt.Vector (vecSpec, pipelinePlan, specUsesFloat, arithClosure, planCapKinds) where
-import Core.Syntax
+module Core.Opt.Vector (vecSpec, pipelinePlan, specUsesFloat, isGpuPairSum, arithClosure, planCapKinds) where
+import Codegen.IR (arityCeiling)
+import Control.Monad (guard)
+import Control.Monad.State.Strict (lift)
+import Control.Monad.Writer.Strict (WriterT, runWriterT, tell)
 import Core.Syntax
 import Core.Primitives
 import Core.Analysis
@@ -12,12 +15,8 @@ import Core.Opt.ProductParameters (CheckedKinds)
 import qualified Data.Map.Strict as M
 import qualified Data.Set as S
 import Data.Graph (SCC(..), stronglyConnComp)
-import Data.List (foldl')
+import Data.List (foldl', sort)
 import Data.Maybe (fromMaybe, isJust)
-
--- The existing runtime value-ABI arity ceiling (fpr.h FPR_ARGSPILL).
-spillCells :: Int
-spillCells = 56
 
 -- A bounded, same-element-kind scalar pipeline. Entry arguments are flattened
 -- outermost-first, just like source evaluation; stages execute innermost-first.
@@ -150,21 +149,14 @@ vecSpecRaw fusion prog isLocal e = case spineOf e of
       okOp "Vec.mapAs", okFn f (length caps + 1), length caps + 1 <= 8 ->
         Just (SpecPlan (LayoutMap layout) f False S.empty Nothing Nothing Nothing Nothing (length caps) Nothing, caps ++ [v])
   (CVar "Vec.map", [fe, v])
-    | (CVar f, [capE]) <- spineOf fe,
-      okOp "Vec.map",
-      okFn f 2,
-      Just mp <- soaDualMap prog f (capShapeOf capE) -> do
+    | okOp "Vec.map", (CVar f, caps) <- spineOf fe, okFn f (length caps + 1),
+      Just (capture,arg) <- case caps of
+        [] -> Just (NoCapture,CInt 0) -- the in-place kernel reserves a capture slot
+        [value] -> Just (TupleCapture (capShapeOf value),value)
+        _ -> Nothing,
+      Just mp <- recordMapPlan prog capture f -> do
         cl <- arithClosure prog [fn | (_, (_, b)) <- mvFields mp, fn <- S.toList (calleesOf prog b)]
-        Just (SpecPlan RecordMap f False cl Nothing Nothing (Just mp) Nothing 0 Nothing, [capE, v])
-  (CVar "Vec.map", [CVar f, v])
-    | okOp "Vec.map",
-      okFn f 1,
-      Just mp <- soaDualMap0 prog f -> do
-        cl <- arithClosure prog [fn | (_, (_, b)) <- mvFields mp, fn <- S.toList (calleesOf prog b)]
-        -- capture-free record->record map: same in-place column loop,
-        -- with a dead capture slot (a0 = tagged 0, never dereferenced:
-        -- ms is empty for every field, so nothing loads off s8)
-        Just (SpecPlan RecordMap f False cl Nothing Nothing (Just mp) Nothing 0 Nothing, [CInt 0, v])
+        Just (SpecPlan RecordMap f False cl Nothing Nothing (Just mp) Nothing 0 Nothing, [arg, v])
   (CVar "Vec.map", [CVar f, v]) | okOp "Vec.map", okFn f 1 -> plan Map f [v]
   (CVar "Vec.filter", [CVar f, v])
     | okOp "Vec.filter", okFn f 1, Just pl <- planSpec prog Filter f -> Just (pl, [v])
@@ -328,31 +320,22 @@ floatWidthOf prog names =
     (w : _) -> Just w
     [] -> Nothing
   where
-    usesW w n = maybe False (goB w . snd) (M.lookup n prog)
-    goB w e = case spineOf e of
-      (CVar h, args) | h `elem` fPrimsOf w -> True
-                     | otherwise -> any (goB w) args
+    usesW w n = maybe False (usesFloatPrimitive (fPrimsOf w) . snd) (M.lookup n prog)
+
+usesFloatPrimitive :: [Name] -> Core -> Bool
+usesFloatPrimitive prims = go
+  where
+    go e = case spineOf e of
+      (CVar h,args) -> h `elem` prims || any go args
       _ -> case e of
-        CIf c t f -> goB w c || goB w t || goB w f
-        CLet _ a b -> goB w a || goB w b
+        CIf c t f -> go c || go t || go f
+        CLet _ a b -> go a || go b
         _ -> False
 
 -- inline trivial re-lets (the desugarer's  let a = a1_0 in ...)
 peel :: Core -> Core
-peel (CLet x (CVar y) b) = peel (subst x y b)
+peel (CLet x (CVar y) b) = peel (substE x (CVar y) b)
 peel e = e
-
-subst :: String -> String -> Core -> Core
-subst x y = go
-  where
-    go (CVar n) = CVar (if n == x then y else n)
-    go (CApp a b) = CApp (go a) (go b)
-    go (CLet n a b) = CLet n (go a) (if n == x then b else go b)
-    go (CIf c t f) = CIf (go c) (go t) (go f)
-    go (CMk t v fs) = CMk t v (map go fs)
-    go (CTagEq t v e) = CTagEq t v (go e)
-    go (CProj k e) = CProj k (go e)
-    go e = e
 
 -- is f literally \a b -> a + b (mod trivial lets / arg order)?
 isSumFn :: Prog -> String -> Bool
@@ -385,124 +368,97 @@ soaDualCaps :: Prog -> String -> Int -> Maybe ([Int], [String], Core, (Int, Int)
 soaDualCaps prog f k = do
   (params, body0) <- M.lookup f prog
   [acc,el] <- Just (drop k params)
-  let caps = take k params
-  -- the desugarer re-lets params and the case scrutinee; peelDeep
-  -- exposes projections as CProj k (CVar el) and the shape test as
-  -- CTagEq tid var (CVar el)
-  (body', (ks, tvs)) <- runDual el (peelDeep body0)
-  tv <- case S.toList (S.fromList tvs) of
-    [one] -> Just one -- exactly one shape test: the required eltid/elvar
-    -- NO shape test but real column reads: projField bound each field
-    -- against a UNIQUE candidate shape and emitted a bare CProj, no
-    -- CTagEq -- the generic body is exactly as unchecked, so the dual
-    -- may run guarded only by ncols/kinds ((-1,-1) = skip the
-    -- eltid/elvar compare).  This is what un-declines NAMED record
-    -- folds: their row-polymorphic bodies never carry a dispatch chain.
-    [] | not (null ks) -> Just (-1, -1)
-    _ -> Nothing -- conflicting shape tests: bail
-  if null ks || S.size (S.fromList ks) + k + 1 > 8 + spillCells || acc == el -- accumulator/captures plus used columns, with hart spills after a7
-    then Nothing
-    else do
-      let cols = S.toAscList (S.fromList ks)
-          cvars = ["$c" ++ show k | k <- cols]
-      calls <- bodyOK prog (S.fromList (caps ++ acc : cvars)) body'
-      cl <- arithClosure prog (S.toList calls)
-      -- The raw ABI receives separately typed accumulator and columns.
-      pure () -- typePlan supplies accumulator/capture/column kinds
-      Just (cols, caps ++ acc : cvars, body', tv, cl)
-  where
-    -- peel trivial alias-lets at every depth (not just the spine)
-    peelDeep e = case peel e of
-      CApp a b -> CApp (peelDeep a) (peelDeep b)
-      CLet x a b -> CLet x (peelDeep a) (peelDeep b)
-      CIf c t f' -> CIf (peelDeep c) (peelDeep t) (peelDeep f')
-      CMk t v fs -> CMk t v (map peelDeep fs)
-      CTagEq t v x -> CTagEq t v (peelDeep x)
-      CProj k x -> CProj k (peelDeep x)
-      e' -> e'
-    runDual el = go
-      where
-        go (CProj k (CVar v)) | v == el = Just (CVar ("$c" ++ show k), ([k], []))
-        -- a shape test on the element: statically true under the spec
-        -- guard (which checks the vector's eltid/elvar), so it rewrites
-        -- to True -- and RECORDS the tid/var the guard must check
-        go (CTagEq t v (CVar x)) | x == el = Just (CMk 1 1 [], ([], [(t, v)]))
-        go (CVar n) | n == el = Nothing -- el escapes: cannot dualize
-        go e@(CVar _) = Just (e, mempty)
-        go e@(CInt _) = Just (e, mempty)
-        go e@(CStr _) = Just (e, mempty)
-        go (CApp a b) = app2 CApp a b
-        go (CLet x a b) | x /= el = app2 (CLet x) a b
-        go (CIf c t f') = do (c', k1) <- go c; (t', k2) <- go t; (f'', k3) <- go f'; Just (CIf c' t' f'', k1 <> k2 <> k3)
-        go (CTagEq t v e) = do (e', ks') <- go e; Just (CTagEq t v e', ks')
-        go e@(CErr _) = Just (e, mempty)
-        go (CMk t v fs) = do rs <- mapM go fs; Just (CMk t v (map fst rs), mconcat (map snd rs))
-        go _ = Nothing
-        app2 c a b = do (a', k1) <- go a; (b', k2) <- go b; Just (c a' b', k1 <> k2)
+  guard (acc /= el)
+  rowCallback prog FoldRow (take k params ++ [acc]) el (peelDeepC body0)
 
--- record FILTER dualization: a 1-ary predicate over a record element,
--- rewritten like soaDual so the loop feeds it the used columns and the
--- row is never built.  Returns (used cols, params, body, eltid/elvar,
--- closure).  Helpers taking the whole element are inlined first, so
--- `keep r = total r > 10` dualizes.
 soaDualPred :: Prog -> String -> Maybe ([Int], [String], Core, (Int, Int), S.Set String)
 soaDualPred prog f = do
-  ([el], body0) <- M.lookup f prog
-  let body1 = peelDeepC (inl (8 :: Int) (peelDeepC body0))
-      inl 0 e = e
-      inl d e = case spineOf e of
-        (CVar h, args@(_ : _))
-          | h /= f,
-            Just (ps, hb) <- M.lookup h prog,
-            length ps == length args,
-            any (mentions el) args ->
-              inl (d - 1) (peelDeepC (foldr (\(p, a) acc -> substE p a acc) hb (zip ps args)))
-        _ -> case e of
-          CApp a b -> CApp (inl d a) (inl d b)
-          CLet x a b -> CLet x (inl d a) (inl d b)
-          CIf c t e' -> CIf (inl d c) (inl d t) (inl d e')
-          CTagEq t v x -> CTagEq t v (inl d x)
-          CProj k x -> CProj k (inl d x)
-          other -> other
-      mentions = occurs
-  (body', (ks, tvs)) <- go el body1
-  tv <- case S.toList (S.fromList tvs) of
+  ([el], body) <- M.lookup f prog
+  result@(_, _, rewritten, _, closure) <- rowCallback prog PredicateRow [] el
+    (peelDeepC (inlineRowHelpers prog f (Just el) (peelDeepC body)))
+  guard (floatWidthOf prog closure == Nothing && not (usesFloatPrimitive fPrims rewritten))
+  pure result
+
+-- A map knows its input and output shape. A fold or predicate discovers
+-- the shape from tests on its row and guards the kernel entry with it.
+data RowMode = FoldRow | PredicateRow | MapField (Int,Int) Name (Maybe (Int,Int))
+
+rowCallback :: Prog -> RowMode -> [Name] -> Name -> Core -> Maybe ([Int], [Name], Core, (Int,Int), S.Set Name)
+rowCallback prog mode leading el body = do
+  (rewritten, (_, reads, tests)) <- runWriterT (columnBody mode el body)
+  let columns = S.toAscList (S.fromList reads)
+      params = leading ++ map columnName columns
+  guard (not (null columns) && length params <= arityCeiling)
+  shape <- case S.toList (S.fromList tests) of
+    [] -> Just (-1,-1) -- unique-shape projections have no tag test
     [one] -> Just one
-    [] | not (null ks) -> Just (-1, -1)
     _ -> Nothing
-  if null ks || S.size (S.fromList ks) > 8 + spillCells -- columns past the eighth ride the hart spill cells
-    then Nothing
-    else do
-      let cols = S.toAscList (S.fromList ks)
-          cvars = ["$c" ++ show k | k <- cols]
-      calls <- bodyOK prog (S.fromList cvars) body'
-      cl <- arithClosure prog (S.toList calls)
-      -- a float predicate would need float column loads: not in this kernel
-      if floatWidthOf prog cl /= Nothing || usesFloat body' then Nothing else Just ()
-      Just (cols, cvars, body', tv, cl)
+  calls <- bodyOK prog (S.fromList params) rewritten
+  closure <- arithClosure prog (S.toList calls)
+  pure (columns,params,rewritten,shape,closure)
+
+columnName, captureName :: Int -> Name
+columnName k = "$c" ++ show k
+captureName k = "$m" ++ show k
+
+-- Collect capture fields, element columns and required shape guards in
+-- evaluation order. All three operations reject a row escaping to a value.
+columnBody :: RowMode -> Name -> Core -> WriterT ([Int],[Int],[(Int,Int)]) Maybe Core
+columnBody mode el = go
   where
-    usesFloat e = case spineOf e of
-      (CVar h, args) | h `elem` fPrims -> True
-                     | otherwise -> any usesFloat args
+    captured name = case mode of MapField _ cap _ -> name == cap; _ -> False
+    row name = name == el || captured name
+    go :: Core -> WriterT ([Int],[Int],[(Int,Int)]) Maybe Core
+    go expr = case expr of
+      CProj k (CVar name)
+        | name == el -> tell ([],[k],[]) >> pure (CVar (columnName k))
+        | captured name -> tell ([k],[],[]) >> pure (CVar (captureName k))
+      CVar name | row name -> lift Nothing
+      CIf (CTagEq t v (CVar name)) yes no | MapField shape _ capShape <- mode, row name ->
+        if name == el then go (if shape == (t,v) then yes else no)
+        else case capShape of
+          Just known -> go (if known == (t,v) then yes else no)
+          Nothing | CErr _ <- no -> go yes
+          _ -> lift Nothing
+      CTagEq t v (CVar name) | row name -> case mode of
+        MapField shape _ capShape -> do
+          known <- lift (if name == el then Just shape else capShape)
+          pure (CMk 1 (if known == (t,v) then 1 else 0) [])
+        _ -> tell ([],[],[(t,v)]) >> pure (CMk 1 1 [])
+      CApp a b -> CApp <$> go a <*> go b
+      CLet name a b | not (row name) -> CLet name <$> go a <*> go b
+      CIf c t f -> CIf <$> go c <*> go t <*> go f
+      CTagEq t v x -> CTagEq t v <$> go x
+      CMk t v fs -> case mode of
+        FoldRow -> CMk t v <$> traverse go fs
+        PredicateRow | t == 1 && null fs -> pure expr
+        _ -> lift Nothing
+      CStr _ -> case mode of PredicateRow -> lift Nothing; _ -> pure expr
+      CInt _ -> pure expr
+      CVar _ -> pure expr
+      CErr _ -> pure expr
+      _ -> lift Nothing
+
+-- Map fields expand saturated helpers inside constructors. Predicates only
+-- expand calls that would otherwise take the whole row.
+inlineRowHelpers :: Prog -> Name -> Maybe Name -> Core -> Core
+inlineRowHelpers prog owner predicateRow = inline (8 :: Int)
+  where
+    inline 0 e = e
+    inline depth e = case spineOf e of
+      (CVar h,args@(_:_))
+        | h /= owner, Just (ps,body) <- M.lookup h prog,
+          length ps == length args, maybe True (\row -> any (occurs row) args) predicateRow ->
+            inline (depth-1) (peelDeepC (foldr (uncurry substE) body (zip ps args)))
       _ -> case e of
-        CIf c t f' -> any usesFloat [c, t, f']
-        CLet _ a b -> usesFloat a || usesFloat b
-        _ -> False
-    go el = g
-      where
-        g (CProj k (CVar v)) | v == el = Just (CVar ("$c" ++ show k), ([k], []))
-        g (CTagEq t v (CVar x)) | x == el = Just (CMk 1 1 [], ([], [(t, v)]))
-        g (CVar n) | n == el = Nothing -- the row escapes: cannot dualize
-        g e@(CVar _) = Just (e, mempty)
-        g e@(CInt _) = Just (e, mempty)
-        g e@(CErr _) = Just (e, mempty)
-        g (CApp a b) = app2 CApp a b
-        g (CLet x a b) | x /= el = app2 (CLet x) a b
-        g (CIf c t f') = do (c', k1) <- g c; (t', k2) <- g t; (f'', k3) <- g f'; Just (CIf c' t' f'', k1 <> k2 <> k3)
-        g (CTagEq t v e) = do (e', ks') <- g e; Just (CTagEq t v e', ks')
-        g e@(CMk 1 _ []) = Just (e, mempty) -- True / False
-        g _ = Nothing
-        app2 c a b = do (a', k1) <- g a; (b', k2) <- g b; Just (c a' b', k1 <> k2)
+        CApp a b -> CApp (walk a) (walk b)
+        CLet x a b -> CLet x (walk a) (walk b)
+        CIf c t f -> CIf (walk c) (walk t) (walk f)
+        CMk t v xs | Nothing <- predicateRow -> CMk t v (map walk xs)
+        CTagEq t v x -> CTagEq t v (walk x)
+        CProj k x -> CProj k (walk x)
+        other -> other
+      where walk = inline depth
 
 -- map-over-SoA with one captured record: dualize
 --   f cap el = <inline everything> = Mk etid evar [e0..e_{n-1}]
@@ -522,85 +478,62 @@ capShapeOf = \case
   CMk t v (_ : _) -> Just (t, v)
   _ -> Nothing
 
-soaDualMap0 :: Prog -> String -> Maybe MvPlan
-soaDualMap0 prog h = do
-  ([el], body0) <- M.lookup h prog
-  case body0 of
-    -- a fuseVec composite: h el = f (g el).  Compose the two duals
-    -- directly -- g's output field k IS f's input column k (records
-    -- construct and project in the same sorted-field order), so f's
-    -- $c_k references substitute with g's field-k dual bodies.  No
-    -- normalization of the inlined mess, no emitter change.
-    CApp (CVar f) (CApp (CVar g) (CVar e')) | e' == el ->
-      composePlans <$> soaDualMap0 prog g <*> soaDualMap0 prog f
-    _ -> soaDualMapOn prog h "$nocap" el Nothing body0
+data MapCapture = NoCapture | TupleCapture (Maybe (Int,Int))
 
-soaDualMap :: Prog -> String -> Maybe (Int, Int) -> Maybe MvPlan
-soaDualMap prog h capShape = do
-  ([cap, el], body0) <- M.lookup h prog
-  case body0 of
-    -- captured composites (one side only, by fuseVec construction):
-    -- outer-captured  h c el = f c (g el)
-    CApp (CApp (CVar f) (CVar c')) (CApp (CVar g) (CVar e'))
-      | c' == cap, e' == el ->
-          composePlans <$> soaDualMap0 prog g <*> soaDualMap prog f capShape
-    -- inner-captured  h c el = f (g c el)
-    CApp (CVar f) (CApp (CApp (CVar g) (CVar c')) (CVar e'))
-      | c' == cap, e' == el ->
-          composePlans <$> soaDualMap prog g capShape <*> soaDualMap0 prog f
-    _ -> soaDualMapOn prog h cap el capShape body0
-
--- compose per-field duals: for each of f's output fields, replace its
--- element-column reads ($c_k) with g's field-k body.  Placeholder
--- rename first so g's own $c/$m names never collide with the ones
--- being replaced.  Exactly one side carries $m captures (fuseVec
--- skips both-captured), so the merged capture set is that side's.
-composePlans :: MvPlan -> MvPlan -> MvPlan
-composePlans gp fp =
-  MvPlan (mvTid gp) (length fields') Nothing fields'
+-- A composite can use the same helper twice. Only a revisit on the current
+-- expansion path is recursive and must keep the ordinary callback.
+recordMapPlan :: Prog -> MapCapture -> Name -> Maybe MvPlan
+recordMapPlan prog = expand S.empty
   where
-    gduals = mvFields gp
-    fields' =
-      [ composed | ((fms, fks), (_, fbody)) <- mvFields fp,
-        let renamed = foldr (\k b -> substE ("$c" ++ show k) (CVar ("$X" ++ show k)) b) fbody fks
-            plugged = foldr plug renamed fks
-            plug k b
-              | k < length gduals, ((_, _), (_, gb)) <- gduals !! k =
-                  substE ("$X" ++ show k) gb b
-              | otherwise = substE ("$X" ++ show k) (CVar ("$c" ++ show k)) b
-            ms' = S.toAscList (S.fromList (fms ++ concat [gms | k <- fks, k < length gduals, let ((gms, _), _) = gduals !! k]))
-            ks' = S.toAscList (S.fromList (concat [gks | k <- fks, k < length gduals, let ((_, gks), _) = gduals !! k]))
-            ps' = ["$m" ++ show j | j <- ms'] ++ ["$c" ++ show k | k <- ks']
-            composed = ((ms', ks'), (ps', plugged))
-      ]
+    expand active capture h = do
+      guard (S.notMember h active)
+      (params,body) <- M.lookup h prog
+      let child = expand (S.insert h active)
+          compose outer f inner g = do
+            before <- child inner g
+            after <- child outer f
+            composePlans before after
+      case (capture,params,body) of
+        (NoCapture,[el],CApp (CVar f) (CApp (CVar g) (CVar x))) | el == x ->
+          compose NoCapture f NoCapture g
+        (TupleCapture _,[cap,el],CApp (CApp (CVar f) (CVar c)) (CApp (CVar g) (CVar x)))
+          | cap == c && el == x -> compose capture f NoCapture g
+        (TupleCapture _,[cap,el],CApp (CVar f) (CApp (CApp (CVar g) (CVar c)) (CVar x)))
+          | cap == c && el == x -> compose NoCapture f capture g
+        (NoCapture,[el],_) -> soaDualMapOn prog h "$nocap" el Nothing body
+        (TupleCapture shape,[cap,el],_) -> soaDualMapOn prog h cap el shape body
+        _ -> Nothing
+
+-- Each outer column reads the corresponding inner output. Substitute all
+-- columns at once so an inner input keeps its original column number.
+composePlans :: MvPlan -> MvPlan -> Maybe MvPlan
+composePlans inner outer = do
+  guard (mvTid inner == mvTid outer && mvN inner == mvN outer)
+  fields <- traverse compose (mvFields outer)
+  pure (MvPlan (mvTid inner) (length fields) Nothing fields)
+  where
+    outputs = M.fromList (zip [0..] (mvFields inner))
+    compose ((captures,columns),(_,body)) = do
+      inputs <- traverse (\column -> M.lookup column outputs) columns
+      let replacements = M.fromList (zip (map columnName columns) [expr | (_,(_,expr)) <- inputs])
+          captures' = S.toAscList (S.fromList (captures ++ concat [cs | ((cs,_),_) <- inputs]))
+          columns' = S.toAscList (S.fromList (concat [ks | ((_,ks),_) <- inputs]))
+          params = map captureName captures' ++ map columnName columns'
+      guard (length params <= arityCeiling)
+      pure ((captures',columns'),(params,substituteCore replacements body))
 
 soaDualMapOn :: Prog -> String -> String -> String -> Maybe (Int, Int) -> Core -> Maybe MvPlan
 soaDualMapOn prog f cap el capShape body0 = do
   -- peel alias lets again AFTER inlining: a helper taking the whole
   -- element (`total r`) inlines to `let r' = el in ..`, and an unpeeled
   -- alias reads as the element escaping
-  let body1 = peelDeepC (takeApartProducts (peelDeepC (inlineSat (8 :: Int) (peelDeepC body0))))
+  let body1 = peelDeepC (takeApartProducts (peelDeepC (inlineRowHelpers prog f Nothing (peelDeepC body0))))
   (tv, fs) <- strip cap el Nothing body1
   let n = length fs
   if n == 0 then Nothing else Just () -- any width: cursors and results are frame slots
   duals <- mapM (dualField tv cap el) fs
   Just (MvPlan tv n Nothing duals)
   where
-    inlineSat 0 e = e
-    inlineSat d e = case spineOf e of
-      (CVar h, args@(_ : _))
-        | h /= f,
-          Just (ps, hb) <- M.lookup h prog,
-          length ps == length args ->
-            inlineSat (d - 1) (peelDeepC (foldr (\(p, a) acc -> substE p a acc) hb (zip ps args)))
-      _ -> case e of
-        CApp a b -> CApp (inlineSat d a) (inlineSat d b)
-        CLet x a b -> CLet x (inlineSat d a) (inlineSat d b)
-        CIf c t e' -> CIf (inlineSat d c) (inlineSat d t) (inlineSat d e')
-        CMk t v xs -> CMk t v (map (inlineSat d) xs)
-        CTagEq t v x -> CTagEq t v (inlineSat d x)
-        CProj k x -> CProj k (inlineSat d x)
-        other -> other
     -- walk down to the record construction, consuming shape tests.  A
     -- shape test on the element is a DISPATCH the desugarer emits when
     -- several record shapes could be meant (`{ r | f0 = .. }` with two
@@ -631,60 +564,18 @@ soaDualMapOn prog f cap el capShape body0 = do
       CErr _ -> True
       _ -> False
     dualField tv cap el e0 = do
-      (e1, (ms, ks)) <- go e0
+      (e1, (ms, ks, _)) <- runWriterT (columnBody (MapField tv cap capShape) el e0)
       let ms' = S.toAscList (S.fromList ms)
           ks' = S.toAscList (S.fromList ks)
-          ps = ["$m" ++ show j | j <- ms'] ++ ["$c" ++ show k | k <- ks']
-      if length ps > 8 + spillCells then Nothing else Just () -- args 8+ ride the hart spill cells
+          ps = map captureName ms' ++ map columnName ks'
+      guard (length ps <= arityCeiling) -- args 8+ ride the hart spill cells
       _ <- bodyOK prog (S.fromList ps) e1
       Just ((ms', ks'), (ps, e1))
-      where
-        go e = case e of
-          CProj k (CVar v)
-            | v == el -> Just (CVar ("$c" ++ show k), ([], [k]))
-            | v == cap -> Just (CVar ("$m" ++ show k), ([k], []))
-          CVar v | v == el || v == cap -> Nothing -- escapes
-          -- a shape DISPATCH on the element inside a field (`p.x` when
-          -- several record shapes carry x): only the arm of the element's
-          -- own shape is this kernel's; the other arms project another
-          -- record's columns.  Taking the first arm regardless read a
-          -- four-field record's column index on a two-field vector
-          -- (found 2026-10-16: a second record type declared in the
-          -- module, and the kernel read a frame slot as a cursor).
-          CIf (CTagEq t v (CVar x)) th rest
-            | x == el -> go (if (t, v) == tv then th else rest)
-            | x == cap, Just sh <- capShape -> go (if (t, v) == sh then th else rest)
-            | x == cap, soleCandidate rest -> go th
-            | x == cap -> Nothing -- another record carries this field: the arm is unknown
-          CTagEq t v (CVar x)
-            | x == el -> Just (CMk 1 (if (t, v) == tv then 1 else 0) [], ([], []))
-            | x == cap, Just sh <- capShape -> Just (CMk 1 (if (t, v) == sh then 1 else 0) [], ([], []))
-            | x == cap -> Nothing
-          CApp a b -> ap2 CApp a b
-          CLet x a b | x /= el, x /= cap -> ap2 (CLet x) a b
-          CIf c t e' -> do (c', k1) <- go c; (t', k2) <- go t; (e'', k3) <- go e'; Just (CIf c' t' e'', k1 <> k2 <> k3)
-          CTagEq t v x -> do (x', ks') <- go x; Just (CTagEq t v x', ks')
-          CMk {} -> Nothing -- nested construction inside a field: bail
-          e'@(CVar _) -> Just (e', mempty)
-          e'@(CInt _) -> Just (e', mempty)
-          e'@(CStr _) -> Just (e', mempty)
-          e'@(CErr _) -> Just (e', mempty)
-          _ -> Nothing
-        ap2 c a b = do (a', k1) <- go a; (b', k2) <- go b; Just (c a' b', k1 <> k2)
 
 -- capture-naive expression substitution: sound here because the
 -- desugarer's names are globally fresh
 substE :: String -> Core -> Core -> Core
-substE x v = go
-  where
-    go (CVar n) = if n == x then v else CVar n
-    go (CApp a b) = CApp (go a) (go b)
-    go (CLet n a b) = CLet n (go a) (if n == x then b else go b)
-    go (CIf c t f') = CIf (go c) (go t) (go f')
-    go (CMk t v' fs) = CMk t v' (map go fs)
-    go (CTagEq t v' e) = CTagEq t v' (go e)
-    go (CProj k e) = CProj k (go e)
-    go e = e
+substE x v = substituteCore (M.singleton x v)
 
 -- A helper that answers a tuple, taken apart at once: `(x, vx) = bounce p v`
 -- is a let of the inlined `if .. then (a, b) else (c, d)`, a tag test on
@@ -735,3 +626,19 @@ peelDeepC e = case peel e of
   CProj k x -> CProj k (peelDeepC x)
   e' -> e'
 
+
+isGpuPairSum :: SpecPlan -> Bool
+isGpuPairSum p = case spSoa p of
+  Just ([0, 1], [acc, c0, c1], body, _) ->
+    sort (addTerms (strip body)) == sort [acc, c0, c1]
+  _ -> False
+  where
+    strip (CLet x a b) = substE x (strip a) (strip b)
+    strip (CIf (CMk 1 1 []) t _) = strip t
+    -- A field read inlined into the sum keeps its always-true shape guard
+    -- as an operand, not as a let above the sum; see through it there too.
+    strip (CApp f a) = CApp (strip f) (strip a)
+    strip e = e
+    addTerms (CApp (CApp (CVar "+") a) b) = addTerms a ++ addTerms b
+    addTerms (CVar x) = [x]
+    addTerms _ = ["<not-add>"]

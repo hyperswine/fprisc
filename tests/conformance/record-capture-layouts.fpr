@@ -1,0 +1,11 @@
+# Record field access must use the captured argument's layout at each map site.
+profile base.
+P = { x : Int, y : Int }.
+A = { px : Int, w : Int }.
+B = { a : Int, px : Int, w : Int }.
+shift k p = { x = p.x + k.w, y = p.y + k.px }.
+build n = Vec.push { x = n, y = n } (Vec.new Unit).
+left n = Vec.map (shift { px=13,w=7 }) (build n).
+right n = Vec.map (shift { a=29,px=13,w=7 }) (build n).
+answer v = (vsum,z)=Vec.fold (fn s r -> s + r.x*100 + r.y) 0 v; _=Vec.free z; vsum.
+main = _ = print (answer (left 1)); print (answer (right 1)).

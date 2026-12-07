@@ -73,3 +73,37 @@ kept because they call an erased worker, belong to three families:
 After them come the deletions: `PairReturns`, `Reuse`, `Core.Opt.Pipeline`
 and the plan-comparison scaffolding; ARC in LowerTyped; the erased
 lowering entry.
+
+## Record-column planning and kernel identity, 2026-12-07
+
+Map, filter and fold now share the traversal that replaces a row projection
+with a column parameter. It records the row shape needed to justify a tag
+test and refuses a callback that lets the whole row escape. Maps can also
+project a captured record. Composed maps must agree on their intermediate
+shape and width. Substituting the inner output fields simultaneously keeps
+their column numbers intact, including when a map swaps columns. A recursive
+composition declines specialization.
+
+Code generation revision 293 distinguishes different specialization plans
+for a single operation and source function. In the conformance fixture
+`record-capture-layouts`, both maps call `shift`, but the extra leading
+field in one capture changes the offsets of the two fields it reads.
+Revision 292 emitted one implementation and the executable panicked. Each
+call must return 814. Equal plans continue to share an implementation.
+
+The planner still synthesizes the projected callback bodies in erased Core,
+and the checked caller still consults the vector planner during lowering.
+
+Against revision 292 at commit `51c4c904`, the root and imported assembly
+matched byte for byte for five existing fixtures on each of x64, A64, RV64,
+RV32 and QOS Portable qa64mac. The separate `vecwide` fixture was refused
+by both compilers for copying a linear message. The capture-layout regression
+emitted two kernels on all five targets and returned 814 twice on the host.
+The 31 native conformance cases and the KernelIR, LowerTyped and
+TypedCallbacks suites passed.
+
+A matched cold pos1 compile allocated 70,123,853,608 bytes versus
+70,123,832,120 before. GHC sampled 608,483,520 peak live bytes versus
+608,484,472. All 50 imported assembly units matched and the root differences
+were confined to static byte directives. This change leaves the earlier
+whole-program memory investigation open.

@@ -4,7 +4,7 @@
 {-# LANGUAGE LambdaCase #-}
 -- The native Core syntax and lexical queries, independent of parsing/inference.
 -- Constructor order and Binary encoding remain compatible with FPRISC.Core.
-module Core.Syntax (Name, Core(..), Prog, occurs, freeVars, assumptionText, isAssumption, withoutAssumptions,
+module Core.Syntax (Name, Core(..), Prog, substituteCore, occurs, freeVars, assumptionText, isAssumption, withoutAssumptions,
   ProductMarker(..), productMarker, packName, valueName, spineOf, floatLitBits
 ) where
 import Data.List (isPrefixOf, stripPrefix)
@@ -31,6 +31,20 @@ data Core
   deriving (Show, Eq, Ord, Generic, NFData, Binary)
 
 type Prog = M.Map Name ([Name], Core)
+
+-- Simultaneous substitution under lexical binders. Callers freshen names
+-- first when a binder could capture a free name from a replacement.
+substituteCore :: M.Map Name Core -> Core -> Core
+substituteCore m = \case
+  CVar n -> M.findWithDefault (CVar n) n m
+  CApp f a -> CApp (substituteCore m f) (substituteCore m a)
+  CLet n a b -> CLet n (substituteCore m a) (substituteCore (M.delete n m) b)
+  CLam ps b -> CLam ps (substituteCore (foldr M.delete m ps) b)
+  CIf c t f -> CIf (substituteCore m c) (substituteCore m t) (substituteCore m f)
+  CMk t v xs -> CMk t v (map (substituteCore m) xs)
+  CTagEq t v x -> CTagEq t v (substituteCore m x)
+  CProj i x -> CProj i (substituteCore m x)
+  e -> e
 
 -- An assumption (docs/2026-12-01-ASSUME-FACTS.md) is a test whose failing
 -- arm is a dead arm with this text: the precondition pass proved the test,

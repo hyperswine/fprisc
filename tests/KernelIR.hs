@@ -10,6 +10,8 @@ import Codegen.Policy (m2Policy, Policy(..), Profile(..))
 import Codegen.Target.RV (RVHart(..))
 import Codegen.Target.A64 (ObjectFormat(..), HartAccess(..))
 import Codegen.Target.Common (noTune, publicSymbols)
+import qualified Core.Opt.Vector as Vector
+import qualified Core.Opt.Vector.Plan as VPlan
 import Core.Opt.ProductParameters (emptyProductParameters, withCheckedKinds)
 import FPRISC (Core(..))
 import qualified Data.Map.Strict as M
@@ -24,6 +26,22 @@ main = do
         [("opaque",([],CVar "hostValue")),
          ("inc",(["c","x"],app "+" [CVar "x",CVar "c"])),
          ("map",(["c","v"],app "Vec.map" [app "inc" [CVar "c"],CVar "v"]))]
+  let updateRow tag = (["r"], CMk tag 0 [app "+" [CProj 0 (CVar "r"), CInt 1]])
+      compose f g = (["r"], app f [app g [CVar "r"]])
+      callbacks = M.fromList [("left", updateRow 81), ("right", updateRow 82),
+        ("twice", compose "left" "left"), ("mismatch", compose "left" "right"),
+        ("cycle", compose "cycle" "left"),
+        ("swap", (["r"], CMk 83 0 [app "+" [CProj k (CVar "r"),CInt 1] | k <- [1,0]])),
+        ("swapTwice", compose "swap" "swap")]
+      mapPlan f = case Vector.vecSpec False M.empty callbacks (const False) (app "Vec.map" [CVar f,CVar "v"]) of
+        Just (p,_) -> VPlan.spMv p
+        Nothing -> Nothing
+  unless (maybe False ((==(81,0)) . VPlan.mvTid) (mapPlan "twice") &&
+          all ((==Nothing) . mapPlan) ["mismatch","cycle"]) $
+    error "record map composition must preserve the guarded shape and terminate on recursive callbacks"
+  unless (fmap (map (snd . fst) . VPlan.mvFields) (mapPlan "swapTwice") ==
+          Just [[0],[1]]) $
+    error "composing a column swap twice must read the original columns"
   forM_ [DirectA64 ELF HartX28, DirectX64 ELF, DirectX64 MachO, DirectRV W64 HartTp, DirectRV W32 HartTp] $ \backend -> do
     let mode = NativeMode WholeUnit StrictOff "kernel-probe" (Just backend) False noTune False True False False
         base = case backend of DirectRV W32 _ -> rv32 {tgtPolicy=m2Policy {polProfile=Rv32}}; _ -> rv64
