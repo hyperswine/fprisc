@@ -626,3 +626,33 @@ Across five targets 45 assembly outputs and five refusals matched. The
 six RV64 ARC compilations matched at assembly level. Both RV64 QEMU
 images retained identical loadable bytes. Static-arena admission preserved
 the image and receipt after rejecting a 16-byte reduction to either limit.
+
+## Pattern bindings, call inspection and native selection
+
+Named and native lowering use the same binding operation for ordinary
+patterns and pair-free vector reads. A read saves the input handle before
+introducing the result binders. Discarding the element still executes the
+read and its bounds check. The target supplies its own temporary names
+and lexical binding representation.
+
+Checked callback analysis, vector planning, resource result-size analysis
+and region call analysis now use the same traversal to recover the head
+and operands of a call. Transport, specialization and reuse preserve their
+existing annotation boundaries. The named Core passes use the existing
+Core application traversal. Comparing both checked views on 9,841 nested
+expressions preserved the head, argument order and operand annotations.
+
+Native function selection and its census report share the classification
+of each unit. One walk collects a body's features, referenced globals and
+code labels. On 1,800 generated three-function units, the report and the
+selected names matched the previous classifier, including when foreign
+labels changed between known and unknown.
+
+Against 2169c184, 45 assembly builds and five expected refusals matched
+across five targets. Six additional RV64 ARC builds matched. Both RV64
+QEMU images retained identical loadable bytes. Reducing either accepted
+arena limit by 16 bytes preserved the image and receipt on refusal. All
+60 Cabal suites, 32 native conformance cases, the compile budget,
+bare-metal boot and the QOS 406693a6 build/package/run smoke passed.
+Running two copies of EffectsCheck exposed a shared scratch directory.
+With separate directories both copies passed all 49 groups.
