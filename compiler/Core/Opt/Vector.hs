@@ -21,21 +21,24 @@ import qualified Data.Map.Lazy as ML
 import qualified Data.Set as S
 import Data.Graph (SCC(..), stronglyConnComp)
 import Data.List (foldl', sort)
+import Data.Monoid (All(..))
 import Data.Maybe (isJust)
 
 -- A linked unit shares one lazy projection per named scalar callback.
 -- Keep refused names present: a user definition still shadows a primitive.
 data Callbacks = Callbacks
   { callbackSource :: Prog,
-    scalarPlans :: M.Map Name (Maybe ([Name],Projected)),
+    scalarPlans :: M.Map Name (Maybe ([Name],Projected,Bool)),
     scalarBodies :: Bodies TE }
 
 callbacksFor :: Prog -> Callbacks
 callbacksFor prog = Callbacks prog plans (ML.map (fmap body) plans)
   where
     plans = ML.map project prog
-    project (ps,b) = (ps,) <$> projectScalar prog (S.fromList ps) b
-    body (ps,plan) = (ps,projectedBody plan)
+    project (ps,b) = do
+      (plan,safe) <- projectWithSafety prog (S.fromList ps) b
+      pure (ps,plan,safe)
+    body (ps,plan,_) = (ps,projectedBody plan)
 
 -- A bounded, same-element-kind scalar pipeline. Entry arguments are flattened
 -- outermost-first, just like source evaluation; stages execute innermost-first.
@@ -53,10 +56,8 @@ pipelinePlan checked callbacks@(Callbacks prog _ _) local expr = do
   element <- case elems of k:rest | k/=KB && all (==k) rest -> Just k; _ -> Nothing
   let names=[f | (_,f,_,_)<-stages]
   firstName <- case names of (n : _) -> Just n; [] -> Nothing
-  graph <- callbackGraph callbacks names
-  let cl = M.keysSet graph
-  if S.size cl > 64 || not (all (fusionSafe prog) names) ||
-     not (acyclic graph) then Nothing else Just ()
+  cl <- fusionClosure callbacks names
+  guard (S.size cl <= 64)
   let pipeline=PipePlan [(op,f,slots) | (op,f,slots,_)<-stages] element acc
       result=maybe element snd acc
       plan=SpecPlan (FusedPipeline pipeline) firstName True cl Nothing Nothing
@@ -96,13 +97,6 @@ pipelinePlan checked callbacks@(Callbacks prog _ _) local expr = do
         (ss,as,ts,acc,input) <- collect False (offset+n) v
         pure (ss++[(short,f,[offset..offset+n-1],ks)],caps++as,take n ks++ts,acc,input)
       _ -> Just ([],[],[],Nothing,e)
-    -- Cyclic callback graphs can change divergence-versus-failure behavior
-    -- when passes interleave. Start with finite arithmetic callbacks only.
-    acyclic graph = all isAcyclic (stronglyConnComp
-      [(f,f,S.toList calls) | (f,calls)<-M.toList graph])
-    isAcyclic (AcyclicSCC _) = True
-    isAcyclic _ = False
-
 -- Checked physical fields at a named callback argument, optionally narrowed
 -- to the record shape guarded by this kernel.
 type ColumnKinds = Name -> Int -> Maybe (Int,Int) -> M.Map Int Kind
@@ -255,13 +249,9 @@ specialSite fusion callbacks@(Callbacks prog _ _) isLocal e = case siteSpine e o
       okOp "Vec.map",
       okFn f 2,
       okFn g 1,
-      fusionSafe prog f,
-      fusionSafe prog g, -- a fold step and a map step interleave per element
-      Just clf <- arithClosure callbacks [f],
-      Just clg <- arithClosure callbacks [g],
-      floatWidthOf callbacks clf == Nothing,
-      floatWidthOf callbacks clg == Nothing ->
-        Just (SpecPlan (WritebackFold g) f True (clf `S.union` clg) Nothing Nothing Nothing 0 Nothing, [z, v])
+      Just closure <- fusionClosure callbacks [f,g],
+      floatWidthOf callbacks closure == Nothing ->
+        Just (SpecPlan (WritebackFold g) f True closure Nothing Nothing Nothing 0 Nothing, [z, v])
   _ -> Nothing
   where
     okOp h = not (isLocal h) && M.notMember h prog
@@ -311,24 +301,47 @@ callbackGraph callbacks = go M.empty
     go graph (n:rest)
       | M.member n graph = go graph rest
       | otherwise = do
-          (_,plan) <- M.lookup n (scalarPlans callbacks) >>= id
+          (_,plan,_) <- M.lookup n (scalarPlans callbacks) >>= id
           let calls=projectedCalls plan
           go (M.insert n calls graph) (S.toList calls ++ rest)
 
+-- Fused stages interleave calls. Check the resolved primitives recorded while
+-- projecting every reachable callback, including definitions shadowing a
+-- primitive. A cycle could diverge before a different stage's first failure.
+fusionClosure :: Callbacks -> [Name] -> Maybe (S.Set Name)
+fusionClosure callbacks roots = do
+  graph <- callbackGraph callbacks roots
+  let names = M.keysSet graph
+      locallySafe n = case M.lookup n (scalarPlans callbacks) of
+        Just (Just (_,_,safe)) -> safe
+        _ -> False
+      components = stronglyConnComp [(n,n,S.toList calls) | (n,calls) <- M.toList graph]
+      acyclic (AcyclicSCC _) = True
+      acyclic _ = False
+  guard (all locallySafe names && all acyclic components)
+  pure names
+
 projectScalar :: Prog -> S.Set Name -> Core -> Maybe Projected
-projectScalar prog env expr = uncurry Projected <$> runWriterT (go env expr)
+projectScalar prog env expr = fst <$> projectWithSafety prog env expr
+
+projectWithSafety :: Prog -> S.Set Name -> Core -> Maybe (Projected,Bool)
+projectWithSafety prog env expr = do
+  (body,(calls,safe)) <- runWriterT (go env expr)
+  pure (Projected body calls,getAll safe)
   where
-    go :: S.Set Name -> Core -> WriterT (S.Set Name) Maybe TE
+    go :: S.Set Name -> Core -> WriterT (S.Set Name,All) Maybe TE
     go scope e = case spineOf e of
       (CVar h,args@(_:_))
         | S.member h scope -> lift Nothing
         | Just (ps,_) <- M.lookup h prog -> do
             guard (length ps == length args)
-            tell (S.singleton h)
+            tell (S.singleton h,mempty)
             PApp h <$> traverse (go scope) args
         | Just _ <- floatLitBits e -> PApp h <$> traverse (go scope) args
         | h `elem` uPrims || h `elem` fPrims, Just 2 <- lookup h primArities,
-          length args == 2 -> PApp h <$> traverse (go scope) args
+          length args == 2 -> do
+            tell (mempty,All (h `elem` safePrimitives))
+            PApp h <$> traverse (go scope) args
       _ -> case e of
         CVar n | S.member n scope -> pure (PRef (KFact n))
         CInt n -> pure (PInt n)
@@ -338,7 +351,8 @@ projectScalar prog env expr = uncurry Projected <$> runWriterT (go env expr)
         CTagEq 1 v x -> PTag 1 v <$> go scope x
         CIf c t f -> PIf <$> go scope c <*> go scope t <*> go scope f
         CLet x a b -> PLet (KFact x) <$> go scope a <*> go (S.insert x scope) b
-        CErr msg -> pure (PErr msg)
+        -- Erasure loses the proof that a match fallback is unreachable.
+        CErr msg -> tell (mempty,All False) >> pure (PErr msg)
         _ -> lift Nothing
 
 planCapKinds :: SpecPlan -> [Kind]

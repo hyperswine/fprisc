@@ -212,3 +212,20 @@ after normalization of embedded compiler revisions. The independent RV32
 and RV64 kernel oracles, RV64 ARC stress fixture, static-arena sequence and
 the QOS checkout sweep at 406693a6 passed. Callback body analysis for
 column layout and the upstream ARC ownership transformation still read Core.
+
+## Revision 303. Fusion follows resolved callback calls
+
+Mixed vector pipelines and writeback folds now check the call graph recorded
+during scalar projection. The separate fusion-safety traversal over erased
+Core is gone. An operator such as `+` can name a user function. If that
+function divides, interleaving it with another stage can change which element
+fails first. Both forms of fusion now follow the user definition. Recursive
+stages and explicit failures also keep their original order. A projected
+failure lacks the provenance needed to exempt a generated unreachable arm.
+
+The new planner regressions cover shadowing, recursion and explicit failure.
+Against 96c91788, the five-target matrix produced 45 byte-identical builds
+and five matching refusals. Of 23 AArch64 corpus entries, 17 matched exactly
+and six changed only in the encoded interface revision. All 61 Cabal suites,
+32 native conformance cases, the RV64 vector reduction, ARC stress, static
+arena execution, QOS checkout sweep and compile allocation budgets passed.

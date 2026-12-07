@@ -121,6 +121,18 @@ main = do
     (case foldMap (M.insert "Vec.map" (["f","xs"],v "xs") foldCallbacks) of
        Just (p,operands) -> spOp p == ScalarOp Fold && operands == [CInt 0,mapped]
        _ -> False)
+  let divides = (["a","b"],app "/" [v "a",v "b"])
+      shadowPlus = M.insert "+" divides foldCallbacks
+      recursiveInc = M.insert "inc" (["x"],app "inc" [v "x"]) foldCallbacks
+      separateFold program = case foldMap program of
+        Just (p,operands) -> spOp p == ScalarOp Fold && operands == [CInt 0,mapped]
+        _ -> False
+  check "mixed fusion inspects a shadowing arithmetic definition"
+    (pipelinePlan callbackKinds (callbacksFor shadowPlus) (=="xs") expr == Nothing)
+  check "writeback fusion preserves division inside a shadowing definition" (separateFold shadowPlus)
+  check "writeback fusion preserves evaluation order for recursive stages" (separateFold recursiveInc)
+  check "writeback fusion preserves explicit failure order"
+    (separateFold (M.insert "inc" (["x"],CErr "bad element") foldCallbacks))
   check "layout payload survives punctuation" (operationKey (LayoutMap "a@b")=="mapAs@a@b")
   let layoutExpr=app "Vec.mapAs" [CStr "a@b",v "inc",v "xs"]
   check "layout plan has typed payload" (case vecSpec False M.empty noColumns callbacks (=="xs") layoutExpr of
