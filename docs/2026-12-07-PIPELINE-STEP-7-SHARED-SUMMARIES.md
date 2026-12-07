@@ -398,3 +398,18 @@ Register-pressure estimation and raw-integer loop versioning now use the same
 backwards SSA value-liveness analysis. A region supplies its blocks and the
 values it tracks. Each block's definitions and upward-exposed uses are
 computed once per analysis, before the fixed point propagates successor uses.
+
+### Typed dependencies and result-size evidence
+
+Typed traversal distinguishes global values, calls, joins and retained
+closures. The callback catalogue keeps the full dependency graph, including
+external targets. Recursive callback analysis and the region-sensitivity
+check for tail recursion modulo constructors consume that graph. List and map
+optimizations share the reachability calculation that installs their generated
+workers. Only direct calls select those workers, including direct calls in
+the arguments of a join.
+
+Result-size proofs follow globals, calls and joins. Retaining a closure does
+not execute its body. Candidate bounds and verified bounds use the same
+arity-checked substitution when crossing between typed and erased parameter
+names.

@@ -351,9 +351,4 @@ ownedLists (Namespace ns) root codes
     -- the twins the sites reach
     twins=M.fromList ([(k,c) | (_,(_,k,c))<-M.elems loops]++[(starterKey s,starterCode s) | s<-M.elems starters]
       ++[(builderKey b,builderCode b) | b<-M.elems builders])
-    references body=[k | x<-nodes body,CodeCall k _ _<-[exprNode x],M.member k twins]
-    reach seen pending
-      | S.null pending=seen
-      | otherwise=let next=seen `S.union` pending
-                  in reach next (S.fromList (concat [references (codeBody (twins M.! k)) | k<-S.toList pending]) S.\\ next)
-    wanted=[twins M.! k | k<-S.toList (reach S.empty (S.fromList (references rootBody++concatMap (references . codeBody) changed)))]
+    wanted=M.elems (M.restrictKeys twins (reachableTwins twins (rootBody:map codeBody changed)))

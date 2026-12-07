@@ -9,17 +9,11 @@ import Core.Typed.Walk
 import qualified Core.Region.Syntax as R
 import Control.Monad.State.Strict
 import Control.Monad (unless,forM_)
-import Data.Functor.Const (Const(..))
 import qualified Data.Map.Strict as M
 import qualified Data.Set as S
 
 scope f=M.fromList [(T.binderId b,b) | b<-T.functionParameters f++allBinders (T.functionBody f)]
-references e=(case T.exprNode e of
-  T.Var (T.Global n _)->S.singleton n
-  T.ClosureValue (T.CodeId n) _->S.singleton n
-  T.CodeCall (T.CodeId n) _ _->S.singleton n
-  T.JoinCall (T.CodeId n) _ _->S.singleton n
-  _->S.empty)<>getConst (mapChildrenM (Const . references) e)
+references = referencedNames
 
 wrapCalls arities targets env e
   | S.null targets=(e,False)

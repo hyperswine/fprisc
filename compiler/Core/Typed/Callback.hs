@@ -361,7 +361,7 @@ runCallbacks reporting (Namespace ns) types@(TypeContext linears constructorSche
       RootTarget n | n/=functionName root, '@' `elem` n, '@' `notElem` functionName root,
         Just (Template [] parameters body contract _)<-M.lookup target templates,
         length ordinary==length parameters, nodes body<=160,
-        n `S.notMember` globalNames body, sumType (contractResult contract)->True
+        n `S.notMember` referencedGlobals body, sumType (contractResult contract)->True
       _->False
     sumType ty=case resultHead ty of
       Just h->M.findWithDefault (0::Int) h constructorCounts>=2
@@ -533,6 +533,6 @@ plain ty=case ty of
   TRec row->fields row
   _->False
   where fields RNil=True;fields (RExt _ t rest)=plain t&&fields rest;fields (RV _)=False
-globalNames e=(case exprNode e of Var (Global n _)->S.singleton n;_->S.empty)<>getConst (mapChildrenM (Const . globalNames) e)
+
 nodes :: Expr -> Int
 nodes e=1+getSum (getConst (mapChildrenM (Const . Sum . nodes) e))

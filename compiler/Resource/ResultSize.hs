@@ -9,11 +9,10 @@ import Core.Identity (BinderId)
 import Core.Syntax (Name,Prog)
 import qualified Compiler.Native.Core as Native
 import qualified Core.Typed.Syntax as T
-import Core.Typed.Walk (mapChildrenM)
+import Core.Typed.Walk (SymbolReference(..),foldReferences)
 import Type.Syntax (Type(..))
 import Safety (Measure(..),MeasureKind(..))
 import Data.Graph (SCC(..),stronglyConnComp)
-import Data.Functor.Const (Const(..))
 import Data.List (nub)
 import qualified Data.Map.Strict as M
 import qualified Data.Set as S
@@ -46,9 +45,7 @@ verifiedBounds (Proofs prog facts) = M.mapMaybeWithKey one facts
   where
     one name (Fact ps _ bound _) = do
       (qs,_) <- M.lookup name prog
-      if length ps /= length qs then Nothing else Just
-        (C.substituteCost (M.fromList (zip ps (map C.CP qs)))
-          (M.fromList (zip ps (map C.CLen qs))) bound)
+      C.rebindSizeBound ps qs bound
 
 proveSizes :: M.Map Name Measure -> M.Map Name C.Cost -> Native.NativeCore -> Proofs
 proveSizes measures candidates native = Proofs (Native.nativeProgram native) (foldl solve M.empty groups)
@@ -58,11 +55,11 @@ proveSizes measures candidates native = Proofs (Native.nativeProgram native) (fo
     -- callers see its result size as unknown, as for any unproved function.
     sized = M.filter (\f -> maybe False (const True) (kind (T.exprType (T.functionBody f)))
                               && paths definitions (T.functionBody f) <= pathBudget) definitions
-    refs e = (case T.exprNode e of
-      T.Var (T.Global n _) -> S.singleton n
-      T.CodeCall (T.CodeId n) _ _ -> S.singleton n
-      T.JoinCall (T.CodeId n) _ _ -> S.singleton n
-      _ -> S.empty) <> getConst (mapChildrenM (Const . refs) e)
+    refs = foldReferences dependency
+    dependency (GlobalValue n) = S.singleton n
+    dependency (DirectCall (T.CodeId n)) = S.singleton n
+    dependency (DirectJoin (T.CodeId n)) = S.singleton n
+    dependency (ClosureReference _) = S.empty
     deps f = S.toList (refs (T.functionBody f) `S.intersection` M.keysSet sized)
     groups = stronglyConnComp [(n,n,deps f) | (n,f) <- M.toList sized]
     solve done (AcyclicSCC n) = case infer done (sized M.! n) of

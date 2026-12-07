@@ -1,4 +1,4 @@
-module Core.Typed.Walk (mapChildrenM, mapUpdateM, localUses, pinnedLocals, allBinders, renameUses, renameBinders,renameBinderNames) where
+module Core.Typed.Walk (SymbolReference(..), foldReferences, referencedGlobals, referencedCode, referencedNames, reachableTwins, mapChildrenM, mapUpdateM, localUses, pinnedLocals, allBinders, renameUses, renameBinders,renameBinderNames) where
 import Core.Typed.Syntax
 import Core.Identity (BinderId)
 import Data.Functor.Const (Const(..))
@@ -52,6 +52,54 @@ mapUpdateM f (UpdatePlan roots branches)=UpdatePlan roots <$> traverse branch br
     field KeepField=pure KeepField
     field (ReplaceField x)=ReplaceField <$> f x
     field (NestedUpdate p)=NestedUpdate <$> mapUpdateM f p
+
+-- Closures retain code without calling it. Keep that distinction for analyses
+-- such as result-size proofs that depend only on values and executed calls.
+data SymbolReference = GlobalValue String | DirectCall CodeId | DirectJoin CodeId | ClosureReference CodeId
+
+foldReferences :: Monoid a => (SymbolReference -> a) -> Expr -> a
+foldReferences collect = walk
+  where
+    walk e = here (exprNode e) <> getConst (mapChildrenM (Const . walk) e)
+    here (Var (Global name _)) = collect (GlobalValue name)
+    here (CodeCall key _ _) = collect (DirectCall key)
+    here (JoinCall key _ _) = collect (DirectJoin key)
+    here (ClosureValue key _) = collect (ClosureReference key)
+    here _ = mempty
+
+referencedGlobals :: Expr -> S.Set String
+referencedGlobals = foldReferences globals
+  where globals (GlobalValue name) = S.singleton name
+        globals _ = S.empty
+
+referencedCode :: Expr -> S.Set CodeId
+referencedCode = foldReferences code
+  where code (GlobalValue _) = S.empty
+        code (DirectCall k) = S.singleton k
+        code (DirectJoin k) = S.singleton k
+        code (ClosureReference k) = S.singleton k
+
+referencedNames :: Expr -> S.Set String
+referencedNames = foldReferences name
+  where name (GlobalValue n) = S.singleton n
+        name (DirectCall (CodeId n)) = S.singleton n
+        name (DirectJoin (CodeId n)) = S.singleton n
+        name (ClosureReference (CodeId n)) = S.singleton n
+
+-- Generated list and map workers are entered via CodeCall. Traverse only
+-- generated candidates, since other callees have independent owners.
+reachableTwins :: M.Map CodeId CodeFunction -> [Expr] -> S.Set CodeId
+reachableTwins candidates roots = visit S.empty (foldMap calls roots)
+  where
+    calls = foldReferences direct
+    direct (DirectCall k) | M.member k candidates = S.singleton k
+    direct _ = S.empty
+    visit seen pending
+      | S.null pending = seen
+      | otherwise =
+          let seen' = seen <> pending
+              more = foldMap (calls . codeBody . (candidates M.!)) pending
+          in visit seen' (S.difference more seen')
 
 localUses :: Expr -> [BinderId]
 localUses = nub . go S.empty

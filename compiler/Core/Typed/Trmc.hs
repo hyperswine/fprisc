@@ -4,6 +4,7 @@
 module Core.Typed.Trmc (TrmcPlan,planTrmc,trmcClosed) where
 import Core.Typed.Syntax
 import Core.Typed.Close
+import Core.Typed.Callback.Analysis (callbackDependencies)
 import Core.Typed.Callback.Catalog
 import Core.Typed.Callback.Model (Target(..),Template(..))
 import Core.Typed.Walk
@@ -130,13 +131,7 @@ planTrmc snapshot=TrmcPlan (reverseHelpers snapshot) (close sensitive)
     sensitive=S.fromList (map RootTarget
       ["receive","receiveFrom","receiveRes","receiveNow","receiveFromRes","receiveFromNow","receiveUntil","receiveFromUntil",
        "Sys.poolReset","Sys.arena","Sys.loop","Sys.loopWith","$receiveLoop","$loopLeave"])
-    graph=M.map (\(Template _ _ body _ _)->refs body) (catalogTemplates snapshot)
-    refs e=(case exprNode e of
-      Var (Global n _)->S.singleton (RootTarget n)
-      CodeCall k _ _->S.singleton (CodeTarget k)
-      JoinCall k _ _->S.singleton (CodeTarget k)
-      ClosureValue k _->S.singleton (CodeTarget k)
-      _->S.empty) `S.union` S.unions (map refs (children e))
+    graph=callbackDependencies (catalogAnalysis snapshot)
     close known=let next=known `S.union` M.keysSet (M.filter (not . S.null . S.intersection known) graph)
                 in if next==known then known else close next
 

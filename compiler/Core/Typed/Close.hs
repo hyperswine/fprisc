@@ -19,7 +19,6 @@ import Control.Monad.Except
 import Control.Monad (unless,when)
 import Data.List (intercalate,isPrefixOf)
 import Data.Functor.Identity (runIdentity)
-import Data.Functor.Const (Const(..))
 import qualified Data.Map.Strict as M
 import qualified Data.Set as S
 
@@ -92,9 +91,7 @@ rewriteClosedWithOrigins :: TypeContext -> (Function -> M.Map CodeId CodeFunctio
   -> Either String (Function,M.Map CodeId CodeFunction,M.Map CodeId CloneOrigin)) -> ClosedFunction -> Either String ClosedFunction
 rewriteClosedWithOrigins types pass (ClosedFunction root codes globals imports origins)=do
   (root',codes',origins')<-pass root codes origins
-  let references e=(case exprNode e of ClosureValue k _->S.singleton k;CodeCall k _ _->S.singleton k;JoinCall k _ _->S.singleton k;_->S.empty)
-        <>getConst (mapChildrenM (Const . references) e)
-      wanted=S.unions (map (references . functionBody) (root':map codeAsFunction (M.elems codes')))
+  let wanted=S.unions (map (referencedCode . functionBody) (root':map codeAsFunction (M.elems codes')))
       result=ClosedFunction root' codes' globals (M.restrictKeys imports wanted) origins'
   verifyClosed types result
   pure result

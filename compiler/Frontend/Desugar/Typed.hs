@@ -32,7 +32,6 @@ import Precond (checkedName)
 import qualified Struct
 import Control.Monad (forM,unless)
 import Data.Binary (encode)
-import Data.Functor.Const (Const(..))
 import qualified Data.Map.Strict as M
 import qualified Data.IntMap.Strict as IM
 import qualified Data.Set as S
@@ -456,9 +455,7 @@ selectSpecialized constructors (SpecializedSource checked legacy specialized _) 
       wanted=M.restrictKeys typed (sourceNames `S.union` cloneNames)
       fallbackSource=sourceNames S.\\ M.keysSet typed
       legacyOnly=available S.\\ original S.\\ M.keysSet typed
-      globalRefs e=(case T.exprNode e of T.Var (T.Global n _)->S.singleton n;_->S.empty)
-        `S.union` getConst (Walk.mapChildrenM (Const . globalRefs) e)
-      missingHelpers=S.intersection legacyOnly (S.unions (map (globalRefs . T.functionBody) (M.elems wanted)))
+      missingHelpers=S.intersection legacyOnly (S.unions (map (Walk.referencedGlobals . T.functionBody) (M.elems wanted)))
   requirePlanned checked fallbackSource
   unless (S.null missingHelpers) (Left ("structure expansion lacks checked definitions: "++unwords (S.toAscList missingHelpers)))
   assemble constructors checked (Specialize.callingSchemes specialized) arities wanted

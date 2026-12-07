@@ -46,7 +46,8 @@ makeCatalog globals owners=do
     codes=M.unions (map closedCode (M.elems owners))
     labels=concatMap (M.keys . closedCode) (M.elems owners)
     functions=map closedRoot (M.elems owners)++map codeAsFunction (M.elems codes)
-    schemas=globals `M.union` M.unions (map (embedded . functionBody) functions)
+    embeddedSchemas=M.unions (map (embedded . functionBody) functions)
+    schemas=globals `M.union` embeddedSchemas
     embedded e=(case exprNode e of Var (Global n sc)->M.singleton n sc;_->M.empty)
       <>getConst (mapChildrenM (Const . embedded) e)
     contracts=M.unions (map closedContracts (M.elems owners))
@@ -67,7 +68,7 @@ makeCatalog globals owners=do
     identities=S.fromList (map binderId binders)
     namespaces=S.fromList [ns | BinderId ns _<-S.toList identities]
     names=S.fromList (map binderName binders++map functionName functions)
-      <>S.unions (map (M.keysSet . embedded . functionBody) functions)
+      <>M.keysSet embeddedSchemas
     allVars=mconcat (map functionVariables functions)
       <>mconcat [U.variables ty<>(S.fromList qs,S.fromList rs) | Forall qs rs ty<-M.elems schemas]
     firstType=1+maximum (0:S.toList (fst allVars)++S.toList (snd allVars))

@@ -27,7 +27,7 @@
 -- structurally is `len p`.  Arguments to callees substitute into the
 -- callee's equation when they are linear in the caller's parameters;
 -- anything else is the opaque `?`.
-module Cost (Cost (..), CostEq (..), Declared (..), Verdict (..), costProgram, costProgramFor, costProgramForWithSizes, costQueries, simplifyCost, substituteCost, checkBoundsAssuming, declaredBounds, checkBounds, checkBoundsWith, checkBoundsUnderWith, renderVerdict, substCoefs, coefsIn, resolvePrims, evalConst, omegas, prettyCost, prettyIn, inSourceNames, renameC, renderReport, hasOmega, primAllocates, allocGrows) where
+module Cost (Cost (..), CostEq (..), Declared (..), Verdict (..), costProgram, costProgramFor, costProgramForWithSizes, costQueries, simplifyCost, substituteCost, rebindSizeBound, checkBoundsAssuming, declaredBounds, checkBounds, checkBoundsWith, checkBoundsUnderWith, renderVerdict, substCoefs, coefsIn, resolvePrims, evalConst, omegas, prettyCost, prettyIn, inSourceNames, renameC, renderReport, hasOmega, primAllocates, allocGrows) where
 
 import Data.Graph (SCC (..), stronglyConnComp)
 import Data.List (intercalate, nub, sort, isPrefixOf, stripPrefix)
@@ -106,6 +106,14 @@ simplifyCost = simp
 
 substituteCost :: M.Map Name Cost -> M.Map Name Cost -> Cost -> Cost
 substituteCost values lengths = simp . substC values lengths M.empty M.empty
+
+-- Transport a size bound between the parameter names of two representations.
+-- Unavailable parameters stay opaque under the normal cost substitution.
+rebindSizeBound :: [Name] -> [Name] -> Cost -> Maybe Cost
+rebindSizeBound source target bound
+  | length source /= length target = Nothing
+  | otherwise = Just (substituteCost (M.fromList (zip source (map CP target)))
+                         (M.fromList (zip source (map CLen target))) bound)
 
 isN :: Cost -> Bool
 isN CN {} = True

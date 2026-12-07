@@ -8,7 +8,7 @@ import qualified Core.Typed.Erase as Erase
 import Core.Typed.Pipeline
 import Core.Typed.Callback
 import Core.Typed.Close
-import Core.Typed.Walk (mapChildrenM)
+import Core.Typed.Walk (mapChildrenM, reachableTwins, referencedGlobals, referencedCode)
 import Control.Monad.Identity (runIdentity)
 import Core.Identity
 import Core.Syntax
@@ -67,6 +67,21 @@ compile ns source names=
   in (selected,output)
 answer p name args=let (ir,_)=Lower.lowerProgram m2Policy p p M.empty M.empty
                    in Eval.ocResult (Eval.evalProgram ir name args)
+
+checkWorkerReachability = do
+  let key = T.CodeId
+      call name = expr int (T.CodeCall (key name) [] [])
+      body = expr int (T.Sequence (expr int (T.Var (T.Global "provider" (Forall [] [] int))))
+        (expr int (T.Sequence (expr int (T.ClosureValue (key "retained") []))
+                              (expr int (T.JoinCall (key "join") [] [call "first"])))))
+      worker name next = (key name,T.CodeFunction (key name) T.EntryCode [] [] (call next))
+      workers = M.fromList [worker "first" "second",worker "second" "first",
+                            worker "retained" "external",worker "join" "external"]
+  check "global values and private code references retain their namespaces"
+    (referencedGlobals body == S.singleton "provider" &&
+     referencedCode body == S.fromList (map key ["retained","join","first"]))
+  check "worker installation follows cyclic direct calls inside join arguments"
+    (reachableTwins workers [body,call "external"] == S.fromList (map key ["first","second"]))
 
 checkColumnEvidence = do
   let source = unlines ["Compact = {x:F64,y:F32}.", "Wide = {a:Int,x:F64,y:F32}.",
@@ -277,6 +292,7 @@ checkRecordUpdateLayouts=do
         [T.UpdateBranch (tid+1) fields | T.UpdateBranch tid fields<-branches]))
 
 main=do
+  checkWorkerReachability
   checkRecordUpdateLayouts
   checkResourceCosts
   checkResultSizes

@@ -31,12 +31,11 @@ import qualified Core.Typed.OwnedLists as OwnedLists
 import qualified Core.Region.Flow as RegionFlow
 import Core.Typed.Verify (sameType)
 import Type.Syntax (Scheme)
-import Core.Typed.Walk (allBinders,mapChildrenM)
+import Core.Typed.Walk (allBinders,referencedGlobals,reachableTwins)
 import Core.Identity (distinctBinderIds)
 import Compiler.DataLayout
 import Control.Monad.State.Strict
 import Control.Monad (unless,foldM)
-import Data.Functor.Const (Const(..))
 import Data.List (nub)
 import Data.Maybe (mapMaybe)
 import Core.Typed.Contract (contractVariables)
@@ -65,7 +64,7 @@ closeProgram mode layouts input=do
     one owner fn=do
       layout<-planFunction (programNamespace input) (shapeLayouts layouts) types fn
       staged<-stageFunction (programNamespace input) types (programArities input) (plannedFunction layout)
-      let reserved=M.keysSet (programSchemas input)<>globals (functionBody fn)
+      let reserved=M.keysSet (programSchemas input)<>referencedGlobals (functionBody fn)
           fresh stem=do
             n<-get;put (n+1)
             let label=stem++"_"++show (n::Int)++"."++show (length owner)++"."++owner
@@ -73,8 +72,6 @@ closeProgram mode layouts input=do
       closed<-evalState (closeFunctionWith (programSchemas input) (programNamespace input) fresh types (stagedFunction staged)) 0
       resolved<-resolveCalls types closed
       pure resolved
-    globals e=(case exprNode e of Var (Global n _)->S.singleton n;_->S.empty)
-      <>getConst (mapChildrenM (Const . globals) e)
 
 -- All templates come from checked owned programs in this checking namespace.
 -- Cloned private code remains owned by the caller; referenced original code
@@ -588,12 +585,7 @@ ownedMapsPrograms inputs=case map snd (M.elems inputs) of
       if entered==0 then pure nothing else do
         let stages=[walkerTwins,ops,loops,handers]
             byKey=M.fromList [(OwnedMaps.twinKey twin,code) | made<-stages,(_,_,twin,code)<-made]
-            references body=[k | x<-FieldWorkers.nodes body,CodeCall k _ _<-[exprNode x],M.member k byKey]
-            reach seen pending
-              | S.null pending=seen
-              | otherwise=let next=seen `S.union` pending
-                          in reach next (S.fromList (concat [references (codeBody (byKey M.! k)) | k<-S.toList pending]) S.\\ next)
-            used=reach S.empty (S.fromList (concat [references root++concatMap references (M.elems codes) | (root,codes,n)<-M.elems sited,n>0]))
+            used=reachableTwins byKey (concat [root:M.elems codes | (root,codes,n)<-M.elems sited,n>0])
             -- a stage's twins, added to their definitions
             install defs made=do
               let new=M.fromListWith M.union [(name,M.singleton (codeId code) code) | (name,_,twin,code)<-made,S.member (OwnedMaps.twinKey twin) used]

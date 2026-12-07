@@ -7,14 +7,13 @@ module Core.Typed.Stage
 import Core.Typed.Syntax
 import Core.Typed.Close
 import Core.Typed.Verify (verifyFunction)
-import Core.Typed.Walk (allBinders,mapChildrenM)
+import Core.Typed.Walk (allBinders,mapChildrenM,referencedGlobals)
 import Core.Identity
 import Type.Syntax (Type(..),Scheme(..))
 import Ownership.TypeShape (linShapeT)
 import Compiler.VectorLayout (builderArity)
 import Control.Monad (unless,foldM)
 import Control.Monad.State.Strict
-import Data.Functor.Const (Const(..))
 import qualified Data.Map.Strict as M
 import qualified Data.Set as S
 
@@ -64,10 +63,7 @@ makeContext (TypeContext linears _) globals contracts functions=Context linears 
     binders=concat [functionParameters f++allBinders (functionBody f) | f<-functions]
     used=S.fromList (map binderId binders)
     names=S.fromList (map binderName binders++map functionName functions)
-      `S.union` S.unions (map (globalNames . functionBody) functions)
-    globalNames e=(case exprNode e of
-      Var (Global n _)->S.singleton n
-      _->S.empty)<>getConst (mapChildrenM (Const . globalNames) e)
+      `S.union` S.unions (map (referencedGlobals . functionBody) functions)
 
 normalize :: Namespace -> Context -> Function -> Either String Function
 normalize namespace (Context linears globals contracts used names) input=do

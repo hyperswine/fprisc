@@ -3,7 +3,7 @@
 module Core.Typed.Contract (codeContracts,codeContractsWith,contractVariables,sameContract,checkInstance,
   ContractInstance,instantiateContract,instanceFresh,instanceSolution,instanceNext) where
 import Core.Typed.Syntax
-import Core.Typed.Walk (mapChildrenM)
+import Core.Typed.Walk (mapChildrenM,referencedCode)
 import Type.Syntax
 import Type.Substitution
 import Control.Monad (unless,foldM)
@@ -26,14 +26,9 @@ codeContractsWith imports globals codes=M.mapWithKey contract codes
     external e=(case exprNode e of
       Var (Global n sc)->schemeVariables (M.findWithDefault sc n globals)
       _->mempty)<>getConst (mapChildrenM (Const . external) e)
-    references e=(case exprNode e of
-      ClosureValue k _->S.singleton k
-      CodeCall k _ _->S.singleton k
-      JoinCall k _ _->S.singleton k
-      _->S.empty)<>getConst (mapChildrenM (Const . references) e)
-    direct=M.map (\f->external (codeBody f)<>mconcat
-      [contractVariables c | k<-S.toList (references (codeBody f)),Just c<-[M.lookup k imports]]) codes
-    dependencies=M.map (references . codeBody) codes
+    direct=M.mapWithKey (\key f->external (codeBody f)<>mconcat
+      [contractVariables c | k<-S.toList (dependencies M.! key),Just c<-[M.lookup k imports]]) codes
+    dependencies=M.map (referencedCode . codeBody) codes
     step env=M.mapWithKey (\k own->own<>mconcat [M.findWithDefault mempty dep env | dep<-S.toList (dependencies M.! k)]) direct
     fix env=let next=step env in if next==env then env else fix next
     rigid=fix direct

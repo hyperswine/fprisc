@@ -3,7 +3,7 @@
 module Core.Typed.Callback.Trim (trimCallbacks) where
 import Core.Typed.Callback.Model
 import Core.Typed.Syntax
-import Core.Typed.Walk (mapChildrenM,allBinders,localUses)
+import Core.Typed.Walk (mapChildrenM,allBinders,localUses,referencedGlobals)
 import Core.Identity
 import Type.Syntax
 import Ownership.TypeShape (linShapeT)
@@ -110,10 +110,9 @@ trimCallbacks types@(TypeContext linears _) arities schemas templates plans remo
   let dummyLabels=S.fromList [label | (label,f)<-M.toList graph,codeKind f==JoinCode,
         all ((`S.member` dead) . binderId) (codeCaptures f++codeParameters f)]
       existing=[b | f<-root0:map codeAsFunction (M.elems graph),b<-functionParameters f++allBinders (functionBody f)]
-      globalNames e=(case exprNode e of Var (Global n _)->S.singleton n;_->S.empty)
-        <>getConst (mapChildrenM (Const . globalNames) e)
+
       reservedNames=S.fromList (map binderName existing++map functionName (root0:map codeAsFunction (M.elems graph)))
-        <>S.unions (map (globalNames . functionBody) (root0:map codeAsFunction (M.elems graph)))
+        <>S.unions (map (referencedGlobals . functionBody) (root0:map codeAsFunction (M.elems graph)))
       dummy label=case [Binder uid name (Forall [] [] (TC "Int")) (linShapeT linears (TC "Int"))
         | n<-[0..],let uid=BinderId (Namespace ("callback-join/"++show label)) n,
           let name="$typed_cb_join_unit_"++show n,

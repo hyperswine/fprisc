@@ -1,28 +1,39 @@
 -- Callback demand and recursive stability over lexical identities.
-module Core.Typed.Callback.Analysis (CallbackAnalysis,analyzeCallbacks,callbackDemands,recursiveCallbacks,stableCallback) where
+module Core.Typed.Callback.Analysis (CallbackAnalysis,analyzeCallbacks,callbackDependencies,callbackDemands,recursiveCallbacks,stableCallback) where
 import Core.Typed.Callback.Model
 import Core.Typed.Syntax
-import Core.Typed.Walk (mapChildrenM,localUses)
+import Core.Typed.Walk (mapChildrenM,localUses,foldReferences,SymbolReference(..))
 import Core.Identity (BinderId)
 import Data.Functor.Const (Const(..))
 import Data.Graph (SCC(..),stronglyConnComp)
 import qualified Data.Map.Strict as M
 import qualified Data.Set as S
 
-data CallbackAnalysis=CallbackAnalysis (M.Map Target Template) (M.Map Target [Site]) (M.Map Target (S.Set Slot)) (M.Map Target (S.Set Target)) (S.Set Target)
-analyzeCallbacks templates=CallbackAnalysis templates sites demands groups recursive
+data CallbackAnalysis = CallbackAnalysis
+  { analyzedTemplates :: M.Map Target Template
+  , analyzedSites :: M.Map Target [Site]
+  , callbackDemands :: M.Map Target (S.Set Slot)
+  , callbackDependencies :: M.Map Target (S.Set Target)
+  , callbackGroups :: M.Map Target (S.Set Target)
+  , recursiveCallbacks :: S.Set Target }
+
+analyzeCallbacks templates=CallbackAnalysis templates sites demands graph groups recursive
   where
     sites=M.map (templateSites templates) templates
     demands=demanded templates sites
+    graph=M.map (foldReferences targetOf . bodyOf) templates
+    targetOf (GlobalValue n)=S.singleton (RootTarget n)
+    targetOf (DirectCall k)=S.singleton (CodeTarget k)
+    targetOf (DirectJoin k)=S.singleton (CodeTarget k)
+    targetOf (ClosureReference k)=S.singleton (CodeTarget k)
     components=stronglyConnComp
-      [(t,t,S.toList (dependencies template `S.intersection` M.keysSet templates)) | (t,template)<-M.toList templates]
+      [(t,t,S.toList targets) | (t,targets)<-M.toList graph]
     groups=M.fromList [(t,S.fromList ts) | component<-components,
       let ts=case component of AcyclicSCC t->[t];CyclicSCC xs->xs,t<-ts]
     recursive=S.fromList [t | CyclicSCC ts<-components,t<-ts]
-callbackDemands (CallbackAnalysis _ _ demands _ _)=demands
-recursiveCallbacks (CallbackAnalysis _ _ _ _ recursive)=recursive
-stableCallback (CallbackAnalysis templates sites demands groups _) target slot=
-  stableRole templates demands sites (M.findWithDefault (S.singleton target) target groups) target slot
+stableCallback analysis target slot=
+  stableRole (analyzedTemplates analysis) (callbackDemands analysis) (analyzedSites analysis)
+    (M.findWithDefault (S.singleton target) target (callbackGroups analysis)) target slot
 
 -- Symbolic callback roles use term identities, never analysis-only spellings.
 data AValue=AParam BinderId | AField BinderId [String] | AKnown Target [AValue] [AValue] | AOther (S.Set BinderId) deriving (Eq,Show)
@@ -103,12 +114,3 @@ stableRole templates demands sites group start slot=visit S.empty [(start,slot)]
                          (maybe False (`S.member` refs value) parameter || (t,p) `S.member` S.insert role seen)
                        forwarded=[(t,p) | (t,p,value)<-edges,same value]
                    in not (any changed edges) && visit (S.insert role seen) (forwarded++rest)
-
-dependencies template=go (bodyOf template)
-  where
-    go e=(case exprNode e of
-      Var (Global n _)->S.singleton (RootTarget n)
-      ClosureValue label _->S.singleton (CodeTarget label)
-      CodeCall label _ _->S.singleton (CodeTarget label)
-      JoinCall label _ _->S.singleton (CodeTarget label)
-      _->S.empty)<>getConst (mapChildrenM (Const . go) e)

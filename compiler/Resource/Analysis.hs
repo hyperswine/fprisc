@@ -48,9 +48,7 @@ analyze requested measTable coefs finalTops native costProg =
       fn <- M.lookup n sizeDefinitions
       (ps,_) <- M.lookup n costProg
       let qs = map TCore.binderName (TCore.functionParameters fn)
-      if length ps /= length qs then Nothing else Just
-        (Cost.substituteCost (M.fromList (zip ps (map Cost.CP qs)))
-          (M.fromList (zip ps (map Cost.CLen qs))) bound)) declared
+      Cost.rebindSizeBound ps qs bound) declared
     sizeProofs = ResultSize.proveSizes measTable sizeCandidates native
     verifiedSizes = ResultSize.verifiedBounds sizeProofs
     (eqs,more) = Cost.costQueries verifiedSizes

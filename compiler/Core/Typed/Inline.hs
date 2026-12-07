@@ -91,7 +91,7 @@ planInliningSelected select limit loopLimit snapshot=do
     admit target template@(Template caps ps body _ _)
       | target `S.member` recursiveCallbacks (catalogAnalysis snapshot)=Left D.RecursiveCallee
       | null (caps++ps)=Left D.NullaryCallee
-      | Just left<-execStateT (weigh body) cap=Right (template,globals body,cap-left)
+      | Just left<-execStateT (weigh body) cap=Right (template,referencedGlobals body,cap-left)
       | otherwise=Left (D.OverWeight (cap+1) cap)
     weigh :: Expr -> StateT Int Maybe ()
     weigh e | Just body<-assumedArm e=weigh body
@@ -101,8 +101,6 @@ planInliningSelected select limit loopLimit snapshot=do
       guard (budget>=cost)
       put (budget-cost)
       void (mapChildrenM (\x->weigh x>>pure x) e)
-    globals e=(case exprNode e of Var (Global n _)->S.singleton n;_->S.empty)
-      <>getConst (mapChildrenM (Const . globals) e)
 
 -- The Bool reports whether anything was inlined, propagated or renamed.
 -- When nothing fired the original product is returned with its existing
@@ -214,7 +212,7 @@ inlineClosedWithDecisions reporting forbidden (Namespace ns) types@(TypeContext 
     -- Erasure prints names. Assign collision-free spellings after the typed
     -- rewrite so a caller local cannot capture a template's global reference.
     hygiene fn=let bs=functionParameters fn++allBinders (functionBody fn)
-                   globals' = globals (functionBody fn)
+                   globals' = referencedNames (functionBody fn)
                    reserved=catalogNames snapshot<>S.fromList (map binderName bs)<>globals'
                    choose n=let name="$typed.inline."++show (length (functionName fn))++"."++functionName fn++"."++show n
                             in if name `S.member` reserved then choose (n+1) else (name,n+1)
@@ -227,9 +225,3 @@ inlineClosedWithDecisions reporting forbidden (Namespace ns) types@(TypeContext 
                    rename b=case M.lookup (binderId b) names of Nothing->b;Just name->b {binderName=name}
                in if M.null names then (fn,False) else
                  (fn {functionParameters=map rename (functionParameters fn),functionBody=renameBinderNames names (functionBody fn)},True)
-    globals e=(case exprNode e of
-      Var (Global name _)->S.singleton name
-      ClosureValue (CodeId name) _->S.singleton name
-      CodeCall (CodeId name) _ _->S.singleton name
-      JoinCall (CodeId name) _ _->S.singleton name
-      _->S.empty)<>getConst (mapChildrenM (Const . globals) e)
