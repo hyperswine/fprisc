@@ -38,6 +38,7 @@ module Codegen.Target.Select
   )
 where
 
+import Codegen.Placement (planBlockEntry)
 import Codegen.Bounds (Flow (..), Tok (..))
 import Codegen.Frame (FrameKind (SavedRegister), FrameObj (..), FrameRef (..), frameCeiling)
 import Codegen.ControlFlow (edgeCounts)
@@ -252,7 +253,7 @@ runSelectWith tag policy summary body = do
 -- entry or mid-function tick pseudos, returning the remaining body instructions.
 checkBlockEntry :: Policy -> Bool -> (Protocol.EntryChecks -> Label -> SInstr) -> Block -> Se [Instr]
 checkBlockEntry policy isEntry mkEntry b = do
-  (entry, body) <- either refuse pure (Protocol.planBlockEntry policy isEntry (bInstrs b))
+  (entry, body) <- either refuse pure (planBlockEntry policy isEntry (bInstrs b))
   forM_ entry $ \checks -> freshL "entry" >>= emitI . mkEntry checks
   pure body
 

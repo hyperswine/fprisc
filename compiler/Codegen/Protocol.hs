@@ -1,10 +1,8 @@
 {-# OPTIONS_GHC -Werror=incomplete-patterns #-}
 -- Existing embedded runtime protocols. One owner supplies and checks their
 -- effects; target renderers retain the actual instruction sequences.
-module Codegen.Protocol (Embedded(..),EntryChecks(..),planBlockEntry,entryInstruction,countedTickInstruction,entryOpcode,splitEntryChecks,chargesFuel,embedded,protocolCalls,protocolFlags,protocolControl,selectProtocol,keepingEntryWith,keptCalls,checkProtocols) where
-import qualified Codegen.IR as IR
-import Codegen.Placement (EntryChecks(..), entryChecks, checkOps)
-import Codegen.Policy (Policy(..))
+module Codegen.Protocol (Embedded(..),EntryChecks(..),entryInstruction,countedTickInstruction,entryOpcode,splitEntryChecks,chargesFuel,embedded,protocolCalls,protocolFlags,protocolControl,selectProtocol,keepingEntryWith,keptCalls,checkProtocols) where
+import Codegen.Placement (EntryChecks(..))
 import Codegen.Selected
 import Codegen.Call
 import Codegen.Calling (ABI(..),argumentRegisters,resultRegister,callerClobbers)
@@ -12,23 +10,7 @@ import qualified Codegen.Opcode as O
 import qualified Codegen.Opcode.A64 as A
 import qualified Codegen.Opcode.RV as R
 import Control.Monad (unless,forM_,when)
-import Data.List (sort,stripPrefix)
-
--- Only the obligations inserted for this entry belong to its prologue.
--- Adjacent inlined calls can have additional ticks at the same position.
-planBlockEntry :: Policy -> Bool -> [IR.Instr] -> Either String (Maybe EntryChecks, [IR.Instr])
-planBlockEntry policy isEntry instructions = do
-  let checks = if isEntry then entryChecks policy else Nothing
-      required = maybe [] checkOps checks
-  body <- maybe (Left "entry disagrees with the profile stack/fuel obligations") Right
-            (stripPrefix (map (IR.Instr Nothing) required) instructions)
-  forM_ body $ \(IR.Instr _ op) -> case op of
-    IR.OStackCheck -> Left "misplaced stack check"
-    IR.OSafepoint -> requireFuel
-    IR.OSafepointN _ -> requireFuel
-    _ -> Right ()
-  pure (checks, body)
-  where requireFuel = unless (polFuel policy) (Left "a no-fuel profile contains a safepoint")
+import Data.List (sort)
 
 entryInstruction :: ABI -> EntryChecks -> Label -> SInstr
 entryInstruction abi checks = labeledProtocol abi (entryOpcode checks) []

@@ -25,7 +25,7 @@ checkForms rf owner items=do
         binary=one [word,word]
         load=one [word,immediate];store=none [word,word,immediate]
         shape=case opcode of
-          O.Common op->commonShape rf args True op ds us
+          O.Common op->commonShape Calling.RiscV word op ds us
           O.X64 _->False;O.A64 _->False;O.TargetText _->False
           O.RV op->case op of
             R.Literal->one [immediate];R.Address->one [symbol];R.Move->one [word]
@@ -58,7 +58,7 @@ checkForms rf owner items=do
   where
     -- a direct call into a noreturn trap ends its path (Calling.NeverReturns)
     neverReturns i=siOpcode i==O.RV R.Call && fmap Calling.transferResult (siTransfer i)==Just Calling.NeverReturns
-    args=map (Phys . ("a"++) . show) [0::Int ..7]
+    args=Calling.argumentRegisters Calling.RiscV
     control op us=case Protocol.embedded op of
       Just protocol->Protocol.protocolControl protocol
       Nothing->ordinaryControl op us

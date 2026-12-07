@@ -3,7 +3,8 @@
 -- before allocation and again after physical placement, before rendering.
 module Codegen.Target.X64.Forms (checkForms) where
 import qualified Codegen.Calling as Calling
-import Codegen.Target.Forms (callMetadata,CallForm(..))
+import Codegen.Target.Forms (commonShape,callMetadata,CallForm(..),matches,immediate,index,symbol,label,frame)
+import qualified Codegen.Target.Forms as Forms
 import Codegen.Selected
 import Codegen.Protocol (checkProtocols)
 import qualified Codegen.Protocol as Protocol
@@ -24,21 +25,7 @@ checkForms owner items=do
           O.TargetText _->False
           O.A64 _->False
           O.RV _->False
-          O.Common op->case op of
-            O.EntryCheckTick->entry ds us
-            O.EntryCheck->entry ds us
-            O.EntryTick->entry ds us
-            O.SavesHere->False
-            O.EntryStatic->False -- x64 has no such expansion
-            O.TickN->null ds && matches [immediate] us
-            O.TailJump->null ds && transfer us
-            O.JumpLoop->null ds && matches [label] us
-            O.LoadCell->matches [word] ds && matches [argumentCell] us
-            O.StoreCell->null ds && matches [word,argumentCell] us
-            O.LoadSpill->matches [word] ds && matches [immediate] us
-            O.StoreSpill->null ds && matches [word,immediate] us
-            O.Params->length ds<=6 && all word ds && null us
-            O.BumpAlloc->matches [word] ds && matches [immediate] us
+          O.Common op->commonShape Calling.X86_64 word op ds us
           O.X64 op->case op of
             O.Move->one [word]
             O.FloatLiteral->matches [float] ds && matches [immediate] us
@@ -111,7 +98,6 @@ checkForms owner items=do
   where
     -- a direct call into a noreturn trap ends its path (Calling.NeverReturns)
     neverReturns i=siOpcode i==O.X64 O.Call && fmap Calling.transferResult (siTransfer i)==Just Calling.NeverReturns
-    matches ps xs=length ps==length xs && and (zipWith ($) ps xs)
     word (OV _ (Any FPR))=False
     word (OV _ _)=True
     word (OP (Phys p))=p `elem` ["rax","rbx","rcx","rdx","rsi","rdi","rsp","rbp"]++["r"++show n | n<-[8::Int ..15]]
@@ -122,19 +108,10 @@ checkForms owner items=do
     float (OP (Phys p))=p `elem` ["xmm"++show n | n<-[0::Int ..13]]
     float _=False
     either' o=word o || float o
-    immediate (OI _)=True;immediate _=False
-    index lo hi (OI n)=n>=lo && n<=hi;index _ _ _=False
-    argumentCell (OC _)=True;argumentCell _=False
-    symbol (OAddr a)=not (null (addressName a));symbol _=False
-    label (OL _)=True;label _=False
-    frame (OF _ 0)=True;frame _=False
     transfer (OCode _:args)=length args<=6 && all word args
     transfer _=False
-    entry ds us=length ds<=6 && all word ds && ds==us
-    fixed name (OV _ (Fix (Phys p)))=p==name
-    fixed name (OP (Phys p))=p==name
-    fixed _ _=False
-    arguments args=and (zipWith fixed ["rdi","rsi","rdx","rcx","r8","r9"] args)
+    fixed name=Forms.fixed (Phys name)
+    arguments=Forms.arguments (Calling.argumentRegisters Calling.X86_64)
     tied [OV _ (Tied 0)] (OV _ _:_) = True
     tied [d@(OP _)] (u:_) = d==u
     tied _ _ = False
@@ -144,7 +121,6 @@ checkForms owner items=do
       O.X64 O.ShiftRight->tied ds us && fixed "rcx" (last us)
       O.X64 (O.Select _)->tied ds us
       O.X64 O.Call->results ds && arguments (drop 1 us)
-      O.Common O.TailJump->arguments (drop 1 us)
       O.X64 O.Ret->results us
       O.X64 x | x `elem` [O.Add,O.Subtract,O.Multiply,O.And,O.Or,O.Xor,O.ShiftLeftImmediate,
           O.ShiftRightArithmeticImmediate,O.OrImmediate,O.AndImmediate,O.XorImmediate,O.SignExtend63]->tied ds us

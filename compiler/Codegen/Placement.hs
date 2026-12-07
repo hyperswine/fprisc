@@ -26,8 +26,9 @@
 -- Core.Typed.VariantReturns) are one function answering two ways. A
 -- recursive call the twins pass redirects goes from the function to its
 -- twin, so a call of the twin is a call of the function itself here.
-module Codegen.Placement (EntryChecks(..), entryChecks, checkOps, isEntryCheck, entryObligations, fuelTick, placeTicks, placeTicksWith, tickBodyBound) where
+module Codegen.Placement (EntryChecks(..), planBlockEntry, checkOps, isEntryCheck, entryObligations, fuelTick, placeTicks, placeTicksWith, tickBodyBound) where
 
+import Control.Monad (forM_,unless)
 import Codegen.ControlFlow
 import Codegen.Summary
 import Codegen.IR
@@ -58,6 +59,22 @@ isEntryCheck op = op `elem` checkOps StackAndFuel
 
 entryObligations :: Policy -> [Op]
 entryObligations = maybe [] checkOps . entryChecks
+
+-- Only the obligations inserted for this entry belong to its prologue.
+-- Adjacent inlined calls can have additional ticks at the same position.
+planBlockEntry :: Policy -> Bool -> [Instr] -> Either String (Maybe EntryChecks, [Instr])
+planBlockEntry policy isEntry instructions = do
+  let checks = if isEntry then entryChecks policy else Nothing
+      required = maybe [] checkOps checks
+  body <- maybe (Left "entry disagrees with the profile stack/fuel obligations") Right
+            (stripPrefix (map (Instr Nothing) required) instructions)
+  forM_ body $ \(Instr _ op) -> case op of
+    OStackCheck -> Left "misplaced stack check"
+    OSafepoint -> requireFuel
+    OSafepointN _ -> requireFuel
+    _ -> Right ()
+  pure (checks, body)
+  where requireFuel = unless (polFuel policy) (Left "a no-fuel profile contains a safepoint")
 
 fuelTick :: Policy -> [Op]
 fuelTick policy = [OSafepoint | polFuel policy]
@@ -92,9 +109,7 @@ placeTicksWith policy summary
     loops = summaryLoops summary
     jumpsToEntry = or [target == fnEntry fn | b <- blocks, (target, _) <- termSuccs (bTerm b)]
     self c = family (calleeName c) == family (fnName fn)
-    callees op = case op of OCall c _ -> [c]; OCallProduct c _ -> [c]; _ -> []
-    selfCall = or ([self c | b <- blocks, Instr _ op <- bInstrs b, c <- callees op]
-                   ++ [self c | b <- blocks, TTailCall c _ <- [bTerm b]])
+    selfCall = any (any self . blockCallees) blocks
     recursive = not (null loops) || selfCall
     size = sum [length (bInstrs b) + 1 | b <- blocks]
     isTick (Instr _ OSafepoint) = True

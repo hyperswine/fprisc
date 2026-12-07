@@ -5,7 +5,7 @@ module Codegen.LoopOptimize (moveInvariants, moveViews, moveInvariantsWith, move
 import Codegen.IR
 import Codegen.ControlFlow
 import Codegen.Summary
-import Codegen.Placement (entryObligations)
+import Codegen.Placement (planBlockEntry, checkOps)
 import Codegen.Policy
 import Codegen.Pressure
 import Data.List (sortOn,foldl')
@@ -300,10 +300,11 @@ splitLoopEntry mode summary = do
           _ -> Just (checks,body,slots,False)
   (prefix,rest,invariants,backTick) <- case mode of
     EarlyLoop policy -> do
-      let prefix=map (Instr Nothing) (entryObligations policy)
-          (start,rest)=splitAt (length prefix) ops
-      if null backs || not (all direct blocks) || start/=prefix || any stack rest then Nothing else
-        Just (prefix,rest,[all (\args -> args!!i==v) backs | (i,(v,_))<-zip [0..] params],polFuel policy)
+      if null backs || not (all direct blocks) then Nothing else do
+        (checks,body) <- either (const Nothing) Just (planBlockEntry policy True ops)
+        let prefix=maybe [] checkOps checks
+        Just (map (Instr Nothing) prefix,body,
+              [all (\args -> args!!i==v) backs | (i,(v,_))<-zip [0..] params],OSafepoint `elem` prefix)
     InlinedLoop | not (null backs) && all direct blocks -> keepSlots
     RawLoop | any (any ((==header) . fst) . termSuccs . bTerm) blocks -> keepSlots
     _ -> Nothing

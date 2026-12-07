@@ -6,6 +6,7 @@
 module Codegen.Target.RV
   ( RVConfig (..), RVHart (..), rvSelectionRev, rvvPreamble, emitFnRV, emitFnRVWithSymbols, emitFnRVWithSummary, fuelSaveWrapper, allocSaveWrapper ) where
 
+import Codegen.Placement (planBlockEntry)
 import qualified Codegen.Summary as SSA
 import qualified Codegen.Target.Select as Select
 import qualified Codegen.Calling as Calling
@@ -335,7 +336,7 @@ select cfg summary = do
     block b = do
       mark (label (bId b))
       let isEntry = bId b == fnEntry fn
-      (checks, rest) <- lift (Protocol.planBlockEntry (cfgPolicy cfg) isEntry (bInstrs b))
+      (checks, rest) <- lift (planBlockEntry (cfgPolicy cfg) isEntry (bInstrs b))
       case checks of
         Just obligations -> entry obligations
         Nothing -> when isEntry (emit (plain (O.Common O.EntryStatic) [] []))

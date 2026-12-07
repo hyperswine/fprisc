@@ -26,7 +26,7 @@ checkForms rf owner items=do
         bank O.WordBits=word;bank O.FloatRegisters=fp
         opcode=siOpcode i
         shape=case opcode of
-          O.Common op->commonShape rf args False op ds us
+          O.Common op->commonShape Calling.AArch64 word op ds us
           O.X64 _->False;O.RV _->False;O.TargetText _->False
           O.A64 op->case op of
             A.Move->one [word]
@@ -70,7 +70,7 @@ checkForms rf owner items=do
   where
     -- a direct call into a noreturn trap ends its path (Calling.NeverReturns)
     neverReturns i=siOpcode i==O.A64 A.Call && fmap Calling.transferResult (siTransfer i)==Just Calling.NeverReturns
-    args=map (Phys . ("x"++) . show) [0::Int ..7]
+    args=Calling.argumentRegisters Calling.AArch64
     control op us=case Protocol.embedded op of
       Just protocol->Protocol.protocolControl protocol
       Nothing->ordinaryControl op us
