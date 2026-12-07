@@ -45,6 +45,7 @@ library
       Publish
       Representation
       Representation.Types
+      Representation.Primitives
       Arc.Uniform
       Arc.Products
       Compiler.Native.Representation

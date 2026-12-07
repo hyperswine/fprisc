@@ -3,7 +3,7 @@
 -- Checked product values travel as ordered words through private calls
 -- and locals. Heap fields and ordinary/generic entries keep real nominal boxes.
 -- This lowering runs only after representation inference has fixed every shape.
-module Arc.Products (lowerProducts, productEntryName) where
+module Arc.Products (lowerProducts) where
 
 import Core.Syntax
 import Core.Syntax (packName,valueName)
@@ -31,34 +31,41 @@ fieldSlices shape=go 0 (productFields shape)
     go offset (field:rest) values=let n=productFieldWidth field;(part,remaining)=splitAt n values in
       (offset,field,part):go (offset+n) rest remaining
 
-productEntryName :: S.Set String -> ProductEvidence -> String -> String
-productEntryName pinned evidence name
-  | S.member name pinned || name `elem` ["main","machineInterrupt"] = name
-  | Just (Just shape)<-M.lookup name (productResults evidence) =
-      (if width shape==1 then "$worker.payload.$product."
-       else "$worker.ret"++show (width shape)++".$product.")++name
-  | otherwise = name
+-- The definition and all direct calls use the same physical entry. Each
+-- parameter retains its logical shape even when the calling convention boxes it.
+data Entry = Entry
+  { entryName :: String,
+    entryArity :: Int,
+    entryParameters :: [(Maybe ProductShape, Maybe ProductShape)],
+    entryResult :: Maybe ProductShape
+  }
 
 lowerProducts :: Bool -> S.Set String -> Prog -> M.Map Core Kind -> M.Map String [Kind] ->
   S.Set Core -> M.Map String [Bool] -> M.Map Core (Int,Int) -> ProductEvidence ->
-  [(String,Int,String)] -> Either String Prog
+  [(String,Int,String)] -> Either String (Prog, M.Map String String)
 lowerProducts instrument pinned prog ann paramKinds immortals immortalArgs scalars evidence contracts =
   evalStateT (do
     forM_ (M.toList names) $ \(old,new) ->
       when (old/=new && M.member new prog) (bad ("reserved entry collision at "++new))
-    M.fromList <$> mapM lower (M.toList prog)) 0
+    lowered <- mapM lower (M.toList prog)
+    pure (M.fromList lowered, names)) 0
   where
     shapes = productValues evidence
-    arguments n = M.findWithDefault (repeat Nothing) n (productArguments evidence)
-    results n = M.findWithDefault Nothing n (productResults evidence)
-    public n = S.member n pinned || n `elem` ["main","machineInterrupt"]
-    resultABI n = if public n then Nothing else results n
-    argumentABI n = case M.lookup n prog of
-      Just (ps,_) | not (public n), sum (zipWith (\_ -> maybe 1 width) ps (arguments n)) <= 64 -> take (length ps) (arguments n)
-      Just (ps,_) -> replicate (length ps) Nothing
-      Nothing -> []
-    names = M.mapWithKey (\n _ -> productEntryName pinned evidence n) prog
-    arities = M.map (length . fst) prog
+    entries = M.mapWithKey plan prog
+    names = M.map entryName entries
+    plan name (ps,_) = Entry physical (length ps) (zip logical abi) result
+      where
+        public = S.member name pinned || name `elem` ["main","machineInterrupt"]
+        logical = take (length ps) (M.findWithDefault (repeat Nothing) name (productArguments evidence))
+        abi | not public && sum (map (maybe 1 width) logical) <= 64 = logical
+            | otherwise = replicate (length ps) Nothing
+        result | public = Nothing
+               | otherwise = M.findWithDefault Nothing name (productResults evidence)
+        physical = case result of
+          Nothing -> name
+          Just shape | width shape == 1 -> "$worker.payload.$product."++name
+                     | otherwise -> "$worker.ret"++show (width shape)++".$product."++name
+    nullary n = maybe False ((== 0) . entryArity) (M.lookup n entries)
     primitives = M.fromList [(n,(a,"$arc."++adapter)) | (n,a,adapter)<-contracts]
     managed e = instrument && ann M.! e == Managed
     owned e = managed e && S.notMember e immortals && M.notMember e shapes
@@ -142,14 +149,15 @@ lowerProducts instrument pinned prog ann paramKinds immortals immortalArgs scala
       _ -> Nothing
 
     lower (name,(ps,body)) = do
-      slots <- forM (zip3 ps (arguments name) (argumentABI name)) $ \(source,shape,abi) -> do
+      let entry = entries M.! name
+      slots <- forM (zip ps (entryParameters entry)) $ \(source,(shape,abi)) -> do
         physical <- mapM (const fresh) [1..maybe 1 width abi]
         pure (source,shape,abi,physical)
       let parameters = concat [ns | (_,_,_,ns)<-slots]
           owners = [n0 | ((_,shape,_,n0:_),kind,immortal)<-zip3 slots (paramKinds M.! name)
                             (M.findWithDefault (repeat False) name immortalArgs),
                             shape==Nothing, kind==Managed, not immortal]
-          enter [] env pending = tailE (resultABI name) env pending body
+          enter [] env pending = tailE (entryResult entry) env pending body
           enter ((source,shape,abi,ns):rest) env pending = case (shape,abi,ns) of
             (Just sh,Just sh',_) | sh==sh' ->
               enter rest (M.insert source (Packet sh (map CVar ns)) env) (packetOwners sh (map CVar ns)++pending)
@@ -157,12 +165,14 @@ lowerProducts instrument pinned prog ann paramKinds immortals immortalArgs scala
             (Nothing,Nothing,[n]) -> enter rest (M.insert source (One (CVar n)) env) pending
             _ -> bad "inconsistent checked product parameter ABI"
       output <- enter slots M.empty owners
-      pure (names M.! name,(parameters,output))
+      pure (entryName entry,(parameters,output))
 
     target env f args = case f of
-      CVar n | M.notMember n env -> case M.lookup n arities of
-        Just ar | ar==length args -> pure (n,names M.! n,argumentABI n,resultABI n)
-                | otherwise -> bad ("partial/over-application of "++n)
+      CVar n | M.notMember n env -> case M.lookup n entries of
+        Just entry
+          | entryArity entry == length args ->
+              pure (entryName entry,map snd (entryParameters entry),entryResult entry)
+          | otherwise -> bad ("partial/over-application of "++n)
         Nothing -> case M.lookup n primitives of
           Just (ar,adapter) | ar==length args -> do
             let selected = case (n,args) of
@@ -176,7 +186,7 @@ lowerProducts instrument pinned prog ann paramKinds immortals immortalArgs scala
                     then if op=="str" then "$arc.wordStr" else "$arc.wordPrint"
                     else "$arc."++(if M.lookup a ann==Just RawF64 then "F64" else "F32")++op
                   _ -> adapter
-            pure (n,selected,replicate ar Nothing,Nothing)
+            pure (selected,replicate ar Nothing,Nothing)
           _ -> bad ("unsupported primitive or application: "++n)
       _ -> bad "indirect calls and partial applications are not supported yet"
     argsE _ [] [] k = k []
@@ -188,7 +198,7 @@ lowerProducts instrument pinned prog ann paramKinds immortals immortalArgs scala
         _ -> bad "call argument lost its checked product shape"
     argsE _ _ _ _ = bad "call argument shape arity mismatch"
     withCall env expr k = let (f,args)=spineOf expr in do
-      (_,name,params,result) <- target env f args
+      (name,params,result) <- target env f args
       argsE env args params (\vs -> k name vs result)
     callValue env expr k = withCall env expr $ \name args result -> case result of
       Just shape -> packet shape (call name args) k
@@ -234,7 +244,7 @@ lowerProducts instrument pinned prog ann paramKinds immortals immortalArgs scala
         Packet actual _ | actual==shape -> k value
         One boxed -> unpack shape boxed k
         _ -> bad "call result has a different product shape"
-      CVar n | Just 0<-M.lookup n arities -> callValue env expr $ \value -> case value of
+      CVar n | nullary n -> callValue env expr $ \value -> case value of
         Packet actual _ | actual==shape -> k value
         One boxed -> unpack shape boxed k
         _ -> bad "nullary call result has a different product shape"
@@ -245,7 +255,7 @@ lowerProducts instrument pinned prog ann paramKinds immortals immortalArgs scala
         Just (One v) -> if owned expr then bind (call "$arc.retain" [v]) (k . One) else k (One v)
         Just (Packet shape fields) -> clonePacket shape fields k
         Nothing | "$sym." `isPrefixOf` n -> k (One expr)
-        Nothing | Just 0<-M.lookup n arities -> callValue env expr k
+        Nothing | nullary n -> callValue env expr k
         Nothing -> bad ("function values or unsupported global: "++n)
       CInt _ -> k (One expr)
       CStr _ -> k (One expr)
@@ -297,7 +307,7 @@ lowerProducts instrument pinned prog ann paramKinds immortals immortalArgs scala
       CIf c t f -> branch env c (tailE wanted env owners t) (tailE wanted env owners f) pure
       CErr _ -> pure expr
       _ | CApp {}<-expr -> tailCall
-        | CVar n<-expr, M.notMember n env, Just 0<-M.lookup n arities -> tailCall
+        | CVar n<-expr, M.notMember n env, nullary n -> tailCall
         | otherwise -> eval env expr (finish wanted owners)
       where
         tailCall = withCall env expr $ \name args result ->

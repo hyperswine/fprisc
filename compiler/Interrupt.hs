@@ -3,7 +3,7 @@
 -- on lifted Core before ownership instrumentation. Raw memory remains unsafe:
 -- the programmer must not touch the allocator, ARC objects or reserved stacks.
 module Interrupt
-  (checkInterruptWithProducts, checkRawUnitWithProducts, rawRoots,
+  (checkInterruptWithProducts, checkRawUnitWithProducts,
    checkLoweredProducts) where
 import Core.Syntax (Core(..), Prog)
 import Representation (primitiveShape)
@@ -16,9 +16,9 @@ import Data.List (isPrefixOf)
 import qualified Data.Map.Strict as M
 import qualified Data.Set as S
 
-checkInterruptWithProducts :: M.Map Core (Int,Int) -> M.Map Core ProductShape -> Prog -> Either String ()
+checkInterruptWithProducts :: M.Map Core (Int,Int) -> M.Map Core ProductShape -> Prog -> Either String [String]
 checkInterruptWithProducts scalars products prog
-  | M.notMember "machineInterrupt" prog = Right ()
+  | M.notMember "machineInterrupt" prog = Right []
   | otherwise = checkFrom scalars products "interrupt contract" handlerPrim prog ["machineInterrupt"]
 
 -- A handler may not touch the allocator or interrupt control.
@@ -41,7 +41,7 @@ rawPrim n = n `notElem`
 -- temporaries, which is the allocator, which ... (the first heap.fpr
 -- image died exactly that way).  Unlike a handler, a raw unit may touch
 -- CSRs and interrupt control: drivers live here.
-checkRawUnitWithProducts :: M.Map Core (Int,Int) -> M.Map Core ProductShape -> S.Set String -> Prog -> Either String ()
+checkRawUnitWithProducts :: M.Map Core (Int,Int) -> M.Map Core ProductShape -> S.Set String -> Prog -> Either String [String]
 checkRawUnitWithProducts scalars products pinned prog =
   checkFrom scalars products "raw unit" rawPrim prog (rawRoots pinned prog)
 
@@ -53,8 +53,8 @@ rawRoots pinned prog = [n | (n,(ps,b))<-M.toList prog, S.member n pinned || not 
     isStub ps (CMk _ _ fs) = fs == map CVar ps
     isStub _ _ = False
 
-checkFrom :: M.Map Core (Int,Int) -> M.Map Core ProductShape -> String -> (String -> Bool) -> Prog -> [String] -> Either String ()
-checkFrom scalars products what allowedPrim prog roots = () <$ foldM visit S.empty roots
+checkFrom :: M.Map Core (Int,Int) -> M.Map Core ProductShape -> String -> (String -> Bool) -> Prog -> [String] -> Either String [String]
+checkFrom scalars products what allowedPrim prog roots = roots <$ foldM visit S.empty roots
   where
     bad msg = Left ("automatic ARC: " ++ what ++ ": " ++ msg)
     visit seen n

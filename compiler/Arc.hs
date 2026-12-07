@@ -21,118 +21,13 @@ module Arc
 import Control.Monad (unless)
 import qualified Data.Map.Strict as M
 import qualified Data.Set as S
-import Interrupt (checkInterruptWithProducts, checkRawUnitWithProducts, checkLoweredProducts, rawRoots)
+import Interrupt (checkInterruptWithProducts, checkRawUnitWithProducts, checkLoweredProducts)
 import Representation (representWithProductLayouts)
 import qualified Arc.Products as Products
 import qualified Arc.Uniform as Uniform
+import Representation.Primitives (primitiveContracts)
 import Representation.Types
 import Core.Syntax (Core(..), Prog, Name)
-
--- Closed set of audited borrowed-input primitives with owned-result adapters.
--- The third component names the generated C adapter, not the original ABI.
-primitiveContracts :: [(String, Int, String)]
-primitiveContracts =
-  [("+",2,"add"),("-",2,"sub"),("*",2,"mul"),("/",2,"div"),
-   ("==",2,"eq"),("!=",2,"ne"),("<",2,"lt"),(">",2,"gt"),
-   ("<=",2,"le"),(">=",2,"ge"),("print",1,"print"),("str",1,"str"),
-   ("strcat",2,"strcat"),("String.len",1,"strlen"),("error",1,"error"),
-   ("intMax",1,"intMax"),("intMin",1,"intMin"),
-   ("$trmc.setTail",2,"trmcSetTail")]
-  ++ [("$uniform."++direction++kind,1,"uniform"++capital++kind)
-      | (direction,capital)<-[("box","Box"),("unbox","Unbox")],kind<-["Word","Addr","F64","F32"]]
-  ++ [("$uniform."++direction++kind,arity,"uniform"++capital++kind)
-      | (direction,capital)<-[("box","Box"),("unbox","Unbox")],(kind,arity)<-[("Aggregate",3),("Managed",1)]]
-  ++ [("$uniform.unbox"++kind,arity,"uniformUnbox"++kind)
-      | (kind,arity)<-[("Tagged",1),("Text",1),("Data",2)]]
-  ++ [("$uniform.project",2,"uniformProject"),("$uniform.tagEq",3,"uniformTagEq")]
-  ++ [("Addr." ++ n,a,"addr" ++ n) | (n,a) <-
-       [("ofI64",1),("toI64",1),("add",2),("null",1),("eq",2)]]
-  ++ [("Mem." ++ n,a,"mem" ++ n) | (n,a) <-
-       [("read8",1),("read16",1),("read32",1),("read64",1),
-        ("write8",2),("write16",2),("write32",2),("write64",2),
-        ("atomicExchange",2),("compareExchange",3),("alloc",1),("realloc",2),("free",1),("fence",1),("liveAllocations",1)]]
-
-  ++ [("CPU." ++ n,a,"cpu" ++ n) | (n,a) <-
-       [("csrRead",1),("csrWrite",2),("irqSave",1),("irqRestore",1),
-        ("irqEnable",1),("wait",1),("instructionFence",1)]]
-
-  ++ [("F64.+",2,"F64add"),
-      ("F64.-",2,"F64sub"),
-      ("F64.*",2,"F64mul"),
-      ("F64./",2,"F64div"),
-      ("F64.<",2,"F64lt"),
-      ("F64.>",2,"F64gt"),
-      ("F64.<=",2,"F64le"),
-      ("F64.>=",2,"F64ge"),
-      ("F64.==",2,"F64eq"),
-      ("F64.!=",2,"F64ne"),
-      ("F64.sqrt",1,"F64sqrt"),
-      ("F64.ofInt",1,"F64ofInt"),
-      ("F64.toInt",1,"F64toInt"),
-      ("F64.str",1,"F64str"),
-      ("F64.log",1,"F64log"),
-      ("F64.log2",1,"F64log2"),
-      ("F64.exp",1,"F64exp"),
-      ("F64.pow",2,"F64pow"),
-      ("F64.sin",1,"F64sin"),
-      ("F64.cos",1,"F64cos"),
-      ("F64.tan",1,"F64tan"),
-      ("F64.asin",1,"F64asin"),
-      ("F64.acos",1,"F64acos"),
-      ("F64.atan",1,"F64atan"),
-      ("F64.atan2",2,"F64atan2"),
-      ("F32.+",2,"F32add"),
-      ("F32.-",2,"F32sub"),
-      ("F32.*",2,"F32mul"),
-      ("F32./",2,"F32div"),
-      ("F32.<",2,"F32lt"),
-      ("F32.>",2,"F32gt"),
-      ("F32.<=",2,"F32le"),
-      ("F32.>=",2,"F32ge"),
-      ("F32.==",2,"F32eq"),
-      ("F32.!=",2,"F32ne"),
-      ("F32.sqrt",1,"F32sqrt"),
-      ("F32.ofInt",1,"F32ofInt"),
-      ("F32.toInt",1,"F32toInt"),
-      ("F32.str",1,"F32str"),
-      ("F32.log",1,"F32log"),
-      ("F32.log2",1,"F32log2"),
-      ("F32.exp",1,"F32exp"),
-      ("F32.pow",2,"F32pow"),
-      ("F32.sin",1,"F32sin"),
-      ("F32.cos",1,"F32cos"),
-      ("F32.tan",1,"F32tan"),
-      ("F32.asin",1,"F32asin"),
-      ("F32.acos",1,"F32acos"),
-      ("F32.atan",1,"F32atan"),
-      ("F32.atan2",2,"F32atan2"),
-      ("f64frombits",2,"f64frombits"),
-      ("f32frombits",1,"f32frombits"),
-      ("F64.ofF32",1,"F64ofF32"),
-      ("F32.ofF64",1,"F32ofF64")]
-  ++ [("I32." ++ n,a,"I32" ++ adapter) | (n,a,adapter) <-
-       [("+",2,"add"),("-",2,"sub"),("*",2,"mul"),("/",2,"div"),
-        ("<",2,"lt"),(">",2,"gt"),("<=",2,"le"),(">=",2,"ge"),("==",2,"eq"),("!=",2,"ne"),
-        ("rem",2,"rem"),("divU",2,"divU"),("remU",2,"remU"),
-        ("ltU",2,"ltU"),("gtU",2,"gtU"),("leU",2,"leU"),("geU",2,"geU"),
-        ("and",2,"and"),("or",2,"or"),("xor",2,"xor"),("not",1,"not"),("neg",1,"neg"),
-        ("shl",2,"shl"),("shr",2,"shr"),("sar",2,"sar"),("rotl",2,"rotl"),("rotr",2,"rotr"),
-        ("setBit",2,"setBit"),("clearBit",2,"clearBit"),("testBit",2,"testBit"),("mask",2,"mask"),
-        ("clz",1,"clz"),("ctz",1,"ctz"),("popcnt",1,"popcnt"),
-        ("ofInt",1,"ofInt"),("ofIntU",1,"ofIntU"),("trunc",1,"trunc"),("toInt",1,"toInt"),("toIntU",1,"toIntU"),
-        ("ofI64",1,"ofI64"),("toI64",1,"toI64"),("toI64U",1,"toI64U"),
-        ("str",1,"str"),("strU",1,"strU"),("hex",1,"hex"),("parse",1,"parse")]]
-  ++ [("I64." ++ n,a,"I64" ++ adapter) | (n,a,adapter) <-
-       [("+",2,"add"),("-",2,"sub"),("*",2,"mul"),("/",2,"div"),
-        ("mod",2,"mod"),("quot",2,"quot"),("rem",2,"rem"),("divU",2,"divU"),("remU",2,"remU"),
-        ("<",2,"lt"),(">",2,"gt"),("<=",2,"le"),(">=",2,"ge"),("==",2,"eq"),("!=",2,"ne"),
-        ("ltU",2,"ltU"),("gtU",2,"gtU"),("leU",2,"leU"),("geU",2,"geU"),
-        ("and",2,"and"),("or",2,"or"),("xor",2,"xor"),("not",1,"not"),("neg",1,"neg"),
-        ("shl",2,"shl"),("shr",2,"shr"),("sar",2,"sar"),("rotl",2,"rotl"),("rotr",2,"rotr"),
-        ("setBit",2,"setBit"),("clearBit",2,"clearBit"),("testBit",2,"testBit"),("mask",2,"mask"),
-        ("clz",1,"clz"),("ctz",1,"ctz"),("popcnt",1,"popcnt"),
-        ("ofInt",1,"ofInt"),("ofIntU",1,"ofIntU"),("trunc",1,"trunc"),("toInt",1,"toInt"),
-        ("str",1,"str"),("strU",1,"strU"),("hex",1,"hex"),("parse",1,"parse")]]
 
 arcExterns :: M.Map String Int
 arcExterns = M.fromList $ [("$arc.retain",1),("$arc.release",1),("$arc.setLayout",2),("$arc.rawEq",2),("$arc.rawNe",2),("$arc.wordStr",1),("$arc.wordPrint",1)] ++
@@ -188,15 +83,12 @@ lowerUnit mode capacity evidence layouts typeSpec pinned declarations _external 
   ((prog,ann,paramKinds,immortals,immortalArgs,scalars,decls),products) <-
     representWithProductLayouts shapes evidence layouts typeSpec pinned signatures entries
   let values = productValues products
-  case mode of
+  roots <- case mode of
     OwnedUnit -> checkInterruptWithProducts scalars values prog
     RawUnit -> checkRawUnitWithProducts scalars values pinned prog
-  result <- Products.lowerProducts instrument pinned prog ann paramKinds immortals immortalArgs scalars products primitiveContracts
-  unless (M.null values) $ do
-    let roots = case mode of
-          OwnedUnit -> ["machineInterrupt" | M.member "machineInterrupt" result]
-          RawUnit -> map (Products.productEntryName pinned products) (rawRoots pinned prog)
-    checkLoweredProducts instrument primitiveContracts roots result
+  (result, entryNames) <- Products.lowerProducts instrument pinned prog ann paramKinds immortals immortalArgs scalars products primitiveContracts
+  unless (M.null values) $
+    checkLoweredProducts instrument primitiveContracts (map (entryNames M.!) roots) result
   let managedMain = instrument && maybe True ((== Managed) . (ann M.!)) (snd <$> M.lookup "main" prog)
   pure (M.insert "$arc.mainManaged" ([],CInt (if managedMain then 1 else 0)) result, decls)
 

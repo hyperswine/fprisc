@@ -402,3 +402,27 @@ selected both workers. QOS retained ordinary returns for this example.
 On the host, the same code split between a provider and a caller linked
 successfully and printed the expected 44. All 60 compiler suites, 32
 conformance cases and the QOS checkout sweep passed.
+
+## ARC primitive contracts and product calls
+
+Representation inference and ARC lowering now use one primitive catalogue.
+Each adapter takes its arity from its representation signature. All 208
+source signatures and all 206 admitted adapter names and arities matched
+ba4ea35b. I32.mod and I32.quot retain representation signatures only.
+An independent comparison against the preprocessed RV64 C runtime with
+FPR_BUILTIN_RAW and FPR_BUILTIN_ARC found all 206 definitions at the
+expected arity.
+
+Product lowering computes the physical entry name, parameter conventions
+and result convention once per definition. Direct calls use the same entry.
+The independent post-lowering verifier checks the physical functions reached
+from the checked source roots. A regression checks that 32 two-word
+parameters expand to 64 words at both ends of a call and that 33 such
+parameters use 33 boxes.
+
+All 60 Cabal suites, 32 native conformance cases, the compile budget and
+the QOS checkout sweep at 406693a6 passed. Across five targets, 45 assembly
+outputs and five refusals matched ba4ea35b. The RV64 ARC and static-arena
+images ran in QEMU and their loadable bytes matched the previous validation.
+The arena admitted 624 heap bytes and 448 stack bytes and refused either
+limit reduced by 16 while preserving the image and receipt.

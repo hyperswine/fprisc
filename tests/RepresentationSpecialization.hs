@@ -422,6 +422,20 @@ productValuesCheck = do
       && fmap (length . fst) (M.lookup "pick" lowered)==Just 2)
   check "private scalar-product path does not materialize its nominal constructor"
     (not ("CMk 901" `isInfixOf` show lowered) && "$product.pack2" `isInfixOf` show lowered)
+  let checkWidth (count,expected) = do
+        let names = ["arg"++show i | i <- [1..count]]
+            signatures = M.fromList
+              [("first",ClosedSignature (replicate count (Just pair)) (Just (ScalarRep RawWord))),
+               ("caller",ClosedSignature [Just pair] (Just (ScalarRep RawWord)))]
+            source = M.fromList [("first",(names,CProj 0 (CVar "arg1"))),
+                                 ("caller",(["p"],call "first" (replicate count (CVar "p"))))]
+            (output,_) = right (Arc.lowerArcWithProductEvidence 8 M.empty layout True S.empty signatures M.empty source)
+            tailSpine (CLet _ _ body) = tailSpine body
+            tailSpine body = spineOf body
+            (callee,args) = tailSpine (snd (output M.! "caller"))
+        check ("caller and definition agree at product width "++show (2*count))
+          (callee == CVar "first" && length args == expected && length (fst (output M.! "first")) == expected)
+  mapM_ checkWidth [(32,64),(33,33)]
   let ownedLayouts=M.singleton "owned" (LayoutDef 902 (M.singleton 0 [Just TextRep,Just (ScalarRep RawWord)]))
       ownedRep=LayoutRep "owned"
       ownedSignatures=M.singleton "identity" (ClosedSignature [Just ownedRep] (Just ownedRep))
