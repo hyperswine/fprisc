@@ -106,6 +106,10 @@ builtinEnv =
       -- send : Actor -> msg -> Unit ; receive : Actor -> msg
       ("send", scheme [0] (TFn tInt (TFn (sv 0) (tcon "Result" [tUnit, tStr])))),
       ("sendLinear", scheme [0] (TFn tInt (TFn (sv 0) (tcon "Result" [tUnit, tStr])))),
+      -- sendFrozen shares a deeply immutable message (ARC amendment 25 Nov
+      -- 2026; across processes it copies). sendArc is its deprecated
+      -- pre-1.0 name: same primitive, refused by `fpr commit`.
+      ("sendFrozen", scheme [0] (TFn tInt (TFn (sv 0) (tcon "Result" [tUnit, tStr])))),
       ("sendArc", scheme [0] (TFn tInt (TFn (sv 0) (tcon "Result" [tUnit, tStr])))),
       ("receive", scheme [0] (TFn tInt (sv 0))),
       ("receiveRes", scheme [0, 1] (TFn tInt (tcon "Result" [sv 0, sv 1]))),
