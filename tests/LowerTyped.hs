@@ -3,7 +3,7 @@
 import Compiler.VectorLayout (VectorBuilder(..), builderRuntimeName)
 import qualified Core.VectorRead as Read
 import Codegen.Policy
-import Codegen (emitTypedProductProgramWithImports, Emission (..), TypedUse (..), NativeMode (..), NativeBackend (..), Granularity (..), Strict (..), Target (..), rv64, foreignEntries)
+import Codegen (emitNativeUnit, NativeInput(..), Emission (..), TypedUse (..), NativeMode (..), NativeBackend (..), Granularity (..), Strict (..), Target (..), rv64, foreignEntries)
 import Codegen.IR (Width (..))
 import qualified Codegen.IR as I
 import Codegen.Target.A64 (ObjectFormat(ELF),HartAccess(HartX28))
@@ -395,7 +395,7 @@ main = do
       target = rv64 {tgtNative = Just mode}
       prog = M.singleton "pick" (["n"], pickErased)
       typedOf = Typed.prepareFn (tgtPolicy target) layout prog M.empty
-      emitWith typed = emitTypedProductProgramWithImports typed S.empty emptyProductParameters S.empty M.empty target False True []
+      emitWith typed = emitNativeUnit [] (maybe OwnershipProgram (flip CheckedFunctions S.empty) typed) emptyProductParameters M.empty target False True []
         M.empty (publicSymbols S.empty) S.empty prog
       good = emitWith (Just (M.singleton "pick" (typedOf pick)))
       plain = emitWith Nothing
@@ -536,8 +536,8 @@ main = do
       template = M.singleton "inc" (["x"], CMk 70 0 [CProj 0 (CVar "x")])
       kinds = withCheckedKinds [("inc", ["x"], ([Just KI], Just KI))] emptyProductParameters
       fromTyped = Typed.prepareFn (tgtPolicy target) layout (M.union callers template) M.empty
-      emitBorrowed callbacks = emitTypedProductProgramWithImports
-        (Just (M.insert "scale" (fromTyped caller) callbacks)) S.empty kinds S.empty template
+      emitBorrowed callbacks = emitNativeUnit []
+        (CheckedFunctions (M.insert "scale" (fromTyped caller) callbacks) S.empty) kinds template
         target False True [] M.empty (publicSymbols S.empty) S.empty callers
       borrowed k = emitBorrowed (M.singleton "inc" (fromTyped (Function "inc" [binder 51 "x" tInt] (int k))))
   absent <- try (evaluate (length (emRefusals (emitBorrowed M.empty))))
@@ -547,18 +547,18 @@ main = do
     (null (emRefusals (borrowed 7)) && emNative (borrowed 7) /= emNative (borrowed 9))
   let simdTarget=target {tgtSimd=True,tgtNative=Just mode {nmBackend=Just (DirectA64 ELF HartX28)}}
       x=binder 51 "x" tInt
-      simdOwner body=emitTypedProductProgramWithImports
-        (Just (M.fromList [("scale",fromTyped caller),("inc",fromTyped (Function "inc" [x] body))]))
-        S.empty kinds S.empty template simdTarget False True [] M.empty (publicSymbols S.empty) S.empty callers
+      simdOwner body=emitNativeUnit []
+        (CheckedFunctions (M.fromList [("scale",fromTyped caller),("inc",fromTyped (Function "inc" [x] body))]) S.empty)
+        kinds template simdTarget False True [] M.empty (publicSymbols S.empty) S.empty callers
       increment=simdOwner (call tInt "+" [local x,int 1])
       constantOwner=simdOwner (int 7)
       pairLoad=any (isInfixOf "ldr q") . emNative
   check "SIMD pairs use the imported checked callback even when its template differs"
     (null (emRefusals increment) && null (emRefusals constantOwner) && pairLoad increment && not (pairLoad constantOwner))
   let noSourceSite = M.singleton "scale" (["v"],CVar "v")
-      typedOnly = emitTypedProductProgramWithImports
-        (Just (M.fromList [("scale",fromTyped caller),("inc",fromTyped (Function "inc" [binder 51 "x" tInt] (int 7)))]))
-        S.empty kinds S.empty template target False True [] M.empty (publicSymbols S.empty) S.empty noSourceSite
+      typedOnly = emitNativeUnit []
+        (CheckedFunctions (M.fromList [("scale",fromTyped caller),("inc",fromTyped (Function "inc" [binder 51 "x" tInt] (int 7)))]) S.empty)
+        kinds template target False True [] M.empty (publicSymbols S.empty) S.empty noSourceSite
   check "a checked-only vector site emits the same kernel and caller"
     (null (emRefusals typedOnly) && emNative typedOnly == emNative (borrowed 7))
   putStrLn "LowerTyped: fib, guarded match tail, covered Bool case, and typed region bodies agree with erased lowering; refusals hold; emission takes agreeing typed functions and reports a differing one; kernel sites"

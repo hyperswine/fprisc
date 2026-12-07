@@ -8,7 +8,6 @@ module Compiler.Compile.TypedReport
 where
 
 import Codegen (Emission (..), Target (..), TypedUse (..), tgtName, tgtPolicy)
-import Codegen.LowerTyped (FunctionBuilder)
 import Compiler.CommandLine (CompileArguments (..))
 import qualified Compiler.Native.Regions as Regions
 import qualified Compiler.Native.TypedLowering as TypedLowering
@@ -78,24 +77,13 @@ reportTurns opts codegen diagnostic result =
     when (not (Options.cgLoopRegions codegen) && any ("turn-regions (candidate): " `isPrefixOf`) ns) $
       hPutStrLn stderr "turn-regions: the candidates above are not placed (FPR_NO_LOOP_REGIONS=1)"
 
--- The typed lowering of a unit: every function it emits, lowered from its
--- typed body (docs/2026-12-07-PIPELINE-STEP-6-ONE-LOWERING.md). The ARC
--- profile is given none: its program is the ownership pass's Core.
-prepareTypedInput :: Target -> Regions.Result -> S.Set String -> M.Map String Int -> Prog -> (TypedLowering.Lowered, Maybe (M.Map String FunctionBuilder), S.Set String)
-prepareTypedInput linkedTgt result emitted extArities local =
-  let placedNames = Regions.resultPlacedNames result
-      lowered =
-        TypedLowering.typedFunctions
-          (tgtPolicy linkedTgt)
-          extArities
-          (Regions.resultNative result)
-          (Regions.resultTyped result)
-          emitted
-          local
-  in ( lowered,
-      if tgtArc linkedTgt then Nothing else Just (TypedLowering.loweredBuilders lowered),
-      placedNames `S.difference` TypedLowering.loweredPlaced lowered
-    )
+-- Build the owner's checked definitions and report which region entries
+-- still lack a placed builder. The caller chooses the unit's input once.
+prepareTypedInput :: Target -> Regions.Result -> S.Set String -> M.Map String Int -> Prog -> (TypedLowering.Lowered, S.Set String)
+prepareTypedInput target result emitted extArities local =
+  let lowered = TypedLowering.typedFunctions (tgtPolicy target) extArities
+        (Regions.resultNative result) (Regions.resultTyped result) emitted local
+   in (lowered, Regions.resultPlacedNames result `S.difference` TypedLowering.loweredPlaced lowered)
 
 reportTypedLowering :: TypedLowering.Lowered -> String -> Emission -> IO ()
 reportTypedLowering lowered label emission = do

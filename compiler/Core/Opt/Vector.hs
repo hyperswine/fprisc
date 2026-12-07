@@ -1,11 +1,11 @@
 {-# LANGUAGE LambdaCase #-}
 {-# LANGUAGE TupleSections #-}
-module Core.Opt.Vector (Callbacks, callbacksFor, checkedCallbacks, definitionOf, callbackSource, scalarBodies, vectorPlanner, ColumnKinds, PlanCache, pipelinePlan, specUsesFloat, isGpuPairSum, arithClosure, planCapKinds) where
+module Core.Opt.Vector (Callbacks, checkedCallbacks, definitionOf, callbackSource, scalarBodies, vectorPlanner, ColumnKinds, PlanCache, pipelinePlan, specUsesFloat, isGpuPairSum, arithClosure, planCapKinds) where
 import Codegen.IR (arityCeiling)
 import Control.Monad (guard)
 import Control.Monad.State.Strict (lift)
 import Control.Monad.Writer.Strict (WriterT, runWriterT, tell)
-import Core.LoweringPlan (TE(..),Key(KFact),keyName,ownershipExpression,planSpine,substitutePlan,planOccurs,traversePlanChildren,foldPlanChildren)
+import Core.LoweringPlan (TE(..),Key(KFact),keyName,planSpine,substitutePlan,planOccurs,traversePlanChildren,foldPlanChildren)
 import Core.Syntax
 import Core.Primitives
 import Core.Analysis
@@ -34,16 +34,10 @@ data Callbacks = Callbacks
     scalarPlans :: M.Map Name (Maybe ([Name],Projected,Bool)),
     scalarBodies :: Bodies }
 
--- ARC supplies ownership-instrumented Core. Convert it at the boundary so
--- scalar and record kernels both analyze the body their caller will execute.
-callbacksFor :: Prog -> Callbacks
-callbacksFor prog = callbackCatalog prog (ML.map convert prog)
-  where
-    convert (ps,b) = Just (map KFact ps, ownershipExpression (S.fromList ps) b)
-
 checkedCallbacks :: Prog -> M.Map Name (Either String ([Key],TE)) -> Callbacks
-checkedCallbacks prog owners = callbackCatalog prog (ML.mapWithKey definition prog)
+checkedCallbacks prog owners = Callbacks prog defs plans (ML.map (fmap body) plans)
   where
+    defs = ML.mapWithKey definition prog
     definition name (params,_) = do
       let def@(ps,_) = case M.lookup name owners of
             Just (Right body) -> body
@@ -52,8 +46,6 @@ checkedCallbacks prog owners = callbackCatalog prog (ML.mapWithKey definition pr
       guard (length params == length ps)
       pure def
 
-callbackCatalog prog defs = Callbacks prog defs plans (ML.map (fmap body) plans)
-  where
     plans = ML.map (>>= project) defs
     project (params,b) = do
       let ps = map keyName params

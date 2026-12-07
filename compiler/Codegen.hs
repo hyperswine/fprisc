@@ -6,7 +6,7 @@
 -- Static PAPs, constructor constants and module registries have a separate
 -- native data owner. Refusals are diagnostics; no text translator is retained.
 
-module Codegen (emitProgram, emitProgramWith,emitProgramWithSymbols,emitProgramWithImports,emitCheckedProgramWithImports,emitProductProgramWithImports, emitTypedProductProgramWithImports, emitWithStackAdapters, TypedUse (..), Emission (..), NativeMode (..), NativeBackend (..), Granularity (..), Strict (..), externals, Target (..), rv64, rv32, codegenRev, productBackendWidth, foreignEntries, normalizesLiterals, planRewrites) where
+module Codegen (emitProgram, emitNativeUnit, NativeInput(..), TypedUse (..), Emission (..), NativeMode (..), NativeBackend (..), Granularity (..), Strict (..), externals, Target (..), rv64, rv32, codegenRev, productBackendWidth, foreignEntries, normalizesLiterals, planRewrites) where
 -- NOTE: emitProgram's `spec` flag gates Vec.map/filter/fold loop
 -- specialization. All scalar backends support the shared saved-register
 -- convention; x64 uses its XMM shadow bank for s6..s11.
@@ -56,8 +56,8 @@ import Core.Opt.Normalize (normalizePlan, indexedPlan)
 import Core.Opt.Vector
 import qualified Core.Opt.Vector.Site as Site
 import Core.Opt.Vector.Plan
-import Codegen.LowerTyped (FunctionBuilder, PreparedFunction, preparedExpression, Rewrites (..), rewritePrepared, visitKernels, lowerPrepared, prepareCallback)
-import Core.LoweringPlan (TE(..))
+import Codegen.LowerTyped (FunctionBuilder, preparedExpression, Rewrites (..), rewritePrepared, visitKernels, lowerPrepared, prepareCallback)
+import Core.LoweringPlan (TE(..), ownershipExpression)
 import Core.Typed.VariantReturns (isVariantTwin)
 import Core.Opt.ProductParameters
 
@@ -289,8 +289,8 @@ type KernelInventory = WriterT ([(String,SpecPlan,Int)],[String]) (Cache.State P
 -- its sites. The map retains a local refusal and loads imported CFGs lazily.
 data KernelInputs = KernelInputs [(String,SpecPlan)] (String -> Either String Fn)
 
-nativeSelect :: Maybe (M.Map String (Either String PreparedFunction)) -> S.Set String -> Target -> Bool -> NativeMode -> ProductParameters -> M.Map String Int -> SymbolPolicy -> Callbacks -> Prog -> (KernelInputs, M.Map String NativeFn, [(String, String)], [String], [Heap.Equation], TypedUse, LoweredIR)
-nativeSelect plans placed tgt spec nm products ext exps callbacks emitted =
+nativeSelect :: NativeInput -> Target -> Bool -> NativeMode -> ProductParameters -> M.Map String Int -> SymbolPolicy -> Prog -> Prog -> (KernelInputs, M.Map String NativeFn, [(String, String)], [String], [Heap.Equation], TypedUse, LoweredIR)
+nativeSelect source tgt spec nm products ext exps prog emitted =
   (\(a,b,c,d,e) -> (KernelInputs a resolveCallback,b,c,declineNotes ++ d,e,typedUse,loweredIR)) $ case verifySummariesWidth (policyWidth (tgtPolicy tgt)) initialFacts >> verifySummariesWidth (policyWidth (tgtPolicy tgt)) finalFacts of
     Left err -> error ("typed-ir: " ++ err)
     Right () -> case nmBackend nm of
@@ -354,73 +354,71 @@ nativeSelect plans placed tgt spec nm products ext exps callbacks emitted =
                               : ["typed-ir-backend: " ++ n ++ " fallback: " ++ r | (n, r) <- reasons], []
                           )
   where
-    -- One lowering (docs/2026-12-07-PIPELINE-STEP-6-ONE-LOWERING.md): a
-    -- compile hands every function's typed lowering (`Just`), and each is
-    -- emitted from it. A function without one that stands is a compiler
-    -- error; there is no erased lowering to fall back to and nothing is
-    -- lowered twice. `Nothing` is the other input this takes: Core that is
-    -- itself the ownership plan (the ARC profile's, written by Arc.hs after
-    -- representation selection) or an IR test's, lowered by the shared
-    -- emission core.
-    prog = callbackSource callbacks
-    homes = fromMaybe (ML.mapWithKey prepareOwnership prog) plans
+    -- The ownership pass supplies named Core. Bind it once, before either
+    -- callback admission or SSA lowering reads the prepared body.
+    (homes, ownershipInput, placed) = case source of
+      CheckedFunctions builders pending -> (ML.map ($ planRewrites tgt) builders, False, pending)
+      OwnershipProgram -> (ML.mapWithKey prepareOwnership prog, True, S.empty)
+    prepareOwnership name (params,body) = Right (prepareCallback (tgtPolicy tgt) lookupProg ext name
+      (params, ownershipExpression (S.fromList params) body))
+    callbacks = checkedCallbacks prog (ML.map (fmap preparedExpression) homes)
     inputs = ML.restrictKeys homes (M.keysSet emitted)
-    prepareOwnership n (ps,_) = Right (prepareCallback (tgtPolicy tgt) lookupProg ext n (ps,ownerBody n))
-    ownerBody n = case definitionOf callbacks n of
-      Just (_,body) -> body
-      Nothing -> error ("typed-ir: missing ownership plan for " ++ n)
     inventory = Cache.evalState (M.traverseWithKey build inputs) M.empty
     build n prepared = case prepared of
       Left why -> error ("typed-ir: " ++ n ++ ": " ++ why)
       Right body -> runWriterT (visitKernels (selectSite n) body)
-    ready = ML.map (rewrite . fst) inventory
-    emit body = lowerPrepared body (M.union kernelPrims (foreignEntries tgt))
-    results = M.map emit ready
-    callbacksByName = ML.union results (ML.map (>>= emit . rewrite) homes)
-    resolveCallback name = case M.lookup name callbacksByName of
+    -- Local plans include their selected kernel calls. Imported homes take
+    -- the same final rewrites and are lowered only if a kernel needs them.
+    ready = ML.map (fmap rewrite) (ML.union (ML.map (Right . fst) inventory) homes)
+    primitives = M.union kernelPrims (foreignEntries tgt)
+    bodies = ML.map (>>= flip lowerPrepared primitives) ready
+    results = ML.restrictKeys bodies (M.keysSet emitted)
+    resolveCallback name = case M.lookup name bodies of
       Just outcome -> outcome
-      Nothing -> Left ((if isJust plans then "missing typed kernel callback: "
-                        else "missing admitted scalar kernel callback: ") ++ name)
+      Nothing -> Left ("missing native kernel callback: " ++ name)
     rewrite
-      | tgtArc tgt, Nothing <- plans = rewritePrepared (const normalizePlan)
+      | tgtArc tgt, ownershipInput = rewritePrepared (const normalizePlan)
       | indexed = rewritePrepared (indexedPlan knownGlobals)
       | otherwise = id
-    authoritative = case plans of
-      Just _ -> (M.keysSet inputs `S.difference` placed) `S.union` variantFns
-      Nothing -> S.empty
+    typedNames
+      | ownershipInput = S.empty
+      | otherwise = (M.keysSet inputs `S.difference` placed) `S.union` variantFns
     -- Variant returns are made on typed Core (Core.Typed.VariantReturns) and
     -- written only by the typed lowering: a twin's erased body still builds
     -- its constructors, and a site's erased body reads a cell. A twin, or a
     -- function that calls one, is emitted from its typed lowering, and has
     -- to have one.
     variantFns = M.keysSet (M.filterWithKey (\n (_, b) -> isVariantTwin n || any isVariantTwin (freeVars b)) emitted)
-    variantMissing = [n | n <- S.toList variantFns, maybe True (M.notMember n) plans]
+    variantMissing = if ownershipInput then variantFns else variantFns `S.difference` M.keysSet homes
     chooseKernel local expr = vectorPlanner (tgtFusion tgt) (checkedKinds prog products) columns callbacks local expr
     columns name index shape = case M.lookup name prog of
       Just (params,_) -> parameterColumnKinds products name params index shape
       Nothing -> M.empty
     supported plan = (tgtW tgt == 8 && tgtFloatInline tgt) || not (specUsesFloat callbacks plan)
-    unplanned = M.keys (M.withoutKeys emitted authoritative)
-    (lowered0, loweringFailures)
-      | not (null variantMissing) = error ("typed-ir: variant returns without a typed lowering: " ++ intercalate ", " variantMissing)
-      | Nothing <- plans = (M.mapMaybe admitted results, [(n,r) | (n,Left r) <- M.toList results])
-      | not (null unplanned) = error ("typed-ir: no typed lowering stands for: " ++ intercalate ", " unplanned)
-      | otherwise = (M.mapWithKey require (M.restrictKeys results authoritative), [])
-    admitted = either (const Nothing) Just
-    require n = either (\why -> error ("typed-ir: " ++ n ++ ": " ++ why)) id
+    unplanned = M.keys (M.withoutKeys emitted typedNames)
+    (loweringFailures, lowered0)
+      | not (S.null variantMissing) = error ("typed-ir: variant returns without a typed lowering: " ++ intercalate ", " (S.toAscList variantMissing))
+      | not ownershipInput && not (null unplanned) = error ("typed-ir: no typed lowering stands for: " ++ intercalate ", " unplanned)
+      | otherwise = case M.mapEither id results of
+          (refused, accepted)
+            | ownershipInput || M.null refused -> (M.toAscList refused, accepted)
+            | otherwise -> let (name, why) = M.findMin refused in error ("typed-ir: " ++ name ++ ": " ++ why)
     typedUse = TypedUse
-      { tuTyped = S.toAscList (authoritative `S.difference` variantFns),
+      { tuTyped = S.toAscList (typedNames `S.difference` variantFns),
         tuVariant = S.toAscList variantFns,
-        tuCore = maybe (M.keys emitted) (const []) plans,
+        tuCore = if ownershipInput then M.keys emitted else [],
         tuRefused = loweringFailures }
     -- Callee lookup inspects bodies only for nullary constructor constants.
-    -- Read their emitted plan, or the normalized home plan for an import.
+    -- Inspect the same rewritten plan used to emit local or imported code.
     lookupProg = if tgtArc tgt then ML.mapWithKey constant prog else prog
-    constant n def@([],_) = case maybe (normalizePlan (ownerBody n)) (snd . preparedExpression) (M.lookup n ready) of
+    constant n def@([],_) = case snd (preparedExpression (requireBody n)) of
       PMk t v [] -> ([],CMk t v [])
       PBool b -> ([],CMk 1 (fromEnum b) [])
       _ -> def
     constant _ def = def
+    requireBody n = case ready M.! n of
+      Right body -> body
+      Left why -> error ("typed-ir: " ++ n ++ ": " ++ why)
     reports = M.map snd inventory
     sitesByOwner = M.map fst reports
     declineNotes = concatMap snd (M.elems reports)
@@ -473,20 +471,9 @@ nativeSelect plans placed tgt spec nm products ext exps callbacks emitted =
 
 emitProgram :: Target -> Bool -> Bool -> [ModExport] -> M.Map String Int -> S.Set String -> S.Set String -> Prog -> (String, [String])
 emitProgram tgt rvv spec exports ext exps elide prog0 =
-  let e = emitProgramWith tgt rvv spec exports ext exps elide prog0
+  let e = emitNativeUnit [] OwnershipProgram emptyProductParameters M.empty tgt rvv spec exports ext (publicSymbols exps) elide prog0
    in if null (emRefusals e) then (unlines (emNative e ++ emData e), emNotes e)
       else error ("typed-ir: native emission refused: "++show (emRefusals e))
-
-emitProgramWith :: Target -> Bool -> Bool -> [ModExport] -> M.Map String Int -> S.Set String -> S.Set String -> Prog -> Emission
-emitProgramWith tgt rvv spec exports ext exps=emitProgramWithSymbols tgt rvv spec exports ext (publicSymbols exps)
-
-emitProgramWithSymbols :: Target -> Bool -> Bool -> [ModExport] -> M.Map String Int -> SymbolPolicy -> S.Set String -> Prog -> Emission
-emitProgramWithSymbols=emitProgramWithImports M.empty
-
--- Read-only import templates inform fusion/vector plans without becoming
--- owned definitions or acquiring another static PAP in this artifact.
-emitProgramWithImports :: Prog -> Target -> Bool -> Bool -> [ModExport] -> M.Map String Int -> SymbolPolicy -> S.Set String -> Prog -> Emission
-emitProgramWithImports=emitCheckedProgramWithImports S.empty
 
 -- Width of the private register-result convention. Other profiles and RV32
 -- retain the tagged ABI. Each admitted backend supplies eight private words.
@@ -497,34 +484,18 @@ productBackendWidth = \case
   Just (DirectRV W64 _) -> 8
   _ -> 0
 
-emitCheckedProgramWithImports :: S.Set String -> Prog -> Target -> Bool -> Bool -> [ModExport] -> M.Map String Int -> SymbolPolicy -> S.Set String -> Prog -> Emission
-emitCheckedProgramWithImports=emitProductProgramWithImports emptyProductParameters
+-- Ownership instrumentation supplies a complete named program. Checked
+-- builders carry the set of functions still awaiting region placement.
+data NativeInput = OwnershipProgram | CheckedFunctions (M.Map String FunctionBuilder) (S.Set String)
 
-emitProductProgramWithImports :: ProductParameters -> S.Set String -> Prog -> Target -> Bool -> Bool -> [ModExport] -> M.Map String Int -> SymbolPolicy -> S.Set String -> Prog -> Emission
-emitProductProgramWithImports = emitTypedProductProgramWithImports Nothing S.empty
-
--- Builders receive the final kernel sites and primitive table before lowering.
--- A Core-only input is used for the ARC ownership program and IR tests.
-emitTypedProductProgramWithImports :: Maybe (M.Map String FunctionBuilder) -> S.Set String -> ProductParameters -> S.Set String -> Prog -> Target -> Bool -> Bool -> [ModExport] -> M.Map String Int -> SymbolPolicy -> S.Set String -> Prog -> Emission
-emitTypedProductProgramWithImports = emitWithStackAdapters []
-
-emitWithStackAdapters :: [Stack.Frame] -> Maybe (M.Map String FunctionBuilder) -> S.Set String -> ProductParameters -> S.Set String -> Prog -> Target -> Bool -> Bool -> [ModExport] -> M.Map String Int -> SymbolPolicy -> S.Set String -> Prog -> Emission
-emitWithStackAdapters adapters typed placed products checked imports tgt rvv spec exports ext symbols elide prog0 =
-  let -- The erased program is read as it is: for vector kernel sites,
-      -- callback kinds, static data and names. No erased optimizer runs;
-      -- the let normalization and string building it made are the typed
-      -- plan's own rewrites (planRewrites).
-      prog = prog0
-      emitted = M.withoutKeys prog elide
+emitNativeUnit :: [Stack.Frame] -> NativeInput -> ProductParameters -> Prog -> Target -> Bool -> Bool -> [ModExport] -> M.Map String Int -> SymbolPolicy -> S.Set String -> Prog -> Emission
+emitNativeUnit adapters source products imports tgt rvv spec exports ext symbols elide prog =
+  let emitted = M.withoutKeys prog elide
       nm = fromMaybe (error "typed-ir: no native backend selected") (tgtNative tgt)
       templates = prog `M.union` imports
-      prepared = fmap (ML.map ($ planRewrites tgt)) typed
-      context = case prepared of
-        Nothing -> callbacksFor templates
-        Just owners -> checkedCallbacks templates (ML.map (fmap preparedExpression) owners)
       -- checked callback kinds for the vector planner (P2 bridge slice 5)
-      (requests,nativeFns,failures,notes,heapFacts,typedUse,loweredIR) = nativeSelect prepared placed tgt spec nm products ext symbols context emitted
-      (kernels,kernelFailures,kernelNotes) = emitSpecs tgt rvv ext symbols context requests
+      (requests,nativeFns,failures,notes,heapFacts,typedUse,loweredIR) = nativeSelect source tgt spec nm products ext symbols templates emitted
+      (kernels,kernelFailures,kernelNotes) = emitSpecs tgt rvv ext symbols templates requests
       allFns = M.elems nativeFns ++ kernels
       strings = M.elems (M.fromList [(stringLabel str,str) | nf <- allFns,str <- nfStrings nf])
       floats = S.toList (S.fromList (concatMap nfBoxedFloats allFns))
@@ -686,10 +657,9 @@ typedRecordPlan tgt sym p
   | otherwise = Left ("typed " ++ operationKey (spOp p) ++ " record/SIMD kernel not implemented")
   where dual = "$record:" ++ sym
 
-emitSpecs :: Target -> Bool -> M.Map String Int -> SymbolPolicy -> Callbacks -> KernelInputs -> ([NativeFn],[(String,String)],[String])
-emitSpecs tgt rvv ext exps catalog (KernelInputs requested resolveCallback) =
-  let prog=callbackSource catalog
-      prepare (sym,p) = do
+emitSpecs :: Target -> Bool -> M.Map String Int -> SymbolPolicy -> Prog -> KernelInputs -> ([NativeFn],[(String,String)],[String])
+emitSpecs tgt rvv ext exps prog (KernelInputs requested resolveCallback) =
+  let prepare (sym,p) = do
         (builder, extra, roots) <- case spOp p of
          LayoutMap layout -> pure (const (K.mapAsKernelSummary (tgtPolicy tgt) (K.MapAsKernel sym (spFn p) (spCaps p) layout)), M.empty, [])
          _ -> if isJust (spSoa p) || isJust (spMv p)

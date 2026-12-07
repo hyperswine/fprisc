@@ -4,7 +4,8 @@ import Core.Syntax
 import Core.Opt.Pipeline
 import Core.Opt.PairReturns (productWorkerWidth)
 import qualified Control.Monad.State.Lazy as Cache
-import Core.Opt.Vector (callbacksFor, vectorPlanner, pipelinePlan)
+import KernelFixtures (callbacksFor)
+import Core.Opt.Vector (vectorPlanner, pipelinePlan)
 import Core.Opt.Vector.Plan
 import Core.Primitives
 import Compiler.DataLayout (Kind(..))

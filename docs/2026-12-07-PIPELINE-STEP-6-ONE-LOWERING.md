@@ -855,3 +855,21 @@ TypedProgram and LowerTyped passed. The AArch64 specialization fixture generated
 two List fusion callbacks and produced identical root assembly before and after.
 Its captured map returned [11, 12, 13, 14], its fused fold returned 12, and its
 capture effect ran before the argument effect.
+
+### Shared native preparation for ownership and checked inputs
+
+Root and imported artifacts now call `emitNativeUnit`. Each artifact supplies
+either an ownership program or checked builders with their outstanding region
+placements. The unused callback-name inventory and the forwarding entry points
+that threaded it through emission have been removed.
+
+Native selection binds ownership expressions before building the callback
+catalogue. Kernel admission reads the same scoped parameters and bodies as SSA
+lowering. Local and imported functions share the table of rewritten plans and
+lowered bodies. ARC nullary lookup reads that table too. Checked inputs still
+require a plan for every emitted function, including variant-return twins.
+
+LowerTyped, KernelIR, CorePipeline and NullaryConstants passed. The macOS
+AArch64 compiler emitted the root and imported units for the length-spellings
+fixture. The RV64 ownership fixture ran in QEMU with ARC_CHECK and a 16 KiB
+heap. Its 41,368 load bytes matched the earlier stress image byte for byte.

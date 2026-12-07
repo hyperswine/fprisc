@@ -448,7 +448,7 @@ test-suite CorePipeline
   import:             unit-test
   type:               exitcode-stdio-1.0
   main-is:            CorePipeline.hs
-  other-modules:      ExportPlans, RepresentationEvidence, Core.Opt.Pipeline
+  other-modules:      ExportPlans, RepresentationEvidence, Core.Opt.Pipeline, KernelFixtures
 
 test-suite LowerTyped
   import:             unit-test
@@ -477,6 +477,7 @@ test-suite KernelIR
   import:             unit-test
   type:               exitcode-stdio-1.0
   main-is:            KernelIR.hs
+  other-modules:      KernelFixtures
 
 test-suite NativeData
   import:             unit-test

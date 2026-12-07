@@ -10,11 +10,10 @@ import Codegen
   ( Emission (..),
     NativeMode (..),
     codegenRev,
-    emitTypedProductProgramWithImports,
-    emitWithStackAdapters,
+    NativeInput(..), emitNativeUnit,
     externals,
     productBackendWidth,
-    tgtName,
+    tgtName, tgtArc,
   )
 import qualified Codegen as Backend (tgtW)
 import Codegen.Export.Plan (FloatABI (..))
@@ -39,8 +38,8 @@ import qualified Compiler.Native.Core as NativeCore
 import qualified Compiler.Native.Exports as Exports
 import qualified Compiler.Native.Imports as NativeImports
 import qualified Compiler.Native.Linked as Linked
+import qualified Compiler.Native.TypedLowering as TypedLowering
 import qualified Compiler.Native.Regions as Regions
-import qualified Compiler.Native.Regions.Typed as TypedRegions
 import qualified Compiler.Native.Representation as NativeRep
 import qualified Compiler.Options as Options
 import qualified Compiler.Remarks as Remarks
@@ -50,7 +49,6 @@ import Core.Opt.Normalize (normArc)
 import Core.Opt.ProductParameters (withImportedVariantResults, withoutVariantResults)
 import Core.Syntax (Name, freeVars)
 import Core.Typed.Callback (CallbackMode (..))
-import qualified Core.Typed.Syntax as TCore
 import qualified Core.VectorRead as VectorRead
 import Data.List (isPrefixOf)
 import qualified Data.List as List
@@ -352,17 +350,6 @@ emitNative ei = do
         pure prog
       resultProducts placed = (if Options.cgTypeSpec codegen && oBase opts then id else withoutVariantResults) (Regions.resultProductParameters placed)
       mono products ns ext p = if not (Options.cgSpecialize codegen) || oArc opts then (p, products) else localNames products importedPrivateNames ns ext p
-      checkedCallbackTargets =
-        typedRegionNames
-          `S.union` S.fromList
-            [ name
-              | (_, Linked.SymbolOwner _ definition) <- M.toList (Linked.linkedSymbols linked),
-                name <- case definition of
-                  Linked.SourceDefinition n _ _ -> [n]
-                  Linked.PrivateDefinition _ (TCore.CodeId n) _ -> [n]
-                  _ -> []
-            ]
-      typedRegionNames = S.unions [M.keysSet (TypedRegions.programFunctions p) | p <- M.elems typedRegionPrograms]
       rootNames = S.fromList [fst3 b | b@(TBind {}) <- root']
       rootLoweredNames = bindNames root''
       unitNames = S.fromList (concat [[fst3 b | b@(TBind {}) <- uts] | (_, uts) <- units'])
@@ -456,10 +443,13 @@ emitNative ei = do
                   (M.keysSet (NativeImports.readyTemplates prepared)))]
             forOwner key names = prepareTypedInput linkedTgt (artifactRegions key) names ext local
             elided = Linked.artifactElided (artifactOf here) `S.intersection` homeNames
-            (report, ownBuilders, placed) = forOwner here (homeNames `S.difference` elided)
+            (report, placed) = forOwner here (homeNames `S.difference` elided)
             extraOwners = if S.null elided then byOwner else M.insert here elided byOwner
-            builders = [bs | (key, names) <- M.toList extraOwners, (_, Just bs, _) <- [forOwner key names]]
-        in (report, fmap (\bs -> M.unions (bs : builders)) ownBuilders, placed)
+            builders = M.unions (TypedLowering.loweredBuilders report :
+              [TypedLowering.loweredBuilders (fst (forOwner key names)) | (key,names) <- M.toList extraOwners])
+            source | tgtArc linkedTgt = OwnershipProgram
+                   | otherwise = CheckedFunctions builders placed
+        in (report, source)
       ready templates key exps prog =
         either (\reason -> hPutStrLn stderr reason >> exitFailure) pure (NativeImports.prepareEmissionWithImports templates declarations key exps prog)
       importedPrivateNames =
@@ -521,13 +511,10 @@ emitNative ei = do
             prog <- dumpCore False specialized
             prepared <- ready M.empty (Linked.artifactId artifact) exps (prog `M.union` erasedConstructorStubs prog)
             let unitExt = NativeImports.importArities prepared `M.union` ext
-            let (lowered, typedFns, placedNames) = typedInput (Linked.artifactId artifact) prepared unitExt
+            let (lowered, nativeInput) = typedInput (Linked.artifactId artifact) prepared unitExt
             let emission =
-                  emitTypedProductProgramWithImports
-                    typedFns
-                    placedNames
+                  emitNativeUnit [] nativeInput
                     productParameters
-                    checkedCallbackTargets
                     (NativeImports.readyTemplates prepared)
                     linkedTgt
                     rvv
@@ -670,13 +657,10 @@ emitNative ei = do
       (if oArc opts then M.keysSet rootProg else Linked.artifactExports (artifactOf Linked.RootArtifact))
       (rootProg `M.union` erasedConstructorStubs rootProg)
   let rootExt = NativeImports.importArities rootReady `M.union` extFor
-  let (rootLowered, rootTypedFns, rootPlacedNames) = typedInput Linked.RootArtifact rootReady rootExt
+  let (rootLowered, rootInput) = typedInput Linked.RootArtifact rootReady rootExt
   let rootEmission =
-        emitWithStackAdapters adapterFrames
-          rootTypedFns
-          rootPlacedNames
+        emitNativeUnit adapterFrames rootInput
           rootProductParameters
-          (if oArc opts then S.empty else checkedCallbackTargets)
           (NativeImports.readyTemplates rootReady)
           linkedTgt
           rvv

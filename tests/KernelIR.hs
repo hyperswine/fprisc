@@ -11,6 +11,7 @@ import Codegen.Policy (m2Policy, Policy(..), Profile(..))
 import Codegen.Target.RV (RVHart(..))
 import Codegen.Target.A64 (ObjectFormat(..), HartAccess(..))
 import Codegen.Target.Common (noTune, publicSymbols)
+import KernelFixtures (callbacksFor)
 import qualified Core.Opt.Vector as Vector
 import qualified Core.Opt.Vector.Plan as VPlan
 import Core.Opt.ProductParameters (emptyProductParameters, withCheckedKinds)
@@ -85,7 +86,7 @@ main = do
         ("swap", (["r"], CMk 83 0 [app "+" [CProj k (CVar "r"),CInt 1] | k <- [1,0]])),
         ("swapTwice", compose "swap" "swap")]
       columns _ _ _ = M.fromList [(0,KI),(1,KI)]
-      vecSpec fusion kinds cols prog local site = Cache.evalState (Vector.vectorPlanner fusion kinds cols (Vector.callbacksFor prog) local site) M.empty
+      vecSpec fusion kinds cols prog local site = Cache.evalState (Vector.vectorPlanner fusion kinds cols (callbacksFor prog) local site) M.empty
       mapSite f = P.PApp "Vec.map" [P.PGlobal f,P.PGlobal "v"]
       mapPlan f = case vecSpec False M.empty columns callbacks (const False) (mapSite f) of
         Just (p,_) -> VPlan.spMv p
@@ -141,7 +142,7 @@ main = do
         target = base {tgtNative=Just mode}
         -- hand-built Core has no checked interface: state inc's kinds
         checked = withCheckedKinds [("inc",["c","x"],([Just KI,Just KI],Just KI))] emptyProductParameters
-        emit = emitProductProgramWithImports checked S.empty M.empty target False True [] M.empty (publicSymbols S.empty) S.empty
+        emit = emitNativeUnit [] OwnershipProgram checked M.empty target False True [] M.empty (publicSymbols S.empty) S.empty
         out = emit program
     unless (null (emNativeNames out) && any ((=="opaque") . fst) (emRefusals out))
       (error "probe failed to force whole-unit refusal")
