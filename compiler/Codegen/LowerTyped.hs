@@ -395,8 +395,8 @@ planRegionBody layout rf = runStateT
     target = Region.FlowTarget
       { Region.expression = const expression
       , Region.enter = \() _ -> ()
-      , Region.patternBody = \() p rhs body bad -> StateT $ \n ->
-          planBindPattern layout n p rhs (runStateT (body ())) bad
+      , Region.patternBody = \() p rhs body -> StateT $ \n ->
+          planBindIrrefutable layout n p rhs (runStateT (body ()))
       , Region.sequenceValue = \emit -> (,) <$> fresh "$region.seq" <*> emit
       , Region.matchBody = \() walk style args alts next -> StateT $ \n ->
           let lower k body = runStateT (walk () body) k
@@ -404,7 +404,7 @@ planRegionBody layout rf = runStateT
             (CaseMatch,[scrut]) -> planCaseArmsWith layout lower n False next scrut alts
             (FunctionMatch _,_) -> planFunctionArmsWith layout lower n False next args alts
             _ -> Left "typed lowering: a malformed region match arity"
-      , Region.finishValue = finishTE, Region.failure = PErr
+      , Region.finishValue = finishTE
       , Region.saveArgument = fresh "$receive.arg"
       , Region.absentControls = lift (Left "typed lowering: absent loop control cells") }
     fresh _ = StateT (\n -> Right (KScrut n,n+1))
@@ -485,8 +485,7 @@ planExpr layout = go
       -- a pattern binding (slice 3d-iii): the value bound to a temporary,
       -- then the pattern matched against it (erasure's bindPattern)
       LetPattern p rhs body ->
-        bindPattern n p rhs (\k -> go k body)
-          (PErr ("let pattern: no match; pattern was " ++ patDisplay p))
+        planBindIrrefutable layout n p rhs (\k -> go k body)
       -- the TRMC tail store: a primitive call
       SetField base 1 value -> do
         (b, n1) <- go n base
@@ -650,7 +649,15 @@ planGuards layout n (g : rest) ok fallback = case g of
 -- Keep the read/check even when its element is discarded.
 planBindPattern :: Layout -> Int -> Pattern -> Expr -> (Int -> Either Reason (TE, Int)) -> TE -> Either Reason (TE, Int)
 planBindPattern layout n p rhs continuation failure =
-  runStateT (Pattern.bindPattern target p rhs (StateT continuation) failure) n
+  runStateT (Pattern.bindPattern (planBinding layout) p rhs (StateT continuation) failure) n
+
+-- A block let (irrefutable by the checker): no failure path.
+planBindIrrefutable :: Layout -> Int -> Pattern -> Expr -> (Int -> Either Reason (TE, Int)) -> Either Reason (TE, Int)
+planBindIrrefutable layout n p rhs continuation =
+  runStateT (Pattern.bindIrrefutable (planBinding layout) p rhs (StateT continuation)) n
+
+planBinding :: Layout -> Pattern.Binding (StateT Int (Either Reason)) TE
+planBinding layout = target
   where
     target = Pattern.Binding
       { Pattern.emit = \e -> StateT (\i -> planExpr layout i e),
@@ -659,7 +666,8 @@ planBindPattern layout n p rhs continuation failure =
           PLet tmp value <$> k (PRef tmp),
         Pattern.reader = pure . PApp,
         Pattern.badReadArity = lift (Left "typed lowering: vector read index arity"),
-        Pattern.matchValue = \v pat ok bad -> lift (planMatchPat layout v pat ok bad) }
+        Pattern.matchValue = \v pat ok bad -> lift (planMatchPat layout v pat ok bad),
+        Pattern.matchIrrefutable = \v pat ok -> lift (Pattern.irrefutable (patternTarget layout) v pat ok) }
 
 planMatchPat :: Layout -> TE -> Pattern -> TE -> TE -> Either Reason TE
 planMatchPat layout = Pattern.match (patternTarget layout)

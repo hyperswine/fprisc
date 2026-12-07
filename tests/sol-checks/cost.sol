@@ -86,7 +86,7 @@ main u = root = H.root Unit; work = tempDir "fpr-cost"; dir = "{root}/tests/case
   _ = must "scratch work/alloc/live lines (two-argument closure reserves 48 bytes)" (scratchLines (Str.lines r6)) r6;
   r7 = cost root work "{root}/tests/base/loopwith.fpr";
   _ = must "run work charges ω(loop:Sys.loopWith)" (Str.contains "ω(loop:Sys.loopWith)" (workOf r7 "run")) r7;
-  _ = has r7 "per scoped step: work <= ω(diffc) + ω(draw) + ω(junk) + ω(lenL) + 27, alloc <= ω(diffc) + ω(draw) + ω(junk) + 96 bytes";
+  _ = has r7 "per scoped step: work <= ω(diffc) + ω(draw) + ω(junk) + ω(lenL) + 23, alloc <= ω(diffc) + ω(draw) + ω(junk) + 96 bytes";
   r8 = cost root work "{root}/tests/base/loopstate.fpr";
   _ = must "run work charges ω(loop:Sys.loop)" (Str.contains "ω(loop:Sys.loop)" (workOf r8 "run")) r8;
   _ = has r8 "per scoped step: work <=";
