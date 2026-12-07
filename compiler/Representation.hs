@@ -27,6 +27,7 @@ module Representation
     representWithEvidence,
     representWithProductEvidence,
     representWithProductLayouts,
+    solveUnit,
     RepresentationResult,
     Kind (..),
     primitiveShape,
@@ -73,8 +74,7 @@ data St = St
     projections :: [(Ty, Int, Ty)],
     progDefs :: Prog,
     sigs :: M.Map Name ([Ty], Ty),
-    primaryKeys :: M.Map Name [String],
-    cloneMap :: M.Map (Name, [String]) Name,
+    instancesBySource :: M.Map Name (M.Map [String] Name),
     inferredFns :: S.Set Name,
     activeFns :: S.Set Name,
     activeInstances :: [(Name, Name, [RepTree])],
@@ -161,22 +161,11 @@ unify a b = do
             ++ "; specialize the function or data type for each representation"
         )
 
-kind :: Ty -> G Kind
-kind t = resolve t >>= \x->case x of
-  Scalar k->pure k
-  Data tid inst->do
-    choice<-gets (M.lookup inst . storageChoices)
-    case choice of
-      Just (ScalarStorage variant)->field (tid,inst,variant,0) >>= kind
-      _->pure Managed
-  _->pure Managed
-
-scalarInfo :: Ty -> G (Maybe (Int,Int))
-scalarInfo t=resolve t >>= \x->case x of
-  Data tid inst->do
-    choice<-gets (M.lookup inst . storageChoices)
-    pure (case choice of Just (ScalarStorage variant)->Just (tid,variant);_->Nothing)
-  _->pure Nothing
+-- The instance supplied here has already been resolved through dataSubs.
+scalarVariant :: Int -> G (Maybe Int)
+scalarVariant inst = gets (M.lookup inst . storageChoices) >>= \case
+  Just (ScalarStorage variant) -> pure (Just variant)
+  _ -> pure Nothing
 
 field :: (Int, Int, Int, Int) -> G Ty
 field (tid, inst0, v, k) = do
@@ -265,8 +254,21 @@ representWithProductEvidence capacity evidence layouts =
 representWithProductLayouts :: M.Map String ProductShape -> M.Map String Rep -> LayoutTable -> Bool -> S.Set String -> M.Map String CallSignature -> Prog ->
   Either String (RepresentationResult, ProductEvidence)
 representWithProductLayouts shapes evidence layouts typeSpec pinned declarations input = do
+  (prog,facts,notes) <- solveUnit shapes evidence layouts typeSpec pinned declarations input
+  let values = expressionFacts facts
+      args = parameterFacts facts
+      products | M.null (resultProducts facts) = emptyProductEvidence
+               | otherwise = ProductEvidence (M.mapMaybe valueProduct values)
+                   (M.map (map valueProduct) args) (resultProducts facts)
+  pure ((prog,M.map valueKind values,M.map (map valueKind) args,
+         M.keysSet (M.filter valueImmortal values),M.map (map valueImmortal) args,
+         M.mapMaybe valueScalar values,notes),products)
+
+solveUnit :: M.Map String ProductShape -> M.Map String Rep -> LayoutTable -> Bool -> S.Set String ->
+  M.Map String CallSignature -> Prog -> Either String (Prog,UnitFacts,[(String,String)])
+solveUnit shapes evidence layouts typeSpec pinned declarations input = do
   mapM_ (layoutKind layouts) (M.keys layouts)
-  evalStateT work (St 0 M.empty M.empty M.empty M.empty [] M.empty M.empty M.empty M.empty S.empty S.empty [] [] layouts M.empty M.empty M.empty)
+  evalStateT work (St 0 M.empty M.empty M.empty M.empty [] M.empty M.empty M.empty S.empty S.empty [] [] layouts M.empty M.empty M.empty)
   where
     -- Disabling cloning does not erase the distinction between a checked raw
     -- graph and a tagged generic graph. Conversion can coexist with rollback.
@@ -359,49 +361,42 @@ representWithProductLayouts shapes evidence layouts typeSpec pinned declarations
       realizeConversions
       finalProg <- gets progDefs
       finalSigs <- gets sigs
-      ann <- gets marks >>= traverse kind
-      args <- traverse (mapM kind . fst) finalSigs
-      immortalMarks <- gets marks >>= traverse immortal
-      immortalArgs <- traverse (mapM immortal . fst) finalSigs
-      scalars <- gets marks >>= traverse scalarInfo
-      decls <- gets (reverse . declined)
-      products <- productEvidence finalSigs
-      pure ((finalProg, ann, args, M.keysSet (M.filter id immortalMarks), immortalArgs, M.mapMaybe id scalars, decls), products)
+      table <- productInstances
+      let productFor (Data _ inst) = M.lookup inst table
+          productFor _ = Nothing
+          facts ty = resolve ty >>= \case
+            Scalar k -> pure (ValueFacts k False Nothing Nothing)
+            nominal@(Data tid inst) -> do
+              scalar <- scalarVariant inst
+              case scalar of
+                Just variant -> do
+                  payload <- field (tid,inst,variant,0) >>= facts
+                  pure (ValueFacts (valueKind payload) True (Just (tid,variant)) (productFor nominal))
+                Nothing -> pure (ValueFacts Managed (tid == 0 || tid == 1) Nothing (productFor nominal))
+            _ -> pure (ValueFacts Managed False Nothing Nothing)
+      values <- gets marks >>= traverse facts
+      arguments <- traverse (mapM facts . fst) finalSigs
+      results <- if M.null table then pure M.empty else traverse (fmap productFor . resolve . snd) finalSigs
+      notes <- gets (reverse . declined)
+      pure (finalProg, UnitFacts values arguments results, notes)
 
-    -- Inference-instance ids merely connect solved occurrences to their
-    -- checked definitions. They never determine eligibility or ABI shape.
-    productEvidence signatures
-      | M.null shapes = pure emptyProductEvidence
-      | otherwise = do
-          instances <- gets layoutInstances
-          entries <- fmap concat $ forM (M.toList instances) $ \(key,ty) ->
-            case M.lookup key shapes of
-              Nothing -> pure []
-              Just shape -> resolve ty >>= \case
-                Data _ inst -> pure [(inst,shape)]
-                _ -> err "checked product layout lost its nominal representation"
-          if null entries then pure emptyProductEvidence else do
-            table <- foldM (\acc (inst,shape) -> case M.lookup inst acc of
+    -- Inference-instance ids connect solved occurrences to checked definitions.
+    productInstances
+      | M.null shapes = pure M.empty
+      | otherwise = gets layoutInstances >>= foldM add M.empty . M.toList
+      where
+        add table (key,ty) = case M.lookup key shapes of
+          Nothing -> pure table
+          Just shape -> resolve ty >>= \case
+            Data _ inst -> case M.lookup inst table of
               Just other | other /= shape -> err "incompatible checked product value representations"
-              _ -> pure (M.insert inst shape acc)) M.empty entries
-            let evidenceFor ty = resolve ty >>= \case
-                  Data _ inst -> pure (M.lookup inst table)
-                  _ -> pure Nothing
-            values <- gets marks >>= traverse evidenceFor
-            arguments <- traverse (mapM evidenceFor . fst) signatures
-            results <- traverse (evidenceFor . snd) signatures
-            pure (ProductEvidence (M.mapMaybe id values) arguments results)
+              _ -> pure (M.insert inst shape table)
+            _ -> err "checked product layout lost its nominal representation"
 
     -- A checked boxed layout is not yet a uniform conversion adapter.
     boundary (Just (LayoutRep key)) = maybe False ((/=Nothing) . scalarLayout) (M.lookup key layouts)
     boundary Nothing = False
     boundary _ = True
-
-    immortal t = resolve t >>= \case
-      d@(Data tid _) -> do
-        scalar<-scalarInfo d
-        pure (tid == 0 || tid == 1 || scalar/=Nothing)
-      _ -> pure False
 
     freshName = do
       n <- freshId
@@ -535,7 +530,7 @@ representWithProductLayouts shapes evidence layouts typeSpec pinned declarations
 
     containsScalar seen ty=resolve ty >>= \t->case t of
       Data tid inst | S.notMember inst seen->do
-        info<-scalarInfo t
+        info<-scalarVariant inst
         if info/=Nothing then pure True else do
           fs<-gets fields
           or <$> mapM (containsScalar (S.insert inst seen))
@@ -630,58 +625,32 @@ representWithProductLayouts shapes evidence layouts typeSpec pinned declarations
               )
           _ -> pure ()
 
-    repKey seen t = do
-      r <- resolve t
-      case r of
-        Scalar k -> pure [kindTag k]
-        Uniform -> pure "u"
-        Text -> pure "s"
-        Var _ -> pure "t"
-        Data tid inst -> do
-          inst' <- resolveData inst
-          if S.member inst' seen
-            then pure ("D" ++ show tid)
-            else do
-              fs <- gets fields
-              let entries =
-                    [ (v, k, ty)
-                      | ((t', i', v, k), ty) <- M.toList fs,
-                        t' == tid,
-                        i' == inst'
-                    ]
-              sub <-
-                mapM
-                  (\(v, k, ty) -> do
-                    rk <- repKey (S.insert inst' seen) ty
-                    pure (show v ++ ":" ++ show k ++ ":" ++ rk))
-                  entries
-              storage<-scalarInfo r
-              pure ("D" ++ show tid ++ (if storage==Nothing then "b" else "s") ++ "[" ++ intercalate "," sub ++ "]")
-
-    repTree seen t = do
-      r <- resolve t
-      case r of
-        Scalar k -> pure (RepTree [kindTag k] [])
-        Uniform -> pure (RepTree "u" [])
-        Text -> pure (RepTree "s" [])
-        Var _ -> pure (RepTree "t" [])
-        Data tid inst -> do
-          inst' <- resolveData inst
-          storage<-scalarInfo r
-          let label = "D" ++ show tid ++ (if storage==Nothing then "b" else "s")
-          if S.member inst' seen
-            then pure (RepTree label [])
-            else do
-              fs <- gets fields
-              children <- mapM (\(v, i, ty) -> do
-                child <- repTree (S.insert inst' seen) ty
-                pure (RepTree (show v ++ ":" ++ show i) [child]))
-                [(v, i, ty) | ((t', i', v, i), ty) <- M.toList fs, t' == tid, i' == inst']
-              pure (RepTree label children)
+    -- The specialization name and growth proof describe the same solved
+    -- graph. A back edge omits storage from the name but retains it for
+    -- the embedding test. A zero-field constructor still writes [].
+    snapshot seen ty = resolve ty >>= \case
+      Scalar k -> leaf [kindTag k]
+      Uniform -> leaf "u"
+      Text -> leaf "s"
+      Var _ -> leaf "t"
+      Data tid inst -> do
+        scalar <- scalarVariant inst
+        let nominal = "D" ++ show tid
+            label = nominal ++ if scalar == Nothing then "b" else "s"
+        if S.member inst seen then pure (nominal, RepTree label []) else do
+          fs <- gets fields
+          children <- forM [(v,i,t) | ((t',j,v,i),t) <- M.toList fs,t' == tid,j == inst] $
+            \(variant,index,child) -> do
+              (key,tree) <- snapshot (S.insert inst seen) child
+              let slot = show variant ++ ":" ++ show index
+              pure (slot ++ ":" ++ key, RepTree slot [tree])
+          pure (label ++ "[" ++ intercalate "," (map fst children) ++ "]", RepTree label (map snd children))
+      where
+        leaf label = pure (label, RepTree label [])
 
     inferInstance origin target actual = do
       previous <- gets activeInstances
-      trees <- mapM (repTree S.empty) actual
+      trees <- mapM (fmap snd . snapshot S.empty) actual
       modify (\s -> s {activeInstances = (origin, target, trees) : previous})
       inferFunction target
       modify (\s -> s {activeInstances = previous})
@@ -813,35 +782,23 @@ representWithProductLayouts shapes evidence layouts typeSpec pinned declarations
               inferFunction n
               pure (n, converted, result)
             else do
-              key <- mapM (repKey S.empty) actual
-              pKeys <- gets primaryKeys
-              cMap <- gets cloneMap
-              case M.lookup n pKeys of
+              views <- mapM (snapshot S.empty) actual
+              let key = map fst views
+              known <- gets (M.lookup n . instancesBySource)
+              case known of
                 Nothing -> do
-                  modify
-                    ( \s ->
-                        s
-                          { primaryKeys = M.insert n key (primaryKeys s),
-                            cloneMap = M.insert (n, key) n (cloneMap s)
-                          }
-                    )
+                  modify (registerInstance n key n)
                   zipWithM_ unify actual expected
                   inferInstance n n actual
                   pure (n, actualExprs, result)
-                Just key0
-                  | key == key0 -> do
-                      zipWithM_ unify actual expected
-                      inferFunction n
-                      pure (n, actualExprs, result)
-                  | Just target <- M.lookup (n, key) cMap -> do
-                      sMap' <- gets sigs
-                      let (expT, resT) = sMap' M.! target
-                      zipWithM_ unify actual expT
-                      inferFunction target
-                      pure (target, actualExprs, resT)
-                  | otherwise -> do
-                      (target,result)<-instantiateClone n key actual
-                      pure (target,actualExprs,result)
+                Just targets | Just target <- M.lookup key targets -> do
+                  let (expT,resT) = sMap M.! target
+                  zipWithM_ unify actual expT
+                  inferFunction target
+                  pure (target, actualExprs, resT)
+                _ -> do
+                  (target,resT) <- instantiateClone n key (map snd views) actual
+                  pure (target,actualExprs,resT)
         Nothing | "$sym." `isPrefixOf` n -> do
           unless (null actual) $ err ("partial/over-application of " ++ n ++ " is not supported yet")
           pure (n, [], Scalar RawAddr)
@@ -858,12 +815,15 @@ representWithProductLayouts shapes evidence layouts typeSpec pinned declarations
             converted <- sequence (zipWith3 coerce actualExprs actual expected)
             pure (n, converted, resT)
 
-    instantiateClone n key actual = do
+    registerInstance origin key target state = state
+      { instancesBySource = M.insertWith M.union origin (M.singleton key target) (instancesBySource state) }
+
+    instantiateClone n key trees actual = do
       active <- gets activeInstances
       reused <- reuseActive [target | (origin, target, _) <- active, origin == n]
       case reused of
         Just answer -> pure answer
-        Nothing -> newClone n key actual
+        Nothing -> newClone n key trees actual
       where
         -- A recursive list accumulator can expose more constructor fields
         -- than its first call did, without changing its representation. Try
@@ -876,12 +836,11 @@ representWithProductLayouts shapes evidence layouts typeSpec pinned declarations
           case runStateT (zipWithM_ unify actual expected) before of
             Left _ -> reuseActive rest
             Right (_, after) -> do
-              put after {cloneMap = M.insert (n, key) target (cloneMap after)}
+              put (registerInstance n key target after)
               pure (Just (target, result))
 
-    newClone n key actual = do
+    newClone n key trees actual = do
       let (psOrig, bodyOrig) = input M.! n
-      trees <- mapM (repTree S.empty) actual
       active <- gets activeInstances
       when (any (\(origin, _, earlier) -> origin == n && and (zipWith embeds earlier trees)) active) $
         err ("expanding recursive type specialization of " ++ n
@@ -908,10 +867,9 @@ representWithProductLayouts shapes evidence layouts typeSpec pinned declarations
         Nothing -> pure ()
       modify
         ( \s ->
-            s
+            (registerInstance n key target s)
               { progDefs = M.insert target (ns, b') (progDefs s),
-                sigs = M.insert target (asT, rT) (sigs s),
-                cloneMap = M.insert (n, key) target (cloneMap s)
+                sigs = M.insert target (asT, rT) (sigs s)
               }
         )
       zipWithM_ unify actual asT

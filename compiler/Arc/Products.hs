@@ -40,35 +40,38 @@ data Entry = Entry
     entryResult :: Maybe ProductShape
   }
 
-lowerProducts :: Bool -> S.Set String -> Prog -> M.Map Core Kind -> M.Map String [Kind] ->
-  S.Set Core -> M.Map String [Bool] -> M.Map Core (Int,Int) -> ProductEvidence ->
+lowerProducts :: Bool -> S.Set String -> Prog -> UnitFacts ->
   [(String,Int,String)] -> Either String (Prog, M.Map String String)
-lowerProducts instrument pinned prog ann paramKinds immortals immortalArgs scalars evidence contracts =
+lowerProducts instrument pinned prog facts contracts =
   evalStateT (do
     forM_ (M.toList names) $ \(old,new) ->
       when (old/=new && M.member new prog) (bad ("reserved entry collision at "++new))
     lowered <- mapM lower (M.toList prog)
     pure (M.fromList lowered, names)) 0
   where
-    shapes = productValues evidence
+    values = expressionFacts facts
+    shapeOf e = M.lookup e values >>= valueProduct
+    scalarOf e = M.lookup e values >>= valueScalar
+    kindOf e = valueKind <$> M.lookup e values
     entries = M.mapWithKey plan prog
     names = M.map entryName entries
     plan name (ps,_) = Entry physical (length ps) (zip logical abi) result
       where
         public = S.member name pinned || name `elem` ["main","machineInterrupt"]
-        logical = take (length ps) (M.findWithDefault (repeat Nothing) name (productArguments evidence))
+        logical = map valueProduct (parameterFacts facts M.! name)
         abi | not public && sum (map (maybe 1 width) logical) <= 64 = logical
             | otherwise = replicate (length ps) Nothing
         result | public = Nothing
-               | otherwise = M.findWithDefault Nothing name (productResults evidence)
+               | otherwise = M.findWithDefault Nothing name (resultProducts facts)
         physical = case result of
           Nothing -> name
           Just shape | width shape == 1 -> "$worker.payload.$product."++name
                      | otherwise -> "$worker.ret"++show (width shape)++".$product."++name
     nullary n = maybe False ((== 0) . entryArity) (M.lookup n entries)
     primitives = M.fromList [(n,(a,"$arc."++adapter)) | (n,a,adapter)<-contracts]
-    managed e = instrument && ann M.! e == Managed
-    owned e = managed e && S.notMember e immortals && M.notMember e shapes
+    managed e = instrument && valueKind (values M.! e) == Managed
+    owned e = instrument && ownedWord (values M.! e)
+    ownedWord v = valueKind v == Managed && not (valueImmortal v) && valueProduct v == Nothing
     release [] body = pure body
     release _ body | not instrument = pure body
     release (n:ns) body = do
@@ -139,12 +142,12 @@ lowerProducts instrument pinned prog ann paramKinds immortals immortalArgs scala
     borrowedBinding env expr = case expr of
       CVar n | Just packetValue@(Packet _ _)<-M.lookup n env -> Just packetValue
       CProj i obj@(CVar n)
-        | Just shape<-M.lookup obj shapes,
+        | Just shape<-shapeOf obj,
           Just (Packet actual fields)<-M.lookup n env,
           actual==shape,i>=0,
           (_,field,values):_<-drop i (fieldSlices shape fields) ->case (field,values) of
-            (ProductWord _ _,[v]) | M.notMember expr shapes->Just (One v)
-            (ProductNested child,_) | M.lookup expr shapes==Just child->Just (Packet child values)
+            (ProductWord _ _,[v]) | shapeOf expr == Nothing->Just (One v)
+            (ProductNested child,_) | shapeOf expr==Just child->Just (Packet child values)
             _->Nothing
       _ -> Nothing
 
@@ -154,9 +157,7 @@ lowerProducts instrument pinned prog ann paramKinds immortals immortalArgs scala
         physical <- mapM (const fresh) [1..maybe 1 width abi]
         pure (source,shape,abi,physical)
       let parameters = concat [ns | (_,_,_,ns)<-slots]
-          owners = [n0 | ((_,shape,_,n0:_),kind,immortal)<-zip3 slots (paramKinds M.! name)
-                            (M.findWithDefault (repeat False) name immortalArgs),
-                            shape==Nothing, kind==Managed, not immortal]
+          owners = [n0 | ((_,_,_,n0:_),v)<-zip slots (parameterFacts facts M.! name), ownedWord v]
           enter [] env pending = tailE (entryResult entry) env pending body
           enter ((source,shape,abi,ns):rest) env pending = case (shape,abi,ns) of
             (Just sh,Just sh',_) | sh==sh' ->
@@ -177,14 +178,14 @@ lowerProducts instrument pinned prog ann paramKinds immortals immortalArgs scala
           Just (ar,adapter) | ar==length args -> do
             let selected = case (n,args) of
                   (op,[a,_]) | op `elem` ["==","!="], not (managed a) ->
-                    case M.lookup a ann of
+                    case kindOf a of
                       Just RawF64 -> "$arc.F64"++if op=="==" then "eq" else "ne"
                       Just RawF32 -> "$arc.F32"++if op=="==" then "eq" else "ne"
                       _ -> if op=="==" then "$arc.rawEq" else "$arc.rawNe"
                   (op,[a]) | op `elem` ["str","print"], not (managed a) ->
-                    if M.lookup a ann `elem` [Just RawWord,Just RawAddr]
+                    if kindOf a `elem` [Just RawWord,Just RawAddr]
                     then if op=="str" then "$arc.wordStr" else "$arc.wordPrint"
-                    else "$arc."++(if M.lookup a ann==Just RawF64 then "F64" else "F32")++op
+                    else "$arc."++(if kindOf a==Just RawF64 then "F64" else "F32")++op
                   _ -> adapter
             pure (selected,replicate ar Nothing,Nothing)
           _ -> bad ("unsupported primitive or application: "++n)
@@ -216,7 +217,7 @@ lowerProducts instrument pinned prog ann paramKinds immortals immortalArgs scala
       no' <- no >>= releaseValue condition (One cv)
       join (CIf cv yes' no')
 
-    eval env expr k = case M.lookup expr shapes of
+    eval env expr k = case shapeOf expr of
       Just shape -> productE shape env expr k
       Nothing -> ordinary env expr k
     productE shape env expr k = case expr of
@@ -231,7 +232,7 @@ lowerProducts instrument pinned prog ann paramKinds immortals immortalArgs scala
       -- A product stored inside a heap object is still a nominal box. Retain
       -- that child before releasing its parent, retain its owned fields, then
       -- release the child exactly once. The packet owns those field references.
-      CProj _ obj | M.member obj shapes -> ordinary env expr $ \value -> case value of
+      CProj _ obj | Just _ <- shapeOf obj -> ordinary env expr $ \value -> case value of
         One child -> unpack shape child k
         Packet actual _ | actual==shape -> k value
         _ -> bad "nested product field lost its boxed representation"
@@ -261,14 +262,14 @@ lowerProducts instrument pinned prog ann paramKinds immortals immortalArgs scala
       CStr _ -> k (One expr)
       CLet x a b -> scopedBinding (\env' -> eval env' b) env x a k
       CIf c t f -> branch env c (wordE env t pure) (wordE env f pure) (\joined -> bind joined (k . One))
-      CMk tid variant [field] | Just shape<-M.lookup expr scalars ->
+      CMk tid variant [field] | Just shape<-scalarOf expr ->
         if shape==(tid,variant) then eval env field k else bad "scalar constructor disagrees with checked layout"
       CMk tid variant fields -> argsE env fields (replicate (length fields) Nothing) $ \vs ->
         bind (CMk tid variant vs) $ \v ->
           if null fields || not instrument then k (One v)
-          else bind (call "$arc.setLayout" [v,CStr [kindTag (ann M.! f) | f<-fields]]) (const (k (One v)))
-      CProj i obj | M.member obj scalars -> if i==0 then eval env obj k else bad "scalar projection exceeds checked layout"
-      CProj i obj | Just shape<-M.lookup obj shapes ->
+          else bind (call "$arc.setLayout" [v,CStr [kindTag (valueKind (values M.! f)) | f<-fields]]) (const (k (One v)))
+      CProj i obj | Just _ <- scalarOf obj -> if i==0 then eval env obj k else bad "scalar projection exceeds checked layout"
+      CProj i obj | Just shape<-shapeOf obj ->
         if i<0 || i>=length (productFields shape) then bad "product projection exceeds checked layout"
         else let project fields retain = case fieldSlices shape fields!!i of
                    (_,ProductWord _ ownedField,[v])->if retain then retainField ownedField v (k . One) else k (One v)
@@ -284,9 +285,9 @@ lowerProducts instrument pinned prog ann paramKinds immortals immortalArgs scala
       CProj i obj -> wordE env obj $ \v ->
         bind (if owned expr then call "$arc.retain" [CProj i v] else CProj i v) $ \r ->
           k (One r) >>= releaseValue obj (One v)
-      CTagEq tid variant obj | Just shape<-M.lookup obj scalars ->
+      CTagEq tid variant obj | Just shape<-scalarOf obj ->
         eval env obj (const (k (One (CMk 1 (if shape==(tid,variant) then 1 else 0) []))))
-      CTagEq tid variant obj | Just shape<-M.lookup obj shapes ->
+      CTagEq tid variant obj | Just shape<-shapeOf obj ->
         let (t,v,_)=productParts shape;answer=One (CMk 1 (if (tid,variant)==(t,v) then 1 else 0) []) in
         case obj of
           CVar n | Just (Packet actual _)<-M.lookup n env,actual==shape -> k answer

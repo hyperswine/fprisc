@@ -3,7 +3,7 @@
 module Representation.Types
   (Kind(..),Rep(..),LayoutDef(..),layoutParts,layoutReferences,scalarLayout,layoutKind,LayoutTable,
    ProductShape(..),ProductField(..),productParts,productOwners,productFields,productFieldWidth,
-   ProductEvidence(..),emptyProductEvidence,productLayout,productLayouts,
+   ValueFacts(..),UnitFacts(..),ProductEvidence(..),emptyProductEvidence,productLayout,productLayouts,
    CallSignature(..),signatureParts,ShapeType(..),PrimitiveShape(..),kindTag) where
 import Core.Syntax (Core)
 import qualified Data.Map.Strict as M
@@ -46,6 +46,20 @@ productFields (OwnedProductShape _ _ kinds owners)=zipWith ProductWord kinds own
 productFields (NestedProductShape _ _ fields)=fields
 productFieldWidth (ProductWord _ _)=1
 productFieldWidth (ProductNested shape)=let (_,_,ks)=productParts shape in length ks
+-- Evidence for one solved occurrence, shared by ARC expressions and call slots.
+data ValueFacts = ValueFacts
+  { valueKind :: Kind,
+    valueImmortal :: Bool,
+    valueScalar :: Maybe (Int,Int),
+    valueProduct :: Maybe ProductShape
+  } deriving (Eq,Show)
+
+data UnitFacts = UnitFacts
+  { expressionFacts :: M.Map Core ValueFacts,
+    parameterFacts :: M.Map String [ValueFacts],
+    resultProducts :: M.Map String (Maybe ProductShape)
+  } deriving (Eq,Show)
+
 data ProductEvidence = ProductEvidence
   { productValues :: M.Map Core ProductShape,
     productArguments :: M.Map String [Maybe ProductShape],

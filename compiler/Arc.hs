@@ -22,7 +22,7 @@ import Control.Monad (unless)
 import qualified Data.Map.Strict as M
 import qualified Data.Set as S
 import Interrupt (checkInterruptWithProducts, checkRawUnitWithProducts, checkLoweredProducts)
-import Representation (representWithProductLayouts)
+import Representation (solveUnit)
 import qualified Arc.Products as Products
 import qualified Arc.Uniform as Uniform
 import Representation.Primitives (primitiveContracts)
@@ -80,16 +80,17 @@ lowerUnit mode capacity evidence layouts typeSpec pinned declarations _external 
   (signatures, entries) <- case mode of
     OwnedUnit -> Uniform.entriesWithConstructors layouts constructors pinned declarations input
     RawUnit -> pure (declarations, Uniform.prepareBodies constructors M.empty input)
-  ((prog,ann,paramKinds,immortals,immortalArgs,scalars,decls),products) <-
-    representWithProductLayouts shapes evidence layouts typeSpec pinned signatures entries
-  let values = productValues products
+  (prog,facts,decls) <-
+    solveUnit shapes evidence layouts typeSpec pinned signatures entries
+  let values = M.mapMaybe valueProduct (expressionFacts facts)
+      scalars = M.mapMaybe valueScalar (expressionFacts facts)
   roots <- case mode of
     OwnedUnit -> checkInterruptWithProducts scalars values prog
     RawUnit -> checkRawUnitWithProducts scalars values pinned prog
-  (result, entryNames) <- Products.lowerProducts instrument pinned prog ann paramKinds immortals immortalArgs scalars products primitiveContracts
+  (result, entryNames) <- Products.lowerProducts instrument pinned prog facts primitiveContracts
   unless (M.null values) $
     checkLoweredProducts instrument primitiveContracts (map (entryNames M.!) roots) result
-  let managedMain = instrument && maybe True ((== Managed) . (ann M.!)) (snd <$> M.lookup "main" prog)
+  let managedMain = instrument && maybe True ((== Managed) . valueKind . (expressionFacts facts M.!)) (snd <$> M.lookup "main" prog)
   pure (M.insert "$arc.mainManaged" ([],CInt (if managedMain then 1 else 0)) result, decls)
 
 -- Only the builtin pipeline, after scheduling decisions, may expose these

@@ -426,3 +426,32 @@ outputs and five refusals matched ba4ea35b. The RV64 ARC and static-arena
 images ran in QEMU and their loadable bytes matched the previous validation.
 The arena admitted 624 heap bytes and 448 stack bytes and refused either
 limit reduced by 16 while preserving the image and receipt.
+
+## Solved ownership evidence
+
+ARC now classifies each marked expression and parameter once after
+representation inference. Its calling kind, immortality, scalar constructor
+and product shape travel together. Bindings and call parameters use the same
+rule to decide whether a single word owns a reference. The representation
+reporting interfaces project their existing maps from these facts.
+
+Specialization also uses one graph walk for the candidate's clone name and
+recursive-growth proof. Both observe the same fields before unification.
+An active instance still takes its snapshot after unification, when its
+fields may have changed. One index records the original specialization,
+its clones and successful recursive aliases.
+
+Against 91936f68, 1,920 generated inputs produced identical representation
+reports or diagnostics. Comparing the complete ownership-lowered functions
+on the same inputs gave identical output or refusal in both modes. Owned
+mode admitted 1,008 cases and raw mode admitted 276. The inputs vary value
+kind, checked layouts, function body, product width and specialization.
+The independent physical verifier and runtime ownership checks remain in
+place. Upstream local evidence still crosses named Core through markers.
+
+All 60 compiler suites, 32 native conformance cases, the compile budget and
+the QOS build/package/run sweep passed. Across five targets 45 builds
+matched at assembly level and five retained the same refusal. The RV64 ARC
+stress and static-arena images ran in QEMU with identical loadable bytes.
+The arena rejected a 16-byte reduction in either budget and preserved its
+accepted image and receipt.
