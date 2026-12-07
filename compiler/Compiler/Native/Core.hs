@@ -5,7 +5,8 @@ module Compiler.Native.Core
   (NativeCore,compileSelection,compileSelectionBase,compileSelectionArc,compileSelectionTypeSpecializedKeepingEntries,specializeNativeWith,specializeNativeProgramsWithDecisions,inlineNativePrograms,inlineNativeProgramsWithDecisions,planNativeVectorReads,normalizeNative,caseKnownNative,mapLookupsNative,localProductsNative,localPacksNative,resolveKnownNative,nativeArities,fuseNativePrograms,fuseListNativeProgramsWithHelpers,trmcNativePrograms,fieldWorkersNativePrograms,ownedMapsNativePrograms,ownedListsNativePrograms,productReturnsNativePrograms,variantReturnsNativePrograms,reuseNativePrograms,callRegionsNative,nativeProgram,nativeJoins,nativeClosed,nativeConstructors,nativeTypeSpecNotes,nativeTypeInstances,arcProjection,
    CheckedDefinition,nativeDefinitions,checkedOwner,checkedFunction,checkedContracts,withErasureLayout,nativeTypeInstanceDeclarations) where
 import qualified Compiler.Native.TypeLayout as Layout
-import Core.Opt.Representation (filterRequirements)
+import Core.Opt.Representation (Requirements,separateRequirements,applyRequirements)
+import Representation.Contract (Rep)
 import qualified Core.Typed.Syntax as T
 import Core.Typed.Program
 import Core.Typed.Pipeline
@@ -31,34 +32,40 @@ import qualified Data.Map.Strict as M
 import qualified Data.Set as S
 import Type.Syntax (Type,Scheme)
 
--- An ARC entry keeps its per-occurrence requirements alongside the ordinary
--- view derived from that same erasure. Other profiles need only one view.
-data Projection=Plain Prog | WithRequirements Bool Prog Prog
+-- Each ARC row keeps one executable body with the proof attached to that
+-- exact row. Incremental replacement moves or drops the pair together.
+type ErasedEntry = ([Name],Core)
+data Projection = Plain Prog | WithRequirements Bool (M.Map Name (ErasedEntry,Maybe Requirements))
 
 ordinary :: Projection -> Prog
 ordinary (Plain p)=p
-ordinary (WithRequirements _ p _)=p
+ordinary (WithRequirements _ entries)=M.map fst entries
 
-arcProjection :: NativeCore -> Either String (Bool,Prog)
-arcProjection (NativeCore _ (WithRequirements uniform _ program) _ _ _)=Right (uniform,program)
+arcProjection :: NativeCore -> Either String (Bool,(Rep -> Bool) -> Prog)
+arcProjection NativeCore{nativeProjection=WithRequirements uniform entries}=Right (uniform,projectEntries)
+  where
+    projectEntries keep=M.map (\(entry,requirements)->case requirements of
+      Nothing->entry
+      Just req->fmap (applyRequirements keep req) entry) entries
 arcProjection _=Left "native ARC: checked projection lacks representation evidence"
 
-data NativeCore=NativeCore ClosedProgram Projection (S.Set String) [(String,String)] (M.Map String (String,Scheme,Int))
-nativeProgram (NativeCore _ p _ _ _)=ordinary p
+data NativeCore=NativeCore
+  { nativeClosed :: ClosedProgram,
+    nativeProjection :: Projection,
+    nativeConstructors :: S.Set Name,
+    nativeTypeSpecNotes :: [(Name,String)],
+    typeInstanceCatalog :: M.Map Name (Name,Scheme,Int),
+    nativeDefinitions :: M.Map Name CheckedDefinition
+  }
+
+nativeProgram=ordinary . nativeProjection
 nativeJoins native=S.fromList [name | f<-M.elems (closedDefinitions (nativeClosed native)),
   c<-M.elems (closedCode f), T.codeKind c==T.JoinCode, let T.CodeId name=T.codeId c]
-nativeClosed (NativeCore p _ _ _ _)=p
-nativeConstructors (NativeCore _ _ ns _ _)=ns
-nativeTypeSpecNotes (NativeCore _ _ _ notes _)=notes
--- Includes local instances and declarations from the shared checked catalog.
--- Transformations must not discard imported provenance:
--- otherwise a lost home could be mistaken for an undeclared runtime external.
+-- Local instances and declarations share the checked catalog with imports.
 nativeTypeInstances=M.map (\(origin,_,_)->origin) . typeInstanceCatalog
 nativeTypeInstanceDeclarations=M.map (\(_,schema,arity)->(schema,arity)) . typeInstanceCatalog
-typeInstanceCatalog (NativeCore _ _ _ _ instances)=instances
 
-inheritTypeInstances available (NativeCore closed p ns notes instances)=
-  NativeCore closed p ns notes (instances `M.union` available)
+inheritTypeInstances available core=core {typeInstanceCatalog=typeInstanceCatalog core `M.union` available}
 
 -- A flattened checked entry retains its language owner and complete code
 -- context. Consumers do not assemble body/owner/contract tuples themselves.
@@ -66,11 +73,8 @@ data CheckedDefinition=CheckedDefinition Name T.Function (M.Map T.CodeId T.CodeC
 checkedOwner (CheckedDefinition owner _ _)=owner
 checkedFunction (CheckedDefinition _ function _)=function
 checkedContracts (CheckedDefinition _ _ contracts)=contracts
-nativeDefinitions :: NativeCore -> M.Map Name CheckedDefinition
-nativeDefinitions = M.fromList . checkedEntries . closedDefinitions . nativeClosed
-
-checkedEntries :: M.Map Name ClosedFunction -> [(Name, CheckedDefinition)]
-checkedEntries definitions = concatMap entries (M.toList definitions)
+checkedEntries :: ClosedProgram -> M.Map Name CheckedDefinition
+checkedEntries = M.fromList . concatMap entries . M.toList . closedDefinitions
   where
     entries (owner,f)=entry (closedRoot f):map (entry . T.codeAsFunction) (M.elems (closedCode f))
       where
@@ -107,16 +111,17 @@ compileSelectionWith evidence specialization mode layouts selected=do
     Nothing->pure (selectionProgram selected,[],M.empty)
     Just specialize->specialize retained (selectionProgram selected)
   closed<-closeProgram mode layouts input
-  output<-project evidence closed (M.keys (closedDefinitions closed))
+  let entries=checkedEntries closed
+  output<-project evidence closed entries
   unless (all (noLambda . snd) (M.elems (ordinary output))) (Left "native Core: implicit lambda remains at erasure boundary")
   let instances=M.mapWithKey (\name origin->(origin,programSchemas input M.! name,programArities input M.! name)) typeInstances
-  pure (NativeCore closed output (selectionConstructors selected) notes instances)
+  pure (NativeCore closed output (selectionConstructors selected) notes instances entries)
 
 specializeNativeWith :: CallbackMode -> [NativeCore] -> NativeCore -> Either String NativeCore
 specializeNativeWith PreserveCallbacks _ input=pure input
-specializeNativeWith mode providers (NativeCore closed p constructors notes typeInstances)=do
-  specialized<-specializeProgramWith mode (map nativeClosed providers) closed
-  inheritTypeInstances (M.unions (map typeInstanceCatalog providers)) <$> replaceClosed specialized (NativeCore closed p constructors notes typeInstances)
+specializeNativeWith mode providers native=do
+  specialized<-specializeProgramWith mode (map nativeClosed providers) (nativeClosed native)
+  inheritTypeInstances (M.unions (map typeInstanceCatalog providers)) <$> replaceClosed specialized native
 
 specializeNativeProgramsWithDecisions :: Ord key => Bool -> CallbackMode -> M.Map key (S.Set String,NativeCore) -> Either String (M.Map key NativeCore)
 specializeNativeProgramsWithDecisions reporting mode inputs=do
@@ -256,50 +261,40 @@ replaceChangedPrograms inputs changed = M.traverseWithKey replace inputs
     replace key (_,core) = traverse (`replaceClosed` core) (M.findWithDefault Nothing key changed)
 
 replaceClosed :: ClosedProgram -> NativeCore -> Either String NativeCore
-replaceClosed specialized (NativeCore closed p constructors notes typeInstances)=do
-  let checkedNames=M.keysSet (closedDefinitions closed)<>
-        S.fromList [name | f<-M.elems (closedDefinitions closed),T.CodeId name<-M.keys (closedCode f)]
-      newDefinitions=closedDefinitions specialized
-      touched=closedTouched specialized `S.intersection` M.keysSet newDefinitions
-      -- Erased entries of untouched definitions carry over from the previous
-      -- program; per-definition fresh supplies make a partial erase identical.
-      kept=S.fromList [label | (name,f)<-M.toList newDefinitions,S.notMember name touched,
-        label<-name:[n | T.CodeId n<-M.keys (closedCode f)]]
-  let combine changed previous=changed `M.union` M.restrictKeys previous kept
-      owners=S.toList touched
-  checkedAfter<-case p of
-    Plain previous->Plain . (`combine` previous) <$> eraseDefinitionsWith (const id) specialized owners
-    WithRequirements uniform previous requirements->do
-      changed<-eraseRequirements uniform specialized owners
-      pure (WithRequirements uniform (combine (filterRequirements (const False) changed) previous) (combine changed requirements))
-  unless (S.null (M.keysSet (ordinary p) S.\\ checkedNames)) (Left "native Core: erased entry without a checked owner")
-  pure (NativeCore specialized checkedAfter constructors notes typeInstances)
+replaceClosed specialized native=do
+  let previous=nativeProjection native
+      entries=checkedEntries specialized
+      (changed,unchanged)=M.partition (\entry -> S.member (checkedOwner entry) (closedTouched specialized)) entries
+      combine new old=new `M.union` M.restrictKeys old (M.keysSet unchanged)
+  checkedAfter<-case previous of
+    Plain old->Plain . (`combine` old) <$> eraseDefinitionsWith (const id) specialized changed
+    WithRequirements uniform old->WithRequirements uniform . (`combine` old) <$> eraseRequirements uniform specialized changed
+  unless (M.keysSet (ordinary previous) `S.isSubsetOf` M.keysSet (nativeDefinitions native))
+    (Left "native Core: erased entry without a checked owner")
+  pure native {nativeClosed=specialized,nativeDefinitions=entries,nativeProjection=checkedAfter}
 
-project Nothing closed owners=Plain <$> eraseDefinitionsWith (const id) closed owners
-project (Just uniform) closed owners=do
-  requirements<-eraseRequirements uniform closed owners
-  pure (WithRequirements uniform (filterRequirements (const False) requirements) requirements)
+project Nothing closed entries=Plain <$> eraseDefinitionsWith (const id) closed entries
+project (Just uniform) closed entries=WithRequirements uniform <$> eraseRequirements uniform closed entries
 
-eraseRequirements uniform=eraseDefinitionsWith annotate
-  where annotate e=case Layout.localRequirement uniform (T.exprType e) of
+eraseRequirements uniform closed entries=M.map separate <$> eraseDefinitionsWith annotate closed entries
+  where separate (params,expr)=case separateRequirements expr of
+          (plain,requirements)->requirements `seq` ((params,plain),requirements)
+        annotate e=case Layout.localRequirement uniform (T.exprType e) of
           Nothing->id
           Just rep->CRequireRep rep
 
-eraseDefinitionsWith annotation closed owners=do
+eraseDefinitionsWith annotation closed entries=do
   -- ClosedProgram's producers already verify every changed graph. Erasure
   -- checks each expression/interface through eraseFunctionWith below.
-  outputs<-mapM one functions
-  pure (M.fromList outputs)
+  M.traverseWithKey one entries
   where
     input=closedInput closed;types=programTypes input
-    functions=checkedEntries (M.restrictKeys (closedDefinitions closed) (S.fromList owners))
-    one (name,entry)=do
+    one name entry=do
       let fn=checkedFunction entry
           prefix="$typed.erase."++show (length name)++"."++name++"."
-      body<-withErasureLayout closed prefix "native Core: erasure manufactured an implicit join"
+      withErasureLayout closed prefix "native Core: erasure manufactured an implicit join"
         S.empty (T.functionParameters fn) (T.functionBody fn) $ \layout ->
           eraseFunctionAnnotated annotation (checkedContracts entry) types layout fn
-      pure (name,body)
 
 -- A closed graph has already lifted its joins. Ordinary emission, region
 -- emission and the logical proof need the same physical layouts and hygiene.

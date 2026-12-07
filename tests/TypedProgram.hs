@@ -17,6 +17,7 @@ import qualified Compiler.Native.Linked as Linked
 import qualified Compiler.Native.Imports as Imports
 import qualified Compiler.Native.Regions as Regions
 import Core.Region.Interface (interfaceCloneOrigin,closedInterfaces)
+import Core.Opt.Representation (separateRequirements,applyRequirements)
 import Core.Opt.ProductParameters (checkedProductParameters,parameterColumnKinds,productParameterKey)
 import Codegen.Target.Common (visibilityFor,Visibility(..))
 import Compiler.DataLayout
@@ -296,7 +297,23 @@ main=do
     (answer result "integer" [Eval.RInt 71]==Right (Eval.RInt 71)
       && answer result "boolean" [Eval.RObj 1 1 []]==Right (Eval.RObj 1 1 [])
       && answer result "identity" [Eval.RInt 89]==Right (Eval.RInt 89))
-  let (localSelection,localNative)=compile "local-layout" "Cell a = Type (Cell a). probe : Int -> Int. probe n = box = Cell n; case box of Cell x -> x." (S.singleton "probe")
+  let wrap=CRequireRep
+      leaf=CVar "x"
+      same=CMk 44 0 [leaf]
+      outer=Rep.LayoutRep "outer"
+      inner=Rep.LayoutRep "inner"
+      shape left right=CLet "x" (CInt 9) (CIf (CVar "guard") left right)
+      annotatedTree=shape (wrap outer (wrap inner same)) (CMk 44 0 [wrap inner leaf])
+      (plain,requirements)=separateRequirements annotatedTree
+      project keep=maybe plain (\req->applyRequirements keep req plain) requirements
+  check "requirements retain sibling position and nested order after selective admission"
+    (plain==shape same same && project (const True)==annotatedTree &&
+     project (==inner)==shape (wrap inner same) (CMk 44 0 [wrap inner leaf]) &&
+     project (==outer)==shape (wrap outer same) same && project (const False)==plain)
+  let (localSelection,localNative)=compile "local-layout" (unlines ["Cell a = Type (Cell a).", "probe : Int -> Int.",
+                  "probe n = alias = n; box = Cell alias; case box of Cell x -> x.",
+                  "carry : Int -> Cell Int.", "carry n = Cell n."])
+        (S.fromList ["probe","carry"])
   mapM_ (\uniform->do
     let arcNative=right (Native.compileSelectionArc uniform Nothing PreserveCallbacks (closedLayouts (Native.nativeClosed localNative)) localSelection)
         (signatures,layouts,annotated)=right (NativeRep.prepareFor arcNative)
@@ -314,11 +331,16 @@ main=do
       (any (isInfixOf "CRequireRep (LayoutRep" . show . snd) (M.elems annotated))
     check "local checked evidence preserves the exact ordinary erasure"
       (M.map (\(ps,b)->(ps,clear b)) annotated==Native.nativeProgram localNative)
-    let normalized=right (Native.normalizeNative S.empty arcNative)
-        reference=right (Native.normalizeNative S.empty localNative)
+    let preserved=S.singleton "carry"
+        normalized=right (Native.normalizeNative preserved arcNative)
+        reference=right (Native.normalizeNative preserved localNative)
         (_,_,normalizedEvidence)=right (NativeRep.prepareFor normalized)
     check "normalization preserves both projections for changed and carried entries"
-      (Native.nativeProgram normalized==Native.nativeProgram reference &&
+      (S.member "probe" (closedTouched (Native.nativeClosed normalized)) &&
+       S.notMember "carry" (closedTouched (Native.nativeClosed normalized)) &&
+       annotated M.! "carry"==normalizedEvidence M.! "carry" &&
+       isInfixOf "CRequireRep (LayoutRep" (show (normalizedEvidence M.! "carry")) &&
+       Native.nativeProgram normalized==Native.nativeProgram reference &&
        M.map (fmap clear) normalizedEvidence==Native.nativeProgram reference &&
        any (isInfixOf "CRequireRep (LayoutRep" . show . snd) (M.elems normalizedEvidence))
     check "a local-only closed wrapper gets scalar authority"

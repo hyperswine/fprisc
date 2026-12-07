@@ -791,3 +791,17 @@ array stride 16. RV32 retained its diagnostic for the fixture's I64 fields.
 LowerTyped, TypedProgram and RegionInterfaces passed. The independent RV64
 ARC stress image passed ARC_CHECK with a 16 KiB heap, and its 41,368 load
 bytes matched the preceding build.
+
+### Shared native definitions and sparse ARC requirements
+
+Native lowering, representation selection and erasure now read one catalogue
+of checked definitions and generated entries. The native projection stores one
+erased body per entry. A sparse tree records which operands need representation
+annotations so ARC can restore the admitted annotations after layout selection.
+Incremental replacement updates each changed body and its evidence together.
+
+TypedProgram covers nested annotations, identical sibling expressions with
+different requirements, and incremental replacement beside an unchanged
+definition. TypedProgram and RegionInterfaces passed. The RV64 ARC stress
+fixture passed ARC_CHECK in QEMU with a 16 KiB heap. All 41,368 binary bytes
+matched the preceding build. ARC still operates on named Core.

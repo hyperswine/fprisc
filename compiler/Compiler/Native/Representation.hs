@@ -5,7 +5,6 @@ module Compiler.Native.Representation (prepareFor) where
 import qualified Compiler.Native.Core as Native
 import qualified Core.Typed.Syntax as Core
 import Core.Typed.Walk (mapChildrenM)
-import Core.Opt.Representation (filterRequirements)
 import Data.Functor.Const (Const(..))
 import qualified Core.Syntax as Erased
 import qualified Core.Typed.Pipeline as Pipeline
@@ -18,14 +17,14 @@ import qualified Data.Map.Strict as M
 
 prepareFor :: Native.NativeCore -> Either String (M.Map String CallSignature, LayoutTable, Erased.Prog)
 prepareFor native=do
-  (uniform,requirements)<-Native.arcProjection native
+  (uniform,projectRequirements)<-Native.arcProjection native
   let closed=Native.nativeClosed native
       types=Program.programTypes (Pipeline.closedInput closed)
       allTypes=concat [r:ps | (ps,r)<-M.elems interfaces]++
         concatMap (expressionTypes . Core.functionBody . Native.checkedFunction) (M.elems definitions)
   layouts<-(if uniform then Layout.layoutsFor else Layout.layoutsForRaw)
     (Pipeline.closedLayouts closed) types (if uniform then allTypes else filter closedType allTypes)
-  pure (M.map (signature uniform layouts) interfaces,layouts,filterRequirements (Layout.admitted layouts) requirements)
+  pure (M.map (signature uniform layouts) interfaces,layouts,projectRequirements (Layout.admitted layouts))
   where
     expressionTypes e=Core.exprType e:getConst (mapChildrenM (Const . expressionTypes) e)
     definitions=Native.nativeDefinitions native
