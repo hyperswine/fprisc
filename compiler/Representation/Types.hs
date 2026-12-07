@@ -5,13 +5,12 @@ module Representation.Types
    ProductShape(..),ProductField(..),productParts,productOwners,productFields,productFieldWidth,
    ValueFacts(..),UnitFacts(..),ProductEvidence(..),emptyProductEvidence,productLayout,productLayouts,
    CallSignature(..),signatureParts,ShapeType(..),PrimitiveShape(..),kindTag) where
+import Representation.Contract
 import Core.Syntax (Core)
 import qualified Data.Map.Strict as M
 import qualified Data.Map.Lazy as L
 import qualified Data.Set as S
 import Data.Graph (SCC(..),stronglyConnComp)
-data Kind = Managed | RawWord | RawAddr | RawF64 | RawF32 deriving (Eq,Ord,Show)
-data Rep = ScalarRep Kind | UniformRep | TextRep | DataRep Int | LayoutRep String deriving (Eq,Ord,Show)
 -- Finite, checked type graphs. Recursive fields name another table entry;
 -- neither call order nor constructor occurrences determine these fields.
 data LayoutDef = LayoutDef Int (M.Map Int [Maybe Rep])

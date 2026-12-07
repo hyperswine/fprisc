@@ -277,7 +277,19 @@ uniformCalls = do
     let p=lower enabled M.empty scalarSigs scalar
     check "a generic scalar edge has real box/unbox operations with or without cloning"
       (all (`isInfixOf` show p) ["$arc.uniformBoxWord","$arc.uniformUnboxWord"]
-        && not ("$uniform.coerce." `isInfixOf` show p))) [False,True]
+        && not ("CConvertRep" `isInfixOf` show p))) [False,True]
+  let rawValue expr = R.representWith M.empty (M.singleton "main" ([],expr))
+  refused "a required layout must exist in the checked table" "missing checked layout"
+    (rawValue (CRequireRep (LayoutRep "absent") (CInt 7)))
+  refused "a conversion from a different solver cannot enter inference" "unresolved conversion"
+    (rawValue (CConvertRep 0 (CInt 7)))
+  let spelling = "$representation.local.0"
+      globals = M.fromList [(spelling, (["x"],CVar "x")),
+                 ("main", ([], CRequireRep (ScalarRep Managed) (call spelling [CInt 7])))]
+  check "an ordinary call cannot be captured by local layout evidence"
+    (case R.representWith M.empty globals of
+       Right (p,_,_) -> spelling `elem` freeVars (snd (p M.! "main"))
+       _ -> False)
   refused "raw units cannot acquire allocating uniform conversion edges" "raw unit"
     (Arc.lowerRawWithLayouts M.empty False S.empty scalarSigs M.empty scalar)
   let handler=M.fromList [identity,("machineInterrupt",(["c","p","v"],
@@ -293,7 +305,7 @@ uniformCalls = do
     let p=lower enabled layouts signatures program
     check "mixed aggregates passed through a generic value retain conversion graphs"
       (all (`isInfixOf` show p) ["$arc.uniformBoxAggregate","$arc.uniformUnboxAggregate"]
-        && not ("$uniform.coerce." `isInfixOf` show p))) [False,True]
+        && not ("CConvertRep" `isInfixOf` show p))) [False,True]
   let badLayout=M.singleton "wrong" (LayoutDef 20 (M.singleton 0 [Just UniformRep,Just (ScalarRep RawAddr)]))
       badSigs=M.fromList [("identity",generic),("target",ClosedSignature [Just (LayoutRep "wrong")] (Just (LayoutRep "wrong")))]
       badProg=M.fromList [identity,("target",(["x"],CVar "x")),
@@ -413,8 +425,8 @@ productValuesCheck = do
          ("identity",(["p"],CVar "p")),
          ("pick",(["p"],CProj 1 (CVar "p"))),
          ("main",([],call "print" [call "I64.toInt" [call "pick" [call "identity" [call "make" [word 7]]]]]))]
-      ((_,_,_,_,_,_,_),proof)=right (R.representWithProductEvidence 8 M.empty layout True S.empty declarations program)
-      (lowered,_)=right (Arc.lowerArcWithProductEvidence 8 M.empty layout True S.empty declarations M.empty program)
+      ((_,_,_,_,_,_,_),proof)=right (R.representWithProducts 8 layout True S.empty declarations program)
+      (lowered,_)=right (Arc.lowerArcWithProducts 8 layout True S.empty declarations M.empty program)
   check "product evidence comes from complete checked definitions"
     (M.lookup "make" (productResults proof)==Just (Just (ProductShape 901 0 [RawWord,RawWord])))
   check "private product parameters expand to their immediate fields"
@@ -429,7 +441,7 @@ productValuesCheck = do
                ("caller",ClosedSignature [Just pair] (Just (ScalarRep RawWord)))]
             source = M.fromList [("first",(names,CProj 0 (CVar "arg1"))),
                                  ("caller",(["p"],call "first" (replicate count (CVar "p"))))]
-            (output,_) = right (Arc.lowerArcWithProductEvidence 8 M.empty layout True S.empty signatures M.empty source)
+            (output,_) = right (Arc.lowerArcWithProducts 8 layout True S.empty signatures M.empty source)
             tailSpine (CLet _ _ body) = tailSpine body
             tailSpine body = spineOf body
             (callee,args) = tailSpine (snd (output M.! "caller"))
@@ -445,7 +457,7 @@ productValuesCheck = do
   let wrapperLayouts=M.singleton "text" (LayoutDef 920 (M.singleton 0 [Just TextRep]))
       wrapperRep=LayoutRep "text"
       wrapperSignatures=M.singleton "identity" (ClosedSignature [Just wrapperRep] (Just wrapperRep))
-      (wrapperLowered,_)=right (Arc.lowerArcWithProductEvidence 8 M.empty wrapperLayouts True S.empty wrapperSignatures M.empty ownedProgram)
+      (wrapperLowered,_)=right (Arc.lowerArcWithProducts 8 wrapperLayouts True S.empty wrapperSignatures M.empty ownedProgram)
   check "owned one-field wrappers use a checked one-word private payload"
     (productLayout 1 wrapperLayouts "text"==Just (OwnedProductShape 920 0 [Managed] [True])
       && productLayout 0 wrapperLayouts "text"==Nothing
@@ -454,7 +466,7 @@ productValuesCheck = do
       && not ("$product.pack1" `isInfixOf` show wrapperLowered)
       && not ("CProj" `isInfixOf` show wrapperLowered))
   refused "owned wrappers in raw entry" "owned-reference products"
-    (Arc.lowerRawWithProductEvidence 8 M.empty wrapperLayouts True S.empty wrapperSignatures M.empty ownedProgram)
+    (Arc.lowerRawWithProducts 8 wrapperLayouts True S.empty wrapperSignatures M.empty ownedProgram)
   let nestedWrapper=M.insert "outer" (LayoutDef 921 (M.singleton 0 [Just wrapperRep])) wrapperLayouts
   check "nested owned one-field wrappers retain one leaf owner"
     (fmap productParts (productLayout 8 nestedWrapper "outer")==Just (921,0,[Managed])
@@ -462,8 +474,8 @@ productValuesCheck = do
   check "unknown fields do not acquire an ownership or representation default"
     (productLayout 8 (M.singleton "unknown" (LayoutDef 903 (M.singleton 0 [Nothing,Just TextRep]))) "unknown"==Nothing)
   refused "owned products in raw entry" "owned-reference products"
-    (Arc.lowerRawWithProductEvidence 8 M.empty ownedLayouts True S.empty ownedSignatures M.empty ownedProgram)
-  let ((ownedRepresented,_,_,_,_,_,_),ownedProof)=right (R.representWithProductEvidence 8 M.empty ownedLayouts True S.empty ownedSignatures ownedProgram)
+    (Arc.lowerRawWithProducts 8 ownedLayouts True S.empty ownedSignatures M.empty ownedProgram)
+  let ((ownedRepresented,_,_,_,_,_,_),ownedProof)=right (R.representWithProducts 8 ownedLayouts True S.empty ownedSignatures ownedProgram)
   refused "owned products in interrupt entry" "owned-reference products"
     (Interrupt.checkInterruptWithProducts M.empty (productValues ownedProof)
       (M.singleton "machineInterrupt" (ownedRepresented M.! "identity")))
@@ -505,12 +517,12 @@ productValuesCheck = do
         [("make",(["w"],CMk 903 0 [CMk 901 0 [CVar "w",CVar "w"],CVar "w"])),
          ("get",(["p"],call "I64.+" [CProj 1 (CProj 0 (CVar "p")),CProj 1 (CVar "p")])),
          ("entry",(["w"],call "get" [call "make" [CVar "w"]]))]
-      (nestedRaw,_)=right (Arc.lowerRawWithProductEvidence 8 M.empty nestedScalar True (S.singleton "entry") nestedSigs M.empty nestedProgram)
+      (nestedRaw,_)=right (Arc.lowerRawWithProducts 8 nestedScalar True (S.singleton "entry") nestedSigs M.empty nestedProgram)
   check "nested raw products flatten calls and projections without boxes"
     (not ("CMk 901" `isInfixOf` show nestedRaw || "CMk 903" `isInfixOf` show nestedRaw)
       && fmap (length . fst) (M.lookup "get" nestedRaw)==Just 3)
   refused "nested owned leaves remain forbidden in raw code" "owned-reference products"
-    (Arc.lowerRawWithProductEvidence 8 M.empty nestedLayouts True S.empty
+    (Arc.lowerRawWithProducts 8 nestedLayouts True S.empty
       (M.singleton "identity" (ClosedSignature [outer] outer)) M.empty ownedProgram)
 
 
@@ -526,7 +538,7 @@ rawProductsCheck = do
         [("make",(["w"],CMk 901 0 [CVar "w",CVar "w"])),
          ("get",(["p"],CProj 1 (CVar "p"))),
          ("entry",(["w"],call "get" [call "make" [CVar "w"]]))]
-      lower pinned sigs input=Arc.lowerRawWithProductEvidence 8 M.empty layouts True pinned sigs M.empty input
+      lower pinned sigs input=Arc.lowerRawWithProducts 8 layouts True pinned sigs M.empty input
       (raw,_)=right (lower (S.singleton "entry") signatures source)
   check "raw checked products lower without heap fields or ownership calls"
     (not ("CMk 901" `isInfixOf` show raw || "$arc.retain" `isInfixOf` show raw || "$arc.release" `isInfixOf` show raw)
@@ -544,10 +556,14 @@ rawProductsCheck = do
   let handler=M.insert "machineInterrupt" (["cause","pc","value"],call "Mem.write64"
         [call "Addr.ofI64" [CVar "pc"],call "get" [call "make" [CVar "cause"]]]) source
       handlerSigs=M.insert "machineInterrupt" (ClosedSignature (replicate 3 wordRep) (Just (DataRep 0))) signatures
-      (lowered,_)=right (Arc.lowerArcWithProductEvidence 8 M.empty layouts True S.empty handlerSigs M.empty handler)
+      (lowered,_)=right (Arc.lowerArcWithProducts 8 layouts True S.empty handlerSigs M.empty handler)
   check "interrupt helpers use checked products without materialization"
     (not ("CMk 901" `isInfixOf` show lowered))
   let physical p=Interrupt.checkLoweredProducts False Arc.primitiveContracts ["entry"] (M.singleton "entry" ([],p))
+  refused "a requirement cannot hide an allocation from the physical verifier" "unconsumed representation"
+    (physical (CRequireRep UniformRep (CMk 901 0 [CInt 1])))
+  refused "a pending conversion is not a lowered word" "unresolved representation"
+    (physical (CConvertRep 3 (CInt 1)))
   refused "lowered proof rejects heap construction" "heap materialization" (physical (CMk 901 0 [CInt 1,CInt 2]))
   refused "lowered proof rejects arbitrary projections" "heap projection" (physical (CProj 0 (CInt 1)))
   refused "lowered proof rejects conversion adapters" "may allocate" (physical (call "$arc.uniformBoxWord" [CInt 1]))

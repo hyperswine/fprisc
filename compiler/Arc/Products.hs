@@ -296,6 +296,8 @@ lowerProducts instrument pinned prog facts contracts =
         bind (CTagEq tid variant v) $ \r -> k (One r) >>= releaseValue obj (One v)
       CApp {} -> callValue env expr k
       CErr _ -> pure expr
+      CRequireRep {} -> bad "unconsumed representation requirement"
+      CConvertRep {} -> bad "unresolved representation conversion"
       CLam {} -> bad "lambda survived lifting"
 
     finish wanted owners value = case (wanted,value) of

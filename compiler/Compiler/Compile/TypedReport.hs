@@ -14,7 +14,9 @@ import qualified Compiler.Native.Regions as Regions
 import qualified Compiler.Native.TypedLowering as TypedLowering
 import qualified Compiler.Options as Options
 import Control.Monad (unless, when)
-import Core.Syntax (Core (..), Prog)
+import Core.Syntax (Core (..), Prog, traverseCoreChildren)
+import Data.Functor.Const (Const(..))
+import Data.Monoid (Any(..))
 import Data.List (intercalate, isPrefixOf)
 import qualified Data.Map.Strict as M
 import qualified Data.Set as S
@@ -41,14 +43,7 @@ i32WidePrimitive n =
 coreHasName :: (String -> Bool) -> Core -> Bool
 coreHasName test e = case e of
   CVar n -> test n
-  CApp f a -> coreHasName test f || coreHasName test a
-  CLam _ b -> coreHasName test b
-  CLet _ a b -> coreHasName test a || coreHasName test b
-  CIf c a b -> any (coreHasName test) [c, a, b]
-  CMk _ _ xs -> any (coreHasName test) xs
-  CTagEq _ _ a -> coreHasName test a
-  CProj _ a -> coreHasName test a
-  _ -> False
+  _ -> getAny (getConst (traverseCoreChildren (const (Const . Any . coreHasName test)) e))
 
 checkBuiltinWidth :: CompileArguments -> Prog -> IO ()
 checkBuiltinWidth opts p = do

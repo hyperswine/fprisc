@@ -44,6 +44,7 @@ library
       Arc
       Publish
       Representation
+      Representation.Contract
       Representation.Types
       Representation.Primitives
       Arc.Uniform

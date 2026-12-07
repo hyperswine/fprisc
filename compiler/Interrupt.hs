@@ -5,7 +5,7 @@
 module Interrupt
   (checkInterruptWithProducts, checkRawUnitWithProducts,
    checkLoweredProducts) where
-import Core.Syntax (Core(..), Prog)
+import Core.Syntax (Core(..), Prog, spineOf)
 import Representation (primitiveShape)
 import Representation.Types (ProductShape(..),productOwners,productParts,productFields)
 import Core.Syntax (ProductMarker(..),productMarker)
@@ -86,22 +86,18 @@ checkFrom scalars products what allowedPrim prog roots = roots <$ foldM visit S.
                     i>=0,i<length (productFields shape) -> walk seen obj
       CMk _ _ (_:_) -> bad "heap construction is not admitted here"
       CProj {} -> bad "managed field projection is not admitted here"
+      CRequireRep {} -> bad "unconsumed representation requirement"
+      CConvertRep {} -> bad "unresolved representation conversion"
       CLam {} -> bad "lambda survived lifting"
       CErr _ -> Right seen -- static diagnostic and non-returning, allocation-free panic
       CVar n | M.member n prog -> visit seen n
-      CApp {} -> let (f,as)=spine e in case f of
+      CApp {} -> let (f,as)=spineOf e in case f of
         CVar n -> do s <- visit seen n; foldM walk s as
         _ -> bad "indirect application is not admitted here"
       CLet _ a b -> walk seen a >>= (`walk` b)
       CIf c t f -> walk seen c >>= (`walk` t) >>= (`walk` f)
       CTagEq _ _ x -> walk seen x
       _ -> Right seen
-
-spine :: Core -> (Core,[Core])
-spine = go [] where
-  go as (CApp f x) = go (x:as) f
-  go as f = (f,as)
-
 
 -- Source proofs alone cannot admit products: lowering can materialize a box
 -- at a one-word boundary or expand arguments beyond the register-only ABI.
@@ -170,7 +166,7 @@ checkLoweredProducts handler contracts roots prog = evalStateT (mapM_ visit root
           _->bad "heap projection is not admitted after product lowering"
       CTagEq _ _ obj->walk env obj >>= scalar >> pure WordValue
       CApp (CVar "$arc.error") (CStr _)->pure Stops
-      CApp {}->case spine expr of
+      CApp {}->case spineOf expr of
         (CVar name,args) | M.notMember name env->case productMarker name of
           Just (PackWords n) | length args==n->wordsOf env args >> pure (ProductValue n)
           Just (JoinWords n) | [body]<-args->do
@@ -180,4 +176,6 @@ checkLoweredProducts handler contracts roots prog = evalStateT (mapM_ visit root
           Just _->bad "invalid private product marker arity"
           Nothing->invoke env name args
         _->bad "indirect application is not admitted after product lowering"
+      CRequireRep {}->bad "unconsumed representation requirement"
+      CConvertRep {}->bad "unresolved representation conversion"
       CLam {}->bad "lambda survived product lowering"

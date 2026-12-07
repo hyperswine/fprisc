@@ -8,10 +8,8 @@ module Arc
     lowerArcWith,
     lowerArcWithOptions,
     lowerArcWithLayouts,
-    lowerArcWithEvidence,
-    lowerArcWithProductEvidence,
-    lowerRawWithEvidence,
-    lowerRawWithProductEvidence,
+    lowerArcWithProducts,
+    lowerRawWithProducts,
     lowerRawWithLayouts,
     arcExterns,
     arcRev,
@@ -49,39 +47,33 @@ lowerArcWithOptions :: Bool -> S.Set String -> M.Map String CallSignature -> M.M
 lowerArcWithOptions = lowerArcWithLayouts M.empty
 
 lowerArcWithLayouts :: LayoutTable -> Bool -> S.Set String -> M.Map String CallSignature -> M.Map String Int -> Prog -> Either String (Prog, [(String, String)])
-lowerArcWithLayouts=lowerArcWithEvidence M.empty
+lowerArcWithLayouts=lowerArcWithProducts 0
 
-lowerArcWithEvidence :: M.Map String Rep -> LayoutTable -> Bool -> S.Set String -> M.Map String CallSignature -> M.Map String Int -> Prog -> Either String (Prog, [(String,String)])
-lowerArcWithEvidence=lowerArcWithProductEvidence 0
-
-lowerArcWithProductEvidence :: Int -> M.Map String Rep -> LayoutTable -> Bool -> S.Set String -> M.Map String CallSignature -> M.Map String Int -> Prog -> Either String (Prog, [(String,String)])
-lowerArcWithProductEvidence = lowerUnit OwnedUnit
+lowerArcWithProducts :: Int -> LayoutTable -> Bool -> S.Set String -> M.Map String CallSignature -> M.Map String Int -> Prog -> Either String (Prog, [(String,String)])
+lowerArcWithProducts = lowerUnit OwnedUnit
 
 -- a raw unit: representation kinds as under --arc (Word/Addr/floats
 -- unboxed, prims through the raw adapters), the allocation-free contract
 -- on every function (Interrupt.checkRawUnit), and NO ownership
 -- instrumentation -- nothing here owns anything
 lowerRawWithLayouts :: LayoutTable -> Bool -> S.Set String -> M.Map String CallSignature -> M.Map String Int -> Prog -> Either String (Prog, [(String, String)])
-lowerRawWithLayouts=lowerRawWithEvidence M.empty
+lowerRawWithLayouts=lowerRawWithProducts 0
 
-lowerRawWithEvidence :: M.Map String Rep -> LayoutTable -> Bool -> S.Set String -> M.Map String CallSignature -> M.Map String Int -> Prog -> Either String (Prog, [(String,String)])
-lowerRawWithEvidence=lowerRawWithProductEvidence 0
-
-lowerRawWithProductEvidence :: Int -> M.Map String Rep -> LayoutTable -> Bool -> S.Set String -> M.Map String CallSignature -> M.Map String Int -> Prog -> Either String (Prog, [(String,String)])
-lowerRawWithProductEvidence = lowerUnit RawUnit
+lowerRawWithProducts :: Int -> LayoutTable -> Bool -> S.Set String -> M.Map String CallSignature -> M.Map String Int -> Prog -> Either String (Prog, [(String,String)])
+lowerRawWithProducts = lowerUnit RawUnit
 
 data UnitMode = OwnedUnit | RawUnit deriving Eq
 
-lowerUnit :: UnitMode -> Int -> M.Map String Rep -> LayoutTable -> Bool -> S.Set String -> M.Map String CallSignature -> M.Map String Int -> Prog -> Either String (Prog, [(String,String)])
-lowerUnit mode capacity evidence layouts typeSpec pinned declarations _external input = do
+lowerUnit :: UnitMode -> Int -> LayoutTable -> Bool -> S.Set String -> M.Map String CallSignature -> M.Map String Int -> Prog -> Either String (Prog, [(String,String)])
+lowerUnit mode capacity layouts typeSpec pinned declarations _external input = do
   let shapes = productLayouts capacity layouts
-      constructors = constructorStubs shapes evidence layouts input
+      constructors = constructorStubs shapes layouts input
       instrument = mode == OwnedUnit
   (signatures, entries) <- case mode of
     OwnedUnit -> Uniform.entriesWithConstructors layouts constructors pinned declarations input
     RawUnit -> pure (declarations, Uniform.prepareBodies constructors M.empty input)
   (prog,facts,decls) <-
-    solveUnit shapes evidence layouts typeSpec pinned signatures entries
+    solveUnit shapes layouts typeSpec pinned signatures entries
   let values = M.mapMaybe valueProduct (expressionFacts facts)
       scalars = M.mapMaybe valueScalar (expressionFacts facts)
   roots <- case mode of
@@ -97,13 +89,13 @@ lowerUnit mode capacity evidence layouts typeSpec pinned declarations _external 
 -- exact constructor bodies. No effect, entry tick or boundary adapter is
 -- copied or dropped. The checked definition establishes eligible nominal ids;
 -- the solver still selects each instantiated layout (including boxed ones).
-constructorStubs :: M.Map String ProductShape -> M.Map String Rep -> LayoutTable -> Prog -> M.Map Name (Int,Int,Int)
-constructorStubs shapes evidence layouts input=M.mapMaybe stub input
+constructorStubs :: M.Map String ProductShape -> LayoutTable -> Prog -> M.Map Name (Int,Int,Int)
+constructorStubs shapes layouts input=M.mapMaybe stub input
   where
     eligible=S.fromList ([(tid,v) | ScalarLayoutDef tid v _<-M.elems layouts]
       ++ [(tid,v) | shape<-M.elems shapes,let (tid,v,_)=productParts shape])
     stub (ps,b)=case strip b of
       CMk tid v fs | S.member (tid,v) eligible,map strip fs==map CVar ps->Just (tid,v,length ps)
       _->Nothing
-    strip (CApp (CVar marker) value) | M.member marker evidence=strip value
+    strip (CRequireRep _ value)=strip value
     strip value=value

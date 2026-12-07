@@ -24,9 +24,7 @@ module Representation
     representWithOwnership,
     representWithCheckedLayouts,
     representWithStorage,
-    representWithEvidence,
-    representWithProductEvidence,
-    representWithProductLayouts,
+    representWithProducts,
     solveUnit,
     RepresentationResult,
     Kind (..),
@@ -35,7 +33,7 @@ module Representation
 
 import Control.Monad (foldM, forM, forM_, mapAndUnzipM, replicateM_, unless, when, zipWithM_)
 import Control.Monad.State.Strict
-import Core.Syntax (Core (..), Name, Prog, spineOf)
+import Core.Syntax (Core (..), Name, Prog, spineOf, traverseCoreChildren)
 import Data.List (intercalate, isPrefixOf)
 import qualified Data.Map.Strict as M
 import qualified Data.Set as S
@@ -81,7 +79,7 @@ data St = St
     declined :: [(Name, String)],
     checkedLayouts :: LayoutTable,
     layoutInstances :: M.Map String Ty,
-    conversions :: M.Map String (Ty,Ty),
+    conversions :: M.Map Int (Ty,Ty),
     storageChoices :: M.Map Int Storage
   }
 
@@ -236,25 +234,15 @@ representWithCheckedLayouts layouts typeSpec pinned declarations input =
 
 representWithStorage :: LayoutTable -> Bool -> S.Set String -> M.Map String CallSignature -> Prog ->
   Either String (Prog, M.Map Core Kind, M.Map String [Kind], S.Set Core, M.Map String [Bool], M.Map Core (Int,Int), [(String,String)])
-representWithStorage=representWithEvidence M.empty
-
-representWithEvidence :: M.Map String Rep -> LayoutTable -> Bool -> S.Set String -> M.Map String CallSignature -> Prog ->
-  Either String (Prog, M.Map Core Kind, M.Map String [Kind], S.Set Core, M.Map String [Bool], M.Map Core (Int,Int), [(String,String)])
-representWithEvidence evidence layouts typeSpec pinned declarations input =
-  fst <$> representWithProductEvidence 0 evidence layouts typeSpec pinned declarations input
+representWithStorage layouts typeSpec pinned declarations input =
+  fst <$> representWithProducts 0 layouts typeSpec pinned declarations input
 
 type RepresentationResult = (Prog, M.Map Core Kind, M.Map String [Kind], S.Set Core, M.Map String [Bool], M.Map Core (Int,Int), [(String,String)])
 
-representWithProductEvidence :: Int -> M.Map String Rep -> LayoutTable -> Bool -> S.Set String -> M.Map String CallSignature -> Prog ->
+representWithProducts :: Int -> LayoutTable -> Bool -> S.Set String -> M.Map String CallSignature -> Prog ->
   Either String (RepresentationResult, ProductEvidence)
-representWithProductEvidence capacity evidence layouts =
-  representWithProductLayouts (productLayouts capacity layouts) evidence layouts
-
--- The owning unit also consults these shapes when exposing constructors.
-representWithProductLayouts :: M.Map String ProductShape -> M.Map String Rep -> LayoutTable -> Bool -> S.Set String -> M.Map String CallSignature -> Prog ->
-  Either String (RepresentationResult, ProductEvidence)
-representWithProductLayouts shapes evidence layouts typeSpec pinned declarations input = do
-  (prog,facts,notes) <- solveUnit shapes evidence layouts typeSpec pinned declarations input
+representWithProducts capacity layouts typeSpec pinned declarations input = do
+  (prog,facts,notes) <- solveUnit (productLayouts capacity layouts) layouts typeSpec pinned declarations input
   let values = expressionFacts facts
       args = parameterFacts facts
       products | M.null (resultProducts facts) = emptyProductEvidence
@@ -264,9 +252,9 @@ representWithProductLayouts shapes evidence layouts typeSpec pinned declarations
          M.keysSet (M.filter valueImmortal values),M.map (map valueImmortal) args,
          M.mapMaybe valueScalar values,notes),products)
 
-solveUnit :: M.Map String ProductShape -> M.Map String Rep -> LayoutTable -> Bool -> S.Set String ->
+solveUnit :: M.Map String ProductShape -> LayoutTable -> Bool -> S.Set String ->
   M.Map String CallSignature -> Prog -> Either String (Prog,UnitFacts,[(String,String)])
-solveUnit shapes evidence layouts typeSpec pinned declarations input = do
+solveUnit shapes layouts typeSpec pinned declarations input = do
   mapM_ (layoutKind layouts) (M.keys layouts)
   evalStateT work (St 0 M.empty M.empty M.empty M.empty [] M.empty M.empty M.empty S.empty S.empty [] [] layouts M.empty M.empty M.empty)
   where
@@ -465,9 +453,8 @@ solveUnit shapes evidence layouts typeSpec pinned declarations input = do
       where
         defer=do
           n<-freshId
-          let marker="$uniform.coerce."++show n
-              converted=CApp (CVar marker) expression
-          modify (\s->s {conversions=M.insert marker (actual,expected) (conversions s)})
+          let converted=CConvertRep n expression
+          modify (\s->s {conversions=M.insert n (actual,expected) (conversions s)})
           markAs expected converted
 
     uniformCompatible seen a b=do
@@ -556,20 +543,15 @@ solveUnit shapes evidence layouts typeSpec pinned declarations input = do
                 let promoted=UniformBoundary.convert table "box" rep value
                 annotate value Uniform promoted
                 pure (CApp (CVar op) promoted)
-              CApp (CVar name) argument | Just ((source,sourceTable),(target,targetTable),result)<-M.lookup name plans->do
+              CConvertRep key argument -> do
+                ((source,sourceTable),(target,targetTable),result) <- maybe (err "missing conversion plan") pure (M.lookup key plans)
                 value<-rewrite argument
                 let converted=UniformBoundary.convertChecked targetTable "unbox" target
                       (UniformBoundary.convert sourceTable "box" source value)
                 annotate value result converted
                 pure converted
-              CApp f x->CApp <$> rewrite f <*> rewrite x
-              CLet n a b->CLet n <$> rewrite a <*> rewrite b
-              CIf c a b->CIf <$> rewrite c <*> rewrite a <*> rewrite b
-              CMk t v fs->CMk t v <$> mapM rewrite fs
-              CProj i x->CProj i <$> rewrite x
-              CTagEq t v x->CTagEq t v <$> rewrite x
-              CLam ps b->CLam ps <$> rewrite b
-              _->pure expr
+              CRequireRep {}->err "unconsumed requirement during conversion lowering"
+              _->traverseCoreChildren (const rewrite) expr
             annotate original result expr | expr==original=pure ()
             annotate original result expr=do
               ty<-case expr of
@@ -595,13 +577,9 @@ solveUnit shapes evidence layouts typeSpec pinned declarations input = do
         n' <- freshName
         b' <- rename (M.insert n n' env) b
         pure (CLet n' a' b')
-      CApp f x -> CApp <$> rename env f <*> rename env x
-      CIf c t f -> CIf <$> rename env c <*> rename env t <*> rename env f
-      CMk t v fs -> CMk t v <$> mapM (rename env) fs
-      CProj i x -> CProj i <$> rename env x
-      CTagEq t v x -> CTagEq t v <$> rename env x
       CLam {} -> err "lambda survived lifting"
-      e -> pure e
+      e -> traverseCoreChildren (const (rename env)) e
+
 
     inferFunction n = do
       done <- gets (S.member n . inferredFns)
@@ -729,17 +707,14 @@ solveUnit shapes evidence layouts typeSpec pinned declarations input = do
         -- An open-row update dispatches over several nominal record shapes.
         -- Establish its tagged result at each branch before their unrelated
         -- native layouts meet. Lets retain their original strict evaluation.
-        CApp (CVar marker) (CIf c a b)
-          | M.notMember marker env,M.lookup marker evidence==Just UniformRep ->
-              infer env (CIf c (CApp (CVar marker) a) (CApp (CVar marker) b))
-        CApp (CVar marker) (CLet n a b)
-          | M.notMember marker env,M.lookup marker evidence==Just UniformRep ->
-              infer env (CLet n a (CApp (CVar marker) b))
-        CApp (CVar marker) value | M.notMember marker env,Just rep<-M.lookup marker evidence->do
-          -- A tagged constructor owns tagged fields. Push the requirement
-          -- into nested update dispatches too, before native alternatives join.
+        CRequireRep UniformRep (CIf c a b) ->
+          infer env (CIf c (CRequireRep UniformRep a) (CRequireRep UniformRep b))
+        CRequireRep UniformRep (CLet n a b) ->
+          infer env (CLet n a (CRequireRep UniformRep b))
+        CConvertRep {} -> err "unresolved conversion in representation input"
+        CRequireRep rep value -> do
           let input=case (rep,value) of
-                (UniformRep,CMk tid variant fields)->CMk tid variant [CApp (CVar marker) field | field<-fields]
+                (UniformRep,CMk tid variant fields)->CMk tid variant (map (CRequireRep UniformRep) fields)
                 _->value
           (value',actual)<-infer env input
           expected<-repType separate rep

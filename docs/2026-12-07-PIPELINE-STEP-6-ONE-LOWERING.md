@@ -455,3 +455,33 @@ matched at assembly level and five retained the same refusal. The RV64 ARC
 stress and static-arena images ran in QEMU with identical loadable bytes.
 The arena rejected a 16-byte reduction in either budget and preserved its
 accepted image and receipt.
+
+## Representation evidence at the native boundary
+
+Checked local layouts, open records and Boolean expressions now carry an
+explicit representation requirement into inference. A pending conversion
+holds its solver index directly. The compiler no longer allocates globals
+named `$representation.local.*` or `$uniform.coerce.*`, scans the program
+for spelling collisions or passes a name-to-representation table through
+the native driver. A source global with a former marker spelling retains
+its ordinary meaning. The solver rejects an incoming private conversion,
+and physical verification rejects residual requirements or conversions.
+The original eleven Core constructors retain their binary encodings.
+
+Against 7beeb9c6, the complete lowered bodies or refusal matched over
+1,920 generated programs in each mode. Owned lowering accepted 1,008 and
+raw lowering accepted 276. The representation reports matched on the same
+inputs. With type specialization enabled and disabled, three RV64 fixtures
+matched in root and dependency assembly and their RV32 invocations retained
+the same refusals. The RV64 automatic ARC and static-arena images ran in
+QEMU with identical loadable bytes to the preceding validation.
+
+ARC still solves on named Core. Preparing a unit with local evidence still
+calls the checked eraser again to attach it. Eliminating that extra erasure
+and moving ownership decisions to checked binder identities remain open.
+
+All 60 Cabal suites, 32 native conformance cases, the bare-metal boot
+check, the compile budget and the QOS 406693a6 build/package/run smoke
+passed. Across five targets, 45 assembly outputs and five refusals matched.
+Reducing the accepted arena limits of 624 heap bytes and 448 stack bytes
+by 16 bytes individually refused admission and preserved the image and receipt.

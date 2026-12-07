@@ -44,7 +44,7 @@ import Codegen.Bounds (Report(..))
 import Data.Maybe (fromMaybe,isJust)
 import System.IO (hClose, hPutStr, hPutStrLn, openTempFile, stderr)
 import Core.Opt.Representation (eraseLayoutCasts)
-import Arc (lowerArcWithProductEvidence, lowerRawWithProductEvidence, arcExterns, arcRev)
+import Arc (lowerArcWithProducts, lowerRawWithProducts, arcExterns, arcRev)
 import qualified Compiler.Native.Representation as NativeRep
 import Core.Typed.Callback (CallbackMode(..))
 import qualified Compiler.Native.Exports as Exports
@@ -151,14 +151,7 @@ symbolize = traverse (\(ps, b) -> (,) ps <$> go b)
       CApp (CVar "Addr.symbol") (CStr s) -> Right (CVar ("$sym." ++ s))
       CApp (CVar "Addr.symbol") _ -> Left "Addr.symbol takes a string literal naming a linker symbol"
       CVar "Addr.symbol" -> Left "Addr.symbol is not a function value: apply it to a string literal"
-      CApp f a -> CApp <$> go f <*> go a
-      CLam ps b -> CLam ps <$> go b
-      CLet n a b -> CLet n <$> go a <*> go b
-      CIf c t f -> CIf <$> go c <*> go t <*> go f
-      CMk t v fs -> CMk t v <$> traverse go fs
-      CTagEq t v x -> CTagEq t v <$> go x
-      CProj i x -> CProj i <$> go x
-      _ -> Right e
+      _ -> traverseCoreChildren (const go) e
 
 parseFile :: FilePath -> IO [STop]
 parseFile p = snd <$> parseFileSrc p

@@ -7,9 +7,6 @@ import qualified Core.Typed.Syntax as Core
 import Core.Typed.Walk (mapChildrenM)
 import Data.Functor.Const (Const(..))
 import qualified Core.Syntax as Erased
-import qualified Data.Set as S
-import Control.Monad (unless)
-import qualified Type.Syntax as Calling
 import qualified Core.Typed.Pipeline as Pipeline
 import qualified Core.Typed.Program as Program
 import qualified Compiler.Native.TypeLayout as Layout
@@ -18,9 +15,7 @@ import Type.Syntax (Type(..))
 import Representation.Types
 import qualified Data.Map.Strict as M
 
--- Markers are scoped to this exact checked projection and consumed by ARC.
--- They never become runtime calls or authority for compatibility definitions.
-prepareFor :: Bool -> Native.NativeCore -> Either String (M.Map String CallSignature, LayoutTable, M.Map String Rep, Erased.Prog)
+prepareFor :: Bool -> Native.NativeCore -> Either String (M.Map String CallSignature, LayoutTable, Erased.Prog)
 prepareFor uniform native=do
   let closed=Native.nativeClosed native
       types=Program.programTypes (Pipeline.closedInput closed)
@@ -28,23 +23,15 @@ prepareFor uniform native=do
         concatMap (expressionTypes . Core.functionBody . Native.checkedFunction) (M.elems definitions)
   layouts<-(if uniform then Layout.layoutsFor else Layout.layoutsForRaw)
     (Pipeline.closedLayouts closed) types (if uniform then allTypes else filter closedType allTypes)
-  let evidence=M.fromList ([("$representation.local."++show i,LayoutRep key) | (i,key)<-zip [0::Int ..] (M.keys layouts)]
-        ++ [("$representation.open-row",UniformRep) | uniform,any Layout.openRecord allTypes]
-        ++ [("$representation.bool",DataRep 1) | uniform,TC "Bool" `elem` allTypes])
-      names=M.fromList [(rep,n) | (n,rep)<-M.toList evidence]
-      -- A checked Bool use must validate a hidden tagged payload before an
-      -- erased Boolean test. Ordinary pattern tag tests may instead fall
-      -- through on a different nominal type.
-      annotation e value=case (if Layout.openRecord (Core.exprType e)
-                              then representation layouts (Core.exprType e)
-                              else case representation layouts (Core.exprType e) of Just UniformRep->Nothing;r->r) >>= (`M.lookup` names) of
-        Just name->Erased.CApp (Erased.CVar name) value
-        Nothing->value
-      source=Native.nativeProgram native
-      reserved=M.keysSet source `S.union` S.fromList (concat [ps++Erased.freeVars body | (ps,body)<-M.elems source])
-  unless (S.null (M.keysSet evidence `S.intersection` reserved)) (Left "local representation evidence: reserved marker collision")
-  program<-if M.null evidence then pure source else Native.annotatedProgram annotation native
-  pure (M.map (signature layouts) interfaces,layouts,evidence,program)
+  let annotation e value = case representation layouts (Core.exprType e) of
+        Just rep@LayoutRep{} -> Erased.CRequireRep rep value
+        Just UniformRep | uniform && Layout.openRecord (Core.exprType e) -> Erased.CRequireRep UniformRep value
+        Just (DataRep 1) | uniform && hasBool -> Erased.CRequireRep (DataRep 1) value
+        _ -> value
+      hasBool = TC "Bool" `elem` allTypes
+      hasEvidence = not (M.null layouts) || uniform && (hasBool || any Layout.openRecord allTypes)
+  program<-if hasEvidence then Native.annotatedProgram annotation native else pure (Native.nativeProgram native)
+  pure (M.map (signature layouts) interfaces,layouts,program)
   where
     expressionTypes e=Core.exprType e:getConst (mapChildrenM (Const . expressionTypes) e)
     definitions=Native.nativeDefinitions native
@@ -61,7 +48,6 @@ prepareFor uniform native=do
          else (ps,r)
     rootSlot expected (TV _)=expected
     rootSlot _ concrete=concrete
-    declaration d=(Calling.callingArguments d,Calling.callingResult d)
     closedType t=Type.variables t==mempty
     representation layouts t | uniform || closedType t=Layout.representation layouts t
                              | otherwise=Nothing

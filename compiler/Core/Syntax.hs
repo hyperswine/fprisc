@@ -7,6 +7,7 @@
 module Core.Syntax (Name, Core(..), Prog, traverseCoreChildren, substituteCore, occurs, freeVars, assumptionText, isAssumption, withoutAssumptions,
   ProductMarker(..), productMarker, packName, valueName, spineOf, floatLitBits
 ) where
+import Representation.Contract (Rep)
 import Data.Functor.Identity (Identity(..))
 import Data.List (isPrefixOf, stripPrefix)
 import Control.DeepSeq (NFData)
@@ -29,6 +30,8 @@ data Core
   | CTagEq Int Int Core
   | CProj Int Core
   | CErr String
+  | CRequireRep Rep Core -- checked requirement, consumed by ARC inference
+  | CConvertRep Int Core -- deferred conversion, resolved before ownership lowering
   deriving (Show, Eq, Ord, Generic, NFData, Binary)
 
 type Prog = M.Map Name ([Name], Core)
@@ -47,6 +50,8 @@ traverseCoreChildren visit e = case e of
   CMk t v xs -> CMk t v <$> traverse walk xs
   CTagEq t v a -> CTagEq t v <$> walk a
   CProj i a -> CProj i <$> walk a
+  CRequireRep r x -> CRequireRep r <$> walk x
+  CConvertRep k x -> CConvertRep k <$> walk x
   CErr _ -> pure e
   where walk = visit []
 
@@ -104,6 +109,8 @@ occurs x = \case
   CIf c t e -> occurs x c || occurs x t || occurs x e
   CMk _ _ fs -> any (occurs x) fs
   CTagEq _ _ e -> occurs x e
+  CRequireRep _ e -> occurs x e
+  CConvertRep _ e -> occurs x e
   CProj _ e -> occurs x e
   _ -> False
 
@@ -121,6 +128,8 @@ freeVars e = walk S.empty e []
       CIf c t f -> walk bound c (walk bound t (walk bound f rest))
       CMk _ _ fs -> foldr (walk bound) rest fs
       CTagEq _ _ x -> walk bound x rest
+      CRequireRep _ x -> walk bound x rest
+      CConvertRep _ x -> walk bound x rest
       CProj _ x -> walk bound x rest
       _ -> rest
 

@@ -298,9 +298,9 @@ main=do
       && answer result "identity" [Eval.RInt 89]==Right (Eval.RInt 89))
   let (_,localNative)=compile "local-layout" "Cell a = Type (Cell a). probe : Int -> Int. probe n = box = Cell n; case box of Cell x -> x." (S.singleton "probe")
   mapM_ (\uniform->do
-    let (signatures,layouts,evidence,annotated)=right (NativeRep.prepareFor uniform localNative)
+    let (signatures,layouts,annotated)=right (NativeRep.prepareFor uniform localNative)
         clear e=case e of
-          CApp (CVar n) x | M.member n evidence->clear x
+          CRequireRep _ x -> clear x
           CApp a b->CApp (clear a) (clear b)
           CLet n a b->CLet n (clear a) (clear b)
           CIf c a b->CIf (clear c) (clear a) (clear b)
@@ -309,16 +309,18 @@ main=do
           CTagEq t v x->CTagEq t v (clear x)
           CLam ps b->CLam ps (clear b)
           _->e
+    check "local erasure attaches the nominal requirement directly to the expression"
+      (any (isInfixOf "CRequireRep (LayoutRep" . show . snd) (M.elems annotated))
     check "local checked evidence preserves the exact ordinary erasure"
       (M.map (\(ps,b)->(ps,clear b)) annotated==Native.nativeProgram localNative)
     check "a local-only closed wrapper gets scalar authority"
       (any (\d->case d of Rep.ScalarLayoutDef _ _ (Rep.ScalarRep Rep.Managed)->True;_->False) (M.elems layouts))
     mapM_ (\enabled->do
-      let (lowered,_)=right ((if uniform then Arc.lowerArcWithEvidence else Arc.lowerRawWithEvidence)
-            evidence layouts enabled S.empty signatures M.empty annotated)
+      let (lowered,_)=right ((if uniform then Arc.lowerArcWithLayouts else Arc.lowerRawWithLayouts)
+            layouts enabled S.empty signatures M.empty annotated)
           body=show (lowered M.! "probe")
       check "local wrapper construction/projection erases under rollback and raw lowering"
-        (not ("CProj" `isInfixOf` body || "$arc.setLayout" `isInfixOf` body || "$representation.local" `isInfixOf` body))) [False,True]) [False,True]
+        (not ("CProj" `isInfixOf` body || "$arc.setLayout" `isInfixOf` body || "CRequireRep" `isInfixOf` body))) [False,True]) [False,True]
   checkInlining compile
   checkColumnEvidence
   checkVectorReads compile

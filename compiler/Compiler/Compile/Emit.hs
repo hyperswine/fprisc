@@ -5,7 +5,7 @@ module Compiler.Compile.Emit
   )
 where
 
-import Arc (arcExterns, lowerArcWithProductEvidence, lowerRawWithProductEvidence)
+import Arc (arcExterns, lowerArcWithProducts, lowerRawWithProducts)
 import Codegen
   ( Emission (..),
     NativeMode (..),
@@ -334,19 +334,18 @@ emitNative ei = do
       spec = True
       unitDir = takeDirectory out </> "units"
       arcPrepared = NativeRep.prepareFor (not (oRaw opts)) (Linked.artifactCore (artifactOf Linked.RootArtifact))
-      arcSignatures = fmap (\(signatures, layouts, _, _) -> (signatures, layouts)) arcPrepared
+      arcSignatures = fmap (\(signatures, layouts, _) -> (signatures, layouts)) arcPrepared
       own prog =
         if oArc opts
           then do
-            (signatures, layouts, evidence, _) <- either (\e -> hPutStrLn stderr e >> exitFailure) pure arcPrepared
+            (signatures, layouts, _) <- either (\e -> hPutStrLn stderr e >> exitFailure) pure arcPrepared
             (lowered, declined) <-
               either
                 (\e -> hPutStrLn stderr e >> exitFailure)
                 pure
-                ( ( (if oRaw opts then lowerRawWithProductEvidence else lowerArcWithProductEvidence)
+                ( ( (if oRaw opts then lowerRawWithProducts else lowerArcWithProducts)
                       (if Options.cgPairReturns codegen then productBackendWidth (nativeMode >>= nmBackend) else 0)
                   )
-                    evidence
                     layouts
                     (Options.cgTypeSpec codegen)
                     pinnedTypeSpec
@@ -489,7 +488,7 @@ emitNative ei = do
           ]
       rootProgRaw =
         if oArc opts
-          then either error (\(_, _, _, p) -> eraseLayoutCasts p) arcPrepared
+          then either error (\(_, _, p) -> eraseLayoutCasts p) arcPrepared
           else Regions.resultProgram (artifactRegions Linked.RootArtifact)
       linkedProgram = M.unions [Regions.resultProgram (artifactRegions key) | key <- M.keys (Linked.linkedArtifacts linked)]
       linkedTgt = tgt
