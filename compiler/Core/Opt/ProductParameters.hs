@@ -5,7 +5,7 @@
 module Core.Opt.ProductParameters
   (ProductParameters,emptyProductParameters,checkedProductParameters,parameterProduct,parameterColumnKinds,
    CheckedKinds,checkedKinds,withCheckedKinds,rawKind,
-   VariantLayout,variantResults,withImportedVariantResults,withCloneVariantResults,withoutVariantResults,renameProductParameters,expandProductParameter,productParameterKey) where
+   VariantLayout,variantResults,withImportedVariantResults,withoutVariantResults,renameProductParameters,expandProductParameter,productParameterKey) where
 import Compiler.DataLayout
 import Core.Syntax (Prog)
 import Core.Typed.Syntax (TypeContext(..),binderName)
@@ -241,14 +241,6 @@ withImportedVariantResults imports owners (ProductParameters ls model args local
   where
     imported = M.unions [M.filterWithKey matches facts | ProductParameters _ _ _ facts _ <- owners]
     matches name (params,_) = '@' `elem` name && fmap fst (M.lookup name imports) == Just params
-
--- Callback specialization changes the inputs of a clone but preserves its result.
-withCloneVariantResults :: [(String,[String],String,[String])] -> ProductParameters -> ProductParameters -> ProductParameters
-withCloneVariantResults clones (ProductParameters _ _ _ original _) (ProductParameters ls model args results ks) =
-  ProductParameters ls model args (M.union results copied) ks
-  where
-    copied = M.fromList [(target,(params,layout)) | (source,old,target,params)<-clones,
-                         Just (checked,layout)<-[M.lookup source original], old==checked]
 
 withoutVariantResults :: ProductParameters -> ProductParameters
 withoutVariantResults (ProductParameters layouts model table _ kinds)=ProductParameters layouts model table M.empty kinds

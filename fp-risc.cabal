@@ -249,7 +249,6 @@ library
       Codegen.Pressure
       Compiler.Trap
       ReceiveTurns
-      Mono
       Modules
       StdDeprecations
       Precond
@@ -306,6 +305,7 @@ library sol-vm
       Sol.AsmX64
       Sol.AsmA64
       Sol.Lang
+      Sol.Specialize
       Sol.Main
       Sol.Main.Statements
       Sol.Main.Imports
@@ -517,6 +517,7 @@ test-suite Specialization
   import:             unit-test
   type:               exitcode-stdio-1.0
   main-is:            Specialization.hs
+  build-depends:      sol-vm
 
 test-suite TypedCallbacks
   import:             unit-test
@@ -666,6 +667,7 @@ test-suite TypedStaging
   import:             unit-test
   type:               exitcode-stdio-1.0
   main-is:            TypedStaging.hs
+  build-depends:      sol-vm
   other-modules:      ErasedInlineOracle
 
 test-suite TypedStructs

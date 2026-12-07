@@ -975,7 +975,9 @@ actor ping-pong fixture shortened to 250 request/replies returned 31625.
 Against the compiler immediately before region consolidation (859f997c),
 the root and imported assembly matched byte for byte for the macOS actor
 fixture (two files) and the QOS Portable precondition/length fixture (six
-files). Requesting a diagnostic on a warm build printed both imported
+files). The captured SIMD callback fixture also kept both its root and
+prelude assembly identical on RV32 and x86-64. Requesting a diagnostic
+on a warm build printed both imported
 `length` plans and preserved all six outputs. The QOS checkout's
 `apps/hello_proc.fpr` compiled for qa64mac. The bare-metal RV64 ARC image
 ran in QEMU with allocation checks, a 16 KiB heap and 44,576 load bytes.
@@ -985,7 +987,14 @@ The outstanding representation boundary is visible in
 named ownership program, which `ownershipExpression` binds into the shared
 native plan. A direct plan producer must preserve the physical export
 arities, product ownership transfers and public resource certificates.
-The Sol bytecode frontend also still uses `compileTop` and
-`specializeFunctions` for its surface program. Its next comparison should
-cover both top-level statements and staged execution. The full compiler
+Sol still uses `compileTop` for its surface program. Bytecode callback
+specialization now lives in `Sol.Specialize` in the Sol library. It accepts
+the already linked program. The old native import, checked-body exclusion
+and product-result copying paths have been removed. The demand fixpoint and
+recursive callback checks share one table of call sites per program.
+`Specialization` and `TypedStaging` exercise recursive groups, escaping
+partial applications, clone budgets, strictness and ownership. A callback
+used in both `>` and `>!` statements returned 42 and 7 and produced the
+same disassembly as the previous compiler. The structures example also
+kept its runtime output. The full compiler
 and QOS regression sweeps remain for the separate validation goal.

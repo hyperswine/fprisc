@@ -2,12 +2,10 @@
 {-# LANGUAGE TupleSections #-}
 -- Function-argument specialization on lifted Core. Unknown/escaping functions
 -- retain the open-world callable ABI. Budgets always fall back to original calls.
-module Mono (specializeFunctions,specializeFunctionsWithImports,specializeCompatibility,specializeCompatibilityWithProducts, qualifyAux, references) where
+module Sol.Specialize (specializeFunctions) where
 
 import Core.Syntax (Core(..), Name, Prog, spineOf, freeVars, definitionReferences, substituteCore)
-import Core.Opt.LocalNames (localizeProgram, includeAux, alpha)
-import Core.Analysis (qualifyPrivate)
-import Core.Opt.ProductParameters
+import Core.Opt.LocalNames (localizeProgram, alpha)
 import Data.Graph (SCC(..), stronglyConnComp)
 import Control.Monad.State.Strict
 import qualified Data.Map.Strict as M
@@ -15,50 +13,28 @@ import qualified Data.Set as S
 
 -- A callback's code identity and the expressions for its already supplied args.
 type Known = (Name, [Core])
+type CallSites = M.Map Name ([Name], [(Name,[Core])])
 type Scope = M.Map Name (Maybe Known)
 type Key = (Name, [(Int, Name, Int)])
 data Work = Work { clones :: Prog, seen :: M.Map Key Name, serial :: Int, weight :: Int }
 
--- Compatibility auxiliaries need caller-qualified names. The caller's
--- preserved set also includes checked private code identities: those remain
--- home-owned and must not acquire another function/PAP definition here.
-qualifyAux :: String -> S.Set Name -> Prog -> Prog
-qualifyAux=qualifyPrivate
-
-specializeFunctions :: String -> M.Map Name Int -> Prog -> Prog -> Prog
-specializeFunctions=specializeFunctionsWithImports S.empty
-
-specializeFunctionsWithImports :: S.Set Name -> String -> M.Map Name Int -> Prog -> Prog -> Prog
-specializeFunctionsWithImports=specializeCompatibility S.empty
-
--- Checked source/private bodies have already been specialized before region
--- placement. The erased fallback may only clone compatibility/helper targets.
-specializeCompatibility :: S.Set Name -> S.Set Name -> String -> M.Map Name Int -> Prog -> Prog -> Prog
-specializeCompatibility checked importedCode namespace arities external input =
-  fst (specializeCompatibilityWithProducts emptyProductParameters checked importedCode namespace arities external input)
-
-specializeCompatibilityWithProducts :: ProductParameters -> S.Set Name -> S.Set Name -> String -> M.Map Name Int -> Prog -> Prog -> (Prog,ProductParameters)
-specializeCompatibilityWithProducts products checked importedCode namespace arities external input =
-  (includeAux importedCode external result,withCloneVariantResults cloneSources products renamedProducts)
+-- The bytecode frontend has already linked its modules into one program.
+specializeFunctions :: String -> M.Map Name Int -> Prog -> Prog
+specializeFunctions namespace arities input = M.union out (clones st)
   where
-    renamedProducts = renameProductParameters (M.intersectionWith (\(ps,_) (qs,_)->(ps,qs)) input localInput) products
-    cloneSources = [(source,old,target,params) | ((source,_),target)<-M.toList (seen st),
-                    Just (old,_)<-[M.lookup source (M.union input external)],
-                    Just (params,_)<-[M.lookup target (clones st)]]
     -- Global callback identities must stay global even if the caller later
     -- shadows their spelling after binding an alias to the function value.
     localInput = localizeProgram namespace input
-    universe = M.union localInput external
-    ars = M.union (M.map (length . fst) universe) arities
-    demand = callbackParameters universe
-    callableOnly = callableParameters universe
+    ars = M.union (M.map (length . fst) localInput) arities
+    sites = M.map (\(ps,body) -> (ps,calls ps body)) localInput
+    demand = callbackParameters sites
+    callableOnly = callableParameters localInput
     groups = M.fromList [(n,S.fromList ns) | component <- stronglyConnComp
-      [(n,n,S.toList (references ps b `S.intersection` M.keysSet universe)) | (n,(ps,b)) <- M.toList universe],
+      [(n,n,S.toList (definitionReferences (ps,b) `S.intersection` M.keysSet localInput)) | (n,(ps,b)) <- M.toList localInput],
       let ns = case component of AcyclicSCC n -> [n]; CyclicSCC names -> names, n <- ns]
-    stable g i = stableCallback universe demand (M.findWithDefault (S.singleton g) g groups) g i
+    stable g i = stableCallback sites demand (M.findWithDefault (S.singleton g) g groups) g i
     initial = Work M.empty M.empty 0 0
     (out, st) = runState (M.traverseWithKey (\_ (ps,b) -> (ps,) <$> walk 0 (blocked ps) b) localInput) initial
-    result = M.union out (clones st)
     blocked = M.fromList . map (,Nothing)
     fresh :: String -> State Work Name
     fresh stem = do
@@ -99,7 +75,7 @@ specializeCompatibilityWithProducts products checked importedCode namespace arit
         let (head1, leading) = spineOf hd'
             allArgs = leading ++ args
         case head1 of
-          CVar g | g `S.notMember` checked,M.notMember g scope, Just (ps,_) <- M.lookup g universe, length ps == length allArgs -> do
+          CVar g | M.notMember g scope, Just (ps,_) <- M.lookup g localInput, length ps == length allArgs -> do
             let choices = [(i,h,cs) | (i,a) <- zip [0..] allArgs,
                             Just (h,cs) <- [known scope a],
                             i `S.member` M.findWithDefault S.empty g demand,
@@ -127,7 +103,7 @@ specializeCompatibilityWithProducts products checked importedCode namespace arit
     getClone depth g choices = do
       s <- get
       let key = (g, [(i,h,length cs) | (i,h,cs) <- choices])
-          (ps,body) = universe M.! g
+          (ps,body) = localInput M.! g
       case M.lookup key (seen s) of
         Just n -> pure (Just n)
         Nothing | length ps - length choices + sum [length cs | (_,_,cs) <- choices] > 64 || depth >= 12 || M.size (seen s) >= 256 || weight s + nodes body > 60000 -> pure Nothing
@@ -151,8 +127,6 @@ app :: Name -> [Core] -> Core
 app n = foldl CApp (CVar n)
 lets :: [(Name,Core)] -> Core -> Core
 lets bs body = foldr (uncurry CLet) body bs
-references :: [Name] -> Core -> S.Set Name
-references = curry definitionReferences
 nodes :: Core -> Int
 nodes = \case
   CApp f a -> 1 + nodes f + nodes a
@@ -166,12 +140,12 @@ nodes = \case
 -- Demand flows backwards through forwarding wrappers and recursive groups.
 -- Analysis uses distinct parameter tokens so lexical shadowing cannot make
 -- a local function look like a callee parameter or a global.
-callbackParameters :: Prog -> M.Map Name (S.Set Int)
-callbackParameters p = fix (M.map (const S.empty) p)
+callbackParameters :: CallSites -> M.Map Name (S.Set Int)
+callbackParameters sites = fix (M.map (const S.empty) sites)
   where
-    fix old = let new = M.map (\(ps,b) -> S.fromList
+    fix old = let new = M.map (\(ps,edges) -> S.fromList
                     [i | (i,param) <- zip [0..] ps,
-                         any (uses (token param)) (calls ps b)]) p
+                         any (uses (token param)) edges]) sites
                   uses param (h,args) = h == param ||
                     any (\j -> j < length args && args !! j == CVar param)
                       (S.toList (M.findWithDefault S.empty h old))
@@ -179,7 +153,7 @@ callbackParameters p = fix (M.map (const S.empty) p)
 
 -- Substitution may replace invocation-only parameters by code plus captures.
 -- Returned, compared, stored or otherwise escaping callback values need their
--- original object. Until this legacy pass is retired, decline those roles.
+-- original object, so those roles cannot be specialized.
 -- Start with every role and remove escapes to a greatest fixpoint: a recursive
 -- forwarding cycle remains eligible only if no member observes the object.
 callableParameters :: Prog -> M.Map Name (S.Set Int)
@@ -214,16 +188,16 @@ callableParameters program = fix initial
       CProj _ x -> safe roles wanted scope x
       _ -> True
 
-stableCallback :: Prog -> M.Map Name (S.Set Int) -> S.Set Name -> Name -> Int -> Bool
-stableCallback p demand group g i = visit S.empty [(g,i)]
+stableCallback :: CallSites -> M.Map Name (S.Set Int) -> S.Set Name -> Name -> Int -> Bool
+stableCallback sites demand group g i = visit S.empty [(g,i)]
   where
     visit _ [] = True
     visit visited (role@(n,j):rest)
       | role `S.member` visited = visit visited rest
       | otherwise =
-          let (ps,b) = p M.! n
+          let (ps,edgesFromN) = sites M.! n
               param = token (ps !! j)
-              edges = [(h,k,a) | (h,args) <- calls ps b, h `S.member` group,
+              edges = [(h,k,a) | (h,args) <- edgesFromN, h `S.member` group,
                        k <- S.toList (M.findWithDefault S.empty h demand),
                        k < length args, let a = args !! k]
               changed (h,k,a) = a /= CVar param &&

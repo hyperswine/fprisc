@@ -11,7 +11,7 @@ import Frontend.Desugar (DEnv(..),fresh)
 import qualified Codegen.Expression as Lower
 import qualified Codegen.Eval as Eval
 import Codegen.Policy (m2Policy)
-import Mono (specializeFunctions)
+import Sol.Specialize (specializeFunctions)
 import ErasedInlineOracle (inlineSmall)
 import Control.Monad (unless)
 import Control.Monad.State.Strict
@@ -42,7 +42,7 @@ erased closed=evalState (do
   pure (M.insert (T.functionName (closedRoot closed)) root (M.fromList codes))) initial
 answer prog name args=let (ir,_)=Lower.lowerProgram m2Policy prog prog M.empty M.empty
                      in Eval.ocResult (Eval.evalProgram ir name args)
-optimized=inlineSmall 3 24 . specializeFunctions "staging-test" M.empty M.empty
+optimized=inlineSmall 3 24 . specializeFunctions "staging-test" M.empty
 occurrences :: BinderId -> T.Expr -> Int
 occurrences uid e=(case T.exprNode e of T.Var (T.Local used) | uid==used->1;_->0)
   +getSum (getConst (mapChildrenM (Const . Sum . occurrences uid) e))
@@ -146,4 +146,4 @@ main=do
       ownedStage=right (stageCalls (Namespace "owned-stage") ownedTypes M.empty owned)
   check "operand snapshots transfer an owned value without duplicating its identity"
     (occurrences (T.binderId owner) (T.functionBody (closedRoot (stagedClosed ownedStage)))==1 && verifyStagedCalls ownedTypes ownedStage==Right ())
-  putStrLn "Typed staging: saturation/trap priorities, unknown operand snapshots across Mono/inlining, CAF arities, code identity, hygienic binders, idempotence and ownership transfers passed"
+  putStrLn "Typed staging: saturation/trap priorities, unknown operand snapshots across specialization/inlining, CAF arities, code identity, hygienic binders, idempotence and ownership transfers passed"

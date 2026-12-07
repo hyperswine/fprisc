@@ -42,7 +42,7 @@ import GHC.IO.Encoding (setLocaleEncoding)
 import Infer (builtinLinShapes, builtinLinShapesFor)
 import Infer.Result
 import Infer.Session (CheckedDefinitions)
-import Mono (specializeFunctions)
+import Sol.Specialize (specializeFunctions)
 import Numeric (showHex)
 import Compiler.Compile.Support (impureViewPrimitives)
 import Effects (EffectEnv (..), EffectResult, checkEffectsIn, formatMutationReport, solPrimitiveClasses, effectDiagnostics, formatBlockRequirements, formatCapabilityReport, formatEffectsReport, formatPlanReport, formatRequirementsReport, fileHasEffects, lowerEffectsTraced)
@@ -935,7 +935,7 @@ compileScriptSession session report slicing mLibShapes path src ptopsAll0 utops 
   -- The shared frontend stores UTF-8 bytes; the VM uses Chars.
   prog <- phase "lower" $ pure (decodeProgStrings (fst (runState (compileTop tops >>= liftFix) (DEnv 0 cons shapes [] [] M.empty))))
   noSpec <- (== Just "1") <$> lookupEnv "FPR_NO_SPEC"
-  let specialized = if noSpec then prog else specializeFunctions "sol" halArities M.empty prog
+  let specialized = if noSpec then prog else specializeFunctions "sol" halArities prog
   bprog <- phase "bytecode" $ pure (compileProg halArities specialized)
 
   -- `>` statements run in file order. A script with no statements runs a
