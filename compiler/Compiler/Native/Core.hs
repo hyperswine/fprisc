@@ -28,22 +28,23 @@ import qualified Data.Map.Strict as M
 import qualified Data.Set as S
 import Type.Syntax (Type,Scheme)
 
-data NativeCore=NativeCore ClosedProgram Prog (S.Set String) (S.Set String) Int [(String,String)] (M.Map String (String,Scheme,Int))
-nativeProgram (NativeCore _ p _ _ _ _ _)=p
-nativeJoins (NativeCore _ _ js _ _ _ _)=js
-nativeClosed (NativeCore p _ _ _ _ _ _)=p
-nativeConstructors (NativeCore _ _ _ ns _ _ _)=ns
-nativeFresh (NativeCore _ _ _ _ n _ _)=n
-nativeTypeSpecNotes (NativeCore _ _ _ _ _ notes _)=notes
+data NativeCore=NativeCore ClosedProgram Prog (S.Set String) Int [(String,String)] (M.Map String (String,Scheme,Int))
+nativeProgram (NativeCore _ p _ _ _ _)=p
+nativeJoins native=S.fromList [name | f<-M.elems (closedDefinitions (nativeClosed native)),
+  c<-M.elems (closedCode f), T.codeKind c==T.JoinCode, let T.CodeId name=T.codeId c]
+nativeClosed (NativeCore p _ _ _ _ _)=p
+nativeConstructors (NativeCore _ _ ns _ _ _)=ns
+nativeFresh (NativeCore _ _ _ n _ _)=n
+nativeTypeSpecNotes (NativeCore _ _ _ _ notes _)=notes
 -- Includes local instances and declarations from the shared checked catalog.
 -- Transformations must not discard imported provenance:
 -- otherwise a lost home could be mistaken for an undeclared runtime external.
 nativeTypeInstances=M.map (\(origin,_,_)->origin) . typeInstanceCatalog
 nativeTypeInstanceDeclarations=M.map (\(_,schema,arity)->(schema,arity)) . typeInstanceCatalog
-typeInstanceCatalog (NativeCore _ _ _ _ _ _ instances)=instances
+typeInstanceCatalog (NativeCore _ _ _ _ _ instances)=instances
 
-inheritTypeInstances available (NativeCore closed p js ns serial notes instances)=
-  NativeCore closed p js ns serial notes (instances `M.union` available)
+inheritTypeInstances available (NativeCore closed p ns serial notes instances)=
+  NativeCore closed p ns serial notes (instances `M.union` available)
 
 -- A flattened checked entry retains its language owner and complete code
 -- context. Consumers do not assemble body/owner/contract tuples themselves.
@@ -52,7 +53,10 @@ checkedOwner (CheckedDefinition owner _ _)=owner
 checkedFunction (CheckedDefinition _ function _)=function
 checkedContracts (CheckedDefinition _ _ contracts)=contracts
 nativeDefinitions :: NativeCore -> M.Map Name CheckedDefinition
-nativeDefinitions native=M.fromList (concatMap entries (M.toList (closedDefinitions (nativeClosed native))))
+nativeDefinitions = M.fromList . checkedEntries . closedDefinitions . nativeClosed
+
+checkedEntries :: M.Map Name ClosedFunction -> [(Name, CheckedDefinition)]
+checkedEntries definitions = concatMap entries (M.toList definitions)
   where
     entries (owner,f)=entry (closedRoot f):map (entry . T.codeAsFunction) (M.elems (closedCode f))
       where
@@ -95,17 +99,15 @@ compileSelectionWith first specialization mode layouts selected=do
     Just specialize->specialize retained (selectionProgram selected)
   closed<-closeProgram mode layouts input
   output<-eraseClosed closed
-  let roots=closedDefinitions closed
-      joins=S.fromList [name | f<-M.elems roots,c<-M.elems (closedCode f),T.codeKind c==T.JoinCode,let T.CodeId name=T.codeId c]
   unless (all (noLambda . snd) (M.elems output)) (Left "native Core: implicit lambda remains at erasure boundary")
   let instances=M.mapWithKey (\name origin->(origin,programSchemas input M.! name,programArities input M.! name)) typeInstances
-  pure (NativeCore closed output joins (selectionConstructors selected) first notes instances)
+  pure (NativeCore closed output (selectionConstructors selected) first notes instances)
 
 specializeNativeWith :: CallbackMode -> [NativeCore] -> NativeCore -> Either String NativeCore
 specializeNativeWith PreserveCallbacks _ input=pure input
-specializeNativeWith mode providers (NativeCore closed p js constructors serial notes typeInstances)=do
+specializeNativeWith mode providers (NativeCore closed p constructors serial notes typeInstances)=do
   specialized<-specializeProgramWith mode (map nativeClosed providers) closed
-  inheritTypeInstances (M.unions (map typeInstanceCatalog providers)) <$> replaceClosed specialized (NativeCore closed p js constructors serial notes typeInstances)
+  inheritTypeInstances (M.unions (map typeInstanceCatalog providers)) <$> replaceClosed specialized (NativeCore closed p constructors serial notes typeInstances)
 
 specializeNativeProgramsWithDecisions :: Ord key => Bool -> CallbackMode -> M.Map key (S.Set String,NativeCore) -> Either String (M.Map key NativeCore)
 specializeNativeProgramsWithDecisions reporting mode inputs=do
@@ -249,7 +251,7 @@ fuseNativePrograms inputs=do
     pure (result,notes)) inputs
 
 replaceClosed :: ClosedProgram -> NativeCore -> Either String NativeCore
-replaceClosed specialized (NativeCore closed p js constructors serial notes typeInstances)=do
+replaceClosed specialized (NativeCore closed p constructors serial notes typeInstances)=do
   let checkedNames=M.keysSet (closedDefinitions closed)<>
         S.fromList [name | f<-M.elems (closedDefinitions closed),T.CodeId name<-M.keys (closedCode f)]
       newDefinitions=closedDefinitions specialized
@@ -260,11 +262,8 @@ replaceClosed specialized (NativeCore closed p js constructors serial notes type
         label<-name:[n | T.CodeId n<-M.keys (closedCode f)]]
   erasedChanged<-eraseDefinitions specialized (S.toList touched)
   let checkedAfter=erasedChanged `M.union` M.restrictKeys p kept
-      joins=S.fromList [name | f<-M.elems newDefinitions,c<-M.elems (closedCode f),
-        T.codeKind c==T.JoinCode,let T.CodeId name=T.codeId c]
-        <> (js S.\\ checkedNames)
   unless (S.null (M.keysSet p S.\\ checkedNames)) (Left "native Core: erased entry without a checked owner")
-  pure (NativeCore specialized checkedAfter joins constructors serial notes typeInstances)
+  pure (NativeCore specialized checkedAfter constructors serial notes typeInstances)
 
 eraseClosed :: ClosedProgram -> Either String Prog
 eraseClosed closed=eraseDefinitions closed (M.keys (closedDefinitions closed))
@@ -274,13 +273,11 @@ eraseClosed closed=eraseDefinitions closed (M.keys (closedDefinitions closed))
 eraseDefinitions :: ClosedProgram -> [String] -> Either String Prog
 eraseDefinitions=eraseDefinitionsWith (\_ -> id)
 
--- Re-erase the retained checked owners with a boundary-specific annotation;
--- compatibility owners keep their existing projection and never borrow it.
+-- ARC annotations apply to every checked entry, including lifted code.
 annotatedProgram :: (T.Expr -> Core -> Core) -> NativeCore -> Either String Prog
-annotatedProgram annotation native=do
-  let closed=nativeClosed native
-  checked<-eraseDefinitionsWith annotation closed (M.keys (closedDefinitions closed))
-  pure (checked `M.union` M.withoutKeys (nativeProgram native) (M.keysSet checked))
+annotatedProgram annotation native =
+  let closed = nativeClosed native
+  in eraseDefinitionsWith annotation closed (M.keys (closedDefinitions closed))
 
 eraseDefinitionsWith annotation closed owners=do
   -- ClosedProgram's producers already verify every changed graph. Erasure
@@ -289,14 +286,12 @@ eraseDefinitionsWith annotation closed owners=do
   pure (M.fromList outputs)
   where
     input=closedInput closed;types=programTypes input;layouts=closedLayouts closed
-    wanted=S.fromList owners
-    roots=[f | (name,f)<-M.toList (closedDefinitions closed),S.member name wanted]
-    functions=[(f,T.functionName (closedRoot f),closedRoot f) | f<-roots]
-      ++[(f,name,T.codeAsFunction code) | f<-roots,code<-M.elems (closedCode f),let T.CodeId name=T.codeId code]
+    functions=checkedEntries (M.restrictKeys (closedDefinitions closed) (S.fromList owners))
     globals e=(case T.exprNode e of T.Var (T.Global n _)->S.singleton n;_->S.empty)
       <>getConst (mapChildrenM (Const . globals) e)
-    one (owner,name,fn)=do
-      let reserved=M.keysSet (programSchemas input)<>globals (T.functionBody fn)
+    one (name,entry)=do
+      let fn=checkedFunction entry
+          reserved=M.keysSet (programSchemas input)<>globals (T.functionBody fn)
             <>S.fromList (map T.binderName (T.functionParameters fn++allBinders (T.functionBody fn)))
           fresh stem=do
             n<-get;put (n+1)
@@ -306,7 +301,7 @@ eraseDefinitionsWith annotation closed owners=do
           -- Closed Core contains explicit joins. Erasure cannot secretly
           -- manufacture another untyped function or invoke lambda lifting.
           layout=Layout fresh constructor (shapeLayouts layouts) (\_ _ _->lift (Left "native Core: erasure manufactured an implicit join")) (i64Fields layouts)
-      body<-evalStateT (eraseFunctionAnnotated annotation (closedContracts owner) types layout fn) 0 >>= id
+      body<-evalStateT (eraseFunctionAnnotated annotation (checkedContracts entry) types layout fn) 0 >>= id
       pure (name,body)
 
 noLambda e=case e of

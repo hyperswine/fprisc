@@ -340,7 +340,14 @@ main=do
   check "independent machine-IR evaluation crosses typed global and lexical calls"
     (answer erased "client" [Eval.RInt 10]==Right (Eval.RInt 12)
       && answer erased "call" [Eval.RInt 41]==Right (Eval.RInt 42))
-  check "join metadata is owned by the emitted program" (Native.nativeJoins output `S.isSubsetOf` M.keysSet erased)
+  let allCode = concatMap (M.elems . closedCode) (M.elems (closedDefinitions closed))
+      joins = S.fromList [name | code <- allCode, T.codeKind code == T.JoinCode, let T.CodeId name=T.codeId code]
+      checkedNames = M.keysSet (Native.nativeDefinitions output)
+      annotated = right (Native.annotatedProgram (\_ e -> CApp (CVar "$annotation") e) output)
+  check "join metadata matches the checked join entries" (Native.nativeJoins output == joins)
+  check "ordinary and annotated projections contain exactly the checked entries"
+    (M.keysSet erased == checkedNames && M.keysSet annotated == checkedNames &&
+     all (elem "$annotation" . freeVars . snd) (M.elems annotated))
   let (consumerSelection,consumer)=compile "linked" source (S.fromList ["client","call"])
       (_,provider)=compile "linked" source (S.fromList ["provider","factory"])
       rootArtifact=right (Linked.artifact Linked.RootArtifact (S.fromList ["client","call"]<>Native.nativeConstructors consumer) S.empty consumer)

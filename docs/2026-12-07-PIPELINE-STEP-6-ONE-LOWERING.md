@@ -279,3 +279,20 @@ published image and receipt. Both loadable images matched afc5bad8.
 Two audited source digests changed only because comments now reference the
 shared module. The admission tool refused those stale digests before the
 updated contract was qualified.
+
+## Checked owners at the ARC boundary
+
+Ordinary erasure and ARC annotation now enumerate roots and lifted functions
+from the same checked definitions and code contracts. The old fallback that
+copied unmatched functions from a previous erased program is gone. Region
+placement reads the join names from the current checked code. NativeCore
+no longer carries a separate join set across rewrites.
+
+A regression checks that annotated and ordinary projections have exactly
+the checked entry names and that every annotated body carries the marker.
+The raw RV64 I32 probe agreed with C and the bare-metal image booted in
+QEMU. Owned ARC passed its runtime stress test. The static-arena sequence
+gave the same loadable bytes as 3bdb4089 and returned 9. Reducing its heap
+or stack budget by 16 bytes preserved the accepted ELF and receipt.
+Upstream ARC still builds representations and inserts ownership operations
+on the annotated Core projection.
