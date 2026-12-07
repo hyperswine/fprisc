@@ -26,6 +26,7 @@ data IEnv = IEnv
     iSub :: IM.IntMap Type, -- tvar solutions
     iRSub :: IM.IntMap Row, -- rowvar solutions
     iErrs :: [Diagnostic],
+    iWarns :: [Diagnostic], -- warnings: reported, never fatal
     iNotes :: [(Name, String)], -- pretty-printed inferred schemes
     iDeferredDeclarations :: [(Name,Scheme,Type)],
     iHoles :: [(String, Type)], -- typed holes: ?name / ?? with site type
@@ -104,7 +105,7 @@ extend e c = c {icEnv = M.union e (icEnv c), icBound = M.keysSet e `S.union` icB
 
 initialIEnv :: Maybe Namespace -> IEnv
 initialIEnv capture = IEnv
-  { iFresh=0, iSub=IM.empty, iRSub=IM.empty, iErrs=[], iNotes=[],
+  { iFresh=0, iSub=IM.empty, iRSub=IM.empty, iErrs=[], iWarns=[], iNotes=[],
     iHoles=[], iHolesP=[], iHoledCons=S.empty, iNextSite=0,
     iSites=IM.empty, iPendingNumeric=IS.empty, iDefaultWork=0, iSiteExpressions=IM.empty, iSiteMarks=IM.empty, iCarriers=IM.empty,
     iHere=Nothing, iCurrentOwner=Nothing, iSiteOwners=IM.empty, iEqNeeds=[], iEqInstances=M.empty, iPairs=IM.empty, iVecPlans=M.empty,

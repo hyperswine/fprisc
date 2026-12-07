@@ -440,6 +440,8 @@ compileWithReport opts0 accepted report = do
         mapM_ (putStrLn . ("  * " ++)) (anchoredDiagnostics terrs)
         Editor.diagnostics report "type-error" terrs
         exitFailure
+      -- non-fatal inference findings (refutable block lets in 0.18)
+      mapM_ (hPutStrLn stderr . ("warning: " ++)) (anchoredDiagnostics (inferenceWarnings inferred))
       -- typed holes: NAMED holes typecheck everything around them and
       -- then refuse to compile, with the inferred type -- exactly the
       -- "let it typecheck, don't let it ship" contract.  ?? holes were
