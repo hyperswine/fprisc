@@ -79,9 +79,12 @@ stamp secs =
 # recycles when it returns (docs/2026-10-19-STD-SUITE-REPAIRS.md).  Drop the
 # message when you have read it, as after any receive.
 receiveWithin : Int -> Int -> O.Option a .
-receiveWithin ms me = withinGo me (Sys.timeUs Unit + ms * 1000) 100.
-withinGo : unsafe Int -> Int -> Int -> O.Option a .
-withinGo me deadline wait = case receiveNow me of
-    Ok m -> O.Some m
-  | Err _ -> (if Sys.timeUs Unit >= deadline then O.None
-      else _ = Sys.sleepUs wait; withinGo me deadline (if wait >= 5000 then 5000 else wait * 2)).
+receiveWithin ms me =
+  deadline = Sys.timeUs Unit + ms * 1000;
+  (_, res) = Sys.loop (100, O.None) (fn st ->
+    (wait, _) = st;
+    case receiveNow me of
+      Ok m -> (False, (wait, O.Some m))
+    | Err _ -> (if Sys.timeUs Unit >= deadline then (False, (wait, O.None))
+        else _ = Sys.sleepUs wait; (True, (if wait >= 5000 then 5000 else wait * 2, O.None))));
+  res.

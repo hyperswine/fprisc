@@ -45,7 +45,7 @@ Note = Type (Readable fd | Cancelled | Stopped).
 start : Unit -> Poller .
 start u = Poller (A.spawnWith (A.Dynamic 256) (fn self -> begin self)).
 
-begin : unsafe Int -> Unit .
+begin : Int -> Unit .
 begin me = case OS.watchOpen Unit of
     Err why ->
       _ = Sys.stderr "poller: no watcher ({why}); polling on a timer instead\n";
@@ -56,72 +56,88 @@ begin me = case OS.watchOpen Unit of
       _ = drop m;
       loop me irq w (M.empty Ord.int) A.tidy0 100.
 
-waker : unsafe Int -> Int -> Int -> Unit .
+waker : Int -> Int -> Int -> Unit .
 waker poller irq self =
   _ = Sys.irqBind irq self;
   _ = A.sendSure self poller Woke;
   waking poller irq self.
-waking : unsafe Int -> Int -> Int -> Unit .
+waking : Int -> Int -> Int -> Unit .
 waking poller irq self =
-  m = receive self;
-  done = m == 0;
-  _ = drop m;
-  if done then
-    _ = unbind irq;
-    _ = A.sendSure self poller WakerStopped;
-    Unit
-  else
-    _ = Sys.irqAck irq;
-    _ = A.sendSure self poller Woke;
-    waking poller irq self.
-unbind irq = if Sys.irqUnbind irq then Unit else
-  _ = Sys.sleepUs 1000;
-  unbind irq.
+  _ = Sys.loop Unit (fn _ ->
+    m = receive self;
+    done = m == 0;
+    _ = drop m;
+    if done then
+      _ = unbind irq;
+      _ = A.sendSure self poller WakerStopped;
+      (False, Unit)
+    else
+      _ = Sys.irqAck irq;
+      _ = A.sendSure self poller Woke;
+      (True, Unit));
+  Unit.
+unbind irq = _ = Sys.loop Unit (fn _ -> if Sys.irqUnbind irq then (False, Unit) else _ = Sys.sleepUs 1000; (True, Unit)); Unit.
 
 # All waiters for a descriptor are retained, including simultaneous readers.
 add fd who owners = M.insert fd (who :: M.getOr Nil fd owners) owners.
+tell : Int -> (people : List Int | measure people) -> Note -> Unit .
 tell me people note = case people of
     Nil -> Unit
   | who :: rest -> _ = A.sendSure me who note; tell me rest note.
+notify : Int -> (ready : List Int | measure ready) -> M.Map Int (List Int) -> M.Map Int (List Int) .
 notify me ready owners = case ready of
     Nil -> owners
   | fd :: rest ->
       _ = tell me (M.getOr Nil fd owners) (Readable fd);
       notify me rest (M.remove fd owners).
+cancel : Int -> (entries : List (Int, List Int) | measure entries) -> Unit .
 cancel me entries = case entries of
     Nil -> Unit
   | (_, people) :: rest -> _ = tell me people Cancelled; cancel me rest.
 
 # Host watcher blocks in receive; fallback polls only while descriptors exist.
-loop me irq w owners0 t0 wait = case A.tidy me (owners0, t0) of (owners, t) ->
-  if irq == 0 and not (M.isEmpty owners) then
-    case receiveNow me of
-      Ok m -> dispatch me irq w owners t m
-    | Err _ ->
-        fresh = notify me (OS.poll (M.keys owners)) owners;
-        _ = Sys.sleepUs wait;
-        loop me irq w fresh t (if wait >= 5000 then 5000 else wait * 2)
-  else dispatch me irq w owners t (receive me).
+loop me irq w owners0 t0 wait0 =
+  _ = Sys.loop (owners0, wait0) (fn st ->
+    (owners, wait) = st;
+    if irq == 0 and not (M.isEmpty owners) then
+      case receiveNow me of
+        Ok m -> dispatchAndDrain me irq w owners m
+      | Err _ ->
+          fresh = notify me (OS.poll (M.keys owners)) owners;
+          _ = Sys.sleepUs wait;
+          (True, (fresh, if wait >= 5000 then 5000 else wait * 2))
+    else dispatchAndDrain me irq w owners (receive me));
+  Unit.
 
-dispatch me irq w owners t m = case m of
+dispatchOne me irq w owners m = case m of
     Stop who ->
       _ = drop m;
       _ = cancel me (M.entries owners);
-      shutdown me irq w who
+      _ = shutdown me irq w who;
+      (False, owners)
   | Watch fd who ->
       fresh = add fd who owners;
       _ = drop m;
-      drain me irq w fresh t
+      (True, fresh)
   | Woke ->
       fresh = if irq == 0 then owners else notify me (OS.watchTake irq) owners;
       _ = drop m;
-      drain me irq w fresh t
-  | WakerStopped -> _ = drop m; drain me irq w owners t.
-drain me irq w owners t = case receiveNow me of
-    Ok m -> dispatch me irq w owners t m
-  | Err _ ->
-      _ = if irq == 0 then Unit else OS.watchArm irq (M.keys owners);
-      loop me irq w owners t 100.
+      (True, fresh)
+  | WakerStopped -> _ = drop m; (True, owners).
+
+dispatchAndDrain me irq w owners0 m0 =
+  (keepGoing, owners1) = dispatchOne me irq w owners0 m0;
+  if not keepGoing then (False, (owners1, 100)) else
+  (stillGoing, finalOwners) = Sys.loop (True, owners1) (fn cur ->
+    (_, own) = cur;
+    case receiveNow me of
+      Ok m ->
+        (ok, own2) = dispatchOne me irq w own m;
+        (ok, (ok, own2))
+    | Err _ -> (False, (True, own)));
+  if not stillGoing then (False, (finalOwners, 100)) else
+  _ = if irq == 0 then Unit else OS.watchArm irq (M.keys finalOwners);
+  (True, (finalOwners, 100)).
 
 # Quiesce delivery and unbind before the IRQ slot can be reused. Drain queued
 # Watches and Wokes during this handshake so the waker cannot block sending.
@@ -130,21 +146,23 @@ shutdown me irq w who = if irq == 0 then finish me who else
   _ = A.sendSure me w 0;
   retiring me irq w who.
 retiring me irq w who =
-  m = receive me;
-  case m of
-    WakerStopped -> _ = drop m; _ = closeWatcher irq; finish me who
-  | Watch fd client -> _ = drop m; _ = A.sendSure me client Cancelled; retiring me irq w who
-  | Woke -> _ = drop m; retiring me irq w who
-  | Stop client -> error "Poller.stop: concurrent stops are not supported".
-closeWatcher irq = if OS.watchClose irq then Unit else
-  _ = Sys.sleepUs 1000;
-  closeWatcher irq.
-finish me who = case receiveNow me of
-    Ok m -> (case m of
-        Watch fd client -> _ = drop m; _ = A.sendSure me client Cancelled; finish me who
-      | Stop client -> error "Poller.stop: concurrent stops are not supported"
-      | _ -> _ = drop m; finish me who)
-  | Err _ -> _ = A.sendSure me who Stopped; Unit.
+  _ = Sys.loop Unit (fn _ ->
+    m = receive me;
+    case m of
+      WakerStopped -> _ = drop m; _ = closeWatcher irq; _ = finish me who; (False, Unit)
+    | Watch fd client -> _ = drop m; _ = A.sendSure me client Cancelled; (True, Unit)
+    | Woke -> _ = drop m; (True, Unit)
+    | Stop client -> error "Poller.stop: concurrent stops are not supported");
+  Unit.
+closeWatcher irq = _ = Sys.loop Unit (fn _ -> if OS.watchClose irq then (False, Unit) else _ = Sys.sleepUs 1000; (True, Unit)); Unit.
+finish me who =
+  _ = Sys.loop Unit (fn _ -> case receiveNow me of
+      Ok m -> (case m of
+          Watch fd client -> _ = drop m; _ = A.sendSure me client Cancelled; (True, Unit)
+        | Stop client -> error "Poller.stop: concurrent stops are not supported"
+        | _ -> _ = drop m; (True, Unit))
+    | Err _ -> _ = A.sendSure me who Stopped; (False, Unit));
+  Unit.
 
 awaitResult : Int -> Poller -> Result Unit String .
 awaitResult fd p = case p of Poller a ->

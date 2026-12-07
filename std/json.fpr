@@ -111,15 +111,21 @@ intAt path v = at path v |> O.andThen asInt.
 # compare the Maps' trees: std/map.fpr)
 equal : Value -> Value -> Bool .
 equal a b = equalGo a b.
-equalGo : unsafe Value -> Value -> Bool .
+equalGo : (a : Value | measure a) -> Value -> Bool .
 equalGo a b = case a of
-    Object ma -> (case b of Object mb -> M.equalBy equalGo ma mb | _ -> False)
+    Object ma -> (case b of Object mb -> (case ma of M.Map _ na ta -> if na != M.size mb then False else treeEq ta mb) | _ -> False)
   | Sequence xs -> (case b of Sequence ys -> allEq xs ys | _ -> False)
   | _ -> a == b.
-allEq : unsafe List Value -> List Value -> Bool .
+allEq : (xs : List Value | measure xs) -> List Value -> Bool .
 allEq xs ys = case xs of
     Nil -> (case ys of Nil -> True | _ -> False)
   | x :: xr -> (case ys of Nil -> False | y :: yr -> if equalGo x y then allEq xr yr else False).
+treeEq : (t : M.Tree String Value | measure t) -> M.Map String Value -> Bool .
+treeEq t mb = case t of
+    M.Leaf -> True
+  | M.Node _ l k v r -> (case M.get k mb of
+        O.None -> False
+      | O.Some v2 -> equalGo v v2 and treeEq l mb and treeEq r mb).
 
 # ---- making a Value --------------------------------------------------------------
 object : List (String, Value) -> Value .
@@ -136,7 +142,7 @@ render : Value -> String .
 render v = strJoin "" (rev (emit v Nil) Nil).
 
 # pieces, newest first
-emit : unsafe Value -> List String -> List String .
+emit : (v : Value | measure v) -> List String -> List String .
 emit v acc = case v of
     Null -> "null" :: acc
   | Boolean b -> (if b then "true" else "false") :: acc
@@ -144,15 +150,18 @@ emit v acc = case v of
   | Real t -> t :: acc
   | Text s -> quote s :: acc
   | Sequence xs -> "]" :: emitItems xs True ("[" :: acc)
-  | Object m -> "\}" :: emitFields (M.entries m) True ("\{" :: acc).
-emitItems : unsafe List Value -> Bool -> List String -> List String .
+  | Object m -> (case m of M.Map _ _ t -> (case emitTree t True ("\{" :: acc) of (_, out) -> "\}" :: out)).
+emitItems : (xs : List Value | measure xs) -> Bool -> List String -> List String .
 emitItems xs first acc = case xs of
     Nil -> acc
   | x :: r -> emitItems r False (emit x (if first then acc else "," :: acc)).
-emitFields : unsafe List (String, Value) -> Bool -> List String -> List String .
-emitFields kvs first acc = case kvs of
-    Nil -> acc
-  | (k, x) :: r -> emitFields r False (emit x (":" :: quote k :: (if first then acc else "," :: acc))).
+emitTree : (t : M.Tree String Value | measure t) -> Bool -> List String -> (Bool, List String) .
+emitTree t first acc = case t of
+    M.Leaf -> (first, acc)
+  | M.Node _ l k x r ->
+      (first1, acc1) = emitTree l first acc;
+      acc2 = emit x (":" :: quote k :: (if first1 then acc1 else "," :: acc1));
+      emitTree r False acc2.
 
 # a JSON string literal: quotes, backslashes and control bytes escaped; UTF-8 passes
 quote : String -> String .
@@ -182,7 +191,7 @@ hexDigit d = chr (if d < 10 then 48 + d else 87 + d).
 # A parser step answers Ok (value, next position) or Err (position, what was
 # expected); `parse` turns the position into a line and a column.
 parse : String -> Result Value String .
-parse s = case value s (skip s 0) of
+parse s = case value (strlen s * 4 + 4) s (skip s 0) of
     Err (at, why) -> Err (located s at why)
   | Ok (v, next) ->
       after = skip s next;
@@ -205,14 +214,16 @@ skipGo s i rem =
   else if S.isSpace (charAt s i) then skipGo s (i + 1) (rem - 1)
   else i.
 
-value : unsafe String -> Int -> Result (Value, Int) (Int, String) .
-value s i =
-  if i >= strlen s then Err (i, "expected a value, found the end of the text")
-  else valueAt s i (charAt s i).
-valueAt : unsafe String -> Int -> Int -> Result (Value, Int) (Int, String) .
-valueAt s i c =
-  if c == 123 then members s (skip s (i + 1)) (M.empty S.compare)
-  else if c == 91 then items s (skip s (i + 1)) Nil
+value : (fuel : Int | measure fuel) -> String -> Int -> Result (Value, Int) (Int, String) .
+value fuel s i =
+  if fuel <= 0 then Err (i, "expected a value, found the end of the text")
+  else if i >= strlen s then Err (i, "expected a value, found the end of the text")
+  else valueAt (fuel - 1) s i (charAt s i).
+valueAt : (fuel : Int | measure fuel) -> String -> Int -> Int -> Result (Value, Int) (Int, String) .
+valueAt fuel s i c =
+  if fuel <= 0 then Err (i, "expected a value")
+  else if c == 123 then members (fuel - 1) s (skip s (i + 1)) (M.empty S.compare)
+  else if c == 91 then items (fuel - 1) s (skip s (i + 1)) Nil
   else if c == 34 then (case stringLit s (i + 1) of Ok (t, next) -> Ok (Text t, next) | Err e -> Err e)
   else case keyword s i of
       O.Some r -> Ok r
@@ -226,40 +237,45 @@ keyword s i =
   else O.None.
 
 # after "[" (and whitespace): items until "]"
-items : unsafe String -> Int -> List Value -> Result (Value, Int) (Int, String) .
-items s i acc =
-  if charAtOr s i == 93 then
+items : (fuel : Int | measure fuel) -> String -> Int -> List Value -> Result (Value, Int) (Int, String) .
+items fuel s i acc =
+  if fuel <= 0 then Err (i, "expected ',' or ']'")
+  else if charAtOr s i == 93 then
     case acc of Nil -> Ok (Sequence Nil, i + 1) | _ -> Err (i, "expected a value after ','")
-  else case value s i of
+  else case value (fuel - 1) s i of
       Err e -> Err e
-    | Ok (v, next) -> itemsSep s (skip s next) (v :: acc).
-itemsSep : unsafe String -> Int -> List Value -> Result (Value, Int) (Int, String) .
-itemsSep s i acc =
-  if charAtOr s i == 44 then items s (skip s (i + 1)) acc
+    | Ok (v, next) -> itemsSep (fuel - 1) s (skip s next) (v :: acc).
+itemsSep : (fuel : Int | measure fuel) -> String -> Int -> List Value -> Result (Value, Int) (Int, String) .
+itemsSep fuel s i acc =
+  if fuel <= 0 then Err (i, "expected ',' or ']'")
+  else if charAtOr s i == 44 then items (fuel - 1) s (skip s (i + 1)) acc
   else if charAtOr s i == 93 then Ok (Sequence (rev acc Nil), i + 1)
   else Err (i, "expected ',' or ']'").
 
 # after "{": "key" : value pairs until "}".  A repeated key keeps the LAST.
-members : unsafe String -> Int -> M.Map String Value -> Result (Value, Int) (Int, String) .
-members s i m =
-  if charAtOr s i == 125 then
+members : (fuel : Int | measure fuel) -> String -> Int -> M.Map String Value -> Result (Value, Int) (Int, String) .
+members fuel s i m =
+  if fuel <= 0 then Err (i, "expected ',' or '}'")
+  else if charAtOr s i == 125 then
     if M.isEmpty m then Ok (Object m, i + 1) else Err (i, "expected a key after ','")
   else if charAtOr s i != 34 then Err (i, "expected a string key")
   else case stringLit s (i + 1) of
       Err e -> Err e
-    | Ok (k, next) -> memberValue s (skip s next) k m.
-memberValue : unsafe String -> Int -> String -> M.Map String Value -> Result (Value, Int) (Int, String) .
-memberValue s i k m =
-  if charAtOr s i != 58 then Err (i, "expected ':'")
-  else case value s (skip s (i + 1)) of
+    | Ok (k, next) -> memberValue (fuel - 1) s (skip s next) k m.
+memberValue : (fuel : Int | measure fuel) -> String -> Int -> String -> M.Map String Value -> Result (Value, Int) (Int, String) .
+memberValue fuel s i k m =
+  if fuel <= 0 then Err (i, "expected ':'")
+  else if charAtOr s i != 58 then Err (i, "expected ':'")
+  else case value (fuel - 1) s (skip s (i + 1)) of
       Err e -> Err e
-    | Ok (v, next) -> membersSep s (skip s next) (M.insert k v m).
-membersSep : unsafe String -> Int -> M.Map String Value -> Result (Value, Int) (Int, String) .
-membersSep s i m =
-  if charAtOr s i == 44 then
+    | Ok (v, next) -> membersSep (fuel - 1) s (skip s next) (M.insert k v m).
+membersSep : (fuel : Int | measure fuel) -> String -> Int -> M.Map String Value -> Result (Value, Int) (Int, String) .
+membersSep fuel s i m =
+  if fuel <= 0 then Err (i, "expected ',' or '}'")
+  else if charAtOr s i == 44 then
     next = skip s (i + 1);
     if charAtOr s next == 125 then Err (next, "expected a key after ','")
-    else members s next m
+    else members (fuel - 1) s next m
   else if charAtOr s i == 125 then Ok (Object m, i + 1)
   else Err (i, "expected ',' or '}'").
 
@@ -405,7 +421,7 @@ fieldsGo fs m = case fs of Nil -> m | (k, v) :: r -> fieldsGo r (M.insert k (fro
 # (a Real has no Wire form: it arrives as its text)
 toWire : Value -> Wire .
 toWire v = toWireGo v.
-toWireGo : unsafe Value -> Wire .
+toWireGo : (v : Value | measure v) -> Wire .
 toWireGo v = case v of
     Null -> WStr ""
   | Boolean b -> WBool b
@@ -413,11 +429,13 @@ toWireGo v = case v of
   | Real t -> WStr t
   | Text t -> WStr t
   | Sequence xs -> WList (valuesGo xs Nil)
-  | Object m -> WRec (pairsGo (M.entries m) Nil).
-valuesGo : unsafe List Value -> List Wire -> List Wire .
+  | Object m -> (case m of M.Map _ _ t -> WRec (rev (treeToPairs t Nil) Nil)).
+valuesGo : (xs : List Value | measure xs) -> List Wire -> List Wire .
 valuesGo xs acc = case xs of Nil -> rev acc Nil | x :: r -> valuesGo r (toWireGo x :: acc).
-pairsGo : unsafe List (String, Value) -> List (String, Wire) -> List (String, Wire) .
-pairsGo kvs acc = case kvs of Nil -> rev acc Nil | (k, x) :: r -> pairsGo r ((k, toWireGo x) :: acc).
+treeToPairs : (t : M.Tree String Value | measure t) -> List (String, Wire) -> List (String, Wire) .
+treeToPairs t acc = case t of
+    M.Leaf -> acc
+  | M.Node _ l k x r -> treeToPairs r ((k, toWireGo x) :: treeToPairs l acc).
 
 # the TEXT a page holds for a value (std/view's client state): a number, true or
 # false, a string as itself, a bare constructor by its name -- what the prelude's

@@ -38,27 +38,32 @@ readWithin ms n s = readGo n (fd s) 100 (Sys.timeUs Unit + ms * 1000).
 
 # deadline 0 = none.  First wait until there is something (no allocation),
 # then read it.
-readGo : unsafe Int -> Int -> Int -> Int -> Result String String .
-readGo n f wait deadline =
-  if OS.ready f then
-    case OS.read f n of
-        Ok bytes -> Ok bytes
-      | Err why -> if why == "again" then readGo n f wait deadline else Err why
-  else if deadline > 0 and Sys.timeUs Unit > deadline then Err "timed out"
-  else _ = Sys.sleepUs wait; readGo n f (backoff wait) deadline.
+readGo : Int -> Int -> Int -> Int -> Result String String .
+readGo n f wait0 deadline =
+  (_, res) = Sys.loop (wait0, Err "again") (fn st ->
+    (wait, _) = st;
+    if OS.ready f then
+      case OS.read f n of
+          Ok bytes -> (False, (wait, Ok bytes))
+        | Err why -> if why == "again" then (True, (wait, Err why)) else (False, (wait, Err why))
+    else if deadline > 0 and Sys.timeUs Unit > deadline then (False, (wait, Err "timed out"))
+    else _ = Sys.sleepUs wait; (True, (backoff wait, Err "again")));
+  res.
 
 backoff : Int -> Int .
 backoff wait = if wait >= 10000 then 10000 else wait * 2.
 
 # everything until the end
 readAll : Stream -> Result String String .
-readAll s = readAllGo s Nil.
-readAllGo : unsafe Stream -> List String -> Result String String .
-readAllGo s acc = case read 65536 s of
-    Err why -> Err why
-  | Ok bytes ->
-      if strlen bytes == 0 then Ok (strJoin "" (rev acc Nil))
-      else readAllGo s (bytes :: acc).
+readAll s =
+  (_, res) = Sys.loop (Nil, Ok "") (fn st ->
+    (acc, _) = st;
+    case read 65536 s of
+        Err why -> (False, (acc, Err why))
+      | Ok bytes ->
+          if strlen bytes == 0 then (False, (Nil, Ok (strJoin "" (rev acc Nil))))
+          else (True, (bytes :: acc, Ok "")));
+  res.
 
 rev : (xs : List a | measure xs) -> List a -> List a .
 rev xs acc = case xs of Nil -> acc | x :: r -> rev r (x :: acc).
@@ -67,14 +72,17 @@ rev xs acc = case xs of Nil -> acc | x :: r -> rev r (x :: acc).
 # ALL of the bytes, however many writes that takes
 write : String -> Stream -> Result Unit String .
 write bytes s = writeGo bytes (fd s) 100.
-writeGo : unsafe String -> Int -> Int -> Result Unit String .
-writeGo bytes f wait =
-  if strlen bytes == 0 then Ok Unit
-  else case OS.write f bytes of
-      Ok took -> writeGo (substr bytes took (strlen bytes - took)) f 100
-    | Err why ->
-        if why != "again" then Err why
-        else _ = Sys.sleepUs wait; writeGo bytes f (backoff wait).
+writeGo : String -> Int -> Int -> Result Unit String .
+writeGo bytes0 f wait0 =
+  (_, _, res) = Sys.loop (bytes0, wait0, Ok Unit) (fn st ->
+    (bytes, wait, _) = st;
+    if strlen bytes == 0 then (False, ("", wait, Ok Unit))
+    else case OS.write f bytes of
+        Ok took -> (True, (substr bytes took (strlen bytes - took), 100, Ok Unit))
+      | Err why ->
+          if why != "again" then (False, (bytes, wait, Err why))
+          else _ = Sys.sleepUs wait; (True, (bytes, backoff wait, Ok Unit)));
+  res.
 
 close : Stream -> Result Unit String .
 close s = OS.close (fd s).
@@ -120,19 +128,23 @@ readUntilWithin : Int -> Int -> String -> Reader -> (Result String String, Reade
 readUntilWithin ms max sep r = untilGo sep r (buffered r) 0 max (Sys.timeUs Unit + ms * 1000).
 # `have`: the bytes buffered; `from`: where an occurrence could still start
 # (no rescanning what was searched)
-untilGo : unsafe String -> Reader -> Int -> Int -> Int -> Int -> (Result String String, Reader) .
-untilGo sep r have from max deadline = case r of Reader s head off pieces w ->
-  at = findSep sep head off pieces have from;
-  if at < 0 or (max > 0 and at > max) then
-    if max > 0 and (at > max or have >= max) then (Err "no separator within {max} bytes", r)
-    else case fillBy deadline w s of
-        Err why -> (Err why, r)
-      | Ok more ->
-          if strlen more == 0 then (Err "closed", r)
-          else untilGo sep (Reader s head off (more :: pieces) w) (have + strlen more) (keep (have - strlen sep + 1)) max deadline
-  else case bufTake at head off pieces of (msg, head2, off2, pieces2) ->
-      (case tidy (bufDrop (strlen sep) head2 off2 pieces2) of (head3, off3, pieces3) ->
-        (Ok msg, Reader s head3 off3 pieces3 w)).
+untilGo : String -> Reader -> Int -> Int -> Int -> Int -> (Result String String, Reader) .
+untilGo sep r0 have0 from0 max deadline =
+  (rFinal, _, _, res) = Sys.loop (r0, have0, from0, Err "closed") (fn st ->
+    (r, have, from, _) = st;
+    case r of Reader s head off pieces w ->
+      at = findSep sep head off pieces have from;
+      if at < 0 or (max > 0 and at > max) then
+        if max > 0 and (at > max or have >= max) then (False, (r, have, from, Err "no separator within {max} bytes"))
+        else case fillBy deadline w s of
+            Err why -> (False, (r, have, from, Err why))
+          | Ok more ->
+              if strlen more == 0 then (False, (r, have, from, Err "closed"))
+              else (True, (Reader s head off (more :: pieces) w, have + strlen more, keep (have - strlen sep + 1), Err "closed"))
+      else case bufTake at head off pieces of (msg, head2, off2, pieces2) ->
+          (case tidy (bufDrop (strlen sep) head2 off2 pieces2) of (head3, off3, pieces3) ->
+            (False, (Reader s head3 off3 pieces3 w, have, from, Ok msg))));
+  (res, rFinal).
 keep : Int -> Int .
 keep n = if n < 0 then 0 else n.
 
@@ -245,16 +257,20 @@ readExactly n r = exactGo (keep n) r (buffered r) 0.
 # the same within `ms` milliseconds (Err "timed out"; see fill for a Poller)
 readExactlyWithin : Int -> Int -> Reader -> (Result String String, Reader) .
 readExactlyWithin ms n r = exactGo (keep n) r (buffered r) (Sys.timeUs Unit + ms * 1000).
-exactGo : unsafe Int -> Reader -> Int -> Int -> (Result String String, Reader) .
-exactGo n r have deadline = case r of Reader s head off pieces w ->
-  if have >= n then
-    case bufTake n head off pieces of (msg, head2, off2, pieces2) ->
-      (case tidy (head2, off2, pieces2) of (head3, off3, pieces3) -> (Ok msg, Reader s head3 off3 pieces3 w))
-  else case fillBy deadline w s of
-      Err why -> (Err why, r)
-    | Ok more ->
-        if strlen more == 0 then (Err "closed", r)
-        else exactGo n (Reader s head off (more :: pieces) w) (have + strlen more) deadline.
+exactGo : Int -> Reader -> Int -> Int -> (Result String String, Reader) .
+exactGo n r0 have0 deadline =
+  (rFinal, _, res) = Sys.loop (r0, have0, Err "closed") (fn st ->
+    (r, have, _) = st;
+    case r of Reader s head off pieces w ->
+      if have >= n then
+        case bufTake n head off pieces of (msg, head2, off2, pieces2) ->
+          (case tidy (head2, off2, pieces2) of (head3, off3, pieces3) -> (False, (Reader s head3 off3 pieces3 w, have, Ok msg)))
+      else case fillBy deadline w s of
+          Err why -> (False, (r, have, Err why))
+        | Ok more ->
+            if strlen more == 0 then (False, (r, have, Err "closed"))
+            else (True, (Reader s head off (more :: pieces) w, have + strlen more, Err "closed")));
+  (res, rFinal).
 
 # what is buffered plus everything until the end
 readRest : Reader -> Result String String .
@@ -269,13 +285,13 @@ readRest r = case r of Reader s head off pieces _ ->
 
 readOn : PL.Poller -> Int -> Stream -> Result String String .
 readOn p n s = readOnGo p n (fd s).
-readOnGo : unsafe PL.Poller -> Int -> Int -> Result String String .
-readOnGo p n f =
+readOnGo : PL.Poller -> Int -> Int -> Result String String .
+readOnGo p n f = Sys.loop (Err "again") (fn _ ->
   case PL.awaitResult f p of
-    Err why -> Err why
+    Err why -> (False, Err why)
   | Ok _ -> (case OS.read f n of
-      Ok bytes -> Ok bytes
-    | Err why -> if why == "again" then readOnGo p n f else Err why).
+      Ok bytes -> (False, Ok bytes)
+    | Err why -> if why == "again" then (True, Err why) else (False, Err why))).
 
 # a Reader whose waits go through a Poller: `readUntil`, `readLine`,
 # `readExactly` and `readRest` work on it unchanged

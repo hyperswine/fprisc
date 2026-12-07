@@ -23,14 +23,15 @@ identity candidate = C.identity candidate.
 # The caller owns this worker and must kill it when the app exits. Start with
 # the loaded version's cursor, not 0, to avoid replaying historical reloads.
 # A read/parse failure keeps the cursor; the next poll retries the snapshot.
-watch : unsafe String -> String -> Int -> Int -> Int -> Unit .
+watch : String -> String -> Int -> Int -> Int -> Unit .
 watch path name cursor port me =
-  _ = Sys.sleepUs 300000;
-  result = poll path name cursor;
-  next = deliver port cursor result;
-  _ = drop result;
-  fresh = AC.boundary me {path = path, name = name, cursor = next, port = port};
-  watch fresh.path fresh.name fresh.cursor fresh.port me.
+  _ = Sys.loop cursor (fn cur ->
+    _ = Sys.sleepUs 300000;
+    result = poll path name cur;
+    next = deliver port cur result;
+    _ = drop result;
+    (True, next));
+  Unit.
 deliver port cursor result = case result of
     Err why -> cursor
   | Ok pair -> deliverPair port pair.
@@ -38,7 +39,7 @@ deliverPair port pair =
   (cursor, candidates) = pair;
   _ = forward port candidates;
   cursor.
-forward : unsafe Int -> List Candidate -> Unit .
+forward : Int -> (candidates : List Candidate | measure candidates) -> Unit .
 forward port candidates = case candidates of
     Nil -> Unit
   | c :: rest -> sendCandidate port c >> forward port rest.
@@ -50,7 +51,7 @@ imageFor path name hash = case poll path name 0 of
     Err why -> Err why
   | Ok pair -> findImage hash pair.
 findImage hash pair = (cursor, candidates) = pair; findCandidate hash candidates.
-findCandidate : unsafe String -> List Candidate -> Result String String .
+findCandidate : String -> (candidates : List Candidate | measure candidates) -> Result String String .
 findCandidate hash candidates = case candidates of
     Nil -> Err "watch: image not published"
   | C.Candidate info path :: rest -> (if info.to == hash

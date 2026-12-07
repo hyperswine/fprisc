@@ -1258,7 +1258,7 @@ cacheFresh key input render frame = case frame of Frame version verify previous 
 
 cacheMany : (a -> String) -> (a -> Node) -> List a -> Frame a -> (List Node, Frame a) .
 cacheMany key render inputs frame = cacheManyGo key render inputs frame Nil.
-cacheManyGo : unsafe (a -> String) -> (a -> Node) -> List a -> Frame a -> List Node -> (List Node, Frame a) .
+cacheManyGo : (a -> String) -> (a -> Node) -> (inputs : List a | measure inputs) -> Frame a -> List Node -> (List Node, Frame a) .
 cacheManyGo key render inputs frame acc = case inputs of
     Nil -> (rev acc, frame)
   | input :: rest -> (case cacheItem (key input) input render frame of (node, next) -> cacheManyGo key render rest next (node :: acc)).

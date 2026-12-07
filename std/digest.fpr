@@ -127,13 +127,13 @@ sha256File : String -> Result String String .
 sha256File path = case OS.open path "r" of
     Err why -> Err why
   | Ok f ->
-      r = fileGo (ST.Stream f) init;
+      r = Sys.loop (Ok init) (fn acc -> case acc of
+          Err why -> (False, Err why)
+        | Ok st -> case ST.read 65536 (ST.Stream f) of
+            Err why -> (False, Err why)
+          | Ok bytes -> if strlen bytes == 0 then (False, Ok st) else (True, Ok (update bytes st)));
       _ = OS.close f;
-      r.
-fileGo : unsafe ST.Stream -> State -> Result String String .
-fileGo s st = case ST.read 65536 s of
-    Err why -> Err why
-  | Ok bytes -> if strlen bytes == 0 then Ok (finish st) else fileGo s (update bytes st).
+      case r of Err why -> Err why | Ok st -> Ok (finish st).
 
 # ---- SHA-1 ---------------------------------------------------------------------------
 # NOT for security: SHA-1 is broken for that.  It is here because protocols

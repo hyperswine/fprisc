@@ -33,15 +33,16 @@ readNow n state = case TlsHost.step (id state) 3 "" n of
 writeNow bytes state = case TlsHost.step (id state) 4 bytes 0 of
     Err why -> (T.WriteFault (T.socketFailure why), state)
   | Ok (code, _, n) -> (if code == 3 then T.Wrote n else T.WriteWait (interest code), state).
-drive : unsafe T.Budget -> Int -> State -> Result Unit T.Failure .
-drive budget op state = case T.resolverGate budget of
-    Err why -> Err why
-  | Ok _ -> (case TlsHost.step (id state) op "" 0 of
-      Err why -> Err (T.socketFailure why)
-    | Ok (code, _, _) -> if code == 3 then T.resolverGate budget else
-        case waitNow (interest code) budget state of
-          (Err why, _) -> Err why
-        | (Ok _, _) -> drive budget op state).
+drive : T.Budget -> Int -> State -> Result Unit T.Failure .
+drive budget op state =
+  Sys.loop (Ok Unit) (fn _ -> case T.resolverGate budget of
+      Err why -> (False, Err why)
+    | Ok _ -> (case TlsHost.step (id state) op "" 0 of
+        Err why -> (False, Err (T.socketFailure why))
+      | Ok (code, _, _) -> if code == 3 then (False, T.resolverGate budget) else
+          case waitNow (interest code) budget state of
+            (Err why, _) -> (False, Err why)
+          | (Ok _, _) -> (True, Ok Unit))).
 # Upgrade consumes the TCP lease on success or failure. Old TCP aliases fail.
 upgrade budget peer trust minimum tcp = upgradeWith 16 budget peer trust minimum tcp.
 upgradeWith capacity budget peer trust minimum tcp = case tcp of

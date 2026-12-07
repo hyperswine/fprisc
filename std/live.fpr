@@ -187,7 +187,7 @@ whole key policy get set enc dec = Field key policy
   (fn db m -> case KV.get key db of
       O.None -> Ok m
     | O.Some v -> (case dec v of Ok x -> Ok (set x m) | Err why -> Err "{key}: {why}")).
-wholeSnap : unsafe String -> (m -> a) -> (a -> J.Value) -> a -> Snap m .
+wholeSnap : String -> (m -> a) -> (a -> J.Value) -> a -> Snap m .
 wholeSnap key get enc x = Snap (fn m -> get m == x) (fn db m -> y = get m; _ = KV.post key (enc y) db; wholeSnap key get enc y).
 
 # A LIST field kept one record per element:
@@ -226,7 +226,7 @@ each policy path keyOf order =
           | Err why -> Err "{base}: {why}")
       | O.Some v -> (case path.dec (J.toWire v) of Ok xs -> Ok (path.set xs m) | Err why -> Err "{base}: {why}")).
 
-eachSnap : unsafe (m -> List a) -> (a -> String) -> (a -> J.Value) -> (String -> String) -> List a -> Snap m .
+eachSnap : (m -> List a) -> (a -> String) -> (a -> J.Value) -> (String -> String) -> List a -> Snap m .
 eachSnap get keyOf one ek xs = Snap (fn m -> get m == xs)
   (fn db m -> ys = get m; _ = diffKeyed db keyOf one ek xs ys; eachSnap get keyOf one ek ys).
 
@@ -362,7 +362,7 @@ serveConfigured cfg app =
 # every durable field's last value, laid over `init`
 restore : List (Field m) -> KV.KvLog -> m -> Result m String .
 restore fields db model = restoreGo fields db model.
-restoreGo : unsafe List (Field m) -> KV.KvLog -> m -> Result m String .
+restoreGo : (fields : List (Field m) | measure fields) -> KV.KvLog -> m -> Result m String .
 restoreGo fields db model = case fields of
   Nil -> Ok model
 | Field _ _ _ back :: r -> (case back db model of
@@ -372,21 +372,24 @@ restoreGo fields db model = case fields of
 # each field's first snapshot, taken against the store: written = 0, so a field's
 # first change is due at once whatever its policy.  What differs from the store
 # is POSTED; `KV.trySync` says whether it was written.
-start : unsafe List (Field m) -> KV.KvLog -> m -> M.Map String (Int, Snap m, Bool) -> M.Map String (Int, Snap m, Bool) .
+start : (fields : List (Field m) | measure fields) -> KV.KvLog -> m -> M.Map String (Int, Snap m, Bool) -> M.Map String (Int, Snap m, Bool) .
 start fields db model saved = case fields of
     Nil -> saved
   | Field key _ first _ :: r -> start r db model (M.insert key (0, first db model, False) saved).
 
 # ---- the register: the model's single writer ---------------------------------------------
-register : unsafe Int -> TCP.Listener -> Rs -> A.Tidy -> String .
-register me listener st0 t0 = case A.tidy me (st0, t0) of (st, t) ->
-  m = receive me;
-  (from, q) = m;
-  next = handle me from q st;
-  _ = drop m;
-  (case next of
-      O.Some st2 -> register me listener st2 t
-    | O.None -> _ = TCP.stop listener; "stopped").
+register : Int -> TCP.Listener -> Rs -> A.Tidy -> String .
+register me listener stInit tInit =
+  _ = Sys.loop (stInit, tInit) (fn pair -> case pair of (st0, t0) ->
+    case A.tidy me (st0, t0) of (st, t) ->
+      m = receive me;
+      (from, q) = m;
+      next = handle me from q st;
+      _ = drop m;
+      (case next of
+          O.Some st2 -> (True, (st2, t))
+        | O.None -> _ = TCP.stop listener; (False, (st, t))));
+  "stopped".
 
 # None = stop serving
 handle : Int -> Int -> Reg -> Rs -> O.Option Rs .
@@ -433,7 +436,7 @@ advance me ev st = case st of Rs cfg app model sessions nextSid db saved tickers
        else O.Some (startTickers me (Rs cfg app model2 sessions nextSid db saved2 tickers (version + 1) told2)))).
 
 # tell every session's writer that has not already been told; answers who has now been told
-broadcast : unsafe Int -> M.Map Int Int -> (sids : List Int | measure sids) -> Int -> M.Map Int Bool -> M.Map Int Bool .
+broadcast : Int -> M.Map Int Int -> (sids : List Int | measure sids) -> Int -> M.Map Int Bool -> M.Map Int Bool .
 broadcast me sessions sids version told = case sids of
     Nil -> told
   | sid :: r ->
@@ -441,7 +444,7 @@ broadcast me sessions sids version told = case sids of
       else case M.get sid sessions of
           O.Some w -> _ = A.sendSure me w (Changed version); broadcast me sessions r version (M.insert sid True told)
         | O.None -> broadcast me sessions r version told.
-goodbye : unsafe List Int -> Unit .
+goodbye : (writers : List Int | measure writers) -> Unit .
 goodbye writers = case writers of Nil -> Unit | w :: r -> _ = send w Stop; goodbye r.
 
 # ---- durable fields ------------------------------------------------------------------------
@@ -452,7 +455,7 @@ goodbye writers = case writers of Nil -> Unit | w :: r -> _ = send w Stop; goodb
 # the next event: the register sends itself a SaveDue for when the window ends.
 persist : Int -> List (Field m) -> KV.KvLog -> m -> M.Map String (Int, Snap m, Bool) -> M.Map String (Int, Snap m, Bool) .
 persist me fields db model saved = persistGo me fields db model saved (Sys.timeUs Unit / 1000).
-persistGo : unsafe Int -> List (Field m) -> KV.KvLog -> m -> M.Map String (Int, Snap m, Bool) -> Int -> M.Map String (Int, Snap m, Bool) .
+persistGo : Int -> (fields : List (Field m) | measure fields) -> KV.KvLog -> m -> M.Map String (Int, Snap m, Bool) -> Int -> M.Map String (Int, Snap m, Bool) .
 persistGo me fields db model saved now = case fields of
     Nil -> saved
   | Field key policy _ _ :: r -> (case M.get key saved of
@@ -475,7 +478,7 @@ settled key saved = case M.get key saved of
 # everything that changed, whatever the policy says
 flush : List (Field m) -> KV.KvLog -> m -> M.Map String (Int, Snap m, Bool) -> Unit .
 flush fields db model saved = flushGo fields db model saved.
-flushGo : unsafe List (Field m) -> KV.KvLog -> m -> M.Map String (Int, Snap m, Bool) -> Unit .
+flushGo : (fields : List (Field m) | measure fields) -> KV.KvLog -> m -> M.Map String (Int, Snap m, Bool) -> Unit .
 flushGo fields db model saved = case fields of
     Nil -> Unit
   | Field key _ _ _ :: r ->
@@ -669,17 +672,18 @@ without ms name xs = case xs of Nil -> Nil | (m, n) :: r -> (if m == ms and n ==
 
 # a request to the register, answered within 10 s: a register that does not
 # answer in time is a named failure of the asker, not an actor held for ever
-ask : unsafe Int -> Int -> q -> r .
+ask : Int -> Int -> q -> r .
 ask me reg q = case A.askSureWithin 10000 me reg q of
     Ok r -> r
   | Err why -> error "live: the register did not answer: {why}".
-ticker : unsafe Int -> Int -> String -> Int -> Unit .
+ticker : Int -> Int -> String -> Int -> Unit .
 ticker reg ms key self =
-  _ = Sys.sleepUs (ms * 1000);
-  r = ask self reg (TickDue ms key);
-  again = (case r of Wanted True -> True | _ -> False);
-  _ = drop r;
-  (if again then ticker reg ms key self else Unit).
+  Sys.loop Unit (fn _ ->
+    _ = Sys.sleepUs (ms * 1000);
+    r = ask self reg (TickDue ms key);
+    again = (case r of Wanted True -> True | _ -> False);
+    _ = drop r;
+    (again, Unit)).
 
 # ---- one connection ----------------------------------------------------------------------------
 connection reg poller cfg app conn peer = case H.readRequest conn of
@@ -733,7 +737,7 @@ reading reg codec writer sid r0 conn t0 = case A.tidy (myself 0) (r0, t0) of (r,
 # Both actors are pinned to this hart (spawnWith above), so killing the writer
 # after a bounded drain cannot race a write on another hart. A peer that stops
 # reading must not hold the TCP handler forever. Writer sends no replies here.
-writerFinished : unsafe Int -> Int -> Unit .
+writerFinished : Int -> Int -> Unit .
 writerFinished me writer =
   deadline = Sys.timeUs Unit + 2000000;
   sent = A.sendSureUntil deadline me writer Stop;
@@ -764,33 +768,36 @@ writerStart patches reg app conn self = case receive self of
 Wr cache view = Type (Wr (List String) (List String) Int Bool Int cache view).
 # `app` is spelled out: this loop renders through it, so a bare `a` promised
 # the caller any type at all for something it projects `.view` from.
-writing : unsafe Int -> Int -> { view : Int -> p -> cache -> ((List String, List String), cache), same : p -> p -> Bool | r } -> ST.Stream -> Int -> Int -> Wr cache p -> A.Tidy -> Unit .
-writing patches reg app conn sid self w0 t0 = case A.tidy self (w0, t0) of (Wr s d seen asked latest cache view, t) ->
-  m = receive self;
-  (case m of
-      Changed v ->
-        _ = drop m;
-        (if v <= seen or asked then writing patches reg app conn sid self (Wr s d seen asked (if v > latest then v else latest) cache view) t
-         else _ = A.sendSure self reg (self, Pull sid); writing patches reg app conn sid self (Wr s d seen True v cache view) t)
-    | Model v view2 ->
-        more = latest > v;
-        _ = (if more then A.sendSure self reg (self, Pull sid) else True);
-        (if app.same view2 view then
-           # nothing this session shows has changed: no render, nothing on the wire
-           _ = drop m;
-           writing patches reg app conn sid self (Wr s d v more latest cache view) t
-         else (case app.view sid view2 cache of ((s2, d2), cache2) ->
-           sent = (if s2 == s then (case delta d d2 0 Nil of Nil -> Ok Unit | changes -> WS.sendText (strJoin "" ("\{\"d\":\{" :: strJoin "," (rev changes Nil) :: "}}" :: Nil)) conn)
-                   else WS.sendText (structural patches s d s2 d2) conn);
-           s3 = keep s2;
-           d3 = keep d2;
-           cache3 = keep cache2;
-           view3 = keep view2;
-           _ = drop m;
-           (case sent of Ok _ -> writing patches reg app conn sid self (Wr s3 d3 v more latest cache3 view3) t | Err _ -> Unit)))
-    | Pong payload -> _ = WS.sendPong payload conn; _ = drop m; writing patches reg app conn sid self (Wr s d seen asked latest cache view) t
-    | Push text -> _ = WS.sendText text conn; _ = drop m; writing patches reg app conn sid self (Wr s d seen asked latest cache view) t
-    | _ -> _ = WS.sendClose 1001 conn; Unit).
+writing : Int -> Int -> { view : Int -> p -> cache -> ((List String, List String), cache), same : p -> p -> Bool | r } -> ST.Stream -> Int -> Int -> Wr cache p -> A.Tidy -> Unit .
+writing patches reg app conn sid self wInit tInit =
+  _ = Sys.loop (wInit, tInit) (fn pair -> case pair of (w0, t0) ->
+    case A.tidy self (w0, t0) of (Wr s d seen asked latest cache view, t) ->
+      m = receive self;
+      (case m of
+          Changed v ->
+            _ = drop m;
+            (if v <= seen or asked then (True, (Wr s d seen asked (if v > latest then v else latest) cache view, t))
+             else _ = A.sendSure self reg (self, Pull sid); (True, (Wr s d seen True v cache view, t)))
+        | Model v view2 ->
+            more = latest > v;
+            _ = (if more then A.sendSure self reg (self, Pull sid) else True);
+            (if app.same view2 view then
+               # nothing this session shows has changed: no render, nothing on the wire
+               _ = drop m;
+               (True, (Wr s d v more latest cache view, t))
+             else (case app.view sid view2 cache of ((s2, d2), cache2) ->
+               sent = (if s2 == s then (case delta d d2 0 Nil of Nil -> Ok Unit | changes -> WS.sendText (strJoin "" ("\{\"d\":\{" :: strJoin "," (rev changes Nil) :: "}}" :: Nil)) conn)
+                       else WS.sendText (structural patches s d s2 d2) conn);
+               s3 = keep s2;
+               d3 = keep d2;
+               cache3 = keep cache2;
+               view3 = keep view2;
+               _ = drop m;
+               (case sent of Ok _ -> (True, (Wr s3 d3 v more latest cache3 view3, t)) | Err _ -> (False, (Wr s3 d3 v more latest cache3 view3, t)))))
+        | Pong payload -> _ = WS.sendPong payload conn; _ = drop m; (True, (Wr s d seen asked latest cache view, t))
+        | Push text -> _ = WS.sendText text conn; _ = drop m; (True, (Wr s d seen asked latest cache view, t))
+        | _ -> _ = WS.sendClose 1001 conn; (False, (Wr s d seen asked latest cache view, t))));
+  Unit.
 
 full : List String -> List String -> String .
 full s d = strJoin "" ("\{\"s\":" :: J.render (J.strings s) :: ",\"d\":" :: J.render (J.strings d) :: "}" :: Nil).
@@ -905,17 +912,19 @@ stampsGo paths acc = case paths of
     Nil -> rev acc Nil
   | p :: r -> stampsGo r ((p, (case OS.stat p of Ok (_, size, mtime) -> mtime * 1000003 + size | Err _ -> 0)) :: acc).
 
-watcher : unsafe Int -> { watch : List String, rebuild : List String | r } -> List (String, Int) -> Int -> Unit .
-watcher reg cfg seen self =
-  _ = Sys.sleepUs 300000;
-  now = stamps cfg.watch;
-  (if now == seen then watcher reg cfg seen self
-   else
-     _ = Sys.stderr "live: a source changed; rebuilding\n";
-     (case P.run cfg.rebuild of
-         Ok r -> (if r.status == 0 then _ = A.sendSure self reg (0, Reload); Unit
-                  else _ = Sys.stderr "live: the rebuild FAILED; still serving the old program\n{r.out}{r.err}\n"; watcher reg cfg now self)
-       | Err why -> _ = Sys.stderr "live: cannot run the rebuild: {why}\n"; watcher reg cfg now self)).
+watcher : Int -> { watch : List String, rebuild : List String | r } -> List (String, Int) -> Int -> Unit .
+watcher reg cfg seenInit self =
+  _ = Sys.loop seenInit (fn seen ->
+    _ = Sys.sleepUs 300000;
+    now = stamps cfg.watch;
+    (if now == seen then (True, seen)
+     else
+       _ = Sys.stderr "live: a source changed; rebuilding\n";
+       (case P.run cfg.rebuild of
+           Ok r -> (if r.status == 0 then _ = A.sendSure self reg (0, Reload); (False, now)
+                    else _ = Sys.stderr "live: the rebuild FAILED; still serving the old program\n{r.out}{r.err}\n"; (True, now))
+         | Err why -> _ = Sys.stderr "live: cannot run the rebuild: {why}\n"; (True, now))));
+  Unit.
 
 # a config to start from: Live.defaults |> change what you need
 defaults = { address = "127.0.0.1", port = 8080, title = "Live", store = "live.kvlog", journal = True,

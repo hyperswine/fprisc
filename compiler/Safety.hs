@@ -87,7 +87,7 @@ trustedLibraryPaths = do
 
 -- On-demand per-file trust check for Sol scripts and the REPL. Resolves and
 -- canonicalizes only the approved library entries whose filename matches the
--- imported module (typically 1-4 files instead of all 88 approvedLibraries).
+-- imported module (typically 1-4 files instead of all approvedLibraries).
 trustedLibraryChecker :: IO (FilePath -> IO Bool)
 trustedLibraryChecker = do
   roots <- homeRoots

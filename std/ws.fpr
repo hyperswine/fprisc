@@ -25,10 +25,10 @@ L = use "list".
 
 Message = Type (Text String | Binary String | Ping String | Closed Int | Failed String).
 
-rev : unsafe List a -> List a -> List a .
+rev : (xs : List a | measure xs) -> List a -> List a .
 rev xs acc = case xs of Nil -> acc | x :: r -> rev r (x :: acc).
 
-headerOf : unsafe String -> List (String, String) -> O.Option String .
+headerOf : String -> (hs : List (String, String) | measure hs) -> O.Option String .
 headerOf name hs = case hs of
     Nil -> O.None
   | (k, v) :: r -> (if k == name then O.Some v else headerOf name r).
@@ -82,25 +82,28 @@ sendPong : String -> ST.Stream -> Result Unit String .
 sendPong payload conn = ST.write (frame 10 payload) conn.
 
 # kind: the opcode of the message being assembled (0 = none); parts newest first
-receiveGo : unsafe Bool -> Int -> ST.Reader -> ST.Stream -> Int -> List String -> (Message, ST.Reader) .
-receiveGo auto maxBytes r conn kind parts =
-  remaining = if maxBytes > 0 then maxBytes - total parts else 0 - 1;
-  if L.length parts >= 65536 then refuse auto 1009 conn r else
-  case readFrameWith remaining r of (res, r2) ->
-  (case res of
-      Err "message too large" -> refuse auto 1009 conn r2
-    | Err why -> ((if why == "closed" then Closed 1006 else Failed why), r2)
-    | Ok (fin, opcode, masked, payload) ->
-        (if not masked then refuse auto 1002 conn r2
-         else if opcode == 8 then _ = (if auto then sendClose 1000 conn else Ok Unit); (Closed (closeCode payload), r2)
-         else if opcode == 9 then (if auto then _ = sendPong payload conn; receiveGo auto maxBytes r2 conn kind parts else (Ping payload, r2))
-         else if opcode == 10 then receiveGo auto maxBytes r2 conn kind parts
-         else if opcode == 0 and kind == 0 then refuse auto 1002 conn r2
-         else if opcode != 0 and kind != 0 then refuse auto 1002 conn r2
-         else if opcode > 2 then refuse auto 1003 conn r2
-         else if maxBytes > 0 and total parts + strlen payload > maxBytes then refuse auto 1009 conn r2
-         else if fin then (done (if opcode == 0 then kind else opcode) (strJoin "" (rev (payload :: parts) Nil)), r2)
-         else receiveGo auto maxBytes r2 conn (if opcode == 0 then kind else opcode) (payload :: parts))).
+receiveGo : Bool -> Int -> ST.Reader -> ST.Stream -> Int -> List String -> (Message, ST.Reader) .
+receiveGo auto maxBytes r0 conn kind0 parts0 =
+  (rFinal, _, _, msg) = Sys.loop (r0, kind0, parts0, Closed 1006) (fn st ->
+    (r, kind, parts, _) = st;
+    remaining = if maxBytes > 0 then maxBytes - total parts else 0 - 1;
+    if L.length parts >= 65536 then (case refuse auto 1009 conn r of (m, rx) -> (False, (rx, kind, parts, m))) else
+    case readFrameWith remaining r of (res, r2) ->
+    (case res of
+        Err "message too large" -> (case refuse auto 1009 conn r2 of (m, rx) -> (False, (rx, kind, parts, m)))
+      | Err why -> (False, (r2, kind, parts, if why == "closed" then Closed 1006 else Failed why))
+      | Ok (fin, opcode, masked, payload) ->
+          (if not masked then (case refuse auto 1002 conn r2 of (m, rx) -> (False, (rx, kind, parts, m)))
+           else if opcode == 8 then _ = (if auto then sendClose 1000 conn else Ok Unit); (False, (r2, kind, parts, Closed (closeCode payload)))
+           else if opcode == 9 then (if auto then _ = sendPong payload conn; (True, (r2, kind, parts, Closed 1006)) else (False, (r2, kind, parts, Ping payload)))
+           else if opcode == 10 then (True, (r2, kind, parts, Closed 1006))
+           else if opcode == 0 and kind == 0 then (case refuse auto 1002 conn r2 of (m, rx) -> (False, (rx, kind, parts, m)))
+           else if opcode != 0 and kind != 0 then (case refuse auto 1002 conn r2 of (m, rx) -> (False, (rx, kind, parts, m)))
+           else if opcode > 2 then (case refuse auto 1003 conn r2 of (m, rx) -> (False, (rx, kind, parts, m)))
+           else if maxBytes > 0 and total parts + strlen payload > maxBytes then (case refuse auto 1009 conn r2 of (m, rx) -> (False, (rx, kind, parts, m)))
+           else if fin then (False, (r2, kind, parts, done (if opcode == 0 then kind else opcode) (strJoin "" (rev (payload :: parts) Nil))))
+           else (True, (r2, if opcode == 0 then kind else opcode, payload :: parts, Closed 1006)))));
+  (msg, rFinal).
 
 refuse : Bool -> Int -> ST.Stream -> ST.Reader -> (Message, ST.Reader) .
 refuse auto code conn r = _ = (if auto then sendClose code conn else Ok Unit); (Closed code, r).
@@ -110,7 +113,7 @@ done kind bytes = if kind == 1 then Text bytes else Binary bytes.
 
 total : List String -> Int .
 total parts = totalGo parts 0.
-totalGo : unsafe List String -> Int -> Int .
+totalGo : (parts : List String | measure parts) -> Int -> Int .
 totalGo parts n = case parts of Nil -> n | p :: r -> totalGo r (n + strlen p).
 
 closeCode : String -> Int .
@@ -139,14 +142,18 @@ lengthThenWith limit fin opcode masked len7 r =
           Err why -> (Err why, r2)
         | Ok n -> if (len7 == 126 and n < 126) or (len7 == 127 and n < 65536) then (Err "noncanonical frame length", r2) else bodyThenWith limit fin opcode masked n r2))).
 
-beInt : unsafe String -> Int -> Int -> Int .
-beInt s i acc = if i >= strlen s then acc else beInt s (i + 1) (acc * 256 + charAt s i).
+beInt : String -> Int -> Int -> Int .
+beInt s i acc = beIntGo s i (strlen s - i) acc.
+beIntGo : String -> Int -> (rem : Int | measure rem) -> Int -> Int .
+beIntGo s i rem acc = if rem <= 0 then acc else beIntGo s (i + 1) (rem - 1) (acc * 256 + charAt s i).
 
-beLength : unsafe String -> Int -> Int -> Result Int String .
-beLength bytes at n = if at >= strlen bytes then Ok n else
+beLength : String -> Int -> Int -> Result Int String .
+beLength bytes at n = beLengthGo bytes at (strlen bytes - at) n.
+beLengthGo : String -> Int -> (rem : Int | measure rem) -> Int -> Result Int String .
+beLengthGo bytes at rem n = if rem <= 0 then Ok n else
   byte = charAt bytes at;
   maxLen = 2 ^ 62 - 1;
-  if n > (maxLen - byte) / 256 then Err "message too large" else beLength bytes (at + 1) (n * 256 + byte).
+  if n > (maxLen - byte) / 256 then Err "message too large" else beLengthGo bytes (at + 1) (rem - 1) (n * 256 + byte).
 bodyThenWith limit fin opcode masked n r = if (opcode >= 8 and (not fin or n > 125)) or n < 0 then (Err "invalid control frame", r) else
   if opcode < 8 and limit >= 0 and n > limit then (Err "message too large", r) else bodyThen fin opcode masked n r.
 bodyThen fin opcode masked n r =
@@ -158,5 +165,5 @@ bodyThen fin opcode masked n r =
 # XOR with the 4-byte key, built in pieces and joined once
 unmask : String -> String -> String .
 unmask key data = strJoin "" (unmaskGo key data (strlen data - 1) Nil).
-unmaskGo : unsafe String -> String -> Int -> List String -> List String .
+unmaskGo : String -> String -> (i : Int | measure (i + 1)) -> List String -> List String .
 unmaskGo key data i acc = if i < 0 then acc else unmaskGo key data (i - 1) (chr (bxor (charAt data i) (charAt key (band i 3))) :: acc).

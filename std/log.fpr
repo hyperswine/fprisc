@@ -153,10 +153,14 @@ write : Sink -> String -> Result Sink String .
 write s bytes = case s of Sink p fd size -> (case writeAll fd bytes of
     Ok _ -> Ok (Sink p fd (size + strlen bytes))
   | Err why -> Err why).
-writeAll : unsafe Int -> String -> Result Unit String .
-writeAll fd s = case OS.write fd s of
-    Err why -> Err why
-  | Ok n -> if n >= strlen s then Ok Unit else writeAll fd (substr s n (strlen s - n)).
+writeAll : Int -> String -> Result Unit String .
+writeAll fd s0 =
+  (_, res) = Sys.loop (s0, Ok Unit) (fn st ->
+    (s, _) = st;
+    case OS.write fd s of
+        Err why -> (False, (s, Err why))
+      | Ok n -> if n >= strlen s then (False, ("", Ok Unit)) else (True, (substr s n (strlen s - n), Ok Unit)));
+  res.
 
 # the size is no longer known (after a failed write)
 unknown : Sink -> Sink .

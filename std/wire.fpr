@@ -101,27 +101,25 @@ text : String -> Enc -> List String -> (List String, Enc) .
 text s e acc = str (internStrings e) s e acc.
 
 # ---- a Wire ----
-wire : unsafe Wire -> Enc -> List String -> (List String, Enc) .
+wire : (w : Wire | measure w) -> Enc -> List String -> (List String, Enc) .
 wire w e acc = case w of
     WInt n -> (int n acc, e)
   | WBool b -> (chr (if b then tTrue else tFalse) :: acc, e)
   | WStr s -> text s e acc
   | WList xs -> wires xs e (varint (listLen xs) (chr tList :: acc))
   | WRec fs -> fields fs e (varint (listLen fs) (chr tRec :: acc))
-  | WCon c xs -> conArgs xs (name c e (chr tCon :: acc)).
-conArgs : unsafe List Wire -> (List String, Enc) -> (List String, Enc) .
-conArgs xs got = case got of (acc, e) -> wires xs e (varint (listLen xs) acc).
-wires : unsafe List Wire -> Enc -> List String -> (List String, Enc) .
+  | WCon c xs -> (case name c e (chr tCon :: acc) of (acc2, e2) -> wires xs e2 (varint (listLen xs) acc2)).
+wires : (xs : List Wire | measure xs) -> Enc -> List String -> (List String, Enc) .
 wires xs e acc = case xs of
     Nil -> (acc, e)
   | x :: r -> (case wire x e acc of (acc2, e2) -> wires r e2 acc2).
-fields : unsafe List (String, Wire) -> Enc -> List String -> (List String, Enc) .
+fields : (fs : List (String, Wire) | measure fs) -> Enc -> List String -> (List String, Enc) .
 fields fs e acc = case fs of
     Nil -> (acc, e)
   | (k, v) :: r -> (case name k e acc of (acc2, e2) -> (case wire v e2 acc2 of (acc3, e3) -> fields r e3 acc3)).
 
 # ---- a Json.Value (lossless: null and reals have tags of their own) ----
-value : unsafe J.Value -> Enc -> List String -> (List String, Enc) .
+value : (v : J.Value | measure v) -> Enc -> List String -> (List String, Enc) .
 value v e acc = case v of
     J.Null -> (chr tNull :: acc, e)
   | J.Boolean b -> (chr (if b then tTrue else tFalse) :: acc, e)
@@ -129,15 +127,19 @@ value v e acc = case v of
   | J.Real t -> (bytes t (chr tReal :: acc), e)
   | J.Text s -> text s e acc
   | J.Sequence xs -> values xs e (varint (listLen xs) (chr tList :: acc))
-  | J.Object m -> members (M.entries m) e (varint (M.size m) (chr tRec :: acc)).
-values : unsafe List J.Value -> Enc -> List String -> (List String, Enc) .
+  | J.Object m -> (case m of M.Map _ n t -> memberTree t e (varint n (chr tRec :: acc))).
+values : (xs : List J.Value | measure xs) -> Enc -> List String -> (List String, Enc) .
 values xs e acc = case xs of
     Nil -> (acc, e)
   | x :: r -> (case value x e acc of (acc2, e2) -> values r e2 acc2).
-members : unsafe List (String, J.Value) -> Enc -> List String -> (List String, Enc) .
-members kvs e acc = case kvs of
-    Nil -> (acc, e)
-  | (k, v) :: r -> (case name k e acc of (acc2, e2) -> (case value v e2 acc2 of (acc3, e3) -> members r e3 acc3)).
+memberTree : (t : M.Tree String J.Value | measure t) -> Enc -> List String -> (List String, Enc) .
+memberTree t e acc = case t of
+    M.Leaf -> (acc, e)
+  | M.Node _ l k v r ->
+      (acc1, e1) = memberTree l e acc;
+      (acc2, e2) = name k e1 acc1;
+      (acc3, e3) = value v e2 acc2;
+      memberTree r e3 acc3.
 
 # the pieces of one payload, as a String (and the encoder after it)
 join : (List String, Enc) -> (String, Enc) .
@@ -192,22 +194,25 @@ strDef s p n d tag =
   else Bad "wire: expected a string, found tag {tag}".
 
 getWire : Dec -> String -> Int -> Got Wire .
-getWire d s at = wireAt s at d.
-wireAt : unsafe String -> Int -> Dec -> Got Wire .
-wireAt s at d =
-  if at >= strlen s then Bad "wire: truncated value"
-  else wireTag s at d (charAt s at).
-wireTag : unsafe String -> Int -> Dec -> Int -> Got Wire .
-wireTag s at d tag = case tag of
+getWire d s at = wireAt ((strlen s - at) * 4 + 4) s at d.
+wireAt : (fuel : Int | measure fuel) -> String -> Int -> Dec -> Got Wire .
+wireAt fuel s at d =
+  if fuel <= 0 then Bad "wire: truncated value"
+  else if at >= strlen s then Bad "wire: truncated value"
+  else wireTag (fuel - 1) s at d (charAt s at).
+wireTag : (fuel : Int | measure fuel) -> String -> Int -> Dec -> Int -> Got Wire .
+wireTag fuel s at d tag =
+  if fuel <= 0 then Bad "wire: truncated value"
+  else case tag of
     0 -> intGot (varAt s (at + 1) 0 0) False d WInt
   | 1 -> intGot (varAt s (at + 1) 0 0) True d WInt
   | 2 -> Got (WBool False) (at + 1) d
   | 3 -> Got (WBool True) (at + 1) d
-  | 8 -> (case varAt s (at + 1) 0 0 of Err why -> Bad why | Ok (n, p) -> wireList s p d n Nil)
-  | 9 -> (case varAt s (at + 1) 0 0 of Err why -> Bad why | Ok (n, p) -> wireFields s p d n Nil)
+  | 8 -> (case varAt s (at + 1) 0 0 of Err why -> Bad why | Ok (n, p) -> wireList (fuel - 1) s p d n Nil)
+  | 9 -> (case varAt s (at + 1) 0 0 of Err why -> Bad why | Ok (n, p) -> wireFields (fuel - 1) s p d n Nil)
   | 10 -> (case strAt s (at + 1) d of
         Bad why -> Bad why
-      | Got c p d2 -> (case varAt s p 0 0 of Err why -> Bad why | Ok (n, q) -> wireCon c s q d2 n Nil))
+      | Got c p d2 -> (case varAt s p 0 0 of Err why -> Bad why | Ok (n, q) -> wireCon (fuel - 1) c s q d2 n Nil))
   | _ ->
       if tag == tText or tag == tRef or tag == tDef then
         case strAt s at d of Bad why -> Bad why | Got t p d2 -> Got (WStr t) p d2
@@ -216,51 +221,59 @@ intGot : Result (Int, Int) String -> Bool -> Dec -> (Int -> a) -> Got a .
 intGot r neg d k = case r of
     Err why -> Bad why
   | Ok (m, p) -> Got (k (if neg then 0 - m - 1 else m)) p d.
-wireList : unsafe String -> Int -> Dec -> Int -> List Wire -> Got Wire .
-wireList s at d n acc =
-  if n == 0 then Got (WList (rev acc Nil)) at d
-  else case wireAt s at d of Bad why -> Bad why | Got w p d2 -> wireList s p d2 (n - 1) (w :: acc).
-wireCon : unsafe String -> String -> Int -> Dec -> Int -> List Wire -> Got Wire .
-wireCon c s at d n acc =
-  if n == 0 then Got (WCon c (rev acc Nil)) at d
-  else case wireAt s at d of Bad why -> Bad why | Got w p d2 -> wireCon c s p d2 (n - 1) (w :: acc).
-wireFields : unsafe String -> Int -> Dec -> Int -> List (String, Wire) -> Got Wire .
-wireFields s at d n acc =
-  if n == 0 then Got (WRec (rev acc Nil)) at d
+wireList : (fuel : Int | measure fuel) -> String -> Int -> Dec -> Int -> List Wire -> Got Wire .
+wireList fuel s at d n acc =
+  if fuel <= 0 then Bad "wire: truncated value"
+  else if n == 0 then Got (WList (rev acc Nil)) at d
+  else case wireAt (fuel - 1) s at d of Bad why -> Bad why | Got w p d2 -> wireList (fuel - 1) s p d2 (n - 1) (w :: acc).
+wireCon : (fuel : Int | measure fuel) -> String -> String -> Int -> Dec -> Int -> List Wire -> Got Wire .
+wireCon fuel c s at d n acc =
+  if fuel <= 0 then Bad "wire: truncated value"
+  else if n == 0 then Got (WCon c (rev acc Nil)) at d
+  else case wireAt (fuel - 1) s at d of Bad why -> Bad why | Got w p d2 -> wireCon (fuel - 1) c s p d2 (n - 1) (w :: acc).
+wireFields : (fuel : Int | measure fuel) -> String -> Int -> Dec -> Int -> List (String, Wire) -> Got Wire .
+wireFields fuel s at d n acc =
+  if fuel <= 0 then Bad "wire: truncated value"
+  else if n == 0 then Got (WRec (rev acc Nil)) at d
   else case strAt s at d of
       Bad why -> Bad why
-    | Got k p d2 -> (case wireAt s p d2 of Bad why -> Bad why | Got w q d3 -> wireFields s q d3 (n - 1) ((k, w) :: acc)).
+    | Got k p d2 -> (case wireAt (fuel - 1) s p d2 of Bad why -> Bad why | Got w q d3 -> wireFields (fuel - 1) s q d3 (n - 1) ((k, w) :: acc)).
 
 getValue : Dec -> String -> Int -> Got J.Value .
-getValue d s at = valueAt s at d.
-valueAt : unsafe String -> Int -> Dec -> Got J.Value .
-valueAt s at d =
-  if at >= strlen s then Bad "wire: truncated value"
-  else valueTag s at d (charAt s at).
-valueTag : unsafe String -> Int -> Dec -> Int -> Got J.Value .
-valueTag s at d tag = case tag of
+getValue d s at = valueAt ((strlen s - at) * 4 + 4) s at d.
+valueAt : (fuel : Int | measure fuel) -> String -> Int -> Dec -> Got J.Value .
+valueAt fuel s at d =
+  if fuel <= 0 then Bad "wire: truncated value"
+  else if at >= strlen s then Bad "wire: truncated value"
+  else valueTag (fuel - 1) s at d (charAt s at).
+valueTag : (fuel : Int | measure fuel) -> String -> Int -> Dec -> Int -> Got J.Value .
+valueTag fuel s at d tag =
+  if fuel <= 0 then Bad "wire: truncated value"
+  else case tag of
     0 -> intGot (varAt s (at + 1) 0 0) False d J.Integer
   | 1 -> intGot (varAt s (at + 1) 0 0) True d J.Integer
   | 2 -> Got (J.Boolean False) (at + 1) d
   | 3 -> Got (J.Boolean True) (at + 1) d
   | 4 -> Got J.Null (at + 1) d
-  | 8 -> (case varAt s (at + 1) 0 0 of Err why -> Bad why | Ok (n, p) -> valueList s p d n Nil)
-  | 9 -> (case varAt s (at + 1) 0 0 of Err why -> Bad why | Ok (n, p) -> valueMembers s p d n (M.empty S.compare))
+  | 8 -> (case varAt s (at + 1) 0 0 of Err why -> Bad why | Ok (n, p) -> valueList (fuel - 1) s p d n Nil)
+  | 9 -> (case varAt s (at + 1) 0 0 of Err why -> Bad why | Ok (n, p) -> valueMembers (fuel - 1) s p d n (M.empty S.compare))
   | 11 -> (case strAt s at d of Bad why -> Bad why | Got t p d2 -> Got (J.Real t) p d2)
   | _ ->
       if tag == tText or tag == tRef or tag == tDef then
         case strAt s at d of Bad why -> Bad why | Got t p d2 -> Got (J.Text t) p d2
       else Bad "wire: no Json value has tag {tag}".
-valueList : unsafe String -> Int -> Dec -> Int -> List J.Value -> Got J.Value .
-valueList s at d n acc =
-  if n == 0 then Got (J.Sequence (rev acc Nil)) at d
-  else case valueAt s at d of Bad why -> Bad why | Got v p d2 -> valueList s p d2 (n - 1) (v :: acc).
-valueMembers : unsafe String -> Int -> Dec -> Int -> M.Map String J.Value -> Got J.Value .
-valueMembers s at d n m =
-  if n == 0 then Got (J.Object m) at d
+valueList : (fuel : Int | measure fuel) -> String -> Int -> Dec -> Int -> List J.Value -> Got J.Value .
+valueList fuel s at d n acc =
+  if fuel <= 0 then Bad "wire: truncated value"
+  else if n == 0 then Got (J.Sequence (rev acc Nil)) at d
+  else case valueAt (fuel - 1) s at d of Bad why -> Bad why | Got v p d2 -> valueList (fuel - 1) s p d2 (n - 1) (v :: acc).
+valueMembers : (fuel : Int | measure fuel) -> String -> Int -> Dec -> Int -> M.Map String J.Value -> Got J.Value .
+valueMembers fuel s at d n m =
+  if fuel <= 0 then Bad "wire: truncated value"
+  else if n == 0 then Got (J.Object m) at d
   else case strAt s at d of
       Bad why -> Bad why
-    | Got k p d2 -> (case valueAt s p d2 of Bad why -> Bad why | Got v q d3 -> valueMembers s q d3 (n - 1) (M.insert k v m)).
+    | Got k p d2 -> (case valueAt (fuel - 1) s p d2 of Bad why -> Bad why | Got v q d3 -> valueMembers (fuel - 1) s q d3 (n - 1) (M.insert k v m)).
 
 getInt : String -> Int -> Got Int .
 getInt s at =
@@ -313,20 +326,23 @@ frames s =
   else if charAt s 4 != version then Err "wire: unknown version {charAt s 4}"
   else case levelOf (charAt s 5) of
       Err why -> Err why
-    | Ok level -> Ok (framesGo s headerSize level Nil).
-framesGo : unsafe String -> Int -> Level -> List String -> Stream .
-framesGo s at level acc =
-  if at >= strlen s then Stream level (rev acc Nil) 0
+    | Ok level -> Ok (framesGo (strlen s + 1) s headerSize level Nil).
+framesGo : (fuel : Int | measure fuel) -> String -> Int -> Level -> List String -> Stream .
+framesGo fuel s at level acc =
+  if fuel <= 0 then Stream level (rev acc Nil) (strlen s - at)
+  else if at >= strlen s then Stream level (rev acc Nil) 0
   else case varAt s at 0 0 of
       Err _ -> Stream level (rev acc Nil) (strlen s - at)
     | Ok (n, p) ->
         if p + n + 4 > strlen s then Stream level (rev acc Nil) (strlen s - at)
-        else frameCheck s at p n level acc.
-frameCheck : unsafe String -> Int -> Int -> Int -> Level -> List String -> Stream .
-frameCheck s at p n level acc =
-  chunk = substr s p n;
-  if adler chunk == u32At s (p + n) then framesGo s (p + n + 4) level (chunk :: acc)
-  else Stream level (rev acc Nil) (strlen s - at).
+        else frameCheck (fuel - 1) s at p n level acc.
+frameCheck : (fuel : Int | measure fuel) -> String -> Int -> Int -> Int -> Level -> List String -> Stream .
+frameCheck fuel s at p n level acc =
+  if fuel <= 0 then Stream level (rev acc Nil) (strlen s - at)
+  else
+    chunk = substr s p n;
+    if adler chunk == u32At s (p + n) then framesGo (fuel - 1) s (p + n + 4) level (chunk :: acc)
+    else Stream level (rev acc Nil) (strlen s - at).
 
 # ---- one value, whole: a header and one frame ---------------------------------------------
 pickle : Level -> { enc : a -> Wire | r } -> a -> String .

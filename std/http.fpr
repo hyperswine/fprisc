@@ -160,19 +160,21 @@ responseFrom ls body = case ls of
 finish status hs body = case headerGo "transfer-encoding" hs of
     O.Some enc ->
       if S.contains "chunked" (S.toLower enc) then
-        case dechunk body 0 Nil of Ok b -> Ok { status = status, headers = hs, body = b } | Err e -> Err e
+        case dechunk (strlen body + 1) body 0 Nil of Ok b -> Ok { status = status, headers = hs, body = b } | Err e -> Err e
       else Ok { status = status, headers = hs, body = body }
   | O.None -> Ok { status = status, headers = hs, body = body }.
 
-dechunk : unsafe String -> Int -> List String -> Result String String .
-dechunk s i acc =
-  eol = strIndexFrom "\r\n" s i;
-  if eol < 0 then Err "malformed chunked body"
-  else case hexSize s i (eol - i) 0 of
-      O.None -> Err "malformed chunk size"
-    | O.Some n ->
-        if n == 0 then Ok (strJoin "" (L.reverse acc))
-        else dechunk s (eol + 2 + n + 2) (substr s (eol + 2) n :: acc).
+dechunk : (fuel : Int | measure fuel) -> String -> Int -> List String -> Result String String .
+dechunk fuel s i acc =
+  if fuel <= 0 then Err "malformed chunked body"
+  else
+    eol = strIndexFrom "\r\n" s i;
+    if eol < 0 then Err "malformed chunked body"
+    else case hexSize s i (eol - i) 0 of
+        O.None -> Err "malformed chunk size"
+      | O.Some n ->
+          if n == 0 then Ok (strJoin "" (L.reverse acc))
+          else dechunk (fuel - 1) s (eol + 2 + n + 2) (substr s (eol + 2) n :: acc).
 hexSize : String -> Int -> (rem : Int | measure rem) -> Int -> O.Option Int .
 hexSize s i rem acc =
   if rem <= 0 then O.Some acc
@@ -272,17 +274,19 @@ exchange budget options method head body conn = case T.writeAll budget head conn
   | (Ok _, c) -> case T.writeAll budget body c of
       (Err (why, _), c2) -> (Err why, c2)
     | (Ok _, c2) -> readResponse budget options method 0 "" c2.
-line : unsafe T.Budget -> Int -> String -> T.Connection s -> (Result String T.Failure, String, T.Connection s) .
+line : T.Budget -> Int -> String -> T.Connection s -> (Result String T.Failure, String, T.Connection s) .
 line budget limit pending conn =
-  at = strIndexOf "\r\n" pending;
-  if at >= 0 then if at + 2 > limit then (invalid "HTTP line exceeds limit", pending, conn)
-    else (Ok (S.left at pending), S.dropLeft (at + 2) pending, conn)
-  else if strlen pending >= limit then (invalid "HTTP line exceeds limit", pending, conn) else
-    room = limit - strlen pending;
-    case T.readSome budget (if room < 4096 then room else 4096) conn of
-      (Err (why, _), c) -> (Err why, pending, c)
-    | (Ok bytes, c) -> if bytes == "" then (Err T.EndOfStream, pending, c) else line budget limit (pending + bytes) c.
-headers : unsafe T.Budget -> Int -> Int -> List (String, String) -> String -> T.Connection s -> (Result (List (String, String)) T.Failure, String, T.Connection s) .
+  Sys.loop (Err T.EndOfStream, pending, conn) (fn st -> case st of (_, cur, c0) ->
+    at = strIndexOf "\r\n" cur;
+    if at >= 0 then
+      if at + 2 > limit then (False, (invalid "HTTP line exceeds limit", cur, c0))
+      else (False, (Ok (S.left at cur), S.dropLeft (at + 2) cur, c0))
+    else if strlen cur >= limit then (False, (invalid "HTTP line exceeds limit", cur, c0)) else
+      room = limit - strlen cur;
+      case T.readSome budget (if room < 4096 then room else 4096) c0 of
+        (Err (why, _), c) -> (False, (Err why, cur, c))
+      | (Ok bytes, c) -> if bytes == "" then (False, (Err T.EndOfStream, cur, c)) else (True, (Err T.EndOfStream, cur + bytes, c))).
+headers : T.Budget -> Int -> (count : Int | measure (101 - count)) -> List (String, String) -> String -> T.Connection s -> (Result (List (String, String)) T.Failure, String, T.Connection s) .
 headers budget left count acc pending conn = if count > 100 then (invalid "too many HTTP headers", pending, conn) else
   case line budget left pending conn of
     (Err why, rest, c) -> (Err why, rest, c)
@@ -292,7 +296,7 @@ headers budget left count acc pending conn = if count > 100 then (invalid "too m
       value = if at < 0 then "" else S.dropLeft (at + 1) raw;
       if at < 1 or not (token key) or not (fieldValue value 0) then (invalid "malformed HTTP header", rest, c) else
       headers budget (left - strlen raw - 2) (count + 1) ((S.toLower key, S.trim value) :: acc) rest c.
-readResponse : unsafe T.Budget -> Options -> String -> Int -> String -> T.Connection s -> (Result {status : Int, headers : List (String, String), body : String} T.Failure, T.Connection s) .
+readResponse : T.Budget -> Options -> String -> (interim : Int | measure (8 - interim)) -> String -> T.Connection s -> (Result {status : Int, headers : List (String, String), body : String} T.Failure, T.Connection s) .
 readResponse budget options method interim pending conn = case line budget options.headerBytes pending conn of
     (Err why, _, c) -> (Err why, c)
   | (Ok statusLine, rest, c) ->
@@ -304,8 +308,9 @@ readResponse budget options method interim pending conn = case line budget optio
         case headers budget (options.headerBytes - strlen statusLine - 2) 0 Nil rest c of
           (Err why, _, c2) -> (Err why, c2)
         | (Ok hs, body, c2) -> if code >= 100 and code < 200 then
-            if code == 101 or interim >= 8 then (invalid "unsupported HTTP upgrade or excessive interim responses", c2) else
-            readResponse budget options method (interim + 1) body c2
+            if code == 101 then (invalid "unsupported HTTP upgrade or excessive interim responses", c2)
+            else if interim >= 8 then (invalid "unsupported HTTP upgrade or excessive interim responses", c2)
+            else readResponse budget options method (interim + 1) body c2
           else if method == "HEAD" or code == 204 or code == 304 then (Ok {status = code, headers = hs, body = ""}, c2) else
             (result, c3) = readBody budget options hs body c2;
             (case result of Err why -> Err why | Ok bytes -> Ok {status = code, headers = hs, body = bytes}, c3).
@@ -324,12 +329,16 @@ exact budget n pending conn = if strlen pending >= n then (Ok (S.left n pending)
   case T.readExactly budget (n - strlen pending) conn of
     (Err (why, _), c) -> (Err why, "", c)
   | (Ok bytes, c) -> (Ok (pending + bytes), "", c).
-untilEnd : unsafe T.Budget -> Int -> Int -> List String -> T.Connection s -> (Result String T.Failure, T.Connection s) .
-untilEnd budget limit count acc conn = if count > limit then (invalid "HTTP body exceeds limit", conn) else
-  room = limit - count;
-  case T.readSome budget (if room < 4096 then room + 1 else 4096) conn of
-    (Err (why, _), c) -> (Err why, c)
-  | (Ok bytes, c) -> if bytes == "" then (Ok (strJoin "" (L.reverse acc)), c) else untilEnd budget limit (count + strlen bytes) (bytes :: acc) c.
+untilEnd : T.Budget -> Int -> Int -> List String -> T.Connection s -> (Result String T.Failure, T.Connection s) .
+untilEnd budget limit count0 acc0 conn0 =
+  case Sys.loop (Err T.EndOfStream, count0, acc0, conn0) (fn st -> case st of (_, count, acc, conn) ->
+    if count > limit then (False, (invalid "HTTP body exceeds limit", count, acc, conn)) else
+      room = limit - count;
+      case T.readSome budget (if room < 4096 then room + 1 else 4096) conn of
+        (Err (why, _), c) -> (False, (Err why, count, acc, c))
+      | (Ok bytes, c) -> if bytes == "" then (False, (Ok (strJoin "" (L.reverse acc)), count, acc, c))
+          else (True, (Err T.EndOfStream, count + strlen bytes, bytes :: acc, c))) of
+    (res, _, _, c) -> (res, c).
 chunkSize text =
   semicolon = strIndexOf ";" text;
   digits = if semicolon < 0 then text else S.left semicolon text;
@@ -341,7 +350,7 @@ hexGo text i rem n hi =
     d = E.hexVal (charAt text i);
     if d < 0 or n > (hi - d) / 16 then invalid "invalid HTTP chunk size"
     else hexGo text (i + 1) (rem - 1) (n * 16 + d) hi.
-chunked : unsafe T.Budget -> Options -> Int -> Int -> List String -> String -> T.Connection s -> (Result String T.Failure, T.Connection s) .
+chunked : T.Budget -> Options -> Int -> (chunks : Int | measure (65536 - chunks)) -> List String -> String -> T.Connection s -> (Result String T.Failure, T.Connection s) .
 chunked budget options count chunks acc pending conn = if chunks >= 65536 then (invalid "too many HTTP chunks", conn) else
   case line budget options.headerBytes pending conn of
     (Err why, _, c) -> (Err why, c)

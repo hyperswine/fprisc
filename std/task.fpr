@@ -20,7 +20,7 @@ mapWithin ms f xs = mapBoundedWithin ms 0 f xs.
 mapBoundedWithin ms limit f xs = case A.deadlineAfter ms of
     Err why -> Err why
   | Ok deadline -> start deadline limit f xs.
-start : unsafe Int -> Int -> (a -> b) -> List a -> Result (List b) String .
+start : Int -> Int -> (a -> b) -> List a -> Result (List b) String .
 start deadline limit f xs = if limit < 0 then Err "task: invalid concurrency limit" else
   me = myself 0;
   collector = spawn (join me deadline limit f xs);
@@ -63,7 +63,7 @@ collect me parent state =
     | Waiting -> _ = Sys.sleepUs 100; (True, state)
     | Ready w i value ->
         (True, (xs, next, remove w active, count - 1, M.insert i value done)).
-poll : unsafe Int -> List (Int, Int) -> JoinPoll .
+poll : Int -> (active : List (Int, Int) | measure active) -> JoinPoll .
 poll me active = case active of
     Nil -> Waiting
   | (w, i) :: rest -> case receiveFromNow me w of
@@ -71,11 +71,11 @@ poll me active = case active of
       | Ok m ->
           (index, value) = m;
           if index == i then Ready w i value else Failed "worker {i}: invalid completion".
-remove : unsafe Int -> List (Int, Int) -> List (Int, Int) .
+remove : Int -> (active : List (Int, Int) | measure active) -> List (Int, Int) .
 remove worker active = case active of
     Nil -> Nil
   | (w, i) :: rest -> if w == worker then rest else (w, i) :: remove worker rest.
-cancel : unsafe List (Int, Int) -> Unit .
+cancel : (active : List (Int, Int) | measure active) -> Unit .
 cancel active = case active of
     Nil -> Unit
   | (w, i) :: rest -> _ = kill w; cancel rest.

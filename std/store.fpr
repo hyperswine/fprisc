@@ -90,7 +90,7 @@ shardPath dir idx = "{dir}/shard-{idx}.log".
 
 # every existing shard starts at once (they load in parallel), then the front
 # learns their counts and starts serving
-frontStart : unsafe Int -> { dir : String, span : Int, key : a -> Int, codec : { enc : List a -> Wire, dec : Wire -> Result (List a) String | r } | q } -> O.Option Format -> List Int -> Unit .
+frontStart : Int -> { dir : String, span : Int, key : a -> Int, codec : { enc : List a -> Wire, dec : Wire -> Result (List a) String | r } | q } -> O.Option Format -> List Int -> Unit .
 frontStart self cfg want idxs =
   shards = L.fold (fn m idx -> M.insert idx (spawnShard cfg want idx) m) (M.empty Ord.int) idxs;
   counts = L.fold (fn m idx -> (case M.get idx shards of
@@ -102,7 +102,7 @@ spawnShard cfg want idx = A.spawnWith (A.Dynamic 64) (fn self -> shardStart self
 
 # a request to the front or a shard, answered within 10 s: one that does not
 # answer in time is a named failure of the caller, not a caller held for ever
-ask : unsafe Int -> Int -> q -> r .
+ask : Int -> Int -> q -> r .
 ask me a q = case A.askSureWithin 10000 me a q of
     Ok r -> r
   | Err why -> error "store: no answer: {why}".
@@ -162,7 +162,7 @@ total counts = M.fold (fn acc k n -> acc + n) 0 counts.
 
 # which shards hold [skip, skip + take) of the collection, greatest key first:
 # shards are walked from the highest index down, each counting its entries
-plan : unsafe M.Map Int Int -> List (Int, Int) -> Int -> Int -> List (Int, Int, Int) -> List (Int, Int, Int) .
+plan : M.Map Int Int -> (counts : List (Int, Int) | measure counts) -> Int -> Int -> List (Int, Int, Int) -> List (Int, Int, Int) .
 plan shards counts skip take acc = if take <= 0 then L.reverse acc
   else (case counts of
       Nil -> L.reverse acc
@@ -175,7 +175,7 @@ plan shards counts skip take acc = if take <= 0 then L.reverse acc
              | O.None -> plan shards rest 0 take acc))).
 
 # ---- a shard -----------------------------------------------------------------------------
-shardStart : unsafe Int -> { dir : String, span : Int, key : a -> Int, codec : { enc : List a -> Wire, dec : Wire -> Result (List a) String | r } | q } -> O.Option Format -> Int -> Unit .
+shardStart : Int -> { dir : String, span : Int, key : a -> Int, codec : { enc : List a -> Wire, dec : Wire -> Result (List a) String | r } | q } -> O.Option Format -> Int -> Unit .
 shardStart self cfg want idx =
   path = shardPath cfg.dir idx;
   (entries, lines, fmt0, d, size) = load cfg path;
@@ -189,11 +189,11 @@ shardStart self cfg want idx =
 batch = 1024.
 
 # one batch a turn: Sys.loop frees the turn's garbage and keeps the shard's state
-shard : unsafe Int -> { dir : String, span : Int, key : a -> Int, codec : { enc : List a -> Wire, dec : Wire -> Result (List a) String | r } | q } -> Sh -> Unit .
+shard : Int -> { dir : String, span : Int, key : a -> Int, codec : { enc : List a -> Wire, dec : Wire -> Result (List a) String | r } | q } -> Sh -> Unit .
 shard self cfg st0 =
   _ = Sys.loop st0 (shardTurn self cfg);
   Unit.
-shardTurn : unsafe Int -> { dir : String, span : Int, key : a -> Int, codec : { enc : List a -> Wire, dec : Wire -> Result (List a) String | r } | q } -> Sh -> (Bool, Sh) .
+shardTurn : Int -> { dir : String, span : Int, key : a -> Int, codec : { enc : List a -> Wire, dec : Wire -> Result (List a) String | r } | q } -> Sh -> (Bool, Sh) .
 shardTurn self cfg st =
   first = receive self;
   items = drain self (batch - 1) (item first :: Nil);
@@ -205,22 +205,21 @@ item msg =
   out = (from, keep q);
   _ = drop msg;
   out.
-drain : unsafe Int -> Int -> List (Int, Sreq) -> List (Int, Sreq) .
+drain : Int -> (more : Int | measure more) -> List (Int, Sreq) -> List (Int, Sreq) .
 drain self more acc =
   if more <= 0 then L.reverse acc
   else case receiveNow self of
       Ok m -> drain self (more - 1) (item m :: acc)
     | Err _ -> L.reverse acc.
 
-runBatch : unsafe Int -> { dir : String, span : Int, key : a -> Int, codec : { enc : List a -> Wire, dec : Wire -> Result (List a) String | r } | q } -> Sh -> List (Int, Sreq) -> List (Int, Sreq) -> Sh .
+runBatch : Int -> { dir : String, span : Int, key : a -> Int, codec : { enc : List a -> Wire, dec : Wire -> Result (List a) String | r } | q } -> Sh -> (items : List (Int, Sreq) | measure items) -> List (Int, Sreq) -> Sh .
 runBatch self cfg st items pending = case items of
     Nil -> flush self cfg st pending
   | (from, q) :: r -> (case q of
       SPut _ -> runBatch self cfg st r ((from, q) :: pending)
     | SRemove _ -> runBatch self cfg st r ((from, q) :: pending)
-    | _ -> readThen self cfg (flush self cfg st pending) from q r).
-readThen self cfg st from q r = case serveShard cfg q st of
-  (st2, ans) -> _ = A.sendSure self from ans; runBatch self cfg st2 r Nil.
+    | _ -> (case serveShard cfg q (flush self cfg st pending) of
+        (st2, ans) -> _ = A.sendSure self from ans; runBatch self cfg st2 r Nil)).
 
 # the writes of one run: applied in order, appended in one write, each writer
 # answered with the count and the version after ITS write; then, if superseded
@@ -234,7 +233,7 @@ written self cfg st answers =
   compactIf cfg st.
 
 # each write against the entries; the records to append, in order, and the answers
-applyAll : unsafe { dir : String, span : Int, key : a -> Int, codec : { enc : List a -> Wire, dec : Wire -> Result (List a) String | r } | q } -> Sh -> List (Int, Sreq) -> List (Int, O.Option a) -> List (Int, Int, Int) -> (Sh, List (Int, O.Option a), List (Int, Int, Int)) .
+applyAll : { dir : String, span : Int, key : a -> Int, codec : { enc : List a -> Wire, dec : Wire -> Result (List a) String | r } | q } -> Sh -> (items : List (Int, Sreq) | measure items) -> List (Int, O.Option a) -> List (Int, Int, Int) -> (Sh, List (Int, O.Option a), List (Int, Int, Int)) .
 applyAll cfg st items recs answers = case items of
     Nil -> (st, L.reverse recs, L.reverse answers)
   | (from, q) :: r -> (case st of Sh entries lines fmt want enc sink ver -> (case q of
@@ -281,7 +280,7 @@ appendTo cfg st recs = case st of Sh entries lines fmt want enc sink ver -> (cas
   (bytes, enc2) -> (case LF.write sink bytes of
       Err why -> error "store: cannot append to {LF.path sink}: {why}"
     | Ok s2 -> Sh entries lines fmt want enc2 s2 ver)).
-encodeAll : unsafe { dir : String, span : Int, key : a -> Int, codec : { enc : List a -> Wire, dec : Wire -> Result (List a) String | r } | q } -> Format -> W.Enc -> List (Int, O.Option a) -> List String -> (String, W.Enc) .
+encodeAll : { dir : String, span : Int, key : a -> Int, codec : { enc : List a -> Wire, dec : Wire -> Result (List a) String | r } | q } -> Format -> W.Enc -> (recs : List (Int, O.Option a) | measure recs) -> List String -> (String, W.Enc) .
 encodeAll cfg fmt enc recs acc = case recs of
     Nil -> (strJoin "" (L.reverse acc), enc)
   | (k, mx) :: r -> (case encodeRec cfg fmt enc k mx of (b, enc2) -> encodeAll cfg fmt enc2 r (b :: acc)).
@@ -312,7 +311,7 @@ compactIf cfg st = case st of Sh entries lines fmt want enc sink ver ->
 serialise cfg fmt entries = case fmt of
     Lines -> (strJoin "" (L.map (fn kv -> (case kv of (k, v) -> (case encodeRec cfg Lines (W.encoder W.Fast) k (O.Some v) of (b, _) -> b))) (M.entries entries)), W.encoder W.Fast)
   | _ -> serialiseFrames cfg fmt (W.encoder (levelOf fmt)) (M.entries entries) (W.header (levelOf fmt) :: Nil).
-serialiseFrames : unsafe { dir : String, span : Int, key : a -> Int, codec : { enc : List a -> Wire, dec : Wire -> Result (List a) String | r } | q } -> Format -> W.Enc -> List (Int, a) -> List String -> (String, W.Enc) .
+serialiseFrames : { dir : String, span : Int, key : a -> Int, codec : { enc : List a -> Wire, dec : Wire -> Result (List a) String | r } | q } -> Format -> W.Enc -> (kvs : List (Int, a) | measure kvs) -> List String -> (String, W.Enc) .
 serialiseFrames cfg fmt enc kvs acc = case kvs of
     Nil -> (strJoin "" (L.reverse acc), enc)
   | (k, v) :: r -> (case encodeRec cfg fmt enc k (O.Some v) of (b, enc2) -> serialiseFrames cfg fmt enc2 r (b :: acc)).
@@ -337,7 +336,7 @@ loadFrames cfg bytes = case W.frames bytes of
     Err _ -> (M.empty Ord.int, 0, Lines, W.decoder Unit, 0)
   | Ok (W.Stream level fs bad) -> (case framesGo cfg fs (W.decoder Unit) (M.empty Ord.int) of
       (m, d) -> (m, L.length fs, formatOf level, d, strlen bytes - bad)).
-framesGo : unsafe { dir : String, span : Int, key : a -> Int, codec : { enc : List a -> Wire, dec : Wire -> Result (List a) String | r } | q } -> List String -> W.Dec -> M.Map Int a -> (M.Map Int a, W.Dec) .
+framesGo : { dir : String, span : Int, key : a -> Int, codec : { enc : List a -> Wire, dec : Wire -> Result (List a) String | r } | q } -> (fs : List String | measure fs) -> W.Dec -> M.Map Int a -> (M.Map Int a, W.Dec) .
 framesGo cfg fs d m = case fs of
     Nil -> (m, d)
   | p :: r -> (case W.getInt p 0 of

@@ -44,9 +44,11 @@ rev xs acc = case xs of Nil -> acc | x :: r -> rev r (x :: acc).
 
 # all of stdin's remaining lines
 readLines : Unit -> List String .
-readLines u = readGo Nil.
-readGo : unsafe List String -> List String .
-readGo acc = case Sys.readLine Unit of Ok l -> readGo (l :: acc) | Err _ -> rev acc Nil.
+readLines u =
+  res = Sys.loop Nil (fn acc -> case Sys.readLine Unit of
+      Ok l -> (True, l :: acc)
+    | Err _ -> (False, acc));
+  rev res Nil.
 
 writeLine : String -> Unit .
 writeLine s = print s.

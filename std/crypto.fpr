@@ -9,14 +9,15 @@ CryptoHost.randomBegin : Int -> Int -> Result Int String .
 CryptoHost.poll : Int -> Result (Bool, String) String .
 CryptoHost.close : Int -> Result Unit String .
 
-await : unsafe T.Budget -> Int -> Result (Bool, String) String .
+await : T.Budget -> Int -> Result (Bool, String) String .
 await budget id =
-  case T.resolverGate budget of
-    Err _ -> Err "native crypto deadline/cancellation"
-  | Ok _ ->
-      case CryptoHost.poll id of
-        Err "again" -> _ = T.resolverNap budget; await budget id
-    | answer -> answer.
+  Sys.loop (Err "again") (fn _ ->
+    case T.resolverGate budget of
+      Err _ -> (False, Err "native crypto deadline/cancellation")
+    | Ok _ ->
+        case CryptoHost.poll id of
+          Err "again" -> _ = T.resolverNap budget; (True, Err "again")
+        | answer -> (False, answer)).
 
 finish budget begun =
   case begun of

@@ -95,60 +95,65 @@ attemptRead budget n conn = if n <= 0 then (Err (Invalid "read attempt size must
         | ReadFault why -> (case failed why c of (reason, c2) -> (Err (reason, ""), c2))
         | ReadWait interest -> (Ok step, c))).
 readSome : Budget -> Int -> Connection s -> (Result String (Failure, String), Connection s) .
-readSome budget n conn = if n < 0 then (Err (Invalid "negative read size", ""), conn) else someGo budget n conn.
-someGo : unsafe Budget -> Int -> Connection s -> (Result String (Failure, String), Connection s) .
-someGo budget n conn = case gate budget conn of
-    Err why -> (case failed why conn of (reason, next) -> (Err (reason, ""), next))
-  | Ok _ -> if n == 0 then (Ok "", conn) else (case conn of
-      Shut _ -> (Err (Closed, ""), conn)
-    | Open backend s chunk -> (case backend of Backend read _ _ _ _ _ _ ->
-        ask = if n < chunk then n else chunk;
-        (step, next) = read ask s;
-        c = Open backend next chunk;
-        case step of
-          Data bytes -> if strlen bytes == 0 or strlen bytes > ask then (Err (DriverViolation "invalid read progress", ""), c)
-            else finishRead budget bytes c
-        | End -> finishRead budget "" c
-        | ReadFault why -> (case failed why c of (reason, next) -> (Err (reason, ""), next))
-        | ReadWait interest -> (case pause budget interest c of
-            (Err why, c2) -> (case failed why c2 of (reason, next) -> (Err (reason, ""), next))
-          | (Ok _, c2) -> someGo budget n c2))).
+readSome budget n conn = if n < 0 then (Err (Invalid "negative read size", ""), conn) else
+  Sys.loop (Ok "", conn) (fn st ->
+    (_, cur) = st;
+    case gate budget cur of
+      Err why -> (False, case failed why cur of (reason, next) -> (Err (reason, ""), next))
+    | Ok _ -> if n == 0 then (False, (Ok "", cur)) else (case cur of
+        Shut _ -> (False, (Err (Closed, ""), cur))
+      | Open backend s chunk -> (case backend of Backend read _ _ _ _ _ _ ->
+          ask = if n < chunk then n else chunk;
+          (step, next) = read ask s;
+          c = Open backend next chunk;
+          case step of
+            Data bytes -> (False, if strlen bytes == 0 or strlen bytes > ask then (Err (DriverViolation "invalid read progress", ""), c)
+              else finishRead budget bytes c)
+          | End -> (False, finishRead budget "" c)
+          | ReadFault why -> (False, case failed why c of (reason, next2) -> (Err (reason, ""), next2))
+          | ReadWait interest -> (case pause budget interest c of
+              (Err why, c2) -> (False, case failed why c2 of (reason, next2) -> (Err (reason, ""), next2))
+            | (Ok _, c2) -> (True, (Ok "", c2)))))).
 finishRead : Budget -> String -> Connection s -> (Result String (Failure, String), Connection s) .
 finishRead budget bytes conn = case gate budget conn of Ok _ -> (Ok bytes, conn) | Err why -> (case failed why conn of (reason, next) -> (Err (reason, bytes), next)).
 
 readExactly : Budget -> Int -> Connection s -> (Result String (Failure, String), Connection s) .
-readExactly budget n conn = if n < 0 then (Err (Invalid "negative read size", ""), conn) else exactGo budget n Nil conn.
-exactGo : unsafe Budget -> Int -> List String -> Connection s -> (Result String (Failure, String), Connection s) .
-exactGo budget left acc conn = case readSome budget left conn of
-    (Err (why, consumed), c2) -> (Err (why, strJoin "" (L.reverse (consumed :: acc))), c2)
-  | (Ok bytes, c2) -> if left == 0 then (Ok (strJoin "" (L.reverse acc)), c2) else
-      if strlen bytes == 0 then (Err (EndOfStream, strJoin "" (L.reverse acc)), c2) else
-      if strlen bytes == left then (Ok (strJoin "" (L.reverse (bytes :: acc))), c2)
-      else exactGo budget (left - strlen bytes) (bytes :: acc) c2.
+readExactly budget n conn = if n < 0 then (Err (Invalid "negative read size", ""), conn) else
+  (_, _, res, finalConn) = Sys.loop (n, Nil, Ok "", conn) (fn st ->
+    (left, acc, _, cur) = st;
+    case readSome budget left cur of
+      (Err (why, consumed), c2) -> (False, (0, Nil, Err (why, strJoin "" (L.reverse (consumed :: acc))), c2))
+    | (Ok bytes, c2) -> if left == 0 then (False, (0, Nil, Ok (strJoin "" (L.reverse acc)), c2)) else
+        if strlen bytes == 0 then (False, (0, Nil, Err (EndOfStream, strJoin "" (L.reverse acc)), c2)) else
+        if strlen bytes == left then (False, (0, Nil, Ok (strJoin "" (L.reverse (bytes :: acc))), c2))
+        else (True, (left - strlen bytes, bytes :: acc, Ok "", c2)));
+  (res, finalConn).
 
 # Errors include the number of bytes committed. Retrying from byte zero can
 # duplicate an MQTT packet; the caller must account for this prefix.
 writeAll : Budget -> String -> Connection s -> (Result Int (Failure, Int), Connection s) .
-writeAll budget bytes conn = writeGo budget bytes 0 conn.
-writeGo : unsafe Budget -> String -> Int -> Connection s -> (Result Int (Failure, Int), Connection s) .
-writeGo budget bytes sent conn = case gate budget conn of
-    Err why -> (case failed why conn of (reason, next) -> (Err (reason, sent), next))
-  | Ok _ -> if sent == strlen bytes then (Ok sent, conn) else (case conn of
-      Shut _ -> (Err (Closed, sent), conn)
-    | Open backend s chunk -> (case backend of Backend _ write _ _ _ _ _ ->
-        left = strlen bytes - sent;
-        ask = if left < chunk then left else chunk;
-        (step, next) = write (substr bytes sent ask) s;
-        c = Open backend next chunk;
-        case step of
-          Wrote n -> if n <= 0 or n > ask then (Err (DriverViolation "invalid write progress", sent), c)
-            else (case gate budget c of
-                Err why -> (case failed why c of (reason, next) -> (Err (reason, sent + n), next))
-              | Ok _ -> if sent + n == strlen bytes then (Ok (sent + n), c) else writeGo budget bytes (sent + n) c)
-        | WriteFault why -> (case failed why c of (reason, next) -> (Err (reason, sent), next))
-        | WriteWait interest -> (case pause budget interest c of
-            (Err why, c2) -> (case failed why c2 of (reason, next) -> (Err (reason, sent), next))
-          | (Ok _, c2) -> writeGo budget bytes sent c2))).
+writeAll budget bytes conn =
+  (_, res, finalConn) = Sys.loop (0, Ok 0, conn) (fn st ->
+    (sent, _, cur) = st;
+    case gate budget cur of
+      Err why -> (False, case failed why cur of (reason, next) -> (sent, Err (reason, sent), next))
+    | Ok _ -> if sent == strlen bytes then (False, (sent, Ok sent, cur)) else (case cur of
+        Shut _ -> (False, (sent, Err (Closed, sent), cur))
+      | Open backend s chunk -> (case backend of Backend _ write _ _ _ _ _ ->
+          left = strlen bytes - sent;
+          ask = if left < chunk then left else chunk;
+          (step, next) = write (substr bytes sent ask) s;
+          c = Open backend next chunk;
+          case step of
+            Wrote n -> if n <= 0 or n > ask then (False, (sent, Err (DriverViolation "invalid write progress", sent), c))
+              else (case gate budget c of
+                  Err why -> (False, case failed why c of (reason, next2) -> (sent + n, Err (reason, sent + n), next2))
+                | Ok _ -> if sent + n == strlen bytes then (False, (sent + n, Ok (sent + n), c)) else (True, (sent + n, Ok 0, c)))
+          | WriteFault why -> (False, case failed why c of (reason, next2) -> (sent, Err (reason, sent), next2))
+          | WriteWait interest -> (case pause budget interest c of
+              (Err why, c2) -> (False, case failed why c2 of (reason, next2) -> (sent, Err (reason, sent), next2))
+            | (Ok _, c2) -> (True, (sent, Ok 0, c2))))));
+  (res, finalConn).
 
 # Single-owner, state-threaded lifetime. Always discard the previous handle
 # and continue with the returned one. This low-level API does not check aliases
@@ -194,12 +199,13 @@ resolve budget host port pool = if port < 1 or port > 65535 then Err (Invalid "i
       result = resolving budget job;
       cleanup = DnsHost.abandon job;
       case cleanup of Err why -> Err (Io why) | Ok _ -> result).
-resolving : unsafe Budget -> Int -> Result (List (Int, String)) Failure .
-resolving budget job = case resolverGate budget of
-    Err why -> Err why
-  | Ok _ -> (case DnsHost.poll job of
-      Ok addresses -> (case resolverGate budget of Err why -> Err why | Ok _ -> Ok addresses)
-    | Err why -> if why == "again" then _ = resolverNap budget; resolving budget job else Err (Io why)).
+resolving : Budget -> Int -> Result (List (Int, String)) Failure .
+resolving budget job =
+  Sys.loop (Err (Io "again")) (fn _ -> case resolverGate budget of
+      Err why -> (False, Err why)
+    | Ok _ -> (case DnsHost.poll job of
+        Ok addresses -> (False, case resolverGate budget of Err why -> Err why | Ok _ -> Ok addresses)
+      | Err why -> if why == "again" then _ = resolverNap budget; (True, Err (Io "again")) else (False, Err (Io why)))).
 
 # ---- Checked owned TCP socket transport ------------------------------------------
 # Old state aliases cannot access a descriptor after its lease is consumed.
@@ -243,7 +249,7 @@ connectWith wait budget pool host port chunk = if chunk <= 0 then Err (Invalid "
   case resolve budget host port pool of
     Err why -> Err why
   | Ok addresses -> attempts wait budget port chunk addresses (Io "no address to connect to").
-attempts : unsafe (Interest -> Budget -> Int -> Result Unit Failure) -> Budget -> Int -> Int -> List (Int, String) -> Failure -> Result (Connection SocketState) Failure .
+attempts : (Interest -> Budget -> Int -> Result Unit Failure) -> Budget -> Int -> Int -> (addresses : List (Int, String) | measure addresses) -> Failure -> Result (Connection SocketState) Failure .
 attempts wait budget port chunk addresses last = case resolverGate budget of
     Err why -> Err why
   | Ok _ -> (case addresses of
@@ -257,15 +263,16 @@ attempts wait budget port chunk addresses last = case resolverGate budget of
           | Err why ->
               _ = OS.connClose id;
               case why of TimedOut -> Err why | Cancelled -> Err why | _ -> attempts wait budget port chunk rest why)).
-establishing : unsafe (Interest -> Budget -> Int -> Result Unit Failure) -> Budget -> Int -> Result Unit Failure .
-establishing wait budget id = case resolverGate budget of
-    Err why -> Err why
-  | Ok _ -> (case OS.connStatus id of
-      Err why -> Err (socketFailure why)
-    | Ok True -> resolverGate budget
-    | Ok False -> (case OS.connFd id of
-        Err why -> Err (socketFailure why)
-      | Ok fd -> (case wait Writable budget fd of Err why -> Err why | Ok _ -> establishing wait budget id))).
+establishing : (Interest -> Budget -> Int -> Result Unit Failure) -> Budget -> Int -> Result Unit Failure .
+establishing wait budget id =
+  Sys.loop (Ok Unit) (fn _ -> case resolverGate budget of
+      Err why -> (False, Err why)
+    | Ok _ -> (case OS.connStatus id of
+        Err why -> (False, Err (socketFailure why))
+      | Ok True -> (False, resolverGate budget)
+      | Ok False -> (case OS.connFd id of
+          Err why -> (False, Err (socketFailure why))
+        | Ok fd -> (case wait Writable budget fd of Err why -> (False, Err why) | Ok _ -> (True, Ok Unit))))).
 
 # ---- Readiness-watched socket transport ------------------------------------------
 watchFailure why = if why == "timed out" then TimedOut else if why == "cancelled" then Cancelled else Io why.

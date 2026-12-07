@@ -30,13 +30,17 @@ port l = case l of Listener f -> (case OS.localPort f of Ok p -> p | Err _ -> 0)
 # the next connection and who it is from
 accept : Listener -> Result (ST.Stream, String) String .
 accept l = case l of Listener f -> acceptGo f 100.
-acceptGo : unsafe Int -> Int -> Result (ST.Stream, String) String .
-acceptGo f wait = if IO.ready f
-    then (case OS.accept f of
-        Ok (c, peer) -> Ok (ST.Stream c, peer)
-      | Err why -> (if why == "again" then acceptGo f 100 else
-          if busy why then _ = shortage why; acceptGo f 100 else Err why))
-    else _ = Sys.sleepUs wait; acceptGo f (if wait >= 4000 then 4000 else wait * 2).
+acceptGo : Int -> Int -> Result (ST.Stream, String) String .
+acceptGo f wait0 =
+  (_, res) = Sys.loop (wait0, Err "again") (fn st ->
+    (wait, _) = st;
+    if IO.ready f
+      then (case OS.accept f of
+          Ok (c, peer) -> (False, (100, Ok (ST.Stream c, peer)))
+        | Err why -> (if why == "again" then (True, (100, Err why)) else
+            if busy why then _ = shortage why; (True, (100, Err why)) else (False, (wait, Err why))))
+      else _ = Sys.sleepUs wait; (True, (if wait >= 4000 then 4000 else wait * 2, Err "again")));
+  res.
 
 # accept failed for a reason that passes (out of descriptors or buffers, a
 # client that gave up first): the server keeps going.  It used to end the
@@ -56,32 +60,29 @@ stop l = case l of Listener f -> IO.close f.
 # for good (which `stop` from another actor causes: that is how a server is
 # shut down); a shortage that passes is said on stderr and served past.
 serve : Listener -> (ST.Stream -> String -> a) -> String .
-serve l handler = serveGo l handler.
-serveGo : unsafe Listener -> (ST.Stream -> String -> a) -> String .
-serveGo l handler = case accept l of
-    Err why -> why
+serve l handler = Sys.loop "" (fn _ -> case accept l of
+    Err why -> (False, why)
   | Ok (conn, peer) ->
       _ = spawn (fn self -> _ = handler conn peer; ST.close conn);
-      serveGo l handler.
+      (True, "")).
 
 # the same server, waiting for connections on a Poller (std/poller.fpr) instead
 # of polling the listener on a timer
 serveOn : PL.Poller -> Listener -> (ST.Stream -> String -> a) -> String .
-serveOn p l handler = serveOnGo p l handler.
-serveOnGo : unsafe PL.Poller -> Listener -> (ST.Stream -> String -> a) -> String .
-serveOnGo p l handler = case l of Listener f ->
-  case PL.awaitResult f p of
-    Err why -> why
-  | Ok _ -> (case acceptAll f handler of
-      "" -> serveOnGo p l handler
-    | why -> why).
+serveOn p l handler = case l of Listener f ->
+  Sys.loop "" (fn _ ->
+    case PL.awaitResult f p of
+      Err why -> (False, why)
+    | Ok _ -> (case acceptAll f handler of
+        "" -> (True, "")
+      | why -> (False, why))).
 
 # one wake, EVERY connection that is waiting: a burst must not sit in the
 # kernel's backlog (128 on macOS) while we take one per poller turn.  "" = the
 # backlog is empty; anything else is why accepting failed.
-acceptAll : unsafe Int -> (ST.Stream -> String -> a) -> String .
-acceptAll f handler = case OS.accept f of
+acceptAll : Int -> (ST.Stream -> String -> a) -> String .
+acceptAll f handler = Sys.loop "" (fn _ -> case OS.accept f of
     Ok (c, peer) ->
       _ = spawn (fn self -> _ = handler (ST.Stream c) peer; ST.close (ST.Stream c));
-      acceptAll f handler
-  | Err why -> (if why == "again" then "" else if busy why then _ = shortage why; "" else why).
+      (True, "")
+  | Err why -> (False, if why == "again" then "" else if busy why then _ = shortage why; "" else why)).

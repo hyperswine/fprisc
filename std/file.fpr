@@ -112,18 +112,18 @@ prefixGo dir names acc = case names of Nil -> rev acc Nil | n :: r -> prefixGo d
 # every FILE under a directory, depth first, sorted within each directory.
 # A directory that cannot be read ends the walk with its error.
 walk : String -> Result (List String) String .
-walk dir = case walkGo (dir :: Nil) Nil of Ok fs -> Ok (rev fs Nil) | Err e -> Err e.
-# `todo` is a stack of paths still to visit; `acc` the files found, newest first
-walkGo : unsafe List String -> List String -> Result (List String) String .
-walkGo todo acc = case todo of
-    Nil -> Ok acc
-  | p :: rest -> (case OS.stat p of
-        Err e -> Err (strJoin ": " (p :: e :: Nil))
-      | Ok (kind, _, _) ->
-          if kind != 1 then walkGo rest (p :: acc)
-          else case entries p of
-              Err e -> Err (strJoin ": " (p :: e :: Nil))
-            | Ok children -> walkGo (pushAll children rest) acc).
+walk dir =
+  res = Sys.loop (Ok (dir :: Nil, Nil)) (fn st -> case st of
+      Err e -> (False, Err e)
+    | Ok (Nil, acc) -> (False, Ok (Nil, acc))
+    | Ok (p :: rest, acc) -> (case OS.stat p of
+          Err e -> (False, Err (strJoin ": " (p :: e :: Nil)))
+        | Ok (kind, _, _) ->
+            if kind != 1 then (True, Ok (rest, p :: acc))
+            else case entries p of
+                Err e -> (False, Err (strJoin ": " (p :: e :: Nil)))
+              | Ok children -> (True, Ok (pushAll children rest, acc))));
+  case res of Ok (_, fs) -> Ok (rev fs Nil) | Err e -> Err e.
 # children in front of the rest, keeping their order
 pushAll : List String -> List String -> List String .
 pushAll children rest = rev (rev children Nil) rest.
@@ -157,18 +157,23 @@ createGo ps sofar = case ps of
 remove dir = OS.remove dir.
 
 # a directory and everything in it.  Asked for by this name on purpose.
+# Uses an explicit post-order worklist: (False, p) expands p; (True, p) removes it.
+pushMark : (ps : List String | measure ps) -> List (Bool, String) -> List (Bool, String) .
+pushMark ps acc = case ps of Nil -> acc | p :: r -> (False, p) :: pushMark r acc.
 removeAll : String -> Result Unit String .
-removeAll dir = case OS.stat dir of
-    Err e -> Err e
-  | Ok (kind, _, _) ->
-      if kind != 1 then OS.remove dir
-      else case entries dir of
-          Err e -> Err e
-        | Ok children -> (case removeEach children of Err e -> Err e | Ok _ -> OS.remove dir).
-removeEach : unsafe List String -> Result Unit String .
-removeEach ps = case ps of
-    Nil -> Ok Unit
-  | p :: r -> (case removeAll p of Err e -> Err e | Ok _ -> removeEach r).
+removeAll dir =
+  res = Sys.loop (Ok ((False, dir) :: Nil)) (fn st -> case st of
+      Err e -> (False, Err e)
+    | Ok Nil -> (False, Ok Nil)
+    | Ok ((True, p) :: rest) -> (case OS.remove p of Err e -> (False, Err e) | Ok _ -> (True, Ok rest))
+    | Ok ((False, p) :: rest) -> (case OS.stat p of
+          Err e -> (False, Err e)
+        | Ok (kind, _, _) ->
+            if kind != 1 then (case OS.remove p of Err e -> (False, Err e) | Ok _ -> (True, Ok rest))
+            else case entries p of
+                Err e -> (False, Err e)
+              | Ok children -> (True, Ok (pushMark children ((True, p) :: rest)))));
+  case res of Ok _ -> Ok Unit | Err e -> Err e.
 
 current : Unit -> String .
 current u = OS.cwd u.

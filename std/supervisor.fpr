@@ -43,10 +43,12 @@ Req = Type (Exited Int String | Lookup String | Stop).
 # (it would have to know the monitor) is dropped and the wait goes on
 monitor : Int -> Int -> Int .
 monitor owner a = spawn (fn self -> watch self owner a).
-watch : unsafe Int -> Int -> Int -> Unit .
-watch self owner a = case receiveFromRes self a of
-    Ok m -> _ = drop m; watch self owner a
-  | Err why -> _ = A.sendSure self owner (self, 0, Exited a (reasonOf why)); Unit.
+watch : Int -> Int -> Int -> Unit .
+watch self owner a =
+  _ = Sys.loop Unit (fn _ -> case receiveFromRes self a of
+      Ok m -> _ = drop m; (True, Unit)
+    | Err why -> _ = A.sendSure self owner (self, 0, Exited a (reasonOf why)); (False, Unit));
+  Unit.
 # "dead actor: <why>" is why; a bare "dead actor" is a return
 reasonOf : String -> String .
 reasonOf why = if why == "dead actor" then "returned"
@@ -58,27 +60,27 @@ State = { spec : Spec, live : List (Child, Int), history : List Int }.
 
 start : Spec -> Int .
 start sp = A.spawnWith (A.Dynamic 64) (fn self -> run self sp).
-run : unsafe Int -> Spec -> Unit .
+run : Int -> Spec -> Unit .
 run self sp =
-  (st, t) = A.tidied self 65536 { spec = sp, live = startAll self sp.children, history = Nil };
-  loop self st t.
+  _ = Sys.loop { spec = sp, live = startAll self sp.children, history = Nil } (supTurn self);
+  Unit.
 startAll : Int -> List Child -> List (Child, Int) .
 startAll self kids = L.map (fn c -> (c, startOne self c)) kids.
 startOne : Int -> Child -> Int .
 startOne self c = a = A.spawnWith c.cap c.run; _ = monitor self a; a.
 
-loop : unsafe Int -> State -> A.Tidy -> Unit .
-loop self st0 t0 = case A.tidy self (st0, t0) of (st, t) ->
+supTurn : Int -> State -> (Bool, State) .
+supTurn self st =
   m = receive self;
   (from, id, q) = m;
   req = keep q;
   _ = drop m;
-  (case req of
-      Lookup name -> _ = A.reply (from, id) (lookupIn st.live name); loop self st t
-    | Stop -> _ = killAll st.live; _ = A.reply (from, id) (Ok Unit); Unit
+  case req of
+      Lookup name -> _ = A.reply (from, id) (lookupIn st.live name); (True, st)
+    | Stop -> _ = killAll st.live; _ = A.reply (from, id) (Ok Unit); (False, st)
     | Exited a why -> (case nameOf st.live a of
-          "" -> loop self st t   # a child this supervisor replaced already: its kill, reported
-        | name -> loop self (restart self st name why) t)).
+          "" -> (True, st)   # a child this supervisor replaced already: its kill, reported
+        | name -> (True, restart self st name why)).
 
 lookupIn : List (Child, Int) -> String -> Result Int String .
 lookupIn live name = case L.filter (fn pair -> case pair of (c, _) -> c.name == name) live of
@@ -112,7 +114,7 @@ again self strategy live name = case strategy of
   | RestForOne -> rest self live name False.
 # RestForOne: from the dead child on, every child is killed (the dead one is
 # dead already) and started again, in order
-rest : Int -> List (Child, Int) -> String -> Bool -> List (Child, Int) .
+rest : Int -> (live : List (Child, Int) | measure live) -> String -> Bool -> List (Child, Int) .
 rest self live name from = case live of
     Nil -> Nil
   | (c, a) :: more ->

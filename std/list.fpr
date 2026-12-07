@@ -364,9 +364,9 @@ eachGo f xs = case xs of Nil -> Unit | x :: r -> _ = f x; eachGo f r.
 # Ordered parallel map for pure, transferable callbacks on hosted Base.
 # The callback must be shown pure (v1.0 Q3); parMap is observably pure
 # though it runs on actors, so its own purity is trusted, not checked.
-parMap : unsafe (a -> b | pure) -> List a -> List b | trusted pure .
+parMap : (a -> b | pure) -> List a -> List b | trusted pure .
 parMap f xs = parMapList length splitAt (fn chunk -> map f chunk) append xs.
 
 # Ordered chunk reduction. combine must be associative with two-sided identity zero.
-parMapReduce : unsafe (a -> b | pure) -> (b -> b -> b | pure) -> b -> List a -> b | trusted pure .
+parMapReduce : (a -> b | pure) -> (b -> b -> b | pure) -> b -> List a -> b | trusted pure .
 parMapReduce project combine zero xs = parMapList length splitAt (fn chunk -> fold (fn acc x -> combine acc (project x)) zero chunk) combine xs.

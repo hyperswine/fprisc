@@ -128,7 +128,7 @@ Ms   = Type (Ms model fr sc lastR ltt).
 # Existing renderer/input services use the uncorrelated (caller, request)
 # wire and send only replies to a caller. Keep that ABI, but check admission
 # and observe service death. Callers that own cleanup use the Result API.
-svcCallRes : unsafe Int -> Int -> q -> Result r String .
+svcCallRes : Int -> Int -> q -> Result r String .
 svcCallRes me a q = AC.sendAwait me a (me, q).
 svcCall me a q = serviceValue "service" (svcCallRes me a q).
 serviceValue label (Ok value) = value.
@@ -176,7 +176,7 @@ subFold l acc = case l of
 
 PortQ = Type (PDrain from | PBarrier from).
 
-port : unsafe Int -> Unit .
+port : Int -> Unit .
 port me =
   _ = Sys.loop Nil (portStep me);
   Unit.
@@ -193,20 +193,20 @@ portStep me q =
   (True, next).
 # Per-sender FIFO barrier: return only after this sender's queued events have
 # reached the port. A render/test driver can use it before replying to a frame.
-portSyncRes : unsafe Int -> Int -> Result Unit String .
+portSyncRes : Int -> Int -> Result Unit String .
 portSyncRes me pa = AC.sendAwait me pa (PBarrier me).
 portSync me pa = serviceValue "port barrier" (portSyncRes me pa).
 
 # loop side: drain the subscribed port into EMsg events.
-portEvsRes : unsafe Int -> Int -> Result (List Ev) String .
+portEvsRes : Int -> Int -> Result (List Ev) String .
 portEvsRes me pa = if pa == 0 then Ok Nil else portAskRes me pa.
-portEvs : unsafe Int -> Int -> List Ev .
+portEvs : Int -> Int -> List Ev .
 portEvs me pa = serviceValue "port" (portEvsRes me pa).
-portAskRes : unsafe Int -> Int -> Result (List Ev) String .
+portAskRes : Int -> Int -> Result (List Ev) String .
 portAskRes me pa = case AC.sendAwait me pa (PDrain me) of
     Err why -> Err "message port: {why}"
   | Ok ms -> Ok (portConv ms Nil).
-portAsk : unsafe Int -> Int -> List Ev .
+portAsk : Int -> Int -> List Ev .
 portAsk me pa = serviceValue "port" (portAskRes me pa).
 portConv : (ms : List _ | measure ms) -> List Ev -> List Ev .
 portConv ms acc = case ms of
@@ -229,18 +229,18 @@ eventSub l = case l of
     Nil -> 0
   | SEvents p :: _ -> p
   | _ :: r -> eventSub r.
-eventEvsRes : unsafe Int -> Int -> Result (List Ev) String .
+eventEvsRes : Int -> Int -> Result (List Ev) String .
 eventEvsRes me pa = if pa == 0 then Ok Nil else eventAskRes me pa.
-eventEvs : unsafe Int -> Int -> List Ev .
+eventEvs : Int -> Int -> List Ev .
 eventEvs me pa = serviceValue "event port" (eventEvsRes me pa).
 # Drain each subscribed typed port once, preserving subscription/FIFO order.
-eventPorts : unsafe Int -> List Sub -> List Int -> List Ev .
+eventPorts : Int -> List Sub -> List Int -> List Ev .
 eventPorts me ss seen = serviceValue "event ports" (eventPortsRes me ss seen).
-eventPortsRes : unsafe Int -> List Sub -> List Int -> Result (List Ev) String .
+eventPortsRes : Int -> List Sub -> List Int -> Result (List Ev) String .
 eventPortsRes me ss seen = eventPortsAccRes me ss seen Nil.
-eventPortsAcc : unsafe Int -> List Sub -> List Int -> List Ev -> List Ev .
+eventPortsAcc : Int -> List Sub -> List Int -> List Ev -> List Ev .
 eventPortsAcc me ss seen acc = serviceValue "event ports" (eventPortsAccRes me ss seen acc).
-eventPortsAccRes : unsafe Int -> List Sub -> List Int -> List Ev -> Result (List Ev) String .
+eventPortsAccRes : Int -> (ss : List Sub | measure ss) -> List Int -> List Ev -> Result (List Ev) String .
 eventPortsAccRes me ss seen acc = case ss of
     Nil -> Ok (revK Nil acc)
   | SEvents p :: rest -> (if hasPort p seen then
@@ -251,11 +251,11 @@ eventPortsAccRes me ss seen acc = case ss of
   | _ :: rest -> eventPortsAccRes me rest seen acc.
 hasPort : Int -> (seen : List Int | measure seen) -> Bool .
 hasPort p seen = case seen of Nil -> False | x :: rest -> x == p or hasPort p rest.
-eventAskRes : unsafe Int -> Int -> Result (List Ev) String .
+eventAskRes : Int -> Int -> Result (List Ev) String .
 eventAskRes me pa = case AC.sendAwait me pa (PDrain me) of
     Err why -> Err "event port: {why}"
   | Ok ms -> Ok (eventCopy ms).
-eventAsk : unsafe Int -> Int -> List Ev .
+eventAsk : Int -> Int -> List Ev .
 eventAsk me pa = serviceValue "event port" (eventAskRes me pa).
 eventCopy : (l : List Ev | measure l) -> List Ev .
 eventCopy l = case l of Nil -> Nil | e :: r -> copyEv e :: eventCopy r.
@@ -282,29 +282,24 @@ ascii2code 127 = 14.
 ascii2code 8 = 14.
 ascii2code c = 0 - c.        # negative = literal ascii
 
-drain : unsafe Int -> Int -> Int -> List Ev -> List Ev .
+drain : Int -> Int -> Int -> List Ev -> List Ev .
 drain me inp n acc = serviceValue "input" (drainRes me inp n acc).
-drainRes : unsafe Int -> Int -> Int -> List Ev -> Result (List Ev) String .
-drainRes me inp n acc = if n == 0 then Ok (revK Nil acc) else
+drainRes : Int -> Int -> (n : Int | measure n) -> List Ev -> Result (List Ev) String .
+drainRes me inp n acc = if n <= 0 then Ok (revK Nil acc) else
   case svcCallRes me inp (Poll 0) of
       Err why -> Err "input: {why}"
-    | Ok ev -> (kind, a, b) = ev; drainEvRes me inp n acc kind a b.
+    | Ok ev ->
+        (kind, a, b) = ev;
+        if kind == 0 then Ok (revK Nil acc)
+        else drainRes me inp (n - 1) (inputEvent kind a b acc).
 drainOne me inp n acc = drain me inp n acc.
-drainEv : unsafe Int -> Int -> Int -> List Ev -> Int -> Int -> Int -> List Ev .
+drainEv : Int -> Int -> Int -> List Ev -> Int -> Int -> Int -> List Ev .
 drainEv me inp n acc kind a b = serviceValue "input" (drainEvRes me inp n acc kind a b).
-drainEvRes : unsafe Int -> Int -> Int -> List Ev -> Int -> Int -> Int -> Result (List Ev) String .
+drainEvRes : Int -> Int -> Int -> List Ev -> Int -> Int -> Int -> Result (List Ev) String .
 drainEvRes me inp n acc 0 _ _ = Ok (revK Nil acc).
-drainEvRes me inp n acc 4 a b =
-  drainRes me inp (n - 1)
-    (if b == 1 then EKey a :: acc
-     else if b == 0 then EKeyUp a :: acc
-     else acc).
-drainEvRes me inp n acc 1 a _ = drainRes me inp (n - 1) (EKey (ascii2code a) :: acc).
-drainEvRes me inp n acc 5 a b = drainRes me inp (n - 1) (EResize a b :: acc).
-drainEvRes me inp n acc 6 a b = drainRes me inp (n - 1) (EWheel a b :: acc).
-drainEvRes me inp n acc _ _ _ = drainRes me inp (n - 1) acc.
+drainEvRes me inp n acc kind a b = drainRes me inp (n - 1) (inputEvent kind a b acc).
 
-drainKey : unsafe Int -> Int -> Int -> List Ev -> Int -> Int -> List Ev .
+drainKey : Int -> Int -> Int -> List Ev -> Int -> Int -> List Ev .
 drainKey me inp n acc a 1 = drain me inp (n - 1) (EKey a :: acc).
 drainKey me inp n acc a 0 = drain me inp (n - 1) (EKeyUp a :: acc).
 drainKey me inp n acc _ _ = drain me inp (n - 1) acc.
@@ -330,27 +325,22 @@ applyEvs me env app evs mq = case evs of
 # between updates; deliver the result event with the corresponding env.
 noReload : Int -> Reload -> env -> Result env String .
 noReload me info env = Err "this runner has no reload adapter".
-applyLiveEvs : unsafe Int -> (Int -> Reload -> env -> Result env String) -> env -> MApp -> List Ev -> (model, Int) -> Int -> (env, model, Int, Int) .
+applyLiveEvs : Int -> (Int -> Reload -> env -> Result env String) -> env -> MApp -> (evs : List Ev | measure evs) -> (model, Int) -> Int -> (env, model, Int, Int) .
 applyLiveEvs me reload env app evs mq changed = case evs of
-    Nil -> liveResult env mq changed
-  | e :: r -> liveEvent me reload env app r e mq changed.
-liveResult env mq changed = (m, q) = mq; (env, m, q, changed).
-liveEvent me reload env app r e mq changed = case e of
-    EReload info -> liveReload me reload env app r info mq changed
-  | other -> liveUpdate me reload env app r e mq changed.
-liveReload me reload env app r info mq changed = case reload me info env of
-    Ok next -> liveUpdate me reload next app r (EReload info) mq 1
-  | Err why -> liveUpdate me reload env app r (EReloadRefused info why) mq changed.
-liveUpdate me reload env app r e mq changed =
-  (m, q) = mq;
-  MApp ini upd sk vw vl dn sbs = app;
-  (m2, cs) = upd me env e m;
-  liveContinue me reload env app r (m2, doCmds cs q) changed.
-# MQuit is a turn boundary too: do not attach another candidate after quit.
-liveContinue me reload env app r mq changed =
-  (m, q) = mq;
-  if q == 1 then (env, m, q, changed)
-  else applyLiveEvs me reload env app r mq changed.
+    Nil -> (m, q) = mq; (env, m, q, changed)
+  | e :: r ->
+      (env1, ev1, changed1) = case e of
+          EReload info -> (case reload me info env of
+              Ok next -> (next, EReload info, 1)
+            | Err why -> (env, EReloadRefused info why, changed))
+        | _ -> (env, e, changed);
+      (m, q) = mq;
+      MApp ini upd sk vw vl dn sbs = app;
+      (m2, cs) = upd me env1 ev1 m;
+      q2 = doCmds cs q;
+      # MQuit is a turn boundary too: do not attach another candidate after quit.
+      if q2 == 1 then (env1, m2, q2, changed1)
+      else applyLiveEvs me reload env1 app r (m2, q2) changed1.
 
 doCmds : (cs : List MC | measure cs) -> Int -> Int .
 doCmds cs q = case cs of
@@ -379,7 +369,7 @@ rebuild app vp key model =
 # `vl` is the app's vals function, and it is CALLED here, so it is spelled
 # as one: a bare `b` promised the caller any type at all for something this
 # body applies to four arguments (fprisc/docs/2026-08-25-SAFETY.md).
-renderWorker : unsafe Int -> Int -> (Int -> env -> (Int, Int) -> model -> vals) -> Int -> Unit .
+renderWorker : Int -> Int -> (Int -> env -> (Int, Int) -> model -> vals) -> Int -> Unit .
 renderWorker parent render vl self =
   _ = Sys.loop (parent, render, vl) (renderStep self);
   Unit.
@@ -399,15 +389,11 @@ renderRequest self state m =
 
 # ---- the loop ---------------------------------------------------------------
 
-waitTick : unsafe Int -> Int -> Int -> Int .
-waitTick mt t0 tick = if Sys.mtime Unit - t0 >= tick then Sys.mtime Unit else napTick mt t0 tick.
-# sleep the REMAINDER instead of pegging a core on mtime; the loop
-# re-checks because the hook may undershoot (and the bare-metal weak
-# default is a no-op, i.e. today's spin, unchanged)
-napTick : unsafe Int -> Int -> Int -> Int .
-napTick mt t0 tick =
-  _ = Sys.sleepUs ((tick - (Sys.mtime Unit - t0)) / 10);   # 10MHz mt -> us
-  waitTick mt t0 tick.
+waitTick : Int -> Int -> Int -> Int .
+waitTick mt t0 tick = Sys.loop 0 (fn _ ->
+  now = Sys.mtime Unit;
+  if now - t0 >= tick then (False, now)
+  else _ = Sys.sleepUs ((tick - (now - t0)) / 10); (True, 0)).
 tickWait mt t0 0 = 0.
 tickWait mt t0 tick = waitTick mt t0 tick.
 
@@ -417,7 +403,7 @@ dueTick evs t0 ltt 0 = (evs, ltt).
 dueTick evs t0 ltt tickMs | t0 - ltt >= tickMs * 10000 = (apnd evs ETick, t0).
 dueTick evs t0 ltt _ = (evs, ltt).
 
-loopM : unsafe Int -> _ -> MApp -> Int -> (Int, Int) -> (Int, c) -> Ms -> _ .
+loopM : Int -> _ -> MApp -> Int -> (Int, Int) -> (Int, c) -> Ms -> _ .
 loopM me cfg app rw vp cache ms =
   env = cfg.env; mt = cfg.mt; input = cfg.input;
   Ms model fr sc lastR ltt = ms;
@@ -450,8 +436,8 @@ collectEventsUntil deadline me calls input keysOn portA ss =
         | Ok messages -> case eventPortsUntil deadline me calls ss Nil Nil of
               Err why -> Err why
             | Ok events -> Ok (catEvs (catEvs keys messages) events).
-drainUntil : unsafe Int -> Int -> Int -> Int -> Int -> List Ev -> Result (List Ev) String .
-drainUntil deadline me calls input n acc = if n == 0 then Ok (revK Nil acc) else
+drainUntil : Int -> Int -> Int -> Int -> (n : Int | measure n) -> List Ev -> Result (List Ev) String .
+drainUntil deadline me calls input n acc = if n <= 0 then Ok (revK Nil acc) else
   case AC.sessionCallUntil deadline me calls input (fn ret -> (ret, Poll 0)) of
       Err why -> Err "input: {why}"
     | Ok ev ->
@@ -468,7 +454,7 @@ messagePortUntil deadline me calls port =
   case AC.sessionCallUntil deadline me calls port (fn ret -> PDrain ret) of
       Err why -> Err "message port: {why}"
     | Ok messages -> Ok (portConv messages Nil).
-eventPortsUntil : unsafe Int -> Int -> Int -> List Sub -> List Int -> List Ev -> Result (List Ev) String .
+eventPortsUntil : Int -> Int -> Int -> (ss : List Sub | measure ss) -> List Int -> List Ev -> Result (List Ev) String .
 eventPortsUntil deadline me calls ss seen acc = case ss of
     Nil -> Ok (revK Nil acc)
   | SEvents p :: rest -> (if hasPort p seen or p == 0 then eventPortsUntil deadline me calls rest seen acc else
@@ -488,7 +474,7 @@ loopEvents me cfg app rw vp cache ms t0 tickMs evs0 =
 # Force the statics build after a successful swap even when skey is unchanged.
 # This generation marker is separate from the app key (which may be any Int).
 liveCache cache changed = (key, st) = cache; (key, st, changed).
-frame : unsafe Int -> _ -> MApp -> Int -> (Int, Int) -> (Int, c, Int) -> Ms -> Int -> _ .
+frame : Int -> _ -> MApp -> Int -> (Int, Int) -> (Int, c, Int) -> Ms -> Int -> _ .
 frame me cfg app rw vp cache ms t0 =
   mt = cfg.mt; tick = cfg.tick;
   Ms m2 fr sc lastR ltt = ms;
@@ -654,26 +640,22 @@ gDn m = "game over".
 # every rebuild (the recompile trigger made visible) and a vals line
 # every 10th frame; replies (draws, bytes) like the GLES walker.
 
-textRender : unsafe Int -> a .
-textRender me = trLoop me (0 - 1).
-trLoop : unsafe Int -> Int -> a .
-trLoop me lastSc =
-  borrowed = receive me;
-  m = keep borrowed;
-  _ = drop borrowed;
-  (replyTo, q) = m;
-  trMsg me lastSc replyTo q.
-trMsg : unsafe Int -> Int -> Int -> Rv -> a .
-trMsg me lastSc replyTo q = case q of
-    Dims u -> AC.sendSure me replyTo (80, 24) >> trLoop me lastSc
-  | Render st vs sc fr -> trFrame me lastSc replyTo st vs sc fr
-  | Poll u -> AC.sendSure me replyTo (0, 0, 0) >> trLoop me lastSc.
-trFrame : unsafe Int -> Int -> Int -> List String -> List String -> Int -> Int -> a .
-trFrame me lastSc replyTo st vs sc fr =
-  _ = trStatics st sc lastSc;
-  _ = trVals vs sc fr;
-  _ = AC.sendSure me replyTo (lenL vs, trBytes vs 0);
-  trLoop me sc.
+textRender : Int -> Unit .
+textRender me =
+  _ = Sys.loop (0 - 1) (fn lastSc ->
+    borrowed = receive me;
+    m = keep borrowed;
+    _ = drop borrowed;
+    (replyTo, q) = m;
+    case q of
+        Dims u -> _ = AC.sendSure me replyTo (80, 24); (True, lastSc)
+      | Render st vs sc fr ->
+          _ = trStatics st sc lastSc;
+          _ = trVals vs sc fr;
+          _ = AC.sendSure me replyTo (lenL vs, trBytes vs 0);
+          (True, sc)
+      | Poll u -> _ = AC.sendSure me replyTo (0, 0, 0); (True, lastSc));
+  Unit.
 trStatics : List String -> Int -> Int -> Int .
 trStatics st sc lastSc | sc == lastSc = 0.
 trStatics st sc _ = trBanner st sc.

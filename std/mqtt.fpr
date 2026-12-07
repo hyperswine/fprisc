@@ -217,7 +217,10 @@ ackMs cfg = case cfg of Config _ _ _ ms _ _ -> ms.
 clean cfg = case cfg of Config _ value _ _ _ _ -> value.
 capacity cfg = case cfg of Config _ _ _ _ n _ -> n.
 keepMs cfg = case cfg of Config _ _ sec _ _ _ -> sec * 1000.
-nextIdentifier id pending = if M.member id pending then nextIdentifier (if id == 65535 then 1 else id + 1) pending else id.
+nextIdentifier id pending = nextIdentifierGo 65535 id pending.
+nextIdentifierGo : (fuel : Int | measure fuel) -> Int -> M.Map Int _ -> Int .
+nextIdentifierGo fuel id pending | fuel <= 0 = id.
+nextIdentifierGo fuel id pending = if M.member id pending then nextIdentifierGo (fuel - 1) (if id == 65535 then 1 else id + 1) pending else id.
 down why state = ({state | phase = Offline, ping = O.None,
   order = if clean state.config then Nil else state.order,
   pending = if clean state.config then M.empty Ord.int else state.pending}, [Down state.epoch why]).
@@ -326,14 +329,16 @@ lost why client =
   (reason, conn) = T.failed why client.connection;
   (_, closed) = T.close conn;
   (Err reason, {client | session = session, connection = closed, outbox = Nil}).
-flush budget client = if not client.canSend then (Ok Unit, client) else case client.outbox of
-    Nil -> (Ok Unit, client)
+flush budget client = if not client.canSend then (Ok Unit, client) else flushGo budget client.outbox client.
+flushGo : _ -> (outbox : List Packet | measure outbox) -> _ -> _ .
+flushGo budget outbox client = case outbox of
+    Nil -> (Ok Unit, {client | outbox = Nil})
   | packet :: rest -> (case encode packet of
       Err why -> lost (T.Invalid why) client
     | Ok bytes -> if not (withinLimit client.packetLimit bytes) then lost (T.Invalid "outgoing MQTT packet exceeds limit") client else
         case T.writeAll budget bytes client.connection of
           (Err (why, _), conn) -> lost why {client | connection = conn}
-        | (Ok _, conn) -> flush budget {client | connection = conn, outbox = rest}).
+        | (Ok _, conn) -> flushGo budget rest {client | connection = conn, outbox = rest}).
 withinLimit limit bytes = case lengthAt bytes 1 0 1 of Ok (Sized _ n) -> n <= limit | _ -> False.
 needsRoom event = case event of PublishMsg _ _ _ _ _ -> True | SubscribeTo _ _ -> True | UnsubscribeFrom _ _ -> True | _ -> False.
 apply budget event client = if needsRoom event and L.length client.outbox >= capacity client.session.config then (Err (T.Invalid "MQTT outgoing queue full"), client) else
@@ -345,6 +350,7 @@ publish budget topic payload qos retain client = if strlen topic > client.packet
   else apply budget (PublishMsg (now Unit) topic payload qos retain) client.
 subscribe budget topics client = apply budget (SubscribeTo (now Unit) topics) client.
 unsubscribe budget topics client = apply budget (UnsubscribeFrom (now Unit) topics) client.
+received : (packets : List Packet | measure packets) -> _ -> _ .
 received packets client = case packets of
     Nil -> (client, Nil)
   | packet :: rest ->
@@ -356,40 +362,44 @@ wakeBudget budget session =
     O.None -> T.deadline budget
   | O.Some ms -> if ms * 1000 < T.deadline budget then ms * 1000 else T.deadline budget;
   case budget of T.Uncancelled _ -> T.Uncancelled deadline | T.Budget _ cancelled -> T.Budget deadline cancelled.
-next budget client = if T.isCancelled budget then lost T.Cancelled client else
-  if Sys.timeUs Unit >= T.deadline budget then (Ok Nil, client) else
-  (ticked, notices) = update (Tick (now Unit)) client;
-  if ticked.session.phase == Offline then
-    (_, closed) = T.close ticked.connection;
-    (Ok notices, {ticked | connection = closed, outbox = Nil})
-  else case flush budget ticked of
-    (Err why, fresh) -> (Err why, fresh)
-  | (Ok _, fresh) -> (case T.attemptRead budget fresh.chunkLimit fresh.connection of
-      (Err (why, _), conn) -> lost why {fresh | connection = conn}
-    | (Ok step, conn) ->
-        current = {fresh | connection = conn};
-        case step of
-          T.End -> lost T.EndOfStream current
-        | T.ReadFault why -> lost why current
-        | T.Data bytes -> (case feed bytes current.decoder of
-            Err why -> lost (T.Invalid why) current
-          | Ok (packets, decoder) ->
-              (updated, notes) = received packets {current | decoder = decoder, canSend = True};
-              if updated.session.phase == Offline then
-                (_, closed) = T.close updated.connection;
-                (Ok notes, {updated | connection = closed, outbox = Nil})
-              else case flush budget {updated | undelivered = notes} of
-                (Err why, final) -> (Err why, final)
-              | (Ok _, final) -> if notes == Nil then next budget final else (Ok notes, {final | undelivered = Nil}))
-        | T.ReadWait interest ->
-            waiting = {current | canSend = interest == T.Readable or interest == T.ReadWrite};
-            # A timer can emit PINGREQ while the retained TLS read waits for
-            # readable I/O. Flush it before blocking on that read again.
-            if waiting.canSend and waiting.outbox != Nil then next budget waiting else
-            case T.pause (wakeBudget budget waiting.session) interest waiting.connection of
-              (Err T.TimedOut, conn2) -> next budget {waiting | connection = conn2}
-            | (Err why, conn2) -> lost why {waiting | connection = conn2}
-            | (Ok _, conn2) -> next budget {waiting | connection = conn2}).
+next budget client = case Sys.loop (O.None, client) (fn st ->
+    (_, cur) = st;
+    if T.isCancelled budget then (False, (O.Some (lost T.Cancelled cur), cur)) else
+    if Sys.timeUs Unit >= T.deadline budget then (False, (O.Some (Ok Nil, cur), cur)) else
+    (ticked, notices) = update (Tick (now Unit)) cur;
+    if ticked.session.phase == Offline then
+      (_, closed) = T.close ticked.connection;
+      (False, (O.Some (Ok notices, {ticked | connection = closed, outbox = Nil}), {ticked | connection = closed, outbox = Nil}))
+    else case flush budget ticked of
+      (Err why, fresh) -> (False, (O.Some (Err why, fresh), fresh))
+    | (Ok _, fresh) -> (case T.attemptRead budget fresh.chunkLimit fresh.connection of
+        (Err (why, _), conn) -> (False, (O.Some (lost why {fresh | connection = conn}), {fresh | connection = conn}))
+      | (Ok step, conn) ->
+          current = {fresh | connection = conn};
+          case step of
+            T.End -> (False, (O.Some (lost T.EndOfStream current), current))
+          | T.ReadFault why -> (False, (O.Some (lost why current), current))
+          | T.Data bytes -> (case feed bytes current.decoder of
+              Err why -> (False, (O.Some (lost (T.Invalid why) current), current))
+            | Ok (packets, decoder) ->
+                (updated, notes) = received packets {current | decoder = decoder, canSend = True};
+                if updated.session.phase == Offline then
+                  (_, closed) = T.close updated.connection;
+                  (False, (O.Some (Ok notes, {updated | connection = closed, outbox = Nil}), {updated | connection = closed, outbox = Nil}))
+                else case flush budget {updated | undelivered = notes} of
+                  (Err why, final) -> (False, (O.Some (Err why, final), final))
+                | (Ok _, final) -> if notes == Nil then (True, (O.None, final)) else (False, (O.Some (Ok notes, {final | undelivered = Nil}), {final | undelivered = Nil})))
+          | T.ReadWait interest ->
+              waiting = {current | canSend = interest == T.Readable or interest == T.ReadWrite};
+              # A timer can emit PINGREQ while the retained TLS read waits for
+              # readable I/O. Flush it before blocking on that read again.
+              if waiting.canSend and waiting.outbox != Nil then (True, (O.None, waiting)) else
+              case T.pause (wakeBudget budget waiting.session) interest waiting.connection of
+                (Err T.TimedOut, conn2) -> (True, (O.None, {waiting | connection = conn2}))
+              | (Err why, conn2) -> (False, (O.Some (lost why {waiting | connection = conn2}), {waiting | connection = conn2}))
+              | (Ok _, conn2) -> (True, (O.None, {waiting | connection = conn2})))) of
+    (O.Some res, _) -> res
+  | (O.None, final) -> (Ok Nil, final).
 reattach connection client =
   (_, _) = T.close client.connection;
   (session, _) = step (Lost client.session.epoch "connection replaced") client.session;

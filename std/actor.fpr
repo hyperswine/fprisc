@@ -46,8 +46,8 @@ sendOrDie who m = case send who m of
 
 # up to n retries with a yield between (the sender gives its hart away
 # so the receiver can drain); the last Result comes back
-sendRetry me who m 0 = send who m.
-sendRetry me who m n = case send who m of
+sendRetry : Int -> Int -> a -> (n : Int | measure n) -> Result Unit String .
+sendRetry me who m n = if n <= 0 then send who m else case send who m of
     Ok u -> Ok u
   | Err e ->
     _ = yield me;
@@ -60,27 +60,27 @@ sendRetry me who m n = case send who m of
 # tries so the receiver can drain, and end when queued or permanently refused.
 # Only mailbox-full errors are retryable. (A burst of 500 sessions lost one in a few
 # hundred runs before std/live, std/poller and std/kvlog used them.)
-sendSure : unsafe Int -> Int -> a -> Bool .
+sendSure : Int -> Int -> a -> Bool .
 sendSure me who m = case sendSureResult me who m of Ok u -> True | Err why -> False.
-sendSureResult : unsafe Int -> Int -> a -> Result Unit String .
-sendSureResult me who m = case send who m of
-    Ok u -> Ok u
-  | Err why -> if why == "mailbox full" then _ = yield me; sendSureResult me who m else Err why.
+sendSureResult : Int -> Int -> a -> Result Unit String .
+sendSureResult me who m = Sys.loop (Err "mailbox full") (fn _ -> case send who m of
+    Ok u -> (False, Ok u)
+  | Err why -> if why == "mailbox full" then _ = yield me; (True, Err why) else (False, Err why)).
 
 # the prelude's `ask`, with a request that cannot be lost
-askSure : unsafe Int -> Int -> q -> r .
+askSure : Int -> Int -> q -> r .
 askSure me a q = case askSureRes me a q of
     Ok value -> value
   | Err why -> error "askSure: {why}".
 # Compatibility wire with explicit failure for owners that must clean up.
-askSureRes : unsafe Int -> Int -> q -> Result r String .
+askSureRes : Int -> Int -> q -> Result r String .
 askSureRes me a q = case sendSureResult me a (me, q) of
     Err why -> Err why
   | Ok u -> awaitFrom me a.
 
 # the same within a budget (milliseconds): a service that does not answer in
 # time is Err "deadline exceeded (outcome unknown)", never a caller held for ever
-askSureWithin : unsafe Int -> Int -> Int -> q -> Result r String .
+askSureWithin : Int -> Int -> Int -> q -> Result r String .
 askSureWithin ms me a q = case deadlineAfter ms of
     Err why -> Err why
   | Ok deadline -> (case sendSureUntil deadline me a (me, q) of
@@ -104,14 +104,14 @@ askSureWithin ms me a q = case deadlineAfter ms of
 # reply whose id is not this request's belongs to an earlier request its caller
 # stopped waiting for, and is dropped rather than read as this answer.  Tuples,
 # not a declared type, so separately compiled units (QOS plugins) agree on it.
-call : unsafe Int -> Int -> q -> Result r String .
+call : Int -> Int -> q -> Result r String .
 call me a q =
   id = Sys.nextId Unit;
   case send a (me, id, q) of
     Err e -> Err e
   | Ok u -> awaitReply me a id.
 
-callSure : unsafe Int -> Int -> q -> Result r String .
+callSure : Int -> Int -> q -> Result r String .
 callSure me a q =
   id = Sys.nextId Unit;
   case sendSureResult me a (me, id, q) of
@@ -121,38 +121,32 @@ callSure me a q =
 # the reply to request `id` from `a`: Ok r, or Err "dead actor" once `a` has
 # ended with nothing from it left queued.  The reply is kept (copied into this
 # actor's heap) and the message released, as boundary does.
-awaitReply : unsafe Int -> Int -> Int -> Result r String .
-awaitReply me a id = case receiveFromRes me a of
-    Err e -> Err e
-  | Ok m -> replyOf me a id m.
-replyOf : unsafe Int -> Int -> Int -> (Int, r) -> Result r String .
-replyOf me a id m = case m of
-  (rid, r) -> if rid == id then replyKept m r else replyStale me a id m.
+awaitReply : Int -> Int -> Int -> Result r String .
+awaitReply me a id = Sys.loop (Err "dead actor") (fn _ -> case receiveFromRes me a of
+    Err e -> (False, Err e)
+  | Ok m -> (rid, r) = m; if rid == id then (False, replyKept m r) else _ = drop m; (True, Err "stale")).
 replyKept m r =
   v = keep r;
   _ = drop m;
   Ok v.
-replyStale me a id m =
-  _ = drop m;
-  awaitReply me a id.
 
 # the service half.  A server destructures the request, `(from, id, q) = m`,
 # keeps its RETURN ADDRESS `(from, id)` (two Ints: the message itself can be
 # dropped as usual), and answers with `reply (from, id) r`.  The Result says
 # whether the answer was queued (the caller may have gone, which is not the
 # service's problem).
-reply : unsafe (Int, Int) -> r -> Result Unit String .
+reply : (Int, Int) -> r -> Result Unit String .
 reply ret r = case ret of (from, id) -> send from (id, r).
 
 # the same guarantees for a wire that has no correlation id (svc's Rpc, whose
 # replies are the service's bare values): the request's send is checked, and
 # the next message FROM `a` is the answer, or Err "dead actor" once `a` has
 # ended.  Only for services that send this caller nothing but replies.
-sendAwait : unsafe Int -> Int -> m -> Result r String .
+sendAwait : Int -> Int -> m -> Result r String .
 sendAwait me a msg = case send a msg of
     Err e -> Err e
   | Ok u -> awaitFrom me a.
-awaitFrom : unsafe Int -> Int -> Result r String .
+awaitFrom : Int -> Int -> Result r String .
 awaitFrom me a = case receiveFromRes me a of
     Err e -> Err e
   | Ok m -> replyKept m m.
@@ -190,55 +184,52 @@ callWithin ms me a q = case deadlineAfter ms of
 callSureWithin ms me a q = case deadlineAfter ms of
     Err why -> Err why
   | Ok deadline -> callSureUntil deadline me a q.
-callUntil : unsafe Int -> Int -> Int -> q -> Result r String .
+callUntil : Int -> Int -> Int -> q -> Result r String .
 callUntil deadline me a q =
   id = Sys.nextId Unit;
   if nowMs Unit >= deadline then Err "deadline exceeded before admission" else
   case send a (me, id, q) of
       Err why -> Err why
     | Ok u -> awaitReplyUntil deadline me a id.
-callSureUntil : unsafe Int -> Int -> Int -> q -> Result r String .
+callSureUntil : Int -> Int -> Int -> q -> Result r String .
 callSureUntil deadline me a q =
   id = Sys.nextId Unit;
   case sendSureUntil deadline me a (me, id, q) of
       Err why -> Err why
     | Ok u -> awaitReplyUntil deadline me a id.
-sendSureUntil : unsafe Int -> Int -> Int -> a -> Result Unit String .
-sendSureUntil deadline me a msg =
-  if nowMs Unit >= deadline then Err "deadline exceeded before admission" else
+sendSureUntil : Int -> Int -> Int -> a -> Result Unit String .
+sendSureUntil deadline me a msg = Sys.loop (Err "mailbox full") (fn _ ->
+  if nowMs Unit >= deadline then (False, Err "deadline exceeded before admission") else
   case send a msg of
-      Ok u -> Ok u
+      Ok u -> (False, Ok u)
     | Err why -> if why == "mailbox full" then
         _ = napUntil deadline;
-        sendSureUntil deadline me a msg
-      else Err why.
-awaitReplyUntil : unsafe Int -> Int -> Int -> Int -> Result r String .
+        (True, Err why)
+      else (False, Err why)).
+awaitReplyUntil : Int -> Int -> Int -> Int -> Result r String .
 # The deadline is checked before every wait, including after a stale reply,
 # so a stream of stale replies cannot hold a caller past its budget. Messages
 # from other senders stay queued: the wait is selective by sender.
-awaitReplyUntil deadline me a id =
-  if nowMs Unit >= deadline then Err "deadline exceeded (outcome unknown)" else
+awaitReplyUntil deadline me a id = Sys.loop (Err "deadline exceeded (outcome unknown)") (fn _ ->
+  if nowMs Unit >= deadline then (False, Err "deadline exceeded (outcome unknown)") else
   case receiveFromUntil me a deadline of
-      Err why -> Err (untilWhy why)
-    | Ok m -> replyUntil deadline me a id m.
+      Err why -> (False, Err (untilWhy why))
+    | Ok m ->
+        (rid, r) = m;
+        if rid == id then (False, replyKept m r) else _ = drop m; (True, Err "stale")).
 # receiveFromUntil's Err "deadline" is this module's outcome-unknown timeout;
 # a dead service's Err passes through unchanged.
 untilWhy why = if why == "deadline" then "deadline exceeded (outcome unknown)" else why.
-replyUntil deadline me a id m =
-  (rid, r) = m;
-  if rid == id then replyKept m r else
-    _ = drop m;
-    awaitReplyUntil deadline me a id.
 
 # A raw legacy reply carries NO correlation id. Use only when the receiver
 # retires on timeout; otherwise its late reply could answer a future call.
-sendAwaitUntil : unsafe Int -> Int -> Int -> q -> Result r String .
+sendAwaitUntil : Int -> Int -> Int -> q -> Result r String .
 sendAwaitUntil deadline me a msg =
   if nowMs Unit >= deadline then Err "deadline exceeded before admission" else
   case send a msg of
       Err why -> Err why
     | Ok u -> awaitFromUntil deadline me a.
-awaitFromUntil : unsafe Int -> Int -> Int -> Result r String .
+awaitFromUntil : Int -> Int -> Int -> Result r String .
 awaitFromUntil deadline me a =
   if nowMs Unit >= deadline then Err "deadline exceeded (outcome unknown)" else
   case receiveFromUntil me a deadline of
@@ -250,8 +241,8 @@ awaitFromUntil deadline me a =
 # such as PDrain). On ANY failure the session retires: late bare replies land
 # on a dead inbox. The owner must kill it at normal shutdown as well.
 session owner self =
-  (again, next) = sessionStep self owner;
-  if again then session (boundary self next) self else Unit.
+  _ = Sys.loop owner (fn own -> sessionStep self own);
+  Unit.
 sessionStep self owner = case receiveFromRes self owner of
     Err why -> (False, owner)
   | Ok m -> sessionRequest self owner m.
@@ -261,7 +252,7 @@ sessionRequest self owner m =
   _ = sendSure self from (id, result);
   _ = drop m;
   (sent result, owner).
-sessionCallUntil : unsafe Int -> Int -> Int -> Int -> (Int -> q) -> Result r String .
+sessionCallUntil : Int -> Int -> Int -> Int -> (Int -> q) -> Result r String .
 sessionCallUntil deadline me calls target makeRequest =
   # The session enforces the budget. Wait for its final answer/death so a
   # timeout result cannot arrive afterward and strand a root in the owner.
@@ -280,7 +271,7 @@ sessionCallUntil deadline me calls target makeRequest =
 #
 # AFTER a boundary use only what it returned: anything else you were holding
 # pointed into the pool that was just reset.
-boundary : unsafe Int -> a -> a .
+boundary : Int -> a -> a .
 boundary me state =
   _ = send me state;
   _ = Sys.poolReset 0;
@@ -300,7 +291,7 @@ boundary me state =
 Tidy = Type (Tidy Int Int).
 tidy0 = Tidy 1048576 1048576.
 tidySmall = Tidy 32768 32768.
-tidy : unsafe Int -> (a, Tidy) -> (a, Tidy) .
+tidy : Int -> (a, Tidy) -> (a, Tidy) .
 tidy me pair = case pair of (state, Tidy slack limit) ->
   (if heapUsed Unit < limit then pair
    else tidied me slack (boundary me state)).

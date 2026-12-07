@@ -26,7 +26,7 @@ start u = Poller (A.spawnWith (A.Dynamic 256) (fn self -> begin self)).
 startPolling : Unit -> Poller .
 startPolling u = Poller (A.spawnWith (A.Dynamic 256) (fn self ->
   loop self 0 0 (M.empty Ord.int) A.tidySmall 0 0)).
-begin : unsafe Int -> Unit .
+begin : Int -> Unit .
 begin me = case OS.watchOpen Unit of
     Err why ->
       _ = Sys.stderr "readiness: no watcher ({why}); timer fallback\n";
@@ -36,26 +36,28 @@ begin me = case OS.watchOpen Unit of
       m = receiveFrom me w;
       _ = drop m;
       loop me irq w (M.empty Ord.int) A.tidySmall 0 0.
-waker : unsafe Int -> Int -> Int -> Unit .
+waker : Int -> Int -> Int -> Unit .
 waker poller irq self =
   _ = Sys.irqBind irq self;
   _ = A.sendSure self poller Woke;
   waking poller irq self.
-waking : unsafe Int -> Int -> Int -> Unit .
+waking : Int -> Int -> Int -> Unit .
 waking poller irq self =
-  m = receive self;
-  done = m == 0;
-  _ = drop m;
-  if done then
-    _ = unbind irq;
-    _ = A.sendSure self poller WakerStopped;
-    Unit
-  else
-    _ = Sys.irqAck irq;
-    _ = A.sendSure self poller Woke;
-    waking poller irq self.
-unbind irq = if Sys.irqUnbind irq then Unit else _ = Sys.sleepUs 1000; unbind irq.
-closeWatcher irq = if OS.watchClose irq then Unit else _ = Sys.sleepUs 1000; closeWatcher irq.
+  _ = Sys.loop Unit (fn _ ->
+    m = receive self;
+    done = m == 0;
+    _ = drop m;
+    if done then
+      _ = unbind irq;
+      _ = A.sendSure self poller WakerStopped;
+      (False, Unit)
+    else
+      _ = Sys.irqAck irq;
+      _ = A.sendSure self poller Woke;
+      (True, Unit));
+  Unit.
+unbind irq = _ = Sys.loop Unit (fn _ -> if Sys.irqUnbind irq then (False, Unit) else _ = Sys.sleepUs 1000; (True, Unit)); Unit.
+closeWatcher irq = _ = Sys.loop Unit (fn _ -> if OS.watchClose irq then (False, Unit) else _ = Sys.sleepUs 1000; (True, Unit)); Unit.
 
 matches fd mask events = L.any (fn pair -> case pair of (f, ready) ->
   fd == f and (mask == 3 or ready == 3 or mask == ready)) events.
@@ -83,27 +85,30 @@ pollEvents entries = L.map (fn pair -> case pair of (fd, mask) ->
   (fd, case IO.readyFor fd mask of Ok True -> mask | Ok False -> 0 | Err _ -> 3)) (events entries)
   |> L.filter (fn pair -> case pair of (_, mask) -> mask != 0).
 
-loop : unsafe Int -> Int -> Int -> M.Map Int Entry -> A.Tidy -> Int -> Int -> Unit .
-loop me irq w entries0 tidy0 wakes arms = case A.tidy me (entries0, tidy0) of (entries, tidy) ->
-  if irq == 0 and not (M.isEmpty entries) then
-    case receiveNow me of
-      Ok m -> dispatch me irq w entries tidy wakes arms m
-    | Err _ ->
-        fresh = settle me (Sys.timeUs Unit) (pollEvents entries) entries;
-        left = remaining (Sys.timeUs Unit) fresh;
-        _ = if left < 0 then Unit else Sys.sleepUs (if left < 1000 then left else 1000);
-        loop me irq w fresh tidy wakes arms
-  else dispatch me irq w entries tidy wakes arms (receive me).
-dispatch me irq w entries tidy wakes arms m = case m of
+loop : Int -> Int -> Int -> M.Map Int Entry -> A.Tidy -> Int -> Int -> Unit .
+loop me irq w entries0 tidy0 wakes0 arms0 =
+  _ = Sys.loop (entries0, wakes0, arms0) (fn st ->
+    (entries, wakes, arms) = st;
+    if irq == 0 and not (M.isEmpty entries) then
+      case receiveNow me of
+        Ok m -> dispatch me irq w entries wakes arms m
+      | Err _ ->
+          fresh = settle me (Sys.timeUs Unit) (pollEvents entries) entries;
+          left = remaining (Sys.timeUs Unit) fresh;
+          _ = if left < 0 then Unit else Sys.sleepUs (if left < 1000 then left else 1000);
+          (True, (fresh, wakes, arms))
+    else dispatch me irq w entries wakes arms (receive me));
+  Unit.
+dispatch me irq w entries wakes arms m = case m of
     Register id fd mask deadline who ->
       _ = drop m;
       if Sys.timeUs Unit >= deadline then
         _ = A.sendSure me who (Admitted id (Err "timed out"));
-        drain me irq w entries tidy wakes arms
+        (True, (arm me irq entries, wakes, arms + 1))
       else
         fresh = M.insert id (Entry fd mask deadline who) entries;
         _ = A.sendSure me who (Admitted id (Ok Unit));
-        drain me irq w fresh tidy wakes arms
+        (True, (arm me irq fresh, wakes, arms + 1))
   | Retire id owner requester ->
       _ = drop m;
       found = case M.get id entries of O.Some (Entry _ _ _ who) -> who == owner | O.None -> False;
@@ -111,39 +116,39 @@ dispatch me irq w entries tidy wakes arms m = case m of
       armed = arm me irq fresh;
       _ = if found then A.sendSure me owner (Done id (Err "cancelled")) else False;
       _ = A.sendSure me requester (Retired id);
-      loop me irq w armed tidy wakes (arms + 1)
+      (True, (armed, wakes, arms + 1))
   | Woke ->
       _ = drop m;
       ready = if irq == 0 then Nil else OS.watchTakeEvents irq;
       fresh = settle me (Sys.timeUs Unit) ready entries;
-      drain me irq w fresh tidy (wakes + 1) arms
+      (True, (arm me irq fresh, wakes + 1, arms + 1))
   | Inspect who id ->
       _ = drop m;
       _ = A.sendSure me who (Snapshot id (M.size entries) wakes arms);
       # Inspection must not re-arm a quiet set or reset its kernel deadline.
-      loop me irq w entries tidy wakes arms
+      (True, (entries, wakes, arms))
   | Stop who ->
       _ = drop m;
       _ = if irq == 0 then Ok Unit else OS.watchArmEvents irq Nil (0 - 1);
       _ = rejectAll me "readiness stopped" entries;
-      shutdown me irq w who
-  | WakerStopped -> _ = drop m; drain me irq w entries tidy wakes arms.
-drain me irq w entries tidy wakes arms =
-  fresh = arm me irq entries;
-  loop me irq w fresh tidy wakes (arms + 1).
+      _ = shutdown me irq w who;
+      (False, (entries, wakes, arms))
+  | WakerStopped -> _ = drop m; (True, (arm me irq entries, wakes, arms + 1)).
 
 shutdown me irq w who = if irq == 0 then _ = A.sendSure me who Stopped; Unit else
   _ = A.sendSure me w 0;
   retiring me irq w who.
 retiring me irq w who =
-  m = receive me;
-  case m of
-    WakerStopped -> _ = drop m; _ = closeWatcher irq; _ = A.sendSure me who Stopped; Unit
-  | Register id _ _ _ client -> _ = drop m; _ = A.sendSure me client (Admitted id (Err "readiness stopped")); retiring me irq w who
-  | Retire id _ client -> _ = drop m; _ = A.sendSure me client (Retired id); retiring me irq w who
-  | Woke -> _ = drop m; retiring me irq w who
-  | Inspect client id -> _ = drop m; _ = A.sendSure me client (Snapshot id 0 0 0); retiring me irq w who
-  | Stop client -> error "Readiness.stop: concurrent stops are not supported".
+  _ = Sys.loop Unit (fn _ ->
+    m = receive me;
+    case m of
+      WakerStopped -> _ = drop m; _ = closeWatcher irq; _ = A.sendSure me who Stopped; (False, Unit)
+    | Register id _ _ _ client -> _ = drop m; _ = A.sendSure me client (Admitted id (Err "readiness stopped")); (True, Unit)
+    | Retire id _ client -> _ = drop m; _ = A.sendSure me client (Retired id); (True, Unit)
+    | Woke -> _ = drop m; (True, Unit)
+    | Inspect client id -> _ = drop m; _ = A.sendSure me client (Snapshot id 0 0 0); (True, Unit)
+    | Stop client -> error "Readiness.stop: concurrent stops are not supported");
+  Unit.
 
 register : Int -> Int -> Int -> Poller -> Result Ticket String .
 register fd mask deadline p = case p of Poller service ->
@@ -180,12 +185,12 @@ cancel ticket = case ticket of Ticket service id owner ->
   case A.sendSureResult me service (Retire id owner me) of
     Err why -> Err why
   | Ok _ -> retired service id me.
-retired service id me = case receiveFromRes me service of
-    Err why -> Err why
+retired service id me = Sys.loop (Ok Unit) (fn _ -> case receiveFromRes me service of
+    Err why -> (False, Err why)
   | Ok m ->
       done = case m of Retired rid -> rid == id | _ -> False;
       _ = drop m;
-      if done then Ok Unit else retired service id me.
+      (not done, Ok Unit)).
 awaitUntil : Int -> Int -> Int -> Poller -> Result Unit String .
 awaitUntil fd mask deadline p = case register fd mask deadline p of
     Err why -> Err why
@@ -200,19 +205,20 @@ awaitChecking fd mask deadline cancelled p =
   if cancelled Unit then Err "cancelled" else
   case register fd mask deadline p of Err why -> Err why | Ok ticket -> checking deadline cancelled ticket.
 checking deadline cancelled ticket = case ticket of Ticket service id me ->
-  if cancelled Unit then _ = cancel ticket; Err "cancelled" else
-  if Sys.timeUs Unit >= deadline then _ = cancel ticket; Err "timed out" else
-  case receiveFromNow me service of
-    Ok m ->
-      result = case m of Done rid answer -> if rid == id then answer else Err "unexpected readiness completion" | _ -> Err "unexpected readiness note";
-      kept = keep result;
-      _ = drop m;
-      if cancelled Unit then Err "cancelled" else
-      if Sys.timeUs Unit >= deadline then Err "timed out" else kept
-  | Err why -> if why != "empty" then Err why else
-      left = deadline - Sys.timeUs Unit;
-      _ = if left <= 0 then Unit else Sys.sleepUs (if left < 1000 then left else 1000);
-      checking deadline cancelled ticket.
+  Sys.loop (Err "timed out") (fn _ ->
+    if cancelled Unit then _ = cancel ticket; (False, Err "cancelled") else
+    if Sys.timeUs Unit >= deadline then _ = cancel ticket; (False, Err "timed out") else
+    case receiveFromNow me service of
+      Ok m ->
+        result = case m of Done rid answer -> if rid == id then answer else Err "unexpected readiness completion" | _ -> Err "unexpected readiness note";
+        kept = keep result;
+        _ = drop m;
+        if cancelled Unit then (False, Err "cancelled") else
+        if Sys.timeUs Unit >= deadline then (False, Err "timed out") else (False, kept)
+    | Err why -> if why != "empty" then (False, Err why) else
+        left = deadline - Sys.timeUs Unit;
+        _ = if left <= 0 then Unit else Sys.sleepUs (if left < 1000 then left else 1000);
+        (True, Err "timed out")).
 # Diagnostics; use from an actor without an outstanding ticket on this poller.
 # (active registrations, IRQ wakes, re-arms). Quiet inspection changes none.
 stats p = case p of Poller service ->
@@ -230,9 +236,9 @@ stats p = case p of Poller service ->
 stop p = case p of Poller service ->
   me = myself 0;
   if A.sendSure me service (Stop me) then stopped service me else Unit.
-stopped service me = case receiveFromRes me service of
-    Err _ -> Unit
+stopped service me = _ = Sys.loop Unit (fn _ -> case receiveFromRes me service of
+    Err _ -> (False, Unit)
   | Ok m ->
       done = case m of Stopped -> True | _ -> False;
       _ = drop m;
-      if done then Unit else stopped service me.
+      (not done, Unit)); Unit.

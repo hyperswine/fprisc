@@ -13,7 +13,7 @@ value key obj = O.withDefault J.Null (J.field key obj).
 valid item = u32 (value "attr" item) and u32 (value "code" item).
 clean item = J.object [("attr", value "attr" item), ("code", value "code" item)].
 validList value = case value of J.Sequence items -> L.length items <= 32 and L.all valid items | _ -> False.
-hex : Int -> Int -> String .
+hex : (digits : Int | measure digits) -> Int -> String .
 hex digits n = if digits <= 0 then "" else hex (digits - 1) (n / 16) + substr "0123456789ABCDEF" (n % 16) 1.
 int key obj = case value key obj of J.Integer n -> n | _ -> 0.
 make source code level fallback url = J.object [("source", J.Text source), ("code", J.Text code), ("severity", J.Text level), ("title", J.Text (Codes.title code fallback)), ("url", J.Text url)].

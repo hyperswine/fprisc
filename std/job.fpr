@@ -17,7 +17,7 @@ L = use "list".
 S = use "string".
 O = use "option".
 
-wait : unsafe Int -> (Int -> Int) -> Int -> Unit .
+wait : Int -> (Int -> Int) -> Int -> Unit .
 wait boss start self =
   slot = JobHost.new Unit;
   _ = Sys.irqBind slot self;
@@ -60,7 +60,7 @@ result text =
 # every row through `f`, or the first error
 parseAll : (List String -> Result a String) -> List (List String) -> Result (List a) String .
 parseAll f rs = parseGo f rs Nil.
-parseGo : unsafe (List String -> Result a String) -> List (List String) -> List a -> Result (List a) String .
+parseGo : (List String -> Result a String) -> (rs : List (List String) | measure rs) -> List a -> Result (List a) String .
 parseGo f rs acc = case rs of
     Nil -> Ok (L.reverse acc)
   | r :: rest -> (case f r of Err e -> Err e | Ok x -> parseGo f rest (x :: acc)).
