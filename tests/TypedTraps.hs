@@ -2,7 +2,7 @@ import Infer
 import Compiler.Trap
 import Core.Identity
 import Core.Typed.Close
-import qualified Codegen.Lower as Lower
+import qualified Codegen.Expression as Lower
 import Codegen.Policy (m2Policy)
 import qualified Codegen.Eval as Eval
 import Frontend.Parser (program)

@@ -70,7 +70,7 @@ library
       Codegen.Dump
       Codegen.Eval
       Codegen.Builder
-      Codegen.Lower
+      Codegen.Expression
       Codegen.LowerTyped
       Core.Alpha
       Codegen.Simplify
@@ -251,6 +251,7 @@ library
       StdBridge
       StdCheck
       Struct
+  reexported-modules: Codegen.Expression as Codegen.Lower
   c-sources: compiler/cbits/sol_digest.c
   build-depends:
       base          >=4.16 && <5

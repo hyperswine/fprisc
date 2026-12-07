@@ -2,7 +2,7 @@ module Main where
 import Core.Syntax
 import Codegen.IR
 import Codegen.Policy
-import Codegen.Lower (lowerProgram,Prim(..))
+import Codegen.Expression (lowerProgram,Prim(..))
 import Codegen.Simplify (simplifyProgramWith,policyOptions)
 import Codegen.StringScan (versionScan)
 import Codegen.ControlFlow (analyze,naturalLoops,loopBlocks)

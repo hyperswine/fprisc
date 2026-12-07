@@ -1,7 +1,7 @@
 -- Codegen.Placement: where a function's obligations to the runtime sit.
 --
 -- An FP-RISC function owes the scheduler a fuel tick per entry and the
--- stack a headroom check per frame; Codegen.Lower emits both at the entry,
+-- stack a headroom check per frame; Codegen.Expression emits both at the entry,
 -- and an inlined callee brings its entry tick with it (Inline.hs,
 -- Core.Typed.Inline). This module is the one place that moves or removes
 -- such obligations. It runs inside lowering, after Codegen.LoopOptimize and

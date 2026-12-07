@@ -4,7 +4,7 @@ import Core.Syntax
 import Core.CacheIdentity
 import Core.Typed.Close
 import qualified Core.Typed.Syntax as T
-import qualified Codegen.Lower as Lower
+import qualified Codegen.Expression as Lower
 import qualified Codegen.Eval as Eval
 import Codegen.Policy (m2Policy)
 import Frontend.Parser (program)

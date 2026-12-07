@@ -207,7 +207,7 @@ boxedFloatObject width bits =
    "    " ++ directive ++ " " ++ show bits,""]
   where directive = if width == IR.W64 then ".quad" else ".word"
 
--- A big-integer literal (Codegen.Lower, OBigInt) as an immortal T_BIGINT
+-- A big-integer literal (Codegen.Expression, OBigInt) as an immortal T_BIGINT
 -- object in the unit's data: runtime/fpr.h bigint_t, {tid 9009, var (1 when
 -- negative), word length in limbs, 64-bit little-endian magnitude limbs}.
 -- The limbs are 8-aligned, so a 32-bit word pads after the length. One

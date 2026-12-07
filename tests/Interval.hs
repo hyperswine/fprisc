@@ -2,7 +2,7 @@ module Main where
 import Core.Syntax
 import Codegen.IR
 import Codegen.Policy
-import Codegen.Lower (lowerProgram)
+import Codegen.Expression (lowerProgram)
 import Codegen.Simplify (Options(..),simplifyProgramWith,simplifyFnWith)
 import Codegen.Verify (verifyProgramWidth,verifyFn)
 import Codegen.Eval

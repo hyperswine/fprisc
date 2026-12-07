@@ -159,7 +159,7 @@ liveIns tracked blocks = go (M.fromList [(bId b, S.empty) | b <- blocks])
     inOf m b = S.difference (liveFrom tracked b 0 (outOf m b)) (S.fromList (map fst (bParams b)))
     outOf m b = S.unions [M.findWithDefault S.empty t m | (t, _) <- termSuccs (bTerm b)]
 
--- F64.ofInt's runtime entry (Codegen.Lower: an operand not statically TInt)
+-- F64.ofInt's runtime entry (Codegen.Expression: an operand not statically TInt)
 ofIntCall :: Bool -> Op -> Maybe VId
 ofIntCall True (OCall (Callee _ (Foreign "fpr_prim_fn_F64_x2eofInt") _ _) [a]) = Just a
 ofIntCall _ _ = Nothing

@@ -3,7 +3,7 @@ import Codegen.IR
 import Codegen.Placement (placeTicks)
 import Codegen.Policy
 import Codegen.ControlFlow
-import Codegen.Lower (lowerProgram)
+import Codegen.Expression (lowerProgram)
 import Codegen.Verify
 import Codegen.Eval
 import Core.Syntax

@@ -5,7 +5,7 @@ module Main where
 import Codegen.IR
 import Codegen.Policy
 import Codegen.ControlFlow
-import Codegen.Lower (lowerProgram)
+import Codegen.Expression (lowerProgram)
 import Codegen.Simplify
 import Codegen.Summary
 import Codegen.Verify (verifySummariesWidth)

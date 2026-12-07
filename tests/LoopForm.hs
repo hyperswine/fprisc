@@ -3,7 +3,7 @@ import Codegen.IR
 import Codegen.Policy
 import Codegen.LoopOptimize
 import Codegen.ControlFlow
-import Codegen.Lower (lowerProgram)
+import Codegen.Expression (lowerProgram)
 import Codegen.Simplify
 import Codegen.Verify
 import Codegen.Eval

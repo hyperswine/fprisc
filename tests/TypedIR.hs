@@ -7,7 +7,7 @@
 import Codegen.Dump (dumpFn)
 import Codegen.Eval
 import Codegen.IR
-import Codegen.Lower (lowerFn, lowerProgram, Prim (..))
+import Codegen.Expression (lowerFn, lowerProgram, Prim (..))
 import Codegen.Policy (m2Policy, Policy (..), Profile (..), StackPolicy (..), policyWidth, validatePolicy)
 import Codegen.Simplify (simplifyFn, simplifyProgram)
 import Codegen.Split (splitEntryValues)
@@ -275,6 +275,14 @@ main = do
     (case lowerProgram m2Policy M.empty (M.singleton "band" (["a", "b"], app "band" [var "a", var "b"])) (M.singleton "band" (["a", "b"], app "band" [var "a", var "b"])) M.empty hal of
        (ir, []) -> "  br b0(" `isInfixOf` dumpFn (ir M.! "band")
        _ -> False)
+  let observedShift = M.fromList
+        [("observed",(["x"],var "x")),
+         ("shiftOnce",(["x"],app "BITSHIFTL" [app "observed" [var "x"],CInt 3]))]
+      (shiftIr,shiftFailures) = lowerProgram m2Policy M.empty observedShift observedShift M.empty hal
+      shifted = evalProgram shiftIr "shiftOnce" [RInt 5]
+  check "literal left shift evaluates its operand exactly once"
+    (null shiftFailures && ocResult shifted == Right (RInt 40) &&
+     length [() | EvCall "observed" _ <- ocEvents shifted] == 1)
   check "a left shift is the exact product by 2^k" (bitEval "shl" 1 3 == Right (RInt 8) && bitEval "shl" 1 62 == Right (RInt (2 ^ (62 :: Int))) && bitEval "shl" 3 63 == Right (RInt (3 * 2 ^ (63 :: Int))) && bitEval "shl" (-1) 1 == Right (RInt (-2)) && bitEval "shl" 1 64 == Right (RInt (2 ^ (64 :: Int))) && bitEval "shl" (2 ^ (70 :: Int)) 2 == Right (RInt (2 ^ (72 :: Int))))
   check "a right shift is the floor of the quotient by 2^k" (bitEval "shr" (-1) 1 == Right (RInt (-1)) && bitEval "shr" (-8) 1 == Right (RInt (-4)) && bitEval "shr" (-7) 1 == Right (RInt (-4)) && bitEval "shr" 1024 3 == Right (RInt 128) && bitEval "shr" 5 63 == Right (RInt 0) && bitEval "shr" 5 64 == Right (RInt 0) && bitEval "shr" (-5) 500 == Right (RInt (-1)) && bitEval "shr" (2 ^ (72 :: Int)) 70 == Right (RInt 4))
   check "a negative count traps with the primitive's text"

@@ -10,7 +10,7 @@ import Core.Typed.Callback.Model (Target(..),Template(..))
 import Core.Identity
 import Type.Syntax
 import Ownership.TypeShape (linShapeT)
-import qualified Codegen.Lower as Lower
+import qualified Codegen.Expression as Lower
 import qualified Codegen.Eval as E
 import Codegen.Policy (m2Policy)
 import Control.Monad (unless,forM_)

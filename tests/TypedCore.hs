@@ -5,7 +5,7 @@ import Core.Typed.Verify
 import Core.Typed.Erase
 import Core.Typed.Close
 import Core.Typed.Layout
-import qualified Codegen.Lower as Lower
+import qualified Codegen.Expression as Lower
 import Codegen.Policy (m2Policy)
 import qualified Codegen.Eval as Eval
 import Core.Syntax

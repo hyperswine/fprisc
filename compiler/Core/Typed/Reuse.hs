@@ -24,7 +24,7 @@
 --   * a path that hands the root's cell on (the reused product, or the root
 --     itself) to a `let` makes that local the next root.
 --
--- Fields are evaluated before the store (Codegen.Lower), so a field may read
+-- Fields are evaluated before the store (Codegen.Expression), so a field may read
 -- the cell it is written into.
 --
 -- Consuming workers: a definition that, on every path, returns its

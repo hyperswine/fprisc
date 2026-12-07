@@ -30,7 +30,7 @@ import Infer
 import qualified Compiler.Native.Representation as NativeRep
 import qualified Representation.Types as Rep
 import qualified Arc
-import qualified Codegen.Lower as Lower
+import qualified Codegen.Expression as Lower
 import qualified Codegen.Eval as Eval
 import qualified Cost
 import ResourceCosts (checkResourceCosts)

@@ -28,7 +28,7 @@
 --    (two to eight fields, where the target answers products in
 --    registers), read only by field, keeps the tree as it is, marked
 --    (`LocalPack`). Its fields answer in registers: the branches meet in
---    one join with a parameter per field (Codegen.Lower.lowerProduct), the
+--    one join with a parameter per field (Codegen.Expression.lowerProduct), the
 --    tests run once, as written, and no cell is built. What is in front of
 --    the first test runs once, outside, as for the copies. A pack may also
 --    end in an update of a record planned over one layout

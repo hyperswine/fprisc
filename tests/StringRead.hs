@@ -2,7 +2,7 @@ module Main where
 import Core.Syntax
 import Codegen.IR
 import Codegen.Policy
-import Codegen.Lower (lowerProgram,Prim(..))
+import Codegen.Expression (lowerProgram,Prim(..))
 import Codegen.Verify (verifyProgramWidth)
 import Codegen.Eval
 import Control.Monad (unless,forM_)

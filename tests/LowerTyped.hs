@@ -1,5 +1,5 @@
 -- P2 typed lowering, slice 1: Codegen.LowerTyped gives the native function
--- Codegen.Lower gives for the erasure of the same checked function.
+-- Codegen.Expression gives for the erasure of the same checked function.
 import Compiler.VectorLayout (VectorBuilder(..), builderRuntimeName)
 import qualified Core.VectorRead as Read
 import Codegen.Policy
@@ -11,7 +11,8 @@ import Codegen.Target.Common (noTune, publicSymbols)
 import Compiler.DataLayout (Kind (KI))
 import Core.Opt.ProductParameters (emptyProductParameters, withCheckedKinds)
 import qualified Data.Set as S
-import qualified Codegen.Lower as Lower
+import qualified Core.LoweringPlan as P
+import qualified Codegen.Expression as Lower
 import qualified Codegen.LowerTyped as Typed
 import Data.Functor.Identity (Identity(..))
 import Core.Identity (BinderId (..), Namespace (..))
@@ -181,7 +182,7 @@ main = do
   check ("a call region agrees: " ++ show (erasedCaller, typedCaller))
     (case (erasedCaller, typedCaller) of (Right a, Right b) -> a {I.fnSourceParams = []} == b {I.fnSourceParams = []}; _ -> False)
 
-  -- slice 3c: a primitive is lowered by Codegen.Lower's own dispatch; a
+  -- slice 3c: a primitive is lowered by Codegen.Expression's own dispatch; a
   -- literal let is substituted at its use, as the optimizer does before the
   -- erased lowering. band x (k + 1), k = 1: Lower untags x before it
   -- evaluates the second argument
@@ -196,6 +197,21 @@ main = do
       typedMask = Typed.lowerFn Typed.allRewrites m2Policy layout maskProg M.empty bitHal mask
   check ("a delegated primitive with a substituted literal agrees: " ++ show (erasedMask, typedMask))
     (case (erasedMask, typedMask) of (Right a, Right b) -> a {I.fnSourceParams = []} == b {I.fnSourceParams = []}; _ -> False)
+  -- A pattern comparison nested inside a computed call or constructor keeps
+  -- its checked meaning even if the program defines a function named ==.
+  let compared = P.PEqInt (P.PInt 2) 2
+      packet = P.KFact "words"
+      pairPlan = P.PLet packet (P.PApp "$product.pack2" [compared,P.PInt 8])
+        (P.PMk 10 0 [P.PProj 0 (P.PRef packet),compared,P.PCall (P.PGlobal "id") [compared],
+                      P.PStrEq (P.PStr "unit") "unit"])
+      globals = M.fromList [("==",(["x","y"],CInt 0)),("id",(["x"],CVar "x"))]
+      preparedPair = Typed.prepareColumns m2Policy globals M.empty "comparisonPair" ([],pairPlan)
+  check "checked pattern comparisons survive product and call operands" $
+    case Typed.lowerPrepared preparedPair M.empty of
+      Right fn -> let ops = [op | block <- I.fnBlocks fn, I.Instr _ op <- I.bInstrs block]
+                  in length [() | I.OCmp I.Eq _ _ <- ops] == 3 &&
+                     length [() | I.OEqVal True _ _ <- ops] == 1
+      Left _ -> False
   -- a target without the optimizer's normalization (RV32, fuel-free, ARC)
   -- keeps the literal let in the erased Core: the plan keeps it too
   let keptErased = CLet "k" (CInt 1) (app "band" [CVar "x", app "+" [CVar "k", CInt 1]])

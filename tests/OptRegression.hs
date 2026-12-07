@@ -24,8 +24,8 @@ import Frontend.Syntax
 import Struct (sigTable, structTable, expandStructs)
 import Infer (inferTopsChecked, aotProf, inferenceErrors, inferenceTops, builtinLinShapes)
 import Frontend.Linearity (buildLinInfo, lcheck, LinInfo(..))
-import qualified Codegen.Lower as Lower
-import Codegen.Lower (Prim(..))
+import qualified Codegen.Expression as Lower
+import Codegen.Expression (Prim(..))
 import qualified Codegen.Eval as E
 import Codegen.IR
 import Codegen.Policy (m2Policy)

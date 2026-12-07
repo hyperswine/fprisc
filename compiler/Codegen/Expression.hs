@@ -1,9 +1,7 @@
 {-# LANGUAGE LambdaCase #-}
--- Codegen.Lower: erased checked/compatibility Core -> native typed CFGs.
+-- Native expression emission for checked plans and ownership Core.
 --
--- The input is a function's erased Core after the Core pipeline
--- (inlining, fusion, workers, `normIn` and reuse).  The
--- lowering accepts scalar arithmetic, control flow, immutable aggregates,
+-- The emitter accepts scalar arithmetic, control flow, immutable aggregates,
 -- byte strings, generic apply, and runtime value-ABI calls (including floats).
 -- Private workers retain their representation signatures and all entries
 -- retain their declared stack/fuel obligations.  Everything else is refused
@@ -13,7 +11,7 @@
 -- Evaluation order follows the runtime/evaluator contract: arguments left to right,
 -- each fully evaluated before the next; a branch's arms are their own
 -- blocks; a trap happens where its operation is.
-module Codegen.Lower
+module Codegen.Expression
   ( lowerFn, lowerProgram, Reason, Prim (..),
     -- shared with Codegen.LowerTyped (P2 typed lowering): the emission state,
     -- its helpers, the entry sequence and the global-name lowering
@@ -21,8 +19,8 @@ module Codegen.Lower
     open, suspend, resume, emit, emitDo, close, coerce, asVal, asInt, asPred, unify,
     calleeOf, isPrimName, lowerGlobal, nullaryValue, arithOps, cmpOps, isStaticNominalTid,
     branchTail, branchValue, tailCall, nullaryTail, directTail, callValueWith, applyValue, integerValue, tagValue, exactArithmetic, compareValues,
-    -- the primitive dispatch, which the typed lowering delegates to
-    Env, lowerVal, lowerTail, VectorAccess, vectorAccess, lowerVector,
+    -- native expression emission
+    Env, lowerVal, lowerTail, lowerPlanTail, VectorAccess, vectorAccess, lowerVector,
     -- products answered in registers
     bindValue, lowerBind, productWidth, productField, wholeFor, unpackProduct ) where
 
@@ -30,6 +28,7 @@ import Codegen.Builder
 import Codegen.IR
 import Codegen.LoopOptimize (formSelfLoop)
 import Codegen.Placement (fuelTick, placeTicks)
+import qualified Core.LoweringPlan as Plan
 import Core.Primitives (entryTickName)
 import Codegen.Policy
 import qualified Codegen.VectorRead as ScalarVector
@@ -92,18 +91,18 @@ cmpOps = M.fromList [("<", Lt), (">", Gt), ("<=", Le), (">=", Ge), ("==", Eq), (
 
 -- an F64 operation or literal the value lowering expands inline: in tail
 -- position too it is a value, never a tail call of the C entry
-inlineFloat :: Cx -> Env -> Name -> [Core] -> Bool
+inlineFloat :: Cx -> Env -> Name -> [Expression] -> Bool
 inlineFloat cx env h args =
   isPrim cx env h && ((policyWidth (cxPolicy cx) == W32 && literal)
-    || (polFloatInline (cxPolicy cx) && policyWidth (cxPolicy cx) == W64 && case args of
-      [CInt _, CInt _] | h == "f64frombits" -> True
-      [CInt _] | h == "f32frombits" -> True
+    || (polFloatInline (cxPolicy cx) && policyWidth (cxPolicy cx) == W64 && case map (form env) args of
+      [IntegerWord _, IntegerWord _] | h == "f64frombits" -> True
+      [IntegerWord _] | h == "f32frombits" -> True
       [_, _] -> M.member h floatBinOps || M.member h floatCmpOps || M.member h float32BinOps || M.member h float32CmpOps
         || M.member h i64ArithOps || M.member h i64BitOps || M.member h i64CmpOps
       _ -> False))
-  where literal = case (h,args) of
-          ("f64frombits",[CInt _,CInt _]) -> True
-          ("f32frombits",[CInt _]) -> True
+  where literal = case (h,map (form env) args) of
+          ("f64frombits",[IntegerWord _,IntegerWord _]) -> True
+          ("f32frombits",[IntegerWord _]) -> True
           _ -> False
 
 -- An exact shift of tagged Ints (docs/2026-12-02-V1-INT-AND-ADDITIONS-AMENDMENT.md
@@ -182,25 +181,18 @@ vectorBuilder = ScalarVector.Builder emit (fst <$> newBlock []) newBlock1 newBlo
 -- An element read (`$vec.get`, `$vec.at`, and their names for an Int or a
 -- float element) or an in-place store (`Vec.set`, `Vec.put`) of a flat
 -- vector, lowered through the handle's view.
-data VectorAccess = ReadElement VectorRead.Element Callee Core Core | StoreElement VectorRead.Element Callee Core Core Core
+data VectorAccess = ReadElement VectorRead.Element Callee Expression Expression | StoreElement VectorRead.Element Callee Expression Expression Expression
 
 vectorAccess :: Cx -> Env -> Core -> Maybe VectorAccess
-vectorAccess cx env e = case headName e of
-  Just h | "$vec." `isPrefixOf` h || h == "Vec.set" || h == "Vec.put",
-           (CVar _, args) <- spineOf e -> vectorAccessOf cx env h args
+vectorAccess cx env = expressionAccess cx env . Ownership
+
+expressionAccess :: Cx -> Env -> Expression -> Maybe VectorAccess
+expressionAccess cx env e = case form env e of
+  Apply hd args | GlobalName h <- form env hd -> vectorAccessOf cx env h args
   _ -> Nothing
-  where
-    -- the applied name, without building the spine (this is asked of every let)
-    headName x = case x of
-      CApp f _ -> applied f
-      _ -> Nothing
-    applied x = case x of
-      CApp f _ -> applied f
-      CVar h -> Just h
-      _ -> Nothing
 
 -- the name is tested first: this is asked of every application
-vectorAccessOf :: Cx -> Env -> Name -> [Core] -> Maybe VectorAccess
+vectorAccessOf :: Cx -> Env -> Name -> [Expression] -> Maybe VectorAccess
 vectorAccessOf cx env h args = case args of
   [index, vec]
     | "$vec." `isPrefixOf` h,
@@ -261,23 +253,23 @@ lowerVector :: Cx -> Env -> VectorAccess -> L (Env, (VId, Ty))
 lowerVector cx env access = case access of
   ReadElement typed callee index vec -> do
     i <- indexOf index
-    handle <- lowerVal cx env vec >>= asVal
+    handle <- emitValue cx env vec >>= asVal
     let element = if typed == VectorRead.AnyElement then elementKind env handle else typed
     (env', view) <- viewOf (withElement element handle env) element handle
     result <- ScalarVector.lowerElement vectorBuilder callee view i handle
     pure (env', result)
   StoreElement typed callee index element vec -> do
     i <- indexOf index
-    value <- lowerVal cx env element >>= \case
+    value <- emitValue cx env element >>= \case
       (v, TInt) -> pure (Left v)
       r -> Right <$> asVal r
-    handle <- lowerVal cx env vec >>= asVal
+    handle <- emitValue cx env vec >>= asVal
     let kind = if typed == VectorRead.AnyElement then elementKind env handle else typed
     (env', view) <- viewOf (withElement kind handle env) kind handle
     ScalarVector.lowerStore vectorBuilder callee view i value handle
     pure (env', (handle, TVal))
   where
-    indexOf index = lowerVal cx env index >>= \case
+    indexOf index = emitValue cx env index >>= \case
       (v, TInt) -> pure (ScalarVector.Raw v)
       r -> ScalarVector.Tagged <$> asVal r
 
@@ -285,7 +277,7 @@ lowerVector cx env access = case access of
 -- g_nodeGet, g_nodeSet; only std/hashmap may name them). Inline it is the
 -- runtime's one guard, the field number below 64, then the word at that
 -- field; a number outside goes to the C entry, which traps by name.
-nodeAccess :: Cx -> Env -> Name -> [Core] -> Maybe (Callee, Core, Core, Maybe Core)
+nodeAccess :: Cx -> Env -> Name -> [Expression] -> Maybe (Callee, Expression, Expression, Maybe Expression)
 nodeAccess cx env h args
   | h /= "nodeGet" && h /= "nodeSet" = Nothing
   | policyWidth (cxPolicy cx) /= W64 || polProfile (cxPolicy cx) `notElem` [HostedBase, QosApp]
@@ -301,11 +293,11 @@ nodeAccess cx env h args
         calleeResult callee == TVal, calleeParams callee == replicate n TVal = Just callee
       | otherwise = Nothing
 
-lowerNode :: Cx -> Env -> Callee -> Core -> Core -> Maybe Core -> L (VId, Ty)
+lowerNode :: Cx -> Env -> Callee -> Expression -> Expression -> Maybe Expression -> L (VId, Ty)
 lowerNode cx env callee index cell stored = do
-  number <- lowerVal cx env index
-  node <- lowerVal cx env cell >>= asVal
-  value <- traverse (\x -> lowerVal cx env x >>= asVal) stored
+  number <- emitValue cx env index
+  node <- emitValue cx env cell >>= asVal
+  value <- traverse (\x -> emitValue cx env x >>= asVal) stored
   (join, result) <- newBlock1 TVal
   (slow, _) <- newBlock []
   chill slow
@@ -532,73 +524,130 @@ unify a b
 
 -- A declared fused HAL entry opts the unit into direct outgoing construction.
 -- Preserve the ordinary argument order and leave every shadowed name alone.
-fusedSend :: Cx -> Env -> Core -> Maybe Core
-fusedSend cx env (CApp (CApp (CVar "send") target)
-                      (CApp (CApp (CVar "strcat") left) right))
-  | polProfile (cxPolicy cx) == HostedBase,
-    all (isPrim cx env) ["send", "strcat", "Sys.sendConcat"],
-    Just (Prim 2 (Just "fpr_g_send_call2") _) <- M.lookup "send" (cxHal cx),
-    Just (Prim 3 (Just "fpr_g_Sys_x2esendConcat_call3") _) <- M.lookup "Sys.sendConcat" (cxHal cx) =
-      Just (foldl CApp (CVar "Sys.sendConcat") [target, left, right])
-fusedSend cx env (CApp (CApp (CVar "send") target) (CMk 4 0 [left, right]))
-  | polProfile (cxPolicy cx) == HostedBase,
-    all (isPrim cx env) ["send", "Sys.sendIntPair"],
-    Just (Prim 2 (Just "fpr_g_send_call2") _) <- M.lookup "send" (cxHal cx),
-    Just (Prim 3 (Just "fpr_g_Sys_x2esendIntPair_call3") _) <- M.lookup "Sys.sendIntPair" (cxHal cx) =
-      -- The runtime checks the value tags and uses ordinary send for references.
-      Just (foldl CApp (CVar "Sys.sendIntPair") [target, left, right])
-fusedSend _ _ _ = Nothing
+fusedSend :: Cx -> Env -> Name -> [Expression] -> Maybe Expression
+fusedSend cx env "send" [target,payload]
+  | polProfile (cxPolicy cx) == HostedBase, isPrim cx env "send",
+    Just (Prim 2 (Just "fpr_g_send_call2") _) <- M.lookup "send" (cxHal cx) =
+      case form env payload of
+        Apply hd [left,right] | GlobalName "strcat" <- form env hd, isPrim cx env "strcat" ->
+          combine "Sys.sendConcat" "fpr_g_Sys_x2esendConcat_call3" left right
+        Construct 4 0 [left,right] ->
+          combine "Sys.sendIntPair" "fpr_g_Sys_x2esendIntPair_call3" left right
+        _ -> Nothing
+  where
+    combine name symbol left right
+      | isPrim cx env name, Just (Prim 3 (Just entry) _) <- M.lookup name (cxHal cx),
+        entry == symbol = Just (Direct name [target,left,right])
+      | otherwise = Nothing
+fusedSend _ _ _ _ = Nothing
 
--- tail position: the expression is the function's result
+-- Both inputs retain their original operand tree for layout-sensitive intrinsics.
+-- Checked locals and built-in pattern comparisons keep their resolved meaning.
+data Expression = Ownership Core | Planned Plan.TE | Direct Name [Expression]
+data Form
+  = LocalWord Name (VId,Ty) | GlobalName Name | MissingLocal
+  | IntegerWord Integer | StringWord String | Construct Int Int [Expression]
+  | Project Int Expression | TagTest Int Int Expression | EqualLiteral Expression Expression
+  | Binding Name Expression Expression | Branch Expression Expression Expression
+  | Trap String | Tick | Lambda | Apply Expression [Expression]
+
+form :: Env -> Expression -> Form
+form _ (Direct name args) = Apply (Planned (Plan.PGlobal name)) args
+form env (Ownership e) = case e of
+  CVar n -> maybe (GlobalName n) (LocalWord n) (M.lookup n env)
+  CInt n -> IntegerWord n
+  CStr s -> StringWord s
+  CMk t v fs -> Construct t v (map Ownership fs)
+  CProj i x -> Project i (Ownership x)
+  CTagEq t v x -> TagTest t v (Ownership x)
+  CLet n a b -> Binding n (Ownership a) (Ownership b)
+  CIf c t f -> Branch (Ownership c) (Ownership t) (Ownership f)
+  CErr msg -> Trap msg
+  CLam {} -> Lambda
+  CApp {} -> let (h,args) = spineOf e in Apply (Ownership h) (map Ownership args)
+form env (Planned e) = case e of
+  Plan.PRef k -> let n = Plan.keyName k in maybe MissingLocal (LocalWord n) (M.lookup n env)
+  Plan.PGlobal n -> GlobalName n
+  Plan.PInt n -> IntegerWord n
+  Plan.PStr s -> StringWord s
+  Plan.PBool b -> Construct 1 (if b then 1 else 0) []
+  Plan.PMk t v fs -> Construct t v (map Planned fs)
+  Plan.PProj i x -> Project i (Planned x)
+  Plan.PTag t v x -> TagTest t v (Planned x)
+  Plan.PEqInt x n -> EqualLiteral (Planned x) (Planned (Plan.PInt n))
+  Plan.PLet k a b -> Binding (Plan.keyName k) (Planned a) (Planned b)
+  Plan.PIf c t f -> Branch (Planned c) (Planned t) (Planned f)
+  Plan.PErr msg -> Trap msg
+  Plan.PTick -> Tick
+  Plan.PLam {} -> Lambda
+  Plan.PApp h args -> Apply (Planned (Plan.PGlobal h)) (map Planned args)
+  Plan.PCall headPlan args -> plannedCall headPlan args
+  Plan.PList [] -> GlobalName "Nil"
+  Plan.PList (x:xs) -> named "Cons" [x,Plan.PList xs]
+  Plan.PStrEq x str -> EqualLiteral (Planned x) (Planned (Plan.PStr str))
+  where
+    named h args = Apply (Planned (Plan.PGlobal h)) (map Planned args)
+    plannedCall (Plan.PCall h prefix) rest = plannedCall h (prefix ++ rest)
+    plannedCall (Plan.PApp h prefix) rest = plannedCall (Plan.PGlobal h) (prefix ++ rest)
+    plannedCall h [] = form env (Planned h)
+    plannedCall h args = Apply (Planned h) (map Planned args)
+
 lowerTail :: Cx -> Env -> Core -> L ()
-lowerTail cx env expr = ended (go expr) >> pure ()
- where
-  go = \case
-    e | Just fused <- fusedSend cx env e -> go fused
-    CLet x a b -> lowerBind cx env x a >>= \env' -> lowerTail cx env' b
-    CIf c t f -> lowerCond cx env c >>= \p -> branchTail p (lowerTail cx env t) (lowerTail cx env f)
-    -- a dead arm: exhaustiveness proved it unreachable; if ever reached it
-    -- traps with this text (fpr_panic, runtime/runtime.c)
-    CErr msg -> close (TUnreachable msg)
-    CVar h | M.notMember h env, Just term <- nullaryTail cx h -> close term
-    -- a private worker answers every constructor field in result order
-    CMk _ _ fields | TProduct n <- cxResult cx, length fields == n -> do
-      vs <- mapM (\e -> lowerVal cx env e >>= asVal) fields
-      close (TRetProduct vs)
-    e
-      | (CVar h, args@(_ : _)) <- spineOf e,
-        M.notMember h env,
-        not (inlineFloat cx env h args),
-        scalarVectorCall cx env h (length args)==Nothing,
-        Nothing <- vectorAccessOf cx env h args,
-        Nothing <- nodeAccess cx env h args,
-        Just c <- calleeOf cx h (length args) ->
-          directTail cx c (mapM (lowerVal cx env) args) (lowerVal cx env e)
-      | TProduct n <- cxResult cx -> lowerProduct cx env n e >>= close . TRetProduct
-      | otherwise -> do
-          r <- lowerVal cx env e
-          v <- coerce r (cxResult cx)
-          close (TRet v)
+lowerTail cx env = emitTail cx env . Ownership
+
+lowerPlanTail :: Cx -> Env -> Plan.TE -> L ()
+lowerPlanTail cx env = emitTail cx env . Planned
+
+emitTail :: Cx -> Env -> Expression -> L ()
+emitTail cx env expr = ended (go (form env expr)) >> pure ()
+  where
+    go node = case node of
+      Binding n a b -> bindExpression cx env n a >>= \env' -> emitTail cx env' b
+      Branch c t f -> condition cx env c >>= \p -> branchTail p (emitTail cx env t) (emitTail cx env f)
+      Trap msg -> close (TUnreachable msg)
+      GlobalName h | Just term <- nullaryTail cx h -> close term
+      Construct _ _ fields | TProduct n <- cxResult cx, length fields == n ->
+        mapM (\e -> emitValue cx env e >>= asVal) fields >>= close . TRetProduct
+      Apply hd args
+        | GlobalName h <- form env hd, Just fused <- fusedSend cx env h args -> emitTail cx env fused
+        | GlobalName h <- form env hd,
+          not (null args), not (inlineFloat cx env h args),
+          scalarVectorCall cx env h (length args) == Nothing,
+          Nothing <- vectorAccessOf cx env h args, Nothing <- nodeAccess cx env h args,
+          Just callee <- calleeOf cx h (length args) ->
+            directTail cx callee (mapM (emitValue cx env) args) (valueForm cx env node)
+      _ | TProduct width <- cxResult cx ->
+            lowerProduct cx env width expr >>= close . TRetProduct
+        | otherwise -> valueForm cx env node >>= flip coerce (cxResult cx) >>= close . TRet
+
+bindExpression :: Cx -> Env -> Name -> Expression -> L Env
+bindExpression cx env n rhs = bindWith cx env n rhs (emitValue cx env rhs)
+
+condition :: Cx -> Env -> Expression -> L VId
+condition cx env expr = emitValue cx env expr >>= asPred
 
 -- a let binder: a local alias shares the value; anything else is lowered
 lowerBind :: Cx -> Env -> Name -> Core -> L Env
-lowerBind cx env x a = bindValue cx env x a (lowerVal cx env a)
+lowerBind cx env x = bindExpression cx env x . Ownership
 
 -- Ownership Core and checked expression plans use the same binding and
 -- fact environment. Only the ordinary RHS needs its source-specific emitter.
 bindValue :: Cx -> Env -> Name -> Core -> L (VId,Ty) -> L Env
-bindValue cx env x a ordinary = case a of
+bindValue cx env x = bindWith cx env x . Ownership
+
+bindWith :: Cx -> Env -> Name -> Expression -> L (VId,Ty) -> L Env
+bindWith cx env x a ordinary = case form env a of
   -- an element read or store keeps the handle's flat view for the body
-  _ | Just access <- vectorAccess cx env a -> do
+  Apply hd args | GlobalName h <- form env hd, Just access <- vectorAccessOf cx env h args -> do
         (env', result) <- lowerVector cx env access
         pure (M.insert x result env')
-  CVar y | Just b <- M.lookup y env ->
+  LocalWord y b ->
     pure $ case snd b of
       TProduct n -> M.union (M.fromList
         [(productField x i, value) | i <- [0..n-1], Just value <- [M.lookup (productField y i) env]]) (M.insert x b env)
       _ -> M.insert x b env
   -- Calls, explicit packs and product joins carry a checked private width.
-  _ | Just n <- productWidth cx env a -> do
+  _ | Just n <- expressionWidth cx env a -> do
         fields <- lowerProduct cx env n a
         case fields of
           first:_ -> pure (M.union (M.fromList (zipWith (\i v -> (productField x i, (v, TVal))) [0..] fields))
@@ -611,38 +660,45 @@ bindValue cx env x a ordinary = case a of
 -- Product values exist only in the environment as separately defined words.
 -- A join carries all fields as block arguments; it never allocates a cell.
 productWidth :: Cx -> Env -> Core -> Maybe Int
-productWidth cx env (CVar x) | Just (_,TProduct n)<-M.lookup x env = Just n
-productWidth cx env (CLet x a b) =
-  let ty=maybe TVal TProduct (productWidth cx env a)
-  in productWidth cx (M.insert x (VId (-1),ty) env) b
-productWidth cx env (CIf _ a b) = case (productWidth cx env a,productWidth cx env b) of
-  (Just n,Just m) | n==m -> Just n
-  (Just n,Nothing) | traps b -> Just n
-  (Nothing,Just n) | traps a -> Just n
+productWidth cx env = expressionWidth cx env . Ownership
+
+expressionWidth :: Cx -> Env -> Expression -> Maybe Int
+expressionWidth cx env expr = case form env expr of
+  LocalWord _ (_,TProduct n) -> Just n
+  Binding x a b ->
+    let ty = maybe TVal TProduct (expressionWidth cx env a)
+    in expressionWidth cx (M.insert x (VId (-1),ty) env) b
+  Branch _ a b -> case (expressionWidth cx env a,expressionWidth cx env b) of
+    (Just n,Just m) | n == m -> Just n
+    (Just n,Nothing) | traps b -> Just n
+    (Nothing,Just n) | traps a -> Just n
+    _ -> Nothing
+  Apply hd args | GlobalName h <- form env hd -> call h (length args)
+  GlobalName h -> call h 0
   _ -> Nothing
   where
-    traps (CErr _) = True
-    traps (CLet _ _ b) = traps b
-    traps (CIf _ a b) = traps a && traps b
-    traps _ = False
-productWidth cx env expr = case spineOf expr of
-  (CVar h,args) | M.notMember h env -> case productMarker h of
-    Just (PackWords n) | length args==n -> Just n
-    Just (JoinWords n) | length args==1 -> Just n
-    Just _ -> Nothing
-    Nothing | Just n <- productWorkerWidth h, Just c <- calleeOf cx h (length args), calleeResult c==TProduct n -> Just n
-    Nothing -> Nothing
-  _ -> Nothing
+    traps e = case form env e of
+      Trap _ -> True
+      Binding _ _ b -> traps b
+      Branch _ a b -> traps a && traps b
+      _ -> False
+    call h count = case productMarker h of
+      Just (PackWords n) | count == n -> Just n
+      Just (JoinWords n) | count == 1 -> Just n
+      Just _ -> Nothing
+      Nothing | Just n <- productWorkerWidth h, Just c <- calleeOf cx h count,
+                calleeResult c == TProduct n -> Just n
+      Nothing -> Nothing
 
-lowerProduct :: Cx -> Env -> Int -> Core -> L [VId]
-lowerProduct cx env width expr = case expr of
-  CVar x | Just (_,TProduct n) <- M.lookup x env, n==width ->
+lowerProduct :: Cx -> Env -> Int -> Expression -> L [VId]
+lowerProduct cx env width expr = case form env expr of
+  LocalWord x (_,TProduct n) | n==width ->
     mapM (\i -> maybe (refuse "internal: incomplete product binding") (pure . fst) (M.lookup (productField x i) env)) [0..width-1]
-  CLet x a b -> lowerBind cx env x a >>= \env' -> lowerProduct cx env' width b
-  CErr msg -> close (TUnreachable msg) >> throwError ()
-  CMk _ _ fields | length fields==width -> mapM (\e -> lowerVal cx env e >>= asVal) fields
-  CIf c t f -> do
-    predicate <- lowerCond cx env c
+  Binding x a b -> bindExpression cx env x a >>= \env' -> lowerProduct cx env' width b
+  Trap msg -> close (TUnreachable msg) >> throwError ()
+  Construct _ _ fields | length fields==width -> mapM (\e -> emitValue cx env e >>= asVal) fields
+  Branch c t f -> do
+    predicate <- condition cx env c
     (yes,_) <- newBlock []
     (no,_) <- newBlock []
     close (TCondBr predicate yes [] no [])
@@ -663,20 +719,22 @@ lowerProduct cx env width expr = case expr of
         pure values
       (Nothing,Nothing,_,_) -> throwError ()
       _ -> refuse "internal: inconsistent product branch termination"
-  _ -> case spineOf expr of
-    (CVar h,args) | M.notMember h env -> case productMarker h of
-      Just (PackWords n) | n==width, length args==width -> mapM (\e -> lowerVal cx env e >>= asVal) args
+  Apply hd args | GlobalName h <- form env hd -> call h args
+  GlobalName h -> call h []
+  _ -> refuse "unsupported private product value"
+  where
+    call h args = case productMarker h of
+      Just (PackWords n) | n==width, length args==width -> mapM (\e -> emitValue cx env e >>= asVal) args
       Just (JoinWords n) | n==width, [body]<-args -> lowerProduct cx env width body
       Just _ -> refuse "private product marker has an inconsistent width"
       Nothing | Just c <- calleeOf cx h (length args), calleeResult c==TProduct width -> do
-        values <- mapM (lowerVal cx env) args
+        values <- mapM (emitValue cx env) args
         passed <- mapM (uncurry coerce) (zip values (calleeParams c))
         first <- emit TVal (OCallProduct c passed)
         rest <- mapM (emit TVal . OResult) [1..width-1]
         pure (first:rest)
-      Nothing | Just _ <- calleeOf cx h (length args) -> lowerVal cx env expr >>= unpackProduct (TProduct width)
+      Nothing | Just _ <- calleeOf cx h (length args) -> emitValue cx env expr >>= unpackProduct (TProduct width)
       _ -> refuse "a product value requires a private product entry"
-    _ -> refuse "unsupported private product value"
 
 -- A function that answers its product in registers may still end in a value
 -- held whole: a region exit copies one value out (a twin that placement gave
@@ -822,12 +880,6 @@ compareValues o ra rb = do
       y <- asVal b
       emit TPred (OEqVal eq x y)
 
--- condition position: a predicate
-lowerCond :: Cx -> Env -> Core -> L VId
-lowerCond cx env = \case
-  CLet x a b -> lowerBind cx env x a >>= \env' -> lowerCond cx env' b
-  e -> lowerVal cx env e >>= asPred
-
 -- a name no local binds: a nullary constructor or definition, a function's
 -- static PAP, or a primitive's object
 lowerGlobal :: Cx -> Name -> L (VId, Ty)
@@ -860,60 +912,67 @@ isPrimName cx h = M.notMember h (cxProg cx) && M.notMember h (cxExt cx)
 
 -- value position: the natural representation of the expression
 lowerVal :: Cx -> Env -> Core -> L (VId, Ty)
-lowerVal cx env = \case
-  e | Just fused <- fusedSend cx env e -> lowerVal cx env fused
-  CVar x
-    | Just r <- M.lookup x env -> pure r
-    | otherwise -> lowerGlobal cx x
-  CInt n -> integerValue (cxPolicy cx) n
-  CStr s -> (\v -> (v, TVal)) <$> emit TVal (OString s)
-  CMk t v [] -> nullary t v
-  CMk tid variant fs -> do
-    fields <- mapM (\e -> lowerVal cx env e >>= asVal) fs
-    v <- emit TVal (OMake tid variant fields)
-    pure (v, TVal)
-  -- a fresh constructor over a uniquely owned one (Reuse.reuseFresh):
-  -- every field first, then the stores
-  CApp (CApp (CVar "$reuse.fresh") (CVar x)) (CMk tid variant fs@(_ : _))
-    | Just root <- M.lookup x env -> do
-        fields <- mapM (\e -> lowerVal cx env e >>= asVal) fs
-        r <- asVal root
-        v <- emit TVal (OReuse tid variant r fields)
-        pure (v, TVal)
-  CProj index (CVar x)
-    | Just (_, TProduct n) <- M.lookup x env ->
-        case M.lookup (productField x index) env of
-          Just value | index >= 0 && index < n -> pure value
-          _ -> refuse "internal: projection outside the product result"
-  CProj index obj | Just n <- productWidth cx env obj -> do
-    when (index<0 || index>=n) (refuse "internal: projection outside the product result")
-    fields <- lowerProduct cx env n obj
-    pure (fields!!index,TVal)
-  CProj index obj -> do
-    value <- lowerVal cx env obj >>= asVal
-    v <- emit TVal (OField index value)
-    pure (v, TVal)
-  CLam _ _ -> refuse "a lambda"
-  CErr msg -> close (TUnreachable msg) >> throwError ()
-  -- A product answered in registers has no cell to test. Its twin answers
-  -- one shape, and only a pattern of that shape is given the twin
-  -- (Core.Typed.ProductReturns); the erased pass removes such tests itself.
-  CTagEq _ _ (CVar x) | Just (_, TProduct _) <- M.lookup x env -> nullaryValue 1 1
-  CTagEq t v c -> lowerVal cx env c >>= tagValue (cxPolicy cx) t v
-  CLet x a b -> lowerBind cx env x a >>= \env' -> lowerVal cx env' b
-  CIf c t f -> lowerCond cx env c >>= \p -> branchValue p (lowerVal cx env t) (lowerVal cx env f)
-  e@(CApp _ _) -> case spineOf e of
-    (CVar h, args)
-      -- a local head: the generic application through the runtime
-      | Just r <- M.lookup h env -> applyGeneric r args
+lowerVal cx env = emitValue cx env . Ownership
+
+emitValue :: Cx -> Env -> Expression -> L (VId,Ty)
+emitValue cx env expr = valueForm cx env (form env expr)
+
+valueForm :: Cx -> Env -> Form -> L (VId,Ty)
+valueForm cx env node = case node of
+  LocalWord _ r -> pure r
+  GlobalName n -> lowerGlobal cx n
+  MissingLocal -> refuse "typed lowering: an unbound local"
+  IntegerWord n -> integerValue (cxPolicy cx) n
+  StringWord s -> (\v -> (v,TVal)) <$> emit TVal (OString s)
+  Construct t v [] -> nullaryValue t v
+  Construct t v fields -> do
+    values <- mapM (\e -> value e >>= asVal) fields
+    result <- emit TVal (OMake t v values)
+    pure (result,TVal)
+  Project i obj
+    | LocalWord n (_,TProduct width) <- form env obj ->
+        maybe (refuse "internal: projection outside the product result") pure
+          (if i >= 0 && i < width then M.lookup (productField n i) env else Nothing)
+    | Just width <- expressionWidth cx env obj -> do
+        when (i < 0 || i >= width) (refuse "internal: projection outside the product result")
+        fields <- lowerProduct cx env width obj
+        pure (fields !! i,TVal)
+    | otherwise -> do
+        word <- value obj >>= asVal
+        field <- emit TVal (OField i word)
+        pure (field,TVal)
+  TagTest _ _ x | LocalWord _ (_,TProduct _) <- form env x -> nullaryValue 1 1
+  TagTest t v x -> value x >>= tagValue (cxPolicy cx) t v
+  EqualLiteral x literal -> do
+    lhs <- value x
+    rhs <- value literal
+    compareValues Eq lhs rhs
+  Tick -> mapM_ emitDo (fuelTick (cxPolicy cx)) >> nullaryValue 0 0
+  Lambda -> refuse "a lambda"
+  Trap msg -> close (TUnreachable msg) >> throwError ()
+  Binding n a b -> bindExpression cx env n a >>= \env' -> emitValue cx env' b
+  Branch c t f -> condition cx env c >>= \p -> branchValue p (value t) (value f)
+  Apply hd args -> applicationValue cx env hd args
+  where value = emitValue cx env
+
+applicationValue :: Cx -> Env -> Expression -> [Expression] -> L (VId,Ty)
+applicationValue cx env headExpr arguments = case form env headExpr of
+    GlobalName h
+      | Just fused <- fusedSend cx env h arguments -> emitValue cx env fused
+      | h == "$reuse.fresh", [obj,cell] <- arguments, LocalWord _ root <- form env obj,
+        Construct tid variant fs@(_ : _) <- form env cell -> do
+          fields <- mapM (\e -> value e >>= asVal) fs
+          r <- asVal root
+          v <- emit TVal (OReuse tid variant r fields)
+          pure (v,TVal)
       | workerPrefix `isPrefixOf` h, M.notMember h (cxSigs cx) ->
           refuse ("call to scalar worker `" ++ h ++ "` without representation metadata")
-      | Just (pts, _) <- M.lookup h (cxSigs cx), length pts /= length args ->
+      | Just (pts, _) <- M.lookup h (cxSigs cx), length pts /= length arguments ->
           refuse ("call to scalar worker `" ++ h ++ "` whose representation metadata has the wrong arity")
-      | Just access<-vectorAccessOf cx env h args->snd <$> lowerVector cx env access
-      | Just (callee, index, cell, stored) <- nodeAccess cx env h args -> lowerNode cx env callee index cell stored
-      | Just (op,callee)<-scalarVectorCall cx env h (length args)->do
-          values<-mapM (\arg->lowerVal cx env arg >>= asVal) args
+      | Just access<-vectorAccessOf cx env h arguments->snd <$> lowerVector cx env access
+      | Just (callee, index, cell, stored) <- nodeAccess cx env h arguments -> lowerNode cx env callee index cell stored
+      | Just (op,callee)<-scalarVectorCall cx env h (length arguments)->do
+          values<-mapM (\arg->value arg >>= asVal) arguments
           case ScalarVector.planRead (cxPolicy cx) op callee values of
             Just plan->do
               let builder=vectorBuilder
@@ -921,15 +980,18 @@ lowerVal cx env = \case
               pure (result,TVal)
             Nothing->(\result->(result,TVal)) <$> emit TVal (OCall callee values)
       -- exact Int arithmetic (fast tagged path, T_BIGINT slow path) and comparison
-      | isPrim cx env h, Just o <- M.lookup h arithOps, [a, b] <- args -> arithVal o a b
-      | isPrim cx env h, Just o <- M.lookup h cmpOps, [a, b] <- args -> compare' o a b
+      | isPrim cx env h, Just o <- M.lookup h arithOps, [a,b] <- evaluated -> exactArithmetic o a b
+      | isPrim cx env h, Just o <- M.lookup h cmpOps, [a,b] <- evaluated -> do
+          lhs <- a
+          rhs <- b
+          compareValues o lhs rhs
       -- the bitwise primitives and the shifts: declared HAL names of arity
       -- two (band/bor/bxor/BITSHIFTL/BITSHIFTR). Proven-small TInt operands
       -- use the untagged one-instruction form; otherwise the tagged form
       -- whose slow path is fpr_g_<name>_call2 (exact T_BIGINT in bits.c).
-      | isPrim cx env h, Just o <- M.lookup h bitOps, [a, b] <- args, Just (Prim 2 _ _) <- M.lookup h (cxHal cx) -> do
-          ra <- lowerVal cx env a
-          rb <- lowerVal cx env b
+      | isPrim cx env h, Just o <- M.lookup h bitOps, [a, b] <- arguments, Just (Prim 2 _ _) <- M.lookup h (cxHal cx) -> do
+          ra <- value a
+          rb <- value b
           case (snd ra, snd rb) of
             (TInt, TInt) -> do
               v <- emit TInt (OBit o (fst ra) (fst rb))
@@ -939,27 +1001,27 @@ lowerVal cx env = \case
               y <- asVal rb
               v <- emit TVal (OBitVal o x y)
               pure (v, TVal)
-      | isPrim cx env h, Just o <- M.lookup h shiftOps, [a, b] <- args, Just (Prim 2 (Just sym) _) <- M.lookup h (cxHal cx) -> do
-          ra <- lowerVal cx env a
+      | isPrim cx env h, Just o <- M.lookup h shiftOps, [a, b] <- arguments, Just (Prim 2 (Just sym) _) <- M.lookup h (cxHal cx) -> do
+          ra <- value a
           let width = policyWidth (cxPolicy cx)
-          case (o, b) of
+          case (o, form env b) of
             -- to the right by a literal: the floor of the quotient by 2^k is
             -- the arithmetic shift, with no slow path once the value is a
             -- small Int; a raw operand stays raw
             -- to the left by a literal: the exact product by the constant
             -- 2^k, which the range pass and the raw-Int copies read
-            (Shl, CInt k) | k >= 0, k <= toInteger (intBits width) - 2 -> arithVal Mul a (CInt (2 ^ k))
-            (Shr, CInt k) | k >= 0, snd ra == TInt -> do
+            (Shl, IntegerWord k) | k >= 0, k <= toInteger (intBits width) - 2 -> exactArithmetic Mul (pure ra) (integerValue (cxPolicy cx) (2 ^ k))
+            (Shr, IntegerWord k) | k >= 0, snd ra == TInt -> do
               v <- emit TInt (OSarImm (fst ra) (fromInteger (min k (toInteger (widthBits width) - 1))))
               pure (v, TInt)
-            (Shr, CInt k) | k >= 0 -> do
+            (Shr, IntegerWord k) | k >= 0 -> do
               x <- asVal ra
-              y <- lowerVal cx env b >>= asVal
+              y <- value b >>= asVal
               v <- shiftRightBy width (fromInteger (min k (toInteger (widthBits width) - 1))) (Callee h (Foreign sym) [TVal, TVal] TVal) x y
               pure (v, TVal)
             _ -> do
               x <- asVal ra
-              y <- lowerVal cx env b >>= asVal
+              y <- value b >>= asVal
               v <- exactShift width o (Callee h (Foreign sym) [TVal, TVal] TVal) x y
               pure (v, TVal)
       -- F64 + - * / and comparisons on the 64-bit word: inline
@@ -968,19 +1030,19 @@ lowerVal cx env = \case
       -- an F64 literal: its bits (Core.Syntax.floatLitBits), instead of a
       -- runtime f64frombits call
       | isPrim cx env h, policyWidth (cxPolicy cx) == W32,
-        h == "f64frombits", [CInt hi, CInt lo] <- args -> boxedFloat W64 (hi*4294967296 + lo `mod` 4294967296)
+        h == "f64frombits", [IntegerWord hi, IntegerWord lo] <- shapes -> boxedFloat W64 (hi*4294967296 + lo `mod` 4294967296)
       | isPrim cx env h, policyWidth (cxPolicy cx) == W32,
-        h == "f32frombits", [CInt bits] <- args -> boxedFloat W32 bits
+        h == "f32frombits", [IntegerWord bits] <- shapes -> boxedFloat W32 bits
       | isPrim cx env h, h == "f64frombits", polFloatInline (cxPolicy cx), policyWidth (cxPolicy cx) == W64,
-        [CInt hi, CInt lo] <- args -> do
+        [IntegerWord hi, IntegerWord lo] <- shapes -> do
           let bits = ((hi * 4294967296) + (lo `mod` 4294967296)) `mod` (2 ^ (64 :: Int))
               signed = if bits >= 2 ^ (63 :: Int) then bits - 2 ^ (64 :: Int) else bits
           v <- emit TVal (OBits signed)
           pure (v, TVal)
       | isPrim cx env h, polFloatInline (cxPolicy cx), policyWidth (cxPolicy cx) == W64,
-        Just o <- M.lookup h floatBinOps, [a, b] <- args -> do
-          x <- lowerVal cx env a >>= asVal
-          y <- lowerVal cx env b >>= asVal
+        Just o <- M.lookup h floatBinOps, [a, b] <- arguments -> do
+          x <- value a >>= asVal
+          y <- value b >>= asVal
           v <- emit TVal (OFloatBin o x y)
           pure (v, TVal)
       -- C6 stage 3c: an I64 constructor field's bits. Reading one boxes them
@@ -988,8 +1050,8 @@ lowerVal cx env = \case
       -- width 64, the bits), but inline: the constructor path's bump, not a
       -- call into I64.ofField and fpr_alloc. Storing one loads the bits out of
       -- the box (u64), not a call into I64.toField.
-      | isPrim cx env h, h == "I64.ofField", policyWidth (cxPolicy cx) == W64, [a] <- args -> do
-          bits <- lowerVal cx env a >>= asVal
+      | isPrim cx env h, h == "I64.ofField", policyWidth (cxPolicy cx) == W64, [a] <- arguments -> do
+          bits <- value a >>= asVal
           width <- emit TVal (OBits 64)
           v <- emit TVal (OMake i64BoxTid i64BoxVariant [width, bits])
           pure (v, TVal)
@@ -1000,32 +1062,32 @@ lowerVal cx env = \case
       -- answer is boxed again the same inline way (comparisons answer a
       -- predicate).  Division and remainder keep their C entries, with their
       -- zero-divisor and INT64_MIN / -1 rules.
-      | isPrim cx env h, policyWidth (cxPolicy cx) == W64, Just o <- M.lookup h i64ArithOps, [a, b] <- args -> do
-          x <- lowerVal cx env a >>= asVal >>= i64Bits
-          y <- lowerVal cx env b >>= asVal >>= i64Bits
+      | isPrim cx env h, policyWidth (cxPolicy cx) == W64, Just o <- M.lookup h i64ArithOps, [a, b] <- arguments -> do
+          x <- value a >>= asVal >>= i64Bits
+          y <- value b >>= asVal >>= i64Bits
           r <- emit TVal (OI64Arith o x y)
           v <- i64Box r
           pure (v, TVal)
-      | isPrim cx env h, policyWidth (cxPolicy cx) == W64, Just o <- M.lookup h i64BitOps, [a, b] <- args -> do
-          x <- lowerVal cx env a >>= asVal >>= i64Bits
-          y <- lowerVal cx env b >>= asVal >>= i64Bits
+      | isPrim cx env h, policyWidth (cxPolicy cx) == W64, Just o <- M.lookup h i64BitOps, [a, b] <- arguments -> do
+          x <- value a >>= asVal >>= i64Bits
+          y <- value b >>= asVal >>= i64Bits
           r <- emit TVal (OI64Bit o x y)
           v <- i64Box r
           pure (v, TVal)
-      | isPrim cx env h, policyWidth (cxPolicy cx) == W64, Just o <- M.lookup h i64CmpOps, [a, b] <- args -> do
-          x <- lowerVal cx env a >>= asVal >>= i64Bits
-          y <- lowerVal cx env b >>= asVal >>= i64Bits
+      | isPrim cx env h, policyWidth (cxPolicy cx) == W64, Just o <- M.lookup h i64CmpOps, [a, b] <- arguments -> do
+          x <- value a >>= asVal >>= i64Bits
+          y <- value b >>= asVal >>= i64Bits
           p <- emit TPred (OI64Cmp o x y)
           pure (p, TPred)
-      | isPrim cx env h, h == "I64.toField", policyWidth (cxPolicy cx) == W64, [a] <- args -> do
-          box <- lowerVal cx env a >>= asVal
+      | isPrim cx env h, h == "I64.toField", policyWidth (cxPolicy cx) == W64, [a] <- arguments -> do
+          box <- value a >>= asVal
           addr <- emit TAddr (OAddress box)
           v <- emit TVal (OLoad TVal addr 16)
           pure (v, TVal)
       -- an Int as the nearest F64: inline when statically small TInt, runtime call for TVal (may be T_BIGINT)
       | isPrim cx env h, polFloatInline (cxPolicy cx), policyWidth (cxPolicy cx) == W64,
-        h == "F64.ofInt", [a] <- args -> do
-          r <- lowerVal cx env a
+        h == "F64.ofInt", [a] <- arguments -> do
+          r <- value a
           case r of
             (x, TInt) -> (\v -> (v, TVal)) <$> emit TVal (OFloatOfInt x)
             _ -> do
@@ -1034,35 +1096,35 @@ lowerVal cx env = \case
               (\res -> (res, TVal)) <$> emit TVal (OCall c [v])
       -- the square root is one instruction, correctly rounded like the C entry's
       | isPrim cx env h, polFloatInline (cxPolicy cx), policyWidth (cxPolicy cx) == W64,
-        h == "F64.sqrt" || h == "F32.sqrt", [a] <- args -> do
-          x <- lowerVal cx env a >>= asVal
+        h == "F64.sqrt" || h == "F32.sqrt", [a] <- arguments -> do
+          x <- value a >>= asVal
           v <- emit TVal ((if h == "F64.sqrt" then OFloatBin else OFloat32Bin) FSqrt x x)
           pure (v, TVal)
       | isPrim cx env h, polFloatInline (cxPolicy cx), policyWidth (cxPolicy cx) == W64,
-        Just o <- M.lookup h floatCmpOps, [a, b] <- args -> do
-          x <- lowerVal cx env a >>= asVal
-          y <- lowerVal cx env b >>= asVal
+        Just o <- M.lookup h floatCmpOps, [a, b] <- arguments -> do
+          x <- value a >>= asVal
+          y <- value b >>= asVal
           p <- emit TPred (OFloatCmp o x y)
           pure (p, TPred)
       -- an F32 literal is its 32 bits in the word (Codegen.floatLitBits: `li` of the bits)
       | isPrim cx env h, h == "f32frombits", polFloatInline (cxPolicy cx), policyWidth (cxPolicy cx) == W64,
-        [CInt b] <- args -> do
+        [IntegerWord b] <- shapes -> do
           v <- emit TVal (OBits (b `mod` (2 ^ (32 :: Int))))
           pure (v, TVal)
       | isPrim cx env h, polFloatInline (cxPolicy cx), policyWidth (cxPolicy cx) == W64,
-        Just o <- M.lookup h float32BinOps, [a, b] <- args -> do
-          x <- lowerVal cx env a >>= asVal
-          y <- lowerVal cx env b >>= asVal
+        Just o <- M.lookup h float32BinOps, [a, b] <- arguments -> do
+          x <- value a >>= asVal
+          y <- value b >>= asVal
           v <- emit TVal (OFloat32Bin o x y)
           pure (v, TVal)
       | isPrim cx env h, polFloatInline (cxPolicy cx), policyWidth (cxPolicy cx) == W64,
-        Just o <- M.lookup h float32CmpOps, [a, b] <- args -> do
-          x <- lowerVal cx env a >>= asVal
-          y <- lowerVal cx env b >>= asVal
+        Just o <- M.lookup h float32CmpOps, [a, b] <- arguments -> do
+          x <- value a >>= asVal
+          y <- value b >>= asVal
           p <- emit TPred (OFloat32Cmp o x y)
           pure (p, TPred)
-      | isPrim cx env h, h == "strlen", [a] <- args, Just (Prim 1 (Just sym) _) <- M.lookup h (cxHal cx) -> do
-          str <- lowerVal cx env a >>= asVal
+      | isPrim cx env h, h == "strlen", [a] <- arguments, Just (Prim 1 (Just sym) _) <- M.lookup h (cxHal cx) -> do
+          str <- value a >>= asVal
           -- strlen is refused by calleeOf (it is in foreignName's inlined
           -- list): the convention comes from the HAL declaration directly.
           let c = Callee h (Foreign sym) [TVal] TVal
@@ -1074,9 +1136,9 @@ lowerVal cx env = \case
             Nothing -> do
               v <- emit TInt (OStrLen str)
               pure (v, TInt)
-      | isPrim cx env h, h == "charAt", [a, b] <- args, Just (Prim 2 (Just sym) _) <- M.lookup h (cxHal cx) -> do
-          str <- lowerVal cx env a >>= asVal
-          index <- lowerVal cx env b >>= asInt
+      | isPrim cx env h, h == "charAt", [a, b] <- arguments, Just (Prim 2 (Just sym) _) <- M.lookup h (cxHal cx) -> do
+          str <- value a >>= asVal
+          index <- value b >>= asInt
           let c = Callee h (Foreign sym) [TVal, TVal] TVal
           case StringRead.planElement (cxPolicy cx) c str index of
             Just plan -> do
@@ -1089,72 +1151,67 @@ lowerVal cx env = \case
       -- Deprecated compatibility primitives: fixed at the old 64-bit small-Int
       -- bounds on W64 (2^62 - 1 / -2^62) and W32 bounds on W32 so frozen pins
       -- continue to compile; refused in newly committed modules (Commit.hs).
-      | isPrim cx env h, h `elem` ["intMin", "intMax"], [a] <- args, Just (Prim 1 _ _) <- M.lookup h (cxHal cx) -> do
-          _ <- lowerVal cx env a
+      | isPrim cx env h, h `elem` ["intMin", "intMax"], [a] <- arguments, Just (Prim 1 _ _) <- M.lookup h (cxHal cx) -> do
+          _ <- value a
           let (lo, hi) = intBounds (policyWidth (cxPolicy cx))
           v <- emit TInt (OConstInt (if h == "intMin" then lo else hi))
           pure (v, TInt)
       -- the raw forms of the scalar workers
-      | isPrim cx env h, h == scalarPrefix ++ "unbox", [a] <- args -> lowerVal cx env a >>= asInt >>= \v -> pure (v, TInt)
-      | isPrim cx env h, h == scalarPrefix ++ "box", [a] <- args -> lowerVal cx env a >>= asVal >>= \v -> pure (v, TVal)
-      | isPrim cx env h, h == scalarPrefix ++ "isInt", [a] <- args -> do
-          x <- lowerVal cx env a >>= asVal
+      | isPrim cx env h, h == scalarPrefix ++ "unbox", [a] <- arguments -> value a >>= asInt >>= \v -> pure (v, TInt)
+      | isPrim cx env h, h == scalarPrefix ++ "box", [a] <- arguments -> value a >>= asVal >>= \v -> pure (v, TVal)
+      | isPrim cx env h, h == scalarPrefix ++ "isInt", [a] <- arguments -> do
+          x <- value a >>= asVal
           p <- emit TPred (OIsInt x)
           pure (p, TPred)
-      | isPrim cx env h, scalarPrefix `isPrefixOf` h, Just o <- M.lookup (drop (length scalarPrefix) h) arithOps, [a, b] <- args -> arith o a b
-      | isPrim cx env h, scalarPrefix `isPrefixOf` h, Just o <- M.lookup (drop (length scalarPrefix) h) cmpOps, [a, b] <- args -> compare' o a b
+      | isPrim cx env h, scalarPrefix `isPrefixOf` h, Just o <- M.lookup (drop (length scalarPrefix) h) arithOps, [a, b] <- arguments -> arith o a b
+      | isPrim cx env h, scalarPrefix `isPrefixOf` h, Just o <- M.lookup (drop (length scalarPrefix) h) cmpOps, [a, b] <- arguments -> compare' o a b
       -- an inlined callee's entry safepoint (Inline.hs); its value is Unit
-      | h == entryTickName, [_] <- args -> mapM_ emitDo (fuelTick (cxPolicy cx)) >> nullary 0 0
+      | h == entryTickName, [_] <- arguments -> mapM_ emitDo (fuelTick (cxPolicy cx)) >> nullaryValue 0 0
       -- TRMC tail link store (Core.Typed.Trmc): overwrite field 1 of a uniquely owned Cons cell
-      | h == "$trmc.setTail", [obj, val] <- args, M.notMember h env -> do
-          o <- lowerVal cx env obj >>= asVal
-          v <- lowerVal cx env val >>= asVal
+      | h == "$trmc.setTail", [obj, val] <- arguments, M.notMember h env -> do
+          o <- value obj >>= asVal
+          v <- value val >>= asVal
           emitDo (OSetField 1 o v)
-          nullary 0 0
+          nullaryValue 0 0
       -- a loop region's mark and back-edge test (docs/2026-10-25-REGIONS-LOOPS-CALLS.md):
       -- the hart's allocation clock is one hart-cell load; the test is a mask,
       -- a subtraction that cannot overflow (both sides lie in [0, mask]) and a
       -- compare against the region's slab.  No call: a hot loop pays three
       -- or four instructions an iteration.  runtime.c REGION_MASK and
       -- FPR_REGION_SLAB are the same numbers.
-      | h == "$regionMark", [_] <- args, M.notMember h env -> do
+      | h == "$regionMark", [_] <- arguments, M.notMember h env -> do
           now <- regionClock cx
           pure (now, TInt)
-      | h == "$regionRoom", [m] <- args, M.notMember h env -> do
-          mark <- lowerVal cx env m >>= asVal -- tagged: the target untags it in the test
+      | h == "$regionRoom", [m] <- arguments, M.notMember h env -> do
+          mark <- value m >>= asVal -- tagged: the target untags it in the test
           p <- emit TPred (ORegionRoom mark)
           pure (p, TPred)
       -- a saturated known call
-      | M.notMember h env, Just c <- calleeOf cx h (length args) -> callValueWith c (mapM (lowerVal cx env) args)
+      | M.notMember h env, Just c <- calleeOf cx h (length arguments) -> callValueWith c (sequence evaluated)
       -- a partial or over-saturated application of a known function: the
       -- whole spine is staged for one fpr_applyN
-      | M.member h (cxProg cx) || M.member h (cxExt cx) -> lowerVal cx env (CVar h) >>= \r -> applyGeneric r args
+      | M.member h (cxProg cx) || M.member h (cxExt cx) -> lowerGlobal cx h >>= flip applyValue evaluated
       -- HAL declarations may deliberately hide the runtime arity (QOS uses
       -- a -> b for Sys.storeReq/bindStore). A partial or over-saturated
       -- primitive therefore applies its actual PAP rather than guessing a
       -- direct _call<n> entry.
       | Just (Prim ar _ (Just _)) <- M.lookup h (cxHal cx),
-        ar <= arityCeiling, length args <= arityCeiling ->
-          lowerVal cx env (CVar h) >>= \r -> applyGeneric r args
+        ar <= arityCeiling, length arguments <= arityCeiling ->
+          lowerGlobal cx h >>= flip applyValue evaluated
       | otherwise -> refuse ("the primitive `" ++ h ++ "`")
     -- a computed head (a branch, a let, an application answering a function)
-    (hd, args) -> lowerVal cx env hd >>= \r -> applyGeneric r args
+    _ -> emitValue cx env headExpr >>= flip applyValue evaluated
   where
-    nullary t v = (\x -> (x, TVal)) <$> emit TVal (ONullary t v)
-    callValue c = (\x -> (x, TVal)) <$> emit TVal (OCall c [])
-    -- fpr_applyN over the head and every argument as tagged words, the
-    -- arguments evaluated left to right after the head (Codegen.genT's
-    -- generic CApp case)
-    applyGeneric hd args = applyValue hd (map (lowerVal cx env) args)
-    symbolValue sym = (\x -> (x, TVal)) <$> emit TVal (OSymbol sym)
+    value = emitValue cx env
+    shapes = map (form env) arguments
+    evaluated = map (emitValue cx env) arguments
     boxedFloat width bits = (\x -> (x,TVal)) <$> emit TVal (OBoxedFloat width (bits `mod` (2 ^ widthBits width)))
     arith o a b = do
-      x <- lowerVal cx env a >>= asInt
-      y <- lowerVal cx env b >>= asInt
+      x <- value a >>= asInt
+      y <- value b >>= asInt
       v <- emit TInt (OArith o x y)
       pure (v, TInt)
-    arithVal o a b = exactArithmetic o (lowerVal cx env a) (lowerVal cx env b)
     compare' o a b = do
-      ra <- lowerVal cx env a
-      rb <- lowerVal cx env b
+      ra <- value a
+      rb <- value b
       compareValues o ra rb

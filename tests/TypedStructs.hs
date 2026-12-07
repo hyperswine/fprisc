@@ -6,7 +6,7 @@ import Core.Typed.Walk (allBinders,mapChildrenM)
 import Core.Typed.Verify
 import qualified Core.Typed.Specialize as Spec
 import qualified Type.Substitution as U
-import qualified Codegen.Lower as Lower
+import qualified Codegen.Expression as Lower
 import qualified Codegen.Eval as Eval
 import Codegen.Policy (m2Policy)
 import Frontend.Parser (program)

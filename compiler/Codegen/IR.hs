@@ -145,7 +145,7 @@ intBits W32 = 31
 intBits W64 = 63
 
 -- The machine shift of two raw words, used inside the exact shift's inline
--- path (Codegen.Lower.exactShift), which keeps the count in 0..61 and the
+-- path (Codegen.Expression.exactShift), which keeps the count in 0..61 and the
 -- shifted value in range: the 64-bit shift of the untagged value, logical to
 -- the right, wrapped to the 63-bit Int. A count outside 0..63 is the C
 -- entry (runtime/bits.c: exact, a negative count traps).

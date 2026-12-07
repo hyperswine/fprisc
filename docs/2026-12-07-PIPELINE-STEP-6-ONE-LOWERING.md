@@ -232,3 +232,50 @@ The static-arena sequence returned 9 with a 624-byte heap and a 448-byte
 stack. Both loadable images matched the preceding compiler byte for byte
 after ELF metadata was excluded. QOS Portable ran a newly compiled hello
 application and returned 55 for both computations.
+
+## Shared native expression emission
+
+Compiler revision 299 removes the checked emitter's separate tail, condition,
+binding and value dispatch. Checked plans, projected vector callbacks and
+ARC ownership Core now use the same native expression rules through SSA.
+The input adapters identify local references, globals, branches, calls,
+constructors and private product operations. Product joins, vector accesses
+and primitive calls evaluate the original operands. Checked integer and
+string pattern comparisons retain their meaning under an enclosing call
+or constructor, including when a function named `==` is in scope.
+
+`Codegen.LowerTyped` prepares checked plans. `Codegen.Expression` emits them
+and the ownership plan. The old `compiler/Codegen/Lower.hs` source is gone.
+Cabal exposes its existing import name as an alias for the shared module.
+ARC's upstream representation and instrumentation passes still use Core.
+
+Testing found a pre-existing double evaluation in the literal left-shift
+optimization. A native program evaluating `BITSHIFTL (observe 5) 3` printed
+the operand marker twice with afc5bad8. Revision 299 prints it once and
+returns 40. The evaluation test counts calls to the operand. A separate
+regression checks builtin pattern equality inside private product bindings,
+ordinary constructors and calls with a shadowing equality function.
+
+All 61 Cabal suites, 32 host conformance cases and the hello, std-live and
+pos1 compile budgets passed. All 23 P0 corpus entries compiled for AArch64
+and matched the previous compiler after normalization of embedded revision
+strings. Seven fixtures on five targets gave 30 identical assembly builds
+and five matching refusals. The RV32 and RV64 QEMU oracles each passed 700
+scalar cases, 1,500 record cases and the division-by-zero trap. The RV64
+floating-column swap also preserved NaN payloads and signed zero.
+
+A cold AArch64 swarm compile allocated 11,222,877,192 bytes versus
+11,215,940,648 before, one run per compiler. All 19 imports matched byte for
+byte. The only root differences were 102 embedded revision strings.
+QOS at 406693a6 passed its checkout sweep with the locked elfqar 0.1.0
+dependency. A freshly built macOS ARM64 Portable host ran the 24.299 hello
+app and returned 55. A fresh Haskell client imported both module names and
+linked against the current package.
+
+The RV64 ARC stress test passed with ARC_CHECK on a 16 KiB heap. The
+static-arena sequence returned 9 with a 624-byte heap and a 448-byte stack.
+Reducing either limit by 16 bytes refused admission and preserved the
+published image and receipt. Both loadable images matched afc5bad8.
+Two audited source digests changed only because comments now reference the
+shared module. The admission tool refused those stale digests before the
+updated contract was qualified.

@@ -10,7 +10,7 @@ import Core.Syntax
 import Type.Syntax
 import Ownership.TypeShape (linShapeT)
 import Frontend.Desugar (DEnv(..),fresh)
-import qualified Codegen.Lower as Lower
+import qualified Codegen.Expression as Lower
 import qualified Codegen.Eval as Eval
 import Codegen.Policy (m2Policy)
 import Control.Monad (unless)

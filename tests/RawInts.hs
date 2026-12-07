@@ -6,7 +6,7 @@ module Main where
 import Core.Syntax
 import Codegen.IR
 import Codegen.Policy
-import Codegen.Lower (lowerProgram, Prim (..))
+import Codegen.Expression (lowerProgram, Prim (..))
 import Codegen.Simplify (Options(..),simplifyProgramWith)
 import Codegen.Verify (verifyProgramWidth)
 import Codegen.Eval

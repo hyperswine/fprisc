@@ -7,7 +7,7 @@ import qualified Core.Typed.Parametric as Parametric
 import Core.Opt.ProductParameters
 import Core.CacheIdentity
 import qualified Codegen.Eval as Eval
-import qualified Codegen.Lower as Lower
+import qualified Codegen.Expression as Lower
 import Codegen.Policy (m2Policy)
 import qualified Type.Syntax as Calling
 import qualified Compiler.Native.Core as Native

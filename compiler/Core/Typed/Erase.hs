@@ -94,7 +94,7 @@ eraseWith annotation region contracts types layout f = runExceptT $ do
       ListBuilder _ _ body -> go env names body
       SetField base 1 value -> CApp <$> (CApp (CVar "$trmc.setTail") <$> go env names base) <*> go env names value
       SetField {} -> throwError "typed Core erasure: unsupported builder field"
-      -- the marker lowering reads (Codegen.Lower): the product's fields
+      -- the marker lowering reads (Codegen.Expression): the product's fields
       -- first, then the stores into the local's cell. An update tests the
       -- local's layout in each arm, so every arm builds over it.
       ReuseCell root body -> do
@@ -110,7 +110,7 @@ eraseWith annotation region contracts types layout f = runExceptT $ do
         go env names body >>= over
       -- a local pack: each product of the tree is its fields in registers,
       -- `$product.packN`, which the lowering gives one join with a
-      -- parameter per field (Codegen.Lower.lowerProduct)
+      -- parameter per field (Codegen.Expression.lowerProduct)
       LocalPack body -> do
         let over c=case c of
               CLet y a b->CLet y a <$> over b

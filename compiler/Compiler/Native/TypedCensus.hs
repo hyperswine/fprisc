@@ -44,7 +44,7 @@ data Class = T1 | Calls | Signatures | Generic | Forms | Constructors | Records 
 
 newtype Census = Census (M.Map Class Int)
 
--- The integer operators Codegen.Lower lowers inline.
+-- The integer operators Codegen.Expression lowers inline.
 scalarPrimitives :: S.Set String
 scalarPrimitives = S.fromList ["+","-","*","/","==","!=","<",">","<=",">="]
 

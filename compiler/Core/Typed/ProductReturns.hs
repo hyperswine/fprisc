@@ -13,7 +13,7 @@
 -- whose value is a call of such a function and whose pattern is that shape,
 -- or a `case` over such a call whose arms all have that shape or `_`, calls
 -- the twin. Lowering binds the fields from the registers
--- (Codegen.LowerTyped.lowerBind, Codegen.Lower.lowerProduct).
+-- (Codegen.Expression.bindExpression, Codegen.Expression.lowerProduct).
 --
 -- In typed Core the twin has the function's own type: the verifier checks
 -- it as any closed code. Twins are made only where a call site reaches them.
@@ -32,7 +32,7 @@
 -- call regions are in the code. A region's exit hands one value out, so a
 -- call under a region stays a call of the function itself: a pattern binding
 -- of it is not a site, and a twin whose result comes through a region exit
--- reads its fields from that value (Codegen.Lower.unpackProduct). The call
+-- reads its fields from that value (Codegen.Expression.unpackProduct). The call
 -- still says which product the value is.
 --
 -- A product of one field (a constructor of one field, a record of one) has a

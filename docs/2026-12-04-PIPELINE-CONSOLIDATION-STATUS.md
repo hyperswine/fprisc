@@ -12,8 +12,11 @@
 
 The inventory below describes the original baseline. The integrated native
 compiler emits ordinary functions from the typed plan. The erased optimizer
-is now a test oracle. ARC still emits its ownership-transformed Core, and
-vector kernel callbacks still consume erased Core. See the
+is now a test oracle. Revision 299 removed the separate checked-expression
+emitter. ARC's instrumented Core and checked plans now enter the same
+expression-to-SSA implementation. ARC still constructs its ownership plan
+in Core, and the vector planner still examines callback Core before emission.
+See [shared native expression emission](2026-12-07-PIPELINE-STEP-6-ONE-LOWERING.md#shared-native-expression-emission), the
 [Step 6 emission gate](2026-12-07-PIPELINE-STEP-6-NO-ERASED-OPTIMIZER.md)
 and [Step 7 shared summaries](2026-12-07-PIPELINE-STEP-7-SHARED-SUMMARIES.md)
 for the remaining work. Recursive local initializers and eager rebinding

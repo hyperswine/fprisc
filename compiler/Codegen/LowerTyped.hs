@@ -1,13 +1,6 @@
 {-# LANGUAGE LambdaCase #-}
--- Codegen.LowerTyped: typed Core -> native typed CFGs, for the first class
--- of checked functions (P2 typed lowering, slice 1:
--- docs/2026-11-08-P2-TYPED-LOWERING-SLICE-1.md).
---
--- The admitted class now includes polymorphic tagged signatures, products,
--- strings, lists, closures and vector builders/pair-free reads (slice 3).
--- Unsupported forms are refused with a reason. The typed plan shares the
--- native emission core and is checked against erased lowering before becoming
--- authoritative; optimized and ownership/region exemptions remain explicit.
+-- Prepare native expression plans from checked functions and regions.
+-- Codegen.Expression emits their CFGs using the same rules as ownership Core.
 -- Pattern evaluation and failure order follow Core.Typed.Erase, with typed
 -- leaves and binder identities retained through planning.
 module Codegen.LowerTyped (lowerFn, planCore, lowerRegionFn, planRegionCore, Layout (..), Rewrites (..), FunctionBuilder, prepareFn, prepareRegionFn, visitKernels, lowerPrepared, prepareColumns, allRewrites, noRewrites) where
@@ -20,12 +13,8 @@ import Control.Monad (guard)
 import qualified Data.Set as S
 import Core.Region.Syntax (Hook (..), hookName)
 import qualified Core.Region.Syntax as R
-import qualified Codegen.Lower as Lower
 import Codegen.IR
-import Codegen.Lower (Prim, Reason, L, Cx (..), lowerEntry, refuse, ended,
-  emitDo, close, coerce, asPred, calleeOf, isPrimName,
-  lowerGlobal, nullaryValue, arithOps, cmpOps)
-import Codegen.Placement (fuelTick)
+import Codegen.Expression (Prim, Reason, lowerEntry, lowerPlanTail)
 import Codegen.Policy
 import Core.Identity (BinderId (..))
 import Core.LoweringPlan
@@ -33,7 +22,6 @@ import Core.Syntax (Core (..), Prog)
 import Core.Typed.Syntax hiding (Local)
 import qualified Core.Typed.Syntax as T
 import Control.Monad (when)
-import Control.Monad.Except (throwError)
 import Data.List (intercalate, isPrefixOf, nub, sort, sortOn)
 import Control.Monad (foldM)
 import Core.Typed.Layout (recordShapes, closedRowShape)
@@ -333,21 +321,6 @@ rekey from to = go
       PLam ks b -> PLam ks (go b)
       _ -> t
 
--- The shapes Codegen.Lower dispatches on, read from a plan node.
-data V
-  = VVar Key
-  | VGlobal String
-  | VInt Integer
-  | VBool Bool
-  | VApp String [TE]
-  | VLet Key TE TE
-  | VIf TE TE TE
-  | VErr String
-  | VTag Int Int TE
-  | VEqInt TE Integer
-  | VTick
-  | VCore -- lowered by Codegen.Lower from the node's Core (constructors, projections)
-
 data EntryPlan = EntryPlan String [(BinderId,String)] TE
 
 functionPlan r layout f = prepareEntry r layout (functionName f)
@@ -375,7 +348,7 @@ prepareColumns policy prog ext name (params,body) =
 bindPlan policy prog ext name params body = PreparedFunction (map (keyName . fst) params) body emit
   where
     emit expr hal = lowerEntry policy M.empty prog ext hal name (map snd params) $ \cx pvs ->
-      lowerTail cx (M.fromList (zip (map (keyName . fst) params) pvs)) expr
+      lowerPlanTail cx (M.fromList (zip (map (keyName . fst) params) pvs)) expr
 
 planCore :: Rewrites -> Layout -> Function -> Either Reason ([String], Core)
 planCore r layout f = entryCore <$> functionPlan r layout f
@@ -1076,28 +1049,6 @@ planTrivial = \case
   PErr _ -> True
   _ -> False
 
--- Read a plan node as the Core shape Codegen.Lower dispatches on.
-view :: TE -> V
-view = \case
-  PRef k -> VVar k
-  PGlobal n -> VGlobal n
-  PInt n -> VInt n
-  PBool b -> VBool b
-  PApp h args -> VApp h args
-  PTick -> VTick
-  PIf c a b -> VIf c a b
-  PLet k a b -> VLet k a b
-  PErr m -> VErr m
-  PEqInt s n -> VEqInt s n
-  PTag t v s -> VTag t v s
-  PMk {} -> VCore
-  PProj {} -> VCore
-  PStr _ -> VCore
-  PStrEq {} -> VCore
-  PList _ -> VCore
-  PCall {} -> VCore
-  PLam {} -> VCore
-
 formName :: Node -> String
 formName = \case
   StringValue _ -> "string literal"
@@ -1125,75 +1076,3 @@ formName = \case
   ReuseCell {} -> "cell reuse"
   LocalPack {} -> "local pack"
   _ -> "node"
-
--- A primitive application other than the integer operators (slice 3c) is
--- lowered by Codegen.Lower's own dispatch, so the two cannot drift. Lower
--- interleaves argument evaluation with its coercions (it untags a local
--- before it evaluates the next argument), so it is given the application
--- whole, as the Core the plan mirrors (each plan node is the erased form it
--- stands for), with the plan's bound values under their own names.
-lowerTail :: Cx -> Lower.Env -> TE -> L ()
-lowerTail cx env expr = ended (go expr) >> pure ()
-  where
-    go te
-      -- a twin's words: a pack, or a local that holds them
-      | TProduct _ <- cxResult cx, inWords te = Lower.lowerTail cx env (toCore te)
-    go te = case view te of
-      VCore -> Lower.lowerTail cx env (toCore te)
-      VLet k a b -> lowerBind cx env k a >>= \env' -> lowerTail cx env' b
-      VIf c t f -> lowerCond cx env c >>= \p -> Lower.branchTail p (lowerTail cx env t) (lowerTail cx env f)
-      VErr msg -> close (TUnreachable msg)
-      VGlobal h | Just term <- Lower.nullaryTail cx h -> close term
-      VApp h _
-        | isPrimName cx h, M.notMember h arithOps, M.notMember h cmpOps -> Lower.lowerTail cx env (toCore te)
-      VApp h args@(_ : _)
-        | Just c <- calleeOf cx h (length args) ->
-            Lower.directTail cx c (mapM (lowerVal cx env) args) (lowerVal cx env te)
-      _ -> do
-        r <- lowerVal cx env te
-        v <- coerce r (cxResult cx)
-        close (TRet v)
-
-    inWords te = case te of
-      PApp h _ -> "$product.pack" `isPrefixOf` h
-      PRef k | Just (_, TProduct _) <- M.lookup (keyName k) env -> True
-      _ -> False
-
-lowerBind :: Cx -> Lower.Env -> Key -> TE -> L Lower.Env
-lowerBind cx env k a = Lower.bindValue cx env (keyName k) (toCore a) (lowerVal cx env a)
-
-lowerCond :: Cx -> Lower.Env -> TE -> L VId
-lowerCond cx env te = case view te of
-  VLet k a b -> lowerBind cx env k a >>= \env' -> lowerCond cx env' b
-  _ -> lowerVal cx env te >>= asPred
-
-lowerVal :: Cx -> Lower.Env -> TE -> L (VId, Ty)
-lowerVal cx env te = case view te of
-  VCore -> Lower.lowerVal cx env (toCore te)
-  VVar k -> maybe (refuse "typed lowering: an unbound local") pure (M.lookup (keyName k) env)
-  VGlobal x -> lowerGlobal cx x
-  VInt n -> int n
-  VBool b -> nullaryValue 1 (if b then 1 else 0)
-  VErr msg -> close (TUnreachable msg) >> throwError ()
-  VTick -> mapM_ emitDo (fuelTick (cxPolicy cx)) >> nullaryValue 0 0
-  -- no cell to test: the twin answers the one shape the pattern names (Codegen.Lower)
-  VTag _ _ c | VVar k <- view c, Just (_, TProduct _) <- M.lookup (keyName k) env -> nullaryValue 1 1
-  VTag t v c -> lowerVal cx env c >>= Lower.tagValue (cxPolicy cx) t v
-  VLet k a b -> lowerBind cx env k a >>= \env' -> lowerVal cx env' b
-  VIf c t f -> lowerCond cx env c >>= \p -> Lower.branchValue p (lowerVal cx env t) (lowerVal cx env f)
-  VEqInt s n -> do
-    ra <- lowerVal cx env s
-    rb <- int n
-    Lower.compareValues Eq ra rb
-  VApp h args
-    | isPrimName cx h, Just o <- M.lookup h arithOps, [a, b] <- args ->
-        Lower.exactArithmetic o (lowerVal cx env a) (lowerVal cx env b)
-    | isPrimName cx h, Just o <- M.lookup h cmpOps, [a, b] <- args -> do
-        ra <- lowerVal cx env a
-        rb <- lowerVal cx env b
-        Lower.compareValues o ra rb
-    | isPrimName cx h -> Lower.lowerVal cx env (toCore te)
-    | Just c <- calleeOf cx h (length args) -> Lower.callValueWith c (mapM (lowerVal cx env) args)
-    | otherwise -> lowerGlobal cx h >>= \hd -> Lower.applyValue hd (map (lowerVal cx env) args)
-  where
-    int = Lower.integerValue (cxPolicy cx)

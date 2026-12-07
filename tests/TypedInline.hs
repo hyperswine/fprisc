@@ -18,7 +18,7 @@ import Core.Typed.Verify
 import Core.Identity
 import qualified Core.Typed.Syntax as T
 import qualified Core.Typed.Program as P
-import qualified Codegen.Lower as Lower
+import qualified Codegen.Expression as Lower
 import qualified Codegen.Eval as E
 import Codegen.Policy (m2Policy)
 import Ownership.TypeShape (linShapeT)
