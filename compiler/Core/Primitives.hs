@@ -28,7 +28,7 @@ primArities = scalarPrimitives ++
     -- literal encoding (a tagged V cannot carry 64 raw bits).
     ("f64frombits", 2), ("f32frombits", 1),
     -- an interpolation's pieces in one tuple, one String out (runtime.c;
-    -- Core.Opt.Pipeline buildStrings makes the calls, nothing else)
+    -- the plan's string building (Codegen.LowerTyped) makes the calls, nothing else)
     ("$strcatT", 1),
     -- three or four pieces as arguments: no tuple to build
     ("$strcat3", 3), ("$strcat4", 4)

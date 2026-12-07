@@ -26,7 +26,7 @@ Native compilation now closes and erases only checked definitions. A parameteriz
 
 For example, `loop = if forward then (fn x -> if x == 0 then 0 else 1 + loop (x - 1)) else (fn x -> x)` selects a function when the binding is evaluated. If a previous `x` is in scope, a strict rebinding such as `x = x + 1` reads that previous value. With no previous binding, the same expression is an eager cycle and fails during checking. Self-references in unsupported computed forms also receive an initializer diagnostic; the compiler does not defer their execution or invent a default value.
 
-The ordinary compiler no longer passes declined definitions to legacy desugaring. A missing checked plan is reported with its owner. The explicit migration API for caller-supplied replacement clauses retains the legacy desugarer and its tests for declaration provenance and fresh symbol identities. This change addresses surface-to-Core desugaring; the later erased-Core optimizer and backend lowering have their own retirement gates.
+The ordinary compiler no longer passes declined definitions to legacy desugaring. A missing checked plan is reported with its owner. At this checkpoint the explicit migration API for caller-supplied replacement clauses retained the legacy desugarer. In the integrated pipeline, selection rejects replacement clauses that differ from their checked owner. This change addresses surface-to-Core desugaring; the later erased-Core optimizer and backend lowering have their own retirement gates.
 
 ### Verification after retirement
 

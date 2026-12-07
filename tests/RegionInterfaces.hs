@@ -3,15 +3,12 @@ import qualified Core.Typed.Syntax as T
 import Core.Typed.Callback (CallbackMode(..))
 import qualified Core.Region.Types as V
 import Core.Region.Interface
-import Core.Opt.StoredLists (storeLists)
 import qualified Core.Typed.Parametric as Parametric
 import Core.Opt.ProductParameters
 import Core.CacheIdentity
-import Workers (workerizeWithProducts)
 import qualified Codegen.Eval as Eval
 import qualified Codegen.Lower as Lower
 import Codegen.Policy (m2Policy)
-import Mono (specializeCompatibilityWithProducts)
 import qualified Type.Syntax as Calling
 import qualified Compiler.Native.Core as Native
 import qualified Compiler.Native.Regions as R
@@ -66,12 +63,6 @@ native ns source names=
       layouts=Layouts (collectCons "unit" tops) (collectShapes tops) M.empty
       selected=right (selectUnit (M.keysSet (constructorLayouts layouts)) (right (selectCheckedUnit plans names)))
   in right (Native.compileSelection PreserveCallbacks layouts selected)
-legacyNative ns source name=
-  let (plans,tops)=prepareSource ns source
-      layouts=Layouts (collectCons "unit" tops) (collectShapes tops) M.empty
-      unit=right (selectCheckedUnit plans (S.singleton name))
-      selected=right (selectClauses (M.keysSet (constructorLayouts layouts)) plans (checkedUnitTops unit))
-  in right (Native.compileSelectionAt 0 PreserveCallbacks layouts selected)
 place input=right (R.place (R.Options True True True Nothing False) (R.context M.empty input) input)
 -- a QOS process image: receive loops keep the $receiveLoop trampoline
 placeQos input=right (R.place (R.Options True True False Nothing False) (R.context M.empty input) input)
@@ -117,14 +108,9 @@ main=do
         (S.fromList ["makeChoice","getCell","genericCell","getChoice","getPair","twoCells","nestedCell","getRow","main"])
       productsInput=right (R.prepare productsNative)
       products=R.resultProductParameters (R.bypass productsInput)
-      -- Constructor inlining precedes field workers in the linked pipeline.
       productProg=M.insert "main" ([],CApp (CVar "getCell") (CMk cellTid cellVariant [CInt 7])) (R.programCore productsInput)
       shape name=parameterProduct products name (fst (productProg M.! name)) 0
       Just (cellTid,cellVariant,1)=shape "getCell"
-      optimize facts p=let (q,_,_)=workerizeWithProducts facts True True False p in q
-      productOut=optimize products productProg
-      evaluate p argument=let (ir,_)=Lower.lowerProgram m2Policy M.empty p p M.empty M.empty
-        in Eval.ocResult (Eval.evalProgram ir "getCell" [argument])
   check "Base checked products use complete nominal definitions even with generic fields"
     (shape "genericCell"==shape "getCell" && case shape "getPair" of Just (_,_,2)->True;_->False)
   let resultEvidence=variantResults productProg products
@@ -135,82 +121,6 @@ main=do
   check "sum layout authority refuses replaced parameters and participates in the cache key"
     (M.notMember "makeChoice" (variantResults (M.singleton "makeChoice" (["other"],CInt 0)) products)
       && productParameterKey productProg products/=productParameterKey productProg (withoutVariantResults products))
-  let storageNative=native "stored-lists" (unlines
-        ["W = Type (W Int).","mk n = [W n].","score xs = case xs of [] -> 0 | W x :: rest -> x.",
-         "main = xs = mk 2; score xs."]) (S.fromList ["mk","score","main"])
-      storageInput=right (R.prepare storageNative)
-      storageFacts=R.resultProductParameters (R.bypass storageInput)
-      originals=R.programCore storageInput
-      ([n],_)=originals M.! "mk"
-      ([arg],_)=originals M.! "score"
-      (entries,_)=storageLists originals storageFacts
-      (wid,_)=entries M.! "mk"
-      makeBody=CMk 2 1 [CMk wid 0 [CVar n],CMk 2 0 []]
-      readBody=CIf (CTagEq 2 0 (CVar arg)) (CInt 0) (CLet "h" (CProj 0 (CVar arg)) (CProj 0 (CVar "h")))
-      site body=CLet "xs" (CApp (CVar "mk") (CInt 7)) body
-      readCall=CApp (CVar "score") (CVar "xs")
-      storageProg=M.fromList [("mk",([n],makeBody)),("score",([arg],readBody)),
-        ("main",([],site (CMk 4 0 [readCall,readCall]))),
-        ("escapes",([],site (CMk 4 0 [readCall,CVar "xs"]))),
-        ("capture",([],site (CLam ["u"] readCall))),
-        ("shadow",(["$worker.storage.list.mk"],site readCall)),
-        ("readerShadow",(["score"],site readCall))]
-      transform p=fst (storeLists storageFacts 8 p)
-      stored=transform storageProg
-  check "checked private list shares one producer with both consumers"
-    (all (\name->M.member name stored) ["$worker.storage.list.mk","$worker.storage.read.score"]
-      && stored M.! "mk"==storageProg M.! "mk" && stored M.! "score"==storageProg M.! "score")
-  mapM_ (\name->check ("storage fallback: "++name) (stored M.! name==storageProg M.! name))
-    ["escapes","capture","shadow","readerShadow"]
-  let blocked p=not (M.member "$worker.storage.list.mk" (transform p))
-  check "storage refuses unproved tails and mixed normal/private head demand"
-    (blocked (M.insert "mk" ([n],CApp (CVar "foreignList") (CVar n)) storageProg)
-      && blocked (M.insert "mk" ([n],CLet "item" (CMk wid 0 [CVar n]) (CLet "observe" (CApp (CVar "print") (CVar "item"))
-         (CMk 2 1 [CVar "item",CMk 2 0 []]))) storageProg))
-  check "storage requires evidence of a nonempty spine before a field load"
-    (blocked (M.insert "score" ([arg],CProj 0 (CProj 0 (CVar arg))) storageProg))
-  check "storage requires a reachable nonempty constructor"
-    (blocked (M.insert "mk" ([n],CMk 2 0 []) storageProg))
-  check "storage refuses stale binder evidence and private-name collisions"
-    (blocked (M.insert "mk" (["different"],makeBody) storageProg)
-      && let collision=M.insert "$worker.storage.list.mk" ([],CInt 9) storageProg in transform collision==collision)
-  let fieldNative=native "stored-fields" (unlines
-        ["W = Type (First Int | Last Int).","T = Type (Empty | Fork T W T).",
-         "build n = Fork Empty (First n) Empty.","readT t = case t of Empty -> 0 | Fork l w r -> case w of First x -> x | Last y -> y.",
-         "main = t = build 3; readT t."]) (S.fromList ["build","readT","main"])
-      fieldInput=right (R.prepare fieldNative)
-      fieldFacts=R.resultProductParameters (R.bypass fieldInput)
-      fieldCore=R.programCore fieldInput
-      ([count],_)=fieldCore M.! "build"
-      ([tree],_)=fieldCore M.! "readT"
-      (fieldOwners,_)=storagePlans fieldCore fieldFacts
-      FieldStorage tid fork [empty] roles (vt,variants)=fieldOwners M.! "build"
-      leaf=CMk tid empty []
-      srcNode=CMk tid fork [leaf,CMk vt (fst (M.findMin variants)) [CVar count],leaf]
-      tested=CIf (CTagEq tid empty (CVar tree)) (CInt 0)
-        (CLet "h" (CProj 1 (CVar tree)) (CProj 0 (CVar "h")))
-      consumer=CApp (CVar "readT") (CVar "t")
-      rootUse body=CLet "t" (CApp (CVar "build") (CInt 9)) body
-      treeProg=M.fromList [("build",([count],srcNode)),("readT",([tree],tested)),
-        ("main",([],rootUse (CMk 4 0 [consumer,consumer]))),
-        ("escape",([],rootUse (CMk 4 0 [consumer,CVar "t"])))]
-      convert=fst . storeLists fieldFacts 8
-      treeResult=convert treeProg
-      fieldWorker="$worker.storage.aggregate.build"
-      refused p=M.notMember fieldWorker (convert p)
-  check "private aggregate evidence separates managed children and the known scalar field"
-    (roles==[ChildField,InlineField,ChildField] && M.member fieldWorker treeResult
-      && treeResult M.! "escape"==treeProg M.! "escape" && treeResult M.! "build"==treeProg M.! "build")
-  check "private aggregate projections need constructor evidence and exact binder agreement"
-    (refused (M.insert "readT" ([tree],CProj 1 (CVar tree)) treeProg)
-      && refused (M.insert "build" (["replaced"],srcNode) treeProg)
-      && refused (M.insert "readT" ([tree],CIf (CTagEq tid empty (CVar tree)) (CInt 0)
-           (CApp (CVar "foreign") (CProj 0 (CVar tree)))) treeProg))
-  check "incompatible shared field demand and unproved recursive children reject the whole candidate"
-    (refused (M.insert "build" ([count],CMk tid fork [CApp (CVar "opaque") (CVar count),
-          CMk vt (fst (M.findMin variants)) [CVar count],leaf]) treeProg)
-      && refused (M.insert "readT" ([tree],CIf (CTagEq tid empty (CVar tree)) (CInt 0)
-           (CLet "h" (CProj 1 (CVar tree)) (CVar "h"))) treeProg))
   check "Base checked products refuse sum and open-row shape guesses"
     (shape "getChoice"==Nothing && shape "getRow"==Nothing)
   check "Base checked product evidence refuses changed physical binders"
@@ -221,52 +131,6 @@ main=do
   check "unrelated product evidence does not invalidate a unit"
     (identity products (M.singleton "unrelated" ([],CInt 1))==
      identity emptyProductParameters (M.singleton "unrelated" ([],CInt 1)))
-  check "a checked nonrecursive product helper gets a private field entry"
-    (M.member "$worker.fields.getCell" productOut && not (M.member "$worker.fields.genericCell" productOut))
-  mapM_ (\arg->check "checked product entry retains exact general fallback answers"
-    (evaluate productOut arg==evaluate productProg arg))
-    [Eval.RObj cellTid cellVariant [Eval.RInt 7],Eval.RObj (cellTid+1) cellVariant [Eval.RInt 7],
-     Eval.RObj cellTid (cellVariant+1) [Eval.RInt 7],Eval.RInt 7]
-  let (localized,localizedProducts)=specializeCompatibilityWithProducts products S.empty S.empty "test" M.empty M.empty productProg
-  check "compatibility alpha-renaming explicitly transports checked parameters"
-    (M.member "$worker.fields.getCell" (optimize localizedProducts localized)
-      && not (M.member "$worker.fields.getCell" (optimize products localized)))
-  check "nonrecursive products need a constructor call benefit"
-    (not (M.member "$worker.fields.getCell" (optimize products (M.delete "main" productProg))))
-  let cell=CMk cellTid cellVariant . (:[])
-      calls=CLet "first" (CApp (CApp (CVar "twoCells") (cell (CInt 7))) (cell (CInt 9)))
-        (CApp (CVar "nestedCell") (cell (cell (CInt 7))))
-      many=M.insert "main" ([],calls) productProg
-      manyOut=optimize products many
-      evalMany p name arguments=let (ir,_)=Lower.lowerProgram m2Policy M.empty p p M.empty M.empty
-        in Eval.ocResult (Eval.evalProgram ir name arguments)
-      obj=Eval.RObj cellTid cellVariant . (:[])
-  check "checked field steps retain remaining and instantiated nested parameter plans"
-    (all (`M.member` manyOut) ["$worker.fields.$worker.fields.twoCells","$worker.fields.$worker.fields.nestedCell"])
-  mapM_ (\(name,args,expected)->check "multiple/nested entries preserve independently specified fallback results"
-    (evalMany many name args==Right (Eval.RInt expected) && evalMany manyOut name args==Right (Eval.RInt expected)))
-    [("twoCells",[obj (Eval.RInt 7),obj (Eval.RInt 9)],16),
-     ("twoCells",[obj (Eval.RInt 7),Eval.RInt 9],88),
-     ("twoCells",[Eval.RInt 7,obj (Eval.RInt 9)],99),
-     ("nestedCell",[obj (obj (Eval.RInt 7))],7),
-     ("nestedCell",[obj (Eval.RInt 7)],88),("nestedCell",[Eval.RInt 7],99)]
-  check "unique intermediate field guards coalesce using their recorded lineage"
-    (all (`M.notMember` manyOut) ["$worker.fields.twoCells","$worker.fields.nestedCell"])
-  let safepoints p name arguments=let (ir,_)=Lower.lowerProgram m2Policy M.empty p p M.empty M.empty
-        in length [() | Eval.EvSafepoint _<-Eval.ocEvents (Eval.evalProgram ir name arguments)]
-  mapM_ (\(name,args,expected)->check "coalesced guards retain each conditional entry fuel tick"
-    (safepoints manyOut name args==expected))
-    [("twoCells",[obj (Eval.RInt 7),obj (Eval.RInt 9)],3),
-     ("twoCells",[obj (Eval.RInt 7),Eval.RInt 9],2),
-     ("twoCells",[Eval.RInt 7,obj (Eval.RInt 9)],1),
-     ("nestedCell",[obj (obj (Eval.RInt 7))],3),
-     ("nestedCell",[obj (Eval.RInt 7)],2),("nestedCell",[Eval.RInt 7],1)]
-  let shared=M.insert "partial" (["b"],CApp (CApp (CVar "twoCells") (cell (CInt 7))) (CVar "b")) many
-      sharedOut=optimize products shared
-  check "a private intermediate with another caller retains its own guarded entry"
-    (M.member "$worker.fields.twoCells" sharedOut
-      && evalMany sharedOut "partial" [obj (Eval.RInt 9)]==Right (Eval.RInt 16)
-      && evalMany sharedOut "partial" [Eval.RInt 9]==Right (Eval.RInt 88))
   let latent field=right (R.prepare (native "latent"
         ("Cell a = Type (Cell a). Outer = Type (Outer "++field++"). opaque : Outer -> Int. opaque p = 1.")
         (S.singleton "opaque")))
@@ -300,14 +164,6 @@ main=do
   check "physical arguments do not consume arrows belonging to the result"
     (maybe False (\c->Calling.callingArity c==1 && Calling.callingResult c==fn) call
       && maybe True (const False) (Calling.calling 3 (TFn int fn)))
-  let layoutNative=legacyNative "layout" "make n = ignored = ignored; fn value -> Vec.push value (Vec.new Unit)." "make"
-      layoutInput=right (R.prepare layoutNative)
-  check "declaration-only layout arguments cannot consume a returned function's arrow"
-    (case M.lookup "make" (R.programInterfaces layoutInput) of
-      Just f->interfaceProvenance f==SourceDeclaration "make" && interfaceArity f==2
-        && (case interfaceArguments f of TLayout _:_->True;_->False)
-        && (case interfaceResult f of TFn _ _->True;_->False)
-      _->False)
   let body="counter n = loop = (fn k -> _ = str k; if k == 0 then 0 else loop (k - 1)); loop n."
       compiled=native "physical" body (S.singleton "counter")
       input=right (R.prepare compiled)
@@ -467,13 +323,39 @@ main=do
       regionCount e=(case T.exprNode e of T.CallRegion _->1;_->0)+getSum (getConst (mapChildrenM (Const . Sum . regionCount) e))
   check "call regions retain checked operands and notes do not duplicate a saturated call"
     (regionCount calls==1 && any (isInfixOf "client: 1 call(s)") (R.resultNotes callResult))
+  -- the link pipeline's order: the plan first, its call regions written into
+  -- the checked code, the plan settled on the program that came of it
+  let options=R.Options True True True Nothing False
+      planOf input=right (R.planPrograms options M.empty (M.singleton () input)) M.! ()
+      callInput=right (R.prepare callNative)
+      callPlan=planOf callInput
+      callStaged=maybe (error "no call region written") id
+        (right (Native.callRegionsNative (R.planArities callPlan) (R.planCallTargets callPlan) (R.planMembers callPlan) S.empty callNative))
+      stagedClient=T.functionBody (Native.checkedFunction (Native.nativeDefinitions callStaged M.! "client"))
+      callSettled=right (R.settle callPlan (right (R.prepare callStaged)))
+      settledClient=Typed.programFunctions (maybe (error "missing settled product") id (R.resultTyped callSettled)) M.! "client"
+  check "a plan's call regions go into the checked code, and the plan settles on that code as it is"
+    (regionCount stagedClient==1
+      && (case IR.functionBody settledClient of IR.Original->True;_->False)
+      && M.keysSet (R.resultProgram callSettled)==M.keysSet (R.resultProgram callResult)
+      && any (isInfixOf "$callPend") [show (R.resultProgram callSettled M.! "client")])
+  let loopNative=native "loop-plan" "go n acc = if n == 0 then acc else go (n - 1) (acc + strlen (str n)). run n = go n 0." (S.fromList ["go","run"])
+      loopInput=right (R.prepare loopNative)
+      loopPlan=planOf loopInput
+      loopSettled=right (R.settle loopPlan loopInput)
+      loopPlaced=place loopInput
+  check "a planned loop is left out of the call region stage and settles into the same helpers"
+    (R.planMembers loopPlan==S.singleton "go"
+      && M.member "$loop.in.go" (R.resultProgram loopSettled)
+      && M.keysSet (R.resultProgram loopSettled)==M.keysSet (R.resultProgram loopPlaced)
+      && M.keysSet (R.resultGenerated loopSettled)==M.keysSet (R.resultGenerated loopPlaced))
   let listNative=native "list-builder" (unlines
         ["revOnto : List Int -> List Int -> List Int ."
         ,"revOnto xs acc = case xs of Nil -> acc | h :: t -> revOnto t (h :: acc)."
         ,"copy : List Int -> List Int -> List Int ."
         ,"copy xs acc = case xs of Nil -> revOnto acc Nil | h :: t -> copy t (h :: acc)."])
         (S.fromList ["revOnto","copy"])
-      (listTrmc,(loopCount,_))=right (Native.trmcNativePrograms (M.singleton () (S.empty,listNative))) M.! ()
+      (listTrmc,(loopCount,_))=right (Native.trmcNativePrograms True (M.singleton () (S.empty,listNative))) M.! ()
       listInput=right (R.prepare listTrmc)
       builders=M.filter builderRegionEntry (R.programInterfaces listInput)
       listRegions=place listInput
@@ -527,45 +409,20 @@ main=do
       changedLayoutInput=right (R.prepare (right (Native.compileSelection PreserveCallbacks changedLayouts physicalSelection)))
   check "a region context cannot borrow a different physical layout authority"
     (failed (R.place (R.Options True True True Nothing False) (R.context M.empty input) changedLayoutInput))
-  let collisionName="$loop.in."++fst (head private)
-      collisionSelection=right (selectClauses (M.keysSet (constructorLayouts physicalLayouts)) physicalPlans
-        (physicalTops++[TBind collisionName [] [] (SInt 7)]))
-      collisionInput=right (R.prepare (right (Native.compileSelectionAt 0 PreserveCallbacks physicalLayouts collisionSelection)))
-  check "generated region names cannot silently overwrite an input definition"
-    (case R.place (R.Options True False True Nothing False) (R.context M.empty collisionInput) collisionInput of
-      Left reason->"generated helper collides" `isInfixOf` reason
-      Right _->False)
   let names=["p"++show i | i<-[0..62]]
       wide="wide "++unwords names++" = _ = str p0; if p0 == 0 then 0 else wide (p0 - 1) "++unwords (tail names)++"."
       wideResult=place (right (R.prepare (native "wide" wide (S.singleton "wide"))))
   check "loop control cells never exceed the physical argument convention"
     (M.null (R.resultGenerated wideResult) && any (isInfixOf "loop control cells exceed") (R.resultNotes wideResult))
-  -- A strict recursive value is intentionally deferred by semantic lowering.
-  -- Its checked declaration is not evidence that the legacy body is typed.
-  let scopeSource="entry : Int -> Int -> Int. other : Int -> Int -> Int. entry n = ignored = ignored; fn x -> x + n. other n = ignored = ignored; fn x -> x - n."
-      a=right (R.prepare (legacyNative "scope" scopeSource "entry"))
-      b=right (R.prepare (legacyNative "scope" scopeSource "other"))
-      scopeResult=right (R.place (R.Options True True True Nothing False) (R.context M.empty a) b)
-      scopeProjection=maybe M.empty R.analysisProgram (R.resultAnalysis scopeResult)
-  check "deferred source bodies retain only their exact checked declaration"
-    (case M.lookup "entry" (R.programInterfaces a) of
-      Just f->interfaceProvenance f==SourceDeclaration "entry" && interfaceArity f==1
-        && maybe True (const False) (interfaceParameters f) && interfaceResult f==fn
-      _->False)
-  check "independent compatibility counters remain distinct in cost/effect analysis"
-    (length (filter (isSuffixOf "lifted_1") (M.keys scopeProjection))==2)
+  let scopeSource="entry : Int -> Int -> Int. other : Int -> Int -> Int. entry n = fn x -> x + n. other n = fn x -> x - n."
+      a=right (R.prepare (native "scope" scopeSource (S.singleton "entry")))
+      b=right (R.prepare (native "scope" scopeSource (S.singleton "other")))
   let (plans,tops)=prepareSource "borrow" "entry n = n + 1."
       layouts=Layouts (collectCons "unit" tops) (collectShapes tops) M.empty
-      changed=right (selectClauses (M.keysSet (constructorLayouts layouts)) plans
-        (parseSource "entry n = _ = str n; if n == 0 then (fn x -> x) else entry (n - 1)."))
-      changedNative=right (Native.compileSelectionAt 0 PreserveCallbacks layouts changed)
-      changedInput=right (R.prepare changedNative)
-      original=right (R.prepare (native "borrow" "entry n = n + 1." (S.singleton "entry")))
-      changedResult=right (R.place (R.Options True False True Nothing False) (R.context M.empty original) changedInput)
-  check "changed compatibility clauses cannot borrow their old interface from a context"
-    (M.null (Native.nativeDeclarations changedNative) && "entry" `M.notMember` R.programInterfaces changedInput
-      && M.null (R.resultGenerated changedResult)
-      && any (isInfixOf "no checked physical interface") (R.resultNotes changedResult))
+      changed=selectClauses (M.keysSet (constructorLayouts layouts)) plans
+        (parseSource "entry n = _ = str n; if n == 0 then (fn x -> x) else entry (n - 1).")
+  check "changed clauses cannot borrow their old interface: selection refuses them"
+    (either (isInfixOf "entry has no typed plan") (const False) changed)
   let scoped=qualifyPrivate "$scope." (S.singleton "entry") (M.fromList
         [("entry",([],CLet "lifted_1" (CVar "lifted_1") (CVar "lifted_1"))),
          ("lifted_1",(["x"],CVar "x"))])
@@ -574,7 +431,7 @@ main=do
   let batch=right (R.placePrograms (R.Options True True True Nothing False) M.empty (M.fromList [("left",a),("right",b)]))
       views=[view | result<-M.elems batch,Just view<-[R.resultAnalysis result]]
   check "post-linked artifacts share the complete scoped cost snapshot"
-    (length views==2 && all (\view->length (filter (isSuffixOf "lifted_1") (M.keys (R.analysisProgram view)))==2) views
+    (length views==2 && all (\view->length (filter (isInfixOf "typed_lifted") (M.keys (R.analysisProgram view)))==2) views
       && all (\view->R.analysisProgram view==R.analysisProgram (head views)
         && R.analysisCosts view==R.analysisCosts (head views)) views)
   check "shared equations equal an independent solve over the exact snapshot"

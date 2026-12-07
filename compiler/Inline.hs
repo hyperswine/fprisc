@@ -1,7 +1,8 @@
 {-# LANGUAGE LambdaCase #-}
 
--- Erased compatibility/ARC inlining and compatibility vector reads.
--- Checked Base passes belong to Core.Typed.Inline/Core.Typed.VectorRead.
+-- Erased inlining for --arc only, after explicit ownership rewriting.
+-- Base programs are inlined before erasure by Core.Typed.Inline; this module
+-- goes when ARC lowers through the typed backend.
 --
 -- This reduces native call/entry overhead and exposes arithmetic and
 -- function-valued arguments to later vector/worker planning. Imported private
@@ -19,7 +20,7 @@
 -- program (exports, constructor stubs and function values still need
 -- their symbols); only the sites change.
 
-module Inline (inlineSmall, inlineCompatibilityWithImports, vecPeekCompatibility) where
+module Inline (inlineSmall) where
 
 import Data.List (isInfixOf, isSuffixOf)
 import Control.Monad (foldM)
@@ -28,19 +29,10 @@ import qualified Data.Map.Strict as M
 import qualified Data.Set as S
 import Core.Syntax (Core (..), Name, Prog)
 import Core.Primitives (entryTickName)
-import qualified Core.VectorRead as Read
 
 -- | rounds, then the largest callee body (in Core nodes) worth inlining
 inlineSmall :: Int -> Int -> Prog -> Prog
 inlineSmall = inlineGo S.empty M.empty False (const False)
-
--- Compatibility Base calls retain the callee entry's tick after argument
--- evaluation. Checked Base entries use Core.Typed.Inline before erasure.
--- ARC still runs inlineSmall after explicit ownership rewriting.
--- Typed entries have already been rewritten and checked before erasure.
--- Only explicit compatibility owners/templates remain editable here.
-inlineCompatibilityWithImports :: S.Set Name -> Prog -> (Name -> Bool) -> Int -> Int -> Prog -> Prog
-inlineCompatibilityWithImports protected imports=inlineGo protected imports True
 
 -- | The same, with a predicate naming the globals outside this unit that
 -- are FUNCTION VALUES (primitives, other units' functions of arity > 0).
@@ -230,80 +222,6 @@ rename m fresh = \case
   CTagEq t v x -> CTagEq t v (rename m fresh x)
   CProj i x -> CProj i (rename m fresh x)
   e -> e
-
--- ---------------------------------------------------------------------
--- vecPeek: a vector read whose pair is taken apart at once allocates
--- nothing.  `(x, v2) = Vec.at i v` desugars to
---
---   let t = Vec.at i v in if tag(t) == Tup2 then let x = t.0; v2 = t.1 in ...
---
--- and the runtime builds a 48-byte (value, handle) pair per read -- in
--- every vector loop, and for good in a long-lived actor's pool.  The
--- handle returned is always the one passed in (vec.c), so the pair is
--- redundant: this rewrites the site to `let t = $vec.at i v` -- the value
--- alone -- with t.0 read as t and t.1 as v.  Vec.get and Vec.len likewise.
---
--- Run on the base pipeline after the linearity check (which sees the
--- source), so aliasing the handle breaks no ownership rule; not under
--- --arc, whose ownership lowering would count the alias.  A site is left
--- alone unless the handle is a variable, the pair is used only through
--- its projections, and neither name is rebound before those uses.
-vecPeekCompatibility :: S.Set Name -> Prog -> Prog
-vecPeekCompatibility protected = M.mapWithKey (\name d@(ps,b) -> if name `S.member` protected then d else (ps,peek b))
-  where
-    peek = \case
-      CLet t rhs body
-        | Just (op, args, v) <- peekable rhs,
-          Just body' <- retarget t v body ->
-            CLet t (foldl CApp (CVar op) (map peek args ++ [CVar v])) (peek body')
-      CLet x a b -> CLet x (peek a) (peek b)
-      CApp a b -> CApp (peek a) (peek b)
-      CLam ps b -> CLam ps (peek b)
-      CIf c a b -> CIf (peek c) (peek a) (peek b)
-      CMk t v fs -> CMk t v (map peek fs)
-      CTagEq t v e -> CTagEq t v (peek e)
-      CProj i e -> CProj i (peek e)
-      e -> e
-    peekable = \case
-      CApp (CApp (CVar name) i) (CVar v) | Just op<-Read.fromSourceName name,Read.indexArity op==1 -> Just (Read.peekName op, [i], v)
-      CApp (CVar name) (CVar v) | Just op<-Read.fromSourceName name,Read.indexArity op==0 -> Just (Read.peekName op, [], v)
-      _ -> Nothing
-    -- the pattern's shape check is on the pair (Tup2 = tid 4): drop it,
-    -- then read t.0 as t and t.1 as v; Nothing when that is not sound
-    retarget t v = \case
-      CIf (CTagEq 4 0 (CVar t')) yes _ | t' == t -> subst t v yes
-      _ -> Nothing
-    subst t v = go
-      where
-        go = \case
-          CProj 0 (CVar x) | x == t -> Just (CVar t)
-          CProj 1 (CVar x) | x == t -> Just (CVar v)
-          CVar x | x == t -> Nothing -- the pair itself is used
-          e@(CVar _) -> Just e
-          CLet x a b
-            | x == t -> (\a' -> CLet x a' b) <$> go a -- t rebound: b sees the new one
-            | x == v, mentions t b -> Nothing      -- v rebound before a use of t.1
-            | otherwise -> CLet x <$> go a <*> go b
-          CLam ps b
-            | t `elem` ps -> Just (CLam ps b)
-            | v `elem` ps, mentions t b -> Nothing
-            | otherwise -> CLam ps <$> go b
-          CApp a b -> CApp <$> go a <*> go b
-          CIf c a b -> CIf <$> go c <*> go a <*> go b
-          CMk tg vr fs -> CMk tg vr <$> mapM go fs
-          CTagEq tg vr e -> CTagEq tg vr <$> go e
-          CProj i e -> CProj i <$> go e
-          e -> Just e
-    mentions n = \case
-      CVar x -> x == n
-      CLet _ a b -> mentions n a || mentions n b
-      CApp a b -> mentions n a || mentions n b
-      CLam _ b -> mentions n b
-      CIf c a b -> mentions n c || mentions n a || mentions n b
-      CMk _ _ fs -> any (mentions n) fs
-      CTagEq _ _ e -> mentions n e
-      CProj _ e -> mentions n e
-      _ -> False
 
 regionParam :: Name -> Bool
 regionParam v = "$loop.mark" `isSuffixOf` v || "$loop.seq" `isSuffixOf` v || "$loop.mark2" `isSuffixOf` v

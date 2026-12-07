@@ -1,12 +1,13 @@
 {-# LANGUAGE LambdaCase #-}
 {-# LANGUAGE TupleSections #-}
-module Core.Opt.Vector (vecSpec, pipelinePlan, nestPipelinesWithImports, specUsesFloat, arithClosure, planCapKinds) where
+module Core.Opt.Vector (vecSpec, pipelinePlan, specUsesFloat, arithClosure, planCapKinds) where
 import Core.Syntax
 import Core.Syntax
 import Core.Primitives
 import Core.Analysis
 import Core.Opt.Vector.Plan
-import KernelKinds (Kind(..), signature, signatureStrict, verifyComponent)
+import Compiler.DataLayout (Kind(..))
+import KernelKinds (signature, verifyComponent)
 import Core.Opt.ProductParameters (CheckedKinds)
 import qualified Data.Map.Strict as M
 import qualified Data.Set as S
@@ -80,41 +81,6 @@ pipelinePlan checked prog local expr = do
     isAcyclic (AcyclicSCC _) = True
     isAcyclic _ = False
 
--- Only adjacent, single-consumer lets are nested; a successfully planned
--- pipeline proves that moved captures/seed are already values. Bindings remain
--- lexical, and a retained intermediate prevents this rewrite.
-nestPipelinesWithImports :: CheckedKinds -> Prog -> Prog -> Prog
-nestPipelinesWithImports checked imports prog = M.map (\(ps,b)->(ps,go (S.fromList ps) b)) prog
-  where
-    go bound e = join bound $ case e of
-      CLet n a b -> CLet n (go bound a) (go (S.insert n bound) b)
-      CApp a b -> CApp (go bound a) (go bound b)
-      CIf c a b -> CIf (go bound c) (go bound a) (go bound b)
-      CMk t v xs -> CMk t v (map (go bound) xs)
-      CTagEq t v x -> CTagEq t v (go bound x)
-      CProj k x -> CProj k (go bound x)
-      _ -> e
-    join bound e@(CLet x producer body) =
-      let replace consumer = case spineOf consumer of
-            (CVar op,args) | op `elem` ["Vec.map","Vec.filter","Vec.fold"],
-              not (null args), all (not . occurs x) (init args) -> do
-                input <- if last args==CVar x then Just producer else replace (last args)
-                pure (foldl' CApp (CVar op) (init args++[input]))
-            _ -> Nothing
-          plug consumer = do
-            candidate <- replace consumer
-            _ <- pipelinePlan checked (prog `M.union` imports) (`S.member` bound) candidate
-            pure candidate
-      in case body of
-        -- Reject non-pipelines before inspecting the suffix. Checking free
-        -- variables at every let in an ordinary straight-line block made
-        -- this vector pass cubic, even when there was no vector operation.
-        CLet y consumer rest | Just candidate<-plug consumer, not (occurs x rest) ->
-          go bound (CLet y candidate rest)
-        _ | Just candidate<-plug body -> go bound candidate
-        _ -> e
-    join _ e = e
-
 vecSpec :: Bool -> CheckedKinds -> Prog -> (String -> Bool) -> Core -> Maybe (SpecPlan, [Core])
 vecSpec fusion checked prog isLocal e = do
   (p,args) <- case if fusion then pipelinePlan checked prog isLocal e else Nothing of
@@ -123,24 +89,16 @@ vecSpec fusion checked prog isLocal e = do
   typed <- typePlan checked prog p
   pure (typed,args)
 
--- P2 signature bridge, slice 5: a named callback's raw-word kinds come from
--- its checked interface once KernelKinds verifies the body under them. The
--- lenient solver defaults every unconstrained position to Int, so an F64
--- callback that only moves its argument (`pick acc x = x`) was planned as Int
--- and its kernel always fell back at the runtime kind guard. A callback with
--- no complete checked interface (a lambda, a record-map field, a type
--- variable) keeps the lenient solution. A checked signature that strict
--- inference contradicts stops the compile.
+-- A named callback's raw-word kinds come from its checked interface, once
+-- the kind checker (KernelKinds.verifyComponent) accepts the body under them.
+-- Nothing is inferred: a callback whose checked interface is incomplete (a
+-- type variable, a boxed position) or whose body cannot be verified has no
+-- raw-word kernel and keeps the ordinary tagged path.
 callbackKinds :: CheckedKinds -> Prog -> String -> [String] -> Core -> Maybe ([Kind],Kind)
-callbackKinds checked prog f ps b = case M.lookup f checked of
-  Just (cks,cr) | Just ks <- sequence cks, Just r <- cr, length ks == length ps ->
-    if verifyComponent prog (M.singleton f (ks,r)) M.empty then Just (ks,r)
-    else case signatureStrict prog ps b of
-      Just inferred | inferred /= (ks,r) ->
-        error ("signature bridge: vector callback " ++ f ++ " is checked as " ++ show (ks,r)
-               ++ " but KernelKinds infers " ++ show inferred)
-      _ -> signature prog ps b
-  _ -> signature prog ps b
+callbackKinds checked prog f ps _ = case M.lookup f checked of
+  Just (cks,cr) | Just ks <- sequence cks, Just r <- cr, length ks == length ps
+                , verifyComponent prog (M.singleton f (ks,r)) M.empty -> Just (ks,r)
+  _ -> Nothing
 
 -- The soft-float switch covers column kernels as well as scalar primitives.
 -- A comparison can return Bool/Int while still consuming floats; record maps

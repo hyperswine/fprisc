@@ -28,6 +28,7 @@ verifyFunctionWith contracts (TypeContext linearTypes constructors) f = do
     bad reason = Left ("typed Core " ++ functionName f ++ ": " ++ reason)
     require reason ok = unless ok (bad reason)
     regionModel=Region.valueModel (TypeContext linearTypes constructors)
+    plain x=case exprNode x of Note y->plain y;_->x
     introduce env used bs = foldM step (env,used) bs
       where
         step (scope,seen) b = do
@@ -37,6 +38,38 @@ verifyFunctionWith contracts (TypeContext linearTypes constructors) f = do
     check env used e = do
       require "expression ownership shape" (exprShape e == linShapeT linearTypes (exprType e))
       node env used e
+    -- the value of a let or a pattern binding, or the value a sequence only
+    -- evaluates, where a local pack may be:
+    -- a tree of lets and tests whose every product is a tuple or record
+    -- of two to eight fields, or an update planned over one record layout
+    -- of two to eight fields (its type is the tree's), with no `case` arm
+    -- erasure would give a join (more than one test, not the last arm)
+    bound env used rhs = case exprNode rhs of
+      LocalPack x -> do
+        require "expression ownership shape" (exprShape rhs == linShapeT linearTypes (exprType rhs))
+        require "local pack type" (sameType (exprType x) (exprType rhs))
+        require "a local pack ends in tuples or records of two to eight fields" (packs x)
+        check env used x
+      _ -> check env used rhs
+    packs x = case exprNode x of
+      Note y -> packs y
+      Let _ _ rest -> packs rest
+      Sequence _ rest -> packs rest
+      If _ a b -> packs a && packs b
+      Match CaseMatch [_] alts ->
+        and [tests p + length gs <= 1 | Alternative [p] gs _ <- drop 1 (reverse alts)] && all (\(Alternative _ _ arm) -> packs arm) alts
+      MatchTail CaseMatch [_] alts k -> packs k && all (\(Alternative _ _ arm) -> packs arm) alts
+      Fail _ -> True
+      TupleValue fs -> length fs >= 2 && length fs <= 8
+      RecordValue fs -> length fs >= 2 && length fs <= 8
+      PlannedUpdate _ (UpdatePlan _ [UpdateBranch _ fs]) -> length fs >= 2 && length fs <= 8
+      _ -> False
+    tests p = case patNode p of
+      IntegerPattern _ -> 1 :: Int
+      StringPattern _ -> 1
+      ConstructorPattern _ ps -> 1 + sum (map tests ps)
+      TuplePattern ps -> 1 + sum (map tests ps)
+      _ -> 0
     node env used e = case exprNode e of
       Var (Local uid) -> do
         b <- maybe (bad ("out-of-scope local identity "++show uid)) Right (M.lookup uid env)
@@ -63,6 +96,17 @@ verifyFunctionWith contracts (TypeContext linearTypes constructors) f = do
           _->False)
         require "builder store result" (sameType (exprType e) (TC "Unit"))
         check env used base >>= \u->check env u value
+      ReuseCell root body -> do
+        require "reuse over an out-of-scope local" (M.member root env)
+        require "reuse of a value that is not a product written in place" (case exprNode (plain body) of
+          Construct _ (_:_)->True
+          TupleValue (_:_)->True
+          RecordValue (_:_)->True
+          RecordUpdate base _ | Var (Local uid)<-exprNode (plain base)->uid==root
+          PlannedUpdate base _ | Var (Local uid)<-exprNode (plain base)->uid==root
+          _->False)
+        require "reuse changes the type" (sameType (exprType body) (exprType e))
+        check env used body
       Apply fn arg -> do
         u <- check env used fn >>= \u -> check env u arg
         case exprType fn of
@@ -77,7 +121,7 @@ verifyFunctionWith contracts (TypeContext linearTypes constructors) f = do
         require "lambda type" (sameType (exprType e) (foldr (TFn . binderType) (exprType body) ps))
         pure u'
       Let b rhs body -> do
-        u <- check env used rhs
+        u <- bound env used rhs
         require "let right-hand side type" (instanceOf (binderScheme b) (exprType rhs))
         (scope,u') <- introduce env u [b]
         u'' <- check scope u' body
@@ -145,7 +189,7 @@ verifyFunctionWith contracts (TypeContext linearTypes constructors) f = do
           _->bad "result pipe shape"
         pure u
       Sequence a b -> do
-        u<-check env used a >>= \u -> check env u b
+        u<-bound env used a >>= \u -> check env u b
         require "sequence result type" (sameType (exprType b) (exprType e))
         pure u
       LetPattern p rhs body -> do
@@ -161,13 +205,14 @@ verifyFunctionWith contracts (TypeContext linearTypes constructors) f = do
                 (sameType (exprType rhs) (TTupT [if op==Read.Length then TC "Int" else element,exprType handle]))
               _->bad "pair-free read handle type"
             foldM (check env) used (indices++[handle])
-          _->check env used rhs
+          _->bound env used rhs
         require "pattern binding input type" (sameType (patType p) (exprType rhs))
         (scope,u')<-patternScope env u p
         u''<-check scope u' body
         require "pattern binding result type" (sameType (exprType body) (exprType e))
         pure u''
       VectorReadPair {}->bad "pair-free read pair escaped its tuple-pattern binding"
+      LocalPack {}->bad "a local pack escaped its binding"
       Match _ args alts -> do
         require "empty match" (not (null alts))
         u<-foldM (check env) used args

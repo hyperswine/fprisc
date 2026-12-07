@@ -415,6 +415,8 @@ inferERaw ctx e0 = case e0 of
         pure (SUnit rhs' : rest', fin', tfin)
       isLamE SLam {} = True
       isLamE _ = False
+      unmarked (SMark _ e) = unmarked e
+      unmarked e = e
   SCase scrut arms -> do
     (ts, scrut') <- inferE ctx scrut
     res <- freshT

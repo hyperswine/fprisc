@@ -21,7 +21,9 @@ module Codegen.Lower
     open, suspend, resume, emit, emitDo, close, coerce, asVal, asInt, asPred, unify,
     calleeOf, isPrimName, lowerGlobal, nullaryValue, arithOps, cmpOps, isStaticNominalTid,
     -- the primitive dispatch, which the typed lowering delegates to
-    Env, lowerVal, lowerTail, VectorAccess, vectorAccess, lowerVector ) where
+    Env, lowerVal, lowerTail, VectorAccess, vectorAccess, lowerVector,
+    -- products answered in registers
+    lowerBind, productWidth, productField, wholeFor, unpackProduct ) where
 
 import Codegen.IR
 import Codegen.LoopOptimize (formSelfLoop)
@@ -37,11 +39,10 @@ import Control.Monad.Except (ExceptT, catchError, runExceptT, throwError)
 import Control.Monad.State.Strict
 import Data.List (isPrefixOf)
 import qualified Data.Map.Strict as M
-import KernelKinds (Kind (..))
+import Compiler.DataLayout (Kind(..))
 import Workers (ScalarSignatures)
 import Core.Opt.PairReturns (productWorkerWidth)
-import Core.Syntax (ProductMarker(..),productMarker,storedNodeName)
-import Compiler.DataLayout (storedListTid)
+import Core.Syntax (ProductMarker(..),productMarker)
 import Core.Syntax (Core (..), Prog)
 
 type Reason = String
@@ -499,7 +500,7 @@ scalarPrefix = "$scalar."
 -- So OVariantTest still rejects an Int and checks the type_id; it only
 -- compares type_id and variant as one 64-bit header word.
 isStaticNominalTid :: Int -> Bool
-isStaticNominalTid t = t == storedListTid || t == 2 || t == 3 || (t >= 0x20000000 && t < 0x7F000000)
+isStaticNominalTid t = t == 2 || t == 3 || (t >= 0x20000000 && t < 0x7F000000)
 
 -- The producer's ordered signatures survive normalization and reuse.
 -- Unsupported kinds remain absent, causing explicit worker fallback.
@@ -577,7 +578,8 @@ calleeOf cx h n
   | polProfile (cxPolicy cx) == BuiltinArc, "$arc." `isPrefixOf` h,
     Just a <- M.lookup h (cxExt cx), a == n =
       Just (Callee h (Foreign (functionSymbol h)) (replicate n TVal) TVal)
-  | Just a <- M.lookup h (cxExt cx), a == n = Just (Callee h Imported (replicate n TVal) TVal)
+  -- a product-return twin of another unit answers in registers as it does at home
+  | Just a <- M.lookup h (cxExt cx), a == n = Just (Callee h Imported (replicate n TVal) (maybe TVal TProduct (productWorkerWidth h)))
   -- a primitive with a direct C entry: `fpr_prim_fn_<name>` for a core
   -- primitive and `fpr_g_<name>_call<n>` for a declared HAL/foreign one;
   -- the names lowered inline ($arc.*, $scalar.*, the integer operators)
@@ -688,6 +690,9 @@ lowerTail cx env expr = ended (go expr) >> pure ()
         Nothing <- vectorAccessOf cx env h args,
         Nothing <- nodeAccess cx env h args,
         Just c <- calleeOf cx h (length args) -> do
+         if h /= cxSelf cx && wholeFor (cxResult cx) (calleeResult c)
+          then lowerVal cx env e >>= unpackProduct cx env (cxResult cx) >>= close . TRetProduct
+          else do
           as <- mapM (lowerVal cx env) args
           if h == cxSelf cx
             then do
@@ -792,8 +797,26 @@ lowerProduct cx env width expr = case expr of
         first <- emit TVal (OCallProduct c passed)
         rest <- mapM (emit TVal . OResult) [1..width-1]
         pure (first:rest)
+      Nothing | Just _ <- calleeOf cx h (length args) -> lowerVal cx env expr >>= unpackProduct cx env (TProduct width)
       _ -> refuse "a product value requires a private product entry"
     _ -> refuse "unsupported private product value"
+
+-- A function that answers its product in registers may still end in a value
+-- held whole: a region exit copies one value out (a twin that placement gave
+-- a region), or a call of a function without a private entry. The fields are
+-- read from it.
+wholeFor :: Ty -> Ty -> Bool
+wholeFor (TProduct _) TVal = True
+wholeFor _ _ = False
+
+unpackProduct :: Cx -> Env -> Ty -> (VId, Ty) -> L [VId]
+unpackProduct cx env result r = case result of
+  TProduct n -> do
+    v <- asVal r
+    let whole = "$product.whole"
+        env' = M.insert whole (v, TVal) env
+    mapM (\i -> lowerVal cx env' (CProj i (CVar whole)) >>= asVal) [0 .. n - 1]
+  _ -> refuse "internal: a whole value for a function that answers one"
 
 -- an arm of a branch in value position: a dead arm (CErr, after its lets)
 -- closes the block with the unreachable terminator and yields no value
@@ -877,6 +900,10 @@ lowerVal cx env = \case
     pure (v, TVal)
   CLam _ _ -> refuse "a lambda"
   CErr msg -> close (TUnreachable msg) >> throwError ()
+  -- A product answered in registers has no cell to test. Its twin answers
+  -- one shape, and only a pattern of that shape is given the twin
+  -- (Core.Typed.ProductReturns); the erased pass removes such tests itself.
+  CTagEq _ _ (CVar x) | Just (_, TProduct _) <- M.lookup x env -> nullaryValue 1 1
   CTagEq 1 variant c -> do
     value@(x,ty) <- lowerVal cx env c
     -- A pattern can inspect a hidden/received payload of another type. Only
@@ -928,13 +955,6 @@ lowerVal cx env = \case
     (CVar h, args)
       -- a local head: the generic application through the runtime
       | Just r <- M.lookup h env -> applyGeneric r args
-      | h==storedNodeName, M.notMember h (cxProg cx), ordinal:fields<-args -> do
-          when (polProfile (cxPolicy cx)/=HostedBase || length fields<2 || length fields>9)
-            (refuse "unsupported private list node layout or profile")
-          tag<-lowerVal cx env ordinal >>= asInt
-          fs<-mapM (\x->lowerVal cx env x >>= asVal) fields
-          value<-emit TVal (OMakeSpine tag fs)
-          pure (value,TVal)
       | workerPrefix `isPrefixOf` h, M.notMember h (cxSigs cx) ->
           refuse ("call to scalar worker `" ++ h ++ "` without representation metadata")
       | Just (pts, _) <- M.lookup h (cxSigs cx), length pts /= length args ->

@@ -5,7 +5,7 @@ module Core.Opt.Vector.Plan
    elementOpName, operationKey, pipelineOf, wfoldG) where
 import Core.Syntax
 import Core.Primitives (FloatWidth)
-import KernelKinds (Kind)
+import Compiler.DataLayout (Kind)
 import Compiler.VectorABI
 import qualified Data.Set as S
 

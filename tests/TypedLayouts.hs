@@ -5,6 +5,7 @@ import Frontend.Parser (program)
 import Frontend.Desugar
 import Frontend.Desugar.Typed
 import Compiler.Native.Core
+import CheckedProducts
 import qualified Core.Typed.Syntax as T
 import Core.Typed.Verify
 import Core.Typed.Close

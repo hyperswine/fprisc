@@ -1,9 +1,10 @@
 -- Speculate only total register operations into existing unique preheaders.
 -- Pure in the IR is not sufficient: field/tag/string reads may dereference
 -- pointers, and hart/region reads can change across a safepoint.
-module Codegen.LoopOptimize (moveInvariants, moveViews, carryRaw, carryRawI64, dropUnusedParameters, formSelfLoop) where
+module Codegen.LoopOptimize (moveInvariants, moveViews, moveInvariantsWith, moveViewsWith, carryRaw, carryRawWith, carryRawI64, carryRawI64With, dropUnusedParameters, formSelfLoop) where
 import Codegen.IR
 import Codegen.ControlFlow
+import Codegen.Summary
 import Codegen.Policy
 import Codegen.Pressure
 import Data.List (sortOn,foldl')
@@ -12,19 +13,27 @@ import qualified Data.Map.Strict as M
 import qualified Data.Set as S
 
 moveInvariants :: Maybe RegisterBudget -> Bool -> Fn -> Fn
-moveInvariants=moveWhere speculatable
+moveInvariants budget floats=moveInvariantsWith budget floats . summarize
+
+-- with the function's shared facts (Codegen.Summary)
+moveInvariantsWith :: Maybe RegisterBudget -> Bool -> Summary -> Fn
+moveInvariantsWith=moveWhere speculatable
 
 -- Vector views alone, whatever the policy says of general motion: a view
 -- left in a loop repeats its tests and loads on every iteration.
 moveViews :: Fn -> Fn
-moveViews=moveWhere (\op->case op of OVectorView {}->True;_->False) Nothing False
+moveViews=moveViewsWith . summarize
 
-moveWhere :: (Op -> Bool) -> Maybe RegisterBudget -> Bool -> Fn -> Fn
-moveWhere wanted budget inlineFloats fn=
-  let moved=foldl' move fn (sortOn (S.size . loopBlocks) (naturalLoops fn flow))
+moveViewsWith :: Summary -> Fn
+moveViewsWith=moveWhere (\op->case op of OVectorView {}->True;_->False) Nothing False
+
+moveWhere :: (Op -> Bool) -> Maybe RegisterBudget -> Bool -> Summary -> Fn
+moveWhere wanted budget inlineFloats summary=
+  let moved=foldl' move fn (sortOn (S.size . loopBlocks) (summaryLoops summary))
   in if moved==fn then fn else dropUnusedParameters moved
   where
-    flow=analyze fn
+    fn=summaryFn summary
+    flow=summaryFlow summary
     move f loop | Just pre<-loopPreheader loop =
       let members=loopBlocks loop
           defs=M.fromList [(v,bId b) | b<-fnBlocks f,(v,_)<-blockDefs b]
@@ -131,11 +140,16 @@ dropUnusedParameters fn=
 -- is exact. p stays for any tagged use; when none is left it goes
 -- (dropUnusedParameters) and so do the back edges' tags (dropDeadPure).
 carryRaw :: Fn -> Fn
-carryRaw fn0=go fn0 (12::Int)
+carryRaw=carryRawWith . summarize
+
+-- with the function's shared facts; each round's edit is carried
+-- (Codegen.Summary)
+carryRawWith :: Summary -> Fn
+carryRawWith s0=go s0 (12::Int)
   where
-    go fn 0=fn
-    go fn n=case [r | loop<-naturalLoops fn (analyze fn), Just r<-[step fn loop]] of
-      f:_ -> go f (n-1)
+    go s 0=summaryFn s
+    go s n=let fn=summaryFn s in case [r | loop<-summaryLoops s, Just r<-[step fn loop]] of
+      f:_ -> go (carry s f) (n-1)
       [] -> fn
     step fn loop=do
       pre<-loopPreheader loop
@@ -179,11 +193,14 @@ carryRaw fn0=go fn0 (12::Int)
 -- loop alone: a box per iteration there is what the latch builds now.  The
 -- boxed parameter and the latch boxes then die (Simplify.forwardI64Bits).
 carryRawI64 :: Fn -> Fn
-carryRawI64 fn0=go fn0 (12::Int)
+carryRawI64=carryRawI64With . summarize
+
+carryRawI64With :: Summary -> Fn
+carryRawI64With s0=go s0 (12::Int)
   where
-    go fn 0=fn
-    go fn n=case [r | loop<-naturalLoops fn (analyze fn), Just r<-[step fn loop]] of
-      f:_ -> go f (n-1)
+    go s 0=summaryFn s
+    go s n=let fn=summaryFn s in case [r | loop<-summaryLoops s, Just r<-[step fn loop]] of
+      f:_ -> go (carry s f) (n-1)
       [] -> fn
     step fn loop=do
       pre<-loopPreheader loop

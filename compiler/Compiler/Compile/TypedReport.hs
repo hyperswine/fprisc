@@ -7,22 +7,20 @@ module Compiler.Compile.TypedReport
   )
 where
 
-import Codegen (Emission (..), Target (..), TypedUse (..), foreignEntries, normalizesLiterals, tgtName, tgtPolicy)
+import Codegen (Emission (..), Target (..), TypedUse (..), foreignEntries, planRewrites, tgtName, tgtPolicy)
 import Codegen.IR (Fn)
+import Codegen.Lower (Prim)
+import Codegen.LowerTyped (Rewrites)
 import Compiler.CommandLine (CompileArguments (..))
-import qualified Compiler.Native.Core as NativeCore
 import qualified Compiler.Native.Regions as Regions
 import qualified Compiler.Native.TypedLowering as TypedLowering
 import qualified Compiler.Options as Options
-import Control.Monad (forM_, unless, when)
-import qualified Core.Alpha as Alpha
+import Control.Monad (unless, when)
 import Core.Syntax (Core (..), Prog)
 import Data.List (intercalate, isPrefixOf)
 import qualified Data.Map.Lazy as ML
 import qualified Data.Map.Strict as M
-import Data.Maybe (isJust)
 import qualified Data.Set as S
-import System.Environment (lookupEnv)
 import System.Exit (exitFailure)
 import System.IO (hPutStrLn, stderr)
 
@@ -88,20 +86,15 @@ reportTurns opts codegen diagnostic result =
     when (not (Options.cgLoopRegions codegen) && any ("turn-regions (candidate): " `isPrefixOf`) ns) $
       hPutStrLn stderr "turn-regions: the candidates above are not placed (FPR_NO_LOOP_REGIONS=1)"
 
--- P2 typed lowering (docs/2026-11-08-P2-TYPED-LOWERING-SLICE-1.md):
--- an S1 function is emitted from its typed lowering when its plan is the
--- Core handed to lowering (`direct`: the erased lowering is not run), or
--- when the erased lowering of it gives the same function. A disagreement
--- stops the compile. FPR_TYPED_LOWER_CHECK=1 lowers every one both ways;
--- FPR_NO_TYPED_LOWER=1 emits the erased functions
--- (docs/2026-12-01-TYPED-LOWERING-AUTHORITATIVE.md).
-prepareTypedInput :: Target -> Regions.Result -> S.Set String -> M.Map String Int -> Prog -> IO (TypedLowering.Lowered, M.Map String (Fn, ([String], Core)), S.Set String)
+-- The typed lowering of a unit: every function it emits, lowered from its
+-- typed body (docs/2026-12-07-PIPELINE-STEP-6-ONE-LOWERING.md). The ARC
+-- profile is given none: its program is the ownership pass's Core.
+prepareTypedInput :: Target -> Regions.Result -> S.Set String -> M.Map String Int -> Prog -> IO (TypedLowering.Lowered, Maybe (M.Map String (Fn, ([String], Core))), M.Map String (Rewrites -> M.Map String Prim -> Either String (Fn, ([String], Core))), S.Set String)
 prepareTypedInput linkedTgt result emitted extArities local = do
-  skip <- (== Just "1") <$> lookupEnv "FPR_NO_TYPED_LOWER"
   let placedNames = Regions.resultPlacedNames result
       lowered =
         TypedLowering.typedFunctions
-          (normalizesLiterals linkedTgt)
+          (planRewrites linkedTgt)
           (tgtPolicy linkedTgt)
           extArities
           (foreignEntries linkedTgt)
@@ -112,72 +105,26 @@ prepareTypedInput linkedTgt result emitted extArities local = do
           local
   pure
     ( lowered,
-      if skip then M.empty else ML.intersectionWith (,) (TypedLowering.loweredFns lowered) (TypedLowering.loweredCores lowered),
+      if tgtArc linkedTgt then Nothing else Just (ML.intersectionWith (,) (TypedLowering.loweredFns lowered) (TypedLowering.loweredCores lowered)),
+      if tgtArc linkedTgt then M.empty else TypedLowering.loweredAgain lowered,
       placedNames `S.difference` TypedLowering.loweredPlaced lowered
     )
 
-reportTypedLowering :: Target -> TypedLowering.Lowered -> Regions.Result -> S.Set String -> M.Map String Int -> String -> [(String, M.Map String ([String], Core))] -> Emission -> IO ()
-reportTypedLowering linkedTgt lowered result emitted extArities label stages emission = do
+reportTypedLowering :: TypedLowering.Lowered -> String -> Emission -> IO ()
+reportTypedLowering lowered label emission = do
   putStrLn (TypedLowering.loweredCensus lowered ++ " unit=" ++ label)
   let use = emTypedUse emission
       n = show . length
-  skip <- (== Just "1") <$> lookupEnv "FPR_NO_TYPED_LOWER"
-  unless skip $ do
-    putStrLn
-      ( "# typed lowering: s1=" ++ show (TypedLowering.loweredS1 lowered)
-          ++ " typed=" ++ n (tuTyped use)
-          ++ " direct=" ++ n (tuDirect use)
-          ++ " regions=" ++ show (S.size (TypedLowering.loweredPlaced lowered))
-          ++ " worker=" ++ n (tuWorker use)
-          ++ " reuse=" ++ n (tuReuse use)
-          ++ " optimized=" ++ n (tuOptimized use)
-          ++ " placed=" ++ n (tuPlaced use)
-          ++ " arc=" ++ n (tuArc use)
-          ++ " absent=" ++ n (tuAbsent use)
-          ++ " refused=" ++ n (TypedLowering.loweredRefused lowered)
-          ++ concat
-            [ " refused_by=" ++ intercalate ";" (take 3 [f ++ ":" ++ why | (f, why) <- TypedLowering.loweredRefused lowered])
-              | not (null (TypedLowering.loweredRefused lowered))
-            ]
-          ++ " unit=" ++ label
-      )
-    unless (null (tuDisagree use)) $ do
-      mapM_ (\(f, e, t) -> hPutStrLn stderr ("typed lowering disagreement: " ++ f ++ ": " ++ TypedLowering.firstDifference e t)) (tuDisagree use)
-      exitFailure
-  -- where the optimizer reshaped an S1 function: the first place the
-  -- plan's Core and the Core the erased lowering was given differ
-  showOptimized <- (== Just "1") <$> lookupEnv "FPR_TYPED_LOWER_OPTIMIZED"
-  when (showOptimized && not skip) $
-    forM_ (tuOptimized use ++ filter (`notElem` tuDirect use) (tuTyped use)) $ \f ->
-      forM_ ((,) <$> M.lookup f (TypedLowering.loweredCores lowered) <*> M.lookup f (emEligible emission)) $ \(planned, eligible) -> do
-        when (Alpha.rewriteKind (snd (comparableCore planned)) (snd (comparableCore eligible)) == "same") $
-          forM_ ((,) <$> M.lookup f (emLowered emission) <*> M.lookup f (TypedLowering.loweredFns lowered)) $ \(e, t) ->
-            putStrLn ("# typed lowering optimized-fn " ++ f ++ ": " ++ take 4000 (TypedLowering.firstDifference e t))
-        let raw (ps, b) = Alpha.canonical (ps, Alpha.substituteLiterals b)
-            kind = Alpha.rewriteKind (snd (comparableCore planned)) (snd (comparableCore eligible))
-            diff = if kind == "same" then Alpha.firstTextDifference (raw planned) (raw eligible) else Alpha.firstTextDifference (comparableCore planned) (comparableCore eligible)
-        putStrLn ("# typed lowering optimized " ++ f ++ ": " ++ kind ++ "; " ++ diff)
-  -- slice 2 count: where the emitted bodies of the S1 functions change
-  traceStages <- (== Just "1") <$> lookupEnv "FPR_TYPED_LOWER_STAGES"
-  showName <- lookupEnv "FPR_TYPED_LOWER_STAGES_SHOW"
-  when (traceStages || isJust showName) $ do
-    let report =
-          TypedLowering.check
-            (normalizesLiterals linkedTgt)
-            (tgtPolicy linkedTgt)
-            extArities
-            (foreignEntries linkedTgt)
-            (Regions.resultNative result)
-            emitted
-        allStages = stages ++ [("optimized", emOptimized emission), ("eligible", emEligible emission)]
-    when traceStages $ putStrLn (TypedLowering.stagesNote report allStages (emLowered emission) ++ " unit=" ++ label)
-    forM_ showName $ \f -> when (M.member f (NativeCore.nativeDefinitions (Regions.resultNative result))) $ do
-      forM_ (M.lookup f (TypedLowering.reportAgreedFns report)) $ \(def, _) ->
-        putStrLn ("# stage boundary " ++ f ++ ": " ++ show def)
-      forM_ allStages $ \(l, p) ->
-        putStrLn ("# stage " ++ l ++ " " ++ f ++ ": " ++ maybe "absent" show (M.lookup f p))
-      putStrLn ("# stage typed-fn " ++ f ++ ": " ++ maybe "absent" show (M.lookup f (TypedLowering.loweredFns lowered)))
-      putStrLn ("# stage lowered-fn " ++ f ++ ": " ++ maybe "absent" show (M.lookup f (emLowered emission)))
-
-comparableCore :: ([String], Core) -> ([String], Core)
-comparableCore (ps, b) = Alpha.canonical (ps, Alpha.diagnosticNormal ps (Alpha.substituteLiterals b))
+  putStrLn
+    ( "# typed lowering: s1=" ++ show (TypedLowering.loweredS1 lowered)
+        ++ " typed=" ++ n (tuTyped use)
+        ++ " variant=" ++ n (tuVariant use)
+        ++ " regions=" ++ show (S.size (TypedLowering.loweredPlaced lowered))
+        ++ " core=" ++ n (tuCore use)
+        ++ " refused=" ++ n (TypedLowering.loweredRefused lowered)
+        ++ concat
+          [ " refused_by=" ++ intercalate ";" (take 3 [f ++ ":" ++ why | (f, why) <- TypedLowering.loweredRefused lowered])
+            | not (null (TypedLowering.loweredRefused lowered))
+          ]
+        ++ " unit=" ++ label
+    )

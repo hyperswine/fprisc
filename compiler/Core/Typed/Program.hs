@@ -39,7 +39,7 @@ programWithAssumptions ns types schemas arities functions assumptions=do
 verifyProgram :: Program -> Either String ()
 verifyProgram p=do
   unless (all (>=0) arities) (Left "typed program: negative physical arity")
-  unless (length ids==S.size (S.fromList ids)) (Left "typed program: binder identity shared by definitions")
+  unless (distinctBinderIds ids) (Left "typed program: binder identity shared by definitions")
   mapM_ (\(uid,entry)->unless (uid==assumptionExpression entry
     && assumptionOwner entry `M.member` schemas && assumptionTarget entry `M.member` schemas)
       (Left "typed program: malformed recursive assumption owner/identity")) (M.toList (programAssumptions p))

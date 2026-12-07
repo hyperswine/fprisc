@@ -36,9 +36,10 @@
 -- edge into it passes a raw value (induction around the loop). Which TVal
 -- values are Ints is inferred from their uses; a wrong guess fails a
 -- tag test and runs the original loop, never a wrong answer.
-module Codegen.RawInts (versionRawInts, versionRawIntsWith, sinkScalars) where
+module Codegen.RawInts (versionRawInts, versionRawIntsWith, versionRawIntsOn, sinkScalars) where
 
 import Codegen.ControlFlow
+import Codegen.Summary
 import Codegen.IR
 import Control.Monad (forM, forM_, replicateM, unless, zipWithM)
 import Control.Monad.State.Strict
@@ -60,13 +61,19 @@ versionRawInts = versionRawIntsWith True
 -- copy's `F64.ofInt` of a raw word is that one instruction instead of the
 -- runtime entry
 versionRawIntsWith :: Bool -> Fn -> Fn
-versionRawIntsWith floats fn0
+versionRawIntsWith floats = versionRawIntsOn floats . summarize
+
+-- with the function's shared facts (Codegen.Summary); the new entry and
+-- each copy are edits the summary is carried over
+versionRawIntsOn :: Bool -> Summary -> Fn
+versionRawIntsOn floats summary
   | not (any exact [op | b <- fnBlocks fn0, Instr _ op <- bInstrs b]) = fn0
   | otherwise =
       let fn = fromMaybe fn0 (loopEntry fn0)
-          out = versionTops floats fn
+          out = versionTops floats (carry summary fn)
        in if out == fn then fn0 else sinkScalars out
   where
+    fn0 = summaryFn summary
     exact = \case OArithVal {} -> True; OCmpVal {} -> True; OBitVal {} -> True; _ -> False
 
 -- A self tail call jumps to the entry block, which has no way in to guard.
@@ -84,12 +91,12 @@ loopEntry fn = case [b | b <- fnBlocks fn, bId b == fnEntry fn] of
      in Just fn {fnEntry = newId, fnBlocks = entry : e {bInstrs = rest} : [b | b <- fnBlocks fn, bId b /= bId e]}
   _ -> Nothing
 
-versionTops :: Bool -> Fn -> Fn
-versionTops floats fn = foldl' (\f h -> fromMaybe f (versionAt floats f h)) fn tops
+versionTops :: Bool -> Summary -> Fn
+versionTops floats summary = summaryFn (foldl' (\s h -> maybe s (carry s) (versionAt floats s h)) summary tops)
   where
-    flow = analyze fn
-    doms = dominators flow
-    headers = [loopHeader l | l <- naturalLoops fn flow, loopHeader l /= fnEntry fn]
+    fn = summaryFn summary
+    doms = dominators (summaryFlow summary)
+    headers = [loopHeader l | l <- summaryLoops summary, loopHeader l /= fnEntry fn]
     dominates a b = S.member a (M.findWithDefault S.empty b doms)
     -- the outermost loops: their regions are disjoint, and an inner loop
     -- is copied with its outer loop's region
@@ -157,15 +164,16 @@ ofIntCall :: Bool -> Op -> Maybe VId
 ofIntCall True (OCall (Callee _ (Foreign "fpr_prim_fn_F64_x2eofInt") _ _) [a]) = Just a
 ofIntCall _ _ = Nothing
 
-versionAt :: Bool -> Fn -> BId -> Maybe Fn
-versionAt floats fn h
+versionAt :: Bool -> Summary -> BId -> Maybe Fn
+versionAt floats summary h
   | h == fnEntry fn || M.notMember h byId = Nothing
   | regionSize > regionLimit = Nothing
   | null outsideEdges = Nothing
   | not gain = Nothing
   | otherwise = Just (evalState build (St nextV nextB M.empty M.empty h [] [] []))
   where
-    flow = analyze fn
+    fn = summaryFn summary
+    flow = summaryFlow summary
     doms = dominators flow
     live = reachable flow
     dom a b = S.member a (M.findWithDefault S.empty b doms)

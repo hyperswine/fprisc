@@ -37,8 +37,8 @@ data NativeOptions = NativeOptions
 data CodegenOptions = CodegenOptions
   { nativeOptions :: NativeOptions, cgIndexedMemory :: Bool, cgFloatInline :: Bool,
     cgSimd :: Bool, cgFusion :: Bool, cgListFuse :: Bool, cgCaseKnown :: Bool, cgTypeSpec :: Bool, cgTypedCase :: Bool, cgVecPeek :: Bool, cgVectorFast :: Bool, cgStringFast :: Bool, cgInterval :: Bool, cgLoopMotion :: Bool, cgEarlyLoops :: Bool, cgFramelessEntry :: Bool, cgStringScan :: Bool,
-    cgScalarWorkers :: Bool, cgTrmc :: Bool, cgTickBatch :: Bool, cgTickWeight :: Bool, cgPairReturns :: Bool, cgFieldWorkers :: Bool, cgTupleScalars :: Bool, cgPipelineInline :: Bool,
-    cgReuse :: Bool, cgSpecialize :: Bool, cgReceiveTurns :: Bool, cgBumpAlloc :: Bool, cgCompactCells :: Bool,
+    cgTrmc :: Bool, cgTickBatch :: Bool, cgTickWeight :: Bool, cgPairReturns :: Bool, cgFieldWorkers :: Bool, cgTypedReturns :: Bool, cgTypedReuse :: Bool, cgLocalProducts :: Bool, cgMapLookups :: Bool, cgPipelineInline :: Bool,
+    cgReuse :: Bool, cgSpecialize :: Bool, cgKnownCalls :: Bool, cgReceiveTurns :: Bool, cgBumpAlloc :: Bool, cgCompactCells :: Bool,
     cgPersistentLoop :: Maybe String, cgLoopRegions :: Bool, cgCallRegions :: Bool, cgInline :: Bool, cgOwnedMapFold :: Bool,
     -- keyed-list folds, shared-suffix maps, snoc folds (Frontend/KeyedListFold.hs,
     -- Frontend/ListRewrites.hs); on unless FPR_NO_KEYED_LIST_FOLD / FPR_NO_SNOC_FOLD=1;
@@ -51,9 +51,7 @@ data CodegenOptions = CodegenOptions
 data DiagnosticOptions = DiagnosticOptions
   { diagTypedIr :: Maybe String, diagReceiveNotes :: Bool, diagApply :: Bool,
     diagPreconditions :: Bool, diagUnsafeSuggest :: Bool,
-    diagCore :: Maybe String, diagNativeInsns :: Bool, diagTimings :: Bool,
-    -- lower every typed-class function from its erased Core too and compare
-    diagTypedCompare :: Bool } deriving (Eq,Show)
+    diagCore :: Maybe String, diagNativeInsns :: Bool, diagTimings :: Bool } deriving (Eq,Show)
 data DriverOptions = DriverOptions
   { driverCC :: Maybe String, driverCostProbe :: Bool, driverNoRunCache :: Bool,
     -- the layout-check build of the runtime (C1 piece 2a, slice 1): compare the
@@ -93,8 +91,8 @@ parseCompilerOptions env = do
           cgStringScan=on "FPR_TYPED_IR_STRING_SCAN",
           cgEarlyLoops=on "FPR_TYPED_IR_EARLY_LOOPS" && nativeSelfLoops native,
           cgFramelessEntry=yes "FPR_TYPED_IR_FRAMELESS_ENTRY",
-          cgScalarWorkers=yes "FPR_SCALAR_WORKERS", cgTrmc=enabled "TRMC", cgTickBatch=enabled "TICK_BATCH", cgTickWeight=enabled "TICK_WEIGHT", cgPairReturns=enabled "PAIR_RETURNS", cgFieldWorkers=enabled "FIELD_WORKERS", cgTupleScalars=enabled "TUPLE_SCALARS",
-          cgPipelineInline=enabled "PIPELINE_INLINE", cgReuse=enabled "REUSE", cgSpecialize=enabled "SPEC",
+          cgTrmc=enabled "TRMC", cgTickBatch=enabled "TICK_BATCH", cgTickWeight=enabled "TICK_WEIGHT", cgPairReturns=enabled "PAIR_RETURNS", cgFieldWorkers=enabled "FIELD_WORKERS", cgTypedReturns=enabled "TYPED_RETURNS", cgTypedReuse=enabled "TYPED_REUSE", cgLocalProducts=enabled "LOCAL_PRODUCTS", cgMapLookups=enabled "MAP_LOOKUPS",
+          cgPipelineInline=enabled "PIPELINE_INLINE", cgReuse=enabled "REUSE", cgSpecialize=enabled "SPEC", cgKnownCalls=enabled "KNOWN_CALLS",
           cgReceiveTurns=enabled "RECEIVE_TURNS", cgBumpAlloc=enabled "BUMP_ALLOC", cgCompactCells=env "FPR_COMPACT_CELLS" /= Just "0", cgLoopRegions=enabled "LOOP_REGIONS",
           cgPersistentLoop=if enabled "PERSISTENT_COPY_OUT" then Just (maybe "*" id (env "FPR_PERSISTENT_LOOP")) else Nothing, cgCallRegions=enabled "CALL_REGIONS", cgInline=enabled "INLINE", cgOwnedMapFold=enabled "OWNED_MAP_FOLD",
           cgKeyedListFold=enabled "KEYED_LIST_FOLD", cgSharedMap=yes "FPR_SHARED_MAP", cgSnocFold=enabled "SNOC_FOLD",
@@ -103,8 +101,7 @@ parseCompilerOptions env = do
         { diagTypedIr=env "FPR_TYPED_IR", diagReceiveNotes=yes "FPR_RECEIVE_NOTES",
           diagApply=yes "FPRC_APPLY", diagPreconditions=yes "FPR_PRECOND_NOTES",
           diagUnsafeSuggest=yes "FPR_UNSAFE_SUGGEST", diagCore=env "FPR_DUMP_CORE",
-          diagNativeInsns=yes "FPRC_NATIVE_INSNS", diagTimings=yes "FPR_TIMINGS",
-          diagTypedCompare=yes "FPR_TYPED_LOWER_CHECK" }
+          diagNativeInsns=yes "FPRC_NATIVE_INSNS", diagTimings=yes "FPR_TIMINGS" }
       driver=DriverOptions
         { driverCC=env "FPR_CC", driverCostProbe=yes "FPR_COST_PROBE",
           driverLayoutCheck=yes "FPR_LAYOUT_CHECK", driverLayoutFault=yes "FPR_LAYOUT_FAULT",
@@ -154,13 +151,13 @@ nativeOptionFlags fpAvailable n =
     StrictNames names->"-strict"++take 12 (showHex (fnv (intercalate "," names)) "")
 
 optimizationFlags :: CodegenOptions -> String
-optimizationFlags c = (case cgPersistentLoop c of { Just "*" -> ""; Just n -> "-persist" ++ showHex (fnv n) ""; Nothing -> "-nopersist" }) ++ flag (not (cgCompactCells c)) "-c16" ++ flag (cgLoopMotion c) "-licm" ++ flag (not (cgEarlyLoops c)) "-noearlyloops" ++ flag (not (cgStringScan c)) "-nostrscan" ++ flag (cgFramelessEntry c) "-frameless" ++ flag (cgScalarWorkers c) "-scalar" ++ concat
+optimizationFlags c = (case cgPersistentLoop c of { Just "*" -> ""; Just n -> "-persist" ++ showHex (fnv n) ""; Nothing -> "-nopersist" }) ++ flag (not (cgCompactCells c)) "-c16" ++ flag (cgLoopMotion c) "-licm" ++ flag (not (cgEarlyLoops c)) "-noearlyloops" ++ flag (not (cgStringScan c)) "-nostrscan" ++ flag (cgFramelessEntry c) "-frameless" ++ concat
   [flag (not enabled) suffix | (enabled,suffix)<-
     [(cgPipelineInline c,"-nopinline"),(cgReuse c,"-noreuse"),
-     (cgTrmc c,"-notrmc"),(cgTickBatch c,"-notickbatch"),(cgTickWeight c,"-notickweight"),(cgPairReturns c,"-nopairret"),(cgFieldWorkers c,"-nofields"),(cgTupleScalars c,"-notuplescalars"),
+     (cgTrmc c,"-notrmc"),(cgTickBatch c,"-notickbatch"),(cgTickWeight c,"-notickweight"),(cgPairReturns c,"-nopairret"),(cgFieldWorkers c,"-nofields"),(cgTypedReturns c,"-notypedret"),(cgTypedReuse c,"-notypedreuse"),(cgLocalProducts c,"-nolocalproducts"),(cgMapLookups c,"-nomaplookups"),
      (cgTypeSpec c,"-notypespec"),(cgTypedCase c,"-notypedcase"),(cgBumpAlloc c,"-nobump"),(cgIndexedMemory c,"-noidx"),(cgReceiveTurns c,"-nort"),
      (cgLoopRegions c,"-nolr"),(cgCallRegions c,"-nocr"),
-     (cgSpecialize c,"-nospec"),(cgInline c,"-noinl"),
+     (cgSpecialize c,"-nospec"),(cgKnownCalls c,"-noknowncalls"),(cgInline c,"-noinl"),
      (cgFloatInline c,"-nof64"),(cgVecPeek c,"-novp"),(cgVectorFast c,"-novecfast"),(cgStringFast c,"-nostrfast"),(cgInterval c,"-nointerval"),(cgAssume c,"-noassume")]] ++ flag (cgAssumeCheck c) "-assumecheck"
 vectorOptionFlags :: CodegenOptions -> String
 vectorOptionFlags c = flag (not (cgSimd c)) "-nosimd" ++ flag (not (cgFusion c)) "-nofuse" ++ flag (not (cgListFuse c)) "-nolistfuse" ++ flag (not (cgCaseKnown c)) "-nocaseknown"

@@ -12,6 +12,7 @@ import Frontend.Syntax
 import Frontend.Desugar hiding (fresh)
 import Frontend.Desugar.Typed
 import Compiler.Native.Core
+import CheckedProducts
 import Struct (sigTable,structTable,expandStructs,erasePSig)
 import Text.Megaparsec (parse,errorBundlePretty)
 import Control.Monad (unless)

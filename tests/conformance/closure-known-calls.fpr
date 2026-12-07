@@ -1,0 +1,33 @@
+# clause: v1.0 semantics (closures). Calling a closure where it was made is
+# the call of its code with what it captured: once, twice, in one arm of a
+# conditional, through an alias, and when the closure also escapes. The same
+# for a function applied to some of its arguments, and for a closure over a
+# value of any type that reaches its call through a match.
+L = use "std/list".
+O = use "std/option".
+scale : Int -> Int -> Int .
+scale k x = k * x.
+front : a -> O.Option (List a) -> O.Option (List a) .
+front x o = o |> O.map (fn r -> x :: r).
+total : O.Option (List Int) -> Int .
+total o = case o of O.Some r -> L.sum r | O.None -> 0.
+apply : (Int -> Int) -> Int -> Int .
+apply f x = f x.
+main =
+  ks = [1, 2, 3];
+  name = "n";
+  add = fn x -> x + L.sum ks;
+  a = add 1;
+  b = add 2;
+  mul = fn x -> x * L.sum ks;
+  c = if a > 100 then mul 5 else 0;
+  d = if a > 3 then mul 5 else 0;
+  tag = fn x -> "{name}{x}";
+  t = tag;
+  e = t 4;
+  keep = fn x -> x - L.sum ks;
+  f = apply keep 10 + keep 1;
+  twice = scale (L.sum ks);
+  g = twice 5 + twice 6;
+  h = total (front 1 (O.Some [2])) + total (front 1 O.None);
+  print "{a} {b} {c} {d} {e} {f} {g} {h}".

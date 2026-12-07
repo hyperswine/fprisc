@@ -16,8 +16,9 @@ import Control.Monad (unless, forM_)
 import Data.List (isInfixOf)
 import qualified Data.Map.Strict as M
 import FPRISC (Core (..))
-import Workers (workerizeWithSignatures)
-import KernelKinds (Kind (..))
+import Workers (workerizeWithProducts)
+import Core.Opt.ProductParameters (emptyProductParameters, withCheckedKinds)
+import Compiler.DataLayout (Kind(..))
 
 check :: String -> Bool -> IO ()
 check name yes = unless yes (error ("FAIL: " ++ name))
@@ -72,12 +73,6 @@ main = do
   -- Column memory is representation-checked and cannot be CSE'd across a
   -- store/call. A load cannot consume an arbitrary tagged value directly.
   let memTypes v = Right (if v == VId 0 then TAddr else TInt)
-  let spineTypes v=Right (if v==VId 0 then TInt else TVal)
-      spine width=OMakeSpine (VId 0) (replicate width (VId 1))
-  check "stored spine verifies every supported physical width" (all (\n->opSignature spineTypes (spine n)==Right (Just TVal)) [2..9])
-  check "stored spine refuses missing tail, oversize, wrong ordinal and raw payload"
-    (all (either (const True) (const False) . opSignature spineTypes)
-      [spine 0,spine 1,spine 10,OMakeSpine (VId 1) [VId 1,VId 1],OMakeSpine (VId 0) [VId 0,VId 1]])
   check "word load signature" (opSignature memTypes (OLoad TInt (VId 0) 8) == Right (Just TInt))
   check "address load signature" (opSignature memTypes (OLoad TAddr (VId 0) 0) == Right (Just TAddr))
   check "store signature" (opSignature memTypes (OStore TInt (VId 0) 8 (VId 1)) == Right Nothing)
@@ -557,7 +552,8 @@ main = do
         (CLet "alias" (var "b") (app "==" [var "alias",CMk 1 1 []]))
         (app "boolEq" [app "-" [var "n",CInt 1],var "b"]))
   mapM_ (\def -> do
-    let (p,_,sigs) = workerizeWithSignatures False True (M.singleton "mixed" def)
+    let (p,_,sigs) = workerizeWithProducts (withCheckedKinds [("mixed",fst def,([Just KI,Just KB],Just KI))] emptyProductParameters)
+                       True (M.singleton "mixed" def)
         (ir,declined) = lowerProgram m2Policy sigs p p M.empty M.empty
     check "producer preserves mixed parameter order" (M.lookup "$worker.scalar.mixed" sigs == Just ([KI,KB],KI))
     check "mixed worker and wrapper both lower" (null declined && M.size ir == 2)
@@ -565,7 +561,8 @@ main = do
     check "mixed worker true" (ocResult (evalProgram ir "mixed" [RInt 2,rvBool True]) == Right (RInt 1))
     check "mixed worker false" (ocResult (evalProgram ir "mixed" [RInt 2,rvBool False]) == Right (RInt 2)))
     [mixed "z" "a", mixed "a" "z"]
-  let (bp,_,bsigs) = workerizeWithSignatures False True (M.singleton "boolEq" boolEq)
+  let (bp,_,bsigs) = workerizeWithProducts (withCheckedKinds [("boolEq",fst boolEq,([Just KI,Just KB],Just KB))] emptyProductParameters)
+                       True (M.singleton "boolEq" boolEq)
       (bir,bfail) = lowerProgram m2Policy bsigs bp bp M.empty M.empty
       (_,missing) = lowerProgram m2Policy M.empty bp bp M.empty M.empty
   check "Bool equality signature from producer" (M.lookup "$worker.scalar.boolEq" bsigs == Just ([KI,KB],KB))
@@ -659,13 +656,6 @@ main = do
   check "inlined product lets and trapping joins retain their packet type"
     (null nestedFailures && verifyProgram nestedIr==Right ()
       && ocResult (evalProgram nestedIr "nestedReader" [RObj 1 1 []])==Right (RInt 9))
-  let spineCore=M.singleton "cell" (["ordinal"],app "$storage.makeNode" [var "ordinal",CInt 3,CInt 7,CMk 2 0 []])
-      (spineIR,refusedSpine)=lowerProgram m2Policy M.empty spineCore spineCore M.empty M.empty
-  check "dynamic spine header binds the field count independently of the ordinal"
-    (null refusedSpine && verifyProgramWidth W64 spineIR==Right () && either (const True) (const False) (verifyProgramWidth W32 spineIR)
-      && all (\n->let outcome=evalProgram spineIR "cell" [RInt n]
-                   in ocResult outcome==Right (RObj 9008 (fromInteger (8*n+1)) [RInt 3,RInt 7,RObj 2 0 []])
-                      && length [()|EvAllocate {}<-ocEvents outcome]==1) [0,1,2,127,65535])
   let trmcWorkerDef = (["xs", "root", "last"],
         CIf (CTagEq 2 0 (var "xs")) (var "root")
           (CLet "hd" (app "+" [CProj 0 (var "xs"), CInt 1])

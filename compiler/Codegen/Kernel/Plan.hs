@@ -9,7 +9,7 @@ import Compiler.VectorABI
 import Codegen.IR
 import Codegen.Policy
 import Codegen.Verify (simdExprOk, verifyProgramWidth)
-import KernelKinds (Kind(..))
+import Compiler.DataLayout (Kind(..))
 import Control.Monad (unless, when, forM_)
 import qualified Data.Map.Strict as M
 

@@ -3,7 +3,7 @@
 -- one artifact emits each symbol. Private code keeps its source owner/contract.
 module Compiler.Native.Linked
   (ArtifactId(..),NativeArtifact,artifact,artifactId,artifactCore,artifactExports,artifactElided,
-   LinkedProgram,linkArtifacts,specializeLinked,specializeLinkedWithDecisions,inlineLinked,inlineLinkedWithDecisions,planVectorReadsLinked,normalizeLinked,caseKnownLinked,fuseLinked,fuseListLinkedWithHelpers,trmcLinked,linkedArtifacts,linkedSymbols,SymbolKey(..),SymbolOwner(..),Definition(..)) where
+   LinkedProgram,linkArtifacts,specializeLinked,specializeLinkedWithDecisions,inlineLinked,inlineLinkedWithDecisions,planVectorReadsLinked,normalizeLinked,caseKnownLinked,mapLookupsLinked,localProductsLinked,localPacksLinked,resolveKnownLinked,fuseLinked,fuseListLinkedWithHelpers,trmcLinked,fieldWorkersLinked,ownedMapsLinked,ownedListsLinked,productReturnsLinked,variantReturnsLinked,reuseLinked,callRegionsLinked,linkedArtifacts,linkedSymbols,SymbolKey(..),SymbolOwner(..),Definition(..)) where
 import Compiler.Native.Core
 import Compiler.DataLayout
 import Core.Typed.Program
@@ -14,11 +14,14 @@ import Core.Typed.Callback (CallbackMode(..))
 import Core.Typed.Fusion (FusionNote)
 import Core.Typed.Syntax
 import Core.Typed.Verify (instanceOf)
+import Core.Typed.MapLookups (stdMapHashes,mapTypesOf,mapValueName,scanFunction,originalOfMap)
 import Core.Typed.Walk (allBinders,mapChildrenM)
+import Reuse.Analysis (poolResettersWith)
 import Core.Identity
 import Type.Syntax
 import Control.Monad (unless,forM_)
 import Data.Functor.Const (Const(..))
+import Data.Maybe (listToMaybe)
 import qualified Data.Map.Strict as M
 import qualified Data.Set as S
 
@@ -73,13 +76,13 @@ linkArtifacts inputs=do
     unless (constructorLayouts (layouts a)==constructorLayouts common
       && shapeLayouts (layouts a)==shapeLayouts common) (bad "artifacts disagree on layout authority")
   unless (length definitions==M.size symbols) (bad "symbol has more than one emitting artifact")
-  unless (length identities==S.size (S.fromList identities)) (bad "binder identity shared by artifacts")
+  unless (distinctBinderIds identities) (bad "binder identity shared by artifacts")
   -- An elided constructor must actually have an owner in this image.
   unless (elisions `S.isSubsetOf` S.fromList [name | ExportedSymbol name<-M.keys symbols]) (bad "elided definition has no emitting owner")
   forM_ inputs $ \a->do
     checkReferences a
     forM_ (owned a) $ \(_,f)->forM_ (M.toList (closedImports f)) $ \(key@(CodeId name),contract)->
-      case [c | (_,SymbolOwner _ (PrivateDefinition _ k c))<-M.toList symbols,k==key] of
+      case M.findWithDefault [] key privateContracts of
         [published] | sameContract contract published->pure ()
         _->bad ("imported private contract disagrees with its home at "++name)
   pure (LinkedProgram artifacts symbols)
@@ -115,6 +118,8 @@ linkArtifacts inputs=do
       | (ArtifactSymbol home name,SymbolOwner _ (TypeInstanceDefinition _ _ published contract))<-M.toList symbols]
     privateNames=S.fromList [name | ArtifactSymbol _ name<-M.keys symbols]
     elisions=S.unions [artifactElided a `S.intersection` M.keysSet (nativeProgram (artifactCore a)) | a<-inputs]
+    -- each private code identity with the contracts its owners publish
+    privateContracts=M.fromListWith (++) [(k,[c]) | SymbolOwner _ (PrivateDefinition _ k c)<-M.elems symbols]
     references e=(case exprNode e of Var (Global name _)->S.singleton name;_->S.empty)
       <>getConst (mapChildrenM (Const . references) e)
     equivalent a@(Forall _ _ at) b@(Forall _ _ bt)=instanceOf a bt && instanceOf b at
@@ -198,6 +203,75 @@ caseKnownLinked p=do
       Just c->(\x->(x,True)) <$> artifact (artifactId a) (artifactExports a) (artifactElided a) c) (M.elems (linkedArtifacts p))
   if any snd stepped then linkArtifacts (map fst stepped) else pure p
 
+-- Lookups by a known comparator (Core.Typed.MapLookups). std/map is known
+-- by its definitions in the image. Each artifact's candidates are read
+-- from its own code (std/map's own definitions aside), as the erased pass
+-- read each unit's: the maps an artifact builds are the ones its lookups
+-- most likely see. The number of calls that got the test.
+mapLookupsLinked :: LinkedProgram -> Either String (LinkedProgram,Int)
+mapLookupsLinked p=do
+  let as=M.elems (linkedArtifacts p)
+      closed a=nativeClosed (artifactCore a)
+      owned a=M.withoutKeys (closedDefinitions (closed a)) (artifactElided a)
+      hashes=stdMapHashes (S.unions (map (M.keysSet . owned) as))
+      -- the image's schemes and arities, read where they are declared
+      mapTypes=mapTypesOf hashes [programSchemas (closedInput (closed a)) | a<-as]
+      arityOf g=listToMaybe [n | a<-as,Just n<-[M.lookup g (nativeArities (artifactCore a))]]
+      values=M.unions [M.map functionBody (M.filterWithKey (\n _->mapValueName hashes n) (programFunctions (closedInput (closed a)))) | a<-as]
+      bodies f=functionBody (closedRoot f):map codeBody (M.elems (closedCode f))
+      -- one walk per function: the artifact's candidates by rank, and the
+      -- functions that name a walker
+      scanned a=let found=[(name,scanFunction hashes mapTypes arityOf values (bodies f))
+                            | (name,f)<-M.toList (owned a),not (originalOfMap hashes name)]
+                in ([M.unions [r | (_,(r,_,_))<-found],M.unions [r | (_,(_,r,_))<-found]],
+                    S.fromList [name | (name,(_,_,True))<-found])
+  if S.null hashes then pure (p,0) else do
+    stepped<-mapM (\a->do
+      let (ranks,callers)=scanned a
+      core<-if all M.null ranks || S.null callers then pure Nothing
+        else mapLookupsNative hashes ranks callers (artifactElided a) (artifactCore a)
+      case core of
+        Nothing->pure (a,0)
+        Just (c,n)->(\x->(x,n)) <$> artifact (artifactId a) (artifactExports a) (artifactElided a) c) as
+    let n=sum (map snd stepped)
+    if n>0 then (\q->(q,n)) <$> linkArtifacts (map fst stepped) else pure (p,0)
+
+-- A tuple or record built only to be taken apart gets a local per field
+-- (Core.Typed.LocalProducts); `copied`: the widths whose cheap trees are
+-- copied per field.
+localProductsLinked :: (Int -> Bool) -> LinkedProgram -> Either String (LinkedProgram,Int)
+localProductsLinked copied p=do
+  stepped<-mapM (\a->do
+    core<-localProductsNative copied (artifactElided a) (artifactCore a)
+    case core of
+      Nothing->pure (a,False)
+      Just c->(\x->(x,True)) <$> artifact (artifactId a) (artifactExports a) (artifactElided a) c) (M.elems (linkedArtifacts p))
+  let n=length (filter snd stepped)
+  if n>0 then (\q->(q,n)) <$> linkArtifacts (map fst stepped) else pure (p,0)
+
+-- Local packs, the last stage (Core.Typed.LocalProducts.localPacksClosed):
+-- `packed`, the widths whose cheap trees answer their fields in registers.
+localPacksLinked :: (Int -> Bool) -> LinkedProgram -> Either String (LinkedProgram,Int)
+localPacksLinked packed p=do
+  stepped<-mapM (\a->do
+    core<-localPacksNative packed (artifactElided a) (artifactCore a)
+    case core of
+      Nothing->pure (a,False)
+      Just c->(\x->(x,True)) <$> artifact (artifactId a) (artifactExports a) (artifactElided a) c) (M.elems (linkedArtifacts p))
+  let n=length (filter snd stepped)
+  if n>0 then (\q->(q,n)) <$> linkArtifacts (map fst stepped) else pure (p,0)
+
+resolveKnownLinked :: LinkedProgram -> Either String LinkedProgram
+resolveKnownLinked p=do
+  -- a global is a function when its linked definition takes parameters
+  let linked=M.unions [nativeArities (artifactCore a) | a<-M.elems (linkedArtifacts p)]
+  stepped<-mapM (\a->do
+    core<-resolveKnownNative linked (artifactElided a) (artifactCore a)
+    case core of
+      Nothing->pure (a,False)
+      Just c->(\x->(x,True)) <$> artifact (artifactId a) (artifactExports a) (artifactElided a) c) (M.elems (linkedArtifacts p))
+  if any snd stepped then linkArtifacts (map fst stepped) else pure p
+
 fuseListLinkedWithHelpers :: Bool -> Bool -> LinkedProgram -> Either String (LinkedProgram,[FusionNote])
 fuseListLinkedWithHelpers reporting helpers p=do
   let inputs=M.mapWithKey (\key a->(S.fromList [name | (ArtifactSymbol home name,_)<-M.toList (linkedSymbols p),home/=key],artifactElided a,artifactCore a)) (linkedArtifacts p)
@@ -206,12 +280,79 @@ fuseListLinkedWithHelpers reporting helpers p=do
   output<-linkArtifacts (M.elems artifacts)
   pure (output,concatMap snd (M.elems changed))
 
-trmcLinked :: LinkedProgram -> Either String (LinkedProgram,[String])
-trmcLinked p=do
-  changed<-trmcNativePrograms (M.map (\a->(artifactElided a,artifactCore a)) (linkedArtifacts p))
+-- `known`: a function where an append was built gets the case of known
+-- constructor after TRMC (Core.Typed.CaseKnown.caseKnownAfterTrmcClosed)
+trmcLinked :: Bool -> LinkedProgram -> Either String (LinkedProgram,[String])
+trmcLinked known p=do
+  changed<-trmcNativePrograms known (M.map (\a->(artifactElided a,artifactCore a)) (linkedArtifacts p))
   artifacts<-M.traverseWithKey (\key a->artifact key (artifactExports a) (artifactElided a) (fst (changed M.! key))) (linkedArtifacts p)
   output<-linkArtifacts (M.elems artifacts)
   pure (output,["# trmc: loops="++show (sum [l | (_, (l,_))<-M.elems changed])++" appends="++show (sum [a | (_, (_,a))<-M.elems changed])])
+
+fieldWorkersLinked :: LinkedProgram -> Either String (LinkedProgram,[String])
+fieldWorkersLinked p=do
+  (changed,made)<-fieldWorkersNativePrograms (M.map (\a->(artifactElided a,artifactCore a)) (linkedArtifacts p))
+  if made==0 then pure (p,[]) else do
+    artifacts<-M.traverseWithKey (\key a->case M.findWithDefault Nothing key changed of
+      Nothing->pure a
+      Just core->artifact key (artifactExports a) (artifactElided a) core) (linkedArtifacts p)
+    output<-linkArtifacts (M.elems artifacts)
+    pure (output,["# typed field workers: "++show made])
+
+-- `planned`: the functions of the planned loop regions, whose loops get no twin
+productReturnsLinked :: S.Set String -> Int -> LinkedProgram -> Either String (LinkedProgram,[String])
+productReturnsLinked planned most p=do
+  (changed,made)<-productReturnsNativePrograms planned most (M.map (\a->(artifactElided a,artifactCore a)) (linkedArtifacts p))
+  if made==0 then pure (p,[]) else do
+    artifacts<-M.traverseWithKey (\key a->case M.findWithDefault Nothing key changed of
+      Nothing->pure a
+      Just core->artifact key (artifactExports a) (artifactElided a) core) (linkedArtifacts p)
+    output<-linkArtifacts (M.elems artifacts)
+    pure (output,["# typed product returns: "++show made])
+
+-- Variant returns, the last stage: a function that answers a small sum
+-- answers its discriminant and fields in registers to the cases that read
+-- them. `planned`: the functions of the planned loop regions.
+variantReturnsLinked :: S.Set String -> Int -> LinkedProgram -> Either String (LinkedProgram,[String])
+variantReturnsLinked planned most p=do
+  (changed,made)<-variantReturnsNativePrograms planned most (M.map (\a->(artifactElided a,artifactCore a)) (linkedArtifacts p))
+  if made==0 then pure (p,[]) else do
+    artifacts<-M.traverseWithKey (\key a->case M.findWithDefault Nothing key changed of
+      Nothing->pure a
+      Just core->artifact key (artifactExports a) (artifactElided a) core) (linkedArtifacts p)
+    output<-linkArtifacts (M.elems artifacts)
+    pure (output,["# typed variant returns: "++show made])
+
+-- Constructor reuse in the checked code of every artifact. `planned`: the
+-- functions of the planned loops, which reset the pool once the plan is
+-- settled. The functions that reach a reset are read from the erased
+-- projection of the whole image (Reuse.Analysis.poolResetters); a name two
+-- artifacts define counts as one that resets.
+reuseLinked :: (Int -> Bool) -> S.Set String -> LinkedProgram -> Either String (LinkedProgram,[String])
+reuseLinked scalarized planned p=do
+  let programs=map (nativeProgram . artifactCore) (M.elems (linkedArtifacts p))
+      shared=M.keysSet (M.filter null (M.unionsWith (\a b->if a==b then a else Nothing) (map (M.map Just) programs)))
+      resetting=poolResettersWith (planned `S.union` shared) (M.unions programs)
+  (changed,made,notes)<-reuseNativePrograms scalarized resetting (M.map (\a->(artifactElided a,artifactCore a)) (linkedArtifacts p))
+  if made==0 then pure (p,notes) else do
+    artifacts<-M.traverseWithKey (\key a->case M.findWithDefault Nothing key changed of
+      Nothing->pure a
+      Just core->artifact key (artifactExports a) (artifactElided a) core) (linkedArtifacts p)
+    output<-linkArtifacts (M.elems artifacts)
+    pure (output,("# typed constructor reuse: "++show made):notes)
+
+-- The call regions of a region plan, written into the checked code of each
+-- artifact: per artifact, the arities the plan read, caller -> callees under
+-- a region, and the functions of the planned loops (left as they are).
+callRegionsLinked :: (ArtifactId -> (M.Map String Int,M.Map String (S.Set String),S.Set String)) -> LinkedProgram -> Either String LinkedProgram
+callRegionsLinked planned p=do
+  changed<-M.traverseWithKey (\key a->let (arities,targets,members)=planned key
+    in callRegionsNative arities targets members (artifactElided a) (artifactCore a)) (linkedArtifacts p)
+  if all (maybe True (const False)) (M.elems changed) then pure p else do
+    artifacts<-M.traverseWithKey (\key a->case changed M.! key of
+      Nothing->pure a
+      Just core->artifact key (artifactExports a) (artifactElided a) core) (linkedArtifacts p)
+    linkArtifacts (M.elems artifacts)
 
 fuseLinked :: LinkedProgram -> Either String (LinkedProgram,[FusionNote])
 fuseLinked p=do
@@ -219,3 +360,27 @@ fuseLinked p=do
   artifacts<-M.traverseWithKey (\key a->artifact key (artifactExports a) (artifactElided a) (fst (changed M.! key))) (linkedArtifacts p)
   output<-linkArtifacts (M.elems artifacts)
   pure (output,concatMap snd (M.elems changed))
+
+-- Owned lists: a list a loop maps over and hands to its next turn is
+-- written in place by twins of the loop and of the map.
+ownedListsLinked :: LinkedProgram -> Either String (LinkedProgram,[String])
+ownedListsLinked p=do
+  (changed,made,notes)<-ownedListsNativePrograms (M.map (\a->(artifactElided a,artifactCore a)) (linkedArtifacts p))
+  if made==0 then pure (p,notes) else do
+    artifacts<-M.traverseWithKey (\key a->case M.findWithDefault Nothing key changed of
+      Nothing->pure a
+      Just core->artifact key (artifactExports a) (artifactElided a) core) (linkedArtifacts p)
+    output<-linkArtifacts (M.elems artifacts)
+    pure (output,notes)
+
+-- Owned maps: std/map threaded from an empty map through a loop is written
+-- in place by twins of the loop and of the walkers it calls.
+ownedMapsLinked :: LinkedProgram -> Either String (LinkedProgram,[String])
+ownedMapsLinked p=do
+  (changed,made,notes)<-ownedMapsNativePrograms (M.map (\a->(artifactElided a,artifactCore a)) (linkedArtifacts p))
+  if made==0 then pure (p,notes) else do
+    artifacts<-M.traverseWithKey (\key a->case M.findWithDefault Nothing key changed of
+      Nothing->pure a
+      Just core->artifact key (artifactExports a) (artifactElided a) core) (linkedArtifacts p)
+    output<-linkArtifacts (M.elems artifacts)
+    pure (output,notes)

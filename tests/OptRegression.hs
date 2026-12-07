@@ -9,7 +9,7 @@ import Compiler.DataLayout (Layouts(..))
 import Core.Identity (Namespace(..), BinderId(..))
 import Core.Syntax (Core(..))
 import qualified Core.Opt.Pipeline as Opt
-import Core.Typed.CaseKnown (caseKnownClosed)
+import Core.Typed.CaseKnown (caseKnownClosed, caseKnownAfterTrmcClosed)
 import Core.Typed.Callback (CallbackMode(..))
 import Core.Typed.Close (closedRoot, closedCode, closeFunction)
 import Core.Typed.Pipeline
@@ -221,6 +221,60 @@ caseKnownInlineRecord = do
   check "hardening: a trapping sibling is still in the term when the field is selected"
     (hasDiv out || not (isLit2 out))
 
+-- After TRMC, a list literal is a constructor, and a local read only as a
+-- case's scrutinee gets its fields named: the case selects its arm and the
+-- literal's first cell is not built; its head's trap stays. Before TRMC
+-- (caseKnownClosed) list literals are left alone.
+caseKnownListLiteral :: IO ()
+caseKnownListLiteral = do
+  let int = TC "Int"
+      list = TAp (TC "List") int
+      expr ty node = T.Expr ty (linShapeT [] ty) T.Generated Nothing node
+      lit n = expr int (T.IntValue n)
+      binder n name ty = T.Binder (BinderId (Namespace "ck-list") n) name (Forall [] [] ty) (linShapeT [] ty)
+      ref b = expr (T.binderType b) (T.Var (T.Local (T.binderId b)))
+      bind b a body = expr (T.exprType body) (T.Let b a body)
+      slash = expr (TFn int (TFn int int)) (T.Var (T.Global "/" (Forall [] [] (TFn int (TFn int int)))))
+      p = binder 0 "p" int
+      xs = binder 1 "xs" list
+      x = binder 2 "x" list
+      h = binder 3 "h" int
+      t = binder 4 "t" list
+      divide = expr int (T.Apply (expr (TFn int int) (T.Apply slash (lit 10))) (ref p))
+      nilPat = T.Pattern list "Nil" (T.ConstructorPattern "Nil" [])
+      consPat = T.Pattern list "Cons" (T.ConstructorPattern "Cons" [T.Pattern int "h" (T.Bind h), T.Pattern list "t" (T.Bind t)])
+      cases ty scrutinee none some = expr ty (T.Match T.CaseMatch [scrutinee] [T.Alternative [nilPat] [] none, T.Alternative [consPat] [] some])
+      constructors = M.fromList [("Nil", Forall [0] [] (TAp (TC "List") (TV 0))),
+        ("Cons", Forall [0] [] (TFn (TV 0) (TFn (TAp (TC "List") (TV 0)) (TAp (TC "List") (TV 0)))))]
+      types = T.TypeContext [] constructors
+      fresh name = do n <- get; put (n + 1 :: Int); pure (name ++ show n)
+      close body = right (evalState (closeFunction (Namespace "ck-list") fresh types (T.Function "f" [p] body)) 0)
+      literal = expr list (T.ListValue [divide, lit 2])
+      everything e = e : concatMap everything (exprKids e)
+      count what e = length (filter what (everything e))
+      isMatch e = case T.exprNode e of T.Match {} -> True; T.MatchTail {} -> True; _ -> False
+      isCell e = case T.exprNode e of T.ListValue (_:_) -> True; T.Construct "Cons" _ -> True; _ -> False
+      isSlash e = case T.exprNode e of T.Var (T.Global "/" _) -> True; _ -> False
+      -- the head of a literal read only by a case through an alias
+      headOnly = close (bind xs literal (bind x (ref xs) (cases int (ref x) (lit 0) (ref h))))
+      (after, changed) = right (caseKnownAfterTrmcClosed (Namespace "ck-list") types headOnly)
+      out = T.functionBody (closedRoot after)
+      (_, before) = right (caseKnownClosed types headOnly)
+      -- the literal is also read whole: it is left as it is
+      whole = close (bind xs literal (bind x (ref xs) (cases list (ref x) (ref xs) (ref xs))))
+      (_, wholeChanged) = right (caseKnownAfterTrmcClosed (Namespace "ck-list") types whole)
+      -- the tail of a literal read by a case
+      tailOnly = close (bind xs literal (cases list (ref xs) (expr list (T.ListValue [])) (ref t)))
+      (afterTail, tailChanged) = right (caseKnownAfterTrmcClosed (Namespace "ck-list") types tailOnly)
+      outTail = T.functionBody (closedRoot afterTail)
+  check "case known after TRMC: a list literal read by a case is taken apart" changed
+  check "case known after TRMC: no case is left" (count isMatch out == 0)
+  check "case known after TRMC: the literal's cells are not built" (count isCell out == 0)
+  check "case known after TRMC: the head's trap stays" (count isSlash out == 1)
+  check "case known before TRMC leaves list literals alone" (not before)
+  check "case known after TRMC: a literal read whole is left alone" (not wholeChanged)
+  check "case known after TRMC: the tail of a literal is still built" (tailChanged && count isMatch outTail == 0 && count isCell outTail == 1 && count isSlash outTail == 1)
+
 main :: IO ()
 main = do
   g1CaseKnown
@@ -339,8 +393,8 @@ g5Strcat = do
       core0 = compile "g5" src (S.fromList ["lit", "len", "chain", "three", "five"])
       inlined = right (Native.inlineNativePrograms 3 24 64 (M.singleton () (S.empty, S.empty, core0))) M.! ()
       -- BuildStrings (G5 n-ary $strcatT) runs under optReuse.
-      opts = Opt.OptimizationOptions False False False False False False 2 True True S.empty M.empty M.empty
-      opted = Opt.optimizedProgram (right (Opt.optimizeCore opts S.empty (Native.nativeProgram inlined)))
+      opts = Opt.OptimizationOptions True True
+      opted = Opt.optimizedProgram (right (Opt.optimizeCore opts (Native.nativeProgram inlined)))
   check "G5: a literal + chain folds to one string or one $strcatT"
     (case M.lookup "lit" opted of
        Just (_, body) -> strcatTCount body <= 1 && (strcatTCount body == 1 || litFolded body)
@@ -588,6 +642,7 @@ hardening = do
   expectTrap "hardening: let-bound record with a trapping sibling keeps the trap" recCore "proj" [0] "division"
   expectInt "hardening: trivial sibling record field still folds" recCore "ok" [0] 2
   caseKnownInlineRecord
+  caseKnownListLiteral
 
   -- chainFromRhs: a later let whose RHS traps must not run before earlier
   -- strcat pieces. Built in Core so the let sits in the strcat tree (surface
@@ -596,8 +651,8 @@ hardening = do
   let cat a b = CApp (CApp (CVar "strcat") a) b
       coreF = M.singleton "f" (["x"], cat (cat (CStr "L") (CErr "left"))
                                            (CLet "k" (CErr "right") (cat (CVar "k") (CStr "R"))))
-      opts = Opt.OptimizationOptions False False False False False False 2 True True S.empty M.empty M.empty
-      opted = Opt.optimizedProgram (right (Opt.optimizeCore opts S.empty coreF))
+      opts = Opt.OptimizationOptions True True
+      opted = Opt.optimizedProgram (right (Opt.optimizeCore opts coreF))
       body = maybe (error "no f") snd (M.lookup "f" opted)
       -- A wrong hoist would wrap the n-ary build ($strcat4 here) in
       -- `let k = error "right"`, running the later trap before the earlier

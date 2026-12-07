@@ -14,6 +14,7 @@ import Frontend.Parser (program)
 import Frontend.Desugar
 import Frontend.Desugar.Typed
 import Compiler.Native.Core
+import CheckedProducts
 import Struct (sigTable,structTable,expandStructs,erasePSig)
 import Ownership.Shape (LShape(..))
 import qualified Data.Map.Strict as M
@@ -178,16 +179,11 @@ main = do
         ("recShadow",[intArg 41],pair (intArg 41) (intArg 3))]
   mapM_ (\(name,args,answer)->check ("recursive evaluator answer "++name)
     (Eval.ocResult (Eval.evalProgram newIr name args)==Right answer)) recursiveCases
-  -- The compatibility seam must not reuse stale annotations after a surface
-  -- transformation; this is explicitly not proof of a typed transformation.
+  -- Clauses that differ from the checked owner have no typed plan, and there
+  -- is no other lowering: selection refuses them and names the owner.
   let changed=[TBind "add" [PVar "x",PVar "y"] [] (SInt 7)]
-  let (changedProduct,_)=runState (compileTopChecked plans changed) env
-      changedProgram=desugaredCore changedProduct
-      (changedIr,_)=Lower.lowerProgram m2Policy M.empty changedProgram changedProgram M.empty M.empty
-  check "changed input does not reuse a typed plan"
-    (M.notMember "add" (desugaredTyped changedProduct) && M.notMember "add" (desugaredClosed changedProduct))
-  check "changed input uses its own lowering"
-    (Eval.ocResult (Eval.evalProgram changedIr "add" [Eval.RInt 4,Eval.RInt 9])==Right (Eval.RInt 7))
+  check "changed input is refused, naming its owner"
+    (either ("add has no typed plan" `isInfixOf`) (const False) (selectClauses (M.keysSet (dCons env)) plans changed))
   let independent prefix extra=
         let input=right (either (Left . errorBundlePretty) Right (parse program "unit.fpr" (extra++"unitFn x = (fn y -> x + y) 2.")))
             checked=inferTopsChecked (Namespace prefix) aotProf (sigTable input) (structTable input) input

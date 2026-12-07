@@ -10,7 +10,7 @@ import Compiler.VectorABI
 import Codegen.Kernel.Plan
 import Codegen.Verify
 import qualified Codegen.Simplify as Simplify
-import KernelKinds (Kind(..))
+import Compiler.DataLayout (Kind(..))
 import Control.Monad.State.Strict
 import Control.Monad (forM, forM_, unless, when, foldM)
 import qualified Data.Map.Strict as M

@@ -1,0 +1,8 @@
+announce x = _ = print "select"; x.
+choose forward base =
+  loop = if announce forward then (fn n -> if n == 0 then base else 1 + loop (n - 1)) else (fn n -> base - n);
+  loop.
+main =
+  a = choose True 11;
+  b = choose False 11;
+  print "{a 2} {a 0} {b 2} {b 0}".

@@ -4,6 +4,7 @@
 module Compiler.Native.Regions
   (Program,prepare,programNative,programCore,programInterfaces,Context,context,typeInstanceMeasures,
    Options(..),Analysis,analysisProgram,analysisCosts,Result,resultNative,place,placePrograms,bypass,
+   Plan,planPrograms,planCallTargets,planMembers,planArities,settle,
    resultProgram,resultPlacedNames,resultNotes,resultGenerated,resultAnalysis,resultTyped,resultGroups,resultProductParameters) where
 import qualified Compiler.Native.Core as Native
 import qualified Compiler.Native.Regions.Typed as Typed
@@ -42,8 +43,8 @@ prepare native=do
   let closed=Native.nativeClosed native
       source=closedInput closed
       p=eraseLayoutCasts (Native.nativeProgram native)
-      interfaces=closedInterfaces closed `M.union` M.mapWithKey declaredInterface (Native.nativeDeclarations native)
-      shared=M.keysSet interfaces<>M.keysSet (Native.nativeCompatibility native)
+      interfaces=closedInterfaces closed
+      shared=M.keysSet interfaces
   model<-Region.valueModel (programTypes source)
   mapM_ (\(name,f)->case M.lookup name p of
     Just (ps,_) | length ps==interfaceArity f->case interfaceParameters f of
@@ -129,7 +130,25 @@ bypass=Bypassed
 -- compatibility namespace is scoped once, then ONE fixed-point analysis is
 -- shared by every artifact. No per-artifact fallback can re-solve it.
 placePrograms :: Ord key => Options -> M.Map Name Measure -> M.Map key Program -> Either String (M.Map key Result)
-placePrograms opts measures programs=case M.elems programs of
+placePrograms opts measures programs=do
+  plans<-planPrograms opts measures programs
+  M.traverseWithKey (\key (Plan view arities rewrite)->finish (programs M.! key) view arities rewrite Typed.build) plans
+
+-- Where the regions go, decided for every artifact of an image at once. The
+-- plan names functions and parameters; the programs themselves are not
+-- changed. A later checked stage may change them (settle).
+data Plan=Plan Analysis (M.Map Name Int) Turns.Rewrite
+-- caller -> the callees whose calls take a call region
+planCallTargets :: Plan -> M.Map Name (S.Set Name)
+planCallTargets (Plan _ _ r)=Turns.rewriteCallTargets r
+-- the functions of the loops and receive loops that take a region
+planMembers :: Plan -> S.Set Name
+planMembers (Plan _ _ r)=Turns.rewriteMembers r
+planArities :: Plan -> M.Map Name Int
+planArities (Plan _ arities _)=arities
+
+planPrograms :: Ord key => Options -> M.Map Name Measure -> M.Map key Program -> Either String (M.Map key Plan)
+planPrograms opts measures programs=case M.elems programs of
   []->Right M.empty
   first@(Program native ns layouts model _ _ p joins):_->do
     mapM_ (sameAuthority first) (M.elems programs)
@@ -142,12 +161,29 @@ placePrograms opts measures programs=case M.elems programs of
     world<-foldM merge M.empty (M.elems scoped)
     let view=derive measures world
         snapshot=Context source measures view
-    traverse (\input->placeWith opts snapshot input view) programs
+    traverse (\input->planWith opts snapshot input view) programs
   where
     merge world local=do
       forM_ (M.toList (M.intersectionWith (,) world local)) $ \(name,(a,b))->
         unless (sameFunction a b) (Left ("region context: conflicting post-linked definition "++name))
       pure (local `M.union` world)
+
+-- The plan made for an earlier form of this artifact, placed in the program
+-- a later checked stage made of it. That stage kept the planned groups'
+-- functions, their parameters and their calls in result position, and the
+-- call regions are in its code (Core.Typed.Pipeline.callRegionsProgram).
+settle :: Plan -> Program -> Either String Result
+settle (Plan view arities rewrite) input=do
+  rebased<-Turns.rebase rewrite (programCore input)
+  finish input view arities rebased Typed.rebuild
+
+finish :: Program -> Analysis -> M.Map Name Int -> Turns.Rewrite
+       -> (Native.NativeCore -> M.Map Name Int -> Turns.Rewrite -> Either String Typed.Program) -> Either String Result
+finish input view arities rewrite make=do
+  typed<-make (programNative input) arities rewrite
+  projection<-Typed.emitProgram typed
+  published<-Turns.publish rewrite projection
+  pure (Placed input view published typed)
 
 sameAuthority :: Program -> Program -> Either String ()
 sameAuthority (Program _ worldNs worldLayouts worldModel _ _ _ _) (Program _ ns layouts model _ _ _ _)=
@@ -165,7 +201,12 @@ place opts context@(Context source measures base) input=do
   placeWith opts context input view
 
 placeWith :: Options -> Context -> Program -> Analysis -> Either String Result
-placeWith opts (Context source@(Program _ _ _ _ worldFaces worldShared _ _) _ _)
+placeWith opts context input view=do
+  Plan _ arities rewrite<-planWith opts context input view
+  finish input view arities rewrite Typed.build
+
+planWith :: Options -> Context -> Program -> Analysis -> Either String Plan
+planWith opts (Context source@(Program _ _ _ _ worldFaces worldShared _ _) _ _)
       input@(Program _ _ _ model faces shared p joins) view=do
   sameAuthority source input
   let allCode=analysisProgram view
@@ -177,10 +218,7 @@ placeWith opts (Context source@(Program _ _ _ _ worldFaces worldShared _ _) _ _)
   sites<-Sites.callSites model arities (M.mapWithKey (\name _->Native.checkedFunction <$> M.lookup name checked) p)
   rewrite<-Turns.receiveTurns (rawFloats opts) (loopRegions opts) (callRegions opts) (receiveLoops opts) (persistentLoop opts) (analysisCosts view) signatures model sites
     (shared<>worldShared) allCode joins p
-  typed<-Typed.build (programNative input) (M.map interfaceArity signatures) rewrite
-  projection<-Typed.emitProgram typed
-  published<-Turns.publish rewrite projection
-  pure (Placed input view published typed)
+  pure (Plan view (M.map interfaceArity signatures) rewrite)
 
 -- Scope only compatibility auxiliaries for cross-view cost/effect analysis.
 -- The emitted program is untouched. In particular, two independent legacy

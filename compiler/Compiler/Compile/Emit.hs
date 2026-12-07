@@ -13,10 +13,7 @@ import Codegen
     emitTypedProductProgramWithImports,
     externals,
     productBackendWidth,
-    tgtMapBodies,
     tgtName,
-    tgtPoolResetters,
-    tgtSpineBuilders,
   )
 import qualified Codegen as Backend (tgtW)
 import Codegen.Export.Plan (FloatABI (..))
@@ -27,6 +24,7 @@ import Codegen.Target.Common (dataSyntax, functionSymbol)
 import Codegen.Target.RV.Export (adapterHeap, adapterStack, renderAdapter)
 import Compiler.CommandLine (CompileArguments (..))
 import Compiler.Compile.Link (linkAndOptimize)
+import Codegen.Policy (Policy (..), Profile (..))
 import Compiler.Compile.Support (arities, bindNames, fst3, nativeSummary, phaseTime, symbolize, writeWhole)
 import Compiler.Compile.Tables (renderRootTables)
 import Compiler.Compile.Target (TargetConfig (..), buildTargetConfig)
@@ -43,7 +41,7 @@ import qualified Compiler.Native.Representation as NativeRep
 import qualified Compiler.Options as Options
 import qualified Compiler.Remarks as Remarks
 import Control.Monad (forM, forM_, unless, when)
-import Core.CacheIdentity (CallArities (..), coreCacheIdentityWithBuilders)
+import Core.CacheIdentity (CallArities (..), coreCacheIdentityWithProducts)
 import Core.Opt.Normalize (normArc)
 import Core.Opt.ProductParameters (withImportedVariantResults, withoutVariantResults)
 import Core.Opt.Representation (eraseLayoutCasts)
@@ -62,11 +60,11 @@ import Frontend.Desugar.Typed (CheckedPlans, CheckedUnit, SourceSelection, check
 import Frontend.Syntax (SExpr (..), SGuard (..), SPat (..), STop (..), SStmt (..), Seg (..))
 import Frontend.Traverse (stripPosTops)
 import Infer (builtinEnv, canonicalTypeWith)
-import Inline (inlineCompatibilityWithImports, inlineSmall, vecPeekCompatibility)
+import Inline (inlineSmall)
 import Modules (ModExport (..), hashAST)
-import Mono (qualifyAux, specializeCompatibilityWithProducts)
+import Core.Opt.LocalNames (localNames)
+import Core.Analysis (qualifyPrivate)
 import Precond (PreTable, checkedName)
-import Reuse (mapBodiesOf, poolResetters, spineBuilders)
 import Safety (measureCheck)
 import Control.Exception (SomeException, try)
 import Data.Bits (xor)
@@ -297,7 +295,7 @@ emitNative ei = do
         | otherwise = nativeUnit ("unit." ++ h) (unitConsOf h) unit
       reportTurnsOf = reportTurns opts codegen diagnostic
       typedInput = prepareTypedInput linkedTgt
-      typedLowering = reportTypedLowering linkedTgt
+      typedLowering = reportTypedLowering
       checkWidth = checkBuiltinWidth opts
       -- Checked entries can be owned by the root (including contracts
       -- added to prelude functions). Every unit also needs the physical
@@ -332,8 +330,7 @@ emitNative ei = do
       unitDir = takeDirectory out </> "units"
       arcPrepared = NativeRep.prepareFor (not (oRaw opts)) (Linked.artifactCore (artifactOf Linked.RootArtifact))
       arcSignatures = fmap (\(signatures, layouts, _, _) -> (signatures, layouts)) arcPrepared
-      own = ownWith M.empty
-      ownWith imports prog =
+      own prog =
         if oArc opts
           then do
             (signatures, layouts, evidence, _) <- either (\e -> hPutStrLn stderr e >> exitFailure) pure arcPrepared
@@ -360,17 +357,15 @@ emitNative ei = do
               hPutStrLn stderr ("core " ++ n ++ ": " ++ show d ++ "\nnormalized: " ++ show (fmap normArc d))
             pure lowered
           else do
-            let inl =
-                  (if oNoInline opts then id else inlineCompatibilityWithImports checkedCallbackTargets imports pureOutside 3 24)
-                    (if not (Options.cgVecPeek codegen) then prog else vecPeekCompatibility checkedCallbackTargets prog)
+            -- checked entries were inlined and had their vector reads planned
+            -- before erasure (Core.Typed.Inline, Core.Typed.VectorRead)
+            let inl = prog
             let dump = Options.diagCore diagnostic
             forM_ [(n, d) | Just want <- [dump], (n, d) <- M.toList inl, takeWhile (/= '@') n == want] $ \(n, d) ->
               hPutStrLn stderr ("core " ++ n ++ ": " ++ show d)
             pure inl
-      pureOutside g = maybe False (> 0) (M.lookup g extFor) || maybe False (> 0) (M.lookup g halAr) || g `elem` corePrimNames
-      corePrimNames = ["+", "-", "*", "/", "==", "!=", "<", ">", "<=", ">=", "strcat", "str", "String.len"]
       resultProducts placed = (if Options.cgTypeSpec codegen && oBase opts then id else withoutVariantResults) (Regions.resultProductParameters placed)
-      mono products ns ext p = if not (Options.cgSpecialize codegen) || oArc opts then (p, products) else specializeCompatibilityWithProducts products checkedCallbackTargets importedPrivateNames ns halAr ext p
+      mono products ns ext p = if not (Options.cgSpecialize codegen) || oArc opts then (p, products) else localNames products importedPrivateNames ns ext p
       checkedCallbackTargets =
         typedRegionNames
           `S.union` S.fromList
@@ -414,34 +409,56 @@ emitNative ei = do
                | (h, uts, unit) <- checkedUnits,
                  unitsEmitted
              ]
-      linkedResult = linkAndOptimize opts codegen irPolicy remarkMode callbackMode artifactResults
-      (linked, fusionNotes, trmcNotes) = either error id linkedResult
+      -- as the erased pass (Codegen: optPairReturns): hosted Base on the 64-bit direct backends
+      typedProductWidth =
+        if Options.cgPairReturns codegen && Options.cgTypedReturns codegen && not (oArc opts) && not (oRaw opts) && Backend.tgtW (oTarget opts) == 8 && polProfile irPolicy == HostedBase
+          then productBackendWidth (nativeMode >>= nmBackend)
+          else 0
+      -- Region placement, in the link pipeline: the plan is made on the
+      -- program as it stands after the field workers, its call regions go
+      -- into the checked code, and the plan is settled on the linked
+      -- program below (regionArtifacts).
+      regionOptions =
+        Regions.Options
+          (Options.cgLoopRegions codegen)
+          (Options.cgCallRegions codegen)
+          True
+          (if oQosApp opts || oBuiltin opts then Nothing else Options.cgPersistentLoop codegen)
+          (Backend.tgtW (oTarget opts) == 8)
+      planRegions program
+        | oBuiltin opts || oArc opts || not (Options.cgReceiveTurns codegen) = pure (program, Nothing)
+        | otherwise = do
+            inputs <- traverse (Regions.prepare . Linked.artifactCore) (Linked.linkedArtifacts program)
+            plans <- Regions.planPrograms regionOptions (fst (measureCheck tops)) inputs
+            regioned <-
+              Linked.callRegionsLinked
+                (\key -> let plan = plans M.! key in (Regions.planArities plan, Regions.planCallTargets plan, Regions.planMembers plan))
+                program
+            pure (regioned, Just plans)
+      -- as the erased optimizer's local packs (Codegen: optPairReturns): the
+      -- widths whose cheap local products it keeps in registers
+      erasedPairs =
+        Options.cgPairReturns codegen && Backend.tgtW (oTarget opts) == 8 && not (oArc opts)
+          && polProfile irPolicy == HostedBase && productBackendWidth (nativeMode >>= nmBackend) >= 2
+      -- as the erased pass (Codegen.reuses): 64-bit, fuelled, not ARC
+      typedReuse
+        | Options.cgReuse codegen && Backend.tgtW (oTarget opts) == 8 && not (oBuiltin opts) && not (oArc opts) =
+            Just (loopMembers, \n -> erasedPairs && n >= 2 && n <= 8)
+        | otherwise = Nothing
+      loopMembers = maybe S.empty (S.unions . map Regions.planMembers . M.elems)
+      linkedResult = linkAndOptimize opts codegen irPolicy remarkMode callbackMode (typedProductWidth, loopMembers) planRegions typedReuse artifactResults
+      (linked, regionPlans, fusionNotes, trmcNotes) = either error id linkedResult
       declarationsResult = do
-        (verified, _, _) <- linkedResult
+        (verified, _, _, _) <- linkedResult
         base <- NativeImports.codeDeclarations verified
         NativeImports.withRegions typedRegionPrograms base
       declarations = either error id declarationsResult
       artifactOf key = Linked.linkedArtifacts linked M.! key
       artifactRaw = prepareRegions . Linked.artifactCore
       regionInputs = M.map artifactRaw (Linked.linkedArtifacts linked)
-      regionArtifacts =
-        if oBuiltin opts || oArc opts || not (Options.cgReceiveTurns codegen)
-          then M.map Regions.bypass regionInputs
-          else
-            either
-              error
-              id
-              ( Regions.placePrograms
-                  ( Regions.Options
-                      (Options.cgLoopRegions codegen)
-                      (Options.cgCallRegions codegen)
-                      True
-                      (if oQosApp opts || oBuiltin opts then Nothing else Options.cgPersistentLoop codegen)
-                      (Backend.tgtW (oTarget opts) == 8)
-                  )
-                  (fst (measureCheck tops))
-                  regionInputs
-              )
+      regionArtifacts = case regionPlans of
+        Nothing -> M.map Regions.bypass regionInputs
+        Just plans -> either error id (M.traverseWithKey (\key input -> Regions.settle (plans M.! key) input) regionInputs)
       typedRegionPrograms = M.mapMaybe Regions.resultTyped regionArtifacts
       artifactRegions key = regionArtifacts M.! key
       ready templates key exps prog =
@@ -457,16 +474,10 @@ emitNative ei = do
           then either error (\(_, _, _, p) -> eraseLayoutCasts p) arcPrepared
           else Regions.resultProgram (artifactRegions Linked.RootArtifact)
       linkedProgram = M.unions [Regions.resultProgram (artifactRegions key) | key <- M.keys (Linked.linkedArtifacts linked)]
-      resetting = poolResetters linkedProgram
-      linkedTgt =
-        tgt
-          { tgtPoolResetters = resetting,
-            tgtSpineBuilders = M.filterWithKey (\name _ -> '@' `elem` name) (spineBuilders resetting (linkedProgram `M.union` erasedConstructorStubs linkedProgram)),
-            tgtMapBodies = mapBodiesOf linkedProgram
-          }
+      linkedTgt = tgt
       importedCore =
         M.unions
-          [ qualifyAux
+          [ qualifyPrivate
               (prefix key)
               (Linked.artifactExports a `S.union` allCons `S.union` NativeImports.preservedCode declarations key)
               (Regions.resultProgram (artifactRegions key))
@@ -509,7 +520,7 @@ emitNative ei = do
             path =
               pathBase
                 ++ "-c"
-                ++ coreCacheIdentityWithBuilders (tgtSpineBuilders linkedTgt) unitProducts (tgtPoolResetters linkedTgt) elide (CallArities ext halAr) unitProgram
+                ++ coreCacheIdentityWithProducts unitProducts S.empty elide (CallArities ext halAr) unitProgram
                 ++ "-"
                 ++ tag
                 ++ ".s"
@@ -525,12 +536,12 @@ emitNative ei = do
             prog <- own specialized
             prepared <- ready M.empty (Linked.artifactId artifact) exps (prog `M.union` erasedConstructorStubs prog)
             let unitExt = NativeImports.importArities prepared `M.union` M.union (if oArc opts then arcExterns else M.empty) ext
-            (lowered, typedFns, placedNames) <- typedInput placed (M.keysSet unitProgram `S.difference` elide) unitExt (NativeImports.readyProgram prepared `M.union` NativeImports.readyTemplates prepared)
+            (lowered, typedFns, typedAgain, placedNames) <- typedInput placed (M.keysSet unitProgram `S.difference` elide) unitExt (NativeImports.readyProgram prepared `M.union` NativeImports.readyTemplates prepared)
             let emission =
                   emitTypedProductProgramWithImports
                     typedFns
+                    typedAgain
                     placedNames
-                    unitProgram
                     productParameters
                     (if oArc opts then S.empty else checkedCallbackTargets)
                     (NativeImports.readyTemplates prepared)
@@ -547,14 +558,7 @@ emitNative ei = do
             let packed = T.pack asm
             T.length packed `seq` directCheck ("unit " ++ takeFileName path) emission
             mapM_ putStrLn vnotes
-            typedLowering
-              lowered
-              placed
-              (M.keysSet unitProgram `S.difference` elide)
-              unitExt
-              (takeFileName path)
-              [("placed", unitProgram), ("mono", specialized), ("own", prog), ("ready", NativeImports.readyProgram prepared)]
-              emission
+            typedLowering lowered (takeFileName path) emission
             writeWhole path (T.unpack packed)
             nativeSummary (Options.diagNativeInsns diagnostic) ("unit " ++ takeFileName path) (T.unpack packed)
             applyReport (takeFileName path) (T.unpack packed)
@@ -661,7 +665,6 @@ emitNative ei = do
       else case symbolize importedCore of
         Left e -> hPutStrLn stderr ("error: " ++ e) >> exitFailure
         Right p -> pure p
-  let borrowed = M.restrictKeys importedSym importedPrivateNames
   boundarySignatures <-
     if oArc opts && not (oRaw opts)
       then either (\e -> hPutStrLn stderr e >> exitFailure) (pure . fst) arcSignatures
@@ -681,7 +684,8 @@ emitNative ei = do
           [resultProducts placed | (key, placed) <- M.toList regionArtifacts, key /= Linked.RootArtifact]
           (resultProducts (artifactRegions Linked.RootArtifact))
       (rootSpecialized, rootProductParameters) = mono rootFacts ("root" ++ take 12 rootHash) importedSym rootProgSym
-  rootProg <- ownWith borrowed rootSpecialized
+  let borrowed = M.restrictKeys importedSym importedPrivateNames
+  rootProg <- own rootSpecialized
   rootReady <-
     ready
       borrowed
@@ -690,12 +694,12 @@ emitNative ei = do
       (rootProg `M.union` erasedConstructorStubs rootProg)
   let rootEmitted = M.keysSet (Regions.resultProgram (artifactRegions Linked.RootArtifact)) `S.difference` Linked.artifactElided (artifactOf Linked.RootArtifact)
       rootExt = NativeImports.importArities rootReady `M.union` extFor
-  (rootLowered, rootTypedFns, rootPlacedNames) <- typedInput (artifactRegions Linked.RootArtifact) rootEmitted rootExt (NativeImports.readyProgram rootReady `M.union` NativeImports.readyTemplates rootReady)
+  (rootLowered, rootTypedFns, rootTypedAgain, rootPlacedNames) <- typedInput (artifactRegions Linked.RootArtifact) rootEmitted rootExt (NativeImports.readyProgram rootReady `M.union` NativeImports.readyTemplates rootReady)
   let rootEmission =
         emitTypedProductProgramWithImports
           rootTypedFns
+          rootTypedAgain
           rootPlacedNames
-          (Regions.resultProgram (artifactRegions Linked.RootArtifact))
           rootProductParameters
           (if oArc opts then S.empty else checkedCallbackTargets)
           (NativeImports.readyTemplates rootReady)
@@ -747,20 +751,7 @@ emitNative ei = do
             (emHeapEquations rootEmission ++ map (adapterHeap . Exports.exportAdapter) checkedExports)
         )
   mapM_ putStrLn rootVNotes
-  typedLowering
-    rootLowered
-    (artifactRegions Linked.RootArtifact)
-    rootEmitted
-    rootExt
-    "root"
-    [ ("placed", Regions.resultProgram (artifactRegions Linked.RootArtifact)),
-      ("raw", rootProgRaw),
-      ("symbolized", rootProgSym),
-      ("mono", rootSpecialized),
-      ("own", rootProg),
-      ("ready", NativeImports.readyProgram rootReady)
-    ]
-    rootEmission
+  typedLowering rootLowered "root" rootEmission
   applyReport "root" rootAsm
   let admissionNotes =
         [ "# native-stack-budget-v1: " ++ codeName entry ++ " peak=" ++ show bytes ++ " limit=" ++ show limit ++ " scope=c-entry-closed-unit"

@@ -12,7 +12,7 @@ import Core.Region.Syntax (Hook(..),hookName,packState,receiveReady)
 import Core.Typed.Verify (verifyFunctionWith)
 import Core.Typed.Layout (recordShapes,closedRowShape)
 import Type.Relation (fieldType)
-import Core.Syntax (Core(..))
+import Core.Syntax (Core(..),packName)
 import Control.Monad (unless, foldM, forM)
 import Control.Monad.Except
 import Control.Monad.State.Strict (lift)
@@ -94,6 +94,33 @@ eraseWith annotation region contracts types layout f = runExceptT $ do
       ListBuilder _ _ body -> go env names body
       SetField base 1 value -> CApp <$> (CApp (CVar "$trmc.setTail") <$> go env names base) <*> go env names value
       SetField {} -> throwError "typed Core erasure: unsupported builder field"
+      -- the marker lowering reads (Codegen.Lower): the product's fields
+      -- first, then the stores into the local's cell. An update tests the
+      -- local's layout in each arm, so every arm builds over it.
+      ReuseCell root body -> do
+        n<-maybe (throwError "typed Core erasure: absent reuse root") pure (M.lookup root env)
+        unless (M.lookup n names==Just root) (throwError "typed Core erasure: display spelling would capture a reuse root")
+        unless (M.notMember "$reuse.fresh" names) (throwError "typed Core erasure: display spelling would capture the reuse operation")
+        let over c=case c of
+              CLet y a b->CLet y a <$> over b
+              CIf t a b->CIf t <$> over a <*> over b
+              CErr _->pure c
+              CMk _ _ (_:_)->pure (CApp (CApp (CVar "$reuse.fresh") (CVar n)) c)
+              _->throwError "typed Core erasure: reuse of a value that is not written in place"
+        go env names body >>= over
+      -- a local pack: each product of the tree is its fields in registers,
+      -- `$product.packN`, which the lowering gives one join with a
+      -- parameter per field (Codegen.Lower.lowerProduct)
+      LocalPack body -> do
+        let over c=case c of
+              CLet y a b->CLet y a <$> over b
+              CIf t a b->CIf t <$> over a <*> over b
+              CErr _->pure c
+              CMk _ _ fs | length fs>=2,length fs<=8->do
+                unless (M.notMember (packName (length fs)) names) (throwError "typed Core erasure: display spelling would capture a pack")
+                pure (foldl CApp (CVar (packName (length fs))) fs)
+              _->throwError "typed Core erasure: a local pack that does not end in products"
+        go env names body >>= over
       LayoutLiteral spec -> pure (CStr spec)
       CallRegion body->do
         unless (all (`M.notMember` names) (map hookName [CallPending,CallLeave]))
@@ -217,13 +244,14 @@ eraseWith annotation region contracts types layout f = runExceptT $ do
               next=if R.routeBoundary route then CMk 4 0 [CMk 1 1 [],CApp (CVar (R.routeLabel route)) state]
                    else foldl CApp (CVar (R.routeLabel route)) (map CVar saved)
           pure (foldr (\(name,value) rest->CLet name value rest) next (zip saved args))
+    marked bits seqValue=maybe seqValue (\k->CApp (CApp (CVar "bor") seqValue) (CInt k)) bits
     goRegion env names body=case body of
       R.Original->go env names (functionBody f)
       R.Ordinary e->go env names e
       R.LoopEntry eager inner ps mark seqn->pure
         -- a receive loop opens its region at entry and runs on the sequence
         -- number $regionOpen returns, which keeps the call
-        (CLet (R.controlName seqn) (if eager then hook Open [hook SequenceNumber [CInt 0]] else hook SequenceNumber [CInt 0])
+        (CLet (R.controlName seqn) (marked (R.mutationBits inner Nothing) (if eager then hook Open [hook SequenceNumber [CInt 0]] else hook SequenceNumber [CInt 0]))
           (CLet (R.controlName mark) (hook PoolMark [CInt 0])
             (hook LoopLeave [CVar (R.controlName seqn),foldl CApp (CVar inner)
               (vars ps++map (CVar . R.controlName) [mark,seqn])])) )
@@ -240,9 +268,10 @@ eraseWith annotation region contracts types layout f = runExceptT $ do
         let slot i=case lookup i (zip changing [0..]) of
               Nothing->CVar (binderName (ps!!i))
               Just k->if length changing==1 then CVar packed else CProj k (CVar packed)
-        pure (CLet packed (hook Cycle [CVar (R.controlName seqn),packState [CVar (binderName (ps!!i)) | i<-changing]])
+            seqNow=marked (R.mutationBits inner (Just changing)) (CVar (R.controlName seqn))
+        pure (CLet packed (hook Cycle [seqNow,packState [CVar (binderName (ps!!i)) | i<-changing]])
           (CLet mark2 (hook PoolMark [CInt 0]) (foldl CApp (CVar inner)
-            ([slot i | i<-[0..length ps-1]]++[CVar mark2,CVar (R.controlName seqn)]))))
+            ([slot i | i<-[0..length ps-1]]++[CVar mark2,seqNow]))))
       R.ReceiveEntry helper ps live->pure (hook ReceiveLoop
         [CApp (CVar helper) (packState [CVar (binderName (ps!!i)) | i<-live]),CInt (fromIntegral (length live))])
       R.ReceiveThunk state _ slots flow->do

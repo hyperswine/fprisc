@@ -1,0 +1,4 @@
+# A strict initializer cannot read itself before a value exists.
+main =
+  x = x + 1;
+  print "{x}".

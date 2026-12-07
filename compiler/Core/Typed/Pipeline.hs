@@ -2,7 +2,7 @@
 -- Native semantic passes operate on a complete owned program before erasure.
 -- Layout authority stays attached to the closed product it helped construct.
 module Core.Typed.Pipeline
-  (ClosedProgram,closeProgram,specializeProgramWith,specializeProgramsWithDecisions,inlineProgramsWithDecisions,closedDecisions,closedTouched,planVectorReads,normalizeProgram,caseKnownProgram,fusePrograms,fuseListProgramsWithHelpers,trmcPrograms,closedInput,closedDefinitions,closedLayouts,verifyClosedProgram) where
+  (ClosedProgram,closeProgram,specializeProgramWith,specializeProgramsWithDecisions,inlineProgramsWithDecisions,closedDecisions,closedTouched,planVectorReads,normalizeProgram,caseKnownProgram,mapLookupsProgram,localProductsProgram,localPacksProgram,resolveKnownProgram,closedArities,fusePrograms,fuseListProgramsWithHelpers,trmcPrograms,fieldWorkersPrograms,ownedMapsPrograms,ownedListsPrograms,productReturnsPrograms,variantReturnsPrograms,reusePrograms,callRegionsProgram,closedInput,closedDefinitions,closedLayouts,verifyClosedProgram) where
 import qualified Core.Typed.Syntax as D
 import Core.Typed.Program
 import Core.Typed.Syntax
@@ -16,15 +16,29 @@ import qualified Core.Typed.Inline as Inline
 import qualified Core.Typed.VectorRead as VectorRead
 import qualified Core.Typed.Normalize as Normalize
 import qualified Core.Typed.CaseKnown as CaseKnown
+import qualified Core.Typed.MapLookups as MapLookups
+import qualified Core.Typed.LocalProducts as LocalProducts
 import qualified Core.Typed.Fusion as Fusion
 import qualified Core.Typed.ListFusion as ListFusion
 import qualified Core.Typed.Trmc as Trmc
+import qualified Core.Typed.FieldWorkers as FieldWorkers
+import qualified Core.Typed.ProductReturns as ProductReturns
+import qualified Core.Typed.VariantReturns as VariantReturns
+import qualified Core.Typed.Reuse as Reuse
+import qualified Core.Typed.OwnedMaps as OwnedMaps
+import qualified Core.Typed.OwnedLists as OwnedLists
+import qualified Core.Region.Flow as RegionFlow
 import Core.Typed.Verify (sameType)
+import Type.Syntax (Scheme)
 import Core.Typed.Walk (allBinders,mapChildrenM)
+import Core.Identity (distinctBinderIds)
 import Compiler.DataLayout
 import Control.Monad.State.Strict
-import Control.Monad (unless)
+import Control.Monad (unless,foldM)
 import Data.Functor.Const (Const(..))
+import Data.List (nub)
+import Data.Maybe (mapMaybe)
+import Core.Typed.Contract (contractVariables)
 import qualified Data.Map.Strict as M
 import qualified Data.Set as S
 
@@ -208,6 +222,64 @@ caseKnownProgram elided input=do
   verifyLinkedStep output
   pure output
 
+-- Lookups by a known comparator (Core.Typed.MapLookups): `hashes`, the
+-- std/map modules; `candidates`, the comparators of the artifact's empty
+-- maps by rank, of which a function uses those its program declares;
+-- `callers`, the definitions that name a walker (no other is looked at).
+-- std/map's own code and the clones made from it are left as they are.
+-- The number of calls that got the test.
+mapLookupsProgram :: S.Set String -> [M.Map String Scheme] -> S.Set String -> S.Set String -> ClosedProgram -> Either String (ClosedProgram,Int)
+mapLookupsProgram hashes candidates callers elided input=do
+  let types=programTypes (closedInput input)
+      visible=[M.restrictKeys (programSchemas (closedInput input)) (M.keysSet rank) | rank<-candidates]
+      sites=M.restrictKeys (closedDefinitions input)
+        (S.filter (\name->name `S.notMember` elided && not (MapLookups.ownedByMap hashes name)) callers)
+  stepped<-traverse (MapLookups.mapLookupsClosed types hashes visible) sites
+  let changed=M.filter ((>0) . snd) stepped
+      output=ClosedProgram (closedInput input) (closedLayouts input) (M.map fst changed `M.union` closedDefinitions input)
+        (closedDecisions input) (M.keysSet changed)
+  unless (M.null changed) (verifyLinkedStep output)
+  pure (output,sum (map snd (M.elems changed)))
+
+-- Local products (Core.Typed.LocalProducts); `copied`: the widths whose
+-- cheap trees are copied per field.
+localProductsProgram :: (Int -> Bool) -> S.Set String -> ClosedProgram -> Either String ClosedProgram
+localProductsProgram copied elided input=do
+  let types=programTypes (closedInput input)
+      namespace=programNamespace (closedInput input)
+  stepped<-M.traverseWithKey (\name f->if name `S.member` elided then pure (f,False)
+    else LocalProducts.localProductsClosed namespace types copied f) (closedDefinitions input)
+  let output=ClosedProgram (closedInput input) (closedLayouts input) (M.map fst stepped) (closedDecisions input)
+        (S.fromList [name | (name,(_,changed))<-M.toList stepped,changed])
+  verifyLinkedStep output
+  pure output
+
+-- Local packs (Core.Typed.LocalProducts.localPacksClosed), the last link
+-- stage; `packed`: the widths whose cheap trees answer in registers.
+localPacksProgram :: (Int -> Bool) -> S.Set String -> ClosedProgram -> Either String ClosedProgram
+localPacksProgram packed elided input=do
+  let types=programTypes (closedInput input)
+  stepped<-M.traverseWithKey (\name f->if name `S.member` elided then pure (f,False)
+    else LocalProducts.localPacksClosed types packed f) (closedDefinitions input)
+  let output=ClosedProgram (closedInput input) (closedLayouts input) (M.map fst stepped) (closedDecisions input)
+        (S.fromList [name | (name,(_,changed))<-M.toList stepped,changed])
+  verifyLinkedStep output
+  pure output
+
+-- the physical arity of every definition this product owns
+closedArities :: ClosedProgram -> M.Map String Int
+closedArities=programArities . closedInput
+
+resolveKnownProgram :: M.Map String Int -> S.Set String -> ClosedProgram -> Either String ClosedProgram
+resolveKnownProgram linked elided input=do
+  let types=programTypes (closedInput input)
+  stepped<-M.traverseWithKey (\name f->if name `S.member` elided then pure (f,False)
+    else resolveKnownClosed types (programArities (closedInput input) `M.union` linked) f) (closedDefinitions input)
+  let output=ClosedProgram (closedInput input) (closedLayouts input) (M.map fst stepped) (closedDecisions input)
+        (S.fromList [name | (name,(_,changed))<-M.toList stepped,changed])
+  verifyLinkedStep output
+  pure output
+
 fusePrograms :: Ord key => M.Map key (S.Set String,ClosedProgram) -> Either String (M.Map key (ClosedProgram,[Fusion.FusionNote]))
 fusePrograms inputs=case map snd (M.elems inputs) of
   []->pure M.empty
@@ -260,8 +332,11 @@ fuseListProgramsWithHelpers reporting helpers inputs=case [p | (_,_,p)<-M.elems 
       verifyLinkedStep output
       pure (output,concatMap (\(_,notes,_,_)->notes) (M.elems changed))) inputs
 
-trmcPrograms :: Ord key => M.Map key (S.Set String,ClosedProgram) -> Either String (M.Map key (ClosedProgram,(Int,Int)))
-trmcPrograms inputs=case map snd (M.elems inputs) of
+-- `known`: a function where an append was built gets the case of known
+-- constructor after TRMC (CaseKnown.caseKnownAfterTrmcClosed): where the
+-- first list is a literal, its first cell is not built.
+trmcPrograms :: Ord key => Bool -> M.Map key (S.Set String,ClosedProgram) -> Either String (M.Map key (ClosedProgram,(Int,Int)))
+trmcPrograms known inputs=case map snd (M.elems inputs) of
   []->pure M.empty
   base:programs->do
     mapM_ (\p->unless (programNamespace (closedInput p)==programNamespace (closedInput base)
@@ -276,18 +351,357 @@ trmcPrograms inputs=case map snd (M.elems inputs) of
     let plan=Trmc.planTrmc snapshot
     traverse (\(elided,p)->do
       changed<-M.traverseWithKey (\name f->if S.member name elided then pure (f,0,0,False)
-        else Trmc.trmcClosed (programNamespace (closedInput p)) types plan f) (closedDefinitions p)
+        else do
+          stepped@(f',loops,appends,rewritten)<-Trmc.trmcClosed (programNamespace (closedInput p)) types plan f
+          if not known || appends==0 then pure stepped else do
+            (f'',_)<-CaseKnown.caseKnownAfterTrmcClosed (programNamespace (closedInput p)) types f'
+            pure (f'',loops,appends,rewritten)) (closedDefinitions p)
       let output=ClosedProgram (closedInput p) (closedLayouts p) (M.map (\(f,_,_,_)->f) changed) (closedDecisions p)
             (S.fromList [name | (name,(_,_,_,rewritten))<-M.toList changed,rewritten])
       verifyLinkedStep output
       pure (output,(sum [l | (_,l,_,_)<-M.elems changed],sum [a | (_,_,a,_)<-M.elems changed]))) inputs
+
+-- Product returns: a function that answers one product shape on every path
+-- gets a twin that answers the fields in registers, and pattern bindings of
+-- its calls anywhere in the image call the twin. `most`: the widest product
+-- the target returns in registers. The count is the twins.
+-- Call regions, where region placement planned them
+-- (Compiler.Native.Regions.planPrograms): `targets` gives, for a function, the
+-- callees whose saturated calls in it wait under a pending region. The
+-- functions of the planned loops (`members`) are left as they are: their
+-- bodies are copied into the loop's helpers when the plan is settled.
+-- Nothing: no call was wrapped.
+callRegionsProgram :: M.Map String Int -> M.Map String (S.Set String) -> S.Set String -> S.Set String -> ClosedProgram -> Either String (Maybe ClosedProgram)
+callRegionsProgram arities targets members elided p=do
+  stepped<-traverse one (M.withoutKeys (closedDefinitions p) elided)
+  let changed=M.keysSet (M.filter snd stepped)
+  if S.null changed then pure Nothing else do
+    let output=ClosedProgram (closedInput p) (closedLayouts p) (M.map fst stepped `M.union` closedDefinitions p) (closedDecisions p) changed
+    verifyLinkedStep output
+    pure (Just output)
+  where
+    types=programTypes (closedInput p)
+    wrap f
+      | functionName f `S.member` members=(functionBody f,False)
+      | otherwise=RegionFlow.wrapCalls arities (M.findWithDefault S.empty (functionName f) targets) (RegionFlow.scope f) (functionBody f)
+    one f=do
+      let (rootBody,rootChanged)=wrap (closedRoot f)
+          codes=M.map (wrap . codeAsFunction) (closedCode f)
+      if not (rootChanged || any snd (M.elems codes)) then pure (f,False) else do
+        g<-rewriteClosed types (\root owned->Right (root {functionBody=rootBody},M.mapWithKey (\k c->c {codeBody=fst (codes M.! k)}) owned)) f
+        pure (g,True)
+
+-- Constructor reuse (Core.Typed.Reuse) in the definitions this product
+-- owns. `resetting`: the functions that may reset the pool, over the whole
+-- image. Nothing: no product is built over a cell.
+-- Constructor reuse over every artifact of the image. A definition whose
+-- result can be built over a parameter's cell gets a consuming worker
+-- (Core.Typed.Reuse.Plan) where some call in the image would hand it a cell;
+-- the worker lives with its definition, and callers import its contract.
+-- The count: products built over a cell and cells handed to a worker. The
+-- notes name the workers that were planned and not made.
+reusePrograms :: Ord key => (Int -> Bool) -> S.Set String -> M.Map key (S.Set String,ClosedProgram) -> Either String (M.Map key (Maybe ClosedProgram),Int,[String])
+reusePrograms scalarized resetting inputs=case map snd (M.elems inputs) of
+  []->pure (M.empty,0,[])
+  base:_->do
+    let owned=M.map (\(elided,p)->M.withoutKeys (closedDefinitions p) elided) inputs
+        types=programTypes (closedInput base)
+        namespace=programNamespace (closedInput base)
+        everything=concatMap M.elems (M.elems owned)
+        candidates=M.fromList (take 128 (mapMaybe (Reuse.planClosed resetting) everything))
+        -- only a definition that calls a candidate can hand it a cell
+        calls f=or [M.member g candidates | body<-functionBody (closedRoot f):map codeBody (M.elems (closedCode f)),
+          x<-FieldWorkers.nodes body,Just (FieldWorkers.DefinitionCallee g,_)<-[FieldWorkers.calleeOf x]]
+        reached=S.unions [Reuse.handedClosed namespace scalarized resetting candidates f | not (M.null candidates),f<-everything,calls f]
+        wanted=M.restrictKeys candidates reached
+        attempt f=either (const (f,Nothing)) (\(g,n)->(g,if n>0 then Just g else Nothing)) (Reuse.workerClosed namespace types resetting wanted f)
+        made=M.map (M.map attempt) owned
+        contracts=M.unions [closedOwnedContracts g | defs<-M.elems made,(_,Just g)<-M.elems defs]
+        -- a worker is used only where it is as general as its definition
+        general c=contractVariables c==(S.empty,S.empty)
+        plans=M.mapMaybe (\plan->case M.lookup (Reuse.planKey plan) contracts of
+          Just c | general c->Just plan {Reuse.planContract=Just c}
+          _->Nothing) wanted
+        refused=[name | name<-M.keys wanted,M.notMember name plans]
+        -- a worker that is not used is not kept
+        keep defs=M.mapWithKey (\name (f,g)->case g of
+          Just w | M.member name plans->(w,True)
+          _->(original name f,False)) defs
+        original name f=M.findWithDefault f name (M.unions (M.elems owned))
+        withWorkers=M.map keep made
+    library<-codeLibrary [w | defs<-M.elems withWorkers,(w,True)<-M.elems defs]
+    stepped<-traverse (traverse (\(f,worker)->do
+      (g,n)<-Reuse.reuseClosed namespace types scalarized resetting plans (if M.null plans then f else mergeClosedLibrary library f)
+      pure (if n>0 then g else f,n,worker || n>0))) withWorkers
+    outputs<-M.traverseWithKey (\key defs->do
+      let (_,p)=inputs M.! key
+          changed=S.fromList [name | (name,(_,_,True))<-M.toList defs]
+      if S.null changed then pure Nothing else do
+        let output=ClosedProgram (closedInput p) (closedLayouts p) (M.map (\(f,_,_)->f) defs `M.union` closedDefinitions p) (closedDecisions p) changed
+        verifyLinkedStep output
+        pure (Just output)) stepped
+    let total=sum [n | defs<-M.elems stepped,(_,n,_)<-M.elems defs]
+        workers=length [() | defs<-M.elems withWorkers,(_,True)<-M.elems defs]
+    pure (outputs,total,["# typed consuming workers: "++show workers | workers>0]++["# typed consuming worker not made: "++name | name<-refused])
+
+productReturnsPrograms :: Ord key => S.Set String -> Int -> M.Map key (S.Set String,ClosedProgram) -> Either String (M.Map key (Maybe ClosedProgram),Int)
+productReturnsPrograms planned most inputs=case map snd (M.elems inputs) of
+  []->pure (M.empty,0)
+  base:programs->do
+    mapM_ (\p->unless (programNamespace (closedInput p)==programNamespace (closedInput base)
+      && constructorLayouts (closedLayouts p)==constructorLayouts (closedLayouts base)
+      && shapeLayouts (closedLayouts p)==shapeLayouts (closedLayouts base))
+        (Left "typed product returns pipeline: checking namespace/layout mismatch")) programs
+    let owned=M.map (\(elided,p)->M.withoutKeys (closedDefinitions p) elided) inputs
+        types=programTypes (closedInput base)
+        namespace=programNamespace (closedInput base)
+        everything=concatMap M.elems (M.elems owned)
+        answers=M.fromList (concatMap (ProductReturns.answersClosed types) everything)
+        known=ProductReturns.admitted planned 1 most answers
+        sites=S.unions (map (ProductReturns.sitesClosed known answers) everything)
+        -- a twin's calls in result position reach other twins
+        reach seen=
+          let next=seen `S.union` S.fromList [g | f<-S.toList seen,Just ls<-[ProductReturns.answerLeaves =<< M.lookup f answers],ProductReturns.Call g<-ls]
+          in if next==seen then seen else reach next
+        wanted=reach sites
+    unless (M.size (M.unions (M.elems owned))==sum (map M.size (M.elems owned))) (Left "typed product returns pipeline: duplicate source owner")
+    if S.null wanted then pure (M.map (const Nothing) inputs,0) else do
+      library<-codeLibrary everything
+      twinned<-traverse (traverse (ProductReturns.twinsClosed namespace types known answers wanted library)) owned
+      let made=sum [n | defs<-M.elems twinned,(_,n)<-M.elems defs]
+      library'<-codeLibrary (concat [map fst (M.elems defs) | defs<-M.elems twinned])
+      redirected<-traverse (traverse (\(f,n)->do
+        (g,moved)<-ProductReturns.redirectReturnsClosed types known answers library' f
+        pure (g,moved || n>0))) twinned
+      outputs<-M.traverseWithKey (\key defs->do
+        let (_,p)=inputs M.! key
+            changed=S.fromList [name | (name,(_,True))<-M.toList defs]
+        if S.null changed then pure Nothing else do
+          let output=ClosedProgram (closedInput p) (closedLayouts p) (M.map fst defs `M.union` closedDefinitions p) (closedDecisions p) changed
+          verifyLinkedStep output
+          pure (Just output)) redirected
+      pure (outputs,made)
+
+-- Variant returns (Core.Typed.VariantReturns) across the image, as product
+-- returns: the answers and the admitted functions are the image's, a site in
+-- one artifact wants a twin in another, and a twin's calls in result position
+-- want the twins they reach. Nothing: the artifact is as it was. The count
+-- is the twins.
+variantReturnsPrograms :: Ord key => S.Set String -> Int -> M.Map key (S.Set String,ClosedProgram) -> Either String (M.Map key (Maybe ClosedProgram),Int)
+variantReturnsPrograms planned most inputs=case map snd (M.elems inputs) of
+  []->pure (M.empty,0)
+  base:programs->do
+    mapM_ (\p->unless (programNamespace (closedInput p)==programNamespace (closedInput base)
+      && constructorLayouts (closedLayouts p)==constructorLayouts (closedLayouts base)
+      && shapeLayouts (closedLayouts p)==shapeLayouts (closedLayouts base))
+        (Left "typed variant returns pipeline: checking namespace/layout mismatch")) programs
+    let owned=M.map (\(elided,p)->M.withoutKeys (closedDefinitions p) elided) inputs
+        types=programTypes (closedInput base)
+        layouts=constructorLayouts (closedLayouts base)
+        namespace=programNamespace (closedInput base)
+        everything=concatMap M.elems (M.elems owned)
+        answers=M.fromList (concatMap (VariantReturns.answersClosed types layouts most) everything)
+        known=VariantReturns.admitted planned answers
+        sites=S.unions (map (VariantReturns.sitesClosed layouts known answers) everything)
+        reach seen=
+          let next=seen `S.union` S.fromList [g | f<-S.toList seen,Just ls<-[VariantReturns.answerLeaves =<< M.lookup f answers],VariantReturns.Forward g _ _<-ls]
+          in if next==seen then seen else reach next
+        wanted=reach sites
+    unless (M.size (M.unions (M.elems owned))==sum (map M.size (M.elems owned))) (Left "typed variant returns pipeline: duplicate source owner")
+    if S.null wanted then pure (M.map (const Nothing) inputs,0) else do
+      library<-codeLibrary everything
+      twinned<-traverse (traverse (VariantReturns.twinsClosed namespace types known answers wanted library)) owned
+      let made=sum [n | defs<-M.elems twinned,(_,n)<-M.elems defs]
+      library'<-codeLibrary (concat [map fst (M.elems defs) | defs<-M.elems twinned])
+      redirected<-traverse (traverse (\(f,n)->do
+        (g,moved)<-VariantReturns.redirectClosed types layouts known answers library' f
+        pure (g,moved || n>0))) twinned
+      outputs<-M.traverseWithKey (\key defs->do
+        let (_,p)=inputs M.! key
+            changed=S.fromList [name | (name,(_,True))<-M.toList defs]
+        if S.null changed then pure Nothing else do
+          let output=ClosedProgram (closedInput p) (closedLayouts p) (M.map fst defs `M.union` closedDefinitions p) (closedDecisions p) changed
+          verifyLinkedStep output
+          pure (Just output)) redirected
+      pure (outputs,made)
+
+-- Field workers are private entries of the definition they serve. The pass
+-- sees the whole image: a product built at a call in one artifact is a
+-- reason for a worker in another, and that call then reaches the worker.
+-- Rounds: a worker made in one round is a reason for a worker in the next,
+-- for a function that hands its parameter on. Then every call in the image
+-- that builds a wrapper's product reaches the worker. Nothing: the artifact
+-- is as it was. The count is the workers.
+-- Owned maps (Core.Typed.OwnedMaps): the twins that write a std/map in
+-- place, and the call sites that enter them with an empty map. A twin is
+-- code of the definition it is a twin of, and is kept only when a site
+-- reaches it.
+ownedMapsPrograms :: Ord key => M.Map key (S.Set String,ClosedProgram) -> Either String (M.Map key (Maybe ClosedProgram),Int,[String])
+ownedMapsPrograms inputs=case map snd (M.elems inputs) of
+  []->pure (M.empty,0,[])
+  base:_->do
+    let owned=M.map (\(elided,p)->M.withoutKeys (closedDefinitions p) elided) inputs
+        types=programTypes (closedInput base)
+        namespace=programNamespace (closedInput base)
+        current=M.unions (M.elems owned)
+        -- std/map, and std/hashmap: the module whose insGo builds with `pair`
+        hashes=MapLookups.stdMapHashes (M.keysSet current) `S.union`
+          S.fromList [h | n<-M.keys current,("insGo",'@':h)<-[break (=='@') n],M.member ("pair@"++h) current]
+        nothing=(M.map (const Nothing) inputs,0,[])
+    if S.null hashes then pure nothing else do
+      let definitions=M.fromList [(name,closedRoot f) | (name,f)<-M.toList current,M.null (closedCode f)]
+          -- one pass over each body: what it calls, and whether it names
+          -- an empty map. Every later question is asked of this first.
+          summary body=
+            let xs=FieldWorkers.nodes body
+            in (S.fromList [c | x<-xs,Just (c,_,_)<-[OwnedMaps.callOf x]],
+                or [emptyName g | x<-xs,Var (Global g _)<-[exprNode x]])
+          emptyName g=case break (=='@') g of
+            (b,'@':h)->(b=="strings" || b=="ints" || b=="empty") && S.member h hashes
+            _->False
+          summaries=M.fromList ([((name,Nothing),summary (functionBody (closedRoot f))) | (name,f)<-M.toList current]
+            ++[((name,Just k),summary (codeBody c)) | (name,f)<-M.toList current,(k,c)<-M.toList (closedCode f)])
+          summaryOf name e=summaries M.! (name,case OwnedMaps.entryCallee e of FieldWorkers.CodeCallee k->Just k;_->Nothing)
+          sitable=or (map snd (M.elems summaries))
+          entries=[(name,e) | sitable,(name,f)<-M.toList current,e<-OwnedMaps.entriesOf f]
+          arity=length . OwnedMaps.entryParameters
+          mapWalkers=[(name,OwnedMaps.entryCallee e,OwnedMaps.Twin slot (codeId code) (arity e) (OwnedMaps.walkerContract hashes e),code)
+            | (name,e)<-entries,Just (Right (slot,code))<-[OwnedMaps.walkerTwin namespace types hashes definitions e]]
+          -- trie walkers (std/hashmap), in two tiers: a copy specialized to
+          -- its first step calls the general walker
+          copying name e=S.member (FieldWorkers.DefinitionCallee "nodeWith") (fst (summaryOf name e))
+          trie known=[(name,OwnedMaps.entryCallee e,OwnedMaps.Twin slot (codeId code) (arity e) contract,code)
+            | (name,e)<-entries,copying name e,M.notMember (OwnedMaps.entryCallee e) known,
+              Just (slot,contract,code)<-[OwnedMaps.trieWalkerTwin namespace hashes known e]]
+          tries0=trie M.empty
+          tries1=if null tries0 then [] else trie (twinsOf tries0)
+          walkerTwins=mapWalkers++tries0++tries1
+          twinsOf made=M.fromList [(callee,twin) | (_,callee,twin,_)<-made]
+          walkers=twinsOf walkerTwins
+          tier t callable=[(name,OwnedMaps.entryCallee e,OwnedMaps.Twin slot (codeId code) (arity e) False,code)
+            | not (M.null walkers),let wanted=M.keysSet walkers `S.union` M.keysSet callable,(name,e)<-entries,
+              not (S.null (fst (summaryOf name e) `S.intersection` wanted)),Just (slot,code)<-[OwnedMaps.ownerTwin namespace hashes t walkers callable e]]
+          ops=tier OwnedMaps.OpTier M.empty
+          loops=tier OwnedMaps.LoopTier (twinsOf ops)
+          handers=tier OwnedMaps.EntryTier (twinsOf ops `M.union` twinsOf loops)
+          plans=twinsOf loops `M.union` twinsOf handers
+          planned=M.keysSet plans
+          site name k label binders body=case summaries M.! (name,k) of
+            (calls,True) | not (S.null (calls `S.intersection` planned))->
+              OwnedMaps.ownedSites namespace types hashes definitions plans (name++"/"++label) binders body
+            _->pure (body,0)
+      -- the sites first: they say which twins are wanted
+      sited<-M.traverseWithKey (\name f->do
+        (root,n)<-site name Nothing "" (functionParameters (closedRoot f)) (functionBody (closedRoot f))
+        codes<-traverse (\c->let CodeId k=codeId c in site name (Just (codeId c)) k (codeCaptures c++codeParameters c) (codeBody c)) (closedCode f)
+        pure (root,M.map fst codes,n+sum (map snd (M.elems codes)))) (if M.null plans then M.empty else current)
+      let entered=sum [n | (_,_,n)<-M.elems sited]
+      if entered==0 then pure nothing else do
+        let stages=[walkerTwins,ops,loops,handers]
+            byKey=M.fromList [(OwnedMaps.twinKey twin,code) | made<-stages,(_,_,twin,code)<-made]
+            references body=[k | x<-FieldWorkers.nodes body,CodeCall k _ _<-[exprNode x],M.member k byKey]
+            reach seen pending
+              | S.null pending=seen
+              | otherwise=let next=seen `S.union` pending
+                          in reach next (S.fromList (concat [references (codeBody (byKey M.! k)) | k<-S.toList pending]) S.\\ next)
+            used=reach S.empty (S.fromList (concat [references root++concatMap references (M.elems codes) | (root,codes,n)<-M.elems sited,n>0]))
+            -- a stage's twins, added to their definitions
+            install defs made=do
+              let new=M.fromListWith M.union [(name,M.singleton (codeId code) code) | (name,_,twin,code)<-made,S.member (OwnedMaps.twinKey twin) used]
+              if M.null new then pure defs else do
+                library<-codeLibrary (M.elems defs)
+                added<-M.traverseWithKey (\name codes->
+                  rewriteClosed types (\root old->pure (root,codes `M.union` old)) (mergeClosedLibrary library (defs M.! name))) new
+                pure (added `M.union` defs)
+        withTwins<-foldM install current stages
+        library<-codeLibrary (M.elems withTwins)
+        final<-M.traverseWithKey (\name f->case M.lookup name sited of
+          Just (root,codes,n) | n>0->rewriteClosed types (\r old->pure (r {functionBody=root},
+            M.mapWithKey (\k c->maybe c (\b->c {codeBody=b}) (M.lookup k codes)) old)) (mergeClosedLibrary library f)
+          _->pure f) withTwins
+        let touched=S.fromList ([name | made<-stages,(name,_,twin,_)<-made,S.member (OwnedMaps.twinKey twin) used]
+              ++[name | (name,(_,_,n))<-M.toList sited,n>0])
+        outputs<-M.traverseWithKey (\key defs->do
+          let (_,p)=inputs M.! key
+              changed=touched `S.intersection` M.keysSet defs
+          if S.null changed then pure Nothing else do
+            let output=ClosedProgram (closedInput p) (closedLayouts p) (M.restrictKeys final changed `M.union` closedDefinitions p) (closedDecisions p) changed
+            verifyLinkedStep output
+            pure (Just output)) owned
+        pure (outputs,entered,["# typed owned maps: "++show entered++" sites, "++show (S.size used)++" twins"])
+
+-- Owned lists (Core.Typed.OwnedLists): twins local to one function.
+ownedListsPrograms :: Ord key => M.Map key (S.Set String,ClosedProgram) -> Either String (M.Map key (Maybe ClosedProgram),Int,[String])
+ownedListsPrograms inputs=do
+  outputs<-traverse (\(elided,p)->do
+    let types=programTypes (closedInput p)
+        namespace=programNamespace (closedInput p)
+        plans=M.mapMaybe (\f->OwnedLists.ownedLists namespace (closedRoot f) (closedCode f)) (M.withoutKeys (closedDefinitions p) elided)
+    if M.null plans then pure (Nothing,0,0) else do
+      rewritten<-M.traverseWithKey (\name (root,codes,_)->
+        rewriteClosed types (\_ old->pure (root,codes `M.union` old)) (closedDefinitions p M.! name)) plans
+      let output=ClosedProgram (closedInput p) (closedLayouts p) (rewritten `M.union` closedDefinitions p) (closedDecisions p) (M.keysSet plans)
+      verifyLinkedStep output
+      pure (Just output,sum [n | (_,_,n)<-M.elems plans],sum [M.size codes | (_,codes,_)<-M.elems plans])) inputs
+  let entered=sum [n | (_,n,_)<-M.elems outputs]
+      twins=sum [n | (_,_,n)<-M.elems outputs]
+  pure (M.map (\(o,_,_)->o) outputs,entered,["# typed owned lists: "++show entered++" sites, "++show twins++" code entries" | entered>0])
+
+fieldWorkersPrograms :: Ord key => M.Map key (S.Set String,ClosedProgram) -> Either String (M.Map key (Maybe ClosedProgram),Int)
+fieldWorkersPrograms inputs=case map snd (M.elems inputs) of
+  []->pure (M.empty,0)
+  base:programs->do
+    mapM_ (\p->unless (programNamespace (closedInput p)==programNamespace (closedInput base)
+      && constructorLayouts (closedLayouts p)==constructorLayouts (closedLayouts base)
+      && shapeLayouts (closedLayouts p)==shapeLayouts (closedLayouts base))
+        (Left "typed field workers pipeline: checking namespace/layout mismatch")) programs
+    let owned=M.map (\(elided,p)->M.withoutKeys (closedDefinitions p) elided) inputs
+        types=programTypes (closedInput base)
+        namespace=programNamespace (closedInput base)
+        blocked=FieldWorkers.blockedCallees (concatMap M.elems (M.elems owned))
+        sole=FieldWorkers.soleConstructors types
+    unless (M.size (M.unions (M.elems owned))==sum (map M.size (M.elems owned))) (Left "typed field workers pipeline: duplicate source owner")
+    rounds types namespace sole blocked (8::Int) M.empty owned 0 S.empty
+  where
+    rounds types namespace sole blocked left forwards owned made touched
+      | left<=0=finish types forwards owned made touched
+      | otherwise=do
+          let everything=concatMap M.elems (M.elems owned)
+              supplied=spread sole (concatMap FieldWorkers.passedClosed everything)
+                (M.map nub (M.unionsWith (++) (map (FieldWorkers.suppliedClosed types) everything)))
+          library<-codeLibrary (if M.null forwards then [] else everything)
+          stepped<-traverse (traverse (FieldWorkers.fieldWorkersClosed namespace types sole blocked forwards library supplied)) owned
+          let results=concatMap M.toList (M.elems stepped)
+              new=sum [n | (_,(_,n,_))<-results]
+          if new==0 then finish types forwards owned made touched
+          else rounds types namespace sole blocked (left-1) (M.fromList (concat [fs | (_,(_,_,fs))<-results]) `M.union` forwards)
+            (M.map (M.map (\(f,_,_)->f)) stepped) (made+new) (touched `S.union` S.fromList [name | (name,(_,n,_))<-results,n>0])
+    -- What reaches a parameter reaches the callee the parameter is passed to,
+    -- when it is the shape the type always has.
+    spread sole passes supplied=
+      let more=M.fromListWith (++) [((g,j),[(m,pr)]) | ((f,i,n),(g,j,m))<-passes,(k,pr)<-M.findWithDefault [] (f,i) supplied,k==n,FieldWorkers.always sole pr]
+          next=M.unionWith (\a b->nub (a++b)) supplied more
+      in if next==supplied then supplied else spread sole passes next
+    finish types forwards owned made touched
+      | made==0=pure (M.map (const Nothing) inputs,0)
+      | otherwise=do
+          library<-codeLibrary (concatMap M.elems (M.elems owned))
+          redirected<-traverse (traverse (FieldWorkers.redirectClosed types forwards library)) owned
+          outputs<-M.traverseWithKey (\key defs->do
+            let (_,p)=inputs M.! key
+                changed=S.fromList [name | (name,(_,moved))<-M.toList defs,moved || name `S.member` touched]
+            if S.null changed then pure Nothing else do
+              let output=ClosedProgram (closedInput p) (closedLayouts p) (M.map fst defs `M.union` closedDefinitions p) (closedDecisions p) changed
+              verifyLinkedStep output
+              pure (Just output)) redirected
+          pure (outputs,made)
 
 verifyClosedProgram :: ClosedProgram -> Either String ()
 verifyClosedProgram result=do
   verifyProgram input
   unless (M.keysSet definitions==M.keysSet source) (Left "typed pipeline: closed/source owner mismatch")
   unless (length labels==S.size (S.fromList labels)) (Left "typed pipeline: code label shared by definitions")
-  unless (length ids==S.size (S.fromList ids)) (Left "typed pipeline: binder identity shared by definitions")
+  unless (distinctBinderIds ids) (Left "typed pipeline: binder identity shared by definitions")
   mapM_ one (M.toList definitions)
   where
     input=closedInput result;definitions=closedDefinitions result;source=programFunctions input
@@ -313,7 +727,7 @@ verifyLinkedStep :: ClosedProgram -> Either String ()
 verifyLinkedStep result=do
   unless (M.keysSet definitions==M.keysSet source) (Left "typed pipeline: closed/source owner mismatch")
   unless (length labels==S.size (S.fromList labels)) (Left "typed pipeline: code label shared by definitions")
-  unless (length ids==S.size (S.fromList ids)) (Left "typed pipeline: binder identity shared by definitions")
+  unless (distinctBinderIds ids) (Left "typed pipeline: binder identity shared by definitions")
   mapM_ one [(name,f) | (name,f)<-M.toList definitions,S.member name (closedTouched result)]
   where
     input=closedInput result;definitions=closedDefinitions result;source=programFunctions input

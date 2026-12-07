@@ -9,7 +9,6 @@ import Core.Typed.Callback.Model (Target(..),Template(..),ClonePlan(..))
 import Core.Typed.Callback.Trim (trimCallbacks)
 import Core.Typed.Contract (codeContracts)
 import Core.Primitives (entryTickName)
-import Inline (inlineCompatibilityWithImports)
 import Core.Syntax (Core(..))
 import qualified Cost
 import qualified Core.Region.CallSites as Sites
@@ -124,12 +123,6 @@ checkInlining compile=do
   check "a template over the ordinary budget stays a call outside a loop" (global "medium" (loopBody 4 64 "outside"))
   check "a template within the loop budget is inlined into a loop" (not (global "medium" (loopBody 4 64 "inLoop")))
   check "the loop budget never admits more than it is given" (global "medium" (loopBody 4 4 "inLoop"))
-  let protected=M.keysSet (Native.nativeDefinitions after)
-      mixed=M.insert "compatEntry" (["v"],CApp (CVar "identity") (CVar "v")) (Native.nativeProgram after)
-      late=inlineCompatibilityWithImports protected M.empty (const False) 3 24 mixed
-  check "erased compatibility inlining cannot rewrite checked owners"
-    (M.restrictKeys late protected==M.restrictKeys mixed protected)
-  check "erased compatibility templates cannot copy checked callees" (late M.! "compatEntry"==mixed M.! "compatEntry")
   let oldIR=lower (Native.nativeProgram before)
       cases=[("twice",[E.RInt n]) | n<-[-9..9]]++[("unused",[E.RInt n]) | n<-[-4..4]]
         ++[("staged",[E.RInt 37]),("shadow",[E.RInt 5]),("closure",[E.RInt 11]),("poly",[E.RInt 23]),("recursive",[E.RInt 9]),("ping",[E.RInt 9]),("pong",[E.RInt 8]),("linear",[E.RInt 31])]

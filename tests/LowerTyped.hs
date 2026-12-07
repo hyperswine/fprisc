@@ -16,12 +16,15 @@ import Core.Identity (BinderId (..), Namespace (..))
 import qualified Core.Region.Syntax as R
 import Core.Syntax (Core (..))
 import Core.Opt.Normalize (normIn)
+import Core.Opt.Pipeline (buildStringsIn)
+import Control.Exception (ErrorCall (..), evaluate, try)
+import Data.List (isInfixOf)
 import Core.Alpha (canonical)
 import Core.Typed.Syntax
 import Ownership.Shape (LShape (..))
 import Type.Syntax (Type (..), Scheme (..))
 import Control.Monad (unless)
-import Data.Either (isLeft)
+import Data.Either (isLeft, isRight)
 import qualified Data.Map.Strict as M
 
 check :: String -> Bool -> IO ()
@@ -65,7 +68,7 @@ lowerings fn erased0 =
       params = map binderName (functionParameters fn)
       prog = M.singleton name (params, erased)
       e = Lower.lowerFn m2Policy M.empty prog M.empty M.empty name (params, erased)
-      t = Typed.lowerFn True m2Policy layout prog M.empty M.empty fn
+      t = Typed.lowerFn Typed.allRewrites m2Policy layout prog M.empty M.empty fn
    in (show <$> e, show <$> t)
 
 agrees :: Function -> Core -> Bool
@@ -101,9 +104,26 @@ main = do
   -- without the normalization it is the erasure as written
   let sameCore (ps, a) b = canonical (ps, a) == canonical (["n"], b)
   check "the normalized plan is the normalized erasure"
-    (either (const False) (`sameCore` normIn (S.singleton "n") pickErased) (Typed.planCore True layout pick))
+    (either (const False) (`sameCore` normIn (S.singleton "n") pickErased) (Typed.planCore Typed.allRewrites layout pick))
   check "the plain plan is the erasure as written"
-    (either (const False) (`sameCore` pickErased) (Typed.planCore False layout pick))
+    (either (const False) (`sameCore` pickErased) (Typed.planCore Typed.noRewrites layout pick))
+
+  -- say a b = "<" + a + str b + ">" + "!": the plan carries the optimizer's
+  -- string building (one call over the pieces, adjacent literals folded)
+  let tStr = TC "String"
+      sa = binder 30 "a" tStr
+      sb = binder 31 "b" tInt
+      lit = ex tStr . StringValue
+      cat x y = call tStr "strcat" [x, y]
+      say = Function "say" [sa, sb] (cat (cat (cat (lit "<") (local sa)) (call tStr "str" [local sb])) (cat (lit ">") (lit "!")))
+      sayErased = app "strcat" [app "strcat" [app "strcat" [CStr "<", CVar "a"], app "str" [CVar "b"]], app "strcat" [CStr ">", CStr "!"]]
+      sayBuilt = app "$strcat4" [CStr "<", CVar "a", CVar "b", CStr ">!"]
+      sameSay (ps, a) b = canonical (ps, a) == canonical (["a", "b"], b)
+  check "the plan builds a string chain as the optimizer does"
+    (either (const False) (`sameSay` sayBuilt) (Typed.planCore Typed.allRewrites layout say)
+      && buildStringsIn (normIn (S.fromList ["a", "b"]) sayErased) == sayBuilt)
+  check "the plain plan keeps the chain"
+    (either (const False) (`sameSay` sayErased) (Typed.planCore Typed.noRewrites layout say))
 
   -- flag b = case b of True -> 1; False -> 0 (the last arm is covered: no test)
   let b = binder 2 "b" tBool
@@ -138,7 +158,7 @@ main = do
       built = Function "lit" [lx] (ex listT (ListBuilder (binderId lx) (binderId lx) (ex listT (ListValue [local lx, int 1]))))
       listProg = M.fromList [("lit", (["x"], litErased)), ("Cons", (["h", "t"], CMk 3 1 [CVar "h", CVar "t"])), ("Nil", ([], CMk 3 0 []))]
       erasedLit = Lower.lowerFn m2Policy M.empty listProg M.empty M.empty "lit" (["x"], litErased)
-      typedOfList fn = Typed.lowerFn True m2Policy layout listProg M.empty M.empty fn
+      typedOfList fn = Typed.lowerFn Typed.allRewrites m2Policy layout listProg M.empty M.empty fn
       sameFn x y = case (x, y) of (Right x', Right y') -> x' {I.fnSourceParams = []} == y' {I.fnSourceParams = []}; _ -> False
   check ("a list literal agrees (slice 3f): " ++ show (erasedLit, typedOfList lit)) (sameFn erasedLit (typedOfList lit))
   check "a list builder agrees with its body (slice 3f)" (sameFn erasedLit (typedOfList built))
@@ -155,7 +175,7 @@ main = do
       -- the hooks are HAL primitives in a compile (tgtHal), as here
       hal = foreignEntries rv64 {tgtHal = M.fromList [("$callPend", 1), ("$callLeave", 2)]}
       erasedCaller = Lower.lowerFn m2Policy M.empty regionProg M.empty hal "caller" (["n"], callerErased)
-      typedCaller = Typed.lowerFn True m2Policy layout regionProg M.empty hal caller
+      typedCaller = Typed.lowerFn Typed.allRewrites m2Policy layout regionProg M.empty hal caller
   check ("a call region agrees: " ++ show (erasedCaller, typedCaller))
     (case (erasedCaller, typedCaller) of (Right a, Right b) -> a {I.fnSourceParams = []} == b {I.fnSourceParams = []}; _ -> False)
 
@@ -171,7 +191,7 @@ main = do
       maskErased = app "band" [CVar "x", app "+" [CInt 1, CInt 1]]
       maskProg = M.singleton "mask" (["x"], maskErased)
       erasedMask = Lower.lowerFn m2Policy M.empty maskProg M.empty bitHal "mask" (["x"], maskErased)
-      typedMask = Typed.lowerFn True m2Policy layout maskProg M.empty bitHal mask
+      typedMask = Typed.lowerFn Typed.allRewrites m2Policy layout maskProg M.empty bitHal mask
   check ("a delegated primitive with a substituted literal agrees: " ++ show (erasedMask, typedMask))
     (case (erasedMask, typedMask) of (Right a, Right b) -> a {I.fnSourceParams = []} == b {I.fnSourceParams = []}; _ -> False)
   -- a target without the optimizer's normalization (RV32, fuel-free, ARC)
@@ -179,7 +199,7 @@ main = do
   let keptErased = CLet "k" (CInt 1) (app "band" [CVar "x", app "+" [CVar "k", CInt 1]])
       keptProg = M.singleton "mask" (["x"], keptErased)
       erasedKept = Lower.lowerFn m2Policy M.empty keptProg M.empty bitHal "mask" (["x"], keptErased)
-      typedKept = Typed.lowerFn False m2Policy layout keptProg M.empty bitHal mask
+      typedKept = Typed.lowerFn Typed.noRewrites m2Policy layout keptProg M.empty bitHal mask
   check ("without normalization the literal let is kept: " ++ show (erasedKept, typedKept))
     (case (erasedKept, typedKept) of (Right a, Right b) -> a {I.fnSourceParams = []} == b {I.fnSourceParams = []}; _ -> False)
   -- With exact-Int OBitVal, `let k = 1 in band x (k + 1)` and `band x (1 + 1)`
@@ -208,7 +228,7 @@ main = do
         (CErr "case: no matching pattern; arms were [Pair a b]"))
       swapProg = M.singleton "swap" (["p"], swapErased)
       erasedSwap = Lower.lowerFn m2Policy M.empty swapProg M.empty M.empty "swap" (["p"], swapErased)
-      typedSwap = Typed.lowerFn True m2Policy pairLayout swapProg M.empty M.empty swap
+      typedSwap = Typed.lowerFn Typed.allRewrites m2Policy pairLayout swapProg M.empty M.empty swap
   check ("a constructor match and value agree: " ++ show (erasedSwap, typedSwap))
     (case (erasedSwap, typedSwap) of (Right x', Right y') -> x' {I.fnSourceParams = []} == y' {I.fnSourceParams = []}; _ -> False)
 
@@ -230,68 +250,42 @@ main = do
   let readProg = M.singleton "readVector" (["handle"], readCore)
       hal = M.insert "$vec.at.int" (Lower.Prim 2 (Just "fpr_g_vec_at") Nothing) (foreignEntries rv64)
       readErased = Lower.lowerFn m2Policy M.empty readProg M.empty hal "readVector" (["handle"],normIn (S.singleton "handle") readCore)
-      readTyped = Typed.lowerFn True m2Policy layout readProg M.empty hal readFn
+      readTyped = Typed.lowerFn Typed.allRewrites m2Policy layout readProg M.empty hal readFn
   check ("pair-free vector access agrees and preserves the read: " ++ show (readErased,readTyped))
     (case (readErased,readTyped) of (Right a,Right b) -> a == b; _ -> False)
   check "a pair-free read cannot escape its binding"
-    (isLeft (Typed.planCore True layout (Function "badVector" [handle]
+    (isLeft (Typed.planCore Typed.allRewrites layout (Function "badVector" [handle]
       (ex pairTy (VectorReadPair Read.At [int 0] (local handle))))))
   check "vector read with the wrong index arity refuses"
-    (isLeft (Typed.planCore True layout (readFn {functionBody=ex tInt (LetPattern pairPat
+    (isLeft (Typed.planCore Typed.allRewrites layout (readFn {functionBody=ex tInt (LetPattern pairPat
       (ex pairTy (VectorReadPair Read.At [] (local handle))) (local element))})))
   let builder = Function "vectorBuilder" [] (ex (TFn tInt vecTy)
         (VectorBuild BuildEmpty (ex (TLayout tInt) (LayoutLiteral ""))))
-  check "vector layout and builder plan agree" (case Typed.planCore True layout builder of
+  check "vector layout and builder plan agree" (case Typed.planCore Typed.allRewrites layout builder of
     Right ([], body) -> body == app (builderRuntimeName BuildEmpty) [CStr ""]
     _ -> False)
 
-  -- slice 2: emission takes the typed function where the erased lowering
-  -- of the same function agrees, keeps the erased one where it does not
+  -- emission emits a function from the typed lowering it is handed, and
+  -- from nothing else: with lowerings handed over, a function that has none
+  -- is a compiler error; with none handed over (`Nothing`), the program is
+  -- Core to lower as it is.
   let mode = NativeMode PerFunction StrictOff "typed-probe" (Just (DirectRV W64 HartTp)) False noTune False True False False
       target = rv64 {tgtNative = Just mode}
       prog = M.singleton "pick" (["n"], pickErased)
-      typedOf fn = (either error id (Typed.lowerFn True (tgtPolicy target) layout prog M.empty (foreignEntries target) fn),
-                    either error id (Typed.planCore True layout fn))
-      emitWith typed = emitTypedProductProgramWithImports typed S.empty prog emptyProductParameters S.empty M.empty target False True []
+      typedOf fn = (either error id (Typed.lowerFn Typed.allRewrites (tgtPolicy target) layout prog M.empty (foreignEntries target) fn),
+                    either error id (Typed.planCore Typed.allRewrites layout fn))
+      emitWith typed = emitTypedProductProgramWithImports typed M.empty S.empty emptyProductParameters S.empty M.empty target False True []
         M.empty (publicSymbols S.empty) S.empty prog
-      good = emitWith (M.singleton "pick" (typedOf pick))
-      plain = emitWith M.empty
-      -- a typed function for a different body under the same name
-      wrong = emitWith (M.singleton "pick" (typedOf (pick {functionBody = ex tInt (MatchTail CaseMatch [local n]
-        [ Alternative [Pattern tInt "0" (IntegerPattern 0)] [] (int 1),
-          Alternative [Pattern tInt "m" (Bind m)] [BoolGuard (call tBool ">" [local m, int 5])] (local m) ]
-        (int 8))})))
-  check "emission takes the agreeing typed function" (tuTyped (emTypedUse good) == ["pick"] && null (tuDisagree (emTypedUse good)))
-  check "the typed function emits the same code" (emNative good == emNative plain)
-  check "a differing typed function is a disagreement and the erased code stays"
-    (map (\(f, _, _) -> f) (tuDisagree (emTypedUse wrong)) == ["pick"] && null (tuTyped (emTypedUse wrong)) && emNative wrong == emNative plain)
-  -- authoritative: a plan that is the Core handed to lowering is emitted
-  -- without lowering the erased Core; FPR_TYPED_LOWER_CHECK lowers both.
-  -- `zero` has no alias for the optimizer to substitute, and `planned` is
-  -- the program whose Core is its plan.
-  let zero = pick {functionBody = ex tInt (MatchTail CaseMatch [local n]
-        [Alternative [Pattern tInt "0" (IntegerPattern 0)] [] (int 1)] (int 7))}
-      planned = M.singleton "pick" (snd (typedOf zero))
-      emitPlanned tgt typed = emitTypedProductProgramWithImports typed S.empty planned emptyProductParameters S.empty M.empty tgt False True []
-        M.empty (publicSymbols S.empty) S.empty planned
-      comparing = target {tgtTypedCompare = True}
-      own = M.singleton "pick" (typedOf zero)
-      -- another function's native code under this plan
-      forged = M.singleton "pick" (fst (typedOf (pick {functionBody = int 8})), snd (typedOf zero))
-      plainPlanned = emitPlanned target M.empty
-  -- pick's erasure aliases its scrutinee; the optimizer substitutes the
-  -- alias, and so does the plan (normalizePlan)
-  check "a plan normalized as the optimizer normalizes is emitted directly" (tuDirect (emTypedUse good) == ["pick"])
-  check "a plan that is the lowered Core is emitted directly"
-    (tuDirect (emTypedUse (emitPlanned target own)) == ["pick"] && emNative (emitPlanned target own) == emNative plainPlanned)
-  check "the compare mode lowers both ways and emits the same code"
-    (tuTyped (emTypedUse (emitPlanned comparing own)) == ["pick"] && null (tuDirect (emTypedUse (emitPlanned comparing own)))
-      && emNative (emitPlanned comparing own) == emNative plainPlanned)
-  check "a direct function is not compared"
-    (tuDirect (emTypedUse (emitPlanned target forged)) == ["pick"] && emNative (emitPlanned target forged) /= emNative plainPlanned)
-  check "the compare mode reports a lowering that differs under the same plan"
-    (map (\(f, _, _) -> f) (tuDisagree (emTypedUse (emitPlanned comparing forged))) == ["pick"]
-      && emNative (emitPlanned comparing forged) == emNative plainPlanned)
+      good = emitWith (Just (M.singleton "pick" (typedOf pick)))
+      plain = emitWith Nothing
+      other = emitWith (Just (M.singleton "pick" (fst (typedOf (pick {functionBody = int 8})), snd (typedOf pick))))
+  check "emission takes the typed function" (tuTyped (emTypedUse good) == ["pick"] && null (tuCore (emTypedUse good)))
+  check "the typed function emits the same code as the Core's lowering" (emNative good == emNative plain)
+  check "Core handed over without lowerings is lowered as it is" (tuCore (emTypedUse plain) == ["pick"] && null (tuTyped (emTypedUse plain)))
+  check "the typed function is what is emitted, not the Core's lowering" (tuTyped (emTypedUse other) == ["pick"] && emNative other /= emNative plain)
+  missing <- try (evaluate (length (emNative (emitWith (Just M.empty)))))
+  check "a function without a typed lowering is a compiler error"
+    (case missing of Left (ErrorCall why) -> "no typed lowering stands for: pick" `isInfixOf` why; Right _ -> False)
 
   -- typed region bodies: LoopEntry, LoopInner, LoopCycle, ReceiveEntry, ReceiveThunk
   let cMark = R.Control (BinderId (Namespace "test") 50) "$mark" R.Mark
@@ -335,11 +329,64 @@ main = do
         (R.ReceiveThunk cState cTick [R.LiveSlot n 0] (R.Value (local n))) M.empty []
       regionAgrees name rf =
         let e = Lower.lowerFn m2Policy M.empty rProg M.empty rHal name (rProg M.! name)
-            t = Typed.lowerRegionFn True m2Policy layout rProg M.empty rHal rf
+            t = Typed.lowerRegionFn Typed.allRewrites m2Policy layout rProg M.empty rHal rf
          in sameFn e t
   check "LoopEntry region lowering agrees" (regionAgrees "loop" loopEntryRf)
   check "LoopInner region lowering agrees" (regionAgrees "$loop.in" loopInnerRf)
   check "LoopCycle region lowering agrees" (regionAgrees "$loop.cycle" loopCycleRf)
   check "ReceiveEntry region lowering agrees" (regionAgrees "recv" recvEntryRf)
   check "ReceiveThunk region lowering agrees" (regionAgrees "$recv.thunk" recvThunkRf)
-  putStrLn "LowerTyped: fib, guarded match tail, covered Bool case, and typed region bodies agree with erased lowering; refusals hold; emission takes agreeing typed functions and reports a differing one"
+  -- variant returns (Core.Typed.VariantReturns): a twin answers its
+  -- discriminant and fields as words, and a site reads them
+  let optT = TAp (TC "Opt") tInt
+      vLayout = Typed.Layout (`M.lookup` M.fromList [("True", (1, 1, 0)), ("False", (1, 0, 0)), ("None", (900, 0, 0)), ("Some", (900, 1, 1))])
+        ["True", "False", "None", "Some"] M.empty (const [])
+      key i = "%typed.binder.test." ++ show (i :: Int)
+      vFlag = binder 40 "flag" tBool
+      vA = binder 41 "a" tInt
+      vT = binder 42 "t" optT
+      vV = binder 43 "v" tInt
+      twinName = "$worker.ret2.$variant.pick"
+      twinFn = Function twinName [vA, vFlag]
+        (ex optT (If (local vFlag) (ex optT (Construct "Some" [local vA])) (global "None" optT)))
+      siteOf body = Function "look" [vA] (ex tInt (Let vT (ex optT (CodeCall (CodeId twinName) [] [local vA, ex tBool (BoolValue True)])) body))
+      someArm = Alternative [Pattern optT "Some" (ConstructorPattern "Some" [Pattern tInt "v" (Bind vV)])] [] (local vV)
+      noneArm = Alternative [Pattern optT "None" (ConstructorPattern "None" [])] [] (int 0)
+      lookFn = siteOf (ex tInt (Match CaseMatch [local vT] [someArm, noneArm]))
+      escapeFn = siteOf (call tInt "observe" [local vT])
+      unreadFn = siteOf (int 3)
+  check "variant twin: each constructor is the discriminant, its fields and zero padding"
+    (Typed.planCore Typed.noRewrites vLayout twinFn == Right ([key 41, key 40],
+      CIf (CVar (key 40)) (app "$product.pack2" [CMk 1 1 [], CVar (key 41)]) (app "$product.pack2" [CMk 1 0 [], CInt 0])))
+  check "variant site: a test reads the discriminant and a field the word after it"
+    (Typed.planCore Typed.noRewrites vLayout lookFn == Right ([key 41],
+      CLet (key 42) (app twinName [CVar (key 41), CMk 1 1 []])
+        (CIf (CTagEq 1 1 (CProj 0 (CVar (key 42)))) (CLet (key 43) (CProj 1 (CVar (key 42))) (CVar (key 43))) (CInt 0))))
+  check "variant site: a value read whole is refused" (isLeft (Typed.planCore Typed.noRewrites vLayout escapeFn))
+  check "variant site: a local not read keeps its words unread" (isRight (Typed.planCore Typed.noRewrites vLayout unreadFn))
+
+  -- vector kernel sites (Codegen.kernelSites on the plan): the emission's
+  -- decision, made on the erased form a plan node stands for, calls the
+  -- kernel with the plan nodes its arguments stand for, innermost first
+  let tVec = TAp (TC "Vector") tInt
+      vv = binder 50 "v" tVec
+      vecKey = "%typed.binder.test.50"
+      mapOf f x = call tVec "Vec.map" [global f (TFn tInt tInt), x]
+      scale = Function "scale" [vv] (mapOf "double" (mapOf "inc" (local vv)))
+      sites _ e = case e of
+        CApp (CApp (CVar "Vec.map") (CVar f)) a | f `elem` ["double", "inc"] -> Just ("k." ++ f, [a])
+        _ -> Nothing
+      kernels = Typed.allRewrites {Typed.rewriteKernels = Just sites}
+      kernelHal = M.fromList [("$vkernel:k." ++ f, Lower.Prim 1 (Just ("k." ++ f)) Nothing) | f <- ["double", "inc"]]
+  check "kernel sites: each vector operation calls its kernel, the inner one too"
+    (fmap snd (Typed.planCore kernels layout scale) == Right (app "$vkernel:k.double" [app "$vkernel:k.inc" [CVar vecKey]]))
+  check "kernel sites: without them the plan keeps the vector operations"
+    (fmap snd (Typed.planCore Typed.allRewrites layout scale) == Right (app "Vec.map" [CVar "double", app "Vec.map" [CVar "inc", CVar vecKey]]))
+  check "kernel sites: the typed lowering calls the kernels as the erased lowering does"
+    (let erased = app "$vkernel:k.double" [app "$vkernel:k.inc" [CVar "v"]]
+         prog = M.singleton "scale" (["v"], erased)
+     in case (Lower.lowerFn m2Policy M.empty prog M.empty kernelHal "scale" (["v"], erased),
+              Typed.lowerFn kernels m2Policy layout prog M.empty kernelHal scale) of
+          (Right a, Right b) -> show a == show b
+          _ -> False)
+  putStrLn "LowerTyped: fib, guarded match tail, covered Bool case, and typed region bodies agree with erased lowering; refusals hold; emission takes agreeing typed functions and reports a differing one; kernel sites"

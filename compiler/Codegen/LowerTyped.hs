@@ -10,9 +10,14 @@
 -- authoritative; optimized and ownership/region exemptions remain explicit.
 -- Pattern evaluation and failure order follow Core.Typed.Erase, with typed
 -- leaves and binder identities retained through planning.
-module Codegen.LowerTyped (lowerFn, planCore, lowerRegionFn, planRegionCore, Layout (..)) where
+module Codegen.LowerTyped (lowerFn, planCore, lowerRegionFn, planRegionCore, Layout (..), Rewrites (..), KernelSites, allRewrites, noRewrites) where
 
-import Compiler.DataLayout (tupWideBase)
+import Compiler.DataLayout (tupWideBase, smallTupleLayouts)
+import Core.Opt.PairReturns (productWorkerWidth)
+import Core.Syntax (packName)
+import Core.Typed.VariantReturns (isVariantTwin)
+import Control.Monad (guard)
+import qualified Data.Set as S
 import Core.Region.Syntax (Hook (..), hookName)
 import qualified Core.Region.Syntax as R
 import qualified Codegen.Lower as Lower
@@ -127,21 +132,8 @@ normalizePlan = go M.empty
       _ -> (n, pend)
     usedHere env here y = M.member y here || any (\v -> case M.lookup v env of Just (PRef y') -> y' == y; _ -> False) (M.keys here)
     counts e = M.fromListWith (+) [(k, 1 :: Int) | k <- keysInto e []]
-    keysInto e acc = case e of
-      PRef k -> k : acc
-      PApp _ as -> foldr keysInto acc as
-      PIf a b c -> keysInto a (keysInto b (keysInto c acc))
-      PLet _ a b -> keysInto a (keysInto b acc)
-      PEqInt a _ -> keysInto a acc
-      PTag _ _ a -> keysInto a acc
-      PMk _ _ fs -> foldr keysInto acc fs
-      PProj _ a -> keysInto a acc
-      PStrEq a _ -> keysInto a acc
-      PList xs -> foldr keysInto acc xs
-      PCall f as -> keysInto f (foldr keysInto acc as)
-      PLam _ b -> keysInto b acc
-      _ -> acc
-    occurs k e = k `elem` keysInto e []
+    keysInto = planKeys
+    occurs = planOccurs
     rw e = case e of
       PLet x a (PRef y) | x == y -> a
       PLet x a (PIf (PTag tid var (PRef y)) th el)
@@ -151,6 +143,200 @@ normalizePlan = go M.empty
       PIf (PLet x a c) th el
         | not (occurs x th), not (occurs x el) -> rw (PLet x a (rw (PIf c th el)))
       _ -> e
+
+planKeys :: TE -> [Key] -> [Key]
+planKeys e acc = case e of
+  PRef k -> k : acc
+  PApp _ as -> foldr planKeys acc as
+  PIf a b c -> planKeys a (planKeys b (planKeys c acc))
+  PLet _ a b -> planKeys a (planKeys b acc)
+  PEqInt a _ -> planKeys a acc
+  PTag _ _ a -> planKeys a acc
+  PMk _ _ fs -> foldr planKeys acc fs
+  PProj _ a -> planKeys a acc
+  PStrEq a _ -> planKeys a acc
+  PList xs -> foldr planKeys acc xs
+  PCall f as -> planKeys f (foldr planKeys acc as)
+  PLam _ b -> planKeys b acc
+  _ -> acc
+planOccurs :: Key -> TE -> Bool
+planOccurs k e = k `elem` planKeys e []
+
+-- Which of the erased optimizer's rewrites the plan is given, so that it
+-- stands for the Core that optimizer hands to lowering on this target.
+data Rewrites = Rewrites
+  { rewriteLets :: Bool -- Core.Opt.Normalize.normIn (Codegen.normalizesLiterals)
+  , rewriteStrings :: Bool -- the string building (Codegen.reuses)
+    -- the vector kernel sites emission rewrites (Codegen.kernelSites), last:
+    -- given only where the function has one
+  , rewriteKernels :: Maybe KernelSites
+  }
+
+-- A vector operation that calls a column kernel (Core.Opt.Vector.vecSpec):
+-- given the locals in scope and an erased expression, the kernel's symbol
+-- and its arguments, each one a part of the expression (or a literal).
+type KernelSites = S.Set String -> Core -> Maybe (String, [Core])
+
+allRewrites, noRewrites :: Rewrites
+allRewrites = Rewrites True True Nothing
+noRewrites = Rewrites False False Nothing
+
+
+rewritePlan :: Rewrites -> TE -> TE
+rewritePlan r = maybe id kernelPlan (rewriteKernels r) . (if rewriteStrings r then buildStringsPlan else id) . (if rewriteLets r then normalizePlan else id)
+
+-- Codegen.kernelSites on the plan, rule for rule: a vector operation whose
+-- callback has a column kernel calls the kernel (`$vkernel:SYM`, a
+-- primitive of the emission) with the arguments the kernel takes, every
+-- site, innermost arguments first. The decision is the emission's, made on
+-- the erased form each plan node stands for; a kernel argument is the plan
+-- node that stands for it.
+kernelPlan :: KernelSites -> TE -> TE
+kernelPlan sites = go S.empty
+  where
+    go bound t = case sites bound (toCore t) of
+      Just (sym, args) | Just as <- mapM (argument t) args -> PApp ("$vkernel:" ++ sym) (map (go bound) as)
+      _ -> descend bound t
+    descend bound t = case t of
+      PApp h as -> PApp h (map (go bound) as)
+      PIf a b c -> PIf (go bound a) (go bound b) (go bound c)
+      PLet k a b -> PLet k (go bound a) (go (S.insert (keyName k) bound) b)
+      PEqInt a i -> PEqInt (go bound a) i
+      PTag tid var a -> PTag tid var (go bound a)
+      PMk tid var fs -> PMk tid var (map (go bound) fs)
+      PProj i a -> PProj i (go bound a)
+      PStrEq a str -> PStrEq (go bound a) str
+      PList xs -> PList (map (go bound) xs)
+      PCall f as -> PCall (go bound f) (map (go bound) as)
+      PLam ks b -> PLam ks (go (foldr (S.insert . keyName) bound ks) b)
+      _ -> t
+    -- the node a kernel argument stands for; a literal argument (a dead
+    -- capture slot) is its own
+    argument t a = case [u | u <- planNodes t, toCore u == a] of
+      u : _ -> Just u
+      [] -> case a of
+        CInt n -> Just (PInt n)
+        _ -> Nothing
+    planNodes t = t : case t of
+      PApp _ as -> concatMap planNodes as
+      PIf a b c -> concatMap planNodes [a, b, c]
+      PLet _ a b -> planNodes a ++ planNodes b
+      PEqInt a _ -> planNodes a
+      PTag _ _ a -> planNodes a
+      PMk _ _ fs -> concatMap planNodes fs
+      PProj _ a -> planNodes a
+      PStrEq a _ -> planNodes a
+      PList xs -> concatMap planNodes xs
+      PCall f as -> concatMap planNodes (f : as)
+      PLam _ b -> planNodes b
+      _ -> []
+
+-- The erased optimizer's string building (tests/Core/Opt/Pipeline.hs keeps
+-- it as the oracle) on the plan, rule for rule: an
+-- interpolation or (+) chain becomes one runtime call over its pieces
+-- (docs/2026-12-05-PIPELINE-STEP-2.md).
+buildStringsPlan :: TE -> TE
+buildStringsPlan = go
+  where
+    go e = case collectChain e of
+      Just (ticks, leaves) ->
+        let built = case foldLits (map go leaves) of
+              [x] -> x
+              [a, b] -> PApp "strcat" [a, b]
+              xs@[_, _, _] -> PApp "$strcat3" (map unstr xs)
+              xs@[_, _, _, _] -> PApp "$strcat4" (map unstr xs)
+              xs -> PApp "$strcatT" [PMk (tupleTid (length xs)) 0 (map unstr xs)]
+         in wrapFuel ticks built
+      Nothing -> case e of
+        PApp h as -> PApp h (map go as)
+        PIf a b c -> PIf (go a) (go b) (go c)
+        PLet k a b -> PLet k (go a) (go b)
+        PEqInt a i -> PEqInt (go a) i
+        PTag tid var a -> PTag tid var (go a)
+        PMk tid var fs -> PMk tid var (map go fs)
+        PProj i a -> PProj i (go a)
+        PStrEq a str -> PStrEq (go a) str
+        PList xs -> PList (map go xs)
+        PCall f as -> PCall (go f) (map go as)
+        PLam ks b -> PLam ks (go b)
+        _ -> e
+    cat t = case t of
+      PApp "strcat" [a, b] -> Just (a, b)
+      PCall (PGlobal "strcat") [a, b] -> Just (a, b)
+      _ -> Nothing
+    isFuel t = case t of PTick -> True; _ -> False
+    stripFuel t = case t of
+      PLet k a rest | isFuel a, not (planOccurs k rest) -> let (ts, core) = stripFuel rest in ((k, a) : ts, core)
+      _ -> ([], t)
+    wrapFuel ts body = foldr (\(k, a) acc -> PLet k a acc) body ts
+    enough ls = length ls >= 3 || hasAdjLits ls
+    collectChain e = case chainFromRhs' e of
+      Just (ts, ls) | enough ls -> Just (ts, ls)
+      _ -> Nothing
+    -- a chain headed here: a strcat, or a single-use let that the next
+    -- strcat consumes on its left
+    chainFromRhs' e = case stripFuel e of
+      (ts, x) | Just (a, b) <- cat x ->
+        let (tsA, lsA) = chainArg a
+            (tsB, lsB) = chainArg b
+         in Just (ts ++ tsA ++ tsB, lsA ++ lsB)
+      (ts, PLet k rhs body)
+        | not (isFuel rhs),
+          Just (tsR, lsR) <- chainFromRhs rhs,
+          all (\(b, _) -> not (planOccurs b body)) tsR,
+          Just (tsB, lsB) <- consumeLeft k body ->
+            Just (ts ++ tsR ++ tsB, lsR ++ lsB)
+      _ -> Nothing
+    chainArg x = case chainFromRhs' x of
+      Just r -> r
+      Nothing -> ([], [x])
+    chainFromRhs rhs = case stripFuel rhs of
+      (ts, x) | Just (a, b) <- cat x ->
+        let (tsA, lsA) = chainArg a
+            (tsB, lsB) = chainArg b
+         in Just (ts ++ tsA ++ tsB, lsA ++ lsB)
+      (ts, PLet k r1 b1)
+        | not (isFuel r1),
+          Just (ts1, ls1) <- chainFromRhs r1,
+          all (\(b, _) -> not (planOccurs b b1)) ts1,
+          Just (ts2, ls2) <- consumeLeft k b1 ->
+            Just (ts ++ ts1 ++ ts2, ls1 ++ ls2)
+      -- a leading let of a value may move outside the combined call
+      (ts, PLet k r1 b1)
+        | not (isFuel r1),
+          isValue r1,
+          Just (ts2, ls2) <- chainFromRhs b1 ->
+            Just (ts ++ ((k, go r1) : ts2), ls2)
+      _ -> Nothing
+    isValue t = case t of
+      PRef _ -> True
+      PGlobal _ -> True
+      PInt _ -> True
+      PStr _ -> True
+      PLam _ _ -> True
+      _ -> False
+    consumeLeft k body = case stripFuel body of
+      (ts, x) | Just (PRef v, b) <- cat x, v == k, not (planOccurs k b) ->
+        let (tsB, lsB) = chainArg b in Just (ts ++ tsB, lsB)
+      (ts, PLet k2 rhs2 rest2)
+        | not (isFuel rhs2), not (planOccurs k rest2),
+          Just (tsR, lsR) <- consumeLeft k rhs2,
+          all (\(b, _) -> not (planOccurs b rest2)) tsR,
+          Just (tsRest, lsRest) <- consumeLeft k2 rest2 ->
+            Just (ts ++ tsR ++ tsRest, lsR ++ lsRest)
+      _ -> Nothing
+    foldLits (PStr a : PStr b : rest) = foldLits (PStr (a ++ b) : rest)
+    foldLits (x : rest) = x : foldLits rest
+    foldLits [] = []
+    hasAdjLits (PStr _ : PStr _ : _) = True
+    hasAdjLits (_ : rest) = hasAdjLits rest
+    hasAdjLits [] = False
+    unstr t = case t of
+      PApp "str" [x] -> x
+      PCall (PGlobal "str") [x] -> x
+      _ -> t
+    -- runtime/fpr.h: Tup2 4, Tup3 5, Tup4..Tup8 10..14, wider T_TUPN + n
+    tupleTid n | n == 2 = 4 | n == 3 = 5 | n <= 8 = n + 6 | otherwise = tupWideBase + n
 
 pLet :: Key -> TE -> TE -> TE
 pLet k a b = case a of
@@ -213,25 +399,25 @@ data V
 
 type TEnv = M.Map Key (VId, Ty)
 
-lowerFn :: Bool -> Policy -> Layout -> Prog -> M.Map String Int -> M.Map String Prim -> Function -> Either Reason Fn
+lowerFn :: Rewrites -> Policy -> Layout -> Prog -> M.Map String Int -> M.Map String Prim -> Function -> Either Reason Fn
 -- the Core the plan stands for (parameters and body): what the erased
 -- lowering would be given for the same function before any optimization
-planCore :: Bool -> Layout -> Function -> Either Reason ([String], Core)
+planCore :: Rewrites -> Layout -> Function -> Either Reason ([String], Core)
 planCore normalizes layout f = do
-  planned <- plan normalizes layout (functionBody f)
+  planned <- plan normalizes layout (functionName f) (functionBody f)
   pure (map (keyName . KBinder . binderId) (functionParameters f), toCore planned)
 
 lowerFn normalizes policy layout prog ext hal f = do
-  planned <- plan normalizes layout (functionBody f)
+  planned <- plan normalizes layout (functionName f) (functionBody f)
   lowerEntry policy M.empty prog ext hal (functionName f) (map binderName (functionParameters f)) $ \cx pvs ->
     lowerTail cx (M.fromList (zip (map (KBinder . binderId) (functionParameters f)) pvs)) planned
 
-planRegionCore :: Bool -> Layout -> R.Function -> Either Reason ([String], Core)
+planRegionCore :: Rewrites -> Layout -> R.Function -> Either Reason ([String], Core)
 planRegionCore normalizes layout rf = do
   planned <- planRegion normalizes layout rf
   pure (map (keyName . KBinder . R.parameterId) (R.functionParameters rf), toCore planned)
 
-lowerRegionFn :: Bool -> Policy -> Layout -> Prog -> M.Map String Int -> M.Map String Prim -> R.Function -> Either Reason Fn
+lowerRegionFn :: Rewrites -> Policy -> Layout -> Prog -> M.Map String Int -> M.Map String Prim -> R.Function -> Either Reason Fn
 lowerRegionFn normalizes policy layout prog ext hal rf = do
   planned <- planRegion normalizes layout rf
   lowerEntry policy M.empty prog ext hal (R.functionLabel rf) (map R.parameterName (R.functionParameters rf)) $ \cx pvs ->
@@ -240,11 +426,213 @@ lowerRegionFn normalizes policy layout prog ext hal rf = do
 -- Plan the whole body once, before lowering, with one supply of scrutinee
 -- names: the plan is pure, and erasure's fallback duplication lowers the same
 -- subtree more than once.
-plan :: Bool -> Layout -> Expr -> Either Reason TE
-plan normalizes layout body = (if normalizes then normalizePlan else id) . fst <$> planExpr layout 0 body
+plan :: Rewrites -> Layout -> String -> Expr -> Either Reason TE
+plan normalizes layout name body = fmap (rewritePlan normalizes) (planExpr layout 0 body >>= variantPlan layout name . fst)
 
-planRegion :: Bool -> Layout -> R.Function -> Either Reason TE
-planRegion normalizes layout rf = (if normalizes then normalizePlan else id) . fst <$> planRegionBody layout rf
+planRegion :: Rewrites -> Layout -> R.Function -> Either Reason TE
+planRegion normalizes layout rf = fmap (rewritePlan normalizes) (planRegionBody layout rf >>= variantPlan layout (R.functionLabel rf) . fst)
+
+-- Variant returns (Core.Typed.VariantReturns), before the let rewrites (a
+-- test of the let it encloses would otherwise swallow a site's local). A
+-- twin `$worker.retW.$variant.NAME` answers W words: the discriminant (a
+-- Bool for a sum of two constructors, the constructor's number otherwise),
+-- the constructor's fields, and zero for the words it has no field in. A
+-- let of a twin's call reads them: a test of the constructor reads the
+-- discriminant, a field its word. The erased Core.Opt.VariantReturns did
+-- the same, rule for rule, on erased Core.
+variantPlan :: Layout -> String -> TE -> Either Reason TE
+variantPlan layout name body = do
+  -- the sites first: a twin's result through a region exit becomes a let of
+  -- the callee's words, read by field only
+  read <- readVariants layout body
+  case productWorkerWidth name of
+    Just w | isVariantTwin name -> packVariants layout w read
+    _ -> pure read
+
+-- a call of a variant twin, as a function of the program or a code entry
+variantCall :: TE -> Maybe (String, Int, [TE])
+variantCall t = case t of
+  PApp h args | isVariantTwin h, Just w <- productWorkerWidth h -> Just (h, w, args)
+  PCall (PGlobal h) args | isVariantTwin h, Just w <- productWorkerWidth h -> Just (h, w, args)
+  _ -> Nothing
+
+-- the constructors of one type id: number -> field count
+variantsOfTid :: Layout -> Int -> M.Map Int Int
+variantsOfTid layout tid = M.fromList [(v, k) | c <- layoutConstructors layout, Just (t, v, k) <- [layoutConstructor layout c], t == tid]
+
+variantDiscriminant :: M.Map Int Int -> Int -> TE
+variantDiscriminant vs v
+  | M.size vs == 2 = PBool (v /= fst (M.findMin vs))
+  | otherwise = PInt (fromIntegral v)
+
+variantPack :: Int -> M.Map Int Int -> Int -> [TE] -> TE
+variantPack w vs v fields = PApp (packName w) (variantDiscriminant vs v : fields ++ replicate (w - 1 - length fields) (PInt 0))
+
+-- A twin's results become its words: a constructor of the sum, written in
+-- place, applied as a function, nullary or written over a cell, is packed; a
+-- twin's call answers its words already; a result through a call region's
+-- exit has its words copied out together (variantRegion). Anything else is
+-- a twin the typed stage should not have made.
+packVariants :: Layout -> Int -> TE -> Either Reason TE
+packVariants layout w = go S.empty
+  where
+    go words e = case e of
+      PLet k a b
+        | Just _ <- variantCall a -> PLet k a <$> go (S.insert k words) b
+        | otherwise -> PLet k a <$> go words b
+      PIf c a b -> PIf c <$> go words a <*> go words b
+      PErr _ -> pure e
+      PRef k | S.member k words -> pure e
+      PMk tid v fs | Just vs <- ofSum tid v (length fs) -> pure (variantPack w vs v fs)
+      PGlobal g | Just (tid, v, 0) <- layoutConstructor layout g, Just vs <- ofSum tid v 0 -> pure (variantPack w vs v [])
+      PApp g fs | Just (tid, v, k) <- layoutConstructor layout g, k == length fs, Just vs <- ofSum tid v k -> pure (variantPack w vs v fs)
+      PApp "$reuse.fresh" [_, x] -> go words x
+      PApp leave [PRef tok, x] | leave == hookName CallLeave -> go words x >>= variantRegion w tok (KFact (keyName tok ++ "$forward"))
+      _ | Just (_, w', _) <- variantCall e, w' == w -> pure e
+      _ -> Left ("typed lowering: a result of variant twin of width " ++ show w ++ " that is not of its sum")
+    ofSum tid v k = let vs = variantsOfTid layout tid in
+      if M.lookup v vs == Just k && not (M.null vs) && 1 + maximum (M.elems vs) == w then Just vs else Nothing
+
+-- Core.Opt.VariantReturns.regionResult on the plan: the pending region's
+-- exit runs once. A word that is a literal, or a repeat of an earlier word's
+-- local, crosses the close as it is; one live word goes through the exit
+-- itself; several are copied out of an active region together in a tuple.
+variantRegion :: Int -> Key -> Key -> TE -> Either Reason TE
+variantRegion w tok result call = do
+  let leave x = PApp (hookName CallLeave) [PRef tok, x]
+      saved = KFact (keyName result ++ "$saved")
+      direct = PLet saved (leave (PInt 0)) (PRef result)
+      static t = case t of
+        PStr _ -> True
+        PInt _ -> True
+        PBool _ -> True
+        PMk _ _ [] -> True
+        _ -> False
+      representatives = case call of
+        PApp m fields | m == packName w, length fields == w ->
+          [(i, representative i field fields) | (i, field) <- zip [0 ..] fields, not (static field)]
+        _ -> [(i, i) | i <- [1 .. w - 1]]
+      representative i field fields = case field of
+        PRef k -> maybe i id (lookup k [(k', j) | (j, PRef k') <- zip [0 ..] (take i fields)])
+        _ -> i
+      live = [i | (i, j) <- representatives, i == j]
+      original i = PProj i (PRef result)
+      pack = PApp (packName w)
+      positions = [(i, slot) | (i, j) <- representatives, Just slot <- [lookup j (zip live [0 :: Int ..])]]
+      rebuild i = maybe (original i) (\slot -> PProj slot (PRef saved)) (lookup i positions)
+  close <- case live of
+    [] -> pure direct
+    [i] -> pure (PLet saved (leave (original i)) (pack [if lookup j positions == Just 0 then PRef saved else original j | j <- [0 .. w - 1]]))
+    _ -> do
+      (tid, v, _) <- maybe (Left "typed lowering: no tuple layout for a variant region exit") Right (M.lookup ("Tup" ++ show (length live)) smallTupleLayouts)
+      let copied = PLet saved (leave (PMk tid v (map original live))) (pack (map rebuild [0 .. w - 1]))
+      pure (PIf (PApp "$callActive" [PRef tok]) copied direct)
+  pure (PLet result call close)
+
+-- The sites: a let of a twin's call, its local read only by tests of the
+-- sum's constructors and by fields they make known (Core.Opt.VariantReturns
+-- .reader). Under a call region the exit's words are copied out first
+-- (variantRegion) and the region's token is bound in front.
+readVariants :: Layout -> TE -> Either Reason TE
+readVariants layout = go
+  where
+    go e = case e of
+      PLet t rhs body | Just rewritten <- site t rhs body -> rewritten
+      PLet k a b -> PLet k <$> go a <*> go b
+      PApp h as -> PApp h <$> mapM go as
+      PIf a b c -> PIf <$> go a <*> go b <*> go c
+      PEqInt a i -> (`PEqInt` i) <$> go a
+      PTag tid v a -> PTag tid v <$> go a
+      PMk tid v fs -> PMk tid v <$> mapM go fs
+      PProj i a -> PProj i <$> go a
+      PStrEq a str -> (`PStrEq` str) <$> go a
+      PList xs -> PList <$> mapM go xs
+      PCall f as -> PCall <$> go f <*> mapM go as
+      PLam ks b -> PLam ks <$> go b
+      _ -> pure e
+    site t rhs body = case rhs of
+      PLet x a rest | not (planOccurs x body), Just inner <- site t rest body -> Just (PLet x <$> go a <*> inner)
+      PApp leave [PRef tok, call] | leave == hookName CallLeave, Just (_, w, _) <- variantCall call -> Just $ do
+        call' <- go call
+        let packet = KFact (keyName t ++ "$packet")
+        body' <- reading w t body
+        exit <- variantRegion w tok packet call'
+        PLet t exit <$> go body'
+      _ | Just (_, w, _) <- variantCall rhs -> Just $ do
+        rhs' <- go rhs
+        body' <- reading w t body
+        PLet t rhs' <$> go body'
+      _ -> Nothing
+    -- a local the body does not read is left as it is: its words are bound
+    -- and not read
+    reading w t body
+      | not (planOccurs t body) = pure body
+      | otherwise = case firstTag t body of
+          Nothing -> Left "typed lowering: a variant site read without a test of its constructor"
+          Just tid -> do
+            let vs = variantsOfTid layout tid
+            when (M.null vs || 1 + maximum (M.elems vs) /= w) (Left "typed lowering: a variant site whose sum does not fit its twin")
+            maybe (Left "typed lowering: a variant site read other than by its constructor's tests and fields") Right (variantReader vs tid t body)
+    firstTag t e = case e of
+      PTag tid _ (PRef x) | x == t -> Just tid
+      PLet a (PRef x) b | x == t -> firstTag t (rekey a t b)
+      _ -> foldr (\c acc -> maybe acc Just (firstTag t c)) Nothing (planChildren e)
+
+planChildren :: TE -> [TE]
+planChildren e = case e of
+  PApp _ as -> as
+  PIf a b c -> [a, b, c]
+  PLet _ a b -> [a, b]
+  PEqInt a _ -> [a]
+  PTag _ _ a -> [a]
+  PMk _ _ fs -> fs
+  PProj _ a -> [a]
+  PStrEq a _ -> [a]
+  PList xs -> xs
+  PCall f as -> f : as
+  PLam _ b -> [b]
+  _ -> []
+
+-- The words read in place of the value: tests of the constructor read the
+-- discriminant, decided where an enclosing test already decided it; a field
+-- reads the word after the discriminant, only where every constructor still
+-- possible has it. Another name for the local is the local.
+variantReader :: M.Map Int Int -> Int -> Key -> TE -> Maybe TE
+variantReader variants tid t = go variants
+  where
+    tag = PProj 0 (PRef t)
+    test v
+      | M.size variants == 2 = PTag 1 (if v == fst (M.findMin variants) then 0 else 1) tag
+      | otherwise = PEqInt tag (fromIntegral v)
+    go possible e = case e of
+      PRef x | x == t -> Nothing
+      PIf (PTag tid' v (PRef x)) a b | x == t -> do
+        guard (tid' == tid)
+        case M.lookup v possible of
+          Nothing -> go possible b
+          Just k
+            | M.size possible == 1 -> go possible a
+            | otherwise -> PIf (test v) <$> go (M.singleton v k) a <*> go (M.delete v possible) b
+      PTag tid' v (PRef x) | x == t -> do
+        guard (tid' == tid)
+        pure $ if M.notMember v possible then PBool False else if M.size possible == 1 then PBool True else test v
+      PProj i (PRef x) | x == t -> do
+        guard (i >= 0 && all (> i) possible)
+        pure (PProj (i + 1) (PRef t))
+      PLet a (PRef x) b | x == t -> go possible (rekey a t b)
+      PLam ks b | planOccurs t b -> Nothing
+                | otherwise -> pure (PLam ks b)
+      PApp h as -> PApp h <$> mapM (go possible) as
+      PIf a b c -> PIf <$> go possible a <*> go possible b <*> go possible c
+      PLet k a b -> PLet k <$> go possible a <*> go possible b
+      PEqInt a i -> (`PEqInt` i) <$> go possible a
+      PTag tid' v a -> PTag tid' v <$> go possible a
+      PMk tid' v fs -> PMk tid' v <$> mapM (go possible) fs
+      PProj i a -> PProj i <$> go possible a
+      PStrEq a str -> (`PStrEq` str) <$> go possible a
+      PList xs -> PList <$> mapM (go possible) xs
+      PCall f as -> PCall <$> go possible f <*> mapM (go possible) as
+      _ -> pure e
 
 planRegionBody :: Layout -> R.Function -> Either Reason (TE, Int)
 planRegionBody layout rf = case R.functionBody rf of
@@ -253,7 +641,8 @@ planRegionBody layout rf = case R.functionBody rf of
   R.LoopEntry eager inner ps mark seqn ->
     let kSeq = KBinder (R.controlId seqn)
         kMark = KBinder (R.controlId mark)
-        seqExpr = if eager then PApp (hookName Open) [PApp (hookName SequenceNumber) [PInt 0]]
+        seqExpr = marked (R.mutationBits inner Nothing) $
+                  if eager then PApp (hookName Open) [PApp (hookName SequenceNumber) [PInt 0]]
                   else PApp (hookName SequenceNumber) [PInt 0]
      in pure (PLet kSeq seqExpr
           (PLet kMark (PApp (hookName PoolMark) [PInt 0])
@@ -277,9 +666,11 @@ planRegionBody layout rf = case R.functionBody rf of
         slot i = case lookup i (zip changing [0 :: Int ..]) of
           Nothing -> PRef (KBinder (binderId (ps !! i)))
           Just k -> if length changing == 1 then PRef kPacked else PProj k (PRef kPacked)
-     in pure (PLet kPacked (PApp (hookName Cycle) [PRef kSeq, packStateTE [PRef (KBinder (binderId (ps !! i))) | i <- changing]])
+        -- a loop that writes its state in place says so, and which component
+        seqNow = marked (R.mutationBits inner (Just changing)) (PRef kSeq)
+     in pure (PLet kPacked (PApp (hookName Cycle) [seqNow, packStateTE [PRef (KBinder (binderId (ps !! i))) | i <- changing]])
           (PLet kMark2 (PApp (hookName PoolMark) [PInt 0])
-            (PApp inner ([slot i | i <- [0 .. length ps - 1]] ++ [PRef kMark2, PRef kSeq]))), 2)
+            (PApp inner ([slot i | i <- [0 .. length ps - 1]] ++ [PRef kMark2, seqNow]))), 2)
   R.ReceiveEntry helper ps live ->
     pure (PApp (hookName ReceiveLoop)
       [PCall (PGlobal helper) [packStateTE [PRef (KBinder (binderId (ps !! i))) | i <- live]], PInt (fromIntegral (length live))], 0)
@@ -292,6 +683,10 @@ planRegionBody layout rf = case R.functionBody rf of
           R.LiveSlot b i -> PLet (KBinder (binderId b)) (if count == 1 then PRef kState else PProj i (PRef kState)) rest
     pure (foldr one result slots, n1)
   R.ReceiveLocal flow -> planFlow layout True Nothing 0 flow
+
+-- the sequence number of a region whose loop writes its state in place
+marked :: Maybe Integer -> TE -> TE
+marked bits seqValue = maybe seqValue (\k -> PApp "bor" [seqValue, PInt k]) bits
 
 packStateTE :: [TE] -> TE
 packStateTE [] = PInt 0
@@ -428,6 +823,29 @@ planExpr layout = go
         (b, n1) <- go n base
         (v, n2) <- go n1 value
         pure (PApp "$trmc.setTail" [b, v], n2)
+      -- a product built over a local's cell, as erasure marks it
+      ReuseCell root x -> do
+        (x', n1) <- go n x
+        let over c = case c of
+              PLet k a b -> PLet k a <$> over b
+              PIf t a b -> PIf t <$> over a <*> over b
+              PErr _ -> pure c
+              PMk _ _ (_ : _) -> pure (PApp "$reuse.fresh" [PRef (KBinder root), c])
+              _ -> Left "typed lowering: reuse of a value that is not written in place"
+        built <- over x'
+        pure (built, n1)
+      -- a local pack, as erasure marks it: each product of the tree is its
+      -- fields in registers (lowerBind gives the tree one join)
+      LocalPack x -> do
+        (x', n1) <- go n x
+        let over c = case c of
+              PLet k a b -> PLet k a <$> over b
+              PIf t a b -> PIf t <$> over a <*> over b
+              PErr _ -> pure c
+              PMk _ _ fs | length fs >= 2, length fs <= 8 -> pure (PApp (packName (length fs)) fs)
+              _ -> Left "typed lowering: a local pack that does not end in products"
+        packed <- over x'
+        pure (packed, n1)
       Let p a b -> do
         (a', n1) <- go n a
         (b', n2) <- go n1 b
@@ -745,6 +1163,8 @@ formName = \case
   CallRegion _ -> "call region"
   ListBuilder {} -> "list builder"
   SetField {} -> "field store"
+  ReuseCell {} -> "cell reuse"
+  LocalPack {} -> "local pack"
   _ -> "node"
 
 -- A primitive application other than the integer operators (slice 3c) is
@@ -794,6 +1214,9 @@ toCore t = case t of
 lowerTail :: Cx -> TEnv -> TE -> L ()
 lowerTail cx env expr = ended (go expr) >> pure ()
   where
+    go te
+      -- a twin's words: a pack, or a local that holds them
+      | TProduct _ <- cxResult cx, inWords te = Lower.lowerTail cx (coreEnv env) (toCore te)
     go te = case view te of
       VCore -> Lower.lowerTail cx (coreEnv env) (toCore te)
       VLet k a b -> lowerBind cx env k a >>= \env' -> lowerTail cx env' b
@@ -815,6 +1238,8 @@ lowerTail cx env expr = ended (go expr) >> pure ()
             (env', core) <- delegate cx env h args
             Lower.lowerTail cx env' core
       VApp h args@(_ : _)
+        | Just c <- calleeOf cx h (length args), h /= cxSelf cx, Lower.wholeFor (cxResult cx) (calleeResult c) ->
+            lowerVal cx env te >>= Lower.unpackProduct cx (coreEnv env) (cxResult cx) >>= close . TRetProduct
         | Just c <- calleeOf cx h (length args) -> do
             as <- mapM (lowerVal cx env) args
             if h == cxSelf cx
@@ -830,9 +1255,26 @@ lowerTail cx env expr = ended (go expr) >> pure ()
         v <- coerce r (cxResult cx)
         close (TRet v)
 
+    inWords te = case te of
+      PApp h _ -> "$product.pack" `isPrefixOf` h
+      PRef k | Just (_, TProduct _) <- M.lookup k env -> True
+      _ -> False
+
 lowerBind :: Cx -> TEnv -> Key -> TE -> L TEnv
 lowerBind cx env k a = case view a of
-  VVar y | Just b <- M.lookup y env -> pure (M.insert k b env)
+  VVar y | Just b <- M.lookup y env -> pure $ case snd b of
+    -- another name for a product answered in registers names its words too
+    TProduct n -> M.union (M.fromList
+      [(KFact (Lower.productField (keyName k) i), value) | i <- [0 .. n - 1], Just value <- [M.lookup (KFact (Lower.productField (keyName y) i)) env]]) (M.insert k b env)
+    _ -> M.insert k b env
+  -- A call of a product twin answers its fields in registers: the words are
+  -- bound under the names the shared lowering reads projections from.
+  _ | Just _ <- Lower.productWidth cx (coreEnv env) (toCore a) -> do
+        let name = keyName k
+        env' <- Lower.lowerBind cx (coreEnv env) name (toCore a)
+        value <- maybe (refuse "internal: a product binding without its value") pure (M.lookup name env')
+        let facts = M.fromList [(KFact f, v) | (f, v) <- M.toList env', (name ++ "$result") `isPrefixOf` f]
+        pure (M.insert k value (M.union facts env))
   _ | Just access <- Lower.vectorAccess cx (coreEnv env) (toCore a) -> do
         (env', result) <- Lower.lowerVector cx (coreEnv env) access
         let facts = M.fromList [(KFact f, v) | (f, v) <- M.toList env', "\0vector." `isPrefixOf` f]
@@ -855,6 +1297,8 @@ lowerVal cx env te = case view te of
   VBool b -> nullaryValue 1 (if b then 1 else 0)
   VErr msg -> close (TUnreachable msg) >> throwError ()
   VTick -> when (polFuel (cxPolicy cx)) (emitDo OSafepoint) >> nullaryValue 0 0
+  -- no cell to test: the twin answers the one shape the pattern names (Codegen.Lower)
+  VTag _ _ c | VVar k <- view c, Just (_, TProduct _) <- M.lookup k env -> nullaryValue 1 1
   VTag 1 variant c -> do
     value@(x, ty) <- lowerVal cx env c
     p <- case (ty, variant) of

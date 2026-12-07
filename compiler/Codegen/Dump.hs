@@ -29,7 +29,6 @@ dumpFn fn =
       OBoxedFloat width bits -> "boxed-float" ++ show (widthBits width) ++ " " ++ show bits
       OBigInt n -> "bigint " ++ show n
       OMake t c fs -> "make " ++ show t ++ ":" ++ show c ++ args fs
-      OMakeSpine v fs -> "make-spine " ++ value v ++ args fs
       OReuse t c r fs -> "reuse " ++ value r ++ " as " ++ show t ++ ":" ++ show c ++ args fs
       OAddress v -> "address " ++ value v
       OVectorView part v -> "vector.view " ++ show part ++ " " ++ value v

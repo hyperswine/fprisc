@@ -20,11 +20,20 @@
 -- between two ticks stays bounded by the body: an inlined callee is
 -- non-recursive, and a call that was not inlined ticks at its own entry.
 -- A non-recursive function keeps every tick, so fuel still counts calls.
-module Codegen.Placement (placeTicks, tickBodyBound) where
+--
+-- A function and its return twins (`$worker.retN.NAME`, and the variant
+-- twin `$worker.retN.$variant.NAME`: Core.Typed.ProductReturns,
+-- Core.Typed.VariantReturns) are one function answering two ways. A
+-- recursive call the twins pass redirects goes from the function to its
+-- twin, so a call of the twin is a call of the function itself here.
+module Codegen.Placement (placeTicks, placeTicksWith, tickBodyBound) where
 
 import Codegen.ControlFlow
+import Codegen.Summary
 import Codegen.IR
 import Codegen.Policy
+import Data.Char (isDigit)
+import Data.List (stripPrefix)
 import qualified Data.Set as S
 
 -- The body bound the batched tick had on Core (Core.Opt.Ticks, 1024 Core
@@ -35,7 +44,11 @@ tickBodyBound :: Int
 tickBodyBound = 1024
 
 placeTicks :: Policy -> Fn -> Fn
-placeTicks policy fn
+placeTicks policy = placeTicksWith policy . summarize
+
+-- with the function's shared facts (Codegen.Summary)
+placeTicksWith :: Policy -> Summary -> Fn
+placeTicksWith policy summary
   | not (polFuel policy && polTickBatch policy) = fn
   -- nothing to place: no tick beyond the entry's (the CFG analysis below is
   -- paid only by functions that inlined a callee)
@@ -48,10 +61,11 @@ placeTicks policy fn
   | all stillTicks loops = fn {fnBlocks = stripped}
   | otherwise = fn
   where
+    fn = summaryFn summary
     blocks = fnBlocks fn
-    loops = naturalLoops fn (analyze fn)
+    loops = summaryLoops summary
     jumpsToEntry = or [target == fnEntry fn | b <- blocks, (target, _) <- termSuccs (bTerm b)]
-    self c = calleeName c == fnName fn
+    self c = family (calleeName c) == family (fnName fn)
     callees op = case op of OCall c _ -> [c]; OCallProduct c _ -> [c]; _ -> []
     selfCall = or ([self c | b <- blocks, Instr _ op <- bInstrs b, c <- callees op]
                    ++ [self c | b <- blocks, TTailCall c _ <- [bTerm b]])
@@ -74,3 +88,10 @@ placeTicks policy fn
     -- the contract after the strip: every cycle still contains a tick
     stillTicks l = or [charges op | b <- stripped, S.member (bId b) (loopBlocks l), Instr _ op <- bInstrs b]
     charges op = case op of OSafepoint -> True; OSafepointN n -> n > 0; _ -> False
+
+-- the function a return twin answers for; any other name is its own
+family :: String -> String
+family name = case stripPrefix "$worker.ret" name of
+  Just rest | (_ : _, '.' : inner) <- span isDigit rest, not (null inner) ->
+    maybe inner id (stripPrefix "$variant." inner)
+  _ -> name

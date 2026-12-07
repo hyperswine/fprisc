@@ -15,10 +15,11 @@
 -- leaves through the original exits. That needs every value the loop
 -- defines to leave it as a block argument (no use outside the loop), and
 -- the strings and limits to be defined outside the loop, dominating it.
-module Codegen.StringScan (versionScan) where
+module Codegen.StringScan (versionScan, versionScanWith) where
 
 import Codegen.IR
 import Codegen.ControlFlow
+import Codegen.Summary
 import Data.List (find, nub)
 import Data.Maybe (listToMaybe, mapMaybe)
 import qualified Data.Map.Strict as M
@@ -27,16 +28,21 @@ import qualified Data.Set as S
 -- One small counted loop per function and one unit-stride index; deliberate
 -- size limits bound the code growth (the whole body is copied once).
 versionScan :: Fn -> Fn
-versionScan fn
+versionScan = versionScanWith . summarize
+
+-- with the function's shared facts (Codegen.Summary)
+versionScanWith :: Summary -> Fn
+versionScanWith summary
   -- most functions read no String bytes: no analysis for them
   | null [() | b <- fnBlocks fn, Instr _ (OLoadByte _ 16) <- bInstrs b] = fn
   | otherwise = maybe fn build candidate
   where
+    fn = summaryFn summary
     blocks = fnBlocks fn
     byId = M.fromList [(bId b,b) | b <- blocks]
     defs = M.fromList [(v,(bId b,op)) | b <- blocks, Instr (Just (v,_)) op <- bInstrs b]
     op v = snd <$> M.lookup v defs
-    flow = analyze fn
+    flow = summaryFlow summary
     dom a b = S.member a (M.findWithDefault S.empty b (dominators flow))
     rawOf p v = v == p || op v == Just (OUntag p)
     -- where a value is made: an instruction's block or a parameter's
@@ -45,7 +51,7 @@ versionScan fn
     zero v = op v == Just (OConstInt 0)
     address s a = op a == Just (OAddress s)
     lengthOf s v = case op v of Just (OLoad TInt a 8) -> address s a; _ -> False
-    loops = naturalLoops fn flow
+    loops = summaryLoops summary
     candidate = case loops of
       [loop] | loopPreheader loop == Just (fnEntry fn) -> candidateFor True loop
       _ -> listToMaybe (mapMaybe (candidateFor False) innermost)

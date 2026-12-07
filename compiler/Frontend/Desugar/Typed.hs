@@ -5,8 +5,7 @@ module Frontend.Desugar.Typed
   (CheckedPlans,prepareChecked,checkedNames,checkedDeclines,checkedCallArities,
    CheckedUnit,selectCheckedUnit,checkedUnitTops,checkedUnitNames,
    SpecializedSource,specializeCheckedSource,specializedTops,checkedTransportCatalog,
-   SourceSelection,selectionProgram,selectionCompatibility,selectionConstructors,Compatibility,
-   compatibilityClauses,compatibilityReason,compatibilityDeclaration,selectUnit,selectSpecialized,selectClauses) where
+   SourceSelection,selectionProgram,selectionConstructors,selectUnit,selectSpecialized,selectClauses) where
 import Core.Identity
 import qualified Type.Syntax as Calling
 import Core.Typed.Parametric (Catalog(..))
@@ -409,48 +408,39 @@ prepareChecked result = do
       Interpolation ps->[x | Right (_,x)<-ps]; RenderApplication f _ a->[f,a]
       _->[]
 
--- A checked semantic program and explicit compatibility-only clauses. The
--- latter have no borrowed typed annotations and never enter typed transforms.
-data Compatibility=Compatibility [([SPat],[SGuard],SExpr)] String (Maybe Calling.Calling)
-compatibilityClauses (Compatibility cs _ _)=cs
-compatibilityReason (Compatibility _ why _)=why
-compatibilityDeclaration (Compatibility _ _ declaration)=declaration
--- A checked source declaration survives deferred body lowering only for the
--- exact source clauses it checked. Changed compatibility bodies cannot borrow
--- either typed expression evidence or their original declaration.
-compatibilityFor plans name clauses why=Compatibility clauses why declaration
-  where
-    originals=M.fromList (sourceGroups (Struct.erasePSig (planSource plans)))
-    declaration=case M.lookup name originals of
-      Just expected | encode clauses==encode expected->M.lookup name (planDeclarations plans)
-      _->Nothing
-data SourceSelection=SourceSelection Program.Program (M.Map String Compatibility) (S.Set String)
-selectionProgram (SourceSelection p _ _)=p
-selectionCompatibility (SourceSelection _ cs _)=cs
-selectionConstructors (SourceSelection _ _ ns)=ns
+-- A checked semantic program. Every selected owner has a typed plan: there
+-- is no second lowering to fall back on, so a declined owner is an error that
+-- names the owner and the reason.
+data SourceSelection=SourceSelection Program.Program (S.Set String)
+selectionProgram (SourceSelection p _)=p
+selectionConstructors (SourceSelection _ ns)=ns
+
+refuseDeclined :: M.Map String String -> Either String ()
+refuseDeclined declined=unless (M.null declined)
+  (Left (unlines ["typed source: "++name++" has no typed plan: "++why | (name,why)<-M.toAscList declined]))
 
 selectUnit :: S.Set String -> CheckedUnit -> Either String SourceSelection
 selectUnit constructors (CheckedUnit plans _ names)=do
   let owned=M.restrictKeys (planEntries plans) names
   requirePlanned plans (names S.\\ M.keysSet owned)
   assemble constructors plans (Specialize.globalSchemes (planSpecialization plans)) (callingArities plans)
-    (M.mapWithKey (lowerPlan plans) owned) M.empty
+    (M.mapWithKey (lowerPlan plans) owned)
 
 requirePlanned plans missing=unless (S.null missing) (Left (unlines
   [name++": "++M.findWithDefault "no checked source plan" name declines | name<-S.toAscList missing]))
   where declines=M.fromList (checkedDeclines plans)
 
--- Compatibility callers may submit changed clauses; exact evidence ownership
--- decides whether they can enter the checked program. Native owned callers use
--- selectUnit/selectSpecialized and cannot replace a checked source body.
+-- Callers may submit clauses; exact evidence ownership decides whether they
+-- enter the checked program. Clauses that differ from the checked owner are
+-- refused.
 selectClauses :: S.Set String -> CheckedPlans -> [STop] -> Either String SourceSelection
 selectClauses constructors plans tops=do
   let groups=sourceGroups tops
       typed=M.fromList [(name,f) | group@(name,_)<-groups,Just f<-[typedFunction plans group]]
       declined=M.fromList (checkedDeclines plans)
-      fallback=M.fromList [(name,compatibilityFor plans name clauses (M.findWithDefault "clauses differ from the checked owner" name declined))
-        | (name,clauses)<-groups,name `M.notMember` typed]
-  assemble constructors plans (Specialize.globalSchemes (planSpecialization plans)) (callingArities plans) typed fallback
+  refuseDeclined (M.fromList [(name,M.findWithDefault "clauses differ from the checked owner" name declined)
+    | (name,_)<-groups,name `M.notMember` typed])
+  assemble constructors plans (Specialize.globalSchemes (planSpecialization plans)) (callingArities plans) typed
 
 selectSpecialized :: S.Set String -> SpecializedSource -> S.Set String -> Either String SourceSelection
 selectSpecialized constructors (SpecializedSource checked legacy specialized _) selected=do
@@ -471,9 +461,9 @@ selectSpecialized constructors (SpecializedSource checked legacy specialized _) 
       missingHelpers=S.intersection legacyOnly (S.unions (map (globalRefs . T.functionBody) (M.elems wanted)))
   requirePlanned checked fallbackSource
   unless (S.null missingHelpers) (Left ("structure expansion lacks checked definitions: "++unwords (S.toAscList missingHelpers)))
-  assemble constructors checked (Specialize.callingSchemes specialized) arities wanted M.empty
+  assemble constructors checked (Specialize.callingSchemes specialized) arities wanted
 
-assemble constructors plans schemas arities typed compatibility=do
+assemble constructors plans schemas arities typed=do
   -- Value lookup prefers source bindings to constructors. Keep layout
   -- authority for patterns, but do not manufacture a conflicting value stub.
   let valueBindings=S.fromList [n | TBind n _ _ _<-planSource plans]
@@ -488,8 +478,7 @@ assemble constructors plans schemas arities typed compatibility=do
       peel _=0
       ownArities=M.map (length . T.functionParameters) functions `M.union` constructorArities `M.union` arities
   input<-Program.programWithAssumptions (planNamespace plans) (planTypes plans) schemas ownArities functions (planAssumptions plans)
-  unless (S.null (M.keysSet functions `S.intersection` M.keysSet compatibility)) (Left "typed source: checked/compatibility owner collision")
-  pure (SourceSelection input compatibility (M.keysSet generated))
+  pure (SourceSelection input (M.keysSet generated))
 
 constructorDefinition plans name=maybe (Left ("typed source: missing constructor schema "++name)) Right
   (constructorFunction (planNamespace plans) (planTypes plans) name)

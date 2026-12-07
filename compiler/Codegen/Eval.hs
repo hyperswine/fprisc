@@ -10,7 +10,6 @@
 -- a coverage gap or a compiler bug, never a program behaviour.
 module Codegen.Eval (RV (..), Event (..), Failure (..), Outcome (..), evalProgram, evalProgramWidth, rvBool, rvUnit) where
 
-import Compiler.DataLayout (storedListTid,storedListVariant)
 import Codegen.IR
 import Codegen.Target.Common (utf8Bytes)
 import Control.Monad (foldM, when, unless, replicateM_)
@@ -151,12 +150,6 @@ callFn width program name args = do
           fs <- mapM (val env) fields
           event (EvAllocate (fnName fn) tid variant fs)
           pure (Just (VVal (RObj tid variant fs)))
-        OMakeSpine ordinal fields -> do
-          tag <- int env ordinal
-          fs <- mapM (val env) fields
-          let variant=storedListVariant (length fs-1) (fromInteger (tag .&. 0x1fffffff))
-          event (EvAllocate (fnName fn) storedListTid variant fs)
-          pure (Just (VVal (RObj storedListTid variant fs)))
         -- value semantics: the reused object is the new value (the old one
         -- is consumed; no program can observe the difference)
         OReuse tid variant root fields -> do

@@ -1,6 +1,6 @@
 {-# LANGUAGE LambdaCase #-}
 -- Runtime layout vocabulary shared by native lowering and compatibility APIs.
-module Compiler.DataLayout (Layouts(..), builtinCons, fnv32, tidFor, collectCons, collectRawFields, collectI64Fields, collectShapes,tupWideBase,wideTup,smallTupleLayouts,storedListTid,storedListVariant,i64Store,i64Load,i64StoreAt,i64Fields) where
+module Compiler.DataLayout (Kind(..),Layouts(..), builtinCons, fnv32, tidFor, collectCons, collectRawFields, collectI64Fields, collectShapes,tupWideBase,wideTup,smallTupleLayouts,i64Store,i64Load,i64StoreAt,i64Fields) where
 import Data.Char (isDigit,ord)
 import Data.Bits (xor)
 import Data.List (foldl',intercalate,nub,sort)
@@ -8,6 +8,13 @@ import Data.Word (Word32)
 import Frontend.Syntax (STop(..), SGuard(..), SPat(..), SStmt(..), Seg(..), SExpr(..), Ty(..))
 import Core.Syntax (Core(..),Name)
 import qualified Data.Map.Strict as M
+
+-- The kind of one argument or result in the raw-word ABI of scalar workers
+-- and vector kernels: a raw Int, a raw F64, a raw F32, or a boxed (tagged)
+-- value. Checked interfaces give them (Core.Opt.ProductParameters
+-- checkedKinds); KernelKinds.verifyComponent checks erased bodies under them.
+-- Sol's JIT has its own lattice (Sol.JitCore.JTy).
+data Kind = KI | KD | KS | KB deriving (Eq,Show)
 
 data Layouts=Layouts
   { constructorLayouts :: M.Map String (Int,Int,Int), shapeLayouts :: M.Map [String] Int,
@@ -27,14 +34,6 @@ wideTup c=case c of
 -- The hosted runtime reserves these ids for its two- to eight-field tuples.
 smallTupleLayouts :: M.Map String (Int,Int,Int)
 smallTupleLayouts=M.fromList [("Tup"++show n,(tid,0,n)) | (n,tid)<-zip [2..8] [4,5,10,11,12,13,14]]
-
-
--- Matches the runtime's T_STORED_LIST. The width belongs to the actual
--- allocation even when its nominal variant is supplied in a register.
-storedListTid :: Int
-storedListTid=9008
-storedListVariant :: Int -> Int -> Int
-storedListVariant payloads variant=8*variant+payloads-1
 
 
 -- C6 stage 3c: a constructor field declared I64 holds the integer's bits.

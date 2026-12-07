@@ -65,6 +65,18 @@ data Node
   -- LShape describes owned payloads, not unique list-cell provenance.
   | ListBuilder BinderId BinderId Expr
   | SetField Expr Int Expr
+  -- A product written in place (a constructor, tuple or record value, or an
+  -- update of the local itself), built over the cell the local holds. The
+  -- cell is the local's alone and the local is not read afterwards
+  -- (Core.Typed.Reuse proves both).
+  | ReuseCell BinderId Expr
+  -- The value of a let or a pattern binding, or the first part of a
+  -- sequence: a tree of lets and tests that ends in one tuple or record
+  -- shape on every path (or in an update planned over one record layout),
+  -- whose local is read only by field, or not at all. Its fields answer in
+  -- registers, the branches meeting in one join, and no cell is built
+  -- (Core.Typed.LocalProducts.localPacksClosed).
+  | LocalPack Expr
   deriving (Show)
 -- Layout copies retain opaque row fields without inventing language types for
 -- them. Only replacements contain expressions, each with its checked type.

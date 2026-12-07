@@ -4,12 +4,13 @@ import Codegen
 import qualified Codegen.Kernel as K
 import qualified Codegen.Kernel.Plan as Plan
 import qualified Codegen.IR as I
-import KernelKinds (Kind(..))
+import Compiler.DataLayout (Kind(..))
 import Codegen.IR (Width(..), ArithOp(..))
 import Codegen.Policy (m2Policy, Policy(..), Profile(..))
 import Codegen.Target.RV (RVHart(..))
 import Codegen.Target.A64 (ObjectFormat(..), HartAccess(..))
-import Codegen.Target.Common (noTune)
+import Codegen.Target.Common (noTune, publicSymbols)
+import Core.Opt.ProductParameters (emptyProductParameters, withCheckedKinds)
 import FPRISC (Core(..))
 import qualified Data.Map.Strict as M
 import qualified Data.Set as S
@@ -27,12 +28,15 @@ main = do
     let mode = NativeMode WholeUnit StrictOff "kernel-probe" (Just backend) False noTune False True False False
         base = case backend of DirectRV W32 _ -> rv32 {tgtPolicy=m2Policy {polProfile=Rv32}}; _ -> rv64
         target = base {tgtNative=Just mode}
-        out = emitProgramWith target False True [] M.empty S.empty S.empty program
+        -- hand-built Core has no checked interface: state inc's kinds
+        checked = withCheckedKinds [("inc",["c","x"],([Just KI,Just KI],Just KI))] emptyProductParameters
+        emit = emitProductProgramWithImports checked S.empty M.empty target False True [] M.empty (publicSymbols S.empty) S.empty
+        out = emit program
     unless (null (emNativeNames out) && any ((=="opaque") . fst) (emRefusals out))
       (error "probe failed to force whole-unit refusal")
     unless (null (emNativeNames out) && not ("fpr_vspec_map_inc:" `isInfixOf` unlines (emNative out)))
       (error ("refused whole unit unexpectedly emitted a kernel: " ++ show backend))
-    let supported=emitProgramWith target False True [] M.empty S.empty S.empty (M.delete "opaque" program)
+    let supported=emit (M.delete "opaque" program)
     unless (null (emRefusals supported) && "fpr_vspec_map_inc:" `isInfixOf` unlines (emNative supported))
       (error "supported whole unit failed to emit its native kernel")
   putStrLn "Typed kernel emission: unsupported whole units refused; complete units retain kernels on all four selectors PASS"

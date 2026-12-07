@@ -7,10 +7,11 @@
 -- operation signatures and result types, terminators and their edges,
 -- block-argument counts and types, reachability, and dominance of every
 -- use by its definition.
-module Codegen.Verify (verifyFn, verifyProgram, verifyProgramWidth, opSignature, simdExprOk) where
+module Codegen.Verify (verifyFn, verifyFnWith, verifyProgram, verifyProgramWidth, opSignature, simdExprOk) where
 
 import Codegen.IR
-import Codegen.ControlFlow (analyze,reachable,dominators)
+import Codegen.ControlFlow (reachable,dominators)
+import Codegen.Summary (Summary, summarize, summaryFn, summaryFlow)
 import Control.Monad (forM_, unless, when)
 import qualified Data.Map.Strict as M
 import qualified Data.Set as S
@@ -31,11 +32,6 @@ opSignature tyOf = \case
   OMake tid variant fields -> do
     when (tid < 0 || variant < 0 || toInteger tid > 2147483647 || toInteger variant > 2147483647) (Left "constructor header is outside signed 32-bit layout")
     when (null fields) (Left "an empty constructor uses nullary")
-    mapM_ (`expect` TVal) fields
-    pure (Just TVal)
-  OMakeSpine variant fields -> do
-    unless (length fields>=2 && length fields<=9) (Left "stored list requires 1..8 payload slots and a tail")
-    expect variant TInt
     mapM_ (`expect` TVal) fields
     pure (Just TVal)
   OReuse tid variant root fields -> do
@@ -177,7 +173,11 @@ opSignature tyOf = \case
       unless (t' == t) (Left (show v ++ " is " ++ show t' ++ ", " ++ show t ++ " needed"))
 
 verifyFn :: Program -> Fn -> Either String ()
-verifyFn program fn = mapLeft (("verify " ++ fnName fn ++ ": ") ++) $ do
+verifyFn program = verifyFnWith program . summarize
+
+-- with the function's shared facts (Codegen.Summary)
+verifyFnWith :: Program -> Summary -> Either String ()
+verifyFnWith program summary = let fn = summaryFn summary in mapLeft (("verify " ++ fnName fn ++ ": ") ++) $ do
   let blocks = fnBlocks fn
       ids = map bId blocks
   when (null blocks) (Left "no blocks")
@@ -243,7 +243,7 @@ verifyFn program fn = mapLeft (("verify " ++ fnName fn ++ ": ") ++) $ do
         packets (_:xs) = packets xs
     packets (bInstrs b)
   -- reachability and dominance
-  let flow = analyze fn
+  let flow = summaryFlow summary
   forM_ blocks $ \b -> unless (S.member (bId b) (reachable flow)) (Left (show (bId b) ++ " is unreachable"))
   let doms = dominators flow
       definedIn = M.fromList [(v, bId b) | b <- blocks, (v, _) <- blockDefs b]
@@ -285,7 +285,6 @@ verifyProgramWidth width program = do
       OLoad _ _ n -> aligned n
       OStore _ _ n _ -> aligned n
       OConstInt n -> unless (intFitsWidth width n) (Left ("verify " ++ fnName fn ++ ": literal exceeds " ++ show width ++ " Int range"))
-      OMakeSpine {} -> unless (width == W64) (Left "private stored lists require the 64-bit word policy")
       OBoxedFloat _ _ -> unless (width == W32) (Left "boxed float constants require the 32-bit word policy")
       _ -> pure ()
   where

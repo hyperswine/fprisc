@@ -1,0 +1,75 @@
+# Pipeline consolidation, Step 6, slice 6m: vector kernel sites on the typed plan
+
+7 December 2026. Branch `pipeline-consolidation`. Thirteenth slice of Step 6 of
+[2026-12-04-PIPELINE-CONSOLIDATION-STATUS.md](2026-12-04-PIPELINE-CONSOLIDATION-STATUS.md),
+after [slice 6l](2026-12-06-PIPELINE-STEP-6-MAP-LOOKUPS.md).
+
+## Result
+
+- A function that calls a vector kernel (a fused `Vec.map`, `Vec.fold` or
+  similar that the vector planner turns into one specialized loop) is now
+  lowered from its typed plan. Until now such a function was kept on the
+  erased lowering: the census called it "optimized", because the Core
+  emitted (with `$vkernel:` calls in place of the vector operations) was
+  not the Core the plan stands for.
+- `Codegen.LowerTyped.kernelPlan` gives the plan the kernel sites. At each
+  plan node it asks an oracle whether the node's Core is a site. If it is,
+  the node becomes a call of `$vkernel:SYMBOL` whose arguments are the
+  plan nodes that stand for the site's arguments. `Rewrites` has a third
+  field, `rewriteKernels`, which holds the oracle and is `Nothing` by
+  default.
+- The oracle is the vector planner itself (`vecSpec`), with the same
+  float rule the emission applies. So the plan names the same kernels the
+  emission emits, from the same decisions. It is asked in
+  `Codegen.nativeSelect`, where the planner's inputs (checked callback
+  kinds, the unit's program) are known. Typed lowering
+  (`Compiler.Native.TypedLowering`) runs earlier. So it now also hands
+  over `loweredAgain`, a way to lower each typed function again with other
+  rewrites and primitives, and `nativeSelect` uses it for functions that
+  have sites (`kernelTyped`).
+- Such a function stands when its plan, lowered again with the sites,
+  stands for the Core with the sites. The checking mode
+  (`FPR_TYPED_LOWER_CHECK=1`) compares the plan with the reference Core
+  after the same sites are made (`boundaryOf`).
+- posix corpus:
+  - functions lowered from erased Core: 76 -> 58;
+  - functions kept as "optimized": 16 -> 0.
+- The five programs that had them now have no function kept off the typed
+  path: `examples/ideal/buffer` (3), `examples/swarm` (7 kernels; 9
+  functions lowered from erased Core and 2 kept for a worker), and
+  `tests/base/intovf` (1), `vecshape` (3) and `pipeline/vec_callback_kinds`
+  (2).
+- The emitted code does not change, so codegenRev stays at 286.
+
+## Verification
+
+- `make unit-tests`: all 59 suites pass. `LowerTyped` has a new check on
+  `Vec.map double (Vec.map inc v)`. With the sites its plan becomes
+  `$vkernel:k.double [$vkernel:k.inc [v]]`. Without them it keeps
+  `Vec.map`. The typed lowering equals `Lower.lowerFn` of the same Core
+  with the kernel primitives.
+- posix corpus against slice 6l: all 151 programs byte-identical, 0
+  failures.
+- QOS corpus against slice 6l: all 161 programs byte-identical, 0
+  failures.
+- `FPR_TYPED_LOWER_CHECK=1` on the five programs: no planning
+  disagreements.
+- Sol checks: 50 run, 0 unexpected outcomes. `compile-budget` passes, as in slice 6l: pos1 75.58 GB (+9.5%), hello 2.61 GB (+5.4%), std-live 10.47 GB (+8.4%).
+
+## What is left off the typed path
+
+The 58 functions lowered from erased Core on the posix corpus, and those
+kept because they call an erased worker, belong to three families:
+
+- Owned maps (`Reuse.ListSpine`'s `mapown` walkers, loops, entries,
+  regions and their cycle twins): `tests/std/map`, `hashmap` and
+  `ownedmapfold`, `examples/ideal/report`, and the `treemap` benchmark.
+- List spines (`spine`, `spineE`, cursors): the `sim` benchmark.
+- The list-literal return twins of `stopSource` in `std/browser`, which
+  answers `[a, b, c]` (attach, sync and syncHost in `printers` and
+  `printer-host`). Typed product returns do not yet treat a non-empty list
+  literal as a `Cons` product.
+
+After them come the deletions: `PairReturns`, `Reuse`, `Core.Opt.Pipeline`
+and the plan-comparison scaffolding; ARC in LowerTyped; the erased
+lowering entry.

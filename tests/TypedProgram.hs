@@ -21,7 +21,6 @@ import Codegen.Target.Common (visibilityFor,Visibility(..))
 import Compiler.DataLayout
 import Frontend.Desugar.Typed
 import Frontend.Desugar (collectCons,collectShapes,DEnv(..))
-import qualified Compiler.Native.Core as Compat
 import Control.Monad.State.Strict (evalState,get,put)
 import Frontend.Parser (program)
 import Frontend.Syntax
@@ -304,8 +303,6 @@ main=do
       semantic=selectionProgram selected
       closed=Native.nativeClosed output
       erased=Native.nativeProgram output
-  check "fully checked selections have no compatibility clauses"
-    (M.null (selectionCompatibility selected) && M.null (Native.nativeCompatibility output))
   check "the source product verifies across definitions" (P.verifyProgram semantic==Right ())
   check "every semantic owner survives the native closed stage"
     (M.keysSet (closedDefinitions closed)==M.keysSet (P.programFunctions semantic)
@@ -521,19 +518,13 @@ main=do
     (stable "one" ""==stable "two" "Extra = Type Int. unrelated x = (x,True). ")
   let (plans,tops)=prepare "changed" "entry x = x + 1."
       cons=collectCons "unit" tops
-      changed=right (selectClauses (M.keysSet cons) plans [TBind "entry" [PVar "x"] [] (SInt 7)])
-      changedOutput=right (Native.compileSelectionAt 0 PreserveCallbacks (Layouts cons (collectShapes tops) M.empty) changed)
-  check "changed compatibility clauses cannot reuse checked annotations"
-    ("entry" `M.notMember` P.programFunctions (selectionProgram changed)
-      && "entry" `M.member` Native.nativeCompatibility changedOutput
-      && answer (Native.nativeProgram changedOutput) "entry" [Eval.RInt 99]==Right (Eval.RInt 7))
+  check "changed clauses cannot reuse checked annotations: selection refuses them"
+    (failed (selectClauses (M.keysSet cons) plans [TBind "entry" [PVar "x"] [] (SInt 7)]))
   let (deferredPlans,_)=prepare "deferred" "entry n = ignored = ignored; fn x -> x + n."
   check "strict recursive initializer is rejected before specialized native lowering"
     (case specializeCheckedSource deferredPlans of
       Left reasons->any (isInfixOf "without reading itself during initialization") reasons
       Right _->False)
-  check "ordinary native selection refuses changed clauses"
-    (failed (Native.compileSelection PreserveCallbacks (Layouts cons (collectShapes tops) M.empty) changed))
   let (_,rebound)=compile "rebound" "entry x = x = x + 1; x = (x, x + 1); x." (S.singleton "entry")
   check "strict shadowing reads the previous value and may change its type"
     (answer (Native.nativeProgram rebound) "entry" [Eval.RInt 2]==Right (Eval.RObj 4 0 [Eval.RInt 3,Eval.RInt 4]))
@@ -562,19 +553,6 @@ main=do
   let brokenLedger=M.map (\entry->entry {P.assumptionExpression=ExprId (Namespace "wrong") 0}) assumptions
   check "an assumption cannot borrow another expression identity"
     (failed (rebuild (P.programFunctions recProgram) brokenLedger))
-  let (compatPlans,compatTops)=prepare "shared" "first n = n + 1. second n = n + 2."
-      compatCons=collectCons "unit" compatTops
-      changed name op=[TBind name [PVar "n"] [] (SLam ["z"] (SBin op (SVar "n") (SVar "z")))]
-      combined=evalState (do
-        first<-Compat.compileTopChecked compatPlans (changed "first" "+")
-        second<-Compat.compileTopChecked compatPlans (changed "second" "*")
-        pure (Compat.desugaredCore first `M.union` Compat.desugaredCore second))
-        (DEnv 0 compatCons (collectShapes compatTops) [] [] M.empty)
-      client name=([],CApp (CApp (CVar name) (CInt 3)) (CInt 4))
-      clients=M.insert "callFirst" (client "first") (M.insert "callSecond" (client "second") combined)
-  check "stateful compatibility calls cannot collide on private lifted code"
-    (answer clients "callFirst" []==Right (Eval.RInt 7)
-      && answer clients "callSecond" []==Right (Eval.RInt 12))
   let (_,shadow)=compile "shadow" "Box = Type Int. Box = Struct { value = 7 }. result u = Box.value + 1." (S.fromList ["Box","Box.value","result"])
   check "source values retain priority over constructor value stubs"
     (answer (Native.nativeProgram shadow) "result" [Eval.rvUnit]==Right (Eval.RInt 8))
@@ -584,9 +562,8 @@ main=do
       preludeNames=S.fromList [n | TBind n _ _ _<-preludeTops]
       preludeSelection=right (selectUnit (M.keysSet preludeCons) (right (selectCheckedUnit preludePlans preludeNames)))
       preludeNative=right (Native.compileSelection SpecializeCallbacks (Layouts preludeCons (collectShapes preludeTops) M.empty) preludeSelection)
-  check "the complete prelude closes and erases without compatibility lowering"
+  check "the complete prelude closes and erases"
     (not (S.null preludeNames) && preludeNames `S.isSubsetOf` M.keysSet (P.programFunctions (selectionProgram preludeSelection))
-      && M.null (Native.nativeCompatibility preludeNative)
       && verifyClosedProgram (Native.nativeClosed preludeNative)==Right ())
   let badLayouts=Layouts (M.adjust (\(tid,var,_)->(tid,var,1)) "Cons" (collectCons "unit" tops)) (collectShapes tops) M.empty
       ordinary=right (selectUnit (M.keysSet cons) (right (selectCheckedUnit plans (S.singleton "entry"))))

@@ -4,17 +4,14 @@
 -- step, not an eager tree of every instantiated recursive type.
 module Core.Opt.ProductParameters
   (ProductParameters,emptyProductParameters,checkedProductParameters,parameterProduct,
-   CheckedKinds,checkedKinds,rawKind,
-   VariantLayout,StorageLayout(..),StorageField(..),storagePlans,storageLists,variantResults,withImportedVariantResults,withCloneVariantResults,withoutVariantResults,renameProductParameters,expandProductParameter,productParameterKey) where
+   CheckedKinds,checkedKinds,withCheckedKinds,rawKind,
+   VariantLayout,variantResults,withImportedVariantResults,withCloneVariantResults,withoutVariantResults,renameProductParameters,expandProductParameter,productParameterKey) where
 import Compiler.DataLayout
 import Core.Syntax (Prog)
 import Core.Typed.Syntax (TypeContext(..),binderName)
-import Ownership.Shape (isLin)
-import Ownership.TypeShape (linShapeT)
-import Type.Substitution (variables)
 import Core.Region.Interface
 import Type.Syntax
-import KernelKinds (Kind(..))
+import Compiler.DataLayout (Kind(..))
 import Control.DeepSeq (deepseq)
 import qualified Data.Map.Strict as M
 import qualified Data.Set as S
@@ -26,12 +23,6 @@ type Shape=(Int,Int,Int)
 data Definition=Definition Int Shape [Type] deriving (Eq,Ord,Show)
 -- Nominal type id and the complete declared variant-to-arity table.
 type VariantLayout=(Int,M.Map Int Int)
--- Only recursive children belong to the private representation domain. Other
--- fields retain their normal runtime values, including managed references.
-data StorageField = PublicField | ChildField | InlineField deriving (Eq,Ord,Show)
-data StorageLayout = ListStorage VariantLayout
-                   | FieldStorage Int Int [Int] [StorageField] VariantLayout
-                   deriving (Eq,Ord,Show)
 type Entries a=M.Map String ([String],a)
 type ResultTable=M.Map String ([String],VariantLayout)
 -- Raw-word kinds of each checked function's parameters and result, from its
@@ -41,10 +32,9 @@ type ResultTable=M.Map String ([String],VariantLayout)
 -- function never reads another body's kinds.
 type CheckedKinds=M.Map String ([Maybe Kind],Maybe Kind)
 data ProductParameters=ProductParameters Layouts (M.Map String Definition)
-  (M.Map String ([String],M.Map Int Type)) ResultTable (Entries StorageLayout) (Entries (Int,StorageLayout))
-  (Entries ([Maybe Kind],Maybe Kind))
+  (M.Map String ([String],M.Map Int Type)) ResultTable (Entries ([Maybe Kind],Maybe Kind))
 emptyProductParameters :: ProductParameters
-emptyProductParameters=ProductParameters (Layouts M.empty M.empty M.empty) M.empty M.empty M.empty M.empty M.empty M.empty
+emptyProductParameters=ProductParameters (Layouts M.empty M.empty M.empty) M.empty M.empty M.empty M.empty
 
 -- The raw-word ABI kind a checked type denotes, if any.
 rawKind :: Type -> Maybe Kind
@@ -55,16 +45,22 @@ rawKind ty=case ty of
   TC "Bool"->Just KB
   _->Nothing
 
+-- Checked kinds stated directly, for unit tests that build erased Core by hand
+-- and so have no checked interface to read them from.
+withCheckedKinds :: [(String,[String],([Maybe Kind],Maybe Kind))] -> ProductParameters -> ProductParameters
+withCheckedKinds given (ProductParameters a b c d kinds)=
+  ProductParameters a b c d (M.union (M.fromList [(n,(ps,k)) | (n,ps,k)<-given]) kinds)
+
 -- The checked kinds of the functions whose parameters still match.
 checkedKinds :: Prog -> ProductParameters -> CheckedKinds
-checkedKinds program (ProductParameters _ _ _ _ _ _ kinds)=matching program kinds
+checkedKinds program (ProductParameters _ _ _ _ kinds)=matching program kinds
 
 checkedProductParameters :: Layouts -> TypeContext -> M.Map String Interface -> ProductParameters
 checkedProductParameters layouts (TypeContext linears constructors) interfaces=
   -- A module must not retain the whole linked constructor/type catalog just
   -- because one of its entries has a product parameter. Force canonical
   -- field types before releasing the original declaration/substitution thunks.
-  table `deepseq` forced kinds `seq` ProductParameters localLayouts localModel table results producers readers kinds
+  table `deepseq` forced kinds `seq` ProductParameters localLayouts localModel table results kinds
   where
     -- every entry is a small constant; force them so the interfaces are not retained
     kinds=M.mapMaybe (\face->fmap (\bs->(map binderName bs,(map rawKind (interfaceArguments face),rawKind (interfaceResult face))))
@@ -85,38 +81,8 @@ checkedProductParameters layouts (TypeContext linears constructors) interfaces=
     results=M.mapMaybe (\face->do bs<-interfaceParameters face
                                   layout@(_,vs)<-variantLayout True (interfaceResult face)
                                   if M.size vs>1 then Just (map binderName bs,layout) else Nothing) interfaces
-    listLayout (TAp (TC "List") el)=do
-      layout<-scalarLayout el
-      if variables el==mempty && not (isLin (linShapeT linears el)) then Just (ListStorage layout) else Nothing
-    listLayout ty=fieldLayout ty
-    -- One payload-bearing constructor plus any number of nullary alternatives.
-    -- Inspect its declaration once; self-recursion stops at the managed child.
-    fieldLayout ty=do
-      let (headType,args)=spine ty
-      TC owner<-Just headType
-      ds<-M.lookup owner definitions
-      [(t,v,n,fieldTypes)]<-Just [(tid,var,count,fs) | Definition count (tid,var,k) fs<-ds,k>0]
-      let other=[var | Definition _ (_,var,0) _<-ds]
-          instantiate=mapVariables (\i->M.findWithDefault (TV (-1)) i params)
-          params=M.fromList (zip [0..] args)
-          ts=map instantiate fieldTypes
-      if t<0x20000000 || owner `elem` linears || n/=length args || variables ty/=mempty
-        || isLin (linShapeT linears ty) || any ((/=mempty) . variables) ts
-        then Nothing else do
-          [(index,element)]<-Just [(i,l) | (i,ft)<-zip [0::Int ..] ts,ft/=ty,Just l<-[scalarLayout ft]]
-          let roles=[if i==index then InlineField else if ft==ty then ChildField else PublicField
-                    | (i,ft)<-zip [0..] ts]
-          Just (FieldStorage t v other roles element)
-    producers=M.mapMaybe (\face->do bs<-interfaceParameters face
-                                    layout<-listLayout (interfaceResult face)
-                                    Just (map binderName bs,layout)) interfaces
-    readers=M.mapMaybe (\face->do bs<-interfaceParameters face
-                                  [(i,layout)]<-Just [(i,l) | (i,t)<-zip [0..] (interfaceArguments face),Just l<-[listLayout t]]
-                                  Just (map binderName bs,(i,layout))) interfaces
     -- A private return packet carries the ordinary String pointer. The
-    -- existing region-close slow path keeps its fields together. Stored
-    -- fields use separate ownership rules and retain scalar-only admission.
-    scalarLayout = variantLayout False
+    -- existing region-close slow path keeps its fields together.
     variantLayout privateReturn ty=do
       let (headType,args)=spine ty
       TC owner<-Just headType
@@ -225,12 +191,12 @@ immediate layouts model ty=case ty of
     _->Nothing
 
 parameterProduct :: ProductParameters -> String -> [String] -> Int -> Maybe Shape
-parameterProduct (ProductParameters layouts model table _ _ _ _) name params index=do
+parameterProduct (ProductParameters layouts model table _ _) name params index=do
   (checked,types)<-M.lookup name table
   if params/=checked then Nothing else M.lookup index types >>= fmap fst . immediate layouts model
 
 variantResults :: Prog -> ProductParameters -> M.Map String VariantLayout
-variantResults program (ProductParameters _ _ _ results _ _ _)=matching program results
+variantResults program (ProductParameters _ _ _ results _)=matching program results
 
 matching :: Prog -> Entries a -> M.Map String a
 matching program=M.mapMaybeWithKey select
@@ -238,43 +204,31 @@ matching program=M.mapMaybeWithKey select
           Just (qs,_) | ps==qs->Just value
           _->Nothing
 
-storageLists :: Prog -> ProductParameters -> (M.Map String VariantLayout,M.Map String (Int,VariantLayout))
-storageLists program facts=(M.mapMaybe onlyList ps,M.mapMaybe getReader rs)
-  where
-    (ps,rs)=storagePlans program facts
-    onlyList (ListStorage layout)=Just layout
-    onlyList _=Nothing
-    getReader (i,layout)=fmap ((,) i) (onlyList layout)
-
-storagePlans :: Prog -> ProductParameters -> (M.Map String StorageLayout,M.Map String (Int,StorageLayout))
-storagePlans program (ProductParameters _ _ _ _ producers readers _)=
-  let owned=matching program producers in (owned,if M.null owned then M.empty else matching program readers)
-
 -- An imported specialization may copy a producer into its caller. Transport
 -- only the checked result facts belonging to actual, qualified input bodies.
 withImportedVariantResults :: Prog -> [ProductParameters] -> ProductParameters -> ProductParameters
-withImportedVariantResults imports owners (ProductParameters ls model args local ps rs ks) =
-  ProductParameters ls model args (M.union local imported) ps rs ks
+withImportedVariantResults imports owners (ProductParameters ls model args local ks) =
+  ProductParameters ls model args (M.union local imported) ks
   where
-    imported = M.unions [M.filterWithKey matches facts | ProductParameters _ _ _ facts _ _ _ <- owners]
+    imported = M.unions [M.filterWithKey matches facts | ProductParameters _ _ _ facts _ <- owners]
     matches name (params,_) = '@' `elem` name && fmap fst (M.lookup name imports) == Just params
 
 -- Callback specialization changes the inputs of a clone but preserves its result.
 withCloneVariantResults :: [(String,[String],String,[String])] -> ProductParameters -> ProductParameters -> ProductParameters
-withCloneVariantResults clones (ProductParameters _ _ _ original _ _ _) (ProductParameters ls model args results ps rs ks) =
-  ProductParameters ls model args (M.union results copied) ps rs ks
+withCloneVariantResults clones (ProductParameters _ _ _ original _) (ProductParameters ls model args results ks) =
+  ProductParameters ls model args (M.union results copied) ks
   where
     copied = M.fromList [(target,(params,layout)) | (source,old,target,params)<-clones,
                          Just (checked,layout)<-[M.lookup source original], old==checked]
 
 withoutVariantResults :: ProductParameters -> ProductParameters
-withoutVariantResults (ProductParameters layouts model table _ _ _ kinds)=ProductParameters layouts model table M.empty M.empty M.empty kinds
+withoutVariantResults (ProductParameters layouts model table _ kinds)=ProductParameters layouts model table M.empty kinds
 
 -- Only the pass performing alpha-renaming may transport original interfaces.
 renameProductParameters :: M.Map String ([String],[String]) -> ProductParameters -> ProductParameters
-renameProductParameters renames (ProductParameters layouts model table results producers readers kinds)=
+renameProductParameters renames (ProductParameters layouts model table results kinds)=
   ProductParameters layouts model (M.mapMaybeWithKey rename table) (M.mapMaybeWithKey rename results)
-    (M.mapMaybeWithKey rename producers) (M.mapMaybeWithKey rename readers) (M.mapMaybeWithKey rename kinds)
+    (M.mapMaybeWithKey rename kinds)
   where
     rename name (ps,types)=do
       (old,new)<-M.lookup name renames
@@ -286,7 +240,7 @@ renameProductParameters renames (ProductParameters layouts model table results p
 -- selected constructor's field types. Heuristic steps without checked shape
 -- evidence may transport untouched parameters, but cannot invent field types.
 expandProductParameter :: String -> [String] -> String -> [String] -> Int -> Shape -> ProductParameters -> ProductParameters
-expandProductParameter source old target new index shape@(_,_,width) (ProductParameters layouts model table results producers readers kinds0)=
+expandProductParameter source old target new index shape@(_,_,width) (ProductParameters layouts model table results kinds0)=
   -- The checked kinds follow the same step (P2 bridge): the target keeps the
   -- source's other positions and result, and each field takes its checked
   -- field type's kind. A field without a proven type stays unknown.
@@ -308,7 +262,7 @@ expandProductParameter source old target new index shape@(_,_,width) (ProductPar
         Just (checked,layout) | valid && checked==old && M.notMember target results ->
           M.insert target (new,layout) results
         _ -> results
-      evidence=ProductParameters layouts model table workerResults producers readers kinds
+      evidence=ProductParameters layouts model table workerResults kinds
   in case M.lookup source table of
     Just (checked,types)
       | checked==old,index>=0,index<length old,width>0,
@@ -325,7 +279,7 @@ expandProductParameter source old target new index shape@(_,_,width) (ProductPar
           in case selected of
             Just (actual,_) | actual/=shape->evidence
             _ | M.null next->evidence
-              | otherwise->ProductParameters layouts model (M.insert target (new,next) table) workerResults producers readers kinds
+              | otherwise->ProductParameters layouts model (M.insert target (new,next) table) workerResults kinds
     _->evidence
   where forcedEntry ks r=foldr seq r ks `seq` ()
 
@@ -336,7 +290,7 @@ expandProductParameter source old target new index shape@(_,_,width) (ProductPar
 productParameterKey :: Prog -> ProductParameters -> String
 -- The checked kinds are the scalar worker authority (P2 bridge slice 2), so
 -- they are optimization input like the layouts.
-productParameterKey program facts@(ProductParameters layouts model table _ _ _ _)=show (selected,definitions,records,tuples,variantResults program facts,storagePlans program facts,checkedKinds program facts)
+productParameterKey program facts@(ProductParameters layouts model table _ _)=show (selected,definitions,records,tuples,variantResults program facts,checkedKinds program facts)
   where
     selected=M.mapMaybeWithKey (\name (ps,types)->case M.lookup name program of
       Just (qs,_) | ps==qs->Just (M.map (mapVariables (const (TV (-1)))) types)

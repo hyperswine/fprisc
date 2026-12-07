@@ -55,15 +55,11 @@ library
       Core.Primitives
       Core.VectorRead
       Core.Opt.Normalize
-      Core.Opt.Fusion
       Core.Opt.Vector
       Core.Opt.Vector.Plan
-      Core.Opt.Pipeline
+      Core.Opt.LocalNames
       Core.Opt.ProductParameters
       Core.Opt.PairReturns
-      Core.Opt.StoredLists
-      Core.Opt.VariantReturns
-      Core.Opt.NestedReturns
       Codegen
       Codegen.Kernel
       Codegen.Kernel.Plan
@@ -110,9 +106,7 @@ library
       Codegen.Target.A64
       KernelKinds
       Workers
-      Reuse
       Reuse.Analysis
-      Reuse.ListSpine
       Commit
       Compile
       Compiler.Options
@@ -207,9 +201,17 @@ library
       Core.Typed.VectorRead
       Core.Typed.Normalize
       Core.Typed.CaseKnown
+      Core.Typed.MapLookups
+      Core.Typed.OwnedMaps
+      Core.Typed.OwnedLists
       Core.Typed.Fusion
       Core.Typed.FusionSafety
       Core.Typed.Trmc
+      Core.Typed.FieldWorkers
+      Core.Typed.ProductReturns
+      Core.Typed.VariantReturns
+      Core.Typed.Reuse
+      Core.Typed.LocalProducts
       Core.Typed.TrmcProof
       Core.Typed.ListFusion
       Core.Typed.Specialize
@@ -222,6 +224,7 @@ library
       Codegen.VectorRead
       Codegen.StringRead
       Codegen.ControlFlow
+      Codegen.Summary
       Codegen.Interval
       Codegen.RawInts
       Codegen.LoopOptimize
@@ -433,12 +436,13 @@ test-suite CorePipeline
   import:             unit-test
   type:               exitcode-stdio-1.0
   main-is:            CorePipeline.hs
-  other-modules:      ExportPlans
+  other-modules:      ExportPlans, Core.Opt.Pipeline
 
 test-suite LowerTyped
   import:             unit-test
   type:               exitcode-stdio-1.0
   main-is:            LowerTyped.hs
+  other-modules:      Core.Opt.Pipeline
 
 test-suite RepresentationSpecialization
   import:             unit-test
@@ -476,11 +480,6 @@ test-suite RegionInterfaces
   type:               exitcode-stdio-1.0
   main-is:            RegionInterfaces.hs
 
-test-suite ReuseCheck
-  import:             unit-test
-  type:               exitcode-stdio-1.0
-  main-is:            ReuseCheck.hs
-
 test-suite SelectedIR
   import:             unit-test
   type:               exitcode-stdio-1.0
@@ -510,16 +509,58 @@ test-suite TypedCalls
   import:             unit-test
   type:               exitcode-stdio-1.0
   main-is:            TypedCalls.hs
+  other-modules:      CheckedProducts
 
 test-suite TypedCore
   import:             unit-test
   type:               exitcode-stdio-1.0
   main-is:            TypedCore.hs
+  other-modules:      CheckedProducts
 
 test-suite TypedTrmc
   import:             unit-test
   type:               exitcode-stdio-1.0
   main-is:            TypedTrmc.hs
+
+test-suite TypedFieldWorkers
+  import:             unit-test
+  type:               exitcode-stdio-1.0
+  main-is:            TypedFieldWorkers.hs
+
+test-suite TypedProductReturns
+  import:             unit-test
+  type:               exitcode-stdio-1.0
+  main-is:            TypedProductReturns.hs
+
+test-suite TypedMapLookups
+  import:             unit-test
+  type:               exitcode-stdio-1.0
+  main-is:            TypedMapLookups.hs
+
+test-suite TypedOwnedMaps
+  import:             unit-test
+  type:               exitcode-stdio-1.0
+  main-is:            TypedOwnedMaps.hs
+
+test-suite TypedOwnedLists
+  import:             unit-test
+  type:               exitcode-stdio-1.0
+  main-is:            TypedOwnedLists.hs
+
+test-suite TypedVariantReturns
+  import:             unit-test
+  type:               exitcode-stdio-1.0
+  main-is:            TypedVariantReturns.hs
+
+test-suite TypedReuse
+  import:             unit-test
+  type:               exitcode-stdio-1.0
+  main-is:            TypedReuse.hs
+
+test-suite TypedLocalProducts
+  import:             unit-test
+  type:               exitcode-stdio-1.0
+  main-is:            TypedLocalProducts.hs
 
 test-suite TypedIR
   import:             unit-test
@@ -576,6 +617,11 @@ test-suite InlineCalls
   type:               exitcode-stdio-1.0
   main-is:            InlineCalls.hs
 
+test-suite Summary
+  import:             unit-test
+  type:               exitcode-stdio-1.0
+  main-is:            Summary.hs
+
 test-suite LoopForm
   import:             unit-test
   type:               exitcode-stdio-1.0
@@ -590,6 +636,7 @@ test-suite TypedLayouts
   import:             unit-test
   type:               exitcode-stdio-1.0
   main-is:            TypedLayouts.hs
+  other-modules:      CheckedProducts
 
 test-suite TypedProgram
   import:             unit-test
@@ -606,16 +653,19 @@ test-suite TypedStructs
   import:             unit-test
   type:               exitcode-stdio-1.0
   main-is:            TypedStructs.hs
+  other-modules:      CheckedProducts
 
 test-suite TypedTraps
   import:             unit-test
   type:               exitcode-stdio-1.0
   main-is:            TypedTraps.hs
+  other-modules:      CheckedProducts
 
 test-suite TypedUnits
   import:             unit-test
   type:               exitcode-stdio-1.0
   main-is:            TypedUnits.hs
+  other-modules:      CheckedProducts
 
 test-suite WorkersCheck
   import:             unit-test
@@ -658,6 +708,7 @@ test-suite OptRegression
   import:             unit-test
   type:               exitcode-stdio-1.0
   main-is:            OptRegression.hs
+  other-modules:      Core.Opt.Pipeline
 
 test-suite SurfaceErgonomics
   import:             unit-test

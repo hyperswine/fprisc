@@ -163,6 +163,8 @@ bodyFeatures e = here <> getConst (mapChildrenM (Const . bodyFeatures) e) <> pat
       RecordUpdate _ _ -> S.singleton FProduct
       PlannedUpdate _ _ -> S.singleton FProduct
       SetField _ _ _ -> S.singleton FProduct
+      ReuseCell _ _ -> S.singleton FProduct
+      LocalPack _ -> S.singleton FProduct
       ListValue _ -> S.singleton FList
       ListBuilder _ _ _ -> S.singleton FList
       -- a match with a fallback arm: control flow, judged by its patterns
