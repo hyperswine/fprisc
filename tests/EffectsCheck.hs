@@ -9,6 +9,7 @@ import Diagnostic.Syntax (Diagnostic (..), DiagnosticCode (EffectError), diagnos
 import Effects (EffectContract (..), EffectEnv (..), EffectResult (..), checkEffects, checkEffectsIn, checkEffectsTrusting, defaultEffectEnv)
 import Frontend.Parser (programWith)
 import Frontend.Syntax (MutClass (..), STop (..), Ty (..))
+import GHC.IO.Encoding (setLocaleEncoding, utf8)
 import Modules (LoadResult (..), hashAST, loadProgram)
 import qualified Sol.Lang as SolLang
 import System.Directory (createDirectoryIfMissing, doesDirectoryExist, doesFileExist, getCurrentDirectory, removeDirectoryRecursive)
@@ -55,6 +56,8 @@ expectMsgs label ds needles = do
 
 main :: IO ()
 main = do
+  -- Compiler diagnostics on the child pipes are UTF-8, including under LC_ALL=C.
+  setLocaleEncoding utf8
   -- 1. Parsing coeffect, effect, and trailing signature clauses
   t1 <-
     parseTops $
