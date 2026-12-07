@@ -4,11 +4,12 @@
 module Compiler.Native.Imports
   (CodeDeclarations,codeDeclarations,withRegions,CodeDeclaration,DeclarationContract(..),declarationHome,declarationSource,
    declarationContract,declarationArity,preservedCode,
-   ReadyProgram,prepareEmission,prepareEmissionWithImports,readyProgram,readySymbols,readyImports,readyTemplates,importArities) where
+   ReadyProgram,prepareEmission,prepareEmissionWithImports,prepareEmissionWithEntries,readyProgram,readySymbols,readyImports,readyTemplates,importArities) where
 import Compiler.Native.Linked
 import qualified Compiler.Native.Regions.Typed as Regions
 import qualified Core.Region.Syntax as Region
 import Core.Typed.Syntax (CodeId(..),CodeContract(..))
+import Representation.Types (PhysicalEntry(..))
 import Core.Syntax
 import Codegen.Target.Common (SymbolPolicy,symbolPolicy)
 import Control.Monad (unless,forM_)
@@ -78,15 +79,28 @@ prepareEmission=prepareEmissionWithImports M.empty
 -- calling/ownership boundary, without claiming to recover typed bodies from
 -- that projection. Only reachable templates enter the backend's lookup context.
 prepareEmissionWithImports :: Prog -> CodeDeclarations -> ArtifactId -> S.Set Name -> Prog -> Either String ReadyProgram
-prepareEmissionWithImports templates declarations@(CodeDeclarations artifacts catalog) here public input=do
+prepareEmissionWithImports = prepareEmissionWithEntries M.empty
+
+-- The ARC entry plan records logical arity before flattening and the emitted
+-- worker name and width. Other lowering paths preserve the checked signature.
+prepareEmissionWithEntries :: M.Map Name PhysicalEntry -> Prog -> CodeDeclarations -> ArtifactId -> S.Set Name -> Prog -> Either String ReadyProgram
+prepareEmissionWithEntries entries templates (CodeDeclarations artifacts catalog) here public input=do
   unless (here `S.member` artifacts) (bad "unknown emitting artifact")
   unless (public `S.isSubsetOf` M.keysSet input) (bad "export is absent after transformation")
-  let own=preservedCode declarations here
-  unless (own `S.isSubsetOf` M.keysSet input) (bad "home private definition is absent after transformation")
-  forM_ (M.toList (M.intersection catalog input)) $ \(name,entry)->do
-    unless (declarationHome entry==here) (bad ("private definition copied away from its home: "++name))
-    unless (length (fst (input M.! name))==declarationArity entry)
-      (bad ("private physical arity changed: "++name))
+  let local=M.filter ((==here) . declarationHome) catalog
+      physical name entry=M.findWithDefault (PhysicalEntry (declarationArity entry) name (declarationArity entry)) name entries
+      own=S.fromList [workerName (physical name entry) | (name,entry)<-M.toList local]
+  unless (S.size own==M.size local) (bad "home private entries share a physical worker")
+  forM_ (M.toList local) $ \(name,entry)->do
+    let PhysicalEntry logical worker arity=physical name entry
+    unless (artifacts==S.singleton here || (worker==name && arity==logical))
+      (bad ("private worker ABI changed across separately linked artifacts: "++name))
+    unless (logical==declarationArity entry) (bad ("private logical arity changed: "++name))
+    case M.lookup worker input of
+      Nothing->bad ("home private definition is absent after transformation: "++worker)
+      Just (ps,_)->unless (length ps==arity) (bad ("private physical arity changed: "++worker))
+  forM_ (M.keys (M.intersection (M.difference catalog local) input)) $ \name->
+    bad ("private definition copied away from its home: "++name)
   forM_ (M.toList templates) $ \(name,(ps,_))->case M.lookup name catalog of
     Just entry | declarationHome entry/=here,length ps==declarationArity entry->pure ()
     _->bad ("template lacks an imported calling contract: "++name)

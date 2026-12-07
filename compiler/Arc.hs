@@ -4,7 +4,7 @@
 -- reference. Calls/constructors consume their arguments and return owned values.
 -- Cleanup is sequenced before tail transfers, never after them.
 module Arc
-  ( lowerUnit,
+  ( lowerUnit, lowerUnitWithEntries,
     UnitMode(..),
     arcExterns,
     arcRev,
@@ -26,10 +26,16 @@ arcExterns = M.fromList [("$arc.retain",1),("$arc.release",1),("$arc.setLayout",
 
 -- Bump when ownership lowering or its runtime ABI changes: keys unit caches.
 arcRev :: Int
-arcRev = 34
+arcRev = 35
 
 lowerUnit :: UnitMode -> Int -> LayoutTable -> Bool -> S.Set String -> M.Map String CallSignature -> Prog -> Either String (Prog, [(String,String)])
 lowerUnit mode capacity layouts typeSpec pinned declarations input = do
+  (result,notes,_) <- lowerUnitWithEntries mode capacity layouts typeSpec pinned declarations input
+  pure (result,notes)
+
+lowerUnitWithEntries :: UnitMode -> Int -> LayoutTable -> Bool -> S.Set String ->
+  M.Map String CallSignature -> Prog -> Either String (Prog, [(String,String)], M.Map Name PhysicalEntry)
+lowerUnitWithEntries mode capacity layouts typeSpec pinned declarations input = do
   let shapes = productLayouts capacity layouts
       constructors = constructorStubs shapes layouts input
       instrument = mode == OwnedUnit
@@ -39,10 +45,10 @@ lowerUnit mode capacity layouts typeSpec pinned declarations input = do
   (prog,facts,decls) <-
     solveUnit shapes layouts typeSpec pinned constructors entries
   roots <- checkSource mode (expressionFacts facts) pinned prog
-  (result, entryNames) <- Products.lowerProducts instrument pinned prog facts
-  checkLowered mode (map (entryNames M.!) roots) result
+  (result, physicalEntries) <- Products.lowerProducts instrument pinned prog facts
+  checkLowered mode [workerName (physicalEntries M.! root) | root<-roots] result
   let managedMain = instrument && maybe True ((== Managed) . valueKind . solvedValue facts) (snd <$> M.lookup "main" prog)
-  pure (M.insert "$arc.mainManaged" ([],CInt (if managedMain then 1 else 0)) result, decls)
+  pure (M.insert "$arc.mainManaged" ([],CInt (if managedMain then 1 else 0)) result, decls, physicalEntries)
 
 -- Only the builtin pipeline, after scheduling decisions, may expose these
 -- exact constructor bodies. No effect, entry tick or boundary adapter is

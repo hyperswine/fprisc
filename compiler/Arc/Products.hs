@@ -13,6 +13,7 @@ import Representation.Types
 import Control.Monad.State.Strict
 import Control.Monad (forM,forM_,when)
 import Data.List (isPrefixOf)
+import Data.Maybe (isJust)
 import qualified Data.Map.Strict as M
 import qualified Data.Set as S
 
@@ -31,6 +32,17 @@ fieldSlices shape=go 0 (productFields shape)
     go offset (field:rest) values=let n=productFieldWidth field;(part,remaining)=splitAt n values in
       (offset,field,part):go (offset+n) rest remaining
 
+-- A selected field is either one physical word or a nested packet. Borrowing,
+-- retaining and transferring all select the same leaf interval.
+packetField shape i fields
+  | i >= 0, (offset,field,values):_ <- drop i (fieldSlices shape fields) =
+      case (field,values) of
+        (ProductWord _ owned,[v]) -> Just (offset,1,owned,One v)
+        (ProductNested child,_) | length values==width child ->
+          Just (offset,length values,False,Packet child values)
+        _ -> Nothing
+  | otherwise = Nothing
+
 -- The definition and all direct calls use the same physical entry. Each
 -- parameter retains its logical shape even when the calling convention boxes it.
 data Entry = Entry
@@ -46,16 +58,18 @@ physicalProduct _ = Nothing
 
 ownedWord v = valueKind v == Managed && not (valueImmortal v) && valueProduct v == Nothing
 
-lowerProducts :: Bool -> S.Set String -> Prog -> UnitFacts -> Either String (Prog, M.Map String String)
+lowerProducts :: Bool -> S.Set String -> Prog -> UnitFacts -> Either String (Prog, M.Map String PhysicalEntry)
 lowerProducts instrument pinned prog facts =
   evalStateT (do
     forM_ (M.toList names) $ \(old,new) ->
       when (old/=new && M.member new prog) (bad ("reserved entry collision at "++new))
     lowered <- mapM (lowerEntry instrument prog facts entries) (M.toList prog)
-    pure (M.fromList lowered, names)) 0
+    pure (M.fromList lowered, M.map signature entries)) 0
   where
     entries = M.mapWithKey plan prog
     names = M.map entryName entries
+    signature e = let params=entryParameters e in
+      PhysicalEntry (length params) (entryName e) (sum (map (maybe 1 width . physicalProduct) params))
     plan name _ = Entry physical (map parameter values) result
       where
         public = S.member name pinned || name `elem` ["main","machineInterrupt"]
@@ -176,11 +190,11 @@ lowerEntry instrument prog facts entries (name,(ps,body)) = do
       CProj i obj
         | CVar n <- representationNode obj, Just shape<-shapeOf obj,
           Just (Packet actual fields)<-M.lookup n env,
-          actual==shape,i>=0,
-          (_,field,values):_<-drop i (fieldSlices shape fields) ->case (field,values) of
-            (ProductWord _ _,[v]) | shapeOf expr == Nothing->Just (One v)
-            (ProductNested child,_) | shapeOf expr==Just child->Just (Packet child values)
-            _->Nothing
+          actual==shape, Just (_,_,_,value)<-packetField shape i fields ->
+            case (value,shapeOf expr) of
+              (One _,Nothing) -> Just value
+              (Packet child _,Just expected) | child==expected -> Just value
+              _ -> Nothing
       _ -> Nothing
 
     target env f args = case f of
@@ -204,90 +218,59 @@ lowerEntry instrument prog facts entries (name,(ps,body)) = do
     withCall env expr k = let (f,args)=spineOf (representationNode expr) in do
       (name,params,result) <- target env f args
       argsE env args params (\vs -> k name vs result)
-    callValue env expr k = withCall env expr $ \name args result -> case result of
-      Just shape -> packet shape (call name args) k
-      Nothing -> bind (call name args) (k . One)
+    physicalResult result expression k = case result of
+      Just shape -> packet shape expression k
+      Nothing -> bind expression (k . One)
+
+    adaptResult Nothing value k = k value
+    adaptResult (Just expected) value k = case value of
+      Packet actual _ | actual==expected -> k value
+      One boxed -> unpack expected boxed k
+      _ -> bad "value has a different product shape"
+
+    callValue env expr k = withCall env expr $ \name args result ->
+      physicalResult result (call name args) (\v -> adaptResult (shapeOf expr) v k)
     wordE env expr k = eval env expr (\value -> word value k)
 
     withBinding env x rhs next = case borrowedBinding env rhs of
       Just borrowed -> next (M.insert x borrowed env) []
       Nothing -> eval env rhs $ \value -> bindValue value $ \bound ->
         next (M.insert x bound env) (owner bound rhs)
-    scopedBinding lowerBody env x rhs k = withBinding env x rhs $ \env' owners ->
-      lowerBody env' (\result -> k result >>= release owners)
     branch env condition yes no join = wordE env condition $ \cv -> do
       yes' <- yes >>= releaseValue condition (One cv)
       no' <- no >>= releaseValue condition (One cv)
       join (CIf cv yes' no')
 
-    eval env expr k = case shapeOf expr of
-      Just shape -> productE shape env expr k
-      Nothing -> ordinary env expr k
-    productE shape env expr k = case representationNode expr of
-      CVar n | Just value<-M.lookup n env -> case value of
-        Packet actual fields | actual==shape -> clonePacket shape fields k
-        _ -> bad "local value lost its checked product shape"
-      CLet x a b -> scopedBinding (\env' -> productE shape env' b) env x a k
-      CIf c t f -> branch env c (eval env t (pure . encode)) (eval env f (pure . encode)) $ \joined ->
-        packet shape (if width shape==1 then joined else call (valueName (width shape)) [joined]) k
-      CMk tid variant fs | let (t,v,_)=productParts shape, (tid,variant)==(t,v),length fs==length (productFields shape) ->
-        argsE env fs [case field of ProductNested child->Just child;_->Nothing | field<-productFields shape] (k . Packet shape)
-      -- A product stored inside a heap object is still a nominal box. Retain
-      -- that child before releasing its parent, retain its owned fields, then
-      -- release the child exactly once. The packet owns those field references.
-      CProj _ obj | Just _ <- shapeOf obj -> ordinary env expr $ \value -> case value of
-        One child -> unpack shape child k
-        Packet actual _ | actual==shape -> k value
-        _ -> bad "nested product field lost its boxed representation"
-      CProj i obj -> wordE env obj $ \v ->
-        bind (if instrument then call "$arc.retain" [CProj i v] else CProj i v) $ \child -> do
-          rest <- unpack shape child k
-          releaseValue obj (One v) rest
-      CErr _ -> pure (representationNode expr)
-      CApp {} -> callValue env expr $ \value -> case value of
-        Packet actual _ | actual==shape -> k value
-        One boxed -> unpack shape boxed k
-        _ -> bad "call result has a different product shape"
-      CVar n | nullary n -> callValue env expr $ \value -> case value of
-        Packet actual _ | actual==shape -> k value
-        One boxed -> unpack shape boxed k
-        _ -> bad "nullary call result has a different product shape"
-      _ -> bad "unsupported checked product expression"
-
-    ordinary env expr k = case representationNode expr of
+    eval env expr k = case representationNode expr of
+      CLet x a b -> withBinding env x a $ \env' owners ->
+        eval env' b (\result -> k result >>= release owners)
+      CIf c t f -> case shapeOf expr of
+        Nothing -> branch env c (wordE env t pure) (wordE env f pure) (\joined -> bind joined (k . One))
+        Just shape -> branch env c (eval env t (pure . encode)) (eval env f (pure . encode)) $ \joined ->
+          packet shape (if width shape==1 then joined else call (valueName (width shape)) [joined]) k
+      CApp {} -> callValue env expr k
       CVar n -> case M.lookup n env of
-        Just (One v) -> if owned expr then bind (call "$arc.retain" [v]) (k . One) else k (One v)
-        Just (Packet shape fields) -> clonePacket shape fields k
-        Nothing | linkerSymbolPrefix `isPrefixOf` n -> k (One (representationNode expr))
+        Just (Packet shape fields) | maybe True (==shape) (shapeOf expr) -> clonePacket shape fields k
+        Just (One v) | Nothing <- shapeOf expr ->
+          if owned expr then bind (call "$arc.retain" [v]) (k . One) else k (One v)
+        Just _ -> bad "local value lost its checked product shape"
+        Nothing | linkerSymbolPrefix `isPrefixOf` n, Nothing <- shapeOf expr -> k (One (representationNode expr))
         Nothing | nullary n -> callValue env expr k
         Nothing -> bad ("function values or unsupported global: "++n)
+      CProj i obj -> projectField env expr i obj (\value -> adaptResult (shapeOf expr) value k)
+      CErr _ -> pure (representationNode expr)
+      CMk tid variant fs | Just shape <- shapeOf expr,
+        let (t,v,_)=productParts shape, (tid,variant)==(t,v),length fs==length (productFields shape) ->
+          argsE env fs [case field of ProductNested child->Just child;_->Nothing | field<-productFields shape] (k . Packet shape)
+      _ | Just _ <- shapeOf expr -> bad "unsupported checked product expression"
       CInt _ -> k (One (representationNode expr))
       CStr _ -> k (One (representationNode expr))
-      CLet x a b -> scopedBinding (\env' -> eval env' b) env x a k
-      CIf c t f -> branch env c (wordE env t pure) (wordE env f pure) (\joined -> bind joined (k . One))
       CMk tid variant [field] | Just shape<-scalarOf expr ->
         if shape==(tid,variant) then eval env field k else bad "scalar constructor disagrees with checked layout"
       CMk tid variant fields -> argsE env fields (replicate (length fields) Nothing) $ \vs ->
         bind (CMk tid variant vs) $ \v ->
           if null fields || not instrument then k (One v)
           else bind (call "$arc.setLayout" [v,CStr [kindTag (kindOf f) | f<-fields]]) (const (k (One v)))
-      CProj i obj | Just _ <- scalarOf obj -> if i==0 then eval env obj k else bad "scalar projection exceeds checked layout"
-      CProj i obj | Just shape<-shapeOf obj ->
-        if i<0 || i>=length (productFields shape) then bad "product projection exceeds checked layout"
-        else let project fields retain = case fieldSlices shape fields!!i of
-                   (_,ProductWord _ ownedField,[v])->if retain then retainField ownedField v (k . One) else k (One v)
-                   (_,ProductNested child,values)->if retain then clonePacket child values k else k (Packet child values)
-                   _->bad "incomplete projected product field"
-             in case representationNode obj of
-          CVar n | Just (Packet actual fields)<-M.lookup n env,actual==shape ->
-            project fields True
-          _ -> productE shape env obj $ \value -> case value of
-            Packet _ fields -> let (offset,field,_)=fieldSlices shape fields!!i in project fields False >>=
-              release [n | (j,(CVar n,True))<-zip [0..] (zip fields (productOwners shape)),j<offset || j>=offset+productFieldWidth field]
-            _ -> bad "product projection lost its checked shape"
-      CProj i obj -> wordE env obj $ \v ->
-        bind (if owned expr then call "$arc.retain" [CProj i v] else CProj i v) $ \r ->
-          k (One r) >>= releaseValue obj (One v)
       CTagEq tid variant obj | Just shape<-scalarOf obj ->
         eval env obj (const (k (One (CMk 1 (if shape==(tid,variant) then 1 else 0) []))))
       CTagEq tid variant obj | Just shape<-shapeOf obj ->
@@ -297,12 +280,32 @@ lowerEntry instrument prog facts entries (name,(ps,body)) = do
           _ -> eval env obj (\value->k answer >>= releaseValue obj value)
       CTagEq tid variant obj -> wordE env obj $ \v ->
         bind (CTagEq tid variant v) $ \r -> k (One r) >>= releaseValue obj (One v)
-      CApp {} -> callValue env expr k
-      CErr _ -> pure (representationNode expr)
       CRepOccurrence {} -> bad "nested representation occurrence"
       CRequireRep {} -> bad "unconsumed representation requirement"
       CConvertRep {} -> bad "unresolved representation conversion"
       CLam {} -> bad "lambda survived lifting"
+
+    projectField env expr i obj k
+      | Just _ <- scalarOf obj = if i==0 then eval env obj k else bad "scalar projection exceeds checked layout"
+      | Just shape <- shapeOf obj =
+          let select fields use = case packetField shape i fields of
+                Just (offset,count,ownedField,value) -> use offset count ownedField value
+                Nothing -> bad "invalid product field projection"
+              borrow fields = select fields $ \_ _ ownedField value -> case value of
+                One v -> retainField ownedField v (k . One)
+                Packet child leaves -> clonePacket child leaves k
+              transfer fields = select fields $ \offset count _ value ->
+                let others = take offset owners ++ drop (offset+count) owners
+                    owners = zip fields (productOwners shape)
+                in k value >>= release [n | (CVar n,True)<-others]
+          in case representationNode obj of
+            CVar n | Just (Packet actual fields)<-M.lookup n env,actual==shape -> borrow fields
+            _ -> eval env obj $ \value -> case value of
+              Packet actual fields | actual==shape -> transfer fields
+              _ -> bad "product projection lost its checked shape"
+      | otherwise = wordE env obj $ \v ->
+        bind (if owned expr || (instrument && isJust (shapeOf expr)) then call "$arc.retain" [CProj i v] else CProj i v) $ \r ->
+          k (One r) >>= releaseValue obj (One v)
 
     finish wanted owners value = case (wanted,value) of
       (Just expected,Packet actual fields) | expected==actual -> release owners (encode (Packet actual fields))
@@ -318,8 +321,5 @@ lowerEntry instrument prog facts entries (name,(ps,body)) = do
         | otherwise -> eval env expr (finish wanted owners)
       where
         tailCall = withCall env expr $ \name args result ->
-          if result==wanted then release owners (call name args) else case result of
-            Just shape -> packet shape (call name args) (finish wanted owners)
-            Nothing -> bind (call name args) $ \boxed -> case wanted of
-              Just shape -> unpack shape boxed (finish wanted owners)
-              Nothing -> finish wanted owners (One boxed)
+          if result==wanted then release owners (call name args)
+          else physicalResult result (call name args) (\value -> adaptResult wanted value (finish wanted owners))

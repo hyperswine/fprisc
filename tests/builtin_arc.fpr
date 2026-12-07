@@ -35,7 +35,25 @@ words n =
   _ = check (Mem.read64 q == bits);
   _ = Mem.free q;
   Unit.
+Inner = Type (Inner String Int).
+Outer = Type (Outer String Inner).
+Envelope = Type (Stored Outer | Empty).
+inner : Int -> Inner.
+inner n = Inner (str n) n.
+outer : Int -> Outer.
+outer n = Outer (str (n + 1)) (inner n).
+wrapped : Int -> Envelope.
+wrapped n = Stored (outer n).
+selected : Bool -> Int -> Inner.
+selected b n = if b then case outer n of Outer _ x -> x else case wrapped n of Stored (Outer _ x) -> x | Empty -> inner 0.
+readBoth : Inner -> Int.
+readBoth x = case x of Inner s n -> String.len s + n.
+nestedProducts =
+  _ = check (readBoth (selected True 42) == 44);
+  check (readBoth (selected False 123) == 126).
 main =
+  _ = nestedProducts;
+  _ = check (Mem.liveAllocations Unit == 0);
   _ = loop 10000;
   _ = check (Mem.liveAllocations Unit == 0);
   _ = strings 12345;

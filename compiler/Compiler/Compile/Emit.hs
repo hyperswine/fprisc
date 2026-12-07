@@ -5,7 +5,7 @@ module Compiler.Compile.Emit
   )
 where
 
-import Arc (arcExterns, UnitMode(..), lowerUnit)
+import Arc (arcExterns, UnitMode(..), lowerUnitWithEntries)
 import Codegen
   ( Emission (..),
     NativeMode (..),
@@ -331,17 +331,18 @@ emitNative ei = do
       spec = True
       unitDir = takeDirectory out </> "units"
       own arc prog = case arc of
-        Nothing -> dumpCore False prog
+        Nothing -> do p<-dumpCore False prog; pure (p,M.empty)
         Just (signatures,layouts,_) -> do
           let mode = if oRaw opts then RawUnit else OwnedUnit
               capacity = if Options.cgPairReturns codegen then productBackendWidth backend else 0
-          (lowered,declined) <- either (\e -> hPutStrLn stderr e >> exitFailure) pure
-            (lowerUnit mode capacity layouts (Options.cgTypeSpec codegen) pinnedTypeSpec
+          (lowered,declined,entries) <- either (\e -> hPutStrLn stderr e >> exitFailure) pure
+            (lowerUnitWithEntries mode capacity layouts (Options.cgTypeSpec codegen) pinnedTypeSpec
               (M.restrictKeys signatures (M.keysSet prog)) prog)
           when (remarkMode /= Remark.Off) $
             forM_ declined $ \(fn, why) ->
               hPutStrLn stderr ("remark[type-spec] " ++ fn ++ ": " ++ why)
-          dumpCore True lowered
+          p<-dumpCore True lowered
+          pure (p,entries)
       dumpCore normalized prog = do
         forM_ (Options.diagCore diagnostic) $ \want ->
           forM_ (M.toList prog) $ \(n,d) -> when (takeWhile (/= '@') n == want) $
@@ -448,8 +449,8 @@ emitNative ei = do
             source | tgtArc linkedTgt = OwnershipProgram
                    | otherwise = CheckedFunctions builders placed
         in (report, source)
-      ready templates key exps prog =
-        either (\reason -> hPutStrLn stderr reason >> exitFailure) pure (NativeImports.prepareEmissionWithImports templates declarations key exps prog)
+      ready entries templates key exps prog =
+        either (\reason -> hPutStrLn stderr reason >> exitFailure) pure (NativeImports.prepareEmissionWithEntries entries templates declarations key exps prog)
       importedPrivateNames =
         S.unions
           [ NativeImports.preservedCode declarations key
@@ -507,7 +508,7 @@ emitNative ei = do
           else do
             let (specialized, productParameters) = mono unitProducts (takeFileName path) M.empty unitProgram
             prog <- dumpCore False specialized
-            prepared <- ready M.empty (Linked.artifactId artifact) exps (prog `M.union` erasedConstructorStubs prog)
+            prepared <- ready M.empty M.empty (Linked.artifactId artifact) exps (prog `M.union` erasedConstructorStubs prog)
             let unitExt = NativeImports.importArities prepared `M.union` ext
             let (lowered, nativeInput) = typedInput (Linked.artifactId artifact) prepared unitExt
             let emission =
@@ -648,9 +649,9 @@ emitNative ei = do
           (resultProducts (artifactRegions Linked.RootArtifact))
       (rootSpecialized, rootProductParameters) = mono rootFacts ("root" ++ take 12 rootHash) importedTemplates rootProgRaw
   let borrowed = M.restrictKeys importedTemplates importedPrivateNames
-  rootProg <- own arc rootSpecialized
+  (rootProg,physicalEntries) <- own arc rootSpecialized
   rootReady <-
-    ready
+    ready physicalEntries
       borrowed
       Linked.RootArtifact
       (if oArc opts then M.keysSet rootProg else Linked.artifactExports (artifactOf Linked.RootArtifact))

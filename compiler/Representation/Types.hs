@@ -3,7 +3,7 @@
 module Representation.Types
   (Kind(..),Rep(..),LayoutDef(..),layoutParts,layoutReferences,scalarLayout,layoutKind,LayoutTable,
    ProductShape(..),ProductField(..),productParts,productOwners,productFields,productFieldWidth,
-   OccurrenceFacts,occurrenceFact,solvedValue,ValueFacts(..),UnitFacts(..),productLayout,productLayouts,
+   PhysicalEntry(..),OccurrenceFacts,occurrenceFact,solvedValue,ValueFacts(..),UnitFacts(..),productLayout,productLayouts,
    CallSignature(..),signatureParts,ShapeType(..),PrimitiveShape(..),kindTag) where
 import Representation.Contract
 import Core.Syntax (Core(..))
@@ -12,6 +12,11 @@ import qualified Data.Map.Strict as M
 import qualified Data.Map.Lazy as L
 import qualified Data.Set as S
 import Data.Graph (SCC(..),stronglyConnComp)
+-- The logical parameters belong to the checked declaration. The worker may
+-- flatten products into several argument registers and use a private name.
+data PhysicalEntry = PhysicalEntry
+  { logicalArity :: Int, workerName :: String, workerArity :: Int } deriving (Eq,Show)
+
 -- Finite, checked type graphs. Recursive fields name another table entry;
 -- neither call order nor constructor occurrences determine these fields.
 data LayoutDef = LayoutDef Int (M.Map Int [Maybe Rep])

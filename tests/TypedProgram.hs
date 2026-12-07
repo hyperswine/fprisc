@@ -445,6 +445,18 @@ main=do
   check "private emission contracts reject lost definitions and changed capture arities"
     (rejects "home private definition is absent" (Imports.prepareEmission declarations Linked.RootArtifact public (M.delete ownedPrivate importer))
       && rejects "private physical arity changed" (Imports.prepareEmission declarations Linked.RootArtifact public wrongArity))
+  let wholeArtifact=right (Linked.artifact Linked.RootArtifact (S.fromList ["client","call","provider","factory"]) S.empty output)
+      whole=right (Linked.linkArtifacts [wholeArtifact] >>= Imports.codeDeclarations)
+      oldName=S.findMin (Imports.preservedCode whole Linked.RootArtifact)
+      (params,body)=erased M.! oldName
+      worker="$test.physical"
+      arity=length params
+      physical=M.insert worker ("extra":params,body) (M.delete oldName erased)
+      prepareWorker logical width=Imports.prepareEmissionWithEntries
+        (M.singleton oldName (Rep.PhysicalEntry logical worker width)) M.empty whole Linked.RootArtifact S.empty physical
+  check "private worker admission checks both source and physical arities"
+    (rejects "private logical arity changed" (prepareWorker (arity+1) (arity+1)) &&
+     rejects "private physical arity changed" (prepareWorker arity arity))
   let shadowed=M.insert "shadowPrivate" ([],CLet privateFactory (CInt 7) (CVar privateFactory)) (Native.nativeProgram consumer)
   check "lexical names cannot accidentally acquire private import declarations"
     (M.null (Imports.readyImports (right (Imports.prepareEmission declarations Linked.RootArtifact public shadowed))))

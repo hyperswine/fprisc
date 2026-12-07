@@ -931,3 +931,23 @@ The standard Sol structure example produced identical output, including its
 runtime dictionary choice. TypedStructs and TypedProgram passed. All six
 macOS AArch64 assembly outputs for the imported precondition-length fixture
 matched the previous build.
+
+### ARC expressions and physical private workers
+
+ARC revision 35 lowers word and product expressions through one dispatcher.
+Calls use their planned physical result, including one-word packets. A field
+selection uses the same leaf interval when borrowing from a local packet or
+transferring a field out of a temporary. The temporary releases the owners
+outside that interval.
+
+A checked private function returning a product can gain a worker name and
+additional argument words. Native admission now compares the logical arity
+with the checked declaration and the worker arity with the emitted body.
+Separately linked artifacts retain their declared calling convention.
+
+The earlier compiler refused the nested-product fixture during private-symbol
+admission. The expanded RV64 ARC fixture now exercises flat and boxed nested
+products with owned strings, checks both results and checks for zero live
+allocations. It passed in QEMU with ARC_CHECK and a 16 KiB heap. TypedProgram,
+RepresentationSpecialization and CorePipeline passed, including refusals for
+incorrect logical and physical worker arities.
