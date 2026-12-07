@@ -2,7 +2,7 @@ F = use "toolchain-files".
 J = use "std/jsondoc".
 D = use "../sol/lib/digest".
 sources = ["machine/builtin/heap.c","machine/builtin/arc.c","machine/virt/memshim.c","machine/builtin/builtin.h","machine/builtin/uniform.inc","machine/builtin/uniform-aggregate.inc","runtime/fpr.h",
-  "compiler/Codegen/Heap.hs","compiler/Codegen/ResourceGraph.hs","compiler/Codegen/Calling.hs","compiler/Codegen/Selected.hs","compiler/Codegen/IR.hs","compiler/Codegen/Export/Plan.hs",
+  "compiler/Codegen/Heap.hs","compiler/Codegen/ResourceGraph.hs","compiler/Codegen/Frame.hs","compiler/Codegen/Calling.hs","compiler/Codegen/Selected.hs","compiler/Codegen/IR.hs","compiler/Codegen/Export/Plan.hs",
   "compiler/Codegen/Target/RV/Export.hs","compiler/Codegen/Target/RV.hs","compiler/Codegen/Target/RV/ScalarAdapters.hs",
   "compiler/Codegen/Target/Select.hs","compiler/Codegen/Protocol.hs","compiler/Codegen/ControlFlow.hs","compiler/Codegen/Placement.hs"].
 fieldsEqual obj names =

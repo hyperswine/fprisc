@@ -1282,13 +1282,9 @@ emitFnA64WithSummary symbols cfg summary = do
   either (\e -> Left ("compiler error: " ++ e)) Right (checkAllocation ac (fnName fn) (alBody alloc))
   let saves = savedObjs (alSaved alloc)
       objs = saves ++ alSlots alloc ++ entrySlots
-      ordinary = layout 16 16 objs
-      large = polStackCheck (cfgPolicy cfg) /= StackStatic && lyBytes ordinary > frameCeiling
-      ly = if large then layout 24 16 objs else ordinary
-      (shallow, allocatedBody) = shallowEntry (polStackCheck (cfgPolicy cfg)) (lyBytes ly) (alBody alloc)
-  when (not large && lyBytes ly > frameCeiling) $
-    Left ("a frame of " ++ show (lyBytes ly) ++ " bytes exceeds the " ++ show frameCeiling ++ "-byte ceiling (half the runtime's stack headroom)")
-  let name = fnName fn
+  NativeFrame large ly _ <- nativeFrame A64X64Frame (polStackCheck (cfgPolicy cfg)) objs
+  let (shallow, allocatedBody) = shallowEntry (polStackCheck (cfgPolicy cfg)) (lyBytes ly) (alBody alloc)
+      name = fnName fn
       sym = functionSymbol name
       pairs = savePairs ly saves
       saveItems = [I ((plain (O.A64 A.Save) [] []) {siAnnotation = SaveGroup k}) | (k, _) <- zip [0 :: Int ..] pairs]

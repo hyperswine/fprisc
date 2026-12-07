@@ -1302,13 +1302,10 @@ emitFnX64WithSummary symbols cfg summary = do
   either (Left . ("compiler error: " ++)) Right (checkAllocation ac (fnName fn) (alBody alloc))
   let saves = savedObjs (alSaved alloc)
       objs = saves ++ alSlots alloc ++ entrySlots
-      ordinary = layout 16 16 objs
-      large = polStackCheck (cfgPolicy cfg) /= StackStatic && lyBytes ordinary > frameCeiling
-      ly = if large then layout 24 16 objs else ordinary
-      (shallow, shallowBody) = shallowEntry (polStackCheck (cfgPolicy cfg)) (lyBytes ly) (alBody alloc)
+  NativeFrame large ly _ <- nativeFrame A64X64Frame (polStackCheck (cfgPolicy cfg)) objs
+  let (shallow, shallowBody) = shallowEntry (polStackCheck (cfgPolicy cfg)) (lyBytes ly) (alBody alloc)
       allocatedBody = if cfgFrames cfg then keepLive shallowBody else shallowBody
-  when (not large && lyBytes ly > frameCeiling) $ Left ("a frame of " ++ show (lyBytes ly) ++ " bytes exceeds the " ++ show frameCeiling ++ "-byte ceiling (half the runtime's stack headroom)")
-  let name = fnName fn
+      name = fnName fn
       sym = gsym (cfgHart cfg) (functionSymbol name)
       saveOff o = show (M.findWithDefault (error "X64: a saved register without an offset") (foRef o) (lyOffset ly)) ++ "(%rbp)"
       saveLines = ["movq %" ++ p ++ ", " ++ saveOff o | o <- saves, SavedRegister p <- [foKind o]]

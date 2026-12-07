@@ -14,9 +14,11 @@
 -- representation and root status is M3's.
 module Codegen.Frame
   ( FrameRef (..), FrameKind (..), FrameObj (..), Layout (..),
-    layout, frameObj,
+    layout, frameObj, FrameTarget(..), NativeFrame(..), nativeFrame, frameCeiling,
   ) where
 
+import Codegen.IR (Width, widthBits)
+import Codegen.Policy (StackPolicy(..))
 import qualified Data.Map.Strict as M
 
 newtype FrameRef = FrameRef Int deriving (Eq, Ord, Show)
@@ -59,3 +61,29 @@ layout link align objs =
   where
     roundDown x a = x - (x `mod` a)
     roundUp x a = ((x + a - 1) `div` a) * a
+
+-- Native prologues reserve a third link word when switching stack segments.
+-- RISC-V uses a smaller threshold and permits large fixed-stack frames.
+data FrameTarget = A64X64Frame | RVFrame Width deriving (Eq, Show)
+
+-- Half the standard 64 KiB hosted stack headroom.
+frameCeiling :: Int
+frameCeiling = 32768
+
+data NativeFrame = NativeFrame
+  { frameReserved :: Bool, frameLayout :: Layout, ordinaryFrameBytes :: Int
+  } deriving (Eq, Show)
+
+nativeFrame :: FrameTarget -> StackPolicy -> [FrameObj] -> Either String NativeFrame
+nativeFrame target policy objects
+  | bytes <= threshold = Right (NativeFrame False ordinary bytes)
+  | policy /= StackStatic = Right (NativeFrame True (layout (3 * word) 16 objects) bytes)
+  | A64X64Frame <- target = Left ("a frame of " ++ show bytes ++ " bytes exceeds the " ++
+      show frameCeiling ++ "-byte ceiling (half the runtime's stack headroom)")
+  | otherwise = Right (NativeFrame False ordinary bytes)
+  where
+    (word, threshold) = case target of
+      A64X64Frame -> (8, frameCeiling)
+      RVFrame width -> (widthBits width `div` 8, 1024)
+    ordinary = layout (2 * word) 16 objects
+    bytes = lyBytes ordinary

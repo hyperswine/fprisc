@@ -800,13 +800,11 @@ emitFnRVWithSummary symbols cfg summary = do
   checked (checkFn regFile sf)
   allocation <- checked (allocateFn ac sf)
   checked (checkAllocation ac (fnName fn) (alBody allocation))
-  let saveObjects = [frameObj (-n-1) (wordBytes cfg) (wordBytes cfg) (SavedRegister r) False | (n,Phys r) <- zip [0..] (alSaved allocation)]
+  let saveObjects = Select.savedObjsFor (cfgWidth cfg) (alSaved allocation)
       objects = saveObjects ++ alSlots allocation
-      ordinary = layout (2 * wordBytes cfg) 16 objects
-      large = polStackCheck (cfgPolicy cfg) /= StackStatic && lyBytes ordinary > 1024
-      ly = if large then layout (3 * wordBytes cfg) 16 objects else ordinary
-      (shallow, body) = shallowEntry (polStackCheck (cfgPolicy cfg)) (lyBytes ly) (alBody allocation)
-  let reg (Phys r) = r
+  NativeFrame large ly ordinaryBytes <- nativeFrame (RVFrame (cfgWidth cfg)) (polStackCheck (cfgPolicy cfg)) objects
+  let (shallow, body) = shallowEntry (polStackCheck (cfgPolicy cfg)) (lyBytes ly) (alBody allocation)
+      reg (Phys r) = r
       off ref = toInteger (lyOffset ly M.! ref)
       w = toInteger (wordBytes cfg)
       ld = if cfgWidth cfg == W32 then "lw" else "ld"
@@ -814,7 +812,7 @@ emitFnRVWithSummary symbols cfg summary = do
       saves = concat [memory stWord r "s0" (off (foRef o)) | o <- saveObjects, SavedRegister r <- [foKind o]]
       restores = concat [memory ld r "s0" (off (foRef o)) | o <- saveObjects, SavedRegister r <- [foKind o]]
       n = toInteger (lyBytes ly)
-      prologue = (if large then reserveFrame cfg fn n (length (sfParams sf)) (cfgHart cfg /= HartTp && lyBytes ordinary <= 32768) else [])
+      prologue = (if large then reserveFrame cfg fn n (length (sfParams sf)) (cfgHart cfg /= HartTp && ordinaryBytes <= frameCeiling) else [])
         ++ adjust "sp" "sp" (-n) ++ memory stWord "ra" "sp" (n-w) ++ memory stWord "s0" "sp" (n-2*w)
         ++ adjust "s0" "sp" n ++ (if large then memory stWord "t3" "s0" (-3*w) else []) ++ saves
       refills = planBumpRefills 4 body

@@ -209,3 +209,23 @@ All 61 Cabal suites, 32 native conformance cases, compile budgets and the
 QOS checkout sweep passed. All 23 AArch64 corpus entries matched byte for
 byte. The five-target matrix gave 30 identical builds and five matching
 refusals.
+
+## Frame reservation before entry
+
+AArch64, x86-64, RV32 and RV64 now obtain the final frame layout and the
+reservation decision from Codegen.Frame. Saved registers occupy one target
+word each. The ordinary layout uses two link words. A reserving entry gets
+a third for the original stack pointer. Each target still emits its own
+instructions for entering and leaving that frame.
+
+The tests exercise exact aligned thresholds and a one-byte increase in
+object size. The hosted AArch64 and x86-64 threshold is 32 KiB. RISC-V
+uses 1 KiB on growable stacks and keeps ordinary frames on fixed stacks.
+Its foreign-stack check uses the frame size *before* the third word is
+added. A 32 KiB ordinary frame can therefore occupy 32,784 bytes after
+reservation while remaining eligible for the existing foreign-stack path.
+
+Against 3bdb4089, all 23 corpus entries had identical assembly. Five native
+targets gave 30 identical builds and five matching refusals. All 61 Cabal
+suites, the 32 conformance cases, RV64 ARC stress, the static-arena sequence
+and the QOS checkout sweep passed.

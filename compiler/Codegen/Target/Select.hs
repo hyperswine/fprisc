@@ -25,7 +25,7 @@ module Codegen.Target.Select
     headerFits,
     nullarySymbol,
     entryBlock,
-    savedObjs,
+    savedObjs, savedObjsFor,
     frameCeiling,
     SelectFacts (..),
     computeSelectFacts, computeSelectFactsWith,
@@ -39,7 +39,7 @@ module Codegen.Target.Select
 where
 
 import Codegen.Bounds (Flow (..), Tok (..))
-import Codegen.Frame (FrameKind (SavedRegister), FrameObj (..), FrameRef (..))
+import Codegen.Frame (FrameKind (SavedRegister), FrameObj (..), FrameRef (..), frameCeiling)
 import Codegen.ControlFlow (edgeCounts)
 import qualified Codegen.Summary as Summary
 import Codegen.IR
@@ -154,12 +154,11 @@ entryBlock tag fn = case [b | b <- fnBlocks fn, bId b == fnEntry fn] of
 -- the saved callee-saved registers as frame objects, one word each,
 -- adjacent in creation order
 savedObjs :: [Phys] -> [FrameObj]
-savedObjs saved = [FrameObj (FrameRef (negate (k + 1))) 8 8 (SavedRegister p) False False | (k, Phys p) <- zip [0 ..] saved]
+savedObjs = savedObjsFor W64
 
--- the frame the runtime's headroom can absorb before the entry check runs:
--- half of FPR_STACK_HEADROOM (64 KiB, runtime/actors.c)
-frameCeiling :: Int
-frameCeiling = 32768
+savedObjsFor :: Width -> [Phys] -> [FrameObj]
+savedObjsFor width saved = [FrameObj (FrameRef (negate (k + 1))) word word (SavedRegister p) False False | (k, Phys p) <- zip [0 ..] saved]
+  where word = widthBits width `div` 8
 
 -- ---- shared whole-function selection facts -----------------------------
 

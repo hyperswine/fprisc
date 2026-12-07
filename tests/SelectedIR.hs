@@ -386,8 +386,27 @@ main = do
     check (target ++ " forwarding needs no callee-save parking") ("forward=yes saved=none" `isInfixOf` asm)
     check (target ++ " forwarding retains both slow calls") ("fpr_stack_grow" `isInfixOf` asm && "fpr_fuel_save_local" `isInfixOf` asm)
     check (target ++ " forwarding keeps its native bound") (rSegMax (nfReport result) /= Nothing)
-  -- X64 keeps its explicit frame refusal; growable A64 entries now reserve
-  -- their complete frame. Neither may silently overflow the headroom.
+  -- Exercise exact aligned limits and the first frame that crosses them.
+  let frameAt target policy size = nativeFrame target policy [frameObj 0 size 1 Temporary False]
+  forM_ [StackCheckEveryEntry,StackCheckShallow,StackStatic] $ \policy -> do
+    check "32 KiB frame fits exactly" (fmap (\f -> (frameReserved f,lyBytes (frameLayout f)))
+      (frameAt A64X64Frame policy 32752) == Right (False,32768))
+    forM_ [(W32,4),(W64,8)] $ \(width,word) -> do
+      let rv = frameAt (RVFrame width) policy
+      check "RV frame at threshold" (fmap frameReserved (rv (1024-2*word)) == Right False)
+      let grows = policy /= StackStatic
+      check "RV oversized frame respects fixed-stack policy and word width"
+        (fmap (\f -> (frameReserved f,lyLinkBytes (frameLayout f))) (rv (1025-2*word)) ==
+          Right (grows,(if grows then 3 else 2)*word))
+  forM_ [(W32,4),(W64,8)] $ \(width,word) -> do
+    let plan = frameAt (RVFrame width) StackCheckEveryEntry (32768-2*word)
+    check "RV foreign-stack window uses the size before adding the segment link"
+      (fmap (\f -> (ordinaryFrameBytes f,lyBytes (frameLayout f))) plan == Right (32768,32784))
+  refused "fixed stack above 32 KiB" "32784 bytes exceeds the 32768-byte ceiling"
+    (frameAt A64X64Frame StackStatic 32753)
+  check "hosted oversized frame reserves a third link word"
+    (fmap (\f -> (frameReserved f,lyLinkBytes (frameLayout f))) (frameAt A64X64Frame StackCheckEveryEntry 32753)
+      == Right (True,24))
   -- 4200 values live at once (every constant is consumed only after all
   -- are defined): more than the budget and the caller-saved pool, so they
   -- spill to 4200 distinct slots, beyond the 32768-byte ceiling
