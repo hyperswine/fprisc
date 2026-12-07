@@ -694,3 +694,16 @@ operate on named Core.
 The KernelIR suite exercises kernel emission. A separate comparison with
 revision 442e4a3c matched all 288 generated units, including 216 that selected
 kernels. It covered local and imported callbacks and elided nullary constructors.
+
+### One representation result for ARC and raw units
+
+The interrupt and raw-unit source checks now query each expression's solved
+value facts directly. ARC previously built separate scalar and product maps
+for these checks. Physical admission still inspects the emitted call graph
+independently for allocations, packet projections and register argument limits.
+
+Direct representation queries return the transformed program, UnitFacts and
+specialization notes. The six representWith* interfaces and their separate
+ProductEvidence report have been removed. The export and specialization tests
+now exercise the same result that ownership lowering consumes. CorePipeline
+and RepresentationSpecialization passed.

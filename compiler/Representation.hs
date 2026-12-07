@@ -19,14 +19,8 @@
 --      belongs to the selected target linker; hosted compiler cost is gated
 --      by the compile-budget suite.
 module Representation
-  ( representWith,
-    representWithOptions,
-    representWithOwnership,
-    representWithCheckedLayouts,
-    representWithStorage,
-    representWithProducts,
+  ( solveDirect,
     solveUnit,
-    RepresentationResult,
     Kind (..),
     primitiveShape,
   ) where
@@ -204,54 +198,13 @@ repType typeSpec = \case
                 maybe (pure ()) (\rep -> repType typeSpec rep >>= unify f) known
             pure ty
 
-representWith :: M.Map String CallSignature -> Prog -> Either String (Prog, M.Map Core Kind, M.Map String [Kind])
-representWith declarations input = do
-  (p, ann, args, _) <- representWithOptions False S.empty declarations input
-  pure (p, ann, args)
-
-representWithOptions ::
-  Bool ->
-  S.Set String ->
-  M.Map String CallSignature ->
-  Prog ->
-  Either String (Prog, M.Map Core Kind, M.Map String [Kind], [(String, String)])
-representWithOptions typeSpec pinned declarations input =
-  do
-    (p, ann, args, _, _, notes) <- representWithOwnership typeSpec pinned declarations input
-    pure (p, ann, args, notes)
-
--- Ownership is separate from the one-word calling representation: Bool and
--- Unit use the managed/tagged ABI but are immortal. In particular, Scalar
--- Managed is not an immortality proof (it can also represent heap strings).
-representWithOwnership :: Bool -> S.Set String -> M.Map String CallSignature -> Prog ->
-  Either String (Prog, M.Map Core Kind, M.Map String [Kind], S.Set Core, M.Map String [Bool], [(String, String)])
-representWithOwnership = representWithCheckedLayouts M.empty
-
-representWithCheckedLayouts :: LayoutTable -> Bool -> S.Set String -> M.Map String CallSignature -> Prog ->
-  Either String (Prog, M.Map Core Kind, M.Map String [Kind], S.Set Core, M.Map String [Bool], [(String, String)])
-representWithCheckedLayouts layouts typeSpec pinned declarations input =
-  do (p,ann,args,immortals,immortalArgs,_,notes)<-representWithStorage layouts typeSpec pinned declarations input
-     pure (p,ann,args,immortals,immortalArgs,notes)
-
-representWithStorage :: LayoutTable -> Bool -> S.Set String -> M.Map String CallSignature -> Prog ->
-  Either String (Prog, M.Map Core Kind, M.Map String [Kind], S.Set Core, M.Map String [Bool], M.Map Core (Int,Int), [(String,String)])
-representWithStorage layouts typeSpec pinned declarations input =
-  fst <$> representWithProducts 0 layouts typeSpec pinned declarations input
-
-type RepresentationResult = (Prog, M.Map Core Kind, M.Map String [Kind], S.Set Core, M.Map String [Bool], M.Map Core (Int,Int), [(String,String)])
-
-representWithProducts :: Int -> LayoutTable -> Bool -> S.Set String -> M.Map String CallSignature -> Prog ->
-  Either String (RepresentationResult, ProductEvidence)
-representWithProducts capacity layouts typeSpec pinned declarations input = do
-  (prog,facts,notes) <- solveUnit (productLayouts capacity layouts) layouts typeSpec pinned M.empty (UniformBoundary.directEntries declarations input)
-  let values = expressionFacts facts
-      args = parameterFacts facts
-      products | M.null (resultProducts facts) = emptyProductEvidence
-               | otherwise = ProductEvidence (M.mapMaybe valueProduct values)
-                   (M.map (map valueProduct) args) (resultProducts facts)
-  pure ((prog,M.map valueKind values,M.map (map valueKind) args,
-         M.keysSet (M.filter valueImmortal values),M.map (map valueImmortal) args,
-         M.mapMaybe valueScalar values,notes),products)
+-- Infer the representation of a unit with direct entries and no constructor
+-- substitution. Ownership lowering supplies its own entry and constructor plan.
+solveDirect :: Int -> LayoutTable -> Bool -> S.Set String -> M.Map String CallSignature ->
+  Prog -> Either String (Prog, UnitFacts, [(String,String)])
+solveDirect capacity layouts typeSpec pinned declarations input =
+  solveUnit (productLayouts capacity layouts) layouts typeSpec pinned M.empty
+    (UniformBoundary.directEntries declarations input)
 
 solveUnit :: M.Map String ProductShape -> LayoutTable -> Bool -> S.Set String ->
   M.Map Name (Int,Int,Int) -> UniformBoundary.EntryPlan -> Either String (Prog,UnitFacts,[(String,String)])

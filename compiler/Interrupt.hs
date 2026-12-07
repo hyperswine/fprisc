@@ -7,7 +7,7 @@ module Interrupt
    checkLoweredProducts) where
 import Core.Syntax (Core(..), Prog, spineOf)
 import Representation (primitiveShape)
-import Representation.Types (ProductShape(..),productOwners,productParts,productFields)
+import Representation.Types (ValueFacts(..),productOwners,productParts,productFields)
 import Core.Syntax (ProductMarker(..),productMarker)
 import Core.Opt.PairReturns (productWorkerWidth)
 import Control.Monad.State.Strict (evalStateT,get,modify,lift)
@@ -16,10 +16,10 @@ import Data.List (isPrefixOf)
 import qualified Data.Map.Strict as M
 import qualified Data.Set as S
 
-checkInterruptWithProducts :: M.Map Core (Int,Int) -> M.Map Core ProductShape -> Prog -> Either String [String]
-checkInterruptWithProducts scalars products prog
+checkInterruptWithProducts :: M.Map Core ValueFacts -> Prog -> Either String [String]
+checkInterruptWithProducts facts prog
   | M.notMember "machineInterrupt" prog = Right []
-  | otherwise = checkFrom scalars products "interrupt contract" handlerPrim prog ["machineInterrupt"]
+  | otherwise = checkFrom facts "interrupt contract" handlerPrim prog ["machineInterrupt"]
 
 -- A handler may not touch the allocator or interrupt control.
 handlerPrim :: String -> Bool
@@ -41,9 +41,9 @@ rawPrim n = n `notElem`
 -- temporaries, which is the allocator, which ... (the first heap.fpr
 -- image died exactly that way).  Unlike a handler, a raw unit may touch
 -- CSRs and interrupt control: drivers live here.
-checkRawUnitWithProducts :: M.Map Core (Int,Int) -> M.Map Core ProductShape -> S.Set String -> Prog -> Either String [String]
-checkRawUnitWithProducts scalars products pinned prog =
-  checkFrom scalars products "raw unit" rawPrim prog (rawRoots pinned prog)
+checkRawUnitWithProducts :: M.Map Core ValueFacts -> S.Set String -> Prog -> Either String [String]
+checkRawUnitWithProducts facts pinned prog =
+  checkFrom facts "raw unit" rawPrim prog (rawRoots pinned prog)
 
 -- Uncalled constructor stubs may be present in every unit. An exported stub
 -- is callable from outside, so it must satisfy the raw contract as a root.
@@ -53,8 +53,8 @@ rawRoots pinned prog = [n | (n,(ps,b))<-M.toList prog, S.member n pinned || not 
     isStub ps (CMk _ _ fs) = fs == map CVar ps
     isStub _ _ = False
 
-checkFrom :: M.Map Core (Int,Int) -> M.Map Core ProductShape -> String -> (String -> Bool) -> Prog -> [String] -> Either String [String]
-checkFrom scalars products what allowedPrim prog roots = roots <$ foldM visit S.empty roots
+checkFrom :: M.Map Core ValueFacts -> String -> (String -> Bool) -> Prog -> [String] -> Either String [String]
+checkFrom facts what allowedPrim prog roots = roots <$ foldM visit S.empty roots
   where
     bad msg = Left ("automatic ARC: " ++ what ++ ": " ++ msg)
     visit seen n
@@ -69,7 +69,7 @@ checkFrom scalars products what allowedPrim prog roots = roots <$ foldM visit S.
     -- free: promotion allocates and demotion may release owned heap storage.
     -- Neither belongs in a handler or allocator-bootstrap raw unit.
     allowed n = not ("$uniform." `isPrefixOf` n) && primitiveShape n /= Nothing && allowedPrim n
-    walk seen e | Just shape<-M.lookup e products,or (productOwners shape) =
+    walk seen e | Just shape<-(M.lookup e facts >>= valueProduct),or (productOwners shape) =
       bad "owned-reference products are not admitted here"
     walk seen e = case e of
       -- `error "literal"`: a static, non-returning panic through a rodata
@@ -77,12 +77,12 @@ checkFrom scalars products what allowedPrim prog roots = roots <$ foldM visit S.
       -- string-shaped is
       CApp (CVar "error") (CStr _) -> Right seen
       CStr _ -> bad "string values are not admitted here"
-      CMk tid variant [field] | M.lookup e scalars==Just (tid,variant) -> walk seen field
-      CProj 0 obj | M.member obj scalars -> walk seen obj
+      CMk tid variant [field] | (M.lookup e facts >>= valueScalar)==Just (tid,variant) -> walk seen field
+      CProj 0 obj | Just _ <- M.lookup obj facts >>= valueScalar -> walk seen obj
       CMk tid variant fields
-        | Just shape<-M.lookup e products,let (t,v,_)=productParts shape,
+        | Just shape<-(M.lookup e facts >>= valueProduct),let (t,v,_)=productParts shape,
           (tid,variant)==(t,v),length fields==length (productFields shape) -> foldM walk seen fields
-      CProj i obj | Just shape<-M.lookup obj products,
+      CProj i obj | Just shape<-(M.lookup obj facts >>= valueProduct),
                     i>=0,i<length (productFields shape) -> walk seen obj
       CMk _ _ (_:_) -> bad "heap construction is not admitted here"
       CProj {} -> bad "managed field projection is not admitted here"

@@ -110,23 +110,23 @@ checkRepresentations=do
   let body=M.singleton "identity" (["x"],Core.CVar "x")
       sig kind=M.singleton "identity" (Rep.CallSignature [Just (Rep.ScalarRep kind)] (Just (Rep.ScalarRep kind)))
   forM_ [Rep.RawWord,Rep.RawAddr,Rep.RawF64,Rep.RawF32] $ \kind->do
-    let (_,annotations,parameters)=right (Representation.representWith (sig kind) body)
+    let (_,facts,_)=right (Representation.solveDirect 0 M.empty False mempty (sig kind) body)
         lowered=right (Arc.lowerArcWith (sig kind) M.empty body)
     check "checked scalar representation survives an otherwise unconstrained identity"
-      (M.lookup "identity" parameters==Just [kind] && all (==kind) (M.elems annotations))
+      (fmap (map Rep.valueKind) (M.lookup "identity" (Rep.parameterFacts facts))==Just [kind] && all ((==kind) . Rep.valueKind) (Rep.expressionFacts facts))
     check "raw scalar ownership never retains or releases the value"
       (not ("$arc.retain" `isInfixOf` show lowered) && not ("$arc.release" `isInfixOf` show lowered))
-  let (_,_,unknown)=right (Representation.representWith
+  let (_,unknown,_)=right (Representation.solveDirect 0 M.empty False mempty
         (M.singleton "identity" (Rep.CallSignature [Nothing] Nothing)) body)
   check "unknown checked types remain constrained by uses, with the established managed default"
-    (M.lookup "identity" unknown==Just [Rep.Managed])
+    (fmap (map Rep.valueKind) (M.lookup "identity" (Rep.parameterFacts unknown))==Just [Rep.Managed])
   refused "a stale representation declaration" "has no function"
-    (Representation.representWith (M.singleton "missing" (Rep.CallSignature [] Nothing)) body)
+    (Representation.solveDirect 0 M.empty False mempty (M.singleton "missing" (Rep.CallSignature [] Nothing)) body)
   refused "physical representation arity drift" "changed physical arity"
-    (Representation.representWith (M.singleton "identity" (Rep.CallSignature [] Nothing)) body)
+    (Representation.solveDirect 0 M.empty False mempty (M.singleton "identity" (Rep.CallSignature [] Nothing)) body)
   let arithmetic=M.singleton "identity" (["x"],Core.CApp (Core.CApp (Core.CVar "+") (Core.CVar "x")) (Core.CInt 1))
   refused "checked evidence cannot contradict the body" "incompatible representations"
-    (Representation.representWith (sig Rep.RawAddr) arithmetic)
+    (Representation.solveDirect 0 M.empty False mempty (sig Rep.RawAddr) arithmetic)
   check "runtime constructor field-kind ABI is unchanged"
     (map Rep.kindTag [Rep.Managed,Rep.RawWord,Rep.RawAddr,Rep.RawF64,Rep.RawF32]=="twadf")
   -- C2 on builtin: representation-polymorphic function cloning and per-instance data representations
@@ -134,20 +134,21 @@ checkRepresentations=do
         [("identity",(["x"],Core.CVar "x")),
          ("main",([],Core.CLet "a" (Core.CApp (Core.CVar "identity") (Core.CInt 1))
                      (Core.CApp (Core.CVar "identity") (Core.CApp (Core.CVar "I64.trunc") (Core.CInt 2)))))]
-      (specProg,_,_,declined)=right (Representation.representWithOptions True mempty M.empty polyProg)
+      (specProg,_,declined)=right (Representation.solveDirect 0 M.empty True mempty M.empty polyProg)
       (arcProg,arcDeclined)=right (Arc.lowerArcWithOptions True mempty M.empty M.empty polyProg)
   check "representation-polymorphic identity clones on demand under C2"
     (null declined && null arcDeclined
      && any ("identity$typespec$" `isInfixOf`) (M.keys specProg)
      && any ("identity$typespec$" `isInfixOf`) (M.keys arcProg))
   refused "FPR_NO_TYPE_SPEC=1 refuses representation-polymorphic identity" "incompatible representations"
-    (Representation.representWithOptions False mempty M.empty polyProg)
+    (Representation.solveDirect 0 M.empty False mempty M.empty polyProg)
   let listProg=M.fromList
         [("buildI",(["n"],Core.CMk 2 1 [Core.CVar "n",Core.CMk 2 0 []])),
          ("buildW",(["n"],Core.CMk 2 1 [Core.CApp (Core.CVar "I64.trunc") (Core.CVar "n"),Core.CMk 2 0 []])),
          ("main",([],Core.CLet "xs" (Core.CApp (Core.CVar "buildI") (Core.CInt 1))
                      (Core.CLet "ys" (Core.CApp (Core.CVar "buildW") (Core.CInt 2)) (Core.CInt 0))))]
-      (_,listKinds,_,listDeclined)=right (Representation.representWithOptions True mempty M.empty listProg)
+      (_,listFacts,listDeclined)=right (Representation.solveDirect 0 M.empty True mempty M.empty listProg)
+      listKinds=M.map Rep.valueKind (Rep.expressionFacts listFacts)
       wordFields=[k | (Core.CApp (Core.CVar "I64.trunc") _,k)<-M.toList listKinds]
       nominalTids=[tid | (Core.CMk tid _ _, _)<-M.toList listKinds]
   -- The two instances stay apart through the per-instance field table, not
@@ -163,4 +164,4 @@ checkRepresentations=do
                      (Core.CMk 2 1 [Core.CInt 1,Core.CMk 2 0 []])
                      (Core.CMk 2 1 [Core.CApp (Core.CVar "I64.trunc") (Core.CInt 2),Core.CMk 2 0 []])))]
   refused "List Int and List I64 values meeting in one branch are refused" "incompatible representations"
-    (Representation.representWithOptions True mempty M.empty mixedBranches)
+    (Representation.solveDirect 0 M.empty True mempty M.empty mixedBranches)

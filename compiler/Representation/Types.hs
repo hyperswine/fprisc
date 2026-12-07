@@ -3,7 +3,7 @@
 module Representation.Types
   (Kind(..),Rep(..),LayoutDef(..),layoutParts,layoutReferences,scalarLayout,layoutKind,LayoutTable,
    ProductShape(..),ProductField(..),productParts,productOwners,productFields,productFieldWidth,
-   ValueFacts(..),UnitFacts(..),ProductEvidence(..),emptyProductEvidence,productLayout,productLayouts,
+   ValueFacts(..),UnitFacts(..),productLayout,productLayouts,
    CallSignature(..),signatureParts,ShapeType(..),PrimitiveShape(..),kindTag) where
 import Representation.Contract
 import Core.Syntax (Core)
@@ -58,13 +58,6 @@ data UnitFacts = UnitFacts
     parameterFacts :: M.Map String [ValueFacts],
     resultProducts :: M.Map String (Maybe ProductShape)
   } deriving (Eq,Show)
-
-data ProductEvidence = ProductEvidence
-  { productValues :: M.Map Core ProductShape,
-    productArguments :: M.Map String [Maybe ProductShape],
-    productResults :: M.Map String (Maybe ProductShape)
-  } deriving (Eq,Show)
-emptyProductEvidence = ProductEvidence M.empty M.empty M.empty
 
 productLayout :: Int -> LayoutTable -> String -> Maybe ProductShape
 productLayout capacity table key=M.lookup key (productLayouts capacity table)

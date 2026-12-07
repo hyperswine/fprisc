@@ -30,7 +30,7 @@ refused label needle result = case result of
 call n = foldl CApp (CVar n)
 word n = call "I64.trunc" [CInt n]
 sequenceOf = foldr (CLet "ignored") (CInt 0)
-solve = R.representWithOptions True S.empty M.empty
+solve = R.solveDirect 0 M.empty True S.empty M.empty
 padding n = foldr (\i -> CLet ("unused" ++ show i) (CInt i)) (CVar "x") [1..n]
 
 main :: IO ()
@@ -46,21 +46,22 @@ main = do
   let large = M.fromList
         [("identity", (["x"], padding 200)),
          ("main", ([], sequenceOf [call "identity" [CInt 1], call "identity" [word 2]]))]
-      (largeProg, _, largeArgs, notes) = right (solve large)
+      (largeProg, largeFacts, notes) = right (solve large)
+      largeArgs = M.map (map valueKind) (parameterFacts largeFacts)
   check "a helper larger than 256 Core nodes specializes"
     (M.size largeProg == 3 && null notes
       && [Managed] `elem` M.elems largeArgs && [RawWord] `elem` M.elems largeArgs)
   let shadow = M.fromList
         [("identity", (["identity"], CVar "identity")),
          ("main", ([], sequenceOf [call "identity" [CInt 1], call "identity" [word 2]]))]
-      (shadowed, _, _, _) = right (solve shadow)
+      (shadowed, _, _) = right (solve shadow)
   check "specialization preserves a parameter shadowing its function name"
     (M.size shadowed==3 && all (\(ps,b)->case ps of [x]->b==CVar x; _->True) (M.elems shadowed))
   let reserved = ["$rep."++show n | n<-[0..32::Int]]
         ++ ["$arc.product.local."++show n | n<-[0..32::Int]]
       collision = M.fromList ([(n,(["v"],CVar "v")) | n<-reserved] ++
         [("main",([],foldr (\n x->call n [x]) (CInt 7) reserved))])
-      (logical,_,_,_)=right (solve collision)
+      (logical,_,_)=right (solve collision)
       physical=right (Arc.lowerArc M.empty collision)
       disjoint p=all (\(ps,b)->all (\x->M.notMember x p) (ps++lets b)) (M.elems p)
       lets (CLet n a b)=n:lets a++lets b
@@ -71,7 +72,7 @@ main = do
   let names = ["identity" ++ show i | i <- [1..32]]
       many = M.fromList ([(n, (["x"], padding 80)) | n <- names]
         ++ [("main", ([], sequenceOf [call n [v] | n <- names, v <- [CInt 1, word 2]]))])
-      (manyProg, _, _, manyNotes) = right (solve many)
+      (manyProg, _, manyNotes) = right (solve many)
   check "a finite graph exceeding the former 4096 cloned nodes is admitted"
     (M.size manyProg == 65 && null manyNotes)
 
@@ -79,7 +80,7 @@ main = do
         [("f", (["x"], call "g" [word 1])),
          ("g", (["y"], call "f" [CVar "y"])),
          ("main", ([], call "f" [CInt 0]))]
-      (recursiveProg, _, _, _) = right (solve recursive)
+      (recursiveProg, _, _) = right (solve recursive)
   check "finite representation-changing mutual recursion is admitted"
     (M.size recursiveProg == 4)
   let growing = M.fromList
@@ -90,15 +91,15 @@ main = do
   let accumulating = M.fromList
         [("f", (["xs"], call "f" [CMk 2 1 [CInt 1, CVar "xs"]])),
          ("main", ([], call "f" [CMk 2 0 []]))]
-      (accumulatingProg, _, _, _) = right (solve accumulating)
+      (accumulatingProg, _, _) = right (solve accumulating)
   check "ordinary recursive list accumulation ties a finite layout equation"
     (M.size accumulatingProg == 2)
   let transactional = M.fromList
         [("f", (["unused", "y"], call "f" [word 1, word 2])),
          ("main", ([], call "f" [CErr "unreachable", CInt 0]))]
-      (_, _, transactionalArgs, _) = right (solve transactional)
+      (_, transactionalFacts, _) = right (solve transactional)
   check "a failed recursive reuse attempt does not constrain the original signature"
-    (M.lookup "f" transactionalArgs == Just [Managed, Managed])
+    (fmap (map valueKind) (M.lookup "f" (parameterFacts transactionalFacts)) == Just [Managed, Managed])
 
   let generic = M.fromList
         [("identity", (["x"], CVar "x")),
@@ -106,20 +107,20 @@ main = do
       pins = S.singleton "identity"
       known = M.singleton "identity" (CallSignature [Just (ScalarRep Managed)] (Just (ScalarRep Managed)))
   refused "unknown external ABI" "pinned boundary identity"
-    (R.representWithOptions True pins M.empty generic)
+    (R.solveDirect 0 M.empty True pins M.empty generic)
   refused "incompatible external ABI" "incompatible representations"
-    (R.representWithOptions True pins known generic)
+    (R.solveDirect 0 M.empty True pins known generic)
   let one = M.fromList [("identity", (["x"], CVar "x")), ("main", ([], call "identity" [CInt 1]))]
-      (oneProg, _, oneArgs, _) = right (R.representWithOptions True pins known one)
+      (oneProg, oneFacts, _) = right (R.solveDirect 0 M.empty True pins known one)
   check "a checked boundary keeps its entry and physical signature"
-    (M.keys oneProg == ["identity", "main"] && M.lookup "identity" oneArgs == Just [Managed])
+    (M.keys oneProg == ["identity", "main"] && fmap (map valueKind) (M.lookup "identity" (parameterFacts oneFacts)) == Just [Managed])
 
   let unreachable = M.fromList
         [("abort", (["x"], CErr "stop")),
          ("main", ([], sequenceOf [call "abort" [CInt 1], call "abort" [word 2]]))]
       outputs = M.singleton "abort" (CallSignature [Nothing] (Just (ScalarRep RawAddr)))
-      (_, annotations, _, _) = right (R.representWithOptions True S.empty outputs unreachable)
-      resultKinds = [k | (CApp (CVar n) _, k) <- M.toList annotations, "abort" `isInfixOf` n]
+      (_, resultFacts, _) = right (R.solveDirect 0 M.empty True S.empty outputs unreachable)
+      resultKinds = [k | (CApp (CVar n) _, k) <- M.toList (M.map valueKind (expressionFacts resultFacts)), "abort" `isInfixOf` n]
   check "every clone retains concrete checked result evidence"
     (length resultKinds == 2 && all (== RawAddr) resultKinds)
   putStrLn "C2: large finite graphs, finite/growing recursion, checked boundaries and clone results passed"
@@ -176,16 +177,16 @@ checkedLayouts = do
       [(0,[]),(1,[Just listRep,Just (LayoutRep (key nested))])])))
   let declaration=M.singleton "head" (ClosedSignature [Just listRep] Nothing)
       headOnly=M.singleton "head" (["xs"],CProj 0 (CVar "xs"))
-      (_,annotations,_,_,_,_)=right (R.representWithCheckedLayouts table True S.empty declaration headOnly)
+      (_,fieldFacts,_)=right (R.solveDirect 0 table True S.empty declaration headOnly)
   check "an uncalled projection gets its Word field from the type, without a constructed cell"
-    ([k | (CProj {},k)<-M.toList annotations]==[RawWord])
+    ([k | (CProj {},k)<-M.toList (M.map valueKind (expressionFacts fieldFacts))]==[RawWord])
   refused "missing checked graph" "missing checked layout"
-    (R.representWithCheckedLayouts M.empty True S.empty declaration headOnly)
+    (R.solveDirect 0 M.empty True S.empty declaration headOnly)
   refused "aggregate external ABI without conversion" "no uniform conversion"
-    (R.representWithCheckedLayouts table True (S.singleton "head") declaration headOnly)
+    (R.solveDirect 0 table True (S.singleton "head") declaration headOnly)
   let bad=M.singleton "head" (["xs"],call "+" [CProj 0 (CVar "xs"),CInt 1])
   refused "checked field contradicted by arithmetic" "incompatible representations"
-    (R.representWithCheckedLayouts table True S.empty declaration bad)
+    (R.solveDirect 0 table True S.empty declaration bad)
   let record=Ty.TRec (Ty.RExt "b" Ty.tStr (Ty.RExt "a" wordTy Ty.RNil))
       aggregates=right (build [Ty.TTupT [wordTy,Ty.tStr],record])
   check "tuple and canonical closed-record fields have checked layouts"
@@ -296,7 +297,7 @@ uniformCalls = do
     check "a generic scalar edge has real box/unbox operations with or without cloning"
       (all (`isInfixOf` show p) ["$arc.uniformBoxWord","$arc.uniformUnboxWord"]
         && not ("CConvertRep" `isInfixOf` show p))) [False,True]
-  let rawValue expr = R.representWith M.empty (M.singleton "main" ([],expr))
+  let rawValue expr = R.solveDirect 0 M.empty False S.empty M.empty (M.singleton "main" ([],expr))
   refused "a required layout must exist in the checked table" "missing checked layout"
     (rawValue (CRequireRep (LayoutRep "absent") (CInt 7)))
   refused "a conversion from a different solver cannot enter inference" "unresolved conversion"
@@ -305,7 +306,7 @@ uniformCalls = do
       globals = M.fromList [(spelling, (["x"],CVar "x")),
                  ("main", ([], CRequireRep (ScalarRep Managed) (call spelling [CInt 7])))]
   check "an ordinary call cannot be captured by local layout evidence"
-    (case R.representWith M.empty globals of
+    (case R.solveDirect 0 M.empty False S.empty M.empty globals of
        Right (p,_,_) -> spelling `elem` freeVars (snd (p M.! "main"))
        _ -> False)
   refused "raw units cannot acquire allocating uniform conversion edges" "raw unit"
@@ -401,10 +402,10 @@ scalarStorage = do
                         ("get",(["x"],CProj 0 (CProj 0 (CVar "x")))),
                         ("main",([],call "print" [call "make" [word 7]]))]
   mapM_ (\enabled->do
-    let (p,_,args,_,_,scalars,_)=right (R.representWithStorage layouts enabled S.empty signatures source)
+    let (p,storageFacts,_)=right (R.solveDirect 0 layouts enabled S.empty signatures source)
         (lowered,_)=right (Arc.lowerArcWithLayouts layouts enabled S.empty signatures M.empty source)
     check "nested checked wrappers use their leaf register kind"
-      (M.lookup "get" args==Just [RawWord] && not (M.null scalars))
+      (fmap (map valueKind) (M.lookup "get" (parameterFacts storageFacts))==Just [RawWord] && any ((/=Nothing) . valueScalar) (expressionFacts storageFacts))
     check "wrapper construction/projection disappears while printing keeps the nominal boxes"
       (not ("CMk 41" `isInfixOf` show (lowered M.! "make"))
        && not ("CProj" `isInfixOf` show (lowered M.! "get"))
@@ -415,9 +416,9 @@ scalarStorage = do
     check "fixed scalar wrappers are allocation-free in raw units"
       (not ("CMk" `isInfixOf` show raw || "CProj" `isInfixOf` show raw))) [False,True]
   refused "recursive scalar authority" "cyclic scalar layout"
-    (R.representWithStorage (M.singleton "wrapper" (ScalarLayoutDef 40 0 wrapper)) True S.empty M.empty M.empty)
+    (R.solveDirect 0 (M.singleton "wrapper" (ScalarLayoutDef 40 0 wrapper)) True S.empty M.empty M.empty)
   refused "managed scalar authority" "managed payload"
-    (R.representWithStorage (M.singleton "wrapper" (ScalarLayoutDef 40 0 TextRep)) True S.empty M.empty M.empty)
+    (R.solveDirect 0 (M.singleton "wrapper" (ScalarLayoutDef 40 0 TextRep)) True S.empty M.empty M.empty)
   let a=Ty.TV 0;wrap t=Ty.TAp (Ty.TC "Wrap") t
       schemas=M.singleton "Wrap" (Ty.Forall [0] [] (Ty.TFn a (wrap a)))
       physical=Layouts (M.singleton "Wrap" (40,0,1)) M.empty M.empty
@@ -443,10 +444,10 @@ productValuesCheck = do
          ("identity",(["p"],CVar "p")),
          ("pick",(["p"],CProj 1 (CVar "p"))),
          ("main",([],call "print" [call "I64.toInt" [call "pick" [call "identity" [call "make" [word 7]]]]]))]
-      ((_,_,_,_,_,_,_),proof)=right (R.representWithProducts 8 layout True S.empty declarations program)
+      (_,proof,_)=right (R.solveDirect 8 layout True S.empty declarations program)
       (lowered,_)=right (Arc.lowerArcWithProducts 8 layout True S.empty declarations M.empty program)
   check "product evidence comes from complete checked definitions"
-    (M.lookup "make" (productResults proof)==Just (Just (ProductShape 901 0 [RawWord,RawWord])))
+    (M.lookup "make" (resultProducts proof)==Just (Just (ProductShape 901 0 [RawWord,RawWord])))
   check "private product parameters expand to their immediate fields"
     (fmap (length . fst) (M.lookup "$worker.ret2.$product.identity" lowered)==Just 2
       && fmap (length . fst) (M.lookup "pick" lowered)==Just 2)
@@ -493,9 +494,9 @@ productValuesCheck = do
     (productLayout 8 (M.singleton "unknown" (LayoutDef 903 (M.singleton 0 [Nothing,Just TextRep]))) "unknown"==Nothing)
   refused "owned products in raw entry" "owned-reference products"
     (Arc.lowerRawWithProducts 8 ownedLayouts True S.empty ownedSignatures M.empty ownedProgram)
-  let ((ownedRepresented,_,_,_,_,_,_),ownedProof)=right (R.representWithProducts 8 ownedLayouts True S.empty ownedSignatures ownedProgram)
+  let (ownedRepresented,ownedProof,_)=right (R.solveDirect 8 ownedLayouts True S.empty ownedSignatures ownedProgram)
   refused "owned products in interrupt entry" "owned-reference products"
-    (Interrupt.checkInterruptWithProducts M.empty (productValues ownedProof)
+    (Interrupt.checkInterruptWithProducts (expressionFacts ownedProof)
       (M.singleton "machineInterrupt" (ownedRepresented M.! "identity")))
   check "product capacity is a target constraint"
     (productLayout 1 layout "pair"==Nothing && productLayout 2 layout "pair"==Just (ProductShape 901 0 [RawWord,RawWord]))
@@ -566,7 +567,7 @@ rawProductsCheck = do
   refused "a raw public boxed parameter is refused" "pinned boundary"
     (lower (S.singleton "get") signatures source)
   refused "an exported constructor stub is checked even when unused" "heap construction"
-    (Interrupt.checkRawUnitWithProducts M.empty M.empty (S.singleton "make") (M.restrictKeys source (S.singleton "make")))
+    (Interrupt.checkRawUnitWithProducts M.empty (S.singleton "make") (M.restrictKeys source (S.singleton "make")))
   let wide=M.insert "wide" (["a","b","c","d","e"],CProj 0 (CVar "a")) source
       wideSigs=M.insert "wide" (ClosedSignature (replicate 5 pair) wordRep) signatures
   refused "raw physical arguments are checked after expansion" "after product expansion"

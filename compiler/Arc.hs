@@ -16,7 +16,8 @@ module Arc
     primitiveContracts,
   ) where
 
-import Control.Monad (unless)
+import Control.Monad (when)
+import Data.Maybe (isJust)
 import qualified Data.Map.Strict as M
 import qualified Data.Set as S
 import Interrupt (checkInterruptWithProducts, checkRawUnitWithProducts, checkLoweredProducts)
@@ -74,15 +75,14 @@ lowerUnit mode capacity layouts typeSpec pinned declarations _external input = d
     RawUnit -> pure (Uniform.directEntries declarations input)
   (prog,facts,decls) <-
     solveUnit shapes layouts typeSpec pinned constructors entries
-  let values = M.mapMaybe valueProduct (expressionFacts facts)
-      scalars = M.mapMaybe valueScalar (expressionFacts facts)
+  let values = expressionFacts facts
   roots <- case mode of
-    OwnedUnit -> checkInterruptWithProducts scalars values prog
-    RawUnit -> checkRawUnitWithProducts scalars values pinned prog
+    OwnedUnit -> checkInterruptWithProducts values prog
+    RawUnit -> checkRawUnitWithProducts values pinned prog
   (result, entryNames) <- Products.lowerProducts instrument pinned prog facts primitiveContracts
-  unless (M.null values) $
+  when (not (null roots) && any (isJust . valueProduct) values) $
     checkLoweredProducts instrument primitiveContracts (map (entryNames M.!) roots) result
-  let managedMain = instrument && maybe True ((== Managed) . valueKind . (expressionFacts facts M.!)) (snd <$> M.lookup "main" prog)
+  let managedMain = instrument && maybe True ((== Managed) . valueKind . (values M.!)) (snd <$> M.lookup "main" prog)
   pure (M.insert "$arc.mainManaged" ([],CInt (if managedMain then 1 else 0)) result, decls)
 
 -- Only the builtin pipeline, after scheduling decisions, may expose these
