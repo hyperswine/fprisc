@@ -345,6 +345,23 @@ main = do
   -- (the fit-check fast path), and the C primitive survives only as the
   -- slow path with retagged operands, the A64/X64 contract
   nrv <- either (error . ("FAIL: rv64: " ++)) pure (RV.emitFnRV (RV.RVConfig W64 (m2Policy {polProfile = HostedBase}) RV.HartTp (S.singleton "one") False False) one)
+  -- An inlined call immediately after the entry owes its own tick.
+  -- Count extra emitted slow paths relative to the same function on each ABI.
+  let extraTicks = [Instr Nothing OSafepoint, Instr Nothing (OSafepointN 3)]
+      addTicks b | bId b == fnEntry one =
+                     let (prefix, body) = splitAt 2 (bInstrs b)
+                     in b {bInstrs = prefix ++ extraTicks ++ body}
+                 | otherwise = b
+      extra = one {fnBlocks = map addTicks (fnBlocks one)}
+      slowPaths = length . filter (isInfixOf "fpr_fuel_save_local") . nfLines
+  forM_ [ ("A64", emitFnA64 cfg)
+        , ("X64", X64.emitFnX64 (X64.X64Config m2Policy S.empty False True False noTune X64.HartTls False))
+        , ("RV64", RV.emitFnRV (RV.RVConfig W64 m2Policy RV.HartTp S.empty False False))
+        , ("RV32", RV.emitFnRV (RV.RVConfig W32 (m2Policy {polProfile = Rv32}) RV.HartTp S.empty False False))
+        ] $ \(target, compile) -> do
+    baseline <- either error pure (compile one)
+    additional <- either error pure (compile extra)
+    check (target ++ " preserves adjacent unit and counted ticks") (slowPaths additional == slowPaths baseline + 2)
   let rt = unlines (nfLines nrv)
   check "direct rv64: the subtraction is inline with the fit check" ("sub " `isInfixOf` rt && "slli " `isInfixOf` rt)
   check "direct rv64: the slow path re-enters the primitive" ("call fpr_prim_fn__x2d" `isInfixOf` rt)

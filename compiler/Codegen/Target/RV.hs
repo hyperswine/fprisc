@@ -6,6 +6,7 @@
 module Codegen.Target.RV
   ( RVConfig (..), RVHart (..), rvSelectionRev, rvvPreamble, emitFnRV, emitFnRVWithSymbols, fuelSaveWrapper, allocSaveWrapper ) where
 
+import qualified Codegen.Target.Select as Select
 import qualified Codegen.Calling as Calling
 import Codegen.Calling (CallConvention(FprCall), FuelEntry(..), TransferResult(..))
 import qualified Codegen.Call as Call
@@ -145,10 +146,7 @@ trapCall s = do
 calleeSym :: Callee -> CodeSymbol
 calleeSym = calleeCodeSymbol
 entry :: Protocol.EntryChecks -> S ()
-entry checks = do
-  l <- freshLabel
-  emit (Protocol.selectProtocol Calling.RiscV
-    ((plain (O.Common (Protocol.entryOpcode checks)) [] []) {siAnnotation=EntryLabels l}))
+entry checks = freshLabel >>= emit . Protocol.entryInstruction Calling.RiscV checks
 boxed :: VReg -> S VReg
 boxed v = do t <- fresh; d <- fresh; ri R.ShiftLeftImmediate t v 1; ri R.OrImmediate d t 1; pure d
 
@@ -270,19 +268,11 @@ select cfg fn = do
     minSmall = if cfgWidth cfg == W32 then -(2 ^ (30 :: Int)) else -(2 ^ (62 :: Int))
     ld = if cfgWidth cfg == W32 then R.Load32 else R.Load64
     stWord = if cfgWidth cfg == W32 then R.Store32 else R.Store64
-    allOps = [o | blk <- fnBlocks fn, Instr _ o <- bInstrs blk]
-    termSet = S.fromList (concat [termUses (bTerm blk) | blk <- fnBlocks fn])
-    consts = M.fromList [(v, n) | blk <- fnBlocks fn, Instr (Just (v, _)) (OConstInt n) <- bInstrs blk]
-    tagSrc = M.fromList [(v, u) | blk <- fnBlocks fn, Instr (Just (v, TVal)) (OTag u) <- bInstrs blk]
-    smallAware o = case o of OArithVal {} -> True; OBitVal {} -> True; OCmpVal {} -> True; OEqVal {} -> True; _ -> False
-    tagOnlyConsts = S.fromList
-      [ v | v <- M.keys consts, S.notMember v termSet,
-            let users = [o | o <- allOps, v `elem` opUses o],
-            not (null users), all (\o -> case o of OTag _ -> True; _ -> False) users ]
-    lazyTags = S.fromList
-      [ v | v <- M.keys tagSrc, S.notMember v termSet,
-            let users = [o | o <- allOps, v `elem` opUses o],
-            not (null users), all smallAware users ]
+    facts = Select.computeSelectFacts fn
+    consts = Select.sfConsts facts
+    tagSrc = Select.sfTagSrc facts
+    tagOnlyConsts = Select.sfTagOnlyConsts facts
+    lazyTags = Select.sfLazyTags facts
     rawOf v = M.lookup v tagSrc
     constOf v = rawOf v >>= \u -> M.lookup u consts
     rawV u = case M.lookup u consts of
@@ -342,19 +332,11 @@ select cfg fn = do
       mark done
     block b = do
       mark (label (bId b))
-      let (prefix, rest) = span (\(Instr _ op) -> op `elem` [OStackCheck,OSafepoint]) (bInstrs b)
-      if bId b == fnEntry fn then do
-        let stack = any (\(Instr _ op) -> op == OStackCheck) prefix
-            fuel = any (\(Instr _ op) -> op == OSafepoint) prefix
-        let wantStack = polStackCheck (cfgPolicy cfg) /= StackStatic
-            wantFuel = polFuel (cfgPolicy cfg)
-        unless (stack == wantStack && fuel == wantFuel) (lift (Left "RISC-V entry disagrees with the profile stack/fuel obligations"))
-        case Protocol.entryChecks stack fuel of
-          Just checks->entry checks
-          Nothing->emit (plain (O.Common O.EntryStatic) [] [])
-      else forM_ prefix $ \(Instr _ op) -> case op of
-        OSafepoint -> if polFuel (cfgPolicy cfg) then entry Protocol.FuelOnly else lift (Left "a no-fuel profile contains a safepoint")
-        _ -> lift (Left "RV64: non-entry stack check")
+      let isEntry = bId b == fnEntry fn
+      (checks, rest) <- lift (Protocol.planBlockEntry (cfgPolicy cfg) isEntry (bInstrs b))
+      case checks of
+        Just obligations -> entry obligations
+        Nothing -> when isEntry (emit (plain (O.Common O.EntryStatic) [] []))
       let run (Instr d (OCallProduct c as) : following) = do
             (results, more) <- either (lift . Left) pure (productCallResults c d following)
             callProduct (calleeSym c) (Calling.calleeCall (cfgPolicy cfg) c) (map vreg as) (map vreg results)
@@ -384,12 +366,8 @@ select cfg fn = do
       OStore _ a n v -> storeAt stWord (vreg a) (vreg v) (fromIntegral n)
       OSetField index obj val -> storeAt stWord (vreg obj) (vreg val) (8 + w * fromIntegral index)
       OStackCheck -> lift (Left "RV64: misplaced stack check")
-      OSafepoint -> if polFuel (cfgPolicy cfg) then entry Protocol.FuelOnly else lift (Left "a no-fuel profile contains a safepoint")
-      OSafepointN n -> do
-        unless (polFuel (cfgPolicy cfg)) (lift (Left "a no-fuel profile contains a counted safepoint"))
-        Label l <- freshLabel
-        emit (Protocol.selectProtocol Calling.RiscV ((plain (O.Common O.TickN) [] [OI (fromIntegral n)])
-          {siAnnotation=EntryLabels (Label l)}))
+      OSafepoint -> entry Protocol.FuelOnly
+      OSafepointN n -> freshLabel >>= emit . Protocol.countedTickInstruction Calling.RiscV n
       OSimdPair {} -> lift (Left "a NEON pair on RISC-V")
       _ -> case result of
         Nothing -> lift (Left "compiler error: RV64 instruction lacks result")

@@ -197,8 +197,7 @@ loadSpill :: VReg -> Int -> SInstr
 loadSpill v j = (plain (O.Common O.LoadSpill) [OV v (Any GPR)] [OI (fromIntegral j)]) {siImplicitDefs = [x 9, x 16, x 17]}
 
 entrySeq :: Protocol.EntryChecks -> Label -> SInstr
-entrySeq checks base=Protocol.selectProtocol Calling.AArch64
-  ((plain (O.Common (Protocol.entryOpcode checks)) [] []) {siAnnotation=EntryLabels base})
+entrySeq = Protocol.entryInstruction Calling.AArch64
 
 -- ---- selection ---------------------------------------------------------
 
@@ -255,7 +254,7 @@ selectBlock cfg fn facts imms next b = do
       immediateOnly = aiImmOnly imms
       reusedFits = sfReusedFits facts
       reusedArith = sfReusedArith facts
-      useCount v = M.findWithDefault 0 v (sfUses facts)
+      useCount = sfUseCount facts
       run (Instr d (OCallProduct c as) : following) = do
         (results, more) <- either refuse pure (productCallResults c d following)
         callProduct (calleeCodeSymbol c) (Calling.calleeCall (cfgPolicy cfg) c) (map vreg as) (map vreg results)
@@ -501,7 +500,7 @@ selectInstrK :: A64Config -> M.Map VId Integer -> M.Map VId Integer -> SmallInts
 selectInstrK cfg immediates bitImms small (Instr d op) = case op of
   OStackCheck -> refuse "internal: a stack check reached selection"
   OSafepoint -> freshL "tick" >>= emitI . entrySeq Protocol.FuelOnly -- an inlined callee's tick mid-block
-  OSafepointN n -> freshL "tick" >>= \l -> emitI ((entrySeq Protocol.FuelOnly l) {siOpcode = O.Common O.TickN, siUses = [OI (fromIntegral n)]})
+  OSafepointN n -> freshL "tick" >>= emitI . Protocol.countedTickInstruction Calling.AArch64 n
   OSimdPair int e caps a -> simdPair int e (map vreg caps) (vreg a)
   ORvvVlMax -> refuse "a RISC-V vector length on A64"
   ORvvLanes _ _ -> refuse "RISC-V vector lanes on A64"

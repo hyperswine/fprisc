@@ -40,10 +40,11 @@ where
 
 import Codegen.Bounds (Flow (..), Tok (..))
 import Codegen.Frame (FrameKind (SavedRegister), FrameObj (..), FrameRef (..))
-import Codegen.ControlFlow (incomingEdges)
+import Codegen.ControlFlow (edgeCounts)
+import qualified Codegen.Summary as Summary
 import Codegen.IR
 import qualified Codegen.Opcode as O
-import Codegen.Policy (Policy (..), Profile (..), StackPolicy (..), policyWidth, validatePolicy)
+import Codegen.Policy (Policy (..), Profile (..), policyWidth, validatePolicy)
 import qualified Codegen.Protocol as Protocol
 import Codegen.Selected
 import Codegen.Target.Common (BumpRefills, bumpRefill, mangleName)
@@ -163,7 +164,7 @@ frameCeiling = 32768
 -- ---- shared whole-function selection facts -----------------------------
 
 data SelectFacts = SelectFacts
-  { sfUses :: M.Map VId Int,
+  { sfUseCount :: VId -> Int,
     sfBlockParams :: M.Map BId [VReg],
     sfConsts :: M.Map VId Integer,
     sfTagSrc :: M.Map VId VId,
@@ -179,7 +180,8 @@ computeSelectFacts fn = SelectFacts uses params consts tagSrc tagOnlyConsts lazy
     ops = [o | blk <- fnBlocks fn, Instr _ o <- bInstrs blk]
     terms = concat [termUses (bTerm blk) | blk <- fnBlocks fn]
     termSet = S.fromList terms
-    uses = M.fromListWith (+) [(u, 1) | u <- terms ++ concatMap opUses ops]
+    summary = Summary.summarize fn
+    uses = Summary.useCount summary
     params = M.fromList [(bId blk, [vreg v | (v, _) <- bParams blk]) | blk <- fnBlocks fn]
     -- exact Int operations know a TVal is small when it is `OTag` of a raw
     -- Int (a TInt always fits); such a tag is made only where a slow path
@@ -187,27 +189,20 @@ computeSelectFacts fn = SelectFacts uses params consts tagSrc tagOnlyConsts lazy
     consts = M.fromList [(v, n) | blk <- fnBlocks fn, Instr (Just (v, _)) (OConstInt n) <- bInstrs blk]
     tagSrc = M.fromList [(v, u) | blk <- fnBlocks fn, Instr (Just (v, TVal)) (OTag u) <- bInstrs blk]
     smallAware o = case o of OArithVal {} -> True; OBitVal {} -> True; OCmpVal {} -> True; OEqVal {} -> True; _ -> False
-    tagOnlyConsts = S.fromList
-      [ v
-      | v <- M.keys consts,
-        S.notMember v termSet,
-        let users = [o | o <- ops, v `elem` opUses o],
-        not (null users),
-        all (\o -> case o of OTag _ -> True; _ -> False) users
-      ]
-    lazyTags = S.fromList
-      [ v
-      | v <- M.keys tagSrc,
-        S.notMember v termSet,
-        let users = [o | o <- ops, v `elem` opUses o],
-        not (null users),
-        all smallAware users
-      ]
+    -- A terminal use or any other instruction use requires a materialized
+    -- value. Walk operands once per predicate, independent of candidate count.
+    onlyUsedBy accepts candidates =
+      let forbidden = S.fromList [v | op <- ops, not (accepts op), v <- opUses op]
+      in S.filter (\v -> uses v > 0 && S.notMember v termSet && S.notMember v forbidden) candidates
+    tagOnlyConsts = onlyUsedBy isTag (M.keysSet consts)
+    isTag (OTag _) = True
+    isTag _ = False
+    lazyTags = onlyUsedBy smallAware (M.keysSet tagSrc)
     -- G11: when a fused OArithFits branches to a single-predecessor ok block
     -- whose first instruction is the matching OArithU, compute OArithFits
     -- directly into that result vreg and skip the duplicate OArithU.
     byId = M.fromList [(bId blk, blk) | blk <- fnBlocks fn]
-    predCount = incomingEdges fn
+    predCount = edgeCounts (Summary.summaryFlow summary)
     reusedFits = M.fromList
       [ (bId blk, r)
       | blk <- fnBlocks fn,
@@ -215,7 +210,7 @@ computeSelectFacts fn = SelectFacts uses params consts tagSrc tagOnlyConsts lazy
         o `elem` [Add, Sub, Mul],
         TCondBr p' t [] e [] <- [bTerm blk],
         p == p',
-        M.lookup p uses == Just 1,
+        uses p == 1,
         t /= e,
         t /= bId blk,
         t /= fnEntry fn,
@@ -251,20 +246,9 @@ runSelect tag policy fn body = do
 -- entry or mid-function tick pseudos, returning the remaining body instructions.
 checkBlockEntry :: Policy -> Bool -> (Protocol.EntryChecks -> Label -> SInstr) -> Block -> Se [Instr]
 checkBlockEntry policy isEntry mkEntry b = do
-  let (entryOps, rest) = span (\(Instr _ op) -> op `elem` [OStackCheck, OSafepoint]) (bInstrs b)
-      stack = OStackCheck `elem` [op | Instr _ op <- entryOps]
-      fuel = OSafepoint `elem` [op | Instr _ op <- entryOps]
-  forM_ rest $ \(Instr _ op) -> when (op == OStackCheck) (refuse "a stack check that is not the first instruction of the entry block")
-  if isEntry
-    then do
-      when (not stack && polStackCheck policy == StackCheckEveryEntry) (refuse "the entry block has no stack check under a policy that checks every entry")
-      when (not fuel && polFuel policy) (refuse "the entry block has no fuel tick under a policy with fuel")
-      forM_ (Protocol.entryChecks stack fuel) $ \checks -> freshL "entry" >>= emitI . mkEntry checks
-    else do
-      when stack (refuse "a stack check outside the entry block")
-      -- an inlined callee's tick ($fuel) at the start of a non-entry block
-      forM_ entryOps $ \_ -> freshL "tick" >>= emitI . mkEntry Protocol.FuelOnly
-  pure rest
+  (entry, body) <- either refuse pure (Protocol.planBlockEntry policy isEntry (bInstrs b))
+  forM_ entry $ \checks -> freshL "entry" >>= emitI . mkEntry checks
+  pure body
 
 -- block parameters are assigned in parallel: a cycle is broken with a
 -- fresh temporary

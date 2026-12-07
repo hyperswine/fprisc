@@ -1,7 +1,10 @@
 {-# OPTIONS_GHC -Werror=incomplete-patterns #-}
 -- Existing embedded runtime protocols. One owner supplies and checks their
 -- effects; target renderers retain the actual instruction sequences.
-module Codegen.Protocol (Embedded(..),EntryChecks(..),entryChecks,entryOpcode,embedded,protocolCalls,protocolFlags,protocolControl,selectProtocol,keepingEntryWith,keptCalls,checkProtocols) where
+module Codegen.Protocol (Embedded(..),EntryChecks(..),planBlockEntry,entryInstruction,countedTickInstruction,entryOpcode,embedded,protocolCalls,protocolFlags,protocolControl,selectProtocol,keepingEntryWith,keptCalls,checkProtocols) where
+import qualified Codegen.IR as IR
+import Codegen.Placement (entryObligations)
+import Codegen.Policy (Policy(..))
 import Codegen.Selected
 import Codegen.Call
 import Codegen.Calling (ABI(..),argumentRegisters,resultRegister,callerClobbers)
@@ -9,15 +12,40 @@ import qualified Codegen.Opcode as O
 import qualified Codegen.Opcode.A64 as A
 import qualified Codegen.Opcode.RV as R
 import Control.Monad (unless,forM_,when)
-import Data.List (sort)
+import Data.List (sort,stripPrefix)
 
 data EntryChecks = StackAndFuel | StackOnly | FuelOnly deriving (Eq,Ord,Show)
-entryChecks :: Bool -> Bool -> Maybe EntryChecks
-entryChecks stack fuel=case (stack,fuel) of
-  (True,True)->Just StackAndFuel
-  (True,False)->Just StackOnly
-  (False,True)->Just FuelOnly
-  (False,False)->Nothing
+-- Only the obligations inserted for this entry belong to its prologue.
+-- Adjacent inlined calls can have additional ticks at the same position.
+planBlockEntry :: Policy -> Bool -> [IR.Instr] -> Either String (Maybe EntryChecks, [IR.Instr])
+planBlockEntry policy isEntry instructions = do
+  let required = if isEntry then entryObligations policy else []
+  body <- maybe (Left "entry disagrees with the profile stack/fuel obligations") Right
+            (stripPrefix (map (IR.Instr Nothing) required) instructions)
+  forM_ body $ \(IR.Instr _ op) -> case op of
+    IR.OStackCheck -> Left "misplaced stack check"
+    IR.OSafepoint -> requireFuel
+    IR.OSafepointN _ -> requireFuel
+    _ -> Right ()
+  checks <- case required of
+    [IR.OStackCheck, IR.OSafepoint] -> Right (Just StackAndFuel)
+    [IR.OStackCheck] -> Right (Just StackOnly)
+    [IR.OSafepoint] -> Right (Just FuelOnly)
+    [] -> Right Nothing
+    _ -> Left "unsupported entry protocol"
+  pure (checks, body)
+  where requireFuel = unless (polFuel policy) (Left "a no-fuel profile contains a safepoint")
+
+entryInstruction :: ABI -> EntryChecks -> Label -> SInstr
+entryInstruction abi checks = labeledProtocol abi (entryOpcode checks) []
+
+countedTickInstruction :: ABI -> Int -> Label -> SInstr
+countedTickInstruction abi n = labeledProtocol abi O.TickN [OI (fromIntegral n)]
+
+labeledProtocol :: ABI -> O.CommonOp -> [Operand] -> Label -> SInstr
+labeledProtocol abi op uses label = selectProtocol abi
+  ((plainOpcode (O.Common op) [] uses) {siAnnotation = EntryLabels label})
+
 entryOpcode :: EntryChecks -> O.CommonOp
 entryOpcode checks=case checks of StackAndFuel->O.EntryCheckTick;StackOnly->O.EntryCheck;FuelOnly->O.EntryTick
 

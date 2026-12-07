@@ -188,8 +188,7 @@ emitTail sym convention args = do
   emitI selected
 
 entrySeq :: Protocol.EntryChecks -> Label -> SInstr
-entrySeq checks base = Protocol.selectProtocol Calling.X86_64
-  ((plain (O.Common (Protocol.entryOpcode checks)) [] []) {siAnnotation=EntryLabels base})
+entrySeq = Protocol.entryInstruction Calling.X86_64
 
 -- ---- selection ---------------------------------------------------------
 
@@ -250,7 +249,7 @@ selectBlock cfg fn facts next b = do
       run (Instr (Just (v, _)) (OArithU {}) : more) | S.member v (sfReusedArith base) = run more
       -- a byte address made for one load: the load takes base and index
       run (Instr (Just (p, _)) (OIndexByte a i) : Instr (Just (v, _)) (OLoadByte p' n) : more)
-        | p == p', M.lookup p (sfUses base) == Just 1 = do
+        | p == p', sfUseCount base p == 1 = do
             emitI (plain (O.X64 O.LoadByteIndexed) [any' (vreg v)] [any' (vreg a), any' (vreg i), OI (fromIntegral n)])
             run more
       run (i : more) = selectInstr cfg facts i >> run more
@@ -259,7 +258,7 @@ selectBlock cfg fn facts next b = do
       rawOfF v = M.lookup v (sfTagSrc base)
       fused = case (reverse rest, bTerm b) of
         (Instr (Just (p, _)) op : _, TCondBr p' t as e bs)
-          | p == p', M.lookup p (sfUses base) == Just 1 -> case op of
+          | p == p', sfUseCount base p == 1 -> case op of
               OCmp {} -> Just op
               OI64Cmp {} -> Just op
               OIsInt {} -> Just op
@@ -445,7 +444,7 @@ selectInstr :: X64Config -> X64Facts -> Instr -> Se ()
 selectInstr cfg facts (Instr d op) = case op of
   OStackCheck -> refuse "internal: a stack check reached selection"
   OSafepoint -> freshL "tick" >>= emitI . entrySeq Protocol.FuelOnly
-  OSafepointN n -> freshL "tick" >>= \l -> emitI ((entrySeq Protocol.FuelOnly l) {siOpcode = O.Common O.TickN, siUses = [OI (fromIntegral n)]})
+  OSafepointN n -> freshL "tick" >>= emitI . Protocol.countedTickInstruction Calling.X86_64 n
   OSimdPair int e caps a -> do
     when (simdRegisters e > 7) (refuse "an SSE2 pair exceeds seven scratch temporaries")
     simdPair int e (map vreg caps) (vreg a)

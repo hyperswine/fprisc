@@ -112,3 +112,22 @@ On a cold pos1 compile, GHC heap allocation went from 70,371,477,080 to
 70,226,138,872 bytes. Sampled maximum residency grew from 546,328,256 to
 621,564,072 bytes. The larger live heap remains a follow-up for summary
 lifetimes at whole-program boundaries.
+
+## Native entry charges and selector facts
+
+All four native targets consume exactly the entry obligations that placement
+emitted. An inlined call immediately following a function entry still owes
+its own unit of fuel. Previously the selectors collapsed adjacent unit ticks
+at that position into a single charge. Code generation revision 294
+invalidates cached native code with the old behavior.
+
+SelectedIR exercises an extra unit tick followed by a counted tick and
+checks the additional fuel slow paths in emitted AArch64, x86-64, RV32 and
+RV64 assembly. Placement, Summary, KernelIR, NativeStack and HeapBounds also
+passed. The host conformance run passed all 31 cases, and the record-kernel
+fixture compiled for QOS Portable qa64mac.
+
+RISC-V now shares the tagged constant and deferred-tag analysis with the
+other selectors. The selector uses the SSA summary for operand multiplicity
+and incoming edges. Classifying candidates walks the instruction operands
+once per predicate instead of walking the whole function for every candidate.
