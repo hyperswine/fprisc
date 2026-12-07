@@ -8,6 +8,7 @@ import Codegen.ControlFlow
 import Codegen.Lower (lowerProgram)
 import Codegen.Simplify
 import Codegen.Summary
+import Codegen.Verify (verifySummariesWidth)
 import Core.Syntax
 import Control.Monad (foldM, unless)
 import qualified Data.Map.Strict as M
@@ -59,6 +60,21 @@ main = do
     [v | b <- fnBlocks f, Instr _ op <- bInstrs b, v <- opUses op])
   check "another entry drops them" (not (kept s other) && fresh (carry s other))
   check "a pure function has no cycle" (not (summaryCyclic s))
+  let zero = BId 0
+      one = BId 1
+      word = VId 0
+      literal n = Fn "word" [] TInt zero [Block zero [] [Instr (Just (word, TInt)) (OConstInt n)] (TRet word)]
+      fits = summarize (literal 1)
+      wide = carry fits (literal (2 ^ (40 :: Int)))
+      verify width = verifySummariesWidth width . M.singleton "word"
+      duplicate = Fn "branch" [] TInt zero
+        [Block zero [] [] (TCondBr word one [] one []), Block one [] [] (TRet word)]
+      both = summarize duplicate
+      single = carry both (duplicate {fnBlocks = [Block zero [] [] (TBr one []), Block one [] [] (TRet word)]})
+  check "instruction-only edits still get independent width verification"
+    (verify W32 fits == Right () && verify W64 wide == Right () && either (const True) (const False) (verify W32 wide))
+  check "edge multiplicity survives shared analysis and changes after a branch edit"
+    (M.lookup one (edgeCounts (summaryFlow both)) == Just 2 && M.lookup one (edgeCounts (summaryFlow single)) == Just 1)
   putStrLn ("Summary: carried facts equal fresh facts after every pass (" ++ show keptCount ++ " of " ++ show (length totals) ++ " edits kept them)")
   where
     run policy = do

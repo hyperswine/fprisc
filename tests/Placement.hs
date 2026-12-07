@@ -1,5 +1,6 @@
 module Main where
 import Codegen.IR
+import Codegen.Placement (placeTicks)
 import Codegen.Policy
 import Codegen.ControlFlow
 import Codegen.Lower (lowerProgram)
@@ -44,6 +45,18 @@ main=forM_ [m2Policy,m2Policy {polProfile=Rv32},m2Policy {polEarlyLoops=True}] $
       off=lower policy {polTickBatch=False}
       width=policyWidth policy
       formed=polEarlyLoops policy
+  let [entry,header,left,right] = map BId [0..3]
+      cond = VId 0
+      tick = Instr Nothing OSafepoint
+      -- One latch ends in a tick. The other charges before a harmless op.
+      -- Counting ticks over the merged loop would allow its right arm to spin.
+      fork = Fn "fork" ["cond"] TInt entry
+        [ Block entry [(cond,TPred)] [tick] (TBr header []),
+          Block header [] [] (TCondBr cond left [] right []),
+          Block left [] [tick] (TBr header []),
+          Block right [] [tick, Instr (Just (VId 1,TInt)) (OConstInt 1)] (TBr header []) ]
+  check "fuel on each path through a multi-latch loop"
+    (verifyFn M.empty fork == Right () && placeTicks policy {polEarlyLoops=True} fork == fork)
   check "placed programs verify" (all ((==Right ()) . verifyProgramWidth width) [on,off])
   -- the entry's tick, plus the formed loop's back-edge tick when LoopForm ran
   check "a self loop keeps one tick per iteration" (ticks (on M.! "loop")==(if formed then 2 else 1))

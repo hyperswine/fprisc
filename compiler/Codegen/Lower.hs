@@ -27,7 +27,7 @@ module Codegen.Lower
 
 import Codegen.IR
 import Codegen.LoopOptimize (formSelfLoop)
-import Codegen.Placement (placeTicks)
+import Codegen.Placement (entryObligations, fuelTick, placeTicks)
 import Core.Primitives (entryTickName)
 import Codegen.Policy
 import qualified Codegen.VectorRead as ScalarVector
@@ -549,8 +549,7 @@ lowerEntry policy sigs prog ext hal name params lowerBody
       -- fuel tick, both after the parameters are the entry's values
       -- Keep the obligation explicit until native frame layout can prove
       -- the shallow-entry exemption. Lowering cannot know the frame size.
-      when (polStackCheck policy /= StackStatic) (emitDo OStackCheck)
-      when (polFuel policy) (emitDo OSafepoint)
+      mapM_ emitDo (entryObligations policy)
       let cx = Cx prog ext hal policy name entry ptys rty sigs
       lowerBody cx (zip pvs ptys)
       done <- gets (reverse . stDone)
@@ -1153,7 +1152,7 @@ lowerVal cx env = \case
       | isPrim cx env h, scalarPrefix `isPrefixOf` h, Just o <- M.lookup (drop (length scalarPrefix) h) arithOps, [a, b] <- args -> arith o a b
       | isPrim cx env h, scalarPrefix `isPrefixOf` h, Just o <- M.lookup (drop (length scalarPrefix) h) cmpOps, [a, b] <- args -> compare' o a b
       -- an inlined callee's entry safepoint (Inline.hs); its value is Unit
-      | h == entryTickName, [_] <- args -> when (polFuel (cxPolicy cx)) (emitDo OSafepoint) >> nullary 0 0
+      | h == entryTickName, [_] <- args -> mapM_ emitDo (fuelTick (cxPolicy cx)) >> nullary 0 0
       -- TRMC tail link store (Core.Typed.Trmc): overwrite field 1 of a uniquely owned Cons cell
       | h == "$trmc.setTail", [obj, val] <- args, M.notMember h env -> do
           o <- lowerVal cx env obj >>= asVal

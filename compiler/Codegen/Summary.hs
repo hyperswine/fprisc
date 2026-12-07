@@ -20,7 +20,6 @@ import Codegen.IR
 import Data.List (foldl')
 import qualified Data.IntMap.Strict as IM
 import qualified Data.Map.Strict as M
-import qualified Data.Set as S
 
 data Summary = Summary
   { summaryFn :: Fn,
@@ -73,13 +72,5 @@ kept :: Summary -> Fn -> Bool
 kept old fn = shapeOf fn == shape old
 
 cyclic :: Shape -> Bool
-cyclic (entry, blocks) = go S.empty S.empty [(entry, False)]
-  where
-    succs = M.fromList [(b, ts) | (b, _, ts) <- blocks]
-    go _ _ [] = False
-    go done onPath ((b, leaving) : rest)
-      | leaving = go (S.insert b done) (S.delete b onPath) rest
-      | S.member b onPath = True
-      | S.member b done = go done onPath rest
-      | otherwise = let next = M.findWithDefault [] b succs
-                    in any (`S.member` onPath) next || go done (S.insert b onPath) ([(n, False) | n <- next, S.notMember n done] ++ (b, True) : rest)
+cyclic (entry, blocks) = hasCycleFrom succs [entry]
+  where succs = M.fromList [(b, ts) | (b, _, ts) <- blocks]

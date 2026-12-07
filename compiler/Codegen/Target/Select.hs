@@ -40,6 +40,7 @@ where
 
 import Codegen.Bounds (Flow (..), Tok (..))
 import Codegen.Frame (FrameKind (SavedRegister), FrameObj (..), FrameRef (..))
+import Codegen.ControlFlow (incomingEdges)
 import Codegen.IR
 import qualified Codegen.Opcode as O
 import Codegen.Policy (Policy (..), Profile (..), StackPolicy (..), policyWidth, validatePolicy)
@@ -206,7 +207,7 @@ computeSelectFacts fn = SelectFacts uses params consts tagSrc tagOnlyConsts lazy
     -- whose first instruction is the matching OArithU, compute OArithFits
     -- directly into that result vreg and skip the duplicate OArithU.
     byId = M.fromList [(bId blk, blk) | blk <- fnBlocks fn]
-    predCount = M.fromListWith (+) [(dst, 1 :: Int) | blk <- fnBlocks fn, (dst, _) <- termSuccs (bTerm blk)]
+    predCount = incomingEdges fn
     reusedFits = M.fromList
       [ (bId blk, r)
       | blk <- fnBlocks fn,

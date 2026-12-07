@@ -26,7 +26,7 @@
 -- Core.Typed.VariantReturns) are one function answering two ways. A
 -- recursive call the twins pass redirects goes from the function to its
 -- twin, so a call of the twin is a call of the function itself here.
-module Codegen.Placement (placeTicks, placeTicksWith, tickBodyBound) where
+module Codegen.Placement (entryObligations, fuelTick, placeTicks, placeTicksWith, tickBodyBound) where
 
 import Codegen.ControlFlow
 import Codegen.Summary
@@ -34,7 +34,16 @@ import Codegen.IR
 import Codegen.Policy
 import Data.Char (isDigit)
 import Data.List (stripPrefix)
+import qualified Data.Map.Strict as M
 import qualified Data.Set as S
+
+-- Frame layout may discharge a shallow entry later. At CFG construction
+-- ordinary functions and generated kernels owe the same ordered checks.
+entryObligations :: Policy -> [Op]
+entryObligations policy = [OStackCheck | polStackCheck policy /= StackStatic] ++ fuelTick policy
+
+fuelTick :: Policy -> [Op]
+fuelTick policy = [OSafepoint | polFuel policy]
 
 -- The body bound the batched tick had on Core (Core.Opt.Ticks, 1024 Core
 -- nodes, the scalar workers' bound), now in IR instructions and
@@ -58,7 +67,7 @@ placeTicksWith policy summary
   -- those shapes, or a direct self call, is present
   | not (selfCall || jumpsToEntry || polEarlyLoops policy) = fn
   | not recursive || size > tickBodyBound = fn
-  | all stillTicks loops = fn {fnBlocks = stripped}
+  | not (hasCycleFrom uncharged (M.keys uncharged)) = fn {fnBlocks = stripped}
   | otherwise = fn
   where
     fn = summaryFn summary
@@ -85,8 +94,11 @@ placeTicksWith policy summary
       | otherwise = S.empty
     strip b = b {bInstrs = [i | (k, i) <- zip [0 :: Int ..] (bInstrs b), not (isTick i) || S.member k (structural b)]}
     stripped = map strip blocks
-    -- the contract after the strip: every cycle still contains a tick
-    stillTicks l = or [charges op | b <- stripped, S.member (bId b) (loopBlocks l), Instr _ op <- bInstrs b]
+    -- A header may have several latches, and a natural loop can contain
+    -- another cycle. Removing every charging block must break every cycle,
+    -- including cycles entered after the entry block's own tick.
+    uncharged = M.fromList [(bId b, map fst (termSuccs (bTerm b))) | b <- stripped,
+      S.member (bId b) (reachable (summaryFlow summary)), not (any (\(Instr _ op) -> charges op) (bInstrs b))]
     charges op = case op of OSafepoint -> True; OSafepointN n -> n > 0; _ -> False
 
 -- the function a return twin answers for; any other name is its own

@@ -1,19 +1,24 @@
 -- Shared CFG facts. Dominance includes the defining block itself; natural
 -- loops merge every back edge to one header and reject irreducible entries.
-module Codegen.ControlFlow (Flow(..),NaturalLoop(..),analyze,naturalLoops) where
+module Codegen.ControlFlow (Flow(..),NaturalLoop(..),analyze,incomingEdges,hasCycleFrom,naturalLoops) where
 import Codegen.IR
 import qualified Data.Map.Strict as M
 import qualified Data.Set as S
 
 data Flow=Flow
   { successors :: M.Map BId (S.Set BId), predecessors :: M.Map BId (S.Set BId),
-    reachable :: S.Set BId, dominators :: M.Map BId (S.Set BId) } deriving (Eq,Show)
+    edgeCounts :: M.Map BId Int, reachable :: S.Set BId, dominators :: M.Map BId (S.Set BId) } deriving (Eq,Show)
 data NaturalLoop=NaturalLoop
   { loopHeader :: BId, loopLatches :: S.Set BId, loopBlocks :: S.Set BId,
     loopPreheader :: Maybe BId } deriving (Eq,Show)
 
+-- Count edges rather than distinct predecessors: a conditional with equal
+-- destinations contributes two argument lists to its destination.
+incomingEdges :: Fn -> M.Map BId Int
+incomingEdges fn = M.fromListWith (+) [(dst, 1) | b <- fnBlocks fn, (dst, _) <- termSuccs (bTerm b)]
+
 analyze :: Fn -> Flow
-analyze fn=Flow succs preds live (fix start)
+analyze fn=Flow succs preds (incomingEdges fn) live (fix start)
   where
     ids=S.fromList (map bId (fnBlocks fn))
     succs=M.fromList [(bId b,S.fromList (map fst (termSuccs (bTerm b)))) | b<-fnBlocks fn]
@@ -44,6 +49,20 @@ analyze fn=Flow succs preds live (fix start)
               new=S.insert b (case ps of []->S.empty;p:rest->foldl S.intersection (dm M.! p) [dm M.! q | q<-rest])
           in if S.size new==S.size (dm M.! b) then (dm,changed) else (M.insert b new dm,True)
     fix dm=let (next,changed)=sweep dm in if changed then fix next else next
+
+-- Search all paths from the supplied roots, including irreducible cycles.
+-- An edge to a vertex currently on the DFS path closes a cycle.
+hasCycleFrom :: M.Map BId [BId] -> [BId] -> Bool
+hasCycleFrom succs roots = go S.empty S.empty [(root, False) | root <- roots]
+  where
+    go _ _ [] = False
+    go done path ((b, leaving) : rest)
+      | leaving = go (S.insert b done) (S.delete b path) rest
+      | S.member b path = True
+      | S.member b done = go done path rest
+      | otherwise = let next = M.findWithDefault [] b succs
+                    in any (`S.member` path) next ||
+                       go done (S.insert b path) ([(n, False) | n <- next, S.notMember n done] ++ (b, True) : rest)
 
 naturalLoops :: Fn -> Flow -> [NaturalLoop]
 naturalLoops fn flow=

@@ -22,10 +22,11 @@
 -- input's.  The result is a verified function (a verifier refusal is a
 -- compiler error), and the reference evaluator's results, traps and event
 -- order are checked unchanged (tests/TypedIR.hs).
-module Codegen.Split (splitEntryValues, splitEntryValuesWith, callLike, preservedOnX64) where
+module Codegen.Split (splitEntryValues, splitEntryValuesWith, splitEntrySummary, callLike, preservedOnX64) where
 
 import Codegen.IR
-import Codegen.ControlFlow (analyze,dominators)
+import Codegen.ControlFlow (dominators, edgeCounts)
+import Codegen.Summary (Summary, summarize, summaryFn, summaryFlow)
 import qualified Data.Map.Strict as M
 import qualified Data.Set as S
 
@@ -36,15 +37,16 @@ splitEntryValues = splitEntryValuesWith callLike
 -- caller-saved registers (C9 stage 1: hosted x86-64 preserves them around
 -- its ticks, entry checks and deep-equality slow paths, preservedOnX64).
 splitEntryValuesWith :: (Op -> Bool) -> Fn -> Fn
-splitEntryValuesWith clobbering fn = case [b | b <- fnBlocks fn, bId b == fnEntry fn] of
+splitEntryValuesWith clobbering = splitEntrySummary clobbering . summarize
+
+splitEntrySummary :: (Op -> Bool) -> Summary -> Fn
+splitEntrySummary clobbering summary = case [b | b <- fnBlocks fn, bId b == fnEntry fn] of
   [entry] -> foldl (splitChild entry) fn children
     where
       entryDefs = M.fromList (blockDefs entry)
-      -- edges by target, counted per occurrence (a condbr to one block twice is two)
-      predCount = M.fromListWith (+) [(t, 1 :: Int) | b <- fnBlocks fn, (t, _) <- termSuccs (bTerm b)]
-      children =
-        [ t | (t, _) <- termSuccs (bTerm entry), t /= fnEntry fn, M.lookup t predCount == Just 1 ]
-      doms = dominators (analyze fn)
+      children = [t | (t, _) <- termSuccs (bTerm entry), t /= fnEntry fn,
+                      M.lookup t (edgeCounts flow) == Just 1]
+      doms = dominators flow
       splitChild e f child =
         let region = S.fromList [bId b | b <- fnBlocks f, S.member child (M.findWithDefault S.empty (bId b) doms)]
             -- only values the region carries across a call: those are the
@@ -70,6 +72,10 @@ splitEntryValuesWith clobbering fn = case [b | b <- fnBlocks fn, bId b == fnEntr
               term -> term
          in if null moving then f else f {fnBlocks = map rewrite (fnBlocks f)}
   _ -> fn
+  where
+    fn = summaryFn summary
+    flow = summaryFlow summary
+
 -- the values used after a call-like operation inside the region: later in
 -- the same block, or in a block of the region reachable from it
 crossingIn :: (Op -> Bool) -> Fn -> S.Set BId -> S.Set VId

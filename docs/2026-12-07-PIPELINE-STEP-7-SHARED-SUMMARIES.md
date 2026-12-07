@@ -83,3 +83,32 @@ Summary tests compare counts with independent enumeration after edits.
 Summary and TypedIR passed. A cold POSIX compile of `examples/pos1.fpr`
 produced identical root assembly and 50 identical assembly units. Heap
 allocation fell from 70,702,003,304 to 70,364,914,448 bytes.
+
+## Native selection, entry splitting and scheduling checks
+
+Native selection now carries summaries from initial verification through
+inlining, simplification, entry splitting and final width verification.
+Structural verification still checks the function being emitted, including
+operand types, dominance and cross-function call signatures. A regression
+changes a literal without changing the CFG and verifies that RV32 refuses it.
+Branch splitting and dispatch hoisting share incoming edge counts. Conditional
+branches with two edges to one block contribute two to that count.
+
+Ordinary functions, record and scalar kernels, and map-as kernels now obtain
+their ordered stack and fuel entry obligations from Codegen.Placement.
+Before dropping inlined ticks, placement checks for a cycle among the
+reachable blocks left after removing every charging block. The regression
+uses two latches on one header. One latch ends with a tick and the other
+charges before an instruction. Removing the latter tick used to leave an
+uncharged cycle. Code generation revision 292 invalidates prior artifacts.
+
+The Placement, KernelIR, LowerTyped, TypedIR and Summary suites passed.
+Scalar kernel root and imported assembly matched the preceding compiler on
+RV32 bare metal, RV64 POSIX, x86-64 POSIX and QOS Portable qa64mac. On pos1
+all 50 imported assembly units matched. The root changed only in the
+embedded code generation revision in interface strings.
+
+On a cold pos1 compile, GHC heap allocation went from 70,371,477,080 to
+70,226,138,872 bytes. Sampled maximum residency grew from 546,328,256 to
+621,564,072 bytes. The larger live heap remains a follow-up for summary
+lifetimes at whole-program boundaries.

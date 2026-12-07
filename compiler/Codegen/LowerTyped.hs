@@ -25,6 +25,7 @@ import Codegen.IR
 import Codegen.Lower (Prim, Reason, L, Cx (..), lowerEntry, refuse, ended, newBlock, newBlock1,
   open, suspend, resume, emit, emitDo, close, coerce, asVal, asInt, asPred, unify, calleeOf, isPrimName,
   lowerGlobal, nullaryValue, arithOps, cmpOps, isStaticNominalTid)
+import Codegen.Placement (fuelTick)
 import Codegen.Policy
 import Core.Identity (BinderId (..), Namespace (..))
 import Core.Primitives (entryTickName)
@@ -1299,7 +1300,7 @@ lowerVal cx env te = case view te of
   VInt n -> int n
   VBool b -> nullaryValue 1 (if b then 1 else 0)
   VErr msg -> close (TUnreachable msg) >> throwError ()
-  VTick -> when (polFuel (cxPolicy cx)) (emitDo OSafepoint) >> nullaryValue 0 0
+  VTick -> mapM_ emitDo (fuelTick (cxPolicy cx)) >> nullaryValue 0 0
   -- no cell to test: the twin answers the one shape the pattern names (Codegen.Lower)
   VTag _ _ c | VVar k <- view c, Just (_, TProduct _) <- M.lookup k env -> nullaryValue 1 1
   VTag 1 variant c -> do

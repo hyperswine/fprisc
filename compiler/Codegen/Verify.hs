@@ -7,7 +7,7 @@
 -- operation signatures and result types, terminators and their edges,
 -- block-argument counts and types, reachability, and dominance of every
 -- use by its definition.
-module Codegen.Verify (verifyFn, verifyFnWith, verifyProgram, verifyProgramWidth, opSignature, simdExprOk) where
+module Codegen.Verify (verifyFn, verifyFnWith, verifyProgram, verifyProgramWidth, verifySummariesWidth, opSignature, simdExprOk) where
 
 import Codegen.IR
 import Codegen.ControlFlow (reachable,dominators)
@@ -278,8 +278,12 @@ verifyProgram p = mapM_ (verifyFn p) (M.elems p)
 -- Width is an explicit compilation policy, shared by lowering, validation,
 -- evaluation and target selection. Do not admit a 63-bit constant in RV32.
 verifyProgramWidth :: Width -> Program -> Either String ()
-verifyProgramWidth width program = do
-  verifyProgram program
+verifyProgramWidth width = verifySummariesWidth width . M.map summarize
+
+verifySummariesWidth :: Width -> M.Map Name Summary -> Either String ()
+verifySummariesWidth width summaries = do
+  let program = M.map summaryFn summaries
+  mapM_ (verifyFnWith program) (M.elems summaries)
   forM_ (M.elems program) $ \fn -> forM_ (fnBlocks fn) $ \b ->
     forM_ (bInstrs b) $ \(Instr _ op) -> case op of
       OLoad _ _ n -> aligned n

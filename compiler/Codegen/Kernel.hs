@@ -5,6 +5,7 @@ module Codegen.Kernel (Kernel(..), Stage(..), ElementOp(..), RecordKernel(..), R
 
 import Codegen.IR
 import Codegen.Target.Common (mangleName)
+import Codegen.Placement (entryObligations, fuelTick)
 import Codegen.Policy
 import Compiler.VectorABI
 import Codegen.Kernel.Plan
@@ -108,8 +109,7 @@ lowerCheckedKernel plan = do
     w = if policyWidth policy == W32 then 4 else 8
     elemTy = if kernelElement k == KI then TInt else TVal
     build args = do
-      when (polStackCheck policy /= StackStatic) (effect OStackCheck)
-      when (polFuel policy) (effect OSafepoint)
+      mapM_ effect (entryObligations policy)
       fallback <- label
       -- Integer captures/accumulator have runtime guards; float captures
       -- rely on the checked callback signature.
@@ -242,7 +242,7 @@ lowerCheckedKernel plan = do
       more <- value TPred (OCmp Gt remaining zero)
       end (TCondBr more stripBody [] after [fst i3,fst acc3])
       begin stripBody []
-      when (polFuel policy) (effect OSafepoint)
+      mapM_ effect (fuelTick policy)
       small <- value TPred (OCmp Lt remaining (fst vmax))
       end (TCondBr small pickRem [] pickMax [])
       begin pickRem []; end (TBr picked [remaining])
@@ -319,8 +319,7 @@ lowerCheckedRecord plan = do
       if ty == KI then load TInt cursor 0 >>= value TVal . OTag
                   else load TVal cursor 0
     build args = do
-      when (polStackCheck policy /= StackStatic) (effect OStackCheck)
-      when (polFuel policy) (effect OSafepoint)
+      mapM_ effect (entryObligations policy)
       fallback <- label
       let vec = last args
           capCount = length (recordCaptures k)
@@ -366,7 +365,7 @@ lowerCheckedRecord plan = do
       more <- value TPred (OCmp Lt (fst i) count)
       end (TCondBr more body [] done [fst acc,fst kept])
       begin body []
-      when (polFuel policy) (effect OSafepoint)
+      mapM_ effect (fuelTick policy)
       values <- M.fromList <$> forM columns (\col@(n,_) -> do v <- readColumn bases (fst i) col; pure (n,v))
       nextKept <- fresh TInt; nextAcc <- fresh TVal
       case operation of
@@ -412,7 +411,7 @@ lowerCheckedRecord plan = do
           end (TCondBr moreCols copyBody [] copied [])
           begin copyBody []
           -- The width is dynamic, so keep this inner loop fuel-bounded too.
-          when (polFuel policy) (effect OSafepoint)
+          mapM_ effect (fuelTick policy)
           base <- baseAt cols (fst j)
           src <- indexed base (fst i); dst <- indexed base (fst kept)
           word <- load TVal src 0
@@ -466,8 +465,7 @@ lowerCheckedMapAs plan = do
     w = if policyWidth policy == W32 then 4 else 8
     hal name arity = Callee name (Foreign ("fpr_g_" ++ mangleName name ++ "_call" ++ show arity)) (replicate arity TVal) TVal
     build args = do
-      when (polStackCheck policy /= StackStatic) (effect OStackCheck)
-      when (polFuel policy) (effect OSafepoint)
+      mapM_ effect (entryObligations policy)
       fallback <- label
       let caps = init args; vec = last args
       -- an Int (1), boxed (2) or float (4) column; a record vector goes generic
@@ -502,7 +500,7 @@ lowerCheckedMapAs plan = do
       more <- value TPred (OCmp Lt (fst i) count)
       end (TCondBr more body [] done [fst out])
       begin body []
-      when (polFuel policy) (effect OSafepoint)
+      mapM_ effect (fuelTick policy)
       cursor <- value TAddr (OIndex base (fst i))
       end (TCondBr isInt tagIt [] rawIt [])
       begin tagIt []

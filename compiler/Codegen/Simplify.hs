@@ -27,12 +27,12 @@
 -- results, traps and event order are unchanged by construction and are
 -- checked to be so: tests/TypedIR.hs runs both programs on the fixtures,
 -- and FPR_TYPED_IR's eval report runs both and errors on a difference.
-module Codegen.Simplify (Options(..),defaultOptions,policyOptions,simplifyFn,simplifyProgram,simplifyFnWith,simplifyProgramWith,passes,passesWith) where
+module Codegen.Simplify (Options(..),defaultOptions,policyOptions,simplifyFn,simplifyProgram,simplifyFnWith,simplifyProgramWith,simplifySummaries,passes,passesWith) where
 
 import Codegen.IR
 import Core.Syntax (isAssumption)
 import Data.List (mapAccumL)
-import Codegen.ControlFlow (analyze,dominators,predecessors,reachable)
+import Codegen.ControlFlow (analyze,edgeCounts,incomingEdges,dominators,predecessors,reachable)
 import Codegen.StringScan (versionScanWith)
 import Codegen.Summary
 import Codegen.StringRead (stringTypeId, stringLengthOffset, lengthEntry)
@@ -43,9 +43,8 @@ import Codegen.LoopOptimize (moveInvariants, moveInvariantsWith, moveViewsWith, 
 import Codegen.Policy (Policy (..), Profile (..), RegisterBudget, policyWidth)
 import Codegen.Pressure (clobbersRegisters)
 import Codegen.Target.Common (immediateNullary)
-import Codegen.Verify (verifyFn, verifyFnWith)
+import Codegen.Verify (verifyFnWith)
 import Codegen.Dump (dumpFn)
-import Control.Monad (when)
 import Data.List (foldl')
 import qualified Data.Map.Strict as M
 import qualified Data.Set as S
@@ -166,7 +165,7 @@ trustAssumptions tests fn = merge trusted
             tests' = maybe id (M.insert (bId b)) (M.lookup (bId t) tests) (M.delete (bId b) tests)
             f' = f {fnBlocks = [if bId x == bId b then joined else x | x <- fnBlocks f, bId x /= bId t]}
          in trustAssumptions tests' (substitute (M.fromList (zip (map fst (bParams t)) args)) f')
-      where incoming = M.fromListWith (+) [(target, 1) | x <- fnBlocks f, (target, _) <- termSuccs (bTerm x)]
+      where incoming = incomingEdges f
 
 -- An exact comparison whose answer nothing reads (the branch on it was
 -- proved, or it was an assumption) goes with its slow path: comparing two
@@ -203,7 +202,7 @@ dropDeadLengths fn = case fragments of
     blocks = M.fromList [(bId b, b) | b <- fnBlocks fn]
     block b = blocks M.! b
     once v = uses v == 1
-    incoming = M.fromListWith (+) [(target, 1 :: Int) | b <- fnBlocks fn, (target, _) <- termSuccs (bTerm b)]
+    incoming = incomingEdges fn
     ways b = M.findWithDefault 0 b incoming
     flat = fn {fnBlocks = [b {bInstrs = [i | i <- bInstrs b, not (deadLength i)]} | b <- fnBlocks fn]}
     deadLength = \case
@@ -313,14 +312,14 @@ simplifyFn :: Program -> Fn -> Either String (Fn, Int)
 simplifyFn=simplifyFnWith defaultOptions
 
 simplifyFnWith :: Options -> Program -> Fn -> Either String (Fn,Int)
-simplifyFnWith options program fn0 = (\(s, k) -> (summaryFn s, k)) <$> simplifySummary options program fn0
+simplifyFnWith options program fn0 = (\(s, k) -> (summaryFn s, k)) <$> simplifySummary options program (summarize fn0)
 
 -- the simplified function with its facts, for what reads them next
-simplifySummary :: Options -> Program -> Fn -> Either String (Summary,Int)
-simplifySummary options program fn0 = go False (summarize fn0) (passesWith options)
+simplifySummary :: Options -> Program -> Summary -> Either String (Summary,Int)
+simplifySummary options program input = go False input (passesWith options)
   where
     size f = sum (map (length . bInstrs) (fnBlocks f))
-    go _ s [] = Right (s, size fn0 - size (summaryFn s))
+    go _ s [] = Right (s, size (summaryFn input) - size (summaryFn s))
     go verified s ((name, pass) : rest) =
       let f = summaryFn s
           f' = pass s
@@ -344,16 +343,23 @@ simplifyProgram=simplifyProgramWith defaultOptions
 
 simplifyProgramWith :: Options -> Program -> Either String (Program,M.Map Name Int)
 simplifyProgramWith options program = do
-  results <- mapM (\(n, f) -> (\(s, k) -> (n, (s, k))) <$> simplifySummary options program f) (M.toList program)
-  -- each function's facts go on to the program-level pass and its
-  -- verification (Codegen.Summary)
-  let summaries = M.fromList [(n, s) | (n, (s, _)) <- results]
-      simplified0 = M.map summaryFn summaries
+  (summaries, removed) <- simplifySummaries options (M.map summarize program)
+  pure (M.map summaryFn summaries, removed)
+
+simplifySummaries :: Options -> M.Map Name Summary -> Either String (M.Map Name Summary, M.Map Name Int)
+simplifySummaries options input = do
+  let program = M.map summaryFn input
+  results <- traverse (simplifySummary options program) input
+  let summaries = M.map fst results
       (simplified, droppedRegions) = dropPhantomLoopRegions summaries
-  mapM_ (\(n, f) -> when (M.lookup n simplified0 /= Just f) $ case verifyFnWith simplified (carry (summaries M.! n) f) of
-    Left err -> Left ("simplify drop-phantom-loop-regions on " ++ n ++ ": " ++ err)
-    Right () -> Right ()) (M.toList simplified)
-  pure (simplified, M.unionWith (+) (M.fromList [(n, k) | (n, (_, k)) <- results, k > 0]) droppedRegions)
+      check n f = let old = summaries M.! n in
+        if f == summaryFn old then Right old else do
+          let edited = carry old f
+          case verifyFnWith simplified edited of
+            Left err -> Left ("simplify drop-phantom-loop-regions on " ++ n ++ ": " ++ err)
+            Right () -> Right edited
+  final <- M.traverseWithKey check simplified
+  pure (final, M.unionWith (+) (M.filter (> 0) (M.map snd results)) droppedRegions)
 
 -- Phantom loop regions (G9): after CaseKnown, VectorRead, LocalProducts,
 -- PairReturns, BuildStrings, RawInts and Interval have eliminated every
@@ -956,7 +962,7 @@ hoistVariantDispatch summary
   where
     hasTest = any (any (\(Instr _ op) -> case op of OVariantTest {} -> True; OTagTest {} -> True; _ -> False) . bInstrs) (fnBlocks fn)
     byId = M.fromList [(bId b, b) | b <- fnBlocks fn]
-    predCounts = M.fromListWith (+) [(dst, 1 :: Int) | b <- fnBlocks fn, (dst, _) <- termSuccs (bTerm b)]
+    predCounts = edgeCounts (summaryFlow summary)
     fn = summaryFn summary
     validTest = \case
       OVariantTest tid c x | tid >= 0 && toInteger tid <= 2147483647 && c >= 0 && immediateNullary tid c == Nothing -> Just (tid, c, x)
