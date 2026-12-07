@@ -46,7 +46,6 @@ import qualified Compiler.Options as Options
 import qualified Compiler.Remarks as Remarks
 import Control.Monad (forM, forM_, unless, when)
 import Core.CacheIdentity (CallArities (..), coreCacheIdentityWithProducts)
-import Core.Opt.Normalize (normArc)
 import Core.Opt.ProductParameters (withImportedVariantResults, withoutVariantResults)
 import Core.Syntax (Name, definitionReferences, programReferences)
 import Core.Typed.Callback (CallbackMode (..))
@@ -324,7 +323,7 @@ emitNative ei = do
       spec = True
       unitDir = takeDirectory out </> "units"
       own arc prog = case arc of
-        Nothing -> do p<-dumpCore False prog; pure (p,M.empty)
+        Nothing -> do p<-dumpCore prog; pure (p,M.empty)
         Just (signatures,layouts,_) -> do
           let mode = if oRaw opts then RawUnit else OwnedUnit
               capacity = if Options.cgPairReturns codegen then productBackendWidth backend else 0
@@ -334,13 +333,12 @@ emitNative ei = do
           when (remarkMode /= Remark.Off) $
             forM_ declined $ \(fn, why) ->
               hPutStrLn stderr ("remark[type-spec] " ++ fn ++ ": " ++ why)
-          p<-dumpCore True lowered
+          p<-dumpCore lowered
           pure (p,entries)
-      dumpCore normalized prog = do
+      dumpCore prog = do
         forM_ (Options.diagCore diagnostic) $ \want ->
           forM_ (M.toList prog) $ \(n,d) -> when (takeWhile (/= '@') n == want) $
-            hPutStrLn stderr ("core " ++ n ++ ": " ++ show d ++
-              if normalized then "\nnormalized: " ++ show (fmap normArc d) else "")
+            hPutStrLn stderr ("core " ++ n ++ ": " ++ show d)
         pure prog
       resultProducts placed = (if Options.cgTypeSpec codegen && oBase opts then id else withoutVariantResults) (Regions.resultProductParameters placed)
       mono products ns ext p = if not (Options.cgSpecialize codegen) || oArc opts then (p, products) else localNames products importedPrivateNames ns ext p
@@ -493,14 +491,17 @@ emitNative ei = do
                 ++ ".s"
         reportTurnsOf placed
         checkWidth unitProgram
-        cached <- if oStackReport opts then pure False else doesFileExist path
+        let dumpRequested = case Options.diagCore diagnostic of
+              Nothing -> False
+              Just want -> any ((== want) . takeWhile (/= '@')) (M.keys unitProgram)
+        cached <- if oStackReport opts || dumpRequested then pure False else doesFileExist path
         if cached
           then do
             when (Options.diagApply diagnostic || isJust (oCallables opts)) (readFile path >>= applyReport (takeFileName path))
             pure (path, "cached")
           else do
             let (specialized, productParameters) = mono unitProducts (takeFileName path) M.empty unitProgram
-            prog <- dumpCore False specialized
+            prog <- dumpCore specialized
             prepared <- ready M.empty M.empty (Linked.artifactId artifact) exps (prog `M.union` erasedConstructorStubs prog)
             let unitExt = NativeImports.importArities prepared `M.union` ext
             let (lowered, nativeInput) = typedInput (Linked.artifactId artifact) prepared unitExt

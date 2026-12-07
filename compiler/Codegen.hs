@@ -49,7 +49,7 @@ import Compiler.DataLayout (Kind(..))
 
 import Core.Syntax
 import Core.Primitives (linkerSymbolPrefix, corePrims, primArities, entryTickName)
-import Core.Opt.Normalize (normalizePlan, indexedPlan)
+import Core.LoweringPlan.Normalize (normalizePlan, indexedPlan)
 import Core.Opt.Vector
 import qualified Core.Opt.Vector.Site as Site
 import Core.Opt.Vector.Plan
@@ -88,6 +88,7 @@ data Target = Target
     tgtIndexedMemory :: Bool, -- fuse private manual Addr.add/access/release
     tgtPipelineInline :: Bool,
     tgtReuse :: Bool,
+    tgtDumpPlan :: Maybe String, -- named function requested by FPR_DUMP_CORE
     tgtTypedIr :: Maybe String, -- optional lowering report; does not change emitted code
     tgtHal :: M.Map String Int, -- primitive name -> arity (builtin schemes and
                         -- foreign declarations): a saturated call to one is
@@ -131,13 +132,14 @@ data TypedUse = TypedUse
   { tuTyped :: [String],
     tuVariant :: [String],
     tuCore :: [String],
-    tuRefused :: [(String, String)] }
+    tuRefused :: [(String, String)],
+    tuPlanDump :: [String] }
 
 rv64, rv32 :: Target
 rv64 = Target {tgtW=8,tgtName="rv64",tgtFuel=True,tgtArc=False,tgtWeak=False,tgtHeapProof=False,tgtStackReport=False,
   tgtSimd=False,tgtFusion=True,tgtFloatInline=True,tgtScalarFast=True,tgtIndexedMemory=True,
   tgtPipelineInline=True,tgtReuse=True,
-  tgtTypedIr=Nothing,tgtHal=M.empty,tgtPolicy=m2Policy,
+  tgtDumpPlan=Nothing,tgtTypedIr=Nothing,tgtHal=M.empty,tgtPolicy=m2Policy,
   tgtNative=defaultMode (DirectRV W64 RV.HartTp)}
 rv32 = rv64 {tgtW=4,tgtName="rv32",tgtFloatInline=False,
   tgtPolicy=m2Policy {polProfile=Rv32},
@@ -361,7 +363,12 @@ nativeSelect source tgt spec nm products ext exps prog emitted =
       { tuTyped = S.toAscList (typedNames `S.difference` variantFns),
         tuVariant = S.toAscList variantFns,
         tuCore = if ownershipInput then M.keys emitted else [],
-        tuRefused = loweringFailures }
+        tuRefused = loweringFailures,
+        tuPlanDump = case tgtDumpPlan tgt of
+          Nothing -> []
+          Just want -> ["native plan " ++ name ++ ": " ++ show (preparedExpression body)
+                       | name <- M.keys emitted,
+                         takeWhile (/= '@') name == want, Just (Right body) <- [M.lookup name ready]] }
     -- Callee lookup inspects bodies only for nullary constructor constants.
     -- Inspect the same rewritten plan used to emit local or imported code.
     lookupProg = if tgtArc tgt then ML.mapWithKey constant prog else prog

@@ -24,8 +24,8 @@ import qualified Core.Region.Syntax as R
 import Core.Syntax (Core (..))
 import qualified Core.ProductResult as Product
 import Representation.Contract (Rep(..))
-import Core.Opt.Normalize (normIn, normalizePlan)
-import Core.Opt.Pipeline (buildStringsIn)
+import Core.LoweringPlan.Normalize (normalizePlan)
+import Core.Opt.Pipeline (normIn, buildStringsIn)
 import Control.Exception (ErrorCall (..), evaluate, try)
 import Data.List (isInfixOf)
 import Core.Alpha (canonical)

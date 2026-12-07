@@ -34,7 +34,7 @@ data TE
   | PList [TE] -- erased `Cons x (Cons y .. Nil)` (slice 3f: a list literal)
   | PCall TE [TE] -- erased `f a b`: an application Lower dispatches itself (slice 3g: closures, code calls, a local head)
   | PLam [Key] TE -- erased `\x y -> body` (Lower refuses it, as it refuses the erased lambda)
-  deriving (Eq)
+  deriving (Eq, Show)
 
 keyName :: Key -> String
 keyName k = case k of

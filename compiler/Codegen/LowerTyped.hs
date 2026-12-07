@@ -10,7 +10,7 @@ import qualified Core.Typed.Pattern as Pattern
 import Compiler.DataLayout (tupWideBase, smallTupleLayouts)
 import Core.Opt.PairReturns (productWorkerWidth)
 import Core.Syntax (packName)
-import Core.Opt.Normalize (normalizePlan)
+import Core.LoweringPlan.Normalize (normalizePlan)
 import Core.Typed.VariantReturns (isVariantTwin)
 import Control.Monad (guard)
 import qualified Data.Set as S
@@ -49,7 +49,7 @@ data Layout = Layout
 -- Which of the erased optimizer's rewrites the plan is given, so that it
 -- stands for the Core that optimizer hands to lowering on this target.
 data Rewrites = Rewrites
-  { rewriteLets :: Bool -- Core.Opt.Normalize.normIn (Codegen.normalizesLiterals)
+  { rewriteLets :: Bool -- let scheduling (Codegen.normalizesLiterals)
   , rewriteStrings :: Bool -- the string building (Codegen.reuses)
   }
 

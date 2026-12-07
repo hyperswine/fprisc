@@ -56,7 +56,7 @@ library
       Core.CacheIdentity
       Core.Primitives
       Core.VectorRead
-      Core.Opt.Normalize
+      Core.LoweringPlan.Normalize
       Core.Opt.Vector
       Core.LoweringPlan
       Core.ProductResult

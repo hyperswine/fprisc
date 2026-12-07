@@ -101,7 +101,6 @@ import qualified Source.Span as Source
 import qualified Data.List.NonEmpty as NE
 import qualified Diagnostic.Remark as Remark
 import qualified Compiler.Remarks as Remarks
-import Core.Opt.Normalize (normArc)
 import Type.Syntax (Scheme(..), Type(..))
 import Infer.Result
 import Frontend.Desugar.Typed (prepareChecked,selectCheckedUnit,checkedCallArities,specializeCheckedSource,specializedTops,checkedTransportCatalog,selectUnit,selectSpecialized)

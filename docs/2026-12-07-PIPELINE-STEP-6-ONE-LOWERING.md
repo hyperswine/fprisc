@@ -951,3 +951,11 @@ products with owned strings, checks both results and checks for zero live
 allocations. It passed in QEMU with ARC_CHECK and a 16 KiB heap. TypedProgram,
 RepresentationSpecialization and CorePipeline passed, including refusals for
 incorrect logical and physical worker arities.
+
+### Retiring erased let normalization
+
+Native let scheduling and indexed memory access run on the prepared
+expression in `Core.LoweringPlan.Normalize`. The erased let implementation
+lives in the test oracle. `FPR_DUMP_CORE=name` prints the input Core and the
+prepared expression that SSA lowering consumes. A cached unit containing
+the requested function is lowered again for that diagnostic.

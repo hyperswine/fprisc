@@ -5,9 +5,11 @@
 module Core.Opt.Pipeline
   (OptimizationOptions(..), CorePass(..), PassReport(..), OptimizedCore,
    optimizeCore, optimizedProgram, optimizationNotes,
-   optimizationReports, verifyPassResult, buildStringsIn) where
+   optimizationReports, verifyPassResult, normIn, buildStringsIn) where
 import Core.Syntax
-import Core.Opt.Normalize (normIn)
+import Data.Functor.Const (Const(..))
+import Data.Functor.Identity (Identity(..))
+import Data.Monoid (Any(..), Endo(..))
 import Control.Monad (foldM, unless)
 import qualified Data.Map.Strict as M
 import qualified Data.Set as S
@@ -200,3 +202,63 @@ buildStringsIn b0=if hasStrcat b0 then go b0 else b0
     unstr x=x
     -- runtime/fpr.h: Tup2 4, Tup3 5, Tup4..Tup8 10..14, wider T_TUPN + n
     tupleTid n | n==2=4 | n==3=5 | n<=8=n+6 | otherwise=tupWideBase+n
+
+-- Independent erased-Core oracle for the native plan tests.
+-- A chain is walked top down. Counts track remaining uses, and retained
+-- bindings wait innermost first until the next initializer can absorb them.
+-- This avoids rescanning the remainder at every binding in generated blocks.
+normIn :: S.Set Name -> Core -> Core
+normIn = go M.empty
+  where
+    go env scope e = case e of
+      CLet k a b -> chain env scope (counts e) [] k a b
+      CVar k -> M.findWithDefault e k env
+      _ -> rewrite (runIdentity (traverseCoreChildren child e))
+      where child ks = Identity . go (foldr M.delete env ks) (foldr S.insert scope ks)
+
+    chain env scope left pending k a b =
+      let a' = go env scope a
+          here = counts a
+          left' = M.differenceWith (\l h -> Just (l - h)) left here
+          next env' remaining kept = case b of
+            CLet y c rest -> chain env' scope' remaining kept y c rest
+            _ -> foldl (\body (x,rhs) -> rewrite (CLet x rhs body)) (go env' scope' b) kept
+          scope' = S.insert k scope
+      in case a' of
+        CStr _ -> next (M.insert k a' env) left' pending
+        CInt _ -> next (M.insert k a' env) left' pending
+        CVar y | safeAlias scope y b ->
+          next (M.insert k a' env) (M.insertWith (+) y (M.findWithDefault 0 k left') left') pending
+        _ -> let (rhs,rest) = absorb pending a'
+                 absorb ((y,c):more) n | usedHere y && M.findWithDefault 0 y left' == 0 =
+                   absorb more (rewrite (CLet y c n))
+                 absorb kept n = (n,kept)
+                 usedHere y = M.member y here || any (aliases y) (M.keys here)
+                 aliases y v = case M.lookup v env of Just (CVar x) -> x == y; _ -> False
+             in next (M.delete k env) left' ((k,rhs):rest)
+
+    counts = referenceCounts
+
+    absent k t f = not (occurs k t || occurs k f)
+    rewrite e = case e of
+      CLet k a b -> case b of
+        CVar y | k == y -> a
+        CIf c t f -> case c of
+          CVar y | k == y, absent k t f -> rewrite (CIf a t f)
+          CTagEq tid v arg | CVar y <- arg, k == y, absent k t f -> rewrite (CIf (CTagEq tid v a) t f)
+          _ -> e
+        _ -> e
+      CIf c t f | CLet k a b <- c, absent k t f ->
+        rewrite (CLet k a (rewrite (CIf b t f)))
+      _ -> e
+
+referenceCounts :: Core -> M.Map Name Int
+referenceCounts e = M.fromListWith (+) [(k,1) | k <- appEndo (refs e) []]
+  where
+    refs expr = case expr of
+      CVar k -> Endo (k:)
+      _ -> getConst (traverseCoreChildren (const (Const . refs)) expr)
+
+safeAlias scope key body = S.member key scope && not (rebinds body)
+  where rebinds = getAny . getConst . traverseCoreChildren
+          (\ks e -> Const (Any (key `elem` ks || rebinds e)))

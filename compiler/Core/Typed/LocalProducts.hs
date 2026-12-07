@@ -294,7 +294,7 @@ joinFree x=case exprNode x of
 
 -- Some field of the local is read. A local only tested for its shape is
 -- not packed: the let normalization after the link stages
--- (the shared let normalizer in Core.Opt.Normalize) moves the
+-- (the shared let normalizer in Core.LoweringPlan.Normalize) moves the
 -- value of a let read only by a tag test into the test, and a pack is
 -- lowered only where it is bound.
 readsField :: BinderId -> Shape -> Expr -> Bool

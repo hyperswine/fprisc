@@ -87,6 +87,7 @@ reportTypedLowering lowered label emission = do
   putStrLn (TypedLowering.loweredCensus lowered ++ " unit=" ++ label)
   let use = emTypedUse emission
       n = show . length
+  mapM_ (hPutStrLn stderr) (tuPlanDump use)
   putStrLn
     ( "# typed lowering: s1=" ++ show (TypedLowering.loweredS1 lowered)
         ++ " typed=" ++ n (tuTyped use)
