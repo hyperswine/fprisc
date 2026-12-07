@@ -2,7 +2,7 @@
 -- elaboration decisions. Private fields keep the product's construction local;
 -- public accessors do not permit record updates across checking runs.
 module Infer.Result
-  (InferenceResult, resultFromState, inferenceErrors, inferenceDiagnostics, inferenceNotes,
+  (InferenceResult, resultFromState, inferenceErrors, inferenceDiagnostics, inferenceWarnings, inferenceNotes,
    inferenceHoles, inferenceLinearity, inferenceTops, inferenceInterfaces,
    inferenceEvidence, inferenceElaborations, inferenceSchemes, inferencePatterns, inferenceConstructors, inferenceBinderNames, inferenceLayoutContracts,
    inferenceConstructorTraps, inferenceSignatures, inferenceStructures, inferenceDefaultingWork, PatternInfo(..), PatternSite(..), mapPatternTypesM, bindPattern) where
@@ -21,7 +21,7 @@ import Compiler.VectorLayout (LayoutContract)
 import Struct (Sigs,Structs)
 
 data InferenceResult = Result
-  { resultErrors :: [Diagnostic], resultNotes :: [(Name,String)], resultHoles :: [(String,String)],
+  { resultErrors :: [Diagnostic], resultWarnings :: [Diagnostic], resultNotes :: [(Name,String)], resultHoles :: [(String,String)],
     resultLinearity :: [(Name,([LShape],LShape))], resultTops :: [STop], resultInterfaces :: [(Name,Type)],
     resultEvidence :: Either String (Maybe E.Evidence), resultElaborations :: [ElaborationFact],
     resultSchemes :: M.Map Name Scheme, resultLayouts :: M.Map Name [Type],
@@ -32,7 +32,7 @@ data InferenceResult = Result
 resultFromState :: IEnv -> [STop] -> Either String (Maybe E.Evidence)
                 -> [ElaborationFact] -> M.Map Name Scheme -> M.Map Name [Type] -> Sigs -> Structs -> InferenceResult
 resultFromState st tops proof sites schemes layouts sigs structs = Result
-  { resultErrors=iErrs st, resultNotes=iNotes st, resultHoles=iHolesP st,
+  { resultErrors=iErrs st, resultWarnings=iWarns st, resultNotes=iNotes st, resultHoles=iHolesP st,
     resultLinearity=iLinSigs st, resultTops=tops, resultInterfaces=iInterfaces st,
     resultEvidence=proof, resultElaborations=sites, resultSchemes=schemes, resultLayouts=layouts,
     resultPatterns=iPatterns st, resultConstructors=iConstructorSchemes st, resultBinderNames=iBinderTargets st,
@@ -46,6 +46,9 @@ inferenceErrors :: InferenceResult -> [String]
 inferenceErrors = map renderLegacyDiagnostic . resultErrors
 inferenceDiagnostics :: InferenceResult -> [Diagnostic]
 inferenceDiagnostics = resultErrors
+-- non-fatal findings (today: refutable block lets, 0.18 warning before the 1.0 error)
+inferenceWarnings :: InferenceResult -> [Diagnostic]
+inferenceWarnings = resultWarnings
 inferenceNotes :: InferenceResult -> [(Name,String)]
 inferenceNotes = resultNotes
 inferenceHoles :: InferenceResult -> [(String,String)]

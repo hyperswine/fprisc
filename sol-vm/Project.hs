@@ -618,7 +618,9 @@ checkFile f = do
   r <- try (readProcessWithExitCode self command "") :: IO (Either SomeException (ExitCode, String, String))
   pure $ case r of
     Left why -> Left (show why)
-    Right (ExitSuccess, out, _) -> Right [drop (length tag) l | l <- lines out, tag `isPrefixOf` l]
+    -- warnings (refutable block lets in 0.18) ride along with the listing,
+    -- so a cached pass replays them
+    Right (ExitSuccess, out, err) -> Right ([drop (length tag) l | l <- lines out, tag `isPrefixOf` l] ++ [l | l <- lines err, "warning: " `isPrefixOf` l])
     Right (_, out, err)
       | takeExtension f == ".sol" -> Left (trim err)
       | otherwise ->
@@ -654,8 +656,12 @@ checkMain version args0 = do
       finish (length files) ([(f, why) | (f, Left why) <- results] ++ entryProblems ++ depProblems)
   where
     -- an unproved precondition compiles to a run-time check; say where
-    listChecks results = forM_ [(f, cs) | (f, Right cs) <- results, not (null cs)] $ \(f, cs) ->
-      putStrLn ("fpr check: " ++ f ++ ": " ++ plural (length cs) "run-time precondition check" ++ "\n" ++ indent (unlines cs))
+    listChecks results = do
+      forM_ [(f, cs) | (f, Right cs0) <- results, let cs = filter (not . isWarning) cs0, not (null cs)] $ \(f, cs) ->
+        putStrLn ("fpr check: " ++ f ++ ": " ++ plural (length cs) "run-time precondition check" ++ "\n" ++ indent (unlines cs))
+      forM_ [(f, ws) | (f, Right cs) <- results, let ws = filter isWarning cs, not (null ws)] $ \(f, ws) ->
+        hPutStrLn stderr ("fpr check: " ++ f ++ ": " ++ plural (length ws) "warning" ++ "\n" ++ indent (unlines ws))
+    isWarning = ("warning: " `isPrefixOf`)
     finish n failed = do
       forM_ failed $ \(f, why) -> hPutStrLn stderr ("fpr check: " ++ f ++ "\n" ++ indent why)
       if null failed

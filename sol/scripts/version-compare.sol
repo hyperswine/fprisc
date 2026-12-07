@@ -15,21 +15,19 @@ parseVersion s =
   | False -> collect (List.map parsePart (Str.split 46 s)).
 
 compareLeft : (xs : List Int | measure xs) -> Order .
-compareLeft xs | xs == [] = Same.
-compareLeft xs = x :: xr = xs; case x > 0 of True -> After | False -> compareLeft xr.
+compareLeft xs = case xs of [] -> Same | x :: xr -> (case x > 0 of True -> After | False -> compareLeft xr).
 
 compareRight : (ys : List Int | measure ys) -> Order .
-compareRight ys | ys == [] = Same.
-compareRight ys = y :: yr = ys; case y > 0 of True -> Before | False -> compareRight yr.
+compareRight ys = case ys of [] -> Same | y :: yr -> (case y > 0 of True -> Before | False -> compareRight yr).
 
 compareParts : (xs : List Int | measure xs) -> List Int -> Order .
-compareParts xs ys | xs == [] = compareRight ys.
-compareParts xs ys | ys == [] = compareLeft xs.
-compareParts xs ys =
-  x :: xr = xs; y :: yr = ys;
-  case x < y of
-  True -> Before
-| False -> case x > y of True -> After | False -> compareParts xr yr.
+compareParts xs ys = case xs of
+    [] -> compareRight ys
+  | x :: xr -> (case ys of
+      [] -> compareLeft xs
+    | y :: yr -> (case x < y of
+        True -> Before
+      | False -> (case x > y of True -> After | False -> compareParts xr yr))).
 
 compareVersions left right =
   parseVersion left |>? (fn ls ->

@@ -22,7 +22,7 @@
 -- catch-all arm.  Record patterns bind fields and never fail, so they
 -- count as irrefutable.
 
-module Exhaust (Siblings, checkArms, checkClauses, siblingsOf) where
+module Exhaust (Siblings, checkArms, checkClauses, refutableBinding, siblingsOf) where
 
 import Data.List (nub)
 import qualified Data.Map.Strict as M
@@ -81,6 +81,20 @@ checkArms sibs pats = unreachable ++ missing
       hs -> "add a catch-all arm (`_ -> ...`) after " ++ unwordsOr (map showHead hs)
     unwordsOr [x] = x
     unwordsOr xs = concat (zipWith (++) ("" : replicate (length xs - 2) ", " ++ [" or "]) xs)
+
+-- ---- block-let patterns ----------------------------------------------------
+--
+-- A `pattern = e;` in a block is irrefutable when the pattern alone is
+-- exhaustive: a variable, `_`, a record, a `Sig` parameter, a tuple of
+-- irrefutable patterns, or a constructor of a one-constructor type with
+-- irrefutable fields (docs/2026-12-02-PATTERNS-AND-ENUMS-DESIGN.md,
+-- "Refutable block lets"). Otherwise the value the pattern misses traps at
+-- run time; Just names one such value (Maranget's witness), so the message
+-- can show the arm the `case` rewrite needs.
+refutableBinding :: Siblings -> SPat -> Maybe (String, String)
+refutableBinding sibs p = case witness sibs 1 [[p]] of
+  Nothing -> Nothing
+  Just ws -> Just (describe p, unwords (map describe ws))
 
 -- ---- clause coverage -------------------------------------------------------
 --
