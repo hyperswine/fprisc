@@ -35,10 +35,16 @@ fieldSlices shape=go 0 (productFields shape)
 -- parameter retains its logical shape even when the calling convention boxes it.
 data Entry = Entry
   { entryName :: String,
-    entryArity :: Int,
-    entryParameters :: [(Maybe ProductShape, Maybe ProductShape)],
+    entryParameters :: [Parameter],
     entryResult :: Maybe ProductShape
   }
+
+data Parameter = WordParameter Bool | BoxedParameter ProductShape | FlatParameter ProductShape
+
+physicalProduct (FlatParameter shape) = Just shape
+physicalProduct _ = Nothing
+
+ownedWord v = valueKind v == Managed && not (valueImmortal v) && valueProduct v == Nothing
 
 lowerProducts :: Bool -> S.Set String -> Prog -> UnitFacts -> Either String (Prog, M.Map String String)
 lowerProducts instrument pinned prog facts =
@@ -50,12 +56,15 @@ lowerProducts instrument pinned prog facts =
   where
     entries = M.mapWithKey plan prog
     names = M.map entryName entries
-    plan name (ps,_) = Entry physical (length ps) (zip logical abi) result
+    plan name _ = Entry physical (map parameter values) result
       where
         public = S.member name pinned || name `elem` ["main","machineInterrupt"]
-        logical = map valueProduct (parameterFacts facts M.! name)
-        abi | not public && sum (map (maybe 1 width) logical) <= 64 = logical
-            | otherwise = replicate (length ps) Nothing
+        values = parameterFacts facts M.! name
+        flatten = not public && sum (map (maybe 1 width . valueProduct) values) <= 64
+        parameter value = case valueProduct value of
+          Nothing -> WordParameter (ownedWord value)
+          Just shape | flatten -> FlatParameter shape
+                     | otherwise -> BoxedParameter shape
         result | public = Nothing
                | otherwise = M.findWithDefault Nothing name (resultProducts facts)
         physical = case result of
@@ -67,24 +76,24 @@ lowerEntry :: Bool -> Prog -> UnitFacts -> M.Map Name Entry ->
   (Name,([Name],Core)) -> G (Name,([Name],Core))
 lowerEntry instrument prog facts entries (name,(ps,body)) = do
   let entry = entries M.! name
-  slots <- forM (zip ps (entryParameters entry)) $ \(source,(shape,abi)) -> do
-    physical <- mapM (const fresh) [1..maybe 1 width abi]
-    pure (source,shape,abi,physical)
-  let parameters = concat [ns | (_,_,_,ns)<-slots]
-      owners = [n0 | ((_,_,_,n0:_),v)<-zip slots (parameterFacts facts M.! name), ownedWord v]
+  slots <- forM (zip ps (entryParameters entry)) $ \(source,param) -> do
+    physical <- mapM (const fresh) [1..maybe 1 width (physicalProduct param)]
+    pure (source,param,physical)
+  let parameters = concat [ns | (_,_,ns)<-slots]
+      owners = [n | (_,WordParameter True,[n])<-slots]
       enter [] env pending = tailE (entryResult entry) env pending body
-      enter ((source,shape,abi,ns):rest) env pending = case (shape,abi,ns) of
-        (Just sh,Just sh',_) | sh==sh' ->
+      enter ((source,param,ns):rest) env pending = case (param,ns) of
+        (FlatParameter sh,_) ->
           enter rest (M.insert source (Packet sh (map CVar ns)) env) (packetOwners sh (map CVar ns)++pending)
-        (Just sh,Nothing,[n]) -> unpack sh (CVar n) (\v -> enter rest (M.insert source v env) (owner v body++pending))
-        (Nothing,Nothing,[n]) -> enter rest (M.insert source (One (CVar n)) env) pending
+        (BoxedParameter sh,[n]) -> unpack sh (CVar n) (\v -> enter rest (M.insert source v env) (owner v body++pending))
+        (WordParameter _,[n]) -> enter rest (M.insert source (One (CVar n)) env) pending
         _ -> bad "inconsistent checked product parameter ABI"
   output <- enter slots M.empty owners
   pure (entryName entry,(parameters,output))
   where
     fresh :: G String
     fresh = freshLocalName "$arc.product.local." (`M.member` prog) (state (\n -> (n,n+1)))
-    nullary n = maybe False ((== 0) . entryArity) (M.lookup n entries)
+    nullary n = maybe False (null . entryParameters) (M.lookup n entries)
     fact = solvedValue facts
     shapeOf = valueProduct . fact
     scalarOf = valueScalar . fact
@@ -95,7 +104,6 @@ lowerEntry instrument prog facts entries (name,(ps,body)) = do
       Managed | not instrument -> RawWord
       k -> k
     owned e = instrument && ownedWord (fact e)
-    ownedWord v = valueKind v == Managed && not (valueImmortal v) && valueProduct v == Nothing
     release [] body = pure body
     release _ body | not instrument = pure body
     release (n:ns) body = do
@@ -178,8 +186,8 @@ lowerEntry instrument prog facts entries (name,(ps,body)) = do
     target env f args = case f of
       CVar n | M.notMember n env -> case M.lookup n entries of
         Just entry
-          | entryArity entry == length args ->
-              pure (entryName entry,map snd (entryParameters entry),entryResult entry)
+          | length (entryParameters entry) == length args ->
+              pure (entryName entry,map physicalProduct (entryParameters entry),entryResult entry)
           | otherwise -> bad ("partial/over-application of "++n)
         Nothing -> case primitiveAdapter n (map adapterKind args) of
           Just adapter -> pure (adapter,replicate (length args) Nothing,Nothing)

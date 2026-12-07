@@ -27,23 +27,16 @@ type LayoutTable = M.Map String LayoutDef
 -- A value ABI, separate from the nominal heap layout. Only complete checked
 -- single-constructor definitions qualify. Owned fields keep individual references;
 -- a heap/generic boundary materializes the original constructor and transfers them.
-data ProductShape = ProductShape Int Int [Kind]
-                  | OwnedProductShape Int Int [Kind] [Bool]
-                  | NestedProductShape Int Int [ProductField] deriving (Eq,Ord,Show)
+data ProductShape = ProductShape Int Int [ProductField] deriving (Eq,Ord,Show)
 data ProductField = ProductWord Kind Bool | ProductNested ProductShape deriving (Eq,Ord,Show)
-productParts (ProductShape tid variant kinds)=(tid,variant,kinds)
-productParts (OwnedProductShape tid variant kinds _)=(tid,variant,kinds)
-productParts (NestedProductShape tid variant fields)=(tid,variant,concatMap kinds fields)
-  where kinds (ProductWord k _)=[k]
-        kinds (ProductNested shape)=let (_,_,ks)=productParts shape in ks
-productOwners (ProductShape _ _ kinds)=replicate (length kinds) False
-productOwners (OwnedProductShape _ _ _ owned)=owned
-productOwners (NestedProductShape _ _ fields)=concatMap owners fields
-  where owners (ProductWord _ owned)=[owned]
-        owners (ProductNested shape)=productOwners shape
-productFields (ProductShape _ _ kinds)=[ProductWord k False | k<-kinds]
-productFields (OwnedProductShape _ _ kinds owners)=zipWith ProductWord kinds owners
-productFields (NestedProductShape _ _ fields)=fields
+
+productFields (ProductShape _ _ fields)=fields
+productLeaves :: ProductShape -> [(Kind,Bool)]
+productLeaves = concatMap leaves . productFields
+  where leaves (ProductWord kind owned)=[(kind,owned)]
+        leaves (ProductNested shape)=productLeaves shape
+productParts shape@(ProductShape tid variant _)=(tid,variant,map fst (productLeaves shape))
+productOwners=map snd . productLeaves
 productFieldWidth (ProductWord _ _)=1
 productFieldWidth (ProductNested shape)=let (_,_,ks)=productParts shape in length ks
 -- Evidence for one solved occurrence, shared by ARC expressions and call slots.
@@ -92,27 +85,23 @@ productLayouts capacity table
     choose def=case def of
       LayoutDef tid variants -> case M.toList variants of
         [(variant, fields)] | not (null fields) && length fields <= limit ->
-          do leaves<-traverse field fields
-             let (kinds,owners)=unzip leaves
-                 original=if or owners then OwnedProductShape tid variant kinds owners else ProductShape tid variant kinds
-                 expanded=zipWith expand fields [ProductWord k o | (k,o)<-leaves]
-             pure (if sum (map productFieldWidth expanded)<=limit && any nested expanded
-                   then NestedProductShape tid variant expanded else original)
+          do immediate<-traverse field fields
+             let expanded=zipWith expand fields immediate
+             pure (ProductShape tid variant
+                   (if sum (map productFieldWidth expanded)<=limit then expanded else immediate))
         _ -> Nothing
       _ -> Nothing
-    nested ProductNested {}=True
-    nested _=False
     expand (Just (LayoutRep key)) fallback
       | S.notMember key recursive,Just (Just shape)<-M.lookup key choices=ProductNested shape
       | otherwise=fallback
     expand _ fallback=fallback
-    field (Just (ScalarRep k)) = Just (k,False)
-    field (Just (DataRep tid)) = Just (Managed,tid/=0 && tid/=1)
-    field (Just TextRep) = Just (Managed,True)
-    field (Just UniformRep) = Just (Managed,True)
+    field (Just (ScalarRep k)) = Just (ProductWord k False)
+    field (Just (DataRep tid)) = Just (ProductWord Managed (tid/=0 && tid/=1))
+    field (Just TextRep) = Just (ProductWord Managed True)
+    field (Just UniformRep) = Just (ProductWord Managed True)
     field (Just (LayoutRep key)) = case M.lookup key table of
-      Just ScalarLayoutDef {} -> either (const Nothing) (\k->Just (k,False)) (layoutKind table key)
-      Just LayoutDef {} -> Just (Managed,True)
+      Just ScalarLayoutDef {} -> either (const Nothing) (\k->Just (ProductWord k False)) (layoutKind table key)
+      Just LayoutDef {} -> Just (ProductWord Managed True)
       _ -> Nothing
     field _ = Nothing
 

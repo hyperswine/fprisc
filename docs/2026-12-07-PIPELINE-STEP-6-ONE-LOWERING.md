@@ -873,3 +873,19 @@ LowerTyped, KernelIR, CorePipeline and NullaryConstants passed. The macOS
 AArch64 compiler emitted the root and imported units for the length-spellings
 fixture. The RV64 ownership fixture ran in QEMU with ARC_CHECK and a 16 KiB
 heap. Its 41,368 load bytes matched the earlier stress image byte for byte.
+
+### Product layouts and ARC entry parameters
+
+A product now stores its nominal constructor and ordered fields. Each word
+carries its kind and ownership together. Nested fields retain their constructor
+boundaries, and both flattened views follow the same leaf order. When expanding
+a nested layout would exceed the target capacity, its immediate fields form
+the packet.
+
+A function's entry plan classifies each parameter as a word, boxed product or
+flat product. Direct calls and definitions read that plan. Entry cleanup reads
+word ownership from the parameter plan and flat-product ownership from its fields.
+
+CorePipeline and RepresentationSpecialization passed. The checked RV64 ARC
+fixture printed `AUTOMATIC ARC HOLDS` in QEMU with a 16 KiB heap. All 41,368
+load bytes matched the previous fixture image.

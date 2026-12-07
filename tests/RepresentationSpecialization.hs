@@ -489,7 +489,7 @@ productValuesCheck = do
       (_,proof,_)=right (R.solveDirect 8 layout True S.empty declarations program)
       (lowered,_)=right (Arc.lowerArcWithProducts 8 layout True S.empty declarations M.empty program)
   check "product evidence comes from complete checked definitions"
-    (M.lookup "make" (resultProducts proof)==Just (Just (ProductShape 901 0 [RawWord,RawWord])))
+    (M.lookup "make" (resultProducts proof)==Just (Just (ProductShape 901 0 [ProductWord RawWord False,ProductWord RawWord False])))
   check "private product parameters expand to their immediate fields"
     (fmap (length . fst) (M.lookup "$worker.ret2.$product.identity" lowered)==Just 2
       && fmap (length . fst) (M.lookup "pick" lowered)==Just 2)
@@ -514,13 +514,13 @@ productValuesCheck = do
       ownedSignatures=M.singleton "identity" (ClosedSignature [Just ownedRep] (Just ownedRep))
       ownedProgram=M.singleton "identity" (["p"],CVar "p")
   check "checked managed fields carry individual ownership in product packets"
-    (productLayout 8 ownedLayouts "owned"==Just (OwnedProductShape 902 0 [Managed,RawWord] [True,False]))
+    (productLayout 8 ownedLayouts "owned"==Just (ProductShape 902 0 [ProductWord Managed True,ProductWord RawWord False]))
   let wrapperLayouts=M.singleton "text" (LayoutDef 920 (M.singleton 0 [Just TextRep]))
       wrapperRep=LayoutRep "text"
       wrapperSignatures=M.singleton "identity" (ClosedSignature [Just wrapperRep] (Just wrapperRep))
       (wrapperLowered,_)=right (Arc.lowerArcWithProducts 8 wrapperLayouts True S.empty wrapperSignatures M.empty ownedProgram)
   check "owned one-field wrappers use a checked one-word private payload"
-    (productLayout 1 wrapperLayouts "text"==Just (OwnedProductShape 920 0 [Managed] [True])
+    (productLayout 1 wrapperLayouts "text"==Just (ProductShape 920 0 [ProductWord Managed True])
       && productLayout 0 wrapperLayouts "text"==Nothing
       && M.member "$worker.payload.$product.identity" wrapperLowered
       && not ("CMk 920" `isInfixOf` show wrapperLowered)
@@ -541,21 +541,21 @@ productValuesCheck = do
     (Interrupt.checkInterruptWithProducts (expressionFacts ownedProof)
       (M.singleton "machineInterrupt" (ownedRepresented M.! "identity")))
   check "product capacity is a target constraint"
-    (productLayout 1 layout "pair"==Nothing && productLayout 2 layout "pair"==Just (ProductShape 901 0 [RawWord,RawWord]))
+    (productLayout 1 layout "pair"==Nothing && productLayout 2 layout "pair"==Just (ProductShape 901 0 [ProductWord RawWord False,ProductWord RawWord False]))
   let nestedLayouts=M.insert "outer" (LayoutDef 903 (M.singleton 0 [Just (LayoutRep "owned"),Just TextRep])) ownedLayouts
-      nestedShape=NestedProductShape 903 0 [ProductNested (OwnedProductShape 902 0 [Managed,RawWord] [True,False]),ProductWord Managed True]
+      nestedShape=ProductShape 903 0 [ProductNested (ProductShape 902 0 [ProductWord Managed True,ProductWord RawWord False]),ProductWord Managed True]
   check "nested packets flatten exact leaf kinds and independent owners"
     (productLayout 8 nestedLayouts "outer"==Just nestedShape
       && productParts nestedShape==(903,0,[Managed,RawWord,Managed])
       && productOwners nestedShape==[True,False,True]
-      && productLayout 2 nestedLayouts "outer"==Just (OwnedProductShape 903 0 [Managed,Managed] [True,True]))
+      && productLayout 2 nestedLayouts "outer"==Just (ProductShape 903 0 [ProductWord Managed True,ProductWord Managed True]))
   let recursiveLayouts=M.fromList
         [("a",LayoutDef 904 (M.singleton 0 [Just (LayoutRep "b"),Just (ScalarRep RawWord)])),
          ("b",LayoutDef 905 (M.singleton 0 [Just (LayoutRep "a"),Just (ScalarRep RawWord)])),
          ("parent",LayoutDef 906 (M.singleton 0 [Just (LayoutRep "a"),Just (ScalarRep RawWord)]))]
   check "recursive fields retain deterministic boxed edges"
     (M.elems (productLayouts 8 recursiveLayouts)==
-      [OwnedProductShape tid 0 [Managed,RawWord] [True,False] | tid<-[904,905,906]])
+      [ProductShape tid 0 [ProductWord Managed True,ProductWord RawWord False] | tid<-[904,905,906]])
   let wideNested=M.fromList
         [("four",LayoutDef 907 (M.singleton 0 (replicate 4 (Just (ScalarRep RawWord))))),
          ("eight",LayoutDef 908 (M.singleton 0 (replicate 2 (Just (LayoutRep "four"))))),
@@ -563,7 +563,7 @@ productValuesCheck = do
          ("deep",LayoutDef 910 (M.singleton 0 [Just (LayoutRep "nine"),Just (ScalarRep RawWord)]))]
   check "eight nested leaves qualify while nine retain the inner heap boundary"
     (fmap productParts (productLayout 8 wideNested "eight")==Just (908,0,replicate 8 RawWord)
-      && productLayout 8 wideNested "nine"==Just (OwnedProductShape 909 0 [Managed,RawWord] [True,False])
+      && productLayout 8 wideNested "nine"==Just (ProductShape 909 0 [ProductWord Managed True,ProductWord RawWord False])
       && fmap productParts (productLayout 8 wideNested "deep")==Just (910,0,[Managed,RawWord,RawWord])
       && fmap productOwners (productLayout 8 wideNested "deep")==Just [True,False,False])
   check "canonical child choices are independent of ancestors and map insertion order"
