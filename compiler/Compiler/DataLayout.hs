@@ -1,12 +1,12 @@
 {-# LANGUAGE LambdaCase #-}
 -- Runtime layout vocabulary shared by native lowering and compatibility APIs.
-module Compiler.DataLayout (Kind(..),Layouts(..), builtinCons, fnv32, tidFor, collectCons, collectRawFields, collectI64Fields, collectShapes,tupWideBase,wideTup,smallTupleLayouts,i64Store,i64Load,i64StoreAt,i64Fields) where
+module Compiler.DataLayout (Kind(..),Layouts(..), builtinCons, fnv32, tidFor, collectCons, collectRawFields, collectI64Fields, collectShapes,tupWideBase,wideTup,smallTupleLayouts,i64Store,i64Load,i64StoreAt,i64Fields,constructorStubs) where
 import Data.Char (isDigit,ord)
 import Data.Bits (xor)
 import Data.List (foldl',intercalate,nub,sort)
 import Data.Word (Word32)
 import Frontend.Syntax (STop(..), SGuard(..), SPat(..), SStmt(..), Seg(..), SExpr(..), Ty(..))
-import Core.Syntax (Core(..),Name)
+import Core.Syntax (Core(..),Name,Prog)
 import qualified Data.Map.Strict as M
 
 -- The kind of one argument or result in the raw-word ABI of scalar workers
@@ -51,6 +51,17 @@ i64StoreAt is xs=[if i `elem` is then i64Store x else x | (i,x)<-zip [0..] xs]
 -- a constructor's fields declared I64 and stored raw, from the layouts
 i64Fields :: Layouts -> String -> [Int]
 i64Fields layouts c=M.findWithDefault [] c (i64FieldLayouts layouts)
+
+-- Runtime constructor entries, with raw fields in their declared positions.
+-- Existing definitions take precedence in both local and imported units.
+constructorStubs :: M.Map Name (Int,Int,Int) -> M.Map Name [Int] -> Prog -> Prog
+constructorStubs constructors raw existing =
+  M.mapWithKey stub (M.difference constructors existing)
+  where
+    stub name (tid,variant,arity) =
+      let params = ["x" ++ show i | i <- [1..arity]]
+          fields = i64StoreAt (M.findWithDefault [] name raw) (map CVar params)
+      in (params, CMk tid variant fields)
 
 builtinCons :: M.Map Name (Int, Int, Int)
 builtinCons =

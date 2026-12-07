@@ -361,8 +361,7 @@ constructorStubs :: D Prog
 constructorStubs = do
   cons <- gets dCons
   raw <- gets dI64
-  pure (M.fromList [(c, (params, CMk tid var (DataLayout.i64StoreAt (maybe [] id (M.lookup c raw)) (map CVar params))))
-       | (c, (tid, var, ar)) <- M.toList cons, let params = ["x" ++ show i | i <- [1 .. ar]]])
+  pure (DataLayout.constructorStubs cons raw mempty)
 
 -- EVERY clause of a name, in source order, wherever it sits. Inference reads
 -- a function that way too; contiguous grouping silently discarded clauses.

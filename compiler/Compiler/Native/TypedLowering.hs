@@ -8,13 +8,13 @@ import qualified Codegen.LowerTyped as Typed
 import Codegen.Policy (Policy)
 import qualified Compiler.Native.Core as Native
 import Compiler.Native.TypedCensus (census, censusNote, s1Functions)
-import Compiler.DataLayout (Layouts (..), wideTup, i64StoreAt, i64Fields)
+import Compiler.DataLayout (Layouts (..), wideTup, constructorStubs, i64Fields)
 import Core.Typed.Pipeline (closedInput, closedLayouts)
 import Core.Typed.Program (programTypes)
 import Core.Typed.Syntax (TypeContext (..), Function (..))
 import qualified Compiler.Native.Regions.Typed as RT
 import qualified Core.Region.Syntax as R
-import Core.Syntax (Core (..), Prog)
+import Core.Syntax (Prog)
 import qualified Data.Map.Strict as M
 import qualified Data.Set as S
 
@@ -56,10 +56,7 @@ context ext native emitted = (functions, prog, known, layout)
     definitions = M.restrictKeys (Native.nativeDefinitions native) emitted
     functions = M.map Native.checkedFunction definitions
     source = Native.nativeProgram native
-    stubs = M.fromList
-      [ (name, if arity == 0 then ([], CMk tid var []) else (params, CMk tid var (i64StoreAt (i64Fields layouts name) (map CVar params))))
-      | (name, (tid, var, arity)) <- M.toList (constructorLayouts layouts), M.notMember name source,
-        let params = ["x" ++ show i | i <- [1 .. arity]] ]
+    stubs = constructorStubs (constructorLayouts layouts) (i64FieldLayouts layouts) source
     prog = source `M.union` stubs
     known n = M.member n prog || M.member n ext
     closed = Native.nativeClosed native

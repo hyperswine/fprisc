@@ -199,3 +199,12 @@ placement and selection suites and 32 native conformance cases passed.
 RV64 QEMU passed the ARC ownership check and returned 9 for the four-step
 static-arena sequence. A freshly built hello.qa returned 55 in QOS Portable.
 Record-column callbacks still enter lowering through planner-generated Core.
+
+## Constructor entries
+
+Source desugaring, checked native lookup and unit emission now use the same
+constructor stub generator in Compiler.DataLayout. Each caller still supplies
+its own visible constructors, existing definitions and raw-field masks.
+A hosted Base fixture passed a constructor as a function, stored an I64 in
+its second field and read back all 64 bits set. CorePipeline, TypedLayouts,
+RepresentationSpecialization and the five lowering and selection suites passed.

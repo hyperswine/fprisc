@@ -33,7 +33,7 @@ import Compiler.Compile.Support (arities, bindNames, fst3, nativeSummary, phaseT
 import Compiler.Compile.Tables (renderRootTables)
 import Compiler.Compile.Target (TargetConfig (..), buildTargetConfig)
 import Compiler.Compile.TypedReport (checkBuiltinWidth, directCheck, prepareTypedInput, reportTurns, reportTypedLowering)
-import Compiler.DataLayout (i64StoreAt)
+import Compiler.DataLayout (constructorStubs)
 import qualified Compiler.CallableReport as CallableReport
 import qualified Compiler.Native.Core as NativeCore
 import qualified Compiler.Native.Exports as Exports
@@ -49,7 +49,7 @@ import Core.CacheIdentity (CallArities (..), coreCacheIdentityWithProducts)
 import Core.Opt.Normalize (normArc)
 import Core.Opt.ProductParameters (withImportedVariantResults, withoutVariantResults)
 import Core.Opt.Representation (eraseLayoutCasts)
-import Core.Syntax (Core (..), Name, freeVars)
+import Core.Syntax (Name, freeVars)
 import Core.Typed.Callback (CallbackMode (..))
 import qualified Core.Typed.Syntax as TCore
 import qualified Core.VectorRead as VectorRead
@@ -517,17 +517,7 @@ emitNative ei = do
                 ++ " static-descriptors="
                 ++ show (length [() | l <- lines asm, "# static-pap:" `List.isPrefixOf` l])
             )
-      erasedConstructorStubs prog =
-        M.fromList
-          [ ( name,
-              if arity == 0
-                then ([], CMk tid var [])
-                else (params, CMk tid var (i64StoreAt (M.findWithDefault [] name i64All) (map CVar params)))
-            )
-            | (name, (tid, var, arity)) <- M.toList consAll,
-              M.notMember name prog,
-              let params = ["x" ++ show i | i <- [1 .. arity]]
-          ]
+      erasedConstructorStubs = constructorStubs consAll i64All
       emitUnit pathBase ext artifact = do
         let placed = artifactRegions (Linked.artifactId artifact)
             exps = Linked.artifactExports artifact
