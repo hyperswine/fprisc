@@ -2,8 +2,10 @@
 -- The native erasure boundary. Checked semantic programs remain owned
 -- through layout/closing; only this adapter publishes erased Core downstream.
 module Compiler.Native.Core
-  (NativeCore,eraseDefinitions,compileSelection,compileSelectionBase,compileSelectionTypeSpecialized,compileSelectionTypeSpecializedKeepingEntries,specializeNativeWith,specializeNativeProgramsWithDecisions,inlineNativePrograms,inlineNativeProgramsWithDecisions,planNativeVectorReads,normalizeNative,caseKnownNative,mapLookupsNative,localProductsNative,localPacksNative,resolveKnownNative,nativeArities,fuseNativePrograms,fuseListNativeProgramsWithHelpers,trmcNativePrograms,fieldWorkersNativePrograms,ownedMapsNativePrograms,ownedListsNativePrograms,productReturnsNativePrograms,variantReturnsNativePrograms,reuseNativePrograms,callRegionsNative,nativeProgram,nativeJoins,nativeClosed,nativeConstructors,nativeTypeSpecNotes,nativeTypeInstances,annotatedProgram,
+  (NativeCore,compileSelection,compileSelectionBase,compileSelectionArc,compileSelectionTypeSpecializedKeepingEntries,specializeNativeWith,specializeNativeProgramsWithDecisions,inlineNativePrograms,inlineNativeProgramsWithDecisions,planNativeVectorReads,normalizeNative,caseKnownNative,mapLookupsNative,localProductsNative,localPacksNative,resolveKnownNative,nativeArities,fuseNativePrograms,fuseListNativeProgramsWithHelpers,trmcNativePrograms,fieldWorkersNativePrograms,ownedMapsNativePrograms,ownedListsNativePrograms,productReturnsNativePrograms,variantReturnsNativePrograms,reuseNativePrograms,callRegionsNative,nativeProgram,nativeJoins,nativeClosed,nativeConstructors,nativeTypeSpecNotes,nativeTypeInstances,arcProjection,
    CheckedDefinition,nativeDefinitions,checkedOwner,checkedFunction,checkedContracts,nativeTypeInstanceDeclarations) where
+import qualified Compiler.Native.TypeLayout as Layout
+import Core.Opt.Representation (filterRequirements)
 import qualified Core.Typed.Syntax as T
 import Core.Typed.Program
 import Core.Typed.Pipeline
@@ -28,8 +30,20 @@ import qualified Data.Map.Strict as M
 import qualified Data.Set as S
 import Type.Syntax (Type,Scheme)
 
-data NativeCore=NativeCore ClosedProgram Prog (S.Set String) [(String,String)] (M.Map String (String,Scheme,Int))
-nativeProgram (NativeCore _ p _ _ _)=p
+-- An ARC entry keeps its per-occurrence requirements alongside the ordinary
+-- view derived from that same erasure. Other profiles need only one view.
+data Projection=Plain Prog | WithRequirements Bool Prog Prog
+
+ordinary :: Projection -> Prog
+ordinary (Plain p)=p
+ordinary (WithRequirements _ p _)=p
+
+arcProjection :: NativeCore -> Either String (Bool,Prog)
+arcProjection (NativeCore _ (WithRequirements uniform _ program) _ _ _)=Right (uniform,program)
+arcProjection _=Left "native ARC: checked projection lacks representation evidence"
+
+data NativeCore=NativeCore ClosedProgram Projection (S.Set String) [(String,String)] (M.Map String (String,Scheme,Int))
+nativeProgram (NativeCore _ p _ _ _)=ordinary p
 nativeJoins native=S.fromList [name | f<-M.elems (closedDefinitions (nativeClosed native)),
   c<-M.elems (closedCode f), T.codeKind c==T.JoinCode, let T.CodeId name=T.codeId c]
 nativeClosed (NativeCore p _ _ _ _)=p
@@ -63,10 +77,10 @@ checkedEntries definitions = concatMap entries (M.toList definitions)
         entry fn=(T.functionName fn,CheckedDefinition owner fn contracts)
 
 compileSelection :: CallbackMode -> Layouts -> SourceSelection -> Either String NativeCore
-compileSelection=compileSelectionWith Nothing
+compileSelection=compileSelectionWith Nothing Nothing
 
-compileSelectionTypeSpecialized :: S.Set String -> CallbackMode -> Layouts -> SourceSelection -> Either String NativeCore
-compileSelectionTypeSpecialized pinned=compileSelectionWith (Just (Monomorphize.monomorphizeWithOrigins pinned))
+compileSelectionArc :: Bool -> Maybe (S.Set String) -> CallbackMode -> Layouts -> SourceSelection -> Either String NativeCore
+compileSelectionArc uniform pinned=compileSelectionWith (Just uniform) (Monomorphize.monomorphizeWithOrigins <$> pinned)
 
 -- Separately emitted units keep their complete original entry set. Private
 -- checked instances may be added, but callers in other units, function values
@@ -74,10 +88,10 @@ compileSelectionTypeSpecialized pinned=compileSelectionWith (Just (Monomorphize.
 -- Instance identities still depend only on the source name and complete type.
 -- The consumer selects only types that its representation lowering can use.
 compileSelectionTypeSpecializedKeepingEntries :: (Type -> Bool) -> S.Set String -> CallbackMode -> Layouts -> SourceSelection -> Either String NativeCore
-compileSelectionTypeSpecializedKeepingEntries admitted pinned=compileSelectionWith (Just (Monomorphize.monomorphizeKeepingEntriesWithOrigins admitted pinned))
+compileSelectionTypeSpecializedKeepingEntries admitted pinned=compileSelectionWith Nothing (Just (Monomorphize.monomorphizeKeepingEntriesWithOrigins admitted pinned))
 
 compileSelectionBase :: Maybe (String,Catalog) -> Bool -> S.Set String -> CallbackMode -> Layouts -> SourceSelection -> Either String NativeCore
-compileSelectionBase catalog reporting pinned=compileSelectionWith (Just specialize)
+compileSelectionBase catalog reporting pinned=compileSelectionWith Nothing (Just specialize)
   where
     specialize retained input=do
       (carried,notes,origins)<-case catalog of
@@ -86,14 +100,14 @@ compileSelectionBase catalog reporting pinned=compileSelectionWith (Just special
       (output,more,instances)<-BaseTransport.specializeTransport reporting pinned retained carried
       pure (output,notes++more,origins `M.union` instances)
 
-compileSelectionWith specialization mode layouts selected=do
+compileSelectionWith evidence specialization mode layouts selected=do
   let retained=selectionConstructors selected
   (input,notes,typeInstances)<-case specialization of
     Nothing->pure (selectionProgram selected,[],M.empty)
     Just specialize->specialize retained (selectionProgram selected)
   closed<-closeProgram mode layouts input
-  output<-eraseClosed closed
-  unless (all (noLambda . snd) (M.elems output)) (Left "native Core: implicit lambda remains at erasure boundary")
+  output<-project evidence closed (M.keys (closedDefinitions closed))
+  unless (all (noLambda . snd) (M.elems (ordinary output))) (Left "native Core: implicit lambda remains at erasure boundary")
   let instances=M.mapWithKey (\name origin->(origin,programSchemas input M.! name,programArities input M.! name)) typeInstances
   pure (NativeCore closed output (selectionConstructors selected) notes instances)
 
@@ -250,24 +264,25 @@ replaceClosed specialized (NativeCore closed p constructors notes typeInstances)
       -- program; per-definition fresh supplies make a partial erase identical.
       kept=S.fromList [label | (name,f)<-M.toList newDefinitions,S.notMember name touched,
         label<-name:[n | T.CodeId n<-M.keys (closedCode f)]]
-  erasedChanged<-eraseDefinitions specialized (S.toList touched)
-  let checkedAfter=erasedChanged `M.union` M.restrictKeys p kept
-  unless (S.null (M.keysSet p S.\\ checkedNames)) (Left "native Core: erased entry without a checked owner")
+  let combine changed previous=changed `M.union` M.restrictKeys previous kept
+      owners=S.toList touched
+  checkedAfter<-case p of
+    Plain previous->Plain . (`combine` previous) <$> eraseDefinitionsWith (const id) specialized owners
+    WithRequirements uniform previous requirements->do
+      changed<-eraseRequirements uniform specialized owners
+      pure (WithRequirements uniform (combine (filterRequirements (const False) changed) previous) (combine changed requirements))
+  unless (S.null (M.keysSet (ordinary p) S.\\ checkedNames)) (Left "native Core: erased entry without a checked owner")
   pure (NativeCore specialized checkedAfter constructors notes typeInstances)
 
-eraseClosed :: ClosedProgram -> Either String Prog
-eraseClosed closed=eraseDefinitions closed (M.keys (closedDefinitions closed))
+project Nothing closed owners=Plain <$> eraseDefinitionsWith (const id) closed owners
+project (Just uniform) closed owners=do
+  requirements<-eraseRequirements uniform closed owners
+  pure (WithRequirements uniform (filterRequirements (const False) requirements) requirements)
 
--- Erase only the named owners and their code. Each definition's fresh supply
--- starts at zero, so partial erasure yields the same entries as a full one.
-eraseDefinitions :: ClosedProgram -> [String] -> Either String Prog
-eraseDefinitions=eraseDefinitionsWith (\_ -> id)
-
--- ARC annotations apply to every checked entry, including lifted code.
-annotatedProgram :: (T.Expr -> Core -> Core) -> NativeCore -> Either String Prog
-annotatedProgram annotation native =
-  let closed = nativeClosed native
-  in eraseDefinitionsWith annotation closed (M.keys (closedDefinitions closed))
+eraseRequirements uniform=eraseDefinitionsWith annotate
+  where annotate e=case Layout.localRequirement uniform (T.exprType e) of
+          Nothing->id
+          Just rep->CRequireRep rep
 
 eraseDefinitionsWith annotation closed owners=do
   -- ClosedProgram's producers already verify every changed graph. Erasure

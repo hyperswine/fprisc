@@ -296,9 +296,10 @@ main=do
     (answer result "integer" [Eval.RInt 71]==Right (Eval.RInt 71)
       && answer result "boolean" [Eval.RObj 1 1 []]==Right (Eval.RObj 1 1 [])
       && answer result "identity" [Eval.RInt 89]==Right (Eval.RInt 89))
-  let (_,localNative)=compile "local-layout" "Cell a = Type (Cell a). probe : Int -> Int. probe n = box = Cell n; case box of Cell x -> x." (S.singleton "probe")
+  let (localSelection,localNative)=compile "local-layout" "Cell a = Type (Cell a). probe : Int -> Int. probe n = box = Cell n; case box of Cell x -> x." (S.singleton "probe")
   mapM_ (\uniform->do
-    let (signatures,layouts,annotated)=right (NativeRep.prepareFor uniform localNative)
+    let arcNative=right (Native.compileSelectionArc uniform Nothing PreserveCallbacks (closedLayouts (Native.nativeClosed localNative)) localSelection)
+        (signatures,layouts,annotated)=right (NativeRep.prepareFor arcNative)
         clear e=case e of
           CRequireRep _ x -> clear x
           CApp a b->CApp (clear a) (clear b)
@@ -313,6 +314,13 @@ main=do
       (any (isInfixOf "CRequireRep (LayoutRep" . show . snd) (M.elems annotated))
     check "local checked evidence preserves the exact ordinary erasure"
       (M.map (\(ps,b)->(ps,clear b)) annotated==Native.nativeProgram localNative)
+    let normalized=right (Native.normalizeNative S.empty arcNative)
+        reference=right (Native.normalizeNative S.empty localNative)
+        (_,_,normalizedEvidence)=right (NativeRep.prepareFor normalized)
+    check "normalization preserves both projections for changed and carried entries"
+      (Native.nativeProgram normalized==Native.nativeProgram reference &&
+       M.map (fmap clear) normalizedEvidence==Native.nativeProgram reference &&
+       any (isInfixOf "CRequireRep (LayoutRep" . show . snd) (M.elems normalizedEvidence))
     check "a local-only closed wrapper gets scalar authority"
       (any (\d->case d of Rep.ScalarLayoutDef _ _ (Rep.ScalarRep Rep.Managed)->True;_->False) (M.elems layouts))
     mapM_ (\enabled->do
@@ -345,11 +353,12 @@ main=do
   let allCode = concatMap (M.elems . closedCode) (M.elems (closedDefinitions closed))
       joins = S.fromList [name | code <- allCode, T.codeKind code == T.JoinCode, let T.CodeId name=T.codeId code]
       checkedNames = M.keysSet (Native.nativeDefinitions output)
-      annotated = right (Native.annotatedProgram (\_ e -> CApp (CVar "$annotation") e) output)
+      arc = right (Native.compileSelectionArc True Nothing PreserveCallbacks (closedLayouts closed) selected)
+      (_,_,annotated) = right (NativeRep.prepareFor arc)
   check "join metadata matches the checked join entries" (Native.nativeJoins output == joins)
   check "ordinary and annotated projections contain exactly the checked entries"
     (M.keysSet erased == checkedNames && M.keysSet annotated == checkedNames &&
-     all (elem "$annotation" . freeVars . snd) (M.elems annotated))
+     Native.nativeProgram arc == erased)
   let (consumerSelection,consumer)=compile "linked" source (S.fromList ["client","call"])
       (_,provider)=compile "linked" source (S.fromList ["provider","factory"])
       rootArtifact=right (Linked.artifact Linked.RootArtifact (S.fromList ["client","call"]<>Native.nativeConstructors consumer) S.empty consumer)

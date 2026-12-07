@@ -333,7 +333,7 @@ emitNative ei = do
       moduleFinal = tcModuleFinal targetCfg
       spec = True
       unitDir = takeDirectory out </> "units"
-      arcPrepared = NativeRep.prepareFor (not (oRaw opts)) (Linked.artifactCore (artifactOf Linked.RootArtifact))
+      arcPrepared = NativeRep.prepareFor (Linked.artifactCore (artifactOf Linked.RootArtifact))
       arcSignatures = fmap (\(signatures, layouts, _) -> (signatures, layouts)) arcPrepared
       own prog =
         if oArc opts

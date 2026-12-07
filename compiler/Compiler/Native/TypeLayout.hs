@@ -2,7 +2,7 @@
 -- Checked type definitions, not observed constructor occurrences, determine
 -- an aggregate instance's field representations. Runtime nominal ids stay
 -- unchanged; keys distinguish instantiations in this finite compiler table.
-module Compiler.Native.TypeLayout (layoutsFor, layoutsForRaw, representation, uniformType, openRecord) where
+module Compiler.Native.TypeLayout (layoutsFor, layoutsForRaw, representation, localRequirement, admitted, uniformType, openRecord) where
 import Compiler.DataLayout
 import Core.Typed.Syntax (TypeContext(..))
 import Core.Typed.Monomorphize (typeKey,typeEmbeds)
@@ -30,12 +30,29 @@ scalar ty=case ty of
   _->Nothing
 
 representation :: LayoutTable -> Type -> Maybe Rep
-representation _ original | openRecord original=Just UniformRep
-representation layouts original=let ty=uniformType original in case scalar ty of
+representation layouts original=case candidate original of
+  Just rep | admitted layouts rep->Just rep
+  _->Nothing
+
+-- Whether a nominal instance is finite is decided from the complete checked
+-- unit. Its stable key can already be retained during per-owner erasure.
+candidate original | openRecord original=Just UniformRep
+candidate original=let ty=uniformType original in case scalar ty of
   Just rep->Just rep
-  Nothing->case typeKey ty of
-    Right key | M.member key layouts->Just (LayoutRep key)
-    _->Nothing
+  Nothing->either (const Nothing) (Just . LayoutRep) (typeKey ty)
+
+admitted :: LayoutTable -> Rep -> Bool
+admitted layouts (LayoutRep key)=M.member key layouts
+admitted _ _=True
+
+localRequirement :: Bool -> Type -> Maybe Rep
+localRequirement uniform ty
+  | not uniform && U.variables ty/=mempty=Nothing
+  | otherwise=case candidate ty of
+      Just rep@LayoutRep{}->Just rep
+      Just UniformRep | uniform && openRecord ty->Just UniformRep
+      Just (DataRep 1) | uniform->Just (DataRep 1)
+      _->Nothing
 
 -- An open row has no finite native field layout. Its complete runtime object
 -- keeps tagged fields; concrete callers convert using their own checked shape.

@@ -485,3 +485,29 @@ check, the compile budget and the QOS 406693a6 build/package/run smoke
 passed. Across five targets, 45 assembly outputs and five refusals matched.
 Reducing the accepted arena limits of 624 heap bytes and 448 stack bytes
 by 16 bytes individually refused admission and preserved the image and receipt.
+
+## One erasure for ARC units
+
+ARC selection now records potential local representation requirements during
+each owner's first erasure. The completed unit layout admits or discards
+each nominal key. Resource analysis reads the ordinary view of those same
+bodies. When a checked transformation changes owners, both views are updated
+for the touched entries and both carry forward the untouched entries.
+Other profiles keep their ordinary projection. The whole-unit annotated
+re-erasure entry point has been removed.
+
+Against d5d1b5ab, 48 comparisons matched complete ordinary bodies, ARC
+signatures, layouts and annotated bodies. Six fixtures exercised closed
+products, open records, updates, lifted code, polymorphic calls and branches
+in owned and raw mode, with specialization on and off, before and after
+normalization. The RV64 ARC, arena and raw-I32 assembly and their dependency
+units matched with either specialization setting. Cold RV64 compilation
+allocated 0.15% less for the ARC fixture, 0.66% less for the arena and
+0.35% more for raw I32 in one paired measurement.
+
+The 60 Cabal suites, 32 conformance cases, bare-metal boot, compile budget
+and QOS 406693a6 build/package/run smoke passed. The five-target comparison
+matched 45 assembly outputs and five refusals. Both QEMU images retained
+identical loadable bytes. The arena accepted 624 heap bytes and 448 stack
+bytes, and refused a 16-byte reduction of either while preserving its image
+and receipt. The remaining ownership solver still operates on named Core.

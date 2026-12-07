@@ -102,6 +102,7 @@ eraseWith annotation region contracts types layout f = runExceptT $ do
         unless (M.lookup n names==Just root) (throwError "typed Core erasure: display spelling would capture a reuse root")
         unless (M.notMember "$reuse.fresh" names) (throwError "typed Core erasure: display spelling would capture the reuse operation")
         let over c=case c of
+              CRequireRep rep value->CRequireRep rep <$> over value
               CLet y a b->CLet y a <$> over b
               CIf t a b->CIf t <$> over a <*> over b
               CErr _->pure c
@@ -113,6 +114,7 @@ eraseWith annotation region contracts types layout f = runExceptT $ do
       -- parameter per field (Codegen.Expression.lowerProduct)
       LocalPack body -> do
         let over c=case c of
+              CRequireRep rep value->CRequireRep rep <$> over value
               CLet y a b->CLet y a <$> over b
               CIf t a b->CIf t <$> over a <*> over b
               CErr _->pure c
@@ -376,6 +378,7 @@ eraseWith annotation region contracts types layout f = runExceptT $ do
       ConstructorPattern _ ps -> 1+sum (map tests ps)
       TuplePattern ps -> 1+sum (map tests ps)
       _ -> 0
+    trivial (CRequireRep _ value) = trivial value
     trivial (CErr _) = True
     trivial _ = False
     arm (Alternative ps gs b)=(ps,gs,b)

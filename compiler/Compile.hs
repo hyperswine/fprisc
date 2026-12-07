@@ -556,8 +556,8 @@ compileWithReport opts0 accepted report = do
               && Backend.tgtW (oTarget opts)==8=Just (checkedTransportCatalog specialized)
             | otherwise=Nothing
           specializeSelection catalog
+            | oArc opts = NativeCore.compileSelectionArc (not (oRaw opts)) (if Options.cgTypeSpec codegen then Just pinnedTypeSpec else Nothing)
             | not (Options.cgTypeSpec codegen) = NativeCore.compileSelection
-            | oArc opts = NativeCore.compileSelectionTypeSpecialized pinnedTypeSpec
             | oBase opts && not (oSol opts) = NativeCore.compileSelectionBase catalog (remarkMode/=Remark.Off) pinnedTypeSpec
             | otherwise = NativeCore.compileSelection
           prepareRegions result=either error id (Regions.prepare result)
