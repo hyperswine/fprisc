@@ -10,7 +10,7 @@
 -- authoritative; optimized and ownership/region exemptions remain explicit.
 -- Pattern evaluation and failure order follow Core.Typed.Erase, with typed
 -- leaves and binder identities retained through planning.
-module Codegen.LowerTyped (lowerFn, planCore, lowerRegionFn, planRegionCore, Layout (..), Rewrites (..), FunctionBuilder, prepareFn, prepareRegionFn, visitKernels, lowerPrepared, allRewrites, noRewrites) where
+module Codegen.LowerTyped (lowerFn, planCore, lowerRegionFn, planRegionCore, Layout (..), Rewrites (..), FunctionBuilder, prepareFn, prepareRegionFn, visitKernels, lowerPrepared, prepareColumns, allRewrites, noRewrites) where
 
 import Compiler.DataLayout (tupWideBase, smallTupleLayouts)
 import Core.Opt.PairReturns (productWorkerWidth)
@@ -27,8 +27,8 @@ import Codegen.Lower (Prim, Reason, L, Cx (..), lowerEntry, refuse, ended,
   lowerGlobal, nullaryValue, arithOps, cmpOps)
 import Codegen.Placement (fuelTick)
 import Codegen.Policy
-import Core.Identity (BinderId (..), Namespace (..))
-import Core.Primitives (entryTickName)
+import Core.Identity (BinderId (..))
+import Core.LoweringPlan
 import Core.Syntax (Core (..), Prog)
 import Core.Typed.Syntax hiding (Local)
 import qualified Core.Typed.Syntax as T
@@ -50,31 +50,6 @@ data Layout = Layout
     layoutConstructors :: [String],
     layoutRecords :: M.Map [String] Int, -- record field names (sorted) -> shape id
     layoutI64 :: String -> [Int] } -- C6 stage 3c: a constructor's fields declared I64, stored raw
-
--- A local the lowering bound: a checked binder, or a scrutinee the match
--- plan names (erasure's fresh `scrut`).
-data Key = KBinder BinderId | KScrut Int | KField BinderId | KFact String deriving (Eq, Ord, Show)
-
--- The planned body: the shapes erasure produces for S1, with typed leaves.
-data TE
-  = PRef Key
-  | PGlobal String
-  | PInt Integer
-  | PBool Bool
-  | PApp String [TE]
-  | PTick
-  | PIf TE TE TE
-  | PLet Key TE TE
-  | PErr String
-  | PEqInt TE Integer -- erased `(==) scrutinee n`
-  | PTag Int Int TE -- erased `CTagEq tid variant scrutinee`
-  | PMk Int Int [TE] -- erased `CMk tid variant fields` (slice 3d)
-  | PProj Int TE -- erased `CProj index value`
-  | PStr String -- erased `CStr s` (slice 3d: an atom's name; 3e: a string literal)
-  | PStrEq TE String -- erased `(==) scrutinee "s"` (a string pattern)
-  | PList [TE] -- erased `Cons x (Cons y .. Nil)` (slice 3f: a list literal)
-  | PCall TE [TE] -- erased `f a b`: an application Lower dispatches itself (slice 3g: closures, code calls, a local head)
-  | PLam [Key] TE -- erased `\x y -> body` (Lower refuses it, as it refuses the erased lambda)
 
 -- The plan builds plain lets, as erasure does. Where the target runs the
 -- optimizer's normalization (Core.Opt.Normalize.normIn:
@@ -335,7 +310,7 @@ buildStringsPlan = go
 
 pLet :: Key -> TE -> TE -> TE
 pLet k a b = case a of
-  PInt _ -> substitute k a b
+  PInt _ -> substitutePlan pLet (M.singleton k a) b
   _ -> PLet k a b
 
 -- rename a plan-local key (a record pattern's projection temporary)
@@ -348,25 +323,6 @@ rekey from to = go
       PApp h as -> PApp h (map go as)
       PIf a b c -> PIf (go a) (go b) (go c)
       PLet k a b -> PLet (k' k) (go a) (go b)
-      PEqInt a i -> PEqInt (go a) i
-      PTag tid var a -> PTag tid var (go a)
-      PMk tid var fs -> PMk tid var (map go fs)
-      PProj i a -> PProj i (go a)
-      PStrEq a str -> PStrEq (go a) str
-      PList xs -> PList (map go xs)
-      PCall f as -> PCall (go f) (map go as)
-      PLam ks b -> PLam ks (go b)
-      _ -> t
-
--- replace a key by a literal throughout a plan
-substitute :: Key -> TE -> TE -> TE
-substitute k v = go
-  where
-    go t = case t of
-      PRef k' | k' == k -> v
-      PApp h as -> PApp h (map go as)
-      PIf a b c -> PIf (go a) (go b) (go c)
-      PLet k' a b -> pLet k' (go a) (if k' == k then b else go b)
       PEqInt a i -> PEqInt (go a) i
       PTag tid var a -> PTag tid var (go a)
       PMk tid var fs -> PMk tid var (map go fs)
@@ -411,10 +367,17 @@ prepareFn policy layout prog ext f r = bindEntry policy prog ext <$> functionPla
 prepareRegionFn :: Policy -> Layout -> Prog -> M.Map String Int -> R.Function -> FunctionBuilder
 prepareRegionFn policy layout prog ext rf r = bindEntry policy prog ext <$> regionPlan r layout rf
 
-bindEntry policy prog ext (EntryPlan name params body) = PreparedFunction (parameterKeys params) body emit
+bindEntry policy prog ext (EntryPlan name params body) =
+  bindPlan policy prog ext name [(KBinder bid,source) | (bid,source) <- params] body
+
+prepareColumns :: Policy -> Prog -> M.Map String Int -> String -> ([String],TE) -> PreparedFunction
+prepareColumns policy prog ext name (params,body) =
+  bindPlan policy prog ext name [(KFact param,param) | param <- params] body
+
+bindPlan policy prog ext name params body = PreparedFunction (map (keyName . fst) params) body emit
   where
     emit expr hal = lowerEntry policy M.empty prog ext hal name (map snd params) $ \cx pvs ->
-      lowerTail cx (M.fromList (zip (map (KBinder . fst) params) pvs)) expr
+      lowerTail cx (M.fromList (zip (map fst params) pvs)) expr
 
 planCore :: Rewrites -> Layout -> Function -> Either Reason ([String], Core)
 planCore r layout f = entryCore <$> functionPlan r layout f
@@ -1177,35 +1140,6 @@ delegate _ env h args = pure (coreEnv env, foldl CApp (CVar h) (map toCore args)
 -- the plan's bound values under their Core names
 coreEnv :: TEnv -> Lower.Env
 coreEnv env = M.fromList [(keyName k, r) | (k, r) <- M.toList env]
-
-keyName :: Key -> String
-keyName k = case k of
-  KBinder (BinderId (Namespace ns) i) -> "%typed.binder." ++ ns ++ "." ++ show i
-  KScrut n -> "%typed.scrut." ++ show n
-  KField (BinderId (Namespace ns) i) -> "%typed.field." ++ ns ++ "." ++ show i
-  KFact s -> s
-
--- the erased form a plan node stands for
-toCore :: TE -> Core
-toCore t = case t of
-  PRef k -> CVar (keyName k)
-  PGlobal g -> CVar g
-  PInt i -> CInt i
-  PBool b -> CMk 1 (if b then 1 else 0) []
-  PApp h as -> foldl CApp (CVar h) (map toCore as)
-  PTick -> CApp (CVar entryTickName) (CInt 0)
-  PIf a b c -> CIf (toCore a) (toCore b) (toCore c)
-  PLet k a b -> CLet (keyName k) (toCore a) (toCore b)
-  PErr m -> CErr m
-  PEqInt a i -> CApp (CApp (CVar "==") (toCore a)) (CInt i)
-  PTag tid var a -> CTagEq tid var (toCore a)
-  PMk tid var fs -> CMk tid var (map toCore fs)
-  PProj i a -> CProj i (toCore a)
-  PStr str -> CStr str
-  PStrEq a str -> CApp (CApp (CVar "==") (toCore a)) (CStr str)
-  PCall f as -> foldl CApp (toCore f) (map toCore as)
-  PLam ks b -> CLam (map keyName ks) (toCore b)
-  PList xs -> foldr (\x rest -> CApp (CApp (CVar "Cons") (toCore x)) rest) (CVar "Nil") xs
 
 -- Each function below follows its namesake in Codegen.Lower for the S1 shapes.
 

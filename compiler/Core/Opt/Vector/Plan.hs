@@ -1,8 +1,9 @@
 -- Vector admission plans. Operations carry their payloads directly; symbol
 -- rendering is confined to the native ABI boundary below.
 module Core.Opt.Vector.Plan
-  (ElementOp(..), VectorOp(..), SpecPlan(..), PipePlan(..), MvPlan(..), RvvPlan(..),
+  (ElementOp(..), VectorOp(..), SpecPlan(..), PipePlan(..), MvPlan(..), Projected(..), RvvPlan(..),
    elementOpName, operationKey, pipelineOf, wfoldG) where
+import Core.LoweringPlan (TE)
 import Core.Syntax
 import Core.Primitives (FloatWidth)
 import Compiler.DataLayout (Kind)
@@ -37,7 +38,7 @@ data SpecPlan = SpecPlan
     spFn :: String, -- the element function (top-level supercombinator)
     spScalar :: Bool, -- scalar-Int loop possible (arith closure exists)
     spClosure :: S.Set String, -- fpr_ufn_ bodies this needs
-    spSoa :: Maybe ([Int], [String], Core, (Int, Int)), -- fold only: (used cols, params, dualized body, required eltid/elvar)
+    spSoa :: Maybe ([Int], [String], Projected, (Int, Int)), -- fold only: (used cols, params, dualized body, required eltid/elvar)
     spRvv :: Maybe RvvPlan,
     -- Vec.map (f cap) v where f's body (after inlining) is a
     -- record->record multiply-add over the element's columns and the
@@ -63,11 +64,15 @@ data PipePlan = PipePlan
     pipeAccumulator :: Maybe (Int,Kind)
   } deriving (Eq)
 
+-- Admission resolves scalar calls and produces the native body in one walk.
+data Projected = Projected { projectedBody :: TE, projectedCalls :: S.Set Name }
+  deriving (Eq)
+
 data MvPlan = MvPlan
   { mvTid :: (Int, Int), -- required eltid/elvar (spec guard)
     mvN :: Int, -- field/column count (cols 0..n-1, in place)
     mvKinds :: Maybe [([Kind],Kind)],
-    mvFields :: [(([Int], [Int]), ([String], Core))] -- per field: ((cap projs, col idxs), (params, dual body))
+    mvFields :: [(([Int], [Int]), ([String], Projected))] -- per field: ((cap projs, col idxs), (params, dual body))
   }
   deriving (Eq)
 

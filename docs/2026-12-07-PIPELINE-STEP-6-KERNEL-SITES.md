@@ -163,3 +163,33 @@ Compared with `72bbdee6`, seven fixtures on x86-64, AArch64, RV64, RV32 and
 QOS Portable qa64mac produced 30 byte-identical assembly results (including
 imported units) and five matching linear-send refusals. The comparison also
 checked kernel selection diagnostics.
+
+## Column callbacks use ordinary function emission
+
+Revision 297 removes the separate erased-function lowering call for record
+maps, filters and folds. Column admission now returns a native expression
+plan and its called functions. Composition substitutes the input columns
+simultaneously on this plan. The kernel emitter binds each generated entry
+through the same parameter and body lowering used by checked source
+functions. An operator defined by the program is retained as a dependency.
+An operator shadowed by a local cannot enter the arithmetic fragment.
+
+Seven fixtures across five targets yielded 30 identical root/imported
+assembly comparisons against 7713ae56 and five matching refusals. The
+independent RV32 and RV64 oracles each passed 700 scalar cases, 1,500 record
+cases and the division-by-zero check. All 32 native conformance cases passed.
+QEMU passed the ARC ownership check and returned 9 for the 624-byte heap,
+448-byte stack static-arena sequence. A fresh macOS ARM64 QOS Portable host
+built from the local 406693a checkout ran a 24.297 hello.qa and returned 55.
+
+On a cold AArch64 swarm compile, all 19 imported assembly files were
+byte-identical. The only differences in the root assembly were 102 embedded
+interface strings changing from g296 to g297. GHC allocated 11,276,178,664
+bytes versus 11,275,882,696 before, with one run per compiler. All 61 Cabal
+suites passed. The compile-budget gate passed for hello, std-live and pos1
+on GHC 9.8.2 macOS ARM64.
+
+Column selection still examines the source callback through Core, and the
+kind checker still infers projected parameter and result kinds from the
+scalar body. Removing that inference requires checked field types for each
+input and captured record, including callbacks over open rows.

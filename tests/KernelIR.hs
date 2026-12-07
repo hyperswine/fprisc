@@ -42,6 +42,16 @@ main = do
   unless (fmap (map (snd . fst) . VPlan.mvFields) (mapPlan "swapTwice") ==
           Just [[0],[1]]) $
     error "composing a column swap twice must read the original columns"
+  let sumCall = app "+" [CVar "acc", CProj 0 (CVar "row")]
+      foldSite = app "Vec.fold" [CVar "step", CInt 0, CVar "v"]
+      foldPlan extra body = Vector.vecSpec False M.empty
+        (M.insert "step" (["acc","row"],body) extra) (const False) foldSite
+  unless (case foldPlan (M.singleton "+" (["x","y"],CVar "x")) sumCall of
+            Just (p,_) -> VPlan.spClosure p == S.singleton "+"
+            _ -> False) $
+    error "a column callback must retain a program-defined operator in its closure"
+  unless (foldPlan M.empty (CLet "+" (CInt 0) sumCall) == Nothing) $
+    error "a locally shadowed operator cannot be admitted as primitive arithmetic"
   forM_ [DirectA64 ELF HartX28, DirectX64 ELF, DirectX64 MachO, DirectRV W64 HartTp, DirectRV W32 HartTp] $ \backend -> do
     let mode = NativeMode WholeUnit StrictOff "kernel-probe" (Just backend) False noTune False True False False
         base = case backend of DirectRV W32 _ -> rv32 {tgtPolicy=m2Policy {polProfile=Rv32}}; _ -> rv64

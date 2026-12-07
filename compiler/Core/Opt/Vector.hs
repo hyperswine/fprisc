@@ -5,6 +5,7 @@ import Codegen.IR (arityCeiling)
 import Control.Monad (guard)
 import Control.Monad.State.Strict (lift)
 import Control.Monad.Writer.Strict (WriterT, runWriterT, tell)
+import Core.LoweringPlan (TE(..),Key(KFact),toCore,substitutePlan)
 import Core.Syntax
 import Core.Primitives
 import Core.Analysis
@@ -128,7 +129,7 @@ checkedCallbackPlan checked prog (CallbackKey op f k shape) = do
   guard (length params == arity && arity <= 8)
   raw <- case op of
     Map | k <= 1, Just mp <- recordMapPlan prog (if k == 0 then NoCapture else TupleCapture shape) f -> do
-      closure <- arithClosure prog [fn | (_,(_,body)) <- mvFields mp, fn <- S.toList (calleesOf prog body)]
+      closure <- arithClosure prog [fn | (_,(_,body)) <- mvFields mp, fn <- S.toList (projectedCalls body)]
       pure (SpecPlan RecordMap f False closure Nothing Nothing (Just mp) Nothing k Nothing)
     Filter | k == 0, Nothing <- scalar -> do
       (cs,ps,b,tv,cl) <- soaDualPred prog f
@@ -170,7 +171,7 @@ typePlan :: CheckedKinds -> Prog -> SpecPlan -> Maybe SpecPlan
 typePlan checked prog p
   | Just _ <- pipelineOf p = Just p
   | Just mp <- spMv p = do
-      sigs <- mapM (\(_, (ps,b)) -> signature prog ps b) (mvFields mp)
+      sigs <- mapM (\(_, (ps,b)) -> signature prog ps (toCore (projectedBody b))) (mvFields mp)
       if any (\(ks,out) -> KB `elem` (out:ks)) sigs then Nothing else Just ()
       let reads = [(col,k) | (((ms,cs),_), (ks,_)) <- zip (mvFields mp) sigs,
                             (col,k) <- zip cs (drop (length ms) ks)]
@@ -180,7 +181,7 @@ typePlan checked prog p
   | LayoutMap _ <- spOp p = Just p
   | otherwise = do
       sig@(ks,out) <- case spSoa p of
-        Just (_,ps,b,_) -> signature prog ps b
+        Just (_,ps,b,_) -> signature prog ps (toCore (projectedBody b))
         Nothing -> do (ps,b) <- M.lookup (spFn p) prog
                       callbackKinds checked prog (spFn p) ps b
       let foldOp = spOp p == ScalarOp Fold || wfoldG p /= Nothing
@@ -225,20 +226,6 @@ specialSite fusion prog isLocal e = case spineOf e of
   where
     okOp h = not (isLocal h) && M.notMember h prog
     okFn f n = not (isLocal f) && maybe False ((== n) . length . fst) (M.lookup f prog)
-
-calleesOf :: Prog -> Core -> S.Set String
-calleesOf prog = go
-  where
-    go e = case spineOf e of
-      (CVar h, args@(_ : _)) | M.member h prog -> S.insert h (S.unions (map go args))
-      _ -> case e of
-        CApp a b -> go a `S.union` go b
-        CLet _ a b -> go a `S.union` go b
-        CIf c t f' -> S.unions [go c, go t, go f']
-        CMk _ _ fs -> S.unions (map go fs)
-        CTagEq _ _ x -> go x
-        CProj _ x -> go x
-        _ -> S.empty
 
 planFold :: Prog -> String -> Maybe SpecPlan
 planFold prog f =
@@ -294,29 +281,33 @@ arithClosure prog = go S.empty
 
 -- checks one body against the unboxable fragment; returns callees
 bodyOK :: Prog -> S.Set String -> Core -> Maybe (S.Set String)
-bodyOK prog = ok
+bodyOK prog env expr = projectedCalls <$> projectScalar prog env expr
+
+projectScalar :: Prog -> S.Set Name -> Core -> Maybe Projected
+projectScalar prog env expr = uncurry Projected <$> runWriterT (go env expr)
   where
-    ok env e
-      | Just _ <- floatLitBits e = Just S.empty -- a folded float literal
-    ok env e = case spineOf e of
-      (CVar h, args@(_ : _))
-        | h `elem` uPrims || h `elem` fPrims,
-          Just 2 <- lookup h primArities,
-          length args == 2 ->
-            S.unions <$> mapM (ok env) args
-        | Just (ps, _) <- M.lookup h prog,
-          not (S.member h env),
-          length ps == length args ->
-            S.insert h . S.unions <$> mapM (ok env) args
+    go :: S.Set Name -> Core -> WriterT (S.Set Name) Maybe TE
+    go scope e = case spineOf e of
+      (CVar h,args@(_:_))
+        | S.member h scope -> lift Nothing
+        | Just (ps,_) <- M.lookup h prog -> do
+            guard (length ps == length args)
+            tell (S.singleton h)
+            PApp h <$> traverse (go scope) args
+        | Just _ <- floatLitBits e -> PApp h <$> traverse (go scope) args
+        | h `elem` uPrims || h `elem` fPrims, Just 2 <- lookup h primArities,
+          length args == 2 -> PApp h <$> traverse (go scope) args
       _ -> case e of
-        CVar n | S.member n env -> Just S.empty
-        CInt _ -> Just S.empty
-        CMk 1 _ [] -> Just S.empty -- True/False literals
-        CTagEq 1 _ x -> ok env x -- Bool tag test on a raw 0/1
-        CIf c t f -> S.unions <$> sequence [ok env c, ok env t, ok env f]
-        CLet x a b -> S.union <$> ok env a <*> ok (S.insert x env) b
-        CErr _ -> Just S.empty -- dead case arms
-        _ -> Nothing
+        CVar n | S.member n scope -> pure (PRef (KFact n))
+        CInt n -> pure (PInt n)
+        CMk 1 0 [] -> pure (PBool False)
+        CMk 1 1 [] -> pure (PBool True)
+        CMk 1 v [] -> pure (PMk 1 v [])
+        CTagEq 1 v x -> PTag 1 v <$> go scope x
+        CIf c t f -> PIf <$> go scope c <*> go scope t <*> go scope f
+        CLet x a b -> PLet (KFact x) <$> go scope a <*> go (S.insert x scope) b
+        CErr msg -> pure (PErr msg)
+        _ -> lift Nothing
 
 planCapKinds :: SpecPlan -> [Kind]
 planCapKinds p = maybe (replicate (spCaps p) KI) (take (spCaps p) . fst) (spKinds p)
@@ -370,29 +361,29 @@ straightLine ps body0 = body0 <$ chk (S.fromList ps) (peel body0)
 -- column variable; the loop feeds those from per-column cursors and the
 -- tuple is never built.  Returns (used columns, ufn params, body, extra
 -- arithmetic closure needed by calls inside the body).
-soaDual :: Prog -> String -> Maybe ([Int], [String], Core, (Int, Int), S.Set String)
+soaDual :: Prog -> String -> Maybe ([Int], [String], Projected, (Int, Int), S.Set String)
 soaDual prog f = soaDualCaps prog f 0
 
-soaDualCaps :: Prog -> String -> Int -> Maybe ([Int], [String], Core, (Int, Int), S.Set String)
+soaDualCaps :: Prog -> String -> Int -> Maybe ([Int], [String], Projected, (Int, Int), S.Set String)
 soaDualCaps prog f k = do
   (params, body0) <- M.lookup f prog
   [acc,el] <- Just (drop k params)
   guard (acc /= el)
   rowCallback prog FoldRow (take k params ++ [acc]) el (peelDeepC body0)
 
-soaDualPred :: Prog -> String -> Maybe ([Int], [String], Core, (Int, Int), S.Set String)
+soaDualPred :: Prog -> String -> Maybe ([Int], [String], Projected, (Int, Int), S.Set String)
 soaDualPred prog f = do
   ([el], body) <- M.lookup f prog
   result@(_, _, rewritten, _, closure) <- rowCallback prog PredicateRow [] el
     (peelDeepC (inlineRowHelpers prog f (Just el) (peelDeepC body)))
-  guard (floatWidthOf prog closure == Nothing && not (usesFloatPrimitive fPrims rewritten))
+  guard (floatWidthOf prog closure == Nothing && not (usesFloatPrimitive fPrims (toCore (projectedBody rewritten))))
   pure result
 
 -- A map knows its input and output shape. A fold or predicate discovers
 -- the shape from tests on its row and guards the kernel entry with it.
 data RowMode = FoldRow | PredicateRow | MapField (Int,Int) Name (Maybe (Int,Int))
 
-rowCallback :: Prog -> RowMode -> [Name] -> Name -> Core -> Maybe ([Int], [Name], Core, (Int,Int), S.Set Name)
+rowCallback :: Prog -> RowMode -> [Name] -> Name -> Core -> Maybe ([Int], [Name], Projected, (Int,Int), S.Set Name)
 rowCallback prog mode leading el body = do
   (rewritten, (_, reads, tests)) <- runWriterT (columnBody mode el body)
   let columns = S.toAscList (S.fromList reads)
@@ -402,9 +393,9 @@ rowCallback prog mode leading el body = do
     [] -> Just (-1,-1) -- unique-shape projections have no tag test
     [one] -> Just one
     _ -> Nothing
-  calls <- bodyOK prog (S.fromList params) rewritten
-  closure <- arithClosure prog (S.toList calls)
-  pure (columns,params,rewritten,shape,closure)
+  plan <- projectScalar prog (S.fromList params) rewritten
+  closure <- arithClosure prog (S.toList (projectedCalls plan))
+  pure (columns,params,plan,shape,closure)
 
 columnName, captureName :: Int -> Name
 columnName k = "$c" ++ show k
@@ -524,12 +515,14 @@ composePlans inner outer = do
     outputs = M.fromList (zip [0..] (mvFields inner))
     compose ((captures,columns),(_,body)) = do
       inputs <- traverse (\column -> M.lookup column outputs) columns
-      let replacements = M.fromList (zip (map columnName columns) [expr | (_,(_,expr)) <- inputs])
+      let replacements = M.fromList (zip (map (KFact . columnName) columns) [projectedBody expr | (_,(_,expr)) <- inputs])
           captures' = S.toAscList (S.fromList (captures ++ concat [cs | ((cs,_),_) <- inputs]))
           columns' = S.toAscList (S.fromList (concat [ks | ((_,ks),_) <- inputs]))
           params = map captureName captures' ++ map columnName columns'
       guard (length params <= arityCeiling)
-      pure ((captures',columns'),(params,substituteCore replacements body))
+      let projected = Projected (substitutePlan PLet replacements (projectedBody body))
+            (S.unions (projectedCalls body : [projectedCalls field | (_,(_,field)) <- inputs]))
+      pure ((captures',columns'),(params,projected))
 
 soaDualMapOn :: Prog -> String -> String -> String -> Maybe (Int, Int) -> Core -> Maybe MvPlan
 soaDualMapOn prog f cap el capShape body0 = do
@@ -578,8 +571,8 @@ soaDualMapOn prog f cap el capShape body0 = do
           ks' = S.toAscList (S.fromList ks)
           ps = map captureName ms' ++ map columnName ks'
       guard (length ps <= arityCeiling) -- args 8+ ride the hart spill cells
-      _ <- bodyOK prog (S.fromList ps) e1
-      Just ((ms', ks'), (ps, e1))
+      plan <- projectScalar prog (S.fromList ps) e1
+      Just ((ms', ks'), (ps, plan))
 
 -- capture-naive expression substitution: sound here because the
 -- desugarer's names are globally fresh
@@ -639,7 +632,7 @@ peelDeepC e = case peel e of
 isGpuPairSum :: SpecPlan -> Bool
 isGpuPairSum p = case spSoa p of
   Just ([0, 1], [acc, c0, c1], body, _) ->
-    sort (addTerms (strip body)) == sort [acc, c0, c1]
+    sort (addTerms (strip (toCore (projectedBody body)))) == sort [acc, c0, c1]
   _ -> False
   where
     strip (CLet x a b) = substE x (strip a) (strip b)

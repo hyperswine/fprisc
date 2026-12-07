@@ -10,7 +10,7 @@
 -- (JB/JI/JD/JW: bottom, exact i64, inexact f64, ambiguous numeric). They are
 -- intentionally separate lattices; see `compiler/Sol/JitCore.hs`.
 module KernelKinds (signature, verifyComponent) where
-import Core.Syntax (Core(..), Prog)
+import Core.Syntax (Core(..), Prog, spineOf)
 import Compiler.DataLayout (Kind(..))
 import Control.Monad.State.Strict
 import Control.Monad (guard, zipWithM_)
@@ -33,8 +33,6 @@ unify a b = do
     (Var n,t) -> modify (\(Solve i s fs) -> Solve i (M.insert n t s) fs)
     (t,Var n) -> unify (Var n) t
     _ -> lift Nothing
-spine :: Core -> (Core,[Core])
-spine = go [] where go as (CApp f x) = go (x:as) f; go as f = (f,as)
 function :: Bool -> Prog -> String -> K ([Term],Term)
 function strict prog f = do
   Solve _ _ fs <- get
@@ -48,7 +46,7 @@ function strict prog f = do
       unify result actual
       pure (args,result)
 expr :: Bool -> Prog -> M.Map String Term -> Core -> K Term
-expr strict prog env e = case spine e of
+expr strict prog env e = case spineOf e of
   (CVar "f64frombits",[CInt _,CInt _]) -> pure (Known KD)
   (CVar "f32frombits",[CInt _]) -> pure (Known KS)
   (CVar t,[CInt _]) | strict, t == entryTickName -> pure (Known KI)
