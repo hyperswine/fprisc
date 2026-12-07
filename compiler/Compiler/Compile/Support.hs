@@ -43,7 +43,6 @@ import Data.List (sortBy)
 import Codegen.Bounds (Report(..))
 import Data.Maybe (fromMaybe,isJust)
 import System.IO (hClose, hPutStr, hPutStrLn, openTempFile, stderr)
-import Core.Opt.Representation (eraseLayoutCasts)
 import Arc (lowerArcWithProducts, lowerRawWithProducts, arcExterns, arcRev)
 import qualified Compiler.Native.Representation as NativeRep
 import Core.Typed.Callback (CallbackMode(..))

@@ -604,6 +604,13 @@ planExpr layout = go
         (c', n3) <- go n2 c
         pure (PIf a' b' c', n3)
       Apply _ _ -> case applicationSpine e of
+        (h, value:rest) | Record.isLayoutCast h -> do
+          (operand, n1) <- go n value
+          case rest of
+            [] -> pure (operand,n1)
+            _ -> do
+              (args,n2) <- goList n1 rest
+              pure (PCall operand args,n2)
         (h, args) -> case exprNode h of
           Var (Global name _) -> do
             (args', n1) <- goList n args

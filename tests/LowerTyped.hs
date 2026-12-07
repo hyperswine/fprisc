@@ -112,6 +112,18 @@ agrees fn erased = case lowerings fn erased of
 
 main :: IO ()
 main = do
+  let fnType = TFn tInt tInt
+      effect = call tInt "next" [int 1]
+      cast t x = ex t (Apply (global "$cast" (TFn (exprType x) t)) x)
+      localCast = binder 401 "$cast" fnType
+      planned ps body = fmap snd (planCore Typed.noRewrites layout (Function "castTest" ps body))
+  check "nested layout casts preserve one evaluation of the operand"
+    (planned [] (cast tInt (cast tInt effect)) == Right (app "next" [CInt 1]))
+  check "a cast result can be applied to another argument"
+    (planned [] (ex tInt (Apply (cast fnType (global "f" fnType)) (int 7))) == Right (app "f" [CInt 7]))
+  check "a local spelled like the layout primitive remains a call"
+    (planned [localCast] (ex tInt (Apply (local localCast) (int 7))) ==
+      Right (app (keyName (P.KBinder (binderId localCast))) [CInt 7]))
   let ref = PRef . P.KFact
       shadow = CLet "+" (app "+" [CVar "arg",CInt 1])
                  (CApp (CVar "+") (CApp (CVar "arg") (CVar "global")))

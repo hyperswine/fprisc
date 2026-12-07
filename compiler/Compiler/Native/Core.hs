@@ -3,7 +3,7 @@
 -- through layout/closing; only this adapter publishes erased Core downstream.
 module Compiler.Native.Core
   (NativeCore,compileSelection,compileSelectionBase,compileSelectionArc,compileSelectionTypeSpecializedKeepingEntries,specializeNativeWith,specializeNativeProgramsWithDecisions,inlineNativePrograms,inlineNativeProgramsWithDecisions,planNativeVectorReads,normalizeNative,caseKnownNative,mapLookupsNative,localProductsNative,localPacksNative,resolveKnownNative,nativeArities,fuseNativePrograms,fuseListNativeProgramsWithHelpers,trmcNativePrograms,fieldWorkersNativePrograms,ownedMapsNativePrograms,ownedListsNativePrograms,productReturnsNativePrograms,variantReturnsNativePrograms,reuseNativePrograms,callRegionsNative,nativeProgram,nativeJoins,nativeClosed,nativeConstructors,nativeTypeSpecNotes,nativeTypeInstances,arcProjection,
-   CheckedDefinition,nativeDefinitions,checkedOwner,checkedFunction,checkedContracts,nativeTypeInstanceDeclarations) where
+   CheckedDefinition,nativeDefinitions,checkedOwner,checkedFunction,checkedContracts,withErasureLayout,nativeTypeInstanceDeclarations) where
 import qualified Compiler.Native.TypeLayout as Layout
 import Core.Opt.Representation (filterRequirements)
 import qualified Core.Typed.Syntax as T
@@ -18,14 +18,15 @@ import Core.Typed.Parametric (Catalog)
 import qualified Core.Typed.Monomorphize as Monomorphize
 import Core.Typed.Fusion (FusionNote)
 import Core.Typed.Erase
-import Core.Typed.Walk (allBinders,mapChildrenM)
+import Core.Typed.Walk (allBinders)
+import Core.Identity (freshLocalName)
+import Core.Region.Flow (references)
 import Core.Syntax
 import qualified Type.Syntax as Calling
 import Compiler.DataLayout
 import Frontend.Desugar.Typed
 import Control.Monad.State.Strict
 import Control.Monad (unless)
-import Data.Functor.Const (Const(..))
 import qualified Data.Map.Strict as M
 import qualified Data.Set as S
 import Type.Syntax (Type,Scheme)
@@ -290,24 +291,33 @@ eraseDefinitionsWith annotation closed owners=do
   outputs<-mapM one functions
   pure (M.fromList outputs)
   where
-    input=closedInput closed;types=programTypes input;layouts=closedLayouts closed
+    input=closedInput closed;types=programTypes input
     functions=checkedEntries (M.restrictKeys (closedDefinitions closed) (S.fromList owners))
-    globals e=(case T.exprNode e of T.Var (T.Global n _)->S.singleton n;_->S.empty)
-      <>getConst (mapChildrenM (Const . globals) e)
     one (name,entry)=do
       let fn=checkedFunction entry
-          reserved=M.keysSet (programSchemas input)<>globals (T.functionBody fn)
-            <>S.fromList (map T.binderName (T.functionParameters fn++allBinders (T.functionBody fn)))
-          fresh stem=do
-            n<-get;put (n+1)
-            let spelling="$typed.erase."++show (length name)++"."++name++"."++stem++"."++show (n::Int)
-            if spelling `S.member` reserved then fresh stem else pure spelling
-          constructor n=case M.lookup n (constructorLayouts layouts) of Just c->Just c;Nothing->wideTup n
-          -- Closed Core contains explicit joins. Erasure cannot secretly
-          -- manufacture another untyped function or invoke lambda lifting.
-          layout=Layout fresh constructor (shapeLayouts layouts) (\_ _ _->lift (Left "native Core: erasure manufactured an implicit join")) (i64Fields layouts)
-      body<-evalStateT (eraseFunctionAnnotated annotation (checkedContracts entry) types layout fn) 0 >>= id
+          prefix="$typed.erase."++show (length name)++"."++name++"."
+      body<-withErasureLayout closed prefix "native Core: erasure manufactured an implicit join"
+        S.empty (T.functionParameters fn) (T.functionBody fn) $ \layout ->
+          eraseFunctionAnnotated annotation (checkedContracts entry) types layout fn
       pure (name,body)
+
+-- A closed graph has already lifted its joins. Ordinary emission, region
+-- emission and the logical proof need the same physical layouts and hygiene.
+-- The proof keeps its own fresh namespace and independently checks its result.
+withErasureLayout :: ClosedProgram -> String -> String -> S.Set Name ->
+  [T.Binder] -> T.Expr -> (Layout (StateT Int (Either String)) ->
+  StateT Int (Either String) (Either String a)) -> Either String a
+withErasureLayout closed prefix implicitJoin extra parameters body erase =
+  evalStateT (erase layout) 0 >>= id
+  where
+    layouts=closedLayouts closed
+    reserved=M.keysSet (programSchemas (closedInput closed))<>references body<>extra
+      <>S.fromList (map T.binderName (parameters++allBinders body))
+    fresh stem=freshLocalName (prefix++stem++".") (`S.member` reserved) (state (\n->(n,n+1)))
+    constructor n=case M.lookup n (constructorLayouts layouts) of
+      Just c->Just c
+      Nothing->wideTup n
+    layout=Layout fresh constructor (shapeLayouts layouts) (\_ _ _->lift (Left implicitJoin)) (i64Fields layouts)
 
 noLambda e=case e of
   CLam _ _->False

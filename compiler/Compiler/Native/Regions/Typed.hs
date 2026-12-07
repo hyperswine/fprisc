@@ -15,8 +15,6 @@ import Core.Typed.Erase
 import Core.Identity
 import Core.Syntax (Name,Prog)
 import qualified Core.Region.Syntax as R
-import Core.Opt.Representation (eraseLayoutCasts)
-import Compiler.DataLayout
 import qualified ReceiveTurns as Turns
 import qualified Data.Map.Strict as M
 import qualified Data.Set as S
@@ -49,7 +47,7 @@ rebuild=buildWith False
 
 buildWith :: Bool -> Native.NativeCore -> M.Map Name Int -> Turns.Rewrite -> Either String Program
 buildWith everywhere native arities rewrite=do
-  unless (eraseLayoutCasts (Native.nativeProgram native)==Turns.rewriteInput rewrite)
+  unless (Native.nativeProgram native==Turns.rewriteInput rewrite)
     (Left "typed regions: plan belongs to another input projection")
   unless (Turns.rewriteMembers rewrite `S.isSubsetOf` M.keysSet available)
     (Left "typed regions: planned group has no checked source entry")
@@ -159,9 +157,9 @@ verifyProgram :: Program -> Either String ()
 verifyProgram (Program native rewrite fs helpers)=Verify.verifyRegions native rewrite fs helpers
 
 emitProgram :: Program -> Either String Prog
-emitProgram (Program native rewrite fs _)=eraseLayoutCasts <$> traverse one fs
+emitProgram (Program native rewrite fs _)=traverse one fs
   where
-    closed=Native.nativeClosed native;input=closedInput closed;types=Source.programTypes input;layouts=closedLayouts closed
+    closed=Native.nativeClosed native;input=closedInput closed;types=Source.programTypes input
     one f=do
       case R.functionBody f of
         R.Original->maybe (Left "typed region erasure: missing original parent body") Right
@@ -170,12 +168,7 @@ emitProgram (Program native rewrite fs _)=eraseLayoutCasts <$> traverse one fs
     changed f=do
       let name=R.functionLabel f
           actual=maybe (T.functionBody (R.functionSource f)) flowSource (functionFlow f)
-          reserved=M.keysSet (Source.programSchemas input)<>references actual<>emittedNames f
-            <>S.fromList (map T.binderName (allBinders actual++T.functionParameters (R.functionSource f)))
-          fresh stem=do
-            n<-get;put (n+1)
-            let candidate="$typed.region.erase."++show (length name)++"."++name++"."++stem++"."++show (n::Int)
-            if candidate `S.member` reserved then fresh stem else pure candidate
-          constructor n=case M.lookup n (constructorLayouts layouts) of Just c->Just c;_->wideTup n
-          layout=Layout fresh constructor (shapeLayouts layouts) (\_ _ _->lift (Left "typed region erasure: implicit join")) (i64Fields layouts)
-      evalStateT (eraseRegionFunctionWith types layout f) 0 >>= id
+          prefix="$typed.region.erase."++show (length name)++"."++name++"."
+      Native.withErasureLayout closed prefix "typed region erasure: implicit join"
+        (emittedNames f) (T.functionParameters (R.functionSource f)) actual $ \layout ->
+          eraseRegionFunctionWith types layout f

@@ -14,12 +14,9 @@ import qualified Core.Region.Receive as Receive
 import qualified Core.Region.Syntax as R
 import Core.Region.Syntax (Hook(..),hookName)
 import Core.Analysis (sameFunction)
-import Core.Opt.Representation (eraseLayoutCasts)
 import Core.Syntax (Name)
-import Compiler.DataLayout
 import Type.Syntax (Scheme(..))
 import qualified ReceiveTurns as Turns
-import Control.Monad.State.Strict
 import Control.Monad (unless,forM_)
 import qualified Data.Map.Strict as M
 import qualified Data.Set as S
@@ -197,17 +194,11 @@ verifyRegions native rewrite fs helpers=do
       checkControl mark R.Mark;checkControl seqn R.Sequence
 
 eraseLogical native f source=do
-  let closed=Native.nativeClosed native;input=closedInput closed;layouts=closedLayouts closed
-      reserved=M.keysSet (Source.programSchemas input)<>references (T.functionBody source)
-        <>S.fromList (map T.binderName (T.functionParameters source++allBinders (T.functionBody source)))
-      fresh stem=do
-        n<-get;put (n+1)
-        let name="$typed.region.proof."++T.functionName source++"."++stem++"."++show (n::Int)
-        if name `S.member` reserved then fresh stem else pure name
-      constructor n=case M.lookup n (constructorLayouts layouts) of Just c->Just c;_->wideTup n
-      layout=Layout fresh constructor (shapeLayouts layouts) (\_ _ _->lift (Left "typed region proof: implicit join")) (i64Fields layouts)
-  row<-evalStateT (eraseFunctionWith (R.functionContracts f) (Source.programTypes input) layout source) 0 >>= id
-  pure (eraseLayoutCasts (M.singleton (R.functionSourceName f) row) M.! R.functionSourceName f)
+  let closed=Native.nativeClosed native
+      prefix="$typed.region.proof."++T.functionName source++"."
+  Native.withErasureLayout closed prefix "typed region proof: implicit join"
+    S.empty (T.functionParameters source) (T.functionBody source) $ \layout ->
+      eraseFunctionWith (R.functionContracts f) (Source.programTypes (closedInput closed)) layout source
 
 sameControl R.Mark R.Mark=True
 sameControl R.Sequence R.Sequence=True

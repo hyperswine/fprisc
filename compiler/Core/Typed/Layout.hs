@@ -1,7 +1,7 @@
 {-# LANGUAGE FlexibleContexts #-}
 -- Record-update branching precedes lifting: every layout alternative owns its
 -- own typed expression occurrences, just as the old layout-then-lift path did.
-module Core.Typed.Layout (LayoutFunction, planFunction, plannedFunction, recordShapes, closedRowShape, RecordTarget(..), projectField, lowerUpdate) where
+module Core.Typed.Layout (LayoutFunction, planFunction, plannedFunction, isLayoutCast, recordShapes, closedRowShape, RecordTarget(..), projectField, lowerUpdate) where
 import Core.Typed.Syntax
 import Core.Typed.Walk
 import Core.Typed.Verify (verifyFunction)
@@ -13,6 +13,13 @@ import Data.List (nub,sort)
 import qualified Data.Map.Strict as M
 import Type.Syntax (Type(..),Row(..))
 import Type.Relation (fieldType)
+
+-- MemoryLayout generates this unary primitive for nominal pointer views.
+-- Only the resolved global denotes a representation identity.
+isLayoutCast :: Expr -> Bool
+isLayoutCast e = case exprNode (unNote e) of
+  Var (Global "$cast" _) -> True
+  _ -> False
 
 recordFields (Just (TRec row))=collect row
   where collect RNil=([],True)

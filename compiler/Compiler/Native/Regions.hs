@@ -18,7 +18,6 @@ import qualified Core.Syntax as C
 import Core.Region.Interface
 import qualified Core.Region.CallSites as Sites
 import qualified Core.Region.Types as Region
-import Core.Opt.Representation (eraseLayoutCasts)
 import Core.Opt.ProductParameters
 import Core.Analysis (sameFunction)
 import qualified ReceiveTurns as Turns
@@ -41,7 +40,7 @@ prepare :: Native.NativeCore -> Either String Program
 prepare native=do
   let closed=Native.nativeClosed native
       source=closedInput closed
-      p=eraseLayoutCasts (Native.nativeProgram native)
+      p=Native.nativeProgram native
       interfaces=closedInterfaces closed
   unless (M.keysSet p == M.keysSet interfaces) (Left "region input: definitions and checked owners differ")
   model<-Region.valueModel (programTypes source)

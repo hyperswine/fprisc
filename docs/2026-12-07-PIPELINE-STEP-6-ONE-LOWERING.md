@@ -773,3 +773,21 @@ as their input.
 
 The RV64 ownership stress image ran in QEMU with ARC_CHECK and a 16 KiB
 heap, reporting AUTOMATIC ARC HOLDS.
+
+### Layout casts at the checked lowering boundary
+
+Native code generation and checked erasure now recognize the resolved global
+layout cast while they lower its application. The operand is evaluated once.
+An equally spelled local remains a call. The erased-tree cast removal pass
+and its calls from ARC preparation, region planning, emission and verification
+have been deleted. Ordinary entries, region entries and the region proof
+also share fresh-name reservation and layout construction. The proof retains
+its independent namespace and logical comparison.
+
+On 0781b029, the RV64 manual layout-list fixture emitted 91 calls or tail calls
+to an undefined cast symbol. Revision 312 emits none. The fixture linked and
+ran in QEMU with list sum 42, a 32-byte node, field offsets 8/16/20/30 and
+array stride 16. RV32 retained its diagnostic for the fixture's I64 fields.
+LowerTyped, TypedProgram and RegionInterfaces passed. The independent RV64
+ARC stress image passed ARC_CHECK with a 16 KiB heap, and its 41,368 load
+bytes matched the preceding build.

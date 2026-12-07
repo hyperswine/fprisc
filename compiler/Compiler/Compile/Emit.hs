@@ -48,7 +48,6 @@ import Control.Monad (forM, forM_, unless, when)
 import Core.CacheIdentity (CallArities (..), coreCacheIdentityWithProducts)
 import Core.Opt.Normalize (normArc)
 import Core.Opt.ProductParameters (withImportedVariantResults, withoutVariantResults)
-import Core.Opt.Representation (eraseLayoutCasts)
 import Core.Syntax (Name, freeVars)
 import Core.Typed.Callback (CallbackMode (..))
 import qualified Core.Typed.Syntax as TCore
@@ -488,7 +487,7 @@ emitNative ei = do
           ]
       rootProgRaw =
         if oArc opts
-          then either error (\(_, _, p) -> eraseLayoutCasts p) arcPrepared
+          then either error (\(_, _, p) -> p) arcPrepared
           else Regions.resultProgram (artifactRegions Linked.RootArtifact)
       linkedProgram = M.unions [Regions.resultProgram (artifactRegions key) | key <- M.keys (Linked.linkedArtifacts linked)]
       linkedTgt = tgt

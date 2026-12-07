@@ -172,6 +172,7 @@ eraseWith annotation region contracts types layout f = runExceptT $ do
           let Apply _ index=exprNode g
               Apply _ value=exprNode f
           foldl CApp (CVar typed) <$> mapM (go env names) [index,value,handle]
+      Apply a b | Record.isLayoutCast a -> go env names b
       Apply a b -> CApp <$> go env names a <*> go env names b
       Lambda ps b -> let (env',names')=scopes ps env names
                      in CLam (map binderName ps) <$> go env' names' b
