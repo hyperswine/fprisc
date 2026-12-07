@@ -511,3 +511,34 @@ matched 45 assembly outputs and five refusals. Both QEMU images retained
 identical loadable bytes. The arena accepted 624 heap bytes and 448 stack
 bytes, and refused a 16-byte reduction of either while preserving its image
 and receipt. The remaining ownership solver still operates on named Core.
+
+## Binding resolution during ownership inference
+
+The representation solver now introduces each local's identity and type in
+the same lexical environment. It no longer alpha-renames the entire input
+before inference or walks an entire clone to redirect its recursive calls.
+Only a free reference can resolve to the clone. A parameter named after its
+own function now survives specialization at both managed and raw-word types.
+In 19d894d9 the second instance failed with a partial-application diagnostic.
+
+Both logical and physical lowering keep generated local names clear of unit
+entry names. In a fixture containing entries in both compiler-generated
+namespaces, 11 physical parameters previously shared a spelling with a
+callable entry. The new output has zero such collisions. ARC cache revision
+29 invalidates compilation results made with the earlier binding rules.
+
+Against 19d894d9, 1,920 generated programs produced the same physical output
+or refusal in each mode. Owned mode admitted 1,008 and raw mode admitted
+276. After aligning local names by lexical position, the representation
+comparison matched every emitted expression and its available ownership
+facts, function parameter facts and result product shapes. ARC still reads
+named Core. Uniform worker-call and constructor rewriting also has a
+separate lexical walk in `Arc.Uniform.prepareBodies`.
+
+All 60 Cabal suites, 32 conformance cases, the compile budget, bare-metal
+boot and the QOS 406693a6 build/package/run smoke passed. Across five
+targets 45 assembly outputs and five refusals matched. An additional six
+RV64 ARC compilations matched at assembly level and six RV32 invocations
+retained their refusals. Both RV64 QEMU images retained identical loadable
+bytes. The arena rejected a 16-byte reduction of either accepted limit
+(624 heap and 448 stack bytes) and preserved the image and receipt.

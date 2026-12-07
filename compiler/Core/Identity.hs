@@ -1,6 +1,6 @@
 {-# LANGUAGE BangPatterns #-}
 -- Term identities have their own supply; they never consume inference type IDs.
-module Core.Identity (Namespace(..), BinderId(..), ExprId(..), distinctBinderIds) where
+module Core.Identity (Namespace(..), BinderId(..), ExprId(..), distinctBinderIds, freshLocalName) where
 import Control.Monad.ST (ST, runST)
 import Data.Array.ST (STUArray, newArray, readArray, writeArray)
 import qualified Data.Set as S
@@ -35,3 +35,13 @@ markAll _ []=pure True
 markAll seen (BinderId _ i:rest)=do
   old<-readArray seen i
   if old then pure False else writeArray seen i True>>markAll seen rest
+
+-- At a named output boundary a local must not capture a callable entry.
+-- The caller supplies its own counter so independent passes retain their
+-- existing deterministic names when there is no collision.
+freshLocalName :: Monad m => String -> (String -> Bool) -> m Int -> m String
+freshLocalName prefix reserved next = choose
+  where choose = do
+          n <- next
+          let name = prefix ++ show n
+          if reserved name then choose else pure name

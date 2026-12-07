@@ -6,7 +6,7 @@
 module Arc.Products (lowerProducts) where
 
 import Core.Syntax
-import Core.Syntax (packName,valueName)
+import Core.Identity (freshLocalName)
 import Representation.Types
 import Control.Monad.State.Strict
 import Control.Monad (forM,forM_,when)
@@ -17,8 +17,6 @@ import qualified Data.Set as S
 data Value = One Core | Packet ProductShape [Core]
 
 type G = StateT Int (Either String)
-fresh :: G String
-fresh = do n <- get; put (n+1); pure ("$arc.product.local."++show n)
 bad :: String -> G a
 bad = lift . Left . ("automatic ARC products: "++)
 call n = foldl CApp (CVar n)
@@ -67,6 +65,8 @@ lowerProducts instrument pinned prog facts contracts =
           Nothing -> name
           Just shape | width shape == 1 -> "$worker.payload.$product."++name
                      | otherwise -> "$worker.ret"++show (width shape)++".$product."++name
+    fresh :: G String
+    fresh = freshLocalName "$arc.product.local." (`M.member` prog) (state (\n -> (n,n+1)))
     nullary n = maybe False ((== 0) . entryArity) (M.lookup n entries)
     primitives = M.fromList [(n,(a,"$arc."++adapter)) | (n,a,adapter)<-contracts]
     managed e = instrument && valueKind (values M.! e) == Managed

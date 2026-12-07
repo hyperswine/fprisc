@@ -50,6 +50,24 @@ main = do
   check "a helper larger than 256 Core nodes specializes"
     (M.size largeProg == 3 && null notes
       && [Managed] `elem` M.elems largeArgs && [RawWord] `elem` M.elems largeArgs)
+  let shadow = M.fromList
+        [("identity", (["identity"], CVar "identity")),
+         ("main", ([], sequenceOf [call "identity" [CInt 1], call "identity" [word 2]]))]
+      (shadowed, _, _, _) = right (solve shadow)
+  check "specialization preserves a parameter shadowing its function name"
+    (M.size shadowed==3 && all (\(ps,b)->case ps of [x]->b==CVar x; _->True) (M.elems shadowed))
+  let reserved = ["$rep."++show n | n<-[0..32::Int]]
+        ++ ["$arc.product.local."++show n | n<-[0..32::Int]]
+      collision = M.fromList ([(n,(["v"],CVar "v")) | n<-reserved] ++
+        [("main",([],foldr (\n x->call n [x]) (CInt 7) reserved))])
+      (logical,_,_,_)=right (solve collision)
+      physical=right (Arc.lowerArc M.empty collision)
+      disjoint p=all (\(ps,b)->all (\x->M.notMember x p) (ps++lets b)) (M.elems p)
+      lets (CLet n a b)=n:lets a++lets b
+      lets (CApp a b)=lets a++lets b
+      lets _=[]
+  check "logical and physical local identities avoid callable entry names"
+    (disjoint logical && disjoint physical)
   let names = ["identity" ++ show i | i <- [1..32]]
       many = M.fromList ([(n, (["x"], padding 80)) | n <- names]
         ++ [("main", ([], sequenceOf [call n [v] | n <- names, v <- [CInt 1, word 2]]))])

@@ -33,6 +33,7 @@ module Representation
 
 import Control.Monad (foldM, forM, forM_, mapAndUnzipM, replicateM_, unless, when, zipWithM_)
 import Control.Monad.State.Strict
+import Core.Identity (freshLocalName)
 import Core.Syntax (Core (..), Name, Prog, spineOf, traverseCoreChildren)
 import Data.List (intercalate, isPrefixOf)
 import qualified Data.Map.Strict as M
@@ -290,15 +291,11 @@ solveUnit shapes layouts typeSpec pinned declarations input = do
           case M.lookup n declarations of
             Just sc | let (ps,r) = signatureParts sc, all boundary (r:ps) -> pure ()
             _ -> err ("pinned boundary " ++ n ++ " requires a concrete checked representation; no uniform conversion is available")
-      prog0 <- M.traverseWithKey (\_ (ps, b) -> do
-        ns <- mapM (const freshName) ps
-        b' <- rename (M.fromList (zip ps ns)) b
-        pure (ns, b')) input
       sig0 <- traverse (\(ps, _) -> do
         as <- mapM (const fresh) ps
         r <- fresh
-        pure (as, r)) prog0
-      modify (\s -> s {progDefs = prog0, sigs = sig0})
+        pure (as, r)) input
+      modify (\s -> s {progDefs = input, sigs = sig0})
 
       forM_ (M.toList declarations) $ \(n, sc) -> withContext ("checking the representation of "++n) $ do
         let (params, result) = signatureParts sc
@@ -322,9 +319,9 @@ solveUnit shapes layouts typeSpec pinned declarations input = do
       -- Infer roots first so call-site argument representations flow top-down
       -- into polymorphic helpers; then infer any remaining unreached functions.
       let rootNames =
-            [n | n <- ["main", "machineInterrupt"], M.member n prog0]
-              ++ [n | n <- S.toList pinned, M.member n prog0]
-              ++ [n | n <- M.keys prog0, hasConcreteDecl n]
+            [n | n <- ["main", "machineInterrupt"], M.member n input]
+              ++ [n | n <- S.toList pinned, M.member n input]
+              ++ [n | n <- M.keys input, hasConcreteDecl n]
       mapM_ inferFunction rootNames
       remaining <- gets (M.keys . progDefs)
       mapM_ inferFunction remaining
@@ -386,9 +383,7 @@ solveUnit shapes layouts typeSpec pinned declarations input = do
     boundary Nothing = False
     boundary _ = True
 
-    freshName = do
-      n <- freshId
-      pure ("$rep." ++ show n)
+    freshName = freshLocalName "$rep." (`M.member` input) freshId
 
     withContext label action=StateT $ \before->case runStateT action before of
       Left why->Left (why++"\n  while "++label)
@@ -570,18 +565,11 @@ solveUnit shapes layouts typeSpec pinned declarations input = do
         p'<-traverse (\(ps,b)->(,) ps <$> rewrite b) p
         modify (\s->s {progDefs=p',marks=marks s `M.union` M.fromList rewrittenMarks})
 
-    rename env = \case
-      CVar n -> pure (CVar (M.findWithDefault n n env))
-      CLet n a b -> do
-        a' <- rename env a
-        n' <- freshName
-        b' <- rename (M.insert n n' env) b
-        pure (CLet n' a' b')
-      CLam {} -> err "lambda survived lifting"
-      e -> traverseCoreChildren (const (rename env)) e
+    inferFunction n = inferDefinition n n
 
-
-    inferFunction n = do
+    -- Resolve each binder and its representation together. A clone redirects
+    -- only free recursive references; parameters and lets retain lexical scope.
+    inferDefinition origin n = do
       done <- gets (S.member n . inferredFns)
       active <- gets (S.member n . activeFns)
       unless (done || active) $ do
@@ -590,13 +578,17 @@ solveUnit shapes layouts typeSpec pinned declarations input = do
         case (M.lookup n pMap, M.lookup n sMap) of
           (Just (ps, b), Just (as, r)) -> do
             modify (\s -> s {activeFns = S.insert n (activeFns s)})
+            ns <- mapM (const freshName) ps
+            let env = M.fromList (zip ps (zip ns as))
+                global source | source==origin = n
+                              | otherwise = source
             b'' <- withContext ("lowering "++n) $ do
-              (b', t) <- infer (M.fromList (zip ps as)) b
+              (b', t) <- infer global env b
               coerce b' t r
             modify
               ( \s ->
                   s
-                    { progDefs = M.insert n (ps, b'') (progDefs s),
+                    { progDefs = M.insert n (ns, b'') (progDefs s),
                       inferredFns = S.insert n (inferredFns s),
                       activeFns = S.delete n (activeFns s)
                     }
@@ -630,16 +622,17 @@ solveUnit shapes layouts typeSpec pinned declarations input = do
       previous <- gets activeInstances
       trees <- mapM (fmap snd . snapshot S.empty) actual
       modify (\s -> s {activeInstances = (origin, target, trees) : previous})
-      inferFunction target
+      inferDefinition origin target
       modify (\s -> s {activeInstances = previous})
 
-    infer env e = do
+    infer global env e = do
       (e', t) <- case e of
         CInt _ -> pure (e, Scalar Managed)
         CStr _ -> pure (e, Text)
-        CVar n -> case M.lookup n env of
-          Just t -> pure (e, t)
+        CVar source -> case M.lookup source env of
+          Just (local,t) -> pure (CVar local,t)
           Nothing -> do
+            let n = global source
             pMap <- gets progDefs
             case M.lookup n pMap of
               -- Every occurrence of a nullary constructor allocates its own
@@ -648,27 +641,28 @@ solveUnit shapes layouts typeSpec pinned declarations input = do
               -- merge, which is exactly the case C2 must keep apart.
               Just ([], CMk tid _ []) -> do
                 d <- freshData separate tid
-                pure (e, d)
+                pure (CVar n, d)
               _ -> do
                 (target, _, r) <- apply n [] []
                 pure (CVar target, r)
         CLet n a b -> do
-          (a', t) <- infer env a
-          (b', tb) <- infer (M.insert n t env) b
-          pure (CLet n a' b', tb)
+          (a', t) <- infer global env a
+          local <- freshName
+          (b', tb) <- infer global (M.insert n (local,t) env) b
+          pure (CLet local a' b', tb)
         CIf c a b -> do
-          (c', tc) <- infer env c
+          (c', tc) <- infer global env c
           d1 <- freshData separate 1
           condition <- coerce c' tc d1
-          (a', ta) <- infer env a
-          (b', tb) <- infer env b
+          (a', ta) <- infer global env a
+          (b', tb) <- infer global env b
           aUniform<-hasProperty (==Uniform) S.empty ta
           bUniform<-hasProperty (==Uniform) S.empty tb
           if aUniform && not bUniform
             then do converted<-coerce a' ta tb;pure (CIf condition converted b',tb)
             else do converted<-coerce b' tb ta;pure (CIf condition a' converted,ta)
         CMk tid v fs -> do
-          (fs', ftys) <- mapAndUnzipM (infer env) fs
+          (fs', ftys) <- mapAndUnzipM (infer global env) fs
           d <- freshData separate tid
           inst <- dataInstance d
           forM_ (zip [0 ..] ftys) $ \(i, fty) -> do
@@ -676,7 +670,7 @@ solveUnit shapes layouts typeSpec pinned declarations input = do
             unify fty b
           pure (CMk tid v fs', d)
         CTagEq tid v x -> do
-          (x', t) <- infer env x
+          (x', t) <- infer global env x
           rt<-resolve t
           d1 <- freshData separate 1
           if rt==Uniform then do
@@ -688,7 +682,7 @@ solveUnit shapes layouts typeSpec pinned declarations input = do
             unify t d
             pure (CTagEq tid v x',d1)
         CProj i x -> do
-          (x', a) <- infer env x
+          (x', a) <- infer global env x
           ra <- resolve a
           if ra==Uniform then do
             index<-markAs (Scalar Managed) (CInt (toInteger i))
@@ -708,15 +702,15 @@ solveUnit shapes layouts typeSpec pinned declarations input = do
         -- Establish its tagged result at each branch before their unrelated
         -- native layouts meet. Lets retain their original strict evaluation.
         CRequireRep UniformRep (CIf c a b) ->
-          infer env (CIf c (CRequireRep UniformRep a) (CRequireRep UniformRep b))
+          infer global env (CIf c (CRequireRep UniformRep a) (CRequireRep UniformRep b))
         CRequireRep UniformRep (CLet n a b) ->
-          infer env (CLet n a (CRequireRep UniformRep b))
+          infer global env (CLet n a (CRequireRep UniformRep b))
         CConvertRep {} -> err "unresolved conversion in representation input"
         CRequireRep rep value -> do
           let input=case (rep,value) of
                 (UniformRep,CMk tid variant fields)->CMk tid variant (map (CRequireRep UniformRep) fields)
                 _->value
-          (value',actual)<-infer env input
+          (value',actual)<-infer global env input
           expected<-repType separate rep
           converted<-coerce value' actual expected
           pure (converted,expected)
@@ -724,10 +718,10 @@ solveUnit shapes layouts typeSpec pinned declarations input = do
           let (f, as) = spineOf e
            in case f of
                 CVar n | M.notMember n env -> do
-                  (as', actualTys) <- mapAndUnzipM (infer env) as
+                  (as', actualTys) <- mapAndUnzipM (infer global env) as
                   names<-mapM (const freshName) as'
                   vars<-sequence (zipWith markAs actualTys (map CVar names))
-                  (target, converted, r) <- apply n vars actualTys
+                  (target, converted, r) <- apply (global n) vars actualTys
                   if converted==vars
                     then do
                       modify (\s->s {marks=foldr M.delete (marks s) vars})
@@ -828,9 +822,7 @@ solveUnit shapes layouts typeSpec pinned declarations input = do
               else case [c | k <- [1 :: Int ..], let c = stem ++ "$" ++ show k, M.notMember c pMap] of
                 (c : _) -> c
                 [] -> stem
-      ns <- mapM (const freshName) psOrig
-      b' <- rename (M.insert n target (M.fromList (zip psOrig ns))) bodyOrig
-      asT <- mapM (const fresh) ns
+      asT <- mapM (const fresh) psOrig
       rT <- fresh
       -- Checked output evidence is a contract on every instantiation, not
       -- only on the first one. (A concrete result does not prevent cloning.)
@@ -843,7 +835,7 @@ solveUnit shapes layouts typeSpec pinned declarations input = do
       modify
         ( \s ->
             (registerInstance n key target s)
-              { progDefs = M.insert target (ns, b') (progDefs s),
+              { progDefs = M.insert target (psOrig, bodyOrig) (progDefs s),
                 sigs = M.insert target (asT, rT) (sigs s)
               }
         )
