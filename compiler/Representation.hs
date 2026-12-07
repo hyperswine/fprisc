@@ -28,7 +28,7 @@ module Representation
 import Control.Monad (foldM, forM, forM_, mapAndUnzipM, replicateM_, unless, when, zipWithM_)
 import Control.Monad.State.Strict
 import Core.Identity (freshLocalName)
-import Core.Syntax (Core (..), Name, Prog, spineOf, traverseCoreChildren)
+import Core.Syntax (Core (..), Name, Prog, spineOf, representationNode, traverseCoreChildren)
 import Data.List (intercalate, isPrefixOf)
 import qualified Data.Map.Strict as M
 import qualified Data.Set as S
@@ -368,6 +368,8 @@ solveUnit shapes layouts typeSpec pinned constructors (UniformBoundary.EntryPlan
               unless ((sourceUniform || targetUniform) && compatible) (lift (Left why))
               constructOrConvert expression actual expected
 
+    occurrence expression = (\key -> CRepOccurrence key expression) <$> freshId
+
     markAs ty expression=do
       modify (\s->s {marks=M.insert expression ty (marks s)})
       pure expression
@@ -375,7 +377,7 @@ solveUnit shapes layouts typeSpec pinned constructors (UniformBoundary.EntryPlan
     -- Build a value directly in its destination field layout. Evaluate all
     -- source fields once, in order, before promoting any of them; allocating
     -- conversions must not move ahead of a later field's observable effect.
-    constructOrConvert expression actual expected=case expression of
+    constructOrConvert expression actual expected=case representationNode expression of
       CMk tid variant values->do
         source<-resolve actual;target<-resolve expected
         fs<-gets fields
@@ -387,7 +389,7 @@ solveUnit shapes layouts typeSpec pinned constructors (UniformBoundary.EntryPlan
                 names<-mapM (const freshName) values
                 vars<-sequence (zipWith markAs from (map CVar names))
                 converted<-sequence (zipWith3 coerce vars from to)
-                node<-markAs expected (CMk tid variant converted)
+                node<-occurrence (CMk tid variant converted) >>= markAs expected
                 foldM (\body (name,value)->markAs expected (CLet name value body)) node
                   (reverse (zip names values))
               _->defer
@@ -603,7 +605,8 @@ solveUnit shapes layouts typeSpec pinned constructors (UniformBoundary.EntryPlan
             d<-freshData separate tid
             inst<-dataInstance d
             forM_ (zip [0..] types) $ \(i,t)->field (tid,inst,variant,i) >>= unify t
-            pure (CMk tid variant values,d)
+            node<-occurrence (CMk tid variant values)
+            pure (node,d)
       (e', t) <- case e of
         CInt _ -> pure (e, Scalar Managed)
         CStr _ -> pure (e, Text)
@@ -617,7 +620,7 @@ solveUnit shapes layouts typeSpec pinned constructors (UniformBoundary.EntryPlan
               -- instance: a `Nil` shared across two containers of one nominal
               -- type would otherwise make `List Int` and `List Word` meet and
               -- merge, which is exactly the case C2 must keep apart.
-              Just ([], CMk tid _ []) -> do
+              Just ([], body) | CMk tid _ [] <- representationNode body -> do
                 d <- freshData separate tid
                 pure (CVar n, d)
               _ -> do
@@ -676,6 +679,7 @@ solveUnit shapes layouts typeSpec pinned constructors (UniformBoundary.EntryPlan
           infer global env (CIf c (CRequireRep UniformRep a) (CRequireRep UniformRep b))
         CRequireRep UniformRep (CLet n a b) ->
           infer global env (CLet n a (CRequireRep UniformRep b))
+        CRepOccurrence {} -> err "unexpected occurrence in representation input"
         CConvertRep {} -> err "unresolved conversion in representation input"
         CRequireRep rep value -> do
           (value',actual)<-inferValue (rep==UniformRep) global env value

@@ -246,7 +246,7 @@ uniformEntries = do
       solveCalls body=R.solveUnit M.empty M.empty True (S.singleton "identity") stubs (plan {Uniform.entryBodies=withMain body})
       (exposed,_,_)=right (solveCalls (box (call "identity" [word 3])))
   check "saturated constructors expose nested worker calls during inference"
-    (case snd (exposed M.! "main") of CMk 19 0 [arg]->"$uniform.raw.identity" `elem` freeVars arg; _->False)
+    (case representationNode (snd (exposed M.! "main")) of CMk 19 0 [arg]->"$uniform.raw.identity" `elem` freeVars arg; _->False)
   refused "a shadowing let prevents constructor exposure" "indirect calls" $
     solveCalls (CLet "Box" (box (word 3)) (box (CVar "Box")))
   refused "an overapplied constructor cannot call its saturated result" "indirect calls" $
@@ -429,6 +429,23 @@ scalarStorage = do
         check "constructor lowering uses the owning entry's storage choice"
           (hasBox boxed && not (hasBox scalar))
   mapM_ checkTwins [("a","b"),("b","a")]
+  let checkOccurrences order = do
+        let use layout = CRequireRep (LayoutRep layout) constructor
+            program = M.singleton "main" ([],foldr (CLet "unused" . use) (CInt 0) order)
+            (solved,facts,_) = right (R.solveDirect 0 storage True S.empty M.empty program)
+            layoutsInOrder (CLet _ rhs rest) =
+              valueScalar (expressionFacts facts M.! "main" M.! rhs) : layoutsInOrder rest
+            layoutsInOrder _ = []
+            (physical,_) = right (Arc.lowerArcWithLayouts storage True S.empty M.empty M.empty program)
+            countBoxes (CMk 42 0 _) = 1 :: Int
+            countBoxes (CLet _ a b) = countBoxes a + countBoxes b
+            countBoxes (CApp f a) = countBoxes f + countBoxes a
+            countBoxes _ = 0
+        check "identical constructor occurrences in one entry use their own storage"
+          (layoutsInOrder (snd (solved M.! "main")) == map (\layout -> if layout=="word" then Just (42,0) else Nothing) order
+           && countBoxes (snd (physical M.! "main")) == length (filter (=="heap") order)
+           && not ("CRepOccurrence" `isInfixOf` show physical))
+  mapM_ checkOccurrences [["word","heap"],["heap","word"],["heap","word","heap"]]
   refused "recursive scalar authority" "cyclic scalar layout"
     (R.solveDirect 0 (M.singleton "wrapper" (ScalarLayoutDef 40 0 wrapper)) True S.empty M.empty M.empty)
   refused "managed scalar authority" "managed payload"

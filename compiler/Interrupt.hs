@@ -5,7 +5,7 @@
 module Interrupt
   (checkInterruptWithProducts, checkRawUnitWithProducts,
    checkLoweredProducts) where
-import Core.Syntax (Core(..), Prog, spineOf)
+import Core.Syntax (Core(..), Prog, spineOf, representationNode)
 import Representation (primitiveShape)
 import Representation.Types (ValueFacts(..),productOwners,productParts,productFields)
 import Core.Syntax (ProductMarker(..),productMarker)
@@ -48,7 +48,7 @@ checkRawUnitWithProducts facts pinned prog =
 -- Uncalled constructor stubs may be present in every unit. An exported stub
 -- is callable from outside, so it must satisfy the raw contract as a root.
 rawRoots :: S.Set String -> Prog -> [String]
-rawRoots pinned prog = [n | (n,(ps,b))<-M.toList prog, S.member n pinned || not (isStub ps b)]
+rawRoots pinned prog = [n | (n,(ps,b))<-M.toList prog, S.member n pinned || not (isStub ps (representationNode b))]
   where
     isStub ps (CMk _ _ fs) = fs == map CVar ps
     isStub _ _ = False
@@ -73,7 +73,7 @@ checkFrom definitions what allowedPrim prog roots = roots <$ foldM visit S.empty
       where
         walk seen e | Just shape<-(M.lookup e facts >>= valueProduct),or (productOwners shape) =
           bad "owned-reference products are not admitted here"
-        walk seen e = case e of
+        walk seen e = case representationNode e of
           -- `error "literal"`: a static, non-returning panic through a rodata
           -- string -- no allocation, so it is admitted where nothing else
           -- string-shaped is
@@ -178,6 +178,7 @@ checkLoweredProducts handler contracts roots prog = evalStateT (mapM_ visit root
           Just _->bad "invalid private product marker arity"
           Nothing->invoke env name args
         _->bad "indirect application is not admitted after product lowering"
+      CRepOccurrence {}->bad "unconsumed representation occurrence"
       CRequireRep {}->bad "unconsumed representation requirement"
       CConvertRep {}->bad "unresolved representation conversion"
       CLam {}->bad "lambda survived product lowering"

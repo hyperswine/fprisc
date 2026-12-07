@@ -150,12 +150,12 @@ checkRepresentations=do
       (_,listFacts,listDeclined)=right (Representation.solveDirect 0 M.empty True mempty M.empty listProg)
       listKinds=M.map Rep.valueKind (M.unions (M.elems (Rep.expressionFacts listFacts)))
       wordFields=[k | (Core.CApp (Core.CVar "I64.trunc") _,k)<-M.toList listKinds]
-      nominalTids=[tid | (Core.CMk tid _ _, _)<-M.toList listKinds]
+      nominalTids=[tid | expr<-M.keys listKinds, Core.CMk tid _ _<-[Core.representationNode expr]]
   -- The two instances stay apart through the per-instance field table, not
   -- through a synthetic runtime type id: every walker in runtime.c recognises
   -- a List by its nominal tid, so a synthetic id is C1 piece 2 work.
   check "disjoint List Int and List I64 instances specialize without merging"
-    (null listDeclined && wordFields==[Rep.RawWord] && all (==2) nominalTids)
+    (null listDeclined && wordFields==[Rep.RawWord] && not (null nominalTids) && all (==2) nominalTids)
   -- Two cells of one list must agree; the source checker owns element
   -- homogeneity, so the representation check is exercised where two instances
   -- really meet: the two arms of one branch.

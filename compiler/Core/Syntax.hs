@@ -4,7 +4,7 @@
 {-# LANGUAGE LambdaCase #-}
 -- The native Core syntax and lexical queries, independent of parsing/inference.
 -- Constructor order and Binary encoding remain compatible with FPRISC.Core.
-module Core.Syntax (Name, Core(..), Prog, traverseCoreChildren, substituteCore, occurs, freeVars, assumptionText, isAssumption, withoutAssumptions,
+module Core.Syntax (Name, Core(..), Prog, representationNode, traverseCoreChildren, substituteCore, occurs, freeVars, assumptionText, isAssumption, withoutAssumptions,
   ProductMarker(..), productMarker, packName, valueName, spineOf, floatLitBits
 ) where
 import Representation.Contract (Rep)
@@ -32,9 +32,15 @@ data Core
   | CErr String
   | CRequireRep Rep Core -- checked requirement, consumed by ARC inference
   | CConvertRep Int Core -- deferred conversion, resolved before ownership lowering
+  | CRepOccurrence Int Core -- identity assigned during inference, consumed by ownership lowering
   deriving (Show, Eq, Ord, Generic, NFData, Binary)
 
 type Prog = M.Map Name ([Name], Core)
+
+-- Inspect the operation while keeping the original occurrence for evidence lookup.
+representationNode :: Core -> Core
+representationNode (CRepOccurrence _ value) = value
+representationNode value = value
 
 -- Visit immediate operands in evaluation order. The names at an operand
 -- are the binders introduced by its parent and visible in that operand.
@@ -52,6 +58,7 @@ traverseCoreChildren visit e = case e of
   CProj i a -> CProj i <$> walk a
   CRequireRep r x -> CRequireRep r <$> walk x
   CConvertRep k x -> CConvertRep k <$> walk x
+  CRepOccurrence k x -> CRepOccurrence k <$> walk x
   CErr _ -> pure e
   where walk = visit []
 
@@ -111,6 +118,7 @@ occurs x = \case
   CTagEq _ _ e -> occurs x e
   CRequireRep _ e -> occurs x e
   CConvertRep _ e -> occurs x e
+  CRepOccurrence _ e -> occurs x e
   CProj _ e -> occurs x e
   _ -> False
 
@@ -130,6 +138,7 @@ freeVars e = walk S.empty e []
       CTagEq _ _ x -> walk bound x rest
       CRequireRep _ x -> walk bound x rest
       CConvertRep _ x -> walk bound x rest
+      CRepOccurrence _ x -> walk bound x rest
       CProj _ x -> walk bound x rest
       _ -> rest
 

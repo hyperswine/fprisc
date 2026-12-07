@@ -35,7 +35,7 @@ arcExterns = M.fromList $ [("$arc.retain",1),("$arc.release",1),("$arc.setLayout
 
 -- Bump when ownership lowering or its runtime ABI changes: keys unit caches.
 arcRev :: Int
-arcRev = 30
+arcRev = 31
 
 lowerArc :: M.Map String Int -> Prog -> Either String Prog
 lowerArc = lowerArcWith M.empty

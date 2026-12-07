@@ -723,3 +723,21 @@ word. The regression now requires the scalar entry to return its payload and
 the heap entry to allocate its constructor under both names. CorePipeline and
 RepresentationSpecialization passed. Within a single definition, expression
 facts are still keyed by structural Core.
+
+### Constructor occurrences within a definition
+
+ARC revision 31 assigns a representation occurrence ID when inference creates
+a constructor, including constructors rebuilt for a conversion boundary.
+Each use can then acquire its own scalar, product or heap layout. Source
+admission reads the identified occurrence and physical lowering consumes it.
+
+A regression puts identical constructor expressions in the same function
+with alternating checked scalar and heap requirements. It failed on
+672e4352. It checks the layout of each binding, the number of physical heap
+constructors and the absence of occurrence markers in the physical program.
+Other expression kinds still use structural evidence keys.
+
+A separate differential compared the full physical output or refusal for
+1,920 generated units in each mode against 672e4352. All matched. Owned
+mode admitted 1,008 and raw mode admitted 276. The binary encoding of a
+fixture covering all thirteen pre-existing Core constructors also matched.

@@ -223,7 +223,7 @@ lowerEntry instrument prog facts entries primitives (name,(ps,body)) = do
     eval env expr k = case shapeOf expr of
       Just shape -> productE shape env expr k
       Nothing -> ordinary env expr k
-    productE shape env expr k = case expr of
+    productE shape env expr k = case representationNode expr of
       CVar n | Just value<-M.lookup n env -> case value of
         Packet actual fields | actual==shape -> clonePacket shape fields k
         _ -> bad "local value lost its checked product shape"
@@ -254,7 +254,7 @@ lowerEntry instrument prog facts entries primitives (name,(ps,body)) = do
         _ -> bad "nullary call result has a different product shape"
       _ -> bad "unsupported checked product expression"
 
-    ordinary env expr k = case expr of
+    ordinary env expr k = case representationNode expr of
       CVar n -> case M.lookup n env of
         Just (One v) -> if owned expr then bind (call "$arc.retain" [v]) (k . One) else k (One v)
         Just (Packet shape fields) -> clonePacket shape fields k
@@ -299,6 +299,7 @@ lowerEntry instrument prog facts entries primitives (name,(ps,body)) = do
         bind (CTagEq tid variant v) $ \r -> k (One r) >>= releaseValue obj (One v)
       CApp {} -> callValue env expr k
       CErr _ -> pure expr
+      CRepOccurrence {} -> bad "nested representation occurrence"
       CRequireRep {} -> bad "unconsumed representation requirement"
       CConvertRep {} -> bad "unresolved representation conversion"
       CLam {} -> bad "lambda survived lifting"
