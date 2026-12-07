@@ -3,7 +3,7 @@
 import Compiler.VectorLayout (VectorBuilder(..), builderRuntimeName)
 import qualified Core.VectorRead as Read
 import Codegen.Policy
-import Codegen (emitNativeUnit, NativeInput(..), Emission (..), TypedUse (..), NativeMode (..), NativeBackend (..), Granularity (..), Target (..), rv64, foreignEntries)
+import Codegen (emitNativeUnit, NativeInput(..), Emission (..), TypedUse (..), NativeMode (..), NativeBackend (..), Target (..), rv64, foreignEntries)
 import Codegen.IR (Width (..))
 import qualified Codegen.IR as I
 import Codegen.Target.A64 (ObjectFormat(ELF),HartAccess(HartX28))
@@ -391,7 +391,7 @@ main = do
   -- from nothing else: with lowerings handed over, a function that has none
   -- is a compiler error; with none handed over (`Nothing`), the program is
   -- Core to lower as it is.
-  let mode = NativeMode PerFunction "typed-probe" (Just (DirectRV W64 HartTp)) False noTune False True False False
+  let mode = NativeMode "typed-probe" (Just (DirectRV W64 HartTp)) False noTune False True False False
       target = rv64 {tgtNative = mode}
       prog = M.singleton "pick" (["n"], pickErased)
       typedOf = Typed.prepareFn (tgtPolicy target) layout prog M.empty

@@ -3,7 +3,7 @@
 -- Compatibility spellings remain at this boundary, not in backend passes.
 module Compiler.Options
   (CompilerOptions(..), CodegenOptions(..), NativeOptions(..), DiagnosticOptions(..), DriverOptions(..),
-   Granularity(..), OptionError(..), parseCompilerOptions, readCompilerOptions,
+   OptionError(..), parseCompilerOptions, readCompilerOptions,
    renderOptionError, nativeOptionFlags, optimizationFlags, vectorOptionFlags,
    codegenCacheIdentity, disableInlining) where
 import Data.Bits (xor)
@@ -13,12 +13,8 @@ import System.Environment (getEnvironment)
 import System.Exit (exitFailure)
 import System.IO (hPutStrLn,stderr)
 
--- Diagnostic selection granularity; CLI emission always requires complete
--- native coverage. Refusals never select another generator.
-data Granularity = WholeUnit | PerFunction deriving (Eq,Show)
 data NativeOptions = NativeOptions
-  { nativeGranularity :: Granularity,
-    nativeSelfLoops :: Bool, nativeForwardParams :: Bool, nativeShallowStack :: Bool,
+  { nativeSelfLoops :: Bool, nativeForwardParams :: Bool, nativeShallowStack :: Bool,
     nativeEntryArgs :: Bool, nativeSplitEntry :: Bool, nativeShrinkWrap :: Bool,
     nativeFpPool :: Bool, nativeLinkPairs :: Bool,
     -- C9 stage 1 on hosted x86-64 (docs/perf/2026-11-17-REGALLOC-DESIGN.md):
@@ -66,15 +62,13 @@ data OptionError = RetiredBackend | UnknownBackend String deriving (Eq,Show)
 
 parseCompilerOptions :: (String -> Maybe String) -> Either OptionError CompilerOptions
 parseCompilerOptions env = do
-  granularity<-case env "FPR_TYPED_IR_BACKEND" of
-    Nothing->Right PerFunction
-    Just s | s `elem` ["","mixed"]->Right PerFunction
-    Just "1"->Right WholeUnit
+  case env "FPR_TYPED_IR_BACKEND" of
+    Nothing -> Right ()
+    Just s | s `elem` ["","mixed","1"] -> Right ()
     Just s | s `elem` ["legacy","0","off"]->Left RetiredBackend
     Just s->Left (UnknownBackend s)
   let native=NativeOptions
-        { nativeGranularity=granularity,
-          nativeSelfLoops=on "FPR_TYPED_IR_SELF_LOOPS", nativeForwardParams=yes "FPR_TYPED_IR_FORWARD_PARAMS",
+        { nativeSelfLoops=on "FPR_TYPED_IR_SELF_LOOPS", nativeForwardParams=yes "FPR_TYPED_IR_FORWARD_PARAMS",
           nativeShallowStack=yes "FPR_TYPED_IR_SHALLOW_STACK", nativeEntryArgs=yes "FPR_TYPED_IR_ENTRY_ARGS",
           nativeSplitEntry=yes "FPR_TYPED_IR_SPLIT_ENTRY", nativeShrinkWrap=yes "FPR_TYPED_IR_SHRINK_WRAP",
           nativeFpPool=on "FPR_TYPED_IR_FP_POOL", nativeLinkPairs=on "FPR_TYPED_IR_LINK_PAIRS",
@@ -117,7 +111,7 @@ readCompilerOptions = do
 
 renderOptionError :: OptionError -> String
 renderOptionError RetiredBackend = "error: the legacy backend has been retired on every target; unset FPR_TYPED_IR_BACKEND or select mixed or 1"
-renderOptionError (UnknownBackend value) = "FPR_TYPED_IR_BACKEND="++value++": expected mixed (per function, the default), 1 (whole units) "
+renderOptionError (UnknownBackend value) = "FPR_TYPED_IR_BACKEND="++value++": expected mixed or 1"
 
 -- CLI and environment combine before either lowering or unit-cache identity.
 disableInlining :: Bool -> CompilerOptions -> CompilerOptions
@@ -129,7 +123,7 @@ disableInlining disabled options = options {codegenOptions=cg {cgInline=cgInline
 -- FP pooling is target-dependent; the run cache conservatively records it.
 nativeOptionFlags :: Bool -> NativeOptions -> String
 nativeOptionFlags fpAvailable n =
-  (if nativeGranularity n==PerFunction then "mixed" else "")
+  "mixed"
   ++ flag (fpAvailable && nativeFpPool n) "-fpregs"
   ++ flag (not (nativeSelfLoops n)) "-noloops"
   ++ flag (nativeShallowStack n) "-shallow"

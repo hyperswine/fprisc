@@ -3,7 +3,7 @@
 import Codegen
 import qualified Codegen.Kernel as K
 import qualified Codegen.Kernel.Plan as Plan
-import Codegen.Summary (summarize)
+import Codegen.Summary (summarize,summaryFn)
 import Codegen.Kernel.Row (mapCalls)
 import qualified Codegen.IR as I
 import Compiler.DataLayout (Kind(..))
@@ -38,8 +38,8 @@ main = do
       sub=I.Instr (value 2) (I.OArithVal Sub (vid 0) (vid 1))
       child=fun "child" [tick,sub] (I.TRet (vid 2))
       parent=fun "parent" [tick] (I.TTailCall (callee "child") [vid 1,vid 0])
-      simd fn=K.simdCallback True 7 KI
-        (K.kernelCallbacks (M.fromList [("parent",fn),("child",child)])) "parent" 1
+      simd fn=let inputs=M.fromList [("parent",summarize fn),("child",summarize child)]
+              in K.simdCallback True 7 KI (M.map summaryFn (K.kernelCallbackSummaries inputs)) "parent" 1
       noExpr=fun "parent" [tick,sub] (I.TRet (vid 0))
       extra=fun "parent" [tick,sub,I.Instr (value 3) (I.OArithVal Add (vid 0) (vid 1))] (I.TRet (vid 3))
   unless (simd parent == Just (K.SInt Sub K.SLane (K.SCapture 0),1) &&
@@ -138,7 +138,7 @@ main = do
   unless (foldPlan columns M.empty (CLet "+" (CInt 0) sumCall) == Nothing) $
     error "a locally shadowed operator cannot be admitted as primitive arithmetic"
   forM_ [DirectA64 ELF HartX28, DirectX64 ELF, DirectX64 MachO, DirectRV W64 HartTp, DirectRV W32 HartTp] $ \backend -> do
-    let mode = NativeMode WholeUnit "kernel-probe" (Just backend) False noTune False True False False
+    let mode = NativeMode "kernel-probe" (Just backend) False noTune False True False False
         base = case backend of DirectRV W32 _ -> rv32 {tgtPolicy=m2Policy {polProfile=Rv32}}; _ -> rv64
         target = base {tgtNative=mode}
         -- hand-built Core has no checked interface: state inc's kinds
@@ -147,7 +147,7 @@ main = do
         out = emit program
     unless (null (emNativeNames out) && any ((=="opaque") . fst) (emRefusals out))
       (error "probe failed to force whole-unit refusal")
-    unless (null (emNativeNames out) && not ("fpr_vspec_map_inc:" `isInfixOf` unlines (emNative out)))
+    unless (null (emNative out) && null (emData out) && null (emInstructionReports out))
       (error ("refused whole unit unexpectedly emitted a kernel: " ++ show backend))
     let supported=emit (M.delete "opaque" program)
     unless (null (emRefusals supported) && "fpr_vspec_map_inc:" `isInfixOf` unlines (emNative supported))

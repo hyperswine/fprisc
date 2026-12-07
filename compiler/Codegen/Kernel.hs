@@ -1,10 +1,10 @@
 -- Column kernels are ordinary typed CFGs. No target registers or assembly
 -- enter this module. The only memory operations follow descriptor guards;
 -- the hosted/loaded-app profiles have non-moving storage across safepoints.
-module Codegen.Kernel (CallbackInlining(..), Kernel(..), Stage(..), ElementOp(..), RecordKernel(..), RecordOp(..), RowCall(..), RowArg(..), MapAsKernel(..), SimdExpr(..), kernelCallbacks, simdCallback, sumCallback, lowerKernel, lowerRecordKernel, lowerMapAsKernel, kernelSummary, recordKernelSummary, mapAsKernelSummary) where
+module Codegen.Kernel (CallbackInlining(..), Kernel(..), Stage(..), ElementOp(..), RecordKernel(..), RecordOp(..), RowCall(..), RowArg(..), MapAsKernel(..), SimdExpr(..), kernelCallbackSummaries, simdCallback, sumCallback, lowerKernel, lowerRecordKernel, lowerMapAsKernel, kernelSummary, recordKernelSummary, mapAsKernelSummary) where
 
 import Codegen.IR
-import Codegen.Summary (Summary, summarize, summaryFn)
+import Codegen.Summary (Summary, summarize, carry, summaryFn)
 import Codegen.InlineCalls (inlineGeneratedCalls)
 import Codegen.Target.Common (mangleName, halCallee)
 import Codegen.Placement (fuelTick)
@@ -27,8 +27,8 @@ kindByteOf k = case k of KI -> intKind; KD -> f64Kind; KS -> f32Kind; KB -> 0
 callbackSymbol :: Name -> String
 callbackSymbol n = "fpr_tkfn_" ++ mangleName n
 
-kernelCallbacks :: Program -> Program
-kernelCallbacks program = M.map convert program
+kernelCallbackSummaries :: M.Map Name Summary -> M.Map Name Summary
+kernelCallbackSummaries program = M.map (\facts -> carry facts (convert (summaryFn facts))) program
   where
     callee c | calleeKind c == Local, M.member (calleeName c) program = c {calleeKind = Generated (callbackSymbol (calleeName c))}
              | otherwise = c

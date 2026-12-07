@@ -15,7 +15,7 @@ main=do
   require (oCallables (parseCompileArguments ["--callables","module.fpr","out.s"])==Just "summary") "callable report flag missing"
   require (oCallables (parseCompileArguments ["module.fpr","out.s"])==Nothing) "callable analysis enabled by default"
   let baseline=identity []
-  forM_ [[],[("FPR_TYPED_IR_BACKEND","")],[("FPR_TYPED_IR_BACKEND","mixed")],
+  forM_ [[],[("FPR_TYPED_IR_BACKEND","")],[("FPR_TYPED_IR_BACKEND","mixed")],[("FPR_TYPED_IR_BACKEND","1")],
          [("FPR_NO_RECEIVE_TURNS","0")],[("FPR_NO_INLINE","unexpected")],
          [("FPR_TYPED_IR_SELF_LOOPS","1")]] $ \values ->
     require (identity values==baseline) ("default alias changes codegen identity: "++show values)
@@ -29,7 +29,7 @@ main=do
     ["PIPELINE_INLINE","REUSE","VEC_FUSE","VEC_SIMD","TRMC","TICK_BATCH","PAIR_RETURNS","FIELD_WORKERS","LOCAL_PRODUCTS","TYPE_SPEC","TYPED_CASE",
      "F64_INLINE","INLINE","VEC_PEEK","VEC_FAST","SPEC","INDEXED_MEMORY","RECEIVE_TURNS","LOOP_REGIONS","CALL_REGIONS","PERSISTENT_COPY_OUT"]]
     ++ [("FPR_TYPED_IR_"++name,value) | (name,value)<-
-      [("BACKEND","1"),("SELF_LOOPS","0"),("FP_POOL","0"),
+      [("SELF_LOOPS","0"),("FP_POOL","0"),
        ("SHALLOW_STACK","1"),("FORWARD_PARAMS","1"),("ENTRY_ARGS","1"),
        ("SPLIT_ENTRY","1"),("SHRINK_WRAP","1"),("LINK_PAIRS","0"),("LOOP_MOTION","1"),("EARLY_LOOPS","0"),("STRING_SCAN","0")]]) $ \value ->
     require (identity [value]/=baseline) ("missing cache control: "++show value)

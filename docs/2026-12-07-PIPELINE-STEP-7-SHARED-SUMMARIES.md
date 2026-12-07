@@ -428,3 +428,16 @@ definitions keep their home artifact. Dependency walks visit each reached
 name once, including in cyclic helper graphs. Region planning and validation
 use the same receive and management primitive lists and follow their callers
 through shared interfaces.
+
+### Native unit admission and callback summaries
+
+Every backend selects each function once. A refusal in either a function or
+a requested kernel withholds the unit's assembly, static data and resource
+reports. Diagnostics identify the actual refusals, including unbounded fuel
+segments. The accepted environment spellings for native selection (unset,
+`mixed` and `1`) share the default cache identity.
+
+The scalar pipeline and vector kernel conversion start from the same SSA
+function summary. Rewriting a callback for the generated calling convention
+reindexes its operands and retains flow facts when its control flow permits.
+Kernel verification still checks the converted callbacks.

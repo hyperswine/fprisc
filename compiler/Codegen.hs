@@ -6,13 +6,12 @@
 -- Static PAPs, constructor constants and module registries have a separate
 -- native data owner. Refusals are diagnostics; no text translator is retained.
 
-module Codegen (emitProgram, emitNativeUnit, NativeInput(..), TypedUse (..), Emission (..), NativeMode (..), NativeBackend (..), Granularity (..), externals, Target (..), rv64, rv32, codegenRev, productBackendWidth, foreignEntries, normalizesLiterals, planRewrites) where
+module Codegen (emitProgram, emitNativeUnit, NativeInput(..), TypedUse (..), Emission (..), NativeMode (..), NativeBackend (..), externals, Target (..), rv64, rv32, codegenRev, productBackendWidth, foreignEntries, normalizesLiterals, planRewrites) where
 -- NOTE: emitProgram's `spec` flag gates Vec.map/filter/fold loop
 -- specialization. All scalar backends support the shared saved-register
 -- convention; x64 uses its XMM shadow bank for s6..s11.
 
 import Modules (ModExport (..))
-import Compiler.Options (Granularity(..))
 
 import Control.Monad (when, unless)
 import Control.Monad.Writer.Lazy (WriterT, runWriterT, tell)
@@ -48,8 +47,6 @@ import Codegen.Dump (dumpFn)
 import Codegen.Eval (Outcome (..), Failure (..), Event (..), RV (..), evalProgramWidth)
 import Compiler.DataLayout (Kind(..))
 
-import Core.Syntax (Core (..), Prog, freeVars)
-import Core.Syntax (productMarker)
 import Core.Syntax
 import Core.Primitives (linkerSymbolPrefix, corePrims, primArities, entryTickName)
 import Core.Opt.Normalize (normalizePlan, indexedPlan)
@@ -102,8 +99,7 @@ data Target = Target
 data NativeBackend = DirectA64 ObjectFormat HartAccess | DirectX64 ObjectFormat | DirectQX64 | DirectRV Width RV.RVHart deriving (Show)
 
 data NativeMode = NativeMode
-  { nmGranularity :: Granularity,
-    nmTargetName :: String,
+  { nmTargetName :: String,
     nmBackend :: Maybe NativeBackend, -- Nothing: no native implementation for this requested target
     nmForwardParams :: Bool, -- preserve forwarding arguments only on entry slow paths
     nmTune :: Tune, -- the fib experiments (docs/2026-10-22-TYPED-IR-FIB.md)
@@ -148,7 +144,7 @@ rv32 = rv64 {tgtW=4,tgtName="rv32",tgtFloatInline=False,
   tgtNative=defaultMode (DirectRV W32 RV.HartTp)}
 
 defaultMode :: NativeBackend -> NativeMode
-defaultMode backend = NativeMode PerFunction "native" (Just backend) False noTune False True False False
+defaultMode backend = NativeMode "native" (Just backend) False noTune False True False False
 
 -- FPR_TYPED_IR: a report of the typed IR the emission lowered and
 -- simplified (docs/2026-10-20-TYPED-NATIVE-IR-PLAN.md): which functions
@@ -168,7 +164,7 @@ typedIrNotes (Just mode) policy emittedCount (LoweredIR input output removed fai
   ["typed-ir: coverage " ++ show (M.size simplified) ++ "/" ++ show emittedCount ++ " functions"]
     ++ ["typed-ir: " ++ n ++ " lowered (" ++ show (length (fnBlocks f)) ++ " blocks, " ++ show (sum (map (length . bInstrs) (fnBlocks f))) ++ " instructions"
           ++ maybe "" (\k -> ", " ++ show k ++ " removed by simplification") (M.lookup n removed) ++ ")" | (n, f) <- M.toList simplified]
-    ++ ["typed-ir: " ++ n ++ " fallback: " ++ r | (n, r) <- failures]
+    ++ ["typed-ir: " ++ n ++ " refused: " ++ r | (n, r) <- failures]
     ++ (if "dump" `elem` ws then concatMap (map ("typed-ir: | " ++) . lines . dumpFn) (M.elems simplified) else [])
     ++ (if "dumplowered" `elem` ws then concatMap (map ("typed-ir: lowered | " ++) . lines . dumpFn) (M.elems lowered) else [])
     ++ concatMap evalNote ws
@@ -198,27 +194,12 @@ typedIrNotes (Just mode) policy emittedCount (LoweredIR input output removed fai
 -- every CVar that is neither local, global, nor core prim: the assumed
 -- external symbol set (for reporting the HAL contract)
 externals :: M.Map String Int -> Prog -> [String]
-externals ext prog = S.toList (S.fromList (concat [go (S.fromList ps) b [] | (_, (ps, b)) <- M.toList prog]))
+externals ext prog = S.toAscList (S.filter runtimeName candidates)
   where
-    -- `env` is a Set and the result an accumulator: a list env made every
-    -- variable test cost the number of lets above it (a 16000-let body
-    -- spent a quarter of its compile here)
-    prims = S.fromList corePrims
-    go env e acc = case e of
-      CVar n
-        | S.member n env || M.member n prog || M.member n ext || S.member n prims -> acc
-        | linkerSymbolPrefix `isPrefixOf` n -> acc -- a linker symbol, not a runtime contract
-        | n == entryTickName || n == "$trmc.setTail" || n == "$reuse.fresh" -> acc -- internal lowering forms
-        | Just _ <- productMarker n -> acc
-        | otherwise -> n : acc
-      CApp a b -> go env a (go env b acc)
-      CLet x a b -> go env a (go (S.insert x env) b acc)
-      CIf a b c -> go env a (go env b (go env c acc))
-      CMk _ _ fs -> foldr (go env) acc fs
-      CTagEq _ _ x -> go env x acc
-      CProj _ x -> go env x acc
-      CLam ps b -> go (S.union (S.fromList ps) env) b acc
-      _ -> acc
+    candidates = programReferences prog S.\\ (M.keysSet prog <> M.keysSet ext <> S.fromList corePrims)
+    runtimeName n = not (linkerSymbolPrefix `isPrefixOf` n)
+      && n `notElem` [entryTickName, "$trmc.setTail", "$reuse.fresh"]
+      && not (isJust (productMarker n))
 
 -- Runtime entries for saturated primitive calls and first-class primitive
 -- values. Core primitives use fpr_prim_fn_/fpr_prim_obj_; foreign declarations
@@ -253,9 +234,8 @@ foreignEntries tgt =
 -- The native backend's selection over a unit's emitted functions: the
 -- typed-IR lowering, the verifier (a failure is a compiler error), then
 -- direct target selection per function.  A lowering refusal or a selection
--- refusal is a reported fallback; an invalid
--- selection, placement or layout is a compiler error.  Whole-unit
--- granularity turns one fallback into the unit's.
+-- refusal prevents publication of the unit. An invalid selection, placement
+-- or layout is a compiler error.
 emitNative :: Target -> NativeMode -> SymbolPolicy -> NativeBackend -> Summary -> Either String NativeFn
 emitNative tgt nm symbols backend = case backend of
   DirectA64 fmt hart -> emitFnA64WithSummary symbols (A64Config fmt hart (tgtPolicy tgt) exps (tgtWeak tgt) (nmSelfLoops nm) (nmForwardParams nm) (nmFramelessEntry nm) (nmTune nm))
@@ -282,7 +262,7 @@ type KernelInventory = WriterT ([(String,SpecPlan,Int)],[String]) (Cache.State P
 
 -- Each requested kernel resolves callbacks in the same unit that selected
 -- its sites. The map retains a local refusal and loads imported CFGs lazily.
-data KernelInputs = KernelInputs [(String,SpecPlan)] (String -> Either String Fn)
+data KernelInputs = KernelInputs [(String,SpecPlan)] (String -> Either String Summary)
 
 nativeSelect :: NativeInput -> Target -> Bool -> NativeMode -> ProductParameters -> M.Map String Int -> SymbolPolicy -> Prog -> Prog -> (KernelInputs, M.Map String NativeFn, [(String, String)], [String], [Heap.Equation], TypedUse, LoweredIR)
 nativeSelect source tgt spec nm products ext exps prog emitted =
@@ -291,25 +271,20 @@ nativeSelect source tgt spec nm products ext exps prog emitted =
     Right _ -> case nmBackend nm of
       Nothing -> ([], M.empty, [(n, "no typed-IR native backend for " ++ nmTargetName nm) | n <- M.keys emitted], [], [])
       Just backend ->
-        let results = shallowResults
-            -- the shallow-leaf policy (StackCheckShallow) applies only to
+        let -- the shallow-leaf policy (StackCheckShallow) applies only to
             -- functions C cannot enter: one whose static PAP the unit takes
             -- (OFunValue: fpr_apply* and the actor entry call it from C),
             -- a linkable symbol (other units take its PAP, the module
             -- table, library exports), main (the runtime's entry), and a
-            -- nullary definition keep the check. When any function of the
-            -- unit is not lowered here (a fallback), every entry keeps it.
+            -- nullary definition keep the check.
             -- The bound is in Codegen.Target.Common.shallowEntry.
             shallowOn = polStackCheck (tgtPolicy tgt) == StackCheckShallow
             checked = tgt {tgtPolicy = (tgtPolicy tgt) {polStackCheck = StackCheckEveryEntry}}
             entered =
               S.unions [S.fromList [v | b <- fnBlocks f, Instr _ (OFunValue v) <- bInstrs b] | f <- M.elems lowered]
                 <> symbolNames exps <> S.singleton "main" <> S.fromList [n | (n, (ps, _)) <- M.toList emitted, null ps]
-            resultsWith pick = [(n, emitNative (pick n) nm exps backend f) | (n, f) <- M.toList finalFacts]
-            perFunction = resultsWith (\n -> if shallowOn && S.member n entered then checked else tgt)
-            shallowResults
-              | shallowOn, not (null failures) || not (null [() | (_, Left _) <- perFunction]) = resultsWith (const checked)
-              | otherwise = perFunction
+            results = [(n, emitNative (if shallowOn && S.member n entered then checked else tgt) nm exps backend f)
+                      | (n,f) <- M.toList finalFacts]
             errors = [n ++ ": " ++ e | (n, Left e) <- results, "compiler error: " `isPrefixOf` e]
             refusals = [(n, e) | (n, Left e) <- results, not ("compiler error: " `isPrefixOf` e)]
             accepted = M.fromList [(n, nf) | (n, Right nf) <- results]
@@ -325,29 +300,13 @@ nativeSelect source tgt spec nm products ext exps prog emitted =
             nativeNote nf = "typed-ir-backend: " ++ nfName nf ++ " native (frame " ++ nfFrameDescription nf ++ ", native-insns-v1 segmax=" ++ bound (rSegMax (nfReport nf)) ++ " exittail=" ++ bound (rExitTail (nfReport nf)) ++ " ccalls=" ++ show (rCCalls (nfReport nf)) ++ ")"
             bound = maybe "UNBOUNDED" show
             unbounded = [n | polFuel (tgtPolicy tgt), (n, nf) <- M.toList accepted, rSegMax (nfReport nf) == Nothing]
+            reasons = declined ++ [(n, "native-insns-v1 is UNBOUNDED: a cycle without a safepoint") | n <- unbounded]
          in if not (null errors)
               then error ("typed-ir backend: " ++ intercalate "; " errors)
-              else case nmGranularity nm of
-                PerFunction ->
-                  ( kernelsOf accepted, accepted,
-                    declined ++ [(n, "native-insns-v1 is UNBOUNDED: a cycle without a safepoint") | n <- unbounded],
-                    ("typed-ir-backend: native " ++ show (M.size accepted) ++ "/" ++ show (M.size emitted) ++ " functions (per-function)")
-                      : map nativeNote (M.elems accepted) ++ ["typed-ir-backend: " ++ n ++ " fallback: " ++ r | (n, r) <- declined], heapFacts
-                  )
-                WholeUnit
-                  | null declined && null unbounded ->
-                      ( kernelsOf accepted, accepted, [],
-                        ("typed-ir-backend: native " ++ show (M.size accepted) ++ "/" ++ show (M.size emitted) ++ " functions (whole unit)")
-                          : map nativeNote (M.elems accepted), heapFacts
-                      )
-                  | otherwise ->
-                      let reasons = declined ++ [(n, "native-insns-v1 is UNBOUNDED: a cycle without a safepoint") | n <- unbounded]
-                          why = "whole-unit fallback: " ++ show (length reasons) ++ " of " ++ show (M.size emitted) ++ " functions declined"
-                       in ( [], M.empty,
-                            reasons ++ [(n, why) | n <- M.keys emitted, n `notElem` map fst reasons],
-                            ("typed-ir-backend: native 0/" ++ show (M.size emitted) ++ " functions (" ++ why ++ ")")
-                              : ["typed-ir-backend: " ++ n ++ " fallback: " ++ r | (n, r) <- reasons], []
-                          )
+              else (kernelsOf accepted, accepted, reasons,
+                    ("typed-ir-backend: native " ++ show (M.size accepted) ++ "/" ++ show (M.size emitted) ++ " functions")
+                      : map nativeNote (M.elems accepted) ++ ["typed-ir-backend: " ++ n ++ " refused: " ++ r | (n,r) <- reasons],
+                    heapFacts)
   where
     -- The ownership pass supplies named Core. Bind it once, before either
     -- callback admission or SSA lowering reads the prepared body.
@@ -366,7 +325,7 @@ nativeSelect source tgt spec nm products ext exps prog emitted =
     -- the same final rewrites and are lowered only if a kernel needs them.
     ready = ML.map (fmap rewrite) (ML.union (ML.map (Right . fst) inventory) homes)
     primitives = M.union kernelPrims (foreignEntries tgt)
-    bodies = ML.map (>>= flip lowerPrepared primitives) ready
+    bodies = ML.map (>>= fmap summarize . flip lowerPrepared primitives) ready
     results = ML.restrictKeys bodies (M.keysSet emitted)
     resolveCallback name = case M.lookup name bodies of
       Just outcome -> outcome
@@ -383,7 +342,7 @@ nativeSelect source tgt spec nm products ext exps prog emitted =
     -- its constructors, and a site's erased body reads a cell. A twin, or a
     -- function that calls one, is emitted from its typed lowering, and has
     -- to have one.
-    variantFns = M.keysSet (M.filterWithKey (\n (_, b) -> isVariantTwin n || any isVariantTwin (freeVars b)) emitted)
+    variantFns = M.keysSet (M.filterWithKey (\n body -> isVariantTwin n || any isVariantTwin (definitionReferences body)) emitted)
     variantMissing = if ownershipInput then variantFns else variantFns `S.difference` M.keysSet homes
     chooseKernel local expr = vectorPlanner (tgtFusion tgt) (checkedKinds prog products) columns callbacks local expr
     columns name index shape = case M.lookup name prog of
@@ -391,7 +350,7 @@ nativeSelect source tgt spec nm products ext exps prog emitted =
       Nothing -> M.empty
     supported plan = (tgtW tgt == 8 && tgtFloatInline tgt) || not (specUsesFloat callbacks plan)
     unplanned = M.keys (M.withoutKeys emitted typedNames)
-    (loweringFailures, lowered0)
+    (loweringFailures, initialFacts)
       | not (S.null variantMissing) = error ("typed-ir: variant returns without a typed lowering: " ++ intercalate ", " (S.toAscList variantMissing))
       | not ownershipInput && not (null unplanned) = error ("typed-ir: no typed lowering stands for: " ++ intercalate ", " unplanned)
       | otherwise = case M.mapEither id results of
@@ -452,7 +411,6 @@ nativeSelect source tgt spec nm products ext exps prog emitted =
         Nothing -> pure initial
         Just _ -> recheckSummaries initial inlinedFacts >>= flip recheckSummaries simplifiedFacts
       recheckSummaries reported finalFacts
-    initialFacts = M.map summarize lowered0
     inlinedFacts
       | polProfile policy == BuiltinArc || (polProfile policy `elem` [HostedBase, QosApp] && policyWidth policy == W64) =
           inlineSummaries callPolicy initialFacts
@@ -497,13 +455,15 @@ emitNativeUnit adapters source products imports tgt rvv spec exports ext symbols
       -- checked callback kinds for the vector planner (P2 bridge slice 5)
       (requests,nativeFns,failures,notes,heapFacts,typedUse,loweredIR) = nativeSelect source tgt spec nm products ext symbols templates emitted
       (kernels,kernelFailures,kernelNotes) = emitSpecs tgt rvv ext symbols templates requests
-      allFns = M.elems nativeFns ++ kernels
+      refusals = failures ++ kernelFailures
+      complete = null refusals
+      allFns = if complete then M.elems nativeFns ++ kernels else []
       strings = M.elems (M.fromList [(stringLabel str,str) | nf <- allFns,str <- nfStrings nf])
       floats = S.toList (S.fromList (concatMap nfBoxedFloats allFns))
       bigInts = S.toList (S.fromList (concatMap nfBigInts allFns))
       format = case nmBackend nm of Just (DirectA64 fmt _) -> fmt; Just (DirectX64 fmt) -> fmt; _ -> ELF
       frames = if tgtStackReport tgt then map nfStack allFns else []
-      stackProof = Stack.evidence (frames ++ adapters)
+      stackProof = Stack.evidence (if complete then frames ++ adapters else [])
       stackLines = Stack.evidenceLines stackProof (map Stack.frameSymbol frames)
       fnText = concatMap nfLines allFns ++ stackLines
       -- the ticks' register-saving slow path, once per unit that ticks
@@ -542,13 +502,13 @@ emitNativeUnit adapters source products imports tgt rvv spec exports ext symbols
               (S.fromList (concatMap nfNullaries allFns))
    in Emission
       { emNotes = kernelNotes ++ typedIrNotes (tgtTypedIr tgt) (tgtPolicy tgt) (M.size emitted) loweredIR ++ notes,
-        emNative = nativeText,
-        emNativeNames = M.keys nativeFns,
-        emHeapEquations = if tgtHeapProof tgt then heapFacts else [],
+        emNative = if complete then nativeText else [],
+        emNativeNames = if complete then M.keys nativeFns else [],
+        emHeapEquations = if complete && tgtHeapProof tgt then heapFacts else [],
         emInstructionReports = [(nfName f, nfReport f) | f <- allFns],
         emStackEvidence = stackProof,
-        emRefusals = failures ++ kernelFailures,
-        emData = dat,
+        emRefusals = refusals,
+        emData = if complete then dat else [],
         emTypedUse = typedUse }
 
 -- Explain the admission decision made at this site, including imported callbacks.
@@ -679,9 +639,9 @@ emitSpecs tgt rvv ext exps prog (KernelInputs requested resolveCallback) =
         let names = spClosure p <> S.fromList roots
             projected = M.mapWithKey (prepareCallback (tgtPolicy tgt) prog ext) extra
             required name = case M.lookup name projected of
-              Just body -> lowerPrepared body (foreignEntries tgt)
+              Just body -> summarize <$> lowerPrepared body (foreignEntries tgt)
               Nothing -> resolveCallback name
-        callbacks <- ML.map summarize . K.kernelCallbacks <$> traverse required (M.fromSet id names)
+        callbacks <- K.kernelCallbackSummaries <$> traverse required (M.fromSet id names)
         fn <- builder callbacks
         pure (fn,M.elems callbacks)
       prepared = [(pair,prepare pair) | pair <- requested]

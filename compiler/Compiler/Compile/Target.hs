@@ -144,8 +144,7 @@ buildTargetConfig opts codegen native diagnostic espHost heapBudget halAr contra
       }
 
     nativeMode = NativeMode
-      { nmGranularity = Options.nativeGranularity native,
-        nmTargetName = if x64 then "x64" else if a64 then "a64" else tgtName (oTarget opts),
+      { nmTargetName = if x64 then "x64" else if a64 then "a64" else tgtName (oTarget opts),
         nmBackend = if a64 && not qapp
                       then Just (DirectA64 (if a64mac then MachO else ELF) (if oBase opts then HartX28 else if a64mac then HartTlvMachO else HartTlsElf))
                       else if a64 && qapp
