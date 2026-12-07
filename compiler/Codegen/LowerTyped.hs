@@ -3,7 +3,7 @@
 -- Codegen.Expression emits their CFGs using the same rules as ownership Core.
 -- Pattern evaluation and failure order follow Core.Typed.Erase, with typed
 -- leaves and binder identities retained through planning.
-module Codegen.LowerTyped (lowerFn, EntryPlan(..), functionPlan, lowerRegionFn, Layout (..), Rewrites (..), FunctionBuilder, prepareFn, prepareRegionFn, visitKernels, lowerPrepared, prepareCallback, allRewrites, noRewrites) where
+module Codegen.LowerTyped (lowerFn, EntryPlan(..), functionPlan, lowerRegionFn, Layout (..), Rewrites (..), FunctionBuilder, PreparedFunction, preparedExpression, prepareFn, prepareRegionFn, visitKernels, lowerPrepared, prepareCallback, allRewrites, noRewrites) where
 
 import Compiler.DataLayout (tupWideBase, smallTupleLayouts)
 import Core.Opt.PairReturns (productWorkerWidth)
@@ -137,6 +137,9 @@ data Rewrites = Rewrites
 -- Emission supplies the target rewrites and the final primitive table.
 type FunctionBuilder = Rewrites -> Either String PreparedFunction
 data PreparedFunction = PreparedFunction [String] TE (TE -> M.Map String Prim -> Either String Fn)
+
+preparedExpression :: PreparedFunction -> ([String],TE)
+preparedExpression (PreparedFunction params body _) = (params,body)
 
 lowerPrepared (PreparedFunction _ body emit) = emit body
 

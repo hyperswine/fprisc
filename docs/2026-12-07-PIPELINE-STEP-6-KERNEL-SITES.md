@@ -229,3 +229,35 @@ and five matching refusals. Of 23 AArch64 corpus entries, 17 matched exactly
 and six changed only in the encoded interface revision. All 61 Cabal suites,
 32 native conformance cases, the RV64 vector reduction, ARC stress, static
 arena execution, QOS checkout sweep and compile allocation budgets passed.
+
+## Revision 304. Named scalar callbacks use their checked definitions
+
+The native compiler prepares each checked function once per emission. Scalar
+kernel admission, call-graph analysis and native lowering all use that prepared
+body, including for a callback defined in another artifact. The declared arity
+and checked raw-word signature must agree with the body. A missing requested
+owner fails explicitly. An unsupported scalar body declines specialization.
+
+A regression passes the planner a record-shaped import template and a checked
+integer callback. The checked body determines scalar eligibility and whether
+the kernel uses SIMD. A second regression checks that an integer pattern test
+retains its built-in equality even when the program declares its own equality
+function. The Core input still serves the ARC ownership program and the
+record-column transformations. Both input forms use the same scalar admission
+rules for calls, arity, dependencies and fusion safety.
+
+Writeback fusion now checks the map callback's input and result kinds against
+the element consumed by the fold. If that signature is absent or incompatible,
+the fold keeps the map as its operand. Previously only the fold callback's
+signature was required.
+
+Against b915e78e, 45 builds across five native targets had identical assembly
+and five retained the same refusal. In the 23-entry AArch64 corpus, 17 matched
+exactly and six differed only in the encoded interface revision. The vector
+simulation benchmark and swarm example also differed only in that revision.
+The independent RV32 and RV64 execution oracles each passed 700 scalar cases,
+1,500 record cases and the division trap. All 60 Cabal suites, 32 native
+conformance cases, RV64 vector reduction, ARC stress, compile budgets and
+the QOS checkout sweep passed. Static arena execution passed at 624 heap
+bytes and 448 stack bytes. Reducing either by 16 preserved the image and
+admission receipt and returned the expected refusal.

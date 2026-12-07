@@ -454,20 +454,19 @@ main = do
     (agrees (withSites (\bound e -> if S.member vecKey bound then sites bound e else Nothing)) reference)
   check "kernel sites: without them the plan keeps the vector operations"
     (fmap snd (planCore Typed.allRewrites layout scale) == Right (app "Vec.map" [CVar "double", app "Vec.map" [CVar "inc", CVar vecKey]]))
-  -- The template supplies eligibility information. Its owner's builder supplies
-  -- the native callback, even when the owner emits in a different artifact.
+  -- Imported scalar admission and emission share the prepared owner.
   let caller = scale {functionBody = mapOf "inc" (local vv)}
       callers = M.singleton "scale" (["v"], app "Vec.map" [CVar "inc", CVar "v"])
-      template = M.singleton "inc" (["x"], app "+" [CVar "x", CInt 1])
+      template = M.singleton "inc" (["x"], CMk 70 0 [CProj 0 (CVar "x")])
       kinds = withCheckedKinds [("inc", ["x"], ([Just KI], Just KI))] emptyProductParameters
       fromTyped = Typed.prepareFn (tgtPolicy target) layout (M.union callers template) M.empty
       emitBorrowed callbacks = emitTypedProductProgramWithImports
         (Just (M.insert "scale" (fromTyped caller) callbacks)) S.empty kinds S.empty template
         target False True [] M.empty (publicSymbols S.empty) S.empty callers
       borrowed k = emitBorrowed (M.singleton "inc" (fromTyped (Function "inc" [binder 51 "x" tInt] (int k))))
-      absent = emRefusals (emitBorrowed M.empty)
+  absent <- try (evaluate (length (emRefusals (emitBorrowed M.empty))))
   check "borrowed kernel callback requires a typed owner"
-    (any ((== "missing typed kernel callback: inc") . snd) absent)
+    (case absent of Left (ErrorCall why) -> "missing typed kernel callback: inc" `isInfixOf` why; Right _ -> False)
   check "changing the imported typed body changes native kernel emission"
     (null (emRefusals (borrowed 7)) && emNative (borrowed 7) /= emNative (borrowed 9))
   let simdTarget=target {tgtSimd=True,tgtNative=Just mode {nmBackend=Just (DirectA64 ELF HartX28)}}

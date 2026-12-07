@@ -60,6 +60,16 @@ main = do
           not (verifyProjected M.empty ["x"] ([KI],KB) floatTest)) $
     error "projected tag tests retain the arithmetic kind of their operand"
 
+  let key = P.KFact "x"
+      intMatch = P.PEqInt (P.PRef key) 0
+      templates = M.fromList [("match",(["v"],CInt 99)),("==",(["a","b"],CErr "source equality"))]
+      owners body = Vector.checkedCallbacks templates (M.singleton "match" (Right (["x"],body)))
+  unless (Vector.arithClosure (owners intMatch) ["match"] == Just (S.singleton "match")
+          && verifyProjected (Vector.scalarBodies (owners intMatch)) ["x"] ([KI],KB) intMatch
+          && not (verifyProjected M.empty ["x"] ([KB],KB) intMatch)
+          && Vector.arithClosure (owners (P.PStr "opaque")) ["match"] == Nothing) $
+    error "checked scalar admission must preserve intrinsic pattern tests and refuse unsupported owners"
+
   let app f = foldl CApp (CVar f)
       program = M.fromList
         [("opaque",([],CVar "hostValue")),

@@ -1,11 +1,11 @@
 {-# LANGUAGE LambdaCase #-}
 {-# LANGUAGE TupleSections #-}
-module Core.Opt.Vector (Callbacks, callbacksFor, callbackSource, scalarBodies, vecSpec, vectorPlanner, ColumnKinds, PlanCache, pipelinePlan, specUsesFloat, isGpuPairSum, arithClosure, planCapKinds) where
+module Core.Opt.Vector (Callbacks, callbacksFor, checkedCallbacks, callbackSource, scalarBodies, vecSpec, vectorPlanner, ColumnKinds, PlanCache, pipelinePlan, specUsesFloat, isGpuPairSum, arithClosure, planCapKinds) where
 import Codegen.IR (arityCeiling)
 import Control.Monad (guard)
 import Control.Monad.State.Strict (lift)
 import Control.Monad.Writer.Strict (WriterT, runWriterT, tell)
-import Core.LoweringPlan (TE(..),Key(KFact),substitutePlan)
+import Core.LoweringPlan (TE(..),Key(KFact),keyName,substitutePlan)
 import Core.Syntax
 import Core.Primitives
 import Core.Analysis
@@ -32,13 +32,29 @@ data Callbacks = Callbacks
     scalarBodies :: Bodies }
 
 callbacksFor :: Prog -> Callbacks
-callbacksFor prog = Callbacks prog plans (ML.map (fmap body) plans)
+callbacksFor prog = callbackCatalog prog (ML.map (projectDefinition prog) prog)
+
+-- Only bodies owned by this checked program may justify a scalar kernel.
+-- Keep every declaration in the catalog so a missing body still shadows
+-- a primitive. Projection is lazy, including for imported definitions.
+checkedCallbacks :: Prog -> M.Map Name (Either String ([Name],TE)) -> Callbacks
+checkedCallbacks prog owners = callbackCatalog prog (ML.mapWithKey project prog)
   where
-    plans = ML.map project prog
-    project (ps,b) = do
-      (plan,safe) <- projectWithSafety prog (S.fromList ps) b
-      pure (ps,plan,safe)
-    body (ps,plan,_) = (ps,projectedBody plan)
+    project name (params,_) = do
+      let def@(ps,_) = case M.lookup name owners of
+            Just (Right body) -> body
+            Just (Left why) -> error ("typed-ir: " ++ name ++ ": " ++ why)
+            Nothing -> error ("typed-ir: missing typed kernel callback: " ++ name)
+      guard (length params == length ps)
+      projectDefinition prog def
+
+callbackCatalog prog plans = Callbacks prog plans (ML.map (fmap body) plans)
+  where body (ps,plan,_) = (ps,projectedBody plan)
+
+projectDefinition :: ScalarInput e => Prog -> ([Name],e) -> Maybe ([Name],Projected,Bool)
+projectDefinition prog (ps,b) = do
+  (plan,safe) <- projectWithSafety prog (S.fromList ps) b
+  pure (ps,plan,safe)
 
 -- A bounded, same-element-kind scalar pipeline. Entry arguments are flattened
 -- outermost-first, just like source evaluation; stages execute innermost-first.
@@ -126,7 +142,7 @@ type PlanCache = M.Map CallbackKey (Maybe SpecPlan)
 vectorPlanner :: Site e => Bool -> CheckedKinds -> ColumnKinds -> Callbacks -> (Name -> Bool) -> e -> Cache.State PlanCache (Maybe (SpecPlan,[e]))
 vectorPlanner fusion checked fields callbacks local e = case if fusion then pipelinePlan checked callbacks local e else Nothing of
   Just result -> pure (Just result)
-  Nothing -> case specialSite fusion callbacks local e of
+  Nothing -> case specialSite fusion checked callbacks local e of
     Just (raw,args) -> pure ((,args) <$> typePlan checked fields callbacks Nothing raw)
     Nothing -> case callbackSite e of
       Just (op,key@(CallbackKey _ f caps _),args)
@@ -146,20 +162,21 @@ checkedCallbackPlan checked fields callbacks@(Callbacks prog _ _) (CallbackKey o
   (params,_) <- M.lookup f prog
   let arity = k + if op == Fold then 2 else 1
   guard (length params == arity && arity <= 8)
-  raw <- case op of
-    Map | k <= 1, Just mp <- recordMapPlan prog (if k == 0 then NoCapture else TupleCapture shape) f -> do
-      closure <- arithClosure callbacks [fn | (_,(_,body)) <- mvFields mp, fn <- S.toList (projectedCalls body)]
-      pure (SpecPlan RecordMap f False closure Nothing (Just mp) Nothing k Nothing)
-    Filter | k == 0, Nothing <- scalar -> do
-      (cs,ps,b,tv,cl) <- soaDualPred callbacks f
-      pure (SpecPlan RecordFilter f False cl (Just (cs,ps,b,tv)) Nothing Nothing 0 Nothing)
-    Fold | k == 0 -> planFold callbacks f
-         | Nothing <- scalar -> do
-             (cs,ps,b,tv,cl) <- soaDualCaps callbacks f k
-             pure (SpecPlan (ScalarOp Fold) f False cl (Just (cs,ps,b,tv)) Nothing Nothing k Nothing)
-    _ -> scalar
+  raw <- case planSpecCaps callbacks op f k of
+    Just scalar -> Just scalar
+    Nothing -> case op of
+      Map | k <= 1 -> do
+        mp <- recordMapPlan prog (if k == 0 then NoCapture else TupleCapture shape) f
+        closure <- arithClosure callbacks [fn | (_,(_,body)) <- mvFields mp, fn <- S.toList (projectedCalls body)]
+        pure (SpecPlan RecordMap f False closure Nothing (Just mp) Nothing k Nothing)
+      Filter | k == 0 -> do
+        (cs,ps,b,tv,cl) <- soaDualPred callbacks f
+        pure (SpecPlan RecordFilter f False cl (Just (cs,ps,b,tv)) Nothing Nothing 0 Nothing)
+      Fold -> do
+        (cs,ps,b,tv,cl) <- soaDualCaps callbacks f k
+        pure (SpecPlan (ScalarOp Fold) f False cl (Just (cs,ps,b,tv)) Nothing Nothing k Nothing)
+      _ -> Nothing
   typePlan checked fields callbacks shape raw
-  where scalar = planSpecCaps callbacks op f k
 
 -- A named callback's raw-word kinds come from its checked interface, once
 -- the kind checker (KernelKinds.verifyProjectedComponent) accepts the body under them.
@@ -229,8 +246,8 @@ typePlan checked fields callbacks captureShape p
       guard (verifyProjected (scalarBodies callbacks) ps sig (projectedBody b))
       pure sig
 
-specialSite :: Site e => Bool -> Callbacks -> (Name -> Bool) -> e -> Maybe (SpecPlan,[e])
-specialSite fusion callbacks@(Callbacks prog _ _) isLocal e = case siteSpine e of
+specialSite :: Site e => Bool -> CheckedKinds -> Callbacks -> (Name -> Bool) -> e -> Maybe (SpecPlan,[e])
+specialSite fusion checked callbacks@(Callbacks prog _ _) isLocal e = case siteSpine e of
   (Named "Vec.mapAs", [descriptor, fe, v])
     | (Site.Text layout,[]) <- siteSpine descriptor, (Named f, caps) <- siteSpine fe,
       okOp "Vec.mapAs", okFn f (length caps + 1), length caps + 1 <= 8 ->
@@ -249,6 +266,10 @@ specialSite fusion callbacks@(Callbacks prog _ _) isLocal e = case siteSpine e o
       okOp "Vec.map",
       okFn f 2,
       okFn g 1,
+      Just ([element],mapped) <- callbackKinds checked callbacks g,
+      element == mapped,
+      Just ([_,Just input],_) <- M.lookup f checked,
+      input == mapped,
       Just closure <- fusionClosure callbacks [f,g],
       floatWidthOf callbacks closure == Nothing ->
         Just (SpecPlan (WritebackFold g) f True closure Nothing Nothing Nothing 0 Nothing, [z, v])
@@ -257,31 +278,6 @@ specialSite fusion callbacks@(Callbacks prog _ _) isLocal e = case siteSpine e o
     okOp h = not (isLocal h) && M.notMember h prog
     okFn f n = not (isLocal f) && maybe False ((== n) . length . fst) (M.lookup f prog)
 
-planFold :: Callbacks -> String -> Maybe SpecPlan
-planFold callbacks f =
-  let scal = arithClosure callbacks [f]
-      fw = floatWidthOf callbacks (maybe S.empty id scal)
-      soa = soaDual callbacks f
-   in if scal == Nothing && soa == Nothing
-        then Nothing
-        else
-          Just
-            SpecPlan
-              { spOp = ScalarOp Fold,
-                spFn = f,
-                spScalar = scal /= Nothing,
-                spClosure = S.unions [maybe S.empty id scal, maybe S.empty (\(_, _, _, _, cl) -> cl) soa],
-                spSoa = (\(ks, ps, b, tv, _) -> (ks, ps, b, tv)) <$> soa,
-                spMv = Nothing,
-                spFloat = fw,
-                spCaps = 0,
-                spKinds = Nothing
-              }
-
--- a map/filter plan whose element function takes k scalar captures
--- ahead of the element.  Float closures decline: a raw float capture
--- carries no tag to check, so the entry guard could not tell it from
--- a pointer.
 planSpecCaps :: Callbacks -> ElementOp -> String -> Int -> Maybe SpecPlan
 planSpecCaps callbacks op f k = do
   cl <- arithClosure callbacks [f]
@@ -324,36 +320,79 @@ fusionClosure callbacks roots = do
 projectScalar :: Prog -> S.Set Name -> Core -> Maybe Projected
 projectScalar prog env expr = fst <$> projectWithSafety prog env expr
 
-projectWithSafety :: Prog -> S.Set Name -> Core -> Maybe (Projected,Bool)
+-- Core remains the input for ownership and rewritten record columns. Both
+-- inputs use one admission rule for binders, callees, arity and fusion.
+data ScalarNode e = Reference Key | Literal TE | NamedCall Name [e]
+                  | LetScalar Key e e | Choose e e e | TestTag Int e
+                  | TestInt e Integer | Failure String | Unsupported
+
+class ScalarInput e where
+  scalarNode :: e -> ScalarNode e
+
+instance ScalarInput Core where
+  scalarNode e = case e of
+    CVar n -> Reference (KFact n)
+    CInt n -> Literal (PInt n)
+    CMk 1 v [] -> Literal (boolean v)
+    CTagEq 1 v x -> TestTag v x
+    CIf c t f -> Choose c t f
+    CLet x a b -> LetScalar (KFact x) a b
+    CErr msg -> Failure msg
+    CApp {} | (CVar h,args) <- spineOf e -> NamedCall h args
+    _ -> Unsupported
+
+instance ScalarInput TE where
+  scalarNode e = case e of
+    PRef k -> Reference k
+    PInt _ -> Literal e
+    PBool _ -> Literal e
+    PMk 1 v [] -> Literal (boolean v)
+    PTag 1 v x -> TestTag v x
+    PEqInt x n -> TestInt x n
+    PIf c t f -> Choose c t f
+    PLet k a b -> LetScalar k a b
+    PErr msg -> Failure msg
+    PApp h args -> NamedCall h args
+    PCall h args -> call h args
+    _ -> Unsupported
+    where
+      call (PCall h prefix) rest = call h (prefix ++ rest)
+      call (PApp h prefix) rest = NamedCall h (prefix ++ rest)
+      call (PGlobal h) args = NamedCall h args
+      call _ _ = Unsupported
+
+boolean 0 = PBool False
+boolean 1 = PBool True
+boolean v = PMk 1 v []
+
+projectWithSafety :: ScalarInput e => Prog -> S.Set Name -> e -> Maybe (Projected,Bool)
 projectWithSafety prog env expr = do
   (body,(calls,safe)) <- runWriterT (go env expr)
   pure (Projected body calls,getAll safe)
   where
-    go :: S.Set Name -> Core -> WriterT (S.Set Name,All) Maybe TE
-    go scope e = case spineOf e of
-      (CVar h,args@(_:_))
+    go :: ScalarInput e => S.Set Name -> e -> WriterT (S.Set Name,All) Maybe TE
+    go scope e = case scalarNode e of
+      Reference k | S.member (keyName k) scope -> pure (PRef k)
+      Literal t -> pure t
+      TestTag v x -> PTag 1 v <$> walk x
+      TestInt x n -> flip PEqInt n <$> walk x
+      Choose c t f -> PIf <$> walk c <*> walk t <*> walk f
+      LetScalar k a b -> PLet k <$> walk a <*> go (S.insert (keyName k) scope) b
+      Failure msg -> tell (mempty,All False) >> pure (PErr msg)
+      NamedCall h args@(_:_)
         | S.member h scope -> lift Nothing
         | Just (ps,_) <- M.lookup h prog -> do
             guard (length ps == length args)
             tell (S.singleton h,mempty)
-            PApp h <$> traverse (go scope) args
-        | Just _ <- floatLitBits e -> PApp h <$> traverse (go scope) args
-        | h `elem` uPrims || h `elem` fPrims, Just 2 <- lookup h primArities,
-          length args == 2 -> do
+            PApp h <$> traverse walk args
+        | (h,length args) `elem` [("f64frombits",2),("f32frombits",1)], all intLiteral args ->
+            PApp h <$> traverse walk args
+        | h `elem` uPrims || h `elem` fPrims, length args == 2 -> do
             tell (mempty,All (h `elem` safePrimitives))
-            PApp h <$> traverse (go scope) args
-      _ -> case e of
-        CVar n | S.member n scope -> pure (PRef (KFact n))
-        CInt n -> pure (PInt n)
-        CMk 1 0 [] -> pure (PBool False)
-        CMk 1 1 [] -> pure (PBool True)
-        CMk 1 v [] -> pure (PMk 1 v [])
-        CTagEq 1 v x -> PTag 1 v <$> go scope x
-        CIf c t f -> PIf <$> go scope c <*> go scope t <*> go scope f
-        CLet x a b -> PLet (KFact x) <$> go scope a <*> go (S.insert x scope) b
-        -- Erasure loses the proof that a match fallback is unreachable.
-        CErr msg -> tell (mempty,All False) >> pure (PErr msg)
-        _ -> lift Nothing
+            PApp h <$> traverse walk args
+      _ -> lift Nothing
+      where walk = go scope
+    intLiteral e = case scalarNode e of Literal (PInt _) -> True; _ -> False
 
 planCapKinds :: SpecPlan -> [Kind]
 planCapKinds p = maybe (replicate (spCaps p) KI) (take (spCaps p) . fst) (spKinds p)
@@ -377,9 +416,6 @@ peel e = e
 -- column variable; the loop feeds those from per-column cursors and the
 -- tuple is never built.  Returns (used columns, ufn params, body, extra
 -- arithmetic closure needed by calls inside the body).
-soaDual :: Callbacks -> String -> Maybe ([Int], [String], Projected, (Int, Int), S.Set String)
-soaDual callbacks f = soaDualCaps callbacks f 0
-
 soaDualCaps :: Callbacks -> String -> Int -> Maybe ([Int], [String], Projected, (Int, Int), S.Set String)
 soaDualCaps callbacks@(Callbacks prog _ _) f k = do
   (params, body0) <- M.lookup f prog

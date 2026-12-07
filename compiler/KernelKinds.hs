@@ -52,6 +52,7 @@ usesPrimitive prims = go
       PRef k -> keyName k `elem` prims
       PIf c a b -> go c || go a || go b
       PLet _ a b -> go a || go b
+      PEqInt x _ -> go x
       PTag 1 _ x -> go x
       _ -> False
 
@@ -62,6 +63,7 @@ expr prog env e = case e of
   PInt _ -> pure (Known KI)
   PBool _ -> pure (Known KB)
   PMk 1 _ [] -> pure (Known KB)
+  PEqInt x _ -> do t <- check x; unify t (Known KI); pure (Known KB)
   PTag 1 _ x -> do t <- check x; unify t (Known KB); pure (Known KB)
   PLet k a b -> do t <- check a; expr prog (M.insert (keyName k) t env) b
   PIf c a b -> do

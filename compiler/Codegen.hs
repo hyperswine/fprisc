@@ -55,7 +55,7 @@ import Core.Opt.Normalize (normIn, indexedMemory)
 import Core.Opt.Vector
 import qualified Core.Opt.Vector.Site as Site
 import Core.Opt.Vector.Plan
-import Codegen.LowerTyped (FunctionBuilder, Rewrites (..), visitKernels, lowerPrepared, prepareCallback)
+import Codegen.LowerTyped (FunctionBuilder, PreparedFunction, preparedExpression, Rewrites (..), visitKernels, lowerPrepared, prepareCallback)
 import Core.LoweringPlan (TE)
 import Core.Typed.VariantReturns (isVariantTwin)
 import Core.Opt.ProductParameters
@@ -63,7 +63,7 @@ import Core.Opt.ProductParameters
 -- bump on ANY change to emitted code: it keys the build/units cache
 -- (a unit's content hash names its SOURCE, not its compilation)
 codegenRev :: Int
-codegenRev = 303 -- vector fusion checks the resolved projected callback graph
+codegenRev = 304 -- named scalar kernel callbacks are admitted from their checked plans
 -- 297: record-column callbacks use scoped native expression plans
 -- 296: vector kernels use the shared native CFG call splice; 295: checked native bodies own vector kernel selection and parameter scope; 294: preserve adjacent entry fuel ticks on all native targets; 293: record kernels distinguish capture layouts and require matching shapes in compositions; 292: fuel batching preserves a charge on every reachable cycle; 291: vector kernel callbacks use the original selected CFG or their checked home builder; 290: owned lists made on typed Core (Core.Typed.OwnedLists, a link stage before regions): a loop that hands `List.map f ps` to its own next turn gets twins `$worker.spine.{loop.N,map,cursor}..` that write each cell over the cell read and a record or tuple element over the old one; a twin loop's region carries the mutating bit; no call region around a call of a twin; 289: trie walker twins on typed Core (Core.Typed.OwnedMaps.trieWalkerTwin): a std/hashmap walker's `nodeWith n i t c2` in a tail tuple becomes `nodeSet i t c2`, and a Tip or More built where the tree is one is written over it; std/hashmap is known by insGo and pair; an empty map may take several functions (`empty hash cmp`); the erased trie twins of Reuse.ListSpine no longer apply; 288: owned maps made on typed Core (Core.Typed.OwnedMaps, a link stage before regions): a std/map that starts empty and is threaded through a loop gets twins `$worker.mapown.{walk,op,loop,entry}..` that write tree nodes and the Map wrapper in place, lowered from typed plans; a twin loop's region carries the mutating bit and the written component (Core.Region.Syntax.mutationBits); no call region around a call of a twin; the erased std/map twins of Reuse.ListSpine no longer apply; 287: a list literal answered is a Cons product (Core.Typed.ProductReturns): a function whose every result is a list literal of one element or more gets a twin `$worker.ret2.NAME` that writes the literal as its first cell; a site keeps its arms but those of other constructors (`Nil`), which never run; the erased return twins of `stopSource` in std/browser go; 286: std/map lookups by a known comparator on typed Core (Core.Typed.MapLookups): a saturated getGo/getOrGo/memberGo call whose comparator is a local, with exactly one candidate of its type among the global comparators of the artifact's empty maps, becomes `if $fnIs c g then walker g .. else walker c ..`, and callback specialization clones the walker with g inlined; the erased Reuse lookup twins (lookupTwins, walkerPlans) go; 285: product-return sites in inlined clause functions (Core.Typed.ProductReturns.readable): a local bound to the call and read as one parameter of a clause match (`Match (FunctionMatch _)`) whose clauses take it apart at that parameter, or do not look at it, and that no other parameter reads, calls the twin, for products of two fields or more; the erased twins of `toast` sites in inventory and of `slice` in the wasm actors go; 284: one-field return twins made on typed Core (Core.Typed.ProductReturns): a function whose every result is one constructor or record of one field gets a twin `$worker.ret1.NAME` that answers the field as an ordinary value; a pattern binding, a `case` (arms of other constructors go) or a local read only by its field or cases calls the twin; the erased `ret1` twins go; 283: list literals taken apart after TRMC (Core.Typed.CaseKnown.caseKnownAfterTrmcClosed, in the TRMC stage, where TRMC built an append): the case of known constructor knows a list literal as a constructor, and a local bound to a constructor or list literal and read only as the scrutinee of cases gets a local per field that is not a local or a literal; the erased `$worker.ret2.Cons` twins of literals go; 282: product twins of code entries with captures (Core.Typed.ProductReturns): a walker into which callback specialization copied its callback (`$typed.mono...`) gets a return twin with the same captures, and a site hands the twin the captures it handed the entry; 281: local packs made on typed Core (Core.Typed.LocalProducts.localPacksClosed, the last link stage; the erased LocalPacks pass is gone): a let or pattern binding whose value is a cheap tree of tests ending in one tuple or record of two to eight fields, or in an update of a record planned over one layout, read only by field, keeps the tree and answers its fields in registers from the typed lowering; the copies take a tree after pattern bindings in front; the erased pool-reset analysis does not count a pack as a call (Reuse.Analysis.poolResetters); 280: product twins of join points (Core.Typed.ProductReturns): a result that comes through a join point answers in registers, the twin jumping to the join point's twin; a call fits an entry when a row variable stands for a record's extra fields (Type.Relation.instanceOf), for return twins, field workers and variant twins; the erased reuse pass leaves return twins alone (Reuse.hs); 279: product-return sites through `case` (Core.Typed.ProductReturns): a call whose answer a `case` takes apart, or a record read only by its fields, calls the twin; a call of a return twin is the function's own call for owned-map walkers (Reuse.ListSpine) and tick batching (Codegen.Placement); 278: variant returns made on typed Core (Core.Typed.VariantReturns, the last link stage; the erased Core.Opt.VariantReturns is gone): a twin and every function that calls one are emitted from the typed lowering; a site may follow entry ticks; 277: an update of a record written in place builds one record (Core.Typed.LocalProducts); 276: the erased scalar workers and local products are gone; tuples, records and constructors built only to be taken apart are taken apart on typed Core (Core.Typed.LocalProducts, before TRMC); typed product returns cover loops without a planned loop region; 275: consuming workers made on typed Core (Core.Typed.Reuse.Plan; a fresh local handed to a definition that rebuilds its parameter calls the definition's private worker); typed reuse of an update over an open row with one layout; cheap local products are left to the erased optimizer only when every use reads a field; 274: constructor reuse made on typed Core after product returns (Core.Typed.ReuseCell; a product built from the fields of a local that holds a cell of its own is written over it; cheap local products the erased optimizer scalarizes are left alone); 273: region placement planned in the link pipeline before product returns (call regions in the checked code, loop regions settled from the plan at emission); a call under a region is never a twin site; 272: product-return twins of non-loop functions made on typed Core (Core.Typed.ProductReturns), across the image; an imported twin answers in registers; 271: field workers made on typed Core (Core.Typed.FieldWorkers), across the image; the erased field-worker pass is gone; 270: known calls resolved before erasure (closures, partial applications, function names; the erased specializer and erased vector fusion are gone); 268: big-integer literals as static objects (OBigInt), right shift by a literal as one arithmetic shift (OSarImm), F64.toInt answers an Option; 267: exact shifts and literals of any size; 266: String lengths as facts (one value per String, dead length fragments dropped); 265: assumptions read as range facts; bounded exact Int operations on raw words (264: small literal + - * folded in the IR)
 -- 253 merge of main's raw I64 locals (251) into the x64 closure fast path (252).
@@ -285,7 +285,7 @@ x64Tune nm
 
 type KernelInventory = WriterT ([(String,SpecPlan,Int)],[String]) (Cache.State PlanCache)
 
-nativeSelect :: Maybe (M.Map String FunctionBuilder) -> S.Set String -> Target -> Bool -> NativeMode -> ProductParameters -> M.Map String Int -> SymbolPolicy -> Callbacks -> Prog -> ([(String, SpecPlan)], M.Map String NativeFn, [(String, String)], [String], [Heap.Equation], TypedUse, LoweredIR)
+nativeSelect :: Maybe (M.Map String (Either String PreparedFunction)) -> S.Set String -> Target -> Bool -> NativeMode -> ProductParameters -> M.Map String Int -> SymbolPolicy -> Callbacks -> Prog -> ([(String, SpecPlan)], M.Map String NativeFn, [(String, String)], [String], [Heap.Equation], TypedUse, LoweredIR)
 nativeSelect plans placed tgt spec nm products ext exps callbacks emitted =
   (\(a,b,c,d,e) -> (a,b,c,declineNotes ++ d,e,typedUse,loweredIR)) $ case verifySummariesWidth (policyWidth (tgtPolicy tgt)) initialFacts >> verifySummariesWidth (policyWidth (tgtPolicy tgt)) finalFacts of
     Left err -> error ("typed-ir: " ++ err)
@@ -361,7 +361,7 @@ nativeSelect plans placed tgt spec nm products ext exps callbacks emitted =
     prog = callbackSource callbacks
     lowerCore defs = lowerProgram (tgtPolicy tgt) lookupProg defs ext (M.union kernelPrims (foreignEntries tgt))
     checkedBodies = Cache.evalState (M.traverseWithKey build (M.restrictKeys (fromMaybe M.empty plans) (M.keysSet emitted))) M.empty
-    build n make = case make (planRewrites tgt) of
+    build n prepared = case prepared of
       Left why -> error ("typed-ir: " ++ n ++ ": " ++ why)
       Right body -> runWriterT (visitKernels (selectSite n) body)
     typed = M.mapWithKey lowerChecked checkedBodies
@@ -510,10 +510,14 @@ emitWithStackAdapters adapters typed placed products checked imports tgt rvv spe
       prog = prog0
       emitted = M.withoutKeys prog elide
       nm = fromMaybe (error "typed-ir: no native backend selected") (tgtNative tgt)
-      context=callbacksFor (prog `M.union` imports)
+      templates = prog `M.union` imports
+      prepared = fmap (ML.map ($ planRewrites tgt)) typed
+      context = case prepared of
+        Nothing -> callbacksFor templates
+        Just owners -> checkedCallbacks templates (ML.map (fmap preparedExpression) owners)
       -- checked callback kinds for the vector planner (P2 bridge slice 5)
-      (requests,nativeFns,failures,notes,heapFacts,typedUse,loweredIR) = nativeSelect typed placed tgt spec nm products ext symbols context emitted
-      (kernels,kernelFailures,kernelNotes) = emitSpecs tgt rvv ext symbols context typed (irFunctions loweredIR) requests
+      (requests,nativeFns,failures,notes,heapFacts,typedUse,loweredIR) = nativeSelect prepared placed tgt spec nm products ext symbols context emitted
+      (kernels,kernelFailures,kernelNotes) = emitSpecs tgt rvv ext symbols context prepared (irFunctions loweredIR) requests
       allFns = M.elems nativeFns ++ kernels
       strings = M.elems (M.fromList [(stringLabel str,str) | nf <- allFns,str <- nfStrings nf])
       floats = S.toList (S.fromList (concatMap nfBoxedFloats allFns))
@@ -679,7 +683,7 @@ typedRecordPlan tgt sym p
   | otherwise = Left ("typed " ++ operationKey (spOp p) ++ " record/SIMD kernel not implemented")
   where dual = "$record:" ++ sym
 
-emitSpecs :: Target -> Bool -> M.Map String Int -> SymbolPolicy -> Callbacks -> Maybe (M.Map String FunctionBuilder) -> Program -> [(String,SpecPlan)] -> ([NativeFn],[(String,String)],[String])
+emitSpecs :: Target -> Bool -> M.Map String Int -> SymbolPolicy -> Callbacks -> Maybe (M.Map String (Either String PreparedFunction)) -> Program -> [(String,SpecPlan)] -> ([NativeFn],[(String,String)],[String])
 emitSpecs tgt rvv ext exps catalog typed selected requested =
   let prog=callbackSource catalog
       prepare (sym,p) = do
@@ -725,7 +729,7 @@ emitSpecs tgt rvv ext exps catalog typed selected requested =
       callbackBodies = M.union (M.map Right selected) external
       emitPrepared body = lowerPrepared body (foreignEntries tgt)
       external = case typed of
-        Just builders -> ML.map (\make -> make (planRewrites tgt) >>= emitPrepared) builders
+        Just owners -> ML.map (>>= emitPrepared) owners
         Nothing -> ML.mapWithKey lowerScalar (scalarBodies catalog)
       lowerScalar name projection = case projection of
         Just body -> emitPrepared (prepareCallback (tgtPolicy tgt) prog ext name body)

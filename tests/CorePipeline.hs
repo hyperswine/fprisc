@@ -83,6 +83,14 @@ main = do
     (case foldMap foldCallbacks of
        Just (p,_) -> spOp p == WritebackFold "inc"
        _ -> False)
+  let withMapKinds ck = vecSpec True ck noColumns foldCallbacks (=="xs")
+        (app "Vec.fold" [v "sum",CInt 0,mapped])
+      keepsMap ck = case withMapKinds ck of
+        Just (p,operands) -> spOp p == ScalarOp Fold && operands == [CInt 0,mapped]
+        _ -> False
+  check "writeback requires the map stage's checked element ABI"
+    (keepsMap (M.delete "inc" foldKinds) &&
+     keepsMap (M.insert "inc" ([Just KI],Just KB) foldKinds))
   check "writeback fold preserves a user-defined Vec.map"
     (case foldMap (M.insert "Vec.map" (["f","xs"],v "xs") foldCallbacks) of
        Just (p,operands) -> spOp p == ScalarOp Fold && operands == [CInt 0,mapped]
