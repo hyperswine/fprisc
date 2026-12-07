@@ -1,6 +1,6 @@
 {-# LANGUAGE LambdaCase #-}
 {-# LANGUAGE TupleSections #-}
-module Core.Opt.Vector (vecSpec, pipelinePlan, specUsesFloat, isGpuPairSum, arithClosure, planCapKinds) where
+module Core.Opt.Vector (vecSpec, vectorPlanner, pipelinePlan, specUsesFloat, isGpuPairSum, arithClosure, planCapKinds) where
 import Codegen.IR (arityCeiling)
 import Control.Monad (guard)
 import Control.Monad.State.Strict (lift)
@@ -12,6 +12,7 @@ import Core.Opt.Vector.Plan
 import Compiler.DataLayout (Kind(..))
 import KernelKinds (signature, verifyComponent)
 import Core.Opt.ProductParameters (CheckedKinds)
+import qualified Data.Map.Lazy as ML
 import qualified Data.Map.Strict as M
 import qualified Data.Set as S
 import Data.Graph (SCC(..), stronglyConnComp)
@@ -81,12 +82,68 @@ pipelinePlan checked prog local expr = do
     isAcyclic _ = False
 
 vecSpec :: Bool -> CheckedKinds -> Prog -> (String -> Bool) -> Core -> Maybe (SpecPlan, [Core])
-vecSpec fusion checked prog isLocal e = do
-  (p,args) <- case if fusion then pipelinePlan checked prog isLocal e else Nothing of
-    Just plan -> Just plan
-    Nothing -> vecSpecRaw fusion prog isLocal e
-  typed <- typePlan checked prog p
-  pure (typed,args)
+vecSpec fusion checked prog local expr = vectorPlanner fusion checked prog [expr] local expr
+
+-- Runtime operands and local binder names are supplied by each caller. The
+-- callback body, column projections and checked kinds depend only on this
+-- key. The lazy table also shares refusals and only builds requested plans.
+data CallbackKey = CallbackKey ElementOp Name Int (Maybe (Int,Int)) deriving (Eq,Ord)
+
+callbackSite :: Core -> Maybe (Name, CallbackKey, [Core])
+callbackSite expr = case spineOf expr of
+  (CVar "Vec.map",[fe,v]) -> site "Vec.map" Map fe [v]
+  (CVar "Vec.filter",[fe,v]) -> site "Vec.filter" Filter fe [v]
+  (CVar "Vec.fold",[fe,z,v]) -> site "Vec.fold" Fold fe [z,v]
+  _ -> Nothing
+  where
+    site name op fe trailing = do
+      (CVar f,caps) <- Just (spineOf fe)
+      let shape = case (op,caps) of (Map,[cap]) -> capShapeOf cap; _ -> Nothing
+      pure (name,CallbackKey op f (length caps) shape,caps ++ trailing)
+
+vectorPlanner :: Bool -> CheckedKinds -> Prog -> [Core] -> (Name -> Bool) -> Core -> Maybe (SpecPlan,[Core])
+vectorPlanner fusion checked prog bodies = choose
+  where
+    plans = ML.fromSet (checkedCallbackPlan checked prog) (S.fromList (concatMap requests bodies))
+    requests e = case e of
+      CApp a b -> [key | Just (_,key,_) <- [callbackSite e]] ++ requests a ++ requests b
+      CLet _ a b -> requests a ++ requests b
+      CIf c t f -> requests c ++ requests t ++ requests f
+      CMk _ _ fs -> concatMap requests fs
+      CTagEq _ _ x -> requests x
+      CProj _ x -> requests x
+      CLam _ x -> requests x
+      _ -> []
+    choose local e = case if fusion then pipelinePlan checked prog local e else Nothing of
+      Just result -> Just result
+      Nothing -> case specialSite fusion prog local e of
+        Just (raw,args) -> (,args) <$> typePlan checked prog raw
+        Nothing -> do
+          (op,key@(CallbackKey _ f caps _),args) <- callbackSite e
+          guard (not (local op || local f) && M.notMember op prog)
+          Just plan <- M.lookup key plans
+          -- The in-place map ABI reserves a tuple slot even without a capture.
+          pure (plan, if isJust (spMv plan) && caps == 0 then CInt 0 : args else args)
+
+checkedCallbackPlan :: CheckedKinds -> Prog -> CallbackKey -> Maybe SpecPlan
+checkedCallbackPlan checked prog (CallbackKey op f k shape) = do
+  (params,_) <- M.lookup f prog
+  let arity = k + if op == Fold then 2 else 1
+  guard (length params == arity && arity <= 8)
+  raw <- case op of
+    Map | k <= 1, Just mp <- recordMapPlan prog (if k == 0 then NoCapture else TupleCapture shape) f -> do
+      closure <- arithClosure prog [fn | (_,(_,body)) <- mvFields mp, fn <- S.toList (calleesOf prog body)]
+      pure (SpecPlan RecordMap f False closure Nothing Nothing (Just mp) Nothing k Nothing)
+    Filter | k == 0, Nothing <- scalar -> do
+      (cs,ps,b,tv,cl) <- soaDualPred prog f
+      pure (SpecPlan RecordFilter f False cl (Just (cs,ps,b,tv)) Nothing Nothing Nothing 0 Nothing)
+    Fold | k == 0 -> planFold prog f
+         | Nothing <- scalar -> do
+             (cs,ps,b,tv,cl) <- soaDualCaps prog f k
+             pure (SpecPlan (ScalarOp Fold) f False cl (Just (cs,ps,b,tv)) Nothing Nothing Nothing k Nothing)
+    _ -> scalar
+  typePlan checked prog raw
+  where scalar = planSpecCaps prog op f k
 
 -- A named callback's raw-word kinds come from its checked interface, once
 -- the kind checker (KernelKinds.verifyComponent) accepts the body under them.
@@ -142,45 +199,12 @@ typePlan checked prog p
       if any (== KB) args then Nothing else Just ()
       pure p {spKinds=Just sig, spFloat=case out of KD -> Just Float64; KS -> Just Float32; _ -> Nothing}
 
-vecSpecRaw :: Bool -> Prog -> (String -> Bool) -> Core -> Maybe (SpecPlan,[Core])
-vecSpecRaw fusion prog isLocal e = case spineOf e of
+specialSite :: Bool -> Prog -> (Name -> Bool) -> Core -> Maybe (SpecPlan,[Core])
+specialSite fusion prog isLocal e = case spineOf e of
   (CVar "Vec.mapAs", [CStr layout, fe, v])
     | (CVar f, caps) <- spineOf fe,
       okOp "Vec.mapAs", okFn f (length caps + 1), length caps + 1 <= 8 ->
         Just (SpecPlan (LayoutMap layout) f False S.empty Nothing Nothing Nothing Nothing (length caps) Nothing, caps ++ [v])
-  (CVar "Vec.map", [fe, v])
-    | okOp "Vec.map", (CVar f, caps) <- spineOf fe, okFn f (length caps + 1),
-      Just (capture,arg) <- case caps of
-        [] -> Just (NoCapture,CInt 0) -- the in-place kernel reserves a capture slot
-        [value] -> Just (TupleCapture (capShapeOf value),value)
-        _ -> Nothing,
-      Just mp <- recordMapPlan prog capture f -> do
-        cl <- arithClosure prog [fn | (_, (_, b)) <- mvFields mp, fn <- S.toList (calleesOf prog b)]
-        Just (SpecPlan RecordMap f False cl Nothing Nothing (Just mp) Nothing 0 Nothing, [arg, v])
-  (CVar "Vec.map", [CVar f, v]) | okOp "Vec.map", okFn f 1 -> plan Map f [v]
-  (CVar "Vec.filter", [CVar f, v])
-    | okOp "Vec.filter", okFn f 1, Just pl <- planSpec prog Filter f -> Just (pl, [v])
-  -- a predicate over a RECORD element: the column-compaction kernel
-  (CVar "Vec.filter", [CVar f, v])
-    | okOp "Vec.filter",
-      okFn f 1,
-      Just (ks, ps, b, tv, cl) <- soaDualPred prog f ->
-        Just (SpecPlan RecordFilter f False cl (Just (ks, ps, b, tv)) Nothing Nothing Nothing 0 Nothing, [v])
-  -- scalar captures: Vec.map (affine a b) v, Vec.filter (above k) v.  The
-  -- captures ride ahead of the vector in the kernel's argument list; the
-  -- element function's arity is captures + 1 and fits the 8 registers.
-  (CVar "Vec.map", [fe, v])
-    | (CVar f, caps@(_ : _)) <- spineOf fe,
-      okOp "Vec.map",
-      okFn f (length caps + 1),
-      length caps + 1 <= 8 ->
-        (,caps ++ [v]) <$> planSpecCaps prog Map f (length caps)
-  (CVar "Vec.filter", [fe, v])
-    | (CVar f, caps@(_ : _)) <- spineOf fe,
-      okOp "Vec.filter",
-      okFn f (length caps + 1),
-      length caps + 1 <= 8 ->
-        (,caps ++ [v]) <$> planSpecCaps prog Filter f (length caps)
   -- WRITE-BACK FOLD: Vec.fold f z (Vec.map g v) fuses into ONE pass
   -- that stores g(el) back into the column AND folds f over it -- the
   -- map's writes stay program-visible through the returned vector, so
@@ -201,20 +225,10 @@ vecSpecRaw fusion prog isLocal e = case spineOf e of
       floatWidthOf prog clf == Nothing,
       floatWidthOf prog clg == Nothing ->
         Just (SpecPlan (WritebackFold g) f True (clf `S.union` clg) Nothing Nothing Nothing Nothing 0 Nothing, [z, v])
-  (CVar "Vec.fold", [fe, z, v])
-    | (CVar f, caps@(_ : _)) <- spineOf fe,
-      okOp "Vec.fold", okFn f (length caps + 2), length caps + 2 <= 8 ->
-        let k = length caps in (,caps ++ [z,v]) <$> case planSpecCaps prog Fold f k of
-          Just p -> Just p
-          Nothing -> do
-            (ks,ps,b,tv,cl) <- soaDualCaps prog f k
-            Just (SpecPlan (ScalarOp Fold) f False cl (Just (ks,ps,b,tv)) Nothing Nothing Nothing k Nothing)
-  (CVar "Vec.fold", [CVar f, z, v]) | okOp "Vec.fold", okFn f 2 -> plan Fold f [z, v]
   _ -> Nothing
   where
     okOp h = not (isLocal h) && M.notMember h prog
     okFn f n = not (isLocal f) && maybe False ((== n) . length . fst) (M.lookup f prog)
-    plan op f args = (,args) <$> planSpec prog op f
 
 calleesOf :: Prog -> Core -> S.Set String
 calleesOf prog = go
@@ -230,8 +244,8 @@ calleesOf prog = go
         CProj _ x -> go x
         _ -> S.empty
 
-planSpec :: Prog -> ElementOp -> String -> Maybe SpecPlan
-planSpec prog Fold f =
+planFold :: Prog -> String -> Maybe SpecPlan
+planFold prog f =
   let scal = arithClosure prog [f]
       fw = floatWidthOf prog (maybe S.empty id scal)
       soa = soaDual prog f
@@ -252,7 +266,6 @@ planSpec prog Fold f =
                 spCaps = 0,
                 spKinds = Nothing
               }
-planSpec prog op f = planSpecCaps prog op f 0
 
 -- a map/filter plan whose element function takes k scalar captures
 -- ahead of the element.  Float closures decline: a raw float capture
@@ -478,7 +491,7 @@ capShapeOf = \case
   CMk t v (_ : _) -> Just (t, v)
   _ -> Nothing
 
-data MapCapture = NoCapture | TupleCapture (Maybe (Int,Int))
+data MapCapture = NoCapture | TupleCapture (Maybe (Int,Int)) deriving (Eq,Ord)
 
 -- A composite can use the same helper twice. Only a revisit on the current
 -- expansion path is recursive and must keep the ordinary callback.

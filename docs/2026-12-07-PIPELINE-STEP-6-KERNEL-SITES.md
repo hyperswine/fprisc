@@ -107,3 +107,22 @@ A matched cold pos1 compile allocated 70,123,853,608 bytes versus
 608,484,472. All 50 imported assembly units matched and the root differences
 were confined to static byte directives. This change leaves the earlier
 whole-program memory investigation open.
+
+## Shared callback admission
+
+Ordinary map, filter and fold sites now share a per-unit table of checked
+callback plans. Its key contains the operation, callback, capture count and,
+for a captured record map, the known tuple layout. The lookup keeps the
+runtime arguments and lexical scope of the current call. The typed and Core
+representations can therefore use different binder names without duplicating
+the callback analysis. Map kernels take their capture convention from the plan.
+
+The kernel-site walk produces generic-tier notes from its admission decision.
+This removes the separate diagnostic traversal, which previously planned the
+same site again and consulted a different set of imported functions.
+
+Compared with `25004aac`, seven fixtures on each of AArch64, x86-64, RV64,
+RV32 and QOS Portable qa64mac gave 30 byte-identical root and imported
+assembly results and five matching existing `vecwide` refusals. LowerTyped,
+KernelIR, CorePipeline, TypedCallbacks and all 31 host conformance cases
+passed. CorePipeline covers caller-local renaming and shadowing.

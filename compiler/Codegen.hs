@@ -15,6 +15,7 @@ import Modules (ModExport (..))
 import Compiler.Options (Granularity(..), Strict(..))
 
 import Control.Monad (when, unless)
+import Control.Monad.Writer.Lazy (Writer, runWriter, tell)
 import Control.Monad.State.Strict (evalStateT,get,put,lift)
 import Data.List (elemIndex, intercalate, isPrefixOf, nub)
 import qualified Codegen.Heap as Heap
@@ -281,7 +282,7 @@ x64Tune nm
 
 nativeSelect :: Maybe (M.Map String FunctionBuilder) -> S.Set String -> Target -> Bool -> NativeMode -> CheckedKinds -> ScalarSignatures -> M.Map String Int -> SymbolPolicy -> Prog -> Prog -> ([(String, SpecPlan)], M.Map String NativeFn, [(String, String)], [String], [Heap.Equation], TypedUse, LoweredIR)
 nativeSelect plans placed tgt spec nm vkinds sigs ext exps prog emitted =
-  (\(a,b,c,d,e) -> (a,b,c,d,e,typedUse,loweredIR)) $ case verifySummariesWidth (policyWidth (tgtPolicy tgt)) initialFacts >> verifySummariesWidth (policyWidth (tgtPolicy tgt)) finalFacts of
+  (\(a,b,c,d,e) -> (a,b,c,declineNotes ++ d,e,typedUse,loweredIR)) $ case verifySummariesWidth (policyWidth (tgtPolicy tgt)) initialFacts >> verifySummariesWidth (policyWidth (tgtPolicy tgt)) finalFacts of
     Left err -> error ("typed-ir: " ++ err)
     Right () -> case nmBackend nm of
       Nothing -> ([], M.empty, [(n, "no typed-IR native backend for " ++ nmTargetName nm) | n <- M.keys emitted], [], [])
@@ -373,13 +374,11 @@ nativeSelect plans placed tgt spec nm vkinds sigs ext exps prog emitted =
     -- match the kernel rewrite.
     standing n _ = S.notMember n placed
       && maybe False (\body -> fmap fst (M.lookup n rewritten) == Just body) (M.lookup n eligible)
+    chooseKernel = vectorPlanner (tgtFusion tgt) vkinds prog (map snd (M.elems emitted))
+    supported plan = (tgtW tgt == 8 && tgtFloatInline tgt) || not (specUsesFloat prog plan)
     kernelOracle bound e = do
-      (plan, args) <- kernelCandidate bound e
-      sym <- kernelSymbol plan
-      pure (sym, args)
-    kernelCandidate bound e = case vecSpec (tgtFusion tgt) vkinds prog (`S.member` bound) e of
-      Just (plan, args) | (tgtW tgt == 8 && tgtFloatInline tgt) || not (specUsesFloat prog plan) -> Just (plan, args)
-      _ -> Nothing
+      (plan,args) <- chooseKernel (`S.member` bound) e
+      if supported plan then (,args) <$> kernelSymbol plan else Nothing
     unplanned = M.keys (M.withoutKeys eligible authoritative)
     (lowered0, loweringFailures)
       | not (null variantMissing) = error ("typed-ir: variant returns without a typed lowering: " ++ intercalate ", " variantMissing)
@@ -401,15 +400,19 @@ nativeSelect plans placed tgt spec nm vkinds sigs ext exps prog emitted =
     -- rewritten into a native kernel call using the generated-code ABI.
     -- Both callers and kernels lower independently to typed CFGs;
     -- (docs/2026-10-22-TYPED-IR-KERNELS.md).  Uses the shared planner gates.
-    rewritten = if spec then M.map (\(ps, b) -> let (b', ks) = kernelSites (S.fromList ps) b in ((ps, b'), ks)) emitted else M.map (\d -> (d, [])) emitted
+    inventories = M.mapWithKey inventory emitted
+    inventory owner (ps,b) = runWriter (kernelSites owner (S.fromList ps) b)
+    rewritten | not spec = M.map (,[]) emitted
+              | otherwise = M.intersectionWith (\(ps,_) (b,(sites,_)) -> ((ps,b),sites)) emitted inventories
+    declineNotes = concat [notes | (_,(_,notes)) <- M.elems inventories]
     eligible = M.map prepare (M.map fst rewritten)
     prepare def@(ps,b)
       | tgtArc tgt = normalizedArc def
       | otherwise = (ps, if tgtIndexedMemory tgt && not (tgtFuel tgt || tgtArc tgt)
           then indexedMemory (M.keysSet prog `S.union` M.keysSet ext) (S.fromList ps) b else b)
     failures = loweringFailures
-    kernelPrims = M.fromList [(kernelName sym, Prim (length args) (Just sym) Nothing) | (_, ks) <- M.elems rewritten, (sym, _, args) <- ks]
-    kernelsOf accepted = M.toList (M.fromList [(sym, plan) | (n, (_, ks)) <- M.toList rewritten, M.member n accepted, (sym, plan, _) <- ks])
+    kernelPrims = M.fromList [(kernelName sym, Prim (length args) (Just sym) Nothing) | (_, sites) <- M.elems rewritten, (sym,_,args) <- sites]
+    kernelsOf accepted = M.toList (M.fromList [(sym,plan) | (n, (_, sites)) <- M.toList rewritten, M.member n accepted, (sym,plan,_) <- sites])
     -- Different capture layouts can specialize the same source callback to
     -- different projections. Share a symbol precisely when the plans agree.
     -- The inventory reads plans only. Resolving their symbols is a later step.
@@ -422,20 +425,27 @@ nativeSelect plans placed tgt spec nm vkinds sigs ext exps prog emitted =
       pure (if index == 0 then base else base ++ "__variant_" ++ show index)
     kernelName sym = "$vkernel:" ++ sym
     -- every site, innermost arguments first, in source evaluation order
-    kernelSites bound e
-      | Just (plan, args) <- kernelCandidate bound e =
+    kernelSites :: String -> S.Set String -> Core -> Writer ([(String,SpecPlan,[Core])],[String]) Core
+    kernelSites owner bound e =
+      let candidate = chooseKernel (`S.member` bound) e
+          walk = kernelSites owner bound
+      in case candidate of
+        Just (plan,args) | spec && supported plan -> do
           let sym = fromMaybe (error "missing admitted vector kernel") (kernelSymbol plan)
-              (args', ks) = unzip (map (kernelSites bound) args)
-           in (foldl CApp (CVar (kernelName sym)) args', concat ks ++ [(sym, plan, args')])
-      | otherwise = case e of
-          CApp a b -> let (a', ka) = kernelSites bound a; (b', kb) = kernelSites bound b in (CApp a' b', ka ++ kb)
-          CLet x a b -> let (a', ka) = kernelSites bound a; (b', kb) = kernelSites (S.insert x bound) b in (CLet x a' b', ka ++ kb)
-          CIf c t f -> let (c', kc) = kernelSites bound c; (t', kt) = kernelSites bound t; (f', kf) = kernelSites bound f in (CIf c' t' f', kc ++ kt ++ kf)
-          CMk t v fs -> let (fs', ks) = unzip (map (kernelSites bound) fs) in (CMk t v fs', concat ks)
-          CTagEq t v x -> let (x', k) = kernelSites bound x in (CTagEq t v x', k)
-          CProj i x -> let (x', k) = kernelSites bound x in (CProj i x', k)
-          CLam ps b -> let (b', k) = kernelSites (S.union bound (S.fromList ps)) b in (CLam ps b', k)
-          _ -> (e, [])
+          args' <- traverse walk args
+          tell ([(sym,plan,args)],[])
+          pure (foldl CApp (CVar (kernelName sym)) args')
+        _ -> do
+          tell ([],kernelDecline spec prog owner bound e (supported . fst <$> candidate))
+          case e of
+            CApp a b -> CApp <$> walk a <*> walk b
+            CLet x a b -> CLet x <$> walk a <*> kernelSites owner (S.insert x bound) b
+            CIf c t f -> CIf <$> walk c <*> walk t <*> walk f
+            CMk t v fs -> CMk t v <$> traverse walk fs
+            CTagEq t v x -> CTagEq t v <$> walk x
+            CProj i x -> CProj i <$> walk x
+            CLam ps b -> CLam ps <$> kernelSites owner (S.union bound (S.fromList ps)) b
+            _ -> pure e
     -- the simplification passes (Codegen.Simplify), each verified; a
     -- failure is a compiler error
     initialFacts = M.map summarize lowered0
@@ -552,8 +562,7 @@ emitWithStackAdapters adapters typed placed products checked imports tgt rvv spe
               (if polProfile (tgtPolicy tgt) `elem` [Builtin,Builtin32,BuiltinArc] then Nothing else Just (".Lfpr_layout_table",if polCompactCells (tgtPolicy tgt) then 8 else 16)) emitted
               (S.fromList (concatMap nfNullaries allFns))
    in Emission
-      { emNotes = concat [declines tgt spec vkinds prog fn b | (fn,(_,b)) <- M.toList emitted]
-          ++ kernelNotes ++ typedIrNotes (tgtTypedIr tgt) (tgtPolicy tgt) (M.size emitted) loweredIR ++ notes,
+      { emNotes = kernelNotes ++ typedIrNotes (tgtTypedIr tgt) (tgtPolicy tgt) (M.size emitted) loweredIR ++ notes,
         emNative = nativeText,
         emNativeNames = M.keys nativeFns,
         emHeapEquations = if tgtHeapProof tgt then heapFacts else [],
@@ -565,66 +574,55 @@ emitWithStackAdapters adapters typed placed products checked imports tgt rvv spe
         emData = dat,
         emTypedUse = typedUse }
 
-declines :: Target -> Bool -> CheckedKinds -> Prog -> String -> Core -> [String]
-declines tgt spec vkinds prog owner = goD S.empty
+-- Explain the admission decision made at this site, including imported callbacks.
+kernelDecline :: Bool -> Prog -> String -> S.Set String -> Core -> Maybe Bool -> [String]
+kernelDecline spec prog owner bound e decision = case spineOf e of
+  (CVar op, args)
+    | Just n <- lookup op [("Vec.map", 2), ("Vec.mapAs", 3), ("Vec.filter", 2), ("Vec.fold", 3)],
+      length args == n, -- FULL spines only: a partial spine is
+      -- just the inside of the real call, not a site
+      fe : _ <- (if op == "Vec.mapAs" then drop 1 args else args),
+      (CVar f, caps) <- spineOf fe,
+      M.member f prog,
+      not (S.member f bound) ->
+        case decision of
+          Nothing ->
+            [ "vec note: " ++ op ++ " over `" ++ f ++ "`" ++ capsNote caps ++ " (in " ++ owner
+                ++ ") runs in the GENERIC apply tier -- " ++ why op f caps
+            ]
+          Just supported
+            | not supported ->
+                [ "vec note: " ++ op ++ " over `" ++ f ++ "` (in " ++ owner
+                    ++ ") uses generic C callbacks in software-float mode"
+                ]
+            | not spec ->
+                [ "vec note: " ++ op ++ " over `" ++ f ++ "` (in " ++ owner
+                    ++ ") runs in the GENERIC apply tier -- a column loop"
+                    ++ " accepts this site, but the specialization tier is"
+                    ++ " OFF on this target"
+                ]
+            | otherwise -> []
+  _ -> []
   where
-    goD bound e =
-      here ++ case e of
-        CApp a b -> goD bound a ++ goD bound b
-        CLet x a b -> goD bound a ++ goD (S.insert x bound) b
-        CIf c t f -> concatMap (goD bound) [c, t, f]
-        CMk _ _ fs -> concatMap (goD bound) fs
-        CTagEq _ _ x -> goD bound x
-        CProj _ x -> goD bound x
-        CLam ps b -> goD (foldr S.insert bound ps) b
-        _ -> []
-      where
-        here = case spineOf e of
-          (CVar op, args)
-            | Just n <- lookup op [("Vec.map", 2), ("Vec.mapAs", 3), ("Vec.filter", 2), ("Vec.fold", 3)],
-              length args == n, -- FULL spines only: a partial spine is
-              -- just the inside of the real call, not a site
-              fe : _ <- (if op == "Vec.mapAs" then drop 1 args else args),
-              (CVar f, caps) <- spineOf fe,
-              M.member f prog,
-              not (S.member f bound) ->
-                case vecSpec (tgtFusion tgt) vkinds prog (`S.member` bound) e of
-                  Nothing ->
-                    [ "vec note: " ++ op ++ " over `" ++ f ++ "`" ++ capsNote caps ++ " (in " ++ owner
-                        ++ ") runs in the GENERIC apply tier -- " ++ why op f caps
-                    ]
-                  Just (plan,_)
-                    | (tgtW tgt /= 8 || not (tgtFloatInline tgt)), specUsesFloat prog plan ->
-                        [ "vec note: " ++ op ++ " over `" ++ f ++ "` (in " ++ owner
-                            ++ ") uses generic C callbacks in software-float mode"
-                        ]
-                    | not spec ->
-                        [ "vec note: " ++ op ++ " over `" ++ f ++ "` (in " ++ owner
-                            ++ ") runs in the GENERIC apply tier -- a column loop"
-                            ++ " accepts this site, but the specialization tier is"
-                            ++ " OFF on this target"
-                        ]
-                    | otherwise -> []
-          _ -> []
-        returnsRecord g = case M.lookup g prog of
-          Just (_, b) -> endsInRecord b
-          Nothing -> False
-        endsInRecord = \case
-          CLet _ _ b -> endsInRecord b
-          CIf _ t f -> endsInRecord t || endsInRecord f
-          CMk _ _ (_ : _) -> True
-          _ -> False
-        capsNote [] = ""
-        capsNote cs = " with " ++ show (length cs) ++ " capture" ++ (if length cs == 1 then "" else "s")
-        why op f caps
-          | op == "Vec.map", returnsRecord f, length caps > 1 =
-              "a record map's column kernel takes ONE capture: a record of the scalars it needs, whose fields the element fn projects"
-          | op == "Vec.map", returnsRecord f =
-              "a record map's fields did not dualize: they may use literals, + - * / and comparisons, if and let over the element's fields and a captured record's fields (a capture used whole escapes); a call the dualizer could not inline, a top-level constant or a nested record declines"
-          | arithClosure prog [f] == Nothing =
-              "the element fn is not a closed arithmetic/record dual, so no column loop specializes this site"
-          | not (null caps), length caps + 1 > 8 = "the element fn takes " ++ show (length caps) ++ " captures; the kernels pass at most 7 ahead of the element"
-          | otherwise = "callback input/output kinds or layout do not admit this column kernel"
+    returnsRecord g = case M.lookup g prog of
+      Just (_, b) -> endsInRecord b
+      Nothing -> False
+    endsInRecord = \case
+      CLet _ _ b -> endsInRecord b
+      CIf _ t f -> endsInRecord t || endsInRecord f
+      CMk _ _ (_ : _) -> True
+      _ -> False
+    capsNote [] = ""
+    capsNote cs = " with " ++ show (length cs) ++ " capture" ++ (if length cs == 1 then "" else "s")
+    why op f caps
+      | op == "Vec.map", returnsRecord f, length caps > 1 =
+          "a record map's column kernel takes ONE capture: a record of the scalars it needs, whose fields the element fn projects"
+      | op == "Vec.map", returnsRecord f =
+          "a record map's fields did not dualize: they may use literals, + - * / and comparisons, if and let over the element's fields and a captured record's fields (a capture used whole escapes); a call the dualizer could not inline, a top-level constant or a nested record declines"
+      | arithClosure prog [f] == Nothing =
+          "the element fn is not a closed arithmetic/record dual, so no column loop specializes this site"
+      | not (null caps), length caps + 1 > 8 = "the element fn takes " ++ show (length caps) ++ " captures; the kernels pass at most 7 ahead of the element"
+      | otherwise = "callback input/output kinds or layout do not admit this column kernel"
 
 
 -- The first specialization keeps the established private kernel symbol.
@@ -692,15 +690,15 @@ typedKernelPlan sym p
 
 -- Reuse the planner's column duals as ordinary Core functions, so callback
 -- lowering, checked arithmetic, allocation and target selection stay shared.
-typedRecordPlan :: Target -> Prog -> String -> SpecPlan -> Either String (K.RecordKernel, Prog)
-typedRecordPlan tgt prog sym p
+typedRecordPlan :: Target -> String -> SpecPlan -> Either String (K.RecordKernel, Prog)
+typedRecordPlan tgt sym p
   | Just mp <- spMv p, Just sigs <- mvKinds mp = do
       let kinds = concat [out:ks | (ks,out) <- sigs]
       unless (all (`elem` [KI,KD,KS]) kinds) (Left "typed record map supports Int/F64/F32 fields")
       when (tgtW tgt == 4 && any (`elem` kinds) [KD,KS]) (Left "RV32 float record columns use boxed values")
       let fields = [(dual ++ "_" ++ show i,ms,cs,body) | (i,((ms,cs),body)) <- zip [0::Int ..] (mvFields mp)]
           defs = M.fromList [(f,body) | (f,_,_,body) <- fields]
-          hasCap = maybe False ((==2) . length . fst) (M.lookup (spFn p) prog)
+          hasCap = spCaps p == 1
       pure (K.RecordKernel sym (spFn p) [] hasCap (mvTid mp) (zip [0..] (map snd sigs))
             (K.RecordMap [(f,ms,cs) | (f,ms,cs,_) <- fields]) False,defs)
   | Just (cs,ps,b,shape) <- spSoa p, Just (ks,out) <- spKinds p,
@@ -723,7 +721,7 @@ emitSpecs tgt rvv ext exps prog typed selected requested =
            LayoutMap layout -> pure (const (K.lowerMapAsKernel (tgtPolicy tgt) (K.MapAsKernel sym (spFn p) (spCaps p) layout)), M.empty, [])
            _ -> if isJust (spSoa p) || isJust (spMv p)
             then do
-              (kernel,defs) <- typedRecordPlan tgt prog sym p
+              (kernel,defs) <- typedRecordPlan tgt sym p
               pure (\callbacks -> K.lowerRecordKernel (tgtPolicy tgt) callbacks kernel, defs, M.keys defs)
             else do
               kernel0 <- typedKernelPlan sym p

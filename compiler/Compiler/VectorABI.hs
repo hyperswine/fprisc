@@ -19,7 +19,7 @@ kindsOffset w=8+4*w
 columnsOffset w=8+5*w
 columnBaseOffset w=w
 
-data ElementOp = Map | Filter | Fold deriving (Eq, Show)
+data ElementOp = Map | Filter | Fold deriving (Eq, Ord, Show)
 
 elementOpName :: ElementOp -> String
 elementOpName Map = "map"

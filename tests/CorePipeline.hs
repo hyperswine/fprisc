@@ -3,7 +3,7 @@ import Core.Syntax
 import Core.Opt.Pipeline
 import Core.Opt.ProductParameters (emptyProductParameters, withCheckedKinds)
 import Core.Opt.PairReturns (productWorkerWidth)
-import Core.Opt.Vector (vecSpec, pipelinePlan)
+import Core.Opt.Vector (vecSpec, vectorPlanner, pipelinePlan)
 import Core.Opt.Vector.Plan
 import Core.Primitives
 import Compiler.DataLayout (Kind(..))
@@ -98,6 +98,14 @@ main = do
   check "entry vector order" (args==[v "xs"])
   check "existing symbol serialization" (operationKey (spOp plan)==expected)
   check "shadowed primitive declines" (case pipelinePlan callbackKinds callbacks (`elem` ["xs","Vec.map"]) expr of Nothing->True; _->False)
+  let mapInc name = app "Vec.map" [v "inc", v name]
+      choose = vectorPlanner False callbackKinds callbacks [mapInc "sourceInput"]
+  check "a shared callback plan binds the current typed operand"
+    (case choose (=="typedInput") (mapInc "typedInput") of
+       Just (p,as) -> spOp p == ScalarOp Map && as == [v "typedInput"]
+       _ -> False)
+  check "a shared callback plan respects a shadowing binder at the use site"
+    (choose (=="inc") (mapInc "typedInput") == Nothing)
   check "layout payload survives punctuation" (operationKey (LayoutMap "a@b")=="mapAs@a@b")
   let layoutExpr=app "Vec.mapAs" [CStr "a@b",v "inc",v "xs"]
   check "layout plan has typed payload" (case vecSpec False M.empty callbacks (=="xs") layoutExpr of

@@ -50,7 +50,7 @@ data SpecPlan = SpecPlan
     -- Vec.map (f c1 .. ck) v / Vec.filter (p c1 .. ck) v with k SCALAR
     -- captures: the kernel takes them in a0..a(k-1) ahead of the vector,
     -- Int captures are guarded/untagged once; typed float captures retain
-    -- their IEEE bits. Each argument has an independent kind in spKinds.  0 for the capture-free and record-captured plans.
+    -- their IEEE bits. Each argument has an independent kind in spKinds.  Record maps count the single tuple capture when present.
     spCaps :: Int,
     spKinds :: Maybe ([Kind], Kind) -- captures, accumulator/columns, result
   } deriving (Eq)
