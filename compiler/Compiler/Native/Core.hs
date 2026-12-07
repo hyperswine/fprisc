@@ -2,7 +2,7 @@
 -- The native erasure boundary. Checked semantic programs remain owned
 -- through layout/closing; only this adapter publishes erased Core downstream.
 module Compiler.Native.Core
-  (NativeCore,eraseDefinitions,compileSelection,compileSelectionAt,compileSelectionBase,compileSelectionTypeSpecialized,compileSelectionTypeSpecializedKeepingEntries,specializeNativeWith,specializeNativeProgramsWithDecisions,inlineNativePrograms,inlineNativeProgramsWithDecisions,planNativeVectorReads,normalizeNative,caseKnownNative,mapLookupsNative,localProductsNative,localPacksNative,resolveKnownNative,nativeArities,fuseNativePrograms,fuseListNativeProgramsWithHelpers,trmcNativePrograms,fieldWorkersNativePrograms,ownedMapsNativePrograms,ownedListsNativePrograms,productReturnsNativePrograms,variantReturnsNativePrograms,reuseNativePrograms,callRegionsNative,nativeProgram,nativeJoins,nativeClosed,nativeConstructors,nativeFresh,nativeTypeSpecNotes,nativeTypeInstances,annotatedProgram,
+  (NativeCore,eraseDefinitions,compileSelection,compileSelectionBase,compileSelectionTypeSpecialized,compileSelectionTypeSpecializedKeepingEntries,specializeNativeWith,specializeNativeProgramsWithDecisions,inlineNativePrograms,inlineNativeProgramsWithDecisions,planNativeVectorReads,normalizeNative,caseKnownNative,mapLookupsNative,localProductsNative,localPacksNative,resolveKnownNative,nativeArities,fuseNativePrograms,fuseListNativeProgramsWithHelpers,trmcNativePrograms,fieldWorkersNativePrograms,ownedMapsNativePrograms,ownedListsNativePrograms,productReturnsNativePrograms,variantReturnsNativePrograms,reuseNativePrograms,callRegionsNative,nativeProgram,nativeJoins,nativeClosed,nativeConstructors,nativeTypeSpecNotes,nativeTypeInstances,annotatedProgram,
    CheckedDefinition,nativeDefinitions,checkedOwner,checkedFunction,checkedContracts,nativeTypeInstanceDeclarations) where
 import qualified Core.Typed.Syntax as T
 import Core.Typed.Program
@@ -28,23 +28,22 @@ import qualified Data.Map.Strict as M
 import qualified Data.Set as S
 import Type.Syntax (Type,Scheme)
 
-data NativeCore=NativeCore ClosedProgram Prog (S.Set String) Int [(String,String)] (M.Map String (String,Scheme,Int))
-nativeProgram (NativeCore _ p _ _ _ _)=p
+data NativeCore=NativeCore ClosedProgram Prog (S.Set String) [(String,String)] (M.Map String (String,Scheme,Int))
+nativeProgram (NativeCore _ p _ _ _)=p
 nativeJoins native=S.fromList [name | f<-M.elems (closedDefinitions (nativeClosed native)),
   c<-M.elems (closedCode f), T.codeKind c==T.JoinCode, let T.CodeId name=T.codeId c]
-nativeClosed (NativeCore p _ _ _ _ _)=p
-nativeConstructors (NativeCore _ _ ns _ _ _)=ns
-nativeFresh (NativeCore _ _ _ n _ _)=n
-nativeTypeSpecNotes (NativeCore _ _ _ _ notes _)=notes
+nativeClosed (NativeCore p _ _ _ _)=p
+nativeConstructors (NativeCore _ _ ns _ _)=ns
+nativeTypeSpecNotes (NativeCore _ _ _ notes _)=notes
 -- Includes local instances and declarations from the shared checked catalog.
 -- Transformations must not discard imported provenance:
 -- otherwise a lost home could be mistaken for an undeclared runtime external.
 nativeTypeInstances=M.map (\(origin,_,_)->origin) . typeInstanceCatalog
 nativeTypeInstanceDeclarations=M.map (\(_,schema,arity)->(schema,arity)) . typeInstanceCatalog
-typeInstanceCatalog (NativeCore _ _ _ _ _ instances)=instances
+typeInstanceCatalog (NativeCore _ _ _ _ instances)=instances
 
-inheritTypeInstances available (NativeCore closed p ns serial notes instances)=
-  NativeCore closed p ns serial notes (instances `M.union` available)
+inheritTypeInstances available (NativeCore closed p ns notes instances)=
+  NativeCore closed p ns notes (instances `M.union` available)
 
 -- A flattened checked entry retains its language owner and complete code
 -- context. Consumers do not assemble body/owner/contract tuples themselves.
@@ -64,15 +63,10 @@ checkedEntries definitions = concatMap entries (M.toList definitions)
         entry fn=(T.functionName fn,CheckedDefinition owner fn contracts)
 
 compileSelection :: CallbackMode -> Layouts -> SourceSelection -> Either String NativeCore
-compileSelection=compileSelectionAt 0
-
--- The compatibility facade may share a legacy fresh supply with its caller.
--- Fully checked programs never consume it.
-compileSelectionAt :: Int -> CallbackMode -> Layouts -> SourceSelection -> Either String NativeCore
-compileSelectionAt first=compileSelectionWith first Nothing
+compileSelection=compileSelectionWith Nothing
 
 compileSelectionTypeSpecialized :: S.Set String -> CallbackMode -> Layouts -> SourceSelection -> Either String NativeCore
-compileSelectionTypeSpecialized pinned=compileSelectionWith 0 (Just (Monomorphize.monomorphizeWithOrigins pinned))
+compileSelectionTypeSpecialized pinned=compileSelectionWith (Just (Monomorphize.monomorphizeWithOrigins pinned))
 
 -- Separately emitted units keep their complete original entry set. Private
 -- checked instances may be added, but callers in other units, function values
@@ -80,10 +74,10 @@ compileSelectionTypeSpecialized pinned=compileSelectionWith 0 (Just (Monomorphiz
 -- Instance identities still depend only on the source name and complete type.
 -- The consumer selects only types that its representation lowering can use.
 compileSelectionTypeSpecializedKeepingEntries :: (Type -> Bool) -> S.Set String -> CallbackMode -> Layouts -> SourceSelection -> Either String NativeCore
-compileSelectionTypeSpecializedKeepingEntries admitted pinned=compileSelectionWith 0 (Just (Monomorphize.monomorphizeKeepingEntriesWithOrigins admitted pinned))
+compileSelectionTypeSpecializedKeepingEntries admitted pinned=compileSelectionWith (Just (Monomorphize.monomorphizeKeepingEntriesWithOrigins admitted pinned))
 
 compileSelectionBase :: Maybe (String,Catalog) -> Bool -> S.Set String -> CallbackMode -> Layouts -> SourceSelection -> Either String NativeCore
-compileSelectionBase catalog reporting pinned=compileSelectionWith 0 (Just specialize)
+compileSelectionBase catalog reporting pinned=compileSelectionWith (Just specialize)
   where
     specialize retained input=do
       (carried,notes,origins)<-case catalog of
@@ -92,7 +86,7 @@ compileSelectionBase catalog reporting pinned=compileSelectionWith 0 (Just speci
       (output,more,instances)<-BaseTransport.specializeTransport reporting pinned retained carried
       pure (output,notes++more,origins `M.union` instances)
 
-compileSelectionWith first specialization mode layouts selected=do
+compileSelectionWith specialization mode layouts selected=do
   let retained=selectionConstructors selected
   (input,notes,typeInstances)<-case specialization of
     Nothing->pure (selectionProgram selected,[],M.empty)
@@ -101,13 +95,13 @@ compileSelectionWith first specialization mode layouts selected=do
   output<-eraseClosed closed
   unless (all (noLambda . snd) (M.elems output)) (Left "native Core: implicit lambda remains at erasure boundary")
   let instances=M.mapWithKey (\name origin->(origin,programSchemas input M.! name,programArities input M.! name)) typeInstances
-  pure (NativeCore closed output (selectionConstructors selected) first notes instances)
+  pure (NativeCore closed output (selectionConstructors selected) notes instances)
 
 specializeNativeWith :: CallbackMode -> [NativeCore] -> NativeCore -> Either String NativeCore
 specializeNativeWith PreserveCallbacks _ input=pure input
-specializeNativeWith mode providers (NativeCore closed p constructors serial notes typeInstances)=do
+specializeNativeWith mode providers (NativeCore closed p constructors notes typeInstances)=do
   specialized<-specializeProgramWith mode (map nativeClosed providers) closed
-  inheritTypeInstances (M.unions (map typeInstanceCatalog providers)) <$> replaceClosed specialized (NativeCore closed p constructors serial notes typeInstances)
+  inheritTypeInstances (M.unions (map typeInstanceCatalog providers)) <$> replaceClosed specialized (NativeCore closed p constructors notes typeInstances)
 
 specializeNativeProgramsWithDecisions :: Ord key => Bool -> CallbackMode -> M.Map key (S.Set String,NativeCore) -> Either String (M.Map key NativeCore)
 specializeNativeProgramsWithDecisions reporting mode inputs=do
@@ -247,7 +241,7 @@ replaceChangedPrograms inputs changed = M.traverseWithKey replace inputs
     replace key (_,core) = traverse (`replaceClosed` core) (M.findWithDefault Nothing key changed)
 
 replaceClosed :: ClosedProgram -> NativeCore -> Either String NativeCore
-replaceClosed specialized (NativeCore closed p constructors serial notes typeInstances)=do
+replaceClosed specialized (NativeCore closed p constructors notes typeInstances)=do
   let checkedNames=M.keysSet (closedDefinitions closed)<>
         S.fromList [name | f<-M.elems (closedDefinitions closed),T.CodeId name<-M.keys (closedCode f)]
       newDefinitions=closedDefinitions specialized
@@ -259,7 +253,7 @@ replaceClosed specialized (NativeCore closed p constructors serial notes typeIns
   erasedChanged<-eraseDefinitions specialized (S.toList touched)
   let checkedAfter=erasedChanged `M.union` M.restrictKeys p kept
   unless (S.null (M.keysSet p S.\\ checkedNames)) (Left "native Core: erased entry without a checked owner")
-  pure (NativeCore specialized checkedAfter constructors serial notes typeInstances)
+  pure (NativeCore specialized checkedAfter constructors notes typeInstances)
 
 eraseClosed :: ClosedProgram -> Either String Prog
 eraseClosed closed=eraseDefinitions closed (M.keys (closedDefinitions closed))
