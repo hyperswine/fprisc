@@ -27,6 +27,7 @@ import Data.List (intercalate, isInfixOf)
 import Data.Graph (SCC (..), stronglyConnComp)
 import qualified Data.Map.Strict as M
 import qualified Data.Set as S
+import Core.Reachability (reachableFrom)
 import Core.Syntax
 import Core.Region.Interface
 import qualified Core.VectorRead as VectorRead
@@ -83,7 +84,7 @@ rebase rewrite@(Rewrite notes generated groups targets (Authority before members
   let members=rewriteMembers rewrite
       -- a planned body may name a function the later stage no longer calls
       -- by that name (a call that now goes to a private twin)
-      known=earlier<>programGlobals before
+      known=earlier<>programReferences before
   -- The proofs are about the groups' own functions. A stage that left every
   -- one of them as it was (and removed nothing: publish checks the names)
   -- left the proofs standing.
@@ -91,8 +92,24 @@ rebase rewrite@(Rewrite notes generated groups targets (Authority before members
   -- unverified here: the typed region program publishes the program
   pure (Rewrite notes generated groups targets (Authority input membership context shared known))
 
-programGlobals :: Prog -> S.Set Name
-programGlobals p=S.unions [S.fromList (freeVars body) S.\\ S.fromList ps | (ps,body)<-M.elems p]
+
+-- Query the callers of any seeded effect, including through shared entries
+-- whose implementations live in another artifact.
+type ReferenceGraph = M.Map Name (S.Set Name)
+
+effectCallers :: ReferenceGraph -> S.Set Name -> S.Set Name
+effectCallers graph = reachableFrom successors S.empty . S.toList
+  where
+    callers = M.fromListWith (++) [(callee,[caller]) | (caller,deps)<-M.toList graph, callee<-S.toList deps]
+    successors name = M.findWithDefault [] name callers
+
+regionEffects :: (S.Set Name -> S.Set Name) -> ReferenceGraph -> S.Set Name -> (S.Set Name,S.Set Name)
+regionEffects local context shared = (effect receiveNames,effect managedNames)
+  where
+    contextual = effectCallers context
+    effect names = let seeds=S.fromList names in local (seeds <> (contextual seeds `S.intersection` shared))
+    receiveNames = ["receive","receiveFrom","receiveRes","receiveNow","receiveFromRes","receiveFromNow","receiveUntil","receiveFromUntil"]
+    managedNames = ["Sys.poolReset","Sys.arena","Sys.loop","Sys.loopWith","$receiveLoop","$loopLeave"]
 
 -- Helper-body passes may simplify a logical source graph, but cannot use the
 -- old region contract after making a dead slot live, weakening invariance,
@@ -101,21 +118,15 @@ validateSource :: Rewrite -> Prog -> Either String ()
 validateSource (Rewrite _ _ groups _ (Authority before membership context shared _)) current=do
   let bad why=Left ("typed region proof: "++why)
       liveNow=Analysis.liveParameters membership current
-      refs (ps,b)=S.fromList (freeVars b) S.\\ S.fromList ps
-      edges p=M.map refs p
-      reaches graph seeds=let next=seeds<>M.keysSet (M.filter (not . S.null . S.intersection seeds) graph)
-                          in if next==seeds then seeds else reaches graph next
-      effect names=let seeds=S.fromList names
-                       external=reaches (edges (current `M.union` context)) seeds `S.intersection` shared
-                   in reaches (edges current) (seeds<>external)
-      managed=effect ["Sys.poolReset","Sys.arena","Sys.loop","Sys.loopWith","$receiveLoop","$loopLeave"]
-      receiving=effect ["receive","receiveFrom","receiveRes","receiveNow","receiveFromRes","receiveFromNow","receiveUntil","receiveFromUntil"]
+      currentGraph = M.map definitionReferences current
+      (receiving,managed) = regionEffects (effectCallers currentGraph)
+        (M.union currentGraph (M.map definitionReferences context)) shared
   forM_ groups $ \g->do
     let members=S.fromList (groupMembers g)
         invariantsNow=Analysis.invariantParameters current (groupMembers g)
         rest=members S.\\ groupBoundaries g
         cycles p=[() | CyclicSCC _<-stronglyConnComp
-          [(n,n,S.toList (refs (p M.! n) `S.intersection` rest)) | n<-S.toList rest]]
+          [(n,n,S.toList (definitionReferences (p M.! n) `S.intersection` rest)) | n<-S.toList rest]]
     unless (all (`M.member` current) (groupMembers g)) (bad "source group lost a definition")
     unless (S.null (members `S.intersection` managed)) (bad "source group acquired explicit region management")
     unless (not (groupPure g) || S.null (members `S.intersection` receiving)) (bad "pure loop acquired a receive effect")
@@ -144,19 +155,12 @@ receiveTurns rawFloats loopRegions callRegionsOn receiveLoops persistentLoop con
     boundedType t = maybe (Region.bounded model t) fst (M.lookup t typeProperties)
     copyableType t = maybe (Region.copyable model t) snd (M.lookup t typeProperties)
     copyOutType t = copyableType t || Region.copyableWithFunctions model t
-    refs ps = S.fromList . filter (`notElem` ps) . freeVars
-    edges p = M.map (uncurry refs) p
-    reaches graph seeds = fix seeds
-      where fix known = let next = known `S.union` M.keysSet (M.filter (not . S.null . S.intersection known) graph)
-                         in if next == known then known else fix next
+    localGraphRefs = M.map definitionReferences prog
+    contextGraph = M.map definitionReferences context
+    localCallers = effectCallers localGraphRefs
     shared = M.keysSet interfaces
-    effect names =
-      let seeds = S.fromList names
-          external = reaches (edges context) seeds `S.intersection` shared
-       in reaches (edges prog) (seeds `S.union` external)
-    receivers = effect ["receive", "receiveFrom", "receiveRes", "receiveNow", "receiveFromRes", "receiveFromNow", "receiveUntil", "receiveFromUntil"]
-    managed = effect ["Sys.poolReset", "Sys.arena", "Sys.loop", "Sys.loopWith", "$receiveLoop", "$loopLeave"]
-    components = stronglyConnComp [(n,n,S.toList refsN) | (n,refsN)<-M.toList (edges prog)]
+    (receivers,managed) = regionEffects localCallers contextGraph shared
+    components = stronglyConnComp [(n,n,S.toList refsN) | (n,refsN)<-M.toList localGraphRefs]
     recGroups = [ns | CyclicSCC ns <- components]
     receiveGroups = [ns | ns <- recGroups, any (`S.member` receivers) ns]
     -- a pure tail-recursive group is a boundary when its iteration allocates
@@ -202,7 +206,7 @@ receiveTurns rawFloats loopRegions callRegionsOn receiveLoops persistentLoop con
     callCandidateSet=S.fromList callCandidates
     callTargets=if not callRegionsOn then M.empty else M.fromList
       [(n,targets) | (n,body)<-M.toList prog,
-        let targets=S.filter (\g->g `S.member` callCandidateSet && Sites.mayCopyResult sites n g && not (sameGroup n g) && not (writesOwned n g)) (refs (fst body) (snd body)),
+        let targets=S.filter (\g->g `S.member` callCandidateSet && Sites.mayCopyResult sites n g && not (sameGroup n g) && not (writesOwned n g)) (definitionReferences body),
         not (S.null targets)]
     sameGroup a b=case (M.lookup a sccIx,M.lookup b sccIx) of (Just x,Just y)->x==y;_->False
     -- A twin that owns a map (Core.Typed.OwnedMaps) writes the map's cells
@@ -248,7 +252,7 @@ receiveTurns rawFloats loopRegions callRegionsOn receiveLoops persistentLoop con
     -- assume every function with parameters is one, drop those with an
     -- allocation of their own under that assumption, then everything that
     -- names a dropped one.
-    quiet = candidates S.\\ reaches (edges prog) noisy
+    quiet = candidates S.\\ localCallers noisy
       where
         candidates = S.fromList [n | (n, (ps, _)) <- M.toList prog, not (null ps)] S.\\ (receivers `S.union` managed)
         noisy = S.fromList [n | n <- S.toList candidates, snd (allocation candidates S.empty n) || appliesValue n]
@@ -446,10 +450,10 @@ receiveTurns rawFloats loopRegions callRegionsOn receiveLoops persistentLoop con
     pureBoundaries ns = complete (S.fromList [n | n <- ns, calledFromOutside n] S.\\ joins)
       where
         group = S.fromList ns
-        localGraph = M.fromList [(n, S.toList ((edges prog M.! n) `S.intersection` group)) | n <- ns]
+        localGraph = M.fromList [(n, S.toList ((localGraphRefs M.! n) `S.intersection` group)) | n <- ns]
         calledFromOutside n =
-          or [S.member n refsG | (g, refsG) <- M.toList (edges prog), S.notMember g group]
-            || (S.member n shared && or [S.member n refsG | (g, refsG) <- M.toList (edges context), S.notMember g group, S.member g shared])
+          or [S.member n refsG | (g, refsG) <- M.toList localGraphRefs, S.notMember g group]
+            || (S.member n shared && or [S.member n refsG | (g, refsG) <- M.toList contextGraph, S.notMember g group, S.member g shared])
         complete bs =
           let rest = [n | n <- ns, S.notMember n bs]
               cyclic = [c | CyclicSCC c <- stronglyConnComp [(n, n, filter (`S.notMember` bs) (localGraph M.! n)) | n <- rest]]
@@ -477,7 +481,7 @@ receiveTurns rawFloats loopRegions callRegionsOn receiveLoops persistentLoop con
       | otherwise = close seeds S.\\ joins
       where
         group = S.fromList ns
-        graph = edges prog
+        graph = localGraphRefs
         seeds = S.fromList [n | n <- ns, not (S.null ((graph M.! n) `S.intersection` (receivers S.\\ group)))]
         close known = let next = known `S.union` S.fromList
                                 [n | n <- ns, not (S.null ((graph M.! n) `S.intersection` joins `S.intersection` known))]
@@ -558,7 +562,7 @@ verifyRewrite before after (Rewrite _ generated _ _ (Authority _ _ _ _ earlier))
   mapM_ (\(n,(ps,_))->unless (length ps==S.size (S.fromList ps)
     && (n `M.notMember` generated || length ps<=64))
     (bad ("invalid physical parameters: "++n))) (M.toList after)
-  let globals=programGlobals
+  let globals=programReferences
       hooks=S.fromList ["$callPend","$callLeave","$loopLeave","$regionSeq","$regionOpen","$regionMark","$regionRoom","$receiveReady","$regionCycle","$receiveLoop","bor"]
       unknown=globals after S.\\ (globals before<>earlier<>M.keysSet after<>hooks)
   unless (S.null unknown) (bad ("unbound generated references: "++unwords (S.toList unknown)))

@@ -5,6 +5,7 @@ module Compiler.Native.Imports
   (CodeDeclarations,codeDeclarations,withRegions,CodeDeclaration,DeclarationContract(..),declarationHome,declarationSource,
    declarationContract,declarationArity,preservedCode,
    ReadyProgram,prepareEmission,prepareEmissionWithImports,prepareEmissionWithEntries,readyProgram,readySymbols,readyImports,readyTemplates,importArities) where
+import Core.Reachability (reachableFrom)
 import Compiler.Native.Linked
 import qualified Compiler.Native.Regions.Typed as Regions
 import qualified Core.Region.Syntax as Region
@@ -104,28 +105,11 @@ prepareEmissionWithEntries entries templates (CodeDeclarations artifacts catalog
   forM_ (M.toList templates) $ \(name,(ps,_))->case M.lookup name catalog of
     Just entry | declarationHome entry/=here,length ps==declarationArity entry->pure ()
     _->bad ("template lacks an imported calling contract: "++name)
-  let refs p=S.unions [references (S.fromList ps) body | (ps,body)<-M.elems p] S.\\ M.keysSet input
-      reach seen pending
-        | S.null pending=seen
-        | otherwise=let wanted=pending `S.intersection` M.keysSet catalog
-                        more=refs (M.restrictKeys templates wanted)
-                    in reach (seen<>wanted) (more S.\\ (seen<>pending))
-      imports=M.restrictKeys catalog (reach S.empty (refs input))
+  let dependencies name=maybe [] (S.toList . definitionReferences) (M.lookup name templates)
+      reached=reachableFrom dependencies (M.keysSet input) (S.toList (programReferences input))
+      imports=M.restrictKeys catalog (S.difference reached (M.keysSet input))
   unless (all ((/=here) . declarationHome) imports) (bad "unresolved home private reference")
   symbols<-symbolPolicy public (own S.\\ public)
   pure (ReadyProgram input symbols imports (M.restrictKeys templates (M.keysSet imports)))
   where
     bad why=Left ("native imports "++show here++": "++why)
-    -- Scope-aware and linear in the erased tree, rather than constructing
-    -- free-variable lists repeatedly along a deeply nested let spine.
-    references bound body=go bound body S.empty
-    go bound e found=case e of
-      CVar n | n `S.notMember` bound->S.insert n found
-      CApp a b->go bound a (go bound b found)
-      CLam ps b->go (bound<>S.fromList ps) b found
-      CLet n a b->go bound a (go (S.insert n bound) b found)
-      CIf a b c->go bound a (go bound b (go bound c found))
-      CMk _ _ xs->foldr (go bound) found xs
-      CTagEq _ _ x->go bound x found
-      CProj _ x->go bound x found
-      _->found

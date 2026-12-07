@@ -11,7 +11,7 @@ import qualified Compiler.Native.Regions as Regions
 import qualified Core.Typed.Fusion as F
 import qualified Core.Typed.FusionSafety as S
 import qualified ReceiveTurns as Turns
-import Core.Syntax (freeVars)
+import Core.Syntax (definitionReferences)
 import Data.Graph (SCC(..),stronglyConnComp)
 import qualified Data.Map.Strict as M
 import qualified Data.Set as Set
@@ -24,7 +24,7 @@ collect natives regions fusion=Set.toAscList (Set.fromList (fusions++boundaries+
     homes=M.unions [M.map N.checkedOwner (N.nativeDefinitions native) | native<-natives]
     sourceOwner n=M.findWithDefault n n homes
     recursive=Set.fromList [sourceOwner n | CyclicSCC ns<-stronglyConnComp
-      [(n,n,filter (`M.member` program) (filter (`notElem` ps) (freeVars body))) | (n,(ps,body))<-M.toList program],n<-ns]
+      [(n,n,Set.toList (definitionReferences body `Set.intersection` M.keysSet program)) | (n,body)<-M.toList program],n<-ns]
     groups=concatMap Regions.resultGroups regions
     receiving=Set.fromList [sourceOwner n | g<-groups,not (Turns.groupPure g),n<-Turns.groupMembers g]
     heat n | n `Set.member` receiving=R.ReceiveLoop

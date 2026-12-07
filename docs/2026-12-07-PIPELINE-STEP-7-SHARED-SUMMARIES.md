@@ -413,3 +413,18 @@ Result-size proofs follow globals, calls and joins. Retaining a closure does
 not execute its body. Candidate bounds and verified bounds use the same
 arity-checked substitution when crossing between typed and erased parameter
 names.
+
+### Erased Core dependencies
+
+Native import discovery, unit pruning, cost queries, region effects and cache
+identity now read the same definition references. Function parameters and
+local binders shadow globals. Representation annotations preserve references
+to the values they wrap. The ordered free-variable query still retains
+duplicate occurrences for callers that count uses.
+
+The native and Sol paths share local renaming and transitively include the
+private auxiliary bodies their emitted code needs. Ordinary imported
+definitions keep their home artifact. Dependency walks visit each reached
+name once, including in cyclic helper graphs. Region planning and validation
+use the same receive and management primitive lists and follow their callers
+through shared interfaces.

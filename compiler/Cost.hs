@@ -29,6 +29,7 @@
 -- anything else is the opaque `?`.
 module Cost (Cost (..), CostEq (..), Declared (..), Verdict (..), costProgram, costProgramFor, costProgramForWithSizes, costQueries, simplifyCost, substituteCost, rebindSizeBound, checkBoundsAssuming, declaredBounds, checkBounds, checkBoundsWith, checkBoundsUnderWith, renderVerdict, substCoefs, coefsIn, resolvePrims, evalConst, omegas, prettyCost, prettyIn, inSourceNames, renameC, renderReport, hasOmega, primAllocates, allocGrows) where
 
+import Core.Reachability (reachableFrom)
 import Data.Graph (SCC (..), stronglyConnComp)
 import Data.List (intercalate, nub, sort, isPrefixOf, stripPrefix)
 import qualified Data.Map.Lazy as Lazy
@@ -36,7 +37,7 @@ import qualified Data.Map.Strict as M
 import Data.Maybe (fromMaybe)
 import qualified Data.Set as S
 import Data.Ratio (denominator, numerator)
-import Core.Syntax (Core(..), Name, Prog, freeVars, spineOf)
+import Core.Syntax (Core(..), Name, Prog, definitionReferences, spineOf)
 import Core.Primitives (entryTickName)
 import Frontend.Syntax (SExpr(..), STop(..))
 import Safety (Measure (..), MeasureKind (..))
@@ -406,13 +407,8 @@ costQueries verifiedSizes roots measures declared prog = (report initial, additi
   where
     report = M.mapWithKey (\n e -> (e,effective n e))
     dependencies = Lazy.map (\(ps,body) -> S.toList
-      (S.fromList (freeVars (CLam ps body)) `S.intersection` globals)) prog
-    needed seen [] = seen
-    needed seen (n:rest)
-      | S.member n seen = needed seen rest
-      | Just edges <- M.lookup n dependencies = needed (S.insert n seen) (edges++rest)
-      | otherwise = needed seen rest
-    reachable = needed S.empty . S.toList
+      (definitionReferences (ps,body) `S.intersection` globals)) prog
+    reachable = reachableFrom (dependencies M.!) S.empty . S.toList . S.intersection globals
     initial = solve M.empty (reachable roots)
     additional requested =
       let selected = reachable requested

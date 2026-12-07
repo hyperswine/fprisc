@@ -5,6 +5,7 @@ module Compiler.Compile.Emit
   )
 where
 
+import Core.Reachability (reachableFrom)
 import Arc (arcExterns, UnitMode(..), lowerUnitWithEntries)
 import Codegen
   ( Emission (..),
@@ -47,7 +48,7 @@ import Control.Monad (forM, forM_, unless, when)
 import Core.CacheIdentity (CallArities (..), coreCacheIdentityWithProducts)
 import Core.Opt.Normalize (normArc)
 import Core.Opt.ProductParameters (withImportedVariantResults, withoutVariantResults)
-import Core.Syntax (Name, freeVars)
+import Core.Syntax (Name, definitionReferences, programReferences)
 import Core.Typed.Callback (CallbackMode (..))
 import qualified Core.VectorRead as VectorRead
 import Data.List (isPrefixOf)
@@ -238,13 +239,8 @@ emitNative ei = do
               : [edgesOf preludeNative | preludeEmitted]
               ++ map edgesOf (M.elems usedNative)
           )
-      edgesOf core = M.map (S.fromList . freeVars . snd) (NativeCore.nativeProgram core)
-      nativeReach = walk S.empty (M.keys (NativeCore.nativeProgram rootNative))
-        where
-          walk seen [] = seen
-          walk seen (n : ns)
-            | S.member n seen = walk seen ns
-            | otherwise = walk (S.insert n seen) (S.toList (M.findWithDefault S.empty n nativeGraph) ++ ns)
+      edgesOf core = M.map definitionReferences (NativeCore.nativeProgram core)
+      nativeReach = reach nativeGraph S.empty (M.keys (NativeCore.nativeProgram rootNative))
       prunedNames = if pruneUnits then allUnitDefs S.\\ usedUnitNames else S.empty
       usedUnits
         | pruneUnits = [(h, keepUsed uts) | (h, uts) <- units']
@@ -275,11 +271,8 @@ emitNative ei = do
       hashOf n = drop 1 (dropWhile (/= '@') n)
       familyOf = M.fromListWith S.union [(hashOf n, S.singleton n) | n <- S.toList allUnitDefs, S.member (baseOf n) fusionFamily, '@' `elem` n]
       fusionEdges = M.fromList [(n, M.findWithDefault S.empty (hashOf n) familyOf) | n <- S.toList allUnitDefs, S.member (baseOf n) fusionFamily, '@' `elem` n]
-      nativeRefs core = S.fromList (concat [freeVars body | (_, body) <- M.elems (NativeCore.nativeProgram core)]) `S.intersection` allUnitDefs
-      reach seen [] = seen
-      reach seen (n : ns)
-        | S.member n seen = reach seen ns
-        | otherwise = reach (S.insert n seen) (S.toList (M.findWithDefault S.empty n unitEdges) ++ ns)
+      nativeRefs core = programReferences (NativeCore.nativeProgram core) `S.intersection` allUnitDefs
+      reach graph = reachableFrom (\n -> S.toList (M.findWithDefault S.empty n graph))
       -- Roots: what the root and prelude artifacts reference after native
       -- lowering. Then a fixpoint over the lowered units themselves, so a
       -- reference introduced by desugaring or specialization (not spelled in
@@ -287,11 +280,11 @@ emitNative ei = do
       seedNames =
         nativeRefs rootNative
           `S.union` (if preludeEmitted then nativeRefs preludeNative else S.empty)
-      (usedUnitNames, usedNative) = settle (reach S.empty (S.toList seedNames))
+      (usedUnitNames, usedNative) = settle (reach unitEdges S.empty (S.toList seedNames))
       settle used =
         let lowered = M.fromList [(h, nativeUnit ("unit." ++ h) (unitConsOf h) (owned (keepIn used uts))) | (h, uts) <- units']
             missing = S.unions (map nativeRefs (M.elems lowered)) S.\\ used
-         in if S.null missing then (used, lowered) else settle (reach used (S.toList missing))
+         in if S.null missing then (used, lowered) else settle (reach unitEdges used (S.toList missing))
       keepIn used uts = [t | t <- uts, case t of TBind n _ _ _ -> S.member n used; _ -> True]
       unitNative h unit
         | pruneUnits = usedNative M.! h

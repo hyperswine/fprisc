@@ -4,7 +4,8 @@
 -- retain the open-world callable ABI. Budgets always fall back to original calls.
 module Mono (specializeFunctions,specializeFunctionsWithImports,specializeCompatibility,specializeCompatibilityWithProducts, qualifyAux, references) where
 
-import Core.Syntax (Core(..), Name, Prog, spineOf, freeVars, substituteCore)
+import Core.Syntax (Core(..), Name, Prog, spineOf, freeVars, definitionReferences, substituteCore)
+import Core.Opt.LocalNames (localizeProgram, includeAux, alpha)
 import Core.Analysis (qualifyPrivate)
 import Core.Opt.ProductParameters
 import Data.Graph (SCC(..), stronglyConnComp)
@@ -38,7 +39,7 @@ specializeCompatibility checked importedCode namespace arities external input =
 
 specializeCompatibilityWithProducts :: ProductParameters -> S.Set Name -> S.Set Name -> String -> M.Map Name Int -> Prog -> Prog -> (Prog,ProductParameters)
 specializeCompatibilityWithProducts products checked importedCode namespace arities external input =
-  (includeAux result,withCloneVariantResults cloneSources products renamedProducts)
+  (includeAux importedCode external result,withCloneVariantResults cloneSources products renamedProducts)
   where
     renamedProducts = renameProductParameters (M.intersectionWith (\(ps,_) (qs,_)->(ps,qs)) input localInput) products
     cloneSources = [(source,old,target,params) | ((source,_),target)<-M.toList (seen st),
@@ -46,11 +47,7 @@ specializeCompatibilityWithProducts products checked importedCode namespace arit
                     Just (params,_)<-[M.lookup target (clones st)]]
     -- Global callback identities must stay global even if the caller later
     -- shadows their spelling after binding an alias to the function value.
-    localize n (ps,b) =
-      let freshLocal local = "$spec.local." ++ namespace ++ "." ++ n ++ "." ++ local
-          renamed = map freshLocal ps
-      in (renamed, alpha (M.fromList (zip ps renamed)) freshLocal b)
-    localInput = M.mapWithKey localize input
+    localInput = localizeProgram namespace input
     universe = M.union localInput external
     ars = M.union (M.map (length . fst) universe) arities
     demand = callbackParameters universe
@@ -62,21 +59,6 @@ specializeCompatibilityWithProducts products checked importedCode namespace arit
     initial = Work M.empty M.empty 0 0
     (out, st) = runState (M.traverseWithKey (\_ (ps,b) -> (ps,) <$> walk 0 (blocked ps) b) localInput) initial
     result = M.union out (clones st)
-    -- Only private imported helpers referenced by emitted bodies are copied.
-    -- Ordinary imported globals still link against their cached home units.
-    aux = M.filterWithKey (\n _ -> "$specaux." `prefixOf` n) external
-    -- A checked private body stays at home. Looking through its read-only
-    -- template still discovers compatibility/region helpers needed when a
-    -- caller inlines that body; only those untyped helpers are copied.
-    includeAux p = let missing = S.unions [references ps b | (ps,b) <- M.elems p] S.\\ M.keysSet p
-                       reach seen pending
-                         | S.null pending=seen
-                         | otherwise=let more=S.unions [references ps b | name<-S.toList pending,
-                                                name `S.member` importedCode || name `M.member` aux,
-                                                Just (ps,b)<-[M.lookup name external]] S.\\ M.keysSet p
-                                     in reach (seen<>pending) (more S.\\ (seen<>pending))
-                       extra = M.restrictKeys aux (reach S.empty missing)
-                   in if M.null extra then p else includeAux (M.union p extra)
     blocked = M.fromList . map (,Nothing)
     fresh :: String -> State Work Name
     fresh stem = do
@@ -169,10 +151,8 @@ app :: Name -> [Core] -> Core
 app n = foldl CApp (CVar n)
 lets :: [(Name,Core)] -> Core -> Core
 lets bs body = foldr (uncurry CLet) body bs
-prefixOf :: String -> String -> Bool
-prefixOf a b = take (length a) b == a
 references :: [Name] -> Core -> S.Set Name
-references ps b = S.fromList (freeVars b) S.\\ S.fromList ps
+references = curry definitionReferences
 nodes :: Core -> Int
 nodes = \case
   CApp f a -> 1 + nodes f + nodes a
@@ -183,20 +163,6 @@ nodes = \case
   CTagEq _ _ x -> 1 + nodes x
   CProj _ x -> 1 + nodes x
   _ -> 1
--- Alpha-renaming before callback substitution prevents a callee-local binder
--- from capturing the global callback supplied by the caller.
-alpha :: M.Map Name Name -> (Name -> Name) -> Core -> Core
-alpha m fresh = \case
-  CVar n -> CVar (M.findWithDefault n n m)
-  CApp f a -> CApp (alpha m fresh f) (alpha m fresh a)
-  CLet n a b -> CLet (fresh n) (alpha m fresh a) (alpha (M.insert n (fresh n) m) fresh b)
-  CLam ps b -> CLam (map fresh ps) (alpha (M.union (M.fromList [(p,fresh p) | p <- ps]) m) fresh b)
-  CIf c t f -> CIf (alpha m fresh c) (alpha m fresh t) (alpha m fresh f)
-  CMk t v xs -> CMk t v (map (alpha m fresh) xs)
-  CTagEq t v x -> CTagEq t v (alpha m fresh x)
-  CProj i x -> CProj i (alpha m fresh x)
-  e -> e
-
 -- Demand flows backwards through forwarding wrappers and recursive groups.
 -- Analysis uses distinct parameter tokens so lexical shadowing cannot make
 -- a local function look like a callee parameter or a global.

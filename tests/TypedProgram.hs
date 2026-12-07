@@ -460,6 +460,12 @@ main=do
   let shadowed=M.insert "shadowPrivate" ([],CLet privateFactory (CInt 7) (CVar privateFactory)) (Native.nativeProgram consumer)
   check "lexical names cannot accidentally acquire private import declarations"
     (M.null (Imports.readyImports (right (Imports.prepareEmission declarations Linked.RootArtifact public shadowed))))
+  let marked=CRepOccurrence 3 . CRequireRep (Rep.LayoutRep "import") . CConvertRep 2
+      readImports ps=M.keysSet . Imports.readyImports . right $
+        Imports.prepareEmission declarations Linked.RootArtifact public
+          (M.insert "marked" (ps,marked (CVar privateFactory)) (Native.nativeProgram consumer))
+  check "representation annotations preserve private references and parameter shadowing"
+    (privateFactory `S.member` readImports [] && privateFactory `S.notMember` readImports [privateFactory])
   let templates=M.singleton privateFactory (Native.nativeProgram provider M.! privateFactory)
       preparedTemplates=right (Imports.prepareEmissionWithImports templates declarations Linked.RootArtifact public importer)
   check "read-only templates retain contracts without becoming owned code"

@@ -3,6 +3,7 @@
 -- recursive component as one unit.
 module Core.Typed.ReturnGraph (returnGroups, reachableReturns) where
 
+import Core.Reachability (reachableFrom)
 import Core.Typed.FieldWorkers (Callee, calleeLabel)
 import Data.Graph (SCC(..), stronglyConnComp)
 import qualified Data.Map.Strict as M
@@ -19,9 +20,4 @@ returnGroups planned calls = concatMap admitted groups
 
 -- Starting from sites in any artifact, include each forwarded callee once.
 reachableReturns :: (Callee -> [Callee]) -> S.Set Callee -> S.Set Callee
-reachableReturns calls roots = visit roots (S.toList roots)
-  where
-    visit seen [] = seen
-    visit seen (f:rest) =
-      let fresh = S.fromList (calls f) S.\\ seen
-      in visit (S.union seen fresh) (S.toList fresh ++ rest)
+reachableReturns calls = reachableFrom calls S.empty . S.toList

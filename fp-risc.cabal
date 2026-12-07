@@ -219,6 +219,7 @@ library
       Core.Typed.FusionSafety
       Core.Typed.Trmc
       Core.Typed.FieldWorkers
+      Core.Reachability
       Core.Typed.ReturnGraph
       Core.Typed.ProductReturns
       Core.Typed.VariantReturns

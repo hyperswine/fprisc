@@ -4,7 +4,7 @@
 {-# LANGUAGE LambdaCase #-}
 -- The native Core syntax and lexical queries, independent of parsing/inference.
 -- Constructor order and Binary encoding remain compatible with FPRISC.Core.
-module Core.Syntax (Name, Core(..), Prog, directConstructor, representationNode, traverseCoreChildren, substituteCore, occurs, freeVars, assumptionText, isAssumption, withoutAssumptions,
+module Core.Syntax (Name, Core(..), Prog, directConstructor, representationNode, traverseCoreChildren, substituteCore, occurs, freeVars, definitionReferences, programReferences, assumptionText, isAssumption, withoutAssumptions,
   ProductMarker(..), productMarker, packName, valueName, spineOf, floatLitBits
 ) where
 import Representation.Contract (Rep)
@@ -131,13 +131,22 @@ occurs x = \case
   _ -> False
 
 freeVars :: Core -> [Name]
-freeVars e = walk S.empty e []
+freeVars = foldFreeVars (:) [] S.empty
+
+definitionReferences :: ([Name], Core) -> S.Set Name
+definitionReferences (ps,body) = foldFreeVars S.insert S.empty (S.fromList ps) body
+
+programReferences :: Prog -> S.Set Name
+programReferences = foldMap definitionReferences
+
+foldFreeVars :: (Name -> a -> a) -> a -> S.Set Name -> Core -> a
+foldFreeVars collect end scope body = walk scope body end
   where
     -- Preserve occurrence order and duplicates. Filtering the whole suffix
     -- at every let copied the same free occurrences repeatedly; record the
     -- lexical scope instead, and append each free occurrence only once.
     walk bound expr rest = case expr of
-      CVar n | S.notMember n bound -> n : rest
+      CVar n | S.notMember n bound -> collect n rest
       CApp a b -> walk bound a (walk bound b rest)
       CLam ps b -> walk (S.union bound (S.fromList ps)) b rest
       CLet x a b -> walk bound a (walk (S.insert x bound) b rest)
