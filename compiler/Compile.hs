@@ -463,7 +463,11 @@ compileWithReport opts0 accepted report = do
       -- the safe/unsafe line (Safety.hs): recursion and unsafe-taint
       -- must be DECLARED.  --no-safety exists for transition only.
       measures <- if oNoSafety opts || oBuiltin opts then pure (fst (measureCheck tops)) else timed "safety" $ do
-        trustedPaths <- trustedLibraryPaths
+        -- FPR_SAFETY_NO_TRUST=1 audits the trust list itself: no library is
+        -- believed, so a trusted module's hidden unsafety is reported like any
+        -- other (tests/sol-checks/std-hidden-unsafe.sol; v1.0 goal amendment §1.6)
+        noTrust <- (== Just "1") <$> lookupEnv "FPR_SAFETY_NO_TRUST"
+        trustedPaths <- if noTrust then pure S.empty else trustedLibraryPaths
         let trustedAnchors = filter (\(_, (p, _)) -> S.member p trustedPaths) (M.toList unitAnchors)
         let trustedHashes = S.fromList [drop 1 h | (n, _) <- trustedAnchors, let h = dropWhile (/= '@') n, not (null h)]
             trustedTops = preludeE ++ concat [expandU ts | (h, ts) <- units0L, S.member h trustedHashes]

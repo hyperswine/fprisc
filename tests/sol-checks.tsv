@@ -41,6 +41,7 @@ std-deprecations	300	tests/sol-checks/std-deprecations.sol	push
 stdcheck	300	tests/sol-checks/stdcheck.sol	push
 reactor	300	tests/sol-checks/reactor.sol	push
 trust	60	tests/sol-checks/trust.sol	push
+std-hidden-unsafe	600	tests/sol-checks/std-hidden-unsafe.sol	push
 std-layers	120	tests/sol-checks/std-layers.sol	push
 viewcss	300	tests/sol-checks/viewcss.sol	push
 eq-cheap	300	tests/sol-checks/eq-cheap.sol	push

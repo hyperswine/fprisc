@@ -26,6 +26,10 @@
 --        A function marked unsafe that the analysis finds safe gets a
 --        note, not an error.
 --
+-- FPR_SAFETY_NO_TRUST=1 (native compile) believes no library: the trust
+-- list is audited rather than applied, so a listed module's recursion and
+-- calls into marked functions must be declared like anyone else's.
+--
 -- FPR_UNSAFE_SUGGEST=1 prints paste-ready signatures (with the
 -- INFERRED types) for every violation, so adopting the discipline is
 -- mechanical rather than archaeological.
