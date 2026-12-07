@@ -5,7 +5,7 @@ module Compiler.Compile.Emit
   )
 where
 
-import Arc (arcExterns, lowerArcWithProducts, lowerRawWithProducts)
+import Arc (arcExterns, UnitMode(..), lowerUnit)
 import Codegen
   ( Emission (..),
     NativeMode (..),
@@ -333,11 +333,11 @@ emitNative ei = do
       own arc prog = case arc of
         Nothing -> dumpCore False prog
         Just (signatures,layouts,_) -> do
-          let lower = if oRaw opts then lowerRawWithProducts else lowerArcWithProducts
+          let mode = if oRaw opts then RawUnit else OwnedUnit
               capacity = if Options.cgPairReturns codegen then productBackendWidth backend else 0
           (lowered,declined) <- either (\e -> hPutStrLn stderr e >> exitFailure) pure
-            (lower capacity layouts (Options.cgTypeSpec codegen) pinnedTypeSpec
-              (M.restrictKeys signatures (M.keysSet prog)) sourceExt prog)
+            (lowerUnit mode capacity layouts (Options.cgTypeSpec codegen) pinnedTypeSpec
+              (M.restrictKeys signatures (M.keysSet prog)) prog)
           when (remarkMode /= Remark.Off) $
             forM_ declined $ \(fn, why) ->
               hPutStrLn stderr ("remark[type-spec] " ++ fn ++ ": " ++ why)

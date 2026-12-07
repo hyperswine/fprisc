@@ -4,13 +4,8 @@
 -- reference. Calls/constructors consume their arguments and return owned values.
 -- Cleanup is sequenced before tail transfers, never after them.
 module Arc
-  ( lowerArc,
-    lowerArcWith,
-    lowerArcWithOptions,
-    lowerArcWithLayouts,
-    lowerArcWithProducts,
-    lowerRawWithProducts,
-    lowerRawWithLayouts,
+  ( lowerUnit,
+    UnitMode(..),
     arcExterns,
     arcRev,
   ) where
@@ -35,36 +30,10 @@ arcExterns = M.fromList [("$arc.retain",1),("$arc.release",1),("$arc.setLayout",
 arcRev :: Int
 arcRev = 33
 
-lowerArc :: M.Map String Int -> Prog -> Either String Prog
-lowerArc = lowerArcWith M.empty
-
-lowerArcWith :: M.Map String CallSignature -> M.Map String Int -> Prog -> Either String Prog
-lowerArcWith declarations external input =
-  fst <$> lowerArcWithOptions True S.empty declarations external input
-
-lowerArcWithOptions :: Bool -> S.Set String -> M.Map String CallSignature -> M.Map String Int -> Prog -> Either String (Prog, [(String, String)])
-lowerArcWithOptions = lowerArcWithLayouts M.empty
-
-lowerArcWithLayouts :: LayoutTable -> Bool -> S.Set String -> M.Map String CallSignature -> M.Map String Int -> Prog -> Either String (Prog, [(String, String)])
-lowerArcWithLayouts=lowerArcWithProducts 0
-
-lowerArcWithProducts :: Int -> LayoutTable -> Bool -> S.Set String -> M.Map String CallSignature -> M.Map String Int -> Prog -> Either String (Prog, [(String,String)])
-lowerArcWithProducts = lowerUnit OwnedUnit
-
--- a raw unit: representation kinds as under --arc (Word/Addr/floats
--- unboxed, prims through the raw adapters), the allocation-free contract
--- on every function (Interrupt.checkRawUnit), and NO ownership
--- instrumentation -- nothing here owns anything
-lowerRawWithLayouts :: LayoutTable -> Bool -> S.Set String -> M.Map String CallSignature -> M.Map String Int -> Prog -> Either String (Prog, [(String, String)])
-lowerRawWithLayouts=lowerRawWithProducts 0
-
-lowerRawWithProducts :: Int -> LayoutTable -> Bool -> S.Set String -> M.Map String CallSignature -> M.Map String Int -> Prog -> Either String (Prog, [(String,String)])
-lowerRawWithProducts = lowerUnit RawUnit
-
 data UnitMode = OwnedUnit | RawUnit deriving Eq
 
-lowerUnit :: UnitMode -> Int -> LayoutTable -> Bool -> S.Set String -> M.Map String CallSignature -> M.Map String Int -> Prog -> Either String (Prog, [(String,String)])
-lowerUnit mode capacity layouts typeSpec pinned declarations _external input = do
+lowerUnit :: UnitMode -> Int -> LayoutTable -> Bool -> S.Set String -> M.Map String CallSignature -> Prog -> Either String (Prog, [(String,String)])
+lowerUnit mode capacity layouts typeSpec pinned declarations input = do
   let shapes = productLayouts capacity layouts
       constructors = constructorStubs shapes layouts input
       instrument = mode == OwnedUnit

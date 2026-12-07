@@ -346,8 +346,8 @@ main=do
     check "a local-only closed wrapper gets scalar authority"
       (any (\d->case d of Rep.ScalarLayoutDef _ _ (Rep.ScalarRep Rep.Managed)->True;_->False) (M.elems layouts))
     mapM_ (\enabled->do
-      let (lowered,_)=right ((if uniform then Arc.lowerArcWithLayouts else Arc.lowerRawWithLayouts)
-            layouts enabled S.empty signatures M.empty annotated)
+      let (lowered,_)=right (Arc.lowerUnit (if uniform then Arc.OwnedUnit else Arc.RawUnit) 0
+            layouts enabled S.empty signatures annotated)
           body=show (lowered M.! "probe")
       check "local wrapper construction/projection erases under rollback and raw lowering"
         (not ("CProj" `isInfixOf` body || "$arc.setLayout" `isInfixOf` body || "CRequireRep" `isInfixOf` body))) [False,True]) [False,True]

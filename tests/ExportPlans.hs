@@ -112,7 +112,7 @@ checkRepresentations=do
       sig kind=M.singleton "identity" (Rep.CallSignature [Just (Rep.ScalarRep kind)] (Just (Rep.ScalarRep kind)))
   forM_ [Rep.RawWord,Rep.RawAddr,Rep.RawF64,Rep.RawF32] $ \kind->do
     let (_,facts,_)=right (Representation.solveDirect 0 M.empty False mempty (sig kind) body)
-        lowered=right (Arc.lowerArcWith (sig kind) M.empty body)
+        lowered=fst (right (Arc.lowerUnit Arc.OwnedUnit 0 M.empty True mempty (sig kind) body))
     check "checked scalar representation survives an otherwise unconstrained identity"
       (fmap (map Rep.valueKind) (M.lookup "identity" (Rep.parameterFacts facts))==Just [kind] && all ((==kind) . Rep.valueKind) (Rep.expressionFacts facts))
     check "raw scalar ownership never retains or releases the value"
@@ -136,7 +136,7 @@ checkRepresentations=do
          ("main",([],Core.CLet "a" (Core.CApp (Core.CVar "identity") (Core.CInt 1))
                      (Core.CApp (Core.CVar "identity") (Core.CApp (Core.CVar "I64.trunc") (Core.CInt 2)))))]
       (specProg,_,declined)=right (Representation.solveDirect 0 M.empty True mempty M.empty polyProg)
-      (arcProg,arcDeclined)=right (Arc.lowerArcWithOptions True mempty M.empty M.empty polyProg)
+      (arcProg,arcDeclined)=right (Arc.lowerUnit Arc.OwnedUnit 0 M.empty True mempty M.empty polyProg)
   check "representation-polymorphic identity clones on demand under C2"
     (null declined && null arcDeclined
      && any ("identity$typespec$" `isInfixOf`) (M.keys specProg)
