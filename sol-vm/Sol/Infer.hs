@@ -181,6 +181,7 @@ legacyTable =
       -- the actor shim (VM.hs): same schemes as the AOT tier's table
       ("send", scheme [0] (TFn tInt (TFn (sv 0) (tcon "Result" [tUnit, tStr])))),
       ("sendLinear", scheme [0] (TFn tInt (TFn (sv 0) (tcon "Result" [tUnit, tStr])))),
+      ("sendFrozen", scheme [0] (TFn tInt (TFn (sv 0) (tcon "Result" [tUnit, tStr])))),
       ("sendArc", scheme [0] (TFn tInt (TFn (sv 0) (tcon "Result" [tUnit, tStr])))),
       ("receive", scheme [0] (TFn tInt (sv 0))),
       ("receiveFrom", scheme [0] (TFn tInt (TFn tInt (sv 0)))),

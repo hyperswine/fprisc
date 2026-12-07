@@ -4,7 +4,7 @@
 # where a Linux heap reservation lies (on this box's 1 TiB span 512 of the 2048
 # land inside it), so a copier that followed one as a pointer would corrupt it:
 # with the I64 mask withheld the round trip below returns different numbers. The
-# list crosses to the last hart and back by copy, is shared by sendArc, survives
+# list crosses to the last hart and back by copy, is shared by sendFrozen, survives
 # the sweep's copy-out and the in-place rebuild, and prints and compares by value.
 H = use "helpers".
 prog = "profile base.\n" +
@@ -52,7 +52,7 @@ prog = "profile base.\n" +
   "  _ = print (xs == ys);\n" +
   "  _ = print (List.take ys 2);\n" +
   "  _ = print (incr (sweep 0 3 [T (I64.shl (I64.trunc 1) 63) 0]));\n" +
-  "  _ = sendArc arc (me, ys);\n" +
+  "  _ = sendFrozen arc (me, ys);\n" +
   "  shared = receiveFrom me arc;\n" +
   "  print shared.\n".
 want = "(239818879180734464, 1049600)\n(239818879180736512, 1049600)\nTrue\nFalse\n" +
