@@ -838,3 +838,20 @@ identical assembly. The RV64 ARC stress image, including the raw heap library
 that uses the linker address, passed in QEMU with ARC_CHECK and a 16 KiB heap.
 Its 41,368 load bytes matched the previous image. A hosted two-module smoke
 program printed 42.
+
+### Fusion callbacks and product results
+
+List and vector fusion share alias resolution, capture schemes, call construction,
+capture staging and fresh composite identities. Each pass still chooses its
+composition, capture budget and safety policy. List transformations that can
+eliminate callback invocations retain their stricter effect and trap checks.
+
+Erased Core and the native expression plan also use one traversal for packing
+a returned product or reusing a cell. It rewrites the value returned by each
+branch, preserving let initializers, conditions, representation requirements
+and failing arms. The independent typed verifier still checks admission.
+
+TypedProgram and LowerTyped passed. The AArch64 specialization fixture generated
+two List fusion callbacks and produced identical root assembly before and after.
+Its captured map returned [11, 12, 13, 14], its fused fold returned 12, and its
+capture effect ran before the argument effect.

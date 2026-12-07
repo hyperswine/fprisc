@@ -59,6 +59,7 @@ library
       Core.Opt.Normalize
       Core.Opt.Vector
       Core.LoweringPlan
+      Core.ProductResult
       Core.Opt.Vector.Plan
       Core.Opt.Vector.Site
       Core.Opt.LocalNames
@@ -214,6 +215,7 @@ library
       Core.Typed.OwnedMaps
       Core.Typed.OwnedLists
       Core.Typed.Fusion
+      Core.Typed.FusionCallback
       Core.Typed.FusionSafety
       Core.Typed.Trmc
       Core.Typed.FieldWorkers

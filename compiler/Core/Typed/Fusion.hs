@@ -1,6 +1,8 @@
 {-# LANGUAGE FlexibleContexts #-}
 -- Fuse checked map/filter callbacks, retaining lexical capture contracts.
 module Core.Typed.Fusion (Fusion,planFusion,FusionNote(..),Decline(..),renderNote,fuseClosed) where
+import qualified Core.Typed.FusionCallback as F
+import Core.Typed.FusionCallback (Callback(..))
 import Core.Typed.Syntax
 import Core.Typed.Close
 import Core.Typed.Callback.Catalog
@@ -13,7 +15,6 @@ import Type.Syntax
 import Ownership.TypeShape (linShapeT)
 import Control.Monad.State.Strict
 import Data.List (nub)
-import Data.Functor.Const (Const(..))
 import qualified Data.Map.Strict as M
 import qualified Data.Set as S
 
@@ -30,9 +31,6 @@ renderDecline CaptureEffect="capture evaluation can have effects or fail"
 renderDecline CaptureBudget="combined capture budget exceeded"
 
 data Site=Site Expr ElementOp Expr Expr (Maybe Expr) Expr [(Binder,Expr)]
--- The original code captures retain their schemes; leading ordinary args use
--- checked occurrence types, while lexical polymorphic captures stay polymorphic.
-data Callback=Callback Target Expr [(Expr,Scheme)] Int [Expr]
 data Build=Build Int (M.Map CodeId CodeFunction) [FusionNote]
 data Fusion=Fusion Catalog Safety.Safety
 planFusion :: Catalog -> Fusion
@@ -50,31 +48,11 @@ fuseClosed (Namespace namespace) types@(TypeContext linears _) (Fusion snapshot 
     pure (result,nub notes,True)
   where
     owner=functionName (closedRoot input)
-    aliases=M.unions [bindings (functionBody f) | f<-closedRoot input:map codeAsFunction (M.elems (closedCode input))]
-    bindings e=(case exprNode e of Let b rhs _->M.singleton (binderId b) rhs;_->M.empty)
-      <>getConst (mapChildrenM (Const . bindings) e)
-    -- A stored PAP has already evaluated its arguments. Resolve only value
-    -- operands; substituting an arbitrary RHS would repeat or delay effects.
-    resolve seen e=case exprNode (unNote e) of
-      Var (Local uid) | uid `S.notMember` seen,Just rhs<-M.lookup uid aliases,
-        let (head',args)=applicationSpine rhs,all ready args->
-          let value=resolve (S.insert uid seen) head'
-          in case exprNode (unNote value) of
-            Var (Global _ _)->foldl (apply e) value args
-            ClosureValue {}->foldl (apply e) value args
-            _->e
-      _->e
-    ready e=case exprNode (unNote e) of
-      Var (Local _)->True
-      IntValue _->True;StringValue _->True;BoolValue _->True
-      _->False
-    gen old ty node=Expr ty (linShapeT linears ty) Generated (exprOffset old) node
-    ref old b ty=gen old ty (Var (Local (binderId b)))
-    local old b=ref old b (binderType b)
-    bind old (b,rhs) body=gen old (exprType body) (Let b rhs body)
-    apply old fn arg=case exprType fn of
-      TFn _ result->gen old result (Apply fn arg)
-      _->error "typed fusion: checked callback lost its arrow"
+    aliases=F.aliasesOf input
+    gen=F.generated linears
+    local=F.local linears
+    apply=F.apply linears
+    bind=F.bind linears
     pass root codes=do
       root'<-function root
       codes'<-traverse (\code->do
@@ -87,46 +65,13 @@ fuseClosed (Namespace namespace) types@(TypeContext linears _) (Fusion snapshot 
           go e=mapChildrenM go e >>= join scope
       body<-go (functionBody fn)
       pure fn {functionBody=body}
-    template key=do
-      Build _ added _<-get
-      pure $ case key of
-        CodeTarget label | Just code<-M.lookup label added->
-          Just (Template (codeCaptures code) (codeParameters code) (codeBody code) (codeContract code) ClosureCode)
-        _->M.lookup key (catalogTemplates snapshot)
+    templates=gets (\(Build _ added _)->F.lookupTemplate snapshot added)
     safeTarget key=do
       Build _ added _<-get
       pure $ case key of
         CodeTarget label | M.member label added->Nothing -- generated only from admitted callbacks
         _->Safety.unsafeTarget safety key
-    callback scope expr=do
-      let (original,arguments)=applicationSpine expr
-          (resolved,leading')=applicationSpine (resolve S.empty original)
-          leading=leading'++arguments
-          -- Preserve the use's instantiation, rather than its alias RHS's
-          -- schematic arrow. Captured argument occurrences keep their types.
-          head'=gen resolved (foldr (TFn . exprType) (exprType expr) leading) (exprNode resolved)
-          initial=case exprNode head' of
-            Var (Global name _)->Just (RootTarget name,[])
-            ClosureValue key ids->do
-              bs<-mapM (`M.lookup` scope) ids
-              pure (CodeTarget key,[(local head' b,binderScheme b) | b<-bs])
-            _->Nothing
-      case initial of
-        Nothing->pure Nothing
-        Just (key,captured)->do
-          source<-template key
-          pure $ case source of
-            Just (Template caps ps _ _ ClosureCode)
-              | length caps==length captured,length ps==length leading+1->
-                Just (Callback key head' (captured++map ordinary leading) (length captured) leading)
-            Just (Template [] ps _ _ EntryCode)
-              | null captured,length ps==length leading+1->
-                Just (Callback key head' (map ordinary leading) 0 leading)
-            _->Nothing
-      where
-        ordinary x=(x,case exprNode (unNote x) of
-          Var (Local uid) | Just b<-M.lookup uid scope->binderScheme b
-          _->Forall [] [] (exprType x))
+    callback scope expr=(\lookupTarget->F.callbackFor linears aliases lookupTarget 1 scope expr) <$> templates
     site e=peel [] e
       where
         peel prefix old=case exprNode (unNote old) of
@@ -205,12 +150,7 @@ fuseClosed (Namespace namespace) types@(TypeContext linears _) (Fusion snapshot 
             body=if op==Map then invoke old a (take (length ac) caps) inner
                  else gen old (TC "Bool") (If inner (invoke old a (take (length ac) caps) (local old lane)) (gen old (TC "Bool") (BoolValue False)))
             code=CodeFunction label ClosureCode caps [lane] body
-            stage (i,(value,scheme))=case exprNode (unNote value) of
-              Var (Local uid)->(uid,[])
-              _->let j=count+1+i
-                     binding=Binder (BinderId ns j) (spelling j) scheme (linShapeT linears (exprType value))
-                 in (binderId binding,[(binding,value)])
-            staged=map stage (zip [0..] values)
+            staged=F.stageCaptures linears ns spelling (count+1) values
             closure=gen old (TFn inputType (exprType body)) (ClosureValue label (map fst staged))
             result=reconstruct outer closure Nothing vector
             -- Prefix binders can broaden scope. Fresh display spellings keep
@@ -218,22 +158,9 @@ fuseClosed (Namespace namespace) types@(TypeContext linears _) (Fusion snapshot 
             renamed=[(binder {binderName=spelling (2*count+1+i)},rhs) | (i,(binder,rhs))<-zip [0..] prefixes]
         modify (\(Build n cs notes)->Build n (M.insert label code cs) notes)
         pure (foldr (bind old) result (renamed++concatMap snd staged))
-    invoke old (Callback key head' original capCount leading) captures arg=case key of
-      CodeTarget label->gen old result (CodeCall label (map binderId (take capCount captures))
-        (zipWith (\b x->ref old b (exprType x)) (drop capCount captures) leading++[arg]))
-      RootTarget _->foldl (apply old) head'
-        (zipWith (\b (x,_)->ref old b (exprType x)) captures original++[arg])
-      where result=case exprType head' of
-              _->case foldl (\ty _->case ty of TFn _ r->r;_->ty) (exprType head') leading of
-                TFn _ ty->ty
-                _->error "typed fusion: callback lost its checked result"
+    invoke old cb captures arg=F.invoke linears old cb captures [arg]
     fresh count=do
       Build serial codes notes<-get
-      let choose n=
-            let base="$typed.fusion."++show n++"."++show (length owner)++"."++owner
-                ns=Namespace (namespace++"/fusion/"++owner++"/"++show n)
-            in if ns `S.member` catalogNamespaces snapshot || any (`S.member` catalogNames snapshot) (base:[base++".$"++show i | i<-[0..count]])
-               then choose (n+1) else (CodeId base,ns,n+1)
-          (label,ns,next)=choose serial
+      let (label,ns,next)=F.freshComposite "fusion" snapshot namespace owner count serial
       put (Build next codes notes)
       pure (label,ns)

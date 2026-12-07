@@ -22,6 +22,8 @@ import Data.Functor.Identity (Identity(..))
 import Core.Identity (BinderId (..), Namespace (..))
 import qualified Core.Region.Syntax as R
 import Core.Syntax (Core (..))
+import qualified Core.ProductResult as Product
+import Representation.Contract (Rep(..))
 import Core.Opt.Normalize (normIn, normalizePlan)
 import Core.Opt.Pipeline (buildStringsIn)
 import Control.Exception (ErrorCall (..), evaluate, try)
@@ -113,6 +115,17 @@ agrees fn erased = case lowerings fn erased of
 
 main :: IO ()
 main = do
+  let fields=[CInt 1,CInt 2]
+      mk=CMk 12 0 fields
+      tailTree leaf=CRequireRep UniformRep (CLet "before" mk (CIf (CVar "condition") leaf (CErr "stop")))
+      packed=app "$product.pack2" fields
+      reused=app "$reuse.fresh" [CVar "cell",mk]
+  check "product rewrites preserve requirements, initializers and failing arms"
+    (Product.packCore (const True) (tailTree mk)==Right (tailTree packed)
+      && Product.reuseCore (CVar "cell") (tailTree mk)==Right (tailTree reused))
+  check "a captured pack marker or unsupported product width is refused"
+    (isLeft (Product.packCore (const False) mk)
+      && all (isLeft . Product.packCore (const True) . CMk 12 0) [[],[CInt 1],replicate 9 (CInt 1)])
   let fnType = TFn tInt tInt
       effect = call tInt "next" [int 1]
       cast t x = ex t (Apply (global "$cast" (TFn (exprType x) t)) x)

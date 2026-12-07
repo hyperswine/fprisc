@@ -23,6 +23,7 @@ import Core.Identity (BinderId (..))
 import Core.Opt.Vector.Site (walkSites)
 import Data.Functor.Identity (Identity(..))
 import Core.LoweringPlan
+import qualified Core.ProductResult as Product
 import Core.Syntax (Prog)
 import Core.Typed.Syntax hiding (Local)
 import qualified Core.Typed.Syntax as T
@@ -511,6 +512,10 @@ planExpr :: Layout -> Int -> Expr -> Either Reason (TE, Int)
 planExpr layout = go
   where
     go :: Int -> Expr -> Either Reason (TE, Int)
+    productResult n lower x = do
+      (body,next) <- go n x
+      result <- lower body
+      pure (result,next)
     go n e = case exprNode e of
       Note x -> go n x
       Var (T.Local uid) -> pure (PRef (KBinder uid), n)
@@ -573,29 +578,8 @@ planExpr layout = go
         (b, n1) <- go n base
         (v, n2) <- go n1 value
         pure (PApp "$trmc.setTail" [b, v], n2)
-      -- a product built over a local's cell, as erasure marks it
-      ReuseCell root x -> do
-        (x', n1) <- go n x
-        let over c = case c of
-              PLet k a b -> PLet k a <$> over b
-              PIf t a b -> PIf t <$> over a <*> over b
-              PErr _ -> pure c
-              PMk _ _ (_ : _) -> pure (PApp "$reuse.fresh" [PRef (KBinder root), c])
-              _ -> Left "typed lowering: reuse of a value that is not written in place"
-        built <- over x'
-        pure (built, n1)
-      -- a local pack, as erasure marks it: each product of the tree is its
-      -- fields in registers (lowerBind gives the tree one join)
-      LocalPack x -> do
-        (x', n1) <- go n x
-        let over c = case c of
-              PLet k a b -> PLet k a <$> over b
-              PIf t a b -> PIf t <$> over a <*> over b
-              PErr _ -> pure c
-              PMk _ _ fs | length fs >= 2, length fs <= 8 -> pure (PApp (packName (length fs)) fs)
-              _ -> Left "typed lowering: a local pack that does not end in products"
-        packed <- over x'
-        pure (packed, n1)
+      ReuseCell root x -> productResult n (Product.reusePlan (PRef (KBinder root))) x
+      LocalPack x -> productResult n Product.packPlan x
       Let p a b -> do
         (a', n1) <- go n a
         (b', n2) <- go n1 b
