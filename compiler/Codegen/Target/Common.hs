@@ -6,10 +6,10 @@ module Codegen.Target.Common
     stringLabel, stringObjectWidth, rodataDirective, shallowEntry, shallowFrameLimit,
     forwardEntry, entrySlot, utf8Bytes, shrinkWrap, Tune (..), noTune, dataSyntax,
     boxedFloatLabel, boxedFloatObject, bigIntLabel, bigIntObject, BumpRefills, planBumpRefills, bumpRefill,
-    weighTicks, tickWeightOf,
+    nativeStackFrame, measureNativeBody, assemblyCost, tickWeightOf,
     SymbolPolicy,symbolPolicy,publicSymbols,symbolNames,
     Visibility(..),WeakSpelling(..),visibilityFor,visibilityLines ) where
-import Codegen.Bounds (Report, Tok, tickWeights)
+import Codegen.Bounds (Report, Tok(..), Flow(..), analyse, tickWeights)
 import qualified Codegen.Stack as Stack
 import Codegen.IR (Name)
 import qualified Codegen.IR as IR
@@ -446,6 +446,26 @@ bumpSlabHp = 4
 bumpSlabEnd = 5
 bumpPoolAllocated = 2
 
+-- Out-of-stream entry shims and interposable symbols are open stack
+-- boundaries even when all calls in the allocated body have known frames.
+nativeStackFrame :: Stack.ABI -> Layout -> Name -> Visibility -> Bool -> Bool -> [Item] -> Stack.Frame
+nativeStackFrame abi layout name visibility reserved darwinTlv =
+  Stack.selectedFrame abi layout (CodeSymbol symbol)
+    (["interposable-entry:" ++ symbol | visibility == WeakSymbol]
+     ++ ["segmented-stack-reservation" | reserved]
+     ++ ["darwin-tlv-boundary" | darwinTlv])
+  where symbol = functionSymbol name
+
+isAsmInstruction :: String -> Bool
+isAsmInstruction l = case dropWhile (== ' ') l of
+  "" -> False
+  '#' : _ -> False
+  '.' : _ -> False
+  t -> last t /= ':'
+
+assemblyCost :: [String] -> Int
+assemblyCost = length . filter isAsmInstruction
+
 -- Weighted fuel ticks (docs/2026-11-11-WEIGHTED-TICKS.md).  Each tick item
 -- (the entry's, a loop's, an inlined callee's, a counted one) leaves here
 -- with its weight as its one immediate use: the worst-case number of
@@ -458,27 +478,42 @@ bumpPoolAllocated = 2
 -- for one subtract) is the stream measured a second time, each tick taking
 -- the larger answer.  A function with a tick-free cycle keeps its unit
 -- ticks; `analyse` reports it UNBOUNDED.  The result is the rendered
--- stream, each item with its lines.
-weighTicks :: Bool -> [Tok] -> (Item -> [String]) -> (Item -> [String] -> [Tok]) -> [Item] -> [(Item, [String])]
-weighTicks enabled prologue render token body
-  | not enabled || not (any fuelItem body) = first
-  | otherwise = case weights first of
-      Nothing -> first
-      Just w1 ->
-        let second = assign w1 first
-         in if costs second == costs first then second
-            else case weights second of
-              Nothing -> first
-              Just w2 -> assign (zipWith max w1 w2) first
+-- assembly and its report, both taken from the same final stream.
+measureNativeBody :: Bool -> [Tok] -> ([String] -> Int) -> Int -> BumpRefills
+                  -> (Item -> [String]) -> [Item] -> ([String], Report)
+measureNativeBody enabled prologue cost refillCost pools render body =
+  (concat [ls | (_,ls,_) <- final], analyse (prologue ++ [t | (_,_,t) <- final]))
   where
-    first = [(it, render it) | it <- body]
-    weights rendered = tickWeights ([(t, False) | t <- prologue] ++ concat [[(t, fuelItem it) | t <- token it ls] | (it, ls) <- rendered])
-    costs rendered = [token it ls | (it, ls) <- rendered, fuelItem it]
-    assign (w : ws) ((I i, _) : rest) | fuelItem (I i) = let it = I (i {siUses = [OI (toInteger w)]}) in (it, render it) : assign ws rest
-    assign ws (r : rest) = r : assign ws rest
+    measured it = let ls = render it in (it,ls,token it ls)
+    token (ILabel (Label l)) _ = TLabel l
+    token (I i) ls = TIns
+      { tCost = cost ls + (if isJust (bumpRefill pools i) then refillCost else 0),
+        tFlow = case siControl i of
+          Next -> FNext
+          CondTo labels -> FCond [l | Label l <- labels]
+          JumpTo (Label l) -> FJump l
+          Return -> FExit,
+        tReset = any callSafepoint (siCalls i),
+        tCCalls = length (filter callRuntime (siCalls i)) }
+    first = map measured body
+    final
+      | not enabled || not (any fuelItem body) = first
+      | otherwise = case weights first of
+          Nothing -> first
+          Just w1 ->
+            let second = assign w1 first
+            in if tickCosts second == tickCosts first then second
+               else case weights second of
+                 Nothing -> first
+                 Just w2 -> assign (zipWith max w1 w2) first
+    weights rows = tickWeights ([(t,False) | t <- prologue] ++ [(t,fuelItem it) | (it,_,t) <- rows])
+    tickCosts rows = [t | (it,_,t) <- rows, fuelItem it]
+    assign (w:ws) ((I i,_,_):rest) | fuelItem (I i) =
+      measured (I (i {siUses = [OI (toInteger w)]})) : assign ws rest
+    assign ws (row:rest) = row : assign ws rest
     assign _ [] = []
 
--- what a tick item charges: its weight when weighTicks assigned one, the
+-- what a tick item charges: its weight when measurement assigned one, the
 -- counted tick's own count, one unit otherwise
 tickWeightOf :: [Operand] -> Integer
 tickWeightOf uses = case uses of [OI n] -> n; _ -> 1

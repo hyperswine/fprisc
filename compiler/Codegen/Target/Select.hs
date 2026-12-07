@@ -33,13 +33,10 @@ module Codegen.Target.Select
     checkBlockEntry,
     parallelMovesWith,
     condBranchWith,
-    boundsTokOf,
-    isAsmInstruction,
   )
 where
 
 import Codegen.Placement (planBlockEntry)
-import Codegen.Bounds (Flow (..), Tok (..))
 import Codegen.Frame (FrameKind (SavedRegister), FrameObj (..), FrameRef (..), frameCeiling)
 import Codegen.ControlFlow (edgeCounts)
 import qualified Codegen.Summary as Summary
@@ -48,7 +45,7 @@ import qualified Codegen.Opcode as O
 import Codegen.Policy (Policy (..), Profile (..), policyWidth, validatePolicy)
 import qualified Codegen.Protocol as Protocol
 import Codegen.Selected
-import Codegen.Target.Common (BumpRefills, bumpRefill, mangleName)
+import Codegen.Target.Common (mangleName)
 import Control.Monad (forM_, unless, when)
 import Control.Monad.State.Strict hiding (fix)
 import qualified Data.Map.Strict as M
@@ -314,27 +311,3 @@ condBranchWith movI jumpI paramsMap next whenTrue whenFalse t as e bs = case (nu
     movesT = moves t as
     movesE = moves e bs
     jumpOn target = unless (Just target == next) (emitI (jumpI (blockLabel target)))
-
--- ---- shared bounds-analysis token helpers ------------------------------
-
-isAsmInstruction :: String -> Bool
-isAsmInstruction l = case dropWhile (== ' ') l of
-  "" -> False
-  '#' : _ -> False
-  '.' : _ -> False
-  t -> last t /= ':'
-
-boundsTokOf :: Int -> BumpRefills -> Item -> [String] -> [Tok]
-boundsTokOf _ _ (ILabel (Label l)) _ = [TLabel l]
-boundsTokOf refillExtra pools (I i) ls =
-  [ TIns
-      { tCost = length [() | l <- ls, isAsmInstruction l] + (case bumpRefill pools i of Just _ -> refillExtra; Nothing -> 0),
-        tFlow = case siControl i of
-          Next -> FNext
-          CondTo ls' -> FCond [l | Label l <- ls']
-          JumpTo (Label l) -> FJump l
-          Return -> FExit,
-        tReset = any callSafepoint (siCalls i),
-        tCCalls = length (filter callRuntime (siCalls i))
-      }
-  ]

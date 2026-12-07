@@ -11,7 +11,7 @@ import Codegen.Calling (CallConvention(FprCall), FuelEntry(..), TransferResult(.
 import qualified Codegen.Call as Call
 import qualified Codegen.Protocol as Protocol
 import Codegen.Allocate
-import Codegen.Bounds (Flow (..), Tok (..), analyse, reportLine)
+import Codegen.Bounds (Flow (..), Tok (..), reportLine)
 import Codegen.Frame
 import qualified Codegen.Stack as Stack
 import Codegen.IR
@@ -1323,16 +1323,14 @@ emitFnX64WithSummary symbols cfg summary = do
           "    call "++Call.runtimeName Call.AllocSaveEntry,
           "    movq %r11, %"++d, "    ret"] | ((d,raw),label)<-M.toList refills]
       renderOne = renderItem cfg ly large name saveLines restores refills
-      reserveToks = [TIns (length (filter isAsmInstruction reserve)) FNext False 1 | large]
-      rendered = weighTicks (polTickWeight (cfgPolicy cfg)) reserveToks renderOne (boundsTokOf 4 refills) body
-      report = analyse (reserveToks ++ concatMap (uncurry (boundsTokOf 4 refills)) rendered)
+      reserveToks = [TIns (assemblyCost reserve) FNext False 1 | large]
+      (rendered,report) = measureNativeBody (polTickWeight (cfgPolicy cfg)) reserveToks assemblyCost 4 refills renderOne body
       frameDescription = show (lyBytes ly)
                   ++ (if large then " reserve=yes" else "")
                   ++ (if shallow then " shallow=yes" else " shallow=no") ++ (if null entrySlots then "" else " forward=yes") ++ (if wrapped == Nothing then "" else " wrapped=yes") ++ " saved=" ++ (case alSaved alloc of [] -> "none"; ps -> intercalate "," [p | Phys p <- ps]) ++ " " ++ statsLine (alStats alloc)
       header = ["# fn " ++ name ++ " (arity " ++ show (length (sfParams sel)) ++ ") typed-ir x64 frame=" ++ frameDescription]
         ++ visibilityLines (x64Format (cfgHart cfg)) (if x64Format (cfgHart cfg)==MachO then WeakDefinitionDirective else WeakDirective) (visibilityFor (cfgWeak cfg) symbols name) sym ++ [sym ++ ":"]
   checkForms name body
-  let stack = Stack.selectedFrame Stack.StackReturnAddress ly (CodeSymbol (functionSymbol name))
-        (["interposable-entry:"++functionSymbol name | visibilityFor (cfgWeak cfg) symbols name == WeakSymbol]
-          ++ ["segmented-stack-reservation" | large] ++ ["darwin-tlv-boundary" | cfgHart cfg == HartTlvMachO]) body
-  pure (NativeFn name frameDescription (header ++ map (\s -> if last s==':' then s else "    "++s) reserve ++ concatMap snd rendered ++ refillCode ++ keepingWrappers (cfgHart cfg) name allocatedBody ++ floatLiterals (cfgHart cfg) name allocatedBody ++ [reportLine name report, ""]) report stack (S.toList nulls) (S.toList strs) [] (S.toList bigs) (usesTick allocatedBody) (usesBump allocatedBody))
+  let stack = nativeStackFrame Stack.StackReturnAddress ly name (visibilityFor (cfgWeak cfg) symbols name)
+                large (cfgHart cfg == HartTlvMachO) body
+  pure (NativeFn name frameDescription (header ++ map (\s -> if last s==':' then s else "    "++s) reserve ++ rendered ++ refillCode ++ keepingWrappers (cfgHart cfg) name allocatedBody ++ floatLiterals (cfgHart cfg) name allocatedBody ++ [reportLine name report, ""]) report stack (S.toList nulls) (S.toList strs) [] (S.toList bigs) (usesTick allocatedBody) (usesBump allocatedBody))

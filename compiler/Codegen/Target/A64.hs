@@ -18,7 +18,7 @@ import Codegen.Calling (CallConvention(FprCall), FuelEntry(..), TransferResult(.
 import qualified Codegen.Call as Call
 import qualified Codegen.Protocol as Protocol
 import Codegen.Allocate
-import Codegen.Bounds (Flow (..), Tok (..), analyse, reportLine)
+import Codegen.Bounds (Flow (..), Tok (..), reportLine)
 import Codegen.Frame
 import qualified Codegen.Stack as Stack
 import Codegen.IR
@@ -1317,11 +1317,9 @@ emitFnA64WithSummary symbols cfg summary = do
           "    bl "++Call.runtimeName Call.AllocSaveEntry, "    mov x30, "++d,
           "    mov "++d++", x17", "    ret"] | ((d,raw),label)<-M.toList refills]
       renderOne = renderItem cfg ly large name frameless pairs restores refills
-      reserveToks = [TIns (length (filter isAsmInstruction reserve)) FNext False
+      reserveToks = [TIns (assemblyCost reserve) FNext False
                 (1 + if cfgHart cfg == HartTlvMachO then 3 else 0) | large]
-      rendered = weighTicks (polTickWeight (cfgPolicy cfg)) reserveToks renderOne (boundsTokOf 6 refills) body
-      toks = reserveToks ++ concatMap (uncurry (boundsTokOf 6 refills)) rendered
-      report = analyse toks
+      (rendered,report) = measureNativeBody (polTickWeight (cfgPolicy cfg)) reserveToks assemblyCost 6 refills renderOne body
       frameDescription = show (lyBytes ly)
            ++ (if large then " reserve=yes" else "")
            ++ (if cfgFramelessEntry cfg then " fless=" ++ show (length entryPseudos) ++ "/" ++ show (length headRun) ++ (if null entrySlots then "" else " fwd") ++ (if frameless then " on" else " off") else "")
@@ -1330,10 +1328,9 @@ emitFnA64WithSummary symbols cfg summary = do
         ["# fn " ++ name ++ " (arity " ++ show (length (sfParams sel)) ++ ") typed-ir a64 frame=" ++ frameDescription]
           ++ visibilityLines (cfgFormat cfg) WeakDirective (visibilityFor (cfgWeak cfg) symbols name) (gsym cfg sym)
           ++ [gsym cfg sym ++ ":"]
-      lines' = header ++ map (\s -> if last s == ':' then s else "    " ++ s) reserve ++ coldSlowPaths (concatMap snd rendered) ++ refillCode ++ [reportLine name report, ""]
+      lines' = header ++ map (\s -> if last s == ':' then s else "    " ++ s) reserve ++ coldSlowPaths rendered ++ refillCode ++ [reportLine name report, ""]
   checkForms a64RegisterFile name body
   checkSaveGroups name (length pairs) body
-  let stack = Stack.selectedFrame Stack.LinkRegister ly (CodeSymbol (functionSymbol name))
-        (["interposable-entry:"++functionSymbol name | visibilityFor (cfgWeak cfg) symbols name == WeakSymbol]
-          ++ ["segmented-stack-reservation" | large] ++ ["darwin-tlv-boundary" | cfgHart cfg == HartTlvMachO]) body
+  let stack = nativeStackFrame Stack.LinkRegister ly name (visibilityFor (cfgWeak cfg) symbols name)
+                large (cfgHart cfg == HartTlvMachO) body
   pure (NativeFn name frameDescription lines' report stack (S.toList nulls) (S.toList strs) [] (S.toList bigs) (usesTick allocatedBody) (usesBump allocatedBody))

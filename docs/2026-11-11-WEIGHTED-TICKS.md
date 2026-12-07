@@ -28,8 +28,9 @@ The rules, all in `Codegen.Bounds.tickWeights`:
 
 - **Measured on the final stream.** The weight is counted on the target's
   own rendering, after placement, frames and every pseudo's expansion: the
-  stream `native-insns-v1` already reads. Each backend renders its function,
-  measures, assigns the weights and renders again (`Target.Common.weighTicks`).
+  stream `native-insns-v1` already reads. Each backend supplies its renderer, instruction cost and refill cost to
+  `Target.Common.measureNativeBody`. The final instruction tokens supply both
+  the weighted assembly and the function’s resource report.
   The function is rendered once and only its ticks are rendered again with
   their weights; when a weight needs a second instruction to subtract, the
   count changes, the stream is measured a second time and each tick takes

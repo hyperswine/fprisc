@@ -823,10 +823,7 @@ emitFnRVWithSummary symbols cfg summary = do
           "    mv "++d++", t3", "    ret"] | ((d,raw),label)<-M.toList refills]
       renderOne = render cfg fn ly large restores refills
       prologueToks = [TIns (instructionCost prologue) FNext False (if large then 1 else 0)]
-      rendered = weighTicks (polTickWeight (cfgPolicy cfg)) prologueToks renderOne (\it ls -> token refills (it, ls)) body
-      -- The reserve call is in the entry ABI shim, before allocated values
-      -- exist. It stages/restores every incoming parameter and the link.
-      report = analyse (prologueToks ++ concatMap (token refills) rendered)
+      (rendered,report) = measureNativeBody (polTickWeight (cfgPolicy cfg)) prologueToks instructionCost 7 refills renderOne body
       name = fnName fn
       frameDescription = show n
                  ++ (if large then " reserve=yes" else "") ++ (if shallow then " shallow=yes" else " shallow=no") ++ " saved="
@@ -837,15 +834,9 @@ emitFnRVWithSummary symbols cfg summary = do
           ++ visibilityLines ELF WeakDirective (visibilityFor (cfgWeak cfg) symbols name) (functionSymbol name)
           ++ [functionSymbol name ++ ":"]
   checkForms regFile name body
-  let stack = Stack.selectedFrame Stack.LinkRegister ly (CodeSymbol (functionSymbol name))
-        (["interposable-entry:"++functionSymbol name | visibilityFor (cfgWeak cfg) symbols name == WeakSymbol]
-          ++ ["segmented-stack-reservation" | large]) body
-  pure (NativeFn name frameDescription (header ++ map ("    " ++) prologue ++ concatMap snd rendered ++ refillCode ++ [reportLine name report, ""]) report stack (S.toList (nulls st)) (S.toList (strings st)) (S.toList (boxedFloats st)) (S.toList (bigInts st)) (usesTick body) (usesBump body))
-  where
-    token _ (ILabel (Label l),_) = [TLabel l]
-    token pools (I i,ls) = [TIns (instructionCost ls + (case bumpRefill pools i of Just _ -> 7; Nothing -> 0))
-      (case siControl i of Next -> FNext; CondTo ls' -> FCond [l | Label l <- ls']; JumpTo (Label l) -> FJump l; Return -> FExit)
-      (any callSafepoint (siCalls i)) (length (filter callRuntime (siCalls i)))]
+  let stack = nativeStackFrame Stack.LinkRegister ly name (visibilityFor (cfgWeak cfg) symbols name)
+                large False body
+  pure (NativeFn name frameDescription (header ++ map ("    " ++) prologue ++ rendered ++ refillCode ++ [reportLine name report, ""]) report stack (S.toList (nulls st)) (S.toList (strings st)) (S.toList (boxedFloats st)) (S.toList (bigInts st)) (usesTick body) (usesBump body))
 
 -- The printer expands only selected RV64 instructions/pseudos. t6 is
 -- reserved for offsets outside the signed 12-bit displacement range.
