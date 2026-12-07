@@ -845,9 +845,10 @@ emitFnRVWithSymbols symbols cfg fn = do
       -- exist. It stages/restores every incoming parameter and the link.
       report = analyse (prologueToks ++ concatMap (token refills) rendered)
       name = fnName fn
-      header = ["# fn " ++ name ++ " (arity " ++ show (length (sfParams sf)) ++ ") typed-ir rv" ++ show (widthBits (cfgWidth cfg)) ++ " frame=" ++ show n
+      frameDescription = show n
                  ++ (if large then " reserve=yes" else "") ++ (if shallow then " shallow=yes" else " shallow=no") ++ " saved="
-                 ++ (if null (alSaved allocation) then "none" else intercalate "," (map reg (alSaved allocation))) ++ " " ++ statsLine (alStats allocation)]
+                 ++ (if null (alSaved allocation) then "none" else intercalate "," (map reg (alSaved allocation))) ++ " " ++ statsLine (alStats allocation)
+      header = ["# fn " ++ name ++ " (arity " ++ show (length (sfParams sf)) ++ ") typed-ir rv" ++ show (widthBits (cfgWidth cfg)) ++ " frame=" ++ frameDescription]
           ++ ["    .section .text." ++ functionSymbol name ++ ",\"ax\",@progbits" | polProfile (cfgPolicy cfg) == BuiltinArc]
           ++ ["    .balign 4" | polProfile (cfgPolicy cfg) == BuiltinArc]
           ++ visibilityLines ELF WeakDirective (visibilityFor (cfgWeak cfg) symbols name) (functionSymbol name)
@@ -856,7 +857,7 @@ emitFnRVWithSymbols symbols cfg fn = do
   let stack = Stack.selectedFrame Stack.LinkRegister ly (CodeSymbol (functionSymbol name))
         (["interposable-entry:"++functionSymbol name | visibilityFor (cfgWeak cfg) symbols name == WeakSymbol]
           ++ ["segmented-stack-reservation" | large]) body
-  pure (NativeFn name (header ++ map ("    " ++) prologue ++ concatMap snd rendered ++ refillCode ++ [reportLine name report, ""]) report stack (S.toList (nulls st)) (S.toList (strings st)) (S.toList (boxedFloats st)) (S.toList (bigInts st)) (usesTick body) (usesBump body))
+  pure (NativeFn name frameDescription (header ++ map ("    " ++) prologue ++ concatMap snd rendered ++ refillCode ++ [reportLine name report, ""]) report stack (S.toList (nulls st)) (S.toList (strings st)) (S.toList (boxedFloats st)) (S.toList (bigInts st)) (usesTick body) (usesBump body))
   where
     token _ (ILabel (Label l),_) = [TLabel l]
     token pools (I i,ls) = [TIns (instructionCost ls + (case bumpRefill pools i of Just _ -> 7; Nothing -> 0))

@@ -6,7 +6,7 @@
 -- Static PAPs, constructor constants and module registries have a separate
 -- native data owner. Refusals are diagnostics; no text translator is retained.
 
-module Codegen (emitProgram, emitProgramWith,emitProgramWithSymbols,emitProgramWithImports,emitCheckedProgramWithImports,emitProductProgramWithImports, emitTypedProductProgramWithImports, TypedUse (..), Emission (..), NativeMode (..), NativeBackend (..), Granularity (..), Strict (..), externals, Target (..), rv64, rv32, codegenRev, productBackendWidth, foreignEntries, normalizesLiterals, planRewrites) where
+module Codegen (emitProgram, emitProgramWith,emitProgramWithSymbols,emitProgramWithImports,emitCheckedProgramWithImports,emitProductProgramWithImports, emitTypedProductProgramWithImports, emitWithStackAdapters, TypedUse (..), Emission (..), NativeMode (..), NativeBackend (..), Granularity (..), Strict (..), externals, Target (..), rv64, rv32, codegenRev, productBackendWidth, foreignEntries, normalizesLiterals, planRewrites) where
 -- NOTE: emitProgram's `spec` flag gates Vec.map/filter/fold loop
 -- specialization. All scalar backends support the shared saved-register
 -- convention; x64 uses its XMM shadow bank for s6..s11.
@@ -115,6 +115,8 @@ data Emission = Emission
     emNativeNames :: [String], -- the functions the native backend emitted
     emHeapEquations :: ![Heap.Equation], -- force disabled analysis to [] before retaining any IR
 
+    emInstructionReports :: [(String, Report)],
+    emStackEvidence :: Stack.Evidence,
     emStackFrames :: ![Stack.Frame], -- structured authority for callback admission
     emScalarFallbacks :: [(String, String)], -- scalar selection refusals, before kernel diagnostics
     emRefusals :: [(String, String)], -- functions and kernels it did not emit natively, with reasons
@@ -315,11 +317,7 @@ nativeSelect plans placed tgt spec nm vkinds sigs ext exps prog emitted =
                   | (n,f)<-M.toList lowered,M.member n accepted]
               | otherwise = error "heap proof requires builtin RV64 ARC fixed-stack selection"
             declined = failures ++ refusals
-            nativeNote nf = "typed-ir-backend: " ++ nfName nf ++ " native (frame " ++ frameOf nf ++ ", native-insns-v1 segmax=" ++ bound (rSegMax (nfReport nf)) ++ " exittail=" ++ bound (rExitTail (nfReport nf)) ++ " ccalls=" ++ show (rCCalls (nfReport nf)) ++ ")"
-            -- the header's layout and allocation facts: `frame=N saved=... values=... spills=...` (M3)
-            frameOf nf = case nfLines nf of
-              (hdr : _) -> case dropWhile (not . isPrefixOf "frame=") (words hdr) of (f : rest) -> unwords (drop 6 f : rest); [] -> "?"
-              [] -> "?"
+            nativeNote nf = "typed-ir-backend: " ++ nfName nf ++ " native (frame " ++ nfFrameDescription nf ++ ", native-insns-v1 segmax=" ++ bound (rSegMax (nfReport nf)) ++ " exittail=" ++ bound (rExitTail (nfReport nf)) ++ " ccalls=" ++ show (rCCalls (nfReport nf)) ++ ")"
             bound = maybe "UNBOUNDED" show
             unbounded = [n | polFuel (tgtPolicy tgt), (n, nf) <- M.toList accepted, rSegMax (nfReport nf) == Nothing]
          in if not (null errors)
@@ -481,7 +479,10 @@ emitProductProgramWithImports = emitTypedProductProgramWithImports Nothing S.emp
 -- Builders receive the final kernel sites and primitive table before lowering.
 -- A Core-only input is used for the ARC ownership program and IR tests.
 emitTypedProductProgramWithImports :: Maybe (M.Map String FunctionBuilder) -> S.Set String -> ProductParameters -> S.Set String -> Prog -> Target -> Bool -> Bool -> [ModExport] -> M.Map String Int -> SymbolPolicy -> S.Set String -> Prog -> Emission
-emitTypedProductProgramWithImports typed placed products checked imports tgt rvv spec exports ext symbols elide prog0 =
+emitTypedProductProgramWithImports = emitWithStackAdapters []
+
+emitWithStackAdapters :: [Stack.Frame] -> Maybe (M.Map String FunctionBuilder) -> S.Set String -> ProductParameters -> S.Set String -> Prog -> Target -> Bool -> Bool -> [ModExport] -> M.Map String Int -> SymbolPolicy -> S.Set String -> Prog -> Emission
+emitWithStackAdapters adapters typed placed products checked imports tgt rvv spec exports ext symbols elide prog0 =
   let -- The erased program is read as it is: for vector kernel sites,
       -- callback kinds, static data and names. No erased optimizer runs;
       -- the let normalization and string building it made are the typed
@@ -501,9 +502,9 @@ emitTypedProductProgramWithImports typed placed products checked imports tgt rvv
       floats = S.toList (S.fromList (concatMap nfBoxedFloats allFns))
       bigInts = S.toList (S.fromList (concatMap nfBigInts allFns))
       format = case nmBackend nm of Just (DirectA64 fmt _) -> fmt; Just (DirectX64 fmt) -> fmt; _ -> ELF
-      stackBounds = Stack.analyse (map nfStack allFns)
-      stackLines = if not (tgtStackReport tgt) then [] else [Stack.reportLine f b | nf <- allFns, let f = nfStack nf,
-                    Just b <- [M.lookup (Stack.frameSymbol f) stackBounds]]
+      frames = if tgtStackReport tgt then map nfStack allFns else []
+      stackProof = Stack.evidence (frames ++ adapters)
+      stackLines = Stack.evidenceLines stackProof (map Stack.frameSymbol frames)
       fnText = concatMap nfLines allFns ++ stackLines
       -- the ticks' register-saving slow path, once per unit that ticks
       -- (from the selected code: scanning the text for the wrapper's name
@@ -545,7 +546,9 @@ emitTypedProductProgramWithImports typed placed products checked imports tgt rvv
         emNative = nativeText,
         emNativeNames = M.keys nativeFns,
         emHeapEquations = if tgtHeapProof tgt then heapFacts else [],
-        emStackFrames = if tgtStackReport tgt then map nfStack allFns else [],
+        emInstructionReports = [(nfName f, nfReport f) | f <- allFns],
+        emStackEvidence = stackProof,
+        emStackFrames = frames,
         emScalarFallbacks = failures,
         emRefusals = failures ++ kernelFailures,
         emData = dat,

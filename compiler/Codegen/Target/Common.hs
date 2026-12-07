@@ -145,6 +145,7 @@ visibilityLines fmt spelling visibility sym=case visibility of
 
 data NativeFn = NativeFn
   { nfName :: String,
+    nfFrameDescription :: String, -- frame and allocation details shared by both diagnostic views
     nfLines :: [String], -- the assembly, header comment through the bound line
     nfReport :: Report,
     nfStack :: Stack.Frame, -- physical layout and selected call boundaries

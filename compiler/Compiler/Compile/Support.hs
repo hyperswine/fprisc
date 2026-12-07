@@ -16,7 +16,6 @@ module Compiler.Compile.Support
     viewPurityErrors,
   ) where
 
-import Compiler.Editor (Report)
 import Struct
 import Core.Syntax
 import Text.Megaparsec (parse)
@@ -41,6 +40,7 @@ import System.IO (hPutStrLn, stderr)
 import Frontend.Syntax (STop (..))
 import Core.Syntax (Name)
 import Data.List (sortBy)
+import Codegen.Bounds (Report(..))
 import Data.Maybe (fromMaybe,isJust)
 import System.IO (hClose, hPutStr, hPutStrLn, openTempFile, stderr)
 import Core.Opt.Representation (eraseLayoutCasts)
@@ -240,21 +240,15 @@ writeWhole path text = do
 
 -- Target instruction distances between safepoints. This is not an elapsed
 -- time certificate or a bound on the bodies of runtime calls.
-nativeSummary :: Bool -> String -> String -> IO ()
-nativeSummary enabled what asm =
-  when enabled $ do
-    let label = "# native-insns-v1: "
-        rows = [drop (length label) l | l <- lines asm,label `isPrefixOf` l]
-        parse r = case words r of
-          fn:kvs -> (fn,[(takeWhile (/= '=') kv,drop 1 (dropWhile (/= '=') kv)) | kv <- kvs])
-          [] -> ("?",[])
-        distance (_,kvs) = maybe (0::Int) (\v -> if v=="UNBOUNDED" then maxBound else read v) (lookup "segmax" kvs)
-        parsed = map parse rows
-        top = take 12 (sortBy (\a b -> compare (distance b) (distance a)) parsed)
-    unless (null parsed) $ do
-      hPutStrLn stderr ("[native-insns-v1] "++what++": "++show (length parsed)++" function(s), max segment "++show (maximum (map distance parsed))++" target instructions between safepoints")
-      mapM_ (\(fn,kvs) -> hPutStrLn stderr ("[native-insns-v1]   "++fn++"  segmax="++maybe "?" id (lookup "segmax" kvs)++"  exittail="++maybe "?" id (lookup "exittail" kvs)++"  ccalls="++maybe "?" id (lookup "ccalls" kvs))) top
-
+nativeSummary :: Bool -> String -> [(String, Report)] -> IO ()
+nativeSummary enabled what reports =
+  when (enabled && not (null reports)) $ do
+    let distance (_,r) = maybe (True,0) (\n -> (False,n)) (rSegMax r)
+        top = take 12 (sortBy (\a b -> compare (distance b) (distance a)) reports)
+        bound = maybe "UNBOUNDED" show
+        largest = bound (rSegMax (snd (head top)))
+    hPutStrLn stderr ("[native-insns-v1] "++what++": "++show (length reports)++" function(s), max segment "++largest++" target instructions between safepoints")
+    mapM_ (\(fn,r) -> hPutStrLn stderr ("[native-insns-v1]   "++fn++"  segmax="++bound (rSegMax r)++"  exittail="++bound (rExitTail r)++"  ccalls="++show (rCCalls r))) top
 
 -- Shared host modules resolve externally visible addresses through the GOT.
 -- Local labels keep direct PC-relative addresses. x64 borrows main's static

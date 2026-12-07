@@ -11,6 +11,7 @@ import Codegen
     NativeMode (..),
     codegenRev,
     emitTypedProductProgramWithImports,
+    emitWithStackAdapters,
     externals,
     productBackendWidth,
     tgtName,
@@ -571,7 +572,7 @@ emitNative ei = do
             mapM_ putStrLn vnotes
             typedLowering lowered (takeFileName path) emission
             writeWhole path (T.unpack packed)
-            nativeSummary (Options.diagNativeInsns diagnostic) ("unit " ++ takeFileName path) (T.unpack packed)
+            nativeSummary (Options.diagNativeInsns diagnostic) ("unit " ++ takeFileName path) (emInstructionReports emission)
             applyReport (takeFileName path) (T.unpack packed)
             let count = M.size prog
             count `seq` pure (path, show count ++ " supercombinators")
@@ -706,7 +707,7 @@ emitNative ei = do
   let rootExt = NativeImports.importArities rootReady `M.union` extFor
   let (rootLowered, rootTypedFns, rootPlacedNames) = typedInput Linked.RootArtifact rootReady rootExt
   let rootEmission =
-        emitTypedProductProgramWithImports
+        emitWithStackAdapters adapterFrames
           rootTypedFns
           rootPlacedNames
           rootProductParameters
@@ -722,13 +723,8 @@ emitNative ei = do
           (NativeImports.readyProgram rootReady)
       rootVNotes = emNotes rootEmission
       adapterFrames = map (adapterStack . Exports.exportAdapter) checkedExports
-      callbackFrames = emStackFrames rootEmission ++ adapterFrames
-      callbackBounds = Stack.analyse callbackFrames
-      callbackNotes =
-        [ Stack.reportLine f b
-          | f <- adapterFrames,
-            Just b <- [M.lookup (Stack.frameSymbol f) callbackBounds]
-        ]
+      stackProof = emStackEvidence rootEmission
+      callbackNotes = Stack.evidenceLines stackProof (map Stack.frameSymbol adapterFrames)
   tramps <- forM checkedExports $ \entry -> do
     putStrLn (Exports.exportDescription entry)
     pure (renderAdapter (Exports.exportAdapter entry))
@@ -749,7 +745,7 @@ emitNative ei = do
     Nothing -> pure []
     Just limit ->
       either (\why -> hPutStrLn stderr ("error: " ++ why) >> exitFailure) pure
-        (Stack.admit limit (map Stack.frameSymbol adapterFrames) callbackFrames)
+        (Stack.admitEvidence limit (map Stack.frameSymbol adapterFrames) stackProof)
   heapAdmitted <- case heapBudget of
     Nothing -> pure []
     Just limit ->
@@ -778,7 +774,7 @@ emitNative ei = do
       admittedAsm = if null admissionNotes then rootAsm else rootAsm ++ unlines admissionNotes
   timed "emit-root" (writeFile out admittedAsm)
   mapM_ (putStrLn . drop 2) admissionNotes
-  nativeSummary (Options.diagNativeInsns diagnostic) "root" rootAsm
+  nativeSummary (Options.diagNativeInsns diagnostic) "root" (emInstructionReports rootEmission)
   writeFile (out ++ ".units") (unlines (map fst (preludeOut ++ unitOuts)))
   writeFile (out ++ ".abirev") (show codegenRev)
   forM_ (oDepfile opts) $ \depfile -> do

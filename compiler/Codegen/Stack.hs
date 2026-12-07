@@ -2,7 +2,7 @@
 -- This is a closed-unit bound, not an image/arena admission certificate:
 -- runtime, foreign, imported and dynamic boundaries have no assumed cost.
 module Codegen.Stack
-  ( ABI(..), Edge(..), Frame(..), Bound(..), selectedFrame, analyse, admit, reportLine ) where
+  ( ABI(..), Edge(..), Frame(..), Bound(..), selectedFrame, analyse, Evidence, evidence, evidenceLines, admitEvidence, admit, reportLine ) where
 
 import Codegen.Call
 import Codegen.Frame (Layout(..))
@@ -97,17 +97,31 @@ analyse frames
          else let refused=Unproved (S.toAscList (S.fromList localProblems))
               in (M.insert k refused memo,refused)
 
+-- Bounds for one closed set of physical frames, including public adapters.
+-- Only the analyser constructs this value; admission and reports share it.
+newtype Evidence = Evidence (M.Map CodeSymbol (Integer, Bound))
+
+evidence :: [Frame] -> Evidence
+evidence frames = Evidence (M.intersectionWith (,) locals (analyse frames))
+  where locals = M.fromList [(frameSymbol f, frameLocal f) | f <- frames]
+
+evidenceLines :: Evidence -> [CodeSymbol] -> [String]
+evidenceLines (Evidence rows) symbols =
+  [renderLine sym bytes b | sym <- symbols, Just (bytes,b) <- [M.lookup sym rows]]
+
 -- Admission is against requested entry symbols, not every unused constructor
 -- in a library. Missing/unknown entries never acquire a zero default.
 admit :: Integer -> [CodeSymbol] -> [Frame] -> Either String [(CodeSymbol,Integer)]
-admit limit roots frames
+admit limit roots = admitEvidence limit roots . evidence
+
+admitEvidence :: Integer -> [CodeSymbol] -> Evidence -> Either String [(CodeSymbol,Integer)]
+admitEvidence limit roots (Evidence bounds)
   | limit<=0 = Left "stack budget must be a positive byte count"
   | null roots = Left "stack budget has no public callback entries"
   | length roots/=S.size (S.fromList roots) = Left "stack budget has duplicate public callback entries"
   | otherwise = traverse one roots
   where
-    bounds=analyse frames
-    one root = case M.lookup root bounds of
+    one root = case snd <$> M.lookup root bounds of
       Nothing->Left ("stack budget "++codeName root++": missing native entry")
       Just (Unproved reasons)->Left ("stack budget "++codeName root++": UNPROVED ("++intercalate ", " reasons++")")
       Just (Bounded n)
@@ -115,7 +129,10 @@ admit limit roots frames
         | otherwise->Left ("stack budget "++codeName root++": needs "++show n++" bytes, limit "++show limit)
 
 reportLine :: Frame -> Bound -> String
-reportLine f b = "# native-stack-v1: "++codeName (frameSymbol f)
-  ++" local="++show (frameLocal f)++" peak="++case b of
+reportLine f = renderLine (frameSymbol f) (frameLocal f)
+
+renderLine :: CodeSymbol -> Integer -> Bound -> String
+renderLine sym bytes b = "# native-stack-v1: "++codeName sym
+  ++" local="++show bytes++" peak="++case b of
     Bounded n->show n
     Unproved reasons->"UNPROVED reasons="++intercalate "," reasons

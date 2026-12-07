@@ -39,6 +39,11 @@ main = do
   let adapt make args result = adapterStack (either error id (make SoftFloat (CExportSymbol "public") (FprEntrySymbol "leaf") (Signature args result)))
       plainAdapter=adapt planAdapter [KInt,KWord,KF32,KF64,KBool,KUnit,KAddr] KInt
   check "C wrapper frame participates in admission" (St.admit 32 [sym "public"] [leaf,plainAdapter]==Right [(sym "public",32)])
+  let proof = St.evidence [leaf,plainAdapter]
+  check "reported and admitted callback share the wrapper and implementation peak"
+    (St.evidenceLines proof [sym "public"] == ["# native-stack-v1: public local=16 peak=32"] &&
+     St.admitEvidence 32 [sym "public"] proof == Right [(sym "public",32)] &&
+     either (const True) (const False) (St.admitEvidence 31 [sym "public"] proof))
   check "C wrapper cannot spend callee-only budget" (either (const True) (const False) (St.admit 16 [sym "public"] [leaf,plainAdapter]))
   forM_ [adapt planUniformAdapter [KWord] KInt,adapt planUniformAdapter [] KWord] $ \f->
     check "uniform conversion is an unproved runtime boundary" (unproved (get [leaf,f] "public"))

@@ -124,3 +124,11 @@ Runtime/foreign stack contracts and recursion-depth composition remain open.
 Whole-image admission must connect entry dispatch, link identity, exported and
 interrupt adapters, static sections and each dynamic storage region. Reference
 target timing and physical-board qualification remain necessary for WCET.
+
+## Shared compiler evidence, 2026-12-07
+
+Native frame reports and callback budget admission now use one analysis of
+the final generated functions and their public adapters. Instruction-distance
+diagnostics read the selected functions' reports directly. The independent
+linked-image checker still measures the emitted RV64 code. For an exported
+identity callback, both checks admitted exactly 32 bytes and refused 31.

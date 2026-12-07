@@ -1321,11 +1321,12 @@ emitFnA64WithSymbols symbols cfg fn = do
       rendered = weighTicks (polTickWeight (cfgPolicy cfg)) reserveToks renderOne (boundsTokOf 6 refills) body
       toks = reserveToks ++ concatMap (uncurry (boundsTokOf 6 refills)) rendered
       report = analyse toks
-      header =
-        ["# fn " ++ name ++ " (arity " ++ show (length (sfParams sel)) ++ ") typed-ir a64 frame=" ++ show (lyBytes ly)
+      frameDescription = show (lyBytes ly)
            ++ (if large then " reserve=yes" else "")
            ++ (if cfgFramelessEntry cfg then " fless=" ++ show (length entryPseudos) ++ "/" ++ show (length headRun) ++ (if null entrySlots then "" else " fwd") ++ (if frameless then " on" else " off") else "")
-           ++ (if shallow then " shallow=yes" else " shallow=no") ++ (if null entrySlots then "" else " forward=yes") ++ (if wrapped == Nothing then "" else " wrapped=yes") ++ " saved=" ++ (case alSaved alloc of [] -> "none"; ps -> intercalate "," (map phys ps)) ++ " " ++ statsLine (alStats alloc)]
+           ++ (if shallow then " shallow=yes" else " shallow=no") ++ (if null entrySlots then "" else " forward=yes") ++ (if wrapped == Nothing then "" else " wrapped=yes") ++ " saved=" ++ (case alSaved alloc of [] -> "none"; ps -> intercalate "," (map phys ps)) ++ " " ++ statsLine (alStats alloc)
+      header =
+        ["# fn " ++ name ++ " (arity " ++ show (length (sfParams sel)) ++ ") typed-ir a64 frame=" ++ frameDescription]
           ++ visibilityLines (cfgFormat cfg) WeakDirective (visibilityFor (cfgWeak cfg) symbols name) (gsym cfg sym)
           ++ [gsym cfg sym ++ ":"]
       lines' = header ++ map (\s -> if last s == ':' then s else "    " ++ s) reserve ++ coldSlowPaths (concatMap snd rendered) ++ refillCode ++ [reportLine name report, ""]
@@ -1334,4 +1335,4 @@ emitFnA64WithSymbols symbols cfg fn = do
   let stack = Stack.selectedFrame Stack.LinkRegister ly (CodeSymbol (functionSymbol name))
         (["interposable-entry:"++functionSymbol name | visibilityFor (cfgWeak cfg) symbols name == WeakSymbol]
           ++ ["segmented-stack-reservation" | large] ++ ["darwin-tlv-boundary" | cfgHart cfg == HartTlvMachO]) body
-  pure (NativeFn name lines' report stack (S.toList nulls) (S.toList strs) [] (S.toList bigs) (usesTick allocatedBody) (usesBump allocatedBody))
+  pure (NativeFn name frameDescription lines' report stack (S.toList nulls) (S.toList strs) [] (S.toList bigs) (usesTick allocatedBody) (usesBump allocatedBody))
