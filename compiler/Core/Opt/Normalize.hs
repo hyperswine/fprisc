@@ -1,6 +1,6 @@
 {-# LANGUAGE LambdaCase #-}
 {-# LANGUAGE RankNTypes #-}
-module Core.Opt.Normalize (normArc, normIn, normalizePlan, indexedMemory) where
+module Core.Opt.Normalize (normArc, normIn, normalizePlan, indexedMemory, indexedPlan) where
 import Core.Syntax
 import Core.LoweringPlan
 import Data.Functor.Const (Const(..))
@@ -48,9 +48,11 @@ coreSyntax = LetSyntax view CLet CIf CTagEq traverseCoreChildren occurs canAlias
       (\ks e -> Const (Any (k `elem` ks || rebinds k e)))
 
 normalizePlan :: TE -> TE
-normalizePlan = normalize syntax S.empty
+normalizePlan = normalize planSyntax S.empty
+
+planSyntax :: LetSyntax Key TE
+planSyntax = LetSyntax view PLet PIf PTag traversePlanChildren planOccurs (\_ _ _ -> True)
   where
-    syntax = LetSyntax view PLet PIf PTag traversePlanChildren planOccurs (\_ _ _ -> True)
     -- Checked plan references already carry resolved binder identities.
     view = \case
       PLet k a b -> Let k a b
@@ -123,36 +125,58 @@ referenceCounts syntax e = M.fromListWith (+) [(k,1) | k <- appEndo (refs e) []]
 -- address or effectful write argument is accepted by this deliberately small
 -- pattern. The release still yields Unit when its result is used.
 indexedMemory :: S.Set String -> S.Set String -> Core -> Core
-indexedMemory globals initial body = go initial body
+indexedMemory = indexedAccess coreSyntax named call unit isInt
   where
-    -- One occurrence ledger for the function, not a scan of the remaining
-    -- let chain per candidate. Reused/shadowed names conservatively decline.
-    uses = referenceCounts coreSyntax body
-    primitive bound h = S.notMember h bound && S.notMember h globals
+    named scope e = case spineOf e of
+      (CVar h,args) | S.notMember h scope -> Just (h,args)
+      _ -> Nothing
     call h = foldl CApp (CVar h)
+    unit = CMk 0 0 []
+    isInt (CInt _) = True
+    isInt _ = False
+
+indexedPlan :: S.Set String -> S.Set Key -> TE -> TE
+indexedPlan = indexedAccess planSyntax named PApp (PMk 0 0 []) isInt
+  where
+    named _ e = case planSpine e [] of
+      (PGlobal h,args) -> Just (h,args)
+      _ -> Nothing
+    isInt (PInt _) = True
+    isInt _ = False
+
+indexedAccess :: Ord k => LetSyntax k e -> (S.Set k -> e -> Maybe (String,[e]))
+  -> (String -> [e] -> e) -> e -> (e -> Bool) -> S.Set String -> S.Set k -> e -> e
+indexedAccess syntax named call unit isInt globals initial body = go initial body
+  where
+    uses = referenceCounts syntax body
+    view = node syntax
+    letIn = bind syntax
+    primitive bound e = do
+      (h,args) <- named bound e
+      if S.member h globals then Nothing else Just (h,args)
     access h = lookup h [("Mem." ++ op ++ width, "$mem." ++ op ++ width ++ "at")
                         | op <- ["read", "write"], width <- ["8", "16", "32", "Word"]]
-    release bound addr e = case e of
-      CLet r a rest | spineOf a == (CVar "Rc.release", [CVar addr]),
-                      primitive bound "Rc.release", r /= addr ->
-        Just (CLet r (CMk 0 0 []) rest)
-      _ | spineOf e == (CVar "Rc.release", [CVar addr]), primitive bound "Rc.release" -> Just (CMk 0 0 [])
+    releases bound addr e = case primitive bound e of
+      Just ("Rc.release",[arg]) | Ref p <- view arg -> p == addr
+      _ -> False
+    release bound addr e = case view e of
+      Let r a rest | r /= addr, releases bound addr a -> Just (letIn r unit rest)
+      _ | releases bound addr e -> Just unit
       _ -> Nothing
-    pureArg bound (CVar n) = S.member n bound
-    pureArg _ (CInt _) = True
-    pureArg _ _ = False
-    fuse bound e = case e of
-      CLet addr a (CLet v mem rest)
-        | (CVar "Addr.add", [base, offset]) <- spineOf a,
-          primitive bound "Addr.add", addr /= v,
+    pureArg bound e = case view e of
+      Ref k -> S.member k bound
+      _ -> isInt e
+    fuse bound e = case view e of
+      Let addr a inner
+        | Let v mem rest <- view inner, addr /= v,
+          Just ("Addr.add",[base,offset]) <- primitive bound a,
           M.findWithDefault 0 addr uses == 2,
-          (CVar h, args) <- spineOf mem, primitive (S.insert addr bound) h,
-          Just fused <- access h,
-          CVar p : values <- args, p == addr,
+          Just (h,arg:values) <- primitive (S.insert addr bound) mem,
+          Just fused <- access h, Ref p <- view arg, p == addr,
           (null values && "Mem.read" `isPrefixOf` h)
             || (length values == 1 && "Mem.write" `isPrefixOf` h && all (pureArg bound) values),
           Just tail' <- release (S.insert v (S.insert addr bound)) addr rest ->
-            CLet v (call fused (base : offset : values)) tail'
+            letIn v (call fused (base : offset : values)) tail'
       _ -> e
-    go bound e = fuse bound (runIdentity (traverseCoreChildren child e))
+    go bound e = fuse bound (runIdentity (children syntax child e))
       where child ks = Identity . go (foldr S.insert bound ks)

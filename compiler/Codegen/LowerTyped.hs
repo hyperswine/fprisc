@@ -3,7 +3,7 @@
 -- Codegen.Expression emits their CFGs using the same rules as ownership Core.
 -- Pattern evaluation and failure order follow Core.Typed.Erase, with typed
 -- leaves and binder identities retained through planning.
-module Codegen.LowerTyped (lowerFn, EntryPlan(..), functionPlan, lowerRegionFn, Layout (..), Rewrites (..), FunctionBuilder, PreparedFunction, preparedExpression, prepareFn, prepareRegionFn, visitKernels, lowerPrepared, prepareCallback, allRewrites, noRewrites) where
+module Codegen.LowerTyped (lowerFn, EntryPlan(..), functionPlan, lowerRegionFn, Layout (..), Rewrites (..), FunctionBuilder, PreparedFunction, preparedExpression, prepareFn, prepareRegionFn, rewritePrepared, visitKernels, lowerPrepared, prepareCallback, allRewrites, noRewrites) where
 
 import qualified Core.Typed.Pattern as Pattern
 import Compiler.DataLayout (tupWideBase, smallTupleLayouts)
@@ -59,6 +59,10 @@ preparedExpression :: PreparedFunction -> ([Key],TE)
 preparedExpression (PreparedFunction params body _) = (params,body)
 
 lowerPrepared (PreparedFunction _ body emit) = emit body
+
+rewritePrepared :: (S.Set Key -> TE -> TE) -> PreparedFunction -> PreparedFunction
+rewritePrepared rewrite (PreparedFunction params body emit) =
+  PreparedFunction params (rewrite (S.fromList params) body) emit
 
 visitKernels sites (PreparedFunction params body emit) = do
   body' <- walkSites sites (S.fromList (map keyName params)) body

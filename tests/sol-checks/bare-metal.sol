@@ -24,9 +24,23 @@ called line = case Str.split 32 (Str.trim (Str.replace "\t" " " line)) of
   "call" :: rest -> (case List.rev rest of sym :: _ -> [sym] | [] -> [])
 | "tail" :: rest -> (case List.rev rest of sym :: _ -> [sym] | [] -> [])
 | _ -> [].
+checkIndexed root work env arch =
+  src = "{root}/tests/tangnano20k_stress/sieve.fpr";
+  asm = "{work}/sieve-{arch}.s";
+  control = "{work}/boxed-{arch}.s";
+  args path = ["{root}/fpr","compile","--system=bare-metal","--profile=builtin","--target={arch}",src,path];
+  _ = ok "manual {arch} indexed sieve" (H.call (args asm) env 120000);
+  enabled = readPath asm;
+  _ = ok "manual {arch} boxed sieve" (H.call (args control) ([("FPR_NO_INDEXED_MEMORY","1")] + env) 120000);
+  boxed = readPath control;
+  adapters = ["_x24mem_x2eread8at","_x24mem_x2ewrite8at"];
+  if Str.contains "typed-ir {arch} " enabled and List.all (fn n -> Str.contains n enabled and not (Str.contains n boxed)) adapters
+    then Unit else error "manual {arch} sieve did not select indexed byte reads and writes".
 check u = root = H.root Unit; work = tempDir "fpr-bare-metal";
   sol = H.envOr "FPR_CHECK_SOL" "sol";
   env = [("FPR_HOME",root),("FPR_PATH",root),("XDG_CACHE_HOME","{work}/cache")];
+  _ = checkIndexed root work env "rv32";
+  _ = checkIndexed root work env "rv64";
   raw = "{work}/raw_i32.s";
   _ = ok "raw I32 unit" (H.call ["{root}/fpr","compile","--system=bare-metal","--profile=builtin","--arc","--raw","--lib",
     "--export=" + Str.join "," (List.map (fn n -> "{n}:ri_{n}") exports),"{root}/tests/baremetal/raw_i32.fpr",raw] env 240000);

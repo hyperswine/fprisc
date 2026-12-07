@@ -656,3 +656,28 @@ arena limit by 16 bytes preserved the image and receipt on refusal. All
 bare-metal boot and the QOS 406693a6 build/package/run smoke passed.
 Running two copies of EffectsCheck exposed a shared scratch directory.
 With separate directories both copies passed all 49 groups.
+
+## Match fallthrough and indexed memory on manual targets
+
+Case alternatives and function clauses now build their fallback chain once
+through Core.Typed.Pattern. Named Core supplies its join registration and
+lexical scopes. A native entry requires closure conversion to have placed
+the join. Comparing 2,000 generated cases and clauses against 5a3e5a24
+matched named bodies, fresh-name state, registered joins, native plans and
+refusals. Native planning admitted 1,141 of those direct inputs.
+
+On the manual builtin profile, 5a3e5a24 refused seven functions in the
+Tang Nano sieve at both RV32 and RV64. The indexed-memory pass had fused
+an address calculation, access and release in the named projection. Native
+selection required the projection to remain unchanged. The checked entry
+now applies the same fusion rule to the plan it emits after kernel selection.
+Compiler revision 310 invalidates cached code for the old selection.
+
+Both targets compile the sieve with indexed byte reads and writes enabled,
+and use the boxed operations with the optimization disabled. The RV64
+image ran in QEMU and counted 3,824 primes totaling 64,771,067, matching
+an independent sieve. The RV32 Tang Nano SDRAM image linked and passed
+image admission at 34,508 load bytes. A differential comparison on 3,840
+inputs matched the old Core rule and its resolved plan equivalent, with
+48 fusions. Inputs included shadowed primitives, extra uses of the address
+and a write argument with effects.
