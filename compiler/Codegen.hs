@@ -35,7 +35,7 @@ import qualified Codegen.Simplify as Simplify
 import Codegen.InlineCalls (InlinePolicy(..), inlineSummaries)
 import Codegen.Summary (Summary, summarize, carry, summaryFn)
 import Codegen.Split (splitEntrySummary, callLike, preservedOnX64)
-import Codegen.Target.Common (Tune (..), noTune, mangleName,SymbolPolicy,publicSymbols,symbolNames,visibilityFor,Visibility(..))
+import Codegen.Target.Common (Tune (..), noTune, mangleName,halObjectSymbol,halCallSymbol,SymbolPolicy,publicSymbols,symbolNames,visibilityFor,Visibility(..))
 import Codegen.Policy (Profile (..), StackPolicy(..), Policy (..), m2Policy, policyWidth)
 import qualified Codegen.Target.X64 as X64
 import qualified Codegen.Target.RV as RV
@@ -249,7 +249,7 @@ foreignEntries tgt =
     -- declarations have been collected (Infer.applySites). They are not
     -- public source primitives, so tgtHal need not contain them. Preserve
     -- the existing runtime V ABI and any explicitly declared entry.
-    (M.fromList [(n, Prim a (if a <= 6 then Just ("fpr_g_" ++ mangleName n ++ "_call" ++ show a) else Nothing) (Just ("fpr_g_" ++ mangleName n)))
+    (M.fromList [(n, Prim a (if a <= 6 then Just (halCallSymbol n a) else Nothing) (Just (halObjectSymbol n)))
                 | (n, a) <- M.toList (M.union (tgtHal tgt) (M.fromList ([("Vec.fromListAs", 2), ("Vec.mapAs", 3)]
                      ++ [("I64." ++ op, 2) | op <- ["+", "-", "*", "/", "<", ">", "<=", ">=", "==", "!="]]
                      -- C6 stage 3c: an I64 constructor field's store and load
@@ -581,7 +581,7 @@ emitWithStackAdapters adapters typed placed products checked imports tgt rvv spe
         emTypedUse = typedUse }
 
 -- Explain the admission decision made at this site, including imported callbacks.
-kernelDecline :: Site.Site e => Bool -> Callbacks -> String -> S.Set String -> e -> Maybe Bool -> [String]
+kernelDecline :: Bool -> Callbacks -> String -> S.Set String -> TE -> Maybe Bool -> [String]
 kernelDecline spec callbacks owner bound e decision = case Site.siteSpine e of
   (Site.Named op, args)
     | Just n <- Site.kernelArity op,

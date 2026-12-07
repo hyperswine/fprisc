@@ -1,6 +1,6 @@
 {-# LANGUAGE LambdaCase #-}
 {-# LANGUAGE TupleSections #-}
-module Core.Opt.Vector (Callbacks, callbacksFor, checkedCallbacks, definitionOf, callbackSource, scalarBodies, vecSpec, vectorPlanner, ColumnKinds, PlanCache, pipelinePlan, specUsesFloat, isGpuPairSum, arithClosure, planCapKinds) where
+module Core.Opt.Vector (Callbacks, callbacksFor, checkedCallbacks, definitionOf, callbackSource, scalarBodies, vectorPlanner, ColumnKinds, PlanCache, pipelinePlan, specUsesFloat, isGpuPairSum, arithClosure, planCapKinds) where
 import Codegen.IR (arityCeiling)
 import Control.Monad (guard)
 import Control.Monad.State.Strict (lift)
@@ -10,8 +10,9 @@ import Core.Syntax
 import Core.Primitives
 import Core.Analysis
 import qualified Core.Opt.Vector.Site as Site
-import Core.Opt.Vector.Site (Site, siteSpine, Atom(Named,Number,Product))
+import Core.Opt.Vector.Site (siteSpine, Atom(Named,Number,Product))
 import Core.Opt.Vector.Plan
+import Compiler.VectorABI (elementCallbackArity, elementOperation, scalarKernelArgumentLimit)
 import Compiler.DataLayout (Kind(..))
 import KernelKinds (Bodies, verifyProjected, verifyProjectedComponent, usesPrimitive)
 import Core.Opt.ProductParameters (CheckedKinds)
@@ -66,13 +67,13 @@ definitionOf callbacks name = M.lookup name (definitions callbacks) >>= id
 -- A bounded, same-element-kind scalar pipeline. Entry arguments are flattened
 -- outermost-first, just like source evaluation; stages execute innermost-first.
 -- Captures and seed must already be values, so let nesting cannot move effects.
-pipelinePlan :: Site e => CheckedKinds -> Callbacks -> (String -> Bool) -> e -> Maybe (SpecPlan,[e])
+pipelinePlan :: CheckedKinds -> Callbacks -> (String -> Bool) -> TE -> Maybe (SpecPlan,[TE])
 pipelinePlan checked callbacks@(Callbacks prog _ _ _) local expr = do
   (stages,args,kinds,acc,vector) <- collect True 0 expr
   -- Start with genuinely mixed, filtering pipelines. Keep map-only chains
   -- (including map/fold) on their existing SIMD/worker paths.
   let ops=[op | (op,_,_,_)<-stages]
-  if length stages < 2 || length stages > 16 || length args > 7 ||
+  if length stages < 2 || length stages > 16 || length args + 1 > scalarKernelArgumentLimit ||
      Filter `notElem` ops || not (any (`elem` [Map,Fold]) ops)
     then Nothing else Just ()
   let elems=[last ks | (_,_,_,ks)<-stages]
@@ -97,24 +98,24 @@ pipelinePlan checked callbacks@(Callbacks prog _ _ _) local expr = do
       (Named "f32frombits",[bits]) -> literal bits
       _ -> False
     literal e = case siteSpine e of (Number _,[]) -> True; _ -> False
-    callback count fe = do
+    callback op fe = do
       (Named f,caps) <- Just (siteSpine fe)
       (ps,_) <- M.lookup f prog
-      if local f || length ps/=length caps+count || length ps>8 || not (all value caps)
+      if local f || length ps/=length caps + elementCallbackArity op || length ps > scalarKernelArgumentLimit || not (all value caps)
         then Nothing else Just ()
       sig <- callbackKinds checked callbacks f
       pure (f,caps,sig)
     collect top offset e = case siteSpine e of
-      (Named op,[fe,z,v]) | top, op=="Vec.fold", primitive op -> do
-        (f,caps,(ks,out)) <- callback 2 fe
+      (Named op,[fe,z,v]) | top, Just Fold <- elementOperation op, primitive op -> do
+        (f,caps,(ks,out)) <- callback Fold fe
         let n=length caps; ak=ks!!n
         if not (value z) || ak/=out || out==KB then Nothing else Just ()
         (ss,as,ts,_,input) <- collect False (offset+n+1) v
         pure (ss++[(Fold,f,[offset..offset+n-1],ks)],caps++[z]++as,
               take n ks++[ak]++ts,Just (offset+n,ak),input)
-      (Named op,[fe,v]) | op `elem` ["Vec.map","Vec.filter"], primitive op -> do
-        (f,caps,(ks,out)) <- callback 1 fe
-        let n=length caps; short=if op=="Vec.map" then Map else Filter
+      (Named op,[fe,v]) | Just short <- elementOperation op, short /= Fold, primitive op -> do
+        (f,caps,(ks,out)) <- callback short fe
+        let n=length caps
         if (short==Map && (last ks/=out || out==KB)) ||
            (short==Filter && out/=KB) then Nothing else Just ()
         (ss,as,ts,acc,input) <- collect False (offset+n) v
@@ -124,19 +125,15 @@ pipelinePlan checked callbacks@(Callbacks prog _ _ _) local expr = do
 -- to the record shape guarded by this kernel.
 type ColumnKinds = Name -> Int -> Maybe (Int,Int) -> M.Map Int Kind
 
-vecSpec :: Bool -> CheckedKinds -> ColumnKinds -> Prog -> (String -> Bool) -> Core -> Maybe (SpecPlan, [Core])
-vecSpec fusion checked fields prog local expr = Cache.evalState (vectorPlanner fusion checked fields (callbacksFor prog) local expr) M.empty
-
 -- Runtime operands and local binder names are supplied by each caller. The
 -- callback body, column projections and checked kinds depend only on this
 -- key. The lazy table also shares refusals and only builds requested plans.
 data CallbackKey = CallbackKey ElementOp Name Int (Maybe (Int,Int)) deriving (Eq,Ord)
 
-callbackSite :: Site e => e -> Maybe (Name, CallbackKey, [e])
+callbackSite :: TE -> Maybe (Name, CallbackKey, [TE])
 callbackSite expr = case siteSpine expr of
-  (Named "Vec.map",[fe,v]) -> site "Vec.map" Map fe [v]
-  (Named "Vec.filter",[fe,v]) -> site "Vec.filter" Filter fe [v]
-  (Named "Vec.fold",[fe,z,v]) -> site "Vec.fold" Fold fe [z,v]
+  (Named name, fe : trailing) | Just op <- elementOperation name,
+                               length trailing == elementCallbackArity op -> site name op fe trailing
   _ -> Nothing
   where
     site name op fe trailing = do
@@ -146,7 +143,7 @@ callbackSite expr = case siteSpine expr of
 
 type PlanCache = M.Map CallbackKey (Maybe SpecPlan)
 
-vectorPlanner :: Site e => Bool -> CheckedKinds -> ColumnKinds -> Callbacks -> (Name -> Bool) -> e -> Cache.State PlanCache (Maybe (SpecPlan,[e]))
+vectorPlanner :: Bool -> CheckedKinds -> ColumnKinds -> Callbacks -> (Name -> Bool) -> TE -> Cache.State PlanCache (Maybe (SpecPlan,[TE]))
 vectorPlanner fusion checked fields callbacks local e = case if fusion then pipelinePlan checked callbacks local e else Nothing of
   Just result -> pure (Just result)
   Nothing -> case specialSite fusion checked callbacks local e of
@@ -161,14 +158,14 @@ vectorPlanner fusion checked fields callbacks local e = case if fusion then pipe
               let found = checkedCallbackPlan checked fields callbacks key
               Cache.modify' (M.insert key found)
               pure found
-          pure (fmap (\p -> (p,if isJust (spMv p) && caps == 0 then Site.zeroCapture : args else args)) plan)
+          pure (fmap (\p -> (p,if isJust (spMv p) && caps == 0 then PInt 0 : args else args)) plan)
       _ -> pure Nothing
 
 checkedCallbackPlan :: CheckedKinds -> ColumnKinds -> Callbacks -> CallbackKey -> Maybe SpecPlan
 checkedCallbackPlan checked fields callbacks@(Callbacks prog _ _ _) (CallbackKey op f k shape) = do
   (params,_) <- M.lookup f prog
-  let arity = k + if op == Fold then 2 else 1
-  guard (length params == arity && arity <= 8)
+  let arity = k + elementCallbackArity op
+  guard (length params == arity && arity <= scalarKernelArgumentLimit)
   raw <- case planSpecCaps callbacks op f k of
     Just scalar -> Just scalar
     Nothing -> case op of
@@ -253,11 +250,11 @@ typePlan checked fields callbacks captureShape p
       guard (verifyProjected (scalarBodies callbacks) ps sig (projectedBody b))
       pure sig
 
-specialSite :: Site e => Bool -> CheckedKinds -> Callbacks -> (Name -> Bool) -> e -> Maybe (SpecPlan,[e])
+specialSite :: Bool -> CheckedKinds -> Callbacks -> (Name -> Bool) -> TE -> Maybe (SpecPlan,[TE])
 specialSite fusion checked callbacks@(Callbacks prog _ _ _) isLocal e = case siteSpine e of
   (Named "Vec.mapAs", [descriptor, fe, v])
     | (Site.Text layout,[]) <- siteSpine descriptor, (Named f, caps) <- siteSpine fe,
-      okOp "Vec.mapAs", okFn f (length caps + 1), length caps + 1 <= 8 ->
+      okOp "Vec.mapAs", okFn f (length caps + 1), length caps + 1 <= scalarKernelArgumentLimit ->
         Just (SpecPlan (LayoutMap layout) f False S.empty Nothing Nothing Nothing (length caps) Nothing, caps ++ [v])
   -- WRITE-BACK FOLD: Vec.fold f z (Vec.map g v) fuses into ONE pass
   -- that stores g(el) back into the column AND folds f over it -- the
@@ -536,7 +533,7 @@ mapChildren f = runIdentity . traversePlanChildren (const (Identity . f))
 -- a captured record's shape, when the call site constructs it: the element
 -- fn's projections of the capture may be shape dispatches (another record
 -- type carries the same field name), and only the capture's own arm is right
-capShapeOf :: Site e => e -> Maybe (Int, Int)
+capShapeOf :: TE -> Maybe (Int, Int)
 capShapeOf e = case siteSpine e of
   (Product t v True,[]) -> Just (t, v)
   _ -> Nothing

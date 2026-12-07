@@ -6,7 +6,7 @@ module Codegen.Kernel (Kernel(..), Stage(..), ElementOp(..), RecordKernel(..), R
 import Codegen.IR
 import Codegen.Summary (Summary, summarize, summaryFn)
 import Codegen.InlineCalls (inlineGeneratedCalls)
-import Codegen.Target.Common (mangleName)
+import Codegen.Target.Common (mangleName, halCallee)
 import Codegen.Placement (fuelTick)
 import Codegen.Policy
 import Compiler.VectorABI
@@ -516,7 +516,6 @@ lowerCheckedMapAs plan = finishKernel policy M.empty (mapAsSymbol k) (mapAsCaptu
   where
     (policy,k) = mapAsInput plan
     w = if policyWidth policy == W32 then 4 else 8
-    hal name arity = Callee name (Foreign ("fpr_g_" ++ mangleName name ++ "_call" ++ show arity)) (replicate arity TVal) TVal
     build args = do
       fallback <- freshB
       let caps = init args; vec = last args
@@ -534,8 +533,8 @@ lowerCheckedMapAs plan = finishKernel policy M.empty (mapAsSymbol k) (mapAsCaptu
       addr <- emit TAddr (OAddress vec)
       count <- load TInt addr 8
       out0 <- if null (mapAsLayout k)
-        then do unit <- emit TVal (ONullary 0 0); emit TVal (OCall (hal "Vec.new" 1) [unit])
-        else do spec <- emit TVal (OString (mapAsLayout k)); emit TVal (OCall (hal "Vec.newAs" 1) [spec])
+        then do unit <- emit TVal (ONullary 0 0); emit TVal (OCall (halCallee "Vec.new" 1) [unit])
+        else do spec <- emit TVal (OString (mapAsLayout k)); emit TVal (OCall (halCallee "Vec.newAs" 1) [spec])
       zero <- constant 0; one <- constant 1
       setup <- freshB; loop <- freshB; body <- freshB; done <- freshB
       tagIt <- freshB; rawIt <- freshB; joined <- freshB
@@ -565,14 +564,14 @@ lowerCheckedMapAs plan = finishKernel policy M.empty (mapAsSymbol k) (mapAsCaptu
       element <- freshParam TVal
       open joined [element]
       mapped <- emit TVal (OCall (Callee (mapAsOriginal k) Local (replicate (length args) TVal) TVal) (caps ++ [fst element]))
-      out' <- emit TVal (OCall (hal "Vec.push" 2) [mapped,fst out])
+      out' <- emit TVal (OCall (halCallee "Vec.push" 2) [mapped,fst out])
       i' <- emit TInt (OKernelArith Add (fst i) one)
       close (TBr loop [i',out'])
       open done [resultOut]
-      _ <- emit TVal (OCall (hal "Vec.free" 1) [vec])
+      _ <- emit TVal (OCall (halCallee "Vec.free" 1) [vec])
       close (TRet (fst resultOut))
       open fallback []
       fun <- emit TVal (OFunValue (mapAsOriginal k))
       closure <- foldM (\h a -> emit TVal (OApply h [a])) fun caps
       spec <- emit TVal (OString (mapAsLayout k))
-      emit TVal (OCall (hal "Vec.mapAs" 3) [spec,closure,vec]) >>= close . TRet
+      emit TVal (OCall (halCallee "Vec.mapAs" 3) [spec,closure,vec]) >>= close . TRet

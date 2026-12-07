@@ -329,3 +329,20 @@ native conformance checks, the compile budget and the QOS checkout sweep
 passed. Across five targets the existing comparison fixtures retained 45
 identical assemblies and five expected refusals. The RV64 ARC and static
 arena images ran with unchanged loadable bytes and admission limits.
+
+### Retiring erased call sites
+
+Native kernel selection, fusion, refusal diagnostics and scoped traversal now
+consume lowering-plan expressions directly. The erased-Core site instance and
+its planner entry point were removed. KernelIR and CorePipeline construct
+typed call sites, including bound operands and imported callback bodies.
+LowerTyped exercises selection under binders and immediate reapplication of
+a saturated call. Ownership-instrumented callback definitions still enter
+through the existing scoped conversion before analysis.
+
+Compiler.VectorABI supplies the operation names and callback arities used by
+the planner, admission checker and boxed stage fallback. The fallback still
+calls the direct C map, filter and fold entries. Layout-changing maps use
+the same boxed HAL symbol convention as ordinary foreign declarations and
+the string, vector and node-access paths. KernelIR independently checks the
+direct C fallback symbols and signatures.

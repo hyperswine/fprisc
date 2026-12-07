@@ -46,11 +46,8 @@ checkKernel policy callbacks k = do
     require "accumulator slot outside entry arguments" (valid n)
     require "accumulator kind disagrees with its entry slot" (captures !! n == kind)
     require "unsupported accumulator kind" (kind `elem` [KI,KD,KS])
-  forM_ stages $ \(Stage op name slots) -> do
-    require "empty callback symbol" (not (null name))
+  forM_ stages $ \(Stage _ name slots) ->
     require ("capture slot outside entry arguments at " ++ name) (all valid slots)
-    let arity = length slots + if op == Fold then 2 else 1
-    require ("callback arity exceeds native ceiling at " ++ name) (arity <= arityCeiling)
   forM_ (kernelSimd k) $ \(expr,ticks) -> do
     unless (ops == [Map] && all (== kernelElement k) captures && kernelElement k `elem` [KI,KD] && policyWidth policy == W64)
       (Left "a SIMD pair body needs a single map over Int or F64 with matching captures on a 64-bit word")
@@ -62,7 +59,7 @@ checkKernel policy callbacks k = do
     unless (ops == [Fold] && captures == [KI] && kernelElement k == KI
       && kernelAccumulator k == Just (0,KI) && all (\(Stage _ _ slots) -> null slots) stages)
       (Left "an RVV sum strip needs a capture-free Int fold")
-  checkCallbacks policy callbacks [(name,length slots + if op == Fold then 2 else 1) | Stage op name slots <- stages]
+  checkCallbacks policy callbacks [(name,length slots + elementCallbackArity op) | Stage op name slots <- stages]
   pure (CheckedKernel policy callbacks k)
   where
     captures = kernelCaptures k
@@ -73,11 +70,8 @@ checkKernel policy callbacks k = do
 
 -- These are foreign runtime entries, not source spellings to parse again.
 stageFallback :: ElementOp -> Callee
-stageFallback op = case op of
-  Map -> entry "Vec.map" "fpr_vec_map" 2
-  Filter -> entry "Vec.filter" "fpr_vec_filter" 2
-  Fold -> entry "Vec.fold" "fpr_vec_fold" 3
-  where entry source symbol arity = Callee source (Foreign symbol) (replicate arity TVal) TVal
+stageFallback op = Callee (elementSourceName op) (Foreign ("fpr_vec_" ++ elementOpName op))
+  (replicate (1 + elementCallbackArity op) TVal) TVal
 
 -- A record plan describes the dualized callbacks, never architecture details.
 -- Columns are (index, kind); map outputs cover the complete record. The map
@@ -162,7 +156,7 @@ mapAsInput (CheckedMapAs p k) = (p,k)
 checkMapAsKernel :: Policy -> MapAsKernel -> Either String CheckedMapAs
 checkMapAsKernel policy k = do
   validatePolicy policy
-  unless (mapAsCaptures k >= 0 && mapAsCaptures k <= 7) (Left "typed mapAs kernels take at most seven captures")
+  unless (mapAsCaptures k >= 0 && mapAsCaptures k < scalarKernelArgumentLimit) (Left "typed mapAs kernels take at most seven captures")
   unless (not (null (mapAsSymbol k)) && not (null (mapAsOriginal k)))
     (Left "compiler error: typed mapAs kernel: empty kernel/original symbol")
   pure (CheckedMapAs policy k)

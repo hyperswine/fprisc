@@ -1,9 +1,10 @@
 import ExportPlans (checkExports)
+import Core.LoweringPlan (TE(..), Key(..))
 import Core.Syntax
 import Core.Opt.Pipeline
 import Core.Opt.PairReturns (productWorkerWidth)
 import qualified Control.Monad.State.Lazy as Cache
-import Core.Opt.Vector (callbacksFor, vecSpec, vectorPlanner, pipelinePlan)
+import Core.Opt.Vector (callbacksFor, vectorPlanner, pipelinePlan)
 import Core.Opt.Vector.Plan
 import Core.Primitives
 import Compiler.DataLayout (Kind(..))
@@ -55,22 +56,24 @@ main = do
   -- Typed operation payloads: mixed pipelines retain stage/capture order.
   let callbacks=M.fromList [("inc",(["x"],app "+" [v "x",CInt 1])),
                             ("pos",(["x"],app ">" [v "x",CInt 0]))]
-      expr=app "Vec.map" [v "inc",app "Vec.filter" [v "pos",v "xs"]]
+      expr=PApp "Vec.map" [PGlobal "inc",PApp "Vec.filter" [PGlobal "pos",localRef "xs"]]
       callbackKinds=M.fromList [("inc",([Just KI],Just KI)),("pos",([Just KI],Just KB))]
       (plan,args)=maybe (error "pipeline admission") id (pipelinePlan callbackKinds (callbacksFor callbacks) (=="xs") expr)
+      localRef = PRef . KFact
+      vecSpec fusion kinds cols prog bound site = Cache.evalState (vectorPlanner fusion kinds cols (callbacksFor prog) bound site) M.empty
       expected="pipeline@PipePlan {pipeStages = [(\"filter\",\"pos\",[]),(\"map\",\"inc\",[])], pipeElement = KI, pipeAccumulator = Nothing}"
   check "typed pipeline stages" (case spOp plan of
     FusedPipeline p -> pipeStages p==[(Filter,"pos",[]),(Map,"inc",[])]
     _ -> False)
-  check "entry vector order" (args==[v "xs"])
+  check "entry vector order" (args==[localRef "xs"])
   check "existing symbol serialization" (operationKey (spOp plan)==expected)
   check "shadowed primitive declines" (case pipelinePlan callbackKinds (callbacksFor callbacks) (`elem` ["xs","Vec.map"]) expr of Nothing->True; _->False)
-  let mapInc name = app "Vec.map" [v "inc", v name]
+  let mapInc name = PApp "Vec.map" [PGlobal "inc", localRef name]
       noColumns _ _ _ = M.empty
       choose local site = Cache.evalState (vectorPlanner False callbackKinds noColumns (callbacksFor callbacks) (=="sourceInput") (mapInc "sourceInput") >> vectorPlanner False callbackKinds noColumns (callbacksFor callbacks) local site) M.empty
   check "a shared callback plan binds the current typed operand"
     (case choose (=="typedInput") (mapInc "typedInput") of
-       Just (p,as) -> spOp p == ScalarOp Map && as == [v "typedInput"]
+       Just (p,as) -> spOp p == ScalarOp Map && as == [localRef "typedInput"]
        _ -> False)
   check "a shared callback plan respects a shadowing binder at the use site"
     (choose (=="inc") (mapInc "typedInput") == Nothing)
@@ -78,28 +81,28 @@ main = do
       foldKinds = M.insert "sum" ([Just KI,Just KI],Just KI) callbackKinds
       mapped = mapInc "xs"
       foldMap program = vecSpec True foldKinds noColumns program (=="xs")
-        (app "Vec.fold" [v "sum",CInt 0,mapped])
+        (PApp "Vec.fold" [PGlobal "sum",PInt 0,mapped])
   check "writeback fold fuses the primitive map"
     (case foldMap foldCallbacks of
        Just (p,_) -> spOp p == WritebackFold "inc"
        _ -> False)
   let withMapKinds ck = vecSpec True ck noColumns foldCallbacks (=="xs")
-        (app "Vec.fold" [v "sum",CInt 0,mapped])
+        (PApp "Vec.fold" [PGlobal "sum",PInt 0,mapped])
       keepsMap ck = case withMapKinds ck of
-        Just (p,operands) -> spOp p == ScalarOp Fold && operands == [CInt 0,mapped]
+        Just (p,operands) -> spOp p == ScalarOp Fold && operands == [PInt 0,mapped]
         _ -> False
   check "writeback requires the map stage's checked element ABI"
     (keepsMap (M.delete "inc" foldKinds) &&
      keepsMap (M.insert "inc" ([Just KI],Just KB) foldKinds))
   check "writeback fold preserves a user-defined Vec.map"
     (case foldMap (M.insert "Vec.map" (["f","xs"],v "xs") foldCallbacks) of
-       Just (p,operands) -> spOp p == ScalarOp Fold && operands == [CInt 0,mapped]
+       Just (p,operands) -> spOp p == ScalarOp Fold && operands == [PInt 0,mapped]
        _ -> False)
   let divides = (["a","b"],app "/" [v "a",v "b"])
       shadowPlus = M.insert "+" divides foldCallbacks
       recursiveInc = M.insert "inc" (["x"],app "inc" [v "x"]) foldCallbacks
       separateFold program = case foldMap program of
-        Just (p,operands) -> spOp p == ScalarOp Fold && operands == [CInt 0,mapped]
+        Just (p,operands) -> spOp p == ScalarOp Fold && operands == [PInt 0,mapped]
         _ -> False
   check "mixed fusion inspects a shadowing arithmetic definition"
     (pipelinePlan callbackKinds (callbacksFor shadowPlus) (=="xs") expr == Nothing)
@@ -108,14 +111,14 @@ main = do
   check "writeback fusion preserves explicit failure order"
     (separateFold (M.insert "inc" (["x"],CErr "bad element") foldCallbacks))
   check "layout payload survives punctuation" (operationKey (LayoutMap "a@b")=="mapAs@a@b")
-  let layoutExpr=app "Vec.mapAs" [CStr "a@b",v "inc",v "xs"]
+  let layoutExpr=PApp "Vec.mapAs" [PStr "a@b",PGlobal "inc",localRef "xs"]
   check "layout plan has typed payload" (case vecSpec False M.empty noColumns callbacks (=="xs") layoutExpr of
     Just (p,_) -> spOp p==LayoutMap "a@b"
     _ -> False)
   -- A callback that only moves its argument constrains nothing; its kinds
   -- come from the checked interface or it has no raw-word kernel.
   let pickProg=M.fromList [("pick",(["acc","x"],v "x"))]
-      foldExpr=app "Vec.fold" [v "pick",CInt 0,v "xs"]
+      foldExpr=PApp "Vec.fold" [PGlobal "pick",PInt 0,localRef "xs"]
       kindsWith ck=fmap (spKinds . fst) (vecSpec False (M.fromList ck) noColumns pickProg (=="xs") foldExpr)
   check "vector callback: no checked interface, no kernel" (kindsWith []==Nothing)
   check "vector callback: checked F64 kinds are the authority"
@@ -124,7 +127,7 @@ main = do
     (kindsWith [("pick",([Nothing,Just KD],Just KD))]==Nothing)
   check "vector callback: checked kinds the body contradicts have no kernel"
     (fmap (spKinds . fst) (vecSpec False (M.fromList [("inc",([Just KD],Just KD))]) noColumns callbacks (=="xs")
-      (app "Vec.map" [v "inc",v "xs"]))==Nothing)
+      (mapInc "xs"))==Nothing)
   check "float primitive inventory" ("F32.+" `elem` fPrimsOf Float32 && "F64.+" `notElem` fPrimsOf Float32)
   -- A checked-in byte oracle made from the previous FPRISC.Core definition.
   -- Every constructor appears, including Unicode and multi-byte integers.

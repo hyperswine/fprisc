@@ -227,8 +227,8 @@ renderItem cfg ly large fname frameless pairs restores pools (I i) = map indent 
       (O.A64 A.Jump, [], [OL l]) -> ["b " ++ lbl l]
       (O.Common O.JumpLoop, [], [OL l]) -> ["b " ++ lbl l]
       (O.A64 A.Call, _, OCode s : _)
-        | inlinePends, codeName s == "fpr_g__x24callPend_call1" -> pendPush (gsym cfg (codeName s))
-        | inlinePends, codeName s == "fpr_g__x24callLeave_call2" -> pendPop (gsym cfg (codeName s))
+        | inlinePends, codeName s == halCallSymbol "$callPend" 1 -> pendPush (gsym cfg (codeName s))
+        | inlinePends, codeName s == halCallSymbol "$callLeave" 2 -> pendPop (gsym cfg (codeName s))
         | otherwise -> ["bl " ++ gsym cfg (codeName s)]
       (O.A64 A.Push, [], [v]) -> ["sub sp, sp, #16", "str " ++ reg v ++ ", [sp]"]
       (O.A64 A.ApplyN, [_], [OI n]) | n >= 1 && n <= 8 ->
@@ -257,7 +257,7 @@ renderItem cfg ly large fname frameless pairs restores pools (I i) = map indent 
       (O.A64 A.Panic, [], [OAddr s]) -> address "x0" (addressName s) ++ ["bl " ++ gsym cfg (Call.runtimeName Call.PanicEntry)]
       (O.A64 A.Ret, [], values) | not (null values) && length values <= 8 -> epilogue ++ ["ret"]
       (O.Common O.TailJump, [], OCode s : _)
-        | inlinePends, codeName s == "fpr_g__x24callLeave_call2" ->
+        | inlinePends, codeName s == halCallSymbol "$callLeave" 2 ->
             -- the pop reads only the hart and the pending stack, so it can
             -- run before the epilogue; a region that opened still jumps
             let unwind = filter (/= "ret") epilogue

@@ -496,7 +496,7 @@ selectInstr cfg facts (Instr d op) = case op of
     emitI (plain (O.X64 O.LoadField) [any' rd] [any' (vreg obj), OI (8 + 8 * fromIntegral index)])
   OStrLen str -> def $ \rd -> do
     tagged <- freshV True
-    emitCall (CodeSymbol "fpr_g_strlen_call1") Calling.RuntimeCall [vreg str] (Just tagged)
+    emitCall (CodeSymbol (halCallSymbol "strlen" 1)) Calling.RuntimeCall [vreg str] (Just tagged)
     emitI (rri O.ShiftRightArithmeticImmediate rd tagged 1)
   OCharAt str index -> def $ \rd -> do
     shifted <- freshV False
@@ -504,7 +504,7 @@ selectInstr cfg facts (Instr d op) = case op of
     taggedResult <- freshV True
     emitI (rri O.ShiftLeftImmediate shifted (vreg index) 1)
     emitI (rri O.OrImmediate taggedIndex shifted 1)
-    emitCall (CodeSymbol "fpr_g_charAt_call2") Calling.RuntimeCall [vreg str, taggedIndex] (Just taggedResult)
+    emitCall (CodeSymbol (halCallSymbol "charAt" 2)) Calling.RuntimeCall [vreg str, taggedIndex] (Just taggedResult)
     emitI (rri O.ShiftRightArithmeticImmediate rd taggedResult 1)
   OSymbol sym -> def (\r' -> emitI (la r' (ExternalAddress sym)))
   OFunValue n -> def (\r' -> emitI (la r' (StaticObject ("fpr_obj_" ++ mangleName n))))
@@ -644,7 +644,7 @@ selectInstr cfg facts (Instr d op) = case op of
     emitL slow
     ta <- taggedV a
     tb <- taggedV b
-    exactCall ("fpr_g_" ++ bitName o ++ "_call2") [ta, tb] r'
+    exactCall (halCallSymbol (bitName o) 2) [ta, tb] r'
     emitL done
   OBitVal o a b -> def $ \r' -> do
     slow <- freshL "bitslow"
@@ -663,7 +663,7 @@ selectInstr cfg facts (Instr d op) = case op of
     emitI (tagw r' t)
     emitI (jump done)
     emitL slow
-    exactCall ("fpr_g_" ++ bitName o ++ "_call2") [vreg a, vreg b] r'
+    exactCall (halCallSymbol (bitName o) 2) [vreg a, vreg b] r'
     emitL done
   OI64Arith o a b -> def (\r' -> emitI (rrr (case o of Add -> O.Add; Sub -> O.Subtract; _ -> O.Multiply) r' (vreg a) (vreg b)))
   OI64Bit o a b -> def (\r' -> emitI (rrr (case o of BAnd -> O.And; BOr -> O.Or; BXor -> O.Xor) r' (vreg a) (vreg b)))
@@ -1033,7 +1033,7 @@ selectInstr cfg facts (Instr d op) = case op of
       emitI (rri O.ShiftLeftImmediate tb b 1)
       emitI (rri O.OrImmediate tb' tb 1)
       res <- freshV True
-      emitCall (CodeSymbol ("fpr_g_" ++ mangleName (shiftName o) ++ "_call2")) Calling.RuntimeCall [ta', tb'] (Just res)
+      emitCall (CodeSymbol (halCallSymbol (shiftName o) 2)) Calling.RuntimeCall [ta', tb'] (Just res)
       emitI (rri O.ShiftRightArithmeticImmediate r' res 1)
       emitL done
 

@@ -85,7 +85,9 @@ main = do
         ("swap", (["r"], CMk 83 0 [app "+" [CProj k (CVar "r"),CInt 1] | k <- [1,0]])),
         ("swapTwice", compose "swap" "swap")]
       columns _ _ _ = M.fromList [(0,KI),(1,KI)]
-      mapPlan f = case Vector.vecSpec False M.empty columns callbacks (const False) (app "Vec.map" [CVar f,CVar "v"]) of
+      vecSpec fusion kinds cols prog local site = Cache.evalState (Vector.vectorPlanner fusion kinds cols (Vector.callbacksFor prog) local site) M.empty
+      mapSite f = P.PApp "Vec.map" [P.PGlobal f,P.PGlobal "v"]
+      mapPlan f = case vecSpec False M.empty columns callbacks (const False) (mapSite f) of
         Just (p,_) -> VPlan.spMv p
         Nothing -> Nothing
   unless (maybe False ((==(81,0)) . VPlan.mvTid) (mapPlan "twice") &&
@@ -100,7 +102,7 @@ main = do
         [("update",Right ([row],P.PCall (P.PGlobal "helper") [P.PRef row])),
          ("helper",Right ([row],helper))])
       checkedMap helper = Cache.evalState (Vector.vectorPlanner False M.empty columns
-        (checkedRows helper) (const False) (app "Vec.map" [CVar "update",CVar "v"])) M.empty
+        (checkedRows helper) (const False) (mapSite "update")) M.empty
       checkedRecord = P.PMk 99 0 [P.PProj 1 (P.PRef row),P.PProj 0 (P.PRef row)]
   unless (case checkedMap checkedRecord >>= VPlan.spMv . fst of
             Just mp -> VPlan.mvTid mp == (99,0) && map (snd . fst) (VPlan.mvFields mp) == [[1],[0]]
@@ -117,13 +119,13 @@ main = do
     error "a strict division cannot be moved into a single conditional arm"
   let swapFields = (["r"],CMk 83 0 [CProj 1 (CVar "r"),CProj 0 (CVar "r")])
       floatColumns _ _ _ = M.fromList [(0,KD),(1,KD)]
-      swapPlan = Vector.vecSpec False M.empty floatColumns (M.singleton "swap" swapFields)
-                   (const False) (app "Vec.map" [CVar "swap",CVar "v"])
+      swapPlan = vecSpec False M.empty floatColumns (M.singleton "swap" swapFields)
+                   (const False) (mapSite "swap")
   unless ((swapPlan >>= VPlan.spMv . fst >>= VPlan.mvKinds) == Just [([KD],KD),([KD],KD)]) $
     error "copying a floating column must use the checked floating representation"
   let sumCall = app "+" [CVar "acc", CProj 0 (CVar "row")]
-      foldSite = app "Vec.fold" [CVar "step", CInt 0, CVar "v"]
-      foldPlan fields extra body = Vector.vecSpec False (M.singleton "step" ([Just KI,Nothing],Just KI)) fields
+      foldSite = P.PApp "Vec.fold" [P.PGlobal "step", P.PInt 0, P.PGlobal "v"]
+      foldPlan fields extra body = vecSpec False (M.singleton "step" ([Just KI,Nothing],Just KI)) fields
         (M.insert "step" (["acc","row"],body) extra) (const False) foldSite
   unless (case foldPlan columns (M.singleton "+" (["x","y"],CVar "x")) sumCall of
             Just (p,_) -> VPlan.spClosure p == S.singleton "+"

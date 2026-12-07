@@ -5,7 +5,7 @@ module Codegen.VectorRead (Builder(..),ScalarRead(..),View(..),Index(..),canRead
 import Codegen.Summary (Summary, summaryFn, nextValue, nextBlock)
 import Codegen.IR
 import Codegen.Policy
-import Codegen.Target.Common (mangleName)
+import Codegen.Target.Common (halCallee)
 import qualified Core.VectorRead as Read
 import Compiler.VectorABI
 import Control.Monad.State.Strict
@@ -26,11 +26,8 @@ canRead :: Policy -> Read.Read -> Callee -> Bool
 canRead policy op callee
   | not (polVectorFast policy) || policyWidth policy/=W64
     || polProfile policy `notElem` [HostedBase,QosApp]=False
-  | calleeKind callee/=Foreign expected || calleeResult callee/=TVal
-    || calleeParams callee/=replicate arity TVal || Read.fromPeekName (calleeName callee)/=Just op=False
-  | otherwise=True
-  where arity=Read.indexArity op+1
-        expected="fpr_g_"++mangleName (calleeName callee)++"_call"++show arity
+  | otherwise = Read.fromPeekName name == Just op && callee == halCallee name (Read.indexArity op + 1)
+  where name = calleeName callee
 
 planRead :: Policy -> Read.Read -> Callee -> [VId] -> Maybe ScalarRead
 planRead policy op callee args
@@ -132,8 +129,7 @@ canStore :: Policy -> String -> Callee -> Bool
 canStore policy name callee
   | not (polVectorFast policy) || policyWidth policy/=W64
     || polProfile policy `notElem` [HostedBase,QosApp]=False
-  | otherwise=name `elem` storeNames && calleeKind callee==Foreign ("fpr_g_"++mangleName name++"_call3")
-      && calleeResult callee==TVal && calleeParams callee==replicate 3 TVal && calleeName callee==name
+  | otherwise=name `elem` storeNames && callee == halCallee name 3
 
 -- the tests and loads of a view, ending in `join`, whose parameters are the
 -- three parts

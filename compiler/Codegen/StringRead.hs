@@ -13,6 +13,7 @@
 -- are only contracted for the managed 64-bit hosted/QOS targets.
 module Codegen.StringRead (StringRead (..), canRead, planLength, planElement, lowerRead, stringTypeId, stringLengthOffset, lengthEntry) where
 
+import Codegen.Target.Common (halCallee)
 import Codegen.IR
 import Codegen.Policy
 import Codegen.VectorRead (Builder (..))
@@ -28,10 +29,7 @@ canRead :: Policy -> Callee -> String -> Int -> Bool
 canRead policy callee name arity =
   polStringFast policy && policyWidth policy == W64
     && polProfile policy `elem` [HostedBase, QosApp]
-    && calleeKind callee == Foreign ("fpr_g_" ++ name ++ "_call" ++ show arity)
-    && calleeName callee == name
-    && calleeParams callee == replicate arity TVal
-    && calleeResult callee == TVal
+    && callee == halCallee name arity
 
 planLength :: Policy -> Callee -> VId -> Maybe StringRead
 planLength policy callee str
@@ -45,7 +43,7 @@ planElement policy callee str index
 
 -- the C entry a length read falls back to
 lengthEntry :: CalleeKind
-lengthEntry = Foreign "fpr_g_strlen_call1"
+lengthEntry = calleeKind (halCallee "strlen" 1)
 
 stringTypeId :: Int
 stringTypeId = 9000 -- T_STR (runtime/fpr.h)

@@ -459,8 +459,8 @@ select cfg summary = do
         forM_ (zip [0..] fs) $ \(n,v) -> storeAt stWord (vreg root) (vreg v) (8+w*n)
         emit (plain (O.RV R.Move) [anyV d] [anyV (vreg root)])
       OField n v -> loadAt ld d (vreg v) (8+w*fromIntegral n)
-      OStrLen s -> do t <- fresh; call (CodeSymbol "fpr_g_strlen_call1") Calling.RuntimeCall [vreg s] (Just t) False; ri R.ShiftRightArithmeticImmediate d t 1
-      OCharAt s n -> do i <- boxed (vreg n); t <- fresh; call (CodeSymbol "fpr_g_charAt_call2") Calling.RuntimeCall [vreg s,i] (Just t) False; ri R.ShiftRightArithmeticImmediate d t 1
+      OStrLen s -> do t <- fresh; call (CodeSymbol (halCallSymbol "strlen" 1)) Calling.RuntimeCall [vreg s] (Just t) False; ri R.ShiftRightArithmeticImmediate d t 1
+      OCharAt s n -> do i <- boxed (vreg n); t <- fresh; call (CodeSymbol (halCallSymbol "charAt" 2)) Calling.RuntimeCall [vreg s,i] (Just t) False; ri R.ShiftRightArithmeticImmediate d t 1
       OKernelArith op a b -> arith w True op d (vreg a) (vreg b)
       OArith op a b -> arith w False op d (vreg a) (vreg b)
       OArithFits op a b -> arithFits w op d (vreg a) (vreg b)
@@ -507,7 +507,7 @@ select cfg summary = do
         jump done
         mark slow
         ta <- taggedV a; tb <- taggedV b
-        call (CodeSymbol ("fpr_g_" ++ bitName op ++ "_call2")) Calling.RuntimeCall [ta, tb] (Just d) False
+        call (CodeSymbol (halCallSymbol (bitName op) 2)) Calling.RuntimeCall [ta, tb] (Just d) False
         mark done
       OBitVal op a b -> do
         slow <- freshLabel; done <- freshLabel
@@ -524,7 +524,7 @@ select cfg summary = do
         ri R.OrImmediate d sh 1
         jump done
         mark slow
-        call (CodeSymbol ("fpr_g_" ++ bitName op ++ "_call2")) Calling.RuntimeCall [vreg a, vreg b] (Just d) False
+        call (CodeSymbol (halCallSymbol (bitName op) 2)) Calling.RuntimeCall [vreg a, vreg b] (Just d) False
         mark done
       OI64Arith op a b -> rr (case op of Add -> R.Add; Sub -> R.Subtract; _ -> R.Multiply) d (vreg a) (vreg b)
       OI64Bit op a b -> rr (case op of BAnd -> R.And; BOr -> R.Or; BXor -> R.Xor) d (vreg a) (vreg b)
@@ -562,7 +562,7 @@ select cfg summary = do
       ORvvSumLoaded acc -> emit ((plain (O.RV R.VectorSum) [anyV d] [anyV (vreg acc)]) {siImplicitDefs = [p "t5"]})
       OShift op a b -> do
         x <- boxed (vreg a); y <- boxed (vreg b); t <- fresh
-        call (CodeSymbol (if op == Shl then "fpr_g_BITSHIFTL_call2" else "fpr_g_BITSHIFTR_call2")) Calling.RuntimeCall [x,y] (Just t) False
+        call (CodeSymbol (halCallSymbol (shiftName op) 2)) Calling.RuntimeCall [x,y] (Just t) False
         ri R.ShiftRightArithmeticImmediate d t 1
       OCmp op a b -> rr (R.Compare op) d (vreg a) (vreg b)
       OCmpVal op a b | Just ua <- rawOf a, Just ub <- rawOf b -> do

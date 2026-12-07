@@ -1,7 +1,7 @@
 {-# LANGUAGE LambdaCase #-}
 -- Shared native output and symbol identity, independent of instruction set.
 module Codegen.Target.Common
-  ( ObjectFormat (..), NativeFn (..), usesTick, usesBump, BumpCell (..), bumpCellFor, bumpSlabCell, bumpBucketsCell, bumpRegionCell, pendStackCell, pendEntryWords, bumpSlabOwner, bumpSlabHp, bumpSlabEnd, bumpPoolAllocated, mangleName, functionSymbol, calleeCodeSymbol,
+  ( ObjectFormat (..), NativeFn (..), usesTick, usesBump, BumpCell (..), bumpCellFor, bumpSlabCell, bumpBucketsCell, bumpRegionCell, pendStackCell, pendEntryWords, bumpSlabOwner, bumpSlabHp, bumpSlabEnd, bumpPoolAllocated, mangleName, halObjectSymbol, halCallSymbol, halCallee, functionSymbol, calleeCodeSymbol,
     immediateNullary,
     stringLabel, stringObjectWidth, rodataDirective, shallowEntry, shallowFrameLimit,
     forwardEntry, entrySlot, utf8Bytes, shrinkWrap, Tune (..), noTune, dataSyntax,
@@ -183,6 +183,17 @@ mangleName = concatMap enc
       | isAscii c && isAlphaNum c = [c]
       | otherwise = "_x" ++ pad (showHex (ord c) "")
     pad s = if length s < 2 then '0' : s else s
+
+-- Boxed foreign declarations export a closure object and a saturated C entry.
+halObjectSymbol :: Name -> String
+halObjectSymbol name = "fpr_g_" ++ mangleName name
+
+halCallSymbol :: Name -> Int -> String
+halCallSymbol name arity = halObjectSymbol name ++ "_call" ++ show arity
+
+halCallee :: Name -> Int -> IR.Callee
+halCallee name arity = IR.Callee name (IR.Foreign (halCallSymbol name arity))
+  (replicate arity IR.TVal) IR.TVal
 
 calleeCodeSymbol :: IR.Callee -> CodeSymbol
 calleeCodeSymbol callee=CodeSymbol $ case IR.calleeKind callee of

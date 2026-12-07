@@ -34,7 +34,7 @@ import Codegen.Policy
 import qualified Codegen.VectorRead as ScalarVector
 import qualified Codegen.StringRead as StringRead
 import qualified Core.VectorRead as VectorRead
-import Codegen.Target.Common (mangleName, functionSymbol)
+import Codegen.Target.Common (halCallee, halCallSymbol, functionSymbol)
 import Control.Monad (when)
 import Control.Monad.Except (throwError)
 import Data.List (isPrefixOf)
@@ -285,8 +285,7 @@ nodeAccess cx env h args
   where
     entry h n
       | isPrim cx env h, Just callee <- calleeOf cx h n,
-        calleeKind callee == Foreign ("fpr_g_" ++ mangleName h ++ "_call" ++ show n),
-        calleeResult callee == TVal, calleeParams callee == replicate n TVal = Just callee
+        callee == halCallee h n = Just callee
       | otherwise = Nothing
 
 lowerNode :: Cx -> Env -> Callee -> Plan.TE -> Plan.TE -> Maybe Plan.TE -> L (VId, Ty)
@@ -506,17 +505,19 @@ unify a b
 fusedSend :: Cx -> Env -> Name -> [Plan.TE] -> Maybe Plan.TE
 fusedSend cx env "send" [target,payload]
   | polProfile (cxPolicy cx) == HostedBase, isPrim cx env "send",
-    Just (Prim 2 (Just "fpr_g_send_call2") _) <- M.lookup "send" (cxHal cx) =
+    declared "send" 2 =
       case form env payload of
         Apply hd [left,right] | GlobalName "strcat" <- form env hd, isPrim cx env "strcat" ->
-          combine "Sys.sendConcat" "fpr_g_Sys_x2esendConcat_call3" left right
+          combine "Sys.sendConcat" left right
         Construct 4 0 [left,right] ->
-          combine "Sys.sendIntPair" "fpr_g_Sys_x2esendIntPair_call3" left right
+          combine "Sys.sendIntPair" left right
         _ -> Nothing
   where
-    combine name symbol left right
-      | isPrim cx env name, Just (Prim 3 (Just entry) _) <- M.lookup name (cxHal cx),
-        entry == symbol = Just (Plan.PApp name [target,left,right])
+    declared name arity = case M.lookup name (cxHal cx) of
+      Just (Prim n (Just entry) _) -> n == arity && entry == halCallSymbol name arity
+      _ -> False
+    combine name left right
+      | isPrim cx env name, declared name 3 = Just (Plan.PApp name [target,left,right])
       | otherwise = Nothing
 fusedSend _ _ _ _ = Nothing
 
