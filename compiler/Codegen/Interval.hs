@@ -79,7 +79,7 @@ discharge width = dischargeWith width . summarize
 dischargeWith :: Width -> Summary -> Fn
 dischargeWith width summary
   | not changed = fn
-  | otherwise = sweep rewritten
+  | otherwise = pruneUnreachable (carry summary rewritten)
   where
     fn = summaryFn summary
     (lo, hi) = intBounds width
@@ -722,8 +722,3 @@ dischargeWith width summary
     results = snd (mapAccumL rewrite firstNew (fnBlocks fn))
     changed = any fst results
     rewritten = fn {fnBlocks = map snd results}
-    -- threading a branch can orphan its untaken arm's blocks
-    sweep f =
-      let live = reachable (summaryFlow (carry summary f))
-          kept = [b | b <- fnBlocks f, S.member (bId b) live]
-       in if length kept == length (fnBlocks f) then f else sweep f {fnBlocks = kept}

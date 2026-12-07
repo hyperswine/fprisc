@@ -1,7 +1,8 @@
 -- Shared CFG facts. Dominance includes the defining block itself; natural
 -- loops merge every back edge to one header and reject irreducible entries.
-module Codegen.ControlFlow (Flow(..),NaturalLoop(..),Shape(..),shapeOf,analyze,analyzeShape,incomingEdges,cycleBlocks,naturalLoops) where
+module Codegen.ControlFlow (Flow(..),NaturalLoop(..),Shape(..),shapeOf,analyze,analyzeShape,analyzeShapeWithOrder,walkBlocks,incomingEdges,cyclicGroups,cycleBlocks,naturalLoops) where
 import Codegen.IR
+import Data.List (foldl')
 import Data.Graph (SCC(..), stronglyConnComp)
 import qualified Data.Map.Strict as M
 import qualified Data.Set as S
@@ -30,10 +31,26 @@ analyze :: Fn -> Flow
 analyze = analyzeShape . shapeOf
 
 analyzeShape :: Shape -> Flow
-analyzeShape (Shape entry rows)=Flow succs preds jumps counts live (fix start)
+analyzeShape = fst . analyzeShapeWithOrder
+
+-- Follow successors in the supplied order. A missing block is outside the
+-- graph (also used for a traversal restricted to one loop).
+walkBlocks :: (BId -> Maybe [BId]) -> [BId] -> (S.Set BId,[BId])
+walkBlocks next = foldl' visit (S.empty,[])
   where
-    ids=M.keysSet succs
-    succs=M.fromList [(source,S.fromList targets) | (source,_,targets)<-rows]
+    visit state@(seen,order) b
+      | S.member b seen = state
+      | Just targets <- next b =
+          let (seen',order') = foldl' visit (S.insert b seen,order) targets
+          in (seen',b:order')
+      | otherwise = state
+
+analyzeShapeWithOrder :: Shape -> (Flow,[BId])
+analyzeShapeWithOrder (Shape entry rows) = (Flow succs preds jumps counts live (fix start),order)
+  where
+    targetsById=M.fromList [(source,targets) | (source,_,targets)<-rows]
+    ids=M.keysSet targetsById
+    succs=M.map S.fromList targetsById
     jumps=M.fromList [(source,target) | (source,True,[target])<-rows]
     edges=[(source,target) | (source,_,targets)<-rows,target<-targets]
     preds=M.fromListWith S.union [(t,S.singleton b) | (b,t)<-edges]
@@ -46,11 +63,7 @@ analyzeShape (Shape entry rows)=Flow succs preds jumps counts live (fix start)
     -- the previous round's sets took a round per block of the longest path,
     -- and comparing whole maps to find the end was most of what a large
     -- function cost to compile.
-    (live,order)=visit (S.empty,[]) entry
-    visit (seen,out) b
-      | S.member b seen || S.notMember b ids=(seen,out)
-      | otherwise=let (seen',out')=foldl visit (S.insert b seen,out) (S.toList (M.findWithDefault S.empty b succs))
-                  in (seen',b:out')
+    (live,order)=walkBlocks (`M.lookup` targetsById) [entry]
     sweep dm=foldl update (dm,False) order
     update (dm,changed) b
       | b==entry=(dm,changed)
@@ -63,7 +76,10 @@ analyzeShape (Shape entry rows)=Flow succs preds jumps counts live (fix start)
 -- All members of cyclic components of this graph, including self-loops.
 -- Fuel placement supplies its graph of uncharged blocks here.
 cycleBlocks :: [(BId,[BId])] -> S.Set BId
-cycleBlocks edges = S.fromList [b | CyclicSCC bs <- stronglyConnComp [(n,n,ts) | (n,ts) <- edges], b <- bs]
+cycleBlocks = S.fromList . concat . cyclicGroups
+
+cyclicGroups :: [(BId,[BId])] -> [[BId]]
+cyclicGroups edges = [bs | CyclicSCC bs <- stronglyConnComp [(n,n,ts) | (n,ts) <- edges]]
 
 naturalLoops :: Flow -> [NaturalLoop]
 naturalLoops flow=

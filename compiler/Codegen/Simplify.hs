@@ -32,7 +32,7 @@ module Codegen.Simplify (Options(..),defaultOptions,policyOptions,simplifyFn,sim
 import Codegen.IR
 import Core.Syntax (isAssumption)
 import Data.List (mapAccumL)
-import Codegen.ControlFlow (Flow,analyze,edgeCounts,incomingEdges,dominators,predecessors,reachable)
+import Codegen.ControlFlow (Flow,walkBlocks,cyclicGroups,successors,edgeCounts,dominators,predecessors,reachable)
 import Codegen.StringScan (versionScanWith)
 import Codegen.Summary
 import Codegen.StringRead (stringTypeId, stringLengthOffset, lengthEntry)
@@ -155,21 +155,13 @@ trustAssumptions tests fn = merge trusted
     rewritten = fn {fnBlocks = [b {bTerm = case bTerm b of
       TCondBr _ yes ys no ns | Just t <- passing dead (bTerm b) -> if t == yes then TBr yes ys else TBr no ns
       t -> t} | b <- fnBlocks fn]}
-    live = reachable (analyze rewritten)
-    trusted = rewritten {fnBlocks = [b | b <- fnBlocks rewritten, S.member (bId b) live]}
+    trusted = pruneUnreachable (summarize rewritten)
     -- a passing arm with one way in continues the block that jumps to it
-    merge f = case [ (b, t) | b <- fnBlocks f, TBr tid args <- [bTerm b], M.lookup (bId b) tests == Just tid, tid /= bId b, tid /= fnEntry f,
-                              M.findWithDefault 0 tid incoming == (1 :: Int),
-                              t <- [x | x <- fnBlocks f, bId x == tid], length (bParams t) == length args ] of
-      [] -> f
-      (b, t) : _ ->
-        let args = case bTerm b of TBr _ as -> as; _ -> []
-            joined = b {bInstrs = bInstrs b ++ bInstrs t, bTerm = bTerm t}
-            -- the joined block now tests whatever the arm tested
-            tests' = maybe id (M.insert (bId b)) (M.lookup (bId t) tests) (M.delete (bId b) tests)
-            f' = f {fnBlocks = [if bId x == bId b then joined else x | x <- fnBlocks f, bId x /= bId t]}
-         in trustAssumptions tests' (substitute (M.fromList (zip (map fst (bParams t)) args)) f')
-      where incoming = incomingEdges f
+    merge f = case mergeLinearEdge (\source target -> M.lookup source tests == Just target) (summarize f) of
+      Nothing -> f
+      Just (source,target,merged) ->
+        let tests' = maybe id (M.insert source) (M.lookup target tests) (M.delete source tests)
+        in trustAssumptions tests' merged
 
 -- An exact comparison whose answer nothing reads (the branch on it was
 -- proved, or it was an assumption) goes with its slow path: comparing two
@@ -245,7 +237,7 @@ hasView = any (any (\(Instr _ op) -> case op of OVectorView {} -> True; _ -> Fal
 forwardEmptyBlocks :: Fn -> Fn
 forwardEmptyBlocks fn = case M.keys forwards of
   [] -> fn
-  _ -> let fn' = prune (fn {fnBlocks = map retarget (fnBlocks fn)}) in if fn' == fn then fn else forwardEmptyBlocks fn'
+  _ -> let fn' = pruneUnreachable (summarize fn {fnBlocks = map retarget (fnBlocks fn)}) in if fn' == fn then fn else forwardEmptyBlocks fn'
   where
     -- a parameter a later block reads directly (the block dominates it)
     -- would lose its definition: such a block stays
@@ -253,8 +245,14 @@ forwardEmptyBlocks fn = case M.keys forwards of
                                      v <- concatMap (\(Instr _ op) -> opUses op) (bInstrs b) ++ termUses (bTerm b)]
     onlyHere b v = maybe True (`S.isSubsetOf` S.singleton (bId b)) (M.lookup v usedIn)
     forwarder b = bId b /= fnEntry fn && null (bInstrs b) && case bTerm b of TBr t _ -> t /= bId b; _ -> False
-    forwards = M.fromList [(bId b, (map fst (bParams b), t, as)) | b <- fnBlocks fn, forwarder b, TBr t as <- [bTerm b],
+    candidates = M.fromList [(bId b, (map fst (bParams b), t, as)) | b <- fnBlocks fn, forwarder b, TBr t as <- [bTerm b],
                                                                     all (onlyHere b . fst) (bParams b)]
+    -- Keep one destination in each cycle of empty jumps. The remaining
+    -- forwarding graph is acyclic, so bypassing it shortens a chain on
+    -- every round. Keeping the lowest label makes the result deterministic.
+    anchors = S.fromList [minimum group | group <- cyclicGroups
+      [(source,[target]) | (source,(_,target,_)) <- M.toList candidates]]
+    forwards = M.withoutKeys candidates anchors
     -- one step per round: a chain shortens by one, to the fixpoint
     edge (b, xs) = case M.lookup b forwards of
       Just (ps, t, as) | length ps == length xs ->
@@ -264,14 +262,6 @@ forwardEmptyBlocks fn = case M.keys forwards of
       TBr t as -> uncurry TBr (edge (t, as))
       TCondBr c t as e bs -> let (t', as') = edge (t, as); (e', bs') = edge (e, bs) in TCondBr c t' as' e' bs'
       other -> other}
-    prune f =
-      let reach seen [] = seen
-          reach seen (x : xs)
-            | S.member x seen = reach seen xs
-            | otherwise = reach (S.insert x seen) (maybe [] (map fst . termSuccs . bTerm) (M.lookup x blocks) ++ xs)
-          blocks = M.fromList [(bId b, b) | b <- fnBlocks f]
-          live = reach S.empty [fnEntry f]
-       in f {fnBlocks = [b | b <- fnBlocks f, S.member (bId b) live]}
 
 -- A block parameter that every edge into the block passes one value, or
 -- the parameter itself (around a loop), is that value: it is read directly
@@ -465,63 +455,44 @@ dropPhantomLoopRegions summaries =
         TUnreachable {} -> False
       blockAllocates s b = any (\(Instr _ op) -> opAllocates s op) (bInstrs b) || termAllocates s (bTerm b)
       sizeOf f = sum (map (length . bInstrs) (fnBlocks f))
-      dropInFn fn
+      dropInFn summary
         | not (any (any (\(Instr _ op) -> case op of ORegionRoom {} -> True; _ -> False) . bInstrs) (fnBlocks fn)) = (fn, 0)
         | otherwise =
-            let byId = M.fromList [(bId b, b) | b <- fnBlocks fn]
+            let byId = summaryBlocks summary
+                flow = summaryFlow summary
                 roomPreds = S.fromList [v | b <- fnBlocks fn, Instr (Just (v, TPred)) (ORegionRoom _) <- bInstrs b]
-                -- Walk successors without taking the false edge of `skipBid`.
-                fwd skipBid starts = go S.empty starts
-                  where
-                    go seen [] = seen
-                    go seen (x : xs)
-                      | S.member x seen = go seen xs
-                      | otherwise =
-                          let next = case M.lookup x byId of
-                                Nothing -> []
-                                Just blk -> case bTerm blk of
-                                  TCondBr _ t _ _ _ | x == skipBid -> [t]
-                                  term -> map fst (termSuccs term)
-                           in go (S.insert x seen) (next ++ xs)
-                -- Walk predecessors without using the false edge of `skipBid`.
-                predsWithout skipBid = M.fromListWith (++) $ concat
-                  [ case bTerm blk of
-                      TCondBr _ t _ _ _ | bId blk == skipBid -> [(t, [bId blk])]
-                      term -> [(dst, [bId blk]) | (dst, _) <- termSuccs term]
-                  | blk <- fnBlocks fn ]
-                bwd skipBid target = go S.empty [target]
-                  where
-                    pmap = predsWithout skipBid
-                    go seen [] = seen
-                    go seen (x : xs)
-                      | S.member x seen = go seen xs
-                      | otherwise = go (S.insert x seen) (M.findWithDefault [] x pmap ++ xs)
-                canDrop b yes =
+                -- Reachability with just this room check committed to its
+                -- passing edge. Other predecessors of the failing arm stay.
+                canDrop b yes no =
                   let bid = bId b
-                      reachB = bwd bid bid
-                      loopBody = S.insert bid (S.intersection (fwd bid [yes]) reachB)
-                      entryPath = S.intersection (fwd bid [fnEntry fn]) reachB
-                      relevant = S.union loopBody entryPath
+                      forward x | x == bid = Just [yes]
+                                | otherwise = S.toList <$> M.lookup x (successors flow)
+                      backward x =
+                        let incoming = M.findWithDefault S.empty x (predecessors flow)
+                        in Just (S.toList (if x == no && no /= yes then S.delete bid incoming else incoming))
+                      ancestors = fst (walkBlocks backward [bid])
+                      paths = fst (walkBlocks forward [fnEntry fn,yes])
+                      relevant = S.insert bid (S.intersection paths ancestors)
                    in all (\x -> maybe True (not . blockAllocates allocFreeFns) (M.lookup x byId)) (S.toList relevant)
                 changedTerms = M.fromList
                   [ (bId b, TBr yes ys)
                   | b <- fnBlocks fn
-                  , TCondBr p yes ys _ _ <- [bTerm b]
+                  , TCondBr p yes ys no _ <- [bTerm b]
                   , S.member p roomPreds
-                  , canDrop b yes ]
+                  , canDrop b yes no ]
              in if M.null changedTerms
                 then (fn, 0)
                 else
                   let fn1 = fn {fnBlocks = [b {bTerm = M.findWithDefault (bTerm b) (bId b) changedTerms} | b <- fnBlocks fn]}
-                      live = reachable (analyze fn1)
-                      fn2 = fn1 {fnBlocks = [b | b <- fnBlocks fn1, S.member (bId b) live]}
+                      fn2 = pruneUnreachable (carry summary fn1)
                       uses = useCount (summarize fn2)
                       dropDeadRoom (Instr (Just (v, TPred)) (ORegionRoom _)) = uses v == 0
                       dropDeadRoom _ = False
                       fn3 = fn2 {fnBlocks = [b {bInstrs = filter (not . dropDeadRoom) (bInstrs b)} | b <- fnBlocks fn2]}
                       fn4 = forwardEmptyBlocks (dropDeadPure fn3)
                    in (fn4, max 0 (sizeOf fn - sizeOf fn4))
-      rewritten = M.map dropInFn prog
+        where fn = summaryFn summary
+      rewritten = M.map dropInFn summaries
    in (M.map fst rewritten, M.filter (> 0) (M.map snd rewritten))
 
 -- ---- shared helpers ------------------------------------------------------
@@ -625,8 +596,7 @@ foldConversions summary =
       changed = M.fromList [(bId b,if yes then TBr t as else TBr e bs)
                           | b<-fnBlocks fn',TCondBr p t as e bs<-[bTerm b],Just yes<-[bool p]]
       branched=fn' {fnBlocks=[b {bTerm=M.findWithDefault (bTerm b) (bId b) changed} | b<-fnBlocks fn']}
-      live=reachable (analyze branched)
-   in if M.null changed then fn' else branched {fnBlocks=filter ((`S.member` live) . bId) (fnBlocks branched)}
+   in if M.null changed then fn' else pruneUnreachable (carry summary branched)
 
 -- When both operands of `OEqVal eq a b` are already known to be raw `TInt`s
 -- on every path reaching the instruction (either defined by `OTag u` or

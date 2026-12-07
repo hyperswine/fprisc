@@ -2,6 +2,7 @@ module Main where
 import Codegen.IR
 import Codegen.ControlFlow
 import Codegen.LoopOptimize
+import Codegen.Summary
 import Codegen.Simplify
 import Codegen.Verify
 import Codegen.Eval
@@ -73,6 +74,28 @@ main=do
       nested=graph [(0,TBr (b 1) []),(1,TCondBr (v 0) (b 2) [] (b 5) []),
         (2,TBr (b 3) []),(3,TCondBr (v 0) (b 4) [] (b 1) []),(4,TBr (b 3) []),(5,TRet (v 0))]
       loops=naturalLoops (analyze nested)
+  let arms yes no = graph [(0,TCondBr (v 0) (b yes) [] (b no) []),
+                           (1,TBr (b 3) []),(4,TBr (b 4) []),(2,TBr (b 3) []),(3,TRet (v 0))]
+      summary = summarize (arms 2 1)
+  check "traversal follows terminator order and invalidates on swapped arms"
+    (summaryOrder summary == map b [0,1,2,3] &&
+     summaryOrder (carry summary (arms 1 2)) == map b [0,2,1,3])
+  check "pruning a disconnected cycle preserves block order"
+    (map bId (fnBlocks (pruneUnreachable (carry summary (arms 1 2)))) == map b [0,1,2,3])
+  check "a shared join cannot be spliced" (mergeLinearEdge (\_ _ -> True) summary == Nothing)
+  let cycleOfThree = graph [(0,TBr (b 2) []),(2,TBr (b 4) []),(3,TBr (b 2) []),(4,TBr (b 3) [])]
+      collapsed = graph [(0,TBr (b 2) []),(2,TBr (b 2) [])]
+      forward = snd (head [pass | pass@(name,_) <- passes, name == "forward-empty-blocks"])
+  check "forwarding an odd cycle terminates and preserves divergence"
+    (forward cycleOfThree == collapsed && forward collapsed == collapsed)
+  let chain = Fn "splice" ["x"] TInt (b 0)
+        [Block (b 0) [(v 0,TInt)] [Instr Nothing OSafepoint] (TBr (b 1) [v 0]),
+         Block (b 1) [(v 1,TInt)] [Instr Nothing OSafepoint] (TBr (b 2) []),
+         Block (b 2) [] [] (TRet (v 1))]
+  check "splicing preserves effects and substitutes parameters even in a later block"
+    (mergeLinearEdge (\_ _ -> True) (summarize chain) == Just (b 0,b 1,chain {fnBlocks =
+      [Block (b 0) [(v 0,TInt)] [Instr Nothing OSafepoint,Instr Nothing OSafepoint] (TBr (b 2) []),
+       Block (b 2) [] [] (TRet (v 0))]}))
   check "nested natural loops merge members and name existing preheaders" (
     [(loopHeader l,loopBlocks l,loopPreheader l) | l<-loops]==
       [(b 1,S.fromList (map b [1,2,3,4]),Just (b 0)),(b 3,S.fromList (map b [3,4]),Just (b 2))])

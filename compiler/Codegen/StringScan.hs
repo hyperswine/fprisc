@@ -126,7 +126,7 @@ versionScanWith summary
                                     any (\b -> any (\(Instr _ o) -> o==OTagTest 9000 0 s || o==OVariantTest 9000 0 s) (bInstrs b)) loopOnly]
       if not (null admitted) && length admitted == length strings then pure () else Nothing
       pure (pre,header,param,ty,arrivals !! slot,admitted,rawSource,if whole then filter ((/= bId pre) . bId) blocks else loopOnly)
-    build (pre,header,param,ty,start,admitted,rawSource,copied) = compact (sweep result)
+    build (pre,header,param,ty,start,admitted,rawSource,copied) = compact (pruneUnreachable (summarize result))
       where
         nextB = nextBlock summary
         nextV = nextValue summary
@@ -197,30 +197,9 @@ versionScanWith summary
           (mapTermUses (\v->M.findWithDefault v v lengths) (targets (term b)))
         result = fn {fnBlocks = [if bId b==bId pre then b {bTerm=TBr (BId nextB) []} else b | b<-blocks]
                                   ++ dispatch ++ map clone copied}
-    sweep f = let live=reachable (analyze f) in f {fnBlocks=filter (\b->S.member (bId b) live) (fnBlocks f)}
 
--- Removing guards creates straight-line chains. Merge only an unconditional
--- edge into a block with exactly one predecessor, substituting its parameters
--- with that edge's arguments. This preserves instruction/trap/tick order and
--- avoids replacing cheap checks with a chain of machine jumps. Each step
--- deletes a block; loop headers with backedges cannot meet the admission rule.
+-- Guard removal leaves straight-line chains in the scan copy.
 compact :: Fn -> Fn
-compact fn = case listToMaybe candidates of
+compact fn = case mergeLinearEdge (\_ _ -> True) (summarize fn) of
   Nothing -> fn
-  Just (source,target,args) -> compact fn {fnBlocks=map rewrite kept}
-    where
-      aliases=M.fromList (zip (map fst (bParams target)) args)
-      use v=M.findWithDefault v v aliases
-      kept=filter ((/=bId target) . bId) (fnBlocks fn)
-      rewrite block =
-        let b=if bId block==bId source then block
-                {bInstrs=bInstrs source++bInstrs target,bTerm=bTerm target} else block
-        in b {bInstrs=[Instr d (mapOpUses use o) | Instr d o<-bInstrs b],
-              bTerm=mapTermUses use (bTerm b)}
-  where
-    flow=analyze fn
-    blocks=M.fromList [(bId b,b) | b<-fnBlocks fn]
-    candidates=[(b,target,args) | b<-fnBlocks fn,TBr next args<-[bTerm b],
-                next/=bId b,next/=fnEntry fn,Just target<-[M.lookup next blocks],
-                M.lookup next (predecessors flow)==Just (S.singleton (bId b)),
-                length args==length (bParams target)]
+  Just (_,_,merged) -> compact merged

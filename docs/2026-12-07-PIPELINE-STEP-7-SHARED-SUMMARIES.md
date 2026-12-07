@@ -253,3 +253,32 @@ native conformance cases, RV64 ARC stress, compile budgets and the QOS
 checkout sweep passed. The independent graph test enumerates all 512
 three-node graphs. The static arena ran at 624 heap bytes and 448 stack
 bytes and preserved the image and receipt when either budget fell by 16.
+
+### Ordered traversal and block cleanup
+
+The function summary retains reverse postorder alongside reachability.
+Raw integer analysis reads that order. Simplification, interval analysis and
+string scan now use one operation to prune unreachable blocks. Both the
+assumption pass and string scan use one splice for unconditional jumps into
+a block with a single incoming edge. It substitutes block parameters across
+the function and preserves instruction order.
+
+Testing uncovered an existing compiler hang when three empty blocks jump to
+one another. Forwarding now retains one representative per cycle. Compilation
+terminates and the generated program still loops. A regression checks that
+a second simplification leaves the resulting self-loop intact.
+
+Against d2355cd6, 10,000 generated graphs agreed on control-flow facts
+and preserved return or divergence for both Boolean inputs. Another 10,000
+acyclic graphs produced identical optimized functions and removal counts.
+Across five targets, 45 builds produced identical assembly and five kept
+their expected refusal. In the 23-entry AArch64 corpus six outputs changed
+only in their encoded compiler revision. The early-loop and string-scan
+fixture matched byte for byte on AArch64, RV64 and x86-64.
+
+The Cabal run, 32 native conformance cases, compile budgets and pinned QOS
+sweep passed. The two updated source digests in the RV64 heap contract were
+requalified. The QEMU ARC stress image and static-arena image had identical
+loadable bytes to the preceding validation. The arena ran at 624 heap bytes
+and 448 stack bytes. Reducing either bound by 16 bytes preserved the prior
+image and receipt and produced the expected refusal.

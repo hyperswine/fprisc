@@ -414,8 +414,7 @@ versionAt floats summary h
       -- with nothing to test on the way in, the original loop is reached
       -- only from the copy's exits, perhaps not at all
       let whole = fn {fnBlocks = originalOrder ++ reverse out}
-          reached = reachable (analyze whole)
-      pure whole {fnBlocks = [b | b <- fnBlocks whole, S.member (bId b) reached]}
+      pure (pruneUnreachable (summarize whole))
 
     retarget g0 b = b {bTerm = case bTerm b of
       TBr t as | t == h -> TBr g0 as
@@ -423,13 +422,10 @@ versionAt floats summary h
       other -> other}
 
     -- the region's blocks in reverse postorder from the header
-    rpo = map (byId M.!) (snd (visit (S.empty, []) h))
+    rpo = map (byId M.!) (snd (walkBlocks next [h]))
       where
-        visit (seen, acc) b
-          | S.member b seen || not (inRegion b) = (seen, acc)
-          | otherwise =
-              let (seen', acc') = foldl' visit (S.insert b seen, acc) (map fst (termSuccs (bTerm (byId M.! b))))
-               in (seen', b : acc')
+        next b | inRegion b = map fst . termSuccs . bTerm <$> M.lookup b byId
+               | otherwise = Nothing
 
     cut _ [] is = [is]
     cut from (k : ks) is = let (a, b) = splitAt (k + 1 - from) is in a : cut (k + 1) ks b
@@ -574,12 +570,7 @@ sinkScalarsWith summary = fn {fnBlocks = [final M.! bId b | b <- fnBlocks fn]}
     doms = dominators flow
     preds = predecessors flow
     under sc u = S.member sc (M.findWithDefault S.empty u doms)
-    order = snd (visit (S.empty, []) (fnEntry fn))
-      where
-        succsOf b = maybe [] (map fst . termSuccs . bTerm) (M.lookup b byId0)
-        visit (seen, acc) b
-          | S.member b seen || M.notMember b byId0 = (seen, acc)
-          | otherwise = let (seen', acc') = foldl' visit (S.insert b seen, acc) (succsOf b) in (seen', b : acc')
+    order = summaryOrder summary
     byId0 = summaryBlocks summary
     bump n b u = M.insertWith (M.unionWith (+)) u (M.singleton b n)
     uses0 = foldl' (\m b -> foldl' (\m' u -> bump 1 (bId b) u m') m

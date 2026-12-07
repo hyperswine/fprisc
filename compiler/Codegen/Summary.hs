@@ -14,7 +14,7 @@
 -- is the check; a pass never asserts that it preserved anything.
 module Codegen.Summary
   ( Summary, summarize, carry, kept,
-    summaryFn, summaryFlow, summaryLoops, summaryCyclic, summaryCycleBlocks, summaryBlocks, valueTypes, nextValue, nextBlock, definitionBlocks, instructionDefs, useCount ) where
+    summaryFn, summaryFlow, summaryOrder, pruneUnreachable, mergeLinearEdge, summaryLoops, summaryCyclic, summaryCycleBlocks, summaryBlocks, valueTypes, nextValue, nextBlock, definitionBlocks, instructionDefs, useCount ) where
 import Codegen.ControlFlow
 import Codegen.IR
 import qualified Data.Set as S
@@ -27,6 +27,7 @@ data Summary = Summary
     shape :: Shape,
     -- successors, predecessors, reachability, dominators
     summaryFlow :: Flow,
+    summaryOrder :: [BId], -- reverse postorder in terminator successor order
     -- natural loops, with their preheaders
     summaryLoops :: [NaturalLoop],
     -- a cycle reachable from the entry, reducible or not
@@ -84,13 +85,45 @@ countOperands = foldl' block IM.empty . fnBlocks
 useCount :: Summary -> VId -> Int
 useCount summary (VId v) = IM.findWithDefault 0 v (operandUses (bodyFacts summary))
 
+-- Reachability is transitive. Removing every unreachable block in one
+-- filter preserves the original order and cannot orphan another block.
+pruneUnreachable :: Summary -> Fn
+pruneUnreachable summary = fn {fnBlocks = filter ((`S.member` live) . bId) (fnBlocks fn)}
+  where
+    fn = summaryFn summary
+    live = reachable (summaryFlow summary)
+
+-- Splice the first eligible unconditional edge in source order. Its target
+-- has one incoming edge, so the actual arguments dominate every use of the
+-- removed parameters. Keep effects and traps in their original order.
+mergeLinearEdge :: (BId -> BId -> Bool) -> Summary -> Maybe (BId,BId,Fn)
+mergeLinearEdge eligible summary = case candidates of
+  [] -> Nothing
+  (source,target,args):_ ->
+    let aliases = M.fromList (zip (map fst (bParams target)) args)
+        use v = M.findWithDefault v v aliases
+        rewrite block
+          | M.null aliases = block
+          | otherwise = block { bInstrs = [Instr d (mapOpUses use op) | Instr d op <- bInstrs block],
+                                bTerm = mapTermUses use (bTerm block) }
+        joined = source {bInstrs = bInstrs source ++ bInstrs target, bTerm = bTerm target}
+        blocks = [rewrite (if bId b == bId source then joined else b) | b <- fnBlocks fn, bId b /= bId target]
+    in Just (bId source,bId target,fn {fnBlocks = blocks})
+  where
+    fn = summaryFn summary
+    incoming = edgeCounts (summaryFlow summary)
+    candidates = [(b,target,args) | b <- fnBlocks fn, TBr next args <- [bTerm b],
+                   eligible (bId b) next, next /= bId b, next /= fnEntry fn,
+                   M.lookup next incoming == Just 1, Just target <- [M.lookup next (summaryBlocks summary)],
+                   length (bParams target) == length args]
+
 summarize :: Fn -> Summary
 summarize fn = summarizeShape fn (shapeOf fn)
 
 summarizeShape :: Fn -> Shape -> Summary
-summarizeShape fn sh@(Shape _ rows) = Summary fn sh flow (naturalLoops flow) hasReachableCycle cycles (1 + maximum (0 : [n | (BId n,_,_) <- rows])) (indexBody fn)
+summarizeShape fn sh@(Shape _ rows) = Summary fn sh flow order (naturalLoops flow) hasReachableCycle cycles (1 + maximum (0 : [n | (BId n,_,_) <- rows])) (indexBody fn)
   where
-    flow = analyzeShape sh
+    (flow,order) = analyzeShapeWithOrder sh
     cycles = cycleBlocks [(n,ts) | (n,_,ts) <- rows]
     hasReachableCycle = not (S.null cycles) && not (S.disjoint cycles (reachable flow))
 
