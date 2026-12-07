@@ -134,3 +134,33 @@ probe agreed with C, the exact heap budget and refusal checks passed, and
 the four-step static arena image returned 9 in QEMU with a 624-byte heap
 budget and 448-byte stack budget. InlineCalls, HeapBounds, TypedStaging
 and RepresentationSpecialization passed.
+
+## Checked vector kernel sites
+
+Code generation revision 295 takes native kernel requests from the checked
+function or its placed region body. Selection records a request where it
+writes the call, after visiting the kernel's operands. The callback cache
+fills on demand and includes refused plans. No scan of the erased caller is
+needed to build that cache or to enable specialization in a checked body.
+Ownership Core and direct IR tests still supply their own bodies to the
+same selection policy.
+
+This fixes an observable disagreement in `tests/typed_ir/kernels.fpr`.
+The erased inventory admitted a fused kernel for `probePipe`, while the
+checked caller missed its parameter captures and used separate kernels.
+The checked caller now transfers to the fused kernel. On x86-64 its frame
+fell from 48 to 16 bytes. The host result was 750507. A separate checked
+fixture with a sum beyond the immediate integer range returned
+4611686018427387915 on both compilers.
+
+* Across x86-64, AArch64, RV64, RV32 and QOS AArch64, 25 fixture builds
+  matched root and imported assembly byte for byte, five matched outside
+  the corrected caller, and five reproduced the existing linear-send refusal.
+* The RV32 and RV64 C oracles each passed 700 cases and division by zero.
+  Their historical overflow-trap mode is unqualified. The first RV64
+  overflow expectation also failed on the baseline compiler. The hosted
+  exact-integer check above exercises a real runtime.
+* LowerTyped, CorePipeline, KernelIR and 32 native conformance cases passed.
+  Static-arena heap refusals and the RV64 four-step sequence still passed.
+* One cold AArch64 compile of pos1 allocated 69.81 GB versus 69.77 GB
+  previously. Sampled maximum residency was 623 MB versus 607 MB.

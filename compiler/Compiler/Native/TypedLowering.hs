@@ -43,8 +43,8 @@ typedFunctions policy ext native regions emitted local =
       | (n, rf) <- M.toList regionFns
       , S.member (R.functionSourceName rf) s1
       , case R.functionBody rf of R.Original -> False; _ -> True ]
-    regionBuilders = M.map (\rf r h -> Typed.lowerRegionFn r policy layout calls ext h rf) fromRegions
-    plainBuilders = M.map (\fn r h -> Typed.lowerFn r policy layout calls ext h fn)
+    regionBuilders = M.map (Typed.prepareRegionFn policy layout calls ext) fromRegions
+    plainBuilders = M.map (Typed.prepareFn policy layout calls ext)
       (M.restrictKeys functions (s1 `S.difference` M.keysSet fromRegions))
 
 -- the checked functions the unit emits, the boundary program with the

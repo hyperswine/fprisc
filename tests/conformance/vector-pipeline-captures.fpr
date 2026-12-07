@@ -1,0 +1,10 @@
+profile base.
+shift c x = x + c.
+above d x = x > d.
+weighted e a x = a + e*x.
+pipeline c d e seed v =
+  Vec.fold (weighted e) seed (Vec.filter (above d) (Vec.map (shift c) v)).
+main =
+  (total,v) = pipeline 1 0 2 4611686018427387903 (Vec.iota 3);
+  _ = Vec.free v;
+  print total.

@@ -13,6 +13,7 @@ import Core.Opt.ProductParameters (emptyProductParameters, withCheckedKinds)
 import qualified Data.Set as S
 import qualified Codegen.Lower as Lower
 import qualified Codegen.LowerTyped as Typed
+import Data.Functor.Identity (Identity(..))
 import Core.Identity (BinderId (..), Namespace (..))
 import qualified Core.Region.Syntax as R
 import Core.Syntax (Core (..))
@@ -273,7 +274,7 @@ main = do
   let mode = NativeMode PerFunction StrictOff "typed-probe" (Just (DirectRV W64 HartTp)) False noTune False True False False
       target = rv64 {tgtNative = Just mode}
       prog = M.singleton "pick" (["n"], pickErased)
-      typedOf fn rewrites prims = Typed.lowerFn rewrites (tgtPolicy target) layout prog M.empty prims fn
+      typedOf = Typed.prepareFn (tgtPolicy target) layout prog M.empty
       emitWith typed = emitTypedProductProgramWithImports typed S.empty emptyProductParameters S.empty M.empty target False True []
         M.empty (publicSymbols S.empty) S.empty prog
       good = emitWith (Just (M.singleton "pick" (typedOf pick)))
@@ -287,7 +288,7 @@ main = do
   check "a function without a typed lowering is a compiler error"
     (case missing of Left (ErrorCall why) -> "no typed lowering stands for: pick" `isInfixOf` why; Right _ -> False)
 
-  refused <- try (evaluate (length (emNative (emitWith (Just (M.singleton "pick" (\_ _ -> Left "probe refusal")))))))
+  refused <- try (evaluate (length (emNative (emitWith (Just (M.singleton "pick" (\_ -> Left "probe refusal")))))))
   check "a failed builder reports its function and reason"
     (case refused of Left (ErrorCall why) -> "pick: probe refusal" `isInfixOf` why; Right _ -> False)
 
@@ -380,26 +381,28 @@ main = do
       sites _ e = case e of
         CApp (CApp (CVar "Vec.map") (CVar f)) a | f `elem` ["double", "inc"] -> Just ("k." ++ f, [a])
         _ -> Nothing
-      kernels = Typed.allRewrites {Typed.rewriteKernels = Just sites}
       kernelHal = M.fromList [("$vkernel:k." ++ f, Lower.Prim 1 (Just ("k." ++ f)) Nothing) | f <- ["double", "inc"]]
-  check "kernel sites: each vector operation calls its kernel, the inner one too"
-    (fmap snd (Typed.planCore kernels layout scale) == Right (app "$vkernel:k.double" [app "$vkernel:k.inc" [CVar vecKey]]))
+      erased = app "$vkernel:k.double" [app "$vkernel:k.inc" [CVar "v"]]
+      kernelProg = M.singleton "scale" (["v"],erased)
+      withSites choose = do
+        prepared <- Typed.prepareFn m2Policy layout kernelProg M.empty scale Typed.allRewrites
+        let visit bound e = Identity (fmap (\(name,args) -> (pure name,args)) (choose bound e))
+        Typed.lowerPrepared (runIdentity (Typed.visitKernels visit prepared)) kernelHal
+      reference = Lower.lowerFn m2Policy M.empty kernelProg M.empty kernelHal "scale" (["v"], erased)
+      agrees (Right a) (Right b) = show a == show b
+      agrees _ _ = False
+  check "kernel sites: both nested calls agree with independent lowering" (agrees (withSites sites) reference)
+  check "kernel selection sees a function parameter used as a capture"
+    (agrees (withSites (\bound e -> if S.member vecKey bound then sites bound e else Nothing)) reference)
   check "kernel sites: without them the plan keeps the vector operations"
     (fmap snd (Typed.planCore Typed.allRewrites layout scale) == Right (app "Vec.map" [CVar "double", app "Vec.map" [CVar "inc", CVar vecKey]]))
-  check "kernel sites: the typed lowering calls the kernels as the erased lowering does"
-    (let erased = app "$vkernel:k.double" [app "$vkernel:k.inc" [CVar "v"]]
-         prog = M.singleton "scale" (["v"], erased)
-     in case (Lower.lowerFn m2Policy M.empty prog M.empty kernelHal "scale" (["v"], erased),
-              Typed.lowerFn kernels m2Policy layout prog M.empty kernelHal scale) of
-          (Right a, Right b) -> show a == show b
-          _ -> False)
   -- The template supplies eligibility information. Its owner's builder supplies
   -- the native callback, even when the owner emits in a different artifact.
   let caller = scale {functionBody = mapOf "inc" (local vv)}
       callers = M.singleton "scale" (["v"], app "Vec.map" [CVar "inc", CVar "v"])
       template = M.singleton "inc" (["x"], app "+" [CVar "x", CInt 1])
       kinds = withCheckedKinds [("inc", ["x"], ([Just KI], Just KI))] emptyProductParameters
-      fromTyped fn r h = Typed.lowerFn r (tgtPolicy target) layout (M.union callers template) M.empty h fn
+      fromTyped = Typed.prepareFn (tgtPolicy target) layout (M.union callers template) M.empty
       emitBorrowed callbacks = emitTypedProductProgramWithImports
         (Just (M.insert "scale" (fromTyped caller) callbacks)) S.empty kinds S.empty template
         target False True [] M.empty (publicSymbols S.empty) S.empty callers
@@ -409,4 +412,10 @@ main = do
     (any ((== "missing typed kernel callback: inc") . snd) absent)
   check "changing the imported typed body changes native kernel emission"
     (null (emRefusals (borrowed 7)) && emNative (borrowed 7) /= emNative (borrowed 9))
+  let noSourceSite = M.singleton "scale" (["v"],CVar "v")
+      typedOnly = emitTypedProductProgramWithImports
+        (Just (M.fromList [("scale",fromTyped caller),("inc",fromTyped (Function "inc" [binder 51 "x" tInt] (int 7)))]))
+        S.empty kinds S.empty template target False True [] M.empty (publicSymbols S.empty) S.empty noSourceSite
+  check "a checked-only vector site emits the same kernel and caller"
+    (null (emRefusals typedOnly) && emNative typedOnly == emNative (borrowed 7))
   putStrLn "LowerTyped: fib, guarded match tail, covered Bool case, and typed region bodies agree with erased lowering; refusals hold; emission takes agreeing typed functions and reports a differing one; kernel sites"

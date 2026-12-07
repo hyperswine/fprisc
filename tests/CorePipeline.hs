@@ -3,6 +3,7 @@ import Core.Syntax
 import Core.Opt.Pipeline
 import Core.Opt.ProductParameters (emptyProductParameters, withCheckedKinds)
 import Core.Opt.PairReturns (productWorkerWidth)
+import qualified Control.Monad.State.Lazy as Cache
 import Core.Opt.Vector (vecSpec, vectorPlanner, pipelinePlan)
 import Core.Opt.Vector.Plan
 import Core.Primitives
@@ -99,7 +100,7 @@ main = do
   check "existing symbol serialization" (operationKey (spOp plan)==expected)
   check "shadowed primitive declines" (case pipelinePlan callbackKinds callbacks (`elem` ["xs","Vec.map"]) expr of Nothing->True; _->False)
   let mapInc name = app "Vec.map" [v "inc", v name]
-      choose = vectorPlanner False callbackKinds callbacks [mapInc "sourceInput"]
+      choose local site = Cache.evalState (vectorPlanner False callbackKinds callbacks (=="sourceInput") (mapInc "sourceInput") >> vectorPlanner False callbackKinds callbacks local site) M.empty
   check "a shared callback plan binds the current typed operand"
     (case choose (=="typedInput") (mapInc "typedInput") of
        Just (p,as) -> spOp p == ScalarOp Map && as == [v "typedInput"]

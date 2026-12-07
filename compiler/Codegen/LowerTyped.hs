@@ -10,7 +10,7 @@
 -- authoritative; optimized and ownership/region exemptions remain explicit.
 -- Pattern evaluation and failure order follow Core.Typed.Erase, with typed
 -- leaves and binder identities retained through planning.
-module Codegen.LowerTyped (lowerFn, planCore, lowerRegionFn, planRegionCore, Layout (..), Rewrites (..), KernelSites, FunctionBuilder, allRewrites, noRewrites) where
+module Codegen.LowerTyped (lowerFn, planCore, lowerRegionFn, planRegionCore, Layout (..), Rewrites (..), FunctionBuilder, prepareFn, prepareRegionFn, visitKernels, lowerPrepared, allRewrites, noRewrites) where
 
 import Compiler.DataLayout (tupWideBase, smallTupleLayouts)
 import Core.Opt.PairReturns (productWorkerWidth)
@@ -168,52 +168,55 @@ planOccurs k e = k `elem` planKeys e []
 data Rewrites = Rewrites
   { rewriteLets :: Bool -- Core.Opt.Normalize.normIn (Codegen.normalizesLiterals)
   , rewriteStrings :: Bool -- the string building (Codegen.reuses)
-    -- the vector kernel sites emission rewrites (Codegen.kernelSites), last:
-    -- given only where the function has one
-  , rewriteKernels :: Maybe KernelSites
   }
 
 -- Emission supplies the target rewrites and the final primitive table.
-type FunctionBuilder = Rewrites -> M.Map String Prim -> Either String Fn
+type FunctionBuilder = Rewrites -> Either String PreparedFunction
+data PreparedFunction = PreparedFunction [String] TE (TE -> M.Map String Prim -> Either String Fn)
 
--- A vector operation that calls a column kernel (Core.Opt.Vector.vecSpec):
--- given the locals in scope and an erased expression, the kernel's symbol
--- and its arguments, each one a part of the expression (or a literal).
-type KernelSites = S.Set String -> Core -> Maybe (String, [Core])
+lowerPrepared (PreparedFunction _ body emit) = emit body
+
+visitKernels sites (PreparedFunction params body emit) = do
+  body' <- walkKernels sites (S.fromList params) body
+  pure (PreparedFunction params body' emit)
 
 allRewrites, noRewrites :: Rewrites
-allRewrites = Rewrites True True Nothing
-noRewrites = Rewrites False False Nothing
-
+allRewrites = Rewrites True True
+noRewrites = Rewrites False False
 
 rewritePlan :: Rewrites -> TE -> TE
-rewritePlan r = maybe id kernelPlan (rewriteKernels r) . (if rewriteStrings r then buildStringsPlan else id) . (if rewriteLets r then normalizePlan else id)
+rewritePlan r = (if rewriteStrings r then buildStringsPlan else id) . (if rewriteLets r then normalizePlan else id)
 
--- Codegen.kernelSites on the plan, rule for rule: a vector operation whose
--- callback has a column kernel calls the kernel (`$vkernel:SYM`, a
--- primitive of the emission) with the arguments the kernel takes, every
--- site, innermost arguments first. The decision is the emission's, made on
--- the erased form each plan node stands for; a kernel argument is the plan
--- node that stands for it.
-kernelPlan :: KernelSites -> TE -> TE
-kernelPlan sites = go S.empty
+-- Only publish an admitted kernel after its operands have been recovered
+-- from the checked plan. This keeps nested requests in evaluation order.
+walkKernels :: Monad m => (S.Set String -> Core -> m (Maybe (m String,[Core]))) -> S.Set String -> TE -> m TE
+walkKernels sites = go
   where
-    go bound t = case sites bound (toCore t) of
-      Just (sym, args) | Just as <- mapM (argument t) args -> PApp ("$vkernel:" ++ sym) (map (go bound) as)
+    go bound t = case t of
+      PApp {} -> application bound t
+      PCall {} -> application bound t
       _ -> descend bound t
-    descend bound t = case t of
-      PApp h as -> PApp h (map (go bound) as)
-      PIf a b c -> PIf (go bound a) (go bound b) (go bound c)
-      PLet k a b -> PLet k (go bound a) (go (S.insert (keyName k) bound) b)
-      PEqInt a i -> PEqInt (go bound a) i
-      PTag tid var a -> PTag tid var (go bound a)
-      PMk tid var fs -> PMk tid var (map (go bound) fs)
-      PProj i a -> PProj i (go bound a)
-      PStrEq a str -> PStrEq (go bound a) str
-      PList xs -> PList (map (go bound) xs)
-      PCall f as -> PCall (go bound f) (map (go bound) as)
-      PLam ks b -> PLam ks (go (foldr (S.insert . keyName) bound ks) b)
-      _ -> t
+    application bound t = do
+      choice <- sites bound (toCore t)
+      case choice of
+        Just (publish,args) | Just operands <- traverse (argument t) args -> do
+          lowered <- traverse (go bound) operands
+          sym <- publish
+          pure (PApp ("$vkernel:" ++ sym) lowered)
+        _ -> descend bound t
+    descend bound t = let walk = go bound in case t of
+      PApp h as -> PApp h <$> traverse walk as
+      PIf a b c -> PIf <$> walk a <*> walk b <*> walk c
+      PLet k a b -> PLet k <$> walk a <*> go (S.insert (keyName k) bound) b
+      PEqInt a i -> flip PEqInt i <$> walk a
+      PTag tid var a -> PTag tid var <$> walk a
+      PMk tid var fs -> PMk tid var <$> traverse walk fs
+      PProj i a -> PProj i <$> walk a
+      PStrEq a str -> flip PStrEq str <$> walk a
+      PList xs -> PList <$> traverse walk xs
+      PCall f as -> PCall <$> walk f <*> traverse walk as
+      PLam ks b -> PLam ks <$> go (foldr (S.insert . keyName) bound ks) b
+      _ -> pure t
     -- the node a kernel argument stands for; a literal argument (a dead
     -- capture slot) is its own
     argument t a = case [u | u <- planNodes t, toCore u == a] of
@@ -403,38 +406,41 @@ data V
 
 type TEnv = M.Map Key (VId, Ty)
 
-lowerFn :: Rewrites -> Policy -> Layout -> Prog -> M.Map String Int -> M.Map String Prim -> Function -> Either Reason Fn
--- the Core the plan stands for (parameters and body): what the erased
--- lowering would be given for the same function before any optimization
-planCore :: Rewrites -> Layout -> Function -> Either Reason ([String], Core)
-planCore normalizes layout f = do
-  planned <- plan normalizes layout (functionName f) (functionBody f)
-  pure (map (keyName . KBinder . binderId) (functionParameters f), toCore planned)
+data EntryPlan = EntryPlan String [(BinderId,String)] TE
 
-lowerFn normalizes policy layout prog ext hal f = do
-  planned <- plan normalizes layout (functionName f) (functionBody f)
-  lowerEntry policy M.empty prog ext hal (functionName f) (map binderName (functionParameters f)) $ \cx pvs ->
-    lowerTail cx (M.fromList (zip (map (KBinder . binderId) (functionParameters f)) pvs)) planned
+functionPlan r layout f = prepareEntry r layout (functionName f)
+  [(binderId b,binderName b) | b <- functionParameters f] (planExpr layout 0 (functionBody f))
+regionPlan r layout rf = prepareEntry r layout (R.functionLabel rf)
+  [(R.parameterId b,R.parameterName b) | b <- R.functionParameters rf] (planRegionBody layout rf)
+
+prepareEntry r layout name params planned = do
+  body <- planned >>= variantPlan layout name . fst
+  pure (EntryPlan name params (rewritePlan r body))
+parameterKeys = map (keyName . KBinder . fst)
+
+prepareFn :: Policy -> Layout -> Prog -> M.Map String Int -> Function -> FunctionBuilder
+prepareFn policy layout prog ext f r = bindEntry policy prog ext <$> functionPlan r layout f
+prepareRegionFn :: Policy -> Layout -> Prog -> M.Map String Int -> R.Function -> FunctionBuilder
+prepareRegionFn policy layout prog ext rf r = bindEntry policy prog ext <$> regionPlan r layout rf
+
+bindEntry policy prog ext (EntryPlan name params body) = PreparedFunction (parameterKeys params) body emit
+  where
+    emit expr hal = lowerEntry policy M.empty prog ext hal name (map snd params) $ \cx pvs ->
+      lowerTail cx (M.fromList (zip (map (KBinder . fst) params) pvs)) expr
+
+planCore :: Rewrites -> Layout -> Function -> Either Reason ([String], Core)
+planCore r layout f = entryCore <$> functionPlan r layout f
 
 planRegionCore :: Rewrites -> Layout -> R.Function -> Either Reason ([String], Core)
-planRegionCore normalizes layout rf = do
-  planned <- planRegion normalizes layout rf
-  pure (map (keyName . KBinder . R.parameterId) (R.functionParameters rf), toCore planned)
+planRegionCore r layout rf = entryCore <$> regionPlan r layout rf
+
+entryCore (EntryPlan _ params body) = (parameterKeys params,toCore body)
+
+lowerFn :: Rewrites -> Policy -> Layout -> Prog -> M.Map String Int -> M.Map String Prim -> Function -> Either Reason Fn
+lowerFn r policy layout prog ext hal f = prepareFn policy layout prog ext f r >>= flip lowerPrepared hal
 
 lowerRegionFn :: Rewrites -> Policy -> Layout -> Prog -> M.Map String Int -> M.Map String Prim -> R.Function -> Either Reason Fn
-lowerRegionFn normalizes policy layout prog ext hal rf = do
-  planned <- planRegion normalizes layout rf
-  lowerEntry policy M.empty prog ext hal (R.functionLabel rf) (map R.parameterName (R.functionParameters rf)) $ \cx pvs ->
-    lowerTail cx (M.fromList (zip (map (KBinder . R.parameterId) (R.functionParameters rf)) pvs)) planned
-
--- Plan the whole body once, before lowering, with one supply of scrutinee
--- names: the plan is pure, and erasure's fallback duplication lowers the same
--- subtree more than once.
-plan :: Rewrites -> Layout -> String -> Expr -> Either Reason TE
-plan normalizes layout name body = fmap (rewritePlan normalizes) (planExpr layout 0 body >>= variantPlan layout name . fst)
-
-planRegion :: Rewrites -> Layout -> R.Function -> Either Reason TE
-planRegion normalizes layout rf = fmap (rewritePlan normalizes) (planRegionBody layout rf >>= variantPlan layout (R.functionLabel rf) . fst)
+lowerRegionFn r policy layout prog ext hal rf = prepareRegionFn policy layout prog ext rf r >>= flip lowerPrepared hal
 
 -- Variant returns (Core.Typed.VariantReturns), before the let rewrites (a
 -- test of the let it encloses would otherwise swallow a site's local). A

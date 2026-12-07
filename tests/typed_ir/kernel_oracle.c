@@ -65,7 +65,17 @@ void fpr_fuel_exhausted(void) {
 uintptr_t fpr_stack_grow(void) { oracle_finish(__LINE__); }
 V fpr_prim_fn__x2b(V a,V b) { return tag((a>>1)+(b>>1)); }
 V fpr_prim_fn__x2d(V a,V b) { return tag((a>>1)-(b>>1)); }
-V fpr_prim_fn__x2f(V a,V b) { CHECK(b>>1); return tag((a>>1)/(b>>1)); }
+/* FP-RISC Int division rounds down. C division truncates toward zero. */
+static V floor_div(V x, V y) {
+    CHECK(y != 0);
+    V q = x / y;
+    return q - (x % y != 0 && ((x < 0) != (y < 0)));
+}
+V fpr_prim_fn__x2f(V a,V b) {
+    if (!(b>>1)) expected_trap(1);
+    return tag(floor_div(a>>1,b>>1));
+}
+V fpr_prim_fn__x3e(V a,V b) { CHECK((a&1) && (b&1)); return 10 | ((a>b)<<8); }
 V fpr_prim_fn__x2a(V a,V b) { return tag((a>>1)*(b>>1)); }
 struct Bool { uint32_t tid,var; } fpr_unit={0,0},fpr_false={1,0},fpr_true={1,1};
 V fpr_alloc(V n) { CHECK(used+(n+sizeof(V)-1)/sizeof(V)<4096); V p=(V)(heap+used); used+=(n+sizeof(V)-1)/sizeof(V); return p; }
@@ -118,7 +128,7 @@ int main(void) {
         kept=0; for(int i=0;i<n;i++) if(i-20+cap>7) CHECK(cells[kept++]==i-20+cap);
         v.len=n; for(int i=0;i<n;i++) cells[i]=i-20;
         CHECK(fpr_fn_probeDiv(tag(-3),(V)&v)==(V)&v);
-        for(int i=0;i<n;i++) CHECK(cells[i]==(i-20)/-3);
+        for(int i=0;i<n;i++) CHECK(cells[i]==floor_div(i-20,-3));
         /* the write-back fold: the map's stores stay, the fold sees them */
         v.len=n; for(int i=0;i<n;i++) cells[i]=i-20;
         pair=fpr_fn_probeWfold(tag(7),(V)&v);

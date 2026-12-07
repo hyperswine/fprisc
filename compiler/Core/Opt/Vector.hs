@@ -1,6 +1,6 @@
 {-# LANGUAGE LambdaCase #-}
 {-# LANGUAGE TupleSections #-}
-module Core.Opt.Vector (vecSpec, vectorPlanner, pipelinePlan, specUsesFloat, isGpuPairSum, arithClosure, planCapKinds) where
+module Core.Opt.Vector (vecSpec, vectorPlanner, PlanCache, pipelinePlan, specUsesFloat, isGpuPairSum, arithClosure, planCapKinds) where
 import Codegen.IR (arityCeiling)
 import Control.Monad (guard)
 import Control.Monad.State.Strict (lift)
@@ -12,7 +12,7 @@ import Core.Opt.Vector.Plan
 import Compiler.DataLayout (Kind(..))
 import KernelKinds (signature, verifyComponent)
 import Core.Opt.ProductParameters (CheckedKinds)
-import qualified Data.Map.Lazy as ML
+import qualified Control.Monad.State.Lazy as Cache
 import qualified Data.Map.Strict as M
 import qualified Data.Set as S
 import Data.Graph (SCC(..), stronglyConnComp)
@@ -82,7 +82,7 @@ pipelinePlan checked prog local expr = do
     isAcyclic _ = False
 
 vecSpec :: Bool -> CheckedKinds -> Prog -> (String -> Bool) -> Core -> Maybe (SpecPlan, [Core])
-vecSpec fusion checked prog local expr = vectorPlanner fusion checked prog [expr] local expr
+vecSpec fusion checked prog local expr = Cache.evalState (vectorPlanner fusion checked prog local expr) M.empty
 
 -- Runtime operands and local binder names are supplied by each caller. The
 -- callback body, column projections and checked kinds depend only on this
@@ -101,29 +101,25 @@ callbackSite expr = case spineOf expr of
       let shape = case (op,caps) of (Map,[cap]) -> capShapeOf cap; _ -> Nothing
       pure (name,CallbackKey op f (length caps) shape,caps ++ trailing)
 
-vectorPlanner :: Bool -> CheckedKinds -> Prog -> [Core] -> (Name -> Bool) -> Core -> Maybe (SpecPlan,[Core])
-vectorPlanner fusion checked prog bodies = choose
-  where
-    plans = ML.fromSet (checkedCallbackPlan checked prog) (S.fromList (concatMap requests bodies))
-    requests e = case e of
-      CApp a b -> [key | Just (_,key,_) <- [callbackSite e]] ++ requests a ++ requests b
-      CLet _ a b -> requests a ++ requests b
-      CIf c t f -> requests c ++ requests t ++ requests f
-      CMk _ _ fs -> concatMap requests fs
-      CTagEq _ _ x -> requests x
-      CProj _ x -> requests x
-      CLam _ x -> requests x
-      _ -> []
-    choose local e = case if fusion then pipelinePlan checked prog local e else Nothing of
-      Just result -> Just result
-      Nothing -> case specialSite fusion prog local e of
-        Just (raw,args) -> (,args) <$> typePlan checked prog raw
-        Nothing -> do
-          (op,key@(CallbackKey _ f caps _),args) <- callbackSite e
-          guard (not (local op || local f) && M.notMember op prog)
-          Just plan <- M.lookup key plans
-          -- The in-place map ABI reserves a tuple slot even without a capture.
-          pure (plan, if isJust (spMv plan) && caps == 0 then CInt 0 : args else args)
+type PlanCache = M.Map CallbackKey (Maybe SpecPlan)
+
+vectorPlanner :: Bool -> CheckedKinds -> Prog -> (Name -> Bool) -> Core -> Cache.State PlanCache (Maybe (SpecPlan,[Core]))
+vectorPlanner fusion checked prog local e = case if fusion then pipelinePlan checked prog local e else Nothing of
+  Just result -> pure (Just result)
+  Nothing -> case specialSite fusion prog local e of
+    Just (raw,args) -> pure ((,args) <$> typePlan checked prog raw)
+    Nothing -> case callbackSite e of
+      Just (op,key@(CallbackKey _ f caps _),args)
+        | not (local op || local f) && M.notMember op prog -> do
+          cached <- Cache.gets (M.lookup key)
+          plan <- case cached of
+            Just known -> pure known
+            Nothing -> do
+              let found = checkedCallbackPlan checked prog key
+              Cache.modify' (M.insert key found)
+              pure found
+          pure (fmap (\p -> (p,if isJust (spMv p) && caps == 0 then CInt 0 : args else args)) plan)
+      _ -> pure Nothing
 
 checkedCallbackPlan :: CheckedKinds -> Prog -> CallbackKey -> Maybe SpecPlan
 checkedCallbackPlan checked prog (CallbackKey op f k shape) = do
