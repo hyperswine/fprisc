@@ -122,8 +122,8 @@ speculatable op=case op of
 -- needlessly extends native live ranges and can turn motion into spills.
 dropUnusedParameters :: Fn -> Fn
 dropUnusedParameters fn=
-  let used=S.fromList [v | block<-fnBlocks fn,v<-concatMap (\(Instr _ op)->opUses op) (bInstrs block)++termUses (bTerm block)]
-      masks=M.fromList [(bId block,[bId block==fnEntry fn || S.member v used | (v,_)<-bParams block]) | block<-fnBlocks fn]
+  let uses=useCount (summarize fn)
+      masks=M.fromList [(bId block,[bId block==fnEntry fn || uses v /= 0 | (v,_)<-bParams block]) | block<-fnBlocks fn]
       keep target xs=[x | (x,True)<-zip xs (masks M.! target)]
       term t=case t of
         TBr target args->TBr target (keep target args)

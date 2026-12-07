@@ -36,7 +36,9 @@ prog = M.fromList
 
 fresh :: Summary -> Bool
 fresh s = let f = summaryFn s; flow = analyze f
-          in summaryFlow s == flow && summaryLoops s == naturalLoops f flow
+              operands = [v | block <- fnBlocks f, v <- concatMap (\(Instr _ op) -> opUses op) (bInstrs block) ++ termUses (bTerm block)]
+              counts = M.fromListWith (+) [(v, 1 :: Int) | v <- operands]
+          in all (\(v,n) -> useCount s v == n) (M.toList counts) && summaryFlow s == flow && summaryLoops s == naturalLoops f flow
 
 main :: IO ()
 main = do
@@ -53,6 +55,8 @@ main = do
       emptied = f {fnBlocks = [b {bInstrs = []} | b <- fnBlocks f]}
   check "the same function keeps the facts" (kept s f)
   check "an edit of instructions alone keeps them, and they are its facts" (kept s emptied && fresh (carry s emptied) && emptied /= f)
+  check "removed operands disappear from the counts" (all (\v -> useCount (carry s emptied) v == useCount (summarize emptied) v)
+    [v | b <- fnBlocks f, Instr _ op <- bInstrs b, v <- opUses op])
   check "another entry drops them" (not (kept s other) && fresh (carry s other))
   check "a pure function has no cycle" (not (summaryCyclic s))
   putStrLn ("Summary: carried facts equal fresh facts after every pass (" ++ show keptCount ++ " of " ++ show (length totals) ++ " edits kept them)")

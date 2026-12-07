@@ -71,12 +71,12 @@ passes=[(name,pass . summarize) | (name,pass)<-passesWith defaultOptions]
 -- pass changed the function's shape. `on` is a pass that reads no fact.
 passesWith :: Options -> [(String,Summary -> Fn)]
 passesWith options=
-  [ ("fold-conversions", on (dropDeadPure . foldConversions . foldDivisors)),
+  [ ("fold-conversions", cleanAfter (on (foldConversions . foldDivisors))),
     ("forward-i64-bits", on forwardI64Bits),
     ("forward-empty-blocks", on forwardEmptyBlocks),
     ("forward-single-valued-parameters", on forwardSingleValued),
-    ("branch-on-comparison", on (dropDeadPure . threadBooleanJoins)),
-    ("share-pure-in-block", on (dropDeadPure . sharePureInBlock))
+    ("branch-on-comparison", cleanAfter (on threadBooleanJoins)),
+    ("share-pure-in-block", cleanAfter (on sharePureInBlock))
   ] -- assumptions (Precond.assumeAtoms): read as facts, then gone, before
     -- any pass that looks at the shape of a loop
     ++ [("assume-facts", \s -> let f = summaryFn s in if hasAssumption f then dropDeadPure (sharePureInBlock (dropDeadLengths (dropDeadPure (dropDeadComparisons (sharePureInBlock (trustAssumptions (assumptionTests f) (maybe f (\width -> dropDeadPure (dischargeWith width s)) (intervalWidth options)))))))) else f) | not (checkAssumptions options)]
@@ -86,7 +86,7 @@ passesWith options=
     -- that drops the copies' fit tests
     ++ [("version-raw-ints", \s -> if summaryCyclic s then dropDeadPure (versionRawIntsOn (inlineFloats options) s) else summaryFn s) | Just W64 <- [intervalWidth options]]
     ++ [("discharge-proven-checks", dropDeadPure . dropDeadComparisons . dischargeWith width) | Just width <- [intervalWidth options]]
-    ++ [("share-pure-across-blocks", dropDeadPure . sharePureAcrossBlocksWith (inlineFloats options)) | intervalWidth options /= Nothing]
+    ++ [("share-pure-across-blocks", cleanAfter (sharePureAcrossBlocksWith (inlineFloats options))) | intervalWidth options /= Nothing]
     -- a versioned function's fast copy has no slow-path calls, so its
     -- invariants fit now: move them again, then discharge any arithmetic
     -- checks proven in the fast copy and share duplicate pure ops
@@ -100,15 +100,19 @@ passesWith options=
        | stringScan options]
     ++ [("carry-raw-ints", carryRawAll)]
     ++ [("carry-raw-i64", \s -> let f = summaryFn s in if summaryCyclic s && hasI64Box f then forwardI64Bits (dropUnusedParameters (dropDeadPure (carryRawI64With s))) else f)]
-    ++ [("fold-constant-arithmetic", on (dropDeadPure . foldConstantArith))]
-    ++ [("fold-constant-divisors", on (dropDeadPure . foldConversions . foldDivisors))]
-    ++ [("fuse-float-trees", on (dropDeadPure . fuseFloatTrees))]
+    ++ [("fold-constant-arithmetic", cleanAfter (on foldConstantArith))]
+    ++ [("fold-constant-divisors", cleanAfter (on (foldConversions . foldDivisors)))]
+    ++ [("fuse-float-trees", cleanAfter fuseFloatTrees)]
     ++ [("forward-empty-blocks-again", on forwardEmptyBlocks)]
-    ++ [("hoist-variant-dispatch", on hoistVariantDispatch)]
+    ++ [("hoist-variant-dispatch", hoistVariantDispatch)]
     -- last: a vector view is one operation for every pass above (shared,
     -- moved out of loops) and its tests and loads for the targets
     ++ [("expand-vector-views", on (\f -> let f' = expandViews f in if f' == f then f else dropUnusedParameters (dropDeadPure (foldConversions f'))))]
-  where on pass = pass . summaryFn
+  where
+    on pass = pass . summaryFn
+    cleanAfter pass summary =
+      let edited = pass summary
+      in dropDeadPureWith (if edited == summaryFn summary then summary else summarize edited)
 
 -- ---- assumptions ---------------------------------------------------------
 
@@ -174,10 +178,10 @@ dropDeadComparisons fn0
   where
     -- a pure reader of the value may itself be dead: it goes first
     fn = dropDeadPure fn0
-    used = usesOf fn
+    uses = useCount (summarize fn)
     -- a read nothing uses goes too: the header load of a String read
     -- whose range test was proved
-    dead (Instr (Just (v, _)) op) = S.notMember v used && case op of OCmpVal {} -> True; OEqVal {} -> True; OLoad {} -> True; OLoadByte {} -> True; _ -> False
+    dead (Instr (Just (v, _)) op) = uses v == 0 && case op of OCmpVal {} -> True; OEqVal {} -> True; OLoad {} -> True; OLoadByte {} -> True; _ -> False
     dead _ = False
     fn' = fn {fnBlocks = [b {bInstrs = filter (not . dead) (bInstrs b)} | b <- fnBlocks fn]}
 
@@ -194,17 +198,16 @@ dropDeadLengths fn = case fragments of
         joined = hb {bInstrs = bInstrs hb ++ bInstrs jb, bTerm = bTerm jb}
      in dropDeadLengths (dropDeadPure fn {fnBlocks = [if bId b == h then joined else b | b <- fnBlocks fn, bId b `notElem` [f, s, j]]})
   where
-    used = usesOf fn
+    uses = useCount (summarize fn)
     defs = defsOf fn
     blocks = M.fromList [(bId b, b) | b <- fnBlocks fn]
     block b = blocks M.! b
-    count = M.fromListWith (+) [(v, 1 :: Int) | b <- fnBlocks fn, v <- concatMap (\(Instr _ op) -> opUses op) (bInstrs b) ++ termUses (bTerm b)]
-    once v = M.lookup v count == Just 1
+    once v = uses v == 1
     incoming = M.fromListWith (+) [(target, 1 :: Int) | b <- fnBlocks fn, (target, _) <- termSuccs (bTerm b)]
     ways b = M.findWithDefault 0 b incoming
     flat = fn {fnBlocks = [b {bInstrs = [i | i <- bInstrs b, not (deadLength i)]} | b <- fnBlocks fn]}
     deadLength = \case
-      Instr (Just (v, _)) (OStrLen _) -> S.notMember v used
+      Instr (Just (v, _)) (OStrLen _) -> uses v == 0
       _ -> False
     fragments =
       [ (bId hb, fid, sid, jid)
@@ -223,7 +226,7 @@ dropDeadLengths fn = case fragments of
       , TBr jid' [u'] <- [bTerm sb], jid' == jid, u' == u
       , jid /= bId hb, jid /= fnEntry fn, ways jid == 2
       , Just jb <- [M.lookup jid blocks]
-      , [(q, _)] <- [bParams jb], S.notMember q used ]
+      , [(q, _)] <- [bParams jb], uses q == 0 ]
 
 hasView :: Fn -> Bool
 hasView = any (any (\(Instr _ op) -> case op of OVectorView {} -> True; _ -> False) . bInstrs) . fnBlocks
@@ -501,8 +504,8 @@ dropPhantomLoopRegions summaries =
                   let fn1 = fn {fnBlocks = [b {bTerm = M.findWithDefault (bTerm b) (bId b) changedTerms} | b <- fnBlocks fn]}
                       live = reachable (analyze fn1)
                       fn2 = fn1 {fnBlocks = [b | b <- fnBlocks fn1, S.member (bId b) live]}
-                      used = usesOf fn2
-                      dropDeadRoom (Instr (Just (v, TPred)) (ORegionRoom _)) = S.notMember v used
+                      uses = useCount (summarize fn2)
+                      dropDeadRoom (Instr (Just (v, TPred)) (ORegionRoom _)) = uses v == 0
                       dropDeadRoom _ = False
                       fn3 = fn2 {fnBlocks = [b {bInstrs = filter (not . dropDeadRoom) (bInstrs b)} | b <- fnBlocks fn2]}
                       fn4 = forwardEmptyBlocks (dropDeadPure fn3)
@@ -526,14 +529,15 @@ substitute sub fn
       _ -> v
     blk b = b {bInstrs = [Instr d (mapOpUses f op) | Instr d op <- bInstrs b], bTerm = mapTermUses f (bTerm b)}
 
-usesOf :: Fn -> S.Set VId
-usesOf fn = S.fromList (concat [concatMap (\(Instr _ op) -> opUses op) (bInstrs b) ++ termUses (bTerm b) | b <- fnBlocks fn])
-
 -- pure definitions nothing uses, to a fixpoint (a dropped use may free another)
 dropDeadPure :: Fn -> Fn
-dropDeadPure fn =
-  let used = usesOf fn
-      live (Instr (Just (v, _)) op) = opEffect op /= Pure || S.member v used
+dropDeadPure = dropDeadPureWith . summarize
+
+dropDeadPureWith :: Summary -> Fn
+dropDeadPureWith summary =
+  let fn = summaryFn summary
+      uses = useCount summary
+      live (Instr (Just (v, _)) op) = opEffect op /= Pure || uses v /= 0
       live (Instr Nothing _) = True
       fn' = fn {fnBlocks = [b {bInstrs = filter live (bInstrs b)} | b <- fnBlocks fn]}
    in if fn' == fn then fn else dropDeadPure fn'
@@ -563,8 +567,8 @@ forwardI64Bits fn
 
 dropDeadBoxes :: Fn -> Fn
 dropDeadBoxes fn =
-  let used = usesOf fn
-      dead (Instr (Just (v, _)) (OMake 9004 4 [_, _])) = S.notMember v used
+  let uses = useCount (summarize fn)
+      dead (Instr (Just (v, _)) (OMake 9004 4 [_, _])) = uses v == 0
       dead _ = False
       fn' = fn {fnBlocks = [b {bInstrs = filter (not . dead) (bInstrs b)} | b <- fnBlocks fn]}
    in if fn' == fn then fn else dropDeadPure fn'
@@ -831,11 +835,11 @@ crossShareable = \case
 -- effects clear both maps, and the fixed scratch budget bounds every tree.
 -- Operand order and the operation at each node stay unchanged: no FMA,
 -- reassociation, or removal of an intermediate F32 rounding step.
-fuseFloatTrees :: Fn -> Fn
-fuseFloatTrees fn = fn {fnBlocks = map blk (fnBlocks fn)}
+fuseFloatTrees :: Summary -> Fn
+fuseFloatTrees summary = fn {fnBlocks = map blk (fnBlocks fn)}
   where
-    uses = M.fromListWith (+) [(v, 1 :: Int) | b <- fnBlocks fn, v <- concatMap (\(Instr _ op) -> opUses op) (bInstrs b) ++ termUses (bTerm b)]
-    once v = M.lookup v uses == Just 1
+    fn = summaryFn summary
+    once v = useCount summary v == 1
     blk b = b {bInstrs = go M.empty M.empty (bInstrs b)}
     go _ _ [] = []
     go ds ss (Instr (Just (v, ty)) op : rest)
@@ -944,8 +948,8 @@ carryRawAll s
 -- check, and 32-bit variant load out of a linear chain of 2+ OVariantTest /
 -- OTagTest checks on the same (tid, scrutinee) into a single OVariantOf,
 -- replacing each arm test with a direct integer compare against the variant.
-hoistVariantDispatch :: Fn -> Fn
-hoistVariantDispatch fn
+hoistVariantDispatch :: Summary -> Fn
+hoistVariantDispatch summary
   | not hasTest = fn
   | M.null rewrites = fn
   | otherwise = fn {fnBlocks = [M.findWithDefault b (bId b) rewrites | b <- fnBlocks fn]}
@@ -953,20 +957,20 @@ hoistVariantDispatch fn
     hasTest = any (any (\(Instr _ op) -> case op of OVariantTest {} -> True; OTagTest {} -> True; _ -> False) . bInstrs) (fnBlocks fn)
     byId = M.fromList [(bId b, b) | b <- fnBlocks fn]
     predCounts = M.fromListWith (+) [(dst, 1 :: Int) | b <- fnBlocks fn, (dst, _) <- termSuccs (bTerm b)]
-    useCounts = M.fromListWith (+) [(u, 1 :: Int) | b <- fnBlocks fn, u <- concatMap (\(Instr _ op) -> opUses op) (bInstrs b) ++ termUses (bTerm b)]
+    fn = summaryFn summary
     validTest = \case
       OVariantTest tid c x | tid >= 0 && toInteger tid <= 2147483647 && c >= 0 && immediateNullary tid c == Nothing -> Just (tid, c, x)
       OTagTest tid c x | tid >= 0 && toInteger tid <= 2147483647 && c >= 0 && immediateNullary tid c == Nothing -> Just (tid, c, x)
       _ -> Nothing
     headTest b = case (reverse (bInstrs b), bTerm b) of
       (Instr (Just (p, TPred)) op : _, TCondBr p' _ _ e [])
-        | p == p', M.lookup p useCounts == Just 1, Just (tid, c, x) <- validTest op -> Just (p, tid, c, x, e)
+        | p == p', useCount summary p == 1, Just (tid, c, x) <- validTest op -> Just (p, tid, c, x, e)
       _ -> Nothing
     linkTest tid x bid = case M.lookup bid byId of
       Just b | bid /= fnEntry fn, null (bParams b), M.lookup bid predCounts == Just 1 ->
         case (bInstrs b, bTerm b) of
           ([Instr (Just (p, TPred)) op], TCondBr p' _ _ e bs)
-            | p == p', M.lookup p useCounts == Just 1, Just (tid', c, x') <- validTest op, tid' == tid, x' == x ->
+            | p == p', useCount summary p == 1, Just (tid', c, x') <- validTest op, tid' == tid, x' == x ->
                 Just (b, p, c, if null bs then Just e else Nothing)
           _ -> Nothing
       _ -> Nothing

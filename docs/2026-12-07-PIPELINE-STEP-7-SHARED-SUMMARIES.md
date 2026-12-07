@@ -73,3 +73,13 @@ is gone (`summaryCyclic`).
 - Effects were already one table (`Codegen.IR.opEffect`). Stack and heap
   admission (`Codegen.Stack`, `Codegen.Heap`) work on frames and
   equations after selection and are unchanged.
+
+## Follow-up on operand uses
+
+The simplifier and loop parameter cleanup now read operand multiplicity from
+the function summary. Counts include terminators and repeated operands.
+Instruction edits invalidate the counts even when the flow shape survives.
+Summary tests compare counts with independent enumeration after edits.
+Summary and TypedIR passed. A cold POSIX compile of `examples/pos1.fpr`
+produced identical root assembly and 50 identical assembly units. Heap
+allocation fell from 70,702,003,304 to 70,364,914,448 bytes.
