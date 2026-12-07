@@ -182,7 +182,7 @@ eraseWith annotation region contracts types layout f = runExceptT $ do
         pure (CLet v x y)
       LetPattern p rhs body -> do
         let (env',names')=patScopes [p] env names
-        bindPattern "bind" env names p rhs (go env' names' body) (CErr ("let pattern: no match; pattern was "++patDisplay p))
+        Pattern.bindIrrefutable (binding "bind" env names) p rhs (go env' names' body)
       Match CaseMatch [arg] alts -> do
         v<-fresh "scrut"
         x<-go env names arg
@@ -206,8 +206,8 @@ eraseWith annotation region contracts types layout f = runExceptT $ do
         target = Region.FlowTarget
           { Region.expression = uncurry go
           , Region.enter = \scopePair b -> uncurry (scope b) scopePair
-          , Region.patternBody = \(e,n) p rhs body bad ->
-              bindPattern "$region.bind" e n p rhs (body (patScopes [p] e n)) bad
+          , Region.patternBody = \(e,n) p rhs body ->
+              Pattern.bindIrrefutable (binding "$region.bind" e n) p rhs (body (patScopes [p] e n))
           , Region.sequenceValue = \emit -> do
               value <- emit
               tmp <- fresh "$region.seq"
@@ -218,14 +218,15 @@ eraseWith annotation region contracts types layout f = runExceptT $ do
                 (CaseMatch,[scrut]) -> caseArmsWith lower False next e n scrut alts
                 (FunctionMatch owner,_) -> functionArmsWith lower False next e n owner args alts
                 _ -> throwError "typed region erasure: match arity"
-          , Region.finishValue = finish, Region.failure = CErr
+          , Region.finishValue = finish
           , Region.saveArgument = fresh "$receive.arg"
           , Region.absentControls = throwError "typed region erasure: absent loop control cells" }
     capture env names uid = do
       n<-maybe (throwError "typed Core erasure: absent capture identity") pure (M.lookup uid env)
       unless (M.lookup n names==Just uid) (throwError "typed Core erasure: capture spelling is shadowed")
       pure (CVar n)
-    bindPattern stem env names = Pattern.bindPattern Pattern.Binding
+    bindPattern stem env names = Pattern.bindPattern (binding stem env names)
+    binding stem env names = Pattern.Binding
       { Pattern.emit = go env names,
         Pattern.temporary = \role value k -> do
           tmp <- fresh (case role of Pattern.SavedHandle -> "$vec.handle"; Pattern.PatternValue -> stem)
@@ -235,7 +236,8 @@ eraseWith annotation region contracts types layout f = runExceptT $ do
             (throwError "typed Core erasure: display spelling would capture a vector read operation")
           pure (foldl CApp (CVar op)),
         Pattern.badReadArity = throwError "typed lowering: vector read index arity",
-        Pattern.matchValue = matchPat }
+        Pattern.matchValue = matchPat,
+        Pattern.matchIrrefutable = Pattern.irrefutable patternTarget }
     project=Record.projectField recordTarget
     recordTarget=Record.RecordTarget
       { Record.shapesOf=recordLayouts layout, Record.slot=CProj, Record.pack=CMk,

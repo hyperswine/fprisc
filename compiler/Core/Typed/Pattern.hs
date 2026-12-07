@@ -1,6 +1,6 @@
 -- Checked pattern decisions shared by closure conversion, native emission
 -- and the named projection consumed by ownership and resource analysis.
-module Core.Typed.Pattern (Target(..), multipleTests, match, matchCase, Binding(..), Temporary(..), bindPattern, Arms(..), caseArms, functionArms) where
+module Core.Typed.Pattern (Target(..), multipleTests, match, matchCase, irrefutable, Binding(..), Temporary(..), bindPattern, bindIrrefutable, Arms(..), caseArms, functionArms) where
 
 import Core.Typed.Syntax
 import Control.Monad (unless)
@@ -74,6 +74,31 @@ lower t covered scrut p success failure = case patNode p of
           let value = project t i scrut
           match t (if i `elem` raw then loadI64 t value else value) child next failure
 
+-- A block `pattern = e;` binding. The checker refuses a refutable one
+-- (Infer, refutableBinding; v1.0 goal amendment 1.9), so the pattern is
+-- wildcards, binders, records, tuples and single-constructor patterns:
+-- it binds fields with no tag test and has no failure path to trap on.
+irrefutable :: Monad m => Target m e -> e -> Pattern -> e -> m e
+irrefutable t scrut p success = case patNode p of
+  Wildcard -> pure success
+  Bind b -> pure (bind t b scrut success)
+  ConstructorPattern name fs -> do
+    (_,_,arity) <- constructor t name
+    unless (arity == length fs) (badArity t)
+    fields (rawFields t name) fs
+  TuplePattern fs -> fields [] fs
+  RecordPattern fs -> foldr (\(name,b) -> recordBinding t p name b scrut) (pure success) fs
+  IntegerPattern _ -> refutable
+  StringPattern _ -> refutable
+  where
+    refutable = error ("internal: a refutable block let reached lowering (the checker refuses it): " ++ patDisplay p)
+    fields raw ps = foldr field (pure success) (zip [0..] ps)
+      where
+        field (i,child) rest = do
+          next <- rest
+          let value = project t i scrut
+          irrefutable t (if i `elem` raw then loadI64 t value else value) child next
+
 data Temporary = SavedHandle | PatternValue
 
 data Binding m e = Binding
@@ -81,13 +106,22 @@ data Binding m e = Binding
     temporary :: Temporary -> e -> (e -> m e) -> m e,
     reader :: String -> m ([e] -> e),
     badReadArity :: m (),
-    matchValue :: e -> Pattern -> e -> e -> m e
+    matchValue :: e -> Pattern -> e -> e -> m e,
+    matchIrrefutable :: e -> Pattern -> e -> m e
   }
 
 -- Snapshot the incoming handle before either pattern binder can shadow it.
 -- Even a wildcard must evaluate the read and its bounds check.
 bindPattern :: Monad m => Binding m e -> Pattern -> Expr -> m e -> e -> m e
-bindPattern t p rhs continuation failure = case (exprNode rhs, patNode p) of
+bindPattern t p rhs continuation failure =
+  bindWith t (\value pat next -> matchValue t value pat next failure) p rhs continuation
+
+-- A block let: the same read/temporary discipline, no failure path.
+bindIrrefutable :: Monad m => Binding m e -> Pattern -> Expr -> m e -> m e
+bindIrrefutable t = bindWith t (matchIrrefutable t)
+
+bindWith :: Monad m => Binding m e -> (e -> Pattern -> e -> m e) -> Pattern -> Expr -> m e -> m e
+bindWith t matchOne p rhs continuation = case (exprNode rhs, patNode p) of
   (VectorReadPair op indices handle, TuplePattern [valuePat,handlePat]) -> do
     unless (length indices == Read.indexArity op) (badReadArity t)
     call <- reader t (Read.peekNameAs (Read.elementOf (exprType handle)) op)
@@ -96,13 +130,13 @@ bindPattern t p rhs continuation failure = case (exprNode rhs, patNode p) of
     temporary t SavedHandle original $ \saved ->
       temporary t PatternValue (call (args ++ [saved])) $ \value -> do
         next <- continuation
-        afterHandle <- matchValue t saved handlePat next failure
-        matchValue t value valuePat afterHandle failure
+        afterHandle <- matchOne saved handlePat next
+        matchOne value valuePat afterHandle
   _ -> do
     original <- emit t rhs
     temporary t PatternValue original $ \value -> do
       next <- continuation
-      matchValue t value p next failure
+      matchOne value p next
 
 -- A named projection can introduce a join here. Direct native entry plans
 -- require closure conversion to have introduced it already.
