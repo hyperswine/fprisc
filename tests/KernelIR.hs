@@ -14,6 +14,8 @@ import qualified Core.Opt.Vector as Vector
 import qualified Core.Opt.Vector.Plan as VPlan
 import Core.Opt.ProductParameters (emptyProductParameters, withCheckedKinds)
 import FPRISC (Core(..))
+import qualified Core.LoweringPlan as P
+import KernelKinds (verifyProjected,usesPrimitive)
 import qualified Data.Map.Strict as M
 import qualified Data.Set as S
 import Data.List (isInfixOf)
@@ -21,6 +23,24 @@ import Control.Monad (forM_, unless)
 
 main :: IO ()
 main = do
+  let ref = P.PRef . P.KFact
+      plus a b = P.PApp "+" [a,b]
+      sumBody = plus (plus (ref "acc") (ref "x")) (ref "y")
+      pair = pairWith S.empty
+      pairWith callees body = Vector.isGpuPairSum (VPlan.SpecPlan (VPlan.ScalarOp VPlan.Fold) "sum" False S.empty
+        (Just ([0,1],["acc","x","y"],VPlan.Projected body callees,(1,0))) False Nothing Nothing 0 Nothing)
+      withUnused rhs = P.PLet (P.KFact "unused") rhs sumBody
+      division = P.PApp "/" [P.PInt 1,P.PInt 0]
+      floatTest = P.PTag 1 1 (P.PApp "F32.<" [ref "x",ref "x"])
+  unless (pair sumBody && pair (withUnused (ref "x")) &&
+          not (pair (withUnused (plus (ref "acc") (ref "x")))) &&
+          not (pair (plus (ref "acc") (plus (ref "x") (ref "y")))) &&
+          not (pairWith (S.singleton "+") sumBody) && not (pair (withUnused division)) && not (pair (plus (ref "acc") (plus (ref "x") (ref "x"))))) $
+    error "GPU sum must preserve strict callback work and use each input exactly once"
+  unless (usesPrimitive ["F32.<"] floatTest && verifyProjected M.empty ["x"] ([KS],KB) floatTest &&
+          not (verifyProjected M.empty ["x"] ([KI],KB) floatTest)) $
+    error "projected tag tests retain the arithmetic kind of their operand"
+
   let app f = foldl CApp (CVar f)
       program = M.fromList
         [("opaque",([],CVar "hostValue")),

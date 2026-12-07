@@ -28,6 +28,21 @@
   corpus changed.
 - The ARC profile's program (below).
 
+### Subsequent vector callback cleanup
+
+Record-column callbacks retain their lowered expression plan through kind
+verification, float detection and GPU pair-sum recognition. Converting that
+plan back to Core is now a test oracle in `tests/LowerTyped.hs`. The scalar
+kind verifier still follows named helper definitions in the erased program.
+Pipeline admission records callback dependencies once for both closure and
+cycle checks. The RISC-V vector selector consumes a sum-fold flag; no map
+callback body is built for that flag.
+
+Code generation revision 301 restricts the GPU pair-sum hook to the two
+additions in `(acc + column0) + column1`. Discarded strict work or a
+different grouping can change which inputs trap. For example, a callback
+that first evaluates `91 / acc` must still trap on a zero accumulator.
+
 ## Checks
 
 - Code is byte-identical to slice 6s on the posix corpus (151), the QOS

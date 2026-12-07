@@ -3,7 +3,7 @@
 -- Codegen.Expression emits their CFGs using the same rules as ownership Core.
 -- Pattern evaluation and failure order follow Core.Typed.Erase, with typed
 -- leaves and binder identities retained through planning.
-module Codegen.LowerTyped (lowerFn, planCore, lowerRegionFn, planRegionCore, Layout (..), Rewrites (..), FunctionBuilder, prepareFn, prepareRegionFn, visitKernels, lowerPrepared, prepareColumns, allRewrites, noRewrites) where
+module Codegen.LowerTyped (lowerFn, EntryPlan(..), functionPlan, lowerRegionFn, Layout (..), Rewrites (..), FunctionBuilder, prepareFn, prepareRegionFn, visitKernels, lowerPrepared, prepareColumns, allRewrites, noRewrites) where
 
 import Compiler.DataLayout (tupWideBase, smallTupleLayouts)
 import Core.Opt.PairReturns (productWorkerWidth)
@@ -19,7 +19,7 @@ import Codegen.Policy
 import Core.Identity (BinderId (..))
 import Core.Opt.Vector.Site (walkSites)
 import Core.LoweringPlan
-import Core.Syntax (Core (..), Prog)
+import Core.Syntax (Prog)
 import Core.Typed.Syntax hiding (Local)
 import qualified Core.Typed.Syntax as T
 import Control.Monad (when)
@@ -293,7 +293,6 @@ regionPlan r layout rf = prepareEntry r layout (R.functionLabel rf)
 prepareEntry r layout name params planned = do
   body <- planned >>= variantPlan layout name . fst
   pure (EntryPlan name params (rewritePlan r body))
-parameterKeys = map (keyName . KBinder . fst)
 
 prepareFn :: Policy -> Layout -> Prog -> M.Map String Int -> Function -> FunctionBuilder
 prepareFn policy layout prog ext f r = bindEntry policy prog ext <$> functionPlan r layout f
@@ -311,14 +310,6 @@ bindPlan policy prog ext name params body = PreparedFunction (map (keyName . fst
   where
     emit expr hal = lowerEntry policy M.empty prog ext hal name (map snd params) $ \cx pvs ->
       lowerPlanTail cx (M.fromList (zip (map (keyName . fst) params) pvs)) expr
-
-planCore :: Rewrites -> Layout -> Function -> Either Reason ([String], Core)
-planCore r layout f = entryCore <$> functionPlan r layout f
-
-planRegionCore :: Rewrites -> Layout -> R.Function -> Either Reason ([String], Core)
-planRegionCore r layout rf = entryCore <$> regionPlan r layout rf
-
-entryCore (EntryPlan _ params body) = (parameterKeys params,toCore body)
 
 lowerFn :: Rewrites -> Policy -> Layout -> Prog -> M.Map String Int -> M.Map String Prim -> Function -> Either Reason Fn
 lowerFn r policy layout prog ext hal f = prepareFn policy layout prog ext f r >>= flip lowerPrepared hal

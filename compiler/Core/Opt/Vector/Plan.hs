@@ -1,7 +1,7 @@
 -- Vector admission plans. Operations carry their payloads directly; symbol
 -- rendering is confined to the native ABI boundary below.
 module Core.Opt.Vector.Plan
-  (ElementOp(..), VectorOp(..), SpecPlan(..), PipePlan(..), MvPlan(..), Projected(..), RvvPlan(..),
+  (ElementOp(..), VectorOp(..), SpecPlan(..), PipePlan(..), MvPlan(..), Projected(..),
    elementOpName, operationKey, pipelineOf, wfoldG) where
 import Core.LoweringPlan (TE)
 import Core.Syntax
@@ -39,7 +39,7 @@ data SpecPlan = SpecPlan
     spScalar :: Bool, -- scalar-Int loop possible (arith closure exists)
     spClosure :: S.Set String, -- fpr_ufn_ bodies this needs
     spSoa :: Maybe ([Int], [String], Projected, (Int, Int)), -- fold only: (used cols, params, dualized body, required eltid/elvar)
-    spRvv :: Maybe RvvPlan,
+    spRvvSum :: Bool,
     -- Vec.map (f cap) v where f's body (after inlining) is a
     -- record->record multiply-add over the element's columns and the
     -- captured record's fields (the Mat4*Vec4 shape).  Per output
@@ -75,10 +75,3 @@ data MvPlan = MvPlan
     mvFields :: [(([Int], [Int]), ([String], Projected))] -- per field: ((cap projs, col idxs), (params, dual body))
   }
   deriving (Eq)
-
-data RvvPlan
-  = RvvMap String Core -- param name, straight-line body
-  | RvvFoldSum -- fold whose fn is \a b -> a + b
-  deriving (Eq)
-
-

@@ -5,7 +5,7 @@ import Codegen.IR (arityCeiling)
 import Control.Monad (guard)
 import Control.Monad.State.Strict (lift)
 import Control.Monad.Writer.Strict (WriterT, runWriterT, tell)
-import Core.LoweringPlan (TE(..),Key(KFact),toCore,substitutePlan)
+import Core.LoweringPlan (TE(..),Key(KFact),substitutePlan)
 import Core.Syntax
 import Core.Primitives
 import Core.Analysis
@@ -13,14 +13,14 @@ import qualified Core.Opt.Vector.Site as Site
 import Core.Opt.Vector.Site (Site, siteSpine, Atom(Named,Number,Product))
 import Core.Opt.Vector.Plan
 import Compiler.DataLayout (Kind(..))
-import KernelKinds (verifyBody, verifyComponent)
+import KernelKinds (verifyProjected, verifyComponent, usesPrimitive)
 import Core.Opt.ProductParameters (CheckedKinds)
 import qualified Control.Monad.State.Lazy as Cache
 import qualified Data.Map.Strict as M
 import qualified Data.Set as S
 import Data.Graph (SCC(..), stronglyConnComp)
 import Data.List (foldl', sort)
-import Data.Maybe (fromMaybe, isJust)
+import Data.Maybe (isJust)
 
 -- A bounded, same-element-kind scalar pipeline. Entry arguments are flattened
 -- outermost-first, just like source evaluation; stages execute innermost-first.
@@ -38,12 +38,13 @@ pipelinePlan checked prog local expr = do
   element <- case elems of k:rest | k/=KB && all (==k) rest -> Just k; _ -> Nothing
   let names=[f | (_,f,_,_)<-stages]
   firstName <- case names of (n : _) -> Just n; [] -> Nothing
-  cl <- arithClosure prog names
+  graph <- callbackGraph prog names
+  let cl = M.keysSet graph
   if S.size cl > 64 || not (all (fusionSafe prog) names) ||
-     not (acyclic cl) then Nothing else Just ()
+     not (acyclic graph) then Nothing else Just ()
   let pipeline=PipePlan [(op,f,slots) | (op,f,slots,_)<-stages] element acc
       result=maybe element snd acc
-      plan=SpecPlan (FusedPipeline pipeline) firstName True cl Nothing Nothing Nothing
+      plan=SpecPlan (FusedPipeline pipeline) firstName True cl Nothing False Nothing
              (case result of KD->Just Float64; KS->Just Float32; _->Nothing)
              (length args) (Just (kinds++[element],result))
   pure (plan,args++[vector])
@@ -82,9 +83,8 @@ pipelinePlan checked prog local expr = do
       _ -> Just ([],[],[],Nothing,e)
     -- Cyclic callback graphs can change divergence-versus-failure behavior
     -- when passes interleave. Start with finite arithmetic callbacks only.
-    acyclic cl = all isAcyclic (stronglyConnComp
-      [(f,f,S.toList calls) | f<-S.toList cl, let (ps,b)=prog M.! f,
-                            let calls=fromMaybe S.empty (bodyOK prog (S.fromList ps) b)])
+    acyclic graph = all isAcyclic (stronglyConnComp
+      [(f,f,S.toList calls) | (f,calls)<-M.toList graph])
     isAcyclic (AcyclicSCC _) = True
     isAcyclic _ = False
 
@@ -140,14 +140,14 @@ checkedCallbackPlan checked fields prog (CallbackKey op f k shape) = do
   raw <- case op of
     Map | k <= 1, Just mp <- recordMapPlan prog (if k == 0 then NoCapture else TupleCapture shape) f -> do
       closure <- arithClosure prog [fn | (_,(_,body)) <- mvFields mp, fn <- S.toList (projectedCalls body)]
-      pure (SpecPlan RecordMap f False closure Nothing Nothing (Just mp) Nothing k Nothing)
+      pure (SpecPlan RecordMap f False closure Nothing False (Just mp) Nothing k Nothing)
     Filter | k == 0, Nothing <- scalar -> do
       (cs,ps,b,tv,cl) <- soaDualPred prog f
-      pure (SpecPlan RecordFilter f False cl (Just (cs,ps,b,tv)) Nothing Nothing Nothing 0 Nothing)
+      pure (SpecPlan RecordFilter f False cl (Just (cs,ps,b,tv)) False Nothing Nothing 0 Nothing)
     Fold | k == 0 -> planFold prog f
          | Nothing <- scalar -> do
              (cs,ps,b,tv,cl) <- soaDualCaps prog f k
-             pure (SpecPlan (ScalarOp Fold) f False cl (Just (cs,ps,b,tv)) Nothing Nothing Nothing k Nothing)
+             pure (SpecPlan (ScalarOp Fold) f False cl (Just (cs,ps,b,tv)) False Nothing Nothing k Nothing)
     _ -> scalar
   typePlan checked fields prog shape raw
   where scalar = planSpecCaps prog op f k
@@ -219,7 +219,7 @@ typePlan checked fields prog captureShape p
       ks <- sequence inputs
       r <- output
       let sig = (ks,r)
-      guard (verifyBody prog ps sig (toCore (projectedBody b)))
+      guard (verifyProjected prog ps sig (projectedBody b))
       pure sig
 
 specialSite :: Site e => Bool -> Prog -> (Name -> Bool) -> e -> Maybe (SpecPlan,[e])
@@ -227,7 +227,7 @@ specialSite fusion prog isLocal e = case siteSpine e of
   (Named "Vec.mapAs", [descriptor, fe, v])
     | (Site.Text layout,[]) <- siteSpine descriptor, (Named f, caps) <- siteSpine fe,
       okOp "Vec.mapAs", okFn f (length caps + 1), length caps + 1 <= 8 ->
-        Just (SpecPlan (LayoutMap layout) f False S.empty Nothing Nothing Nothing Nothing (length caps) Nothing, caps ++ [v])
+        Just (SpecPlan (LayoutMap layout) f False S.empty Nothing False Nothing Nothing (length caps) Nothing, caps ++ [v])
   -- WRITE-BACK FOLD: Vec.fold f z (Vec.map g v) fuses into ONE pass
   -- that stores g(el) back into the column AND folds f over it -- the
   -- map's writes stay program-visible through the returned vector, so
@@ -248,7 +248,7 @@ specialSite fusion prog isLocal e = case siteSpine e of
       Just clg <- arithClosure prog [g],
       floatWidthOf prog clf == Nothing,
       floatWidthOf prog clg == Nothing ->
-        Just (SpecPlan (WritebackFold g) f True (clf `S.union` clg) Nothing Nothing Nothing Nothing 0 Nothing, [z, v])
+        Just (SpecPlan (WritebackFold g) f True (clf `S.union` clg) Nothing False Nothing Nothing 0 Nothing, [z, v])
   _ -> Nothing
   where
     okOp h = not (isLocal h) && M.notMember h prog
@@ -259,7 +259,6 @@ planFold prog f =
   let scal = arithClosure prog [f]
       fw = floatWidthOf prog (maybe S.empty id scal)
       soa = soaDual prog f
-      rvv = if isSumFn prog f then Just RvvFoldSum else Nothing
    in if scal == Nothing && soa == Nothing
         then Nothing
         else
@@ -270,7 +269,7 @@ planFold prog f =
                 spScalar = scal /= Nothing,
                 spClosure = S.unions [maybe S.empty id scal, maybe S.empty (\(_, _, _, _, cl) -> cl) soa],
                 spSoa = (\(ks, ps, b, tv, _) -> (ks, ps, b, tv)) <$> soa,
-                spRvv = if fw == Nothing then rvv else Nothing,
+                spRvvSum = fw == Nothing && isSumFn prog f,
                 spMv = Nothing,
                 spFloat = fw,
                 spCaps = 0,
@@ -284,31 +283,25 @@ planFold prog f =
 planSpecCaps :: Prog -> ElementOp -> String -> Int -> Maybe SpecPlan
 planSpecCaps prog op f k = do
   cl <- arithClosure prog [f]
-  let rvv = case M.lookup f prog of
-        Just ([p], body) | op == Map, k == 0, Just b <- straightLine [p] body -> Just (RvvMap p b)
-        _ -> Nothing
   let fw = floatWidthOf prog cl
-  pure () -- captures are validated individually by typePlan
-   -- RVV lanes are integer vadd/vmul in this pass, so a float
-   -- closure takes the scalar float loop, not the vector one
-  Just (SpecPlan (ScalarOp op) f True cl Nothing (if fw == Nothing then rvv else Nothing) Nothing fw k Nothing)
+  pure (SpecPlan (ScalarOp op) f True cl Nothing False Nothing fw k Nothing)
 
 -- the closed arithmetic call graph rooted at the given functions;
 -- Nothing if anything outside the unboxable fragment is reachable
 arithClosure :: Prog -> [String] -> Maybe (S.Set String)
-arithClosure prog = go S.empty
-  where
-    go acc [] = Just acc
-    go acc (n : rest)
-      | S.member n acc = go acc rest
-      | otherwise = do
-          (ps, body) <- M.lookup n prog
-          calls <- bodyOK prog (S.fromList ps) body
-          go (S.insert n acc) (S.toList calls ++ rest)
+arithClosure prog roots = M.keysSet <$> callbackGraph prog roots
 
--- checks one body against the unboxable fragment; returns callees
-bodyOK :: Prog -> S.Set String -> Core -> Maybe (S.Set String)
-bodyOK prog env expr = projectedCalls <$> projectScalar prog env expr
+-- The closure and its cycle check use the same admitted edges.
+callbackGraph :: Prog -> [Name] -> Maybe (M.Map Name (S.Set Name))
+callbackGraph prog = go M.empty
+  where
+    go graph [] = Just graph
+    go graph (n:rest)
+      | M.member n graph = go graph rest
+      | otherwise = do
+          (ps,body) <- M.lookup n prog
+          calls <- projectedCalls <$> projectScalar prog (S.fromList ps) body
+          go (M.insert n calls graph) (S.toList calls ++ rest)
 
 projectScalar :: Prog -> S.Set Name -> Core -> Maybe Projected
 projectScalar prog env expr = uncurry Projected <$> runWriterT (go env expr)
@@ -347,17 +340,7 @@ floatWidthOf prog names =
     (w : _) -> Just w
     [] -> Nothing
   where
-    usesW w n = maybe False (usesFloatPrimitive (fPrimsOf w) . snd) (M.lookup n prog)
-
-usesFloatPrimitive :: [Name] -> Core -> Bool
-usesFloatPrimitive prims = go
-  where
-    go e = case spineOf e of
-      (CVar h,args) -> h `elem` prims || any go args
-      _ -> case e of
-        CIf c t f -> go c || go t || go f
-        CLet _ a b -> go a || go b
-        _ -> False
+    usesW w n = maybe False (usesPrimitive (fPrimsOf w) . snd) (M.lookup n prog)
 
 -- inline trivial re-lets (the desugarer's  let a = a1_0 in ...)
 peel :: Core -> Core
@@ -371,18 +354,6 @@ isSumFn prog f = case M.lookup f prog of
     (CVar "+", [CVar x, CVar y]) -> (x == a && y == b) || (x == b && y == a)
     _ -> False
   _ -> False
-
--- straight-line +/-/* expression over the param: RVV-mappable
-straightLine :: [String] -> Core -> Maybe Core
-straightLine ps body0 = body0 <$ chk (S.fromList ps) (peel body0)
-  where
-    chk env e = case spineOf e of
-      (CVar h, [a, b]) | h `elem` ["+", "-", "*"] -> chk env a >> chk env b
-      _ -> case e of
-        CVar n | S.member n env -> Just ()
-        CInt _ -> Just ()
-        CLet x a b -> chk env a >> chk (S.insert x env) b
-        _ -> Nothing
 
 -- fold-over-SoA dualization: rewrite  CProj k (CVar el)  to a fresh
 -- column variable; the loop feeds those from per-column cursors and the
@@ -403,7 +374,7 @@ soaDualPred prog f = do
   ([el], body) <- M.lookup f prog
   result@(_, _, rewritten, _, closure) <- rowCallback prog PredicateRow [] el
     (peelDeepC (inlineRowHelpers prog f (Just el) (peelDeepC body)))
-  guard (floatWidthOf prog closure == Nothing && not (usesFloatPrimitive fPrims (toCore (projectedBody rewritten))))
+  guard (floatWidthOf prog closure == Nothing && not (usesPrimitive fPrims (projectedBody rewritten)))
   pure result
 
 -- A map knows its input and output shape. A fold or predicate discovers
@@ -658,16 +629,27 @@ peelDeepC e = case peel e of
 
 isGpuPairSum :: SpecPlan -> Bool
 isGpuPairSum p = case spSoa p of
-  Just ([0, 1], [acc, c0, c1], body, _) ->
-    sort (addTerms (strip (toCore (projectedBody body)))) == sort [acc, c0, c1]
+  Just ([0, 1], [acc, c0, c1], body, _) | S.null (projectedCalls body) ->
+    let inputs=M.fromList [(KFact n,[n]) | n<-[acc,c0,c1]]
+    in evaluateSum (sort [acc,c0]) inputs (projectedBody body) == Just (sort [acc,c0,c1],2)
   _ -> False
   where
-    strip (CLet x a b) = substE x (strip a) (strip b)
-    strip (CIf (CMk 1 1 []) t _) = strip t
-    -- A field read inlined into the sum keeps its always-true shape guard
-    -- as an operand, not as a let above the sum; see through it there too.
-    strip (CApp f a) = CApp (strip f) (strip a)
-    strip e = e
-    addTerms (CApp (CApp (CVar "+") a) b) = addTerms a ++ addTerms b
-    addTerms (CVar x) = [x]
-    addTerms _ = ["<not-add>"]
+    -- The hook performs (acc + column0) + column1. Reassociation can
+    -- change Int overflow. Count strict work too: a discarded addition in
+    -- a let can overflow even if the final value has the right three terms.
+    evaluateSum :: [Name] -> M.Map Key [Name] -> TE -> Maybe ([Name],Int)
+    evaluateSum first env e = case e of
+      PRef k -> (,0) <$> M.lookup k env
+      PLet k a b -> do
+        (terms,cost) <- go a
+        (result,rest) <- evaluateSum first (M.insert k terms env) b
+        pure (result,cost+rest)
+      PIf (PBool True) t _ -> go t
+      PApp "+" [a,b] -> do
+        (xs,left) <- go a
+        (ys,right) <- go b
+        let terms=sort (xs++ys)
+        guard (terms==first || length terms==3)
+        pure (terms,left+right+1)
+      _ -> Nothing
+      where go = evaluateSum first env

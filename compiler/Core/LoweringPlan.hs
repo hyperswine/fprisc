@@ -1,10 +1,8 @@
 -- Expression plans consumed by native lowering. Source binders keep their
 -- checked identity; compiler-generated entries may use reserved names.
-module Core.LoweringPlan (Key(..), TE(..), keyName, toCore, substitutePlan) where
+module Core.LoweringPlan (Key(..), TE(..), keyName, substitutePlan) where
 
 import Core.Identity (BinderId(..), Namespace(..))
-import Core.Primitives (entryTickName)
-import Core.Syntax (Core(..))
 import qualified Data.Map.Strict as M
 
 -- A local the lowering bound: a checked binder, or a scrutinee the match
@@ -39,28 +37,6 @@ keyName k = case k of
   KScrut n -> "%typed.scrut." ++ show n
   KField (BinderId (Namespace ns) i) -> "%typed.field." ++ ns ++ "." ++ show i
   KFact s -> s
-
--- the erased form a plan node stands for
-toCore :: TE -> Core
-toCore t = case t of
-  PRef k -> CVar (keyName k)
-  PGlobal g -> CVar g
-  PInt i -> CInt i
-  PBool b -> CMk 1 (if b then 1 else 0) []
-  PApp h as -> foldl CApp (CVar h) (map toCore as)
-  PTick -> CApp (CVar entryTickName) (CInt 0)
-  PIf a b c -> CIf (toCore a) (toCore b) (toCore c)
-  PLet k a b -> CLet (keyName k) (toCore a) (toCore b)
-  PErr m -> CErr m
-  PEqInt a i -> CApp (CApp (CVar "==") (toCore a)) (CInt i)
-  PTag tid var a -> CTagEq tid var (toCore a)
-  PMk tid var fs -> CMk tid var (map toCore fs)
-  PProj i a -> CProj i (toCore a)
-  PStr str -> CStr str
-  PStrEq a str -> CApp (CApp (CVar "==") (toCore a)) (CStr str)
-  PCall f as -> foldl CApp (toCore f) (map toCore as)
-  PLam ks b -> CLam (map keyName ks) (toCore b)
-  PList xs -> foldr (\x rest -> CApp (CApp (CVar "Cons") (toCore x)) rest) (CVar "Nil") xs
 
 -- Simultaneous substitution of plan locals. An inserted expression keeps
 -- its original references. Callers choose whether rebuilding a let folds it.

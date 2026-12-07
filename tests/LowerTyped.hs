@@ -13,6 +13,8 @@ import Core.Opt.ProductParameters (emptyProductParameters, withCheckedKinds)
 import qualified Data.Set as S
 import qualified Core.Opt.Vector.Site as Site
 import qualified Core.LoweringPlan as P
+import Core.LoweringPlan (TE(..),keyName)
+import Core.Primitives (entryTickName)
 import qualified Codegen.Expression as Lower
 import qualified Codegen.LowerTyped as Typed
 import Data.Functor.Identity (Identity(..))
@@ -30,6 +32,33 @@ import Type.Syntax (Type (..), Scheme (..))
 import Control.Monad (unless)
 import Data.Either (isLeft, isRight)
 import qualified Data.Map.Strict as M
+
+-- Independent representation oracle for the production lowering plan.
+planCore r layout f = do
+  Typed.EntryPlan _ params body <- Typed.functionPlan r layout f
+  pure (map (keyName . P.KBinder . fst) params,toCore body)
+
+-- the erased form a plan node stands for
+toCore :: TE -> Core
+toCore t = case t of
+  PRef k -> CVar (keyName k)
+  PGlobal g -> CVar g
+  PInt i -> CInt i
+  PBool b -> CMk 1 (if b then 1 else 0) []
+  PApp h as -> foldl CApp (CVar h) (map toCore as)
+  PTick -> CApp (CVar entryTickName) (CInt 0)
+  PIf a b c -> CIf (toCore a) (toCore b) (toCore c)
+  PLet k a b -> CLet (keyName k) (toCore a) (toCore b)
+  PErr m -> CErr m
+  PEqInt a i -> CApp (CApp (CVar "==") (toCore a)) (CInt i)
+  PTag tid var a -> CTagEq tid var (toCore a)
+  PMk tid var fs -> CMk tid var (map toCore fs)
+  PProj i a -> CProj i (toCore a)
+  PStr str -> CStr str
+  PStrEq a str -> CApp (CApp (CVar "==") (toCore a)) (CStr str)
+  PCall f as -> foldl CApp (toCore f) (map toCore as)
+  PLam ks b -> CLam (map keyName ks) (toCore b)
+  PList xs -> foldr (\x rest -> CApp (CApp (CVar "Cons") (toCore x)) rest) (CVar "Nil") xs
 
 check :: String -> Bool -> IO ()
 check label ok = unless ok (error label)
@@ -108,9 +137,9 @@ main = do
   -- without the normalization it is the erasure as written
   let sameCore (ps, a) b = canonical (ps, a) == canonical (["n"], b)
   check "the normalized plan is the normalized erasure"
-    (either (const False) (`sameCore` normIn (S.singleton "n") pickErased) (Typed.planCore Typed.allRewrites layout pick))
+    (either (const False) (`sameCore` normIn (S.singleton "n") pickErased) (planCore Typed.allRewrites layout pick))
   check "the plain plan is the erasure as written"
-    (either (const False) (`sameCore` pickErased) (Typed.planCore Typed.noRewrites layout pick))
+    (either (const False) (`sameCore` pickErased) (planCore Typed.noRewrites layout pick))
 
   -- say a b = "<" + a + str b + ">" + "!": the plan carries the optimizer's
   -- string building (one call over the pieces, adjacent literals folded)
@@ -124,10 +153,10 @@ main = do
       sayBuilt = app "$strcat4" [CStr "<", CVar "a", CVar "b", CStr ">!"]
       sameSay (ps, a) b = canonical (ps, a) == canonical (["a", "b"], b)
   check "the plan builds a string chain as the optimizer does"
-    (either (const False) (`sameSay` sayBuilt) (Typed.planCore Typed.allRewrites layout say)
+    (either (const False) (`sameSay` sayBuilt) (planCore Typed.allRewrites layout say)
       && buildStringsIn (normIn (S.fromList ["a", "b"]) sayErased) == sayBuilt)
   check "the plain plan keeps the chain"
-    (either (const False) (`sameSay` sayErased) (Typed.planCore Typed.noRewrites layout say))
+    (either (const False) (`sameSay` sayErased) (planCore Typed.noRewrites layout say))
 
   -- flag b = case b of True -> 1; False -> 0 (the last arm is covered: no test)
   let b = binder 2 "b" tBool
@@ -273,14 +302,14 @@ main = do
   check ("pair-free vector access agrees and preserves the read: " ++ show (readErased,readTyped))
     (case (readErased,readTyped) of (Right a,Right b) -> a == b; _ -> False)
   check "a pair-free read cannot escape its binding"
-    (isLeft (Typed.planCore Typed.allRewrites layout (Function "badVector" [handle]
+    (isLeft (planCore Typed.allRewrites layout (Function "badVector" [handle]
       (ex pairTy (VectorReadPair Read.At [int 0] (local handle))))))
   check "vector read with the wrong index arity refuses"
-    (isLeft (Typed.planCore Typed.allRewrites layout (readFn {functionBody=ex tInt (LetPattern pairPat
+    (isLeft (planCore Typed.allRewrites layout (readFn {functionBody=ex tInt (LetPattern pairPat
       (ex pairTy (VectorReadPair Read.At [] (local handle))) (local element))})))
   let builder = Function "vectorBuilder" [] (ex (TFn tInt vecTy)
         (VectorBuild BuildEmpty (ex (TLayout tInt) (LayoutLiteral ""))))
-  check "vector layout and builder plan agree" (case Typed.planCore Typed.allRewrites layout builder of
+  check "vector layout and builder plan agree" (case planCore Typed.allRewrites layout builder of
     Right ([], body) -> body == app (builderRuntimeName BuildEmpty) [CStr ""]
     _ -> False)
 
@@ -378,14 +407,14 @@ main = do
       escapeFn = siteOf (call tInt "observe" [local vT])
       unreadFn = siteOf (int 3)
   check "variant twin: each constructor is the discriminant, its fields and zero padding"
-    (Typed.planCore Typed.noRewrites vLayout twinFn == Right ([key 41, key 40],
+    (planCore Typed.noRewrites vLayout twinFn == Right ([key 41, key 40],
       CIf (CVar (key 40)) (app "$product.pack2" [CMk 1 1 [], CVar (key 41)]) (app "$product.pack2" [CMk 1 0 [], CInt 0])))
   check "variant site: a test reads the discriminant and a field the word after it"
-    (Typed.planCore Typed.noRewrites vLayout lookFn == Right ([key 41],
+    (planCore Typed.noRewrites vLayout lookFn == Right ([key 41],
       CLet (key 42) (app twinName [CVar (key 41), CMk 1 1 []])
         (CIf (CTagEq 1 1 (CProj 0 (CVar (key 42)))) (CLet (key 43) (CProj 1 (CVar (key 42))) (CVar (key 43))) (CInt 0))))
-  check "variant site: a value read whole is refused" (isLeft (Typed.planCore Typed.noRewrites vLayout escapeFn))
-  check "variant site: a local not read keeps its words unread" (isRight (Typed.planCore Typed.noRewrites vLayout unreadFn))
+  check "variant site: a value read whole is refused" (isLeft (planCore Typed.noRewrites vLayout escapeFn))
+  check "variant site: a local not read keeps its words unread" (isRight (planCore Typed.noRewrites vLayout unreadFn))
 
   -- Kernel operands retain their checked identity, including when two
   -- different operations have the same erased representation.
@@ -399,7 +428,7 @@ main = do
         _ -> Nothing
       selected = runIdentity (Site.walkSites select S.empty (P.PApp "Vec.map" [captures,input]))
   check "kernel operands distinguish a source equality call from a pattern test"
-    (P.toCore ordinary == P.toCore patternTest &&
+    (toCore ordinary == toCore patternTest &&
      selected == P.PApp "$vkernel:pick" [ordinary,patternTest,input])
   let tVec = TAp (TC "Vector") tInt
       vv = binder 50 "v" tVec
@@ -423,7 +452,7 @@ main = do
   check "kernel selection sees a function parameter used as a capture"
     (agrees (withSites (\bound e -> if S.member vecKey bound then sites bound e else Nothing)) reference)
   check "kernel sites: without them the plan keeps the vector operations"
-    (fmap snd (Typed.planCore Typed.allRewrites layout scale) == Right (app "Vec.map" [CVar "double", app "Vec.map" [CVar "inc", CVar vecKey]]))
+    (fmap snd (planCore Typed.allRewrites layout scale) == Right (app "Vec.map" [CVar "double", app "Vec.map" [CVar "inc", CVar vecKey]]))
   -- The template supplies eligibility information. Its owner's builder supplies
   -- the native callback, even when the owner emits in a different artifact.
   let caller = scale {functionBody = mapOf "inc" (local vv)}
