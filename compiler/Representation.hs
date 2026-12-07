@@ -26,6 +26,7 @@ module Representation
     representWithStorage,
     representWithEvidence,
     representWithProductEvidence,
+    representWithProductLayouts,
     RepresentationResult,
     Kind (..),
     primitiveShape,
@@ -391,7 +392,13 @@ type RepresentationResult = (Prog, M.Map Core Kind, M.Map String [Kind], S.Set C
 
 representWithProductEvidence :: Int -> M.Map String Rep -> LayoutTable -> Bool -> S.Set String -> M.Map String CallSignature -> Prog ->
   Either String (RepresentationResult, ProductEvidence)
-representWithProductEvidence capacity evidence layouts typeSpec pinned declarations input = do
+representWithProductEvidence capacity evidence layouts =
+  representWithProductLayouts (productLayouts capacity layouts) evidence layouts
+
+-- The owning unit also consults these shapes when exposing constructors.
+representWithProductLayouts :: M.Map String ProductShape -> M.Map String Rep -> LayoutTable -> Bool -> S.Set String -> M.Map String CallSignature -> Prog ->
+  Either String (RepresentationResult, ProductEvidence)
+representWithProductLayouts shapes evidence layouts typeSpec pinned declarations input = do
   mapM_ (layoutKind layouts) (M.keys layouts)
   evalStateT work (St 0 M.empty M.empty M.empty M.empty [] M.empty M.empty M.empty M.empty S.empty S.empty [] [] layouts M.empty M.empty M.empty)
   where
@@ -498,10 +505,9 @@ representWithProductEvidence capacity evidence layouts typeSpec pinned declarati
     -- Inference-instance ids merely connect solved occurrences to their
     -- checked definitions. They never determine eligibility or ABI shape.
     productEvidence signatures
-      | capacity < 1 = pure emptyProductEvidence
+      | M.null shapes = pure emptyProductEvidence
       | otherwise = do
           instances <- gets layoutInstances
-          let shapes=productLayouts (min 8 capacity) layouts
           entries <- fmap concat $ forM (M.toList instances) $ \(key,ty) ->
             case M.lookup key shapes of
               Nothing -> pure []

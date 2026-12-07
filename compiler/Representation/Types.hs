@@ -1,7 +1,7 @@
 -- ARC representation contracts. Characters appear only in the runtime's
 -- existing constructor-layout serialization, never as compiler type tags.
 module Representation.Types
-  (Kind(..),Rep(..),LayoutDef(..),layoutParts,scalarLayout,layoutKind,LayoutTable,
+  (Kind(..),Rep(..),LayoutDef(..),layoutParts,layoutReferences,scalarLayout,layoutKind,LayoutTable,
    ProductShape(..),ProductField(..),productParts,productOwners,productFields,productFieldWidth,
    ProductEvidence(..),emptyProductEvidence,productLayout,productLayouts,
    CallSignature(..),signatureParts,ShapeType(..),PrimitiveShape(..),kindTag) where
@@ -20,6 +20,9 @@ layoutParts (LayoutDef tid variants)=(tid,variants)
 layoutParts (ScalarLayoutDef tid variant payload)=(tid,M.singleton variant [Just payload])
 scalarLayout (ScalarLayoutDef _ variant payload)=Just (variant,payload)
 scalarLayout _=Nothing
+layoutReferences :: LayoutDef -> [String]
+layoutReferences def = [key | fields <- M.elems (snd (layoutParts def)), Just (LayoutRep key) <- fields]
+
 type LayoutTable = M.Map String LayoutDef
 -- A value ABI, separate from the nominal heap layout. Only complete checked
 -- single-constructor definitions qualify. Owned fields keep individual references;
@@ -58,12 +61,13 @@ productLayout capacity table key=M.lookup key (productLayouts capacity table)
 -- Memoize the finite acyclic expansion; each chosen packet has at most eight
 -- leaves. An over-wide expansion keeps the original immediate-field packet.
 productLayouts :: Int -> LayoutTable -> M.Map String ProductShape
-productLayouts capacity table=M.mapMaybe id choices
+productLayouts capacity table
+  | capacity < 1 = M.empty
+  | otherwise = M.mapMaybe id choices
   where
     limit=min 8 capacity
-    references def=[key | Just (LayoutRep key)<-concat (M.elems (snd (layoutParts def)))]
     recursive=S.fromList (concat [keys | CyclicSCC keys<-stronglyConnComp
-      [(key,key,references def) | (key,def)<-M.toList table]])
+      [(key,key,layoutReferences def) | (key,def)<-M.toList table]])
     choices=L.map choose table
     choose def=case def of
       LayoutDef tid variants -> case M.toList variants of

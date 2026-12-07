@@ -164,3 +164,19 @@ fixture with a sum beyond the immediate integer range returned
   Static-arena heap refusals and the RV64 four-step sequence still passed.
 * One cold AArch64 compile of pos1 allocated 69.81 GB versus 69.77 GB
   previously. Sampled maximum residency was 623 MB versus 607 MB.
+
+## Shared ARC layout evidence
+
+Constructor exposure and ownership representation inference now consume one
+product layout table per unit. Uniform export admission and wrapper generation
+share the reachable layout definitions for each requested root. Generic call
+conversion uses the same traversal. A recursive layout with a shared child
+has one descriptor per reachable key in canonical order. A missing child or
+unknown field keeps the original entry convention.
+
+RepresentationSpecialization covers all three cases. KernelIR, SelectedIR,
+LowerTyped, Placement, NativeStack and all 32 native conformance cases passed.
+The RV64 ownership fixture passed ARC_CHECK on a 16 KiB heap. With the reviewed
+fingerprints for Placement and Protocol, the four-step static-arena sequence
+again returned 9 with its 624-byte heap and 448-byte stack. Its loadable bytes
+matched the preceding build.

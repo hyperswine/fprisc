@@ -243,6 +243,18 @@ uniformEntries = do
   check "an already managed aggregate needs no conversion graph or copying"
     ("$uniform.boxManaged" `isInfixOf` show managedProg && not ("boxAggregate" `isInfixOf` show managedProg))
 
+  let child=Just (LayoutRep "child")
+      root=LayoutDef 2 (M.singleton 0 [child,child])
+      testLayouts childDefs=Uniform.entriesWithLayouts (M.insert "word-list" root childDefs)
+        (S.singleton "identity") aggregateDecl aggregate
+      incomplete=[M.empty,M.singleton "child" (LayoutDef 3 (M.singleton 0 [Just listRep,Nothing]))]
+  check "missing or unknown fields beyond a shared recursive edge keep the original entry"
+    (all ((==Right (aggregateDecl,aggregate)) . testLayouts) incomplete)
+  let recursive=M.singleton "child" (LayoutDef 3 (M.singleton 0 [Just listRep,Just (ScalarRep RawWord)]))
+      (_,shared)=right (testLayouts recursive)
+  check "a shared child with a back edge is serialized once in canonical key order"
+    ("U1 6 2 3 1 0 2 6 1 2 1 0 2 5 5" `isInfixOf` show (shared M.! "identity"))
+
 uniformCalls = do
   let generic=ClosedSignature [Just UniformRep] (Just UniformRep)
       identity=("identity",(["x"],CVar "x"))

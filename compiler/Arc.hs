@@ -22,7 +22,7 @@ import Control.Monad (unless)
 import qualified Data.Map.Strict as M
 import qualified Data.Set as S
 import Interrupt (checkInterruptWithProducts, checkRawUnitWithProducts, checkLoweredProducts, rawRoots)
-import Representation (representWithProductEvidence)
+import Representation (representWithProductLayouts)
 import qualified Arc.Products as Products
 import qualified Arc.Uniform as Uniform
 import Representation.Types
@@ -179,13 +179,14 @@ data UnitMode = OwnedUnit | RawUnit deriving Eq
 
 lowerUnit :: UnitMode -> Int -> M.Map String Rep -> LayoutTable -> Bool -> S.Set String -> M.Map String CallSignature -> M.Map String Int -> Prog -> Either String (Prog, [(String,String)])
 lowerUnit mode capacity evidence layouts typeSpec pinned declarations _external input = do
-  let exposed = exposeConstructors capacity evidence layouts input
+  let shapes = productLayouts capacity layouts
+      exposed = exposeConstructors shapes evidence layouts input
       instrument = mode == OwnedUnit
   (signatures, entries) <- case mode of
     OwnedUnit -> Uniform.entriesWithLayouts layouts pinned declarations exposed
     RawUnit -> pure (declarations, exposed)
   ((prog,ann,paramKinds,immortals,immortalArgs,scalars,decls),products) <-
-    representWithProductEvidence capacity evidence layouts typeSpec pinned signatures entries
+    representWithProductLayouts shapes evidence layouts typeSpec pinned signatures entries
   let values = productValues products
   case mode of
     OwnedUnit -> checkInterruptWithProducts scalars values prog
@@ -203,11 +204,11 @@ lowerUnit mode capacity evidence layouts typeSpec pinned declarations _external 
 -- exact constructor bodies. No effect, entry tick or boundary adapter is
 -- copied or dropped. The checked definition establishes eligible nominal ids;
 -- the solver still selects each instantiated layout (including boxed ones).
-exposeConstructors :: Int -> M.Map String Rep -> LayoutTable -> Prog -> Prog
-exposeConstructors capacity evidence layouts input=M.map (\(ps,b)->(ps,walk (S.fromList ps) b)) input
+exposeConstructors :: M.Map String ProductShape -> M.Map String Rep -> LayoutTable -> Prog -> Prog
+exposeConstructors shapes evidence layouts input=M.map (\(ps,b)->(ps,walk (S.fromList ps) b)) input
   where
     eligible=S.fromList ([(tid,v) | ScalarLayoutDef tid v _<-M.elems layouts]
-      ++ [(tid,v) | shape<-M.elems (productLayouts capacity layouts),let (tid,v,_)=productParts shape])
+      ++ [(tid,v) | shape<-M.elems shapes,let (tid,v,_)=productParts shape])
     stubs=M.mapMaybe (\(ps,b)->case strip b of
       CMk tid v fs | S.member (tid,v) eligible,map strip fs==map CVar ps->Just (tid,v,length ps)
       _->Nothing) input
