@@ -404,10 +404,10 @@ inferERaw ctx e0 = case e0 of
         (tr, rhs') <- inferE c rhs
         (tp, benv, pat) <- inferPattern (icCons c) p
         unify "let pattern" tp tr
-        -- a refutable pattern traps at run time when it misses: a warning
-        -- in 0.18, an error before the 1.0 freeze (v1.0 goal amendment §1.9)
+        -- a refutable pattern would trap at run time when it misses, so it
+        -- is an error from 1.0 (v1.0 goal amendment §1.9; a warning in 0.18)
         forM_ (refutableBinding (siblingsOf (conTable (icCons c))) p) $ \(shown, missed) ->
-          warnCode Diag.CoverageError
+          reportCode Diag.CoverageError
             ("refutable pattern in a binding: " ++ shown ++ " -- it does not match " ++ missed
               ++ "; write a case with an arm for it: case ... of " ++ shown ++ " -> ... | " ++ missed ++ " -> ...")
         restCtx <- extendScoped Evidence.PatternBinding benv c
