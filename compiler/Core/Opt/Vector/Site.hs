@@ -40,8 +40,23 @@ instance Site TE where
       atom _ = Other
   zeroCapture = PInt 0
   kernelCall = PApp
-  children go bound = traversePlanChildren under
-    where under keys = go (foldr (S.insert . keyName) bound keys)
+  children go bound e = case planSpine e [] of
+    (headExpr, args) | Just name <- headName headExpr, Just arity <- kernelArity name,
+                       (prefix,rest) <- splitAt arity args, not (null rest) -> do
+      -- A named application is curried. Its saturated prefix can be a site
+      -- even when the caller immediately applies the result again.
+      selected <- go bound (apply headExpr prefix)
+      apply selected <$> traverse (go bound) rest
+    _ -> traversePlanChildren under e
+    where
+      under keys = go (foldr (S.insert . keyName) bound keys)
+      headName (PGlobal name) = Just name
+      headName (PRef k) = Just (keyName k)
+      headName _ = Nothing
+      apply (PGlobal h) args = PApp h args
+      apply (PApp h xs) args = PApp h (xs ++ args)
+      apply (PCall f xs) args = PCall f (xs ++ args)
+      apply f args = PCall f args
 
 
 kernelArity :: Name -> Maybe Int

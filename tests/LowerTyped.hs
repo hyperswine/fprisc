@@ -22,7 +22,7 @@ import Data.Functor.Identity (Identity(..))
 import Core.Identity (BinderId (..), Namespace (..))
 import qualified Core.Region.Syntax as R
 import Core.Syntax (Core (..))
-import Core.Opt.Normalize (normIn)
+import Core.Opt.Normalize (normIn, normalizePlan)
 import Core.Opt.Pipeline (buildStringsIn)
 import Control.Exception (ErrorCall (..), evaluate, try)
 import Data.List (isInfixOf)
@@ -127,6 +127,9 @@ main = do
   check "sibling binders cannot duplicate global evaluation" (normIn S.empty siblings == siblings)
   let captured = CLet "v" (CVar "arg") (CLam ["arg"] (CVar "v"))
   check "alias substitution avoids capture under a lambda" (normIn (S.singleton "arg") captured == captured)
+  let ownership = P.ownershipExpression (S.singleton "arg")
+  check "normalizing an ownership plan preserves a captured outer parameter"
+    (normalizePlan (ownership captured) == ownership captured)
   check "a lexical parameter is safe to duplicate"
     (normIn (S.singleton "clock") globalAlias == twice (CVar "clock"))
   -- fib n = if n < 2 then n else fib (n - 1) + fib (n - 2)
@@ -455,6 +458,9 @@ main = do
   check "kernel operands distinguish a source equality call from a pattern test"
     (toCore ordinary == toCore patternTest &&
      selected == P.PApp "$vkernel:pick" [ordinary,patternTest,input])
+  check "an overapplied map rewrites its saturated prefix and retains the final argument"
+    (runIdentity (Site.walkSites select S.empty (P.PApp "Vec.map" [captures,input,P.PInt 7])) ==
+      P.PApp "$vkernel:pick" [ordinary,patternTest,input,P.PInt 7])
   let tVec = TAp (TC "Vector") tInt
       vv = binder 50 "v" tVec
       vecKey = "%typed.binder.test.50"

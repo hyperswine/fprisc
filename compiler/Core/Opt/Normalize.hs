@@ -51,9 +51,17 @@ normalizePlan :: TE -> TE
 normalizePlan = normalize planSyntax S.empty
 
 planSyntax :: LetSyntax Key TE
-planSyntax = LetSyntax view PLet PIf PTag traversePlanChildren planOccurs (\_ _ _ -> True)
+planSyntax = LetSyntax view PLet PIf PTag traversePlanChildren free alias
   where
-    -- Checked plan references already carry resolved binder identities.
+    -- Source binders have distinct identities. Ownership locals and other
+    -- named keys can shadow one another, so moving an alias must avoid capture.
+    alias _ k@(KFact _) body = not (rebinds k body)
+    alias _ _ _ = True
+    rebinds k = getAny . getConst . traversePlanChildren
+      (\ks e -> Const (Any (k `elem` ks || rebinds k e)))
+    free k (PRef v) = k == v
+    free k e = getAny (getConst (traversePlanChildren
+      (\ks x -> Const (Any (k `notElem` ks && free k x))) e))
     view = \case
       PLet k a b -> Let k a b
       PIf c t f -> Branch c t f

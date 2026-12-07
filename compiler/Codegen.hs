@@ -30,7 +30,7 @@ import Codegen.IR (Program, Fn (..), Block (..), Instr (..), Op (OFunValue), Wid
 import qualified Codegen.NativeData as NativeData
 import qualified Codegen.Kernel as K
 import Codegen.Kernel.Row (mapCalls)
-import Codegen.Expression (lowerProgram, Prim (..))
+import Codegen.Expression (Prim (..))
 import qualified Codegen.Simplify as Simplify
 import Codegen.InlineCalls (InlinePolicy(..), inlineSummaries)
 import Codegen.Summary (Summary, summarize, carry, summaryFn)
@@ -52,7 +52,7 @@ import Core.Syntax (Core (..), Prog, freeVars)
 import Core.Syntax (productMarker)
 import Core.Syntax
 import Core.Primitives (corePrims, primArities, entryTickName)
-import Core.Opt.Normalize (normIn, indexedMemory, indexedPlan)
+import Core.Opt.Normalize (normalizePlan, indexedPlan)
 import Core.Opt.Vector
 import qualified Core.Opt.Vector.Site as Site
 import Core.Opt.Vector.Plan
@@ -360,70 +360,64 @@ nativeSelect plans placed tgt spec nm products ext exps callbacks emitted =
     -- representation selection) or an IR test's, lowered by the shared
     -- emission core.
     prog = callbackSource callbacks
-    lowerCore defs = lowerProgram (tgtPolicy tgt) lookupProg defs ext (M.union kernelPrims (foreignEntries tgt))
-    checkedBodies = Cache.evalState (M.traverseWithKey build (M.restrictKeys (fromMaybe M.empty plans) (M.keysSet emitted))) M.empty
+    inputs = case plans of
+      Just owners -> M.restrictKeys owners (M.keysSet emitted)
+      Nothing -> M.mapWithKey prepareOwnership emitted
+    prepareOwnership n (ps,_) = Right (prepareCallback (tgtPolicy tgt) lookupProg ext n (ps,ownerBody n))
+    ownerBody n = case definitionOf callbacks n of
+      Just (_,body) -> body
+      Nothing -> error ("typed-ir: missing ownership plan for " ++ n)
+    inventory = Cache.evalState (M.traverseWithKey build inputs) M.empty
     build n prepared = case prepared of
       Left why -> error ("typed-ir: " ++ n ++ ": " ++ why)
       Right body -> runWriterT (visitKernels (selectSite n) body)
-    typed = M.mapWithKey lowerChecked checkedBodies
-    lowerChecked n (body,_) = case lowerPrepared (if indexed then rewritePrepared (indexedPlan knownGlobals) body else body) (M.union kernelPrims (foreignEntries tgt)) of
-      Left why -> error ("typed-ir: " ++ n ++ ": " ++ why)
-      Right fn -> fn
-    authoritative = M.keysSet (M.filterWithKey standing typed) `S.union` variantFns
+    ready = ML.map (rewrite . fst) inventory
+    results = M.map (\body -> lowerPrepared body (M.union kernelPrims (foreignEntries tgt))) ready
+    rewrite
+      | tgtArc tgt, Nothing <- plans = rewritePrepared (const normalizePlan)
+      | indexed = rewritePrepared (indexedPlan knownGlobals)
+      | otherwise = id
+    authoritative = case plans of
+      Just _ -> (M.keysSet inputs `S.difference` placed) `S.union` variantFns
+      Nothing -> S.empty
     -- Variant returns are made on typed Core (Core.Typed.VariantReturns) and
     -- written only by the typed lowering: a twin's erased body still builds
     -- its constructors, and a site's erased body reads a cell. A twin, or a
     -- function that calls one, is emitted from its typed lowering, and has
     -- to have one.
-    variantFns = M.keysSet (M.filterWithKey (\n (_, b) -> isVariantTwin n || any isVariantTwin (freeVars b)) eligible)
-    variantMissing = [n | n <- S.toList variantFns, M.notMember n typed]
-    -- Region placement must be accounted for, and the selected body must
-    -- match the kernel rewrite.
-    standing n _ = S.notMember n placed
+    variantFns = M.keysSet (M.filterWithKey (\n (_, b) -> isVariantTwin n || any isVariantTwin (freeVars b)) emitted)
+    variantMissing = [n | n <- S.toList variantFns, maybe True (M.notMember n) plans]
     chooseKernel local expr = vectorPlanner (tgtFusion tgt) (checkedKinds prog products) columns callbacks local expr
     columns name index shape = case M.lookup name prog of
       Just (params,_) -> parameterColumnKinds products name params index shape
       Nothing -> M.empty
     supported plan = (tgtW tgt == 8 && tgtFloatInline tgt) || not (specUsesFloat callbacks plan)
-    unplanned = M.keys (M.withoutKeys eligible authoritative)
+    unplanned = M.keys (M.withoutKeys emitted authoritative)
     (lowered0, loweringFailures)
       | not (null variantMissing) = error ("typed-ir: variant returns without a typed lowering: " ++ intercalate ", " variantMissing)
-      | Nothing <- plans = lowerCore eligible
+      | Nothing <- plans = (M.mapMaybe admitted results, [(n,r) | (n,Left r) <- M.toList results])
       | not (null unplanned) = error ("typed-ir: no typed lowering stands for: " ++ intercalate ", " unplanned)
-      | otherwise = (M.restrictKeys typed authoritative, [])
+      | otherwise = (M.mapWithKey require (M.restrictKeys results authoritative), [])
+    admitted = either (const Nothing) Just
+    require n = either (\why -> error ("typed-ir: " ++ n ++ ": " ++ why)) id
     typedUse = TypedUse
       { tuTyped = S.toAscList (authoritative `S.difference` variantFns),
         tuVariant = S.toAscList variantFns,
-        tuCore = maybe (M.keys eligible) (const []) plans,
+        tuCore = maybe (M.keys emitted) (const []) plans,
         tuRefused = loweringFailures }
-    -- The same Core equivalences the ownership-aware generator uses,
-    -- before typed lowering. In particular a nullary constructor remains
-    -- an immortal object, while effectful nullary definitions remain calls.
-    normalizedArc (ps,b) = (ps,normIn (S.fromList ps) b)
-    lookupProg = if tgtArc tgt then M.map normalizedArc prog else prog
-    -- The direct backend must not silently replace an enabled specialized
-    -- column loop with generic per-element apply.  A specialisation site is
-    -- rewritten into a native kernel call using the generated-code ABI.
-    -- Both callers and kernels lower independently to typed CFGs;
-    -- (docs/2026-10-22-TYPED-IR-KERNELS.md).  Uses the shared planner gates.
-    coreBodies = Cache.evalState (M.traverseWithKey inventory emitted) M.empty
-    inventory owner (ps,b) = do
-      (body,reports) <- runWriterT (Site.walkSites (selectSite owner) (S.fromList ps) b)
-      pure ((ps,body),reports)
-    (sourceDefs, reports) = case plans of
-      Nothing -> (M.map fst coreBodies,M.map snd coreBodies)
-      Just _ -> (emitted,M.map snd checkedBodies)
+    -- Callee lookup inspects bodies only for nullary constructor constants.
+    -- Read their emitted plan, or the normalized home plan for an import.
+    lookupProg = if tgtArc tgt then ML.mapWithKey constant prog else prog
+    constant n def@([],_) = case maybe (normalizePlan (ownerBody n)) (snd . preparedExpression) (M.lookup n ready) of
+      PMk t v [] -> ([],CMk t v [])
+      PBool b -> ([],CMk 1 (fromEnum b) [])
+      _ -> def
+    constant _ def = def
+    reports = M.map snd inventory
     sitesByOwner = M.map fst reports
     declineNotes = concatMap snd (M.elems reports)
-    eligible = case plans of
-      Nothing -> M.map prepare sourceDefs
-      Just _ -> sourceDefs
     indexed = tgtIndexedMemory tgt && not (tgtFuel tgt || tgtArc tgt)
     knownGlobals = M.keysSet prog `S.union` M.keysSet ext
-    prepare def@(ps,b)
-      | tgtArc tgt = normalizedArc def
-      | otherwise = (ps, if indexed
-          then indexedMemory knownGlobals (S.fromList ps) b else b)
     failures = loweringFailures
     kernelPrims = M.fromList [(kernelName sym, Prim arity (Just sym) Nothing) | sites <- M.elems sitesByOwner, (sym,_,arity) <- sites]
     kernelsOf accepted = M.toList (M.fromList [(sym,plan) | (n, sites) <- M.toList sitesByOwner, M.member n accepted, (sym,plan,_) <- sites])
@@ -439,7 +433,7 @@ nativeSelect plans placed tgt spec nm products ext exps callbacks emitted =
       pure (if index == 0 then base else base ++ "__variant_" ++ show index)
     kernelName sym = "$vkernel:" ++ sym
     -- every site, innermost arguments first, in source evaluation order
-    selectSite :: Site.Site e => String -> S.Set String -> e -> KernelInventory (Maybe (KernelInventory String,[e]))
+    selectSite :: String -> S.Set String -> TE -> KernelInventory (Maybe (KernelInventory String,[TE]))
     selectSite owner bound e = do
       candidate <- lift (chooseKernel (`S.member` bound) e)
       case candidate of
