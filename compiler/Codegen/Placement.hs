@@ -26,7 +26,7 @@
 -- Core.Typed.VariantReturns) are one function answering two ways. A
 -- recursive call the twins pass redirects goes from the function to its
 -- twin, so a call of the twin is a call of the function itself here.
-module Codegen.Placement (entryObligations, fuelTick, placeTicks, placeTicksWith, tickBodyBound) where
+module Codegen.Placement (EntryChecks(..), entryChecks, checkOps, entryObligations, fuelTick, placeTicks, placeTicksWith, tickBodyBound) where
 
 import Codegen.ControlFlow
 import Codegen.Summary
@@ -39,8 +39,22 @@ import qualified Data.Set as S
 
 -- Frame layout may discharge a shallow entry later. At CFG construction
 -- ordinary functions and generated kernels owe the same ordered checks.
+data EntryChecks = StackAndFuel | StackOnly | FuelOnly deriving (Eq,Ord,Show)
+
+entryChecks :: Policy -> Maybe EntryChecks
+entryChecks policy = case (polStackCheck policy /= StackStatic, polFuel policy) of
+  (True, True) -> Just StackAndFuel
+  (True, False) -> Just StackOnly
+  (False, True) -> Just FuelOnly
+  (False, False) -> Nothing
+
+checkOps :: EntryChecks -> [Op]
+checkOps StackAndFuel = [OStackCheck, OSafepoint]
+checkOps StackOnly = [OStackCheck]
+checkOps FuelOnly = [OSafepoint]
+
 entryObligations :: Policy -> [Op]
-entryObligations policy = [OStackCheck | polStackCheck policy /= StackStatic] ++ fuelTick policy
+entryObligations = maybe [] checkOps . entryChecks
 
 fuelTick :: Policy -> [Op]
 fuelTick policy = [OSafepoint | polFuel policy]

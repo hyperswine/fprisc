@@ -69,7 +69,8 @@ callback name args = value TVal (OCall (Callee name (Generated (callbackSymbol n
 finishKernel :: Policy -> Program -> String -> Int -> ([VId] -> B ()) -> Either String Fn
 finishKernel policy callbacks symbol arity build = do
   let params = [(VId i,TVal) | i <- [0..arity-1]]
-      Build _ _ _ _ _ blocks = execState (build (map fst params)) (Build arity 1 (BId 0) params [] [])
+      body = mapM_ effect (entryObligations policy) >> build (map fst params)
+      Build _ _ _ _ _ blocks = execState body (Build arity 1 (BId 0) params [] [])
       kernel = Fn ("$vkernel:" ++ symbol) (map (('a':) . show) [0..arity-1]) TVal (BId 0) (reverse blocks)
       small fn = sum (map (length . bInstrs) (fnBlocks fn)) <= 80
       candidates = M.filter small callbacks
@@ -94,7 +95,6 @@ lowerCheckedKernel plan = finishKernel policy callbacks (kernelSymbol k) (length
     w = if policyWidth policy == W32 then 4 else 8
     elemTy = if kernelElement k == KI then TInt else TVal
     build args = do
-      mapM_ effect (entryObligations policy)
       fallback <- label
       -- Integer captures/accumulator have runtime guards; float captures
       -- rely on the checked callback signature.
@@ -296,7 +296,6 @@ lowerCheckedRecord plan = finishKernel policy callbacks (recordSymbol k) argc bu
       if ty == KI then load TInt cursor 0 >>= value TVal . OTag
                   else load TVal cursor 0
     build args = do
-      mapM_ effect (entryObligations policy)
       fallback <- label
       let vec = last args
           capCount = length (recordCaptures k)
@@ -433,7 +432,6 @@ lowerCheckedMapAs plan = finishKernel policy M.empty (mapAsSymbol k) (mapAsCaptu
     w = if policyWidth policy == W32 then 4 else 8
     hal name arity = Callee name (Foreign ("fpr_g_" ++ mangleName name ++ "_call" ++ show arity)) (replicate arity TVal) TVal
     build args = do
-      mapM_ effect (entryObligations policy)
       fallback <- label
       let caps = init args; vec = last args
       -- an Int (1), boxed (2) or float (4) column; a record vector goes generic

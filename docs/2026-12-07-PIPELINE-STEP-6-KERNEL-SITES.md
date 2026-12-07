@@ -149,3 +149,17 @@ QEMU ran 700 scalar cases, a division-by-zero trap and 1,500 record cases.
 The record oracle checks simultaneous updates, captured callbacks and opaque
 unread cells across 9-, 64- and 300-column filters. Record projection itself
 still constructs specialised callback bodies before this shared inliner runs.
+
+## Native emission of shared callbacks
+
+Each compilation unit emits a private callback once for each distinct converted
+CFG. The key includes the converted calls themselves, since closure membership
+can change a local call to a private generated call. Each kernel still checks
+the resource reports of its own dependencies and reports its own refusals.
+Generated kernels now add their entry obligations in the common kernel builder.
+Placement and selection use the same ordered entry-check plan.
+
+Compared with `72bbdee6`, seven fixtures on x86-64, AArch64, RV64, RV32 and
+QOS Portable qa64mac produced 30 byte-identical assembly results (including
+imported units) and five matching linear-send refusals. The comparison also
+checked kernel selection diagnostics.

@@ -725,37 +725,43 @@ typedRecordPlan tgt sym p
 
 emitSpecs :: Target -> Bool -> M.Map String Int -> SymbolPolicy -> Prog -> Maybe (M.Map String FunctionBuilder) -> Program -> [(String,SpecPlan)] -> ([NativeFn],[(String,String)],[String])
 emitSpecs tgt rvv ext exps prog typed selected requested =
-  let native pair@(sym,p) = case tgtNative tgt of
-        Just nm | Just backend <- nmBackend nm -> do
-          (builder, extra, roots) <- case spOp p of
-           LayoutMap layout -> pure (const (K.lowerMapAsKernel (tgtPolicy tgt) (K.MapAsKernel sym (spFn p) (spCaps p) layout)), M.empty, [])
-           _ -> if isJust (spSoa p) || isJust (spMv p)
-            then do
-              (kernel,defs) <- typedRecordPlan tgt sym p
-              pure (\callbacks -> K.lowerRecordKernel (tgtPolicy tgt) callbacks kernel, defs, M.keys defs)
-            else do
-              kernel0 <- typedKernelPlan sym p
-              let kernel = kernel0 {K.kernelSimd = simdPlan tgt prog p,
-                                    K.kernelRvvSum = rvv && spRvv p == Just RvvFoldSum && spScalar p && spCaps p == 0}
-              pure (\callbacks -> K.lowerKernel (tgtPolicy tgt)
-                      (if isJust (pipelineOf p) && not (tgtPipelineInline tgt) then M.empty else callbacks) kernel,
-                    M.empty, [f | K.Stage _ f _ <- K.kernelStages kernel])
-          let names = spClosure p <> S.fromList roots
-              -- Record duals are new functions over column arguments. Only
-              -- these planner-generated bodies need lowering at this site.
-              dual n = lowerFn (tgtPolicy tgt) M.empty (M.union extra prog) ext (foreignEntries tgt) n
-          duals <- M.traverseWithKey dual extra
-          ordinary <- traverse id (M.restrictKeys callbackBodies (names `S.difference` M.keysSet extra))
-          let callbacks = K.kernelCallbacks (M.union duals ordinary)
-          fn <- builder callbacks
-          -- These implementations are only called inside this artifact.
-          -- Different units may specialize the same home callback; exporting
-          -- their kernel copies would collide without representing PAP values.
-          nfs <- mapM (\f -> emitNative tgt nm exps backend f) (fn : M.elems callbacks)
-          if polFuel (tgtPolicy tgt) && any ((== Nothing) . rSegMax . nfReport) nfs
-            then Left "native-insns-v1 is UNBOUNDED"
-            else Right nfs
-        _ -> Left "typed backend unavailable"
+  let prepare (sym,p) = do
+        (builder, extra, roots) <- case spOp p of
+         LayoutMap layout -> pure (const (K.lowerMapAsKernel (tgtPolicy tgt) (K.MapAsKernel sym (spFn p) (spCaps p) layout)), M.empty, [])
+         _ -> if isJust (spSoa p) || isJust (spMv p)
+          then do
+            (kernel,defs) <- typedRecordPlan tgt sym p
+            pure (\callbacks -> K.lowerRecordKernel (tgtPolicy tgt) callbacks kernel, defs, M.keys defs)
+          else do
+            kernel0 <- typedKernelPlan sym p
+            let kernel = kernel0 {K.kernelSimd = simdPlan tgt prog p,
+                                  K.kernelRvvSum = rvv && spRvv p == Just RvvFoldSum && spScalar p && spCaps p == 0}
+            pure (\callbacks -> K.lowerKernel (tgtPolicy tgt)
+                    (if isJust (pipelineOf p) && not (tgtPipelineInline tgt) then M.empty else callbacks) kernel,
+                  M.empty, [f | K.Stage _ f _ <- K.kernelStages kernel])
+        let names = spClosure p <> S.fromList roots
+            -- Record duals are new functions over column arguments. Only
+            -- these planner-generated bodies need lowering at this site.
+            dual n = lowerFn (tgtPolicy tgt) M.empty (M.union extra prog) ext (foreignEntries tgt) n
+        duals <- M.traverseWithKey dual extra
+        ordinary <- traverse id (M.restrictKeys callbackBodies (names `S.difference` M.keysSet extra))
+        let callbacks = K.kernelCallbacks (M.union duals ordinary)
+        fn <- builder callbacks
+        pure (fn,M.elems callbacks)
+      prepared = [(pair,prepare pair) | pair <- requested]
+      nativeResults nm backend =
+        let emit = emitNative tgt nm exps backend
+            -- Private calls can be rewritten differently in different closures.
+            -- Share emission by the complete converted CFG within this target.
+            callbacks = ML.fromSet emit (S.fromList [cb | (_,Right (_,cbs)) <- prepared, cb <- cbs])
+            finish (fn,cbs) = do
+              kernel <- emit fn
+              private <- traverse (callbacks ML.!) cbs
+              let nfs = kernel : private
+              if polFuel (tgtPolicy tgt) && any ((== Nothing) . rSegMax . nfReport) nfs
+                then Left "native-insns-v1 is UNBOUNDED"
+                else Right nfs
+         in [(pair,plan >>= finish) | (pair,plan) <- prepared]
       -- A callback shared by several kernels has one original CFG. Imported
       -- and elided definitions acquire it on demand from their checked owner.
       callbackBodies = M.union (M.map Right selected) (ML.mapWithKey external prog)
@@ -764,7 +770,9 @@ emitSpecs tgt rvv ext exps prog typed selected requested =
           Just make -> make (planRewrites tgt) >>= flip lowerPrepared (foreignEntries tgt)
           Nothing -> Left ("missing typed kernel callback: " ++ n)
         Nothing -> lowerFn (tgtPolicy tgt) M.empty prog ext (foreignEntries tgt) n def
-      results = [(pair,native pair) | pair <- requested]
+      results = case tgtNative tgt of
+        Just nm | Just backend <- nmBackend nm -> nativeResults nm backend
+        _ -> [(pair,Left "typed backend unavailable") | pair <- requested]
       errors = [sym ++ ": " ++ e | ((sym,_),Left e) <- results, "compiler error:" `isPrefixOf` e]
       natives = M.elems (M.fromList [(nfName nf,nf) | (_,Right nfs) <- results, nf <- nfs])
       -- the planned raw-word kinds, so a test can see which signature won

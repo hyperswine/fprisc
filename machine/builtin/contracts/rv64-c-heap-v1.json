@@ -18,8 +18,8 @@
     "compiler/Codegen/Target/RV.hs": "c6856744d1d6a156ac0c4eb395e6ace6138e0f68d6b84833ff1b1eec3258b711",
     "compiler/Codegen/Target/RV/ScalarAdapters.hs": "03238b7b89c9bb0e1fbc52d2adff57ec72a4b4edfe7c1f20928d8875f79d03dc",
     "compiler/Codegen/Target/Select.hs": "16a59c6803ab4a17189ba23efda70778c194b7b897a22b1602f192b225d43397",
-    "compiler/Codegen/Protocol.hs": "559f7d809856983420e76b2bd1ca6283d137a820f2e63047be67aff82336b91c",
+    "compiler/Codegen/Protocol.hs": "fa280d04f8fe5ca25799a0a7cdd141b21c9d9fd08bfb93ab68cc551f0b8486a4",
     "compiler/Codegen/ControlFlow.hs": "1c8d0ce33128ba76979886fe6083d767257424573fec70b531ea54bb9a3a73bd",
-    "compiler/Codegen/Placement.hs": "6994213ee91ac7818daf61fd4f4a41096fcf771da8b1d583924f1ca8327b2a36"
+    "compiler/Codegen/Placement.hs": "559e06544c4cbe34d1c5183a25ea8af49d5456e0b7901f4438d93963c491fa5f"
   }
 }

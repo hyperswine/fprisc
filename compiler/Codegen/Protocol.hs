@@ -3,7 +3,7 @@
 -- effects; target renderers retain the actual instruction sequences.
 module Codegen.Protocol (Embedded(..),EntryChecks(..),planBlockEntry,entryInstruction,countedTickInstruction,entryOpcode,embedded,protocolCalls,protocolFlags,protocolControl,selectProtocol,keepingEntryWith,keptCalls,checkProtocols) where
 import qualified Codegen.IR as IR
-import Codegen.Placement (entryObligations)
+import Codegen.Placement (EntryChecks(..), entryChecks, checkOps)
 import Codegen.Policy (Policy(..))
 import Codegen.Selected
 import Codegen.Call
@@ -14,12 +14,12 @@ import qualified Codegen.Opcode.RV as R
 import Control.Monad (unless,forM_,when)
 import Data.List (sort,stripPrefix)
 
-data EntryChecks = StackAndFuel | StackOnly | FuelOnly deriving (Eq,Ord,Show)
 -- Only the obligations inserted for this entry belong to its prologue.
 -- Adjacent inlined calls can have additional ticks at the same position.
 planBlockEntry :: Policy -> Bool -> [IR.Instr] -> Either String (Maybe EntryChecks, [IR.Instr])
 planBlockEntry policy isEntry instructions = do
-  let required = if isEntry then entryObligations policy else []
+  let checks = if isEntry then entryChecks policy else Nothing
+      required = maybe [] checkOps checks
   body <- maybe (Left "entry disagrees with the profile stack/fuel obligations") Right
             (stripPrefix (map (IR.Instr Nothing) required) instructions)
   forM_ body $ \(IR.Instr _ op) -> case op of
@@ -27,12 +27,6 @@ planBlockEntry policy isEntry instructions = do
     IR.OSafepoint -> requireFuel
     IR.OSafepointN _ -> requireFuel
     _ -> Right ()
-  checks <- case required of
-    [IR.OStackCheck, IR.OSafepoint] -> Right (Just StackAndFuel)
-    [IR.OStackCheck] -> Right (Just StackOnly)
-    [IR.OSafepoint] -> Right (Just FuelOnly)
-    [] -> Right Nothing
-    _ -> Left "unsupported entry protocol"
   pure (checks, body)
   where requireFuel = unless (polFuel policy) (Left "a no-fuel profile contains a safepoint")
 
