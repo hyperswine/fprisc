@@ -16,7 +16,7 @@
 -- Neither is elapsed time.
 module Codegen.Bounds (Tok (..), Flow (..), Report (..), analyse, reportLine, tickWeights) where
 
-import Data.List (foldl')
+import Data.List (foldl', isPrefixOf)
 import qualified Data.Map.Strict as M
 import qualified Data.Set as S
 
@@ -56,55 +56,53 @@ data Blk = Blk
     bExit :: Bool
   }
 
-analyse :: [Tok] -> Report
-analyse toks
-  | invalid = Report Nothing Nothing ccalls
-  | otherwise = Report segMax exitTail ccalls
+-- Final-stream control flow is shared by both cost interpretations. A transfer
+-- ends its block even when the following instruction has no source label.
+data StreamBlock a = StreamBlock String [a] [String] Bool
+
+streamBlocks :: (a -> Tok) -> [a] -> Maybe [StreamBlock a]
+streamBlocks token items
+  | length labels /= S.size labelSet || S.member "%entry" labelSet = Nothing
+  | any invalid toks = Nothing
+  | otherwise = Just (split "%entry" [] (zip [0 :: Int ..] items))
   where
-    ccalls = sum [tCCalls t | t@TIns {} <- toks]
+    toks = map token items
     labels = [l | TLabel l <- toks]
     labelSet = S.fromList labels
-    targets = concat [case tFlow t of FCond ls -> ls; FJump l -> [l]; _ -> [] | t@TIns {} <- toks]
-    invalid = length labels /= S.size labelSet
-      || S.member "%entry" labelSet
-      || any (`S.notMember` labelSet) targets
-      || any (\t -> tCost t < 0 || tCCalls t < 0) [t | t@TIns {} <- toks]
-    -- A conditional transfer ends a basic block even without an explicit
-    -- source label afterward. Otherwise a later reset can incorrectly cut
-    -- a back-edge that branches BEFORE it (and understate the segment bound).
-    prefix = case [p | n <- [0 :: Int ..], let p = "%bound" ++ show n ++ ":",
-                       all (\l -> take (length p) l /= p) labels] of
-               (p : _) -> p
-               [] -> "%bound:"
-    split = concat [case t of
-      TIns {tFlow = flow} | flow /= FNext -> [t, TLabel (prefix ++ show n)]
-      _ -> [t] | (n,t) <- zip [0 :: Int ..] toks]
-    -- blocks: the entry (unnamed) and one per label, in order
-    blocks = go "%entry" [] split
-      where
-        go cur acc [] = [(cur, reverse acc)]
-        go cur acc (TLabel l : rest) = (cur, reverse acc) : go l [] rest
-        go cur acc (t : rest) = go cur (t : acc) rest
-    names = map fst blocks
-    nameSet = S.fromList names
-    nextOf = M.fromList (zip names (drop 1 names))
-    summarize (lbl, ins) = Blk runs succs exits
-      where
-        runs = split 0 ins
-        split n [] = [n]
-        split n (t : rest)
-          | tReset t = (n + tCost t) : split 0 rest
-          | otherwise = split (n + tCost t) rest
-        lastFlow = if null ins then FNext else tFlow (last ins)
-        condTargets = concat [ls | TIns {tFlow = FCond ls} <- ins]
-        fallsOff = case lastFlow of
-          FJump _ -> False
-          FExit -> False
-          _ -> True
-        jumpT = case lastFlow of FJump l -> [l]; _ -> []
-        succs = filter (`S.member` nameSet) (condTargets ++ jumpT ++ [n | fallsOff, Just n <- [M.lookup lbl nextOf]])
-        exits = lastFlow == FExit || (fallsOff && M.notMember lbl nextOf)
-    bmap = M.fromList [(l, summarize b) | b@(l, _) <- blocks]
+    invalid (TLabel _) = False
+    invalid (TIns cost flow _ calls) = cost < 0 || calls < 0 || any (`S.notMember` labelSet) (targets flow)
+    targets (FCond ls) = ls
+    targets (FJump l) = [l]
+    targets _ = []
+    prefix = freshPrefix (0 :: Int)
+    freshPrefix n =
+      let p = "%bound" ++ show n ++ ":"
+       in if any (isPrefixOf p) labels then freshPrefix (n + 1) else p
+    split name acc [] = [StreamBlock name (reverse acc) [] True]
+    split name acc ((i, item) : rest) = case token item of
+      TLabel l -> StreamBlock name (reverse acc) [l] False : split l [] rest
+      TIns _ FNext _ _ -> split name (item : acc) rest
+      TIns _ flow _ _ ->
+        let next = prefix ++ show i
+            succs = targets flow ++ [next | FCond _ <- [flow]]
+         in StreamBlock name (reverse (item : acc)) succs (flow == FExit) : split next [] rest
+
+analyse :: [Tok] -> Report
+analyse toks = case streamBlocks id toks of
+  Nothing -> Report Nothing Nothing ccalls
+  Just blocks -> reportBlocks ccalls blocks
+  where
+    ccalls = sum [tCCalls t | t@TIns {} <- toks]
+
+reportBlocks :: Int -> [StreamBlock Tok] -> Report
+reportBlocks ccalls blocks = Report segMax exitTail ccalls
+  where
+    names = [l | StreamBlock l _ _ _ <- blocks]
+    bmap = M.fromList [(l, Blk (runs 0 ins) succs exits) | StreamBlock l ins succs exits <- blocks]
+    runs n [] = [n]
+    runs n (t : rest)
+      | tReset t = (n + tCost t) : runs 0 rest
+      | otherwise = runs (n + tCost t) rest
     -- the longest run from a block's start to the first boundary or exit
     maxTab = foldl' (\m l -> fst (visit S.empty m l)) M.empty names
     visit grey m l
@@ -185,42 +183,20 @@ analyse toks
 -- when some cycle has no tick in it (the function is UNBOUNDED for
 -- `analyse` as well, and keeps unit ticks).
 tickWeights :: [(Tok, Bool)] -> Maybe [Int]
-tickWeights marked
-  | invalid = Nothing
-  | otherwise = do
-      prefix <- startOf "%entry"
-      mapM (\(l, i) -> do rest <- runFrom l (i + 1)
-                          pure (itemCost l i + rest + (if S.member (l, i) firsts then prefix else 0))) ticks
+tickWeights marked = streamBlocks fst marked >>= weightsFor
+
+weightsFor :: [StreamBlock (Tok, Bool)] -> Maybe [Int]
+weightsFor blocks = do
+  prefix <- startOf "%entry"
+  mapM (\(l, i) -> do rest <- runFrom l (i + 1)
+                      pure (itemCost l i + rest + (if S.member (l, i) firsts then prefix else 0))) ticks
   where
-    toks = map fst marked
-    labels = [l | TLabel l <- toks]
-    labelSet = S.fromList labels
-    targets = concat [case tFlow t of FCond ls -> ls; FJump l -> [l]; _ -> [] | t@TIns {} <- toks]
-    invalid = length labels /= S.size labelSet || S.member "%entry" labelSet || any (`S.notMember` labelSet) targets
-    -- a conditional or unconditional transfer ends its block, as in `analyse`
-    prefixName = case [q | n <- [0 :: Int ..], let q = "%tick" ++ show n ++ ":", all (\l -> take (length q) l /= q) labels] of
-      (q : _) -> q
-      [] -> "%tick:"
-    split = concat [case t of
-      TIns {tFlow = flow} | flow /= FNext -> [(t, k), (TLabel (prefixName ++ show n), False)]
-      _ -> [(t, k)] | (n, (t, k)) <- zip [0 :: Int ..] marked]
-    blocks = go "%entry" [] split
-      where
-        go cur acc [] = [(cur, reverse acc)]
-        go cur acc ((TLabel l, _) : rest) = (cur, reverse acc) : go l [] rest
-        go cur acc (t : rest) = go cur (t : acc) rest
-    names = map fst blocks
-    nextOf = M.fromList (zip names (drop 1 names))
-    bmap = M.fromList blocks
+    names = [l | StreamBlock l _ _ _ <- blocks]
+    bmap = M.fromList [(l, ins) | StreamBlock l ins _ _ <- blocks]
     itemsOf l = M.findWithDefault [] l bmap
     itemCost l i = tCost (fst (itemsOf l !! i))
-    succMap = M.fromList [(l, succsOf ins l) | (l, ins) <- blocks]
-    succsOf ins l =
-      let lastFlow = if null ins then FNext else tFlow (fst (last ins))
-          cond = concat [ls | (TIns {tFlow = FCond ls}, _) <- ins]
-          falls = case lastFlow of FJump _ -> False; FExit -> False; _ -> True
-       in cond ++ (case lastFlow of FJump t -> [t]; _ -> []) ++ [n | falls, Just n <- [M.lookup l nextOf]]
-    ticks = [(l, i) | (l, ins) <- blocks, (i, (_, True)) <- zip [0 :: Int ..] ins]
+    succMap = M.fromList [(l, succs) | StreamBlock l _ succs _ <- blocks]
+    ticks = [(l, i) | StreamBlock l ins _ _ <- blocks, (i, (_, True)) <- zip [0 :: Int ..] ins]
     -- within one block: the tick-free cost from item i, and whether the run
     -- reaches the block's end (False: a tick stops it)
     runIn l i = case break snd (drop i (itemsOf l)) of

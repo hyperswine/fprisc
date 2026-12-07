@@ -341,3 +341,18 @@ a let initializer and its body, and checks the physical panic exception.
 RepresentationSpecialization and CorePipeline passed. The RV64 stress image
 ran under QEMU with ARC_CHECK and a 16 KiB heap. Its 41,368 load bytes matched
 the earlier native catalogue build.
+
+### Selected and final instruction streams
+
+Register allocation and shrink wrapping now share the selected instruction
+block splitter. Consecutive labels name the same block, so every alias enters
+before a shrink-wrapped save. Shrink wrapping uses the shared reachability
+and dominator analysis. Live interval construction consumes the block
+boundaries from the same fixed point that computes instruction liveness.
+
+Native instruction bounds and fuel weights now share final-stream validation,
+block boundaries and successors. They retain their respective cost rules:
+a generated call ends a safepoint segment, while its caller still charges the
+instructions after the call. SelectedIR exercises conditional back-edges,
+label aliases, tick order and malformed costs. AllocIR covers live ranges,
+spills and the physical-register oracle.

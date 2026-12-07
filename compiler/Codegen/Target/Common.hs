@@ -19,6 +19,8 @@ import Codegen.Policy (StackPolicy (..), Policy (..))
 import qualified Codegen.Opcode as Opcode
 import Codegen.Call (RuntimeEntry(..),runtimeSymbol)
 import Codegen.Protocol (splitEntryChecks, embedded, chargesFuel)
+import qualified Codegen.ControlFlow as CFG
+import Codegen.Liveness (SBlock(..),selectedBlocks)
 import Codegen.Selected
 import Data.Bits (shiftR, xor, (.&.))
 import Data.Char (isAlphaNum, isAscii, isDigit, ord)
@@ -317,76 +319,36 @@ shrinkWrap :: Bool -> [Phys] -> [Item] -> Maybe [Item]
 shrinkWrap carrying saved items
   | null saved = Nothing
   | otherwise = do
-      let uses = [bk | (bk, its) <- zip [0 ..] blocks, namesSaved its]
-      -- a use in a block the entry cannot reach has no dominator chain to the
-      -- entry (its set is just itself): keep the prologue saves
-      let live = reach [0]
+      let uses = [bk | (bk,(_,ins)) <- numbered, any namesSaved ins]
+          live = CFG.reachable flow
       case uses of
         [] -> Nothing
         _ | any (`S.notMember` live) uses -> Nothing
         _ -> do
           let common = foldr1 S.intersection [doms M.! u | u <- uses]
-          (_, point) <- S.lookupMax (S.fromList [(S.size (doms M.! c), c) | c <- S.toList common])
-          if point == 0 || S.member point (reach (succs point)) then Nothing else do
-            let reachable = S.insert point (reach (succs point))
-                exits = [bk | bk <- S.toList reachable, returns (blocks !! bk)]
-                mark bk its =
-                  let its' = if S.member point (doms M.! bk) then its else map noRestore its
-                   in if bk /= point then its' else case its' of
-                        (ILabel l : rest) -> ILabel l : I savesHere : rest
-                        rest -> I savesHere : rest
-            if any (\bk -> not (S.member point (doms M.! bk))) exits then Nothing else
-              Just (concat [mark bk its | (bk, its) <- zip [0 ..] blocks])
+          (_,point) <- S.lookupMax (S.map (\c -> (S.size (doms M.! c),c)) common)
+          let descendants = fst (CFG.walkBlocks (`M.lookup` edges) (edges M.! point))
+              exits = [bk | (bk,(_,ins))<-numbered, bk==point || S.member bk descendants,
+                            any ((==Return) . siControl) ins]
+              dominated bk = S.member point (doms M.! bk)
+              mark (bk,(block,ins)) = map ILabel (sbLabels block)
+                ++ [I savesHere | bk==point]
+                ++ map (I . (if dominated bk then id else noRestore)) ins
+          if point==IR.BId 0 || S.member point descendants || any (not . dominated) exits
+            then Nothing else Just (concatMap mark numbered)
   where
     savesHere = plainOpcode (Opcode.Common Opcode.SavesHere) [] []
     savedSet = S.fromList saved
-    namesSaved = any (\case
-      I i -> any isSaved (siDefs i ++ siUses i)
-        || carrying && (not (null (siCalls i)) || any isFrameRef (siUses i))
-      _ -> False)
+    namesSaved i = any isSaved (siDefs i ++ siUses i)
+      || carrying && (not (null (siCalls i)) || any isFrameRef (siUses i))
     isSaved = \case OP r -> S.member r savedSet; _ -> False
     isFrameRef = \case OF {} -> True; _ -> False
-    returns = any (\case I i -> siControl i == Return; _ -> False)
-    noRestore = \case
-      I i | siControl i == Return -> I i {siAnnotation = SkipRestores}
-      it -> it
-    -- basic blocks: a label starts one, an instruction that transfers ends one
-    blocks = split items
-    split [] = []
-    split xs = let (b, rest) = takeBlock xs in b : split rest
-    takeBlock (x : xs) = go [x] xs (ends x)
-      where
-        go acc rest True = (reverse acc, rest)
-        go acc [] _ = (reverse acc, [])
-        go acc (y@(ILabel _) : ys) _ = (reverse acc, y : ys)
-        go acc (y : ys) _ = go (y : acc) ys (ends y)
-    takeBlock [] = ([], [])
-    ends = \case I i -> siControl i /= Next; _ -> False
-    nblocks = length blocks
-    labelBlock = M.fromList [(l, bk) | (bk, ILabel l : _) <- zip [0 ..] blocks]
-    succsOf bk its = case reverse its of
-      (I i : _) -> case siControl i of
-        Next -> [bk + 1 | bk + 1 < nblocks]
-        CondTo ls -> [bk + 1 | bk + 1 < nblocks] ++ [t | l <- ls, Just t <- [M.lookup l labelBlock]]
-        JumpTo l -> [t | Just t <- [M.lookup l labelBlock]]
-        Return -> []
-      _ -> [bk + 1 | bk + 1 < nblocks]
-    succMap = M.fromList [(bk, succsOf bk its) | (bk, its) <- zip [0 ..] blocks]
-    succs bk = M.findWithDefault [] bk succMap
-    reach start = goR S.empty start
-      where
-        goR seen [] = seen
-        goR seen (y : ys)
-          | S.member y seen = goR seen ys
-          | otherwise = goR (S.insert y seen) (succs y ++ ys)
-    preds = M.fromListWith (++) [(t, [bk]) | (bk, ts) <- M.toList succMap, t <- ts]
-    allBlocks = S.fromList [0 .. nblocks - 1]
-    doms = fixDom (M.fromList [(bk, if bk == 0 then S.singleton 0 else allBlocks) | bk <- [0 .. nblocks - 1]])
-    fixDom dm =
-      let dm' = M.mapWithKey (\bk d -> if bk == 0 then d else case M.findWithDefault [] bk preds of
-                  [] -> S.singleton bk
-                  ps -> S.insert bk (foldr1 S.intersection [dm M.! q | q <- ps])) dm
-       in if dm' == dm then dm else fixDom dm'
+    noRestore i | siControl i == Return = i {siAnnotation = SkipRestores}
+                | otherwise = i
+    numbered = zip (map IR.BId [0..]) (selectedBlocks (const []) items)
+    edges = M.fromList [(k,map IR.BId (sbSuccs block)) | (k,(block,_))<-numbered]
+    flow = CFG.analyzeShape (CFG.Shape (IR.BId 0) [(k,False,ts) | (k,ts)<-M.toList edges])
+    doms = CFG.dominators flow
 
 -- The fib experiments' switches (docs/2026-10-22-TYPED-IR-FIB.md), each its
 -- own cache identity; the link pairs are on unless 0, the rest off.

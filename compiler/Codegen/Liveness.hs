@@ -30,7 +30,7 @@
 -- interval contains such a position may not sit in such a register.
 module Codegen.Liveness
   ( Pos, Interval (..), Liveness (..), SBlock (..),
-    analyseLiveness, blocksOf, reservedAt, instrUses, instrDefs,
+    analyseLiveness, blocksOf, selectedBlocks, reservedAt, instrUses, instrDefs,
     instrLiveSets, loopDepths,
   ) where
 
@@ -87,60 +87,57 @@ reservedAt i =
 -- fall-through successor is the next block, a branch's targets are found
 -- by label
 blocksOf :: [Item] -> [SBlock]
-blocksOf items = [b {sbSuccs = succs k b e} | (k, (b, e)) <- zip [0 ..] raw]
+blocksOf = map fst . checkedBlocks
+
+checkedBlocks :: [Item] -> [(SBlock,[SInstr])]
+checkedBlocks = selectedBlocks undefinedLabel
+  where undefinedLabel l = error ("liveness: undefined label " ++ show l)
+
+-- Keep the instructions with their indexed block. Before allocation all
+-- transfer labels must resolve. After allocation a transfer out of the
+-- stream contributes no local successor.
+selectedBlocks :: (Label -> [Int]) -> [Item] -> [(SBlock,[SInstr])]
+selectedBlocks missing items = zipWith finish [0..] raw
   where
-    -- (labels, first, count, last instruction) of the open block
-    raw = go [] 0 (0 :: Int) Nothing items 0
-    go ls f cnt _ [] n
-      | cnt > 0 || not (null ls) = [(SBlock (reverse ls) f (n - 1) [], Nothing)]
-      | otherwise = []
-    go ls f cnt _ (ILabel l : rest) n
-      | cnt > 0 = (SBlock (reverse ls) f (n - 1) [], Nothing) : go [l] n 0 Nothing rest n
-      | otherwise = go (l : ls) n 0 Nothing rest n
-    go ls f cnt _ (I i : rest) n =
-      let f' = if cnt == 0 then n else f
-       in case siControl i of
-            Next -> go ls f' (cnt + 1) Nothing rest (n + 1)
-            _ -> (SBlock (reverse ls) f' n [], Just i) : go [] (n + 1) 0 Nothing rest (n + 1)
-    byLabel = M.fromList [(l, k) | (k, (b, _)) <- zip [0 ..] raw, l <- sbLabels b]
-    target l = M.findWithDefault (error ("liveness: undefined label " ++ show l)) l byLabel
-    succs k _ e =
-      let next = [k + 1 | k + 1 < length raw]
-       in case e of
-            Nothing -> next
-            Just i -> case siControl i of
-              Next -> next
-              CondTo ls -> map target ls ++ next
-              JumpTo l -> [target l]
-              Return -> []
+    raw = split 0 [] [] items
+    split first labels ins [] =
+      [(reverse labels,first,reverse ins,Next) | not (null labels && null ins)]
+    split first labels ins (ILabel l:rest)
+      | null ins = split first (l:labels) [] rest
+      | otherwise = (reverse labels,first,reverse ins,Next):split (first+length ins) [l] [] rest
+    split first labels ins (I i:rest) = case siControl i of
+      Next -> split first labels (i:ins) rest
+      end -> (reverse labels,first,reverse (i:ins),end):split (first+length ins+1) [] [] rest
+    byLabel=M.fromList [(l,k) | (k,(ls,_,_,_))<-zip [0..] raw,l<-ls]
+    target l=maybe (missing l) (:[]) (M.lookup l byLabel)
+    count=length raw
+    finish k (ls,first,ins,end) =
+      let next=[k+1 | k+1<count]
+          succs=case end of
+            Next -> next
+            CondTo ls' -> concatMap target ls' ++ next
+            JumpTo l -> target l
+            Return -> []
+      in (SBlock ls first (first+length ins-1) succs,ins)
 
 analyseLiveness :: [Item] -> Liveness
 analyseLiveness items = Liveness instrs blocks intervals live
   where
     vn (VReg n) = n
-    sets = instrLiveSets (map vn . instrUses) (map vn . instrDefs) items
+    groups = checkedBlocks items
+    (sets,boundaries) = liveSetsFor groups (map vn . instrUses) (map vn . instrDefs)
     instrs = zip [0, 2 ..] [i | (i, _, _) <- sets]
     live = IM.fromList [(p, (inn, out)) | (p, (_, inn, out)) <- zip [0, 2 ..] sets]
-    blocks = blocksOf items
+    blocks = map fst groups
     -- the intervals from the block-level sets (never by enumerating the
     -- per-instruction sets, whose total size is the overlap of all ranges):
     -- from a definition at 2i or the entry of a block at 2f-1 to a use at
     -- 2i or the exit of a block at 2q+1
-    firstOf b = [(VReg n, 2 * sbFirst b - 1) | sbLast b >= sbFirst b, n <- IS.toList (blockIn b)]
-    lastOf b = [(VReg n, 2 * sbLast b + 1) | sbLast b >= sbFirst b, n <- IS.toList (blockOut b)]
-    setAt k = IM.findWithDefault IS.empty k byIndexSets
-    byIndexSets = IM.fromList (zip [0 ..] [inn | (_, inn, _) <- sets])
-    outAt k = IM.findWithDefault IS.empty k byIndexOuts
-    byIndexOuts = IM.fromList (zip [0 ..] [out | (_, _, out) <- sets])
-    blockIn b = setAt (sbFirst b)
-    blockOut b = outAt (sbLast b)
     -- Prepend positions, then reverse once per value. Appending each new
     -- singleton copied an increasingly long history for frequently used
     -- values in straight-line blocks.
     defPositions = M.map reverse (M.fromListWith (++) [(v, [p]) | (p, i) <- instrs, v <- instrDefs i])
     usePositions = M.map reverse (M.fromListWith (++) [(v, [p]) | (p, i) <- instrs, v <- instrUses i])
-    entries = M.fromListWith min (concatMap firstOf blocks)
-    exits = M.fromListWith max (concatMap lastOf blocks)
     intervals =
       M.fromList
         [ (v, Interval (fst s0) (snd (last segs)) ds us segs)
@@ -154,20 +151,18 @@ analyseLiveness items = Liveness instrs blocks intervals live
     -- definition or use there.  A hole inside one block (a last use, then a
     -- redefinition that is live out) is not split: conservative.  Pieces of
     -- consecutive blocks meet at the odd position between them and merge.
-    byIdx = IM.fromList (zip [0 ..] [i | (_, i) <- instrs])
     pieces =
       M.fromListWith (++)
         [ (VReg n, [(lo, hi)])
-          | b <- reverse blocks,
+          | (blockId,(b,instructions)) <- reverse (zip [0..] groups),
             sbLast b >= sbFirst b,
             let occ =
                   IM.fromListWith (\(a1, b1) (a2, b2) -> (min a1 a2, max b1 b2))
                     [ (n', (2 * k, 2 * k))
-                      | k <- [sbFirst b .. sbLast b],
-                        VReg n' <- let i = byIdx IM.! k in instrDefs i ++ instrUses i
+                      | (k,i) <- zip [sbFirst b ..] instructions,
+                        VReg n' <- instrDefs i ++ instrUses i
                     ]
-                ins = blockIn b
-                outs = blockOut b,
+                (ins,outs) = boundaries IM.! blockId,
             n <- IS.toList (IS.unions [ins, outs, IM.keysSet occ]),
             let lo = if IS.member n ins then 2 * sbFirst b - 1 else fst (occ IM.! n)
                 hi = if IS.member n outs then 2 * sbLast b + 1 else snd (occ IM.! n)
@@ -183,35 +178,33 @@ analyseLiveness items = Liveness instrs blocks intervals live
 -- post-allocation oracle): the block dataflow, then a backward walk
 -- inside each block.  Labels are skipped; the result is in stream order.
 instrLiveSets :: (SInstr -> [Int]) -> (SInstr -> [Int]) -> [Item] -> [(SInstr, IS.IntSet, IS.IntSet)]
-instrLiveSets usesOf defsOf items = concat [walk k | k <- [0 .. nblocks - 1]]
+instrLiveSets usesOf defsOf items = fst (liveSetsFor (checkedBlocks items) usesOf defsOf)
+
+liveSetsFor :: [(SBlock, [SInstr])] -> (SInstr -> [Int]) -> (SInstr -> [Int])
+            -> ([(SInstr, IS.IntSet, IS.IntSet)], IM.IntMap (IS.IntSet, IS.IntSet))
+liveSetsFor groups usesOf defsOf = (concatMap walk numbered, IM.intersectionWith (,) liveIn liveOut)
   where
-    raw = [i | I i <- items]
-    byIndex = IM.fromList (zip [0 ..] raw)
-    blocks = blocksOf items
-    nblocks = length blocks
-    bmap = IM.fromList (zip [0 ..] blocks)
-    genKill b = foldl' step (IS.empty, IS.empty) [byIndex IM.! k | k <- [sbFirst b .. sbLast b]]
+    numbered = zip [0..] groups
+    bmap = IM.fromDistinctAscList numbered
+    genKill = foldl' step (IS.empty, IS.empty)
       where
         step (g, kl) i =
           let us = IS.fromList (usesOf i)
               ds = IS.fromList (defsOf i)
            in (IS.union g (IS.difference us kl), IS.union kl ds)
-    gks = IM.map genKill bmap
-    empty = IM.fromList [(k, IS.empty) | k <- [0 .. nblocks - 1]]
-    (_, liveOut) = fixpoint (empty, empty)
+    gks = IM.map (genKill . snd) bmap
+    empty = IM.map (const IS.empty) bmap
+    (liveIn, liveOut) = fixpoint (empty, empty)
       where
         fixpoint st = let st' = step st in if st' == st then st else fixpoint st'
-        step (li, lo) = foldl' visit (li, lo) (reverse [0 .. nblocks - 1])
-        visit (li, lo) k =
-          let b = bmap IM.! k
-              out = IS.unions [li IM.! s | s <- sbSuccs b]
+        step (li, lo) = foldl' visit (li, lo) (reverse numbered)
+        visit (li, lo) (k,(b,_)) =
+          let out = IS.unions [li IM.! s | s <- sbSuccs b]
               (g, kl) = gks IM.! k
               inn = IS.union g (IS.difference out kl)
            in (IM.insert k inn li, IM.insert k out lo)
-    walk k =
-      let b = bmap IM.! k
-          ins = [byIndex IM.! n | n <- [sbFirst b .. sbLast b]]
-          go _ [] = []
+    walk (k,(_,ins)) =
+      let go _ [] = []
           go out (i : rest) =
             let inn = IS.union (IS.fromList (usesOf i)) (IS.difference out (IS.fromList (defsOf i)))
              in (i, inn, out) : go inn rest

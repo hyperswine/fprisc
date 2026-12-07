@@ -294,6 +294,12 @@ main = do
   check "a conditional back-edge before a reset is UNBOUNDED" (rSegMax (analyse bypassTick) == Nothing)
   check "a conditional exit bypassing a reset retains its exit tail" (analyse forkTick == Report (Just 6) (Just 6) 0)
   check "an undefined bound target is not silently dropped" (rSegMax (analyse [ins 1 (FJump "missing") False 0]) == Nothing)
+  check "fuel weights reject negative costs" (tickWeights [(ins (-1) FExit False 0, True)] == Nothing)
+  check "fuel follows a conditional back-edge even before an unlabelled tick"
+    (tickWeights [(t, case t of TIns {} -> tReset t; _ -> False) | t <- bypassTick] == Nothing)
+  check "fuel preserves tick order across label aliases and internal-looking names"
+    (tickWeights [(ins 2 FNext False 0, False), (ins 3 (FJump "%bound0:1") True 0, True),
+                  (TLabel "%bound0:1", False), (TLabel "alias", False), (ins 4 FExit True 0, True)] == Just [5,4])
   check "duplicate bound labels are refused" (rSegMax (analyse [TLabel "same", TLabel "same"]) == Nothing)
   -- the AArch64 pipeline end to end on a hand-written IR function:
   -- one (n) = n < 2 ? n : n - 1, with the entry sequence
@@ -470,6 +476,13 @@ main = do
   check "an exit the save point does not dominate is refused"
     (shrinkWrap False [s1] [ I (op "entry" [] []), I (br "join"), I (op "mv" [s1] [Phys "x0"]), I callS,
                        ILabel (Label "join"), I ret' ] == Nothing)
+  let alias l = ILabel (Label l)
+      aliases = [I (br "workA"), I (br "workB"), I ret', alias "workA",alias "workB",
+                 I (op "mv" [s1] [Phys "x0"]), I ret']
+  check "every alias enters before the shared save instruction"
+    (case shrinkWrap False [s1] aliases of
+       Just (_:_:_:ILabel (Label "workA"):ILabel (Label "workB"):I save:_) -> siOp save=="saves.here"
+       _ -> False)
   check "no saved register, no change" (shrinkWrap False [] arms == Nothing)
   check "a use in a block the entry cannot reach keeps the prologue saves"
     (shrinkWrap False [s1] (arms ++ [ILabel (Label "dead"), I (op "mv" [s1] [Phys "x0"]), I ret']) == Nothing)
