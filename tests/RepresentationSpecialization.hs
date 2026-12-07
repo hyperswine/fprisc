@@ -219,6 +219,18 @@ uniformEntries = do
     (case M.lookup "identity" program of
       Just (_,body)->all (`isInfixOf` show body) ["$uniform.unboxWord","$uniform.boxWord"]
       _->False)
+  let box x = call "Box" [x]
+      sourceBody = CLet "Box" (box (call "identity" [CInt 3])) (box (CVar "Box"))
+      stubs = M.singleton "Box" (19,0,1)
+      combined = M.insert "Box" (["x"],CMk 19 0 [CVar "x"])
+               $ M.insert "main" ([],sourceBody) source
+      (_,prepared) = right (Uniform.entriesWithConstructors M.empty stubs
+        (S.singleton "identity") declaration combined)
+  check "constructor exposure rewrites nested exports and respects a shadowing let"
+    (prepared M.! "main" == ([],CLet "Box" (CMk 19 0 [call "$uniform.raw.identity" [CInt 3]])
+                                      (box (CVar "Box"))))
+  check "generated wrappers keep their conversions after constructor exposure"
+    (prepared M.! "identity" == program M.! "identity")
   let (lowered,_)=right (Arc.lowerArcWithOptions True (S.singleton "identity") declaration M.empty source)
   check "uniform entry participates in owned-call lowering"
     (all (`isInfixOf` show (lowered M.! "identity"))

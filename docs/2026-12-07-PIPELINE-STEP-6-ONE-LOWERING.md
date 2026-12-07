@@ -356,3 +356,24 @@ revision. The particle benchmark timing was not repeated.
 RV32 and RV64 each passed 700 scalar and 1,500 record kernel cases plus
 the division trap. RV64 retained its vector reduction. The ARC stress and
 static-arena loadable images matched the previous compiler and ran in QEMU.
+
+## ARC entry preparation
+
+Owned units used to traverse every input body to expose constructor calls,
+then traverse it again to redirect calls to private workers for uniform
+exports. One lexical traversal now performs both rewrites. Raw units use
+the same constructor rules. Generated public wrappers retain their argument
+and result conversions. When no local representation evidence is needed,
+representation selection reuses the existing checked erasure.
+
+The retired lowering comparison also left four unused diagnostic functions
+in Core.Alpha. Those functions and the unused compiler import are gone.
+LowerTyped still uses canonical binder names to compare outputs independently.
+
+Compared with d9e237bb, the ARC, machine-primitive, export and manual-memory
+fixtures produced identical assembly on RV32 and RV64. RV64 booted the
+standalone image and its raw I32 operations agreed with C. The owned ARC
+stress and static-arena images ran in QEMU with identical loadable bytes.
+All 60 Cabal suites, 32 conformance cases and the QOS sweep at 406693a6
+passed. Ownership instrumentation still consumes representation-annotated
+Core when checked layouts require local evidence.

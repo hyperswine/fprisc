@@ -26,7 +26,7 @@ import Representation (representWithProductLayouts)
 import qualified Arc.Products as Products
 import qualified Arc.Uniform as Uniform
 import Representation.Types
-import Core.Syntax (Core(..), Prog, spineOf)
+import Core.Syntax (Core(..), Prog, Name)
 
 -- Closed set of audited borrowed-input primitives with owned-result adapters.
 -- The third component names the generated C adapter, not the original ABI.
@@ -180,11 +180,11 @@ data UnitMode = OwnedUnit | RawUnit deriving Eq
 lowerUnit :: UnitMode -> Int -> M.Map String Rep -> LayoutTable -> Bool -> S.Set String -> M.Map String CallSignature -> M.Map String Int -> Prog -> Either String (Prog, [(String,String)])
 lowerUnit mode capacity evidence layouts typeSpec pinned declarations _external input = do
   let shapes = productLayouts capacity layouts
-      exposed = exposeConstructors shapes evidence layouts input
+      constructors = constructorStubs shapes evidence layouts input
       instrument = mode == OwnedUnit
   (signatures, entries) <- case mode of
-    OwnedUnit -> Uniform.entriesWithLayouts layouts pinned declarations exposed
-    RawUnit -> pure (declarations, exposed)
+    OwnedUnit -> Uniform.entriesWithConstructors layouts constructors pinned declarations input
+    RawUnit -> pure (declarations, Uniform.prepareBodies constructors M.empty input)
   ((prog,ann,paramKinds,immortals,immortalArgs,scalars,decls),products) <-
     representWithProductLayouts shapes evidence layouts typeSpec pinned signatures entries
   let values = productValues products
@@ -204,25 +204,13 @@ lowerUnit mode capacity evidence layouts typeSpec pinned declarations _external 
 -- exact constructor bodies. No effect, entry tick or boundary adapter is
 -- copied or dropped. The checked definition establishes eligible nominal ids;
 -- the solver still selects each instantiated layout (including boxed ones).
-exposeConstructors :: M.Map String ProductShape -> M.Map String Rep -> LayoutTable -> Prog -> Prog
-exposeConstructors shapes evidence layouts input=M.map (\(ps,b)->(ps,walk (S.fromList ps) b)) input
+constructorStubs :: M.Map String ProductShape -> M.Map String Rep -> LayoutTable -> Prog -> M.Map Name (Int,Int,Int)
+constructorStubs shapes evidence layouts input=M.mapMaybe stub input
   where
     eligible=S.fromList ([(tid,v) | ScalarLayoutDef tid v _<-M.elems layouts]
       ++ [(tid,v) | shape<-M.elems shapes,let (tid,v,_)=productParts shape])
-    stubs=M.mapMaybe (\(ps,b)->case strip b of
+    stub (ps,b)=case strip b of
       CMk tid v fs | S.member (tid,v) eligible,map strip fs==map CVar ps->Just (tid,v,length ps)
-      _->Nothing) input
+      _->Nothing
     strip (CApp (CVar marker) value) | M.member marker evidence=strip value
     strip value=value
-    walk bound e=case e of
-      CApp f x->case spineOf e of
-        (CVar n,args) | S.notMember n bound,Just (tid,v,arity)<-M.lookup n stubs,arity==length args->
-          CMk tid v (map (walk bound) args)
-        _->CApp (walk bound f) (walk bound x)
-      CLet n a b->CLet n (walk bound a) (walk (S.insert n bound) b)
-      CIf c a b->CIf (walk bound c) (walk bound a) (walk bound b)
-      CMk t v fs->CMk t v (map (walk bound) fs)
-      CProj i x->CProj i (walk bound x)
-      CTagEq t v x->CTagEq t v (walk bound x)
-      CLam ps b->CLam ps (walk (bound `S.union` S.fromList ps) b)
-      _->e

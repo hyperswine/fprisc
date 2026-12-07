@@ -79,7 +79,6 @@ import Data.List (intercalate, isPrefixOf)
 import qualified Data.List as List
 import qualified Data.Map.Strict as M
 import qualified Data.Map.Lazy as ML
-import qualified Core.Alpha as Alpha
 import qualified Data.Set as S
 import Core.Syntax
 import Core.Opt.ProductParameters (withImportedVariantResults, withoutVariantResults)

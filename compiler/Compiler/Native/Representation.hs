@@ -25,7 +25,7 @@ prepareFor uniform native=do
   let closed=Native.nativeClosed native
       types=Program.programTypes (Pipeline.closedInput closed)
       allTypes=concat [r:ps | (ps,r)<-M.elems interfaces]++
-        concatMap (expressionTypes . Core.functionBody . Native.checkedFunction) (M.elems (Native.nativeDefinitions native))
+        concatMap (expressionTypes . Core.functionBody . Native.checkedFunction) (M.elems definitions)
   layouts<-(if uniform then Layout.layoutsFor else Layout.layoutsForRaw)
     (Pipeline.closedLayouts closed) types (if uniform then allTypes else filter closedType allTypes)
   let evidence=M.fromList ([("$representation.local."++show i,LayoutRep key) | (i,key)<-zip [0::Int ..] (M.keys layouts)]
@@ -43,11 +43,12 @@ prepareFor uniform native=do
       source=Native.nativeProgram native
       reserved=M.keysSet source `S.union` S.fromList (concat [ps++Erased.freeVars body | (ps,body)<-M.elems source])
   unless (S.null (M.keysSet evidence `S.intersection` reserved)) (Left "local representation evidence: reserved marker collision")
-  program<-Native.annotatedProgram annotation native
+  program<-if M.null evidence then pure source else Native.annotatedProgram annotation native
   pure (M.map (signature layouts) interfaces,layouts,evidence,program)
   where
     expressionTypes e=Core.exprType e:getConst (mapChildrenM (Const . expressionTypes) e)
-    interfaces=M.mapWithKey checked (Native.nativeDefinitions native)
+    definitions=Native.nativeDefinitions native
+    interfaces=M.mapWithKey checked definitions
     checked name definition=
       let fn=Native.checkedFunction definition
           ps=map Core.binderType (Core.functionParameters fn)

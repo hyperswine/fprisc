@@ -1,6 +1,7 @@
 -- Keep a tagged-word entry for ARC exports and a private raw worker for
 -- checked internal calls. Explicit --raw units never run this transform.
-module Arc.Uniform (entries, entriesWithLayouts, descriptorTid, convert, convertChecked) where
+module Arc.Uniform (entries, entriesWithLayouts, entriesWithConstructors, prepareBodies, descriptorTid, convert, convertChecked) where
+import Data.Functor.Identity (Identity(..))
 import Core.Syntax
 import Representation.Types
 import Control.Monad (unless)
@@ -19,13 +20,20 @@ descriptorTid=0x1fff0001
 
 entriesWithLayouts :: LayoutTable -> S.Set String -> M.Map String CallSignature -> Prog ->
   Either String (M.Map String CallSignature, Prog)
-entriesWithLayouts layouts pinned declarations input
-  | M.null selected=Right (declarations,input)
+entriesWithLayouts layouts = entriesWithConstructors layouts M.empty
+
+-- Only source definitions are rewritten. Public wrappers already target
+-- their private worker and carry their own boundary conversions.
+entriesWithConstructors :: LayoutTable -> M.Map Name (Int,Int,Int) -> S.Set Name ->
+  M.Map Name CallSignature -> Prog -> Either String (M.Map Name CallSignature, Prog)
+entriesWithConstructors layouts constructors pinned declarations input
+  | M.null selected=Right (declarations,prepareBodies constructors M.empty input)
   | otherwise=do
       mapM_ (\n->unless (M.notMember (worker n) input)
         (Left ("uniform boundary: reserved worker collision at "++n))) (M.keys selected)
-      let renamed=M.fromList [(rename n,(ps,rewrite (S.fromList ps) body)) | (n,(ps,body))<-M.toList input]
-          signatures=M.fromList [(rename n,sc) | (n,sc)<-M.toList declarations]
+      let workers=M.mapWithKey (\n _ -> worker n) selected
+          renamed=prepareBodies constructors workers input
+          signatures=M.mapKeys (\n -> M.findWithDefault n n workers) declarations
           wrappers=M.mapWithKey wrapper selected
           public=M.map (\sc->let (ps,r)=signatureParts sc in ClosedSignature (map uniform ps) (uniform r)) selected
       pure (public `M.union` signatures, wrappers `M.union` renamed)
@@ -45,7 +53,6 @@ entriesWithLayouts layouts pinned declarations input
     uniform rep | adapted rep=Just UniformRep
                 | otherwise=rep
     worker n="$uniform.raw."++n
-    rename n=if M.member n selected then worker n else n
     call n=foldl CApp (CVar n)
     adapt direction rep value=case rep of
       Just r | adapted rep->convertWith False layouts closure direction r value
@@ -55,16 +62,21 @@ entriesWithLayouts layouts pinned declarations input
           names=["$uniform.arg."++show i | i<-[0..length ps-1]]
           args=zipWith (adapt "unbox") ps (map CVar names)
       in (names,adapt "box" r (call (worker n) args))
-    rewrite bound expr=case expr of
-      CVar n | S.notMember n bound->CVar (rename n)
-      CApp f x->CApp (rewrite bound f) (rewrite bound x)
-      CLet n a b->CLet n (rewrite bound a) (rewrite (S.insert n bound) b)
-      CLam ps b->CLam ps (rewrite (bound `S.union` S.fromList ps) b)
-      CIf c t f->CIf (rewrite bound c) (rewrite bound t) (rewrite bound f)
-      CMk t v fs->CMk t v (map (rewrite bound) fs)
-      CProj i x->CProj i (rewrite bound x)
-      CTagEq t v x->CTagEq t v (rewrite bound x)
-      _->expr
+
+-- Resolve exported globals and expose saturated constructor stubs in one
+-- lexical walk. A constructor call uses the original symbol for admission.
+prepareBodies :: M.Map Name (Int,Int,Int) -> M.Map Name Name -> Prog -> Prog
+prepareBodies constructors workers input
+  | M.null constructors && M.null workers = input
+  | otherwise = M.fromList [(rename n,(ps,walk (S.fromList ps) b)) | (n,(ps,b)) <- M.toList input]
+  where
+    rename n = M.findWithDefault n n workers
+    walk bound expr = case expr of
+      CVar n | S.notMember n bound -> CVar (rename n)
+      CApp {} | not (M.null constructors), (CVar n,args) <- spineOf expr,
+                S.notMember n bound, Just (tid,v,arity) <- M.lookup n constructors,
+                length args == arity -> CMk tid v (map (walk bound) args)
+      _ -> runIdentity (traverseCoreChildren (\ns -> Identity . walk (foldr S.insert bound ns)) expr)
 
 -- Keep missing definitions in the closure so entry admission can decline
 -- incomplete layouts. Each reachable key, including a recursive one, is

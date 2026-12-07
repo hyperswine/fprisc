@@ -34,7 +34,7 @@ module Representation
 
 import Control.Monad (foldM, forM, forM_, mapAndUnzipM, replicateM_, unless, when, zipWithM_)
 import Control.Monad.State.Strict
-import Core.Syntax (Core (..), Name, Prog)
+import Core.Syntax (Core (..), Name, Prog, spineOf)
 import Data.List (intercalate, isPrefixOf)
 import qualified Data.Map.Strict as M
 import qualified Data.Set as S
@@ -715,7 +715,7 @@ representWithProductLayouts shapes evidence layouts typeSpec pinned declarations
                 CStr _->pure Text
                 CInt _->pure (Scalar Managed)
                 CMk tid _ fs->mapM_ (annotate original result) fs >> pure (Data tid 0)
-                CApp {}->case spine expr of
+                CApp {}->case spineOf expr of
                   (CVar name,args)->do
                     mapM_ (annotate original result) args
                     pure (if "$uniform.box" `isPrefixOf` name then Uniform else result)
@@ -911,7 +911,7 @@ representWithProductLayouts shapes evidence layouts typeSpec pinned declarations
           converted<-coerce value' actual expected
           pure (converted,expected)
         CApp {} ->
-          let (f, as) = spine e
+          let (f, as) = spineOf e
            in case f of
                 CVar n | M.notMember n env -> do
                   (as', actualTys) <- mapAndUnzipM (infer env) as
@@ -1051,8 +1051,3 @@ representWithProductLayouts shapes evidence layouts typeSpec pinned declarations
       zipWithM_ unify actual asT
       inferInstance n target actual
       pure (target, rT)
-
-    spine = go []
-      where
-        go as (CApp f x) = go (x : as) f
-        go as f = (f, as)
