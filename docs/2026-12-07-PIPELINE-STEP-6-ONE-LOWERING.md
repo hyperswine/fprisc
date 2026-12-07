@@ -598,3 +598,31 @@ comparison matched 45 assembly outputs and five refusals. Six RV64 ARC
 compilations matched at assembly level. The RV64 QEMU images retained
 identical loadable bytes, and the static arena preserved its image and
 receipt after refusing a 16-byte reduction to either limit.
+
+## One consumer for checked record layouts
+
+Record field reads and planned updates now share branch selection and
+emission in named Core and the native plan. Open rows check the physical
+tag even when the catalogue contains a single candidate. Closed rows can
+project directly. Nested updates retain the checked type of each child,
+and each shape dispatch evaluates its scrutinee once.
+
+The two recursive implementations that rebuilt updates from source field
+paths are gone. The native pipeline runs layout planning before closure
+conversion. A low-level caller supplying an unplanned update directly to
+either lowering entry now receives a layout-planning diagnostic. Source
+syntax and the independent verifier still support checking an update before
+its layout is planned.
+
+Against e7765db6, 192 inputs matched in both representations, including
+fresh-name state and diagnostics. Both admitted the same 64 cases and
+rejected 128 missing or changed catalogues. A native executable combining
+an ordered constructor match, two open-row updates at different widths
+and a nested closed-row update printed 38 with bf93c74c and the new compiler.
+
+All 60 Cabal suites, 32 native conformance cases, the compile budget, the
+bare-metal boot check and QOS 406693a6 build/package/run smoke passed again.
+Across five targets 45 assembly outputs and five refusals matched. The
+six RV64 ARC compilations matched at assembly level. Both RV64 QEMU
+images retained identical loadable bytes. Static-arena admission preserved
+the image and receipt after rejecting a 16-byte reduction to either limit.

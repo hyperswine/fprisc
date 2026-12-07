@@ -11,13 +11,13 @@ import qualified Core.Region.Syntax as R
 import Core.Region.Flow (functionFlow,flowSource)
 import Core.Region.Syntax (Hook(..),hookName,packState,receiveReady)
 import Core.Typed.Verify (verifyFunctionWith)
-import Core.Typed.Layout (recordShapes,closedRowShape)
+import qualified Core.Typed.Layout as Record
 import Type.Relation (fieldType)
 import Core.Syntax (Core(..),packName)
 import Control.Monad (unless, foldM, forM)
 import Control.Monad.Except
 import Control.Monad.State.Strict (lift)
-import Data.List (sort,sortOn,nub,intercalate)
+import Data.List (sort,sortOn,intercalate)
 import qualified Data.Map.Strict as M
 import Compiler.VectorLayout (builderRuntimeName)
 import Compiler.DataLayout (i64StoreAt,i64Load)
@@ -160,14 +160,11 @@ eraseWith annotation region contracts types layout f = runExceptT $ do
         fst <$> foldM (\(value,ty) name->do
           field<-project ty value name
           pure (field,ty >>= (\t->fieldType t [name]))) (x,Just (exprType base)) path
-      RecordUpdate base fields -> do
-        x<-go env names base
-        v<-fresh "rec"
-        CLet v x <$> update env names (CVar v) fields
+      RecordUpdate {} -> throwError "typed Core erasure: record update requires layout planning"
       PlannedUpdate base plan -> do
         x<-go env names base
         v<-fresh "rec"
-        CLet v x <$> plannedUpdate env names (Just (exprType base)) (CVar v) plan
+        CLet v x <$> Record.lowerUpdate recordTarget (go env names) (Just (exprType base)) (CVar v) plan
       -- a store into a `Vector Int` or a float vector goes by the name that says so
       Apply f handle | Apply g _<-exprNode f,Apply h _<-exprNode g,Var (Global n _)<-exprNode h,
         let typed=Read.storeNameAs (Read.elementOf (exprType handle)) n,typed/=n -> do
@@ -310,49 +307,14 @@ eraseWith annotation region contracts types layout f = runExceptT $ do
         next<-continuation
         matched<-matchPat (CVar tmp) p next failure
         pure (CLet tmp value matched)
-    project recordType scrut name = do
-      let cands=[(tid,length (takeWhile (/=name) (sort fs)),length fs)
-                | (fs,tid)<-recordShapes (recordLayouts layout) recordType [name]]
-      case cands of
-        [] -> pure (CErr ("no record shape has field ."++name))
-        [(_,idx,_)] | closedRowShape recordType -> pure (CProj idx scrut)
-        many -> do
-          v<-fresh "r"
-          pure (CLet v scrut (foldr (\(tid,idx,ar) rest -> CIf (CTagEq tid ar (CVar v)) (CProj idx (CVar v)) rest)
-                  (CErr ("no shape with field ."++name++" matched")) many))
-    plannedUpdate env names recordType scrut (UpdatePlan roots branches)=do
-      let expected=[(tid,fs) | (fs,tid)<-recordShapes (recordLayouts layout) recordType roots]
-          catalog=[(tid,fs) | (fs,tid)<-recordShapes (recordLayouts layout) Nothing roots]
-          actual=[(tid,map fst fields) | UpdateBranch tid fields<-branches]
-      -- Instantiation/inlining can close an originally open row. Keep every
-      -- now-admissible branch, reject missing/foreign layout facts, and omit
-      -- alternatives that the checked instantiated type makes unreachable.
-      unless (not (null expected) && all (`elem` actual) expected && all (`elem` catalog) actual)
-        (throwError "typed Core layout: stale record update plan")
-      arms<-forM [b | b@(UpdateBranch tid fields)<-branches,(tid,map fst fields) `elem` expected] $ \(UpdateBranch tid fields)->do
-        values<-forM (zip [0..] fields) $ \(idx,(name,value))->case value of
-          KeepField->pure (CProj idx scrut)
-          ReplaceField x->go env names x
-          NestedUpdate tree->plannedUpdate env names (recordType >>= (\t->fieldType t [name])) (CProj idx scrut) tree
-        pure (tid,length fields,CMk tid (length fields) values)
-      pure $ case arms of
-        [(_,_,body)] | closedRowShape recordType->body
-        _->foldr (\(tid,arity,body) rest->CIf (CTagEq tid arity scrut) body rest)
-          (CErr "record update: no shape matched") arms
-    update env names scrut assigns = do
-      let roots=nub [r | (r:_,_)<-assigns]
-          cands=[(fs,tid) | (fs,tid)<-M.toList (recordLayouts layout),all (`elem` fs) roots]
-      unless (not (null cands)) (throwError ("typed Core layout: no record shape has fields "++show roots))
-      arms<-forM cands $ \(fs,tid) -> do
-        vals<-forM (zip [0..] (sort fs)) $ \(idx,name) ->
-          case [(path,e) | (path@(r:_),e)<-assigns,r==name] of
-            [] -> pure (CProj idx scrut)
-            [([_],e)] -> go env names e
-            deeper -> update env names (CProj idx scrut) [(drop 1 p,e) | (p,e)<-deeper]
-        pure (tid,length fs,CMk tid (length fs) vals)
-      pure $ case arms of
-        [(_,_,b)] -> b
-        _ -> foldr (\(tid,ar,b) rest -> CIf (CTagEq tid ar scrut) b rest) (CErr "record update: no shape matched") arms
+    project=Record.projectField recordTarget
+    recordTarget=Record.RecordTarget
+      { Record.shapesOf=recordLayouts layout, Record.slot=CProj, Record.pack=CMk,
+        Record.onShape= \tid arity value->CIf (CTagEq tid arity value),
+        Record.failure=CErr, Record.staleUpdate=throwError "typed Core layout: stale record update plan",
+        Record.withRecord= \value body->do
+          name<-fresh "r"
+          pure (CLet name value (body (CVar name))) }
     matchPat=Pattern.match patternTarget
     patternTarget=Pattern.Target
       { Pattern.bind=CLet . binderName,

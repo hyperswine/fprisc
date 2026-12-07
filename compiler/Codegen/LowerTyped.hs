@@ -26,9 +26,10 @@ import Core.Syntax (Prog)
 import Core.Typed.Syntax hiding (Local)
 import qualified Core.Typed.Syntax as T
 import Control.Monad (when)
-import Data.List (intercalate, isPrefixOf, nub, sort, sortOn)
+import Data.List (intercalate, isPrefixOf, sort, sortOn)
 import Control.Monad (foldM)
-import Core.Typed.Layout (recordShapes, closedRowShape)
+import qualified Core.Typed.Layout as Record
+import Control.Monad.State.Strict (StateT(..),lift)
 import Compiler.VectorLayout (builderRuntimeName)
 import qualified Core.VectorRead as Read
 import Type.Relation (fieldType)
@@ -549,15 +550,12 @@ planExpr layout = go
             (f, k') <- project ty v name k
             pure (f, ty >>= (\t -> fieldType t [name]), k')) (x, Just (exprType base), n1) path
         pure (value, n2)
-      RecordUpdate base fields -> do
-        (x, n1) <- go n base
-        let k = KScrut n1
-        (body, n2) <- update (PRef k) fields (n1 + 1)
-        pure (PLet k x body, n2)
+      RecordUpdate {} -> Left "typed lowering: record update requires layout planning"
       PlannedUpdate base updatePlan -> do
         (x, n1) <- go n base
         let k = KScrut n1
-        (body, n2) <- plannedUpdate (Just (exprType base)) (PRef k) updatePlan (n1 + 1)
+        (body, n2) <- runStateT (Record.lowerUpdate (recordTarget layout) (\e -> StateT (\i -> go i e))
+          (Just (exprType base)) (PRef k) updatePlan) (n1 + 1)
         pure (PLet k x body, n2)
       -- a pattern binding (slice 3d-iii): the value bound to a temporary,
       -- then the pattern matched against it (erasure's bindPattern)
@@ -678,40 +676,6 @@ planExpr layout = go
     bindPattern = planBindPattern layout
     constructor = planConstructor layout
     goList = planExprList layout
-    update scrut assigns n0 = do
-      let roots = nub [r | (r : _, _) <- assigns]
-          cands = [(fs, tid) | (fs, tid) <- M.toList (layoutRecords layout), all (`elem` fs) roots]
-      when (null cands) (Left ("typed lowering: no record shape has fields " ++ show roots))
-      (arms, n1) <- foldM (\(acc, n) (fs, tid) -> do
-          (vals, n') <- foldM (\(vs, k) (idx, name) ->
-              case [(path, e) | (path@(r : _), e) <- assigns, r == name] of
-                [] -> pure (vs ++ [PProj idx scrut], k)
-                [([_], e)] -> do (v, k') <- go k e; pure (vs ++ [v], k')
-                deeper -> do (v, k') <- update (PProj idx scrut) [(drop 1 path, e) | (path, e) <- deeper] k; pure (vs ++ [v], k'))
-            ([], n) (zip [0 ..] (sort fs))
-          pure (acc ++ [(tid, length fs, PMk tid (length fs) vals)], n')) ([], n0) cands
-      pure $ case arms of
-        [(_, _, b)] -> (b, n1)
-        _ -> (foldr (\(tid, ar, b) rest -> PIf (PTag tid ar scrut) b rest) (PErr "record update: no shape matched") arms, n1)
-    plannedUpdate recordType scrut (UpdatePlan roots branches) n0 = do
-      let expected = [(tid, fs) | (fs, tid) <- recordShapes (layoutRecords layout) recordType roots]
-          catalog = [(tid, fs) | (fs, tid) <- recordShapes (layoutRecords layout) Nothing roots]
-          actual = [(tid, map fst fields) | UpdateBranch tid fields <- branches]
-      when (null expected || not (all (`elem` actual) expected) || not (all (`elem` catalog) actual))
-        (Left "typed lowering: a stale record update plan")
-      (arms, n1) <- foldM (\(acc, n) (UpdateBranch tid fields) -> do
-          (vals, n') <- foldM (\(vs, k) (idx, (name, value)) -> case value of
-              KeepField -> pure (vs ++ [PProj idx scrut], k)
-              ReplaceField x -> do (v, k') <- go k x; pure (vs ++ [v], k')
-              NestedUpdate tree -> do
-                (v, k') <- plannedUpdate (recordType >>= (\t -> fieldType t [name])) (PProj idx scrut) tree k
-                pure (vs ++ [v], k'))
-            ([], n) (zip [0 :: Int ..] fields)
-          pure (acc ++ [(tid, length fields, PMk tid (length fields) vals)], n'))
-        ([], n0) [b | b@(UpdateBranch tid fields) <- branches, (tid, map fst fields) `elem` expected]
-      pure $ case arms of
-        [(_, _, b)] | closedRowShape recordType -> (b, n1)
-        _ -> (foldr (\(tid, ar, b) rest -> PIf (PTag tid ar scrut) b rest) (PErr "record update: no shape matched") arms, n1)
     spine x acc = case exprNode x of
       Apply f a -> spine f (a : acc)
       Note y -> spine y acc
@@ -727,16 +691,15 @@ planExprList layout n (x : xs) = do
 -- erasure's projection: one shape with a closed row projects; several
 -- dispatch on the variant
 planProject :: Layout -> Maybe Type -> TE -> String -> Int -> Either Reason (TE, Int)
-planProject layout recordType scrut name n = do
-  let cands = [(tid, length (takeWhile (/= name) (sort fs)), length fs)
-              | (fs, tid) <- recordShapes (layoutRecords layout) recordType [name]]
-  pure $ case cands of
-    [] -> (PErr ("no record shape has field ." ++ name), n)
-    [(_, idx, _)] | closedRowShape recordType -> (PProj idx scrut, n)
-    many ->
-      let k = KScrut n
-       in (PLet k scrut (foldr (\(tid, idx, ar) rest -> PIf (PTag tid ar (PRef k)) (PProj idx (PRef k)) rest)
-              (PErr ("no shape with field ." ++ name ++ " matched")) many), n + 1)
+planProject layout ty scrut name = runStateT (Record.projectField (recordTarget layout) ty scrut name)
+
+recordTarget :: Layout -> Record.RecordTarget (StateT Int (Either Reason)) TE
+recordTarget layout = Record.RecordTarget
+  { Record.shapesOf=layoutRecords layout, Record.slot=PProj, Record.pack=PMk,
+    Record.onShape= \tid arity value->PIf (PTag tid arity value),
+    Record.failure=PErr, Record.staleUpdate=lift (Left "typed lowering: a stale record update plan"),
+    Record.withRecord= \value body->StateT $ \n->
+      let key=KScrut n in Right (PLet key value (body (PRef key)), n+1) }
 
 planCaseArmsWith :: Layout -> (Int -> a -> Either Reason (TE, Int)) -> Int -> Bool -> TE -> TE -> [([Pattern], [Guard], a)] -> Either Reason (TE, Int)
 planCaseArmsWith layout emitBody n0 makeJoins fallback scrut alts = loop n0 True alts

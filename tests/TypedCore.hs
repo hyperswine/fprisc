@@ -5,6 +5,7 @@ import Core.Typed.Verify
 import Core.Typed.Erase
 import Core.Typed.Close
 import Core.Typed.Layout
+import qualified Codegen.LowerTyped as TypedLower
 import qualified Codegen.Expression as Lower
 import Codegen.Policy (m2Policy)
 import qualified Codegen.Eval as Eval
@@ -263,6 +264,15 @@ main = do
       layoutFn=plannedFunction (right (planFunction (Namespace "layout-test") layoutShapes recordTypes sourceUpdate))
       closedLayout=right (fst (runState (closeFunction (Namespace "layout-test") fresh recordTypes layoutFn) env))
   check "layout branches own distinct closed code" (M.size (closedCode closedLayout)==2)
+  let unplanned=withRecord (typed recordTy (T.RecordUpdate recordRef [(["x"],typed int (T.IntValue 7))]))
+      physicalShapes=M.singleton ["x"] 42
+      requiresPlan (Left why)="requires layout planning" `isInfixOf` why
+      requiresPlan _=False
+  check "both native representations require a checked record update plan"
+    (requiresPlan (fst (runState (eraseFunction recordTypes
+      (Layout fresh (const Nothing) physicalShapes (\_ _ _->pure ()) (const [])) unplanned) env))
+     && requiresPlan (TypedLower.functionPlan TypedLower.noRewrites
+       (TypedLower.Layout (const Nothing) [] physicalShapes (const [])) unplanned))
   check "closing refuses unplanned update duplication" (failed (fst (runState
     (closeFunction (Namespace "layout-test") fresh recordTypes sourceUpdate) env)))
   check "tuple component type refused"

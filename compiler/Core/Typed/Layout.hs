@@ -1,14 +1,14 @@
 {-# LANGUAGE FlexibleContexts #-}
 -- Record-update branching precedes lifting: every layout alternative owns its
 -- own typed expression occurrences, just as the old layout-then-lift path did.
-module Core.Typed.Layout (LayoutFunction, planFunction, plannedFunction, recordShapes, closedRowShape) where
+module Core.Typed.Layout (LayoutFunction, planFunction, plannedFunction, recordShapes, closedRowShape, RecordTarget(..), projectField, lowerUpdate) where
 import Core.Typed.Syntax
 import Core.Typed.Walk
 import Core.Typed.Verify (verifyFunction)
 import Core.Identity
 import Control.Monad.State.Strict
 import Control.Monad.Except
-import Control.Monad (forM,when)
+import Control.Monad (forM,unless,when)
 import Data.List (nub,sort)
 import qualified Data.Map.Strict as M
 import Type.Syntax (Type(..),Row(..))
@@ -31,6 +31,51 @@ recordShapes shapes recordType roots=
       required=nub (roots++map fst known)
   in [(sort fs,tid) | (fs,tid)<-M.toList shapes,all (`elem` fs) required,
                      not closed || sort fs==sort (map fst known)]
+
+-- Both native representations consume the checked shape catalogue. Each
+-- supplies its own expression constructors, temporary supply, and diagnostics.
+data RecordTarget m e = RecordTarget
+  { shapesOf :: M.Map [String] Int,
+    slot :: Int -> e -> e,
+    pack :: Int -> Int -> [e] -> e,
+    onShape :: Int -> Int -> e -> e -> e -> e,
+    failure :: String -> e,
+    withRecord :: e -> (e -> e) -> m e,
+    staleUpdate :: m ()
+  }
+
+projectField :: Monad m => RecordTarget m e -> Maybe Type -> e -> String -> m e
+projectField target ty scrut name =
+  case [(tid,length fs,length (takeWhile (/=name) fs)) |
+        (fs,tid)<-recordShapes (shapesOf target) ty [name]] of
+    [] -> pure (failure target ("no record shape has field ."++name))
+    [(_,_,i)] | closedRowShape ty -> pure (slot target i scrut)
+    cases -> withRecord target scrut $ \r ->
+      foldr (\(tid,width,i) -> onShape target tid width r (slot target i r))
+        (failure target ("no shape with field ."++name++" matched")) cases
+
+-- Recheck against the final unit: instantiation may have closed an open row.
+-- Every still-admissible branch must exist and every supplied branch must
+-- belong to the catalogue, including branches eliminated by instantiation.
+lowerUpdate :: Monad m => RecordTarget m e -> (Expr -> m e) -> Maybe Type -> e -> UpdatePlan -> m e
+lowerUpdate target emit ty scrut (UpdatePlan roots branches) = do
+  let candidates row=[(tid,fs) | (fs,tid)<-recordShapes (shapesOf target) row roots]
+      catalog=candidates Nothing
+      expected=candidates ty
+      signature (UpdateBranch tid fs)=(tid,map fst fs)
+      actual=map signature branches
+  unless (not (null expected) && all (`elem` actual) expected && all (`elem` catalog) actual)
+    (staleUpdate target)
+  arms<-forM (filter ((`elem` expected) . signature) branches) $ \(UpdateBranch tid fs)->do
+    values<-forM (zip [0..] fs) $ \(i,(name,field))->case field of
+      KeepField -> pure (slot target i scrut)
+      ReplaceField value -> emit value
+      NestedUpdate nested -> lowerUpdate target emit (ty >>= (\t->fieldType t [name])) (slot target i scrut) nested
+    pure (tid,length fs,pack target tid (length fs) values)
+  pure $ case arms of
+    [(_,_,body)] | closedRowShape ty -> body
+    _ -> foldr (\(tid,width,body) -> onShape target tid width scrut body)
+           (failure target "record update: no shape matched") arms
 
 newtype LayoutFunction=LayoutFunction Function
 plannedFunction :: LayoutFunction -> Function
