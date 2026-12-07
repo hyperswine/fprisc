@@ -92,8 +92,17 @@ trustedLibraryPaths = do
 -- On-demand per-file trust check for Sol scripts and the REPL. Resolves and
 -- canonicalizes only the approved library entries whose filename matches the
 -- imported module (typically 1-4 files instead of all approvedLibraries).
+--
+-- FPR_SAFETY_NO_TRUST=1 switches it off here too, as for native compiles:
+-- no library (and no trusted root script) is believed, so Sol's own libs
+-- can be audited (tests/sol-checks/sol-lib-hidden-unsafe.sol).
 trustedLibraryChecker :: IO (FilePath -> IO Bool)
 trustedLibraryChecker = do
+  noTrust <- (== Just "1") <$> lookupEnv "FPR_SAFETY_NO_TRUST"
+  if noTrust then pure (\_ -> pure False) else trustingLibraryChecker
+
+trustingLibraryChecker :: IO (FilePath -> IO Bool)
+trustingLibraryChecker = do
   roots <- homeRoots
   platform <- platformTrustedEntries roots
   canonPlatform <- S.fromList <$> mapM canonicalizePath platform

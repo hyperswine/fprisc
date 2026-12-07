@@ -20,7 +20,8 @@ fmin a b = if a < b then a else b.
 fmax a b = if a > b then a else b.
 
 # Newton-Raphson square root, 18 iterations: y' = (y + x/y) / 2
-fsqrtGo x y k | k == 0 = y.
+fsqrtGo : Int -> Int -> (k : Int | measure k) -> Int .
+fsqrtGo x y k | k <= 0 = y.
 fsqrtGo x y k = fsqrtGo x ((y + fdiv x y) / 2) (k - 1).
 
 fsqrt x | x <= 0 = 0.

@@ -34,16 +34,19 @@ mFromRows rss = case rss of
 
 # ragged input is the caller's bug: the first row's width is the contract,
 # and a mismatch panics rather than silently mis-indexing every later cell
+mFlatten : Int -> (rss : List (List a) | measure rss) -> List a .
 mFlatten c rss = case rss of
     [] -> []
   | r :: rest -> (if List.len r != c then error "matrix: ragged row ({List.len r} fields vs {c})"
       else r + (mFlatten c rest)).
 
-mRep n x | n == 0 = [].
+mRep : (n : Int | measure n) -> a -> List a .
+mRep n x | n <= 0 = [].
 mRep n x = x :: mRep (n - 1) x.
 
 # 0 .. n-1: row/column indices are 0-based
 mIota n = mIotaFrom 0 n.
+mIotaFrom : (i : Int | measure (n - i)) -> (n : Int) -> List Int .
 mIotaFrom i n | i >= n = [].
 mIotaFrom i n = i :: mIotaFrom (i + 1) n.
 
@@ -61,7 +64,8 @@ mSet i j x m =
   Mat r c (Vec.set (i * c + j) x v).
 
 # n cells starting at k, striding s (shared by row and col)
-mGather k s n v | n == 0 = ([], v).
+mGather : Int -> Int -> (n : Int | measure n) -> Vector a -> (List a, Vector a) .
+mGather k s n v | n <= 0 = ([], v).
 mGather k s n v =
   (x, v2) = Vec.get k v;
   (xs, v3) = mGather (k + s) s (n - 1) v2;
@@ -78,6 +82,7 @@ mCol j m =
   (xs, Mat r c v2).
 
 # rows by 0-based index, in the order given, as lists
+mRowsAt : (is : List Int | measure is) -> Matrix a -> (List (List a), Matrix a) .
 mRowsAt is m = case is of
     [] -> ([], m)
   | i :: rest ->
@@ -95,6 +100,7 @@ mHead n m =
   (r, c, m2) = mDims m;
   mSelectRows (mIota (Numeric.min n r)) m2.
 
+mPicks : (js : List Int | measure js) -> List a -> List a .
 mPicks js xs = case js of [] -> [] | j :: rest -> xs ! j :: mPicks rest xs.
 
 mSelectCols js m =
@@ -106,7 +112,8 @@ mSelectCols js m =
 # elementwise: ONE Vec.map over the cells column — this is the JIT path
 mMap f m = Mat r c v = m; Mat r c (Vec.map f v).
 
-mOverStride k s n f v | n == 0 = v.
+mOverStride : Int -> Int -> (n : Int | measure n) -> (a -> a) -> Vector a -> Vector a .
+mOverStride k s n f v | n <= 0 = v.
 mOverStride k s n f v =
   (x, v2) = Vec.get k v;
   mOverStride (k + s) s (n - 1) f (Vec.set k (f x) v2).
@@ -120,14 +127,18 @@ mMapRows f m = (rss, m2) = mAllRows m; (map f rss, m2).
 # ---- algebra ---------------------------------------------------------------
 
 # unequal lengths are the caller's bug, named rather than a failed binding
-mDot xs ys = case (xs, ys) of
-    ([], _) -> 0
-  | (x :: xr, y :: yr) -> x * y + mDot xr yr
-  | (_ :: _, []) -> error "matrix: dot of unequal lengths".
+mDot : (xs : List Int | measure xs) -> List Int -> Int .
+mDot xs ys = case xs of
+    [] -> 0
+  | x :: xr -> (case ys of
+        y :: yr -> x * y + mDot xr yr
+      | [] -> error "matrix: dot of unequal lengths").
 
+mSum : (xs : List Int | measure xs) -> Int .
 mSum xs = case xs of [] -> 0 | x :: r -> x + mSum r.
 
-mTRows c rss | c == 0 = [].
+mTRows : (c : Int | measure c) -> List (List a) -> List (List a) .
+mTRows c rss | c <= 0 = [].
 mTRows c rss =
   map (fn xs -> xs ! 0) rss :: mTRows (c - 1) (map (fn xs -> base.removeAt 0 xs) rss).
 
@@ -227,12 +238,14 @@ mFromCsvHeader s = case mCsvLines s of
     [] -> ([], mFromRows [])
   | h :: rest -> (Str.split 44 h, mFromRows (map (fn l -> mParseRow l) rest)).
 
+mJoinC : (xs : List a | measure xs) -> String .
 mJoinC xs = case xs of
     [] -> ""
   | x :: rest -> (if mNil rest then "{x}" else "{x},{mJoinC rest}").
 
 # render through BStr: an interpolation fold over a big matrix is the
 # exact O(n^2) VStr trap the BStr tier exists for
+mCsvRows : (rss : List (List a) | measure rss) -> BStr -> BStr .
 mCsvRows rss b = case rss of
     [] -> b
   | xs :: rest -> mCsvRows rest (BStr.append "{mJoinC xs}{base.nl}" b).
@@ -245,6 +258,7 @@ mToCsvHeader hs m = (body, m2) = mToCsv m; ("{mJoinC hs}{base.nl}{body}", m2).
 
 # ---- show (debug printing) -------------------------------------------------
 
+mShowRows : (rss : List (List a) | measure rss) -> String .
 mShowRows rss = case rss of
     [] -> ""
   | xs :: rest -> "  [{mJoinC xs}]{base.nl}{mShowRows rest}".
