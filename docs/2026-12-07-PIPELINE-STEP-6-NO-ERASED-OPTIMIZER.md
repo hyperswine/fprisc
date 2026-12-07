@@ -32,16 +32,27 @@
 
 Record-column callbacks retain their lowered expression plan through kind
 verification, float detection and GPU pair-sum recognition. Converting that
-plan back to Core is now a test oracle in `tests/LowerTyped.hs`. The scalar
-kind verifier still follows named helper definitions in the erased program.
+plan back to Core is now a test oracle in `tests/LowerTyped.hs`. Named scalar
+callbacks share a lazy table of admitted plans. The kind
+verifier follows those plans through helper calls, including recursive
+components. Checked emission requires the imported callback’s owner. In
+Core-input mode, unselected scalar callbacks use their admitted plan for
+emission. Record shape discovery and initial scalar
+projection still inspect Core.
 Pipeline admission records callback dependencies once for both closure and
-cycle checks. The RISC-V vector selector consumes a sum-fold flag; no map
-callback body is built for that flag.
+cycle checks.
 
 Code generation revision 301 restricts the GPU pair-sum hook to the two
 additions in `(acc + column0) + column1`. Discarded strict work or a
 different grouping can change which inputs trap. For example, a callback
 that first evaluates `91 / acc` must still trap on a zero accumulator.
+
+Revision 302 selects SIMD pairs from the scalar callback CFGs used by the
+kernel. The RISC-V vector sum uses the same inspection to require a single
+addition of its accumulator and input. SIMD selection resolves arguments in each callee's own SSA scope and counts the
+fuel in the accepted bodies. A cycle, unsupported instruction, extra strict
+integer operation, or expression over the register budget keeps the scalar
+kernel. The independent SIMD operation and register checks still run.
 
 ## Checks
 

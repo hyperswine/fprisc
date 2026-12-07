@@ -23,12 +23,31 @@ import Control.Monad (forM_, unless)
 
 main :: IO ()
 main = do
+  let val=I.TVal
+      vid=I.VId
+      value n=Just (vid n,val)
+      entry=I.BId 0
+      tick=I.Instr Nothing I.OSafepoint
+      block code term=I.Block entry [(vid 0,val),(vid 1,val)] code term
+      fun name code term=I.Fn name ["a","b"] val entry [block code term]
+      callee name=I.Callee name I.Local [val,val] val
+      sub=I.Instr (value 2) (I.OArithVal Sub (vid 0) (vid 1))
+      child=fun "child" [tick,sub] (I.TRet (vid 2))
+      parent=fun "parent" [tick] (I.TTailCall (callee "child") [vid 1,vid 0])
+      simd fn=K.simdCallback True 7 KI
+        (K.kernelCallbacks (M.fromList [("parent",fn),("child",child)])) "parent" 1
+      noExpr=fun "parent" [tick,sub] (I.TRet (vid 0))
+      extra=fun "parent" [tick,sub,I.Instr (value 3) (I.OArithVal Add (vid 0) (vid 1))] (I.TRet (vid 3))
+  unless (simd parent == Just (K.SInt Sub K.SLane (K.SCapture 0),1) &&
+          simd noExpr==Nothing && simd extra==Nothing &&
+          simd (fun "parent" [tick] (I.TTailCall (callee "parent") [vid 0,vid 1]))==Nothing) $
+    error "SIMD extraction must preserve callback arguments, fuel, and strict arithmetic"
   let ref = P.PRef . P.KFact
       plus a b = P.PApp "+" [a,b]
       sumBody = plus (plus (ref "acc") (ref "x")) (ref "y")
       pair = pairWith S.empty
       pairWith callees body = Vector.isGpuPairSum (VPlan.SpecPlan (VPlan.ScalarOp VPlan.Fold) "sum" False S.empty
-        (Just ([0,1],["acc","x","y"],VPlan.Projected body callees,(1,0))) False Nothing Nothing 0 Nothing)
+        (Just ([0,1],["acc","x","y"],VPlan.Projected body callees,(1,0))) Nothing Nothing 0 Nothing)
       withUnused rhs = P.PLet (P.KFact "unused") rhs sumBody
       division = P.PApp "/" [P.PInt 1,P.PInt 0]
       floatTest = P.PTag 1 1 (P.PApp "F32.<" [ref "x",ref "x"])

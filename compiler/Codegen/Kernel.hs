@@ -1,7 +1,7 @@
 -- Column kernels are ordinary typed CFGs. No target registers or assembly
 -- enter this module. The only memory operations follow descriptor guards;
 -- the hosted/loaded-app profiles have non-moving storage across safepoints.
-module Codegen.Kernel (Kernel(..), Stage(..), ElementOp(..), RecordKernel(..), RecordOp(..), MapAsKernel(..), SimdExpr(..), kernelCallbacks, lowerKernel, lowerRecordKernel, lowerMapAsKernel, kernelSummary, recordKernelSummary, mapAsKernelSummary) where
+module Codegen.Kernel (Kernel(..), Stage(..), ElementOp(..), RecordKernel(..), RecordOp(..), MapAsKernel(..), SimdExpr(..), kernelCallbacks, simdCallback, sumCallback, lowerKernel, lowerRecordKernel, lowerMapAsKernel, kernelSummary, recordKernelSummary, mapAsKernelSummary) where
 
 import Codegen.IR
 import Codegen.Summary (Summary, summarize, summaryFn)
@@ -15,8 +15,10 @@ import Codegen.Verify
 import qualified Codegen.Simplify as Simplify
 import Compiler.DataLayout (Kind(..))
 import Codegen.Builder (L, buildFunction, fresh, freshB, open, close, emit, emitDo)
-import Control.Monad (forM, forM_, unless, when, foldM)
+import Control.Monad (forM, forM_, unless, when, foldM, guard)
 import qualified Data.Map.Strict as M
+import qualified Data.Set as S
+import qualified Control.Monad.State.Strict as State
 
 -- the runtime's column kind descriptor byte (vec.c: 'i' 1, 'd' 3, 's' 7, boxed 0)
 kindByteOf :: Kind -> Integer
@@ -37,6 +39,85 @@ kernelCallbacks program = M.map convert program
     term t = t
     convert fn = fn {fnName = "$vkernel:" ++ callbackSymbol (fnName fn),
       fnBlocks = [b {bInstrs = [Instr d (operation op) | Instr d op <- bInstrs b], bTerm = term (bTerm b)} | b <- fnBlocks fn]}
+
+data SimdWork = SimdWork { fuelTicks :: !Int, intOperations :: !Int, visited :: !Int }
+type SimdValue = (SimdExpr,Int) -- expression and its scratch register demand
+type SimdCheck = State.StateT SimdWork Maybe
+
+-- Recognise the pair loop on the scalar CFG that the kernel will actually
+-- call. VIds are scoped per invocation, so a helper cannot capture a
+-- caller's parameter. Unknown instructions and control flow keep that CFG.
+simdCallback :: Bool -> Int -> Kind -> Program -> Name -> Int -> Maybe (SimdExpr, Int)
+simdCallback fuel registers kind program root captures = do
+  let inputs = map SCapture [0..captures-1] ++ [SLane]
+  ((result,demand),work) <- State.runStateT
+    (invoke S.empty root [(e,simdRegisters e) | e<-inputs]) (SimdWork 0 0 0)
+  guard (not fuel || fuelTicks work>=1)
+  guard (kind/=KI || intOperations work==1)
+  guard (demand<=registers)
+  either (const Nothing) Just (simdExprOk (kind==KI) result)
+  pure (result,max 0 (fuelTicks work-1))
+  where
+    invoke :: S.Set Name -> Name -> [SimdValue] -> SimdCheck SimdValue
+    invoke active name args = do
+      State.lift (guard (S.size active<12 && S.notMember name active))
+      fn <- State.lift (M.lookup name program)
+      block <- case fnBlocks fn of
+        [b] | bId b==fnEntry fn && length (bParams b)==length args -> pure b
+        _ -> State.lift Nothing
+      let path=S.insert name active
+          call env callee vs = do
+            State.lift (guard (calleeKind callee==Generated (callbackSymbol (calleeName callee))))
+            inputs <- State.lift (traverse (`M.lookup` env) vs)
+            invoke path (calleeName callee) inputs
+          step env (Instr dst op) = do
+            work<-State.get
+            State.lift (guard (visited work<128))
+            State.put work {visited=visited work+1}
+            let readValue v=State.lift (M.lookup v env)
+                binary make a b=do
+                  (x,n)<-readValue a
+                  (y,m)<-readValue b
+                  State.lift (guard (n+m+1<=registers))
+                  pure (make x y,n+m+1)
+                intOp :: ArithOp -> VId -> VId -> SimdCheck SimdValue
+                intOp op a b=do
+                  State.lift (guard (kind==KI && op `elem` [Add,Sub]))
+                  State.modify' (\w->w {intOperations=intOperations w+1})
+                  binary (SInt op) a b
+                tick :: Int -> SimdCheck (M.Map VId SimdValue)
+                tick n=State.modify' (\w->w {fuelTicks=fuelTicks w+n}) >> pure env
+            case (dst,op) of
+              (Nothing,OStackCheck) -> pure env
+              (Nothing,OSafepoint) -> tick 1
+              (Nothing,OSafepointN n) | n>0 && n<=128 -> tick n
+              (Just (v,_),_) -> do
+                val <- case op of
+                  OConstInt n | kind==KI -> pure (SConst n,1)
+                  OBits n | kind==KD -> pure (SConst n,1)
+                  OTag x | kind==KI -> readValue x
+                  OUntag x | kind==KI -> readValue x
+                  OArithVal k a b -> intOp k a b
+                  OKernelArith k a b -> intOp k a b
+                  OArithU k a b -> intOp k a b
+                  OFloatBin k a b | kind==KD && k `elem` [FAdd,FSub,FMul] -> binary (SFloat k) a b
+                  OCall c vs -> call env c vs
+                  _ -> State.lift Nothing
+                pure (M.insert v val env)
+              _ -> State.lift Nothing
+      env<-foldM step (M.fromList (zip (map fst (bParams block)) args)) (bInstrs block)
+      case bTerm block of
+        TRet v -> State.lift (M.lookup v env)
+        TTailCall c vs -> call env c vs
+        _ -> State.lift Nothing
+
+-- The RVV strip accepts exactly one addition of the accumulator and lane.
+-- Use the same SSA inspection as a two-lane map, including strict work.
+sumCallback :: Bool -> Program -> Name -> Bool
+sumCallback fuel program name = case simdCallback fuel 2 KI program name 1 of
+  Just (SInt Add SLane (SCapture 0),0) -> True
+  Just (SInt Add (SCapture 0) SLane,0) -> True
+  _ -> False
 
 freshParam :: Ty -> L (VId,Ty)
 freshParam ty = do

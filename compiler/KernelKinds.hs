@@ -6,13 +6,14 @@
 -- raw Int, F64, F32, boxed), whereas Sol's JIT uses `Sol.JitCore.JTy`
 -- (JB/JI/JD/JW: bottom, exact i64, inexact f64, ambiguous numeric). They are
 -- intentionally separate lattices; see `compiler/Sol/JitCore.hs`.
-module KernelKinds (verifyProjected, verifyComponent, usesPrimitive) where
+module KernelKinds (Bodies, verifyProjected, verifyProjectedComponent, verifyComponent, usesPrimitive) where
 import Core.Syntax (Core(..), Prog, spineOf)
 import Core.LoweringPlan (TE(..),keyName)
 import Compiler.DataLayout (Kind(..))
 import Control.Monad.State.Strict
 import Control.Monad (guard, zipWithM_)
 import Core.Primitives (entryTickName)
+import qualified Data.Map.Lazy as ML
 import qualified Data.Map.Strict as M
 
 data Term = Var Int | Known Kind deriving (Eq)
@@ -31,13 +32,15 @@ unify a b = do
     (Var n,t) -> modify (\(Solve i s fs) -> Solve i (M.insert n t s) fs)
     (t,Var n) -> unify (Var n) t
     _ -> lift Nothing
-function :: Prog -> String -> K ([Term],Term)
+type Bodies e = M.Map String (Maybe ([String],e))
+
+function :: ScalarBody e => Bodies e -> String -> K ([Term],Term)
 function prog f = do
   Solve _ _ fs <- get
   case M.lookup f fs of
     Just sig -> pure sig
     Nothing -> do
-      (ps,b) <- lift (M.lookup f prog)
+      (ps,b) <- lift (M.lookup f prog >>= id)
       args <- mapM (const fresh) ps; result <- fresh
       modify (\(Solve i s tab) -> Solve i s (M.insert f (args,result) tab))
       actual <- expr prog (M.fromList (zip ps args)) b
@@ -87,7 +90,7 @@ usesPrimitive prims = go
       TestBoolean a -> go a
       _ -> False
 
-expr :: ScalarBody e => Prog -> M.Map String Term -> e -> K Term
+expr :: (ScalarBody e,ScalarBody body) => Bodies body -> M.Map String Term -> e -> K Term
 expr prog env e = case scalar e of
   Apply h args | M.notMember h env -> application h args
   Local n -> lift (M.lookup n env)
@@ -124,11 +127,11 @@ primitive op = do
     _ -> Just (KI,op)
   guard (o `elem` ["+","-","*","/","==","!=","<",">","<=",">="])
   pure (k,if o `elem` ["+","-","*","/"] then k else KB)
-verifyProjected :: Prog -> [String] -> ([Kind],Kind) -> TE -> Bool
+verifyProjected :: Bodies TE -> [String] -> ([Kind],Kind) -> TE -> Bool
 verifyProjected prog ps sig body =
   maybe False (const True) (evalStateT (checkBody prog ps sig body) (Solve 0 M.empty M.empty))
 
-checkBody :: ScalarBody e => Prog -> [String] -> ([Kind],Kind) -> e -> K ()
+checkBody :: (ScalarBody e,ScalarBody body) => Bodies body -> [String] -> ([Kind],Kind) -> e -> K ()
 checkBody prog ps (ks,r) body = do
   guard (length ps == length ks)
   actual <- expr prog (M.fromList (zip ps (map Known ks))) body
@@ -139,10 +142,16 @@ checkBody prog ps (ks,r) body = do
 -- component and imports fixed. A position the body never constrains (a
 -- parameter only passed along) is accepted, which inference cannot do.
 verifyComponent :: Prog -> M.Map String ([Kind],Kind) -> M.Map String ([Kind],Kind) -> Bool
-verifyComponent prog sigs imports = maybe False (const True) (evalStateT check (Solve 0 M.empty known))
+verifyComponent prog = verifySignatures (ML.map Just prog)
+
+verifyProjectedComponent :: Bodies TE -> M.Map String ([Kind],Kind) -> Bool
+verifyProjectedComponent prog sigs = verifySignatures prog sigs M.empty
+
+verifySignatures :: ScalarBody e => Bodies e -> M.Map String ([Kind],Kind) -> M.Map String ([Kind],Kind) -> Bool
+verifySignatures prog sigs imports = maybe False (const True) (evalStateT check (Solve 0 M.empty known))
   where
     known = M.map (\(args,result) -> (map Known args,Known result)) (M.union sigs imports)
     check = mapM_ member (M.toList sigs)
     member (f,sig) = do
-      (ps,b) <- lift (M.lookup f prog)
+      (ps,b) <- lift (M.lookup f prog >>= id)
       checkBody prog ps sig b

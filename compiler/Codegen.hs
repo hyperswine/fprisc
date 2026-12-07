@@ -17,7 +17,7 @@ import Compiler.Options (Granularity(..), Strict(..))
 import Control.Monad (when, unless)
 import Control.Monad.Writer.Lazy (WriterT, runWriterT, tell)
 import qualified Control.Monad.State.Lazy as Cache
-import Control.Monad.State.Strict (evalStateT,get,put,lift)
+import Control.Monad.State.Strict (lift)
 import Data.List (elemIndex, intercalate, isPrefixOf, nub)
 import qualified Codegen.Heap as Heap
 import qualified Codegen.Target.A64 as A64
@@ -26,10 +26,10 @@ import qualified Data.Map.Strict as M
 import qualified Data.Set as S
 import Text.Read (readMaybe)
 import Data.Maybe (fromMaybe, isJust)
-import Codegen.IR (Program, Fn (..), Block (..), Instr (..), Op (OFunValue), Width (..), ArithOp (..), FloatOp (..), simdRegisters)
+import Codegen.IR (Program, Fn (..), Block (..), Instr (..), Op (OFunValue), Width (..))
 import qualified Codegen.NativeData as NativeData
 import qualified Codegen.Kernel as K
-import Codegen.Expression (lowerFn, lowerProgram, Prim (..))
+import Codegen.Expression (lowerProgram, Prim (..))
 import qualified Codegen.Simplify as Simplify
 import Codegen.InlineCalls (InlinePolicy(..), inlineSummaries)
 import Codegen.Summary (Summary, summarize, carry, summaryFn)
@@ -42,7 +42,7 @@ import Codegen.Target.A64 (A64Config (..), HartAccess, NativeFn (..), ObjectForm
 import Codegen.Target.Common (rodataDirective, stringLabel, stringObjectWidth, boxedFloatObject, bigIntObject)
 import Codegen.Bounds (Report (..))
 import qualified Codegen.Stack as Stack
-import Codegen.Verify (verifySummariesWidth, simdExprOk)
+import Codegen.Verify (verifySummariesWidth)
 import Codegen.Dump (dumpFn)
 import Codegen.Eval (Outcome (..), Failure (..), Event (..), RV (..), evalProgramWidth)
 import Compiler.DataLayout (Kind(..))
@@ -56,7 +56,7 @@ import Core.Opt.Normalize (normIn, indexedMemory)
 import Core.Opt.Vector
 import qualified Core.Opt.Vector.Site as Site
 import Core.Opt.Vector.Plan
-import Codegen.LowerTyped (FunctionBuilder, Rewrites (..), visitKernels, lowerPrepared, prepareColumns)
+import Codegen.LowerTyped (FunctionBuilder, Rewrites (..), visitKernels, lowerPrepared, prepareCallback)
 import Core.LoweringPlan (TE)
 import Core.Typed.VariantReturns (isVariantTwin)
 import Core.Opt.ProductParameters
@@ -64,7 +64,7 @@ import Core.Opt.ProductParameters
 -- bump on ANY change to emitted code: it keys the build/units cache
 -- (a unit's content hash names its SOURCE, not its compilation)
 codegenRev :: Int
-codegenRev = 301 -- projected callback checks include nested float and strict GPU-sum work
+codegenRev = 302 -- SIMD callback selection and fuel use the emitted scalar CFG
 -- 297: record-column callbacks use scoped native expression plans
 -- 296: vector kernels use the shared native CFG call splice; 295: checked native bodies own vector kernel selection and parameter scope; 294: preserve adjacent entry fuel ticks on all native targets; 293: record kernels distinguish capture layouts and require matching shapes in compositions; 292: fuel batching preserves a charge on every reachable cycle; 291: vector kernel callbacks use the original selected CFG or their checked home builder; 290: owned lists made on typed Core (Core.Typed.OwnedLists, a link stage before regions): a loop that hands `List.map f ps` to its own next turn gets twins `$worker.spine.{loop.N,map,cursor}..` that write each cell over the cell read and a record or tuple element over the old one; a twin loop's region carries the mutating bit; no call region around a call of a twin; 289: trie walker twins on typed Core (Core.Typed.OwnedMaps.trieWalkerTwin): a std/hashmap walker's `nodeWith n i t c2` in a tail tuple becomes `nodeSet i t c2`, and a Tip or More built where the tree is one is written over it; std/hashmap is known by insGo and pair; an empty map may take several functions (`empty hash cmp`); the erased trie twins of Reuse.ListSpine no longer apply; 288: owned maps made on typed Core (Core.Typed.OwnedMaps, a link stage before regions): a std/map that starts empty and is threaded through a loop gets twins `$worker.mapown.{walk,op,loop,entry}..` that write tree nodes and the Map wrapper in place, lowered from typed plans; a twin loop's region carries the mutating bit and the written component (Core.Region.Syntax.mutationBits); no call region around a call of a twin; the erased std/map twins of Reuse.ListSpine no longer apply; 287: a list literal answered is a Cons product (Core.Typed.ProductReturns): a function whose every result is a list literal of one element or more gets a twin `$worker.ret2.NAME` that writes the literal as its first cell; a site keeps its arms but those of other constructors (`Nil`), which never run; the erased return twins of `stopSource` in std/browser go; 286: std/map lookups by a known comparator on typed Core (Core.Typed.MapLookups): a saturated getGo/getOrGo/memberGo call whose comparator is a local, with exactly one candidate of its type among the global comparators of the artifact's empty maps, becomes `if $fnIs c g then walker g .. else walker c ..`, and callback specialization clones the walker with g inlined; the erased Reuse lookup twins (lookupTwins, walkerPlans) go; 285: product-return sites in inlined clause functions (Core.Typed.ProductReturns.readable): a local bound to the call and read as one parameter of a clause match (`Match (FunctionMatch _)`) whose clauses take it apart at that parameter, or do not look at it, and that no other parameter reads, calls the twin, for products of two fields or more; the erased twins of `toast` sites in inventory and of `slice` in the wasm actors go; 284: one-field return twins made on typed Core (Core.Typed.ProductReturns): a function whose every result is one constructor or record of one field gets a twin `$worker.ret1.NAME` that answers the field as an ordinary value; a pattern binding, a `case` (arms of other constructors go) or a local read only by its field or cases calls the twin; the erased `ret1` twins go; 283: list literals taken apart after TRMC (Core.Typed.CaseKnown.caseKnownAfterTrmcClosed, in the TRMC stage, where TRMC built an append): the case of known constructor knows a list literal as a constructor, and a local bound to a constructor or list literal and read only as the scrutinee of cases gets a local per field that is not a local or a literal; the erased `$worker.ret2.Cons` twins of literals go; 282: product twins of code entries with captures (Core.Typed.ProductReturns): a walker into which callback specialization copied its callback (`$typed.mono...`) gets a return twin with the same captures, and a site hands the twin the captures it handed the entry; 281: local packs made on typed Core (Core.Typed.LocalProducts.localPacksClosed, the last link stage; the erased LocalPacks pass is gone): a let or pattern binding whose value is a cheap tree of tests ending in one tuple or record of two to eight fields, or in an update of a record planned over one layout, read only by field, keeps the tree and answers its fields in registers from the typed lowering; the copies take a tree after pattern bindings in front; the erased pool-reset analysis does not count a pack as a call (Reuse.Analysis.poolResetters); 280: product twins of join points (Core.Typed.ProductReturns): a result that comes through a join point answers in registers, the twin jumping to the join point's twin; a call fits an entry when a row variable stands for a record's extra fields (Type.Relation.instanceOf), for return twins, field workers and variant twins; the erased reuse pass leaves return twins alone (Reuse.hs); 279: product-return sites through `case` (Core.Typed.ProductReturns): a call whose answer a `case` takes apart, or a record read only by its fields, calls the twin; a call of a return twin is the function's own call for owned-map walkers (Reuse.ListSpine) and tick batching (Codegen.Placement); 278: variant returns made on typed Core (Core.Typed.VariantReturns, the last link stage; the erased Core.Opt.VariantReturns is gone): a twin and every function that calls one are emitted from the typed lowering; a site may follow entry ticks; 277: an update of a record written in place builds one record (Core.Typed.LocalProducts); 276: the erased scalar workers and local products are gone; tuples, records and constructors built only to be taken apart are taken apart on typed Core (Core.Typed.LocalProducts, before TRMC); typed product returns cover loops without a planned loop region; 275: consuming workers made on typed Core (Core.Typed.Reuse.Plan; a fresh local handed to a definition that rebuilds its parameter calls the definition's private worker); typed reuse of an update over an open row with one layout; cheap local products are left to the erased optimizer only when every use reads a field; 274: constructor reuse made on typed Core after product returns (Core.Typed.ReuseCell; a product built from the fields of a local that holds a cell of its own is written over it; cheap local products the erased optimizer scalarizes are left alone); 273: region placement planned in the link pipeline before product returns (call regions in the checked code, loop regions settled from the plan at emission); a call under a region is never a twin site; 272: product-return twins of non-loop functions made on typed Core (Core.Typed.ProductReturns), across the image; an imported twin answers in registers; 271: field workers made on typed Core (Core.Typed.FieldWorkers), across the image; the erased field-worker pass is gone; 270: known calls resolved before erasure (closures, partial applications, function names; the erased specializer and erased vector fusion are gone); 268: big-integer literals as static objects (OBigInt), right shift by a literal as one arithmetic shift (OSarImm), F64.toInt answers an Option; 267: exact shifts and literals of any size; 266: String lengths as facts (one value per String, dead length fragments dropped); 265: assumptions read as range facts; bounded exact Int operations on raw words (264: small literal + - * folded in the IR)
 -- 253 merge of main's raw I64 locals (251) into the x64 closure fast path (252).
@@ -286,8 +286,8 @@ x64Tune nm
 
 type KernelInventory = WriterT ([(String,SpecPlan,Int)],[String]) (Cache.State PlanCache)
 
-nativeSelect :: Maybe (M.Map String FunctionBuilder) -> S.Set String -> Target -> Bool -> NativeMode -> ProductParameters -> ScalarSignatures -> M.Map String Int -> SymbolPolicy -> Prog -> Prog -> ([(String, SpecPlan)], M.Map String NativeFn, [(String, String)], [String], [Heap.Equation], TypedUse, LoweredIR)
-nativeSelect plans placed tgt spec nm products sigs ext exps prog emitted =
+nativeSelect :: Maybe (M.Map String FunctionBuilder) -> S.Set String -> Target -> Bool -> NativeMode -> ProductParameters -> ScalarSignatures -> M.Map String Int -> SymbolPolicy -> Callbacks -> Prog -> ([(String, SpecPlan)], M.Map String NativeFn, [(String, String)], [String], [Heap.Equation], TypedUse, LoweredIR)
+nativeSelect plans placed tgt spec nm products sigs ext exps callbacks emitted =
   (\(a,b,c,d,e) -> (a,b,c,declineNotes ++ d,e,typedUse,loweredIR)) $ case verifySummariesWidth (policyWidth (tgtPolicy tgt)) initialFacts >> verifySummariesWidth (policyWidth (tgtPolicy tgt)) finalFacts of
     Left err -> error ("typed-ir: " ++ err)
     Right () -> case nmBackend nm of
@@ -359,6 +359,7 @@ nativeSelect plans placed tgt spec nm products sigs ext exps prog emitted =
     -- itself the ownership plan (the ARC profile's, written by Arc.hs after
     -- representation selection) or an IR test's, lowered by the shared
     -- emission core.
+    prog = callbackSource callbacks
     lowerCore defs = lowerProgram (tgtPolicy tgt) sigs lookupProg defs ext (M.union kernelPrims (foreignEntries tgt))
     checkedBodies = Cache.evalState (M.traverseWithKey build (M.restrictKeys (fromMaybe M.empty plans) (M.keysSet emitted))) M.empty
     build n make = case make (planRewrites tgt) of
@@ -379,11 +380,11 @@ nativeSelect plans placed tgt spec nm products sigs ext exps prog emitted =
     -- Region placement must be accounted for, and the selected body must
     -- match the kernel rewrite.
     standing n _ = S.notMember n placed && M.lookup n eligible == M.lookup n sourceDefs
-    chooseKernel local expr = vectorPlanner (tgtFusion tgt) (checkedKinds prog products) columns prog local expr
+    chooseKernel local expr = vectorPlanner (tgtFusion tgt) (checkedKinds prog products) columns callbacks local expr
     columns name index shape = case M.lookup name prog of
       Just (params,_) -> parameterColumnKinds products name params index shape
       Nothing -> M.empty
-    supported plan = (tgtW tgt == 8 && tgtFloatInline tgt) || not (specUsesFloat prog plan)
+    supported plan = (tgtW tgt == 8 && tgtFloatInline tgt) || not (specUsesFloat callbacks plan)
     unplanned = M.keys (M.withoutKeys eligible authoritative)
     (lowered0, loweringFailures)
       | not (null variantMissing) = error ("typed-ir: variant returns without a typed lowering: " ++ intercalate ", " variantMissing)
@@ -442,7 +443,7 @@ nativeSelect plans placed tgt spec nm products sigs ext exps prog emitted =
           let sym = fromMaybe (error "missing admitted vector kernel") (kernelSymbol plan)
               publish = tell ([(sym,plan,length args)],[]) >> pure sym
           in pure (Just (publish,args))
-        _ -> tell ([],kernelDecline spec prog owner bound e (supported . fst <$> candidate)) >> pure Nothing
+        _ -> tell ([],kernelDecline spec callbacks owner bound e (supported . fst <$> candidate)) >> pure Nothing
 
     -- the simplification passes (Codegen.Simplify), each verified; a
     -- failure is a compiler error
@@ -512,7 +513,7 @@ emitWithStackAdapters adapters typed placed products checked imports tgt rvv spe
       workerSigs = M.empty
       emitted = M.withoutKeys prog elide
       nm = fromMaybe (error "typed-ir: no native backend selected") (tgtNative tgt)
-      context=prog `M.union` imports
+      context=callbacksFor (prog `M.union` imports)
       -- checked callback kinds for the vector planner (P2 bridge slice 5)
       (requests,nativeFns,failures,notes,heapFacts,typedUse,loweredIR) = nativeSelect typed placed tgt spec nm products workerSigs ext symbols context emitted
       (kernels,kernelFailures,kernelNotes) = emitSpecs tgt rvv ext symbols context typed (irFunctions loweredIR) requests
@@ -572,8 +573,8 @@ emitWithStackAdapters adapters typed placed products checked imports tgt rvv spe
         emTypedUse = typedUse }
 
 -- Explain the admission decision made at this site, including imported callbacks.
-kernelDecline :: Site.Site e => Bool -> Prog -> String -> S.Set String -> e -> Maybe Bool -> [String]
-kernelDecline spec prog owner bound e decision = case Site.siteSpine e of
+kernelDecline :: Site.Site e => Bool -> Callbacks -> String -> S.Set String -> e -> Maybe Bool -> [String]
+kernelDecline spec callbacks owner bound e decision = case Site.siteSpine e of
   (Site.Named op, args)
     | Just n <- Site.kernelArity op,
       length args == n, -- FULL spines only: a partial spine is
@@ -601,6 +602,7 @@ kernelDecline spec prog owner bound e decision = case Site.siteSpine e of
             | otherwise -> []
   _ -> []
   where
+    prog = callbackSource callbacks
     returnsRecord g = case M.lookup g prog of
       Just (_, b) -> endsInRecord b
       Nothing -> False
@@ -616,7 +618,7 @@ kernelDecline spec prog owner bound e decision = case Site.siteSpine e of
           "a record map's column kernel takes ONE capture: a record of the scalars it needs, whose fields the element fn projects"
       | op == "Vec.map", returnsRecord f =
           "a record map's fields did not dualize: they may use literals, + - * / and comparisons, if and let over the element's fields and a captured record's fields (a capture used whole escapes); a call the dualizer could not inline, a top-level constant or a nested record declines"
-      | arithClosure prog [f] == Nothing =
+      | arithClosure callbacks [f] == Nothing =
           "the element fn is not a closed arithmetic/record dual, so no column loop specializes this site"
       | not (null caps), length caps + 1 > 8 = "the element fn takes " ++ show (length caps) ++ " captures; the kernels pass at most 7 ahead of the element"
       | otherwise = "callback input/output kinds or layout do not admit this column kernel"
@@ -628,43 +630,13 @@ specSymbol p = case wfoldG p of
   Just g -> "fpr_vspec_wfold_" ++ mangleName (spFn p) ++ "_" ++ mangleName g
   Nothing -> "fpr_vspec_" ++ mangleName (operationKey (spOp p)) ++ "_" ++ mangleName (spFn p)
 
-simdPlan :: Target -> Prog -> SpecPlan -> Maybe (K.SimdExpr, Int)
-simdPlan tgt prog p = do
-  if tgtSimd tgt && spOp p == ScalarOp Map then Just () else Nothing
-  (params,b) <- M.lookup (spFn p) prog
-  if length params == spCaps p + 1 then Just () else Nothing
-  (body,ticks) <- expandKernel prog 12 b
-  kind <- case spKinds p of
-    Just (ks,out) | out `elem` [KI,KD], length ks == length params, all (==out) ks -> Just out
-    _ -> Nothing
-  expr <- simdExprOf kind (init params) (last params) body
-  let budget = case tgtNative tgt >>= nmBackend of Just (DirectX64 _) -> 7; Just DirectQX64 -> 7; _ -> 15
-  if simdRegisters expr <= budget then Just () else Nothing
-  either (const Nothing) (const (Just (expr,ticks))) (simdExprOk (kind == KI) expr)
-
--- The lane, matching scalar captures and literals, with Int + - or F64 + - *.
-simdExprOf :: Kind -> [String] -> String -> Core -> Maybe K.SimdExpr
-simdExprOf kind caps prm body = evalStateT (go env0 body) (0 :: Int)
-  where
-    env0 = M.insert prm K.SLane (M.fromList (zip caps (map K.SCapture [0..])))
-    reg = do n <- get; if n >= 15 then lift Nothing else put (n+1)
-    go env e | Just bits <- floatLitBits e, kind == KD = reg >> pure (K.SConst bits)
-    go env (CInt n) | kind == KI = reg >> pure (K.SConst n)
-    go env (CVar n) = do
-      e <- lift (M.lookup n env)
-      case e of K.SCapture _ -> reg; _ -> pure ()
-      pure e
-    go env (CLet x a b) = do v <- go env a; go (M.insert x v env) b
-    go env e | (CVar op,[a,b]) <- spineOf e = do
-      x <- go env a; y <- go env b; reg
-      case (kind, op) of
-        (KI,"+") -> pure (K.SInt Add x y)
-        (KI,"-") -> pure (K.SInt Sub x y)
-        (KD,"F64.+") -> pure (K.SFloat FAdd x y)
-        (KD,"F64.-") -> pure (K.SFloat FSub x y)
-        (KD,"F64.*") -> pure (K.SFloat FMul x y)
-        _ -> lift Nothing
-    go _ _ = lift Nothing
+simdPlan :: Target -> Program -> SpecPlan -> Maybe (K.SimdExpr, Int)
+simdPlan tgt callbacks p = do
+  if tgtSimd tgt && spOp p==ScalarOp Map then Just () else Nothing
+  (ks,kind) <- spKinds p
+  if kind `elem` [KI,KD] && length ks==spCaps p+1 && all (==kind) ks then Just () else Nothing
+  let budget=case tgtNative tgt >>= nmBackend of Just (DirectX64 _) -> 7; Just DirectQX64 -> 7; _ -> 15
+  K.simdCallback (polFuel (tgtPolicy tgt)) budget kind callbacks (spFn p) (spCaps p)
 
 typedKernelPlan :: String -> SpecPlan -> Either String K.Kernel
 typedKernelPlan sym p
@@ -710,9 +682,10 @@ typedRecordPlan tgt sym p
   | otherwise = Left ("typed " ++ operationKey (spOp p) ++ " record/SIMD kernel not implemented")
   where dual = "$record:" ++ sym
 
-emitSpecs :: Target -> Bool -> M.Map String Int -> SymbolPolicy -> Prog -> Maybe (M.Map String FunctionBuilder) -> Program -> [(String,SpecPlan)] -> ([NativeFn],[(String,String)],[String])
-emitSpecs tgt rvv ext exps prog typed selected requested =
-  let prepare (sym,p) = do
+emitSpecs :: Target -> Bool -> M.Map String Int -> SymbolPolicy -> Callbacks -> Maybe (M.Map String FunctionBuilder) -> Program -> [(String,SpecPlan)] -> ([NativeFn],[(String,String)],[String])
+emitSpecs tgt rvv ext exps catalog typed selected requested =
+  let prog=callbackSource catalog
+      prepare (sym,p) = do
         (builder, extra, roots) <- case spOp p of
          LayoutMap layout -> pure (const (K.mapAsKernelSummary (tgtPolicy tgt) (K.MapAsKernel sym (spFn p) (spCaps p) layout)), M.empty, [])
          _ -> if isJust (spSoa p) || isJust (spMv p)
@@ -721,15 +694,19 @@ emitSpecs tgt rvv ext exps prog typed selected requested =
             pure (\callbacks -> K.recordKernelSummary (tgtPolicy tgt) callbacks kernel, defs, M.keys defs)
           else do
             kernel0 <- typedKernelPlan sym p
-            let kernel = kernel0 {K.kernelSimd = simdPlan tgt prog p,
-                                  K.kernelRvvSum = rvv && spRvvSum p && spScalar p && spCaps p == 0}
+            let kernel callbacks = kernel0 {K.kernelSimd = simdPlan tgt callbacks p,
+                                  K.kernelRvvSum = rvv && spOp p==ScalarOp Fold && spCaps p==0
+                                    && spKinds p==Just ([KI,KI],KI)
+                                    && K.sumCallback (polFuel (tgtPolicy tgt)) callbacks (spFn p)}
             pure (\callbacks -> K.kernelSummary (tgtPolicy tgt)
-                    (if isJust (pipelineOf p) && not (tgtPipelineInline tgt) then M.empty else callbacks) kernel,
-                  M.empty, [f | K.Stage _ f _ <- K.kernelStages kernel])
+                    (if isJust (pipelineOf p) && not (tgtPipelineInline tgt) then M.empty else callbacks) (kernel callbacks),
+                  M.empty, [f | K.Stage _ f _ <- K.kernelStages kernel0])
         let names = spClosure p <> S.fromList roots
-            projected = M.mapWithKey (prepareColumns (tgtPolicy tgt) prog ext) extra
+            projected = M.mapWithKey (prepareCallback (tgtPolicy tgt) prog ext) extra
             bodies = M.union (M.map emitPrepared projected) callbackBodies
-        callbacks <- K.kernelCallbacks <$> traverse id (M.restrictKeys bodies names)
+        let missing=if isJust typed then "missing typed kernel callback: " else "missing admitted scalar kernel callback: "
+            required name=M.findWithDefault (Left (missing++name)) name bodies
+        callbacks <- K.kernelCallbacks <$> traverse required (M.fromSet id names)
         fn <- builder callbacks
         pure (fn,M.elems callbacks)
       prepared = [(pair,prepare pair) | pair <- requested]
@@ -748,13 +725,14 @@ emitSpecs tgt rvv ext exps prog typed selected requested =
          in [(pair,plan >>= finish) | (pair,plan) <- prepared]
       -- A callback shared by several kernels has one original CFG. Imported
       -- and elided definitions acquire it on demand from their checked owner.
-      callbackBodies = M.union (M.map Right selected) (ML.mapWithKey external prog)
+      callbackBodies = M.union (M.map Right selected) external
       emitPrepared body = lowerPrepared body (foreignEntries tgt)
-      external n def = case typed of
-        Just builders -> case M.lookup n builders of
-          Just make -> make (planRewrites tgt) >>= emitPrepared
-          Nothing -> Left ("missing typed kernel callback: " ++ n)
-        Nothing -> lowerFn (tgtPolicy tgt) M.empty prog ext (foreignEntries tgt) n def
+      external = case typed of
+        Just builders -> ML.map (\make -> make (planRewrites tgt) >>= emitPrepared) builders
+        Nothing -> ML.mapWithKey lowerScalar (scalarBodies catalog)
+      lowerScalar name projection = case projection of
+        Just body -> emitPrepared (prepareCallback (tgtPolicy tgt) prog ext name body)
+        Nothing -> Left ("missing admitted scalar kernel callback: "++name)
       results = case tgtNative tgt of
         Just nm | Just backend <- nmBackend nm -> nativeResults nm backend
         _ -> [(pair,Left "typed backend unavailable") | pair <- requested]
@@ -766,18 +744,3 @@ emitSpecs tgt rvv ext exps prog typed selected requested =
       kindsNote plan = maybe "" (\(ks,k) -> " kinds=" ++ intercalate "," (map show ks) ++ "->" ++ show k) (spKinds plan)
    in if null errors then (natives,[(sym,reason) | ((sym,_),Left reason) <- results],notes)
       else error ("typed-ir kernel: " ++ intercalate "; " errors)
-
--- Normalize synthesized callbacks before SIMD selection, retaining the number
--- of callback entry ticks. Depth and register budgets decline to scalar code.
-expandKernel :: Prog -> Int -> Core -> Maybe (Core,Int)
-expandKernel prog depth e
-  | Just _ <- floatLitBits e = Just (e,0)
-  | depth <= 0 = Nothing
-  | otherwise = case spineOf e of
-      (CVar f,args@(_:_)) | Just (ps,b) <- M.lookup f prog, length ps == length args -> do
-        (body,n) <- expandKernel prog (depth-1) (foldr (\(p,a) rest -> CLet p a rest) b (zip ps args))
-        pure (body,n+1)
-      _ -> case e of
-        CApp a b -> do (x,n) <- expandKernel prog depth a; (y,m) <- expandKernel prog depth b; pure (CApp x y,n+m)
-        CLet x a b -> do (v,n) <- expandKernel prog depth a; (body,m) <- expandKernel prog depth b; pure (CLet x v body,n+m)
-        _ -> Just (e,0)

@@ -1,6 +1,6 @@
 {-# LANGUAGE LambdaCase #-}
 {-# LANGUAGE TupleSections #-}
-module Core.Opt.Vector (vecSpec, vectorPlanner, ColumnKinds, PlanCache, pipelinePlan, specUsesFloat, isGpuPairSum, arithClosure, planCapKinds) where
+module Core.Opt.Vector (Callbacks, callbacksFor, callbackSource, scalarBodies, vecSpec, vectorPlanner, ColumnKinds, PlanCache, pipelinePlan, specUsesFloat, isGpuPairSum, arithClosure, planCapKinds) where
 import Codegen.IR (arityCeiling)
 import Control.Monad (guard)
 import Control.Monad.State.Strict (lift)
@@ -13,20 +13,35 @@ import qualified Core.Opt.Vector.Site as Site
 import Core.Opt.Vector.Site (Site, siteSpine, Atom(Named,Number,Product))
 import Core.Opt.Vector.Plan
 import Compiler.DataLayout (Kind(..))
-import KernelKinds (verifyProjected, verifyComponent, usesPrimitive)
+import KernelKinds (Bodies, verifyProjected, verifyProjectedComponent, usesPrimitive)
 import Core.Opt.ProductParameters (CheckedKinds)
 import qualified Control.Monad.State.Lazy as Cache
 import qualified Data.Map.Strict as M
+import qualified Data.Map.Lazy as ML
 import qualified Data.Set as S
 import Data.Graph (SCC(..), stronglyConnComp)
 import Data.List (foldl', sort)
 import Data.Maybe (isJust)
 
+-- A linked unit shares one lazy projection per named scalar callback.
+-- Keep refused names present: a user definition still shadows a primitive.
+data Callbacks = Callbacks
+  { callbackSource :: Prog,
+    scalarPlans :: M.Map Name (Maybe ([Name],Projected)),
+    scalarBodies :: Bodies TE }
+
+callbacksFor :: Prog -> Callbacks
+callbacksFor prog = Callbacks prog plans (ML.map (fmap body) plans)
+  where
+    plans = ML.map project prog
+    project (ps,b) = (ps,) <$> projectScalar prog (S.fromList ps) b
+    body (ps,plan) = (ps,projectedBody plan)
+
 -- A bounded, same-element-kind scalar pipeline. Entry arguments are flattened
 -- outermost-first, just like source evaluation; stages execute innermost-first.
 -- Captures and seed must already be values, so let nesting cannot move effects.
-pipelinePlan :: Site e => CheckedKinds -> Prog -> (String -> Bool) -> e -> Maybe (SpecPlan,[e])
-pipelinePlan checked prog local expr = do
+pipelinePlan :: Site e => CheckedKinds -> Callbacks -> (String -> Bool) -> e -> Maybe (SpecPlan,[e])
+pipelinePlan checked callbacks@(Callbacks prog _ _) local expr = do
   (stages,args,kinds,acc,vector) <- collect True 0 expr
   -- Start with genuinely mixed, filtering pipelines. Keep map-only chains
   -- (including map/fold) on their existing SIMD/worker paths.
@@ -38,13 +53,13 @@ pipelinePlan checked prog local expr = do
   element <- case elems of k:rest | k/=KB && all (==k) rest -> Just k; _ -> Nothing
   let names=[f | (_,f,_,_)<-stages]
   firstName <- case names of (n : _) -> Just n; [] -> Nothing
-  graph <- callbackGraph prog names
+  graph <- callbackGraph callbacks names
   let cl = M.keysSet graph
   if S.size cl > 64 || not (all (fusionSafe prog) names) ||
      not (acyclic graph) then Nothing else Just ()
   let pipeline=PipePlan [(op,f,slots) | (op,f,slots,_)<-stages] element acc
       result=maybe element snd acc
-      plan=SpecPlan (FusedPipeline pipeline) firstName True cl Nothing False Nothing
+      plan=SpecPlan (FusedPipeline pipeline) firstName True cl Nothing Nothing
              (case result of KD->Just Float64; KS->Just Float32; _->Nothing)
              (length args) (Just (kinds++[element],result))
   pure (plan,args++[vector])
@@ -60,10 +75,10 @@ pipelinePlan checked prog local expr = do
     literal e = case siteSpine e of (Number _,[]) -> True; _ -> False
     callback count fe = do
       (Named f,caps) <- Just (siteSpine fe)
-      (ps,b) <- M.lookup f prog
+      (ps,_) <- M.lookup f prog
       if local f || length ps/=length caps+count || length ps>8 || not (all value caps)
         then Nothing else Just ()
-      sig <- callbackKinds checked prog f ps b
+      sig <- callbackKinds checked callbacks f
       pure (f,caps,sig)
     collect top offset e = case siteSpine e of
       (Named op,[fe,z,v]) | top, op=="Vec.fold", primitive op -> do
@@ -93,7 +108,7 @@ pipelinePlan checked prog local expr = do
 type ColumnKinds = Name -> Int -> Maybe (Int,Int) -> M.Map Int Kind
 
 vecSpec :: Bool -> CheckedKinds -> ColumnKinds -> Prog -> (String -> Bool) -> Core -> Maybe (SpecPlan, [Core])
-vecSpec fusion checked fields prog local expr = Cache.evalState (vectorPlanner fusion checked fields prog local expr) M.empty
+vecSpec fusion checked fields prog local expr = Cache.evalState (vectorPlanner fusion checked fields (callbacksFor prog) local expr) M.empty
 
 -- Runtime operands and local binder names are supplied by each caller. The
 -- callback body, column projections and checked kinds depend only on this
@@ -114,62 +129,61 @@ callbackSite expr = case siteSpine expr of
 
 type PlanCache = M.Map CallbackKey (Maybe SpecPlan)
 
-vectorPlanner :: Site e => Bool -> CheckedKinds -> ColumnKinds -> Prog -> (Name -> Bool) -> e -> Cache.State PlanCache (Maybe (SpecPlan,[e]))
-vectorPlanner fusion checked fields prog local e = case if fusion then pipelinePlan checked prog local e else Nothing of
+vectorPlanner :: Site e => Bool -> CheckedKinds -> ColumnKinds -> Callbacks -> (Name -> Bool) -> e -> Cache.State PlanCache (Maybe (SpecPlan,[e]))
+vectorPlanner fusion checked fields callbacks local e = case if fusion then pipelinePlan checked callbacks local e else Nothing of
   Just result -> pure (Just result)
-  Nothing -> case specialSite fusion prog local e of
-    Just (raw,args) -> pure ((,args) <$> typePlan checked fields prog Nothing raw)
+  Nothing -> case specialSite fusion callbacks local e of
+    Just (raw,args) -> pure ((,args) <$> typePlan checked fields callbacks Nothing raw)
     Nothing -> case callbackSite e of
       Just (op,key@(CallbackKey _ f caps _),args)
-        | not (local op || local f) && M.notMember op prog -> do
+        | not (local op || local f) && M.notMember op (callbackSource callbacks) -> do
           cached <- Cache.gets (M.lookup key)
           plan <- case cached of
             Just known -> pure known
             Nothing -> do
-              let found = checkedCallbackPlan checked fields prog key
+              let found = checkedCallbackPlan checked fields callbacks key
               Cache.modify' (M.insert key found)
               pure found
           pure (fmap (\p -> (p,if isJust (spMv p) && caps == 0 then Site.zeroCapture : args else args)) plan)
       _ -> pure Nothing
 
-checkedCallbackPlan :: CheckedKinds -> ColumnKinds -> Prog -> CallbackKey -> Maybe SpecPlan
-checkedCallbackPlan checked fields prog (CallbackKey op f k shape) = do
+checkedCallbackPlan :: CheckedKinds -> ColumnKinds -> Callbacks -> CallbackKey -> Maybe SpecPlan
+checkedCallbackPlan checked fields callbacks@(Callbacks prog _ _) (CallbackKey op f k shape) = do
   (params,_) <- M.lookup f prog
   let arity = k + if op == Fold then 2 else 1
   guard (length params == arity && arity <= 8)
   raw <- case op of
     Map | k <= 1, Just mp <- recordMapPlan prog (if k == 0 then NoCapture else TupleCapture shape) f -> do
-      closure <- arithClosure prog [fn | (_,(_,body)) <- mvFields mp, fn <- S.toList (projectedCalls body)]
-      pure (SpecPlan RecordMap f False closure Nothing False (Just mp) Nothing k Nothing)
+      closure <- arithClosure callbacks [fn | (_,(_,body)) <- mvFields mp, fn <- S.toList (projectedCalls body)]
+      pure (SpecPlan RecordMap f False closure Nothing (Just mp) Nothing k Nothing)
     Filter | k == 0, Nothing <- scalar -> do
-      (cs,ps,b,tv,cl) <- soaDualPred prog f
-      pure (SpecPlan RecordFilter f False cl (Just (cs,ps,b,tv)) False Nothing Nothing 0 Nothing)
-    Fold | k == 0 -> planFold prog f
+      (cs,ps,b,tv,cl) <- soaDualPred callbacks f
+      pure (SpecPlan RecordFilter f False cl (Just (cs,ps,b,tv)) Nothing Nothing 0 Nothing)
+    Fold | k == 0 -> planFold callbacks f
          | Nothing <- scalar -> do
-             (cs,ps,b,tv,cl) <- soaDualCaps prog f k
-             pure (SpecPlan (ScalarOp Fold) f False cl (Just (cs,ps,b,tv)) False Nothing Nothing k Nothing)
+             (cs,ps,b,tv,cl) <- soaDualCaps callbacks f k
+             pure (SpecPlan (ScalarOp Fold) f False cl (Just (cs,ps,b,tv)) Nothing Nothing k Nothing)
     _ -> scalar
-  typePlan checked fields prog shape raw
-  where scalar = planSpecCaps prog op f k
+  typePlan checked fields callbacks shape raw
+  where scalar = planSpecCaps callbacks op f k
 
 -- A named callback's raw-word kinds come from its checked interface, once
 -- the kind checker (KernelKinds.verifyComponent) accepts the body under them.
 -- Nothing is inferred: a callback whose checked interface is incomplete (a
 -- type variable, a boxed position) or whose body cannot be verified has no
 -- raw-word kernel and keeps the ordinary tagged path.
-callbackKinds :: CheckedKinds -> Prog -> String -> [String] -> Core -> Maybe ([Kind],Kind)
-callbackKinds checked prog f ps _ = case M.lookup f checked of
-  Just (cks,cr) | Just ks <- sequence cks, Just r <- cr, length ks == length ps
-                , verifyComponent prog (M.singleton f (ks,r)) M.empty -> Just (ks,r)
+callbackKinds :: CheckedKinds -> Callbacks -> String -> Maybe ([Kind],Kind)
+callbackKinds checked callbacks f = case M.lookup f checked of
+  Just (cks,cr) | Just ks <- sequence cks, Just r <- cr, verifyProjectedComponent (scalarBodies callbacks) (M.singleton f (ks,r)) -> Just (ks,r)
   _ -> Nothing
 
 -- The soft-float switch covers column kernels as well as scalar primitives.
 -- A comparison can return Bool/Int while still consuming floats; record maps
 -- can mix integer and floating fields. Inspect inputs and the whole closure,
 -- not just the result representation, before requesting an unboxed clone.
-specUsesFloat :: Prog -> SpecPlan -> Bool
-specUsesFloat prog p =
-  isJust (spFloat p) || isJust (floatWidthOf prog (spClosure p))
+specUsesFloat :: Callbacks -> SpecPlan -> Bool
+specUsesFloat callbacks p =
+  isJust (spFloat p) || isJust (floatWidthOf callbacks (spClosure p))
     || any floating (maybe [] (:[]) (spKinds p)
                     ++ maybe [] (maybe [] id . mvKinds) (spMv p))
   where
@@ -177,8 +191,8 @@ specUsesFloat prog p =
 
 -- Each raw argument has its own kind. Record maps retain their field plans;
 -- mapAs retains the ordinary tagged callback ABI, rather than guessing kinds.
-typePlan :: CheckedKinds -> ColumnKinds -> Prog -> Maybe (Int,Int) -> SpecPlan -> Maybe SpecPlan
-typePlan checked fields prog captureShape p
+typePlan :: CheckedKinds -> ColumnKinds -> Callbacks -> Maybe (Int,Int) -> SpecPlan -> Maybe SpecPlan
+typePlan checked fields callbacks captureShape p
   | Just _ <- pipelineOf p = Just p
   | Just mp <- spMv p = do
       let row = fieldsAt (spCaps p) (Just (mvTid mp))
@@ -197,8 +211,7 @@ typePlan checked fields prog captureShape p
           let rowIndex = spCaps p + if spOp p == ScalarOp Fold then 1 else 0
               leading = [argument i | i <- [0..rowIndex-1]]
           in verify ps (leading ++ map (fieldsAt rowIndex (if fst shape < 0 then Nothing else Just shape)) columns) (M.lookup name checked >>= snd) b
-        Nothing -> do (ps,b) <- M.lookup (spFn p) prog
-                      callbackKinds checked prog (spFn p) ps b
+        Nothing -> callbackKinds checked callbacks (spFn p)
       let foldOp = spOp p == ScalarOp Fold || wfoldG p /= Nothing
           args = drop (spCaps p) ks
       pure () -- Bool captures have a checked boxed-to-raw entry path
@@ -219,15 +232,15 @@ typePlan checked fields prog captureShape p
       ks <- sequence inputs
       r <- output
       let sig = (ks,r)
-      guard (verifyProjected prog ps sig (projectedBody b))
+      guard (verifyProjected (scalarBodies callbacks) ps sig (projectedBody b))
       pure sig
 
-specialSite :: Site e => Bool -> Prog -> (Name -> Bool) -> e -> Maybe (SpecPlan,[e])
-specialSite fusion prog isLocal e = case siteSpine e of
+specialSite :: Site e => Bool -> Callbacks -> (Name -> Bool) -> e -> Maybe (SpecPlan,[e])
+specialSite fusion callbacks@(Callbacks prog _ _) isLocal e = case siteSpine e of
   (Named "Vec.mapAs", [descriptor, fe, v])
     | (Site.Text layout,[]) <- siteSpine descriptor, (Named f, caps) <- siteSpine fe,
       okOp "Vec.mapAs", okFn f (length caps + 1), length caps + 1 <= 8 ->
-        Just (SpecPlan (LayoutMap layout) f False S.empty Nothing False Nothing Nothing (length caps) Nothing, caps ++ [v])
+        Just (SpecPlan (LayoutMap layout) f False S.empty Nothing Nothing Nothing (length caps) Nothing, caps ++ [v])
   -- WRITE-BACK FOLD: Vec.fold f z (Vec.map g v) fuses into ONE pass
   -- that stores g(el) back into the column AND folds f over it -- the
   -- map's writes stay program-visible through the returned vector, so
@@ -244,21 +257,21 @@ specialSite fusion prog isLocal e = case siteSpine e of
       okFn g 1,
       fusionSafe prog f,
       fusionSafe prog g, -- a fold step and a map step interleave per element
-      Just clf <- arithClosure prog [f],
-      Just clg <- arithClosure prog [g],
-      floatWidthOf prog clf == Nothing,
-      floatWidthOf prog clg == Nothing ->
-        Just (SpecPlan (WritebackFold g) f True (clf `S.union` clg) Nothing False Nothing Nothing 0 Nothing, [z, v])
+      Just clf <- arithClosure callbacks [f],
+      Just clg <- arithClosure callbacks [g],
+      floatWidthOf callbacks clf == Nothing,
+      floatWidthOf callbacks clg == Nothing ->
+        Just (SpecPlan (WritebackFold g) f True (clf `S.union` clg) Nothing Nothing Nothing 0 Nothing, [z, v])
   _ -> Nothing
   where
     okOp h = not (isLocal h) && M.notMember h prog
     okFn f n = not (isLocal f) && maybe False ((== n) . length . fst) (M.lookup f prog)
 
-planFold :: Prog -> String -> Maybe SpecPlan
-planFold prog f =
-  let scal = arithClosure prog [f]
-      fw = floatWidthOf prog (maybe S.empty id scal)
-      soa = soaDual prog f
+planFold :: Callbacks -> String -> Maybe SpecPlan
+planFold callbacks f =
+  let scal = arithClosure callbacks [f]
+      fw = floatWidthOf callbacks (maybe S.empty id scal)
+      soa = soaDual callbacks f
    in if scal == Nothing && soa == Nothing
         then Nothing
         else
@@ -269,7 +282,6 @@ planFold prog f =
                 spScalar = scal /= Nothing,
                 spClosure = S.unions [maybe S.empty id scal, maybe S.empty (\(_, _, _, _, cl) -> cl) soa],
                 spSoa = (\(ks, ps, b, tv, _) -> (ks, ps, b, tv)) <$> soa,
-                spRvvSum = fw == Nothing && isSumFn prog f,
                 spMv = Nothing,
                 spFloat = fw,
                 spCaps = 0,
@@ -280,27 +292,27 @@ planFold prog f =
 -- ahead of the element.  Float closures decline: a raw float capture
 -- carries no tag to check, so the entry guard could not tell it from
 -- a pointer.
-planSpecCaps :: Prog -> ElementOp -> String -> Int -> Maybe SpecPlan
-planSpecCaps prog op f k = do
-  cl <- arithClosure prog [f]
-  let fw = floatWidthOf prog cl
-  pure (SpecPlan (ScalarOp op) f True cl Nothing False Nothing fw k Nothing)
+planSpecCaps :: Callbacks -> ElementOp -> String -> Int -> Maybe SpecPlan
+planSpecCaps callbacks op f k = do
+  cl <- arithClosure callbacks [f]
+  let fw = floatWidthOf callbacks cl
+  pure (SpecPlan (ScalarOp op) f True cl Nothing Nothing fw k Nothing)
 
 -- the closed arithmetic call graph rooted at the given functions;
 -- Nothing if anything outside the unboxable fragment is reachable
-arithClosure :: Prog -> [String] -> Maybe (S.Set String)
-arithClosure prog roots = M.keysSet <$> callbackGraph prog roots
+arithClosure :: Callbacks -> [String] -> Maybe (S.Set String)
+arithClosure callbacks roots = M.keysSet <$> callbackGraph callbacks roots
 
 -- The closure and its cycle check use the same admitted edges.
-callbackGraph :: Prog -> [Name] -> Maybe (M.Map Name (S.Set Name))
-callbackGraph prog = go M.empty
+callbackGraph :: Callbacks -> [Name] -> Maybe (M.Map Name (S.Set Name))
+callbackGraph callbacks = go M.empty
   where
     go graph [] = Just graph
     go graph (n:rest)
       | M.member n graph = go graph rest
       | otherwise = do
-          (ps,body) <- M.lookup n prog
-          calls <- projectedCalls <$> projectScalar prog (S.fromList ps) body
+          (_,plan) <- M.lookup n (scalarPlans callbacks) >>= id
+          let calls=projectedCalls plan
           go (M.insert n calls graph) (S.toList calls ++ rest)
 
 projectScalar :: Prog -> S.Set Name -> Core -> Maybe Projected
@@ -334,55 +346,47 @@ planCapKinds p = maybe (replicate (spCaps p) KI) (take (spCaps p) . fst) (spKind
 
 -- does this closure compute in floats (and at which width)?  Decided
 -- from the bodies, which is also what picks the loop's rep guard.
-floatWidthOf :: Prog -> S.Set String -> Maybe FloatWidth
-floatWidthOf prog names =
+floatWidthOf :: Callbacks -> S.Set String -> Maybe FloatWidth
+floatWidthOf callbacks names =
   case [w | w <- [Float64, Float32], any (usesW w) (S.toList names)] of
     (w : _) -> Just w
     [] -> Nothing
   where
-    usesW w n = maybe False (usesPrimitive (fPrimsOf w) . snd) (M.lookup n prog)
+    usesW w n = maybe False (usesPrimitive (fPrimsOf w) . snd) (M.lookup n (scalarBodies callbacks) >>= id)
 
 -- inline trivial re-lets (the desugarer's  let a = a1_0 in ...)
 peel :: Core -> Core
 peel (CLet x (CVar y) b) = peel (substE x (CVar y) b)
 peel e = e
 
--- is f literally \a b -> a + b (mod trivial lets / arg order)?
-isSumFn :: Prog -> String -> Bool
-isSumFn prog f = case M.lookup f prog of
-  Just ([a, b], body) -> case spineOf (peel body) of
-    (CVar "+", [CVar x, CVar y]) -> (x == a && y == b) || (x == b && y == a)
-    _ -> False
-  _ -> False
-
 -- fold-over-SoA dualization: rewrite  CProj k (CVar el)  to a fresh
 -- column variable; the loop feeds those from per-column cursors and the
 -- tuple is never built.  Returns (used columns, ufn params, body, extra
 -- arithmetic closure needed by calls inside the body).
-soaDual :: Prog -> String -> Maybe ([Int], [String], Projected, (Int, Int), S.Set String)
-soaDual prog f = soaDualCaps prog f 0
+soaDual :: Callbacks -> String -> Maybe ([Int], [String], Projected, (Int, Int), S.Set String)
+soaDual callbacks f = soaDualCaps callbacks f 0
 
-soaDualCaps :: Prog -> String -> Int -> Maybe ([Int], [String], Projected, (Int, Int), S.Set String)
-soaDualCaps prog f k = do
+soaDualCaps :: Callbacks -> String -> Int -> Maybe ([Int], [String], Projected, (Int, Int), S.Set String)
+soaDualCaps callbacks@(Callbacks prog _ _) f k = do
   (params, body0) <- M.lookup f prog
   [acc,el] <- Just (drop k params)
   guard (acc /= el)
-  rowCallback prog FoldRow (take k params ++ [acc]) el (peelDeepC body0)
+  rowCallback callbacks FoldRow (take k params ++ [acc]) el (peelDeepC body0)
 
-soaDualPred :: Prog -> String -> Maybe ([Int], [String], Projected, (Int, Int), S.Set String)
-soaDualPred prog f = do
+soaDualPred :: Callbacks -> String -> Maybe ([Int], [String], Projected, (Int, Int), S.Set String)
+soaDualPred callbacks@(Callbacks prog _ _) f = do
   ([el], body) <- M.lookup f prog
-  result@(_, _, rewritten, _, closure) <- rowCallback prog PredicateRow [] el
+  result@(_, _, rewritten, _, closure) <- rowCallback callbacks PredicateRow [] el
     (peelDeepC (inlineRowHelpers prog f (Just el) (peelDeepC body)))
-  guard (floatWidthOf prog closure == Nothing && not (usesPrimitive fPrims (projectedBody rewritten)))
+  guard (floatWidthOf callbacks closure == Nothing && not (usesPrimitive fPrims (projectedBody rewritten)))
   pure result
 
 -- A map knows its input and output shape. A fold or predicate discovers
 -- the shape from tests on its row and guards the kernel entry with it.
 data RowMode = FoldRow | PredicateRow | MapField (Int,Int) Name (Maybe (Int,Int))
 
-rowCallback :: Prog -> RowMode -> [Name] -> Name -> Core -> Maybe ([Int], [Name], Projected, (Int,Int), S.Set Name)
-rowCallback prog mode leading el body = do
+rowCallback :: Callbacks -> RowMode -> [Name] -> Name -> Core -> Maybe ([Int], [Name], Projected, (Int,Int), S.Set Name)
+rowCallback callbacks@(Callbacks prog _ _) mode leading el body = do
   (rewritten, (_, reads, tests)) <- runWriterT (columnBody mode el body)
   let columns = S.toAscList (S.fromList reads)
       params = leading ++ map columnName columns
@@ -392,7 +396,7 @@ rowCallback prog mode leading el body = do
     [one] -> Just one
     _ -> Nothing
   plan <- projectScalar prog (S.fromList params) rewritten
-  closure <- arithClosure prog (S.toList (projectedCalls plan))
+  closure <- arithClosure callbacks (S.toList (projectedCalls plan))
   pure (columns,params,plan,shape,closure)
 
 columnName, captureName :: Int -> Name

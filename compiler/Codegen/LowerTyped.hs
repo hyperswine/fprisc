@@ -3,7 +3,7 @@
 -- Codegen.Expression emits their CFGs using the same rules as ownership Core.
 -- Pattern evaluation and failure order follow Core.Typed.Erase, with typed
 -- leaves and binder identities retained through planning.
-module Codegen.LowerTyped (lowerFn, EntryPlan(..), functionPlan, lowerRegionFn, Layout (..), Rewrites (..), FunctionBuilder, prepareFn, prepareRegionFn, visitKernels, lowerPrepared, prepareColumns, allRewrites, noRewrites) where
+module Codegen.LowerTyped (lowerFn, EntryPlan(..), functionPlan, lowerRegionFn, Layout (..), Rewrites (..), FunctionBuilder, prepareFn, prepareRegionFn, visitKernels, lowerPrepared, prepareCallback, allRewrites, noRewrites) where
 
 import Compiler.DataLayout (tupWideBase, smallTupleLayouts)
 import Core.Opt.PairReturns (productWorkerWidth)
@@ -302,8 +302,8 @@ prepareRegionFn policy layout prog ext rf r = bindEntry policy prog ext <$> regi
 bindEntry policy prog ext (EntryPlan name params body) =
   bindPlan policy prog ext name [(KBinder bid,source) | (bid,source) <- params] body
 
-prepareColumns :: Policy -> Prog -> M.Map String Int -> String -> ([String],TE) -> PreparedFunction
-prepareColumns policy prog ext name (params,body) =
+prepareCallback :: Policy -> Prog -> M.Map String Int -> String -> ([String],TE) -> PreparedFunction
+prepareCallback policy prog ext name (params,body) =
   bindPlan policy prog ext name [(KFact param,param) | param <- params] body
 
 bindPlan policy prog ext name params body = PreparedFunction (map (keyName . fst) params) body emit

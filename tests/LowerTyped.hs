@@ -6,6 +6,7 @@ import Codegen.Policy
 import Codegen (emitTypedProductProgramWithImports, Emission (..), TypedUse (..), NativeMode (..), NativeBackend (..), Granularity (..), Strict (..), Target (..), rv64, foreignEntries)
 import Codegen.IR (Width (..))
 import qualified Codegen.IR as I
+import Codegen.Target.A64 (ObjectFormat(ELF),HartAccess(HartX28))
 import Codegen.Target.RV (RVHart (..))
 import Codegen.Target.Common (noTune, publicSymbols)
 import Compiler.DataLayout (Kind (KI))
@@ -235,7 +236,7 @@ main = do
         (P.PMk 10 0 [P.PProj 0 (P.PRef packet),compared,P.PCall (P.PGlobal "id") [compared],
                       P.PStrEq (P.PStr "unit") "unit"])
       globals = M.fromList [("==",(["x","y"],CInt 0)),("id",(["x"],CVar "x"))]
-      preparedPair = Typed.prepareColumns m2Policy globals M.empty "comparisonPair" ([],pairPlan)
+      preparedPair = Typed.prepareCallback m2Policy globals M.empty "comparisonPair" ([],pairPlan)
   check "checked pattern comparisons survive product and call operands" $
     case Typed.lowerPrepared preparedPair M.empty of
       Right fn -> let ops = [op | block <- I.fnBlocks fn, I.Instr _ op <- I.bInstrs block]
@@ -469,6 +470,16 @@ main = do
     (any ((== "missing typed kernel callback: inc") . snd) absent)
   check "changing the imported typed body changes native kernel emission"
     (null (emRefusals (borrowed 7)) && emNative (borrowed 7) /= emNative (borrowed 9))
+  let simdTarget=target {tgtSimd=True,tgtNative=Just mode {nmBackend=Just (DirectA64 ELF HartX28)}}
+      x=binder 51 "x" tInt
+      simdOwner body=emitTypedProductProgramWithImports
+        (Just (M.fromList [("scale",fromTyped caller),("inc",fromTyped (Function "inc" [x] body))]))
+        S.empty kinds S.empty template simdTarget False True [] M.empty (publicSymbols S.empty) S.empty callers
+      increment=simdOwner (call tInt "+" [local x,int 1])
+      constantOwner=simdOwner (int 7)
+      pairLoad=any (isInfixOf "ldr q") . emNative
+  check "SIMD pairs use the imported checked callback even when its template differs"
+    (null (emRefusals increment) && null (emRefusals constantOwner) && pairLoad increment && not (pairLoad constantOwner))
   let noSourceSite = M.singleton "scale" (["v"],CVar "v")
       typedOnly = emitTypedProductProgramWithImports
         (Just (M.fromList [("scale",fromTyped caller),("inc",fromTyped (Function "inc" [binder 51 "x" tInt] (int 7)))]))
