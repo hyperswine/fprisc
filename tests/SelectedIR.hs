@@ -208,6 +208,18 @@ main = do
     (case shallowEntry StackCheckShallow 32 [typedEntry] of
       (True,[I i])->siOpcode i==Opcode.Common Opcode.EntryTick && checkForms "typed" [I i]==Right ()
       _->False)
+  forM_ [Calling.AArch64, Calling.X86_64, Calling.RiscV] $ \abi ->
+    forM_ [False,True] $ \kept -> do
+      let original = Protocol.entryInstruction abi Protocol.StackAndFuel (Label "split")
+          instr = if kept then Protocol.keepingEntryWith False abi original else original
+          grow = if kept && abi == Calling.X86_64 then Call.GrowStackSaveEntry else Call.GrowStackEntry
+      check "loop entry preserves the selected grow wrapper and a saving fuel tick"
+        (case Protocol.splitEntryChecks instr of
+          Just ([stack],[fuel]) ->
+            stack == instr {siOpcode=Opcode.Common Opcode.EntryCheck, siCalls=[Call.runtimeEvent grow]}
+            && fuel == instr {siOpcode=Opcode.Common Opcode.EntryTick,
+                              siCalls=[Call.runtimeEvent Call.FuelSaveEntry], siClobbers=[]}
+          _ -> False)
   let entry = I ((plain "entry.check.tick" [] []) {siCalls = [Call.runtimeEvent Call.GrowStackEntry, Call.runtimeEvent Call.FuelEntry]})
       callItem = I callF
       tailItem = I callF {siControl = Return}

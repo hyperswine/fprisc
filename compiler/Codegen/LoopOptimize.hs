@@ -264,8 +264,8 @@ carryRawI64With s0=go s0 (12::Int)
 
 -- All three producers split the entry of an existing SSA loop. Early loop
 -- formation can hoist invariant arguments. Mutual-tail inlining retains its
--- physical slots. Raw integer versioning leaves fuel on the old header so
--- even a conditional back edge ticks there.
+-- physical slots. The initial fuel check stays in the entry. Conditional
+-- back edges share a charging block so only the taken edge pays.
 data LoopEntry = EarlyLoop Policy | InlinedLoop | RawLoop
 
 formSelfLoop :: Policy -> Fn -> Fn
@@ -290,37 +290,51 @@ splitLoopEntry mode summary = do
         t -> all ((/=header) . fst) (termSuccs t)
       stack (Instr Nothing OStackCheck)=True
       stack _=False
-      check (Instr Nothing op)=op==OStackCheck || op==OSafepoint
-      check _=False
+      -- Only the frame's own tick moves to the arriving edge. Other
+      -- leading ticks can belong to inlined calls inside the loop body.
+      keepSlots =
+        let (checks,body)=span stack ops
+            slots=replicate (length params) False
+        in case body of
+          tick@(Instr Nothing OSafepoint):rest -> Just (checks++[tick],rest,slots,True)
+          _ -> Just (checks,body,slots,False)
   (prefix,rest,invariants,backTick) <- case mode of
     EarlyLoop policy -> do
       let prefix=map (Instr Nothing) (entryObligations policy)
           (start,rest)=splitAt (length prefix) ops
       if null backs || not (all direct blocks) || start/=prefix || any stack rest then Nothing else
         Just (prefix,rest,[all (\args -> args!!i==v) backs | (i,(v,_))<-zip [0..] params],polFuel policy)
-    InlinedLoop | not (null backs) && all direct blocks ->
-      let (prefix,rest)=span check ops
-      in Just (prefix,rest,replicate (length params) False,Instr Nothing OSafepoint `elem` prefix)
-    RawLoop | any (any ((==header) . fst) . termSuccs . bTerm) blocks ->
-      let (prefix,rest)=span stack ops
-      in Just (prefix,rest,replicate (length params) False,False)
+    InlinedLoop | not (null backs) && all direct blocks -> keepSlots
+    RawLoop | any (any ((==header) . fst) . termSuccs . bTerm) blocks -> keepSlots
     _ -> Nothing
   let arrivals=zipWith (\i (_,t)->(VId i,t)) [nextValue summary..] params
       carried xs=[x | (x,False)<-zip xs invariants]
       aliases=M.fromList [(v,a) | ((v,_),(a,_),True)<-zip3 params arrivals invariants]
       rename v=M.findWithDefault v v aliases
       pre=Block (BId (nextBlock summary)) arrivals prefix (TBr header (carried (map fst arrivals)))
+      conditionalBack b=case bTerm b of
+        TCondBr _ yes _ no _ -> yes==header || no==header
+        _ -> False
+      latchId=BId (nextBlock summary+1)
+      latchParams=zipWith (\i (_,t)->(VId i,t)) [nextValue summary+length arrivals..] params
+      latch=[Block latchId latchParams [Instr Nothing OSafepoint] (TBr header (map fst latchParams))
+            | backTick,any conditionalBack blocks]
+      target dst | backTick && dst==header = latchId
+                 | otherwise = dst
       rewrite b=
         let here=bId b==header
             self=case bTerm b of TBr dst _ -> dst==header; _ -> False
             ins=(if here then rest else bInstrs b)++[Instr Nothing OSafepoint | self && backTick]
-            base=b {bInstrs=ins}
+            actualTerm=case bTerm b of
+              TCondBr c yes ys no ns -> TCondBr c (target yes) ys (target no) ns
+              t -> t
+            base=b {bInstrs=ins,bTerm=actualTerm}
         in if M.null aliases then base else
           let term=case bTerm b of TBr dst args | self -> TBr dst (carried args); t -> t
           in base {bParams=if here then carried (bParams b) else bParams b,
                    bInstrs=[Instr d (mapOpUses rename op) | Instr d op<-ins], bTerm=mapTermUses rename term}
       ordered=case mode of RawLoop -> entry:filter ((/=header) . bId) blocks; _ -> blocks
-  pure fn {fnEntry=bId pre,fnBlocks=pre:map rewrite ordered}
+  pure fn {fnEntry=bId pre,fnBlocks=pre:(map rewrite ordered++latch)}
   where
     fn=summaryFn summary
     blocks=fnBlocks fn

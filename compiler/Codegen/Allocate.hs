@@ -60,7 +60,7 @@ import Codegen.Frame
 import Codegen.Liveness
 import qualified Codegen.Opcode as Opcode
 import Codegen.Selected
-import Codegen.Call (runtimeEvent, RuntimeEntry (..))
+import Codegen.Protocol (splitEntryChecks)
 import Control.Monad (forM_, unless, when)
 import Data.List (foldl', nub, sortOn, (\\))
 import qualified Data.IntMap.Strict as IM
@@ -426,14 +426,11 @@ loopForm cfg here fn = case acSelfLoop cfg of
     -- entry block's label); the label goes between its halves
     splitEntry items = case break isInstr items of
       (labels, I e : rest)
-        | siOpcode e == Opcode.Common Opcode.EntryCheckTick ->
-            pure (labels ++ [I (half e Opcode.EntryCheck [c | c <- siCalls e, not (callSafepoint c)]), ILabel loopLabel, I ((half e Opcode.EntryTick [runtimeEvent FuelSaveEntry]) {siClobbers = []})] ++ rest)
-        | siOpcode e == Opcode.Common Opcode.EntryTick -> pure (labels ++ [ILabel loopLabel, I e] ++ rest)
-        | siOpcode e == Opcode.Common Opcode.EntryCheck -> pure (labels ++ [I e, ILabel loopLabel] ++ rest)
+        | Just (stack, fuel) <- splitEntryChecks e ->
+            pure (labels ++ map I stack ++ [ILabel loopLabel] ++ map I fuel ++ rest)
         | siOpcode e == Opcode.Common Opcode.EntryStatic -> pure (labels ++ [I e, ILabel loopLabel] ++ rest)
       _ -> Left (here ++ "a self tail call in a function without an entry sequence")
     isInstr = \case I _ -> True; _ -> False
-    half e op calls = e {siOpcode = Opcode.Common op, siCalls = calls}
     vmove d src = (acMove cfg (Phys "") (Phys "")) {siDefs = [OV d (Any GPR)], siUses = [OV src (Any GPR)]}
     -- walk with the items already emitted (reversed) at hand, so a self
     -- call can take back the cell stores just before it

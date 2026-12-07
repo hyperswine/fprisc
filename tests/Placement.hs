@@ -1,6 +1,8 @@
 module Main where
 import Codegen.IR
 import Codegen.Placement (placeTicks)
+import Codegen.LoopOptimize (rawLoopEntry, splitInlinedLoop)
+import Codegen.Summary (summarize)
 import Codegen.Policy
 import Codegen.ControlFlow
 import Codegen.Expression (lowerProgram)
@@ -57,6 +59,36 @@ main=forM_ [m2Policy,m2Policy {polProfile=Rv32},m2Policy {polEarlyLoops=True}] $
           Block right [] [tick, Instr (Just (VId 1,TInt)) (OConstInt 1)] (TBr header []) ]
   check "fuel on each path through a multi-latch loop"
     (verifyFn M.empty fork == Right () && placeTicks policy {polEarlyLoops=True} fork == fork)
+  let [n,raw,one,next,boxed,again] = map VId [0..5]
+      count = Fn "count" ["n"] TVal entry
+        [ Block entry [(n,TVal)]
+            [Instr Nothing OStackCheck,tick,Instr (Just (raw,TInt)) (OUntag n),
+             Instr (Just (one,TInt)) (OConstInt 1),Instr (Just (next,TInt)) (OArith Sub raw one),
+             Instr (Just (boxed,TVal)) (OTag next),Instr (Just (again,TPred)) (OCmp Gt raw one)]
+            (TCondBr again entry [boxed] right []),
+          Block right [] [] (TRet boxed) ]
+  case rawLoopEntry (summarize count) of
+    Nothing -> error "raw loop with conditional back edge was skipped"
+    Just split -> do
+      check "raw preheader satisfies native entry protocol"
+        (verifyFn M.empty split == Right () &&
+         bInstrs (head (fnBlocks split)) == [Instr Nothing OStackCheck,tick])
+      forM_ [0,1,5] $ \k -> do
+        let outcome=evalProgramWidth width (M.singleton "count" split) "count" [RInt k]
+        check "only the taken raw back edge charges fuel"
+          (ocResult outcome==Right (RInt (min 0 (k-1))) &&
+           length [() | EvSafepoint _ <- ocEvents outcome]==fromInteger (max 1 k) &&
+           length [() | EvStackCheck _ <- ocEvents outcome]==1)
+  let direct = count {fnBlocks =
+        [ Block header ps (tick:ins) (TCondBr again left [] right []),
+          Block left [] [] (TBr header [boxed]), exit ]
+        , fnEntry=header }
+        where [Block _ ps (_stack:ins) _,exit]=fnBlocks count
+      inlined = splitInlinedLoop direct
+      run f = evalProgramWidth width (M.singleton "count" f) "count" [RInt 5]
+  check "an inlined callee's leading tick runs on every iteration"
+    (verifyFn M.empty inlined==Right () && run direct==run inlined &&
+     length [() | EvSafepoint _ <- ocEvents (run inlined)]==10)
   check "placed programs verify" (all ((==Right ()) . verifyProgramWidth width) [on,off])
   -- the entry's tick, plus the formed loop's back-edge tick when LoopForm ran
   check "a self loop keeps one tick per iteration" (ticks (on M.! "loop")==(if formed then 2 else 1))

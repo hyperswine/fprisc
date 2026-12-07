@@ -1,7 +1,7 @@
 {-# OPTIONS_GHC -Werror=incomplete-patterns #-}
 -- Existing embedded runtime protocols. One owner supplies and checks their
 -- effects; target renderers retain the actual instruction sequences.
-module Codegen.Protocol (Embedded(..),EntryChecks(..),planBlockEntry,entryInstruction,countedTickInstruction,entryOpcode,embedded,protocolCalls,protocolFlags,protocolControl,selectProtocol,keepingEntryWith,keptCalls,checkProtocols) where
+module Codegen.Protocol (Embedded(..),EntryChecks(..),planBlockEntry,entryInstruction,countedTickInstruction,entryOpcode,splitEntryChecks,chargesFuel,embedded,protocolCalls,protocolFlags,protocolControl,selectProtocol,keepingEntryWith,keptCalls,checkProtocols) where
 import qualified Codegen.IR as IR
 import Codegen.Placement (EntryChecks(..), entryChecks, checkOps)
 import Codegen.Policy (Policy(..))
@@ -43,15 +43,30 @@ labeledProtocol abi op uses label = selectProtocol abi
 entryOpcode :: EntryChecks -> O.CommonOp
 entryOpcode checks=case checks of StackAndFuel->O.EntryCheckTick;StackOnly->O.EntryCheck;FuelOnly->O.EntryTick
 
+-- Separate the once-per-frame stack obligation from the fuel obligation
+-- incurred on each entry. Preserve forwarded registers, labels and the
+-- chosen stack-growth wrapper when splitting an allocated entry.
+splitEntryChecks :: SInstr -> Maybe ([SInstr], [SInstr])
+splitEntryChecks instr = case embedded (siOpcode instr) of
+  Just (Entry StackAndFuel) -> Just ([stack], [fuel])
+  Just (Entry StackOnly) -> Just ([instr], [])
+  Just (Entry FuelOnly) -> Just ([], [instr])
+  _ -> Nothing
+  where
+    stack = instr {siOpcode = O.Common (entryOpcode StackOnly),
+                   siCalls = filter (not . callSafepoint) (siCalls instr)}
+    fuel = instr {siOpcode = O.Common (entryOpcode FuelOnly),
+                  siCalls = protocolCalls (Entry FuelOnly), siClobbers = []}
+
 -- BumpAllocate: the inline bump allocation (docs/2026-11-03-INLINE-BUMP-ALLOC.md),
 -- whose refill calls fpr_alloc through the unit's register-saving wrapper
-data Embedded = CheckAndTick | CheckStack | Tick | CountedTick | StaticEntry | Apply | Panic | PushArgument | BumpAllocate deriving (Eq,Ord,Show)
+data Embedded = Entry EntryChecks | CountedTick | StaticEntry | Apply | Panic | PushArgument | BumpAllocate deriving (Eq,Ord,Show)
 embedded :: O.Opcode -> Maybe Embedded
 embedded opcode=case opcode of
   O.Common op->case op of
-    O.EntryCheckTick->Just CheckAndTick
-    O.EntryCheck->Just CheckStack
-    O.EntryTick->Just Tick
+    O.EntryCheckTick->Just (Entry StackAndFuel)
+    O.EntryCheck->Just (Entry StackOnly)
+    O.EntryTick->Just (Entry FuelOnly)
     O.TickN->Just CountedTick
     O.EntryStatic->Just StaticEntry
     O.BumpAlloc->Just BumpAllocate
@@ -62,9 +77,9 @@ embedded opcode=case opcode of
   _->Nothing
 protocolCalls :: Embedded -> [Call]
 protocolCalls protocol=map runtimeEvent $ case protocol of
-  CheckAndTick->[GrowStackEntry,FuelEntry]
-  CheckStack->[GrowStackEntry]
-  Tick->[FuelSaveEntry]
+  Entry StackAndFuel->[GrowStackEntry,FuelEntry]
+  Entry StackOnly->[GrowStackEntry]
+  Entry FuelOnly->[FuelSaveEntry]
   CountedTick->[FuelSaveEntry]
   Apply->[ApplyEntry]
   Panic->[PanicEntry]
@@ -79,8 +94,8 @@ protocolCalls protocol=map runtimeEvent $ case protocol of
 -- parameters need no fixed registers or parking slots through the entry.
 keptCalls :: Embedded -> Maybe [Call]
 keptCalls protocol=map runtimeEvent <$> case protocol of
-  CheckAndTick->Just [GrowStackSaveEntry,FuelSaveEntry]
-  CheckStack->Just [GrowStackSaveEntry]
+  Entry StackAndFuel->Just [GrowStackSaveEntry,FuelSaveEntry]
+  Entry StackOnly->Just [GrowStackSaveEntry]
   _->Nothing
 -- C9 stage 2 (lean): a kept fuel-only tick (hart read into r10, the
 -- subtraction, the wrapper that pushes and pops rax..r11) never writes rax,
@@ -94,7 +109,10 @@ keepingEntryWith lean X86_64 instr
       instr {siImplicitDefs=filter (/=Phys "rax") (siImplicitDefs instr)}
 keepingEntryWith _ _ instr=instr
 leanTick :: Embedded -> Bool
-leanTick protocol=protocol `elem` [Tick,CountedTick]
+leanTick protocol=protocol `elem` [Entry FuelOnly,CountedTick]
+
+chargesFuel :: Embedded -> Bool
+chargesFuel protocol=protocol==Entry StackAndFuel || leanTick protocol
 
 -- Definitions on forwarded entry pseudos are preserved around their slow
 -- calls. A result definition is likewise not a clobbered value.
@@ -107,7 +125,8 @@ selectProtocol abi instr=case embedded (siOpcode instr) of
      siControl=protocolControl protocol,siCalls=protocolCalls protocol}
 
 entry :: Embedded -> Bool
-entry protocol=protocol `elem` [CheckAndTick,CheckStack,Tick,CountedTick]
+entry (Entry _) = True
+entry protocol = protocol == CountedTick
 implicitDefs :: ABI -> Embedded -> [Phys]
 implicitDefs abi protocol=map Phys $ case protocol of
   StaticEntry->[]
@@ -137,7 +156,7 @@ clobbers abi protocol defs
   | protocol `elem` [StaticEntry,PushArgument]=[]
   -- a tick's slow path goes through the unit's register-saving wrapper
   -- (fpr_fuel_save_local): nothing allocatable is clobbered
-  | protocol `elem` [Tick,CountedTick]=[]
+  | leanTick protocol=[]
   -- so does the inline bump's refill (fpr_alloc_save_local)
   | protocol==BumpAllocate=[]
   | otherwise=filter (`notElem` [p | d<-defs,Just p<-[physical d]]) (callerClobbers abi)
@@ -145,9 +164,7 @@ clobbers abi protocol defs
 checkProtocols :: ABI -> String -> [Item] -> Either String ()
 checkProtocols abi owner items=do
   checkPackets owner items
-  forM_ [i | I i<-items,Just _<-[embedded (siOpcode i)]] $ \i->case embedded (siOpcode i) of
-    Nothing->pure ()
-    Just protocol->do
+  forM_ [(i,p) | I i<-items,Just p<-[embedded (siOpcode i)]] $ \(i,protocol)->do
       let bad why=Left ("selected runtime protocol "++owner++" "++siOp i++": "++why)
           require why yes=unless yes (bad why)
           fixed p operand=physical operand==Just p

@@ -13,14 +13,16 @@ import Codegen.Bounds (Report, Tok, tickWeights)
 import qualified Codegen.Stack as Stack
 import Codegen.IR (Name)
 import qualified Codegen.IR as IR
+import Codegen.Placement (isEntryCheck)
 import Codegen.Frame
 import Codegen.Policy (StackPolicy (..), Policy (..))
 import qualified Codegen.Opcode as Opcode
 import Codegen.Call (RuntimeEntry(..),runtimeSymbol)
-import Codegen.Protocol (protocolCalls,Embedded(..))
+import Codegen.Protocol (splitEntryChecks, embedded, chargesFuel)
 import Codegen.Selected
 import Data.Bits (shiftR, xor, (.&.))
 import Data.Char (isAlphaNum, isAscii, isDigit, ord)
+import Data.Maybe (isJust)
 import Data.List (intercalate, isPrefixOf, stripPrefix)
 import Data.Word (Word64)
 import qualified Data.Map.Strict as M
@@ -58,7 +60,7 @@ forwardEntry enabled general regs fn sf
     wrapper = enabled && case IR.fnBlocks fn of
       [b] | IR.TTailCall callee _ <- IR.bTerm b ->
         IR.calleeName callee /= IR.fnName fn
-          && all (\(IR.Instr _ op) -> op `elem` [IR.OStackCheck, IR.OSafepoint]) (IR.bInstrs b)
+          && all (\(IR.Instr _ op) -> isEntryCheck op) (IR.bInstrs b)
       _ -> False
 
 -- Separate from allocation's nonnegative spill IDs and saved-register IDs.
@@ -103,13 +105,11 @@ shallowEntry policy bytes items
     not (any deepens items) = (True, concatMap strip items)
   | otherwise = (False, items)
   where
-    entry i = siOpcode i `elem` map Opcode.Common [Opcode.EntryCheck, Opcode.EntryCheckTick, Opcode.EntryTick]
+    entry = isJust . splitEntryChecks
     deepens (I i) = not (entry i) && siControl i /= Return
       && any (\c -> callSafepoint c || callTarget c == runtimeSymbol ApplyEntry) (siCalls i)
     deepens _ = False
-    strip (I i) | siOpcode i == Opcode.Common Opcode.EntryCheck = []
-    strip (I i) | siOpcode i == Opcode.Common Opcode.EntryCheckTick =
-      [I i {siOpcode = Opcode.Common Opcode.EntryTick, siCalls = protocolCalls Tick, siClobbers = []}]
+    strip (I i) | Just (_, fuel) <- splitEntryChecks i = map I fuel
     strip i = [i]
 
 data ObjectFormat = MachO | ELF deriving (Eq, Ord, Show)
@@ -405,7 +405,11 @@ noTune = Tune False False False False False
 
 -- the body has a fuel tick, whose slow path is the unit's saving wrapper
 usesTick :: [Item] -> Bool
-usesTick items = or [siOpcode i `elem` map Opcode.Common [Opcode.EntryCheckTick, Opcode.EntryTick, Opcode.TickN] | I i <- items]
+usesTick = any fuelItem
+
+fuelItem :: Item -> Bool
+fuelItem (I i) = maybe False chargesFuel (embedded (siOpcode i))
+fuelItem _ = False
 
 -- the body has an inline bump, whose refill is the unit's saving wrapper
 usesBump :: [Item] -> Bool
@@ -484,7 +488,7 @@ bumpPoolAllocated = 2
 -- stream, each item with its lines.
 weighTicks :: Bool -> [Tok] -> (Item -> [String]) -> (Item -> [String] -> [Tok]) -> [Item] -> [(Item, [String])]
 weighTicks enabled prologue render token body
-  | not enabled || not (any isTick body) = first
+  | not enabled || not (any fuelItem body) = first
   | otherwise = case weights first of
       Nothing -> first
       Just w1 ->
@@ -495,11 +499,9 @@ weighTicks enabled prologue render token body
               Just w2 -> assign (zipWith max w1 w2) first
   where
     first = [(it, render it) | it <- body]
-    isTick (I i) = siOpcode i `elem` map Opcode.Common [Opcode.EntryCheckTick, Opcode.EntryTick, Opcode.TickN]
-    isTick _ = False
-    weights rendered = tickWeights ([(t, False) | t <- prologue] ++ concat [[(t, isTick it) | t <- token it ls] | (it, ls) <- rendered])
-    costs rendered = [token it ls | (it, ls) <- rendered, isTick it]
-    assign (w : ws) ((I i, _) : rest) | isTick (I i) = let it = I (i {siUses = [OI (toInteger w)]}) in (it, render it) : assign ws rest
+    weights rendered = tickWeights ([(t, False) | t <- prologue] ++ concat [[(t, fuelItem it) | t <- token it ls] | (it, ls) <- rendered])
+    costs rendered = [token it ls | (it, ls) <- rendered, fuelItem it]
+    assign (w : ws) ((I i, _) : rest) | fuelItem (I i) = let it = I (i {siUses = [OI (toInteger w)]}) in (it, render it) : assign ws rest
     assign ws (r : rest) = r : assign ws rest
     assign _ [] = []
 

@@ -26,7 +26,7 @@
 -- Core.Typed.VariantReturns) are one function answering two ways. A
 -- recursive call the twins pass redirects goes from the function to its
 -- twin, so a call of the twin is a call of the function itself here.
-module Codegen.Placement (EntryChecks(..), entryChecks, checkOps, entryObligations, fuelTick, placeTicks, placeTicksWith, tickBodyBound) where
+module Codegen.Placement (EntryChecks(..), entryChecks, checkOps, isEntryCheck, entryObligations, fuelTick, placeTicks, placeTicksWith, tickBodyBound) where
 
 import Codegen.ControlFlow
 import Codegen.Summary
@@ -53,6 +53,9 @@ checkOps StackAndFuel = [OStackCheck, OSafepoint]
 checkOps StackOnly = [OStackCheck]
 checkOps FuelOnly = [OSafepoint]
 
+isEntryCheck :: Op -> Bool
+isEntryCheck op = op `elem` checkOps StackAndFuel
+
 entryObligations :: Policy -> [Op]
 entryObligations = maybe [] checkOps . entryChecks
 
@@ -75,7 +78,7 @@ placeTicksWith policy summary
   | not (polFuel policy && polTickBatch policy) = fn
   -- nothing to place: no tick beyond the entry's (the CFG analysis below is
   -- paid only by functions that inlined a callee)
-  | not (any (\b -> any isTick (drop (if bId b == fnEntry fn then length (takeWhile isCheck (bInstrs b)) else 0) (bInstrs b))) blocks) = fn
+  | not (or [any isTick body | (_,_,body) <- parts]) = fn
   -- Lower's only loops are self tail calls (a jump to the entry) and the
   -- loops LoopForm makes of them; the CFG analysis is paid only when one of
   -- those shapes, or a direct self call, is present
@@ -96,18 +99,19 @@ placeTicksWith policy summary
     size = sum [length (bInstrs b) + 1 | b <- blocks]
     isTick (Instr _ OSafepoint) = True
     isTick _ = False
-    isCheck (Instr _ op) = op == OStackCheck || op == OSafepoint
-    -- the back edges LoopForm ticks: those of a loop whose header is not
-    -- the entry (a loop through the entry ticks in the entry's prefix)
+    splitPrefix b
+      | bId b == fnEntry fn = span (\(Instr _ op) -> isEntryCheck op) (bInstrs b)
+      | otherwise = ([], bInstrs b)
+    -- Protect the entry prefix and the closing tick of each non-entry
+    -- latch. A latch that is the entry follows the entry-prefix rule.
     latches = S.unions [loopLatches l | l <- loops, loopHeader l /= fnEntry fn]
-    -- the positions a block keeps: the entry's leading checks, a latch's
-    -- closing tick
-    structural b
-      | bId b == fnEntry fn = S.fromList [0 .. length (takeWhile isCheck (bInstrs b)) - 1]
-      | S.member (bId b) latches, not (null (bInstrs b)), isTick (last (bInstrs b)) = S.singleton (length (bInstrs b) - 1)
-      | otherwise = S.empty
-    strip b = b {bInstrs = [i | (k, i) <- zip [0 :: Int ..] (bInstrs b), not (isTick i) || S.member k (structural b)]}
-    stripped = map strip blocks
+    parts = [(b, prefix, body) | b <- blocks, let (prefix, body) = splitPrefix b]
+    stripped = [b {bInstrs = prefix ++ trim body} | (b, prefix, body) <- parts,
+      let keepClosing = bId b /= fnEntry fn && S.member (bId b) latches
+          trim [] = []
+          trim [i] | keepClosing = [i]
+          trim (i:is) | isTick i = trim is
+                      | otherwise = i : trim is]
     -- A header may have several latches, and a natural loop can contain
     -- another cycle. Removing every charging block must break every cycle,
     -- including cycles entered after the entry block's own tick.

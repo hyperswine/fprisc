@@ -297,3 +297,30 @@ and the editor reported three operations for the same compiled body. Both
 now report zero for the ordinary build and three when assumption checks are
 retained. The independent image-level stack and heap checks still inspect the
 physical artifact.
+
+### Stack and fuel at loop entries
+
+The selected entry instruction carries the same stack and fuel obligations
+as the SSA entry. Self-tail loop formation and shallow-frame discharge use
+one split of that instruction. The stack half retains the chosen grow
+wrapper and the fuel half retains the register-saving slow path. Weighted
+tick placement and wrapper emission recognize the same fuel instructions.
+
+Testing with early loop formation disabled exposed a refusal in the previous
+compiler. Raw-integer loop versioning put the stack check in the new entry
+and left the required initial tick in the old header. Revision 309 keeps
+both at entry. An unconditional back edge charges before the jump. A
+conditional back edge passes through a charging block only when taken.
+Ticks belonging to inlined calls stay in the loop body. The regression
+checks a five-iteration loop with two charges per iteration, as well as
+taken and untaken conditional edges under the independent IR evaluator.
+
+Against ed1829d6, the evaluator recorded six fuel events in the inlined
+test before the fix and ten afterward. AArch64, x86-64 and RV64 now compile
+the recursive fixture with early loop formation disabled. The AArch64
+executable produced its expected output. Eighteen other target and option
+combinations produced byte-identical assembly. On 20,000 generated CFGs
+the fuel-batching decision agreed with the preceding implementation.
+The RV64 ARC stress and static-arena images ran in QEMU, with loadable
+bytes identical to the preceding images. All 60 Cabal suites, 32 native
+conformance cases and the QOS build/package/run sweep passed.

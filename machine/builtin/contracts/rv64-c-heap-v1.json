@@ -20,9 +20,9 @@
     "compiler/Codegen/Target/RV.hs": "6380074448ceb75c94206ab792220b458e205ffe8b968c2df0382df23e90a28b",
     "compiler/Codegen/Target/RV/ScalarAdapters.hs": "03238b7b89c9bb0e1fbc52d2adff57ec72a4b4edfe7c1f20928d8875f79d03dc",
     "compiler/Codegen/Target/Select.hs": "bf990ffd7402cedee84d374254598ff10769989b10030b7ddc9d56e41d933c86",
-    "compiler/Codegen/Protocol.hs": "fa280d04f8fe5ca25799a0a7cdd141b21c9d9fd08bfb93ab68cc551f0b8486a4",
+    "compiler/Codegen/Protocol.hs": "fa789b2cd32b2a07bbbf58c466e36dc93d299715b9f33fb80ac013a14afb8d05",
     "compiler/Codegen/ControlFlow.hs": "86f7c4692a89224ffeedcd69d3ea0b264afd51d9d3d038688b83eadcb3b00423",
-    "compiler/Codegen/Placement.hs": "1761d27a8fc43575c22152fc0fcd51542c7f8cb3dae85b5ada24fac87e718ae2",
+    "compiler/Codegen/Placement.hs": "28c5531686c5cfef2398c453465fed25f8b6780bdd79d9e5f8c7693622ff2e98",
     "compiler/Codegen/Summary.hs": "a5f9069368e1389e7409f4c6e10550551ddecd11108a0b328fc0c2949679fe5e"
   }
 }
