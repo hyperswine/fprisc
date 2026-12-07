@@ -12,7 +12,7 @@ import qualified Codegen.Lower as Lower
 import qualified Codegen.Eval as Eval
 import Codegen.Policy (m2Policy)
 import Mono (specializeFunctions)
-import Inline (inlineSmall)
+import ErasedInlineOracle (inlineSmall)
 import Control.Monad (unless)
 import Control.Monad.State.Strict
 import qualified Data.Map.Strict as M

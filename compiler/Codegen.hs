@@ -30,7 +30,7 @@ import qualified Codegen.NativeData as NativeData
 import qualified Codegen.Kernel as K
 import Codegen.Lower (lowerFn, lowerProgram, Prim (..))
 import qualified Codegen.Simplify as Simplify
-import Codegen.InlineCalls (inlineCalls)
+import Codegen.InlineCalls (InlinePolicy(..), inlineCallsWith)
 import Codegen.Summary (Summary, summarize, carry, summaryFn)
 import Codegen.Split (splitEntrySummary, callLike, preservedOnX64)
 import Codegen.Target.Common (Tune (..), noTune, mangleName,SymbolPolicy,publicSymbols,symbolNames,visibilityFor,Visibility(..))
@@ -449,11 +449,13 @@ nativeSelect plans placed tgt spec nm vkinds sigs ext exps prog emitted =
     -- failure is a compiler error
     initialFacts = M.map summarize lowered0
     inlinedFacts
-      | polProfile policy `elem` [HostedBase, QosApp] && policyWidth policy == W64 =
+      | polProfile policy == BuiltinArc || (polProfile policy `elem` [HostedBase, QosApp] && policyWidth policy == W64) =
           M.mergeWithKey (\_ old fn -> Just (carry old fn)) (const M.empty) (M.map summarize)
-            initialFacts (inlineCalls lowered0)
+            initialFacts (inlineCallsWith callPolicy lowered0)
       | otherwise = initialFacts
-      where policy = tgtPolicy tgt
+      where
+        policy = tgtPolicy tgt
+        callPolicy = if polProfile policy == BuiltinArc then OwnershipCalls else LoopCalls
     (simplifiedFacts, removed) = either (\e -> error ("typed-ir: " ++ e)) id
       (Simplify.simplifySummaries (Simplify.policyOptions (tgtPolicy tgt)) inlinedFacts)
     loweredIR = LoweredIR lowered0 inlinedFacts simplifiedFacts removed loweringFailures

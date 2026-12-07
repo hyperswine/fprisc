@@ -113,3 +113,24 @@ inlining pass remains a production dependency.
 TypedStaging, RepresentationSpecialization, TypedProgram and HeapBounds
 passed. The rebuilt compiler's RV64 builtin ARC fixture printed
 `AUTOMATIC ARC HOLDS` in QEMU with ARC_CHECK and a 16 KiB heap.
+
+## Retiring the post-ownership Core inliner
+
+ARC revision 28 sends ownership-lowered code directly to native selection.
+The shared CFG inliner handles ordinary and tail calls of small acyclic
+helpers with no remaining local calls, including shared heap field accessors.
+The erased inliner lives only in the TypedStaging test component, where it
+reproduces the historical callback trap-order bug as a negative control.
+
+Two alternating RV64 QEMU runs of the 10,000-iteration ARC fixture took
+2.90 and 2.72 seconds on 17ff681c, and 2.07 and 2.12 seconds after the port.
+The same 16 KiB heap and ARC_CHECK were used for both images. Loaded image
+bytes fell from 41,808 to 41,368. These timings cover this fixture on this host.
+Applying the original loop-only CFG inlining policy to ARC took about 13
+seconds, which is why the ownership policy includes small shared callees.
+
+The ARC fixture also passed with product returns disabled. The raw I32
+probe agreed with C, the exact heap budget and refusal checks passed, and
+the four-step static arena image returned 9 in QEMU with a 624-byte heap
+budget and 448-byte stack budget. InlineCalls, HeapBounds, TypedStaging
+and RepresentationSpecialization passed.

@@ -21,7 +21,7 @@
 -- callee (its entry tick stays, so fuel is charged as before). The callee's
 -- stack check goes: the copy lives in the caller's frame, which the
 -- caller's own entry checked.
-module Codegen.InlineCalls (inlineCalls) where
+module Codegen.InlineCalls (inlineCalls, InlinePolicy(..), inlineCallsWith) where
 
 import Codegen.IR
 import Data.Graph (SCC (..), stronglyConnComp)
@@ -47,13 +47,18 @@ size = sum . map (length . bInstrs) . fnBlocks
 -- Callees first: a function is expanded against the finished versions of the
 -- functions it calls, and never against a member of its own recursion.
 inlineCalls :: Program -> Program
-inlineCalls program = foldl component M.empty (stronglyConnComp [(f, n, called f) | (n, f) <- M.toList program])
+inlineCalls = inlineCallsWith LoopCalls
+
+data InlinePolicy = LoopCalls | OwnershipCalls deriving (Eq)
+
+inlineCallsWith :: InlinePolicy -> Program -> Program
+inlineCallsWith policy program = foldl component M.empty (stronglyConnComp [(f, n, called f) | (n, f) <- M.toList program])
   where
     -- how often the program names each function: its calls and its uses as a value
     named = M.fromListWith (+) [(n, 1 :: Int) | f <- M.elems program, b <- fnBlocks f,
                                  n <- map calleeName (blockCallees b) ++ [v | Instr _ (OFunValue v) <- bInstrs b]]
     limit n = if M.lookup n named == Just 1 then calleeLimit else 0
-    expand done = expandWith limit done
+    expand done = expandWith policy limit done
     called f = S.toList (S.fromList [calleeName c | b <- fnBlocks f, c <- blockCallees b, M.member (calleeName c) program])
     component done scc = case scc of
       AcyclicSCC f -> M.insert (fnName f) (expand done f) done
@@ -77,19 +82,30 @@ blockCallees b = [c | Instr _ op <- bInstrs b, c <- opCallee op] ++ (case bTerm 
       OCallProduct c _ -> [c]
       _ -> []
 
-expandWith :: (Name -> Int) -> Program -> Fn -> Fn
-expandWith limit done = go
+expandWith :: InlinePolicy -> (Name -> Int) -> Program -> Fn -> Fn
+expandWith policy limit done = go
   where
     go fn = maybe fn go (firstSite fn)
     firstSite fn =
       let cyclic = onCycle fn
           room = callerLimit - size fn
-       in case [ splice fn b k results args g
-               | b <- fnBlocks fn, S.member (bId b) cyclic,
-                 (k, c, results, args) <- sites (bInstrs b),
-                 calleeKind c == Local,
-                 Just g <- [M.lookup (calleeName c) done],
-                 size g <= limit (calleeName c), size g <= room, fits c (length results) g ] of
+          -- Ownership lowering introduces small field accessors shared by
+          -- many callers. Their straight-line effects can live at the call site.
+          small g = policy == OwnershipCalls && size g + length (fnBlocks g) <= 40
+            && all (all ((/= Local) . calleeKind) . blockCallees) (fnBlocks g)
+            && S.null (onCycle g)
+          candidates b = [splice fn b k results args g
+                         | (k,c,results,args) <- sites (bInstrs b),
+                           calleeKind c == Local, Just g <- [M.lookup (calleeName c) done],
+                           size g <= room, fits c (length results) g,
+                           small g || (S.member (bId b) cyclic && size g <= limit (calleeName c))]
+                       ++ [spliceTail fn b g
+                         | policy == OwnershipCalls, TTailCall c _ <- [bTerm b], calleeKind c == Local,
+                           Just g <- [M.lookup (calleeName c) done], small g, size g <= room,
+                           fnResult fn == calleeResult c,
+                           let n = case calleeResult c of TProduct w -> w; _ -> 1,
+                           fits c n g]
+       in case concatMap candidates (fnBlocks fn) of
             fn' : _ -> Just fn'
             [] -> Nothing
 

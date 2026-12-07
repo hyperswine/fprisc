@@ -132,6 +132,14 @@ main=do
   check "run 1 9 answers 100 / (9 - 7) = 50" (fst (seen (evalProgramWidth W64 merged "run" [RInt 1,RInt 9]))==Right (RInt 50))
   check "run 1 7 traps in the merged callee" (case fst (seen (evalProgramWidth W64 merged "run" [RInt 1,RInt 7])) of Left (Trap _)->True;_->False)
   check "a callee named twice is not merged" (inlineCalls (program [half,step,run,twice])==program [half,step,run,twice])
+  let shared = program [half,step,run,twice]
+      owned = inlineCallsWith OwnershipCalls shared
+  check "small shared ARC helpers are merged at loop, tail and ordinary sites"
+    (verifyProgram owned == Right () && all (null . calls . (owned M.!)) ["twice","step"])
+  forM_ [0,2] $ \n -> forM_ [7,10] $ \x ->
+    check "shared helper splices preserve answers, traps and fuel"
+      (seen (evalProgramWidth W64 shared "twice" [RInt n,RInt x])
+        == seen (evalProgramWidth W64 owned "twice" [RInt n,RInt x]))
   check "a function is not merged into its own recursion" (inlineCalls (program [self])==program [self])
   let products=program [pair,sums]
       mergedProducts=inlineCalls products

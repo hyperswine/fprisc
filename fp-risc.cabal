@@ -235,7 +235,6 @@ library
       Codegen.Placement
       Codegen.Pressure
       Compiler.Trap
-      Inline
       ReceiveTurns
       Mono
       Modules
@@ -650,6 +649,7 @@ test-suite TypedStaging
   import:             unit-test
   type:               exitcode-stdio-1.0
   main-is:            TypedStaging.hs
+  other-modules:      ErasedInlineOracle
 
 test-suite TypedStructs
   import:             unit-test

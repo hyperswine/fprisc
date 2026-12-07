@@ -1,24 +1,7 @@
 {-# LANGUAGE LambdaCase #-}
 
--- Erased inlining for --arc only, after explicit ownership rewriting.
--- Base programs are inlined before erasure by Core.Typed.Inline; this module
--- goes when ARC lowers through the typed backend.
---
--- This reduces native call/entry overhead and exposes arithmetic and
--- function-valued arguments to later vector/worker planning.
---
--- Semantics are preserved exactly: the arguments are let-bound in call
--- order before the body (so each is evaluated once, left to right, as
--- a call would), every binder of the callee is renamed fresh, and a
--- site is skipped when a caller local shadows a global the callee
--- refers to.  ARC instrumentation was already lowered into the bodies,
--- so an inlined body retains and releases exactly what the callee did.
--- Recursive functions are never inlined; a bounded number of rounds
--- keeps mutual recursion and growth finite.  Definitions stay in the
--- program (exports, constructor stubs and function values still need
--- their symbols); only the sites change.
-
-module Inline (inlineSmall) where
+-- Historical erased inlining oracle for the staging regression.
+module ErasedInlineOracle (inlineSmall) where
 
 import Data.List (isInfixOf, isSuffixOf)
 import Control.Monad (foldM)

@@ -66,7 +66,6 @@ import Frontend.Desugar.Typed (CheckedPlans, CheckedUnit, SourceSelection, check
 import Frontend.Syntax (SExpr (..), SGuard (..), SPat (..), STop (..), SStmt (..), Seg (..))
 import Frontend.Traverse (stripPosTops)
 import Infer (builtinEnv, canonicalTypeWith)
-import Inline (inlineSmall)
 import Modules (ModExport (..), hashAST)
 import Core.Opt.LocalNames (localNames)
 import Core.Analysis (qualifyPrivate)
@@ -342,7 +341,7 @@ emitNative ei = do
             (lowered, declined) <-
               either
                 (\e -> hPutStrLn stderr e >> exitFailure)
-                (\(p, d) -> pure (inlineSmall 3 24 p, d))
+                pure
                 ( ( (if oRaw opts then lowerRawWithProductEvidence else lowerArcWithProductEvidence)
                       (if Options.cgPairReturns codegen then productBackendWidth (nativeMode >>= nmBackend) else 0)
                   )
