@@ -118,7 +118,6 @@ data Emission = Emission
 
     emInstructionReports :: [(String, Report)],
     emStackEvidence :: Stack.Evidence,
-    emStackFrames :: ![Stack.Frame], -- structured authority for callback admission
     emScalarFallbacks :: [(String, String)], -- scalar selection refusals, before kernel diagnostics
     emRefusals :: [(String, String)], -- functions and kernels it did not emit natively, with reasons
     emData :: [String], -- static objects in the selected target syntax
@@ -568,7 +567,6 @@ emitWithStackAdapters adapters typed placed products checked imports tgt rvv spe
         emHeapEquations = if tgtHeapProof tgt then heapFacts else [],
         emInstructionReports = [(nfName f, nfReport f) | f <- allFns],
         emStackEvidence = stackProof,
-        emStackFrames = frames,
         emScalarFallbacks = failures,
         emRefusals = failures ++ kernelFailures,
         emData = dat,

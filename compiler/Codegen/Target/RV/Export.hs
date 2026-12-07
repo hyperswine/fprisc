@@ -7,42 +7,29 @@ import Codegen.Selected (Phys(..),CodeSymbol(..))
 import qualified Codegen.Stack as Stack
 import qualified Codegen.Heap as Heap
 
--- The checked plan owns both rendering and stack accounting. Conversions
--- calling the ARC runtime remain unknown; a frame size alone is not a bound.
+-- Rendering and admission consume the same ordered adapter transfers. A
+-- conversion that calls the runtime is visible to both resource analyses.
+data Step = Asm String | Runtime CodeSymbol | Implementation CodeSymbol
+
 adapterStack :: CheckedAdapter -> Stack.Frame
 adapterStack checked = Stack.Frame (CodeSymbol public) bytes
-  [Stack.Edge (CodeSymbol entry) bytes] unknown
+  [Stack.Edge symbol bytes | Implementation symbol <- steps]
+  ["runtime:" ++ codeName symbol | Runtime symbol <- steps]
   where
-    plan=adapterPlan checked
-    CExportSymbol public=adapterPublic plan
-    FprEntrySymbol entry=adapterEntry plan
-    bytes=toInteger (frameBytes (adapterFrame plan))
-    unknown=concatMap (argumentCalls . argumentConversion) (adapterArguments plan)
-      ++ resultCalls (adapterResult plan)
-    argumentCalls conversion=case conversion of
-      WordIdentity->[];TagInt->[];BoxBool->[];BoxUnit->[];F64Bits->[];F32Bits->[]
-      BoxRaw kind->["runtime:"++uniformHelper "Box" kind]
-    resultCalls conversion=case conversion of
-      ReturnWord->[];UntagInt->[];UnboxBool->[];ReturnF64->[];ReturnF32->[]
-      UnboxRaw kind rest->("runtime:"++uniformHelper "Unbox" kind):resultCalls rest
+    plan = adapterPlan checked
+    CExportSymbol public = adapterPublic plan
+    bytes = toInteger (frameBytes (adapterFrame plan))
+    steps = adapterSteps checked
 
--- Conversion allocations belong to the public entry, including argument
--- boxes that the implementation later consumes. Output unboxing allocates none.
 adapterHeap :: CheckedAdapter -> Heap.Equation
-adapterHeap checked = Heap.Equation (Heap.Entry (CodeSymbol public)) demand
-  [Heap.Entry (CodeSymbol entry)] [] []
+adapterHeap checked = Heap.Equation (Heap.Entry (CodeSymbol public))
+  (foldr Heap.plus Heap.zero [d | (_,Just d) <- demands])
+  [Heap.Entry symbol | Implementation symbol <- steps] []
+  ["runtime:" ++ codeName symbol | (symbol,Nothing) <- demands]
   where
-    plan=adapterPlan checked
-    CExportSymbol public=adapterPublic plan
-    FprEntrySymbol entry=adapterEntry plan
-    demand=foldr Heap.plus (result (adapterResult plan))
-      (map (argument . argumentConversion) (adapterArguments plan))
-    argument conversion=case conversion of
-      WordIdentity->Heap.zero;TagInt->Heap.zero;BoxBool->Heap.zero;BoxUnit->Heap.zero
-      F64Bits->Heap.zero;F32Bits->Heap.zero;BoxRaw _->Heap.Demand 1 24
-    result conversion=case conversion of
-      ReturnWord->Heap.zero;UntagInt->Heap.zero;UnboxBool->Heap.zero
-      ReturnF64->Heap.zero;ReturnF32->Heap.zero;UnboxRaw _ rest->result rest
+    CExportSymbol public = adapterPublic (adapterPlan checked)
+    steps = adapterSteps checked
+    demands = [(symbol, Heap.runtimeDemand symbol) | Runtime symbol <- steps]
 
 uniformHelper :: String -> CKind -> String
 uniformHelper direction kind="fpr_fn__x24arc_x2euniform"++direction++case kind of
@@ -50,16 +37,23 @@ uniformHelper direction kind="fpr_fn__x24arc_x2euniform"++direction++case kind o
   _->error "checked RV64 export: non-raw uniform conversion"
 
 renderAdapter :: CheckedAdapter -> [String]
-renderAdapter checked=
-  [ "",
+renderAdapter = map render . adapterSteps
+  where
+    render (Asm line) = line
+    render (Runtime symbol) = "    call " ++ codeName symbol
+    render (Implementation symbol) = "    call " ++ codeName symbol
+
+adapterSteps :: CheckedAdapter -> [Step]
+adapterSteps checked=
+  map Asm [ "",
     "# export "++public++" -> "++entry++" ("++unwords (map show (signatureParams sig))++" -> "++show (signatureResult sig)++")",
     "    .section .text."++public++",\"ax\",@progbits",
     "    .balign 4", "    .globl "++public, public++":",
     "    addi sp, sp, -"++show bytes,
     "    sd ra, "++show saved++"(sp)"
   ]++(if adapterUniform plan then uniformArguments else concatMap argument (adapterArguments plan))
-   ++["    call "++entry]++result (adapterResult plan)
-   ++["    ld ra, "++show saved++"(sp)","    addi sp, sp, "++show bytes,"    ret"]
+   ++[Implementation (CodeSymbol entry)]++result (adapterResult plan)
+   ++map Asm ["    ld ra, "++show saved++"(sp)","    addi sp, sp, "++show bytes,"    ret"]
   where
     plan=adapterPlan checked
     CExportSymbol public=adapterPublic plan
@@ -72,22 +66,22 @@ renderAdapter checked=
     -- either input bank. Every converted argument is then saved before the
     -- native register/hart-cell transfer, which runs without intervening calls.
     uniformArguments=concatMap stage args++concatMap box args++concatMap transfer args
-    stage arg=(case argumentSource arg of
+    stage arg=map Asm $ (case argumentSource arg of
         FloatArgument n->["    "++(if argumentKind arg==KF32 then "fmv.x.w " else "fmv.x.d ")++"t0, fa"++show n]
         src->sourceWord "t0" src)
       ++["    sd t0, "++show (slot arg)++"(sp)"]
-    box arg=["    ld a0, "++show (slot arg)++"(sp)"]
+    box arg=[Asm ("    ld a0, "++show (slot arg)++"(sp)")]
       ++convert "a0" (argumentConversion arg)
-      ++["    sd a0, "++show (slot arg)++"(sp)"]
-    transfer arg=case argumentDestination arg of
+      ++[Asm ("    sd a0, "++show (slot arg)++"(sp)")]
+    transfer arg=map Asm $ case argumentDestination arg of
       NativeRegister (Phys dst)->["    ld "++dst++", "++show (slot arg)++"(sp)"]
       NativeCell j->["    ld t0, "++show (slot arg)++"(sp)","    sd t0, "++show (8*(1+j))++"(tp)"]
     argument arg=case argumentDestination arg of
-      NativeCell j->sourceWord "t1" (argumentSource arg)++convert "t1" (argumentConversion arg)
-        ++["    sd t1, "++show (8*(1+j))++"(tp)"]
+      NativeCell j->map Asm (sourceWord "t1" (argumentSource arg))++convert "t1" (argumentConversion arg)
+        ++[Asm ("    sd t1, "++show (8*(1+j))++"(tp)")]
       NativeRegister (Phys dst)->case argumentSource arg of
-        FloatArgument n->["    "++floatBits (argumentConversion arg)++dst++", fa"++show n]
-        src->sourceWord dst src++convert dst (argumentConversion arg)
+        FloatArgument n->[Asm ("    "++floatBits (argumentConversion arg)++dst++", fa"++show n)]
+        src->map Asm (sourceWord dst src)++convert dst (argumentConversion arg)
     sourceWord dst source=case source of
       IntegerArgument n->["    mv "++dst++", a"++show n | dst/="a"++show n]
       StackWord n->["    ld "++dst++", "++show (bytes+8*n)++"(sp)"]
@@ -97,17 +91,17 @@ renderAdapter checked=
     floatBits _=error "checked RV64 export: non-float conversion for a floating source"
     convert reg c=case c of
       WordIdentity->[]
-      TagInt->["    slli "++reg++", "++reg++", 1","    ori "++reg++", "++reg++", 1"]
-      BoxBool->["    snez "++reg++", "++reg,"    slli "++reg++", "++reg++", 8","    ori "++reg++", "++reg++", 10"]
-      BoxUnit->["    li "++reg++", 2"]
+      TagInt->map Asm ["    slli "++reg++", "++reg++", 1","    ori "++reg++", "++reg++", 1"]
+      BoxBool->map Asm ["    snez "++reg++", "++reg,"    slli "++reg++", "++reg++", 8","    ori "++reg++", "++reg++", 10"]
+      BoxUnit->map Asm ["    li "++reg++", 2"]
       F64Bits->error "checked RV64 export: floating conversion for a word source"
       F32Bits->error "checked RV64 export: floating conversion for a word source"
-      BoxRaw kind | reg=="a0"->["    call "++uniformHelper "Box" kind]
+      BoxRaw kind | reg=="a0"->[Runtime (CodeSymbol (uniformHelper "Box" kind))]
                   | otherwise->error "checked RV64 export: uniform argument was not staged"
     result c=case c of
       ReturnWord->[]
-      UntagInt->["    srai a0, a0, 1"]
-      UnboxBool->["    srai a0, a0, 8"]
-      ReturnF64->["    fmv.d.x fa0, a0"]
-      ReturnF32->["    fmv.w.x fa0, a0"]
-      UnboxRaw kind rest->["    call "++uniformHelper "Unbox" kind]++result rest
+      UntagInt->map Asm ["    srai a0, a0, 1"]
+      UnboxBool->map Asm ["    srai a0, a0, 8"]
+      ReturnF64->map Asm ["    fmv.d.x fa0, a0"]
+      ReturnF32->map Asm ["    fmv.w.x fa0, a0"]
+      UnboxRaw kind rest->[Runtime (CodeSymbol (uniformHelper "Unbox" kind))]++result rest

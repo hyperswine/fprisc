@@ -1,6 +1,7 @@
 # The static-arena compiler and reader must agree on exact budget and assembly.
 H = use "helpers".
 J = use "std/jsondoc".
+F = use "../../tools/toolchain-files".
 >! root = H.root Unit; work = tempDir "fpr-heap-evidence"; asm = "{work}/callback.s";
   run = fn argv -> H.call (["{root}/fpr"] + argv) [("FPR_HOME",root)] 45000;
   compile = fn limit -> run ["compile","--profile=bare-metal-builtin","--arc","--lib","--export=seed:public_seed",
@@ -14,7 +15,16 @@ J = use "std/jsondoc".
   _ = if ok == 0 then Unit else error msg;
   row = unwrap (J.parse output |>? J.get "public_seed");
   _ = if row == J.JObj [("requests",J.JNum 2),("requested_bytes",J.JNum 48),("required_arena_bytes",J.JNum 416)] then Unit else error "wrong identity allocation demand";
-  _ = unwrap (H.writeFile "{work}/replacement" (unwrap (Utf8.encode "# replaced assembly\n")));
-  _ = case Fs.copyPublishNow "{work}/replacement" asm 65536 True of Ok _ -> Unit | Err why -> error "{why}";
-  ProcessResult stale out err = inspect Unit;
-  if stale != 0 and Str.contains "invalid compiler heap admission evidence" (out+err) then print "exact heap admitted, short heap and stale evidence refused" else error "stale assembly accepted or unexpected refusal: {out}{err}".
+  path = "{asm}.heap.json"; original = F.readText path; manifest = unwrap (J.parse original);
+  publish = fn contents -> fn dest -> staging = tempDir "fpr-proof-control";
+    _ = unwrap (H.writeFile "{staging}/replacement" (unwrap (Utf8.encode contents)));
+    case Fs.copyPublishNow "{staging}/replacement" dest 65536 True of Ok _ -> Unit | Err why -> error "{why}";
+  refused = fn label -> ProcessResult status out err = inspect Unit;
+    if status != 0 and Str.contains "invalid compiler heap admission evidence" (out+err) then Unit else error "{label} accepted or unexpected refusal: {out}{err}";
+  _ = List.map (fn pair -> (key,value) = pair;
+    _ = publish (J.render (J.set key value manifest)) path;
+    refused key) [("target",J.JStr "rv32"),("abi",J.JStr "lp64d"),("codegen_revision",J.JNum 0),("limit",J.JNum 417)];
+  _ = publish original path;
+  _ = publish "# replaced assembly\n" asm;
+  _ = refused "stale assembly";
+  print "exact heap admitted; short budget, mismatched target, ABI, revision, limit and stale assembly refused".

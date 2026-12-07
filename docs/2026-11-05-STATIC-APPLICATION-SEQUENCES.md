@@ -57,3 +57,27 @@ Instruction admission verifies preserved registers, balanced frames and the orig
 On RV64 QEMU, a Bool callback needed 20 instructions and executed exactly 20. Four Bool callbacks had a combined bound of 120 and executed 117 instructions, measured from their public entries through their returns on an uninstrumented CPU trace. Limits of 19 and 119 respectively were refused; in both cases the previous executable and receipt survived. The linked-unit tests include repeated callees, tail calls, conditional paths, nonreturning and recursive cycles, partial overwrites of a saved return link and unresolved jumps, with relaxation and compressed encoding on and off. [Single-entry evidence](../bench/2026-11-05-linked-callback-single.json) · [Sequence evidence](../bench/2026-11-05-linked-callback-work.json)
 
 The count covers synchronous callbacks and their linked callees under the controlled startup and valid-memory assumptions. The dispatcher, resets, interrupts, memory wait time and OS scheduling need separate bounds. A 120-instruction receipt therefore cannot establish a deadline for a QOS Pi application.
+
+## RV64 requalification, 7 December 2026
+
+The public C adapter describes its implementation call and runtime conversions
+in one ordered instruction stream. Assembly emission, stack edges and heap
+demand consume that stream. Heap demand for a conversion uses the same
+audited builtin runtime table as a call from generated code. The independent
+linked-stack and instruction verifiers still decode the executable.
+
+The receipt's linked input hashes now cover the exact linker script and the
+compiler's unit list. The builder compares compiler output hashes across
+compilation and linking, and rechecks the linked inputs after the linker exits.
+
+| RV64 QEMU case | Heap arena | Linked stack peak | Result |
+|---|---:|---:|---:|
+| Four-step word-state sequence | 624 bytes | 448 bytes | 9 |
+| Single Bool identity | 0 bytes | 128 bytes | 1 |
+
+The word-state sequence refused a 432-byte stack and preserved the previously
+published image and receipt. The Bool callback required 19 linked instructions
+from C entry through return. The heap evidence test exercises the 416-byte
+exact limit and rejects 415 bytes, stale assembly, and mismatches in target,
+ABI, code generation revision or budget. This qualification covers the
+controlled RV64 builtin runtime on QEMU.

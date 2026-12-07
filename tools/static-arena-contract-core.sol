@@ -3,7 +3,8 @@ J = use "std/jsondoc".
 D = use "../sol/lib/digest".
 sources = ["machine/builtin/heap.c","machine/builtin/arc.c","machine/virt/memshim.c","machine/builtin/builtin.h","machine/builtin/uniform.inc","machine/builtin/uniform-aggregate.inc","runtime/fpr.h",
   "compiler/Codegen/Heap.hs","compiler/Codegen/Calling.hs","compiler/Codegen/Selected.hs","compiler/Codegen/IR.hs","compiler/Codegen/Export/Plan.hs",
-  "compiler/Codegen/Target/RV/Export.hs","compiler/Codegen/Target/RV.hs","compiler/Codegen/Target/RV/ScalarAdapters.hs"].
+  "compiler/Codegen/Target/RV/Export.hs","compiler/Codegen/Target/RV.hs","compiler/Codegen/Target/RV/ScalarAdapters.hs",
+  "compiler/Codegen/Target/Select.hs","compiler/Codegen/Protocol.hs","compiler/Codegen/Placement.hs"].
 fieldsEqual obj names =
   actual = List.map (fn p -> (name,_) = p; name) (unwrap (J.fields obj));
   List.len actual == List.len names and List.all (fn key -> List.has key actual) names.

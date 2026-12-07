@@ -180,7 +180,7 @@ build _ =
   _ = writeStreamed "{out}/link.ld" (Str.replace "STACK_BYTES" "{stackBytes}" (Str.replace "HEAP_BYTES" "{heapBytes}" (F.readText "{root}/tools/static-arena/link.ld.in")));
   linked = runTool "static-arena-link.sol" [if isSequence then "sequence" else "single"];
   assemblyHash = text compiled "assembly_sha256";
-  _ = insist (get (get linked "inputs") "{out}/callback.s" == J.JStr assemblyHash) "compiled assembly changed before link";
+  _ = insist (List.all (fn pair -> (path,digest) = pair; J.get path (get linked "inputs") == Ok digest) (unwrap (J.fields (get compiled "inputs")))) "compiler outputs changed before link";
   _ = insist (Contract.verify root contractPath == contract) "runtime contract changed during admission";
   _ = insist (hash source == sourceHash and hash "{root}/fpr" == compilerHash) "source/compiler changed during admission";
   bytes = F.readFileBytes "{out}/image.elf";
