@@ -1,6 +1,6 @@
 {-# LANGUAGE LambdaCase #-}
 {-# LANGUAGE TupleSections #-}
-module Core.Opt.Vector (vecSpec, vectorPlanner, PlanCache, pipelinePlan, specUsesFloat, isGpuPairSum, arithClosure, planCapKinds) where
+module Core.Opt.Vector (vecSpec, vectorPlanner, ColumnKinds, PlanCache, pipelinePlan, specUsesFloat, isGpuPairSum, arithClosure, planCapKinds) where
 import Codegen.IR (arityCeiling)
 import Control.Monad (guard)
 import Control.Monad.State.Strict (lift)
@@ -11,7 +11,7 @@ import Core.Primitives
 import Core.Analysis
 import Core.Opt.Vector.Plan
 import Compiler.DataLayout (Kind(..))
-import KernelKinds (signature, verifyComponent)
+import KernelKinds (verifyBody, verifyComponent)
 import Core.Opt.ProductParameters (CheckedKinds)
 import qualified Control.Monad.State.Lazy as Cache
 import qualified Data.Map.Strict as M
@@ -82,8 +82,12 @@ pipelinePlan checked prog local expr = do
     isAcyclic (AcyclicSCC _) = True
     isAcyclic _ = False
 
-vecSpec :: Bool -> CheckedKinds -> Prog -> (String -> Bool) -> Core -> Maybe (SpecPlan, [Core])
-vecSpec fusion checked prog local expr = Cache.evalState (vectorPlanner fusion checked prog local expr) M.empty
+-- Checked physical fields at a named callback argument, optionally narrowed
+-- to the record shape guarded by this kernel.
+type ColumnKinds = Name -> Int -> Maybe (Int,Int) -> M.Map Int Kind
+
+vecSpec :: Bool -> CheckedKinds -> ColumnKinds -> Prog -> (String -> Bool) -> Core -> Maybe (SpecPlan, [Core])
+vecSpec fusion checked fields prog local expr = Cache.evalState (vectorPlanner fusion checked fields prog local expr) M.empty
 
 -- Runtime operands and local binder names are supplied by each caller. The
 -- callback body, column projections and checked kinds depend only on this
@@ -104,11 +108,11 @@ callbackSite expr = case spineOf expr of
 
 type PlanCache = M.Map CallbackKey (Maybe SpecPlan)
 
-vectorPlanner :: Bool -> CheckedKinds -> Prog -> (Name -> Bool) -> Core -> Cache.State PlanCache (Maybe (SpecPlan,[Core]))
-vectorPlanner fusion checked prog local e = case if fusion then pipelinePlan checked prog local e else Nothing of
+vectorPlanner :: Bool -> CheckedKinds -> ColumnKinds -> Prog -> (Name -> Bool) -> Core -> Cache.State PlanCache (Maybe (SpecPlan,[Core]))
+vectorPlanner fusion checked fields prog local e = case if fusion then pipelinePlan checked prog local e else Nothing of
   Just result -> pure (Just result)
   Nothing -> case specialSite fusion prog local e of
-    Just (raw,args) -> pure ((,args) <$> typePlan checked prog raw)
+    Just (raw,args) -> pure ((,args) <$> typePlan checked fields prog Nothing raw)
     Nothing -> case callbackSite e of
       Just (op,key@(CallbackKey _ f caps _),args)
         | not (local op || local f) && M.notMember op prog -> do
@@ -116,14 +120,14 @@ vectorPlanner fusion checked prog local e = case if fusion then pipelinePlan che
           plan <- case cached of
             Just known -> pure known
             Nothing -> do
-              let found = checkedCallbackPlan checked prog key
+              let found = checkedCallbackPlan checked fields prog key
               Cache.modify' (M.insert key found)
               pure found
           pure (fmap (\p -> (p,if isJust (spMv p) && caps == 0 then CInt 0 : args else args)) plan)
       _ -> pure Nothing
 
-checkedCallbackPlan :: CheckedKinds -> Prog -> CallbackKey -> Maybe SpecPlan
-checkedCallbackPlan checked prog (CallbackKey op f k shape) = do
+checkedCallbackPlan :: CheckedKinds -> ColumnKinds -> Prog -> CallbackKey -> Maybe SpecPlan
+checkedCallbackPlan checked fields prog (CallbackKey op f k shape) = do
   (params,_) <- M.lookup f prog
   let arity = k + if op == Fold then 2 else 1
   guard (length params == arity && arity <= 8)
@@ -139,7 +143,7 @@ checkedCallbackPlan checked prog (CallbackKey op f k shape) = do
              (cs,ps,b,tv,cl) <- soaDualCaps prog f k
              pure (SpecPlan (ScalarOp Fold) f False cl (Just (cs,ps,b,tv)) Nothing Nothing Nothing k Nothing)
     _ -> scalar
-  typePlan checked prog raw
+  typePlan checked fields prog shape raw
   where scalar = planSpecCaps prog op f k
 
 -- A named callback's raw-word kinds come from its checked interface, once
@@ -167,21 +171,26 @@ specUsesFloat prog p =
 
 -- Each raw argument has its own kind. Record maps retain their field plans;
 -- mapAs retains the ordinary tagged callback ABI, rather than guessing kinds.
-typePlan :: CheckedKinds -> Prog -> SpecPlan -> Maybe SpecPlan
-typePlan checked prog p
+typePlan :: CheckedKinds -> ColumnKinds -> Prog -> Maybe (Int,Int) -> SpecPlan -> Maybe SpecPlan
+typePlan checked fields prog captureShape p
   | Just _ <- pipelineOf p = Just p
   | Just mp <- spMv p = do
-      sigs <- mapM (\(_, (ps,b)) -> signature prog ps (toCore (projectedBody b))) (mvFields mp)
+      let row = fieldsAt (spCaps p) (Just (mvTid mp))
+          capture = fieldsAt 0 captureShape
+          field (i,((ms,cs),(ps,b))) = verify ps (map capture ms ++ map row cs) (row i) b
+      sigs <- traverse field (zip [0..] (mvFields mp))
       if any (\(ks,out) -> KB `elem` (out:ks)) sigs then Nothing else Just ()
-      let reads = [(col,k) | (((ms,cs),_), (ks,_)) <- zip (mvFields mp) sigs,
-                            (col,k) <- zip cs (drop (length ms) ks)]
-          outputs = zip [0..] (map snd sigs)
-      if all (\(col,k) -> all (\(c,t) -> c /= col || t == k) reads) outputs then Just () else Nothing
+      -- Each in-place output must verify at the checked kind of the same
+      -- physical column used by its readers.
+      guard (all (all (\c -> c >= 0 && c < length sigs) . snd . fst) (mvFields mp))
       pure p {spMv=Just mp {mvKinds=Just sigs}}
   | LayoutMap _ <- spOp p = Just p
   | otherwise = do
       sig@(ks,out) <- case spSoa p of
-        Just (_,ps,b,_) -> signature prog ps (toCore (projectedBody b))
+        Just (columns,ps,b,shape) ->
+          let rowIndex = spCaps p + if spOp p == ScalarOp Fold then 1 else 0
+              leading = [argument i | i <- [0..rowIndex-1]]
+          in verify ps (leading ++ map (fieldsAt rowIndex (if fst shape < 0 then Nothing else Just shape)) columns) (M.lookup name checked >>= snd) b
         Nothing -> do (ps,b) <- M.lookup (spFn p) prog
                       callbackKinds checked prog (spFn p) ps b
       let foldOp = spOp p == ScalarOp Fold || wfoldG p /= Nothing
@@ -195,6 +204,17 @@ typePlan checked prog p
       else if args == [out] && out /= KB then Just () else Nothing
       if any (== KB) args then Nothing else Just ()
       pure p {spKinds=Just sig, spFloat=case out of KD -> Just Float64; KS -> Just Float32; _ -> Nothing}
+
+  where
+    name = spFn p
+    fieldsAt index shape = (`M.lookup` fields name index shape)
+    argument i = M.lookup name checked >>= \(args,_) -> lookup i (zip [0..] args) >>= id
+    verify ps inputs output b = do
+      ks <- sequence inputs
+      r <- output
+      let sig = (ks,r)
+      guard (verifyBody prog ps sig (toCore (projectedBody b)))
+      pure sig
 
 specialSite :: Bool -> Prog -> (Name -> Bool) -> Core -> Maybe (SpecPlan,[Core])
 specialSite fusion prog isLocal e = case spineOf e of

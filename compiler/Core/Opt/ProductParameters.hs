@@ -3,7 +3,7 @@
 -- projection of a dynamically received value. Unfold only the selected field
 -- step, not an eager tree of every instantiated recursive type.
 module Core.Opt.ProductParameters
-  (ProductParameters,emptyProductParameters,checkedProductParameters,parameterProduct,
+  (ProductParameters,emptyProductParameters,checkedProductParameters,parameterProduct,parameterColumnKinds,
    CheckedKinds,checkedKinds,withCheckedKinds,rawKind,
    VariantLayout,variantResults,withImportedVariantResults,withCloneVariantResults,withoutVariantResults,renameProductParameters,expandProductParameter,productParameterKey) where
 import Compiler.DataLayout
@@ -15,6 +15,7 @@ import Compiler.DataLayout (Kind(..))
 import Control.DeepSeq (deepseq)
 import qualified Data.Map.Strict as M
 import qualified Data.Set as S
+import Data.List (foldl')
 
 type Shape=(Int,Int,Int)
 -- Constructor parameter variables are canonical positional indices. Negative
@@ -108,12 +109,17 @@ checkedProductParameters layouts (TypeContext linears constructors) interfaces=
     table=M.mapMaybe plan interfaces
     plan face=do
       bs<-interfaceParameters face
-      let types=M.fromList [(i,layoutType rawModel ty) | (i,ty)<-zip [0..] (interfaceArguments face),
-                                    Just _<-[immediate layouts model ty]]
+      let parameterType ty = case ty of
+            TRec row | Just _ <- openFields row -> Just (TRec (openLayout row))
+            _ -> layoutType rawModel ty <$ immediate layouts model ty
+          openLayout (RExt label ty rest) = RExt label (layoutType rawModel ty) (openLayout rest)
+          openLayout _ = RV 0
+          types=M.fromList [(i,t) | (i,ty)<-zip [0..] (interfaceArguments face),
+                                   Just t<-[parameterType ty]]
       if M.null types then Nothing else Just (map binderName bs,types)
     (reachable,dependencies)=layoutDependencies model (concatMap (M.elems . snd) (M.elems table))
     localModel=M.map (\d@(Definition _ _ fields)->fields `deepseq` d) (M.restrictKeys model reachable)
-    (records,tuples)=structuralDependencies dependencies
+    (records,tuples)=structuralDependencies layouts dependencies
     localLayouts=Layouts (M.restrictKeys (constructorLayouts layouts) (S.map (\w->"Tup"++show w) tuples))
       (M.restrictKeys (shapeLayouts layouts) records) M.empty
     variable (TV v)=Just v
@@ -191,9 +197,32 @@ immediate layouts model ty=case ty of
     _->Nothing
 
 parameterProduct :: ProductParameters -> String -> [String] -> Int -> Maybe Shape
-parameterProduct (ProductParameters layouts model table _ _) name params index=do
-  (checked,types)<-M.lookup name table
-  if params/=checked then Nothing else M.lookup index types >>= fmap fst . immediate layouts model
+parameterProduct facts name params index = fst <$> parameterFields facts name params index
+
+parameterFields :: ProductParameters -> String -> [String] -> Int -> Maybe (Shape,[Type])
+parameterFields (ProductParameters layouts model table _ _) name params index = do
+  (checked,types) <- M.lookup name table
+  if params /= checked then Nothing else M.lookup index types >>= immediate layouts model
+
+-- A guard identifies the physical shape. Without one, a column can carry a
+-- checked kind only when all compatible layouts agree at that position.
+parameterColumnKinds :: ProductParameters -> String -> [String] -> Int -> Maybe (Int,Int) -> M.Map Int Kind
+parameterColumnKinds facts@(ProductParameters layouts _ table _ _) name params index shape =
+  case parameterFields facts name params index of
+    Just ((t,v,_),fields) | matches (t,v) -> M.mapMaybe rawKind (M.fromList (zip [0..] fields))
+    _ -> case M.lookup name table of
+      Just (checked,types) | checked == params, Just (TRec row) <- M.lookup index types,
+        Just fs <- openFields row, not (null fs) ->
+          let known = M.fromList fs
+              layoutsForRow = [M.fromList [(i,k) | (i,label) <- zip [0..] labels,
+                                                  Just k <- [M.lookup label known >>= rawKind]]
+                              | (labels,tid) <- M.toList (shapeLayouts layouts),
+                                matches (tid,length labels), M.keysSet known `S.isSubsetOf` S.fromList labels]
+              agree a b = M.mergeWithKey (\_ x y -> if x == y then Just x else Nothing)
+                            (const M.empty) (const M.empty) a b
+          in case layoutsForRow of first:rest -> foldl' agree first rest; [] -> M.empty
+      _ -> M.empty
+  where matches actual = maybe True (==actual) shape
 
 variantResults :: Prog -> ProductParameters -> M.Map String VariantLayout
 variantResults program (ProductParameters _ _ _ results _)=matching program results
@@ -298,7 +327,7 @@ productParameterKey program facts@(ProductParameters layouts model table _ _)=sh
     roots=concatMap M.elems (M.elems selected)
     (reachable,types)=layoutDependencies model roots
     definitions=[(name,M.lookup name model) | name<-S.toAscList reachable]
-    (labels,widths)=structuralDependencies types
+    (labels,widths)=structuralDependencies layouts types
     records=[(fs,M.lookup fs (shapeLayouts layouts)) | fs<-S.toAscList labels]
     tuples=[(w,M.lookup ("Tup"++show w) (constructorLayouts layouts)) | w<-S.toAscList widths]
 
@@ -325,7 +354,21 @@ layoutDependencies model roots=close S.empty (names roots) roots
             seen'=S.insert name seen
         in close seen' ((rest `S.union` names fields) S.\\ seen') (fields++types)
 
-structuralDependencies :: [Type] -> (S.Set [String],S.Set Int)
-structuralDependencies types=(
-  S.fromList [M.keys (M.fromList fs) | ty<-types,TRec row<-typeNodes ty,Just fs<-[closedFields row]],
-  S.fromList [length fs | ty<-types,TTupT fs<-typeNodes ty])
+-- A projection from an open row can use any declared record shape which
+-- contains its required labels. These shapes also belong to the cache key.
+structuralDependencies :: Layouts -> [Type] -> (S.Set [String],S.Set Int)
+structuralDependencies layouts types = (closed `S.union` compatible,tuples)
+  where
+    nodes = concatMap typeNodes types
+    rows = [r | TRec r <- nodes]
+    closed = S.fromList [M.keys (M.fromList fs) | r <- rows, Just fs <- [closedFields r]]
+    required = S.fromList [S.fromList (map fst fs) | r <- rows, Just fs <- [openFields r], not (null fs)]
+    compatible | S.null required = S.empty
+               | otherwise = M.keysSet (M.filterWithKey (\labels _ ->
+      let available = S.fromList labels in any (`S.isSubsetOf` available) required) (shapeLayouts layouts))
+    tuples = S.fromList [length fs | TTupT fs <- nodes]
+
+openFields :: Row -> Maybe [(String,Type)]
+openFields (RV _) = Just []
+openFields (RExt label ty rest) = ((label,ty):) <$> openFields rest
+openFields RNil = Nothing

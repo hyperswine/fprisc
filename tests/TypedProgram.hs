@@ -16,7 +16,8 @@ import qualified Compiler.Native.Core as Native
 import qualified Compiler.Native.Linked as Linked
 import qualified Compiler.Native.Imports as Imports
 import qualified Compiler.Native.Regions as Regions
-import Core.Region.Interface (interfaceCloneOrigin)
+import Core.Region.Interface (interfaceCloneOrigin,closedInterfaces)
+import Core.Opt.ProductParameters (checkedProductParameters,parameterColumnKinds,productParameterKey)
 import Codegen.Target.Common (visibilityFor,Visibility(..))
 import Compiler.DataLayout
 import Frontend.Desugar.Typed
@@ -65,6 +66,31 @@ compile ns source names=
   in (selected,output)
 answer p name args=let (ir,_)=Lower.lowerProgram m2Policy M.empty p p M.empty M.empty
                    in Eval.ocResult (Eval.evalProgram ir name args)
+
+checkColumnEvidence = do
+  let source = unlines ["Compact = {x:F64,y:F32}.", "Wide = {a:Int,x:F64,y:F32}.",
+                        "pick : {x:F64 | r} -> F64.", "pick r = r.x.",
+                        "copy : Compact -> Compact.", "copy r = r."]
+      (_,native) = compile "column-evidence" source (S.fromList ["pick","copy"])
+      closed = Native.nativeClosed native
+      layouts = closedLayouts closed
+      prog = Native.nativeProgram native
+      facts ls = checkedProductParameters ls (P.programTypes (closedInput closed)) (closedInterfaces closed)
+      cols n shape = parameterColumnKinds (facts layouts) n (fst (prog M.! n)) 0 shape
+      guardShape labels = Just (shapeLayouts layouts M.! labels,length labels)
+  check "closed layout preserves F64 and F32 even for a callback which only copies"
+    (cols "copy" Nothing == M.fromList [(0,KD),(1,KS)])
+  check "open row resolves the same label at different guarded indices"
+    (cols "pick" (guardShape ["x","y"]) == M.singleton 0 KD &&
+     cols "pick" (guardShape ["a","x","y"]) == M.singleton 1 KD)
+  check "an ambiguous open row and a stale parameter list cannot supply raw kinds"
+    (M.null (cols "pick" Nothing) &&
+     M.null (parameterColumnKinds (facts layouts) "copy" ["wrong"] 0 Nothing))
+  let key ls = productParameterKey (M.restrictKeys prog (S.singleton "pick")) (facts ls)
+      dropShape labels = layouts {shapeLayouts = M.delete labels (shapeLayouts layouts)}
+      unrelated = layouts {shapeLayouts = M.insert ["other"] 77 (shapeLayouts layouts)}
+  check "only compatible open-row layouts affect the compilation cache key"
+    (key layouts /= key (dropShape ["a","x","y"]) && key layouts == key unrelated)
 
 checkTypeInstanceContracts=do
   let keeping admitted ns src names=
@@ -294,6 +320,7 @@ main=do
       check "local wrapper construction/projection erases under rollback and raw lowering"
         (not ("CProj" `isInfixOf` body || "$arc.setLayout" `isInfixOf` body || "$representation.local" `isInfixOf` body))) [False,True]) [False,True]
   checkInlining compile
+  checkColumnEvidence
   checkVectorReads compile
   checkNormalization compile
   checkFusion compile

@@ -4,7 +4,7 @@
 [2026-12-04-PIPELINE-CONSOLIDATION-STATUS.md](2026-12-04-PIPELINE-CONSOLIDATION-STATUS.md),
 after [Step 3a](2026-12-05-PIPELINE-STEP-3A.md).
 
-## Result
+## Initial result on 5 December
 
 - `Kind(..)` lives in `Compiler.DataLayout`. Twelve modules import it from
   there; none imports it from `KernelKinds`.
@@ -70,7 +70,7 @@ Behaviour that differs from before, none of it reached by either corpus:
 
 "Zero imports of `KernelKinds` inference functions across `compiler/`."
 
-One inference function is still imported, in one module:
+At the initial checkpoint, one module still imported an inference function:
 
 - `signature` in `Core.Opt.Vector.typePlan`, for **record-map fields**
   (`mvFields`) and for **SoA dual bodies** (`spSoa`).
@@ -102,3 +102,29 @@ that serves it go when the derived bodies are built from typed columns.
 - Not run: the QOS sweep (not run for Steps 1 to 3a either), and the corpus
   hash with `FPR_SCALAR_WORKERS=1` (no baseline was kept for that mode; the
   trace counts above show no component took a removed path).
+
+## Retirement in compiler revision 298
+
+The vector planner now takes capture, accumulator and projected field kinds
+from checked types. An in-place map takes its result kind from the destination
+column. For an open record, a shape guard selects the matching layout.
+Without a guard, the planner can use a column only if the compatible layouts
+agree on its kind at that offset. Those layouts participate in unit cache
+identity. Missing or ambiguous evidence declines the specialization.
+
+The compiler has removed `KernelKinds.signature` and its default-to-integer
+behavior. The verifier checks the projected expression against the supplied
+signature. A typed regression swaps two floating-point fields using only
+copies. An RV64 execution check preserved signed zero, a NaN payload and
+subnormal bits on the kernel path. The preceding compiler took the fallback.
+
+Against e19252b8, seven fixtures across five targets gave 30 identical
+assembly builds and five matching refusals. All 19 imports in a cold
+AArch64 swarm build matched. The root differed only in 102 embedded revision
+strings. Allocation in one cold compile per version was 11,276,174,680 bytes
+before and 11,276,345,536 after. The 32 host conformance cases passed.
+Each of RV32 and RV64 passed 700 scalar cases, 1,500 record cases and the
+division-by-zero check in QEMU. The RV64 ARC ownership check and the
+static-arena execution passed. A fresh macOS ARM64 QOS Portable host ran
+the revision 298 hello application and returned 55 for the fold and clamp.
+All 61 Cabal suites and the hello, std-live and pos1 compile budgets passed.

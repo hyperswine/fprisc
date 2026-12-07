@@ -1,15 +1,12 @@
--- Kinds of the raw-word callback ABI. `verifyComponent` checks kinds given by
--- checked interfaces against erased bodies and infers nothing. `signature` is
--- the one remaining inference: the derived bodies of record-map fields and
--- SoA duals in Core.Opt.Vector, which have no checked name
--- (docs/2026-12-05-PIPELINE-STEP-4.md). Unsupported Core declines to the
--- ordinary tagged path.
+-- Verify scalar and projected callback bodies under their declared raw-word
+-- ABI. Unification variables are local proof obligations for expressions
+-- and reachable helpers. No inferred signature leaves this module.
 --
 -- Cross-reference: AOT raw-word specialization uses `Kind` (KI/KD/KS/KB:
 -- raw Int, F64, F32, boxed), whereas Sol's JIT uses `Sol.JitCore.JTy`
 -- (JB/JI/JD/JW: bottom, exact i64, inexact f64, ambiguous numeric). They are
 -- intentionally separate lattices; see `compiler/Sol/JitCore.hs`.
-module KernelKinds (signature, verifyComponent) where
+module KernelKinds (verifyBody, verifyComponent) where
 import Core.Syntax (Core(..), Prog, spineOf)
 import Compiler.DataLayout (Kind(..))
 import Control.Monad.State.Strict
@@ -33,8 +30,8 @@ unify a b = do
     (Var n,t) -> modify (\(Solve i s fs) -> Solve i (M.insert n t s) fs)
     (t,Var n) -> unify (Var n) t
     _ -> lift Nothing
-function :: Bool -> Prog -> String -> K ([Term],Term)
-function strict prog f = do
+function :: Prog -> String -> K ([Term],Term)
+function prog f = do
   Solve _ _ fs <- get
   case M.lookup f fs of
     Just sig -> pure sig
@@ -42,31 +39,31 @@ function strict prog f = do
       (ps,b) <- lift (M.lookup f prog)
       args <- mapM (const fresh) ps; result <- fresh
       modify (\(Solve i s tab) -> Solve i s (M.insert f (args,result) tab))
-      actual <- expr strict prog (M.fromList (zip ps args)) b
+      actual <- expr prog (M.fromList (zip ps args)) b
       unify result actual
       pure (args,result)
-expr :: Bool -> Prog -> M.Map String Term -> Core -> K Term
-expr strict prog env e = case spineOf e of
+expr :: Prog -> M.Map String Term -> Core -> K Term
+expr prog env e = case spineOf e of
   (CVar "f64frombits",[CInt _,CInt _]) -> pure (Known KD)
   (CVar "f32frombits",[CInt _]) -> pure (Known KS)
-  (CVar t,[CInt _]) | strict, t == entryTickName -> pure (Known KI)
+  (CVar t,[CInt _]) | t == entryTickName -> pure (Known KI)
   (CVar op,[a,b]) | M.notMember op prog, Just (input,output) <- primitive op -> do
-    x <- expr strict prog env a; y <- expr strict prog env b
-    if strict && op `elem` ["==","!="] then unify x y else unify x (Known input) >> unify y (Known input)
+    x <- expr prog env a; y <- expr prog env b
+    if op `elem` ["==","!="] then unify x y else unify x (Known input) >> unify y (Known input)
     pure (Known output)
   (CVar f,as@(_:_)) | M.member f prog, M.notMember f env -> do
-    (ps,r) <- function strict prog f
+    (ps,r) <- function prog f
     guard (length ps == length as)
-    xs <- mapM (expr strict prog env) as; zipWithM_ unify ps xs; pure r
+    xs <- mapM (expr prog env) as; zipWithM_ unify ps xs; pure r
   _ -> case e of
     CVar n -> lift (M.lookup n env)
     CInt _ -> pure (Known KI)
     CMk 1 _ [] -> pure (Known KB)
-    CTagEq 1 _ x -> do t <- expr strict prog env x; unify t (Known KB); pure (Known KB)
-    CLet n a b -> do t <- expr strict prog env a; expr strict prog (M.insert n t env) b
+    CTagEq 1 _ x -> do t <- expr prog env x; unify t (Known KB); pure (Known KB)
+    CLet n a b -> do t <- expr prog env a; expr prog (M.insert n t env) b
     CIf c a b -> do
-      t <- expr strict prog env c; unify t (Known KB)
-      x <- expr strict prog env a; y <- expr strict prog env b; unify x y; pure x
+      t <- expr prog env c; unify t (Known KB)
+      x <- expr prog env a; y <- expr prog env b; unify x y; pure x
     CErr _ -> fresh
     _ -> lift Nothing
 primitive :: String -> Maybe (Kind,Kind)
@@ -77,14 +74,15 @@ primitive op = do
     _ -> Just (KI,op)
   guard (o `elem` ["+","-","*","/","==","!=","<",">","<=",">="])
   pure (k,if o `elem` ["+","-","*","/"] then k else KB)
-signature :: Prog -> [String] -> Core -> Maybe ([Kind],Kind)
-signature prog ps body = evalStateT solve (Solve 0 M.empty M.empty)
-  where
-    solve = do
-      args <- mapM (const fresh) ps
-      result <- expr False prog (M.fromList (zip ps args)) body
-      let kind t = do r <- resolve t; pure (case r of Known k -> k; Var _ -> KI)
-      ks <- mapM kind args; k <- kind result; pure (ks,k)
+verifyBody :: Prog -> [String] -> ([Kind],Kind) -> Core -> Bool
+verifyBody prog ps sig body =
+  maybe False (const True) (evalStateT (checkBody prog ps sig body) (Solve 0 M.empty M.empty))
+
+checkBody :: Prog -> [String] -> ([Kind],Kind) -> Core -> K ()
+checkBody prog ps (ks,r) body = do
+  guard (length ps == length ks)
+  actual <- expr prog (M.fromList (zip ps (map Known ks))) body
+  unify actual (Known r)
 
 -- Check given signatures for one component instead of inferring them: every
 -- member body must type under its own signature, with callees inside the
@@ -95,8 +93,6 @@ verifyComponent prog sigs imports = maybe False (const True) (evalStateT check (
   where
     known = M.map (\(args,result) -> (map Known args,Known result)) (M.union sigs imports)
     check = mapM_ member (M.toList sigs)
-    member (f,(ks,r)) = do
+    member (f,sig) = do
       (ps,b) <- lift (M.lookup f prog)
-      guard (length ps == length ks)
-      actual <- expr True prog (M.fromList (zip ps (map Known ks))) b
-      unify actual (Known r)
+      checkBody prog ps sig b

@@ -33,7 +33,8 @@ main = do
         ("cycle", compose "cycle" "left"),
         ("swap", (["r"], CMk 83 0 [app "+" [CProj k (CVar "r"),CInt 1] | k <- [1,0]])),
         ("swapTwice", compose "swap" "swap")]
-      mapPlan f = case Vector.vecSpec False M.empty callbacks (const False) (app "Vec.map" [CVar f,CVar "v"]) of
+      columns _ _ _ = M.fromList [(0,KI),(1,KI)]
+      mapPlan f = case Vector.vecSpec False M.empty columns callbacks (const False) (app "Vec.map" [CVar f,CVar "v"]) of
         Just (p,_) -> VPlan.spMv p
         Nothing -> Nothing
   unless (maybe False ((==(81,0)) . VPlan.mvTid) (mapPlan "twice") &&
@@ -42,15 +43,23 @@ main = do
   unless (fmap (map (snd . fst) . VPlan.mvFields) (mapPlan "swapTwice") ==
           Just [[0],[1]]) $
     error "composing a column swap twice must read the original columns"
+  let swapFields = (["r"],CMk 83 0 [CProj 1 (CVar "r"),CProj 0 (CVar "r")])
+      floatColumns _ _ _ = M.fromList [(0,KD),(1,KD)]
+      swapPlan = Vector.vecSpec False M.empty floatColumns (M.singleton "swap" swapFields)
+                   (const False) (app "Vec.map" [CVar "swap",CVar "v"])
+  unless ((swapPlan >>= VPlan.spMv . fst >>= VPlan.mvKinds) == Just [([KD],KD),([KD],KD)]) $
+    error "copying a floating column must use the checked floating representation"
   let sumCall = app "+" [CVar "acc", CProj 0 (CVar "row")]
       foldSite = app "Vec.fold" [CVar "step", CInt 0, CVar "v"]
-      foldPlan extra body = Vector.vecSpec False M.empty
+      foldPlan fields extra body = Vector.vecSpec False (M.singleton "step" ([Just KI,Nothing],Just KI)) fields
         (M.insert "step" (["acc","row"],body) extra) (const False) foldSite
-  unless (case foldPlan (M.singleton "+" (["x","y"],CVar "x")) sumCall of
+  unless (case foldPlan columns (M.singleton "+" (["x","y"],CVar "x")) sumCall of
             Just (p,_) -> VPlan.spClosure p == S.singleton "+"
             _ -> False) $
     error "a column callback must retain a program-defined operator in its closure"
-  unless (foldPlan M.empty (CLet "+" (CInt 0) sumCall) == Nothing) $
+  unless (foldPlan (\_ _ _ -> M.empty) (M.singleton "+" (["x","y"],CVar "x")) sumCall == Nothing) $
+    error "an unconstrained projected field without layout evidence has no raw-word ABI"
+  unless (foldPlan columns M.empty (CLet "+" (CInt 0) sumCall) == Nothing) $
     error "a locally shadowed operator cannot be admitted as primitive arithmetic"
   forM_ [DirectA64 ELF HartX28, DirectX64 ELF, DirectX64 MachO, DirectRV W64 HartTp, DirectRV W32 HartTp] $ \backend -> do
     let mode = NativeMode WholeUnit StrictOff "kernel-probe" (Just backend) False noTune False True False False

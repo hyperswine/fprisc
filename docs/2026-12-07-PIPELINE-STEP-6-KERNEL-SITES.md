@@ -189,7 +189,6 @@ bytes versus 11,275,882,696 before, with one run per compiler. All 61 Cabal
 suites passed. The compile-budget gate passed for hello, std-live and pos1
 on GHC 9.8.2 macOS ARM64.
 
-Column selection still examines the source callback through Core, and the
-kind checker still infers projected parameter and result kinds from the
-scalar body. Removing that inference requires checked field types for each
-input and captured record, including callbacks over open rows.
+Column selection still examines the source callback through Core. Revision
+298 subsequently removed projected signature inference, including for open
+rows. See [Step 4 retirement](2026-12-05-PIPELINE-STEP-4.md#retirement-in-compiler-revision-298).

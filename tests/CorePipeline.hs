@@ -100,7 +100,8 @@ main = do
   check "existing symbol serialization" (operationKey (spOp plan)==expected)
   check "shadowed primitive declines" (case pipelinePlan callbackKinds callbacks (`elem` ["xs","Vec.map"]) expr of Nothing->True; _->False)
   let mapInc name = app "Vec.map" [v "inc", v name]
-      choose local site = Cache.evalState (vectorPlanner False callbackKinds callbacks (=="sourceInput") (mapInc "sourceInput") >> vectorPlanner False callbackKinds callbacks local site) M.empty
+      noColumns _ _ _ = M.empty
+      choose local site = Cache.evalState (vectorPlanner False callbackKinds noColumns callbacks (=="sourceInput") (mapInc "sourceInput") >> vectorPlanner False callbackKinds noColumns callbacks local site) M.empty
   check "a shared callback plan binds the current typed operand"
     (case choose (=="typedInput") (mapInc "typedInput") of
        Just (p,as) -> spOp p == ScalarOp Map && as == [v "typedInput"]
@@ -109,21 +110,21 @@ main = do
     (choose (=="inc") (mapInc "typedInput") == Nothing)
   check "layout payload survives punctuation" (operationKey (LayoutMap "a@b")=="mapAs@a@b")
   let layoutExpr=app "Vec.mapAs" [CStr "a@b",v "inc",v "xs"]
-  check "layout plan has typed payload" (case vecSpec False M.empty callbacks (=="xs") layoutExpr of
+  check "layout plan has typed payload" (case vecSpec False M.empty noColumns callbacks (=="xs") layoutExpr of
     Just (p,_) -> spOp p==LayoutMap "a@b"
     _ -> False)
   -- A callback that only moves its argument constrains nothing; its kinds
   -- come from the checked interface or it has no raw-word kernel.
   let pickProg=M.fromList [("pick",(["acc","x"],v "x"))]
       foldExpr=app "Vec.fold" [v "pick",CInt 0,v "xs"]
-      kindsWith ck=fmap (spKinds . fst) (vecSpec False (M.fromList ck) pickProg (=="xs") foldExpr)
+      kindsWith ck=fmap (spKinds . fst) (vecSpec False (M.fromList ck) noColumns pickProg (=="xs") foldExpr)
   check "vector callback: no checked interface, no kernel" (kindsWith []==Nothing)
   check "vector callback: checked F64 kinds are the authority"
     (kindsWith [("pick",([Just KD,Just KD],Just KD))]==Just (Just ([KD,KD],KD)))
   check "vector callback: an incomplete checked signature has no kernel"
     (kindsWith [("pick",([Nothing,Just KD],Just KD))]==Nothing)
   check "vector callback: checked kinds the body contradicts have no kernel"
-    (fmap (spKinds . fst) (vecSpec False (M.fromList [("inc",([Just KD],Just KD))]) callbacks (=="xs")
+    (fmap (spKinds . fst) (vecSpec False (M.fromList [("inc",([Just KD],Just KD))]) noColumns callbacks (=="xs")
       (app "Vec.map" [v "inc",v "xs"]))==Nothing)
   check "float primitive inventory" ("F32.+" `elem` fPrimsOf Float32 && "F64.+" `notElem` fPrimsOf Float32)
   -- A checked-in byte oracle made from the previous FPRISC.Core definition.
