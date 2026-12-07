@@ -36,7 +36,7 @@ import qualified Data.List
 import Data.List (foldl', nub)
 import qualified Data.Map.Strict as M
 import qualified Data.Set as S
-import Exhaust (checkArms, checkClauses, siblingsOf)
+import Exhaust (checkArms, checkClauses, refutableBinding, siblingsOf)
 import Core.Syntax (Name)
 import Compiler.VectorLayout
 import Compiler.Trap
@@ -404,6 +404,12 @@ inferERaw ctx e0 = case e0 of
         (tr, rhs') <- inferE c rhs
         (tp, benv, pat) <- inferPattern (icCons c) p
         unify "let pattern" tp tr
+        -- a refutable pattern traps at run time when it misses: a warning
+        -- in 0.18, an error before the 1.0 freeze (v1.0 goal amendment §1.9)
+        forM_ (refutableBinding (siblingsOf (conTable (icCons c))) p) $ \(shown, missed) ->
+          warnCode Diag.CoverageError
+            ("refutable pattern in a binding: " ++ shown ++ " -- it does not match " ++ missed
+              ++ "; write a case with an arm for it: case ... of " ++ shown ++ " -> ... | " ++ missed ++ " -> ...")
         restCtx <- extendScoped Evidence.PatternBinding benv c
         rememberExprPattern (`BindingOf` index) (bindPattern (icLocalIds restCtx) pat)
         (rest', fin', tfin) <- goBlock restCtx (index+1) rest

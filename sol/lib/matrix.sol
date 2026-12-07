@@ -28,18 +28,16 @@ mNil xs = case xs of [] -> True | _ -> False.
 
 # ---- construction ----------------------------------------------------------
 
-mFromRows rss | mNil rss = Mat 0 0 (Vec.new Unit).
-mFromRows rss =
-  r0 :: _ = rss;
-  c = List.len r0;
-  Mat (List.len rss) c (Vec.fromList (mFlatten c rss)).
+mFromRows rss = case rss of
+    [] -> Mat 0 0 (Vec.new Unit)
+  | r0 :: _ -> c = List.len r0; Mat (List.len rss) c (Vec.fromList (mFlatten c rss)).
 
 # ragged input is the caller's bug: the first row's width is the contract,
 # and a mismatch panics rather than silently mis-indexing every later cell
-mFlatten c rss | mNil rss = [].
-mFlatten c rss | (r :: _) <- rss, List.len r != c =
-  error "matrix: ragged row ({List.len r} fields vs {c})".
-mFlatten c rss = r :: rest = rss; r + (mFlatten c rest).
+mFlatten c rss = case rss of
+    [] -> []
+  | r :: rest -> (if List.len r != c then error "matrix: ragged row ({List.len r} fields vs {c})"
+      else r + (mFlatten c rest)).
 
 mRep n x | n == 0 = [].
 mRep n x = x :: mRep (n - 1) x.
@@ -80,9 +78,9 @@ mCol j m =
   (xs, Mat r c v2).
 
 # rows by 0-based index, in the order given, as lists
-mRowsAt is m | mNil is = ([], m).
-mRowsAt is m =
-  i :: rest = is;
+mRowsAt is m = case is of
+    [] -> ([], m)
+  | i :: rest ->
   (xs, m2) = mRow i m;
   (rss, m3) = mRowsAt rest m2;
   (xs :: rss, m3).
@@ -97,8 +95,7 @@ mHead n m =
   (r, c, m2) = mDims m;
   mSelectRows (mIota (Numeric.min n r)) m2.
 
-mPicks js xs | mNil js = [].
-mPicks js xs = j :: rest = js; xs ! j :: mPicks rest xs.
+mPicks js xs = case js of [] -> [] | j :: rest -> xs ! j :: mPicks rest xs.
 
 mSelectCols js m =
   (rss, m2) = mAllRows m;
@@ -122,11 +119,13 @@ mMapRows f m = (rss, m2) = mAllRows m; (map f rss, m2).
 
 # ---- algebra ---------------------------------------------------------------
 
-mDot xs ys | mNil xs = 0.
-mDot xs ys = x :: xr = xs; y :: yr = ys; x * y + mDot xr yr.
+# unequal lengths are the caller's bug, named rather than a failed binding
+mDot xs ys = case (xs, ys) of
+    ([], _) -> 0
+  | (x :: xr, y :: yr) -> x * y + mDot xr yr
+  | (_ :: _, []) -> error "matrix: dot of unequal lengths".
 
-mSum xs | mNil xs = 0.
-mSum xs = x :: r = xs; x + mSum r.
+mSum xs = case xs of [] -> 0 | x :: r -> x + mSum r.
 
 mTRows c rss | c == 0 = [].
 mTRows c rss =
@@ -224,19 +223,19 @@ mParseRow line = map (fn f -> base.pI f) (Str.split 44 line).
 mFromCsv s = mFromRows (map (fn l -> mParseRow l) (mCsvLines s)).
 
 # first line is a header: (headerFields, matrix)
-mFromCsvHeader s | mNil (mCsvLines s) = ([], mFromRows []).
-mFromCsvHeader s =
-  h :: rest = mCsvLines s;
-  (Str.split 44 h, mFromRows (map (fn l -> mParseRow l) rest)).
+mFromCsvHeader s = case mCsvLines s of
+    [] -> ([], mFromRows [])
+  | h :: rest -> (Str.split 44 h, mFromRows (map (fn l -> mParseRow l) rest)).
 
-mJoinC xs | mNil xs = "".
-mJoinC xs | (x :: rest) <- xs, mNil rest = "{x}".
-mJoinC xs = x :: rest = xs; "{x},{mJoinC rest}".
+mJoinC xs = case xs of
+    [] -> ""
+  | x :: rest -> (if mNil rest then "{x}" else "{x},{mJoinC rest}").
 
 # render through BStr: an interpolation fold over a big matrix is the
 # exact O(n^2) VStr trap the BStr tier exists for
-mCsvRows rss b | mNil rss = b.
-mCsvRows rss b = xs :: rest = rss; mCsvRows rest (BStr.append "{mJoinC xs}{base.nl}" b).
+mCsvRows rss b = case rss of
+    [] -> b
+  | xs :: rest -> mCsvRows rest (BStr.append "{mJoinC xs}{base.nl}" b).
 
 mToCsv m =
   (rss, m2) = mAllRows m;
@@ -246,8 +245,9 @@ mToCsvHeader hs m = (body, m2) = mToCsv m; ("{mJoinC hs}{base.nl}{body}", m2).
 
 # ---- show (debug printing) -------------------------------------------------
 
-mShowRows rss | mNil rss = "".
-mShowRows rss = xs :: rest = rss; "  [{mJoinC xs}]{base.nl}{mShowRows rest}".
+mShowRows rss = case rss of
+    [] -> ""
+  | xs :: rest -> "  [{mJoinC xs}]{base.nl}{mShowRows rest}".
 
 mShow m =
   (r, c, m2) = mDims m;
