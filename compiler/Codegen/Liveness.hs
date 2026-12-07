@@ -30,10 +30,12 @@
 -- interval contains such a position may not sit in such a register.
 module Codegen.Liveness
   ( Pos, Interval (..), Liveness (..), SBlock (..),
-    analyseLiveness, blocksOf, selectedBlocks, reservedAt, instrUses, instrDefs,
+    analyseLiveness, blocksOf, selectedBlocks, selectedFlow, reservedAt, instrUses, instrDefs,
     instrLiveSets, loopDepths,
   ) where
 
+import qualified Codegen.ControlFlow as CFG
+import Codegen.IR (BId(..))
 import Codegen.Selected
 import Data.List (foldl', sort)
 import qualified Data.IntMap.Strict as IM
@@ -119,6 +121,16 @@ selectedBlocks missing items = zipWith finish [0..] raw
             JumpTo l -> target l
             Return -> []
       in (SBlock ls first (first+length ins-1) succs,ins)
+
+-- The selected stream has implicit fallthrough and can have several labels
+-- for one block. Resolve both before applying shared dominance/loop analysis.
+selectedFlow :: [(SBlock,[SInstr])] -> CFG.Flow
+selectedFlow groups = CFG.analyzeShape (CFG.Shape (BId 0) rows)
+  where
+    rows = [(BId k,unconditional ins,map BId (sbSuccs b)) | (k,(b,ins)) <- zip [0..] groups]
+    unconditional ins = case reverse ins of
+      i:_ -> case siControl i of JumpTo _ -> True; Next -> True; _ -> False
+      [] -> True
 
 analyseLiveness :: [Item] -> Liveness
 analyseLiveness items = Liveness instrs blocks intervals live

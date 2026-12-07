@@ -20,7 +20,7 @@ import qualified Codegen.Opcode as Opcode
 import Codegen.Call (RuntimeEntry(..),runtimeSymbol)
 import Codegen.Protocol (splitEntryChecks, embedded, chargesFuel)
 import qualified Codegen.ControlFlow as CFG
-import Codegen.Liveness (SBlock(..),selectedBlocks)
+import Codegen.Liveness (SBlock(..),selectedBlocks,selectedFlow)
 import Codegen.Selected
 import Data.Bits (shiftR, xor, (.&.))
 import Data.Char (isAlphaNum, isAscii, isDigit, ord)
@@ -356,9 +356,10 @@ shrinkWrap carrying saved items
     isFrameRef = \case OF {} -> True; _ -> False
     noRestore i | siControl i == Return = i {siAnnotation = SkipRestores}
                 | otherwise = i
-    numbered = zip (map IR.BId [0..]) (selectedBlocks (const []) items)
-    edges = M.fromList [(k,map IR.BId (sbSuccs block)) | (k,(block,_))<-numbered]
-    flow = CFG.analyzeShape (CFG.Shape (IR.BId 0) [(k,False,ts) | (k,ts)<-M.toList edges])
+    groups = selectedBlocks (const []) items
+    numbered = zip (map IR.BId [0..]) groups
+    edges = M.map S.toList (CFG.successors flow)
+    flow = selectedFlow groups
     doms = CFG.dominators flow
 
 -- The fib experiments' switches (docs/2026-10-22-TYPED-IR-FIB.md), each its

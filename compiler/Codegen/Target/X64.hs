@@ -3,13 +3,15 @@
 -- generated or parsed here. Selection exposes two-address ties, fixed
 -- division registers, argument cells and call clobbers to shared placement.
 module Codegen.Target.X64
-  ( X64Config (..), X64Hart (..), x64InterfaceRev, x64SelectionRev, emitFnX64, emitFnX64WithSymbols, emitFnX64WithSummary, x64RegisterFile, allocConfig, fuelSaveWrapper, allocSaveWrapper, stackGrowWrapper, renderItem ) where
+  ( X64Config (..), X64Hart (..), x64InterfaceRev, x64SelectionRev, emitFnX64, emitFnX64WithSymbols, emitFnX64WithSummary, x64RegisterFile, allocConfig, hoistFloatParams, fuelSaveWrapper, allocSaveWrapper, stackGrowWrapper, renderItem ) where
 
 import qualified Codegen.Summary as SSA
 import qualified Codegen.Calling as Calling
 import Codegen.Calling (CallConvention(FprCall), FuelEntry(..), TransferResult(..))
 import qualified Codegen.Call as Call
 import qualified Codegen.Protocol as Protocol
+import qualified Codegen.ControlFlow as CFG
+import Codegen.Liveness (SBlock(..), selectedBlocks, selectedFlow)
 import Codegen.Allocate
 import Codegen.Bounds (Flow (..), Tok (..), reportLine)
 import Codegen.Frame
@@ -30,7 +32,8 @@ import Data.Maybe (isJust)
 import qualified Data.Set as S
 
 x64SelectionRev :: Int
-x64SelectionRev = 43 -- G11: guarded OArithFits+OArithU reuse, immediate OArithFits and OBit (42: OBitVal)
+x64SelectionRev = 44 -- shared block dominance for float parameter hoists
+-- 43 -- G11: guarded OArithFits+OArithU reuse, immediate OArithFits and OBit (42: OBitVal)
 
 -- Module ABI identity is independent of native selector/cache revisions.
 x64InterfaceRev :: Int
@@ -1200,59 +1203,49 @@ floatPool fn0
 hoistFloatParams :: (O.Opcode -> Bool) -> SFn -> (SFn, S.Set VReg)
 hoistFloatParams floatContext fn
   | null plans = (fn, S.empty)
-  | otherwise = (fn {sfBody = rewritten}, S.fromList [t | (_, moves) <- plans, (_, t) <- moves])
+  | otherwise = (fn {sfBody = concatMap rewriteBlock numbered}, S.fromList [t | (_,moves) <- plans, (_,t) <- moves])
   where
-    items = sfBody fn
-    n = length items
-    arr = M.fromList (zip [0 :: Int ..] items)
-    labelAt = M.fromList [(l, k) | (k, ILabel l) <- zip [0 ..] items]
-    params = S.fromList (sfParams fn) `S.difference` S.fromList [v | I i <- items, OV v _ <- siDefs i]
-    targets i = case siControl i of
-      JumpTo l -> [l]
-      CondTo ls -> ls
-      _ -> []
-    falls i = case siControl i of
-      Next -> True
-      CondTo _ -> True
-      _ -> False
-    succs k = case M.lookup k arr of
-      Just (ILabel _) -> [k + 1 | k + 1 < n]
-      Just (I i) -> [k + 1 | falls i, k + 1 < n] ++ [t | l <- targets i, Just t <- [M.lookup l labelAt]]
-      Nothing -> []
-    outside h = go S.empty [0 | h /= 0]
-      where go seen [] = seen
-            go seen (k : ks) | S.member k seen || k == h = go seen ks
-                             | otherwise = go (S.insert k seen) (succs k ++ ks)
-    loops = [ (h, j) | (j, I i) <- zip [0 ..] items, l <- targets i, Just h <- [M.lookup l labelAt], h <= j,
-                       null [() | k <- [h .. j], Just (I c) <- [M.lookup k arr], clobbersFloats c] ]
-    clobbersFloats c = not (all callPreserves (siCalls c)) || any (`elem` floatPoolRegs) (siClobbers c)
-    floatReads k = case M.lookup k arr of
-      Just (I i) | floatContext (siOpcode i) -> [v | OV v _ <- siUses i, S.member v params]
-      _ -> []
-    start0 = nextVReg fn
-    candidates = M.toList (M.fromListWith S.union
-      [ (h, S.fromList vs) | (h, j) <- loops, let vs = concatMap floatReads [h .. j], not (null vs) ])
-    plans = assign start0 [ (h, out, S.toList vs) | (h, vs) <- candidates, h > 0, let out = outside h, entryOk h out ]
+    groups = selectedBlocks (const []) (sfBody fn)
+    numbered = zip (map BId [0..]) groups
+    byId = M.fromList numbered
+    flow = selectedFlow groups
+    params = S.fromList (sfParams fn) `S.difference` S.fromList [v | I i <- sfBody fn, OV v _ <- siDefs i]
+    dominates h k = S.member h (M.findWithDefault S.empty k (CFG.dominators flow))
+    candidates
+      | S.null params || not (or [any (<=k) (sbSuccs b) | (BId k,(b,_)) <- numbered]) = []
+      | otherwise =
+          [(h,S.toAscList reads) | loop <- CFG.naturalLoops flow,
+            let h = CFG.loopHeader loop, hasEntryMove h (CFG.loopBlocks loop),
+            let body = concat [snd (byId M.! k) | k <- S.toList (CFG.loopBlocks loop)],
+            not (any clobbersFloats body),
+            let reads = S.fromList [v | i <- body, floatContext (siOpcode i), OV v _ <- siUses i, S.member v params],
+            not (S.null reads)]
+    clobbersFloats i = not (all callPreserves (siCalls i)) || any (`elem` floatPoolRegs) (siClobbers i)
+    -- Copies precede all header labels. Every outside arrival must fall
+    -- through them. Even the preceding block can explicitly jump past them.
+    hasEntryMove h@(BId n) members =
+      let prev = BId (n-1)
+          incoming = M.findWithDefault S.empty h (CFG.predecessors flow) `S.difference` members
+          labels = sbLabels (fst (byId M.! h))
+      in n>0 && incoming == S.singleton prev && case reverse (snd (byId M.! prev)) of
+           i:_ -> case siControl i of
+             Next -> True
+             CondTo targets -> all (`notElem` labels) targets
+             _ -> False
+           [] -> True
+    plans = assign (nextVReg fn) candidates
     assign _ [] = []
-    assign next ((h, out, vs) : rest) =
-      let moves = zip vs (map VReg [next ..])
-       in (h, moves) : assign (next + length vs) rest
-    entryOk h out =
-      S.member (h - 1) out
-        && (case M.lookup (h - 1) arr of Just (I i) -> falls i; Just (ILabel _) -> True; Nothing -> False)
-        && null [ () | k <- S.toList out, k /= h - 1, h `elem` succs k ]
-    planFor = [ (h, out, M.fromList moves) | (h, moves) <- plans, let out = outside h ]
-    rewritten = concat [ before k ++ [rewrite k it] | (k, it) <- zip [0 ..] items ]
-    before k = [ I (plain (O.X64 O.Move) [OV t (Any GPR)] [OV p (Any GPR)]) | (h, moves) <- plans, h == k, (p, t) <- moves ]
-    rewrite k (I i) | floatContext (siOpcode i) =
-      I i {siUses = [ case o of
-                        OV v c | Just t <- dominating k v -> OV t c
-                        _ -> o
-                    | o <- siUses i ]}
-    rewrite _ it = it
-    dominating k v = case [ t | (_, out, m) <- planFor, S.notMember k out, Just t <- [M.lookup v m] ] of
-      (t : _) -> Just t
-      [] -> Nothing
+    assign next ((h,vs):rest) =
+      (h,zip vs (map VReg [next..])) : assign (next + length vs) rest
+    rewriteBlock (k,(block,ins)) =
+      [I (plain (O.X64 O.Move) [OV t (Any GPR)] [OV p (Any GPR)]) | (h,moves) <- plans, h==k, (p,t) <- moves]
+      ++ map ILabel (sbLabels block) ++ map (I . rewrite) ins
+      where
+        replacements = M.unions [M.fromList moves | (h,moves) <- plans, dominates h k]
+        rewrite i | floatContext (siOpcode i) = i {siUses = map substitute (siUses i)}
+                  | otherwise = i
+        substitute (OV v c) = OV (M.findWithDefault v v replacements) c
+        substitute operand = operand
 
 emitFnX64 :: X64Config -> Fn -> Either String NativeFn
 emitFnX64 cfg = emitFnX64WithSymbols (publicSymbols (cfgExports cfg)) cfg

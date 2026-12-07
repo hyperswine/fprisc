@@ -96,6 +96,26 @@ storeA6 = plain "x64.store.cell" [] [gpr 0, OC Calling.Argument7]
 
 main :: IO ()
 main = do
+  let header = Label "float.loop"
+      alias = Label "float.loop.alias"
+      exitLabel = Label "float.exit"
+      branch targets = I ((plain "branch" [] []) {siControl=CondTo targets})
+      readFloat = plainOpcode (Opcode.X64 (Opcode.FloatTest Opcode.WordBits Opcode.Float64)) []
+                    [OV (VReg 0) (Any GPR),OV (VReg 0) (Any GPR)]
+      loop target = SFn "float.loop" [VReg 0]
+        [branch [target],ILabel header,ILabel alias,I readFloat,branch [header],ILabel exitLabel]
+      hoist = X64.hoistFloatParams (==siOpcode readFloat)
+      valid = loop exitLabel
+      unsafeEntry = loop alias
+      (hoisted,temps) = hoist valid
+  check "float loop copies precede header aliases and dominate their uses"
+    (temps == S.singleton (VReg 1) && case sfBody hoisted of
+      _:I copy:ILabel h:ILabel a:I use:_ ->
+        siUses copy == [OV (VReg 0) (Any GPR)] && h==header && a==alias &&
+        siUses use == replicate 2 (OV (VReg 1) (Any GPR))
+      _ -> False)
+  check "conditional transfer from the preceding block can bypass header copies"
+    (hoist unsafeEntry == (unsafeEntry,S.empty))
   nativeProtocols
   callingContracts
   let nativeTick=Protocol.selectProtocol Calling.X86_64 ((plainOpcode (Opcode.Common Opcode.EntryTick) [] [])
