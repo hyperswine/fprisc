@@ -52,7 +52,7 @@ main=do
   check "both verify" (all ((==Right ()) . verifyProgramWidth W64) [original,fast])
   check "version created" (length (fnBlocks b)>length (fnBlocks a))
   check "idempotent" (versionScan b==b)
-  let loops=naturalLoops b (analyze b)
+  let loops=naturalLoops (analyze b)
       loopOps l=[o | block<-fnBlocks b,S.member (bId block) (loopBlocks l),Instr _ o<-bInstrs block]
       calls l=[c | OCall c _<-loopOps l,calleeName c=="charAt"]
   check "checked and fast loops coexist" (length loops>=2 && any (null . calls) loops && any (not . null . calls) loops)
@@ -114,7 +114,7 @@ main=do
   let plainCmp=simplify policy (lower policy compare2)
       fastCmp=simplify (policy {polStringScan=True}) (lower policy compare2)
       cmpFn=fastCmp M.! "scan"
-      cmpLoops=naturalLoops cmpFn (analyze cmpFn)
+      cmpLoops=naturalLoops (analyze cmpFn)
       cmpOps l=[o | block<-fnBlocks cmpFn,S.member (bId block) (loopBlocks l),Instr _ o<-bInstrs block]
   check "two strings versioned" (plainCmp/=fastCmp && verifyProgramWidth W64 fastCmp==Right ())
   check "two strings: a loop with no read checks" (any (\l->not (any descriptor (cmpOps l)) && null [c | OCall c _<-cmpOps l]) cmpLoops)

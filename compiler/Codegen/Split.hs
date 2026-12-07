@@ -26,7 +26,7 @@ module Codegen.Split (splitEntryValues, splitEntryValuesWith, splitEntrySummary,
 
 import Codegen.IR
 import Codegen.ControlFlow (dominators, edgeCounts)
-import Codegen.Summary (Summary, summarize, summaryFn, summaryFlow)
+import Codegen.Summary (Summary, summarize, summaryFn, summaryFlow, summaryBlocks, nextValue, carry)
 import qualified Data.Map.Strict as M
 import qualified Data.Set as S
 
@@ -41,21 +41,22 @@ splitEntryValuesWith clobbering = splitEntrySummary clobbering . summarize
 
 splitEntrySummary :: (Op -> Bool) -> Summary -> Fn
 splitEntrySummary clobbering summary = case [b | b <- fnBlocks fn, bId b == fnEntry fn] of
-  [entry] -> foldl (splitChild entry) fn children
+  [entry] -> summaryFn (foldl (splitChild entry) summary children)
     where
       entryDefs = M.fromList (blockDefs entry)
       children = [t | (t, _) <- termSuccs (bTerm entry), t /= fnEntry fn,
                       M.lookup t (edgeCounts flow) == Just 1]
       doms = dominators flow
-      splitChild e f child =
-        let region = S.fromList [bId b | b <- fnBlocks f, S.member child (M.findWithDefault S.empty (bId b) doms)]
+      splitChild e current child =
+        let f=summaryFn current
+            region = S.fromList [bId b | b <- fnBlocks f, S.member child (M.findWithDefault S.empty (bId b) doms)]
             -- only values the region carries across a call: those are the
             -- ones the allocator must otherwise keep in a callee-saved
             -- register from the entry on (splitting the rest only adds
             -- copies, a loop's turn among them)
-            crossing = crossingIn clobbering f region
+            crossing = crossingIn clobbering current region
             moving = [(v, t) | (v, t) <- M.toList entryDefs, S.member v crossing]
-            next0 = 1 + maximum (0 : [n | b <- fnBlocks f, (VId n, _) <- blockDefs b])
+            next0 = nextValue current
             fresh = M.fromList (zip (map fst moving) (map VId [next0 ..]))
             rename v = M.findWithDefault v v fresh
             rewrite b
@@ -70,7 +71,7 @@ splitEntrySummary clobbering summary = case [b | b <- fnBlocks fn, bId b == fnEn
               TCondBr c t as el bs ->
                 TCondBr c t (if t == child then as ++ extra else as) el (if el == child then bs ++ extra else bs)
               term -> term
-         in if null moving then f else f {fnBlocks = map rewrite (fnBlocks f)}
+         in if null moving then current else carry current (f {fnBlocks = map rewrite (fnBlocks f)})
   _ -> fn
   where
     fn = summaryFn summary
@@ -78,11 +79,12 @@ splitEntrySummary clobbering summary = case [b | b <- fnBlocks fn, bId b == fnEn
 
 -- the values used after a call-like operation inside the region: later in
 -- the same block, or in a block of the region reachable from it
-crossingIn :: (Op -> Bool) -> Fn -> S.Set BId -> S.Set VId
-crossingIn callLike f region = S.fromList (concat [afterCall b ++ concatMap blockUses (reachFrom b) | b <- inRegion, hasCall b])
+crossingIn :: (Op -> Bool) -> Summary -> S.Set BId -> S.Set VId
+crossingIn callLike current region = S.fromList (concat [afterCall b ++ concatMap blockUses (reachFrom b) | b <- inRegion, hasCall b])
   where
+    f=summaryFn current
     inRegion = [b | b <- fnBlocks f, S.member (bId b) region]
-    byId = M.fromList [(bId b, b) | b <- fnBlocks f]
+    byId = summaryBlocks current
     hasCall b = any (\(Instr _ op) -> callLike op) (bInstrs b)
     afterCall b = concat [opUses op | Instr _ op <- drop 1 (dropWhile (\(Instr _ o) -> not (callLike o)) (bInstrs b))] ++ termUses (bTerm b)
     reachFrom b = go S.empty [t | (t, _) <- termSuccs (bTerm b)]

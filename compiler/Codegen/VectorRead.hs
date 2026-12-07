@@ -2,6 +2,7 @@
 -- Guarded scalar reads are typed CFG fragments. Operands are already evaluated
 -- before entry, and every miss calls the original C entry with those values.
 module Codegen.VectorRead (Builder(..),ScalarRead(..),View(..),Index(..),canRead,canStore,storeNames,planRead,lowerRead,lowerElement,lowerStore,expandViews) where
+import Codegen.Summary (Summary, summaryFn, nextValue, nextBlock)
 import Codegen.IR
 import Codegen.Policy
 import Codegen.Target.Common (mangleName)
@@ -186,8 +187,8 @@ viewBlocks builder vec join=do
 -- Replace every view operation by its blocks: the simplifier's last pass, so
 -- no target selects one. A run of parts of one handle in a block shares one
 -- expansion; the block is split there and its remainder becomes the join.
-expandViews :: Fn -> Fn
-expandViews fn
+expandViews :: Summary -> Fn
+expandViews summary
   | not (any (any (\(Instr _ op)->viewOp op) . bInstrs) (fnBlocks fn))=fn
   | otherwise=
       let (blocks,(_,_,copies))=runState (mapM block (fnBlocks fn)) (nextV,nextB,[])
@@ -198,8 +199,9 @@ expandViews fn
                       | b<-concat blocks]}
   where
     viewOp op=case op of OVectorView {}->True;_->False
-    nextV=1+maximum (0:[n | b<-fnBlocks fn,(VId n,_)<-blockDefs b])
-    nextB=1+maximum (0:[n | b<-fnBlocks fn,BId n<-[bId b]])
+    fn=summaryFn summary
+    nextV=nextValue summary
+    nextB=nextBlock summary
     block b=case break (\(Instr _ op)->viewOp op) (bInstrs b) of
       (_,[])->pure [b]
       (before,rest@(Instr _ (OVectorView _ vec):_))->do

@@ -43,8 +43,11 @@ fresh s = let f = summaryFn s; flow = analyze f
               counts = M.fromListWith (+) [(v, 1 :: Int) | v <- operands]
               defs = [(v,op) | b <- fnBlocks f, Instr (Just (v,_)) op <- bInstrs b]
           in summaryBlocks s == M.fromList [(bId b,b) | b <- fnBlocks f]
+             && valueTypes s == M.fromList (concatMap blockDefs (fnBlocks f))
+             && nextValue s == 1 + maximum (0:[i | b<-fnBlocks f,(VId i,_)<-blockDefs b])
+             && nextBlock s == 1 + maximum (0:[i | b<-fnBlocks f,let BId i=bId b])
              && definitionBlocks s == M.fromList [(v,bId b) | b <- fnBlocks f, (v,_) <- blockDefs b]
-             && instructionDefs s == M.fromList defs && all (\(v,n) -> useCount s v == n) (M.toList counts) && summaryFlow s == flow && summaryLoops s == naturalLoops f flow
+             && instructionDefs s == M.fromList defs && all (\(v,n) -> useCount s v == n) (M.toList counts) && summaryFlow s == flow && summaryLoops s == naturalLoops flow
 
 main :: IO ()
 main = do
@@ -82,6 +85,17 @@ main = do
     let edges i = [j | j <- [0..2], testBit mask (3*i+j)]
         returns i = any (elem i) (take 3 (tail (iterate (concatMap edges) [i])))
         graph = [(BId i,map BId (edges i)) | i <- [0..2]]
+        flow=analyzeShape (Shape (BId 0) [(n,False,ts) | (n,ts)<-graph])
+        -- Enumerate simple paths independently of the flow solver. Reverse
+        -- paths make the target the head; a missing target dominates itself.
+        paths path = path : concat [paths (j:path) | j<-edges (head path), j `notElem` path]
+        allPaths=paths [0]
+        expectedDom i=case [S.fromList (map BId path) | path<-allPaths,head path==i] of
+          [] -> S.singleton (BId i)
+          x:xs -> foldl S.intersection x xs
+    check ("reachability and dominance for graph "++show mask)
+      (reachable flow==S.fromList [BId (head path) | path<-allPaths] &&
+       dominators flow==M.fromList [(BId i,expectedDom i) | i<-[0..2]])
     check ("cycle membership for graph " ++ show mask)
       (cycleBlocks graph == S.fromList [BId i | i <- [0..2], returns i])
   let loop = Block one [] [] (TBr one [])

@@ -230,7 +230,7 @@ dischargeWith width summary
     -- and `i + 1` after either is proven not to overflow (C6 stage 2).
     capped = width == W64
     capValue = 2 ^ (57 :: Int) :: Integer
-    capNode = VId (1 + maximum (0 : [n | b <- fnBlocks fn, (VId n, _) <- bParams b] ++ [n | b <- fnBlocks fn, Instr (Just (VId n, _)) _ <- bInstrs b]))
+    capNode = VId (nextValue summary)
     lengthPart part = part `elem` [ViewLength, ViewIntLength, ViewFloatLength]
     vectorEntry n = any (`isPrefixOf` n) ["$vec.get", "$vec.at", "$vec.set", "$vec.put"] || n `elem` ["Vec.get", "Vec.at", "Vec.set", "Vec.put"]
     stepFacts o v x y =

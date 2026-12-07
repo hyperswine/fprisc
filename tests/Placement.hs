@@ -38,7 +38,7 @@ ticks f=length [() | b<-fnBlocks f,Instr _ OSafepoint<-bInstrs b]
 -- fuel and stack probes are the resource events placement decides; every
 -- other event, the value and the trap must match exactly
 semantic o=o {ocEvents=[e | e<-ocEvents o,case e of EvStackCheck _->False;EvSafepoint _->False;_->True]}
-loopTicks f=and [or [True | b<-fnBlocks f,S.member (bId b) (loopBlocks l),Instr _ OSafepoint<-bInstrs b] | l<-naturalLoops f (analyze f)]
+loopTicks f=and [or [True | b<-fnBlocks f,S.member (bId b) (loopBlocks l),Instr _ OSafepoint<-bInstrs b] | l<-naturalLoops (analyze f)]
 
 main=forM_ [m2Policy,m2Policy {polProfile=Rv32},m2Policy {polEarlyLoops=True}] $ \policy->do
   let on=lower policy

@@ -229,3 +229,27 @@ Against 3bdb4089, all 23 corpus entries had identical assembly. Five native
 targets gave 30 identical builds and five matching refusals. All 61 Cabal
 suites, the 32 conformance cases, RV64 ARC stress, the static-arena sequence
 and the QOS checkout sweep passed.
+
+### Loop entries and SSA identities
+
+Early loop formation, mutual-tail inlining, and raw integer versioning now
+build loop preheaders in one place. Early formation moves invariant arguments
+out of the loop. Inlining keeps the argument slots. Raw versioning leaves the
+fuel tick in the header so conditional back edges still execute it.
+
+The function summary supplies definition types and fresh value and block
+numbers to optimizers, the verifier, and target selectors. A body edit
+invalidates the type and value-number facts. Block numbers follow CFG shape.
+One ordered shape supplies edge multiplicities, unconditional jumps,
+predecessors and successors. One traversal produces both entry reachability
+and the order used by dominance analysis. The verifier still checks duplicate
+definitions and their uses against source instruction order.
+
+Against b34ab134 all 23 AArch64 corpus entries and 45 builds across five
+targets produced byte-identical assembly. Five unsupported cases retained
+their refusal. With early loops and string scans enabled, the string-scan
+fixture also matched on AArch64, RV64 and x86-64. All 61 Cabal suites, 32
+native conformance cases, RV64 ARC stress, compile budgets and the QOS
+checkout sweep passed. The independent graph test enumerates all 512
+three-node graphs. The static arena ran at 624 heap bytes and 448 stack
+bytes and preserved the image and receipt when either budget fell by 16.

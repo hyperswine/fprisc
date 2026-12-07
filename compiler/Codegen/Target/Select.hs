@@ -237,8 +237,8 @@ runSelectWith tag policy summary body = do
   validatePolicy policy
   when (polProfile policy `elem` [Builtin, Builtin32, BuiltinArc]) (Left "builtin native lowering requires RISC-V")
   unless (policyWidth policy == W64) (Left "this native target requires the 64-bit word policy")
-  let maxV = maximum (0 : [n | b <- fnBlocks fn, (VId n, _) <- blockDefs b]) + 1
-      tyMap = M.fromList (concatMap blockDefs (fnBlocks fn))
+  let maxV = Summary.nextValue summary
+      tyMap = Summary.valueTypes summary
       managed0 = S.fromList [vreg v | (v, TVal) <- M.toList tyMap]
       params = [vreg v | (v, _) <- bParams (entryBlock tag fn)]
       st0 = Sel maxV 0 [] managed0 S.empty S.empty S.empty

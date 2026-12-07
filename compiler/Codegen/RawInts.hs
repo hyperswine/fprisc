@@ -39,6 +39,7 @@
 module Codegen.RawInts (versionRawInts, versionRawIntsWith, versionRawIntsOn, sinkScalars) where
 
 import Codegen.ControlFlow
+import Codegen.LoopOptimize (rawLoopEntry)
 import Codegen.Summary
 import Codegen.IR
 import Control.Monad (forM, forM_, replicateM, unless, zipWithM)
@@ -68,28 +69,13 @@ versionRawIntsOn :: Bool -> Summary -> Fn
 versionRawIntsOn floats summary
   | not (any exact [op | b <- fnBlocks fn0, Instr _ op <- bInstrs b]) = fn0
   | otherwise =
-      let current = maybe summary (carry summary) (loopEntry fn0)
+      let current = maybe summary (carry summary) (rawLoopEntry summary)
           fn = summaryFn current
           out = versionTops floats current
        in if summaryFn out == fn then fn0 else sinkScalarsWith out
   where
     fn0 = summaryFn summary
     exact = \case OArithVal {} -> True; OCmpVal {} -> True; OBitVal {} -> True; _ -> False
-
--- A self tail call jumps to the entry block, which has no way in to guard.
--- Such a loop gets a new entry that only checks the stack and jumps to the
--- old one, now a plain header (its safepoint still ticks every iteration;
--- the stack does not grow around a loop). Kept only when a copy is made.
-loopEntry :: Fn -> Maybe Fn
-loopEntry fn = case [b | b <- fnBlocks fn, bId b == fnEntry fn] of
-  [e] | any (\b -> fnEntry fn `elem` map fst (termSuccs (bTerm b))) (fnBlocks fn) ->
-    let (checks, rest) = span (\case Instr Nothing OStackCheck -> True; _ -> False) (bInstrs e)
-        nextV = 1 + maximum (0 : [n | b <- fnBlocks fn, (VId n, _) <- blockDefs b])
-        newId = BId (1 + maximum (0 : [n | b <- fnBlocks fn, BId n <- [bId b]]))
-        ps = [(VId (nextV + i), t) | (i, (_, t)) <- zip [0 ..] (bParams e)]
-        entry = Block newId ps checks (TBr (bId e) (map fst ps))
-     in Just fn {fnEntry = newId, fnBlocks = entry : e {bInstrs = rest} : [b | b <- fnBlocks fn, bId b /= bId e]}
-  _ -> Nothing
 
 versionTops :: Bool -> Summary -> Summary
 versionTops floats summary = foldl' (\s h -> maybe s (carry s) (versionAt floats s h)) summary tops
@@ -184,13 +170,13 @@ versionAt floats summary h
     regionBlocks = [b | b <- fnBlocks fn, inRegion (bId b)]
     regionSize = sum [length (bInstrs b) + 1 | b <- regionBlocks]
     defBlock = definitionBlocks summary
-    defTy = M.fromList [(v, t) | b <- fnBlocks fn, (v, t) <- blockDefs b]
+    defTy = valueTypes summary
     defOp = instructionDefs summary
     tyOf v = M.findWithDefault TVal v defTy
     inR v = maybe False inRegion (M.lookup v defBlock)
     outsideEdges = [() | b <- fnBlocks fn, S.member (bId b) live, not (inRegion (bId b)), (t, _) <- termSuccs (bTerm b), t == h]
-    nextV = 1 + maximum (0 : [n | b <- fnBlocks fn, (VId n, _) <- blockDefs b])
-    nextB = 1 + maximum (0 : [n | BId n <- M.keys byId])
+    nextV = nextValue summary
+    nextB = nextBlock summary
 
     -- every edge's arguments, by the parameter they bind
     argsOf = M.fromListWith (++)

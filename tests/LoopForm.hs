@@ -44,7 +44,7 @@ main=do
         width=policyWidth policy
         f=early M.! "loop"
         old=slow M.! "loop"
-        loops=naturalLoops f (analyze f)
+        loops=naturalLoops (analyze f)
         optimized=fst (either error id (simplifyProgramWith (policyOptions enabled {polLoopMotion=True}) early))
     check "formed and optimized programs verify" (all ((==Right ()) . verifyProgramWidth width) [early,optimized])
     check "recursive loop has a real preheader" (case loops of [l]->loopPreheader l==Just (fnEntry f);_->False)

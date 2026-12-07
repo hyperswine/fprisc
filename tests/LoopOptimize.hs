@@ -72,19 +72,19 @@ main=do
   let graph edges=Fn "graph" [] TVal (b 0) [Block (b i) [] [] term | (i,term)<-edges]
       nested=graph [(0,TBr (b 1) []),(1,TCondBr (v 0) (b 2) [] (b 5) []),
         (2,TBr (b 3) []),(3,TCondBr (v 0) (b 4) [] (b 1) []),(4,TBr (b 3) []),(5,TRet (v 0))]
-      loops=naturalLoops nested (analyze nested)
+      loops=naturalLoops (analyze nested)
   check "nested natural loops merge members and name existing preheaders" (
     [(loopHeader l,loopBlocks l,loopPreheader l) | l<-loops]==
       [(b 1,S.fromList (map b [1,2,3,4]),Just (b 0)),(b 3,S.fromList (map b [3,4]),Just (b 2))])
   let multi=graph [(0,TBr (b 1) []),(1,TCondBr (v 0) (b 2) [] (b 3) []),
                    (2,TBr (b 1) []),(3,TBr (b 1) [])]
-  check "multiple latches merge" (case naturalLoops multi (analyze multi) of
+  check "multiple latches merge" (case naturalLoops (analyze multi) of
     [l]->loopLatches l==S.fromList [b 2,b 3] && loopBlocks l==S.fromList [b 1,b 2,b 3];_->False)
   let irreducible=graph [(0,TCondBr (v 0) (b 1) [] (b 2) []),(1,TBr (b 2) []),(2,TBr (b 1) [])]
-  check "irreducible cycle has no natural loop" (null (naturalLoops irreducible (analyze irreducible)))
+  check "irreducible cycle has no natural loop" (null (naturalLoops (analyze irreducible)))
   let noPre=graph [(0,TCondBr (v 0) (b 1) [] (b 2) []),(1,TBr (b 3) []),
                   (2,TBr (b 3) []),(3,TBr (b 3) [])]
-  check "multiple entry edges do not invent a preheader" (case naturalLoops noPre (analyze noPre) of [l]->loopPreheader l==Nothing;_->False)
+  check "multiple entry edges do not invent a preheader" (case naturalLoops (analyze noPre) of [l]->loopPreheader l==Nothing;_->False)
   check "no preheader means no motion" (moveInvariants Nothing True noPre==noPre)
   let Right (off,_)=simplifyFnWith (Options False Nothing True Nothing False False) program loop
       Right (on,_)=simplifyFnWith (Options True Nothing True Nothing False False) program loop

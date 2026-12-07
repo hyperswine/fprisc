@@ -1,14 +1,15 @@
 -- Speculate only total register operations into existing unique preheaders.
 -- Pure in the IR is not sufficient: field/tag/string reads may dereference
 -- pointers, and hart/region reads can change across a safepoint.
-module Codegen.LoopOptimize (moveInvariants, moveViews, moveInvariantsWith, moveViewsWith, carryRaw, carryRawWith, carryRawI64, carryRawI64With, dropUnusedParameters, formSelfLoop) where
+module Codegen.LoopOptimize (moveInvariants, moveViews, moveInvariantsWith, moveViewsWith, carryRaw, carryRawWith, carryRawI64, carryRawI64With, dropUnusedParameters, formSelfLoop, splitInlinedLoop, rawLoopEntry) where
 import Codegen.IR
 import Codegen.ControlFlow
 import Codegen.Summary
+import Codegen.Placement (entryObligations)
 import Codegen.Policy
 import Codegen.Pressure
 import Data.List (sortOn,foldl')
-import Data.Maybe (isJust,listToMaybe)
+import Data.Maybe (fromMaybe,isJust,listToMaybe)
 import qualified Data.Map.Strict as M
 import qualified Data.Set as S
 
@@ -169,7 +170,7 @@ carryRawWith s0=go s0 (12::Int)
                                not (null latchArgs),all (\args->length args==length (bParams header)
                                                              && isJust (tagged (args!!k))) latchArgs,
                                not (null (untags p))]
-      let top=1+maximum (0:[i | b<-fnBlocks fn,(VId i,_)<-bParams b]++[i | b<-fnBlocks fn,Instr (Just (VId i,_)) _<-bInstrs b])
+      let top=nextValue s
           r=VId top; u=VId (top+1)
           dropped=S.fromList (untags p)
           rename v=if S.member v dropped then r else v
@@ -231,7 +232,7 @@ carryRawI64With s0=go s0 (12::Int)
                             let as=addrs p, not (null (loadsOf as)), not (addrUsedElsewhere as),
                             all (`S.notMember` members) (otherUses p as)]
       let as=addrs p
-          top=1+maximum (0:[i | b<-fnBlocks fn,(VId i,_)<-bParams b]++[i | b<-fnBlocks fn,Instr (Just (VId i,_)) _<-bInstrs b])
+          top=nextValue s
           r=VId top; u=VId (top+1)
           dropped=S.fromList (loadsOf as)
           exits=S.fromList (otherUses p as)
@@ -261,48 +262,66 @@ carryRawI64With s0=go s0 (12::Int)
     isAddrOf p o=case o of OAddress q->q==p; _->False
     isBitLoad as o=case o of OLoad TVal a 16->S.member a as; _->False
 
--- Loop form recognition (formerly Codegen.LoopOptimize)
+-- All three producers split the entry of an existing SSA loop. Early loop
+-- formation can hoist invariant arguments. Mutual-tail inlining retains its
+-- physical slots. Raw integer versioning leaves fuel on the old header so
+-- even a conditional back edge ticks there.
+data LoopEntry = EarlyLoop Policy | InlinedLoop | RawLoop
+
 formSelfLoop :: Policy -> Fn -> Fn
 formSelfLoop policy fn
-  | not (polEarlyLoops policy) = fn
-  | [entry] <- [b | b <- blocks, bId b == fnEntry fn]
-  , not (null backs)
-  , all directEntryEdge blocks
-  , take (length prefix) (bInstrs entry) == prefix
-  , all (\(Instr _ op) -> op /= OStackCheck) (drop (length prefix) (bInstrs entry))
-  = let params = bParams entry
-        arrivals = zipWith (\n (_,t) -> (VId n,t)) [nextV..] params
-        -- A parameter passed unchanged on EVERY back edge is its arrival
-        -- value on every iteration. Keep it outside the carried tuple so
-        -- invariant motion can see the defining block dominate the loop.
-        invariant = [all (\b -> case bTerm b of TBr _ args -> args !! i == v; _ -> False) backs
-                    | (i,(v,_)) <- zip [0..] params]
-        aliases = M.fromList [(v,a) | ((v,_),(a,_),True) <- zip3 params arrivals invariant]
-        rename v = M.findWithDefault v v aliases
-        carried xs = [x | (x,False) <- zip xs invariant]
-        pre = Block (BId nextB) arrivals prefix (TBr (fnEntry fn) (carried (map fst arrivals)))
-        rewrite b =
-          let self = case bTerm b of TBr target _ -> target == fnEntry fn; _ -> False
-              ops = if bId b == fnEntry fn then drop (length prefix) (bInstrs b) else bInstrs b
-              term = case bTerm b of
-                TBr target args | self -> TBr target (carried args)
-                other -> other
-          in b { bParams = if bId b == fnEntry fn then carried (bParams b) else bParams b,
-                 bInstrs = [Instr d (mapOpUses rename op) | Instr d op <- ops ++ [Instr Nothing OSafepoint | self && polFuel policy]],
-                 bTerm = mapTermUses rename term }
-    in fn {fnEntry = bId pre, fnBlocks = pre : map rewrite blocks}
+  | polEarlyLoops policy = fromMaybe fn (splitLoopEntry (EarlyLoop policy) (summarize fn))
   | otherwise = fn
+
+splitInlinedLoop :: Fn -> Fn
+splitInlinedLoop fn = fromMaybe fn (splitLoopEntry InlinedLoop (summarize fn))
+
+rawLoopEntry :: Summary -> Maybe Fn
+rawLoopEntry = splitLoopEntry RawLoop
+
+splitLoopEntry :: LoopEntry -> Summary -> Maybe Fn
+splitLoopEntry mode summary = do
+  entry <- case [b | b <- blocks,bId b==header] of [b] -> Just b; _ -> Nothing
+  let params=bParams entry
+      ops=bInstrs entry
+      backs=[args | b<-blocks,TBr dst args<-[bTerm b],dst==header]
+      direct b=case bTerm b of
+        TBr dst args | dst==header -> length args==length params
+        t -> all ((/=header) . fst) (termSuccs t)
+      stack (Instr Nothing OStackCheck)=True
+      stack _=False
+      check (Instr Nothing op)=op==OStackCheck || op==OSafepoint
+      check _=False
+  (prefix,rest,invariants,backTick) <- case mode of
+    EarlyLoop policy -> do
+      let prefix=map (Instr Nothing) (entryObligations policy)
+          (start,rest)=splitAt (length prefix) ops
+      if null backs || not (all direct blocks) || start/=prefix || any stack rest then Nothing else
+        Just (prefix,rest,[all (\args -> args!!i==v) backs | (i,(v,_))<-zip [0..] params],polFuel policy)
+    InlinedLoop | not (null backs) && all direct blocks ->
+      let (prefix,rest)=span check ops
+      in Just (prefix,rest,replicate (length params) False,Instr Nothing OSafepoint `elem` prefix)
+    RawLoop | any (any ((==header) . fst) . termSuccs . bTerm) blocks ->
+      let (prefix,rest)=span stack ops
+      in Just (prefix,rest,replicate (length params) False,False)
+    _ -> Nothing
+  let arrivals=zipWith (\i (_,t)->(VId i,t)) [nextValue summary..] params
+      carried xs=[x | (x,False)<-zip xs invariants]
+      aliases=M.fromList [(v,a) | ((v,_),(a,_),True)<-zip3 params arrivals invariants]
+      rename v=M.findWithDefault v v aliases
+      pre=Block (BId (nextBlock summary)) arrivals prefix (TBr header (carried (map fst arrivals)))
+      rewrite b=
+        let here=bId b==header
+            self=case bTerm b of TBr dst _ -> dst==header; _ -> False
+            ins=(if here then rest else bInstrs b)++[Instr Nothing OSafepoint | self && backTick]
+            base=b {bInstrs=ins}
+        in if M.null aliases then base else
+          let term=case bTerm b of TBr dst args | self -> TBr dst (carried args); t -> t
+          in base {bParams=if here then carried (bParams b) else bParams b,
+                   bInstrs=[Instr d (mapOpUses rename op) | Instr d op<-ins], bTerm=mapTermUses rename term}
+      ordered=case mode of RawLoop -> entry:filter ((/=header) . bId) blocks; _ -> blocks
+  pure fn {fnEntry=bId pre,fnBlocks=pre:map rewrite ordered}
   where
-    blocks = fnBlocks fn
-    entryArity = length (concat [bParams e | e <- blocks, bId e == fnEntry fn])
-    prefix = [Instr Nothing OStackCheck | polStackCheck policy /= StackStatic]
-          ++ [Instr Nothing OSafepoint | polFuel policy]
-    backs = [b | b <- blocks, TBr target args <- [bTerm b], target == fnEntry fn,
-                 length args == entryArity]
-    backIds = S.fromList (map bId backs)
-    directEntryEdge b = case bTerm b of
-      TBr target _ | target == fnEntry fn -> S.member (bId b) backIds
-      t -> all ((/= fnEntry fn) . fst) (termSuccs t)
-    nextB = 1 + maximum (0 : [n | b <- blocks, BId n <- [bId b]])
-    nextV = 1 + maximum (0 : [n | b <- blocks, (VId n,_) <- bParams b]
-                          ++ [n | b <- blocks, Instr (Just (VId n,_)) _ <- bInstrs b])
+    fn=summaryFn summary
+    blocks=fnBlocks fn
+    header=fnEntry fn

@@ -14,7 +14,7 @@
 -- is the check; a pass never asserts that it preserved anything.
 module Codegen.Summary
   ( Summary, summarize, carry, kept,
-    summaryFn, summaryFlow, summaryLoops, summaryCyclic, summaryCycleBlocks, summaryBlocks, definitionBlocks, instructionDefs, useCount ) where
+    summaryFn, summaryFlow, summaryLoops, summaryCyclic, summaryCycleBlocks, summaryBlocks, valueTypes, nextValue, nextBlock, definitionBlocks, instructionDefs, useCount ) where
 import Codegen.ControlFlow
 import Codegen.IR
 import qualified Data.Set as S
@@ -33,6 +33,7 @@ data Summary = Summary
     summaryCyclic :: Bool,
     -- All blocks on a cycle, including disconnected components.
     summaryCycleBlocks :: S.Set BId,
+    nextBlock :: Int,
     bodyFacts :: BodyFacts }
 
 -- These indexes depend on the actual instructions, parameters and operands.
@@ -42,13 +43,23 @@ data BodyFacts = BodyFacts
   { operandUses :: IM.IntMap Int,
     operations :: M.Map VId Op,
     homes :: M.Map VId BId,
+    types :: M.Map VId Ty,
+    nextValueNumber :: Int,
     blocks :: M.Map BId Block }
 
 indexBody :: Fn -> BodyFacts
 indexBody fn = BodyFacts (countOperands fn)
   (M.fromList [(v,op) | b <- fnBlocks fn, Instr (Just (v,_)) op <- bInstrs b])
   (M.fromList [(v,bId b) | b <- fnBlocks fn, (v,_) <- blockDefs b])
+  (M.fromList (concatMap blockDefs (fnBlocks fn)))
+  (1 + maximum (0 : [n | b <- fnBlocks fn, (VId n,_) <- blockDefs b]))
   (M.fromList [(bId b,b) | b <- fnBlocks fn])
+
+valueTypes :: Summary -> M.Map VId Ty
+valueTypes = types . bodyFacts
+
+nextValue :: Summary -> Int
+nextValue = nextValueNumber . bodyFacts
 
 -- Block parameters have a home but no defining operation.
 instructionDefs :: Summary -> M.Map VId Op
@@ -73,22 +84,14 @@ countOperands = foldl' block IM.empty . fnBlocks
 useCount :: Summary -> VId -> Int
 useCount summary (VId v) = IM.findWithDefault 0 v (operandUses (bodyFacts summary))
 
--- Flow depends on the entry and, for each block in order, its id, whether
--- it ends in a plain jump (a preheader is one), and its successors.
-type Shape = (BId, [(BId, Bool, [BId])])
-
-shapeOf :: Fn -> Shape
-shapeOf fn = (fnEntry fn, [(bId b, plain (bTerm b), map fst (termSuccs (bTerm b))) | b <- fnBlocks fn])
-  where plain t = case t of TBr {} -> True; _ -> False
-
 summarize :: Fn -> Summary
 summarize fn = summarizeShape fn (shapeOf fn)
 
 summarizeShape :: Fn -> Shape -> Summary
-summarizeShape fn sh = Summary fn sh flow (naturalLoops fn flow) hasReachableCycle cycles (indexBody fn)
+summarizeShape fn sh@(Shape _ rows) = Summary fn sh flow (naturalLoops flow) hasReachableCycle cycles (1 + maximum (0 : [n | (BId n,_,_) <- rows])) (indexBody fn)
   where
-    flow = analyze fn
-    cycles = cycleBlocks [(n,ts) | (n,_,ts) <- snd sh]
+    flow = analyzeShape sh
+    cycles = cycleBlocks [(n,ts) | (n,_,ts) <- rows]
     hasReachableCycle = not (S.null cycles) && not (S.disjoint cycles (reachable flow))
 
 -- Flow facts survive edits that preserve the shape. Every edit invalidates

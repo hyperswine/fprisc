@@ -106,7 +106,7 @@ passesWith options=
     ++ [("hoist-variant-dispatch", hoistVariantDispatch)]
     -- last: a vector view is one operation for every pass above (shared,
     -- moved out of loops) and its tests and loads for the targets
-    ++ [("expand-vector-views", on (\f -> let f' = expandViews f in if f' == f then f else dropUnusedParameters (dropDeadPure (foldConversions (summarize f')))))]
+    ++ [("expand-vector-views", \s -> let f' = expandViews s in if f' == summaryFn s then f' else dropUnusedParameters (dropDeadPure (foldConversions (carry s f'))))]
   where
     on pass = pass . summaryFn
     cleanAfter pass summary = dropDeadPureWith (after pass summary)
@@ -207,7 +207,7 @@ dropDeadLengths fn = case fragments of
     blocks = summaryBlocks summary
     block b = blocks M.! b
     once v = uses v == 1
-    incoming = incomingEdges fn
+    incoming = edgeCounts (summaryFlow summary)
     ways b = M.findWithDefault 0 b incoming
     flat = fn {fnBlocks = [b {bInstrs = [i | i <- bInstrs b, not (deadLength i)]} | b <- fnBlocks fn]}
     deadLength = \case
@@ -921,7 +921,7 @@ foldConstantArith summary=fn {fnBlocks=snd (mapAccumL block next0 (fnBlocks fn))
   where
     fn=summaryFn summary
     defs=instructionDefs summary
-    next0=1+maximum (0 : [n | b<-fnBlocks fn, (VId n,_)<-blockDefs b])
+    next0=nextValue summary
     literal v=case M.lookup v defs of
       Just (OConstInt d) -> Just d
       Just (OTag u) | Just (OConstInt d)<-M.lookup u defs -> Just d
@@ -993,8 +993,7 @@ hoistVariantDispatch summary
           Nothing -> []
           Just (b, p, c, mNext) ->
             (b, p, c) : maybe [] (follow tid x (S.insert bid seen)) mNext
-    maxV0 = maximum (0 : [n | b <- fnBlocks fn, (VId n, _) <- blockDefs b])
-    (_, _, rewrites) = foldl' step (maxV0 + 1, S.empty, M.empty) (fnBlocks fn)
+    (_, _, rewrites) = foldl' step (nextValue summary, S.empty, M.empty) (fnBlocks fn)
     step st@(nextV, claimed, acc) b
       | S.member (bId b) claimed = st
       | Just (p0, tid, c0, x, e0) <- headTest b =

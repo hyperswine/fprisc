@@ -256,10 +256,10 @@ select cfg summary = do
   validatePolicy (cfgPolicy cfg)
   unless (cfgWidth cfg == policyWidth (cfgPolicy cfg)) (Left "RISC-V word width disagrees with the IR policy")
   unless (all (intFitsWidth (cfgWidth cfg)) [n | b <- fnBlocks fn, Instr _ (OConstInt n) <- bInstrs b]) (Left "RISC-V literal is outside the target Int range")
-  let defs = concatMap blockDefs (fnBlocks fn)
+  let defs = M.toList (SSA.valueTypes summary)
       params = [vreg v | b <- fnBlocks fn, bId b == fnEntry fn, (v,_) <- bParams b]
       managed = S.fromList [vreg v | (v,TVal) <- defs]
-      start = 1 + maximum (0 : [n | (VId n,_) <- defs])
+      start = SSA.nextValue summary
   when (length params > arityCeiling) (Left ("arity above " ++ show arityCeiling))
   unless (all ((`elem` [TVal,TInt,TPred,TAddr]) . snd) defs) (Left "RV64: a raw or float-register value is not legalized")
   (_, st) <- runStateT (mapM_ block (fnBlocks fn)) (Sel start 0 [] S.empty S.empty S.empty S.empty)

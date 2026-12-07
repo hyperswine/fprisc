@@ -128,9 +128,8 @@ versionScanWith summary
       pure (pre,header,param,ty,arrivals !! slot,admitted,rawSource,if whole then filter ((/= bId pre) . bId) blocks else loopOnly)
     build (pre,header,param,ty,start,admitted,rawSource,copied) = compact (sweep result)
       where
-        nextB = 1 + maximum [n | b <- blocks, BId n <- [bId b]]
-        nextV = 1 + maximum (0:[n | b <- blocks, (VId n,_) <- bParams b]
-                               ++ [n | b <- blocks, Instr (Just (VId n,_)) _ <- bInstrs b])
+        nextB = nextBlock summary
+        nextV = nextValue summary
         ins v t o = Instr (Just (v,t)) o
         TBr _ arrivals = bTerm pre
         -- the dispatch's values and blocks, numbered from nextV / nextB

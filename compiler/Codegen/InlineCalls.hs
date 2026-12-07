@@ -24,6 +24,7 @@
 module Codegen.InlineCalls (inlineCalls, InlinePolicy(..), inlineCallsWith, inlineSummaries, inlineGeneratedCalls) where
 
 import Codegen.IR
+import Codegen.LoopOptimize (splitInlinedLoop)
 import Codegen.Summary
 import Data.Graph (SCC (..), stronglyConnComp)
 import Data.List (mapAccumL, isPrefixOf, minimumBy)
@@ -73,7 +74,7 @@ inlineSummaries policy program = foldl component M.empty (stronglyConnComp [(s,n
               (_ : _ : _) ->
                 let headSummary = minimumBy (comparing name) userFns
                     peers = M.fromList [(name s,summaryFn s) | s <- userFns, name s /= name headSummary]
-                    result = carry headSummary (splitSelfLoop (expandMutualTail peers (summaryFn headSummary)))
+                    result = carry headSummary (splitInlinedLoop (expandMutualTail peers (summaryFn headSummary)))
                  in [if name s == name headSummary then result else s | s <- expanded]
               _ -> expanded
          in foldl (\d s -> M.insert (name s) s d) done merged
@@ -159,8 +160,7 @@ splice fn b k results args g = fn {fnBlocks = concatMap replace (fnBlocks fn)}
               | otherwise = [x]
 
 freshIds :: Fn -> (Int,Int)
-freshIds fn = (1 + maximum (0 : [i | x <- fnBlocks fn, (VId i, _) <- blockDefs x]),
-               1 + maximum (0 : [i | x <- fnBlocks fn, BId i <- [bId x]]))
+freshIds fn = let s=summarize fn in (nextValue s,nextBlock s)
 
 -- Split the original instruction stream at each selected call. The join
 -- receives the original result IDs, including every word of a product.
@@ -235,32 +235,6 @@ expandMutualTail peers = go S.empty
                  length args == length (calleeParams c) ] of
             (b, g) : _ -> go (S.insert (fnName g) seen) (spliceTail fn b g)
             [] -> fn
-
--- When mutual tail splicing introduces a back-edge to fnEntry, separate the
--- entry prefix (stack check + initial fuel tick) into a dedicated entry block
--- just like Codegen.LoopOptimize.formSelfLoop, so downstream RawInts and native
--- backends see a clean preheader + loop header with an entry fuel tick.
-splitSelfLoop :: Fn -> Fn
-splitSelfLoop fn = case [b | b <- fnBlocks fn, bId b == fnEntry fn] of
-  [entry]
-    | not (null backs), all directEntryEdge (fnBlocks fn) ->
-        let (prefix, rest) = span (\(Instr _ op) -> op `elem` [OStackCheck, OSafepoint]) (bInstrs entry)
-            hasFuel = any (\(Instr _ op) -> op == OSafepoint) prefix
-            nextV = 1 + maximum (0 : [i | x <- fnBlocks fn, (VId i, _) <- blockDefs x])
-            nextB = 1 + maximum (0 : [i | x <- fnBlocks fn, BId i <- [bId x]])
-            arrivals = [(VId (nextV + i), ty) | (i, (_, ty)) <- zip [0 ..] (bParams entry)]
-            pre = Block (BId nextB) arrivals prefix (TBr (fnEntry fn) (map fst arrivals))
-            rewrite b =
-              let self = case bTerm b of TBr target _ -> target == fnEntry fn; _ -> False
-                  ops = if bId b == fnEntry fn then rest else bInstrs b
-               in b {bInstrs = ops ++ [Instr Nothing OSafepoint | self && hasFuel]}
-         in fn {fnEntry = bId pre, fnBlocks = pre : map rewrite (fnBlocks fn)}
-  _ -> fn
-  where
-    backs = [b | b <- fnBlocks fn, TBr target _ <- [bTerm b], target == fnEntry fn]
-    directEntryEdge b = case bTerm b of
-      TBr target _ | target == fnEntry fn -> True
-      t -> all ((/= fnEntry fn) . fst) (termSuccs t)
 
 spliceTail :: Fn -> Block -> Fn -> Fn
 spliceTail fn b g = fn {fnBlocks = concatMap place (fnBlocks fn)}

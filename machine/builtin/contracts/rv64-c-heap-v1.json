@@ -17,11 +17,12 @@
     "compiler/Codegen/IR.hs": "67be3cc10fc5be6aeb39483f892458cacf996214d4aa88904336d078fcd5943f",
     "compiler/Codegen/Export/Plan.hs": "cab94fba9cae4246eaf217f1070be67c2bb1e80f125892b6da2466c4a9e4c733",
     "compiler/Codegen/Target/RV/Export.hs": "d8f0e87eb795c0a05d9c522a3ec16b25e3e0d330915fb3c6e44772e072f61add",
-    "compiler/Codegen/Target/RV.hs": "76c08a66c579dca82f2409ed48f91ed47586fdae89ad406a19ff5c76ac7895a6",
+    "compiler/Codegen/Target/RV.hs": "6380074448ceb75c94206ab792220b458e205ffe8b968c2df0382df23e90a28b",
     "compiler/Codegen/Target/RV/ScalarAdapters.hs": "03238b7b89c9bb0e1fbc52d2adff57ec72a4b4edfe7c1f20928d8875f79d03dc",
-    "compiler/Codegen/Target/Select.hs": "acbc7ec3194b72297db562bd3073b784de9112923f39a1b5bcd7c4617e870769",
+    "compiler/Codegen/Target/Select.hs": "bf990ffd7402cedee84d374254598ff10769989b10030b7ddc9d56e41d933c86",
     "compiler/Codegen/Protocol.hs": "fa280d04f8fe5ca25799a0a7cdd141b21c9d9fd08bfb93ab68cc551f0b8486a4",
-    "compiler/Codegen/ControlFlow.hs": "1c8d0ce33128ba76979886fe6083d767257424573fec70b531ea54bb9a3a73bd",
-    "compiler/Codegen/Placement.hs": "1761d27a8fc43575c22152fc0fcd51542c7f8cb3dae85b5ada24fac87e718ae2"
+    "compiler/Codegen/ControlFlow.hs": "957a53f59296690cea41c12fcccdd409a84546190270adf6dc5395a3f662915c",
+    "compiler/Codegen/Placement.hs": "1761d27a8fc43575c22152fc0fcd51542c7f8cb3dae85b5ada24fac87e718ae2",
+    "compiler/Codegen/Summary.hs": "e786c232277f1584a7057d44034b4c5da221e04dd48ece49d509a17a2cfd15e6"
   }
 }

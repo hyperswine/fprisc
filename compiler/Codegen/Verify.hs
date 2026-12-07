@@ -11,7 +11,7 @@ module Codegen.Verify (verifyFn, verifyFnWith, verifyProgram, verifyProgramWidth
 
 import Codegen.IR
 import Codegen.ControlFlow (reachable,dominators)
-import Codegen.Summary (Summary, summarize, summaryFn, summaryFlow)
+import Codegen.Summary (Summary, summarize, summaryFn, summaryFlow, summaryBlocks, definitionBlocks, valueTypes)
 import Control.Monad (forM_, unless, when)
 import qualified Data.Map.Strict as M
 import qualified Data.Set as S
@@ -185,7 +185,7 @@ verifyFnWith program summary = let fn = summaryFn summary in mapLeft (("verify "
     TProduct n -> unless (n >= 2 && n <= 8) (Left "unsupported product result width")
     _ -> pure ()
   when (length (S.fromList ids) /= length ids) (Left "duplicate block id")
-  let byId = M.fromList [(bId b, b) | b <- blocks]
+  let byId = summaryBlocks summary
   entry <- maybe (Left "entry block missing") Right (M.lookup (fnEntry fn) byId)
   when (length (bParams entry) > arityCeiling) (Left ("arity " ++ show (length (bParams entry)) ++ " is above the ceiling of " ++ show arityCeiling))
   -- single definitions, and the type of every value
@@ -195,7 +195,7 @@ verifyFnWith program summary = let fn = summaryFn summary in mapLeft (("verify "
   when (any (\(VId i) -> i < 0) defIds) (Left "negative SSA identity is reserved")
   when (any (\(_, t) -> case t of TProduct _ -> True; _ -> False) defs)
     (Left "product result type cannot be an SSA operand")
-  let tyMap = M.fromList defs
+  let tyMap = valueTypes summary
       tyOf v = maybe (Left (show v ++ " is never defined")) Right (M.lookup v tyMap)
   -- operation signatures and declared result types
   forM_ blocks $ \b -> forM_ (bInstrs b) $ \(Instr d op) -> do
@@ -246,7 +246,7 @@ verifyFnWith program summary = let fn = summaryFn summary in mapLeft (("verify "
   let flow = summaryFlow summary
   forM_ blocks $ \b -> unless (S.member (bId b) (reachable flow)) (Left (show (bId b) ++ " is unreachable"))
   let doms = dominators flow
-      definedIn = M.fromList [(v, bId b) | b <- blocks, (v, _) <- blockDefs b]
+      definedIn = definitionBlocks summary
       -- a use in block b is dominated when the value is a parameter of b,
       -- an earlier instruction of b, or a definition in a strict dominator
       check b seen v = case M.lookup v definedIn of
