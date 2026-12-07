@@ -356,3 +356,11 @@ a generated call ends a safepoint segment, while its caller still charges the
 instructions after the call. SelectedIR exercises conditional back-edges,
 label aliases, tick order and malformed costs. AllocIR covers live ranges,
 spills and the physical-register oracle.
+
+Segment maxima, exit tails and fuel weights now use the same memoized graph
+traversal. Their boundary and cost rules remain explicit. Fuel accounting
+partitions each block once, replacing repeated list indexing at each tick.
+A differential check against d3773f47 matched all three metrics and foreign
+call counts on 4,096 three-instruction streams with branches, cycles, exits,
+ticks and call-like resets. A separate straight-line block with 50,000 ticks
+returned all 50,000 expected weights.

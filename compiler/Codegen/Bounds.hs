@@ -16,7 +16,7 @@
 -- Neither is elapsed time.
 module Codegen.Bounds (Tok (..), Flow (..), Report (..), analyse, reportLine, tickWeights) where
 
-import Data.List (foldl', isPrefixOf)
+import Data.List (foldl', isPrefixOf, mapAccumL)
 import qualified Data.Map.Strict as M
 import qualified Data.Set as S
 
@@ -51,7 +51,7 @@ reportLine name r =
     bound = maybe "UNBOUNDED" show
 
 data Blk = Blk
-  { bRuns :: [Int], -- instruction counts between boundaries; n runs = n-1 boundaries inside
+  { bRuns :: (Int, [Int]), -- entry cost followed by one run for each boundary
     bSuccs :: [String],
     bExit :: Bool
   }
@@ -87,6 +87,44 @@ streamBlocks token items
             succs = targets flow ++ [next | FCond _ <- [flow]]
          in StreamBlock name (reverse (item : acc)) succs (flow == FExit) : split next [] rest
 
+-- Fold paths to the next boundary. Each metric supplies its local cost
+-- rule and cuts outgoing edges where its own boundary occurs. Nothing
+-- means a path can loop before reaching that boundary.
+boundaryPaths :: [String] -> (String -> ([String], [a] -> a)) -> String -> Maybe a
+boundaryPaths names describe = (table M.!)
+  where
+    table = foldl' (\memo name -> fst (visit S.empty memo name)) M.empty names
+    visit active memo name
+      | Just result <- M.lookup name memo = (memo, result)
+      | S.member name active = (memo, Nothing)
+      | otherwise =
+          let (edges, combine) = describe name
+              active' = S.insert name active
+              (memo', costs) = mapAccumL (visit active') memo edges
+              result = combine <$> sequence costs
+           in (M.insert name result memo', result)
+
+longest :: [Int] -> Int
+longest = foldl' max 0
+
+-- Charge an instruction either before a boundary (safepoint report) or
+-- after it (fuel tick). A missing boundary continues the current run.
+costRuns :: (a -> (Int, Maybe Int)) -> [a] -> (Int, [Int])
+costRuns charge = go 0
+  where
+    go n [] = (n, [])
+    go n (item : rest) = case charge item of
+      (before, Nothing) -> let total = n + before in total `seq` go total rest
+      (before, Just after) ->
+        let (next, later) = go after rest
+         in (n + before, next : later)
+
+-- Only the last run crosses the block boundary.
+extendLast :: Int -> [Int] -> [Int]
+extendLast _ [] = []
+extendLast extra [cost] = [cost + extra]
+extendLast extra (cost : rest) = cost : extendLast extra rest
+
 analyse :: [Tok] -> Report
 analyse toks = case streamBlocks id toks of
   Nothing -> Report Nothing Nothing ccalls
@@ -98,75 +136,37 @@ reportBlocks :: Int -> [StreamBlock Tok] -> Report
 reportBlocks ccalls blocks = Report segMax exitTail ccalls
   where
     names = [l | StreamBlock l _ _ _ <- blocks]
-    bmap = M.fromList [(l, Blk (runs 0 ins) succs exits) | StreamBlock l ins succs exits <- blocks]
-    runs n [] = [n]
-    runs n (t : rest)
-      | tReset t = (n + tCost t) : runs 0 rest
-      | otherwise = runs (n + tCost t) rest
-    -- the longest run from a block's start to the first boundary or exit
-    maxTab = foldl' (\m l -> fst (visit S.empty m l)) M.empty names
-    visit grey m l
-      | Just v <- M.lookup l m = (m, v)
-      | S.member l grey = (m, Nothing)
-      | otherwise = case M.lookup l bmap of
-          Nothing -> (m, Just 0)
-          Just b ->
-            let r1 = case bRuns b of (r : _) -> r; [] -> 0
-             in if length (bRuns b) > 1
-                  then (M.insert l (Just r1) m, Just r1)
-                  else
-                    let (m1, v) = succMax (S.insert l grey) m b
-                        r = fmap (r1 +) v
-                     in (M.insert l r m1, r)
-    succMax grey m b
-      | null (bSuccs b) = (m, Just 0)
-      | otherwise =
-          let step (mm, acc) s = let (mm1, v) = visit grey mm s in (mm1, v : acc)
-              (m1, vs) = foldl' step (m, []) (bSuccs b)
-           in (m1, maximumM vs)
-    maxFrom l = M.findWithDefault (Just 0) l maxTab
-    maximumM ms = if any (== Nothing) ms then Nothing else Just (maximum (0 : [v | Just v <- ms]))
-    afterResets =
-      sequence
-        [ seg
-          | (_, b) <- M.toList bmap,
-            length (bRuns b) > 1,
-            let inner = init (drop 1 (bRuns b)),
-            seg <- map Just inner ++ [fmap (last (bRuns b) +) (if null (bSuccs b) then Just 0 else maximumM (map maxFrom (bSuccs b)))]
-        ]
+    bmap = M.fromList [(l, Blk (costRuns charge ins) succs exits) | StreamBlock l ins succs exits <- blocks]
+    charge t = (tCost t, if tReset t then Just 0 else Nothing)
+    maxFrom = boundaryPaths names $ \l ->
+      let b = bmap M.! l
+          (cost, after) = bRuns b
+       in (if null after then bSuccs b else [], (cost +) . longest)
+    boundedBlocks = [(b, costs) | b <- M.elems bmap, let costs = snd (bRuns b), not (null costs)]
+    afterResets = concat <$> mapM extend boundedBlocks
+      where
+        extend (b, costs) = do
+          following <- longest <$> mapM maxFrom (bSuccs b)
+          pure (extendLast following costs)
     segMax = do
       entry <- maxFrom "%entry"
       rest <- afterResets
       pure (maximum (entry : rest))
     -- the longest run from a block's start to an exit with no boundary on the way
-    tailTab = foldl' (\m l -> fst (tvisit S.empty m l)) M.empty names
-    tvisit grey m l
-      | Just v <- M.lookup l m = (m, v)
-      | S.member l grey = (m, Left ()) -- a cycle: unbounded unless a boundary cuts it (checked by segMax)
-      | otherwise = case M.lookup l bmap of
-          Nothing -> (m, Right Nothing)
-          Just b
-            | length (bRuns b) > 1 -> (M.insert l (Right Nothing) m, Right Nothing) -- a boundary inside: no boundary-free path to an exit starts here
-            | otherwise ->
-                let r1 = case bRuns b of (r : _) -> r; [] -> 0
-                    step (mm, acc) s = let (mm1, v) = tvisit (S.insert l grey) mm s in (mm1, v : acc)
-                    (m1, vs) = foldl' step (m, []) (bSuccs b)
-                    here = [r1 | bExit b]
-                    r = case sequence vs of
-                      Left () -> Left ()
-                      Right rs -> Right (case here ++ [r1 + v | Just v <- rs] of [] -> Nothing; xs -> Just (maximum xs))
-                 in (M.insert l r m1, r)
-    tailFrom l = M.findWithDefault (Right Nothing) l tailTab
-    exitTail = case segMax of
-      Nothing -> Nothing
-      Just _ ->
-        let starts = tailFrom "%entry" : [tailOf b | (_, b) <- M.toList bmap, length (bRuns b) > 1]
-            tailOf b = case sequence (map tailFrom (bSuccs b)) of
-              Left () -> Left ()
-              Right rs -> Right (case [last (bRuns b) | bExit b] ++ [last (bRuns b) + v | Just v <- rs] of [] -> Nothing; xs -> Just (maximum xs))
-         in case sequence starts of
-              Left () -> Nothing
-              Right rs -> Just (maximum (0 : [v | Just v <- rs]))
+    tailFrom = boundaryPaths names $ \l ->
+      let b = bmap M.! l
+       in case bRuns b of
+            (cost, []) -> (bSuccs b, exitCost b cost)
+            _ -> ([], const Nothing)
+    -- No boundary-free path to an exit is distinct from one costing zero.
+    exitCost b cost successors = case [0 | bExit b] ++ [v | Just v <- successors] of
+      [] -> Nothing
+      xs -> Just (cost + maximum xs)
+    tailOf (b, costs) = exitCost b (last costs) <$> mapM tailFrom (bSuccs b)
+    exitTail = do
+      _ <- segMax
+      starts <- sequence (tailFrom "%entry" : map tailOf boundedBlocks)
+      pure (longest [v | Just v <- starts])
 
 -- The weight of each fuel tick (docs/2026-11-11-WEIGHTED-TICKS.md): the
 -- largest number of target instructions the function itself can execute
@@ -188,45 +188,28 @@ tickWeights marked = streamBlocks fst marked >>= weightsFor
 weightsFor :: [StreamBlock (Tok, Bool)] -> Maybe [Int]
 weightsFor blocks = do
   prefix <- startOf "%entry"
-  mapM (\(l, i) -> do rest <- runFrom l (i + 1)
-                      pure (itemCost l i + rest + (if S.member (l, i) firsts then prefix else 0))) ticks
+  concat <$> mapM (weights prefix) blocks
   where
     names = [l | StreamBlock l _ _ _ <- blocks]
-    bmap = M.fromList [(l, ins) | StreamBlock l ins _ _ <- blocks]
-    itemsOf l = M.findWithDefault [] l bmap
-    itemCost l i = tCost (fst (itemsOf l !! i))
-    succMap = M.fromList [(l, succs) | StreamBlock l _ succs _ <- blocks]
-    ticks = [(l, i) | StreamBlock l ins _ _ <- blocks, (i, (_, True)) <- zip [0 :: Int ..] ins]
-    -- within one block: the tick-free cost from item i, and whether the run
-    -- reaches the block's end (False: a tick stops it)
-    runIn l i = case break snd (drop i (itemsOf l)) of
-      (free, rest) -> (sum (map (tCost . fst) free), null rest)
-    -- the longest tick-free run from a block's start to a tick or an exit,
-    -- memoised; Nothing on a cycle with no tick
-    startTab = foldl' (\m l -> fst (visit S.empty m l)) M.empty names
-    visit grey m l
-      | Just v <- M.lookup l m = (m, v)
-      | S.member l grey = (m, Nothing)
-      | otherwise =
-          let (cost, open) = runIn l 0
-           in if not open then (M.insert l (Just cost) m, Just cost)
-              else
-                let step (mm, acc) s' = let (mm1, v) = visit (S.insert l grey) mm s' in (mm1, v : acc)
-                    (m1, vs) = foldl' step (m, []) (M.findWithDefault [] l succMap)
-                    r = if any (== Nothing) vs then Nothing else Just (cost + maximum (0 : [v | Just v <- vs]))
-                 in (M.insert l r m1, r)
-    startOf l = M.findWithDefault (Just 0) l startTab
-    runFrom l i =
-      let (cost, open) = runIn l i
-       in if not open then Just cost
-          else do vs <- mapM startOf (M.findWithDefault [] l succMap)
-                  pure (cost + maximum (0 : vs))
-    -- the ticks the entry reaches without crossing another tick
+    summaries = M.fromList [(l, (costRuns charge ins, succs)) | StreamBlock l ins succs _ <- blocks]
+    charge (t, True) = (0, Just (tCost t))
+    charge (t, False) = (tCost t, Nothing)
+    startOf = boundaryPaths names $ \l ->
+      let ((cost, ticks), succs) = summaries M.! l
+       in (if null ticks then succs else [], (cost +) . longest)
+    weights prefix (StreamBlock l _ _ _) = case summaries M.! l of
+      ((_, []), _) -> Just []
+      ((_, first : rest), succs) -> do
+        following <- longest <$> mapM startOf succs
+        let costs = (first + if S.member l firsts then prefix else 0) : rest
+        pure (extendLast following costs)
+    -- Only the first tick reached along each entry path carries the prologue.
     firsts = reach S.empty S.empty ["%entry"]
       where
         reach _ acc [] = acc
         reach seen acc (l : rest)
           | S.member l seen = reach seen acc rest
-          | otherwise = case [i | (i, (_, True)) <- zip [0 :: Int ..] (itemsOf l)] of
-              i : _ -> reach (S.insert l seen) (S.insert (l, i) acc) rest
-              [] -> reach (S.insert l seen) acc (M.findWithDefault [] l succMap ++ rest)
+          | otherwise = case summaries M.! l of
+              ((_, []), succs) -> reach seen' acc (succs ++ rest)
+              _ -> reach seen' (S.insert l acc) rest
+          where seen' = S.insert l seen
