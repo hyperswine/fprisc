@@ -6,7 +6,7 @@ module Interrupt
   (checkInterruptWithProducts, checkRawUnitWithProducts,
    checkLoweredProducts) where
 import Core.Syntax (Core(..), Prog, spineOf, representationNode)
-import Representation (primitiveShape)
+import Representation.Primitives (primitiveShape, adapterArities)
 import Representation.Types (OccurrenceFacts,occurrenceFact,ValueFacts(..),productOwners,productParts,productFields)
 import Core.Syntax (ProductMarker(..),productMarker)
 import Core.Opt.PairReturns (productWorkerWidth)
@@ -20,6 +20,11 @@ checkInterruptWithProducts :: OccurrenceFacts ValueFacts -> Prog -> Either Strin
 checkInterruptWithProducts facts prog
   | M.notMember "machineInterrupt" prog = Right []
   | otherwise = checkFrom facts "interrupt contract" handlerPrim prog ["machineInterrupt"]
+
+-- Known representation conversions may allocate on promotion or release on
+-- demotion. Both checks exclude them, including their physical adapters.
+admittedPrimitive :: (String -> Bool) -> String -> Bool
+admittedPrimitive policy n = not ("$uniform." `isPrefixOf` n) && primitiveShape n /= Nothing && policy n
 
 -- A handler may not touch the allocator or interrupt control.
 handlerPrim :: String -> Bool
@@ -62,41 +67,36 @@ checkFrom facts what allowedPrim prog roots = roots <$ foldM visit S.empty roots
       | otherwise = case M.lookup n prog of
           Just (ps,b) -> do
             unless (length ps <= 8) $ bad (n ++ " exceeds the register-only argument ABI")
-            either (Left . (++ " (in " ++ n ++ ")")) Right (walk (S.insert n seen) b)
-          Nothing -> if allowed n || "$sym." `isPrefixOf` n then Right seen else bad ("call to " ++ n ++ " may allocate or alter interrupt control")
-    -- Representation lowering can introduce boxing after source checking.
-    -- A known conversion primitive is not evidence that it is allocation-
-    -- free: promotion allocates and demotion may release owned heap storage.
-    -- Neither belongs in a handler or allocator-bootstrap raw unit.
-    allowed n = not ("$uniform." `isPrefixOf` n) && primitiveShape n /= Nothing && allowedPrim n
-    walk seen e | Just shape<-(occurrenceFact facts e >>= valueProduct),or (productOwners shape) =
+            either (Left . (++ " (in " ++ n ++ ")")) Right (walk (S.fromList ps) (S.insert n seen) b)
+          Nothing -> if admittedPrimitive allowedPrim n || "$sym." `isPrefixOf` n then Right seen else bad ("call to " ++ n ++ " may allocate or alter interrupt control")
+    walk bound seen e | Just shape<-(occurrenceFact facts e >>= valueProduct),or (productOwners shape) =
       bad "owned-reference products are not admitted here"
-    walk seen e = case representationNode e of
+    walk bound seen e = case representationNode e of
       -- `error "literal"`: a static, non-returning panic through a rodata
       -- string -- no allocation, so it is admitted where nothing else
       -- string-shaped is
-      CApp (CVar "error") arg | CStr _ <- representationNode arg -> Right seen
+      CApp (CVar "error") arg | S.notMember "error" bound, M.notMember "error" prog, CStr _ <- representationNode arg -> Right seen
       CStr _ -> bad "string values are not admitted here"
-      CMk tid variant [field] | (occurrenceFact facts e >>= valueScalar)==Just (tid,variant) -> walk seen field
-      CProj 0 obj | Just _ <- occurrenceFact facts obj >>= valueScalar -> walk seen obj
+      CMk tid variant [field] | (occurrenceFact facts e >>= valueScalar)==Just (tid,variant) -> walk bound seen field
+      CProj 0 obj | Just _ <- occurrenceFact facts obj >>= valueScalar -> walk bound seen obj
       CMk tid variant fields
         | Just shape<-(occurrenceFact facts e >>= valueProduct),let (t,v,_)=productParts shape,
-          (tid,variant)==(t,v),length fields==length (productFields shape) -> foldM walk seen fields
+          (tid,variant)==(t,v),length fields==length (productFields shape) -> foldM (walk bound) seen fields
       CProj i obj | Just shape<-(occurrenceFact facts obj >>= valueProduct),
-                    i>=0,i<length (productFields shape) -> walk seen obj
+                    i>=0,i<length (productFields shape) -> walk bound seen obj
       CMk _ _ (_:_) -> bad "heap construction is not admitted here"
       CProj {} -> bad "managed field projection is not admitted here"
       CRequireRep {} -> bad "unconsumed representation requirement"
       CConvertRep {} -> bad "unresolved representation conversion"
       CLam {} -> bad "lambda survived lifting"
       CErr _ -> Right seen -- static diagnostic and non-returning, allocation-free panic
-      CVar n | M.member n prog -> visit seen n
+      CVar n | S.notMember n bound, M.member n prog -> visit seen n
       CApp {} -> let (f,as)=spineOf (representationNode e) in case f of
-        CVar n -> do s <- visit seen n; foldM walk s as
+        CVar n | S.notMember n bound -> do s <- visit seen n; foldM (walk bound) s as
         _ -> bad "indirect application is not admitted here"
-      CLet _ a b -> walk seen a >>= (`walk` b)
-      CIf c t f -> walk seen c >>= (`walk` t) >>= (`walk` f)
-      CTagEq _ _ x -> walk seen x
+      CLet n a b -> walk bound seen a >>= \next -> walk (S.insert n bound) next b
+      CIf c t f -> foldM (walk bound) seen [c,t,f]
+      CTagEq _ _ x -> walk bound seen x
       _ -> Right seen
 
 -- Source proofs alone cannot admit products: lowering can materialize a box
@@ -107,16 +107,14 @@ checkFrom facts what allowedPrim prog roots = roots <$ foldM visit S.empty roots
 -- establishes that ordinary values are raw scalars or immortal/tagged values.
 data PhysicalValue = WordValue | ProductValue Int | Stops deriving (Eq,Show)
 
-checkLoweredProducts :: Bool -> [(String,Int,String)] -> [String] -> Prog -> Either String ()
-checkLoweredProducts handler contracts roots prog = evalStateT (mapM_ visit roots) S.empty
+checkLoweredProducts :: Bool -> [String] -> Prog -> Either String ()
+checkLoweredProducts handler roots prog = evalStateT (mapM_ visit roots) S.empty
   where
     what=if handler then "interrupt contract" else "raw unit"
     bad msg=lift (Left ("automatic ARC: "++what++": "++msg))
-    allowedSource n = not ("$uniform." `isPrefixOf` n) && primitiveShape n/=Nothing
-      && (if handler then handlerPrim else rawPrim) n
-    adapters=M.fromList ([("$arc."++adapter,arity) | (source,arity,adapter)<-contracts,allowedSource source]
-      ++ [("$arc.rawEq",2),("$arc.rawNe",2)]
-      ++ [(n,1) | handler,n<-["$arc.retain","$arc.release"]])
+    allowedSource = admittedPrimitive (if handler then handlerPrim else rawPrim)
+    adapters=adapterArities allowedSource `M.union`
+      M.fromList [(n,1) | handler,n<-["$arc.retain","$arc.release"]]
     result n=maybe WordValue ProductValue (productWorkerWidth n)
     compatible Stops _=True
     compatible a b=a==b
@@ -165,7 +163,7 @@ checkLoweredProducts handler contracts roots prog = evalStateT (mapM_ visit root
           Stops->pure Stops
           _->bad "heap projection is not admitted after product lowering"
       CTagEq _ _ obj->walk env obj >>= scalar >> pure WordValue
-      CApp (CVar "$arc.error") (CStr _)->pure Stops
+      CApp (CVar "$arc.error") (CStr _) | M.notMember "$arc.error" env, M.notMember "$arc.error" prog -> pure Stops
       CApp {}->case spineOf expr of
         (CVar name,args) | M.notMember name env->case productMarker name of
           Just (PackWords n) | length args==n->wordsOf env args >> pure (ProductValue n)

@@ -7,6 +7,7 @@ module Arc.Products (lowerProducts) where
 
 import Core.Syntax
 import Core.Identity (freshLocalName)
+import Representation.Primitives (primitiveAdapter)
 import Representation.Types
 import Control.Monad.State.Strict
 import Control.Monad (forM,forM_,when)
@@ -38,13 +39,12 @@ data Entry = Entry
     entryResult :: Maybe ProductShape
   }
 
-lowerProducts :: Bool -> S.Set String -> Prog -> UnitFacts ->
-  [(String,Int,String)] -> Either String (Prog, M.Map String String)
-lowerProducts instrument pinned prog facts contracts =
+lowerProducts :: Bool -> S.Set String -> Prog -> UnitFacts -> Either String (Prog, M.Map String String)
+lowerProducts instrument pinned prog facts =
   evalStateT (do
     forM_ (M.toList names) $ \(old,new) ->
       when (old/=new && M.member new prog) (bad ("reserved entry collision at "++new))
-    lowered <- mapM (lowerEntry instrument prog facts entries primitives) (M.toList prog)
+    lowered <- mapM (lowerEntry instrument prog facts entries) (M.toList prog)
     pure (M.fromList lowered, names)) 0
   where
     entries = M.mapWithKey plan prog
@@ -61,11 +61,10 @@ lowerProducts instrument pinned prog facts contracts =
           Nothing -> name
           Just shape | width shape == 1 -> "$worker.payload.$product."++name
                      | otherwise -> "$worker.ret"++show (width shape)++".$product."++name
-    primitives = M.fromList [(n,(a,"$arc."++adapter)) | (n,a,adapter)<-contracts]
 
-lowerEntry :: Bool -> Prog -> UnitFacts -> M.Map Name Entry -> M.Map Name (Int,Name) ->
+lowerEntry :: Bool -> Prog -> UnitFacts -> M.Map Name Entry ->
   (Name,([Name],Core)) -> G (Name,([Name],Core))
-lowerEntry instrument prog facts entries primitives (name,(ps,body)) = do
+lowerEntry instrument prog facts entries (name,(ps,body)) = do
   let entry = entries M.! name
   slots <- forM (zip ps (entryParameters entry)) $ \(source,(shape,abi)) -> do
     physical <- mapM (const fresh) [1..maybe 1 width abi]
@@ -89,7 +88,11 @@ lowerEntry instrument prog facts entries primitives (name,(ps,body)) = do
     shapeOf = valueProduct . fact
     scalarOf = valueScalar . fact
     kindOf = valueKind . fact
-    managed e = instrument && kindOf e == Managed
+    -- In a raw unit even tagged scalars use word equality. The raw-unit
+    -- verifier has already excluded heap values and output operations.
+    adapterKind e = case kindOf e of
+      Managed | not instrument -> RawWord
+      k -> k
     owned e = instrument && ownedWord (fact e)
     ownedWord v = valueKind v == Managed && not (valueImmortal v) && valueProduct v == Nothing
     release [] body = pure body
@@ -177,21 +180,9 @@ lowerEntry instrument prog facts entries primitives (name,(ps,body)) = do
           | entryArity entry == length args ->
               pure (entryName entry,map snd (entryParameters entry),entryResult entry)
           | otherwise -> bad ("partial/over-application of "++n)
-        Nothing -> case M.lookup n primitives of
-          Just (ar,adapter) | ar==length args -> do
-            let selected = case (n,args) of
-                  (op,[a,_]) | op `elem` ["==","!="], not (managed a) ->
-                    case kindOf a of
-                      RawF64 -> "$arc.F64"++if op=="==" then "eq" else "ne"
-                      RawF32 -> "$arc.F32"++if op=="==" then "eq" else "ne"
-                      _ -> if op=="==" then "$arc.rawEq" else "$arc.rawNe"
-                  (op,[a]) | op `elem` ["str","print"], not (managed a) ->
-                    if kindOf a `elem` [RawWord,RawAddr]
-                    then if op=="str" then "$arc.wordStr" else "$arc.wordPrint"
-                    else "$arc."++(if kindOf a==RawF64 then "F64" else "F32")++op
-                  _ -> adapter
-            pure (selected,replicate ar Nothing,Nothing)
-          _ -> bad ("unsupported primitive or application: "++n)
+        Nothing -> case primitiveAdapter n (map adapterKind args) of
+          Just adapter -> pure (adapter,replicate (length args) Nothing,Nothing)
+          Nothing -> bad ("unsupported primitive or application: "++n)
       _ -> bad "indirect calls and partial applications are not supported yet"
     argsE _ [] [] k = k []
     argsE env (a:as) (shape:shapes') k = eval env a $ \value ->

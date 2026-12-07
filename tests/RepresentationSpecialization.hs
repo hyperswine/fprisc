@@ -620,7 +620,25 @@ rawProductsCheck = do
       (lowered,_)=right (Arc.lowerArcWithProducts 8 layouts True S.empty handlerSigs M.empty handler)
   check "interrupt helpers use checked products without materialization"
     (not ("CMk 901" `isInfixOf` show lowered))
-  let physical p=Interrupt.checkLoweredProducts False Arc.primitiveContracts ["entry"] (M.singleton "entry" ([],p))
+  let interrupt params body=Interrupt.checkInterruptWithProducts mempty
+        (M.fromList [("machineInterrupt",(params,body)),("helper",([],CStr "heap value"))])
+  check "handler parameters and lets shadow global helper names"
+    (interrupt ["helper"] (CVar "helper")==Right ["machineInterrupt"] &&
+     interrupt [] (CLet "helper" (CInt 1) (CVar "helper"))==Right ["machineInterrupt"])
+  refused "let initializer still sees the global helper" "string values"
+    (interrupt [] (CLet "helper" (CVar "helper") (CInt 1)))
+  refused "shadowed panic is an indirect call" "indirect application"
+    (interrupt ["error"] (call "error" [CStr "literal"]))
+  let physical p=Interrupt.checkLoweredProducts False ["entry"] (M.singleton "entry" ([],p))
+  check "raw equality adapters are declared and admitted at their physical arity"
+    (all (\n -> M.lookup n Arc.arcExterns == Just 2 &&
+      physical (call n [CInt 0,CInt 1]) == Right ()) ["$arc.rawEq","$arc.rawNe","$arc.F32eq","$arc.F64ne"])
+  refused "physical panic exception respects local bindings" "indirect application"
+    (physical (CLet "$arc.error" (CInt 0) (call "$arc.error" [CStr "literal"])))
+  refused "raw verifier rejects an effectful scalar adapter" "may allocate"
+    (physical (call "$arc.wordPrint" [CInt 1]))
+  refused "raw verifier rejects a comparison with missing operands" "may allocate"
+    (physical (call "$arc.rawEq" [CInt 1]))
   refused "a requirement cannot hide an allocation from the physical verifier" "unconsumed representation"
     (physical (CRequireRep UniformRep (CMk 901 0 [CInt 1])))
   refused "a pending conversion is not a lowered word" "unresolved representation"

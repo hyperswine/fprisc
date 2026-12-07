@@ -1,6 +1,6 @@
 -- Primitive representation signatures and the owned-result C adapters.
 -- Admission is explicit per group. Representation-only entries have no adapter.
-module Representation.Primitives (primitiveShape, primitiveContracts) where
+module Representation.Primitives (primitiveShape, primitiveAdapter, adapterArities) where
 
 import Arc.Uniform (descriptorTid)
 import Data.Char (toUpper)
@@ -10,9 +10,38 @@ import Representation.Types
 primitiveShape :: String -> Maybe PrimitiveShape
 primitiveShape name = fst <$> M.lookup name catalogue
 
-primitiveContracts :: [(String,Int,String)]
-primitiveContracts = [(name,length args,adapter)
-    | (name,(PrimitiveShape args _,Just adapter)) <- M.toList catalogue]
+-- The same physical names serve call selection, external declarations and
+-- the post-lowering check. Admission policy remains with the verifier.
+data Adapter = Adapter Int String [(Kind,String)]
+
+adapters :: M.Map String Adapter
+adapters = M.mapMaybeWithKey build catalogue
+  where
+    build name (PrimitiveShape args _, Just base) =
+      Just (Adapter (length args) ("$arc."++base) (variants name))
+    build _ (_,Nothing) = Nothing
+    variants name = case name of
+      "==" -> scalarVariants "rawEq" "eq"
+      "!=" -> scalarVariants "rawNe" "ne"
+      "str" -> scalarVariants "wordStr" "str"
+      "print" -> scalarVariants "wordPrint" "print"
+      _ -> []
+    scalarVariants word floating =
+      [(RawWord,"$arc."++word),(RawAddr,"$arc."++word),
+       (RawF32,"$arc.F32"++floating),(RawF64,"$arc.F64"++floating)]
+
+primitiveAdapter :: String -> [Kind] -> Maybe String
+primitiveAdapter name kinds = do
+  Adapter arity base variants <- M.lookup name adapters
+  if arity /= length kinds then Nothing else pure (case (variants,kinds) of
+    ([],_) -> base
+    (_,kind:_) -> maybe base id (lookup kind variants)
+    _ -> base)
+
+adapterArities :: (String -> Bool) -> M.Map String Int
+adapterArities admitted = M.fromList
+  [(physical,arity) | (name,Adapter arity base variants)<-M.toList adapters,
+    admitted name, physical<-base:map snd variants]
 
 catalogue :: M.Map String (PrimitiveShape, Maybe String)
 catalogue = M.fromList entries

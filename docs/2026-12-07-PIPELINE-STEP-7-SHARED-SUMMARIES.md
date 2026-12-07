@@ -324,3 +324,20 @@ the fuel-batching decision agreed with the preceding implementation.
 The RV64 ARC stress and static-arena images ran in QEMU, with loadable
 bytes identical to the preceding images. All 60 Cabal suites, 32 native
 conformance cases and the QOS build/package/run sweep passed.
+
+### ARC primitive adapter contracts
+
+Equality and display primitives select their physical adapter from the
+representation catalogue. ARC external declarations and the interrupt verifier
+read the same names and arities. The verifier still walks the lowered call graph
+and applies its own allocation and interrupt-control policy.
+
+The source verifier now respects parameters and let bindings when following
+calls. A local sharing a global helper's name previously caused a spurious
+visit to that helper. A local named error could also receive the static-panic
+exception. The regression covers both cases, including the distinction between
+a let initializer and its body, and checks the physical panic exception.
+
+RepresentationSpecialization and CorePipeline passed. The RV64 stress image
+ran under QEMU with ARC_CHECK and a 16 KiB heap. Its 41,368 load bytes matched
+the earlier native catalogue build.

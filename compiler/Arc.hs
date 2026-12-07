@@ -13,7 +13,6 @@ module Arc
     lowerRawWithLayouts,
     arcExterns,
     arcRev,
-    primitiveContracts,
   ) where
 
 import Control.Monad (when)
@@ -24,18 +23,17 @@ import Interrupt (checkInterruptWithProducts, checkRawUnitWithProducts, checkLow
 import Representation (solveUnit)
 import qualified Arc.Products as Products
 import qualified Arc.Uniform as Uniform
-import Representation.Primitives (primitiveContracts)
+import Representation.Primitives (adapterArities)
 import Representation.Types
 import Core.Syntax (Core(..), Prog, Name)
 
 arcExterns :: M.Map String Int
-arcExterns = M.fromList $ [("$arc.retain",1),("$arc.release",1),("$arc.setLayout",2),("$arc.rawEq",2),("$arc.rawNe",2),("$arc.wordStr",1),("$arc.wordPrint",1)] ++
-  [("$arc.F64print",1),("$arc.F32print",1)] ++
-  [("$arc." ++ adapter,arity) | (_,arity,adapter) <- primitiveContracts]
+arcExterns = M.fromList [("$arc.retain",1),("$arc.release",1),("$arc.setLayout",2)]
+  `M.union` adapterArities (const True)
 
 -- Bump when ownership lowering or its runtime ABI changes: keys unit caches.
 arcRev :: Int
-arcRev = 32
+arcRev = 33
 
 lowerArc :: M.Map String Int -> Prog -> Either String Prog
 lowerArc = lowerArcWith M.empty
@@ -79,9 +77,9 @@ lowerUnit mode capacity layouts typeSpec pinned declarations _external input = d
   roots <- case mode of
     OwnedUnit -> checkInterruptWithProducts values prog
     RawUnit -> checkRawUnitWithProducts values pinned prog
-  (result, entryNames) <- Products.lowerProducts instrument pinned prog facts primitiveContracts
+  (result, entryNames) <- Products.lowerProducts instrument pinned prog facts
   when (not (null roots) && any (isJust . valueProduct) values) $
-    checkLoweredProducts instrument primitiveContracts (map (entryNames M.!) roots) result
+    checkLoweredProducts instrument (map (entryNames M.!) roots) result
   let managedMain = instrument && maybe True ((== Managed) . valueKind . solvedValue facts) (snd <$> M.lookup "main" prog)
   pure (M.insert "$arc.mainManaged" ([],CInt (if managedMain then 1 else 0)) result, decls)
 
