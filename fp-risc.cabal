@@ -66,6 +66,7 @@ library
       Codegen
       Codegen.Kernel
       Codegen.Kernel.Plan
+      Codegen.Kernel.Row
       Codegen.NativeData
       Codegen.IR
       Codegen.Verify

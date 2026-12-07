@@ -3,6 +3,7 @@
 import Codegen
 import qualified Codegen.Kernel as K
 import qualified Codegen.Kernel.Plan as Plan
+import Codegen.Kernel.Row (mapCalls)
 import qualified Codegen.IR as I
 import Compiler.DataLayout (Kind(..))
 import Codegen.IR (Width(..), ArithOp(..))
@@ -241,7 +242,7 @@ checkRecordPlans = do
       filtering = K.RecordKernel "filter" "original" [] False (-1,-1) [(0,KI),(2,KD)] (K.RecordFilter "predicate") False
       folding = filtering {K.recordSymbol="fold",K.recordCaptures=[KB],K.recordOperation=K.RecordFold "sum" KI}
       mapping = K.RecordKernel "map" "original" [] True (-1,-1) [(0,KI),(1,KD)]
-        (K.RecordMap [("left",[0],[1,0]),("right",[1],[1])]) False
+        (K.RecordMap [] [K.RowCall "left" [K.CaptureField 0,K.RowColumn 1,K.RowColumn 0],K.RowCall "right" [K.CaptureField 1,K.RowColumn 1]]) False
       bodies = M.fromList [("predicate",callback "predicate" 2),("sum",callback "sum" 4),
                            ("left",callback "left" 3),("right",callback "right" 2)]
       accept label result = case result of Right _ -> pure (); Left msg -> error (label ++ ": " ++ msg)
@@ -255,7 +256,7 @@ checkRecordPlans = do
         [I.Block (I.BId 0) [] [I.Instr (Just (I.VId 0,I.TInt)) (I.OConstInt 7),
           I.Instr (Just (I.VId 1,I.TVal)) (I.OTag (I.VId 0))] (I.TRet (I.VId 1))]
   accept "nullary record field callback" (K.lowerRecordKernel m2Policy (M.singleton "constant" constant)
-    mapping {K.recordHasCapture=False,K.recordColumns=[(0,KI)],K.recordOperation=K.RecordMap [("constant",[],[])]})
+    mapping {K.recordHasCapture=False,K.recordColumns=[(0,KI)],K.recordOperation=K.RecordMap [] [K.RowCall "constant" []]})
   reject "no columns" "invalid typed record column plan" M.empty filtering {K.recordColumns=[]}
   reject "negative column" "invalid typed record column plan" M.empty filtering {K.recordColumns=[(-1,KI)]}
   reject "duplicate column kinds" "duplicate record column" M.empty filtering {K.recordColumns=[(0,KI),(0,KD)]}
@@ -265,8 +266,27 @@ checkRecordPlans = do
   reject "tuple flag on a filter" "record filter must be capture-free" M.empty filtering {K.recordHasCapture=True}
   reject "map reads missing tuple" "absent capture tuple" M.empty mapping {K.recordHasCapture=False}
   reject "map scalar entry captures" "not scalar entry captures" M.empty mapping {K.recordCaptures=[KI]}
-  reject "map unknown input column" "record map field plan" M.empty mapping {K.recordOperation=K.RecordMap [("left",[],[9]),("right",[],[1])]}
-  reject "map projection displacement" "projection exceeds" M.empty mapping {K.recordOperation=K.RecordMap [("left",[268435455],[0]),("right",[],[1])]}
+  reject "map unknown input column" "record map field plan" M.empty mapping {K.recordOperation=K.RecordMap [] [K.RowCall "left" [K.RowColumn 9],K.RowCall "right" [K.RowColumn 1]]}
+  reject "map projection displacement" "projection exceeds" M.empty mapping {K.recordOperation=K.RecordMap [] [K.RowCall "left" [K.CaptureField 268435455,K.RowColumn 0],K.RowCall "right" [K.RowColumn 1]]}
+  reject "row temporary cannot reference itself" "unavailable temporary" M.empty
+    mapping {K.recordOperation=K.RecordMap [K.RowCall "t" [K.RowTemp 0]] [K.RowCall "a" [],K.RowCall "b" []]}
+  let col = P.PRef (P.KFact "$c0")
+      cond = P.PApp "<" [P.PApp "/" [P.PInt 9,col],P.PInt 0]
+      guardWork = P.PIf cond (P.PBool True) (P.PBool True)
+      value = P.PIf cond (P.PInt 10) (P.PInt 20)
+      first = P.PLet (P.KFact "$shapeTest") guardWork value
+      field expr = (([],[0]),(["$c0"],VPlan.Projected expr S.empty))
+      schedule shadows a b = mapCalls "field" shadows [field a,field b]
+  case schedule S.empty first value of
+    ([K.RowCall binding [K.RowColumn 0]],[K.RowCall _ [K.RowTemp 0],K.RowCall _ [K.RowTemp 0]],defs)
+      | Just (_,P.PIf test (P.PInt 0) (P.PInt 1)) <- M.lookup binding defs, test == cond -> pure ()
+    _ -> error "the first possibly trapping comparison must run exactly once before both outputs"
+  case schedule (S.singleton "/") first value of
+    ([],_,_) -> pure ()
+    _ -> error "shared row condition called a shadowed primitive"
+  case schedule S.empty (P.PLet (P.KFact "$shapeTest") guardWork (P.PInt 1)) (P.PInt 2) of
+    ([],_,_) -> pure ()
+    _ -> error "a discarded strict condition was removed"
   reject "map output coverage" "record map field plan" M.empty mapping {K.recordColumns=[(0,KI),(2,KD)]}
   reject "record entry limit" "entry arity" M.empty folding {K.recordCaptures=replicate 63 KI}
   reject "record callback limit" "callback arity" M.empty filtering {K.recordColumns=[(n,KI) | n <- [0..64]]}

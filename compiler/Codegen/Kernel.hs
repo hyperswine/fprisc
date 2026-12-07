@@ -1,7 +1,7 @@
 -- Column kernels are ordinary typed CFGs. No target registers or assembly
 -- enter this module. The only memory operations follow descriptor guards;
 -- the hosted/loaded-app profiles have non-moving storage across safepoints.
-module Codegen.Kernel (Kernel(..), Stage(..), ElementOp(..), RecordKernel(..), RecordOp(..), MapAsKernel(..), SimdExpr(..), kernelCallbacks, simdCallback, sumCallback, lowerKernel, lowerRecordKernel, lowerMapAsKernel, kernelSummary, recordKernelSummary, mapAsKernelSummary) where
+module Codegen.Kernel (Kernel(..), Stage(..), ElementOp(..), RecordKernel(..), RecordOp(..), RowCall(..), RowArg(..), MapAsKernel(..), SimdExpr(..), kernelCallbacks, simdCallback, sumCallback, lowerKernel, lowerRecordKernel, lowerMapAsKernel, kernelSummary, recordKernelSummary, mapAsKernelSummary) where
 
 import Codegen.IR
 import Codegen.Summary (Summary, summarize, summaryFn)
@@ -337,7 +337,7 @@ lowerCheckedRecord :: CheckedRecord -> Either String Summary
 lowerCheckedRecord plan = finishKernel policy callbacks (recordSymbol k) argc build
   where
     (policy,callbacks,k) = recordInput plan
-    argc = case operation of RecordMap _ -> 2; _ -> length (recordCaptures k) + length accumulatorKinds + 1
+    argc = case operation of RecordMap {} -> 2; _ -> length (recordCaptures k) + length accumulatorKinds + 1
     columns = recordColumns k
     operation = recordOperation k
     -- The descriptor guarantees at least the highest predicate column. Cache
@@ -425,12 +425,18 @@ lowerCheckedRecord plan = finishKernel policy callbacks (recordSymbol k) argc bu
         RecordFold f _ -> do
           a <- callback f (take capCount args ++ [fst acc] ++ map ((values M.!) . fst) columns)
           close (TBr next [fst kept,a])
-        RecordMap fields -> do
-          -- Compute EVERY result from the original row before the first
-          -- store. Updating a column early changes cross-field expressions.
-          outputs <- forM fields $ \(f,projs,reads) -> do
-            caps <- mapM (\n -> emit TVal (OField n (args !! 0))) projs
-            callback f (caps ++ map (values M.!) reads)
+        RecordMap bindings fields -> do
+          -- All row expressions see the original values until the first store.
+          let run temps (RowCall name inputs) = do
+                vs <- forM inputs $ \arg -> case arg of
+                  CaptureField n -> emit TVal (OField n (head args))
+                  RowColumn n -> pure (values M.! n)
+                  RowTemp n -> pure (temps M.! n)
+                callback name vs
+          temps <- foldM (\env (i,entry) -> do
+            v <- run env entry
+            pure (M.insert i v env)) M.empty (zip [0..] bindings)
+          outputs <- mapM (run temps) fields
           forM_ (zip columns outputs) $ \((n,ty),out) -> do
             dest <- indexed (bases M.! n) (fst i)
             raw <- if ty == KI then emit TInt (OUntag out) else pure out
@@ -481,16 +487,16 @@ lowerCheckedRecord plan = finishKernel policy callbacks (recordSymbol k) argc bu
       result <- case operation of
         RecordFold _ _ -> emit TVal (OMake 4 0 [fst resultAcc,vec])
         RecordFilter _ -> emitDo (OStore TInt addr 8 (fst resultKept)) >> pure vec
-        RecordMap _ -> pure vec
+        RecordMap {} -> pure vec
       close (TRet result)
       open fallback []
       fun <- emit TVal (OFunValue (recordOriginal k))
-      let caps = case operation of RecordMap _ -> [args !! 0 | recordHasCapture k]; _ -> take capCount args
+      let caps = case operation of RecordMap {} -> [args !! 0 | recordHasCapture k]; _ -> take capCount args
       closure <- foldM (\h a -> emit TVal (OApply h [a])) fun caps
       let (op,inputs) = case operation of
             RecordFold _ _ -> (Fold,[closure,args !! capCount,vec])
             RecordFilter _ -> (Filter,[closure,vec])
-            RecordMap _ -> (Map,[closure,vec])
+            RecordMap {} -> (Map,[closure,vec])
       emit TVal (OCall (stageFallback op) inputs) >>= close . TRet
 
 

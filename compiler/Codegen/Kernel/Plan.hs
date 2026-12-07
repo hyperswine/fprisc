@@ -3,7 +3,7 @@
 -- evidence or index a malformed capture/accumulator slot.
 module Codegen.Kernel.Plan
   (Stage(..), Kernel(..), ElementOp(..), CheckedKernel, checkKernel, kernelInput,
-   stageFallback, RecordOp(..), RecordKernel(..), CheckedRecord, checkRecordKernel, recordInput,
+   stageFallback, RecordOp(..), RowCall(..), RowArg(..), RecordKernel(..), CheckedRecord, checkRecordKernel, recordInput,
    MapAsKernel(..), CheckedMapAs, checkMapAsKernel, mapAsInput) where
 import Compiler.VectorABI
 import Codegen.IR
@@ -82,10 +82,13 @@ stageFallback op = case op of
 -- A record plan describes the dualized callbacks, never architecture details.
 -- Columns are (index, kind); map outputs cover the complete record. The map
 -- entry retains the planner's capture slot even for a capture-free callback.
+data RowArg = CaptureField Int | RowColumn Int | RowTemp Int deriving Show
+data RowCall = RowCall Name [RowArg] deriving Show
+
 data RecordOp
   = RecordFold Name Kind
   | RecordFilter Name
-  | RecordMap [(Name, [Int], [Int])]
+  | RecordMap [RowCall] [RowCall]
   deriving Show
 data RecordKernel = RecordKernel
   { recordSymbol :: String, recordOriginal :: Name,
@@ -105,8 +108,8 @@ checkRecordKernel policy callbacks k = do
   unless (not (null columns) && all ((>=0) . fst) columns)
     (Left "invalid typed record column plan")
   case operation of
-    RecordMap fields -> unless
-      (map fst columns == [0..length fields-1] && all (\(_,ps,cs) -> all (>=0) ps && all (`elem` map fst columns) cs) fields)
+    RecordMap _ fields -> unless
+      (map fst columns == [0..length fields-1])
       (Left "invalid typed record map field plan")
     _ -> pure ()
   unless (all (`elem` [KI,KD,KS]) (map snd columns ++ accumulatorKinds) &&
@@ -120,7 +123,7 @@ checkRecordKernel policy callbacks k = do
   require "empty kernel/original symbol" (not (null (recordSymbol k)) && not (null (recordOriginal k)))
   require "duplicate record column" (M.size (M.fromList columns) == length columns)
   require "column count exceeds target Int range" (all (\(n,_) -> toInteger n < snd (intBounds (policyWidth policy))) columns)
-  let argc = case operation of RecordMap _ -> 2; _ -> length (recordCaptures k) + length accumulatorKinds + 1
+  let argc = case operation of RecordMap {} -> 2; _ -> length (recordCaptures k) + length accumulatorKinds + 1
   require "entry arity exceeds native ceiling" (argc <= arityCeiling)
   calls <- case operation of
     RecordFold name _ -> do
@@ -129,11 +132,17 @@ checkRecordKernel policy callbacks k = do
     RecordFilter name -> do
       require "record filter must be capture-free" (null (recordCaptures k) && not (recordHasCapture k))
       pure [(name,length columns)]
-    RecordMap fields -> do
+    RecordMap bindings fields -> do
       require "record map uses a tuple capture, not scalar entry captures" (null (recordCaptures k))
-      require "record map reads absent capture tuple" (recordHasCapture k || all (\(_,ps,_) -> null ps) fields)
-      require "record map capture projection exceeds native displacement" (all (\(_,ps,_) -> all (<=268435454) ps) fields)
-      pure [(name,length ps + length cs) | (name,ps,cs) <- fields]
+      let check (available,RowCall name inputs) = do
+            forM_ inputs $ \arg -> case arg of
+              CaptureField i -> do
+                require "record map reads absent capture tuple" (recordHasCapture k)
+                require "record map capture projection exceeds native displacement" (i >= 0 && i <= 268435454)
+              RowColumn i -> require "invalid typed record map field plan" (i `elem` map fst columns)
+              RowTemp i -> require "record map reads unavailable temporary" (i >= 0 && i < available)
+            pure (name,length inputs)
+      traverse check (zip [0..] bindings ++ [(length bindings,f) | f <- fields])
   checkCallbacks policy callbacks calls
   pure (CheckedRecord policy callbacks k)
   where

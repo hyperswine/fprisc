@@ -301,3 +301,31 @@ scalar cases, 1,500 record cases and the division trap. RV64 retained the
 vector reduction, passed ARC stress and returned 9 for the static-arena
 sequence. Lowering either its 624-byte heap or its 448-byte stack by 16
 bytes refused admission and preserved the ELF and receipt.
+
+## Shared decisions in record maps
+
+The particle callback tests each axis to decide which bounce branch to
+take. Its strict product-tag checks evaluated both decisions before the
+first field. The projected position and velocity then evaluated the same
+tests again. A record map can now pass a branch number from a strict test
+to each field that follows the same conditions. The test still runs at its
+original position, including a potentially trapping division. Checks that
+call a user-defined function retain their original evaluation. All outputs
+are computed before the first store.
+
+On macOS ARM64, the 20,000-particle, 2,000-step benchmark took a median
+0.2756 seconds at 2be76fd5 and 0.2077 seconds with shared decisions, a
+24.6% reduction. There were two warm-up runs and eight measured runs per
+binary, alternating which binary ran first. Timing followed completion of
+the validation jobs. Every run produced sx 9937553640, sy 8894573990 and
+energy 15698497480.
+
+An independent C oracle exercised 1,764 combinations of positions and
+velocities on each of RV32 and RV64 under QEMU. A separate two-field map
+skipped a division by zero on the untaken branch and trapped before either
+column changed when the branch was taken. Both targets also passed the
+existing 700 scalar and 1,500 record cases. All 60 compiler suites, 32
+native conformance checks, the compile budget and the QOS checkout sweep
+passed. Across five targets the existing comparison fixtures retained 45
+identical assemblies and five expected refusals. The RV64 ARC and static
+arena images ran with unchanged loadable bytes and admission limits.
