@@ -7,7 +7,7 @@ module Compiler.Native.TypedLowering (Lowered (..), typedFunctions) where
 import qualified Codegen.LowerTyped as Typed
 import Codegen.Policy (Policy)
 import qualified Compiler.Native.Core as Native
-import Compiler.Native.TypedCensus (census, censusNote, s1Functions)
+import Compiler.Native.TypedCensus (loweringCensus, censusNote)
 import Compiler.DataLayout (Layouts (..), wideTup, constructorStubs, i64Fields)
 import Core.Typed.Pipeline (closedInput, closedLayouts)
 import Core.Typed.Program (programTypes)
@@ -29,11 +29,11 @@ data Lowered = Lowered
 -- calls. Region placement supplies replacement bodies and generated helpers.
 typedFunctions :: Policy -> M.Map String Int -> Native.NativeCore -> Maybe RT.Program -> S.Set String -> Prog -> Lowered
 typedFunctions policy ext native regions emitted local =
-  Lowered (censusNote (census known functions)) (S.size s1)
+  Lowered (censusNote report) (S.size s1)
     (M.union regionBuilders plainBuilders) (M.keysSet regionBuilders)
   where
     (functions, prog, known, layout) = context ext native emitted
-    s1 = s1Functions known functions
+    (report, s1) = loweringCensus known functions
     calls = local `M.union` prog
     regionFns = maybe M.empty RT.programFunctions regions
     -- Any S1 function rewritten by region placement (Ordinary, LoopEntry,

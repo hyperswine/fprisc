@@ -30,7 +30,7 @@
 --   vectors     plus vector builds, layouts and pair-free reads
 --   polymorphic reserved legacy bucket; supported signatures classify above
 --   other       anything else (LetRec, unsupported regions, ...)
-module Compiler.Native.TypedCensus (Census(..), census, censusNote, s1Functions) where
+module Compiler.Native.TypedCensus (Census(..), census, censusNote, s1Functions, loweringCensus) where
 import Core.Primitives (uPrims)
 import Core.Typed.Syntax
 import Core.Typed.Walk (mapChildrenM)
@@ -55,18 +55,24 @@ data Feature = FCall | FForm | FConstruct | FPattern | FProduct | FString | FLis
 -- `known`: the names that are functions of the program or its imports; any
 -- other global is a primitive.
 census :: (String -> Bool) -> M.Map String Function -> Census
-census known functions = Census (M.fromListWith (+) [(c, 1) | c <- M.elems (classify known functions)])
+census known functions = fst (loweringCensus known functions)
 
--- The typed lowering's class: t1 through vectors (slice 1's S1 widened
--- by the subsequent slice 3 rungs).
 s1Functions :: (String -> Bool) -> M.Map String Function -> S.Set String
-s1Functions known functions = M.keysSet (M.filter (`elem` [T1, Calls, Signatures, Generic, Forms, Constructors, Records, Products, Strings, Lists, Closures, Vectors]) (classify known functions))
+s1Functions known functions = snd (loweringCensus known functions)
+
+-- Selection and the diagnostic describe the same fixed point.
+loweringCensus :: (String -> Bool) -> M.Map String Function -> (Census, S.Set String)
+loweringCensus known functions =
+  (Census (M.fromListWith (+) [(c,1) | c <- M.elems classes]),
+   M.keysSet (M.filter (<= Vectors) classes))
+  where classes = classify known functions
 
 classify :: (String -> Bool) -> M.Map String Function -> M.Map String Class
 classify known functions = M.mapWithKey (\n _ -> classOf n) functions
   where
     info = M.map describe functions
-    describe f = (scalarSig f, polymorphicSig f, features f, globals (functionBody f))
+    describe f = (scalarSig f, polymorphicSig f, features f fs gs labels, gs)
+      where (fs,gs,labels) = bodyFacts (functionBody f)
     -- t1 is a greatest fixed point: drop candidates calling a non-t1 global
     candidates = M.keysSet (M.filter (\(s, p, fs, _) -> s && not p && S.null fs) info)
     t1 = fixT1 candidates
@@ -95,13 +101,13 @@ classify known functions = M.mapWithKey (\n _ -> classOf n) functions
     -- a call to a known function: a global that is neither an integer
     -- operator nor itself (self recursion keeps t1 candidacy; the fixed point
     -- checks it); any other global is a primitive, a form
-    features f = S.unions [bodyFeatures (functionBody f), calls, prims, foreignCode]
+    features f fs gs labels = S.unions [fs, calls, prims, foreignCode]
       where
         -- a closure or code call over another unit's code (an inlined
         -- lambda): only monomorphization's specialization makes it
         -- lowerable here, so it is outside the class
-        foreignCode = if any (not . known) (S.toList (codeLabels (functionBody f))) then S.singleton FOther else S.empty
-        others = [g | g <- S.toList (globals (functionBody f)), not (S.member g scalarPrimitives), g /= functionName f]
+        foreignCode = if any (not . known) (S.toList labels) then S.singleton FOther else S.empty
+        others = [g | g <- S.toList gs, not (S.member g scalarPrimitives), g /= functionName f]
         calls = if any known others then S.singleton FCall else S.empty
         prims = if any (not . known) others then S.singleton FForm else S.empty
 
@@ -124,20 +130,16 @@ polymorphicSig = any hasVariable . signatureTypes
       TTupT ts -> any hasVariable ts
       _ -> False
 
-globals :: Expr -> S.Set String
-globals e = here <> getConst (mapChildrenM (Const . globals) e)
-  where here = case exprNode e of Var (Global n _) -> S.singleton n; _ -> S.empty
-
-codeLabels :: Expr -> S.Set String
-codeLabels e = here <> getConst (mapChildrenM (Const . codeLabels) e)
-  where here = case exprNode e of
-          ClosureValue (CodeId l) _ -> S.singleton l
-          CodeCall (CodeId l) _ _ -> S.singleton l
-          _ -> S.empty
-
-bodyFeatures :: Expr -> S.Set Feature
-bodyFeatures e = here <> getConst (mapChildrenM (Const . bodyFeatures) e) <> patterns
+bodyFacts :: Expr -> (S.Set Feature, S.Set String, S.Set String)
+bodyFacts e = (here <> patterns, globals, codeLabels) <> getConst (mapChildrenM (Const . bodyFacts) e)
   where
+    globals = case exprNode e of
+      Var (Global n _) -> S.singleton n
+      _ -> S.empty
+    codeLabels = case exprNode e of
+      ClosureValue (CodeId l) _ -> S.singleton l
+      CodeCall (CodeId l) _ _ -> S.singleton l
+      _ -> S.empty
     here = case exprNode e of
       Var _ -> S.empty
       IntValue _ -> S.empty
