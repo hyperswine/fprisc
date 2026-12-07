@@ -33,7 +33,7 @@ import Core.Typed.Syntax
 import Core.Typed.ReturnGraph (returnGroups)
 import Core.Typed.Close
 import Core.Typed.Walk
-import Core.Typed.FieldWorkers (Callee(..),calleeLabel,calleeOf,leaves,nodes,failing,unNote,fits)
+import Core.Typed.FieldWorkers (Callee(..),calleeLabel,calleeOf,leaves,nodes,failing,fits)
 import Core.Typed.ProductReturns (mapLeaves)
 import Core.Identity
 import Type.Syntax

@@ -15,7 +15,7 @@ invariantParameters prog ns = S.fromList [slot | slot <- M.keys cls, S.member (r
     -- is (through the `let x = param` aliases Core binds the surface names
     -- with), a global (a constant), or something else (variable)
     calls = concat [callsIn n (M.fromList (zip ps [0 ..])) b | n <- ns, let (ps, b) = prog M.! n]
-    callsIn n alias e = case spine e of
+    callsIn n alias e = case spineOf e of
       (CVar g, as) | S.member g group, not (M.member g alias), length as == length (fst (prog M.! g)) ->
         [(g, map (argKind alias) as)] ++ concatMap (callsIn n alias) as
       _ -> case e of
@@ -57,7 +57,7 @@ liveParameters members prog = settle (M.map (const S.empty) prog)
       let next = M.mapWithKey (\n (ps,b) -> S.fromList ps `S.intersection` needed known (S.fromList ps) b) prog
        in if next == known then known else settle next
     needed known bound e
-      | (CVar n,as) <- spine e, n `S.member` members,
+      | (CVar n,as) <- spineOf e, n `S.member` members,
         n `S.notMember` bound, length as == length (fst (prog M.! n)) =
           S.unions [if p `S.notMember` (known M.! n) && local bound a
                     then S.empty else needed known bound a
@@ -82,7 +82,6 @@ nonReturning prog group=all (\n->let (ps,b)=prog M.! n in never (S.fromList ps) 
       CLet x _ b->never (S.insert x bound) b
       CIf _ a b->never bound a && never bound b
       CErr _->True
-      e->case spine e of
+      e->case spineOf e of
         (CVar g,args)->g `S.member` group && g `S.notMember` bound && length args==length (fst (prog M.! g))
         _->False
-spine=go [] where go args (CApp f a)=go (a:args) f;go args e=(e,args)

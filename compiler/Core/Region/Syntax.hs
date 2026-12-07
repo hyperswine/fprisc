@@ -45,14 +45,13 @@ decodeCall scope e=case T.exprNode e of
   T.CodeCall (T.CodeId n) cs args->(,) n . (++args) <$> captures cs
   T.JoinCall (T.CodeId n) cs args->(,) n . (++args) <$> captures cs
   T.Note x->decodeCall scope x
-  _->case spine e [] of
+  _->case T.applicationSpine e of
     (T.Expr _ _ _ _ (T.Var (T.Global n _)),args)->Just (n,args)
     (T.Expr _ _ _ _ (T.ClosureValue (T.CodeId n) cs),args)->(,) n . (++args) <$> captures cs
     _->Nothing
   where
     captures=mapM (\uid->do b<-M.lookup uid scope
                             pure (T.Expr (T.binderType b) (T.binderShape b) T.Generated Nothing (T.Var (T.Local uid))))
-    spine x args=case T.exprNode x of T.Apply f a->spine f (a:args);T.Note f->spine f args;_->(x,args)
 data Flow
   = Value T.Expr
   | Bind T.Binder T.Expr Flow

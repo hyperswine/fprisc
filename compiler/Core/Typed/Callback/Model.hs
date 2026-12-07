@@ -11,8 +11,9 @@ data Target=RootTarget String | CodeTarget CodeId deriving (Eq,Ord,Show)
 data Slot=CaptureSlot Int | ArgumentSlot Int deriving (Eq,Ord,Show)
 data Template=Template [Binder] [Binder] Expr CodeContract CodeKind
 data ClonePlan=ClonePlan Target (S.Set BinderId)
-unNote e=case exprNode e of Note x->unNote x;_->e
-spine e args=case exprNode e of Apply f a->spine f (a:args);Note x->spine x args;_->(e,args)
+-- Retain the published accumulator API for library clients.
+spine :: Expr -> [Expr] -> (Expr,[Expr])
+spine = applicationSpineOnto
 evaluated arities e=case exprNode (unNote e) of
   Var (Local _)->True
   Var (Global n _)->maybe False (>0) (M.lookup n arities)

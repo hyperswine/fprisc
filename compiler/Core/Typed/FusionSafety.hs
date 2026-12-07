@@ -46,7 +46,7 @@ unsafeExpressionStrict (Safety templates _ strict) e=resolve strict S.empty (fac
 
 facts :: [String] -> M.Map Target Template -> Expr -> [Evidence]
 facts prims templates e=case exprNode (unNote e) of
-  Apply {}->let (head',args)=spine e [] in case exprNode head' of
+  Apply {}->let (head',args)=applicationSpine e in case exprNode head' of
     Var (Global n _) -> call (RootTarget n) n args
     ClosureValue key _->call (CodeTarget key) (label (CodeTarget key)) args
     Var (Local uid)->[Refusal (UnknownCall (show uid))]

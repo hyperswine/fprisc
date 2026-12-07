@@ -145,7 +145,7 @@ paths definitions = go
       T.Match _ xs alternatives -> product' xs `times` alternativesOf alternatives
       T.MatchTail _ xs alternatives fallback ->
         cap ((product' xs `times` alternativesOf alternatives) + go fallback)
-      T.Apply {} -> case spine e [] of
+      T.Apply {} -> case T.applicationSpine e of
         (headExpr,_) | T.Var (T.Global "error" _) <- T.exprNode headExpr, M.notMember "error" definitions -> 0
         (_,args) -> product' args
       T.CodeCall _ _ xs -> product' xs
@@ -157,10 +157,6 @@ paths definitions = go
     alternative (T.Alternative _ guards body) = foldl (\a g -> a `times` guard g) 1 guards `times` go body
     guard (T.BoolGuard e) = go e
     guard (T.PatternGuard _ e) = go e
-    spine e xs = case T.exprNode e of
-      T.Note x -> spine x xs
-      T.Apply f a -> spine f (a:xs)
-      _ -> (e,xs)
 
 initial fn = Path (M.fromList [(T.binderId b,value b) | b<-T.functionParameters fn]) M.empty []
   where
@@ -234,7 +230,7 @@ evaluate definitions known = go
       T.MatchTail _ xs alternatives fallback ->
         [(r,v) | (q,vs)<-many p xs,a<-alternatives,(r,v)<-alternative q vs a] ++ go p fallback
       T.Apply {} ->
-        let (headExpr,args)=spine e [] in
+        let (headExpr,args)=T.applicationSpine e in
         case T.exprNode headExpr of
           T.Var (T.Global n _) | n=="error",M.notMember n definitions -> []
           T.Var (T.Global n _) | M.member n known || (M.notMember n definitions && n `elem` ["+","-","*","<","<=",">",">=","==","!=","strcat","strlen","substr","sortListWith"]) ->
@@ -262,10 +258,6 @@ evaluate definitions known = go
       _->Unknown
     field (Fields fs) n=M.findWithDefault Unknown n fs
     field _ _=Unknown
-    spine e xs=case T.exprNode e of
-      T.Note x->spine x xs
-      T.Apply f a->spine f (a:xs)
-      _->(e,xs)
 
 construct (Just ListSize) "Nil" []=Sized ListSize (C.CN 0) True
 construct (Just ListSize) "Cons" [_,Sized ListSize tailSize exact]=Sized ListSize (add (C.CN 1) tailSize) exact

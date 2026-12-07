@@ -22,12 +22,6 @@ import Data.Monoid (Any(..))
 import qualified Data.Map.Strict as M
 import qualified Data.Set as S
 
-application :: Expr -> (Expr,[Expr])
-application e=go e []
-  where go f args=case exprNode f of
-          Apply callee x->go callee (x:args)
-          _->(f,args)
-
 -- Every successful return must yield the very same local. A control
 -- expression can print, throw or diverge, but must never see the payload.
 forwarded :: Function -> Maybe Int
@@ -53,7 +47,7 @@ forwarded fn=do
       Let p a b | alias ids a->tailProof i (S.insert (binderId p) ids) b
                 | independent ids a->tailProof i ids b
       Match _ xs alts->mconcat <$> traverse (branch xs) alts
-      Apply _ _ | (f,args)<-application e, Var (Global n _)<-exprNode f,
+      Apply _ _ | (f,args)<-annotatedApplicationSpine e, Var (Global n _)<-exprNode f,
         n==functionName fn,length args==length params,
         and [if j==i then alias ids x else independent ids x | (j,x)<-zip [0..] args]->Just (Any False,Any True)
       Fail _->Just mempty
@@ -126,7 +120,7 @@ specializeTransport reporting pinned retained input
         Match CaseMatch [x] [Alternative [pat] [] b]->Just (x,pat,b)
         LetPattern pat x b->Just (x,pat,b)
         _->Nothing
-      let (callee,args)=application rhs
+      let (callee,args)=annotatedApplicationSpine rhs
       Var (Global n _) <-pure (exprNode callee)
       guard (case patNode p of TuplePattern _->True;ConstructorPattern _ _->True;_->False)
       fn<-M.lookup n source
@@ -149,7 +143,7 @@ specializeTransport reporting pinned retained input
     known x p=case (exprNode x,patNode p) of
       (TupleValue fields,TuplePattern ps)->fieldsMatch fields ps
       (Construct n fields,ConstructorPattern m ps)->n==m && fieldsMatch fields ps
-      (_,ConstructorPattern m ps) | (callee,fields)<-application x,
+      (_,ConstructorPattern m ps) | (callee,fields)<-annotatedApplicationSpine x,
         Var (Global n _)<-exprNode callee,n==m,Just fn<-M.lookup n source,
         Construct k _<-exprNode (functionBody fn),k==n,M.member n constructors->fieldsMatch fields ps
       _->False

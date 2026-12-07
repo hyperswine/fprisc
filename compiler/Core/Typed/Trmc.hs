@@ -5,7 +5,7 @@ module Core.Typed.Trmc (TrmcPlan,planTrmc,trmcClosed) where
 import Core.Typed.Syntax
 import Core.Typed.Close
 import Core.Typed.Callback.Catalog
-import Core.Typed.Callback.Model (Target(..),Template(..),spine,unNote)
+import Core.Typed.Callback.Model (Target(..),Template(..))
 import Core.Typed.Walk
 import Core.Typed.Verify (sameType)
 import Core.Identity
@@ -34,7 +34,7 @@ strip e=case exprNode e of
   _->e
 cons e=case exprNode (unNote e) of
   Construct "Cons" [h,t]->Just (h,t)
-  _->case spine e [] of
+  _->case applicationSpine e of
     (f,[h,t]) | Var (Global "Cons" _)<-exprNode f->Just (h,t)
     _->Nothing
 -- Only identity aliases and an irrefutable parameter rebinding disappear.
@@ -91,7 +91,7 @@ call scope e=case exprNode (unNote e) of
   CodeCall k caps args->do
     bs<-traverse (`M.lookup` scope) caps
     pure (CodeTarget k,map ref bs++args)
-  _->case spine e [] of
+  _->case applicationSpine e of
     (f,args)|Var (Global n _)<-exprNode f->Just (RootTarget n,args)
     _->Nothing
   where ref b=Expr (binderType b) (binderShape b) Generated Nothing (Var (Local (binderId b)))

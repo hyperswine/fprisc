@@ -5,7 +5,7 @@ module Core.Typed.Syntax
   ( Binder(..), Reference(..), Origin(..), Expr(..), Node(..), Function(..), TypeContext(..), Pattern(..), PatNode(..), Alternative(..), Guard(..), MatchStyle(..), patternBinders, assumedArm,
     CodeId(..), CodeKind(..), CodeFunction(..), CodeContract(..), codeContract, codeAsFunction,
     UpdatePlan(..), UpdateBranch(..), UpdateField(..),
-    binderType, functionType, lambdaView,
+    binderType, functionType, lambdaView, unNote, applicationSpineOnto, applicationSpine, annotatedApplicationSpine,
   Decision(..), InlineReason(..), CallbackReason(..)
 ) where
 import Source.Span (SourceOffset)
@@ -162,3 +162,24 @@ data CallbackReason=Specialized | OverArity Int Int | TooDeep Int Int
   deriving (Eq,Ord,Show)
 data Decision=InlineDecision String String InlineReason
   | CallbackDecision String String CallbackReason deriving (Eq,Ord,Show)
+
+-- Operand inspection may look through checked notes. Passes which need the
+-- annotated head itself stop at the first note instead.
+unNote :: Expr -> Expr
+unNote e = case exprNode e of
+  Note x -> unNote x
+  _ -> e
+
+applicationSpine, annotatedApplicationSpine :: Expr -> (Expr,[Expr])
+applicationSpine e = applicationSpineOnto e []
+annotatedApplicationSpine e = collectApplications id e []
+
+-- The accumulator form is also exported by Core.Typed.Callback.Model.
+applicationSpineOnto :: Expr -> [Expr] -> (Expr,[Expr])
+applicationSpineOnto = collectApplications unNote
+
+collectApplications :: (Expr -> Expr) -> Expr -> [Expr] -> (Expr,[Expr])
+collectApplications view e args = case exprNode headExpr of
+  Apply f arg -> collectApplications view f (arg:args)
+  _ -> (headExpr,args)
+  where headExpr = view e

@@ -269,8 +269,6 @@ width (Tuple n)=n
 width (Record fs)=length fs
 width (Con _ tys)=length tys
 
-unNote :: Expr -> Expr
-unNote e=case exprNode e of Note x->unNote x;_->e
 
 -- A pack ends in products on every path. Erasure gives an arm of a `case`
 -- that needs more than one test, and is not the last, a join for the arms

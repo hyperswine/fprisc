@@ -38,14 +38,10 @@ planReads e=let (child,Any sub)=runWriter (mapChildrenM planChild e) in
     _->(child,sub)
   where
     planChild x=let (x',planned)=planReads x in tell (Any planned) >> pure x'
-    spine x args=case exprNode x of
-      Note y->spine y args
-      Apply f a->spine f (a:args)
-      _->(x,args)
     -- a source-named vector read applied to its index (none for len) and
     -- a handle that is an evaluated local
     readOfLocal rhs=
-      let (head',args)=spine rhs []
+      let (head',args)=applicationSpine rhs
        in do
             op<-case exprNode head' of
               Var (Global name _)->Read.fromSourceName name

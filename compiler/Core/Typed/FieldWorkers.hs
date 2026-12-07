@@ -128,15 +128,6 @@ data Self=RootSelf String | CodeSelf CodeId
 
 data Build=Build Int (M.Map CodeId CodeFunction) [(Callee,Forward)]
 
-spine :: Expr -> [Expr] -> (Expr,[Expr])
-spine e args=case exprNode e of
-  Apply f a->spine f (a:args)
-  Note x->spine x args
-  _->(e,args)
-
-unNote :: Expr -> Expr
-unNote e=case exprNode e of Note x->unNote x;_->e
-
 kids :: Expr -> [Expr]
 kids e=reverse (execState (mapChildrenM (\c->modify (c:) >> pure c) e) [])
 
@@ -163,7 +154,7 @@ built constructors e=case exprNode x of
     Just (Product (RecordShape (map fst row)) (length fs),map snd (sortOn fst fs))
   TupleValue xs | not (null xs)->Just (Product TupleShape (length xs),xs)
   Construct n xs | not (null xs)->Just (Product (ConstructorShape n) (length xs),xs)
-  Apply {} | (h,args)<-spine x [],Var (Global n _)<-exprNode h,Just k<-arity n,k>0,k==length args->
+  Apply {} | (h,args)<-applicationSpine x,Var (Global n _)<-exprNode h,Just k<-arity n,k>0,k==length args->
     Just (Product (ConstructorShape n) (length args),args)
   _->Nothing
   where
@@ -206,7 +197,7 @@ shaped linears constructors e=case built constructors e of
 -- A call that names its callee, with its arguments.
 calleeOf :: Expr -> Maybe (Callee,[Expr])
 calleeOf e=case exprNode e of
-  Apply {} | (h,args)<-spine e [],Var (Global n _)<-exprNode h->Just (DefinitionCallee n,args)
+  Apply {} | (h,args)<-applicationSpine e,Var (Global n _)<-exprNode h->Just (DefinitionCallee n,args)
   CodeCall k [] args->Just (CodeCallee k,args)
   _->Nothing
 
@@ -227,7 +218,7 @@ quiet :: Expr -> Bool
 quiet e
   | atom e=True
   | otherwise=case exprNode x of
-      Apply {} | (h,args)<-spine x [],Var (Global n _)<-exprNode (unNote h)->
+      Apply {} | (h,args)<-applicationSpine x,Var (Global n _)<-exprNode (unNote h)->
         n `elem` safePrimitives && safePrimitiveArity n==Just (length args) && all scalar (x:args) && all quiet args
       _->False
   where
@@ -310,7 +301,7 @@ blockedCallees inputs=close roots
     vector e=case exprNode e of
       VectorBuild {}->True
       VectorReadPair {}->True
-      Apply {} | (h,_)<-spine e [],Var (Global n _)<-exprNode h->"Vec." `isPrefixOf` n
+      Apply {} | (h,_)<-applicationSpine e,Var (Global n _)<-exprNode h->"Vec." `isPrefixOf` n
       _->False
     close seen=
       let next=seen `S.union` S.fromList [c | f<-S.toList seen,Just body<-[M.lookup f table],c<-named body]
@@ -602,7 +593,7 @@ fieldWorkersClosed (Namespace ns) types@(TypeContext linears constructors) sole 
       _->True
     -- (a code entry calls itself with its own captures)
     selfCall self mine arity e=case (self,exprNode e) of
-      (RootSelf name,Apply {}) | (h,args)<-spine e [],Var (Global n _)<-exprNode h,n==name,length args==arity->Just args
+      (RootSelf name,Apply {}) | (h,args)<-applicationSpine e,Var (Global n _)<-exprNode h,n==name,length args==arity->Just args
       (CodeSelf key,CodeCall k caps args) | k==key,caps==mine,length args==arity->Just args
       (CodeSelf key,JoinCall k caps args) | k==key,caps==mine,length args==arity->Just args
       _->Nothing

@@ -57,7 +57,7 @@ fuseClosed (Namespace namespace) types@(TypeContext linears _) (Fusion snapshot 
     -- operands; substituting an arbitrary RHS would repeat or delay effects.
     resolve seen e=case exprNode (unNote e) of
       Var (Local uid) | uid `S.notMember` seen,Just rhs<-M.lookup uid aliases,
-        let (head',args)=spine rhs [],all ready args->
+        let (head',args)=applicationSpine rhs,all ready args->
           let value=resolve (S.insert uid seen) head'
           in case exprNode (unNote value) of
             Var (Global _ _)->foldl (apply e) value args
@@ -99,8 +99,8 @@ fuseClosed (Namespace namespace) types@(TypeContext linears _) (Fusion snapshot 
         CodeTarget label | M.member label added->Nothing -- generated only from admitted callbacks
         _->Safety.unsafeTarget safety key
     callback scope expr=do
-      let (original,arguments)=spine expr []
-          (resolved,leading')=spine (resolve S.empty original) []
+      let (original,arguments)=applicationSpine expr
+          (resolved,leading')=applicationSpine (resolve S.empty original)
           leading=leading'++arguments
           -- Preserve the use's instantiation, rather than its alias RHS's
           -- schematic arrow. Captured argument occurrences keep their types.
@@ -131,7 +131,7 @@ fuseClosed (Namespace namespace) types@(TypeContext linears _) (Fusion snapshot 
       where
         peel prefix old=case exprNode (unNote old) of
           Let b rhs rest | Safety.unsafeExpression safety rhs==Nothing->peel (prefix++[(b,rhs)]) rest
-          _->case spine old [] of
+          _->case applicationSpine old of
             (head',args) | Var (Global name _)<-exprNode head'->case (name,args) of
               ("Vec.map",[fn,v])->Just (Site e Map head' fn Nothing v prefix)
               ("Vec.filter",[fn,v])->Just (Site e Filter head' fn Nothing v prefix)

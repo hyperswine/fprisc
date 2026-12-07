@@ -111,10 +111,6 @@ transportClosure catalog name original physical = do
             instancePorts (functionType fn) ty >>= visit n
           Nothing | M.member n (generatedConstructors catalog) -> constructor n ty
                   | otherwise -> refuse ("observable or unknown entry "++n)
-        application e as = case exprNode e of
-          Apply f a -> application f (a:as)
-          Note f -> application f as
-          _ -> (e,as)
         arity (TFn _ t)=1+arity t
         arity _=0 :: Int
         checkPattern p = case patNode p of
@@ -135,7 +131,7 @@ transportClosure catalog name original physical = do
             Just (Forall [] [] ty) | ty==exprType e -> pure ()
             _ -> refuse "unproved polymorphic local occurrence"
           Apply _ _ -> do
-            let (f,args)=application e []
+            let (f,args)=applicationSpine e
             -- A partial application can hide a changed value in a closure
             -- whose public type no longer mentions the payload.
             when (any (sensitive . exprType) args && length args < arity (exprType f))

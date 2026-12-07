@@ -599,7 +599,7 @@ planExpr layout = go
         (b', n2) <- go n1 b
         (c', n3) <- go n2 c
         pure (PIf a' b' c', n3)
-      Apply _ _ -> case spine e [] of
+      Apply _ _ -> case applicationSpine e of
         (h, args) -> case exprNode h of
           Var (Global name _) -> do
             (args', n1) <- goList n args
@@ -676,10 +676,6 @@ planExpr layout = go
     bindPattern = planBindPattern layout
     constructor = planConstructor layout
     goList = planExprList layout
-    spine x acc = case exprNode x of
-      Apply f a -> spine f (a : acc)
-      Note y -> spine y acc
-      _ -> (x, acc)
 
 planExprList :: Layout -> Int -> [Expr] -> Either Reason ([TE], Int)
 planExprList _ n [] = pure ([], n)

@@ -37,7 +37,7 @@ resolveCalls types input=do
               Nothing->env
         in e {exprNode=Let b rhs' (go scope body)}
       Apply {}->
-        let (head',args)=spine e []
+        let (head',args)=applicationSpine e
             fn=go env head'
             xs=map (go env) args
         in case known env fn of
@@ -48,10 +48,6 @@ resolveCalls types input=do
                       length xs==length (contractParameters contract)->e {exprNode=CodeCall label captures xs}
                   _->runIdentity (mapChildrenM (pure . go env) e)
       _->runIdentity (mapChildrenM (pure . go env) e)
-    spine e args=case exprNode e of
-      Apply fn arg->spine fn (arg:args)
-      Note fn->spine fn args
-      _->(e,args)
     safeCapture=safeCaptureIn contracts
 
 -- Keeping an escaping closure binding while calling its captures directly
@@ -132,7 +128,7 @@ resolveKnownClosed types arities input=mapClosedChanged types
       _->Nothing
     -- a linked function applied to fewer arguments than it takes: the
     -- number still owed
-    partial e=case spine e [] of
+    partial e=case applicationSpine e of
       (h,args@(_:_)) | Var (Global n _)<-exprNode h,Just k<-M.lookup n arities,length args<k->Just (k-length args)
       _->Nothing
     -- the partial application with every argument a local name, and the
@@ -178,7 +174,7 @@ resolveKnownClosed types arities input=mapClosedChanged types
             else (\body'->e {exprNode=Let b rhs' body'}) <$> go env body
           _->(\body'->e {exprNode=Let b rhs' body'}) <$> go env body
       Apply {}->
-        let (head',args)=spine e []
+        let (head',args)=applicationSpine e
         in case value closures head' of
           Just (label,captures,leaves)
             | Just contract<-M.lookup label contracts,
@@ -243,7 +239,7 @@ resolveKnownClosed types arities input=mapClosedChanged types
     -- the uses of uid that a departing binding allows
     calls :: Int -> BinderId -> Expr -> Int
     calls arity uid e=case exprNode e of
-      Apply {} | (h,args)<-spine e [],Var (Local u)<-exprNode h,u==uid,length args==arity->
+      Apply {} | (h,args)<-applicationSpine e,Var (Local u)<-exprNode h,u==uid,length args==arity->
         1+sum (map (calls arity uid) args)
       Let b rhs body | Var (Local u)<-exprNode (unNote rhs),u==uid->
         (if calls arity (binderId b) body==uses (binderId b) body then 1 else 0)+calls arity uid body
@@ -259,11 +255,6 @@ resolveKnownClosed types arities input=mapClosedChanged types
           Wildcard->True
           Bind b->inAlternative (calls arity (binderId b)) alt==inAlternative (uses (binderId b)) alt
           _->False
-    unNote e=case exprNode e of Note x->unNote x;_->e
-    spine e args=case exprNode e of
-      Apply fn arg->spine fn (arg:args)
-      Note fn->spine fn args
-      _->(e,args)
     uses uid e=here+getSum (getConst (mapChildrenM (Const . Sum . uses uid) e))
       where
         count=length . filter (==uid)

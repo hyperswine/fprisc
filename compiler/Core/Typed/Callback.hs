@@ -139,7 +139,7 @@ runCallbacks reporting (Namespace ns) types@(TypeContext linears constructorSche
       RecordValue fs | not (null fs), Just ks<-mapM (\(n,x)->(,) n <$> knownFn s x) (sortOn fst fs)->
         Just (KnownRec ks)
       RecordField base [field] | Just (KnownRec fs)<-known s base->lookup field fs
-      Apply {}->let (head',args)=spine e [] in do
+      Apply {}->let (head',args)=applicationSpine e in do
         Known t caps leading<-known s head'
         n<-count t
         if length leading+length args<n then Just (Known t caps (leading++args)) else Nothing
@@ -274,7 +274,7 @@ runCallbacks reporting (Namespace ns) types@(TypeContext linears constructorSche
           _->do body'<-walk depth (extend [b] s) body
                 pure e {exprNode=Let b rhs' body'}
       Apply {}->do
-        let (head0,args0)=spine e []
+        let (head0,args0)=applicationSpine e
         head'<-walk depth s head0
         args1<-mapM (walk depth s) args0
         let (s',wrapArgs,args)=if evaluated arities head' then hoistArgs s args1 else (s,id,args1)

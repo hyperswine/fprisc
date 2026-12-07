@@ -100,14 +100,14 @@ scanFunction hashes mapTypes arities roots bodies=case foldl' walk (Found M.empt
       Var (Global n _)
         | Just h<-hashOf ["strings","ints"] n,S.member h hashes->Found (maybe a (M.union a . rootOf) (M.lookup n roots)) b w
         | Just h<-hashOf walkerNames n,S.member h hashes->Found a b True
-      Apply {} | (hd,x:_)<-spine e [],Var (Global n _)<-exprNode hd->
+      Apply {} | (hd,x:_)<-applicationSpine e,Var (Global n _)<-exprNode hd->
         if maybe False (`S.member` hashes) (hashOf ["empty"] n) then Found (M.union a (known env x)) b w
         else if maybe False (`S.member` hashes) (hashOf ["fromList","fromDistinctAscList"] n) then Found a (M.union b (known env x)) w
         else acc
       Construct _ [x,_,_] | ofMapType (exprType e)->Found a (M.union b (known env x)) w
       _->acc
     rootOf b=case exprNode (result b) of
-      Apply {} | (hd,[a])<-spine (result b) [],Var (Global n _)<-exprNode hd,Just h<-hashOf ["empty"] n,S.member h hashes->known (lets [b]) a
+      Apply {} | (hd,[a])<-applicationSpine (result b),Var (Global n _)<-exprNode hd,Just h<-hashOf ["empty"] n,S.member h hashes->known (lets [b]) a
       Construct _ [x,_,_]->known (lets [b]) x
       _->M.empty
     result b=case exprNode b of
@@ -167,7 +167,7 @@ mapLookupsClosed types@(TypeContext linears _) hashes visible input
       Nothing->mapChildrenM go e
     site e=do
       Apply {}<-Just (exprNode e)
-      let (hd,args)=spine e []
+      let (hd,args)=applicationSpine e
       Var (Global n _)<-Just (exprNode hd)
       h<-hashOf walkerNames n
       guard (S.member h hashes)
@@ -207,12 +207,3 @@ hashOf :: [String] -> String -> Maybe String
 hashOf bases n=case break (=='@') n of
   (b,'@':h) | b `elem` bases,'@' `notElem` h->Just h
   _->Nothing
-
-spine :: Expr -> [Expr] -> (Expr,[Expr])
-spine e args=case exprNode e of
-  Apply f a->spine f (a:args)
-  Note x->spine x args
-  _->(e,args)
-
-unNote :: Expr -> Expr
-unNote e=case exprNode e of Note x->unNote x;_->e

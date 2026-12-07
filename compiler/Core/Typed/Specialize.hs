@@ -72,10 +72,8 @@ specialize (Namespace ns) context input=do
       Right (fn',next)->Right (M.insert name fn' out,next,ds)
     scheme name=maybe (bad ("absent global schema "++name)) pure (M.lookup name (globalSchemes context))
     known e=case exprNode (unNote e) of Var (Global name _)|name `S.member` structures context->Just name;_->Nothing
-    unNote e=case exprNode e of Note x->unNote x;_->e
     sourceId e=case exprOrigin e of Checked uid->Just uid;Reinstantiated uid->Just uid;_->Nothing
     eligible e=maybe False (`S.member` eligibleCalls context) (sourceId e)
-    spine=go [] where go xs e=case exprNode e of Apply f a->go (a:xs) f;_->(e,xs)
     apply old head' args=do
       result<-foldM (\f arg->case exprType f of
         TFn a r->do require "rewritten call argument" (sameType a (exprType arg));pure (generated r (Apply f arg))
@@ -85,7 +83,7 @@ specialize (Namespace ns) context input=do
     walkFunction depth fn=do b<-walk depth (functionBody fn);pure fn {functionBody=b}
     walk depth e=case exprNode e of
       Apply _ _->do
-        let (head0,args0)=spine e
+        let (head0,args0)=annotatedApplicationSpine e
         args<-mapM (walk depth) args0
         head'<-walk depth head0
         case exprNode (unNote head') of

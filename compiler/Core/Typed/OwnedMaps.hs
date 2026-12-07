@@ -20,7 +20,7 @@ import Core.Typed.Syntax
 import Core.Typed.Close
 import Core.Typed.Contract (instantiateContract,instanceFresh,instanceSolution)
 import Core.Typed.Instantiate (instantiateFunction,substituteFunction,functionVariables)
-import Core.Typed.FieldWorkers (Callee(..),calleeLabel,calleeOf,nodes,unNote,failing)
+import Core.Typed.FieldWorkers (Callee(..),calleeLabel,calleeOf,nodes,failing)
 import Core.Typed.Walk
 import Core.Identity
 import Type.Syntax

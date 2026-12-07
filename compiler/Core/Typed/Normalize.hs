@@ -47,7 +47,6 @@ normalize input=(input {functionBody=body},changed)
     mayHoist b=unambiguous b && binderName b `S.notMember` globals
     generated old result node=old {exprType=exprType result,exprShape=exprShape result,exprOrigin=Generated,exprNode=node}
     binding old b rhs rest=generated old rest (Let b rhs rest)
-    unNote e=case exprNode e of Note x->unNote x;_->e
     go env input=let e=unNote input in case exprNode e of
       Var (Local uid) | Just value<-M.lookup uid env->tell (Any True) >> pure e {exprNode=exprNode value}
       Let b rhs rest->chain env (counts env e) [] e b rhs rest

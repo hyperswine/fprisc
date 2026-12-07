@@ -9,7 +9,7 @@ import Core.Typed.Contract
 import Core.Typed.Instantiate
 import Core.Typed.Callback.Catalog
 import Core.Typed.Callback.Analysis (recursiveCallbacks)
-import Core.Typed.Callback.Model (Target(..),Template(..),spine,unNote)
+import Core.Typed.Callback.Model (Target(..),Template(..))
 import Core.Typed.Walk
 import Core.Identity
 import Type.Syntax
@@ -48,7 +48,7 @@ planListHelpers=planInliningSelected wanted
       MatchTail (FunctionMatch _) _ [Alternative _ [] body] _->tailList body
       Let _ _ body->tailList body
       Sequence _ body->tailList body
-      _->case spine e [] of
+      _->case applicationSpine e of
         (h,_:_) | Var (Global n _)<-exprNode h->listCombinator n
         _->False
 
@@ -188,7 +188,7 @@ inlineClosedWithDecisions reporting forbidden (Namespace ns) types@(TypeContext 
     call e=case exprNode (unNote e) of
       CodeCall key ids args->Just (CodeTarget key,ids,args)
       JoinCall key ids args->Just (CodeTarget key,ids,args)
-      _->case spine e [] of
+      _->case applicationSpine e of
         (head',args@(_:_)) | Var (Global name _) <- exprNode head'->Just (RootTarget name,[],args)
         _->Nothing
     chooseNamespace fn serial=go serial

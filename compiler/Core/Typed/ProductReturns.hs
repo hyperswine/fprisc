@@ -50,7 +50,7 @@ import Core.Typed.Syntax
 import Core.Typed.ReturnGraph (returnGroups)
 import Core.Typed.Close
 import Core.Typed.Walk
-import Core.Typed.FieldWorkers (Callee(..),calleeLabel,Product(..),Shape(..),calleeOf,leaves,nodes,failing,unNote,closedRow,fits,fieldsAt)
+import Core.Typed.FieldWorkers (Callee(..),calleeLabel,Product(..),Shape(..),calleeOf,leaves,nodes,failing,closedRow,fits,fieldsAt)
 import Core.Identity
 import Type.Syntax
 import Ownership.TypeShape (linShapeT)

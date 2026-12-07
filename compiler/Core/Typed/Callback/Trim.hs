@@ -97,7 +97,7 @@ trimCallbacks types@(TypeContext linears _) arities schemas templates plans remo
         Var (Local _)->True
         Var (Global name _)->maybe False (>0) (M.lookup name arities)
         ClosureValue label _->closureCode graph label
-        Apply {}->let (h,args)=spine e []
+        Apply {}->let (h,args)=applicationSpine e
                       n=case exprNode h of
                         Var (Global name _)->M.lookup name arities
                         ClosureValue label _ | closureCode graph label->closureArity graph label

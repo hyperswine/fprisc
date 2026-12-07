@@ -48,7 +48,7 @@ templateSites templates template=go initial (bodyOf template)
         AParam uid->AField uid path
         AField uid p0->AField uid (p0++path)
         other->AOther (refs other)
-      Apply {}->let (head',args)=spine e [] in case abstract env head' of
+      Apply {}->let (head',args)=applicationSpine e in case abstract env head' of
         AKnown target cs leading | Just (Template _ ps _ _ _)<-M.lookup target templates,
           length leading+length args<length ps->AKnown target cs (leading++map (abstract env) args)
         _->AOther (S.unions (map (refs . abstract env) (head':args)))
@@ -69,7 +69,7 @@ templateSites templates template=go initial (bodyOf template)
       ClosureValue label cs->[Site (Right (CodeTarget label)) (fields (map (local env) cs) [])]
       CodeCall label cs ps->Site (Right (CodeTarget label)) (fields (map (local env) cs) (map (abstract env) ps)):concatMap (go env) ps
       JoinCall label cs ps->Site (Right (CodeTarget label)) (fields (map (local env) cs) (map (abstract env) ps)):concatMap (go env) ps
-      Apply {}->let (head',args)=spine e []
+      Apply {}->let (head',args)=applicationSpine e
                     site=case abstract env head' of
                       AParam uid->[Site (Left uid) M.empty]
                       AField uid _->[Site (Left uid) M.empty]

@@ -52,7 +52,7 @@
 module Core.Typed.OwnedLists (ownedLists) where
 import Core.Typed.Syntax
 import Core.Typed.Walk
-import Core.Typed.FieldWorkers (Callee(..),nodes,unNote,failing)
+import Core.Typed.FieldWorkers (Callee(..),nodes,failing)
 import Core.Typed.OwnedMaps (Entry(..),label,callOf,selfCall)
 import Core.Identity
 import Type.Substitution (variables)

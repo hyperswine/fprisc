@@ -3,7 +3,7 @@
 -- passes this module served are gone.
 module Reuse.Analysis (poolResetters,poolResettersWith) where
 
-import Core.Syntax (Core(..), Prog, packName)
+import Core.Syntax (Core(..), Prog, packName, spineOf)
 import Core.Primitives (primArities, entryTickName)
 import Core.Region.Syntax (Hook(..), hookName)
 import qualified Data.Map.Strict as M
@@ -41,14 +41,12 @@ poolResettersWith planned prog = go initial
       CVar f | f `S.notMember` bound->(S.singleton f,False)
       CLet x rhs body->merge (references bound rhs) (references (S.insert x bound) body)
       CLam ps body->references (bound `S.union` S.fromList ps) body
-      CApp {}->let (head',args)=spine e
+      CApp {}->let (head',args)=spineOf e
                    dynamic=case head' of CVar f->f `S.member` bound;_->True
                in foldr merge (S.empty,dynamic) (map (references bound) (head':args))
       _->foldr merge (S.empty,False) (map (references bound) (children e))
     merge (a,x) (b,y)=(a `S.union` b,x || y)
 
-spine :: Core -> (Core,[Core])
-spine = go [] where go xs (CApp f a)=go (a:xs) f; go xs f=(f,xs)
 
 children :: Core -> [Core]
 children (CApp a b) = [a,b]

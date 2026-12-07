@@ -4,7 +4,7 @@
 -- retain the open-world callable ABI. Budgets always fall back to original calls.
 module Mono (specializeFunctions,specializeFunctionsWithImports,specializeCompatibility,specializeCompatibilityWithProducts, qualifyAux, references) where
 
-import Core.Syntax (Core(..), Name, Prog, freeVars, substituteCore)
+import Core.Syntax (Core(..), Name, Prog, spineOf, freeVars, substituteCore)
 import Core.Analysis (qualifyPrivate)
 import Core.Opt.ProductParameters
 import Data.Graph (SCC(..), stronglyConnComp)
@@ -83,7 +83,7 @@ specializeCompatibilityWithProducts products checked importedCode namespace arit
       s <- get
       put s { serial = serial s + 1 }
       pure ("$spec." ++ namespace ++ "." ++ stem ++ "." ++ show (serial s))
-    known scope e = case spine e of
+    known scope e = case spineOf e of
       (CVar h, xs) -> case M.lookup h scope of
         Just (Just (g, cs)) -> valid g (cs ++ xs)
         Just Nothing -> Nothing
@@ -108,13 +108,13 @@ specializeCompatibilityWithProducts products checked importedCode namespace arit
             pure (lets (zip saved cs) body)
           Nothing -> CLet n a' <$> walk depth (M.insert n Nothing scope) b
       e@(CApp _ _) -> do
-        let (head0, args0) = spine e
+        let (head0, args0) = spineOf e
         -- Rebuild the entire spine: visiting partial prefixes would create
         -- clones/PAPs before we know whether the call is saturated.
         args <- mapM (walk depth scope) args0
         let hd = case head0 of CVar n -> maybe head0 (uncurry app) (M.lookup n scope >>= id); _ -> head0
         hd' <- case hd of CVar _ -> pure hd; CApp _ _ -> pure hd; _ -> walk depth scope hd
-        let (head1, leading) = spine hd'
+        let (head1, leading) = spineOf hd'
             allArgs = leading ++ args
         case head1 of
           CVar g | g `S.notMember` checked,M.notMember g scope, Just (ps,_) <- M.lookup g universe, length ps == length allArgs -> do
@@ -169,8 +169,6 @@ app :: Name -> [Core] -> Core
 app n = foldl CApp (CVar n)
 lets :: [(Name,Core)] -> Core -> Core
 lets bs body = foldr (uncurry CLet) body bs
-spine :: Core -> (Core,[Core])
-spine = go [] where go xs (CApp f a) = go (a:xs) f; go xs f = (f,xs)
 prefixOf :: String -> String -> Bool
 prefixOf a b = take (length a) b == a
 references :: [Name] -> Core -> S.Set Name
@@ -228,7 +226,7 @@ callableParameters program = fix initial
     safe roles wanted scope e = case e of
       CVar n -> M.findWithDefault (CVar n) n scope /= CVar wanted
       CApp _ _ ->
-        let (h,args) = spine e
+        let (h,args) = spineOf e
             head' = substituteCore scope h
             forwarded i a = case substituteCore scope a of
               CVar n | n == wanted -> case head' of
@@ -274,7 +272,7 @@ calls ps = go (M.fromList [(n,CVar (token n)) | n <- ps])
   where
     go scope e = case e of
       CApp _ _ ->
-        let (h,args) = spine e
+        let (h,args) = spineOf e
             normalized = map (substituteCore scope) args
             site = case substituteCore scope h of CVar n -> [(n,normalized)]; _ -> []
         in site ++ concatMap (go scope) (h:args)

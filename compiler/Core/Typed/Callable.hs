@@ -5,7 +5,7 @@ module Core.Typed.Callable
   (Limits(..),defaultLimits,Member(..),Value(..),emptyValue,unknownValue,valueStatus,
    Site(..),SiteKind(..),Summary(..),Analysis(..),analyze) where
 import Core.Typed.Syntax
-import Core.Typed.Callback.Model (Target(..),Slot(..),Template(..),spine)
+import Core.Typed.Callback.Model (Target(..),Slot(..),Template(..))
 import Core.Typed.Walk (mapChildrenM)
 import Type.Syntax (Type(..))
 import Source.Span (SourceOffset)
@@ -170,7 +170,7 @@ analyze limits roots templates = Analysis summaries finalSites status rounds lim
           feed t (zip (map CaptureSlot [0..]) (map (projectable old . local env) caps))
           record ClosureConstruction 0 (if M.member t templates then emptyValue {valueMembers=S.singleton (Member t 0)} else unknownValue ("missing-code:"++show label))
         Apply {}->do
-          let (head',args)=spine e []
+          let (head',args)=applicationSpine e
           h<-child 0 head'
           values<-sequence [child i a | (i,a)<-zip [1..] args]
           result<-invoke old owner 0 h values

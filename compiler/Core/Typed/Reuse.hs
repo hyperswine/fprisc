@@ -40,7 +40,7 @@ module Core.Typed.Reuse (reuseClosed,Plan(..),planClosed,handedClosed,workerClos
 import Core.Typed.Syntax
 import Core.Typed.Close
 import Core.Typed.Walk
-import Core.Typed.FieldWorkers (Product(..),Shape(..),Callee(..),calleeOf,closedRow,failing,unNote)
+import Core.Typed.FieldWorkers (Product(..),Shape(..),Callee(..),calleeOf,closedRow,failing)
 import Core.Identity (BinderId(..),Namespace(..))
 import Type.Syntax (Scheme(..),Type(..))
 import Core.Typed.Contract (checkInstance)
@@ -381,16 +381,13 @@ resets resetting=go
       ClosureValue (CodeId l) _->S.member l resetting
       CodeCall (CodeId l) _ xs->S.member (served l) resetting || any go xs
       JoinCall (CodeId l) _ xs->S.member l resetting || any go xs
-      Apply {}->let (h,args)=spine e [] in dynamic h || any go (h:args)
+      Apply {}->let (h,args)=annotatedApplicationSpine e in dynamic h || any go (h:args)
       Lambda {}->True
       ResultPipe {}->True
       VectorReadPair {}->True
       VectorBuild b x->S.member (builderRuntimeName b) resetting || go x
       ListValue xs->S.member "Cons" resetting || S.member "Nil" resetting || any go xs
       _->any go (kids e)
-    spine x acc=case exprNode x of
-      Apply f a->spine f (a:acc)
-      _->(x,acc)
     -- a consuming worker runs its definition's body
     served l | consuming (CodeId l)=drop 1 (dropWhile (/='.') (drop (length "$worker.consume.") l))
              | otherwise=l
@@ -497,10 +494,6 @@ setArg depth new e=case exprNode e of
             | otherwise->e {exprNode=Apply (setArg (depth-1) new f) a}
   _->e
 
-spine :: Expr -> [Expr] -> (Expr,[Expr])
-spine x acc=case exprNode x of
-  Apply f a->spine f (a:acc)
-  _->(x,acc)
 
 -- The root's last use may feed any continuation. That does not show the
 -- whole expression returns the root's cell, so this is kept apart from
@@ -528,7 +521,7 @@ useRoot env root roots shape e=case consume env root roots shape e of
     -- consuming worker, or a product built over it): the other
     -- arguments do not name the root and reset nothing, whatever order
     -- they are evaluated in
-    Apply {} | (h,args)<-spine e [],Var (Global _ _)<-exprNode (unNote h),
+    Apply {} | (h,args)<-annotatedApplicationSpine e,Var (Global _ _)<-exprNode (unNote h),
                [(k,a)]<-[(k,a) | (k,a)<-zip [0..] args,mentions roots a],
                and [ro x | (j,x)<-zip [0..] args,j/=k]->do
       a'<-consume env root roots shape a

@@ -23,13 +23,11 @@ coreProbe ps=walk (M.fromList (zip ps [0..]))
     index env (CVar x)=M.lookup x env
     index _ _=Nothing
     simple env e=case e of CVar x->M.member x env;CInt _->True;CMk _ _ []->True;_->False
-    spine (CApp f a) as=spine f (a:as)
-    spine f as=(f,as)
-    direct env e=case spine e [] of
+    direct env e=case spineOf e of
       (CVar name,args) | name `notElem` M.keys env,all (simple env) args->
         classify name (length args) (case args of [_,peer]->index env peer;_->Nothing)
       _->UnknownReceive
-    harmless env e=simple env e || case spine e [] of
+    harmless env e=simple env e || case spineOf e of
       (CVar name,[arg])->name==entryTickName && simple env arg
       _->False
     walk env e=case e of
@@ -48,8 +46,7 @@ typedProbe ps=walk (M.fromList (zip (map T.binderId ps) [0..]))
       T.IntValue _->True;T.BoolValue _->True;T.Construct _ []->True
       T.Note x->simple env x
       _->False
-    spine e as=case T.exprNode e of T.Apply f a->spine f (a:as);T.Note x->spine x as;_->(e,as)
-    direct env e=case spine e [] of
+    direct env e=case T.applicationSpine e of
       (f,args) | T.Var (T.Global name _)<-T.exprNode f,all (simple env) args->
         classify name (length args) (case args of [_,peer]->index env peer;_->Nothing)
       _->UnknownReceive

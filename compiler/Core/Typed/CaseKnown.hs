@@ -135,8 +135,6 @@ everything n=n:concatMap everything (children n)
 children :: Expr -> [Expr]
 children e=getConst (mapChildrenM (\c->Const [c]) e)
 
-unNote :: Expr -> Expr
-unNote e=case exprNode e of Note x->unNote x;_->e
 
 generated :: Expr -> Node -> Expr
 generated rest n=rest {exprOrigin=Generated,exprNode=n}
@@ -267,15 +265,11 @@ rewrite lists (TypeContext _ constructors) input=go (4::Int) False (functionBody
       Nothing->Nothing
     count (TFn _ t)=1+count t
     count _=0::Int
-    spine e args=case exprNode e of
-      Apply fn arg->spine fn (arg:args)
-      Note x->spine x args
-      _->(e,args)
     isIntLit e=case exprNode (unNote e) of IntValue _->True; _->False
     trivial e=case exprNode (unNote e) of
       Var {}->True;IntValue _->True;StringValue _->True;BoolValue _->True;ClosureValue {}->True
       ListValue [] | lists->True
-      Apply {} | (h,args)<-spine e [], Var (Global n _)<-exprNode h,
+      Apply {} | (h,args)<-applicationSpine e, Var (Global n _)<-exprNode h,
         n `elem` ["f64frombits","f32frombits"], all isIntLit args -> True
       _->False
     known env e=case exprNode e of
@@ -286,7 +280,7 @@ rewrite lists (TypeContext _ constructors) input=go (4::Int) False (functionBody
       Var (Global n _) | arity n==Just 0->Just (Con n [])
       ListValue [] | lists->Just (Con "Nil" [])
       ListValue (x:xs) | lists->Just (Con "Cons" [x,e {exprOrigin=Generated,exprNode=ListValue xs}])
-      Apply {} | (h,args)<-spine e [],Var (Global n _)<-exprNode h,Just k<-arity n,k>0,k==length args->Just (Con n args)
+      Apply {} | (h,args)<-applicationSpine e,Var (Global n _)<-exprNode h,Just k<-arity n,k>0,k==length args->Just (Con n args)
       _->Nothing
     -- One scrutinee leaf, in the context that `outer` (the whole case) replaces.
     leaf env outer alts s=let e=unNote s in case exprNode e of

@@ -117,7 +117,7 @@ normalize namespace (Context linears globals contracts used names) input=do
         body'<-go namespace scope body
         pure e {exprNode=LetRec b rhs' body'}
       Apply {}->do
-        let (head0,args0)=spine e []
+        let (head0,args0)=applicationSpine e
         head'<-go namespace env head0
         args<-mapM (go namespace env) args0
         result<-case arity globals contracts env head0 of
@@ -159,7 +159,7 @@ verifyGroups globals contracts=check M.empty
         check scope rhs
         check scope body
       Apply {}->do
-        let (head',args)=spine e []
+        let (head',args)=applicationSpine e
         case arity globals contracts env head' of
           Just n | n>0->require "known saturation boundary is not explicit" (length args<=n)
           _ | unregisteredGlobal globals head'->pure ()
@@ -185,15 +185,10 @@ arity globals contracts env e=case exprNode e of
   Lambda ps _->Just (length ps)
   VectorBuild builder _->Just (builderArity builder)
   Note x->arity globals contracts env x
-  Apply {}->let (head',args)=spine e [] in do
+  Apply {}->let (head',args)=applicationSpine e in do
     n<-arity globals contracts env head'
     if n>length args then Just (n-length args) else Nothing
   _->Nothing
-spine :: Expr -> [Expr] -> (Expr,[Expr])
-spine e args=case exprNode e of
-  Apply fn arg->spine fn (arg:args)
-  Note x->spine x args
-  _->(e,args)
 -- Undeclared globals here are runtime primitives, not caller-owned templates.
 -- Leave their established native lowering intact; do not invent an arity from
 -- their logical type or obstruct layout-dependent vector fusion.
