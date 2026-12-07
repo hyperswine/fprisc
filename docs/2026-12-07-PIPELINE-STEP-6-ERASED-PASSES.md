@@ -62,3 +62,29 @@ the nine `tests/bench/apps` programs.
 - The plan-comparison mode (`tgtTypedCompare`, `FPR_TYPED_LOWER_CHECK=1`)
   and the erased lowering entry (`Codegen.Lower`), which go together:
   the comparison needs both lowerings.
+
+## Retiring the erased scalar-worker generator
+
+The native compiler stopped invoking the erased scalar-worker pass in
+revision 276. Its implementation still shipped in the Haskell library,
+and three test suites invoked it directly. The module, its private
+`$scalar.*` primitives and the worker-signature argument have now been
+removed. Expression lowering uses tagged entry parameters. Product-return
+twins retain their register result convention. Vector kernels still validate
+raw-word callback signatures against projected bodies.
+
+The dedicated WorkersCheck suite went with the retired algorithm. TypedIR
+checks mixed Int/Bool argument order, recursion and Boolean equality through
+ordinary lowering. RawInts independently compares loop versioning with exact
+arithmetic, including exits to bignum arithmetic. KernelIR and CorePipeline
+exercise vector callback admission.
+
+Compared with d5da1687, the macOS ARM64 compiler binary went from 96
+Workers module symbols to zero. All 60 remaining Cabal suites and 32 native
+conformance cases passed. A recursive Bool/Int program returned the exact
+integer 3^45 on both compilers. All 23 AArch64 corpus entries matched byte
+for byte, as did 45 builds across five target configurations. Five cases
+retained the same refusal. The RV64 vector reduction, ARC stress, compile
+budget and QOS sweep passed. Static arena execution passed with 624 heap
+bytes and 448 stack bytes. Lowering either budget by 16 bytes refused
+publication and preserved the previous image and admission receipt.

@@ -91,7 +91,7 @@ prims = M.fromList $
 lowered :: Native.NativeCore -> Program
 lowered core =
   let p = Native.nativeProgram core
-      (ir, refused) = Lower.lowerProgram m2Policy M.empty p p M.empty prims
+      (ir, refused) = Lower.lowerProgram m2Policy p p M.empty prims
   in if null refused then ir else error (show refused)
 
 simplified :: Native.NativeCore -> Program

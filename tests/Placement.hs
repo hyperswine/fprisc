@@ -31,7 +31,7 @@ prog=M.fromList
     ("wide",(["n","a"],CIf (app "==" [v "n",CInt 0]) (v "a")
        (ticked (app "wide" [app "-" [v "n",CInt 1],foldl (\acc i->app "+" [acc,CInt i]) (v "a") [1..1100]]))))]
 
-lower policy=case lowerProgram policy M.empty prog prog M.empty M.empty of
+lower policy=case lowerProgram policy prog prog M.empty M.empty of
   (ir,[])->ir
   (_,failures)->error (show failures)
 ticks f=length [() | b<-fnBlocks f,Instr _ OSafepoint<-bInstrs b]

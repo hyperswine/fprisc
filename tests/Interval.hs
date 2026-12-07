@@ -43,11 +43,11 @@ assumed=M.fromList
       (CIf (app "<" [CVar "i",CInt 50]) (app "*" [CVar "i",CInt 2]) (CInt 7))))),
    ("twiceZero",(["d"],assume (app "!=" [CVar "d",CInt 0]) (CIf (app "!=" [CVar "d",CInt 0]) (CInt 1) (CInt 2)))),
    ("checked",(["i"],CIf (app ">=" [CVar "i",CInt 0]) (CVar "i") (CErr "case: no matching pattern")))]
-assumedLowered=let (ir,failures)=lowerProgram m2Policy M.empty assumed assumed M.empty M.empty
+assumedLowered=let (ir,failures)=lowerProgram m2Policy assumed assumed M.empty M.empty
   in if null failures then ir else error (show failures)
 exact fn=[() | OArithVal {} <- operations fn]++[() | OCmpVal {} <- operations fn]++[() | OEqVal {} <- operations fn]
 unreachables fn=[m | b<-fnBlocks fn,TUnreachable m<-[bTerm b]]
-lowered=let (ir,failures)=lowerProgram m2Policy M.empty prog prog M.empty M.empty
+lowered=let (ir,failures)=lowerProgram m2Policy prog prog M.empty M.empty
   in if null failures then ir else error (show failures)
 on =Options False Nothing True (Just W64) False False
 off=Options False Nothing True Nothing False False

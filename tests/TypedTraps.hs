@@ -49,7 +49,7 @@ main=do
       prog=desugaredCore lowered
       -- Include the closure code emitted by the checked handoff.
       full=evalState (lowerToUntyped plans tops >>= liftFix) initial
-      (ir,_)=Lower.lowerProgram m2Policy M.empty full full M.empty M.empty
+      (ir,_)=Lower.lowerProgram m2Policy full full M.empty M.empty
       answer name args=Eval.ocResult (Eval.evalProgram ir name args)
       int=TC "Int";bool=TC "Bool"
       arrow=TFn int (TFn bool int)

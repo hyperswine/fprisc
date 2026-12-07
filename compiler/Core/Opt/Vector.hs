@@ -29,7 +29,7 @@ import Data.Maybe (isJust)
 data Callbacks = Callbacks
   { callbackSource :: Prog,
     scalarPlans :: M.Map Name (Maybe ([Name],Projected,Bool)),
-    scalarBodies :: Bodies TE }
+    scalarBodies :: Bodies }
 
 callbacksFor :: Prog -> Callbacks
 callbacksFor prog = Callbacks prog plans (ML.map (fmap body) plans)
@@ -162,7 +162,7 @@ checkedCallbackPlan checked fields callbacks@(Callbacks prog _ _) (CallbackKey o
   where scalar = planSpecCaps callbacks op f k
 
 -- A named callback's raw-word kinds come from its checked interface, once
--- the kind checker (KernelKinds.verifyComponent) accepts the body under them.
+-- the kind checker (KernelKinds.verifyProjectedComponent) accepts the body under them.
 -- Nothing is inferred: a callback whose checked interface is incomplete (a
 -- type variable, a boxed position) or whose body cannot be verified has no
 -- raw-word kernel and keeps the ordinary tagged path.

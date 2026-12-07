@@ -39,8 +39,6 @@ import Control.Monad (when)
 import Control.Monad.Except (throwError)
 import Data.List (isPrefixOf)
 import qualified Data.Map.Strict as M
-import Compiler.DataLayout (Kind(..))
-import Workers (ScalarSignatures)
 import Core.Opt.PairReturns (productWorkerWidth)
 import Core.Syntax (ProductMarker(..),productMarker)
 import Core.Syntax (Core (..), Prog, spineOf)
@@ -61,9 +59,7 @@ data Cx = Cx
     cxPolicy :: Policy,
     cxSelf :: Name,
     cxEntry :: BId,
-    cxEntryTys :: [Ty],
-    cxResult :: Ty,
-    cxSigs :: M.Map Name ([Ty], Ty) -- the scalar workers' raw conventions
+    cxResult :: Ty
   }
 
 type Env = M.Map Name (VId, Ty)
@@ -358,8 +354,6 @@ bitOps = M.fromList [(bitName o, o) | o <- [minBound .. maxBound]]
 shiftOps :: M.Map String ShiftOp
 shiftOps = M.fromList [(shiftName o, o) | o <- [minBound .. maxBound]]
 
-workerPrefix :: String
-workerPrefix = "$worker.scalar."
 
 -- runtime/fpr.h: an I64 box is a T_BITS cell of variant 4 (fpr_num64_t)
 i64BoxTid, i64BoxVariant :: Int
@@ -388,9 +382,6 @@ i64Box bits = do
   width <- emit TVal (OBits 64)
   emit TVal (OMake i64BoxTid i64BoxVariant [width, bits])
 
-scalarPrefix :: String
-scalarPrefix = "$scalar."
-
 -- Content-addressed nominal ADTs (Compiler.DataLayout.tidFor: 0x20000000 ..
 -- 0x7EFFFFFF) and the builtin sum types List (2) and Result (3) have
 -- disjoint type IDs from record shapes (0x00010000 .. 0x0FF0FFFF) and
@@ -404,45 +395,36 @@ scalarPrefix = "$scalar."
 isStaticNominalTid :: Int -> Bool
 isStaticNominalTid t = t == 2 || t == 3 || (t >= 0x20000000 && t < 0x7F000000)
 
--- The producer's ordered signatures survive normalization and reuse.
--- Unsupported kinds remain absent, causing explicit worker fallback.
 -- The policy says which profile's entry sequence the IR states; a profile
 -- M2 does not implement refuses every function by name (Codegen.Policy).
 -- `prog` is the whole program the unit was compiled from, for lookups (a
 -- nullary constructor or a callee elided from this unit because a shared
 -- unit emits it is still known);
 -- `emitted` are the functions this unit emits, the ones lowered.
-lowerProgram :: Policy -> ScalarSignatures -> Prog -> Prog -> M.Map String Int -> M.Map String Prim -> (Program, [(Name, Reason)])
-lowerProgram policy workerSigs prog emitted ext hal =
-  let sigs = M.mapMaybe convert workerSigs
-      convert (ps, r) = (,) <$> traverse kindTy ps <*> kindTy r
-      kindTy KI = Just TInt
-      kindTy KB = Just TVal
-      kindTy _ = Nothing
-      results = case validatePolicy policy of
+lowerProgram :: Policy -> Prog -> Prog -> M.Map String Int -> M.Map String Prim -> (Program, [(Name, Reason)])
+lowerProgram policy prog emitted ext hal =
+  let results = case validatePolicy policy of
         Left why -> [(n, Left why) | n <- M.keys emitted]
-        Right () -> [(n, lowerFn policy sigs prog ext hal n def) | (n, def) <- M.toList emitted]
+        Right () -> [(n, lowerFn policy prog ext hal n def) | (n, def) <- M.toList emitted]
    in (M.fromList [(n, f) | (n, Right f) <- results], [(n, r) | (n, Left r) <- results])
 
-lowerFn :: Policy -> M.Map Name ([Ty], Ty) -> Prog -> M.Map String Int -> M.Map String Prim -> Name -> ([Name], Core) -> Either Reason Fn
-lowerFn policy sigs prog ext hal name (params, body) =
-  lowerEntry policy sigs prog ext hal name params (\cx pvs -> lowerTail cx (M.fromList (zip params pvs)) body)
+lowerFn :: Policy -> Prog -> M.Map String Int -> M.Map String Prim -> Name -> ([Name], Core) -> Either Reason Fn
+lowerFn policy prog ext hal name (params, body) =
+  lowerEntry policy prog ext hal name params (\cx pvs -> lowerTail cx (M.fromList (zip params pvs)) body)
 
 -- The entry sequence every lowering shares: the parameters, the entry block,
 -- the policy's headroom check and fuel tick, then the body in tail position.
-lowerEntry :: Policy -> M.Map Name ([Ty], Ty) -> Prog -> M.Map String Int -> M.Map String Prim -> Name -> [Name]
+lowerEntry :: Policy -> Prog -> M.Map String Int -> M.Map String Prim -> Name -> [Name]
            -> (Cx -> [(VId, Ty)] -> L ()) -> Either Reason Fn
-lowerEntry policy sigs prog ext hal name params lowerBody
+lowerEntry policy prog ext hal name params lowerBody
   | Left why <- validatePolicy policy = Left why
   | length params > arityCeiling = Left ("arity above " ++ show arityCeiling ++ " (eight registers and the hart spill cells)")
-  | workerPrefix `isPrefixOf` name, M.notMember name sigs = Left "a scalar worker without representation metadata"
-  | length ptys /= length params = Left "worker representation metadata has the wrong arity"
   | otherwise = placeTicks policy . formSelfLoop policy <$>
       buildFunction policy name (zip params ptys) rty
-        (\entry -> lowerBody (Cx prog ext hal policy name entry ptys rty sigs))
+        (\entry -> lowerBody (Cx prog ext hal policy name entry rty))
   where
-    (ptys, rty0) = M.findWithDefault (map (const TVal) params, TVal) name sigs
-    rty = maybe rty0 TProduct (productWorkerWidth name)
+    ptys = replicate (length params) TVal
+    rty = maybe TVal TProduct (productWorkerWidth name)
 
 -- Private names for product components, inaccessible from source identifiers.
 productField :: Name -> Int -> Name
@@ -452,11 +434,8 @@ productField x i = x ++ "$result" ++ show i
 calleeOf :: Cx -> Name -> Int -> Maybe Callee
 calleeOf cx h n
   | n > arityCeiling = Nothing -- no convention beyond the spill cells; refused as an over-saturated application
-  | workerPrefix `isPrefixOf` h, M.notMember h (cxSigs cx) = Nothing
-  | Just (pts, _) <- M.lookup h (cxSigs cx), length pts /= n = Nothing
   | Just (ps, _) <- M.lookup h (cxProg cx), length ps == n =
-      let (pts, r) = M.findWithDefault (map (const TVal) ps, TVal) h (cxSigs cx)
-       in Just (Callee h Local pts (maybe r TProduct (productWorkerWidth h)))
+      Just (Callee h Local (replicate n TVal) (maybe TVal TProduct (productWorkerWidth h)))
   -- Ownership lowering introduces a closed set of consuming C adapters.
   -- Local source definitions still win; these calls have runtime costs,
   -- and never become generated-code fuel boundaries.
@@ -467,7 +446,7 @@ calleeOf cx h n
   | Just a <- M.lookup h (cxExt cx), a == n = Just (Callee h Imported (replicate n TVal) (maybe TVal TProduct (productWorkerWidth h)))
   -- a primitive with a direct C entry: `fpr_prim_fn_<name>` for a core
   -- primitive and `fpr_g_<name>_call<n>` for a declared HAL/foreign one;
-  -- the names lowered inline ($arc.*, $scalar.*, the integer operators)
+  -- the names lowered inline ($arc.*, the integer operators)
   -- are not calls and stay refused here
   | M.notMember h (cxProg cx), Just (Prim a (Just sym) _) <- M.lookup h (cxHal cx), a == n, kernelPrefix `isPrefixOf` h = Just (Callee h (Generated sym) (replicate n TVal) TVal)
   -- Private indexed accesses are checked C entries in the manual builtin
@@ -489,11 +468,11 @@ foreignName h = not (any (`isPrefixOf` h) expanded) && h `notElem` inlined
   where
     -- the families lowered in place or routed elsewhere (their slow
     -- paths and guards are generated code, not a C call):
-    -- the builtin adapters, the scalar workers' raw forms, the indexed
+    -- the builtin adapters, the indexed
     -- memory forms, link-time symbols and the inlined entry tick. F64/F32 use the declared runtime V ABI, not raw FP registers.
     -- A `$`-name outside them ($receiveLoop, $vec.at/get/len)
     -- is a direct C entry
-    expanded = ["$arc.", "$scalar.", "$mem.", "$sym.", "$trmc.", entryTickName]
+    expanded = ["$arc.", "$mem.", "$sym.", "$trmc.", entryTickName]
     -- the plain names lowered in place (arithOps, cmpOps, bitOps, shiftOps, the string primitives, deprecated int bounds)
     inlined = ["+", "-", "*", "/", "<", ">", "<=", ">=", "==", "!=", "charAt", "strlen", "intMin", "intMax", "band", "bor", "bxor", "BITSHIFTL", "BITSHIFTR"]
 
@@ -816,7 +795,7 @@ tailCall :: Cx -> Callee -> [(VId,Ty)] -> L ()
 tailCall cx c as =
   if calleeName c == cxSelf cx
     then do
-      as' <- mapM (uncurry coerce) (zip as (cxEntryTys cx))
+      as' <- mapM asVal as
       close (TBr (cxEntry cx) as')
     else do
       when (calleeResult c /= cxResult cx) $ refuse ("a tail call to " ++ calleeName c ++ " answers " ++ show (calleeResult c) ++ ", this function " ++ show (cxResult cx))
@@ -892,7 +871,7 @@ lowerGlobal cx x
     -- a function value is its static PAP (`la a0, fpr_obj_<x>`); a private
     -- worker has none (Codegen.objFor)
     | M.member x (cxProg cx) || M.member x (cxExt cx) =
-        if workerPrefix `isPrefixOf` x || "$worker." `isPrefixOf` x
+        if "$worker." `isPrefixOf` x
           then refuse ("the function value of the private worker `" ++ x ++ "`")
           else (\v -> (v, TVal)) <$> emit TVal (OFunValue x)
     -- a core primitive's object or a declared HAL contract (`la a0,
@@ -965,10 +944,6 @@ applicationValue cx env headExpr arguments = case form env headExpr of
           r <- asVal root
           v <- emit TVal (OReuse tid variant r fields)
           pure (v,TVal)
-      | workerPrefix `isPrefixOf` h, M.notMember h (cxSigs cx) ->
-          refuse ("call to scalar worker `" ++ h ++ "` without representation metadata")
-      | Just (pts, _) <- M.lookup h (cxSigs cx), length pts /= length arguments ->
-          refuse ("call to scalar worker `" ++ h ++ "` whose representation metadata has the wrong arity")
       | Just access<-vectorAccessOf cx env h arguments->snd <$> lowerVector cx env access
       | Just (callee, index, cell, stored) <- nodeAccess cx env h arguments -> lowerNode cx env callee index cell stored
       | Just (op,callee)<-scalarVectorCall cx env h (length arguments)->do
@@ -1156,15 +1131,6 @@ applicationValue cx env headExpr arguments = case form env headExpr of
           let (lo, hi) = intBounds (policyWidth (cxPolicy cx))
           v <- emit TInt (OConstInt (if h == "intMin" then lo else hi))
           pure (v, TInt)
-      -- the raw forms of the scalar workers
-      | isPrim cx env h, h == scalarPrefix ++ "unbox", [a] <- arguments -> value a >>= asInt >>= \v -> pure (v, TInt)
-      | isPrim cx env h, h == scalarPrefix ++ "box", [a] <- arguments -> value a >>= asVal >>= \v -> pure (v, TVal)
-      | isPrim cx env h, h == scalarPrefix ++ "isInt", [a] <- arguments -> do
-          x <- value a >>= asVal
-          p <- emit TPred (OIsInt x)
-          pure (p, TPred)
-      | isPrim cx env h, scalarPrefix `isPrefixOf` h, Just o <- M.lookup (drop (length scalarPrefix) h) arithOps, [a, b] <- arguments -> arith o a b
-      | isPrim cx env h, scalarPrefix `isPrefixOf` h, Just o <- M.lookup (drop (length scalarPrefix) h) cmpOps, [a, b] <- arguments -> compare' o a b
       -- an inlined callee's entry safepoint (Inline.hs); its value is Unit
       | h == entryTickName, [_] <- arguments -> mapM_ emitDo (fuelTick (cxPolicy cx)) >> nullaryValue 0 0
       -- TRMC tail link store (Core.Typed.Trmc): overwrite field 1 of a uniquely owned Cons cell
@@ -1206,12 +1172,3 @@ applicationValue cx env headExpr arguments = case form env headExpr of
     shapes = map (form env) arguments
     evaluated = map (emitValue cx env) arguments
     boxedFloat width bits = (\x -> (x,TVal)) <$> emit TVal (OBoxedFloat width (bits `mod` (2 ^ widthBits width)))
-    arith o a b = do
-      x <- value a >>= asInt
-      y <- value b >>= asInt
-      v <- emit TInt (OArith o x y)
-      pure (v, TInt)
-    compare' o a b = do
-      ra <- value a
-      rb <- value b
-      compareValues o ra rb

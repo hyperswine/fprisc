@@ -88,7 +88,7 @@ checkVectorReads compile=do
          -- the name a read of a Vector Int carries (Core.VectorRead.peekNameAs)
          ("$vec.at.int",(["i","v"],CApp (CApp (CVar "+") (CVar "i")) (CVar "v")))]
       evaluate fn=let p=M.insert "shadow" (erase fn) primitives
-                      (ir,refused)=Lower.lowerProgram m2Policy M.empty p p M.empty M.empty
+                      (ir,refused)=Lower.lowerProgram m2Policy p p M.empty M.empty
                   in if null refused then E.evalProgram ir "shadow" [E.RInt 100] else error (show refused)
       expected=Right (E.RObj 4 0 [E.RInt 107,E.RInt 100])
   check "shadowing reuses the old handle, independently evaluated"

@@ -36,7 +36,7 @@ erased closed=evalState (do
   root<-erase (closedRoot closed)
   codes<-mapM (\code->do value<-erase (T.codeAsFunction code);let T.CodeId name=T.codeId code in pure (name,value)) (M.elems (closedCode closed))
   pure (M.insert (T.functionName (closedRoot closed)) root (M.fromList codes))) initial
-answer prog name args=let (ir,_)=Lower.lowerProgram m2Policy M.empty prog prog M.empty M.empty
+answer prog name args=let (ir,_)=Lower.lowerProgram m2Policy prog prog M.empty M.empty
                      in Eval.ocResult (Eval.evalProgram ir name args)
 
 main=do
@@ -183,7 +183,7 @@ main=do
       patternInput=close (T.Function "pattern" [] patternBody)
       patternOutput=callbackClosed (right (specializeCallbacks SpecializeCallbacks (Namespace "test") types (M.singleton "probe" 0) patternInput))
       probeCalls closed=let program=M.insert "probe" ([],CInt 9) (erased closed)
-                            (ir,_)=Lower.lowerProgram m2Policy M.empty program program M.empty M.empty
+                            (ir,_)=Lower.lowerProgram m2Policy program program M.empty M.empty
                         in length [() | Eval.EvCall "probe" _<-Eval.ocEvents (Eval.evalProgram ir "pattern" [])]
   check "pattern aliases do not replay the effects of a stored partial application"
     (probeCalls patternInput==1 && probeCalls patternOutput==1)

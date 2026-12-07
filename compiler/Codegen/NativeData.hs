@@ -8,9 +8,8 @@ import Codegen.IR (Width(..),Name)
 import Codegen.Target.Common (ObjectFormat, dataSyntax, mangleName,SymbolPolicy,publicSymbols,visibilityFor,visibilityLines,WeakSpelling(..))
 import Core.Syntax (Core(..),Prog)
 import Modules (ModExport(..))
-import Workers (internalWorker)
 import Control.Monad.State.Strict
-import Data.List (intercalate)
+import Data.List (intercalate,isPrefixOf)
 import Data.Bits (shiftR,(.&.))
 import Data.Char (ord)
 import qualified Data.Map.Strict as M
@@ -33,7 +32,7 @@ emitStaticDataWithLayout fmt width arc weak exports symbols layoutRef emitted re
   where
     dir = if width==W32 then ".word" else ".quad"
     object (n,(ps,_))
-      | null ps || internalWorker n = []
+      | null ps || "$worker." `isPrefixOf` n = []
       | otherwise =
           ["    .section .rodata.fpr_obj_"++mangleName n++",\"a\",@progbits" | arc]
           ++ ["# static-pap: "++n,"    .balign 8"]

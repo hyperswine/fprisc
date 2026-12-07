@@ -27,7 +27,7 @@ prog=M.fromList
      (app "over" [app "+" [v "i",CInt 1],v "limit"]))),
    ("fib",(["n"],CIf (app "<" [v "n",CInt 2]) (v "n")
      (app "+" [app "fib" [app "-" [v "n",CInt 1]],app "fib" [app "-" [v "n",CInt 2]]])))]
-lower policy=case lowerProgram policy M.empty prog prog M.empty M.empty of
+lower policy=case lowerProgram policy prog prog M.empty M.empty of
   (ir,[])->ir
   (_,failures)->error (show failures)
 -- Stack probes are resource checks: the existing machine loop already

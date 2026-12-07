@@ -216,7 +216,7 @@ checkInlining compile=do
   check "imported code has the original result" (E.ocResult (E.evalProgram (lower (projection changed)) "client" [E.RInt 7])==Right (E.RInt 31))
   putStrLn "Typed inlining: checked instantiation, strict arguments/traps, fuel, fresh identities, polymorphic captures, hygiene and imported code homes passed"
   where
-    lower p=let (ir,refused)=Lower.lowerProgram m2Policy M.empty p p M.empty M.empty
+    lower p=let (ir,refused)=Lower.lowerProgram m2Policy p p M.empty M.empty
             in if null refused then ir else error (show refused)
     safepoint (E.EvSafepoint _)=True
     safepoint _=False

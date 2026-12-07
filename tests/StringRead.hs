@@ -24,7 +24,7 @@ source=M.fromList [("Length",(["s"],app "strlen" [CVar "s"])),
                    ("At",(["s","i"],app "charAt" [CVar "s",CVar "i"]))]
 operations fn=[op | b<-fnBlocks fn,Instr _ op<-bInstrs b]
 memory fn=any (\op->case op of OLoad {}->True;OLoadByte {}->True;_->False) (operations fn)
-lower policy whole emitted entries=let (ir,failures)=lowerProgram policy M.empty whole emitted M.empty entries
+lower policy whole emitted entries=let (ir,failures)=lowerProgram policy whole emitted M.empty entries
   in if null failures then ir else error (show failures)
 
 main=do

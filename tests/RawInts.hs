@@ -79,7 +79,7 @@ list :: [Integer] -> RV
 list=foldr (\x r->RObj listTid 1 [RInt x,r]) (RObj listTid 0 [])
 
 lowered :: Program
-lowered=let (ir,failures)=lowerProgram m2Policy M.empty prog prog M.empty M.empty
+lowered=let (ir,failures)=lowerProgram m2Policy prog prog M.empty M.empty
   in if null failures then ir else error (show failures)
 
 on, off :: Options
@@ -161,7 +161,7 @@ main=do
   -- pair 26: the division by 3 is raw with no fit test (no test point to
   -- split, though the first comparison's predicate is live across it), both
   -- band are raw OBit, and the division moves under the first test's branch
-  let (boolIr,boolFail)=lowerProgram m2Policy M.empty boolProg boolProg M.empty bitHal
+  let (boolIr,boolFail)=lowerProgram m2Policy boolProg boolProg M.empty bitHal
       boolFast=fst (either error id (simplifyProgramWith on boolIr))
       bp=boolFast M.! "boolpred"
   check "boolpred lowers" (null boolFail && verifyProgramWidth W64 boolFast==Right ())

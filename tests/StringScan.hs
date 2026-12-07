@@ -40,7 +40,7 @@ twoLatches stride = (["s","i","n","acc"],
   where recur step=app "scan" [CVar "s",app "+" [CVar "i",CInt step],CVar "n",
                                app "+" [CVar "acc",app "charAt" [CVar "s",CVar "i"]]]
 policy=m2Policy {polEarlyLoops=True}
-lower p body=let src=M.singleton "scan" body;(ir,failures)=lowerProgram p M.empty src src M.empty hal
+lower p body=let src=M.singleton "scan" body;(ir,failures)=lowerProgram p src src M.empty hal
              in if null failures then ir else error (show failures)
 simplify p = fst . right . simplifyProgramWith (policyOptions p)
 ops fn=[o | b<-fnBlocks fn,Instr _ o<-bInstrs b]

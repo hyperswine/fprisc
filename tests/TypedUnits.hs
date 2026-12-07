@@ -37,7 +37,7 @@ main=do
       own=evalState (lowerCheckedUnit unit >>= liftFix) initial
       provider=evalState (lowerCheckedUnit (right (selectCheckedUnit plans (S.singleton "provider"))) >>= liftFix) initial
       allCode=M.union own provider
-      (ir,_)=Lower.lowerProgram m2Policy M.empty allCode allCode M.empty M.empty
+      (ir,_)=Lower.lowerProgram m2Policy allCode allCode M.empty M.empty
   check "unit owns exactly the requested definitions" (checkedUnitNames unit==names)
   check "unit has the authoritative elaborated clauses"
     (show (checkedUnitTops unit)==show [t | t@(TBind n _ _ _)<-resolved,n `S.member` names])

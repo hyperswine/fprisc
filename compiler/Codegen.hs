@@ -46,7 +46,6 @@ import Codegen.Verify (verifySummariesWidth)
 import Codegen.Dump (dumpFn)
 import Codegen.Eval (Outcome (..), Failure (..), Event (..), RV (..), evalProgramWidth)
 import Compiler.DataLayout (Kind(..))
-import Workers (ScalarSignatures, scalarPrimitives)
 
 import Core.Syntax (Core (..), Prog, freeVars)
 import Core.Syntax (productMarker)
@@ -87,7 +86,7 @@ data Target = Target
     tgtSimd :: Bool, -- A64 NEON/x64 SSE2, scalar fallback/tails remain available
     tgtFusion :: Bool, -- differential switch for pipeline passes
     tgtFloatInline :: Bool, -- F64 fast paths; false keeps the C primitives for differential checks
-    tgtScalarFast :: Bool, -- normalize Core and enable private scalar workers
+    tgtScalarFast :: Bool, -- enable literal normalization with reuse
     tgtIndexedMemory :: Bool, -- fuse private manual Addr.add/access/release
     tgtPipelineInline :: Bool,
     tgtReuse :: Bool,
@@ -209,7 +208,7 @@ externals ext prog = S.toList (S.fromList (concat [go (S.fromList ps) b [] | (_,
     -- `env` is a Set and the result an accumulator: a list env made every
     -- variable test cost the number of lets above it (a 16000-let body
     -- spent a quarter of its compile here)
-    prims = S.fromList (corePrims ++ map fst scalarPrimitives)
+    prims = S.fromList corePrims
     go env e acc = case e of
       CVar n
         | S.member n env || M.member n prog || M.member n ext || S.member n prims -> acc
@@ -286,8 +285,8 @@ x64Tune nm
 
 type KernelInventory = WriterT ([(String,SpecPlan,Int)],[String]) (Cache.State PlanCache)
 
-nativeSelect :: Maybe (M.Map String FunctionBuilder) -> S.Set String -> Target -> Bool -> NativeMode -> ProductParameters -> ScalarSignatures -> M.Map String Int -> SymbolPolicy -> Callbacks -> Prog -> ([(String, SpecPlan)], M.Map String NativeFn, [(String, String)], [String], [Heap.Equation], TypedUse, LoweredIR)
-nativeSelect plans placed tgt spec nm products sigs ext exps callbacks emitted =
+nativeSelect :: Maybe (M.Map String FunctionBuilder) -> S.Set String -> Target -> Bool -> NativeMode -> ProductParameters -> M.Map String Int -> SymbolPolicy -> Callbacks -> Prog -> ([(String, SpecPlan)], M.Map String NativeFn, [(String, String)], [String], [Heap.Equation], TypedUse, LoweredIR)
+nativeSelect plans placed tgt spec nm products ext exps callbacks emitted =
   (\(a,b,c,d,e) -> (a,b,c,declineNotes ++ d,e,typedUse,loweredIR)) $ case verifySummariesWidth (policyWidth (tgtPolicy tgt)) initialFacts >> verifySummariesWidth (policyWidth (tgtPolicy tgt)) finalFacts of
     Left err -> error ("typed-ir: " ++ err)
     Right () -> case nmBackend nm of
@@ -360,7 +359,7 @@ nativeSelect plans placed tgt spec nm products sigs ext exps callbacks emitted =
     -- representation selection) or an IR test's, lowered by the shared
     -- emission core.
     prog = callbackSource callbacks
-    lowerCore defs = lowerProgram (tgtPolicy tgt) sigs lookupProg defs ext (M.union kernelPrims (foreignEntries tgt))
+    lowerCore defs = lowerProgram (tgtPolicy tgt) lookupProg defs ext (M.union kernelPrims (foreignEntries tgt))
     checkedBodies = Cache.evalState (M.traverseWithKey build (M.restrictKeys (fromMaybe M.empty plans) (M.keysSet emitted))) M.empty
     build n make = case make (planRewrites tgt) of
       Left why -> error ("typed-ir: " ++ n ++ ": " ++ why)
@@ -509,13 +508,11 @@ emitWithStackAdapters adapters typed placed products checked imports tgt rvv spe
       -- the let normalization and string building it made are the typed
       -- plan's own rewrites (planRewrites).
       prog = prog0
-      -- (the erased optimizer made scalar workers once; none are left)
-      workerSigs = M.empty
       emitted = M.withoutKeys prog elide
       nm = fromMaybe (error "typed-ir: no native backend selected") (tgtNative tgt)
       context=callbacksFor (prog `M.union` imports)
       -- checked callback kinds for the vector planner (P2 bridge slice 5)
-      (requests,nativeFns,failures,notes,heapFacts,typedUse,loweredIR) = nativeSelect typed placed tgt spec nm products workerSigs ext symbols context emitted
+      (requests,nativeFns,failures,notes,heapFacts,typedUse,loweredIR) = nativeSelect typed placed tgt spec nm products ext symbols context emitted
       (kernels,kernelFailures,kernelNotes) = emitSpecs tgt rvv ext symbols context typed (irFunctions loweredIR) requests
       allFns = M.elems nativeFns ++ kernels
       strings = M.elems (M.fromList [(stringLabel str,str) | nf <- allFns,str <- nfStrings nf])

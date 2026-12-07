@@ -1,17 +1,13 @@
 import ExportPlans (checkExports)
 import Core.Syntax
 import Core.Opt.Pipeline
-import Core.Opt.ProductParameters (emptyProductParameters, withCheckedKinds)
 import Core.Opt.PairReturns (productWorkerWidth)
 import qualified Control.Monad.State.Lazy as Cache
 import Core.Opt.Vector (callbacksFor, vecSpec, vectorPlanner, pipelinePlan)
 import Core.Opt.Vector.Plan
 import Core.Primitives
 import Compiler.DataLayout (Kind(..))
-import Control.Monad (unless, forM_)
-import Control.Exception (ErrorCall(..), evaluate, try)
-import Workers (Agreement(..), scalarWorkersWith)
-import Data.List (isInfixOf)
+import Control.Monad (unless)
 import qualified Data.Map.Strict as M
 import qualified Data.Set as S
 import qualified Data.ByteString.Lazy as B
@@ -28,8 +24,6 @@ none = OptimizationOptions False False
 
 main = do
   checkExports
-  -- The scalar worker of a checked Int loop (Workers, as the signature
-  -- bridge reads it; the erased pipeline no longer makes it).
   let v=CVar
       sumBody=CIf (app "==" [v "n",CInt 0]) (v "a")
         (app "sum" [app "-" [v "n",CInt 1],app "+" [v "a",v "n"]])
@@ -39,34 +33,6 @@ main = do
       worker="$worker.scalar.sum"
   check "the erased pipeline makes no scalar worker" (M.notMember worker (optimizedProgram result))
   check "public entry retained" (fst (optimizedProgram result M.! "sum")==["n","a"])
-  -- Signature bridge: checked kinds are the only source of worker signatures
-  let bridge ck prog=scalarWorkersWith (M.fromList ck) prog
-      counts (_,_,a)=agreed a
-      sigsOf (_,s,_)=s
-      intSum=[("sum",([Just KI,Just KI],Just KI))]
-  check "bridge: checked Int signature is the authority" (counts (bridge intSum source)==1)
-  check "bridge: the checked signature is the worker signature" (M.lookup worker (sigsOf (bridge intSum source))==Just ([KI,KI],KI))
-  let noWorker ck=counts (bridge ck source)==0 && M.null (sigsOf (bridge ck source))
-  check "bridge: a non-raw checked parameter has no worker" (noWorker [("sum",([Nothing,Just KI],Just KI))])
-  check "bridge: no checked interface has no worker" (noWorker [])
-  check "bridge: an arity mismatch has no worker" (noWorker [("sum",([Just KI],Just KI))])
-  conflict <- try (evaluate (agreed (let (_,_,a)=bridge [("sum",([Just KB,Just KI],Just KI))] source in a)))
-  check "bridge: checked kinds the body contradicts stop the compile (sum)" (case conflict of
-    Left (ErrorCall msg) -> "signature bridge" `isInfixOf` msg
-    Right _ -> False)
-  -- n is returned and passed along but never constrained: the checked Int
-  -- signature admits it once the body is verified under it.
-  let carryBody=CIf (app "==" [v "k",CInt 0]) (v "n") (app "carry" [v "n",app "-" [v "k",CInt 1]])
-      carry=M.singleton "carry" (["n","k"],carryBody)
-      carried=bridge [("carry",([Just KI,Just KI],Just KI))] carry
-  check "bridge: a pass-through component is counted" (counts carried==1)
-  check "bridge: a checked-only component gets its worker" (M.lookup "$worker.scalar.carry" (sigsOf carried)==Just ([KI,KI],KI))
-  check "bridge: a pass-through Bool is admitted" (counts (bridge [("carry",([Just KB,Just KI],Just KB))] carry)==1)
-  -- n is returned, so a checked Int result with a Bool n cannot be verified
-  unverified <- try (evaluate (agreed (let (_,_,a)=bridge [("carry",([Just KB,Just KI],Just KI))] carry in a)))
-  check "bridge: checked kinds the body contradicts stop the compile" (case unverified of
-    Left (ErrorCall msg) -> "cannot be verified" `isInfixOf` msg
-    Right _ -> False)
   check "named pass order" (map passName (optimizationReports result)==
     [NormalizeForReuse,BuildStrings])
   check "pass activation" (map passEnabled (optimizationReports result)==[True,True])

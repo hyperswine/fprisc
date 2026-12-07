@@ -1,4 +1,4 @@
-module Core.Primitives (corePrims, primArities, scalarPrimitives, uPrims, fPrimsOf, fPrims, FloatWidth(..), floatWidthName,entryTickName) where
+module Core.Primitives (corePrims, primArities, uPrims, fPrimsOf, fPrims, FloatWidth(..), floatWidthName,entryTickName) where
 
 -- Compatibility spelling at the erasure boundary; typed Core uses EntryTick.
 entryTickName :: String
@@ -9,16 +9,12 @@ floatWidthName :: FloatWidth -> String
 floatWidthName Float32 = "32"
 floatWidthName Float64 = "64"
 
-scalarPrimitives :: [(String,Int)]
-scalarPrimitives = [("$scalar."++op,2) | op <- uPrims] ++
-                   [("$scalar.unbox",1),("$scalar.box",1),("$scalar.isInt",1)]
-
 corePrims :: [String]
 corePrims = ["+", "-", "*", "/", "==", "!=", "<", ">", "<=", ">=", "strcat", "str", "error", "print", "String.len", "!"]
 
 
 primArities :: [(String, Int)]
-primArities = scalarPrimitives ++
+primArities =
   [ ("+", 2), ("-", 2), ("*", 2), ("/", 2),
     ("==", 2), ("!=", 2), ("<", 2), (">", 2), ("<=", 2), (">=", 2),
     ("strcat", 2), ("str", 1), ("error", 1),

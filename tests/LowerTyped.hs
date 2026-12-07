@@ -101,7 +101,7 @@ lowerings fn erased0 =
       erased = normIn (S.fromList params) erased0
       params = map binderName (functionParameters fn)
       prog = M.singleton name (params, erased)
-      e = Lower.lowerFn m2Policy M.empty prog M.empty M.empty name (params, erased)
+      e = Lower.lowerFn m2Policy prog M.empty M.empty name (params, erased)
       t = Typed.lowerFn Typed.allRewrites m2Policy layout prog M.empty M.empty fn
    in (show <$> e, show <$> t)
 
@@ -191,7 +191,7 @@ main = do
       litErased = app "Cons" [CVar "x", app "Cons" [CInt 1, CVar "Nil"]]
       built = Function "lit" [lx] (ex listT (ListBuilder (binderId lx) (binderId lx) (ex listT (ListValue [local lx, int 1]))))
       listProg = M.fromList [("lit", (["x"], litErased)), ("Cons", (["h", "t"], CMk 3 1 [CVar "h", CVar "t"])), ("Nil", ([], CMk 3 0 []))]
-      erasedLit = Lower.lowerFn m2Policy M.empty listProg M.empty M.empty "lit" (["x"], litErased)
+      erasedLit = Lower.lowerFn m2Policy listProg M.empty M.empty "lit" (["x"], litErased)
       typedOfList fn = Typed.lowerFn Typed.allRewrites m2Policy layout listProg M.empty M.empty fn
       sameFn x y = case (x, y) of (Right x', Right y') -> x' {I.fnSourceParams = []} == y' {I.fnSourceParams = []}; _ -> False
   check ("a list literal agrees (slice 3f): " ++ show (erasedLit, typedOfList lit)) (sameFn erasedLit (typedOfList lit))
@@ -208,7 +208,7 @@ main = do
       regionProg = M.fromList [("caller", (["n"], callerErased)), ("g", (["n"], CVar "n"))]
       -- the hooks are HAL primitives in a compile (tgtHal), as here
       hal = foreignEntries rv64 {tgtHal = M.fromList [("$callPend", 1), ("$callLeave", 2)]}
-      erasedCaller = Lower.lowerFn m2Policy M.empty regionProg M.empty hal "caller" (["n"], callerErased)
+      erasedCaller = Lower.lowerFn m2Policy regionProg M.empty hal "caller" (["n"], callerErased)
       typedCaller = Typed.lowerFn Typed.allRewrites m2Policy layout regionProg M.empty hal caller
   check ("a call region agrees: " ++ show (erasedCaller, typedCaller))
     (case (erasedCaller, typedCaller) of (Right a, Right b) -> a {I.fnSourceParams = []} == b {I.fnSourceParams = []}; _ -> False)
@@ -224,7 +224,7 @@ main = do
       mask = Function "mask" [x] maskBody
       maskErased = app "band" [CVar "x", app "+" [CInt 1, CInt 1]]
       maskProg = M.singleton "mask" (["x"], maskErased)
-      erasedMask = Lower.lowerFn m2Policy M.empty maskProg M.empty bitHal "mask" (["x"], maskErased)
+      erasedMask = Lower.lowerFn m2Policy maskProg M.empty bitHal "mask" (["x"], maskErased)
       typedMask = Typed.lowerFn Typed.allRewrites m2Policy layout maskProg M.empty bitHal mask
   check ("a delegated primitive with a substituted literal agrees: " ++ show (erasedMask, typedMask))
     (case (erasedMask, typedMask) of (Right a, Right b) -> a {I.fnSourceParams = []} == b {I.fnSourceParams = []}; _ -> False)
@@ -247,7 +247,7 @@ main = do
   -- keeps the literal let in the erased Core: the plan keeps it too
   let keptErased = CLet "k" (CInt 1) (app "band" [CVar "x", app "+" [CVar "k", CInt 1]])
       keptProg = M.singleton "mask" (["x"], keptErased)
-      erasedKept = Lower.lowerFn m2Policy M.empty keptProg M.empty bitHal "mask" (["x"], keptErased)
+      erasedKept = Lower.lowerFn m2Policy keptProg M.empty bitHal "mask" (["x"], keptErased)
       typedKept = Typed.lowerFn Typed.noRewrites m2Policy layout keptProg M.empty bitHal mask
   check ("without normalization the literal let is kept: " ++ show (erasedKept, typedKept))
     (case (erasedKept, typedKept) of (Right a, Right b) -> a {I.fnSourceParams = []} == b {I.fnSourceParams = []}; _ -> False)
@@ -276,7 +276,7 @@ main = do
         (CLet "a" (CProj 0 (CVar "s")) (CLet "b" (CProj 1 (CVar "s")) (CMk 9 0 [CVar "b", CVar "a"])))
         (CErr "case: no matching pattern; arms were [Pair a b]"))
       swapProg = M.singleton "swap" (["p"], swapErased)
-      erasedSwap = Lower.lowerFn m2Policy M.empty swapProg M.empty M.empty "swap" (["p"], swapErased)
+      erasedSwap = Lower.lowerFn m2Policy swapProg M.empty M.empty "swap" (["p"], swapErased)
       typedSwap = Typed.lowerFn Typed.allRewrites m2Policy pairLayout swapProg M.empty M.empty swap
   check ("a constructor match and value agree: " ++ show (erasedSwap, typedSwap))
     (case (erasedSwap, typedSwap) of (Right x', Right y') -> x' {I.fnSourceParams = []} == y' {I.fnSourceParams = []}; _ -> False)
@@ -298,7 +298,7 @@ main = do
         (CLet "element" (CVar "read") (CLet "nextHandle" (CVar "saved") (CVar "element"))))
   let readProg = M.singleton "readVector" (["handle"], readCore)
       hal = M.insert "$vec.at.int" (Lower.Prim 2 (Just "fpr_g_vec_at") Nothing) (foreignEntries rv64)
-      readErased = Lower.lowerFn m2Policy M.empty readProg M.empty hal "readVector" (["handle"],normIn (S.singleton "handle") readCore)
+      readErased = Lower.lowerFn m2Policy readProg M.empty hal "readVector" (["handle"],normIn (S.singleton "handle") readCore)
       readTyped = Typed.lowerFn Typed.allRewrites m2Policy layout readProg M.empty hal readFn
   check ("pair-free vector access agrees and preserves the read: " ++ show (readErased,readTyped))
     (case (readErased,readTyped) of (Right a,Right b) -> a == b; _ -> False)
@@ -380,7 +380,7 @@ main = do
       recvThunkRf = R.Function "$recv.thunk" "recv" "recv" (dummySrc "recv") [R.ControlParameter cState, R.ControlParameter cTick] (R.ReceiveStep tInt)
         (R.ReceiveThunk cState cTick [R.LiveSlot n 0] (R.Value (local n))) M.empty []
       regionAgrees name rf =
-        let e = Lower.lowerFn m2Policy M.empty rProg M.empty rHal name (rProg M.! name)
+        let e = Lower.lowerFn m2Policy rProg M.empty rHal name (rProg M.! name)
             t = Typed.lowerRegionFn Typed.allRewrites m2Policy layout rProg M.empty rHal rf
          in sameFn e t
   check "LoopEntry region lowering agrees" (regionAgrees "loop" loopEntryRf)
@@ -446,7 +446,7 @@ main = do
         prepared <- Typed.prepareFn m2Policy layout kernelProg M.empty scale Typed.allRewrites
         let visit bound e = Identity (fmap (\(name,args) -> (pure name,args)) (choose bound e))
         Typed.lowerPrepared (runIdentity (Typed.visitKernels visit prepared)) kernelHal
-      reference = Lower.lowerFn m2Policy M.empty kernelProg M.empty kernelHal "scale" (["v"], erased)
+      reference = Lower.lowerFn m2Policy kernelProg M.empty kernelHal "scale" (["v"], erased)
       agrees (Right a) (Right b) = show a == show b
       agrees _ _ = False
   check "kernel sites: both nested calls agree with independent lowering" (agrees (withSites sites) reference)

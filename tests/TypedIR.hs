@@ -16,9 +16,6 @@ import Control.Monad (unless, forM_)
 import Data.List (isInfixOf)
 import qualified Data.Map.Strict as M
 import FPRISC (Core (..))
-import Workers (workerizeWithProducts)
-import Core.Opt.ProductParameters (emptyProductParameters, withCheckedKinds)
-import Compiler.DataLayout (Kind(..))
 
 check :: String -> Bool -> IO ()
 check name yes = unless yes (error ("FAIL: " ++ name))
@@ -90,21 +87,21 @@ main = do
     && either (const True) (const False) (validatePolicy builtin64 {polFuel=True})
     && either (const True) (const False) (validatePolicy builtin64 {polStackCheck=StackCheckEveryEntry}))
   check "hosted policies cannot omit stack-growth checks" (all (either (const True) (const False) . validatePolicy) [m2Policy {polProfile=p,polStackCheck=StackStatic} | p<-[HostedBase,QosApp,Rv32]])
-  case lowerFn builtin64 M.empty M.empty M.empty M.empty "bare" (["x"],CVar "x") of
+  case lowerFn builtin64 M.empty M.empty M.empty "bare" (["x"],CVar "x") of
     Right f -> check "builtin lowering adds no hosted stack/fuel obligations" (all (null . bInstrs) (fnBlocks f))
     Left msg -> error msg
   let rv32 = m2Policy {polProfile=Rv32,polFloatInline=False}
       float64 = CApp (CApp (CVar "f64frombits") (CInt 4293918720)) (CInt 7)
       float32 = CApp (CVar "f32frombits") (CInt 4294967295)
   forM_ [("boxed64",float64,W64,18442240474082181127),("boxed32",float32,W32,4294967295)] $ \(name,body,width,bits) ->
-    case lowerFn rv32 M.empty M.empty M.empty M.empty name ([],body) of
+    case lowerFn rv32 M.empty M.empty M.empty name ([],body) of
       Left why -> error why
       Right fn -> do
         check "RV32 float payload is not lowered through a tagged Int" (OBoxedFloat width bits `elem` [op | b<-fnBlocks fn, Instr _ op<-bInstrs b])
         check "boxed float representation is width-specific" (verifyProgramWidth W32 (M.singleton name fn)==Right () && either (const True) (const False) (verifyProgramWidth W64 (M.singleton name fn)))
   check "boxed float verifier rejects payload truncation" (all (either (const True) (const False) . opSignature (const (Right TVal))) [OBoxedFloat W32 (-1),OBoxedFloat W32 4294967296,OBoxedFloat W64 18446744073709551616])
   let shadow = M.singleton "f32frombits" (["bits"],CVar "bits")
-  case lowerFn rv32 M.empty shadow M.empty M.empty "shadow" ([],CApp (CVar "f32frombits") (CInt 37)) of
+  case lowerFn rv32 shadow M.empty M.empty "shadow" ([],CApp (CVar "f32frombits") (CInt 37)) of
     Left why -> error why
     Right fn -> check "float literal recognition respects primitive shadowing" (all (\op -> case op of OBoxedFloat {} -> False; _ -> True) [op | b<-fnBlocks fn, Instr _ op<-bInstrs b])
   -- SIMD pair bodies: one checked Int + or -, or an F64 tree, with captures,
@@ -220,11 +217,11 @@ main = do
   putStrLn "Typed IR verifier: a well-formed function accepted, 24 malformations refused by name PASS"
   -- the lowering of the generator's shapes
   let prog = M.fromList [("fib", fibCore), ("sum", sumCore), ("addovf", addCore)]
-      (lowered, failures) = lowerProgram m2Policy M.empty prog prog M.empty M.empty
+      (lowered, failures) = lowerProgram m2Policy prog prog M.empty M.empty
   check "every fixture function lowers" (null failures && M.size lowered == 3)
   check "the lowered program verifies" (verifyProgram lowered == Right ())
   let dumps = M.map dumpFn lowered
-  check "a dump is deterministic" (M.map dumpFn (fst (lowerProgram m2Policy M.empty prog prog M.empty M.empty)) == dumps)
+  check "a dump is deterministic" (M.map dumpFn (fst (lowerProgram m2Policy prog prog M.empty M.empty)) == dumps)
   check "fib's self call is a call, its tail is a return" ("call fib" `isInfixOf` (dumps M.! "fib") && "br b0" `notElem` lines (dumps M.! "fib"))
   check "sum's self tail call is the loop through the entry" ("  br b0(" `isInfixOf` (dumps M.! "sum"))
   check "every function enters through its stack check and safepoint" (all (\d -> "  stackcheck\n  safepoint\n" `isInfixOf` d) (M.elems dumps))
@@ -263,7 +260,7 @@ main = do
   let hal = M.fromList [(n, Prim 2 (Just ("fpr_g_" ++ n ++ "_call2")) (Just ("fpr_g_" ++ n))) | n <- ["band", "bor", "bxor", "BITSHIFTL", "BITSHIFTR"]]
       bitProg = M.fromList [("shl", (["a", "n"], app "BITSHIFTL" [var "a", var "n"])), ("shr", (["a", "n"], app "BITSHIFTR" [var "a", var "n"])),
                             ("andf", (["a", "b"], app "band" [var "a", var "b"])), ("orf", (["a", "b"], app "bor" [var "a", var "b"])), ("xorf", (["a", "b"], app "bxor" [var "a", var "b"]))]
-      (bitIr, bitFail) = lowerProgram m2Policy M.empty bitProg bitProg M.empty hal
+      (bitIr, bitFail) = lowerProgram m2Policy bitProg bitProg M.empty hal
       bitEval f a b = ocResult (evalProgram bitIr f [RInt a, RInt b])
   check "the bit operations and shifts lower and verify" (null bitFail && M.size bitIr == 5 && verifyProgram bitIr == Right ())
   check "the dump names the operations" ("shift BITSHIFTL" `isInfixOf` dumpFn (bitIr M.! "shl") && "bitval bxor" `isInfixOf` dumpFn (bitIr M.! "xorf"))
@@ -272,13 +269,13 @@ main = do
        && bitEval "andf" (-1) 77 == Right (RInt 77) && bitEval "xorf" (-1) 5 == Right (RInt (-6)))
   -- a program function of the primitive's name shadows it, as in the legacy generator
   check "a function named band shadows the primitive"
-    (case lowerProgram m2Policy M.empty (M.singleton "band" (["a", "b"], app "band" [var "a", var "b"])) (M.singleton "band" (["a", "b"], app "band" [var "a", var "b"])) M.empty hal of
+    (case lowerProgram m2Policy (M.singleton "band" (["a", "b"], app "band" [var "a", var "b"])) (M.singleton "band" (["a", "b"], app "band" [var "a", var "b"])) M.empty hal of
        (ir, []) -> "  br b0(" `isInfixOf` dumpFn (ir M.! "band")
        _ -> False)
   let observedShift = M.fromList
         [("observed",(["x"],var "x")),
          ("shiftOnce",(["x"],app "BITSHIFTL" [app "observed" [var "x"],CInt 3]))]
-      (shiftIr,shiftFailures) = lowerProgram m2Policy M.empty observedShift observedShift M.empty hal
+      (shiftIr,shiftFailures) = lowerProgram m2Policy observedShift observedShift M.empty hal
       shifted = evalProgram shiftIr "shiftOnce" [RInt 5]
   check "literal left shift evaluates its operand exactly once"
     (null shiftFailures && ocResult shifted == Right (RInt 40) &&
@@ -291,7 +288,7 @@ main = do
     EvCall "shl" _ : EvStackCheck "shl" : EvSafepoint "shl" : rest -> last rest == EvTrap "BITSHIFTL: shift must not be negative"
     _ -> False)
   check "an undeclared band is still the primitive, refused by name"
-    (case lowerProgram m2Policy M.empty (M.singleton "andf" (["a", "b"], app "band" [var "a", var "b"])) (M.singleton "andf" (["a", "b"], app "band" [var "a", var "b"])) M.empty M.empty of
+    (case lowerProgram m2Policy (M.singleton "andf" (["a", "b"], app "band" [var "a", var "b"])) (M.singleton "andf" (["a", "b"], app "band" [var "a", var "b"])) M.empty M.empty of
        (_, [(_, r)]) -> "primitive `band`" `isInfixOf` r
        _ -> False)
   putStrLn "Typed IR bit operations and shifts: lowered as declared HAL names, bits.c semantics, exact trap text and order PASS"
@@ -304,7 +301,7 @@ main = do
       funValue = (["n"], app "TirProbe.call1" [var "useCaf", var "n"])
       halValue = (["n"], app "TirProbe.call1" [var "TirProbe.cb", var "n"])
       primValue = (["n"], app "TirProbe.call1" [var "str", var "n"])
-      workerValue = (["n"], app "TirProbe.call1" [var "$worker.scalar.w", var "n"])
+      workerValue = (["n"], app "TirProbe.call1" [var "$worker.fields.w", var "n"])
       ext3 = M.fromList [("Imp.caf", 0), ("Imp.fun", 2)]
       impCaf = (["n"], app "+" [var "n", var "Imp.caf"])
       impFun = (["n"], app "TirProbe.call1" [var "Imp.fun", var "n"])
@@ -312,8 +309,8 @@ main = do
                            ("TirProbe.cb", Prim 1 (Just "fpr_g_TirProbe_x2ecb_call1") (Just "fpr_g_TirProbe_x2ecb")),
                            ("str", Prim 1 (Just "fpr_prim_fn_str") (Just "fpr_prim_obj_str"))]
       prog3 = M.fromList [("deadTail", deadTail), ("deadValue", deadValue), ("answer", caf), ("useCaf", useCaf), ("funValue", funValue),
-                          ("halValue", halValue), ("primValue", primValue), ("impCaf", impCaf), ("impFun", impFun), ("$worker.scalar.w", (["a"], var "a"))]
-      (ir3, fail3) = lowerProgram m2Policy M.empty prog3 (M.delete "$worker.scalar.w" prog3) ext3 prims3
+                          ("halValue", halValue), ("primValue", primValue), ("impCaf", impCaf), ("impFun", impFun), ("$worker.fields.w", (["a"], var "a"))]
+      (ir3, fail3) = lowerProgram m2Policy prog3 (M.delete "$worker.fields.w" prog3) ext3 prims3
       dump3 n = dumpFn (ir3 M.! n)
   check ("the increment-3 shapes lower and verify: " ++ show fail3 ++ show (verifyProgram ir3)) (null fail3 && M.size ir3 == 9 && verifyProgram ir3 == Right ())
   check "a dead arm in tail position is the unreachable terminator" ("unreachable \"case: no matching pattern\"" `isInfixOf` dump3 "deadTail")
@@ -331,7 +328,7 @@ main = do
          ("callee", (["a","b"], var "a")),
          ("sibling", (["n"], CIf (app "==" [var "n",CInt 0])
            (CLet "x" (CErr "bind") (var "x")) (CInt 42)))]
-      (deadIR, deadFailures) = lowerProgram m2Policy M.empty deadProg deadProg M.empty M.empty
+      (deadIR, deadFailures) = lowerProgram m2Policy deadProg deadProg M.empty M.empty
       deadCases = [("both",0,"a"),("both",1,"b"),("nested",0,"field"),
                    ("condition",0,"condition"),("argument",0,"argument"),("sibling",0,"bind")]
   check "terminated values lower without phantom results or dangling blocks"
@@ -355,12 +352,12 @@ main = do
   check "an imported nullary is an imported call" ("call Imp.caf@import ::  -> val()" `isInfixOf` dump3 "impCaf")
   check "a function value is its static PAP" ("funvalue useCaf" `isInfixOf` dump3 "funValue" && "funvalue Imp.fun" `isInfixOf` dump3 "impFun")
   check "a HAL value and a core primitive's value are their objects" ("symbol fpr_g_TirProbe_x2ecb" `isInfixOf` dump3 "halValue" && "symbol fpr_prim_obj_str" `isInfixOf` dump3 "primValue")
-  check "a private worker has no function value" (case lowerProgram m2Policy M.empty (M.insert "wv" workerValue prog3) (M.singleton "wv" workerValue) M.empty prims3 of (_, [(_, r)]) -> "private worker" `isInfixOf` r; _ -> False)
-  check "a name with no object is refused by name" (case lowerProgram m2Policy M.empty (M.singleton "f" (["n"], var "Mystery")) (M.singleton "f" (["n"], var "Mystery")) M.empty M.empty of (_, [(_, r)]) -> "HAL value `Mystery`" `isInfixOf` r; _ -> False)
+  check "a private worker has no function value" (case lowerProgram m2Policy (M.insert "wv" workerValue prog3) (M.singleton "wv" workerValue) M.empty prims3 of (_, [(_, r)]) -> "private worker" `isInfixOf` r; _ -> False)
+  check "a name with no object is refused by name" (case lowerProgram m2Policy (M.singleton "f" (["n"], var "Mystery")) (M.singleton "f" (["n"], var "Mystery")) M.empty M.empty of (_, [(_, r)]) -> "HAL value `Mystery`" `isInfixOf` r; _ -> False)
   -- lookups see the whole program, lowering covers the emitted part: a
   -- nullary constructor or a callee elided from this unit is still known
   let whole = M.fromList [("Nil", ([], CMk 7 0 [])), ("helper", (["a"], app "+" [var "a", CInt 1])), ("f", (["n"], CIf (app "==" [var "n", CInt 0]) (var "Nil") (app "helper" [var "n"])))]
-      (irE, failE) = lowerProgram m2Policy M.empty whole (M.singleton "f" (whole M.! "f")) M.empty M.empty
+      (irE, failE) = lowerProgram m2Policy whole (M.singleton "f" (whole M.! "f")) M.empty M.empty
   check "only the emitted function is lowered, with the elided definitions known" (null failE && M.keys irE == ["f"] && "nullary 7 0" `isInfixOf` dumpFn (irE M.! "f") && "call helper ::" `isInfixOf` dumpFn (irE M.! "f"))
   putStrLn "Typed IR dead arms, nullary definitions, function/HAL/primitive values, whole-program lookups: lowered, verified, evaluated with the legacy trap text PASS"
   -- increment 5: the generic application through fpr_applyN: a local head,
@@ -375,7 +372,7 @@ main = do
       applyInt = (["n"], app "n" [CInt 1])
       applyBool = (["n"], appE (CMk 1 1 []) [var "n"])
       progA = M.fromList [("addTo", addTo), ("applyLocal", applyLocal), ("partial", partial), ("mkAdd", mkAdd), ("over", over), ("computed", computed), ("applyInt", applyInt), ("applyBool", applyBool)]
-      (irA, failA) = lowerProgram m2Policy M.empty progA progA M.empty M.empty
+      (irA, failA) = lowerProgram m2Policy progA progA M.empty M.empty
       evalA f args = ocResult (evalProgram irA f (map RInt args))
   check ("the application shapes lower and verify: " ++ show failA) (null failA && verifyProgram irA == Right ())
   check "a local head applies" ("apply v0(" `isInfixOf` dumpFn (irA M.! "applyLocal") && evalA "applyLocal" [] == evalA "applyLocal" [] )
@@ -395,7 +392,7 @@ main = do
       halEntries = M.fromList
         [("Test.add", Prim 2 (Just "test_add_call2") (Just "test_add")),
          ("Test.opaque", Prim 1 (Just "test_opaque_call1") (Just "test_opaque"))]
-      (halIr, halFailures) = lowerProgram m2Policy M.empty halApps halApps M.empty halEntries
+      (halIr, halFailures) = lowerProgram m2Policy halApps halApps M.empty halEntries
   check ("HAL application shapes lower and verify: " ++ show halFailures)
     (null halFailures && verifyProgram halIr == Right ())
   check "a partial HAL call applies the runtime object"
@@ -495,7 +492,7 @@ main = do
                     (CLet "x" (CIf (var "b") (CInt 1) (CInt 2))
                       (CLet "y" (CIf (var "b") (CInt 10) (CInt 20)) (app "+" [var "x", var "y"]))))
       twiceProg = M.singleton "twice" twiceCore
-      (twiceIr, twiceFail) = lowerProgram m2Policy M.empty twiceProg twiceProg M.empty M.empty
+      (twiceIr, twiceFail) = lowerProgram m2Policy twiceProg twiceProg M.empty M.empty
   check "the twice-tested Bool lowers" (null twiceFail && M.member "twice" twiceIr)
   case simplifyProgram twiceIr of
     Left err -> error ("FAIL: simplifying a twice-tested Bool: " ++ err)
@@ -505,7 +502,7 @@ main = do
       check "to the source's answers" (map (\a -> ocResult (evalProgram twiceSimp "twice" [RInt a])) [-1, 0, 1] == map (Right . RInt) [11, 22, 22])
   putStrLn "Typed IR simplification: conversion pairs folded, Bool joins threaded, pure operations shared per block, dead pure definitions dropped; evaluator results, traps and events unchanged on every fixture PASS"
   -- refusals name the form
-  let refused what = case lowerFn m2Policy M.empty (M.insert "f" what prog) M.empty M.empty "f" what of
+  let refused what = case lowerFn m2Policy (M.insert "f" what prog) M.empty M.empty "f" what of
         Left r -> r
         Right _ -> "accepted"
   check "a string literal lowers" (refused ([], CStr "x") == "accepted")
@@ -519,7 +516,7 @@ main = do
          ("at", (["s", "i"], app "charAt" [var "s", var "i"]))]
       stringHal = M.fromList [("strlen", Prim 1 (Just "fpr_g_strlen_call1") Nothing),
                              ("charAt", Prim 2 (Just "fpr_g_charAt_call2") Nothing)]
-      (aggIR, aggFailures) = lowerProgram m2Policy M.empty aggregates aggregates M.empty stringHal
+      (aggIR, aggFailures) = lowerProgram m2Policy aggregates aggregates M.empty stringHal
       bytes = RString [0,255,196,128]
       made = RObj 2 1 [bytes, RInt 17]
   check "aggregates lower and verify" (null aggFailures && verifyProgram aggIR == Right ())
@@ -534,62 +531,45 @@ main = do
      ("at", [bytes, RInt 1]), ("at", [bytes, RInt 4]), ("len", [RInt 3])]
   -- arities 9..64 lower (the hart spill cells); a 65th parameter has no convention
   let p32 = m2Policy {polProfile = Rv32}
-      (ir32, failures32) = lowerProgram p32 M.empty prog prog M.empty M.empty
+      (ir32, failures32) = lowerProgram p32 prog prog M.empty M.empty
       hi32 = 1073741823
   check "RV32 lowering verifies under explicit width" (null failures32 && verifyProgramWidth W32 ir32 == Right ())
   check "RV32 exact Int promotes past the 31-bit boundary" (ocResult (evalProgramWidth W32 ir32 "addovf" [RInt hi32, RInt 1]) == Right (RInt (hi32 + 1)))
-  let (bitIr32, bitFail32) = lowerProgram p32 M.empty bitProg bitProg M.empty hal
+  let (bitIr32, bitFail32) = lowerProgram p32 bitProg bitProg M.empty hal
   check "RV32 shifts are exact past the 31-bit range"
     (null bitFail32
       && ocResult (evalProgramWidth W32 bitIr32 "shr" [RInt (-1), RInt 31]) == Right (RInt (-1))
       && ocResult (evalProgramWidth W32 bitIr32 "shl" [RInt 1, RInt 30]) == Right (RInt 1073741824)
       && ocResult (evalProgramWidth W32 bitIr32 "shl" [RInt 1, RInt 32]) == Right (RInt 4294967296))
-  check "RV32 builds a literal past the 31-bit range exactly" (case lowerFn p32 M.empty M.empty M.empty M.empty "wideLiteral" ([], CInt 1073741824) of
+  check "RV32 builds a literal past the 31-bit range exactly" (case lowerFn p32 M.empty M.empty M.empty "wideLiteral" ([], CInt 1073741824) of
     Right f -> ocResult (evalProgramWidth W32 (M.singleton "wideLiteral" f) "wideLiteral" []) == Right (RInt 1073741824)
     _ -> False)
   check "nine parameters lower" (refused (map (: []) "abcdefghi", var "i") == "accepted")
   check "sixty-four parameters lower" (refused (["p" ++ show i | i <- [1 .. 64 :: Int]], var "p64") == "accepted")
   check "a sixty-fifth parameter is refused by name" ("arity above 64" `isInfixOf` refused (["p" ++ show i | i <- [1 .. 65 :: Int]], var "p65"))
   check "a sixty-five-argument spine is no direct call: the generic application" (refused (["x"], app "sum" (replicate 65 (var "x"))) == "accepted"
-    && case lowerFn m2Policy M.empty prog M.empty M.empty "f" (["x"], app "sum" (replicate 65 (var "x"))) of Right f -> "apply " `isInfixOf` dumpFn f && not ("call sum" `isInfixOf` dumpFn f); _ -> False)
-  -- Keep the worker producer's ABI evidence, including parameter order.
+    && case lowerFn m2Policy prog M.empty M.empty "f" (["x"], app "sum" (replicate 65 (var "x"))) of Right f -> "apply " `isInfixOf` dumpFn f && not ("call sum" `isInfixOf` dumpFn f); _ -> False)
+  -- Mixed Int and Bool parameters keep their order through ordinary lowering.
   let mixed z a = ([z,a], CIf (app "<" [var z,CInt 1])
         (CIf (CTagEq 1 1 (var a)) (app "+" [var z,CInt 1]) (app "+" [var z,CInt 2]))
         (app "mixed" [app "-" [var z,CInt 1],var a]))
       boolEq = (["n","b"], CIf (app "==" [var "n",CInt 0])
         (CLet "alias" (var "b") (app "==" [var "alias",CMk 1 1 []]))
         (app "boolEq" [app "-" [var "n",CInt 1],var "b"]))
-  mapM_ (\def -> do
-    let (p,_,sigs) = workerizeWithProducts (withCheckedKinds [("mixed",fst def,([Just KI,Just KB],Just KI))] emptyProductParameters)
-                       True (M.singleton "mixed" def)
-        (ir,declined) = lowerProgram m2Policy sigs p p M.empty M.empty
-    check "producer preserves mixed parameter order" (M.lookup "$worker.scalar.mixed" sigs == Just ([KI,KB],KI))
-    check "mixed worker and wrapper both lower" (null declined && M.size ir == 2)
-    check "mixed worker program verifies" (verifyProgram ir == Right ())
-    check "mixed worker true" (ocResult (evalProgram ir "mixed" [RInt 2,rvBool True]) == Right (RInt 1))
-    check "mixed worker false" (ocResult (evalProgram ir "mixed" [RInt 2,rvBool False]) == Right (RInt 2)))
-    [mixed "z" "a", mixed "a" "z"]
-  let (bp,_,bsigs) = workerizeWithProducts (withCheckedKinds [("boolEq",fst boolEq,([Just KI,Just KB],Just KB))] emptyProductParameters)
-                       True (M.singleton "boolEq" boolEq)
-      (bir,bfail) = lowerProgram m2Policy bsigs bp bp M.empty M.empty
-      (_,missing) = lowerProgram m2Policy M.empty bp bp M.empty M.empty
-  check "Bool equality signature from producer" (M.lookup "$worker.scalar.boolEq" bsigs == Just ([KI,KB],KB))
-  check "Bool equality and alias lower and verify" (null bfail && verifyProgram bir == Right ())
-  mapM_ (\b -> check "Bool equality agrees with independent expectation"
-    (ocResult (evalProgram bir "boolEq" [RInt 3,rvBool b]) == Right (rvBool b))) [False,True]
-  check "missing worker metadata refuses worker and wrapper"
-    (length missing == 2 && all (isInfixOf "representation metadata" . snd) missing)
-  let wrong = M.insert "$worker.scalar.boolEq" ([KI],KB) bsigs
-      badArity = snd (lowerProgram m2Policy wrong bp bp M.empty M.empty)
-  check "wrong metadata arity refuses worker and wrapper"
-    (length badArity == 2 && all (isInfixOf "wrong arity" . snd) badArity)
+  forM_ [mixed "z" "a", mixed "a" "z"] $ \def -> do
+    let defs = M.fromList [("mixed",def),("boolEq",boolEq)]
+        (ir,declined) = lowerProgram m2Policy defs defs M.empty M.empty
+    check "mixed parameters lower and verify" (null declined && verifyProgram ir == Right ())
+    forM_ [False,True] $ \b -> do
+      check "mixed argument order" (ocResult (evalProgram ir "mixed" [RInt 2,rvBool b]) == Right (RInt (if b then 1 else 2)))
+      check "Bool equality through a recursive call" (ocResult (evalProgram ir "boolEq" [RInt 3,rvBool b]) == Right (rvBool b))
   -- C1 Piece 1: type-directed case variant tests on statically-typed nominal ADTs
   let listCase = (["xs"], CIf (CTagEq 2 0 (var "xs")) (CInt 0) (CProj 0 (var "xs")))
       recCase = (["r"], CIf (CTagEq 0x00020000 2 (var "r")) (CProj 0 (var "r")) (CProj 1 (var "r")))
       tupCase = (["p"], CIf (CTagEq 4 0 (var "p")) (CProj 0 (var "p")) (CErr "shape"))
       caseProg = M.fromList [("listCase", listCase), ("recCase", recCase), ("tupCase", tupCase)]
-      (caseOn, caseFailOn) = lowerProgram m2Policy M.empty caseProg caseProg M.empty M.empty
-      (caseOff, caseFailOff) = lowerProgram (m2Policy {polTypedCase = False}) M.empty caseProg caseProg M.empty M.empty
+      (caseOn, caseFailOn) = lowerProgram m2Policy caseProg caseProg M.empty M.empty
+      (caseOff, caseFailOff) = lowerProgram (m2Policy {polTypedCase = False}) caseProg caseProg M.empty M.empty
   check "type-directed case shapes lower and verify"
     (null caseFailOn && null caseFailOff && verifyProgram caseOn == Right () && verifyProgram caseOff == Right ())
   check "nominal ADT case lowers to OVariantTest when polTypedCase is on"
@@ -607,7 +587,7 @@ main = do
          | x <- [RInt 7, RObj 4 0 [RInt 1, RInt 2]]])
   let boolCases=M.fromList [(name,(["value"],CTagEq 1 variant (var "value")))
                            | (name,variant)<-[("isTrue",1),("isFalse",0)]]
-      (boolIR,boolFailures)=lowerProgram m2Policy M.empty boolCases boolCases M.empty M.empty
+      (boolIR,boolFailures)=lowerProgram m2Policy boolCases boolCases M.empty M.empty
   check "Boolean nominal tests lower and verify"
     (null boolFailures && verifyProgram boolIR==Right ())
   forM_ [("isTrue",1),("isFalse",0)] $ \(name,variant)->
@@ -620,7 +600,7 @@ main = do
         (CLet "alias" (var "p")
           (app "+" [CProj 0 (var "alias"), CProj 1 (var "alias")])))
       pairProg = M.fromList [("$worker.ret2.mkp", pairWorkerDef), ("caller", pairCallerDef)]
-      (pairIr, pairFail) = lowerProgram m2Policy M.empty pairProg pairProg M.empty M.empty
+      (pairIr, pairFail) = lowerProgram m2Policy pairProg pairProg M.empty M.empty
   check "pair worker and aliased pair caller lower and verify"
     (null pairFail && verifyProgram pairIr == Right ())
   check "dumpFn formats private product result"
@@ -634,7 +614,7 @@ main = do
         caller = (["n"], CLet "p" (app name [var "n"])
           (CLet "alias" (var "p") (foldl1 (\a b -> app "+" [a,b]) [CProj i (var "alias") | i <- [0..n-1]])))
         program = M.fromList [(name,worker),("reader",caller)]
-        (ir, failures) = lowerProgram m2Policy M.empty program program M.empty M.empty
+        (ir, failures) = lowerProgram m2Policy program program M.empty M.empty
         expected = toInteger (n * 16 + n * (n-1) `div` 2)
         broken edit = M.adjust (\f -> f {fnBlocks=map (\b -> b {bInstrs=edit (bInstrs b)}) (fnBlocks f)}) "reader" ir
         missing = filter (\(Instr _ op) -> op /= OResult (n-1))
@@ -650,7 +630,7 @@ main = do
          ("joinReader",(["flag"],CLet "p" (app "$product.value3"
             [CIf (CTagEq 1 1 (var "flag")) (app "$product.pack3" [CInt 1,CInt 2,CInt 3]) (var productZero)])
             (app "+" [CProj 0 (var "p"),CProj 2 (var "p")])))]
-      (joinedIr,joinFailures) = lowerProgram m2Policy M.empty productJoin productJoin M.empty M.empty
+      (joinedIr,joinFailures) = lowerProgram m2Policy productJoin productJoin M.empty M.empty
   check "explicit product joins and nullary producers lower without allocation"
     (null joinFailures && verifyProgram joinedIr==Right ())
   forM_ [(RObj 1 1 [],4),(RObj 1 0 [],10)] $ \(flag,want) -> do
@@ -660,7 +640,7 @@ main = do
   let nestedProduct = M.singleton "nestedReader" (["flag"],CLet "p"
         (CLet "x" (CInt 9) (CIf (CTagEq 1 1 (var "flag"))
           (app "$product.pack2" [var "x",CInt 3]) (CErr "product dead arm"))) (CProj 0 (var "p")))
-      (nestedIr,nestedFailures)=lowerProgram m2Policy M.empty nestedProduct nestedProduct M.empty M.empty
+      (nestedIr,nestedFailures)=lowerProgram m2Policy nestedProduct nestedProduct M.empty M.empty
   check "inlined product lets and trapping joins retain their packet type"
     (null nestedFailures && verifyProgram nestedIr==Right ()
       && ocResult (evalProgram nestedIr "nestedReader" [RObj 1 1 []])==Right (RInt 9))
@@ -676,7 +656,7 @@ main = do
           (CLet "cell0" (CMk 2 1 [app "+" [CProj 0 (var "xs"), CInt 1], CMk 2 0 []])
             (app "$worker.trmc.mapInc" [CProj 1 (var "xs"), var "cell0", var "cell0"])))
       trmcProg = M.fromList [("$worker.trmc.mapInc", trmcWorkerDef), ("mapInc", trmcEntryDef)]
-      (trmcIr, trmcFail) = lowerProgram m2Policy M.empty trmcProg trmcProg M.empty M.empty
+      (trmcIr, trmcFail) = lowerProgram m2Policy trmcProg trmcProg M.empty M.empty
       inList = RObj 2 1 [RInt 5, RObj 2 1 [RInt 5, RObj 2 1 [RInt 10, RObj 2 0 []]]]
       outList = RObj 2 1 [RInt 6, RObj 2 1 [RInt 6, RObj 2 1 [RInt 11, RObj 2 0 []]]]
   check "TRMC worker with $trmc.setTail lowers and verifies"

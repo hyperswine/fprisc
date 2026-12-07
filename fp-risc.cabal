@@ -109,7 +109,6 @@ library
       Codegen.Target.RV
       Codegen.Target.A64
       KernelKinds
-      Workers
       Reuse.Analysis
       Commit
       Compile
@@ -673,11 +672,6 @@ test-suite TypedUnits
   type:               exitcode-stdio-1.0
   main-is:            TypedUnits.hs
   other-modules:      CheckedProducts
-
-test-suite WorkersCheck
-  import:             unit-test
-  type:               exitcode-stdio-1.0
-  main-is:            WorkersCheck.hs
 
 test-suite if-precedence-check
   import:             unit-test

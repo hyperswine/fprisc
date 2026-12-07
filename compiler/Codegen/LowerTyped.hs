@@ -308,7 +308,7 @@ prepareCallback policy prog ext name (params,body) =
 
 bindPlan policy prog ext name params body = PreparedFunction (map (keyName . fst) params) body emit
   where
-    emit expr hal = lowerEntry policy M.empty prog ext hal name (map snd params) $ \cx pvs ->
+    emit expr hal = lowerEntry policy prog ext hal name (map snd params) $ \cx pvs ->
       lowerPlanTail cx (M.fromList (zip (map (keyName . fst) params) pvs)) expr
 
 lowerFn :: Rewrites -> Policy -> Layout -> Prog -> M.Map String Int -> M.Map String Prim -> Function -> Either Reason Fn

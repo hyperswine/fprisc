@@ -78,7 +78,7 @@ main=do
     ("TypedVector" `elem` globals (T.functionBody (fn "getVector#TypedVector")) && "TypedVector.build" `notElem` globals (T.functionBody (fn "getVector#TypedVector")))
   check "local-callee shadowing does not target a global clone" ("pick#TypedInts" `notElem` globals (T.functionBody (fn "main")))
   let full=evalState (lowerSpecialized prepared selected >>= liftFix) initial
-      (ir,_)=Lower.lowerProgram m2Policy M.empty full full M.empty M.empty
+      (ir,_)=Lower.lowerProgram m2Policy full full M.empty M.empty
       answer n xs=Eval.ocResult (Eval.evalProgram ir n (map Eval.RInt xs))
   check "independent specialized evaluator answers"
     (answer "twice#TypedInts" [3]==Right (Eval.RInt 6)

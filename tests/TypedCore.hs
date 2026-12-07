@@ -132,8 +132,8 @@ main = do
       newLift=runState (lowerToUntyped plans ts >>= liftFix) env
       oldProgram=fst oldLift
       newProgram=fst newLift
-      (oldIr,_)=Lower.lowerProgram m2Policy M.empty oldProgram oldProgram M.empty M.empty
-      (newIr,_)=Lower.lowerProgram m2Policy M.empty newProgram newProgram M.empty M.empty
+      (oldIr,_)=Lower.lowerProgram m2Policy oldProgram oldProgram M.empty M.empty
+      (newIr,_)=Lower.lowerProgram m2Policy newProgram newProgram M.empty M.empty
       noLambda body=case body of
         CLam _ _->False
         CApp a b->noLambda a && noLambda b

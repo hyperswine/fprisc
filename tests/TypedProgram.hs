@@ -64,7 +64,7 @@ compile ns source names=
       selected=right (selectUnit (M.keysSet cons) (right (selectCheckedUnit plans names)))
       output=right (Native.compileSelection PreserveCallbacks (Layouts cons (collectShapes tops) M.empty) selected)
   in (selected,output)
-answer p name args=let (ir,_)=Lower.lowerProgram m2Policy M.empty p p M.empty M.empty
+answer p name args=let (ir,_)=Lower.lowerProgram m2Policy p p M.empty M.empty
                    in Eval.ocResult (Eval.evalProgram ir name args)
 
 checkColumnEvidence = do

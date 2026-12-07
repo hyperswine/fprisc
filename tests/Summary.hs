@@ -58,7 +58,7 @@ main = do
   -- passes do change the shape of these functions: the facts are dropped then
   check "some edit dropped its facts" (keptCount < length totals)
   -- the shape is what decides: the same blocks with another entry are not the same function
-  let f = fst (lowerProgram m2Policy M.empty prog prog M.empty M.empty) M.! "pick"
+  let f = fst (lowerProgram m2Policy prog prog M.empty M.empty) M.! "pick"
       s = summarize f
       other = f {fnEntry = bId (last (fnBlocks f))}
       emptied = f {fnBlocks = [b {bInstrs = []} | b <- fnBlocks f]}
@@ -114,7 +114,7 @@ main = do
   putStrLn ("Summary: carried facts equal fresh facts after every pass (" ++ show keptCount ++ " of " ++ show (length totals) ++ " edits kept them)")
   where
     run policy = do
-      let (ir, failures) = lowerProgram policy M.empty prog prog M.empty M.empty
+      let (ir, failures) = lowerProgram policy prog prog M.empty M.empty
       check ("lowering: " ++ show failures) (null failures)
       fmap concat $ mapM (\f -> snd <$> foldM step (summarize f, []) (passesWith (policyOptions policy))) (M.elems ir)
     step (s, acc) (name, pass) = do

@@ -9,10 +9,10 @@ import Frontend.Syntax (STop(..), SGuard(..), SPat(..), SStmt(..), Seg(..), SExp
 import Core.Syntax (Core(..),Name,Prog)
 import qualified Data.Map.Strict as M
 
--- The kind of one argument or result in the raw-word ABI of scalar workers
--- and vector kernels: a raw Int, a raw F64, a raw F32, or a boxed (tagged)
+-- The kind of one argument or result in the raw-word ABI of vector
+-- kernels: a raw Int, a raw F64, a raw F32, or a boxed (tagged)
 -- value. Checked interfaces give them (Core.Opt.ProductParameters
--- checkedKinds); KernelKinds.verifyComponent checks erased bodies under them.
+-- checkedKinds); KernelKinds.verifyProjectedComponent checks callback plans under them.
 -- Sol's JIT has its own lattice (Sol.JitCore.JTy).
 data Kind = KI | KD | KS | KB deriving (Eq,Show)
 

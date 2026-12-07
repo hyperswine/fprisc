@@ -317,8 +317,7 @@ expandProductParameter source old target new index shape@(_,_,width) (ProductPar
 -- expanding recursive fields keep a finite key. Unknown variables normalize
 -- identically; unrelated root declarations do not invalidate this artifact.
 productParameterKey :: Prog -> ProductParameters -> String
--- The checked kinds are the scalar worker authority (P2 bridge slice 2), so
--- they are optimization input like the layouts.
+-- Vector kernel admission depends on checked callback kinds as well as layouts.
 productParameterKey program facts@(ProductParameters layouts model table _ _)=show (selected,definitions,records,tuples,variantResults program facts,checkedKinds program facts)
   where
     selected=M.mapMaybeWithKey (\name (ps,types)->case M.lookup name program of

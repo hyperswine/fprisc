@@ -40,7 +40,7 @@ erased closed=evalState (do
   root<-erase (closedRoot closed)
   codes<-mapM (\code->do value<-erase (T.codeAsFunction code);let T.CodeId name=T.codeId code in pure (name,value)) (M.elems (closedCode closed))
   pure (M.insert (T.functionName (closedRoot closed)) root (M.fromList codes))) initial
-answer prog name args=let (ir,_)=Lower.lowerProgram m2Policy M.empty prog prog M.empty M.empty
+answer prog name args=let (ir,_)=Lower.lowerProgram m2Policy prog prog M.empty M.empty
                      in Eval.ocResult (Eval.evalProgram ir name args)
 optimized=inlineSmall 3 24 . specializeFunctions "staging-test" M.empty M.empty
 occurrences :: BinderId -> T.Expr -> Int
@@ -107,7 +107,7 @@ main=do
       partialClosed=close (T.Function "partial" [] saved)
       partialStaged=stagedClosed (stage M.empty partialClosed)
       partialProgram=M.insert "firstArg" ([],CInt 1) (erased partialStaged)
-      (partialIR,_)=Lower.lowerProgram m2Policy M.empty partialProgram partialProgram M.empty M.empty
+      (partialIR,_)=Lower.lowerProgram m2Policy partialProgram partialProgram M.empty M.empty
       partialAnswer=Eval.evalProgram partialIR "partial" []
   check "stored partial arguments are not copied or reevaluated"
     (Eval.ocResult partialAnswer==Left (Eval.Trap "body")

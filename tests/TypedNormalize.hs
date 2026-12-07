@@ -68,7 +68,7 @@ checkNormalization compile=do
   let cases=[(name,[E.RInt n]) | name<-["simple","alias","sink","order","dead","deadCaf","once","deadAlloc","captured","matched","poly","escaped","shadow","linear"],n<-[-3..3]]
       evaluate full name args=
         let p=M.withoutKeys full (S.fromList ["vec","mapped"])
-            (ir,refused)=Lower.lowerProgram m2Policy M.empty p p M.empty M.empty
+            (ir,refused)=Lower.lowerProgram m2Policy p p M.empty M.empty
         in if null refused then E.evalProgram ir name args else error (show refused)
       observed result=(E.ocResult result,[event e | e<-E.ocEvents result,keep e])
       keep E.EvAllocate {}=True;keep E.EvTrap {}=True;keep E.EvSafepoint {}=True;keep _=False

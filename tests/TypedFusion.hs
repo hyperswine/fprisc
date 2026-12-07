@@ -58,7 +58,7 @@ checkFusion compile=do
       added owner=M.difference (closedCode (new M.! owner)) (closedCode (old M.! owner))
       codeNames=S.fromList [n | owner<-M.elems new,CodeId n<-M.keys (closedCode owner)]
       p=M.restrictKeys (Native.nativeProgram after) (codeNames<>S.fromList ["plus","twice","positive","crash","adder","scale"])
-      (ir,refused)=Lower.lowerProgram m2Policy M.empty p p M.empty M.empty
+      (ir,refused)=Lower.lowerProgram m2Policy p p M.empty M.empty
   check "complete closed graph verifies" (verifyClosedProgram (Native.nativeClosed after)==Right ())
   check ("map/filter/capture composites are created: "++show [(n,M.keys (added n)) | n<-["maps","filters","captured"]])
     (all ((==1) . M.size . added) ["maps","filters","captured"])

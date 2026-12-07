@@ -31,6 +31,7 @@
 --   polymorphic reserved legacy bucket; supported signatures classify above
 --   other       anything else (LetRec, unsupported regions, ...)
 module Compiler.Native.TypedCensus (Census(..), census, censusNote, s1Functions) where
+import Core.Primitives (uPrims)
 import Core.Typed.Syntax
 import Core.Typed.Walk (mapChildrenM)
 import Type.Syntax (Type(..))
@@ -46,7 +47,7 @@ newtype Census = Census (M.Map Class Int)
 
 -- The integer operators Codegen.Expression lowers inline.
 scalarPrimitives :: S.Set String
-scalarPrimitives = S.fromList ["+","-","*","/","==","!=","<",">","<=",">="]
+scalarPrimitives = S.fromList uPrims
 
 data Feature = FCall | FForm | FConstruct | FPattern | FProduct | FString | FList | FClosure | FVector | FOther
   deriving (Eq, Ord, Show)
