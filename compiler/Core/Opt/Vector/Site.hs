@@ -4,7 +4,7 @@ module Core.Opt.Vector.Site
   (Site(..), Atom(..), kernelArity, walkSites) where
 
 import Core.LoweringPlan (TE(..), keyName, planSpine, traversePlanChildren)
-import Core.Syntax (Core(..), Name, spineOf)
+import Core.Syntax (Core(..), Name, spineOf, traverseCoreChildren)
 import qualified Data.Set as S
 
 data Atom = Named Name | Number Integer | Text String | Product Int Int Bool | Other
@@ -25,15 +25,8 @@ instance Site Core where
       atom _ = Other
   zeroCapture = CInt 0
   kernelCall h = foldl CApp (CVar h)
-  children go bound e = let walk = go bound in case e of
-    CApp a b -> CApp <$> walk a <*> walk b
-    CLet n a b -> CLet n <$> walk a <*> go (S.insert n bound) b
-    CIf c t f -> CIf <$> walk c <*> walk t <*> walk f
-    CMk t v fs -> CMk t v <$> traverse walk fs
-    CTagEq t v x -> CTagEq t v <$> walk x
-    CProj i x -> CProj i <$> walk x
-    CLam ps b -> CLam ps <$> go (S.union bound (S.fromList ps)) b
-    _ -> pure e
+  children go bound = traverseCoreChildren under
+    where under names = go (foldr S.insert bound names)
 
 instance Site TE where
   siteSpine e = let (h,args) = planSpine e [] in (atom h,args)

@@ -119,6 +119,16 @@ main = do
     (P.ownershipExpression (S.singleton "arg") shadow ==
       PLet (P.KFact "+") (PApp "+" [ref "arg",PInt 1])
         (PCall (ref "+") [PCall (ref "arg") [PGlobal "global"]]))
+  -- A same-named binder in a sibling cannot turn a nullary global into
+  -- a local value. Its two reads must share one strict evaluation.
+  let twice e = CMk 4 0 [e,e]
+      globalAlias = CLet "v" (CVar "clock") (twice (CVar "v"))
+      siblings = CMk 4 0 [globalAlias,CLam ["clock"] (CVar "clock")]
+  check "sibling binders cannot duplicate global evaluation" (normIn S.empty siblings == siblings)
+  let captured = CLet "v" (CVar "arg") (CLam ["arg"] (CVar "v"))
+  check "alias substitution avoids capture under a lambda" (normIn (S.singleton "arg") captured == captured)
+  check "a lexical parameter is safe to duplicate"
+    (normIn (S.singleton "clock") globalAlias == twice (CVar "clock"))
   -- fib n = if n < 2 then n else fib (n - 1) + fib (n - 2)
   let n = binder 0 "n" tInt
       fibBody = ex tInt (If (call tBool "<" [local n, int 2]) (local n)

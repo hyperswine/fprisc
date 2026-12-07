@@ -4,9 +4,10 @@
 {-# LANGUAGE LambdaCase #-}
 -- The native Core syntax and lexical queries, independent of parsing/inference.
 -- Constructor order and Binary encoding remain compatible with FPRISC.Core.
-module Core.Syntax (Name, Core(..), Prog, substituteCore, occurs, freeVars, assumptionText, isAssumption, withoutAssumptions,
+module Core.Syntax (Name, Core(..), Prog, traverseCoreChildren, substituteCore, occurs, freeVars, assumptionText, isAssumption, withoutAssumptions,
   ProductMarker(..), productMarker, packName, valueName, spineOf, floatLitBits
 ) where
+import Data.Functor.Identity (Identity(..))
 import Data.List (isPrefixOf, stripPrefix)
 import Control.DeepSeq (NFData)
 import Data.Binary (Binary)
@@ -32,19 +33,30 @@ data Core
 
 type Prog = M.Map Name ([Name], Core)
 
+-- Visit immediate operands in evaluation order. The names at an operand
+-- are the binders introduced by its parent and visible in that operand.
+traverseCoreChildren :: Applicative f => ([Name] -> Core -> f Core) -> Core -> f Core
+traverseCoreChildren visit e = case e of
+  CVar _ -> pure e
+  CInt _ -> pure e
+  CStr _ -> pure e
+  CApp a b -> CApp <$> walk a <*> walk b
+  CLam ps b -> CLam ps <$> visit ps b
+  CLet n a b -> CLet n <$> walk a <*> visit [n] b
+  CIf c a b -> CIf <$> walk c <*> walk a <*> walk b
+  CMk t v xs -> CMk t v <$> traverse walk xs
+  CTagEq t v a -> CTagEq t v <$> walk a
+  CProj i a -> CProj i <$> walk a
+  CErr _ -> pure e
+  where walk = visit []
+
 -- Simultaneous substitution under lexical binders. Callers freshen names
 -- first when a binder could capture a free name from a replacement.
 substituteCore :: M.Map Name Core -> Core -> Core
 substituteCore m = \case
   CVar n -> M.findWithDefault (CVar n) n m
-  CApp f a -> CApp (substituteCore m f) (substituteCore m a)
-  CLet n a b -> CLet n (substituteCore m a) (substituteCore (M.delete n m) b)
-  CLam ps b -> CLam ps (substituteCore (foldr M.delete m ps) b)
-  CIf c t f -> CIf (substituteCore m c) (substituteCore m t) (substituteCore m f)
-  CMk t v xs -> CMk t v (map (substituteCore m) xs)
-  CTagEq t v x -> CTagEq t v (substituteCore m x)
-  CProj i x -> CProj i (substituteCore m x)
-  e -> e
+  e -> runIdentity (traverseCoreChildren child e)
+  where child ps = Identity . substituteCore (foldr M.delete m ps)
 
 -- An assumption (docs/2026-12-01-ASSUME-FACTS.md) is a test whose failing
 -- arm is a dead arm with this text: the precondition pass proved the test,

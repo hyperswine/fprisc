@@ -5,7 +5,7 @@ import Codegen.IR (arityCeiling)
 import Control.Monad (guard)
 import Control.Monad.State.Strict (lift)
 import Control.Monad.Writer.Strict (WriterT, runWriterT, tell)
-import Core.LoweringPlan (TE(..),Key(KFact),keyName,ownershipExpression,planSpine,substitutePlan,traversePlanChildren,foldPlanChildren)
+import Core.LoweringPlan (TE(..),Key(KFact),keyName,ownershipExpression,planSpine,substitutePlan,planOccurs,traversePlanChildren,foldPlanChildren)
 import Core.Syntax
 import Core.Primitives
 import Core.Analysis
@@ -469,7 +469,7 @@ inlineRowHelpers callbacks owner predicateRow = inline (8 :: Int)
     inline depth e = case planSpine e [] of
       (PGlobal h,args@(_:_))
         | h /= owner, Just (ps,body) <- definitionOf callbacks h,
-          length ps == length args, maybe True (\row -> any (mentions row) args) predicateRow,
+          length ps == length args, maybe True (\row -> any (planOccurs row) args) predicateRow,
           let replacements = M.fromList (zip ps args),
           and [demands p body || discardable (callbackSource callbacks) a | (p,a) <- zip ps args],
           safeToInsert args body ->
@@ -480,13 +480,9 @@ inlineRowHelpers callbacks owner predicateRow = inline (8 :: Int)
     -- Generated scrutinee keys can repeat across independently prepared
     -- functions. Decline inlining when a callee binder could capture an input.
     safeToInsert args e = case e of
-      PLet k _ _ | any (mentions k) args -> False
-      PLam ks _ | any (\k -> any (mentions k) args) ks -> False
+      PLet k _ _ | any (planOccurs k) args -> False
+      PLam ks _ | any (\k -> any (planOccurs k) args) ks -> False
       _ -> foldPlanChildren (\x rest -> safeToInsert args x && rest) True e
-
-mentions :: Key -> TE -> Bool
-mentions key (PRef k) = k == key
-mentions key e = foldPlanChildren (\x rest -> mentions key x || rest) False e
 
 -- A known Boolean result can still require strict work to produce.
 knownBool :: TE -> Maybe Bool

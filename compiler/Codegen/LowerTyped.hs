@@ -8,6 +8,7 @@ module Codegen.LowerTyped (lowerFn, EntryPlan(..), functionPlan, lowerRegionFn, 
 import Compiler.DataLayout (tupWideBase, smallTupleLayouts)
 import Core.Opt.PairReturns (productWorkerWidth)
 import Core.Syntax (packName)
+import Core.Opt.Normalize (normalizePlan)
 import Core.Typed.VariantReturns (isVariantTwin)
 import Control.Monad (guard)
 import qualified Data.Set as S
@@ -40,71 +41,6 @@ data Layout = Layout
     layoutConstructors :: [String],
     layoutRecords :: M.Map [String] Int, -- record field names (sorted) -> shape id
     layoutI64 :: String -> [Int] } -- C6 stage 3c: a constructor's fields declared I64, stored raw
-
--- The plan builds plain lets, as erasure does. Where the target runs the
--- optimizer's normalization (Core.Opt.Normalize.normIn:
--- Codegen.normalizesLiterals), the erased Core handed to lowering has had
--- its lets normalized, and the plan is given the same rewrites here, rule
--- for rule, so that it stands for that Core
--- (docs/2026-12-01-TYPED-PLAN-NORMALIZATION.md); elsewhere (RV32, fuel-free
--- and ARC profiles) the lets stay, as they do in the erased Core.
---
---   * a let of an Int or string literal, or of a local, is substituted;
---   * a binding used only by the next binding's value sinks into it
---     (`let x = a in let y = b in r` to `let y = (let x = a in b) in r`);
---   * `let x = a in x` is `a`; a let whose only use is the test of the
---     conditional it encloses becomes the test; a let in a test whose
---     binder the arms do not name moves outside the conditional.
---
--- A plan key is bound once, so normIn's "nothing in the body rebinds it"
--- holds for every alias. The evaluation order is the erased one: a value
--- sinks only into the next value evaluated.
-normalizePlan :: TE -> TE
-normalizePlan = go M.empty
-  where
-    go env e = case e of
-      PLet x a b -> letChain env (counts e) [] x a b
-      PRef k -> M.findWithDefault e k env
-      _ -> rw (runIdentity (traversePlanChildren child e))
-      where child ks = Identity . go (foldr M.delete env ks)
-    -- `left`: the occurrences of every key in what remains of the chain;
-    -- `pend`: the bindings kept so far, innermost first
-    letChain env left pend x a b =
-      let a' = go env a
-          here = counts a
-          left1 = M.differenceWith (\l h -> Just (l - h)) left here
-       in case a' of
-            PInt _ -> chainOn (M.insert x a' env) left1 pend b
-            PStr _ -> chainOn (M.insert x a' env) left1 pend b
-            PRef y -> chainOn (M.insert x a' env) (M.insertWith (+) y (M.findWithDefault 0 x left1) left1) pend b
-            _ -> let (n, pend') = absorb env left1 here pend a' in chainOn (M.delete x env) left1 ((x, n) : pend') b
-    chainOn env left pend b = case b of
-      PLet y c rest -> letChain env left pend y c rest
-      _ -> foldl (\acc (x, a') -> rw (PLet x a' acc)) (go env b) pend
-    absorb env left here pend n = case pend of
-      (y, c) : more | usedHere env here y, M.findWithDefault 0 y left == 0 -> absorb env left here more (rw (PLet y c n))
-      _ -> (n, pend)
-    usedHere env here y = M.member y here || any (\v -> case M.lookup v env of Just (PRef y') -> y' == y; _ -> False) (M.keys here)
-    counts e = M.fromListWith (+) [(k, 1 :: Int) | k <- keysInto e []]
-    keysInto = planKeys
-    occurs = planOccurs
-    rw e = case e of
-      PLet x a (PRef y) | x == y -> a
-      PLet x a (PIf (PTag tid var (PRef y)) th el)
-        | x == y, not (occurs x th), not (occurs x el) -> rw (PIf (PTag tid var a) th el)
-      PLet x a (PIf (PRef y) th el)
-        | x == y, not (occurs x th), not (occurs x el) -> rw (PIf a th el)
-      PIf (PLet x a c) th el
-        | not (occurs x th), not (occurs x el) -> rw (PLet x a (rw (PIf c th el)))
-      _ -> e
-
-planKeys :: TE -> [Key] -> [Key]
-planKeys e acc = case e of
-  PRef k -> k : acc
-  _ -> foldPlanChildren planKeys acc e
-
-planOccurs :: Key -> TE -> Bool
-planOccurs k e = k `elem` planKeys e []
 
 -- Which of the erased optimizer's rewrites the plan is given, so that it
 -- stands for the Core that optimizer hands to lowering on this target.

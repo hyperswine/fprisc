@@ -334,3 +334,25 @@ checkout sweep passed. The 23 AArch64 corpus entries, particle simulation
 and swarm matched at assembly level. The five-target comparison reproduced
 45 assemblies and five refusals. Upstream ARC representation selection and
 ownership instrumentation still operate on annotated Core.
+
+## Shared let normalization
+
+Checked lowering plans and named ARC expressions now use one implementation
+for counting references, scheduling strict initializers and simplifying lets
+around branches. The named input checks the lexical scope of each reference.
+Previously, a binder in a sibling expression could cause a nullary global
+to be substituted as a local alias, evaluating it twice. The regression
+also covers capture under a lambda and substitution of a true parameter.
+Code generation revision 306 invalidates artifacts built with the old rule.
+
+An independent evaluator compared results, traps and ordered global reads
+on 20,000 generated Core expressions. All 60 compiler suites, 32 conformance
+cases, compile allocation budgets and the QOS sweep at 406693a6 passed.
+Against 3844134b, 45 builds across five targets produced identical assembly
+and five reproduced the same refusal. All 23 AArch64 corpus entries and the
+particle and swarm programs matched after accounting for the interface
+revision. The particle benchmark timing was not repeated.
+
+RV32 and RV64 each passed 700 scalar and 1,500 record kernel cases plus
+the division trap. RV64 retained its vector reduction. The ARC stress and
+static-arena loadable images matched the previous compiler and ran in QEMU.

@@ -1,6 +1,6 @@
 -- Expression plans consumed by native lowering. Source binders keep their
 -- checked identity; compiler-generated entries may use reserved names.
-module Core.LoweringPlan (Key(..), TE(..), keyName, ownershipExpression, planSpine, traversePlanChildren, foldPlanChildren, substitutePlan) where
+module Core.LoweringPlan (Key(..), TE(..), keyName, ownershipExpression, planSpine, traversePlanChildren, foldPlanChildren, planOccurs, substitutePlan) where
 
 import Core.Syntax (Core(..), Name, spineOf)
 import qualified Data.Set as S
@@ -98,6 +98,11 @@ traversePlanChildren visit t = case t of
 foldPlanChildren :: (TE -> a -> a) -> a -> TE -> a
 foldPlanChildren step acc t =
   appEndo (getConst (traversePlanChildren (const (Const . Endo . step)) t)) acc
+
+-- Syntactic occurrence of a resolved reference, including under binders.
+planOccurs :: Key -> TE -> Bool
+planOccurs key (PRef k) = k == key
+planOccurs key e = foldPlanChildren (\x rest -> planOccurs key x || rest) False e
 
 -- Simultaneous substitution of plan locals. An inserted expression keeps
 -- its original references. Callers choose whether rebuilding a let folds it.
