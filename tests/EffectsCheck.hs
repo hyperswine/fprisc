@@ -1,6 +1,7 @@
 module Main (main) where
 
 import Compiler.Compile.Support (impureViewPrimitives)
+import Control.Exception (bracket)
 import Control.Monad (forM_, unless, when)
 import Data.List (intercalate, isInfixOf, isPrefixOf)
 import qualified Data.Map.Strict as M
@@ -12,11 +13,11 @@ import Frontend.Syntax (MutClass (..), STop (..), Ty (..))
 import GHC.IO.Encoding (setLocaleEncoding, utf8)
 import Modules (LoadResult (..), hashAST, loadProgram)
 import qualified Sol.Lang as SolLang
-import System.Directory (createDirectoryIfMissing, doesDirectoryExist, doesFileExist, getCurrentDirectory, removeDirectoryRecursive)
+import System.Directory (getTemporaryDirectory, createDirectoryIfMissing, doesDirectoryExist, doesFileExist, getCurrentDirectory, removeDirectoryRecursive)
 import System.Environment (getEnvironment)
 import System.Exit (ExitCode (..), exitFailure)
 import System.FilePath (takeExtension, (</>))
-import System.Process (CreateProcess (env), proc, readCreateProcessWithExitCode, readProcessWithExitCode)
+import System.Process (CreateProcess (env), proc, readProcess, readCreateProcessWithExitCode, readProcessWithExitCode)
 import Text.Megaparsec (errorBundlePretty, parse)
 
 -- These programs are about the named-effects surface, so they are parsed
@@ -55,7 +56,15 @@ expectMsgs label ds needles = do
     needles
 
 main :: IO ()
-main = do
+main = bracket scratch removeDirectoryRecursive runChecks
+  where
+    scratch = do
+      root <- getTemporaryDirectory
+      path <- readProcess "mktemp" ["-d", root </> "fprisc-effects-check.XXXXXXXX"] ""
+      pure (takeWhile (/= '\n') path)
+
+runChecks :: FilePath -> IO ()
+runChecks tmpDir = do
   -- Compiler diagnostics on the child pipes are UTF-8, including under LC_ALL=C.
   setLocaleEncoding utf8
   -- 1. Parsing coeffect, effect, and trailing signature clauses
@@ -208,8 +217,6 @@ main = do
   expect "shadowed parameter print is not flagged" (not (any ("pureShadowOk" `isInfixOf`) (map diagnosticBody d7)))
 
   -- 8. Module-qualified identity in native Modules.loadProgram
-  let tmpDir = "/tmp/fprisc-effects-check-test"
-  createDirectoryIfMissing True tmpDir
   writeSource
     (tmpDir </> "ModA.fpr")
     ( unlines
@@ -2143,5 +2150,4 @@ main = do
   expect ("Proc.runUndoable in a guard is refused outside unsafe code: " ++ outJ9 ++ errJ9)
     (ecJ9 /= ExitSuccess && "uses Proc.runUndoable, whose inverse is asserted and not checked" `isInfixOf` (outJ9 ++ errJ9))
 
-  removeDirectoryRecursive tmpDir
   putStrLn "EffectsCheck: all 49 test groups passed!"
