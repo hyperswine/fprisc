@@ -13,7 +13,7 @@ import System.Environment (lookupEnv)
 import Text.Read (readMaybe)
 import Data.IORef
 import qualified Data.Map.Strict as M
-import Data.List (intercalate)
+import Diagnostic.JSON (object, array, string)
 import Data.Char (ord)
 import Data.Bits (xor)
 import Data.Word (Word64)
@@ -49,31 +49,31 @@ run True root action = do
   pairs <- forM (M.keys sources) $ \f -> do a <- makeAbsolute f; pure (f,a)
   let paths=M.fromList pairs
       file f=M.findWithDefault absRoot f paths
-      pos l c=obj [("line",show (max 0 (l-1))),("character",show (max 0 (c-1)))]
+      pos l c=object [("line",show (max 0 (l-1))),("character",show (max 0 (c-1)))]
       location d=case D.diagnosticLocation (D.resolveDiagnostic sources anchors d) of
-        Just (AtPoint f l c) -> [("file",str (file f)),("start",pos l c),("precision",str "point")]
-        Just (AtLine f l) -> [("file",str (file f)),("start",pos l 1),("precision",str "definition")]
-        Nothing -> [("file",str absRoot),("start",pos 1 1),("precision",str "file")]
-      diagnosticJSON (code,d)=obj ([("code",str code),("kind",str (show (diagnosticCode d))),
+        Just (AtPoint f l c) -> [("file",string (file f)),("start",pos l c),("precision",string "point")]
+        Just (AtLine f l) -> [("file",string (file f)),("start",pos l 1),("precision",string "definition")]
+        Nothing -> [("file",string absRoot),("start",pos 1 1),("precision",string "file")]
+      diagnosticJSON (code,d)=object ([("code",string code),("kind",string (show (diagnosticCode d))),
         ("severity",show (case diagnosticSeverity d of Error->1::Int; Warning->2; Note->3)),
-        ("message",str (diagnosticBody d))] ++ location d)
+        ("message",string (diagnosticBody d))] ++ location d)
       errors=if not ok && null ds then [("check-failed",diagnostic InferenceError Nothing "Compiler check failed; see compiler output for details.")] else ds
       typeJSON (n,t)=case M.lookup n anchors of
-        Just (f,l) | M.member f sources -> Just (obj [("file",str (file f)),("name",str (takeWhile (/='@') n)),("type",str t),("start",pos l 1)])
+        Just (f,l) | M.member f sources -> Just (object [("file",string (file f)),("name",string (takeWhile (/='@') n)),("type",string t),("start",pos l 1)])
         _ -> Nothing
       resourceJSON (n,value)=case M.lookup n anchors of
-        Just (f,l) | M.member f sources -> Just (obj
-          [("file",str (file f)),("name",str (takeWhile (/='@') n)),
-           ("declaration",str n),("start",pos l 1),("precision",str "definition"),("summary",value)])
+        Just (f,l) | M.member f sources -> Just (object
+          [("file",string (file f)),("name",string (takeWhile (/='@') n)),
+           ("declaration",string n),("start",pos l 1),("precision",string "definition"),("summary",value)])
         _ -> Nothing
-      payload=obj [("editorVersion","2"),("positionEncoding",str "utf-32"),("ok",if ok then "true" else "false"),
-        ("root",str absRoot),("algorithm",str "fnv1a-64-utf8"),
-        ("inputs",arr [obj [("file",str (file f)),("digest",str (digest body))] | (f,body)<-M.toAscList sources]),
-        ("diagnostics",arr (map diagnosticJSON errors)),
-        ("types",arr [v | ok, nt<-ts, Just v<-[typeJSON nt]]),
-        ("resourceVersion","1"),("resourceModel",str "native-source-v1"),
-        ("resourceStatus",str (if ok then resourceStatus else "check-failed")),
-        ("resources",arr [v | ok, r<-rs, Just v<-[resourceJSON r]])]
+      payload=object [("editorVersion","2"),("positionEncoding",string "utf-32"),("ok",if ok then "true" else "false"),
+        ("root",string absRoot),("algorithm",string "fnv1a-64-utf8"),
+        ("inputs",array [object [("file",string (file f)),("digest",string (digest body))] | (f,body)<-M.toAscList sources]),
+        ("diagnostics",array (map diagnosticJSON errors)),
+        ("types",array [v | ok, nt<-ts, Just v<-[typeJSON nt]]),
+        ("resourceVersion","1"),("resourceModel",string "native-source-v1"),
+        ("resourceStatus",string (if ok then resourceStatus else "check-failed")),
+        ("resources",array [v | ok, r<-rs, Just v<-[resourceJSON r]])]
   hPutStrLn stderr payload
   case result of Left code -> exitWith code; Right () -> pure ()
 
@@ -93,16 +93,6 @@ types :: Report -> [(String,String)] -> IO ()
 types Nothing _=pure ()
 types (Just ref) ts=modifyIORef' ref $ \(State s a d _ status rs)->State s a d ts status rs
 
-obj :: [(String,String)] -> String
-obj xs="{"++intercalate "," [str k++":"++v | (k,v)<-xs]++"}"
-arr :: [String] -> String
-arr xs="["++intercalate "," xs++"]"
-str :: String -> String
-str s='"':concatMap escape s++"\""
-  where
-    escape '"'="\\\""; escape '\\'="\\\\"
-    escape c | ord c<32=let h=showHex (ord c) "" in "\\u"++replicate (4-length h) '0'++h
-             | otherwise=[c]
 digest :: String -> String
 digest s=let h=BS.foldl' (\v b->(v `xor` fromIntegral b)*1099511628211) (14695981039346656037::Word64) (TE.encodeUtf8 (T.pack s))
              hex=showHex h "" in replicate (16-length hex) '0'++hex
@@ -120,21 +110,21 @@ resources (Just ref) surface prog predicates analysis = do
         let rename = C.renameC (M.fromList (zip
               (fst (M.findWithDefault ([], CErr "") n prog))
               (M.findWithDefault [] n surface)))
-            bound unit cost = let c = rename cost in obj
-              [("unit",str unit),("status",str (if null (C.omegas c) && null (C.coefsIn c) then "proved" else "unknown")),
-               ("display",str (C.prettyCost c)),("expression",costJSON c),
-               ("unknowns",arr (map str (C.omegas c ++ map ("coefficient " ++) (C.coefsIn c))))]
-            equation e = obj [("work",bound "abstract-operations" (C.ceWork e)),
+            bound unit cost = let c = rename cost in object
+              [("unit",string unit),("status",string (if null (C.omegas c) && null (C.coefsIn c) then "proved" else "unknown")),
+               ("display",string (C.prettyCost c)),("expression",costJSON c),
+               ("unknowns",array (map string (C.omegas c ++ map ("coefficient " ++) (C.coefsIn c))))]
+            equation e = object [("work",bound "abstract-operations" (C.ceWork e)),
                               ("allocation",bound "requested-cell-bytes" (C.ceAlloc e))]
             declared = case M.lookup n (Resource.declarations analysis) of
-              Nothing -> obj []
-              Just d -> obj ([("work",bound "abstract-operations" c) | Just c <- [C.dWork d]] ++
+              Nothing -> object []
+              Just d -> object ([("work",bound "abstract-operations" c) | Just c <- [C.dWork d]] ++
                              [("allocation",bound "requested-cell-bytes" c) | Just c <- [C.dAlloc d]])
-         in obj [("scope",str "native-source"),("provenance",str "checked-source-cost-equations"),
-           ("parameters",arr (map str (M.findWithDefault [] n surface))),
-           ("domains",arr [str (Precond.renderP p) | Just (_,p) <- M.findWithDefault [] n predicates]),
+         in object [("scope",string "native-source"),("provenance",string "checked-source-cost-equations"),
+           ("parameters",array (map string (M.findWithDefault [] n surface))),
+           ("domains",array [string (Precond.renderP p) | Just (_,p) <- M.findWithDefault [] n predicates]),
            ("inferred",equation derived),("effective",equation effective),("declared",declared),
-           ("stack",str "not-inferred"),("liveHeap",str "not-published"),("targetTime",str "unavailable")]
+           ("stack",string "not-inferred"),("liveHeap",string "not-published"),("targetTime",string "unavailable")]
   done <- timeout (budget * 1000) (evaluate force)
   let (status, values) = case done of Nothing -> ("budget-limited",[]); Just _ -> ("complete",rows)
   modifyIORef' ref $ \(State s a d t _ _) -> State s a d t status values
@@ -155,7 +145,7 @@ costJSON c = case c of
   C.CMul xs -> branch "multiply" xs
   C.CMax xs -> branch "max" xs
   C.CNat x -> branch "nonnegative" [x]
-  C.CDivC x k -> obj [("op",str "ceil-divide"),("argument",costJSON x),("divisor",str (show k))]
+  C.CDivC x k -> object [("op",string "ceil-divide"),("argument",costJSON x),("divisor",string (show k))]
   where
-    atom tag value = obj [("op",str tag),("value",str value)]
-    branch tag xs = obj [("op",str tag),("arguments",arr (map costJSON xs))]
+    atom tag value = object [("op",string tag),("value",string value)]
+    branch tag xs = object [("op",string tag),("arguments",array (map costJSON xs))]

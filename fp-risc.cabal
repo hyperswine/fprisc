@@ -114,6 +114,8 @@ library
       Source.Span
       Diagnostic.Syntax
       Diagnostic.Remark
+      Compiler.SHA256
+      Diagnostic.JSON
       Diagnostic.Render
       Compiler.CallableReport
       Compiler.Editor
@@ -248,6 +250,7 @@ library
       StdBridge
       StdCheck
       Struct
+  c-sources: compiler/cbits/sol_digest.c
   build-depends:
       base          >=4.16 && <5
     , binary
@@ -327,7 +330,6 @@ library sol-vm
       compiler/cbits/native_git.c
       compiler/cbits/native_archive.c
       compiler/cbits/native_host.c
-      compiler/cbits/sol_digest.c
       compiler/cbits/sol_http.c
       compiler/cbits/sol_serial.c
   pkgconfig-depends: libgit2 >= 1.9, libarchive >= 3.6, libcurl >= 8.4

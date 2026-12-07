@@ -7,7 +7,7 @@ import qualified Core.Typed.Syntax as D
 import Diagnostic.Syntax
 import qualified Diagnostic.Render as D
 import Source.Span
-import Data.Char (ord)
+import Diagnostic.JSON (object, string)
 import Data.Bits (xor)
 import Data.Word (Word64)
 import qualified Data.ByteString as BS
@@ -99,7 +99,6 @@ reasonJSON r=object $ ("tag",string tag):fields
       CaptureEffect->("CaptureEffect",[]);CaptureBudget->("CaptureBudget",[])
       LoopRegionPlaced->("LoopRegionPlaced",[]);ReceiveRegionPlaced->("ReceiveRegionPlaced",[])
       ReceiveTrampolinePlaced->("ReceiveTrampolinePlaced",[])
-object fields="{"++intercalate "," [string k++":"++v | (k,v)<-fields]++"}"
 -- Bind editor results to exactly the decoded source snapshots this compile
 -- consumed. This is provenance, not an assembly cache key or security hash.
 renderInputs :: D.Sources -> String
@@ -110,12 +109,6 @@ renderInputs sources=object [("remarkInputsVersion","1"),("kind",string "inputs"
     digest source=let value=BS.foldl' (\h byte->(h `xor` fromIntegral byte)*1099511628211)
                        (14695981039346656037::Word64) (TE.encodeUtf8 (T.pack source))
                       in let hex=showHex value "" in replicate (16-length hex) '0'++hex
-string s='"':concatMap escape s++"\""
-  where
-    escape '"'="\\\"";escape '\\'="\\\\"
-    escape c | ord c<32=let h=showHex (ord c) "" in "\\u"++replicate (4-length h) '0'++h
-             | otherwise=[c]
-
 inlineMessage why=case why of
   D.Inlined->"applied"
   D.RecursiveCallee->"recursive callee kept as a call"

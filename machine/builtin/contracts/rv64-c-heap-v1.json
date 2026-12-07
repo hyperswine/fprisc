@@ -2,19 +2,20 @@
   "schema": "builtin-rv64-c-heap-v1",
   "description": "Audited cumulative RV64 C heap and ARC scalar-boundary contract; update only after requalifying geometry, ownership and allocation demand.",
   "sources_sha256": {
-    "compiler/Codegen/Heap.hs": "8bf53d0d14b14ab5d05b3cd8ca21d27d56e78b56b18628bda37523e5f3c9a512",
-    "machine/builtin/heap.c": "409d7d0738af7b3184bc08b1a5921085f3f88779aa8d3636de8931dcab3991aa",
-    "machine/builtin/arc.c": "466a581d76d2cb1b76a780b5069f89626c7b540312ec661337482d3dd7291f31",
+    "compiler/Codegen/Heap.hs": "f632d25e04e7b996e1e83ee13e85aba3b07401897185bbfb3f1e52433d9a214d",
+    "machine/builtin/heap.c": "f3aa047a5a666d751eda12b3caa0b8a1fd5dfa459a10478652f9ebaf89a1c432",
+    "machine/builtin/arc.c": "2b82bd58d6b443ee324b7c2a3019ecad7c401b3e8acd2fb758c7f9dbdc7fdfe9",
     "machine/builtin/builtin.h": "fb7099bfda0f5c6b671ddba5a981970d58aafe7036b843492d18dbb16ba1ed57",
-    "machine/builtin/uniform.inc": "2fef8ab1fb1dbc447bf36c655b0896e07f25390bdda435e3a7e0eccfa1b42e8a",
-    "machine/builtin/uniform-aggregate.inc": "9c3d9cba513a07ad28b29c3e091763d02c763d4875bf7f06f96a69e3b10b808a",
-    "runtime/fpr.h": "2d8f98b2210f55790ad2bc1e50477df157ab277f57befb91b78458aab492b20f",
-    "machine/virt/memshim.c": "ffd56b82fb67d44c15b1394d38846bafad8f8b8aaa81eebae2fce3f2b2651d60",
-    "compiler/Codegen/Calling.hs": "1cb8aaf67be222d56e782e925b3a0aab3e7c20af3df2e55e8f61c0190ae22ba5",
-    "compiler/Codegen/Calling/Types.hs": "764f83ecb102a51302b2a9d3b4cf39f6a03dac9102867a9a3bcf20c01b2c9bcf",
+    "machine/builtin/uniform.inc": "9a909d52e90c763c21166c2d81b0799b260f56f5fa390935bd3eae9e5a02e36c",
+    "machine/builtin/uniform-aggregate.inc": "06a198480473c00090c8aab973495999e73d7cf1a82b6edfbbf248eac08d5eeb",
+    "runtime/fpr.h": "2ac0582c2969e64197daaed96ed0a3b345d44811da06500e37958d115bf907ba",
+    "machine/virt/memshim.c": "f9bf9cc490004080133be7d6abb48417dba6019c8a5faa9f561f44184115ddc6",
+    "compiler/Codegen/Calling.hs": "08fe91e4e11c923740451baef2baae2d768fc2e59c531d7d9af4f40d4f5373ba",
+    "compiler/Codegen/Selected.hs": "9ae7c2f4d9717bce0a65894829ff016f0d946f0ca5c2b60d04ca23b5ef4d4589",
+    "compiler/Codegen/IR.hs": "30bcfa08b8f7794902a749496351d09f52af1c4e5b20ab99f4fcdba4d4818668",
     "compiler/Codegen/Export/Plan.hs": "cab94fba9cae4246eaf217f1070be67c2bb1e80f125892b6da2466c4a9e4c733",
-    "compiler/Codegen/Target/RV/Export.hs": "ff700c67f29d58688b7df0735572b85cbd2530b04879941feb25e4bd503085de",
-    "compiler/Codegen/Target/RV.hs": "e0c36299d75d4ce2372ae4c74b9bec8ae895520023a17716dbd6fc1e9af3d235",
-    "compiler/Codegen/Target/RV/ScalarAdapters.hs": "16788aae839e40c15c1e038c6fb4bdc360677e37877e72d7d1cdff6af7f35092"
+    "compiler/Codegen/Target/RV/Export.hs": "79985aee27b98b7b406c482f0d02aded8b139d128416cbc37e96539199fc3236",
+    "compiler/Codegen/Target/RV.hs": "1aed63c57d778c3552848d8f7d95ac28b073c18c477f2296e32cd9a1edc93c89",
+    "compiler/Codegen/Target/RV/ScalarAdapters.hs": "03238b7b89c9bb0e1fbc52d2adff57ec72a4b4edfe7c1f20928d8875f79d03dc"
   }
 }

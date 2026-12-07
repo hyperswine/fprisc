@@ -17,16 +17,10 @@ get obj key = unwrap (J.get key obj).
 text obj key = unwrap (J.text (get obj key)).
 num obj key = unwrap (J.num (get obj key)).
 hash path = unwrap (D.sha256File (F.canonical path)).
-jsonIntegers source =
-  (_,_,_,valid) = List.fold (fn state c ->
-    (quoted,escaped,numeric,valid) = state;
-    if escaped then (True,False,False,valid) else
-    if quoted and c == 92 then (True,True,False,valid) else
-    if c == 34 then (not quoted,False,False,valid) else
-    if quoted then state else
-      digit = c >= 48 and c <= 57;
-      (False,False,digit or (numeric and List.has c [45,43]),valid and not (numeric and List.has c [46,69,101]))) (False,False,False,True) (Str.codes source);
-  valid.
+integer value = case value of
+    J.JNum n -> n
+  | J.JReal token -> (case Try.parseNum token of Ok n -> n | Err _ -> error "activation arguments must be integers")
+  | _ -> error "activation arguments must be integers".
 validName name =
   codes = Str.codes name;
   letter c = (c >= 65 and c <= 90) or (c >= 97 and c <= 122) or c == 95;
@@ -34,25 +28,22 @@ validName name =
 kind k = case k of "KWord" -> "uintptr_t" | "KInt" -> "intptr_t" | "KBool" -> "int" | "KUnit" -> "uintptr_t" | _ -> error "static activation requires scalar Word/Int/Bool/Unit boundaries".
 member k = case k of "KWord" -> "word" | "KInt" -> "integer" | "KBool" -> "boolean" | "KUnit" -> "unit" | _ -> error "invalid scalar kind".
 literal k value =
-  n = case value of J.JNum n -> n | _ -> error "activation arguments must be integers";
+  n = integer value;
   (low,high) = (case k of "KWord" -> (0,2^64 - 1) | "KInt" -> (0 - 2^62,2^62 - 1) | "KBool" -> (0,1) | "KUnit" -> (0,0) | _ -> error "unsupported scalar kind");
   _ = insist (n >= low and n <= high) "activation argument outside {k} domain";
   "({kind k})UINT64_C({RV.u64 n})".
-signature assembly export =
-  prefix = "# export {export} -> ";
-  line = case List.filter (Str.startsWith prefix) (Str.lines assembly) of [line] -> line | _ -> error "missing/ambiguous checked callback signature";
-  start = Str.find 40 line; finish = Str.find 41 line;
-  _ = insist (start >= 0 and finish == Str.len line - 1) "invalid callback signature";
-  content = Str.words (substr line (start + 1) (finish - start - 1));
-  (params,result) = (case List.rev content of result :: "->" :: rest -> (List.rev rest,result) | _ -> error "invalid callback signature");
+signature rows export =
+  row = get rows export;
+  params = List.map (fn item -> unwrap (J.text item)) (unwrap (J.items (get row "parameters")));
+  result = text row "result";
   _ = insist (List.len params <= 64) "static activation supports at most 64 parameters";
   _ = List.map kind (result::params);
   (params,result).
 declaration export params result =
   resultC = if result == "KUnit" then "void" else kind result;
   "extern {resultC} {export}(" + (if params == [] then "void" else Str.join "," (List.map kind params)) + ");".
-single assembly arguments heap =
-  (params,result) = signature assembly "fpr_static_callback";
+single rows arguments =
+  (params,result) = signature rows "fpr_static_callback";
   _ = insist (List.len params == List.len arguments) "argument count differs from the checked callback signature";
   values = List.map (fn i -> literal (params ! i) (arguments ! i)) (Target.indices (List.len params));
   invocation = "fpr_static_callback(" + Str.join "," values + ");";
@@ -65,11 +56,12 @@ parseSequence doc =
   _ = List.map (fn i -> step = steps ! i;
     _ = insist (Contract.fieldsEqual step ["entry","arguments"] and validName (text step "entry")) "invalid static sequence step";
     arguments = unwrap (J.items (get step "arguments"));
-    List.map (fn a -> case a of J.JNum _ -> Unit | _ ->
-      insist (i > 0 and Contract.fieldsEqual a ["previous"] and get a "previous" == J.JBool True) "invalid previous-result reference") arguments) (Target.indices (List.len steps));
+    List.map (fn a -> case a of
+        J.JObj _ -> insist (i > 0 and Contract.fieldsEqual a ["previous"] and get a "previous" == J.JBool True) "invalid previous-result reference"
+      | _ -> _ = integer a; Unit) arguments) (Target.indices (List.len steps));
   steps.
-sequenceCaller assembly symbols steps setup checkpoint template =
-  exports = List.map (fn pair -> (name,export) = pair; (params,result) = signature assembly export; (name,export,params,result)) symbols;
+sequenceCaller rows symbols steps setup checkpoint template =
+  exports = List.map (fn pair -> (name,export) = pair; (params,result) = signature rows export; (name,export,params,result)) symbols;
   (instructions,constants,previous) = List.fold (fn state step ->
     (ins,literals,prev) = state;
     name = text step "entry";
@@ -79,9 +71,11 @@ sequenceCaller assembly symbols steps setup checkpoint template =
     _ = insist (List.len params == List.len arguments) "argument count differs from the checked callback signature";
     (values,mask) = List.fold (fn valueState i ->
       (values,bits) = valueState; k = params ! i; a = arguments ! i;
-      case a of J.JNum _ -> (values+[literal k a],bits) | _ ->
-        _ = insist (prev == k) "previous result kind differs from the checked parameter";
-        (values+["0"],bits + 2^i)) ([],0) (Target.indices (List.len params));
+      case a of
+        J.JObj _ ->
+          _ = insist (prev == k) "previous result kind differs from the checked parameter";
+          (values+["0"],bits + 2^i)
+      | _ -> (values+[literal k a],bits)) ([],0) (Target.indices (List.len params));
     instruction = "\{{index}, {List.len literals}, UINT64_C({mask})\}";
     (ins+[instruction],literals + values,result)) ([],[],"") steps;
   declarations = List.map (fn row -> (_,export,params,result) = row; declaration export params result) exports;
@@ -140,11 +134,9 @@ build _ =
   _ = insist ((getOpt "entry" != "") != isSequence) "choose a sequence or a single entry";
   _ = insist (not isSequence or getOpt "arguments" == "") "--arguments belongs to a single entry";
   sequenceText = if isSequence then F.readText (getOpt "sequence") else "null";
-  _ = insist (jsonIntegers sequenceText) "sequence arguments must be integers";
   sequence = unwrap (J.parse sequenceText);
   steps = if isSequence then parseSequence sequence else [];
   argumentText = CLI.valueOr "[]" "arguments" parsed;
-  _ = insist (jsonIntegers argumentText) "activation arguments must be integers";
   arguments = unwrap (J.parse argumentText |>? J.items);
   entry = getOpt "entry";
   _ = insist (isSequence or validName entry) "invalid source entry name";
@@ -170,12 +162,13 @@ build _ =
   runner = B.setting "SOL" "sol";
   runTool = fn tool -> fn argv -> unwrap (J.parse (queryTool root [] (["/usr/bin/env"]+unset+["FPR_HOME={root}","XDG_CACHE_HOME={out}/cache",runner,"{root}/tools/{tool}",root,out]+argv)));
   compiled = runTool "static-arena-link.sol" (["compile",source,"{Numeric.max 1 heapBytes}"] + List.map (fn pair -> (name,export) = pair; "{name}:{export}") symbols);
-  assembly = F.readText "{out}/callback.s";
-  proofList = List.map (fn pair -> (name,export) = pair; (_,proof) = Heap.proof (Str.lines assembly) heapBytes export; (name,proof)) symbols;
+  revision = parseInt (F.readText "{out}/callback.s.abirev");
+  rows = Heap.exports (get compiled "evidence") (text compiled "assembly_sha256") revision heapBytes (List.map (fn pair -> (_,export) = pair; export) symbols);
+  proofList = List.map (fn pair -> (name,export) = pair; (name,Heap.proof (get rows export))) symbols;
   proofs = J.JObj proofList;
   setup = if heapBytes == 0 then "" else F.readText "{root}/tools/static-arena/heap.c.in";
   checkpoint = F.readText "{root}/tools/static-arena/checkpoint.c.in";
-  (decl,calls,sig) = if isSequence then sequenceCaller assembly symbols steps setup checkpoint (F.readText "{root}/tools/static-arena/sequence.c.in") else single assembly arguments heapBytes;
+  (decl,calls,sig) = if isSequence then sequenceCaller rows symbols steps setup checkpoint (F.readText "{root}/tools/static-arena/sequence.c.in") else single rows arguments;
   heap = if isSequence then
     J.JObj [("required_arena_bytes",J.JNum (List.fold (fn n pair -> (_,p) = pair; Numeric.max n (num p "required_arena_bytes")) 0 proofList)),
       ("reserved_bytes",J.JNum heapBytes),("requests",J.JNum (List.fold (fn n step -> n + num (get proofs (text step "entry")) "requests") 0 steps)),
@@ -186,6 +179,8 @@ build _ =
   _ = writeStreamed "{out}/start.S" (F.readText "{root}/tools/static-arena/start.S.in");
   _ = writeStreamed "{out}/link.ld" (Str.replace "STACK_BYTES" "{stackBytes}" (Str.replace "HEAP_BYTES" "{heapBytes}" (F.readText "{root}/tools/static-arena/link.ld.in")));
   linked = runTool "static-arena-link.sol" [if isSequence then "sequence" else "single"];
+  assemblyHash = text compiled "assembly_sha256";
+  _ = insist (get (get linked "inputs") "{out}/callback.s" == J.JStr assemblyHash) "compiled assembly changed before link";
   _ = insist (Contract.verify root contractPath == contract) "runtime contract changed during admission";
   _ = insist (hash source == sourceHash and hash "{root}/fpr" == compilerHash) "source/compiler changed during admission";
   bytes = F.readFileBytes "{out}/image.elf";
@@ -198,8 +193,8 @@ build _ =
   receipt = J.JObj [("schema",J.JStr (if isSequence then "static-builtin-sequence-admission-v1" else "static-builtin-activation-v1")),
     ("image",physical),("signature",sig),("heap",heap),("regions",regions),("linked_stack",stack),("compiler_sha256",J.JStr compilerHash),
     ("runtime_contract",contract),("recipe_sha256",J.JStr (hash "{root}/tools/build-static-arena.sol")),("runtime_templates_sha256",templateHashes),
-    ("root_source_sha256",J.JStr sourceHash),("assembly_sha256",J.JStr (hash "{out}/callback.s")),
-    ("linked_inputs_sha256",get linked "inputs"),("flags",get linked "flags"),("build_commands",J.JArr (compiled :: unwrap (J.items (get linked "commands")))),
+    ("root_source_sha256",J.JStr sourceHash),("assembly_sha256",J.JStr assemblyHash),
+    ("linked_inputs_sha256",get linked "inputs"),("flags",get linked "flags"),("build_commands",J.JArr (get compiled "command" :: unwrap (J.items (get linked "commands")))),
     ("toolchain",get linked "toolchain"),("link_recipe_sha256",J.JStr (hash "{root}/tools/static-arena-link.sol")),
     ("heap_proof_recipe_sha256",J.JStr (hash "{root}/tools/static-arena-heap-proof.sol")),
     ("linked_proof_sources_sha256",J.JObj (List.map (fn name -> (name,J.JStr (hash "{root}/tools/{name}"))) ["linked-rv64.sol","riscv-compressed.sol","target-image-core.sol","static-arena-contract-core.sol"])),

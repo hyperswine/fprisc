@@ -18,6 +18,9 @@ import Codegen
   )
 import qualified Codegen as Backend (tgtW)
 import Codegen.Export.Plan (FloatABI (..))
+import qualified Codegen.Export.Plan as Adapter
+import qualified Diagnostic.JSON as JSON
+import qualified Compiler.SHA256 as SHA256
 import qualified Codegen.Heap as Heap
 import Codegen.Selected (CodeSymbol (..))
 import qualified Codegen.Stack as Stack
@@ -55,6 +58,8 @@ import qualified Data.List as List
 import qualified Data.Map.Strict as M
 import Data.Maybe (isJust)
 import qualified Data.Set as S
+import qualified Data.ByteString as BS
+import qualified Data.Text.Encoding as TE
 import qualified Data.Text as T
 import qualified Diagnostic.Remark as Remark
 import Frontend.Desugar.Typed (CheckedPlans, CheckedUnit, SourceSelection, checkedCallArities, checkedUnitTops, selectCheckedUnit)
@@ -772,7 +777,33 @@ emitNative ei = do
                  (entry, d, bytes) <- heapAdmitted
              ]
       admittedAsm = if null admissionNotes then rootAsm else rootAsm ++ unlines admissionNotes
-  timed "emit-root" (writeFile out admittedAsm)
+  case heapBudget of
+    Nothing -> timed "emit-root" (writeFile out admittedAsm)
+    Just limit -> do
+      let plans = M.fromList
+            [(public, plan) | entry <- checkedExports,
+             let plan = Adapter.adapterPlan (Exports.exportAdapter entry),
+             let Adapter.CExportSymbol public = Adapter.adapterPublic plan]
+          exportRow (symbol, demand, bytes) = do
+            let public = codeName symbol
+            plan <- maybe (fail ("missing checked C adapter for " ++ public)) pure (M.lookup public plans)
+            let signature = Adapter.adapterSignature plan
+            pure (public, JSON.object
+              [("parameters", JSON.array (map (JSON.string . show) (Adapter.signatureParams signature))),
+               ("result", JSON.string (show (Adapter.signatureResult signature))),
+               ("requests", show (Heap.requests demand)),
+               ("requested_bytes", show (Heap.requestedBytes demand)),
+               ("required_arena_bytes", show bytes)])
+      rows <- mapM exportRow heapAdmitted
+      let assemblyBytes = TE.encodeUtf8 (T.pack admittedAsm)
+      assemblyHash <- SHA256.bytesHex assemblyBytes
+      timed "emit-root" (BS.writeFile out assemblyBytes)
+      writeWhole (out ++ ".heap.json") (JSON.object
+        [("schema", JSON.string "builtin-rv64-heap-admission-v1"),
+         ("target", JSON.string (tgtName tgt)),
+         ("abi", JSON.string (if oHardFloat opts then "lp64d" else "lp64")),
+         ("assembly_sha256", JSON.string assemblyHash), ("codegen_revision", show codegenRev), ("limit", show limit),
+         ("exports", JSON.object rows)] ++ "\n")
   mapM_ (putStrLn . drop 2) admissionNotes
   nativeSummary (Options.diagNativeInsns diagnostic) "root" (emInstructionReports rootEmission)
   writeFile (out ++ ".units") (unlines (map fst (preludeOut ++ unitOuts)))

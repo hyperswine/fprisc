@@ -1,31 +1,27 @@
-# Read only fresh-aligned RV64 budget proofs for the selected exports.
+# Admission uses the checked export inventory emitted by the fresh compiler.
 J = use "std/jsondoc".
 F = use "toolchain-files".
-invalid = "missing/ambiguous fresh compiler heap proof".
-readDigits : unsafe List Int -> Int -> Int .
-readDigits digits value = case digits of
-    [] -> value
-  | c :: rest -> if c >= 48 and c <= 57 then readDigits rest (value * 10 + c - 48) else error invalid.
-decimal : unsafe String -> String -> Int .
-decimal key token =
-  prefix = key + "=";
-  digits = Str.slice token (Str.len prefix) (Str.len token);
-  if Str.startsWith prefix token and digits != ""
-  then readDigits (Str.codes digits) 0 else error invalid.
-proof : unsafe List String -> Int -> String -> (String,J.Json) .
-proof lines heap symbol =
-  prefix = "# native-heap-budget-v1: " + symbol + " ";
-  case List.filter (Str.startsWith prefix) lines of
-    [line] -> (case Str.split 32 (Str.slice line (Str.len prefix) (Str.len line)) of
-      [count,requested,arena,limit,"scope=fresh-aligned-builtin-rv64-c-heap"] ->
-        calls = decimal "requests" count; bytes = decimal "requested" requested;
-        bound = decimal "arena" arena; selected = decimal "limit" limit;
-        if selected != (if heap == 0 then 1 else heap) or bound > heap then error "heap proof differs from selected arena"
-        else (symbol,J.JObj [("requests",J.JNum calls),("requested_bytes",J.JNum bytes),("required_arena_bytes",J.JNum bound)])
-    | _ -> error invalid)
-  | _ -> error invalid.
-main : unsafe Unit -> Unit .
->! case args Unit of _ :: path :: size :: symbols ->
-    lines = Str.lines (F.readText path);
-    print (J.render (J.JObj (List.map (proof lines (parseInt size)) symbols)))
+D = use "../sol/lib/digest".
+C = use "static-arena-contract-core".
+get obj key = unwrap (J.get key obj).
+num obj key = unwrap (J.num (get obj key)).
+requireProof ok = if ok then Unit else error "invalid compiler heap admission evidence".
+exports doc assemblyHash revision heap symbols =
+  _ = requireProof (C.fieldsEqual doc ["schema","target","abi","assembly_sha256","codegen_revision","limit","exports"]);
+  _ = requireProof (get doc "schema" == J.JStr "builtin-rv64-heap-admission-v1" and get doc "target" == J.JStr "rv64" and get doc "abi" == J.JStr "lp64");
+  _ = requireProof (num doc "codegen_revision" == revision and num doc "limit" == Numeric.max 1 heap);
+  _ = requireProof (get doc "assembly_sha256" == J.JStr assemblyHash);
+  rows = get doc "exports";
+  _ = requireProof (C.fieldsEqual rows symbols);
+  _ = List.map (fn symbol ->
+    row = get rows symbol;
+    _ = requireProof (C.fieldsEqual row ["parameters","result","requests","requested_bytes","required_arena_bytes"]);
+    count = num row "requests"; bytes = num row "requested_bytes"; bound = num row "required_arena_bytes";
+    requireProof (count >= 0 and bytes >= 0 and bound >= bytes and bound <= heap)) symbols;
+  rows.
+proof row = J.JObj (List.map (fn key -> (key,get row key)) ["requests","requested_bytes","required_arena_bytes"]).
+>! case args Unit of path :: size :: symbols ->
+    manifest = unwrap (J.parse (F.readText "{path}.heap.json"));
+    rows = exports manifest (unwrap (D.sha256File (F.canonical path))) (parseInt (F.readText "{path}.abirev")) (parseInt size) symbols;
+    print (J.render (J.JObj (List.map (fn symbol -> (symbol,proof (get rows symbol))) symbols)))
   | _ -> error "expected ROOT ASSEMBLY HEAP_BYTES EXPORT...".

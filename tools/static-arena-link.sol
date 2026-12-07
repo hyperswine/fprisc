@@ -31,7 +31,9 @@ link root out sequence =
       argv = List.concat [["{root}/fpr","compile","--profile=bare-metal-builtin","--arc","--lib"],
         List.map (fn symbol -> "--export={symbol}") exports,["--heap-budget={limit}",source,"{out}/callback.s"]];
       _ = runTool root argv;
-      print (J.render (J.JArr (List.map J.JStr argv)))
+      evidence = unwrap (J.parse (F.readText "{out}/callback.s.heap.json"));
+      print (J.render (J.JObj [("command",J.JArr (List.map J.JStr argv)),("evidence",evidence),
+        ("assembly_sha256",J.JStr (hash "{out}/callback.s"))]))
   | [root,out,"execute"] ->
       argv = ["qemu-system-riscv64","-machine","virt","-smp","1","-m","128M","-nographic","-bios","none","-kernel","{out}/image.elf"];
       output = runTool root argv;

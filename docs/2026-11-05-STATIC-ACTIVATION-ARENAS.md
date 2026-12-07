@@ -150,3 +150,27 @@ concurrent dispatch, broader Base arenas and physical reference-target timing
 remain roadmap work. This controlled activation closes runtime selection,
 provisioning, caller/startup composition and placement for its subset; it does
 not automatically qualify QOS, the Pi or the separate FP-RISC allocator.
+
+## Compiler evidence and requalification, 2026-12-07
+
+A successful heap-budget compile writes `<assembly>.heap.json`. Its
+`builtin-rv64-heap-admission-v1` record contains the checked C signature
+and admitted allocation demand for each public symbol, the target, ABI,
+codegen revision, selected limit and SHA-256 of the assembly bytes. The
+controlled builder reads this record from its fresh compile, checks the
+complete export inventory and matches the assembly digest to the link inputs.
+The linked-image verifier independently checks placement and stack use.
+
+The runtime contract now covers the calling-convention definitions in
+`Codegen.IR` and `Codegen.Selected`. The allocator geometry fixture from
+`a6ca60df` passed against the current runtime under host ASan/UBSan and
+RV32/RV64 QEMU, including the undersized arena cases.
+
+| Executed RV64 fixture | Reserved heap | Observed result |
+| --- | ---: | ---: |
+| Tagged Int identity | 0 bytes | 7 |
+| Word identity with full-width input | 416 bytes | 18364758544493064720 |
+| Four-step word-state sequence with arena reset between steps | 624 bytes | 9 |
+
+Run `./fpr sol tests/sol-checks/heap-evidence.sol` to check the exact
+416-byte boundary, refusal at 415 bytes and refusal of a replaced assembly.
