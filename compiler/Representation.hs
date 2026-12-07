@@ -243,7 +243,7 @@ type RepresentationResult = (Prog, M.Map Core Kind, M.Map String [Kind], S.Set C
 representWithProducts :: Int -> LayoutTable -> Bool -> S.Set String -> M.Map String CallSignature -> Prog ->
   Either String (RepresentationResult, ProductEvidence)
 representWithProducts capacity layouts typeSpec pinned declarations input = do
-  (prog,facts,notes) <- solveUnit (productLayouts capacity layouts) layouts typeSpec pinned declarations input
+  (prog,facts,notes) <- solveUnit (productLayouts capacity layouts) layouts typeSpec pinned M.empty (UniformBoundary.directEntries declarations input)
   let values = expressionFacts facts
       args = parameterFacts facts
       products | M.null (resultProducts facts) = emptyProductEvidence
@@ -254,8 +254,8 @@ representWithProducts capacity layouts typeSpec pinned declarations input = do
          M.mapMaybe valueScalar values,notes),products)
 
 solveUnit :: M.Map String ProductShape -> LayoutTable -> Bool -> S.Set String ->
-  M.Map String CallSignature -> Prog -> Either String (Prog,UnitFacts,[(String,String)])
-solveUnit shapes layouts typeSpec pinned declarations input = do
+  M.Map Name (Int,Int,Int) -> UniformBoundary.EntryPlan -> Either String (Prog,UnitFacts,[(String,String)])
+solveUnit shapes layouts typeSpec pinned constructors (UniformBoundary.EntryPlan declarations workers input) = do
   mapM_ (layoutKind layouts) (M.keys layouts)
   evalStateT work (St 0 M.empty M.empty M.empty M.empty [] M.empty M.empty M.empty S.empty S.empty [] [] layouts M.empty M.empty M.empty)
   where
@@ -580,8 +580,13 @@ solveUnit shapes layouts typeSpec pinned declarations input = do
             modify (\s -> s {activeFns = S.insert n (activeFns s)})
             ns <- mapM (const freshName) ps
             let env = M.fromList (zip ps (zip ns as))
-                global source | source==origin = n
-                              | otherwise = source
+                -- Generated wrappers already call their worker. The constructor
+                -- table is keyed by the original source entry, before redirection.
+                global source
+                  | M.member origin workers = (source,Nothing)
+                  | otherwise =
+                      let name=M.findWithDefault source source workers
+                      in (if name==origin then n else name,M.lookup source constructors)
             b'' <- withContext ("lowering "++n) $ do
               (b', t) <- infer global env b
               coerce b' t r
@@ -625,14 +630,23 @@ solveUnit shapes layouts typeSpec pinned declarations input = do
       inferDefinition origin target
       modify (\s -> s {activeInstances = previous})
 
-    infer global env e = do
+    infer = inferValue False
+
+    inferValue uniformFields global env e = do
+      let construct tid variant fields = do
+            let checkField x=infer global env (if uniformFields then CRequireRep UniformRep x else x)
+            (values,types)<-mapAndUnzipM checkField fields
+            d<-freshData separate tid
+            inst<-dataInstance d
+            forM_ (zip [0..] types) $ \(i,t)->field (tid,inst,variant,i) >>= unify t
+            pure (CMk tid variant values,d)
       (e', t) <- case e of
         CInt _ -> pure (e, Scalar Managed)
         CStr _ -> pure (e, Text)
         CVar source -> case M.lookup source env of
           Just (local,t) -> pure (CVar local,t)
           Nothing -> do
-            let n = global source
+            let (n,_) = global source
             pMap <- gets progDefs
             case M.lookup n pMap of
               -- Every occurrence of a nullary constructor allocates its own
@@ -661,14 +675,7 @@ solveUnit shapes layouts typeSpec pinned declarations input = do
           if aUniform && not bUniform
             then do converted<-coerce a' ta tb;pure (CIf condition converted b',tb)
             else do converted<-coerce b' tb ta;pure (CIf condition a' converted,ta)
-        CMk tid v fs -> do
-          (fs', ftys) <- mapAndUnzipM (infer global env) fs
-          d <- freshData separate tid
-          inst <- dataInstance d
-          forM_ (zip [0 ..] ftys) $ \(i, fty) -> do
-            b <- field (tid, inst, v, i)
-            unify fty b
-          pure (CMk tid v fs', d)
+        CMk tid v fs -> construct tid v fs
         CTagEq tid v x -> do
           (x', t) <- infer global env x
           rt<-resolve t
@@ -707,37 +714,42 @@ solveUnit shapes layouts typeSpec pinned declarations input = do
           infer global env (CLet n a (CRequireRep UniformRep b))
         CConvertRep {} -> err "unresolved conversion in representation input"
         CRequireRep rep value -> do
-          let input=case (rep,value) of
-                (UniformRep,CMk tid variant fields)->CMk tid variant (map (CRequireRep UniformRep) fields)
-                _->value
-          (value',actual)<-infer global env input
+          (value',actual)<-inferValue (rep==UniformRep) global env value
           expected<-repType separate rep
           converted<-coerce value' actual expected
           pure (converted,expected)
         CApp {} ->
           let (f, as) = spineOf e
            in case f of
-                CVar n | M.notMember n env -> do
-                  (as', actualTys) <- mapAndUnzipM (infer global env) as
-                  names<-mapM (const freshName) as'
-                  vars<-sequence (zipWith markAs actualTys (map CVar names))
-                  (target, converted, r) <- apply (global n) vars actualTys
-                  if converted==vars
-                    then do
-                      modify (\s->s {marks=foldr M.delete (marks s) vars})
-                      pure (foldl CApp (CVar target) as',r)
-                    else do
-                      -- Boundary checks/boxing run after source argument
-                      -- evaluation, including effects in later arguments.
-                      invocation<-markAs r (foldl CApp (CVar target) converted)
-                      body<-foldM (\b (name,value)->markAs r (CLet name value b)) invocation
-                        (reverse (zip names as'))
-                      pure (body,r)
+                CVar n | M.notMember n env ->
+                  case global n of
+                    (_,Just (tid,v,arity))
+                      | length as==arity -> construct tid v as
+                      -- Its saturated prefix produces a value, which cannot be called.
+                      | arity>0 && length as>arity -> err "indirect calls and partial applications are not supported yet"
+                    (name,_) -> directCall (infer global env) name as
                 _ -> err "indirect calls and partial applications are not supported yet"
         CErr _ -> (\t -> (e, t)) <$> fresh
         CLam {} -> err "lambda survived lifting"
       modify (\s -> s {marks = M.insert e' t (marks s)})
       pure (e', t)
+
+    directCall inferArgument name as = do
+      (as', actualTys) <- mapAndUnzipM inferArgument as
+      names<-mapM (const freshName) as'
+      vars<-sequence (zipWith markAs actualTys (map CVar names))
+      (target, converted, r) <- apply name vars actualTys
+      if converted==vars
+        then do
+          modify (\s->s {marks=foldr M.delete (marks s) vars})
+          pure (foldl CApp (CVar target) as',r)
+        else do
+          -- Boundary checks/boxing run after source argument
+          -- evaluation, including effects in later arguments.
+          invocation<-markAs r (foldl CApp (CVar target) converted)
+          body<-foldM (\b (name,value)->markAs r (CLet name value b)) invocation
+            (reverse (zip names as'))
+          pure (body,r)
 
     apply n actualExprs actual = do
       sMap <- gets sigs

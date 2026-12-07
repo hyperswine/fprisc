@@ -225,12 +225,13 @@ uniformEntries = do
   let declaration=M.singleton "identity" (ClosedSignature [Just (ScalarRep RawWord)] (Just (ScalarRep RawWord)))
       source=M.fromList [("identity",(["identity"],CVar "identity")),
                         ("main",([],call "identity" [word 17]))]
-      (signatures,program)=right (Uniform.entries (S.singleton "identity") declaration source)
+      plan@(Uniform.EntryPlan signatures workers program)=right (Uniform.planEntries M.empty (S.singleton "identity") declaration source)
+  let (lowered,_)=right (Arc.lowerArcWithOptions True (S.singleton "identity") declaration M.empty source)
   check "uniform export keeps a managed public signature and a private raw worker"
     (M.lookup "identity" signatures==Just (ClosedSignature [Just UniformRep] (Just UniformRep))
       && M.lookup "$uniform.raw.identity" signatures==M.lookup "identity" declaration)
   check "checked internal calls bypass uniform boxing"
-    (M.lookup "main" program==Just ([],call "$uniform.raw.identity" [word 17]))
+    ("$uniform.raw.identity" `elem` freeVars (snd (lowered M.! "main")) && workers==M.singleton "identity" "$uniform.raw.identity")
   check "entry rewriting respects lexical shadowing"
     (M.lookup "$uniform.raw.identity" program==Just (["identity"],CVar "identity"))
   check "public scalar entry has real conversion calls"
@@ -238,18 +239,17 @@ uniformEntries = do
       Just (_,body)->all (`isInfixOf` show body) ["$uniform.unboxWord","$uniform.boxWord"]
       _->False)
   let box x = call "Box" [x]
-      sourceBody = CLet "Box" (box (call "identity" [CInt 3])) (box (CVar "Box"))
       stubs = M.singleton "Box" (19,0,1)
-      combined = M.insert "Box" (["x"],CMk 19 0 [CVar "x"])
-               $ M.insert "main" ([],sourceBody) source
-      (_,prepared) = right (Uniform.entriesWithConstructors M.empty stubs
-        (S.singleton "identity") declaration combined)
-  check "constructor exposure rewrites nested exports and respects a shadowing let"
-    (prepared M.! "main" == ([],CLet "Box" (CMk 19 0 [call "$uniform.raw.identity" [CInt 3]])
-                                      (box (CVar "Box"))))
-  check "generated wrappers keep their conversions after constructor exposure"
-    (prepared M.! "identity" == program M.! "identity")
-  let (lowered,_)=right (Arc.lowerArcWithOptions True (S.singleton "identity") declaration M.empty source)
+      withMain body = M.insert "Box" (["x"],CMk 19 0 [CVar "x"])
+                    $ M.insert "main" ([],body) program
+      solveCalls body=R.solveUnit M.empty M.empty True (S.singleton "identity") stubs (plan {Uniform.entryBodies=withMain body})
+      (exposed,_,_)=right (solveCalls (box (call "identity" [word 3])))
+  check "saturated constructors expose nested worker calls during inference"
+    (case snd (exposed M.! "main") of CMk 19 0 [arg]->"$uniform.raw.identity" `elem` freeVars arg; _->False)
+  refused "a shadowing let prevents constructor exposure" "indirect calls" $
+    solveCalls (CLet "Box" (box (word 3)) (box (CVar "Box")))
+  refused "an overapplied constructor cannot call its saturated result" "indirect calls" $
+    solveCalls (call "Box" [word 3,word 4])
   check "uniform entry participates in owned-call lowering"
     (all (`isInfixOf` show (lowered M.! "identity"))
       ["$arc.uniformUnboxWord","$arc.uniformBoxWord","$arc.release"])
@@ -258,7 +258,7 @@ uniformEntries = do
         [(0,[]),(1,[Just (ScalarRep RawWord),Just listRep])]))
       aggregateDecl=M.singleton "identity" (ClosedSignature [Just listRep] (Just listRep))
       aggregate=M.singleton "identity" (["xs"],CVar "xs")
-      (aggregateSigs,aggregateProg)=right (Uniform.entriesWithLayouts layouts (S.singleton "identity") aggregateDecl aggregate)
+      (Uniform.EntryPlan aggregateSigs _ aggregateProg)=right (Uniform.planEntries layouts (S.singleton "identity") aggregateDecl aggregate)
   check "aggregate entry generates a finite graph and distinct public/worker contracts"
     (M.lookup "identity" aggregateSigs==Just (ClosedSignature [Just UniformRep] (Just UniformRep))
       && all (`isInfixOf` show (aggregateProg M.! "identity"))
@@ -269,19 +269,19 @@ uniformEntries = do
       (all (`isInfixOf` show (p M.! "identity")) ["$arc.uniformUnboxAggregate","$arc.uniformBoxAggregate"])) [False,True]
   let managedLayouts=M.singleton "word-list" (LayoutDef 2 (M.fromList
         [(0,[]),(1,[Just (ScalarRep Managed),Just listRep])]))
-      (_,managedProg)=right (Uniform.entriesWithLayouts managedLayouts (S.singleton "identity") aggregateDecl aggregate)
+      (Uniform.EntryPlan _ _ managedProg)=right (Uniform.planEntries managedLayouts (S.singleton "identity") aggregateDecl aggregate)
   check "an already managed aggregate needs no conversion graph or copying"
     ("$uniform.boxManaged" `isInfixOf` show managedProg && not ("boxAggregate" `isInfixOf` show managedProg))
 
   let child=Just (LayoutRep "child")
       root=LayoutDef 2 (M.singleton 0 [child,child])
-      testLayouts childDefs=Uniform.entriesWithLayouts (M.insert "word-list" root childDefs)
+      testLayouts childDefs=Uniform.planEntries (M.insert "word-list" root childDefs)
         (S.singleton "identity") aggregateDecl aggregate
       incomplete=[M.empty,M.singleton "child" (LayoutDef 3 (M.singleton 0 [Just listRep,Nothing]))]
   check "missing or unknown fields beyond a shared recursive edge keep the original entry"
-    (all ((==Right (aggregateDecl,aggregate)) . testLayouts) incomplete)
+    (all ((==Right (Uniform.directEntries aggregateDecl aggregate)) . testLayouts) incomplete)
   let recursive=M.singleton "child" (LayoutDef 3 (M.singleton 0 [Just listRep,Just (ScalarRep RawWord)]))
-      (_,shared)=right (testLayouts recursive)
+      (Uniform.EntryPlan _ _ shared)=right (testLayouts recursive)
   check "a shared child with a back edge is serialized once in canonical key order"
     ("U1 6 2 3 1 0 2 6 1 2 1 0 2 5 5" `isInfixOf` show (shared M.! "identity"))
 

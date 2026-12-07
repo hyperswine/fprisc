@@ -542,3 +542,34 @@ RV64 ARC compilations matched at assembly level and six RV32 invocations
 retained their refusals. Both RV64 QEMU images retained identical loadable
 bytes. The arena rejected a 16-byte reduction of either accepted limit
 (624 heap and 448 stack bytes) and preserved the image and receipt.
+
+## Worker and constructor calls during inference
+
+The unit entry plan publishes export signatures, worker names and wrapper
+definitions. Source bodies keep their original calls until inference visits
+them. The solver checks lexical scope first. On a free call it admits a
+saturated constructor by its source name, otherwise it selects the worker
+and resolves recursive specialization. A constructor exposed under a
+uniform requirement checks its fields under the same requirement. Generated
+wrappers already name their workers and preserve their boundary conversions.
+This removes the whole-program traversal in `Arc.Uniform.prepareBodies`.
+
+Against 67277a0a, 2,176 matched cases compared complete inferred programs,
+expression facts, parameter facts, result product shapes and diagnostics.
+Both solvers admitted 1,532 and refused 644. The cases include a constructor
+that is itself exported, local shadowing, partial and overapplied calls,
+nested representation requirements, and recursive helpers. A separate
+1,920-program comparison matched physical lowering or refusal in both
+modes (1,008 owned and 276 raw admissions).
+
+All 60 Cabal suites, 32 native conformance cases, the compile budget,
+bare-metal boot check and the QOS 406693a6 build/package/run smoke passed.
+Across five targets, 45 assembly outputs and five refusals matched.
+Six RV64 ARC compilations matched with type specialization enabled and
+disabled. Both QEMU images retained identical loadable bytes. The static
+arena preserved its image and receipt when either the 624-byte heap limit
+or the 448-byte stack limit was reduced by 16 bytes.
+
+ARC continues to consume named Core. In particular, the checked eraser
+and native plan builder still implement pattern matching separately,
+including constructor-family coverage and raw-field projections.

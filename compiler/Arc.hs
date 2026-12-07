@@ -69,11 +69,11 @@ lowerUnit mode capacity layouts typeSpec pinned declarations _external input = d
   let shapes = productLayouts capacity layouts
       constructors = constructorStubs shapes layouts input
       instrument = mode == OwnedUnit
-  (signatures, entries) <- case mode of
-    OwnedUnit -> Uniform.entriesWithConstructors layouts constructors pinned declarations input
-    RawUnit -> pure (declarations, Uniform.prepareBodies constructors M.empty input)
+  entries <- case mode of
+    OwnedUnit -> Uniform.planEntries layouts pinned declarations input
+    RawUnit -> pure (Uniform.directEntries declarations input)
   (prog,facts,decls) <-
-    solveUnit shapes layouts typeSpec pinned signatures entries
+    solveUnit shapes layouts typeSpec pinned constructors entries
   let values = M.mapMaybe valueProduct (expressionFacts facts)
       scalars = M.mapMaybe valueScalar (expressionFacts facts)
   roots <- case mode of
