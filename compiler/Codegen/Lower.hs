@@ -20,11 +20,11 @@ module Codegen.Lower
     L, Cx (..), lowerEntry, refuse, ended, fresh, freshB, newBlock, newBlock1,
     open, suspend, resume, emit, emitDo, close, coerce, asVal, asInt, asPred, unify,
     calleeOf, isPrimName, lowerGlobal, nullaryValue, arithOps, cmpOps, isStaticNominalTid,
-    branchTail, branchValue, tailCall, callValueWith, applyValue, integerValue, tagValue, exactArithmetic, compareValues,
+    branchTail, branchValue, tailCall, nullaryTail, directTail, callValueWith, applyValue, integerValue, tagValue, exactArithmetic, compareValues,
     -- the primitive dispatch, which the typed lowering delegates to
     Env, lowerVal, lowerTail, VectorAccess, vectorAccess, lowerVector,
     -- products answered in registers
-    lowerBind, productWidth, productField, wholeFor, unpackProduct ) where
+    bindValue, lowerBind, productWidth, productField, wholeFor, unpackProduct ) where
 
 import Codegen.Builder
 import Codegen.IR
@@ -560,11 +560,7 @@ lowerTail cx env expr = ended (go expr) >> pure ()
     -- a dead arm: exhaustiveness proved it unreachable; if ever reached it
     -- traps with this text (fpr_panic, runtime/runtime.c)
     CErr msg -> close (TUnreachable msg)
-    CVar h | polProfile (cxPolicy cx) == BuiltinArc,
-      not (case M.lookup h (cxProg cx) of Just ([],CMk _ _ []) -> True; _ -> False),
-      M.notMember h env, Just c <- calleeOf cx h 0 ->
-      if h == cxSelf cx then close (TBr (cxEntry cx) [])
-      else close (TTailCall c [])
+    CVar h | M.notMember h env, Just term <- nullaryTail cx h -> close term
     -- a private worker answers every constructor field in result order
     CMk _ _ fields | TProduct n <- cxResult cx, length fields == n -> do
       vs <- mapM (\e -> lowerVal cx env e >>= asVal) fields
@@ -576,10 +572,8 @@ lowerTail cx env expr = ended (go expr) >> pure ()
         scalarVectorCall cx env h (length args)==Nothing,
         Nothing <- vectorAccessOf cx env h args,
         Nothing <- nodeAccess cx env h args,
-        Just c <- calleeOf cx h (length args) -> do
-         if h /= cxSelf cx && wholeFor (cxResult cx) (calleeResult c)
-          then lowerVal cx env e >>= unpackProduct (cxResult cx) >>= close . TRetProduct
-          else mapM (lowerVal cx env) args >>= tailCall cx c
+        Just c <- calleeOf cx h (length args) ->
+          directTail cx c (mapM (lowerVal cx env) args) (lowerVal cx env e)
       | TProduct n <- cxResult cx -> lowerProduct cx env n e >>= close . TRetProduct
       | otherwise -> do
           r <- lowerVal cx env e
@@ -588,7 +582,12 @@ lowerTail cx env expr = ended (go expr) >> pure ()
 
 -- a let binder: a local alias shares the value; anything else is lowered
 lowerBind :: Cx -> Env -> Name -> Core -> L Env
-lowerBind cx env x a = case a of
+lowerBind cx env x a = bindValue cx env x a (lowerVal cx env a)
+
+-- Ownership Core and checked expression plans use the same binding and
+-- fact environment. Only the ordinary RHS needs its source-specific emitter.
+bindValue :: Cx -> Env -> Name -> Core -> L (VId,Ty) -> L Env
+bindValue cx env x a ordinary = case a of
   -- an element read or store keeps the handle's flat view for the body
   _ | Just access <- vectorAccess cx env a -> do
         (env', result) <- lowerVector cx env access
@@ -606,7 +605,7 @@ lowerBind cx env x a = case a of
             (M.insert x (first, TProduct n) env))
           _ -> refuse "internal: empty product packet"
   _ -> do
-    r <- lowerVal cx env a
+    r <- ordinary
     pure (M.insert x r env)
 
 -- Product values exist only in the environment as separately defined words.
@@ -736,6 +735,24 @@ branchValue p yes no = do
       pure (vj, jty)
     (Nothing, Nothing, _, _) -> throwError ()
     _ -> refuse "internal: inconsistent branch termination"
+
+-- ARC evaluates a nullary definition at a tail boundary. A constructor
+-- singleton is an immortal value and must follow ordinary value lowering.
+nullaryTail :: Cx -> Name -> Maybe Term
+nullaryTail cx name
+  | polProfile (cxPolicy cx) /= BuiltinArc = Nothing
+  | Just ([],CMk _ _ []) <- M.lookup name (cxProg cx) = Nothing
+  | otherwise = do
+      callee <- calleeOf cx name 0
+      pure (if name == cxSelf cx then TBr (cxEntry cx) [] else TTailCall callee [])
+
+-- A boxed answer to a product-returning caller has to be unpacked here.
+-- Otherwise the caller can transfer directly, including a self loop.
+directTail :: Cx -> Callee -> L [(VId,Ty)] -> L (VId,Ty) -> L ()
+directTail cx callee arguments boxed
+  | calleeName callee /= cxSelf cx, wholeFor (cxResult cx) (calleeResult callee) =
+      boxed >>= unpackProduct (cxResult cx) >>= close . TRetProduct
+  | otherwise = arguments >>= tailCall cx callee
 
 tailCall :: Cx -> Callee -> [(VId,Ty)] -> L ()
 tailCall cx c as =

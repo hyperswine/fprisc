@@ -208,3 +208,27 @@ its own visible constructors, existing definitions and raw-field masks.
 A hosted Base fixture passed a constructor as a function, stored an I64 in
 its second field and read back all 64 bits set. CorePipeline, TypedLayouts,
 RepresentationSpecialization and the five lowering and selection suites passed.
+
+## Binding values and returning from calls
+
+Ownership Core, checked functions and projected callbacks now use the same
+native local environment. Checked binders keep their identities in the plan
+and use their compiler-reserved names when bound. One binding operation
+carries aliases, multi-register product fields and vector view facts into
+the body. The checked emitter previously reconstructed the environment at
+delegation points and copied the relevant facts back by name prefix.
+Both emitters also share the ARC nullary tail decision and the choice
+between direct tail transfer and unpacking a boxed result for a product
+caller. ARC still supplies an instrumented Core body to native lowering.
+
+Against 1718016c, a cold AArch64 swarm compile produced identical assembly
+for the root and all 19 imports. One run per compiler allocated
+11,276,582,208 bytes before and 11,216,076,240 after. Seven fixtures on five
+targets gave 30 identical builds and five matching refusals. All 61 Cabal
+suites, 32 conformance cases and the compile-budget gate passed. The RV32
+and RV64 kernel oracles passed, including the division-by-zero trap.
+The RV64 ownership stress test passed with ARC_CHECK and a 16 KiB heap.
+The static-arena sequence returned 9 with a 624-byte heap and a 448-byte
+stack. Both loadable images matched the preceding compiler byte for byte
+after ELF metadata was excluded. QOS Portable ran a newly compiled hello
+application and returned 55 for both computations.

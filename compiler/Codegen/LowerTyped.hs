@@ -348,8 +348,6 @@ data V
   | VTick
   | VCore -- lowered by Codegen.Lower from the node's Core (constructors, projections)
 
-type TEnv = M.Map Key (VId, Ty)
-
 data EntryPlan = EntryPlan String [(BinderId,String)] TE
 
 functionPlan r layout f = prepareEntry r layout (functionName f)
@@ -377,7 +375,7 @@ prepareColumns policy prog ext name (params,body) =
 bindPlan policy prog ext name params body = PreparedFunction (map (keyName . fst) params) body emit
   where
     emit expr hal = lowerEntry policy M.empty prog ext hal name (map snd params) $ \cx pvs ->
-      lowerTail cx (M.fromList (zip (map fst params) pvs)) expr
+      lowerTail cx (M.fromList (zip (map (keyName . fst) params) pvs)) expr
 
 planCore :: Rewrites -> Layout -> Function -> Either Reason ([String], Core)
 planCore r layout f = entryCore <$> functionPlan r layout f
@@ -1134,39 +1132,23 @@ formName = \case
 -- before it evaluates the next argument), so it is given the application
 -- whole, as the Core the plan mirrors (each plan node is the erased form it
 -- stands for), with the plan's bound values under their own names.
-delegate :: Cx -> TEnv -> String -> [TE] -> L (Lower.Env, Core)
-delegate _ env h args = pure (coreEnv env, foldl CApp (CVar h) (map toCore args))
-
--- the plan's bound values under their Core names
-coreEnv :: TEnv -> Lower.Env
-coreEnv env = M.fromList [(keyName k, r) | (k, r) <- M.toList env]
-
--- Each function below follows its namesake in Codegen.Lower for the S1 shapes.
-
-lowerTail :: Cx -> TEnv -> TE -> L ()
+lowerTail :: Cx -> Lower.Env -> TE -> L ()
 lowerTail cx env expr = ended (go expr) >> pure ()
   where
     go te
       -- a twin's words: a pack, or a local that holds them
-      | TProduct _ <- cxResult cx, inWords te = Lower.lowerTail cx (coreEnv env) (toCore te)
+      | TProduct _ <- cxResult cx, inWords te = Lower.lowerTail cx env (toCore te)
     go te = case view te of
-      VCore -> Lower.lowerTail cx (coreEnv env) (toCore te)
+      VCore -> Lower.lowerTail cx env (toCore te)
       VLet k a b -> lowerBind cx env k a >>= \env' -> lowerTail cx env' b
       VIf c t f -> lowerCond cx env c >>= \p -> Lower.branchTail p (lowerTail cx env t) (lowerTail cx env f)
       VErr msg -> close (TUnreachable msg)
-      VGlobal h | polProfile (cxPolicy cx) == BuiltinArc,
-        not (case M.lookup h (cxProg cx) of Just ([], CMk _ _ []) -> True; _ -> False),
-        Just c <- calleeOf cx h 0 ->
-          if h == cxSelf cx then close (TBr (cxEntry cx) [])
-          else close (TTailCall c [])
-      VApp h args
-        | isPrimName cx h, M.notMember h arithOps, M.notMember h cmpOps -> do
-            (env', core) <- delegate cx env h args
-            Lower.lowerTail cx env' core
+      VGlobal h | Just term <- Lower.nullaryTail cx h -> close term
+      VApp h _
+        | isPrimName cx h, M.notMember h arithOps, M.notMember h cmpOps -> Lower.lowerTail cx env (toCore te)
       VApp h args@(_ : _)
-        | Just c <- calleeOf cx h (length args), h /= cxSelf cx, Lower.wholeFor (cxResult cx) (calleeResult c) ->
-            lowerVal cx env te >>= Lower.unpackProduct (cxResult cx) >>= close . TRetProduct
-        | Just c <- calleeOf cx h (length args) -> mapM (lowerVal cx env) args >>= Lower.tailCall cx c
+        | Just c <- calleeOf cx h (length args) ->
+            Lower.directTail cx c (mapM (lowerVal cx env) args) (lowerVal cx env te)
       _ -> do
         r <- lowerVal cx env te
         v <- coerce r (cxResult cx)
@@ -1174,48 +1156,28 @@ lowerTail cx env expr = ended (go expr) >> pure ()
 
     inWords te = case te of
       PApp h _ -> "$product.pack" `isPrefixOf` h
-      PRef k | Just (_, TProduct _) <- M.lookup k env -> True
+      PRef k | Just (_, TProduct _) <- M.lookup (keyName k) env -> True
       _ -> False
 
-lowerBind :: Cx -> TEnv -> Key -> TE -> L TEnv
-lowerBind cx env k a = case view a of
-  VVar y | Just b <- M.lookup y env -> pure $ case snd b of
-    -- another name for a product answered in registers names its words too
-    TProduct n -> M.union (M.fromList
-      [(KFact (Lower.productField (keyName k) i), value) | i <- [0 .. n - 1], Just value <- [M.lookup (KFact (Lower.productField (keyName y) i)) env]]) (M.insert k b env)
-    _ -> M.insert k b env
-  -- A call of a product twin answers its fields in registers: the words are
-  -- bound under the names the shared lowering reads projections from.
-  _ | Just _ <- Lower.productWidth cx (coreEnv env) (toCore a) -> do
-        let name = keyName k
-        env' <- Lower.lowerBind cx (coreEnv env) name (toCore a)
-        value <- maybe (refuse "internal: a product binding without its value") pure (M.lookup name env')
-        let facts = M.fromList [(KFact f, v) | (f, v) <- M.toList env', (name ++ "$result") `isPrefixOf` f]
-        pure (M.insert k value (M.union facts env))
-  _ | Just access <- Lower.vectorAccess cx (coreEnv env) (toCore a) -> do
-        (env', result) <- Lower.lowerVector cx (coreEnv env) access
-        let facts = M.fromList [(KFact f, v) | (f, v) <- M.toList env', "\0vector." `isPrefixOf` f]
-        pure (M.insert k result (M.union facts env))
-  _ -> do
-    r <- lowerVal cx env a
-    pure (M.insert k r env)
+lowerBind :: Cx -> Lower.Env -> Key -> TE -> L Lower.Env
+lowerBind cx env k a = Lower.bindValue cx env (keyName k) (toCore a) (lowerVal cx env a)
 
-lowerCond :: Cx -> TEnv -> TE -> L VId
+lowerCond :: Cx -> Lower.Env -> TE -> L VId
 lowerCond cx env te = case view te of
   VLet k a b -> lowerBind cx env k a >>= \env' -> lowerCond cx env' b
   _ -> lowerVal cx env te >>= asPred
 
-lowerVal :: Cx -> TEnv -> TE -> L (VId, Ty)
+lowerVal :: Cx -> Lower.Env -> TE -> L (VId, Ty)
 lowerVal cx env te = case view te of
-  VCore -> Lower.lowerVal cx (coreEnv env) (toCore te)
-  VVar k -> maybe (refuse "typed lowering: an unbound local") pure (M.lookup k env)
+  VCore -> Lower.lowerVal cx env (toCore te)
+  VVar k -> maybe (refuse "typed lowering: an unbound local") pure (M.lookup (keyName k) env)
   VGlobal x -> lowerGlobal cx x
   VInt n -> int n
   VBool b -> nullaryValue 1 (if b then 1 else 0)
   VErr msg -> close (TUnreachable msg) >> throwError ()
   VTick -> mapM_ emitDo (fuelTick (cxPolicy cx)) >> nullaryValue 0 0
   -- no cell to test: the twin answers the one shape the pattern names (Codegen.Lower)
-  VTag _ _ c | VVar k <- view c, Just (_, TProduct _) <- M.lookup k env -> nullaryValue 1 1
+  VTag _ _ c | VVar k <- view c, Just (_, TProduct _) <- M.lookup (keyName k) env -> nullaryValue 1 1
   VTag t v c -> lowerVal cx env c >>= Lower.tagValue (cxPolicy cx) t v
   VLet k a b -> lowerBind cx env k a >>= \env' -> lowerVal cx env' b
   VIf c t f -> lowerCond cx env c >>= \p -> Lower.branchValue p (lowerVal cx env t) (lowerVal cx env f)
@@ -1230,9 +1192,7 @@ lowerVal cx env te = case view te of
         ra <- lowerVal cx env a
         rb <- lowerVal cx env b
         Lower.compareValues o ra rb
-    | isPrimName cx h -> do
-        (env', core) <- delegate cx env h args
-        Lower.lowerVal cx env' core
+    | isPrimName cx h -> Lower.lowerVal cx env (toCore te)
     | Just c <- calleeOf cx h (length args) -> Lower.callValueWith c (mapM (lowerVal cx env) args)
     | otherwise -> lowerGlobal cx h >>= \hd -> Lower.applyValue hd (map (lowerVal cx env) args)
   where
