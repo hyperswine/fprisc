@@ -915,3 +915,19 @@ and checks the physical arities. TypedStructs and TypedProgram passed. On
 macOS AArch64 the structure fixture's root and prelude assembly matched the
 previous compiler byte for byte. A two-definition plugin with a multi-clause
 export also produced identical assembly.
+
+### Structure calls in Sol statements and stages
+
+Sol and native specialization use the same argument selection for a known
+structure. The surface specializer uses the frontend's lexical traversal for
+blocks, stages, effect handlers and other expressions. Top-level statements
+now participate in specialization, and transitive discovery visits only newly
+generated clauses on the next iteration.
+
+A Sol statement calling a generic wrapper returned 42 on both compilers.
+Before the change it passed the dictionary to the generic wrapper. Afterward
+the bytecode called both the wrapper and its callee with zero arguments.
+The standard Sol structure example produced identical output, including its
+runtime dictionary choice. TypedStructs and TypedProgram passed. All six
+macOS AArch64 assembly outputs for the imported precondition-length fixture
+matched the previous build.

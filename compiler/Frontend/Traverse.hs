@@ -5,6 +5,7 @@
 -- Surface scope traversal and position erasure for module identity.
 module Frontend.Traverse where
 
+import Data.Functor.Identity (Identity(..))
 import Core.Syntax ( Name )
 import Data.List ( nub, foldl' )
 import qualified Data.Map.Strict as M
@@ -33,30 +34,7 @@ stripPosTops = map stripTop
 -- erase every position wrapper (module identity, and any consumer that
 -- needs the pure syntactic tree)
 stripE :: SExpr -> SExpr
-stripE = \case
-  SMark _ e -> stripE e
-  SApp a b -> SApp (stripE a) (stripE b)
-  SLam ps e -> SLam ps (stripE e)
-  SBlock ss e -> SBlock (map stripS ss) (stripE e)
-  SCase s arms -> SCase (stripE s) [(p, stripE e) | (p, e) <- arms]
-  SBin o a b -> SBin o (stripE a) (stripE b)
-  SUnary o a -> SUnary o (stripE a)
-  SProj e fs -> SProj (stripE e) fs
-  SRec fs -> SRec [(f, stripE e) | (f, e) <- fs]
-  SUpd m as -> SUpd (stripE m) [(p, stripE e) | (p, e) <- as]
-  STup es -> STup (map stripE es)
-  SList es -> SList (map stripE es)
-  SStrI segs -> SStrI [case sg of SegExpr e -> SegExpr (stripE e); s -> s | sg <- segs]
-  SWith m p c b -> SWith m (stripE p) c (stripE b)
-  SPerform fwd ef op as -> SPerform fwd ef op (map stripE as)
-  SHandle arms b -> SHandle [arm { shBody = stripE (shBody arm) } | arm <- arms] (stripE b)
-  SExit e -> SExit (stripE e)
-  SStage l b -> SStage (stripE l) (stripE b)
-  e -> e
-  where
-    stripS (SBind n ps e) = SBind n ps (stripE e)
-    stripS (SBindPat p e) = SBindPat p (stripE e)
-    stripS (SUnit e) = SUnit (stripE e)
+stripE = transformE (\_ e -> case e of SMark _ child -> child; _ -> e) mempty
 
 -- look through position wrappers: every SHAPE-SENSITIVE match (a pass
 -- recognizing a special form by syntax) goes through this first
@@ -120,46 +98,48 @@ transformE f = transformEP f id
 transformEP :: (S.Set Name -> SExpr -> SExpr) -> (SPat -> SPat) -> S.Set Name -> SExpr -> SExpr
 transformEP f pf = go
   where
-    go bs e0 = f bs $ case e0 of
-      SMark o e -> SMark o (go bs e)
-      SApp a b -> SApp (go bs a) (go bs b)
-      SLam ps b -> SLam ps (go (bs `S.union` S.fromList ps) b)
-      SBlock stmts fin ->
-        let (stmts', bs') = goStmts bs stmts
-         in SBlock stmts' (go bs' fin)
-      SCase s alts -> SCase (go bs s) [(pf p, go (bs `S.union` S.fromList (patVars p)) e) | (p, e) <- alts]
-      SBin op a b -> SBin op (go bs a) (go bs b)
-      SUnary op a -> SUnary op (go bs a)
-      SProj e path -> SProj (go bs e) path
-      SRec fs -> SRec [(n, go bs e) | (n, e) <- fs]
-      SUpd m as -> SUpd (go bs m) [(p, go bs e) | (p, e) <- as]
-      STup es -> STup (map (go bs) es)
-      SList es -> SList (map (go bs) es)
-      SStrI segs -> SStrI [case s of SegExpr e -> SegExpr (go bs e); o -> o | s <- segs]
-      SWith m p c b -> SWith m (go bs p) c (go bs b)
-      SPerform fwd ef op as -> SPerform fwd ef op (map (go bs) as)
-      SHandle arms b ->
-        SHandle
-          [ arm { shPats = map pf (shPats arm), shBody = go (bs `S.union` S.fromList (concatMap patVars (shPats arm))) (shBody arm) }
-            | arm <- arms
-          ]
-          (go bs b)
-      SExit e -> SExit (go bs e)
-      SStage l b -> SStage (go bs l) (go bs b)
-      other -> other
-    goStmts bs [] = ([], bs)
-    goStmts bs (SBind n ps x : rest) =
-      let x' = go (bs `S.union` S.fromList (n : ps)) x
-          (rest', bs') = goStmts (S.insert n bs) rest
-       in (SBind n ps x' : rest', bs')
-    goStmts bs (SBindPat p x : rest) =
-      let x' = go bs x
-          (rest', bs') = goStmts (bs `S.union` S.fromList (patVars p)) rest
-       in (SBindPat (pf p) x' : rest', bs')
-    goStmts bs (SUnit x : rest) =
-      let x' = go bs x
-          (rest', bs') = goStmts bs rest
-       in (SUnit x' : rest', bs')
+    go bs e = f bs (runIdentity (scopedChildren (\scope x -> Identity (go scope x)) pf bs e))
+
+-- Walk one layer. A local binding is recursive in its initializer, while a
+-- pattern binding enters scope only after its initializer has run.
+scopedChildren :: Applicative f => (S.Set Name -> SExpr -> f SExpr) -> (SPat -> SPat)
+               -> S.Set Name -> SExpr -> f SExpr
+scopedChildren visit pattern' scope = \case
+  SMark offset e -> SMark offset <$> child e
+  SApp a b -> SApp <$> child a <*> child b
+  SLam ps b -> SLam ps <$> visit (bind scope ps) b
+  SBlock stmts body -> uncurry SBlock <$> block scope stmts
+    where
+      block bs [] = ([],) <$> visit bs body
+      block bs (stmt:rest) = case stmt of
+        SBind n ps x -> cons <$> (SBind n ps <$> visit (bind bs (n:ps)) x) <*> block (S.insert n bs) rest
+        SBindPat p x -> cons <$> (SBindPat (pattern' p) <$> visit bs x) <*> block (bind bs (patVars p)) rest
+        SUnit x -> cons <$> (SUnit <$> visit bs x) <*> block bs rest
+      cons stmt (rest,end) = (stmt:rest,end)
+  SCase x arms -> SCase <$> child x <*> traverse arm arms
+    where arm (p,b) = (pattern' p,) <$> visit (bind scope (patVars p)) b
+  SBin op a b -> SBin op <$> child a <*> child b
+  SUnary op a -> SUnary op <$> child a
+  SProj x path -> (`SProj` path) <$> child x
+  SRec fields -> SRec <$> traverse field fields
+  SUpd x fields -> SUpd <$> child x <*> traverse field fields
+  STup xs -> STup <$> traverse child xs
+  SList xs -> SList <$> traverse child xs
+  SStrI segs -> SStrI <$> traverse segment segs
+    where segment (SegExpr x) = SegExpr <$> child x
+          segment text = pure text
+  SWith managed provider name body -> SWith managed <$> child provider <*> pure name <*> child body
+  SPerform forward eff op args -> SPerform forward eff op <$> traverse child args
+  SHandle arms b -> SHandle <$> traverse handler arms <*> child b
+    where handler arm = (\x -> arm {shPats=map pattern' (shPats arm),shBody=x}) <$>
+            visit (bind scope (concatMap patVars (shPats arm))) (shBody arm)
+  SExit x -> SExit <$> child x
+  SStage label b -> SStage <$> child label <*> child b
+  leaf -> pure leaf
+  where
+    bind bs names = bs `S.union` S.fromList names
+    child = visit scope
+    field (key,x) = (key,) <$> child x
 
 -- Source clause order is part of first-match semantics. Shared by semantic
 -- lowering and the compatibility desugarer, without backend dependencies.

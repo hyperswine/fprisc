@@ -39,7 +39,8 @@ import qualified Data.Map.Strict as M
 import qualified Data.Set as S
 import Core.Syntax (Name)
 import Frontend.Syntax
-import Frontend.Traverse (transformE,patVars)
+import Frontend.Traverse (transformE,patVars,scopedChildren)
+import Control.Monad.State.Strict (state,runState)
 import Precond (checkedName)
 
 -- ---- tables -----------------------------------------------------------------
@@ -168,6 +169,19 @@ type CloneRecipes = M.Map Name (Name, [(Int, Name)])
 specName :: Name -> [(Int, Name)] -> Name
 specName f chosen = f ++ concat ["#" ++ s | (_, s) <- chosen]
 
+-- Resolve every signature parameter before choosing a clone. Both checked
+-- expressions and Sol source use the same positional calling convention.
+structureArguments :: (slot -> Int) -> (a -> Maybe Name) -> [slot] -> [a]
+                   -> Maybe ([(slot,Name)],[a])
+structureArguments position known slots args = do
+  let indexed = zip [0..] args
+      positions = S.fromList (map position slots)
+      pick slot = do
+        name <- lookup (position slot) indexed >>= known
+        pure (slot,name)
+  chosen <- traverse pick slots
+  pure (chosen,[x | (i,x) <- indexed, S.notMember i positions])
+
 -- binder-aware substitution for one specialized clone:
 --   s.f ...rest  ->  (N.f) ...rest      (direct flat global)
 --   s            ->  N                  (the record, for pass-through)
@@ -236,14 +250,15 @@ specializeSurface plan sigs structs tops0
            in case spNew st' of
                 [] -> (spErrs st', tops')
                 new ->
-                  let (errs2, tops'') = go (depth + 1) (tops' ++ new) st' {spNew = []}
-                   in (errs2, tops'')
+                  let (errs2, generated) = go (depth + 1) new st' {spNew = []}
+                   in (errs2, tops' ++ generated)
 
     rewriteTops :: [STop] -> SpecSt -> ([STop], SpecSt)
     rewriteTops tops st = foldr top ([], st) tops
       where
         top t (acc, s) = let (t', s') = rwTop t s in (t' : acc, s')
         rwTop t s = case t of
+          TEval e -> let (x,next) = rwE S.empty e s in (TEval x,next)
           TBind n ps g b ->
             let bound=S.fromList (concatMap patVars ps)
                 guardScope bs gd=case gd of GPat p _->bs `S.union` S.fromList (patVars p);_->bs
@@ -262,52 +277,9 @@ specializeSurface plan sigs structs tops0
     -- bottom-up rewrite; state-threading version of transformE, spine-aware
     rwE :: S.Set Name -> SExpr -> SpecSt -> (SExpr, SpecSt)
     rwE bound e0 st = case e0 of
-      SMark o e -> let (e', s) = rwE bound e st in (SMark o e', s)
       SApp {} -> rwSpine bound e0 st
-      SVar {} -> rwSpine bound e0 st -- bare generic ref: 0-arg spine (no rewrite)
-      SLam ps b -> let (b', s) = rwE (bound `S.union` S.fromList ps) b st in (SLam ps b', s)
-      SBlock stmts fin ->
-        let (stmts', s1) = foldr stmt ([], st) (zip (scanl scope bound stmts) stmts)
-            (fin', s2) = rwE (foldl' scope bound stmts) fin s1
-         in (SBlock stmts' fin', s2)
-        where
-          scope bs (SBind n _ _)=S.insert n bs
-          scope bs (SBindPat p _)=bs `S.union` S.fromList (patVars p)
-          scope bs (SUnit _)=bs
-          stmt (bs,SBind n ps x) (acc, s) = let (x', s') = rwE (bs `S.union` S.fromList (n:ps)) x s in (SBind n ps x' : acc, s')
-          stmt (bs,SBindPat p x) (acc, s) = let (x', s') = rwE bs x s in (SBindPat p x' : acc, s')
-          stmt (bs,SUnit x) (acc, s) = let (x', s') = rwE bs x s in (SUnit x' : acc, s')
-      SCase sc alts ->
-        let (sc', s1) = rwE bound sc st
-            (alts', s2) = foldr alt ([], s1) alts
-         in (SCase sc' alts', s2)
-        where
-          alt (p, e) (acc, s) = let (e', s') = rwE (bound `S.union` S.fromList (patVars p)) e s in ((p, e') : acc, s')
-      SBin op a b ->
-        let (a', s1) = rwE bound a st; (b', s2) = rwE bound b s1 in (SBin op a' b', s2)
-      SUnary op a ->
-        let (a', s1) = rwE bound a st in (SUnary op a', s1)
-      SProj e path -> let (e', s) = rwE bound e st in (SProj e' path, s)
-      SRec fs ->
-        let (fs', s) = foldr fld ([], st) fs in (SRec fs', s)
-        where
-          fld (n, e) (acc, s) = let (e', s') = rwE bound e s in ((n, e') : acc, s')
-      SUpd m as ->
-        let (m', s1) = rwE bound m st
-            (as', s2) = foldr fld ([], s1) as
-         in (SUpd m' as', s2)
-        where
-          fld (p, e) (acc, s) = let (e', s') = rwE bound e s in ((p, e') : acc, s')
-      STup es -> let (es', s) = list es st in (STup es', s)
-      SList es -> let (es', s) = list es st in (SList es', s)
-      SStrI segs ->
-        let (segs', s) = foldr seg ([], st) segs in (SStrI segs', s)
-        where
-          seg (SegExpr e) (acc, s) = let (e', s') = rwE bound e s in (SegExpr e' : acc, s')
-          seg o (acc, s) = (o : acc, s)
-      other -> (other, st)
-      where
-        list es s0 = foldr (\e (acc, s) -> let (e', s') = rwE bound e s in (e' : acc, s')) ([], s0) es
+      SVar {} -> rwSpine bound e0 st
+      _ -> runState (scopedChildren (\scope x -> state (rwE scope x)) id bound e0) st
 
     -- an application spine `f a1 .. an`: if f is generic and every
     -- sig-annotated position within reach holds a struct literal, check
@@ -320,13 +292,10 @@ specializeSurface plan sigs structs tops0
        in case h of
             SVar f
               | f `S.notMember` bound, Just anns <- M.lookup f generics0,
-                all (\(i, _) -> i < length args') anns,
-                Just chosen <- mapM (\(i, sg) -> (,) i . (,) sg <$> structArg (args' !! i)) anns ->
-                  -- chosen :: [(Int, (SigName, StructName))]
-                  let cerrs = concatMap (\(_, (sg, sn)) -> callConform f sg sn) chosen
-                      picks = [(i, sn) | (i, (_, sn)) <- chosen]
+                Just (chosen,keep) <- structureArguments fst structArg anns args' ->
+                  let cerrs = concatMap (\((_,sg),sn) -> callConform f sg sn) chosen
+                      picks = [(i,sn) | ((i,_),sn) <- chosen]
                       nm = specName f picks
-                      keep = [a | (i, a) <- zip [0 ..] args', i `notElem` map fst picks]
                       call = foldl' SApp (SVar nm) keep
                    in if not (null cerrs)
                         then (rebuilt, st1 {spErrs = spErrs st1 ++ cerrs})

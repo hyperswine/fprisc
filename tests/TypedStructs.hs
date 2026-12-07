@@ -138,4 +138,14 @@ main=do
   let ordered=scoped "FnBox a = Type (FnBox a). scope | True <- (pick TypedInts 2 > 0), FnBox pick <- FnBox (fn s n -> n + 100) = pick TypedInts 2. scope = 0."
   check "a later pattern guard cannot shadow an earlier guard's global call"
     (hasClone ordered && all (not . elem "pick#TypedInts" . sFree) [b | TBind "scope" _ _ b<-ordered])
+  let invoke=foldl SApp (SVar "pick") [SVar "TypedInts",SInt 2]
+      staged=TEval (SStage (SStrI [SegStr "probe"]) (SHandle
+        [SHandlerArm "Probe" "pick" [PVar "pick"] (SExit invoke)]
+        (SPerform False "Probe" "pick" [invoke])))
+      (stageErrors,stageTops)=Struct.specialize sigs structs (tops++[staged])
+  check "Sol statements specialize calls inside stages and preserve handler binders"
+    (null stageErrors && case [x | TEval x<-stageTops] of
+       [SStage _ (SHandle [SHandlerArm _ _ _ (SExit local)] (SPerform _ _ _ [global]))]->
+         "pick" `elem` sFree local && "pick#TypedInts" `elem` sFree global
+       _->False)
   putStrLn "Typed structures: checked clones, type/row instantiation, polymorphic ordinary/provider/capture schemes, fresh identities, direct members, recursion, shadowing and evaluator answers passed"

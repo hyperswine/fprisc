@@ -90,11 +90,10 @@ specialize (Namespace ns) context input=do
         head'<-walk depth head0
         case exprNode (unNote head') of
           Var (Global name _)|eligible e,Just positions<-M.lookup name (genericParameters context),
-            all (<length args) positions,Just picked<-mapM (\i->(,) i <$> known (args!!i)) positions->do
+            Just (picked,keep)<-Struct.structureArguments id known positions args->do
               target<-getClone depth name picked
               sc<-gets ((M.! target) . schemas)
-              let keep=[a | (i,a)<-zip [0..] args,i `notElem` positions]
-                  dropArgs ty=go 0 ty where
+              let dropArgs ty=go 0 ty where
                     go i (TFn a b)=if i `elem` positions then go (i+1) b else TFn a (go (i+1) b)
                     go _ t=t
                   callee=generated (dropArgs (exprType head')) (Var (Global target sc))
