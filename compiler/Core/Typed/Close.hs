@@ -5,6 +5,7 @@ module Core.Typed.Close
   (ClosedFunction,closeFunction,closeFunctionWith,closedRoot,closedCode,closedGlobals,closedContracts,
    closedOwnedContracts,closedImports,CodeLibrary,codeLibrary,mergeClosedLibrary,CloneOrigin(..),closedOrigins,
    mapClosed,mapClosedChanged,rewriteClosed,rewriteClosedWithOrigins,verifyClosed) where
+import qualified Core.Typed.Pattern as Pattern
 import Core.Typed.Syntax
 import Core.Typed.Verify
 import Core.Typed.TrmcProof (verifyBuilderGraph)
@@ -246,12 +247,7 @@ closeFunctionWith globals (Namespace sourceNamespace) names types@(TypeContext l
         let target=generated (exprType failure) (JoinCall label captures args')
         pure (generated (exprType failure) (MatchTail style args (map fst prefix++[current]) target))
       where
-        needsJoin (Alternative ps gs _,rest)=not (null rest) && sum (map tests ps)+length gs>1
-        tests p=case patNode p of
-          IntegerPattern _->1; StringPattern _->1
-          ConstructorPattern _ ps->1+sum (map tests ps)
-          TuplePattern ps->1+sum (map tests ps)
-          _->0
+        needsJoin (Alternative ps gs _,rest)=not (null rest) && Pattern.multipleTests ps gs
         tails []=[[]]
         tails xs@(_:rest)=xs:tails rest
 

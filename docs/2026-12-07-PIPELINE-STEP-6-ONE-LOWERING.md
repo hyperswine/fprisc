@@ -573,3 +573,28 @@ or the 448-byte stack limit was reduced by 16 bytes.
 ARC continues to consume named Core. In particular, the checked eraser
 and native plan builder still implement pattern matching separately,
 including constructor-family coverage and raw-field projections.
+
+## Shared checked pattern lowering
+
+Closure conversion, named erasure and native planning now count tests with
+the same rule when deciding whether a fallback needs a join. Both lowering
+paths use one implementation for constructor coverage, literal tests,
+nested tuple and constructor fields, raw I64 loads, binding order and failure
+continuations. Each output still supplies its own binder representation and
+record projection temporary. The independent typed verifier checks that
+patterns agree with source constructor schemas. Physical constructor arity
+is now also checked on a covered last arm before its tag test is omitted.
+
+Against bf93c74c, 1,000 generated matches produced identical named bodies,
+fresh-name state, join registrations, native plans or native refusals.
+The corpus varied arm order, guards, raw I64, string, tuple and record fields
+and explicit fallbacks. The native planner admitted 633 of the direct inputs;
+the remaining inputs needed a join from closure conversion. A regression
+separately rejects inconsistent physical arity on a covered last Bool arm.
+
+All 60 Cabal suites, 32 native conformance cases, bare-metal boot, compile
+budget and QOS 406693a6 build/package/run smoke passed. The five-target
+comparison matched 45 assembly outputs and five refusals. Six RV64 ARC
+compilations matched at assembly level. The RV64 QEMU images retained
+identical loadable bytes, and the static arena preserved its image and
+receipt after refusing a 16-byte reduction to either limit.

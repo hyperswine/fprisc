@@ -185,6 +185,13 @@ main = do
       flagErased = CLet "s" (CVar "b") (CIf (CTagEq 1 1 (CVar "s")) (CInt 1) (CInt 0))
   check "Bool case with a covered last arm agrees" (agrees flag flagErased)
 
+  let wrongArity = layout {Typed.layoutConstructor = \name ->
+        if name=="False" then Just (1,0,1) else Typed.layoutConstructor layout name}
+  check "a covered last constructor still needs the physical layout arity"
+    (case Typed.functionPlan Typed.noRewrites wrongArity flag of
+       Left why -> "arity" `isInfixOf` why
+       Right _ -> False)
+
   -- outside the class: refused with a reason, never lowered differently
   check "a lambda is refused" (isLeft (snd (lowerings (Function "l" [n] (ex (TFn tInt tInt) (Lambda [binder 10 "y" tInt] (int 0)))) (CLam ["y"] (CInt 0)))))
   -- slice 3g: applying a local is erasure's curried application, which Lower dispatches

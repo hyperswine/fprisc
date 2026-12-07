@@ -2,6 +2,7 @@
 -- Explicit compatibility boundary. Layout operations lower directly from
 -- typed nodes/patterns; they never reconstruct or re-infer a surface AST.
 module Core.Typed.Erase (Layout(..), eraseFunction, eraseFunctionWith, eraseFunctionAnnotated, eraseRegionFunctionWith) where
+import qualified Core.Typed.Pattern as Pattern
 import Core.Typed.Syntax
 import Core.Identity (BinderId)
 import Core.Primitives (entryTickName)
@@ -352,32 +353,18 @@ eraseWith annotation region contracts types layout f = runExceptT $ do
       pure $ case arms of
         [(_,_,b)] -> b
         _ -> foldr (\(tid,ar,b) rest -> CIf (CTagEq tid ar scrut) b rest) (CErr "record update: no shape matched") arms
-    matchPat scrut p ok fail'=case patNode p of
-      Wildcard -> pure ok
-      Bind b -> pure (CLet (binderName b) scrut ok)
-      IntegerPattern n -> pure (CIf (CApp (CApp (CVar "==") scrut) (CInt n)) ok fail')
-      StringPattern s -> pure (CIf (CApp (CApp (CVar "==") scrut) (CStr s)) ok fail')
-      ConstructorPattern name ps -> do
-        (tid,var,ar)<-con name
-        unless (ar==length ps) (throwError "typed Core constructor pattern layout arity")
-        inner<-matchFieldsRaw (constructorI64 layout name) scrut ps ok fail'
-        pure (CIf (CTagEq tid var scrut) inner fail')
-      TuplePattern ps -> do
-        (tid,var,_)<-con ("Tup"++show (length ps))
-        inner<-matchFields scrut ps ok fail'
-        pure (CIf (CTagEq tid var scrut) inner fail')
-      RecordPattern fs -> foldr (\(name,b) rest -> do
-        x<-project (Just (patType p)) scrut name; CLet (binderName b) x <$> rest) (pure ok) fs
-    matchFields=matchFieldsRaw []
-    -- C6 stage 3c: a field in `raw` holds an I64's bits; its pattern sees a box
-    matchFieldsRaw raw scrut ps ok fail'=foldr (\(i,p) rest -> rest >>= \k ->
-        matchPat (if i `elem` raw then i64Load (CProj i scrut) else CProj i scrut) p k fail')
-      (pure ok) (zip [0..] ps)
-    tests p=case patNode p of
-      IntegerPattern _ -> 1; StringPattern _ -> 1
-      ConstructorPattern _ ps -> 1+sum (map tests ps)
-      TuplePattern ps -> 1+sum (map tests ps)
-      _ -> 0
+    matchPat=Pattern.match patternTarget
+    patternTarget=Pattern.Target
+      { Pattern.bind=CLet . binderName,
+        Pattern.integer= \x n->equal x (CInt n),
+        Pattern.string= \x s->equal x (CStr s),
+        Pattern.branch=CIf, Pattern.tag=CTagEq, Pattern.project=CProj,
+        Pattern.loadI64=i64Load, Pattern.constructor=con, Pattern.rawFields=constructorI64 layout,
+        Pattern.badArity=throwError "typed Core constructor pattern layout arity",
+        Pattern.recordBinding= \p name b scrut rest->do
+          x<-project (Just (patType p)) scrut name
+          CLet (binderName b) x <$> rest }
+      where equal x y=CApp (CApp (CVar "==") x) y
     trivial (CRequireRep _ value) = trivial value
     trivial (CErr _) = True
     trivial _ = False
@@ -391,7 +378,7 @@ eraseWith annotation region contracts types layout f = runExceptT $ do
         loop []=pure bottom
         loop ((ps,gs,body):rest)=do
           next<-loop rest
-          fallback<-if makeJoins && sum (map tests ps)+length gs>1 && not (trivial next)
+          fallback<-if makeJoins && Pattern.multipleTests ps gs && not (trivial next)
             then do
               jn<-fresh (owner++"_fb")
               let params=[n | CVar n<-args]
@@ -429,26 +416,12 @@ eraseWith annotation region contracts types layout f = runExceptT $ do
                 b<-emit e n body
                 let (pe,pn)=patScopes [p] env names
                 inner<-guards pe pn gs b fail'
-                certain<-if null rest && not first && all (\(_,g,_) -> null g) alts then coveredHead p else pure False
-                if certain then case patNode p of
-                  ConstructorPattern name ps -> matchFieldsRaw (constructorI64 layout name) scrut ps inner fail'
-                  TuplePattern ps -> matchFields scrut ps inner fail'
-                  _ -> matchPat scrut p inner fail'
-                else matchPat scrut p inner fail'
-          if makeJoins && not (trivial next) && tests p+length gs>1 then do
+                Pattern.matchCase patternTarget family (null rest && not first) alts scrut p inner fail'
+          if makeJoins && not (trivial next) && Pattern.multipleTests [p] gs then do
             jn<-fresh "$case_fb"; unit<-fresh "$case_unit"
             matched<-build (CApp (CVar jn) (CInt 0))
             pure (CLet jn (CLam [unit] next) matched)
           else build next
         loop _ _=throwError "typed Core case pattern arity"
-        coveredHead p=case patNode p of
-          ConstructorPattern name _ -> do
-            (tid,_,_)<-con name
-            let earlier=[c | ([q],_,_)<-init alts,ConstructorPattern c ps<-[patNode q],all irrefutable ps]
-                -- The complete constructor family comes from the type model;
-                -- compare its content-addressed layout, as ordinary lowering does.
-                TypeContext _ constructors=types
-                siblings=[c | c<-M.keys constructors,Just (t,_,_)<-[constructorLayout layout c],t==tid,c/=name]
-            pure (all (`elem` earlier) siblings)
-          _ -> pure False
-        irrefutable p=case patNode p of Bind _->True; Wildcard->True; RecordPattern _->True; _->False
+        family tid=[c | c<-M.keys constructors,Just (t,_,_)<-[constructorLayout layout c],t==tid]
+          where TypeContext _ constructors=types

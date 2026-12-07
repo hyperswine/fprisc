@@ -199,6 +199,7 @@ library
       Core.Typed.Callback.Analysis
       Core.Typed.Callback.Trim
       Core.Typed.Layout
+      Core.Typed.Pattern
       Core.Typed.Verify
       Core.Typed.Erase
       Type.Syntax

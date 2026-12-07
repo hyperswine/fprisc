@@ -5,6 +5,7 @@
 -- leaves and binder identities retained through planning.
 module Codegen.LowerTyped (lowerFn, EntryPlan(..), functionPlan, lowerRegionFn, Layout (..), Rewrites (..), FunctionBuilder, PreparedFunction, preparedExpression, prepareFn, prepareRegionFn, visitKernels, lowerPrepared, prepareCallback, allRewrites, noRewrites) where
 
+import qualified Core.Typed.Pattern as Pattern
 import Compiler.DataLayout (tupWideBase, smallTupleLayouts)
 import Core.Opt.PairReturns (productWorkerWidth)
 import Core.Syntax (packName)
@@ -743,26 +744,14 @@ planCaseArmsWith layout emitBody n0 makeJoins fallback scrut alts = loop n0 True
     loop n _ [] = pure (fallback, n)
     loop n first (([p], gs, body) : rest) = do
       (next, n1) <- loop n False rest
-      when (makeJoins && not (planTrivial next) && planTests p + length gs > 1)
+      when (makeJoins && not (planTrivial next) && Pattern.multipleTests [p] gs)
         (Left "typed lowering: a case fallback join (erasure builds a lambda)")
       (body', n2) <- emitBody n1 body
       (inner, n3) <- planGuards layout n2 gs body' next
-      certain <- if null rest && not first && all (\(_, g, _) -> null g) alts
-        then coveredHead p else pure False
-      matched <- if certain then case patNode p of
-          ConstructorPattern name ps -> planMatchFieldsRaw layout (layoutI64 layout name) scrut ps inner next
-          TuplePattern ps -> planMatchFieldsRaw layout [] scrut ps inner next
-          _ -> planMatchPat layout scrut p inner next
-        else planMatchPat layout scrut p inner next
+      matched <- Pattern.matchCase (patternTarget layout) family (null rest && not first) alts scrut p inner next
       pure (matched, n3)
     loop _ _ _ = Left "typed lowering: a case pattern arity"
-    coveredHead p = case patNode p of
-      ConstructorPattern name _ -> do
-        (tid, _, _) <- planConstructor layout name
-        let earlier = [c | ([q], _, _) <- init alts, ConstructorPattern c ps <- [patNode q], all planIrrefutable ps]
-            siblings = [c | c <- layoutConstructors layout, Just (t, _, _) <- [layoutConstructor layout c], t == tid, c /= name]
-        pure (all (`elem` earlier) siblings)
-      _ -> pure False
+    family tid=[c | c<-layoutConstructors layout,Just (t,_,_)<-[layoutConstructor layout c],t==tid]
 
 planFunctionArmsWith :: Layout -> (Int -> a -> Either Reason (TE, Int)) -> Int -> Bool -> TE -> [TE] -> [([Pattern], [Guard], a)] -> Either Reason (TE, Int)
 planFunctionArmsWith layout emitBody n0 makeJoins bottom args alts = loop n0 alts
@@ -770,7 +759,7 @@ planFunctionArmsWith layout emitBody n0 makeJoins bottom args alts = loop n0 alt
     loop n [] = pure (bottom, n)
     loop n ((ps, gs, body) : rest) = do
       (next, n1) <- loop n rest
-      when (makeJoins && sum (map planTests ps) + length gs > 1 && not (planTrivial next))
+      when (makeJoins && Pattern.multipleTests ps gs && not (planTrivial next))
         (Left "typed lowering: a function clause join")
       when (length ps /= length args) (Left "typed lowering: a function clause arity")
       (body', n2) <- emitBody n1 body
@@ -813,48 +802,23 @@ planBindPattern layout n p rhs continuation failure = case (exprNode rhs, patNod
     pure (PLet k v matched, n2)
 
 planMatchPat :: Layout -> TE -> Pattern -> TE -> TE -> Either Reason TE
-planMatchPat layout scrut p ok failed = case patNode p of
-  Wildcard -> pure ok
-  Bind b -> pure (PLet (KBinder (binderId b)) scrut ok)
-  IntegerPattern i -> pure (PIf (PEqInt scrut i) ok failed)
-  StringPattern str -> pure (PIf (PStrEq scrut str) ok failed)
-  ConstructorPattern name ps -> do
-    (tid, variant, ar) <- planConstructor layout name
-    when (ar /= length ps) (Left "typed lowering: a constructor pattern layout arity")
-    inner <- planMatchFieldsRaw layout (layoutI64 layout name) scrut ps ok failed
-    pure (PIf (PTag tid variant scrut) inner failed)
-  TuplePattern ps -> do
-    (tid, variant, _) <- planConstructor layout ("Tup" ++ show (length ps))
-    inner <- planMatchFieldsRaw layout [] scrut ps ok failed
-    pure (PIf (PTag tid variant scrut) inner failed)
-  -- each field projected and bound; a dispatching projection's
-  -- temporary is keyed by the field's binder
-  RecordPattern fs -> foldr (\(name, b) rest -> do
-      k <- rest
-      -- KScrut (-1): a placeholder no counter produces
-      x <- either Left (Right . fst) (planProject layout (Just (patType p)) scrut name (-1))
-      pure (PLet (KBinder (binderId b)) (rekey (KScrut (-1)) (KField (binderId b)) x) k)) (pure ok) fs
+planMatchPat layout = Pattern.match (patternTarget layout)
 
--- C6 stage 3c: erasure's I64 fields, bound through a fresh box
-planMatchFieldsRaw :: Layout -> [Int] -> TE -> [Pattern] -> TE -> TE -> Either Reason TE
-planMatchFieldsRaw layout raw scrut ps ok failed =
-  foldr (\(i, q) rest -> rest >>= \k ->
-      planMatchPat layout (if i `elem` raw then PApp "I64.ofField" [PProj i scrut] else PProj i scrut) q k failed)
-    (pure ok) (zip [0 ..] ps)
+patternTarget :: Layout -> Pattern.Target (Either Reason) TE
+patternTarget layout = Pattern.Target
+  { Pattern.bind = PLet . KBinder . binderId,
+    Pattern.integer = PEqInt, Pattern.string = PStrEq, Pattern.branch = PIf,
+    Pattern.tag = PTag, Pattern.project = PProj, Pattern.loadI64 = \x -> PApp "I64.ofField" [x],
+    Pattern.constructor = planConstructor layout, Pattern.rawFields = layoutI64 layout,
+    Pattern.badArity = Left "typed lowering: a constructor pattern layout arity",
+    Pattern.recordBinding = \p name b scrut rest -> do
+      next <- rest
+      (value,_) <- planProject layout (Just (patType p)) scrut name (-1)
+      -- The temporary for a dispatching projection belongs to this binder.
+      pure (PLet (KBinder (binderId b)) (rekey (KScrut (-1)) (KField (binderId b)) value) next) }
 
 planConstructor :: Layout -> String -> Either Reason (Int, Int, Int)
 planConstructor layout name = maybe (Left ("typed lowering: unknown constructor " ++ name)) Right (layoutConstructor layout name)
-
-planTests :: Pattern -> Int
-planTests p = case patNode p of
-  IntegerPattern _ -> 1
-  StringPattern _ -> 1
-  ConstructorPattern _ ps -> 1 + sum (map planTests ps)
-  TuplePattern ps -> 1 + sum (map planTests ps)
-  _ -> 0
-
-planIrrefutable :: Pattern -> Bool
-planIrrefutable p = case patNode p of Bind _ -> True; Wildcard -> True; RecordPattern _ -> True; _ -> False
 
 -- erasure's `trivial`: the fallback erases to CErr
 planTrivial :: TE -> Bool
