@@ -5,9 +5,7 @@
 -- goes when ARC lowers through the typed backend.
 --
 -- This reduces native call/entry overhead and exposes arithmetic and
--- function-valued arguments to later vector/worker planning. Imported private
--- bodies can be read-only templates: their function/PAP definitions stay at
--- home even when an owned caller inlines one of their saturated calls.
+-- function-valued arguments to later vector/worker planning.
 --
 -- Semantics are preserved exactly: the arguments are let-bound in call
 -- order before the body (so each is evaluated once, left to right, as
@@ -28,34 +26,20 @@ import Control.Monad.State.Strict
 import qualified Data.Map.Strict as M
 import qualified Data.Set as S
 import Core.Syntax (Core (..), Name, Prog)
-import Core.Primitives (entryTickName)
 
 -- | rounds, then the largest callee body (in Core nodes) worth inlining
 inlineSmall :: Int -> Int -> Prog -> Prog
-inlineSmall = inlineGo S.empty M.empty False (const False)
-
--- | The same, with a predicate naming the globals outside this unit that
--- are FUNCTION VALUES (primitives, other units' functions of arity > 0).
--- An argument that names one -- or a function of this unit -- is
--- substituted into the body instead of let-bound: naming a function is
--- pure, and `f x` with f known is a direct (or inline) call where `$i.f x`
--- was a generic apply.  A zero-arity global is never substituted: it is
--- evaluated where it is named, so it is let-bound like any argument.
-inlineGo :: S.Set Name -> Prog -> Bool -> (Name -> Bool) -> Int -> Int -> Prog -> Prog
-inlineGo protected imports tick pureOutside rounds limit prog0 = evalState (foldM (const . step') prog0 [1 .. rounds]) 0
+inlineSmall rounds limit prog0 = evalState (foldM (const . step') prog0 [1 .. rounds]) 0
   where
     -- each round: inline at the sites, then propagate function-value
     -- aliases (clause desugaring rebinds a parameter under its source
     -- name, `f = a1`, so a substituted parameter reappears as one)
-    step' prog = M.mapWithKey (\n d@(ps,b) -> if n `S.member` protected then d else (ps, propagate (prog `M.union` imports) (S.fromList ps) b)) <$> step prog
-    funValue prog g = case M.lookup g prog of
-      Just (ps, _) -> not (null ps)
-      Nothing -> pureOutside g
-    propagate prog = propagateWith (funValue prog)
-    step prog = M.traverseWithKey (\n d@(ps,b) -> if n `S.member` protected then pure d else (,) ps <$> site (prog `M.union` imports) n (S.fromList ps) b) prog
+    step' prog = M.map (\(ps,b) -> (ps, propagateWith (funValue prog) (S.fromList ps) b)) <$> step prog
+    funValue prog g = maybe False (not . null . fst) (M.lookup g prog)
+    step prog = M.traverseWithKey (\n (ps,b) -> (,) ps <$> site prog n (S.fromList ps) b) prog
     candidate prog n = case M.lookup n prog of
       Just (ps, body)
-        | n `S.notMember` protected,not (null ps),
+        | not (null ps),
           size body <= limit || (straight body && size body <= 4 * limit),
           noLam body,
           n `S.notMember` globals ps body ->
@@ -80,9 +64,7 @@ inlineGo protected imports tick pureOutside rounds limit prog0 = evalState (fold
                     subst = [(p, g) | (p, CVar g) <- zip ps args', g `S.notMember` env, funValue prog g]
                     substd = S.fromList (map fst subst)
                     body' = rename (M.union (M.fromList subst) (M.fromList [(p, fresh p) | p <- ps])) fresh body
-                    -- the callee entry's safepoint, after its arguments
-                    entry = if tick then CLet (fresh "$tick") (CApp (CVar entryTickName) (CInt 0)) body' else body'
-                pure (foldr (\(p, a) rest -> CLet (fresh p) a rest) entry [(p, a) | (p, a) <- zip ps args', p `S.notMember` substd])
+                pure (foldr (\(p, a) rest -> CLet (fresh p) a rest) body' [(p, a) | (p, a) <- zip ps args', p `S.notMember` substd])
           _ -> descend env e
         descend env = \case
           CApp a b -> CApp <$> go env a <*> go env b

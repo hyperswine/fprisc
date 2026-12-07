@@ -102,3 +102,14 @@ including the zero-live-allocation check after main. The RV32 managed
 assembly and RV64 raw I32 assembly also matched. The raw I32 probe passed
 against C in QEMU. RepresentationSpecialization, TypedProgram, CorePipeline
 (including export plans), and HeapBounds passed.
+
+ARC now makes the borrow-or-own decision for a local binding once across
+word, product and tail contexts. Each context supplies the continuation
+that determines when the owners are released. Conditional branches also
+share condition cleanup. The erased ARC inliner no longer carries dormant
+import-template, protected-entry or fuel-tick modes. Its active post-ownership
+inlining pass remains a production dependency.
+
+TypedStaging, RepresentationSpecialization, TypedProgram and HeapBounds
+passed. The rebuilt compiler's RV64 builtin ARC fixture printed
+`AUTOMATIC ARC HOLDS` in QEMU with ARC_CHECK and a 16 KiB heap.

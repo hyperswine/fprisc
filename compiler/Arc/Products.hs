@@ -69,9 +69,7 @@ lowerProducts instrument pinned prog ann paramKinds immortals immortalArgs scala
       ignored <- fresh
       pure (CLet ignored (call "$arc.release" [CVar n]) rest)
     bind e k = do n <- fresh; CLet n e <$> k (CVar n)
-    releaseValue original (One (CVar n)) body = release [n | owned original] body
-    releaseValue _ (Packet shape fields) body = release (packetOwners shape fields) body
-    releaseValue _ _ body = pure body
+    releaseValue original value = release (owner value original)
     sequenceValues [] k = k []
     sequenceValues (v:vs) k = bind v $ \x -> sequenceValues vs (k . (x:))
 
@@ -197,6 +195,17 @@ lowerProducts instrument pinned prog ann paramKinds immortals immortalArgs scala
       Nothing -> bind (call name args) (k . One)
     wordE env expr k = eval env expr (\value -> word value k)
 
+    withBinding env x rhs next = case borrowedBinding env rhs of
+      Just borrowed -> next (M.insert x borrowed env) []
+      Nothing -> eval env rhs $ \value -> bindValue value $ \bound ->
+        next (M.insert x bound env) (owner bound rhs)
+    scopedBinding lowerBody env x rhs k = withBinding env x rhs $ \env' owners ->
+      lowerBody env' (\result -> k result >>= release owners)
+    branch env condition yes no join = wordE env condition $ \cv -> do
+      yes' <- yes >>= releaseValue condition (One cv)
+      no' <- no >>= releaseValue condition (One cv)
+      join (CIf cv yes' no')
+
     eval env expr k = case M.lookup expr shapes of
       Just shape -> productE shape env expr k
       Nothing -> ordinary env expr k
@@ -204,14 +213,8 @@ lowerProducts instrument pinned prog ann paramKinds immortals immortalArgs scala
       CVar n | Just value<-M.lookup n env -> case value of
         Packet actual fields | actual==shape -> clonePacket shape fields k
         _ -> bad "local value lost its checked product shape"
-      CLet x a b | Just borrowed<-borrowedBinding env a ->
-        productE shape (M.insert x borrowed env) b k
-      CLet x a b -> eval env a $ \v -> bindValue v $ \bound ->
-        productE shape (M.insert x bound env) b (\r -> k r >>= release (owner bound a))
-      CIf c t f -> wordE env c $ \cv -> do
-        yes <- eval env t (pure . encode) >>= releaseValue c (One cv)
-        no <- eval env f (pure . encode) >>= releaseValue c (One cv)
-        let joined=CIf cv yes no
+      CLet x a b -> scopedBinding (\env' -> productE shape env' b) env x a k
+      CIf c t f -> branch env c (eval env t (pure . encode)) (eval env f (pure . encode)) $ \joined ->
         packet shape (if width shape==1 then joined else call (valueName (width shape)) [joined]) k
       CMk tid variant fs | let (t,v,_)=productParts shape, (tid,variant)==(t,v),length fs==length (productFields shape) ->
         argsE env fs [case field of ProductNested child->Just child;_->Nothing | field<-productFields shape] (k . Packet shape)
@@ -246,14 +249,8 @@ lowerProducts instrument pinned prog ann paramKinds immortals immortalArgs scala
         Nothing -> bad ("function values or unsupported global: "++n)
       CInt _ -> k (One expr)
       CStr _ -> k (One expr)
-      CLet x a b | Just borrowed<-borrowedBinding env a ->
-        eval (M.insert x borrowed env) b k
-      CLet x a b -> eval env a $ \v -> bindValue v $ \bound ->
-        eval (M.insert x bound env) b (\r -> k r >>= release (owner bound a))
-      CIf c t f -> wordE env c $ \cv -> do
-        yes <- wordE env t pure >>= releaseValue c (One cv)
-        no <- wordE env f pure >>= releaseValue c (One cv)
-        bind (CIf cv yes no) (k . One)
+      CLet x a b -> scopedBinding (\env' -> eval env' b) env x a k
+      CIf c t f -> branch env c (wordE env t pure) (wordE env f pure) (\joined -> bind joined (k . One))
       CMk tid variant [field] | Just shape<-M.lookup expr scalars ->
         if shape==(tid,variant) then eval env field k else bad "scalar constructor disagrees with checked layout"
       CMk tid variant fields -> argsE env fields (replicate (length fields) Nothing) $ \vs ->
@@ -295,14 +292,9 @@ lowerProducts instrument pinned prog ann paramKinds immortals immortalArgs scala
       (Nothing,_) -> word value (release owners)
       _ -> bad "function result lost its checked product shape"
     tailE wanted env owners expr = case expr of
-      CLet x a b | Just borrowed<-borrowedBinding env a ->
-        tailE wanted (M.insert x borrowed env) owners b
-      CLet x a b -> eval env a $ \v -> bindValue v $ \bound ->
-        tailE wanted (M.insert x bound env) (owner bound a++owners) b
-      CIf c t f -> wordE env c $ \cv -> do
-        yes <- tailE wanted env owners t >>= releaseValue c (One cv)
-        no <- tailE wanted env owners f >>= releaseValue c (One cv)
-        pure (CIf cv yes no)
+      CLet x a b -> withBinding env x a $ \env' pending ->
+        tailE wanted env' (pending++owners) b
+      CIf c t f -> branch env c (tailE wanted env owners t) (tailE wanted env owners f) pure
       CErr _ -> pure expr
       _ | CApp {}<-expr -> tailCall
         | CVar n<-expr, M.notMember n env, Just 0<-M.lookup n arities -> tailCall
