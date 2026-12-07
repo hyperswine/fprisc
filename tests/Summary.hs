@@ -41,7 +41,10 @@ fresh :: Summary -> Bool
 fresh s = let f = summaryFn s; flow = analyze f
               operands = [v | block <- fnBlocks f, v <- concatMap (\(Instr _ op) -> opUses op) (bInstrs block) ++ termUses (bTerm block)]
               counts = M.fromListWith (+) [(v, 1 :: Int) | v <- operands]
-          in all (\(v,n) -> useCount s v == n) (M.toList counts) && summaryFlow s == flow && summaryLoops s == naturalLoops f flow
+              defs = [(v,op) | b <- fnBlocks f, Instr (Just (v,_)) op <- bInstrs b]
+          in summaryBlocks s == M.fromList [(bId b,b) | b <- fnBlocks f]
+             && definitionBlocks s == M.fromList [(v,bId b) | b <- fnBlocks f, (v,_) <- blockDefs b]
+             && instructionDefs s == M.fromList defs && all (\(v,n) -> useCount s v == n) (M.toList counts) && summaryFlow s == flow && summaryLoops s == naturalLoops f flow
 
 main :: IO ()
 main = do
@@ -88,6 +91,8 @@ main = do
     (summaryCycleBlocks disconnected == S.singleton one && not (summaryCyclic disconnected))
   check "an entry edge changes cycle reachability without changing cycle membership"
     (summaryCycleBlocks connected == S.singleton one && summaryCyclic connected)
+  check "replacing a definition at the same SSA id invalidates its operation"
+    (instructionDefs fits == M.singleton word (OConstInt 1) && instructionDefs wide == M.singleton word (OConstInt (2 ^ (40 :: Int))))
   check "instruction-only edits still get independent width verification"
     (verify W32 fits == Right () && verify W64 wide == Right () && either (const True) (const False) (verify W32 wide))
   check "edge multiplicity survives shared analysis and changes after a branch edit"

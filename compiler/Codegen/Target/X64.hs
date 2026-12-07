@@ -3,8 +3,9 @@
 -- generated or parsed here. Selection exposes two-address ties, fixed
 -- division registers, argument cells and call clobbers to shared placement.
 module Codegen.Target.X64
-  ( X64Config (..), X64Hart (..), x64InterfaceRev, x64SelectionRev, emitFnX64, emitFnX64WithSymbols, x64RegisterFile, allocConfig, fuelSaveWrapper, allocSaveWrapper, stackGrowWrapper, renderItem ) where
+  ( X64Config (..), X64Hart (..), x64InterfaceRev, x64SelectionRev, emitFnX64, emitFnX64WithSymbols, emitFnX64WithSummary, x64RegisterFile, allocConfig, fuelSaveWrapper, allocSaveWrapper, stackGrowWrapper, renderItem ) where
 
+import qualified Codegen.Summary as SSA
 import qualified Codegen.Calling as Calling
 import Codegen.Calling (CallConvention(FprCall), FuelEntry(..), TransferResult(..))
 import qualified Codegen.Call as Call
@@ -229,10 +230,11 @@ immediateForm immediates = \case
     right a b | a /= b, Just n <- M.lookup b immediates = Just (a, b, n)
               | otherwise = Nothing
 
-select :: X64Config -> Fn -> Either String (SFn, S.Set VReg, S.Set (Int, Int), S.Set String, S.Set Integer)
-select cfg fn =
-  runSelect "x64" (cfgPolicy cfg) fn $ \base following ->
-    let facts = x64Facts fn base
+select :: X64Config -> SSA.Summary -> Either String (SFn, S.Set VReg, S.Set (Int, Int), S.Set String, S.Set Integer)
+select cfg summary =
+  runSelectWith "x64" (cfgPolicy cfg) summary $ \base following ->
+    let fn = SSA.summaryFn summary
+        facts = x64Facts fn base
      in mapM_ (\(b, next) -> selectBlock cfg fn facts next b) following
 
 selectBlock :: X64Config -> Fn -> X64Facts -> Maybe BId -> Block -> Se ()
@@ -1282,8 +1284,12 @@ emitFnX64 :: X64Config -> Fn -> Either String NativeFn
 emitFnX64 cfg = emitFnX64WithSymbols (publicSymbols (cfgExports cfg)) cfg
 
 emitFnX64WithSymbols :: SymbolPolicy -> X64Config -> Fn -> Either String NativeFn
-emitFnX64WithSymbols symbols cfg fn = do
-  (sel0, managed, nulls, strs, bigs) <- select cfg fn
+emitFnX64WithSymbols symbols cfg = emitFnX64WithSummary symbols cfg . SSA.summarize
+
+emitFnX64WithSummary :: SymbolPolicy -> X64Config -> SSA.Summary -> Either String NativeFn
+emitFnX64WithSummary symbols cfg summary = do
+  let fn = SSA.summaryFn summary
+  (sel0, managed, nulls, strs, bigs) <- select cfg summary
   let pooled = if polProfile (cfgPolicy cfg) == QosApp || not (tuneFpPool (cfgTune cfg)) then sel0 else floatPool sel0
       fpValues = S.fromList [v | I i <- sfBody pooled, OV v (Any FPR) <- siDefs i ++ siUses i]
       (sel, entrySlots)

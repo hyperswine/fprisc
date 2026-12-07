@@ -7,11 +7,12 @@
 -- docs/2026-10-19-REGISTER-ALLOCATION.md 1.2/3.2).
 module Codegen.Target.A64
   ( A64Config (..), ObjectFormat (..), HartAccess (..), NativeFn (..),
-    a64InterfaceRev, a64HostedInterfaceRev, a64SelectionRev, emitFnA64, emitFnA64WithSymbols, a64RegisterFile, mangleName, functionSymbol,
+    a64InterfaceRev, a64HostedInterfaceRev, a64SelectionRev, emitFnA64, emitFnA64WithSymbols, emitFnA64WithSummary, a64RegisterFile, mangleName, functionSymbol,
     allocConfig, fuelSaveWrapper, allocSaveWrapper, stackGrowWrapper,
     renderItem,
   ) where
 
+import qualified Codegen.Summary as SSA
 import qualified Codegen.Calling as Calling
 import Codegen.Calling (CallConvention(FprCall), FuelEntry(..), TransferResult(..))
 import qualified Codegen.Call as Call
@@ -235,10 +236,11 @@ computeA64Imms fn = A64Imms immediates bitImms immediateOnly
         all (immUse v) users
       ]
 
-select :: A64Config -> Fn -> Either String (SFn, S.Set VReg, S.Set (Int, Int), S.Set String, S.Set Integer)
-select cfg fn =
-  let imms = computeA64Imms fn
-   in runSelect "a64" (cfgPolicy cfg) fn $ \facts following ->
+select :: A64Config -> SSA.Summary -> Either String (SFn, S.Set VReg, S.Set (Int, Int), S.Set String, S.Set Integer)
+select cfg summary =
+  let fn = SSA.summaryFn summary
+      imms = computeA64Imms fn
+   in runSelectWith "a64" (cfgPolicy cfg) summary $ \facts following ->
         mapM_ (\(b, next) -> selectBlock cfg fn facts imms next b) following
 
 selectBlock :: A64Config -> Fn -> SelectFacts -> A64Imms -> Maybe BId -> Block -> Se ()
@@ -1262,8 +1264,12 @@ emitFnA64 :: A64Config -> Fn -> Either String NativeFn
 emitFnA64 cfg = emitFnA64WithSymbols (publicSymbols (cfgExports cfg)) cfg
 
 emitFnA64WithSymbols :: SymbolPolicy -> A64Config -> Fn -> Either String NativeFn
-emitFnA64WithSymbols symbols cfg fn = do
-  (sel0, managed, nulls, strs, bigs) <- select cfg fn
+emitFnA64WithSymbols symbols cfg = emitFnA64WithSummary symbols cfg . SSA.summarize
+
+emitFnA64WithSummary :: SymbolPolicy -> A64Config -> SSA.Summary -> Either String NativeFn
+emitFnA64WithSummary symbols cfg summary = do
+  let fn = SSA.summaryFn summary
+  (sel0, managed, nulls, strs, bigs) <- select cfg summary
   let pooled = if polProfile (cfgPolicy cfg) == QosApp || not (tuneFpPool (cfgTune cfg)) then sel0 else floatPool sel0
       fpValues = S.fromList [v | I i <- sfBody pooled, OV v (Any FPR) <- siDefs i ++ siUses i]
       poolManaged = S.difference managed fpValues

@@ -27,12 +27,12 @@
 -- results, traps and event order are unchanged by construction and are
 -- checked to be so: tests/TypedIR.hs runs both programs on the fixtures,
 -- and FPR_TYPED_IR's eval report runs both and errors on a difference.
-module Codegen.Simplify (Options(..),defaultOptions,policyOptions,simplifyFn,simplifyProgram,simplifyFnWith,simplifyProgramWith,simplifySummaries,passes,passesWith) where
+module Codegen.Simplify (Options(..),defaultOptions,policyOptions,simplifyFn,simplifyProgram,simplifyFnWith,simplifyProgramWith,simplifySummary,simplifySummaries,passes,passesWith) where
 
 import Codegen.IR
 import Core.Syntax (isAssumption)
 import Data.List (mapAccumL)
-import Codegen.ControlFlow (analyze,edgeCounts,incomingEdges,dominators,predecessors,reachable)
+import Codegen.ControlFlow (Flow,analyze,edgeCounts,incomingEdges,dominators,predecessors,reachable)
 import Codegen.StringScan (versionScanWith)
 import Codegen.Summary
 import Codegen.StringRead (stringTypeId, stringLengthOffset, lengthEntry)
@@ -70,11 +70,11 @@ passes=[(name,pass . summarize) | (name,pass)<-passesWith defaultOptions]
 -- pass changed the function's shape. `on` is a pass that reads no fact.
 passesWith :: Options -> [(String,Summary -> Fn)]
 passesWith options=
-  [ ("fold-conversions", cleanAfter (on (foldConversions . foldDivisors))),
-    ("forward-i64-bits", on forwardI64Bits),
+  [ ("fold-conversions", cleanAfter foldDivisionConversions),
+    ("forward-i64-bits", forwardI64Bits),
     ("forward-empty-blocks", on forwardEmptyBlocks),
     ("forward-single-valued-parameters", on forwardSingleValued),
-    ("branch-on-comparison", cleanAfter (on threadBooleanJoins)),
+    ("branch-on-comparison", cleanAfter threadBooleanJoins),
     ("share-pure-in-block", cleanAfter (on sharePureInBlock))
   ] -- assumptions (Precond.assumeAtoms): read as facts, then gone, before
     -- any pass that looks at the shape of a loop
@@ -94,24 +94,28 @@ passesWith options=
                                           f1=if f'==f || not (moveLoopInvariants options) then f'
                                              else dropDeadPure (moveInvariants (registerBudget options) (inlineFloats options) (carryRawAll (carry s f')))
                                        in case intervalWidth options of
-                                            Just width | f'/=f -> dropDeadPure (sharePureAcrossBlocks (inlineFloats options) (dropDeadPure (threadBooleanJoins (dropDeadPure (discharge width f1)))))
+                                            Just width | f'/=f -> dropDeadPure (sharePureAcrossBlocks (inlineFloats options) (dropDeadPure (threadBooleanJoins (summarize (dropDeadPure (discharge width f1))))))
                                             _ -> f1)
        | stringScan options]
     ++ [("carry-raw-ints", carryRawAll)]
-    ++ [("carry-raw-i64", \s -> let f = summaryFn s in if summaryCyclic s && hasI64Box f then forwardI64Bits (dropUnusedParameters (dropDeadPure (carryRawI64With s))) else f)]
-    ++ [("fold-constant-arithmetic", cleanAfter (on foldConstantArith))]
-    ++ [("fold-constant-divisors", cleanAfter (on (foldConversions . foldDivisors)))]
+    ++ [("carry-raw-i64", \s -> let f = summaryFn s in if summaryCyclic s && hasI64Box f then forwardI64Bits (summarize (dropUnusedParameters (dropDeadPure (carryRawI64With s)))) else f)]
+    ++ [("fold-constant-arithmetic", cleanAfter foldConstantArith)]
+    ++ [("fold-constant-divisors", cleanAfter foldDivisionConversions)]
     ++ [("fuse-float-trees", cleanAfter fuseFloatTrees)]
     ++ [("forward-empty-blocks-again", on forwardEmptyBlocks)]
     ++ [("hoist-variant-dispatch", hoistVariantDispatch)]
     -- last: a vector view is one operation for every pass above (shared,
     -- moved out of loops) and its tests and loads for the targets
-    ++ [("expand-vector-views", on (\f -> let f' = expandViews f in if f' == f then f else dropUnusedParameters (dropDeadPure (foldConversions f'))))]
+    ++ [("expand-vector-views", on (\f -> let f' = expandViews f in if f' == f then f else dropUnusedParameters (dropDeadPure (foldConversions (summarize f')))))]
   where
     on pass = pass . summaryFn
-    cleanAfter pass summary =
-      let edited = pass summary
-      in dropDeadPureWith (if edited == summaryFn summary then summary else summarize edited)
+    cleanAfter pass summary = dropDeadPureWith (after pass summary)
+    foldDivisionConversions = foldConversions . after foldDivisors
+
+-- Keep instruction facts for a no-op and control-flow facts for a body edit.
+after :: (Summary -> Fn) -> Summary -> Summary
+after pass summary = let fn = pass summary
+                      in if fn == summaryFn summary then summary else carry summary fn
 
 -- ---- assumptions ---------------------------------------------------------
 
@@ -197,9 +201,10 @@ dropDeadLengths fn = case fragments of
         joined = hb {bInstrs = bInstrs hb ++ bInstrs jb, bTerm = bTerm jb}
      in dropDeadLengths (dropDeadPure fn {fnBlocks = [if bId b == h then joined else b | b <- fnBlocks fn, bId b `notElem` [f, s, j]]})
   where
-    uses = useCount (summarize fn)
-    defs = defsOf fn
-    blocks = M.fromList [(bId b, b) | b <- fnBlocks fn]
+    summary = summarize fn
+    uses = useCount summary
+    defs = instructionDefs summary
+    blocks = summaryBlocks summary
     block b = blocks M.! b
     once v = uses v == 1
     incoming = incomingEdges fn
@@ -521,8 +526,6 @@ dropPhantomLoopRegions summaries =
 
 -- ---- shared helpers ------------------------------------------------------
 
-defsOf :: Fn -> M.Map VId Op
-defsOf fn = M.fromList [(v, op) | b <- fnBlocks fn, Instr (Just (v, _)) op <- bInstrs b]
 
 -- rename values everywhere; a substitution chain is followed to its end
 substitute :: M.Map VId VId -> Fn -> Fn
@@ -556,11 +559,11 @@ dropDeadPureWith summary =
 -- reuse can have overwritten it.  A box nothing uses any more is dropped
 -- with it (an allocation with no other effect): an I64 field read, or an
 -- operation, whose box only fed the next operation builds nothing.
-forwardI64Bits :: Fn -> Fn
-forwardI64Bits fn
+forwardI64Bits :: Summary -> Fn
+forwardI64Bits summary
   | not (hasI64Box fn) = fn
   | otherwise =
-      let defs = defsOf fn
+      let defs = instructionDefs summary
           bitsOf w = case M.lookup w defs of
             Just (OMake 9004 4 [_, u]) -> Just u
             _ -> Nothing
@@ -570,6 +573,7 @@ forwardI64Bits fn
               Just (OAddress w) <- [M.lookup a defs], Just u <- [bitsOf w] ]
           fn1 = substitute forwarded fn {fnBlocks = [b {bInstrs = [i | i@(Instr d _) <- bInstrs b, maybe True (\(v, _) -> M.notMember v forwarded) d]} | b <- fnBlocks fn]}
        in dropDeadBoxes (dropDeadPure fn1)
+  where fn = summaryFn summary
 
 dropDeadBoxes :: Fn -> Fn
 dropDeadBoxes fn =
@@ -584,9 +588,10 @@ hasI64Box = any (any (\(Instr _ op) -> case op of OMake 9004 4 [_, _] -> True; _
 
 -- ---- pass 1: conversion pairs ---------------------------------------------
 
-foldConversions :: Fn -> Fn
-foldConversions fn =
-  let defs = defsOf fn
+foldConversions :: Summary -> Fn
+foldConversions summary =
+  let fn = summaryFn summary
+      defs = instructionDefs summary
       isZero v = M.lookup v defs == Just (OConstInt 0)
       sub = M.fromList
         [ (v, u)
@@ -602,7 +607,7 @@ foldConversions fn =
         ]
       fn1 = substitute sub fn
       hasEqVal = any (\(Instr _ op) -> case op of OEqVal {} -> True; _ -> False) (concatMap bInstrs (fnBlocks fn1))
-      fn' = if hasEqVal then lowerEqValToIntCmp fn1 else fn1
+      fn' = if hasEqVal then lowerEqValToIntCmp (summaryFlow summary) fn1 else fn1
       -- the folded definitions themselves are now unused and pure: dropDeadPure takes them
       -- Product erasure can leave `truth True` guarding an impossible panic.
       -- Fold only the language's immutable Bool constructors, then remove
@@ -627,10 +632,9 @@ foldConversions fn =
 -- on every path reaching the instruction (either defined by `OTag u` or
 -- untagged by `OUntag` in a strictly dominating block or earlier in the same
 -- block), `OEqVal eq a b` is identical to `OCmp (if eq then Eq else Ne) ua ub`.
-lowerEqValToIntCmp :: Fn -> Fn
-lowerEqValToIntCmp fn =
-  let flow = analyze fn
-      doms = dominators flow
+lowerEqValToIntCmp :: Flow -> Fn -> Fn
+lowerEqValToIntCmp flow fn =
+  let doms = dominators flow
       live = reachable flow
       taggedDefs = M.fromList [(v, u) | b <- fnBlocks fn, Instr (Just (v, TVal)) (OTag u) <- bInstrs b]
       blockUntags = M.fromList
@@ -652,9 +656,12 @@ lowerEqValToIntCmp fn =
 
 -- ---- pass 2: branch on the comparison ---------------------------------------
 
-threadBooleanJoins :: Fn -> Fn
-threadBooleanJoins fn0 = foldl' threadJoin fn [bId b | b <- fnBlocks fn, isBoolJoin fn b]
-  where fn = forwardIntoBoolJoins fn0
+threadBooleanJoins :: Summary -> Fn
+threadBooleanJoins input = foldl' (threadJoin (instructionDefs current)) fn joins
+  where
+    current = after forwardIntoBoolJoins input
+    fn = summaryFn current
+    joins = [bId b | b <- fnBlocks fn, isBoolJoin current b]
 
 -- A join that tests its one parameter and branches: the parameter's truth
 -- (`truth`), or the record test for True or for False (a `case` on the
@@ -673,27 +680,25 @@ boolJoinArms b = case (bParams b, bInstrs b, bTerm b) of
 -- the parameter and its test must have no use outside the join: once
 -- the join is threaded away, nothing would define them on the
 -- threaded paths (a QOS module tested the Bool again two joins later)
-isBoolJoin :: Fn -> Block -> Bool
-isBoolJoin fn b = case boolJoinArms b of
-  Just (vj, q, (t, as), (e, bs)) ->
-    bId b /= fnEntry fn && t /= bId b && e /= bId b
-      && vj `notElem` (as ++ bs) && q `notElem` (as ++ bs)
-      && not (usedOutside vj) && not (usedOutside q)
+isBoolJoin :: Summary -> Block -> Bool
+isBoolJoin summary b = case boolJoinArms b of
+  Just (param, predValue, (t, _), (e, _)) ->
+    bId b /= fnEntry (summaryFn summary) && t /= bId b && e /= bId b
+      && useCount summary param == 1 && useCount summary predValue == 1
   Nothing -> False
-  where
-    usedOutside v = or [v `elem` (concat [opUses op | Instr _ op <- bInstrs o] ++ termUses (bTerm o)) | o <- fnBlocks fn, bId o /= bId b]
 
 -- `a or (b and c)` joins twice: the inner join does nothing but hand its
 -- parameter to the outer one.  Its edges go to the outer join directly, so
 -- each can be threaded by what it passes (the inner join then has no edge
 -- left and goes).
-forwardIntoBoolJoins :: Fn -> Fn
-forwardIntoBoolJoins fn = if M.null forwarders then fn else
+forwardIntoBoolJoins :: Summary -> Fn
+forwardIntoBoolJoins summary = if M.null forwarders then fn else
        let blocks' = [b {bTerm = retarget (bTerm b)} | b <- fnBlocks fn]
            targeted = S.fromList (concat [map fst (termSuccs (bTerm b)) | b <- blocks'])
         in fn {fnBlocks = [b | b <- blocks', M.notMember (bId b) forwarders || S.member (bId b) targeted]}
   where
-    joins = S.fromList [bId b | b <- fnBlocks fn, isBoolJoin fn b]
+    fn = summaryFn summary
+    joins = S.fromList [bId b | b <- fnBlocks fn, isBoolJoin summary b]
     -- one step only: a forwarder that hands on to another forwarder waits
     forwarders = M.fromList
       [(bId b, j) | b <- fnBlocks fn, bId b /= fnEntry fn, ([(v, TVal)], [], TBr j [a]) <- [(bParams b, bInstrs b, bTerm b)],
@@ -706,11 +711,11 @@ forwardIntoBoolJoins fn = if M.null forwarders then fn else
       TCondBr c b1 as1 b2 bs2 -> let (b1', as1') = edge b1 as1; (b2', bs2') = edge b2 bs2 in TCondBr c b1' as1' b2' bs2'
       other -> other
 
-threadJoin :: Fn -> BId -> Fn
-threadJoin fn j = case [b | b <- fnBlocks fn, bId b == j] of
+-- Threading only redirects edges or removes joins. Surviving operands keep their definitions.
+threadJoin :: M.Map VId Op -> Fn -> BId -> Fn
+threadJoin defs fn j = case [b | b <- fnBlocks fn, bId b == j] of
   [join] | Just (_, _, (t, as), (e, bs)) <- boolJoinArms join ->
-    let defs = defsOf fn
-        -- an edge into the join: the argument it passes decides
+    let -- an edge into the join: the argument it passes decides
         redirect a = case M.lookup a defs of
           Just (ONullary 1 1) -> Just (Left (TBr t as))
           Just (ONullary 1 0) -> Just (Left (TBr e bs))
@@ -768,7 +773,7 @@ sharePureAcrossBlocksWith inlineFloats summary =
       doms = dominators flow
       preds = predecessors flow
       live = reachable flow
-      byId = M.fromList [(bId b, b) | b <- fnBlocks fn]
+      byId = summaryBlocks summary
       clobbers op = clobbersRegisters inlineFloats op || case op of
         OStrLen {} -> True; OCharAt {} -> True; _ -> False
       blockHasClobber bid = maybe False (any (\(Instr _ op) -> clobbers op) . bInstrs) (M.lookup bid byId)
@@ -825,7 +830,7 @@ sharePureAcrossBlocksWith inlineFloats summary =
                         [] -> sub'
             step sub' _ = sub'
          in foldl' step sub (bInstrs b)
-   in foldConversions (substitute subFinal fn)
+   in foldConversions (if M.null subFinal then summary else carry summary (substitute subFinal fn))
 
 crossShareable :: Op -> Bool
 crossShareable = \case
@@ -878,10 +883,11 @@ fuseFloatTrees summary = fn {fnBlocks = map blk (fnBlocks fn)}
 -- either (|x - p| < |d|). `%` reaches here as exactly that Div/Mul/Sub, so
 -- `x % 2` loses its zero test, its fit tests and its second division.
 -- First traps are unchanged: none of the three could trap.
-foldDivisors :: Fn -> Fn
-foldDivisors fn=fn {fnBlocks=map block (fnBlocks fn)}
+foldDivisors :: Summary -> Fn
+foldDivisors summary=fn {fnBlocks=map block (fnBlocks fn)}
   where
-    defs=M.fromList [(v,o) | b<-fnBlocks fn, Instr (Just (v,_)) o<-bInstrs b]
+    fn=summaryFn summary
+    defs=instructionDefs summary
     literal v=case M.lookup v defs of Just (OConstInt d) -> Just d; _ -> Nothing
     safe d=d/=0 && d/=(-1)
     quotient v=case M.lookup v defs of
@@ -910,10 +916,11 @@ foldDivisors fn=fn {fnBlocks=map block (fnBlocks fn)}
 -- (docs/2026-11-26-NULLARY-LITERAL-FOLD.md). The bound is the 32-bit
 -- targets' tagged range with room to spare, so the fast path could not have
 -- overflowed and the result needs no check on any width.
-foldConstantArith :: Fn -> Fn
-foldConstantArith fn=fn {fnBlocks=snd (mapAccumL block next0 (fnBlocks fn))}
+foldConstantArith :: Summary -> Fn
+foldConstantArith summary=fn {fnBlocks=snd (mapAccumL block next0 (fnBlocks fn))}
   where
-    defs=M.fromList [(v,o) | b<-fnBlocks fn, Instr (Just (v,_)) o<-bInstrs b]
+    fn=summaryFn summary
+    defs=instructionDefs summary
     next0=1+maximum (0 : [n | b<-fnBlocks fn, (VId n,_)<-blockDefs b])
     literal v=case M.lookup v defs of
       Just (OConstInt d) -> Just d
@@ -961,7 +968,7 @@ hoistVariantDispatch summary
   | otherwise = fn {fnBlocks = [M.findWithDefault b (bId b) rewrites | b <- fnBlocks fn]}
   where
     hasTest = any (any (\(Instr _ op) -> case op of OVariantTest {} -> True; OTagTest {} -> True; _ -> False) . bInstrs) (fnBlocks fn)
-    byId = M.fromList [(bId b, b) | b <- fnBlocks fn]
+    byId = summaryBlocks summary
     predCounts = edgeCounts (summaryFlow summary)
     fn = summaryFn summary
     validTest = \case

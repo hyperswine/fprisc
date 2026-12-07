@@ -1,9 +1,10 @@
 -- Column kernels are ordinary typed CFGs. No target registers or assembly
 -- enter this module. The only memory operations follow descriptor guards;
 -- the hosted/loaded-app profiles have non-moving storage across safepoints.
-module Codegen.Kernel (Kernel(..), Stage(..), ElementOp(..), RecordKernel(..), RecordOp(..), MapAsKernel(..), SimdExpr(..), kernelCallbacks, lowerKernel, lowerRecordKernel, lowerMapAsKernel) where
+module Codegen.Kernel (Kernel(..), Stage(..), ElementOp(..), RecordKernel(..), RecordOp(..), MapAsKernel(..), SimdExpr(..), kernelCallbacks, lowerKernel, lowerRecordKernel, lowerMapAsKernel, kernelSummary, recordKernelSummary, mapAsKernelSummary) where
 
 import Codegen.IR
+import Codegen.Summary (Summary, summarize, summaryFn)
 import Codegen.InlineCalls (inlineGeneratedCalls)
 import Codegen.Target.Common (mangleName)
 import Codegen.Placement (entryObligations, fuelTick)
@@ -66,7 +67,7 @@ load ty a off = value ty (OLoad ty a off)
 callback :: Name -> [VId] -> B VId
 callback name args = value TVal (OCall (Callee name (Generated (callbackSymbol name)) (replicate (length args) TVal) TVal) args)
 
-finishKernel :: Policy -> Program -> String -> Int -> ([VId] -> B ()) -> Either String Fn
+finishKernel :: Policy -> Program -> String -> Int -> ([VId] -> B ()) -> Either String Summary
 finishKernel policy callbacks symbol arity build = do
   let params = [(VId i,TVal) | i <- [0..arity-1]]
       body = mapM_ effect (entryObligations policy) >> build (map fst params)
@@ -76,18 +77,22 @@ finishKernel policy callbacks symbol arity build = do
       candidates = M.filter small callbacks
       resolve c | calleeKind c == Generated (callbackSymbol (calleeName c)) = M.lookup (calleeName c) candidates
                 | otherwise = Nothing
-      expanded = inlineGeneratedCalls resolve kernel
-      verify fn = checked (verifyProgramWidth (policyWidth policy) (M.insert (fnName fn) fn callbacks))
+      expanded = summarize (inlineGeneratedCalls resolve kernel)
+      callbackFacts = M.map summarize callbacks
+      verify facts = checked (verifySummariesWidth (policyWidth policy) (M.insert (fnName kernel) facts callbackFacts))
       checked = either (Left . ("compiler error: " ++)) Right
   verify expanded
-  (simplified,_) <- checked (Simplify.simplifyFnWith (Simplify.policyOptions policy) callbacks expanded)
+  (simplified,_) <- checked (Simplify.simplifySummary (Simplify.policyOptions policy) callbacks expanded)
   verify simplified
   pure simplified
 
 lowerKernel :: Policy -> Program -> Kernel -> Either String Fn
-lowerKernel policy callbacks k = checkKernel policy callbacks k >>= lowerCheckedKernel
+lowerKernel policy callbacks k = summaryFn <$> kernelSummary policy callbacks k
 
-lowerCheckedKernel :: CheckedKernel -> Either String Fn
+kernelSummary :: Policy -> Program -> Kernel -> Either String Summary
+kernelSummary policy callbacks k = checkKernel policy callbacks k >>= lowerCheckedKernel
+
+lowerCheckedKernel :: CheckedKernel -> Either String Summary
 lowerCheckedKernel plan = finishKernel policy callbacks (kernelSymbol k) (length (kernelCaptures k) + 1) build
   where
     (policy,callbacks,k) = kernelInput plan
@@ -254,9 +259,12 @@ lowerCheckedKernel plan = finishKernel policy callbacks (kernelSymbol k) (length
 
 
 lowerRecordKernel :: Policy -> Program -> RecordKernel -> Either String Fn
-lowerRecordKernel policy callbacks k = checkRecordKernel policy callbacks k >>= lowerCheckedRecord
+lowerRecordKernel policy callbacks k = summaryFn <$> recordKernelSummary policy callbacks k
 
-lowerCheckedRecord :: CheckedRecord -> Either String Fn
+recordKernelSummary :: Policy -> Program -> RecordKernel -> Either String Summary
+recordKernelSummary policy callbacks k = checkRecordKernel policy callbacks k >>= lowerCheckedRecord
+
+lowerCheckedRecord :: CheckedRecord -> Either String Summary
 lowerCheckedRecord plan = finishKernel policy callbacks (recordSymbol k) argc build
   where
     (policy,callbacks,k) = recordInput plan
@@ -423,9 +431,12 @@ lowerCheckedRecord plan = finishKernel policy callbacks (recordSymbol k) argc bu
 -- fuel tick), and the input is freed at the end. Int, boxed and float inputs are read as
 -- one word; an Int word is tagged on the way in. No callback is cloned.
 lowerMapAsKernel :: Policy -> MapAsKernel -> Either String Fn
-lowerMapAsKernel policy k = checkMapAsKernel policy k >>= lowerCheckedMapAs
+lowerMapAsKernel policy k = summaryFn <$> mapAsKernelSummary policy k
 
-lowerCheckedMapAs :: CheckedMapAs -> Either String Fn
+mapAsKernelSummary :: Policy -> MapAsKernel -> Either String Summary
+mapAsKernelSummary policy k = checkMapAsKernel policy k >>= lowerCheckedMapAs
+
+lowerCheckedMapAs :: CheckedMapAs -> Either String Summary
 lowerCheckedMapAs plan = finishKernel policy M.empty (mapAsSymbol k) (mapAsCaptures k + 1) build
   where
     (policy,k) = mapAsInput plan

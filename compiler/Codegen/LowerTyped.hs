@@ -224,19 +224,7 @@ walkKernels sites = go
       [] -> case a of
         CInt n -> Just (PInt n)
         _ -> Nothing
-    planNodes t = t : case t of
-      PApp _ as -> concatMap planNodes as
-      PIf a b c -> concatMap planNodes [a, b, c]
-      PLet _ a b -> planNodes a ++ planNodes b
-      PEqInt a _ -> planNodes a
-      PTag _ _ a -> planNodes a
-      PMk _ _ fs -> concatMap planNodes fs
-      PProj _ a -> planNodes a
-      PStrEq a _ -> planNodes a
-      PList xs -> concatMap planNodes xs
-      PCall f as -> concatMap planNodes (f : as)
-      PLam _ b -> planNodes b
-      _ -> []
+    planNodes t = t : concatMap planNodes (planChildren t)
 
 -- The erased optimizer's string building (tests/Core/Opt/Pipeline.hs keeps
 -- it as the oracle) on the plan, rule for rule: an

@@ -14,7 +14,7 @@
 -- is the check; a pass never asserts that it preserved anything.
 module Codegen.Summary
   ( Summary, summarize, carry, kept,
-    summaryFn, summaryFlow, summaryLoops, summaryCyclic, summaryCycleBlocks, useCount ) where
+    summaryFn, summaryFlow, summaryLoops, summaryCyclic, summaryCycleBlocks, summaryBlocks, definitionBlocks, instructionDefs, useCount ) where
 import Codegen.ControlFlow
 import Codegen.IR
 import qualified Data.Set as S
@@ -33,7 +33,32 @@ data Summary = Summary
     summaryCyclic :: Bool,
     -- All blocks on a cycle, including disconnected components.
     summaryCycleBlocks :: S.Set BId,
-    operandUses :: IM.IntMap Int }
+    bodyFacts :: BodyFacts }
+
+-- These indexes depend on the actual instructions, parameters and operands.
+-- Replacing them together on an edit prevents a stale index from surviving
+-- a change that leaves the control-flow shape intact. Each index is lazy.
+data BodyFacts = BodyFacts
+  { operandUses :: IM.IntMap Int,
+    operations :: M.Map VId Op,
+    homes :: M.Map VId BId,
+    blocks :: M.Map BId Block }
+
+indexBody :: Fn -> BodyFacts
+indexBody fn = BodyFacts (countOperands fn)
+  (M.fromList [(v,op) | b <- fnBlocks fn, Instr (Just (v,_)) op <- bInstrs b])
+  (M.fromList [(v,bId b) | b <- fnBlocks fn, (v,_) <- blockDefs b])
+  (M.fromList [(bId b,b) | b <- fnBlocks fn])
+
+-- Block parameters have a home but no defining operation.
+instructionDefs :: Summary -> M.Map VId Op
+instructionDefs = operations . bodyFacts
+
+definitionBlocks :: Summary -> M.Map VId BId
+definitionBlocks = homes . bodyFacts
+
+summaryBlocks :: Summary -> M.Map BId Block
+summaryBlocks = blocks . bodyFacts
 
 -- Operand counts include terminators and repeated operands. Even an edit
 -- preserving control flow can change them. The simplifier retains the entire
@@ -46,7 +71,7 @@ countOperands = foldl' block IM.empty . fnBlocks
     add counts (VId v) = IM.insertWith (+) v 1 counts
 
 useCount :: Summary -> VId -> Int
-useCount summary (VId v) = IM.findWithDefault 0 v (operandUses summary)
+useCount summary (VId v) = IM.findWithDefault 0 v (operandUses (bodyFacts summary))
 
 -- Flow depends on the entry and, for each block in order, its id, whether
 -- it ends in a plain jump (a preheader is one), and its successors.
@@ -60,17 +85,17 @@ summarize :: Fn -> Summary
 summarize fn = summarizeShape fn (shapeOf fn)
 
 summarizeShape :: Fn -> Shape -> Summary
-summarizeShape fn sh = Summary fn sh flow (naturalLoops fn flow) hasReachableCycle cycles (countOperands fn)
+summarizeShape fn sh = Summary fn sh flow (naturalLoops fn flow) hasReachableCycle cycles (indexBody fn)
   where
     flow = analyze fn
     cycles = cycleBlocks [(n,ts) | (n,_,ts) <- snd sh]
     hasReachableCycle = not (S.null cycles) && not (S.disjoint cycles (reachable flow))
 
 -- Flow facts survive edits that preserve the shape. Every edit invalidates
--- operand counts.
+-- body indexes.
 carry :: Summary -> Fn -> Summary
 carry old fn
-  | sh == shape old = old {summaryFn = fn, shape = sh, operandUses = countOperands fn}
+  | sh == shape old = old {summaryFn = fn, shape = sh, bodyFacts = indexBody fn}
   | otherwise = summarizeShape fn sh
   where sh = shapeOf fn
 

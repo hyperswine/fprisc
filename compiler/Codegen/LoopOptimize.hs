@@ -29,14 +29,15 @@ moveViewsWith=moveWhere (\op->case op of OVectorView {}->True;_->False) Nothing 
 
 moveWhere :: (Op -> Bool) -> Maybe RegisterBudget -> Bool -> Summary -> Fn
 moveWhere wanted budget inlineFloats summary=
-  let moved=foldl' move fn (sortOn (S.size . loopBlocks) (summaryLoops summary))
+  let moved=summaryFn (foldl' move summary (sortOn (S.size . loopBlocks) (summaryLoops summary)))
   in if moved==fn then fn else dropUnusedParameters moved
   where
     fn=summaryFn summary
     flow=summaryFlow summary
-    move f loop | Just pre<-loopPreheader loop =
-      let members=loopBlocks loop
-          defs=M.fromList [(v,bId b) | b<-fnBlocks f,(v,_)<-blockDefs b]
+    move current loop | Just pre<-loopPreheader loop =
+      let f=summaryFn current
+          members=loopBlocks loop
+          defs=definitionBlocks current
           dominates d b=S.member d (M.findWithDefault S.empty b (dominators flow))
           incoming=M.fromListWith (++) [(target,[args]) | b<-fnBlocks f,(target,args)<-termSuccs (bTerm b)]
           -- Inlined callbacks take captures as block parameters. Resolve
@@ -97,8 +98,8 @@ moveWhere wanted budget inlineFloats summary=
           -- weighed against the loop that has it outside.
           views=[i | i@(Instr _ (OVectorView {}))<-instructions]
       -- nothing to move: no pressure analysis either (the costly part)
-      in if not (null views) then move (apply views) loop
-         else if null instructions || null admitted then f else apply admitted
+      in if not (null views) then move (carry current (apply views)) loop
+         else if null instructions || null admitted then current else carry current (apply admitted)
     move f _=f
 
 cheap :: Op -> Bool
@@ -148,14 +149,15 @@ carryRawWith :: Summary -> Fn
 carryRawWith s0=go s0 (12::Int)
   where
     go s 0=summaryFn s
-    go s n=let fn=summaryFn s in case [r | loop<-summaryLoops s, Just r<-[step fn loop]] of
+    go s n=let fn=summaryFn s in case [r | loop<-summaryLoops s, Just r<-[step s loop]] of
       f:_ -> go (carry s f) (n-1)
       [] -> fn
-    step fn loop=do
+    step s loop=do
+      let fn=summaryFn s
       pre<-loopPreheader loop
       let h=loopHeader loop
-          byId=M.fromList [(bId b,b) | b<-fnBlocks fn]
-          defs=M.fromList [(v,o) | b<-fnBlocks fn,Instr (Just (v,_)) o<-bInstrs b]
+          byId=summaryBlocks s
+          defs=instructionDefs s
       header<-M.lookup h byId
       preBlock<-M.lookup pre byId
       TBr h' preArgs<-Just (bTerm preBlock)
@@ -199,15 +201,16 @@ carryRawI64With :: Summary -> Fn
 carryRawI64With s0=go s0 (12::Int)
   where
     go s 0=summaryFn s
-    go s n=let fn=summaryFn s in case [r | loop<-summaryLoops s, Just r<-[step fn loop]] of
+    go s n=let fn=summaryFn s in case [r | loop<-summaryLoops s, Just r<-[step s loop]] of
       f:_ -> go (carry s f) (n-1)
       [] -> fn
-    step fn loop=do
+    step s loop=do
+      let fn=summaryFn s
       pre<-loopPreheader loop
       let h=loopHeader loop
           members=loopBlocks loop
-          byId=M.fromList [(bId b,b) | b<-fnBlocks fn]
-          defs=M.fromList [(v,o) | b<-fnBlocks fn,Instr (Just (v,_)) o<-bInstrs b]
+          byId=summaryBlocks s
+          defs=instructionDefs s
       header<-M.lookup h byId
       preBlock<-M.lookup pre byId
       TBr h' preArgs<-Just (bTerm preBlock)

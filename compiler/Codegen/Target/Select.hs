@@ -28,8 +28,8 @@ module Codegen.Target.Select
     savedObjs,
     frameCeiling,
     SelectFacts (..),
-    computeSelectFacts,
-    runSelect,
+    computeSelectFacts, computeSelectFactsWith,
+    runSelect, runSelectWith,
     checkBlockEntry,
     parallelMovesWith,
     condBranchWith,
@@ -175,12 +175,15 @@ data SelectFacts = SelectFacts
   }
 
 computeSelectFacts :: Fn -> SelectFacts
-computeSelectFacts fn = SelectFacts uses params consts tagSrc tagOnlyConsts lazyTags reusedFits reusedArith
+computeSelectFacts = computeSelectFactsWith . Summary.summarize
+
+computeSelectFactsWith :: Summary.Summary -> SelectFacts
+computeSelectFactsWith summary = SelectFacts uses params consts tagSrc tagOnlyConsts lazyTags reusedFits reusedArith
   where
     ops = [o | blk <- fnBlocks fn, Instr _ o <- bInstrs blk]
     terms = concat [termUses (bTerm blk) | blk <- fnBlocks fn]
     termSet = S.fromList terms
-    summary = Summary.summarize fn
+    fn = Summary.summaryFn summary
     uses = Summary.useCount summary
     params = M.fromList [(bId blk, [vreg v | (v, _) <- bParams blk]) | blk <- fnBlocks fn]
     -- exact Int operations know a TVal is small when it is `OTag` of a raw
@@ -201,7 +204,7 @@ computeSelectFacts fn = SelectFacts uses params consts tagSrc tagOnlyConsts lazy
     -- G11: when a fused OArithFits branches to a single-predecessor ok block
     -- whose first instruction is the matching OArithU, compute OArithFits
     -- directly into that result vreg and skip the duplicate OArithU.
-    byId = M.fromList [(bId blk, blk) | blk <- fnBlocks fn]
+    byId = Summary.summaryBlocks summary
     predCount = edgeCounts (Summary.summaryFlow summary)
     reusedFits = M.fromList
       [ (bId blk, r)
@@ -227,7 +230,11 @@ computeSelectFacts fn = SelectFacts uses params consts tagSrc tagOnlyConsts lazy
 -- and SelectFacts, pairs each block with its fallthrough successor, and runs
 -- the target's block selector.
 runSelect :: String -> Policy -> Fn -> (SelectFacts -> [(Block, Maybe BId)] -> Se ()) -> Either String (SFn, S.Set VReg, S.Set (Int, Int), S.Set String, S.Set Integer)
-runSelect tag policy fn body = do
+runSelect tag policy fn = runSelectWith tag policy (Summary.summarize fn)
+
+runSelectWith :: String -> Policy -> Summary.Summary -> (SelectFacts -> [(Block, Maybe BId)] -> Se ()) -> Either String (SFn, S.Set VReg, S.Set (Int, Int), S.Set String, S.Set Integer)
+runSelectWith tag policy summary body = do
+  let fn = Summary.summaryFn summary
   validatePolicy policy
   when (polProfile policy `elem` [Builtin, Builtin32, BuiltinArc]) (Left "builtin native lowering requires RISC-V")
   unless (policyWidth policy == W64) (Left "this native target requires the 64-bit word policy")
@@ -236,7 +243,7 @@ runSelect tag policy fn body = do
       managed0 = S.fromList [vreg v | (v, TVal) <- M.toList tyMap]
       params = [vreg v | (v, _) <- bParams (entryBlock tag fn)]
       st0 = Sel maxV 0 [] managed0 S.empty S.empty S.empty
-      facts = computeSelectFacts fn
+      facts = computeSelectFactsWith summary
       following = zip (fnBlocks fn) (map (Just . bId) (drop 1 (fnBlocks fn)) ++ [Nothing])
   when (length params > arityCeiling) (Left ("arity above " ++ show arityCeiling))
   (_, st) <- runStateT (body facts following) st0

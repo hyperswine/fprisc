@@ -86,7 +86,7 @@ dischargeWith width summary
     flow = summaryFlow summary
     doms = dominators flow
     liveBlocks = reachable flow
-    byId = M.fromList [(bId b, b) | b <- fnBlocks fn]
+    byId = summaryBlocks summary
     instrs = [i | b <- fnBlocks fn, S.member (bId b) liveBlocks, i <- bInstrs b]
     rawDefs = M.fromList [(v, op) | Instr (Just (v, _)) op <- instrs]
     -- Single-edge block parameters (such as splitEntryValues copies) denote

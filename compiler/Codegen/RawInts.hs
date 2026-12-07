@@ -45,7 +45,6 @@ import Control.Monad (forM, forM_, replicateM, unless, zipWithM)
 import Control.Monad.State.Strict
 import Data.Containers.ListUtils (nubOrd)
 import Data.List (foldl')
-import Data.Maybe (fromMaybe)
 import qualified Data.Map.Strict as M
 import qualified Data.Set as S
 
@@ -69,9 +68,10 @@ versionRawIntsOn :: Bool -> Summary -> Fn
 versionRawIntsOn floats summary
   | not (any exact [op | b <- fnBlocks fn0, Instr _ op <- bInstrs b]) = fn0
   | otherwise =
-      let fn = fromMaybe fn0 (loopEntry fn0)
-          out = versionTops floats (carry summary fn)
-       in if out == fn then fn0 else sinkScalars out
+      let current = maybe summary (carry summary) (loopEntry fn0)
+          fn = summaryFn current
+          out = versionTops floats current
+       in if summaryFn out == fn then fn0 else sinkScalarsWith out
   where
     fn0 = summaryFn summary
     exact = \case OArithVal {} -> True; OCmpVal {} -> True; OBitVal {} -> True; _ -> False
@@ -91,8 +91,8 @@ loopEntry fn = case [b | b <- fnBlocks fn, bId b == fnEntry fn] of
      in Just fn {fnEntry = newId, fnBlocks = entry : e {bInstrs = rest} : [b | b <- fnBlocks fn, bId b /= bId e]}
   _ -> Nothing
 
-versionTops :: Bool -> Summary -> Fn
-versionTops floats summary = summaryFn (foldl' (\s h -> maybe s (carry s) (versionAt floats s h)) summary tops)
+versionTops :: Bool -> Summary -> Summary
+versionTops floats summary = foldl' (\s h -> maybe s (carry s) (versionAt floats s h)) summary tops
   where
     fn = summaryFn summary
     doms = dominators (summaryFlow summary)
@@ -177,15 +177,15 @@ versionAt floats summary h
     doms = dominators flow
     live = reachable flow
     dom a b = S.member a (M.findWithDefault S.empty b doms)
-    byId = M.fromList [(bId b, b) | b <- fnBlocks fn]
+    byId = summaryBlocks summary
     hBlock = byId M.! h
     region = S.fromList [bId b | b <- fnBlocks fn, S.member (bId b) live, dom h (bId b)]
     inRegion b = S.member b region
     regionBlocks = [b | b <- fnBlocks fn, inRegion (bId b)]
     regionSize = sum [length (bInstrs b) + 1 | b <- regionBlocks]
-    defBlock = M.fromList [(v, bId b) | b <- fnBlocks fn, (v, _) <- blockDefs b]
+    defBlock = definitionBlocks summary
     defTy = M.fromList [(v, t) | b <- fnBlocks fn, (v, t) <- blockDefs b]
-    defOp = M.fromList [(v, op) | b <- fnBlocks fn, Instr (Just (v, _)) op <- bInstrs b]
+    defOp = instructionDefs summary
     tyOf v = M.findWithDefault TVal v defTy
     inR v = maybe False inRegion (M.lookup v defBlock)
     outsideEdges = [() | b <- fnBlocks fn, S.member (bId b) live, not (inRegion (bId b)), (t, _) <- termSuccs (bTerm b), t == h]
@@ -578,9 +578,13 @@ versionAt floats summary h
 -- on through the next branch. The same values on every path that uses
 -- them: only the paths that do not use them stop computing them.
 sinkScalars :: Fn -> Fn
-sinkScalars fn = fn {fnBlocks = [final M.! bId b | b <- fnBlocks fn]}
+sinkScalars = sinkScalarsWith . summarize
+
+sinkScalarsWith :: Summary -> Fn
+sinkScalarsWith summary = fn {fnBlocks = [final M.! bId b | b <- fnBlocks fn]}
   where
-    flow = analyze fn
+    fn = summaryFn summary
+    flow = summaryFlow summary
     doms = dominators flow
     preds = predecessors flow
     under sc u = S.member sc (M.findWithDefault S.empty u doms)
@@ -590,7 +594,7 @@ sinkScalars fn = fn {fnBlocks = [final M.! bId b | b <- fnBlocks fn]}
         visit (seen, acc) b
           | S.member b seen || M.notMember b byId0 = (seen, acc)
           | otherwise = let (seen', acc') = foldl' visit (S.insert b seen, acc) (succsOf b) in (seen', b : acc')
-    byId0 = M.fromList [(bId b, b) | b <- fnBlocks fn]
+    byId0 = summaryBlocks summary
     bump n b u = M.insertWith (M.unionWith (+)) u (M.singleton b n)
     uses0 = foldl' (\m b -> foldl' (\m' u -> bump 1 (bId b) u m') m
               (concat [opUses op | Instr _ op <- bInstrs b] ++ termUses (bTerm b))) M.empty (fnBlocks fn)

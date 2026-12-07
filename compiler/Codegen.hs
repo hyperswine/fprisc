@@ -38,7 +38,7 @@ import Codegen.Target.Common (Tune (..), noTune, mangleName,SymbolPolicy,publicS
 import Codegen.Policy (Profile (..), StackPolicy(..), Policy (..), m2Policy, policyWidth)
 import qualified Codegen.Target.X64 as X64
 import qualified Codegen.Target.RV as RV
-import Codegen.Target.A64 (A64Config (..), HartAccess, NativeFn (..), ObjectFormat (..), emitFnA64WithSymbols)
+import Codegen.Target.A64 (A64Config (..), HartAccess, NativeFn (..), ObjectFormat (..), emitFnA64WithSummary)
 import Codegen.Target.Common (rodataDirective, stringLabel, stringObjectWidth, boxedFloatObject, bigIntObject)
 import Codegen.Bounds (Report (..))
 import qualified Codegen.Stack as Stack
@@ -258,12 +258,12 @@ foreignEntries tgt =
 -- refusal is a reported fallback; an invalid
 -- selection, placement or layout is a compiler error.  Whole-unit
 -- granularity turns one fallback into the unit's.
-emitNative :: Target -> NativeMode -> SymbolPolicy -> NativeBackend -> Fn -> Either String NativeFn
+emitNative :: Target -> NativeMode -> SymbolPolicy -> NativeBackend -> Summary -> Either String NativeFn
 emitNative tgt nm symbols backend = case backend of
-  DirectA64 fmt hart -> emitFnA64WithSymbols symbols (A64Config fmt hart (tgtPolicy tgt) exps (tgtWeak tgt) (nmSelfLoops nm) (nmForwardParams nm) (nmFramelessEntry nm) (nmTune nm))
-  DirectQX64 -> X64.emitFnX64WithSymbols symbols (X64.X64Config (tgtPolicy tgt) exps (tgtWeak tgt) (nmSelfLoops nm) (nmForwardParams nm) (nmTune nm) X64.HartBorrow False)
-  DirectRV width hart -> RV.emitFnRVWithSymbols symbols (RV.RVConfig width (tgtPolicy tgt) hart exps (tgtWeak tgt) (nmSelfLoops nm))
-  DirectX64 fmt -> X64.emitFnX64WithSymbols symbols (X64.X64Config (tgtPolicy tgt) exps (tgtWeak tgt) (nmSelfLoops nm) (nmForwardParams nm) (x64Tune nm) (if fmt == MachO then X64.HartTlvMachO else X64.HartTls) (nmX64Ra nm))
+  DirectA64 fmt hart -> emitFnA64WithSummary symbols (A64Config fmt hart (tgtPolicy tgt) exps (tgtWeak tgt) (nmSelfLoops nm) (nmForwardParams nm) (nmFramelessEntry nm) (nmTune nm))
+  DirectQX64 -> X64.emitFnX64WithSummary symbols (X64.X64Config (tgtPolicy tgt) exps (tgtWeak tgt) (nmSelfLoops nm) (nmForwardParams nm) (nmTune nm) X64.HartBorrow False)
+  DirectRV width hart -> RV.emitFnRVWithSummary symbols (RV.RVConfig width (tgtPolicy tgt) hart exps (tgtWeak tgt) (nmSelfLoops nm))
+  DirectX64 fmt -> X64.emitFnX64WithSummary symbols (X64.X64Config (tgtPolicy tgt) exps (tgtWeak tgt) (nmSelfLoops nm) (nmForwardParams nm) (x64Tune nm) (if fmt == MachO then X64.HartTlvMachO else X64.HartTls) (nmX64Ra nm))
   where exps=symbolNames symbols
 
 -- C9 stage 1 (docs/perf/2026-11-17-REGALLOC-DESIGN.md): hosted x86-64
@@ -303,7 +303,7 @@ nativeSelect plans placed tgt spec nm vkinds sigs ext exps prog emitted =
             entered =
               S.unions [S.fromList [v | b <- fnBlocks f, Instr _ (OFunValue v) <- bInstrs b] | f <- M.elems lowered]
                 <> symbolNames exps <> S.singleton "main" <> S.fromList [n | (n, (ps, _)) <- M.toList emitted, null ps]
-            resultsWith pick = [(n, emitNative (pick n) nm exps backend f) | (n, f) <- M.toList lowered]
+            resultsWith pick = [(n, emitNative (pick n) nm exps backend f) | (n, f) <- M.toList finalFacts]
             perFunction = resultsWith (\n -> if shallowOn && S.member n entered then checked else tgt)
             shallowResults
               | shallowOn, not (null failures) || not (null [() | (_, Left _) <- perFunction]) = resultsWith (const checked)
@@ -727,16 +727,16 @@ emitSpecs :: Target -> Bool -> M.Map String Int -> SymbolPolicy -> Prog -> Maybe
 emitSpecs tgt rvv ext exps prog typed selected requested =
   let prepare (sym,p) = do
         (builder, extra, roots) <- case spOp p of
-         LayoutMap layout -> pure (const (K.lowerMapAsKernel (tgtPolicy tgt) (K.MapAsKernel sym (spFn p) (spCaps p) layout)), M.empty, [])
+         LayoutMap layout -> pure (const (K.mapAsKernelSummary (tgtPolicy tgt) (K.MapAsKernel sym (spFn p) (spCaps p) layout)), M.empty, [])
          _ -> if isJust (spSoa p) || isJust (spMv p)
           then do
             (kernel,defs) <- typedRecordPlan tgt sym p
-            pure (\callbacks -> K.lowerRecordKernel (tgtPolicy tgt) callbacks kernel, defs, M.keys defs)
+            pure (\callbacks -> K.recordKernelSummary (tgtPolicy tgt) callbacks kernel, defs, M.keys defs)
           else do
             kernel0 <- typedKernelPlan sym p
             let kernel = kernel0 {K.kernelSimd = simdPlan tgt prog p,
                                   K.kernelRvvSum = rvv && spRvv p == Just RvvFoldSum && spScalar p && spCaps p == 0}
-            pure (\callbacks -> K.lowerKernel (tgtPolicy tgt)
+            pure (\callbacks -> K.kernelSummary (tgtPolicy tgt)
                     (if isJust (pipelineOf p) && not (tgtPipelineInline tgt) then M.empty else callbacks) kernel,
                   M.empty, [f | K.Stage _ f _ <- K.kernelStages kernel])
         let names = spClosure p <> S.fromList roots
@@ -753,7 +753,7 @@ emitSpecs tgt rvv ext exps prog typed selected requested =
         let emit = emitNative tgt nm exps backend
             -- Private calls can be rewritten differently in different closures.
             -- Share emission by the complete converted CFG within this target.
-            callbacks = ML.fromSet emit (S.fromList [cb | (_,Right (_,cbs)) <- prepared, cb <- cbs])
+            callbacks = ML.fromSet (emit . summarize) (S.fromList [cb | (_,Right (_,cbs)) <- prepared, cb <- cbs])
             finish (fn,cbs) = do
               kernel <- emit fn
               private <- traverse (callbacks ML.!) cbs

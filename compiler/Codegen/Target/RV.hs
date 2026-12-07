@@ -4,8 +4,9 @@
 -- the exact C primitives remain as the slow path, and
 -- the shared allocator handles calls, spills, parallel arguments and loops.
 module Codegen.Target.RV
-  ( RVConfig (..), RVHart (..), rvSelectionRev, rvvPreamble, emitFnRV, emitFnRVWithSymbols, fuelSaveWrapper, allocSaveWrapper ) where
+  ( RVConfig (..), RVHart (..), rvSelectionRev, rvvPreamble, emitFnRV, emitFnRVWithSymbols, emitFnRVWithSummary, fuelSaveWrapper, allocSaveWrapper ) where
 
+import qualified Codegen.Summary as SSA
 import qualified Codegen.Target.Select as Select
 import qualified Codegen.Calling as Calling
 import Codegen.Calling (CallConvention(FprCall), FuelEntry(..), TransferResult(..))
@@ -250,8 +251,8 @@ parallel pairs = do
   staged <- mapM (\(d,s) -> do t <- fresh; emit (plain (O.RV R.Move) [anyV t] [anyV s]); pure (d,t)) pairs
   forM_ staged $ \(d,t) -> emit (plain (O.RV R.Move) [anyV d] [anyV t])
 
-select :: RVConfig -> Fn -> Either String (SFn, S.Set VReg, Sel)
-select cfg fn = do
+select :: RVConfig -> SSA.Summary -> Either String (SFn, S.Set VReg, Sel)
+select cfg summary = do
   validatePolicy (cfgPolicy cfg)
   unless (cfgWidth cfg == policyWidth (cfgPolicy cfg)) (Left "RISC-V word width disagrees with the IR policy")
   unless (all (intFitsWidth (cfgWidth cfg)) [n | b <- fnBlocks fn, Instr _ (OConstInt n) <- bInstrs b]) (Left "RISC-V literal is outside the target Int range")
@@ -268,7 +269,8 @@ select cfg fn = do
     minSmall = if cfgWidth cfg == W32 then -(2 ^ (30 :: Int)) else -(2 ^ (62 :: Int))
     ld = if cfgWidth cfg == W32 then R.Load32 else R.Load64
     stWord = if cfgWidth cfg == W32 then R.Store32 else R.Store64
-    facts = Select.computeSelectFacts fn
+    fn = SSA.summaryFn summary
+    facts = Select.computeSelectFactsWith summary
     consts = Select.sfConsts facts
     tagSrc = Select.sfTagSrc facts
     tagOnlyConsts = Select.sfTagOnlyConsts facts
@@ -786,8 +788,12 @@ emitFnRV :: RVConfig -> Fn -> Either String NativeFn
 emitFnRV cfg=emitFnRVWithSymbols (publicSymbols (cfgExports cfg)) cfg
 
 emitFnRVWithSymbols :: SymbolPolicy -> RVConfig -> Fn -> Either String NativeFn
-emitFnRVWithSymbols symbols cfg fn = do
-  (sf, managed, st) <- select cfg fn
+emitFnRVWithSymbols symbols cfg = emitFnRVWithSummary symbols cfg . SSA.summarize
+
+emitFnRVWithSummary :: SymbolPolicy -> RVConfig -> SSA.Summary -> Either String NativeFn
+emitFnRVWithSummary symbols cfg summary = do
+  let fn = SSA.summaryFn summary
+  (sf, managed, st) <- select cfg summary
   let checked = either (Left . ("compiler error: " ++)) Right
       ac = allocConfig cfg fn managed
   checkForms regFile (fnName fn) (sfBody sf)

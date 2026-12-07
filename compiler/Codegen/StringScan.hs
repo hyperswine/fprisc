@@ -39,14 +39,14 @@ versionScanWith summary
   where
     fn = summaryFn summary
     blocks = fnBlocks fn
-    byId = M.fromList [(bId b,b) | b <- blocks]
-    defs = M.fromList [(v,(bId b,op)) | b <- blocks, Instr (Just (v,_)) op <- bInstrs b]
-    op v = snd <$> M.lookup v defs
+    byId = summaryBlocks summary
+    defs = instructionDefs summary
+    op v = M.lookup v defs
     flow = summaryFlow summary
     dom a b = S.member a (M.findWithDefault S.empty b (dominators flow))
     rawOf p v = v == p || op v == Just (OUntag p)
     -- where a value is made: an instruction's block or a parameter's
-    homes = M.fromList ([(v,b) | (v,(b,_)) <- M.toList defs] ++ [(v,bId b) | b <- blocks, (v,_) <- bParams b])
+    homes = definitionBlocks summary
     one v = op v == Just (OConstInt 1)
     zero v = op v == Just (OConstInt 0)
     address s a = op a == Just (OAddress s)
@@ -79,8 +79,7 @@ versionScanWith summary
           -- invariant inputs: made in the entry block (whole), or outside
           -- the loop where they dominate its preheader (a loop alone)
           outside v = if whole
-            then maybe False ((== fnEntry fn) . fst) (M.lookup v defs)
-                   || any ((==v) . fst) (maybe [] bParams (M.lookup (fnEntry fn) byId))
+            then M.lookup v homes == Just (fnEntry fn)
             else maybe False (\b -> not (inLoop' b) && dom b preId) (M.lookup v homes)
           rawSource v = case op v of
             Just (OUntag p) | outside p -> Just (p,True)
@@ -101,9 +100,9 @@ versionScanWith summary
           -- the index: a header parameter every back edge advances by one
           advance param ty (b,args) slot = length args==length (bParams header) && inLoop (bId b)
             && case (if ty==TVal then op (args !! slot) else Just (OTag (args !! slot))) of
-              Just (OTag next) -> case M.lookup next defs of
-                Just (d,OArith Add x k) -> inLoop d && rawOf param x && one k
-                Just (d,OArithU Add x k) -> inLoop d && rawOf param x && one k
+              Just (OTag next) -> case (M.lookup next homes, op next) of
+                (Just d, Just (OArith Add x k)) -> inLoop d && rawOf param x && one k
+                (Just d, Just (OArithU Add x k)) -> inLoop d && rawOf param x && one k
                 _ -> False
               _ -> False
       (slot,(param,ty)) <- find (\(k,(p,t)) -> not (null incoming) && all (\e -> advance p t e k) incoming)

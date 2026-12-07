@@ -152,3 +152,36 @@ CorePipeline, KernelIR and LowerTyped suites passed. Two kernel fixtures
 produced identical root and imported assembly on all five target configurations
 after this SSA change. The RV64 ownership fixture and the static-arena
 sequence both passed in QEMU with their existing heap and stack budgets.
+
+## SSA definitions through native selection
+
+The per-function summary carries lazy indexes of blocks, instruction results,
+each value's defining block, and operand counts. Parameters have a defining
+block but no defining operation. An edit replaces those indexes together.
+Control-flow facts can survive an instruction edit. Conversion folding,
+arithmetic folding, raw loop versions, string scans and loop-carried values
+now use the same definitions. Boolean join threading uses operand counts to
+check that its parameter and predicate each have exactly one reader.
+
+Ordinary functions and generated kernel CFGs carry the verified summary into
+AArch64, x86-64 and RISC-V selection. The verifier still checks each actual
+instruction, branch, operand type and definition for validity. The Summary
+suite independently reconstructs the indexes after each simplifier pass and
+checks that replacing a literal under the same value ID invalidates its entry.
+
+Against `61f7dbcc`, all 51 assembly files from a cold AArch64 pos1 compile
+were byte-identical. GHC heap allocation went from 69,806,052,432 to
+69,667,943,848 bytes. Sampled maximum residency went from 622,287,656 to
+606,837,216 bytes. These figures are one cold run per compiler.
+
+Seven fixtures on five targets produced 30 byte-identical builds and five
+matching refusals. Eight compiler suites and 32 host conformance cases
+passed. Each RISC-V word width ran 700 scalar and 1,500 record kernel oracle
+cases and the division-by-zero trap in QEMU. The RV64 ownership fixture
+passed ARC_CHECK on a 16 KiB heap. The static-arena sequence returned 9
+with a 624-byte heap and a 448-byte stack. Reducing either by 16 bytes
+refused admission and preserved the published image and receipt.
+
+A freshly built macOS ARM64 QOS Portable host ran the hello application,
+returning 55 for the fold and clamp. The older local host correctly refused
+the application because it required ABI 24.296 and the host used 24.268.
