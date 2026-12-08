@@ -238,10 +238,11 @@ Precedence, loosest first:
   answers an `Option` (`None` for a value that is not a code point).
   Arbitrary bytes live in `Bytes`. Sol's string length changes to bytes to
   match. *Not implemented:* nothing validates today (`chr 233` is a one-byte
-  string that is not UTF-8); `String.codes`/`fromCodes` work on bytes; native
-  has no `Bytes` type (core spec §4); Sol counts code points. Still to
-  settle under this rule: what `chr` becomes, and whether a slice at a byte
-  offset inside a code point is refused, trapped or answered as `Option`.
+  string that is not UTF-8); `String.codes`/`fromCodes` work on bytes.
+  Native `Bytes` landed 9 Dec 2026 with Sol's operations
+  ([native Bytes](2026-12-09-NATIVE-BYTES.md)). *Settled 8 Dec 2026 (Jack):*
+  `chr` stays a byte maker, and a slice inside a code point answers the bytes
+  asked for: slicing stays byte-based until 2.0.
 - **[is] Interpolation** `"{e}"` renders `e` with the value printer:
   `True`; `[1, 2]`; `(1, a)`; `{a = 1, b = x}`; `B q 2`; `Some (Some x)`;
   `A (-1)`. Strings inside a structure are printed without quotes or escapes.
