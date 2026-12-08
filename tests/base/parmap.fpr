@@ -35,7 +35,7 @@ repeatPool baseline n = if n == 0 then Unit else
   _ = Sys.arena (fn u -> check (participants u == baseline) "pool actors changed");
   repeatPool baseline (n - 1).
 freeKiB u = case Sys.memInfo 0 of total :: free :: rest -> free | _ -> error "missing memory report".
-settleRoots n = if arcLive 0 == 0 then Unit else if n == 0 then error "worker roots retained" else
+settleRoots n = if Debug.arcLive 0 == 0 then Unit else if n == 0 then error "worker roots retained" else
   _ = Sys.sleepUs 50; settleRoots (n - 1).
 brokenOwner self = L.parMap (fn x -> if x == 511 then error "local chunk failed" else x) (L.range 0 511).
 repeatFailure me n = if n == 0 then Unit else
