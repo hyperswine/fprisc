@@ -82,18 +82,18 @@ putU32be v = strcat (putU16be (band (BITSHIFTR v 16) 65535)) (putU16be (band v 6
 # names it; nothing is truncated.  An index outside the buffer traps.
 
 # a buffer of n bytes; their initial values are unspecified, write before packing
-new : Int -> Vector Int .
-new n = Vector.range 1 n.
+new : Int -> Vector 1 Int .
+new n = Vector.Lin.range 1 n.
 
-put : Int -> Int -> Vector Int -> Vector Int .
-put i byte b = Vector.set i byte b.
+put : Int -> Int -> Vector 1 Int -> Vector 1 Int .
+put i byte b = Vector.Lin.set i byte b.
 
-get : Int -> Vector Int -> (Int, Vector Int) .
-get i b = Vector.get i b.
+get : Int -> Vector 1 Int -> (Int, Vector 1 Int) .
+get i b = Vector.Lin.get i b.
 
 # the n bytes from `from` as a String
-pack : Int -> Int -> Vector Int -> (String, Vector Int) .
-pack from n b = Vector.pack from n b.
+pack : Int -> Int -> Vector 1 Int -> (String, Vector 1 Int) .
+pack from n b = Vector.Lin.pack from n b.
 
-free : Vector Int -> Unit .
-free b = Vector.free b.
+free : Vector 1 Int -> Unit .
+free b = Vector.Lin.free b.

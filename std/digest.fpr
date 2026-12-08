@@ -54,23 +54,23 @@ blocks buf at rem h total =
 
 # the 64 message words of the block at `at`, oldest first
 schedule : String -> Int -> List Int .
-schedule buf at = Vector.toList (extend 16 48 (first16 buf at 0 16 (Vector.new Unit))).
+schedule buf at = Vector.Lin.toList (extend 16 48 (first16 buf at 0 16 (Vector.Lin.new Unit))).
 # Schedule words are stored oldest first for constant-time lookbacks.
-first16 : String -> Int -> Int -> (rem : Int | measure rem) -> Vector Int -> Vector Int .
+first16 : String -> Int -> Int -> (rem : Int | measure rem) -> Vector 1 Int -> Vector 1 Int .
 first16 buf at t rem acc =
   if rem <= 0 then acc
   else first16 buf at (t + 1) (rem - 1)
-      (Vector.push (charAt buf (at + 4 * t) * 16777216 + charAt buf (at + 4 * t + 1) * 65536 + charAt buf (at + 4 * t + 2) * 256 + charAt buf (at + 4 * t + 3)) acc).
+      (Vector.Lin.push (charAt buf (at + 4 * t) * 16777216 + charAt buf (at + 4 * t + 1) * 65536 + charAt buf (at + 4 * t + 2) * 256 + charAt buf (at + 4 * t + 3)) acc).
 # Four constant-time lookbacks; the vector is consumed when converted for rounds.
-extend : Int -> (rem : Int | measure rem) -> Vector Int -> Vector Int .
+extend : Int -> (rem : Int | measure rem) -> Vector 1 Int -> Vector 1 Int .
 extend t rem w =
   if rem <= 0 then w
   else
-      (w2, v1) = Vector.get (t - 2) w;
-      (w7, v2) = Vector.get (t - 7) v1;
-      (w15, v3) = Vector.get (t - 15) v2;
-      (w16, v4) = Vector.get (t - 16) v3;
-      extend (t + 1) (rem - 1) (Vector.push (m32 (s1 w2 + w7 + s0 w15 + w16)) v4).
+      (w2, v1) = Vector.Lin.get (t - 2) w;
+      (w7, v2) = Vector.Lin.get (t - 7) v1;
+      (w15, v3) = Vector.Lin.get (t - 15) v2;
+      (w16, v4) = Vector.Lin.get (t - 16) v3;
+      extend (t + 1) (rem - 1) (Vector.Lin.push (m32 (s1 w2 + w7 + s0 w15 + w16)) v4).
 s0 : Int -> Int .
 s0 x = bxor (bxor (rotr x 7) (rotr x 18)) (BITSHIFTR x 3).
 s1 : Int -> Int .
@@ -152,18 +152,18 @@ sha1 bytes = E.hex (sha1Bytes bytes).
 sha1Blocks : String -> Int -> (rem : Int | measure rem) -> List Int -> String .
 sha1Blocks buf at rem h =
   if rem < 64 then strJoin "" (wordsToBytes h Nil)
-  else sha1Blocks buf (at + 64) (rem - 64) (sha1Compress h (Vector.toList (extend1 16 64 (first16 buf at 0 16 (Vector.new Unit))))).
+  else sha1Blocks buf (at + 64) (rem - 64) (sha1Compress h (Vector.Lin.toList (extend1 16 64 (first16 buf at 0 16 (Vector.Lin.new Unit))))).
 
 # w[t] = rotl1 (w[t-3] ^ w[t-8] ^ w[t-14] ^ w[t-16]).
-extend1 : Int -> (rem : Int | measure rem) -> Vector Int -> Vector Int .
+extend1 : Int -> (rem : Int | measure rem) -> Vector 1 Int -> Vector 1 Int .
 extend1 t rem w =
   if rem <= 0 then w
   else
-      (w3, v1) = Vector.get (t - 3) w;
-      (w8, v2) = Vector.get (t - 8) v1;
-      (w14, v3) = Vector.get (t - 14) v2;
-      (w16, v4) = Vector.get (t - 16) v3;
-      extend1 (t + 1) (rem - 1) (Vector.push (rotl (bxor (bxor w3 w8) (bxor w14 w16)) 1) v4).
+      (w3, v1) = Vector.Lin.get (t - 3) w;
+      (w8, v2) = Vector.Lin.get (t - 8) v1;
+      (w14, v3) = Vector.Lin.get (t - 14) v2;
+      (w16, v4) = Vector.Lin.get (t - 16) v3;
+      extend1 (t + 1) (rem - 1) (Vector.Lin.push (rotl (bxor (bxor w3 w8) (bxor w14 w16)) 1) v4).
 
 sha1Compress : List Int -> List Int -> List Int .
 sha1Compress h w = case h of
