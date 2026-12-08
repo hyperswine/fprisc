@@ -27,7 +27,7 @@ strings n =
   both = strcat s alias;
   check (String.len both == String.len s * 2).
 words n =
-  bits = I64.not (I64.trunc n);
+  bits = I64.not (I64.truncN n);
   p = Mem.alloc 16;
   _ = Mem.write64 p bits;
   _ = check (Mem.read64 p == bits);

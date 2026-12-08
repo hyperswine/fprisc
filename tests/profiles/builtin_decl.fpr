@@ -1,2 +1,2 @@
 profile builtin.
-main = I64.toInt (I64.trunc 2 + I64.trunc 3).
+main = I64.toInt (I64.truncN 2 + I64.truncN 3).

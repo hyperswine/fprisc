@@ -134,7 +134,7 @@ checkRepresentations=do
   let polyProg=M.fromList
         [("identity",(["x"],Core.CVar "x")),
          ("main",([],Core.CLet "a" (Core.CApp (Core.CVar "identity") (Core.CInt 1))
-                     (Core.CApp (Core.CVar "identity") (Core.CApp (Core.CVar "I64.trunc") (Core.CInt 2)))))]
+                     (Core.CApp (Core.CVar "identity") (Core.CApp (Core.CVar "I64.truncN") (Core.CInt 2)))))]
       (specProg,_,declined)=right (Representation.solveDirect 0 M.empty True mempty M.empty polyProg)
       (arcProg,arcDeclined)=right (Arc.lowerUnit Arc.OwnedUnit 0 M.empty True mempty M.empty polyProg)
   check "representation-polymorphic identity clones on demand under C2"
@@ -145,12 +145,12 @@ checkRepresentations=do
     (Representation.solveDirect 0 M.empty False mempty M.empty polyProg)
   let listProg=M.fromList
         [("buildI",(["n"],Core.CMk 2 1 [Core.CVar "n",Core.CMk 2 0 []])),
-         ("buildW",(["n"],Core.CMk 2 1 [Core.CApp (Core.CVar "I64.trunc") (Core.CVar "n"),Core.CMk 2 0 []])),
+         ("buildW",(["n"],Core.CMk 2 1 [Core.CApp (Core.CVar "I64.truncN") (Core.CVar "n"),Core.CMk 2 0 []])),
          ("main",([],Core.CLet "xs" (Core.CApp (Core.CVar "buildI") (Core.CInt 1))
                      (Core.CLet "ys" (Core.CApp (Core.CVar "buildW") (Core.CInt 2)) (Core.CInt 0))))]
       (listProgram,listFacts,listDeclined)=right (Representation.solveDirect 0 M.empty True mempty M.empty listProg)
       listKinds=concatMap (solvedValues listProgram listFacts) (M.keys listProgram)
-      wordFields=[k | (Core.CApp (Core.CVar "I64.trunc") _,k)<-listKinds]
+      wordFields=[k | (Core.CApp (Core.CVar "I64.truncN") _,k)<-listKinds]
       nominalTids=[tid | (Core.CMk tid _ _,_)<-listKinds]
   -- The two instances stay apart through the per-instance field table, not
   -- through a synthetic runtime type id: every walker in runtime.c recognises
@@ -163,6 +163,6 @@ checkRepresentations=do
   let mixedBranches=M.fromList
         [("main",([],Core.CIf (Core.CMk 1 1 [])
                      (Core.CMk 2 1 [Core.CInt 1,Core.CMk 2 0 []])
-                     (Core.CMk 2 1 [Core.CApp (Core.CVar "I64.trunc") (Core.CInt 2),Core.CMk 2 0 []])))]
+                     (Core.CMk 2 1 [Core.CApp (Core.CVar "I64.truncN") (Core.CInt 2),Core.CMk 2 0 []])))]
   refused "List Int and List I64 values meeting in one branch are refused" "incompatible representations"
     (Representation.solveDirect 0 M.empty True mempty M.empty mixedBranches)

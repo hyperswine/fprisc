@@ -30,7 +30,7 @@ builtinWideFloat = coreHasName $ \n ->
   any (`isPrefixOf` n) ["F64.", "F32.", "I64."]
     || n `elem` ["f64frombits", "f32frombits"]
     || i32WidePrimitive n
-    || n `elem` map ("I32." ++) ["ofI64", "toI64", "toI64U"]
+    || n `elem` map ("I32." ++) ["truncNI64", "toI64", "toI64U"]
 
 i32WidePrimitive :: String -> Bool
 i32WidePrimitive n =

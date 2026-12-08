@@ -56,7 +56,7 @@ V fpr_fn__x24arc_x2ediv(V a, V b) { return fpr_prim_fn__x2f(a, b); }
   V fpr_fn__x24arc_x2eI32##name(V a) { return fpr_g_I32_x2e##sym##_call1(a); }
 #define I32_2(name, sym) extern V fpr_g_I32_x2e##sym##_call2(V, V); \
   V fpr_fn__x24arc_x2eI32##name(V a, V b) { return fpr_g_I32_x2e##sym##_call2(a, b); }
-I32_1(trunc, trunc)
+I32_1(truncN, truncN)
 I32_1(not, not)
 I32_1(neg, neg)
 I32_1(clz, clz)

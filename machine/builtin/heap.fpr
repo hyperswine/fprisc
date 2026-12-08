@@ -54,7 +54,7 @@ Heap = Layout { head : Block, low : I64, high : I64 }.
 Desc = Layout { magic : U32, count : I64 @ 8 }.
 
 # ---- words, the state cell ---------------------------------------------------------------
-w n = I64.trunc n.
+w n = I64.truncN n.
 i x = I64.toInt x.
 notB b = case b of True -> False | False -> True.
 both a b = case a of True -> b | False -> False.
@@ -276,7 +276,7 @@ setLayout : Addr -> Addr -> Unit .
 setLayout v descriptor =
   b = find v;
   d = Desc.at descriptor;
-  _ = case Desc.magic d == I32.trunc 9000 of True -> Unit | False -> error "Builtin: invalid field descriptor";
+  _ = case Desc.magic d == I32.truncN 9000 of True -> Unit | False -> error "Builtin: invalid field descriptor";
   _ = case i (Desc.count d) == fields b of True -> Unit | False -> error "Builtin: invalid field descriptor";
   Block.setLayout b d.
 

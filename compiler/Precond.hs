@@ -75,7 +75,7 @@ preTable tops =
 -- The numeric domain of each parameter of each signature. `Int` is exact,
 -- so offset reasoning over its arithmetic is sound. `I32` and `I64` wrap:
 -- their arithmetic is evaluated only while every step stays in range, and
--- their predicate literals are constants of the width (`I32.trunc 0`).
+-- their predicate literals are constants of the width (`I32.truncN 0`).
 data NumDom = DInt | DWidth Name Integer Integer | DOther deriving (Eq, Show)
 
 -- Whole-program facts the pass needs beside the precondition table, built
@@ -190,12 +190,12 @@ domOf = \case
 widths :: [(Name, (Integer, Integer))]
 widths = [("I32", (-(2 ^ (31 :: Int)), 2 ^ (31 :: Int) - 1)), ("I64", (-(2 ^ (63 :: Int)), 2 ^ (63 :: Int) - 1))]
 
--- `I32.trunc k` with k in range is the constant k (literals are Int, so a
+-- `I32.truncN k` with k in range is the constant k (literals are Int, so a
 -- fixed-width constant is written this way in code and in predicates)
 truncConst :: SExpr -> Maybe Integer
 truncConst = \case
   SApp (SVar f) (SInt k)
-    | (w, ".trunc") <- break (== '.') f,
+    | (w, ".truncN") <- break (== '.') f,
       Just (lo, hi) <- lookup w widths,
       k >= lo && k <= hi -> Just k
   _ -> Nothing
@@ -217,7 +217,7 @@ lowerLits dom = case dom of
   _ -> id
   where
     go w = \case
-      SInt k -> SApp (SVar (w ++ ".trunc")) (SInt k)
+      SInt k -> SApp (SVar (w ++ ".truncN")) (SInt k)
       -- a length is an Int: marked so validation refuses the mixed predicate
       SApp (SVar f) a | f `elem` ("len" : lenFns) -> SApp (SVar ("$len:" ++ w)) a
       SBin op a b -> SBin op (go w a) (go w b)
@@ -384,7 +384,7 @@ validatePre tab =
     | (f, pres) <- M.toList tab,
       Just (v, p) <- pres,
       SApp (SVar t) (SInt k) <- subterms p,
-      (w, ".trunc") <- [break (== '.') t],
+      (w, ".truncN") <- [break (== '.') t],
       Just (lo, hi) <- [lookup w widths],
       k < lo || k > hi
   ]
@@ -414,7 +414,7 @@ validatePre tab =
     okA = \case
       SVar _ -> True
       SInt _ -> True
-      SApp (SVar f) (SInt _) | f `elem` [w ++ ".trunc" | (w, _) <- widths] -> True
+      SApp (SVar f) (SInt _) | f `elem` [w ++ ".truncN" | (w, _) <- widths] -> True
       SApp (SVar f) (SVar _) | "$len:" `isPrefixOf` f -> True
       SApp (SVar f) (SVar _) | f `elem` ("len" : lenFns) -> True
       SBin op a b | op `elem` ["+", "-", "*"] -> okA a && okA b
@@ -511,7 +511,7 @@ renderP :: SExpr -> String
 renderP = \case
   SVar n -> argName n
   SInt n -> show n
-  SApp (SVar f) (SInt n) | ".trunc" `isSuffixOf` f -> show n
+  SApp (SVar f) (SInt n) | ".truncN" `isSuffixOf` f -> show n
   SBin op a b -> renderP a ++ " " ++ op ++ " " ++ renderP b
   SUnary op a -> op ++ renderP a
   SApp (SApp (SVar c) a) b

@@ -30,7 +30,7 @@ scalarAdapter c arity
       ("$arc.I64or",2)->Just (Binary WordOr)
       ("$arc.I64xor",2)->Just (Binary WordXor)
       ("$arc.I64not",1)->Just WordNot
-      ("$arc.I64trunc",1)->Just WordFromInt
+      ("$arc.I64truncN",1)->Just WordFromInt
       ("$arc.I64toInt",1)->Just WordToInt
       ("$arc.I64eq",2)->Just (Compare Eq)
       ("$arc.I64ne",2)->Just (Compare Ne)
@@ -45,7 +45,7 @@ scalarAdapter c arity
       ("$arc.I32xor",2)->Just (I32Binary WordXor)
       ("$arc.I32not",1)->Just I32Not
       ("$arc.I32neg",1)->Just I32Negate
-      ("$arc.I32ofI64",1)->Just I32FromI64
+      ("$arc.I32truncNI64",1)->Just I32FromI64
       ("$arc.I32toI64",1)->Just I32ToI64
       ("$arc.I32toI64U",1)->Just I32ToI64U
       ("$arc.I32eq",2)->Just (Compare Eq)

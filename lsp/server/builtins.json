@@ -3199,14 +3199,14 @@
    }
   }
  },
- "I32.trunc": {
-  "sig": "I32.trunc : Int -> I32",
+ "I32.truncN": {
+  "sig": "I32.truncN : Int -> I32",
   "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)",
   "doc": "- **Shifts (§1.5, Q15).** The names are `shl`, `shr`, `sar`, `rotl`, `rotr`: `shr` is the *logical* shift and `sar` the arithmetic one, the reverse of this page's `shr`/`shrU`. Counts are masked (`& 31`, `& 63`), which Q15 forbids. `rotl`, `rotr`, `clz`, `ctz`, `popcnt`, `mask` exist and are not in this page.\n- **`Int` shifts are not exact.** `BITSHIFTL`/`BITSHIFTR` need a count in `0..XLEN-1`, refuse a bignum operand, and the left shift drops high bits.\n- **Float to integer (§1.7, §1.8).** `F64.toInt`/`F32.toInt` return `Int`, trap on NaN, infinity and anything outside the small-Int range, and truncate toward zero; they are not `Option` and never give a bignum. …",
   "profile": "fpr",
   "variants": {
    "fpr": {
-    "sig": "I32.trunc : Int -> I32",
+    "sig": "I32.truncN : Int -> I32",
     "doc": "- **Shifts (§1.5, Q15).** The names are `shl`, `shr`, `sar`, `rotl`, `rotr`: `shr` is the *logical* shift and `sar` the arithmetic one, the reverse of this page's `shr`/`shrU`. Counts are masked (`& 31`, `& 63`), which Q15 forbids. `rotl`, `rotr`, `clz`, `ctz`, `popcnt`, `mask` exist and are not in this page.\n- **`Int` shifts are not exact.** `BITSHIFTL`/`BITSHIFTR` need a count in `0..XLEN-1`, refuse a bignum operand, and the left shift drops high bits.\n- **Float to integer (§1.7, §1.8).** `F64.toInt`/`F32.toInt` return `Int`, trap on NaN, infinity and anything outside the small-Int range, and truncate toward zero; they are not `Option` and never give a bignum. …",
     "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)"
    }
@@ -3238,14 +3238,14 @@
    }
   }
  },
- "I32.ofI64": {
-  "sig": "I32.ofI64 : I64 -> I32",
+ "I32.truncNI64": {
+  "sig": "I32.truncNI64 : I64 -> I32",
   "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)",
   "doc": "Take the low 32 bits of an I64. Uses the distinct 32-bit I32 type; no implicit mixing with Int.",
   "profile": "fpr",
   "variants": {
    "fpr": {
-    "sig": "I32.ofI64 : I64 -> I32",
+    "sig": "I32.truncNI64 : I64 -> I32",
     "doc": "Take the low 32 bits of an I64. Uses the distinct 32-bit I32 type; no implicit mixing with Int.",
     "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)"
    }
@@ -3823,14 +3823,14 @@
    }
   }
  },
- "I64.trunc": {
-  "sig": "I64.trunc : Int -> I64",
+ "I64.truncN": {
+  "sig": "I64.truncN : Int -> I64",
   "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)",
   "doc": "- **Shifts (§1.5, Q15).** The names are `shl`, `shr`, `sar`, `rotl`, `rotr`: `shr` is the *logical* shift and `sar` the arithmetic one, the reverse of this page's `shr`/`shrU`. Counts are masked (`& 31`, `& 63`), which Q15 forbids. `rotl`, `rotr`, `clz`, `ctz`, `popcnt`, `mask` exist and are not in this page.\n- **`Int` shifts are not exact.** `BITSHIFTL`/`BITSHIFTR` need a count in `0..XLEN-1`, refuse a bignum operand, and the left shift drops high bits.\n- **Float to integer (§1.7, §1.8).** `F64.toInt`/`F32.toInt` return `Int`, trap on NaN, infinity and anything outside the small-Int range, and truncate toward zero; they are not `Option` and never give a bignum. …",
   "profile": "fpr",
   "variants": {
    "fpr": {
-    "sig": "I64.trunc : Int -> I64",
+    "sig": "I64.truncN : Int -> I64",
     "doc": "- **Shifts (§1.5, Q15).** The names are `shl`, `shr`, `sar`, `rotl`, `rotr`: `shr` is the *logical* shift and `sar` the arithmetic one, the reverse of this page's `shr`/`shrU`. Counts are masked (`& 31`, `& 63`), which Q15 forbids. `rotl`, `rotr`, `clz`, `ctz`, `popcnt`, `mask` exist and are not in this page.\n- **`Int` shifts are not exact.** `BITSHIFTL`/`BITSHIFTR` need a count in `0..XLEN-1`, refuse a bignum operand, and the left shift drops high bits.\n- **Float to integer (§1.7, §1.8).** `F64.toInt`/`F32.toInt` return `Int`, trap on NaN, infinity and anything outside the small-Int range, and truncate toward zero; they are not `Option` and never give a bignum. …",
     "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)"
    }

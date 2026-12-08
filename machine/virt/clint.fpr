@@ -16,16 +16,16 @@ Msip = Layout { pending : U32 }.     # base + 4 * hart: write 1 to ring, 0 to cl
 Cmp  = Layout { deadline : I64 }.    # base + 0x4000 + 8 * hart
 Time = Layout { now : I64 }.         # base + 0xBFF8, in 10 MHz ticks on virt
 
-w n = I64.trunc n.
+w n = I64.truncN n.
 base u = Addr.ofI64 (w 33554432).                           # 0x02000000
 msip hart = Msip.index (Msip.at (base Unit)) (I64.toInt hart).
 cmp hart = Cmp.index (Cmp.at (Addr.add (base Unit) 16384)) (I64.toInt hart).
 clock u = Time.at (Addr.add (base Unit) 49144).
 
 ipiSend : I64 -> Unit .
-ipiSend hart = Msip.setPending (msip hart) (I32.trunc 1).
+ipiSend hart = Msip.setPending (msip hart) (I32.truncN 1).
 ipiClear : I64 -> Unit .
-ipiClear hart = Msip.setPending (msip hart) (I32.trunc 0).
+ipiClear hart = Msip.setPending (msip hart) (I32.truncN 0).
 
 mtime : Unit -> I64 .
 mtime u = Time.now (clock Unit).

@@ -172,7 +172,7 @@ static V ofIntU(V v) {
 }
 static V trunc_(V v) {
   if (ISINT(v)) return fpr_i32_pack((uint32_t)UNTAG(v));
-  if (!ISPTR(v) || TID(v)!=T_BIGINT) fpr_cpanic("I32.trunc: not an Int");
+  if (!ISPTR(v) || TID(v)!=T_BIGINT) fpr_cpanic("I32.truncN: not an Int");
   const bigint_t *b=(const bigint_t *)v;
   uint32_t lo=(uint32_t)b->limbs[0];
   return fpr_i32_pack(b->var ? (0u-lo) : lo);
@@ -247,7 +247,7 @@ FPR_FN(fpr_g_I32_x2erotl,rotl,2); FPR_FN(fpr_g_I32_x2erotr,rotr,2);
 FPR_FN(fpr_g_I32_x2esetBit,setBit,2); FPR_FN(fpr_g_I32_x2eclearBit,clearBit,2);
 FPR_FN(fpr_g_I32_x2etestBit,testBit,2); FPR_FN(fpr_g_I32_x2emask,mask32,2);
 FPR_FN(fpr_g_I32_x2eclz,clz,1); FPR_FN(fpr_g_I32_x2ectz,ctz,1); FPR_FN(fpr_g_I32_x2epopcnt,popcnt,1);
-FPR_FN(fpr_g_I32_x2eofInt,ofInt,1); FPR_FN(fpr_g_I32_x2eofIntU,ofIntU,1); FPR_FN(fpr_g_I32_x2etrunc,trunc_,1);
+FPR_FN(fpr_g_I32_x2eofInt,ofInt,1); FPR_FN(fpr_g_I32_x2eofIntU,ofIntU,1); FPR_FN(fpr_g_I32_x2etruncN,trunc_,1);
 FPR_FN(fpr_g_I32_x2etoInt,toInt,1); FPR_FN(fpr_g_I32_x2etoIntU,toIntU,1);
 FPR_FN(fpr_g_I32_x2estr,str,1); FPR_FN(fpr_g_I32_x2estrU,strU,1); FPR_FN(fpr_g_I32_x2ehex,hex,1);
 FPR_FN(fpr_g_I32_x2eparse,parse,1);

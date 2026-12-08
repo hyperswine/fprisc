@@ -16,7 +16,7 @@ main =
   _ = print "offsets: next={offset (Node.addr l) (Node.nextAt l)} tag={offset (Node.addr l) (Node.tagAt l)} flags={offset (Node.addr l) (Node.flagsAt l)} wide={offset (Node.addr l) (Node.wideAt l)}";
   _ = print "eq: self={Node.eq l l} other={Node.eq l (Node.next l)} null={Node.isNull (Node.null Unit)}";
   ps = Pair.at (Mem.alloc (3 * Pair.sizeOf Unit));
-  _ = Pair.setB (Pair.index ps 2) (I64.trunc 99);
+  _ = Pair.setB (Pair.index ps 2) (I64.truncN 99);
   _ = print "index: third.b={I64.toInt (Pair.b (Pair.index ps 2))} stride={offset (Pair.addr ps) (Pair.addr (Pair.index ps 1))}";
   _ = Mem.free (Pair.addr ps);
   _ = drop l;
