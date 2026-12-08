@@ -8,10 +8,10 @@ profile base.
 # with the record built at the call site the kernel takes the capture's arm;
 # through a variable the shape is unknown and the site declines to the
 # generic tier -- either way the answer is the scalar function's.
-P2 = { x : Int, y : Int }.
-P4 = { x : Int, y : Int, vx : Int, vy : Int }.
-K = { w : Int, px : Int }.
-Other = { w : Int, a : Int, b : Int }.
+P2 = Shape { x : Int, y : Int }.
+P4 = Shape { x : Int, y : Int, vx : Int, vy : Int }.
+K = Shape { w : Int, px : Int }.
+Other = Shape { w : Int, a : Int, b : Int }.
 shift k p = { x = p.x + k.w, y = p.y + k.px }.
 two p = { x = p.x + 1, y = p.y + 2 }.
 four p = { x = p.x + 1, y = p.y + 2, vx = p.vx + 3, vy = p.vy + 4 }.

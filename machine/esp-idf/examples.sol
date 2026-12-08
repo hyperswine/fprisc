@@ -23,7 +23,7 @@ lastChars n s = if Str.len s <= n then s else Str.slice s (Str.len s - n) (Str.l
 # name, expected exit status, lines that must be printed, lines that must not,
 # what stderr must hold, input lines, build directory, timeout in seconds
 # (0 for none), build settings, and what a pass shows
-Case = { name : String, status : Int, must : List String, mustNot : List String, errMust : List String,
+Case = Shape { name : String, status : Int, must : List String, mustNot : List String, errMust : List String,
          inputs : List String, out : String, timeout : Int, env : List (String, String), says : String }.
 plainCase name must says = { name = name, status = 0, must = must, mustNot = [], errMust = [], inputs = [],
                              out = "suite", timeout = 0, env = [], says = says }.
@@ -63,7 +63,7 @@ radio = [
     | status = 124, timeout = 45 }
 ].
 
-Opts = { quick : Bool, port : String, only : List String }.
+Opts = Shape { quick : Bool, port : String, only : List String }.
 parseOpts o argv = case argv of
     [] -> o
   | "--quick" :: rest -> parseOpts { o | quick = True } rest

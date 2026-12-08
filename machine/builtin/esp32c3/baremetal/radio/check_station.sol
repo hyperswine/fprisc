@@ -43,7 +43,7 @@ intOption usageError name fallback parsed = text = CLI.valueOr "" name parsed;
 # ---- patterns: the regular expressions the firmware lines are matched against ---------
 # literal text, (\d+) and (A|B) groups, matched against a whole line
 Part = Type (Lit String | Digits | Choice (List String)).
-Pattern = { text : String, parts : List Part }.
+Pattern = Shape { text : String, parts : List Part }.
 partStep acc c = (parts, buf, group, inGroup) = acc;
   if inGroup then (if c == 41 then
       (List.append parts [if group == "\\d+" then Digits else Choice (Str.split 124 group)], "", "", False)

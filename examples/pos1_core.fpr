@@ -14,7 +14,7 @@ quantity stock requested =
   boundedQuantity available wanted.
 
 # A quantity the page shows: the register never sells more than 999.
-Qty = Type (n : Int | n >= 0 and n <= 999).
+Qty = Refine (n : Int | n >= 0 and n <= 999).
 boundedQuantity : (available : Qty) -> (wanted : Qty) -> Int
   | work boundedQuantity <= 3 | alloc boundedQuantity <= 0 .
 boundedQuantity available wanted = if wanted > available then available else wanted.

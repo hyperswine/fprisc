@@ -94,14 +94,14 @@ codec = @Msg.
 # `confirm` is the item whose delete is being confirmed (0: none).
 Pane = Type (Items | House | Admin).
 Sort = Type (Recent | ByName | ByPlace).
-Client = { pane : Pane, q : String, sort : Sort, confirm : Int,
+Client = Shape { pane : Pane, q : String, sort : Sort, confirm : Int,
            name : String, loc : String, sub : String, desc : String, tags : String,
            user : String, pw : String, tok : String, mname : String, mpw : String, npw : String, cmd : String }.
 client = { pane = Items, q = "", sort = Recent, confirm = 0, name = "", loc = "", sub = "", desc = "", tags = "",
            user = "", pw = "", tok = "", mname = "", mpw = "", npw = "", cmd = "" }.
 
-Move = { at : Int, from : String }.
-Item = { id : Int, name : String, loc : String, sub : String, desc : String, tags : List String,
+Move = Shape { at : Int, from : String }.
+Item = Shape { id : Int, name : String, loc : String, sub : String, desc : String, tags : List String,
          created : Int, at : Int, by : String, moves : List Move }.
 
 # ---- the model --------------------------------------------------------------------

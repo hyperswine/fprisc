@@ -44,29 +44,29 @@ Program = use "std/program".
 # ---- the rule AST -------------------------------------------------------
 # wt is a weight in millionths; `text` is the pattern as written, `toks` its
 # normalized tokens (the original re-tokenizes it on every attempt).
-LP = { text : String, toks : List String, wt : Int }.
+LP = Shape { text : String, toks : List String, wt : Int }.
 It = Type (One LP | Gap).
-Clause = { scope : String, items : List It }.
-Rule = { number : Int, name : String, clauses : List Clause }.
+Clause = Shape { scope : String, items : List It }.
+Rule = Shape { number : Int, name : String, clauses : List Clause }.
 
 # ---- the assembly -------------------------------------------------------
-Src = { number : Int, text : String }.
-Region = { name : String, lines : List Src }.
-Prog = { data : List Region, blocks : List Region }.
+Src = Shape { number : Int, text : String }.
+Region = Shape { name : String, lines : List Src }.
+Prog = Shape { data : List Region, blocks : List Region }.
 
 # ---- matching -----------------------------------------------------------
 # Bindings are an ordered association list: the original's dict keeps an
 # existing name in place and appends a new one, and that order is printed.
-Ev = { pattern : String, wt : Int, matched : Bool, line : Int, block : String }.
-Cand = { bindings : List (String, String), evidence : List Ev, complete : Bool }.
-St = { i : Int, pos : Int, env : List (String, String), hits : List Ev }.
-Work = { index : Int, env : List (String, String), evidence : List Ev }.
-Best = { evidence : List Ev, bindings : List (String, String), score : Int, count : Int, full : Bool }.
+Ev = Shape { pattern : String, wt : Int, matched : Bool, line : Int, block : String }.
+Cand = Shape { bindings : List (String, String), evidence : List Ev, complete : Bool }.
+St = Shape { i : Int, pos : Int, env : List (String, String), hits : List Ev }.
+Work = Shape { index : Int, env : List (String, String), evidence : List Ev }.
+Best = Shape { evidence : List Ev, bindings : List (String, String), score : Int, count : Int, full : Bool }.
 
-Flags = { json : Bool, maxStates : Int, bad : O.Option String }.
+Flags = Shape { json : Bool, maxStates : Int, bad : O.Option String }.
 # rule / assembly parse state
-RS = { lang : Bool, sigs : List Rule, cur : O.Option Rule, open : Bool }.
-AS = { section : String, curName : O.Option String, curLines : List Src,
+RS = Shape { lang : Bool, sigs : List Rule, cur : O.Option Rule, open : Bool }.
+AS = Shape { section : String, curName : O.Option String, curLines : List Src,
        data : List Region, blocks : List Region }.
 
 # ---- text building -------------------------------------------------------
@@ -789,7 +789,7 @@ renderJson results =
 # ---- the command line ----------------------------------------------------
 # argparse takes the options anywhere, and --max-states either as the next
 # argument or after `=`; the first complaint wins.
-Args = { paths : List String, flags : Flags }.
+Args = Shape { paths : List String, flags : Flags }.
 
 parseArgs : unsafe List String -> Args .
 parseArgs argv = argsGo argv { paths = Nil, flags = { json = False, maxStates = 100000, bad = O.None } }.

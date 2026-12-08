@@ -69,7 +69,7 @@ onState path value ts = OnState (G.localName path) (G.textOf path value) ts.
 # of the roles a page uses, a type face and a backdrop.  `day` and `night` are std/ma's palettes; an application makes its
 # own by record update (`{ UI.day | accent = G.Rgb 0 90 200 }`).  `page` turns
 # it into the inherited token scope every tone and surface reads.
-Look = { canvas : G.Colour, surface : G.Colour, raised : G.Colour, line : G.Colour, lineStrong : G.Colour,
+Look = Shape { canvas : G.Colour, surface : G.Colour, raised : G.Colour, line : G.Colour, lineStrong : G.Colour,
           ink : G.Colour, dim : G.Colour, faint : G.Colour, accent : G.Colour, accentInk : G.Colour, accentSubtle : G.Colour,
           success : G.Colour, warning : G.Colour, danger : G.Colour,
           face : G.Typeface, textSize : Int, lineHeight : Int, backdrop : List G.BackgroundImage, dark : Bool }.
@@ -98,28 +98,28 @@ shadow y blur r g b a = G.ShadowPart (G.Px 0) (G.Px y) (G.Px blur) (G.Px 0) (G.R
 
 # ---- records and their defaults ----------------------------------------------
 # `scroll`: the content scrolls inside; `scrollX`: a row that scrolls sideways (chips on a phone)
-Stack = { gap : Int, pad : Int, align : Align, justify : Justify, fill : Fill, wrap : Bool, scroll : Bool, scrollX : Bool, vary : List Variant }.
+Stack = Shape { gap : Int, pad : Int, align : Align, justify : Justify, fill : Fill, wrap : Bool, scroll : Bool, scrollX : Bool, vary : List Variant }.
 stack : Stack .
 stack = { gap = 0, pad = 0, align = Stretch, justify = Lead, fill = Natural, wrap = False, scroll = False, scrollX = False, vary = Nil }.
 # `pre`: the text keeps its line breaks; `hideEmpty`: the node hides while
 # its dynamic slot is empty (std/view's data-hide-empty)
 # `tabular`: digits of one width (a count that changes); `fill`: the room it takes in its row
-Txt = { size : Scale, tone : Tone, align : Align, wrap : Bool, pre : Bool, hideEmpty : Bool, tabular : Bool, fill : Fill, vary : List Variant }.
+Txt = Shape { size : Scale, tone : Tone, align : Align, wrap : Bool, pre : Bool, hideEmpty : Bool, tabular : Bool, fill : Fill, vary : List Variant }.
 txt : Txt .
 txt = { size = Body, tone = Ink, align = Start, wrap = True, pre = False, hideEmpty = False, tabular = False, fill = Natural, vary = Nil }.
 # `tall`: a thumb-sized target (44px) for a primary action on a phone
-Btn = { kind : Kind, size : Scale, tall : Bool, vary : List Variant }.
+Btn = Shape { kind : Kind, size : Scale, tall : Bool, vary : List Variant }.
 btn : Btn .
 btn = { kind = Plain, size = Tag, tall = False, vary = Nil }.
 # what the browser is told about an input: its kind, what it may suggest (the
 # autocomplete token: "username", "current-password", "new-password", "off"),
 # its longest value (0: unbounded), whether to capitalise or spell-check
 FieldKind = Type (TextField | Password | Search | HiddenField).
-Field = { size : Scale, fill : Fill, rows : Int, placeholder : String, kind : FieldKind, suggest : String, maxLength : Int, caps : Bool, spell : Bool, vary : List Variant }.
+Field = Shape { size : Scale, fill : Fill, rows : Int, placeholder : String, kind : FieldKind, suggest : String, maxLength : Int, caps : Bool, spell : Bool, vary : List Variant }.
 field : Field .
 field = { size = Body, fill = Wide, rows = 1, placeholder = "", kind = TextField, suggest = "", maxLength = 0, caps = True, spell = True, vary = Nil }.
 # `tile`: a small stat tile that keeps a minimum width in a wrapping row
-Panel = { gap : Int, pad : Int, raised : Bool, tile : Bool, vary : List Variant }.
+Panel = Shape { gap : Int, pad : Int, raised : Bool, tile : Bool, vary : List Variant }.
 panel : Panel .
 panel = { gap = 3, pad = 4, raised = False, tile = False, vary = Nil }.
 

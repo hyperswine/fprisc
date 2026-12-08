@@ -11,15 +11,15 @@ A = use "std/actor".
 C = use "std/clock".
 PT = use "printertelemetry".
 M = use "std/sortedmap".
-CareTask = {id : String, printer : String, title : String, days : Int, created : Int, done : Int, due : Int, snooze : Int, guide : String, advice : String}.
-CareIssue = {id : String, printer : String, category : String, note : String, file : String, profile : String, created : Int, resolved : Bool}.
-CareAttempt = {id : String, printer : String, file : String, profile : String, outcome : String, note : String, created : Int}.
-CareEntry = {id : String, printer : String, kind : String, target : String, note : String, created : Int}.
-CareState = {schema : Int, rev : Int, next : Int, tasks : List CareTask, issues : List CareIssue, attempts : List CareAttempt, history : List CareEntry}.
-CareBox = {states : List CareState}.
+CareTask = Shape {id : String, printer : String, title : String, days : Int, created : Int, done : Int, due : Int, snooze : Int, guide : String, advice : String}.
+CareIssue = Shape {id : String, printer : String, category : String, note : String, file : String, profile : String, created : Int, resolved : Bool}.
+CareAttempt = Shape {id : String, printer : String, file : String, profile : String, outcome : String, note : String, created : Int}.
+CareEntry = Shape {id : String, printer : String, kind : String, target : String, note : String, created : Int}.
+CareState = Shape {schema : Int, rev : Int, next : Int, tasks : List CareTask, issues : List CareIssue, attempts : List CareAttempt, history : List CareEntry}.
+CareBox = Shape {states : List CareState}.
 stateCodec = @CareBox.states.
 CareRequest = Type (Read | Change String String String Int String).
-CareReply = {state : CareState, problem : String, notice : String, saved : Bool}.
+CareReply = Shape {state : CareState, problem : String, notice : String, saved : Bool}.
 empty = {schema = 1, rev = 0, next = 1, tasks = Nil, issues = Nil, attempts = Nil, history = Nil}.
 text key value = O.withDefault "" (O.andThen J.asString (J.field key value)).
 clean limit value = strlen value <= limit and not (S.contains (chr 0) value).

@@ -52,7 +52,7 @@ arguments text = n = Str.len text;
 # ---- the bindings ---------------------------------------------------------------------
 # pub, closers: the offsets of the lines that start with "pub " (where every pattern
 # below is anchored) and with "}"
-Bindings = { source : String, pub : List Int, closers : List Int, aliases : M.SortedMap String String }.
+Bindings = Shape { source : String, pub : List Int, closers : List Int, aliases : M.SortedMap String String }.
 # ^pub type (\w+)\s*=\s*(.*?);
 aliasAt s i = A.expectText "pub type " s i |>? (fn j -> A.wordFrom s j |>? (fn w -> (name, k) = w;
   A.expectText "=" s (A.runEnd A.isBlank s k) |>? (fn k2 -> A.upTo ";" s (A.runEnd A.isBlank s k2) |>? (fn v -> (value, stop) = v;

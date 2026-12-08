@@ -11,7 +11,7 @@
 #     loops mutate columns in place (delta ~0), the generic tier would
 #     rebuild the vector per pass
 
-P2 = {x : Int, y : Int}.
+P2 = Shape {x : Int, y : Int}.
 
 scaleUp v = v * 3 + 1.
 shiftDn v = v - 2.

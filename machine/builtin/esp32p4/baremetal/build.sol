@@ -42,7 +42,7 @@ runCommand dir argv = status = unwrap (Proc.streamNow (ProcessSpec argv dir [] "
 # the --dry-run handler
 showCommand dir argv = print "({dir}) {Str.join " " argv}".
 
-Config = { root : String, here : String, build : String, cc : String, mode : String, heapStats : List String }.
+Config = Shape { root : String, here : String, build : String, cc : String, mode : String, heapStats : List String }.
 # the settings of this build, provided once by `build`; `compile` and `build`
 # need no contract: theirs (Conf and Cmd) is inferred and met by `entry`
 Conf = Coeffect Config.

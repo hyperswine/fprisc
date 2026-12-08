@@ -14,7 +14,7 @@ arenaBytes = 65536.
 
 # ---- the counters every console line updates ------------------------------------------
 # lastMs is -1 when no sample is pending (Python's None)
-Metrics = { lastMs : Int, maxGap : Int, samples : Int, peak : Int, minLive : Int, maxLive : Int,
+Metrics = Shape { lastMs : Int, maxGap : Int, samples : Int, peak : Int, minLive : Int, maxLive : Int,
             dropped : Int, txErrors : Int, echo : Int, linkEnds : Int }.
 metrics0 = { lastMs = 0 - 1, maxGap = 0, samples = 0, peak = 0, minLive = arenaBytes, maxLive = 0,
              dropped = 0, txErrors = 0, echo = 0, linkEnds = 0 }.

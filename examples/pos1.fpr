@@ -91,7 +91,7 @@ codec = @Msg.
 Tab = Type (Register | Receipts | Stock | Admin).
 # `open` is the receipt whose lines are open (0: none); `cart` holds one
 # quantity per product, `cart[FW]` in the page (G.entry)
-Client = { tab : Tab, open : Int, tender : String, delta : Int, cmd : String, name : String, pin : String, cart : List (String, Int) }.
+Client = Shape { tab : Tab, open : Int, tender : String, delta : Int, cmd : String, name : String, pin : String, cart : List (String, Int) }.
 client = { tab = Register, open = 0, tender = "", delta = 10, cmd = "", name = "", pin = "", cart = Nil }.
 
 # the QOS fold took the element first; the app is written that way
@@ -661,8 +661,8 @@ count = UI.column UI.Count.
 figure = UI.column UI.Figure.
 badgeCell = UI.column UI.Mark.
 
-Product = { sku : String, name : String, price : Int, stock : Int, retired : Int }.
-CardIn = { p : Product, lowAt : Int }.
+Product = Shape { sku : String, name : String, price : Int, stock : Int, retired : Int }.
+CardIn = Shape { p : Product, lowAt : Int }.
 renderCard : CardIn -> G.Node .
 renderCard i = productCard i.lowAt i.p.
 

@@ -4,7 +4,7 @@
 # place.
 List = use "std/list".
 
-P = { px : Int, py : Int, vx : Int, vy : Int }.
+P = Shape { px : Int, py : Int, vx : Int, vy : Int }.
 
 lcg : Int -> Int .
 lcg x = (x * 1103515245 + 12345) % 2147483648.

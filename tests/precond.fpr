@@ -19,7 +19,7 @@
 # (clause head), is it valid (guard), what happens (pipeline) — three
 # axes, three places, no nesting.
 
-State = { amount : Int, hist : Int }.
+State = Shape { amount : Int, hist : Int }.
 
 Msg = Type (Increment Int | Decrement Int | Reset).
 

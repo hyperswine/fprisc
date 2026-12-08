@@ -17,8 +17,8 @@ validSize : Int -> Result Int String.
 validSize size = if size > 0 then Ok size else Err "page size must be positive".
 
 # a page holds at least one item; a count of items is never negative
-PageSize = Type (size : Int | size > 0).
-Count = Type (count : Int | count >= 0).
+PageSize = Refine (size : Int | size > 0).
+Count = Refine (count : Int | count >= 0).
 
 pages : (size : PageSize) -> (count : Count) -> Int
   | work pages <= 8 | alloc pages <= 0.

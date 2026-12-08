@@ -46,7 +46,7 @@ metaVersion = "0.3.0".
 # --allow-unsigned-index. The dedicated trust root is in trust.fpr.
 indexBase = "https://raw.githubusercontent.com/hyperswine/homebrew-tap/main/toolchains".
 
-Kind = { kind : String, manager : String, component : String, homeVar : String, homeDir : String,
+Kind = Shape { kind : String, manager : String, component : String, homeVar : String, homeDir : String,
          pinVar : String, commands : List String, payload : String, metaFile : String,
          invFile : String, invField : String, invBase : String, index : String }.
 
@@ -109,8 +109,8 @@ internalReceipt k v = Path.joinAll [home k, v, ".fprmeta-receipt.json"].
 hasReceipt : Kind -> String -> Bool .
 hasReceipt k v = F.isFile (internalReceipt k v) or F.isFile (receiptOf k v).
 
-Version = { parts : List Int, tag : String, text : String }.
-VPin = { exact : Bool, version : Version }.
+Version = Shape { parts : List Int, tag : String, text : String }.
+VPin = Shape { exact : Bool, version : Version }.
 
 installed : Kind -> List Version .
 installed k =
@@ -140,7 +140,7 @@ setDefault k v =
 
 # ---- choosing a version -------------------------------------------------------------
 
-Choice = { pin : VPin, source : String }.
+Choice = Shape { pin : VPin, source : String }.
 
 exactPin : String -> String -> Result Choice String .
 exactPin text source =
@@ -282,7 +282,7 @@ validSha h = strlen h == 64 and S.allChars P.isHexDigit h.
 
 # Optional index fields remain optional for old format-1 release lists. If
 # supplied, none is ignored. Payload identity/platform are always checked.
-Entry = { version : Version, url : String, sha256 : String,
+Entry = Shape { version : Version, url : String, sha256 : String,
           minimumOS : String, size : Int, requires : List String, yanked : Bool }.
 
 isDarwin : Unit -> Bool .

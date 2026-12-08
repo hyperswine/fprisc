@@ -144,7 +144,7 @@ partition name parts = case List.filter (fn p -> (n, o, s) = p; n == name) parts
   | [] -> CB.die 1 "No partition {name}".
 
 # ---- the device -----------------------------------------------------------------
-Session = { port : String, tmp : String, board : String }.
+Session = Shape { port : String, tmp : String, board : String }.
 
 # a last run that hard-resets the C3 (the Python's stub.hard_reset())
 resetChip ses = Proc.streamNow (ProcessSpec (CB.esptoolArgv ses.port "no_reset" "hard_reset" ["read_mac"]) "" [] "" 0).
@@ -216,7 +216,7 @@ readSlot ses part reference =
         if Bytes.len piece == size and matches ses offset piece then Some piece else None);
   case cached of Some b -> b | None -> readFlash ses offset size.
 
-Request = { command : String, slot : Int, path : String, replaceBackup : String, reference : String }.
+Request = Shape { command : String, slot : Int, path : String, replaceBackup : String, reference : String }.
 
 operate ses revision req =
   if req.command == "provision-journal" then provision ses revision req.path else operateTable ses revision req.

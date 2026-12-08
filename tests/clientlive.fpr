@@ -8,7 +8,7 @@ Live = use "std/live".
 LJ = use "std/livejs".
 
 Tab = Type (Front | Back).
-Client = { tab : Tab, n : Int, on : Bool, note : String, pin : String, cart : List (String, Int) }.
+Client = Shape { tab : Tab, n : Int, on : Bool, note : String, pin : String, cart : List (String, Int) }.
 client = { tab = Front, n = 0, on = False, note = "", pin = "", cart = Nil }.
 Msg = Type (ClientState Client | Got Int String | Note String).
 codec = @Msg.

@@ -193,7 +193,7 @@ otaSelector = Bytes.concat [Bytes.putU32le 1, zeros 20, Bytes.putU32le erasedWor
   Bytes.putU32le (crc32From erasedWord (Bytes.putU32le 1)), ffBytes (sector - 32)].
 
 # ---- the device -------------------------------------------------------------------------
-Session = { port : String, tmp : String }.
+Session = Shape { port : String, tmp : String }.
 
 chomp t = if Str.endsWith "\n" t then chomp (Str.slice t 0 (Str.len t - 1)) else t.
 # an esptool run on the downloader the previous run left: (status, output);

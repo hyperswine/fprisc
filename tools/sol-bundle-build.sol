@@ -2,7 +2,7 @@
 profile sol, effects.
 Ops = use "../sol/lib/ops".
 
-BundleConfig = { root : String, binary : String, work : String, prefix : String, output : String, launcher : List String }.
+BundleConfig = Shape { root : String, binary : String, work : String, prefix : String, output : String, launcher : List String }.
 BundleEnv = Coeffect BundleConfig.
 
 tool name argv =

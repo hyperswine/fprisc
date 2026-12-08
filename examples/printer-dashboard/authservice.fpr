@@ -14,8 +14,8 @@ O = use "std/option".
 S = use "std/string".
 PT = use "printertelemetry".
 limits = {Auth.defaults | sessionMs = 2592000000}.
-Stored = {digest : String, origin : String, expiresMs : Int}.
-Running = {policy : Auth.State, entries : List Stored, problem : Bool}.
+Stored = Shape {digest : String, origin : String, expiresMs : Int}.
+Running = Shape {policy : Auth.State, entries : List Stored, problem : Bool}.
 wall u = C.now Unit * 1000.
 fingerprint keys = D.sha256 (J.render (J.strings (L.sortWith S.compare (L.map (fn key -> E.hex key.public) keys)))).
 hex value = strlen value == 64 and S.toLower value == value and (case E.fromHex value of Ok bytes -> strlen bytes == 32 | _ -> False).

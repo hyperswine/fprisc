@@ -14,7 +14,7 @@ P = use "parse".
 R = use "result".
 S = use "string".
 
-Rgba = { r : Int, g : Int, b : Int, a : Int }.
+Rgba = Shape { r : Int, g : Int, b : Int, a : Int }.
 
 clampByte : Int -> Int .
 clampByte n = M.clamp 0 255 n.

@@ -31,7 +31,7 @@ matches pat line = case pat of
   | Hex8 d text -> if Str.startsWith text line then C.hexField 8 (Str.slice line (Str.len text) (Str.len line)) else None.
 
 # ---- the console -----------------------------------------------------------------
-Console = { path : String, tool : List String }.
+Console = Shape { path : String, tool : List String }.
 fail s message = _ = Serial.close s; C.die 1 message.
 writeText text s = (w, s2) = Serial.write (C.bytesOf text) s;
   case w of Ok u -> s2 | Err why -> fail s2 "serial port: {why}".
