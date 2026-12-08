@@ -1,7 +1,7 @@
 # csv (SPEC.md): parse 1M lines KEY,A,B and aggregate per key with std/map
 List = use "std/list".
 String = use "std/string".
-Map = use "std/hashmap".
+Map = use "std/map".
 O = use "std/option".
 Ord = use "std/order".
 

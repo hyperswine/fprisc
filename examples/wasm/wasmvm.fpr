@@ -33,7 +33,7 @@
 #   * f32.convert_i64 and decimal float literals may round twice
 
 List = use "std/list".
-Map = use "std/map".
+Map = use "std/sortedmap".
 Math = use "std/math".
 O = use "std/option".
 String = use "std/string".
@@ -113,15 +113,15 @@ globalInit (Global _ _ v) = v.
 # functions keyed by (funcidx - number of imports); memMin < 0 = no memory,
 # memMax < 0 = no declared maximum; start < 0 = none
 Module = {
-  types : List FuncType, imports : List Import, funcs : Map.Map Int Func,
-  tableSize : Int, table : Map.Map Int Int, memMin : Int, memMax : Int,
-  globals : List Global, datas : List (Int, String), exports : Map.Map String Int,
+  types : List FuncType, imports : List Import, funcs : Map.SortedMap Int Func,
+  tableSize : Int, table : Map.SortedMap Int Int, memMin : Int, memMax : Int,
+  globals : List Global, datas : List (Int, String), exports : Map.SortedMap String Int,
   start : Int }.
 
 # bytes: address -> byte, absent = 0.  size is in bytes.
-Memory = { bytes : Map.Map Int Int, size : Int, maxPages : Int }.
+Memory = { bytes : Map.SortedMap Int Int, size : Int, maxPages : Int }.
 
-Inst = { mod : Module, mem : Memory, globals : Map.Map Int Val }.
+Inst = { mod : Module, mem : Memory, globals : Map.SortedMap Int Val }.
 
 # A record type cannot be named from another module, so what crosses the
 # module boundary is wrapped: a Program is a module as the parser made it,
@@ -142,7 +142,7 @@ pagesAtMost max | max < 0 or max > maxPagesCap = maxPagesCap.
 pagesAtMost max = max.
 
 numbered xs = xs |> List.indexed |> Map.fromList intOrder.
-intOrder = (case Map.ints of Map.Map cmp _ _ -> cmp).
+intOrder = (case Map.ints of Map.SortedMap cmp _ _ -> cmp).
 
 instantiate : Program -> Instance .
 instantiate (Program m) = Instance {
@@ -568,10 +568,10 @@ cvt _ _ = convErr.
 #          current function
 
 Label = { arity : Int, stack : List Val, cont : List Instr, br : List Instr }.
-Frame = { arity : Int, code : List Instr, labels : List Label, locals : Map.Map Int Val, stack : List Val }.
+Frame = { arity : Int, code : List Instr, labels : List Label, locals : Map.SortedMap Int Val, stack : List Val }.
 Machine = {
   inst : Inst, code : List Instr, stk : List Val, labels : List Label,
-  locals : Map.Map Int Val, arity : Int, frames : List Frame, depth : Int, fuel : Int }.
+  locals : Map.SortedMap Int Val, arity : Int, frames : List Frame, depth : Int, fuel : Int }.
 
 # the machine as other modules hold it, read through the functions below
 VM = Type (VM Machine).

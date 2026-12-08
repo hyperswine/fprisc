@@ -16,7 +16,7 @@
 # you (Config.positional).
 
 J = use "json".
-M = use "map".
+M = use "sortedmap".
 O = use "option".
 S = use "string".
 D = use "decode".
@@ -34,7 +34,7 @@ load c = case fileLayer c.file of
       keys = M.keys merged;
       Ok (J.Object (argLayer c.args (envLayer c.envPrefix keys merged))).
 
-fileLayer : O.Option String -> Result (M.Map String J.Value) String .
+fileLayer : O.Option String -> Result (M.SortedMap String J.Value) String .
 fileLayer O.None = Ok (M.empty S.compare).
 fileLayer (O.Some path) | not (F.exists path) = Ok (M.empty S.compare).
 fileLayer (O.Some path) = case F.readText path of
@@ -47,9 +47,9 @@ fileLayer (O.Some path) = case F.readText path of
 # only KNOWN keys are looked up in the environment (PREFIX + the key in capitals,
 # "-" and "." as "_"): there is no portable way to list it, and no surprise
 # settings can arrive by it
-envLayer : String -> List String -> M.Map String J.Value -> M.Map String J.Value .
+envLayer : String -> List String -> M.SortedMap String J.Value -> M.SortedMap String J.Value .
 envLayer prefix keys m = envGo prefix keys m.
-envGo : String -> (keys : List String | measure keys) -> M.Map String J.Value -> M.Map String J.Value .
+envGo : String -> (keys : List String | measure keys) -> M.SortedMap String J.Value -> M.SortedMap String J.Value .
 envGo prefix keys m = case keys of
     Nil -> m
   | k :: r -> (case Sys.env (strcat prefix (envName k)) of
@@ -58,9 +58,9 @@ envGo prefix keys m = case keys of
 envName : String -> String .
 envName k = k |> S.replace "-" "_" |> S.replace "." "_" |> S.toUpper.
 
-argLayer : List String -> M.Map String J.Value -> M.Map String J.Value .
+argLayer : List String -> M.SortedMap String J.Value -> M.SortedMap String J.Value .
 argLayer args m = argGo args m.
-argGo : (args : List String | measure args) -> M.Map String J.Value -> M.Map String J.Value .
+argGo : (args : List String | measure args) -> M.SortedMap String J.Value -> M.SortedMap String J.Value .
 argGo args m = case args of
     Nil -> m
   | a :: r ->

@@ -87,7 +87,7 @@ balance=Function "balance@h" [l,k,v,r] (cases (ref l)
 helpers=M.fromList [("balance@h",balance)]
 twinOf fn=walkerTwin space types hashes helpers (entry fn)
 
--- a trie walker (std/hashmap): tins i v t reads child i of a node, calls
+-- a trie walker (std/map): tins i v t reads child i of a node, calls
 -- itself on it and answers a copy of the node with that child replaced
 tip fs=e tree (Construct "Tip@h" fs)
 trieWalker name answerNode=Function name [i,v,t] (cases (ref t)

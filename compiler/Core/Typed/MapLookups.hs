@@ -1,7 +1,7 @@
 -- Lookups by a known comparator, on typed Core (the erased Reuse lookup
 -- twins before it; docs/2026-12-06-PIPELINE-STEP-6-MAP-LOOKUPS.md).
 --
--- std/map's walkers (getGo, getOrGo, memberGo) take the map's comparator
+-- std/sortedmap's walkers (getGo, getOrGo, memberGo) take the map's comparator
 -- as a parameter and call it at every node they pass, through the generic
 -- apply. A map's comparator is the one of the empty map it started from.
 -- The comparators an artifact's empty maps start from that are global
@@ -9,7 +9,7 @@
 -- Map.ints name and a global that `empty` is applied to (the empty maps
 -- the code asks for by name), then a global that `fromList` or
 -- `fromDistinctAscList` is applied to and a global in the comparator field
--- of a Map built outside std/map (an `empty` inlined, often from another
+-- of a Map built outside std/sortedmap (an `empty` inlined, often from another
 -- module's code). A saturated walker call whose comparator is a local c,
 -- with exactly one candidate g of c's type in the first rank that has one,
 -- becomes
@@ -43,13 +43,13 @@ import Data.Maybe (listToMaybe)
 import qualified Data.Map.Strict as M
 import qualified Data.Set as S
 
--- std/map, known by its definitions in the image: a module that defines
+-- std/sortedmap, known by its definitions in the image: a module that defines
 -- insGo and balance (or altGo), as the erased pass knew it
 stdMapHashes :: S.Set String -> S.Set String
 stdMapHashes names=S.fromList [h | n<-S.toList names,Just h<-[hashOf ["insGo"] n],
   S.member ("balance@"++h) names || S.member ("altGo@"++h) names]
 
--- the Map type of each std/map module: what its `empty` answers, from the
+-- the Map type of each std/sortedmap module: what its `empty` answers, from the
 -- first of the schemes that declares it
 mapTypesOf :: S.Set String -> [M.Map String Scheme] -> S.Set String
 mapTypesOf hashes schemes=S.fromList [t | h<-S.toList hashes,
@@ -61,18 +61,18 @@ mapTypesOf hashes schemes=S.fromList [t | h<-S.toList hashes,
       TC name->Just name
       _->Nothing
 
--- a definition of std/map itself, or a clone or worker made from one
+-- a definition of std/sortedmap itself, or a clone or worker made from one
 -- (`$typed.mono.getGo@h.1`): no lookup in it is rewritten
 ownedByMap :: S.Set String -> String -> Bool
 ownedByMap hashes name=any (\h->('@':h) `isInfixOf` name) (S.toList hashes)
 
--- a definition of std/map as written: its comparators are its parameters
+-- a definition of std/sortedmap as written: its comparators are its parameters
 originalOfMap :: S.Set String -> String -> Bool
 originalOfMap hashes name=case break (=='@') name of
   (base,'@':h)->S.member h hashes && not ("$" `isPrefixOf` base)
   _->False
 
--- Map.strings and Map.ints, values of std/map: a candidate's root
+-- Map.strings and Map.ints, values of std/sortedmap: a candidate's root
 mapValueName :: S.Set String -> String -> Bool
 mapValueName hashes n=maybe False (`S.member` hashes) (hashOf ["strings","ints"] n)
 

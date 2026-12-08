@@ -4,7 +4,7 @@
 # the map's comparator.  Maps built elsewhere with another comparator (a
 # reversed one, a captured one) must take the general walk and still find
 # their keys.
-Map = use "std/map".
+Map = use "std/sortedmap".
 Ord = use "std/order".
 List = use "std/list".
 O = use "std/option".
@@ -15,7 +15,7 @@ show o = case o of O.Some v -> "Some {v}" | O.None -> "None".
 bool : Bool -> String .
 bool b = if b then "yes" else "no".
 
-report : String -> Map.Map Int Int -> Unit .
+report : String -> Map.SortedMap Int Int -> Unit .
 report name m =
   _ = print "{name} get 10 {show (Map.get 10 m)} get 11 {show (Map.get 11 m)} get 999 {show (Map.get 999 m)}";
   _ = print "{name} getOr 12 {Map.getOr (0 - 1) 12 m} getOr 1001 {Map.getOr (0 - 1) 1001 m}";

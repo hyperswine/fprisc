@@ -1,7 +1,7 @@
 # the treemap workload on std/mutmap: 500k inserts, 500k lookups; the keyhash
 # folds the entries in ascending key order through MutMap.freeze, so the
 # output is the std/map version's
-Map = use "std/map".
+Map = use "std/sortedmap".
 MutMap = use "std/mutmap".
 O = use "std/option".
 Ord = use "std/order".

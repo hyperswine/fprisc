@@ -31,7 +31,7 @@
 # tick.  That loop is still here, for a machine that cannot start a watcher.)
 
 OS = use "os".
-M = use "map".
+M = use "sortedmap".
 Ord = use "order".
 A = use "actor".
 
@@ -84,7 +84,7 @@ tell : Int -> (people : List Int | measure people) -> Note -> Unit .
 tell me people note = case people of
     Nil -> Unit
   | who :: rest -> _ = A.sendSure me who note; tell me rest note.
-notify : Int -> (ready : List Int | measure ready) -> M.Map Int (List Int) -> M.Map Int (List Int) .
+notify : Int -> (ready : List Int | measure ready) -> M.SortedMap Int (List Int) -> M.SortedMap Int (List Int) .
 notify me ready owners = case ready of
     Nil -> owners
   | fd :: rest ->

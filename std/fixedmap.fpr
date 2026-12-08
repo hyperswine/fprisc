@@ -27,7 +27,7 @@
 O = use "option".
 Ord = use "order".
 L = use "list".
-M = use "map".
+M = use "sortedmap".
 
 # ---- making --------------------------------------------------------------------
 # room for exactly n String keys (n <= 0: none)
@@ -143,7 +143,7 @@ free : FixedMap k v -> Unit
 free m = fixedmapFree m.
 
 # the persistent, ordered Map of the same entries; the FixedMap is consumed
-freeze : (k -> k -> Ord.Ordering) -> FixedMap k v -> M.Map k v .
+freeze : (k -> k -> Ord.Ordering) -> FixedMap k v -> M.SortedMap k v .
 freeze cmp m =
   (es, m1) = sortedList cmp m;
   _ = fixedmapFree m1;

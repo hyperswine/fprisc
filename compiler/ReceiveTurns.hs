@@ -313,7 +313,7 @@ receiveTurns rawFloats loopRegions callRegionsOn receiveLoops persistentLoop con
           TC c -> c `elem` ["Int","Bool","Unit","I64","Word","F64","F32","I32","String"]
           TAp _ _ -> not (isRow t)
           _ -> False
-        isRow t = case spineT t of (TC c, _) -> c `notElem` ["List","Vector","Result","Option","Map"]; _ -> True
+        isRow t = case spineT t of (TC c, _) -> c `notElem` ["List","Vector","Result","Option","Map","SortedMap"]; _ -> True
         spineT = goT [] where goT as (TAp g a) = goT (a:as) g; goT as h = (h,as)
         vectorRead g as = case (g, as) of
           ("$vec.len", [_]) -> Just False

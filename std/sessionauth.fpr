@@ -5,7 +5,7 @@ deprecated "examples/printer-dashboard/sessionauth".
 # Ed25519 challenge/session policy. The native engine supplies only entropy and
 # signature verification. No private key is loaded by this service.
 J = use "std/json".
-M = use "std/map".
+M = use "std/sortedmap".
 L = use "std/list".
 S = use "std/string".
 O = use "std/option".

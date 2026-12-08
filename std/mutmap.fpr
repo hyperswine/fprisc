@@ -31,7 +31,7 @@
 O = use "option".
 Ord = use "order".
 L = use "list".
-M = use "map".
+M = use "sortedmap".
 
 # ---- making --------------------------------------------------------------------
 strings : Unit -> MutMap String v
@@ -144,12 +144,12 @@ free m = mutmapFree m.
 
 # the persistent, ordered Map of the same entries; the MutMap is consumed.
 # O(n log n): one sort (the runtime merge) and a balanced build.
-freeze : (k -> k -> Ord.Ordering) -> MutMap k v -> M.Map k v .
+freeze : (k -> k -> Ord.Ordering) -> MutMap k v -> M.SortedMap k v .
 freeze cmp m =
   (es, m1) = sortedList cmp m;
   _ = mutmapFree m1;
   M.fromDistinctAscList cmp es.
 
 # a MutMap of a Map's entries (the Map is untouched)
-thaw : M.Map k v -> MutMap k v -> MutMap k v .
+thaw : M.SortedMap k v -> MutMap k v -> MutMap k v .
 thaw src m = insertAll (M.entries src) (mutmapReserve (M.size src) m).

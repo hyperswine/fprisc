@@ -198,9 +198,9 @@ caseKnownLinked p=do
       Just c->(\x->(x,True)) <$> artifact (artifactId a) (artifactExports a) (artifactElided a) c) (M.elems (linkedArtifacts p))
   if any snd stepped then linkArtifacts (map fst stepped) else pure p
 
--- Lookups by a known comparator (Core.Typed.MapLookups). std/map is known
+-- Lookups by a known comparator (Core.Typed.MapLookups). std/sortedmap is known
 -- by its definitions in the image. Each artifact's candidates are read
--- from its own code (std/map's own definitions aside), as the erased pass
+-- from its own code (std/sortedmap's own definitions aside), as the erased pass
 -- read each unit's: the maps an artifact builds are the ones its lookups
 -- most likely see. The number of calls that got the test.
 mapLookupsLinked :: LinkedProgram -> Either String (LinkedProgram,Int)
@@ -368,7 +368,7 @@ ownedListsLinked p=do
     output<-linkArtifacts (M.elems artifacts)
     pure (output,notes)
 
--- Owned maps: std/map threaded from an empty map through a loop is written
+-- Owned maps: std/sortedmap threaded from an empty map through a loop is written
 -- in place by twins of the loop and of the walkers it calls.
 ownedMapsLinked :: LinkedProgram -> Either String (LinkedProgram,[String])
 ownedMapsLinked p=do

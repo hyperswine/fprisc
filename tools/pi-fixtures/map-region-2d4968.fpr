@@ -1,5 +1,5 @@
 unsafe base.
-Map = use "std/map".
+Map = use "std/sortedmap".
 Meters = Type (Meters Int).
 Carrier.payload : Int -> Int .
 Carrier.valid : Int -> Int .

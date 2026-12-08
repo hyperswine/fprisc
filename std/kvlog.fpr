@@ -49,7 +49,7 @@
 # when the platter has it), multi-process use.
 
 J = use "json".
-M = use "map".
+M = use "sortedmap".
 O = use "option".
 S = use "string".
 F = use "file".
@@ -156,11 +156,11 @@ historyGo key recs acc = case recs of
   | (t, k, v) :: r -> if k == key then historyGo key r ((t, v) :: acc) else historyGo key r acc.
 
 # the store as it stood at `time` (seconds): replay, stopping there
-at : Int -> String -> Result (M.Map String J.Value) String .
+at : Int -> String -> Result (M.SortedMap String J.Value) String .
 at time path = case records path of
     Err why -> Err why
   | Ok (recs, _) -> Ok (replayGo time recs (M.empty S.compare)).
-replayGo : Int -> (recs : List (Int, String, J.Value) | measure recs) -> M.Map String J.Value -> M.Map String J.Value .
+replayGo : Int -> (recs : List (Int, String, J.Value) | measure recs) -> M.SortedMap String J.Value -> M.SortedMap String J.Value .
 replayGo time recs m = case recs of
     Nil -> m
   | (t, k, v) :: r -> if time > 0 and t > time then m else replayGo time r (M.insert k v m).
@@ -180,7 +180,7 @@ encodeRec fmt e t k v = case fmt of
 # the actor's state: the path; the working set; the format the file is in, and
 # the one compaction writes; the encoder continuing the file; the file it
 # appends to (std/logfile); why writes stopped ("" while they have not)
-St = Type (St String (M.Map String J.Value) Format Format W.Enc LF.Sink String).
+St = Type (St String (M.SortedMap String J.Value) Format Format W.Enc LF.Sink String).
 
 # replays the file, then serves it; a new file starts as JSON lines
 open : String -> Result KvLog String .
@@ -216,11 +216,11 @@ existing want path recs bad fmt d size =
 
 # the descriptor is opened by the first write (`ready`), as the old per-put
 # append did: a log whose directory is missing opens, and its put says why not
-start : String -> M.Map String J.Value -> Format -> Format -> W.Enc -> Result KvLog String .
+start : String -> M.SortedMap String J.Value -> Format -> Format -> W.Enc -> Result KvLog String .
 start path m fmt want e = Ok (KvLog (spawn (fn self -> serveLog self (St path m fmt want e (LF.sink path 0) "") "")) path).
 # an existing file of `size` bytes this store has read: the first write opens it
 # and checks it is still that file
-startAt : String -> M.Map String J.Value -> Format -> Format -> W.Enc -> Int -> Result KvLog String .
+startAt : String -> M.SortedMap String J.Value -> Format -> Format -> W.Enc -> Int -> Result KvLog String .
 startAt path m fmt want e size = Ok (KvLog (spawn (fn self -> serveLog self (St path m fmt want e (LF.sink path size) "") "")) path).
 
 # the loop: take what is waiting, write each run of puts once, answer.  `lost`
@@ -337,7 +337,7 @@ wrote self st items e2 bytes = case st of St path m fmt want e sk dead -> (case 
 postedIn : List (Int, String, J.Value) -> String -> String .
 postedIn items why = if L.any (fn it -> case it of (rt, _, _) -> rt == 0) items then why else "".
 
-insertAll : (items : List (Int, String, J.Value) | measure items) -> M.Map String J.Value -> M.Map String J.Value .
+insertAll : (items : List (Int, String, J.Value) | measure items) -> M.SortedMap String J.Value -> M.SortedMap String J.Value .
 insertAll items m = case items of
     Nil -> m
   | (_, k, v) :: r -> insertAll r (M.insert k v m).
@@ -375,11 +375,11 @@ serialiseGo fmt e recs acc = case recs of
   | (t, k, v) :: r -> (case encodeRec fmt e t k v of (b, e2) -> serialiseGo fmt e2 r (b :: acc)).
 
 # key -> the position of its last record
-lastIndex : (recs : List (Int, String, J.Value) | measure recs) -> Int -> M.Map String Int -> M.Map String Int .
+lastIndex : (recs : List (Int, String, J.Value) | measure recs) -> Int -> M.SortedMap String Int -> M.SortedMap String Int .
 lastIndex recs i m = case recs of Nil -> m | (_, k, _) :: r -> lastIndex r (i + 1) (M.insert k i m).
 
 # the records to keep, in their original order
-keepGo : (recs : List (Int, String, J.Value) | measure recs) -> Int -> List String -> M.Map String Int -> List (Int, String, J.Value) -> List (Int, String, J.Value) .
+keepGo : (recs : List (Int, String, J.Value) | measure recs) -> Int -> List String -> M.SortedMap String Int -> List (Int, String, J.Value) -> List (Int, String, J.Value) .
 keepGo recs i keepAll latest acc = case recs of
     Nil -> L.reverse acc
   | (t, k, v) :: r ->

@@ -37,7 +37,7 @@
 # last, because pages come greatest key first.
 
 A = use "actor".
-M = use "map".
+M = use "sortedmap".
 O = use "option".
 J = use "json".
 F = use "file".
@@ -162,7 +162,7 @@ total counts = M.fold (fn acc k n -> acc + n) 0 counts.
 
 # which shards hold [skip, skip + take) of the collection, greatest key first:
 # shards are walked from the highest index down, each counting its entries
-plan : M.Map Int Int -> (counts : List (Int, Int) | measure counts) -> Int -> Int -> List (Int, Int, Int) -> List (Int, Int, Int) .
+plan : M.SortedMap Int Int -> (counts : List (Int, Int) | measure counts) -> Int -> Int -> List (Int, Int, Int) -> List (Int, Int, Int) .
 plan shards counts skip take acc = if take <= 0 then L.reverse acc
   else (case counts of
       Nil -> L.reverse acc
@@ -336,7 +336,7 @@ loadFrames cfg bytes = case W.frames bytes of
     Err _ -> (M.empty Ord.int, 0, Lines, W.decoder Unit, 0)
   | Ok (W.Stream level fs bad) -> (case framesGo cfg fs (W.decoder Unit) (M.empty Ord.int) of
       (m, d) -> (m, L.length fs, formatOf level, d, strlen bytes - bad)).
-framesGo : { dir : String, span : Int, key : a -> Int, codec : { enc : List a -> Wire, dec : Wire -> Result (List a) String | r } | q } -> (fs : List String | measure fs) -> W.Dec -> M.Map Int a -> (M.Map Int a, W.Dec) .
+framesGo : { dir : String, span : Int, key : a -> Int, codec : { enc : List a -> Wire, dec : Wire -> Result (List a) String | r } | q } -> (fs : List String | measure fs) -> W.Dec -> M.SortedMap Int a -> (M.SortedMap Int a, W.Dec) .
 framesGo cfg fs d m = case fs of
     Nil -> (m, d)
   | p :: r -> (case W.getInt p 0 of

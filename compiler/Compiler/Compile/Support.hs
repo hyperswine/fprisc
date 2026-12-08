@@ -265,13 +265,13 @@ privilegedBuiltins :: [Name]
 privilegedBuiltins = ["nodeGet", "nodeWith", "nodeSet"]
 
 privilegedBuiltinModules :: [FilePath]
-privilegedBuiltinModules = ["std" </> "hashmap.fpr"]
+privilegedBuiltinModules = ["std" </> "map.fpr"]
 
 canonicalPathOr :: FilePath -> IO FilePath
 canonicalPathOr p = either (const p) id <$> (try (canonicalizePath p) :: IO (Either SomeException FilePath))
 
 -- FPR_HOME only (not FPR_PATH): a search-path root cannot supply its own
--- std/hashmap.fpr and inherit the privilege.
+-- std/map.fpr and inherit the privilege.
 privilegedModulePaths :: IO (S.Set FilePath)
 privilegedModulePaths = do
   h <- fprHome

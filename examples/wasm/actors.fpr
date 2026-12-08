@@ -17,7 +17,7 @@
 # the rounds when every guest has, and neither is a count a measure can see.
 
 List = use "std/list".
-Map = use "std/map".
+Map = use "std/sortedmap".
 O = use "std/option".
 String = use "std/string".
 V = use "wasmvm".
@@ -40,9 +40,9 @@ showRes (FileCap rights path) = "FileCap {rightsName rights} {quoted path}".
 
 # grants: decisions already made, by showRes.  files: contents by path.
 # policy: what the user would answer to a prompt.
-World = { grants : Map.Map String Bool, files : Map.Map String String, policy : Resource -> Bool }.
+World = { grants : Map.SortedMap String Bool, files : Map.SortedMap String String, policy : Resource -> Bool }.
 
-strOrder = (case Map.strings of Map.Map cmp _ _ -> cmp).
+strOrder = (case Map.strings of Map.SortedMap cmp _ _ -> cmp).
 mkWorld files policy = {grants = Map.strings, files = Map.fromList strOrder files, policy = policy}.
 
 FdEntry = Type (FdStdout | FdFile String Int).
@@ -52,7 +52,7 @@ Status = Type (
   | WaitPerm Resource String (List V.Val) V.VM   # suspended, awaiting the user
   | Dead String).
 
-Actor = { name : String, status : Status, fds : Map.Map Int FdEntry, nextFd : Int }.
+Actor = { name : String, status : Status, fds : Map.SortedMap Int FdEntry, nextFd : Int }.
 
 entering (Ok vm) = Runnable vm.
 entering (Err why) = Dead "bad entry: {why}".
