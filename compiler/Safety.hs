@@ -188,7 +188,6 @@ approvedLibraries =
     "std/mjpeg.fpr",
     "std/money.fpr",
     "std/mqtt.fpr",
-    "std/mutmap.fpr",
     "std/ownedtransport.fpr",
     "std/mvu.fpr",
     "std/option.fpr",

@@ -11,7 +11,7 @@
 --
 -- rebuilds the list (and walks it) for every step.  Nothing but the fold holds
 -- the list while it is built, so the same entries are kept in std/keyedlist's
--- linear table (a MutMap from key to element, plus the keys' order) and turned
+-- linear table (a MapLin from key to element, plus the keys' order) and turned
 -- back into the list once, at the end (docs/2026-11-18-KEYED-LIST-FOLDS.md).
 -- The list is either the accumulator itself or one field F of a record
 -- accumulator; in the record case every root function the step hands the
@@ -51,7 +51,7 @@
 -- The key's type decides the table: the step is wrapped in the special form
 -- `fprKeyedFold# ORIGINAL (fn table -> REWRITTEN)`, which inference types as
 -- both and resolves by the key type: Int and String keep the rewritten fold
--- with an Int or String MutMap; any other key type keeps the original.
+-- with an Int or String MapLin; any other key type keeps the original.
 -- FPR_NO_KEYED_LIST_FOLD=1 turns the rewrite off.
 module Frontend.KeyedListFold (keyedListFolds, keyedFoldMarker, keyedListAlias,
   walkM, spineP, unmark, substitute, universe, patVars, modulePath, mentions, isVar, trivial) where

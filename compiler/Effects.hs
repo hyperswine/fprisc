@@ -1501,7 +1501,7 @@ linearCoeffectErrors tops =
     | TCoeffect c t <- tops, Just h <- [linearHead t]
   ]
   where
-    linear = S.fromList (["Vector", "Handle", "MutMap", "FixedMap"] ++ [n | TType n True _ _ <- tops])
+    linear = S.fromList (["Vector", "Handle", "MapLin", "FixedMap"] ++ [n | TType n True _ _ <- tops])
     linearHead = \case
       TCon n _ | S.member n linear -> Just n
       _ -> Nothing

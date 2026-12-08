@@ -278,8 +278,8 @@ resolveSites prof sigs env = do
                     pure (OpPrim op)
       else if op == "keyedfold!"
         then pure $ case t of
-          TC "Int" -> OpPrim "mutmapInts"
-          TC "String" -> OpPrim "mutmapStrings"
+          TC "Int" -> OpPrim "mapLinInts"
+          TC "String" -> OpPrim "mapLinStrings"
           _ -> OpPrim ""
       else if op == "str!"
         then case t of

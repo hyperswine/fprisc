@@ -205,7 +205,7 @@ compileWithReport opts0 accepted report = do
   when (not checkOnly && nEvals == 0 && not (oPlugin opts) && not (oLib opts) && not (any isMain rootTops0)) $ do
     hPutStrLn stderr ("error: " ++ inp ++ " has no `main` (a program starts at main; a library unit is built with --module)")
     exitFailure
-  -- an ordered Map built by a fold is built in a MutMap and frozen once
+  -- an ordered Map built by a fold is built in a MapLin and frozen once
   -- (Frontend/OwnedMapFold.hs; FPR_NO_OWNED_MAP_FOLD=1 turns it off)
   let rootRewrites = not solView && not (oBuiltin opts) && not (oLib opts)
       ownedFolds = Options.cgOwnedMapFold codegen && rootRewrites

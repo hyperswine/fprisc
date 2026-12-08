@@ -286,14 +286,14 @@ inferERaw ctx e0 = case e0 of
     pure (tStr, SStrI segs')
   -- the keyed-list fold (Frontend/KeyedListFold.hs): the fold as written and
   -- the fold rewritten onto a table are both typed, the rewritten one as a
-  -- function of a MutMap keyed by the list's key; the site picks the table's
+  -- function of a MapLin keyed by the list's key; the site picks the table's
   -- kind once the key type is solved (Int, String), or the fold as written
   SApp (SApp (SVar "fprKeyedFold#") orig) fast -> do
     (to, o') <- inferE ctx orig
     (tf, f') <- inferE ctx fast
     k <- freshT
     v <- freshT
-    unify "keyed-list fold" tf (TFn (tMutMap k v) to)
+    unify "keyed-list fold" tf (TFn (tMapLin k v) to)
     site <- newSite "keyedfold!" k
     pure (to, SApp (SApp (SVar (markerPrefix ++ show site ++ "#keyedfold")) o') f')
   SApp (SVar h) arg | h `elem` ["str", "print"] -> do

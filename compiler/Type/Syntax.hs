@@ -5,7 +5,7 @@
 -- contracts, with no source syntax. Existing Show output is diagnostic ABI.
 module Type.Syntax
   (Type(..), Row(..), Scheme(..), tcon, tInt, tStr, tBool, tUnit,
-   tF64, tF32, tI64, tI32, tList, tVector, tMutMap, tFixedMap, mentionsFloat,
+   tF64, tF32, tI64, tI32, tList, tVector, tMapLin, tFixedMap, mentionsFloat,
   Calling, calling, callingArguments, callingResult, callingArity
 ) where
 import Data.List (foldl')
@@ -73,9 +73,9 @@ tList a = TAp (TC "List") a
 tVector :: Type -> Type
 tVector a = TAp (TC "Vector") a
 
--- the linear hash table (core/prelude.fpr `MutMap 1 k v`, std/mutmap.fpr)
-tMutMap :: Type -> Type -> Type
-tMutMap k v = TAp (TAp (TC "MutMap") k) v
+-- the linear hash table (core/prelude.fpr `MapLin 1 k v`, std/map.fpr `Map 1`)
+tMapLin :: Type -> Type -> Type
+tMapLin k v = TAp (TAp (TC "MapLin") k) v
 
 -- the fixed-capacity linear hash table (core/prelude.fpr `FixedMap 1 k v`, std/fixedmap.fpr)
 tFixedMap :: Type -> Type -> Type

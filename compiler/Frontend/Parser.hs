@@ -1408,7 +1408,10 @@ shapeAlias = do
 
 otherAlias :: P STop
 otherAlias = do
-  a <- upperName
+  a0 <- upperName
+  -- `Map 1 = MapLin.`: a name's linear form as an alias (Frontend.LinearForms)
+  lin <- isJust <$> optional (try (lexeme (char '1' <* notFollowedBy (satisfy identChar))))
+  let a = if lin then linearName a0 else a0
   eqSign
   b <- qualTarget
   dotTerm

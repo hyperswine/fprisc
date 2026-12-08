@@ -71,7 +71,7 @@ data Value
   | VData !Int !Int [Value]
   | VPap String [Value] !Int -- global or HAL symbol, collected args, remaining
   | VVec (IORef VecStore) -- the linear SoA vector
-  | VMutMap (IORef MutMapStore) -- the linear hash table (Sol.MutMap; native: runtime/vec.c)
+  | VMapLin (IORef MapLinStore) -- the linear hash table (Sol.MapLin; native: runtime/vec.c)
   | VDeferred Unique DeferredRef -- opaque transaction-local result reference
   | VLater Unique Int -- the result of `Defer.run`: work that runs after the statement commits (Sol.VM)
   | VMod FilePath String -- content-addressed file module: path + AST hash
@@ -205,7 +205,7 @@ render (VPap g _ n) = "<fn " ++ g ++ "/" ++ show n ++ ">"
 render (VDeferred _ _) = "<deferred>"
 render (VLater _ _) = "<deferred>"
 render (VVec _) = "<vector>"
-render (VMutMap _) = "<mutmap>"
+render (VMapLin _) = "<map 1>"
 render (VMod p h) = "<module " ++ p ++ "#" ++ take 8 h ++ "...>"
 
 -- ---- the SoA store ----------------------------------------------------------
@@ -297,18 +297,18 @@ data VecRep
   | RSoA !Int [ColKind] -- element tid, per-field kinds
   deriving (Eq)
 
--- std/mutmap's table in the sketch tier: the SAME open addressing as the
+-- std/map's Map 1 table in the sketch tier: the SAME open addressing as the
 -- native runtime (linear probing over a power-of-two slot count, at most
 -- 3/4 full, backward-shift removal, growth by doubling), slot by slot, so
 -- fold and toList visit entries in the order a 64-bit native build does.
 -- Slots are a sparse IntMap: slot -> (stored hash, key, value).
-data MutMapStore = MutMapStore
+data MapLinStore = MapLinStore
   { mmStrKeys :: !Bool,
     mmCap :: !Int,
     mmCount :: !Int,
     mmSlots :: !(IM.IntMap (Word64, Value, Value)),
     -- a FixedMap's entry limit (std/fixedmap): never grows, refuses a new
-    -- key once it holds this many; Nothing for a growable MutMap
+    -- key once it holds this many; Nothing for a growable MapLin
     mmLimit :: !(Maybe Int)
   }
 

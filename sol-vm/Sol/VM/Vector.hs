@@ -2,7 +2,7 @@
 {-# OPTIONS_GHC -Wno-missing-export-lists #-}
 
 -- Sol.VM.Vector — JIT/GPU recursion schemes, vector builtins, matmul,
--- list sort, and MutMap/FixedMap dispatch for the Sol VM.
+-- list sort, and MapLin/FixedMap dispatch for the Sol VM.
 
 module Sol.VM.Vector where
 
@@ -25,7 +25,7 @@ import Sol.HandJIT
 import Sol.JitIR (fuelOverflow, fuelPoison, fuelTrap)
 import Sol.Lang (Name)
 import qualified Sol.Lang as Lang
-import qualified Sol.MutMap as MM
+import qualified Sol.MapLin as MM
 import Sol.Val
 import System.Environment (lookupEnv)
 import System.IO.Unsafe (unsafePerformIO)
@@ -42,11 +42,11 @@ data VecHooks = VecHooks
     vhFuelQuantum :: Int
   }
 
--- the FixedMap engine's reads, in-place writes and removals are MutMap's own
+-- the FixedMap engine's reads, in-place writes and removals are MapLin's own
 fixedShared :: Name -> Maybe Name
 fixedShared g = case g of
   _ | g `elem` ["fixedmapSlot", "fixedmapValueAt", "fixedmapSetAt", "fixedmapRemoveAt", "fixedmapRemove", "fixedmapSize", "fixedmapFold", "fixedmapToList", "fixedmapFree"] ->
-        Just ("mutmap" ++ drop (length ("fixedmap" :: String)) g)
+        Just ("mapLin" ++ drop (length ("fixedmap" :: String)) g)
   _ -> Nothing
 
 -- ---- typed marshalling for the JIT boundary --------------------------------
@@ -362,40 +362,45 @@ vecCallWith vh name args = case (name, args) of
         sortRuns runs = pairs runs >>= sortRuns
     sorted <- sortRuns (map (: []) (items xs))
     pure (foldr (\x acc -> VData listT 1 [x, acc]) (VData listT 0 []) sorted)
-  -- std/mutmap's engine (Sol.MutMap; native: runtime/vec.c)
-  ("mutmapStrings", [VInt n]) -> MM.newMutMap True n
-  ("mutmapInts", [VInt n]) -> MM.newMutMap False n
-  ("mutmapReserve", [VInt n, m@(VMutMap r)]) -> MM.mmReserve n r >> pure m
-  ("mutmapInsert", [k, v, m@(VMutMap r)]) -> MM.mmInsert k v r >> pure m
-  ("mutmapInsertWith", [f, k, v, m@(VMutMap r)]) ->
+  -- std/map's trie node by field number (native: runtime/prims.inc); nodeSet
+  -- answers a copy here, which is what an owned node's in-place store means
+  ("nodeGet", [VInt i, VData _ _ fs]) | i >= 0, fromIntegral i < length fs -> pure (fs !! fromIntegral i)
+  ("nodeWith", [_, VInt i, VData t c fs, v]) | i >= 0, fromIntegral i < length fs -> pure (VData t c (take (fromIntegral i) fs ++ v : drop (fromIntegral i + 1) fs))
+  ("nodeSet", [VInt i, VData t c fs, v]) | i >= 0, fromIntegral i < length fs -> pure (VData t c (take (fromIntegral i) fs ++ v : drop (fromIntegral i + 1) fs))
+  -- std/map's Map 1 engine (Sol.MapLin; native: runtime/vec.c)
+  ("mapLinStrings", [VInt n]) -> MM.newMapLin True n
+  ("mapLinInts", [VInt n]) -> MM.newMapLin False n
+  ("mapLinReserve", [VInt n, m@(VMapLin r)]) -> MM.mmReserve n r >> pure m
+  ("mapLinInsert", [k, v, m@(VMapLin r)]) -> MM.mmInsert k v r >> pure m
+  ("mapLinInsertWith", [f, k, v, m@(VMapLin r)]) ->
     MM.mmInsertWith (\old new -> vhApply vh f old >>= \g -> vhApply vh g new) k v r >> pure m
-  ("mutmapSlot", [k, m@(VMutMap r)]) -> do i <- MM.mmSlot k r; pure (VData 4 0 [VInt i, m])
-  ("mutmapValueAt", [VInt i, m@(VMutMap r)]) -> do v <- MM.mmValueAt i r; pure (VData 4 0 [v, m])
-  ("mutmapSetAt", [VInt i, v, m@(VMutMap r)]) -> MM.mmSetAt i v r >> pure m
-  ("mutmapRemoveAt", [VInt i, m@(VMutMap r)]) -> MM.mmRemoveAt i r >> pure m
-  ("mutmapRemove", [k, m@(VMutMap r)]) -> MM.mmRemove k r >> pure m
-  ("mutmapSize", [m@(VMutMap r)]) -> do n <- MM.mmSize r; pure (VData 4 0 [VInt n, m])
-  ("mutmapCapacity", [m@(VMutMap r)]) -> do n <- MM.mmCapacity r; pure (VData 4 0 [VInt n, m])
-  ("mutmapFold", [f, z, m@(VMutMap r)]) -> do
+  ("mapLinSlot", [k, m@(VMapLin r)]) -> do i <- MM.mmSlot k r; pure (VData 4 0 [VInt i, m])
+  ("mapLinValueAt", [VInt i, m@(VMapLin r)]) -> do v <- MM.mmValueAt i r; pure (VData 4 0 [v, m])
+  ("mapLinSetAt", [VInt i, v, m@(VMapLin r)]) -> MM.mmSetAt i v r >> pure m
+  ("mapLinRemoveAt", [VInt i, m@(VMapLin r)]) -> MM.mmRemoveAt i r >> pure m
+  ("mapLinRemove", [k, m@(VMapLin r)]) -> MM.mmRemove k r >> pure m
+  ("mapLinSize", [m@(VMapLin r)]) -> do n <- MM.mmSize r; pure (VData 4 0 [VInt n, m])
+  ("mapLinCapacity", [m@(VMapLin r)]) -> do n <- MM.mmCapacity r; pure (VData 4 0 [VInt n, m])
+  ("mapLinFold", [f, z, m@(VMapLin r)]) -> do
     es <- MM.mmEntries r
     let step acc (k, v) = vhApply vh f acc >>= \g -> vhApply vh g k >>= \h -> vhApply vh h v
         go acc [] = pure acc
         go acc (e : rest) = step acc e >>= \acc' -> go acc' rest
     out <- go z es
     pure (VData 4 0 [out, m])
-  ("mutmapToList", [m@(VMutMap r)]) -> do
+  ("mapLinToList", [m@(VMapLin r)]) -> do
     es <- MM.mmEntries r
     pure (VData 4 0 [foldr (\(k, v) acc -> VData listT 1 [VData 4 0 [k, v], acc]) (VData listT 0 []) es, m])
-  ("mutmapFree", [VMutMap _]) -> pure vUnit
-  -- std/fixedmap's engine: the same table with an entry limit (Sol.MutMap)
+  ("mapLinFree", [VMapLin _]) -> pure vUnit
+  -- std/fixedmap's engine: the same table with an entry limit (Sol.MapLin)
   ("fixedmapStrings", [VInt n]) -> MM.newFixedMap True n
   ("fixedmapInts", [VInt n]) -> MM.newFixedMap False n
-  ("fixedmapInsert", [k, v, m@(VMutMap r)]) -> do ok <- MM.fmInsert k v r; pure (VData 4 0 [VInt (if ok then 1 else 0), m])
-  ("fixedmapInsertWith", [f, k, v, m@(VMutMap r)]) -> do
+  ("fixedmapInsert", [k, v, m@(VMapLin r)]) -> do ok <- MM.fmInsert k v r; pure (VData 4 0 [VInt (if ok then 1 else 0), m])
+  ("fixedmapInsertWith", [f, k, v, m@(VMapLin r)]) -> do
     ok <- MM.fmInsertWith (\old new -> vhApply vh f old >>= \g -> vhApply vh g new) k v r
     pure (VData 4 0 [VInt (if ok then 1 else 0), m])
-  ("fixedmapCapacity", [m@(VMutMap r)]) -> do n <- MM.fmCapacity r; pure (VData 4 0 [VInt n, m])
-  ("fixedmapGrowable", [m@(VMutMap r)]) -> MM.fmGrowable r >> pure m
+  ("fixedmapCapacity", [m@(VMapLin r)]) -> do n <- MM.fmCapacity r; pure (VData 4 0 [VInt n, m])
+  ("fixedmapGrowable", [m@(VMapLin r)]) -> MM.fmGrowable r >> pure m
   (g, as) | Just g' <- fixedShared g -> vecCallWith vh g' as
   ("Vector.map", [f, VVec r]) -> vecSchemeWith vh "vecmap" f Nothing r
   ("Vector.filter", [f, VVec r]) -> vecSchemeWith vh "vecfilter" f Nothing r

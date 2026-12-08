@@ -1,12 +1,12 @@
 {-# LANGUAGE BangPatterns #-}
--- | std/mutmap's engine in the sketch tier (the native one is runtime/vec.c,
--- the MutMap section; docs/2026-11-10-MUTMAP.md).  The hashes are the
+-- | std/map's Map 1 engine in the sketch tier (the native one is runtime/vec.c,
+-- the MapLin section; docs/2026-11-10-MUTMAP.md).  The hashes are the
 -- native 64-bit ones bit for bit (Strings hashed as their UTF-8 bytes), and
 -- the table is the same linear-probing table, so slot order agrees with a
 -- 64-bit native build.  The map is linear, so the IORef is never shared.
-module Sol.MutMap
+module Sol.MapLin
   ( intHash64, bytesHash64, strHashV, intHashV,
-    newMutMap, mmReserve, mmInsert, mmInsertWith, mmSlot, mmValueAt, mmSetAt,
+    newMapLin, mmReserve, mmInsert, mmInsertWith, mmSlot, mmValueAt, mmSetAt,
     mmRemoveAt, mmRemove, mmSize, mmCapacity, mmEntries,
     newFixedMap, fmInsert, fmInsertWith, fmCapacity, fmGrowable
   ) where
@@ -64,14 +64,14 @@ strHashV s = VInt (toInteger (bytesHash64 (BSU.fromString s) `shiftR` 2))
 intHashV :: Integer -> Value
 intHashV k = VInt (toInteger (intHash64 (fromInteger k) `shiftR` 2))
 
-keyHash :: MutMapStore -> Value -> IO Word64
+keyHash :: MapLinStore -> Value -> IO Word64
 keyHash st k
   | mmStrKeys st = case k of
       VStr s -> pure (bytesHash64 (BSU.fromString s) .|. top)
-      _ -> vmFail "MutMap: a String-keyed map got a non-String key"
+      _ -> vmFail "Map 1: a String-keyed map got a non-String key"
   | otherwise = case k of
       VInt i -> pure (intHash64 (fromInteger i) .|. top)
-      _ -> vmFail "MutMap: an Int-keyed map got a non-Int key"
+      _ -> vmFail "Map 1: an Int-keyed map got a non-Int key"
 
 keyEq :: Value -> Value -> Bool
 keyEq (VInt a) (VInt b) = a == b
@@ -87,11 +87,11 @@ minCap = 8
 capFor :: Int -> Int
 capFor n = go minCap where go c = if c - c `div` 4 >= n then c else go (c * 2)
 
-newMutMap :: Bool -> Integer -> IO Value
-newMutMap strKeys n = VMutMap <$> newIORef (MutMapStore strKeys (if n > 0 then capFor (fromInteger n) else 0) 0 IM.empty Nothing)
+newMapLin :: Bool -> Integer -> IO Value
+newMapLin strKeys n = VMapLin <$> newIORef (MapLinStore strKeys (if n > 0 then capFor (fromInteger n) else 0) 0 IM.empty Nothing)
 
 -- (the slot holding k, or Nothing; the first empty slot of the probe)
-find :: MutMapStore -> Value -> Word64 -> (Maybe Int, Maybe Int)
+find :: MapLinStore -> Value -> Word64 -> (Maybe Int, Maybe Int)
 find st k h
   | cap == 0 = (Nothing, Nothing)
   | otherwise = go (fromIntegral (h .&. fromIntegral (cap - 1))) 0
@@ -109,25 +109,25 @@ firstEmpty :: Int -> IM.IntMap a -> Word64 -> Int
 firstEmpty cap slots h = go (fromIntegral (h .&. fromIntegral (cap - 1)))
   where go i = if IM.member i slots then go ((i + 1) `mod` cap) else i
 
-rehash :: Int -> MutMapStore -> MutMapStore
+rehash :: Int -> MapLinStore -> MapLinStore
 rehash ncap st = st {mmCap = ncap, mmSlots = foldl place IM.empty (IM.elems (mmSlots st))}
   where place acc e@(h, _, _) = IM.insert (firstEmpty ncap acc h) e acc
 
 -- a growing operation never takes a FixedMap (vec.c's gchk: the backstop for
 -- the rebinding type-check gap)
-growable :: IORef MutMapStore -> IO ()
+growable :: IORef MapLinStore -> IO ()
 growable r = do
   st <- readIORef r
   case mmLimit st of
     Nothing -> pure ()
-    Just _ -> vmFail "MutMap: a growing operation got a FixedMap (a type error the checker missed)"
+    Just _ -> vmFail "Map 1: a growing operation got a FixedMap (a type error the checker missed)"
 
-mmReserve :: Integer -> IORef MutMapStore -> IO ()
+mmReserve :: Integer -> IORef MapLinStore -> IO ()
 mmReserve n r
   | n <= 0 = growable r
   | otherwise = growable r >> modifyIORef' r (\st -> let c = capFor (fromInteger n) in if c > mmCap st then rehash c st else st)
 
-placeNew :: MutMapStore -> Value -> Word64 -> Value -> Maybe Int -> MutMapStore
+placeNew :: MapLinStore -> Value -> Word64 -> Value -> Maybe Int -> MapLinStore
 placeNew st0 k h v empty =
   let cap = mmCap st0
       grow = cap == 0 || mmCount st0 + 1 > cap - cap `div` 4 || empty == Nothing
@@ -137,7 +137,7 @@ placeNew st0 k h v empty =
         _ -> firstEmpty (mmCap st) (mmSlots st) h
    in st {mmCount = mmCount st + 1, mmSlots = IM.insert slot (h, k, v) (mmSlots st)}
 
-mmInsert :: Value -> Value -> IORef MutMapStore -> IO ()
+mmInsert :: Value -> Value -> IORef MapLinStore -> IO ()
 mmInsert k v r = do
   growable r
   st <- readIORef r
@@ -146,7 +146,7 @@ mmInsert k v r = do
     (Just i, _) -> st {mmSlots = IM.adjust (\(h', k', _) -> (h', k', v)) i (mmSlots st)}
     (Nothing, e) -> placeNew st k h v e
 
-mmInsertWith :: (Value -> Value -> IO Value) -> Value -> Value -> IORef MutMapStore -> IO ()
+mmInsertWith :: (Value -> Value -> IO Value) -> Value -> Value -> IORef MapLinStore -> IO ()
 mmInsertWith f k v r = do
   growable r
   st <- readIORef r
@@ -158,31 +158,31 @@ mmInsertWith f k v r = do
       writeIORef r $! st {mmSlots = IM.insert i (h', k', new) (mmSlots st)}
     (Nothing, e) -> writeIORef r $! placeNew st k h v e
 
-mmSlot :: Value -> IORef MutMapStore -> IO Integer
+mmSlot :: Value -> IORef MapLinStore -> IO Integer
 mmSlot k r = do
   st <- readIORef r
   h <- keyHash st k
   pure (maybe (-1) toInteger (fst (find st k h)))
 
-occupied :: MutMapStore -> Integer -> IO (Word64, Value, Value)
+occupied :: MapLinStore -> Integer -> IO (Word64, Value, Value)
 occupied st i = case IM.lookup (fromInteger i) (mmSlots st) of
   Just e | i >= 0 && i < toInteger (mmCap st) -> pure e
-  _ -> vmFail "MutMap: not an occupied slot"
+  _ -> vmFail "Map 1: not an occupied slot"
 
-mmValueAt :: Integer -> IORef MutMapStore -> IO Value
+mmValueAt :: Integer -> IORef MapLinStore -> IO Value
 mmValueAt i r = do
   st <- readIORef r
   (_, _, v) <- occupied st i
   pure v
 
-mmSetAt :: Integer -> Value -> IORef MutMapStore -> IO ()
+mmSetAt :: Integer -> Value -> IORef MapLinStore -> IO ()
 mmSetAt i v r = do
   st <- readIORef r
   (h, k, _) <- occupied st i
   writeIORef r $! st {mmSlots = IM.insert (fromInteger i) (h, k, v) (mmSlots st)}
 
 -- backward shift, as vec.c mm_delete
-delete :: Int -> MutMapStore -> MutMapStore
+delete :: Int -> MapLinStore -> MapLinStore
 delete i0 st = st {mmCount = mmCount st - 1, mmSlots = go i0 i0 (mmSlots st)}
   where
     cap = mmCap st
@@ -196,13 +196,13 @@ delete i0 st = st {mmCount = mmCount st - 1, mmSlots = go i0 i0 (mmSlots st)}
                   inside = if i <= j' then home > i && home <= j' else home > i || home <= j'
                in if inside then go i j' slots else go j' j' (IM.insert i e slots)
 
-mmRemoveAt :: Integer -> IORef MutMapStore -> IO ()
+mmRemoveAt :: Integer -> IORef MapLinStore -> IO ()
 mmRemoveAt i r = do
   st <- readIORef r
   _ <- occupied st i
   writeIORef r $! delete (fromInteger i) st
 
-mmRemove :: Value -> IORef MutMapStore -> IO ()
+mmRemove :: Value -> IORef MapLinStore -> IO ()
 mmRemove k r = do
   st <- readIORef r
   h <- keyHash st k
@@ -210,12 +210,12 @@ mmRemove k r = do
     Just i -> writeIORef r $! delete i st
     Nothing -> pure ()
 
-mmSize, mmCapacity :: IORef MutMapStore -> IO Integer
+mmSize, mmCapacity :: IORef MapLinStore -> IO Integer
 mmSize r = toInteger . mmCount <$> readIORef r
 mmCapacity r = (\st -> toInteger (mmCap st - mmCap st `div` 4)) <$> readIORef r
 
 -- (key, value) in slot order
-mmEntries :: IORef MutMapStore -> IO [(Value, Value)]
+mmEntries :: IORef MapLinStore -> IO [(Value, Value)]
 mmEntries r = map (\(_, k, v) -> (k, v)) . IM.elems . mmSlots <$> readIORef r
 
 -- ---- FixedMap (std/fixedmap; vec.c's fixedmap* engine) -----------------------
@@ -223,14 +223,14 @@ mmEntries r = map (\(_, k, v) -> (k, v)) . IM.elems . mmSlots <$> readIORef r
 newFixedMap :: Bool -> Integer -> IO Value
 newFixedMap strKeys n0 =
   let n = max 0 n0
-   in VMutMap <$> newIORef (MutMapStore strKeys (if n > 0 then capFor (fromInteger n) else 0) 0 IM.empty (Just (fromInteger n)))
+   in VMapLin <$> newIORef (MapLinStore strKeys (if n > 0 then capFor (fromInteger n) else 0) 0 IM.empty (Just (fromInteger n)))
 
-limitOf :: MutMapStore -> IO Int
+limitOf :: MapLinStore -> IO Int
 limitOf st = maybe (vmFail "FixedMap: not a FixedMap") pure (mmLimit st)
 
 -- True: stored (an existing key is always replaced); False: a new key and
 -- the map already holds its limit, so nothing changed
-fmInsert :: Value -> Value -> IORef MutMapStore -> IO Bool
+fmInsert :: Value -> Value -> IORef MapLinStore -> IO Bool
 fmInsert k v r = do
   st <- readIORef r
   lim <- limitOf st
@@ -242,7 +242,7 @@ fmInsert k v r = do
     (Nothing, e@(Just _)) | mmCount st < lim -> writeIORef r (placeNew st k h v e) >> pure True
     _ -> pure False
 
-fmInsertWith :: (Value -> Value -> IO Value) -> Value -> Value -> IORef MutMapStore -> IO Bool
+fmInsertWith :: (Value -> Value -> IO Value) -> Value -> Value -> IORef MapLinStore -> IO Bool
 fmInsertWith f k v r = do
   st <- readIORef r
   lim <- limitOf st
@@ -256,10 +256,10 @@ fmInsertWith f k v r = do
     (Nothing, e@(Just _)) | mmCount st < lim -> writeIORef r (placeNew st k h v e) >> pure True
     _ -> pure False
 
-fmCapacity :: IORef MutMapStore -> IO Integer
+fmCapacity :: IORef MapLinStore -> IO Integer
 fmCapacity r = readIORef r >>= fmap toInteger . limitOf
 
-fmGrowable :: IORef MutMapStore -> IO ()
+fmGrowable :: IORef MapLinStore -> IO ()
 fmGrowable r = do
   st <- readIORef r
   _ <- limitOf st

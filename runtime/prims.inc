@@ -559,7 +559,7 @@ V fpr_apply2(V f, V a, V b) {
 static int apply_builds(V f) {
   return !ISINT(f) && TID(f) == T_PAP && ((pap_t *)f)->nargs + 1 < ((pap_t *)f)->arity;
 }
-/* three arguments at once (MutMap.fold): no partial applications built */
+/* three arguments at once (MapLin.fold): no partial applications built */
 V fpr_apply3(V f, V a, V b, V c) {
   if (!ISINT(f) && TID(f) == T_PAP) {
     pap_t *p = (pap_t *)f;
@@ -580,7 +580,7 @@ static inline V apply2(V f, V a, V b) { return fpr_apply2(f, a, b); }
 /* A comparator called n log n times is resolved ONCE: when it is a function
  * value that takes exactly two more arguments and holds at most two, its
  * code pointer and captured arguments are kept and every comparison is a
- * direct call (std/mutmap's `byKey cmp` holds one).  Anything else goes
+ * direct call (std/map's `linByKey cmp` holds one).  Anything else goes
  * through fpr_apply2 each time.  The callee's entry tick charges its fuel
  * either way, exactly as callf's call does. */
 typedef struct { V f; uw fn, held; V c0, c1; } call2_t;

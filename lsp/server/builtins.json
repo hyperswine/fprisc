@@ -1534,17 +1534,17 @@
  "strHash": {
   "sig": "strHash : String -> Int",
   "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)",
-  "doc": "A String's hash as a nonnegative Int: deterministic and unseeded (XXH64's single-lane round over the bytes on 64-bit words, murmur3 on 32-bit); MutMap's String hash. Not cryptographic.",
+  "doc": "A String's hash as a nonnegative Int: deterministic and unseeded (XXH64's single-lane round over the bytes on 64-bit words, murmur3 on 32-bit); MapLin's String hash. Not cryptographic.",
   "profile": "both",
   "variants": {
    "fpr": {
     "sig": "strHash : String -> Int",
-    "doc": "A String's hash as a nonnegative Int: deterministic and unseeded (XXH64's single-lane round over the bytes on 64-bit words, murmur3 on 32-bit); MutMap's String hash. Not cryptographic.",
+    "doc": "A String's hash as a nonnegative Int: deterministic and unseeded (XXH64's single-lane round over the bytes on 64-bit words, murmur3 on 32-bit); MapLin's String hash. Not cryptographic.",
     "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)"
    },
    "sol": {
     "sig": "strHash : String -> Int",
-    "doc": "A String's hash as a nonnegative Int: deterministic and unseeded (XXH64's single-lane round over the bytes on 64-bit words, murmur3 on 32-bit); MutMap's String hash. Not cryptographic.",
+    "doc": "A String's hash as a nonnegative Int: deterministic and unseeded (XXH64's single-lane round over the bytes on 64-bit words, murmur3 on 32-bit); MapLin's String hash. Not cryptographic.",
     "section": "Sol builtins (sol-vm/Sol/Infer.hs)"
    }
   }
@@ -1552,287 +1552,287 @@
  "intHash": {
   "sig": "intHash : Int -> Int",
   "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)",
-  "doc": "An Int's hash as a nonnegative Int: deterministic and unseeded (splitmix64's finalizer on 64-bit words, murmur3 fmix32 on 32-bit); MutMap's Int hash.",
+  "doc": "An Int's hash as a nonnegative Int: deterministic and unseeded (splitmix64's finalizer on 64-bit words, murmur3 fmix32 on 32-bit); MapLin's Int hash.",
   "profile": "both",
   "variants": {
    "fpr": {
     "sig": "intHash : Int -> Int",
-    "doc": "An Int's hash as a nonnegative Int: deterministic and unseeded (splitmix64's finalizer on 64-bit words, murmur3 fmix32 on 32-bit); MutMap's Int hash.",
+    "doc": "An Int's hash as a nonnegative Int: deterministic and unseeded (splitmix64's finalizer on 64-bit words, murmur3 fmix32 on 32-bit); MapLin's Int hash.",
     "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)"
    },
    "sol": {
     "sig": "intHash : Int -> Int",
-    "doc": "An Int's hash as a nonnegative Int: deterministic and unseeded (splitmix64's finalizer on 64-bit words, murmur3 fmix32 on 32-bit); MutMap's Int hash.",
+    "doc": "An Int's hash as a nonnegative Int: deterministic and unseeded (splitmix64's finalizer on 64-bit words, murmur3 fmix32 on 32-bit); MapLin's Int hash.",
     "section": "Sol builtins (sol-vm/Sol/Infer.hs)"
    }
   }
  },
- "mutmapStrings": {
-  "sig": "mutmapStrings : Int -> MutMap String a",
+ "mapLinStrings": {
+  "sig": "mapLinStrings : Int -> MapLin String a",
   "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)",
-  "doc": "std/mutmap's engine: a new String-keyed MutMap with room for n entries; call MutMap.strings / MutMap.withCapacity instead.",
+  "doc": "std/map's Map 1 engine: a new String-keyed MapLin with room for n entries; call Map.Lin.strings / Map.Lin.withCapacity instead.",
   "profile": "both",
   "variants": {
    "fpr": {
-    "sig": "mutmapStrings : Int -> MutMap String a",
-    "doc": "std/mutmap's engine: a new String-keyed MutMap with room for n entries; call MutMap.strings / MutMap.withCapacity instead.",
+    "sig": "mapLinStrings : Int -> MapLin String a",
+    "doc": "std/map's Map 1 engine: a new String-keyed MapLin with room for n entries; call Map.Lin.strings / Map.Lin.withCapacity instead.",
     "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)"
    },
    "sol": {
-    "sig": "mutmapStrings : Int -> MutMap String a",
-    "doc": "std/mutmap's engine: a new String-keyed MutMap with room for n entries; call MutMap.strings / MutMap.withCapacity instead.",
+    "sig": "mapLinStrings : Int -> MapLin String a",
+    "doc": "std/map's Map 1 engine: a new String-keyed MapLin with room for n entries; call Map.Lin.strings / Map.Lin.withCapacity instead.",
     "section": "Sol builtins (sol-vm/Sol/Infer.hs)"
    }
   }
  },
- "mutmapInts": {
-  "sig": "mutmapInts : Int -> MutMap Int a",
+ "mapLinInts": {
+  "sig": "mapLinInts : Int -> MapLin Int a",
   "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)",
-  "doc": "std/mutmap's engine: a new Int-keyed MutMap with room for n entries; call MutMap.ints / MutMap.withCapacity instead.",
+  "doc": "std/map's Map 1 engine: a new Int-keyed MapLin with room for n entries; call Map.Lin.ints / Map.Lin.withCapacity instead.",
   "profile": "both",
   "variants": {
    "fpr": {
-    "sig": "mutmapInts : Int -> MutMap Int a",
-    "doc": "std/mutmap's engine: a new Int-keyed MutMap with room for n entries; call MutMap.ints / MutMap.withCapacity instead.",
+    "sig": "mapLinInts : Int -> MapLin Int a",
+    "doc": "std/map's Map 1 engine: a new Int-keyed MapLin with room for n entries; call Map.Lin.ints / Map.Lin.withCapacity instead.",
     "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)"
    },
    "sol": {
-    "sig": "mutmapInts : Int -> MutMap Int a",
-    "doc": "std/mutmap's engine: a new Int-keyed MutMap with room for n entries; call MutMap.ints / MutMap.withCapacity instead.",
+    "sig": "mapLinInts : Int -> MapLin Int a",
+    "doc": "std/map's Map 1 engine: a new Int-keyed MapLin with room for n entries; call Map.Lin.ints / Map.Lin.withCapacity instead.",
     "section": "Sol builtins (sol-vm/Sol/Infer.hs)"
    }
   }
  },
- "mutmapReserve": {
-  "sig": "mutmapReserve : Int -> (MutMap a b) -> MutMap a b",
+ "mapLinReserve": {
+  "sig": "mapLinReserve : Int -> (MapLin a b) -> MapLin a b",
   "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)",
-  "doc": "std/mutmap's engine: grow a MutMap now so n entries fit with no growth; call MutMap.withCapacity instead.",
+  "doc": "std/map's Map 1 engine: grow a MapLin now so n entries fit with no growth; call Map.Lin.withCapacity instead.",
   "profile": "both",
   "variants": {
    "fpr": {
-    "sig": "mutmapReserve : Int -> (MutMap a b) -> MutMap a b",
-    "doc": "std/mutmap's engine: grow a MutMap now so n entries fit with no growth; call MutMap.withCapacity instead.",
+    "sig": "mapLinReserve : Int -> (MapLin a b) -> MapLin a b",
+    "doc": "std/map's Map 1 engine: grow a MapLin now so n entries fit with no growth; call Map.Lin.withCapacity instead.",
     "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)"
    },
    "sol": {
-    "sig": "mutmapReserve : Int -> (MutMap a b) -> MutMap a b",
-    "doc": "std/mutmap's engine: grow a MutMap now so n entries fit with no growth; call MutMap.withCapacity instead.",
+    "sig": "mapLinReserve : Int -> (MapLin a b) -> MapLin a b",
+    "doc": "std/map's Map 1 engine: grow a MapLin now so n entries fit with no growth; call Map.Lin.withCapacity instead.",
     "section": "Sol builtins (sol-vm/Sol/Infer.hs)"
    }
   }
  },
- "mutmapInsert": {
-  "sig": "mutmapInsert : a -> b -> (MutMap a b) -> MutMap a b",
+ "mapLinInsert": {
+  "sig": "mapLinInsert : a -> b -> (MapLin a b) -> MapLin a b",
   "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)",
-  "doc": "std/mutmap's engine: insert or replace a key in place; call MutMap.insert instead.",
+  "doc": "std/map's Map 1 engine: insert or replace a key in place; call Map.Lin.insert instead.",
   "profile": "both",
   "variants": {
    "fpr": {
-    "sig": "mutmapInsert : a -> b -> (MutMap a b) -> MutMap a b",
-    "doc": "std/mutmap's engine: insert or replace a key in place; call MutMap.insert instead.",
+    "sig": "mapLinInsert : a -> b -> (MapLin a b) -> MapLin a b",
+    "doc": "std/map's Map 1 engine: insert or replace a key in place; call Map.Lin.insert instead.",
     "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)"
    },
    "sol": {
-    "sig": "mutmapInsert : a -> b -> (MutMap a b) -> MutMap a b",
-    "doc": "std/mutmap's engine: insert or replace a key in place; call MutMap.insert instead.",
+    "sig": "mapLinInsert : a -> b -> (MapLin a b) -> MapLin a b",
+    "doc": "std/map's Map 1 engine: insert or replace a key in place; call Map.Lin.insert instead.",
     "section": "Sol builtins (sol-vm/Sol/Infer.hs)"
    }
   }
  },
- "mutmapInsertWith": {
-  "sig": "mutmapInsertWith : (b -> b -> b) -> a -> b -> (MutMap a b) -> MutMap a b",
+ "mapLinInsertWith": {
+  "sig": "mapLinInsertWith : (b -> b -> b) -> a -> b -> (MapLin a b) -> MapLin a b",
   "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)",
-  "doc": "std/mutmap's engine: insert, or store f old new where the key is present; call MutMap.insertWith instead.",
+  "doc": "std/map's Map 1 engine: insert, or store f old new where the key is present; call Map.Lin.insertWith instead.",
   "profile": "both",
   "variants": {
    "fpr": {
-    "sig": "mutmapInsertWith : (b -> b -> b) -> a -> b -> (MutMap a b) -> MutMap a b",
-    "doc": "std/mutmap's engine: insert, or store f old new where the key is present; call MutMap.insertWith instead.",
+    "sig": "mapLinInsertWith : (b -> b -> b) -> a -> b -> (MapLin a b) -> MapLin a b",
+    "doc": "std/map's Map 1 engine: insert, or store f old new where the key is present; call Map.Lin.insertWith instead.",
     "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)"
    },
    "sol": {
-    "sig": "mutmapInsertWith : (b -> b -> b) -> a -> b -> (MutMap a b) -> MutMap a b",
-    "doc": "std/mutmap's engine: insert, or store f old new where the key is present; call MutMap.insertWith instead.",
+    "sig": "mapLinInsertWith : (b -> b -> b) -> a -> b -> (MapLin a b) -> MapLin a b",
+    "doc": "std/map's Map 1 engine: insert, or store f old new where the key is present; call Map.Lin.insertWith instead.",
     "section": "Sol builtins (sol-vm/Sol/Infer.hs)"
    }
   }
  },
- "mutmapSlot": {
-  "sig": "mutmapSlot : a -> (MutMap a b) -> (Int, MutMap a b)",
+ "mapLinSlot": {
+  "sig": "mapLinSlot : a -> (MapLin a b) -> (Int, MapLin a b)",
   "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)",
-  "doc": "std/mutmap's engine: the slot holding a key, or -1, and the map; call MutMap.get / member / alter instead.",
+  "doc": "std/map's Map 1 engine: the slot holding a key, or -1, and the map; call Map.Lin.get / member / alter instead.",
   "profile": "both",
   "variants": {
    "fpr": {
-    "sig": "mutmapSlot : a -> (MutMap a b) -> (Int, MutMap a b)",
-    "doc": "std/mutmap's engine: the slot holding a key, or -1, and the map; call MutMap.get / member / alter instead.",
+    "sig": "mapLinSlot : a -> (MapLin a b) -> (Int, MapLin a b)",
+    "doc": "std/map's Map 1 engine: the slot holding a key, or -1, and the map; call Map.Lin.get / member / alter instead.",
     "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)"
    },
    "sol": {
-    "sig": "mutmapSlot : a -> (MutMap a b) -> (Int, MutMap a b)",
-    "doc": "std/mutmap's engine: the slot holding a key, or -1, and the map; call MutMap.get / member / alter instead.",
+    "sig": "mapLinSlot : a -> (MapLin a b) -> (Int, MapLin a b)",
+    "doc": "std/map's Map 1 engine: the slot holding a key, or -1, and the map; call Map.Lin.get / member / alter instead.",
     "section": "Sol builtins (sol-vm/Sol/Infer.hs)"
    }
   }
  },
- "mutmapValueAt": {
-  "sig": "mutmapValueAt : Int -> (MutMap a b) -> (b, MutMap a b)",
+ "mapLinValueAt": {
+  "sig": "mapLinValueAt : Int -> (MapLin a b) -> (b, MapLin a b)",
   "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)",
-  "doc": "std/mutmap's engine: the value in an occupied slot, and the map; call MutMap.get instead.",
+  "doc": "std/map's Map 1 engine: the value in an occupied slot, and the map; call Map.Lin.get instead.",
   "profile": "both",
   "variants": {
    "fpr": {
-    "sig": "mutmapValueAt : Int -> (MutMap a b) -> (b, MutMap a b)",
-    "doc": "std/mutmap's engine: the value in an occupied slot, and the map; call MutMap.get instead.",
+    "sig": "mapLinValueAt : Int -> (MapLin a b) -> (b, MapLin a b)",
+    "doc": "std/map's Map 1 engine: the value in an occupied slot, and the map; call Map.Lin.get instead.",
     "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)"
    },
    "sol": {
-    "sig": "mutmapValueAt : Int -> (MutMap a b) -> (b, MutMap a b)",
-    "doc": "std/mutmap's engine: the value in an occupied slot, and the map; call MutMap.get instead.",
+    "sig": "mapLinValueAt : Int -> (MapLin a b) -> (b, MapLin a b)",
+    "doc": "std/map's Map 1 engine: the value in an occupied slot, and the map; call Map.Lin.get instead.",
     "section": "Sol builtins (sol-vm/Sol/Infer.hs)"
    }
   }
  },
- "mutmapSetAt": {
-  "sig": "mutmapSetAt : Int -> b -> (MutMap a b) -> MutMap a b",
+ "mapLinSetAt": {
+  "sig": "mapLinSetAt : Int -> b -> (MapLin a b) -> MapLin a b",
   "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)",
-  "doc": "std/mutmap's engine: replace the value in an occupied slot; call MutMap.alter instead.",
+  "doc": "std/map's Map 1 engine: replace the value in an occupied slot; call Map.Lin.alter instead.",
   "profile": "both",
   "variants": {
    "fpr": {
-    "sig": "mutmapSetAt : Int -> b -> (MutMap a b) -> MutMap a b",
-    "doc": "std/mutmap's engine: replace the value in an occupied slot; call MutMap.alter instead.",
+    "sig": "mapLinSetAt : Int -> b -> (MapLin a b) -> MapLin a b",
+    "doc": "std/map's Map 1 engine: replace the value in an occupied slot; call Map.Lin.alter instead.",
     "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)"
    },
    "sol": {
-    "sig": "mutmapSetAt : Int -> b -> (MutMap a b) -> MutMap a b",
-    "doc": "std/mutmap's engine: replace the value in an occupied slot; call MutMap.alter instead.",
+    "sig": "mapLinSetAt : Int -> b -> (MapLin a b) -> MapLin a b",
+    "doc": "std/map's Map 1 engine: replace the value in an occupied slot; call Map.Lin.alter instead.",
     "section": "Sol builtins (sol-vm/Sol/Infer.hs)"
    }
   }
  },
- "mutmapRemoveAt": {
-  "sig": "mutmapRemoveAt : Int -> (MutMap a b) -> MutMap a b",
+ "mapLinRemoveAt": {
+  "sig": "mapLinRemoveAt : Int -> (MapLin a b) -> MapLin a b",
   "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)",
-  "doc": "std/mutmap's engine: empty an occupied slot (backward shift); call MutMap.alter instead.",
+  "doc": "std/map's Map 1 engine: empty an occupied slot (backward shift); call Map.Lin.alter instead.",
   "profile": "both",
   "variants": {
    "fpr": {
-    "sig": "mutmapRemoveAt : Int -> (MutMap a b) -> MutMap a b",
-    "doc": "std/mutmap's engine: empty an occupied slot (backward shift); call MutMap.alter instead.",
+    "sig": "mapLinRemoveAt : Int -> (MapLin a b) -> MapLin a b",
+    "doc": "std/map's Map 1 engine: empty an occupied slot (backward shift); call Map.Lin.alter instead.",
     "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)"
    },
    "sol": {
-    "sig": "mutmapRemoveAt : Int -> (MutMap a b) -> MutMap a b",
-    "doc": "std/mutmap's engine: empty an occupied slot (backward shift); call MutMap.alter instead.",
+    "sig": "mapLinRemoveAt : Int -> (MapLin a b) -> MapLin a b",
+    "doc": "std/map's Map 1 engine: empty an occupied slot (backward shift); call Map.Lin.alter instead.",
     "section": "Sol builtins (sol-vm/Sol/Infer.hs)"
    }
   }
  },
- "mutmapRemove": {
-  "sig": "mutmapRemove : a -> (MutMap a b) -> MutMap a b",
+ "mapLinRemove": {
+  "sig": "mapLinRemove : a -> (MapLin a b) -> MapLin a b",
   "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)",
-  "doc": "std/mutmap's engine: remove a key if present; call MutMap.remove instead.",
+  "doc": "std/map's Map 1 engine: remove a key if present; call Map.Lin.remove instead.",
   "profile": "both",
   "variants": {
    "fpr": {
-    "sig": "mutmapRemove : a -> (MutMap a b) -> MutMap a b",
-    "doc": "std/mutmap's engine: remove a key if present; call MutMap.remove instead.",
+    "sig": "mapLinRemove : a -> (MapLin a b) -> MapLin a b",
+    "doc": "std/map's Map 1 engine: remove a key if present; call Map.Lin.remove instead.",
     "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)"
    },
    "sol": {
-    "sig": "mutmapRemove : a -> (MutMap a b) -> MutMap a b",
-    "doc": "std/mutmap's engine: remove a key if present; call MutMap.remove instead.",
+    "sig": "mapLinRemove : a -> (MapLin a b) -> MapLin a b",
+    "doc": "std/map's Map 1 engine: remove a key if present; call Map.Lin.remove instead.",
     "section": "Sol builtins (sol-vm/Sol/Infer.hs)"
    }
   }
  },
- "mutmapSize": {
-  "sig": "mutmapSize : (MutMap a b) -> (Int, MutMap a b)",
+ "mapLinSize": {
+  "sig": "mapLinSize : (MapLin a b) -> (Int, MapLin a b)",
   "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)",
-  "doc": "std/mutmap's engine: the entry count, and the map; call MutMap.size instead.",
+  "doc": "std/map's Map 1 engine: the entry count, and the map; call Map.Lin.size instead.",
   "profile": "both",
   "variants": {
    "fpr": {
-    "sig": "mutmapSize : (MutMap a b) -> (Int, MutMap a b)",
-    "doc": "std/mutmap's engine: the entry count, and the map; call MutMap.size instead.",
+    "sig": "mapLinSize : (MapLin a b) -> (Int, MapLin a b)",
+    "doc": "std/map's Map 1 engine: the entry count, and the map; call Map.Lin.size instead.",
     "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)"
    },
    "sol": {
-    "sig": "mutmapSize : (MutMap a b) -> (Int, MutMap a b)",
-    "doc": "std/mutmap's engine: the entry count, and the map; call MutMap.size instead.",
+    "sig": "mapLinSize : (MapLin a b) -> (Int, MapLin a b)",
+    "doc": "std/map's Map 1 engine: the entry count, and the map; call Map.Lin.size instead.",
     "section": "Sol builtins (sol-vm/Sol/Infer.hs)"
    }
   }
  },
- "mutmapCapacity": {
-  "sig": "mutmapCapacity : (MutMap a b) -> (Int, MutMap a b)",
+ "mapLinCapacity": {
+  "sig": "mapLinCapacity : (MapLin a b) -> (Int, MapLin a b)",
   "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)",
-  "doc": "std/mutmap's engine: entries held before the next growth, and the map; call MutMap.capacity instead.",
+  "doc": "std/map's Map 1 engine: entries held before the next growth, and the map; call Map.Lin.capacity instead.",
   "profile": "both",
   "variants": {
    "fpr": {
-    "sig": "mutmapCapacity : (MutMap a b) -> (Int, MutMap a b)",
-    "doc": "std/mutmap's engine: entries held before the next growth, and the map; call MutMap.capacity instead.",
+    "sig": "mapLinCapacity : (MapLin a b) -> (Int, MapLin a b)",
+    "doc": "std/map's Map 1 engine: entries held before the next growth, and the map; call Map.Lin.capacity instead.",
     "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)"
    },
    "sol": {
-    "sig": "mutmapCapacity : (MutMap a b) -> (Int, MutMap a b)",
-    "doc": "std/mutmap's engine: entries held before the next growth, and the map; call MutMap.capacity instead.",
+    "sig": "mapLinCapacity : (MapLin a b) -> (Int, MapLin a b)",
+    "doc": "std/map's Map 1 engine: entries held before the next growth, and the map; call Map.Lin.capacity instead.",
     "section": "Sol builtins (sol-vm/Sol/Infer.hs)"
    }
   }
  },
- "mutmapFold": {
-  "sig": "mutmapFold : (c -> a -> b -> c) -> c -> (MutMap a b) -> (c, MutMap a b)",
+ "mapLinFold": {
+  "sig": "mapLinFold : (c -> a -> b -> c) -> c -> (MapLin a b) -> (c, MapLin a b)",
   "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)",
-  "doc": "std/mutmap's engine: fold f acc k v over the entries in slot order; call MutMap.fold instead.",
+  "doc": "std/map's Map 1 engine: fold f acc k v over the entries in slot order; call Map.Lin.fold instead.",
   "profile": "both",
   "variants": {
    "fpr": {
-    "sig": "mutmapFold : (c -> a -> b -> c) -> c -> (MutMap a b) -> (c, MutMap a b)",
-    "doc": "std/mutmap's engine: fold f acc k v over the entries in slot order; call MutMap.fold instead.",
+    "sig": "mapLinFold : (c -> a -> b -> c) -> c -> (MapLin a b) -> (c, MapLin a b)",
+    "doc": "std/map's Map 1 engine: fold f acc k v over the entries in slot order; call Map.Lin.fold instead.",
     "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)"
    },
    "sol": {
-    "sig": "mutmapFold : (c -> a -> b -> c) -> c -> (MutMap a b) -> (c, MutMap a b)",
-    "doc": "std/mutmap's engine: fold f acc k v over the entries in slot order; call MutMap.fold instead.",
+    "sig": "mapLinFold : (c -> a -> b -> c) -> c -> (MapLin a b) -> (c, MapLin a b)",
+    "doc": "std/map's Map 1 engine: fold f acc k v over the entries in slot order; call Map.Lin.fold instead.",
     "section": "Sol builtins (sol-vm/Sol/Infer.hs)"
    }
   }
  },
- "mutmapToList": {
-  "sig": "mutmapToList : (MutMap a b) -> (List (a, b), MutMap a b)",
+ "mapLinToList": {
+  "sig": "mapLinToList : (MapLin a b) -> (List (a, b), MapLin a b)",
   "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)",
-  "doc": "std/mutmap's engine: the (key, value) pairs in slot order, and the map; call MutMap.toList instead.",
+  "doc": "std/map's Map 1 engine: the (key, value) pairs in slot order, and the map; call Map.Lin.toList instead.",
   "profile": "both",
   "variants": {
    "fpr": {
-    "sig": "mutmapToList : (MutMap a b) -> (List (a, b), MutMap a b)",
-    "doc": "std/mutmap's engine: the (key, value) pairs in slot order, and the map; call MutMap.toList instead.",
+    "sig": "mapLinToList : (MapLin a b) -> (List (a, b), MapLin a b)",
+    "doc": "std/map's Map 1 engine: the (key, value) pairs in slot order, and the map; call Map.Lin.toList instead.",
     "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)"
    },
    "sol": {
-    "sig": "mutmapToList : (MutMap a b) -> (List (a, b), MutMap a b)",
-    "doc": "std/mutmap's engine: the (key, value) pairs in slot order, and the map; call MutMap.toList instead.",
+    "sig": "mapLinToList : (MapLin a b) -> (List (a, b), MapLin a b)",
+    "doc": "std/map's Map 1 engine: the (key, value) pairs in slot order, and the map; call Map.Lin.toList instead.",
     "section": "Sol builtins (sol-vm/Sol/Infer.hs)"
    }
   }
  },
- "mutmapFree": {
-  "sig": "mutmapFree : (MutMap a b) -> Unit",
+ "mapLinFree": {
+  "sig": "mapLinFree : (MapLin a b) -> Unit",
   "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)",
-  "doc": "std/mutmap's engine: release a MutMap's storage; call MutMap.free or MutMap.freeze instead.",
+  "doc": "std/map's Map 1 engine: release a MapLin's storage; call Map.Lin.free or Map.Lin.freeze instead.",
   "profile": "both",
   "variants": {
    "fpr": {
-    "sig": "mutmapFree : (MutMap a b) -> Unit",
-    "doc": "std/mutmap's engine: release a MutMap's storage; call MutMap.free or MutMap.freeze instead.",
+    "sig": "mapLinFree : (MapLin a b) -> Unit",
+    "doc": "std/map's Map 1 engine: release a MapLin's storage; call Map.Lin.free or Map.Lin.freeze instead.",
     "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)"
    },
    "sol": {
-    "sig": "mutmapFree : (MutMap a b) -> Unit",
-    "doc": "std/mutmap's engine: release a MutMap's storage; call MutMap.free or MutMap.freeze instead.",
+    "sig": "mapLinFree : (MapLin a b) -> Unit",
+    "doc": "std/map's Map 1 engine: release a MapLin's storage; call Map.Lin.free or Map.Lin.freeze instead.",
     "section": "Sol builtins (sol-vm/Sol/Infer.hs)"
    }
   }
@@ -1928,19 +1928,19 @@
   }
  },
  "fixedmapGrowable": {
-  "sig": "fixedmapGrowable : (FixedMap a b) -> MutMap a b",
+  "sig": "fixedmapGrowable : (FixedMap a b) -> MapLin a b",
   "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)",
-  "doc": "std/fixedmap's engine: the same table as a growable MutMap, nothing copied; call FixedMap.toMutMap instead.",
+  "doc": "std/fixedmap's engine: the same table as a growable MapLin, nothing copied; call FixedMap.toMapLin instead.",
   "profile": "both",
   "variants": {
    "fpr": {
-    "sig": "fixedmapGrowable : (FixedMap a b) -> MutMap a b",
-    "doc": "std/fixedmap's engine: the same table as a growable MutMap, nothing copied; call FixedMap.toMutMap instead.",
+    "sig": "fixedmapGrowable : (FixedMap a b) -> MapLin a b",
+    "doc": "std/fixedmap's engine: the same table as a growable MapLin, nothing copied; call FixedMap.toMapLin instead.",
     "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)"
    },
    "sol": {
-    "sig": "fixedmapGrowable : (FixedMap a b) -> MutMap a b",
-    "doc": "std/fixedmap's engine: the same table as a growable MutMap, nothing copied; call FixedMap.toMutMap instead.",
+    "sig": "fixedmapGrowable : (FixedMap a b) -> MapLin a b",
+    "doc": "std/fixedmap's engine: the same table as a growable MapLin, nothing copied; call FixedMap.toMapLin instead.",
     "section": "Sol builtins (sol-vm/Sol/Infer.hs)"
    }
   }
@@ -10915,20 +10915,20 @@
    }
   }
  },
- "MutMap": {
-  "sig": "MutMap 1 k v = Type (MutMap Int).",
+ "MapLin": {
+  "sig": "MapLin 1 k v = Type (MapLin Int).",
   "section": "Sol prelude (sol-vm/Sol/Preamble.hs)",
-  "doc": "Definition in Sol prelude (sol-vm/Sol/Preamble.hs):\n\n```\nMutMap 1 k v = Type (MutMap Int).\n```",
+  "doc": "Definition in Sol prelude (sol-vm/Sol/Preamble.hs):\n\n```\nMapLin 1 k v = Type (MapLin Int).\n```",
   "profile": "both",
   "variants": {
    "sol": {
-    "sig": "MutMap 1 k v = Type (MutMap Int).",
-    "doc": "Definition in Sol prelude (sol-vm/Sol/Preamble.hs):\n\n```\nMutMap 1 k v = Type (MutMap Int).\n```",
+    "sig": "MapLin 1 k v = Type (MapLin Int).",
+    "doc": "Definition in Sol prelude (sol-vm/Sol/Preamble.hs):\n\n```\nMapLin 1 k v = Type (MapLin Int).\n```",
     "section": "Sol prelude (sol-vm/Sol/Preamble.hs)"
    },
    "fpr": {
-    "sig": "MutMap 1 k v = Type Int.",
-    "doc": "the linear hash table, keyed by Int or String (std/mutmap.fpr; runtime/vec.c):\none owner, so its writes happen in place (docs/2026-11-10-MUTMAP.md)",
+    "sig": "MapLin 1 k v = Type Int.",
+    "doc": "the linear hash table, keyed by Int or String (runtime/vec.c): std/map's\n`Map 1 k v` (`Map 1 = MapLin.`), operated by Map.Lin.*.  One owner, so its\nwrites happen in place (docs/2026-11-10-MUTMAP.md)",
     "section": "FP-RISC prelude (core/prelude.fpr)"
    }
   }
