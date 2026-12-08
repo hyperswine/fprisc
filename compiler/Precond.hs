@@ -246,7 +246,7 @@ lowerLen tys own ownName = go
         _ -> Nothing
 
 --------------------------------------------------------------------------------
--- refined aliases: `Pos = Type (n : Int | n > 0).`
+-- refined aliases: `Pos = Refine (n : Int | n > 0).`
 --------------------------------------------------------------------------------
 
 -- A refined alias is a parameter type that carries a precondition. Wherever

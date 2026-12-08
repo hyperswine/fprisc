@@ -79,7 +79,7 @@ main =
 ```
 half : (n : Int | n > 0) -> Int .
 at : unsafe (i : Int | i >= 0 and i < len xs) -> (xs : List Int) -> Int .
-Pos = Type (n : Int | n > 0).            # a refined alias, parameters only
+Pos = Refine (n : Int | n > 0).          # a refined alias: parameters and results
 dbl : Pos -> Int .
 ```
 
