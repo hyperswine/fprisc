@@ -483,12 +483,12 @@ function analyze(uri, text) {
     }
 
     // Type / Sig / Struct
-    if ((m = head.match(/^([A-Z][\w']*)\s*(1\s*)?(?:[a-z_][\w']*\s+)*=\s*(Type|Sig|Struct|Layout)\b/))) {
+    if ((m = head.match(/^([A-Z][\w']*)\s*(1\s*)?(?:[a-z_][\w']*\s+)*=\s*(Type|Sig|Struct|Layout|Shape|Refine)\b/))) {
       const name = m[1], form = m[3], linear = !!m[2];
       const body = clean.slice(i, endLine + 1).join('\n');
       const decl = {
         name, line: i, endLine, children: [], doc: docAbove(i),
-        kind: form === 'Type' ? SymbolKind.Enum : form === 'Sig' ? SymbolKind.Interface : SymbolKind.Struct,
+        kind: form === 'Type' ? SymbolKind.Enum : form === 'Sig' ? SymbolKind.Interface : form === 'Refine' ? SymbolKind.TypeParameter : SymbolKind.Struct,
         detail: form + (linear ? ' (linear)' : ''),
       };
       if (form === 'Type') {
@@ -498,8 +498,8 @@ function analyze(uri, text) {
           const pos = offsetToLineCol(body, cm.index + cm[0].length - cm[1].length);
           decl.children.push({ name: cm[1], kind: SymbolKind.Constructor, line: i + pos.line, col: pos.col });
         }
-      } else {
-        const sep = form === 'Sig' || form === 'Layout' ? ':' : '=';
+      } else if (form !== 'Refine') {
+        const sep = form === 'Sig' || form === 'Layout' || form === 'Shape' ? ':' : '=';
         for (let li = i; li <= endLine; li++) {
           const l = clean[li];
           const re = new RegExp(
@@ -1262,7 +1262,7 @@ function builtinToken(name) {
   return /^[A-Z][\w']*$/.test(name) ? TT.type : TT.function;
 }
 
-const KEYWORDS = new Set(['case', 'of', 'fn', 'use', 'Type', 'Sig', 'Struct', 'Layout', 'Effect', 'Coeffect', 'if', 'then', 'else', 'and', 'or', 'profile', 'unsafe', 'measure']);
+const KEYWORDS = new Set(['case', 'of', 'fn', 'use', 'Type', 'Sig', 'Struct', 'Layout', 'Effect', 'Coeffect', 'Shape', 'Refine', 'if', 'then', 'else', 'and', 'or', 'profile', 'unsafe', 'measure']);
 // effect expression words: keywords only where the feature is on (doc.effects)
 const EFFECT_KEYWORDS = new Set(['perform', 'forward', 'exit', 'handle', 'with', 'managed', 'as', 'in', 'get', 'stage']);
 function isKeyword(doc, word) { return KEYWORDS.has(word) || (doc.effects && EFFECT_KEYWORDS.has(word)); }
