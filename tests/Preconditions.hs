@@ -19,7 +19,7 @@ tops src = either (error . errorBundlePretty) id (parse program "precond.fpr" sr
 
 -- as the compiler: refined aliases expand before the table is built
 expanded :: String -> [STop]
-expanded src = let ts = tops src in expandRefined (refinedTable ts) ts
+expanded src = let ts = tops src; tab = refinedTable ts in expandRefined tab (refinedCtors tab ts) ts
 
 notes :: String -> [PreNote]
 notes src = let ts = expanded src in fst (applyPreconds (preTable ts) (preInts ts) ts)
@@ -268,6 +268,12 @@ main = do
     (null (errors "Pos = Refine (n : Int | n > 0).\nf : Int -> Pos.\nf x = x.\n"))
   refusedWith "a refined alias inside a type is refused"
     "Pos = Refine (n : Int | n > 0).\nf : List Pos -> Int.\nf x = 1.\n" "inside a parameter type of f"
+  check "a refined alias as a constructor field is allowed (A4)"
+    (null (errors "Pos = Refine (n : Int | n > 0).\nW = Type (W Pos | Z).\nmk : Int -> W.\nmk x = W x.\n"))
+  refusedWith "a refined alias inside a constructor field's type is refused"
+    "Pos = Refine (n : Int | n > 0).\nW = Type (W (List Pos)).\n" "in a constructor of W"
+  refusedWith "a refined alias as a record field is still refused"
+    "Pos = Refine (n : Int | n > 0).\nR = Shape { k : Pos }.\n" "in a field of R"
   refusedWith "a top-level require is refused"
     "require x = x.\n" "precondition builtin"
   refusedWith "a Vector length is not an atom yet"

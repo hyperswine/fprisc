@@ -52,7 +52,7 @@ import qualified Data.Map.Strict as M
 import qualified Data.Set as S
 import Core.Syntax (Name)
 import Frontend.Syntax
-import Frontend.Traverse (patVars, stripPosTops, unmark)
+import Frontend.Traverse (patVars, stripPosTops, transformE, unmark)
 
 --------------------------------------------------------------------------------
 -- the precondition table (from TSig) + fragment validation
@@ -273,8 +273,29 @@ type RefTable = M.Map Name (Name, Ty, SExpr)
 refinedTable :: [STop] -> RefTable
 refinedTable tops = M.fromList [(n, (v, t, p)) | TRefine n v t p <- tops]
 
-expandRefined :: RefTable -> [STop] -> [STop]
-expandRefined tab
+-- A constructor with a refined field (Int amendment A4) is a boundary: the
+-- field takes the base type and the predicate, and every construction goes
+-- through a generated function `$new:C`, a signature with the field
+-- predicates as parameter contracts and a body that applies C. The three
+-- outcomes, the checked entries for a constructor used as a value, and the
+-- blame all come from the call machinery; a pattern that binds the field
+-- takes the predicate as a fact (patCtorFacts). Patterns keep naming C.
+type CtorTable = M.Map Name (Name, [Name], [Ty])
+
+refinedCtors :: RefTable -> [STop] -> CtorTable
+refinedCtors tab tops =
+  M.fromList [(c, (n, ps, ts)) | TType n _ ps cons <- tops, (c, ts) <- cons, any refd ts]
+  where refd = \case TCon a [] -> M.member a tab; _ -> False
+
+newCtor :: Name -> Name
+newCtor c = "$new:" ++ c
+
+-- a generated name shown as the source name
+plainName :: Name -> Name
+plainName n = if "$new:" `isPrefixOf` n then drop 5 n else n
+
+expandRefined :: RefTable -> CtorTable -> [STop] -> [STop]
+expandRefined tab ctors
   | M.null tab = id
   | otherwise = concatMap top
   where
@@ -287,7 +308,24 @@ expandRefined tab
               TCon a [] | Just (v, _, q) <- M.lookup a tab -> [Just (ensuresKey, substV v (SVar resultVar) q)]
               _ -> []
          in [TSig n (map base tys, base r) (zipWith expand tys params' ++ markers ++ ensures)]
+      TType n lin ps cons ->
+        TType n lin ps [(c, map base ts) | (c, ts) <- cons]
+          : concat
+            [ [ TSig (newCtor c) (map base ts, TCon n (map TVarT ps)) (map (`expand` Nothing) ts),
+                TBind (newCtor c) (map PVar args) [] (foldl' SApp (SVar c) (map SVar args))
+              ]
+              | (c, ts) <- cons,
+                M.member c ctors,
+                let args = ["$f" ++ show i | i <- [0 .. length ts - 1]]
+            ]
+      TBind n ps gs b -> [TBind n ps (map (mapGuardE viaNew) gs) (viaNew b)]
+      TEval b -> [TEval (viaNew b)]
+      TStruct n sigs fs -> [TStruct n sigs [(f, viaNew b) | (f, b) <- fs]]
       t -> [t]
+    -- a construction is the generated function; constructors are never shadowed
+    viaNew
+      | M.null ctors = id
+      | otherwise = transformE (\_ e -> case e of SVar c | M.member c ctors -> SVar (newCtor c); _ -> e) mempty
     base t = case t of
       TCon a [] | Just (_, b, _) <- M.lookup a tab -> b
       _ -> t
@@ -301,7 +339,7 @@ refinedErrors :: RefTable -> [STop] -> [String]
 refinedErrors tab tops
   | M.null tab = []
   | otherwise =
-      [ "the refined type " ++ a ++ " is used " ++ place ++ ": a refined type can only be a parameter's or a result's type (nothing checks it there)"
+      [ "the refined type " ++ a ++ " is used " ++ place ++ ": a refined type can only be a parameter's, a result's or a constructor field's type (nothing checks it there)"
         | (place, ty) <- placed,
           a <- uses ty
       ]
@@ -312,7 +350,7 @@ refinedErrors tab tops
             [("inside a parameter type of " ++ n, ty) | TCon c args <- tys, M.member c tab, ty <- args]
               ++ [("inside a parameter type of " ++ n, ty) | ty <- tys, not (topRefined ty)]
               ++ [("inside the result type of " ++ n, r) | not (topRefined r)]
-          TType n _ _ cons -> [("in a constructor of " ++ n, ty) | (_, ts) <- cons, ty <- ts]
+          TType n _ _ cons -> [("in a constructor of " ++ n, ty) | (_, ts) <- cons, ty <- ts, not (topRefined ty)]
           TShape n fs -> [("in a field of " ++ n, ty) | (_, ty) <- fs]
           TRefine n _ ty _ -> [("as the base of " ++ n, ty)]
           _ -> []
@@ -325,6 +363,25 @@ refinedErrors tab tops
       TTup ts -> concatMap uses ts
       TArrT x y -> uses x ++ uses y
       TRecT fs _ -> concatMap (uses . snd) fs
+      _ -> []
+
+-- A pattern that binds a refined constructor field names the predicate as a
+-- fact about the bound variable: `case checkPos n of IsPos p -> ...` knows
+-- `p > 0`. Looks through tuples and nested constructor patterns.
+patCtorFacts :: PreTable -> PreInts -> SPat -> [Atom]
+patCtorFacts tab ints = go
+  where
+    go = \case
+      PCon c ps
+        | Just pres <- M.lookup (newCtor c) tab ->
+            let doms = M.findWithDefault [] (newCtor c) (piDoms ints) ++ repeat DOther
+             in concat
+                  [ [intFact v | d == DInt] ++ conjuncts (substV pn (SVar v) q)
+                    | (PVar v, Just (pn, q), d) <- zip3 ps (pres ++ repeat Nothing) doms
+                  ]
+                  ++ concatMap go ps
+        | otherwise -> concatMap go ps
+      PTup ps -> concatMap go ps
       _ -> []
 
 -- `$argJ.name`: a reference to the earlier parameter J (Frontend.Parser).
@@ -488,7 +545,7 @@ renderNote (PreNote caller callee p st) =
     then "precond: " ++ caller ++ ": require (" ++ p ++ "): " ++ s
     else if callee == "ensures"
     then "precond: " ++ caller ++ " ensures (" ++ p ++ "): " ++ s
-    else "precond: " ++ caller ++ " -> " ++ callee ++ " requires (" ++ p ++ "): " ++ s
+    else "precond: " ++ caller ++ " -> " ++ plainName callee ++ " requires (" ++ p ++ "): " ++ s
   where
     s = case st of
       Discharged -> "discharged statically"
@@ -506,11 +563,11 @@ refusals notes =
       then pnCaller n ++ ": require (" ++ pnPred n ++ ") is false here"
       else if pnCallee n == "ensures"
       then pnCaller n ++ ": the result type ensures (" ++ pnPred n ++ "), which is false at this return"
-      else pnCaller n ++ ": " ++ pnCallee n ++ " requires (" ++ pnPred n ++ "), which is false here"
+      else pnCaller n ++ ": " ++ plainName (pnCallee n) ++ " requires (" ++ pnPred n ++ "), which is false here"
     | n <- notes, pnStatus n == Refuted
   ]
   ++
-  [ pnCaller n ++ ": " ++ pnCallee n ++ " requires (" ++ pnPred n ++ "), which is not proved here"
+  [ pnCaller n ++ ": " ++ plainName (pnCallee n) ++ " requires (" ++ pnPred n ++ "), which is not proved here"
       ++ " (a builtin's precondition is checked at compile time only: guard the call, or state it as a precondition of " ++ pnCaller n ++ ")"
     | n <- notes, pnStatus n == Unproved
   ]
@@ -870,7 +927,7 @@ freshV = do
   pure ("$pcv" ++ show (pFresh s))
 
 note :: PreNote -> PM ()
-note n = modify (\s -> s {pNotes = n : pNotes s})
+note n = modify (\s -> s {pNotes = n {pnCallee = plainName (pnCallee n)} : pNotes s})
 
 -- transform every TBind; fresh counter resets per bind so a bind
 -- rewrites identically whether it is visited in the merged program or
@@ -937,7 +994,7 @@ applyPreconds tab ints tops = (concat notes ++ concat entryNotes, tops' ++ conca
         GPat p e -> do
           e' <- goE tab ints n sh facts e
           let vs = pvars p
-          pure (GPat p e', S.union sh vs, dropFacts vs facts)
+          pure (GPat p e', S.union sh vs, dropFacts vs facts ++ unshadowed sh (patCtorFacts tab ints p))
       (gs', sh'', facts'') <- guards n sh' facts' gs
       pure (g' : gs', sh'', facts'')
     -- Keep the original arrow signature on each checked entry. An
@@ -971,6 +1028,7 @@ applyPreconds tab ints tops = (concat notes ++ concat entryNotes, tops' ++ conca
     -- recorded so offset reasoning knows their arithmetic is exact.
     ownFacts n pats =
       [intFact v | (PVar v, DInt) <- zip pats (M.findWithDefault [] n (piDoms ints))] ++ ownPreconds n pats
+        ++ concatMap (patCtorFacts tab ints) pats
     ownPreconds n pats =
         case M.lookup n tab of
           Nothing -> []
@@ -1196,7 +1254,7 @@ goE tab ints caller = go
       rhs' <- go sh facts rhs
       let vs = pvars p
           sh' = S.union sh vs
-      (rest', sh'', facts') <- goStmts sh' (dropFacts vs facts) rest
+      (rest', sh'', facts') <- goStmts sh' (dropFacts vs facts ++ unshadowed sh (patCtorFacts tab ints p)) rest
       pure (SBindPat p rhs' : rest', sh'', facts')
     goStmts sh facts (SUnit rhs : rest) = do
       rhs' <- go sh facts rhs
@@ -1269,7 +1327,7 @@ goE tab ints caller = go
     goArms sh facts scrut prior ((p, body) : rest) = do
       let vs = pvars p
           scrutC = canonLen ints sh scrut
-          armFacts = dropFacts vs facts ++ unshadowed sh (patFacts scrutC p ++ negPrior scrutC prior)
+          armFacts = dropFacts vs facts ++ unshadowed sh (patFacts scrutC p ++ patCtorFacts tab ints p ++ negPrior scrutC prior)
             ++ unshadowed sh (dropFacts (S.delete (tailVar p) vs) (listFacts scrut p prior))
           sh' = S.union sh vs
       body' <- go sh' armFacts body
@@ -1395,7 +1453,7 @@ buildChecked f caller target obs
                 ( PWild,
                   SApp (SVar "error")
                     (SStrI
-                      [ SegStr ("precondition violated: " ++ f ++ " requires (" ++ renderP p0 ++ "), got " ++ pn ++ "="),
+                      [ SegStr ("precondition violated: " ++ plainName f ++ " requires (" ++ renderP p0 ++ "), got " ++ pn ++ "="),
                         SegExpr (SVar t),
                         SegStr (" (in " ++ caller ++ ")")
                       ])

@@ -54,7 +54,7 @@ predicate, about the bound name, to the facts.
   a run-time check.
 - **Raw results.** Keeping a bounded result unboxed (A0) is the code
   generator's next step. This change only makes the bound a checked fact.
-- **Fields (A4)** are still refused: `R = Type (R { k : Pos })`.
+- **Fields (A4):** constructor fields landed separately ([refined fields](2026-12-09-REFINED-FIELDS.md)); record fields are still refused.
 
 ## Tests
 
