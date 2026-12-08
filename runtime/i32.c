@@ -9,7 +9,15 @@ extern V fpr_builtin_alloc_adt(V bytes,uw fields);
 #endif
 
 static int32_t s32(V v) { return (int32_t)fpr_i32_bits(v); }
+/* a rotation count is modular (masked); a shift count is not: the compiler
+ * proves 0 <= k < 32 at every call (Precond.builtinPres), so the trap here is
+ * only for a caller that bypassed it (never a masked or undefined shift) */
 static unsigned count(V v) { return (unsigned)((uw)UNTAG(v) & 31u); }
+static unsigned shiftN(V v) {
+  sw n=UNTAG(v);
+  if (n<0 || n>=32) fpr_trap("I32: shift count out of range");
+  return (unsigned)n;
+}
 static V add(V a,V b) { return fpr_i32_pack(fpr_i32_bits(a)+fpr_i32_bits(b)); }
 static V sub(V a,V b) { return fpr_i32_pack(fpr_i32_bits(a)-fpr_i32_bits(b)); }
 static V mul(V a,V b) { return fpr_i32_pack(fpr_i32_bits(a)*fpr_i32_bits(b)); }
@@ -59,9 +67,9 @@ COMP(ltu,uint32_t,<) COMP(gtu,uint32_t,>) COMP(leu,uint32_t,<=) COMP(geu,uint32_
 BIN(and_,&) BIN(or_,|) BIN(xor_,^)
 static V not_(V a) { return fpr_i32_pack(~fpr_i32_bits(a)); }
 static V neg(V a) { return fpr_i32_pack(0u-fpr_i32_bits(a)); }
-static V shl(V a,V k) { return fpr_i32_pack(fpr_i32_bits(a)<<count(k)); }
-static V shr(V a,V k) { return fpr_i32_pack(fpr_i32_bits(a)>>count(k)); }
-static V sar(V a,V k) { return fpr_i32_pack((uint32_t)(s32(a)>>count(k))); }
+static V shl(V a,V k) { return fpr_i32_pack(fpr_i32_bits(a)<<shiftN(k)); }
+static V shr(V a,V k) { return fpr_i32_pack(fpr_i32_bits(a)>>shiftN(k)); }
+static V sar(V a,V k) { return fpr_i32_pack((uint32_t)(s32(a)>>shiftN(k))); }
 static V rotl(V a,V k) {
   uint32_t x=fpr_i32_bits(a);unsigned n=count(k);
   return fpr_i32_pack(n ? (x<<n)|(x>>(32-n)) : x);
