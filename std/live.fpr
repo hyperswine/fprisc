@@ -79,7 +79,7 @@ WS = use "ws".
 J = use "json".
 JS = use "javascript".
 D = use "decode".
-M = use "map".
+M = use "sortedmap".
 O = use "option".
 S = use "string".
 KV = use "kvlog".
@@ -372,7 +372,7 @@ restoreGo fields db model = case fields of
 # each field's first snapshot, taken against the store: written = 0, so a field's
 # first change is due at once whatever its policy.  What differs from the store
 # is POSTED; `KV.trySync` says whether it was written.
-start : (fields : List (Field m) | measure fields) -> KV.KvLog -> m -> M.Map String (Int, Snap m, Bool) -> M.Map String (Int, Snap m, Bool) .
+start : (fields : List (Field m) | measure fields) -> KV.KvLog -> m -> M.SortedMap String (Int, Snap m, Bool) -> M.SortedMap String (Int, Snap m, Bool) .
 start fields db model saved = case fields of
     Nil -> saved
   | Field key _ first _ :: r -> start r db model (M.insert key (0, first db model, False) saved).
@@ -436,7 +436,7 @@ advance me ev st = case st of Rs cfg app model sessions nextSid db saved tickers
        else O.Some (startTickers me (Rs cfg app model2 sessions nextSid db saved2 tickers (version + 1) told2)))).
 
 # tell every session's writer that has not already been told; answers who has now been told
-broadcast : Int -> M.Map Int Int -> (sids : List Int | measure sids) -> Int -> M.Map Int Bool -> M.Map Int Bool .
+broadcast : Int -> M.SortedMap Int Int -> (sids : List Int | measure sids) -> Int -> M.SortedMap Int Bool -> M.SortedMap Int Bool .
 broadcast me sessions sids version told = case sids of
     Nil -> told
   | sid :: r ->
@@ -453,9 +453,9 @@ goodbye writers = case writers of Nil -> Unit | w :: r -> _ = send w Stop; goodb
 # changed -- an identity check when it did not -- and a changed field is written
 # when its policy allows.  A change inside an AtMostEvery window is not left for
 # the next event: the register sends itself a SaveDue for when the window ends.
-persist : Int -> List (Field m) -> KV.KvLog -> m -> M.Map String (Int, Snap m, Bool) -> M.Map String (Int, Snap m, Bool) .
+persist : Int -> List (Field m) -> KV.KvLog -> m -> M.SortedMap String (Int, Snap m, Bool) -> M.SortedMap String (Int, Snap m, Bool) .
 persist me fields db model saved = persistGo me fields db model saved (Sys.timeUs Unit / 1000).
-persistGo : Int -> (fields : List (Field m) | measure fields) -> KV.KvLog -> m -> M.Map String (Int, Snap m, Bool) -> Int -> M.Map String (Int, Snap m, Bool) .
+persistGo : Int -> (fields : List (Field m) | measure fields) -> KV.KvLog -> m -> M.SortedMap String (Int, Snap m, Bool) -> Int -> M.SortedMap String (Int, Snap m, Bool) .
 persistGo me fields db model saved now = case fields of
     Nil -> saved
   | Field key policy _ _ :: r -> (case M.get key saved of
@@ -476,9 +476,9 @@ settled key saved = case M.get key saved of
   | O.None -> saved.
 
 # everything that changed, whatever the policy says
-flush : List (Field m) -> KV.KvLog -> m -> M.Map String (Int, Snap m, Bool) -> Unit .
+flush : List (Field m) -> KV.KvLog -> m -> M.SortedMap String (Int, Snap m, Bool) -> Unit .
 flush fields db model saved = flushGo fields db model saved.
-flushGo : (fields : List (Field m) | measure fields) -> KV.KvLog -> m -> M.Map String (Int, Snap m, Bool) -> Unit .
+flushGo : (fields : List (Field m) | measure fields) -> KV.KvLog -> m -> M.SortedMap String (Int, Snap m, Bool) -> Unit .
 flushGo fields db model saved = case fields of
     Nil -> Unit
   | Field key _ _ _ :: r ->
@@ -636,7 +636,7 @@ perform reg sessions cmds = L.fold (fn quit c -> case c of
       | _ -> quit) False cmds.
 
 # a frame for one session's page (sid 0: every session's)
-push : M.Map Int Int -> Int -> String -> Unit .
+push : M.SortedMap Int Int -> Int -> String -> Unit .
 push sessions sid text =
   if sid == 0 then pushAll (M.values sessions) text
   else case M.get sid sessions of O.Some w -> _ = send w (Push text); Unit | O.None -> Unit.

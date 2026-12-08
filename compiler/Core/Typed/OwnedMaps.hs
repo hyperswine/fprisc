@@ -1,6 +1,6 @@
 -- Owned maps on typed Core (docs/2026-12-07-PIPELINE-STEP-6-OWNED-MAPS-PLAN.md).
 --
--- A std/map threaded through a loop from an empty map has one holder for
+-- A std/sortedmap threaded through a loop from an empty map has one holder for
 -- every tree node: path copying shares only with the previous version, which
 -- the loop gave up. The functions that take such a map get private twins
 -- that write the nodes they take apart in place.
@@ -346,7 +346,7 @@ contractTails names0=tails names0 M.empty S.empty
               _->Nothing
       _->Nothing
 
--- A trie walker (std/hashmap): a match on a tree parameter t with a Leaf
+-- A trie walker (std/map): a match on a tree parameter t with a Leaf
 -- arm. The names of the tree, its slot, the module, and the match (under
 -- the lets that only name the tree again).
 trieShape :: S.Set String -> [Binder] -> Expr -> Maybe (S.Set BinderId,Int,String,Expr)
@@ -759,7 +759,7 @@ ownerTwin (Namespace ns) hashes tier walkers owners (Entry self cs ps body)
       _->[]
 
 -- The call sites that enter a twin: a call of a loop or an entry whose map
--- is an empty map of std/map (`strings`, `ints`, `empty cmp`, or a local
+-- is an empty map of std/sortedmap (`strings`, `ints`, `empty cmp`, or a local
 -- bound to one). The twin is given a wrapper of its own: the empty maps
 -- are shared statics, and the twins write the wrapper they own. The
 -- arguments after the map are names and literals: nothing that runs after

@@ -167,7 +167,7 @@ approvedLibraries =
     "std/gitrevision.fpr",
     "std/glob.fpr",
     "std/gpio.fpr",
-    "std/hashmap.fpr",
+    "std/sortedmap.fpr",
     "std/http.fpr",
     "std/javascript.fpr",
     "std/job.fpr",

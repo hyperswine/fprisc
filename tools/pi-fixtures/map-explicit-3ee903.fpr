@@ -1,5 +1,5 @@
 unsafe base.
-Map = use "std/map".
+Map = use "std/sortedmap".
 Meters = Type (Meters Int).
 fill n m = if n <= 0 then m else fill (n - 1) (Map.insert n n m).
 addValue a key value = a + value.

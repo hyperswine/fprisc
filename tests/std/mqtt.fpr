@@ -2,7 +2,7 @@ unsafe base.
 Q = use "std/mqtt".
 S = use "std/string".
 L = use "std/list".
-M = use "std/map".
+M = use "std/sortedmap".
 check name yes = if yes then Unit else error "MQTT: {name}".
 need r = case r of Ok x -> x | Err why -> error "MQTT fixture: {why}".
 bytes ns = strJoin "" (L.map chr ns).

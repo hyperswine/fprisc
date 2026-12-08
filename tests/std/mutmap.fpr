@@ -7,7 +7,7 @@
 unsafe base.
 List = use "std/list".
 MutMap = use "std/mutmap".
-Map = use "std/map".
+Map = use "std/sortedmap".
 Order = use "std/order".
 O = use "std/option".
 
@@ -18,7 +18,7 @@ bump o = case o of O.Some c -> O.Some (c + 1) | O.None -> O.Some 1.
 dropOdd o = case o of O.Some c -> (if c - (c / 2) * 2 == 1 then O.None else O.Some (c + 1)) | O.None -> O.None.
 
 # one random operation on key k, to both maps; counts disagreements
-step : Int -> Int -> Int -> (Int, MutMap Int Int, Map.Map Int Int) -> (Int, MutMap Int Int, Map.Map Int Int) .
+step : Int -> Int -> Int -> (Int, MutMap Int Int, Map.SortedMap Int Int) -> (Int, MutMap Int Int, Map.SortedMap Int Int) .
 step op k v st = case st of (bad, mm, ref) ->
   if op == 0 then (bad, MutMap.insert k v mm, Map.insert k v ref)
   else if op == 1 then (bad, MutMap.remove k mm, Map.remove k ref)
@@ -27,7 +27,7 @@ step op k v st = case st of (bad, mm, ref) ->
   else if op == 4 then (bad, MutMap.insertWith (fn a b -> a + b) k v mm, Map.insertWith (fn a b -> a + b) k v ref)
   else (case MutMap.get k mm of (got, mm2) -> (if got == Map.get k ref then bad else bad + 1, mm2, ref)).
 
-runInts : (n : Int | measure n) -> Int -> Int -> (Int, MutMap Int Int, Map.Map Int Int) -> (Int, MutMap Int Int, Map.Map Int Int) .
+runInts : (n : Int | measure n) -> Int -> Int -> (Int, MutMap Int Int, Map.SortedMap Int Int) -> (Int, MutMap Int Int, Map.SortedMap Int Int) .
 runInts n universe s st = if n <= 0 then st else
   s1 = next s;
   s2 = next s1;
@@ -39,7 +39,7 @@ runInts n universe s st = if n <= 0 then st else
 
 skey k = "key-{k}".
 
-stepS : Int -> String -> Int -> (Int, MutMap String Int, Map.Map String Int) -> (Int, MutMap String Int, Map.Map String Int) .
+stepS : Int -> String -> Int -> (Int, MutMap String Int, Map.SortedMap String Int) -> (Int, MutMap String Int, Map.SortedMap String Int) .
 stepS op k v st = case st of (bad, mm, ref) ->
   if op == 0 then (bad, MutMap.insert k v mm, Map.insert k v ref)
   else if op == 1 then (bad, MutMap.remove k mm, Map.remove k ref)
@@ -48,7 +48,7 @@ stepS op k v st = case st of (bad, mm, ref) ->
   else if op == 4 then (bad, MutMap.insertWith (fn a b -> a + b) k v mm, Map.insertWith (fn a b -> a + b) k v ref)
   else (case MutMap.member k mm of (got, mm2) -> (if got == Map.member k ref then bad else bad + 1, mm2, ref)).
 
-runStrs : (n : Int | measure n) -> Int -> Int -> (Int, MutMap String Int, Map.Map String Int) -> (Int, MutMap String Int, Map.Map String Int) .
+runStrs : (n : Int | measure n) -> Int -> Int -> (Int, MutMap String Int, Map.SortedMap String Int) -> (Int, MutMap String Int, Map.SortedMap String Int) .
 runStrs n universe s st = if n <= 0 then st else
   s1 = next s;
   s2 = next s1;

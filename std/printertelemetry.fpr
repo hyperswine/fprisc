@@ -5,7 +5,7 @@ deprecated "examples/printer-dashboard/printertelemetry".
 # Pure, bounded Bambu report projection shared by the native collector/tests.
 # Only display fields survive; printer codes and arbitrary report data do not.
 J = use "std/json".
-M = use "std/map".
+M = use "std/sortedmap".
 O = use "std/option".
 L = use "std/list".
 S = use "std/string".

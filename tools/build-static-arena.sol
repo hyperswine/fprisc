@@ -8,7 +8,7 @@ Contract = use "static-arena-contract-core".
 Heap = use "static-arena-heap-proof".
 Target = use "target-image-core".
 RV = use "linked-rv64".
-M = use "../std/map".
+M = use "../std/sortedmap".
 need result = case result of Ok value -> value | Err why -> error "{why}".
 remainder a b = RV.remainder a b.
 

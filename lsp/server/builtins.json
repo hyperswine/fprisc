@@ -1338,17 +1338,17 @@
  "Vector.pack": {
   "sig": "Vector.pack : Int -> Int -> (Vector Int) -> (String, Vector Int)",
   "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)",
-  "doc": "- `std/bytes.fpr`: no unsafe helpers; non-recursive byte buffer wrapper over `Vector.set` and `Vector.pack`.\n- `std/fixedmap.fpr`: no unsafe helpers; non-recursive linear wrapper over `fixedmap*` primitives.\n- `std/hashmap.fpr`: no unsafe helpers; every recursive helper (`insertAllGo`, `getGo`, `bucketGet`, `bucketPut`, `bucketDrop`, `pair`, `insGo`, `altGo`, `foldGo`, `foldBucket`, `rev`, `mapGo`, `mapBucket`) carries a verified termination `measure`. …",
+  "doc": "- `std/bytes.fpr`: no unsafe helpers; non-recursive byte buffer wrapper over `Vector.set` and `Vector.pack`.\n- `std/fixedmap.fpr`: no unsafe helpers; non-recursive linear wrapper over `fixedmap*` primitives.\n- `std/map.fpr`: no unsafe helpers; every recursive helper (`insertAllGo`, `getGo`, `bucketGet`, `bucketPut`, `bucketDrop`, `pair`, `insGo`, `altGo`, `foldGo`, `foldBucket`, `rev`, `mapGo`, `mapBucket`) carries a verified termination `measure`. …",
   "profile": "both",
   "variants": {
    "fpr": {
     "sig": "Vector.pack : Int -> Int -> (Vector Int) -> (String, Vector Int)",
-    "doc": "- `std/bytes.fpr`: no unsafe helpers; non-recursive byte buffer wrapper over `Vector.set` and `Vector.pack`.\n- `std/fixedmap.fpr`: no unsafe helpers; non-recursive linear wrapper over `fixedmap*` primitives.\n- `std/hashmap.fpr`: no unsafe helpers; every recursive helper (`insertAllGo`, `getGo`, `bucketGet`, `bucketPut`, `bucketDrop`, `pair`, `insGo`, `altGo`, `foldGo`, `foldBucket`, `rev`, `mapGo`, `mapBucket`) carries a verified termination `measure`. …",
+    "doc": "- `std/bytes.fpr`: no unsafe helpers; non-recursive byte buffer wrapper over `Vector.set` and `Vector.pack`.\n- `std/fixedmap.fpr`: no unsafe helpers; non-recursive linear wrapper over `fixedmap*` primitives.\n- `std/map.fpr`: no unsafe helpers; every recursive helper (`insertAllGo`, `getGo`, `bucketGet`, `bucketPut`, `bucketDrop`, `pair`, `insGo`, `altGo`, `foldGo`, `foldBucket`, `rev`, `mapGo`, `mapBucket`) carries a verified termination `measure`. …",
     "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)"
    },
    "sol": {
     "sig": "Vector.pack : Int -> Int -> Vector Int -> (String, Vector Int)",
-    "doc": "- `std/bytes.fpr`: no unsafe helpers; non-recursive byte buffer wrapper over `Vector.set` and `Vector.pack`.\n- `std/fixedmap.fpr`: no unsafe helpers; non-recursive linear wrapper over `fixedmap*` primitives.\n- `std/hashmap.fpr`: no unsafe helpers; every recursive helper (`insertAllGo`, `getGo`, `bucketGet`, `bucketPut`, `bucketDrop`, `pair`, `insGo`, `altGo`, `foldGo`, `foldBucket`, `rev`, `mapGo`, `mapBucket`) carries a verified termination `measure`. …",
+    "doc": "- `std/bytes.fpr`: no unsafe helpers; non-recursive byte buffer wrapper over `Vector.set` and `Vector.pack`.\n- `std/fixedmap.fpr`: no unsafe helpers; non-recursive linear wrapper over `fixedmap*` primitives.\n- `std/map.fpr`: no unsafe helpers; every recursive helper (`insertAllGo`, `getGo`, `bucketGet`, `bucketPut`, `bucketDrop`, `pair`, `insGo`, `altGo`, `foldGo`, `foldBucket`, `rev`, `mapGo`, `mapBucket`) carries a verified termination `measure`. …",
     "section": "Sol prelude (sol-vm/Sol/Preamble.hs)"
    }
   }
@@ -5095,12 +5095,12 @@
  "nodeGet": {
   "sig": "nodeGet : Int -> a -> a",
   "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)",
-  "doc": "a constructor cell by field number (runtime.c g_nodeGet; std/hashmap's trie node): a node whose fields are all of its own type, so a child read or stored is typed as the node is.  std only.",
+  "doc": "a constructor cell by field number (runtime.c g_nodeGet; std/map's trie node): a node whose fields are all of its own type, so a child read or stored is typed as the node is.  std only.",
   "profile": "fpr",
   "variants": {
    "fpr": {
     "sig": "nodeGet : Int -> a -> a",
-    "doc": "a constructor cell by field number (runtime.c g_nodeGet; std/hashmap's trie node): a node whose fields are all of its own type, so a child read or stored is typed as the node is.  std only.",
+    "doc": "a constructor cell by field number (runtime.c g_nodeGet; std/map's trie node): a node whose fields are all of its own type, so a child read or stored is typed as the node is.  std only.",
     "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)"
    }
   }
@@ -5108,12 +5108,12 @@
  "nodeWith": {
   "sig": "nodeWith : Int -> Int -> a -> a -> a",
   "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)",
-  "doc": "Copy a constructor cell with one field replaced: field count, field number, cell, new value. std/hashmap only.",
+  "doc": "Copy a constructor cell with one field replaced: field count, field number, cell, new value. std/map only.",
   "profile": "fpr",
   "variants": {
    "fpr": {
     "sig": "nodeWith : Int -> Int -> a -> a -> a",
-    "doc": "Copy a constructor cell with one field replaced: field count, field number, cell, new value. std/hashmap only.",
+    "doc": "Copy a constructor cell with one field replaced: field count, field number, cell, new value. std/map only.",
     "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)"
    }
   }
@@ -5121,12 +5121,12 @@
  "nodeSet": {
   "sig": "nodeSet : Int -> a -> a -> a",
   "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)",
-  "doc": "Store into a constructor cell in place and return it: field number, cell, new value. Placed only where the cell has one holder; std/hashmap only.",
+  "doc": "Store into a constructor cell in place and return it: field number, cell, new value. Placed only where the cell has one holder; std/map only.",
   "profile": "fpr",
   "variants": {
    "fpr": {
     "sig": "nodeSet : Int -> a -> a -> a",
-    "doc": "Store into a constructor cell in place and return it: field number, cell, new value. Placed only where the cell has one holder; std/hashmap only.",
+    "doc": "Store into a constructor cell in place and return it: field number, cell, new value. Placed only where the cell has one holder; std/map only.",
     "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)"
    }
   }

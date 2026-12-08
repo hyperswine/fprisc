@@ -269,8 +269,8 @@ lowerVector cx env access = case access of
       (v, TInt) -> pure (ScalarVector.Raw v)
       r -> ScalarVector.Tagged <$> asVal r
 
--- std/hashmap's trie node read or written by field number (runtime.c
--- g_nodeGet, g_nodeSet; only std/hashmap may name them). Inline it is the
+-- std/map's trie node read or written by field number (runtime.c
+-- g_nodeGet, g_nodeSet; only std/map may name them). Inline it is the
 -- runtime's one guard, the field number below 64, then the word at that
 -- field; a number outside goes to the C entry, which traps by name.
 nodeAccess :: Cx -> Env -> Name -> [Plan.TE] -> Maybe (Callee, Plan.TE, Plan.TE, Maybe Plan.TE)

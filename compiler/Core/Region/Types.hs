@@ -33,7 +33,7 @@ copyable,copyableWithFunctions,bounded :: ValueModel -> Type -> Bool
 copyable=property False False
 bounded=property True False
 -- A pure loop's copy-out state may also hold functions inside its data (a
--- std/map value carries its comparator), as a function-typed loop parameter
+-- std/sortedmap value carries its comparator), as a function-typed loop parameter
 -- already may: the runtime copies a closure with its captures, an owned
 -- Vector among them by its move-or-copy rule.  A receive turn keeps the
 -- first-order rule.

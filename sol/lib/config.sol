@@ -2,11 +2,11 @@
 # overrides selected explicitly by the caller. Environment wins over JSON;
 # an application's CLI override can be applied before these accessors.
 J = use "std/jsondoc".
-M = use "../../std/map".
+M = use "../../std/sortedmap".
 readWith limits path = Try.readPath path |>? (J.parseWith limits) |> mapErr (fn why -> "config {path}: {why}").
 read path = readWith (J.Limits 1048576 64 4096 65536) path.
 schema allowed json = J.fields json |>? (fn entries -> keys allowed entries M.strings |>? (fn u -> Ok json)).
-keys : List String -> (entries : List (String, J.Json) | measure entries) -> M.Map String Bool -> Result Unit String.
+keys : List String -> (entries : List (String, J.Json) | measure entries) -> M.SortedMap String Bool -> Result Unit String.
 keys allowed entries seen = case entries of
   [] -> Ok Unit
 | (key,value) :: rest ->

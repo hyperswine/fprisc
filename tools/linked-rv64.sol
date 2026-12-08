@@ -4,7 +4,7 @@ remainder a b = a - (a / b) * b.
 T = use "target-image-core".
 R = use "riscv-compressed".
 J = use "std/jsondoc".
-M = use "../std/map".
+M = use "../std/sortedmap".
 O = use "../std/option".
 Order = use "../std/order".
 insist ok why = if ok then Unit else error why.
@@ -163,7 +163,7 @@ integer op f3 f7 a b pc =
 # Flow states join only when entry - SP offsets agree. Frame slots retain
 # provenance only when all predecessors agree on an intact full - width save.
 Facts = Type (Facts Int (List (Int,Int)) Int Bool (List (Int,Int,List Int)) Int).
-Flow = Type (Flow (M.Map Int (List Value,M.Map Int Value)) (List Int) Int (List (Int,Int)) Bool (M.Map Int (Int,List Int)) Int).
+Flow = Type (Flow (M.SortedMap Int (List Value,M.SortedMap Int Value)) (List Int) Int (List (Int,Int)) Bool (M.SortedMap Int (Int,List Int)) Int).
 joinState old incoming =
   (oldRegs,oldFrame) = old; (regs,frame) = incoming;
   _ = insist (oldRegs ! 2 == regs ! 2) "incompatible stack join";
@@ -192,9 +192,9 @@ walk img returning checked flow = case flow of Flow states pending peak edges re
     walk img returning checked next.
 function : unsafe {bytes:Bytes,rvc:Bool,code:List {address:Int,size:Int,offset:Int | s} | i} -> Int -> List Int -> Bool -> Facts .
 function img entry returning checked = walk img returning checked (Flow (M.insert entry (initial checked,M.ints) M.ints) [entry] 0 [] False M.ints 0).
-reachable : unsafe {bytes:Bytes,rvc:Bool,code:List {address:Int,size:Int,offset:Int | s} | i} -> List Int -> Bool -> M.Map Int Facts .
+reachable : unsafe {bytes:Bytes,rvc:Bool,code:List {address:Int,size:Int,offset:Int | s} | i} -> List Int -> Bool -> M.SortedMap Int Facts .
 reachable img roots checked = discover img roots checked M.ints [] M.ints.
-discover : unsafe {bytes:Bytes,rvc:Bool,code:List {address:Int,size:Int,offset:Int | s} | i} -> List Int -> Bool -> M.Map Int Facts -> List Int -> M.Map Int (List Int) -> M.Map Int Facts .
+discover : unsafe {bytes:Bytes,rvc:Bool,code:List {address:Int,size:Int,offset:Int | s} | i} -> List Int -> Bool -> M.SortedMap Int Facts -> List Int -> M.SortedMap Int (List Int) -> M.SortedMap Int Facts .
 discover img pending checked functions returning dependents = case pending of
     [] -> functions
   | address :: rest ->
@@ -211,17 +211,17 @@ discover img pending checked functions returning dependents = case pending of
 relax functions bounds = M.fromList Order.int (List.map (fn pair ->
   (address,facts) = pair; Facts local edges _ _ _ _ = facts;
   (address,List.fold (fn best edge -> (callee,retained) = edge; Numeric.max best (retained + M.getOr 0 callee bounds)) local edges)) (M.entries functions)).
-boundsLoop : unsafe Int -> M.Map Int Facts -> M.Map Int Int -> M.Map Int Int .
+boundsLoop : unsafe Int -> M.SortedMap Int Facts -> M.SortedMap Int Int -> M.SortedMap Int Int .
 boundsLoop count functions bounds =
   next = relax functions bounds;
   if M.entries next == M.entries bounds then bounds else
     if count == 0 then error "retaining call cycle has no finite stack bound" else boundsLoop (count - 1) functions next.
-stackBounds : unsafe M.Map Int Facts -> M.Map Int Int .
+stackBounds : unsafe M.SortedMap Int Facts -> M.SortedMap Int Int .
 stackBounds functions = boundsLoop (List.len (M.entries functions)) functions
   (M.fromList Order.int (List.map (fn pair -> (address,Facts local _ _ _ _ _) = pair; (address,local)) (M.entries functions))).
 # Work is a separate graph keyed by (activation,PC); a shared callee cannot
 # accidentally obtain another caller's continuation. A cycle always refuses.
-workCount : unsafe M.Map Int Facts -> (Int,Int) -> List (Int,Int) -> M.Map String Int -> (Int,M.Map String Int) .
+workCount : unsafe M.SortedMap Int Facts -> (Int,Int) -> List (Int,Int) -> M.SortedMap String Int -> (Int,M.SortedMap String Int) .
 workCount functions node active memo =
   (entry,pc) = node; key = "{entry}:{pc}";
   case M.get key memo of O.Some n -> (n,memo) | O.None ->
@@ -235,7 +235,7 @@ workCount functions node active memo =
     bound = 1+continuation+callCost;
     _ = insist (bound <= mask) "callback work exceeds RV64 domain";
     (bound,M.insert key bound withCall).
-stackReport : unsafe {bytes:Bytes,rvc:Bool,code:List {address:Int,size:Int,offset:Int | s},symbols:M.Map String (Int,Int) | i} -> J.Json -> String -> Int -> J.Json .
+stackReport : unsafe {bytes:Bytes,rvc:Bool,code:List {address:Int,size:Int,offset:Int | s},symbols:M.SortedMap String (Int,Int) | i} -> J.Json -> String -> Int -> J.Json .
 stackReport img physical entry limit =
   address = symbol img entry;
   _ = insist (limit > 0 and limit <= mask) "invalid stack budget";
@@ -252,7 +252,7 @@ stackReport img physical entry limit =
     ("entries",J.JArr [J.JObj [("symbol",J.JStr entry),("address",J.JNum address),("peak_bytes",J.JNum need),("limit_bytes",J.JNum limit)]]),
     ("functions",J.JArr rows),("scope",J.JStr "ordinary ABI entry SP; synchronous RV64 IMC integer code; no asynchronous traps, startup or stack switching"),
     ("assumptions",J.JArr (List.map J.JStr ["Valid memory accesses and RV64 integer callee-saved register/return ABI, shared by the FPR native frame convention.","No asynchronous interrupt, fault-handler stack, stack switching or concurrent mutation of executable bytes."]))].
-callbackReport : unsafe {bytes:Bytes,rvc:Bool,code:List {address:Int,size:Int,offset:Int | s},symbols:M.Map String (Int,Int) | i} -> List (String,String) -> List String -> Int -> J.Json .
+callbackReport : unsafe {bytes:Bytes,rvc:Bool,code:List {address:Int,size:Int,offset:Int | s},symbols:M.SortedMap String (Int,Int) | i} -> List (String,String) -> List String -> Int -> J.Json .
 callbackReport img symbols steps limit =
   _ = insist (limit > 0 and limit <= mask and steps != []) "invalid callback instruction budget/schedule";
   entries = List.map (fn pair -> (name,export) = pair; (name,symbol img export)) symbols;

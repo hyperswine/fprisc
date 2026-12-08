@@ -12,7 +12,7 @@
 
 J = use "json".
 L = use "list".
-M = use "map".
+M = use "sortedmap".
 O = use "option".
 R = use "result".
 S = use "string".

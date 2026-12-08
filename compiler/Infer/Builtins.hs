@@ -430,7 +430,7 @@ builtinEnv =
       ("strFindByte", mono (TFn tStr (TFn tInt (TFn tInt (TFn tInt tInt))))),
       ("strFindSpace", mono (TFn tStr (TFn tInt (TFn tInt tInt)))),
       ("strDigits", mono (TFn tStr (TFn tInt (TFn tInt tInt)))),
-      -- a constructor cell by field number (runtime.c g_nodeGet; std/hashmap's
+      -- a constructor cell by field number (runtime.c g_nodeGet; std/map's
       -- trie node): a node whose fields are all of its own type, so a child
       -- read or stored is typed as the node is.  std only.
       ("nodeGet", scheme [0] (TFn tInt (TFn (sv 0) (sv 0)))),

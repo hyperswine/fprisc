@@ -2,7 +2,7 @@ B = use "../sol/lib/build".
 CLI = use "../sol/lib/cli".
 F = use "../tools/toolchain-files".
 J = use "std/jsondoc".
-Map = use "../std/map".
+Map = use "../std/sortedmap".
 groups = [
   ("Filament runout reported",["run out","ran out","runout"]),
   ("Filament cutter needs attention",["cutter"]),
@@ -25,12 +25,12 @@ observe codes object =
       previous = Map.getOr [] code codes;
       if List.has label previous then codes else Map.insert code (label :: previous) codes
     | _ -> codes.
-walk : unsafe Map.Map String (List String) -> J.Json -> Map.Map String (List String) .
+walk : unsafe Map.SortedMap String (List String) -> J.Json -> Map.SortedMap String (List String) .
 walk codes value = case value of
     J.JObj fields -> List.fold (fn acc pair -> (_,child) = pair; walk acc child) (observe codes value) fields
   | J.JArr items -> List.fold walk codes items
   | _ -> codes.
-catalog : unsafe String -> (Map.Map String (List String),List J.Json) -> String -> (Map.Map String (List String),List J.Json) .
+catalog : unsafe String -> (Map.SortedMap String (List String),List J.Json) -> String -> (Map.SortedMap String (List String),List J.Json) .
 catalog dir state name =
   (codes,sources) = state;
   raw = F.readFileBytes (F.canonical "{dir}/{name}");

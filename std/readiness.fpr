@@ -5,7 +5,7 @@
 # A ticket may be handed to another actor for explicit cancellation.
 OS = use "os".
 IO = use "os".
-M = use "map".
+M = use "sortedmap".
 L = use "list".
 Ord = use "order".
 O = use "option".
@@ -85,7 +85,7 @@ pollEvents entries = L.map (fn pair -> case pair of (fd, mask) ->
   (fd, case IO.readyFor fd mask of Ok True -> mask | Ok False -> 0 | Err _ -> 3)) (events entries)
   |> L.filter (fn pair -> case pair of (_, mask) -> mask != 0).
 
-loop : Int -> Int -> Int -> M.Map Int Entry -> A.Tidy -> Int -> Int -> Unit .
+loop : Int -> Int -> Int -> M.SortedMap Int Entry -> A.Tidy -> Int -> Int -> Unit .
 loop me irq w entries0 tidy0 wakes0 arms0 =
   _ = Sys.loop (entries0, wakes0, arms0) (fn st ->
     (entries, wakes, arms) = st;

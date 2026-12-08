@@ -41,7 +41,7 @@ linkAndOptimize opts codegen irPolicy remarkMode callbackMode (productWidth, loo
       then pure (original, 0 :: Int)
       else do
         inlined1 <- checkedStage "checked Base inlining" (Linked.inlineLinkedWithDecisions (remarkMode /= Remark.Off) 3 24 64 original)
-        -- std/map lookups by a known comparator (Core.Typed.MapLookups):
+        -- std/sortedmap lookups by a known comparator (Core.Typed.MapLookups):
         -- on the inlined code, where a lookup's comparator has its type at
         -- the call; the specialization below clones the walkers with it.
         -- Where the target has reuse, as the erased pass's were;
@@ -114,7 +114,7 @@ linkAndOptimize opts codegen irPolicy remarkMode callbackMode (productWidth, loo
   -- made. The call regions are written into the checked code; the loops'
   -- regions are placed from the plan at emission. The stages below see the
   -- call regions and keep the planned loops' functions as they are.
-  -- A std/map threaded from an empty map through a loop has one holder for
+  -- A std/sortedmap threaded from an empty map through a loop has one holder for
   -- every node: twins of the loop and of the walkers it calls write the
   -- nodes in place (Core.Typed.OwnedMaps). Before the regions, so a twin
   -- loop gets a region as any loop does; where reuse serves, as its twins

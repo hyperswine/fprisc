@@ -5,18 +5,18 @@
 # alone are here so that they keep compiling and keep their answers.
 List = use "std/list".
 String = use "std/string".
-Map = use "std/map".
+Map = use "std/sortedmap".
 O = use "std/option".
 
 bump : O.Option Int -> O.Option Int .
 bump old = case old of O.Some c -> O.Some (c + 1) | O.None -> O.Some 1.
 
 # a named step: two clauses' worth of paths, one leaving the map as it is
-count : Map.Map String Int -> String -> Map.Map String Int .
+count : Map.SortedMap String Int -> String -> Map.SortedMap String Int .
 count m w = if w == "skip" then m else Map.update w bump m.
 
 # every threading operation, and a removal that empties a key
-ops : Map.Map Int Int -> Int -> Map.Map Int Int .
+ops : Map.SortedMap Int Int -> Int -> Map.SortedMap Int Int .
 ops m x = case x % 5 of
     0 -> Map.insert x (x * 10) m
   | 1 -> Map.insertWith (fn old new -> old + new) (x % 7) x m
@@ -27,14 +27,14 @@ ops m x = case x % 5 of
     Map.update k bump m.
 
 # NOT rewritten: the step reads the map (Map.get), so the map is not only threaded
-seen : Map.Map String Int -> String -> Map.Map String Int .
+seen : Map.SortedMap String Int -> String -> Map.SortedMap String Int .
 seen m w = case Map.get w m of O.Some _ -> m | O.None -> Map.insert w (Map.size m) m.
 
 # NOT rewritten: the start is not an empty map
-fromSeed : List String -> Map.Map String Int .
+fromSeed : List String -> Map.SortedMap String Int .
 fromSeed ws = List.fold count (Map.insert "seed" 100 Map.strings) ws.
 
-show : Map.Map String Int -> String .
+show : Map.SortedMap String Int -> String .
 show m = String.join " " (List.map (fn e -> case e of (k, v) -> "{k}={v}") (Map.entries m)).
 
 # keys made inside the loop and tuple values replaced at every step, over
@@ -43,10 +43,10 @@ show m = String.join " " (List.map (fn e -> case e of (k, v) -> "{k}={v}") (Map.
 tally : Int -> O.Option (Int, Int) -> O.Option (Int, Int) .
 tally x old = case old of O.Some p -> (case p of (c, s) -> O.Some (c + 1, s + x)) | O.None -> O.Some (1, x).
 
-checksum : Map.Map String (Int, Int) -> Int .
+checksum : Map.SortedMap String (Int, Int) -> Int .
 checksum m = List.fold (fn acc e -> case e of (k, p) -> (case p of (c, s) -> (acc * 31 + String.length k * 7 + c * 3 + s) % 1000000007)) 0 (Map.entries m).
 
-showInts : Map.Map Int Int -> String .
+showInts : Map.SortedMap Int Int -> String .
 showInts m = String.join " " (List.map (fn e -> case e of (k, v) -> "{k}={v}") (Map.entries m)).
 
 main =

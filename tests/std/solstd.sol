@@ -1,7 +1,7 @@
 # the SAME std modules, from a Sol script (docs/2026-09-20-STD.md)
 L = use "../../std/list".
 S = use "../../std/string".
-M = use "../../std/map".
+M = use "../../std/sortedmap".
 Ord = use "../../std/order".
 O = use "../../std/option".
 J = use "../../std/json".

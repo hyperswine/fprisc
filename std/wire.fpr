@@ -23,7 +23,7 @@
 # any later one (it never depends on the heap's layout, unlike a memory image).
 
 J = use "json".
-M = use "map".
+M = use "sortedmap".
 S = use "string".
 O = use "option".
 Ord = use "order".
@@ -31,9 +31,9 @@ Ord = use "order".
 Level = Type (Fast | Compact | Small).
 
 # encoder: the level, the strings already numbered, the next number
-Enc = Type (Enc Level (M.Map String Int) Int).
+Enc = Type (Enc Level (M.SortedMap String Int) Int).
 # decoder: the numbers already defined, the next number
-Dec = Type (Dec (M.Map Int String) Int).
+Dec = Type (Dec (M.SortedMap Int String) Int).
 
 encoder : Level -> Enc .
 encoder level = Enc level (M.empty S.compare) 0.
@@ -127,7 +127,7 @@ value v e acc = case v of
   | J.Real t -> (bytes t (chr tReal :: acc), e)
   | J.Text s -> text s e acc
   | J.Sequence xs -> values xs e (varint (listLen xs) (chr tList :: acc))
-  | J.Object m -> (case m of M.Map _ n t -> memberTree t e (varint n (chr tRec :: acc))).
+  | J.Object m -> (case m of M.SortedMap _ n t -> memberTree t e (varint n (chr tRec :: acc))).
 values : (xs : List J.Value | measure xs) -> Enc -> List String -> (List String, Enc) .
 values xs e acc = case xs of
     Nil -> (acc, e)
@@ -267,7 +267,7 @@ valueList fuel s at d n acc =
   if fuel <= 0 then Bad "wire: truncated value"
   else if n == 0 then Got (J.Sequence (rev acc Nil)) at d
   else case valueAt (fuel - 1) s at d of Bad why -> Bad why | Got v p d2 -> valueList (fuel - 1) s p d2 (n - 1) (v :: acc).
-valueMembers : (fuel : Int | measure fuel) -> String -> Int -> Dec -> Int -> M.Map String J.Value -> Got J.Value .
+valueMembers : (fuel : Int | measure fuel) -> String -> Int -> Dec -> Int -> M.SortedMap String J.Value -> Got J.Value .
 valueMembers fuel s at d n m =
   if fuel <= 0 then Bad "wire: truncated value"
   else if n == 0 then Got (J.Object m) at d

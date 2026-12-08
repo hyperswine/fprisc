@@ -20,14 +20,14 @@ fixedmap	builtin
 geom	builtin	not in the 19 Nov map; placed by its imports
 glob	builtin	not in the 19 Nov map; placed by its imports
 gpio	builtin	board, unsafe tier
-hashmap	builtin
+map	builtin
 json	builtin
 jsondoc	builtin	not in the 19 Nov map; placed by its imports
 keyedlist	builtin
 keys	builtin	not in the 19 Nov map; placed by its imports
 lens	builtin
 list	builtin
-map	builtin
+sortedmap	builtin
 math	builtin
 mutmap	builtin
 pagination	builtin

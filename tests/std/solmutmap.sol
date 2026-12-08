@@ -2,7 +2,7 @@
 # same module, with the native 64-bit hashes and slot order
 MM = use "../../std/mutmap".
 Ord = use "../../std/order".
-M = use "../../std/map".
+M = use "../../std/sortedmap".
 L = use "../../std/list".
 S = use "../../std/string".
 O = use "../../std/option".

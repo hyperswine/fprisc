@@ -1,5 +1,5 @@
 unsafe base.
-Map = use "std/map".
+Map = use "std/sortedmap".
 M = use "tests/base/carrier_meters".
 fill n m = if n <= 0 then m else fill (n - 1) (Map.insert n (M.pack n) m).
 addValue a key value = a + M.value value.

@@ -221,10 +221,10 @@ caseKnownProgram elided input=do
   pure output
 
 -- Lookups by a known comparator (Core.Typed.MapLookups): `hashes`, the
--- std/map modules; `candidates`, the comparators of the artifact's empty
+-- std/sortedmap modules; `candidates`, the comparators of the artifact's empty
 -- maps by rank, of which a function uses those its program declares;
 -- `callers`, the definitions that name a walker (no other is looked at).
--- std/map's own code and the clones made from it are left as they are.
+-- std/sortedmap's own code and the clones made from it are left as they are.
 -- The number of calls that got the test.
 mapLookupsProgram :: S.Set String -> [M.Map String Scheme] -> S.Set String -> S.Set String -> ClosedProgram -> Either String (ClosedProgram,Int)
 mapLookupsProgram hashes candidates callers elided input=do
@@ -518,7 +518,7 @@ returnPrograms kind plan inputs = case map snd (M.elems inputs) of
 -- for a function that hands its parameter on. Then every call in the image
 -- that builds a wrapper's product reaches the worker. Nothing: the artifact
 -- is as it was. The count is the workers.
--- Owned maps (Core.Typed.OwnedMaps): the twins that write a std/map in
+-- Owned maps (Core.Typed.OwnedMaps): the twins that write a std/sortedmap in
 -- place, and the call sites that enter them with an empty map. A twin is
 -- code of the definition it is a twin of, and is kept only when a site
 -- reaches it.
@@ -530,7 +530,7 @@ ownedMapsPrograms inputs=case map snd (M.elems inputs) of
         types=programTypes (closedInput base)
         namespace=programNamespace (closedInput base)
         current=M.unions (M.elems owned)
-        -- std/map, and std/hashmap: the module whose insGo builds with `pair`
+        -- std/sortedmap, and std/map: the module whose insGo builds with `pair`
         hashes=MapLookups.stdMapHashes (M.keysSet current) `S.union`
           S.fromList [h | n<-M.keys current,("insGo",'@':h)<-[break (=='@') n],M.member ("pair@"++h) current]
         nothing=(M.map (const Nothing) inputs,0,[])
@@ -553,7 +553,7 @@ ownedMapsPrograms inputs=case map snd (M.elems inputs) of
           arity=length . OwnedMaps.entryParameters
           mapWalkers=[(name,OwnedMaps.entryCallee e,OwnedMaps.Twin slot (codeId code) (arity e) (OwnedMaps.walkerContract hashes e),code)
             | (name,e)<-entries,Just (Right (slot,code))<-[OwnedMaps.walkerTwin namespace types hashes definitions e]]
-          -- trie walkers (std/hashmap), in two tiers: a copy specialized to
+          -- trie walkers (std/map), in two tiers: a copy specialized to
           -- its first step calls the general walker
           copying name e=S.member (FieldWorkers.DefinitionCallee "nodeWith") (fst (summaryOf name e))
           trie known=[(name,OwnedMaps.entryCallee e,OwnedMaps.Twin slot (codeId code) (arity e) contract,code)

@@ -38,7 +38,7 @@ unsafe program.
 File = use "std/file".
 Json = use "std/json".
 List = use "std/list".
-Map = use "std/map".
+Map = use "std/sortedmap".
 Option = use "std/option".
 Program = use "std/program".
 String = use "std/string".
@@ -48,7 +48,7 @@ String = use "std/string".
 # what was WRITTEN: a reference is not a value until it is resolved, so a
 # literal, a reference, a list and an object are all expressions.
 MValue = Type (VNull | VString String | VInt Int | VFloat String | VBool Bool
-             | VDuration String | VArray (List MValue) | VObject (Map.Map String MValue)).
+             | VDuration String | VArray (List MValue) | VObject (Map.SortedMap String MValue)).
 
 MType = Type (TString | TInt | TFloat | TBool | TDuration | TNull | TAnything
             | TListOf MType | TMapOf MType MType | TOptional MType
@@ -570,12 +570,12 @@ rootSite = { line = 1, column = 1 }.
 
 # every child is resolved even after one fails, so a document with three
 # undefined references reports three lines rather than one.
-objectOf : unsafe Space -> List (List String) -> Site -> List String -> List String -> Map.Map String MValue -> List String -> Result (Map.Map String MValue) (List String) .
+objectOf : unsafe Space -> List (List String) -> Site -> List String -> List String -> Map.SortedMap String MValue -> List String -> Result (Map.SortedMap String MValue) (List String) .
 objectOf sp stack blame path cs m problems = case cs of
     Nil -> if List.isEmpty problems then Ok m else Err problems
   | c :: rest -> objectStep sp stack blame path c rest m problems.
 
-objectStep : unsafe Space -> List (List String) -> Site -> List String -> String -> List String -> Map.Map String MValue -> List String -> Result (Map.Map String MValue) (List String) .
+objectStep : unsafe Space -> List (List String) -> Site -> List String -> String -> List String -> Map.SortedMap String MValue -> List String -> Result (Map.SortedMap String MValue) (List String) .
 objectStep sp stack blame path c rest m problems = case resolveNode sp stack blame (List.append path (c :: Nil)) of
     Err more -> objectOf sp stack blame path rest m (List.append problems more)
   | Ok v -> objectOf sp stack blame path rest (Map.insert c v m) problems.
@@ -706,22 +706,22 @@ membersOf at k vt es = case es of
       here = child at name;
       List.append (against here k (VString name)) (List.append (against here vt v) (membersOf at k vt rest)).
 
-recordFields : String -> List (String, MType) -> Map.Map String MValue -> List String .
+recordFields : String -> List (String, MType) -> Map.SortedMap String MValue -> List String .
 recordFields at fields m = List.append (presentFields at fields m) (List.append (missingFields at fields m) (unknownFields at fields m)).
 
-presentFields : unsafe String -> List (String, MType) -> Map.Map String MValue -> List String .
+presentFields : unsafe String -> List (String, MType) -> Map.SortedMap String MValue -> List String .
 presentFields at fields m = case fields of
     Nil -> Nil
   | (name, t) :: rest -> (case Map.get name m of
         Option.Some v -> List.append (against (child at name) t v) (presentFields at rest m)
       | Option.None -> presentFields at rest m).
 
-missingFields : String -> (fields : List (String, MType) | measure fields) -> Map.Map String MValue -> List String .
+missingFields : String -> (fields : List (String, MType) | measure fields) -> Map.SortedMap String MValue -> List String .
 missingFields at fields m = case fields of
     Nil -> Nil
   | (name, t) :: rest -> if Map.member name m or isOptional t then missingFields at rest m else List.append (strcat "missing required field: " (child at name) :: Nil) (missingFields at rest m).
 
-unknownFields : String -> List (String, MType) -> Map.Map String MValue -> List String .
+unknownFields : String -> List (String, MType) -> Map.SortedMap String MValue -> List String .
 unknownFields at fields m = List.filterMap (fn name -> if fieldNamed name fields then Option.None else Option.Some (strcat "unknown field: " (child at name))) (Map.keys m).
 
 fieldNamed : String -> (fields : List (String, MType) | measure fields) -> Bool .
@@ -883,7 +883,7 @@ renderValue depth v = case v of
 bracketed : Int -> List String -> String .
 bracketed depth pieces = strcat "[\n" (strcat (String.join ",\n" (List.map (fn piece -> strcat (pad (depth + 1)) piece) pieces)) (strcat "\n" (strcat (pad depth) "]"))).
 
-braced : Int -> Map.Map String MValue -> String .
+braced : Int -> Map.SortedMap String MValue -> String .
 braced depth m = strcat "\{\n" (strcat (String.join ",\n" (List.map (fn entry -> memberText depth entry) (Map.entries m))) (strcat "\n" (strcat (pad depth) "\}"))).
 
 # ---- the CLI (§8) ----------------------------------------------------------

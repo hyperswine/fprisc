@@ -28,7 +28,7 @@ L = use "std/list".
 O = use "std/option".
 P = use "std/parse".
 R = use "std/result".
-M = use "std/map".
+M = use "std/sortedmap".
 Json = use "std/json".
 Ord = use "std/order".
 V = use "std/semver".
@@ -205,7 +205,7 @@ jsonText : List String -> Json.Value -> O.Option String .
 jsonText = Json.stringAt.
 
 # every regular file under dir except toolchain.json/sdk.json, as path -> sha256
-inventoryOf : String -> String -> Result (M.Map String String) String .
+inventoryOf : String -> String -> Result (M.SortedMap String String) String .
 inventoryOf dir metaName =
   hasher Unit
   |> R.map (fn cmd -> "cd \"$1\" && find . -type f ! -path \"./$2\" ! -path ./.fprmeta-receipt.json -print0 | xargs -0 {S.join " " cmd}")
@@ -216,7 +216,7 @@ inventoryOf dir metaName =
           O.Some at -> M.insert (S.dropLeft (at + 4) line) (S.left at line) m
         | O.None -> m) (M.empty Ord.string)).
 
-readInventoryListing : Kind -> String -> O.Option (M.Map String Json.Value) .
+readInventoryListing : Kind -> String -> O.Option (M.SortedMap String Json.Value) .
 readInventoryListing k top =
   F.readText (Path.join top k.invFile)
   |> R.andThen Json.parse

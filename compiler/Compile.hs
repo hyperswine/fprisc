@@ -267,7 +267,7 @@ compileWithReport opts0 accepted report = do
         mapM_ (putStrLn . ("  * " ++)) (anchored pathErrs)
         Editor.legacy report "path-literal" pathErrs
         exitFailure
-      -- Privileged builtins (std/hashmap's trie node access: nodeGet,
+      -- Privileged builtins (std/map's trie node access: nodeGet,
       -- nodeWith, nodeSet).  Their schemes are deliberately loose
       -- (`Int -> a -> a`) and they read and store a cell by field number
       -- with no layout check, so a program that names them can mutate an
@@ -278,7 +278,7 @@ compileWithReport opts0 accepted report = do
                                               let h = dropWhile (/= '@') n, not (null h)]
       rootPrivileged <- (`S.member` privileged) <$> canonicalPathOr inp
       let privErrs =
-            [ "in " ++ n ++ ": " ++ b ++ " is a privileged builtin (std/hashmap only): user code cannot call it"
+            [ "in " ++ n ++ ": " ++ b ++ " is a privileged builtin (std/map only): user code cannot call it"
               | (h, uts) <- ("", root0) : units0, if null h then not rootPrivileged else S.notMember h privHashes,
                 (n, b) <- privilegedMentions uts ]
       unless (null privErrs) $ do

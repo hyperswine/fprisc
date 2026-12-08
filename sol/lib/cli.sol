@@ -1,6 +1,6 @@
 # Long options, one-letter aliases, explicit repeated values, and -- operands.
 # No shell splitting, abbreviation or bundled short options. Tokens stay exact.
-M = use "../../std/map".
+M = use "../../std/sortedmap".
 Kind = Type (Switch | One | Many).
 Option = Type (Option String String Kind).
 Parsed = Type (Parsed (List (String, List String)) (List String)).
@@ -36,7 +36,7 @@ decode specs token =
     findLong name specs |> mapOk (fn option -> (option,equal >= 0,if equal < 0 then "" else Str.sub text (equal + 1) (Str.len text - equal - 1)))
   else if Str.len token != 2 then Err "cli: short options cannot be bundled: {token}"
   else findShort (Str.sub token 1 1) specs |> mapOk (fn option -> (option,False,"")).
-walk : List Option -> (argv : List String | measure argv) -> M.Map String (List String) -> List String -> Result Parsed String.
+walk : List Option -> (argv : List String | measure argv) -> M.SortedMap String (List String) -> List String -> Result Parsed String.
 walk specs argv values operands = case argv of
   [] -> Ok (Parsed (ordered values) (List.rev operands))
 | "--" :: rest -> Ok (Parsed (ordered values) (List.append (List.rev operands) rest))

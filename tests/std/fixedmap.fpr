@@ -10,7 +10,7 @@ unsafe base.
 List = use "std/list".
 FixedMap = use "std/fixedmap".
 MutMap = use "std/mutmap".
-Map = use "std/map".
+Map = use "std/sortedmap".
 Order = use "std/order".
 O = use "std/option".
 
@@ -26,7 +26,7 @@ okOf b = if b then O.Some Unit else O.None.
 # what alter f would add to an absent key
 addsNew f k ref = if Map.member k ref then False else O.isSome (f O.None).
 
-stepI : Int -> Int -> Int -> Int -> (Int, FixedMap Int Int, Map.Map Int Int) -> (Int, FixedMap Int Int, Map.Map Int Int) .
+stepI : Int -> Int -> Int -> Int -> (Int, FixedMap Int Int, Map.SortedMap Int Int) -> (Int, FixedMap Int Int, Map.SortedMap Int Int) .
 stepI lim op k v st = case st of (bad, fm, ref) ->
   if op == 0 then (case FixedMap.insert k v fm of (r, fm2) ->
       ok = fits lim k ref;
@@ -42,7 +42,7 @@ stepI lim op k v st = case st of (bad, fm, ref) ->
       (if r == okOf ok then bad else bad + 1, fm2, if ok then Map.insertWith (fn a b -> a + b) k v ref else ref))
   else (case FixedMap.get k fm of (got, fm2) -> (if got == Map.get k ref then bad else bad + 1, fm2, ref)).
 
-runI : (n : Int | measure n) -> Int -> Int -> Int -> (Int, FixedMap Int Int, Map.Map Int Int) -> (Int, FixedMap Int Int, Map.Map Int Int) .
+runI : (n : Int | measure n) -> Int -> Int -> Int -> (Int, FixedMap Int Int, Map.SortedMap Int Int) -> (Int, FixedMap Int Int, Map.SortedMap Int Int) .
 runI n lim universe s st = if n <= 0 then st else
   s1 = next s;
   s2 = next s1;
@@ -54,7 +54,7 @@ runI n lim universe s st = if n <= 0 then st else
 
 skey k = "key-{k}".
 
-stepS : Int -> Int -> String -> Int -> (Int, FixedMap String Int, Map.Map String Int) -> (Int, FixedMap String Int, Map.Map String Int) .
+stepS : Int -> Int -> String -> Int -> (Int, FixedMap String Int, Map.SortedMap String Int) -> (Int, FixedMap String Int, Map.SortedMap String Int) .
 stepS lim op k v st = case st of (bad, fm, ref) ->
   if op == 0 then (case FixedMap.insert k v fm of (r, fm2) ->
       ok = fits lim k ref;
@@ -70,7 +70,7 @@ stepS lim op k v st = case st of (bad, fm, ref) ->
       (if r == okOf ok then bad else bad + 1, fm2, if ok then Map.insertWith (fn a b -> a + b) k v ref else ref))
   else (case FixedMap.member k fm of (got, fm2) -> (if got == Map.member k ref then bad else bad + 1, fm2, ref)).
 
-runS : (n : Int | measure n) -> Int -> Int -> Int -> (Int, FixedMap String Int, Map.Map String Int) -> (Int, FixedMap String Int, Map.Map String Int) .
+runS : (n : Int | measure n) -> Int -> Int -> Int -> (Int, FixedMap String Int, Map.SortedMap String Int) -> (Int, FixedMap String Int, Map.SortedMap String Int) .
 runS n lim universe s st = if n <= 0 then st else
   s1 = next s;
   s2 = next s1;
