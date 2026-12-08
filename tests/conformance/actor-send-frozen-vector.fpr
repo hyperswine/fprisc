@@ -1,0 +1,9 @@
+# clause: ARC amendment (25 Nov 2026) A2. `sendFrozen` shares its message with no
+# copy, so the message must be deeply immutable: a Vector is a type error, not
+# a runtime trap.
+sink self = (from, v) = receive self; Unit.
+main =
+  a = spawn sink;
+  v = Vector.Lin.fromList [1, 2, 3];
+  _ = sendFrozen a (myself 0, v);
+  Unit.
