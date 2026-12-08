@@ -1474,6 +1474,186 @@
    }
   }
  },
+ "Vector.fromList": {
+  "sig": "Vector.fromList : (List a) -> Vector a",
+  "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)",
+  "doc": "Construct a persistent Vector from list elements in order.",
+  "profile": "both",
+  "variants": {
+   "fpr": {
+    "sig": "Vector.fromList : (List a) -> Vector a",
+    "doc": "Construct a persistent Vector from list elements in order.",
+    "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)"
+   },
+   "sol": {
+    "sig": "Vector.fromList : List a -> Vector a",
+    "doc": "Construct a persistent Vector from list elements in order.",
+    "section": "Sol prelude (sol-vm/Sol/Preamble.hs)"
+   }
+  }
+ },
+ "Vector.toList": {
+  "sig": "Vector.toList : (Vector a) -> List a",
+  "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)",
+  "doc": "Return the elements of a persistent Vector as a list, in order; the vector is unchanged.",
+  "profile": "both",
+  "variants": {
+   "fpr": {
+    "sig": "Vector.toList : (Vector a) -> List a",
+    "doc": "Return the elements of a persistent Vector as a list, in order; the vector is unchanged.",
+    "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)"
+   },
+   "sol": {
+    "sig": "Vector.toList : Vector a -> List a",
+    "doc": "Return the elements of a persistent Vector as a list, in order; the vector is unchanged.",
+    "section": "Sol prelude (sol-vm/Sol/Preamble.hs)"
+   }
+  }
+ },
+ "Vector.len": {
+  "sig": "Vector.len : (Vector a) -> Int",
+  "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)",
+  "doc": "Return the element count of a persistent Vector.",
+  "profile": "both",
+  "variants": {
+   "fpr": {
+    "sig": "Vector.len : (Vector a) -> Int",
+    "doc": "Return the element count of a persistent Vector.",
+    "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)"
+   },
+   "sol": {
+    "sig": "Vector.len : Vector a -> Int",
+    "doc": "Return the element count of a persistent Vector.",
+    "section": "Sol prelude (sol-vm/Sol/Preamble.hs)"
+   }
+  }
+ },
+ "Vector.get": {
+  "sig": "Vector.get : Int -> (Vector a) -> a",
+  "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)",
+  "doc": "Return the element at a zero-based index. An index outside the vector stops the program.",
+  "profile": "both",
+  "variants": {
+   "fpr": {
+    "sig": "Vector.get : Int -> (Vector a) -> a",
+    "doc": "Return the element at a zero-based index. An index outside the vector stops the program.",
+    "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)"
+   },
+   "sol": {
+    "sig": "Vector.get : Int -> Vector a -> a",
+    "doc": "Return the element at a zero-based index. An index outside the vector stops the program.",
+    "section": "Sol prelude (sol-vm/Sol/Preamble.hs)"
+   }
+  }
+ },
+ "Vector.set": {
+  "sig": "Vector.set : Int -> a -> (Vector a) -> Vector a",
+  "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)",
+  "doc": "Return a copy with the element at a zero-based index replaced; the original keeps its elements. An index outside the vector stops the program.",
+  "profile": "both",
+  "variants": {
+   "fpr": {
+    "sig": "Vector.set : Int -> a -> (Vector a) -> Vector a",
+    "doc": "Return a copy with the element at a zero-based index replaced; the original keeps its elements. An index outside the vector stops the program.",
+    "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)"
+   },
+   "sol": {
+    "sig": "Vector.set : Int -> a -> Vector a -> Vector a",
+    "doc": "Return a copy with the element at a zero-based index replaced; the original keeps its elements. An index outside the vector stops the program.",
+    "section": "Sol prelude (sol-vm/Sol/Preamble.hs)"
+   }
+  }
+ },
+ "Vector.push": {
+  "sig": "Vector.push : a -> (Vector a) -> Vector a",
+  "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)",
+  "doc": "Return a copy one element longer, the element at the end; the original keeps its elements.",
+  "profile": "both",
+  "variants": {
+   "fpr": {
+    "sig": "Vector.push : a -> (Vector a) -> Vector a",
+    "doc": "Return a copy one element longer, the element at the end; the original keeps its elements.",
+    "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)"
+   },
+   "sol": {
+    "sig": "Vector.push : a -> Vector a -> Vector a",
+    "doc": "Return a copy one element longer, the element at the end; the original keeps its elements.",
+    "section": "Sol prelude (sol-vm/Sol/Preamble.hs)"
+   }
+  }
+ },
+ "Vector.map": {
+  "sig": "Vector.map : (a -> b) -> (Vector a) -> Vector b",
+  "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)",
+  "doc": "Apply a function to every element, allowing its type to change; return a new persistent Vector.",
+  "profile": "both",
+  "variants": {
+   "fpr": {
+    "sig": "Vector.map : (a -> b) -> (Vector a) -> Vector b",
+    "doc": "Apply a function to every element, allowing its type to change; return a new persistent Vector.",
+    "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)"
+   },
+   "sol": {
+    "sig": "Vector.map : (a -> b) -> Vector a -> Vector b",
+    "doc": "Apply a function to every element, allowing its type to change; return a new persistent Vector.",
+    "section": "Sol prelude (sol-vm/Sol/Preamble.hs)"
+   }
+  }
+ },
+ "Vector.fold": {
+  "sig": "Vector.fold : (b -> a -> b) -> b -> (Vector a) -> b",
+  "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)",
+  "doc": "Fold the elements in order with an accumulator function and initial value; return the result.",
+  "profile": "both",
+  "variants": {
+   "fpr": {
+    "sig": "Vector.fold : (b -> a -> b) -> b -> (Vector a) -> b",
+    "doc": "Fold the elements in order with an accumulator function and initial value; return the result.",
+    "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)"
+   },
+   "sol": {
+    "sig": "Vector.fold : (b -> a -> b) -> b -> Vector a -> b",
+    "doc": "Fold the elements in order with an accumulator function and initial value; return the result.",
+    "section": "Sol prelude (sol-vm/Sol/Preamble.hs)"
+   }
+  }
+ },
+ "Vector.filter": {
+  "sig": "Vector.filter : (a -> Bool) -> (Vector a) -> Vector a",
+  "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)",
+  "doc": "Return a new persistent Vector of the elements that satisfy the predicate, in order.",
+  "profile": "both",
+  "variants": {
+   "fpr": {
+    "sig": "Vector.filter : (a -> Bool) -> (Vector a) -> Vector a",
+    "doc": "Return a new persistent Vector of the elements that satisfy the predicate, in order.",
+    "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)"
+   },
+   "sol": {
+    "sig": "Vector.filter : (a -> Bool) -> Vector a -> Vector a",
+    "doc": "Return a new persistent Vector of the elements that satisfy the predicate, in order.",
+    "section": "Sol prelude (sol-vm/Sol/Preamble.hs)"
+   }
+  }
+ },
+ "Vector.Lin.freeze": {
+  "sig": "Vector.Lin.freeze : (Vector 1 a) -> Vector a",
+  "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)",
+  "doc": "Copy the elements of a Vector 1 into a persistent Vector, consuming the linear one.",
+  "profile": "both",
+  "variants": {
+   "fpr": {
+    "sig": "Vector.Lin.freeze : (Vector 1 a) -> Vector a",
+    "doc": "Copy the elements of a Vector 1 into a persistent Vector, consuming the linear one.",
+    "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)"
+   },
+   "sol": {
+    "sig": "Vector.Lin.freeze : Vector 1 a -> Vector a",
+    "doc": "Copy the elements of a Vector 1 into a persistent Vector, consuming the linear one.",
+    "section": "Sol prelude (sol-vm/Sol/Preamble.hs)"
+   }
+  }
+ },
  "Vector.Lin.split": {
   "sig": "Vector.Lin.split : Int -> (Vector 1 a) -> (Vector 1 a, Vector 1 a)",
   "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)",
@@ -10925,7 +11105,25 @@
    },
    "fpr": {
     "sig": "Vector 1 1 a = Type Int.",
-    "doc": "the linear vector: one owner, writes in place, ops Vector.Lin.* (runtime/vec.c).\n`Vector 1 a` names it; while Vector has no persistent form, so does `Vector a`.",
+    "doc": "the linear vector: one owner, writes in place, ops Vector.Lin.* (runtime/vec.c).\n`Vector 1 a` names it.",
+    "section": "FP-RISC prelude (core/prelude.fpr)"
+   }
+  }
+ },
+ "Vector": {
+  "sig": "Vector a = Type (Vector Int).",
+  "section": "Sol prelude (sol-vm/Sol/Preamble.hs)",
+  "doc": "Definition in Sol prelude (sol-vm/Sol/Preamble.hs):\n\n```\nVector a = Type (Vector Int).\n```",
+  "profile": "both",
+  "variants": {
+   "sol": {
+    "sig": "Vector a = Type (Vector Int).",
+    "doc": "Definition in Sol prelude (sol-vm/Sol/Preamble.hs):\n\n```\nVector a = Type (Vector Int).\n```",
+    "section": "Sol prelude (sol-vm/Sol/Preamble.hs)"
+   },
+   "fpr": {
+    "sig": "Vector a = Type Int.",
+    "doc": "the persistent vector: an immutable contiguous array, shared freely; a\nwrite (Vector.set, Vector.push) copies, and nothing threads the vector\nback (runtime/vec.c p_*).  Vector.Lin.freeze turns a Vector 1 into one.",
     "section": "FP-RISC prelude (core/prelude.fpr)"
    }
   }
@@ -13437,19 +13635,6 @@
    "fpr": {
     "sig": "closeHandle : Handle -> Int",
     "doc": "Definition in FP-RISC prelude (core/prelude.fpr):\n\n```\ncloseHandle h = case h of Handle v -> v.\n```",
-    "section": "FP-RISC prelude (core/prelude.fpr)"
-   }
-  }
- },
- "Vector": {
-  "sig": "Vector 1",
-  "section": "FP-RISC prelude (core/prelude.fpr)",
-  "doc": "Definition in FP-RISC prelude (core/prelude.fpr):\n\n```\nVector 1 = VectorLin.\n```",
-  "profile": "fpr",
-  "variants": {
-   "fpr": {
-    "sig": "Vector 1",
-    "doc": "Definition in FP-RISC prelude (core/prelude.fpr):\n\n```\nVector 1 = VectorLin.\n```",
     "section": "FP-RISC prelude (core/prelude.fpr)"
    }
   }
