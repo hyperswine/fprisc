@@ -273,7 +273,7 @@ main = do
   refusedWith "a refined alias inside a constructor field's type is refused"
     "Pos = Refine (n : Int | n > 0).\nW = Type (W (List Pos)).\n" "in a constructor of W"
   refusedWith "a refined alias as a record field is still refused"
-    "Pos = Refine (n : Int | n > 0).\nR = Shape { k : Pos }.\n" "in a field of R"
+    "Pos = Refine (n : Int | n > 0).\nR = Shape { k : Pos }.\n" "use a constructor field instead, e.g. `R = Type (R Pos)`"
   refusedWith "a top-level require is refused"
     "require x = x.\n" "precondition builtin"
   refusedWith "a Vector length is not an atom yet"
