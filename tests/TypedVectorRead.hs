@@ -30,12 +30,12 @@ failed _=False
 checkVectorReads :: (String -> String -> S.Set String -> (SourceSelection,Native.NativeCore)) -> IO ()
 checkVectorReads compile=do
   let source=unlines
-        ["at i v = (x,next) = Vec.at i v; (x,next).",
-         "get i v = (x,next) = Vec.get i v; (x,next).",
-         "len v = (n,next) = Vec.len v; (n,next).",
-         "whole i v = Vec.at i v.",
-         "computed i make = (x,next) = Vec.get i (make i); (x,next).",
-         "captured i v = (fn input -> (x,next) = Vec.at i input; (x,next)) v."]
+        ["at i v = (x,next) = Vector.at i v; (x,next).",
+         "get i v = (x,next) = Vector.get i v; (x,next).",
+         "len v = (n,next) = Vector.len v; (n,next).",
+         "whole i v = Vector.at i v.",
+         "computed i make = (x,next) = Vector.get i (make i); (x,next).",
+         "captured i v = (fn input -> (x,next) = Vector.at i input; (x,next)) v."]
       names=S.fromList ["at","get","len","whole","computed","captured"]
       (_,before)=compile "typed-vector-reads" source names
       after=right (Native.planNativeVectorReads S.empty before)
@@ -64,7 +64,7 @@ checkVectorReads compile=do
         [T.Pattern int "v" (T.Bind value),T.Pattern vec "next" (T.Bind next)])
       readRhs=expr pair (T.Apply
         (expr (TFn vec pair) (T.Apply
-          (expr (TFn int (TFn vec pair)) (T.Var (T.Global "Vec.at" (Forall [] [] (TFn int (TFn vec pair))))))
+          (expr (TFn int (TFn vec pair)) (T.Var (T.Global "Vector.at" (Forall [] [] (TFn int (TFn vec pair))))))
           (expr int (T.IntValue 7)))) (ref input))
       body=expr pair (T.TupleValue [ref value,ref next])
       original=T.Function "shadow" [input] (expr pair (T.LetPattern pat readRhs body))
@@ -83,7 +83,7 @@ checkVectorReads compile=do
          expr (TTupT [TC "F64",vec]) (T.VectorReadPair Read.At [expr int (T.IntValue 7)] (ref input))] $ \rhs->
     check "malformed operation contracts refuse" (failed (verifyFunction context (replaced rhs)))
   let primitives=M.fromList
-        [("Vec.at",(["i","v"],CMk 4 0 [CApp (CApp (CVar "+") (CVar "i")) (CVar "v"),CVar "v"])),
+        [("Vector.at",(["i","v"],CMk 4 0 [CApp (CApp (CVar "+") (CVar "i")) (CVar "v"),CVar "v"])),
          ("$vec.at",(["i","v"],CApp (CApp (CVar "+") (CVar "i")) (CVar "v"))),
          -- the name a read of a Vector Int carries (Core.VectorRead.peekNameAs)
          ("$vec.at.int",(["i","v"],CApp (CApp (CVar "+") (CVar "i")) (CVar "v")))]

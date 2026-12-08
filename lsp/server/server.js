@@ -1240,7 +1240,7 @@ function declarationToken(d) {
   if (d.kind === SymbolKind.Constructor) return TT.enumMember;
   return TT.type;
 }
-// The namespaces builtin names live in, for a file's profile: `Vec` and
+// The namespaces builtin names live in, for a file's profile: `Vector` and
 // `Proc`, and `Cap` of `Cap.Serial`. Computed once per profile.
 const builtinSpaceCache = new Map();
 function builtinNamespaces(uri) {
@@ -1373,7 +1373,7 @@ function scanSemanticTokens(doc) {
         push(li, col, word.length, TT.type, mods); continue;
       }
       if (ctorOwner.has(word)) { push(li, col, word.length, TT.enumMember); continue; }
-      // Vec.push, F64.sqrt: the head of a builtin's qualified name
+      // Vector.push, F64.sqrt: the head of a builtin's qualified name
       if (dotted && builtinSpaces.has(word) && /^[A-Z]/.test(word)) { push(li, col, word.length, TT.namespace, TM.defaultLibrary); continue; }
       if (builtinFor(doc.uri, word)) { push(li, col, word.length, builtinToken(word), TM.defaultLibrary); continue; }
       // unknown: emit nothing

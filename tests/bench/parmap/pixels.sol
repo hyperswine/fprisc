@@ -8,26 +8,26 @@ reference rgb w p =
 verify weight =
   xs = [0,4294967295,4278190080,2130706433,16909060,4294901760,65280,255];
   expected = L.map (reference 6491253 weight) xs;
-  vs = Vec.toList (Pixel.tint 6491253 weight (Vec.fromList xs));
+  vs = Vector.toList (Pixel.tint 6491253 weight (Vector.fromList xs));
   if vs == expected then Unit else error "pixel mismatch".
 trial n =
-  input = Vec.range 0 (n - 1);
+  input = Vector.range 0 (n - 1);
   t = Sys.mtime Unit;
   out = Pixel.tint 6491253 127 input;
   elapsed = Sys.mtime Unit - t;
-  (final, consumed) = Vec.get (n - 1) out;
-  _ = Vec.free consumed;
+  (final, consumed) = Vector.get (n - 1) out;
+  _ = Vector.free consumed;
   if final == reference 6491253 127 (n - 1) then print "{n} {elapsed}" else error "last pixel mismatch".
 pack (r :: g :: b :: a :: rest) = (a * 16777216 + r * 65536 + g * 256 + b) :: pack rest.
 pack Nil = Nil.
 pack bad = error "incomplete RGBA pixel".
 imageTrial path =
   xs = pack (Bytes.toList (unwrap (readBytes path)));
-  v = Vec.fromList xs;
+  v = Vector.fromList xs;
   t = Sys.mtime Unit;
   out = Pixel.tint 6491253 127 v;
   elapsed = Sys.mtime Unit - t;
-  if Vec.toList out == L.map (reference 6491253 127) xs then print "verified {L.length xs} art pixels, {elapsed} ticks"
+  if Vector.toList out == L.map (reference 6491253 127) xs then print "verified {L.length xs} art pixels, {elapsed} ticks"
   else error "art pixel mismatch".
 main =
   _ = verify 0;
@@ -35,7 +35,7 @@ main =
   _ = verify 127;
   _ = verify 254;
   _ = verify 255;
-  _ = if Vec.toList (Pixel.tint 0 0 (Vec.fromList [])) == [] then Unit else error "empty pixels";
+  _ = if Vector.toList (Pixel.tint 0 0 (Vector.fromList [])) == [] then Unit else error "empty pixels";
   _ = L.map imageTrial (args Unit);
   _ = L.map trial [5152,329728,1048576,4194304,5152,329728,1048576,4194304,5152,329728,1048576,4194304];
   Unit.

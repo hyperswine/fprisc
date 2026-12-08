@@ -75,9 +75,9 @@
   "note": "3M non-tail frames: grows to the ceiling?"
  },
  "vec_neg": {
-  "src": "unsafe base.\nS = use \"std/string\".\nL = use \"std/list\".\nO = use \"std/os\".\nJ = use \"std/json\".\nmain = v = Vec.fromList [1, 2, 3]; (x, v2) = Vec.at (0 - 1) v; _ = Vec.free v2; print \"{x}\".\n",
+  "src": "unsafe base.\nS = use \"std/string\".\nL = use \"std/list\".\nO = use \"std/os\".\nJ = use \"std/json\".\nmain = v = Vector.fromList [1, 2, 3]; (x, v2) = Vector.at (0 - 1) v; _ = Vector.free v2; print \"{x}\".\n",
   "run": "",
-  "note": "Vec.at -1"
+  "note": "Vector.at -1"
  },
  "actor_spawn_many": {
   "src": "unsafe base.\nS = use \"std/string\".\nL = use \"std/list\".\nO = use \"std/os\".\nJ = use \"std/json\".\nspawnN : Int -> Int .\nspawnN 0 = 0.\nspawnN n = _ = spawn (fn self -> Unit); spawnN (n - 1).\nmain = _ = spawnN 100000; _ = Sys.sleepUs 200000; print \"spawned 100000\".\n",

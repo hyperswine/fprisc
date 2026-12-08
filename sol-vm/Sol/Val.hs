@@ -393,7 +393,7 @@ fieldsFor :: VecRep -> Value -> IO [Value]
 fieldsFor (RScalar _) v = pure [v]
 fieldsFor (RSoA tid ks) (VData t v fs) | t == tid, v == soaVar tid ks, length fs == length ks = pure fs
 fieldsFor (RSoA tid _) v =
-  ioError (userError ("*** SOL PANIC: Vec.push: expected product <" ++ show tid ++ ".0 ...>, got " ++ render v ++ " ***"))
+  ioError (userError ("*** SOL PANIC: Vector.push: expected product <" ++ show tid ++ ".0 ...>, got " ++ render v ++ " ***"))
 fieldsFor RUnset _ = ioError (userError "*** SOL PANIC: Vec: unset layout ***")
 
 -- decide the layout from the first pushed value.  var-0 products AND
@@ -468,7 +468,7 @@ setVec :: IORef VecStore -> Int -> Value -> IO ()
 setVec ref i v = do
   st <- readIORef ref
   if i < 0 || i >= vLen st
-    then ioError (userError "*** SOL PANIC: Vec.set: index out of range ***")
+    then ioError (userError "*** SOL PANIC: Vector.set: index out of range ***")
     else do
       fs <- fieldsFor (vRep st) v
       st' <- promoteBignumCols st fs
@@ -483,9 +483,9 @@ toListVec ref = do
   n <- lenVec ref
   mapM (getVec ref) [0 .. n - 1]
 
--- Vec.range lo hi: bulk construction at native speed -- one unboxed
--- KInt column, no per-element interpretation.  `Vec.range 1 n |>
--- Vec.map f` is the fast spelling of "generate n samples": the fill is
+-- Vector.range lo hi: bulk construction at native speed -- one unboxed
+-- KInt column, no per-element interpretation.  `Vector.range 1 n |>
+-- Vector.map f` is the fast spelling of "generate n samples": the fill is
 -- this loop, the shaping is the JIT/GPU tier's map.
 vecRange :: Int64 -> Int64 -> IO Value
 vecRange lo hi = do

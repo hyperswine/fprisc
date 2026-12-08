@@ -6,9 +6,9 @@
 #
 # What this exercises, tier by honest tier:
 #   * batch activations   Z1 = Xaug * W1', A1 = relu cells — the
-#     elementwise relu is ONE Vec.map over the n*H cells column (the
-#     typed JIT dual); the loss is one Vec.fold (JIT)
-#   * matmul              NATIVE (Vec.mmul, VM.hs): an unboxed f64
+#     elementwise relu is ONE Vector.map over the n*H cells column (the
+#     typed JIT dual); the loss is one Vector.fold (JIT)
+#   * matmul              NATIVE (Vector.mmul, VM.hs): an unboxed f64
 #     triple loop over the cells columns, bit-identical to the list
 #     algebra it replaced; matvec keeps the list path
 #   * linearity           every Matrix threads through mMul/mMap/
@@ -31,7 +31,7 @@ M = mx.M.
 
 # ---- small list algebra (rows are lists at the matmul boundary) ------------
 
-# Review: Most of these are just Vec.map / Vec.fold
+# Review: Most of these are just Vector.map / Vector.fold
 # Should just be extracted out to e.g. std.list
 
 # `xs == []` would compare a list of floats, which == does not reach
@@ -59,7 +59,7 @@ lZeros n = 0.0 :: lZeros (n - 1).
 
 # ---- the net ---------------------------------------------------------------
 
-# Review: initRow and initRows are just Vec.fromList / Vec.push
+# Review: initRow and initRows are just Vector.fromList / Vector.push
 
 relu : F64 -> F64 .
 relu x = case x > 0.0 of True -> x | False -> 0.0.
@@ -181,12 +181,12 @@ chk name got want tol = case fabs (got - want) < tol of
 
 # ---- nested Vec: works, boxed, and the checker cannot see inside -----------
 nestedProbe u =
-  inner = Vec.fromList [1, 2, 3];
-  outer = Vec.push inner (Vec.new Unit);   # inner CONSUMED into a boxed cell
-  (back, outer2) = Vec.get 0 outer;        # ...and retrieved: same store
-  (s, back2) = Vec.fold (fn a x -> a + x) 0 back;
-  u1 = Vec.free back2;
-  u2 = Vec.free outer2;
+  inner = Vector.fromList [1, 2, 3];
+  outer = Vector.push inner (Vector.new Unit);   # inner CONSUMED into a boxed cell
+  (back, outer2) = Vector.get 0 outer;        # ...and retrieved: same store
+  (s, back2) = Vector.fold (fn a x -> a + x) 0 back;
+  u1 = Vector.free back2;
+  u2 = Vector.free outer2;
   s.
 
 > n = 128;

@@ -607,7 +607,7 @@ compileWithReport opts0 accepted report = do
           -- linearity shapes come from THREE sources, most-authored
           -- first (M.union is left-biased): explicit TSigs, then the
           -- INFERRED types of unannotated binds, then the builtin
-          -- prims' own types (Vec.push consumes a Vector because its
+          -- prims' own types (Vector.push consumes a Vector because its
           -- type says so).  Before the latter two, an unannotated
           -- function -- main included -- could double-free a Vec and
           -- compile "linearity OK": the checker only knew declared

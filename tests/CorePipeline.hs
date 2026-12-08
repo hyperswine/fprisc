@@ -57,7 +57,7 @@ main = do
   -- Typed operation payloads: mixed pipelines retain stage/capture order.
   let callbacks=M.fromList [("inc",(["x"],app "+" [v "x",CInt 1])),
                             ("pos",(["x"],app ">" [v "x",CInt 0]))]
-      expr=PApp "Vec.map" [PGlobal "inc",PApp "Vec.filter" [PGlobal "pos",localRef "xs"]]
+      expr=PApp "Vector.map" [PGlobal "inc",PApp "Vector.filter" [PGlobal "pos",localRef "xs"]]
       callbackKinds=M.fromList [("inc",([Just KI],Just KI)),("pos",([Just KI],Just KB))]
       (plan,args)=maybe (error "pipeline admission") id (pipelinePlan callbackKinds (callbacksFor callbacks) (=="xs") expr)
       localRef = PRef . KFact
@@ -68,8 +68,8 @@ main = do
     _ -> False)
   check "entry vector order" (args==[localRef "xs"])
   check "existing symbol serialization" (operationKey (spOp plan)==expected)
-  check "shadowed primitive declines" (case pipelinePlan callbackKinds (callbacksFor callbacks) (`elem` ["xs","Vec.map"]) expr of Nothing->True; _->False)
-  let mapInc name = PApp "Vec.map" [PGlobal "inc", localRef name]
+  check "shadowed primitive declines" (case pipelinePlan callbackKinds (callbacksFor callbacks) (`elem` ["xs","Vector.map"]) expr of Nothing->True; _->False)
+  let mapInc name = PApp "Vector.map" [PGlobal "inc", localRef name]
       noColumns _ _ _ = M.empty
       choose local site = Cache.evalState (vectorPlanner False callbackKinds noColumns (callbacksFor callbacks) (=="sourceInput") (mapInc "sourceInput") >> vectorPlanner False callbackKinds noColumns (callbacksFor callbacks) local site) M.empty
   check "a shared callback plan binds the current typed operand"
@@ -82,21 +82,21 @@ main = do
       foldKinds = M.insert "sum" ([Just KI,Just KI],Just KI) callbackKinds
       mapped = mapInc "xs"
       foldMap program = vecSpec True foldKinds noColumns program (=="xs")
-        (PApp "Vec.fold" [PGlobal "sum",PInt 0,mapped])
+        (PApp "Vector.fold" [PGlobal "sum",PInt 0,mapped])
   check "writeback fold fuses the primitive map"
     (case foldMap foldCallbacks of
        Just (p,_) -> spOp p == WritebackFold "inc"
        _ -> False)
   let withMapKinds ck = vecSpec True ck noColumns foldCallbacks (=="xs")
-        (PApp "Vec.fold" [PGlobal "sum",PInt 0,mapped])
+        (PApp "Vector.fold" [PGlobal "sum",PInt 0,mapped])
       keepsMap ck = case withMapKinds ck of
         Just (p,operands) -> spOp p == ScalarOp Fold && operands == [PInt 0,mapped]
         _ -> False
   check "writeback requires the map stage's checked element ABI"
     (keepsMap (M.delete "inc" foldKinds) &&
      keepsMap (M.insert "inc" ([Just KI],Just KB) foldKinds))
-  check "writeback fold preserves a user-defined Vec.map"
-    (case foldMap (M.insert "Vec.map" (["f","xs"],v "xs") foldCallbacks) of
+  check "writeback fold preserves a user-defined Vector.map"
+    (case foldMap (M.insert "Vector.map" (["f","xs"],v "xs") foldCallbacks) of
        Just (p,operands) -> spOp p == ScalarOp Fold && operands == [PInt 0,mapped]
        _ -> False)
   let divides = (["a","b"],app "/" [v "a",v "b"])
@@ -112,14 +112,14 @@ main = do
   check "writeback fusion preserves explicit failure order"
     (separateFold (M.insert "inc" (["x"],CErr "bad element") foldCallbacks))
   check "layout payload survives punctuation" (operationKey (LayoutMap "a@b")=="mapAs@a@b")
-  let layoutExpr=PApp "Vec.mapAs" [PStr "a@b",PGlobal "inc",localRef "xs"]
+  let layoutExpr=PApp "Vector.mapAs" [PStr "a@b",PGlobal "inc",localRef "xs"]
   check "layout plan has typed payload" (case vecSpec False M.empty noColumns callbacks (=="xs") layoutExpr of
     Just (p,_) -> spOp p==LayoutMap "a@b"
     _ -> False)
   -- A callback that only moves its argument constrains nothing; its kinds
   -- come from the checked interface or it has no raw-word kernel.
   let pickProg=M.fromList [("pick",(["acc","x"],v "x"))]
-      foldExpr=PApp "Vec.fold" [PGlobal "pick",PInt 0,localRef "xs"]
+      foldExpr=PApp "Vector.fold" [PGlobal "pick",PInt 0,localRef "xs"]
       kindsWith ck=fmap (spKinds . fst) (vecSpec False (M.fromList ck) noColumns pickProg (=="xs") foldExpr)
   check "vector callback: no checked interface, no kernel" (kindsWith []==Nothing)
   check "vector callback: checked F64 kinds are the authority"

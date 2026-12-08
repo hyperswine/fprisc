@@ -309,7 +309,7 @@ checkLinearityRound li tops = LinearityResult (concat [es | (_, es, _) <- result
 -- a WILDCARD that swallows a linear shape is a silent leak: the value
 -- is never counted, never consumed, never dropped.  Refuse it -- bind
 -- a name and consume it (or `drop` it) instead.  Distributes through
--- tuple patterns so `(x, _) = Vec.get i v` (discarding the returned
+-- tuple patterns so `(x, _) = Vector.get i v` (discarding the returned
 -- HANDLE) is caught too.
 wildLinErrs :: LinInfo -> SPat -> LShape -> [Finding]
 wildLinErrs li p s = case p of
@@ -596,7 +596,7 @@ linExpr li env0 = go env0
                     _ | isJust (M.lookup g env) -> []
                     "str" -> concatMap (`demandOwnership` renderLinear) shapes
                     "print" -> concatMap (`demandOwnership` renderLinear) shapes
-                    "drop" -> concatMap (`demandOwnership` "drop discards a linear value without releasing it; use the type's own consumer (Vec.free, close, BStr.free, ...)") shapes
+                    "drop" -> concatMap (`demandOwnership` "drop discards a linear value without releasing it; use the type's own consumer (Vector.free, close, BStr.free, ...)") shapes
                     "send" -> concatMap (`demandOwnership` "send copies its message, so a linear value would have two owners; move it with sendLinear") (drop 1 shapes)
                     _ -> []
                in (argErrs ++ callErrs ++ he ++ leakErrs, plus hc argCnt, sh2)

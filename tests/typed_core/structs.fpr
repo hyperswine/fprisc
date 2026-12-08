@@ -8,7 +8,7 @@ ProbeTypedInt = Sig { pass : Int -> Int }.
 TypedIdentity = Struct ProbeTypedId { pass = fn x -> x }.
 TypedWide = Struct ProbeTypedId { pass = fn x -> x, spare = fn x -> x }.
 ProbeTypedVector = Sig { build : Int -> Vector Int }.
-genericVector x = Vec.push x (Vec.new Unit).
+genericVector x = Vector.push x (Vector.new Unit).
 TypedVector : {build : Int -> Vector Int}.
 TypedVector = Struct ProbeTypedVector { build = genericVector }.
 getVector (s : ProbeTypedVector) n = s.build n.
@@ -22,7 +22,7 @@ poly (s : ProbeTypedNum) n x = (s.seed n,x).
 capture (s : ProbeTypedNum) n = fn x -> v = s.seed n; v + x.
 local (s : ProbeTypedNum) n = loop k = if k == 0 then s.seed n else loop (k - 1); loop 3.
 polyLocal (s : ProbeTypedNum) n = ident x = x; fn u -> (ident (s.seed n),ident True).
-makeVec (s : ProbeTypedNum) n = Vec.push (s.seed n) (Vec.new Unit).
+makeVec (s : ProbeTypedNum) n = Vector.push (s.seed n) (Vector.new Unit).
 shape (s : ProbeTypedNum) r = {r | f = (fn x -> s.seed x)}.
 constant (s : ProbeTypedNum) = fn x -> x.
 pick (s : ProbeTypedNum) n = twice s n.
@@ -43,10 +43,10 @@ main =
   cb = constant TypedInts;
   (pl,pt) = (polyLocal TypedInts 6) Unit;
   v = makeVec TypedFloats 2;
-  (vn,v) = Vec.len v;
-  _ = Vec.free v;
+  (vn,v) = Vector.len v;
+  _ = Vector.free v;
   w = getVector TypedVector 3;
-  (wx,w) = Vec.at 0 w;
-  (wn,w) = Vec.len w;
-  _ = Vec.free w;
+  (wx,w) = Vector.at 0 w;
+  (wn,w) = Vector.len w;
+  _ = Vector.free w;
   print "typed-structs {twice TypedInts 3} {forward TypedOffset 2} {left TypedInts 3} {pi} {pb} {pj} {pn} {(capture TypedOffset 3) 2} {local TypedInts 9} {twice TypedFloats 3} {forward TypedFloats 4} {fa == fb} {fa == faAgain} {fa 7} {fb 8} {ca == cb} {pick TypedInts 2} {forward dict 5} {generic TypedIdentity 11} {generic TypedIdentity True} {specific TypedIdentity 12} {generic TypedWide 13} {pl} {pt} {vn} {wx} {wn}".

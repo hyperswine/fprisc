@@ -890,7 +890,7 @@ static V g_arena(V f) {
  * The one linear Vector is threaded BY IDENTITY: the caller sizes it
  * (two frame buffers are two halves of one), each step reads and
  * writes it in place, and it must come back with the same storage --
- * Vec.set/put/get/at never allocate; a push past capacity, a fresh
+ * Vector.set/put/get/at never allocate; a push past capacity, a fresh
  * vector or a free would leave it in the torn-down arena, and is
  * refused rather than copied.  The state may hold no Vector.
  *

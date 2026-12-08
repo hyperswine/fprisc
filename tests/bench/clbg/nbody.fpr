@@ -29,31 +29,31 @@ pair : Int -> Int -> Vector F64 -> Vector F64 .
 pair i j s0 =
   a = 7 * i;
   b = 7 * j;
-  (xi, s1) = Vec.get a s0;
-  (yi, s2) = Vec.get (a + 1) s1;
-  (zi, s3) = Vec.get (a + 2) s2;
-  (mi, s4) = Vec.get (a + 6) s3;
-  (xj, s5) = Vec.get b s4;
-  (yj, s6) = Vec.get (b + 1) s5;
-  (zj, s7) = Vec.get (b + 2) s6;
-  (mj, s8) = Vec.get (b + 6) s7;
+  (xi, s1) = Vector.get a s0;
+  (yi, s2) = Vector.get (a + 1) s1;
+  (zi, s3) = Vector.get (a + 2) s2;
+  (mi, s4) = Vector.get (a + 6) s3;
+  (xj, s5) = Vector.get b s4;
+  (yj, s6) = Vector.get (b + 1) s5;
+  (zj, s7) = Vector.get (b + 2) s6;
+  (mj, s8) = Vector.get (b + 6) s7;
   dx = xi - xj;
   dy = yi - yj;
   dz = zi - zj;
   d2 = dx * dx + dy * dy + dz * dz;
   mag = 0.01 / (d2 * F64.sqrt d2);
-  (vxi, s9) = Vec.get (a + 3) s8;
-  (vyi, s10) = Vec.get (a + 4) s9;
-  (vzi, s11) = Vec.get (a + 5) s10;
-  (vxj, s12) = Vec.get (b + 3) s11;
-  (vyj, s13) = Vec.get (b + 4) s12;
-  (vzj, s14) = Vec.get (b + 5) s13;
-  s15 = Vec.set (a + 3) (vxi - dx * mj * mag) s14;
-  s16 = Vec.set (a + 4) (vyi - dy * mj * mag) s15;
-  s17 = Vec.set (a + 5) (vzi - dz * mj * mag) s16;
-  s18 = Vec.set (b + 3) (vxj + dx * mi * mag) s17;
-  s19 = Vec.set (b + 4) (vyj + dy * mi * mag) s18;
-  Vec.set (b + 5) (vzj + dz * mi * mag) s19.
+  (vxi, s9) = Vector.get (a + 3) s8;
+  (vyi, s10) = Vector.get (a + 4) s9;
+  (vzi, s11) = Vector.get (a + 5) s10;
+  (vxj, s12) = Vector.get (b + 3) s11;
+  (vyj, s13) = Vector.get (b + 4) s12;
+  (vzj, s14) = Vector.get (b + 5) s13;
+  s15 = Vector.set (a + 3) (vxi - dx * mj * mag) s14;
+  s16 = Vector.set (a + 4) (vyi - dy * mj * mag) s15;
+  s17 = Vector.set (a + 5) (vzi - dz * mj * mag) s16;
+  s18 = Vector.set (b + 3) (vxj + dx * mi * mag) s17;
+  s19 = Vector.set (b + 4) (vyj + dy * mi * mag) s18;
+  Vector.set (b + 5) (vzj + dz * mi * mag) s19.
 
 pairsFrom : (i : Int) -> (j : Int | measure (5 - j)) -> Vector F64 -> Vector F64 .
 pairsFrom i j s = if j >= 5 then s else pairsFrom i (j + 1) (pair i j s).
@@ -63,9 +63,9 @@ pairs i s = if i >= 5 then s else pairs (i + 1) (pairsFrom i (i + 1) s).
 
 moveAxis : Int -> Vector F64 -> Vector F64 .
 moveAxis k s =
-  (x, s1) = Vec.get k s;
-  (v, s2) = Vec.get (k + 3) s1;
-  Vec.set k (x + 0.01 * v) s2.
+  (x, s1) = Vector.get k s;
+  (v, s2) = Vector.get (k + 3) s1;
+  Vector.set k (x + 0.01 * v) s2.
 
 moves : (i : Int | measure (5 - i)) -> Vector F64 -> Vector F64 .
 moves i s = if i >= 5 then s else
@@ -79,14 +79,14 @@ potential : (i : Int) -> (j : Int | measure (5 - j)) -> F64 -> Vector F64 -> (F6
 potential i j e s0 = if j >= 5 then (e, s0) else
   a = 7 * i;
   b = 7 * j;
-  (xi, s1) = Vec.get a s0;
-  (yi, s2) = Vec.get (a + 1) s1;
-  (zi, s3) = Vec.get (a + 2) s2;
-  (mi, s4) = Vec.get (a + 6) s3;
-  (xj, s5) = Vec.get b s4;
-  (yj, s6) = Vec.get (b + 1) s5;
-  (zj, s7) = Vec.get (b + 2) s6;
-  (mj, s8) = Vec.get (b + 6) s7;
+  (xi, s1) = Vector.get a s0;
+  (yi, s2) = Vector.get (a + 1) s1;
+  (zi, s3) = Vector.get (a + 2) s2;
+  (mi, s4) = Vector.get (a + 6) s3;
+  (xj, s5) = Vector.get b s4;
+  (yj, s6) = Vector.get (b + 1) s5;
+  (zj, s7) = Vector.get (b + 2) s6;
+  (mj, s8) = Vector.get (b + 6) s7;
   dx = xi - xj;
   dy = yi - yj;
   dz = zi - zj;
@@ -95,23 +95,23 @@ potential i j e s0 = if j >= 5 then (e, s0) else
 energyFrom : (i : Int | measure (5 - i)) -> F64 -> Vector F64 -> (F64, Vector F64) .
 energyFrom i e s0 = if i >= 5 then (e, s0) else
   a = 7 * i;
-  (vx, s1) = Vec.get (a + 3) s0;
-  (vy, s2) = Vec.get (a + 4) s1;
-  (vz, s3) = Vec.get (a + 5) s2;
-  (m, s4) = Vec.get (a + 6) s3;
+  (vx, s1) = Vector.get (a + 3) s0;
+  (vy, s2) = Vector.get (a + 4) s1;
+  (vz, s3) = Vector.get (a + 5) s2;
+  (m, s4) = Vector.get (a + 6) s3;
   (e2, s5) = potential i (i + 1) (e + 0.5 * m * (vx * vx + vy * vy + vz * vz)) s4;
   energyFrom (i + 1) e2 s5.
 
 momentum : (i : Int | measure (5 - i)) -> Int -> F64 -> Vector F64 -> (F64, Vector F64) .
 momentum i k p s0 = if i >= 5 then (p, s0) else
-  (v, s1) = Vec.get (7 * i + k) s0;
-  (m, s2) = Vec.get (7 * i + 6) s1;
+  (v, s1) = Vector.get (7 * i + k) s0;
+  (m, s2) = Vector.get (7 * i + 6) s1;
   momentum (i + 1) k (p + v * m) s2.
 
 offset : Int -> Vector F64 -> Vector F64 .
 offset k s =
   (p, s1) = momentum 0 k 0.0 s;
-  Vec.set k (0.0 - p / solarMass) s1.
+  Vector.set k (0.0 - p / solarMass) s1.
 
 # fixed notation with 9 decimals
 digits9 : (n : Int | measure n) -> Int -> String -> String .
@@ -126,9 +126,9 @@ fmt9 x =
 
 main =
   n = case Sys.args Unit of a :: _ -> (case String.toInt a of Ok v -> v | Err _ -> 5000000) | Nil -> 5000000;
-  s0 = offset 5 (offset 4 (offset 3 (Vec.fromList (bodies Unit))));
+  s0 = offset 5 (offset 4 (offset 3 (Vector.fromList (bodies Unit))));
   (e0, s1) = energyFrom 0 0.0 s0;
   _ = print (fmt9 e0);
   (e1, s2) = energyFrom 0 0.0 (advance n s1);
-  _ = Vec.free s2;
+  _ = Vector.free s2;
   print (fmt9 e1).

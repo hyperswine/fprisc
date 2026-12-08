@@ -7,7 +7,7 @@
 # type -- Int hits the primitive opcode, Str.+ concatenates, and at a
 # sig carrier the operator becomes s.(+) and specializes.
 #
-# The flat HAL names (send, read, Vec.push, strlen) still work; the
+# The flat HAL names (send, read, Vector.push, strlen) still work; the
 # structures are ADDITIONS that make Int.max / Str.len / List.fold
 # available and let generics typecheck.
 
@@ -586,8 +586,8 @@ logServe : unsafe Int -> LogSt -> Unit .
 logServe self st =
   # Each request has its own arena. Only the bounded rings survive a turn;
   # loopWith transfers that state without requiring room in our mailbox.
-  (final, buffer) = Sys.loopWith (Vec.iota 0) st (logStep self);
-  Vec.free buffer.
+  (final, buffer) = Sys.loopWith (Vector.iota 0) st (logStep self);
+  Vector.free buffer.
 logStep : unsafe Int -> LogSt -> Vector Int -> (Bool, LogSt, Vector Int) .
 logStep self st buffer =
   m = receive self;
@@ -888,15 +888,15 @@ Par.splitTail : Int -> Vector a -> (Vector a, Vector a) .
 # Consume the input. Each worker maps a detached contiguous range, and the
 # caller maps the first range. The prototype pays normal message copy costs.
 parMapVector : unsafe (a -> b) -> Vector a -> Vector b .
-parMapVector f v = parVectorRun (fn input -> Vec.map f input) parVectorAppend v.
+parMapVector f v = parVectorRun (fn input -> Vector.map f input) parVectorAppend v.
 parVectorAppend output chunk =
-  (next, consumed) = Vec.fold (fn dst x -> Vec.push x dst) output chunk;
-  _ = Vec.free consumed;
+  (next, consumed) = Vector.fold (fn dst x -> Vector.push x dst) output chunk;
+  _ = Vector.free consumed;
   next.
 
 parVectorRun : unsafe (Vector a -> b) -> (b -> b -> b) -> Vector a -> b .
 parVectorRun chunkFn join v =
-  (n, input) = Vec.len v;
+  (n, input) = Vector.len v;
   lanes = Par.claim n;
   if lanes < 2 then chunkFn input else
     result = parVectorChunks chunkFn join (myself 0) input n lanes (parMapHart 1) Nil;

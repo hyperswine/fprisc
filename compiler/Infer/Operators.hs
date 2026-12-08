@@ -226,24 +226,24 @@ resolveSites prof sigs env = do
               fields = case t of TTupT xs -> xs; _ -> [t]
           forM_ (zip spec fields) $ \(c, ft) ->
             when (c == 'b' && (mentionsFloat ft || unresolvedLayoutType ft)) $
-              report "Vec.newAs: boxed columns require a known non-float element type"
+              report "Vector.newAs: boxed columns require a known non-float element type"
           pure (OpDeclaredVector (StaticLayout t spec))
       else if "vec-value:" `Data.List.isPrefixOf` op
         then case (drop (length "vec-value:") op, t) of
-          ("Vec.new", TFn _ (TAp (TC "Vector") el)) -> siteLayout k "Vec.new" el
-          ("Vec.fromList", TFn _ (TAp (TC "Vector") el)) -> siteLayout k "Vec.fromList" el
+          ("Vector.new", TFn _ (TAp (TC "Vector") el)) -> siteLayout k "Vector.new" el
+          ("Vector.fromList", TFn _ (TAp (TC "Vector") el)) -> siteLayout k "Vector.fromList" el
           -- the same element type in and out keeps the plain map (and its
           -- in-place record kernel); compared in canonical form, since a
           -- record's row is a chain in whatever order its fields were met,
           -- and `{ x = p.x + p.vx, y = .. }` built a row in another order
           -- than the declared type -- read as type-changing, it went to
-          -- Vec.mapAs and no kernel ever saw it (found 2026-10-16).  The
+          -- Vector.mapAs and no kernel ever saw it (found 2026-10-16).  The
           -- two are canonicalized TOGETHER: each alone, two distinct type
           -- variables both become t0, and a generic `convert f v` read as
           -- unchanged (tests/base/veclimits.fpr caught that)
-          ("Vec.map", TFn (TFn a b) _)
+          ("Vector.map", TFn (TFn a b) _)
             | canonicalType (TTupT [a, b]) == canonicalType (TTupT [b, b]) -> pure (OpPrim "")
-            | otherwise -> siteLayout k "Vec.map" b
+            | otherwise -> siteLayout k "Vector.map" b
           _ -> OpPrim "" <$ report "Vector: cannot determine the element layout"
       else if op `elem` ["==", "!="]
         then case t of
@@ -404,12 +404,12 @@ resolveSites prof sigs env = do
       case param of
         Just slot -> pure (OpVector (builder name) (ForwardLayout el slot))
         Nothing -> literalFor name el >>= pure . maybe (OpPrim "") (OpVector (builder name))
-    builder "Vec.new"=BuildEmpty
-    builder "Vec.fromList"=BuildFromList
-    builder "Vec.map"=BuildMap
+    builder "Vector.new"=BuildEmpty
+    builder "Vector.fromList"=BuildFromList
+    builder "Vector.map"=BuildMap
     builder name=error ("unknown vector layout builder: "++name)
     literalFor name el
-      | unresolvedLayoutType el = Nothing <$ report (name ++ ": the output element layout is polymorphic; give it a concrete type (use Vec.mapSame for a representation-preserving generic map)")
+      | unresolvedLayoutType el = Nothing <$ report (name ++ ": the output element layout is polymorphic; give it a concrete type (use Vector.mapSame for a representation-preserving generic map)")
       | Just spec <- canonicalLayout el = pure (Just (StaticLayout el spec))
       | otherwise = Nothing <$ report (name ++ ": floats require a scalar or a finite tuple/closed record layout; this element layout is unsupported")
 
@@ -417,9 +417,9 @@ layoutParam :: Name -> Int -> Name
 layoutParam n i = layoutParameterName (LayoutSlot n i)
 
 layoutElement :: Name -> Type -> Maybe Type
-layoutElement "vec-value:Vec.new" (TFn _ (TAp (TC "Vector") a)) = Just a
-layoutElement "vec-value:Vec.fromList" (TFn _ (TAp (TC "Vector") a)) = Just a
-layoutElement "vec-value:Vec.map" (TFn (TFn a b) _) | a /= b = Just b
+layoutElement "vec-value:Vector.new" (TFn _ (TAp (TC "Vector") a)) = Just a
+layoutElement "vec-value:Vector.fromList" (TFn _ (TAp (TC "Vector") a)) = Just a
+layoutElement "vec-value:Vector.map" (TFn (TFn a b) _) | a /= b = Just b
 layoutElement _ _ = Nothing
 
 unresolvedLayout :: Type -> Bool

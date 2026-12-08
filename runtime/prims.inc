@@ -671,7 +671,7 @@ static void sort_merge_vals(const call2_t *cmp, const V *src, V *dst, uw lo, uw 
 /* The stable order of keys[0..n) under cmp, as a permutation: answers the
  * buffer (idx or tmp, both n words) holding perm, keys[perm[0]] first.
  * Bottom-up: runs of width w merged into runs of 2w, ceil(log2 n) passes.
- * Shared by Vec.sortWith (vec.c), which moves every column by the same
+ * Shared by Vector.sortWith (vec.c), which moves every column by the same
  * permutation. */
 uw *fpr_sort_perm(V cmpv, const V *keys, uw *idx, uw *tmp, uw n) {
   call2_t cmp0, *cmp = &cmp0;

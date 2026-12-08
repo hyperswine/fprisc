@@ -131,36 +131,36 @@ builtinEnv =
       -- List indexing preserves its element type; vectors use at/get.
       ("!", scheme [0] (TFn (tList (sv 0)) (TFn tInt (sv 0)))),
       -- Linear vectors carry their element type through every operation.
-      ("Vec.new", scheme [0] (TFn tUnit (tVector (sv 0)))),
+      ("Vector.new", scheme [0] (TFn tUnit (tVector (sv 0)))),
       ("Enum.toInt", scheme [0] (TFn (sv 0) tInt)),
       ("Enum.ofInt", scheme [0] (TFn tInt (tcon "Option" [sv 0]))),
       ("Enum.all", scheme [0] (tList (sv 0))),
       ("Enum.count", scheme [0] (TFn (sv 0) tInt)),
       ("Enum.succ", scheme [0] (TFn (sv 0) (tcon "Option" [sv 0]))),
       ("Enum.pred", scheme [0] (TFn (sv 0) (tcon "Option" [sv 0]))),
-      ("Vec.newAs", scheme [0] (TFn tStr (tVector (sv 0)))),
-      ("Vec.range", mono (TFn tInt (TFn tInt (tVector tInt)))),
-      ("Vec.push", scheme [0] (TFn (sv 0) (TFn (tVector (sv 0)) (tVector (sv 0))))),
-      ("Vec.len", scheme [0] (TFn (tVector (sv 0)) (TTupT [tInt, tVector (sv 0)]))),
-      ("Vec.get", scheme [0] (TFn tInt (TFn (tVector (sv 0)) (TTupT [sv 0, tVector (sv 0)])))),
-      ("Vec.set", scheme [0] (TFn tInt (TFn (sv 0) (TFn (tVector (sv 0)) (tVector (sv 0)))))),
-      ("Vec.at", scheme [0] (TFn tInt (TFn (tVector (sv 0)) (TTupT [sv 0, tVector (sv 0)])))),
-      ("Vec.put", scheme [0] (TFn tInt (TFn (sv 0) (TFn (tVector (sv 0)) (tVector (sv 0)))))),
-      ("Vec.pack", mono (TFn tInt (TFn tInt (TFn (tVector tInt) (TTupT [tStr, tVector tInt]))))),
-      ("Vec.map", scheme [0, 1] (TFn (TFn (sv 0) (sv 1)) (TFn (tVector (sv 0)) (tVector (sv 1))))),
-      ("Vec.mapSame", scheme [0] (TFn (TFn (sv 0) (sv 0)) (TFn (tVector (sv 0)) (tVector (sv 0))))),
-      ("Vec.filter", scheme [0] (TFn (TFn (sv 0) tBool) (TFn (tVector (sv 0)) (tVector (sv 0))))),
-      ("Vec.fold", scheme [0, 1] (TFn (TFn (sv 1) (TFn (sv 0) (sv 1))) (TFn (sv 1) (TFn (tVector (sv 0)) (TTupT [sv 1, tVector (sv 0)]))))),
-      ("Vec.fromList", scheme [0] (TFn (tList (sv 0)) (tVector (sv 0)))),
-      ("Vec.toList", scheme [0] (TFn (tVector (sv 0)) (tList (sv 0)))),
-      ("Vec.free", scheme [0] (TFn (tVector (sv 0)) tUnit)),
-      ("Vec.split", scheme [0] (TFn tInt (TFn (tVector (sv 0)) (TTupT [tVector (sv 0), tVector (sv 0)])))),
+      ("Vector.newAs", scheme [0] (TFn tStr (tVector (sv 0)))),
+      ("Vector.range", mono (TFn tInt (TFn tInt (tVector tInt)))),
+      ("Vector.push", scheme [0] (TFn (sv 0) (TFn (tVector (sv 0)) (tVector (sv 0))))),
+      ("Vector.len", scheme [0] (TFn (tVector (sv 0)) (TTupT [tInt, tVector (sv 0)]))),
+      ("Vector.get", scheme [0] (TFn tInt (TFn (tVector (sv 0)) (TTupT [sv 0, tVector (sv 0)])))),
+      ("Vector.set", scheme [0] (TFn tInt (TFn (sv 0) (TFn (tVector (sv 0)) (tVector (sv 0)))))),
+      ("Vector.at", scheme [0] (TFn tInt (TFn (tVector (sv 0)) (TTupT [sv 0, tVector (sv 0)])))),
+      ("Vector.put", scheme [0] (TFn tInt (TFn (sv 0) (TFn (tVector (sv 0)) (tVector (sv 0)))))),
+      ("Vector.pack", mono (TFn tInt (TFn tInt (TFn (tVector tInt) (TTupT [tStr, tVector tInt]))))),
+      ("Vector.map", scheme [0, 1] (TFn (TFn (sv 0) (sv 1)) (TFn (tVector (sv 0)) (tVector (sv 1))))),
+      ("Vector.mapSame", scheme [0] (TFn (TFn (sv 0) (sv 0)) (TFn (tVector (sv 0)) (tVector (sv 0))))),
+      ("Vector.filter", scheme [0] (TFn (TFn (sv 0) tBool) (TFn (tVector (sv 0)) (tVector (sv 0))))),
+      ("Vector.fold", scheme [0, 1] (TFn (TFn (sv 1) (TFn (sv 0) (sv 1))) (TFn (sv 1) (TFn (tVector (sv 0)) (TTupT [sv 1, tVector (sv 0)]))))),
+      ("Vector.fromList", scheme [0] (TFn (tList (sv 0)) (tVector (sv 0)))),
+      ("Vector.toList", scheme [0] (TFn (tVector (sv 0)) (tList (sv 0)))),
+      ("Vector.free", scheme [0] (TFn (tVector (sv 0)) tUnit)),
+      ("Vector.split", scheme [0] (TFn tInt (TFn (tVector (sv 0)) (TTupT [tVector (sv 0), tVector (sv 0)])))),
       -- std/vector's sortWith engine: in place, stable, by std/order's Ordering
       -- (vec.c h_sortWith; a free result type for the same reason as
       -- sortListWith).  std/vector is the caller.
       ("sortVecWith", scheme [0, 1] (TFn (TFn (sv 0) (TFn (sv 0) (sv 1))) (TFn (tVector (sv 0)) (tVector (sv 0))))),
-      ("Vec.dup", scheme [0] (TFn (tVector (sv 0)) (TTupT [tVector (sv 0), tVector (sv 0)]))),
-      ("Vec.copyInto", scheme [0] (TFn (tVector (sv 0)) (TFn (tVector (sv 0)) (TTupT [tVector (sv 0), tVector (sv 0)])))),
+      ("Vector.dup", scheme [0] (TFn (tVector (sv 0)) (TTupT [tVector (sv 0), tVector (sv 0)]))),
+      ("Vector.copyInto", scheme [0] (TFn (tVector (sv 0)) (TFn (tVector (sv 0)) (TTupT [tVector (sv 0), tVector (sv 0)])))),
       -- std/mutmap's engine (runtime/vec.c, the MutMap section): a linear
       -- hash table keyed by Int or String.  Every operation consumes the map
       -- and hands it back; reads answer (result, map).  std/mutmap.fpr is
@@ -199,28 +199,28 @@ builtinEnv =
       ("fixedmapFold", scheme [0, 1, 2] (TFn (TFn (sv 2) (TFn (sv 0) (TFn (sv 1) (sv 2)))) (TFn (sv 2) (TFn (tFixedMap (sv 0) (sv 1)) (TTupT [sv 2, tFixedMap (sv 0) (sv 1)]))))),
       ("fixedmapToList", scheme [0, 1] (TFn (tFixedMap (sv 0) (sv 1)) (TTupT [tList (TTupT [sv 0, sv 1]), tFixedMap (sv 0) (sv 1)]))),
       ("fixedmapFree", scheme [0, 1] (TFn (tFixedMap (sv 0) (sv 1)) tUnit)),
-      ("Vec.iota", mono (TFn tInt (tVector tInt))),
-      ("Vec.axpb", mono (TFn tInt (TFn tInt (TFn (tVector tInt) (tVector tInt))))),
-      ("Vec.sar", mono (TFn tInt (TFn (tVector tInt) (tVector tInt)))),
-      ("Vec.minS", mono (TFn tInt (TFn (tVector tInt) (tVector tInt)))),
-      ("Vec.maxS", mono (TFn tInt (TFn (tVector tInt) (tVector tInt)))),
-      ("Vec.ges", mono (TFn tInt (TFn (tVector tInt) (tVector tInt)))),
-      ("Vec.zipAdd", mono (TFn (tVector tInt) (TFn (tVector tInt) (tVector tInt)))),
-      ("Vec.dot", mono (TFn (tVector tInt) (TFn (tVector tInt) tInt))),
-      ("Vec.scale", mono (TFn tInt (TFn (tVector tInt) (tVector tInt)))),
-      ("Vec.zipMul", mono (TFn (tVector tInt) (TFn (tVector tInt) (tVector tInt)))),
-      ("Vec.zipMin", mono (TFn (tVector tInt) (TFn (tVector tInt) (tVector tInt)))),
-      ("Vec.zipLt", mono (TFn (tVector tInt) (TFn (tVector tInt) (tVector tInt)))),
-      ("Vec.zipDiv", mono (TFn (tVector tInt) (TFn (tVector tInt) (tVector tInt)))),
-      ("Vec.gather", mono (TFn (tVector tInt) (TFn (tVector tInt) (TTupT [tVector tInt, tVector tInt])))),
-      ("Vec.blend", mono (TFn (tVector tInt) (TFn (tVector tInt) (TFn (tVector tInt) (tVector tInt))))),
-      ("Vec.slice", mono (TFn tInt (TFn tInt (TFn (tVector tInt) (TTupT [(tVector tInt), (tVector tInt)]))))),
-      ("Vec.burst", mono (TFn tInt (TFn (tVector tInt) (TFn (tVector tInt) (tVector tInt))))),
-      ("Vec.zipSub", mono (TFn (tVector tInt) (TFn (tVector tInt) (tVector tInt)))),
-      ("Vec.zipEq", mono (TFn (tVector tInt) (TFn (tVector tInt) (tVector tInt)))),
-      ("Vec.zipMax", mono (TFn (tVector tInt) (TFn (tVector tInt) (tVector tInt)))),
-      ("Vec.absv", mono (TFn (tVector tInt) (tVector tInt))),
-      ("Vec.eqS", mono (TFn tInt (TFn (tVector tInt) (tVector tInt)))),
+      ("Vector.iota", mono (TFn tInt (tVector tInt))),
+      ("Vector.axpb", mono (TFn tInt (TFn tInt (TFn (tVector tInt) (tVector tInt))))),
+      ("Vector.sar", mono (TFn tInt (TFn (tVector tInt) (tVector tInt)))),
+      ("Vector.minS", mono (TFn tInt (TFn (tVector tInt) (tVector tInt)))),
+      ("Vector.maxS", mono (TFn tInt (TFn (tVector tInt) (tVector tInt)))),
+      ("Vector.ges", mono (TFn tInt (TFn (tVector tInt) (tVector tInt)))),
+      ("Vector.zipAdd", mono (TFn (tVector tInt) (TFn (tVector tInt) (tVector tInt)))),
+      ("Vector.dot", mono (TFn (tVector tInt) (TFn (tVector tInt) tInt))),
+      ("Vector.scale", mono (TFn tInt (TFn (tVector tInt) (tVector tInt)))),
+      ("Vector.zipMul", mono (TFn (tVector tInt) (TFn (tVector tInt) (tVector tInt)))),
+      ("Vector.zipMin", mono (TFn (tVector tInt) (TFn (tVector tInt) (tVector tInt)))),
+      ("Vector.zipLt", mono (TFn (tVector tInt) (TFn (tVector tInt) (tVector tInt)))),
+      ("Vector.zipDiv", mono (TFn (tVector tInt) (TFn (tVector tInt) (tVector tInt)))),
+      ("Vector.gather", mono (TFn (tVector tInt) (TFn (tVector tInt) (TTupT [tVector tInt, tVector tInt])))),
+      ("Vector.blend", mono (TFn (tVector tInt) (TFn (tVector tInt) (TFn (tVector tInt) (tVector tInt))))),
+      ("Vector.slice", mono (TFn tInt (TFn tInt (TFn (tVector tInt) (TTupT [(tVector tInt), (tVector tInt)]))))),
+      ("Vector.burst", mono (TFn tInt (TFn (tVector tInt) (TFn (tVector tInt) (tVector tInt))))),
+      ("Vector.zipSub", mono (TFn (tVector tInt) (TFn (tVector tInt) (tVector tInt)))),
+      ("Vector.zipEq", mono (TFn (tVector tInt) (TFn (tVector tInt) (tVector tInt)))),
+      ("Vector.zipMax", mono (TFn (tVector tInt) (TFn (tVector tInt) (tVector tInt)))),
+      ("Vector.absv", mono (TFn (tVector tInt) (tVector tInt))),
+      ("Vector.eqS", mono (TFn tInt (TFn (tVector tInt) (tVector tInt)))),
       -- floats (raw-bits payloads; see runtime.c's float essay)
       ("f64frombits", mono (TFn tInt (TFn tInt tF64))),
       ("f32frombits", mono (TFn tInt tF32)),
@@ -511,7 +511,7 @@ aotProf = IProf builtinEnv False False True True
 
 
 -- the BUILTIN prims' linearity shapes, derived from builtinEnv itself
--- so this table can never drift from the types: Vec.push consumes and
+-- so this table can never drift from the types: Vector.push consumes and
 -- returns a Vector because its type says so, and any prim added later
 -- participates automatically.  Full-spine peel: prims are first-order
 -- at the top level. Higher-order arguments remain TFn/shape LU; this does
@@ -526,7 +526,7 @@ builtinLinShapesFor env linNs =
   -- sendLinear MOVES its payload: the polymorphic type would derive LU
   -- under the current coarse treatment of quantified vars, but move semantics is the
   -- verb's whole meaning, so the consume is declared here explicitly --
-  -- passing a linear value consumes it exactly like Vec.free does.
+  -- passing a linear value consumes it exactly like Vector.free does.
   -- A primitive has no body to derive constraints from, so its type
   -- variables stay unrestricted (eraseVars): `print t` consumes the owner
   -- as before, and `keep` keeps its deliberate-escape meaning.

@@ -16,8 +16,8 @@ planReads e=let (child,Any sub)=runWriter (mapChildrenM planChild e) in
     LetPattern p rhs body
       | TuplePattern [_,_]<-patNode p, Just (op,indices,handle)<-readOfLocal rhs ->
           (child {exprNode=LetPattern p (rhs {exprNode=VectorReadPair op indices handle}) body},True)
-    -- Closure conversion lowers `case Vec.get i v of (x, v2) -> …` to
-    -- `let sb = Vec.get i v in matchtail [sb] [(x, v2) -> body] fb`.
+    -- Closure conversion lowers `case Vector.get i v of (x, v2) -> …` to
+    -- `let sb = Vector.get i v in matchtail [sb] [(x, v2) -> body] fb`.
     -- When the single alternative has no guards, an irrefutable 2-tuple
     -- pattern, and `sb` is unused in `body`, it is identical to the
     -- tuple-pattern binding above and plans the same handle-reusing read.

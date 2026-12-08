@@ -83,17 +83,17 @@ putU32be v = strcat (putU16be (band (BITSHIFTR v 16) 65535)) (putU16be (band v 6
 
 # a buffer of n bytes; their initial values are unspecified, write before packing
 new : Int -> Vector Int .
-new n = Vec.range 1 n.
+new n = Vector.range 1 n.
 
 put : Int -> Int -> Vector Int -> Vector Int .
-put i byte b = Vec.set i byte b.
+put i byte b = Vector.set i byte b.
 
 get : Int -> Vector Int -> (Int, Vector Int) .
-get i b = Vec.get i b.
+get i b = Vector.get i b.
 
 # the n bytes from `from` as a String
 pack : Int -> Int -> Vector Int -> (String, Vector Int) .
-pack from n b = Vec.pack from n b.
+pack from n b = Vector.pack from n b.
 
 free : Vector Int -> Unit .
-free b = Vec.free b.
+free b = Vector.free b.

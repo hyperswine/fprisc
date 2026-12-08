@@ -6,7 +6,7 @@
 --   UNSAFE code is code whose WCET the compiler cannot see through:
 --     * implicit recursion — a custom recursive function (self or
 --       mutual), as opposed to the builtin/std recursion SCHEMES
---       (Vec.map/fold, Std.fold, ...) whose bounds are the scheme's
+--       (Vector.map/fold, Std.fold, ...) whose bounds are the scheme's
 --     * and, transitively, code that leans on such functions OUTSIDE
 --       the vetted library
 --

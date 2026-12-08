@@ -1,6 +1,6 @@
 # sim (SPEC.md) with the particles in a Vector of records: the same steps and
 # output as sim.fpr. A Vector of records is stored a column per field, its Int
-# fields as raw words, and Vec.map over the owned vector writes the columns in
+# fields as raw words, and Vector.map over the owned vector writes the columns in
 # place.
 List = use "std/list".
 
@@ -28,13 +28,13 @@ move p =
   {px = x, py = y, vx = vx, vy = vy}.
 
 run : (n : Int | measure n) -> Vector P -> Vector P .
-run n ps = if n <= 0 then ps else run (n - 1) (Vec.map move ps).
+run n ps = if n <= 0 then ps else run (n - 1) (Vector.map move ps).
 
 main =
-  ps = run 2000 (Vec.fromList (gen 20000 0 1 Nil));
-  (sx, ps1) = Vec.fold (fn s p -> s + p.px) 0 ps;
-  (sy, ps2) = Vec.fold (fn s p -> s + p.py) 0 ps1;
-  (e, ps3) = Vec.fold (fn s p -> s + p.vx * p.vx + p.vy * p.vy) 0 ps2;
-  (n, ps4) = Vec.len ps3;
-  _ = Vec.free ps4;
+  ps = run 2000 (Vector.fromList (gen 20000 0 1 Nil));
+  (sx, ps1) = Vector.fold (fn s p -> s + p.px) 0 ps;
+  (sy, ps2) = Vector.fold (fn s p -> s + p.py) 0 ps1;
+  (e, ps3) = Vector.fold (fn s p -> s + p.vx * p.vx + p.vy * p.vy) 0 ps2;
+  (n, ps4) = Vector.len ps3;
+  _ = Vector.free ps4;
   print "particles {n} steps 2000 sx {sx} sy {sy} energy {e}".

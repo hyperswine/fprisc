@@ -47,7 +47,7 @@ rangeN p = flyN 0.0 0.0 (F64.ofInt p.vx) (F64.ofInt p.vy).
 mkRow i = {vx = 12 + i - (i / 20) * 20, vy = 8 + (i * 7 - ((i * 7) / 20) * 20)}.
 
 fill : (Vector _) -> List Int -> (Vector _) .
-fill v xs = List.fold (fn acc i -> Vec.push (mkRow i) acc) v xs.
+fill v xs = List.fold (fn acc i -> Vector.push (mkRow i) acc) v xs.
 
 closedForm p = F64.ofInt (2 * p.vx * p.vy) / g.
 
@@ -61,13 +61,13 @@ chkClose name got want tol = case fabs (got - want) < tol of
 | False -> error "FAIL {name}: {got} vs {want}".
 
 > n = 300;
-  vec = fill (Vec.new Unit) (List.range 1 n);
-  (p1, vec2) = Vec.get 0 vec;
+  vec = fill (Vector.new Unit) (List.range 1 n);
+  (p1, vec2) = Vector.get 0 vec;
   u = print "closed form R = {closedForm p1} m";
   u2 = print "integrated  R = {rangeN p1} m (drag-free, O(dt) error)";
   c1 = chkClose "drag-free vs closed form" (rangeN p1) (closedForm p1) 1.0;
-  ranges = Vec.map rangeOf vec2;
-  (total, r2) = Vec.fold plus 0.0 ranges;
-  (best, r3) = Vec.fold fmax 0.0 r2;
+  ranges = Vector.map rangeOf vec2;
+  (total, r2) = Vector.fold plus 0.0 ranges;
+  (best, r3) = Vector.fold fmax 0.0 r2;
   u3 = print "n = {n}: mean range {total / F64.ofInt n} m, best {best} m";
-  Vec.free r3.
+  Vector.free r3.

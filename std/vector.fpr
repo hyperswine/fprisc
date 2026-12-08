@@ -5,7 +5,7 @@
 #   v2 = Vector.sortWith Order.int v              # the same handle, sorted in place
 #   v3 = Vector.sortBy Order.string name people   # records by one field
 #
-# The Vec.* operations are primitives in the prelude; what lives here needs a
+# The Vector.* operations are primitives in the prelude; what lives here needs a
 # std type in its signature (the comparator answers std/order's Ordering).
 
 Ord = use "order".
@@ -32,6 +32,6 @@ parMap f v = parMapVector f v.
 parMapReduce : (a -> b | pure) -> (b -> b -> b | pure) -> b -> Vector a -> b | trusted pure .
 parMapReduce project combine zero xs = parVectorRun (fn chunk -> reduceChunk project combine zero chunk) combine xs.
 reduceChunk project combine zero chunk =
-  (value, consumed) = Vec.fold (fn acc x -> combine acc (project x)) zero chunk;
-  _ = Vec.free consumed;
+  (value, consumed) = Vector.fold (fn acc x -> combine acc (project x)) zero chunk;
+  _ = Vector.free consumed;
   value.

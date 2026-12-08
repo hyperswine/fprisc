@@ -12,17 +12,17 @@ same x = x.
 add : F64 -> F64 -> F64.
 add acc x = acc + x.
 build : unsafe Int -> F64 -> Vector F64 -> Vector F64.
-build n x v = if n == 0 then v else build (n - 1) (x + 1.0) (Vec.push x v).
+build n x v = if n == 0 then v else build (n - 1) (x + 1.0) (Vector.push x v).
 reps : unsafe Int -> F64 -> Vector F64 -> (F64, Vector F64).
 reps k acc v = if k == 0 then (acc, v) else
-  (case Vec.fold pick 0.5 v of (r, v2) -> reps (k - 1) (acc + r) v2).
+  (case Vector.fold pick 0.5 v of (r, v2) -> reps (k - 1) (acc + r) v2).
 main =
-  empty = Vec.new Unit;
-  (e, empty2) = Vec.fold pick 0.5 empty;
-  _ = Vec.free empty2;
-  v = build 100000 0.0 (Vec.new Unit);
+  empty = Vector.new Unit;
+  (e, empty2) = Vector.fold pick 0.5 empty;
+  _ = Vector.free empty2;
+  v = build 100000 0.0 (Vector.new Unit);
   (picked, v2) = reps 100 0.0 v;
-  (kept, v3) = Vec.fold keepAcc 0.75 (Vec.map same v2);
-  (total, v4) = Vec.fold add 0.0 v3;
-  _ = Vec.free v4;
+  (kept, v3) = Vector.fold keepAcc 0.75 (Vector.map same v2);
+  (total, v4) = Vector.fold add 0.0 v3;
+  _ = Vector.free v4;
   print "empty={e} picked={picked} kept={kept} total={total}".
