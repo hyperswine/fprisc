@@ -12,9 +12,9 @@ expect what ok out = if ok then Unit else error "commit-pin: {what}:\n{out}".
 inDir work argv = ProcessResult c _ e = unwrap (Proc.runNow (ProcessSpec argv work [] "" 5000));
   if c == 0 then Unit else error "commit-pin: {argv}: {e}".
 has needle file work = ProcessResult c _ _ = unwrap (Proc.runNow (ProcessSpec ["grep","-qF",needle,file] work [] "" 5000)); c == 0.
-# the pin hash the compiler prints for an unpinned module
+# the pin hash the compiler prints for an unpinned module: b3: and 32 hex
 pinOf out = case List.filter (fn l -> Str.contains "use: Lib resolves to" l) (Str.lines out) of
-    l :: _ -> (case Str.split 35 l of _ :: rest :: _ -> Str.slice rest 0 16 | _ -> error "commit-pin: no pin in {l}")
+    l :: _ -> (case Str.split 35 l of _ :: rest :: _ -> Str.slice rest 0 35 | _ -> error "commit-pin: no pin in {l}")
   | [] -> error "commit-pin: no pin line in:\n{out}".
 >! root = H.root Unit; work = tempDir "fpr-commit-pin";
   env = [("FPR_HOME",root),("FPR_PATH",root),("XDG_CACHE_HOME","{work}/cache")];
@@ -45,7 +45,7 @@ pinOf out = case List.filter (fn l -> Str.contains "use: Lib resolves to" l) (St
   _ = expect "the lint refuses the current file, naming it" (c9 != 0 and Str.contains "commit refused: c.fpr does not pass the checker" o9) o9;
   old = pinOf o9;
   _ = inDir w4 ["mkdir","-p",".fpr/store"];
-  _ = inDir w4 ["cp","c.fpr",".fpr/store/{old}.fpr"];
+  _ = inDir w4 ["cp","c.fpr",".fpr/store/b3-{Str.slice old 3 35}.fpr"];
   _ = H.writeFile "{w4}/.fpr/versions.db" (text "c v1.0 {old}\n");
   _ = replace "{w4}/c.fpr" ("h : unsafe Int -> Int .\nh n = if n <= 0 then 0 else h (n - 1).\nk : Int -> Int .\nk x = x.\n");
   (c10, o10) = fpr root w4 env ["commit","c.fpr"];
@@ -54,8 +54,8 @@ pinOf out = case List.filter (fn l -> Str.contains "use: Lib resolves to" l) (St
   #    rule) is refused with the reason, and --major mints past it
   w5 = tempDir "fpr-commit-stale";
   _ = inDir w5 ["mkdir","-p",".fpr/store"];
-  _ = H.writeFile "{w5}/.fpr/store/0000000000000001.fpr" (text "Z = use \"zzz-missing\".\nz x = x.\n");
-  _ = H.writeFile "{w5}/.fpr/versions.db" (text "d v1.0 0000000000000001\n");
+  _ = H.writeFile "{w5}/.fpr/store/b3-00000000000000000000000000000001.fpr" (text "Z = use \"zzz-missing\".\nz x = x.\n");
+  _ = H.writeFile "{w5}/.fpr/versions.db" (text "d v1.0 b3:00000000000000000000000000000001\n");
   _ = H.writeFile "{w5}/d.fpr" (text "z : Int -> Int .\nz x = x.\n");
   (c11, o11) = fpr root w5 env ["commit","d.fpr"];
   _ = expect "unreproducible prior refused" (c11 != 0 and Str.contains "cannot be re-checked" o11 and Str.contains "--major" o11) o11;
@@ -86,7 +86,7 @@ pinOf out = case List.filter (fn l -> Str.contains "use: Lib resolves to" l) (St
   (c15, o15) = fpr root w7 env ["commit","lib/a.fpr"];
   _ = expect "the shared module commits" (c15 == 0 and Str.contains "first version" o15) o15;
   pinA = case List.filter (fn l -> Str.contains "committed a.v1.0#" l) (Str.lines o15) of
-      l :: _ -> (case Str.split 35 l of _ :: rest :: _ -> Str.slice rest 0 16 | _ -> error "commit-pin: no hash in {l}")
+      l :: _ -> (case Str.split 35 l of _ :: rest :: _ -> Str.slice rest 0 35 | _ -> error "commit-pin: no hash in {l}")
     | [] -> error "commit-pin: no commit line in:\n{o15}";
   _ = H.writeFile "{w7}/lib/b.fpr" (text "A = use \"a#{pinA}\".\ng : Int -> Int .\ng x = A.f (fn v -> v + 2) x.\n");
   _ = H.writeFile "{w7}/main.fpr" (text "B = use \"lib/b\".\nA = use \"a#{pinA}\".\nmain = print \"two paths: \{A.f (fn v -> v + 5) 3} \{B.g 4}\".\n");

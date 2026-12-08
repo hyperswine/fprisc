@@ -21,6 +21,7 @@ module Project
     newMain, checkMain, buildMain, runMain, testMain, doctorMain
   ) where
 
+import Blake3 (readModuleHash, storeBlobName)
 import Control.Exception (SomeException, try)
 import Control.Monad (forM, forM_, unless, when)
 import Data.Char (isAlphaNum, isDigit, isHexDigit, isLower, isSpace)
@@ -213,7 +214,7 @@ parseManifest text = do
     Left (line ("target", "name") ++ "a sol project runs on this machine's VM: target is host")
   deps <- forM [(k, v) | (("dependencies", k), v) <- kvs] $ \(k, (n, v)) -> case v of
     VStr s | validDep s -> Right (k, s)
-    _ -> Left (manifestFile ++ ":" ++ show n ++ ": a dependency is \"vX.Y#HASH\", a committed version (fpr versions NAME)")
+    _ -> Left (manifestFile ++ ":" ++ show n ++ ": a dependency is \"vX.Y#b3:HASH\", a committed version (fpr versions NAME); a 16-digit pre-1.0 hash is re-pinned by `fpr repin`")
   Right (Manifest format name version kind entry tool target deps profile)
 
 validName :: String -> Bool
@@ -223,7 +224,7 @@ validName n = case n of
 
 validDep :: String -> Bool
 validDep s = case break (== '#') s of
-  ('v' : v, '#' : h) -> isJust (parseVersion v) && length h >= 8 && all isHexDigit h
+  ('v' : v, '#' : h) -> isJust (parseVersion v) && isJust (readModuleHash h)
   _ -> False
 
 renderManifest :: Manifest -> String
@@ -747,12 +748,12 @@ entryHasMain m checked
       pure [(mEntry m, "the entry point has no `main` (a program starts at main)") | null [() | TBind "main" _ _ _ <- tops]]
 
 -- Each [dependencies] identity must be present in the project's store: the
--- source blob .fpr/store/HASH.fpr, and, where .fpr/versions.db binds the
+-- source blob .fpr/store/b3-HASH.fpr, and, where .fpr/versions.db binds the
 -- name and version, that same hash.
 dependencyProblems :: Project -> IO [(FilePath, String)]
 dependencyProblems p = fmap concat $ forM (mDeps (pManifest p)) $ \(name, ident) -> do
   let (v, h) = fmap (drop 1) (break (== '#') ident)
-      blob = ".fpr" </> "store" </> (h ++ ".fpr")
+      blob = ".fpr" </> "store" </> storeBlobName (maybe h id (readModuleHash h))
   have <- doesFileExist blob
   dbOk <- doesFileExist (".fpr" </> "versions.db")
   bindings <- if dbOk then map words . lines <$> readFile (".fpr" </> "versions.db") else pure []

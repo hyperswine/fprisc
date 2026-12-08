@@ -36,6 +36,10 @@ module Modules
     ModUnit (..),
     loadModule,
     hashAST,
+    legacyHashAST,
+    legacyPinMessage,
+    specParts,
+    specFile,
     solUnits,
   )
 where
@@ -49,6 +53,7 @@ import Data.Maybe (isNothing)
 import qualified Data.Map.Strict as M
 import qualified Data.Set as S
 import Data.Word (Word64)
+import Blake3 (PinForm (..), moduleHashHex, pinForm, showModuleHash, storeBlobName)
 import Core.Syntax (Name)
 import Frontend.Syntax
 import Frontend.LinearForms (localForms, resolveForms, unmarkLinear)
@@ -98,10 +103,24 @@ data LoadResult = LoadResult
 -- Hashing
 --------------------------------------------------------------------------------
 
--- FNV-1a 64 over the printed AST: deterministic, dependency-free.
--- (A real registry would use SHA-256 over a canonical serialization.)
+-- The module hash: BLAKE3 over the printed AST, its first 128 bits as 32
+-- hex digits (Blake3.moduleHashHex; written `b3:` and the digits). Before
+-- 1.0 it was FNV-1a-64 over the same text (legacyHashAST, kept only so
+-- `fpr repin` can recognise old pins).
 hashAST :: [STop] -> String
-hashAST tops = pad (showHex h "")
+hashAST = moduleHashHex . printedAST
+
+-- the pre-1.0 module hash: FNV-1a-64 over the same text, 16 hex digits
+legacyHashAST :: [STop] -> String
+legacyHashAST tops = pad (showHex h "")
+  where
+    h = foldl' step 0xcbf29ce484222325 (printedAST tops) :: Word64
+    step acc c = (acc `xor` fromIntegral (ord c)) * 0x100000001b3
+    pad x = replicate (16 - length x) '0' ++ x
+
+-- what a module hash is taken over
+printedAST :: [STop] -> String
+printedAST tops = "[" ++ intercalate "," (map stable posless) ++ "]"
   where
     -- Frontend.Traverse erases parser marks only for identity. Diagnostic
     -- positions can therefore improve without changing pinned module hashes.
@@ -111,9 +130,12 @@ hashAST tops = pad (showHex h "")
     -- module; only the constructor grew a field)
     stable (TSig n tys pres) | all isNothing pres = "TSig " ++ show n ++ " " ++ show tys
     stable t = show t
-    h = foldl' step 0xcbf29ce484222325 ("[" ++ intercalate "," (map stable posless) ++ "]") :: Word64
-    step acc c = (acc `xor` fromIntegral (ord c)) * 0x100000001b3
-    pad s = replicate (16 - length s) '0' ++ s
+
+-- An old pin is refused, with the command that rewrites it.
+legacyPinMessage :: String
+legacyPinMessage =
+  "module hashes are BLAKE3 since 1.0 (`#b3:` and 32 hex digits); the 16-digit FNV-1a form is refused. "
+    ++ "Re-pin the tree (every pin, .fpr/store, .fpr/versions.db) from the directory that holds .fpr:\n  fpr repin"
 
 qualify :: String -> Name -> Name
 qualify h n = n ++ "@" ++ h
@@ -163,11 +185,16 @@ loadDeps cache stack dir tops = do
   where
     step (Left e) _ = pure (Left e)
     step (Right acc@(as, ns)) (alias, spec) = do
-      let (nm0, wantHash) = specParts spec
+      let (nm0, wantRaw) = specParts spec
+          wantHash = case pinForm wantRaw of PinB3 x -> x; _ -> wantRaw
       -- D11: a removed std module is an error naming its replacement, never
       -- an alias.  A pinned use still resolves by hash (the .fpr store).
       case removedStdModuleMessage nm0 of
         Just msg | null wantHash -> pure (Left msg)
+        _ | not (null wantRaw), PinLegacy old <- pinForm wantRaw ->
+              pure (Left ("use: " ++ alias ++ " = use \"" ++ spec ++ "\" (under " ++ dir ++ ") pins #" ++ old ++ ", a pre-1.0 module hash: " ++ legacyPinMessage))
+          | not (null wantRaw), PinBad bad <- pinForm wantRaw ->
+              pure (Left ("use: " ++ alias ++ " = use \"" ++ spec ++ "\": #" ++ bad ++ " is not a module hash (a pin is `#b3:` and 32 hex digits)"))
         _ -> do
           let nm = nm0
               path0 = specFile dir nm
@@ -193,7 +220,7 @@ loadDeps cache stack dir tops = do
             _ | not (null wantHash) -> do
               -- the store: this tree's first, the toolchain home's second
               -- (an installed fpr carries the versions its std was released with)
-              let sp0 = ".fpr/store/" ++ wantHash ++ ".fpr"
+              let sp0 = ".fpr/store/" ++ storeBlobName wantHash
               local <- doesFileExist sp0
               homeStore <- if local then pure Nothing else underHome sp0
               let sp = maybe sp0 id homeStore
@@ -204,7 +231,7 @@ loadDeps cache stack dir tops = do
                   rs <- loadModule cache stack sp
                   case rs of
                     Right ms | muHash ms == wantHash -> do
-                      putStrLn ("use: " ++ nm ++ "#" ++ take 8 wantHash ++ "… resolved from .fpr store (committed version)")
+                      putStrLn ("use: " ++ nm ++ "#b3:" ++ take 8 wantHash ++ "… resolved from .fpr store (committed version)")
                       pure rs
                     _ -> pure r0
             _ -> pure r0
@@ -227,13 +254,13 @@ loadDeps cache stack dir tops = do
               | not (null wantHash) && muHash mu /= wantHash ->
                   Left
                     ( "use: hash mismatch for " ++ nm
-                        ++ ":\n  pinned  #" ++ wantHash
-                        ++ "\n  on disk #" ++ muHash mu
+                        ++ ":\n  pinned  #" ++ showModuleHash wantHash
+                        ++ "\n  on disk #" ++ showModuleHash (muHash mu)
                         ++ "\n(the module's AST changed since it was pinned; `fpr commit` the module to make the pin resolvable from the store)"
                     )
               | otherwise ->
                   let note =
-                        [ "use: " ++ alias ++ " resolves to \"" ++ nm ++ "#" ++ muHash mu
+                        [ "use: " ++ alias ++ " resolves to \"" ++ nm ++ "#" ++ showModuleHash (muHash mu)
                             ++ "\"  (pin it to freeze this exact code)"
                           | null wantHash
                         ]

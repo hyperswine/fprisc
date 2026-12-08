@@ -2,6 +2,7 @@
 
 **Date:** 2026-12-04  
 **Scope:** `compiler/Modules.hs`, `docs/2026-11-25-FPR-COMMIT-REPIN.md`, `docs/2026-11-30-FPR-PKG.md`, and real-world usage in `qos/` (`qos/fpr.lock`, `qos/release.toml`, `qos/fprisc.lock.json`).
+**Status (9 Dec 2026):** §3.5 is done: the module hash is BLAKE3, 128 bits, `#b3:` and 32 hex digits ([BLAKE3 module hash](2026-12-09-BLAKE3-MODULE-HASH.md)).
 
 ---
 

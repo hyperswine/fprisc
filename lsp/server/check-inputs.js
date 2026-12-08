@@ -56,8 +56,10 @@ function snapshot({ file, cwd, home, compiler, args, env, readOpen = () => null,
       for (const root of [path.dirname(name), ...roots])
         for (const candidate of names) visit(path.resolve(cwd, root, candidate));
       if (pin) {
-        if (!/^[0-9a-f]+$/i.test(pin)) { complete = false; continue; }
-        for (const root of [cwd, ...roots]) visit(path.join(root, '.fpr', 'store', pin + '.fpr'));
+        // a pin is b3: and 32 hex digits; its blob is .fpr/store/b3-<hex>.fpr
+        const m = /^b3:([0-9a-f]{32})$/.exec(pin);
+        if (!m) { complete = false; continue; }
+        for (const root of [cwd, ...roots]) visit(path.join(root, '.fpr', 'store', 'b3-' + m[1] + '.fpr'));
       }
     }
   }

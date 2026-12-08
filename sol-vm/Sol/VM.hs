@@ -847,7 +847,7 @@ modCall env "use" [VStr spec] = do
     Left e -> vmPanic e
     Right (p, h, pinned) -> do
       unless pinned $
-        verbose ("[sol] use: " ++ spec ++ " resolves to " ++ spec ++ "#" ++ h ++ " (pin this)")
+        verbose ("[sol] use: " ++ spec ++ " resolves to " ++ spec ++ "#b3:" ++ h ++ " (pin this)")
       pure (VMod p h)
 modCall _ "use" [v] = vmPanic ("use: expected a module spec string, got " ++ render v)
 modCall env "run" [VMod p h, x] = do

@@ -419,6 +419,9 @@ Precedence, loosest first:
   printout of the module's syntax tree with positions removed and each `use`
   replaced by the hash it resolved to. So it covers the module and everything
   it imports; comments and spacing do not change it.
+  *Status (9 Dec 2026):* replaced before 1.0 by 128 bits of BLAKE3 over the
+  same printout, written `#b3:` and 32 hex digits; a 16-digit pin is refused
+  with the re-pin command `fpr repin` ([BLAKE3 module hash](2026-12-09-BLAKE3-MODULE-HASH.md)).
 - **[is] A module's identity is its hash.** A type is `T@hash`: two versions
   of a module can be linked into one program, and their values do not mix
   (`cannot unify T@… with T@…`). Two files with the same hash are the same
@@ -432,6 +435,9 @@ Precedence, loosest first:
   changes shape (one special case already exists to keep old pins valid).
   Freezing pins at 1.0-rel freezes that printout. Core spec Q10 says packages
   are "identified by hash" without choosing the hash.
+  *Status (9 Dec 2026):* the hash is chosen: BLAKE3, 128 bits (Jack, 9 Dec
+  2026; [BLAKE3 module hash](2026-12-09-BLAKE3-MODULE-HASH.md)). It is
+  collision-resistant; the printout it covers is still the compiler's.
 - **[decide] The store is found from the working directory,** not from the
   project or the importing file.
 - **[decide] Deprecated std names** are rewritten for an unpinned `use` only.

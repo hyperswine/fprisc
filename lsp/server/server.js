@@ -217,10 +217,13 @@ function resolveModulePath(fromUri, usePath) {
 
 // the committed copy of a version: the project's store (where the compiler
 // runs, see projectRoot), then the home's
+// (a pin is b3: and 32 hex digits; its blob is .fpr/store/b3-<hex>.fpr)
 function storeBlob(fromFile, hash) {
+  const m = /^b3:([0-9a-f]{32})$/.exec(hash);
+  if (!m) return null;
   const stores = [projectRoot(fromFile, rootPath), moduleHome(fromFile)].filter(Boolean);
   for (const root of stores) {
-    const p = path.join(root, '.fpr', 'store', hash + '.fpr');
+    const p = path.join(root, '.fpr', 'store', 'b3-' + m[1] + '.fpr');
     try { if (fs.statSync(p).isFile()) return p; } catch (e) { /* next */ }
   }
   return null;

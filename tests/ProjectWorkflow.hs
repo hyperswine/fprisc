@@ -34,15 +34,15 @@ main = do
     Right m -> require (mName m == "hello" && mKind m == Cli && mTarget m == "host" && null (mDeps m)) ("base: " ++ show m)
     Left why -> error ("base refused: " ++ why)
   -- what render writes, parse reads back
-  let full = Manifest 1 "tool-2" "1.4.0-rc1" Service "src/srv.fpr" "0.12.0" "linux-aarch64" [("greet", "v1.2#3f2e7b4929116f16")] "sol, effects"
+  let full = Manifest 1 "tool-2" "1.4.0-rc1" Service "src/srv.fpr" "0.12.0" "linux-aarch64" [("greet", "v1.2#b3:344907336a4befc9736158c1db4b2a04")] "sol, effects"
   require (parseManifest (renderManifest full) == Right full) "render/parse round trip"
   -- an exact pin parses, renders with its own note, and reads back
   let exact = full {mToolchain = "=0.12.3"}
   require (parseManifest (renderManifest exact) == Right exact) "exact pin round trip"
   require ("exactly this fpr" `isInfixOf` renderManifest exact) "exact pin note"
   -- comments, blank lines, a # inside a string, escapes
-  case parseManifest (base ++ "# trailing comment\n\n[dependencies]\nlib = \"v1.0#0123456789abcdef\"   # pinned\n") of
-    Right m -> require (mDeps m == [("lib", "v1.0#0123456789abcdef")]) "dependency read"
+  case parseManifest (base ++ "# trailing comment\n\n[dependencies]\nlib = \"v1.0#b3:0123456789abcdef0123456789abcdef\"   # pinned\n") of
+    Right m -> require (mDeps m == [("lib", "v1.0#b3:0123456789abcdef0123456789abcdef")]) "dependency read"
     Left why -> error why
   case parseManifest (replace "src/main.fpr" "src/a#b.fpr" base) of
     Right m -> require (mEntry m == "src/a#b.fpr") "a # inside a string is not a comment"
@@ -65,6 +65,7 @@ main = do
   refused "exact toolchain" (replace "\"0.12.0\"" "\"=latest\"" base) "toolchain is a version"
   refused "double equals" (replace "\"0.12.0\"" "\"==0.12.0\"" base) "toolchain is a version"
   refused "dependency" (base ++ "[dependencies]\nlib = \"1.0\"\n") "a dependency is"
+  refused "pre-1.0 dependency hash" (base ++ "[dependencies]\nlib = \"v1.0#0123456789abcdef\"\n") "fpr repin"
   refused "unterminated" (replace "\"hello\"" "\"hello" base) "unterminated string"
   refused "unquoted" (replace "\"hello\"" "hello" base) "strings are quoted"
   refused "string type" (replace "\"hello\"" "3" base) "quoted string"

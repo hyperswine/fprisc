@@ -74,7 +74,7 @@ expandUsesWith report depth prefix isTrusted trustRef seenRef stampsRef impExt b
         let featured = fileHasEffects mpath mtops0
         modifyIORef' moduleEffects (M.union (M.fromList [(prefix ++ mn ++ "." ++ n, featured) | TBind n _ _ _ <- mtops0]))
         unless pinned $
-          verbose ("[sol] use (compile): " ++ spec ++ " resolves to " ++ spec ++ "#" ++ h ++ " (pin this)")
+          verbose ("[sol] use (compile): " ++ spec ++ " resolves to " ++ spec ++ "#b3:" ++ h ++ " (pin this)")
         seen <- readIORef seenRef
         case M.lookup h seen of
           Just finalName -> do
