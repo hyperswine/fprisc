@@ -130,6 +130,7 @@ library
       FPRISC
       Frontend.Syntax
       Frontend.Lexer
+      Frontend.LinearForms
       Frontend.Parser
       Frontend.Normalize
       Frontend.ProjectProfile
@@ -719,6 +720,11 @@ test-suite Preconditions
   import:             unit-test
   type:               exitcode-stdio-1.0
   main-is:            Preconditions.hs
+
+test-suite LinearForms
+  import:             unit-test
+  type:               exitcode-stdio-1.0
+  main-is:            LinearForms.hs
 
 test-suite OptRegression
   import:             unit-test

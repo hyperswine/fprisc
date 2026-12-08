@@ -51,6 +51,7 @@ import qualified Data.Set as S
 import Data.Word (Word64)
 import Core.Syntax (Name)
 import Frontend.Syntax
+import Frontend.LinearForms (localForms, resolveForms)
 import Frontend.Normalize (solSource)
 import Frontend.ProjectProfile (programFor)
 import System.IO.Unsafe (unsafePerformIO)
@@ -503,13 +504,24 @@ renameTops env qh tops = concatMap top tops
 --     (prelude + modules + root) into one flat [STop],
 --   * returns module-table exports and unpinned-use notes.
 loadProgram :: [STop] -> FilePath -> [STop] -> IO (Either String LoadResult)
-loadProgram preludeTops rootPath rootTops = do
+loadProgram preludeTops0 rootPath rootTops0 = do
   cache <- newIORef M.empty
-  r <- loadDeps cache [] (takeDirectory rootPath) rootTops
+  r <- loadDeps cache [] (takeDirectory rootPath) rootTops0
   case r of
     Left e -> pure (Left e)
     Right (rootAliases, notes, rootRenames) -> do
-      units <- M.elems <$> readIORef cache -- every loaded module, once per hash
+      units0 <- M.elems <$> readIORef cache -- every loaded module, once per hash
+      -- use-site linearity: each module's own `T 1` forms (Frontend.LinearForms)
+      let localed = do
+            p <- either (\e -> Left ("prelude: " ++ e)) Right (localForms preludeTops0)
+            rt <- either (\e -> Left (rootPath ++ ": " ++ e)) Right (localForms rootTops0)
+            us <- mapM (\mu -> either (\e -> Left (fst (muSrc mu) ++ ": " ++ e)) (\ts -> Right mu {muTops = ts}) (localForms (muTops mu))) units0
+            pure (p, rt, us)
+      case localed of
+        Left e -> pure (Left e)
+        Right (preludeTops, rootTops, units) -> loadProgramWith preludeTops rootTops units rootAliases notes rootRenames
+  where
+    loadProgramWith preludeTops rootTops units rootAliases notes rootRenames = do
       -- notes from nested (module-internal) unpinned uses:
       -- deprecation warnings from units reached through the root
       -- (unpinned-use pin hints stay silent for nested modules, as before)
@@ -544,8 +556,17 @@ loadProgram preludeTops rootPath rootTops = do
       let unitAnchors =
             M.unions [M.mapKeys (qualify (muHash mu)) (muAnchors mu) | mu <- units]
           unitSources = M.fromList [muSrc mu | mu <- units]
-      pure (Right (LoadResult merged exports (notes ++ depNotes) unitPairs root' rootHash unitAnchors rootAliases unitSources))
-  where
+      -- use-site linearity: `T 1` naming another module's (or the prelude's) type
+      let resolved = do
+            let res = resolveForms merged
+            merged' <- res merged
+            unitPairs' <- mapM (\(h, ts) -> (,) h <$> res ts) unitPairs
+            root'' <- res root'
+            pure (merged', unitPairs', root'')
+      pure $ case resolved of
+        Left e -> Left e
+        Right (merged', unitPairs', root'') ->
+          Right (LoadResult merged' exports (notes ++ depNotes) unitPairs' root'' rootHash unitAnchors rootAliases unitSources)
     pinRoot aliases (TUse a spec) =
       let (nm, _) = specParts spec
           hs = maybe "?" id (lookup a aliases)
