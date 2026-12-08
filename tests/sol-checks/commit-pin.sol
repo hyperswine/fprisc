@@ -70,4 +70,20 @@ pinOf out = case List.filter (fn l -> Str.contains "use: Lib resolves to" l) (St
   _ = replace "{w6}/e.fpr" "share : Int -> Int -> Result Unit String .\nshare a x = sendFrozen a x.\n";
   (c14, o14) = fpr root w6 env ["commit","e.fpr"];
   _ = expect "the new name commits" (c14 == 0 and Str.contains "first version" o14) o14;
-  print "commit-pin: pin/--deps/--update, lint-flagged and unreproducible priors, renamed builtins: PASS".
+  # 7. one committed content reached by two paths is one unit: main's pinned
+  #    use resolves from the store (there is no ./a.fpr), lib/b's finds the
+  #    same content in lib/a.fpr. Loaded twice, every definition of it had two
+  #    clauses, and a specialised copy named a lambda no unit imported.
+  w7 = tempDir "fpr-commit-twopaths";
+  _ = inDir w7 ["mkdir","-p","lib"];
+  _ = H.writeFile "{w7}/lib/a.fpr" (text "f : (Int -> Int) -> Int -> Int .\nf k n =\n  (_, r) = Sys.loop (n, 0) (fn st -> (a, acc) = st; if a <= 0 then (False, (a, acc)) else (True, (a - 1, k acc)));\n  r.\n");
+  (c15, o15) = fpr root w7 env ["commit","lib/a.fpr"];
+  _ = expect "the shared module commits" (c15 == 0 and Str.contains "first version" o15) o15;
+  pinA = case List.filter (fn l -> Str.contains "committed a.v1.0#" l) (Str.lines o15) of
+      l :: _ -> (case Str.split 35 l of _ :: rest :: _ -> Str.slice rest 0 16 | _ -> error "commit-pin: no hash in {l}")
+    | [] -> error "commit-pin: no commit line in:\n{o15}";
+  _ = H.writeFile "{w7}/lib/b.fpr" (text "A = use \"a#{pinA}\".\ng : Int -> Int .\ng x = A.f (fn v -> v + 2) x.\n");
+  _ = H.writeFile "{w7}/main.fpr" (text "B = use \"lib/b\".\nA = use \"a#{pinA}\".\nmain = print \"two paths: \{A.f (fn v -> v + 5) 3} \{B.g 4}\".\n");
+  (c16, o16) = fpr root w7 env ["run","main.fpr"];
+  _ = expect "store and working file of one content load once" (c16 == 0 and Str.contains "two paths: 15 8" o16) o16;
+  print "commit-pin: pin/--deps/--update, lint-flagged and unreproducible priors, renamed builtins, one content by two paths: PASS".

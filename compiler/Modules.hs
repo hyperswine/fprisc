@@ -510,7 +510,12 @@ loadProgram preludeTops0 rootPath rootTops0 = do
   case r of
     Left e -> pure (Left e)
     Right (rootAliases, notes, rootRenames) -> do
-      units0 <- M.elems <$> readIORef cache -- every loaded module, once per hash
+      -- every loaded module, once per hash. The cache is keyed by path, and
+      -- one content can be reached by two (a pinned use that resolves from
+      -- the .fpr store while another importer finds the same content in the
+      -- working file): splicing both would define every name of it twice.
+      loaded <- M.elems <$> readIORef cache
+      let units0 = M.elems (M.fromListWith (\_ first -> first) [(muHash mu, mu) | mu <- loaded])
       -- use-site linearity: each module's own `T 1` forms (Frontend.LinearForms)
       let localed = do
             p <- either (\e -> Left ("prelude: " ++ e)) Right (localForms preludeTops0)
