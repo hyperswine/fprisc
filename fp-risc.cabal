@@ -115,6 +115,7 @@ library
       KernelKinds
       Reuse.Analysis
       Commit
+      Repin
       Compile
       Compiler.Options
       Compiler.Remarks
