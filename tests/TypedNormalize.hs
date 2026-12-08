@@ -39,8 +39,8 @@ checkNormalization compile=do
          "escaped n = alias = n; fn x -> alias + x.",
          "shadow n = old = n; hidden = 9; (old,hidden).",
          "Token 1 = Type Int.","linear n = a = Token n; alias = a; alias.",
-         "vec input = alias = input; (n,next) = Vector.len alias; (n,next).",
-         "mapped input = a = Vector.map (fn x -> x + 1) input; b = Vector.map (fn x -> x * 2) a; Vector.free b."]
+         "vec input = alias = input; (n,next) = Vector.Lin.len alias; (n,next).",
+         "mapped input = a = Vector.Lin.map (fn x -> x + 1) input; b = Vector.Lin.map (fn x -> x * 2) a; Vector.Lin.free b."]
       names=S.fromList ["simple","alias","sink","first","second","order","dead","caf","cafOK","deadCaf","once","deadAlloc","captured","matched","poly","escaped","shadow","linear","vec","mapped"]
       (_,before)=compile "typed-normalization" source names
       after=right (Native.normalizeNative S.empty before)
@@ -54,7 +54,7 @@ checkNormalization compile=do
   check "literal and local aliases actually disappear" (lets (body "simple")==0 && lets (body "alias")==0)
   check "strict dead expressions remain" (lets (body "dead")>0 && lets (body "deadCaf")>0)
   check "vector producers retain the late fusion boundary"
-    (let vectors e=S.fromList [T.binderId b | b<-allBinders e,TAp (TC "Vector") _<-[T.binderType b]]
+    (let vectors e=S.fromList [T.binderId b | b<-allBinders e,TAp (TC "VectorLin") _<-[T.binderType b]]
          original=T.functionBody (closedRoot (closedDefinitions beforeClosed M.! "mapped"))
      in S.size (vectors original)>=2 && vectors (body "mapped")==vectors original)
   check "entry/code identities stay fixed" (M.keysSet old==M.keysSet new && Native.nativeJoins before==Native.nativeJoins after)

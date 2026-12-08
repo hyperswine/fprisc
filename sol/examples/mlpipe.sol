@@ -57,13 +57,13 @@ gB a b c acc p = acc + resid a b c p.z p.y * p.z.
 gC a b c acc p = acc + resid a b c p.z p.y.
 
 epoch n lr a b c v =
-  (s1, v1) = Vector.fold (gA a b c) 0.0 v;
-  (s2, v2) = Vector.fold (gB a b c) 0.0 v1;
-  (s3, v3) = Vector.fold (gC a b c) 0.0 v2;
+  (s1, v1) = Vector.Lin.fold (gA a b c) 0.0 v;
+  (s2, v2) = Vector.Lin.fold (gB a b c) 0.0 v1;
+  (s3, v3) = Vector.Lin.fold (gC a b c) 0.0 v2;
   m = F64.ofInt n;
   (a - lr * (s1 / m), b - lr * (s2 / m), c - lr * (s3 / m), v3).
 
-train : (k : Int | measure k) -> Int -> F64 -> F64 -> F64 -> F64 -> (Vector _) -> (F64, F64, F64, (Vector _)) .
+train : (k : Int | measure k) -> Int -> F64 -> F64 -> F64 -> F64 -> (Vector 1 _) -> (F64, F64, F64, (Vector 1 _)) .
 train k n lr a b c v | k <= 0 = (a, b, c, v).
 train k n lr a b c v =
   (a2, b2, c2, v2) = epoch n lr a b c v;
@@ -80,14 +80,14 @@ chkClose name got want tol = case fabs (got - want) < tol of
 
 > n = 120000;
   # feature statistics: two JIT folds (the second with mu captured)
-  raw = Vector.map toZ (Vector.range 1 n);
-  (s0, raw1) = Vector.fold plus 0.0 raw;
+  raw = Vector.Lin.map toZ (Vector.Lin.range 1 n);
+  (s0, raw1) = Vector.Lin.fold plus 0.0 raw;
   mu = s0 / F64.ofInt n;
-  (sq, raw2) = Vector.fold (sqDev mu) 0.0 raw1;
+  (sq, raw2) = Vector.Lin.fold (sqDev mu) 0.0 raw1;
   sd = Num.sqrt (sq / F64.ofInt n);
-  u0 = Vector.free raw2;
+  u0 = Vector.Lin.free raw2;
   # build the standardized {z, y} rows (vecmapr: native SoA construction)
-  pts = Vector.map (mkPt mu sd) (Vector.range 1 n);
+  pts = Vector.Lin.map (mkPt mu sd) (Vector.Lin.range 1 n);
   # fit: 120 epochs of three captured JIT folds each
   (a, b, c, pts2) = train 120 n 0.3 0.0 0.0 0.0 pts;
   u1 = print "learned a {a}  b {b}  c {c}";
@@ -96,9 +96,9 @@ chkClose name got want tol = case fabs (got - want) < tol of
   k3 = chkClose "c" c trueC 0.1;
   # deploy: standardize a fresh grid and score it — the captured
   # statistics AND the learned model ride GPU uniforms
-  grid = Vector.map (std mu sd) (Vector.map toZ (Vector.range 1 n));
-  preds = Vector.map (predict a b c) grid;
-  (psum, preds2) = Vector.fold plus 0.0 preds;
+  grid = Vector.Lin.map (std mu sd) (Vector.Lin.map toZ (Vector.Lin.range 1 n));
+  preds = Vector.Lin.map (predict a b c) grid;
+  (psum, preds2) = Vector.Lin.fold plus 0.0 preds;
   u2 = print "mlpipe: pred-checksum {psum}";
-  u3 = Vector.free pts2;
-  Vector.free preds2 .
+  u3 = Vector.Lin.free pts2;
+  Vector.Lin.free preds2 .

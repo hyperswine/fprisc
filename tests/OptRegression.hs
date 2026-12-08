@@ -336,8 +336,8 @@ g2Records = do
 g3VectorRead :: IO ()
 g3VectorRead = do
   let src = unlines
-        [ "at i v = case Vector.at i v of (x, next) -> (x, next)."
-        , "get i v = case Vector.get i v of (x, next) -> (x, next)."
+        [ "at i v = case Vector.Lin.at i v of (x, next) -> (x, next)."
+        , "get i v = case Vector.Lin.get i v of (x, next) -> (x, next)."
         ]
       core = compile "g3" src (S.fromList ["at", "get"])
       after = right (Native.planNativeVectorReads S.empty core)
@@ -346,8 +346,8 @@ g3VectorRead = do
       counts n = let f = defs M.! n
                  in vectorReads (T.functionBody (closedRoot f))
                       + sum [vectorReads (T.codeBody c) | c <- M.elems (closedCode f)]
-  check "G3: case Vector.at i v of (x, next) is planned as VectorReadPair" (counts "at" == 1)
-  check "G3: case Vector.get i v of (x, next) is planned as VectorReadPair" (counts "get" == 1)
+  check "G3: case Vector.Lin.at i v of (x, next) is planned as VectorReadPair" (counts "at" == 1)
+  check "G3: case Vector.Lin.get i v of (x, next) is planned as VectorReadPair" (counts "get" == 1)
 
 -- G4 (f127db24, 32686306): Callback arg-let lifting, record-of-functions
 -- specialisation, Link multi-round inline gating (behaviour: both the
@@ -419,7 +419,7 @@ g6FusionBits = do
   -- be allowed to fuse (unlike `/`).
   let src = unlines
         [ "mask x = band x 15."
-        , "maps v = Vector.map mask (Vector.map mask v)."
+        , "maps v = Vector.Lin.map mask (Vector.Lin.map mask v)."
         ]
       core = compile "g6" src (S.fromList ["mask", "maps"])
       (after, _) = right (Native.fuseNativePrograms (M.singleton () (S.empty, core))) M.! ()
@@ -677,24 +677,24 @@ hardening = do
   -- Linear Vector fields: a single use through a constructor/record is
   -- accepted and evaluates; a second use is still refused by linearity.
   let linOk = unlines
-        [ "Wrap 1 = Type (Wrap (Vector Int))."
+        [ "Wrap 1 = Type (Wrap (Vector 1 Int))."
         , "run u ="
-        , "  p = Wrap (Vector.new Unit);"
+        , "  p = Wrap (Vector.Lin.new Unit);"
         , "  case p of Wrap v ->"
-        , "    (n, v2) = Vector.len v;"
-        , "    _ = Vector.free v2;"
+        , "    (n, v2) = Vector.Lin.len v;"
+        , "    _ = Vector.Lin.free v2;"
         , "    n."
         ]
       linBad = unlines
-        [ "Wrap 1 = Type (Wrap (Vector Int))."
+        [ "Wrap 1 = Type (Wrap (Vector 1 Int))."
         , "run u ="
-        , "  p = Wrap (Vector.new Unit);"
+        , "  p = Wrap (Vector.Lin.new Unit);"
         , "  case p of Wrap v ->"
-        , "    (n, v2) = Vector.len v;"
+        , "    (n, v2) = Vector.Lin.len v;"
         , "    case p of Wrap w ->"
-        , "      (m, w2) = Vector.len w;"
-        , "      _ = Vector.free v2;"
-        , "      _ = Vector.free w2;"
+        , "      (m, w2) = Vector.Lin.len w;"
+        , "      _ = Vector.Lin.free v2;"
+        , "      _ = Vector.Lin.free w2;"
         , "      n + m."
         ]
       okCore = compile "hard-lin-ok" linOk (S.fromList ["run"])

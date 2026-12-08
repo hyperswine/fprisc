@@ -47,7 +47,7 @@ main=do
       fn body=T.Function "bad-layout" [] body
       verify=verifyFunction (T.TypeContext [] M.empty) . fn
       layout ty spec=expr (TLayout ty) (T.LayoutLiteral spec)
-      vector t=TAp (TC "Vector") t
+      vector t=TAp (TC "VectorLin") t
   check "correct typed descriptor" (not (failed (verify (layout float "d"))))
   check "wrong descriptor refused" (failed (verify (layout float "i")))
   check "ordinary strings cannot masquerade as layout evidence" (failed (verify (expr (TLayout int) (T.StringValue ""))))

@@ -52,16 +52,16 @@ rloop me p =
 
 # paint: bulk mutation through the linear handle — in place, no
 # allocation, the same handle threads out.
-paint : unsafe (Vector Int) -> Int -> Int -> (Vector Int) .
+paint : unsafe (Vector 1 Int) -> Int -> Int -> (Vector 1 Int) .
 paint fb v i | i >= wMax = fb.
-paint fb v i = paint (Vector.set i v fb) v (i + 1) .
+paint fb v i = paint (Vector.Lin.set i v fb) v (i + 1) .
 
 # ---- the producer loop: the relay -------------------------------------
 # ONE frame exists.  It shuttles between producer and renderer by
 # ownership move; frame lifetime is the LOOP STRUCTURE, not a
 # collector's discovery, and the steady state copies NOTHING per frame.
 
-loop : unsafe Int -> Int -> (Vector Int) -> Int -> Int -> (Vector Int) .
+loop : unsafe Int -> Int -> (Vector 1 Int) -> Int -> Int -> (Vector 1 Int) .
 loop me r fb n stop | n > stop = fb.
 loop me r fb n stop =
   _ = sendLinear r fb;
@@ -73,18 +73,18 @@ main =
   _ = nl >> puts "frames: linear frame relay (sendLinear), Arc-flat steady state" >> nl;
   r = spawn render;
   _ = send r (me, 0);
-  fbA = Vector.iota wMax;
+  fbA = Vector.Lin.iota wMax;
   fb1 = loop me r fbA 1 1;
   base = arcLive 0;
   _ = puts "after frame 1:    arcLive = {base}" >> nl;
   fb2 = loop me r fb1 2 200;
   lv = arcLive 0;
   _ = puts "after frame 200:  arcLive = {lv}" >> nl;
-  vr = Vector.get 7 fb2;
+  vr = Vector.Lin.get 7 fb2;
   (x, fb3) = vr;
   _ = puts "spot check: frame cell 7 = {x} (painted by the last owner)" >> nl;
   _ = verdict (lv == base);
-  _ = Vector.free fb3;
+  _ = Vector.Lin.free fb3;
   Unit .
 
 verdict : unsafe Bool -> Unit .

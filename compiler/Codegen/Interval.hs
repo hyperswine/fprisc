@@ -228,7 +228,7 @@ dischargeWith width summary
     capValue = 2 ^ (57 :: Int) :: Integer
     capNode = VId (nextValue summary)
     lengthPart part = part `elem` [ViewLength, ViewIntLength, ViewFloatLength]
-    vectorEntry n = any (`isPrefixOf` n) ["$vec.get", "$vec.at", "$vec.set", "$vec.put"] || n `elem` ["Vector.get", "Vector.at", "Vector.set", "Vector.put"]
+    vectorEntry n = any (`isPrefixOf` n) ["$vec.get", "$vec.at", "$vec.set", "$vec.put"] || n `elem` ["Vector.Lin.get", "Vector.Lin.at", "Vector.Lin.set", "Vector.Lin.put"]
     stepFacts o v x y =
       let rv = resolve v; rx = resolve x; ry = resolve y
        in case o of

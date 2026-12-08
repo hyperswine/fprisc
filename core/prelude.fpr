@@ -19,7 +19,10 @@ newHandle v = Handle v.
 closeHandle : Handle -> Int.
 closeHandle h = case h of Handle v -> v.
 
-Vector 1 a = Type Int.
+# the linear vector: one owner, writes in place, ops Vector.Lin.* (runtime/vec.c).
+# `Vector 1 a` names it; while Vector has no persistent form, so does `Vector a`.
+VectorLin 1 a = Type Int.
+Vector 1 = VectorLin.
 
 # the linear hash table, keyed by Int or String (runtime/vec.c): std/map's
 # `Map 1 k v` (`Map 1 = MapLin.`), operated by Map.Lin.*.  One owner, so its
@@ -587,9 +590,9 @@ logServe : unsafe Int -> LogSt -> Unit .
 logServe self st =
   # Each request has its own arena. Only the bounded rings survive a turn;
   # loopWith transfers that state without requiring room in our mailbox.
-  (final, buffer) = Sys.loopWith (Vector.iota 0) st (logStep self);
-  Vector.free buffer.
-logStep : unsafe Int -> LogSt -> Vector Int -> (Bool, LogSt, Vector Int) .
+  (final, buffer) = Sys.loopWith (Vector.Lin.iota 0) st (logStep self);
+  Vector.Lin.free buffer.
+logStep : unsafe Int -> LogSt -> Vector 1 Int -> (Bool, LogSt, Vector 1 Int) .
 logStep self st buffer =
   m = receive self;
   (from, kind, sev, text) = m;
@@ -884,27 +887,27 @@ parListChunks splitAt mapChunk append me xs n lanes offset jobs =
 parListJoin append me Nil tail = tail.
 parListJoin append me (worker :: jobs) tail = parListJoin append me jobs (append (parMapAnswer me worker) tail).
 
-Par.splitTail : Int -> Vector a -> (Vector a, Vector a) .
+Par.splitTail : Int -> Vector 1 a -> (Vector 1 a, Vector 1 a) .
 
 # Consume the input. Each worker maps a detached contiguous range, and the
 # caller maps the first range. The prototype pays normal message copy costs.
-parMapVector : unsafe (a -> b) -> Vector a -> Vector b .
-parMapVector f v = parVectorRun (fn input -> Vector.map f input) parVectorAppend v.
+parMapVector : unsafe (a -> b) -> Vector 1 a -> Vector 1 b .
+parMapVector f v = parVectorRun (fn input -> Vector.Lin.map f input) parVectorAppend v.
 parVectorAppend output chunk =
-  (next, consumed) = Vector.fold (fn dst x -> Vector.push x dst) output chunk;
-  _ = Vector.free consumed;
+  (next, consumed) = Vector.Lin.fold (fn dst x -> Vector.Lin.push x dst) output chunk;
+  _ = Vector.Lin.free consumed;
   next.
 
-parVectorRun : unsafe (Vector a -> b) -> (b -> b -> b) -> Vector a -> b .
+parVectorRun : unsafe (Vector 1 a -> b) -> (b -> b -> b) -> Vector 1 a -> b .
 parVectorRun chunkFn join v =
-  (n, input) = Vector.len v;
+  (n, input) = Vector.Lin.len v;
   lanes = Par.claim n;
   if lanes < 2 then chunkFn input else
     result = parVectorChunks chunkFn join (myself 0) input n lanes (parMapHart 1) Nil;
     _ = Par.finish Unit;
     result.
 
-parVectorChunks : unsafe (Vector a -> b) -> (b -> b -> b) -> Int -> Vector a -> Int -> Int -> Int -> List Int -> b .
+parVectorChunks : unsafe (Vector 1 a -> b) -> (b -> b -> b) -> Int -> Vector 1 a -> Int -> Int -> Int -> List Int -> b .
 parVectorChunks chunkFn join me v n lanes offset jobs =
   if lanes == 1 then parVectorJoin join me jobs (chunkFn v) else
     count = n / lanes;

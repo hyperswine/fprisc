@@ -22,15 +22,15 @@
 
 base = use "base".
 
-Matrix 1 a = Type (Mat Int Int (Vector a)).
+Matrix 1 a = Type (Mat Int Int (Vector 1 a)).
 # `xs == []` would compare a list of floats, which == does not reach
 mNil xs = case xs of [] -> True | _ -> False.
 
 # ---- construction ----------------------------------------------------------
 
 mFromRows rss = case rss of
-    [] -> Mat 0 0 (Vector.new Unit)
-  | r0 :: _ -> c = List.len r0; Mat (List.len rss) c (Vector.fromList (mFlatten c rss)).
+    [] -> Mat 0 0 (Vector.Lin.new Unit)
+  | r0 :: _ -> c = List.len r0; Mat (List.len rss) c (Vector.Lin.fromList (mFlatten c rss)).
 
 # ragged input is the caller's bug: the first row's width is the contract,
 # and a mismatch panics rather than silently mis-indexing every later cell
@@ -56,18 +56,18 @@ mDims m = Mat r c v = m; (r, c, Mat r c v).
 
 mGet i j m =
   Mat r c v = m;
-  (x, v2) = Vector.get (i * c + j) v;
+  (x, v2) = Vector.Lin.get (i * c + j) v;
   (x, Mat r c v2).
 
 mSet i j x m =
   Mat r c v = m;
-  Mat r c (Vector.set (i * c + j) x v).
+  Mat r c (Vector.Lin.set (i * c + j) x v).
 
 # n cells starting at k, striding s (shared by row and col)
-mGather : Int -> Int -> (n : Int | measure n) -> Vector a -> (List a, Vector a) .
+mGather : Int -> Int -> (n : Int | measure n) -> Vector 1 a -> (List a, Vector 1 a) .
 mGather k s n v | n <= 0 = ([], v).
 mGather k s n v =
-  (x, v2) = Vector.get k v;
+  (x, v2) = Vector.Lin.get k v;
   (xs, v3) = mGather (k + s) s (n - 1) v2;
   (x :: xs, v3).
 
@@ -110,13 +110,13 @@ mSelectCols js m =
 # ---- maps ------------------------------------------------------------------
 
 # elementwise: ONE Vector.map over the cells column — this is the JIT path
-mMap f m = Mat r c v = m; Mat r c (Vector.map f v).
+mMap f m = Mat r c v = m; Mat r c (Vector.Lin.map f v).
 
-mOverStride : Int -> Int -> (n : Int | measure n) -> (a -> a) -> Vector a -> Vector a .
+mOverStride : Int -> Int -> (n : Int | measure n) -> (a -> a) -> Vector 1 a -> Vector 1 a .
 mOverStride k s n f v | n <= 0 = v.
 mOverStride k s n f v =
-  (x, v2) = Vector.get k v;
-  mOverStride (k + s) s (n - 1) f (Vector.set k (f x) v2).
+  (x, v2) = Vector.Lin.get k v;
+  mOverStride (k + s) s (n - 1) f (Vector.Lin.set k (f x) v2).
 
 mMapRow i f m = Mat r c v = m; Mat r c (mOverStride (i * c) 1 c f v).
 mMapCol j f m = Mat r c v = m; Mat r c (mOverStride j c r f v).
@@ -171,7 +171,7 @@ mMul a b =
   u = mMulGuard ra ka kb cb;
   Mat r1 c1 va = a2;
   Mat r2 c2 vb = b2;
-  (vo, va2, vb2) = Vector.mmul ra ka cb va vb;
+  (vo, va2, vb2) = Vector.Lin.mmul ra ka cb va vb;
   (Mat ra cb vo, Mat r1 c1 va2, Mat r2 c2 vb2).
 
 mMulGuard ra ka kb cb | ka == kb = 0.
@@ -194,16 +194,16 @@ mZipGuard ra ca rb cb = error "matrix: {ra}x{ca} and {rb}x{cb} differ".
 mMulC a b = (o, a2, b2) = mMul a b; u = mFree a2; u2 = mFree b2; o.
 mMulVecC m v =
   (r, c, m2) = mDims m;
-  (n, v2) = Vector.len v;
+  (n, v2) = Vector.Lin.len v;
   u = mLenGuard n c;
   Mat r1 c1 cells = m2;
-  (vo, cells2, v3) = Vector.mmul r c 1 cells v2;
-  u2 = Vector.free cells2;
-  u3 = Vector.free v3;
+  (vo, cells2, v3) = Vector.Lin.mmul r c 1 cells v2;
+  u2 = Vector.Lin.free cells2;
+  u3 = Vector.Lin.free v3;
   vo.
 MatOps = Struct {
-  (+) = fn a b -> mZip Vector.zipAdd a b,
-  (-) = fn a b -> mZip Vector.zipSub a b,
+  (+) = fn a b -> mZip Vector.Lin.zipAdd a b,
+  (-) = fn a b -> mZip Vector.Lin.zipSub a b,
   (*) = fn a b -> mMulC a b
 }.
 MatVec = Struct {
@@ -220,10 +220,10 @@ mColSumsOf c rss | c == 0 = [].
 mColSumsOf c rss | mNil rss = mRep c 0.
 mColSumsOf c rss = map (fn col -> mSum col) (mTRows c rss).
 
-mFree m = Mat r c v = m; Vector.free v.
+mFree m = Mat r c v = m; Vector.Lin.free v.
 
 # fold over the cells column, row-major — with map, the JIT pair
-mFold f z m = Mat r c v = m; (x, v2) = Vector.fold f z v; (x, Mat r c v2).
+mFold f z m = Mat r c v = m; (x, v2) = Vector.Lin.fold f z v; (x, Mat r c v2).
 
 # ---- CSV -------------------------------------------------------------------
 
@@ -272,7 +272,7 @@ mShow m =
 
 M = Struct {
   fromRows   = fn rss -> mFromRows rss,
-  fill       = fn r c x -> Mat r c (Vector.fromList (mRep (r * c) x)),
+  fill       = fn r c x -> Mat r c (Vector.Lin.fromList (mRep (r * c) x)),
   free       = fn m -> mFree m,
   dims       = fn m -> mDims m,
   get        = fn i j m -> mGet i j m,

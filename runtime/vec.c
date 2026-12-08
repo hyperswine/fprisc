@@ -207,7 +207,7 @@ static V h_new(V unit) {
  * Empty range (hi < lo) leaves the layout UNSET, exactly like Vector.new. */
 static void fix_layout(vec_t *x, V v); /* fwd */
 static V h_range(V lov, V hiv) {
-  if (!ISINT(lov) || !ISINT(hiv)) fpr_cpanic("Vector.range: bounds must be Ints");
+  if (!ISINT(lov) || !ISINT(hiv)) fpr_cpanic("Vector.Lin.range: bounds must be Ints");
   sw lo = UNTAG(lov), hi = UNTAG(hiv);
   vec_t *x = (vec_t *)h_new(V_UNIT);
   if (hi < lo) return (V)x;
@@ -278,7 +278,7 @@ static void put_cell(vec_t *x, uw k, uw i, V f) {
   /* Float columns store the V verbatim: IEEE bits on RV64, a pointer to
    * a numeric leaf on RV32. Width comes from the declaration. */
   if (raw && !flt && !ISINT(f))
-    fpr_cpanic("Vector: Int column got a non-Int (layout is fixed by the first push or by Vector.newAs)");
+    fpr_cpanic("Vector: Int column got a non-Int (layout is fixed by the first push or by Vector.Lin.newAs)");
   *vl_slot(x->cols[k], i) = (raw && !flt) ? (uw)UNTAG(f) : (uw)f;
 }
 
@@ -305,7 +305,7 @@ static uint8_t layout_kind(char c) {
   switch (c) {
     case 'i': return VK_INT; case 'd': return VK_F64;
     case 's': return VK_F32; case 'b': return VK_BOX;
-    default: fpr_cpanic("Vector.newAs: invalid layout leaf");
+    default: fpr_cpanic("Vector.Lin.newAs: invalid layout leaf");
   }
   return VK_BOX;
 }
@@ -323,27 +323,27 @@ static void tree_layout(vec_t *x, str_t *sp) {
   uw depth=0, col=0, nodes=0, roots=0;
   for (uw i=0; i<sp->len; i++) {
     char c=sp->bytes[i];
-    if (c == ')') { if (!depth) fpr_cpanic("Vector.newAs: unmatched product close"); depth--; continue; }
+    if (c == ')') { if (!depth) fpr_cpanic("Vector.Lin.newAs: unmatched product close"); depth--; continue; }
     uw n=nodes++;
     if (depth) x->shape[stack[depth-1]].arity++; else roots++;
     x->shape[n] = (vec_shape_t){0,0,0,VS_PRODUCT};
     if (c == '(') stack[depth++]=n;
     else { x->shape[n].column=col; x->kinds[col++]=layout_kind(c); }
   }
-  if (depth || roots != 1) fpr_cpanic("Vector.newAs: malformed product layout");
+  if (depth || roots != 1) fpr_cpanic("Vector.Lin.newAs: malformed product layout");
   for (uw n=0; n<nodes; n++) if (x->shape[n].column == VS_PRODUCT && !x->shape[n].arity)
-    fpr_cpanic("Vector.newAs: empty product layout");
+    fpr_cpanic("Vector.Lin.newAs: empty product layout");
   fpr_free_raw((V)stack);
   x->shape_len=nodes; x->var=VR_TREE;
   for (uw k=0; k<x->ncols; k++) x->cols[k]=col_new();
 }
 static V h_newAs(V specv) {
   if (!ISPTR(specv) || TID(specv) != T_STR)
-    fpr_cpanic("Vector.newAs: spec must be a String like \"d\" or \"iddd\"");
+    fpr_cpanic("Vector.Lin.newAs: spec must be a String like \"d\" or \"iddd\"");
   str_t *sp = (str_t *)specv;
   if (sp->len == 0) return h_new(V_UNIT); /* inferred non-float evidence */
   if (sp->len >= (uw)(T_TUPN_END - T_TUPN))
-    fpr_cpanic("Vector.newAs: spec must name at least one column");
+    fpr_cpanic("Vector.Lin.newAs: spec must name at least one column");
   vec_t *x = (vec_t *)h_new(V_UNIT);
   if (sp->bytes[0] == '(') { tree_layout(x, sp); return (V)x; }
   vdir_alloc(x, sp->len);
@@ -353,7 +353,7 @@ static V h_newAs(V specv) {
       case 'd': x->kinds[k] = VK_F64; break;
       case 's': x->kinds[k] = VK_F32; break;
       case 'b': x->kinds[k] = VK_BOX; break;
-      default: fpr_cpanic("Vector.newAs: spec chars are i (Int), d (F64), s (F32), b (boxed)");
+      default: fpr_cpanic("Vector.Lin.newAs: spec chars are i (Int), d (F64), s (F32), b (boxed)");
     }
   }
   if (sp->len == 1) {
@@ -399,14 +399,14 @@ static V tree_get(vec_t *x, uw *cursor, uw row) {
   return (V)v;
 }
 static V h_push(V v, V vec) {
-  vec_t *x = vchk(vec, "Vector.push: not a Vector");
+  vec_t *x = vchk(vec, "Vector.Lin.push: not a Vector");
   if (VREP(x) == VR_UNSET) fix_layout(x, v);
   for (uw k = 0; k < x->ncols; k++)
     if (x->len == x->cols[k]->cap) col_grow(x->cols[k]);
   switch (VREP(x)) {
     case VR_TREE: { uw cursor=0; tree_put(x,&cursor,x->len,v); break; }
     case VR_INT:
-      if (!ISINT(v)) fpr_cpanic("Vector.push: Int vector got a non-Int");
+      if (!ISINT(v)) fpr_cpanic("Vector.Lin.push: Int vector got a non-Int");
       put_cell(x, 0, x->len, v);
       break;
     case VR_FLT: /* declared width; the value carries no evidence */
@@ -421,7 +421,7 @@ static V h_push(V v, V vec) {
         x->elvar = ((hdr_t *)v)->var;
       }
       if (!ISPTR(v) || TID(v) != x->eltid)
-        fpr_cpanic("Vector.push: tuple shape differs from first push (or from the declared column count)");
+        fpr_cpanic("Vector.Lin.push: tuple shape differs from first push (or from the declared column count)");
       for (uw k = 0; k < x->ncols; k++)
         put_cell(x, k, x->len, *(V *)((char *)v + 8 + k * sizeof(uw)));
       break;
@@ -460,24 +460,24 @@ static V mktup2(V a, V b) {
 }
 
 static V h_len(V vec) {
-  vec_t *x = vchk(vec, "Vector.len: not a Vector");
+  vec_t *x = vchk(vec, "Vector.Lin.len: not a Vector");
   return mktup2(TAG((sw)x->len), (V)x);
 }
 
 /* 0-based, like `!` and every position (docs/2026-10-02-ZERO-BASED.md) */
 static V h_get(V iv, V vec) {
-  vec_t *x = vchk(vec, "Vector.get: not a Vector");
-  if (!ISINT(iv)) fpr_cpanic("Vector.get: index not an Int");
+  vec_t *x = vchk(vec, "Vector.Lin.get: not a Vector");
+  if (!ISINT(iv)) fpr_cpanic("Vector.Lin.get: index not an Int");
   sw i = UNTAG(iv);
-  if (i < 0 || (uw)i >= x->len) fpr_trap_range("Vector.get: index out of range", i, x->len);
+  if (i < 0 || (uw)i >= x->len) fpr_trap_range("Vector.Lin.get: index out of range", i, x->len);
   return mktup2(row_at(x, (uw)i), (V)x);
 }
 
 static V h_set(V iv, V v, V vec) {
-  vec_t *x = vchk(vec, "Vector.set: not a Vector");
-  if (!ISINT(iv)) fpr_cpanic("Vector.set: index not an Int");
+  vec_t *x = vchk(vec, "Vector.Lin.set: not a Vector");
+  if (!ISINT(iv)) fpr_cpanic("Vector.Lin.set: index not an Int");
   sw i = UNTAG(iv);
-  if (i < 0 || (uw)i >= x->len) fpr_trap_range("Vector.set: index out of range", i, x->len);
+  if (i < 0 || (uw)i >= x->len) fpr_trap_range("Vector.Lin.set: index out of range", i, x->len);
   switch (VREP(x)) {
     case VR_TREE: { uw cursor=0; tree_put(x,&cursor,(uw)i,v); break; }
     case VR_INT:
@@ -490,7 +490,7 @@ static V h_set(V iv, V v, V vec) {
         x->eltid = TID(v);
         x->elvar = ((hdr_t *)v)->var;
       }
-      if (!ISPTR(v) || TID(v) != x->eltid) fpr_cpanic("Vector.set: tuple shape differs");
+      if (!ISPTR(v) || TID(v) != x->eltid) fpr_cpanic("Vector.Lin.set: tuple shape differs");
       for (uw k = 0; k < x->ncols; k++)
         put_cell(x, k, (uw)i, *(V *)((char *)v + 8 + k * sizeof(uw)));
   }
@@ -505,7 +505,7 @@ static void vfree(vec_t *x) {
 }
 
 static V h_free(V vec) {
-  vfree(vchk(vec, "Vector.free: not a Vector"));
+  vfree(vchk(vec, "Vector.Lin.free: not a Vector"));
   return V_UNIT;
 }
 
@@ -517,7 +517,7 @@ static V h_free(V vec) {
  * under stable direct names for exactly that fallback path. */
 
 V fpr_vec_map(V f, V vec) {
-  vec_t *x = vchk(vec, "Vector.map: not a Vector");
+  vec_t *x = vchk(vec, "Vector.Lin.map: not a Vector");
   /* This runtime entry implements the same-element map: checked source
    * calls preserve the element type and therefore its float layout.
    * Type-changing maps are lowered to mapAs with output layout evidence. */
@@ -531,7 +531,7 @@ V fpr_vec_map(V f, V vec) {
  * inheriting the input's float widths. Empty spec uses first-push layout
  * inference, admitted only for a statically known non-float output type. */
 static V h_mapAs(V spec, V f, V vec) {
-  vec_t *x = vchk(vec, "Vector.map: not a Vector");
+  vec_t *x = vchk(vec, "Vector.Lin.map: not a Vector");
   str_t *sp = (str_t *)spec;
   V out = sp->len ? h_newAs(spec) : h_new(V_UNIT);
   for (uw i = 0; i < x->len; i++) out = h_push(fpr_apply(f, row_at(x, i)), out);
@@ -548,7 +548,7 @@ static V h_mapAs(V spec, V f, V vec) {
  * length stays attached (it recycles with the column).  In-place is
  * sound unconditionally now: no CoW, one owner, real copies. */
 V fpr_vec_filter(V f, V vec) {
-  vec_t *x = vchk(vec, "Vector.filter: not a Vector");
+  vec_t *x = vchk(vec, "Vector.Lin.filter: not a Vector");
   uw j = 0;
   for (uw i = 0; i < x->len; i++) {
     V row = row_at(x, i);
@@ -565,7 +565,7 @@ V fpr_vec_filter(V f, V vec) {
 }
 
 V fpr_vec_fold(V f, V z, V vec) {
-  vec_t *x = vchk(vec, "Vector.fold: not a Vector");
+  vec_t *x = vchk(vec, "Vector.Lin.fold: not a Vector");
   V acc = z;
   for (uw i = 0; i < x->len; i++) {
     /* fpr_apply2 builds no intermediate PAP when f takes two more
@@ -595,7 +595,7 @@ static V h_fromListAs(V spec, V xs) {
 }
 
 static V h_toList(V vec) {
-  vec_t *x = vchk(vec, "Vector.toList: not a Vector");
+  vec_t *x = vchk(vec, "Vector.Lin.toList: not a Vector");
   V acc = V_NIL;
   for (uw i = x->len; i > 0; i--) {
     hdr_t *c = (hdr_t *)fpr_alloc(8 + 2 * sizeof(uw));
@@ -614,8 +614,8 @@ static V h_toList(V vec) {
  * on one ring, which this design never allows); the original is consumed
  * (linearity: the caller no longer owns it). */
 static V h_split(V nv, V vec) {
-  vec_t *x = vchk(vec, "Vector.split: not a Vector");
-  if (!ISINT(nv)) fpr_cpanic("Vector.split: count not an Int");
+  vec_t *x = vchk(vec, "Vector.Lin.split: not a Vector");
+  if (!ISINT(nv)) fpr_cpanic("Vector.Lin.split: count not an Int");
   sw n = UNTAG(nv);
   if (n < 0) n = 0;
   if ((uw)n > x->len) n = (sw)x->len;
@@ -628,16 +628,16 @@ static V h_split(V nv, V vec) {
 }
 
 /* ---- the discoverable-symbol table ------------------------------------ */
-FPR_FN(fpr_g_Vector_x2enew, h_new, 1);
-FPR_FN(fpr_g_Vector_x2epush, h_push, 2);
-FPR_FN(fpr_g_Vector_x2elen, h_len, 1);
-FPR_FN(fpr_g_Vector_x2eget, h_get, 2);
-FPR_FN(fpr_g_Vector_x2eset, h_set, 3);
+FPR_FN(fpr_g_Vector_x2eLin_x2enew, h_new, 1);
+FPR_FN(fpr_g_Vector_x2eLin_x2epush, h_push, 2);
+FPR_FN(fpr_g_Vector_x2eLin_x2elen, h_len, 1);
+FPR_FN(fpr_g_Vector_x2eLin_x2eget, h_get, 2);
+FPR_FN(fpr_g_Vector_x2eLin_x2eset, h_set, 3);
 /* at/put: the same operations as get/set under their other names.  They
  * were the 0-based pair while get/set were 1-based; since the whole system
  * went 0-based (docs/2026-10-02-ZERO-BASED.md) the two pairs are one. */
 static V h_at(V iv, V vec) {
-  if (!ISINT(iv)) fpr_cpanic("Vector.at: index not an Int");
+  if (!ISINT(iv)) fpr_cpanic("Vector.Lin.at: index not an Int");
   return h_get(iv, vec);
 }
 /* The same three reads WITHOUT the (value, handle) pair.  The compiler
@@ -646,25 +646,25 @@ static V h_at(V iv, V vec) {
  * in, so v2 is v and the 48-byte tuple was all that was allocated --
  * per element read, in every vector loop.  Same checks, same messages. */
 static V h_peek_get(V iv, V vec) {
-  vec_t *x = vchk(vec, "Vector.get: not a Vector");
-  if (!ISINT(iv)) fpr_cpanic("Vector.get: index not an Int");
+  vec_t *x = vchk(vec, "Vector.Lin.get: not a Vector");
+  if (!ISINT(iv)) fpr_cpanic("Vector.Lin.get: index not an Int");
   sw i = UNTAG(iv);
-  if (i < 0 || (uw)i >= x->len) fpr_trap_range("Vector.get: index out of range", i, x->len);
+  if (i < 0 || (uw)i >= x->len) fpr_trap_range("Vector.Lin.get: index out of range", i, x->len);
   return row_at(x, (uw)i);
 }
 static V h_peek_at(V iv, V vec) {
-  if (!ISINT(iv)) fpr_cpanic("Vector.at: index not an Int");
+  if (!ISINT(iv)) fpr_cpanic("Vector.Lin.at: index not an Int");
   return h_peek_get(iv, vec);
 }
 static V h_peek_len(V vec) {
-  vec_t *x = vchk(vec, "Vector.len: not a Vector");
+  vec_t *x = vchk(vec, "Vector.Lin.len: not a Vector");
   return TAG((sw)x->len);
 }
 static V h_put(V iv, V v, V vec) {
-  if (!ISINT(iv)) fpr_cpanic("Vector.put: index not an Int");
+  if (!ISINT(iv)) fpr_cpanic("Vector.Lin.put: index not an Int");
   return h_set(iv, v, vec);
 }
-FPR_FN(fpr_g_Vector_x2eat, h_at, 2);
+FPR_FN(fpr_g_Vector_x2eLin_x2eat, h_at, 2);
 FPR_FN(fpr_g__x24vec_x2eget, h_peek_get, 2);
 FPR_FN(fpr_g__x24vec_x2eat, h_peek_at, 2);
 /* the same reads under the names the compiler uses where the element's type
@@ -675,7 +675,7 @@ FPR_FN(fpr_g__x24vec_x2eget_x2efloat, h_peek_get, 2);
 FPR_FN(fpr_g__x24vec_x2eat_x2eint, h_peek_at, 2);
 FPR_FN(fpr_g__x24vec_x2eat_x2efloat, h_peek_at, 2);
 FPR_FN(fpr_g__x24vec_x2elen, h_peek_len, 1);
-FPR_FN(fpr_g_Vector_x2eput, h_put, 3);
+FPR_FN(fpr_g_Vector_x2eLin_x2eput, h_put, 3);
 // a store named for its vector's element type (Core.VectorRead.storeNameAs): the same entries
 FPR_FN(fpr_g__x24vec_x2eset_x2eint, h_set, 3);
 FPR_FN(fpr_g__x24vec_x2eset_x2efloat, h_set, 3);
@@ -687,12 +687,12 @@ FPR_FN(fpr_g__x24vec_x2eput_x2efloat, h_put, 3);
  * character at a time allocates a cell per character.  Every element packed
  * must be a byte; nothing is truncated. */
 static V h_pack(V fromv, V nv, V vec) {
-  vec_t *x = vchk(vec, "Vector.pack: not a Vector");
-  if (!ISINT(fromv) || !ISINT(nv)) fpr_cpanic("Vector.pack: the range is not two Ints");
+  vec_t *x = vchk(vec, "Vector.Lin.pack: not a Vector");
+  if (!ISINT(fromv) || !ISINT(nv)) fpr_cpanic("Vector.Lin.pack: the range is not two Ints");
   sw from = UNTAG(fromv), n = UNTAG(nv);
   if (from < 0 || n < 0 || (uw)from > x->len || (uw)n > x->len - (uw)from)
-    fpr_trap_range("Vector.pack: range outside the vector", from < 0 || n < 0 ? (from < 0 ? from : n) : from + n, x->len);
-  if (n && VREP(x) != VR_INT) fpr_cpanic("Vector.pack: not a Vector of Int");
+    fpr_trap_range("Vector.Lin.pack: range outside the vector", from < 0 || n < 0 ? (from < 0 ? from : n) : from + n, x->len);
+  if (n && VREP(x) != VR_INT) fpr_cpanic("Vector.Lin.pack: not a Vector of Int");
   str_t *s = (str_t *)fpr_alloc(sizeof(str_t) + (uw)n);
   s->tid = T_STR;
   s->var = 0;
@@ -703,22 +703,22 @@ static V h_pack(V fromv, V nv, V vec) {
     for (uw i = 0; i < (uw)n; i++) { seen |= src[i]; s->bytes[i] = (uint8_t)src[i]; }
     if (seen > 255)
       for (uw i = 0; i < (uw)n; i++)
-        if (src[i] > 255) fpr_trap_num("Vector.pack: ", (sw)src[i], " is not a byte (0..255)");
+        if (src[i] > 255) fpr_trap_num("Vector.Lin.pack: ", (sw)src[i], " is not a byte (0..255)");
   }
   return mktup2((V)s, (V)x);
 }
-FPR_FN(fpr_g_Vector_x2epack, h_pack, 3);
-FPR_FN(fpr_g_Vector_x2emap, fpr_vec_map, 2);
-FPR_FN(fpr_g_Vector_x2emapAs, h_mapAs, 3);
-FPR_FN(fpr_g_Vector_x2efilter, fpr_vec_filter, 2);
-FPR_FN(fpr_g_Vector_x2efold, fpr_vec_fold, 3);
-FPR_FN(fpr_g_Vector_x2enewAs, h_newAs, 1);
-FPR_FN(fpr_g_Vector_x2erange, h_range, 2);
-FPR_FN(fpr_g_Vector_x2efromList, h_fromList, 1);
-FPR_FN(fpr_g_Vector_x2efromListAs, h_fromListAs, 2);
-FPR_FN(fpr_g_Vector_x2etoList, h_toList, 1);
-FPR_FN(fpr_g_Vector_x2efree, h_free, 1);
-FPR_FN(fpr_g_Vector_x2esplit, h_split, 2);
+FPR_FN(fpr_g_Vector_x2eLin_x2epack, h_pack, 3);
+FPR_FN(fpr_g_Vector_x2eLin_x2emap, fpr_vec_map, 2);
+FPR_FN(fpr_g_Vector_x2eLin_x2emapAs, h_mapAs, 3);
+FPR_FN(fpr_g_Vector_x2eLin_x2efilter, fpr_vec_filter, 2);
+FPR_FN(fpr_g_Vector_x2eLin_x2efold, fpr_vec_fold, 3);
+FPR_FN(fpr_g_Vector_x2eLin_x2enewAs, h_newAs, 1);
+FPR_FN(fpr_g_Vector_x2eLin_x2erange, h_range, 2);
+FPR_FN(fpr_g_Vector_x2eLin_x2efromList, h_fromList, 1);
+FPR_FN(fpr_g_Vector_x2eLin_x2efromListAs, h_fromListAs, 2);
+FPR_FN(fpr_g_Vector_x2eLin_x2etoList, h_toList, 1);
+FPR_FN(fpr_g_Vector_x2eLin_x2efree, h_free, 1);
+FPR_FN(fpr_g_Vector_x2eLin_x2esplit, h_split, 2);
 static V h_sortWith(V cmp, V vec); /* below, beside h_dup */
 FPR_FN(fpr_g_sortVecWith, h_sortWith, 2);
 
@@ -759,7 +759,7 @@ static vec_t *vnum(V v, const char *who) {
    * lanes are the compiler's specialized column loops (Codegen.hs) and
    * Vector.map over F64 -- not these fixed-function ops (v1). */
   if (x->len && VREP(x) != VR_INT)
-    fpr_cpanic("SIMD tier: not an Int vector (float vectors: use Vector.map / the specialized loops)");
+    fpr_cpanic("SIMD tier: not an Int vector (float vectors: use Vector.Lin.map / the specialized loops)");
   return x;
 }
 
@@ -810,7 +810,7 @@ static int gpu_axpb_exact(vec_t *x, sw a, sw b) {
   } while (0)
 
 static V h_iota(V nv) {
-  if (!ISINT(nv)) fpr_cpanic("Vector.iota: not an Int");
+  if (!ISINT(nv)) fpr_cpanic("Vector.Lin.iota: not an Int");
   sw n = UNTAG(nv);
   V v = h_new(V_UNIT);
   for (sw i = 0; i < n; i++) v = h_push(TAG(i), v);
@@ -826,10 +826,10 @@ static V h_iota(V nv) {
  * words of raw scratch returned before it answers.  Consumes and returns the
  * vector (linear: the handle comes back sorted). */
 static V h_sortWith(V cmp, V vec) {
-  vec_t *x = vchk(vec, "Vector.sortWith: not a Vector");
+  vec_t *x = vchk(vec, "Vector.Lin.sortWith: not a Vector");
   uw n = x->len;
   if (n < 2) return (V)x;
-  if (n > (uw)-1 / (3 * sizeof(V))) fpr_cpanic("Vector.sortWith: length out of range");
+  if (n > (uw)-1 / (3 * sizeof(V))) fpr_cpanic("Vector.Lin.sortWith: length out of range");
   V *keys = (V *)fpr_alloc_raw((V)(3 * n * sizeof(V)));
   uw *idx = (uw *)(keys + n), *tmp = idx + n;
   for (uw i = 0; i < n; i++) keys[i] = row_at(x, i);
@@ -845,7 +845,7 @@ static V h_sortWith(V cmp, V vec) {
 }
 
 static V h_dup(V vec) {
-  vec_t *x = vchk(vec, "Vector.dup: not a Vector");
+  vec_t *x = vchk(vec, "Vector.Lin.dup: not a Vector");
   /* an HONEST copy (v2): two independent owners from this point --
    * the cost is visible at the dup, not smuggled into the next write */
   return mktup2((V)vcopy(x), (V)x);
@@ -855,8 +855,8 @@ static V h_dup(V vec) {
  * dst's descriptor and column storage when the layout matches and capacity
  * suffices (zero bulk allocation on hot scratch-vector loops). */
 static V h_copyInto(V srcv, V dstv) {
-  vec_t *s = vchk(srcv, "Vector.copyInto: source is not a Vector");
-  vec_t *d = vchk(dstv, "Vector.copyInto: destination is not a Vector");
+  vec_t *s = vchk(srcv, "Vector.Lin.copyInto: source is not a Vector");
+  vec_t *d = vchk(dstv, "Vector.Lin.copyInto: destination is not a Vector");
   if (s == d) return mktup2(srcv, dstv);
   if (VREP(s) == VR_UNSET) {
     d->len = 0;
@@ -891,7 +891,7 @@ static V h_copyInto(V srcv, V dstv) {
 }
 
 static V h_axpb(V av, V bv, V vec) {
-  vec_t *x = vnum(vec, "Vector.axpb: not a Vector");
+  vec_t *x = vnum(vec, "Vector.Lin.axpb: not a Vector");
   sw a = UNTAG(av), b = UNTAG(bv);
   if (gpu_axpb_exact(x, a, b)) return (V)x;
   VS_BLOCKS(x, { for (uw i = 0; i < n; i++) p[i] = a * p[i] + b; });
@@ -899,28 +899,28 @@ static V h_axpb(V av, V bv, V vec) {
 }
 
 static V h_sar(V kv, V vec) {
-  vec_t *x = vnum(vec, "Vector.shr: not a Vector");
+  vec_t *x = vnum(vec, "Vector.Lin.shr: not a Vector");
   sw k = UNTAG(kv);
   VS_BLOCKS(x, { for (uw i = 0; i < n; i++) p[i] >>= k; });
   return (V)x;
 }
 
 static V h_minS(V kv, V vec) {
-  vec_t *x = vnum(vec, "Vector.minS: not a Vector");
+  vec_t *x = vnum(vec, "Vector.Lin.minS: not a Vector");
   sw k = UNTAG(kv);
   VS_BLOCKS(x, { for (uw i = 0; i < n; i++) p[i] = p[i] < k ? p[i] : k; });
   return (V)x;
 }
 
 static V h_maxS(V kv, V vec) {
-  vec_t *x = vnum(vec, "Vector.maxS: not a Vector");
+  vec_t *x = vnum(vec, "Vector.Lin.maxS: not a Vector");
   sw k = UNTAG(kv);
   VS_BLOCKS(x, { for (uw i = 0; i < n; i++) p[i] = p[i] > k ? p[i] : k; });
   return (V)x;
 }
 
 static V h_ges(V kv, V vec) {
-  vec_t *x = vnum(vec, "Vector.ges: not a Vector");
+  vec_t *x = vnum(vec, "Vector.Lin.ges: not a Vector");
   sw k = UNTAG(kv);
   VS_BLOCKS(x, { for (uw i = 0; i < n; i++) p[i] = p[i] >= k; });
   return (V)x;
@@ -942,16 +942,16 @@ static vec_t *vzip2(V dv, V sv, const char *who) {
     return (V)_d;                                                            \
   } while (0)
 
-static V h_zipAdd(V dv, V sv) { VS_ZIP(dv, sv, "Vector.zipAdd", A + B); }
-static V h_zipMul(V dv, V sv) { VS_ZIP(dv, sv, "Vector.zipMul", A * B); }
-static V h_zipMin(V dv, V sv) { VS_ZIP(dv, sv, "Vector.zipMin", A < B ? A : B); }
-static V h_zipLt(V dv, V sv)  { VS_ZIP(dv, sv, "Vector.zipLt", A < B); }
-static V h_zipDiv(V dv, V sv) { VS_ZIP(dv, sv, "Vector.zipDiv", B == 0 ? 0 : A / B); }
+static V h_zipAdd(V dv, V sv) { VS_ZIP(dv, sv, "Vector.Lin.zipAdd", A + B); }
+static V h_zipMul(V dv, V sv) { VS_ZIP(dv, sv, "Vector.Lin.zipMul", A * B); }
+static V h_zipMin(V dv, V sv) { VS_ZIP(dv, sv, "Vector.Lin.zipMin", A < B ? A : B); }
+static V h_zipLt(V dv, V sv)  { VS_ZIP(dv, sv, "Vector.Lin.zipLt", A < B); }
+static V h_zipDiv(V dv, V sv) { VS_ZIP(dv, sv, "Vector.Lin.zipDiv", B == 0 ? 0 : A / B); }
 
 /* gather: idx[i] := src[idx[i]] (out of range -> 0); src threads back */
 static V h_gather(V iv, V sv) {
-  vec_t *x = vnum(iv, "Vector.gather: not a Vector");
-  vec_t *s = vnum(sv, "Vector.gather: not a Vector");
+  vec_t *x = vnum(iv, "Vector.Lin.gather: not a Vector");
+  vec_t *s = vnum(sv, "Vector.Lin.gather: not a Vector");
   VS_BLOCKS(x, {
     for (uw i = 0; i < n; i++) {
       sw ix = p[i];
@@ -963,10 +963,10 @@ static V h_gather(V iv, V sv) {
 
 /* blend: dst[i] := mask[i] ? src[i] : dst[i]; mask and src consumed */
 static V h_blend(V mv, V sv, V dv) {
-  vec_t *m = vnum(mv, "Vector.blend: not a Vector");
-  vec_t *s = vnum(sv, "Vector.blend: not a Vector");
-  vec_t *d = vnum(dv, "Vector.blend: not a Vector");
-  if (m->len != d->len || s->len != d->len) fpr_trap("Vector.blend: length mismatch");
+  vec_t *m = vnum(mv, "Vector.Lin.blend: not a Vector");
+  vec_t *s = vnum(sv, "Vector.Lin.blend: not a Vector");
+  vec_t *d = vnum(dv, "Vector.Lin.blend: not a Vector");
+  if (m->len != d->len || s->len != d->len) fpr_trap("Vector.Lin.blend: length mismatch");
   {
     uw n = d->len;
     sw *pd = (sw *)d->cols[0]->base, *pm = (sw *)m->cols[0]->base,
@@ -991,10 +991,10 @@ FPR_FN(fpr_g_Par_x2esplitTail, par_split_tail, 2);
 
 /* slice: fresh copy of [off, off+n) (0-based); original threads back */
 static V h_slice(V ov, V nv, V vec) {
-  vec_t *x = vnum(vec, "Vector.slice: not a Vector");
-  if (!ISINT(ov) || !ISINT(nv)) fpr_cpanic("Vector.slice: bounds not Ints");
+  vec_t *x = vnum(vec, "Vector.Lin.slice: not a Vector");
+  if (!ISINT(ov) || !ISINT(nv)) fpr_cpanic("Vector.Lin.slice: bounds not Ints");
   sw off = UNTAG(ov), n = UNTAG(nv);
-  if (off < 0 || n < 0 || (uw)(off + n) > x->len) fpr_cpanic("Vector.slice: out of range");
+  if (off < 0 || n < 0 || (uw)(off + n) > x->len) fpr_cpanic("Vector.Lin.slice: out of range");
   V c = h_new(V_UNIT);
   for (sw i = 0; i < n; i++) c = h_push(TAG(*(sw *)vl_slot(x->cols[0], (uw)(off + i))), c);
   return mktup2(c, (V)x);
@@ -1002,11 +1002,11 @@ static V h_slice(V ov, V nv, V vec) {
 
 /* burst: dst[off..] := src, contiguously; src consumed */
 static V h_burst(V ov, V sv, V dv) {
-  vec_t *s = vnum(sv, "Vector.burst: not a Vector");
-  vec_t *d = vnum(dv, "Vector.burst: not a Vector");
-  if (!ISINT(ov)) fpr_cpanic("Vector.burst: offset not an Int");
+  vec_t *s = vnum(sv, "Vector.Lin.burst: not a Vector");
+  vec_t *d = vnum(dv, "Vector.Lin.burst: not a Vector");
+  if (!ISINT(ov)) fpr_cpanic("Vector.Lin.burst: offset not an Int");
   sw off = UNTAG(ov);
-  if (off < 0 || (uw)off + s->len > d->len) fpr_cpanic("Vector.burst: out of range");
+  if (off < 0 || (uw)off + s->len > d->len) fpr_cpanic("Vector.Lin.burst: out of range");
   VS_BLOCKS(s, {
     sw *pd = (sw *)d->cols[0]->base + off;
     for (uw i = 0; i < n; i++) pd[i] = p[i];
@@ -1020,18 +1020,18 @@ static V h_burst(V ov, V sv, V dv) {
  * per-lane sign handling, and per-lane block-id tests; these are the
  * remaining shapes for that (vsub.vv, vmseq.vv/.vx, vmax.vv). */
 
-static V h_zipSub(V dv, V sv) { VS_ZIP(dv, sv, "Vector.zipSub", A - B); }
-static V h_zipEq(V dv, V sv)  { VS_ZIP(dv, sv, "Vector.zipEq", A == B); }
-static V h_zipMax(V dv, V sv) { VS_ZIP(dv, sv, "Vector.zipMax", A > B ? A : B); }
+static V h_zipSub(V dv, V sv) { VS_ZIP(dv, sv, "Vector.Lin.zipSub", A - B); }
+static V h_zipEq(V dv, V sv)  { VS_ZIP(dv, sv, "Vector.Lin.zipEq", A == B); }
+static V h_zipMax(V dv, V sv) { VS_ZIP(dv, sv, "Vector.Lin.zipMax", A > B ? A : B); }
 
 static V h_absv(V vec) {
-  vec_t *x = vnum(vec, "Vector.absv: not a Vector");
+  vec_t *x = vnum(vec, "Vector.Lin.absv: not a Vector");
   VS_BLOCKS(x, { for (uw i = 0; i < n; i++) p[i] = p[i] < 0 ? -p[i] : p[i]; });
   return (V)x;
 }
 
 static V h_eqS(V kv, V vec) {
-  vec_t *x = vnum(vec, "Vector.eqS: not a Vector");
+  vec_t *x = vnum(vec, "Vector.Lin.eqS: not a Vector");
   sw k = UNTAG(kv);
   VS_BLOCKS(x, { for (uw i = 0; i < n; i++) p[i] = p[i] == k; });
   return (V)x;
@@ -1039,28 +1039,28 @@ static V h_eqS(V kv, V vec) {
 
 #pragma GCC pop_options
 
-FPR_FN(fpr_g_Vector_x2eiota, h_iota, 1);
-FPR_FN(fpr_g_Vector_x2edup, h_dup, 1);
-FPR_FN(fpr_g_Vector_x2ecopyInto, h_copyInto, 2);
-FPR_FN(fpr_g_Vector_x2eaxpb, h_axpb, 3);
-FPR_FN(fpr_g_Vector_x2eshr, h_sar, 2);
-FPR_FN(fpr_g_Vector_x2eminS, h_minS, 2);
-FPR_FN(fpr_g_Vector_x2emaxS, h_maxS, 2);
-FPR_FN(fpr_g_Vector_x2eges, h_ges, 2);
-FPR_FN(fpr_g_Vector_x2ezipAdd, h_zipAdd, 2);
-FPR_FN(fpr_g_Vector_x2ezipMul, h_zipMul, 2);
-FPR_FN(fpr_g_Vector_x2ezipMin, h_zipMin, 2);
-FPR_FN(fpr_g_Vector_x2ezipLt, h_zipLt, 2);
-FPR_FN(fpr_g_Vector_x2ezipDiv, h_zipDiv, 2);
-FPR_FN(fpr_g_Vector_x2egather, h_gather, 2);
-FPR_FN(fpr_g_Vector_x2eblend, h_blend, 3);
-FPR_FN(fpr_g_Vector_x2eslice, h_slice, 3);
-FPR_FN(fpr_g_Vector_x2eburst, h_burst, 3);
-FPR_FN(fpr_g_Vector_x2ezipSub, h_zipSub, 2);
-FPR_FN(fpr_g_Vector_x2ezipEq, h_zipEq, 2);
-FPR_FN(fpr_g_Vector_x2ezipMax, h_zipMax, 2);
-FPR_FN(fpr_g_Vector_x2eabsv, h_absv, 1);
-FPR_FN(fpr_g_Vector_x2eeqS, h_eqS, 2);
+FPR_FN(fpr_g_Vector_x2eLin_x2eiota, h_iota, 1);
+FPR_FN(fpr_g_Vector_x2eLin_x2edup, h_dup, 1);
+FPR_FN(fpr_g_Vector_x2eLin_x2ecopyInto, h_copyInto, 2);
+FPR_FN(fpr_g_Vector_x2eLin_x2eaxpb, h_axpb, 3);
+FPR_FN(fpr_g_Vector_x2eLin_x2eshr, h_sar, 2);
+FPR_FN(fpr_g_Vector_x2eLin_x2eminS, h_minS, 2);
+FPR_FN(fpr_g_Vector_x2eLin_x2emaxS, h_maxS, 2);
+FPR_FN(fpr_g_Vector_x2eLin_x2eges, h_ges, 2);
+FPR_FN(fpr_g_Vector_x2eLin_x2ezipAdd, h_zipAdd, 2);
+FPR_FN(fpr_g_Vector_x2eLin_x2ezipMul, h_zipMul, 2);
+FPR_FN(fpr_g_Vector_x2eLin_x2ezipMin, h_zipMin, 2);
+FPR_FN(fpr_g_Vector_x2eLin_x2ezipLt, h_zipLt, 2);
+FPR_FN(fpr_g_Vector_x2eLin_x2ezipDiv, h_zipDiv, 2);
+FPR_FN(fpr_g_Vector_x2eLin_x2egather, h_gather, 2);
+FPR_FN(fpr_g_Vector_x2eLin_x2eblend, h_blend, 3);
+FPR_FN(fpr_g_Vector_x2eLin_x2eslice, h_slice, 3);
+FPR_FN(fpr_g_Vector_x2eLin_x2eburst, h_burst, 3);
+FPR_FN(fpr_g_Vector_x2eLin_x2ezipSub, h_zipSub, 2);
+FPR_FN(fpr_g_Vector_x2eLin_x2ezipEq, h_zipEq, 2);
+FPR_FN(fpr_g_Vector_x2eLin_x2ezipMax, h_zipMax, 2);
+FPR_FN(fpr_g_Vector_x2eLin_x2eabsv, h_absv, 1);
+FPR_FN(fpr_g_Vector_x2eLin_x2eeqS, h_eqS, 2);
 
 /* ==== MapLin: the LINEAR hash table (std/map.fpr: Map 1) ====================
  * docs/2026-11-10-MUTMAP.md.  A MapLin is a vec_t with rep VR_MAP and three

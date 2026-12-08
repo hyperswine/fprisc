@@ -307,13 +307,13 @@ receiveTurns rawFloats loopRegions callRegionsOn receiveLoops persistentLoop con
                                           | otherwise = Nothing
                       in M.fromList [(x, t) | (x, _) <- bs, Just t <- [resolve 0 x]]
         flatVector h = case M.lookup h vectorTypes of
-          Just (TAp (TC "Vector") t) -> flatElement t
+          Just (TAp (TC "VectorLin") t) -> flatElement t
           _ -> False
         flatElement t = case t of
           TC c -> c `elem` ["Int","Bool","Unit","I64","Word","F64","F32","I32","String"]
           TAp _ _ -> not (isRow t)
           _ -> False
-        isRow t = case spineT t of (TC c, _) -> c `notElem` ["List","Vector","Result","Option","Map","SortedMap"]; _ -> True
+        isRow t = case spineT t of (TC c, _) -> c `notElem` ["List","VectorLin","Result","Option","Map","SortedMap"]; _ -> True
         spineT = goT [] where goT as (TAp g a) = goT (a:as) g; goT as h = (h,as)
         vectorRead g as = case (g, as) of
           ("$vec.len", [_]) -> Just False
@@ -321,7 +321,7 @@ receiveTurns rawFloats loopRegions callRegionsOn receiveLoops persistentLoop con
           -- a read named for an Int or float element is of a flat column by its type
           (_, [_, _]) | VectorRead.peekElement g /= VectorRead.AnyElement -> Just False
           -- an in-place store into a flat column writes one word (vec.c h_set)
-          (_, [_, _, CVar h]) | g `elem` ["Vector.set","Vector.put"], M.notMember g prog, flatVector h -> Just False
+          (_, [_, _, CVar h]) | g `elem` ["Vector.Lin.set","Vector.Lin.put"], M.notMember g prog, flatVector h -> Just False
           -- a store named for an Int or float element is into a flat column by its type
           (_, [_, _, _]) | Just (_, element) <- VectorRead.storeElement g, element /= VectorRead.AnyElement -> Just False
           -- Where a float is its bits in the word, float arithmetic, comparison

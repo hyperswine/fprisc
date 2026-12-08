@@ -6,7 +6,7 @@ sumAt v i n acc = case i == n of
     True -> (acc, v)
   | False -> sumAt1 v i n acc.
 sumAt1 v i n acc =
-  (x, v) = Vector.at i v;
+  (x, v) = Vector.Lin.at i v;
   sumAt v (i + 1) n (acc + x).
 rounds v k acc = case k == 0 of
     True -> (acc, v)
@@ -15,6 +15,6 @@ rounds1 v k acc =
   (s, v2) = sumAt v 0 1000000 0;
   rounds v2 (k - 1) (acc + s).
 main =
-  (t, v) = rounds (Vector.iota 1000000) 50 0;
-  _ = Vector.free v;
+  (t, v) = rounds (Vector.Lin.iota 1000000) 50 0;
+  _ = Vector.Lin.free v;
   print "vecread 50x1M = {t}".

@@ -30,14 +30,14 @@ expect what got want = case got == want of
 > expect "+ folds"           (List.fold (fn acc w -> acc + w + " ") "" ["a", "b"]) "a b ".
 
 # ---- vectors: + - elementwise, * the dot product, k * v scales ----
-> expect "vec +"             (Vector.toList (Vector.fromList [1, 2, 3] + Vector.fromList [4, 5, 6])) [5, 7, 9].
-> expect "vec -"             (Vector.toList (Vector.fromList [1, 2, 3] - Vector.fromList [1, 1, 1])) [0, 1, 2].
-> expect "vec * vec = dot"   (Vector.fromList [1, 2, 3] * Vector.fromList [4, 5, 6]) 32.
-> expect "dot stays exact"   (Vector.fromList [1, 2] * Vector.fromList [3, 4]) 11.
-> expect "dot on F64"        (F64.str (Vector.fromList [1.5, 2.0] * Vector.fromList [2.0, 2.0])) "7".
-> expect "k * vec"           (Vector.toList (2 * Vector.fromList [3, 4])) [6, 8].
-> expect "k * vec on F64"    (List.map F64.str (Vector.toList (2.0 * Vector.fromList [1.5, 2.0]))) ["3", "4"].
-> expect "vec expression"    (Vector.toList (2 * Vector.fromList [1, 2] + Vector.fromList [10, 10])) [12, 14].
+> expect "vec +"             (Vector.Lin.toList (Vector.Lin.fromList [1, 2, 3] + Vector.Lin.fromList [4, 5, 6])) [5, 7, 9].
+> expect "vec -"             (Vector.Lin.toList (Vector.Lin.fromList [1, 2, 3] - Vector.Lin.fromList [1, 1, 1])) [0, 1, 2].
+> expect "vec * vec = dot"   (Vector.Lin.fromList [1, 2, 3] * Vector.Lin.fromList [4, 5, 6]) 32.
+> expect "dot stays exact"   (Vector.Lin.fromList [1, 2] * Vector.Lin.fromList [3, 4]) 11.
+> expect "dot on F64"        (F64.str (Vector.Lin.fromList [1.5, 2.0] * Vector.Lin.fromList [2.0, 2.0])) "7".
+> expect "k * vec"           (Vector.Lin.toList (2 * Vector.Lin.fromList [3, 4])) [6, 8].
+> expect "k * vec on F64"    (List.map F64.str (Vector.Lin.toList (2.0 * Vector.Lin.fromList [1.5, 2.0]))) ["3", "4"].
+> expect "vec expression"    (Vector.Lin.toList (2 * Vector.Lin.fromList [1, 2] + Vector.Lin.fromList [10, 10])) [12, 14].
 
 # ---- matrices: + - elementwise, * matmul, m * v is matrix times vector ----
 > c = M.fromRows [[1, 2], [3, 4]] * M.fromRows [[5, 6], [7, 8]];
@@ -46,7 +46,7 @@ expect what got want = case got == want of
 > d = M.fromRows [[1, 2], [3, 4]] + M.fromRows [[10, 20], [30, 40]] - M.fromRows [[1, 1], [1, 1]];
   (rows, d2) = M.mapRows (fn r -> r) d; u = M.free d2;
   expect "mat + mat - mat"   rows [[10, 21], [32, 43]].
-> expect "mat * vec"         (Vector.toList (M.fromRows [[1, 2], [3, 4]] * Vector.fromList [1, 1])) [3, 7].
+> expect "mat * vec"         (Vector.Lin.toList (M.fromRows [[1, 2], [3, 4]] * Vector.Lin.fromList [1, 1])) [3, 7].
 
 # ---- your own type: the struct's field names are the operators ----
 Money = Type (Money Int).

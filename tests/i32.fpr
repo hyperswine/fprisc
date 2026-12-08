@@ -65,13 +65,13 @@ run u =
   _ = expect "typed interpolation" ("{max32}/{pointerlike}" == "2147483647/-2147483648");
   _ = expect "first-class str callback" ((List.map I32.str values |> strJoin ",") == "-2147483648,2147483647,-1,0,1");
   _ = expect "generic arithmetic fold" (List.fold sum32 zero values == I32.truncN -1);
-  vector = Vector.fromList [pointerlike,max32,minus1];
-  (total,vector2) = Vector.fold sum32 zero (Vector.map (fn x -> x + one) vector);
-  _ = Vector.free vector2;
+  vector = Vector.Lin.fromList [pointerlike,max32,minus1];
+  (total,vector2) = Vector.Lin.fold sum32 zero (Vector.Lin.map (fn x -> x + one) vector);
+  _ = Vector.Lin.free vector2;
   _ = expect "generic vector callback" (total == one);
-  rows = Vector.fromList [{n=pointerlike,i=1},{n=max32,i=2},{n=minus1,i=3}];
-  (sumRows,rows2) = Vector.fold (fn acc row -> acc + row.n) zero (Vector.map rowBump rows);
-  _ = Vector.free rows2;
+  rows = Vector.Lin.fromList [{n=pointerlike,i=1},{n=max32,i=2},{n=minus1,i=3}];
+  (sumRows,rows2) = Vector.Lin.fold (fn acc row -> acc + row.n) zero (Vector.Lin.map rowBump rows);
+  _ = Vector.Lin.free rows2;
   _ = expect "mixed record vector" (sumRows == I32.truncN 4);
   _ = expect "Result generic render" (str (Ok pointerlike) == "Ok (-2147483648)");
   print "I32 BASE HOLDS".

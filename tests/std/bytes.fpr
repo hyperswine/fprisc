@@ -1,7 +1,7 @@
 # std golden: std/bytes, a byte buffer written in place and packed into a String
 Bytes = use "std/binary".
 
-fill : (n : Int) -> (i : Int | measure (n - i)) -> Vector Int -> Vector Int .
+fill : (n : Int) -> (i : Int | measure (n - i)) -> Vector 1 Int -> Vector 1 Int .
 fill n i b = if i >= n then b else fill n (i + 1) (Bytes.put i (97 + i % 26) b).
 
 main =
@@ -10,7 +10,7 @@ main =
   _ = print "[{e}]";
   _ = Bytes.free b1;
   c0 = Bytes.new 3;
-  (n, c1) = Vector.len c0;
+  (n, c1) = Vector.Lin.len c0;
   _ = print n;
   c2 = Bytes.put 2 67 (Bytes.put 1 66 (Bytes.put 0 65 c1));
   (s, c3) = Bytes.pack 0 3 c2;

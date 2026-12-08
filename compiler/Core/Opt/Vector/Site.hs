@@ -23,7 +23,7 @@ atom (PMk t v fs) = Product t v (not (null fs))
 atom _ = Other
 
 kernelArity :: Name -> Maybe Int
-kernelArity "Vector.mapAs" = Just 3
+kernelArity "Vector.Lin.mapAs" = Just 3
 kernelArity h = (+ 1) . elementCallbackArity <$> elementOperation h
 
 -- Select a full call before descending so fusion can consume nested stages.

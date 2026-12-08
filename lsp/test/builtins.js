@@ -52,14 +52,14 @@ for (const [name, entry] of Object.entries(db)) {
     assert(!/\bt(?:I32|I64|Vector)\b|\bTFn\b|\bTAp\b/.test(v.sig), `${name}: leaked Haskell type syntax`);
   }
 }
-assert.equal(db['Vector.map'].variants.fpr.sig, 'Vector.map : (a -> b) -> (Vector a) -> Vector b');
-assert.equal(db['Vector.zipAdd'].variants.fpr.sig, 'Vector.zipAdd : (Vector Int) -> (Vector Int) -> Vector Int');
+assert.equal(db['Vector.Lin.map'].variants.fpr.sig, 'Vector.Lin.map : (a -> b) -> (Vector 1 a) -> Vector 1 b');
+assert.equal(db['Vector.Lin.zipAdd'].variants.fpr.sig, 'Vector.Lin.zipAdd : (Vector 1 Int) -> (Vector 1 Int) -> Vector 1 Int');
 assert.equal(db['I32.toInt'].sig, 'I32.toInt : I32 -> Result Int String');
 // Sol's strict table replaces legacy rows, and its families are comprehensions
 assert.equal(db['Num.sin'].variants.sol.sig, 'Num.sin : F64 -> F64');
 assert.equal(db['F32.atan2'].variants.sol.sig, 'F32.atan2 : F32 -> F32 -> F32');
 assert.equal(db['Try.parseF64'].variants.sol.sig, 'Try.parseF64 : String -> Result F64 String');
-assert.match(db['Vector.range'].doc, /inclusive/);
+assert.match(db['Vector.Lin.range'].doc, /inclusive/);
 assert.match(db['spawnHeap'].variants.sol.doc, /not enforced/);
 assert.match(db['receiveFromRes'].doc, /died/);
 assert(db.Path && db.WInt && db.GitStatus && db['Int.(==)'], 'prelude types, constructors and operators');

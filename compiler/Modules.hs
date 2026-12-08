@@ -570,6 +570,7 @@ loadProgram preludeTops0 rootPath rootTops0 = do
                         TAlias a t <- muTops mu,
                         Just _ <- [unmarkLinear a]
                     ]
+                      `M.union` M.fromList [(a, t) | TAlias a t <- preludeTops ++ rootTops, Just _ <- [unmarkLinear a]]
                 res = resolveForms linAliases merged
             merged' <- res merged
             unitPairs' <- mapM (\(h, ts) -> (,) h <$> res ts) unitPairs

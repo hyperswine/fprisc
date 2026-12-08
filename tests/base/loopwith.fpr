@@ -14,14 +14,14 @@ cells = 1920.
 
 draw k v i e = case i == e of
     True -> v
-  | False -> draw k (Vector.put i ((i + k) - ((i + k) / 7) * 7) v) (i + 1) e.
+  | False -> draw k (Vector.Lin.put i ((i + k) - ((i + k) / 7) * 7) v) (i + 1) e.
 
 diffc v fo bo i acc = case i == cells of
     True -> (acc, v)
   | False -> diffc1 v fo bo i acc.
 diffc1 v fo bo i acc =
-  (a, v2) = Vector.at (fo + i) v;
-  (b, v3) = Vector.at (bo + i) v2;
+  (a, v2) = Vector.Lin.at (fo + i) v;
+  (b, v3) = Vector.Lin.at (bo + i) v2;
   diffc v3 fo bo (i + 1) (acc + cmp a b).
 cmp a b = case a == b of True -> 0 | False -> 1 .
 
@@ -37,9 +37,9 @@ step last st v =
 
 run last =
   h0 = heapUsed Unit;
-  ((k, fo, t), v) = Sys.loopWith (Vector.axpb 0 0 (Vector.iota (2 * cells))) (0, 0, 0) (fn st v -> step last st v);
+  ((k, fo, t), v) = Sys.loopWith (Vector.Lin.axpb 0 0 (Vector.Lin.iota (2 * cells))) (0, 0, 0) (fn st v -> step last st v);
   grew = heapUsed Unit - h0;
-  _ = Vector.free v;
+  _ = Vector.Lin.free v;
   (grew, k, t).
 
 main =

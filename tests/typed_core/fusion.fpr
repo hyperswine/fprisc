@@ -6,17 +6,17 @@ scale k x = x * k.
 positive x = x > 1.
 sum a x = a + x.
 mark k = _ = print "capture"; k.
-consume v = (s,next) = Vector.fold sum 0 v; _ = Vector.free next; s.
-maps v = first = Vector.map twice v; Vector.map plus first.
-captured v k = offset x = x + k; multiply x = x * k; Vector.map offset (Vector.map multiply v).
-computed v = Vector.map plus (Vector.map (adder (2 + 1)) (Vector.map (scale (4 - 2)) v)).
-filters v = Vector.filter positive (Vector.filter positive v).
+consume v = (s,next) = Vector.Lin.fold sum 0 v; _ = Vector.Lin.free next; s.
+maps v = first = Vector.Lin.map twice v; Vector.Lin.map plus first.
+captured v k = offset x = x + k; multiply x = x * k; Vector.Lin.map offset (Vector.Lin.map multiply v).
+computed v = Vector.Lin.map plus (Vector.Lin.map (adder (2 + 1)) (Vector.Lin.map (scale (4 - 2)) v)).
+filters v = Vector.Lin.filter positive (Vector.Lin.filter positive v).
 main = case Sys.args Unit of
     ["staged"] -> callback = adder (mark 3);
-      result = consume (Vector.map twice (Vector.map callback (Vector.iota 3)));
+      result = consume (Vector.Lin.map twice (Vector.Lin.map callback (Vector.Lin.iota 3)));
       print "staged {result}"
-  | _ -> a = consume (maps (Vector.iota 4));
-      b = consume (captured (Vector.iota 4) 3);
-      c = consume (computed (Vector.iota 4));
-      d = consume (filters (Vector.iota 4));
+  | _ -> a = consume (maps (Vector.Lin.iota 4));
+      b = consume (captured (Vector.Lin.iota 4) 3);
+      c = consume (computed (Vector.Lin.iota 4));
+      d = consume (filters (Vector.Lin.iota 4));
       print "fusion {a} {b} {c} {d}".

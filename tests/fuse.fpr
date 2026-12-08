@@ -19,16 +19,16 @@ shiftDn v = v - 2.
 bump p = {p | x = 2 * p.x + 1, y = p.y - 4}.
 swirl p = {x = p.x + p.y, y = p.x - p.y}.
 
-fillI : (Vector Int) -> (i : Int | measure (lim - i)) -> Int -> (Vector Int) .
+fillI : (Vector 1 Int) -> (i : Int | measure (lim - i)) -> Int -> (Vector 1 Int) .
 fillI v i lim | i > lim = v.
-fillI v i lim = fillI (Vector.push i v) (i + 1) lim.
+fillI v i lim = fillI (Vector.Lin.push i v) (i + 1) lim.
 
-fillP : (Vector P2) -> (i : Int | measure (lim - i)) -> Int -> (Vector P2) .
+fillP : (Vector 1 P2) -> (i : Int | measure (lim - i)) -> Int -> (Vector 1 P2) .
 fillP v i lim | i > lim = v.
-fillP v i lim = fillP (Vector.push {x = i, y = i * 3} v) (i + 1) lim.
+fillP v i lim = fillP (Vector.Lin.push {x = i, y = i * 3} v) (i + 1) lim.
 
-sumI vv = Vector.fold (fn a x -> a + x) 0 vv .
-sumP vv = Vector.fold (fn a p -> a + p.x * 5 + p.y) 0 vv .
+sumI vv = Vector.Lin.fold (fn a x -> a + x) 0 vv .
+sumP vv = Vector.Lin.fold (fn a p -> a + p.x * 5 + p.y) 0 vv .
 
 # scalar reference for the fused scalar pipeline: shiftDn (scaleUp i)
 refI : (i : Int | measure (lim - i)) -> Int -> Int .
@@ -47,40 +47,40 @@ verdict n b = case b of True -> print "ok {n}" | False -> error "FAIL {n}".
 
 main =
   # ---- scalar map . map, nested spelling ----
-  a1 = fillI (Vector.new Unit) 1 4000;
+  a1 = fillI (Vector.Lin.new Unit) 1 4000;
   h0 = heapUsed Unit;
-  a2 = Vector.map shiftDn (Vector.map scaleUp a1);
+  a2 = Vector.Lin.map shiftDn (Vector.Lin.map scaleUp a1);
   h1 = heapUsed Unit;
   (s1, a3) = sumI a2;
-  _ = Vector.free a3;
+  _ = Vector.Lin.free a3;
   u0 = verdict "fused-scalar-nested" (s1 == refI 1 4000);
   u1 = verdict "fused-scalar-inplace" (h1 - h0 < 4096);
 
   # ---- scalar map . map, let-pipeline spelling ----
-  b1 = fillI (Vector.new Unit) 1 4000;
-  b2 = Vector.map scaleUp b1;
-  b3 = Vector.map shiftDn b2;
+  b1 = fillI (Vector.Lin.new Unit) 1 4000;
+  b2 = Vector.Lin.map scaleUp b1;
+  b3 = Vector.Lin.map shiftDn b2;
   (s2, b4) = sumI b3;
-  _ = Vector.free b4;
+  _ = Vector.Lin.free b4;
   u2 = verdict "fused-scalar-pipeline" (s2 == refI 1 4000);
 
   # ---- capture-free record map: the point-8 shape, no axpb spelled ----
-  c1 = fillP (Vector.new Unit) 1 4000;
+  c1 = fillP (Vector.Lin.new Unit) 1 4000;
   h2 = heapUsed Unit;
-  c2 = Vector.map bump c1;
+  c2 = Vector.Lin.map bump c1;
   h3 = heapUsed Unit;
   (s3, c3) = sumP c2;
-  _ = Vector.free c3;
+  _ = Vector.Lin.free c3;
   u3 = verdict "record-map0" (s3 == refP0 1 4000);
   u4 = verdict "record-map0-inplace" (h3 - h2 < 4096);
 
   # ---- record map . map: the composite goes through the SoA dual ----
-  d1 = fillP (Vector.new Unit) 1 4000;
+  d1 = fillP (Vector.Lin.new Unit) 1 4000;
   h4 = heapUsed Unit;
-  d2 = Vector.map swirl (Vector.map bump d1);
+  d2 = Vector.Lin.map swirl (Vector.Lin.map bump d1);
   h5 = heapUsed Unit;
   (s4, d3) = sumP d2;
-  _ = Vector.free d3;
+  _ = Vector.Lin.free d3;
   u5 = verdict "fused-record" (s4 == refP 1 4000);
   u6 = verdict "fused-record-inplace" (h5 - h4 < 4096);
   print "FUSION HOLDS".

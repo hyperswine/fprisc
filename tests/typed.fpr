@@ -27,11 +27,11 @@ main =
   ss = total Str ["a", "b", "c"];
 
   # -- 4. SoA vector --
-  v0 = Vector.fromList [1, 2, 3];
-  v1 = Vector.mapSame (fn x -> x * 10) v0;
+  v0 = Vector.Lin.fromList [1, 2, 3];
+  v1 = Vector.Lin.mapSame (fn x -> x * 10) v0;
   # the fold answers (sum, the vector): the handle is ours to free
-  (sm, v2) = Vector.fold (fn acc x -> acc + x) 0 v1;
-  _ = Vector.free v2;
+  (sm, v2) = Vector.Lin.fold (fn acc x -> acc + x) 0 v1;
+  _ = Vector.Lin.free v2;
 
   _ = print "ops: {a} {b}";
   _ = print "methods: max={m} mod={d} len={n}";

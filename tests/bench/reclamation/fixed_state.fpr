@@ -6,14 +6,14 @@ turn state = (n,xs) = state; (n > 1,(n - 1,advance xs)).
 region n xs = if n == 0 then L.sum xs else
   (_,ys) = Sys.loop (n,xs) turn; L.sum ys.
 update i v = if i == 0 then v else
-  j = i - 1; (x,w) = Vector.get j v; update j (Vector.set j (x + 1) w).
-total i v acc = if i == 0 then _ = Vector.free v; acc else
-  j = i - 1; (x,w) = Vector.get j v; total j w (acc + x).
+  j = i - 1; (x,w) = Vector.Lin.get j v; update j (Vector.Lin.set j (x + 1) w).
+total i v acc = if i == 0 then _ = Vector.Lin.free v; acc else
+  j = i - 1; (x,w) = Vector.Lin.get j v; total j w (acc + x).
 owned n size v = if n == 0 then total size v 0 else owned (n - 1) size (update size v).
 main = case Sys.args Unit of
     [mode, count] -> n = parseInt count;
       if n < 0 then error "negative steps" else
-      if mode == "owned" then print (owned n 2048 (Vector.iota 2048)) else
+      if mode == "owned" then print (owned n 2048 (Vector.Lin.iota 2048)) else
       xs = L.range 0 2047;
       if mode == "plain" then print (plain n xs) else
       if mode == "region" then print (region n xs) else error "unknown mode"

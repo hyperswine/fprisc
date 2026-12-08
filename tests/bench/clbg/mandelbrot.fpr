@@ -15,7 +15,7 @@ shl b k = if k <= 0 then b else shl (b * 2) (k - 1).
 
 # one row's bytes into the buffer, most significant bit first, padded to a whole byte;
 # answers how many bytes the row took
-row : Int -> F64 -> (n : Int) -> (x : Int | measure (n - x)) -> Int -> Int -> Int -> Vector Int -> (Int, Vector Int) .
+row : Int -> F64 -> (n : Int) -> (x : Int | measure (n - x)) -> Int -> Int -> Int -> Vector 1 Int -> (Int, Vector 1 Int) .
 row n2 ci n x bits byte at b = if x >= n then
     (if bits == 0 then (at, b) else (at + 1, Bytes.put at (shl byte (8 - bits)) b))
   else
@@ -23,7 +23,7 @@ row n2 ci n x bits byte at b = if x >= n then
   v = byte * 2 + (if inSet 50 cr ci 0.0 0.0 0.0 0.0 then 1 else 0);
   if bits == 7 then row n2 ci n (x + 1) 0 0 (at + 1) (Bytes.put at v b) else row n2 ci n (x + 1) (bits + 1) v at b.
 
-rows : (n : Int) -> (y : Int | measure (n - y)) -> List String -> Vector Int -> (List String, Vector Int) .
+rows : (n : Int) -> (y : Int | measure (n - y)) -> List String -> Vector 1 Int -> (List String, Vector 1 Int) .
 rows n y acc b = if y >= n then (List.reverse acc, b) else
   ci = 2.0 * F64.ofInt y / F64.ofInt n - 1.0;
   (used, b1) = row n ci n 0 0 0 0 b;

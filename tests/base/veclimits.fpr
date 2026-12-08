@@ -4,69 +4,69 @@ P = {x : F64, y : F64}.
 R = {pos : P, tag : Int}.
 One = {x : F64}.
 R9 = {a:Int,b:Int,c:Int,d:Int,e:Int,f:Int,g:Int,h:Int,i:Int}.
-build x = Vector.push x (Vector.new Unit).
+build x = Vector.Lin.push x (Vector.Lin.new Unit).
 wrap x = build x.
-from xs = Vector.fromList xs.
-convert f v = Vector.map f v.
-copies : a -> Int -> Vector a.
-copies x n | n <= 0 = Vector.new Unit.
-copies x n = Vector.push x (copies x (n - 1)).
+from xs = Vector.Lin.fromList xs.
+convert f v = Vector.Lin.map f v.
+copies : a -> Int -> Vector 1 a.
+copies x n | n <= 0 = Vector.Lin.new Unit.
+copies x n = Vector.Lin.push x (copies x (n - 1)).
 bump r = {r | pos.x = r.pos.x + 1.0}.
 keepR r = r.pos.x > 1.0.
-receiveR : unsafe Int -> Vector R .
+receiveR : unsafe Int -> Vector 1 R .
 receiveR me = receive me.
 step k bias acc x = acc + k * x + bias.
 bstep b acc x = case b of True -> acc + x | False -> acc - x.
 rstep scale bias acc r = acc + scale * (r.a + r.b + r.c + r.d + r.e + r.f + r.g + r.h + r.i) + bias.
 toFloat x = F64.ofInt x.
 main =
-  (a,v) = Vector.at 0 (wrap 2.5);
-  _ = Vector.free v;
-  (b,w) = Vector.at 0 (wrap 7);
-  _ = Vector.free w;
-  (c,u) = Vector.at 0 (wrap "yes");
-  _ = Vector.free u;
-  (d,z) = Vector.at 1 (from [1.25,2.5]);
-  _ = Vector.free z;
-  (e,q) = Vector.at 4 (copies 3.5 5);
-  _ = Vector.free q;
-  (f,t) = Vector.at 0 (convert (fn n -> 4.5) (Vector.iota 2));
-  _ = Vector.free t;
+  (a,v) = Vector.Lin.at 0 (wrap 2.5);
+  _ = Vector.Lin.free v;
+  (b,w) = Vector.Lin.at 0 (wrap 7);
+  _ = Vector.Lin.free w;
+  (c,u) = Vector.Lin.at 0 (wrap "yes");
+  _ = Vector.Lin.free u;
+  (d,z) = Vector.Lin.at 1 (from [1.25,2.5]);
+  _ = Vector.Lin.free z;
+  (e,q) = Vector.Lin.at 4 (copies 3.5 5);
+  _ = Vector.Lin.free q;
+  (f,t) = Vector.Lin.at 0 (convert (fn n -> 4.5) (Vector.Lin.iota 2));
+  _ = Vector.Lin.free t;
   _ = print "generic: {a} {b} {c} {d} {e} {f}";
   me = myself 0;
-  rows = Vector.push {pos={x=1.0,y=2.0},tag=1} (Vector.push {pos={x=3.0,y=4.0},tag=2} (Vector.new Unit));
-  rows2 = Vector.map bump rows;
-  rows3 = Vector.filter keepR rows2;
+  rows = Vector.Lin.push {pos={x=1.0,y=2.0},tag=1} (Vector.Lin.push {pos={x=3.0,y=4.0},tag=2} (Vector.Lin.new Unit));
+  rows2 = Vector.Lin.map bump rows;
+  rows3 = Vector.Lin.filter keepR rows2;
   echo = spawn (fn self -> (who,m) = receive self; send who m);
   _ = send echo (me, rows3);
   back = receiveR me;
-  (r,back2) = Vector.at 0 back;
-  (n,back3) = Vector.len back2;
-  (copy,back4) = Vector.dup back3;
-  _ = Vector.free back4;
+  (r,back2) = Vector.Lin.at 0 back;
+  (n,back3) = Vector.Lin.len back2;
+  (copy,back4) = Vector.Lin.dup back3;
+  _ = Vector.Lin.free back4;
   retained = keep copy;
-  (r2,retained2) = Vector.at 1 retained;
-  _ = Vector.free retained2;
-  one = Vector.push {x=2.5} (Vector.new Unit);
-  (o,one2) = Vector.at 0 one;
-  (fs,one3) = Vector.fold (fn acc p -> acc + p.x) 0.0 one2;
-  _ = Vector.free one3;
+  (r2,retained2) = Vector.Lin.at 1 retained;
+  _ = Vector.Lin.free retained2;
+  one = Vector.Lin.push {x=2.5} (Vector.Lin.new Unit);
+  (o,one2) = Vector.Lin.at 0 one;
+  (fs,one3) = Vector.Lin.fold (fn acc p -> acc + p.x) 0.0 one2;
+  _ = Vector.Lin.free one3;
   _ = print "nested: {n} {r.pos.x} {r.pos.y} {r.tag} second={r2.pos.x} one={o.x} sum={fs}";
-  (s,ints) = Vector.fold (step 2 3) 7 (Vector.iota 10000);
-  (last,ints2) = Vector.at 9999 ints;
-  _ = Vector.free ints2;
-  (s2,small) = Vector.fold (bstep True) 0 (Vector.iota 10);
-  _ = Vector.free small;
-  (s3,empty) = Vector.fold (step 2 3) 9 (Vector.iota 0);
-  _ = Vector.free empty;
+  (s,ints) = Vector.Lin.fold (step 2 3) 7 (Vector.Lin.iota 10000);
+  (last,ints2) = Vector.Lin.at 9999 ints;
+  _ = Vector.Lin.free ints2;
+  (s2,small) = Vector.Lin.fold (bstep True) 0 (Vector.Lin.iota 10);
+  _ = Vector.Lin.free small;
+  (s3,empty) = Vector.Lin.fold (step 2 3) 9 (Vector.Lin.iota 0);
+  _ = Vector.Lin.free empty;
   _ = print "fold: {s} {last} {s2} {s3}";
   row = {a=1,b=2,c=3,d=4,e=5,f=6,g=7,h=8,i=9};
-  rr = Vector.push row (Vector.push row (Vector.new Unit));
-  (rs,rr2) = Vector.fold (rstep 2 3) 7 rr;
-  _ = Vector.free rr2;
+  rr = Vector.Lin.push row (Vector.Lin.push row (Vector.Lin.new Unit));
+  (rs,rr2) = Vector.Lin.fold (rstep 2 3) 7 rr;
+  _ = Vector.Lin.free rr2;
   _ = print "record fold: {rs}";
-  fv = Vector.map toFloat (Vector.iota 10);
-  (v0,fv2) = Vector.at 0 fv;
-  (v9,fv3) = Vector.at 9 fv2;
-  _ = Vector.free fv3;
+  fv = Vector.Lin.map toFloat (Vector.Lin.iota 10);
+  (v0,fv2) = Vector.Lin.at 0 fv;
+  (v9,fv3) = Vector.Lin.at 9 fv2;
+  _ = Vector.Lin.free fv3;
   print "mapAs: {v0} {v9}".

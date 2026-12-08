@@ -14,7 +14,7 @@ data Element=AnyElement | IntElement | FloatElement deriving (Eq,Ord,Show,Enum,B
 reads :: [Read]
 reads=[At,Get,Length]
 sourceName :: Read -> String
-sourceName op=case op of At->"Vector.at";Get->"Vector.get";Length->"Vector.len"
+sourceName op=case op of At->"Vector.Lin.at";Get->"Vector.Lin.get";Length->"Vector.Lin.len"
 fromSourceName :: String -> Maybe Read
 fromSourceName name=lookup name [(sourceName op,op) | op<-reads]
 peekName :: Read -> String
@@ -34,9 +34,9 @@ peekElement name=maybe AnyElement snd (lookup name names)
 -- the element of a vector handle's checked type
 elementOf :: Type -> Element
 elementOf t=case t of
-  TAp (TC "Vector") (TC "Int")->IntElement
-  TAp (TC "Vector") (TC "F64")->FloatElement
-  TAp (TC "Vector") (TC "F32")->FloatElement
+  TAp (TC "VectorLin") (TC "Int")->IntElement
+  TAp (TC "VectorLin") (TC "F64")->FloatElement
+  TAp (TC "VectorLin") (TC "F32")->FloatElement
   _->AnyElement
 indexArity :: Read -> Int
 indexArity Length=0
@@ -48,8 +48,8 @@ peekArities=[(name,indexArity op+1) | (name,(op,_))<-names]++[(name,3) | (name,(
 -- entry as its source name (vec.c h_set, h_put). A store keeps its source
 -- name where the element's type says nothing.
 stores :: [(String,(String,Element))]
-stores=[(name,(name,AnyElement)) | name<-["Vector.set","Vector.put"]]
-  ++[(stem++suffix,(name,element)) | (name,stem)<-[("Vector.set","$vec.set"),("Vector.put","$vec.put")],
+stores=[(name,(name,AnyElement)) | name<-["Vector.Lin.set","Vector.Lin.put"]]
+  ++[(stem++suffix,(name,element)) | (name,stem)<-[("Vector.Lin.set","$vec.set"),("Vector.Lin.put","$vec.put")],
       (suffix,element)<-[(".int",IntElement),(".float",FloatElement)]]
 storeNames :: [String]
 storeNames=map fst stores
