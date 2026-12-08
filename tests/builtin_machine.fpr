@@ -1,4 +1,4 @@
-# RV64 machine-mode primitives. Run with ARC=1 ARC_CHECK=1.
+# RV64 machine-mode primitives: `make bare-metal-builtin-run PROG=tests/builtin_machine.fpr`.
 check b = case b of True -> Unit | False -> error "machine primitive check failed".
 bits =
   top = I64.setBit (I64.truncN 0) 63;
@@ -43,11 +43,13 @@ interrupts =
   _ = check (again == 8);
   _ = CPU.csrWrite 772 sources;
   CPU.irqRestore original.
+# No zero-live-allocations check here: that was ARC_CHECK on the automatic-ARC
+# image, which the ARC amendment removed; the manual ABI keeps the program's
+# own values until their region ends.
 main =
   _ = bits;
   _ = atomics;
   _ = csrs;
   _ = interrupts;
   _ = CPU.instructionFence Unit;
-  _ = check (Mem.liveAllocations Unit == 0);
   print "MACHINE PRIMITIVES HOLD".

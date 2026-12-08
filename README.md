@@ -177,13 +177,15 @@ For the unsafe, scheduler-free RV64 build and memory/bit API, see
 [BareMetal–Builtin](docs/archive/2026-09-18-BAREMETAL-BUILTIN.md). Start with
 `make bare-metal-builtin-run PROG=tests/builtin.fpr`.
 
-Experimental automatic ARC for first-order Builtin programs is available with
-`make bare-metal-builtin-run ARC=1 ARC_CHECK=1 PROG=tests/builtin_arc.fpr`.
-See the [ownership and feature limits](docs/archive/2026-09-18-BAREMETAL-BUILTIN.md#automatic-arc-first-order-milestone).
+Raw-ABI units (`--raw`) are allocation-free and are what `--lib`, `--export` and
+`machineInterrupt` use; `make bare-metal-builtin-run RAW=1 PROG=...` builds a raw
+image on the FP-RISC allocator. The automatic-ARC images (`ARC=1`, `--arc`) were
+removed by the [ARC amendment](docs/2026-11-25-V1-ARC-AMENDMENT.md); only
+`--heap-budget` library units still manage ownership, internally.
 
 The [machine primitive API](docs/archive/2026-09-18-MACHINE-PRIMITIVES.md) adds assembly-backed bit/memory
 operations, CSR access, interrupt masking, atomics and fences. Try
-`make bare-metal-builtin-run ARC=1 ARC_CHECK=1 PROG=tests/builtin_machine.fpr`.
+`make bare-metal-builtin-run PROG=tests/builtin_machine.fpr`.
 
 For a chronological account of the QOS review, repository split, profile design
 and BareMetal implementation, see the [project progress summary](docs/archive/2026-09-18-PROJECT-PROGRESS-SUMMARY.md).
