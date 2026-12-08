@@ -94,9 +94,7 @@ catalogue = M.fromList entries
                ("print", sh [AnyValue] u),
                ("strcat", sh [s, s] s),
                ("String.len", sh [s] t),
-               ("error", sh [s] AnyValue),
-               ("intMax", sh [u] t),
-               ("intMin", sh [u] t)
+               ("error", sh [s] AnyValue)
              ]
       , adapted uniform $
         [("$uniform.boxAggregate",sh [AnyValue,s,KnownValue (DataRep descriptorTid)] tagged),

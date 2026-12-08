@@ -323,7 +323,7 @@ inferERaw ctx e0 = case e0 of
         Nothing -> case M.lookup n (icCons ctx) of
           Just sc -> (,SVar n) <$> instantiate sc
           Nothing -> do
-            reportCode Diag.UnboundName ("unbound name: " ++ n)
+            reportCode Diag.UnboundName ("unbound name: " ++ n ++ maybe "" (\why -> " (" ++ why ++ ")") (lookup n removedBuiltins))
             (,SVar n) <$> freshT
     -- constructor with a ?? field: the VALUE types normally; CALLING it
     -- traps at runtime (eta-wrapped, so earlier args still evaluate)
@@ -1073,3 +1073,10 @@ inferTopsSession session previous capture prof sigs structs tops =
         gos bs (SBindPat p x : rest) fin = coll bs x ++ gos (bs <> S.fromList (patVars p)) rest fin
         gos bs (SUnit x : rest) fin = coll bs x ++ gos bs rest fin
 
+-- D11: builtins removed with no alias.  Their old names stay compile errors
+-- that say what to write instead.
+removedBuiltins :: [(Name, String)]
+removedBuiltins =
+  [ ("intMax", "removed in v1.0: Int is exact and has no maximum; write the bound you mean, e.g. 2 ^ 62 - 1, the old value"),
+    ("intMin", "removed in v1.0: Int is exact and has no minimum; write the bound you mean, e.g. 0 - 2 ^ 62, the old value")
+  ]

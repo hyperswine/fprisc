@@ -239,8 +239,6 @@ const docs = {
   'Try.parseNum': 'Parse a String as an Int; return Err when it is not an integer, a fraction or an exponent included. Try.parseF64 reads a float.',
   'F64.str': 'Render an F64 as text.', 'F32.str': 'Render an F32 as text.',
   'Addr.toI64': 'Return an address as the I64 holding its bits.',
-  intMax: 'Deprecated: 2^62-1, the old small-Int bound, kept for frozen modules. Int is exact and has no maximum.',
-  intMin: 'Deprecated: -2^62, the old small-Int bound, kept for frozen modules. Int is exact and has no minimum.',
   strCompare: 'Compare two Strings in byte order, returning -1, 0 or 1.',
   strFindSpace: 'Given a String, a start and an end, return the index of the first space or byte 9..13 at or after the start and before the end, or the end when there is none. Scanning outside the String traps. std/string uses it.',
   strDigits: 'Read the decimal digits in a byte range (String, start, end) as a NEGATED Int; return 1 at a byte that is not a digit, or 2 when the value passes the old small-Int range. std/string uses it.',
