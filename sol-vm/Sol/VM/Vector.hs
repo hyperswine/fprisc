@@ -6,7 +6,8 @@
 
 module Sol.VM.Vector where
 
-import Control.Monad (forM_, when)
+import Control.Monad (foldM, forM_, when)
+import qualified Data.Array as A
 import Data.IORef
 import Data.Int (Int64)
 import qualified Data.Map.Strict as M
@@ -280,6 +281,28 @@ getEnvDebug = unsafePerformIO (fmap (== Just "1") (lookupEnv "SOL_JIT_DEBUG"))
 vecCallWith :: VecHooks -> Name -> [Value] -> IO Value
 vecCallWith vh name args = case (name, args) of
   ("Vector.Lin.new", [_]) -> newVec
+  -- the persistent Vector: an immutable array; set/push copy, nothing threads
+  ("Vector.fromList", [xs]) -> do
+    let go (VData t 1 [x, rest]) acc | t == listT = go rest (x : acc)
+        go (VData t 0 []) acc | t == listT = pure (reverse acc)
+        go bad _ = vmPanic ("Vector.fromList: not a list: " ++ render bad)
+    ys <- go xs []
+    pure (pvec ys)
+  ("Vector.toList", [VPVec a]) -> pure (foldr (\x acc -> VData listT 1 [x, acc]) (VData listT 0 []) (A.elems a))
+  ("Vector.len", [VPVec a]) -> pure (VInt (fromIntegral (length a)))
+  ("Vector.get", [VInt i, VPVec a]) -> do
+    pvecIndex "Vector.get" i a
+    pure (a A.! fromIntegral i)
+  ("Vector.set", [VInt i, x, VPVec a]) -> do
+    pvecIndex "Vector.set" i a
+    pure (VPVec (a A.// [(fromIntegral i, x)]))
+  ("Vector.push", [x, VPVec a]) -> pure (pvec (A.elems a ++ [x]))
+  ("Vector.map", [f, VPVec a]) -> pvec <$> mapM (vhApply vh f) (A.elems a)
+  ("Vector.fold", [f, z, VPVec a]) -> foldM (\acc x -> vhApply vh f acc >>= \g -> vhApply vh g x) z (A.elems a)
+  ("Vector.filter", [f, VPVec a]) -> do
+    keep <- mapM (\x -> (\b -> (b, x)) <$> vhApply vh f x) (A.elems a)
+    pure (pvec [x | (VData 1 1 [], x) <- keep])
+  ("Vector.Lin.freeze", [VVec r]) -> pvec <$> toListVec r
   -- bulk construction at NATIVE speed: the push-per-element fill loop is
   -- interpreted bytecode and dominates ML-scale pipelines; range + a
   -- JIT/GPU map is the fast spelling of "generate n samples"
@@ -635,3 +658,12 @@ vecSchemeWith vh scheme f macc r = do
               pf <- vhApply vh f acc
               acc' <- vhApply vh pf x
               foldGo acc' (i + 1) lim
+
+-- the persistent Vector's cell
+pvec :: [Value] -> Value
+pvec xs = VPVec (A.listArray (0, length xs - 1) xs)
+
+pvecIndex :: String -> Integer -> A.Array Int Value -> IO ()
+pvecIndex who i a =
+  when (i < 0 || i >= fromIntegral (length a)) $
+    vmPanic (who ++ ": index out of range: " ++ show i ++ " (length " ++ show (length a) ++ ")")

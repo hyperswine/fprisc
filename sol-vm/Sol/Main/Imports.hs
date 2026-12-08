@@ -115,7 +115,7 @@ aliasStructRefs tops
     -- the builtin linear Vector (core/prelude.fpr `VectorLin 1 a`): `Vector 1 a`
     -- names it, and so does plain `Vector a` while it is Vector's only form
     -- (Frontend.LinearForms, D1 (b)).  Types only: `Vector.Lin.push` is a prim.
-    builtinTys = M.fromList [("Vector 1", "VectorLin"), ("Vector", "VectorLin")]
+    builtinTys = M.fromList [("Vector 1", "VectorLin")] -- plain Vector is the persistent one
     tyName n = M.findWithDefault (ren n) n builtinTys
     structNames = S.fromList [n | TStruct n _ _ <- tops]
     defined = S.union structNames (S.fromList (topNames tops))
