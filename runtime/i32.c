@@ -234,7 +234,7 @@ FPR_FN(fpr_g_I32_x2eltU,ltu,2); FPR_FN(fpr_g_I32_x2egtU,gtu,2);
 FPR_FN(fpr_g_I32_x2eleU,leu,2); FPR_FN(fpr_g_I32_x2egeU,geu,2);
 FPR_FN(fpr_g_I32_x2eand,and_,2); FPR_FN(fpr_g_I32_x2eor,or_,2); FPR_FN(fpr_g_I32_x2exor,xor_,2);
 FPR_FN(fpr_g_I32_x2enot,not_,1); FPR_FN(fpr_g_I32_x2eneg,neg,1);
-FPR_FN(fpr_g_I32_x2eshl,shl,2); FPR_FN(fpr_g_I32_x2eshr,shr,2); FPR_FN(fpr_g_I32_x2esar,sar,2);
+FPR_FN(fpr_g_I32_x2eshl,shl,2); FPR_FN(fpr_g_I32_x2eshrU,shr,2); FPR_FN(fpr_g_I32_x2eshr,sar,2);
 FPR_FN(fpr_g_I32_x2erotl,rotl,2); FPR_FN(fpr_g_I32_x2erotr,rotr,2);
 FPR_FN(fpr_g_I32_x2esetBit,setBit,2); FPR_FN(fpr_g_I32_x2eclearBit,clearBit,2);
 FPR_FN(fpr_g_I32_x2etestBit,testBit,2); FPR_FN(fpr_g_I32_x2emask,mask32,2);

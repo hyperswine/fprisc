@@ -40,8 +40,8 @@ run u =
   _ = expect "not" (I32.not zero == minus1 and I32.not min32 == max32);
   _ = expect "neg minimum" (I32.neg min32 == min32 and I32.neg one == minus1);
   _ = expect "shl counts0/31" (I32.shl one 0 == one and I32.shl one 31 == min32);
-  _ = expect "shr counts0/31" (I32.shr minus1 0 == minus1 and I32.shr minus1 31 == one);
-  _ = expect "sar counts0/31" (I32.sar min32 0 == min32 and I32.sar min32 31 == minus1);
+  _ = expect "shr counts0/31" (I32.shrU minus1 0 == minus1 and I32.shrU minus1 31 == one);
+  _ = expect "sar counts0/31" (I32.shr min32 0 == min32 and I32.shr min32 31 == minus1);
   _ = expect "rotl counts0/31" (I32.rotl pattern 0 == pattern and I32.hex (I32.rotl pattern 31) == "91a2b3c");
   _ = expect "rotl counts32/63/-1" (I32.rotl pattern 32 == pattern and I32.rotl pattern 63 == I32.rotl pattern 31 and I32.rotl pattern -1 == I32.rotl pattern 31);
   _ = expect "rotr counts0/31" (I32.rotr pattern 0 == pattern and I32.hex (I32.rotr pattern 31) == "2468acf0");

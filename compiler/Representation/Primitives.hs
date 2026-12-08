@@ -176,8 +176,8 @@ catalogue = M.fromList entries
                      "or",
                      "xor",
                      "shl",
+                     "shrU",
                      "shr",
-                     "sar",
                      "rotl",
                      "rotr",
                      "setBit",
@@ -192,7 +192,7 @@ catalogue = M.fromList entries
           ++ [("I32." ++ x, sh [t] s) | x <- ["str", "strU", "hex"]]
           ++ [("I32.toInt", sh [t] r), ("I32.toIntU", sh [t] r), ("I32.parse", sh [s] r)]
           ++ [("I64." ++ x, sh [w, w] w) | x <- ["+", "-", "*", "/", "mod", "quot", "rem", "divU", "remU", "and", "or", "xor"]]
-          ++ [("I64." ++ x, sh [w, t] w) | x <- ["shl", "shr", "sar", "rotl", "rotr", "setBit", "clearBit"]]
+          ++ [("I64." ++ x, sh [w, t] w) | x <- ["shl", "shrU", "shr", "rotl", "rotr", "setBit", "clearBit"]]
           ++ [("I64." ++ x, sh [w, w] b) | x <- ["<", ">", "<=", ">=", "==", "!=", "ltU", "gtU", "leU", "geU"]]
           ++ [("I64.testBit", sh [w, t] b), ("I64.mask", sh [t, t] w)]
           ++ [("I64." ++ x, sh [w] w) | x <- ["not", "neg"]]

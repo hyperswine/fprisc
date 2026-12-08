@@ -20,7 +20,7 @@ main =
   _ = check (all == I64.mask 64 0);
   _ = check (I64.toInt all == -1);
   high = I64.shl (I64.trunc 1) 63;
-  _ = check (I64.shr high 63 == I64.trunc 1);
+  _ = check (I64.shrU high 63 == I64.trunc 1);
   _ = check (I64.and all high == high);
   _ = check (I64.xor all all == I64.mask 0 64);
   _ = check (all + I64.trunc 1 == I64.trunc 0);
