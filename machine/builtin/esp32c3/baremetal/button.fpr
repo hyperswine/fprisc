@@ -9,9 +9,7 @@ EspIO.writeByte : Int -> Int .
 
 emitStamp stamp i =
   if i == 8 then 0 else
-    p = Addr.add stamp i;
-    byte = Mem.read8 p;
-    _ = Rc.release p;
+    byte = Mem.read8 (Addr.add stamp i);
     rc = EspIO.writeByte byte;
     if rc < 0 then rc else emitStamp stamp (i + 1).
 
@@ -58,7 +56,5 @@ main =
     deadline = Mem.alloc 8;
     result = run stamp deadline;
     _ = Mem.free deadline;
-    _ = Rc.release deadline;
     _ = Mem.free stamp;
-    _ = Rc.release stamp;
     result.

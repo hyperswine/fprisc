@@ -7,11 +7,11 @@ EspFlashLog.next : String -> Int -> Addr -> Int .
 
 mount u = if EspFlashLog.enabled Unit then EspFlashLog.mount u else File.mount u.
 
-rawScan name p sizeByte emit pos = step = EspFlashLog.next name pos p;
+rawScan name p emit pos = step = EspFlashLog.next name pos p;
   if step <= 0 then step else
-    n = Mem.read8 sizeByte;
+    n = Mem.read8 (Addr.add p 64);
     if emit and IO.writeByte n != 1 then -1 else
-    if emit and IO.write p n != n then -1 else rawScan name p sizeByte emit step.
+    if emit and IO.write p n != n then -1 else rawScan name p emit step.
 
 EspRecord.pack : Addr -> Int -> Int .
 EspRecord.unpack : Addr -> Int .
@@ -27,10 +27,7 @@ scan fd p emit = got = File.read fd p 72;
     if emit and IO.write p n != n then -1 else scan fd p emit.
 
 inspect name p emit = if EspFlashLog.enabled Unit then
-  sizeByte = Addr.add p 64;
-  rc = rawScan name p sizeByte emit 0;
-  _ = Rc.release sizeByte;
-  rc
+  rawScan name p emit 0
   else fileInspect name p emit.
 fileInspect name p emit = fd = File.open name;
   if fd == -2 then 0 else
