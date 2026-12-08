@@ -11,7 +11,7 @@
 
 Sd = use "sd".
 S = use "std/string".
-Volume = {card : Sd.Card, wide : Bool, start : Int, total : Int, fat : Int, fatSectors : Int,
+Volume = Shape {card : Sd.Card, wide : Bool, start : Int, total : Int, fat : Int, fatSectors : Int,
   copies : Int, root : Int, rootSectors : Int, data : Int, spc : Int, clusters : Int,
   fsInfo : Int, backupInfo : Int}.
 Location = Type (Existing Int Int Int Int Int | Vacant Int Int).

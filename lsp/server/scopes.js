@@ -20,9 +20,9 @@
 // The input is the `code` view of source-scan.js: comments cut, string text
 // blanked, interpolated code kept. Positions are { line, col }.
 
-const WORDS = new Set(['case', 'of', 'fn', 'use', 'Type', 'Sig', 'Struct', 'Layout', 'Effect', 'Coeffect', 'if', 'then', 'else', 'and', 'or']);
+const WORDS = new Set(['case', 'of', 'fn', 'use', 'Type', 'Sig', 'Struct', 'Layout', 'Effect', 'Coeffect', 'Shape', 'Refine', 'if', 'then', 'else', 'and', 'or']);
 const EFFECT_WORDS = new Set(['perform', 'forward', 'exit', 'handle', 'with', 'managed', 'as', 'in', 'get', 'stage']);
-const FORMERS = new Set(['Type', 'Sig', 'Struct', 'Layout', 'Effect', 'Coeffect']);
+const FORMERS = new Set(['Type', 'Sig', 'Struct', 'Layout', 'Effect', 'Coeffect', 'Shape', 'Refine']);
 const CLASS_WORDS = new Set(['txn', 'deferred', 'observe', 'irreversible', 'compensable']);
 const SPEC_WORDS = new Set(['len', 'max', 'min']);
 const SIG_WORDS = new Set(['unsafe', 'measure', 'effect', 'coeffect', 'pure', 'trusted', 'work', 'alloc', 'live', 'size']);
@@ -414,7 +414,7 @@ function scanScopes(doc) {
     return i;
   }
 
-  // T a b = Type (A a | B { x : Int }).   N = Sig { f : a -> b }.   P = { x : Int }.
+  // T a b = Type (A a | B { x : Int }).   N = Sig { f : a -> b }.   P = Shape { x : Int }.
   function typeDecl(eq, former) {
     for (let j = 1; j < eq; j++) if (LOWER.test(T[j].v)) mark(typeParams, T[j]);
     if (former === 'Struct') {

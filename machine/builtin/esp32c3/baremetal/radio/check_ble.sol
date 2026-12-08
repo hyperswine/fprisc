@@ -30,7 +30,7 @@ observe observer =
 observeOr port observer = case observe observer of Ok t -> (t, port) | Err e -> S.quitFail port e.
 
 # ---- endurance -------------------------------------------------------------------------
-Endurance = { first : Int, last : Int, live : Int, peak : Int, maxGap : Int, discoveries : List Int, span : Int }.
+Endurance = Shape { first : Int, last : Int, live : Int, peak : Int, maxGap : Int, discoveries : List Int, span : Int }.
 enduranceGo : unsafe String -> Int -> Endurance -> Serial -> (Endurance, Serial) .
 enduranceGo observer seconds e port =
   p1 = S.sendText "S" port;

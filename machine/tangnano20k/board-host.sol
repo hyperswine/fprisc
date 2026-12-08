@@ -54,7 +54,7 @@ readFileBytes path = case Stream.openRead path 65536 of
       (case result of Ok parts -> Ok (Bytes.concat (List.rev parts)) | Err why -> Err why).
 
 # ---- options shared by board and qemu ------------------------------------------
-Opts = { image : String, port : String, root : String, isa : String, buildId : String,
+Opts = Shape { image : String, port : String, root : String, isa : String, buildId : String,
          mhz : Int, settle : Int, timeout : Int, memMhz : Int, xlen : Int,
          args : List String, inputs : List String, env : List String }.
 RunOpts = Coeffect Opts.
@@ -237,7 +237,7 @@ respond frame l = List.fold (fn link byte ->
     | Err why -> fail l3 1 "virtual device ACK: {why}") l (Bytes.toList frame).
 
 # serve state: pending text, frames answered, inputs served, successful exits
-Serve = { pending : String, sequence : Int, served : Int, exits : Int }.
+Serve = Shape { pending : String, sequence : Int, served : Int, exits : Int }.
 
 # Serve the guest until the ROM's DONE (board) or end of stream (qemu): 0
 # for a pass, 1 for a failure, 3 for a timeout.
@@ -292,7 +292,7 @@ readLineGo deadline acc l =
 drain : unsafe Int -> Link -> Link .
 drain ms l = (r, l2) = linkRead 65536 ms l; case r of Ok b -> (if Bytes.len b == 0 then l2 else drain ms l2) | Err why -> fail l2 1 why.
 
-Identity = { isa : String, cpu : Int, mem : Int, ram : Int, max : Int, cap : String, id : String, line : String }.
+Identity = Shape { isa : String, cpu : Int, mem : Int, ram : Int, max : Int, cap : String, id : String, line : String }.
 fieldOf words key = case List.filter (fn w -> Str.startsWith "{key}=" w) words of
     w :: _ -> Str.slice w (Str.len key + 1) (Str.len w)
   | [] -> "".

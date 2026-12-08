@@ -1,8 +1,8 @@
 # Record field access must use the captured argument's layout at each map site.
 profile base.
-P = { x : Int, y : Int }.
-A = { px : Int, w : Int }.
-B = { a : Int, px : Int, w : Int }.
+P = Shape { x : Int, y : Int }.
+A = Shape { px : Int, w : Int }.
+B = Shape { a : Int, px : Int, w : Int }.
 shift k p = { x = p.x + k.w, y = p.y + k.px }.
 build n = Vector.Lin.push { x = n, y = n } (Vector.Lin.new Unit).
 left n = Vector.Lin.map (shift { px=13,w=7 }) (build n).

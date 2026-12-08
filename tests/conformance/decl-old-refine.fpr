@@ -1,0 +1,4 @@
+# declaration formers (S2): the `Name = Type (x : T | p)` refinement spelling is refused, with the rewrite printed
+Pos = Type (n : Int | n > 0).
+
+main = print 1.

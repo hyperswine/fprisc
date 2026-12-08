@@ -37,7 +37,7 @@ required name message = case unwrap (Env.get name) of
 inBuild dir argv = status = unwrap (Proc.streamNow (ProcessSpec argv dir [] "" 0));
   if status == 0 then Unit else A.die status "build.sol: {argv ! 0} exited {status}".
 
-Config = { root : String, here : String, build : String, cc : String, radio : String }.
+Config = Shape { root : String, here : String, build : String, cc : String, radio : String }.
 compileWith c source object extra = inBuild c.build (List.concat [
   [c.cc, "-march=rv32imc_zicsr", "-mabi=ilp32", "-Os", "-ffreestanding", "-ffunction-sections",
    "-fdata-sections", "-ffixed-x27", "-msmall-data-limit=0", "-mno-relax",

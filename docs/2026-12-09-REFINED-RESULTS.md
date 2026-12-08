@@ -6,8 +6,8 @@ A5 (decided A10.4): a refined type as a function's result is a postcondition.
 ## What a program can say now
 
 ```fpr
-Pos = Type (n : Int | n > 0).
-Nat = Type (n : Int | n >= 0).
+Pos = Refine (n : Int | n > 0).
+Nat = Refine (n : Int | n >= 0).
 
 succN : Nat -> Pos.
 succN n = n + 1.

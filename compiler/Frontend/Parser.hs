@@ -920,9 +920,11 @@ topDecl =
       resultDecl,
       sigDecl,
       structDecl,
+      oldRefinedDecl,
       try refinedDecl,
       try typeDecl,
-      try shapeAlias,
+      oldShapeDecl,
+      try shapeFormer,
       try useDecl,
       try otherAlias,
       try signature
@@ -1341,14 +1343,15 @@ tyAtom =
       pure (f, t)
 
 
--- `Pos = Type (n : Int | n > 0).`  A refined alias: wherever it is a
--- parameter's type, the parameter takes the base type and the predicate
--- (Precond.expandRefined). The predicate names only its own binder.
+-- `Pos = Refine (n : Int | n > 0).`  A refined alias: as a parameter's type
+-- the parameter takes the base type and the predicate, as a result type it
+-- is a postcondition (Precond.expandRefined). The predicate names only its
+-- own binder. (docs/2026-12-05-DECLARATION-FORMERS-AND-REFINEMENTS.md)
 refinedDecl :: P STop
 refinedDecl = do
   n <- upperName
   eqSign
-  _ <- keyword "Type"
+  _ <- keyword "Refine"
   (v, t, p) <- parens $ do
     v <- lowerName
     _ <- lexeme (char ':' <* notFollowedBy (char ':'))
@@ -1380,10 +1383,11 @@ typeDecl = do
       args <- some tyAtom
       pure [(n, args)]
 
-shapeAlias :: P STop
-shapeAlias = do
-  n <- upperName
-  eqSign
+-- `Point = Shape { x : Int, y : Int }.`  A named record shape. The
+-- lookAhead keeps `S = Shape.` an alias to a user type named Shape.
+shapeFormer :: P STop
+shapeFormer = do
+  n <- try (upperName <* eqSign <* keyword "Shape" <* lookAhead (symbol "{"))
   fs <- braces (fieldDecl `sepBy1` symbol ",")
   dotTerm
   pure (TShape n fs)
@@ -1393,6 +1397,19 @@ shapeAlias = do
       _ <- lexeme (char ':')
       t <- foldr1 TArrT <$> tyApp `sepBy1` symbol "->"
       pure (f, t)
+
+-- The pre-1.0 spellings are refused with the rewrite (S2 of the declaration
+-- formers page): `Pos = Type (n : Int | ...)` and `Point = { ... }`. Only the
+-- prefix backtracks; once it matches, the error stands.
+oldRefinedDecl :: P STop
+oldRefinedDecl = do
+  n <- try (upperName <* eqSign <* keyword "Type" <* lookAhead (symbol "(" *> lowerName *> lexeme (char ':')))
+  fail ("a refinement is declared with Refine: write `" ++ n ++ " = Refine (...)." ++ "` (the `" ++ n ++ " = Type (x : T | p)` form was removed before 1.0)")
+
+oldShapeDecl :: P STop
+oldShapeDecl = do
+  n <- try (upperName <* eqSign <* lookAhead (symbol "{"))
+  fail ("a record shape is declared with Shape: write `" ++ n ++ " = Shape { ... }.` (the bare `" ++ n ++ " = { ... }` form was removed before 1.0)")
 
 otherAlias :: P STop
 otherAlias = do

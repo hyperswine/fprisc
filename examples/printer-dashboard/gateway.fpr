@@ -18,7 +18,7 @@ Camera = use "cameraservice".
 cookieName = "print_room_session".
 bindingName = "print_room_challenge".
 Sys.alive : Int -> Bool .
-Request = {method : String, path : String, target : String, headers : List (String, String), body : String}.
+Request = Shape {method : String, path : String, target : String, headers : List (String, String), body : String}.
 budget ms = case T.forMs ms of Ok b -> b | Err _ -> error "gateway: invalid budget".
 now u = Sys.timeUs Unit / 1000.
 header name request = O.withDefault "" (H.header name request).

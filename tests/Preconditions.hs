@@ -146,7 +146,7 @@ main = do
 
   -- refined aliases
   let alias = unlines
-        [ "Pos = Type (n : Int | n > 0)."
+        [ "Pos = Refine (n : Int | n > 0)."
         , "double : Pos -> Int."
         , "double n = n * 2."
         , "bounded : (n : Pos | n < 100) -> Int."
@@ -160,8 +160,8 @@ main = do
 
   -- refined results: a postcondition, checked at each return (A5)
   let post = unlines
-        [ "Pos = Type (n : Int | n > 0)."
-        , "Nat = Type (n : Int | n >= 0)."
+        [ "Pos = Refine (n : Int | n > 0)."
+        , "Nat = Refine (n : Int | n >= 0)."
         , "one : Int -> Pos."
         , "one x = 1."
         , "clampN : Int -> Nat."
@@ -263,11 +263,11 @@ main = do
   refusedWith "a length cannot be compared with a fixed-width value"
     "f : (xs : List Int) -> (k : I32 | k < len xs) -> I32.\nf xs k = k.\n" "len is an Int"
   refusedWith "a refined alias inside a result type is refused"
-    "Pos = Type (n : Int | n > 0).\nf : Int -> List Pos.\nf x = [x].\n" "inside the result type of f"
+    "Pos = Refine (n : Int | n > 0).\nf : Int -> List Pos.\nf x = [x].\n" "inside the result type of f"
   check "a refined alias as a result is allowed (a postcondition)"
-    (null (errors "Pos = Type (n : Int | n > 0).\nf : Int -> Pos.\nf x = x.\n"))
+    (null (errors "Pos = Refine (n : Int | n > 0).\nf : Int -> Pos.\nf x = x.\n"))
   refusedWith "a refined alias inside a type is refused"
-    "Pos = Type (n : Int | n > 0).\nf : List Pos -> Int.\nf x = 1.\n" "inside a parameter type of f"
+    "Pos = Refine (n : Int | n > 0).\nf : List Pos -> Int.\nf x = 1.\n" "inside a parameter type of f"
   refusedWith "a top-level require is refused"
     "require x = x.\n" "precondition builtin"
   refusedWith "a Vector length is not an atom yet"

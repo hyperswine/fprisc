@@ -9,8 +9,8 @@ Program = use "std/program".
 File = use "std/file".
 Os = use "std/os".
 
-Item = {id : Int, text : String}.
-Items = {items : List Item}.
+Item = Shape {id : Int, text : String}.
+Items = Shape {items : List Item}.
 
 cfgFor dir = {dir = dir, span = 10, key = (fn i -> i.id), codec = @Items.items}.
 

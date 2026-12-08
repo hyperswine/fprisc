@@ -1,5 +1,5 @@
 # Int amendment A5 with v1.0 semantics §7 rule 2: a return the facts prove outside the result type does not compile
-Pos = Type (n : Int | n > 0).
+Pos = Refine (n : Int | n > 0).
 
 f : Int -> Pos.
 f n | n > 5 = n.

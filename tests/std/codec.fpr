@@ -1,8 +1,8 @@
 unsafe base.
-Point = {x : Int, y : Int}.
-Item = {name : String, tags : List String, at : Point, done : Bool}.
+Point = Shape {x : Int, y : Int}.
+Item = Shape {name : String, tags : List String, at : Point, done : Bool}.
 Msg = Type (Bump Int | Add String | Toggle Bool | Move Point (List Int) | Pair (Int, String) | Clear).
-Model = {count : Int, items : List Item, title : String}.
+Model = Shape {count : Int, items : List Item, title : String}.
 codec = @Msg.
 items = @Model.items.
 show w = case w of Ok v -> "Ok {v}" | Err e -> "Err {e}".

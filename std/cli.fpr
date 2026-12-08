@@ -15,8 +15,8 @@ O = use "option".
 R = use "result".
 S = use "string".
 
-Spec = { flags : List String, options : List String }.
-Parsed = { positional : List String, values : List (String, String), flags : List String }.
+Spec = Shape { flags : List String, options : List String }.
+Parsed = Shape { positional : List String, values : List (String, String), flags : List String }.
 
 emptySpec : Spec .
 emptySpec = { flags = Nil, options = Nil }.

@@ -56,14 +56,14 @@ Result = use "std/result".
 sc = 256.
 maxV = 192.
 pulseR2 = 2359296.   # (6 cells)^2, in 1/256 units
-Mote = { x : Int, y : Int, vx : Int, vy : Int }.
+Mote = Shape { x : Int, y : Int, vx : Int, vy : Int }.
 # the swarm, owned: one Vector of records, or the four columns
 Swarm = Type (Records (Vector 1 Mote) | Columns (Vector 1 Int) (Vector 1 Int) (Vector 1 Int) (Vector 1 Int)).
 # what one tick answers (nothing owned in it: it travels in a reply)
-Answer = { bites : Int, pic : List String, stepUs : Int, biteUs : Int, picUs : Int }.
+Answer = Shape { bites : Int, pic : List String, stepUs : Int, biteUs : Int, picUs : Int }.
 # what the keeper is asked: a tick (px py pulse w fieldH), or to free the swarm and end
 Request = Type (Step Int Int Int Int Int | Stop).
-Model = { keeper : Int, mode : Int, n : Int, w : Int, h : Int, px : Int, py : Int,
+Model = Shape { keeper : Int, mode : Int, n : Int, w : Int, h : Int, px : Int, py : Int,
           health : Int, energy : Int, ticks : Int, pulse : Int, frame : List String,
           stepUs : Int, biteUs : Int, picUs : Int, over : Bool }.
 Msg = Type (Tick).
@@ -108,7 +108,7 @@ bite px py n m = if m.x / 256 == px / 256 then (if m.y / 256 == py / 256 then n 
 # ---- captured: the same step with ONE captured record -----------------------------
 # the kernel reads the record's fields as raw scalars alongside the columns;
 # clamp is spelled inline (a call the dualizer cannot inline declines)
-Player = { px : Int, py : Int, pulse : Int, w : Int, h : Int }.
+Player = Shape { px : Int, py : Int, pulse : Int, w : Int, h : Int }.
 stepK : Player -> Mote -> Mote .
 stepK k m =
   dx = k.px - m.x;

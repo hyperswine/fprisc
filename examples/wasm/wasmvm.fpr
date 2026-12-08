@@ -112,16 +112,16 @@ globalInit (Global _ _ v) = v.
 # imports are the function imports in index order; funcs are the defined
 # functions keyed by (funcidx - number of imports); memMin < 0 = no memory,
 # memMax < 0 = no declared maximum; start < 0 = none
-Module = {
+Module = Shape {
   types : List FuncType, imports : List Import, funcs : Map.SortedMap Int Func,
   tableSize : Int, table : Map.SortedMap Int Int, memMin : Int, memMax : Int,
   globals : List Global, datas : List (Int, String), exports : Map.SortedMap String Int,
   start : Int }.
 
 # bytes: address -> byte, absent = 0.  size is in bytes.
-Memory = { bytes : Map.SortedMap Int Int, size : Int, maxPages : Int }.
+Memory = Shape { bytes : Map.SortedMap Int Int, size : Int, maxPages : Int }.
 
-Inst = { mod : Module, mem : Memory, globals : Map.SortedMap Int Val }.
+Inst = Shape { mod : Module, mem : Memory, globals : Map.SortedMap Int Val }.
 
 # A record type cannot be named from another module, so what crosses the
 # module boundary is wrapped: a Program is a module as the parser made it,
@@ -572,9 +572,9 @@ cvt _ _ = convErr.
 # the machine: stk has its top at the head; arity is the result count of the
 #          current function
 
-Label = { arity : Int, stack : List Val, cont : List Instr, br : List Instr }.
-Frame = { arity : Int, code : List Instr, labels : List Label, locals : Map.SortedMap Int Val, stack : List Val }.
-Machine = {
+Label = Shape { arity : Int, stack : List Val, cont : List Instr, br : List Instr }.
+Frame = Shape { arity : Int, code : List Instr, labels : List Label, locals : Map.SortedMap Int Val, stack : List Val }.
+Machine = Shape {
   inst : Inst, code : List Instr, stk : List Val, labels : List Label,
   locals : Map.SortedMap Int Val, arity : Int, frames : List Frame, depth : Int, fuel : Int }.
 

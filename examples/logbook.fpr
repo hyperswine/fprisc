@@ -41,7 +41,7 @@ pageSize = 20.
 
 # ---- the model ----------------------------------------------------------------------------
 
-Entry = {id : Int, at : Int, text : String, tags : List String}.
+Entry = Shape {id : Int, at : Int, text : String, tags : List String}.
 
 # THE LOG LIVES IN A STORE (std/store): shard actors that each cache their part
 # in memory and compact their own file, so no actor holds -- or copies -- the
@@ -50,16 +50,16 @@ Entry = {id : Int, at : Int, text : String, tags : List String}.
 # `rev` move and reads its page again.
 # `editing` is an entry id, 0 for none; `toast` is the session's own ("added #5"
 # is not every tab's news).
-Sess = {sid : Int, q : String, page : Int, editing : Int, toast : String}.
+Sess = Shape {sid : Int, q : String, page : Int, editing : Int, toast : String}.
 
-Model = {nextId : Int, rev : Int, sessions : List Sess}.
+Model = Shape {nextId : Int, rev : Int, sessions : List Sess}.
 
 init = {nextId = 1, rev = 0, sessions = Nil}.
 
 newSess sid = {sid = sid, q = "", page = 0, editing = 0, toast = ""}.
 
 # the codec the store writes an Entry with: any path literal whose field is a List Entry
-Rows = {rows : List Entry}.
+Rows = Shape {rows : List Entry}.
 rowsCodec = @Rows.rows.
 
 # every message.  `Post tags text` and `Change id tags text` take their last two
@@ -77,7 +77,7 @@ Msg = Type (Post String String | Edit Int | Change Int String String | Delete In
 codec = @Msg.
 
 # the browser's own state: the drafts of a new entry, of an edit, and the search box
-Client = {draft : String, tags : String, edit : String, etags : String, q : String}.
+Client = Shape {draft : String, tags : String, edit : String, etags : String, q : String}.
 
 # durable in the kvlog: only the id counter -- the entries are the store's
 fields = Live.field Live.Always @Model.nextId :: Nil.
@@ -152,7 +152,7 @@ matches q e = String.contains q (String.toLower e.text) or List.any (fn t -> Str
 # WHAT A SESSION SEES (Live.serveProjected): its search, its page, its edit, its
 # toast, how many are online -- and `rev`, so a change to the log is a change to
 # every View.  Small and the same size however long the log is.
-View = {q : String, page : Int, editing : Int, toast : String, online : Int, rev : Int}.
+View = Shape {q : String, page : Int, editing : Int, toast : String, online : Int, rev : Int}.
 project : Int -> Model -> View .
 project sid m =
   s = sessOf sid m;
@@ -162,7 +162,7 @@ project sid m =
 # tab's own writer, so fifty tabs read at once): a page of the log, or of its
 # search, and the counts around it.  A page past the end (the log shrank under
 # it) is the last one.
-Page = {rows : List Entry, count : Int, total : Int, pages : Int, page : Int}.
+Page = Shape {rows : List Entry, count : Int, total : Int, pages : Int, page : Int}.
 # a page past the end is clamped to the last one and fetched again: at most
 # two fetches, no recursion
 load store v =
@@ -267,7 +267,7 @@ appOf store = { init = init, update = updateWith store, subs = subs, fields = fi
 
 # Complete, immutable inputs: changing ANY entry field invalidates its card.
 # No session ID, query, clock, permissions or mutable global is read by renderCard.
-CardInput = {entry : Entry, editing : Bool}.
+CardInput = Shape {entry : Entry, editing : Bool}.
 renderCard : CardInput -> G.Node .
 renderCard input = entryCard input.editing input.entry.
 # the page is read ONCE, and both the cached and (when verifying) the fresh

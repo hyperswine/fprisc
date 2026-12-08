@@ -44,7 +44,7 @@ crc32From start bytes = bxor (List.fold crcByte (bxor start erased) (Bytes.toLis
 
 # ---- the ESP32-C3 application image (esptool's ESP32C3FirmwareImage) ---------------------------
 isFlashAddr addr = (1107296256 <= addr and addr < 1115684864) or (1006632960 <= addr and addr < 1015021568).
-Segment = { addr : Int, start : Int, size : Int }.
+Segment = Shape { addr : Int, start : Int, size : Int }.
 segmentsGo : (n : Int | measure n) -> Bytes -> Int -> List Segment -> Result (List Segment, Int) String .
 segmentsGo n data at acc | n <= 0 = Ok (List.rev acc, at).
 segmentsGo n data at acc =
@@ -165,7 +165,7 @@ program port start bytes = path = "{tempDir "fpr-c3-program-"}/program-{hex star
   mustRun (esptool port "no_reset" ["write_flash", "0x{hex start}", path]).
 
 # ---- the run ------------------------------------------------------------------------------------
-Run = { port : String, profile : String, image : String, mac : String, reference : String, observer : String,
+Run = Shape { port : String, profile : String, image : String, mac : String, reference : String, observer : String,
         restarts : Int, ssid : String, address : String, openNetwork : Bool, reconnect : Bool, seconds : Int, bleSeconds : Int }.
 
 checkLayout o baseline revision image expected work =

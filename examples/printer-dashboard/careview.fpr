@@ -8,7 +8,7 @@ El = UI.element.
 Txt = G.Txt.
 Dyn = G.Dyn.
 Att = G.Att.
-Client = {careTab : String, careTitle : String, careDays : String, careNote : String, careFile : String, careProfile : String, careCategory : String, careOutcome : String, carePayload : String}.
+Client = Shape {careTab : String, careTitle : String, careDays : String, careNote : String, careFile : String, careProfile : String, careCategory : String, careOutcome : String, carePayload : String}.
 locals = G.locals @Client {careTab = "tasks", careTitle = "", careDays = "30", careNote = "", careFile = "", careProfile = "", careCategory = "Noise / squeaking", careOutcome = "Failed", carePayload = "\{}"}.
 spaced = [UI.u [G.Display G.Grid, G.Gap (G.Px 12)]].
 actions = [UI.flex, UI.u [G.FlexWrap G.Wrap, G.Gap (G.Px 12)]].

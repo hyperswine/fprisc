@@ -1,6 +1,6 @@
 # Int amendment A5: a refined alias as a result type is a postcondition; each return is proved or checked (blaming the function), and the result is a fact where it is bound
-Pos = Type (n : Int | n > 0).
-Nat = Type (n : Int | n >= 0).
+Pos = Refine (n : Int | n > 0).
+Nat = Refine (n : Int | n >= 0).
 
 clampN : Int -> Nat.
 clampN n | n < 0 = 0.

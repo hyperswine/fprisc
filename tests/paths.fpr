@@ -19,8 +19,8 @@
 
 L = use "../std/lens".
 
-Style = {fg : Int, tag : String}.
-Model = {hp : Int, name : String, ui : Style, ks : List Int}.
+Style = Shape {fg : Int, tag : String}.
+Model = Shape {hp : Int, name : String, ui : Style, ks : List Int}.
 
 joinSegs : unsafe List String -> String -> String .
 joinSegs l acc = case l of

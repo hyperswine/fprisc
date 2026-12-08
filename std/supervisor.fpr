@@ -28,10 +28,10 @@ A = use "actor".
 L = use "list".
 
 Strategy = Type (OneForOne | OneForAll | RestForOne).
-Child = { name : String, run : Int -> Unit, cap : A.Cap }.
+Child = Shape { name : String, run : Int -> Unit, cap : A.Cap }.
 child : Child .
 child = { name = "", run = (fn self -> Unit), cap = A.Dynamic 64 }.
-Spec = { children : List Child, strategy : Strategy, restarts : Int, windowMs : Int }.
+Spec = Shape { children : List Child, strategy : Strategy, restarts : Int, windowMs : Int }.
 spec : Spec .
 spec = { children = Nil, strategy = OneForOne, restarts = 3, windowMs = 5000 }.
 
@@ -56,7 +56,7 @@ reasonOf why = if why == "dead actor" then "returned"
   else why.
 
 # ---- the supervisor ---------------------------------------------------------------
-State = { spec : Spec, live : List (Child, Int), history : List Int }.
+State = Shape { spec : Spec, live : List (Child, Int), history : List Int }.
 
 start : Spec -> Int .
 start sp = A.spawnWith (A.Dynamic 64) (fn self -> run self sp).

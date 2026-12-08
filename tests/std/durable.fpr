@@ -11,8 +11,8 @@ Dir = use "std/file".
 File = use "std/file".
 Ord = use "std/order".
 
-Item = { id : Int, text : String }.
-Model = { count : Int, names : List String, items : List Item, note : String }.
+Item = Shape { id : Int, text : String }.
+Model = Shape { count : Int, names : List String, items : List Item, note : String }.
 init = { count = 0, names = Nil, items = Nil, note = "fresh" }.
 fields = [Live.field Live.Always @Model.count, Live.field Live.Always @Model.names,
           Live.each Live.Always @Model.items (fn it -> "{it.id}") (fn a b -> Ord.int a.id b.id)].

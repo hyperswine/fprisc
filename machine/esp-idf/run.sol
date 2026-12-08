@@ -49,7 +49,7 @@ baseName path = parts = Str.split 47 path; List.last parts.
 stem name = if Str.endsWith ".fpr" name then Str.slice name 0 (Str.len name - 4) else name.
 
 # ---- options -----------------------------------------------------------------
-Opts = { prog : String, port : String, out : String, timeout : Int, inputs : List String,
+Opts = Shape { prog : String, port : String, out : String, timeout : Int, inputs : List String,
          verbose : Bool, consoleOnly : Bool }.
 defaults = { prog = "", port = "", out = "", timeout = 0, inputs = [], verbose = False, consoleOnly = False }.
 seconds flag s =
@@ -179,7 +179,7 @@ leadingDigits codes = case codes of
     c :: rest -> if c >= 48 and c <= 57 then c :: leadingDigits rest else []
   | [] -> [].
 
-Watch = { pending : String, started : Bool, typed : Bool }.
+Watch = Shape { pending : String, started : Bool, typed : Bool }.
 
 typeInputs inputs s = List.fold (fn port line ->
     (r, p2) = Serial.write (bytesOf "{line}\r") port;

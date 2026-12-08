@@ -3,8 +3,8 @@
 # column loop whose per-column bodies are the fused multiply-add (axpb)
 # chains -- no fine-grained Vec prims in sight.  Verified against the
 # same multiply applied scalar-wise through Vector.get.
-Vec4 = {x : Int, y : Int, z : Int, w : Int}.
-Mat4 = {m00 : Int, m01 : Int, m02 : Int, m03 : Int,
+Vec4 = Shape {x : Int, y : Int, z : Int, w : Int}.
+Mat4 = Shape {m00 : Int, m01 : Int, m02 : Int, m03 : Int,
         m10 : Int, m11 : Int, m12 : Int, m13 : Int,
         m20 : Int, m21 : Int, m22 : Int, m23 : Int,
         m30 : Int, m31 : Int, m32 : Int, m33 : Int}.

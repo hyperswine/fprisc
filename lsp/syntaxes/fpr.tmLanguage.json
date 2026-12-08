@@ -107,7 +107,7 @@
       ]
     },
     "typeDecl": {
-      "match": "^([A-Z][A-Za-z0-9_']*)\\s*(1)?\\s*(?:[a-z_][A-Za-z0-9_']*\\s+)*(=)\\s*(Type|Sig|Struct|Layout|Effect|Coeffect)\\b",
+      "match": "^([A-Z][A-Za-z0-9_']*)\\s*(1)?\\s*(?:[a-z_][A-Za-z0-9_']*\\s+)*(=)\\s*(Type|Sig|Struct|Layout|Effect|Coeffect|Shape|Refine)\\b",
       "captures": {
         "1": {
           "name": "entity.name.type.fpr"
@@ -157,7 +157,7 @@
       "name": "keyword.control.fpr"
     },
     "storage": {
-      "match": "\\b(Type|Sig|Struct|Layout|Effect|Coeffect)\\b",
+      "match": "\\b(Type|Sig|Struct|Layout|Effect|Coeffect|Shape|Refine)\\b",
       "name": "storage.type.fpr"
     },
     "constructor": {
