@@ -469,7 +469,7 @@ file suffixes; a clause applies to both unless it says which.
 
 The versioned Sol launcher resolves libraries beside its real runner, independent
 of cwd. Importer-relative modules precede the home and explicit FPR_PATH roots.
-Sol AST pins are per-file FNV drift checks, distinct from the native store's
+Sol AST pins are per-file BLAKE3 (`#b3:`) drift checks, distinct from the native store's
 transitive package identities. New journals live in a private writable state
 root rather than beside source; dead-owner target locks retain absolute recovery
 paths across scripts/cwd. `sol state` inspects retained state; `sol recover`
