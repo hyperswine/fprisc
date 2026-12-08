@@ -146,7 +146,7 @@ main = do
 
   -- refined aliases
   let alias = unlines
-        [ "Pos = Type (n : Int | n > 0)."
+        [ "Pos = Refine (n : Int | n > 0)."
         , "double : Pos -> Int."
         , "double n = n * 2."
         , "bounded : (n : Pos | n < 100) -> Int."
@@ -225,9 +225,9 @@ main = do
   refusedWith "a length cannot be compared with a fixed-width value"
     "f : (xs : List Int) -> (k : I32 | k < len xs) -> I32.\nf xs k = k.\n" "len is an Int"
   refusedWith "a refined alias as a result is refused"
-    "Pos = Type (n : Int | n > 0).\nf : Int -> Pos.\nf x = x.\n" "as the result of f"
+    "Pos = Refine (n : Int | n > 0).\nf : Int -> Pos.\nf x = x.\n" "as the result of f"
   refusedWith "a refined alias inside a type is refused"
-    "Pos = Type (n : Int | n > 0).\nf : List Pos -> Int.\nf x = 1.\n" "inside a parameter type of f"
+    "Pos = Refine (n : Int | n > 0).\nf : List Pos -> Int.\nf x = 1.\n" "inside a parameter type of f"
   refusedWith "a top-level require is refused"
     "require x = x.\n" "precondition builtin"
   refusedWith "a Vector length is not an atom yet"

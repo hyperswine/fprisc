@@ -5,7 +5,7 @@
 H = use "helpers".
 must what ok detail = if ok then Unit else error "sol-preconds: {what}\n{detail}".
 half = "half : (n : Int | n > 0) -> Int .\nhalf n = n / 2.\n".
-pos = "Pos = Type (n : Int | n > 0).\ndbl : Pos -> Int .\ndbl n = n * 2.\n".
+pos = "Pos = Refine (n : Int | n > 0).\ndbl : Pos -> Int .\ndbl n = n * 2.\n".
 sol ctx argv = (root, work) = ctx; unwrap (Proc.runNow (ProcessSpec (List.append ["{root}/fpr","sol"] argv) work [("FPR_HOME",root),("SOL_CACHE_DIR","{work}/cache"),("XDG_CACHE_HOME","{work}/cache")] "" 120000)).
 script ctx text = (root, work) = ctx; _ = unwrap (Proc.runNow (ProcessSpec ["rm","-f","{work}/s.sol"] "" [] "" 5000));
   _ = H.writeFile "{work}/s.sol" (unwrap (Utf8.encode text)); sol ctx ["s.sol"].
