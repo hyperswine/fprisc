@@ -4,8 +4,8 @@ P = { x : Int, y : Int }.
 A = { px : Int, w : Int }.
 B = { a : Int, px : Int, w : Int }.
 shift k p = { x = p.x + k.w, y = p.y + k.px }.
-build n = Vector.push { x = n, y = n } (Vector.new Unit).
-left n = Vector.map (shift { px=13,w=7 }) (build n).
-right n = Vector.map (shift { a=29,px=13,w=7 }) (build n).
-answer v = (vsum,z)=Vector.fold (fn s r -> s + r.x*100 + r.y) 0 v; _=Vector.free z; vsum.
+build n = Vector.Lin.push { x = n, y = n } (Vector.Lin.new Unit).
+left n = Vector.Lin.map (shift { px=13,w=7 }) (build n).
+right n = Vector.Lin.map (shift { a=29,px=13,w=7 }) (build n).
+answer v = (vsum,z)=Vector.Lin.fold (fn s r -> s + r.x*100 + r.y) 0 v; _=Vector.Lin.free z; vsum.
 main = _ = print (answer (left 1)); print (answer (right 1)).

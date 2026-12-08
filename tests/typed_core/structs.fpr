@@ -7,9 +7,9 @@ ProbeTypedId = Sig { pass : t -> t }.
 ProbeTypedInt = Sig { pass : Int -> Int }.
 TypedIdentity = Struct ProbeTypedId { pass = fn x -> x }.
 TypedWide = Struct ProbeTypedId { pass = fn x -> x, spare = fn x -> x }.
-ProbeTypedVector = Sig { build : Int -> Vector Int }.
-genericVector x = Vector.push x (Vector.new Unit).
-TypedVector : {build : Int -> Vector Int}.
+ProbeTypedVector = Sig { build : Int -> Vector 1 Int }.
+genericVector x = Vector.Lin.push x (Vector.Lin.new Unit).
+TypedVector : {build : Int -> Vector 1 Int}.
 TypedVector = Struct ProbeTypedVector { build = genericVector }.
 getVector (s : ProbeTypedVector) n = s.build n.
 generic (s : ProbeTypedId) x = s.pass x.
@@ -22,7 +22,7 @@ poly (s : ProbeTypedNum) n x = (s.seed n,x).
 capture (s : ProbeTypedNum) n = fn x -> v = s.seed n; v + x.
 local (s : ProbeTypedNum) n = loop k = if k == 0 then s.seed n else loop (k - 1); loop 3.
 polyLocal (s : ProbeTypedNum) n = ident x = x; fn u -> (ident (s.seed n),ident True).
-makeVec (s : ProbeTypedNum) n = Vector.push (s.seed n) (Vector.new Unit).
+makeVec (s : ProbeTypedNum) n = Vector.Lin.push (s.seed n) (Vector.Lin.new Unit).
 shape (s : ProbeTypedNum) r = {r | f = (fn x -> s.seed x)}.
 constant (s : ProbeTypedNum) = fn x -> x.
 pick (s : ProbeTypedNum) n = twice s n.
@@ -43,10 +43,10 @@ main =
   cb = constant TypedInts;
   (pl,pt) = (polyLocal TypedInts 6) Unit;
   v = makeVec TypedFloats 2;
-  (vn,v) = Vector.len v;
-  _ = Vector.free v;
+  (vn,v) = Vector.Lin.len v;
+  _ = Vector.Lin.free v;
   w = getVector TypedVector 3;
-  (wx,w) = Vector.at 0 w;
-  (wn,w) = Vector.len w;
-  _ = Vector.free w;
+  (wx,w) = Vector.Lin.at 0 w;
+  (wn,w) = Vector.Lin.len w;
+  _ = Vector.Lin.free w;
   print "typed-structs {twice TypedInts 3} {forward TypedOffset 2} {left TypedInts 3} {pi} {pb} {pj} {pn} {(capture TypedOffset 3) 2} {local TypedInts 9} {twice TypedFloats 3} {forward TypedFloats 4} {fa == fb} {fa == faAgain} {fa 7} {fb 8} {ca == cb} {pick TypedInts 2} {forward dict 5} {generic TypedIdentity 11} {generic TypedIdentity True} {specific TypedIdentity 12} {generic TypedWide 13} {pl} {pt} {vn} {wx} {wn}".

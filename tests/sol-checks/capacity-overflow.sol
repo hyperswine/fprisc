@@ -4,7 +4,7 @@
 # reach 2^61 slots, whose 2^61 * 8 bytes wrapped to 0, and was OOM-killed).
 H = use "helpers".
 mm n = "Map = use \"std/map\".\nmain =\n  m = Map.Lin.withCapacity {n} (Map.Lin.ints Unit);\n  _ = print \"reserved\";\n  m2 = Map.Lin.insert 1 2 m;\n  (v, m3) = Map.Lin.get 1 m2;\n  _ = Map.Lin.free m3;\n  print v.\n".
-vr n = "main =\n  v = Vector.range 0 {n};\n  _ = print \"made\";\n  (k, v2) = Vector.len v;\n  _ = Vector.free v2;\n  print k.\n".
+vr n = "main =\n  v = Vector.Lin.range 0 {n};\n  _ = print \"made\";\n  (k, v2) = Vector.Lin.len v;\n  _ = Vector.Lin.free v2;\n  print k.\n".
 impossible = [("mm-2^60", mm "1152921504606846976", "Map 1: capacity out of range"),
          ("mm-2^61", mm "2305843009213693952", "Map 1: capacity out of range"),
          ("mm-2^62-1", mm "4611686018427387903", "Map 1: capacity out of range"),

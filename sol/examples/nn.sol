@@ -181,12 +181,12 @@ chk name got want tol = case fabs (got - want) < tol of
 
 # ---- nested Vec: works, boxed, and the checker cannot see inside -----------
 nestedProbe u =
-  inner = Vector.fromList [1, 2, 3];
-  outer = Vector.push inner (Vector.new Unit);   # inner CONSUMED into a boxed cell
-  (back, outer2) = Vector.get 0 outer;        # ...and retrieved: same store
-  (s, back2) = Vector.fold (fn a x -> a + x) 0 back;
-  u1 = Vector.free back2;
-  u2 = Vector.free outer2;
+  inner = Vector.Lin.fromList [1, 2, 3];
+  outer = Vector.Lin.push inner (Vector.Lin.new Unit);   # inner CONSUMED into a boxed cell
+  (back, outer2) = Vector.Lin.get 0 outer;        # ...and retrieved: same store
+  (s, back2) = Vector.Lin.fold (fn a x -> a + x) 0 back;
+  u1 = Vector.Lin.free back2;
+  u2 = Vector.Lin.free outer2;
   s.
 
 > n = 128;

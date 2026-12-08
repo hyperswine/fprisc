@@ -14,9 +14,9 @@ mkRow s =
   c = case cls == 0 of True -> 0.0 - 1.0 | False -> 1.0;
   {x1 = c + Rand.gauss4 s1 / 2.0, x2 = c + Rand.gauss4 s2 / 2.0, y = c}.
 
-fill : (Vector _) -> Int -> (k : Int | measure k) -> (Vector _) .
+fill : (Vector 1 _) -> Int -> (k : Int | measure k) -> (Vector 1 _) .
 fill v s k | k <= 0 = v.
-fill v s k = fill (Vector.push (mkRow (Rand.next (s + k * 100003))) v) s (k - 1).
+fill v s k = fill (Vector.Lin.push (mkRow (Rand.next (s + k * 100003))) v) s (k - 1).
 
 score : F64 -> F64 -> F64 -> F64 -> F64 -> F64 .
 score w1 w2 b x1 x2 = w1 * x1 + w2 * x2 + b.
@@ -44,15 +44,15 @@ correct w1 w2 b acc p =
 lam = 0.01. # L2 lambda
 
 epoch n lr w1 w2 b v =
-  (s1, v1) = Vector.fold (hW1 w1 w2 b) 0.0 v;
-  (s2, v2) = Vector.fold (hW2 w1 w2 b) 0.0 v1;
-  (s3, v3) = Vector.fold (hB w1 w2 b) 0.0 v2;
+  (s1, v1) = Vector.Lin.fold (hW1 w1 w2 b) 0.0 v;
+  (s2, v2) = Vector.Lin.fold (hW2 w1 w2 b) 0.0 v1;
+  (s3, v3) = Vector.Lin.fold (hB w1 w2 b) 0.0 v2;
   m = F64.ofInt n;
   w1n = w1 - lr * (s1 / m + lam * w1);
   w2n = w2 - lr * (s2 / m + lam * w2);
   (w1n, w2n, b - lr * (s3 / m), v3).
 
-train : (k : Int | measure k) -> Int -> F64 -> F64 -> F64 -> F64 -> (Vector _) -> (F64, F64, F64, (Vector _)) .
+train : (k : Int | measure k) -> Int -> F64 -> F64 -> F64 -> F64 -> (Vector 1 _) -> (F64, F64, F64, (Vector 1 _)) .
 train k n lr w1 w2 b v | k <= 0 = (w1, w2, b, v).
 train k n lr w1 w2 b v =
   (w1a, w2a, ba, v2) = epoch n lr w1 w2 b v;
@@ -64,15 +64,15 @@ chkAtLeast name got want = case got >= want of
 
 > n = 300;
   lr = 0.6;
-  train_v = fill (Vector.new Unit) 424242 n;
+  train_v = fill (Vector.Lin.new Unit) 424242 n;
   (w1, w2, b, v2) = train 80 n lr 0.0 0.0 0.0 train_v;
   u0 = print "learned w = ({w1}, {w2}), b = {b}";
-  (tr, v3) = Vector.fold (correct w1 w2 b) 0 v2;
+  (tr, v3) = Vector.Lin.fold (correct w1 w2 b) 0 v2;
   u1 = print "train accuracy: {tr * 100 / n}%";
   c1 = chkAtLeast "train accuracy %" (tr * 100 / n) 90;
-  u2 = Vector.free v3;
-  test_v = fill (Vector.new Unit) 987651 150;
-  (te, t2) = Vector.fold (correct w1 w2 b) 0 test_v;
+  u2 = Vector.Lin.free v3;
+  test_v = fill (Vector.Lin.new Unit) 987651 150;
+  (te, t2) = Vector.Lin.fold (correct w1 w2 b) 0 test_v;
   u3 = print "test accuracy: {te * 100 / 150}%";
   c2 = chkAtLeast "test accuracy %" (te * 100 / 150) 90;
-  Vector.free t2.
+  Vector.Lin.free t2.

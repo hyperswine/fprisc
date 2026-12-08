@@ -16,26 +16,26 @@
 #
 # Expected: "linpap: x=5 y=10 z=108"
 
-mk : (n : Int | measure n) -> (Vector Int) -> (Vector Int) .
-mk n v = case n <= 0 of True -> v | False -> mk (n - 1) (Vector.push n v).
+mk : (n : Int | measure n) -> (Vector 1 Int) -> (Vector 1 Int) .
+mk n v = case n <= 0 of True -> v | False -> mk (n - 1) (Vector.Lin.push n v).
 
 # arg order puts the VECTOR first, so partially applying it is exactly
 # the previously-refused shape
-flipGet : (Vector Int) -> Int -> (Int, (Vector Int)) .
-flipGet v i = Vector.get i v.
+flipGet : (Vector 1 Int) -> Int -> (Int, (Vector 1 Int)) .
+flipGet v i = Vector.Lin.get i v.
 
-addAt : Int -> Int -> (Vector Int) -> (Vector Int) .
+addAt : Int -> Int -> (Vector 1 Int) -> (Vector 1 Int) .
 addAt i d v =
-  (old, v2) = Vector.get i v;
-  Vector.set i (old + d) v2.
+  (old, v2) = Vector.Lin.get i v;
+  Vector.Lin.set i (old + d) v2.
 
 main =
-  v = mk 10 (Vector.new Unit);          # [10,9,...,1]
+  v = mk 10 (Vector.Lin.new Unit);          # [10,9,...,1]
   hold = flipGet v;                  # LINEAR PAP: owns v now
   (x, v2) = hold 5;                  # applied exactly once: x = v[5] = 5
   lam = fn d -> addAt 2 d v2;        # lambda CAPTURING the linear v2
   v3 = lam 100;                      # applied exactly once: v[2] += 100
-  (y, v4) = Vector.get 0 v3;
-  (z, v5) = Vector.get 2 v4;
-  _ = Vector.free v5;
+  (y, v4) = Vector.Lin.get 0 v3;
+  (z, v5) = Vector.Lin.get 2 v4;
+  _ = Vector.Lin.free v5;
   "linpap: x={x} y={y} z={z}".

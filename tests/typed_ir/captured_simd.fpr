@@ -8,22 +8,22 @@ wideCap : F64 -> F64 -> F64 -> F64 -> F64 -> F64 -> F64 -> F64 -> F64 .
 wideCap a b c d e f g x = x * a + b - c + d - e + f - g.
 heavyCap : F64 -> F64 -> F64 -> F64 .
 heavyCap a b x = t = x * a + b; u = t * t + t; u * u + u.
-probeHeavy a b v = Vector.map (heavyCap a b) v.
+probeHeavy a b v = Vector.Lin.map (heavyCap a b) v.
 mixedCap : Int -> F64 -> F64 .
 mixedCap c x = x + F64.ofInt c.
 longCap c x = (x + c) - c.
-probeAdd c v = Vector.map (addCap c) v.
-probeSub c v = Vector.map (subCap c) v.
-probeRsub c v = Vector.map (rsubCap c) v.
-probeAffine a b v = Vector.map (affineCap a b) v.
-probeWide a b c d e f g v = Vector.map (wideCap a b c d e f g) v.
-probeMixed c v = Vector.map (mixedCap c) v.
-probeLong c v = Vector.map (longCap c) v.
+probeAdd c v = Vector.Lin.map (addCap c) v.
+probeSub c v = Vector.Lin.map (subCap c) v.
+probeRsub c v = Vector.Lin.map (rsubCap c) v.
+probeAffine a b v = Vector.Lin.map (affineCap a b) v.
+probeWide a b c d e f g v = Vector.Lin.map (wideCap a b c d e f g) v.
+probeMixed c v = Vector.Lin.map (mixedCap c) v.
+probeLong c v = Vector.Lin.map (longCap c) v.
 plus a x = a + x.
 main =
-  v = probeAdd 7 (Vector.iota 1000);
+  v = probeAdd 7 (Vector.Lin.iota 1000);
   w = probeSub 3 v;
   x = probeRsub 5 w;
-  (answer,z) = Vector.fold plus 0 x;
-  _ = Vector.free z;
+  (answer,z) = Vector.Lin.fold plus 0 x;
+  _ = Vector.Lin.free z;
   print answer.

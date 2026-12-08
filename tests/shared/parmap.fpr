@@ -4,13 +4,13 @@ V = use "std/vector".
 Ord = use "std/order".
 main =
   xs = L.parMap (fn x -> 10 - x) (L.range 0 300);
-  v = V.parMap (fn x -> 10 - x) (Vector.fromList (L.range 0 300));
-  _ = if xs == Vector.toList v then Unit else error "parMap mismatch";
+  v = V.parMap (fn x -> 10 - x) (Vector.Lin.fromList (L.range 0 300));
+  _ = if xs == Vector.Lin.toList v then Unit else error "parMap mismatch";
   combine = fn a b -> "{a}{b}";
   marker = fn x -> if x % 100 == 0 then "[{x}]" else "";
   expected = "[0][100][200][300]";
   a = L.parMapReduce marker combine "" (L.range 0 300);
-  b = V.parMapReduce marker combine "" (Vector.fromList (L.range 0 300));
+  b = V.parMapReduce marker combine "" (Vector.Lin.fromList (L.range 0 300));
   _ = if a == expected and b == expected then Unit else error "ordered reduce mismatch";
-  sorted = V.sortWith Ord.int (Vector.fromList [3,1,2]);
-  print "{L.sum xs} {Vector.toList sorted}".
+  sorted = V.sortWith Ord.int (Vector.Lin.fromList [3,1,2]);
+  print "{L.sum xs} {Vector.Lin.toList sorted}".

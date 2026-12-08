@@ -1,31 +1,31 @@
 unsafe base.
-make x = Vector.push x (Vector.new Unit).
+make x = Vector.Lin.push x (Vector.Lin.new Unit).
 wrap x = make x.
-two x y = (Vector.push x (Vector.new Unit),Vector.push y (Vector.new Unit)).
+two x y = (Vector.Lin.push x (Vector.Lin.new Unit),Vector.Lin.push y (Vector.Lin.new Unit)).
 pair x y = (wrap x,wrap y).
-from xs = Vector.fromList xs.
-convert f v = Vector.map f v.
-capture x = fn u -> Vector.push x (Vector.new Unit).
-capturePair seed = build x = Vector.push (seed,x) (Vector.new Unit); (build 1,build True).
-local n = build x = Vector.push x (Vector.new Unit); build n.
-copies x n = if n == 0 then Vector.new Unit else Vector.push x (copies x (n - 1)).
+from xs = Vector.Lin.fromList xs.
+convert f v = Vector.Lin.map f v.
+capture x = fn u -> Vector.Lin.push x (Vector.Lin.new Unit).
+capturePair seed = build x = Vector.Lin.push (seed,x) (Vector.Lin.new Unit); (build 1,build True).
+local n = build x = Vector.Lin.push x (Vector.Lin.new Unit); build n.
+copies x n = if n == 0 then Vector.Lin.new Unit else Vector.Lin.push x (copies x (n - 1)).
 shadow from = from + 1.
 localShadow n = make = 7; make + n.
-explicit u = Vector.newAs "d".
+explicit u = Vector.Lin.newAs "d".
 main =
   (a,b) = two 2.5 8;
-  (x,a) = Vector.at 0 a; (y,b) = Vector.at 0 b;
-  _ = Vector.free a; _ = Vector.free b;
+  (x,a) = Vector.Lin.at 0 a; (y,b) = Vector.Lin.at 0 b;
+  _ = Vector.Lin.free a; _ = Vector.Lin.free b;
   (a,b) = pair 3.5 9;
-  (p,a) = Vector.at 0 a; (q,b) = Vector.at 0 b;
-  _ = Vector.free a; _ = Vector.free b;
-  f = capture 4.5; (z,v) = Vector.at 0 (f Unit); _ = Vector.free v;
+  (p,a) = Vector.Lin.at 0 a; (q,b) = Vector.Lin.at 0 b;
+  _ = Vector.Lin.free a; _ = Vector.Lin.free b;
+  f = capture 4.5; (z,v) = Vector.Lin.at 0 (f Unit); _ = Vector.Lin.free v;
   (va,vb) = capturePair 8.5;
-  ((na,ia),va) = Vector.at 0 va; ((nb,ib),vb) = Vector.at 0 vb;
-  _ = Vector.free va; _ = Vector.free vb;
-  (l,v) = Vector.at 0 (local "ok"); _ = Vector.free v;
-  (c,v) = Vector.at 2 (copies 5.5 3); _ = Vector.free v;
-  (s,v) = Vector.at 0 (from [6.5]); _ = Vector.free v;
-  (m,v) = Vector.at 0 (convert (fn n -> F64.ofInt n) (Vector.iota 2)); _ = Vector.free v;
-  v = Vector.push 7.5 (explicit Unit); (e,v) = Vector.at 0 v; _ = Vector.free v;
+  ((na,ia),va) = Vector.Lin.at 0 va; ((nb,ib),vb) = Vector.Lin.at 0 vb;
+  _ = Vector.Lin.free va; _ = Vector.Lin.free vb;
+  (l,v) = Vector.Lin.at 0 (local "ok"); _ = Vector.Lin.free v;
+  (c,v) = Vector.Lin.at 2 (copies 5.5 3); _ = Vector.Lin.free v;
+  (s,v) = Vector.Lin.at 0 (from [6.5]); _ = Vector.Lin.free v;
+  (m,v) = Vector.Lin.at 0 (convert (fn n -> F64.ofInt n) (Vector.Lin.iota 2)); _ = Vector.Lin.free v;
+  v = Vector.Lin.push 7.5 (explicit Unit); (e,v) = Vector.Lin.at 0 v; _ = Vector.Lin.free v;
   print "typed-layouts {x} {y} {p} {q} {z} {l} {c} {s} {m} {e} {shadow 10} {localShadow 2} {na} {ia} {nb} {ib}".
