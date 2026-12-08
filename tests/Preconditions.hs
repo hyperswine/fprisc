@@ -88,16 +88,16 @@ main = do
         [ "wide : (k : I32 | k >= 0 and k < 100) -> I32."
         , "wide k = k."
         , "guarded : I32 -> I32."
-        , "guarded k = case k >= I32.trunc 0 of True -> (case k < I32.trunc 100 of True -> wide k | False -> k) | False -> k."
+        , "guarded k = case k >= I32.truncN 0 of True -> (case k < I32.truncN 100 of True -> wide k | False -> k) | False -> k."
         , "wrapped : (k : I32 | k >= 0) -> I32."
-        , "wrapped k = case k == I32.trunc 2147483647 of True -> wide (k + I32.trunc 1) | False -> k."
-        , "tooBig k = wide (I32.trunc 200)."
+        , "wrapped k = case k == I32.truncN 2147483647 of True -> wide (k + I32.truncN 1) | False -> k."
+        , "tooBig k = wide (I32.truncN 200)."
         ]
   expect "an I32 guard proves an I32 precondition" [Discharged] (statusOf wide2 "guarded" "wide")
   expect "I32 arithmetic past the range proves nothing" [RuntimeCheck] (statusOf wide2 "wrapped" "wide")
   expect "an I32 constant outside the predicate is refused" [Refuted] (statusOf wide2 "tooBig" "wide")
   check "an I32 predicate's literals are I32 constants"
-    ("I32.trunc" `isInfixOf` show (preTable (tops wide2)))
+    ("I32.truncN" `isInfixOf` show (preTable (tops wide2)))
 
   -- builtin preconditions: a fixed-width shift count is 0 <= k < width,
   -- proved at compile time; no run-time tier, so unproved is refused

@@ -692,7 +692,7 @@ select cfg summary = do
             v <- if small then do t <- fresh; ri R.ShiftRightArithmeticImmediate t b 1; pure t else pure b
             storeAt op a v 0; li d 2)
           -- the low 32 bits of an Int: a bignum takes the adapter
-          ("$arc.I32trunc",[a]) -> yes (guarded (\slow -> do
+          ("$arc.I32truncN",[a]) -> yes (guarded (\slow -> do
             bit <- fresh; ri R.AndImmediate bit a 1; big <- fresh; ri R.XorImmediate big bit 1; branch big slow) (wrap32 a))
           ("$arc.memfence",[_]) -> yes (emit (plain (O.RV R.Fence) [] []) >> li d 2)
           _ -> pure False

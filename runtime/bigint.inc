@@ -489,7 +489,7 @@ static int bi_to_u64_checked(V v, uint64_t *out) {
 
 static uint64_t bi_trunc_u64(V v) {
   if (ISINT(v)) return (uint64_t)(int64_t)UNTAG(v);
-  if (!v || TID(v) != T_BIGINT) fpr_cpanic("I64.trunc: not an Int");
+  if (!v || TID(v) != T_BIGINT) fpr_cpanic("I64.truncN: not an Int");
   const bigint_t *b = (const bigint_t *)v;
   uint64_t lo = b->limbs[0];
   return b->var ? (0ULL - lo) : lo;

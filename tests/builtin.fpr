@@ -16,14 +16,14 @@ stress n = case n == 0 of
 main =
   _ = check (sum 100000 0 == 5000050000);
   _ = stress 10000;
-  all = I64.not (I64.trunc 0);
+  all = I64.not (I64.truncN 0);
   _ = check (all == I64.mask 64 0);
   _ = check (I64.toInt all == -1);
-  high = I64.shl (I64.trunc 1) 63;
-  _ = check (I64.shrU high 63 == I64.trunc 1);
+  high = I64.shl (I64.truncN 1) 63;
+  _ = check (I64.shrU high 63 == I64.truncN 1);
   _ = check (I64.and all high == high);
   _ = check (I64.xor all all == I64.mask 0 64);
-  _ = check (all + I64.trunc 1 == I64.trunc 0);
+  _ = check (all + I64.truncN 1 == I64.truncN 0);
   _ = check (Addr.toI64 (Addr.ofI64 all) == all);
   p = Mem.alloc 16;
   _ = Mem.write8 p 171;
@@ -35,7 +35,7 @@ main =
   _ = check (Mem.read8 q == 171);
   _ = check (Mem.read16 (Addr.add q 2) == 48879);
   _ = check (Mem.read64 (Addr.add q 8) == all);
-  _ = Mem.write32 q (I32.not (I32.trunc 0));
+  _ = Mem.write32 q (I32.not (I32.truncN 0));
   _ = check (Mem.read32 q == I32.mask 32 0);
   _ = Mem.fence Unit;
   z = Mem.realloc q 0;

@@ -19,7 +19,7 @@ refuses root work env name body why =
 exports = ["signed","unsigned","register","store","truncated","add","sub","mul","andBits","orBits","xorBits","notBits","negate",
   "eq","ne","lt","gt","le","ge","ltU","gtU","leU","geU","shl","shr","sar","testBit"].
 # what the unit may still call: everything else is selected in place
-outOfLine = ["I32trunc","I32mul","I32shl","I32shrU","I32shr","I32testBit","memread32","memwrite32"].
+outOfLine = ["I32truncN","I32mul","I32shl","I32shrU","I32shr","I32testBit","memread32","memwrite32"].
 called line = case Str.split 32 (Str.trim (Str.replace "\t" " " line)) of
   "call" :: rest -> (case List.rev rest of sym :: _ -> [sym] | [] -> [])
 | "tail" :: rest -> (case List.rev rest of sym :: _ -> [sym] | [] -> [])
@@ -47,8 +47,8 @@ check u = root = H.root Unit; work = tempDir "fpr-bare-metal";
   adapters = List.filter (fn s -> Str.contains "x24arc" s) (List.concat (List.map called (Str.lines (readPath raw))));
   extra = List.filter (fn s -> not (List.any (fn n -> Str.endsWith ("x2e" + n) s) outOfLine)) adapters;
   _ = (if adapters != [] and extra == [] then Unit else error "raw I32 unit: adapter calls {extra} are not inline (of {adapters})");
-  _ = refuses root work env "toIntU" "f : I64 -> Int .\nf x = case I32.toIntU (I32.ofI64 x) of Ok n -> n | Err _ -> 0.\n" "I32.toIntU";
-  _ = refuses root work env "toF64" "f : I64 -> F64 .\nf x = I32.toF64 (I32.ofI64 x).\n" "F32/F64";
+  _ = refuses root work env "toIntU" "f : I64 -> Int .\nf x = case I32.toIntU (I32.truncNI64 x) of Ok n -> n | Err _ -> 0.\n" "I32.toIntU";
+  _ = refuses root work env "toF64" "f : I64 -> F64 .\nf x = I32.toF64 (I32.truncNI64 x).\n" "F32/F64";
   make target prog tag more = H.call (["make","-C",root,target,"FPRC={root}/fpr","SOL={sol}","HARTS=2","PROG={prog}","BUILD={work}/{tag}","IMAGE={work}/{tag}.elf"] + more) env 600000;
   hello = ok "make bare-metal-run" (make "bare-metal-run" "tests/baremetal/hello.fpr" "hello" []);
   _ = (if Str.contains "BARE METAL BOOTS" hello then Unit else error "the image did not print its line:\n{hello}");

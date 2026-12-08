@@ -89,7 +89,7 @@ main = do
         , "countUp x = if x >= 0 then 0 else 1 + countUp (x + 1)."
         , "main ="
         , "  x = 5; fx = 2.5; f32x = 1.5f;"
-        , "  i32x = I32.trunc 7; i64x = I64.trunc 9;"
+        , "  i32x = I32.truncN 7; i64x = I64.truncN 9;"
         , "  a = -x + -(x + 1) + --x;"
         , "  b = -fx; c = -f32x; d = -i32x; e = -i64x;"
         , "  V2 vx vy = -(V2 4 (-6));"

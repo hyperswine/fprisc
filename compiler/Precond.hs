@@ -75,7 +75,7 @@ preTable tops =
 -- The numeric domain of each parameter of each signature. `Int` is exact,
 -- so offset reasoning over its arithmetic is sound. `I32` and `I64` wrap:
 -- their arithmetic is evaluated only while every step stays in range, and
--- their predicate literals are constants of the width (`I32.trunc 0`).
+-- their predicate literals are constants of the width (`I32.truncN 0`).
 data NumDom = DInt | DWidth Name Integer Integer | DOther deriving (Eq, Show)
 
 -- Whole-program facts the pass needs beside the precondition table, built
@@ -190,7 +190,7 @@ domOf = \case
 widths :: [(Name, (Integer, Integer))]
 widths = [("I32", (-(2 ^ (31 :: Int)), 2 ^ (31 :: Int) - 1)), ("I64", (-(2 ^ (63 :: Int)), 2 ^ (63 :: Int) - 1))]
 
--- `I32.trunc k` with k in range is the constant k (literals are Int, so a
+-- `I32.truncN k` with k in range is the constant k (literals are Int, so a
 -- fixed-width constant is written this way in code and in predicates)
 truncConst :: SExpr -> Maybe Integer
 truncConst = \case

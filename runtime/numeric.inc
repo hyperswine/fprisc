@@ -898,7 +898,7 @@ FPR_FN(fpr_g_I64_x2ectz, i64_ctz, 1);
 FPR_FN(fpr_g_I64_x2epopcnt, i64_popcnt, 1);
 FPR_FN(fpr_g_I64_x2eofInt, i64_ofInt, 1);
 FPR_FN(fpr_g_I64_x2eofIntU, i64_ofIntU, 1);
-FPR_FN(fpr_g_I64_x2etrunc, i64_trunc, 1);
+FPR_FN(fpr_g_I64_x2etruncN, i64_trunc, 1);
 FPR_FN(fpr_g_I64_x2etoField, i64_toField, 1);
 FPR_FN(fpr_g_I64_x2eofField, i64_ofField, 1);
 FPR_FN(fpr_g_I64_x2etoInt, i64_toInt, 1);
@@ -954,7 +954,7 @@ static V i32_ofF32Bits(V a) {
   return fpr_i32_pack(c.u);
 }
 static V i32_toF32Bits(V a) { return fpr_f32_from_bits32(fpr_i32_bits(a)); }
-FPR_FN(fpr_g_I32_x2eofI64,i32_ofI64,1);
+FPR_FN(fpr_g_I32_x2etruncNI64,i32_ofI64,1);
 FPR_FN(fpr_g_I32_x2etoI64,i32_toI64,1); FPR_FN(fpr_g_I32_x2etoI64U,i32_toI64U,1);
 FPR_FN(fpr_g_I32_x2etoF64,i32_toF64,1); FPR_FN(fpr_g_I32_x2etoF64U,i32_toF64U,1);
 FPR_FN(fpr_g_I32_x2etoF32,i32_toF32,1); FPR_FN(fpr_g_I32_x2etoF32U,i32_toF32U,1);
