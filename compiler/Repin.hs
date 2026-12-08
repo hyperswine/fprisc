@@ -11,9 +11,9 @@
 --   * rewrites .fpr/versions.db;
 --   * removes the migrated 16-hex blobs from the local store.
 --
--- An old pin is located the way the old loader found it: the scratch file
--- the spec names, when its old hash matches, else the store blob of that
--- name (this tree's, then the toolchain home's).  The old hash of a file is
+-- An old pin is located as the store blob of that name in this tree, else
+-- the scratch file the spec names when its old hash matches, else the blob
+-- in the toolchain home's store.  The old hash of a file is
 -- recomputed exactly as before 1.0 (Modules.legacyHashAST over the
 -- pin-normalized AST), so a pin is only ever mapped to the module it named.
 -- The new hash is the one `fpr` computes when it loads the re-pinned module.
@@ -182,9 +182,11 @@ migrate st old hint = do
       let localBlob = storeDir </> (old ++ ".fpr")
       local <- doesFileExist localBlob
       home <- if local then pure Nothing else underHome localBlob
+      -- this tree's blob first: it is the committed copy (the same tree
+      -- as a matching scratch file), and it must move to its b3 name
       case (scratch, local, home) of
-        (Just p, _, _) -> fromScratch p
         (_, True, _) -> fromBlob localBlob True
+        (Just p, _, _) -> fromScratch p
         (_, _, Just hp) -> fromBlob hp False
         _ ->
           fail
