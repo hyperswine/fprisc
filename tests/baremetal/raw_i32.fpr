@@ -51,11 +51,11 @@ leU : I64 -> I64 -> Bool .
 leU x y = a = I32.ofI64 x; b = I32.ofI64 y; I32.leU a b.
 geU : I64 -> I64 -> Bool .
 geU x y = a = I32.ofI64 x; b = I32.ofI64 y; I32.geU a b.
-shl : I64 -> Int -> I64 .
+shl : I64 -> (k : Int | 0 <= k and k < 32) -> I64 .
 shl x k = I32.toI64 (I32.shl (I32.ofI64 x) k).
-shr : I64 -> Int -> I64 .
+shr : I64 -> (k : Int | 0 <= k and k < 32) -> I64 .
 shr x k = I32.toI64 (I32.shr (I32.ofI64 x) k).
-sar : I64 -> Int -> I64 .
+sar : I64 -> (k : Int | 0 <= k and k < 32) -> I64 .
 sar x k = I32.toI64 (I32.sar (I32.ofI64 x) k).
 testBit : I64 -> Int -> Bool .
 testBit x k = I32.testBit (I32.ofI64 x) k.
