@@ -1,0 +1,1 @@
+use a constructor field instead, e.g. `Account = Type (Account String Pos)`
