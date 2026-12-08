@@ -1075,7 +1075,7 @@
    },
    "sol": {
     "sig": "! : (List a) -> Int -> a",
-    "doc": "list indexing; vectors use the ownership-threading Vector.Lin.get",
+    "doc": "list indexing; vectors use the ownership-threading Vector.get",
     "section": "Sol builtins (sol-vm/Sol/Infer.hs)"
    }
   }
@@ -1338,17 +1338,17 @@
  "Vector.Lin.pack": {
   "sig": "Vector.Lin.pack : Int -> Int -> (Vector 1 Int) -> (String, Vector 1 Int)",
   "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)",
-  "doc": "- `std/bytes.fpr`: no unsafe helpers; non-recursive byte buffer wrapper over `Vector.Lin.set` and `Vector.Lin.pack`.\n- `std/fixedmap.fpr`: no unsafe helpers; non-recursive linear wrapper over `fixedmap*` primitives.\n- `std/map.fpr`: no unsafe helpers; every recursive helper (`insertAllGo`, `getGo`, `bucketGet`, `bucketPut`, `bucketDrop`, `pair`, `insGo`, `altGo`, `foldGo`, `foldBucket`, `rev`, `mapGo`, `mapBucket`) carries a verified termination `measure`. …",
+  "doc": "Pack n integer lanes starting at a zero-based offset into the bytes of one String (`pack from n v`); every packed lane must be a byte. Return the String and the successor vector. Preserve linear ownership using the returned vector(s); inputs are consumed as shown by the signature.",
   "profile": "both",
   "variants": {
    "fpr": {
     "sig": "Vector.Lin.pack : Int -> Int -> (Vector 1 Int) -> (String, Vector 1 Int)",
-    "doc": "- `std/bytes.fpr`: no unsafe helpers; non-recursive byte buffer wrapper over `Vector.Lin.set` and `Vector.Lin.pack`.\n- `std/fixedmap.fpr`: no unsafe helpers; non-recursive linear wrapper over `fixedmap*` primitives.\n- `std/map.fpr`: no unsafe helpers; every recursive helper (`insertAllGo`, `getGo`, `bucketGet`, `bucketPut`, `bucketDrop`, `pair`, `insGo`, `altGo`, `foldGo`, `foldBucket`, `rev`, `mapGo`, `mapBucket`) carries a verified termination `measure`. …",
+    "doc": "Pack n integer lanes starting at a zero-based offset into the bytes of one String (`pack from n v`); every packed lane must be a byte. Return the String and the successor vector. Preserve linear ownership using the returned vector(s); inputs are consumed as shown by the signature.",
     "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)"
    },
    "sol": {
     "sig": "Vector.Lin.pack : Int -> Int -> Vector 1 Int -> (String, Vector 1 Int)",
-    "doc": "- `std/bytes.fpr`: no unsafe helpers; non-recursive byte buffer wrapper over `Vector.Lin.set` and `Vector.Lin.pack`.\n- `std/fixedmap.fpr`: no unsafe helpers; non-recursive linear wrapper over `fixedmap*` primitives.\n- `std/map.fpr`: no unsafe helpers; every recursive helper (`insertAllGo`, `getGo`, `bucketGet`, `bucketPut`, `bucketDrop`, `pair`, `insGo`, `altGo`, `foldGo`, `foldBucket`, `rev`, `mapGo`, `mapBucket`) carries a verified termination `measure`. …",
+    "doc": "Pack n integer lanes starting at a zero-based offset into the bytes of one String (`pack from n v`); every packed lane must be a byte. Return the String and the successor vector. Preserve linear ownership using the returned vector(s); inputs are consumed as shown by the signature.",
     "section": "Sol prelude (sol-vm/Sol/Preamble.hs)"
    }
   }
@@ -1490,17 +1490,17 @@
  "sortVecWith": {
   "sig": "sortVecWith : (a -> a -> b) -> (Vector 1 a) -> Vector 1 a",
   "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)",
-  "doc": "Vector.Lin.sortWith's engine (std/vector): a stable in-place sort of a Vector by the comparator (an Ordering); call Vector.Lin.sortWith instead.",
+  "doc": "Vector.sortWith's engine (std/vector): a stable in-place sort of a Vector by the comparator (an Ordering); call Vector.sortWith instead.",
   "profile": "both",
   "variants": {
    "fpr": {
     "sig": "sortVecWith : (a -> a -> b) -> (Vector 1 a) -> Vector 1 a",
-    "doc": "Vector.Lin.sortWith's engine (std/vector): a stable in-place sort of a Vector by the comparator (an Ordering); call Vector.Lin.sortWith instead.",
+    "doc": "Vector.sortWith's engine (std/vector): a stable in-place sort of a Vector by the comparator (an Ordering); call Vector.sortWith instead.",
     "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)"
    },
    "sol": {
     "sig": "sortVecWith cmp v",
-    "doc": "Vector.Lin.sortWith's engine (std/vector): a stable in-place sort of a Vector by the comparator (an Ordering); call Vector.Lin.sortWith instead.",
+    "doc": "Vector.sortWith's engine (std/vector): a stable in-place sort of a Vector by the comparator (an Ordering); call Vector.sortWith instead.",
     "section": "Sol prelude (sol-vm/Sol/Preamble.hs)"
    }
   }
@@ -1568,270 +1568,270 @@
   }
  },
  "mapLinStrings": {
-  "sig": "mapLinStrings : Int -> MapLin String a",
+  "sig": "mapLinStrings : Int -> Map 1 String a",
   "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)",
   "doc": "std/map's Map 1 engine: a new String-keyed MapLin with room for n entries; call Map.Lin.strings / Map.Lin.withCapacity instead.",
   "profile": "both",
   "variants": {
    "fpr": {
-    "sig": "mapLinStrings : Int -> MapLin String a",
+    "sig": "mapLinStrings : Int -> Map 1 String a",
     "doc": "std/map's Map 1 engine: a new String-keyed MapLin with room for n entries; call Map.Lin.strings / Map.Lin.withCapacity instead.",
     "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)"
    },
    "sol": {
-    "sig": "mapLinStrings : Int -> MapLin String a",
+    "sig": "mapLinStrings : Int -> Map 1 String a",
     "doc": "std/map's Map 1 engine: a new String-keyed MapLin with room for n entries; call Map.Lin.strings / Map.Lin.withCapacity instead.",
     "section": "Sol builtins (sol-vm/Sol/Infer.hs)"
    }
   }
  },
  "mapLinInts": {
-  "sig": "mapLinInts : Int -> MapLin Int a",
+  "sig": "mapLinInts : Int -> Map 1 Int a",
   "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)",
   "doc": "std/map's Map 1 engine: a new Int-keyed MapLin with room for n entries; call Map.Lin.ints / Map.Lin.withCapacity instead.",
   "profile": "both",
   "variants": {
    "fpr": {
-    "sig": "mapLinInts : Int -> MapLin Int a",
+    "sig": "mapLinInts : Int -> Map 1 Int a",
     "doc": "std/map's Map 1 engine: a new Int-keyed MapLin with room for n entries; call Map.Lin.ints / Map.Lin.withCapacity instead.",
     "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)"
    },
    "sol": {
-    "sig": "mapLinInts : Int -> MapLin Int a",
+    "sig": "mapLinInts : Int -> Map 1 Int a",
     "doc": "std/map's Map 1 engine: a new Int-keyed MapLin with room for n entries; call Map.Lin.ints / Map.Lin.withCapacity instead.",
     "section": "Sol builtins (sol-vm/Sol/Infer.hs)"
    }
   }
  },
  "mapLinReserve": {
-  "sig": "mapLinReserve : Int -> (MapLin a b) -> MapLin a b",
+  "sig": "mapLinReserve : Int -> (Map 1 a b) -> Map 1 a b",
   "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)",
   "doc": "std/map's Map 1 engine: grow a MapLin now so n entries fit with no growth; call Map.Lin.withCapacity instead.",
   "profile": "both",
   "variants": {
    "fpr": {
-    "sig": "mapLinReserve : Int -> (MapLin a b) -> MapLin a b",
+    "sig": "mapLinReserve : Int -> (Map 1 a b) -> Map 1 a b",
     "doc": "std/map's Map 1 engine: grow a MapLin now so n entries fit with no growth; call Map.Lin.withCapacity instead.",
     "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)"
    },
    "sol": {
-    "sig": "mapLinReserve : Int -> (MapLin a b) -> MapLin a b",
+    "sig": "mapLinReserve : Int -> (Map 1 a b) -> Map 1 a b",
     "doc": "std/map's Map 1 engine: grow a MapLin now so n entries fit with no growth; call Map.Lin.withCapacity instead.",
     "section": "Sol builtins (sol-vm/Sol/Infer.hs)"
    }
   }
  },
  "mapLinInsert": {
-  "sig": "mapLinInsert : a -> b -> (MapLin a b) -> MapLin a b",
+  "sig": "mapLinInsert : a -> b -> (Map 1 a b) -> Map 1 a b",
   "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)",
   "doc": "std/map's Map 1 engine: insert or replace a key in place; call Map.Lin.insert instead.",
   "profile": "both",
   "variants": {
    "fpr": {
-    "sig": "mapLinInsert : a -> b -> (MapLin a b) -> MapLin a b",
+    "sig": "mapLinInsert : a -> b -> (Map 1 a b) -> Map 1 a b",
     "doc": "std/map's Map 1 engine: insert or replace a key in place; call Map.Lin.insert instead.",
     "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)"
    },
    "sol": {
-    "sig": "mapLinInsert : a -> b -> (MapLin a b) -> MapLin a b",
+    "sig": "mapLinInsert : a -> b -> (Map 1 a b) -> Map 1 a b",
     "doc": "std/map's Map 1 engine: insert or replace a key in place; call Map.Lin.insert instead.",
     "section": "Sol builtins (sol-vm/Sol/Infer.hs)"
    }
   }
  },
  "mapLinInsertWith": {
-  "sig": "mapLinInsertWith : (b -> b -> b) -> a -> b -> (MapLin a b) -> MapLin a b",
+  "sig": "mapLinInsertWith : (b -> b -> b) -> a -> b -> (Map 1 a b) -> Map 1 a b",
   "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)",
   "doc": "std/map's Map 1 engine: insert, or store f old new where the key is present; call Map.Lin.insertWith instead.",
   "profile": "both",
   "variants": {
    "fpr": {
-    "sig": "mapLinInsertWith : (b -> b -> b) -> a -> b -> (MapLin a b) -> MapLin a b",
+    "sig": "mapLinInsertWith : (b -> b -> b) -> a -> b -> (Map 1 a b) -> Map 1 a b",
     "doc": "std/map's Map 1 engine: insert, or store f old new where the key is present; call Map.Lin.insertWith instead.",
     "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)"
    },
    "sol": {
-    "sig": "mapLinInsertWith : (b -> b -> b) -> a -> b -> (MapLin a b) -> MapLin a b",
+    "sig": "mapLinInsertWith : (b -> b -> b) -> a -> b -> (Map 1 a b) -> Map 1 a b",
     "doc": "std/map's Map 1 engine: insert, or store f old new where the key is present; call Map.Lin.insertWith instead.",
     "section": "Sol builtins (sol-vm/Sol/Infer.hs)"
    }
   }
  },
  "mapLinSlot": {
-  "sig": "mapLinSlot : a -> (MapLin a b) -> (Int, MapLin a b)",
+  "sig": "mapLinSlot : a -> (Map 1 a b) -> (Int, Map 1 a b)",
   "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)",
   "doc": "std/map's Map 1 engine: the slot holding a key, or -1, and the map; call Map.Lin.get / member / alter instead.",
   "profile": "both",
   "variants": {
    "fpr": {
-    "sig": "mapLinSlot : a -> (MapLin a b) -> (Int, MapLin a b)",
+    "sig": "mapLinSlot : a -> (Map 1 a b) -> (Int, Map 1 a b)",
     "doc": "std/map's Map 1 engine: the slot holding a key, or -1, and the map; call Map.Lin.get / member / alter instead.",
     "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)"
    },
    "sol": {
-    "sig": "mapLinSlot : a -> (MapLin a b) -> (Int, MapLin a b)",
+    "sig": "mapLinSlot : a -> (Map 1 a b) -> (Int, Map 1 a b)",
     "doc": "std/map's Map 1 engine: the slot holding a key, or -1, and the map; call Map.Lin.get / member / alter instead.",
     "section": "Sol builtins (sol-vm/Sol/Infer.hs)"
    }
   }
  },
  "mapLinValueAt": {
-  "sig": "mapLinValueAt : Int -> (MapLin a b) -> (b, MapLin a b)",
+  "sig": "mapLinValueAt : Int -> (Map 1 a b) -> (b, Map 1 a b)",
   "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)",
   "doc": "std/map's Map 1 engine: the value in an occupied slot, and the map; call Map.Lin.get instead.",
   "profile": "both",
   "variants": {
    "fpr": {
-    "sig": "mapLinValueAt : Int -> (MapLin a b) -> (b, MapLin a b)",
+    "sig": "mapLinValueAt : Int -> (Map 1 a b) -> (b, Map 1 a b)",
     "doc": "std/map's Map 1 engine: the value in an occupied slot, and the map; call Map.Lin.get instead.",
     "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)"
    },
    "sol": {
-    "sig": "mapLinValueAt : Int -> (MapLin a b) -> (b, MapLin a b)",
+    "sig": "mapLinValueAt : Int -> (Map 1 a b) -> (b, Map 1 a b)",
     "doc": "std/map's Map 1 engine: the value in an occupied slot, and the map; call Map.Lin.get instead.",
     "section": "Sol builtins (sol-vm/Sol/Infer.hs)"
    }
   }
  },
  "mapLinSetAt": {
-  "sig": "mapLinSetAt : Int -> b -> (MapLin a b) -> MapLin a b",
+  "sig": "mapLinSetAt : Int -> b -> (Map 1 a b) -> Map 1 a b",
   "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)",
   "doc": "std/map's Map 1 engine: replace the value in an occupied slot; call Map.Lin.alter instead.",
   "profile": "both",
   "variants": {
    "fpr": {
-    "sig": "mapLinSetAt : Int -> b -> (MapLin a b) -> MapLin a b",
+    "sig": "mapLinSetAt : Int -> b -> (Map 1 a b) -> Map 1 a b",
     "doc": "std/map's Map 1 engine: replace the value in an occupied slot; call Map.Lin.alter instead.",
     "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)"
    },
    "sol": {
-    "sig": "mapLinSetAt : Int -> b -> (MapLin a b) -> MapLin a b",
+    "sig": "mapLinSetAt : Int -> b -> (Map 1 a b) -> Map 1 a b",
     "doc": "std/map's Map 1 engine: replace the value in an occupied slot; call Map.Lin.alter instead.",
     "section": "Sol builtins (sol-vm/Sol/Infer.hs)"
    }
   }
  },
  "mapLinRemoveAt": {
-  "sig": "mapLinRemoveAt : Int -> (MapLin a b) -> MapLin a b",
+  "sig": "mapLinRemoveAt : Int -> (Map 1 a b) -> Map 1 a b",
   "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)",
   "doc": "std/map's Map 1 engine: empty an occupied slot (backward shift); call Map.Lin.alter instead.",
   "profile": "both",
   "variants": {
    "fpr": {
-    "sig": "mapLinRemoveAt : Int -> (MapLin a b) -> MapLin a b",
+    "sig": "mapLinRemoveAt : Int -> (Map 1 a b) -> Map 1 a b",
     "doc": "std/map's Map 1 engine: empty an occupied slot (backward shift); call Map.Lin.alter instead.",
     "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)"
    },
    "sol": {
-    "sig": "mapLinRemoveAt : Int -> (MapLin a b) -> MapLin a b",
+    "sig": "mapLinRemoveAt : Int -> (Map 1 a b) -> Map 1 a b",
     "doc": "std/map's Map 1 engine: empty an occupied slot (backward shift); call Map.Lin.alter instead.",
     "section": "Sol builtins (sol-vm/Sol/Infer.hs)"
    }
   }
  },
  "mapLinRemove": {
-  "sig": "mapLinRemove : a -> (MapLin a b) -> MapLin a b",
+  "sig": "mapLinRemove : a -> (Map 1 a b) -> Map 1 a b",
   "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)",
   "doc": "std/map's Map 1 engine: remove a key if present; call Map.Lin.remove instead.",
   "profile": "both",
   "variants": {
    "fpr": {
-    "sig": "mapLinRemove : a -> (MapLin a b) -> MapLin a b",
+    "sig": "mapLinRemove : a -> (Map 1 a b) -> Map 1 a b",
     "doc": "std/map's Map 1 engine: remove a key if present; call Map.Lin.remove instead.",
     "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)"
    },
    "sol": {
-    "sig": "mapLinRemove : a -> (MapLin a b) -> MapLin a b",
+    "sig": "mapLinRemove : a -> (Map 1 a b) -> Map 1 a b",
     "doc": "std/map's Map 1 engine: remove a key if present; call Map.Lin.remove instead.",
     "section": "Sol builtins (sol-vm/Sol/Infer.hs)"
    }
   }
  },
  "mapLinSize": {
-  "sig": "mapLinSize : (MapLin a b) -> (Int, MapLin a b)",
+  "sig": "mapLinSize : (Map 1 a b) -> (Int, Map 1 a b)",
   "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)",
   "doc": "std/map's Map 1 engine: the entry count, and the map; call Map.Lin.size instead.",
   "profile": "both",
   "variants": {
    "fpr": {
-    "sig": "mapLinSize : (MapLin a b) -> (Int, MapLin a b)",
+    "sig": "mapLinSize : (Map 1 a b) -> (Int, Map 1 a b)",
     "doc": "std/map's Map 1 engine: the entry count, and the map; call Map.Lin.size instead.",
     "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)"
    },
    "sol": {
-    "sig": "mapLinSize : (MapLin a b) -> (Int, MapLin a b)",
+    "sig": "mapLinSize : (Map 1 a b) -> (Int, Map 1 a b)",
     "doc": "std/map's Map 1 engine: the entry count, and the map; call Map.Lin.size instead.",
     "section": "Sol builtins (sol-vm/Sol/Infer.hs)"
    }
   }
  },
  "mapLinCapacity": {
-  "sig": "mapLinCapacity : (MapLin a b) -> (Int, MapLin a b)",
+  "sig": "mapLinCapacity : (Map 1 a b) -> (Int, Map 1 a b)",
   "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)",
   "doc": "std/map's Map 1 engine: entries held before the next growth, and the map; call Map.Lin.capacity instead.",
   "profile": "both",
   "variants": {
    "fpr": {
-    "sig": "mapLinCapacity : (MapLin a b) -> (Int, MapLin a b)",
+    "sig": "mapLinCapacity : (Map 1 a b) -> (Int, Map 1 a b)",
     "doc": "std/map's Map 1 engine: entries held before the next growth, and the map; call Map.Lin.capacity instead.",
     "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)"
    },
    "sol": {
-    "sig": "mapLinCapacity : (MapLin a b) -> (Int, MapLin a b)",
+    "sig": "mapLinCapacity : (Map 1 a b) -> (Int, Map 1 a b)",
     "doc": "std/map's Map 1 engine: entries held before the next growth, and the map; call Map.Lin.capacity instead.",
     "section": "Sol builtins (sol-vm/Sol/Infer.hs)"
    }
   }
  },
  "mapLinFold": {
-  "sig": "mapLinFold : (c -> a -> b -> c) -> c -> (MapLin a b) -> (c, MapLin a b)",
+  "sig": "mapLinFold : (c -> a -> b -> c) -> c -> (Map 1 a b) -> (c, Map 1 a b)",
   "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)",
   "doc": "std/map's Map 1 engine: fold f acc k v over the entries in slot order; call Map.Lin.fold instead.",
   "profile": "both",
   "variants": {
    "fpr": {
-    "sig": "mapLinFold : (c -> a -> b -> c) -> c -> (MapLin a b) -> (c, MapLin a b)",
+    "sig": "mapLinFold : (c -> a -> b -> c) -> c -> (Map 1 a b) -> (c, Map 1 a b)",
     "doc": "std/map's Map 1 engine: fold f acc k v over the entries in slot order; call Map.Lin.fold instead.",
     "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)"
    },
    "sol": {
-    "sig": "mapLinFold : (c -> a -> b -> c) -> c -> (MapLin a b) -> (c, MapLin a b)",
+    "sig": "mapLinFold : (c -> a -> b -> c) -> c -> (Map 1 a b) -> (c, Map 1 a b)",
     "doc": "std/map's Map 1 engine: fold f acc k v over the entries in slot order; call Map.Lin.fold instead.",
     "section": "Sol builtins (sol-vm/Sol/Infer.hs)"
    }
   }
  },
  "mapLinToList": {
-  "sig": "mapLinToList : (MapLin a b) -> (List (a, b), MapLin a b)",
+  "sig": "mapLinToList : (Map 1 a b) -> (List (a, b), Map 1 a b)",
   "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)",
   "doc": "std/map's Map 1 engine: the (key, value) pairs in slot order, and the map; call Map.Lin.toList instead.",
   "profile": "both",
   "variants": {
    "fpr": {
-    "sig": "mapLinToList : (MapLin a b) -> (List (a, b), MapLin a b)",
+    "sig": "mapLinToList : (Map 1 a b) -> (List (a, b), Map 1 a b)",
     "doc": "std/map's Map 1 engine: the (key, value) pairs in slot order, and the map; call Map.Lin.toList instead.",
     "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)"
    },
    "sol": {
-    "sig": "mapLinToList : (MapLin a b) -> (List (a, b), MapLin a b)",
+    "sig": "mapLinToList : (Map 1 a b) -> (List (a, b), Map 1 a b)",
     "doc": "std/map's Map 1 engine: the (key, value) pairs in slot order, and the map; call Map.Lin.toList instead.",
     "section": "Sol builtins (sol-vm/Sol/Infer.hs)"
    }
   }
  },
  "mapLinFree": {
-  "sig": "mapLinFree : (MapLin a b) -> Unit",
+  "sig": "mapLinFree : (Map 1 a b) -> Unit",
   "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)",
   "doc": "std/map's Map 1 engine: release a MapLin's storage; call Map.Lin.free or Map.Lin.freeze instead.",
   "profile": "both",
   "variants": {
    "fpr": {
-    "sig": "mapLinFree : (MapLin a b) -> Unit",
+    "sig": "mapLinFree : (Map 1 a b) -> Unit",
     "doc": "std/map's Map 1 engine: release a MapLin's storage; call Map.Lin.free or Map.Lin.freeze instead.",
     "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)"
    },
    "sol": {
-    "sig": "mapLinFree : (MapLin a b) -> Unit",
+    "sig": "mapLinFree : (Map 1 a b) -> Unit",
     "doc": "std/map's Map 1 engine: release a MapLin's storage; call Map.Lin.free or Map.Lin.freeze instead.",
     "section": "Sol builtins (sol-vm/Sol/Infer.hs)"
    }
@@ -1928,18 +1928,18 @@
   }
  },
  "fixedmapGrowable": {
-  "sig": "fixedmapGrowable : (FixedMap a b) -> MapLin a b",
+  "sig": "fixedmapGrowable : (FixedMap a b) -> Map 1 a b",
   "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)",
   "doc": "std/fixedmap's engine: the same table as a growable MapLin, nothing copied; call FixedMap.toMapLin instead.",
   "profile": "both",
   "variants": {
    "fpr": {
-    "sig": "fixedmapGrowable : (FixedMap a b) -> MapLin a b",
+    "sig": "fixedmapGrowable : (FixedMap a b) -> Map 1 a b",
     "doc": "std/fixedmap's engine: the same table as a growable MapLin, nothing copied; call FixedMap.toMapLin instead.",
     "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)"
    },
    "sol": {
-    "sig": "fixedmapGrowable : (FixedMap a b) -> MapLin a b",
+    "sig": "fixedmapGrowable : (FixedMap a b) -> Map 1 a b",
     "doc": "std/fixedmap's engine: the same table as a growable MapLin, nothing copied; call FixedMap.toMapLin instead.",
     "section": "Sol builtins (sol-vm/Sol/Infer.hs)"
    }
@@ -3202,12 +3202,12 @@
  "I32.truncN": {
   "sig": "I32.truncN : Int -> I32",
   "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)",
-  "doc": "- **Shifts (§1.5, Q15).** The names are `shl`, `shr`, `sar`, `rotl`, `rotr`: `shr` is the *logical* shift and `sar` the arithmetic one, the reverse of this page's `shr`/`shrU`. Counts are masked (`& 31`, `& 63`), which Q15 forbids. `rotl`, `rotr`, `clz`, `ctz`, `popcnt`, `mask` exist and are not in this page.\n- **`Int` shifts are not exact.** `BITSHIFTL`/`BITSHIFTR` need a count in `0..XLEN-1`, refuse a bignum operand, and the left shift drops high bits.\n- **Float to integer (§1.7, §1.8).** `F64.toInt`/`F32.toInt` return `Int`, trap on NaN, infinity and anything outside the small-Int range, and truncate toward zero; they are not `Option` and never give a bignum. …",
+  "doc": "Keep the low bits of an Int (named truncation): never fails, discarding the bits above the width. Uses the distinct 32-bit I32 type; no implicit mixing with Int.",
   "profile": "fpr",
   "variants": {
    "fpr": {
     "sig": "I32.truncN : Int -> I32",
-    "doc": "- **Shifts (§1.5, Q15).** The names are `shl`, `shr`, `sar`, `rotl`, `rotr`: `shr` is the *logical* shift and `sar` the arithmetic one, the reverse of this page's `shr`/`shrU`. Counts are masked (`& 31`, `& 63`), which Q15 forbids. `rotl`, `rotr`, `clz`, `ctz`, `popcnt`, `mask` exist and are not in this page.\n- **`Int` shifts are not exact.** `BITSHIFTL`/`BITSHIFTR` need a count in `0..XLEN-1`, refuse a bignum operand, and the left shift drops high bits.\n- **Float to integer (§1.7, §1.8).** `F64.toInt`/`F32.toInt` return `Int`, trap on NaN, infinity and anything outside the small-Int range, and truncate toward zero; they are not `Option` and never give a bignum. …",
+    "doc": "Keep the low bits of an Int (named truncation): never fails, discarding the bits above the width. Uses the distinct 32-bit I32 type; no implicit mixing with Int.",
     "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)"
    }
   }
@@ -3241,12 +3241,12 @@
  "I32.truncNI64": {
   "sig": "I32.truncNI64 : I64 -> I32",
   "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)",
-  "doc": "Take the low 32 bits of an I64. Uses the distinct 32-bit I32 type; no implicit mixing with Int.",
+  "doc": "Keep the low 32 bits of an I64 (named truncation). Uses the distinct 32-bit I32 type; no implicit mixing with Int.",
   "profile": "fpr",
   "variants": {
    "fpr": {
     "sig": "I32.truncNI64 : I64 -> I32",
-    "doc": "Take the low 32 bits of an I64. Uses the distinct 32-bit I32 type; no implicit mixing with Int.",
+    "doc": "Keep the low 32 bits of an I64 (named truncation). Uses the distinct 32-bit I32 type; no implicit mixing with Int.",
     "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)"
    }
   }
@@ -3644,12 +3644,12 @@
  "I32.shl": {
   "sig": "I32.shl : I32 -> Int -> I32",
   "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)",
-  "doc": "Left shift on 32-bit values. The Int count is taken modulo 32, including negative counts.",
+  "doc": "Left shift on 32-bit values. The Int count must be proved to lie in 0 to 31; a call that cannot be is refused at compile time.",
   "profile": "fpr",
   "variants": {
    "fpr": {
     "sig": "I32.shl : I32 -> Int -> I32",
-    "doc": "Left shift on 32-bit values. The Int count is taken modulo 32, including negative counts.",
+    "doc": "Left shift on 32-bit values. The Int count must be proved to lie in 0 to 31; a call that cannot be is refused at compile time.",
     "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)"
    }
   }
@@ -3657,12 +3657,12 @@
  "I32.shrU": {
   "sig": "I32.shrU : I32 -> Int -> I32",
   "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)",
-  "doc": "Logical right shift (zero fill) on 32-bit values. The Int count is taken modulo 32, including negative counts.",
+  "doc": "Logical right shift (zero fill) on 32-bit values. The Int count must be proved to lie in 0 to 31; a call that cannot be is refused at compile time.",
   "profile": "fpr",
   "variants": {
    "fpr": {
     "sig": "I32.shrU : I32 -> Int -> I32",
-    "doc": "Logical right shift (zero fill) on 32-bit values. The Int count is taken modulo 32, including negative counts.",
+    "doc": "Logical right shift (zero fill) on 32-bit values. The Int count must be proved to lie in 0 to 31; a call that cannot be is refused at compile time.",
     "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)"
    }
   }
@@ -3670,12 +3670,12 @@
  "I32.shr": {
   "sig": "I32.shr : I32 -> Int -> I32",
   "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)",
-  "doc": "Arithmetic right shift (sign extension) on 32-bit values. The Int count is taken modulo 32, including negative counts.",
+  "doc": "Arithmetic right shift (sign extension) on 32-bit values. The Int count must be proved to lie in 0 to 31; a call that cannot be is refused at compile time.",
   "profile": "fpr",
   "variants": {
    "fpr": {
     "sig": "I32.shr : I32 -> Int -> I32",
-    "doc": "Arithmetic right shift (sign extension) on 32-bit values. The Int count is taken modulo 32, including negative counts.",
+    "doc": "Arithmetic right shift (sign extension) on 32-bit values. The Int count must be proved to lie in 0 to 31; a call that cannot be is refused at compile time.",
     "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)"
    }
   }
@@ -3826,12 +3826,12 @@
  "I64.truncN": {
   "sig": "I64.truncN : Int -> I64",
   "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)",
-  "doc": "- **Shifts (§1.5, Q15).** The names are `shl`, `shr`, `sar`, `rotl`, `rotr`: `shr` is the *logical* shift and `sar` the arithmetic one, the reverse of this page's `shr`/`shrU`. Counts are masked (`& 31`, `& 63`), which Q15 forbids. `rotl`, `rotr`, `clz`, `ctz`, `popcnt`, `mask` exist and are not in this page.\n- **`Int` shifts are not exact.** `BITSHIFTL`/`BITSHIFTR` need a count in `0..XLEN-1`, refuse a bignum operand, and the left shift drops high bits.\n- **Float to integer (§1.7, §1.8).** `F64.toInt`/`F32.toInt` return `Int`, trap on NaN, infinity and anything outside the small-Int range, and truncate toward zero; they are not `Option` and never give a bignum. …",
+  "doc": "Keep the low bits of an Int (named truncation): never fails, discarding the bits above the width. Uses the distinct 64-bit I64 type; no implicit mixing with Int.",
   "profile": "fpr",
   "variants": {
    "fpr": {
     "sig": "I64.truncN : Int -> I64",
-    "doc": "- **Shifts (§1.5, Q15).** The names are `shl`, `shr`, `sar`, `rotl`, `rotr`: `shr` is the *logical* shift and `sar` the arithmetic one, the reverse of this page's `shr`/`shrU`. Counts are masked (`& 31`, `& 63`), which Q15 forbids. `rotl`, `rotr`, `clz`, `ctz`, `popcnt`, `mask` exist and are not in this page.\n- **`Int` shifts are not exact.** `BITSHIFTL`/`BITSHIFTR` need a count in `0..XLEN-1`, refuse a bignum operand, and the left shift drops high bits.\n- **Float to integer (§1.7, §1.8).** `F64.toInt`/`F32.toInt` return `Int`, trap on NaN, infinity and anything outside the small-Int range, and truncate toward zero; they are not `Option` and never give a bignum. …",
+    "doc": "Keep the low bits of an Int (named truncation): never fails, discarding the bits above the width. Uses the distinct 64-bit I64 type; no implicit mixing with Int.",
     "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)"
    }
   }
@@ -4242,12 +4242,12 @@
  "I64.shl": {
   "sig": "I64.shl : I64 -> Int -> I64",
   "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)",
-  "doc": "Left shift on 64-bit values. The Int count is taken modulo 64, including negative counts.",
+  "doc": "Left shift on 64-bit values. The Int count must be proved to lie in 0 to 63; a call that cannot be is refused at compile time.",
   "profile": "fpr",
   "variants": {
    "fpr": {
     "sig": "I64.shl : I64 -> Int -> I64",
-    "doc": "Left shift on 64-bit values. The Int count is taken modulo 64, including negative counts.",
+    "doc": "Left shift on 64-bit values. The Int count must be proved to lie in 0 to 63; a call that cannot be is refused at compile time.",
     "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)"
    }
   }
@@ -4255,12 +4255,12 @@
  "I64.shrU": {
   "sig": "I64.shrU : I64 -> Int -> I64",
   "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)",
-  "doc": "Logical right shift (zero fill) on 64-bit values. The Int count is taken modulo 64, including negative counts.",
+  "doc": "Logical right shift (zero fill) on 64-bit values. The Int count must be proved to lie in 0 to 63; a call that cannot be is refused at compile time.",
   "profile": "fpr",
   "variants": {
    "fpr": {
     "sig": "I64.shrU : I64 -> Int -> I64",
-    "doc": "Logical right shift (zero fill) on 64-bit values. The Int count is taken modulo 64, including negative counts.",
+    "doc": "Logical right shift (zero fill) on 64-bit values. The Int count must be proved to lie in 0 to 63; a call that cannot be is refused at compile time.",
     "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)"
    }
   }
@@ -4268,12 +4268,12 @@
  "I64.shr": {
   "sig": "I64.shr : I64 -> Int -> I64",
   "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)",
-  "doc": "Arithmetic right shift (sign extension) on 64-bit values. The Int count is taken modulo 64, including negative counts.",
+  "doc": "Arithmetic right shift (sign extension) on 64-bit values. The Int count must be proved to lie in 0 to 63; a call that cannot be is refused at compile time.",
   "profile": "fpr",
   "variants": {
    "fpr": {
     "sig": "I64.shr : I64 -> Int -> I64",
-    "doc": "Arithmetic right shift (sign extension) on 64-bit values. The Int count is taken modulo 64, including negative counts.",
+    "doc": "Arithmetic right shift (sign extension) on 64-bit values. The Int count must be proved to lie in 0 to 63; a call that cannot be is refused at compile time.",
     "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)"
    }
   }
@@ -4416,12 +4416,12 @@
  "Sys.arena": {
   "sig": "Sys.arena : (Unit -> a) -> a",
   "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)",
-  "doc": "| # | finding | status | evidence |\n| --- | --- | --- | --- |\n| 1 | `Sys.arena` leaves `bigfree` uninitialized | **FIXED** | `fpr_pool_init` exists (`runtime/fpr.h:127-132`) and sets all four fields; all 7 creation sites call it (`runtime.c:65,978`, `actors.c:1371,1410`, `entry.c:209`, `proc_entry.c:160`).  The arena site carries the war story as a comment (`runtime.c:978-980`). |\n| 2 | `Vector.Lin.filter` skips copy-on-write | **CHANGED** | CoW is gone entirely -- `send` deep-copies (`vec.c:76-82`).  `fpr_vec_filter` compacts in place and the header now states why that is sound: \"one owner, real copies\" (`vec.c:399`). …",
+  "doc": "| # | finding | status | evidence |\n| --- | --- | --- | --- |\n| 1 | `Sys.arena` leaves `bigfree` uninitialized | **FIXED** | `fpr_pool_init` exists (`runtime/fpr.h:127-132`) and sets all four fields; all 7 creation sites call it (`runtime.c:65,978`, `actors.c:1371,1410`, `entry.c:209`, `proc_entry.c:160`).  The arena site carries the war story as a comment (`runtime.c:978-980`). |\n| 2 | `Vec.filter` skips copy-on-write | **CHANGED** | CoW is gone entirely -- `send` deep-copies (`vec.c:76-82`).  `fpr_vec_filter` compacts in place and the header now states why that is sound: \"one owner, real copies\" (`vec.c:399`). …",
   "profile": "fpr",
   "variants": {
    "fpr": {
     "sig": "Sys.arena : (Unit -> a) -> a",
-    "doc": "| # | finding | status | evidence |\n| --- | --- | --- | --- |\n| 1 | `Sys.arena` leaves `bigfree` uninitialized | **FIXED** | `fpr_pool_init` exists (`runtime/fpr.h:127-132`) and sets all four fields; all 7 creation sites call it (`runtime.c:65,978`, `actors.c:1371,1410`, `entry.c:209`, `proc_entry.c:160`).  The arena site carries the war story as a comment (`runtime.c:978-980`). |\n| 2 | `Vector.Lin.filter` skips copy-on-write | **CHANGED** | CoW is gone entirely -- `send` deep-copies (`vec.c:76-82`).  `fpr_vec_filter` compacts in place and the header now states why that is sound: \"one owner, real copies\" (`vec.c:399`). …",
+    "doc": "| # | finding | status | evidence |\n| --- | --- | --- | --- |\n| 1 | `Sys.arena` leaves `bigfree` uninitialized | **FIXED** | `fpr_pool_init` exists (`runtime/fpr.h:127-132`) and sets all four fields; all 7 creation sites call it (`runtime.c:65,978`, `actors.c:1371,1410`, `entry.c:209`, `proc_entry.c:160`).  The arena site carries the war story as a comment (`runtime.c:978-980`). |\n| 2 | `Vec.filter` skips copy-on-write | **CHANGED** | CoW is gone entirely -- `send` deep-copies (`vec.c:76-82`).  `fpr_vec_filter` compacts in place and the header now states why that is sound: \"one owner, real copies\" (`vec.c:399`). …",
     "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)"
    }
   }
@@ -4622,17 +4622,17 @@
  "BITSHIFTR": {
   "sig": "BITSHIFTR : Int -> Int -> Int",
   "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)",
-  "doc": "Logical right shift (zero fill) on Int bit patterns.",
+  "doc": "Arithmetic right shift (sign extension) on Int bit patterns.",
   "profile": "both",
   "variants": {
    "fpr": {
     "sig": "BITSHIFTR : Int -> Int -> Int",
-    "doc": "Logical right shift (zero fill) on Int bit patterns.",
+    "doc": "Arithmetic right shift (sign extension) on Int bit patterns.",
     "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)"
    },
    "sol": {
     "sig": "BITSHIFTR : Int -> Int -> Int",
-    "doc": "Logical right shift (zero fill) on Int bit patterns.",
+    "doc": "Arithmetic right shift (sign extension) on Int bit patterns.",
     "section": "Sol builtins (sol-vm/Sol/Infer.hs)"
    }
   }
@@ -5096,38 +5096,53 @@
   "sig": "nodeGet : Int -> a -> a",
   "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)",
   "doc": "a constructor cell by field number (runtime.c g_nodeGet; std/map's trie node): a node whose fields are all of its own type, so a child read or stored is typed as the node is.  std only.",
-  "profile": "fpr",
+  "profile": "both",
   "variants": {
    "fpr": {
     "sig": "nodeGet : Int -> a -> a",
     "doc": "a constructor cell by field number (runtime.c g_nodeGet; std/map's trie node): a node whose fields are all of its own type, so a child read or stored is typed as the node is.  std only.",
     "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)"
+   },
+   "sol": {
+    "sig": "nodeGet : Int -> a -> a",
+    "doc": "std/map's trie node by field number (the compiler's Infer/Builtins.hs)",
+    "section": "Sol builtins (sol-vm/Sol/Infer.hs)"
    }
   }
  },
  "nodeWith": {
   "sig": "nodeWith : Int -> Int -> a -> a -> a",
   "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)",
-  "doc": "Copy a constructor cell with one field replaced: field count, field number, cell, new value. std/map only.",
-  "profile": "fpr",
+  "doc": "Copy a constructor cell with one field replaced: field count, field number, cell, new value. std/hashmap only.",
+  "profile": "both",
   "variants": {
    "fpr": {
     "sig": "nodeWith : Int -> Int -> a -> a -> a",
-    "doc": "Copy a constructor cell with one field replaced: field count, field number, cell, new value. std/map only.",
+    "doc": "Copy a constructor cell with one field replaced: field count, field number, cell, new value. std/hashmap only.",
     "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)"
+   },
+   "sol": {
+    "sig": "nodeWith : Int -> Int -> a -> a -> a",
+    "doc": "Copy a constructor cell with one field replaced: field count, field number, cell, new value. std/hashmap only.",
+    "section": "Sol builtins (sol-vm/Sol/Infer.hs)"
    }
   }
  },
  "nodeSet": {
   "sig": "nodeSet : Int -> a -> a -> a",
   "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)",
-  "doc": "Store into a constructor cell in place and return it: field number, cell, new value. Placed only where the cell has one holder; std/map only.",
-  "profile": "fpr",
+  "doc": "Store into a constructor cell in place and return it: field number, cell, new value. Placed only where the cell has one holder; std/hashmap only.",
+  "profile": "both",
   "variants": {
    "fpr": {
     "sig": "nodeSet : Int -> a -> a -> a",
-    "doc": "Store into a constructor cell in place and return it: field number, cell, new value. Placed only where the cell has one holder; std/map only.",
+    "doc": "Store into a constructor cell in place and return it: field number, cell, new value. Placed only where the cell has one holder; std/hashmap only.",
     "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)"
+   },
+   "sol": {
+    "sig": "nodeSet : Int -> a -> a -> a",
+    "doc": "Store into a constructor cell in place and return it: field number, cell, new value. Placed only where the cell has one holder; std/hashmap only.",
+    "section": "Sol builtins (sol-vm/Sol/Infer.hs)"
    }
   }
  },
@@ -5481,17 +5496,17 @@
  "Sys.poolReset": {
   "sig": "Sys.poolReset : Int -> a",
   "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)",
-  "doc": "The REVISED decision (docs/2026-08-25-MEMORY.md v2): conditional operations\nshould not branch per element.  The end-state filter writes a MASK\ncolumn — the predicate evaluated branchlessly, cmov/SIMD-select\nlanes — scans FUSE the mask as a lane select, and density is restored\nby an explicit `Vector.Lin.compact` or automatically at `Sys.poolReset`:\ncompaction becomes a frame-boundary event, one branch-light pass,\ninstead of a data-dependent branch inside the hot loop.",
+  "doc": "The REVISED decision (docs/2026-08-25-MEMORY.md v2): conditional operations\nshould not branch per element.  The end-state filter writes a MASK\ncolumn — the predicate evaluated branchlessly, cmov/SIMD-select\nlanes — scans FUSE the mask as a lane select, and density is restored\nby an explicit `Vec.compact` or automatically at `Sys.poolReset`:\ncompaction becomes a frame-boundary event, one branch-light pass,\ninstead of a data-dependent branch inside the hot loop.",
   "profile": "both",
   "variants": {
    "fpr": {
     "sig": "Sys.poolReset : Int -> a",
-    "doc": "The REVISED decision (docs/2026-08-25-MEMORY.md v2): conditional operations\nshould not branch per element.  The end-state filter writes a MASK\ncolumn — the predicate evaluated branchlessly, cmov/SIMD-select\nlanes — scans FUSE the mask as a lane select, and density is restored\nby an explicit `Vector.Lin.compact` or automatically at `Sys.poolReset`:\ncompaction becomes a frame-boundary event, one branch-light pass,\ninstead of a data-dependent branch inside the hot loop.",
+    "doc": "The REVISED decision (docs/2026-08-25-MEMORY.md v2): conditional operations\nshould not branch per element.  The end-state filter writes a MASK\ncolumn — the predicate evaluated branchlessly, cmov/SIMD-select\nlanes — scans FUSE the mask as a lane select, and density is restored\nby an explicit `Vec.compact` or automatically at `Sys.poolReset`:\ncompaction becomes a frame-boundary event, one branch-light pass,\ninstead of a data-dependent branch inside the hot loop.",
     "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)"
    },
    "sol": {
     "sig": "Sys.poolReset : Int -> a",
-    "doc": "The REVISED decision (docs/2026-08-25-MEMORY.md v2): conditional operations\nshould not branch per element.  The end-state filter writes a MASK\ncolumn — the predicate evaluated branchlessly, cmov/SIMD-select\nlanes — scans FUSE the mask as a lane select, and density is restored\nby an explicit `Vector.Lin.compact` or automatically at `Sys.poolReset`:\ncompaction becomes a frame-boundary event, one branch-light pass,\ninstead of a data-dependent branch inside the hot loop.",
+    "doc": "The REVISED decision (docs/2026-08-25-MEMORY.md v2): conditional operations\nshould not branch per element.  The end-state filter writes a MASK\ncolumn — the predicate evaluated branchlessly, cmov/SIMD-select\nlanes — scans FUSE the mask as a lane select, and density is restored\nby an explicit `Vec.compact` or automatically at `Sys.poolReset`:\ncompaction becomes a frame-boundary event, one branch-light pass,\ninstead of a data-dependent branch inside the hot loop.",
     "section": "Sol builtins (sol-vm/Sol/Infer.hs)"
    }
   }
@@ -10744,12 +10759,12 @@
  "Proc.query": {
   "sig": "Proc.query : ProcessSpec String -> Result ProcessResult String",
   "section": "Sol prelude (sol-vm/Sol/Preamble.hs)",
-  "doc": "- `Result` (`Ok | Err String`): `Try.*`, `J.*`, `C.col`, `Proc.query`, lens.\n- panic: `parseInt`, `readPath`, `unwrap`, `xs ! i` out of range, `Vector.Lin.get`.\n- a LIST as an option: `List.find p xs` returns `[x]` or `[]` (prelude).\n- a local union as an option: `Opt = Type (Nope | Got x)` declared in\n  bboard.sol, logic.sol, and again as `Opt2 (Nope2 | Got2 x)` in plparse.sol;\n  `Some`/`None` appear 32/64 times in todo/pos/dash/terra as their own types.\n- sentinel: `Str.find` returns 0 for \"not found\" (1-based indices make 0\n  free); `base.pI \"\"` is 0.",
+  "doc": "- `Result` (`Ok | Err String`): `Try.*`, `J.*`, `C.col`, `Proc.query`, lens.\n- panic: `parseInt`, `readPath`, `unwrap`, `xs ! i` out of range, `Vec.get`.\n- a LIST as an option: `List.find p xs` returns `[x]` or `[]` (prelude).\n- a local union as an option: `Opt = Type (Nope | Got x)` declared in\n  bboard.sol, logic.sol, and again as `Opt2 (Nope2 | Got2 x)` in plparse.sol;\n  `Some`/`None` appear 32/64 times in todo/pos/dash/terra as their own types.\n- sentinel: `Str.find` returns 0 for \"not found\" (1-based indices make 0\n  free); `base.pI \"\"` is 0.",
   "profile": "sol",
   "variants": {
    "sol": {
     "sig": "Proc.query : ProcessSpec String -> Result ProcessResult String",
-    "doc": "- `Result` (`Ok | Err String`): `Try.*`, `J.*`, `C.col`, `Proc.query`, lens.\n- panic: `parseInt`, `readPath`, `unwrap`, `xs ! i` out of range, `Vector.Lin.get`.\n- a LIST as an option: `List.find p xs` returns `[x]` or `[]` (prelude).\n- a local union as an option: `Opt = Type (Nope | Got x)` declared in\n  bboard.sol, logic.sol, and again as `Opt2 (Nope2 | Got2 x)` in plparse.sol;\n  `Some`/`None` appear 32/64 times in todo/pos/dash/terra as their own types.\n- sentinel: `Str.find` returns 0 for \"not found\" (1-based indices make 0\n  free); `base.pI \"\"` is 0.",
+    "doc": "- `Result` (`Ok | Err String`): `Try.*`, `J.*`, `C.col`, `Proc.query`, lens.\n- panic: `parseInt`, `readPath`, `unwrap`, `xs ! i` out of range, `Vec.get`.\n- a LIST as an option: `List.find p xs` returns `[x]` or `[]` (prelude).\n- a local union as an option: `Opt = Type (Nope | Got x)` declared in\n  bboard.sol, logic.sol, and again as `Opt2 (Nope2 | Got2 x)` in plparse.sol;\n  `Some`/`None` appear 32/64 times in todo/pos/dash/terra as their own types.\n- sentinel: `Str.find` returns 0 for \"not found\" (1-based indices make 0\n  free); `base.pI \"\"` is 0.",
     "section": "Sol prelude (sol-vm/Sol/Preamble.hs)"
    }
   }
@@ -10897,37 +10912,37 @@
    }
   }
  },
- "Vector": {
-  "sig": "Vector 1 a = Type (Vector 1 Int).",
+ "VectorLin": {
+  "sig": "Vector 1 1 a = Type (Vector 1 Int).",
   "section": "Sol prelude (sol-vm/Sol/Preamble.hs)",
-  "doc": "Definition in Sol prelude (sol-vm/Sol/Preamble.hs):\n\n```\nVector 1 a = Type (Vector Int).\n```",
+  "doc": "Definition in Sol prelude (sol-vm/Sol/Preamble.hs):\n\n```\nVectorLin 1 a = Type (VectorLin Int).\n```",
   "profile": "both",
   "variants": {
    "sol": {
-    "sig": "Vector 1 a = Type (Vector 1 Int).",
-    "doc": "Definition in Sol prelude (sol-vm/Sol/Preamble.hs):\n\n```\nVector 1 a = Type (Vector Int).\n```",
+    "sig": "Vector 1 1 a = Type (Vector 1 Int).",
+    "doc": "Definition in Sol prelude (sol-vm/Sol/Preamble.hs):\n\n```\nVectorLin 1 a = Type (VectorLin Int).\n```",
     "section": "Sol prelude (sol-vm/Sol/Preamble.hs)"
    },
    "fpr": {
-    "sig": "Vector 1 a = Type Int.",
-    "doc": "Definition in FP-RISC prelude (core/prelude.fpr):\n\n```\nVector 1 a = Type Int.\n```",
+    "sig": "Vector 1 1 a = Type Int.",
+    "doc": "the linear vector: one owner, writes in place, ops Vector.Lin.* (runtime/vec.c).\n`Vector 1 a` names it; while Vector has no persistent form, so does `Vector a`.",
     "section": "FP-RISC prelude (core/prelude.fpr)"
    }
   }
  },
  "MapLin": {
-  "sig": "MapLin 1 k v = Type (MapLin Int).",
+  "sig": "Map 1 1 k v = Type (Map 1 Int).",
   "section": "Sol prelude (sol-vm/Sol/Preamble.hs)",
   "doc": "Definition in Sol prelude (sol-vm/Sol/Preamble.hs):\n\n```\nMapLin 1 k v = Type (MapLin Int).\n```",
   "profile": "both",
   "variants": {
    "sol": {
-    "sig": "MapLin 1 k v = Type (MapLin Int).",
+    "sig": "Map 1 1 k v = Type (Map 1 Int).",
     "doc": "Definition in Sol prelude (sol-vm/Sol/Preamble.hs):\n\n```\nMapLin 1 k v = Type (MapLin Int).\n```",
     "section": "Sol prelude (sol-vm/Sol/Preamble.hs)"
    },
    "fpr": {
-    "sig": "MapLin 1 k v = Type Int.",
+    "sig": "Map 1 1 k v = Type Int.",
     "doc": "the linear hash table, keyed by Int or String (runtime/vec.c): std/map's\n`Map 1 k v` (`Map 1 = MapLin.`), operated by Map.Lin.*.  One owner, so its\nwrites happen in place (docs/2026-11-10-MUTMAP.md)",
     "section": "FP-RISC prelude (core/prelude.fpr)"
    }
@@ -10967,12 +10982,12 @@
  "Vector.Lin.mmul": {
   "sig": "Vector.Lin.mmul : Int -> Int -> Int -> Vector 1 a -> Vector 1 a -> (Vector 1 a, Vector 1 a, Vector 1 a)",
   "section": "Sol prelude (sol-vm/Sol/Preamble.hs)",
-  "doc": "- A helper named for one of these operations (`dotProd`, `strConcat`,\n  `listAppend`, `mod2`) is wrong: write the operator.  `List.append`,\n  `Numeric.mod`, `strcat` remain as the operators' definitions, not as\n  the spelling to use.\n- `^` binds tighter than `* / %`, which bind tighter than `+ -`; `^` is\n  right-associative (`2 ^ 3 ^ 2 = 2 ^ 9`).\n- Operators on linear values (Vector, Matrix) CONSUME both operands and\n  return one fresh value; use the `M.mul` / `Vector.Lin.mmul` threading forms\n  when an operand is needed again.\n- Mixed operand types (`Matrix * Vector`, `Int * Vector`) resolve to a\n  struct operator whose two parameter types match; same-type sites\n  resolve on the first parameter al …",
+  "doc": "Multiply an r-by-k matrix by a k-by-c matrix, both row-major cell vectors (`mmul r k c a b`); return the r-by-c product and both inputs. Preserve linear ownership using the returned vector(s); inputs are consumed as shown by the signature.",
   "profile": "sol",
   "variants": {
    "sol": {
     "sig": "Vector.Lin.mmul : Int -> Int -> Int -> Vector 1 a -> Vector 1 a -> (Vector 1 a, Vector 1 a, Vector 1 a)",
-    "doc": "- A helper named for one of these operations (`dotProd`, `strConcat`,\n  `listAppend`, `mod2`) is wrong: write the operator.  `List.append`,\n  `Numeric.mod`, `strcat` remain as the operators' definitions, not as\n  the spelling to use.\n- `^` binds tighter than `* / %`, which bind tighter than `+ -`; `^` is\n  right-associative (`2 ^ 3 ^ 2 = 2 ^ 9`).\n- Operators on linear values (Vector, Matrix) CONSUME both operands and\n  return one fresh value; use the `M.mul` / `Vector.Lin.mmul` threading forms\n  when an operand is needed again.\n- Mixed operand types (`Matrix * Vector`, `Int * Vector`) resolve to a\n  struct operator whose two parameter types match; same-type sites\n  resolve on the first parameter al …",
+    "doc": "Multiply an r-by-k matrix by a k-by-c matrix, both row-major cell vectors (`mmul r k c a b`); return the r-by-c product and both inputs. Preserve linear ownership using the returned vector(s); inputs are consumed as shown by the signature.",
     "section": "Sol prelude (sol-vm/Sol/Preamble.hs)"
    }
   }
@@ -13422,6 +13437,19 @@
    "fpr": {
     "sig": "closeHandle : Handle -> Int",
     "doc": "Definition in FP-RISC prelude (core/prelude.fpr):\n\n```\ncloseHandle h = case h of Handle v -> v.\n```",
+    "section": "FP-RISC prelude (core/prelude.fpr)"
+   }
+  }
+ },
+ "Vector": {
+  "sig": "Vector 1",
+  "section": "FP-RISC prelude (core/prelude.fpr)",
+  "doc": "Definition in FP-RISC prelude (core/prelude.fpr):\n\n```\nVector 1 = VectorLin.\n```",
+  "profile": "fpr",
+  "variants": {
+   "fpr": {
+    "sig": "Vector 1",
+    "doc": "Definition in FP-RISC prelude (core/prelude.fpr):\n\n```\nVector 1 = VectorLin.\n```",
     "section": "FP-RISC prelude (core/prelude.fpr)"
    }
   }

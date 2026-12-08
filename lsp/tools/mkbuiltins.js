@@ -84,7 +84,7 @@ function renderType(src) {
     if (t === 'TTupT') { const xs = ty(); return `(${(Array.isArray(xs) ? xs : [xs]).join(', ')})`; }
     if (t === 'TC') return (toks[p++] || '""').replace(/"/g, '');
     if (t === 'TV' || t === 'sv') { const n = +toks[p++]; return TVNAME[n] || `t${n}`; }
-    if (t === 'tList' || t === 'tVector') return `${t === 'tList' ? 'List' : 'Vector'} ${arg()}`;
+    if (t === 'tList' || t === 'tVector') return `${t === 'tList' ? 'List' : 'Vector 1'} ${arg()}`;
     if (t === 'tMapLin') { const k = arg(); const v = arg(); return `MapLin ${k} ${v}`; }
     if (t === 'tFixedMap') { const k = arg(); const v = arg(); return `FixedMap ${k} ${v}`; }
     if (t === 'tcon') {
@@ -474,6 +474,12 @@ const TYPES = {
   Atom: ['fpr', 'Interned atom value used by the compiler/runtime.'],
 };
 for (const [name, [profile, doc]] of Object.entries(TYPES)) entries[name] = { sig: name, section: 'Types', profile, doc };
+// the linear builtins' internal names read as their use-site forms
+const surface = (sig) => sig.replace(/\bVectorLin\b/g, 'Vector 1').replace(/\bMapLin\b/g, 'Map 1');
+for (const e of Object.values(entries)) {
+  if (e.sig) e.sig = surface(e.sig);
+  for (const v of Object.values(e.variants || {})) if (v.sig) v.sig = surface(v.sig);
+}
 const missing = Object.entries(entries).flatMap(([name, e]) => {
   const variants = e.variants || { [e.profile]: e };
   return Object.entries(variants).filter(([, v]) => !v.doc.trim()).map(([p]) => `${name} (${p})`);
