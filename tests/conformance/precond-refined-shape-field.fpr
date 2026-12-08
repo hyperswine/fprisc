@@ -1,0 +1,5 @@
+# Int amendment A4, decided 9 Dec: a record (Shape) field cannot be refined in 1.0; the refusal points to a constructor field
+Pos = Refine (n : Int | n > 0).
+Account = Shape { owner : String, balance : Pos }.
+
+main = print 1.
