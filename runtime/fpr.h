@@ -402,7 +402,7 @@ fpr_slab_t *fpr_slab_new(uw want);   /* runtime.c: buddy-backed pool slab */
 void fpr_pool_reset_c(void);         /* runtime.c: Sys.poolReset, C-callable */
 uw fpr_arc_live_count(void);         /* runtime.c: the arc gauge */
 int fpr_arc_movable_root(V v);       /* runtime.c: sendLinear's transfer test */
-void fpr_arc_promote_share(V v);     /* runtime.c: sendArc's promotion */
+int fpr_arc_promote_share(V v);      /* runtime.c: sendFrozen's promotion; 1 when it made the sender's standing share */
 V fpr_receive_res_c(V me);           /* actors.c: receiveRes, C-callable */
 int fpr_receive_from_status_c(V me, V from, V *message); /* 1 message, 0 empty, -1 dead */
 int fpr_wait_any_until_c(V me, uint64_t deadline_ticks);

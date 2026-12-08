@@ -5,13 +5,17 @@ FPR_FN(fpr_g_spawnCap, a_spawn_cap, 3);
 FPR_FN(fpr_g_spawnCapOn, a_spawn_cap_on, 4);
 FPR_FN(fpr_g_spawnOn, a_spawn_at, 2);
 /* sendFrozen (formerly sendArc, still accepted as a deprecated alias):
+ * the sender's standing share is released at the sender's turn boundary
+ * (fpr_rx_push below), so no holder ever writes a `drop`;
  * SHARE by explicit promotion (docs/2026-08-25-MEMORY.md v2) -- the
  * only path by which an object becomes cross-actor shared.  The
  * pointer itself crosses (no copy); the object is FROZEN BY CONTRACT
  * from this send onward (writes after sharing are races the runtime
  * cannot see -- which is why a Vector, linear bulk whose whole point
- * is mutation, is refused: move it or copy it).  Every holder,
- * sender included, releases with `drop`; the last drop reclaims.
+ * is mutation, is refused: move it or copy it; the compiler refuses a
+ * linear value here, so this check only backstops untyped callers).
+ * `drop` stays a hint that ends a hold early, never needed; the last
+ * release reclaims.
  * Deep trees reclaim shallowly at zero (children are pool-scoped) --
  * share flat records/tuples, or accept pool lifetime for the rest. */
 static V a_send_arc(V av, V m) {
@@ -29,14 +33,17 @@ static V a_send_arc(V av, V m) {
     uw charge;
     const char *why = inbox_reserve(a, m, 1, &charge);
     if (why) return send_err(why);
-    fpr_arc_promote_share(m);
+    int standing = fpr_arc_promote_share(m);
     acb_t *sender = fpr_hart()->current;
     if (sender) sender->send_root = m;
-    return bounded_publish(a, m, charge);
+    V r = bounded_publish(a, m, charge);
+    if (standing && sender) fpr_rx_push(sender, m); /* released at the sender's turn boundary */
+    return r;
   }
   /* Promotion can park, so resolve the channel afterward. */
   chan_t *c = 0;
-  fpr_arc_promote_share(m);
+  int standing = fpr_arc_promote_share(m);
+  acb_t *sender = fpr_hart()->current;
   int pushed = -1;
   if (__atomic_load_n(&a->var, __ATOMIC_ACQUIRE) != ST_DEAD) {
     c = chan_for(a, (uw)fpr_hart()->current, 1);
@@ -44,8 +51,13 @@ static V a_send_arc(V av, V m) {
   }
   if (pushed != 1) {
     fpr_arc_decref(m); /* the receiver's share, returned */
+    if (standing && sender) fpr_rx_push(sender, m);
     return send_err(pushed < 0 ? "dead actor" : "mailbox full");
   }
+  /* the sender's standing share ends with its turn: no user `drop`
+   * (ARC amendment A1).  Pushed after the publish so the receiver cannot
+   * race a release of a share not yet registered. */
+  if (standing && sender) fpr_rx_push(sender, m);
   __atomic_thread_fence(__ATOMIC_SEQ_CST); /* Dekker: publish before flag read */
   wake(a);
   return OK_UNIT;

@@ -1477,15 +1477,19 @@ uw fpr_arc_live_count(void) { return arc_live; }
  * the sender keeps using what it shared -- and every send adds the
  * receiver's share on top.  A message root (already counted once for
  * its current holder) just gains the receiver's.  Every holder
- * releases with `drop`; the last drop reclaims exactly as today.
+ * releases with `drop`; the last drop reclaims exactly as today.  The
+ * return value says whether this call made the standing share: the sender
+ * never writes a `drop` (ARC amendment A1, open point 1), so the caller
+ * registers that share as one of the sender's turn roots and it is released
+ * at the sender's turn boundary like a received message.
  * First promotion of a pool value pins its slab (escaped++), so the
  * shared object outlives the sender's poolReset/death by the existing
  * orphan machinery.  This is the v1 mechanism; the mailbox-serialized
  * ARC.qa (docs/2026-08-29-MEMORY-V2-PLAN.md phase 4) replaces the table+lock
  * underneath without changing this contract. */
-void fpr_arc_promote_share(V v) {
-  if (fpr_plane_memory) { fpr_plane_memory->arc_incref(v); return; }
-  if (arc_by_value(v)) return; /* ints, immortal statics, handles: by value */
+int fpr_arc_promote_share(V v) {
+  if (fpr_plane_memory) { fpr_plane_memory->arc_incref(v); return 0; }
+  if (arc_by_value(v)) return 0; /* ints, immortal statics, handles: by value */
   arc_reserve(); /* the next table, if one is due, before the lock */
   fpr_lock(&arc_lock);
   int found;
@@ -1499,6 +1503,7 @@ void fpr_arc_promote_share(V v) {
   }
   arct[i].cnt++; /* the receiver's share */
   fpr_unlock(&arc_lock);
+  return !found;
 }
 
 /* is v a TRACKED message root living in an ownerless slab?  The exact
