@@ -497,42 +497,6 @@
    }
   }
  },
- "intMax": {
-  "sig": "intMax : Unit -> Int",
-  "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)",
-  "doc": "Deprecated: 2^62-1, the old small-Int bound, kept for frozen modules. Int is exact and has no maximum.",
-  "profile": "both",
-  "variants": {
-   "fpr": {
-    "sig": "intMax : Unit -> Int",
-    "doc": "Deprecated: 2^62-1, the old small-Int bound, kept for frozen modules. Int is exact and has no maximum.",
-    "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)"
-   },
-   "sol": {
-    "sig": "intMax : Unit -> Int",
-    "doc": "Deprecated: 2^62-1, the old small-Int bound, kept for frozen modules. Int is exact and has no maximum.",
-    "section": "Sol builtins (sol-vm/Sol/Infer.hs)"
-   }
-  }
- },
- "intMin": {
-  "sig": "intMin : Unit -> Int",
-  "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)",
-  "doc": "Deprecated: -2^62, the old small-Int bound, kept for frozen modules. Int is exact and has no minimum.",
-  "profile": "both",
-  "variants": {
-   "fpr": {
-    "sig": "intMin : Unit -> Int",
-    "doc": "Deprecated: -2^62, the old small-Int bound, kept for frozen modules. Int is exact and has no minimum.",
-    "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)"
-   },
-   "sol": {
-    "sig": "intMin : Unit -> Int",
-    "doc": "Deprecated: -2^62, the old small-Int bound, kept for frozen modules. Int is exact and has no minimum.",
-    "section": "Sol builtins (sol-vm/Sol/Infer.hs)"
-   }
-  }
- },
  "fileRead": {
   "sig": "fileRead : String -> String",
   "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)",

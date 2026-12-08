@@ -515,7 +515,7 @@ halArities =
       ("myself", 1), ("spawn", 1), ("send", 2), ("sendLinear", 2), ("sendFrozen", 2), ("sendArc", 2), ("receive", 1), ("receiveFrom", 2), ("receiveFromRes", 2), ("receiveFromNow", 2), ("receiveUntil", 2), ("receiveFromUntil", 3), ("Sys.nextId", 1),
       ("spawnCap", 3), ("spawnCapOn", 4), ("spawnOn", 2), ("spawnHeap", 2), ("Sys.spawnApp", 1), ("timeNow", 1), ("Stmt.result", 2),
       ("kill", 1), ("yield", 1), ("drop", 1), ("keep", 1), ("device", 1), ("reg32", 2),
-      ("heapUsed", 1), ("intMax", 1), ("intMin", 1),
+      ("heapUsed", 1),
       ("Sys.poolReset", 1), ("Sys.mtime", 1), ("Sys.uptimeMs", 1), ("Sys.sleepUs", 1), ("Sys.logAt", 2), ("Sys.memStats", 1), ("Sys.memInfo", 1), ("Sys.loop", 2),
       ("Num.div", 2), ("Num.sqrt", 1), ("Num.floor", 1), ("Num.round", 1), ("Num.floorDiv", 2), ("Num.trunc", 1),
       ("Num.sin", 1), ("Num.cos", 1), ("Num.tan", 1), ("Num.asin", 1), ("Num.acos", 1), ("Num.atan", 1), ("Num.exp", 1), ("Num.log", 1), ("Num.log2", 1), ("Num.pow", 2), ("Num.atan2", 2), ("Num.bits", 1),

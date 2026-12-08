@@ -132,8 +132,7 @@ data ModUnit = ModUnit
   { muHash :: String,
     muTops :: [STop], -- as parsed (uses pin-normalized, not yet qualified)
     muAliases :: [(Name, String)], -- import alias -> dep hash
-    muRenames :: [(Name, M.Map Name Name)], -- import alias -> deprecated export remaps
-    muNotes :: [String], -- deprecation warnings from this unit's uses
+    muNotes :: [String], -- unpinned-use notes from this unit's uses
     muAnchors :: Anchors, -- bind name -> (file, line), pre-qualification
     muSrc :: (FilePath, String) -- the unit's source (the locator scans it)
   }
@@ -156,22 +155,21 @@ loadDeps ::
   [FilePath] ->
   FilePath ->
   [STop] ->
-  IO (Either String ([(Name, String)], [String], [(Name, M.Map Name Name)]))
+  IO (Either String ([(Name, String)], [String]))
 loadDeps cache stack dir tops = do
   let uses = [(a, s) | TUse a s <- tops]
-  r <- foldM step (Right ([], [], [])) uses
-  pure (fmap (\(as, ns, rs) -> (reverse as, reverse ns, reverse rs)) r)
+  r <- foldM step (Right ([], [])) uses
+  pure (fmap (\(as, ns) -> (reverse as, reverse ns)) r)
   where
     step (Left e) _ = pure (Left e)
-    step (Right acc@(as, ns, rens)) (alias, spec) = do
+    step (Right acc@(as, ns)) (alias, spec) = do
       let (nm0, wantHash) = specParts spec
-      case retiredStdModuleMessage nm0 of
+      -- D11: a removed std module is an error naming its replacement, never
+      -- an alias.  A pinned use still resolves by hash (the .fpr store).
+      case removedStdModuleMessage nm0 of
         Just msg | null wantHash -> pure (Left msg)
         _ -> do
-          let dep = if null wantHash then lookupStdDeprecation nm0 else Nothing
-              nm = maybe nm0 depNew dep
-              depNotes = maybe [] (\d -> [deprecationWarning d]) dep
-              thisRenames = maybe [] depRenames dep
+          let nm = nm0
               path0 = specFile dir nm
           -- importer-relative first, as always; a miss then looks under the
           -- toolchain's home and the installed packages (Home.hs), so a program
@@ -239,9 +237,7 @@ loadDeps cache stack dir tops = do
                             ++ "\"  (pin it to freeze this exact code)"
                           | null wantHash
                         ]
-                   in let pragmaNs = deprecatedPragmaNote nm0 [n | TSig n _ _ <- muTops mu]
-                          moreRens = if null thisRenames then rens else (alias, M.fromList thisRenames) : rens
-                       in Right ((alias, muHash mu) : as, pragmaNs ++ depNotes ++ note ++ ns, moreRens)
+                   in Right ((alias, muHash mu) : as, note ++ ns)
 
 loadModule ::
   IORef (M.Map FilePath ModUnit) ->
@@ -269,12 +265,12 @@ loadModule cache stack path0 = do
                   r <- loadDeps cache (path : stack) (takeDirectory path) tops
                   case r of
                     Left e -> pure (Left e)
-                    Right (aliases, notes, renames) -> do
+                    Right (aliases, notes) -> do
                       -- pin-normalize this module's own uses before hashing:
                       -- the hash is a Merkle root over the dependency tree
                       let pinned = [pinUse aliases t | t <- tops]
                           h = hashAST pinned
-                          mu = ModUnit h tops aliases renames notes (bindAnchors path src tops) (path, src)
+                          mu = ModUnit h tops aliases notes (bindAnchors path src tops) (path, src)
                       modifyIORef' cache (M.insert path mu)
                       when (solSource path) $ modifyIORef' solUnits (S.insert h)
                       pure (Right mu)
@@ -300,8 +296,7 @@ data REnv = REnv
     -- module members, where the whole name qualifies.
     reSelfStructs :: S.Set Name, -- this unit's own struct tops
     reDepStructs :: M.Map Name (S.Set Name), -- import alias -> dep's struct tops
-    reDepSelfNames :: M.Map Name (S.Set Name), -- import alias -> dep's own defined names
-    reDepRenames :: M.Map Name (M.Map Name Name) -- import alias -> deprecated export remaps
+    reDepSelfNames :: M.Map Name (S.Set Name) -- import alias -> dep's own defined names
   }
 
 -- resolve one name occurrence (non-binding position).
@@ -320,17 +315,11 @@ refName env conPos bound nm0
         Just t <- M.lookup h (reAliasSubst env) =
           chase (k + 1) (t ++ "." ++ rest)
       | otherwise = n
-    applyDepRenames a rest =
-      case M.lookup a (reDepRenames env) of
-        Nothing -> rest
-        Just m ->
-          case break (== '.') rest of
-            (s, more) -> M.findWithDefault s s m ++ more
     go nm
       | not conPos, Just h <- M.lookup nm (reAliases env) = Right h -- bare alias = hash string
       | (a, '.' : rest0) <- break (== '.') nm,
         Just h <- M.lookup a (reAliases env) =
-          let rest = applyDepRenames a rest0
+          let rest = rest0
            in case break (== '.') rest of
             -- `M.Rand.next` where Rand is a struct in M: the struct name
             -- qualifies, the field stays -- `Rand@hash.next` is the flat
@@ -371,11 +360,10 @@ renameTops env qh tops = concatMap top tops
     -- is the HAL's (an fpr_g_ symbol some C file defines), global by
     -- nature, so it is never qualified with this module's hash.
     defined = S.fromList [n | TBind n _ _ _ <- tops]
-    qualSig n = if n == "$module" || isDeprecatedPragma n || S.member n defined then qual n else n
+    qualSig n = if n == "$module" || S.member n defined then qual n else n
     top = \case
       TUse {} -> [] -- consumed by the loader
       TAlias {} -> [] -- folded into reAliasSubst
-      TSig n _ _ | isDeprecatedPragma n -> []
       TSkip -> []
       TShape n fs -> [TShape n [(f, ty t) | (f, t) <- fs]] -- structural: never qualified
       TSig n (as, r) pres -> [TSig (qualSig n) (map ty as, ty r) (map renamePre pres)]
@@ -509,7 +497,7 @@ loadProgram preludeTops0 rootPath rootTops0 = do
   r <- loadDeps cache [] (takeDirectory rootPath) rootTops0
   case r of
     Left e -> pure (Left e)
-    Right (rootAliases, notes, rootRenames) -> do
+    Right (rootAliases, notes) -> do
       -- every loaded module, once per hash. The cache is keyed by path, and
       -- one content can be reached by two (a pinned use that resolves from
       -- the .fpr store while another importer finds the same content in the
@@ -524,13 +512,10 @@ loadProgram preludeTops0 rootPath rootTops0 = do
             pure (p, rt, us)
       case localed of
         Left e -> pure (Left e)
-        Right (preludeTops, rootTops, units) -> loadProgramWith preludeTops rootTops units rootAliases notes rootRenames
+        Right (preludeTops, rootTops, units) -> loadProgramWith preludeTops rootTops units rootAliases notes
   where
-    loadProgramWith preludeTops rootTops units rootAliases notes rootRenames = do
-      -- notes from nested (module-internal) unpinned uses:
-      -- deprecation warnings from units reached through the root
-      -- (unpinned-use pin hints stay silent for nested modules, as before)
-      let depNotes = filter ("warning:" `isPrefixOf`) (concatMap muNotes units)
+    loadProgramWith preludeTops rootTops units rootAliases notes = do
+      -- (unpinned-use pin hints stay silent for nested modules)
       let unitSelfNames =
             M.fromList [(muHash mu, unitDefinedNames (muTops mu)) | mu <- units]
           unitStructs =
@@ -547,8 +532,7 @@ loadProgram preludeTops0 rootPath rootTops0 = do
                 reAliasSubst = M.fromList [(a, b) | TAlias a b <- rootTops],
                 reSelfStructs = S.empty, -- root structs keep their names; refs already match
                 reDepStructs = depMap unitStructs rootAliases,
-                reDepSelfNames = depMap unitSelfNames rootAliases,
-                reDepRenames = M.fromList rootRenames
+                reDepSelfNames = depMap unitSelfNames rootAliases
               }
           root' = renameTops rootEnv "" rootTops
           merged = preludeTops ++ concat unitTops ++ root'
@@ -579,7 +563,7 @@ loadProgram preludeTops0 rootPath rootTops0 = do
       pure $ case resolved of
         Left e -> Left e
         Right (merged', unitPairs', root'') ->
-          Right (LoadResult merged' exports (notes ++ depNotes) unitPairs' root'' rootHash unitAnchors rootAliases unitSources)
+          Right (LoadResult merged' exports notes unitPairs' root'' rootHash unitAnchors rootAliases unitSources)
     pinRoot aliases (TUse a spec) =
       let (nm, _) = specParts spec
           hs = maybe "?" id (lookup a aliases)
@@ -618,7 +602,6 @@ loadProgram preludeTops0 rootPath rootTops0 = do
                   M.fromList
                     [ (a, M.findWithDefault S.empty h unitSelfNames)
                       | (a, h) <- muAliases mu
-                    ],
-                reDepRenames = M.fromList (muRenames mu)
+                    ]
               }
        in renameTops env (muHash mu) (muTops mu)

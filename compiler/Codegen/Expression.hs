@@ -473,7 +473,7 @@ foreignName h = not (any (`isPrefixOf` h) expanded) && h `notElem` inlined
     -- is a direct C entry
     expanded = ["$arc.", "$mem.", linkerSymbolPrefix, "$trmc.", entryTickName]
     -- the plain names lowered in place (arithOps, cmpOps, bitOps, shiftOps, the string primitives, deprecated int bounds)
-    inlined = ["+", "-", "*", "/", "<", ">", "<=", ">=", "==", "!=", "charAt", "strlen", "intMin", "intMax", "band", "bor", "bxor", "BITSHIFTL", "BITSHIFTR"]
+    inlined = ["+", "-", "*", "/", "<", ">", "<=", ">=", "==", "!=", "charAt", "strlen", "band", "bor", "bxor", "BITSHIFTL", "BITSHIFTR"]
 
 -- a head is a primitive only when nothing shadows it
 isPrim :: Cx -> Env -> Name -> Bool
@@ -1106,14 +1106,6 @@ applicationValue cx env headExpr arguments = case form env headExpr of
             Nothing -> do
               v <- emit TInt (OCharAt str index)
               pure (v, TInt)
-      -- Deprecated compatibility primitives: fixed at the old 64-bit small-Int
-      -- bounds on W64 (2^62 - 1 / -2^62) and W32 bounds on W32 so frozen pins
-      -- continue to compile; refused in newly committed modules (Commit.hs).
-      | isPrim cx env h, h `elem` ["intMin", "intMax"], [a] <- arguments, Just (Prim 1 _ _) <- M.lookup h (cxHal cx) -> do
-          _ <- value a
-          let (lo, hi) = intBounds (policyWidth (cxPolicy cx))
-          v <- emit TInt (OConstInt (if h == "intMin" then lo else hi))
-          pure (v, TInt)
       -- an inlined callee's entry safepoint (Inline.hs); its value is Unit
       | h == entryTickName, [_] <- arguments -> mapM_ emitDo (fuelTick (cxPolicy cx)) >> nullaryValue 0 0
       -- TRMC tail link store (Core.Typed.Trmc): overwrite field 1 of a uniquely owned Cons cell

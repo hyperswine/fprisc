@@ -29,7 +29,6 @@ lens	builtin
 list	builtin
 sortedmap	builtin
 math	builtin
-pagination	builtin
 parse	builtin	not in the 19 Nov map; placed by its imports
 path	builtin
 semver	builtin	not in the 19 Nov map; placed by its imports
@@ -70,7 +69,6 @@ term	base
 tls	base
 transport	base
 ws	base
-appearance	extbase
 browser	extbase
 clientcalc	extbase
 game	extbase
@@ -78,17 +76,9 @@ javascript	extbase
 live	extbase
 livejs	extbase
 livereload	extbase
-money	extbase
 mvu	extbase
 reload	extbase
 reloadcatalog	extbase
-sessionauth	extbase
 ui	extbase
 view	extbase
 watch	extbase
-checkdemo	app	application-specific; leaves std (Q7)
-gitrevision	app	application-specific; leaves std (Q7)
-mjpeg	app	application-specific; leaves std (Q7)
-printeralertcodes	app	application-specific; leaves std (Q7)
-printeralerts	app	application-specific; leaves std (Q7)
-printertelemetry	app	application-specific; leaves std (Q7)

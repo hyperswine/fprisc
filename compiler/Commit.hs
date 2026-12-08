@@ -139,10 +139,6 @@ commitMain args = do
     hPutStrLn stderr ("commit refused: " ++ file ++ " uses effect syntax under the project's default profile (fpr.toml); a committed module states its own")
     hPutStrLn stderr "  fix: start the file with `profile base, effects.`"
     exitFailure
-  let deprecated = deprecatedIntBounds (muTops mu)
-  unless (null deprecated) $ do
-    hPutStrLn stderr ("commit refused: " ++ intercalate ", " deprecated ++ " deprecated (Int is arbitrary-precision in v1.0); remove them before committing a new version")
-    exitFailure
   let renamed = deprecatedRenames (muTops mu)
   unless (null renamed) $ do
     hPutStrLn stderr ("commit refused: deprecated names " ++ intercalate ", " [old ++ " (now " ++ new ++ ")" | (old, new) <- renamed] ++ "; rename them before committing a new version")
@@ -420,11 +416,6 @@ rewriteUse old new = go
         lit `isPrefixOf` after =
           "use" ++ ws ++ "\"" ++ new ++ "\"" ++ go (drop (length lit) after)
       | otherwise = c : go rest
-
--- Free references to deprecated intMax/intMin in a module being committed.
--- Local bindings (e.g. a module defining its own `intMax`) shadow the builtin.
-deprecatedIntBounds :: [STop] -> [String]
-deprecatedIntBounds = freeBuiltinUses ["intMax", "intMin"]
 
 -- Builtins renamed before 1.0 whose old name is still accepted as a
 -- deprecated alias (old, new). A new commit uses the new name.

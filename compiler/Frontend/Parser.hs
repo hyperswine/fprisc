@@ -914,7 +914,6 @@ topDecl =
   choice
     [ try unsafeModuleDecl,
       try profileDecl,
-      try deprecatedDecl,
       coeffectFormer,
       try coeffectDecl,
       evalDecl,
@@ -978,17 +977,6 @@ profileFeatures = many $ do
   unless (f `elem` featureNames) $
     fail ("unknown feature `" ++ f ++ "` (known: " ++ unwords featureNames ++ ")")
   pure (maybe f (const ('-' : f)) minus)
-
--- `deprecated "std/binary".` — a compatibility module names its
--- replacement.  Represented as a TSig for the reserved name
--- `$deprecated:<path>` so Modules.hs can emit a compile warning without
--- a new STop constructor.  Dropped before codegen (it is not a foreign).
-deprecatedDecl :: P STop
-deprecatedDecl = do
-  _ <- lexeme (string "deprecated" <* notFollowedBy (satisfy identChar))
-  spec <- rawString
-  dotTerm
-  pure (TSig ("$deprecated:" ++ spec) ([], TCon "Unit" []) [])
 
 -- `coeffect BuildConfig : Config.` — declares a named ambient read-only
 -- capability / context value (docs/2026-12-02-EFFECTS-PROPOSAL.md).

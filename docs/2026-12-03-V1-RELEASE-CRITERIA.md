@@ -55,7 +55,7 @@ the language; ExtBase and application modules are not (Q7).
 | Typed `Actor msg`; `spawn` and `send` stop taking `Int` | Q4 | design page: [typed actors proposal](2026-12-02-TYPED-ACTORS-PROPOSAL.md) (2 Dec), not implemented; changes the types of every actor program |
 | `sendArc` becomes `sendFrozen`; `Rc.*`, `--arc`, `FPR_BUILTIN_ARC` go | ARC amendment A1-A5 | not started |
 | `String` is valid UTF-8, with a native `Bytes` for arbitrary bytes | D10 | not started; **blocked**: std/binary, std/ws and std/digest build byte strings with `chr`, so native needs `Bytes` first, and two choices are open (what `chr` becomes; a slice inside a code point) |
-| One alias scheme or none | D11 | three schemes exist |
+| One alias scheme or none | D11 | done (8 Dec, ari/d11-no-aliases): the std module aliases, the deprecated std copies and `intMax`/`intMin` are gone, their old names errors that name the replacement; `sendArc`'s alias goes with the ARC removal |
 | std split by layer, modules moved | Q7 | std consolidated 107 to 66 instead; no layer declared |
 | Effects and coeffects: the reserved words and contract syntax | effects proposal (2 Dec), milestones 1-6 landed | landed; the [implementation review](2026-12-03-EFFECTS-IMPLEMENTATION-REVIEW.md) (3 Dec) says it is not Q3 and does not discharge it, see §5 |
 | Patterns and payload-free enums | design (2 Dec), slice 1 landed | in progress; any new reserved word or changed pattern meaning must land before |

@@ -357,11 +357,6 @@ static V g_strlen(V s) {
  * editor and path splitter build strings incrementally with this. */
 /* the Int's bounds on this word, as primitives: a 63-bit literal is refused
  * where the Int is narrower, and a module cannot name a prelude constant */
-/* Deprecated compatibility bounds fixed at the old 64-bit small-Int range
- * (2^62 - 1 / -2^62 on 64-bit; 2^30 - 1 / -2^30 on 32-bit) so frozen pins
- * continue to compile. */
-static V g_intMax(V u) { (void)u; return TAG(INT_MAX_TAGGED); }
-static V g_intMin(V u) { (void)u; return TAG(INT_MIN_TAGGED); }
 static V g_chr(V c) {
   if (!ISINT(c)) fpr_trap("chr: not an Int");
   /* chr makes ONE BYTE; a value outside 0..255 used to be truncated
