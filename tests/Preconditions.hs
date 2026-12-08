@@ -158,6 +158,44 @@ main = do
   expect "an alias predicate conjoins with the parameter's own" [Discharged] (statusOf alias "caller" "bounded")
   check "an alias expands to its base type" (not ("TCon \"Pos\"" `isInfixOf` show (expanded alias)))
 
+  -- refined results: a postcondition, checked at each return (A5)
+  let post = unlines
+        [ "Pos = Type (n : Int | n > 0)."
+        , "Nat = Type (n : Int | n >= 0)."
+        , "one : Int -> Pos."
+        , "one x = 1."
+        , "clampN : Int -> Nat."
+        , "clampN n | n < 0 = 0."
+        , "clampN n = n."
+        , "succN : Nat -> Pos."
+        , "succN n = n + 1."
+        , "raw : Int -> Pos."
+        , "raw x = x."
+        , "zero : Int -> Pos."
+        , "zero x = 0."
+        , "countdown : Int -> Pos."
+        , "countdown n = if n > 1 then countdown (n - 1) else 1."
+        , "double : Pos -> Int."
+        , "double n = n * 2."
+        , "useOne x =\n  k = one x;\n  double k."
+        , "useRaw x = double (raw x)."
+        , "partialOne = one."
+        ]
+  expect "a literal return is proved" [Discharged] (statusOf post "one" "ensures")
+  expect "each return is settled with its arm's facts" [Discharged, Discharged] (statusOf post "clampN" "ensures")
+  expect "a returned offset is proved from a precondition" [Discharged] (statusOf post "succN" "ensures")
+  expect "an unproved return is one check" [RuntimeCheck] (statusOf post "raw" "ensures")
+  expect "a provably false return is refused" [Refuted] (statusOf post "zero" "ensures")
+  expect "a tail call to itself is not re-checked" [Discharged] (statusOf post "countdown" "ensures")
+  expect "a bound result is a fact at the call site" [Discharged] (statusOf post "useOne" "double")
+  expect "a nested call is still checked by the callee's precondition" [RuntimeCheck] (statusOf post "useRaw" "double")
+  check "a refined result expands to its base type" (not ("TCon \"Pos\"" `isInfixOf` show (expanded post)))
+  let postTops = let ts = expanded post in snd (applyPreconds (preTable ts) (preInts ts) ts)
+  check "the run-time check blames the function"
+    (any (\t -> case t of TBind "raw" _ _ body -> "postcondition violated: raw ensures" `isInfixOf` show body; _ -> False) postTops)
+  check "a partial application is not a call site fact"
+    (M.member "one" (piPosts (preInts (expanded post))))
+
   -- a provably false length obligation is refused
   expect "an index at the length is refused" [Refuted]
     (statusOf (at ++ "past xs = at xs (listLen xs).\n") "past" "at")
@@ -224,8 +262,10 @@ main = do
     "f : (k : I32 | k < 3000000000) -> I32.\nf k = k.\n" "does not fit I32"
   refusedWith "a length cannot be compared with a fixed-width value"
     "f : (xs : List Int) -> (k : I32 | k < len xs) -> I32.\nf xs k = k.\n" "len is an Int"
-  refusedWith "a refined alias as a result is refused"
-    "Pos = Type (n : Int | n > 0).\nf : Int -> Pos.\nf x = x.\n" "as the result of f"
+  refusedWith "a refined alias inside a result type is refused"
+    "Pos = Type (n : Int | n > 0).\nf : Int -> List Pos.\nf x = [x].\n" "inside the result type of f"
+  check "a refined alias as a result is allowed (a postcondition)"
+    (null (errors "Pos = Type (n : Int | n > 0).\nf : Int -> Pos.\nf x = x.\n"))
   refusedWith "a refined alias inside a type is refused"
     "Pos = Type (n : Int | n > 0).\nf : List Pos -> Int.\nf x = 1.\n" "inside a parameter type of f"
   refusedWith "a top-level require is refused"
