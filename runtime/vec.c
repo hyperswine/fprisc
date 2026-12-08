@@ -718,6 +718,117 @@ FPR_FN(fpr_g_Vector_x2eLin_x2efromList, h_fromList, 1);
 FPR_FN(fpr_g_Vector_x2eLin_x2efromListAs, h_fromListAs, 2);
 FPR_FN(fpr_g_Vector_x2eLin_x2etoList, h_toList, 1);
 FPR_FN(fpr_g_Vector_x2eLin_x2efree, h_free, 1);
+
+/* ---- the persistent Vector -------------------------------------------- */
+/* `Vector a`: an immutable contiguous array, var = length, the elements as
+ * V fields.  It is an ordinary value -- fpr_alloc, shared freely, copied out
+ * of regions by the generic walkers -- and nothing writes it after it is
+ * built: set and push copy.  `Vector 1 a` (above) is the in-place one. */
+#define PVEC_MAX ((uw)0xffffffffu)
+static V pvec_alloc(uw n, const char *who) {
+  if (n > PVEC_MAX || n > (~(uw)0 - 8) / sizeof(V)) fpr_cpanic(who);
+  hdr_t *h = (hdr_t *)fpr_alloc(8 + n * sizeof(V));
+  h->tid = T_PVEC;
+  h->var = (uint32_t)n;
+  return (V)h;
+}
+static inline V *pvec_items(V v) { return (V *)((char *)v + 8); }
+static inline uw pvec_chk(V v, const char *who) {
+  if (!ISPTR(v) || TID(v) != T_PVEC) fpr_cpanic(who);
+  return ((hdr_t *)v)->var;
+}
+static V p_fromList(V xs) {
+  uw n = 0;
+  for (V c = xs; ISPTR(c) && TID(c) == T_LIST && ((hdr_t *)c)->var == 1; c = *(V *)((char *)c + 8 + sizeof(uw))) n++;
+  V out = pvec_alloc(n, "Vector.fromList: length out of range");
+  V *it = pvec_items(out);
+  uw i = 0;
+  for (V c = xs; i < n; c = *(V *)((char *)c + 8 + sizeof(uw))) it[i++] = *(V *)((char *)c + 8);
+  return out;
+}
+static V p_toList(V v) {
+  uw n = pvec_chk(v, "Vector.toList: not a Vector");
+  V acc = V_NIL;
+  for (uw i = n; i > 0; i--) {
+    hdr_t *c = (hdr_t *)fpr_alloc(8 + 2 * sizeof(uw));
+    c->tid = T_LIST;
+    c->var = 1;
+    *(V *)((char *)c + 8) = pvec_items(v)[i - 1];
+    *(V *)((char *)c + 8 + sizeof(uw)) = acc;
+    acc = (V)c;
+  }
+  return acc;
+}
+static V p_len(V v) { return TAG((sw)pvec_chk(v, "Vector.len: not a Vector")); }
+static V p_get(V iv, V v) {
+  uw n = pvec_chk(v, "Vector.get: not a Vector");
+  if (!ISINT(iv)) fpr_cpanic("Vector.get: index not an Int");
+  sw i = UNTAG(iv);
+  if (i < 0 || (uw)i >= n) fpr_trap_range("Vector.get: index out of range", i, n);
+  return pvec_items(v)[i];
+}
+/* a copy with element i replaced; the original is unchanged */
+static V p_set(V iv, V x, V v) {
+  uw n = pvec_chk(v, "Vector.set: not a Vector");
+  if (!ISINT(iv)) fpr_cpanic("Vector.set: index not an Int");
+  sw i = UNTAG(iv);
+  if (i < 0 || (uw)i >= n) fpr_trap_range("Vector.set: index out of range", i, n);
+  V out = pvec_alloc(n, "Vector.set: length out of range");
+  if (n) __builtin_memcpy(pvec_items(out), pvec_items(v), n * sizeof(V));
+  pvec_items(out)[i] = x;
+  return out;
+}
+/* a copy one longer, x at the end */
+static V p_push(V x, V v) {
+  uw n = pvec_chk(v, "Vector.push: not a Vector");
+  V out = pvec_alloc(n + 1, "Vector.push: length out of range");
+  if (n) __builtin_memcpy(pvec_items(out), pvec_items(v), n * sizeof(V));
+  pvec_items(out)[n] = x;
+  return out;
+}
+/* Vector.Lin.freeze: the elements of a Vector 1, copied into a persistent
+ * Vector; the linear one is consumed (released). */
+static V p_freeze(V vec) {
+  vec_t *x = vchk(vec, "Vector.Lin.freeze: not a Vector 1");
+  V out = pvec_alloc(x->len, "Vector.Lin.freeze: length out of range");
+  for (uw i = 0; i < x->len; i++) pvec_items(out)[i] = row_at(x, i);
+  vfree(x);
+  return out;
+}
+static V p_map(V f, V v) {
+  uw n = pvec_chk(v, "Vector.map: not a Vector");
+  V out = pvec_alloc(n, "Vector.map: length out of range");
+  for (uw i = 0; i < n; i++) pvec_items(out)[i] = fpr_apply(f, pvec_items(v)[i]);
+  return out;
+}
+static V p_fold(V f, V acc, V v) {
+  uw n = pvec_chk(v, "Vector.fold: not a Vector");
+  for (uw i = 0; i < n; i++) acc = fpr_apply2(f, acc, pvec_items(v)[i]);
+  return acc;
+}
+/* the kept elements, in order.  The cell is sized for all n; the slots past
+ * the kept count stay zero, which no walker follows and == does not read. */
+static V p_filter(V f, V v) {
+  uw n = pvec_chk(v, "Vector.filter: not a Vector");
+  V out = pvec_alloc(n, "Vector.filter: length out of range");
+  uw k = 0;
+  for (uw i = 0; i < n; i++) {
+    V x = pvec_items(v)[i];
+    if (BOOL_VAL(fpr_apply(f, x))) pvec_items(out)[k++] = x;
+  }
+  ((hdr_t *)out)->var = (uint32_t)k;
+  return out;
+}
+FPR_FN(fpr_g_Vector_x2emap, p_map, 2);
+FPR_FN(fpr_g_Vector_x2efold, p_fold, 3);
+FPR_FN(fpr_g_Vector_x2efilter, p_filter, 2);
+FPR_FN(fpr_g_Vector_x2efromList, p_fromList, 1);
+FPR_FN(fpr_g_Vector_x2etoList, p_toList, 1);
+FPR_FN(fpr_g_Vector_x2elen, p_len, 1);
+FPR_FN(fpr_g_Vector_x2eget, p_get, 2);
+FPR_FN(fpr_g_Vector_x2eset, p_set, 3);
+FPR_FN(fpr_g_Vector_x2epush, p_push, 2);
+FPR_FN(fpr_g_Vector_x2eLin_x2efreeze, p_freeze, 1);
 FPR_FN(fpr_g_Vector_x2eLin_x2esplit, h_split, 2);
 static V h_sortWith(V cmp, V vec); /* below, beside h_dup */
 FPR_FN(fpr_g_sortVecWith, h_sortWith, 2);

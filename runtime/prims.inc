@@ -1049,6 +1049,8 @@ static int veq(V a0, V b0) {
        * lists different capacities when a free block is too small to split;
        * capacity and zero padding are not part of a list's value. */
       nf = ((hdr_t *)a)->var == 1 ? 2 : 0;
+    } else if (TID(a) == T_PVEC) {
+      nf = ((hdr_t *)a)->var; /* the length agrees (veq_shallow); padding is not a field */
     } else if ((nf = tuple_arity(TID(a))) != 0) {
       /* typetag already agrees (veq_shallow); skip the layout table. */
     } else {
@@ -1325,6 +1327,11 @@ static void render(V v) {
       else rdec((sw)((bits_t *)v)->val);
       break;
     case T_PAP: remits("<fn>"); break;
+    case T_PVEC:
+      remits("Vector [");
+      for (uw i = 0; i < h->var; i++) { if (i) remits(", "); renderField(v,i); }
+      remit(']');
+      break;
     default:
       if (h->tid > T_TUPN && h->tid < T_TUPN_END) { /* a wide tuple: its arity is in its typeid */
         remit('(');
