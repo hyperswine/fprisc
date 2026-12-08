@@ -1,0 +1,1 @@
+a record shape is declared with Shape: write `Point = Shape { ... }.`
