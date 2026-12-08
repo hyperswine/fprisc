@@ -1,8 +1,8 @@
 profile builtin.
 rem a b = a - (a / b) * b.
 check ok = case ok of True -> Unit | False -> error "sort stress check failed".
-get p i = a = Addr.add p (i * 2); v = Mem.read16 a; _ = Rc.release a; v.
-put p i v = a = Addr.add p (i * 2); _ = Mem.write16 a v; Rc.release a.
+get p i = Mem.read16 (Addr.add p (i * 2)).
+put p i v = Mem.write16 (Addr.add p (i * 2)) v.
 fill p i n state = case i == n of True -> Unit | False ->
   next = rem (state * 109 + 89) 65536;
   _ = put p i next;
@@ -29,9 +29,10 @@ verify p i n prev hash = case i == n of True -> hash | False ->
   v = get p i;
   _ = check (v >= prev);
   verify p (i + 1) n v (rem (hash * 257 + v) 1000003).
-main =
-  _ = print "BEGIN sort";
-  before = Mem.liveAllocations Unit;
+# the run is one arena: its buffers and the boxed addresses Mem.alloc
+# returns are reclaimed when it returns (there is no Rc.release since ARC
+# amendment A4)
+run u =
   a = Mem.alloc 16384;
   b = Mem.alloc 16384;
   _ = fill a 0 8192 123;
@@ -39,7 +40,9 @@ main =
   hash = verify result 0 8192 0 0;
   _ = Mem.free a;
   _ = Mem.free b;
-  _ = Rc.release a;
-  _ = Rc.release b;
-  _ = check (Mem.liveAllocations Unit == before);
   print "SORT n=8192 hash={hash}".
+main =
+  _ = print "BEGIN sort";
+  before = Mem.liveAllocations Unit;
+  _ = Sys.arena (fn _ -> run Unit);
+  check (Mem.liveAllocations Unit == before).

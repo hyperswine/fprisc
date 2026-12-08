@@ -6,16 +6,16 @@ stress n = case n == 0 of
   True -> Unit
 | False ->
   a = [n];
-  b = Rc.retain a;
-  node = Node a b;
-  alias = Rc.retain node;
-  _ = Rc.release node;
-  _ = check (case alias of Node l r -> l == r);
-  _ = Rc.release alias;
+  node = Node a [n];
+  _ = check (case node of Node l r -> l == r);
   stress (n - 1).
 main =
   _ = check (sum 100000 0 == 5000050000);
-  _ = stress 10000;
+  # the stress cells live in an arena: nothing frees them by hand (ARC
+  # amendment A4), and the heap is back where it was when the arena returns
+  before = Mem.liveAllocations Unit;
+  _ = Sys.arena (fn _ -> stress 10000);
+  _ = check (Mem.liveAllocations Unit == before);
   all = I64.not (I64.truncN 0);
   _ = check (all == I64.mask 64 0);
   _ = check (I64.toInt all == -1);
@@ -41,9 +41,7 @@ main =
   z = Mem.realloc q 0;
   _ = check (Addr.eq z (Addr.null Unit));
   _ = Mem.free z;
-  xs = [1, 2, 3];
-  ys = Rc.retain xs;
-  _ = Rc.release xs;
-  _ = check (ys == [1, 2, 3]);
-  _ = Rc.release ys;
+  # an arena's result is copied out before its cells go
+  kept = Sys.arena (fn _ -> [1, 2, 3]);
+  _ = check (kept == [1, 2, 3]);
   print "BUILTIN HOLDS".
