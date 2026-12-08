@@ -1,0 +1,26 @@
+# Int amendment A5: a refined alias as a result type is a postcondition; each return is proved or checked (blaming the function), and the result is a fact where it is bound
+Pos = Type (n : Int | n > 0).
+Nat = Type (n : Int | n >= 0).
+
+clampN : Int -> Nat.
+clampN n | n < 0 = 0.
+clampN n = n.
+
+succN : Nat -> Pos.
+succN n = n + 1.
+
+double : Pos -> Int.
+double n = n * 2.
+
+countdown : unsafe Int -> Pos.
+countdown n = if n > 1 then countdown (n - 1) else 1.
+
+raw : Int -> Pos.
+raw x = x - 1.
+
+main =
+  k = succN (clampN (0 - 7));
+  _ = print (double k);
+  _ = print (countdown 100000);
+  _ = print (raw 5);
+  print (raw (listLen [1])).

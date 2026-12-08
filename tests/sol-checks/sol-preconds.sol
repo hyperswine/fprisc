@@ -38,6 +38,10 @@ runs ctx text want = ProcessResult c o e = script ctx text;
   _ = checked ctx "f n = _ = require (n > 2) \"why\"; n.\n> print (f 1).\n" "requirement violated: n > 2 (in f): why";
   _ = runs ctx "{half}{pos}> _ = require (3 > 2) \"ok\"; print \"\{half 8} \{dbl 4}\".\n" "4 8";
   _ = runs ctx "{half}g n = if n > 1 then half n else 0.\n> print (g 0 + g 6).\n" "3";
+  # a refined result is a postcondition (Int amendment A5)
+  _ = refused ctx "Pos = Type (n : Int | n > 0).\nz : Int -> Pos .\nz x = 0.\n> print (z 1).\n" "z: the result type ensures (result > 0), which is false at this return";
+  _ = checked ctx "Pos = Type (n : Int | n > 0).\nr : Int -> Pos .\nr x = x - 1.\n> print (r 1).\n" "postcondition violated: r ensures result > 0, got result=0";
+  _ = runs ctx "{pos}s : Int -> Pos .\ns x = if x > 0 then x else 1.\n> k = s 0; print (dbl k).\n" "2";
   # the REPL reports it and goes on
   ProcessResult rc ro re = unwrap (Proc.runNow (ProcessSpec ["{root}/fpr","sol","--repl"] work [("FPR_HOME",root),("SOL_CACHE_DIR","{work}/cache")] "> print 11.\n> print (12 / 0).\n> print 13.\n" 120000));
   _ = must "repl" (Str.contains "11" ro and Str.contains "13" ro and Str.contains "which is false here" (ro + re)) "exit {rc}\n{ro}{re}";

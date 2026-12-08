@@ -93,14 +93,25 @@ data PreInts = PreInts
     -- through its `$precond` entry), and in place of a proved `require` --
     -- an assumption states it: no code, read by the range pass
     -- (docs/2026-12-01-ASSUME-FACTS.md).
-    piAssume :: Bool
+    piAssume :: Bool,
+    -- Postconditions (Int amendment A5): a function whose result type is a
+    -- refined alias ensures its predicate, over `$result`, in the result's
+    -- numeric domain. Checked at each return, a fact at each call site.
+    piPosts :: M.Map Name (NumDom, SExpr)
   }
 
 preInts :: [STop] -> PreInts
 preInts tops = PreInts (M.fromList [(n, map domOf tys) | TSig n (tys, _) _ <- tops]) (lengthFunctions tops) False
+  (M.fromList [(n, (domOf r, q)) | TSig n (_, r) pres <- tops, Just (k, q) <- pres, k == ensuresKey])
 
 noInts :: PreInts
-noInts = PreInts M.empty M.empty False
+noInts = PreInts M.empty M.empty False M.empty
+
+-- the reserved signature entry that carries a postcondition, and the name
+-- its predicate gives the result ('$' cannot occur in a source identifier)
+ensuresKey, resultVar :: Name
+ensuresKey = "$ensures"
+resultVar = "$result"
 
 -- An assumption is `case p of True -> body | _ -> error <text>` whose text
 -- is two adjacent literal segments: the parser merges adjacent text, so no
@@ -252,8 +263,11 @@ lowerLen tys own ownName = go
 -- A refined alias is a parameter type that carries a precondition. Wherever
 -- it is a parameter's type, the parameter takes the base type and the
 -- predicate (conjoined with the parameter's own, if any), so the rest of
--- the pipeline sees an ordinary contract. Elsewhere (a result, a field, a
--- type argument) nothing would check it, so it is refused.
+-- the pipeline sees an ordinary contract. As a function's result type it is
+-- a postcondition (Int amendment A5): the result takes the base type and the
+-- signature carries the predicate over `$result` (ensuresKey), checked at
+-- each return by applyPreconds. Elsewhere (a field, a type argument) nothing
+-- would check it, so it is refused.
 type RefTable = M.Map Name (Name, Ty, SExpr)
 
 refinedTable :: [STop] -> RefTable
@@ -269,7 +283,10 @@ expandRefined tab
       TSig n (tys, r) pres ->
         let (params, markers) = splitAt (length tys) pres
             params' = params ++ replicate (length tys - length params) Nothing
-         in [TSig n (map base tys, r) (zipWith expand tys params' ++ markers)]
+            ensures = case r of
+              TCon a [] | Just (v, _, q) <- M.lookup a tab -> [Just (ensuresKey, substV v (SVar resultVar) q)]
+              _ -> []
+         in [TSig n (map base tys, base r) (zipWith expand tys params' ++ markers ++ ensures)]
       t -> [t]
     base t = case t of
       TCon a [] | Just (_, b, _) <- M.lookup a tab -> b
@@ -284,7 +301,7 @@ refinedErrors :: RefTable -> [STop] -> [String]
 refinedErrors tab tops
   | M.null tab = []
   | otherwise =
-      [ "the refined type " ++ a ++ " is used " ++ place ++ ": a refined type can only be a parameter's type (nothing checks it there)"
+      [ "the refined type " ++ a ++ " is used " ++ place ++ ": a refined type can only be a parameter's or a result's type (nothing checks it there)"
         | (place, ty) <- placed,
           a <- uses ty
       ]
@@ -294,7 +311,7 @@ refinedErrors tab tops
           TSig n (tys, r) _ ->
             [("inside a parameter type of " ++ n, ty) | TCon c args <- tys, M.member c tab, ty <- args]
               ++ [("inside a parameter type of " ++ n, ty) | ty <- tys, not (topRefined ty)]
-              ++ [("as the result of " ++ n, r)]
+              ++ [("inside the result type of " ++ n, r) | not (topRefined r)]
           TType n _ _ cons -> [("in a constructor of " ++ n, ty) | (_, ts) <- cons, ty <- ts]
           TShape n fs -> [("in a field of " ++ n, ty) | (_, ty) <- fs]
           TRefine n _ ty _ -> [("as the base of " ++ n, ty)]
@@ -469,6 +486,8 @@ renderNote :: PreNote -> String
 renderNote (PreNote caller callee p st) =
   if callee == "require"
     then "precond: " ++ caller ++ ": require (" ++ p ++ "): " ++ s
+    else if callee == "ensures"
+    then "precond: " ++ caller ++ " ensures (" ++ p ++ "): " ++ s
     else "precond: " ++ caller ++ " -> " ++ callee ++ " requires (" ++ p ++ "): " ++ s
   where
     s = case st of
@@ -485,6 +504,8 @@ refusals :: [PreNote] -> [String]
 refusals notes =
   [ if pnCallee n == "require"
       then pnCaller n ++ ": require (" ++ pnPred n ++ ") is false here"
+      else if pnCallee n == "ensures"
+      then pnCaller n ++ ": the result type ensures (" ++ pnPred n ++ "), which is false at this return"
       else pnCaller n ++ ": " ++ pnCallee n ++ " requires (" ++ pnPred n ++ "), which is false here"
     | n <- notes, pnStatus n == Refuted
   ]
@@ -871,7 +892,7 @@ applyPreconds tab ints tops = (concat notes ++ concat entryNotes, tops' ++ conca
           entry = assumeAtoms (piAssume ints) n (S.union shadow rebound) rebound (ownPreconds n pats)
           rewrite = do
             (g', sh, facts) <- guards n shadow (ownFacts n pats ++ fall) g
-            body' <- goE tab ints n sh facts body
+            body' <- goE tab ints n sh facts (ensureReturns n (S.union shadow rebound) body)
             pure (g', entry body')
           ((g', body'), PEnv _ ns) = runState rewrite (PEnv 0 [])
        in (TBind n pats g' body', reverse ns)
@@ -885,6 +906,25 @@ applyPreconds tab ints tops = (concat notes ++ concat entryNotes, tops' ++ conca
           (fs', ns) = unzip (map field fs)
        in (TStruct n sigs fs', concat ns)
     top _ t = (t, [])
+    -- A postcondition is checked at each return: every tail of the body
+    -- binds its value to `$result` and settles the predicate there, with the
+    -- facts of its arm, so a return the arm proves costs nothing. A tail call
+    -- to the function itself is left alone: its value was checked where that
+    -- call returned, and the call stays a tail call.
+    ensureReturns n bound body = case M.lookup n (piPosts ints) of
+      Nothing -> body
+      Just (_, q) -> tails bound body
+        where
+          tails sh e = case e of
+            SMark o x -> SMark o (tails sh x)
+            SBlock ss x -> SBlock ss (tails (S.union sh (stmtsBound ss)) x)
+            SCase scrut arms -> SCase scrut [(p, tails (S.union sh (pvars p)) b) | (p, b) <- arms]
+            _ | selfTail sh e -> e
+              | otherwise -> SBlock [SBind resultVar [] e, SUnit (SApp (SVar "$ensure") q)] (SVar resultVar)
+          selfTail sh e = case spine (unmark e) of
+            (h, _ : _) | SVar f <- unmark h -> f == n && not (S.member n sh)
+            _ -> False
+          stmtsBound ss = S.unions [case st of SBind x _ _ -> S.singleton x; SBindPat p _ -> pvars p; _ -> S.empty | st <- ss]
     canonAtom sh (l, op, r) = (canonLen ints sh l, op, canonLen ints sh r)
     -- Guards have sequential scope, including pattern-bound names. A
     -- Boolean guard becomes a fact only AFTER its own calls are checked.
@@ -1121,6 +1161,10 @@ goE tab ints caller = go
       other -> pure other
 
     goStmts sh facts [] = pure ([], sh, facts)
+    goStmts sh facts (SUnit (SApp (SVar "$ensure") q) : rest) = do
+      st' <- settleEnsure sh facts q
+      (rest', sh', facts') <- goStmts sh (facts ++ unshadowed sh (conjuncts (canonLen ints sh q))) rest
+      pure (SUnit st' : rest', sh', facts')
     goStmts sh facts (st : rest)
       | Just (bindIt, rhs) <- stmtRhs st,
         Just (c, msg) <- requireCall sh rhs = do
@@ -1142,9 +1186,11 @@ goE tab ints caller = go
             ([], SVar v) | not (S.member v sh) -> (SVar x, "==", SVar v) : facts1
             ([], SApp (SVar f) (SVar v))
               | f `elem` lenFns, not (S.member f sh), v /= x -> (SVar x, "==", SApp (SVar f) (SVar v)) : facts1
+            ([], c0) | x == resultVar, c <- stripMarks c0, fragA sh c, not (S.member x (varsA c)) -> (SVar x, "==", c) : facts1
             _ -> facts1
+          facts3 = facts2 ++ resultDom x ++ postFacts sh x ps rhs
           sh' = S.insert x sh
-      (rest', sh'', facts') <- goStmts sh' facts2 rest
+      (rest', sh'', facts') <- goStmts sh' facts3 rest
       pure (SBind x ps rhs' : rest', sh'', facts')
     goStmts sh facts (SBindPat p rhs : rest) = do
       rhs' <- go sh facts rhs
@@ -1156,6 +1202,41 @@ goE tab ints caller = go
       rhs' <- go sh facts rhs
       (rest', sh'', facts') <- goStmts sh facts rest
       pure (SUnit rhs' : rest', sh'', facts')
+
+    -- the generated `$result` takes the domain of the caller's own result
+    resultDom x = case M.lookup caller (piPosts ints) of
+      Just (DInt, _) | x == resultVar -> [intFact x]
+      _ -> []
+    -- `x = f args`, a saturated call of a function with a postcondition:
+    -- the predicate holds of x after the bind
+    postFacts sh x ps rhs = case (ps, spine (unmark rhs)) of
+      ([], (h, args))
+        | SVar f <- unmark h, not (S.member f sh), Just (dom, q) <- M.lookup f (piPosts ints),
+          length args == length (M.findWithDefault [] f (piDoms ints)), not (null args) ->
+            let q' = substV resultVar (SVar x) q
+             in [intFact x | dom == DInt] ++ (if predFrag sh q' then unshadowed sh (conjuncts q') else [])
+      _ -> []
+    -- a postcondition at one return: proved, it costs nothing; decidably
+    -- false, the unit is refused; otherwise one run-time check that blames
+    -- the function itself (not its caller)
+    settleEnsure sh facts q = do
+      let qc = canonLen ints sh q
+          shown = renderResult (renderP qc)
+          unit = SVar "Unit"
+      if entailsI DOther facts qc
+        then note (PreNote caller "ensures" shown Discharged) >> pure unit
+        else if refutesI DOther facts qc
+          then note (PreNote caller "ensures" shown Refuted) >> pure unit
+          else do
+            note (PreNote caller "ensures" shown RuntimeCheck)
+            let text = SStrI [SegStr ("postcondition violated: " ++ caller ++ " ensures " ++ shown ++ ", got result="), SegExpr (SVar resultVar)]
+            pure (SCase q [(PCon "True" [], unit), (PWild, SApp (SVar "error") text)])
+    renderResult = go
+      where
+        go str = case str of
+          [] -> []
+          _ | resultVar `isPrefixOf` str -> "result" ++ go (drop (length resultVar) str)
+          c : r -> c : go r
 
     -- `require cond` (or `require cond message`): proved, it is Unit and
     -- costs nothing; decidably false, the unit is refused; otherwise one
