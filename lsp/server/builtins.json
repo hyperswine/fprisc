@@ -363,32 +363,6 @@
    }
   }
  },
- "Rc.retain": {
-  "sig": "Rc.retain : a -> a",
-  "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)",
-  "doc": "These are **explicit unsafe ownership operations** for the default manual mode.\nThey are rejected when automatic ARC is enabled to prevent ownership being released twice.\nSupported values are acyclic, pointer/tagged-value ADTs, strings, words and\naddresses. Constructor fields consume ownership: call `Rc.retain` before putting\na shared child into an additional owning field or preserving an owning alias.\nDropping the last reference recursively releases owned fields. Immediate integers\nand image-static values are immortal. Borrowed references must not be released.\nA retain returns the same object; it does not copy it. Raw-buffer free/realloc\nrefuse shared allocations. …",
-  "profile": "fpr",
-  "variants": {
-   "fpr": {
-    "sig": "Rc.retain : a -> a",
-    "doc": "These are **explicit unsafe ownership operations** for the default manual mode.\nThey are rejected when automatic ARC is enabled to prevent ownership being released twice.\nSupported values are acyclic, pointer/tagged-value ADTs, strings, words and\naddresses. Constructor fields consume ownership: call `Rc.retain` before putting\na shared child into an additional owning field or preserving an owning alias.\nDropping the last reference recursively releases owned fields. Immediate integers\nand image-static values are immortal. Borrowed references must not be released.\nA retain returns the same object; it does not copy it. Raw-buffer free/realloc\nrefuse shared allocations. …",
-    "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)"
-   }
-  }
- },
- "Rc.release": {
-  "sig": "Rc.release : a -> Unit",
-  "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)",
-  "doc": "- Code loads at address zero. Unified RAM is exactly `[0, 65536)`. Startup sets\n  `gp` and `sp`, clears BSS, initializes the hart spill/render context and the\n  heap, then calls the generated `main`. No FPU setup. The current processor\n  supports Zicsr and direct machine traps; startup/exit clear `mtvec` for the\n  legacy host `DONE` protocol.\n- The upper 8 KiB is reserved for the downward-growing stack. The linker refuses\n  an image leaving less than 4 KiB between BSS and the stack reservation for the\n  heap. There is no runtime stack-overflow guard; call depth is the program's\n  responsibility. …",
-  "profile": "fpr",
-  "variants": {
-   "fpr": {
-    "sig": "Rc.release : a -> Unit",
-    "doc": "- Code loads at address zero. Unified RAM is exactly `[0, 65536)`. Startup sets\n  `gp` and `sp`, clears BSS, initializes the hart spill/render context and the\n  heap, then calls the generated `main`. No FPU setup. The current processor\n  supports Zicsr and direct machine traps; startup/exit clear `mtvec` for the\n  legacy host `DONE` protocol.\n- The upper 8 KiB is reserved for the downward-growing stack. The linker refuses\n  an image leaving less than 4 KiB between BSS and the stack reservation for the\n  heap. There is no runtime stack-overflow guard; call depth is the program's\n  responsibility. …",
-    "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)"
-   }
-  }
- },
  "str": {
   "sig": "str : a -> String",
   "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)",

@@ -93,7 +93,7 @@ EXPORT(Mem_x2eread64,read64,1); EXPORT(Mem_x2ewrite64,write64,2);
 
 /* Private compiler fusion entries. These keep the same unboxing/alignment,
  * volatile HAL operation and result representation as Addr.add + Mem.*,
- * without allocating an address that is immediately Rc.release'd. */
+ * without allocating a temporary address box. */
 static uw indexed(V a,V offset,uw alignment) {
   uw p=A(a)+(uw)UNTAG(offset);
   if(p%alignment)fpr_cpanic("Builtin: unaligned access");
@@ -114,9 +114,7 @@ static V alloc(V n){uw k=size(n);return box_addr(k?fpr_alloc(k):0);}
 static V resize(V a,V n){return box_addr(fpr_realloc(A(a),size(n)));}
 static V release(V a){fpr_free(A(a));return V_UNIT;}
 static V fence_(V u){(void)u;fpr_machine_fence();return V_UNIT;}
-static V rc_release(V v){fpr_builtin_release(v);return V_UNIT;}
 EXPORT(Mem_x2ealloc,alloc,1); EXPORT(Mem_x2erealloc,resize,2); EXPORT(Mem_x2efree,release,1); EXPORT(Mem_x2efence,fence_,1);
-EXPORT(Rc_x2eretain,fpr_builtin_retain,1); EXPORT(Rc_x2erelease,rc_release,1);
 
 static V live(V u){(void)u;return TAG(fpr_builtin_live_allocations());}
 EXPORT(Mem_x2eliveAllocations,live,1);
