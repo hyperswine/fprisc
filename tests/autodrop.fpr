@@ -1,6 +1,6 @@
 # autodrop.fpr — the drop-what-you-receive LAW discharged by the
 # compiler.  NO actor below writes a manual drop; the autodrop pass
-# inserts them (see the compile-time notes) and arcLive stays flat:
+# inserts them (see the compile-time notes) and Debug.arcLive stays flat:
 #   echo   the destructure shape: m = receive; (a, b) = m
 #   nsvc   the CASE-SCRUTINEE shape: m = receive; case m of Ask r s ->
 #          — the storage-actor loop.  The drop lands at the ARM's
@@ -63,7 +63,7 @@ loop me e n stop acc =
 # `ask2` tail-returns receiveFrom, so the FIXPOINT marks it a
 # receive-origin; `rq` binds its result, reads it through a case (a
 # borrow), and never drops -- shape 3 inserts the drop after the last
-# use.  200 rounds must leave arcLive flat, same witness as the
+# use.  200 rounds must leave Debug.arcLive flat, same witness as the
 # hand-free shapes above.
 ask2 : Int -> Int -> Int -> _ .
 ask2 me e n =
@@ -86,18 +86,18 @@ main =
   _ = nl >> puts "autodrop: the drop law, discharged by the compiler" >> nl;
   e = spawn echo;
   s1 = loop me e 1 1 0;
-  base = arcLive 0;
-  _ = puts "after round 1:    arcLive = {base}" >> nl;
+  base = Debug.arcLive 0;
+  _ = puts "after round 1:    Debug.arcLive = {base}" >> nl;
   s = loop me e 2 200 s1;
-  lv = arcLive 0;
-  _ = puts "after round 200:  arcLive = {lv}   (sum = {s})" >> nl;
+  lv = Debug.arcLive 0;
+  _ = puts "after round 200:  Debug.arcLive = {lv}   (sum = {s})" >> nl;
   v = spawn nsvc;
   s2 = nloop me v 1 200 0;
-  lv2 = arcLive 0;
-  _ = puts "case-shape 200:   arcLive = {lv2}  (lensum = {s2})" >> nl;
+  lv2 = Debug.arcLive 0;
+  _ = puts "case-shape 200:   Debug.arcLive = {lv2}  (lensum = {s2})" >> nl;
   s3 = rloop me e 1 200 0;
-  lv3 = arcLive 0;
-  _ = puts "shape-3 200:      arcLive = {lv3}  (sum = {s3})" >> nl;
+  lv3 = Debug.arcLive 0;
+  _ = puts "shape-3 200:      Debug.arcLive = {lv3}  (sum = {s3})" >> nl;
   verdict3 (lv == base) (lv2 == base) (lv3 == base) (s2 == 2092) .
 
 verdict3 : unsafe Bool -> Bool -> Bool -> Bool -> Unit .

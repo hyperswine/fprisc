@@ -397,7 +397,9 @@ builtinEnv =
       ("reg8", scheme [0, 1] (TFn (sv 0) (TFn tInt (sv 1)))),
       ("reg32", scheme [0, 1] (TFn (sv 0) (TFn tInt (sv 1)))),
       -- ARC / process introspection + control
-      ("arcLive", scheme [0] (TFn (sv 0) tInt)),
+      -- debug/test only (ARC amendment A4): the runtime's live message-lifetime
+      -- entries, which Base does not specify; fpr commit refuses it
+      ("Debug.arcLive", scheme [0] (TFn (sv 0) tInt)),
       ("drop", scheme [0] (TFn (sv 0) tUnit)),
       ("keep", scheme [0] (TFn (sv 0) (sv 0))),
       ("kill", mono (TFn tInt tUnit)),

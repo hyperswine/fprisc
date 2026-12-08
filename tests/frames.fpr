@@ -9,8 +9,8 @@
 # messages by CoW share).  The honest spelling is the MOVE verb: the
 # frame IS the whole message, `sendLinear` hands the message slab
 # across zero-copy, and nobody drops a frame — the move is the
-# release.  The proof is the number printed at the end: arcLive after
-# 200 frames == arcLive after frame 1.  One frame root is live at any
+# release.  The proof is the number printed at the end: Debug.arcLive after
+# 200 frames == Debug.arcLive after frame 1.  One frame root is live at any
 # moment; it just changes owners.
 
 uart = device "uart" .
@@ -35,7 +35,7 @@ wMax = 64.
 # and MOVES it straight back.  It retains no reference and drops no
 # root: sendLinear consumed what receive handed it.  A renderer that
 # kept a frame would be a compile-time linearity error in its own code
-# and a visible arcLive climb here.
+# and a visible Debug.arcLive climb here.
 
 render : unsafe Int -> a .
 render me =
@@ -75,11 +75,11 @@ main =
   _ = send r (me, 0);
   fbA = Vector.Lin.iota wMax;
   fb1 = loop me r fbA 1 1;
-  base = arcLive 0;
-  _ = puts "after frame 1:    arcLive = {base}" >> nl;
+  base = Debug.arcLive 0;
+  _ = puts "after frame 1:    Debug.arcLive = {base}" >> nl;
   fb2 = loop me r fb1 2 200;
-  lv = arcLive 0;
-  _ = puts "after frame 200:  arcLive = {lv}" >> nl;
+  lv = Debug.arcLive 0;
+  _ = puts "after frame 200:  Debug.arcLive = {lv}" >> nl;
   vr = Vector.Lin.get 7 fb2;
   (x, fb3) = vr;
   _ = puts "spot check: frame cell 7 = {x} (painted by the last owner)" >> nl;

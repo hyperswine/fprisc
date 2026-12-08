@@ -18,9 +18,9 @@ main =
   caller = strcat "caller" "-owned";
   _ = run caller 1000;
   before = freeKiB Unit;
-  roots = arcLive 0;
+  roots = Debug.arcLive 0;
   _ = run caller 1000000;
   grew = before - freeKiB Unit;
-  _ = if caller == "caller-owned" and grew < 4096 and arcLive 0 == roots
-      then Unit else error "loopstate: retainedKiB={grew} roots={arcLive 0 - roots}";
+  _ = if caller == "caller-owned" and grew < 4096 and Debug.arcLive 0 == roots
+      then Unit else error "loopstate: retainedKiB={grew} roots={Debug.arcLive 0 - roots}";
   print "loopstate: one million turns bounded; caller and captured state survive".

@@ -70,6 +70,12 @@ pinOf out = case List.filter (fn l -> Str.contains "use: Lib resolves to" l) (St
   _ = replace "{w6}/e.fpr" "share : Int -> Int -> Result Unit String .\nshare a x = sendFrozen a x.\n";
   (c14, o14) = fpr root w6 env ["commit","e.fpr"];
   _ = expect "the new name commits" (c14 == 0 and Str.contains "first version" o14) o14;
+  # 6b. a debug-only builtin (Debug.arcLive, ARC amendment A4) reports
+  #     runtime internals: no committed module may use it
+  w6b = tempDir "fpr-commit-debug";
+  _ = H.writeFile "{w6b}/g.fpr" (text "live : Int -> Int .\nlive n = n + Debug.arcLive 0.\n");
+  (c15, o15) = fpr root w6b env ["commit","g.fpr"];
+  _ = expect "a debug-only builtin is refused" (c15 != 0 and Str.contains "debug-only builtins Debug.arcLive" o15) o15;
   # 7. one committed content reached by two paths is one unit: main's pinned
   #    use resolves from the store (there is no ./a.fpr), lib/b's finds the
   #    same content in lib/a.fpr. Loaded twice, every definition of it had two

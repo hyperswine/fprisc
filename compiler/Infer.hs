@@ -1087,7 +1087,8 @@ deprecatedBuiltins =
 
 removedBuiltins :: [(Name, String)]
 removedBuiltins =
-  [ ("intMax", "removed in v1.0: Int is exact and has no maximum; write the bound you mean, e.g. 2 ^ 62 - 1, the old value"),
+  [ ("arcLive", "moved in v1.0 to the debug-only Debug.arcLive (ARC amendment A4): it counts the runtime's internal message-lifetime entries, which Base does not specify; fpr commit refuses it"),
+    ("intMax", "removed in v1.0: Int is exact and has no maximum; write the bound you mean, e.g. 2 ^ 62 - 1, the old value"),
     ("intMin", "removed in v1.0: Int is exact and has no minimum; write the bound you mean, e.g. 0 - 2 ^ 62, the old value"),
     ("Rc.retain", "removed in v1.0: Base has no user-visible refcounting (ARC amendment A4); a value lives as long as it is used"),
     ("Rc.release", "removed in v1.0: Base has no user-visible refcounting (ARC amendment A4); free Mem.alloc storage with Mem.free, and put short-lived values in Sys.arena (fn _ -> ...) so they are reclaimed when it returns")
