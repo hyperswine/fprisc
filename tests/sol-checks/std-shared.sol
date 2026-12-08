@@ -5,6 +5,7 @@
 # - ui: a std/ui page lowers to the same std/view statics and stylesheet
 # - test-exit: std/test (it replaced sol/lib/test) reports the same, and main's
 #   Int is the exit status on both sides
+# - bytes: native Bytes/Utf8 (core/prelude.fpr) answer as Sol's builtins do
 H = use "helpers".
 sameBothWays root work env name =
   src = "{root}/tests/shared/{name}.fpr";
@@ -19,7 +20,7 @@ sameBothWays root work env name =
 main : unsafe Unit -> Unit.
 main u = root = H.root Unit; work = tempDir "fpr-std-shared";
   env = [("FPR_HOME",root),("XDG_CACHE_HOME","{work}/cache")];
-  codes = List.map (sameBothWays root work env) ["jsondoc","ui","test-exit","parmap"];
-  _ = (if codes != [0,0,1,0] then error "std-shared: exit statuses {codes}, want 0 0 1 0" else Unit);
-  print "std shared: std/jsondoc, std/ui, std/test and parMap, one source natively and in Sol, identical bytes and exit status PASS".
+  codes = List.map (sameBothWays root work env) ["jsondoc","ui","test-exit","parmap","bytes"];
+  _ = (if codes != [0,0,1,0,0] then error "std-shared: exit statuses {codes}, want 0 0 1 0 0" else Unit);
+  print "std shared: std/jsondoc, std/ui, std/test, parMap and Bytes, one source natively and in Sol, identical bytes and exit status PASS".
 >! main Unit.
