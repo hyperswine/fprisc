@@ -55,7 +55,7 @@ wide12 a b c d e f g h i j k l =
 
 main =
   me = myself 0;
-  a0 = arcLive 0;
+  a0 = Debug.arcLive 0;
   c = spawn childActor;
   _ = send c (me, 21);
   r = receive me;
@@ -75,5 +75,5 @@ main =
   # ---- 4: the wide call
   _ = print "4 wide12 = {wide12 1 1 1 1 1 1 1 1 1 1 1 1}";
   # ---- 5: arc ledger (r1/r2 drops are autodrop's; only e + c pins remain)
-  _ = print "5 arc delta = {arcLive 0 - a0}";
+  _ = print "5 arc delta = {Debug.arcLive 0 - a0}";
   0.
