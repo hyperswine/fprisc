@@ -103,7 +103,7 @@ typedef struct {
  * actor's base pool (so every piece is, vec.c allocates bulk there and a
  * turn's reset never touches it) and no column is boxed (a boxed element
  * could live in the turn's arena).  Anything else -- a message's Vector in
- * an ownerless slab, a boxed column -- is copied as before.  A MutMap with
+ * an ownerless slab, a boxed column -- is copied as before.  A MapLin with
  * its table in the base pool crosses in place instead (map_inplace). */
 static fpr_slab_t *slab_of(V v);
 static int vec_movable_here(V v) {
@@ -124,7 +124,7 @@ static int vec_movable_here(V v) {
   return 1;
 #endif
 }
-/* A MutMap (vec.c, VR_MAP) whose table is in this actor's base pool: where a
+/* A MapLin (vec.c, VR_MAP) whose table is in this actor's base pool: where a
  * Vector would move, its header and columns stay put and only its boxed keys
  * and values are copied -- by the region's own rules, so a key the base pool
  * already owns stays shared -- and written back into their slots.  The map
@@ -153,7 +153,7 @@ static int mm_ephemeral(V e, fpr_pool_t *base) {
   if (!CANDIDATE(e) || !fpr_in_heap(e) || TID(e) == T_ACTOR) return 0;
   return __atomic_load_n(&slab_of(e)->owner, __ATOMIC_RELAXED) != base;
 }
-void fpr_mutmap_note(void *map, V e) {
+void fpr_mapLin_note(void *map, V e) {
 #ifdef FPR_BUILTIN
   (void)map; (void)e;
 #else

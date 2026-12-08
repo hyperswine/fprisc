@@ -39,7 +39,7 @@ applySites globals tgts = go
     go = \case
       -- the keyed-list fold (Frontend/KeyedListFold.hs): op#N#keyedfold
       -- applied to the fold as written and to `fn table -> rewritten`.
-      -- OpPrim "" keeps the fold as written; a MutMap constructor binds the
+      -- OpPrim "" keeps the fold as written; a MapLin constructor binds the
       -- rewritten fold's table to a fresh one
       SApp (SApp (SVar op) o) f
         | Just rest <- stripPrefix markerPrefix op,

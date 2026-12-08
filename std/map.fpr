@@ -261,3 +261,186 @@ equal a b = entries a == entries b.
 # built balanced in O(n) (keys are distinct, so fromDistinctAscList trusts them)
 toMap : (k -> k -> Ord.Ordering) -> Map k v -> M.SortedMap k v .
 toMap cmp m = M.fromDistinctAscList cmp (L.sortWith (fn a b -> case a of (ka, _) -> (case b of (kb, _) -> cmp ka kb)) (entries m)).
+
+# ==== Map 1: the LINEAR hash table ============================================
+#
+#   Map = use "std/map".
+#   Order = use "std/order".
+#   m = Map.Lin.strings Unit                          # or Map.Lin.ints Unit
+#   m2 = Map.Lin.insertWith (fn old new -> old + new) "cat" 1 m
+#   (n, m3) = Map.Lin.get "cat" m2                    # reads hand the map back
+#   counts = Map.Lin.freeze Order.string m3           # an ordered, persistent SortedMap
+#
+# `Map 1 k v` (written `Map.Map 1 k v` outside this module) is the linear
+# form of Map: the runtime's hash table (core/prelude.fpr `MapLin`,
+# runtime/vec.c, docs/2026-11-10-MUTMAP.md), a type distinct from the
+# persistent `Map k v` above.  The contracts:
+#   * it is LINEAR, like `Vector`: every operation consumes the map and
+#     returns it, and the checker makes sure nothing else holds the old one.
+#     That is what lets the runtime write in place: an insert is a probe and a
+#     store, not a path copy.  A closure that captures one is single-use
+#     (docs/2026-11-09-CALLABLE-OWNERSHIP.md).
+#   * keys are Ints or Strings, hashed by the runtime (intHash, strHash:
+#     deterministic and unseeded).  Values are anything.
+#   * ORDER: fold and toList visit entries in SLOT order -- deterministic for
+#     a given word size and sequence of operations, but not key order and not
+#     insertion order.  `freeze cmp` gives the ascending-ordered SortedMap.
+#   * COST: an operation probes at most the table's slot count; an insert that
+#     passes 3/4 full doubles the table first and pays for it (Vector's rule).
+#     `withCapacity n` makes room for n entries up front, so a loop of at most
+#     n inserts never grows.  The bounds are in compiler/Cost.hs (mapLin*).
+#     For a table that never grows and answers None when full, with no
+#     growth term in its insert bound, use std/fixedmap's FixedMap.
+#   * absence is an Option.  A Map 1 must be consumed: free, freeze, or
+#     handed on.
+#   * the operations are Map.Lin.*; the lin* functions below are their bodies.
+
+Map 1 = MapLin.
+
+# ---- Map 1: making --------------------------------------------------------------------
+linStrings : Unit -> Map 1 String v
+  | work linStrings <= 25 | alloc linStrings <= 352 | live linStrings <= 352 .
+linStrings u = mapLinStrings 0.
+
+linInts : Unit -> Map 1 Int v
+  | work linInts <= 25 | alloc linInts <= 352 | live linInts <= 352 .
+linInts u = mapLinInts 0.
+
+# room for n entries with no growth (never shrinks)
+linWithCapacity : Int -> Map 1 k v -> Map 1 k v
+  | work linWithCapacity <= len m + 3 * (3 * max 0 n + 8) + len m * (3 * max 0 n + 8) + 1 | alloc linWithCapacity <= 24 * (3 * max 0 n + 8) + 48 | live linWithCapacity <= 24 * len m + 24 * (3 * max 0 n + 8) + 48 .
+linWithCapacity n m = mapLinReserve n m.
+
+# later pairs win
+linInsertAll : (kvs : List (k, v) | measure kvs) -> Map 1 k v -> Map 1 k v .
+linInsertAll kvs m = case kvs of Nil -> m | (k, v) :: rest -> linInsertAll rest (mapLinInsert k v m).
+
+# ---- Map 1: reading -------------------------------------------------------------------
+linGet : k -> Map 1 k v -> (O.Option v, Map 1 k v)
+  | work linGet <= len k + len m * (len k + 1) + 16 | alloc linGet <= 88 | live linGet <= 88 .
+linGet k m =
+  (i, m1) = mapLinSlot k m;
+  if i < 0 then (O.None, m1) else
+  (v, m2) = mapLinValueAt i m1;
+  (O.Some v, m2).
+
+linGetOr : v -> k -> Map 1 k v -> (v, Map 1 k v)
+  | work linGetOr <= len k + len m * (len k + 1) + 9 | alloc linGetOr <= 48 | live linGetOr <= 48 .
+linGetOr d k m =
+  (i, m1) = mapLinSlot k m;
+  if i < 0 then (d, m1) else mapLinValueAt i m1.
+
+linMember : k -> Map 1 k v -> (Bool, Map 1 k v)
+  | work linMember <= len k + len m * (len k + 1) + 7 | alloc linMember <= 48 | live linMember <= 48 .
+linMember k m =
+  (i, m1) = mapLinSlot k m;
+  (i >= 0, m1).
+
+linSize : Map 1 k v -> (Int, Map 1 k v)
+  | work linSize <= 1 | alloc linSize <= 24 | live linSize <= 24 .
+linSize m = mapLinSize m.
+
+linIsEmpty : Map 1 k v -> (Bool, Map 1 k v)
+  | work linIsEmpty <= 7 | alloc linIsEmpty <= 48 | live linIsEmpty <= 48 .
+linIsEmpty m =
+  (n, m1) = mapLinSize m;
+  (n == 0, m1).
+
+# how many entries it holds before an linInsert grows it
+linCapacity : Map 1 k v -> (Int, Map 1 k v)
+  | work linCapacity <= 1 | alloc linCapacity <= 24 | live linCapacity <= 24 .
+linCapacity m = mapLinCapacity m.
+
+# ---- Map 1: writing -------------------------------------------------------------------
+linInsert : k -> v -> Map 1 k v -> Map 1 k v
+  | work linInsert <= len k + 7 * len m + 2 * len m * len m + len m * (len k + 1) + 26 | alloc linInsert <= 48 * len m + 240 | live linInsert <= 72 * len m + 240 .
+linInsert k v m = mapLinInsert k v m.
+
+# linInsert, or where the key is already there store `f old v` (Map.insertWith's order):
+#   Map.Lin.insertWith (fn old new -> old + new) w 1 counts
+linInsertWith : (v -> v -> v) -> k -> v -> Map 1 k v -> Map 1 k v
+  | work linInsertWith <= len k + 7 * len m + work f + 2 * len m * len m + len m * (len k + 1) + 26 | alloc linInsertWith <= 48 * len m + alloc f + 240 | live linInsertWith <= 72 * len m + alloc f + 240 .
+linInsertWith f k v m = mapLinInsertWith f k v m.
+
+linRemove : k -> Map 1 k v -> Map 1 k v
+  | work linRemove <= len k + len m + len m * (len k + 1) + 1 | alloc linRemove <= 0 | live linRemove <= 0 .
+linRemove k m = mapLinRemove k m.
+
+# f sees what is there and says what should be: one probe for a key that is
+# there, two for a new one (the linInsert probes again; the bound counts both)
+linAlter : k -> (O.Option v -> O.Option v) -> Map 1 k v -> Map 1 k v
+  | work linAlter <= 2 * len k + work f + 2 * len m * len m + 8 * len m + 2 * len m * (len k + 1) + 39 | alloc linAlter <= alloc f + 48 * len m + 280 | live linAlter <= alloc f + 72 * len m + 280 .
+linAlter k f m =
+  (i, m1) = mapLinSlot k m;
+  if i < 0 then (case f O.None of O.None -> m1 | O.Some v -> mapLinInsert k v m1) else
+  (old, m2) = mapLinValueAt i m1;
+  case f (O.Some old) of O.None -> mapLinRemoveAt i m2 | O.Some v -> mapLinSetAt i v m2.
+
+linUpdate : k -> (O.Option v -> O.Option v) -> Map 1 k v -> Map 1 k v
+  | work linUpdate <= 2 * len k + work f + 2 * len m * len m + 8 * len m + 2 * len m * (len k + 1) + 40 | alloc linUpdate <= alloc f + 48 * len m + 280 | live linUpdate <= alloc f + 72 * len m + 280 .
+linUpdate k f m = linAlter k f m.
+
+# ---- Map 1: whole-map ----------------------------------------------------------------
+# f acc k v over every entry, in slot order
+linFold : (b -> k -> v -> b) -> b -> Map 1 k v -> (b, Map 1 k v)
+  | work linFold <= len m * (work f + 4) + 1 | alloc linFold <= len m * (alloc f + 112) + 24 | live linFold <= len m * (alloc f + 112) + 24 .
+linFold f z m = mapLinFold f z m.
+
+# the (key, value) pairs in slot order
+linToList : Map 1 k v -> (List (k, v), Map 1 k v)
+  | work linToList <= len m + 1 | alloc linToList <= 48 * len m + 32 | live linToList <= 48 * len m + 32 .
+linToList m = mapLinToList m.
+
+# the pairs ascending by key under cmp (Order.string / Order.int)
+linSortedList : (k -> k -> Ord.Ordering) -> Map 1 k v -> (List (k, v), Map 1 k v) .
+linSortedList cmp m =
+  (es, m1) = mapLinToList m;
+  (L.sortWith (linByKey cmp) es, m1).
+
+linByKey : (k -> k -> Ord.Ordering) -> (k, v) -> (k, v) -> Ord.Ordering
+  | work linByKey <= work cmp + 7 | alloc linByKey <= alloc cmp | live linByKey <= alloc cmp .
+linByKey cmp a b = case a of (ka, _) -> (case b of (kb, _) -> cmp ka kb).
+
+# the storage goes back to the allocator
+linFree : Map 1 k v -> Unit
+  | work linFree <= 1 | alloc linFree <= 0 | live linFree <= 0 .
+linFree m = mapLinFree m.
+
+# the persistent, ordered SortedMap of the same entries; the Map 1 is consumed.
+# O(n log n): one sort (the runtime merge) and a balanced build.
+linFreeze : (k -> k -> Ord.Ordering) -> Map 1 k v -> M.SortedMap k v .
+linFreeze cmp m =
+  (es, m1) = linSortedList cmp m;
+  _ = mapLinFree m1;
+  M.fromDistinctAscList cmp es.
+
+# a Map 1 of a SortedMap's entries (the SortedMap is untouched)
+linThaw : M.SortedMap k v -> Map 1 k v -> Map 1 k v .
+linThaw src m = linInsertAll (M.entries src) (mapLinReserve (M.size src) m).
+
+# ---- Map 1: the namespace ----------------------------------------------------
+# Map.Lin.insert k v m, Map.Lin.freeze Ord.string m, ...: the linear table's
+# operations, each the lin* function above.
+Lin = Struct {
+  strings = fn a -> linStrings a,
+  ints = fn a -> linInts a,
+  withCapacity = fn a b -> linWithCapacity a b,
+  insertAll = fn a b -> linInsertAll a b,
+  get = fn a b -> linGet a b,
+  getOr = fn a b c -> linGetOr a b c,
+  member = fn a b -> linMember a b,
+  size = fn a -> linSize a,
+  isEmpty = fn a -> linIsEmpty a,
+  capacity = fn a -> linCapacity a,
+  insert = fn a b c -> linInsert a b c,
+  insertWith = fn a b c d -> linInsertWith a b c d,
+  remove = fn a b -> linRemove a b,
+  alter = fn a b c -> linAlter a b c,
+  update = fn a b c -> linUpdate a b c,
+  fold = fn a b c -> linFold a b c,
+  toList = fn a -> linToList a,
+  sortedList = fn a b -> linSortedList a b,
+  free = fn a -> linFree a,
+  freeze = fn a b -> linFreeze a b,
+  thaw = fn a b -> linThaw a b
+}.

@@ -330,7 +330,7 @@ library sol-vm
       Sol.VM
       Sol.VM.Actors
       Sol.VM.Vector
-      Sol.MutMap
+      Sol.MapLin
       Sol.Val
       Sol.Web
       Sol.WebAssets

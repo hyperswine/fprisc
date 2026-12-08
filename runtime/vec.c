@@ -1062,8 +1062,8 @@ FPR_FN(fpr_g_Vector_x2ezipMax, h_zipMax, 2);
 FPR_FN(fpr_g_Vector_x2eabsv, h_absv, 1);
 FPR_FN(fpr_g_Vector_x2eeqS, h_eqS, 2);
 
-/* ==== MutMap: the LINEAR hash table (std/mutmap.fpr) ====================
- * docs/2026-11-10-MUTMAP.md.  A MutMap is a vec_t with rep VR_MAP and three
+/* ==== MapLin: the LINEAR hash table (std/map.fpr: Map 1) ====================
+ * docs/2026-11-10-MUTMAP.md.  A MapLin is a vec_t with rep VR_MAP and three
  * columns -- 0: the stored hash (raw; 0 = an empty slot, otherwise the key's
  * hash with the top bit set), 1: the key (raw Int, or a boxed String),
  * 2: the value (boxed) -- open addressing with LINEAR probing over a
@@ -1072,21 +1072,21 @@ FPR_FN(fpr_g_Vector_x2eeqS, h_eqS, 2);
  * cluster it is in).  eltid counts the entries, elvar is the key kind.
  *
  * It is a vec_t so that everything that already moves, copies, bounds and
- * releases a Vector does the same to a MutMap with no new case: the deep
+ * releases a Vector does the same to a MapLin with no new case: the deep
  * copier (send, keep, Sys.loop's boundary refusal), the region/bulk storage
  * rule, and the release path.  Empty slots hold TAG(0) in the boxed columns,
  * which every walker reads as an Int.
  *
- * LINEARITY is what makes the in-place writes sound (`MutMap 1 k v` in the
+ * LINEARITY is what makes the in-place writes sound (`MapLin 1 k v` in the
  * prelude): nothing else can hold the old version.  Every operation consumes
  * the map and hands the same handle back.
  *
- * Costs (compiler/Cost.hs, the mutmap* rules): with C = the capacity before
+ * Costs (compiler/Cost.hs, the mapLin* rules): with C = the capacity before
  * the call and |k| the key's length, one probe sequence visits at most C
  * slots and compares a key only where the stored hash is equal; growth
  * (a doubling) re-places every entry by its STORED hash, never rehashing a
  * key, and is charged to the insert that triggers it, as Vector's push. *
- * A loop region moves a MutMap whose table is in the base pool by its handle
+ * A loop region moves a MapLin whose table is in the base pool by its handle
  * and copies only the boxed keys and values it would free, back into their
  * slots (runtime.c, map_inplace). */
 #define MM_KINT 1u
@@ -1209,7 +1209,7 @@ static vec_t *mchk(V m, const char *who) {
  * the key-kind check), so a fixed map is never grown silently. */
 static vec_t *gchk(V m, const char *who) {
   vec_t *x = mchk(m, who);
-  if (x->elvar & 4u) fpr_cpanic("MutMap: a growing operation got a FixedMap (a type error the checker missed)");
+  if (x->elvar & 4u) fpr_cpanic("Map 1: a growing operation got a FixedMap (a type error the checker missed)");
   return x;
 }
 static inline uw *mm_h(vec_t *x) { return x->cols[0]->base; }
@@ -1219,10 +1219,10 @@ static inline uw *mm_v(vec_t *x) { return x->cols[2]->base; }
 /* the key's stored hash (top bit set), checking it is the map's key kind */
 static uw mm_key_hash(vec_t *x, V k) {
   if (MM_KIND(x) == MM_KINT) {
-    if (!ISINT(k)) fpr_cpanic("MutMap: an Int-keyed map got a non-Int key");
+    if (!ISINT(k)) fpr_cpanic("Map 1: an Int-keyed map got a non-Int key");
     return mm_int_hash(UNTAG(k)) | MM_TOP;
   }
-  if (!ISPTR(k) || TID(k) != T_STR) fpr_cpanic("MutMap: a String-keyed map got a non-String key");
+  if (!ISPTR(k) || TID(k) != T_STR) fpr_cpanic("Map 1: a String-keyed map got a non-String key");
   return mm_str_hash(k) | MM_TOP;
 }
 static inline uw mm_key_raw(vec_t *x, V k) { return MM_KIND(x) == MM_KINT ? (uw)UNTAG(k) : (uw)k; }
@@ -1264,7 +1264,7 @@ static void mm_clear(vec_t *x, uw slot) {
 
 /* fresh, empty columns of ncap slots (a power of two) */
 static void mm_cols(vec_t *x, uw ncap) {
-  if (ncap > COL_CAP_MAX) fpr_cpanic("MutMap: capacity out of range");
+  if (ncap > COL_CAP_MAX) fpr_cpanic("Map 1: capacity out of range");
   for (uw k = 0; k < 3; k++) {
     col_t *c = col_new();
     if (ncap) {
@@ -1298,7 +1298,7 @@ static uw mm_cap_for(uw n) {
     /* checked before doubling against the bound on the DOUBLED value: the
      * old `cap > (uw)-1 >> 3` let cap reach 2^61, whose column size
      * 2^61 * 8 wraps to 0 (withCapacity 2^60 was OOM-killed, not refused) */
-    if (cap > COL_CAP_MAX / 2) fpr_cpanic("MutMap: capacity out of range");
+    if (cap > COL_CAP_MAX / 2) fpr_cpanic("Map 1: capacity out of range");
     cap *= 2;
   }
   return cap;
@@ -1322,7 +1322,7 @@ static void mm_rehash(vec_t *x, uw ncap) {
 }
 
 static V mm_new(uw kind, V capv) {
-  if (!ISINT(capv)) fpr_cpanic("MutMap: the capacity is not an Int");
+  if (!ISINT(capv)) fpr_cpanic("Map 1: the capacity is not an Int");
   sw n = UNTAG(capv);
   vec_t *x = (vec_t *)fpr_alloc_object_bulk(sizeof(vec_t));
   x->tid = T_VEC;
@@ -1339,13 +1339,13 @@ static V mm_new(uw kind, V capv) {
   mm_cols(x, n > 0 ? mm_cap_for((uw)n) : 0);
   return (V)x;
 }
-static V g_mutmapStrings(V capv) { return mm_new(MM_KSTR, capv); }
-static V g_mutmapInts(V capv) { return mm_new(MM_KINT, capv); }
+static V g_mapLinStrings(V capv) { return mm_new(MM_KSTR, capv); }
+static V g_mapLinInts(V capv) { return mm_new(MM_KINT, capv); }
 
 /* withCapacity: room for n entries with no further growth (never shrinks) */
-static V g_mutmapReserve(V nv, V m) {
-  vec_t *x = gchk(m, "MutMap.withCapacity: not a MutMap");
-  if (!ISINT(nv)) fpr_cpanic("MutMap.withCapacity: the capacity is not an Int");
+static V g_mapLinReserve(V nv, V m) {
+  vec_t *x = gchk(m, "Map.Lin.withCapacity: not a Map 1");
+  if (!ISINT(nv)) fpr_cpanic("Map.Lin.withCapacity: the capacity is not an Int");
   sw n = UNTAG(nv);
   if (n > 0) {
     uw cap = mm_cap_for((uw)n);
@@ -1366,16 +1366,16 @@ static void mm_place_new(vec_t *x, V k, uw h, V v, uw empty) {
   mm_h(x)[empty] = h;
   mm_k(x)[empty] = mm_key_raw(x, k);
   mm_v(x)[empty] = (uw)v;
-  if (MM_KIND(x) != MM_KINT) fpr_mutmap_note(x, k);
-  fpr_mutmap_note(x, v);
+  if (MM_KIND(x) != MM_KINT) fpr_mapLin_note(x, k);
+  fpr_mapLin_note(x, v);
   x->eltid++;
 }
 
-static V g_mutmapInsert(V k, V v, V m) {
-  vec_t *x = gchk(m, "MutMap.insert: not a MutMap");
+static V g_mapLinInsert(V k, V v, V m) {
+  vec_t *x = gchk(m, "Map.Lin.insert: not a Map 1");
   uw h = mm_key_hash(x, k), empty;
   sw at = mm_find(x, k, h, &empty);
-  if (at >= 0) { mm_v(x)[at] = (uw)v; fpr_mutmap_note(x, v); }
+  if (at >= 0) { mm_v(x)[at] = (uw)v; fpr_mapLin_note(x, v); }
   else mm_place_new(x, k, h, v, empty);
   return m;
 }
@@ -1384,21 +1384,21 @@ static V mm_apply2(V f, V a, V b) { return fpr_apply2(f, a, b); }
 
 /* insertWith f k v: where k is there store `f old v`, else v (std/map's
  * argument order).  f is called at most once. */
-static V g_mutmapInsertWith(V f, V k, V v, V m) {
-  vec_t *x = gchk(m, "MutMap.insertWith: not a MutMap");
+static V g_mapLinInsertWith(V f, V k, V v, V m) {
+  vec_t *x = gchk(m, "Map.Lin.insertWith: not a Map 1");
   uw h = mm_key_hash(x, k), empty;
   sw at = mm_find(x, k, h, &empty);
   if (at >= 0) {
     V nv = mm_apply2(f, (V)mm_v(x)[at], v);
     mm_v(x)[at] = (uw)nv; /* f cannot reach the map (it is linear): `at` still holds */
-    fpr_mutmap_note(x, nv);
+    fpr_mapLin_note(x, nv);
   } else mm_place_new(x, k, h, v, empty);
   return m;
 }
 
 /* (the slot holding k, or -1; the map) */
-static V g_mutmapSlot(V k, V m) {
-  vec_t *x = mchk(m, "MutMap.get: not a MutMap");
+static V g_mapLinSlot(V k, V m) {
+  vec_t *x = mchk(m, "Map.Lin.get: not a Map 1");
   uw h = mm_key_hash(x, k), empty;
   return mktup2(TAG(mm_find(x, k, h, &empty)), m);
 }
@@ -1409,16 +1409,16 @@ static uw mm_occupied(vec_t *x, V iv, const char *who) {
   if (!mm_h(x)[i]) fpr_cpanic(who);
   return (uw)i;
 }
-static V g_mutmapValueAt(V iv, V m) {
-  vec_t *x = mchk(m, "MutMap: not a MutMap");
-  uw i = mm_occupied(x, iv, "MutMap: not an occupied slot");
+static V g_mapLinValueAt(V iv, V m) {
+  vec_t *x = mchk(m, "Map 1: not a Map 1");
+  uw i = mm_occupied(x, iv, "Map 1: not an occupied slot");
   return mktup2((V)mm_v(x)[i], m);
 }
-static V g_mutmapSetAt(V iv, V v, V m) {
-  vec_t *x = mchk(m, "MutMap: not a MutMap");
-  uw i = mm_occupied(x, iv, "MutMap: not an occupied slot");
+static V g_mapLinSetAt(V iv, V v, V m) {
+  vec_t *x = mchk(m, "Map 1: not a Map 1");
+  uw i = mm_occupied(x, iv, "Map 1: not an occupied slot");
   mm_v(x)[i] = (uw)v;
-  fpr_mutmap_note(x, v);
+  fpr_mapLin_note(x, v);
   return m;
 }
 /* empty slot i, then pull later entries of its cluster back over the gap
@@ -1440,30 +1440,30 @@ static void mm_delete(vec_t *x, uw i) {
   mm_clear(x, i);
   x->eltid--;
 }
-static V g_mutmapRemoveAt(V iv, V m) {
-  vec_t *x = mchk(m, "MutMap: not a MutMap");
-  mm_delete(x, mm_occupied(x, iv, "MutMap: not an occupied slot"));
+static V g_mapLinRemoveAt(V iv, V m) {
+  vec_t *x = mchk(m, "Map 1: not a Map 1");
+  mm_delete(x, mm_occupied(x, iv, "Map 1: not an occupied slot"));
   return m;
 }
-static V g_mutmapRemove(V k, V m) {
-  vec_t *x = mchk(m, "MutMap.remove: not a MutMap");
+static V g_mapLinRemove(V k, V m) {
+  vec_t *x = mchk(m, "Map.Lin.remove: not a Map 1");
   uw h = mm_key_hash(x, k), empty;
   sw at = mm_find(x, k, h, &empty);
   if (at >= 0) mm_delete(x, (uw)at);
   return m;
 }
-static V g_mutmapSize(V m) {
-  vec_t *x = mchk(m, "MutMap.size: not a MutMap");
+static V g_mapLinSize(V m) {
+  vec_t *x = mchk(m, "Map.Lin.size: not a Map 1");
   return mktup2(TAG((sw)x->eltid), m);
 }
-static V g_mutmapCapacity(V m) {
-  vec_t *x = mchk(m, "MutMap.capacity: not a MutMap");
+static V g_mapLinCapacity(V m) {
+  vec_t *x = mchk(m, "Map.Lin.capacity: not a Map 1");
   return mktup2(TAG((sw)(x->len - x->len / 4)), m);
 }
 /* fold f z m: f acc k v over the entries in SLOT order (deterministic for a
  * given word size and sequence of operations; not key order) */
-static V g_mutmapFold(V f, V z, V m) {
-  vec_t *x = mchk(m, "MutMap.fold: not a MutMap");
+static V g_mapLinFold(V f, V z, V m) {
+  vec_t *x = mchk(m, "Map.Lin.fold: not a Map 1");
   V acc = z;
   for (uw i = 0; i < x->len; i++) {
     if (!mm_h(x)[i]) continue;
@@ -1472,8 +1472,8 @@ static V g_mutmapFold(V f, V z, V m) {
   return mktup2(acc, m);
 }
 /* (the (key, value) pairs in slot order, the map) */
-static V g_mutmapToList(V m) {
-  vec_t *x = mchk(m, "MutMap.toList: not a MutMap");
+static V g_mapLinToList(V m) {
+  vec_t *x = mchk(m, "Map.Lin.toList: not a Map 1");
   V acc = V_NIL;
   for (uw i = x->len; i > 0; i--) {
     if (!mm_h(x)[i - 1]) continue;
@@ -1487,8 +1487,8 @@ static V g_mutmapToList(V m) {
   }
   return mktup2(acc, m);
 }
-static V g_mutmapFree(V m) {
-  vfree(mchk(m, "MutMap.free: not a MutMap"));
+static V g_mapLinFree(V m) {
+  vfree(mchk(m, "Map.Lin.free: not a Map 1"));
   return V_UNIT;
 }
 
@@ -1521,7 +1521,7 @@ static V g_fixedmapInsert(V k, V v, V m) {
   vec_t *x = fchk(m, "FixedMap.insert: not a FixedMap");
   uw h = mm_key_hash(x, k), empty;
   sw at = mm_find(x, k, h, &empty);
-  if (at >= 0) { mm_v(x)[at] = (uw)v; fpr_mutmap_note(x, v); return mktup2(TAG(1), m); }
+  if (at >= 0) { mm_v(x)[at] = (uw)v; fpr_mapLin_note(x, v); return mktup2(TAG(1), m); }
   if (x->eltid >= MM_LIMIT(x) || empty == (uw)-1) return mktup2(TAG(0), m);
   mm_place_new(x, k, h, v, empty); /* eltid + 1 <= n <= 3/4 C: no growth */
   return mktup2(TAG(1), m);
@@ -1533,7 +1533,7 @@ static V g_fixedmapInsertWith(V f, V k, V v, V m) {
   if (at >= 0) {
     V nv = mm_apply2(f, (V)mm_v(x)[at], v);
     mm_v(x)[at] = (uw)nv;
-    fpr_mutmap_note(x, nv);
+    fpr_mapLin_note(x, nv);
     return mktup2(TAG(1), m);
   }
   if (x->eltid >= MM_LIMIT(x) || empty == (uw)-1) return mktup2(TAG(0), m);
@@ -1545,43 +1545,43 @@ static V g_fixedmapCapacity(V m) {
   vec_t *x = fchk(m, "FixedMap.capacity: not a FixedMap");
   return mktup2(TAG((sw)MM_LIMIT(x)), m);
 }
-/* the same table as a growable MutMap (nothing moves) */
+/* the same table as a growable MapLin (nothing moves) */
 static V g_fixedmapGrowable(V m) {
-  vec_t *x = fchk(m, "FixedMap.toMutMap: not a FixedMap");
+  vec_t *x = fchk(m, "FixedMap.toMapLin: not a FixedMap");
   x->elvar = MM_KIND(x);
   return m;
 }
 
 FPR_FN(fpr_g_strHash, g_strHash, 1);
 FPR_FN(fpr_g_intHash, g_intHash, 1);
-FPR_FN(fpr_g_mutmapStrings, g_mutmapStrings, 1);
-FPR_FN(fpr_g_mutmapInts, g_mutmapInts, 1);
-FPR_FN(fpr_g_mutmapReserve, g_mutmapReserve, 2);
-FPR_FN(fpr_g_mutmapInsert, g_mutmapInsert, 3);
-FPR_FN(fpr_g_mutmapInsertWith, g_mutmapInsertWith, 4);
-FPR_FN(fpr_g_mutmapSlot, g_mutmapSlot, 2);
-FPR_FN(fpr_g_mutmapValueAt, g_mutmapValueAt, 2);
-FPR_FN(fpr_g_mutmapSetAt, g_mutmapSetAt, 3);
-FPR_FN(fpr_g_mutmapRemoveAt, g_mutmapRemoveAt, 2);
-FPR_FN(fpr_g_mutmapRemove, g_mutmapRemove, 2);
-FPR_FN(fpr_g_mutmapSize, g_mutmapSize, 1);
-FPR_FN(fpr_g_mutmapCapacity, g_mutmapCapacity, 1);
-FPR_FN(fpr_g_mutmapFold, g_mutmapFold, 3);
-FPR_FN(fpr_g_mutmapToList, g_mutmapToList, 1);
-FPR_FN(fpr_g_mutmapFree, g_mutmapFree, 1);
+FPR_FN(fpr_g_mapLinStrings, g_mapLinStrings, 1);
+FPR_FN(fpr_g_mapLinInts, g_mapLinInts, 1);
+FPR_FN(fpr_g_mapLinReserve, g_mapLinReserve, 2);
+FPR_FN(fpr_g_mapLinInsert, g_mapLinInsert, 3);
+FPR_FN(fpr_g_mapLinInsertWith, g_mapLinInsertWith, 4);
+FPR_FN(fpr_g_mapLinSlot, g_mapLinSlot, 2);
+FPR_FN(fpr_g_mapLinValueAt, g_mapLinValueAt, 2);
+FPR_FN(fpr_g_mapLinSetAt, g_mapLinSetAt, 3);
+FPR_FN(fpr_g_mapLinRemoveAt, g_mapLinRemoveAt, 2);
+FPR_FN(fpr_g_mapLinRemove, g_mapLinRemove, 2);
+FPR_FN(fpr_g_mapLinSize, g_mapLinSize, 1);
+FPR_FN(fpr_g_mapLinCapacity, g_mapLinCapacity, 1);
+FPR_FN(fpr_g_mapLinFold, g_mapLinFold, 3);
+FPR_FN(fpr_g_mapLinToList, g_mapLinToList, 1);
+FPR_FN(fpr_g_mapLinFree, g_mapLinFree, 1);
 FPR_FN(fpr_g_fixedmapStrings, g_fixedmapStrings, 1);
 FPR_FN(fpr_g_fixedmapInts, g_fixedmapInts, 1);
 FPR_FN(fpr_g_fixedmapInsert, g_fixedmapInsert, 3);
 FPR_FN(fpr_g_fixedmapInsertWith, g_fixedmapInsertWith, 4);
 FPR_FN(fpr_g_fixedmapCapacity, g_fixedmapCapacity, 1);
 FPR_FN(fpr_g_fixedmapGrowable, g_fixedmapGrowable, 1);
-/* the reads, writes-in-place and removals are MutMap's own: they never grow */
-FPR_FN(fpr_g_fixedmapSlot, g_mutmapSlot, 2);
-FPR_FN(fpr_g_fixedmapValueAt, g_mutmapValueAt, 2);
-FPR_FN(fpr_g_fixedmapSetAt, g_mutmapSetAt, 3);
-FPR_FN(fpr_g_fixedmapRemoveAt, g_mutmapRemoveAt, 2);
-FPR_FN(fpr_g_fixedmapRemove, g_mutmapRemove, 2);
-FPR_FN(fpr_g_fixedmapSize, g_mutmapSize, 1);
-FPR_FN(fpr_g_fixedmapFold, g_mutmapFold, 3);
-FPR_FN(fpr_g_fixedmapToList, g_mutmapToList, 1);
-FPR_FN(fpr_g_fixedmapFree, g_mutmapFree, 1);
+/* the reads, writes-in-place and removals are MapLin's own: they never grow */
+FPR_FN(fpr_g_fixedmapSlot, g_mapLinSlot, 2);
+FPR_FN(fpr_g_fixedmapValueAt, g_mapLinValueAt, 2);
+FPR_FN(fpr_g_fixedmapSetAt, g_mapLinSetAt, 3);
+FPR_FN(fpr_g_fixedmapRemoveAt, g_mapLinRemoveAt, 2);
+FPR_FN(fpr_g_fixedmapRemove, g_mapLinRemove, 2);
+FPR_FN(fpr_g_fixedmapSize, g_mapLinSize, 1);
+FPR_FN(fpr_g_fixedmapFold, g_mapLinFold, 3);
+FPR_FN(fpr_g_fixedmapToList, g_mapLinToList, 1);
+FPR_FN(fpr_g_fixedmapFree, g_mapLinFree, 1);

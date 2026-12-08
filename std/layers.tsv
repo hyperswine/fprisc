@@ -29,7 +29,6 @@ lens	builtin
 list	builtin
 sortedmap	builtin
 math	builtin
-mutmap	builtin
 pagination	builtin
 parse	builtin	not in the 19 Nov map; placed by its imports
 path	builtin

@@ -38,7 +38,7 @@ import System.Directory (getCurrentDirectory, removeFile)
 import qualified Sol.Format as Format
 import qualified Sol.Http as Http
 import Sol.Lang (Name)
-import qualified Sol.MutMap as MM
+import qualified Sol.MapLin as MM
 import Sol.Native
 import qualified Sol.Process as Process
 import qualified Sol.ScriptIO as ScriptIO
@@ -206,7 +206,7 @@ mkHal cons scriptArgs tx preempts rt =
       ("strCompare", (2, \[a, b] -> (\x y -> VInt (case compare x y of LT -> -1; EQ -> 0; GT -> 1)) <$> vsStr a <*> vsStr b)),
       ("String.len", (1, \[v] -> case stringLength v of Just n -> pure (VInt (fromIntegral n)); Nothing -> vmPanic "strlen: not a String")),
       ("strlen", (1, \[v] -> case stringLength v of Just n -> pure (VInt (fromIntegral n)); Nothing -> vmPanic "strlen: not a String")),
-      -- MutMap's hashes (Sol.MutMap; the native 64-bit values, Strings as UTF-8)
+      -- MapLin's hashes (Sol.MapLin; the native 64-bit values, Strings as UTF-8)
       ("strHash", (1, \[v] -> MM.strHashV <$> vsStr v)),
       ("intHash", (1, \[v] -> case v of VInt i -> pure (MM.intHashV i); _ -> vmPanic "intHash: not an Int")),
       -- deprecated compatibility bounds fixed at the old 64-bit small-Int range

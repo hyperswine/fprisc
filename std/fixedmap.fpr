@@ -8,7 +8,7 @@
 #   (v, m3) = FixedMap.get 7 m2                # reads hand the map back
 #
 # The contracts:
-#   * `FixedMap 1 k v` is LINEAR (core/prelude.fpr), like `MutMap`, and is
+#   * `FixedMap 1 k v` is LINEAR (core/prelude.fpr), like std/map's `Map 1`, and is
 #     the same runtime table (runtime/vec.c, the fixedmap* engine).
 #   * It NEVER GROWS.  `ints n` / `strings n` size the table once, for n
 #     entries at load <= 3/4, and it holds at most n keys.  An insert of a NEW
@@ -20,14 +20,15 @@
 #     store.  The contract states the probe as at most C slots (C = `len m`,
 #     the slot count); the runtime's limit makes it at most n + 1, because
 #     only n slots can be occupied (see the doc).
-#   * ORDER: as MutMap -- fold and toList visit SLOT order, `freeze` sorts.
+#   * ORDER: as Map 1 -- fold and toList visit SLOT order, `freeze` sorts.
 #   * absence is an Option.  A FixedMap must be consumed: free, freeze,
-#     toMutMap, or handed on.
+#     toMapLin, or handed on.
 
 O = use "option".
 Ord = use "order".
 L = use "list".
 M = use "sortedmap".
+HM = use "map".
 
 # ---- making --------------------------------------------------------------------
 # room for exactly n String keys (n <= 0: none)
@@ -149,8 +150,8 @@ freeze cmp m =
   _ = fixedmapFree m1;
   M.fromDistinctAscList cmp es.
 
-# the same table as a growable MutMap (nothing is copied; from here on an
-# insert may grow it, under MutMap's contracts)
-toMutMap : FixedMap k v -> MutMap k v
-  | work toMutMap <= 1 | alloc toMutMap <= 0 | live toMutMap <= 0 .
-toMutMap m = fixedmapGrowable m.
+# the same table as a growable std/map `Map 1` (nothing is copied; from here
+# on an insert may grow it, under Map 1's contracts)
+toMapLin : FixedMap k v -> HM.Map 1 k v
+  | work toMapLin <= 1 | alloc toMapLin <= 0 | live toMapLin <= 0 .
+toMapLin m = fixedmapGrowable m.

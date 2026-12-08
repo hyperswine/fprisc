@@ -697,7 +697,8 @@ builtinArities =
         ("Vector.toList", 1), ("Vector.fromList", 1), ("Vector.free", 1),
         ("Vector.zipAdd", 2), ("Vector.zipSub", 2), ("Vector.zipMul", 2), ("Vector.dot", 2), ("Vector.scale", 2),
         ("sortListWith", 2),
-        ("mutmapStrings", 1), ("mutmapInts", 1), ("mutmapReserve", 2), ("mutmapInsert", 3), ("mutmapInsertWith", 4), ("mutmapSlot", 2), ("mutmapValueAt", 2), ("mutmapSetAt", 3), ("mutmapRemoveAt", 2), ("mutmapRemove", 2), ("mutmapSize", 1), ("mutmapCapacity", 1), ("mutmapFold", 3), ("mutmapToList", 1), ("mutmapFree", 1),
+        ("nodeGet", 2), ("nodeWith", 4), ("nodeSet", 3),
+        ("mapLinStrings", 1), ("mapLinInts", 1), ("mapLinReserve", 2), ("mapLinInsert", 3), ("mapLinInsertWith", 4), ("mapLinSlot", 2), ("mapLinValueAt", 2), ("mapLinSetAt", 3), ("mapLinRemoveAt", 2), ("mapLinRemove", 2), ("mapLinSize", 1), ("mapLinCapacity", 1), ("mapLinFold", 3), ("mapLinToList", 1), ("mapLinFree", 1),
         ("fixedmapStrings", 1), ("fixedmapInts", 1), ("fixedmapInsert", 3), ("fixedmapInsertWith", 4), ("fixedmapCapacity", 1), ("fixedmapGrowable", 1), ("fixedmapSlot", 2), ("fixedmapValueAt", 2), ("fixedmapSetAt", 3), ("fixedmapRemoveAt", 2), ("fixedmapRemove", 2), ("fixedmapSize", 1), ("fixedmapFold", 3), ("fixedmapToList", 1), ("fixedmapFree", 1)
       ]
 

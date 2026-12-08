@@ -161,27 +161,27 @@ builtinEnv =
       ("sortVecWith", scheme [0, 1] (TFn (TFn (sv 0) (TFn (sv 0) (sv 1))) (TFn (tVector (sv 0)) (tVector (sv 0))))),
       ("Vector.dup", scheme [0] (TFn (tVector (sv 0)) (TTupT [tVector (sv 0), tVector (sv 0)]))),
       ("Vector.copyInto", scheme [0] (TFn (tVector (sv 0)) (TFn (tVector (sv 0)) (TTupT [tVector (sv 0), tVector (sv 0)])))),
-      -- std/mutmap's engine (runtime/vec.c, the MutMap section): a linear
+      -- std/map's Map 1 engine (runtime/vec.c, the MapLin section): a linear
       -- hash table keyed by Int or String.  Every operation consumes the map
-      -- and hands it back; reads answer (result, map).  std/mutmap.fpr is
+      -- and hands it back; reads answer (result, map).  std/map.fpr's Map.Lin is
       -- the caller (docs/2026-11-10-MUTMAP.md).
       ("strHash", mono (TFn tStr tInt)),
       ("intHash", mono (TFn tInt tInt)),
-      ("mutmapStrings", scheme [0] (TFn tInt (tMutMap tStr (sv 0)))),
-      ("mutmapInts", scheme [0] (TFn tInt (tMutMap tInt (sv 0)))),
-      ("mutmapReserve", scheme [0, 1] (TFn tInt (TFn (tMutMap (sv 0) (sv 1)) (tMutMap (sv 0) (sv 1))))),
-      ("mutmapInsert", scheme [0, 1] (TFn (sv 0) (TFn (sv 1) (TFn (tMutMap (sv 0) (sv 1)) (tMutMap (sv 0) (sv 1)))))),
-      ("mutmapInsertWith", scheme [0, 1] (TFn (TFn (sv 1) (TFn (sv 1) (sv 1))) (TFn (sv 0) (TFn (sv 1) (TFn (tMutMap (sv 0) (sv 1)) (tMutMap (sv 0) (sv 1))))))),
-      ("mutmapSlot", scheme [0, 1] (TFn (sv 0) (TFn (tMutMap (sv 0) (sv 1)) (TTupT [tInt, tMutMap (sv 0) (sv 1)])))),
-      ("mutmapValueAt", scheme [0, 1] (TFn tInt (TFn (tMutMap (sv 0) (sv 1)) (TTupT [sv 1, tMutMap (sv 0) (sv 1)])))),
-      ("mutmapSetAt", scheme [0, 1] (TFn tInt (TFn (sv 1) (TFn (tMutMap (sv 0) (sv 1)) (tMutMap (sv 0) (sv 1)))))),
-      ("mutmapRemoveAt", scheme [0, 1] (TFn tInt (TFn (tMutMap (sv 0) (sv 1)) (tMutMap (sv 0) (sv 1))))),
-      ("mutmapRemove", scheme [0, 1] (TFn (sv 0) (TFn (tMutMap (sv 0) (sv 1)) (tMutMap (sv 0) (sv 1))))),
-      ("mutmapSize", scheme [0, 1] (TFn (tMutMap (sv 0) (sv 1)) (TTupT [tInt, tMutMap (sv 0) (sv 1)]))),
-      ("mutmapCapacity", scheme [0, 1] (TFn (tMutMap (sv 0) (sv 1)) (TTupT [tInt, tMutMap (sv 0) (sv 1)]))),
-      ("mutmapFold", scheme [0, 1, 2] (TFn (TFn (sv 2) (TFn (sv 0) (TFn (sv 1) (sv 2)))) (TFn (sv 2) (TFn (tMutMap (sv 0) (sv 1)) (TTupT [sv 2, tMutMap (sv 0) (sv 1)]))))),
-      ("mutmapToList", scheme [0, 1] (TFn (tMutMap (sv 0) (sv 1)) (TTupT [tList (TTupT [sv 0, sv 1]), tMutMap (sv 0) (sv 1)]))),
-      ("mutmapFree", scheme [0, 1] (TFn (tMutMap (sv 0) (sv 1)) tUnit)),
+      ("mapLinStrings", scheme [0] (TFn tInt (tMapLin tStr (sv 0)))),
+      ("mapLinInts", scheme [0] (TFn tInt (tMapLin tInt (sv 0)))),
+      ("mapLinReserve", scheme [0, 1] (TFn tInt (TFn (tMapLin (sv 0) (sv 1)) (tMapLin (sv 0) (sv 1))))),
+      ("mapLinInsert", scheme [0, 1] (TFn (sv 0) (TFn (sv 1) (TFn (tMapLin (sv 0) (sv 1)) (tMapLin (sv 0) (sv 1)))))),
+      ("mapLinInsertWith", scheme [0, 1] (TFn (TFn (sv 1) (TFn (sv 1) (sv 1))) (TFn (sv 0) (TFn (sv 1) (TFn (tMapLin (sv 0) (sv 1)) (tMapLin (sv 0) (sv 1))))))),
+      ("mapLinSlot", scheme [0, 1] (TFn (sv 0) (TFn (tMapLin (sv 0) (sv 1)) (TTupT [tInt, tMapLin (sv 0) (sv 1)])))),
+      ("mapLinValueAt", scheme [0, 1] (TFn tInt (TFn (tMapLin (sv 0) (sv 1)) (TTupT [sv 1, tMapLin (sv 0) (sv 1)])))),
+      ("mapLinSetAt", scheme [0, 1] (TFn tInt (TFn (sv 1) (TFn (tMapLin (sv 0) (sv 1)) (tMapLin (sv 0) (sv 1)))))),
+      ("mapLinRemoveAt", scheme [0, 1] (TFn tInt (TFn (tMapLin (sv 0) (sv 1)) (tMapLin (sv 0) (sv 1))))),
+      ("mapLinRemove", scheme [0, 1] (TFn (sv 0) (TFn (tMapLin (sv 0) (sv 1)) (tMapLin (sv 0) (sv 1))))),
+      ("mapLinSize", scheme [0, 1] (TFn (tMapLin (sv 0) (sv 1)) (TTupT [tInt, tMapLin (sv 0) (sv 1)]))),
+      ("mapLinCapacity", scheme [0, 1] (TFn (tMapLin (sv 0) (sv 1)) (TTupT [tInt, tMapLin (sv 0) (sv 1)]))),
+      ("mapLinFold", scheme [0, 1, 2] (TFn (TFn (sv 2) (TFn (sv 0) (TFn (sv 1) (sv 2)))) (TFn (sv 2) (TFn (tMapLin (sv 0) (sv 1)) (TTupT [sv 2, tMapLin (sv 0) (sv 1)]))))),
+      ("mapLinToList", scheme [0, 1] (TFn (tMapLin (sv 0) (sv 1)) (TTupT [tList (TTupT [sv 0, sv 1]), tMapLin (sv 0) (sv 1)]))),
+      ("mapLinFree", scheme [0, 1] (TFn (tMapLin (sv 0) (sv 1)) tUnit)),
       -- std/fixedmap's engine: the same table with an entry limit; a new
       -- key past it is refused (0), never grown into (docs/2026-11-10-MUTMAP.md)
       ("fixedmapStrings", scheme [0] (TFn tInt (tFixedMap tStr (sv 0)))),
@@ -189,7 +189,7 @@ builtinEnv =
       ("fixedmapInsert", scheme [0, 1] (TFn (sv 0) (TFn (sv 1) (TFn (tFixedMap (sv 0) (sv 1)) (TTupT [tInt, tFixedMap (sv 0) (sv 1)]))))),
       ("fixedmapInsertWith", scheme [0, 1] (TFn (TFn (sv 1) (TFn (sv 1) (sv 1))) (TFn (sv 0) (TFn (sv 1) (TFn (tFixedMap (sv 0) (sv 1)) (TTupT [tInt, tFixedMap (sv 0) (sv 1)])))))),
       ("fixedmapCapacity", scheme [0, 1] (TFn (tFixedMap (sv 0) (sv 1)) (TTupT [tInt, tFixedMap (sv 0) (sv 1)]))),
-      ("fixedmapGrowable", scheme [0, 1] (TFn (tFixedMap (sv 0) (sv 1)) (tMutMap (sv 0) (sv 1)))),
+      ("fixedmapGrowable", scheme [0, 1] (TFn (tFixedMap (sv 0) (sv 1)) (tMapLin (sv 0) (sv 1)))),
       ("fixedmapSlot", scheme [0, 1] (TFn (sv 0) (TFn (tFixedMap (sv 0) (sv 1)) (TTupT [tInt, tFixedMap (sv 0) (sv 1)])))),
       ("fixedmapValueAt", scheme [0, 1] (TFn tInt (TFn (tFixedMap (sv 0) (sv 1)) (TTupT [sv 1, tFixedMap (sv 0) (sv 1)])))),
       ("fixedmapSetAt", scheme [0, 1] (TFn tInt (TFn (sv 1) (TFn (tFixedMap (sv 0) (sv 1)) (tFixedMap (sv 0) (sv 1)))))),

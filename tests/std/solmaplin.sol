@@ -1,25 +1,27 @@
-# std/mutmap from a Sol script: the sketch tier's engine (Sol.MutMap) runs the
+# std/map's Map 1 from a Sol script: the sketch tier's engine (Sol.MapLin) runs the
 # same module, with the native 64-bit hashes and slot order
-MM = use "../../std/mutmap".
+Map = use "../../std/map".
 Ord = use "../../std/order".
 M = use "../../std/sortedmap".
 L = use "../../std/list".
 S = use "../../std/string".
 O = use "../../std/option".
-count ws = L.fold (fn m w -> MM.insertWith (fn a b -> a + b) w 1 m) (MM.strings Unit) ws.
+count ws = L.fold (fn m w -> Map.Lin.insertWith (fn a b -> a + b) w 1 m) (Map.Lin.strings Unit) ws.
 key i = (i * 7919) - ((i * 7919) / 97) * 97.
 bump o = case o of O.Some c -> O.Some (c + 1) | O.None -> O.Some 1.
 mstep p i = case p of (mm, ref) -> (case i - (i / 3) * 3 of
-    0 -> (MM.insert (key i) i mm, M.insert (key i) i ref)
-  | 1 -> (MM.alter (key i) bump mm, M.alter (key i) bump ref)
-  | _ -> (MM.remove (key (i / 2)) mm, M.remove (key (i / 2)) ref)).
-agree n = case L.fold mstep (MM.ints Unit, M.ints) (L.range 0 n) of (mm, ref) -> M.entries (MM.freeze Ord.int mm) == M.entries ref.
-> print (M.entries (MM.freeze Ord.string (count (S.words "the cat and the dog and the bird")))).
+    0 -> (Map.Lin.insert (key i) i mm, M.insert (key i) i ref)
+  | 1 -> (Map.Lin.alter (key i) bump mm, M.alter (key i) bump ref)
+  | _ -> (Map.Lin.remove (key (i / 2)) mm, M.remove (key (i / 2)) ref)).
+agree n = case L.fold mstep (Map.Lin.ints Unit, M.ints) (L.range 0 n) of (mm, ref) -> M.entries (Map.Lin.freeze Ord.int mm) == M.entries ref.
+> print (M.entries (Map.Lin.freeze Ord.string (count (S.words "the cat and the dog and the bird")))).
 > print (strHash "hello").
 > print (intHash 42).
-> print (case MM.toList (MM.insert 3 30 (MM.insert 1 10 (MM.insert 2 20 (MM.ints Unit)))) of (es, m) -> (case MM.free m of _ -> es)).
+> print (case Map.Lin.toList (Map.Lin.insert 3 30 (Map.Lin.insert 1 10 (Map.Lin.insert 2 20 (Map.Lin.ints Unit)))) of (es, m) -> (case Map.Lin.free m of _ -> es)).
 > print (agree 3000).
-# std/fixedmap: the same table with an entry limit (Sol.MutMap's fm*); a new
+# the persistent Map from the same module (its trie nodes: nodeGet / nodeWith)
+> print (Map.entries (Map.insert "b" 2 (Map.insert "a" 1 Map.strings))).
+# std/fixedmap: the same table with an entry limit (Sol.MapLin's fm*); a new
 # key into a full map answers None and leaves the map as it was
 FM = use "../../std/fixedmap".
 fins p kv = case p of (rs, fm) -> (case kv of (k, v) -> (case FM.insert k v fm of (r, fm2) -> (r :: rs, fm2))).

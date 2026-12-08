@@ -51,7 +51,7 @@ import qualified Data.Set as S
 import Data.Word (Word64)
 import Core.Syntax (Name)
 import Frontend.Syntax
-import Frontend.LinearForms (localForms, resolveForms)
+import Frontend.LinearForms (localForms, resolveForms, unmarkLinear)
 import Frontend.Normalize (solSource)
 import Frontend.ProjectProfile (programFor)
 import System.IO.Unsafe (unsafePerformIO)
@@ -558,7 +558,14 @@ loadProgram preludeTops0 rootPath rootTops0 = do
           unitSources = M.fromList [muSrc mu | mu <- units]
       -- use-site linearity: `T 1` naming another module's (or the prelude's) type
       let resolved = do
-            let res = resolveForms merged
+            let linAliases =
+                  M.fromList
+                    [ (qualify (muHash mu) a, if S.member t (unitDefinedNames (muTops mu)) then qualify (muHash mu) t else t)
+                      | mu <- units,
+                        TAlias a t <- muTops mu,
+                        Just _ <- [unmarkLinear a]
+                    ]
+                res = resolveForms linAliases merged
             merged' <- res merged
             unitPairs' <- mapM (\(h, ts) -> (,) h <$> res ts) unitPairs
             root'' <- res root'

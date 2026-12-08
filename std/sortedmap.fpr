@@ -35,7 +35,7 @@ fromList : (k -> k -> Ord.Ordering) -> List (k, v) -> SortedMap k v .
 fromList cmp kvs = insertAll kvs (empty cmp).
 
 # pairs whose keys are STRICTLY ascending under cmp (sorted, no duplicates:
-# what MutMap.freeze hands over) become a balanced tree in O(n) with no
+# what Map.Lin.freeze (std/map) hands over) become a balanced tree in O(n) with no
 # rebalancing.  Pairs that are not strictly ascending are not trusted: they
 # go through fromList (later pairs win), so the result is always a valid Map.
 fromDistinctAscList : (k -> k -> Ord.Ordering) -> List (k, v) -> SortedMap k v .

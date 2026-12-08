@@ -40,7 +40,10 @@ unmarkLinear n =
 
 -- the forms each type name declares: (persistent?, linear?)
 formsOf :: [STop] -> M.Map Name (Bool, Bool)
-formsOf tops = M.fromListWith both [(n, if lin then (False, True) else (True, False)) | TType n lin _ _ <- tops]
+formsOf tops =
+  M.fromListWith both $
+    [(n, if lin then (False, True) else (True, False)) | TType n lin _ _ <- tops]
+      ++ [(b, (False, True)) | TAlias a _ <- tops, Just b <- [unmarkLinear a]]
   where both (a, b) (c, d) = (a || c, b || d)
 
 -- One module, before qualification: rename the linear declaration of a
@@ -57,19 +60,24 @@ localForms tops = mapM top tops
       TType n lin ps cs -> TType n lin ps <$> mapM con cs
       t -> mapTopTys (resolveWith local) t
     con (c, ts) = (,) c <$> mapM (resolveWith local) ts
+    -- `T 1 = Target.`: the linear form is an alias, which qualification resolves
+    aliased = S.fromList [a | TAlias a _ <- tops]
     local m = do
       b <- unmarkLinear m
+      if S.member m aliased then Nothing else Just ()
       fs <- M.lookup b forms
       pure (b, fs)
 
 -- After qualification: every remaining `T 1` in tops, against the type
--- declarations of the whole program ctx.
-resolveForms :: [STop] -> [STop] -> Either String [STop]
-resolveForms ctx tops = mapM (mapTopTys (resolveWith global)) tops
+-- declarations of the whole program ctx and the units' exported linear
+-- aliases (`Map 1 = MapLin.` in a unit: "Map 1@h" -> "MapLin").
+resolveForms :: M.Map Name Name -> [STop] -> [STop] -> Either String [STop]
+resolveForms aliases ctx tops = mapM (mapTopTys (resolveWith global)) tops
   where
-    forms = formsOf ctx
+    forms = M.union (formsOf ctx) (M.fromList [(b, (True, True)) | a <- M.keys aliases, Just b <- [unmarkLinear a]])
     declared = M.keysSet forms
     global m
+      | Just t <- M.lookup m aliases = Just (t, (False, True))
       | S.member m declared = Nothing -- a dual name's linear form
       | otherwise = do
           b <- unmarkLinear m
