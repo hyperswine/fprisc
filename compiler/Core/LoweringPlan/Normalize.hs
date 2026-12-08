@@ -75,12 +75,15 @@ referenceCounts e = M.fromListWith (+) [(k,1) | k <- appEndo (refs e) []]
       PRef k -> Endo (k:)
       _ -> getConst (traversePlanChildren (const (Const . refs)) expr)
 
--- Manual Builtin only: a private address used for one volatile access and
--- immediately released has no observable identity. Keep the base/offset
--- evaluation order, access checks and result representation, but avoid the
--- temporary box. No alias, intervening effect, shadowed primitive, retained
--- address or effectful write argument is accepted by this deliberately small
--- pattern. The release still yields Unit when its result is used.
+-- Manual Builtin only: a private address used for exactly one volatile
+-- access has no observable identity, so the access goes through the indexed
+-- entry and the temporary box is never made. Keep the base/offset evaluation
+-- order, access checks and result representation. No alias, intervening
+-- effect, shadowed primitive or effectful write argument is accepted by this
+-- deliberately small pattern. The address must have no other use: since
+-- Rc.release went (ARC amendment A4) nothing frees a boxed Addr but the
+-- enclosing arena, so this shape is what keeps an indexed loop from filling
+-- the heap.
 indexedPlan :: S.Set String -> S.Set Key -> TE -> TE
 indexedPlan globals initial body = go initial body
   where
@@ -90,28 +93,35 @@ indexedPlan globals initial body = go initial body
       _ -> Nothing
     access h = lookup h [("Mem." ++ op ++ width, "$mem." ++ op ++ width ++ "at")
                         | op <- ["read", "write"], width <- ["8", "16", "32", "Word"]]
-    releases addr e = case primitive e of
-      Just ("Rc.release",[arg]) | PRef p <- arg -> p == addr
-      _ -> False
-    release addr e = case e of
-      PLet r a rest | r /= addr, releases addr a -> Just (PLet r (PMk 0 0 []) rest)
-      _ | releases addr e -> Just (PMk 0 0 [])
-      _ -> Nothing
     pureArg bound e = case e of
       PRef k -> S.member k bound
       PInt _ -> True
       _ -> False
-    fuse bound e = case e of
-      PLet addr a inner
-        | PLet v mem rest <- inner, addr /= v,
-          Just ("Addr.add",[base,offset]) <- primitive a,
-          M.findWithDefault 0 addr uses == 2,
-          Just (h,arg:values) <- primitive mem,
-          Just fused <- access h, PRef p <- arg, p == addr,
+    -- the access, given what its address argument may be
+    indexed bound isAddr mem = case primitive mem of
+      Just (h,arg:values)
+        | Just fused <- access h, Just (base,offset) <- isAddr arg,
           (null values && "Mem.read" `isPrefixOf` h)
-            || (length values == 1 && "Mem.write" `isPrefixOf` h && all (pureArg bound) values),
-          Just tail' <- release addr rest ->
-            PLet v (PApp fused (base : offset : values)) tail'
+            || (length values == 1 && "Mem.write" `isPrefixOf` h && all (pureArg bound) values)
+        -> Just (PApp fused (base : offset : values))
+      _ -> Nothing
+    addAddr e = case primitive e of
+      Just ("Addr.add",[base,offset]) -> Just (base,offset)
+      _ -> Nothing
+    fuse bound e = case e of
+      -- a = Addr.add p i; v = Mem.read8 a; ... (a used once)
+      PLet addr a inner
+        | Just (base,offset) <- addAddr a,
+          M.findWithDefault 0 addr uses == 1 ->
+            let named arg = case arg of
+                  PRef p | p == addr -> Just (base,offset)
+                  _ -> Nothing
+            in case inner of
+                 PLet v mem rest | addr /= v, Just fused <- indexed bound named mem -> PLet v fused rest
+                 mem | Just fused <- indexed bound named mem -> fused
+                 _ -> e
+      -- Mem.read8 (Addr.add p i)
+      _ | Just fused <- indexed bound addAddr e -> fused
       _ -> e
     go bound e = fuse bound (runIdentity (traversePlanChildren child e))
       where child ks = Identity . go (foldr S.insert bound ks)

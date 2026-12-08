@@ -56,7 +56,7 @@ Each invocation resets the C3 and loads the image anew. Write creates `FPRLOG.BI
 
 ## Library
 
-Import the modules under `lib/`, using a path relative to the program. Allocate the buffer once with `Mem.alloc`. Provide its valid capacity on every call. Free the byte storage with `Mem.free` and release the address box with `Rc.release`.
+Import the modules under `lib/`, using a path relative to the program. Allocate the buffer once with `Mem.alloc`. Provide its valid capacity on every call. Free the byte storage with `Mem.free`. There is no `Rc.release` (removed in v1.0): read and write through `Mem.read8 (Addr.add p i)` so no address box is made, and put short-lived values in `Sys.arena` where the image has regions.
 
 - `IO.read p count` blocks for input and returns up to count bytes. `IO.readExact` collects a complete frame. `IO.write` queues the requested bytes, returning the number transferred or a negative error. All three preserve NUL, CR, LF, and high-bit bytes.
 - `File.mount Unit` mounts the flash volume. `File.create name` opens a new file exclusively for writing. `File.open name` opens an existing file for reading. Names refer to files in the volume root.

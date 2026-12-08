@@ -64,7 +64,11 @@ static void vec_release_in(V v) {
   if (ISINT(v) || !v || !fpr_in_heap(v)) return;
   hdr_t *h = (hdr_t *)v;
   switch (h->tid) {
+#ifdef FPR_BUILTIN
+    case T_VEC: return; /* vec.c is not in a builtin image: no Vector reaches here */
+#else
     case T_VEC: if (!vec_movable_here(v) && !map_inplace(v)) fpr_vec_release(v); return; /* moved, or kept in place */
+#endif
     case T_ACTOR: case T_STR: case T_BIGINT: case T_BITS: case T_DEVICE: case T_REGISTER: return;
     case T_PAP: {
       pap_t *p = (pap_t *)v;
@@ -845,13 +849,14 @@ FPR_FN(fpr_g__x24callPend, g_call_pend, 1);
 FPR_FN(fpr_g__x24callLeave, g_call_leave, 2);
 
 static V g_arena(V f) {
-  if (fpr_plane_memory) return fpr_plane_memory->arena(f);
 #ifdef FPR_BUILTIN
+  /* no memory plane and no actors here: actors.c is not in a builtin image */
   /* the builtin heap's region: the call's allocations die at its end, the
    * result copied out first (machine/builtin/heap.c) */
   if (!fpr_builtin_region_open(0)) return fpr_apply(f, V_UNIT); /* ARC builds: no regions */
   return region_close_builtin(fpr_apply(f, V_UNIT), 0);
 #else
+  if (fpr_plane_memory) return fpr_plane_memory->arena(f);
   /* Capture actor-owned storage, not its current hart: allocation and the
    * thunk may park, and a resumed actor can migrate before teardown. */
   struct fpr_pool **slot = override_slot(fpr_hart());
@@ -927,12 +932,14 @@ static int vec_same(const vec_snap_t *sn, V v) {
  * state crosses by handle (vec_movable_here) instead of being refused; the
  * Sys.loop primitive keeps its contract (loopWith threads a buffer). */
 static V g_loop_in(V s, V f, int movevec) {
+#ifndef FPR_BUILTIN
   if (fpr_plane_memory) {
     if (!movevec) return fpr_plane_memory->loop(s, f);
     if (fpr_plane_memory->abi < 4 || !fpr_plane_memory->loop_turn)
       fpr_cpanic("receive loop: the memory plane predates turn regions with Vectors (rebuild the kernel)");
     return fpr_plane_memory->loop_turn(s, f);
   }
+#endif
 #ifdef FPR_BUILTIN
   /* each turn in the builtin heap's region: the next state copied out, the
    * turn's garbage freed (machine/builtin/heap.c) */
@@ -1037,7 +1044,9 @@ static V g_receive_loop(V thunk, V packed) {
 FPR_FN(fpr_g__x24receiveLoop, g_receive_loop, 2);
 
 static V g_loop_with(V vec, V s, V f) {
+#ifndef FPR_BUILTIN
   if (fpr_plane_memory) return fpr_plane_memory->loop_with(vec, s, f);
+#endif
 #ifdef FPR_BUILTIN
   { V state = s, v = vec;
   for (;;) {

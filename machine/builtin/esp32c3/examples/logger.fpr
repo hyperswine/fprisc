@@ -28,5 +28,4 @@ main = mounted = File.mount Unit;
       p = Mem.alloc 64;
       status = run mode p;
       _ = Mem.free p;
-      _ = Rc.release p;
       status.

@@ -4,9 +4,7 @@ Serial.result : I32 -> Int -> Unit .
 
 verify p cursor =
   if cursor <= 0 then 0 else
-    lengthByte = Addr.add p 64;
-    length = Mem.read8 lengthByte;
-    _ = Rc.release lengthByte;
+    length = Mem.read8 (Addr.add p 64);
     if length == 4 and Mem.read32 p == I32.truncN 98765 then 1 else 0.
 
 record p =
@@ -25,5 +23,4 @@ main =
   p = Mem.alloc 65;
   journal = record p;
   _ = Mem.free p;
-  _ = Rc.release p;
   Serial.result actual (if actual == I32.truncN 827204 and journal == 1 then 1 else 0).
