@@ -6,5 +6,4 @@ echo p = n = IO.read p 64;
 main = p = Mem.alloc 64;
   status = echo p;
   _ = Mem.free p;
-  _ = Rc.release p;
   status.

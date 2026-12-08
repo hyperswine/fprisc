@@ -33,5 +33,4 @@ main = rc = Journal.mount Unit;
     _ = status health;
     result = loop p (health == 0);
     _ = Mem.free p;
-    _ = Rc.release p;
     result.

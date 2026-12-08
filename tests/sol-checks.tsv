@@ -54,3 +54,4 @@ sol-num-div	300	tests/sol-checks/sol-num-div.sol	push
 effects-scripts	600	tests/sol-checks/effects-scripts.sol	push
 heap-evidence	120	tests/sol-checks/heap-evidence.sol	push
 pvector	300	tests/sol-checks/pvector.sol	push
+arc-removal	300	tests/sol-checks/arc-removal.sol	push
