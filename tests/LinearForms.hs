@@ -4,6 +4,7 @@
 import Control.Monad (unless)
 import Data.List (isInfixOf)
 import Frontend.LinearForms
+import qualified Data.Map.Strict as M
 import Diagnostic.Syntax (diagnosticMessage)
 import Frontend.Linearity (buildLinInfo, checkLinearity, linearityDiagnostics)
 import Frontend.Parser (program)
@@ -23,7 +24,7 @@ tops src = either (error . errorBundlePretty) id (parse program "lin.fpr" src)
 resolved :: String -> Either String [STop]
 resolved src = do
   ts <- localForms (tops src)
-  resolveForms ts ts
+  resolveForms M.empty ts ts
 
 ok :: String -> [STop]
 ok src = either (\e -> error ("unexpected: " ++ e)) id (resolved src)
@@ -66,7 +67,7 @@ main = do
   check "plain T on a linear-only name is still linear" $
     any ("used 2 time" `isInfixOf`) (linErrors "Tok 1 = Type (Tk Int).\nd : Tok -> (Tok, Tok).\nd t = (t, t).\n")
   check "the prelude's Vector: Vector 1 a is Vector a" $
-    case resolveForms (tops "Vector 1 a = Type Int.\n") (tops "f : Vector 1 Int -> Int.\n") of
+    case resolveForms M.empty (tops "Vector 1 a = Type Int.\n") (tops "f : Vector 1 Int -> Int.\n") of
       Right ts -> sigOf "f" ts `same` ([TCon "Vector" [TCon "Int" []]], TCon "Int" [])
       Left e -> error e
 
@@ -82,7 +83,16 @@ main = do
   let unit = [TType "Box@h" False [] [("Pb@h", [])], TType "Box 1@h" True [] [("Lb@h", [])], TType "Tok@h" True [] [("Tk@h", [])]]
       use = [TSig "f" ([TCon "Box 1@h" []], TCon "Tok 1@h" []) [Nothing]]
   check "a unit's both-form and linear-only names resolve after qualification" $
-    case resolveForms (unit ++ use) use of
+    case resolveForms M.empty (unit ++ use) use of
       Right ts -> sigOf "f" ts `same` ([TCon "Box 1@h" []], TCon "Tok@h" [])
+      Left e -> error e
+  -- the linear form as an alias of a builtin (std/map: `Map 1 = MapLin.`)
+  let am = either error id (localForms (tops "Map k v = Type (Mk k v).\nMap 1 = MapLin.\nf : Map 1 k v -> Map k v.\n"))
+  check "an alias declares the linear form: plain T stays persistent, T 1 stays for the alias" $
+    sigOf "f" am `same` ([TCon "Map 1" [TVarT "k", TVarT "v"]], TCon "Map" [TVarT "k", TVarT "v"])
+  check "another module's aliased linear form resolves to the alias target" $
+    case resolveForms (M.fromList [("Map 1@h", "MapLin")]) [TType "Map@h" False ["k", "v"] [("Mk@h", [])]]
+           [TSig "g" ([TCon "Map 1@h" [TVarT "k", TVarT "v"]], TCon "Map@h" [TVarT "k", TVarT "v"]) [Nothing]] of
+      Right ts -> sigOf "g" ts `same` ([TCon "MapLin" [TVarT "k", TVarT "v"]], TCon "Map@h" [TVarT "k", TVarT "v"])
       Left e -> error e
   putStrLn "LinearForms: ok"

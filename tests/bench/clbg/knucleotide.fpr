@@ -1,8 +1,8 @@
-# knucleotide (SPEC.md): k-mer counts of the third fasta sequence with std/mutmap (a flat
+# knucleotide (SPEC.md): k-mer counts of the third fasta sequence with std/map (Map 1) (a flat
 # open-addressing table), each k-mer packed two bits a base into an Int key (k <= 18 here; 31 fit)
 String = use "std/string".
 List = use "std/list".
-Map = use "std/mutmap".
+Map = use "std/map".
 Ord = use "std/order".
 
 # the lines after ">THREE", up to the next header
@@ -32,14 +32,14 @@ unpack k key acc = if k <= 0 then acc else unpack (k - 1) (key / 4) (strcat (bas
 
 # the key of the k-mer ending at pos is the one before it, shifted, with the new base;
 # span is 4^k, so span - 1 masks the 2k bits
-count : String -> Int -> (n : Int) -> (pos : Int | measure (n - pos)) -> Int -> MutMap Int Int -> MutMap Int Int .
+count : String -> Int -> (n : Int) -> (pos : Int | measure (n - pos)) -> Int -> Map.Map 1 Int Int -> Map.Map 1 Int Int .
 count s span n pos key m = if pos >= n then m else
   next = band (key * 4 + code (charAt s pos)) (span - 1);
-  count s span n (pos + 1) next (Map.insertWith (fn old new -> old + new) next 1 m).
+  count s span n (pos + 1) next (Map.Lin.insertWith (fn old new -> old + new) next 1 m).
 
 # the first k-1 bases start the key; every position after them ends a k-mer
-table : String -> Int -> MutMap Int Int .
-table s k = count s (pow4 k) (strlen s) (k - 1) (pack s (k - 1) 0 0) (Map.ints Unit).
+table : String -> Int -> Map.Map 1 Int Int .
+table s k = count s (pow4 k) (strlen s) (k - 1) (pack s (k - 1) 0 0) (Map.Lin.ints Unit).
 
 byCount : (Int, Int) -> (Int, Int) -> Ord.Ordering .
 byCount a b = case a of
@@ -55,15 +55,15 @@ freqLine k total e = case e of
 frequencies : String -> Int -> Unit .
 frequencies s k =
   total = strlen s - k + 1;
-  (entries, m) = Map.toList (table s k);
-  _ = Map.free m;
+  (entries, m) = Map.Lin.toList (table s k);
+  _ = Map.Lin.free m;
   _ = List.each (freqLine k total) (List.sortWith byCount entries);
   print "".
 
 query : String -> String -> Unit .
 query s q =
-  (c, m) = Map.getOr 0 (pack q (strlen q) 0 0) (table s (strlen q));
-  _ = Map.free m;
+  (c, m) = Map.Lin.getOr 0 (pack q (strlen q) 0 0) (table s (strlen q));
+  _ = Map.Lin.free m;
   print "{c}\t{q}".
 
 main =

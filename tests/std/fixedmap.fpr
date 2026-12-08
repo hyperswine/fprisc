@@ -5,11 +5,11 @@
 # same limit applied by hand: 100,000 random operations on Int keys and on
 # String keys over universes larger than the limit, so the map is full for
 # most of the run.  Ownership misuse is refused at compile time
-# (tests/check_mutmap.py).
+# (tests/std/maplin.fpr).
 unsafe base.
 List = use "std/list".
 FixedMap = use "std/fixedmap".
-MutMap = use "std/mutmap".
+HashMap = use "std/map".
 Map = use "std/sortedmap".
 Order = use "std/order".
 O = use "std/option".
@@ -97,14 +97,14 @@ fillCount n i acc m = if n <= 0 then (acc, m) else
   (r, m1) = FixedMap.insert i (i * i) m;
   fillCount (n - 1) (i + 1) (if r == O.Some Unit then acc + 1 else acc) m1.
 
-# the slot count of a map, through its fold being over slots: toMutMap's
+# the slot count of a map, through its fold being over slots: toMapLin's
 # capacity is the slots' 3/4
 slotsAfter : Int -> Int .
 slotsAfter n =
   m = FixedMap.ints n;
-  mm = FixedMap.toMutMap m;
-  (c, mm2) = MutMap.capacity mm;
-  _ = MutMap.free mm2;
+  mm = FixedMap.toMapLin m;
+  (c, mm2) = HashMap.Lin.capacity mm;
+  _ = HashMap.Lin.free mm2;
   c.
 
 main =
@@ -139,7 +139,7 @@ main =
   # capacity never changes, sized once
   (c, m) = FixedMap.capacity m;
   _ = FixedMap.free m;
-  _ = print "capacity {c}; after toMutMap, MutMap.capacity (3/4 of the slots) for n = 1, 6, 7, 12, 13, 1000: {[slotsAfter 1, slotsAfter 6, slotsAfter 7, slotsAfter 12, slotsAfter 13, slotsAfter 1000]}";
+  _ = print "capacity {c}; after toMapLin, HashMap.Lin.capacity (3/4 of the slots) for n = 1, 6, 7, 12, 13, 1000: {[slotsAfter 1, slotsAfter 6, slotsAfter 7, slotsAfter 12, slotsAfter 13, slotsAfter 1000]}";
   # zero and negative limits: every new key refused
   z = FixedMap.strings 0;
   (rz, z) = FixedMap.insert "a" 1 z;
@@ -151,14 +151,14 @@ main =
   (cn, ng) = FixedMap.capacity ng;
   _ = FixedMap.free ng;
   _ = print "limit 0: insert {rz}, capacity {cz}, get {gz}; limit -3: insert {rn}, capacity {cn}";
-  # a full fixed map handed to MutMap grows on from there
+  # a full fixed map handed to HashMap.Map 1 grows on from there
   g = FixedMap.ints 3;
   (_, g) = fillCount 3 10 0 g;
-  mm = FixedMap.toMutMap g;
-  mm = MutMap.insert 99 1 mm;
-  (gn, mm) = MutMap.size mm;
-  _ = MutMap.free mm;
-  _ = print "toMutMap: a full 3 then one more: size {gn}";
+  mm = FixedMap.toMapLin g;
+  mm = HashMap.Lin.insert 99 1 mm;
+  (gn, mm) = HashMap.Lin.size mm;
+  _ = HashMap.Lin.free mm;
+  _ = print "toMapLin: a full 3 then one more: size {gn}";
   # string keys, update in a full map
   s = FixedMap.strings 2;
   (s1, s) = FixedMap.insert "cat" 1 s;

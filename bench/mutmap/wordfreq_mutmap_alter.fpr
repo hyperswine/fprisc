@@ -1,8 +1,8 @@
-# word frequency: std/mutmap through MutMap.alter (the Option-taking update,
+# word frequency: std/map (Map 1) through Map.Lin.alter (the Option-taking update,
 # as the std/map version uses Map.update), top 10
 List = use "std/list".
 String = use "std/string".
-MutMap = use "std/mutmap".
+Map = use "std/map".
 O = use "std/option".
 Ord = use "std/order".
 
@@ -16,10 +16,10 @@ byCount a b = case a of
 main =
   path = case Sys.args Unit of p :: _ -> p | Nil -> "data/corpus.txt";
   ws = String.words (fileRead path);
-  counts = List.fold (fn m w -> MutMap.alter w bump m) (MutMap.strings Unit) ws;
-  (n, counts) = MutMap.size counts;
-  (es, counts) = MutMap.toList counts;
-  _ = MutMap.free counts;
+  counts = List.fold (fn m w -> Map.Lin.alter w bump m) (Map.Lin.strings Unit) ws;
+  (n, counts) = Map.Lin.size counts;
+  (es, counts) = Map.Lin.toList counts;
+  _ = Map.Lin.free counts;
   top = List.take 10 (List.sortWith byCount es);
   _ = print "distinct {n} total {List.length ws}";
   List.each (fn e -> case e of (w, c) -> print "{w} {c}") top.

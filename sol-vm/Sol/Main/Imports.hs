@@ -9,7 +9,7 @@ module Sol.Main.Imports where
 import qualified Compiler.Editor as Editor
 import Control.Monad (forM, unless, when)
 import Data.IORef
-import Data.List (isPrefixOf)
+import Data.List (isPrefixOf, isSuffixOf)
 import qualified Data.Map.Strict as M
 import qualified Data.Set as S
 import Effects (fileHasEffects)
@@ -114,7 +114,9 @@ aliasStructRefs tops
   where
     structNames = S.fromList [n | TStruct n _ _ <- tops]
     defined = S.union structNames (S.fromList (topNames tops))
-    amap = M.fromList [(t, tgt) | TAlias t tgt <- tops, S.member tgt defined]
+    -- `Map 1 = MapLin.` (a type's linear form, Frontend.LinearForms): the
+    -- target is a builtin type, defined by no top
+    amap = M.fromList [(t, tgt) | TAlias t tgt <- tops, S.member tgt defined || " 1" `isSuffixOf` t]
     ren = renFuel (8 :: Int)
     renFuel 0 v = v
     renFuel fuel v = case M.lookup v amap of
