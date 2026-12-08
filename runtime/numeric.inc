@@ -995,7 +995,7 @@ FPR_FN(fpr_g_nodeWith, g_nodeWith, 4);
 FPR_FN(fpr_g_nodeSet, g_nodeSet, 3);
 FPR_FN(fpr_g_sortListWith, g_sortListWith, 2);
 FPR_FN(fpr_g_drop, g_drop, 1);
-FPR_FN(fpr_g_arcLive, g_arcLive, 1);
+FPR_FN(fpr_g_Debug_x2earcLive, g_arcLive, 1); /* debug/test only: ARC amendment A4 */
 FPR_FN(fpr_g_heapUsed, g_heapUsed, 1);
 
 

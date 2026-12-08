@@ -143,6 +143,10 @@ commitMain args = do
   unless (null renamed) $ do
     hPutStrLn stderr ("commit refused: deprecated names " ++ intercalate ", " [old ++ " (now " ++ new ++ ")" | (old, new) <- renamed] ++ "; rename them before committing a new version")
     exitFailure
+  let debugOnly = freeBuiltinUses debugOnlyBuiltins (muTops mu)
+  unless (null debugOnly) $ do
+    hPutStrLn stderr ("commit refused: debug-only builtins " ++ intercalate ", " debugOnly ++ " report runtime internals no committed module may depend on (ARC amendment A4); keep them in tests")
+    exitFailure
   inferred <- checkedOrRefuse ("commit refused: " ++ file ++ " does not pass the checker (diagnostics above); nothing was written") (Compile.checkedInterface file)
   let name = takeBaseName file
       h = muHash mu
@@ -421,6 +425,11 @@ rewriteUse old new = go
 -- deprecated alias (old, new). A new commit uses the new name.
 renamedBuiltins :: [(String, String)]
 renamedBuiltins = [("sendArc", "sendFrozen")]
+
+-- Builtins for tests and debugging only (ARC amendment A4): they report
+-- runtime internals the spec does not name, so no committed module uses them.
+debugOnlyBuiltins :: [String]
+debugOnlyBuiltins = ["Debug.arcLive"]
 
 deprecatedRenames :: [STop] -> [(String, String)]
 deprecatedRenames tops = [(old, new) | old <- freeBuiltinUses (map fst renamedBuiltins) tops, Just new <- [lookup old renamedBuiltins]]

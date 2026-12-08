@@ -1077,6 +1077,7 @@ inferTopsSession session previous capture prof sigs structs tops =
 -- that say what to write instead.
 removedBuiltins :: [(Name, String)]
 removedBuiltins =
-  [ ("intMax", "removed in v1.0: Int is exact and has no maximum; write the bound you mean, e.g. 2 ^ 62 - 1, the old value"),
+  [ ("arcLive", "moved in v1.0 to the debug-only Debug.arcLive (ARC amendment A4): it counts the runtime's internal message-lifetime entries, which Base does not specify; fpr commit refuses it"),
+    ("intMax", "removed in v1.0: Int is exact and has no maximum; write the bound you mean, e.g. 2 ^ 62 - 1, the old value"),
     ("intMin", "removed in v1.0: Int is exact and has no minimum; write the bound you mean, e.g. 0 - 2 ^ 62, the old value")
   ]
