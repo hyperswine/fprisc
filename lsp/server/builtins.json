@@ -4830,15 +4830,15 @@
    }
   }
  },
- "arcLive": {
-  "sig": "arcLive : a -> Int",
+ "Debug.arcLive": {
+  "sig": "Debug.arcLive : a -> Int",
   "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)",
-  "doc": "ARC / process introspection + control",
+  "doc": "Debug and tests only (ARC amendment A4): the number of entries in the runtime's message-lifetime table, an implementation detail Base does not specify. The argument is ignored. fpr commit refuses a module that uses it.",
   "profile": "fpr",
   "variants": {
    "fpr": {
-    "sig": "arcLive : a -> Int",
-    "doc": "ARC / process introspection + control",
+    "sig": "Debug.arcLive : a -> Int",
+    "doc": "Debug and tests only (ARC amendment A4): the number of entries in the runtime's message-lifetime table, an implementation detail Base does not specify. The argument is ignored. fpr commit refuses a module that uses it.",
     "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)"
    }
   }
