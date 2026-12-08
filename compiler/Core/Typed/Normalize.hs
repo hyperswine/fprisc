@@ -38,7 +38,7 @@ normalize input=(input {functionBody=body},changed)
     -- Vector fusion and physical pipeline planning consume explicit producers.
     -- Preserve this canonical input rather than hiding producers in RHS lets.
     pinned=pinnedLocals body0<>S.fromList [binderId b | b<-binders,vector (binderType b)]
-    vector (TAp (TC "Vector") _)=True
+    vector (TAp (TC "VectorLin") _)=True
     vector _=False
     uses=referenceTypes body0
     -- Hoisting may broaden scope. Unique IDs prevent semantic capture;

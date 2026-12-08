@@ -356,7 +356,7 @@ main = do
 
   -- Vector constructors carry their checked layout descriptor. Pair-free
   -- reads retain the access and snapshot the original handle before binds.
-  let vecTy = TAp (TC "Vector") tInt
+  let vecTy = TAp (TC "VectorLin") tInt
       handle = binder 40 "handle" vecTy
       nextHandle = binder 41 "nextHandle" vecTy
       element = binder 42 "element" tInt
@@ -497,23 +497,23 @@ main = do
       input = P.PGlobal "xs"
       captures = P.PCall (P.PGlobal "pick") [ordinary,patternTest]
       select _ site = pure $ case Site.siteSpine site of
-        (Site.Named "Vector.map",[f,v]) | (Site.Named "pick",cs) <- Site.siteSpine f ->
+        (Site.Named "Vector.Lin.map",[f,v]) | (Site.Named "pick",cs) <- Site.siteSpine f ->
           Just (pure "pick",cs ++ [v])
         _ -> Nothing
-      selected = runIdentity (Site.walkSites select S.empty (P.PApp "Vector.map" [captures,input]))
+      selected = runIdentity (Site.walkSites select S.empty (P.PApp "Vector.Lin.map" [captures,input]))
   check "kernel operands distinguish a source equality call from a pattern test"
     (toCore ordinary == toCore patternTest &&
      selected == P.PApp "$vkernel:pick" [ordinary,patternTest,input])
   check "an overapplied map rewrites its saturated prefix and retains the final argument"
-    (runIdentity (Site.walkSites select S.empty (P.PApp "Vector.map" [captures,input,P.PInt 7])) ==
+    (runIdentity (Site.walkSites select S.empty (P.PApp "Vector.Lin.map" [captures,input,P.PInt 7])) ==
       P.PApp "$vkernel:pick" [ordinary,patternTest,input,P.PInt 7])
-  let tVec = TAp (TC "Vector") tInt
+  let tVec = TAp (TC "VectorLin") tInt
       vv = binder 50 "v" tVec
       vecKey = "%typed.binder.test.50"
-      mapOf f x = call tVec "Vector.map" [global f (TFn tInt tInt), x]
+      mapOf f x = call tVec "Vector.Lin.map" [global f (TFn tInt tInt), x]
       scale = Function "scale" [vv] (mapOf "double" (mapOf "inc" (local vv)))
       sites _ e = case Site.siteSpine e of
-        (Site.Named "Vector.map",[callback,a]) | (Site.Named f,[]) <- Site.siteSpine callback, f `elem` ["double", "inc"] -> Just ("k." ++ f, [a])
+        (Site.Named "Vector.Lin.map",[callback,a]) | (Site.Named f,[]) <- Site.siteSpine callback, f `elem` ["double", "inc"] -> Just ("k." ++ f, [a])
         _ -> Nothing
       kernelHal = M.fromList [("$vkernel:k." ++ f, Lower.Prim 1 (Just ("k." ++ f)) Nothing) | f <- ["double", "inc"]]
       erased = app "$vkernel:k.double" [app "$vkernel:k.inc" [CVar "v"]]
@@ -529,10 +529,10 @@ main = do
   check "kernel selection sees a function parameter used as a capture"
     (agrees (withSites (\bound e -> if S.member vecKey bound then sites bound e else Nothing)) reference)
   check "kernel sites: without them the plan keeps the vector operations"
-    (fmap snd (planCore Typed.allRewrites layout scale) == Right (app "Vector.map" [CVar "double", app "Vector.map" [CVar "inc", CVar vecKey]]))
+    (fmap snd (planCore Typed.allRewrites layout scale) == Right (app "Vector.Lin.map" [CVar "double", app "Vector.Lin.map" [CVar "inc", CVar vecKey]]))
   -- Imported scalar admission and emission share the prepared owner.
   let caller = scale {functionBody = mapOf "inc" (local vv)}
-      callers = M.singleton "scale" (["v"], app "Vector.map" [CVar "inc", CVar "v"])
+      callers = M.singleton "scale" (["v"], app "Vector.Lin.map" [CVar "inc", CVar "v"])
       template = M.singleton "inc" (["x"], CMk 70 0 [CProj 0 (CVar "x")])
       kinds = withCheckedKinds [("inc", ["x"], ([Just KI], Just KI))] emptyProductParameters
       fromTyped = Typed.prepareFn (tgtPolicy target) layout (M.union callers template) M.empty

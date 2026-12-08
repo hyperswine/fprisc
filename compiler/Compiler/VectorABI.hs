@@ -27,7 +27,7 @@ elementOpName Filter = "filter"
 elementOpName Fold = "fold"
 
 elementSourceName :: ElementOp -> String
-elementSourceName op = "Vector." ++ elementOpName op
+elementSourceName op = "Vector.Lin." ++ elementOpName op
 
 elementOperation :: String -> Maybe ElementOp
 elementOperation name = lookup name [(elementSourceName op, op) | op <- [minBound .. maxBound]]

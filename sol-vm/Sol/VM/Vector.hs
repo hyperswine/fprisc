@@ -279,11 +279,11 @@ getEnvDebug = unsafePerformIO (fmap (== Just "1") (lookupEnv "SOL_JIT_DEBUG"))
 
 vecCallWith :: VecHooks -> Name -> [Value] -> IO Value
 vecCallWith vh name args = case (name, args) of
-  ("Vector.new", [_]) -> newVec
+  ("Vector.Lin.new", [_]) -> newVec
   -- bulk construction at NATIVE speed: the push-per-element fill loop is
   -- interpreted bytecode and dominates ML-scale pipelines; range + a
   -- JIT/GPU map is the fast spelling of "generate n samples"
-  ("Vector.range", [VInt lo, VInt hi]) -> vecRange (fromIntegral lo) (fromIntegral hi)
+  ("Vector.Lin.range", [VInt lo, VInt hi]) -> vecRange (fromIntegral lo) (fromIntegral hi)
   ("Pixel.tint", [VInt tint, VInt weight, v@(VVec r)]) -> do
     when (tint < 0 || tint > 0xffffff || weight < 0 || weight > 255) $
       vmPanic "Pixel.tint: expected RGB24 tint and weight 0..255"
@@ -304,40 +304,40 @@ vecCallWith vh name args = case (name, args) of
           -1 -> vmPanic "Pixel.tint: Metal dispatch unavailable or failed"
           _ -> pure v
       _ -> vmPanic "Pixel.tint: expected unsigned 32-bit pixels"
-  ("Vector.push", [x, VVec r]) -> pushVec r x >> pure (VVec r)
-  ("Vector.len", [VVec r]) -> do n <- lenVec r; pure (VData 4 0 [VInt (fromIntegral n), VVec r])
-  ("Vector.get", [VInt i, VVec r]) -> do
+  ("Vector.Lin.push", [x, VVec r]) -> pushVec r x >> pure (VVec r)
+  ("Vector.Lin.len", [VVec r]) -> do n <- lenVec r; pure (VData 4 0 [VInt (fromIntegral n), VVec r])
+  ("Vector.Lin.get", [VInt i, VVec r]) -> do
     x <- getVec r (fromIntegral i) -- 0-based like list !
     pure (VData 4 0 [x, VVec r])
-  ("Vector.set", [VInt i, x, VVec r]) -> setVec r (fromIntegral i) x >> pure (VVec r)
+  ("Vector.Lin.set", [VInt i, x, VVec r]) -> setVec r (fromIntegral i) x >> pure (VVec r)
   -- n bytes from `from` as a string, and the vector back (std/binary's
   -- Bytes.pack; native Vector.pack): each element's low 8 bits is one byte
-  ("Vector.pack", [VInt from, VInt n, VVec r]) -> do
+  ("Vector.Lin.pack", [VInt from, VInt n, VVec r]) -> do
     len <- lenVec r
     let lo = fromIntegral from; cnt = fromIntegral n
     when (lo < 0 || cnt < 0 || lo + cnt > len) $
-      vmPanic ("Vector.pack: range " ++ show lo ++ "+" ++ show cnt ++ " outside a vector of " ++ show len)
+      vmPanic ("Vector.Lin.pack: range " ++ show lo ++ "+" ++ show cnt ++ " outside a vector of " ++ show len)
     xs <- mapM (getVec r) [lo .. lo + cnt - 1]
     let byte (VInt k) = fromIntegral (k `mod` 256) :: Word8
-        byte bad = error ("Vector.pack: not an Int: " ++ render bad)
+        byte bad = error ("Vector.Lin.pack: not an Int: " ++ render bad)
     pure (VData 4 0 [VStr (decodeRoundTrip (map byte xs)), VVec r])
-  ("Vector.free", [VVec _]) -> pure vUnit -- ForeignPtr finalizers reclaim
+  ("Vector.Lin.free", [VVec _]) -> pure vUnit -- ForeignPtr finalizers reclaim
   -- the operator surface (VecOps in the prelude): elementwise + - *,
   -- the dot product, and scalar scaling -- both operands are consumed
-  ("Vector.zipAdd", [VVec a, VVec b]) -> vecZipWith (vhArith vh) OAdd a b
-  ("Vector.zipSub", [VVec a, VVec b]) -> vecZipWith (vhArith vh) OSub a b
-  ("Vector.zipMul", [VVec a, VVec b]) -> vecZipWith (vhArith vh) OMul a b
-  ("Vector.dot", [VVec a, VVec b]) -> vecDotWith (vhArith vh) a b
-  ("Vector.scale", [k, VVec v]) -> vecScaleWith (vhArith vh) k v
-  ("Vector.toList", [VVec r]) -> do
+  ("Vector.Lin.zipAdd", [VVec a, VVec b]) -> vecZipWith (vhArith vh) OAdd a b
+  ("Vector.Lin.zipSub", [VVec a, VVec b]) -> vecZipWith (vhArith vh) OSub a b
+  ("Vector.Lin.zipMul", [VVec a, VVec b]) -> vecZipWith (vhArith vh) OMul a b
+  ("Vector.Lin.dot", [VVec a, VVec b]) -> vecDotWith (vhArith vh) a b
+  ("Vector.Lin.scale", [k, VVec v]) -> vecScaleWith (vhArith vh) k v
+  ("Vector.Lin.toList", [VVec r]) -> do
     xs <- toListVec r
     pure (foldr (\x acc -> VData listT 1 [x, acc]) (VData listT 0 []) xs)
-  ("Vector.fromList", [xs]) -> do
+  ("Vector.Lin.fromList", [xs]) -> do
     v <- newVec
     let VVec r = v
         go (VData t 1 [x, rest]) | t == listT = pushVec r x >> go rest
         go (VData t 0 []) | t == listT = pure ()
-        go bad = vmPanic ("Vector.fromList: not a list: " ++ render bad)
+        go bad = vmPanic ("Vector.Lin.fromList: not a list: " ++ render bad)
     go xs
     pure v
   -- List.sortWith's engine (std/list.fpr; native: runtime.c sortListWith):
@@ -402,10 +402,10 @@ vecCallWith vh name args = case (name, args) of
   ("fixedmapCapacity", [m@(VMapLin r)]) -> do n <- MM.fmCapacity r; pure (VData 4 0 [VInt n, m])
   ("fixedmapGrowable", [m@(VMapLin r)]) -> MM.fmGrowable r >> pure m
   (g, as) | Just g' <- fixedShared g -> vecCallWith vh g' as
-  ("Vector.map", [f, VVec r]) -> vecSchemeWith vh "vecmap" f Nothing r
-  ("Vector.filter", [f, VVec r]) -> vecSchemeWith vh "vecfilter" f Nothing r
-  ("Vector.fold", [f, z, VVec r]) -> vecSchemeWith vh "vecfold" f (Just z) r
-  ("Vector.mmul", [VInt r, VInt k, VInt c, VVec va, VVec vb]) ->
+  ("Vector.Lin.map", [f, VVec r]) -> vecSchemeWith vh "vecmap" f Nothing r
+  ("Vector.Lin.filter", [f, VVec r]) -> vecSchemeWith vh "vecfilter" f Nothing r
+  ("Vector.Lin.fold", [f, z, VVec r]) -> vecSchemeWith vh "vecfold" f (Just z) r
+  ("Vector.Lin.mmul", [VInt r, VInt k, VInt c, VVec va, VVec vb]) ->
     vecMatmulWith (vhArith vh) (fromIntegral r) (fromIntegral k) (fromIntegral c) va vb
   _ -> vmPanic (name ++ ": bad arguments (is the vector argument last?)")
 
@@ -424,7 +424,7 @@ vecMatmulWith arithFn ra ka cb sra srb = do
   sa <- readIORef sra
   sb <- readIORef srb
   when (vLen sa /= ra * ka || vLen sb /= ka * cb) $
-    vmPanic ("Vector.mmul: cells/dims mismatch (a: " ++ show (vLen sa) ++ " cells vs " ++ show ra ++ "x" ++ show ka
+    vmPanic ("Vector.Lin.mmul: cells/dims mismatch (a: " ++ show (vLen sa) ++ " cells vs " ++ show ra ++ "x" ++ show ka
              ++ ", b: " ++ show (vLen sb) ++ " cells vs " ++ show ka ++ "x" ++ show cb ++ ")")
   out <- case (vRep sa, vCols sa, vRep sb, vCols sb) of
     (RScalar KNum, [CD _ fpa], RScalar KNum, [CD _ fpb]) -> do
@@ -492,7 +492,7 @@ vecDotWith arithFn sra srb = do
   sa <- readIORef sra
   sb <- readIORef srb
   let n = vLen sa
-  when (vLen sb /= n) $ vmPanic ("Vector.dot: lengths differ (" ++ show n ++ " vs " ++ show (vLen sb) ++ ")")
+  when (vLen sb /= n) $ vmPanic ("Vector.Lin.dot: lengths differ (" ++ show n ++ " vs " ++ show (vLen sb) ++ ")")
   case (vRep sa, vCols sa, vRep sb, vCols sb) of
     (RScalar KNum, [CD _ fpa], RScalar KNum, [CD _ fpb]) ->
       withForeignPtr fpa $ \pa -> withForeignPtr fpb $ \pb -> do

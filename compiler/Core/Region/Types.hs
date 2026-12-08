@@ -53,7 +53,7 @@ property finite functions (ValueModel linears declarations)=check S.empty
         (TC n,as)
           | n `elem` ["Int","Bool","Unit","I64","Word","F64","I32"]->null as
           | n=="String"->not finite && null as
-          | n=="Vector"->length as==1 -- the existing move/copy-by-handle rule
+          | n=="VectorLin"->length as==1 -- the existing move/copy-by-handle rule
           -- a MapLin is a vec_t too (runtime/vec.c, VR_MAP): its handle has
           -- one holder (it is linear), and the copier moves or copies it by
           -- the Vector rule, its keys and values with it

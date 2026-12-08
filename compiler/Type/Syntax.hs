@@ -71,7 +71,7 @@ tList :: Type -> Type
 tList a = TAp (TC "List") a
 
 tVector :: Type -> Type
-tVector a = TAp (TC "Vector") a
+tVector a = TAp (TC "VectorLin") a
 
 -- the linear hash table (core/prelude.fpr `MapLin 1 k v`, std/map.fpr `Map 1`)
 tMapLin :: Type -> Type -> Type

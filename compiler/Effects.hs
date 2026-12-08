@@ -284,9 +284,9 @@ builtinHofCallbacks =
       ("List.find", S.singleton 0),
       ("List.any", S.singleton 0),
       ("List.all", S.singleton 0),
-      ("Vector.map", S.singleton 0),
-      ("Vector.filter", S.singleton 0),
-      ("Vector.fold", S.singleton 0),
+      ("Vector.Lin.map", S.singleton 0),
+      ("Vector.Lin.filter", S.singleton 0),
+      ("Vector.Lin.fold", S.singleton 0),
       ("Int.fold", S.singleton 0),
       ("Int.foldRange", S.singleton 0),
       ("Int.times", S.singleton 1),
@@ -1501,7 +1501,7 @@ linearCoeffectErrors tops =
     | TCoeffect c t <- tops, Just h <- [linearHead t]
   ]
   where
-    linear = S.fromList (["Vector", "Handle", "MapLin", "FixedMap"] ++ [n | TType n True _ _ <- tops])
+    linear = S.fromList (["VectorLin", "Handle", "MapLin", "FixedMap"] ++ [n | TType n True _ _ <- tops])
     linearHead = \case
       TCon n _ | S.member n linear -> Just n
       _ -> Nothing

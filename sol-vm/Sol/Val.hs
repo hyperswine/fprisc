@@ -393,7 +393,7 @@ fieldsFor :: VecRep -> Value -> IO [Value]
 fieldsFor (RScalar _) v = pure [v]
 fieldsFor (RSoA tid ks) (VData t v fs) | t == tid, v == soaVar tid ks, length fs == length ks = pure fs
 fieldsFor (RSoA tid _) v =
-  ioError (userError ("*** SOL PANIC: Vector.push: expected product <" ++ show tid ++ ".0 ...>, got " ++ render v ++ " ***"))
+  ioError (userError ("*** SOL PANIC: Vector.Lin.push: expected product <" ++ show tid ++ ".0 ...>, got " ++ render v ++ " ***"))
 fieldsFor RUnset _ = ioError (userError "*** SOL PANIC: Vec: unset layout ***")
 
 -- decide the layout from the first pushed value.  var-0 products AND
@@ -468,7 +468,7 @@ setVec :: IORef VecStore -> Int -> Value -> IO ()
 setVec ref i v = do
   st <- readIORef ref
   if i < 0 || i >= vLen st
-    then ioError (userError "*** SOL PANIC: Vector.set: index out of range ***")
+    then ioError (userError "*** SOL PANIC: Vector.Lin.set: index out of range ***")
     else do
       fs <- fieldsFor (vRep st) v
       st' <- promoteBignumCols st fs

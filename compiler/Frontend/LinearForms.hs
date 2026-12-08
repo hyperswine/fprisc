@@ -76,8 +76,14 @@ resolveForms aliases ctx tops = mapM (mapTopTys (resolveWith global)) tops
   where
     forms = M.union (formsOf ctx) (M.fromList [(b, (True, True)) | a <- M.keys aliases, Just b <- [unmarkLinear a]])
     declared = M.keysSet forms
+    persistent = S.fromList [n | TType n False _ _ <- ctx]
+    -- D1 (b) for an aliased linear form: where T declares no persistent
+    -- form, plain T is the alias too (the prelude's `Vector 1 = VectorLin.`
+    -- makes `Vector a` the linear vector)
+    plain = M.fromList [(b, t) | (a, t) <- M.toList aliases, Just b <- [unmarkLinear a], S.notMember b persistent]
     global m
       | Just t <- M.lookup m aliases = Just (t, (False, True))
+      | Just t <- M.lookup m plain = Just (t, (False, True))
       | S.member m declared = Nothing -- a dual name's linear form
       | otherwise = do
           b <- unmarkLinear m

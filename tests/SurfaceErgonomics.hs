@@ -120,7 +120,7 @@ main = do
   let (teNonUnit, _, _) = checkProgram preludeTops "main = 1 + 2; 0."
   assert "bare non-Unit statement is rejected" (not (null teNonUnit))
 
-  let (teLinStmt, leLinStmt, _) = checkProgram preludeTops "main = Vector.new Unit; 0."
+  let (teLinStmt, leLinStmt, _) = checkProgram preludeTops "main = Vector.Lin.new Unit; 0."
   assert "bare linear statement is rejected" (not (null teLinStmt) || not (null leLinStmt))
 
   let (_, leSeqLin, _) = checkProgram preludeTops "dropSeq : Vector Int -> Int.\ndropSeq v = v >> 0."
@@ -129,9 +129,9 @@ main = do
   -- 4. Bounded range iteration: totality, linear accumulators, linear capture rejection
   let rangeOkSrc = unlines
         [ "sumVec n ="
-        , "  v = Int.fold (fn acc i -> Vector.push (i * 2) acc) (Vector.new Unit) n;"
-        , "  (len, v2) = Vector.len v;"
-        , "  Vector.free v2;"
+        , "  v = Int.fold (fn acc i -> Vector.Lin.push (i * 2) acc) (Vector.Lin.new Unit) n;"
+        , "  (len, v2) = Vector.Lin.len v;"
+        , "  Vector.Lin.free v2;"
         , "  len."
         , "main ="
         , "  a = Int.fold (fn acc i -> acc + i) 0 10;"
@@ -148,7 +148,7 @@ main = do
 
   let badCapSrc = unlines
         [ "badCap : Vector Int -> Int."
-        , "badCap v = Int.fold (fn acc i -> (Vector.free v; acc + i)) 0 3."
+        , "badCap v = Int.fold (fn acc i -> (Vector.Lin.free v; acc + i)) 0 3."
         ]
   let (_, leBadCap, _) = checkProgram preludeTops badCapSrc
   assert "Int.fold rejects callback capturing a linear Vector" (not (null leBadCap))
@@ -172,7 +172,7 @@ main = do
 
   let badLinAsSrc = unlines
         [ "badLinAs : Vector Int -> Int."
-        , "badLinAs v = case v of x as y -> (Vector.free x; Vector.free y; 0)."
+        , "badLinAs v = case v of x as y -> (Vector.Lin.free x; Vector.Lin.free y; 0)."
         ]
   let (_, leBadLinAs, _) = checkProgram preludeTops badLinAsSrc
   assert "as-pattern on linear value rejects using both whole and inner" (not (null leBadLinAs))

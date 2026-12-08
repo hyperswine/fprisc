@@ -318,9 +318,9 @@ tyToTypeA aliases tbl0 ty = runStateT (go ty) tbl0
       TCon n [] | Just fs <- M.lookup n aliases -> do
         tfs <- mapM (\(f, t) -> (,) f <$> go t) fs
         pure (TRec (foldr (\(f, t) r -> RExt f t r) RNil tfs))
-      TCon "Vector" args | length args /= 1 -> do
+      TCon "VectorLin" args | length args /= 1 -> do
         lift (report "Vector requires one element type: write Vector Int, Vector F64, or Vector a")
-        pure (TC "Vector")
+        pure (TC "VectorLin")
       TCon "MapLin" args | length args /= 2 -> do
         lift (report "Map 1 requires a key and a value type: write Map.Map 1 String Int, or Map.Map 1 k v")
         pure (TC "MapLin")

@@ -228,7 +228,7 @@ foreignEntries tgt =
     -- public source primitives, so tgtHal need not contain them. Preserve
     -- the existing runtime V ABI and any explicitly declared entry.
     (M.fromList [(n, Prim a (if a <= 6 then Just (halCallSymbol n a) else Nothing) (Just (halObjectSymbol n)))
-                | (n, a) <- M.toList (M.union (tgtHal tgt) (M.fromList ([("Vector.fromListAs", 2), ("Vector.mapAs", 3)]
+                | (n, a) <- M.toList (M.union (tgtHal tgt) (M.fromList ([("Vector.Lin.fromListAs", 2), ("Vector.Lin.mapAs", 3)]
                      ++ [("I64." ++ op, 2) | op <- ["+", "-", "*", "/", "<", ">", "<=", ">=", "==", "!="]]
                      -- C6 stage 3c: an I64 constructor field's store and load
                      ++ [("I64.toField", 1), ("I64.ofField", 1)])))])
@@ -525,7 +525,7 @@ kernelDecline spec callbacks owner bound e decision = case Site.siteSpine e of
     | Just n <- Site.kernelArity op,
       length args == n, -- FULL spines only: a partial spine is
       -- just the inside of the real call, not a site
-      fe : _ <- (if op == "Vector.mapAs" then drop 1 args else args),
+      fe : _ <- (if op == "Vector.Lin.mapAs" then drop 1 args else args),
       (Site.Named f, caps) <- Site.siteSpine fe,
       M.member f prog,
       not (S.member f bound) ->
@@ -558,9 +558,9 @@ kernelDecline spec callbacks owner bound e decision = case Site.siteSpine e of
     capsNote [] = ""
     capsNote cs = " with " ++ show (length cs) ++ " capture" ++ (if length cs == 1 then "" else "s")
     why op f caps
-      | op == "Vector.map", returnsRecord f, length caps > 1 =
+      | op == "Vector.Lin.map", returnsRecord f, length caps > 1 =
           "a record map's column kernel takes ONE capture: a record of the scalars it needs, whose fields the element fn projects"
-      | op == "Vector.map", returnsRecord f =
+      | op == "Vector.Lin.map", returnsRecord f =
           "a record map's fields did not dualize: they may use literals, + - * / and comparisons, if and let over the element's fields and a captured record's fields (a capture used whole escapes); a call the dualizer could not inline, a top-level constant or a nested record declines"
       | arithClosure callbacks [f] == Nothing =
           "the element fn is not a closed arithmetic/record dual, so no column loop specializes this site"

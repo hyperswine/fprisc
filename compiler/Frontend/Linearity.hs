@@ -596,7 +596,7 @@ linExpr li env0 = go env0
                     _ | isJust (M.lookup g env) -> []
                     "str" -> concatMap (`demandOwnership` renderLinear) shapes
                     "print" -> concatMap (`demandOwnership` renderLinear) shapes
-                    "drop" -> concatMap (`demandOwnership` "drop discards a linear value without releasing it; use the type's own consumer (Vector.free, close, BStr.free, ...)") shapes
+                    "drop" -> concatMap (`demandOwnership` "drop discards a linear value without releasing it; use the type's own consumer (Vector.Lin.free, close, BStr.free, ...)") shapes
                     "send" -> concatMap (`demandOwnership` "send copies its message, so a linear value would have two owners; move it with sendLinear") (drop 1 shapes)
                     _ -> []
                in (argErrs ++ callErrs ++ he ++ leakErrs, plus hc argCnt, sh2)

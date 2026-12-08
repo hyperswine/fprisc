@@ -24,7 +24,7 @@ renderNote (ListNote _ composition outer inner refusal)=
   "list note: "++composition++" (`"++outer++"` after `"++inner
   ++"`) is NOT fused: "++renderDecline refusal++" -- the two passes run in order, each over the whole list"
 renderNote (FusionNote _ op outer inner refusal)=
-  "vec note: Vector."++elementOpName op++" `"++outer++"` after Vector."++elementOpName op++" `"++inner
+  "vec note: Vector.Lin."++elementOpName op++" `"++outer++"` after Vector.Lin."++elementOpName op++" `"++inner
   ++"` is NOT fused: "++renderDecline refusal++" -- the two passes run in order, each over the whole vector"
 renderDecline (CallbackEffect name why)="`"++name++"` uses "++Safety.renderReason why
 renderDecline CaptureEffect="capture evaluation can have effects or fail"
@@ -78,9 +78,9 @@ fuseClosed (Namespace namespace) types@(TypeContext linears _) (Fusion snapshot 
           Let b rhs rest | Safety.unsafeExpression safety rhs==Nothing->peel (prefix++[(b,rhs)]) rest
           _->case applicationSpine old of
             (head',args) | Var (Global name _)<-exprNode head'->case (name,args) of
-              ("Vector.map",[fn,v])->Just (Site e Map head' fn Nothing v prefix)
-              ("Vector.filter",[fn,v])->Just (Site e Filter head' fn Nothing v prefix)
-              ("Vector.fold",[fn,z,v])->Just (Site e Fold head' fn (Just z) v prefix)
+              ("Vector.Lin.map",[fn,v])->Just (Site e Map head' fn Nothing v prefix)
+              ("Vector.Lin.filter",[fn,v])->Just (Site e Filter head' fn Nothing v prefix)
+              ("Vector.Lin.fold",[fn,z,v])->Just (Site e Fold head' fn (Just z) v prefix)
               _->Nothing
             _->Nothing
     reconstruct (Site old _ head' _ _ _ _) fn seed vector=
@@ -143,7 +143,7 @@ fuseClosed (Namespace namespace) types@(TypeContext linears _) (Fusion snapshot 
               (linShapeT linears (case scheme of Forall _ _ ty->ty))
             caps=zipWith capture [0..] values
             inputType=case exprType vector of
-              TAp (TC "Vector") element->element
+              TAp (TC "VectorLin") element->element
               _->error "typed fusion: vector input lost its checked type"
             lane=Binder (BinderId ns count) (spelling count) (Forall [] [] inputType) (linShapeT linears inputType)
             inner=invoke old b (drop (length ac) caps) (local old lane)
