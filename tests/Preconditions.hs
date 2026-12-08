@@ -104,11 +104,11 @@ main = do
   let shifts = unlines
         [ "lit x = I32.shl x 31."
         , "over x = I32.shl x 32."
-        , "neg x = I64.sar x -1."
-        , "wide x = I64.shr x 63."
-        , "guarded x k = case k >= 0 and k < 32 of True -> I32.shr x k | False -> x."
+        , "neg x = I64.shr x -1."
+        , "wide x = I64.shrU x 63."
+        , "guarded x k = case k >= 0 and k < 32 of True -> I32.shrU x k | False -> x."
         , "stated : I32 -> (k : Int | 0 <= k and k < 32) -> I32."
-        , "stated x k = I32.sar x k."
+        , "stated x k = I32.shr x k."
         , "free x k = I32.shl x k."
         , "piped x k = x |> I32.shl k."
         , "value u = List.map (I32.shl u) [1]."
@@ -116,10 +116,10 @@ main = do
         ]
   expect "a literal count in range is proved" [Discharged] (statusOf shifts "lit" "I32.shl")
   expect "a count of the width is refused" [Refuted] (statusOf shifts "over" "I32.shl")
-  expect "a negative count is refused" [Refuted] (statusOf shifts "neg" "I64.sar")
-  expect "I64 allows 63" [Discharged] (statusOf shifts "wide" "I64.shr")
-  expect "a case proves the count" [Discharged] (statusOf shifts "guarded" "I32.shr")
-  expect "the caller's precondition proves the count" [Discharged] (statusOf shifts "stated" "I32.sar")
+  expect "a negative count is refused" [Refuted] (statusOf shifts "neg" "I64.shr")
+  expect "I64 allows 63" [Discharged] (statusOf shifts "wide" "I64.shrU")
+  expect "a case proves the count" [Discharged] (statusOf shifts "guarded" "I32.shrU")
+  expect "the caller's precondition proves the count" [Discharged] (statusOf shifts "stated" "I32.shr")
   expect "an unknown count is not proved" [Unproved] (statusOf shifts "free" "I32.shl")
   expect "|> supplies the count" [Unproved] (statusOf shifts "piped" "I32.shl")
   expect "a partial application without the count is not proved" [Unproved] (statusOf shifts "value" "I32.shl")

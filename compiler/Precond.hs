@@ -503,7 +503,7 @@ refusals notes =
 builtinPres :: M.Map Name (Int, Name, SExpr)
 builtinPres = M.fromList
   [ (w ++ "." ++ op, (1, "k", inRange n))
-    | (w, n) <- [("I32", 32), ("I64", 64)], op <- ["shl", "shr", "sar"] ]
+    | (w, n) <- [("I32", 32), ("I64", 64)], op <- ["shl", "shrU", "shr"] ]
   where
     inRange n = SBin "and" (SBin ">=" (SVar "k") (SInt 0)) (SBin "<" (SVar "k") (SInt n))
 

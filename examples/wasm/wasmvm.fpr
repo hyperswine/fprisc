@@ -321,8 +321,8 @@ ibin64 IAnd a b = Ok (I64.and a b).
 ibin64 IOr a b = Ok (I64.or a b).
 ibin64 IXor a b = Ok (I64.xor a b).
 ibin64 IShl a b = k = count64 b; case k >= 0 and k < 64 of True -> Ok (I64.shl a k) | False -> Err intOverflow.
-ibin64 IShrU a b = k = count64 b; case k >= 0 and k < 64 of True -> Ok (I64.shr a k) | False -> Err intOverflow.
-ibin64 IShrS a b = k = count64 b; case k >= 0 and k < 64 of True -> Ok (I64.sar a k) | False -> Err intOverflow.
+ibin64 IShrU a b = k = count64 b; case k >= 0 and k < 64 of True -> Ok (I64.shrU a k) | False -> Err intOverflow.
+ibin64 IShrS a b = k = count64 b; case k >= 0 and k < 64 of True -> Ok (I64.shr a k) | False -> Err intOverflow.
 ibin64 IRotl a b = Ok (I64.rotl a (I64.lo b)).
 ibin64 IRotr a b = Ok (I64.rotr a (I64.lo b)).
 

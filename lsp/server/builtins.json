@@ -2133,14 +2133,14 @@
    }
   }
  },
- "Vector.sar": {
-  "sig": "Vector.sar : Int -> (Vector Int) -> Vector Int",
+ "Vector.shr": {
+  "sig": "Vector.shr : Int -> (Vector Int) -> Vector Int",
   "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)",
   "doc": "Apply an arithmetic right shift by the supplied count to each integer lane. Preserve linear ownership using the returned vector(s); inputs are consumed as shown by the signature.",
   "profile": "fpr",
   "variants": {
    "fpr": {
-    "sig": "Vector.sar : Int -> (Vector Int) -> Vector Int",
+    "sig": "Vector.shr : Int -> (Vector Int) -> Vector Int",
     "doc": "Apply an arithmetic right shift by the supplied count to each integer lane. Preserve linear ownership using the returned vector(s); inputs are consumed as shown by the signature.",
     "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)"
    }
@@ -3654,27 +3654,27 @@
    }
   }
  },
- "I32.shr": {
-  "sig": "I32.shr : I32 -> Int -> I32",
+ "I32.shrU": {
+  "sig": "I32.shrU : I32 -> Int -> I32",
   "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)",
   "doc": "Logical right shift (zero fill) on 32-bit values. The Int count is taken modulo 32, including negative counts.",
   "profile": "fpr",
   "variants": {
    "fpr": {
-    "sig": "I32.shr : I32 -> Int -> I32",
+    "sig": "I32.shrU : I32 -> Int -> I32",
     "doc": "Logical right shift (zero fill) on 32-bit values. The Int count is taken modulo 32, including negative counts.",
     "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)"
    }
   }
  },
- "I32.sar": {
-  "sig": "I32.sar : I32 -> Int -> I32",
+ "I32.shr": {
+  "sig": "I32.shr : I32 -> Int -> I32",
   "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)",
   "doc": "Arithmetic right shift (sign extension) on 32-bit values. The Int count is taken modulo 32, including negative counts.",
   "profile": "fpr",
   "variants": {
    "fpr": {
-    "sig": "I32.sar : I32 -> Int -> I32",
+    "sig": "I32.shr : I32 -> Int -> I32",
     "doc": "Arithmetic right shift (sign extension) on 32-bit values. The Int count is taken modulo 32, including negative counts.",
     "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)"
    }
@@ -4252,27 +4252,27 @@
    }
   }
  },
- "I64.shr": {
-  "sig": "I64.shr : I64 -> Int -> I64",
+ "I64.shrU": {
+  "sig": "I64.shrU : I64 -> Int -> I64",
   "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)",
   "doc": "Logical right shift (zero fill) on 64-bit values. The Int count is taken modulo 64, including negative counts.",
   "profile": "fpr",
   "variants": {
    "fpr": {
-    "sig": "I64.shr : I64 -> Int -> I64",
+    "sig": "I64.shrU : I64 -> Int -> I64",
     "doc": "Logical right shift (zero fill) on 64-bit values. The Int count is taken modulo 64, including negative counts.",
     "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)"
    }
   }
  },
- "I64.sar": {
-  "sig": "I64.sar : I64 -> Int -> I64",
+ "I64.shr": {
+  "sig": "I64.shr : I64 -> Int -> I64",
   "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)",
   "doc": "Arithmetic right shift (sign extension) on 64-bit values. The Int count is taken modulo 64, including negative counts.",
   "profile": "fpr",
   "variants": {
    "fpr": {
-    "sig": "I64.sar : I64 -> Int -> I64",
+    "sig": "I64.shr : I64 -> Int -> I64",
     "doc": "Arithmetic right shift (sign extension) on 64-bit values. The Int count is taken modulo 64, including negative counts.",
     "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)"
    }

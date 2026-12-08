@@ -4,7 +4,7 @@ bits =
   top = I64.setBit (I64.trunc 0) 63;
   _ = check (I64.testBit top 63);
   _ = check (I64.clearBit top 63 == I64.trunc 0);
-  _ = check (I64.shr top 63 == I64.trunc 1);
+  _ = check (I64.shrU top 63 == I64.trunc 1);
   _ = check (I64.shl (I64.trunc 1) 63 == top);
   _ = check (I64.and top (I64.not top) == I64.trunc 0);
   check (I64.or top (I64.not top) == I64.mask 64 0).

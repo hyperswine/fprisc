@@ -899,7 +899,7 @@ static V h_axpb(V av, V bv, V vec) {
 }
 
 static V h_sar(V kv, V vec) {
-  vec_t *x = vnum(vec, "Vector.sar: not a Vector");
+  vec_t *x = vnum(vec, "Vector.shr: not a Vector");
   sw k = UNTAG(kv);
   VS_BLOCKS(x, { for (uw i = 0; i < n; i++) p[i] >>= k; });
   return (V)x;
@@ -1043,7 +1043,7 @@ FPR_FN(fpr_g_Vector_x2eiota, h_iota, 1);
 FPR_FN(fpr_g_Vector_x2edup, h_dup, 1);
 FPR_FN(fpr_g_Vector_x2ecopyInto, h_copyInto, 2);
 FPR_FN(fpr_g_Vector_x2eaxpb, h_axpb, 3);
-FPR_FN(fpr_g_Vector_x2esar, h_sar, 2);
+FPR_FN(fpr_g_Vector_x2eshr, h_sar, 2);
 FPR_FN(fpr_g_Vector_x2eminS, h_minS, 2);
 FPR_FN(fpr_g_Vector_x2emaxS, h_maxS, 2);
 FPR_FN(fpr_g_Vector_x2eges, h_ges, 2);

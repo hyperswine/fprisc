@@ -142,8 +142,8 @@ stepCols px py pulse w h xs ys vxs vys =
   (dy5, dy6) = Vector.dup dy4;
   far = Vector.ges pulse (Vector.zipAdd (Vector.zipMul dx1 dx3) (Vector.zipMul dy1 dy3));   # dx*dx + dy*dy >= pulse
   (farX, farY) = Vector.dup far;
-  ax = Vector.blend farX (Vector.sar 7 dx5) (Vector.axpb (0 - 1) 0 (Vector.sar 2 dx6));      # far ? dx/128 : -(dx/4)
-  ay = Vector.blend farY (Vector.sar 7 dy5) (Vector.axpb (0 - 1) 0 (Vector.sar 2 dy6));
+  ax = Vector.blend farX (Vector.shr 7 dx5) (Vector.axpb (0 - 1) 0 (Vector.shr 2 dx6));      # far ? dx/128 : -(dx/4)
+  ay = Vector.blend farY (Vector.shr 7 dy5) (Vector.axpb (0 - 1) 0 (Vector.shr 2 dy6));
   (vx1, vx2) = Vector.dup (Vector.maxS (0 - 192) (Vector.minS 192 (Vector.zipAdd vxs ax)));
   (vy1, vy2) = Vector.dup (Vector.maxS (0 - 192) (Vector.minS 192 (Vector.zipAdd vys ay)));
   (Vector.maxS 0 (Vector.minS (w * 256 - 1) (Vector.zipAdd xb vx1)), Vector.maxS 0 (Vector.minS (h * 256 - 1) (Vector.zipAdd yb vy1)), vx2, vy2).
@@ -152,7 +152,7 @@ cellsOf : Int -> Vector Int -> Vector Int -> (Vector Int, Vector Int, Vector Int
 cellsOf w xs ys =
   (xa, xb) = Vector.dup xs;
   (ya, yb) = Vector.dup ys;
-  (Vector.zipAdd (Vector.axpb w 0 (Vector.sar 8 ya)) (Vector.sar 8 xa), xb, yb).
+  (Vector.zipAdd (Vector.axpb w 0 (Vector.shr 8 ya)) (Vector.shr 8 xa), xb, yb).
 # how many lanes equal the player's cell: a 0/1 mask summed
 bitesIn : Int -> Vector Int -> Int .
 bitesIn pc idx =

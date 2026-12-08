@@ -71,7 +71,7 @@ main=do
   forM_ [valid {I.calleeKind=I.Local},valid {I.calleeKind=I.Foreign "another_symbol"},
          valid {I.calleeName="another_name"},valid {I.calleeParams=[I.TVal]},valid {I.calleeResult=I.TInt}] $ \c->
     need (scalarAdapter c 2==Nothing) "spelling, target or incomplete signature supplied scalar evidence"
-  forM_ [("add",2),("div",2),("I64shl",2),("I64shr",2),("I64mask",2),("I32trunc",1),("I32toIntU",1),("I32div",2),("I32testBit",2),("memread8",1),("memwrite64",2),("cpuirqEnable",1)] $ \(n,ar)->
+  forM_ [("add",2),("div",2),("I64shl",2),("I64shrU",2),("I64mask",2),("I32trunc",1),("I32toIntU",1),("I32div",2),("I32testBit",2),("memread8",1),("memwrite64",2),("cpuirqEnable",1)] $ \(n,ar)->
     need (case scalarBound (adapter n ar) ar False of Just (H.Unproved _)->True;_->False) ("guarded/unsafe adapter admitted: "++n)
   forM_ [H.zero,H.Demand 1 0,H.Demand 1 24,H.Demand 7 130,H.Demand 500 12000] $ \d->do
     bytes<-either error pure (H.arenaBytes d)

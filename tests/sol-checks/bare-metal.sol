@@ -19,7 +19,7 @@ refuses root work env name body why =
 exports = ["signed","unsigned","register","store","truncated","add","sub","mul","andBits","orBits","xorBits","notBits","negate",
   "eq","ne","lt","gt","le","ge","ltU","gtU","leU","geU","shl","shr","sar","testBit"].
 # what the unit may still call: everything else is selected in place
-outOfLine = ["I32trunc","I32mul","I32shl","I32shr","I32sar","I32testBit","memread32","memwrite32"].
+outOfLine = ["I32trunc","I32mul","I32shl","I32shrU","I32shr","I32testBit","memread32","memwrite32"].
 called line = case Str.split 32 (Str.trim (Str.replace "\t" " " line)) of
   "call" :: rest -> (case List.rev rest of sym :: _ -> [sym] | [] -> [])
 | "tail" :: rest -> (case List.rev rest of sym :: _ -> [sym] | [] -> [])

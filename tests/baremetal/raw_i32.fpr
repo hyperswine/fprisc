@@ -57,8 +57,8 @@ geU x y = a = I32.ofI64 x; b = I32.ofI64 y; I32.geU a b.
 shl : I64 -> Int -> I64 .
 shl x k = case k >= 0 and k < 32 of True -> I32.toI64 (I32.shl (I32.ofI64 x) k) | False -> x.
 shr : I64 -> Int -> I64 .
-shr x k = case k >= 0 and k < 32 of True -> I32.toI64 (I32.shr (I32.ofI64 x) k) | False -> x.
+shr x k = case k >= 0 and k < 32 of True -> I32.toI64 (I32.shrU (I32.ofI64 x) k) | False -> x.
 sar : I64 -> Int -> I64 .
-sar x k = case k >= 0 and k < 32 of True -> I32.toI64 (I32.sar (I32.ofI64 x) k) | False -> x.
+sar x k = case k >= 0 and k < 32 of True -> I32.toI64 (I32.shr (I32.ofI64 x) k) | False -> x.
 testBit : I64 -> Int -> Bool .
 testBit x k = I32.testBit (I32.ofI64 x) k.
