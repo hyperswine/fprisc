@@ -1,9 +1,16 @@
-/* Owned-call ABI adapters. Existing primitives borrow inputs; these adapters
+/* Owned-call ABI adapters, built only for --heap-budget library units
+ * (FPR_BUILTIN_OWNED, set by tools/static-arena-link.sol): the ownership pass
+ * stays internal to them since the ARC amendment (option C, 8 Dec 2026). No
+ * image or user flag reaches it.
+ * Existing primitives borrow inputs; these adapters Existing primitives borrow inputs; these adapters
  * consume them. A top-level alias result gets retained before input release.
  * No primitive returning a borrowed interior pointer is admitted here.
  */
 #include "builtin.h"
-#ifdef FPR_BUILTIN_ARC
+#if defined(FPR_BUILTIN_OWNED) || defined(FPR_BUILTIN_RAW)
+#ifdef FPR_BUILTIN_OWNED
+/* ownership only: the raw lowering never emits retain/release, setLayout or
+ * a TRMC cursor (ARC amendment §3) */
 V fpr_fn__x24arc_x2eretain(V v) { return fpr_builtin_retain(v); }
 V fpr_fn__x24arc_x2erelease(V v) { fpr_builtin_release(v); return V_UNIT; }
 V fpr_fn__x24arc_x2esetLayout(V v,V layout) { fpr_builtin_set_layout(v,layout); return V_UNIT; }
@@ -15,6 +22,7 @@ V fpr_fn__x24arc_x2etrmcSetTail(V cursor,V value) {
   fpr_builtin_trmc_set_tail(cursor,value);
   return V_UNIT;
 }
+#endif
 V fpr_fn__x24arc_x2erawEq(V a,V b) { return a==b?V_TRUE:V_FALSE; }
 V fpr_fn__x24arc_x2erawNe(V a,V b) { return a!=b?V_TRUE:V_FALSE; }
 extern V fpr_prim_fn_str(V), fpr_prim_fn_print(V);

@@ -15,7 +15,12 @@ data CompileArguments = CompileArguments
     oHost :: Maybe String, -- the posix system's HOST: Nothing is this machine (unix); Just "esp-idf" an ESP32 board (--host=)
     oProfileFlag :: Maybe String, -- --profile=builtin|base|extbase|sol, when the file does not say
     oFeaturesFlag :: [String], -- --profile=base,effects: the features after the profile name
+    -- the raw ABI (profile builtin, RV64). Not a flag since the ARC amendment
+    -- (25 Nov 2026, Jack's option C on 8 Dec): `--raw` selects it, and a
+    -- `--heap-budget` library unit selects it with the internal ownership
+    -- pass (oRaw False). See `rawAbi`.
     oArc :: Bool,
+    oArcFlag :: Bool, -- `--arc` was given: refused, it was removed for 1.0
     oRaw :: Bool, -- a RAW unit: allocation-free, no ownership instrumentation (Arc.lowerRaw)
     oLib :: Bool, -- a LIBRARY unit: the file is compiled as an imported module (names qualified), no main, weak shared stubs
     oExports :: [(String, String)], -- C-callable trampolines: (fpr function, C symbol)
@@ -48,7 +53,7 @@ data CompileArguments = CompileArguments
   }
 
 parseCompileArguments :: [String] -> CompileArguments
-parseCompileArguments = resolveHost . foldl step defaults . targetArgs
+parseCompileArguments = rawAbi . resolveHost . foldl step defaults . targetArgs
   where
     targetArgs ("--target" : "riscv32imc" : rest) = "--target=riscv32imc" : targetArgs rest
     targetArgs (arg : rest) = arg : targetArgs rest
@@ -56,7 +61,7 @@ parseCompileArguments = resolveHost . foldl step defaults . targetArgs
     defaults = CompileArguments
       { oTarget=rv64, oTargetFlag=False, oBuiltin=False, oBase=False,
         oSystem=Nothing, oHost=Nothing, oProfileFlag=Nothing, oFeaturesFlag=[],
-        oArc=False, oRaw=False, oLib=False, oExports=[], oHardFloat=False,
+        oArc=False, oArcFlag=False, oRaw=False, oLib=False, oExports=[], oHardFloat=False,
         oA64=False, oA64Mac=False, oX64=False, oX64Mac=False,
         oQosApp=False, oQosSingle=False, oPlugin=False, oRvv=False,
         oStdCheck=False, oSol=False, oPrelude=Nothing, oNoSafety=False,
@@ -100,7 +105,7 @@ parseCompileArguments = resolveHost . foldl step defaults . targetArgs
     step o "--profile=bare-metal" = step o "--system=bare-metal"
     step o "--profile=qos-native" = step o "--system=qos-native"
     step o "--profile=qos-portable" = step o "--system=qos-portable"
-    step o "--arc" = o {oArc = True}
+    step o "--arc" = o {oArcFlag = True}
     step o "--callables" = o {oCallables=Just "summary"}
     step o a | "--callables=" `isPrefixOf` a = o {oCallables=Just (drop (length "--callables=") a)}
     step o "--cost" = o {oCost = True}
@@ -164,6 +169,11 @@ resolveHost o
       (_, "x86_64") -> o {oTarget = rv64, oBase = True, oX64 = True}
       ("linux", "riscv64") -> o {oTarget = rv64, oBase = True, oHardFloat = True}
       (os', arch') -> error ("--system=posix: no hosted lowering for " ++ os' ++ "/" ++ arch' ++ " (x86_64, aarch64 and Linux riscv64 are supported)")
+
+-- The raw ABI: `--raw` units, and `--heap-budget` units, which keep the
+-- ownership pass internally (option C, 8 Dec 2026). Nothing else reaches it.
+rawAbi :: CompileArguments -> CompileArguments
+rawAbi o = o {oArc = oRaw o || oHeapBudget o /= Nothing}
 
 -- `--export=name,name:c_symbol,...`: an fpr function and the C symbol it
 -- is callable as (default: the same name)

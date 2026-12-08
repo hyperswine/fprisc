@@ -54,7 +54,7 @@ checkSource mode facts pinned prog = roots <$ foldM visit S.empty roots
       OwnedUnit -> ["machineInterrupt" | M.member "machineInterrupt" prog]
       -- A pinned constructor is callable from outside the raw unit.
       RawUnit -> [n | (n,def)<-M.toList prog, S.member n pinned || directConstructor representationNode def == Nothing]
-    bad msg = Left ("automatic ARC: " ++ contractName mode ++ ": " ++ msg)
+    bad msg = Left ("raw ABI: " ++ contractName mode ++ ": " ++ msg)
     visit seen n
       | S.member n seen = Right seen
       | otherwise = case M.lookup n prog of
@@ -103,7 +103,7 @@ data PhysicalValue = WordValue | ProductValue Int | Stops deriving (Eq,Show)
 checkLowered :: UnitMode -> [String] -> Prog -> Either String ()
 checkLowered mode roots prog = evalStateT (mapM_ visit roots) S.empty
   where
-    bad msg=lift (Left ("automatic ARC: "++contractName mode++": "++msg))
+    bad msg=lift (Left ("raw ABI: "++contractName mode++": "++msg))
     adapters=adapterArities (admittedPrimitive mode) `M.union`
       M.fromList [(n,1) | mode==OwnedUnit,n<-["$arc.retain","$arc.release"]]
     result n=maybe WordValue ProductValue (productWorkerWidth n)

@@ -118,7 +118,7 @@ compileWithReport opts0 accepted report = do
     if ok then exitSuccess else exitFailure
   (inp, out) <- case oFiles opts0 of
     [i, o] -> pure (i, o)
-    _ -> putStrLn "usage: fprc [--system=posix|bare-metal|qos-native|qos-portable] [--host=unix|esp-idf] [--profile=builtin|base|extbase|sol[,effects]] [--arc] [--target=rv32|riscv32imc|rv64|a64|a64mac|x64|x64mac|qx64|qrv64|qa64|qa64single|qa64mac] [--plugin] [--rvv] [--stdcheck] [--prelude=FILE] <in.fpr> <out.s>" >> exitFailure >> pure ("", "")
+    _ -> putStrLn "usage: fprc [--system=posix|bare-metal|qos-native|qos-portable] [--host=unix|esp-idf] [--profile=builtin|base|extbase|sol[,effects]] [--raw] [--lib] [--target=rv32|riscv32imc|rv64|a64|a64mac|x64|x64mac|qx64|qrv64|qa64|qa64single|qa64mac] [--plugin] [--rvv] [--stdcheck] [--prelude=FILE] <in.fpr> <out.s>" >> exitFailure >> pure ("", "")
   remarkMode<-either (\why->hPutStrLn stderr ("error: "++why) >> exitFailure) pure (Remark.parseMode (oRemarks opts0))
   when (oCheckOnly opts0 && remarkMode/=Remark.Off) $
     hPutStrLn stderr "error: optimization remarks require native compilation; omit --check-only" >> exitFailure
@@ -527,7 +527,7 @@ compileWithReport opts0 accepted report = do
           -- C6 stage 3c: I64 constructor fields hold raw bits in the images
           -- that publish the masks (fpr_layout_raw) and whose runtime reads
           -- them: hosted Base, 64-bit, not a plugin (registered without masks),
-          -- a library, a QOS app (plane memory answers no mask), Sol or --arc
+          -- a library, a QOS app (plane memory answers no mask), Sol or the raw ABI
           rawI64 = oBase opts && not (oBuiltin opts || oLib opts || oPlugin opts || oQosApp opts || oSol opts || oArc opts)
                    && Backend.tgtW (oTarget opts) == 8
           rawAll = M.unions (collectRawFields rawI64 preludeHash preludeE : collectRawFields rawI64 rootHash root' : [collectRawFields rawI64 h uts | (h, uts) <- units])
@@ -537,7 +537,7 @@ compileWithReport opts0 accepted report = do
           -- owner's symbol through schemas/arities like any cross-unit call.
           -- The prelude unit owns the builtin and prelude constructors when
           -- it is emitted, else the root does; a unit owns its own types; the
-          -- root its own.  Under --arc the root is the whole program and owns
+          -- root its own.  Under the raw ABI the root is the whole program and owns
           -- everything (docs/2026-10-19-SHARED-PRELUDE-UNIT.md).
           preludeEmitted = not (oArc opts) && not (null preludeTops)
           unitsEmitted = not (oArc opts)

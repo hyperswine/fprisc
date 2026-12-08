@@ -145,7 +145,7 @@ V fpr_prim_fn_F64_x2esqrt(V a) { return bitsd(fsqrt_(dbits(a))); }
 V fpr_prim_fn_F64_x2eofInt(V a) { return bitsd(bi_to_double(a)); }
 /* Some value, as runtime/i32.c builds it for I32.ofInt */
 static V float_some(V value) {
-#if defined(FPR_BUILTIN_ARC) || defined(FPR_BUILTIN_RAW)
+#ifdef FPR_BUILTIN_RAW
   V r = fpr_builtin_alloc_adt(8 + sizeof(V), 1);
 #else
   V r = fpr_alloc(8 + sizeof(V));

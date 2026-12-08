@@ -21,7 +21,7 @@ data Value = One Core | Packet ProductShape [Core]
 
 type G = StateT Int (Either String)
 bad :: String -> G a
-bad = lift . Left . ("automatic ARC products: "++)
+bad = lift . Left . ("raw ABI products: "++)
 call n = foldl CApp (CVar n)
 width shape = let (_,_,ks)=productParts shape in length ks
 -- Source fields retain their nominal boundaries while private values occupy
