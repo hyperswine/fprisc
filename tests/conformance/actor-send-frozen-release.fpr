@@ -1,0 +1,33 @@
+# clause: ARC amendment (25 Nov 2026) A1/A2. Nobody writes a `drop` for a
+# shared value: the receiver's share ends with its turn and so does the
+# sender's standing share. 200 fresh lists shared by sendFrozen leave the
+# runtime's message-lifetime table where it was (without the sender's release
+# the table grew by 200).
+pump : unsafe Int -> Unit .
+pump self =
+  (to, reply, n) = receive self;
+  _ = sendFrozen to (reply, [n, n + 1, n + 2, n + 3]);
+  pump self.
+sink : unsafe Int -> Unit .
+sink self =
+  (from, xs) = receive self;
+  _ = send from (List.len xs);
+  sink self.
+step : unsafe Int -> Int -> Int -> Int -> Int .
+step me p s n = case n == 0 of True -> 0 | False ->
+  _ = send p (s, me, n);
+  r = receive me;
+  r + step me p s (n - 1).
+main : unsafe Unit.
+main =
+  me = myself 0;
+  s = spawn sink;
+  p = spawn pump;
+  warm = step me p s 1;
+  base = Debug.arcLive 0;
+  total = step me p s 200;
+  _ = print "total {total}";
+  # the turn that took the last message may not have ended yet, so the
+  # table can differ by a message or two; an unreleased share is 200
+  growth = Debug.arcLive 0 - base;
+  print (if growth >= -2 and growth <= 2 then "table flat" else "table grew by {growth}").
