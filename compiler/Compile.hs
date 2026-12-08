@@ -37,7 +37,7 @@ import qualified Resource.Analysis as Resource
 import Manifest (Manifest (..), readManifest)
 import Struct (expandStructs, sigTable, structTable)
 import Modules (LoadResult (..), ModExport (..), hashAST, loadProgram, solUnits)
-import Precond (PreInts (..), PreNote (..), PreStatus (..), applyPreconds, checkedName, entryNeeded, expandRefined, preInts, preTable, refinedErrors, refinedTable, refusals, renderNote, validatePre, validatePreUses)
+import Precond (PreInts (..), PreNote (..), PreStatus (..), applyPreconds, checkedName, entryNeeded, expandRefined, preInts, refinedCtors, preTable, refinedErrors, refinedTable, refusals, renderNote, validatePre, validatePreUses)
 import Home (underHome)
 import System.Environment (getArgs, lookupEnv)
 import System.Directory (canonicalizePath)
@@ -302,8 +302,9 @@ compileWithReport opts0 accepted report = do
           -- refined aliases expand into parameter contracts in every list
           -- downstream reads (Precond.expandRefined)
           refined = refinedTable tops0
+          ctorRefs = refinedCtors refined tops0
           refinedErrs = refinedErrors refined tops0
-          expandU uts = expandRefined refined (snd (expandStructs sigs uts))
+          expandU uts = expandRefined refined ctorRefs (snd (expandStructs sigs uts))
           preludeExpErrs = fst (expandStructs sigs preludeTops)
           preludeE = expandU preludeTops
           -- the same spilling reaches the ASTs codegen actually consumes:

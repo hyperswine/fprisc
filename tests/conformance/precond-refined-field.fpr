@@ -1,0 +1,24 @@
+# Int amendment A4: a refined alias as a constructor field is a boundary; construction is proved, refused, or one blamed check, and a pattern that binds the field knows the predicate
+Pos = Refine (n : Int | n > 0).
+Pct = Refine (n : Int | n >= 0 and n <= 100).
+MaybePos = Type (IsPos Pos | NotPos).
+Item = Type (Item String Pos Pct).
+
+checkPos : Int -> MaybePos.
+checkPos n = if n > 0 then IsPos n else NotPos.
+
+double : Pos -> Int.
+double n = n * 2.
+
+run : Int -> Int.
+run n = case checkPos n of IsPos p -> double p | NotPos -> 0.
+
+weight : Item -> Int.
+weight (Item _ q pct) = double q + pct.
+
+main =
+  _ = print (run 5);
+  _ = print (run (0 - 3));
+  _ = print (weight (Item "a" 3 50));
+  _ = print (List.len (List.map (Item "m" 4) [10, 20]));
+  print (weight (Item "bad" 1 (listLen [1, 2, 3] * 40))).

@@ -22,6 +22,9 @@ runs ctx text want = ProcessResult c o e = script ctx text;
   _ = refused ctx "{half}g n = if n < 0 then half n else 1.\n> print (g 3).\n" "g: half requires";
   _ = refused ctx "{half}main = print (half 0).\n" "main: half requires";
   _ = refused ctx "{pos}> print (dbl 0).\n" "dbl requires";
+  _ = refused ctx "Pos = Refine (n : Int | n > 0).\nW = Type (W Pos | Z).\n> print (W 0).\n" "W requires (n > 0, given 0)";
+  _ = checked ctx "Pos = Refine (n : Int | n > 0).\nW = Type (W Pos | Z).\nmk n = W n.\n> print (mk (0 - 1)).\n" "precondition violated: W requires (n > 0), got n=-1";
+  _ = runs ctx "Pos = Refine (n : Int | n > 0).\nW = Type (W Pos | Z).\nget w = case w of W p -> p | Z -> 0.\n> print (get (W 3)).\n" "3";
   _ = refused ctx "> print (1 / 0).\n" "divisor != 0";
   # nothing before a refused statement runs either
   _ = refused ctx "{half}> print \"first\".\n> print (half 0).\n" "half requires";
