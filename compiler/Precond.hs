@@ -343,6 +343,13 @@ refinedErrors tab tops
         | (place, ty) <- placed,
           a <- uses ty
       ]
+        ++ [ "the refined type " ++ a ++ " is used in field " ++ f ++ " of the record shape " ++ n
+               ++ ": a record field cannot be refined in 1.0 (a shape is structural, so nothing marks which records carry the predicate); "
+               ++ "use a constructor field instead, e.g. `" ++ n ++ " = Type (" ++ unwords (n : map (tyArg . snd) fs) ++ ")`, which is checked where it is built"
+             | TShape n fs <- tops,
+               (f, ty) <- fs,
+               a <- uses ty
+           ]
   where
     placed = concat
       [ case t of
@@ -351,12 +358,17 @@ refinedErrors tab tops
               ++ [("inside a parameter type of " ++ n, ty) | ty <- tys, not (topRefined ty)]
               ++ [("inside the result type of " ++ n, r) | not (topRefined r)]
           TType n _ _ cons -> [("in a constructor of " ++ n, ty) | (_, ts) <- cons, ty <- ts, not (topRefined ty)]
-          TShape n fs -> [("in a field of " ++ n, ty) | (_, ty) <- fs]
           TRefine n _ ty _ -> [("as the base of " ++ n, ty)]
           _ -> []
         | t <- tops
       ]
     topRefined = \case TCon c [] -> M.member c tab; _ -> False
+    -- a field type as one constructor argument, for the suggestion
+    tyArg = \case
+      TCon c [] -> c
+      TCon c args -> "(" ++ unwords (c : map tyArg args) ++ ")"
+      TVarT v -> v
+      _ -> "_"
     uses = \case
       TCon c args -> [c | M.member c tab] ++ concatMap uses args
       TVApp _ args -> concatMap uses args
