@@ -8,6 +8,7 @@ taken by the owner the same day. Nothing here changes code. Read against fprisc
 (the §13.4 pace): the old spellings are refused with the rewrite printed and
 the tree is converted ([S2 delivery](2026-12-09-SHAPE-REFINE-S2.md)). The
 linearity move (§1.4, §5) is not done.
+Refined results (A5, [refined results](2026-12-09-REFINED-RESULTS.md)) and refined constructor fields (A4, [refined fields](2026-12-09-REFINED-FIELDS.md)) are built; record fields are not.
 
 It continues the [effect and coeffect declaration syntax](2026-12-04-EFFECT-DECLARATION-SYNTAX.md)
 amendment: a named thing is declared as `Name = Former …`, and `:` is reserved

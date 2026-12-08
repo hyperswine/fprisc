@@ -76,6 +76,8 @@ Decided (A10.3): a field whose declared type is a **bounded refined `Int`** is s
 
 This needs refined types to be legal in fields, which they are not today *(run)*: `R = Type (R { k : Pos })` is refused with "a refined type can only be a parameter's type (nothing checks it there)". Making them legal means a check where the record is built: proved, refused when provably false, or one blamed run-time check, the same three outcomes as a call.
 
+*Status (9 Dec 2026):* constructor fields are built ([refined fields](2026-12-09-REFINED-FIELDS.md)): the field takes the base type, construction is proved, refused or one blamed check, and a pattern that binds the field knows the predicate. Record (`Shape`) fields and raw storage are not.
+
 ### A5. Results
 
 Refined types are also refused as results today *(run)*: `f : Int -> Pos` gives the same message. A bound on a result is what lets a caller keep a value raw without re-proving it, so A0 needs it.
