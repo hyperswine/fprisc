@@ -312,7 +312,7 @@ checkSafety preludeNames tops notes = SafetyResult errs suggests measTable
     -- silently dropped (qos's svc.fpr accumulated nine stale copies per
     -- function); now it would be a parse error.  Print the bare name.
     unhash [] = []
-    unhash ('@' : rest) | (h, rest') <- span isHexDigit rest, length h == 16 = unhash rest'
+    unhash ('@' : rest) | (h, rest') <- span isHexDigit rest, length h == 32 = unhash rest'
     unhash (c : rest) = c : unhash rest
     -- rows aren't writable in the sig grammar: print '_' (the mono
     -- hole) for any {...} segment, balanced-brace aware
