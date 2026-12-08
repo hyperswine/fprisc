@@ -261,7 +261,7 @@ const docs = {
   Ok: 'The successful case of Result, containing the result value.',
   Err: 'The failure case of Result, containing the error value.',
 };
-const bits = { and: 'Bitwise AND', or: 'Bitwise OR', xor: 'Bitwise exclusive OR', not: 'Bitwise complement', neg: 'Wrapping negation', shl: 'Left shift', shr: 'Logical right shift (zero fill)', sar: 'Arithmetic right shift (sign extension)', rotl: 'Rotate left', rotr: 'Rotate right', clz: 'Count leading zero bits', ctz: 'Count trailing zero bits', popcnt: 'Count set bits' };
+const bits = { and: 'Bitwise AND', or: 'Bitwise OR', xor: 'Bitwise exclusive OR', not: 'Bitwise complement', neg: 'Wrapping negation', shl: 'Left shift', shr: 'Arithmetic right shift (sign extension)', shrU: 'Logical right shift (zero fill)', sar: 'Arithmetic right shift (sign extension)', rotl: 'Rotate left', rotr: 'Rotate right', clz: 'Count leading zero bits', ctz: 'Count trailing zero bits', popcnt: 'Count set bits' };
 const integer = {
   '+': 'Add, wrapping on overflow.', '-': 'Subtract, wrapping on overflow.', '*': 'Multiply, wrapping on overflow.',
   '/': 'Signed division, rounding down. A zero divisor traps; the minimum value divided by -1 wraps to itself.',
@@ -313,6 +313,8 @@ const integer = {
   fromParts: 'Combine high and low unsigned 32-bit Int halves into an I64.', hi: 'Extract the high unsigned 32-bit half as Int.', lo: 'Extract the low unsigned 32-bit half as Int.',
   fromI32s: 'Combine high and low I32 halves into an I64.', hi32: 'Take the high 32 bits as an I32.', lo32: 'Take the low 32 bits as an I32.',
   setBit: 'Set the bit at an index; an index outside the width traps.', clearBit: 'Clear the bit at an index; an index outside the width traps.',
+  truncN: 'Keep the low bits of an Int (named truncation): never fails, discarding the bits above the width.',
+  truncNI64: 'Keep the low 32 bits of an I64 (named truncation).',
   testBit: 'Test the bit at an index; an index outside the width traps.', mask: 'Build a mask from a bit count and a bit offset, in that order; a mask past the width traps.',
 };
 const vectors = {
@@ -338,6 +340,9 @@ const vectors = {
 
   range: 'Construct an integer range vector from start (inclusive) to end (inclusive).',
   split: 'Split a vector at the supplied index, returning the two linear vector owners.',
+  pack: 'Pack n integer lanes starting at a zero-based offset into the bytes of one String (`pack from n v`); every packed lane must be a byte. Return the String and the successor vector.',
+  shr: 'Apply an arithmetic right shift by the supplied count to each integer lane.',
+  mmul: 'Multiply an r-by-k matrix by a k-by-c matrix, both row-major cell vectors (`mmul r k c a b`); return the r-by-c product and both inputs.',
   sar: 'Apply an arithmetic right shift by the supplied count to each integer lane.',
   minS: 'Take the minimum of the scalar and each integer lane.', maxS: 'Take the maximum of the scalar and each integer lane.',
   ges: 'Compare each integer lane against the scalar with greater-than-or-equal, producing mask lanes.',
@@ -372,7 +377,7 @@ module.exports = function describe(name, profile) {
     if (member === 'ofIntU') return `Convert Int to ${family} bits: Some when it fits the unsigned ${width}-bit range, otherwise None.`;
     if (name === 'I64.toInt') return 'Convert the signed value to Int, exactly. The builtin profile’s raw 64-bit Int keeps only its tagged width.';
     if (integer[member]) return integer[member] + ` Uses the distinct ${width}-bit ${family} type; no implicit mixing with Int.`;
-    if (bits[member]) return `${bits[member]} on ${width}-bit values.` + (/^(shl|shr|sar|rotl|rotr)$/.test(member) ? ` The Int count is taken modulo ${width}, including negative counts.` : /^(clz|ctz)$/.test(member) ? ` Zero returns ${width}.` : '');
+    if (bits[member]) return `${bits[member]} on ${width}-bit values.` + (/^(shl|shr|shrU)$/.test(member) ? ` The Int count must be proved to lie in 0 to ${width - 1}; a call that cannot be is refused at compile time.` : /^(sar|rotl|rotr)$/.test(member) ? ` The Int count is taken modulo ${width}, including negative counts.` : /^(clz|ctz)$/.test(member) ? ` Zero returns ${width}.` : '');
     if (/^(of|to)F(32|64)Bits$/.test(member)) return 'Reinterpret the IEEE-754 bit pattern without numeric conversion, preserving signed zero and NaN payload bits.';
     if (/^toF(32|64)U?$/.test(member)) return `Convert the ${member.endsWith('U') ? 'unsigned bit pattern' : 'signed integer'} numerically to ${member.slice(2,5)}, with floating-point rounding.`;
     if (/^ofF(32|64)U?$/.test(member)) return `Truncate the float toward zero and check the ${member.endsWith('U') ? 'unsigned' : 'signed'} ${width}-bit range. Return Err for NaN, infinity or out-of-range values.`;
