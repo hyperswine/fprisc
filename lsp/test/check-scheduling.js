@@ -56,9 +56,9 @@ process.exitCode=/FAIL|SPLIT/.test(text)?1:0;},Number(/WAIT=(\\d+)/.exec(text)?.
     assert.notEqual(s().key, before.key, 'same-size, restored-mtime source edits invalidate');
     before = s(); write('leaf.sol', 'value = 3.\n'); assert.notEqual(s().key, before.key, 'new resolution candidate invalidates');
     buffers.set(leaf, 'unsaved'); assert(s().dirty); buffers.clear();
-    write('pin.fpr', 'M = use "gone#abcd".\n'); write('.fpr/store/abcd.fpr', 'D = use "../../leaf".\n');
+    write('pin.fpr', 'M = use "gone#b3:abababababababababababababababab".\n'); write('.fpr/store/b3-abababababababababababababababab.fpr', 'D = use "../../leaf".\n');
     const pinned = snapshot({ file: file('pin.fpr'), cwd: dir, home: dir, compiler, args: [], env: process.env });
-    assert(includes(pinned, file('.fpr/store/abcd.fpr')) && includes(pinned, leaf));
+    assert(includes(pinned, file('.fpr/store/b3-abababababababababababababababab.fpr')) && includes(pinned, leaf));
     const foreign = write('hal.fpr', 'primitive : Int.\n');
     const getForeign = () => snapshot({ file: root, cwd: dir, home: dir, compiler, args: ['--foreign=hal.fpr'], env: process.env });
     before = getForeign(); write('hal.fpr', 'primitive : String.\n'); assert.notEqual(getForeign().key, before.key);

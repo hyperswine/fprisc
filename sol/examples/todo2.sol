@@ -2,9 +2,9 @@
 # web (view vocabulary), auth (sign-in pattern). Compare with todo.sol:
 # the app is now ONLY its own logic.
 
-base = use "../lib/base#3e2a53c75b9315ba".
-ui = use "../lib/ui#b1931a809e78222a".
-auth = use "../lib/auth#bd3a35ba7e0555ee".
+base = use "../lib/base#b3:91155f12df12595968dccad7179f121c".
+ui = use "../lib/ui#b3:61375aa8ce026491503806c5a76cdaa4".
+auth = use "../lib/auth#b3:e2149a658001d89570648a1a043f2015".
 
 # ---- todos: one per line as "<done> <text>" in KV --------------------------
 parseItem line = (d, x) = base.splitFirst line; (base.pI d, x).
