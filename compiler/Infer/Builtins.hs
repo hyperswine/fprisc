@@ -152,6 +152,17 @@ builtinEnv =
       ("Vector.Lin.fromList", scheme [0] (TFn (tList (sv 0)) (tVector (sv 0)))),
       ("Vector.Lin.toList", scheme [0] (TFn (tVector (sv 0)) (tList (sv 0)))),
       ("Vector.Lin.free", scheme [0] (TFn (tVector (sv 0)) tUnit)),
+      -- the persistent Vector (runtime/vec.c p_*): writes copy, nothing threads
+      ("Vector.fromList", scheme [0] (TFn (tList (sv 0)) (tcon "Vector" [sv 0]))),
+      ("Vector.toList", scheme [0] (TFn (tcon "Vector" [sv 0]) (tList (sv 0)))),
+      ("Vector.len", scheme [0] (TFn (tcon "Vector" [sv 0]) tInt)),
+      ("Vector.get", scheme [0] (TFn tInt (TFn (tcon "Vector" [sv 0]) (sv 0)))),
+      ("Vector.set", scheme [0] (TFn tInt (TFn (sv 0) (TFn (tcon "Vector" [sv 0]) (tcon "Vector" [sv 0]))))),
+      ("Vector.push", scheme [0] (TFn (sv 0) (TFn (tcon "Vector" [sv 0]) (tcon "Vector" [sv 0])))),
+      ("Vector.map", scheme [0, 1] (TFn (TFn (sv 0) (sv 1)) (TFn (tcon "Vector" [sv 0]) (tcon "Vector" [sv 1])))),
+      ("Vector.fold", scheme [0, 1] (TFn (TFn (sv 1) (TFn (sv 0) (sv 1))) (TFn (sv 1) (TFn (tcon "Vector" [sv 0]) (sv 1))))),
+      ("Vector.filter", scheme [0] (TFn (TFn (sv 0) tBool) (TFn (tcon "Vector" [sv 0]) (tcon "Vector" [sv 0])))),
+      ("Vector.Lin.freeze", scheme [0] (TFn (tVector (sv 0)) (tcon "Vector" [sv 0]))),
       ("Vector.Lin.split", scheme [0] (TFn tInt (TFn (tVector (sv 0)) (TTupT [tVector (sv 0), tVector (sv 0)])))),
       -- std/vector's sortWith engine: in place, stable, by std/order's Ordering
       -- (vec.c h_sortWith; a free result type for the same reason as

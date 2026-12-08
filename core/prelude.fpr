@@ -20,9 +20,13 @@ closeHandle : Handle -> Int.
 closeHandle h = case h of Handle v -> v.
 
 # the linear vector: one owner, writes in place, ops Vector.Lin.* (runtime/vec.c).
-# `Vector 1 a` names it; while Vector has no persistent form, so does `Vector a`.
+# `Vector 1 a` names it.
 VectorLin 1 a = Type Int.
 Vector 1 = VectorLin.
+# the persistent vector: an immutable contiguous array, shared freely; a
+# write (Vector.set, Vector.push) copies, and nothing threads the vector
+# back (runtime/vec.c p_*).  Vector.Lin.freeze turns a Vector 1 into one.
+Vector a = Type Int.
 
 # the linear hash table, keyed by Int or String (runtime/vec.c): std/map's
 # `Map 1 k v` (`Map 1 = MapLin.`), operated by Map.Lin.*.  One owner, so its

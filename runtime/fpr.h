@@ -48,6 +48,10 @@ enum {
   /* Arbitrary-precision Int promoted past the tagged immediate range.
    * Normalized: values in [INT_MIN_TAGGED, INT_MAX_TAGGED] stay tagged. */
   T_BIGINT = 9009,
+  /* The persistent Vector (vec.c): var = length, then that many V fields.
+   * Immutable once built; a write copies.  Generic walkers see its fields
+   * like any cell's (the allocation's padding is zero). */
+  T_PVEC = 9010,
 };
 
 typedef struct { volatile uw v; } fpr_lock_t; /* the spinlock (actors.c fpr_lock); declared here for the hart's backlog lock */

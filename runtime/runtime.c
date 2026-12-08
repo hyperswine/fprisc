@@ -363,6 +363,7 @@ static uw layout_total(V v) {
       break;
     case T_PAP: raw = sizeof(pap_t) + ((pap_t *)v)->arity * sizeof(V); break;
     case T_VEC: raw = sizeof(vec_t); break;
+    case T_PVEC: raw = sizeof(hdr_t) + sizeof(V) * ((hdr_t *)v)->var; break;
     case T_DEVICE: raw = sizeof(fpr_dev_t); break;
     case T_REGISTER: raw = sizeof(reg_t); break;
     case T_ACTOR: return 0;

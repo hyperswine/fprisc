@@ -354,6 +354,20 @@ const vectors = {
   burst: 'Copy a source vector into a destination vector at the supplied offset.', absv: 'Take the absolute value of every integer lane.', eqS: 'Compare each integer lane with the scalar for equality, producing mask lanes.',
 };
 
+// the persistent Vector a: immutable, a write copies, nothing threads it back
+const pvectors = {
+  'Vector.fromList': 'Construct a persistent Vector from list elements in order.',
+  'Vector.toList': 'Return the elements of a persistent Vector as a list, in order; the vector is unchanged.',
+  'Vector.len': 'Return the element count of a persistent Vector.',
+  'Vector.get': 'Return the element at a zero-based index. An index outside the vector stops the program.',
+  'Vector.set': 'Return a copy with the element at a zero-based index replaced; the original keeps its elements. An index outside the vector stops the program.',
+  'Vector.push': 'Return a copy one element longer, the element at the end; the original keeps its elements.',
+  'Vector.map': 'Apply a function to every element, allowing its type to change; return a new persistent Vector.',
+  'Vector.fold': 'Fold the elements in order with an accumulator function and initial value; return the result.',
+  'Vector.filter': 'Return a new persistent Vector of the elements that satisfy the predicate, in order.',
+  'Vector.Lin.freeze': 'Copy the elements of a Vector 1 into a persistent Vector, consuming the linear one.',
+};
+
 module.exports = function describe(name, profile) {
   if (profile === 'sol') {
     if (/^spawn(Cap(On)?|On)$/.test(name)) return 'Start a Sol actor using the supplied entry function. The VM accepts but ignores hart placement and mailbox capacity/mode; its actor queues are unbounded.';
@@ -384,6 +398,7 @@ module.exports = function describe(name, profile) {
     const maths = { sqrt: 'Square root', tan: 'Tangent of an angle in radians', asin: 'Arc sine, in radians', acos: 'Arc cosine, in radians', atan: 'Arc tangent, in radians', atan2: 'Angle of the point (second argument, first argument), in radians', log: 'Natural logarithm', log2: 'Base-two logarithm', exp: 'Exponential (e raised to the argument)', sin: 'Sine of an angle in radians', cos: 'Cosine of an angle in radians', pow: 'Raise the first argument to the second power', ofInt: 'Convert tagged Int to floating point', toInt: 'Convert floating point to tagged Int', ofF32: 'Widen an F32 to F64', ofF64: 'Round an F64 to F32' };
     if (maths[member]) return `${maths[member]}. Operates in ${family === 'Num' ? 'F64' : family} precision.`;
   }
+  if (pvectors[name]) return pvectors[name];
   const vmember = name.startsWith('Vector.Lin.') ? name.slice('Vector.Lin.'.length) : null;
   if (vmember && vectors[vmember]) return vectors[vmember] + ' Preserve linear ownership using the returned vector(s); inputs are consumed as shown by the signature.';
   if (/^Mem\.(read|write)(8|16|32|64)$/.test(name)) return `${member.startsWith('read') ? 'Read' : 'Write'} ${member.match(/\d+/)[0]} bits at an Addr. A misaligned address traps; the caller is responsible for a valid address and access permissions.`;
