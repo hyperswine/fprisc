@@ -1,0 +1,1 @@
+the result type ensures (result > 0), which is false at this return
