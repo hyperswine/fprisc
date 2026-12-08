@@ -321,6 +321,9 @@ tyToTypeA aliases tbl0 ty = runStateT (go ty) tbl0
       TCon "VectorLin" args | length args /= 1 -> do
         lift (report "Vector 1 requires one element type: write Vector 1 Int, Vector 1 F64, or Vector 1 a")
         pure (TC "VectorLin")
+      TCon "Vector" args | length args /= 1 -> do
+        lift (report "Vector requires one element type: write Vector Int, Vector String, or Vector a")
+        pure (TC "Vector")
       TCon "MapLin" args | length args /= 2 -> do
         lift (report "Map 1 requires a key and a value type: write Map.Map 1 String Int, or Map.Map 1 k v")
         pure (TC "MapLin")

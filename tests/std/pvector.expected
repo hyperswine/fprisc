@@ -1,0 +1,12 @@
+len 3 3 4
+get 2 20 4
+versions Vector [1, 2, 3] Vector [1, 20, 3] Vector [1, 20, 3, 4]
+map [10, 200, 30, 40]
+fold 28
+filter [20, 3, 4] []
+eq True False True
+empty 0 Vector [7] 0
+strings [a, b, c] [a, b]
+nested Vector [Vector [1], Vector [2, 3]] 2
+big 1000 999 499500
+freeze [5, 6, 7] 3

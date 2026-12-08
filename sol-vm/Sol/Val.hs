@@ -71,6 +71,7 @@ data Value
   | VData !Int !Int [Value]
   | VPap String [Value] !Int -- global or HAL symbol, collected args, remaining
   | VVec (IORef VecStore) -- the linear SoA vector
+  | VPVec !(A.Array Int Value) -- the persistent Vector: immutable; a write copies (native: runtime/vec.c p_*)
   | VMapLin (IORef MapLinStore) -- the linear hash table (Sol.MapLin; native: runtime/vec.c)
   | VDeferred Unique DeferredRef -- opaque transaction-local result reference
   | VLater Unique Int -- the result of `Defer.run`: work that runs after the statement commits (Sol.VM)
@@ -151,6 +152,7 @@ veq (VStr a) (VStr b) = a == b
 veq (VBytes a) (VBytes b) = a == b
 veq (VData t v fs) (VData t' v' fs') =
   t == t' && v == v' && length fs == length fs' && and (zipWith veq fs fs')
+veq (VPVec a) (VPVec b) = length a == length b && and (zipWith veq (A.elems a) (A.elems b))
 veq _ _ = False
 
 -- Constructor names, so a value prints the way it is written (`Some 3`, not
@@ -206,6 +208,7 @@ render (VDeferred _ _) = "<deferred>"
 render (VLater _ _) = "<deferred>"
 render (VVec _) = "<vector>"
 render (VMapLin _) = "<map 1>"
+render (VPVec a) = "Vector [" ++ intercalate ", " (map render (A.elems a)) ++ "]"
 render (VMod p h) = "<module " ++ p ++ "#" ++ take 8 h ++ "...>"
 
 -- ---- the SoA store ----------------------------------------------------------
