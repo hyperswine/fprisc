@@ -145,7 +145,10 @@ file suffixes; a clause applies to both unless it says which.
   converted only by functions.  Where a name declares one form, plain `T`
   means that form and `T 1` is allowed only if it is linear (`Vector 1 a`
   is `Vector a`); `T 1` on a persistent-only or builtin type is refused.
-  (today)  `[test: tests/LinearForms.hs]`
+  A linear form may be an alias (`Map 1 = MapLin.`, the prelude's
+  `Vector 1 = VectorLin.`); with no persistent form beside it, plain `T`
+  is the alias too.  The linear vector's ops are `Vector.Lin.*`.
+  (today)  `[test: tests/LinearForms.hs, tests/std/maplin.fpr]`
 - Partial applications and lambdas may capture linears; the closure
   becomes linear.  (today)  `[test: tests/linpap.fpr]`
 - Discarding a linear with `_` is refused.  (today)  `[test: check-all "linear PAPs"]`
