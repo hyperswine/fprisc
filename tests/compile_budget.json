@@ -1,16 +1,16 @@
 {
   "ghc-9.6.6 x86_64-unknown-linux": {
     "hello": {
-      "allocated_bytes": 2502401240,
-      "max_bytes_used": 57645864
+      "allocated_bytes": 2973715208,
+      "max_bytes_used": 85255080
     },
     "pos1": {
-      "allocated_bytes": 69528027016,
-      "max_bytes_used": 565439856
+      "allocated_bytes": 67431683784,
+      "max_bytes_used": 823768744
     },
     "std-live": {
-      "allocated_bytes": 10445581040,
-      "max_bytes_used": 118020416
+      "allocated_bytes": 11363785528,
+      "max_bytes_used": 161744480
     }
   },
   "ghc-9.8.2 aarch64-apple-darwin": {
