@@ -97,7 +97,7 @@ freshData False tid = pure (Data tid 0)
 freshData True tid = Data tid <$> freshId
 
 err :: String -> G a
-err = lift . Left . ("automatic ARC: " ++)
+err = lift . Left . ("raw ABI: " ++)
 
 resolveData :: Int -> G Int
 resolveData i =

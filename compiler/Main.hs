@@ -60,7 +60,7 @@ usage =
       "  fpr compile [flags] <in.fpr> <out.s>   AOT for a --system (bare-metal | qos-native | qos-portable | posix [--host=unix|esp-idf])",
       "    the file declares its profile: `profile builtin|base|extbase|sol.` (docs/2026-09-19-PROFILES.md)",
       "    --target riscv32imc              scalar RV32 assembly for RV32IMC/ILP32 firmware",
-      "    --profile=builtin --arc             the raw ABI with first-order automatic ARC",
+      "    --profile=builtin --raw             the raw ABI: allocation-free, the C ABI of --lib/--export",
       "    --editor-json                      check only; versioned diagnostics, inputs and inferred types",
       "    --callables[=summary|json]          checked callable census/summaries (compile; stderr)",
       "    --remarks[=hot|all|json]             native optimization remarks (compile/build; stderr)",

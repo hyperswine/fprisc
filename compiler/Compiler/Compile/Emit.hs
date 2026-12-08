@@ -621,7 +621,7 @@ emitNative ei = do
     hPutStrLn stderr ("precondition: dynamic exports require matching signature and implementation arity: " ++ unwords badContractExports)
     exitFailure
   when (oBuiltin opts && not (oArc opts) && M.member "machineInterrupt" rootProgRaw) $ do
-    hPutStrLn stderr "machineInterrupt requires --arc (raw, allocation-free handler ABI)"
+    hPutStrLn stderr "machineInterrupt requires --raw (the raw, allocation-free handler ABI)"
     exitFailure
   checkWidth rootProgRaw
   reportTurnsOf (artifactRegions Linked.RootArtifact)
