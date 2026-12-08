@@ -41,7 +41,7 @@ at = unlines
 
 expect :: String -> [PreStatus] -> [PreStatus] -> IO ()
 expect label want got = check (label ++ ": got " ++ show (map render got)) (map render got == map render want)
-  where render s = case s of Discharged -> "discharged"; RuntimeCheck -> "check"; BuiltinTrap -> "trap"; Refuted -> "refused"
+  where render s = case s of Discharged -> "discharged"; RuntimeCheck -> "check"; BuiltinTrap -> "trap"; Refuted -> "refused"; Unproved -> "unproved"
 
 main :: IO ()
 main = do
@@ -98,6 +98,34 @@ main = do
   expect "an I32 constant outside the predicate is refused" [Refuted] (statusOf wide2 "tooBig" "wide")
   check "an I32 predicate's literals are I32 constants"
     ("I32.trunc" `isInfixOf` show (preTable (tops wide2)))
+
+  -- builtin preconditions: a fixed-width shift count is 0 <= k < width,
+  -- proved at compile time; no run-time tier, so unproved is refused
+  let shifts = unlines
+        [ "lit x = I32.shl x 31."
+        , "over x = I32.shl x 32."
+        , "neg x = I64.sar x -1."
+        , "wide x = I64.shr x 63."
+        , "guarded x k = case k >= 0 and k < 32 of True -> I32.shr x k | False -> x."
+        , "stated : I32 -> (k : Int | 0 <= k and k < 32) -> I32."
+        , "stated x k = I32.sar x k."
+        , "free x k = I32.shl x k."
+        , "piped x k = x |> I32.shl k."
+        , "value u = List.map (I32.shl u) [1]."
+        , "rot x k = I32.rotl x k."
+        ]
+  expect "a literal count in range is proved" [Discharged] (statusOf shifts "lit" "I32.shl")
+  expect "a count of the width is refused" [Refuted] (statusOf shifts "over" "I32.shl")
+  expect "a negative count is refused" [Refuted] (statusOf shifts "neg" "I64.sar")
+  expect "I64 allows 63" [Discharged] (statusOf shifts "wide" "I64.shr")
+  expect "a case proves the count" [Discharged] (statusOf shifts "guarded" "I32.shr")
+  expect "the caller's precondition proves the count" [Discharged] (statusOf shifts "stated" "I32.sar")
+  expect "an unknown count is not proved" [Unproved] (statusOf shifts "free" "I32.shl")
+  expect "|> supplies the count" [Unproved] (statusOf shifts "piped" "I32.shl")
+  expect "a partial application without the count is not proved" [Unproved] (statusOf shifts "value" "I32.shl")
+  expect "rotations have no count precondition" [] (statusOf shifts "rot" "I32.rotl")
+  check "an unproved builtin precondition is an error"
+    (any ("I32.shl requires" `isInfixOf`) (refusals (notes shifts)))
 
   -- require: proved, refused, checked, and a fact afterwards
   let req = unlines

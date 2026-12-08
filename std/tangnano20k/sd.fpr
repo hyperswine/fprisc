@@ -33,6 +33,7 @@ response : (tries : Int | measure tries) -> Result Int String .
 response tries = if tries <= 0 then Err "SD command response timeout" else
   byte = SdSpi.transfer 255;
   if byte < 0 then Err "SD SPI timeout" else if byte < 128 then Ok byte else response (tries - 1).
+octet : I32 -> (shift : Int | 0 <= shift and shift < 32) -> Int .
 octet value shift = case I32.toIntU (I32.and (I32.shr value shift) (I32.trunc 255)) of Ok n -> n | Err _ -> 0.
 crc7Bits : Int -> Int -> (count : Int | measure count) -> Int .
 crc7Bits crc byte count = if count <= 0 then crc else

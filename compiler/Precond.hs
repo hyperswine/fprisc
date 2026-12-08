@@ -453,7 +453,10 @@ cmpOps = ["==", "!=", "<", "<=", ">", ">="]
 
 -- Refuted: the facts prove the predicate FALSE at this site, so reaching it
 -- always fails; v1.0 semantics §7 rule 2 refuses it in every layer.
-data PreStatus = Discharged | RuntimeCheck | BuiltinTrap | Refuted deriving (Eq)
+-- Unproved: a builtin's precondition (builtinPres) that the facts do not
+-- prove.  A builtin precondition has no run-time tier (no check, no
+-- masking), so an unproved one is refused like a false one.
+data PreStatus = Discharged | RuntimeCheck | BuiltinTrap | Refuted | Unproved deriving (Eq)
 
 data PreNote = PreNote
   { pnCaller :: Name,
@@ -473,6 +476,7 @@ renderNote (PreNote caller callee p st) =
       RuntimeCheck -> "runtime check inserted"
       BuiltinTrap -> "runtime trap (builtin)"
       Refuted -> "always false here (refused)"
+      Unproved -> "not proved here (refused: a builtin precondition is compile-time only)"
 
 -- What is refused: a precondition proved FALSE where it is reached (v1.0
 -- semantics §7 rule 2; `1 / 0` does not compile).  Such a site carries no
@@ -484,6 +488,24 @@ refusals notes =
       else pnCaller n ++ ": " ++ pnCallee n ++ " requires (" ++ pnPred n ++ "), which is false here"
     | n <- notes, pnStatus n == Refuted
   ]
+  ++
+  [ pnCaller n ++ ": " ++ pnCallee n ++ " requires (" ++ pnPred n ++ "), which is not proved here"
+      ++ " (a builtin's precondition is checked at compile time only: guard the call, or state it as a precondition of " ++ pnCaller n ++ ")"
+    | n <- notes, pnStatus n == Unproved
+  ]
+
+-- Builtin preconditions: (index of the constrained argument, its name, the
+-- predicate over it).  Proved at compile time from the same facts as a
+-- user precondition; there is no run-time tier, so an unproved site is
+-- refused (Unproved).  A builtin listed here may only be called with that
+-- argument supplied: as a value or a partial application short of it,
+-- nothing could prove it, so that use is refused too.
+builtinPres :: M.Map Name (Int, Name, SExpr)
+builtinPres = M.fromList
+  [ (w ++ "." ++ op, (1, "k", inRange n))
+    | (w, n) <- [("I32", 32), ("I64", 64)], op <- ["shl", "shr", "sar"] ]
+  where
+    inRange n = SBin "and" (SBin ">=" (SVar "k") (SInt 0)) (SBin "<" (SVar "k") (SInt n))
 
 renderP :: SExpr -> String
 renderP = \case
@@ -1053,6 +1075,9 @@ goE tab ints caller = go
       SVar f | not (S.member f sh), M.member f tab ->
         do checkedValueNotes f (tab M.! f)
            pure (SVar (checkedName f 0))
+      SVar f | not (S.member f sh), not (M.member f tab), Just (_, pn, p0) <- M.lookup f builtinPres ->
+        do note (PreNote caller f (renderP p0 ++ ", for " ++ argName pn ++ " not given at the call") Unproved)
+           pure e
       -- builtin axiom: the divisor of / must be nonzero.  Analyzed and
       -- reported; the dynamic tier is the runtime's existing trap (no
       -- wrapper: / is TYPE-dispatched after this pass).
@@ -1242,6 +1267,24 @@ goE tab ints caller = go
               checkedValueNotes f (drop supplied pres ++ [pres !! i | i <- later])
               checked <- buildChecked f caller target obs
               pure (foldl' SApp checked trailing)
+        SVar f
+          | not (S.member f sh),
+            not (M.member f tab),
+            Just (i, pn, p0) <- M.lookup f builtinPres ->
+              case drop i args' of
+                arg : _ -> do
+                  let p = canonLen ints sh (substV pn arg p0)
+                      decidable = predFrag sh p
+                      shown = renderP p0 ++ ", given " ++ renderP arg
+                  if decidable && entailsI DInt facts p
+                    then note (PreNote caller f (renderP p) Discharged)
+                    else if decidable && refutesI DInt facts p
+                      then note (PreNote caller f shown Refuted)
+                      else note (PreNote caller f shown Unproved)
+                  pure (foldl' SApp h args')
+                [] -> do
+                  note (PreNote caller f (renderP p0 ++ ", for " ++ argName pn ++ " not given at the call") Unproved)
+                  pure (foldl' SApp h args')
         _ -> do
           h' <- go sh facts h
           pure (foldl' SApp h' args')
