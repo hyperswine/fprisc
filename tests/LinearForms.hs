@@ -70,6 +70,20 @@ main = do
     case resolveForms M.empty (tops "Vector 1 a = Type Int.\n") (tops "f : Vector 1 Int -> Int.\n") of
       Right ts -> sigOf "f" ts `same` ([TCon "Vector" [TCon "Int" []]], TCon "Int" [])
       Left e -> error e
+  let vlin = M.fromList [("Vector 1", "VectorLin")]
+      vctx = tops "VectorLin 1 a = Type Int.\n"
+  check "an aliased linear form: Vector 1 a is the alias target" $
+    case resolveForms vlin vctx (tops "f : Vector 1 Int -> Int.\n") of
+      Right ts -> sigOf "f" ts `same` ([TCon "VectorLin" [TCon "Int" []]], TCon "Int" [])
+      Left e -> error e
+  check "plain T is the alias too while T has no persistent form" $
+    case resolveForms vlin vctx (tops "f : Vector Int -> Int.\n") of
+      Right ts -> sigOf "f" ts `same` ([TCon "VectorLin" [TCon "Int" []]], TCon "Int" [])
+      Left e -> error e
+  check "plain T stays the persistent form once one is declared" $
+    case resolveForms vlin (vctx ++ tops "Vector a = Type (Pv Int).\n") (tops "f : Vector Int -> Vector 1 Int.\n") of
+      Right ts -> sigOf "f" ts `same` ([TCon "Vector" [TCon "Int" []]], TCon "VectorLin" [TCon "Int" []])
+      Left e -> error e
 
   -- T 1 where T has no linear form
   let refused src = either (\e -> "has no linear form" `isInfixOf` e) (const False) (resolved src)

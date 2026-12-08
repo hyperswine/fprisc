@@ -123,7 +123,7 @@ main = do
   let (teLinStmt, leLinStmt, _) = checkProgram preludeTops "main = Vector.Lin.new Unit; 0."
   assert "bare linear statement is rejected" (not (null teLinStmt) || not (null leLinStmt))
 
-  let (_, leSeqLin, _) = checkProgram preludeTops "dropSeq : Vector Int -> Int.\ndropSeq v = v >> 0."
+  let (_, leSeqLin, _) = checkProgram preludeTops "dropSeq : Vector 1 Int -> Int.\ndropSeq v = v >> 0."
   assert "(>>) discarding a linear value is rejected" (not (null leSeqLin))
 
   -- 4. Bounded range iteration: totality, linear accumulators, linear capture rejection
@@ -147,7 +147,7 @@ main = do
     (null te3 && null le3 && null se3)
 
   let badCapSrc = unlines
-        [ "badCap : Vector Int -> Int."
+        [ "badCap : Vector 1 Int -> Int."
         , "badCap v = Int.fold (fn acc i -> (Vector.Lin.free v; acc + i)) 0 3."
         ]
   let (_, leBadCap, _) = checkProgram preludeTops badCapSrc
@@ -171,7 +171,7 @@ main = do
     not (null (typeOrExhaustErrs "f n = case n of k when k > 0 -> k | 0 -> 0."))
 
   let badLinAsSrc = unlines
-        [ "badLinAs : Vector Int -> Int."
+        [ "badLinAs : Vector 1 Int -> Int."
         , "badLinAs v = case v of x as y -> (Vector.Lin.free x; Vector.Lin.free y; 0)."
         ]
   let (_, leBadLinAs, _) = checkProgram preludeTops badLinAsSrc

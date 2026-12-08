@@ -677,7 +677,7 @@ hardening = do
   -- Linear Vector fields: a single use through a constructor/record is
   -- accepted and evaluates; a second use is still refused by linearity.
   let linOk = unlines
-        [ "Wrap 1 = Type (Wrap (Vector Int))."
+        [ "Wrap 1 = Type (Wrap (Vector 1 Int))."
         , "run u ="
         , "  p = Wrap (Vector.Lin.new Unit);"
         , "  case p of Wrap v ->"
@@ -686,7 +686,7 @@ hardening = do
         , "    n."
         ]
       linBad = unlines
-        [ "Wrap 1 = Type (Wrap (Vector Int))."
+        [ "Wrap 1 = Type (Wrap (Vector 1 Int))."
         , "run u ="
         , "  p = Wrap (Vector.Lin.new Unit);"
         , "  case p of Wrap v ->"

@@ -319,7 +319,7 @@ tyToTypeA aliases tbl0 ty = runStateT (go ty) tbl0
         tfs <- mapM (\(f, t) -> (,) f <$> go t) fs
         pure (TRec (foldr (\(f, t) r -> RExt f t r) RNil tfs))
       TCon "VectorLin" args | length args /= 1 -> do
-        lift (report "Vector requires one element type: write Vector Int, Vector F64, or Vector a")
+        lift (report "Vector 1 requires one element type: write Vector 1 Int, Vector 1 F64, or Vector 1 a")
         pure (TC "VectorLin")
       TCon "MapLin" args | length args /= 2 -> do
         lift (report "Map 1 requires a key and a value type: write Map.Map 1 String Int, or Map.Map 1 k v")
@@ -354,6 +354,9 @@ tyToTypeA aliases tbl0 ty = runStateT (go ty) tbl0
         Just (TRec r) -> pure r
         _ -> do r <- lift freshR; put (M.insert ('|' : n) (TRec r) tbl); pure r
     canon "Str" = "String"
+    -- the prelude's `Vector 1 = VectorLin.`, for sources checked without
+    -- the module loader (which resolves it with every other linear alias)
+    canon "Vector 1" = "VectorLin"
     canon n = n
 
 
