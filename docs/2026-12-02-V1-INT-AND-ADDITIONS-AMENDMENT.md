@@ -46,7 +46,7 @@ Where bounds come from, in the order they exist today:
 | Loop induction | a counter stepped towards a bound | used, inside the loop |
 | Arithmetic on bounded operands | `i + 1`, `a * b` | used when the result's interval fits |
 | Fixed-width conversions | `I32.toInt x` lies in the 32-bit range | **not used** |
-| Refined aliases | `Pos = Type (n : Int \| n > 0)` | expand to parameter preconditions only |
+| Refined aliases | `Pos = Type (n : Int \| n > 0)` | expand to parameter preconditions; as a result type, to a postcondition (9 Dec, A5) |
 | Measures | `(n : Int \| measure n)` | **not used** for ranges |
 
 ### A2. Where the bound has to travel
@@ -81,6 +81,8 @@ This needs refined types to be legal in fields, which they are not today *(run)*
 Refined types are also refused as results today *(run)*: `f : Int -> Pos` gives the same message. A bound on a result is what lets a caller keep a value raw without re-proving it, so A0 needs it.
 
 Decided (A10.4): a refined result type is a **postcondition**. It is checked where the function returns (proved, refused, or one check that blames the function itself), and it is a fact at every call site. A result range inferred by the compiler, with no annotation, is the F2 and F4 route and needs no new syntax.
+
+*Status (9 Dec 2026):* implemented for refined aliases as result types ([refined results](2026-12-09-REFINED-RESULTS.md)). The fact reaches a call site through a bind (`k = f x`), not yet through a call nested in an argument. The bound is not yet used to keep the result raw.
 
 ### A6. Leaving a bound is never silent
 
