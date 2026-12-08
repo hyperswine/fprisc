@@ -8,7 +8,7 @@ vr n = "main =\n  v = Vector.range 0 {n};\n  _ = print \"made\";\n  (k, v2) = Ve
 impossible = [("mm-2^60", mm "1152921504606846976", "MutMap: capacity out of range"),
          ("mm-2^61", mm "2305843009213693952", "MutMap: capacity out of range"),
          ("mm-2^62-1", mm "4611686018427387903", "MutMap: capacity out of range"),
-         ("vec-range-2^61", vr "2305843009213693952", "Vec: capacity out of range")].
+         ("vec-range-2^61", vr "2305843009213693952", "Vector: capacity out of range")].
 probe root work env c = case c of (name, text, want) ->
   src = "{work}/{name}.fpr"; exe = "{work}/{name}";
   _ = H.writeFile src (unwrap (Utf8.encode text));
