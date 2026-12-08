@@ -1,4 +1,4 @@
-# A raw unit (--arc --raw --lib) over I32: what a 32-bit device register needs.
+# A raw unit (--raw --lib) over I32: what a 32-bit device register needs.
 # Every entry crosses as I64 or Addr; tests/baremetal/raw_i32_probe.c compares
 # each with C. The machine layer's clint.fpr is linked the same way.
 profile builtin.

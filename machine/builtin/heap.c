@@ -285,7 +285,7 @@ static void free_list(block *b) {
 static V alloc_impl(V bytes, int bulk) {
   uw size;
   if (!request_size(bytes, &size)) fpr_cpanic("Builtin: allocation overflow");
-#ifdef FPR_BUILTIN_ARC
+#ifdef FPR_BUILTIN_OWNED
   (void)bulk; /* ARC builds open no regions: every block is untracked */
 #else
   /* a pending call region whose call has used a slab here opens now */
@@ -297,7 +297,7 @@ static V alloc_impl(V bytes, int bulk) {
   block *b = available(size);
   if (!b) fpr_cpanic("Builtin: out of memory");
   remove_free(b); split(b, size); b->used = 1; b->fields = 0; b->pending = 0; b->layout = 0;
-#ifndef FPR_BUILTIN_ARC
+#ifndef FPR_BUILTIN_OWNED
   if (!bulk) {
     if (clock_cell) *clock_cell += b->size; /* the clock a loop region's back edge reads (hart cell 58) */
     if (cur_region) {
@@ -381,7 +381,7 @@ V fpr_builtin_retain(V v) {
   if (m[1] == UINTPTR_MAX) fpr_cpanic("Builtin: reference count overflow");
   m[1]++; return v;
 }
-#ifndef FPR_BUILTIN_ARC
+#ifndef FPR_BUILTIN_OWNED
 static void release_legacy(V v) {
   if (!v || ISINT(v) || !fpr_in_heap(v)) return;
   block *b = find(v); uw *m = meta(b);
@@ -419,7 +419,7 @@ void fpr_builtin_heap_get_stats(fpr_builtin_heap_stats *out) {
  * or fixed queue capacity is needed to release arbitrarily deep acyclic data.
  * Queued blocks stay allocated until their fields have been visited.
  */
-#ifdef FPR_BUILTIN_ARC
+#ifdef FPR_BUILTIN_OWNED
 static void enqueue(V v, block **work) {
   if (!v || ISINT(v) || !fpr_in_heap(v)) return;
   block *b = find(v); uw *m = meta(b);
@@ -429,7 +429,7 @@ static void enqueue(V v, block **work) {
 
 #endif
 void fpr_builtin_release(V v) {
-#ifdef FPR_BUILTIN_ARC
+#ifdef FPR_BUILTIN_OWNED
   block *work = 0;
   enqueue(v, &work);
   while (work) {
@@ -466,7 +466,7 @@ int fpr_builtin_untracked(V v) { return find(v)->used == 1; }
 uw fpr_builtin_region_bytes(void) { return cur_bytes(); }
 uw fpr_builtin_region_seq(void) { return cur_region ? cur_region->seq : 0; }
 int fpr_builtin_region_open(uw seq) {
-#ifdef FPR_BUILTIN_ARC
+#ifdef FPR_BUILTIN_OWNED
   (void)seq; return 0;
 #else
   region_push(seq); return 1;

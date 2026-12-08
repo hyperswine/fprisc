@@ -14,7 +14,7 @@ ok what (ProcessResult code out err) = if code == 0 then out + err else error "{
 refuses root work env name body why =
   src = "{work}/{name}.fpr";
   _ = H.writeFile src (unwrap (Utf8.encode ("profile builtin.\n" + body)));
-  ProcessResult code out err = H.call ["{root}/fpr","compile","--system=bare-metal","--profile=builtin","--arc","--raw","--lib","--export=f",src,"{work}/{name}.s"] env 120000;
+  ProcessResult code out err = H.call ["{root}/fpr","compile","--system=bare-metal","--profile=builtin","--raw","--lib","--export=f",src,"{work}/{name}.s"] env 120000;
   if code != 0 and Str.contains why (out + err) then Unit else error "raw {name}: want a refusal naming {why}, got exit {code}\n{out}{err}".
 exports = ["signed","unsigned","register","store","truncated","add","sub","mul","andBits","orBits","xorBits","notBits","negate",
   "eq","ne","lt","gt","le","ge","ltU","gtU","leU","geU","shl","shr","sar","testBit"].
@@ -42,7 +42,7 @@ check u = root = H.root Unit; work = tempDir "fpr-bare-metal";
   _ = checkIndexed root work env "rv32";
   _ = checkIndexed root work env "rv64";
   raw = "{work}/raw_i32.s";
-  _ = ok "raw I32 unit" (H.call ["{root}/fpr","compile","--system=bare-metal","--profile=builtin","--arc","--raw","--lib",
+  _ = ok "raw I32 unit" (H.call ["{root}/fpr","compile","--system=bare-metal","--profile=builtin","--raw","--lib",
     "--export=" + Str.join "," (List.map (fn n -> "{n}:ri_{n}") exports),"{root}/tests/baremetal/raw_i32.fpr",raw] env 240000);
   adapters = List.filter (fn s -> Str.contains "x24arc" s) (List.concat (List.map called (Str.lines (readPath raw))));
   extra = List.filter (fn s -> not (List.any (fn n -> Str.endsWith ("x2e" + n) s) outOfLine)) adapters;

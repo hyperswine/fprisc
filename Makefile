@@ -318,17 +318,21 @@ FORCE:
 # (docs/2026-09-19-LAYOUTS.md), compiled as a LIBRARY unit (--lib) whose exports are
 # the C symbols the runtime calls (fpr_alloc, fpr_free,
 # fpr_builtin_release, ...).  It is written over Word/Addr and must not
-# allocate to allocate, so it needs the raw ABI: ARC=1 selects it, and the
-# legacy manual ABI (no ARC) keeps heap.c.  HEAP=c forces the C one, which
-# is also what check_builtin.py builds natively under ASan/UBSan.
-ifeq ($(ARC),1)
+# allocate to allocate, so it needs the raw ABI: RAW=1 selects it (the image
+# is compiled --raw), and the manual ABI (the default) keeps heap.c.  HEAP=c
+# forces the C one, which is also what check_builtin.py builds natively under
+# ASan/UBSan.  ARC=1 went with the ARC amendment (25 Nov 2026).
+ifneq ($(ARC),)
+$(error ARC=1 was removed by the ARC amendment: RAW=1 builds a raw-ABI image)
+endif
+ifeq ($(RAW),1)
 HEAP ?= fpr
 else
 HEAP ?= c
 endif
 ifeq ($(HEAP),fpr)
-ifneq ($(ARC),1)
-$(error HEAP=fpr needs ARC=1: the FP-RISC allocator uses the raw Word/Addr ABI)
+ifneq ($(RAW),1)
+$(error HEAP=fpr needs RAW=1: the FP-RISC allocator uses the raw Word/Addr ABI)
 endif
 BUILTIN_HEAP = $(BUILD)/heap.s
 else
@@ -350,8 +354,8 @@ BUILTIN_DEFAULT_IMAGE_MANIFEST = $(MACHINE)/builtin/targets/virt.json
 BUILTIN_IMAGE_TARGET = builtin-rv64-virt-128m
 BUILTIN_ARCHFLAGS = $(CFLAGS)
 ifeq ($(BUILTIN_BOARD),tangnano20k)
-ifeq ($(ARC),1)
-$(error tangnano20k currently supports manual ownership only, not ARC=1)
+ifeq ($(RAW),1)
+$(error tangnano20k currently supports manual ownership only, not RAW=1)
 endif
 BUILTIN_LINK = $(MACHINE)/builtin/tangnano20k/link.ld
 BUILTIN_DEFAULT_IMAGE_MANIFEST = $(MACHINE)/builtin/targets/tangnano20k-$(BUILTIN_RAM).json
@@ -387,9 +391,9 @@ $(error unknown BUILTIN_BOARD=$(BUILTIN_BOARD))
 else
 BUILTIN_LDFLAGS += $(BARE_LIBGCC)
 endif
-ifeq ($(ARC),1)
-BUILTIN_COMPILER_FLAGS = --arc
-BUILTIN_CFLAGS = -DFPR_BUILTIN_ARC -DFPR_BUILTIN_RAW
+ifeq ($(RAW),1)
+BUILTIN_COMPILER_FLAGS = --raw
+BUILTIN_CFLAGS = -DFPR_BUILTIN_RAW
 endif
 BUILTIN_IMAGE_MANIFEST ?= $(BUILTIN_DEFAULT_IMAGE_MANIFEST)
 # Optional final-image stack gate, e.g. "my_callback:1024 other_callback:512".
@@ -403,15 +407,12 @@ BUILTIN_STACK_ENTRIES ?=
 # RV64 C ABI (docs/2026-09-18-BAREMETAL-BUILTIN.md, "Library units and C exports").
 LIB ?= machine/builtin/heap.fpr
 LIB_EXPORT ?=
-LIB_FLAGS ?=
+LIB_FLAGS ?= --raw
 builtin-lib: fprc $(BUILTIN_COMPILE) FORCE
 	"$(SOL)" "$(BUILTIN_COMPILE)" library "$(FPRC)" "$(LIB)" "$(BUILD)/lib-$(basename $(notdir $(LIB))).s" "$(LIB_EXPORT)" $(LIB_FLAGS)
 .PHONY: builtin-lib
 ifneq ($(BUILTIN_HEAP_BYTES),)
 BUILTIN_CFLAGS += -DFPR_BUILTIN_HEAP_BYTES=$(BUILTIN_HEAP_BYTES)
-endif
-ifeq ($(ARC_CHECK),1)
-BUILTIN_CFLAGS += -DFPR_ARC_CHECK
 endif
 bare-metal-builtin: fprc $(BUILTIN_COMPILE) $(MACHINE)/builtin/link-image.sol $(BUILTIN_RT) $(BUILTIN_LINK) $(BUILTIN_IMAGE_MANIFEST) tools/target-image.sol tools/target-image-core.sol tools/linked-stack.sol tools/linked-rv64.sol tools/riscv-compressed.sol FORCE
 	"$(SOL)" "$(BUILTIN_COMPILE)" image "$(FPRC)" "$(PROG)" "$(BUILD)/builtin.s" $(BUILTIN_COMPILER_FLAGS) $(FPRC_FLAGS)

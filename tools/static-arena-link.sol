@@ -4,7 +4,7 @@ J = use "std/jsondoc".
 D = use "../sol/lib/digest".
 runtime = ["machine/builtin/heap.c","machine/builtin/arc.c","machine/virt/memshim.c"].
 flags = ["-march=rv64imc_zicsr","-mabi=lp64","-mcmodel=medany","-msmall-data-limit=0","-O2","-ffreestanding","-fno-builtin",
-  "-fno-stack-protector","-nostdlib","-nostartfiles","-ffunction-sections","-fdata-sections","-DFPR_BUILTIN","-DFPR_BUILTIN_ARC"].
+  "-fno-stack-protector","-nostdlib","-nostartfiles","-ffunction-sections","-fdata-sections","-DFPR_BUILTIN","-DFPR_BUILTIN_OWNED"].
 hash path = unwrap (D.sha256File (F.canonical path)).
 inventory inputs = J.JObj (List.map (fn p -> (p,J.JStr (hash p))) inputs).
 runTool root argv =
@@ -35,7 +35,7 @@ link root out sequence =
             ("commands",J.JArr (List.map (fn argv -> J.JArr (List.map J.JStr argv)) [command,info]))].
 >! case args Unit of
     root :: out :: "compile" :: source :: limit :: exports ->
-      argv = List.concat [["{root}/fpr","compile","--profile=bare-metal-builtin","--arc","--lib"],
+      argv = List.concat [["{root}/fpr","compile","--profile=bare-metal-builtin","--lib"],
         List.map (fn symbol -> "--export={symbol}") exports,["--heap-budget={limit}",source,"{out}/callback.s"]];
       _ = runTool root argv;
       (_,inputs) = compilerInputs "{out}/callback.s";

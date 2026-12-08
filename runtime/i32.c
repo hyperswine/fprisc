@@ -2,7 +2,7 @@
  * Keep the integer half independent of runtime.c so manual Builtin images
  * can use it without linking actors, floats, or the Base host runtime. */
 #include "i32.h"
-#if defined(FPR_BUILTIN_ARC) || defined(FPR_BUILTIN_RAW)
+#ifdef FPR_BUILTIN_RAW
 /* Exact metadata is required even though the Ok payload is immediate:
  * an Err owns a freshly allocated String which release must traverse. */
 extern V fpr_builtin_alloc_adt(V bytes,uw fields);
@@ -112,7 +112,7 @@ static V popcnt(V a) {
   return TAG(n);
 }
 static V result(unsigned var,V value) {
-#if defined(FPR_BUILTIN_ARC) || defined(FPR_BUILTIN_RAW)
+#ifdef FPR_BUILTIN_RAW
   V r=fpr_builtin_alloc_adt(8+sizeof(V),1);
 #else
   V r=fpr_alloc(8+sizeof(V));
@@ -125,7 +125,7 @@ static V error(const char *s) {
   return result(1,(V)fpr_mkstr((const uint8_t *)s,n));
 }
 static V some(V value) {
-#if defined(FPR_BUILTIN_ARC) || defined(FPR_BUILTIN_RAW)
+#ifdef FPR_BUILTIN_RAW
   V r=fpr_builtin_alloc_adt(8+sizeof(V),1);
 #else
   V r=fpr_alloc(8+sizeof(V));

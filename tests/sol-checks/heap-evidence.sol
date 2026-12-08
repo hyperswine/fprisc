@@ -4,7 +4,7 @@ J = use "std/jsondoc".
 F = use "../../tools/toolchain-files".
 >! root = H.root Unit; work = tempDir "fpr-heap-evidence"; asm = "{work}/callback.s";
   run = fn argv -> H.call (["{root}/fpr"] + argv) [("FPR_HOME",root)] 45000;
-  compile = fn limit -> run ["compile","--profile=bare-metal-builtin","--arc","--lib","--export=seed:public_seed",
+  compile = fn limit -> run ["compile","--profile=bare-metal-builtin","--lib","--export=seed:public_seed",
     "--heap-budget={limit}","{root}/examples/static-arena/word-state.fpr",asm];
   ProcessResult short _ why = compile 415;
   _ = if short != 0 and Str.contains "needs 416" why then Unit else error "short heap accepted or unexpected refusal: {why}";
