@@ -598,6 +598,10 @@ linExpr li env0 = go env0
                     "print" -> concatMap (`demandOwnership` renderLinear) shapes
                     "drop" -> concatMap (`demandOwnership` "drop discards a linear value without releasing it; use the type's own consumer (Vector.Lin.free, close, BStr.free, ...)") shapes
                     "send" -> concatMap (`demandOwnership` "send copies its message, so a linear value would have two owners; move it with sendLinear") (drop 1 shapes)
+                    -- ARC amendment A2: the message must be deeply immutable, so
+                    -- neither a Vector nor anything holding one (or any other
+                    -- linear value) is shared
+                    _ | g `elem` ["sendFrozen", "sendArc"] -> concatMap (`demandOwnership` (g ++ " shares its message without copying it and the receiver reads it while the sender keeps running, so it must be deeply immutable: a linear value (a Vector, or anything holding one) is refused; move it with sendLinear, or send a copy")) (drop 1 shapes)
                     _ -> []
                in (argErrs ++ callErrs ++ he ++ leakErrs, plus hc argCnt, sh2)
             _ ->
