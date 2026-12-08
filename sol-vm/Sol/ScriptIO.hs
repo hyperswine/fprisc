@@ -315,8 +315,38 @@ encodeUtf8 s
     rt c | ord c >= 0xDC80 && ord c <= 0xDCFF = [fromIntegral (ord c - 0xDC00)]
          | otherwise = BS.unpack (TE.encodeUtf8 (T.singleton c))
 
+-- The error names the first byte that does not start a well-formed sequence,
+-- the message native's Utf8.decode gives (core/prelude.fpr utf8BadAt).
 decodeUtf8 :: BS.ByteString -> Either String String
-decodeUtf8 = either (Left . show) (Right . T.unpack) . TE.decodeUtf8'
+decodeUtf8 b = either (const (Left ("invalid UTF-8 at byte " ++ show (utf8BadAt b)))) (Right . T.unpack) (TE.decodeUtf8' b)
+
+-- Unicode table 3-7: the length of the well-formed sequence at byte i, or 0.
+utf8BadAt :: BS.ByteString -> Int
+utf8BadAt b = go 0
+  where
+    n = BS.length b
+    at j = fromIntegral (BS.index b j) :: Int
+    inR j lo hi = j < n && at j >= lo && at j <= hi
+    tl i w lo hi
+      | not (inR (i + 1) lo hi) = 0
+      | w == 2 = 2
+      | not (inR (i + 2) 0x80 0xBF) = 0
+      | w == 3 = 3
+      | inR (i + 3) 0x80 0xBF = 4
+      | otherwise = 0
+    seqAt i = let c = at i in
+      if c < 0x80 then 1 else if c < 0xC2 then 0
+      else if c <= 0xDF then tl i 2 0x80 0xBF
+      else if c == 0xE0 then tl i 3 0xA0 0xBF
+      else if c <= 0xEC then tl i 3 0x80 0xBF
+      else if c == 0xED then tl i 3 0x80 0x9F
+      else if c <= 0xEF then tl i 3 0x80 0xBF
+      else if c == 0xF0 then tl i 4 0x90 0xBF
+      else if c <= 0xF3 then tl i 4 0x80 0xBF
+      else if c == 0xF4 then tl i 4 0x80 0x8F
+      else 0
+    go i | i >= n = n
+         | otherwise = case seqAt i of 0 -> i; k -> go (i + k)
 
 decodeReplace :: BS.ByteString -> String
 decodeReplace = T.unpack . TE.decodeUtf8With lenientDecode
