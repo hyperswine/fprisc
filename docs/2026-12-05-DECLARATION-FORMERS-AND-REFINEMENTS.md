@@ -4,6 +4,11 @@ Kind: **proposed amendment**. Written 5 December 2026. The decisions in §1 were
 taken by the owner the same day. Nothing here changes code. Read against fprisc
 `main` at `2d842ae8`.
 
+*Status (9 Dec 2026):* `Shape` and `Refine` are at S2, straight from nothing
+(the §13.4 pace): the old spellings are refused with the rewrite printed and
+the tree is converted ([S2 delivery](2026-12-09-SHAPE-REFINE-S2.md)). The
+linearity move (§1.4, §5) is not done.
+
 It continues the [effect and coeffect declaration syntax](2026-12-04-EFFECT-DECLARATION-SYNTAX.md)
 amendment: a named thing is declared as `Name = Former …`, and `:` is reserved
 for signatures. A survey of the grammar (`compiler/Frontend/Parser.hs`,
