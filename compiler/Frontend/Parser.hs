@@ -49,6 +49,8 @@ import Frontend.Syntax
       Seg(SegStr, SegExpr),
       SHandlerArm(..),
       SExpr(..) )
+import Frontend.LinearForms ( linearName )
+import Data.Maybe ( isJust )
 import GHC.Float ( castDoubleToWord64, castFloatToWord32 )
 import Text.Megaparsec
     ( (<|>),
@@ -1297,8 +1299,14 @@ signature = do
 
 tyApp :: P Ty
 tyApp = do
-  atoms <- some tyAtom
-  pure $ case atoms of
+  hd <- tyAtom
+  -- `T 1 args`: the linear form of T (Frontend.LinearForms)
+  lin <- case hd of
+    TCon _ [] -> isJust <$> optional (try (lexeme (char '1' <* notFollowedBy (satisfy identChar))))
+    _ -> pure False
+  rest <- many tyAtom
+  let hd' = case hd of TCon n [] | lin -> TCon (linearName n) []; t -> t
+  pure $ case hd' : rest of
     [t] -> t
     (TCon n [] : args) -> TCon n args
     (TVarT n : args) -> TVApp n args
