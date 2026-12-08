@@ -618,6 +618,8 @@ they began.
 
 - [Follow one function through the compiler (8 December)](2026-12-08-COMPILER-DECISION-TRACE.md): proposes source-filtered native remarks for guards, specialization, and allocation, with links from checked source to emitted variants.
 
+- [Standard-library API review and layer enforcement (9 December)](2026-12-09-STD-API-AND-LAYER-ENFORCEMENT.md): reviews current APIs and proposes checking resolved imports against the four-layer profile ceiling before relocating modules.
+
 ## 6 December follow-up: outstanding work
 
 - [Remaining duplication and unsafe declarations](2026-12-06-REMAINING-DUPLICATION-AND-UNSAFE-REVIEW.md)
