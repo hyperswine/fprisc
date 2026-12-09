@@ -4,7 +4,7 @@
 clientcalc	higher-order call through a function-valued parameter/local: error: call at site N to n: expected 0 args, got 1
 clock	primitive/host call modelled as an unsafe extern: error: declared safe but (transitively) calls UNSAFE `Sys.timeUs` -- unsafety is infectious upward; mark elaps
 color	primitive/host call modelled as an unsafe extern: error: declared safe but (transitively) calls UNSAFE `band` -- unsafety is infectious upward; mark alpha unsafe
-digest	primitive/host call modelled as an unsafe extern: error: declared safe but (transitively) calls UNSAFE `band` -- unsafety is infectious upward; mark m32 unsafe
+sha	primitive/host call modelled as an unsafe extern: error: declared safe but (transitively) calls UNSAFE `band` -- unsafety is infectious upward; mark m32 unsafe (std/digest's until its calculation moved to std/sha, 9 Dec 2026)
 encoding	declared-safe function outside the checkable fragment: std: b64Val: NOT in the checkable fragment (condition outside the comparison fragment: SBin "and" (SBin ">=" (
 gpio	primitive/host call modelled as an unsafe extern: error: declared safe but (transitively) calls UNSAFE `GpioHost.info` -- unsafety is infectious upward; mark in
 live	partial application (fewer args than the definition): error: call at site N to connection: expected 6 args, got 4

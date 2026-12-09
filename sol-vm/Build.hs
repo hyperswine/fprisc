@@ -23,7 +23,7 @@ import qualified Compile
 import Codegen (codegenRev)
 import qualified Compiler.Options as Options
 import Frontend.Normalize (declaredProfile)
-import Home (beyondImporter, fprHome)
+import Home (beyondImporter, fprHome, preludeParts)
 import qualified Sol.Main
 import Data.Bits (xor)
 import Data.List (foldl')
@@ -430,7 +430,8 @@ runKey configuration p = do
   srcs <- map fst <$> sourceClosure (pSource p)
   let rtDirs = [home </> "runtime", home </> "machine" </> "posix", home </> "machine" </> "unix"]
   rtFiles <- fmap concat (mapM listed rtDirs)
-  stamps <- mapM stamp (self : (home </> "core" </> "prelude.fpr") : rtFiles ++ pWith p)
+  preludeFiles <- preludeParts (home </> "core" </> "prelude.fpr")
+  stamps <- mapM stamp (self : preludeFiles ++ rtFiles ++ pWith p)
   bodies <- map (show . snd) <$> sourceClosure (pSource p)
   let driver = Options.driverOptions configuration
       foreignDecls = Options.driverForeign driver
@@ -461,7 +462,8 @@ checkKey flags file = do
   closure <- sourceClosure file
   let srcs = [f ++ " " ++ show h | (f, h) <- closure]
       bodies = []
-  stamps <- mapM stamp [self, home </> "core" </> "prelude.fpr"]
+  preludeFiles <- preludeParts (home </> "core" </> "prelude.fpr")
+  stamps <- mapM stamp (self : preludeFiles)
   configuration <- Options.readCompilerOptions
   let foreignDecls = Options.driverForeign (Options.driverOptions configuration)
   foreignBodies <- mapM readFileStrict foreignDecls

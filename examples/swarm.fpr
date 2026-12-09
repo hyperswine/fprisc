@@ -40,8 +40,9 @@
 # every tick is a `Step` request answered with the bites and the picture
 # (std/actor call/reply).  The bench threads the same `Swarm` through the
 # same `tick` by hand, with no actor in the way of the timings.
-profile base.
+profile extbase.
 Term = use "std/term".
+App = use "std/termapp".
 AC = use "std/actor".
 List = use "std/list".
 S = use "std/string".
@@ -253,11 +254,11 @@ status m =
 
 moveBy dx dy m = { m | px = clamp 0 (m.w * sc - 1) (m.px + dx), py = clamp 0 ((m.h - 1) * sc - 1) (m.py + dy) }.
 # the keeper frees the swarm and ends before the screen goes
-quit m = _ = AC.call (myself 0) m.keeper Stop; (m, Term.Quit :: Nil).
+quit m = _ = AC.call (myself 0) m.keeper Stop; (m, App.Quit :: Nil).
 update ev m = case ev of
-    Term.Resized w h -> ({ m | w = w, h = h }, Nil)
-  | Term.Msg Tick -> (if m.over then (m, Nil) else (advance m, Nil))
-  | Term.Key k -> (case k of
+    App.Resized w h -> ({ m | w = w, h = h }, Nil)
+  | App.Msg Tick -> (if m.over then (m, Nil) else (advance m, Nil))
+  | App.Key k -> (case k of
         Term.Left -> (moveBy (0 - sc) 0 m, Nil)
       | Term.Right -> (moveBy sc 0 m, Nil)
       | Term.Up -> (moveBy 0 (0 - sc) m, Nil)
@@ -268,7 +269,7 @@ update ev m = case ev of
       | Term.Ctrl "c" -> quit m
       | _ -> (m, Nil)).
 view size m = m.frame.
-subs m = Term.Every 33 Tick :: Nil.
+subs m = App.Every 33 Tick :: Nil.
 
 fresh : unsafe Int -> Int -> Int -> Int -> Model .
 fresh mode n w h =
@@ -307,4 +308,4 @@ main = case Config.load { defaults = Json.object (("motes", Json.Integer 4000) :
     | Option.Some mode ->
         if motes < 1 then Program.fail 2 "swarm: motes must be at least 1"
         else if bench > 0 then benchRun mode motes bench
-        else Term.run { init = fresh mode motes 80 24, update = update, view = view, subs = subs }).
+        else App.run { init = fresh mode motes 80 24, update = update, view = view, subs = subs }).

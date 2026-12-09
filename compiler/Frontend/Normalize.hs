@@ -19,9 +19,27 @@ import Frontend.Syntax
 import Data.List ( isSuffixOf )
 import qualified Data.Map.Strict as M
     ( filterWithKey, lookup, toList, fromList )
+import qualified Data.Set as S ( fromList, notMember )
 
 profileNames :: [String]
 profileNames = ["builtin", "base", "extbase", "sol"]
+
+-- The prelude's parts in load order (Home.preludeParts): core/builtin.fpr,
+-- then core/prelude.fpr. A function a later part defines replaces the
+-- earlier parts' clauses and signature of the same name: the Base
+-- prelude's parMapList, which maps chunks on other harts, replaces
+-- builtin's in-order one. Any other name defined twice stays twice and is
+-- refused as a duplicate, as in any program.
+mergePreludeParts :: [[STop]] -> [STop]
+mergePreludeParts = foldl merge []
+  where
+    merge acc part =
+      let replaced = S.fromList [n | TBind n _ _ _ <- part]
+          kept t = case t of
+            TBind n _ _ _ -> S.notMember n replaced
+            TSig n _ _ -> S.notMember n replaced
+            _ -> True
+       in filter kept acc ++ part
 
 -- Feature add-ons a profile line may list after its language profile
 -- (`profile base, effects.`). A name retired after 1.0-rel stays here and

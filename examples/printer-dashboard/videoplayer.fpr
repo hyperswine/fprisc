@@ -15,6 +15,8 @@
 # picture area as well as in the status line, a one-line readout under it gives
 # the attempt, HTTP status, bytes, pictures, data age and decoder queue, and each
 # event goes to the browser console as "[camera ID] ...".
+profile extbase.
+
 JS = use "std/javascript".
 L = use "std/list".
 n x = JS.Name x.

@@ -15,14 +15,22 @@
 --     not implicit core).
 --
 -- Unused imports count: the graph is every `use` line, before any pruning.
--- A module resolved from the `.fpr` store has no layer here (its identity is
--- a hash, and no release-owned hash-to-layer map exists yet); its own
--- imports are still walked.
+--
+-- A pin outlives the std it was made against: once std/actor changes,
+-- `use "std/actor#b3:…"` resolves from the project's `.fpr` store, a file
+-- named by its hash with no catalogue beside it. Such a blob is classified by
+-- its hash's row in std/layer-identities.tsv, found where std modules are
+-- (FPR_HOME, then the FPR_PATH roots: QOS builds reach fprisc's std through
+-- FPR_PATH). The file is release-owned, written by tools/std-identities.sol;
+-- the last row for a hash wins. A blob
+-- whose hash has no row stays unclassified, and is listed in lrPinned for
+-- report mode; its own imports are walked either way.
 module Layers
   ( Finding (..),
     LayerReport (..),
     layerReport,
     renderFinding,
+    renderFindingAs,
     profileCeiling,
   )
 where
@@ -32,6 +40,7 @@ import Data.Char (isSpace, toUpper)
 import Data.List (intercalate, isInfixOf, sortOn)
 import qualified Data.Map.Strict as M
 import qualified Data.Set as S
+import Home (underHome)
 import Modules (GraphNode (..))
 import System.Directory (doesFileExist, getCurrentDirectory)
 import System.FilePath (dropExtension, makeRelative, takeDirectory, takeFileName, (</>))
@@ -63,8 +72,9 @@ shown l = case l of
 data Finding
   = -- importer (file, line, name, layer) and the higher module (name, layer)
     Upward FilePath Int String String String String
-  | -- profile, chain of (file, line) from the root, the module (name, layer)
-    AboveProfile String [(FilePath, Int)] String String
+  | -- the profile (Nothing: the program has no profile line, so it is
+    -- base), chain of (file, line) from the root, the module (name, layer)
+    AboveProfile (Maybe String) [(FilePath, Int)] String String
   | -- a module beside a catalogue without a row: (file, catalogue)
     Unrowed FilePath FilePath
   | -- a catalogue row that names no layer: (catalogue, module, the word)
@@ -73,7 +83,7 @@ data Finding
 
 data LayerReport = LayerReport
   { lrFindings :: [Finding],
-    lrPinned :: [FilePath] -- store blobs in the graph: no layer is known for them
+    lrPinned :: [FilePath] -- store blobs whose hash has no row: no layer is known for them
   }
 
 data Class = NotLayered | Layered String String | NoRow FilePath
@@ -83,11 +93,31 @@ type Catalogue = M.Map String String
 -- a catalogue file: `MODULE<TAB>LAYER[<TAB>note]`, `#` comments
 readCatalogue :: FilePath -> IO (Catalogue, [Finding])
 readCatalogue file = do
-  src <- readFile file
-  let rows = [ws | l <- lines src, not (null (dropWhile isSpace l)), take 1 l /= "#", let ws = splitTabs l]
-      good = [(m, l) | m : l : _ <- rows, l `elem` layerNames]
+  rows <- tabRows file
+  let good = [(m, l) | m : l : _ <- rows, l `elem` layerNames]
       bad = [BadRow file m l | m : l : _ <- rows, l `notElem` layerNames]
-  length src `seq` pure (M.fromList good, bad)
+  pure (M.fromList good, bad)
+
+-- std/layer-identities.tsv: `b3:HASH<TAB>MODULE<TAB>LAYER<TAB>VERSION`, keyed
+-- by the bare hash as module resolution computes it; the last row for a hash
+-- wins (a module reclassified without changing). No file is no rows.
+readIdentities :: IO (M.Map String (String, String), [Finding])
+readIdentities = do
+  found <- underHome ("std" </> "layer-identities.tsv")
+  case found of
+    Nothing -> pure (M.empty, [])
+    Just file -> do
+      rows <- tabRows file
+      let good = [(drop 3 h, (m, l)) | h : m : l : _ <- rows, take 3 h == "b3:", l `elem` layerNames]
+          bad = [BadRow file m l | _ : m : l : _ <- rows, l `notElem` layerNames]
+      pure (M.fromList good, bad)
+
+-- the rows of a tab-separated file, without blank lines and `#` comments
+tabRows :: FilePath -> IO [[String]]
+tabRows file = do
+  src <- readFile file
+  let rows = [splitTabs l | l <- lines src, not (null (dropWhile isSpace l)), take 1 l /= "#"]
+  length src `seq` pure rows
   where
     splitTabs l = case break (== '\t') l of
       (a, []) -> [a]
@@ -110,12 +140,13 @@ catalogueFor seen path = go seen [takeDirectory path, takeDirectory (takeDirecto
           else go (M.insert d Nothing s) ds
 
 -- layerReport profile graph: the findings for one compiled root. The
--- profile is the one the program DECLARED (its profile line, the project's,
--- or --profile); Nothing, for a program that declares none, skips the
--- ceiling and keeps the other two checks.
+-- profile is the one the program declared (its profile line, the project's,
+-- or --profile); Nothing, for a program that declares none, is base, the
+-- profile it compiles as. Only the message differs.
 layerReport :: Maybe String -> (GraphNode, [GraphNode]) -> IO LayerReport
 layerReport declared (root0, units) = do
   cwd <- getCurrentDirectory
+  (idents, identFindings) <- readIdentities
   -- a library build's root is a one-line importer of the file itself
   let selfImported = [u | u <- units, gnPath u == gnPath root0, gnHash u `elem` [h | (_, _, h) <- gnUses root0]]
       root = case selfImported of
@@ -127,7 +158,11 @@ layerReport declared (root0, units) = do
       ( \(s, acc) n -> do
           (s', dir) <- catalogueFor s (gnPath n)
           let cls = case dir of
-                Nothing -> NotLayered
+                Nothing
+                  | ".fpr/store/" `isInfixOf` gnPath n,
+                    Just (m, l) <- M.lookup (gnHash n) idents ->
+                      Layered ("std/" ++ m ++ "#b3:" ++ take 8 (gnHash n) ++ "…") l
+                  | otherwise -> NotLayered
                 Just d ->
                   let key = map (\c -> if c == '\\' then '/' else c) (makeRelative d (dropExtension (gnPath n)))
                       name = takeFileName d ++ "/" ++ key
@@ -146,7 +181,7 @@ layerReport declared (root0, units) = do
           (\new old -> case classOf old of Layered _ _ -> old; _ -> new)
           [(gnHash u, u) | u <- reverse (drop 1 nodes)]
       dep h = M.lookup h byHash
-      badRows = [BadRow (rel c) m l | Just (_, bs) <- M.elems cats, BadRow c m l <- bs]
+      badRows = [BadRow (rel c) m l | Just (_, bs) <- M.elems cats ++ [Just (M.empty, identFindings)], BadRow c m l <- bs]
       unrowed = [Unrowed (rel (gnPath n)) (rel c) | n <- nodes, NoRow c <- [classOf n]]
       upward =
         [ Upward (rel (gnPath n)) line name layer dname dlayer
@@ -158,11 +193,11 @@ layerReport declared (root0, units) = do
             rank dlayer > rank layer
         ]
       -- a layered root is compiled at its own layer when that is the higher
-      profile = maybe "" id declared
+      profile = maybe "base" id declared
       ceiling = case classOf root of
         Layered _ l | rank l > rank (profileCeiling profile) -> l
         _ -> profileCeiling profile
-      above = if declared == Nothing then [] else walk S.empty [(root, [])] []
+      above = walk S.empty [(root, [])] []
       walk _ [] found = reverse found
       walk visited ((n, chain) : queue) found =
         let steps = [(d, chain ++ [(rel (gnPath n), line)]) | (line, _, h) <- gnUses n, Just d <- [dep h]]
@@ -170,25 +205,35 @@ layerReport declared (root0, units) = do
          in walk visited' (queue ++ reverse queue') found'
       visit (vis, q, fnd) (d, chain)
         | S.member (gnHash d) vis = (vis, q, fnd)
-        | Layered name layer <- classOf d, rank layer > rank ceiling = (S.insert (gnHash d) vis, q, AboveProfile profile chain name layer : fnd)
+        | Layered name layer <- classOf d, rank layer > rank ceiling = (S.insert (gnHash d) vis, q, AboveProfile declared chain name layer : fnd)
         | otherwise = (S.insert (gnHash d) vis, (d, chain) : q, fnd)
-      pinned = sortOn id [rel (gnPath n) | n <- nodes, ".fpr/store/" `isInfixOf` gnPath n]
+      pinned = sortOn id [rel (gnPath n) | n <- nodes, ".fpr/store/" `isInfixOf` gnPath n, NotLayered <- [classOf n]]
   pure (LayerReport (badRows ++ unrowed ++ upward ++ above) pinned)
 
 at :: FilePath -> Int -> String
 at f line = if line > 0 then f ++ ":" ++ show line else f
 
 renderFinding :: Finding -> String
-renderFinding f = case f of
+renderFinding = renderFindingAs "profile"
+
+-- the same, with the first word of the line the hint suggests: "profile",
+-- or "unsafe" for a root that starts `unsafe program.` or `unsafe base.`,
+-- so following the hint keeps the file's blanket marker
+renderFindingAs :: String -> Finding -> String
+renderFindingAs keyword f = case f of
   Upward file line name layer dname dlayer ->
     at file line ++ ": " ++ shown layer ++ " module " ++ name ++ " cannot import " ++ shown dlayer ++ " module " ++ dname
       ++ "\n  Imports between layered modules only go down: core < builtin < base < extbase."
-  AboveProfile profile chain name layer ->
+  AboveProfile declared chain name layer ->
     let (file, line) = last chain
-     in at file line ++ ": profile " ++ profile ++ " cannot import " ++ shown layer ++ " module " ++ name
+        profile = maybe "base" id declared
+        who = case declared of
+          Just p -> "profile " ++ p
+          Nothing -> "a program with no profile line is base, and"
+     in at file line ++ ": " ++ who ++ " cannot import " ++ shown layer ++ " module " ++ name
           ++ (if length chain > 1 then "\n  " ++ intercalate " -> " (map (uncurry at) chain ++ [name]) else "")
           ++ "\n  This profile allows " ++ allowed (profileCeiling profile) ++ "."
-          ++ (if layer == "app" then "" else "\n  The program's first line decides: `profile " ++ layer ++ ".`")
+          ++ (if layer == "app" then "" else "\n  The program's first line decides: `" ++ keyword ++ " " ++ layer ++ ".`")
   Unrowed file cat ->
     file ++ ": no row in " ++ cat ++ "\n  Every module beside a layer catalogue declares its layer there."
   BadRow cat m l ->

@@ -127,7 +127,13 @@
       "module": "std/digest.fpr",
       "status": "native-only",
       "gate": "known-hosted-gap",
-      "note": "Shared module remains native-only. Sol provides exact-byte Hex/Base64 and Sha256.* hosted primitives with sol/lib/digest.sol file convenience; this does not establish shared-module parity."
+      "note": "Shared module remains native-only. Sol provides exact-byte Hex/Base64 and Sha256.* hosted primitives with sol/lib/digest.sol file convenience; this does not establish shared-module parity. Its calculation is std/sha.fpr (9 Dec 2026), which Sol runs."
+    },
+    {
+      "module": "std/sha.fpr",
+      "status": "hosted",
+      "gate": "std-shared",
+      "note": "Shared pure implementation (SHA-256, SHA-1): tests/shared/sha.fpr prints the same bytes natively and in Sol (tests/sol-checks/std-shared.sol)."
     },
     {
       "module": "std/stream.fpr",
@@ -158,6 +164,12 @@
       "status": "native-only",
       "gate": "known-hosted-gap",
       "note": "Missing hosted primitive/transitive dependency; no Sol support claim. Use Sol Proc and transactional filesystem APIs where applicable."
+    },
+    {
+      "module": "std/termapp.fpr",
+      "status": "native-only",
+      "gate": "known-hosted-gap",
+      "note": "The terminal app loop split from std/term (9 Dec 2026); needs raw mode, the window size and actors. No Sol support claim."
     },
     {
       "module": "std/clock.fpr",

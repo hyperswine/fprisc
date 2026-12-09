@@ -1,0 +1,10 @@
+# One source, run natively and as Sol (tests/sol-checks/std-shared.sol):
+# std/sha's SHA-256 and SHA-1, whole and in two updates, at the padding and
+# block boundaries. The digest check holds the native values to hashlib.
+Sha = use "std/sha".
+L = use "std/list".
+bytes n = strJoin "" (L.map (fn i -> chr ((i * 37 + 11) % 256)) (L.range 0 (n - 1))).
+line n = s = bytes n; half = n / 2;
+  st = Sha.init |> Sha.update (substr s 0 half) |> Sha.update (substr s half (n - half));
+  "{n} {Sha.sha256 s} {Sha.sha1 s} {Sha.finish st}".
+main = print (strJoin "\n" (L.map line [0, 1, 55, 56, 63, 64, 65, 119, 120, 128, 1000])).

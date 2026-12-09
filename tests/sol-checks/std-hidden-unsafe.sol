@@ -24,7 +24,8 @@ finding root line =
     | _ -> body).
 check root work e modName =
   probe = "{work}/probe-{Str.replace "/" "-" modName}.fpr";
-  _ = H.writeFile probe (unwrap (Utf8.encode "X = use \"std/{modName}\".\n"));
+  # extbase: a program with no profile line is base, and the layer gate keeps ExtBase modules from it
+  _ = H.writeFile probe (unwrap (Utf8.encode "profile extbase.\nX = use \"std/{modName}\".\n"));
   ProcessResult code out err = H.call ["{root}/fpr","compile","--system=posix","--check-only","--prelude={root}/core/prelude.fpr",probe,"/dev/null"] e 300000;
   said = Str.lines (out + err);
   safety = List.filter (fn l -> Str.startsWith "  * " l and (Str.contains " is unsafe " l or Str.contains " is declared unsafe " l)) said;

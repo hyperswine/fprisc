@@ -38,7 +38,7 @@ import Manifest (Manifest (..), readManifest)
 import Struct (expandStructs, sigTable, structTable)
 import Modules (LoadResult (..), ModExport (..), hashAST, loadProgram, solUnits)
 import Precond (PreInts (..), PreNote (..), PreStatus (..), applyPreconds, checkedName, entryNeeded, expandRefined, preInts, refinedCtors, preTable, refinedErrors, refinedTable, refusals, renderNote, validatePre, validatePreUses)
-import Home (underHome)
+import Home (preludeParts, underHome)
 import qualified Layers
 import System.Environment (getArgs, lookupEnv)
 import System.Directory (canonicalizePath)
@@ -154,15 +154,20 @@ compileWithReport opts0 accepted report = do
       opts = opts0 {oBuiltin = profile == "builtin", oSol = oSol opts0 || profile == "sol", oNoInline = not (Options.cgInline codegen)}
   validateProfileMatrix opts0 opts profile system espHost checkOnly stackBudget heapBudget refuse
   -- --prelude=FILE as given; no flag = the prelude beside the binary
-  -- (core/prelude.fpr under Home.fprHome), so `fpr compile x.fpr x.s`
-  -- means the same thing from any directory; --prelude= (empty) = none
+  -- (under Home.fprHome: core/builtin.fpr for the builtin profile,
+  -- core/prelude.fpr for the others), so `fpr compile x.fpr x.s` means the
+  -- same thing from any directory; --prelude= (empty) = none. A file named
+  -- prelude.fpr is the Base prelude and brings the builtin.fpr beside it
+  -- first (Home.preludeParts, docs/2026-12-09-BUILTIN-PRELUDE.md).
   prelude <- case oPrelude opts of
     Just "" -> pure Nothing
     Just f -> pure (Just f)
-    Nothing | oBuiltin opts -> pure Nothing
+    Nothing | oBuiltin opts -> underHome ("core" </> "builtin.fpr")
             | otherwise -> underHome ("core" </> "prelude.fpr")
   let opts' = opts {oPrelude = prelude}
-  (preludeSrc, preludeTops0) <- timed "parse-prelude" (maybe (pure ("", [])) (parseFileSrcEditor report) prelude)
+  preludeFiles <- maybe (pure []) preludeParts prelude
+  preludeParsed <- timed "parse-prelude" (mapM (\f -> (,) f <$> parseFileSrcEditor report f) preludeFiles)
+  let preludeTops0 = mergePreludeParts [tops | (_, (_, tops)) <- preludeParsed]
   -- --foreign=FILE: the primitives the SYSTEM supplies, declared by whoever
   -- implements them.  The compiler used to type every QOS device and system
   -- primitive itself (glRender, blkRead, Pin.*, Sys.caps, Apps.*): a language
@@ -231,19 +236,22 @@ compileWithReport opts0 accepted report = do
       mapM_ putStrLn notes
       -- the std layer gate (Layers.hs): on the resolved graph, before any
       -- pruning, so an unused import is judged like a used one.
-      -- The ceiling is the DECLARED profile's: a program that names none
-      -- (it compiles as base) has no ceiling yet. FPR_LAYER_GATE=report
-      -- prints every finding, the undeclared case included, and goes on;
-      -- =off skips the gate.
+      -- The ceiling is the profile's; a program that names none compiles
+      -- as base and has base's ceiling (the message says which it was).
+      -- FPR_LAYER_GATE=report prints every finding and goes on; =off skips
+      -- the gate.
       gateMode <- fromMaybe "enforce" <$> lookupEnv "FPR_LAYER_GATE"
       unless (gateMode == "off") $ do
-        let declaredCeiling = if isJust declared || isJust (oProfileFlag opts0) || gateMode == "report" then Just profile else Nothing
+        let declaredCeiling = if isJust declared || isJust (oProfileFlag opts0) then Just profile else Nothing
         layered <- Layers.layerReport declaredCeiling importGraph
-        let findings = map Layers.renderFinding (Layers.lrFindings layered)
+        -- an unsafe root (`unsafe program.`, `unsafe base.`) is told to
+        -- write `unsafe extbase.`, which keeps its blanket marker
+        let rootUnsafe = or [True | TSig "$module" _ pres <- rootTopsParsed, Just ("$unsafe", _) <- pres]
+            findings = map (Layers.renderFindingAs (if rootUnsafe then "unsafe" else "profile")) (Layers.lrFindings layered)
         if gateMode == "report"
           then do
             mapM_ (\m -> hPutStrLn stderr ("layer: " ++ m)) findings
-            mapM_ (\p -> hPutStrLn stderr ("layer: " ++ p ++ " is a committed version from the store: its layer is not known")) (Layers.lrPinned layered)
+            mapM_ (\p -> hPutStrLn stderr ("layer: " ++ p ++ " is a committed version from the store, and std/layer-identities.tsv has no row for its hash: its layer is not known")) (Layers.lrPinned layered)
           else unless (null findings) $ do
             mapM_ (\m -> Editor.problem report "layer" m Nothing) findings
             hPutStrLn stderr (List.intercalate "\n" (map ("error: " ++) findings))
@@ -255,13 +263,14 @@ compileWithReport opts0 accepted report = do
       let anchors =
             M.unions
               [ bindAnchors inp rootSrc rootTops0,
-                maybe M.empty (\pp -> bindAnchors pp preludeSrc preludeTops) (oPrelude opts'),
+                -- a later part's name wins, as in mergePreludeParts
+                M.unions (reverse [bindAnchors pp src tops | (pp, (src, tops)) <- preludeParsed]),
                 unitAnchors
               ]
           sources =
             M.unions
               [ if oLib opts then M.empty else M.singleton inp rootSrc,
-                maybe M.empty (`M.singleton` preludeSrc) (oPrelude opts'),
+                M.fromList [(pp, src) | (pp, (src, _)) <- preludeParsed],
                 foreignSources, unitSources
               ]
           anchored = map (anchorMsg sources anchors)

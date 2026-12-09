@@ -1,5 +1,7 @@
 # Sol's hosted protocol over the same structured syntax and reconciliation
 # backend as native Live. Every string below is data, never executable source.
+profile extbase.
+
 JS = use "std/javascript".
 G = use "std/view".
 L = use "std/list".

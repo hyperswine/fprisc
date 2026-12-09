@@ -200,7 +200,28 @@ emitNative ei = do
       timed = phaseTime (Options.diagTimings diagnostic)
       owned uts = either error id (selectCheckedUnit checkedLowering (bindNames uts))
       preludeChecked = owned preludeE'
-      preludeNative = nativeUnit ("prelude." ++ preludeHash) preludeCons preludeChecked
+      -- The builtin profile links the prelude unit into an image with no room
+      -- to spare, so it emits only the prelude definitions the program
+      -- reaches, by the rule imported units follow on Base: source edges,
+      -- then a fixpoint over native references
+      -- (docs/2026-12-09-BUILTIN-PRELUDE.md). Its imported units are emitted
+      -- whole (pruneEligible below), so they are seeds and do not depend on
+      -- this. Every other build keeps the whole prelude unit, shared and
+      -- cached across programs.
+      prunePrelude = preludeEmitted && oBuiltin opts
+      preludeKept = if prunePrelude then keepIn keptPreludeNames preludeE' else preludeE'
+      preludeNative
+        | prunePrelude = keptPreludeNative
+        | otherwise = nativeUnit ("prelude." ++ preludeHash) preludeCons preludeChecked
+      preludeDefs = S.fromList [n | TBind n _ _ _ <- preludeE']
+      preludeRefs core = programReferences (NativeCore.nativeProgram core) `S.intersection` preludeDefs
+      preludeEdges = M.fromListWith S.union [(n, topNames t `S.intersection` preludeDefs) | t@(TBind n _ _ _) <- checkedUnitTops preludeChecked]
+      preludeSeeds = S.unions (preludeRefs rootNative : [preludeRefs (unitNative h unit) | (h, _, unit) <- checkedUnits])
+      (keptPreludeNames, keptPreludeNative) = settlePrelude (reach preludeEdges S.empty (S.toList preludeSeeds))
+      settlePrelude used =
+        let lowered = nativeUnit ("prelude." ++ preludeHash) preludeCons (owned (keepIn used preludeE'))
+            missing = preludeRefs lowered S.\\ used
+         in if S.null missing then (used, lowered) else settlePrelude (reach preludeEdges used (S.toList missing))
       checkedUnits = [(h, uts, owned uts) | (h, uts) <- usedUnits]
       -- Imported units emit only the definitions the program can reach
       -- (docs/2026-11-25-USED-DEFINITIONS.md). Checking, preconditions,
@@ -347,10 +368,24 @@ emitNative ei = do
       unitNames = S.fromList (concat [[fst3 b | b@(TBind {}) <- uts] | (_, uts) <- units'])
       preludeNames = bindNames preludeE'
       rootOwners
-        | oArc opts = M.keysSet definitionArities
+        | oArc opts = arcOwners
         | otherwise = S.filter (\n -> S.member n rootLoweredNames ||
             (S.notMember n unitNames && S.notMember n preludeNames)) (M.keysSet definitionArities)
-      rootNative = compileSelected ("root." ++ rootHash) PreserveCallbacks (selectRoot rootOwners)
+      rootNative
+        | oArc opts = arcNative
+        | otherwise = compileSelected ("root." ++ rootHash) PreserveCallbacks (selectRoot rootOwners)
+      -- Under the raw ABI the root is the whole program (Compile.hs), but of
+      -- the prelude it owns only what the program reaches, by the fixpoint
+      -- the builtin prelude unit uses. A raw image is an allocator or a
+      -- library with an allocation-free ABI: it must not carry the rest, and
+      -- an unreached prelude type (Wire) may have no layout under that ABI
+      -- (docs/2026-12-09-BUILTIN-PRELUDE.md).
+      preludeOnly = preludeNames `S.difference` rootLoweredNames
+      (arcOwners, arcNative) = settleArc (M.keysSet definitionArities `S.difference` preludeOnly)
+      settleArc owners =
+        let native = compileSelected ("root." ++ rootHash) PreserveCallbacks (selectRoot owners)
+            missing = (programReferences (NativeCore.nativeProgram native) `S.intersection` preludeOnly) S.\\ owners
+         in if S.null missing then (owners, native) else settleArc (reach preludeEdges owners (S.toList missing))
       artifactResults =
         Linked.artifact
           Linked.RootArtifact
@@ -359,7 +394,7 @@ emitNative ei = do
           rootNative
           : [ Linked.artifact
                 (Linked.PreludeArtifact preludeHash)
-                (bindNames preludeE' `S.union` preludeCons)
+                (bindNames preludeKept `S.union` preludeCons)
                 preludeElided
                 preludeNative
               | preludeEmitted

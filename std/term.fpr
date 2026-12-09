@@ -1,42 +1,31 @@
-# std/term.fpr -- Term: a terminal application, the same shape as a web one.
+# std/term.fpr -- Term: the terminal's mechanisms (Base).
 #
-#   Term.run { init, update, view, subs }
+#   Term = use "std/term".
+#   (keys, rest) = Term.decode False bytes   # keys from raw input bytes
+#   Term.bold "x"; Term.color 2 "ok"; Term.moveTo row col
+#   Term.paint shown lines 0 rows Nil       # repaint only the changed lines
 #
-#     init    : model
-#     update  : Term.Ev msg -> model -> (model, List (Term.Cmd msg))
-#     view    : (Int, Int) -> model -> List String     the screen, a line each,
-#                                                      for a terminal that size
-#     subs    : model -> List (Term.Sub msg)
+# A KEY is a value the way a click is:
 #
-# It is std/live's loop with a terminal where the browser was: `update` is a pure
-# function of events, effects are data (After, Run, Quit; Every), and the driver
-# owns the device.  A KEY is an event the way a click is:
-#
-#   Term.Key (Term.Char "é")   text, a whole UTF-8 character at a time
-#   Term.Key Term.Enter | Escape | Backspace | Tab | BackTab | Up | Down | Left | Right
-#          | Home | End | PageUp | PageDown | Insert | Delete | (F 5) | (Ctrl "c") | (Alt "x")
-#   Term.Resized cols rows     at the start, and whenever the window changes
-#   Term.Msg msg               what a command or a subscription produced
-#
-# ^C is a key (`Ctrl "c"`): the program decides what it means.  The terminal is
-# put back -- raw mode off, the main screen, the cursor -- however the program
-# ends, including a panic or a signal.
+#   Term.Char "é"   text, a whole UTF-8 character at a time
+#   Term.Enter | Escape | Backspace | Tab | BackTab | Up | Down | Left | Right
+#     | Home | End | PageUp | PageDown | Insert | Delete | (F 5) | (Ctrl "c") | (Alt "x")
 #
 # The decoder is FP-RISC (`decode`, pure: bytes in, keys and the unfinished tail
 # out) and the screen is repainted a LINE at a time, only the lines that changed.
-# The machine gives two things: raw mode and the window's size (machine/unix/os_term.c).
+# The machine gives two things, through std/os: raw mode and the window's size
+# (machine/unix/os_term.c).
+#
+# The application loop that drives these, `run { init, update, view, subs }`,
+# is std/termapp (ExtBase): a framework, like std/live. It lived here until
+# 9 Dec 2026.
 
 OS = use "os".
 S = use "string".
 O = use "option".
-A = use "actor".
 
 Key = Type (Char String | Enter | Escape | Backspace | Tab | BackTab | Up | Down | Left | Right
           | Home | End | PageUp | PageDown | Insert | Delete | F Int | Ctrl String | Alt String).
-
-Ev msg = Type (Key Key | Resized Int Int | Msg msg).
-Cmd msg = Type (After Int msg | Run (Unit -> msg) | Quit).
-Sub msg = Type (Every Int msg).
 
 rev : (xs : List a | measure xs) -> List a -> List a .
 rev xs acc = case xs of Nil -> acc | x :: r -> rev r (x :: acc).
@@ -133,92 +122,7 @@ tildeKey n =
   else if n >= 11 and n <= 15 then F (n - 10) else if n >= 17 and n <= 21 then F (n - 11)
   else if n == 23 then F 11 else if n == 24 then F 12 else Escape.
 
-# ---- the loop ----------------------------------------------------------------------------------
-# state: the model, the screen as last painted, the window, undecoded input
-St = Type (St model screen cols rows pending).
-
-run app = case OS.ttyRaw True of
-    Err why -> _ = Sys.stderr "term: {why}\n"; 1
-  | Ok _ ->
-      me = myself 0;
-      _ = OS.write 1 (strJoin "" (altScreen :: hideCursor :: clear :: Nil));
-      size = OS.ttySize Unit;
-      _ = startSubs me (app.subs app.init) Nil;
-      code = (case size of (cols, rows) -> loop me app (step me app (Resized cols rows) (St app.init Nil cols rows "")) 100);
-      _ = OS.write 1 (strJoin "" (showCursor :: mainScreen :: Nil));
-      _ = OS.ttyRaw False;
-      code.
-
-# one turn: keys, then messages, then a look at the window's size; sleep when
-# nothing happened (0.2 ms backing off to 20 ms; a quiet turn allocates nothing)
-#
-# `app` is spelled out rather than left as a bare variable: these two
-# recursive helpers reach into it (through `step`) for update, subs and
-# view, so a signature that said `a` would promise to accept anything and
-# then project three fields out of it.  The open tail `| r` is what lets a
-# caller's record carry `init` as well.
-loop : Int -> { update : Ev msg -> model -> (model, List (Cmd msg)), subs : model -> List (Sub msg), view : (Int, Int) -> model -> List String | r } -> O.Option St -> Int -> Int .
-loop me app st0 wait0 =
-  _ = Sys.loop (st0, wait0) (fn cur ->
-    (stOpt, wait) = cur;
-    case stOpt of
-        O.None -> (False, cur)
-      | O.Some st -> (if OS.ready 0 then (True, (keys me app st, 200))
-          else (case receiveNow me of
-              Ok m -> next = message me app st m; _ = drop m; (True, (next, 200))
-            | Err _ -> (case st of St model screen cols rows pending ->
-                (case OS.ttySize Unit of (c2, r2) ->
-                    (if c2 != cols or r2 != rows then (True, (step me app (Resized c2 r2) (St model Nil c2 r2 pending), 200))
-                     else if strlen pending > 0 then (True, (flushPending me app st, 200))
-                     else _ = Sys.sleepUs wait; (True, (stOpt, if wait >= 20000 then 20000 else wait * 2))))))));
-  0.
-
-message me app st m = case m of Ok msg -> step me app (Msg msg) st | Err _ -> O.Some st.
-
-# what was read, decoded; a lone ESC waits one quiet turn (flushPending) to be sure
-keys me app st = case st of St model screen cols rows pending ->
-  (case OS.read 0 4096 of
-      Err _ -> O.Some st
-    | Ok bytes -> (if strlen bytes == 0 then O.None
-        else (case decode False (strcat pending bytes) of (ks, rest) -> feed me app ks (St model screen cols rows rest)))).
-
-flushPending me app st = case st of St model screen cols rows pending ->
-  (case decode True pending of (ks, rest) -> feed me app ks (St model screen cols rows "")).
-
-feed : Int -> { update : Ev msg -> model -> (model, List (Cmd msg)), subs : model -> List (Sub msg), view : (Int, Int) -> model -> List String | r } -> (ks : List Key | measure ks) -> St -> O.Option St .
-feed me app ks st = case ks of
-    Nil -> O.Some st
-  | k :: r -> (case step me app (Key k) st of O.None -> O.None | O.Some st2 -> feed me app r st2).
-
-# one update, its effects, and the repaint.  None = Quit.
-step me app ev st = case st of St model screen cols rows pending ->
-  (case app.update ev model of (model2, cmds) ->
-      quit = perform me cmds;
-      _ = startSubs me (app.subs model2) (app.subs model);
-      lines = app.view (cols, rows) model2;
-      _ = paint screen lines 0 rows Nil;
-      (if quit then O.None else O.Some (St model2 lines cols rows pending))).
-
-perform : Int -> (cmds : List (Cmd msg) | measure cmds) -> Bool .
-perform me cmds = case cmds of
-    Nil -> False
-  | c :: r -> (case c of
-        Quit -> _ = perform me r; True
-      | After ms msg -> _ = spawn (fn self -> _ = Sys.sleepUs (ms * 1000); A.sendSure self me (Ok msg)); perform me r
-      | Run work -> _ = spawn (fn self -> A.sendSure self me (Ok (work Unit))); perform me r).
-
-# a ticker per NEW subscription: it sends its message every ms (the loop has no
-# way to stop one yet, so an app's `subs` should be steady, or ignore stale ticks)
-startSubs : Int -> (subs : List (Sub msg) | measure subs) -> List (Sub msg) -> Unit .
-startSubs me subs old = case subs of
-    Nil -> Unit
-  | Every ms msg :: r -> (if member ms msg old then startSubs me r old
-      else _ = spawn (fn self -> ticking me ms msg); startSubs me r old).
-member : Int -> msg -> (subs : List (Sub msg) | measure subs) -> Bool .
-member ms msg subs = case subs of Nil -> False | Every m x :: r -> (if m == ms and x == msg then True else member ms msg r).
-ticking : Int -> Int -> msg -> Unit .
-ticking me ms msg = _ = Sys.loop Unit (fn _ -> _ = Sys.sleepUs (ms * 1000); _ = send me (Ok msg); (True, Unit)); Unit.
-
+# ---- the screen, a line at a time -------------------------------------------------------
 # repaint only the lines that differ from what is on the screen; lines past the
 # view's end are cleared
 paint : List String -> List String -> (row : Int | measure (rows - row)) -> Int -> List String -> Unit .

@@ -1,0 +1,5 @@
+# A store blob whose hash has no row stays unclassified: admitted, and report
+# mode says its layer is not known.
+profile builtin.
+K = use "vendor/k#b3:c0c749ac75a3575a6a92463217429c1d".
+main = 1.

@@ -1,5 +1,7 @@
 # Structured browser capability program. FP-RISC syntax values are authoritative.
 # No foreign source asset or Raw node is read at runtime.
+profile extbase.
+
 JS = use "std/javascript".
 src u = JS.program [
   JS.Do (JS.Call (JS.Function [] (bodyBody1 Unit)) [])

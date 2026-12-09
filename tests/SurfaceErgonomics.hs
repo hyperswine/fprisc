@@ -7,6 +7,8 @@ import Data.List (isInfixOf)
 import qualified Data.Map.Strict as M
 import qualified Data.Set as S
 import FPRISC
+import Frontend.Normalize (mergePreludeParts)
+import Home (preludeParts)
 import Frontend.Linearity (buildLinInfo, lcheck, liLinTys, liSigs)
 import Infer (aotProf, builtinLinShapes, inferTopsInterfaces)
 import Safety (safetyCheck)
@@ -50,8 +52,8 @@ sameAst label a b =
 
 main :: IO ()
 main = do
-  preludeSrc <- readFile "core/prelude.fpr"
-  let preludeTops = parseSrc preludeSrc
+  preludeSrcs <- mapM readFile =<< preludeParts "core/prelude.fpr"
+  let preludeTops = mergePreludeParts (map parseSrc preludeSrcs)
 
   -- 1. Unary minus precedence & backward compatibility
   sameAst "unary minus looser than application (-f x == -(f x))"

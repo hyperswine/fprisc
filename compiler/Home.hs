@@ -1,7 +1,7 @@
 -- Home.hs -- where the toolchain's own files are.
 --
 -- `fpr` is one binary that needs three things on disk beside it: the
--- prelude (core/prelude.fpr), the std modules a program `use`s, and the
+-- prelude (core/builtin.fpr and core/prelude.fpr), the std modules a program `use`s, and the
 -- .fpr store of committed versions.  In a checkout all three sit around
 -- the binary; an installed tree (`qos.py install`, the Homebrew formula)
 -- keeps that layout under libexec and puts a SYMLINK on the PATH.  So
@@ -22,13 +22,27 @@
 -- first, so no package can stand in for a module the toolchain ships.  Every
 -- resolver (Modules, and Build's cache keys) asks here: one that missed the
 -- packages would call a program unchanged after its package changed.
-module Home (fprHome, underHome, inHome, inPackages, beyondImporter, reservedPackage) where
+module Home (fprHome, underHome, inHome, inPackages, beyondImporter, reservedPackage, preludeParts) where
 
 import Control.Exception (SomeException, try)
 import Data.Char (isSpace)
 import System.Directory (canonicalizePath, doesDirectoryExist, doesFileExist)
 import System.Environment (getExecutablePath, lookupEnv)
-import System.FilePath (splitDirectories, takeDirectory, takeExtension, splitSearchPath, (</>))
+import System.FilePath (splitDirectories, takeDirectory, takeExtension, takeFileName, splitSearchPath, (</>))
+
+-- The files a prelude is made of, in load order. The Base prelude
+-- (core/prelude.fpr) comes after the builtin profile's prelude beside it
+-- (core/builtin.fpr), so `--prelude=.../core/prelude.fpr` still names the
+-- whole Base prelude; a file of any other name, or a prelude.fpr with no
+-- builtin.fpr beside it (a toolchain from before the split), is whole.
+-- Frontend.Normalize.mergePreludeParts joins what they parse to.
+preludeParts :: FilePath -> IO [FilePath]
+preludeParts p
+  | takeFileName p == "prelude.fpr" = do
+      let b = takeDirectory p </> "builtin.fpr"
+      has <- doesFileExist b
+      pure (if has then [b, p] else [p])
+  | otherwise = pure [p]
 
 fprHome :: IO FilePath
 fprHome = do
