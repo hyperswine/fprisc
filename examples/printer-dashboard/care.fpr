@@ -121,6 +121,10 @@ apply now printers action printer target revision raw state =
     | O.Some t ->
       changed = if action == "done" then {t | done = now, due = now + t.days * 86400, snooze = 0} else {t | snooze = (if dueAt t > now then dueAt t else now) + 86400};
       Ok (record now printer (if action == "done" then "Maintenance completed" else "Reminder postponed by 1 day") t.title note {state | tasks = L.map (fn old -> if old.id == target then changed else old) state.tasks})
+  else if action == "observe" then
+    # A dated note of what was seen or done, stamped with the time it is recorded. It changes nothing else.
+    if not (plain 2048 note) then Err "Write what you observed first." else
+    Ok (record now printer "Observation" file note state)
   else if action == "issue" then
     category = text "category" p;
     if not (plain 2048 note) or not (L.member category ["Noise / squeaking", "Print artifact", "Adhesion", "Feeding / extrusion", "Other"]) then Err "Choose an issue type and describe what you observed." else

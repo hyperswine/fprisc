@@ -34,16 +34,17 @@ demo = u [G.Background (G.Rgb 255 240 207), G.BorderColour (G.Rgb 239 221 181), 
 overview = [flex, u [G.FlexWrap G.Wrap, G.RowGap (p 16), G.ColumnGap (p 32), G.BorderTop (p 1) line,
   G.PaddingY (p 17), G.MarginBottom (p 28), G.Foreground dim, G.FontSize (p 12)], G.narrow [G.RowGap (p 12), G.ColumnGap (p 20)]].
 health warning = [u [G.MarginLeft G.Auto, G.Foreground (if warning then G.Rgb 173 103 58 else green)], G.narrow [G.MarginLeft (p 0)]].
-cards = [grid 2, u [G.Gap (p 22), G.AlignItems G.AlignStart], G.narrow [G.GridColumns 1]].
-card = [border, u [G.Radius (p 16), G.Background (G.ThemeColour G.Card), G.Padding (p 26),
+# Cards in a row share one height: every card reserves the same lines, and the grid stretches them.
+cards = [grid 2, u [G.Gap (p 22)], G.narrow [G.GridColumns 1]].
+card = [border, u [G.Display G.Flex, G.Direction G.Column, G.MinWidth (p 0), G.Radius (p 16), G.Background (G.ThemeColour G.Card), G.Padding (p 26),
   G.Shadow (p 0) (p 4) (p 16) (p 0) (G.Rgba 34 48 37 3)], G.narrow [G.Padding (p 22)]].
 cardHead = [flex, between, u [G.Gap (p 6)]].
-identity = [flex, u [G.Gap (p 12)]].
+identity = [flex, u [G.Gap (p 12), G.MinWidth (p 0)]].
 mark = [border, grid 1, text 26, u [G.Width (p 46), G.Height (p 46), G.AlignItems G.AlignCenter, G.TextAlign G.TextCenter,
   G.Background (G.Rgb 241 242 236), G.Radius (p 12), G.Foreground (G.Rgb 82 104 91)]].
 jobLine = [flex, between, text 12, u [G.Gap (p 10), G.MarginTop (p 27)]].
 jobState = [u [G.TextCase G.UpperCase, G.LetterSpacing (p 1), G.Foreground green]].
-jobName = [text 14, u [G.MarginTop (p 8), G.MarginBottom (p 19), G.Overflow G.OverflowHidden, G.TextOverflow G.Ellipsis, G.WhiteSpace G.NoWrapSpace]].
+jobName = [text 14, u [G.MarginTop (p 8), G.MarginBottom (p 10), G.MinHeight (p 20), G.Overflow G.OverflowHidden, G.TextOverflow G.Ellipsis, G.WhiteSpace G.NoWrapSpace]].
 progress = [u [G.Display G.Block, G.Width (G.Pct 100), G.Height (p 5), G.Radius (p 10), G.Overflow G.OverflowHidden, G.Background (G.Rgb 233 238 230)]].
 progressFill n = [u [G.Height (G.Pct 100), G.Width (G.Pct (if n < 0 then 0 else if n > 100 then 100 else n)),
   G.Background (G.Rgb 114 155 121), G.Radius (p 10)]].
@@ -53,7 +54,7 @@ metric = [u [G.MinWidth (p 0)]].
 term = [text 11, muted, u [G.MarginBottom (p 8)]].
 value = [text 25, u [G.Numerals G.TabularNumerals, G.FontWeight 500, G.WordWrap G.WrapAnywhere], G.narrow [G.FontSize (p 20)]].
 unit = [text 11, muted, u [G.MarginLeft (p 4)]].
-freshness = [text 11, muted, flex, u [G.Gap (p 5), G.FlexWrap G.Wrap]].
+freshness = [text 11, muted, u [G.Overflow G.OverflowHidden, G.TextOverflow G.Ellipsis, G.WhiteSpace G.NoWrapSpace]].
 pulse = [u [G.Height (p 5), G.Width (p 5), G.Radius (G.Pct 50), G.Background (G.Rgb 162 178 157), G.MarginRight (p 3)]].
 # Every control is a real button: bordered, padded, with a hover and a focus state. `kind` picks
 # the colours ("primary" filled green, "danger" red text, anything else plain); `faded` dims one
@@ -72,12 +73,37 @@ btn kind faded = L.append btnShape
   , G.hover [G.Background (if kind == "primary" then G.Rgb 30 90 67 else if kind == "danger" then G.Rgb 255 240 236 else G.Rgb 241 242 236)]
   , u (if faded then [G.Opacity 50] else Nil) ].
 # A pane is a titled box inside a card: details in one, the camera in another.
-pane = [border, u [G.Radius (p 12), G.Padding (p 16), G.MarginTop (p 14), G.Background (G.Rgb 250 250 246)], G.narrow [G.Padding (p 13)]].
-paneHead = [flex, between, text 10, u [G.LetterSpacing (p 1), G.FontWeight 700, G.Gap (p 10), G.MarginBottom (p 12)]].
+pane = [border, u [G.Radius (p 12), G.Padding (p 16), G.MarginTop (p 14), G.MinWidth (p 0), G.Background (G.Rgb 250 250 246)], G.narrow [G.Padding (p 13)]].
+paneHead = [flex, between, text 10, u [G.LetterSpacing (p 1), G.FontWeight 700, G.Gap (p 10), G.MarginBottom (p 12), G.WhiteSpace G.NoWrapSpace, G.Overflow G.OverflowHidden]].
 paneFoot = [flex, between, u [G.Gap (p 10), G.MarginTop (p 10), G.AlignItems G.AlignCenter]].
 group = [text 10, muted, u [G.LetterSpacing (p 1), G.FontWeight 700, G.TextCase G.UpperCase, G.MarginTop (p 14), G.MarginBottom (p 8), G.PaddingTop (p 12), G.BorderTop (p 1) line]].
 groupFirst = [text 10, muted, u [G.LetterSpacing (p 1), G.FontWeight 700, G.TextCase G.UpperCase, G.MarginBottom (p 8)]].
-statusLine = [text 12, muted, u [G.MarginTop (p 10)]].
+# One reserved line: whatever it says is cut with an ellipsis, never wrapped.
+oneLine = u [G.Overflow G.OverflowHidden, G.TextOverflow G.Ellipsis, G.WhiteSpace G.NoWrapSpace, G.MinWidth (p 0)].
+statusLine = [text 12, muted, oneLine, u [G.MarginTop (p 10), G.MinHeight (p 18)]].
+# The card's one-line alert summary; pressing it opens the notifications popup.
+alertLine tone = [text 12, oneLine, u [G.Display G.Block, G.Width (G.Pct 100), G.TextAlign G.TextStart, G.FontFamily G.SystemFont, G.Cursor G.PointerCursor,
+    G.PaddingY (p 9), G.PaddingX (p 12), G.MarginBottom (p 12), G.Radius (p 8), G.BorderWidth (p 0),
+    G.Background (if tone == "error" then G.Rgb 255 234 230 else if tone == "warning" then G.Rgb 255 243 220 else G.Rgb 245 246 240),
+    G.Foreground (if tone == "error" or tone == "warning" then G.Rgb 76 48 39 else G.Rgb 122 133 127)],
+  G.focus [G.OutlineWidth (p 3), G.OutlineColour (G.Rgb 212 157 105), G.OutlineOffset (p 2)]].
+# The bell in the card head, with a count when something wants attention.
+bell active = [text 12, u [G.FontFamily G.SystemFont, G.Cursor G.PointerCursor, G.FontWeight 700, G.PaddingY (p 6), G.PaddingX (p 9), G.Radius (p 6), G.WhiteSpace G.NoWrapSpace,
+    G.BorderWidth (p 1), G.BorderStyle G.SolidBorder,
+    G.BorderColour (if active then G.Rgb 236 218 191 else G.Rgb 208 213 203),
+    G.Background (if active then G.Rgb 255 245 232 else G.ThemeColour G.Card),
+    G.Foreground (if active then G.Rgb 150 97 49 else G.Rgb 122 133 127)],
+  G.focus [G.OutlineWidth (p 3), G.OutlineColour (G.Rgb 212 157 105), G.OutlineOffset (p 2)]].
+headRight = [flex, u [G.Gap (p 8), G.AlignItems G.AlignStart, G.FlexShrink 0]].
+# A popup: a dimmed page with one scrolling box in the middle.
+backdrop = [u [G.Position G.Fixed, G.Top (p 0), G.Left (p 0), G.Right (p 0), G.Bottom (p 0), G.ZIndex 50, G.Padding (p 18),
+  G.Background (G.RgbaPercent 24 32 28 45), G.AlignItems G.AlignCenter, G.JustifyContent G.JustifyCenter]].
+shown yes = u [G.Display (if yes then G.Flex else G.Hidden)].
+dialog = [border, u [G.Width (G.Pct 100), G.MaxWidth (p 620), G.MaxHeight (G.Vh 86), G.OverflowY G.OverflowAuto, G.BoxSizing G.BorderBox,
+  G.Radius (p 16), G.Padding (p 22), G.Background (G.ThemeColour G.Card), G.Shadow (p 0) (p 12) (p 40) (p 0) (G.Rgba 20 30 24 60)]].
+dialogHead = [flex, between, u [G.Gap (p 12), G.AlignItems G.AlignCenter, G.MarginBottom (p 14)]].
+dialogTitle = [text 16, u [G.FontWeight 700]].
+srOnly = [u [G.Display G.Hidden]].
 camera selected available = [border, u [G.Radius (p 30), G.Background G.Transparent, G.Foreground dim, G.PaddingY (p 7), G.PaddingX (p 12)],
   u (if selected then [G.Background (G.Rgb 237 245 237), G.BorderColour (G.Rgb 204 220 204), G.Foreground green] else Nil),
   u (if available then Nil else [G.Opacity 45, G.Cursor G.ForbiddenCursor])].

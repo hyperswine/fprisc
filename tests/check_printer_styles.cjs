@@ -93,7 +93,16 @@ const tmp=fs.mkdtempSync(path.join(os.tmpdir(),'fpr-printer-styles-'));
    assert.equal(await page.locator('[data-camera-id]').evaluate(e=>getComputedStyle(e).backgroundColor),'rgb(0, 0, 0)');
    assert(await page.locator('[role="switch"]').evaluate(e=>{const pane=e.closest('section').getBoundingClientRect(),b=e.getBoundingClientRect(),host=e.closest('section').querySelector('[data-camera-id]').getBoundingClientRect();
      return b.top>=host.bottom && pane.right-b.right<40 && b.left>pane.left+pane.width/2;}),'WATCH sits below the picture at the right of the camera pane');
-   assert.equal(await page.locator('section[aria-label^="Details for"]').evaluate(e=>e.contains(document.querySelector('[data-camera-id]'))),false,'camera and details are separate panes');
+   // Details, notifications and the cancel question are popups; the card keeps one cut-off line for each kind of text.
+   assert.equal(await page.locator('[role="dialog"][aria-label^="Details for"]').evaluate(e=>[getComputedStyle(e).position,e.contains(document.querySelector('[data-camera-id]'))].join()),'fixed,false');
+   assert.equal(await page.locator('[role="dialog"][aria-label^="Notifications for"]').evaluate(e=>getComputedStyle(e).display),'none');
+   assert.equal(await page.locator('[role="dialog"][aria-label="Confirm cancelling the print"]').evaluate(e=>getComputedStyle(e).display),'none');
+   const summary=page.locator('[data-alert-summary]');
+   assert.match(await summary.innerText(),/^Print paused.*Filament runout reported · \+1 more$/);
+   assert.deepEqual(await summary.evaluate(e=>{const c=getComputedStyle(e);return [c.whiteSpace,c.textOverflow,c.overflowX];}),['nowrap','ellipsis','hidden']);
+   assert.match(await page.locator('button[aria-label^="Notifications for"]').innerText(),/3$/,'bell counts the pause and both alerts');
+   for(const sel of ['article > p[title]','article > p[role="status"]'])
+     assert(await page.locator(sel).first().evaluate(e=>e.getBoundingClientRect().height<=22),'reserved lines stay one line');
    assert.equal(await page.locator('[aria-label="Printer alerts"]').count(),1);
    assert.equal(await page.locator('[aria-label="Printer alerts"] li').count(),2);
    assert.match(await page.locator('[aria-label="Printer alerts"]').innerText(),/Filament runout reported/);
@@ -217,9 +226,17 @@ const tmp=fs.mkdtempSync(path.join(os.tmpdir(),'fpr-printer-styles-'));
    assert(Math.abs(ratio-.64)<.003,'dynamic progress utility travels with Live morph');
    assert.equal(await live.locator('[role="switch"]').innerText(),'UNWATCH');
    // Details and camera are independent panes: opening and closing details leaves the stream alone.
+   const cardHeight=await live.locator('article').evaluate(e=>e.getBoundingClientRect().height);
    await live.getByRole('button',{name:'Details',exact:true}).click();
-   await live.getByRole('button',{name:'Hide details'}).click();
-   await live.getByRole('button',{name:'Details',exact:true}).waitFor();
+   await live.getByRole('dialog',{name:/Details for/}).waitFor();
+   assert.equal(await live.locator('article').evaluate(e=>e.getBoundingClientRect().height),cardHeight,'a popup leaves the card height alone');
+   await live.getByRole('button',{name:/Close Details/}).click();
+   await live.getByRole('dialog',{name:/Details for/}).waitFor({state:'hidden'});
+   await live.getByRole('button',{name:/Notifications for/}).click();
+   await live.getByRole('dialog',{name:/Notifications for/}).waitFor();
+   await live.getByRole('button',{name:/Close Notifications/}).click();
+   await live.getByRole('dialog',{name:/Notifications for/}).waitFor({state:'hidden'});
+   assert.equal(await live.locator('article').evaluate(e=>e.getBoundingClientRect().height),cardHeight);
    assert.equal(await live.locator('[data-camera-id] img').evaluate(e=>e===window.originalImage&&e.hasAttribute('src')),true,'details toggle keeps the stream');
    assert.equal(pulls,1);
    await live.locator('[role="switch"]').click();
