@@ -26,7 +26,7 @@ eyebrow = [text 11, u [G.LetterSpacing (p 2), G.Foreground green, G.FontWeight 7
 title = [text 48, u [G.LetterSpacing (p (0 - 2)), G.FontWeight 600, G.MarginBottom (p 10)], G.narrow [G.FontSize (p 38)]].
 heading = [text 20, u [G.MarginBottom (p 6)]].
 subtitle = [muted, text 15].
-pills = [flex, u [G.Gap (p 8), G.MarginTop (p 8)], G.narrow [G.MarginTop (p 0)]].
+pills = [flex, u [G.Gap (p 8), G.MarginTop (p 8), G.FlexWrap G.Wrap], G.narrow [G.MarginTop (p 0)]].
 badge = [border, text 10, u [G.FontWeight 700, G.LetterSpacing (p 1), G.PaddingY (p 8), G.PaddingX (p 10), G.Radius (p 6), G.WhiteSpace G.NoWrapSpace]].
 online = u [G.Foreground green, G.Background (G.Rgb 238 246 239), G.BorderColour (G.Rgb 217 232 220)].
 offline = u [G.Background (G.Rgb 248 238 227), G.Foreground (G.Rgb 153 102 56)].
@@ -55,22 +55,41 @@ value = [text 25, u [G.Numerals G.TabularNumerals, G.FontWeight 500, G.WordWrap 
 unit = [text 11, muted, u [G.MarginLeft (p 4)]].
 freshness = [text 11, muted, flex, u [G.Gap (p 5), G.FlexWrap G.Wrap]].
 pulse = [u [G.Height (p 5), G.Width (p 5), G.Radius (G.Pct 50), G.Background (G.Rgb 162 178 157), G.MarginRight (p 3)]].
-actions = [flex, between, divider, u [G.Gap (p 12)]].
+# Every control is a real button: bordered, padded, with a hover and a focus state. `kind` picks
+# the colours ("primary" filled green, "danger" red text, anything else plain); `faded` dims one
+# that would do nothing right now.
+actions = [flex, divider, u [G.Gap (p 8), G.FlexWrap G.Wrap]].
 button = [text 12, u [G.FontFamily G.SystemFont, G.Cursor G.PointerCursor],
   G.focus [G.OutlineWidth (p 3), G.OutlineColour (G.Rgb 212 157 105), G.OutlineOffset (p 4)]].
 quiet = [u [G.Background G.Transparent, G.BorderWidth (p 0), G.Foreground ink, G.PaddingY (p 6), G.PaddingX (p 0)]].
+btnShape = [text 12, u [G.FontFamily G.SystemFont, G.Cursor G.PointerCursor, G.FontWeight 600, G.PaddingY (p 8), G.PaddingX (p 14), G.Radius (p 8),
+    G.BorderWidth (p 1), G.BorderStyle G.SolidBorder, G.WhiteSpace G.NoWrapSpace, G.TransitionAll 120],
+  G.focus [G.OutlineWidth (p 3), G.OutlineColour (G.Rgb 212 157 105), G.OutlineOffset (p 2)]].
+btn kind faded = L.append btnShape
+  [ (if kind == "primary" then u [G.Background green, G.Foreground (G.Rgb 255 255 255), G.BorderColour green]
+     else if kind == "danger" then u [G.Background (G.ThemeColour G.Card), G.Foreground (G.Rgb 165 62 46), G.BorderColour (G.Rgb 233 203 194)]
+     else u [G.Background (G.ThemeColour G.Card), G.Foreground ink, G.BorderColour (G.Rgb 208 213 203)])
+  , G.hover [G.Background (if kind == "primary" then G.Rgb 30 90 67 else if kind == "danger" then G.Rgb 255 240 236 else G.Rgb 241 242 236)]
+  , u (if faded then [G.Opacity 50] else Nil) ].
+# A pane is a titled box inside a card: details in one, the camera in another.
+pane = [border, u [G.Radius (p 12), G.Padding (p 16), G.MarginTop (p 14), G.Background (G.Rgb 250 250 246)], G.narrow [G.Padding (p 13)]].
+paneHead = [flex, between, text 10, u [G.LetterSpacing (p 1), G.FontWeight 700, G.Gap (p 10), G.MarginBottom (p 12)]].
+paneFoot = [flex, between, u [G.Gap (p 10), G.MarginTop (p 10), G.AlignItems G.AlignCenter]].
+group = [text 10, muted, u [G.LetterSpacing (p 1), G.FontWeight 700, G.TextCase G.UpperCase, G.MarginTop (p 14), G.MarginBottom (p 8), G.PaddingTop (p 12), G.BorderTop (p 1) line]].
+groupFirst = [text 10, muted, u [G.LetterSpacing (p 1), G.FontWeight 700, G.TextCase G.UpperCase, G.MarginBottom (p 8)]].
+statusLine = [text 12, muted, u [G.MarginTop (p 10)]].
 camera selected available = [border, u [G.Radius (p 30), G.Background G.Transparent, G.Foreground dim, G.PaddingY (p 7), G.PaddingX (p 12)],
   u (if selected then [G.Background (G.Rgb 237 245 237), G.BorderColour (G.Rgb 204 220 204), G.Foreground green] else Nil),
   u (if available then Nil else [G.Opacity 45, G.Cursor G.ForbiddenCursor])].
 cameraDot selected = [u [G.Display G.InlineBlock, G.Width (p 7), G.Height (p 7), G.Radius (G.Pct 50), G.MarginRight (p 7),
   G.Background (if selected then green else G.Rgb 198 206 195)]].
 details = [u [G.PaddingTop (p 24)]].
-detailGrid = [grid 2, u [G.Gap (p 18)]].
+detailGrid = [grid 3, u [G.RowGap (p 12), G.ColumnGap (p 16)], G.narrow [G.GridColumns 2]].
 rowTerm = L.append term [u [G.MarginBottom (p 5)]].
 rowValue = [text 12, u [G.WordWrap G.WrapAnywhere, G.LineHeight 140]].
 notice = [text 12, u [G.Foreground (G.Rgb 148 114 78)]].
 cameraHeading = [flex, between, text 10, u [G.LetterSpacing (p 1), G.MarginBottom (p 13)]].
-cameraHost = [u [G.Display G.Block, G.Width (G.Pct 100), G.AspectRatio 16 9, G.ObjectFit G.Contain, G.Radius (p 8), G.Background (G.Rgb 32 45 39)]].
+cameraHost = [u [G.Display G.Block, G.Width (G.Pct 100), G.AspectRatio 16 9, G.ObjectFit G.Contain, G.Radius (p 8), G.Overflow G.OverflowHidden, G.Background (G.Rgb 0 0 0)]].
 footnote = [muted, text 11].
 banner = [border, u [G.Padding (p 14), G.BorderColour (G.Rgb 236 218 191), G.Radius (p 8), G.Foreground (G.Rgb 150 97 49), G.Background (G.Rgb 255 245 232)]].
 empty = [muted, u [G.Padding (p 60), G.TextAlign G.TextCenter]].

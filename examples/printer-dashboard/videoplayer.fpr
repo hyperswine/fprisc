@@ -209,6 +209,9 @@ sync = JS.Define "sync" Nil
            [JS.If (f (n "state") "text") [JS.Do (call (n "label") [n "host", f (n "state") "text"])] Nil]]
         [JS.If (either (f (n "state") "active") (f (n "state") "retry"))
            [JS.Do (call (n "stopPlayer") [n "state"]), set (f (n "state") "serial") (add (f (n "state") "serial") (num 1))] Nil,
+         # Switched off (not merely paused): assigning a canvas its own width clears it, so the
+         # last picture goes and the pane is black again.
+         JS.If (ne (attr (n "host") "data-camera-on") (t "true")) [set (f (f (n "state") "canvas") "width") (f (f (n "state") "canvas") "width")] Nil,
          set (f (n "state") "delay") (num 1000), set (st "live") (JS.Boolean False), set (st "base") JS.Null, set (st "attempt") (num 0),
          JS.Do (call (n "say") [n "host", n "state", JS.Choose (eq (attr (n "host") "data-camera-on") (t "true"))
            (t "Camera paused while this tab is hidden or disconnected") (t "Camera is off")])]]].

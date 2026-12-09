@@ -10,18 +10,23 @@ Clock = use "std/clock".
 # collector takes the request with TakeStop and reports what it did with
 # Outcome. A request not taken within `stopWindowMs` is dropped, so a stop can
 # never reach a job that started after it was asked for.
+# Check asks for a picture check of the named printer's bed (printcheck.fpr);
+# the checker takes it with TakeCheck and reports the answer with Checked. A
+# request not taken within `stopWindowMs` is dropped.
 # Filament carries the text of the filament-mass ledger for one printer
 # (filamentledger.fpr); it is shown as given and never read back.
-Command = Type (Telemetry String J.Value | Camera String J.Value | Snapshot | Stop String | TakeStop String | Outcome String String | Filament String String).
+Command = Type (Telemetry String J.Value | Camera String J.Value | Snapshot | Stop String | TakeStop String | Outcome String String | Filament String String
+  | Check String | TakeCheck String | Checked String String).
 stopWindowMs = 10000.
 Reply = Type (Saved | Value J.Value).
 merge a b = case (a, b) of (J.Object x, J.Object y) -> J.Object (M.fold (fn acc key value -> M.insert key value acc) x y) | _ -> a.
-initial rows demo auth = {rows = L.map (fn row -> {id = row.id, metadata = row.metadata, telemetry = J.object Nil, camera = J.object Nil, seen = 0, stopAt = 0, control = "", controlAt = 0, filament = "Not tracked"}) rows, demo = demo, auth = auth}.
+initial rows demo auth = {rows = L.map (fn row -> {id = row.id, metadata = row.metadata, telemetry = J.object Nil, camera = J.object Nil, seen = 0, stopAt = 0, control = "", controlAt = 0, filament = "Not tracked", checkAt = 0, check = "", checkedAt = 0}) rows, demo = demo, auth = auth}.
 snapshot state = J.object [("schema", J.Integer 1), ("generated_at", J.Integer (Clock.now Unit)), ("demo", J.Boolean state.demo), ("auth", state.auth),
   ("printers", J.Sequence (L.map (fn row ->
     now = Sys.timeUs Unit / 1000;
     telemetry = if now - row.seen > 2000 and not state.demo then merge row.telemetry (J.object [("connection", J.Text "OFFLINE"), ("note", J.Text "Native telemetry unavailable. Last values retained.")]) else row.telemetry;
-    merge (merge (merge row.metadata telemetry) row.camera) (J.object [("control_note", J.Text row.control), ("control_at", J.Integer row.controlAt), ("filament_left", J.Text row.filament)])) state.rows))].
+    merge (merge (merge row.metadata telemetry) row.camera) (J.object [("control_note", J.Text row.control), ("control_at", J.Integer row.controlAt), ("filament_left", J.Text row.filament),
+      ("check_note", J.Text row.check), ("check_at", J.Integer row.checkedAt), ("check_busy", J.Boolean (row.checkAt > 0))])) state.rows))].
 step me state =
   message = receive me;
   (from, id, borrowed) = message;
@@ -34,14 +39,21 @@ step me state =
     | TakeStop who -> {state | rows = L.map (fn row -> if row.id == who then {row | stopAt = 0} else row) state.rows}
     | Outcome who text -> {state | rows = L.map (fn row -> if row.id == who then {row | control = S.left 160 text, controlAt = Clock.now Unit} else row) state.rows}
     | Filament who text -> {state | rows = L.map (fn row -> if row.id == who then {row | filament = S.left 400 text} else row) state.rows}
+    | Check who -> {state | rows = L.map (fn row -> if row.id == who and row.checkAt == 0 then {row | checkAt = Sys.timeUs Unit / 1000, check = "Checking the camera picture…", checkedAt = Clock.now Unit} else row) state.rows}
+    | TakeCheck who -> {state | rows = L.map (fn row -> if row.id == who and row.checkAt > 0 and Sys.timeUs Unit / 1000 - row.checkAt > stopWindowMs then {row | checkAt = 0, check = "The check was not started in time; press again.", checkedAt = Clock.now Unit} else row) state.rows}
+    | Checked who text -> {state | rows = L.map (fn row -> if row.id == who then {row | checkAt = 0, check = S.left 200 text, checkedAt = Clock.now Unit} else row) state.rows}
     | _ -> state;
   wanted = case command of
       TakeStop who -> L.any (fn row -> row.id == who and row.stopAt > 0 and Sys.timeUs Unit / 1000 - row.stopAt <= stopWindowMs) state.rows
+    | TakeCheck who -> L.any (fn row -> row.id == who and row.checkAt > 0 and Sys.timeUs Unit / 1000 - row.checkAt <= stopWindowMs) state.rows
     | _ -> False;
-  _ = A.reply (from, id) (case command of Snapshot -> Value (snapshot next) | TakeStop _ -> Value (J.Boolean wanted) | _ -> Saved);
+  _ = A.reply (from, id) (case command of Snapshot -> Value (snapshot next) | TakeStop _ -> Value (J.Boolean wanted) | TakeCheck _ -> Value (J.Boolean wanted) | _ -> Saved);
   (True, next).
 start rows demo auth = A.spawnWith (A.Static 64) (fn me -> _ = Sys.loop (initial rows demo auth) (step me); Unit).
 get service = case A.callWithin 1000 (myself 0) service Snapshot of Ok (Value value) -> value | _ -> J.object Nil.
 put service command = _ = A.callWithin 500 (myself 0) service command; Unit.
 # True when a cancel was asked for this printer in the last `stopWindowMs`; taking it clears it.
 takeStop service who = case A.callWithin 500 (myself 0) service (TakeStop who) of Ok (Value (J.Boolean yes)) -> yes | _ -> False.
+# True when a picture check is waiting for this printer. The request stays marked busy until
+# the checker reports with Checked, so a second press while one runs changes nothing.
+takeCheck service who = case A.callWithin 500 (myself 0) service (TakeCheck who) of Ok (Value (J.Boolean yes)) -> yes | _ -> False.

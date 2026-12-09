@@ -24,7 +24,7 @@ Txt = G.Txt.
 Dyn = G.Dyn.
 Att = G.Att.
 Msg = Type (Tick | Expand String | Camera String | CarePanel String | CareEdit String String | CareChange String String String Int String
-  | CancelAsk String | CancelConfirm String | CancelDismiss).
+  | CancelAsk String | CancelConfirm String | CancelDismiss | Detect String).
 codec = @Msg.
 # `cancelling` is the printer this tab has asked to cancel and not yet confirmed.
 Sess = Record {sid : Int, expanded : List String, cameras : List String, carePrinter : String, careEditing : String, careNotice : String, cancelling : String}.
@@ -91,7 +91,7 @@ updateWith refresh ev m = case ev of
   | Live.Msg sid (Camera id) ->
       s = getSess sid m;
       allowed = List.any (fn p -> text "id" p == id and boolean "camera_available" p) m.printers;
-      (if allowed then (putSess m { s | cameras = toggle id s.cameras, expanded = (if List.member id s.expanded then s.expanded else id :: s.expanded) }, Nil) else (m, Nil))
+      (if allowed then (putSess m { s | cameras = toggle id s.cameras }, Nil) else (m, Nil))
   | Live.Msg sid (CarePanel id) ->
       s = getSess sid m;
       (if List.any (fn p -> text "id" p == id) m.printers then (putSess m {s | carePrinter = id, careEditing = "", careNotice = ""}, Nil) else (m, Nil))
@@ -112,6 +112,7 @@ updateWith refresh ev m = case ev of
   | Live.Msg sid CancelDismiss ->
       s = getSess sid m;
       (putSess m { s | cancelling = "" }, Nil)
+  | Live.Msg sid (Detect id) -> (m, Nil)
   | Live.Left sid -> ({ m | sessions = List.filter (fn s -> s.sid != sid) m.sessions }, Nil)
   | _ -> (m, Nil).
 subs ms m = [Live.Every ms Tick].
@@ -124,6 +125,9 @@ pill attrs s = El "span" attrs [Txt s].
 metric title value suffix = El "div" UI.metric [El "dt" UI.term [Txt title], El "dd" UI.value [Dyn value, El "small" UI.unit [Txt suffix]]].
 row title value = El "div" Nil [El "dt" UI.rowTerm [Txt title], El "dd" UI.rowValue [Dyn value]].
 button label msg attrs = El "button" (G.send codec msg :: Att "type" "button" :: List.append UI.button attrs) [Txt label].
+# A real button of one kind ("primary", "danger" or plain); `faded` dims it.
+press kind faded label msg attrs = El "button" (G.send codec msg :: Att "type" "button" :: List.append (UI.btn kind faded) attrs) [Txt label].
+group first title rows = El "div" Nil [El "h4" (if first then UI.groupFirst else UI.group) [Txt title], El "dl" UI.detailGrid rows].
 printerAlert a = El "li" (List.append UI.printerAlert (UI.alertTone (text "severity" a)))
   [El "strong" Nil [Dyn (text "title" a)],
    El "p" UI.footnote [Dyn "{text "source" a} · {text "severity" a} · {text "code" a}"],
@@ -144,25 +148,56 @@ printerAlerts v p =
        [Dyn (if uncertain then "Fault state may be out of date." else if not (boolean "print_error_reported" p) and not (boolean "hms_reported" p) then "Waiting for printer fault data." else "No active faults reported.")],
      El "p" UI.footnote [Dyn (if boolean "hms_reported" p then "" else "HMS data not yet reported. "), Txt "A spool tangle may not be detected. Use Care & print log for observed issues."]].
 # Cancelling takes two presses in the same tab: ask, then confirm. The second
-# step names the printer and the job, because it cannot be undone.
+# step names the printer and the job, because it cannot be undone. The asking
+# button sits in the card's button row; this is what follows it.
 cancelControl v p =
   id = text "id" p;
   asking = v.session.cancelling == id;
   can = not v.demo and jobActive p;
   noted = text "control_note" p != "" and v.now - integer "control_at" p < 120;
-  El "div" [UI.u [G.MarginTop (G.Px 10)]]
-    [ El "div" (UI.hidden (not can or asking) :: Nil) [button "Cancel print…" (CancelAsk id) UI.quiet]
-    , El "div" (Att "role" "alertdialog" :: Att "aria-label" "Confirm cancelling the print" :: UI.hidden (not can or not asking) :: UI.notice)
+  El "div" Nil
+    [ El "div" (Att "role" "alertdialog" :: Att "aria-label" "Confirm cancelling the print" :: UI.hidden (not can or not asking) :: List.append UI.pane UI.notice)
         [ El "p" Nil [Txt "Stop “", Dyn (text "job" p), Txt "” on ", Dyn (text "name" p), Txt "? The print cannot be resumed afterwards."]
-        , El "div" actionsCare [button "Yes, stop the print" (CancelConfirm id) Nil, button "Keep printing" CancelDismiss UI.quiet]]
-    , El "p" (Att "role" "status" :: UI.hidden (not noted) :: UI.footnote) [Dyn (text "control_note" p), Txt " · ", Dyn (age v.now (integer "control_at" p))]].
+        , El "div" [UI.flex, UI.u [G.Gap (G.Px 8), G.MarginTop (G.Px 12), G.FlexWrap G.Wrap]] [press "danger" False "Yes, stop the print" (CancelConfirm id) Nil, press "" False "Keep printing" CancelDismiss Nil]]
+    , El "p" (Att "role" "status" :: UI.hidden (not noted) :: UI.statusLine) [Txt "Cancel: ", Dyn (text "control_note" p), Txt " · ", Dyn (age v.now (integer "control_at" p))]].
+# The answer of the last picture check ("DETECT SPAGHETTI"), shown to every viewer.
+detectNote v p = El "p" (Att "role" "status" :: UI.hidden (text "check_note" p == "") :: UI.statusLine)
+  [Txt "Spaghetti check: ", Dyn (text "check_note" p), Txt " · ", Dyn (age v.now (integer "check_at" p))].
+detailsPane v p expanded =
+  id = text "id" p;
+  El "section" (Att "id" "details-{id}" :: Att "aria-label" "Details for {text "name" p}" :: UI.hidden (not expanded) :: UI.pane)
+    [ El "div" UI.paneHead [El "span" Nil [Txt "DETAILS"], El "span" [UI.muted] [Dyn (text "model" p)]]
+    , group True "Temperatures and fans" [row "Nozzle target" (reading 0 "nozzle_target" p + " °C"), row "Bed target" (reading 0 "bed_target" p + " °C"), row "Fans" (text "fans" p)]
+    , group False "Filament" [row "Loaded" (text "filament" p), row "Active spool" (text "filament_source" p), row "Filament left" (text "filament_left" p)]
+    , group False "Printer reports" [row "Print error" (text "error" p), row "Reports received" (number "reports" p), row "Last report (UTC)" (text "last_report_iso" p)]
+    , group False "Camera" [row "Stream" (text "camera_state" p), row "Frame rate" (reading 1 "camera_hz" p + " Hz"), row "Last frame" (age v.now (integer "camera_last_frame" p))]
+    , El "p" UI.footnote [Txt "Last camera problem on the server: ", Dyn (if text "camera_problem" p == "" then "none since the service started" else "{text "camera_problem" p} · {age v.now (integer "camera_problem_at" p)} · {number "camera_faults" p} source failures")]
+    , El "p" UI.notice [Dyn (text "note" p)]].
+# The camera has its own pane, black until WATCH is pressed; UNWATCH, in the same
+# bottom-right corner, stops the stream and the pane goes back to black.
+cameraPane v p camera =
+  id = text "id" p;
+  mode = text "camera_mode" p;
+  El "section" (Att "aria-label" "Camera for {text "name" p}" :: UI.hidden (not (boolean "camera_available" p)) :: UI.pane)
+    [ El "div" UI.paneHead [El "span" Nil [Txt "CAMERA"], El "span" [UI.muted] [Dyn (if mode == "snapshot" then "Snapshot about every 10 seconds" else if mode == "h264" then "Live H.264 video" else "Live, native camera cadence")]]
+    , El "div" (List.append UI.cameraHost [Att (if mode == "h264" then "data-video-id" else "data-camera-id") id, Att "data-camera-mode" mode, Att "data-camera-on" (if camera then "true" else "false"), Att "aria-label" "Camera view from {text "name" p}"]) Nil
+    , El "div" UI.paneFoot
+        [ El "p" (Att "data-camera-status" id :: UI.footnote) [Txt "Camera is off"]
+        , El "button" (List.append (UI.btn (if camera then "" else "primary") False)
+            [G.send codec (Camera id), Att "type" "button", Att "role" "switch", Att "aria-checked" (if camera then "true" else "false"), Att "aria-label" (if camera then "Stop watching {text "name" p}" else "Watch {text "name" p}")])
+            [Txt (if camera then "UNWATCH" else "WATCH")]]
+    , El "p" (UI.hidden (not camera) :: UI.footnote) [Txt "The stream pauses while this tab is hidden. Telemetry is the source of truth."]].
 card v p =
   id = text "id" p;
   expanded = List.member id v.session.expanded;
   camera = List.member id v.session.cameras;
-  available = boolean "camera_available" p;
   connection = link p v;
   progress = integer "progress" p;
+  can = not v.demo and jobActive p;
+  asking = v.session.cancelling == id;
+  busy = boolean "check_busy" p;
+  due = List.length (List.filter (fn t -> t.printer == id and Care.isDue v.now t) v.care.tasks);
+  open = List.length (List.filter (fn i -> i.printer == id and not i.resolved) v.care.issues);
   G.key id (El "article" UI.card
     [ El "div" UI.cardHead
         [ El "div" UI.identity [El "span" (Att "aria-hidden" "true" :: UI.mark) [Txt "▤"], El "div" Nil
@@ -176,26 +211,16 @@ card v p =
     , El "div" UI.progressLabel [Dyn "{progress}%", El "span" [UI.muted] [Dyn (text "layers" p)]]
     , El "dl" UI.metrics [metric "Nozzle" (reading 0 "nozzle" p) "°C", metric "Bed" (reading 0 "bed" p) "°C", metric "Reports" (reading 1 "report_hz" p) "Hz"]
     , El "div" UI.freshness [El "span" UI.pulse Nil, Txt "Last report ", Dyn (age v.now (integer "last_report" p)), Txt " · ", Dyn (text "wifi" p)]
-    , El "div" UI.actions
-        [button (if expanded then "Hide details ↑" else "View details ↓") (Expand id)
-            (Att "aria-expanded" (if expanded then "true" else "false") :: Att "aria-controls" "details-{id}" :: UI.quiet)
-        , El "button" (List.append UI.button (List.append (UI.camera camera available)
-            [G.send codec (Camera id), Att "type" "button", Att "role" "switch", Att "aria-checked" (if camera then "true" else "false"), Att "aria-disabled" (if available then "false" else "true")]))
-            [El "span" (Att "aria-hidden" "true" :: UI.cameraDot camera) Nil, Txt (if camera then "Camera on" else "Camera off")]]
+    , El "div" (Att "role" "group" :: Att "aria-label" "Actions for {text "name" p}" :: UI.actions)
+        [ press "" False (if expanded then "Hide details" else "Details") (Expand id) [Att "aria-expanded" (if expanded then "true" else "false"), Att "aria-controls" "details-{id}"]
+        , El "span" (UI.hidden v.demo :: Nil) [press "" busy (if busy then "Checking…" else "Detect spaghetti") (Detect id) [Att "aria-disabled" (if busy then "true" else "false")]]
+        , press "" False "Care & print log" (CarePanel id) Nil
+        , El "span" (UI.hidden (not can or asking) :: Nil) [press "danger" False "Cancel print…" (CancelAsk id) Nil] ]
+    , El "p" UI.statusLine [Dyn "Care: {due} due · {open} open issues"]
+    , detectNote v p
     , cancelControl v p
-    , El "div" actionsCare [button "Care & print log" (CarePanel id) UI.quiet,
-        El "span" [UI.muted, UI.text 11] [Dyn "{List.length (List.filter (fn t -> t.printer == id and Care.isDue v.now t) v.care.tasks)} due · {List.length (List.filter (fn i -> i.printer == id and not i.resolved) v.care.issues)} open issues"]]
-    , El "section" (Att "id" "details-{id}" :: UI.hidden (not expanded) :: UI.details)
-        [El "dl" UI.detailGrid
-          [row "Nozzle target" (reading 0 "nozzle_target" p + " °C"), row "Bed target" (reading 0 "bed_target" p + " °C"), row "Fans" (text "fans" p), row "Print error" (text "error" p), row "Filament" (text "filament" p), row "Active spool" (text "filament_source" p), row "Filament left" (text "filament_left" p), row "Reports received" (number "reports" p), row "Last report (UTC)" (text "last_report_iso" p)]
-        , El "p" UI.notice [Dyn (text "note" p)]
-        , El "div" [UI.divider, UI.hidden (not camera)]
-          [El "div" UI.cameraHeading [Dyn (if text "camera_mode" p == "snapshot" then "PERIODIC SNAPSHOTS" else "LIVE VIEW"), El "span" [UI.muted] [Dyn (if text "camera_mode" p == "snapshot" then "About every 10 seconds" else if text "camera_mode" p == "h264" then "H.264 video" else "Native camera cadence")]]
-          , El "div" (List.append UI.cameraHost [Att (if text "camera_mode" p == "h264" then "data-video-id" else "data-camera-id") id, Att "data-camera-mode" (text "camera_mode" p), Att "data-camera-on" (if camera and expanded then "true" else "false"), Att "aria-label" "Camera view from {text "name" p}"]) Nil
-          , El "p" (Att "data-camera-status" id :: UI.footnote) [Txt "Camera is off"]
-          , El "p" UI.footnote [Txt "Stream: ", Dyn (text "camera_state" p), Txt " · ", Dyn (reading 1 "camera_hz" p), Txt " Hz · last frame ", Dyn (age v.now (integer "camera_last_frame" p))]
-          , El "p" UI.footnote [Txt "Last camera problem on the server: ", Dyn (if text "camera_problem" p == "" then "none since the service started" else "{text "camera_problem" p} · {age v.now (integer "camera_problem_at" p)} · {number "camera_faults" p} source failures")]
-          , El "p" UI.footnote [Txt "Camera sleeps when this tab is hidden. A printer camera may update slowly; telemetry is the source of truth."]]]]).
+    , detailsPane v p expanded
+    , cameraPane v p camera ]).
 palette = {bg = G.Rgb 246 245 240, ink = G.Rgb 38 51 46, dim = G.Rgb 116 128 120,
   card = G.Rgb 255 254 250, panel = G.Rgb 255 254 250, line = G.Rgb 228 231 223}.
 frame = [G.theme palette, G.utilities [G.MinHeight (G.Vh 100), G.ColourScheme G.LightScheme,

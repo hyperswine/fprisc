@@ -64,7 +64,7 @@ read path = case F.info path of
     Err _ -> Err "Maintenance log is unreadable. Preserve it and restore a checked backup before enabling writes."
   | Ok info -> if info.size > 8388608 then Err "Maintenance log exceeds its size limit; preserve and archive it before continuing." else
       case F.readText path of Err _ -> Err "Could not read maintenance log." | Ok raw ->
-        if not (PT.scan raw 0 0 False False) then Err "Maintenance log has invalid nesting; writes are disabled." else
+        if not (PT.scan raw 0 (strlen raw) 0 False False) then Err "Maintenance log has invalid nesting; writes are disabled." else
         case decode raw of
           Ok state -> if valid state then Ok state else Err "Maintenance log failed validation; writes are disabled."
         | Err _ -> Err "Maintenance log has an unsupported or damaged format; writes are disabled.".
@@ -90,7 +90,7 @@ watchlist state =
     key = J.render (J.strings [a.printer,a.file,a.profile]);
     if M.member key acc.seen then acc else {seen = M.insert key True acc.seen, rows = (if a.outcome == "Passed" then acc.rows else a :: acc.rows)}) {seen = M.empty S.compare, rows = Nil} state.attempts;
   L.reverse result.rows.
-payload raw = if strlen raw > 8192 or not (PT.scan raw 0 0 False False) then Err "Entry is too large or malformed." else
+payload raw = if strlen raw > 8192 or not (PT.scan raw 0 (strlen raw) 0 False False) then Err "Entry is too large or malformed." else
   case J.parse raw of Ok (J.Object fields) -> Ok (J.Object fields) | _ -> Err "Entry is malformed. Your draft has been kept.".
 record now printer kind target note state =
   event = {id = str state.next, printer = printer, kind = kind, target = target, note = note, created = now};
