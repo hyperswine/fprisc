@@ -9,10 +9,12 @@ A strict, statically typed functional language with linear types, checked
 preconditions, proved termination (or an explicit `unsafe`), actors, and native
 compilers. One binary, `fpr`, holds the compiler, the project tool, the package
 manager and Sol (the same language run as scripts). Checked against `main`
-(0.18.0-dev) on 1 December 2026.
+(0.19.0-dev) on 9 December 2026.
 
-**Versions.** `fpr` on PATH is usually a release (0.17.0 here) and has no
-`fpr pkg`, `require` or refined aliases. In a checkout use `./fpr` (`make fpr`).
+**Versions.** `fpr` on PATH is usually a release (0.18.0 here). It has no
+`Record` or `Refine`: there a record is the bare `Point = { x : Int }.` and a
+refinement is `Pos = Type (n : Int | n > 0).`, both refused on `main`. In a
+checkout use `./fpr` (`make fpr`).
 `fpr --version` first when something documented here is "unknown".
 
 ## Commands
@@ -37,6 +39,7 @@ Every top-level item ends with `.`; a block chains bindings with `;`; comments a
 ```
 L = use "std/list".                      # a std module; "../x" is relative to this file
 Shape = Type (Circle F64 | Rect { w : Int, h : Int }).
+Point = Record { x : Int, y : Int }.     # a named record; `Point = { ... }` and `Shape { ... }` are refused
 area : Shape -> F64 .                    # a space before the final dot of a signature
 area s = case s of
     Circle r -> 3.14 * r * r
@@ -79,7 +82,7 @@ main =
 ```
 half : (n : Int | n > 0) -> Int .
 at : unsafe (i : Int | i >= 0 and i < len xs) -> (xs : List Int) -> Int .
-Pos = Refine (n : Int | n > 0).          # a refined alias: parameters and results
+Pos = Refine (n : Int | n > 0).          # a refined alias: parameters, results, constructor fields
 dbl : Pos -> Int .
 ```
 
@@ -88,7 +91,8 @@ dbl : Pos -> Int .
   `len` of a List or String. In a body, `_ = require (n > 2) "why";` does the same
   and is a fact afterwards; `require` is a reserved name. The prover handles
   differences (`i + 1 <= n`), guards, `case` arms and length binds, not
-  multiplication. Aliases in results or fields are refused.
+  multiplication. A refined alias as a `Record` field is refused: use a constructor
+  field (`Account = Type (Account String Pos).`).
 
 ## Actors
 
@@ -136,7 +140,7 @@ Fix the first group and rerun.
 
 ```sh
 make fpr                                  # ./fpr, -O1
-make unit-tests UNIT=Preconditions        # one Haskell suite; without UNIT, all 51
+make unit-tests UNIT=Preconditions        # one Haskell suite; without UNIT, all 62
 mkdir -p /tmp/s && ln -sf $PWD/fpr /tmp/s/sol
 FPR_CHECK_SOL=/tmp/s/sol ./fpr sol tests/run.sol --jobs 6           # Sol checks
 FPR_CHECK_SOL=/tmp/s/sol ./fpr sol tests/run.sol --only conformance
@@ -146,8 +150,8 @@ FPR_CHECK_SOL=/tmp/s/sol ./fpr sol tests/run.sol --only conformance
   `fpr pkg`), `core/prelude.fpr`, `std/`, `runtime/` (C), `machine/`, `tests/`.
 - Conformance cases are `tests/conformance/NAME.fpr` with `.expected`, `.exit` or
   `.refused` beside them. New Sol checks are listed in `tests/sol-checks.tsv`.
-- Known red on macOS: `compile-budget` (hello +22.6% since the parallel
-  collections landed) and `trust:std/toml.fpr`. Under heavy load checks die with
+- Known red on macOS: `compile-budget` (hello +23.5%, std-live +13.1%
+  on 9 December; the baseline is recorded on CI's x86-64). Under heavy load checks die with
   `exit -9`; rerun with `--jobs 1 --only NAME` before believing them.
 - Build scripts are Sol only: no Bash or Python in the tree.
 - `docs/` is chronological: new pages are `docs/YYYY-MM-DD-NAME.md` with one line
