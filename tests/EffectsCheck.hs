@@ -1,7 +1,7 @@
 module Main (main) where
 
 import Compiler.Compile.Support (impureViewPrimitives)
-import Control.Exception (bracket)
+import Control.Exception (bracket, evaluate)
 import Control.Monad (forM_, unless, when)
 import Data.List (intercalate, isInfixOf, isPrefixOf)
 import qualified Data.Map.Strict as M
@@ -18,6 +18,7 @@ import System.Environment (getEnvironment)
 import System.Exit (ExitCode (..), exitFailure)
 import System.FilePath (takeExtension, (</>))
 import System.Process (CreateProcess (env), proc, readProcess, readCreateProcessWithExitCode, readProcessWithExitCode)
+import System.Timeout (timeout)
 import Text.Megaparsec (errorBundlePretty, parse)
 
 -- These programs are about the named-effects surface, so they are parsed
@@ -2169,4 +2170,44 @@ runChecks tmpDir = do
   expect ("Proc.runUndoable in a guard is refused outside unsafe code: " ++ outJ9 ++ errJ9)
     (ecJ9 /= ExitSuccess && "uses Proc.runUndoable, whose inverse is asserted and not checked" `isInfixOf` (outJ9 ++ errJ9))
 
-  putStrLn "EffectsCheck: all 49 test groups passed!"
+  -- 50. The walks behind groups 39-43 (a pure callback, a callback's
+  --     obligations, raw I/O under a contract, the chain an unmet requirement
+  --     names) go into a helper once, not once for every path to it. A
+  --     ladder of calls n deep has 2^n paths from its top, and a call is both
+  --     a reference and a call site: 4^40 steps for a walk in 50a without
+  --     this. terra-ii's training programs spent 25+ minutes in 50a's walk.
+  let ladder n =
+        ["a0 x = x + 1.", "b0 x = x + 2."]
+          ++ concat
+            [ [ "a" ++ show k ++ " x = a" ++ show (k - 1) ++ " x + b" ++ show (k - 1) ++ " x.",
+                "b" ++ show k ++ " x = a" ++ show (k - 1) ++ " x - b" ++ show (k - 1) ++ " x." ]
+              | k <- [1 .. n :: Int] ]
+      quickly label src = do
+        tops <- parseTops (unlines src)
+        let ds = effectDiagnostics (checkEffects impureViewPrimitives tops)
+        done <- timeout 60000000 (evaluate (length (show (map diagnosticBody ds))))
+        case done of
+          Nothing -> putStrLn ("FAIL: " ++ label ++ " (still checking after 60 s: a walk follows every path again)") >> exitFailure
+          Just _ -> pure ds
+      apply2 = ["apply2 : (a -> b | pure) -> a -> b.", "apply2 f x = f x."]
+      loud = ["loud x = (print \"io\"; x)."]
+      logged = ["Log = Effect { info : String -> Unit }.", "step : Int -> Int | effect Log."]
+  r50a <- quickly "a pure callback over a deep ladder" (ladder 40 ++ ["top x = a40 x."] ++ apply2 ++ ["main = print \"{apply2 top 1}\"."])
+  expect ("a pure callback over a deep ladder is accepted: " ++ show (map diagnosticBody r50a)) (null r50a)
+  r50b <- quickly "an impure callback past a deep ladder" (ladder 40 ++ loud ++ ["top x = a40 x + loud x."] ++ apply2 ++ ["main = print \"{apply2 top 1}\"."])
+  expectMsgs "an impure callback past a deep ladder is refused, through the helpers" r50b ["requires a pure callback: it reaches the impure primitive 'print' via 'loud' via 'top'"]
+  r50c <- quickly "a callback's obligations over a deep ladder" (ladder 40 ++ ["top x = a40 x.", "main = print \"{List.map top [1, 2]}\"."])
+  expect ("a callback over a deep ladder obliges nothing: " ++ show (map diagnosticBody r50c)) (null r50c)
+  r50d <- quickly "a contract without IO over a deep ladder" (ladder 40 ++ ["top x = a40 x."] ++ logged ++ ["step x = (perform Log.info \"s\"; top x).", "main = handle Log.info m -> Unit in { print \"{step 1}\" }."])
+  expect ("a contract without IO over a deep pure ladder is accepted: " ++ show (map diagnosticBody r50d)) (null r50d)
+  r50e <- quickly "raw I/O past a deep ladder" (ladder 40 ++ loud ++ ["top x = a40 x."] ++ logged ++ ["step x = (perform Log.info \"s\"; top x + loud x).", "main = handle Log.info m -> Unit in { print \"{step 1}\" }."])
+  expectMsgs "raw I/O past a deep ladder is found under a contract without IO" r50e ["missing effect 'IO': it reaches the impure primitive 'print' via 'loud'"]
+  -- the ladder's foot calls back to its top: every path down it is a cycle
+  -- with no requirement of its own, and the requirement is met past them
+  r50f <- quickly "a requirement chain past a cyclic ladder"
+    ( ["Log = Effect { info : String -> Unit }.", "perf x = (perform Log.info \"p\"; x)."]
+        ++ drop 2 (ladder 40)
+        ++ ["a0 x = top x.", "b0 x = top x.", "top x = a40 x + perf x.", "main = print \"{top 1}\"."] )
+  expectMsgs "the chain of an unmet requirement is found past a cyclic ladder" r50f ["in main: missing effect 'Log' (required by 'perf' via 'top')"]
+
+  putStrLn "EffectsCheck: all 50 test groups passed!"
