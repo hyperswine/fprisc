@@ -14,7 +14,7 @@ sum32 : F32 -> F32 -> F32.
 sum32 a b = a + b.
 scale32 : F32 -> F32.
 scale32 x = x * 2f.
-Row = Shape {i:Int, x:F64}.
+Row = Record {i:Int, x:F64}.
 sumRow : F64 -> Row -> F64.
 sumRow a row = a + row.x * F64.ofInt row.i.
 

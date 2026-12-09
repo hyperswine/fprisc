@@ -1,0 +1,4 @@
+# declaration formers (S2): the bare `Name = { ... }` record spelling is refused, with the rewrite printed
+Point = { x : Int, y : Int }.
+
+main = print 1.

@@ -65,7 +65,7 @@ base = use "../lib/base".
 Opt = Type (Nope | Got x).
 
 # a parsed netlist line; kind is the upper-cased first letter's char code
-Comp = Shape {kind : Int, na : String, nb : String, nm : String, val : String}.
+Comp = Record {kind : Int, na : String, nb : String, nm : String, val : String}.
 
 # ---------- generic helpers ----------
 lookupA k ps = ps |> List.filter (keyIs k) |> List.map valueOf |> firstGot.
@@ -162,7 +162,7 @@ holeLabel k col = "{holeLetter (sSide k) col}{sRow k}".
 # owners : the one net each strip carries, (stripKey, net)
 # netstr : strips per net in placement order, (net, [stripKey])
 # places : placements (nm, kind, sA, cA, cB); pin b's strip is sA + 4
-Board = Shape {holes : List (Int, Int), owners : List (Int, String), netstr : List (String, List Int), places : List (String, Int, Int, Int, Int)}.
+Board = Record {holes : List (Int, Int), owners : List (Int, String), netstr : List (String, List Int), places : List (String, Int, Int, Int, Int)}.
 st0 = {holes = [], owners = [], netstr = [], places = []}.
 
 usedCols k holes = holes |> List.filter (keyIs k) |> List.map valueOf.
@@ -240,7 +240,7 @@ place c sA st =
 # wires  : (net, from, to, kind);  k : wire counter
 # links  : the jumpers that really landed in two holes, (net, strip, strip)
 # railed : the nets whose rail wire really landed in a hole
-Wiring = Shape {holes : List (Int, Int), labels : List ((Int, Int), String), rails : List ((String, Int), String), wires : List (String, String, String, String), k : Int, links : List (String, Int, Int), railed : List String}.
+Wiring = Record {holes : List (Int, Int), labels : List ((Int, Int), String), rails : List ((String, Int), String), wires : List (String, String, String, String), k : Int, links : List (String, Int, Int), railed : List String}.
 mkWs holes = {holes = holes, labels = [], rails = [], wires = [], k = 0, links = [], railed = []}.
 
 noHole = "(full)".

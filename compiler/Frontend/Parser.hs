@@ -924,6 +924,7 @@ topDecl =
       try refinedDecl,
       try typeDecl,
       oldShapeDecl,
+      oldShapeFormer,
       try shapeFormer,
       try useDecl,
       try otherAlias,
@@ -1383,11 +1384,12 @@ typeDecl = do
       args <- some tyAtom
       pure [(n, args)]
 
--- `Point = Shape { x : Int, y : Int }.`  A named record shape. The
--- lookAhead keeps `S = Shape.` an alias to a user type named Shape.
+-- `Point = Record { x : Int, y : Int }.`  A named record. The lookAhead
+-- keeps `R = Record.` an alias to a user type named Record.
+-- (docs/2026-12-09-RECORD-FORMER.md)
 shapeFormer :: P STop
 shapeFormer = do
-  n <- try (upperName <* eqSign <* keyword "Shape" <* lookAhead (symbol "{"))
+  n <- try (upperName <* eqSign <* keyword "Record" <* lookAhead (symbol "{"))
   fs <- braces (fieldDecl `sepBy1` symbol ",")
   dotTerm
   pure (TShape n fs)
@@ -1399,7 +1401,8 @@ shapeFormer = do
       pure (f, t)
 
 -- The pre-1.0 spellings are refused with the rewrite (S2 of the declaration
--- formers page): `Pos = Type (n : Int | ...)` and `Point = { ... }`. Only the
+-- formers page): `Pos = Type (n : Int | ...)`, `Point = { ... }` and
+-- `Point = Shape { ... }`. Only the
 -- prefix backtracks; once it matches, the error stands.
 oldRefinedDecl :: P STop
 oldRefinedDecl = do
@@ -1409,7 +1412,13 @@ oldRefinedDecl = do
 oldShapeDecl :: P STop
 oldShapeDecl = do
   n <- try (upperName <* eqSign <* lookAhead (symbol "{"))
-  fail ("a record shape is declared with Shape: write `" ++ n ++ " = Shape { ... }.` (the bare `" ++ n ++ " = { ... }` form was removed before 1.0)")
+  fail ("a record is declared with Record: write `" ++ n ++ " = Record { ... }.` (the bare `" ++ n ++ " = { ... }` form was removed before 1.0)")
+
+-- `Point = Shape { ... }` was the former's name for a day (9 Dec 2026).
+oldShapeFormer :: P STop
+oldShapeFormer = do
+  n <- try (upperName <* eqSign <* keyword "Shape" <* lookAhead (symbol "{"))
+  fail ("a record is declared with Record: write `" ++ n ++ " = Record { ... }.` (the `" ++ n ++ " = Shape { ... }` form was removed before 1.0)")
 
 otherAlias :: P STop
 otherAlias = do

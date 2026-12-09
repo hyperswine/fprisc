@@ -622,3 +622,7 @@ they began.
 
 - [Remaining duplication and unsafe declarations](2026-12-06-REMAINING-DUPLICATION-AND-UNSAFE-REVIEW.md)
 - [1.0-rel use and toolchain path intent](2026-12-06-RELEASE-USE-AND-TOOLCHAIN-PATHS-INTENT.md)
+
+## 9 December: the record former
+
+- [`Record` replaces `Shape`](2026-12-09-RECORD-FORMER.md): `Point = Record { x : Int, y : Int }.`; `Shape {` and bare braces are refused with the rewrite; tree converted.

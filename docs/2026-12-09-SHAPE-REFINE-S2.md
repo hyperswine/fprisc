@@ -1,5 +1,8 @@
 # `Shape` and `Refine` at S2 (9 December 2026)
 
+*Later the same day:* the former `Shape` was renamed `Record`
+([Record former](2026-12-09-RECORD-FORMER.md)); `Shape {` is now refused too.
+
 Kind: delivery record for decisions 1, 3 and 5 of the
 [declaration formers page](2026-12-05-DECLARATION-FORMERS-AND-REFINEMENTS.md).
 

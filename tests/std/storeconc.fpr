@@ -7,8 +7,8 @@ Store = use "std/store".
 O = use "std/option".
 Program = use "std/program".
 L = use "std/list".
-Item = Shape {id : Int, text : String}.
-Items = Shape {items : List Item}.
+Item = Record {id : Int, text : String}.
+Items = Record {items : List Item}.
 cfgFor dir = {dir = dir, span = 256, key = (fn i -> i.id), codec = @Items.items}.
 
 writer : Store.Store Item -> Int -> Int -> Int -> Int -> Unit .

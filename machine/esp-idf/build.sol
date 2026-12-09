@@ -3,7 +3,7 @@ profile sol, effects.
 B = use "../../sol/lib/build".
 Ops = use "../../sol/lib/ops".
 
-EspConfig = Shape { root : String, prog : String, out : String, gen : String }.
+EspConfig = Record { root : String, prog : String, out : String, gen : String }.
 BuildEnv = Coeffect EspConfig.
 
 idfVersion : String -> String | effect Ops.Process.

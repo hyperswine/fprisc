@@ -190,7 +190,7 @@ hexVal c =
   else O.None.
 
 # ---- Bounded native HTTP/1.1 client (TCP/TLS, no child processes) ----------------
-Options = Shape { headerBytes : Int, bodyBytes : Int, timeoutMs : Int, trust : TLS.Trust, minimum : TLS.Minimum }.
+Options = Record { headerBytes : Int, bodyBytes : Int, timeoutMs : Int, trust : TLS.Trust, minimum : TLS.Minimum }.
 defaults = {headerBytes = 16384, bodyBytes = 4194304, timeoutMs = 60000, trust = TLS.DefaultRoots, minimum = TLS.TLS12}.
 clientDefaults = defaults.
 invalid why = Err (T.Invalid why).
