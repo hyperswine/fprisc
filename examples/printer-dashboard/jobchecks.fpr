@@ -1,0 +1,69 @@
+# What CoScad's print checks said about the last job sent to each printer, read
+# from a file its print driver keeps (coscad models/lib/sanity.sol) and copies
+# beside the host's store, and the owner's answer to how that job came out,
+# appended to a file the driver reads back (`print.sol outcomes --pull`).
+# The host only reads the first file: every few seconds, bounded, and a file
+# that is missing, too large or malformed changes nothing that is shown.
+#
+#   {"schema": 1, "printers": [{"id": "x2d", "ref": "models/part/x2d", "job": "part-x2d",
+#     "sent": TIME, "lines": ["weakest body ...", "flag: ...", "could: ..."]}]}
+#
+# One line of the outcomes file:
+#   {"printer": "x2d", "ref": "models/part/x2d", "job": "part-x2d", "result": "ok", "at": TIME}
+unsafe base.
+J = use "std/json".
+L = use "std/list".
+S = use "std/string".
+O = use "std/option".
+F = use "std/file".
+A = use "std/actor".
+C = use "std/clock".
+PT = use "printertelemetry".
+Registry = use "registry".
+limit = 65536.
+get key value = O.withDefault J.Null (J.field key value).
+items value = O.withDefault Nil (J.asList value).
+word bound value = case value of J.Text s -> (if strlen s <= bound and not (S.contains (chr 0) s) then s else "") | _ -> "".
+# (ref, job, text) for one printer; three empty texts when the file has no entry for it.
+facts id ledger = case L.find (fn p -> word 32 (get "id" p) == id) (L.take 24 (items (get "printers" ledger))) of
+    O.None -> ("", "", "")
+  | O.Some p ->
+      lines = L.filter (fn s -> s != "") (L.map (fn v -> word 300 v) (L.take 12 (items (get "lines" p))));
+      (word 200 (get "ref" p), word 120 (get "job" p), S.left 900 (S.join " · " lines)).
+# Ok ledger, or why the file cannot be used.
+parse bytes =
+  if strlen bytes > limit or not (PT.bounded bytes) then Err "is malformed or exceeds the size or depth bound" else
+  case J.parse bytes of
+      Err _ -> Err "is not JSON"
+    | Ok value -> if get "schema" value == J.Integer 1 then Ok value else Err "has an unknown schema".
+note text = _ = Sys.stderr "{C.iso (C.now Unit)} job checks: {text}\n"; Unit.
+watch registry path ids me = _ = Sys.loop ("", "") (fn state ->
+    (seen, problem) = state;
+    next = case F.info path of
+        Err _ -> (seen, "")
+      | Ok about -> if about.size > limit then (seen, "exceeds the size bound") else
+          case F.readText path of
+              Err _ -> (seen, "unreadable")
+            | Ok bytes -> if bytes == seen then (seen, problem) else
+                case parse bytes of
+                    Err why -> (seen, why)
+                  | Ok ledger ->
+                      _ = L.map (fn id -> (ref, job, text) = facts id ledger; Registry.put registry (Registry.JobCheck id ref job text)) ids;
+                      _ = note "read {path} ({strlen bytes} bytes)";
+                      (bytes, "");
+    (_, now) = next;
+    _ = if now != "" and now != problem then note "{path} {now}; keeping the last values" else Unit;
+    _ = C.sleepMs 5000;
+    (True, next)); Unit.
+start registry path ids = A.spawnWith (A.Static 16) (watch registry path ids).
+# The three answers a signed-in viewer can give, and how each reads.
+label result = case result of "ok" -> "printed well" | "poor" -> "poor" | "failed" -> "failed" | _ -> "".
+outcomeLine printer ref job result at =
+  J.render (J.object [("printer", J.Text printer), ("ref", J.Text ref), ("job", J.Text job), ("result", J.Text result), ("at", J.Text at)]) + "\n".
+# Append the owner's answer for the job last sent to `printer`; the text to show.
+record path printer ref job result =
+  at = C.iso (C.now Unit);
+  if label result == "" or ref == "" then "Not recorded: no job from CoScad is known for this printer."
+  else case F.appendText path (outcomeLine printer ref job result at) of
+      Ok _ -> "Recorded as {label result} · {at}"
+    | Err why -> _ = note "cannot append to {path}: {why}"; "Not recorded: the outcomes file cannot be written.".

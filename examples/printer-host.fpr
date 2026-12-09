@@ -13,6 +13,7 @@ Collector = use "examples/printer-telemetry".
 View = use "examples/printers".
 Care = use "printer-dashboard/care".
 Filament = use "printer-dashboard/filamentledger".
+JobChecks = use "printer-dashboard/jobchecks".
 PrintCheck = use "printer-dashboard/printcheck".
 CareProgram = use "printer-dashboard/careprogram".
 Login = use "printer-dashboard/loginview".
@@ -129,11 +130,21 @@ model registry care =
   m = View.seed Unit;
   notes = Care.get care;
   {m | printers = View.values "printers" value, auth = View.values "auth" value, generated = View.integer "generated_at" value, demo = View.boolean "demo" value, issue = "", care = notes.state, careProblem = notes.problem}.
-update registry care event m =
+# A signed-in viewer says how the job last sent to a printer came out: one line
+# is appended to the outcomes file, which CoScad's print driver reads back.
+reportOutcome registry outcomes sid printer result m =
+  case L.find (fn p -> View.text "id" p == printer) m.printers of
+      O.None -> Unit
+    | O.Some p ->
+        said = JobChecks.record outcomes printer (View.text "sent_ref" p) (View.text "sent_job" p) result;
+        _ = note printer "outcome '{result}' from session {sid}: {said}";
+        Registry.put registry (Registry.Reported printer said).
+update registry care outcomes event m =
   (next, commands) = View.updateWith (fn old -> old) event m;
   _ = case event of
       Live.Msg sid (View.CancelConfirm printer) -> confirmStop registry sid printer m
     | Live.Msg sid (View.Detect printer) -> if sid > 0 and not m.demo then Registry.put registry (Registry.Check printer) else Unit
+    | Live.Msg sid (View.Report printer result) -> if sid > 0 and not m.demo then reportOutcome registry outcomes sid printer result m else Unit
     | _ -> Unit;
   notes = case event of
     Live.Msg sid (View.CareChange action printer target revision raw) -> if sid > 0 then Care.change care action printer target revision raw else Care.get care
@@ -170,6 +181,9 @@ run v =
   care = Care.start (field (text "store" v + ".care.json") "maintenance-store" v) (L.map (fn row -> row.metadata) printers);
   # Filament left on each spool: a file CoScad's print driver copies here (see filamentledger.fpr).
   _ = Filament.start registry (field (text "store" v + ".filament.json") "filament-ledger" v) (L.map (fn row -> row.id) printers);
+  # What CoScad's checks said about the job last sent to each printer, and where answers to "how did it come out" go (see jobchecks.fpr).
+  _ = JobChecks.start registry (field (text "store" v + ".checks.json") "job-checks" v) (L.map (fn row -> row.id) printers);
+  outcomes = field (text "store" v + ".outcomes.jsonl") "job-outcomes" v;
   cameras = L.filterMap (fn row ->
     code = O.withDefault (P.envOr "" row.codeEnv) ((L.find (fn pair -> case pair of (name, _) -> name == row.codeEnv) codes |> O.map (fn pair -> case pair of (_, code) -> code)));
     _ = if not demo and (strlen code < 1 or strlen code > 32) then P.fail 2 "printer host: runtime credential unavailable" else Unit;
@@ -188,7 +202,7 @@ run v =
     cfg = {Live.defaults | port = 0, title = "Print room", store = text "store" v, journal = False,
       script = LJ.src Unit + View.cameraScript + Player.script + CareProgram.src Unit + SessionProgram.src Unit};
     _ = Live.serveProjectedNotify (fn port -> _ = send parent port; Unit) UI.document cfg
-      {init = model registry care, update = update registry care, subs = View.subs 1000, fields = Nil, codec = View.codec, project = View.project,
+      {init = model registry care, update = update registry care outcomes, subs = View.subs 1000, fields = Nil, codec = View.codec, project = View.project,
        same = (fn a b -> a == b), cache = Unit, view = (fn sid m cache -> (View.view 1000 sid m, Unit)), css = View.css};
     Unit);
   viewPort = case receiveFromRes parent view of Ok port -> port | Err _ -> P.fail 2 "printer host: view unavailable";

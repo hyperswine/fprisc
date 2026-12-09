@@ -24,7 +24,7 @@ Txt = G.Txt.
 Dyn = G.Dyn.
 Att = G.Att.
 Msg = Type (Tick | Expand String | Camera String | CarePanel String | CareEdit String String | CareChange String String String Int String
-  | CancelAsk String | CancelConfirm String | CancelDismiss | Detect String | Bell String).
+  | CancelAsk String | CancelConfirm String | CancelDismiss | Detect String | Bell String | Report String String).
 codec = @Msg.
 # `cancelling` is the printer this tab has asked to cancel and not yet confirmed.
 Sess = Record {sid : Int, expanded : List String, cameras : List String, carePrinter : String, careEditing : String, careNotice : String, cancelling : String, bell : String}.
@@ -113,6 +113,7 @@ updateWith refresh ev m = case ev of
       s = getSess sid m;
       (putSess m { s | cancelling = "" }, Nil)
   | Live.Msg sid (Detect id) -> (m, Nil)
+  | Live.Msg sid (Report id result) -> (m, Nil)
   | Live.Msg sid (Bell id) ->
       s = getSess sid m;
       (putSess m { s | bell = (if s.bell == id or not (List.any (fn p -> text "id" p == id) m.printers) then "" else id), expanded = Nil }, Nil)
@@ -219,6 +220,11 @@ detailsPopup v p expanded =
     [ group True "Temperatures and fans" [row "Nozzle target" (reading 0 "nozzle_target" p + " °C"), row "Bed target" (reading 0 "bed_target" p + " °C"), row "Fans" (text "fans" p)]
     , group False "Job" [row "File" (text "job" p), row "State" (text "state" p), row "Layers" (text "layers" p)]
     , group False "Filament" [row "Loaded" (text "filament" p), row "Active spool" (text "filament_source" p), row "Filament left" (text "filament_left" p)]
+    , group False "Last job sent from CoScad" [row "Job" (if text "sent_job" p == "" then "None known" else text "sent_job" p),
+        row "Checks before printing" (if text "sent_checks" p == "" then "None recorded" else text "sent_checks" p),
+        row "How it came out" (if text "outcome_note" p == "" then "Not said yet" else text "outcome_note" p)]
+    , El "div" (Att "role" "group" :: Att "aria-label" "How the last job sent to {text "name" p} came out" :: UI.hidden (v.demo or text "sent_ref" p == "") :: UI.flex :: UI.u [G.Gap (G.Px 8), G.MarginTop (G.Px 8), G.FlexWrap G.Wrap] :: Nil)
+        [press "primary" False "Printed well" (Report id "ok") Nil, press "" False "Poor" (Report id "poor") Nil, press "danger" False "Failed" (Report id "failed") Nil]
     , group False "Printer reports" [row "Print error" (text "error" p), row "Reports received" (number "reports" p), row "Last report (UTC)" (text "last_report_iso" p)]
     , group False "Camera" [row "Stream" (text "camera_state" p), row "Frame rate" (reading 1 "camera_hz" p + " Hz"), row "Last frame" (age v.now (integer "camera_last_frame" p)),
         row "Printer's spaghetti detection" (text "detect" p), row "First-layer inspection" (text "detect_first_layer" p), row "Build-plate check" (text "detect_plate" p)]

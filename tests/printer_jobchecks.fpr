@@ -1,0 +1,31 @@
+unsafe base.
+JobChecks = use "examples/printer-dashboard/jobchecks".
+J = use "../std/json".
+P = use "../std/program".
+S = use "../std/string".
+F = use "../std/file".
+L = use "../std/list".
+check label yes = if yes then Unit else P.fail 1 "FAIL: {label}".
+need result = case result of Ok value -> value | Err why -> P.fail 1 why.
+refused result = case result of Err _ -> True | _ -> False.
+main =
+  ledger = need (JobChecks.parse "\{\"schema\": 1, \"printers\": [\{\"id\": \"x2d\", \"ref\": \"models/lift/x2d\", \"job\": \"lift-x2d\", \"sent\": \"2026-12-10T10:00:00+1100\", \"lines\": [\"weakest body 37 mm tall on 113 mm2\", \"\", \"flag: body 1 holds weakly\", 7]\}]\}");
+  (ref, job, text) = JobChecks.facts "x2d" ledger;
+  _ = check "the entry's reference and job: {ref} {job}" (ref == "models/lift/x2d" and job == "lift-x2d");
+  _ = check "lines are joined, empty and non-text ones dropped: {text}" (text == "weakest body 37 mm tall on 113 mm2 · flag: body 1 holds weakly");
+  (noRef, noJob, noText) = JobChecks.facts "a1" ledger;
+  _ = check "a printer with no entry has nothing" (noRef == "" and noJob == "" and noText == "");
+  _ = check "another schema is refused" (refused (JobChecks.parse "\{\"schema\": 2, \"printers\": []\}"));
+  _ = check "malformed text is refused" (refused (JobChecks.parse "\{\"schema\": 1, "));
+  _ = check "deep nesting is refused" (refused (JobChecks.parse (S.repeat 40 "[" + S.repeat 40 "]")));
+  line = JobChecks.outcomeLine "x2d" "models/lift/x2d" "lift-x2d" "failed" "2026-12-10T12:00:00Z";
+  parsed = need (J.parse line);
+  _ = check "an outcome line is one JSON object and a newline: {line}" (S.endsWith "\n" line and J.field "result" parsed == J.field "result" (need (J.parse "\{\"result\": \"failed\"\}")));
+  path = "/tmp/fpr-jobchecks-test-{Sys.timeUs Unit}.jsonl";
+  said = JobChecks.record path "x2d" "models/lift/x2d" "lift-x2d" "ok";
+  _ = check "a known answer is appended and acknowledged: {said}" (S.startsWith "Recorded as printed well" said and S.contains "\"result\":\"ok\"" (S.replace " " "" (need (F.readText path))));
+  _ = check "an unknown answer is not recorded" (S.startsWith "Not recorded" (JobChecks.record path "x2d" "models/lift/x2d" "lift-x2d" "great"));
+  _ = check "no known job, nothing recorded" (S.startsWith "Not recorded" (JobChecks.record path "x2d" "" "" "ok"));
+  _ = check "one line was written" (L.length (S.split "\n" (S.trim (need (F.readText path)))) == 1);
+  _ = F.remove path;
+  print "printer job checks: ok".
