@@ -639,3 +639,7 @@ they began.
 ## 10 December: FP-RISC 0.19.0
 
 - [FP-RISC 0.19.0 release (10 December)](2026-12-10-FPRISC-0.19.0-RELEASE.md): release record. 352 commits since 0.18.0, three archives from `1c94daef`, how each was built and smoke-tested, checksums, QOS Portable SDK 0.7.0 and Terra II on this compiler, and the signed index entries.
+
+## 10 December: the video platform on std/live
+
+- [The video platform on std/live and std/ui (10 December)](2026-12-10-VIDEO-PLATFORM-ON-STD-LIVE.md): proposal, draft 1. What std needs for the video platform to carry no web code: routing in Live, video and image nodes, a playback engine, sliders and icons, metric marks. Six decisions for the owner.
