@@ -74,7 +74,7 @@ runReplWith loadPrelude compileSession scriptArgs = do
   now <- getPOSIXTime
   let dataFile = tmp ++ "/sol-repl-" ++ show (floor (now * 1000000) :: Integer) ++ ".soldata"
   when tty $
-    putStrLn "Sol 0.19.0 (scripting API 1) — one command, one transaction. Ctrl-D exits."
+    putStrLn "Sol 0.20.0-dev (scripting API 1) — one command, one transaction. Ctrl-D exits."
   -- Line editing, history and completion on a terminal (haskeline, GHCi's
   -- editor). The piped path stays raw hGetLine, so suites drive it
   -- unchanged. History lives with the other Sol state.
