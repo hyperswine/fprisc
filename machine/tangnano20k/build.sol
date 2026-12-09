@@ -6,7 +6,7 @@ Preset = use "preset".
 ISA = use "isa".
 Artifact = use "artifact".
 
-BoardConfig = Shape {
+BoardConfig = Record {
   width : String,
   abi : String,
   prog : String,

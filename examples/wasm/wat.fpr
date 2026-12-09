@@ -53,7 +53,7 @@ Mode = Type (Idle | InAtom | InQuote | Escaped | HexDigit Int | OpenSeen | SemiS
 
 # text: the bytes of the atom or string being read, newest first.
 # toks: the tokens so far, newest first.  err: "" until something is wrong.
-Lexer = Shape { mode : Mode, text : List String, toks : List Tok, err : String }.
+Lexer = Record { mode : Mode, text : List String, toks : List Tok, err : String }.
 
 emit : Tok -> Lexer -> Lexer .
 emit tok st = {st | toks = tok :: st.toks}.
@@ -130,7 +130,7 @@ tokens src = String.codes src |> List.fold feed {mode = Idle, text = Nil, toks =
 SExp = Type (Atom String | Str String | SList (List SExp)).
 
 # open: the lists being read, innermost first, each newest first
-Nest = Shape { open : List (List SExp), err : String }.
+Nest = Record { open : List (List SExp), err : String }.
 
 place : Nest -> Tok -> Nest .
 place st _ | st.err != "" = st.
@@ -207,7 +207,7 @@ readInt text = readI64 text |> R.map I64.lo.
 # A decimal float: digits [. digits] [e [sign] digits].  The digits are read
 # as one integer-valued double and scaled once by a power of ten.
 Part = Type (Whole | Fraction | ExpSign | ExpDigits).
-Decimal = Shape { m : F64, seen : Int, frac : Int, part : Part, down : Bool, exp : Int, expSeen : Int, bad : Bool }.
+Decimal = Record { m : F64, seen : Int, frac : Int, part : Part, down : Bool, exp : Int, expSeen : Int, bad : Bool }.
 
 isE c = c == 101 or c == 69.
 
@@ -304,7 +304,7 @@ typeDecl (Atom n :: SList (Atom "func" :: sig) :: Nil) = sigOf sig |> R.map (lab
 typeDecl (SList (Atom "func" :: sig) :: Nil) = sigOf sig |> R.map (labelled "").
 typeDecl _ = Err "bad (type ...)".
 
-Names = Shape { types : Map.SortedMap String Int, funcs : Map.SortedMap String Int, globals : Map.SortedMap String Int }.
+Names = Record { types : Map.SortedMap String Int, funcs : Map.SortedMap String Int, globals : Map.SortedMap String Int }.
 
 indexIn : Map.SortedMap String Int -> String -> O.Option Int .
 indexIn table n | allDigits n = O.Some (parseInt n).
@@ -325,7 +325,7 @@ interned types ft = (ft, List.append types [ft]).
 
 # ---- module assembly ---------------------------------------------------------------
 
-Parsed = Shape { program : V.Program, funcNames : Map.SortedMap String Int }.
+Parsed = Record { program : V.Program, funcNames : Map.SortedMap String Int }.
 
 parse : unsafe String -> Result Parsed String .
 parse src = tokenize src |> R.andThen wholeModule.
@@ -485,7 +485,7 @@ elemsAt names fs off = atomsOf fs |> List.filter notFuncWord |> each (funcIndex 
 # env: names, the opcode table, the function's locals by name, and the label
 # names innermost first ("" = an unnamed label)
 
-Env = Shape { names : Names, ops : Map.SortedMap String Op, locals : Map.SortedMap String Int, labels : List String }.
+Env = Record { names : Names, ops : Map.SortedMap String Op, locals : Map.SortedMap String Int, labels : List String }.
 
 # unsafe: compileSeq, compileFolded and blockLike call each other down the
 # tree.  They end because every call is on a strictly smaller piece of a

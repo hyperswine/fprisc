@@ -138,7 +138,7 @@ trackUrl base control = if S.startsWith "rtsp" control then control else (if S.e
 # its own and a viewer can join at any keyframe.
 Frame = Type (Frame Bool Int String).
 startCode = chr 0 + chr 0 + chr 0 + chr 1.
-Depacketizer = Shape {sps : String, pps : String, nals : List String, ts : Int, fu : List String, fuOn : Bool, seq : Int, broken : Bool, key : Bool, hasSps : Bool}.
+Depacketizer = Record {sps : String, pps : String, nals : List String, ts : Int, fu : List String, fuOn : Bool, seq : Int, broken : Bool, key : Bool, hasSps : Bool}.
 initialDepacketizer : List String -> Depacketizer .
 initialDepacketizer sets = {sps = O.withDefault "" (L.find (fn n -> band (charAt n 0) 31 == 7) sets),
   pps = O.withDefault "" (L.find (fn n -> band (charAt n 0) 31 == 8) sets),

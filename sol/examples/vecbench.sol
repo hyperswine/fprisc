@@ -1,4 +1,4 @@
-Row = Shape {key : Int, val : Int}.
+Row = Record {key : Int, val : Int}.
 mkRow i = {key = i, val = i * 7 - (i / 13) * 13}.
 fill : unsafe (Vector 1 _) -> Int -> Int -> (Vector 1 _) .
 fill v i lim | i > lim = v.

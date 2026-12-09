@@ -1,4 +1,4 @@
 Msg = Type (Ping String | Reset).
-Model = Shape {count : Int, title : String}.
+Model = Record {count : Int, title : String}.
 codec = @Msg.
 count = @Model.count.

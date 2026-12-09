@@ -22,8 +22,8 @@ String = use "std/string".
 Program = use "std/program".
 Clock = use "std/clock".
 
-Todo = Shape {text : String, done : Bool}.
-Model = Shape {items : List Todo, at : Int, draft : String, note : String, seconds : Int}.
+Todo = Record {text : String, done : Bool}.
+Model = Record {items : List Todo, at : Int, draft : String, note : String, seconds : Int}.
 Msg = Type (Saved String | Second).
 
 # the one durable field; everything else is the session's

@@ -343,8 +343,8 @@ refinedErrors tab tops
         | (place, ty) <- placed,
           a <- uses ty
       ]
-        ++ [ "the refined type " ++ a ++ " is used in field " ++ f ++ " of the record shape " ++ n
-               ++ ": a record field cannot be refined in 1.0 (a shape is structural, so nothing marks which records carry the predicate); "
+        ++ [ "the refined type " ++ a ++ " is used in field " ++ f ++ " of the record " ++ n
+               ++ ": a record field cannot be refined in 1.0 (a record is structural, so nothing marks which records carry the predicate); "
                ++ "use a constructor field instead, e.g. `" ++ n ++ " = Type (" ++ unwords (n : map (tyArg . snd) fs) ++ ")`, which is checked where it is built"
              | TShape n fs <- tops,
                (f, ty) <- fs,

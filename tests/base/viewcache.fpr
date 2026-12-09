@@ -2,7 +2,7 @@ unsafe base.
 V = use "std/view".
 L = use "std/list".
 P = use "std/program".
-Input = Shape {id : Int, text : String, editing : Bool}.
+Input = Record {id : Int, text : String, editing : Bool}.
 render input = V.key "item-{input.id}" (V.El "div" [V.Cls "card"]
   (if input.editing then [V.El "textarea" [V.Att "data-input" "edit"] Nil]
    else [V.Dyn input.text])).

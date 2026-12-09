@@ -1,0 +1,4 @@
+# declaration formers: `Name = Shape { ... }`, the former's name for a day, is refused, with the rewrite printed
+Point = Shape { x : Int, y : Int }.
+
+main = print 1.

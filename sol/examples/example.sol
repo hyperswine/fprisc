@@ -25,7 +25,7 @@ myfunc {a} b | a != "" = a == b.
 myfunc _ _ = False.
 
 myrecord : MyRecord.
-MyRecord = Shape {a : String, b : Int}.
+MyRecord = Record {a : String, b : Int}.
 myrecord = {a = "x", b = 1}.
 myrecord' = {myrecord | b = 2}.                  # record update sugar
 

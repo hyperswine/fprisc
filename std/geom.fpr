@@ -10,9 +10,9 @@
 M = use "math".
 O = use "option".
 
-Point = Shape { x : Int, y : Int }.
-Vec2  = Shape { x : F64, y : F64 }.
-Rect  = Shape { x : Int, y : Int, w : Int, h : Int }.
+Point = Record { x : Int, y : Int }.
+Vec2  = Record { x : F64, y : F64 }.
+Rect  = Record { x : Int, y : Int, w : Int, h : Int }.
 
 # ---- scalar interpolation & clamping ----------------------------------------------
 

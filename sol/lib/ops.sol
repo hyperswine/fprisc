@@ -18,10 +18,10 @@
 profile sol, effects.
 Workspace = Coeffect String.
 
-ConflictInfo = Shape { path : String, identical : Bool, generated : Bool }.
+ConflictInfo = Record { path : String, identical : Bool, generated : Bool }.
 ConflictDecision = Type (Replace | KeepExisting | Rename String | Skip).
 
-ProcessFailureInfo = Shape { attempt : Int, code : Int, stderr : String, spec : ProcessSpec String }.
+ProcessFailureInfo = Record { attempt : Int, code : Int, stderr : String, spec : ProcessSpec String }.
 ProcessDecision = Type (Retry | RetryWith (ProcessSpec String) | Abandon).
 
 # Each operation declares its mutation class
