@@ -52,14 +52,14 @@ the language; ExtBase and application modules are not (Q7).
 | HAMT is `Map`, the tree is `SortedMap`; `MutMap`/`HashMap` names go | Q8, Q17 | not started |
 | Shift names, and fixed-width shift counts as a precondition instead of masking | Q15 | `Int` shifts done (2 Dec); fixed-width masking and the `shr`/`sar` names not done |
 | Named truncations are `truncN` | Q16 | `trunc` exists under the old names |
-| Typed `Actor msg`; `spawn` and `send` stop taking `Int` | Q4 | design page: [typed actors proposal](2026-12-02-TYPED-ACTORS-PROPOSAL.md) (2 Dec), not implemented; changes the types of every actor program |
+| Typed `Actor msg`; `spawn` and `send` stop taking `Int` | Q4 | design page: [typed actors proposal](2026-12-02-TYPED-ACTORS-PROPOSAL.md) (2 Dec), not implemented; changes the types of every actor program. Confirmed for 1.0 (9 Dec) |
 | `sendArc` becomes `sendFrozen`; `Rc.*`, `--arc`, `FPR_BUILTIN_ARC` go | ARC amendment A1-A5 | in progress (8 Dec): done: `sendFrozen` (sender share released at its turn, linear/Vector messages refused at compile time, #179), `Rc.*` (#177), `arcLive` -> `Debug.arcLive` (#178). Jack chose option C for `--arc` (8 Dec 2026): the ownership pass stays internal for `--heap-budget` library units; the `--arc` flag, `ARC=1` images and `FPR_BUILTIN_ARC` go. Open: that work |
 | `String` is valid UTF-8, with a native `Bytes` for arbitrary bytes | D10 | in progress (9 Dec): native `Bytes` and `Utf8` landed with Sol's operations ([native Bytes](2026-12-09-NATIVE-BYTES.md)). Jack decided (8 Dec 2026): `chr` stays a byte maker, and slicing stays byte-based until 2.0. Open: moving std/binary, std/ws and std/digest from `chr` byte strings to `Bytes`; validation |
 | One alias scheme or none | D11 | done (8 Dec, ari/d11-no-aliases): the std module aliases, the deprecated std copies and `intMax`/`intMin` are gone, their old names errors that name the replacement; `sendArc`'s alias goes with the ARC removal |
 | std split by layer, modules moved | Q7 | std consolidated 107 to 66 instead; no layer declared |
 | Effects and coeffects: the reserved words and contract syntax | effects proposal (2 Dec), milestones 1-6 landed | landed; the [implementation review](2026-12-03-EFFECTS-IMPLEMENTATION-REVIEW.md) (3 Dec) says it is not Q3 and does not discharge it, see §5 |
 | Patterns and payload-free enums | design (2 Dec), slice 1 landed | in progress; any new reserved word or changed pattern meaning must land before |
-| `print` output: stable or not | semantics draft `[decide]` | not decided |
+| `print` output: stable or not | semantics draft `[decide]` | decided 9 Dec: stable. Open: conformance cases that pin the output of each printable kind |
 
 ## 4. Can follow in 1.x (additions, or cost only)
 
@@ -77,6 +77,8 @@ the language; ExtBase and application modules are not (Q7).
 ## 5. Decisions this page needs
 
 1. **The rule in §1.** Accept, or name a different meaning of "freeze".
+   **Decided 9 December:** accepted. The rule takes effect at the release:
+   until 1.0-rel is tagged, breaking changes still land.
 2. **The exit criteria in §2**, item by item. Criterion 4's two weeks and
    criterion 5 (QOS on the release) are the ones most likely to be argued.
 3. **Effects and Q3.** Q3 decided "an inferred two-level effect (pure /
@@ -92,3 +94,6 @@ the language; ExtBase and application modules are not (Q7).
    and say in 1.0 that a `String` is bytes.
 5. **Q4 order.** Typed actors are the largest breaking change left (design
    page written 2 Dec); confirm they are in 1.0 rather than 2.0.
+   **Decided 9 December:** typed actors are in 1.0.
+6. **`print` output.** **Decided 9 December:** `print` output is stable: it
+   is part of what the freeze in §1 covers.
