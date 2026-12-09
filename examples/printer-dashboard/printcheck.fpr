@@ -1,0 +1,53 @@
+# "DETECT SPAGHETTI" (2026-12-09). A signed-in viewer asks for a picture check of one
+# printer; the request waits in the registry (Registry.Check) and this actor takes it,
+# asks the detector, and reports one line of text back (Registry.Checked).
+#
+# The detector is a separate service on this machine (`--print-check=http://127.0.0.1:PORT`,
+# default port 6740, `--print-check=off` for none;
+# Obico's failure-detection model behind a small HTTP wrapper). It cannot reach the printers
+# itself, so the request names this host's own loopback camera listener for the printer: its
+# port, its gate capability and whether it serves H.264 records or JPEG parts. The detector
+# reads one picture from that listener, exactly as the gateway does for a viewer, judges it and
+# answers {"text": "..."}; nothing else of its answer is used. No printer credential leaves the
+# host, and the gate goes only to a loopback address.
+unsafe base.
+H = use "std/http".
+J = use "std/json".
+L = use "std/list".
+S = use "std/string".
+O = use "std/option".
+A = use "std/actor".
+C = use "std/clock".
+Registry = use "registry".
+requestMs = 45000.
+note id text = _ = Sys.stderr "{C.iso (C.now Unit)} print check {id}: {text}\n"; Unit.
+# Only a loopback detector is accepted: the request carries a camera gate.
+local url = S.startsWith "http://127.0.0.1:" url and not (S.contains "/" (S.dropLeft 17 url)) and not (S.contains "@" url).
+words value = case O.andThen J.asString (J.field "text" value) of
+    O.Some text -> if text == "" or S.contains (chr 0) text then "The detector gave no answer text." else S.left 200 text
+  | O.None -> "The detector gave no answer text.".
+# One line for the card: the detector's own words, or why there are none.
+answer result = case result of
+    Err _ -> "Check failed: the detector did not answer."
+  | Ok response -> if strlen response.body > 16384 then "Check failed: the detector's answer is too large." else
+      case J.parse response.body of
+          Ok value -> words value
+        | Err _ -> "Check failed: the detector answered HTTP {response.status}.".
+ask url camera =
+  options = {H.defaults | timeoutMs = requestMs, bodyBytes = 16384};
+  H.requestWith options {method = "GET", url = "{url}/check/{camera.id}",
+    headers = [("x-camera-port", str camera.port), ("x-camera-gate", camera.gate), ("x-camera-mode", if camera.video then "h264" else "mjpeg")], body = ""}.
+check registry url cameras id =
+  text = if url == "" then "Spaghetti check is not set up on this host." else
+    case L.find (fn camera -> camera.id == id) cameras of
+        O.None -> "This printer has no camera to check."
+      | O.Some camera -> answer (ask url camera);
+  _ = note id text;
+  Registry.put registry (Registry.Checked id text).
+watch registry url ids cameras me = _ = Sys.loop Unit (fn u ->
+    _ = L.map (fn id -> if Registry.takeCheck registry id then check registry url cameras id else Unit) ids;
+    _ = C.sleepMs 300;
+    (True, Unit)); Unit.
+start registry url ids cameras =
+  usable = if url == "off" then "" else if url == "" or local url then url else _ = note "-" "--print-check must be http://127.0.0.1:PORT; checks are off"; "";
+  A.spawnWith (A.Static 16) (watch registry usable ids cameras).

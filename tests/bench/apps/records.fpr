@@ -2,7 +2,7 @@
 List = use "std/list".
 Ord = use "std/order".
 
-R = Shape { id : Int, dept : Int, age : Int, salary : Int }.
+R = Record { id : Int, dept : Int, age : Int, salary : Int }.
 
 lcg : Int -> Int .
 lcg x = (x * 1103515245 + 12345) % 2147483648.

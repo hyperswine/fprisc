@@ -6,9 +6,9 @@ Other = use "other#0123456789abcdef".
 Alias = Other.Thing.
 Choice a = Type (No | Yes a).
 Handle 1 = Type Int.
-Row = Shape {count : Int, label : String}.
-Style = Shape {fg : Int}.
-Model = Shape {ui : Style, count : Int}.
+Row = Record {count : Int, label : String}.
+Style = Record {fg : Int}.
+Model = Record {ui : Style, count : Int}.
 Node = Layout { value : Int, next : Node, tag : U8, wide : U16 @ 24 }.
 Functor = Sig { map : (a -> b) -> t a -> t b }.
 Ops = Struct Functor { map = fn f x -> f x }.

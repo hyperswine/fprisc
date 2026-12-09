@@ -40,7 +40,7 @@ showRes (FileCap rights path) = "FileCap {rightsName rights} {quoted path}".
 
 # grants: decisions already made, by showRes.  files: contents by path.
 # policy: what the user would answer to a prompt.
-World = Shape { grants : Map.SortedMap String Bool, files : Map.SortedMap String String, policy : Resource -> Bool }.
+World = Record { grants : Map.SortedMap String Bool, files : Map.SortedMap String String, policy : Resource -> Bool }.
 
 strOrder = (case Map.strings of Map.SortedMap cmp _ _ -> cmp).
 mkWorld files policy = {grants = Map.strings, files = Map.fromList strOrder files, policy = policy}.
@@ -52,7 +52,7 @@ Status = Type (
   | WaitPerm Resource String (List V.Val) V.VM   # suspended, awaiting the user
   | Dead String).
 
-Actor = Shape { name : String, status : Status, fds : Map.SortedMap Int FdEntry, nextFd : Int }.
+Actor = Record { name : String, status : Status, fds : Map.SortedMap Int FdEntry, nextFd : Int }.
 
 entering (Ok vm) = Runnable vm.
 entering (Err why) = Dead "bad entry: {why}".

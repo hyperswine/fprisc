@@ -74,7 +74,7 @@ observe board observer advertising s =
   (C.nowUs Unit - start, s2).
 
 # ---- endurance -------------------------------------------------------------------
-Sample = Shape { first : Int, last : Int, live : Int, peak : Int, discoveries : Int, span : Int }.
+Sample = Record { first : Int, last : Int, live : Int, peak : Int, discoveries : Int, span : Int }.
 enduranceGo board observer seconds started e s =
   (g, s1) = command board "S" Stats s;
   now = g ! 0; live = g ! 1; peak = g ! 2;

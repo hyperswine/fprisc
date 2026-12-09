@@ -25,9 +25,10 @@ named effects, mutation classes and capabilities stay experimental, so Sol
 opts in like every other profile. Refined results and Shape fields, Shape
 and Refine syntax S2, a native `Bytes` type, a BLAKE3 module-identity hash,
 and a compile error for refutable `let` bindings must land before the
-freeze. Typed actors, recursion budgets, generated `Pos.check` / `Pos.must`,
+freeze. Recursion budgets, generated `Pos.check` / `Pos.must`,
 and board-falsifiable WCET (including Sol bytecode) follow in 1.x or 2.0 as
-named below. `String` in 1.0 is bytes; the UTF-8-valid `String` guarantee
+named below. (Typed actors were also moved to 1.x here; on 9 December they
+were confirmed for 1.0 instead, see §1.4.) `String` in 1.0 is bytes; the UTF-8-valid `String` guarantee
 (D10) moves to 2.0.
 
 ## 1. Decisions (Jack, 8 December 2026)
@@ -105,6 +106,8 @@ Release criteria §4, which had parked "refined types in results and fields"
 in 1.x, is corrected: A10.4 / §11.1 move to §3; §11.2 and later stay in §4.
 
 ### 1.4 Typed actors (Q4)
+
+**Reversed 9 December (Jack):** typed actors are in 1.0. The `Int`-handle API is not what 1.0 freezes; typed `Actor msg` is back on release criteria §3. The rest of this section is the 8 December decision, kept as written.
 
 **Q4 is amended.** 1.0-rel **freezes the current actor API** (`spawn`,
 `send`, `receive` and friends on `Int` handles, as the implementation and
@@ -246,7 +249,7 @@ remain must-land if they would break a program: `Vec` → `Vector`, HAMT /
 `SortedMap` names, fixed-width shift masking and `shr` / `sar` names,
 `truncN`, `sendArc` → `sendFrozen` and removal of `Rc.*` / `--arc` /
 `FPR_BUILTIN_ARC`, D11's one-alias scheme, the std layer split (Q7),
-`print` output still `[decide]`. `intMax` / `intMin` refusal at v1.0
+`print` output (decided 9 December: stable). `intMax` / `intMin` refusal at v1.0
 stands.
 
 ## 2. What this changes in each document
@@ -256,7 +259,7 @@ stands.
 | [Release criteria](2026-12-03-V1-RELEASE-CRITERIA.md) | header, §§1–2, §3, §4, §5 | Marked **decided**. Use gate added as criterion 8. §3 gains Shape/Refine S2, refutable-let error, native `Bytes`, BLAKE3, trust-list policy, Sol opt-in for the named surface; Q4 and D10 rows move or are rewritten. §4 gains typed actors (1.x wrapper), `Pos.check`/`must`, recursion budgets, real WCET; A10.4 leaves §4. §5 records the decisions instead of posing them. |
 | [Core spec](2026-11-19-V1-CORE-SPEC.md) | header, carried-in, §1.1, Q3, Q4, Q10, D10, §§2.2, 3, 4 | Amendment listed. Status brought up to 8 December for the stale rows this page names. Q4, D10, Q10, WCET wording and the "exit criteria not defined" sentence amended as above. |
 | [Semantics](2026-11-26-V1-SEMANTICS.md) | §§3, 5, 6, 8, 9, 12 | `fn` `_`, case `when`, or- and as-patterns; `String` is bytes in 1.0, UTF-8 deferred; refutable-let becomes a decided 1.0 error (not yet implemented); recursion budgets 1.x; trust list 98 paths and the 1.0 policy; module hash to BLAKE3; §12 checklist updated. |
-| [Typed actors](2026-12-02-TYPED-ACTORS-PROPOSAL.md) | header / status | 1.x additive wrapper; not a 1.0 breaking change. |
+| [Typed actors](2026-12-02-TYPED-ACTORS-PROPOSAL.md) | header / status | 1.x additive wrapper; not a 1.0 breaking change (reversed 9 Dec: in 1.0). |
 | [Int amendment](2026-12-02-V1-INT-AND-ADDITIONS-AMENDMENT.md) | header | Note: A10.4 is 1.0 must-land; D10's UTF-8 guarantee is 2.0. |
 | [Declaration formers](2026-12-05-DECLARATION-FORMERS-AND-REFINEMENTS.md) | header, §11 | §11.1 is 1.0; §11.2 and later are 1.x; S2 still before the freeze. |
 | [Effects profile gating](2026-12-03-EFFECTS-PROFILE-GATING-PROPOSAL.md) | header, §10 | 4 December Sol-by-default is reversed for 1.0; named surface opt-in. |
@@ -300,7 +303,7 @@ a full status pass of core spec §4 or §5.
 - **Patterns Slice 1** has landed; `tests/conformance/lambda-wildcard.fpr`
   shows `fn _`.
 - **`Shape` / `Refine` formers** and the refutable-let error are not built.
-- **Typed actors** are not built; the current API is what 1.0 will freeze.
+- **Typed actors** are not built. (8 December: the current API is what 1.0 will freeze; reversed 9 December, typed actors are in 1.0.)
 - **Native `Bytes`** is still missing (core spec §1.1 / §4). Sol has a
   builtin `Bytes`; native does not.
 - **Module hash** is still FNV-1a-64.
@@ -321,6 +324,6 @@ a full status pass of core spec §4 or §5.
   person who owns entry and exit. Both must be published to meet §1.6.
 - A BLAKE3 digest length, encoding, or the exact converter command.
 - A re-audit of hidden unsafety after `bb980031`.
-- Any change to the remaining undecided `[decide]` clauses (stable `print`,
+- Any change to the remaining undecided `[decide]` clauses (stable `print`, since decided 9 December,
   mailbox contract, store location, and the rest), except those named
   above.

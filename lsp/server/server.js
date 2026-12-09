@@ -486,7 +486,7 @@ function analyze(uri, text) {
     }
 
     // Type / Sig / Struct
-    if ((m = head.match(/^([A-Z][\w']*)\s*(1\s*)?(?:[a-z_][\w']*\s+)*=\s*(Type|Sig|Struct|Layout|Shape|Refine)\b/))) {
+    if ((m = head.match(/^([A-Z][\w']*)\s*(1\s*)?(?:[a-z_][\w']*\s+)*=\s*(Type|Sig|Struct|Layout|Record|Refine)\b/))) {
       const name = m[1], form = m[3], linear = !!m[2];
       const body = clean.slice(i, endLine + 1).join('\n');
       const decl = {
@@ -502,7 +502,7 @@ function analyze(uri, text) {
           decl.children.push({ name: cm[1], kind: SymbolKind.Constructor, line: i + pos.line, col: pos.col });
         }
       } else if (form !== 'Refine') {
-        const sep = form === 'Sig' || form === 'Layout' || form === 'Shape' ? ':' : '=';
+        const sep = form === 'Sig' || form === 'Layout' || form === 'Record' ? ':' : '=';
         for (let li = i; li <= endLine; li++) {
           const l = clean[li];
           const re = new RegExp(
@@ -1265,7 +1265,7 @@ function builtinToken(name) {
   return /^[A-Z][\w']*$/.test(name) ? TT.type : TT.function;
 }
 
-const KEYWORDS = new Set(['case', 'of', 'fn', 'use', 'Type', 'Sig', 'Struct', 'Layout', 'Effect', 'Coeffect', 'Shape', 'Refine', 'if', 'then', 'else', 'and', 'or', 'profile', 'unsafe', 'measure']);
+const KEYWORDS = new Set(['case', 'of', 'fn', 'use', 'Type', 'Sig', 'Struct', 'Layout', 'Effect', 'Coeffect', 'Record', 'Refine', 'if', 'then', 'else', 'and', 'or', 'profile', 'unsafe', 'measure']);
 // effect expression words: keywords only where the feature is on (doc.effects)
 const EFFECT_KEYWORDS = new Set(['perform', 'forward', 'exit', 'handle', 'with', 'managed', 'as', 'in', 'get', 'stage']);
 function isKeyword(doc, word) { return KEYWORDS.has(word) || (doc.effects && EFFECT_KEYWORDS.has(word)); }

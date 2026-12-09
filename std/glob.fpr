@@ -14,7 +14,7 @@
 L = use "list".
 S = use "string".
 
-Rule = Shape { anchored : Bool, parts : List String }.
+Rule = Record { anchored : Bool, parts : List String }.
 
 # ---- single-component wildcard matching (* and ?) ---------------------------------
 

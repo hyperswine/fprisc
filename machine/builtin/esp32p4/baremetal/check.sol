@@ -99,7 +99,7 @@ hardReset tool port = _ = print "Hard resetting via RTS pin..."; lines tool port
 idleSteps = ["lines=00"].
 
 # ---- this check -----------------------------------------------------------------
-Board = Shape { path : String, tool : List String }.
+Board = Record { path : String, tool : List String }.
 
 # Python's `finally: chip.hard_reset(); chip._port.close()`, then the failure
 resetBoard board = case hardReset board.tool board.path of Ok u -> Unit | Err why -> _ = IO.stderrText "{why}\n"; Unit.

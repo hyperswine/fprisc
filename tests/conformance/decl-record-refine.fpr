@@ -1,8 +1,8 @@
-# declaration formers (S2): `Name = Shape { ... }` declares a record shape and `Name = Refine (x : T | p)` a refinement; `S = Shape.` still names a user type called Shape
+# declaration formers: `Name = Record { ... }` declares a record and `Name = Refine (x : T | p)` a refinement; `R = Record.` still names a user type called Record
 Pos = Refine (n : Int | n > 0).
-Point = Shape { x : Int, y : Int }.
-Shape = Type (Square Int | Circle Int).
-S = Shape.
+Point = Record { x : Int, y : Int }.
+Record = Type (Square Int | Circle Int).
+S = Record.
 
 dbl : Pos -> Int.
 dbl n = n * 2.

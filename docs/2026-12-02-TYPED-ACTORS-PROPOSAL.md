@@ -1,6 +1,8 @@
 # Typed actors: `Actor q`, `Self q` and typed replies
 
-Kind: **1.x design**, not implemented. Written against `bb9b3ae` (2 Dec 2026).
+Kind: proposal, the **1.0 design**; not implemented. Written against `bb9b3ae` (2 Dec 2026).
+
+**Status (9 December 2026):** typed actors are in 1.0 (Jack, 9 December), which reverses the 8 December note below. Where this page and the 19 November Q4 decision differ, Q4 stands.
 
 **Status (8 December 2026):** Q4 was amended by the
 [v1.0 goal amendment](2026-12-08-V1-GOAL-AMENDMENT.md) §1.4. 1.0-rel **freezes

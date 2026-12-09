@@ -43,7 +43,7 @@ drain xs acc = case xs of
 # outside the region, or retained in the state slab, then points into the
 # arena, so copy-out must descend it: the consuming twin marks its region
 # mutating (runtime.c REGION_MUT_BIT). Without that the answer was wrong.
-Pt = Shape { a : Int, b : Int }.
+Pt = Record { a : Int, b : Int }.
 nudge : List Pt -> List Pt.
 nudge xs = L.map (fn p -> {a = p.a + 1, b = p.b + 2}) xs.
 records : unsafe Int -> List Pt -> Int.

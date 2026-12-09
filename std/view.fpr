@@ -321,7 +321,7 @@ SecurityMode = Type (PlainText | MaskedText).
 WordWrapMode = Type (WrapNormal | WrapAnywhere).
 # Explicit inherited colour scopes. Tokens are fixed names, not arbitrary CSS.
 ThemeToken = Type (Bg | Ink | Dim | Card | Panel | Line | NamedToken String).
-Theme = Shape { bg : Colour, ink : Colour, dim : Colour, card : Colour, panel : Colour, line : Colour }.
+Theme = Record { bg : Colour, ink : Colour, dim : Colour, card : Colour, panel : Colour, line : Colour }.
 theme : Theme -> Attr .
 theme colours = utilities [DefineColour Bg colours.bg, DefineColour Ink colours.ink,
   DefineColour Dim colours.dim, DefineColour Card colours.card,
@@ -1220,7 +1220,7 @@ assign path value = (localName path, textOf path value).
 # One namespace uses one renderer and one input type. Version changes clear it.
 # Every dependency belongs in input; identity alone is never an invalidation key.
 
-CacheOutput = Shape { statics : List String, dynamics : List String, classes : List String }.
+CacheOutput = Record { statics : List String, dynamics : List String, classes : List String }.
 # A cache remembers its keys most recently used first, so `retain` can keep
 # what was used lately beyond the page that was just drawn.  A frame carries
 # that order, and the keys this render used (most recent first).

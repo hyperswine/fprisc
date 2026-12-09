@@ -1,5 +1,5 @@
 unsafe base.
-Pair = Shape { a:Int, b:Int }.
+Pair = Record { a:Int, b:Int }.
 samplePair b = {a=b, b=2*b}.
 pairStep acc r = acc + r.a + r.b.
 probePairSum seed v = Vector.Lin.fold pairStep seed v.

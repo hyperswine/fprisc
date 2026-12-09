@@ -4,7 +4,7 @@
 # Every op consumes the vector and hands one back — the linearity checker
 # rejects any use-after-consume at compile time.
 
-Student = Shape {age : Int, name : String}.
+Student = Record {age : Int, name : String}.
 
 iota : (k : Int | measure k) -> List Int .
 iota k | k <= 0 = [].

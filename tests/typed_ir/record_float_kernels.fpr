@@ -1,5 +1,5 @@
 unsafe base.
-FloatRow = Shape {i:Int,x:F64,y:F64}.
+FloatRow = Record {i:Int,x:F64,y:F64}.
 sampleFloat n = {i=n,x=1.5,y=2.25}.
 moveFloat : FloatRow -> FloatRow -> FloatRow.
 moveFloat c r = {i=r.i+c.i,x=r.y*c.x,y=r.x+c.y}.

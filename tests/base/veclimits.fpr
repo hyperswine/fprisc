@@ -1,9 +1,9 @@
 # Native layout evidence, nested float products, and wider captured folds.
 unsafe base.
-P = Shape {x : F64, y : F64}.
-R = Shape {pos : P, tag : Int}.
-One = Shape {x : F64}.
-R9 = Shape {a:Int,b:Int,c:Int,d:Int,e:Int,f:Int,g:Int,h:Int,i:Int}.
+P = Record {x : F64, y : F64}.
+R = Record {pos : P, tag : Int}.
+One = Record {x : F64}.
+R9 = Record {a:Int,b:Int,c:Int,d:Int,e:Int,f:Int,g:Int,h:Int,i:Int}.
 build x = Vector.Lin.push x (Vector.Lin.new Unit).
 wrap x = build x.
 from xs = Vector.Lin.fromList xs.

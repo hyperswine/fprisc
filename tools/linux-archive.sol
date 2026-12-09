@@ -19,7 +19,7 @@ profile sol, effects.
 CLI = use "../sol/lib/cli".
 Ops = use "../sol/lib/ops".
 
-ArchiveConfig = Shape {
+ArchiveConfig = Record {
   platform : String,
   rev : String,
   out : String,

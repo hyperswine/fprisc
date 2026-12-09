@@ -59,9 +59,9 @@ Expr = Type (ELiteral MValue | EReference (List String)
 
 Decl = Type (Assign (List String) Expr Site | Declare (List String) MType Site).
 
-Site = Shape { line : Int, column : Int }.
-Space = Shape { values : List (List String, Expr, Site), types : List (List String, MType, Site) }.
-Config = Shape { root : MValue, space : Space }.
+Site = Record { line : Int, column : Int }.
+Space = Record { values : List (List String, Expr, Site), types : List (List String, MType, Site) }.
+Config = Record { root : MValue, space : Space }.
 
 # ---- text ------------------------------------------------------------------
 # Positions are byte offsets into the source; a line and a column come from

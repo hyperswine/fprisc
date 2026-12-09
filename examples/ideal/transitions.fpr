@@ -1,7 +1,7 @@
 # Rewrite of tests/precond.fpr; messages select clauses, guards prove contracts.
 profile base.
 
-State = Shape { amount : Int, hist : Int }.
+State = Record { amount : Int, hist : Int }.
 Msg = Type (Increment Int | Decrement Int | Reset).
 
 addAmount : (n : Int | n > 0) -> State -> State | work addAmount <= 5 | alloc addAmount <= 24.

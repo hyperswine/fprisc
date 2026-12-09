@@ -55,7 +55,7 @@ const tmp=fs.mkdtempSync(path.join(os.tmpdir(),'fpr-printer-styles-'));
    await page.locator('[data-slot]').evaluateAll((els,ds)=>{for(const e of els)e.textContent=ds[Number(e.dataset.slot)];},v.d);
    const selectors=await page.evaluate(()=>Array.from(document.styleSheets).flatMap(s=>Array.from(s.cssRules)).flatMap(r=>r.type===4?Array.from(r.cssRules):[r]).map(r=>r.selectorText));
    assert(selectors.length>100);
-   assert(selectors.every(s=>/^\.fpr-u-[0-5]-[0-9a-f]+(?::focus-visible)?$/.test(s)),selectors.filter(s=>!/^\.fpr-u-/.test(s)));
+   assert(selectors.every(s=>/^\.fpr-u-[0-5]-[0-9a-f]+(?::focus-visible|:hover)?$/.test(s)),selectors.filter(s=>!/^\.fpr-u-/.test(s)));
    assert.equal(await page.locator('article > dl dd').nth(0).innerText(),'220°C');
    assert.equal(await page.locator('article > dl dd').nth(1).innerText(),'60°C');
    assert.equal(await page.locator('article > dl dd').nth(2).innerText(),'0.3Hz');
@@ -81,7 +81,28 @@ const tmp=fs.mkdtempSync(path.join(os.tmpdir(),'fpr-printer-styles-'));
    }
    await page.locator('button').first().focus();
    assert.equal(await page.locator('button').first().evaluate(e=>getComputedStyle(e).outlineWidth),'3px');
-   assert.equal(await page.locator('[role="switch"] > span').count(),1);
+   // Every control is a real, bordered button; the camera has its own pane with WATCH in its bottom-right corner.
+   const actions=page.locator('article [role="group"] button');
+   assert((await actions.count())>=3);
+   assert.equal(await actions.first().evaluate(e=>getComputedStyle(e).borderTopWidth),'1px');
+   assert.equal(await actions.first().evaluate(e=>getComputedStyle(e).borderTopLeftRadius),'8px');
+   // The fixture's tab is watching, so the switch offers UNWATCH.
+   assert.equal(await page.locator('[data-camera-id]').getAttribute('data-camera-on'),'true');
+   assert.equal(await page.locator('[role="switch"]').innerText(),'UNWATCH');
+   assert.equal(await page.locator('[role="switch"]').getAttribute('aria-checked'),'true');
+   assert.equal(await page.locator('[data-camera-id]').evaluate(e=>getComputedStyle(e).backgroundColor),'rgb(0, 0, 0)');
+   assert(await page.locator('[role="switch"]').evaluate(e=>{const pane=e.closest('section').getBoundingClientRect(),b=e.getBoundingClientRect(),host=e.closest('section').querySelector('[data-camera-id]').getBoundingClientRect();
+     return b.top>=host.bottom && pane.right-b.right<40 && b.left>pane.left+pane.width/2;}),'WATCH sits below the picture at the right of the camera pane');
+   // Details, notifications and the cancel question are popups; the card keeps one cut-off line for each kind of text.
+   assert.equal(await page.locator('[role="dialog"][aria-label^="Details for"]').evaluate(e=>[getComputedStyle(e).position,e.contains(document.querySelector('[data-camera-id]'))].join()),'fixed,false');
+   assert.equal(await page.locator('[role="dialog"][aria-label^="Notifications for"]').evaluate(e=>getComputedStyle(e).display),'none');
+   assert.equal(await page.locator('[role="dialog"][aria-label="Confirm cancelling the print"]').evaluate(e=>getComputedStyle(e).display),'none');
+   const summary=page.locator('[data-alert-summary]');
+   assert.match(await summary.innerText(),/^Print paused.*Filament runout reported · \+1 more$/);
+   assert.deepEqual(await summary.evaluate(e=>{const c=getComputedStyle(e);return [c.whiteSpace,c.textOverflow,c.overflowX];}),['nowrap','ellipsis','hidden']);
+   assert.match(await page.locator('button[aria-label^="Notifications for"]').innerText(),/3$/,'bell counts the pause and both alerts');
+   for(const sel of ['article > p[title]','article > p[role="status"]'])
+     assert(await page.locator(sel).first().evaluate(e=>e.getBoundingClientRect().height<=22),'reserved lines stay one line');
    assert.equal(await page.locator('[aria-label="Printer alerts"]').count(),1);
    assert.equal(await page.locator('[aria-label="Printer alerts"] li').count(),2);
    assert.match(await page.locator('[aria-label="Printer alerts"]').innerText(),/Filament runout reported/);
@@ -203,12 +224,28 @@ const tmp=fs.mkdtempSync(path.join(os.tmpdir(),'fpr-printer-styles-'));
    assert.equal(pulls,1,'a progress update must not reconnect the stream');
    const ratio=await live.locator('[role="progressbar"]').evaluate(e=>e.firstChild.getBoundingClientRect().width/e.getBoundingClientRect().width);
    assert(Math.abs(ratio-.64)<.003,'dynamic progress utility travels with Live morph');
-   await live.getByRole('button',{name:/Hide details/}).click();
+   assert.equal(await live.locator('[role="switch"]').innerText(),'UNWATCH');
+   // Details and camera are independent panes: opening and closing details leaves the stream alone.
+   const cardHeight=await live.locator('article').evaluate(e=>e.getBoundingClientRect().height);
+   await live.getByRole('button',{name:'Details',exact:true}).click();
+   await live.getByRole('dialog',{name:/Details for/}).waitFor();
+   assert.equal(await live.locator('article').evaluate(e=>e.getBoundingClientRect().height),cardHeight,'a popup leaves the card height alone');
+   await live.getByRole('button',{name:/Close Details/}).click();
+   await live.getByRole('dialog',{name:/Details for/}).waitFor({state:'hidden'});
+   await live.getByRole('button',{name:/Notifications for/}).click();
+   await live.getByRole('dialog',{name:/Notifications for/}).waitFor();
+   await live.getByRole('button',{name:/Close Notifications/}).click();
+   await live.getByRole('dialog',{name:/Notifications for/}).waitFor({state:'hidden'});
+   assert.equal(await live.locator('article').evaluate(e=>e.getBoundingClientRect().height),cardHeight);
+   assert.equal(await live.locator('[data-camera-id] img').evaluate(e=>e===window.originalImage&&e.hasAttribute('src')),true,'details toggle keeps the stream');
+   assert.equal(pulls,1);
+   await live.locator('[role="switch"]').click();
    await live.waitForFunction(()=>!document.querySelector('[data-camera-id]').shadowRoot.querySelector('img').hasAttribute('src'));
+   await live.waitForFunction(()=>document.querySelector('[role="switch"]').textContent==='WATCH');
    await live.close();
    const exited=new Promise(resolve=>child.once('exit',resolve));child.kill('SIGTERM');await exited;
   }
-  console.log('PASS actual native Live printer: generated body/media, per-tab camera, dynamic progress CSS, stable shadow/stream through telemetry and collapse cleanup; 1/4 harts');
+  console.log('PASS actual native Live printer: generated body/media, per-tab camera, dynamic progress CSS, stable shadow/stream through telemetry and details, WATCH/UNWATCH; 1/4 harts');
   console.log('PASS printer presentation: generated local rules only, document ownership, wide/narrow layout, progress, camera geometry, keyboard focus, component isolation and generated media lifecycle (visibility, disconnect, failure, toggle, BFCache, detach); 1/4 harts');
  } finally {for(const child of children)if(child.exitCode===null&&child.signalCode===null)child.kill('SIGTERM');if(browser)await browser.close();fs.rmSync(tmp,{recursive:true,force:true});}
 })().catch(e=>{if(e.stdout)console.error(e.stdout.toString());if(e.stderr)console.error(e.stderr.toString());console.error(e);process.exitCode=1;});

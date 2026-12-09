@@ -12,7 +12,7 @@ S = use "std/string".
 Program = use "std/program".
 
 Tab = Type (Register | Receipts | Admin).
-Client = Shape { tab : Tab, open : Int, on : Bool, draft : String, cart : List (String, Int) }.
+Client = Record { tab : Tab, open : Int, on : Bool, draft : String, cart : List (String, Int) }.
 init = { tab = Register, open = 0, on = False, draft = "", cart = [("FW", 2)] }.
 Msg = Type (Login String String | Restock String Int | Cash String | ClientState Client | Quit).
 codec = @Msg.

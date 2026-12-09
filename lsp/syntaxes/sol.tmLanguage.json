@@ -124,7 +124,7 @@
       "name": "keyword.control.transaction.sol"
     },
     "typeDecl": {
-      "match": "^([A-Z][A-Za-z0-9_']*)\\s*(1)?\\s*(?:[a-z_][A-Za-z0-9_']*\\s+)*(=)\\s*(Type|Sig|Struct|Layout|Effect|Coeffect|Shape|Refine)\\b",
+      "match": "^([A-Z][A-Za-z0-9_']*)\\s*(1)?\\s*(?:[a-z_][A-Za-z0-9_']*\\s+)*(=)\\s*(Type|Sig|Struct|Layout|Effect|Coeffect|Record|Refine)\\b",
       "captures": {
         "1": {
           "name": "entity.name.type.sol"
@@ -174,7 +174,7 @@
       "name": "keyword.control.sol"
     },
     "storage": {
-      "match": "\\b(Type|Sig|Struct|Layout|Effect|Coeffect|Shape|Refine)\\b",
+      "match": "\\b(Type|Sig|Struct|Layout|Effect|Coeffect|Record|Refine)\\b",
       "name": "storage.type.sol"
     },
     "realtime": {

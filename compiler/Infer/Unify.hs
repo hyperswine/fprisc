@@ -294,7 +294,7 @@ closedScheme (Forall qs rqs t) =
 
 -- ---- Ty (surface annotations) -> Type ---------------------------------------
 
--- with named record aliases (`MyRecord = Shape {a : String, b : Int}.`): a bare
+-- with named record aliases (`MyRecord = Record {a : String, b : Int}.`): a bare
 -- TCon hit in the alias table becomes its (closed) record type
 type ShapeAliases = M.Map Name [(Name, Ty)]
 

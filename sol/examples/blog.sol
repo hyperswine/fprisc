@@ -8,7 +8,7 @@ ui = use "../lib/ui".
 # comments) come back when you revisit — the client stores a session token,
 # the model lives server-side keyed by it.
 
-Post = Shape {body : String, title : String}.
+Post = Record {body : String, title : String}.
 
 posts = [
   {title = "Why SoA",

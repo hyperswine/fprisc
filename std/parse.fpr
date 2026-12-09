@@ -24,7 +24,7 @@ O = use "option".
 R = use "result".
 S = use "string".
 
-State = Shape { src : String, pos : Int }.
+State = Record { src : String, pos : Int }.
 Parser a = Type (Parser (State -> Result (a, State) (Int, String))).
 
 apply : Parser a -> State -> Result (a, State) (Int, String) .

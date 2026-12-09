@@ -93,7 +93,7 @@ data LinInfo = LinInfo
     liConFnFields :: M.Map Name [LShape]
   }
 
--- A NAMED record type (`Cols = Shape { xs : Vector Int, ... }`, a TShape) is the
+-- A NAMED record type (`Cols = Record { xs : Vector Int, ... }`, a TShape) is the
 -- record it names: its owned fields are owned through a declared signature
 -- exactly as they are through an inferred one or a record type spelled out
 -- in the signature.  Without this a declared `Cols -> Cols` was a hole: the

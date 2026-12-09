@@ -13,6 +13,7 @@ Collector = use "examples/printer-telemetry".
 View = use "examples/printers".
 Care = use "printer-dashboard/care".
 Filament = use "printer-dashboard/filamentledger".
+PrintCheck = use "printer-dashboard/printcheck".
 CareProgram = use "printer-dashboard/careprogram".
 Login = use "printer-dashboard/loginview".
 LoginProgram = use "printer-dashboard/loginprogram".
@@ -130,7 +131,10 @@ model registry care =
   {m | printers = View.values "printers" value, auth = View.values "auth" value, generated = View.integer "generated_at" value, demo = View.boolean "demo" value, issue = "", care = notes.state, careProblem = notes.problem}.
 update registry care event m =
   (next, commands) = View.updateWith (fn old -> old) event m;
-  _ = case event of Live.Msg sid (View.CancelConfirm printer) -> confirmStop registry sid printer m | _ -> Unit;
+  _ = case event of
+      Live.Msg sid (View.CancelConfirm printer) -> confirmStop registry sid printer m
+    | Live.Msg sid (View.Detect printer) -> if sid > 0 and not m.demo then Registry.put registry (Registry.Check printer) else Unit
+    | _ -> Unit;
   notes = case event of
     Live.Msg sid (View.CareChange action printer target revision raw) -> if sid > 0 then Care.change care action printer target revision raw else Care.get care
   | _ -> Care.get care;
@@ -150,7 +154,7 @@ exportAssets path =
   _ = need (F.writeText "{path}/printer_login.html" (Login.html Unit));
   print "generated printer browser assets".
 main =
-  defaults = J.object [("port", J.Integer 6730), ("address", J.Text "127.0.0.1"), ("origin", J.Text "https://3dprint.cswine.cloud"), ("auth", J.Text "examples/printer-dashboard/auth.json"), ("config", J.Text ""), ("credentials-env-file", J.Text ""), ("store", J.Text "printer-native.kvlog"), ("maintenance-store", J.Text ""), ("session-store", J.Text ""), ("filament-ledger", J.Text ""), ("demo", J.Boolean False), ("export-assets", J.Text "")];
+  defaults = J.object [("port", J.Integer 6730), ("address", J.Text "127.0.0.1"), ("origin", J.Text "https://3dprint.cswine.cloud"), ("auth", J.Text "examples/printer-dashboard/auth.json"), ("config", J.Text ""), ("credentials-env-file", J.Text ""), ("store", J.Text "printer-native.kvlog"), ("maintenance-store", J.Text ""), ("session-store", J.Text ""), ("filament-ledger", J.Text ""), ("print-check", J.Text "http://127.0.0.1:6740"), ("demo", J.Boolean False), ("export-assets", J.Text "")];
   v = need (Config.load {defaults = defaults, file = O.None, envPrefix = "PRINTER_HOST_", args = P.args Unit});
   if text "export-assets" v != "" then exportAssets (text "export-assets" v) else run v.
 run v =
@@ -176,7 +180,9 @@ run v =
       else if row.h264 then Camera.startH264 {id = row.id, host = row.host, port = row.cameraPort, peer = row.cameraPeer, ca = row.cameraCa, code = code, gate = gate, maxFrame = 4194304}
       else Camera.start {id = row.id, host = row.host, port = row.cameraPort, peer = row.cameraPeer, ca = row.cameraCa, gate = gate, login = need (Frame.login "bblp" code), maxFrame = 4194304};
     _ = A.spawnWith (A.Static 16) (cameraStats registry row.id camera.manager);
-    O.Some {id = row.id, port = camera.port, gate = gate}) printers;
+    O.Some {id = row.id, port = camera.port, gate = gate, video = row.h264}) printers;
+  # "DETECT SPAGHETTI": a detector on this machine judges one camera picture (see printcheck.fpr).
+  _ = PrintCheck.start registry (text "print-check" v) (L.map (fn row -> row.id) printers) cameras;
   parent = myself 0;
   view = A.spawnWith (A.Static 16) (fn me ->
     cfg = {Live.defaults | port = 0, title = "Print room", store = text "store" v, journal = False,
