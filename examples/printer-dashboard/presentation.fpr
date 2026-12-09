@@ -1,5 +1,7 @@
 # Printer presentation is local typed data. Names here are FP-RISC functions,
 # never selectors. Every element owns its declarations, including its reset.
+profile extbase.
+
 G = use "std/view".
 L = use "std/list".
 p = G.Px.

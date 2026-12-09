@@ -629,3 +629,8 @@ they began.
 ## 9 December: the record former
 
 - [`Record` replaces `Shape`](2026-12-09-RECORD-FORMER.md): `Point = Record { x : Int, y : Int }.`; `Shape {` and bare braces are refused with the rewrite; tree converted.
+
+## 9 December: the std layer gate
+
+- [The std layer gate](2026-12-09-STD-LAYER-GATE.md): the compiler and Sol enforce `std/layers.tsv` on the resolved import graph; the profile is a ceiling, and a program with no profile line is Base; pinned std modules take their layer from the release-owned `std/layer-identities.tsv`; `std/digest` and `std/term` split (`std/sha`, `std/termapp`); audit and changes in fprisc, QOS and the app repositories.
+- [The Builtin prelude](2026-12-09-BUILTIN-PRELUDE.md): `profile builtin` loads `core/builtin.fpr` (548 lines split out of the prelude), pruned to what the program reaches; all 28 Core and Builtin modules type-check under it; a program may not redefine a prelude name.

@@ -12,7 +12,7 @@ H = use "helpers".
 J = use "std/jsondoc".
 programs root = [
   ("hello", "profile base.\nmain = print 42.\n", ""),
-  ("std-live", "profile base.\nLive = use \"std/live\".\nmain = print 42.\n", ""),
+  ("std-live", "profile extbase.\nLive = use \"std/live\".\nmain = print 42.\n", ""),
   ("pos1", "", "{root}/examples/pos1.fpr")].
 # value of ("key", "value") in GHC's Haskell-show statistics / --info output
 field key text = lead = "(\"{key}\", \""; i = Str.indexOf lead text;

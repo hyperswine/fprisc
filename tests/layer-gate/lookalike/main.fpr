@@ -1,0 +1,4 @@
+# A local module that is merely NAMED std/file has no layer: admitted.
+profile builtin.
+F = use "std/file".
+main = F.answer.

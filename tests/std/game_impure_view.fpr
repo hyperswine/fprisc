@@ -1,4 +1,6 @@
 # Negative test: Game.app view must not perform side effects (direct or transitive).
+profile extbase.
+
 Game = use "std/game".
 
 init flags = (flags, Game.none).

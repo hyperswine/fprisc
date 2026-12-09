@@ -1,0 +1,121 @@
+# std/termapp.fpr -- TermApp: a terminal application, the same shape as a web one (ExtBase).
+#
+#   App = use "std/termapp".
+#   Term = use "std/term".
+#   App.run { init, update, view, subs }
+#
+#     init    : model
+#     update  : App.Ev msg -> model -> (model, List (App.Cmd msg))
+#     view    : (Int, Int) -> model -> List String     the screen, a line each,
+#                                                     for a terminal that size
+#     subs    : model -> List (App.Sub msg)
+#
+# It is std/live's loop with a terminal where the browser was: `update` is a pure
+# function of events, effects are data (After, Run, Quit; Every), and the driver
+# owns the device.  A key is an event the way a click is:
+#
+#   App.Key (Term.Char "é")    a key; std/term has the keys, the decoder and the screen
+#   App.Resized cols rows      at the start, and whenever the window changes
+#   App.Msg msg                what a command or a subscription produced
+#
+# ^C is a key (`Term.Ctrl "c"`): the program decides what it means.  The terminal is
+# put back -- raw mode off, the main screen, the cursor -- however the program
+# ends, including a panic or a signal.
+#
+# This was `Term.run` in std/term until 9 Dec 2026: the loop is a framework, so it
+# is ExtBase, and the terminal's mechanisms stayed Base in std/term.
+
+Term = use "term".
+OS = use "os".
+O = use "option".
+A = use "actor".
+
+Ev msg = Type (Key Term.Key | Resized Int Int | Msg msg).
+Cmd msg = Type (After Int msg | Run (Unit -> msg) | Quit).
+Sub msg = Type (Every Int msg).
+
+# ---- the loop ----------------------------------------------------------------------------------
+# state: the model, the screen as last painted, the window, undecoded input
+St = Type (St model screen cols rows pending).
+
+run app = case OS.ttyRaw True of
+    Err why -> _ = Sys.stderr "term: {why}\n"; 1
+  | Ok _ ->
+      me = myself 0;
+      _ = OS.write 1 (strJoin "" (Term.altScreen :: Term.hideCursor :: Term.clear :: Nil));
+      size = OS.ttySize Unit;
+      _ = startSubs me (app.subs app.init) Nil;
+      code = (case size of (cols, rows) -> loop me app (step me app (Resized cols rows) (St app.init Nil cols rows "")) 100);
+      _ = OS.write 1 (strJoin "" (Term.showCursor :: Term.mainScreen :: Nil));
+      _ = OS.ttyRaw False;
+      code.
+
+# one turn: keys, then messages, then a look at the window's size; sleep when
+# nothing happened (0.2 ms backing off to 20 ms; a quiet turn allocates nothing)
+#
+# `app` is spelled out rather than left as a bare variable: these two
+# recursive helpers reach into it (through `step`) for update, subs and
+# view, so a signature that said `a` would promise to accept anything and
+# then project three fields out of it.  The open tail `| r` is what lets a
+# caller's record carry `init` as well.
+loop : Int -> { update : Ev msg -> model -> (model, List (Cmd msg)), subs : model -> List (Sub msg), view : (Int, Int) -> model -> List String | r } -> O.Option St -> Int -> Int .
+loop me app st0 wait0 =
+  _ = Sys.loop (st0, wait0) (fn cur ->
+    (stOpt, wait) = cur;
+    case stOpt of
+        O.None -> (False, cur)
+      | O.Some st -> (if OS.ready 0 then (True, (keys me app st, 200))
+          else (case receiveNow me of
+              Ok m -> next = message me app st m; _ = drop m; (True, (next, 200))
+            | Err _ -> (case st of St model screen cols rows pending ->
+                (case OS.ttySize Unit of (c2, r2) ->
+                    (if c2 != cols or r2 != rows then (True, (step me app (Resized c2 r2) (St model Nil c2 r2 pending), 200))
+                     else if strlen pending > 0 then (True, (flushPending me app st, 200))
+                     else _ = Sys.sleepUs wait; (True, (stOpt, if wait >= 20000 then 20000 else wait * 2))))))));
+  0.
+
+message me app st m = case m of Ok msg -> step me app (Msg msg) st | Err _ -> O.Some st.
+
+# what was read, decoded; a lone ESC waits one quiet turn (flushPending) to be sure
+keys me app st = case st of St model screen cols rows pending ->
+  (case OS.read 0 4096 of
+      Err _ -> O.Some st
+    | Ok bytes -> (if strlen bytes == 0 then O.None
+        else (case Term.decode False (strcat pending bytes) of (ks, rest) -> feed me app ks (St model screen cols rows rest)))).
+
+flushPending me app st = case st of St model screen cols rows pending ->
+  (case Term.decode True pending of (ks, rest) -> feed me app ks (St model screen cols rows "")).
+
+feed : Int -> { update : Ev msg -> model -> (model, List (Cmd msg)), subs : model -> List (Sub msg), view : (Int, Int) -> model -> List String | r } -> (ks : List Term.Key | measure ks) -> St -> O.Option St .
+feed me app ks st = case ks of
+    Nil -> O.Some st
+  | k :: r -> (case step me app (Key k) st of O.None -> O.None | O.Some st2 -> feed me app r st2).
+
+# one update, its effects, and the repaint.  None = Quit.
+step me app ev st = case st of St model screen cols rows pending ->
+  (case app.update ev model of (model2, cmds) ->
+      quit = perform me cmds;
+      _ = startSubs me (app.subs model2) (app.subs model);
+      lines = app.view (cols, rows) model2;
+      _ = Term.paint screen lines 0 rows Nil;
+      (if quit then O.None else O.Some (St model2 lines cols rows pending))).
+
+perform : Int -> (cmds : List (Cmd msg) | measure cmds) -> Bool .
+perform me cmds = case cmds of
+    Nil -> False
+  | c :: r -> (case c of
+        Quit -> _ = perform me r; True
+      | After ms msg -> _ = spawn (fn self -> _ = Sys.sleepUs (ms * 1000); A.sendSure self me (Ok msg)); perform me r
+      | Run work -> _ = spawn (fn self -> A.sendSure self me (Ok (work Unit))); perform me r).
+
+# a ticker per NEW subscription: it sends its message every ms (the loop has no
+# way to stop one yet, so an app's `subs` should be steady, or ignore stale ticks)
+startSubs : Int -> (subs : List (Sub msg) | measure subs) -> List (Sub msg) -> Unit .
+startSubs me subs old = case subs of
+    Nil -> Unit
+  | Every ms msg :: r -> (if member ms msg old then startSubs me r old
+      else _ = spawn (fn self -> ticking me ms msg); startSubs me r old).
+member : Int -> msg -> (subs : List (Sub msg) | measure subs) -> Bool .
+member ms msg subs = case subs of Nil -> False | Every m x :: r -> (if m == ms and x == msg then True else member ms msg r).
+ticking : Int -> Int -> msg -> Unit .
+ticking me ms msg = _ = Sys.loop Unit (fn _ -> _ = Sys.sleepUs (ms * 1000); _ = send me (Ok msg); (True, Unit)); Unit.

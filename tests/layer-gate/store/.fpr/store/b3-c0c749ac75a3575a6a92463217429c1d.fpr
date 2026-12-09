@@ -1,0 +1,2 @@
+# A committed module that is not a std module: no row in std/layer-identities.tsv names its hash.
+k = 7.

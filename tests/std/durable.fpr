@@ -1,4 +1,4 @@
-profile base.
+profile extbase.
 # std/durable: a model's durable fields as one value, opened, saved, reopened;
 # a save is ANSWERED, and a refused one leaves the program running.
 #   ./fpr run tests/std/durable.fpr PATH

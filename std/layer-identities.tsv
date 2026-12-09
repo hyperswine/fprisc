@@ -1,0 +1,86 @@
+# Std layer identities: the std module, and its layer, that a pinned hash is
+# (docs/2026-12-09-STD-LAYER-GATE.md, "Pinned std modules"). Once std/actor
+# changes, `use "std/actor#b3:…"` resolves from a project's .fpr store, a file
+# with no layers.tsv beside it; the layer gate classifies it by its row here.
+# Release-owned: `sol tools/std-identities.sol write VERSION` adds rows when a
+# version is cut (and wrote the first ones, as 0.19.0-dev, when the table was
+# made on 9 Dec 2026); a row is never edited or removed. Where one hash has
+# more than one row, the last is its layer. A hash with no row is unclassified.
+# hash	module	layer	version
+b3:30aefdbf1ba2dfba93ef56fb7d16debb	option	core	0.19.0-dev
+b3:e21adc1a7787287a48b9a306a63a8ea5	order	core	0.19.0-dev
+b3:1add51fecd23dd7d79a3056198d68217	result	core	0.19.0-dev
+b3:1d69e0f48c34accd34a2fe028ef98f71	color	builtin	0.19.0-dev
+b3:ade217e35485e8dbd37b013698c6675a	decode	builtin	0.19.0-dev
+b3:ebfb978af73f9941e7104c590cc48d6d	effect	builtin	0.19.0-dev
+b3:b452afa40f0ffe375548dbde2d2e2cd0	geom	builtin	0.19.0-dev
+b3:567d072b5d4e589c4a373680318b92b4	glob	builtin	0.19.0-dev
+b3:1502484303a29f8b47db367f200167a0	gpio	builtin	0.19.0-dev
+b3:3da60b5589a8ff5aa5e6f330075a3b16	json	builtin	0.19.0-dev
+b3:ffe0deb5a71049afc44f22e0645cab36	jsondoc	builtin	0.19.0-dev
+b3:8669408caa554774c36b6ebc3ebf193b	keys	builtin	0.19.0-dev
+b3:c9c3f59ec5cfe60bf982db26ddfdc28e	lens	builtin	0.19.0-dev
+b3:f2f915feeee4ca90dc3ac30ee76a3369	list	builtin	0.19.0-dev
+b3:8ded53ae67e2e9468969ab09630171ec	math	builtin	0.19.0-dev
+b3:8ba74768c51ca952120c0cbd8ff6adb5	parse	builtin	0.19.0-dev
+b3:bc1027f79ed06c53e64d7a068858d374	path	builtin	0.19.0-dev
+b3:908a8784a3c2e04787512db258db5027	semver	builtin	0.19.0-dev
+b3:6abd93ff567cb3a11b505581e4af218a	sha	builtin	0.19.0-dev
+b3:b2c3736fe6e19b5d0812d67c4ba0b417	sortedmap	builtin	0.19.0-dev
+b3:7e2b683dd4f8fbbd0aba1ac94ed9f8e9	std	builtin	0.19.0-dev
+b3:41febd1b6748e4b6a17be02aaa689672	string	builtin	0.19.0-dev
+b3:9ba70538c6e7547d02717828b805657b	tangnano20k/fat	builtin	0.19.0-dev
+b3:d50ce3708912e542f784f2e8ec2e033e	tangnano20k/pin76	builtin	0.19.0-dev
+b3:7440880b266fb53daa269d194405ca06	tangnano20k/sd	builtin	0.19.0-dev
+b3:89e6d5152045ad1ffd79b7924be15dc7	test	builtin	0.19.0-dev
+b3:753b026f0035ef87e21ccd456b9d91fe	toml	builtin	0.19.0-dev
+b3:94e9e60326966df37d4b225257a32919	wire	builtin	0.19.0-dev
+b3:73500e8034eb79a75a74a6f5acaca336	actor	base	0.19.0-dev
+b3:a636708ca78999326bdc851b1ec851f8	binary	base	0.19.0-dev
+b3:efb6392175775192d9d6d4918cd60532	cli	base	0.19.0-dev
+b3:b5462470c5d80a3a0628ab36734697ed	clock	base	0.19.0-dev
+b3:f308de1c71e9bfd777cd90aa6c705165	config	base	0.19.0-dev
+b3:42d0c01d2878f163f13a3549934c2e46	crypto	base	0.19.0-dev
+b3:35674fc392b2e528f40ef587a531d440	digest	base	0.19.0-dev
+b3:67db7cae97ceff29934e2925979563d4	encoding	base	0.19.0-dev
+b3:cc46a81d86425cd915473bf0ae0d0a33	esp	base	0.19.0-dev
+b3:e40c13919d93fa5fd1ce8d634dc70ee9	file	base	0.19.0-dev
+b3:26436b0ed336f472e6291ef58eac9030	fixedmap	base	0.19.0-dev
+b3:c1df1fd4f32d286692ff5acb419b5694	http	base	0.19.0-dev
+b3:2e71aee002e1585f73622178a50c2544	job	base	0.19.0-dev
+b3:e203e9fb79b98d67c8e39da23e65bcf3	journal	base	0.19.0-dev
+b3:7eadc61dee3bf68a77c177ed0228365d	keyedlist	base	0.19.0-dev
+b3:51bf105a4b21043ebaaa4bab1595da6c	kvlog	base	0.19.0-dev
+b3:d16e92e13d00550a09b0d497a68d2fad	log	base	0.19.0-dev
+b3:ba60bde8b2eb799214b95cbff0f25218	map	base	0.19.0-dev
+b3:b575cb7e7718b65d360f9c568e6a1e65	mqtt	base	0.19.0-dev
+b3:4bc3c4152efb5a6d076d3d85d1fa7693	os	base	0.19.0-dev
+b3:b500233efacee23c83a1fd546cfc3bd6	ownedtransport	base	0.19.0-dev
+b3:c8b9a4e7c478a375bea52820da28d749	poller	base	0.19.0-dev
+b3:3bb57213e49e3ba8334b35b9992f5f58	proc	base	0.19.0-dev
+b3:403587c77228c1e5598276ffd0f11542	program	base	0.19.0-dev
+b3:698a2e714d6fb5f90ef35e35a681129c	readiness	base	0.19.0-dev
+b3:62a765737f3910fadf6ce6e556903493	store	base	0.19.0-dev
+b3:7f2add217ad25aebbda7342311075b56	stream	base	0.19.0-dev
+b3:196442f626b1457ec3ab7762226861ee	supervisor	base	0.19.0-dev
+b3:39e5dcd0691ca7b8b1c4e1c7a9e6177a	task	base	0.19.0-dev
+b3:87ce5f37af524c59173c9b61e27c4af5	tcp	base	0.19.0-dev
+b3:339287cef9330695ce0f5a587c1e551e	term	base	0.19.0-dev
+b3:bdf1333d98a2188379546f1c51524195	tls	base	0.19.0-dev
+b3:0b0021db5cbab9c5e6db9d1c58a04a53	transport	base	0.19.0-dev
+b3:97ee2e06bf6e1e3bf6d824192de9e4a1	vector	base	0.19.0-dev
+b3:3d1da771291e7a189fe9d9ce4e0a48e4	ws	base	0.19.0-dev
+b3:3f5449f92023192766ad4f2b9504c217	browser	extbase	0.19.0-dev
+b3:2f0192ea3ac2b757bb86e0bcc536f8fa	clientcalc	extbase	0.19.0-dev
+b3:a8177bdb287531b41c851e1e2d7afb00	game	extbase	0.19.0-dev
+b3:96d865f1d2e282dd87b83e7ade704587	javascript	extbase	0.19.0-dev
+b3:f4aa31d38d83eddf30c38f70dd1a4564	live	extbase	0.19.0-dev
+b3:2de737f1759c70502a1def3b9fb6da88	livejs	extbase	0.19.0-dev
+b3:ef2d6865d76da313aee90fe0594e164e	livereload	extbase	0.19.0-dev
+b3:f204df1413c61a1b800a7603693a831a	mvu	extbase	0.19.0-dev
+b3:26f274ab51a88bcaa8f05a7174cc52de	reload	extbase	0.19.0-dev
+b3:10baf47d67cec3064fa9970c512d33f5	reloadcatalog	extbase	0.19.0-dev
+b3:9318f4da3c5ce40046bc7346800aca13	termapp	extbase	0.19.0-dev
+b3:0cfc8ece3bae2020f7e1365e2313cba6	ui	extbase	0.19.0-dev
+b3:7e47528d215638bef781a8bcbc1d9252	view	extbase	0.19.0-dev
+b3:11871e13198682964f543bff1d2f6ed6	watch	extbase	0.19.0-dev

@@ -1,7 +1,8 @@
 #!/usr/bin/env -S fpr run
 # Same terminal app, durable list and commands as ../todo.fpr.
-profile base.
+profile extbase.
 Term = use "std/term".
+App = use "std/termapp".
 Live = use "std/live".
 List = use "std/list".
 String = use "std/string".
@@ -15,10 +16,10 @@ fields = [Live.field Live.Always @Model.items].
 init = {items = Nil, at = 0, draft = "", note = "", seconds = 0}.
 
 # a save is answered: the note says which
-save store m = Term.Run (fn u -> case Live.durableSave store m of Ok _ -> Saved "saved" | Err why -> Saved "NOT saved: {why}").
+save store m = App.Run (fn u -> case Live.durableSave store m of Ok _ -> Saved "saved" | Err why -> Saved "NOT saved: {why}").
 changed store m = (m, save store m :: Nil).
 unchanged m = (m, Nil).
-quit m = (m, Term.Quit :: Nil).
+quit m = (m, App.Quit :: Nil).
 count m = List.length m.items.
 
 # Internal arithmetic invariant: an empty list selects 0, otherwise 0..n-1.
@@ -40,19 +41,19 @@ addDraft store text m = {m | items = List.append m.items [{text = text, done = F
 
 # One event per clause. Commands remain values; update performs no I/O: the
 # store is closed over by the save command, never held in the model.
-updateWith store (Term.Resized _ _) m = unchanged m.
-updateWith store (Term.Msg (Saved what)) m = {m | note = what} |> unchanged.
-updateWith store (Term.Msg Second) m = {m | seconds = m.seconds + 1} |> unchanged.
-updateWith store (Term.Key (Term.Char c)) m = {m | draft = strcat m.draft c} |> unchanged.
-updateWith store (Term.Key Term.Backspace) m = {m | draft = dropLastChar m.draft} |> unchanged.
-updateWith store (Term.Key Term.Enter) m = addDraft store (String.trim m.draft) m.
-updateWith store (Term.Key Term.Up) m = move (-1) m.
-updateWith store (Term.Key Term.Down) m = move 1 m.
-updateWith store (Term.Key Term.Tab) m = {m | items = List.indexedMap (toggleAt m.at) m.items} |> changed store.
-updateWith store (Term.Key Term.Delete) m = {m | items = removeAt m.at m.items} |> clampAt |> changed store.
-updateWith store (Term.Key Term.Escape) m = quit m.
-updateWith store (Term.Key (Term.Ctrl "q")) m = quit m.
-updateWith store (Term.Key _) m = unchanged m.
+updateWith store (App.Resized _ _) m = unchanged m.
+updateWith store (App.Msg (Saved what)) m = {m | note = what} |> unchanged.
+updateWith store (App.Msg Second) m = {m | seconds = m.seconds + 1} |> unchanged.
+updateWith store (App.Key (Term.Char c)) m = {m | draft = strcat m.draft c} |> unchanged.
+updateWith store (App.Key Term.Backspace) m = {m | draft = dropLastChar m.draft} |> unchanged.
+updateWith store (App.Key Term.Enter) m = addDraft store (String.trim m.draft) m.
+updateWith store (App.Key Term.Up) m = move (-1) m.
+updateWith store (App.Key Term.Down) m = move 1 m.
+updateWith store (App.Key Term.Tab) m = {m | items = List.indexedMap (toggleAt m.at) m.items} |> changed store.
+updateWith store (App.Key Term.Delete) m = {m | items = removeAt m.at m.items} |> clampAt |> changed store.
+updateWith store (App.Key Term.Escape) m = quit m.
+updateWith store (App.Key (Term.Ctrl "q")) m = quit m.
+updateWith store (App.Key _) m = unchanged m.
 
 # UTF-8 backspace: remaining byte positions prove this recursion terminates.
 dropLastChar s = dropGo s (strlen s - 1).
@@ -73,12 +74,12 @@ view (_, _) m =
   Term.bold "To do" :: Term.dim "{List.length (List.filter done m.items)} of {count m} done   up {m.seconds} s   {m.note}" :: ""
   :: List.append (List.indexedMap (rowAt m.at) m.items)
        ["", "> {m.draft}_", "", Term.dim "Enter add   Up/Down move   Tab tick   Delete remove   Esc quit"].
-subs _ = Term.Every 1000 Second :: Nil.
+subs _ = App.Every 1000 Second :: Nil.
 
 pathOf (path :: _) = path.
 pathOf Nil = "todo.kvlog".
 # the store opened once: the list's last value laid over `init`, or a refusal by name
-opened (Ok (model, store)) = Term.run {init = model, update = updateWith store, view = view, subs = subs}.
+opened (Ok (model, store)) = App.run {init = model, update = updateWith store, view = view, subs = subs}.
 opened (Err why) = Program.fail 1 "todo: {why}".
 run : String -> Int .
 run path = Live.durableOpen fields path init |> opened.

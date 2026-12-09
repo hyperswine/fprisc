@@ -1,5 +1,7 @@
 # Authoritative hosted UI presentation. Presets are typed local atoms, not
 # names looked up in a browser stylesheet. The build exports their values to Sol.
+profile extbase.
+
 G = use "std/view".
 L = use "std/list".
 append = L.append.

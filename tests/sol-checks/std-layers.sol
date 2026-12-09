@@ -3,8 +3,10 @@
 # core < builtin < base < extbase. `app` modules are application-specific and
 # leave std (Q7); nothing outside `app` may import one. A finding is
 # "std-layers:<module>" (a module without one row, a row without a module, or
-# a module importing above its layer); known gaps are rows in
-# tests/sol-checks-known-failures.tsv.
+# a module importing above its layer), or "std-layers:identities" when
+# std/layer-identities.tsv (the release-owned hash-to-layer rows the gate
+# classifies pinned store blobs by) fails `sol tools/std-identities.sol check`;
+# known gaps are rows in tests/sol-checks-known-failures.tsv.
 H = use "helpers".
 rank layer = case layer of
     "core" -> 0
@@ -44,6 +46,9 @@ rowOf line = case Str.split 9 line of n :: l :: _ -> [(n, l)] | _ -> [].
   badLayer = List.filter (fn r -> (n, l) = r; rank l < 0) table;
   _ = List.map (fn r -> (n, l) = r; print "{n}: unknown layer {l}") badLayer;
   upward = List.concat (List.map (importFindings root table) (List.filter (fn m -> List.has m names) modules));
-  findings = List.concat [List.map (fn m -> "std-layers:{m}") unrowed, List.map (fn n -> "std-layers:{n}") stale, List.map (fn r -> (n, l) = r; "std-layers:{n}") badLayer, upward];
+  ProcessResult icode iout ierr = H.call ["{root}/fpr","sol","{root}/tools/std-identities.sol","check"] [("FPR_HOME",root),("FPR_PATH",root)] 600000;
+  _ = print (Str.trim (iout + ierr));
+  identity = if icode == 0 then [] else ["std-layers:identities"];
+  findings = List.concat [List.map (fn m -> "std-layers:{m}") unrowed, List.map (fn n -> "std-layers:{n}") stale, List.map (fn r -> (n, l) = r; "std-layers:{n}") badLayer, upward, identity];
   _ = print "std layers: {List.len modules} modules, {List.len table} rows, {List.len findings} findings";
   H.settle "std-layers" root findings.

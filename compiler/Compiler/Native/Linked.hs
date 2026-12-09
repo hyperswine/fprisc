@@ -21,6 +21,7 @@ import Core.Identity
 import Type.Syntax
 import Control.Monad (unless,forM_)
 import Data.Functor.Const (Const(..))
+import Data.List (intercalate)
 import Data.Maybe (listToMaybe)
 import qualified Data.Map.Strict as M
 import qualified Data.Set as S
@@ -79,7 +80,13 @@ linkArtifacts inputs=do
         | (ArtifactSymbol home name,SymbolOwner _ (TypeInstanceDefinition _ _ published contract))<-M.toList symbols]
       privateNames=S.fromList [name | ArtifactSymbol _ name<-M.keys symbols]
       privateContracts=M.fromListWith (++) [(k,[c]) | SymbolOwner _ (PrivateDefinition _ k c)<-M.elems symbols]
-  unless (length definitions==M.size symbols) (bad "symbol has more than one emitting artifact")
+  -- Name the symbol and its artifacts: a program that redefines a prelude
+  -- definition (`not`, `parseInt`) lands here.
+  case M.toList (M.filter ((>1) . length) (M.fromListWith (++) [(k,[symbolArtifact o]) | (k,o)<-definitions])) of
+    []->pure ()
+    dupes->bad ("symbol has more than one emitting artifact: "++intercalate ", "
+      [symbolName k++" ("++intercalate " and " (map artifactName (reverse owners))++")" | (k,owners)<-dupes]
+      ++"; a program may not redefine a prelude or imported definition")
   unless (distinctBinderIds identities) (bad "binder identity shared by artifacts")
   -- An elided constructor must actually have an owner in this image.
   unless (elisions `S.isSubsetOf` S.fromList [name | ExportedSymbol name<-M.keys symbols]) (bad "elided definition has no emitting owner")
@@ -92,6 +99,11 @@ linkArtifacts inputs=do
   pure (LinkedProgram artifacts symbols)
   where
     bad why=Left ("native link: "++why)
+    symbolName (ExportedSymbol n)=n
+    symbolName (ArtifactSymbol _ n)=n
+    artifactName RootArtifact="the program"
+    artifactName (PreludeArtifact _)="the prelude"
+    artifactName (DependencyArtifact h)="unit "++take 12 h
     artifacts=M.fromList [(artifactId a,a) | a<-inputs]
     source=closedInput . nativeClosed . artifactCore
     layouts=closedLayouts . nativeClosed . artifactCore

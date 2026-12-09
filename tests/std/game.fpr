@@ -1,5 +1,7 @@
 # std/game: one transition per input, effects once and in order, decoders that
 # may refuse, a quit that ends the run, view that performs nothing.
+profile extbase.
+
 Game = use "std/game".
 O = use "std/option".
 

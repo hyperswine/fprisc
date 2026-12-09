@@ -1,0 +1,6 @@
+# A pinned std module resolved from the .fpr store is classified by its hash's
+# row in std/layer-identities.tsv: this blob is std/actor (Base) as of
+# 0.19.0-dev, and its working file vendor/actor.fpr is gone. Refused.
+profile builtin.
+A = use "vendor/actor#b3:73500e8034eb79a75a74a6f5acaca336".
+main = 1.

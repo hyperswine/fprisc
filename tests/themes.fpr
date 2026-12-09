@@ -1,4 +1,4 @@
-unsafe base.
+unsafe extbase.
 G = use "../std/view".
 A = use "../examples/lib/appearance".
 UI = use "../std/ui".

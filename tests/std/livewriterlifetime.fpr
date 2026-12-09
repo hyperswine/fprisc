@@ -1,5 +1,5 @@
 # Exercise Live's real reader teardown with a deliberately delayed writer.
-unsafe base.
+unsafe extbase.
 Live = use "std/live".
 A = use "std/actor".
 TCP = use "std/tcp".

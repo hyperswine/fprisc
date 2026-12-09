@@ -1,4 +1,4 @@
-profile base.
+profile extbase.
 # typed client state (std/view, std/live, std/lens): a field path's zero, the
 # schema of a client record, the string tier through the codec, the attributes
 # a page carries, and what the server decodes from what the page sends.
