@@ -148,7 +148,8 @@ printerAlerts v p =
   failed = text "state" p == "FAILED";
   El "section" (Att "aria-label" "Printer alerts" :: Att "aria-live" "polite" :: UI.printerAlerts)
     [El "strong" [UI.text 12] [Txt "Printer alerts", Dyn (if uncertain then " · last known" else "")],
-     El "p" (UI.hidden (not paused and not failed) :: UI.notice) [Dyn (if failed then "Print failed. Check the printer before retrying." else "Print paused. Check the printer and feed path before resuming.")],
+     El "p" (UI.hidden (not paused and not failed) :: UI.notice) [Dyn (if failed then "Print failed. Check the printer before retrying." else if boolean "detect_paused" p then "Paused by the printer's own camera check. Look at the print before resuming." else "Print paused. Check the printer and feed path before resuming.")],
+     El "p" UI.footnote [Txt "Printer's own spaghetti detection: ", Dyn (text "detect" p)],
      El "p" (UI.hidden (not (boolean "fault_data_problem" p)) :: UI.notice) [Txt "An invalid fault update was ignored; previous alerts are retained."],
      El "ul" UI.alertList (List.map printerAlert (List.take 33 items)),
      El "p" (UI.hidden (List.length items != 0) :: UI.footnote)
@@ -162,6 +163,7 @@ alertSummary v p =
   more = if n > 1 then " · +{n - 1} more" else "";
   state = text "state" p;
   if state == "FAILED" then "Print failed: check the printer before retrying{(if n > 0 then " · {first}{more}" else "")}"
+  else if state == "PAUSE" and boolean "detect_paused" p then "Paused by the printer's camera check: look at the print{(if n > 0 then " · {first}{more}" else "")}"
   else if state == "PAUSE" then "Print paused: check the printer and feed path{(if n > 0 then " · {first}{more}" else "")}"
   else if n > 0 then "{first}{more}"
   else if link p v != "ONLINE" then "Fault state may be out of date"
@@ -208,7 +210,8 @@ statusText v p =
   if boolean "check_busy" p then "Spaghetti check: looking at the camera…"
   else if cancelNote and cancelAt >= checkAt then "Cancel: {text "control_note" p} · {age v.now cancelAt}"
   else if text "check_note" p != "" then "Spaghetti check: {text "check_note" p} · {age v.now checkAt}"
-  else "No spaghetti check yet".
+  else if boolean "detect_reported" p then "Printer's own detection: {text "detect" p}"
+  else "No spaghetti check yet · this printer has no detection of its own".
 detailsPopup v p expanded =
   id = text "id" p;
   popup expanded "Details for {text "name" p}" "Details · {text "name" p}" (Expand id)
@@ -217,7 +220,8 @@ detailsPopup v p expanded =
     , group False "Job" [row "File" (text "job" p), row "State" (text "state" p), row "Layers" (text "layers" p)]
     , group False "Filament" [row "Loaded" (text "filament" p), row "Active spool" (text "filament_source" p), row "Filament left" (text "filament_left" p)]
     , group False "Printer reports" [row "Print error" (text "error" p), row "Reports received" (number "reports" p), row "Last report (UTC)" (text "last_report_iso" p)]
-    , group False "Camera" [row "Stream" (text "camera_state" p), row "Frame rate" (reading 1 "camera_hz" p + " Hz"), row "Last frame" (age v.now (integer "camera_last_frame" p))]
+    , group False "Camera" [row "Stream" (text "camera_state" p), row "Frame rate" (reading 1 "camera_hz" p + " Hz"), row "Last frame" (age v.now (integer "camera_last_frame" p)),
+        row "Printer's spaghetti detection" (text "detect" p), row "First-layer inspection" (text "detect_first_layer" p), row "Build-plate check" (text "detect_plate" p)]
     , El "p" UI.footnote [Txt "Last camera problem on the server: ", Dyn (if text "camera_problem" p == "" then "none since the service started" else "{text "camera_problem" p} · {age v.now (integer "camera_problem_at" p)} · {number "camera_faults" p} source failures")]
     , El "p" UI.notice [Dyn (text "note" p)]]].
 # The camera has its own pane, black until WATCH is pressed; UNWATCH, in the same

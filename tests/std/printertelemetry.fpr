@@ -79,4 +79,27 @@ main =
   _ = check "fans stopped is not cooling" (still.cooling == 0);
   _ = check "planned minutes come only from a cool part" (PT.planned "a-cool20-1" == 20 and PT.planned "cooler-part-2" == 0 and PT.planned "a-cool0-b" == 0 and PT.planned "a-cool9999-b" == 0 and PT.planned "x-cool5" == 5);
   _ = check "fan levels outside 0..15 or not numbers are dropped" (PT.fanLevel (J.Text "16") == J.Null and PT.fanLevel (J.Text "secret") == J.Null and PT.fanLevel (J.Integer 7) == J.Integer 7);
+  xc = J.object [("print", J.object [("gcode_state", J.Text "RUNNING"), ("xcam", J.object [("spaghetti_detector", J.Boolean True), ("print_halt", J.Boolean True),
+    ("halt_print_sensitivity", J.Text "high"), ("first_layer_inspector", J.Boolean True), ("buildplate_marker_detector", J.Boolean False), ("cfg", J.Integer 8089015), ("secret", J.Text "x")])])];
+  watched = PT.report 1000 1 xc PT.initial;
+  shot = PT.snapshot 1000 True "" watched;
+  _ = check "the printer's own detection settings are reported" (PT.get "detect" shot == J.Text "On · pauses the print · sensitivity high"
+    and PT.get "detect_reported" shot == J.Boolean True and PT.get "detect_halts" shot == J.Boolean True
+    and PT.get "detect_first_layer" shot == J.Text "On" and PT.get "detect_plate" shot == J.Text "Off" and PT.get "detect_monitor" shot == J.Text "Not reported");
+  _ = check "only known xcam switches are kept" (M.getOr J.Null "_xcam_cfg" watched.fields == J.Null and M.getOr J.Null "_xcam_secret" watched.fields == J.Null);
+  _ = check "a printer without the block says so" (PT.get "detect" (PT.snapshot 1 True "" PT.initial) == J.Text "Not reported by this printer"
+    and PT.get "detect_reported" (PT.snapshot 1 True "" PT.initial) == J.Boolean False);
+  noHalt = PT.report 2000 2 (J.object [("print", J.object [("xcam", J.object [("print_halt", J.Boolean False), ("halt_print_sensitivity", J.Text "extreme")])])]) watched;
+  _ = check "a later delta changes one switch and keeps the rest; an unknown sensitivity is ignored"
+    (PT.get "detect" (PT.snapshot 2000 True "" noHalt) == J.Text "On · alerts only, does not pause · sensitivity high");
+  offNow = PT.report 3000 3 (J.object [("print", J.object [("xcam", J.object [("spaghetti_detector", J.Boolean False)])])]) noHalt;
+  _ = check "detection switched off reads Off" (PT.get "detect" (PT.snapshot 3000 True "" offNow) == J.Text "Off" and PT.get "detect_halts" (PT.snapshot 3000 True "" offNow) == J.Boolean False);
+  camPause = PT.report 4000 4 (J.object [("print", J.object [("gcode_state", J.Text "PAUSE"), ("print_error", J.Integer 201359369)])]) watched;
+  _ = check "a pause with a camera-module print error is a detection pause" (PT.get "detect_paused" (PT.snapshot 4000 True "" camPause) == J.Boolean True);
+  hmsPause = PT.report 4000 4 (J.object [("print", J.object [("gcode_state", J.Text "PAUSE"), ("hms", J.Sequence [J.object [("attr", J.Integer 201327360), ("code", J.Integer 131084)]])])]) watched;
+  _ = check "a pause with a camera-module HMS entry is a detection pause" (PT.get "detect_paused" (PT.snapshot 4000 True "" hmsPause) == J.Boolean True);
+  otherPause = PT.report 4000 4 (J.object [("print", J.object [("gcode_state", J.Text "PAUSE"), ("print_error", J.Integer 50364437)])]) watched;
+  _ = check "a runout pause is not a detection pause" (PT.get "detect_paused" (PT.snapshot 4000 True "" otherPause) == J.Boolean False);
+  running = PT.report 4000 4 (J.object [("print", J.object [("hms", J.Sequence [J.object [("attr", J.Integer 201327360), ("code", J.Integer 131084)]])])]) watched;
+  _ = check "a camera alert without a pause is not a detection pause" (PT.get "detect_paused" (PT.snapshot 4000 True "" running) == J.Boolean False);
   print "Printer telemetry: delta projection, redaction, freshness, numeric/depth/size bounds and rate window PASS".

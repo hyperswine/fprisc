@@ -88,3 +88,48 @@ Checked: three real printers in a browser at 1280 and 390 px (equal heights, eac
 observation recorded); `tests/check_printer_styles.cjs` updated and passing.
 Not run: `check_printer_care_program.cjs` and `check_printer_public_browser.cjs` (they need a
 running host and arguments).
+
+## The printers' own detection on the cards (2026-12-09, evening)
+
+The X1C and X2D run their own camera checks and say so in the `xcam` block of their status report
+(`spaghetti_detector`, `print_halt`, `halt_print_sensitivity`, `first_layer_inspector`,
+`buildplate_marker_detector`, `printing_monitor`). The P1S and A1 send no such block.
+
+- `printertelemetry.fpr` keeps those six values only (booleans, and a sensitivity of low, medium or
+  high; anything else in the block is dropped) and the snapshot carries `detect` (one line, such as
+  "On · pauses the print · sensitivity high"), `detect_reported`, `detect_on`, `detect_halts`,
+  `detect_first_layer`, `detect_plate`, `detect_monitor` and `detect_paused`.
+- `detect_paused` is true when the print is paused and a fault code comes from module 0C, the
+  printers' camera module: a print error whose top byte is 0C, or an HMS entry whose attribute's top
+  byte is 0C.
+- On the card: the status line reads "Printer's own detection: …" until a manual check has been
+  made, and says so when a printer has none of its own. A camera-check pause changes the alert line
+  and the notifications popup to "Paused by the printer's own camera check". The details popup lists
+  spaghetti detection, first-layer inspection and the build-plate check in its Camera group, and the
+  notifications popup repeats the spaghetti line.
+
+Read from the printers on the day: X1C on, pauses, sensitivity high; X2D on, pauses, sensitivity
+medium.
+
+### Checked
+
+- `tests/std/printertelemetry.fpr`: settings reported, unknown keys dropped, a later partial report
+  changes one switch, a printer without the block, and the four pause cases (camera print error,
+  camera HMS entry, a runout pause, a camera alert with no pause).
+- `tests/check_printer_styles.cjs` passes.
+- Deployed to the mini as `own-detection-20261209T213715` (rollback copy of the same name); the
+  host restarted, holds its printer connections, and the public page answers 200.
+
+### Not known
+
+- A real detection pause has not been seen on these printers. That module 0C is the camera module
+  is from Bambu's code tables as remembered, not from an observed pause, and which 0C code means
+  spaghetti is not known; the card therefore says "camera check", not "spaghetti".
+- The signed-in page was not looked at after this deploy.
+
+### Defect found on the way
+
+Adding a seventh `group` to the details popup's list made the test server stop with
+`layout check: the layout table has no entry for this constructor` as soon as the popup was opened
+(seen under `tests/check_printer_styles.cjs`; six groups with more rows work). Not investigated. The
+rows were put in the existing Camera group instead.
