@@ -200,6 +200,26 @@ Sol can also be installed as a versioned source-plus-runner bundle with
 [installation and recovery guide](docs/archive/2026-10-29-SOL-INSTALLATION.md) for host
 dependencies, shebangs, writable state, library resolution and release checks.
 
+## Compiler architecture
+
+Four UML diagrams of the fprisc compiler, drawn from the source on `origin/main` at `d9925456`. The [module-role table](docs/uml/README.md) lists what each module does.
+
+![Modules by stage: each package holds the .hs modules of one stage, and dashed arrows are imports](docs/uml/modules.svg)
+
+Modules by stage: each package holds the .hs modules of one stage, and a dashed arrow is a dependency (the package at the tail imports from the package at the head).
+
+![Compile pipeline: the shared front end splits into the native backend and the Sol backend](docs/uml/pipeline.svg)
+
+Compile pipeline: the shared front end, then the native backend (typed Core, SSA, assembly) and the Sol backend (erased Core, bytecode, optional JIT).
+
+![Core data types: surface AST, checked types, typed Core, lowering plan, erased Core, SSA and Sol bytecode](docs/uml/core-types.svg)
+
+Core data types: from the surface AST through checked types, typed Core, the lowering plan and erased Core to the SSA IR and Sol bytecode.
+
+![Module system and hashing: use declarations, pin checking, BLAKE3 over the printed AST, the store and version history](docs/uml/module-hashing.svg)
+
+Module system and hashing: how a module's BLAKE3 hash is computed from its pinned uses and its printed AST, and where it is written.
+
 ## VS Code extension
 
 The FP-RISC/Sol extension lives in [`lsp/`](lsp/README.md). From that directory,
