@@ -1,0 +1,127 @@
+#!/usr/bin/env -S fpr run
+# routes.fpr -- std/live's routes (Live.serveRouted): pages at addresses.
+#
+#   fpr run examples/routes.fpr [--port=6760] [--store=routes.kvlog]
+#
+# A small catalogue.  `/` lists the items, `/item/<n>` shows one, and any
+# other address is a page that says nothing is there.  The links between them
+# are View.nav links: the page keeps its document (the count in the page's own
+# client state survives the move), the address goes onto the history, and back
+# and forward work.  "Somewhere else" moves the session's page from the server
+# (Live.Visit) to the next item.  Every page has its own title, and the first paint of an
+# address is that page, as HTML a browser without scripts can read.
+#
+# `/raw/<text>` is answered by a ROUTE HANDLER in front of the pages: it reads
+# its own request, answers plain text, and gives the connection back, so one
+# keep-alive connection carries raw answers and pages alike.
+
+profile extbase.
+
+Live = use "std/live".
+G = use "std/view".
+UI = use "std/ui".
+LJ = use "std/livejs".
+ST = use "std/stream".
+H = use "std/http".
+S = use "std/string".
+L = use "std/list".
+O = use "std/option".
+Program = use "std/program".
+
+Page = Type (Home | Item Int | Missing String).
+# Arrive url: the session's page has a new address (std/live's route)
+Msg = Type (Arrive String | Elsewhere).
+Client = Record { count : Int }.
+# each session's page, by sid
+Model = Record { pages : List (Int, Page) }.
+
+items : Int .
+items = 5.
+
+# the page at an address: its path, without the query
+pageAt : String -> Page .
+pageAt url =
+  at = strIndexOf "?" url;
+  path = if at < 0 then url else S.left at url;
+  if path == "/" then Home
+  else if S.startsWith "/item/" path then
+    (case S.toInt (S.dropLeft 6 path) of
+        Ok n -> if n >= 1 and n <= items then Item n else Missing path
+      | Err _ -> Missing path)
+  else Missing path.
+
+pageOf : Int -> Model -> Page .
+pageOf sid m = case L.find (fn p -> case p of (s, _) -> s == sid) m.pages of
+    O.Some (_, page) -> page
+  | O.None -> Home.
+
+put : Int -> Page -> List (Int, Page) -> List (Int, Page) .
+put sid page pages = (sid, page) :: L.filter (fn p -> case p of (s, _) -> s != sid) pages.
+
+update : Live.Ev Msg -> Model -> (Model, List (Live.Cmd Msg)) .
+update ev m = case ev of
+    Live.Msg sid (Arrive url) -> ({ m | pages = put sid (pageAt url) m.pages }, Nil)
+  | Live.Msg sid Elsewhere -> (m, [Live.Visit sid (elsewhere (pageOf sid m))])
+  | Live.Joined sid -> ({ m | pages = put sid Home m.pages }, Nil)
+  | Live.Left sid -> ({ m | pages = L.filter (fn p -> case p of (s, _) -> s != sid) m.pages }, Nil)
+  | Live.Refused _ _ -> (m, Nil).
+
+# where "Somewhere else" goes: the item after this one
+elsewhere : Page -> String .
+elsewhere p = case p of Item n -> "/item/{n % items + 1}" | _ -> "/item/1".
+
+titleOf : Page -> String .
+titleOf p = case p of Home -> "Catalogue" | Item n -> "Item {n}" | Missing _ -> "Not found".
+
+codec = @Msg.
+
+tree : Page -> G.Node .
+tree p = UI.page UI.day { UI.stack | gap = 4, pad = 4, fill = UI.Reading } [
+  UI.hstack { UI.stack | gap = 3, wrap = True } [
+    UI.link { UI.txt | tone = UI.Accent } "/" "Catalogue",
+    UI.link { UI.txt | tone = UI.Accent } "/item/1" "The first item",
+    UI.link { UI.txt | tone = UI.Accent } "/nowhere" "Nowhere"],
+  UI.hstackWith { UI.stack | gap = 3, align = UI.Center } (G.locals @Client { count = 0 }) [
+    UI.button UI.btn [G.step @Client.count 1 0 1000000] "Count",
+    UI.local { UI.txt | tabular = True } @Client.count,
+    UI.space Unit,
+    UI.button UI.btn [G.send codec Elsewhere] "Somewhere else"],
+  UI.card UI.panel (content p)].
+
+content : Page -> List G.Node .
+content p = case p of
+    Home -> UI.label { UI.txt | size = UI.Title } "Catalogue" ::
+      L.map (fn n -> UI.link UI.txt "/item/{n}" "Item {n}") (L.range 1 items)
+  | Item n -> [UI.label { UI.txt | size = UI.Title } "Item {n}",
+      UI.text UI.txt "This is item {n} of {items}.",
+      (if n < items then UI.link { UI.txt | tone = UI.Accent } "/item/{n + 1}" "Next" else UI.label UI.txt "The last one.")]
+  | Missing path -> [UI.label { UI.txt | size = UI.Title } "Not found",
+      UI.text UI.txt "Nothing is at {path}."].
+
+# the route handler: one request, read whole, answered, and the connection
+# given back unless the client asked to close it
+raw : ST.Reader -> ST.Stream -> String -> O.Option ST.Reader .
+raw rd conn peer =
+  lim = H.limits;
+  case H.nextRequest lim rd of
+      (Err _, _) -> O.None
+    | (Ok req, rd2) ->
+        body = "raw {S.dropLeft 5 req.path}\n";
+        _ = ST.write (strJoin "" ["HTTP/1.1 200 OK\r\ncontent-type: text/plain; charset=utf-8\r\ncontent-length: ", str (strlen body), "\r\n\r\n", body]) conn;
+        if H.header "connection" req == O.Some "close" then O.None else O.Some rd2.
+
+setting : String -> String -> String .
+setting name fallback = case L.find (fn a -> S.startsWith "--{name}=" a) (Program.args Unit) of
+    O.Some a -> S.dropLeft (strlen name + 3) a
+  | O.None -> fallback.
+
+main = case S.toInt (setting "port" "6760") of
+    Err why -> Program.fail 2 "routes: --port: {why}"
+  | Ok port ->
+      _ = Live.serveRouted
+        { Live.routedDefaults | port = port, store = setting "store" "routes.kvlog", title = "Routes", journal = False,
+          script = LJ.src Unit, body = UI.body, handlers = [("/raw/", raw)] }
+        { init = { pages = Nil }, update = update, fields = Nil, codec = codec, subs = (fn m -> Nil),
+          css = (fn p -> ""), cache = Unit, view = (fn sid p cache -> (G.renderStyled (tree p), Unit)),
+          project = pageOf, same = (fn a b -> a == b), route = Arrive, title = titleOf };
+      0.

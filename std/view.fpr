@@ -282,7 +282,7 @@ Decl = Type (Width Len | Height Len | MinWidth Len | MinHeight Len
            | LineHeightLength Len | BorderBottom Len Colour | ShadowToken ThemeToken
            | Resize ResizeMode | TextSecurity SecurityMode
            | BorderCollapse CollapseMode | UserSelect SelectMode | BackgroundClipText
-           | BackdropBlur Len | Brightness Int
+           | BackdropBlur Len | Brightness Int | TextDecoration DecorationMode
            | Prop String String).   # any other property: the escape hatch
 Style = Type (Style String (List Decl)).
 
@@ -301,6 +301,7 @@ BorderMode = Type (SolidBorder | DashedBorder | NoBorder).
 CursorMode = Type (PointerCursor | DefaultCursor | ForbiddenCursor).
 BoxMode = Type (BorderBox | ContentBox).
 CaseMode = Type (NormalCase | UpperCase).
+DecorationMode = Type (NoDecoration | Underline).
 TextAlignment = Type (TextStart | TextCenter | TextEnd).
 TextOverflowMode = Type (ClipText | Ellipsis).
 NumeralMode = Type (NormalNumerals | TabularNumerals).
@@ -658,6 +659,8 @@ declCss (ColumnGap l) = "column-gap:{lenCss l}".
 declCss (LetterSpacing l) = "letter-spacing:{lenCss l}".
 declCss (TextCase NormalCase) = "text-transform:none".
 declCss (TextCase UpperCase) = "text-transform:uppercase".
+declCss (TextDecoration NoDecoration) = "text-decoration:none".
+declCss (TextDecoration Underline) = "text-decoration:underline".
 declCss (TextAlign TextStart) = "text-align:start".
 declCss (TextAlign TextCenter) = "text-align:center".
 declCss (TextAlign TextEnd) = "text-align:end".
@@ -1209,6 +1212,13 @@ hideEmpty : Attr .
 hideEmpty = Att "data-hide-empty" "".
 syncNow : Attr .
 syncNow = Att "data-sync-now" "".
+
+# on an `a`: a link to another page of the application (std/live's routes).
+# Followed, the page keeps its document -- what plays keeps playing -- and the
+# session renders the page at that address, with history.  With no script or
+# no connection it is an ordinary link: the server renders the address.
+nav : String -> List Attr .
+nav url = [Att "href" url, Att "data-lv-nav" ""].
 
 # what the server puts in a page's client state (std/live's setClient): a field
 # and its new value, as the page will hold it

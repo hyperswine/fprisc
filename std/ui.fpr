@@ -308,6 +308,14 @@ fieldDecls f = L.concat [scaleDecls f.size,
    G.BorderColour (G.ThemeColour (G.NamedToken "bd-subtle")), G.Background (G.ThemeColour (G.NamedToken "bg-surface")),
    G.Foreground (G.ThemeColour (G.NamedToken "tx-1")), G.Resize G.VerticalResize, G.OutlineWidth (G.Px 0)]].
 
+# a link to another page of the application (std/view's nav, std/live's
+# routes): text in a tone, or a column of nodes (a card that opens a page)
+link : Txt -> String -> String -> G.Node .
+link t url s = element "a" (L.append (textAttrs t) (G.nav url)) [G.Txt s].
+linkBox : Stack -> String -> List G.Node -> G.Node .
+linkBox s url kids = element "a" (G.utilities (L.append (stackDecls G.Column s) [G.Foreground G.CurrentColour, G.TextDecoration G.NoDecoration])
+  :: L.append (variants s.vary) (G.nav url)) kids.
+
 # a small upper-case pill that names a state or a place, in a tone; `status`
 # is the same with a value from the model (a dynamic slot), as `text` is to `label`
 badge : Tone -> String -> G.Node .

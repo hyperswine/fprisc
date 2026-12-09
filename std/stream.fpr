@@ -107,6 +107,20 @@ Reader = Type (Reader Stream String Int (List String) (O.Option PL.Poller)).
 reader : Stream -> Reader .
 reader s = Reader s "" 0 Nil O.None.
 
+# bytes put back in front of what is buffered: the next read starts with them.
+# A server that read a request's head to choose who answers it hands the
+# connection on as it arrived (std/live's route handlers).  The head piece's
+# rest becomes the oldest of the later pieces, which are newest first.
+unread : String -> Reader -> Reader .
+unread text r = case r of Reader s head off pieces w ->
+  if strlen text == 0 then r
+  else Reader s text 0 (rev (runOf head off (rev pieces Nil)) Nil) w.
+
+# the same Reader, its waits now going through a Poller (see readerOn); what
+# it had buffered is kept
+onPoller : PL.Poller -> Reader -> Reader .
+onPoller p r = case r of Reader s head off pieces w -> Reader s head off pieces (O.Some p).
+
 # one read for a Reader, waiting its way.  `deadline` (Sys.timeUs, 0 = none)
 # bounds the wait on a plain Reader: Err "timed out".  A Reader on a Poller
 # sleeps in its mailbox until the poller says readable, and that sleep has

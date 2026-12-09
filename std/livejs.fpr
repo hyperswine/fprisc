@@ -325,6 +325,14 @@ splicedAllBody42 u = [
 
 applyBody43 u = [
   JS.If (JS.Field (JS.Name "res") "nav") [JS.Do (JS.AssignValue (JS.Field (JS.Name "location") "href") (JS.Field (JS.Name "res") "nav")), JS.ReturnVoid] [],
+  # Live.Visit: the page's new address, pushed onto its history (the route
+  # follows as a render); the document's title for this session's page
+  JS.If (JS.Binary JS.Equal (JS.Unary JS.TypeOf (JS.Field (JS.Name "res") "url")) (JS.Text "string"))
+    [JS.If (JS.Binary JS.NotEqual (JS.Field (JS.Name "res") "url") (here Unit))
+       [JS.Do (JS.Call (JS.Field (JS.Name "history") "pushState") [JS.Null, JS.Text "", JS.Field (JS.Name "res") "url"])] [],
+     JS.ReturnVoid] [],
+  JS.If (JS.Binary JS.Equal (JS.Unary JS.TypeOf (JS.Field (JS.Name "res") "title")) (JS.Text "string"))
+    [JS.Do (JS.AssignValue (JS.Field (JS.Name "document") "title") (JS.Field (JS.Name "res") "title")), JS.ReturnVoid] [],
   JS.If (JS.Field (JS.Name "res") "sync") [JS.Do (JS.Call (JS.Name "startSync") [(JS.Field (JS.Name "res") "sync")]), JS.ReturnVoid] [],
   # the server's assignment (Live.setClient): an input bound to the field shows it
   # even while it has the focus -- a cleared draft is cleared where it is typed
@@ -369,8 +377,50 @@ bodyBody49 u = [
 
 ].
 
+# the page's address as std/live's routes take it: the path and the query
+here u = JS.Binary JS.Add (JS.Field (JS.Name "location") "pathname") (JS.Field (JS.Name "location") "search").
+
+# the session's page moves to the page's address (a link followed, back,
+# forward): false when there is no session to tell
+goBody u = [
+  JS.If (JS.Binary JS.Or (JS.Unary JS.Not (JS.Name "ws")) (JS.Binary JS.NotEqual (JS.Field (JS.Name "ws") "readyState") (JS.Number 1))) [JS.Return (JS.Boolean False)] [],
+  JS.Do (JS.Call (JS.Name "flush") []),
+  JS.Do (JS.AssignValue (JS.Name "t0") (JS.Call (JS.Field (JS.Name "performance") "now") [])),
+  JS.Do (JS.Increment (JS.Name "sent")),
+  JS.Do (JS.Call (JS.Field (JS.Name "ws") "send") [JS.Call (JS.Field (JS.Name "JSON") "stringify") [JS.Object [("nav", here Unit)]]]),
+  JS.Do (JS.Call (JS.Field (JS.Name "document") "dispatchEvent") [JS.New (JS.Name "Event") [JS.Text "live:sent"]]),
+  JS.Return (JS.Boolean True)
+].
+
+# A link made by View.nav: the document stays, the address goes onto the
+# history, and the session renders the page.  Left to the browser: a modified
+# or other-button click, another target or a download, another origin, an
+# anchor on this page, and any click while there is no session (the browser
+# loads the address, and the server renders it).
+navClickBody u = [
+  JS.If (JS.Binary JS.Or (JS.Binary JS.Or (JS.Binary JS.Or (JS.Field (JS.Name "e") "defaultPrevented") (JS.Binary JS.NotEqual (JS.Field (JS.Name "e") "button") (JS.Number 0)))
+          (JS.Binary JS.Or (JS.Field (JS.Name "e") "metaKey") (JS.Field (JS.Name "e") "ctrlKey"))) (JS.Binary JS.Or (JS.Field (JS.Name "e") "shiftKey") (JS.Field (JS.Name "e") "altKey")))
+    [JS.ReturnVoid] [],
+  JS.Const "a" (JS.Choose (JS.Binary JS.InstanceOf (JS.Field (JS.Name "e") "target") (JS.Name "Element"))
+    (JS.Call (JS.Field (JS.Field (JS.Name "e") "target") "closest") [JS.Text "a[data-lv-nav]"]) JS.Null),
+  JS.If (JS.Unary JS.Not (JS.Name "a")) [JS.ReturnVoid] [],
+  JS.If (JS.Binary JS.Or (JS.Binary JS.And (JS.Field (JS.Name "a") "target") (JS.Binary JS.NotEqual (JS.Field (JS.Name "a") "target") (JS.Text "_self")))
+          (JS.Call (JS.Field (JS.Name "a") "hasAttribute") [JS.Text "download"])) [JS.ReturnVoid] [],
+  JS.Const "to" (JS.New (JS.Name "URL") [JS.Field (JS.Name "a") "href", JS.Field (JS.Name "location") "href"]),
+  JS.If (JS.Binary JS.NotEqual (JS.Field (JS.Name "to") "origin") (JS.Field (JS.Name "location") "origin")) [JS.ReturnVoid] [],
+  JS.Const "there" (JS.Binary JS.Add (JS.Field (JS.Name "to") "pathname") (JS.Field (JS.Name "to") "search")),
+  JS.If (JS.Binary JS.And (JS.Binary JS.Equal (JS.Name "there") (here Unit)) (JS.Field (JS.Name "to") "hash")) [JS.ReturnVoid] [],
+  JS.If (JS.Binary JS.Or (JS.Unary JS.Not (JS.Name "ws")) (JS.Binary JS.NotEqual (JS.Field (JS.Name "ws") "readyState") (JS.Number 1))) [JS.ReturnVoid] [],
+  JS.Do (JS.Call (JS.Field (JS.Name "e") "preventDefault") []),
+  JS.If (JS.Binary JS.NotEqual (JS.Name "there") (here Unit))
+    [JS.Do (JS.Call (JS.Field (JS.Name "history") "pushState") [JS.Null, JS.Text "", JS.Binary JS.Add (JS.Name "there") (JS.Field (JS.Name "to") "hash")])] [],
+  JS.Do (JS.Call (JS.Name "go") []),
+  JS.Do (JS.Call (JS.Field (JS.Name "window") "scrollTo") [JS.Number 0, JS.Number 0])
+].
+
 connectBody45 u = [
-  JS.Var "url" (JS.Binary JS.Add (JS.Binary JS.Add (JS.Choose (JS.Binary JS.Equal (JS.Field (JS.Name "location") "protocol") (JS.Text "https:")) (JS.Text "wss://") (JS.Text "ws://")) (JS.Field (JS.Name "location") "host")) (JS.Text "/ws?lv=3")),
+  JS.Var "url" (JS.Binary JS.Add (JS.Binary JS.Add (JS.Binary JS.Add (JS.Choose (JS.Binary JS.Equal (JS.Field (JS.Name "location") "protocol") (JS.Text "https:")) (JS.Text "wss://") (JS.Text "ws://")) (JS.Field (JS.Name "location") "host")) (JS.Text "/ws?lv=3&url="))
+    (JS.Call (JS.Name "encodeURIComponent") [here Unit])),
   JS.Do (JS.AssignValue (JS.Name "ws") (JS.New (JS.Name "WebSocket") [(JS.Name "url")])),
   JS.Do (JS.AssignValue (JS.Field (JS.Name "ws") "onopen") (JS.Function [] (bodyBody46 Unit))),
   JS.Do (JS.AssignValue (JS.Field (JS.Name "ws") "onmessage") (JS.Function ["ev"] (bodyBody47 Unit))),
@@ -415,6 +465,10 @@ bodyBody1 u = [
   JS.Define "apply" ["res"] (applyBody43 Unit),
   JS.Define "status" ["s"] (statusBody44 Unit),
   JS.Define "connect" [] (connectBody45 Unit),
+  JS.Define "go" [] (goBody Unit),
+  # listeners, not on* properties: `wire` clears those on every build
+  JS.Do (JS.Call (JS.Field (JS.Name "document") "addEventListener") [JS.Text "click", JS.Function ["e"] (navClickBody Unit)]),
+  JS.Do (JS.Call (JS.Field (JS.Name "window") "addEventListener") [JS.Text "popstate", JS.Function [] [JS.If (JS.Unary JS.Not (JS.Call (JS.Name "go") [])) [JS.Do (JS.Call (JS.Field (JS.Name "location") "reload") [])] []]]),
   JS.Do (JS.Call (JS.Name "build") []),
   JS.Do (JS.Call (JS.Name "connect") [])
 ].
