@@ -44,6 +44,7 @@ trust	60	tests/sol-checks/trust.sol	push
 std-hidden-unsafe	600	tests/sol-checks/std-hidden-unsafe.sol	push
 sol-lib-hidden-unsafe	600	tests/sol-checks/sol-lib-hidden-unsafe.sol	push
 std-layers	120	tests/sol-checks/std-layers.sol	push
+layer-gate	300	tests/sol-checks/layer-gate.sol	push
 viewcss	300	tests/sol-checks/viewcss.sol	push
 eq-cheap	300	tests/sol-checks/eq-cheap.sol	push
 publish-release-index	120	tests/sol-checks/publish-release-index.sol	push

@@ -2,7 +2,7 @@
 # The native printer-host owns authentication, persistence and LAN services.
 # This entry point retains the public-snapshot viewer for compatibility tests.
 B = use "std/browser".
-unsafe base.
+unsafe extbase.
 Live = use "std/live".
 G = use "std/view".
 LJ = use "std/livejs".

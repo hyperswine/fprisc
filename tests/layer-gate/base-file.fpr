@@ -1,0 +1,4 @@
+# Base reaching a Base module: admitted.
+profile base.
+F = use "std/file".
+main = print 1.

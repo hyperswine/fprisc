@@ -22,10 +22,10 @@ refusedBuild root work env spec = (name, text, needle) = spec;
 mutated root module old new = source = readPath "{root}/examples/ideal/{module}.fpr";
   _ = must "examples/ideal/{module}.fpr no longer contains {old}" (Str.contains old source) "";
   Str.replace old new source.
-harness root ideal module expr = "profile base.\nM = use \"{ideal}/{module}.fpr\".\nmain = {expr}.\n".
+harness root ideal module expr = "profile extbase.\nM = use \"{ideal}/{module}.fpr\".\nmain = {expr}.\n".
 # z is 0, but not a literal: the precondition stays unproved (v1.0 semantics §7
 # rule 4: a run-time check that panics). The literal form is refused (rule 2).
-opaque root ideal module expr = "profile base.\nM = use \"{ideal}/{module}.fpr\".\nmain = z = List.len []; {expr}.\n".
+opaque root ideal module expr = "profile extbase.\nM = use \"{ideal}/{module}.fpr\".\nmain = z = List.len []; {expr}.\n".
 expectRefused specs r = (name, code, out, err) = r;
   needle = lookupNeedle specs name;
   must "{name}: want a failed build mentioning '{needle}', got exit {code}" (code != 0 and List.all (fn n -> Str.contains n (out + err)) (Str.split 124 needle)) (out + err).

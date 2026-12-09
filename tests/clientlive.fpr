@@ -1,4 +1,4 @@
-profile base.
+profile extbase.
 # typed client state in a live page (tests/check_client_state.cjs drives it in a
 # browser): a tab, a whole number bound to an input, a toggle, a password, a
 # family of quantities, a two-field send and the server's own assignment.  The

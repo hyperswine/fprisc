@@ -1,7 +1,7 @@
 # Native printer application. X1C/X2D cameras stream H.264 natively (bambu-rtsps-h264)
 # or use the optional loopback snapshot decoder (bambu-rtsps-snapshot).
 T = use "std/transport".
-unsafe base.
+unsafe extbase.
 Gateway = use "printer-dashboard/gateway".
 Auth = use "printer-dashboard/sessionauth".
 AuthService = use "printer-dashboard/authservice".

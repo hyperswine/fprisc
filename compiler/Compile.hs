@@ -39,6 +39,7 @@ import Struct (expandStructs, sigTable, structTable)
 import Modules (LoadResult (..), ModExport (..), hashAST, loadProgram, solUnits)
 import Precond (PreInts (..), PreNote (..), PreStatus (..), applyPreconds, checkedName, entryNeeded, expandRefined, preInts, refinedCtors, preTable, refinedErrors, refinedTable, refusals, renderNote, validatePre, validatePreUses)
 import Home (underHome)
+import qualified Layers
 import System.Environment (getArgs, lookupEnv)
 import System.Directory (canonicalizePath)
 import StdBridge (runStdCheck)
@@ -226,8 +227,27 @@ compileWithReport opts0 accepted report = do
   solUnitHashes <- readIORef solUnits
   case lr of
     Left e -> Editor.problem report "import" e Nothing >> putStrLn e >> exitFailure
-    Right (LoadResult tops0RL exports notes units0L root0L rootHash unitAnchors rootAliases unitSources) -> do
+    Right (LoadResult tops0RL exports notes units0L root0L rootHash unitAnchors rootAliases unitSources importGraph) -> do
       mapM_ putStrLn notes
+      -- the std layer gate (Layers.hs): on the resolved graph, before any
+      -- pruning, so an unused import is judged like a used one.
+      -- The ceiling is the DECLARED profile's: a program that names none
+      -- (it compiles as base) has no ceiling yet. FPR_LAYER_GATE=report
+      -- prints every finding, the undeclared case included, and goes on;
+      -- =off skips the gate.
+      gateMode <- fromMaybe "enforce" <$> lookupEnv "FPR_LAYER_GATE"
+      unless (gateMode == "off") $ do
+        let declaredCeiling = if isJust declared || isJust (oProfileFlag opts0) || gateMode == "report" then Just profile else Nothing
+        layered <- Layers.layerReport declaredCeiling importGraph
+        let findings = map Layers.renderFinding (Layers.lrFindings layered)
+        if gateMode == "report"
+          then do
+            mapM_ (\m -> hPutStrLn stderr ("layer: " ++ m)) findings
+            mapM_ (\p -> hPutStrLn stderr ("layer: " ++ p ++ " is a committed version from the store: its layer is not known")) (Layers.lrPinned layered)
+          else unless (null findings) $ do
+            mapM_ (\m -> Editor.problem report "layer" m Nothing) findings
+            hPutStrLn stderr (List.intercalate "\n" (map ("error: " ++) findings))
+            exitFailure
       -- spans steps 1-3: every "in NAME:" diagnostic below gets the
       -- best available anchor -- a stamped statement offset, the named
       -- token's position, or NAME's definition line (root + prelude

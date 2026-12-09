@@ -1,0 +1,3 @@
+# No declared profile: no ceiling. --profile=base refuses it; --profile=extbase admits it.
+M = use "std/mvu".
+main = print 1.

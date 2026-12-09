@@ -1,0 +1,4 @@
+# Base reaching an ExtBase module: refused.
+profile base.
+M = use "std/mvu".
+main = print 1.

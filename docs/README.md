@@ -629,3 +629,7 @@ they began.
 ## 9 December: the record former
 
 - [`Record` replaces `Shape`](2026-12-09-RECORD-FORMER.md): `Point = Record { x : Int, y : Int }.`; `Shape {` and bare braces are refused with the rewrite; tree converted.
+
+## 9 December: the std layer gate
+
+- [The std layer gate](2026-12-09-STD-LAYER-GATE.md): the compiler enforces `std/layers.tsv` on the resolved import graph; a declared profile is a ceiling; audit of fprisc and QOS; most of the Builtin layer does not yet compile under `profile builtin`.

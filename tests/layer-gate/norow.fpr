@@ -1,0 +1,3 @@
+# A module beside a catalogue with no row in it: refused.
+N = use "lib/norow".
+main = print (N.norow 1).

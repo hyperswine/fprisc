@@ -5,8 +5,11 @@
 #   base      the hosted OS layer: files, processes, sockets, actors
 #   extbase   UI, browser and live apps on top of base
 #   app       application-specific; leaves std (Q7), nothing else imports it
-# tests/sol-checks/std-layers.sol checks that every module has exactly one
-# row and that a module only imports modules of its own layer or below.
+# The compiler reads this file (compiler/Layers.hs): a module beside it is
+# layered by its row here, may only import its own layer or below, and is
+# refused to a program whose declared profile is lower. A module with no row
+# is an error. tests/sol-checks/std-layers.sol keeps the inventory (one row
+# per module, no stale rows); tests/sol-checks/layer-gate.sol tests the gate.
 option	core
 order	core
 result	core

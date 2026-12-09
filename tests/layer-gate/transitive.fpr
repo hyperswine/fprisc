@@ -1,0 +1,4 @@
+# An import nothing uses, whose own import is above the profile: refused, with the chain.
+profile builtin.
+R = use "helper/reads".
+main = 1.

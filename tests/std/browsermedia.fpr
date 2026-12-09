@@ -1,5 +1,5 @@
 B = use "std/browser".
-unsafe base.
+unsafe extbase.
 L = use "std/list".
 check why yes = if yes then Unit else error "browsermedia: {why}".
 labels = {off = "off", paused = "paused", connecting = "connecting", connected = "connected", failed = "failed"}.

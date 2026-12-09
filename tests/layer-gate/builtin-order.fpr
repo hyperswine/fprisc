@@ -1,0 +1,4 @@
+# Builtin reaching a Core module: admitted.
+profile builtin.
+O = use "std/order".
+main = 1.

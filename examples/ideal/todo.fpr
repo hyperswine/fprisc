@@ -1,6 +1,6 @@
 #!/usr/bin/env -S fpr run
 # Same terminal app, durable list and commands as ../todo.fpr.
-profile base.
+profile extbase.
 Term = use "std/term".
 Live = use "std/live".
 List = use "std/list".

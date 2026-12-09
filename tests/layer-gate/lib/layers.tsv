@@ -1,0 +1,5 @@
+# a layered library of its own: the catalogue beside the modules decides
+low	builtin
+high	base
+fine	builtin
+odd	platform
