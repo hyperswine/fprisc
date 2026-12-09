@@ -635,3 +635,7 @@ they began.
 - [The std layer gate](2026-12-09-STD-LAYER-GATE.md): the compiler and Sol enforce `std/layers.tsv` on the resolved import graph; the profile is a ceiling, and a program with no profile line is Base; pinned std modules take their layer from the release-owned `std/layer-identities.tsv`; `std/digest` and `std/term` split (`std/sha`, `std/termapp`); audit and changes in fprisc, QOS and the app repositories.
 - [The Builtin prelude](2026-12-09-BUILTIN-PRELUDE.md): `profile builtin` loads `core/builtin.fpr` (548 lines split out of the prelude), pruned to what the program reaches; all 28 Core and Builtin modules type-check under it; a program may not redefine a prelude name.
 - [Sol on typed Core, and SSA in its JIT: a plan (9 December)](2026-12-09-SOL-TYPED-CORE-SSA-PLAN.md): phased plan to lower Sol from the native typed Core through `Core.Typed.Erase` behind `SOL_TYPED_CORE`, run `tests/conformance` on Sol first, and give the JIT a Sol-specific SSA IR; open decisions with recommendations.
+
+## 10 December: FP-RISC 0.19.0
+
+- [FP-RISC 0.19.0 release (10 December)](2026-12-10-FPRISC-0.19.0-RELEASE.md): release record. 352 commits since 0.18.0, three archives from `1c94daef`, how each was built and smoke-tested, checksums, QOS Portable SDK 0.7.0 and Terra II on this compiler, and the signed index entries.
