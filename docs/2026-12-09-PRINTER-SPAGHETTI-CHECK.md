@@ -53,6 +53,8 @@ from main. They now pass `(strlen raw)`.
 
 The detector's wrapper, its launchd file and its README are kept in `deploy/printer-dashboard/print-detect/`.
 
+**Later the same day:** the wrapper's two Python files (`serve.py`, `frames.py`) left this repository, whose tree is Sol-only (`tools/sol-only-check.sol` turned CI red on them). They live where they run, `/Users/jq/obico-ml` on the mini, now a local git repository; the launchd file and the README stay in `deploy/printer-dashboard/print-detect/`. The copy first committed here is in `9e252fd1`.
+
 ## Card layout (same day, release `card-panes-20261209T155237`)
 
 Each card's controls are now real buttons in one row (Details, Detect spaghetti, Care & print log,

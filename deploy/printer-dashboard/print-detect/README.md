@@ -2,6 +2,12 @@
 
 Obico's open failure-detection model (src/, AGPL-3.0, unmodified checkout of
 TheSpaghettiDetective/obico-server at 933a685d, ml_api only) behind serve.py.
+
+The wrapper's code (serve.py, frames.py) is not in this repository: the fprisc tree
+is Sol-only (tools/sol-only-check.sol), and the wrapper drives Obico's Python model.
+It lives where it runs, /Users/jq/obico-ml on the mini, a local git repository
+(src/, venv/, weights/, logs/ and last/ are ignored there). This directory keeps the
+launchd file and this README; the first copy of the code is in fprisc commit 9e252fd1.
 Weights: weights/model-weights.onnx, sha256 checked against src/ml_api/model/model-weights.onnx.sha256.
 
 - launchd agent cloud.cswine.print-detect (~/Library/LaunchAgents), gunicorn, 100.107.153.43:6740 and 127.0.0.1:6740
