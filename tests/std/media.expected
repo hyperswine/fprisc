@@ -1,0 +1,21 @@
+the machine's problems: none
+a broken machine's: the retry state Error does not accept manifestOk; Retry leads back to the error state; a move leaves the error state Error on play: only Retry does; Idle has a move on jump, which the engine never sends; Idle has two moves on play; Lost is in waiting or running but in no move
+the engine's problems: none
+a broken engine's: goalMs must be positive; samples must be positive; a key is empty
+resting states: Idle Paused Ended
+commands: play pause toggle seek-to:6000 seek-by:-5000 mute unmute toggle-mute volume:40 fullscreen exit-fullscreen toggle-fullscreen retry
+an order: {"command":"seek-to:6000","video":"film"}
+the clock: 0:00 0:00 0:00 0:05 1:05 59:59 1:00:00 1:02:05 10:00:00
+no samples yet: 0
+fast, 684 pixels: 1
+fast, 1440 pixels: 2
+fast, 342 pixels: 0
+slow: 0
+the last five only: 1
+save data: 0
+a two-rung ladder: 1
+a new player: Idle 100 False 0
+the video is owned and has native controls: True
+its track: True
+sprite frame 5: True
+a thumbnail: True

@@ -80,6 +80,8 @@ javascript	extbase
 live	extbase
 livejs	extbase
 livereload	extbase
+media	extbase	video playback for std/live pages: nodes, the state machine, the engine's configuration
+mediajs	extbase	std/media's playback engine, as structured JavaScript
 mvu	extbase
 reload	extbase
 reloadcatalog	extbase

@@ -643,3 +643,4 @@ they began.
 ## 10 December: the video platform on std/live
 
 - [The video platform on std/live and std/ui (10 December)](2026-12-10-VIDEO-PLATFORM-ON-STD-LIVE.md): proposal, draft 1. What std needs for the video platform to carry no web code: routing in Live, video and image nodes, a playback engine, sliders and icons, metric marks. Six decisions for the owner.
+- [std/media: video in std/live pages (10 December)](2026-12-10-STD-MEDIA.md): S1 to S7 of the proposal, built: routes, the owned video node and its Player record, std/mediajs (MSE, hash-checked objects, the application's ABR and state table as values), std/ui controls, metric marks and opt-in reports; `examples/media.fpr`, `tests/check_live_media.cjs`, `tests/std/media.fpr`.

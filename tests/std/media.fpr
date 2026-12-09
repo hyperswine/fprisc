@@ -1,0 +1,65 @@
+profile extbase.
+# std/media natively: the machine and the engine checked, the commands, the
+# clock and the ABR as the page evaluates them (Media.timeText, Media.choose),
+# and the nodes' markup.  The page itself: tests/check_live_media.cjs.
+#   ./fpr run tests/std/media.fpr
+Media = use "std/media".
+C = use "std/clientcalc".
+G = use "std/view".
+S = use "std/string".
+L = use "std/list".
+
+show what v = print "{what}: {v}".
+problemsText ps = case ps of Nil -> "none" | _ -> strJoin "; " ps.
+has text part = S.contains part text.
+markup node = case G.renderStyled node of (statics, dynamics) -> strJoin "" (L.append statics dynamics).
+
+# examples/media.fpr's ABR: the best rendition under 80% of the median of the
+# last five throughputs, no taller than the video on the screen
+recent = C.TakeLast 5 Media.throughputs.
+estimate = C.IfInt (C.Less (C.Length recent) (C.Literal 1)) (C.Literal 0)
+  (C.At (C.Sorted recent) (C.Quot (C.Length recent) (C.Literal 2))).
+fits k = C.And (C.Less (C.Mul (C.At Media.bandwidths k) (C.Literal 10)) (C.Mul estimate (C.Literal 8)))
+  (C.Not (C.Less Media.viewport (C.At Media.heights k))).
+abr = C.IfInt (C.Equal Media.saveData (C.Literal 1)) (C.Literal 0) (Media.highest 4 fits).
+
+ladder = { aheadMs = 4000, rendition = 0, viewport = 684, saveData = False, renditions = 3, playhead = 0,
+  throughputs = Nil, heights = [180, 360, 720], bandwidths = [400000, 1100000, 3000000] }.
+fast = [5000000, 6000000, 7000000].
+# a page's client record, for the nodes' paths
+Client = Record { player : Media.Player }.
+
+main =
+  _ = show "the machine's problems" (problemsText (Media.problems Media.machine));
+  m = Media.machine;
+  broken = { m | retry = "Error", waiting = ["Lost"],
+    moves = L.append m.moves [("Error", "play", "Idle"), ("Idle", "jump", "Paused"), ("Idle", "play", "Seeking")] };
+  _ = show "a broken machine's" (problemsText (Media.problems broken));
+  _ = show "the engine's problems" (problemsText (Media.engineProblems Media.engine));
+  _ = show "a broken engine's" (problemsText (Media.engineProblems { Media.engine | goalMs = 0 - 1, samples = 0, keys = [("", Media.Play)] }));
+  _ = show "resting states" (strJoin " " (Media.resting m));
+  _ = show "commands" (strJoin " " (L.map Media.commandText [Media.Play, Media.Pause, Media.Toggle, Media.SeekTo 6000,
+    Media.SeekBy (0 - 5000), Media.Mute, Media.Unmute, Media.ToggleMute, Media.Volume 40, Media.Fullscreen,
+    Media.ExitFullscreen, Media.ToggleFullscreen, Media.Retry]));
+  _ = show "an order" (Media.order "film" (Media.SeekTo 6000));
+  _ = show "the clock" (strJoin " " (L.map (Media.timeText Media.clock) [0 - 5, 0, 999, 5000, 65000, 3599999, 3600000, 3725000, 36000000]));
+  _ = show "no samples yet" (Media.choose abr ladder);
+  _ = show "fast, 684 pixels" (Media.choose abr { ladder | throughputs = fast });
+  _ = show "fast, 1440 pixels" (Media.choose abr { ladder | throughputs = fast, viewport = 1440 });
+  _ = show "fast, 342 pixels" (Media.choose abr { ladder | throughputs = fast, viewport = 342 });
+  _ = show "slow" (Media.choose abr { ladder | throughputs = [800000, 900000, 1000000] });
+  _ = show "the last five only" (Media.choose abr { ladder | throughputs = [1, 1, 9000000, 9000000, 9000000, 9000000, 9000000] });
+  _ = show "save data" (Media.choose abr { ladder | throughputs = fast, saveData = True });
+  _ = show "a two-rung ladder" (Media.choose abr { ladder | throughputs = fast, viewport = 1440, renditions = 2 });
+  p = Media.initial Media.engine Media.clip;
+  _ = show "a new player" "{p.state} {p.volume} {p.muted} {p.duration}";
+  film = { Media.clip | id = "film", manifest = "/o/m", progressive = "/o/p", poster = "/o/i",
+    tracks = [{ Media.caption | src = "/o/c", lang = "en", label = "English" }] };
+  video = markup (Media.video @Client.player film Nil);
+  _ = show "the video is owned and has native controls" (has video "data-lv-own=\"film\"" and has video " controls" and has video "src=\"/o/p\"");
+  _ = show "its track" (has video "<track kind=\"captions\" src=\"/o/c\" srclang=\"en\" label=\"English\">");
+  sprite = markup (Media.spriteFrame { src = "/o/s", columns = 4, rows = 3, width = 80, height = 45, label = "A frame" } 5 Nil);
+  _ = show "sprite frame 5" (has sprite "background-position:-80px -45px" and has sprite "background-size:320px 135px");
+  thumb = markup (Media.image { Media.still | src = "/o/i", alt = "A still", width = 160, height = 90 } Nil);
+  _ = show "a thumbnail" (has thumb "width=\"160\"" and has thumb "loading=\"lazy\"");
+  0.

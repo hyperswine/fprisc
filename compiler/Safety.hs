@@ -182,6 +182,8 @@ approvedLibraries =
     "std/log.fpr",
     "std/map.fpr",
     "std/math.fpr",
+    "std/media.fpr",
+    "std/mediajs.fpr",
     "std/mqtt.fpr",
     "std/ownedtransport.fpr",
     "std/mvu.fpr",

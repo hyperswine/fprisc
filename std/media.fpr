@@ -1,0 +1,559 @@
+# std/media.fpr -- video playback for std/live pages (ExtBase).
+#
+#   Media = use "std/media".
+#   Client = Record { player : Media.Player }.
+#   film = { Media.clip | id = "film", manifest = "/o/<hash>", progressive = "/o/<hash>", duration = 12000 }.
+#   page = UI.vstackWith UI.stack (G.locals @Client { player = Media.initial Media.engine film })
+#            [Media.screen @Client.player film (Media.controls Media.engine @Client.player)].
+#   script = strcat (LJ.src Unit) (Media.script Media.engine)      -- std/livejs's first
+#
+# A page plays video with no hand-written web code.  The parts:
+#
+# THE VIDEO NODE (`video`) is the browser's own player while the page has no
+# scripts: native controls, the progressive file, the poster and the text
+# tracks (WebVTT).  It is owned (View.own): std/live's morph never replaces or
+# edits it, so playback survives every frame the session sends.  `screen` puts
+# it in a box of the video's aspect ratio with the controls over it; the
+# controls are View.scriptOnly, so a page without scripts shows none of them.
+#
+# THE PLAYER RECORD (`Player`) is a client field the engine keeps current from
+# the media element's events (std/livejs's live:set port): the state, the
+# position, duration and buffer ahead in ms, the rendition, muted, volume,
+# full screen, the spinner, and the error.  The controls are bound to its
+# fields (View.showIf and friends, UI.slider), so every input is acknowledged on
+# the page by the next frame, with no trip to the server.  The engine does not
+# mark the record for the server: the session hears transitions (`reportWith`).
+#
+# THE ENGINE (`script`) is std/mediajs's structured JavaScript, configured by
+# an `Engine` value: Media Source Extensions (Managed Media Source where the
+# browser has it) wherever they play the manifest's renditions, the browser's
+# own HLS where they cannot, the progressive file where there is neither.
+# Every object the engine fetches itself (MSE: the playlists and segments)
+# whose name is 64 hex digits is checked against its SHA-256 with WebCrypto
+# before it is used; a page that is not a secure context has no WebCrypto and
+# says so once, on the console and in a mark.  What the browser fetches for its
+# own HLS or the progressive file it plays unchecked.  A fetch that fails
+# for the network is tried `retries` times, `retryMs` x the attempt apart.
+# `goalMs` is buffered ahead of the playhead and `behindMs` kept behind it.
+# Playback needs no socket: media is plain HTTP.
+#
+# THE MACHINE (`Machine`, S6 of docs/2026-12-10-VIDEO-PLATFORM-ON-STD-LIVE.md)
+# is the application's table of states, as a value.  The engine sends it
+# events: play, manifestOk, playing, pausedReady, pause, waiting, seek, seeked
+# and end.  A move (from, event, to) accepts an event in a state; an action
+# (open the media, play, pause, seek) happens only when its event is accepted.
+# `fail` always leads to `error`, and from there only Retry leads anywhere (to
+# `retry`, where the media is opened again at the position the error stopped
+# it).  `waiting` are the states with a spinner (after spinnerDelayMs) and
+# `running` the states a toggle pauses.  `problems` says what is wrong with a
+# table; `script` refuses one with problems.
+#
+# THE ABR (`abr`, S5) is a std/clientcalc expression the application gives,
+# evaluated in the page at each segment boundary.  It reads the inputs by name
+# (`aheadMs`, `rendition`, `viewport`, `saveData`, `renditions`, `playhead`,
+# `throughputs`, `heights`, `bandwidths`) and answers a rendition, 0 the lowest
+# bandwidth; an answer outside the ladder is clamped to it, and a failure keeps
+# the rendition playing (mark media:abr-error).  std has no ABR of its own: the
+# default always answers 0.  `choose` evaluates the same expression natively,
+# so the application's tests check exactly what the page runs; `highest` is
+# the combinator for "the best rung that fits".
+#
+# THE CLOCK (`clock`) is a clientcalc text expression of `C.Number "ms"`: what
+# a time shows (`time`; m:ss under an hour, h:mm:ss above, by default).
+# `timeText clock ms` is the same text natively, for a session's own words.
+#
+# COMMANDS (`Command`) come from the controls (`on`, a button's attribute;
+# `onVideo` for a control outside the screen), from the keys (`keys`, while the
+# focus is on the screen: k and space toggle, the arrows seek 5 s, m mutes, f
+# is full screen), and from the session: Live.Emit sid "media" (order id c).
+#
+# METRIC MARKS (S7) are performance.mark entries named "media:...": the mark's
+# startTime is when the measured interval began and detail.ms how long it was.
+#   media:first-frame   {ms, engine}  play pressed to the first frame shown
+#   media:seek-frame    {ms}          a seek to the first frame at the new place
+#   media:seek-playing  {ms}          a seek to playing there again
+#   media:input         {input, ms}   an input to the frame that acknowledged it
+#   media:stall         {ms}          a waiting the machine accepted, to the next event
+#   media:switch        {from, to}    a rendition change (heights)
+#   media:error         {kind}        network, integrity, manifest, media, unsupported
+#   media:transition    {from, event, to}   every accepted event (never reported)
+#   media:abr-error, media:unverified        (detail {})
+#
+# REPORTS (§13, `reportsTo`) are opt-in and anonymous: when the client's
+# consent field is true, the marks above (not the transitions) are POSTed as
+# {"v": 1, "events": [{"name": ..., ...detail}]} in batches of at most 60000
+# bytes, without credentials, as the page hides.  Nothing names the viewer,
+# the session or the video.  A browser check reads the same entries from the
+# page's performance timeline (tests/check_live_media.cjs).
+JS = use "std/javascript".
+G = use "std/view".
+UI = use "std/ui".
+C = use "std/clientcalc".
+BC = use "std/browser".
+MJ = use "std/mediajs".
+J = use "std/json".
+L = use "std/list".
+O = use "std/option".
+
+# ---- the player record ------------------------------------------------------
+
+# what the page shows of a player; `state` is a state of the machine
+Player = Record { state : String, position : Int, duration : Int, buffered : Int, rendition : String,
+  muted : Bool, volume : Int, fullscreen : Bool, spinner : Bool, error : String, message : String }.
+
+# the record a page starts with, for a video (G.locals @Client { player = ... })
+initial : Engine -> Video -> Player .
+initial e v = { state = e.machine.initial, position = 0, duration = v.duration, buffered = 0, rendition = "",
+  muted = v.muted, volume = 100, fullscreen = False, spinner = False, error = "", message = "" }.
+
+# ---- the video --------------------------------------------------------------
+
+Preload = Type (PreloadNone | PreloadMetadata | PreloadAuto).
+TrackKind = Type (Subtitles | Captions | Chapters | Descriptions | Metadata).
+# a WebVTT text track (fetched by the browser, so not checked against a hash)
+Track = Record { src : String, lang : String, label : String, kind : TrackKind, shown : Bool }.
+caption : Track .
+caption = { src = "", lang = "", label = "", kind = Captions, shown = False }.
+
+# `id` names the player in the page (unique there); `manifest` is the HLS
+# multivariant playlist, `progressive` the file a page without MSE or scripts
+# plays; `width`/`height` the aspect ratio; `duration` in ms, until the media
+# says; `preload` is the no-script element's (a page with scripts loads on
+# play); `warm` fetches the playlists and init segments before the first play
+clip : Video .
+clip = { id = "video", manifest = "", progressive = "", poster = "", width = 16, height = 9, duration = 0,
+  tracks = Nil, preload = PreloadNone, muted = False, autoplay = False, loop = False, warm = True,
+  fit = G.Contain, label = "Video" }.
+Video = Record { id : String, manifest : String, progressive : String, poster : String, width : Int, height : Int,
+  duration : Int, tracks : List Track, preload : Preload, muted : Bool, autoplay : Bool, loop : Bool, warm : Bool,
+  fit : G.FitMode, label : String }.
+
+# ---- commands ---------------------------------------------------------------
+
+Command = Type (Play | Pause | Toggle | SeekTo Int | SeekBy Int | Mute | Unmute | ToggleMute | Volume Int
+  | Fullscreen | ExitFullscreen | ToggleFullscreen | Retry).
+commandText : Command -> String .
+commandText c = case c of
+    Play -> "play"
+  | Pause -> "pause"
+  | Toggle -> "toggle"
+  | SeekTo ms -> "seek-to:{ms}"
+  | SeekBy ms -> "seek-by:{ms}"
+  | Mute -> "mute"
+  | Unmute -> "unmute"
+  | ToggleMute -> "toggle-mute"
+  | Volume v -> "volume:{v}"
+  | Fullscreen -> "fullscreen"
+  | ExitFullscreen -> "exit-fullscreen"
+  | ToggleFullscreen -> "toggle-fullscreen"
+  | Retry -> "retry".
+# a control's attribute: a click on it commands the player on its screen
+on : Command -> G.Attr .
+on c = G.Att "data-media-cmd" (commandText c).
+# the same for a control anywhere in the page, naming the player
+onVideo : String -> Command -> List G.Attr .
+onVideo id c = [G.Att "data-media-cmd" (commandText c), G.Att "data-media-for" id].
+# a command from the session: Live.Emit sid "media" (Media.order id c); the id
+# "" commands every player in the page
+order : String -> Command -> String .
+order id c = J.render (J.object [("video", J.Text id), ("command", J.Text (commandText c))]).
+
+# ---- the machine (S6) -------------------------------------------------------
+
+Machine = Record { initial : String, error : String, retry : String, moves : List (String, String, String),
+  waiting : List String, running : List String, spinnerDelayMs : Int }.
+machine : Machine .
+machine = { initial = "Idle", error = "Error", retry = "Loading",
+  moves = [
+    ("Idle", "play", "Loading"),
+    ("Loading", "manifestOk", "Buffering"),
+    ("Buffering", "playing", "Playing"), ("Buffering", "pausedReady", "Paused"),
+    ("Buffering", "pause", "Paused"), ("Buffering", "seek", "Seeking"),
+    ("Playing", "pause", "Paused"), ("Playing", "waiting", "Stalled"),
+    ("Playing", "seek", "Seeking"), ("Playing", "end", "Ended"),
+    ("Paused", "play", "Buffering"), ("Paused", "seek", "Seeking"),
+    ("Stalled", "playing", "Playing"), ("Stalled", "pause", "Paused"), ("Stalled", "seek", "Seeking"),
+    ("Seeking", "seeked", "Buffering"), ("Seeking", "seek", "Seeking"), ("Seeking", "pause", "Seeking"),
+    ("Ended", "play", "Seeking"), ("Ended", "seek", "Seeking")],
+  waiting = ["Loading", "Buffering", "Stalled", "Seeking"],
+  running = ["Loading", "Buffering", "Playing", "Stalled", "Seeking"],
+  spinnerDelayMs = 300 }.
+
+# the events the engine sends a machine
+events : List String .
+events = ["play", "manifestOk", "playing", "pausedReady", "pause", "waiting", "seek", "seeked", "end"].
+
+states : Machine -> List String .
+states m = L.unique (m.initial :: m.error :: L.concatMap (fn mv -> case mv of (from, _, to) -> [from, to]) m.moves).
+accepts : Machine -> String -> String -> Bool .
+accepts m s ev = L.any (fn mv -> case mv of (from, e, _) -> from == s and e == ev) m.moves.
+# the states a toggle plays from: not running, not the error
+resting : Machine -> List String .
+resting m = L.filter (fn s -> not (L.member s m.running) and s != m.error) (states m).
+
+# what is wrong with a table, in words (Nil: nothing)
+problems : Machine -> List String .
+problems m =
+  pairs = L.map (fn mv -> case mv of (from, e, _) -> (from, e)) m.moves;
+  L.concat [
+    (if accepts m m.initial "play" then Nil else ["the initial state {m.initial} does not accept play"]),
+    (if accepts m m.retry "manifestOk" then Nil else ["the retry state {m.retry} does not accept manifestOk"]),
+    (if m.retry == m.error then ["Retry leads back to the error state"] else Nil),
+    L.concatMap (fn mv -> case mv of (from, e, _) ->
+        if from == m.error then ["a move leaves the error state {m.error} on {e}: only Retry does"]
+        else if L.member e events then Nil
+        else ["{from} has a move on {e}, which the engine never sends"]) m.moves,
+    L.map (fn pr -> case pr of (from, e) -> "{from} has two moves on {e}")
+      (L.unique (L.filter (fn pr -> L.length (L.filter (fn q -> q == pr) pairs) > 1) pairs)),
+    L.concatMap (fn s -> if L.member s (states m) then Nil else ["{s} is in waiting or running but in no move"])
+      (L.append m.waiting m.running),
+    (if m.spinnerDelayMs < 0 then ["spinnerDelayMs is negative"] else Nil)].
+
+# ---- the engine -------------------------------------------------------------
+
+# the session hears these transitions: its own message, f video state
+Report = Record { msg : String, states : List String }.
+# opt-in reports: POSTed to `url` while the client's Bool field `consent` is true
+Reports = Record { url : String, consent : String }.
+Engine = Record { machine : Machine, keys : List (String, Command), abr : C.IntExpr, clock : C.TextExpr,
+  goalMs : Int, behindMs : Int, retries : Int, retryMs : Int, napMs : Int, samples : Int,
+  report : O.Option Report, reports : O.Option Reports }.
+engine : Engine .
+engine = { machine = machine, keys = keys, abr = C.Literal 0, clock = clock, goalMs = 30000, behindMs = 30000,
+  retries = 2, retryMs = 500, napMs = 250, samples = 20, report = O.None, reports = O.None }.
+
+# the keys while the focus is on a screen (KeyboardEvent.key; a letter in
+# either case)
+keys : List (String, Command) .
+keys = [(" ", Toggle), ("k", Toggle), ("ArrowLeft", SeekBy (0 - 5000)), ("ArrowRight", SeekBy 5000),
+  ("m", ToggleMute), ("f", ToggleFullscreen)].
+
+# the session hears the transitions to `states` (Nil: every one) as its own
+# message, f video state, through its codec: Media.reportWith codec Saw Nil for
+# Msg = Type (... | Saw String String)
+reportWith : { enc : m -> Wire | r } -> (String -> String -> m) -> List String -> O.Option Report .
+reportWith codec f states = O.Some { msg = G.openWire 2 "*" codec (f "" ""), states = states }.
+
+# opt-in reports to `url`, while the client's field `consent` is true
+reportsTo : String -> { segs : List String, enc : Bool -> Wire | r } -> O.Option Reports .
+reportsTo url consent = O.Some { url = url, consent = G.localName consent }.
+
+# what is wrong with an engine's configuration, in words (Nil: nothing)
+engineProblems : Engine -> List String .
+engineProblems e = L.concat [problems e.machine,
+  (if e.goalMs < 1 then ["goalMs must be positive"] else Nil),
+  (if e.behindMs < 0 then ["behindMs is negative"] else Nil),
+  (if e.retries < 0 then ["retries is negative"] else Nil),
+  (if e.retryMs < 0 then ["retryMs is negative"] else Nil),
+  (if e.napMs < 1 then ["napMs must be positive"] else Nil),
+  (if e.samples < 1 then ["samples must be positive"] else Nil),
+  (if L.any (fn k -> case k of (key, _) -> key == "") e.keys then ["a key is empty"] else Nil)].
+
+# the page's script, after std/livejs's: script = strcat (LJ.src Unit) (Media.script e)
+script : Engine -> String .
+script e = case engineProblems e of
+    Nil -> JS.program [JS.Strict, JS.Do (JS.Call (JS.Function Nil (L.concat [
+        BC.runtimeNodes Unit, [configNode e, abrNode e.abr, clockNode e.clock], MJ.engineNodes Unit])) Nil)]
+  | ps -> error "Media.script: {strJoin "; " ps}".
+
+configNode : Engine -> JS.Statement .
+configNode e = JS.Const "CONFIG" (JS.Object [
+  ("machine", machineNode e.machine),
+  ("keys", JS.Object (L.map (fn k -> case k of (key, c) -> (key, JS.Text (commandText c))) e.keys)),
+  ("goalMs", JS.Number e.goalMs), ("behindMs", JS.Number e.behindMs), ("retries", JS.Number e.retries),
+  ("retryMs", JS.Number e.retryMs), ("napMs", JS.Number e.napMs), ("samples", JS.Number e.samples),
+  ("report", case e.report of
+      O.Some r -> JS.Object [("msg", JS.Text r.msg), ("states", texts r.states)]
+    | O.None -> JS.Null),
+  ("reports", case e.reports of
+      O.Some r -> JS.Object [("url", JS.Text r.url), ("consent", JS.Text r.consent)]
+    | O.None -> JS.Null)]).
+
+machineNode : Machine -> JS.Expr .
+machineNode m =
+  froms = L.unique (L.map (fn mv -> case mv of (from, _, _) -> from) m.moves);
+  row = fn from -> JS.Object (L.concatMap (fn mv -> case mv of (f, e, to) -> if f == from then [(e, JS.Text to)] else Nil) m.moves);
+  JS.Object [("initial", JS.Text m.initial), ("error", JS.Text m.error), ("retry", JS.Text m.retry),
+    ("moves", JS.Object (L.map (fn from -> (from, row from)) froms)),
+    ("waiting", texts m.waiting), ("running", texts m.running), ("spinnerDelayMs", JS.Number m.spinnerDelayMs)].
+
+texts : List String -> JS.Expr .
+texts xs = JS.Array (L.map (fn s -> JS.Text s) xs).
+
+# a clientcalc expression in the page: its tables are this call's own
+calculation : String -> String -> List JS.Statement -> JS.Expr -> JS.Statement .
+calculation name arg tables result = JS.Define name [arg] (L.concat [tables, BC.accessorNodes Unit, [JS.Return result]]).
+
+abrNode : C.IntExpr -> JS.Statement .
+abrNode abr = calculation "abrPick" "env"
+  [JS.Const "_ns" (JS.Field (JS.Name "env") "numbers"), JS.Const "_ss" (JS.Object Nil),
+   JS.Const "_ls" (JS.Field (JS.Name "env") "lists"), JS.Const "_ts" (JS.Object Nil)]
+  (C.astInt abr).
+
+clockNode : C.TextExpr -> JS.Statement .
+clockNode clk = calculation "clockText" "ms"
+  [JS.Const "_ns" (JS.Object [("ms", JS.Call (JS.Name "BigInt") [JS.Call (JS.Field (JS.Name "Math") "max")
+      [JS.Number 0, JS.Call (JS.Field (JS.Name "Math") "floor") [JS.Name "ms"]]])]),
+   JS.Const "_ss" (JS.Object Nil), JS.Const "_ls" (JS.Object Nil), JS.Const "_ts" (JS.Object Nil)]
+  (C.astText clk).
+
+# ---- the ABR (S5) -----------------------------------------------------------
+
+# what an ABR expression reads
+aheadMs : C.IntExpr .
+aheadMs = C.Number "buffer".
+# the rendition playing now (0: the lowest bandwidth)
+rendition : C.IntExpr .
+rendition = C.Number "current".
+# the video's height on the screen, in device pixels
+viewport : C.IntExpr .
+viewport = C.Number "viewport".
+# 1 when the viewer asked to save data, else 0
+saveData : C.IntExpr .
+saveData = C.Number "saveData".
+# how many renditions the manifest offers
+renditions : C.IntExpr .
+renditions = C.Number "count".
+# the playhead, ms
+playhead : C.IntExpr .
+playhead = C.Number "position".
+# the throughputs of the last `samples` video segments, bits/s, oldest first
+throughputs : C.IntListExpr .
+throughputs = C.Sequence "samples".
+# each rendition's height and declared bandwidth (bits/s), lowest bandwidth first
+heights : C.IntListExpr .
+heights = C.Sequence "heights".
+bandwidths : C.IntListExpr .
+bandwidths = C.Sequence "bandwidths".
+
+# the highest rendition k below `most` (and below `renditions`) for which
+# `fits k` holds, else 0: the ladder unrolled, so the page evaluates it
+highest : Int -> (C.IntExpr -> C.BoolExpr) -> C.IntExpr .
+highest most fits = L.fold (fn acc k -> C.IfInt (C.And (C.Less (C.Literal k) renditions) (fits (C.Literal k))) (C.Literal k) acc)
+  (C.Literal 0) (L.range 1 (most - 1)).
+
+# the inputs, natively: `choose` answers what the page would
+Inputs = Record { aheadMs : Int, rendition : Int, viewport : Int, saveData : Bool, renditions : Int, playhead : Int,
+  throughputs : List Int, heights : List Int, bandwidths : List Int }.
+choose : C.IntExpr -> Inputs -> Int .
+choose abr i =
+  number = fn k -> if k == "buffer" then i.aheadMs else if k == "current" then i.rendition
+    else if k == "viewport" then i.viewport else if k == "saveData" then (if i.saveData then 1 else 0)
+    else if k == "count" then i.renditions else if k == "position" then i.playhead
+    else error "Media.choose: the page has no number {k}";
+  sequence = fn k -> if k == "samples" then i.throughputs else if k == "heights" then i.heights
+    else if k == "bandwidths" then i.bandwidths else error "Media.choose: the page has no list {k}";
+  r = C.evalInt (C.Env number (fn k -> error "Media.choose: the page has no text {k}") sequence) abr;
+  if r > i.renditions - 1 then i.renditions - 1 else if r < 0 then 0 else r.
+
+# ---- the clock --------------------------------------------------------------
+
+ms : C.IntExpr .
+ms = C.Number "ms".
+# m:ss under an hour, h:mm:ss from an hour
+clock : C.TextExpr .
+clock = C.IfText (C.Less ms (C.Literal 3600000))
+  (C.Concat [C.Decimal (C.Quot ms (C.Literal 60000)), C.Text ":", sixty 1000])
+  (C.Concat [C.Decimal (C.Quot ms (C.Literal 3600000)), C.Text ":", sixty 60000, C.Text ":", sixty 1000]).
+sixty : Int -> C.TextExpr .
+sixty unit = C.PadZero 2 (C.Rem (C.Quot ms (C.Literal unit)) (C.Literal 60)).
+
+# a time as the page shows it, natively: a session's own text ("resume at
+# 1:05") from the same definition the page evaluates (an engine's `clock`)
+timeText : C.TextExpr -> Int -> String .
+timeText clk at = C.evalText (C.Env (fn k -> if k == "ms" then (if at < 0 then 0 else at)
+      else error "Media.timeText: the clock has no number {k}")
+    (fn k -> error "Media.timeText: the clock has no text {k}")
+    (fn k -> error "Media.timeText: the clock has no list {k}")) clk.
+
+# ---- the player's fields, as client paths -----------------------------------
+
+# a field of the player record as a client path (std/view's showIf, bindInt, ...)
+sub : { segs : List String, get : c -> Player | r } -> String -> (a -> Wire) -> (Player -> a) -> { segs : List String, enc : a -> Wire, get : c -> a } .
+sub p name enc f = { segs = L.append p.segs [name], enc = enc, get = (fn x -> f (p.get x)) }.
+stateOf : { segs : List String, get : c -> Player | r } -> { segs : List String, enc : String -> Wire, get : c -> String } .
+stateOf p = sub p "state" (fn s -> WStr s) (fn pl -> pl.state).
+positionOf : { segs : List String, get : c -> Player | r } -> { segs : List String, enc : Int -> Wire, get : c -> Int } .
+positionOf p = sub p "position" (fn n -> WInt n) (fn pl -> pl.position).
+durationOf : { segs : List String, get : c -> Player | r } -> { segs : List String, enc : Int -> Wire, get : c -> Int } .
+durationOf p = sub p "duration" (fn n -> WInt n) (fn pl -> pl.duration).
+renditionOf : { segs : List String, get : c -> Player | r } -> { segs : List String, enc : String -> Wire, get : c -> String } .
+renditionOf p = sub p "rendition" (fn s -> WStr s) (fn pl -> pl.rendition).
+mutedOf : { segs : List String, get : c -> Player | r } -> { segs : List String, enc : Bool -> Wire, get : c -> Bool } .
+mutedOf p = sub p "muted" (fn b -> WBool b) (fn pl -> pl.muted).
+volumeOf : { segs : List String, get : c -> Player | r } -> { segs : List String, enc : Int -> Wire, get : c -> Int } .
+volumeOf p = sub p "volume" (fn n -> WInt n) (fn pl -> pl.volume).
+fullscreenOf : { segs : List String, get : c -> Player | r } -> { segs : List String, enc : Bool -> Wire, get : c -> Bool } .
+fullscreenOf p = sub p "fullscreen" (fn b -> WBool b) (fn pl -> pl.fullscreen).
+spinnerOf : { segs : List String, get : c -> Player | r } -> { segs : List String, enc : Bool -> Wire, get : c -> Bool } .
+spinnerOf p = sub p "spinner" (fn b -> WBool b) (fn pl -> pl.spinner).
+messageOf : { segs : List String, get : c -> Player | r } -> { segs : List String, enc : String -> Wire, get : c -> String } .
+messageOf p = sub p "message" (fn s -> WStr s) (fn pl -> pl.message).
+
+# shown while the field's text is one of `values`, or hidden then
+showAmong : { segs : List String, enc : a -> Wire | r } -> List a -> G.Attr .
+showAmong path values = G.showIn path values.
+hideAmong : { segs : List String, enc : a -> Wire | r } -> List a -> G.Attr .
+hideAmong path values = G.ClientWhen (G.localName path) False (L.map (G.textOf path) values).
+
+# ---- nodes ------------------------------------------------------------------
+
+white : G.Colour .
+white = G.Rgb 255 255 255.
+
+# the video element: the browser's own player without scripts, std/media's
+# engine with them
+video : { segs : List String, get : c -> Player | r } -> Video -> List G.Attr -> G.Node .
+video path v attrs = UI.element "video" (L.concat [
+    [G.own v.id, G.Att "data-media" (sourceText path v), G.Att "controls" "", G.Att "playsinline" "",
+     G.Att "preload" (preloadText v.preload), G.Att "aria-label" v.label],
+    (if v.poster == "" then Nil else [G.Att "poster" v.poster]),
+    (if v.progressive == "" then Nil else [G.Att "src" v.progressive]),
+    (if v.muted then [G.Att "muted" ""] else Nil),
+    (if v.loop then [G.Att "loop" ""] else Nil),
+    [G.utilities [G.Display G.Block, G.Width (G.Pct 100), G.AspectRatio v.width v.height, G.ObjectFit v.fit,
+       G.Background (G.Rgb 0 0 0)]],
+    attrs])
+  (L.map trackNode v.tracks).
+
+# what the engine reads from the element
+sourceText : { segs : List String | r } -> Video -> String .
+sourceText path v = J.render (J.object [("manifest", J.Text v.manifest), ("progressive", J.Text v.progressive),
+  ("duration", J.Integer v.duration), ("locals", J.Text (G.localName path)), ("warm", J.Boolean v.warm),
+  ("autoplay", J.Boolean v.autoplay)]).
+
+preloadText : Preload -> String .
+preloadText p = case p of PreloadNone -> "none" | PreloadMetadata -> "metadata" | PreloadAuto -> "auto".
+
+# a track is never drawn: its attributes only, none of std/ui's classes
+trackNode : Track -> G.Node .
+trackNode t = G.El "track" (L.concat [
+  [G.Att "kind" (kindText t.kind), G.Att "src" t.src],
+  (if t.lang == "" then Nil else [G.Att "srclang" t.lang]),
+  (if t.label == "" then Nil else [G.Att "label" t.label]),
+  (if t.shown then [G.Att "default" ""] else Nil)]) Nil.
+
+kindText : TrackKind -> String .
+kindText k = case k of
+    Subtitles -> "subtitles" | Captions -> "captions" | Chapters -> "chapters"
+  | Descriptions -> "descriptions" | Metadata -> "metadata".
+
+# the video in a box of its aspect ratio, with `controls` over it (only on a
+# page with scripts); the keys work while the focus is in the box
+screen : { segs : List String, get : c -> Player | r } -> Video -> List G.Node -> G.Node .
+screen path v controls = UI.layers UI.stack
+  [G.Att "data-media-screen" "", G.Att "tabindex" "0", G.Att "aria-label" v.label,
+   G.utilities [G.Width (G.Pct 100), G.AspectRatio v.width v.height, G.Background (G.Rgb 0 0 0),
+     G.Foreground white, G.Overflow G.OverflowHidden]]
+  [video path v [G.utilities [G.Position G.Absolute, G.Top (G.Px 0), G.Left (G.Px 0), G.Height (G.Pct 100)]],
+   G.scriptOnly controls].
+
+# the standard controls: a large play button, the spinner, the error with
+# Retry, and a bar along the bottom
+controls : Engine -> { segs : List String, get : c -> Player | r } -> List G.Node .
+controls e path = [bigPlay e path, spinner path, errorPanel e path, bar e path].
+
+# the large play button over the video, while the player rests
+bigPlay : Engine -> { segs : List String, get : c -> Player | r } -> G.Node .
+bigPlay e path = UI.overlay { UI.over | through = True } [showAmong (stateOf path) (resting e.machine)] [
+  UI.element "div" [G.utilities [G.Background (G.Rgba 0 0 0 150), G.Radius (G.Px 9999), G.PointerEvents G.PointerAuto,
+      G.Padding (G.Px 10)]]
+    [UI.iconButton { UI.btn | kind = UI.Bare } "Play" [on Play] [UI.icon UI.Hero UI.PlayIcon]]].
+
+# the spinner, while the machine waits (after spinnerDelayMs)
+spinner : { segs : List String, get : c -> Player | r } -> G.Node .
+spinner path = UI.overlay { UI.over | through = True } [G.showIf (spinnerOf path) True] [UI.icon UI.Hero UI.SpinnerIcon].
+
+# the error, in words, and Retry
+errorPanel : Engine -> { segs : List String, get : c -> Player | r } -> G.Node .
+errorPanel e path = UI.overlay { UI.over | gap = 3, pad = 4 }
+  [G.showIf (stateOf path) e.machine.error, G.utilities [G.Background (G.Rgba 0 0 0 200)]] [
+    UI.label { UI.txt | size = UI.Strong, tone = UI.OnAccent } "This video cannot play",
+    UI.localWith { UI.txt | size = UI.Caption, tone = UI.OnAccent, align = UI.Center } [G.Att "role" "alert"] (messageOf path),
+    UI.button UI.btn [on Retry] "Try again"].
+
+# the bar: play or pause, the time, the seek bar, mute, volume, full screen
+bar : Engine -> { segs : List String, get : c -> Player | r } -> G.Node .
+bar e path = UI.overlay { UI.over | place = UI.AlongBottom, align = UI.Stretch, justify = UI.Lead, pad = 2 }
+  [hideAmong (stateOf path) [e.machine.initial, e.machine.error],
+   G.utilities [G.BackgroundImages [G.LinearGradient 180 [G.Stop G.Transparent (G.Pct 0), G.Stop (G.Rgba 0 0 0 170) (G.Pct 100)]]]]
+  [UI.hstack { UI.stack | gap = 2, align = UI.Center } [
+    toggleButton e path, time path, seekBar path, muteButton path, volumeBar path, fullscreenButton path]].
+
+# play or pause, by the state
+toggleButton : Engine -> { segs : List String, get : c -> Player | r } -> G.Node .
+toggleButton e path = UI.iconButton { UI.btn | kind = UI.Bare } "Play or pause" [on Toggle] [
+  UI.iconWith UI.Heading [hideAmong (stateOf path) e.machine.running] UI.PlayIcon,
+  UI.iconWith UI.Heading [showAmong (stateOf path) e.machine.running] UI.PauseIcon].
+
+muteButton : { segs : List String, get : c -> Player | r } -> G.Node .
+muteButton path = UI.iconButton { UI.btn | kind = UI.Bare } "Mute or unmute" [on ToggleMute] [
+  UI.iconWith UI.Heading [G.showIf (mutedOf path) False] UI.VolumeIcon,
+  UI.iconWith UI.Heading [G.showIf (mutedOf path) True] UI.MutedIcon].
+
+fullscreenButton : { segs : List String, get : c -> Player | r } -> G.Node .
+fullscreenButton path = UI.iconButton { UI.btn | kind = UI.Bare } "Full screen" [on ToggleFullscreen] [
+  UI.iconWith UI.Heading [G.showIf (fullscreenOf path) False] UI.FullscreenIcon,
+  UI.iconWith UI.Heading [G.showIf (fullscreenOf path) True] UI.ExitFullscreenIcon].
+
+# the seek bar: the position, up to the duration; the engine seeks when it is let go
+seekBar : { segs : List String, get : c -> Player | r } -> G.Node .
+seekBar path = UI.slider { UI.range | min = 0, max = 1000, step = 1, label = "Seek", fill = UI.Grow } (positionOf path)
+  [G.maxFrom (durationOf path), G.Att "data-media-seek" ""].
+
+volumeBar : { segs : List String, get : c -> Player | r } -> G.Node .
+volumeBar path = UI.element "div" [G.utilities [G.Width (G.Px 72), G.Display G.Flex, G.FlexShrink 0]]
+  [UI.slider { UI.range | min = 0, max = 100, step = 1, label = "Volume", fill = UI.Grow } (volumeOf path)
+    [G.Att "data-media-volume" ""]].
+
+# the position and the duration, as the engine's clock shows them
+time : { segs : List String, get : c -> Player | r } -> G.Node .
+time path = UI.element "span" [G.utilities [G.FontSize (G.Px 13), G.Numerals G.TabularNumerals,
+    G.WhiteSpace G.NoWrapSpace, G.FlexShrink 0]]
+  [clockOf (positionOf path), G.Txt " / ", clockOf (durationOf path)].
+
+# a time from an Int field (ms), as the engine's clock shows it
+clockOf : { segs : List String, enc : Int -> Wire | r } -> G.Node .
+clockOf path = UI.element "span" [G.Att "data-media-clock" (G.localName path)] Nil.
+
+# the rendition playing ("360p"), as text
+renditionLabel : Txt -> { segs : List String, get : c -> Player | r } -> G.Node .
+renditionLabel t path = UI.local t (renditionOf path).
+
+# ---- images -----------------------------------------------------------------
+
+# a still: a poster, a thumbnail.  With `width`/`height` it is drawn at that
+# size (no wider than its box) and the box is reserved before it loads; with
+# neither, it fills the width of its box
+Image = Record { src : String, alt : String, width : Int, height : Int, fit : G.FitMode, lazy : Bool }.
+still : Image .
+still = { src = "", alt = "", width = 0, height = 0, fit = G.Cover, lazy = True }.
+image : Image -> List G.Attr -> G.Node .
+image i attrs = UI.element "img" (L.concat [
+  [G.Att "src" i.src, G.Att "alt" i.alt, G.Att "decoding" "async"],
+  (if i.lazy then [G.Att "loading" "lazy"] else Nil),
+  # with a size: drawn at it, never wider than its box; without: it fills its box
+  (if i.width > 0 and i.height > 0
+     then [G.Att "width" (str i.width), G.Att "height" (str i.height),
+           G.utilities [G.AspectRatio i.width i.height, G.MaxWidth (G.Pct 100), G.Height G.Auto]]
+     else [G.utilities [G.Width (G.Pct 100)]]),
+  [G.utilities [G.Display G.Block, G.ObjectFit i.fit]],
+  attrs]) Nil.
+
+# a sprite sheet: `columns` x `rows` frames of `width` x `height` pixels, in
+# reading order (the seek-preview thumbnails)
+Sprite = Record { src : String, columns : Int, rows : Int, width : Int, height : Int, label : String }.
+# frame `i` of a sheet (clamped to the sheet), at the frame's size
+spriteFrame : Sprite -> Int -> List G.Attr -> G.Node .
+spriteFrame s i attrs =
+  cols = s.columns;
+  frames = cols * s.rows;
+  k = if i < 0 then 0 else if i >= frames then frames - 1 else i;
+  column = if cols > 0 then k % cols else 0;
+  row = if cols > 0 then k / cols else 0;
+  UI.element "div" (L.concat [
+    [G.Att "role" "img", G.Att "aria-label" s.label,
+     G.inline [G.BackgroundImages [G.ImageUrl s.src], G.BackgroundPosition (G.Px (0 - column * s.width)) (G.Px (0 - row * s.height)),
+       G.BackgroundSize (G.Px (s.columns * s.width)) (G.Px (s.rows * s.height))],
+     G.utilities [G.Width (G.Px s.width), G.Height (G.Px s.height), G.FlexShrink 0]],
+    attrs]) Nil.

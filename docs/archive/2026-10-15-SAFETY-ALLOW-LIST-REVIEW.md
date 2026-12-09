@@ -133,6 +133,13 @@ code should not add a dependency on these paths.
 
 - `std/jsondoc.fpr` (replaces the `sol/lib/json.sol` entry; [2026-11-27-SOL-STD-LIBRARIES.md](../2026-11-27-SOL-STD-LIBRARIES.md)): structural recursion over the text, of the first kind above. The parser's cursor helpers (`ws`, `value`, `array`, `object`, `digits`, `stringGo`, `escape`, `unicode`, `hexGo`) advance an index to `strlen` or stop with an error, and container recursion is bounded by the depth limit `parseWith` checks; the renderers (`render`, `prettyAt`, `quoteGo`) walk the value or advance through the string. No measures yet. `sol/lib/test.sol` left the list with its file: `std/test.fpr` serves both sides.
 
+## Added 10 December 2026
+
+- `std/media.fpr` and `std/mediajs.fpr` ([2026-12-10-STD-MEDIA.md](../2026-12-10-STD-MEDIA.md)): no
+  recursion and no unsafe helpers. std/media builds std/view nodes, the engine's configuration as
+  std/javascript and std/clientcalc expressions with maps and folds over a table's moves, a video's tracks
+  and a ladder's rungs; std/mediajs is a list of std/javascript statements.
+
 ## Open
 
 - Measures for the first-kind helpers in the library (above).
