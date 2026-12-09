@@ -49,7 +49,8 @@ Tone = Type (Ink | Muted | Faint | Accent | Danger | Success | Warning | OnAccen
 # `Chip`: a small accent pill (a tag, a filter)
 # `Pill`: a rounded secondary button (a tab, a sort, a filter); `Destructive` is
 # a danger button; `Chip` a small accent pill (a tag)
-Kind = Type (Plain | Primary | Quiet | Destructive | Chip | Pill).
+# `Bare`: no border and no fill, in the colour around it (an icon over a picture)
+Kind = Type (Plain | Primary | Quiet | Destructive | Chip | Pill | Bare).
 # what a variant may change (the same words as the records)
 # `Inverted`: ink on canvas (a selected tab); `Dimmed`: faded and inert (a pager
 # at its end); `Rigid`: keeps its size in a scrolling row
@@ -277,7 +278,8 @@ buttonDecls b = L.concat [
                       G.Background (G.ThemeColour (G.NamedToken "danger")), G.Foreground (G.ThemeColour (G.NamedToken "tx-on"))]
     | Chip -> [G.BorderStyle G.NoBorder, G.Background (G.ThemeColour (G.NamedToken "ac-subtle")), G.Foreground (G.ThemeColour (G.NamedToken "ac"))]
     | Pill -> [G.BorderWidth (G.Px 1), G.BorderStyle G.SolidBorder, G.BorderColour (G.ThemeColour (G.NamedToken "bd-subtle")),
-               G.Background (G.ThemeColour (G.NamedToken "bg-surface")), G.Foreground (G.ThemeColour (G.NamedToken "tx-2"))])].
+               G.Background (G.ThemeColour (G.NamedToken "bg-surface")), G.Foreground (G.ThemeColour (G.NamedToken "tx-2"))]
+    | Bare -> [G.BorderStyle G.NoBorder, G.Background G.Transparent, G.Foreground G.CurrentColour])].
 
 # a text input; `rows > 1` is a text area.  The binding and the send are
 # std/view's (`G.bind @Client.q`, `G.enterWith codec Search @Client.q`).
@@ -307,6 +309,87 @@ fieldDecls f = L.concat [scaleDecls f.size,
   [G.MinHeight (G.Px 44), G.Radius (G.Px 8), G.PaddingY (G.Px 10), G.PaddingX (G.Px 12), G.BorderWidth (G.Px 1), G.BorderStyle G.SolidBorder,
    G.BorderColour (G.ThemeColour (G.NamedToken "bd-subtle")), G.Background (G.ThemeColour (G.NamedToken "bg-surface")),
    G.Foreground (G.ThemeColour (G.NamedToken "tx-1")), G.Resize G.VerticalResize, G.OutlineWidth (G.Px 0)]].
+
+# ---- sliders, icons, layers (a player's controls; std/media builds on them) ------
+# a range input bound to an Int field of the page's client state (G.bindInt):
+# the field follows the thumb, and the thumb follows the field (a playhead)
+# except while it is dragged.  Its events are std/view's: G.commitWith sends a
+# message with the value when it is let go, G.maxFrom takes the maximum from
+# another field (a duration), std/media's Media.on commands a player.
+Slider = Record { min : Int, max : Int, step : Int, label : String, fill : Fill, vary : List Variant }.
+range : Slider .
+range = { min = 0, max = 100, step = 1, label = "", fill = Grow, vary = Nil }.
+slider : Slider -> { segs : List String, get : c -> Int | r } -> List G.Attr -> G.Node .
+slider s path attrs = G.Inp (L.concat [
+  [G.utilities (L.append [G.BoxSizing G.BorderBox, G.Margin (G.Px 0), G.MinWidth (G.Px 0), G.Cursor G.PointerCursor] (fillDecls s.fill)),
+   G.Att "type" "range", G.Att "min" (str s.min), G.Att "max" (str s.max), G.Att "step" (str s.step), G.bindInt path],
+  (if strlen s.label == 0 then Nil else [G.Att "aria-label" s.label]),
+  variants s.vary, attrs]).
+
+# the icons std draws: on a 24-unit square, in the colour of the text around
+# them, at the size of a role of the type scale (`Hero` for a large play button)
+Icon = Type (PlayIcon | PauseIcon | VolumeIcon | MutedIcon | FullscreenIcon | ExitFullscreenIcon | SpinnerIcon).
+icon : Scale -> Icon -> G.Node .
+icon s i = iconWith s Nil i.
+# the same with std/view attributes (G.showIf: one of two icons by a field)
+iconWith : Scale -> List G.Attr -> Icon -> G.Node .
+iconWith s attrs i =
+  px = iconPx s;
+  G.El "svg" (G.Att "viewBox" "0 0 24 24" :: G.Att "aria-hidden" "true" :: G.Att "focusable" "false" ::
+    G.utilities [G.Width (G.Px px), G.Height (G.Px px), G.FlexShrink 0, G.Display G.Block] :: attrs)
+    (L.map shapeNode (iconShapes i)).
+iconPx : Scale -> Int .
+iconPx s = case s of Hero -> 56 | Title -> 32 | Heading -> 24 | Overline -> 12 | Caption -> 16 | Tag -> 16 | Mono -> 16 | _ -> 20.
+# a shape is filled, or a line of the icon's stroke, or a line that turns
+# about the icon's centre once every 0.9 s (SVG's own animation: no keyframes)
+Shape = Type (Solid String | Line String | Turning String).
+shapeNode : Shape -> G.Node .
+shapeNode sh = case sh of
+    Solid d -> G.El "path" [G.Att "d" d, G.Att "fill" "currentColor"] Nil
+  | Line d -> G.El "path" (lineAttrs d) Nil
+  | Turning d -> G.El "path" (lineAttrs d) [G.El "animateTransform" [G.Att "attributeName" "transform", G.Att "type" "rotate",
+      G.Att "from" "0 12 12", G.Att "to" "360 12 12", G.Att "dur" "0.9s", G.Att "repeatCount" "indefinite"] Nil].
+lineAttrs : String -> List G.Attr .
+lineAttrs d = [G.Att "d" d, G.Att "fill" "none", G.Att "stroke" "currentColor", G.Att "stroke-width" "2",
+  G.Att "stroke-linecap" "round", G.Att "stroke-linejoin" "round"].
+iconShapes : Icon -> List Shape .
+iconShapes i = case i of
+    PlayIcon -> [Solid "M8 5.5v13l10.5-6.5z"]
+  | PauseIcon -> [Solid "M6.5 5h4v14h-4zM13.5 5h4v14h-4z"]
+  | VolumeIcon -> [Solid speaker, Line "M15.5 9a4 4 0 0 1 0 6", Line "M18 6.5a7.5 7.5 0 0 1 0 11"]
+  | MutedIcon -> [Solid speaker, Line "M16 9.5l5 5M21 9.5l-5 5"]
+  | FullscreenIcon -> [Line "M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"]
+  | ExitFullscreenIcon -> [Line "M9 4v5H4M20 9h-5V4M15 20v-5h5M4 15h5v5"]
+  | SpinnerIcon -> [Turning "M12 3a9 9 0 1 1-9 9"].
+speaker = "M4 9.5h3.5L12 5.5v13l-4.5-4H4z".
+
+# a button that shows icons and says what it does to whoever cannot see them
+# (its label is its accessible name and its tooltip); a control with two
+# states draws both icons and shows one by a field (G.showIf on each)
+iconButton : Btn -> String -> List G.Attr -> List G.Node -> G.Node .
+iconButton b label events icons = element "button" (G.Att "type" "button" :: G.Att "aria-label" label :: G.Att "title" label ::
+  G.utilities (L.append (buttonDecls b) [G.Display G.Flex, G.AlignItems G.AlignCenter, G.JustifyContent G.JustifyCenter, G.PaddingY (G.Px 6), G.PaddingX (G.Px 6)])
+  :: L.append (variants b.vary) events) icons.
+
+# a box whose children may lie over one another (a video and its controls):
+# an `overlay` child covers it, or lies along its top or bottom edge
+layers : Stack -> List G.Attr -> List G.Node -> G.Node .
+layers s attrs kids = box G.Column s (G.utilities [G.Position G.Relative] :: attrs) kids.
+Place = Type (Cover | AlongTop | AlongBottom).
+# `through`: the overlay lets the pointer through to what is under it (a
+# spinner over a video the viewer may still click)
+Overlay = Record { place : Place, align : Align, justify : Justify, gap : Int, pad : Int, through : Bool, vary : List Variant }.
+over : Overlay .
+over = { place = Cover, align = Center, justify = Middle, gap = 0, pad = 0, through = False, vary = Nil }.
+overlay : Overlay -> List G.Attr -> List G.Node -> G.Node .
+overlay o attrs kids = element "div" (G.utilities (overlayDecls o) :: L.append (variants o.vary) attrs) kids.
+overlayDecls : Overlay -> List G.Decl .
+overlayDecls o = L.concat [
+  [G.Position G.Absolute, G.Left (G.Px 0), G.Right (G.Px 0), G.Display G.Flex, G.Direction G.Column, G.Gap (G.Px (spacing o.gap)),
+   G.AlignItems (alignOf o.align), G.JustifyContent (justifyOf o.justify)],
+  (case o.place of Cover -> [G.Top (G.Px 0), G.Bottom (G.Px 0)] | AlongTop -> [G.Top (G.Px 0)] | AlongBottom -> [G.Bottom (G.Px 0)]),
+  (if o.pad == 0 then Nil else [G.Padding (G.Px (spacing o.pad))]),
+  (if o.through then [G.PointerEvents G.PointerNone] else Nil)].
 
 # a link to another page of the application (std/view's nav, std/live's
 # routes): text in a tone, or a column of nodes (a card that opens a page)
