@@ -1,0 +1,8 @@
+# Int amendment A4: a refined constructor field given a value that is false here is refused
+Pos = Refine (n : Int | n > 0).
+Wrap = Type (W Pos | Z).
+
+bad : Wrap.
+bad = W 0.
+
+main = print 1.

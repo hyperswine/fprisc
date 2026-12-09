@@ -48,6 +48,10 @@ enum {
   /* Arbitrary-precision Int promoted past the tagged immediate range.
    * Normalized: values in [INT_MIN_TAGGED, INT_MAX_TAGGED] stay tagged. */
   T_BIGINT = 9009,
+  /* The persistent Vector (vec.c): var = length, then that many V fields.
+   * Immutable once built; a write copies.  Generic walkers see its fields
+   * like any cell's (the allocation's padding is zero). */
+  T_PVEC = 9010,
 };
 
 typedef struct { volatile uw v; } fpr_lock_t; /* the spinlock (actors.c fpr_lock); declared here for the hart's backlog lock */
@@ -398,7 +402,7 @@ fpr_slab_t *fpr_slab_new(uw want);   /* runtime.c: buddy-backed pool slab */
 void fpr_pool_reset_c(void);         /* runtime.c: Sys.poolReset, C-callable */
 uw fpr_arc_live_count(void);         /* runtime.c: the arc gauge */
 int fpr_arc_movable_root(V v);       /* runtime.c: sendLinear's transfer test */
-void fpr_arc_promote_share(V v);     /* runtime.c: sendArc's promotion */
+int fpr_arc_promote_share(V v);      /* runtime.c: sendFrozen's promotion; 1 when it made the sender's standing share */
 V fpr_receive_res_c(V me);           /* actors.c: receiveRes, C-callable */
 int fpr_receive_from_status_c(V me, V from, V *message); /* 1 message, 0 empty, -1 dead */
 int fpr_wait_any_until_c(V me, uint64_t deadline_ticks);
@@ -1110,9 +1114,9 @@ uw fpr_msg_inline_charge(uw total);
  * Vector survives a turn's reset and crosses the boundary by handle; it is
  * linear, so its one owner frees it (docs/2026-10-24-REGIONS-STAGE2.md) */
 V fpr_alloc_bulk(V raw_bytes);
-/* a MutMap store: note whether the element may live outside the base pool
+/* a MapLin store: note whether the element may live outside the base pool
  * (runtime.c, map_inplace) */
-void fpr_mutmap_note(void *map, V element);
+void fpr_mapLin_note(void *map, V element);
 V fpr_realloc_bulk(V v, V want);
 V fpr_realloc(V buffer, V raw_bytes); /* hosted opaque-buffer growth; alias of
                                        * fpr_realloc_raw, using raw capacity */

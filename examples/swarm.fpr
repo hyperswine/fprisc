@@ -13,8 +13,8 @@
 # means it, written three ways so the tiers can be compared on one game:
 #
 #   records   ONE `Vector Mote` of four-field records (a column per field by
-#             construction) and ordinary element functions: `Vec.map step`
-#             with five scalars captured, `Vec.fold bite`, a fold whose
+#             construction) and ordinary element functions: `Vector.map step`
+#             with five scalars captured, `Vector.fold bite`, a fold whose
 #             accumulator is the screen.  The naive spelling: the record
 #             kernel takes one capture, so this map runs on rows.
 #   captured  the same, with the five scalars as ONE captured record whose
@@ -56,14 +56,14 @@ Result = use "std/result".
 sc = 256.
 maxV = 192.
 pulseR2 = 2359296.   # (6 cells)^2, in 1/256 units
-Mote = { x : Int, y : Int, vx : Int, vy : Int }.
+Mote = Shape { x : Int, y : Int, vx : Int, vy : Int }.
 # the swarm, owned: one Vector of records, or the four columns
-Swarm = Type (Records (Vector Mote) | Columns (Vector Int) (Vector Int) (Vector Int) (Vector Int)).
+Swarm = Type (Records (Vector 1 Mote) | Columns (Vector 1 Int) (Vector 1 Int) (Vector 1 Int) (Vector 1 Int)).
 # what one tick answers (nothing owned in it: it travels in a reply)
-Answer = { bites : Int, pic : List String, stepUs : Int, biteUs : Int, picUs : Int }.
+Answer = Shape { bites : Int, pic : List String, stepUs : Int, biteUs : Int, picUs : Int }.
 # what the keeper is asked: a tick (px py pulse w fieldH), or to free the swarm and end
 Request = Type (Step Int Int Int Int Int | Stop).
-Model = { keeper : Int, mode : Int, n : Int, w : Int, h : Int, px : Int, py : Int,
+Model = Shape { keeper : Int, mode : Int, n : Int, w : Int, h : Int, px : Int, py : Int,
           health : Int, energy : Int, ticks : Int, pulse : Int, frame : List String,
           stepUs : Int, biteUs : Int, picUs : Int, over : Bool }.
 Msg = Type (Tick).
@@ -77,16 +77,16 @@ mote : Int -> Int -> Int -> Mote .
 mote w h i = { x = spread i 7919 (w * sc), y = spread i 104729 (h * sc),
                vx = spread i 31 (2 * maxV) - maxV, vy = spread i 37 (2 * maxV) - maxV }.
 records : Int -> Int -> Int -> Swarm .
-records n w h = Records (Vec.map (mote w h) (Vec.iota n)).
+records n w h = Records (Vector.Lin.map (mote w h) (Vector.Lin.iota n)).
 columns : Int -> Int -> Int -> Swarm .
-columns n w h = Columns (Vec.map (fn i -> spread i 7919 (w * sc)) (Vec.iota n)) (Vec.map (fn i -> spread i 104729 (h * sc)) (Vec.iota n))
-                        (Vec.map (fn i -> spread i 31 (2 * maxV) - maxV) (Vec.iota n)) (Vec.map (fn i -> spread i 37 (2 * maxV) - maxV) (Vec.iota n)).
+columns n w h = Columns (Vector.Lin.map (fn i -> spread i 7919 (w * sc)) (Vector.Lin.iota n)) (Vector.Lin.map (fn i -> spread i 104729 (h * sc)) (Vector.Lin.iota n))
+                        (Vector.Lin.map (fn i -> spread i 31 (2 * maxV) - maxV) (Vector.Lin.iota n)) (Vector.Lin.map (fn i -> spread i 37 (2 * maxV) - maxV) (Vector.Lin.iota n)).
 swarmOf : Int -> Int -> Int -> Int -> Swarm .
 swarmOf mode n w h = if mode == 1 then columns n w h else records n w h.
 freeSwarm : Swarm -> Unit .
 freeSwarm s = case s of
-    Records v -> Vec.free v
-  | Columns xs ys vxs vys -> _ = Vec.free xs; _ = Vec.free ys; _ = Vec.free vxs; Vec.free vys.
+    Records v -> Vector.Lin.free v
+  | Columns xs ys vxs vys -> _ = Vector.Lin.free xs; _ = Vector.Lin.free ys; _ = Vector.Lin.free vxs; Vector.Lin.free vys.
 
 clamp lo hi v = if v < lo then lo else if v > hi then hi else v.
 
@@ -108,7 +108,7 @@ bite px py n m = if m.x / 256 == px / 256 then (if m.y / 256 == py / 256 then n 
 # ---- captured: the same step with ONE captured record -----------------------------
 # the kernel reads the record's fields as raw scalars alongside the columns;
 # clamp is spelled inline (a call the dualizer cannot inline declines)
-Player = { px : Int, py : Int, pulse : Int, w : Int, h : Int }.
+Player = Shape { px : Int, py : Int, pulse : Int, w : Int, h : Int }.
 stepK : Player -> Mote -> Mote .
 stepK k m =
   dx = k.px - m.x;
@@ -128,51 +128,51 @@ stepK k m =
 # column read twice is dup'd first (an honest copy, VEC.md section 7).  The
 # four columns go in and come out as a tuple: each is owned, and a tuple
 # hands each back by name.
-stepCols : Int -> Int -> Int -> Int -> Int -> Vector Int -> Vector Int -> Vector Int -> Vector Int -> (Vector Int, Vector Int, Vector Int, Vector Int) .
+stepCols : Int -> Int -> Int -> Int -> Int -> Vector 1 Int -> Vector 1 Int -> Vector 1 Int -> Vector 1 Int -> (Vector 1 Int, Vector 1 Int, Vector 1 Int, Vector 1 Int) .
 stepCols px py pulse w h xs ys vxs vys =
-  (xa, xb) = Vec.dup xs;
-  (ya, yb) = Vec.dup ys;
-  dx = Vec.axpb (0 - 1) px xa;                  # px - x
-  dy = Vec.axpb (0 - 1) py ya;
-  (dx1, dx2) = Vec.dup dx;
-  (dx3, dx4) = Vec.dup dx2;
-  (dx5, dx6) = Vec.dup dx4;
-  (dy1, dy2) = Vec.dup dy;
-  (dy3, dy4) = Vec.dup dy2;
-  (dy5, dy6) = Vec.dup dy4;
-  far = Vec.ges pulse (Vec.zipAdd (Vec.zipMul dx1 dx3) (Vec.zipMul dy1 dy3));   # dx*dx + dy*dy >= pulse
-  (farX, farY) = Vec.dup far;
-  ax = Vec.blend farX (Vec.sar 7 dx5) (Vec.axpb (0 - 1) 0 (Vec.sar 2 dx6));      # far ? dx/128 : -(dx/4)
-  ay = Vec.blend farY (Vec.sar 7 dy5) (Vec.axpb (0 - 1) 0 (Vec.sar 2 dy6));
-  (vx1, vx2) = Vec.dup (Vec.maxS (0 - 192) (Vec.minS 192 (Vec.zipAdd vxs ax)));
-  (vy1, vy2) = Vec.dup (Vec.maxS (0 - 192) (Vec.minS 192 (Vec.zipAdd vys ay)));
-  (Vec.maxS 0 (Vec.minS (w * 256 - 1) (Vec.zipAdd xb vx1)), Vec.maxS 0 (Vec.minS (h * 256 - 1) (Vec.zipAdd yb vy1)), vx2, vy2).
+  (xa, xb) = Vector.Lin.dup xs;
+  (ya, yb) = Vector.Lin.dup ys;
+  dx = Vector.Lin.axpb (0 - 1) px xa;                  # px - x
+  dy = Vector.Lin.axpb (0 - 1) py ya;
+  (dx1, dx2) = Vector.Lin.dup dx;
+  (dx3, dx4) = Vector.Lin.dup dx2;
+  (dx5, dx6) = Vector.Lin.dup dx4;
+  (dy1, dy2) = Vector.Lin.dup dy;
+  (dy3, dy4) = Vector.Lin.dup dy2;
+  (dy5, dy6) = Vector.Lin.dup dy4;
+  far = Vector.Lin.ges pulse (Vector.Lin.zipAdd (Vector.Lin.zipMul dx1 dx3) (Vector.Lin.zipMul dy1 dy3));   # dx*dx + dy*dy >= pulse
+  (farX, farY) = Vector.Lin.dup far;
+  ax = Vector.Lin.blend farX (Vector.Lin.shr 7 dx5) (Vector.Lin.axpb (0 - 1) 0 (Vector.Lin.shr 2 dx6));      # far ? dx/128 : -(dx/4)
+  ay = Vector.Lin.blend farY (Vector.Lin.shr 7 dy5) (Vector.Lin.axpb (0 - 1) 0 (Vector.Lin.shr 2 dy6));
+  (vx1, vx2) = Vector.Lin.dup (Vector.Lin.maxS (0 - 192) (Vector.Lin.minS 192 (Vector.Lin.zipAdd vxs ax)));
+  (vy1, vy2) = Vector.Lin.dup (Vector.Lin.maxS (0 - 192) (Vector.Lin.minS 192 (Vector.Lin.zipAdd vys ay)));
+  (Vector.Lin.maxS 0 (Vector.Lin.minS (w * 256 - 1) (Vector.Lin.zipAdd xb vx1)), Vector.Lin.maxS 0 (Vector.Lin.minS (h * 256 - 1) (Vector.Lin.zipAdd yb vy1)), vx2, vy2).
 # the cell of every mote, as one Int column; the two position columns come back
-cellsOf : Int -> Vector Int -> Vector Int -> (Vector Int, Vector Int, Vector Int) .
+cellsOf : Int -> Vector 1 Int -> Vector 1 Int -> (Vector 1 Int, Vector 1 Int, Vector 1 Int) .
 cellsOf w xs ys =
-  (xa, xb) = Vec.dup xs;
-  (ya, yb) = Vec.dup ys;
-  (Vec.zipAdd (Vec.axpb w 0 (Vec.sar 8 ya)) (Vec.sar 8 xa), xb, yb).
+  (xa, xb) = Vector.Lin.dup xs;
+  (ya, yb) = Vector.Lin.dup ys;
+  (Vector.Lin.zipAdd (Vector.Lin.axpb w 0 (Vector.Lin.shr 8 ya)) (Vector.Lin.shr 8 xa), xb, yb).
 # how many lanes equal the player's cell: a 0/1 mask summed
-bitesIn : Int -> Vector Int -> Int .
+bitesIn : Int -> Vector 1 Int -> Int .
 bitesIn pc idx =
-  (n, mask) = Vec.fold (fn a b -> a + b) 0 (Vec.eqS pc idx);
-  _ = Vec.free mask;
+  (n, mask) = Vector.Lin.fold (fn a b -> a + b) 0 (Vector.Lin.eqS pc idx);
+  _ = Vector.Lin.free mask;
   n.
 
 # ---- the picture: how many motes in each cell ------------------------------------
-bump : Int -> Vector Int -> Vector Int .
-bump i s = (c, s2) = Vec.at i s; Vec.put i (c + 1) s2.
-blankScreen w h = Vec.axpb 0 0 (Vec.iota (w * h)).
-pictureRecords : Vector Mote -> Int -> Int -> Int -> Int -> (List String, Vector Mote) .
+bump : Int -> Vector 1 Int -> Vector 1 Int .
+bump i s = (c, s2) = Vector.Lin.at i s; Vector.Lin.put i (c + 1) s2.
+blankScreen w h = Vector.Lin.axpb 0 0 (Vector.Lin.iota (w * h)).
+pictureRecords : Vector 1 Mote -> Int -> Int -> Int -> Int -> (List String, Vector 1 Mote) .
 pictureRecords v w h px py =
-  (screen, v2) = Vec.fold (fn s m -> bump ((m.y / 256) * w + m.x / 256) s) (blankScreen w h) v;
-  (rows (Vec.toList screen) w h 0 (py / 256) (px / 256), v2).
-pictureCells : Vector Int -> Int -> Int -> Int -> Int -> List String .
+  (screen, v2) = Vector.Lin.fold (fn s m -> bump ((m.y / 256) * w + m.x / 256) s) (blankScreen w h) v;
+  (rows (Vector.Lin.toList screen) w h 0 (py / 256) (px / 256), v2).
+pictureCells : Vector 1 Int -> Int -> Int -> Int -> Int -> List String .
 pictureCells idx w h px py =
-  (screen, idx2) = Vec.fold (fn s i -> bump i s) (blankScreen w h) idx;
-  _ = Vec.free idx2;
-  rows (Vec.toList screen) w h 0 (py / 256) (px / 256).
+  (screen, idx2) = Vector.Lin.fold (fn s i -> bump i s) (blankScreen w h) idx;
+  _ = Vector.Lin.free idx2;
+  rows (Vector.Lin.toList screen) w h 0 (py / 256) (px / 256).
 rows : List Int -> Int -> (k : Int | measure k) -> Int -> Int -> Int -> List String .
 rows cells w k r prow pcol = if k <= 0 then Nil else
   S.concat (List.indexedMap (fn c d -> if r == prow and c == pcol then "@" else glyph d) (List.take w cells))
@@ -186,33 +186,33 @@ tick : Int -> Int -> Int -> Int -> Int -> Int -> Swarm -> (Answer, Swarm) .
 tick mode px py pulse w fieldH s = case s of
     Columns xs ys vxs vys -> tickCols px py pulse w fieldH xs ys vxs vys
   | Records v -> (if mode == 2 then tickCaptured px py pulse w fieldH v else tickRecords px py pulse w fieldH v).
-tickRecords : Int -> Int -> Int -> Int -> Int -> Vector Mote -> (Answer, Swarm) .
+tickRecords : Int -> Int -> Int -> Int -> Int -> Vector 1 Mote -> (Answer, Swarm) .
 tickRecords px py pulse w fieldH v0 =
   t0 = Sys.timeUs Unit;
-  v1 = Vec.map (step px py pulse w fieldH) v0;
+  v1 = Vector.Lin.map (step px py pulse w fieldH) v0;
   t1 = Sys.timeUs Unit;
-  (bites, v2) = Vec.fold (bite px py) 0 v1;
+  (bites, v2) = Vector.Lin.fold (bite px py) 0 v1;
   t2 = Sys.timeUs Unit;
   (pic, v3) = pictureRecords v2 w fieldH px py;
   t3 = Sys.timeUs Unit;
   ({ bites = bites, pic = pic, stepUs = t1 - t0, biteUs = t2 - t1, picUs = t3 - t2 }, Records v3).
-tickCaptured : Int -> Int -> Int -> Int -> Int -> Vector Mote -> (Answer, Swarm) .
+tickCaptured : Int -> Int -> Int -> Int -> Int -> Vector 1 Mote -> (Answer, Swarm) .
 tickCaptured px py pulse w fieldH v0 =
   t0 = Sys.timeUs Unit;
-  v1 = Vec.map (stepK { px = px, py = py, pulse = pulse, w = w, h = fieldH }) v0;
+  v1 = Vector.Lin.map (stepK { px = px, py = py, pulse = pulse, w = w, h = fieldH }) v0;
   t1 = Sys.timeUs Unit;
-  (bites, v2) = Vec.fold (bite px py) 0 v1;
+  (bites, v2) = Vector.Lin.fold (bite px py) 0 v1;
   t2 = Sys.timeUs Unit;
   (pic, v3) = pictureRecords v2 w fieldH px py;
   t3 = Sys.timeUs Unit;
   ({ bites = bites, pic = pic, stepUs = t1 - t0, biteUs = t2 - t1, picUs = t3 - t2 }, Records v3).
-tickCols : Int -> Int -> Int -> Int -> Int -> Vector Int -> Vector Int -> Vector Int -> Vector Int -> (Answer, Swarm) .
+tickCols : Int -> Int -> Int -> Int -> Int -> Vector 1 Int -> Vector 1 Int -> Vector 1 Int -> Vector 1 Int -> (Answer, Swarm) .
 tickCols px py pulse w fieldH xs ys vxs vys =
   t0 = Sys.timeUs Unit;
   (xs1, ys1, vxs1, vys1) = stepCols px py pulse w fieldH xs ys vxs vys;
   t1 = Sys.timeUs Unit;
   (idx, xs2, ys2) = cellsOf w xs1 ys1;
-  (idxA, idxB) = Vec.dup idx;
+  (idxA, idxB) = Vector.Lin.dup idx;
   bites = bitesIn ((py / 256) * w + px / 256) idxA;
   t2 = Sys.timeUs Unit;
   pic = pictureCells idxB w fieldH px py;

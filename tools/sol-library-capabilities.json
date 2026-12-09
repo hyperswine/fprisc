@@ -100,7 +100,7 @@
       "note": "Shared pure implementation; hosted representative call tested."
     },
     {
-      "module": "std/map.fpr",
+      "module": "std/sortedmap.fpr",
       "status": "hosted",
       "gate": "import-and-call",
       "note": "Shared pure implementation; hosted representative call tested."
@@ -205,13 +205,13 @@
       "module": "sol/lib/cli.sol",
       "status": "hosted",
       "gate": "import-and-call",
-      "note": "Long/short raw-argv options, explicit repetitions and -- operands; std/map stores parsed values. Unknown/duplicate/missing/schema errors; sol-cli-config-check.py."
+      "note": "Long/short raw-argv options, explicit repetitions and -- operands; std/sortedmap stores parsed values. Unknown/duplicate/missing/schema errors; sol-cli-config-check.py."
     },
     {
       "module": "sol/lib/config.sol",
       "status": "hosted",
       "gate": "import-and-call",
-      "note": "Typed JSON fields, duplicate/unknown-key schema checks, explicitly named environment overrides; std/map key tracking. Transactional read/update workflow and CLI precedence demonstrated in sol/scripts/config-update.sol. sol-cli-config-check.py covers schema, rollback, retry, mode and crash recovery."
+      "note": "Typed JSON fields, duplicate/unknown-key schema checks, explicitly named environment overrides; std/sortedmap key tracking. Transactional read/update workflow and CLI precedence demonstrated in sol/scripts/config-update.sol. sol-cli-config-check.py covers schema, rollback, retry, mode and crash recovery."
     },
     {
       "module": "sol/lib/http.sol",

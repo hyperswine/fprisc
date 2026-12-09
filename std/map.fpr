@@ -1,73 +1,62 @@
-# std/map.fpr -- Map: keys to values, ordered (docs/2026-09-19-PRELIM_BASE_LIBRARY_DESIGN.md).
+# std/map.fpr -- Map: keys to values, found by their hash.
 #
 #   Map = use "std/map".
-#   counts = words |> List.fold (fn m w -> Map.update w bump m) Map.strings
-#   Map.entries counts                  # ascending by key, always
+#   counts = words |> List.fold (fn m w -> Map.update w bump m) Map.strings   # a Map.Map String Int
+#   Map.get "cat" counts
 #
-# The contracts the design asked to settle early:
-#   * keys are compared by a function you give once, when the map is made
-#     (`Map.empty Order.string`; `Map.strings` and `Map.ints` are those two).
-#     No type classes, no hashing, nothing to implement on your key type.
-#   * iteration is DETERMINISTIC: ascending key order, for entries, keys,
-#     values, fold and the printed form of a rebuilt list.
-#   * a Map is a persistent value: insert and remove return a new map and
-#     share the rest.  O(log n) each (an AVL tree), no stack to speak of.
+# The contracts:
+#   * keys are hashed by a function you give once, when the map is made
+#     (`Map.strings` and `Map.ints` use the runtime's strHash and
+#     intHash: deterministic, unseeded), with a comparator for the rare keys
+#     whose hashes are equal.  A key is hashed once and the hash chooses the
+#     way down, four bits a level: a lookup reads one node per level (about
+#     log16 n of them) and compares the keys themselves once, at the end.
+#   * a Map is a persistent value, like SortedMap: insert and remove return a
+#     new map and share the rest (a hash trie: the nodes on the way down are
+#     copied, sixteen words each).  When a map is threaded through a loop
+#     from one of the empty maps and nothing else holds it, the compiler
+#     writes those nodes in place (owned maps,
+#     docs/2026-11-11-STATIC-REUSE-PLAN.md): a table's costs without a
+#     separate API.
+#   * iteration is DETERMINISTIC, in an order fixed by the keys' hashes (the
+#     hash read four bits at a time from the low end; key order among equal
+#     hashes), whatever order the keys went in: entries, keys, values and
+#     fold.  `toMap cmp` gives an ascending std/sortedmap SortedMap.
 #   * absence is an Option.  Nothing here panics.
-#   * EQUALITY: `==` on two maps compares the trees, and a tree's shape depends
-#     on the order its keys arrived in.  Two maps with the same entries can be
-#     `!=`.  Ask what you mean: `Map.equal a b` (same keys, `==` values) or
-#     `Map.equalBy valuesEqual a b`.
+#   * EQUALITY: two maps with the same entries may hold different trees (a
+#     removal leaves the nodes it emptied), so compare with
+#     `Map.equal a b` (entries are canonical), not `==`.
+#
+# The names the owned-map rewriting knows (Reuse.hs) are kept: the wrapper
+# Map with the tree third, the empty tree Leaf, the walkers insGo and altGo
+# answering (tree, what happened).
 
 O = use "option".
 Ord = use "order".
+M = use "sortedmap".
+L = use "list".
 
-Tree k v = Type (Leaf | Node Int (Tree k v) k v (Tree k v)).
-Map k v = Type (Map (k -> k -> Ord.Ordering) Int (Tree k v)).
+# Leaf: nothing.  Tip: one entry, with its key's whole hash.  More: the
+# entries of keys with one hash (two or more, ascending by the comparator).
+# Node: sixteen subtrees, chosen by four bits of the hash; which four is the
+# node's depth, which the walkers carry (the shift s: the child for hash h
+# is number `band (BITSHIFTR h s) 15`).  A Node is read and
+# rebuilt by field number (nodeGet, nodeWith), never matched field by field.
+Tree k v = Type (Leaf | Tip Int k v | More Int (List (k, v))
+  | Node (Tree k v) (Tree k v) (Tree k v) (Tree k v) (Tree k v) (Tree k v) (Tree k v) (Tree k v)
+         (Tree k v) (Tree k v) (Tree k v) (Tree k v) (Tree k v) (Tree k v) (Tree k v) (Tree k v)).
+Ops k = Type (Ops (k -> Int) (k -> k -> Ord.Ordering)).
+Map k v = Type (Map (Ops k) Int (Tree k v)).
 
 # ---- making --------------------------------------------------------------------
-empty : (k -> k -> Ord.Ordering) -> Map k v .
-empty cmp = Map cmp 0 Leaf.
+empty : (k -> Int) -> (k -> k -> Ord.Ordering) -> Map k v .
+empty hash cmp = Map (Ops hash cmp) 0 Leaf.
 
-strings = empty Ord.string.
-ints = empty Ord.int.
+strings = empty strHash Ord.string.
+ints = empty intHash Ord.int.
 
-fromList : (k -> k -> Ord.Ordering) -> List (k, v) -> Map k v .
-fromList cmp kvs = insertAll kvs (empty cmp).
-
-# pairs whose keys are STRICTLY ascending under cmp (sorted, no duplicates:
-# what MutMap.freeze hands over) become a balanced tree in O(n) with no
-# rebalancing.  Pairs that are not strictly ascending are not trusted: they
-# go through fromList (later pairs win), so the result is always a valid Map.
-fromDistinctAscList : (k -> k -> Ord.Ordering) -> List (k, v) -> Map k v .
-fromDistinctAscList cmp kvs =
-  (asc, n) = ascCount cmp kvs 0;
-  if asc then (case buildAsc (bitsFor n 0 0) n kvs of
-      (t, Nil) -> Map cmp n t
-    | _ -> fromList cmp kvs)
-  else fromList cmp kvs.
-
-# (strictly ascending?, length)
-ascCount : (k -> k -> Ord.Ordering) -> (kvs : List (k, v) | measure kvs) -> Int -> (Bool, Int) .
-ascCount cmp kvs n = case kvs of
-    Nil -> (True, n)
-  | (k1, _) :: rest -> (case rest of
-        Nil -> (True, n + 1)
-      | (k2, _) :: _ -> (case cmp k1 k2 of
-            Ord.Less -> ascCount cmp rest (n + 1)
-          | _ -> (False, n))).
-
-# the least d with 2^d - 1 >= n: p runs 0, 1, 3, 7, ... (p = 2^d - 1); a
-# word holds at most 64 such steps
-bitsFor : Int -> Int -> (d : Int | measure (64 - d)) -> Int .
-bitsFor n p d = if p >= n then d else if d >= 64 then d else bitsFor n (p + p + 1) (d + 1).
-
-# the first n pairs as a tree of height at most d (d >= bitsFor n), and the rest
-buildAsc : (d : Int | measure d) -> Int -> List (k, v) -> (Tree k v, List (k, v)) .
-buildAsc d n kvs = if n <= 0 then (Leaf, kvs) else if d <= 0 then (Leaf, kvs) else
-  (l, rest) = buildAsc (d - 1) (n / 2) kvs;
-  case rest of
-      Nil -> (l, Nil)
-    | (k, v) :: rest2 -> (case buildAsc (d - 1) (n - n / 2 - 1) rest2 of (r, rest3) -> (node l k v r, rest3)).
+fromList : (k -> Int) -> (k -> k -> Ord.Ordering) -> List (k, v) -> Map k v .
+fromList hash cmp kvs = insertAll kvs (empty hash cmp).
 
 # later pairs win
 insertAll : List (k, v) -> Map k v -> Map k v .
@@ -85,164 +74,152 @@ isEmpty : Map k v -> Bool
 isEmpty m = size m == 0.
 
 get : k -> Map k v -> O.Option v .
-get k (Map cmp _ t) = getGo cmp k t.
-getGo : (k -> k -> Ord.Ordering) -> k -> (t : Tree k v | measure t) -> O.Option v .
-getGo cmp k t = case t of
+get k (Map (Ops hash cmp) _ t) = getGo cmp (hash k) k 0 t.
+getGo : (k -> k -> Ord.Ordering) -> Int -> k -> (s : Int | measure (64 - s)) -> Tree k v -> O.Option v .
+getGo cmp h k s t = case t of
     Leaf -> O.None
-  | Node _ l k2 v r -> (case cmp k k2 of
-        Ord.Less -> getGo cmp k l
-      | Ord.Greater -> getGo cmp k r
-      | Ord.Equal -> O.Some v).
+  | Tip h2 k2 v2 -> (if h == h2 then (case cmp k k2 of Ord.Equal -> O.Some v2 | _ -> O.None) else O.None)
+  | More h2 kvs -> (if h == h2 then bucketGet cmp k kvs else O.None)
+  | _ -> (if s >= 64 then O.None else getGo cmp h k (s + 4) (nodeGet (band (BITSHIFTR h s) 15) t)).
 
 getOr : v -> k -> Map k v -> v .
-getOr d k (Map cmp _ t) = getOrGo d cmp k t.
-getOrGo : v -> (k -> k -> Ord.Ordering) -> k -> (t : Tree k v | measure t) -> v .
-getOrGo d cmp k t = case t of
-    Leaf -> d
-  | Node _ l k2 v r -> (case cmp k k2 of
-        Ord.Less -> getOrGo d cmp k l
-      | Ord.Greater -> getOrGo d cmp k r
-      | Ord.Equal -> v).
+getOr d k m = case get k m of O.Some v -> v | O.None -> d.
 
 member : k -> Map k v -> Bool .
-member k (Map cmp _ t) = memberGo cmp k t.
-memberGo : (k -> k -> Ord.Ordering) -> k -> (t : Tree k v | measure t) -> Bool .
-memberGo cmp k t = case t of
-    Leaf -> False
-  | Node _ l k2 _ r -> (case cmp k k2 of
-        Ord.Less -> memberGo cmp k l
-      | Ord.Greater -> memberGo cmp k r
-      | Ord.Equal -> True).
+member k m = case get k m of O.Some _ -> True | O.None -> False.
 
-# ---- the tree --------------------------------------------------------------------
-height : Tree k v -> Int
-  | work height <= 5 | alloc height <= 0 .
-height Leaf = 0.
-height (Node h _ _ _ _) = h.
+# ---- equal hashes: a short list, ascending by the comparator -------------------
+bucketGet : (k -> k -> Ord.Ordering) -> k -> (kvs : List (k, v) | measure kvs) -> O.Option v .
+bucketGet cmp k kvs = case kvs of
+    Nil -> O.None
+  | (k2, v2) :: r -> (case cmp k k2 of Ord.Equal -> O.Some v2 | Ord.Less -> O.None | Ord.Greater -> bucketGet cmp k r).
 
-node : Tree k v -> k -> v -> Tree k v -> Tree k v .
-node l k v r =
-  hl = height l;
-  hr = height r;
-  Node (1 + (if hl > hr then hl else hr)) l k v r.
+# (the new list, 1 if the key is new else 0)
+bucketPut : (k -> k -> Ord.Ordering) -> k -> v -> (kvs : List (k, v) | measure kvs) -> (List (k, v), Int) .
+bucketPut cmp k v kvs = case kvs of
+    Nil -> ((k, v) :: Nil, 1)
+  | (k2, v2) :: r -> (case cmp k k2 of
+        Ord.Equal -> ((k2, v) :: r, 0)
+      | Ord.Less -> ((k, v) :: kvs, 1)
+      | Ord.Greater -> (case bucketPut cmp k v r of (r2, a) -> ((k2, v2) :: r2, a))).
 
-# rebuild `l k v r` when one side has become two taller than the other
-balance : Tree k v -> k -> v -> Tree k v -> Tree k v .
-balance l k v r =
-  hl = height l;
-  hr = height r;
-  if hl > hr + 1 then rotRight l k v r
-  else if hr > hl + 1 then rotLeft l k v r
-  else node l k v r.
+# the list without k (k is in it)
+bucketDrop : (k -> k -> Ord.Ordering) -> k -> (kvs : List (k, v) | measure kvs) -> List (k, v) .
+bucketDrop cmp k kvs = case kvs of
+    Nil -> Nil
+  | (k2, v2) :: r -> (case cmp k k2 of Ord.Equal -> r | _ -> (k2, v2) :: bucketDrop cmp k r).
 
-rotRight : Tree k v -> k -> v -> Tree k v -> Tree k v .
-rotRight l k v r = case l of
-    Leaf -> node l k v r
-  | Node _ ll lk lv lr -> (if height ll >= height lr then
-        node ll lk lv (node lr k v r)
-      else (case lr of
-            Leaf -> node ll lk lv (node lr k v r)
-          | Node _ lrl lrk lrv lrr -> node (node ll lk lv lrl) lrk lrv (node lrr k v r))).
+# the tree of one hash's entries
+bucketTree : Int -> List (k, v) -> Tree k v .
+bucketTree h kvs = case kvs of
+    Nil -> Leaf
+  | (k, v) :: r -> (case r of Nil -> Tip h k v | _ -> More h kvs).
 
-rotLeft : Tree k v -> k -> v -> Tree k v -> Tree k v .
-rotLeft l k v r = case r of
-    Leaf -> node l k v r
-  | Node _ rl rk rv rr -> (if height rr >= height rl then
-        node (node l k v rl) rk rv rr
-      else (case rl of
-            Leaf -> node (node l k v rl) rk rv rr
-          | Node _ rll rlk rlv rlr -> node (node l k v rll) rlk rlv (node rlr rk rv rr))).
+# ---- the trie ------------------------------------------------------------------
+emptyNode = Node Leaf Leaf Leaf Leaf Leaf Leaf Leaf Leaf Leaf Leaf Leaf Leaf Leaf Leaf Leaf Leaf.
+
+# two subtrees whose hashes differ, under the first node that tells them
+# apart (they differ in some four bits, so this ends)
+pair : (s : Int | measure (64 - s)) -> Int -> Tree k v -> Int -> Tree k v -> Tree k v .
+pair s h1 t1 h2 t2 | s >= 64 = t1.
+pair s h1 t1 h2 t2 =
+  i1 = band (BITSHIFTR h1 s) 15;
+  i2 = band (BITSHIFTR h2 s) 15;
+  if i1 == i2 then nodeWith 16 i1 emptyNode (pair (s + 4) h1 t1 h2 t2)
+  else nodeSet i2 (nodeWith 16 i1 emptyNode t1) t2.
 
 # ---- writing ---------------------------------------------------------------------
 insert : k -> v -> Map k v -> Map k v .
-insert k v (Map cmp n t) =
-  (t2, added) = insGo cmp k v t;
-  Map cmp (n + added) t2.
-# (the new tree, 1 if the key is new else 0).  Depth is O(log n): structural descent on `t`.
-insGo : (k -> k -> Ord.Ordering) -> k -> v -> (t : Tree k v | measure t) -> (Tree k v, Int) .
-insGo cmp k v t = case t of
-    Leaf -> (Node 1 Leaf k v Leaf, 1)
-  | Node h l k2 v2 r -> (case cmp k k2 of
-        Ord.Less -> (case insGo cmp k v l of (l2, a) -> (balance l2 k2 v2 r, a))
-      | Ord.Greater -> (case insGo cmp k v r of (r2, a) -> (balance l k2 v2 r2, a))
-      | Ord.Equal -> (Node h l k v r, 0)).
+insert k v (Map ops n t) = case ops of
+  Ops hash cmp -> (case insGo cmp (hash k) k v 0 t of (t2, added) -> Map ops (n + added) t2).
+# (the new tree, 1 if the key is new else 0)
+insGo : (k -> k -> Ord.Ordering) -> Int -> k -> v -> (s : Int | measure (64 - s)) -> Tree k v -> (Tree k v, Int) .
+insGo cmp h k v s t = case t of
+    Leaf -> (Tip h k v, 1)
+  | Tip h2 k2 v2 -> (if h == h2 then (case cmp k k2 of
+          Ord.Equal -> (Tip h k2 v, 0)
+        | Ord.Less -> (More h ((k, v) :: (k2, v2) :: Nil), 1)
+        | Ord.Greater -> (More h ((k2, v2) :: (k, v) :: Nil), 1))
+      else (pair s h (Tip h k v) h2 (Tip h2 k2 v2), 1))
+  | More h2 kvs -> (if h == h2 then (case bucketPut cmp k v kvs of (kvs2, a) -> (More h kvs2, a))
+      else (pair s h (Tip h k v) h2 (More h2 kvs), 1))
+  | _ -> (if s >= 64 then (t, 0) else
+      i = band (BITSHIFTR h s) 15;
+      c = nodeGet i t;
+      (case insGo cmp h k v (s + 4) c of (c2, a) -> (nodeWith 16 i t c2, a))).
 
 remove : k -> Map k v -> Map k v .
-remove k (Map cmp n t) =
-  (t2, gone) = remGo cmp k t;
-  Map cmp (n - gone) t2.
-remGo : (k -> k -> Ord.Ordering) -> k -> (t : Tree k v | measure t) -> (Tree k v, Int) .
-remGo cmp k t = case t of
-    Leaf -> (Leaf, 0)
-  | Node _ l k2 v2 r -> (case cmp k k2 of
-        Ord.Less -> (case remGo cmp k l of (l2, g) -> (balance l2 k2 v2 r, g))
-      | Ord.Greater -> (case remGo cmp k r of (r2, g) -> (balance l k2 v2 r2, g))
-      | Ord.Equal -> (glue l r, 1)).
+remove k m = alter k (fn old -> O.None) m.
 
-# two trees, every key of `l` below every key of `r`
-glue : Tree k v -> Tree k v -> Tree k v .
-glue l Leaf = l.
-glue l r =
-  (k, v, r2) = popMin r;
-  balance l k v r2.
-popMin : (t : Tree k v | measure t) -> (k, v, Tree k v) .
-popMin t = case t of
-    Node _ l k v r -> (case l of
-        Leaf -> (k, v, r)
-      | _ -> (case popMin l of (mk, mv, l2) -> (mk, mv, balance l2 k v r)))
-  | Leaf -> error "Map.popMin: empty".
-
-# change, add or drop one key: `f` sees the current value (None when the key is
-# absent) and says what to keep (None drops the key).  ONE descent of the tree:
-# `f` is called exactly once, at the key's place, and only the path to it is
-# rebuilt.  When nothing changes (absent key, `f` says None) the map you passed
-# comes back as it was, nothing copied.
-#   Map.alter w (fn old -> Option.Some (1 + Option.withDefault 0 old)) counts
+# change, add or drop one key, in one descent (Map.alter's contract): `f`
+# sees the current value (None when absent) and says what to keep (None
+# drops the key); when nothing changes the map you passed comes back as it was
 alter : k -> (O.Option v -> O.Option v) -> Map k v -> Map k v .
 alter k f m = case m of
-  Map cmp n t -> (case altGo cmp k f t of
-      (t2, d) -> if d > 1 then m else Map cmp (n + d) t2).
-# (the new tree, what happened): 1 added, 0 - 1 removed, 0 the value replaced
-# in place (no height changed, so the path is copied without rebalancing),
-# 2 nothing changed (the caller keeps its own tree).  Depth is O(log n).
-altGo : (k -> k -> Ord.Ordering) -> k -> (O.Option v -> O.Option v) -> (t : Tree k v | measure t) -> (Tree k v, Int) .
-altGo cmp k f t = case t of
+  Map ops n t -> (case ops of
+    Ops hash cmp -> (case altGo cmp (hash k) k f 0 t of
+      (t2, d) -> if d == 2 then m else Map ops (n + d) t2)).
+# (the new tree, what happened): 1 added, 0 - 1 removed, 0 replaced in
+# place, 2 nothing changed (the caller keeps its own tree).  `f` is only
+# ever applied here, never handed to a helper: a copy of altGo made for one
+# known `f` then has no `f` left, at every depth.
+altGo : (k -> k -> Ord.Ordering) -> Int -> k -> (O.Option v -> O.Option v) -> (s : Int | measure (64 - s)) -> Tree k v -> (Tree k v, Int) .
+altGo cmp h k f s t = case t of
     Leaf -> (case f O.None of
-        O.Some v -> (Node 1 Leaf k v Leaf, 1)
+        O.Some v -> (Tip h k v, 1)
       | O.None -> (Leaf, 2))
-  | Node h l k2 v2 r -> (case cmp k k2 of
-        Ord.Less -> (case altGo cmp k f l of
-            (l2, d) -> if d > 1 then (t, 2)
-                       else if d == 0 then (Node h l2 k2 v2 r, 0)
-                       else (balance l2 k2 v2 r, d))
-      | Ord.Greater -> (case altGo cmp k f r of
-            (r2, d) -> if d > 1 then (t, 2)
-                       else if d == 0 then (Node h l k2 v2 r2, 0)
-                       else (balance l k2 v2 r2, d))
-      | Ord.Equal -> (case f (O.Some v2) of
-            O.Some v -> (Node h l k v r, 0)
-          | O.None -> (glue l r, 0 - 1))).
+  | Tip h2 k2 v2 -> (if h == h2 then (case cmp k k2 of
+          Ord.Equal -> (case f (O.Some v2) of
+              O.Some v -> (Tip h k2 v, 0)
+            | O.None -> (Leaf, 0 - 1))
+        | Ord.Less -> (case f O.None of
+              O.Some v -> (More h ((k, v) :: (k2, v2) :: Nil), 1)
+            | O.None -> (t, 2))
+        | Ord.Greater -> (case f O.None of
+              O.Some v -> (More h ((k2, v2) :: (k, v) :: Nil), 1)
+            | O.None -> (t, 2)))
+      else (case f O.None of
+          O.Some v -> (pair s h (Tip h k v) h2 (Tip h2 k2 v2), 1)
+        | O.None -> (t, 2)))
+  | More h2 kvs -> (if h == h2 then (case bucketGet cmp k kvs of
+          O.Some old -> (case f (O.Some old) of
+              O.Some v -> (case bucketPut cmp k v kvs of (kvs2, a) -> (More h kvs2, 0))
+            | O.None -> (bucketTree h (bucketDrop cmp k kvs), 0 - 1))
+        | O.None -> (case f O.None of
+              O.Some v -> (case bucketPut cmp k v kvs of (kvs2, a) -> (More h kvs2, 1))
+            | O.None -> (t, 2)))
+      else (case f O.None of
+          O.Some v -> (pair s h (Tip h k v) h2 (More h2 kvs), 1)
+        | O.None -> (t, 2)))
+  | _ -> (if s >= 64 then (t, 2) else
+      i = band (BITSHIFTR h s) 15;
+      c = nodeGet i t;
+      (case altGo cmp h k f (s + 4) c of
+          (c2, d) -> if d == 2 then (t, 2) else (nodeWith 16 i t c2, d))).
 
-# `alter` under its older name (one descent too; it used to be get, then insert
-# or remove):
-#   Map.update w (fn old -> Option.Some (1 + Option.withDefault 0 old)) counts
 update : k -> (O.Option v -> O.Option v) -> Map k v -> Map k v .
 update k f m = alter k f m.
 
-# insert, or where the key is already there store `f old v` instead:
-#   Map.insertWith (fn old new -> old + new) w 1 counts
+# insert, or where the key is already there store `f old v` instead
 insertWith : (v -> v -> v) -> k -> v -> Map k v -> Map k v .
 insertWith f k v m = alter k (fn old -> case old of
     O.Some o -> O.Some (f o v)
   | O.None -> O.Some v) m.
 
-# ---- traversing (ascending by key) -----------------------------------------------
+# ---- traversing (the order the hashes fix) ---------------------------------------
 fold : (b -> k -> v -> b) -> b -> Map k v -> b .
 fold f z (Map _ _ t) = foldGo f z t.
+# a Node's sixteen subtrees in slot order (matched here, where every one is
+# visited: the descent is plainly on a part of t)
 foldGo : (b -> k -> v -> b) -> b -> (t : Tree k v | measure t) -> b .
 foldGo f z t = case t of
     Leaf -> z
-  | Node _ l k v r -> foldGo f (f (foldGo f z l) k v) r.
+  | Tip _ k v -> f z k v
+  | More _ kvs -> foldBucket f z kvs
+  | Node c0 c1 c2 c3 c4 c5 c6 c7 c8 c9 c10 c11 c12 c13 c14 c15 ->
+      foldGo f (foldGo f (foldGo f (foldGo f (foldGo f (foldGo f (foldGo f (foldGo f (foldGo f (foldGo f (foldGo f (foldGo f (foldGo f (foldGo f (foldGo f (foldGo f z c0) c1) c2) c3) c4) c5) c6) c7) c8) c9) c10) c11) c12) c13) c14) c15.
+foldBucket : (b -> k -> v -> b) -> b -> (kvs : List (k, v) | measure kvs) -> b .
+foldBucket f z kvs = case kvs of Nil -> z | (k, v) :: r -> foldBucket f (f z k v) r.
 
 rev : (xs : List a | measure xs) -> List a -> List a .
 rev xs acc = case xs of Nil -> acc | x :: r -> rev r (x :: acc).
@@ -257,37 +234,213 @@ values : Map k v -> List v .
 values m = rev (fold (fn acc k v -> v :: acc) Nil m) Nil.
 
 map : (v -> w) -> Map k v -> Map k w .
-map f (Map cmp n t) = Map cmp n (mapGo f t).
+map f (Map ops n t) = Map ops n (mapGo f t).
 mapGo : (v -> w) -> (t : Tree k v | measure t) -> Tree k w .
-mapGo f t = case t of Leaf -> Leaf | Node h l k v r -> Node h (mapGo f l) k (f v) (mapGo f r).
+mapGo f t = case t of
+    Leaf -> Leaf
+  | Tip h k v -> Tip h k (f v)
+  | More h kvs -> More h (mapBucket f kvs)
+  | Node c0 c1 c2 c3 c4 c5 c6 c7 c8 c9 c10 c11 c12 c13 c14 c15 ->
+      Node (mapGo f c0) (mapGo f c1) (mapGo f c2) (mapGo f c3) (mapGo f c4) (mapGo f c5) (mapGo f c6) (mapGo f c7) (mapGo f c8) (mapGo f c9) (mapGo f c10) (mapGo f c11) (mapGo f c12) (mapGo f c13) (mapGo f c14) (mapGo f c15).
+mapBucket : (v -> w) -> (kvs : List (k, v) | measure kvs) -> List (k, w) .
+mapBucket f kvs = case kvs of Nil -> Nil | (k, v) :: r -> (k, f v) :: mapBucket f r.
 
 filter : (k -> v -> Bool) -> Map k v -> Map k v .
-filter p m = case m of Map cmp _ _ ->
-  fold (fn acc k v -> if p k v then insert k v acc else acc) (empty cmp) m.
+filter p m = case m of Map (Ops hash cmp) _ _ ->
+  fold (fn acc k v -> if p k v then insert k v acc else acc) (empty hash cmp) m.
 
-# every key of either; where both have it, `a`'s value (the first argument's)
+# every key of either; where both have it, `a`'s value
 union : Map k v -> Map k v -> Map k v .
 union a b = fold (fn acc k v -> insert k v acc) b a.
 
-# the same keys with equal values, whatever order they were inserted in
+# the same keys with equal values (entries are in a canonical order)
 equal : Map k v -> Map k v -> Bool .
 equal a b = entries a == entries b.
 
-equalBy : (v -> v -> Bool) -> Map k v -> Map k v -> Bool .
-equalBy veq a b | size a != size b = False.
-equalBy veq a b = pairsEq veq (entries a) (entries b).
-pairsEq : (v -> v -> Bool) -> (xs : List (k, v) | measure xs) -> List (k, v) -> Bool .
-pairsEq veq xs ys = case xs of
-    Nil -> True
-  | (k1, v1) :: xr -> (case ys of
-        Nil -> False
-      | (k2, v2) :: yr -> k1 == k2 and veq v1 v2 and pairsEq veq xr yr).
+# the ascending, ordered std/map Map of the same entries: sorted once, then
+# built balanced in O(n) (keys are distinct, so fromDistinctAscList trusts them)
+toMap : (k -> k -> Ord.Ordering) -> Map k v -> M.SortedMap k v .
+toMap cmp m = M.fromDistinctAscList cmp (L.sortWith (fn a b -> case a of (ka, _) -> (case b of (kb, _) -> cmp ka kb)) (entries m)).
 
-# the least / greatest key
-first : Map k v -> O.Option (k, v) .
-first (Map _ _ t) = firstGo t.
-firstGo : (t : Tree k v | measure t) -> O.Option (k, v) .
-firstGo t = case t of
-    Leaf -> O.None
-  | Node _ Leaf k v _ -> O.Some (k, v)
-  | Node _ l _ _ _ -> firstGo l.
+# ==== Map 1: the LINEAR hash table ============================================
+#
+#   Map = use "std/map".
+#   Order = use "std/order".
+#   m = Map.Lin.strings Unit                          # or Map.Lin.ints Unit
+#   m2 = Map.Lin.insertWith (fn old new -> old + new) "cat" 1 m
+#   (n, m3) = Map.Lin.get "cat" m2                    # reads hand the map back
+#   counts = Map.Lin.freeze Order.string m3           # an ordered, persistent SortedMap
+#
+# `Map 1 k v` (written `Map.Map 1 k v` outside this module) is the linear
+# form of Map: the runtime's hash table (core/prelude.fpr `MapLin`,
+# runtime/vec.c, docs/2026-11-10-MUTMAP.md), a type distinct from the
+# persistent `Map k v` above.  The contracts:
+#   * it is LINEAR, like `Vector`: every operation consumes the map and
+#     returns it, and the checker makes sure nothing else holds the old one.
+#     That is what lets the runtime write in place: an insert is a probe and a
+#     store, not a path copy.  A closure that captures one is single-use
+#     (docs/2026-11-09-CALLABLE-OWNERSHIP.md).
+#   * keys are Ints or Strings, hashed by the runtime (intHash, strHash:
+#     deterministic and unseeded).  Values are anything.
+#   * ORDER: fold and toList visit entries in SLOT order -- deterministic for
+#     a given word size and sequence of operations, but not key order and not
+#     insertion order.  `freeze cmp` gives the ascending-ordered SortedMap.
+#   * COST: an operation probes at most the table's slot count; an insert that
+#     passes 3/4 full doubles the table first and pays for it (Vector's rule).
+#     `withCapacity n` makes room for n entries up front, so a loop of at most
+#     n inserts never grows.  The bounds are in compiler/Cost.hs (mapLin*).
+#     For a table that never grows and answers None when full, with no
+#     growth term in its insert bound, use std/fixedmap's FixedMap.
+#   * absence is an Option.  A Map 1 must be consumed: free, freeze, or
+#     handed on.
+#   * the operations are Map.Lin.*; the lin* functions below are their bodies.
+
+Map 1 = MapLin.
+
+# ---- Map 1: making --------------------------------------------------------------------
+linStrings : Unit -> Map 1 String v
+  | work linStrings <= 25 | alloc linStrings <= 352 | live linStrings <= 352 .
+linStrings u = mapLinStrings 0.
+
+linInts : Unit -> Map 1 Int v
+  | work linInts <= 25 | alloc linInts <= 352 | live linInts <= 352 .
+linInts u = mapLinInts 0.
+
+# room for n entries with no growth (never shrinks)
+linWithCapacity : Int -> Map 1 k v -> Map 1 k v
+  | work linWithCapacity <= len m + 3 * (3 * max 0 n + 8) + len m * (3 * max 0 n + 8) + 1 | alloc linWithCapacity <= 24 * (3 * max 0 n + 8) + 48 | live linWithCapacity <= 24 * len m + 24 * (3 * max 0 n + 8) + 48 .
+linWithCapacity n m = mapLinReserve n m.
+
+# later pairs win
+linInsertAll : (kvs : List (k, v) | measure kvs) -> Map 1 k v -> Map 1 k v .
+linInsertAll kvs m = case kvs of Nil -> m | (k, v) :: rest -> linInsertAll rest (mapLinInsert k v m).
+
+# ---- Map 1: reading -------------------------------------------------------------------
+linGet : k -> Map 1 k v -> (O.Option v, Map 1 k v)
+  | work linGet <= len k + len m * (len k + 1) + 16 | alloc linGet <= 88 | live linGet <= 88 .
+linGet k m =
+  (i, m1) = mapLinSlot k m;
+  if i < 0 then (O.None, m1) else
+  (v, m2) = mapLinValueAt i m1;
+  (O.Some v, m2).
+
+linGetOr : v -> k -> Map 1 k v -> (v, Map 1 k v)
+  | work linGetOr <= len k + len m * (len k + 1) + 9 | alloc linGetOr <= 48 | live linGetOr <= 48 .
+linGetOr d k m =
+  (i, m1) = mapLinSlot k m;
+  if i < 0 then (d, m1) else mapLinValueAt i m1.
+
+linMember : k -> Map 1 k v -> (Bool, Map 1 k v)
+  | work linMember <= len k + len m * (len k + 1) + 7 | alloc linMember <= 48 | live linMember <= 48 .
+linMember k m =
+  (i, m1) = mapLinSlot k m;
+  (i >= 0, m1).
+
+linSize : Map 1 k v -> (Int, Map 1 k v)
+  | work linSize <= 1 | alloc linSize <= 24 | live linSize <= 24 .
+linSize m = mapLinSize m.
+
+linIsEmpty : Map 1 k v -> (Bool, Map 1 k v)
+  | work linIsEmpty <= 7 | alloc linIsEmpty <= 48 | live linIsEmpty <= 48 .
+linIsEmpty m =
+  (n, m1) = mapLinSize m;
+  (n == 0, m1).
+
+# how many entries it holds before an linInsert grows it
+linCapacity : Map 1 k v -> (Int, Map 1 k v)
+  | work linCapacity <= 1 | alloc linCapacity <= 24 | live linCapacity <= 24 .
+linCapacity m = mapLinCapacity m.
+
+# ---- Map 1: writing -------------------------------------------------------------------
+linInsert : k -> v -> Map 1 k v -> Map 1 k v
+  | work linInsert <= len k + 7 * len m + 2 * len m * len m + len m * (len k + 1) + 26 | alloc linInsert <= 48 * len m + 240 | live linInsert <= 72 * len m + 240 .
+linInsert k v m = mapLinInsert k v m.
+
+# linInsert, or where the key is already there store `f old v` (Map.insertWith's order):
+#   Map.Lin.insertWith (fn old new -> old + new) w 1 counts
+linInsertWith : (v -> v -> v) -> k -> v -> Map 1 k v -> Map 1 k v
+  | work linInsertWith <= len k + 7 * len m + work f + 2 * len m * len m + len m * (len k + 1) + 26 | alloc linInsertWith <= 48 * len m + alloc f + 240 | live linInsertWith <= 72 * len m + alloc f + 240 .
+linInsertWith f k v m = mapLinInsertWith f k v m.
+
+linRemove : k -> Map 1 k v -> Map 1 k v
+  | work linRemove <= len k + len m + len m * (len k + 1) + 1 | alloc linRemove <= 0 | live linRemove <= 0 .
+linRemove k m = mapLinRemove k m.
+
+# f sees what is there and says what should be: one probe for a key that is
+# there, two for a new one (the linInsert probes again; the bound counts both)
+linAlter : k -> (O.Option v -> O.Option v) -> Map 1 k v -> Map 1 k v
+  | work linAlter <= 2 * len k + work f + 2 * len m * len m + 8 * len m + 2 * len m * (len k + 1) + 39 | alloc linAlter <= alloc f + 48 * len m + 280 | live linAlter <= alloc f + 72 * len m + 280 .
+linAlter k f m =
+  (i, m1) = mapLinSlot k m;
+  if i < 0 then (case f O.None of O.None -> m1 | O.Some v -> mapLinInsert k v m1) else
+  (old, m2) = mapLinValueAt i m1;
+  case f (O.Some old) of O.None -> mapLinRemoveAt i m2 | O.Some v -> mapLinSetAt i v m2.
+
+linUpdate : k -> (O.Option v -> O.Option v) -> Map 1 k v -> Map 1 k v
+  | work linUpdate <= 2 * len k + work f + 2 * len m * len m + 8 * len m + 2 * len m * (len k + 1) + 40 | alloc linUpdate <= alloc f + 48 * len m + 280 | live linUpdate <= alloc f + 72 * len m + 280 .
+linUpdate k f m = linAlter k f m.
+
+# ---- Map 1: whole-map ----------------------------------------------------------------
+# f acc k v over every entry, in slot order
+linFold : (b -> k -> v -> b) -> b -> Map 1 k v -> (b, Map 1 k v)
+  | work linFold <= len m * (work f + 4) + 1 | alloc linFold <= len m * (alloc f + 112) + 24 | live linFold <= len m * (alloc f + 112) + 24 .
+linFold f z m = mapLinFold f z m.
+
+# the (key, value) pairs in slot order
+linToList : Map 1 k v -> (List (k, v), Map 1 k v)
+  | work linToList <= len m + 1 | alloc linToList <= 48 * len m + 32 | live linToList <= 48 * len m + 32 .
+linToList m = mapLinToList m.
+
+# the pairs ascending by key under cmp (Order.string / Order.int)
+linSortedList : (k -> k -> Ord.Ordering) -> Map 1 k v -> (List (k, v), Map 1 k v) .
+linSortedList cmp m =
+  (es, m1) = mapLinToList m;
+  (L.sortWith (linByKey cmp) es, m1).
+
+linByKey : (k -> k -> Ord.Ordering) -> (k, v) -> (k, v) -> Ord.Ordering
+  | work linByKey <= work cmp + 7 | alloc linByKey <= alloc cmp | live linByKey <= alloc cmp .
+linByKey cmp a b = case a of (ka, _) -> (case b of (kb, _) -> cmp ka kb).
+
+# the storage goes back to the allocator
+linFree : Map 1 k v -> Unit
+  | work linFree <= 1 | alloc linFree <= 0 | live linFree <= 0 .
+linFree m = mapLinFree m.
+
+# the persistent, ordered SortedMap of the same entries; the Map 1 is consumed.
+# O(n log n): one sort (the runtime merge) and a balanced build.
+linFreeze : (k -> k -> Ord.Ordering) -> Map 1 k v -> M.SortedMap k v .
+linFreeze cmp m =
+  (es, m1) = linSortedList cmp m;
+  _ = mapLinFree m1;
+  M.fromDistinctAscList cmp es.
+
+# a Map 1 of a SortedMap's entries (the SortedMap is untouched)
+linThaw : M.SortedMap k v -> Map 1 k v -> Map 1 k v .
+linThaw src m = linInsertAll (M.entries src) (mapLinReserve (M.size src) m).
+
+# ---- Map 1: the namespace ----------------------------------------------------
+# Map.Lin.insert k v m, Map.Lin.freeze Ord.string m, ...: the linear table's
+# operations, each the lin* function above.
+Lin = Struct {
+  strings = fn a -> linStrings a,
+  ints = fn a -> linInts a,
+  withCapacity = fn a b -> linWithCapacity a b,
+  insertAll = fn a b -> linInsertAll a b,
+  get = fn a b -> linGet a b,
+  getOr = fn a b c -> linGetOr a b c,
+  member = fn a b -> linMember a b,
+  size = fn a -> linSize a,
+  isEmpty = fn a -> linIsEmpty a,
+  capacity = fn a -> linCapacity a,
+  insert = fn a b c -> linInsert a b c,
+  insertWith = fn a b c d -> linInsertWith a b c d,
+  remove = fn a b -> linRemove a b,
+  alter = fn a b c -> linAlter a b c,
+  update = fn a b c -> linUpdate a b c,
+  fold = fn a b c -> linFold a b c,
+  toList = fn a -> linToList a,
+  sortedList = fn a b -> linSortedList a b,
+  free = fn a -> linFree a,
+  freeze = fn a b -> linFreeze a b,
+  thaw = fn a b -> linThaw a b
+}.

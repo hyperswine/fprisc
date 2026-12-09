@@ -8,7 +8,7 @@ sizes (n :: ns) =
   xs = L.range 0 (n - 1);
   expected = L.map (shift 7) xs;
   ls = L.parMap (shift 7) xs;
-  vs = Vec.toList (V.parMap (shift 7) (Vec.iota n));
+  vs = Vector.Lin.toList (V.parMap (shift 7) (Vector.Lin.iota n));
   _ = check (ls == expected and vs == expected and L.length xs == n) "order/length";
   sizes ns.
 withNested x = if x == 0 then L.sum (L.parMap (fn i -> i) (L.range 1 512)) else x.
@@ -22,11 +22,11 @@ reduceCases n =
   concat = fn a b -> "{a}{b}";
   expected = L.fold (fn acc x -> concat acc (marks x)) "" xs;
   _ = check (L.parMapReduce marks concat "" xs == expected) "list ordered reduction";
-  _ = check (V.parMapReduce marks concat "" (Vec.iota n) == expected) "vector ordered reduction";
+  _ = check (V.parMapReduce marks concat "" (Vector.Lin.iota n) == expected) "vector ordered reduction";
   zero = {score=0 - 1,index=0 - 1};
   winner = L.fold (fn acc x -> best acc (score x)) zero xs;
   _ = check (L.parMapReduce score best zero xs == winner) "list stable maximum";
-  check (V.parMapReduce score best zero (Vec.iota n) == winner) "vector stable maximum".
+  check (V.parMapReduce score best zero (Vector.Lin.iota n) == winner) "vector stable maximum".
 # Worker identities are test instrumentation. Successive batches share the pool.
 # The callback is impure on purpose, so it goes to the prelude's parMapList,
 # which L.parMap wraps, instead of L.parMap (which requires a pure callback).
@@ -35,7 +35,7 @@ repeatPool baseline n = if n == 0 then Unit else
   _ = Sys.arena (fn u -> check (participants u == baseline) "pool actors changed");
   repeatPool baseline (n - 1).
 freeKiB u = case Sys.memInfo 0 of total :: free :: rest -> free | _ -> error "missing memory report".
-settleRoots n = if arcLive 0 == 0 then Unit else if n == 0 then error "worker roots retained" else
+settleRoots n = if Debug.arcLive 0 == 0 then Unit else if n == 0 then error "worker roots retained" else
   _ = Sys.sleepUs 50; settleRoots (n - 1).
 brokenOwner self = L.parMap (fn x -> if x == 511 then error "local chunk failed" else x) (L.range 0 511).
 repeatFailure me n = if n == 0 then Unit else
@@ -56,11 +56,11 @@ main =
   _ = reduceCases 1;
   _ = reduceCases 1027;
   _ = sizes [0,1,127,255,256,513,1027];
-  floats = V.parMap (fn i -> {p={x=F64.ofInt i,y=1.5}, k=i}) (Vec.iota 513);
-  values = Vec.toList (V.parMap (fn r -> case F64.toInt (r.p.x + r.p.y) of Some n -> n | None -> 0) floats);
+  floats = V.parMap (fn i -> {p={x=F64.ofInt i,y=1.5}, k=i}) (Vector.Lin.iota 513);
+  values = Vector.Lin.toList (V.parMap (fn r -> case F64.toInt (r.p.x + r.p.y) of Some n -> n | None -> 0) floats);
   _ = check (values == L.map (fn i -> i + 1) (L.range 0 512)) "float layouts";
-  names = V.parMap (fn x -> "row-{x}") (Vec.iota 513);
-  _ = check (Vec.toList names == L.map (fn x -> "row-{x}") (L.range 0 512)) "boxed result lifetime";
+  names = V.parMap (fn x -> "row-{x}") (Vector.Lin.iota 513);
+  _ = check (Vector.Lin.toList names == L.map (fn x -> "row-{x}") (L.range 0 512)) "boxed result lifetime";
   nested = L.parMap withNested (L.range 0 511);
   _ = check (nested == (131328 :: L.range 1 511)) "nested maps";
   me = myself 0;
@@ -73,7 +73,7 @@ main =
   # Death notification precedes reaping. Allow the owner cleanup to release the lease.
   _ = Sys.sleepUs 10000;
   # Instrumentation only: sample the executing hart to catch a sequential stub.
-  harts = parMapVector (fn x -> hartId x) (Vec.iota 1024) |> Vec.toList;
+  harts = parMapVector (fn x -> hartId x) (Vector.Lin.iota 1024) |> Vector.Lin.toList;
   _ = check (L.length (L.unique harts) == Int.min 8 (Sys.harts Unit)) "worker placement";
   _ = repeatFailure me 24;
   fallback = participants Unit;

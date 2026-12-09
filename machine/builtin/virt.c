@@ -38,15 +38,7 @@ void fpr_builtin_main(void) {
   }
 #endif
   V result = fpr_fn_main();
-#ifdef FPR_BUILTIN_ARC
-  extern V fpr_fn__x24arc_x2emainManaged(void);
-  if (UNTAG(fpr_fn__x24arc_x2emainManaged())) fpr_builtin_release(result);
-#ifdef FPR_ARC_CHECK
-  if (fpr_builtin_live_allocations()) fpr_cpanic("ARC: live allocations after main");
-#endif
-#else
   (void)result;
-#endif
   hal_poweroff(0);
   for(;;)__asm__ volatile("wfi");
 }

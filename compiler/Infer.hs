@@ -36,7 +36,7 @@ import qualified Data.List
 import Data.List (foldl', nub)
 import qualified Data.Map.Strict as M
 import qualified Data.Set as S
-import Exhaust (checkArms, checkClauses, siblingsOf)
+import Exhaust (checkArms, checkClauses, refutableBinding, siblingsOf)
 import Core.Syntax (Name)
 import Compiler.VectorLayout
 import Compiler.Trap
@@ -260,14 +260,14 @@ inferERaw ctx e0 = case e0 of
         k <- gets (length . iHoles)
         pure (a, SApp (SVar "?trap!") (SInt (fromIntegral k - 1)))
       else pure (a, e0)
-  SApp (SVar "Vec.newAs") (SStrI [SegStr spec]) | ipVectorLayouts (icProf ctx) -> do
+  SApp (SVar "Vector.Lin.newAs") (SStrI [SegStr spec]) | ipVectorLayouts (icProf ctx) -> do
     ts <- mapM (\c -> case c of
       'i' -> pure tInt
       'd' -> pure tF64
       's' -> pure tF32
       'b' -> freshT
-      _ -> freshT <* report "Vec.newAs: layout chars must be i, d, s, or b") spec
-    when (null spec) (report "Vec.newAs: layout must name at least one column")
+      _ -> freshT <* report "Vector.Lin.newAs: layout chars must be i, d, s, or b") spec
+    when (null spec) (report "Vector.Lin.newAs: layout must name at least one column")
     let el = case ts of [t] -> t; _ -> TTupT ts
     site <- newSite ("vec-declared:" ++ spec) el
     pure (tVector el, SApp (SVar (markerPrefix ++ show site ++ "#vec")) e0)
@@ -286,14 +286,14 @@ inferERaw ctx e0 = case e0 of
     pure (tStr, SStrI segs')
   -- the keyed-list fold (Frontend/KeyedListFold.hs): the fold as written and
   -- the fold rewritten onto a table are both typed, the rewritten one as a
-  -- function of a MutMap keyed by the list's key; the site picks the table's
+  -- function of a MapLin keyed by the list's key; the site picks the table's
   -- kind once the key type is solved (Int, String), or the fold as written
   SApp (SApp (SVar "fprKeyedFold#") orig) fast -> do
     (to, o') <- inferE ctx orig
     (tf, f') <- inferE ctx fast
     k <- freshT
     v <- freshT
-    unify "keyed-list fold" tf (TFn (tMutMap k v) to)
+    unify "keyed-list fold" tf (TFn (tMapLin k v) to)
     site <- newSite "keyedfold!" k
     pure (to, SApp (SApp (SVar (markerPrefix ++ show site ++ "#keyedfold")) o') f')
   SApp (SVar h) arg | h `elem` ["str", "print"] -> do
@@ -319,11 +319,15 @@ inferERaw ctx e0 = case e0 of
               here <- gets iHere
               modify (\st -> st {iEqInstances = M.insertWith (++) n [(owner, t, here)] (iEqInstances st)})
             _ -> pure ()
+          -- a builtin kept under its old name until the v1.0 freeze
+          forM_ (lookup n deprecatedBuiltins) $ \(new, why) ->
+            when (not (S.member n (icBound ctx))) $
+              warnCode Diag.InferenceError (n ++ " is deprecated: use " ++ new ++ " (" ++ why ++ "); fpr commit refuses " ++ n)
           pure (t, SVar n)
         Nothing -> case M.lookup n (icCons ctx) of
           Just sc -> (,SVar n) <$> instantiate sc
           Nothing -> do
-            reportCode Diag.UnboundName ("unbound name: " ++ n)
+            reportCode Diag.UnboundName ("unbound name: " ++ n ++ maybe "" (\why -> " (" ++ why ++ ")") (lookup n removedBuiltins))
             (,SVar n) <$> freshT
     -- constructor with a ?? field: the VALUE types normally; CALLING it
     -- traps at runtime (eta-wrapped, so earlier args still evaluate)
@@ -334,12 +338,12 @@ inferERaw ctx e0 = case e0 of
       [] | n `elem` ["Enum.toInt", "Enum.ofInt", "Enum.all", "Enum.count", "Enum.succ", "Enum.pred"] -> do
              site <- newSite ("enum-value:" ++ n) t
              pure (t, SApp (SVar (markerPrefix ++ show site ++ "#enum")) e')
-         | ipVectorLayouts (icProf ctx) && n == "Vec.newAs" ->
-             (t, e') <$ report "Vec.newAs requires a literal layout; dynamic or aliased layout declarations are not type-safe"
-         | ipVectorLayouts (icProf ctx) && n `elem` ["Vec.new", "Vec.fromList", "Vec.map"] -> do
+         | ipVectorLayouts (icProf ctx) && n == "Vector.Lin.newAs" ->
+             (t, e') <$ report "Vector.Lin.newAs requires a literal layout; dynamic or aliased layout declarations are not type-safe"
+         | ipVectorLayouts (icProf ctx) && n `elem` ["Vector.Lin.new", "Vector.Lin.fromList", "Vector.Lin.map"] -> do
              site <- newSite ("vec-value:" ++ n) t
              pure (t, SApp (SVar (markerPrefix ++ show site ++ "#vec")) e')
-         | n == "Vec.mapSame" -> pure (t, SVar "Vec.map")
+         | n == "Vector.Lin.mapSame" -> pure (t, SVar "Vector.Lin.map")
          | ipVectorLayouts (icProf ctx), Just key <- M.lookup n (icEvidence ctx) -> do
              site <- newSite ("vec-reference:" ++ key) t
              pure (t, SApp (SVar (markerPrefix ++ show site ++ "#vec")) (SVar key))
@@ -404,6 +408,12 @@ inferERaw ctx e0 = case e0 of
         (tr, rhs') <- inferE c rhs
         (tp, benv, pat) <- inferPattern (icCons c) p
         unify "let pattern" tp tr
+        -- a refutable pattern would trap at run time when it misses, so it
+        -- is an error from 1.0 (v1.0 goal amendment §1.9; a warning in 0.18)
+        forM_ (refutableBinding (siblingsOf (conTable (icCons c))) p) $ \(shown, missed) ->
+          reportCode Diag.CoverageError
+            ("refutable pattern in a binding: " ++ shown ++ " -- it does not match " ++ missed
+              ++ "; write a case with an arm for it: case ... of " ++ shown ++ " -> ... | " ++ missed ++ " -> ...")
         restCtx <- extendScoped Evidence.PatternBinding benv c
         rememberExprPattern (`BindingOf` index) (bindPattern (icLocalIds restCtx) pat)
         (rest', fin', tfin) <- goBlock restCtx (index+1) rest
@@ -520,7 +530,7 @@ inferBin ctx op a b = case op of
         (tb, b') <- inferE ctx b
         -- MATRIX * VECTOR: `*` on the Mat4/Vec4 shapes elaborates to
         -- the library multiply, so `mvp * vert` is real syntax and the
-        -- Vec.map specializer sees an ordinary known call it can lower
+        -- Vector.map specializer sees an ordinary known call it can lower
         -- to fused multiply-add column loops (the axpb shape).
         za <- zonk ta
         zb <- zonk tb
@@ -1067,3 +1077,19 @@ inferTopsSession session previous capture prof sigs structs tops =
         gos bs (SBindPat p x : rest) fin = coll bs x ++ gos (bs <> S.fromList (patVars p)) rest fin
         gos bs (SUnit x : rest) fin = coll bs x ++ gos bs rest fin
 
+-- D11: builtins removed with no alias.  Their old names stay compile errors
+-- that say what to write instead.
+-- builtins kept under an old name until the v1.0 freeze: a warning names
+-- the new one, and `fpr commit` refuses the old (Commit.renamedBuiltins)
+deprecatedBuiltins :: [(Name, (Name, String))]
+deprecatedBuiltins =
+  [ ("sendArc", ("sendFrozen", "renamed by the ARC amendment, 25 Nov 2026; the alias goes before the v1.0 freeze")) ]
+
+removedBuiltins :: [(Name, String)]
+removedBuiltins =
+  [ ("arcLive", "moved in v1.0 to the debug-only Debug.arcLive (ARC amendment A4): it counts the runtime's internal message-lifetime entries, which Base does not specify; fpr commit refuses it"),
+    ("intMax", "removed in v1.0: Int is exact and has no maximum; write the bound you mean, e.g. 2 ^ 62 - 1, the old value"),
+    ("intMin", "removed in v1.0: Int is exact and has no minimum; write the bound you mean, e.g. 0 - 2 ^ 62, the old value"),
+    ("Rc.retain", "removed in v1.0: Base has no user-visible refcounting (ARC amendment A4); a value lives as long as it is used"),
+    ("Rc.release", "removed in v1.0: Base has no user-visible refcounting (ARC amendment A4); free Mem.alloc storage with Mem.free, and put short-lived values in Sys.arena (fn _ -> ...) so they are reclaimed when it returns")
+  ]

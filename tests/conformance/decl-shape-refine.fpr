@@ -1,0 +1,18 @@
+# declaration formers (S2): `Name = Shape { ... }` declares a record shape and `Name = Refine (x : T | p)` a refinement; `S = Shape.` still names a user type called Shape
+Pos = Refine (n : Int | n > 0).
+Point = Shape { x : Int, y : Int }.
+Shape = Type (Square Int | Circle Int).
+S = Shape.
+
+dbl : Pos -> Int.
+dbl n = n * 2.
+
+norm : Point -> Int.
+norm p = p.x + p.y.
+
+area : S -> Int.
+area s = case s of Square a -> a * a | Circle r -> 3 * r * r.
+
+main =
+  _ = print (dbl (norm {x = 1, y = 2}));
+  print (area (Square 3)).

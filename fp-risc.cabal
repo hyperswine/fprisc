@@ -115,6 +115,7 @@ library
       KernelKinds
       Reuse.Analysis
       Commit
+      Repin
       Compile
       Compiler.Options
       Compiler.Remarks
@@ -130,6 +131,7 @@ library
       FPRISC
       Frontend.Syntax
       Frontend.Lexer
+      Frontend.LinearForms
       Frontend.Parser
       Frontend.Normalize
       Frontend.ProjectProfile
@@ -249,6 +251,7 @@ library
       Codegen.Pressure
       Compiler.Trap
       ReceiveTurns
+      Blake3
       Modules
       StdDeprecations
       Precond
@@ -263,7 +266,7 @@ library
       StdCheck
       Struct
   reexported-modules: Codegen.Expression as Codegen.Lower
-  c-sources: compiler/cbits/sol_digest.c
+  c-sources: compiler/cbits/sol_digest.c compiler/cbits/fpr_blake3.c
   build-depends:
       base          >=4.16 && <5
     , binary
@@ -329,7 +332,7 @@ library sol-vm
       Sol.VM
       Sol.VM.Actors
       Sol.VM.Vector
-      Sol.MutMap
+      Sol.MapLin
       Sol.Val
       Sol.Web
       Sol.WebAssets
@@ -719,6 +722,16 @@ test-suite Preconditions
   import:             unit-test
   type:               exitcode-stdio-1.0
   main-is:            Preconditions.hs
+
+test-suite Blake3
+  import:             unit-test
+  type:               exitcode-stdio-1.0
+  main-is:            Blake3Vectors.hs
+
+test-suite LinearForms
+  import:             unit-test
+  type:               exitcode-stdio-1.0
+  main-is:            LinearForms.hs
 
 test-suite OptRegression
   import:             unit-test

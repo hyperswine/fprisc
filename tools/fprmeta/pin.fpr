@@ -16,7 +16,7 @@ J = use "std/json".
 F = use "std/file".
 P = use "std/path".
 
-Found = { file : String, value : String, line : Int }.
+Found = Shape { file : String, value : String, line : Int }.
 
 # Strip comments outside basic/literal strings, including section comments.
 # Pin values are versions, but the rest of a project may contain quoted '#'.

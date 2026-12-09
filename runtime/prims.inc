@@ -559,7 +559,7 @@ V fpr_apply2(V f, V a, V b) {
 static int apply_builds(V f) {
   return !ISINT(f) && TID(f) == T_PAP && ((pap_t *)f)->nargs + 1 < ((pap_t *)f)->arity;
 }
-/* three arguments at once (MutMap.fold): no partial applications built */
+/* three arguments at once (MapLin.fold): no partial applications built */
 V fpr_apply3(V f, V a, V b, V c) {
   if (!ISINT(f) && TID(f) == T_PAP) {
     pap_t *p = (pap_t *)f;
@@ -580,7 +580,7 @@ static inline V apply2(V f, V a, V b) { return fpr_apply2(f, a, b); }
 /* A comparator called n log n times is resolved ONCE: when it is a function
  * value that takes exactly two more arguments and holds at most two, its
  * code pointer and captured arguments are kept and every comparison is a
- * direct call (std/mutmap's `byKey cmp` holds one).  Anything else goes
+ * direct call (std/map's `linByKey cmp` holds one).  Anything else goes
  * through fpr_apply2 each time.  The callee's entry tick charges its fuel
  * either way, exactly as callf's call does. */
 typedef struct { V f; uw fn, held; V c0, c1; } call2_t;
@@ -671,7 +671,7 @@ static void sort_merge_vals(const call2_t *cmp, const V *src, V *dst, uw lo, uw 
 /* The stable order of keys[0..n) under cmp, as a permutation: answers the
  * buffer (idx or tmp, both n words) holding perm, keys[perm[0]] first.
  * Bottom-up: runs of width w merged into runs of 2w, ceil(log2 n) passes.
- * Shared by Vec.sortWith (vec.c), which moves every column by the same
+ * Shared by Vector.sortWith (vec.c), which moves every column by the same
  * permutation. */
 uw *fpr_sort_perm(V cmpv, const V *keys, uw *idx, uw *tmp, uw n) {
   call2_t cmp0, *cmp = &cmp0;
@@ -1049,6 +1049,8 @@ static int veq(V a0, V b0) {
        * lists different capacities when a free block is too small to split;
        * capacity and zero padding are not part of a list's value. */
       nf = ((hdr_t *)a)->var == 1 ? 2 : 0;
+    } else if (TID(a) == T_PVEC) {
+      nf = ((hdr_t *)a)->var; /* the length agrees (veq_shallow); padding is not a field */
     } else if ((nf = tuple_arity(TID(a))) != 0) {
       /* typetag already agrees (veq_shallow); skip the layout table. */
     } else {
@@ -1325,6 +1327,11 @@ static void render(V v) {
       else rdec((sw)((bits_t *)v)->val);
       break;
     case T_PAP: remits("<fn>"); break;
+    case T_PVEC:
+      remits("Vector [");
+      for (uw i = 0; i < h->var; i++) { if (i) remits(", "); renderField(v,i); }
+      remit(']');
+      break;
     default:
       if (h->tid > T_TUPN && h->tid < T_TUPN_END) { /* a wide tuple: its arity is in its typeid */
         remit('(');

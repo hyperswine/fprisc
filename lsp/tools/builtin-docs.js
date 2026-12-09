@@ -128,29 +128,29 @@ const docs = {
   strJoin: 'Join a list of strings with the separator supplied as the first argument.',
   sortListWith: 'List.sortWith\'s engine: a stable merge sort of the list by the comparator (an Ordering); call List.sortWith instead.',
   sortVecWith: 'Vector.sortWith\'s engine (std/vector): a stable in-place sort of a Vector by the comparator (an Ordering); call Vector.sortWith instead.',
-  strHash: 'A String\'s hash as a nonnegative Int: deterministic and unseeded (XXH64\'s single-lane round over the bytes on 64-bit words, murmur3 on 32-bit); MutMap\'s String hash. Not cryptographic.',
-  intHash: 'An Int\'s hash as a nonnegative Int: deterministic and unseeded (splitmix64\'s finalizer on 64-bit words, murmur3 fmix32 on 32-bit); MutMap\'s Int hash.',
-  mutmapStrings: 'std/mutmap\'s engine: a new String-keyed MutMap with room for n entries; call MutMap.strings / MutMap.withCapacity instead.',
-  mutmapInts: 'std/mutmap\'s engine: a new Int-keyed MutMap with room for n entries; call MutMap.ints / MutMap.withCapacity instead.',
-  mutmapReserve: 'std/mutmap\'s engine: grow a MutMap now so n entries fit with no growth; call MutMap.withCapacity instead.',
-  mutmapInsert: 'std/mutmap\'s engine: insert or replace a key in place; call MutMap.insert instead.',
-  mutmapInsertWith: 'std/mutmap\'s engine: insert, or store f old new where the key is present; call MutMap.insertWith instead.',
-  mutmapSlot: 'std/mutmap\'s engine: the slot holding a key, or -1, and the map; call MutMap.get / member / alter instead.',
-  mutmapValueAt: 'std/mutmap\'s engine: the value in an occupied slot, and the map; call MutMap.get instead.',
-  mutmapSetAt: 'std/mutmap\'s engine: replace the value in an occupied slot; call MutMap.alter instead.',
-  mutmapRemoveAt: 'std/mutmap\'s engine: empty an occupied slot (backward shift); call MutMap.alter instead.',
-  mutmapRemove: 'std/mutmap\'s engine: remove a key if present; call MutMap.remove instead.',
-  mutmapSize: 'std/mutmap\'s engine: the entry count, and the map; call MutMap.size instead.',
-  mutmapCapacity: 'std/mutmap\'s engine: entries held before the next growth, and the map; call MutMap.capacity instead.',
-  mutmapFold: 'std/mutmap\'s engine: fold f acc k v over the entries in slot order; call MutMap.fold instead.',
-  mutmapToList: 'std/mutmap\'s engine: the (key, value) pairs in slot order, and the map; call MutMap.toList instead.',
-  mutmapFree: 'std/mutmap\'s engine: release a MutMap\'s storage; call MutMap.free or MutMap.freeze instead.',
+  strHash: 'A String\'s hash as a nonnegative Int: deterministic and unseeded (XXH64\'s single-lane round over the bytes on 64-bit words, murmur3 on 32-bit); MapLin\'s String hash. Not cryptographic.',
+  intHash: 'An Int\'s hash as a nonnegative Int: deterministic and unseeded (splitmix64\'s finalizer on 64-bit words, murmur3 fmix32 on 32-bit); MapLin\'s Int hash.',
+  mapLinStrings: 'std/map\'s Map 1 engine: a new String-keyed MapLin with room for n entries; call Map.Lin.strings / Map.Lin.withCapacity instead.',
+  mapLinInts: 'std/map\'s Map 1 engine: a new Int-keyed MapLin with room for n entries; call Map.Lin.ints / Map.Lin.withCapacity instead.',
+  mapLinReserve: 'std/map\'s Map 1 engine: grow a MapLin now so n entries fit with no growth; call Map.Lin.withCapacity instead.',
+  mapLinInsert: 'std/map\'s Map 1 engine: insert or replace a key in place; call Map.Lin.insert instead.',
+  mapLinInsertWith: 'std/map\'s Map 1 engine: insert, or store f old new where the key is present; call Map.Lin.insertWith instead.',
+  mapLinSlot: 'std/map\'s Map 1 engine: the slot holding a key, or -1, and the map; call Map.Lin.get / member / alter instead.',
+  mapLinValueAt: 'std/map\'s Map 1 engine: the value in an occupied slot, and the map; call Map.Lin.get instead.',
+  mapLinSetAt: 'std/map\'s Map 1 engine: replace the value in an occupied slot; call Map.Lin.alter instead.',
+  mapLinRemoveAt: 'std/map\'s Map 1 engine: empty an occupied slot (backward shift); call Map.Lin.alter instead.',
+  mapLinRemove: 'std/map\'s Map 1 engine: remove a key if present; call Map.Lin.remove instead.',
+  mapLinSize: 'std/map\'s Map 1 engine: the entry count, and the map; call Map.Lin.size instead.',
+  mapLinCapacity: 'std/map\'s Map 1 engine: entries held before the next growth, and the map; call Map.Lin.capacity instead.',
+  mapLinFold: 'std/map\'s Map 1 engine: fold f acc k v over the entries in slot order; call Map.Lin.fold instead.',
+  mapLinToList: 'std/map\'s Map 1 engine: the (key, value) pairs in slot order, and the map; call Map.Lin.toList instead.',
+  mapLinFree: 'std/map\'s Map 1 engine: release a MapLin\'s storage; call Map.Lin.free or Map.Lin.freeze instead.',
   fixedmapStrings: 'std/fixedmap\'s engine: a new String-keyed FixedMap holding at most n entries, never growing; call FixedMap.strings instead.',
   fixedmapInts: 'std/fixedmap\'s engine: a new Int-keyed FixedMap holding at most n entries, never growing; call FixedMap.ints instead.',
   fixedmapInsert: 'std/fixedmap\'s engine: insert or replace a key in place: 1 stored, 0 refused (a new key into a full map; nothing changed), and the map; call FixedMap.insert instead.',
   fixedmapInsertWith: 'std/fixedmap\'s engine: insert, or store f old new where the key is present: 1 stored, 0 refused, and the map; call FixedMap.insertWith instead.',
   fixedmapCapacity: 'std/fixedmap\'s engine: the entry limit the map was made with, and the map; call FixedMap.capacity instead.',
-  fixedmapGrowable: 'std/fixedmap\'s engine: the same table as a growable MutMap, nothing copied; call FixedMap.toMutMap instead.',
+  fixedmapGrowable: 'std/fixedmap\'s engine: the same table as a growable MapLin, nothing copied; call FixedMap.toMapLin instead.',
   fixedmapSlot: 'std/fixedmap\'s engine: the slot holding a key, or -1, and the map; call FixedMap.get / member / alter instead.',
   fixedmapValueAt: 'std/fixedmap\'s engine: the value in an occupied slot, and the map; call FixedMap.get instead.',
   fixedmapSetAt: 'std/fixedmap\'s engine: replace the value in an occupied slot; call FixedMap.alter instead.',
@@ -168,7 +168,9 @@ const docs = {
   error: 'Fail the current computation with the supplied message; never returns a value normally.',
   send: 'Queue a message to an actor. Ok Unit means queued; Err reports refusal such as a full mailbox or dead actor. Check the result before waiting for a reply.',
   sendLinear: 'Send a linear message, transferring its ownership to the receiving actor. Check the Result for enqueue failure.',
-  sendArc: 'Send a message through the reference-counted actor transport. Return the enqueue Result.',
+  sendFrozen: 'Share a deeply immutable message with another actor (no copy within a process; a copy across processes). A Vector is refused: move it with sendLinear or copy it with send. Return the enqueue Result.',
+  sendArc: 'Deprecated name of sendFrozen (refused by fpr commit). Share a deeply immutable message with another actor. Return the enqueue Result.',
+  'Debug.arcLive': 'Debug and tests only (ARC amendment A4): the number of entries in the runtime\'s message-lifetime table, an implementation detail Base does not specify. The argument is ignored. fpr commit refuses a module that uses it.',
   receive: 'Wait for a message in the receiving actor mailbox. In AOT, the returned message is borrowed: keep values that must survive dropping the message.',
   receiveRes: 'Receive a message through the Result-returning mailbox interface. Inspect Ok/Err rather than assuming receipt succeeded.',
   receiveNow: 'Poll the mailbox without blocking. Return Ok message or Err "empty" when no message is queued.',
@@ -238,8 +240,6 @@ const docs = {
   'Try.parseNum': 'Parse a String as an Int; return Err when it is not an integer, a fraction or an exponent included. Try.parseF64 reads a float.',
   'F64.str': 'Render an F64 as text.', 'F32.str': 'Render an F32 as text.',
   'Addr.toI64': 'Return an address as the I64 holding its bits.',
-  intMax: 'Deprecated: 2^62-1, the old small-Int bound, kept for frozen modules. Int is exact and has no maximum.',
-  intMin: 'Deprecated: -2^62, the old small-Int bound, kept for frozen modules. Int is exact and has no minimum.',
   strCompare: 'Compare two Strings in byte order, returning -1, 0 or 1.',
   strFindSpace: 'Given a String, a start and an end, return the index of the first space or byte 9..13 at or after the start and before the end, or the end when there is none. Scanning outside the String traps. std/string uses it.',
   strDigits: 'Read the decimal digits in a byte range (String, start, end) as a NEGATED Int; return 1 at a byte that is not a digit, or 2 when the value passes the old small-Int range. std/string uses it.',
@@ -260,7 +260,7 @@ const docs = {
   Ok: 'The successful case of Result, containing the result value.',
   Err: 'The failure case of Result, containing the error value.',
 };
-const bits = { and: 'Bitwise AND', or: 'Bitwise OR', xor: 'Bitwise exclusive OR', not: 'Bitwise complement', neg: 'Wrapping negation', shl: 'Left shift', shr: 'Logical right shift (zero fill)', sar: 'Arithmetic right shift (sign extension)', rotl: 'Rotate left', rotr: 'Rotate right', clz: 'Count leading zero bits', ctz: 'Count trailing zero bits', popcnt: 'Count set bits' };
+const bits = { and: 'Bitwise AND', or: 'Bitwise OR', xor: 'Bitwise exclusive OR', not: 'Bitwise complement', neg: 'Wrapping negation', shl: 'Left shift', shr: 'Arithmetic right shift (sign extension)', shrU: 'Logical right shift (zero fill)', sar: 'Arithmetic right shift (sign extension)', rotl: 'Rotate left', rotr: 'Rotate right', clz: 'Count leading zero bits', ctz: 'Count trailing zero bits', popcnt: 'Count set bits' };
 const integer = {
   '+': 'Add, wrapping on overflow.', '-': 'Subtract, wrapping on overflow.', '*': 'Multiply, wrapping on overflow.',
   '/': 'Signed division, rounding down. A zero divisor traps; the minimum value divided by -1 wraps to itself.',
@@ -312,6 +312,8 @@ const integer = {
   fromParts: 'Combine high and low unsigned 32-bit Int halves into an I64.', hi: 'Extract the high unsigned 32-bit half as Int.', lo: 'Extract the low unsigned 32-bit half as Int.',
   fromI32s: 'Combine high and low I32 halves into an I64.', hi32: 'Take the high 32 bits as an I32.', lo32: 'Take the low 32 bits as an I32.',
   setBit: 'Set the bit at an index; an index outside the width traps.', clearBit: 'Clear the bit at an index; an index outside the width traps.',
+  truncN: 'Keep the low bits of an Int (named truncation): never fails, discarding the bits above the width.',
+  truncNI64: 'Keep the low 32 bits of an I64 (named truncation).',
   testBit: 'Test the bit at an index; an index outside the width traps.', mask: 'Build a mask from a bit count and a bit offset, in that order; a mask past the width traps.',
 };
 const vectors = {
@@ -337,6 +339,9 @@ const vectors = {
 
   range: 'Construct an integer range vector from start (inclusive) to end (inclusive).',
   split: 'Split a vector at the supplied index, returning the two linear vector owners.',
+  pack: 'Pack n integer lanes starting at a zero-based offset into the bytes of one String (`pack from n v`); every packed lane must be a byte. Return the String and the successor vector.',
+  shr: 'Apply an arithmetic right shift by the supplied count to each integer lane.',
+  mmul: 'Multiply an r-by-k matrix by a k-by-c matrix, both row-major cell vectors (`mmul r k c a b`); return the r-by-c product and both inputs.',
   sar: 'Apply an arithmetic right shift by the supplied count to each integer lane.',
   minS: 'Take the minimum of the scalar and each integer lane.', maxS: 'Take the maximum of the scalar and each integer lane.',
   ges: 'Compare each integer lane against the scalar with greater-than-or-equal, producing mask lanes.',
@@ -348,6 +353,20 @@ const vectors = {
   gather: 'Gather lanes by an index vector; return the gathered vector and the retained source owner.',
   blend: 'Select lanes from two integer vectors using a mask vector.', slice: 'Extract a slice by offset and length, returning its vector and the retained source owner.',
   burst: 'Copy a source vector into a destination vector at the supplied offset.', absv: 'Take the absolute value of every integer lane.', eqS: 'Compare each integer lane with the scalar for equality, producing mask lanes.',
+};
+
+// the persistent Vector a: immutable, a write copies, nothing threads it back
+const pvectors = {
+  'Vector.fromList': 'Construct a persistent Vector from list elements in order.',
+  'Vector.toList': 'Return the elements of a persistent Vector as a list, in order; the vector is unchanged.',
+  'Vector.len': 'Return the element count of a persistent Vector.',
+  'Vector.get': 'Return the element at a zero-based index. An index outside the vector stops the program.',
+  'Vector.set': 'Return a copy with the element at a zero-based index replaced; the original keeps its elements. An index outside the vector stops the program.',
+  'Vector.push': 'Return a copy one element longer, the element at the end; the original keeps its elements.',
+  'Vector.map': 'Apply a function to every element, allowing its type to change; return a new persistent Vector.',
+  'Vector.fold': 'Fold the elements in order with an accumulator function and initial value; return the result.',
+  'Vector.filter': 'Return a new persistent Vector of the elements that satisfy the predicate, in order.',
+  'Vector.Lin.freeze': 'Copy the elements of a Vector 1 into a persistent Vector, consuming the linear one.',
 };
 
 module.exports = function describe(name, profile) {
@@ -371,7 +390,7 @@ module.exports = function describe(name, profile) {
     if (member === 'ofIntU') return `Convert Int to ${family} bits: Some when it fits the unsigned ${width}-bit range, otherwise None.`;
     if (name === 'I64.toInt') return 'Convert the signed value to Int, exactly. The builtin profile’s raw 64-bit Int keeps only its tagged width.';
     if (integer[member]) return integer[member] + ` Uses the distinct ${width}-bit ${family} type; no implicit mixing with Int.`;
-    if (bits[member]) return `${bits[member]} on ${width}-bit values.` + (/^(shl|shr|sar|rotl|rotr)$/.test(member) ? ` The Int count is taken modulo ${width}, including negative counts.` : /^(clz|ctz)$/.test(member) ? ` Zero returns ${width}.` : '');
+    if (bits[member]) return `${bits[member]} on ${width}-bit values.` + (/^(shl|shr|shrU)$/.test(member) ? ` The Int count must be proved to lie in 0 to ${width - 1}; a call that cannot be is refused at compile time.` : /^(sar|rotl|rotr)$/.test(member) ? ` The Int count is taken modulo ${width}, including negative counts.` : /^(clz|ctz)$/.test(member) ? ` Zero returns ${width}.` : '');
     if (/^(of|to)F(32|64)Bits$/.test(member)) return 'Reinterpret the IEEE-754 bit pattern without numeric conversion, preserving signed zero and NaN payload bits.';
     if (/^toF(32|64)U?$/.test(member)) return `Convert the ${member.endsWith('U') ? 'unsigned bit pattern' : 'signed integer'} numerically to ${member.slice(2,5)}, with floating-point rounding.`;
     if (/^ofF(32|64)U?$/.test(member)) return `Truncate the float toward zero and check the ${member.endsWith('U') ? 'unsigned' : 'signed'} ${width}-bit range. Return Err for NaN, infinity or out-of-range values.`;
@@ -380,7 +399,9 @@ module.exports = function describe(name, profile) {
     const maths = { sqrt: 'Square root', tan: 'Tangent of an angle in radians', asin: 'Arc sine, in radians', acos: 'Arc cosine, in radians', atan: 'Arc tangent, in radians', atan2: 'Angle of the point (second argument, first argument), in radians', log: 'Natural logarithm', log2: 'Base-two logarithm', exp: 'Exponential (e raised to the argument)', sin: 'Sine of an angle in radians', cos: 'Cosine of an angle in radians', pow: 'Raise the first argument to the second power', ofInt: 'Convert tagged Int to floating point', toInt: 'Convert floating point to tagged Int', ofF32: 'Widen an F32 to F64', ofF64: 'Round an F64 to F32' };
     if (maths[member]) return `${maths[member]}. Operates in ${family === 'Num' ? 'F64' : family} precision.`;
   }
-  if (family === 'Vec' && vectors[member]) return vectors[member] + ' Preserve linear ownership using the returned vector(s); inputs are consumed as shown by the signature.';
+  if (pvectors[name]) return pvectors[name];
+  const vmember = name.startsWith('Vector.Lin.') ? name.slice('Vector.Lin.'.length) : null;
+  if (vmember && vectors[vmember]) return vectors[vmember] + ' Preserve linear ownership using the returned vector(s); inputs are consumed as shown by the signature.';
   if (/^Mem\.(read|write)(8|16|32|64)$/.test(name)) return `${member.startsWith('read') ? 'Read' : 'Write'} ${member.match(/\d+/)[0]} bits at an Addr. A misaligned address traps; the caller is responsible for a valid address and access permissions.`;
   const bitAliases = { band: 'and', bor: 'or', bxor: 'xor', BITSHIFTL: 'shl', BITSHIFTR: 'shr' };
   if (bitAliases[name]) return bits[bitAliases[name]] + ' on Int bit patterns.';

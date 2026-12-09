@@ -37,7 +37,7 @@ import qualified Resource.Analysis as Resource
 import Manifest (Manifest (..), readManifest)
 import Struct (expandStructs, sigTable, structTable)
 import Modules (LoadResult (..), ModExport (..), hashAST, loadProgram, solUnits)
-import Precond (PreInts (..), PreNote (..), PreStatus (..), applyPreconds, checkedName, entryNeeded, expandRefined, preInts, preTable, refinedErrors, refinedTable, refusals, renderNote, validatePre, validatePreUses)
+import Precond (PreInts (..), PreNote (..), PreStatus (..), applyPreconds, checkedName, entryNeeded, expandRefined, preInts, refinedCtors, preTable, refinedErrors, refinedTable, refusals, renderNote, validatePre, validatePreUses)
 import Home (underHome)
 import System.Environment (getArgs, lookupEnv)
 import System.Directory (canonicalizePath)
@@ -118,7 +118,7 @@ compileWithReport opts0 accepted report = do
     if ok then exitSuccess else exitFailure
   (inp, out) <- case oFiles opts0 of
     [i, o] -> pure (i, o)
-    _ -> putStrLn "usage: fprc [--system=posix|bare-metal|qos-native|qos-portable] [--host=unix|esp-idf] [--profile=builtin|base|extbase|sol[,effects]] [--arc] [--target=rv32|riscv32imc|rv64|a64|a64mac|x64|x64mac|qx64|qrv64|qa64|qa64single|qa64mac] [--plugin] [--rvv] [--stdcheck] [--prelude=FILE] <in.fpr> <out.s>" >> exitFailure >> pure ("", "")
+    _ -> putStrLn "usage: fprc [--system=posix|bare-metal|qos-native|qos-portable] [--host=unix|esp-idf] [--profile=builtin|base|extbase|sol[,effects]] [--raw] [--lib] [--target=rv32|riscv32imc|rv64|a64|a64mac|x64|x64mac|qx64|qrv64|qa64|qa64single|qa64mac] [--plugin] [--rvv] [--stdcheck] [--prelude=FILE] <in.fpr> <out.s>" >> exitFailure >> pure ("", "")
   remarkMode<-either (\why->hPutStrLn stderr ("error: "++why) >> exitFailure) pure (Remark.parseMode (oRemarks opts0))
   when (oCheckOnly opts0 && remarkMode/=Remark.Off) $
     hPutStrLn stderr "error: optimization remarks require native compilation; omit --check-only" >> exitFailure
@@ -205,7 +205,7 @@ compileWithReport opts0 accepted report = do
   when (not checkOnly && nEvals == 0 && not (oPlugin opts) && not (oLib opts) && not (any isMain rootTops0)) $ do
     hPutStrLn stderr ("error: " ++ inp ++ " has no `main` (a program starts at main; a library unit is built with --module)")
     exitFailure
-  -- an ordered Map built by a fold is built in a MutMap and frozen once
+  -- an ordered Map built by a fold is built in a MapLin and frozen once
   -- (Frontend/OwnedMapFold.hs; FPR_NO_OWNED_MAP_FOLD=1 turns it off)
   let rootRewrites = not solView && not (oBuiltin opts) && not (oLib opts)
       ownedFolds = Options.cgOwnedMapFold codegen && rootRewrites
@@ -267,7 +267,7 @@ compileWithReport opts0 accepted report = do
         mapM_ (putStrLn . ("  * " ++)) (anchored pathErrs)
         Editor.legacy report "path-literal" pathErrs
         exitFailure
-      -- Privileged builtins (std/hashmap's trie node access: nodeGet,
+      -- Privileged builtins (std/map's trie node access: nodeGet,
       -- nodeWith, nodeSet).  Their schemes are deliberately loose
       -- (`Int -> a -> a`) and they read and store a cell by field number
       -- with no layout check, so a program that names them can mutate an
@@ -278,7 +278,7 @@ compileWithReport opts0 accepted report = do
                                               let h = dropWhile (/= '@') n, not (null h)]
       rootPrivileged <- (`S.member` privileged) <$> canonicalPathOr inp
       let privErrs =
-            [ "in " ++ n ++ ": " ++ b ++ " is a privileged builtin (std/hashmap only): user code cannot call it"
+            [ "in " ++ n ++ ": " ++ b ++ " is a privileged builtin (std/map only): user code cannot call it"
               | (h, uts) <- ("", root0) : units0, if null h then not rootPrivileged else S.notMember h privHashes,
                 (n, b) <- privilegedMentions uts ]
       unless (null privErrs) $ do
@@ -302,8 +302,9 @@ compileWithReport opts0 accepted report = do
           -- refined aliases expand into parameter contracts in every list
           -- downstream reads (Precond.expandRefined)
           refined = refinedTable tops0
+          ctorRefs = refinedCtors refined tops0
           refinedErrs = refinedErrors refined tops0
-          expandU uts = expandRefined refined (snd (expandStructs sigs uts))
+          expandU uts = expandRefined refined ctorRefs (snd (expandStructs sigs uts))
           preludeExpErrs = fst (expandStructs sigs preludeTops)
           preludeE = expandU preludeTops
           -- the same spilling reaches the ASTs codegen actually consumes:
@@ -440,6 +441,8 @@ compileWithReport opts0 accepted report = do
         mapM_ (putStrLn . ("  * " ++)) (anchoredDiagnostics terrs)
         Editor.diagnostics report "type-error" terrs
         exitFailure
+      -- non-fatal inference findings (refutable block lets in 0.18)
+      mapM_ (hPutStrLn stderr . ("warning: " ++)) (anchoredDiagnostics (inferenceWarnings inferred))
       -- typed holes: NAMED holes typecheck everything around them and
       -- then refuse to compile, with the inferred type -- exactly the
       -- "let it typecheck, don't let it ship" contract.  ?? holes were
@@ -461,7 +464,11 @@ compileWithReport opts0 accepted report = do
       -- the safe/unsafe line (Safety.hs): recursion and unsafe-taint
       -- must be DECLARED.  --no-safety exists for transition only.
       measures <- if oNoSafety opts || oBuiltin opts then pure (fst (measureCheck tops)) else timed "safety" $ do
-        trustedPaths <- trustedLibraryPaths
+        -- FPR_SAFETY_NO_TRUST=1 audits the trust list itself: no library is
+        -- believed, so a trusted module's hidden unsafety is reported like any
+        -- other (tests/sol-checks/std-hidden-unsafe.sol; v1.0 goal amendment §1.6)
+        noTrust <- (== Just "1") <$> lookupEnv "FPR_SAFETY_NO_TRUST"
+        trustedPaths <- if noTrust then pure S.empty else trustedLibraryPaths
         let trustedAnchors = filter (\(_, (p, _)) -> S.member p trustedPaths) (M.toList unitAnchors)
         let trustedHashes = S.fromList [drop 1 h | (n, _) <- trustedAnchors, let h = dropWhile (/= '@') n, not (null h)]
             trustedTops = preludeE ++ concat [expandU ts | (h, ts) <- units0L, S.member h trustedHashes]
@@ -521,7 +528,7 @@ compileWithReport opts0 accepted report = do
           -- C6 stage 3c: I64 constructor fields hold raw bits in the images
           -- that publish the masks (fpr_layout_raw) and whose runtime reads
           -- them: hosted Base, 64-bit, not a plugin (registered without masks),
-          -- a library, a QOS app (plane memory answers no mask), Sol or --arc
+          -- a library, a QOS app (plane memory answers no mask), Sol or the raw ABI
           rawI64 = oBase opts && not (oBuiltin opts || oLib opts || oPlugin opts || oQosApp opts || oSol opts || oArc opts)
                    && Backend.tgtW (oTarget opts) == 8
           rawAll = M.unions (collectRawFields rawI64 preludeHash preludeE : collectRawFields rawI64 rootHash root' : [collectRawFields rawI64 h uts | (h, uts) <- units])
@@ -531,7 +538,7 @@ compileWithReport opts0 accepted report = do
           -- owner's symbol through schemas/arities like any cross-unit call.
           -- The prelude unit owns the builtin and prelude constructors when
           -- it is emitted, else the root does; a unit owns its own types; the
-          -- root its own.  Under --arc the root is the whole program and owns
+          -- root its own.  Under the raw ABI the root is the whole program and owns
           -- everything (docs/2026-10-19-SHARED-PRELUDE-UNIT.md).
           preludeEmitted = not (oArc opts) && not (null preludeTops)
           unitsEmitted = not (oArc opts)
@@ -601,7 +608,7 @@ compileWithReport opts0 accepted report = do
           -- linearity shapes come from THREE sources, most-authored
           -- first (M.union is left-biased): explicit TSigs, then the
           -- INFERRED types of unannotated binds, then the builtin
-          -- prims' own types (Vec.push consumes a Vector because its
+          -- prims' own types (Vector.push consumes a Vector because its
           -- type says so).  Before the latter two, an unannotated
           -- function -- main included -- could double-free a Vec and
           -- compile "linearity OK": the checker only knew declared

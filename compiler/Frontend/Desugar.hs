@@ -107,7 +107,7 @@ dExpr = \case
         rhs' <- dExpr rhs
         s <- fresh "bind"
         k <- go rest
-        body <- matchPat (CVar s) p k (CErr ("let pattern: no match; pattern was " ++ show p))
+        body <- bindIrrefutable (CVar s) p k
         pure (CLet s rhs' body)
       go (SUnit rhs : rest) = do
         rhs' <- dExpr rhs
@@ -332,6 +332,29 @@ matchPat scrut p ok fail' = case p of
           proj <- projField scrut f
           CLet f proj <$> bind rest
     bind fs
+
+-- A block `pattern = e;`: the checker refuses a refutable one (Infer,
+-- refutableBinding), so fields bind with no tag test and no failure path.
+bindIrrefutable :: Core -> SPat -> Core -> D Core
+bindIrrefutable scrut p ok = case p of
+  PCon c ps -> do
+    (_, _, ar) <- conInfo c
+    unless (length ps == ar) $ error ("constructor " ++ c ++ " arity mismatch in pattern")
+    raw <- gets (maybe [] id . M.lookup c . dI64)
+    fieldsIrr raw ps
+  PTup ps -> fieldsIrr [] ps
+  PInt _ -> refutable
+  PStr _ -> refutable
+  _ -> matchPat scrut p ok refutable  -- binders and records never test
+  where
+    refutable = error ("internal: a refutable block let reached Desugar (the checker refuses it): " ++ show p)
+    fieldsIrr raw ps = go (zip [0 ..] ps)
+      where
+        go [] = pure ok
+        go ((i, q) : rest) = do
+          inner <- go rest
+          let field = if i `elem` raw then DataLayout.i64Load (CProj i scrut) else CProj i scrut
+          bindIrrefutable field q inner
 
 matchFields :: Core -> [SPat] -> Core -> Core -> D Core
 matchFields = matchFieldsRaw []

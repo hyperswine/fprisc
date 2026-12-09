@@ -7,7 +7,7 @@
 # type -- Int hits the primitive opcode, Str.+ concatenates, and at a
 # sig carrier the operator becomes s.(+) and specializes.
 #
-# The flat HAL names (send, read, Vec.push, strlen) still work; the
+# The flat HAL names (send, read, Vector.push, strlen) still work; the
 # structures are ADDITIONS that make Int.max / Str.len / List.fold
 # available and let generics typecheck.
 
@@ -19,11 +19,19 @@ newHandle v = Handle v.
 closeHandle : Handle -> Int.
 closeHandle h = case h of Handle v -> v.
 
-Vector 1 a = Type Int.
+# the linear vector: one owner, writes in place, ops Vector.Lin.* (runtime/vec.c).
+# `Vector 1 a` names it.
+VectorLin 1 a = Type Int.
+Vector 1 = VectorLin.
+# the persistent vector: an immutable contiguous array, shared freely; a
+# write (Vector.set, Vector.push) copies, and nothing threads the vector
+# back (runtime/vec.c p_*).  Vector.Lin.freeze turns a Vector 1 into one.
+Vector a = Type Int.
 
-# the linear hash table, keyed by Int or String (std/mutmap.fpr; runtime/vec.c):
-# one owner, so its writes happen in place (docs/2026-11-10-MUTMAP.md)
-MutMap 1 k v = Type Int.
+# the linear hash table, keyed by Int or String (runtime/vec.c): std/map's
+# `Map 1 k v` (`Map 1 = MapLin.`), operated by Map.Lin.*.  One owner, so its
+# writes happen in place (docs/2026-11-10-MUTMAP.md)
+MapLin 1 k v = Type Int.
 
 # the same table with a fixed entry limit: it never grows, and an insert of a
 # new key past the limit answers None (std/fixedmap.fpr)
@@ -586,9 +594,9 @@ logServe : unsafe Int -> LogSt -> Unit .
 logServe self st =
   # Each request has its own arena. Only the bounded rings survive a turn;
   # loopWith transfers that state without requiring room in our mailbox.
-  (final, buffer) = Sys.loopWith (Vec.iota 0) st (logStep self);
-  Vec.free buffer.
-logStep : unsafe Int -> LogSt -> Vector Int -> (Bool, LogSt, Vector Int) .
+  (final, buffer) = Sys.loopWith (Vector.Lin.iota 0) st (logStep self);
+  Vector.Lin.free buffer.
+logStep : unsafe Int -> LogSt -> Vector 1 Int -> (Bool, LogSt, Vector 1 Int) .
 logStep self st buffer =
   m = receive self;
   (from, kind, sev, text) = m;
@@ -883,27 +891,27 @@ parListChunks splitAt mapChunk append me xs n lanes offset jobs =
 parListJoin append me Nil tail = tail.
 parListJoin append me (worker :: jobs) tail = parListJoin append me jobs (append (parMapAnswer me worker) tail).
 
-Par.splitTail : Int -> Vector a -> (Vector a, Vector a) .
+Par.splitTail : Int -> Vector 1 a -> (Vector 1 a, Vector 1 a) .
 
 # Consume the input. Each worker maps a detached contiguous range, and the
 # caller maps the first range. The prototype pays normal message copy costs.
-parMapVector : unsafe (a -> b) -> Vector a -> Vector b .
-parMapVector f v = parVectorRun (fn input -> Vec.map f input) parVectorAppend v.
+parMapVector : unsafe (a -> b) -> Vector 1 a -> Vector 1 b .
+parMapVector f v = parVectorRun (fn input -> Vector.Lin.map f input) parVectorAppend v.
 parVectorAppend output chunk =
-  (next, consumed) = Vec.fold (fn dst x -> Vec.push x dst) output chunk;
-  _ = Vec.free consumed;
+  (next, consumed) = Vector.Lin.fold (fn dst x -> Vector.Lin.push x dst) output chunk;
+  _ = Vector.Lin.free consumed;
   next.
 
-parVectorRun : unsafe (Vector a -> b) -> (b -> b -> b) -> Vector a -> b .
+parVectorRun : unsafe (Vector 1 a -> b) -> (b -> b -> b) -> Vector 1 a -> b .
 parVectorRun chunkFn join v =
-  (n, input) = Vec.len v;
+  (n, input) = Vector.Lin.len v;
   lanes = Par.claim n;
   if lanes < 2 then chunkFn input else
     result = parVectorChunks chunkFn join (myself 0) input n lanes (parMapHart 1) Nil;
     _ = Par.finish Unit;
     result.
 
-parVectorChunks : unsafe (Vector a -> b) -> (b -> b -> b) -> Int -> Vector a -> Int -> Int -> Int -> List Int -> b .
+parVectorChunks : unsafe (Vector 1 a -> b) -> (b -> b -> b) -> Int -> Vector 1 a -> Int -> Int -> Int -> List Int -> b .
 parVectorChunks chunkFn join me v n lanes offset jobs =
   if lanes == 1 then parVectorJoin join me jobs (chunkFn v) else
     count = n / lanes;
@@ -914,3 +922,196 @@ parVectorChunks chunkFn join me v n lanes offset jobs =
 parVectorJoin join me Nil output = output.
 parVectorJoin join me (worker :: jobs) output =
   parVectorJoin join me jobs (join output (parMapAnswer me worker)).
+
+# ---- Bytes: any octets (D10), and the UTF-8 seam ---------------------------
+# Native `Bytes` is a byte string kept apart from `String` by its type. The
+# operations are Sol's (sol-vm/Sol/ScriptIO.hs `api`), with Sol's results and
+# messages, so one source means the same on both sides (Q6; checked by
+# tests/shared/bytes.fpr). In 1.0 a `String` is also a byte sequence: `chr`
+# makes one byte and slicing counts bytes (docs/2026-12-09-NATIVE-BYTES.md).
+Bytes = Type (BytesOf String).
+
+bytesStr : Bytes -> String .
+bytesStr b = case b of BytesOf s -> s.
+
+bytesFromList : List Int -> Result Bytes String .
+bytesFromList xs = case bytesAllOctets xs of
+    True -> Ok (BytesOf (strJoin "" (mapV chr xs)))
+  | False -> Err "byte values must be integers in 0..255".
+bytesAllOctets : unsafe List Int -> Bool .
+bytesAllOctets xs = case xs of
+    Nil -> True
+  | x :: r -> (case x >= 0 and x <= 255 of True -> bytesAllOctets r | False -> False).
+
+bytesToList : Bytes -> List Int .
+bytesToList b = s = bytesStr b; bytesCodes s (strlen s - 1) Nil.
+bytesCodes : unsafe String -> Int -> List Int -> List Int .
+bytesCodes s i acc = case i < 0 of True -> acc | False -> bytesCodes s (i - 1) (charAt s i :: acc).
+
+bytesAt : Int -> Bytes -> Result Int String .
+bytesAt i b = s = bytesStr b;
+  case i >= 0 and i < strlen s of True -> Ok (charAt s i) | False -> Err "byte index out of range".
+
+bytesSlice : Int -> Int -> Bytes -> Result Bytes String .
+bytesSlice start count b = s = bytesStr b;
+  case start >= 0 and count >= 0 and start + count <= strlen s of
+    True -> Ok (BytesOf (substr s start count))
+  | False -> Err "byte slice out of range".
+
+# fixed-width unsigned reads: a read past the end is None (std/binary's rule)
+bytesUint : Int -> Bool -> Int -> Bytes -> Option Int .
+bytesUint w big at b = s = bytesStr b;
+  case at >= 0 and at + w <= strlen s of
+    True -> Some (bytesUintGo s at w big 0 0)
+  | False -> None.
+bytesUintGo : unsafe String -> Int -> Int -> Bool -> Int -> Int -> Int .
+bytesUintGo s at w big k acc = case k >= w of
+    True -> acc
+  | False -> bytesUintGo s at w big (k + 1) (acc * 256 + charAt s (case big of True -> at + k | False -> at + w - 1 - k)).
+
+# fixed-width writes: the low bits, negatives as two's complement
+bytesPow256 : unsafe Int -> Int .
+bytesPow256 w = case w <= 0 of True -> 1 | False -> 256 * bytesPow256 (w - 1).
+bytesPut : Int -> Bool -> Int -> Bytes .
+bytesPut w big v = m = band v (bytesPow256 w - 1); BytesOf (strJoin "" (bytesPutGo m w big 0 Nil)).
+bytesPutGo : unsafe Int -> Int -> Bool -> Int -> List String -> List String .
+bytesPutGo m w big k acc = case k >= w of
+    True -> acc
+  | False -> bytesPutGo m w big (k + 1) (chr (band (m / bytesPow256 (case big of True -> k | False -> w - 1 - k)) 255) :: acc).
+
+bytesSet : Int -> Int -> Bytes -> Result Bytes String .
+bytesSet i v b = s = bytesStr b; n = strlen s;
+  case i >= 0 and i < n of
+    False -> Err "byte index out of range"
+  | True -> (case v >= 0 and v <= 255 of
+      False -> Err "not a byte: {v}"
+    | True -> Ok (BytesOf (strJoin "" [substr s 0 i, chr v, substr s (i + 1) (n - i - 1)]))).
+
+bytesPatch : Int -> Bytes -> Bytes -> Result Bytes String .
+bytesPatch at new b = s = bytesStr b; p = bytesStr new; n = strlen s; k = strlen p;
+  case at >= 0 and at + k <= n of
+    True -> Ok (BytesOf (strJoin "" [substr s 0 at, p, substr s (at + k) (n - at - k)]))
+  | False -> Err "byte patch out of range".
+
+# CRC-32, IEEE 802.3 (zlib's): the check value of "123456789" is 0xCBF43926
+bytesCrc32 : Bytes -> Int .
+bytesCrc32 b = s = bytesStr b; bxor (bytesCrcGo s 0 (strlen s) 4294967295) 4294967295.
+bytesCrcGo : unsafe String -> Int -> Int -> Int -> Int .
+bytesCrcGo s i n crc = case i >= n of
+    True -> crc
+  | False -> bytesCrcGo s (i + 1) n (bytesCrcBits (bxor crc (charAt s i)) 8).
+bytesCrcBits : unsafe Int -> Int -> Int .
+bytesCrcBits c k = case k <= 0 of
+    True -> c
+  | False -> bytesCrcBits (case band c 1 == 1 of True -> bxor (BITSHIFTR c 1) 3988292384 | False -> BITSHIFTR c 1) (k - 1).
+
+Bytes = Struct {
+  empty = fn u -> BytesOf "",
+  fromList = fn xs -> bytesFromList xs,
+  toList = fn b -> bytesToList b,
+  len = fn b -> strlen (bytesStr b),
+  at = fn i b -> bytesAt i b,
+  slice = fn start count b -> bytesSlice start count b,
+  concat = fn bs -> BytesOf (strJoin "" (mapV bytesStr bs)),
+  contains = fn needle haystack -> strIndexOf (bytesStr needle) (bytesStr haystack) >= 0,
+  u8 = fn at b -> bytesUint 1 True at b,
+  u16le = fn at b -> bytesUint 2 False at b,
+  u16be = fn at b -> bytesUint 2 True at b,
+  u32le = fn at b -> bytesUint 4 False at b,
+  u32be = fn at b -> bytesUint 4 True at b,
+  u64le = fn at b -> bytesUint 8 False at b,
+  u64be = fn at b -> bytesUint 8 True at b,
+  putU8 = fn v -> bytesPut 1 True v,
+  putU16le = fn v -> bytesPut 2 False v,
+  putU16be = fn v -> bytesPut 2 True v,
+  putU32le = fn v -> bytesPut 4 False v,
+  putU32be = fn v -> bytesPut 4 True v,
+  putU64le = fn v -> bytesPut 8 False v,
+  putU64be = fn v -> bytesPut 8 True v,
+  set = fn i v b -> bytesSet i v b,
+  patch = fn at new b -> bytesPatch at new b,
+  crc32 = fn b -> bytesCrc32 b
+}.
+
+# UTF-8 (Unicode table 3-7). utf8SeqAt answers the length of the well-formed
+# sequence at byte i, or 0. Decoding refuses at the first byte that does not
+# start one; replacing decodes each such byte as U+FFFD, one per byte, as Sol.
+utf8In : String -> Int -> Int -> Int -> Int -> Bool .
+utf8In s j n lo hi = case j < n of True -> (case charAt s j >= lo of True -> charAt s j <= hi | False -> False) | False -> False.
+utf8Tail : String -> Int -> Int -> Int -> Int -> Int -> Int .
+utf8Tail s i n w lo hi = case utf8In s (i + 1) n lo hi of
+    False -> 0
+  | True -> (case w == 2 of
+      True -> 2
+    | False -> (case utf8In s (i + 2) n 128 191 of
+        False -> 0
+      | True -> (case w == 3 of True -> 3 | False -> (case utf8In s (i + 3) n 128 191 of True -> 4 | False -> 0)))).
+utf8SeqAt : String -> Int -> Int -> Int .
+utf8SeqAt s i n = c = charAt s i;
+  if c < 128 then 1
+  else if c < 194 then 0
+  else if c <= 223 then utf8Tail s i n 2 128 191
+  else if c == 224 then utf8Tail s i n 3 160 191
+  else if c <= 236 then utf8Tail s i n 3 128 191
+  else if c == 237 then utf8Tail s i n 3 128 159
+  else if c <= 239 then utf8Tail s i n 3 128 191
+  else if c == 240 then utf8Tail s i n 4 144 191
+  else if c <= 243 then utf8Tail s i n 4 128 191
+  else if c == 244 then utf8Tail s i n 4 128 143
+  else 0.
+
+# the first byte offset that does not start a well-formed sequence, or -1
+utf8BadAt : unsafe String -> Int -> Int -> Int .
+utf8BadAt s i n = case i >= n of
+    True -> 0 - 1
+  | False -> (case utf8SeqAt s i n of 0 -> i | k -> utf8BadAt s (i + k) n).
+
+utf8Decode : Bytes -> Result String String .
+utf8Decode b = s = bytesStr b;
+  i = utf8BadAt s 0 (strlen s);
+  if i < 0 then Ok s else Err "invalid UTF-8 at byte {i}".
+
+utf8Replace : String -> String .
+utf8Replace s = n = strlen s; if utf8BadAt s 0 n < 0 then s else strJoin "" (utf8ReplaceGo s 0 0 n Nil).
+# run: where the current well-formed run began; pieces are kept reversed
+utf8ReplaceGo : unsafe String -> Int -> Int -> Int -> List String -> List String .
+utf8ReplaceGo s run i n acc = case i >= n of
+    True -> utf8Rev (substr s run (i - run) :: acc) Nil
+  | False -> (case utf8SeqAt s i n of
+      0 -> utf8ReplaceGo s (i + 1) (i + 1) n ("\xEF\xBF\xBD" :: substr s run (i - run) :: acc)
+    | k -> utf8ReplaceGo s run (i + k) n acc).
+utf8Rev : unsafe List String -> List String -> List String .
+utf8Rev xs acc = case xs of Nil -> acc | x :: r -> utf8Rev r (x :: acc).
+
+# streaming: at most three bytes of an unfinished sequence carry to the next
+# chunk; a prefix that can no longer become valid is decoded now (Sol's rule)
+utf8Incomplete : String -> Int -> Int -> Bool .
+utf8Incomplete s i n = c = charAt s i; have = n - i;
+  w = if c >= 194 and c <= 223 then 2 else if c >= 224 and c <= 239 then 3 else if c >= 240 and c <= 244 then 4 else 0;
+  w > have and utf8AllCont s (i + 1) n and utf8SecondOk s i n c.
+utf8AllCont : unsafe String -> Int -> Int -> Bool .
+utf8AllCont s j n = case j >= n of True -> True | False -> (case utf8In s j n 128 191 of True -> utf8AllCont s (j + 1) n | False -> False).
+utf8SecondOk : String -> Int -> Int -> Int -> Bool .
+utf8SecondOk s i n c = case i + 1 >= n of
+    True -> True
+  | False -> x = charAt s (i + 1);
+      (c != 224 or x >= 160) and (c != 237 or x < 160) and (c != 240 or x >= 144) and (c != 244 or x < 144).
+utf8SplitAt : unsafe String -> Int -> Int -> Int .
+utf8SplitAt s i n = case i >= n of True -> n | False -> (case utf8Incomplete s i n of True -> i | False -> utf8SplitAt s (i + 1) n).
+utf8Chunk : Bool -> Bytes -> Bytes -> Bool -> Result (String, Bytes) String .
+utf8Chunk replace carry chunk final = c = bytesStr carry;
+  case strlen c > 3 of
+    True -> Err "UTF-8 carry must contain at most three bytes"
+  | False -> s = strcat c (bytesStr chunk); n = strlen s;
+      cut = if final then n else utf8SplitAt s (if n > 3 then n - 3 else 0) n;
+      prefix = substr s 0 cut; rest = BytesOf (substr s cut (n - cut));
+      if replace then Ok (utf8Replace prefix, rest)
+      else (case utf8Decode (BytesOf prefix) of Ok t -> Ok (t, rest) | Err why -> Err why).
+
+Utf8 = Struct {
+  encode = fn s -> Ok (BytesOf s),
+  decode = fn b -> utf8Decode b,
+  decodeReplace = fn b -> utf8Replace (bytesStr b),
+  decodeChunk = fn carry chunk final -> utf8Chunk False carry chunk final,
+  decodeChunkReplace = fn carry chunk final -> utf8Chunk True carry chunk final
+}.

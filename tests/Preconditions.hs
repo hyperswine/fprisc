@@ -19,7 +19,7 @@ tops src = either (error . errorBundlePretty) id (parse program "precond.fpr" sr
 
 -- as the compiler: refined aliases expand before the table is built
 expanded :: String -> [STop]
-expanded src = let ts = tops src in expandRefined (refinedTable ts) ts
+expanded src = let ts = tops src; tab = refinedTable ts in expandRefined tab (refinedCtors tab ts) ts
 
 notes :: String -> [PreNote]
 notes src = let ts = expanded src in fst (applyPreconds (preTable ts) (preInts ts) ts)
@@ -41,7 +41,7 @@ at = unlines
 
 expect :: String -> [PreStatus] -> [PreStatus] -> IO ()
 expect label want got = check (label ++ ": got " ++ show (map render got)) (map render got == map render want)
-  where render s = case s of Discharged -> "discharged"; RuntimeCheck -> "check"; BuiltinTrap -> "trap"; Refuted -> "refused"
+  where render s = case s of Discharged -> "discharged"; RuntimeCheck -> "check"; BuiltinTrap -> "trap"; Refuted -> "refused"; Unproved -> "unproved"
 
 main :: IO ()
 main = do
@@ -88,16 +88,44 @@ main = do
         [ "wide : (k : I32 | k >= 0 and k < 100) -> I32."
         , "wide k = k."
         , "guarded : I32 -> I32."
-        , "guarded k = case k >= I32.trunc 0 of True -> (case k < I32.trunc 100 of True -> wide k | False -> k) | False -> k."
+        , "guarded k = case k >= I32.truncN 0 of True -> (case k < I32.truncN 100 of True -> wide k | False -> k) | False -> k."
         , "wrapped : (k : I32 | k >= 0) -> I32."
-        , "wrapped k = case k == I32.trunc 2147483647 of True -> wide (k + I32.trunc 1) | False -> k."
-        , "tooBig k = wide (I32.trunc 200)."
+        , "wrapped k = case k == I32.truncN 2147483647 of True -> wide (k + I32.truncN 1) | False -> k."
+        , "tooBig k = wide (I32.truncN 200)."
         ]
   expect "an I32 guard proves an I32 precondition" [Discharged] (statusOf wide2 "guarded" "wide")
   expect "I32 arithmetic past the range proves nothing" [RuntimeCheck] (statusOf wide2 "wrapped" "wide")
   expect "an I32 constant outside the predicate is refused" [Refuted] (statusOf wide2 "tooBig" "wide")
   check "an I32 predicate's literals are I32 constants"
-    ("I32.trunc" `isInfixOf` show (preTable (tops wide2)))
+    ("I32.truncN" `isInfixOf` show (preTable (tops wide2)))
+
+  -- builtin preconditions: a fixed-width shift count is 0 <= k < width,
+  -- proved at compile time; no run-time tier, so unproved is refused
+  let shifts = unlines
+        [ "lit x = I32.shl x 31."
+        , "over x = I32.shl x 32."
+        , "neg x = I64.shr x -1."
+        , "wide x = I64.shrU x 63."
+        , "guarded x k = case k >= 0 and k < 32 of True -> I32.shrU x k | False -> x."
+        , "stated : I32 -> (k : Int | 0 <= k and k < 32) -> I32."
+        , "stated x k = I32.shr x k."
+        , "free x k = I32.shl x k."
+        , "piped x k = x |> I32.shl k."
+        , "value u = List.map (I32.shl u) [1]."
+        , "rot x k = I32.rotl x k."
+        ]
+  expect "a literal count in range is proved" [Discharged] (statusOf shifts "lit" "I32.shl")
+  expect "a count of the width is refused" [Refuted] (statusOf shifts "over" "I32.shl")
+  expect "a negative count is refused" [Refuted] (statusOf shifts "neg" "I64.shr")
+  expect "I64 allows 63" [Discharged] (statusOf shifts "wide" "I64.shrU")
+  expect "a case proves the count" [Discharged] (statusOf shifts "guarded" "I32.shrU")
+  expect "the caller's precondition proves the count" [Discharged] (statusOf shifts "stated" "I32.shr")
+  expect "an unknown count is not proved" [Unproved] (statusOf shifts "free" "I32.shl")
+  expect "|> supplies the count" [Unproved] (statusOf shifts "piped" "I32.shl")
+  expect "a partial application without the count is not proved" [Unproved] (statusOf shifts "value" "I32.shl")
+  expect "rotations have no count precondition" [] (statusOf shifts "rot" "I32.rotl")
+  check "an unproved builtin precondition is an error"
+    (any ("I32.shl requires" `isInfixOf`) (refusals (notes shifts)))
 
   -- require: proved, refused, checked, and a fact afterwards
   let req = unlines
@@ -118,7 +146,7 @@ main = do
 
   -- refined aliases
   let alias = unlines
-        [ "Pos = Type (n : Int | n > 0)."
+        [ "Pos = Refine (n : Int | n > 0)."
         , "double : Pos -> Int."
         , "double n = n * 2."
         , "bounded : (n : Pos | n < 100) -> Int."
@@ -129,6 +157,44 @@ main = do
   expect "an alias predicate is a parameter contract" [Discharged] (statusOf alias "bounded" "double")
   expect "an alias predicate conjoins with the parameter's own" [Discharged] (statusOf alias "caller" "bounded")
   check "an alias expands to its base type" (not ("TCon \"Pos\"" `isInfixOf` show (expanded alias)))
+
+  -- refined results: a postcondition, checked at each return (A5)
+  let post = unlines
+        [ "Pos = Refine (n : Int | n > 0)."
+        , "Nat = Refine (n : Int | n >= 0)."
+        , "one : Int -> Pos."
+        , "one x = 1."
+        , "clampN : Int -> Nat."
+        , "clampN n | n < 0 = 0."
+        , "clampN n = n."
+        , "succN : Nat -> Pos."
+        , "succN n = n + 1."
+        , "raw : Int -> Pos."
+        , "raw x = x."
+        , "zero : Int -> Pos."
+        , "zero x = 0."
+        , "countdown : Int -> Pos."
+        , "countdown n = if n > 1 then countdown (n - 1) else 1."
+        , "double : Pos -> Int."
+        , "double n = n * 2."
+        , "useOne x =\n  k = one x;\n  double k."
+        , "useRaw x = double (raw x)."
+        , "partialOne = one."
+        ]
+  expect "a literal return is proved" [Discharged] (statusOf post "one" "ensures")
+  expect "each return is settled with its arm's facts" [Discharged, Discharged] (statusOf post "clampN" "ensures")
+  expect "a returned offset is proved from a precondition" [Discharged] (statusOf post "succN" "ensures")
+  expect "an unproved return is one check" [RuntimeCheck] (statusOf post "raw" "ensures")
+  expect "a provably false return is refused" [Refuted] (statusOf post "zero" "ensures")
+  expect "a tail call to itself is not re-checked" [Discharged] (statusOf post "countdown" "ensures")
+  expect "a bound result is a fact at the call site" [Discharged] (statusOf post "useOne" "double")
+  expect "a nested call is still checked by the callee's precondition" [RuntimeCheck] (statusOf post "useRaw" "double")
+  check "a refined result expands to its base type" (not ("TCon \"Pos\"" `isInfixOf` show (expanded post)))
+  let postTops = let ts = expanded post in snd (applyPreconds (preTable ts) (preInts ts) ts)
+  check "the run-time check blames the function"
+    (any (\t -> case t of TBind "raw" _ _ body -> "postcondition violated: raw ensures" `isInfixOf` show body; _ -> False) postTops)
+  check "a partial application is not a call site fact"
+    (M.member "one" (piPosts (preInts (expanded post))))
 
   -- a provably false length obligation is refused
   expect "an index at the length is refused" [Refuted]
@@ -196,10 +262,18 @@ main = do
     "f : (k : I32 | k < 3000000000) -> I32.\nf k = k.\n" "does not fit I32"
   refusedWith "a length cannot be compared with a fixed-width value"
     "f : (xs : List Int) -> (k : I32 | k < len xs) -> I32.\nf xs k = k.\n" "len is an Int"
-  refusedWith "a refined alias as a result is refused"
-    "Pos = Type (n : Int | n > 0).\nf : Int -> Pos.\nf x = x.\n" "as the result of f"
+  refusedWith "a refined alias inside a result type is refused"
+    "Pos = Refine (n : Int | n > 0).\nf : Int -> List Pos.\nf x = [x].\n" "inside the result type of f"
+  check "a refined alias as a result is allowed (a postcondition)"
+    (null (errors "Pos = Refine (n : Int | n > 0).\nf : Int -> Pos.\nf x = x.\n"))
   refusedWith "a refined alias inside a type is refused"
-    "Pos = Type (n : Int | n > 0).\nf : List Pos -> Int.\nf x = 1.\n" "inside a parameter type of f"
+    "Pos = Refine (n : Int | n > 0).\nf : List Pos -> Int.\nf x = 1.\n" "inside a parameter type of f"
+  check "a refined alias as a constructor field is allowed (A4)"
+    (null (errors "Pos = Refine (n : Int | n > 0).\nW = Type (W Pos | Z).\nmk : Int -> W.\nmk x = W x.\n"))
+  refusedWith "a refined alias inside a constructor field's type is refused"
+    "Pos = Refine (n : Int | n > 0).\nW = Type (W (List Pos)).\n" "in a constructor of W"
+  refusedWith "a refined alias as a record field is still refused"
+    "Pos = Refine (n : Int | n > 0).\nR = Shape { k : Pos }.\n" "use a constructor field instead, e.g. `R = Type (R Pos)`"
   refusedWith "a top-level require is refused"
     "require x = x.\n" "precondition builtin"
   refusedWith "a Vector length is not an atom yet"

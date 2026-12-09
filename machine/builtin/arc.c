@@ -1,9 +1,16 @@
-/* Owned-call ABI adapters. Existing primitives borrow inputs; these adapters
+/* Owned-call ABI adapters, built only for --heap-budget library units
+ * (FPR_BUILTIN_OWNED, set by tools/static-arena-link.sol): the ownership pass
+ * stays internal to them since the ARC amendment (option C, 8 Dec 2026). No
+ * image or user flag reaches it.
+ * Existing primitives borrow inputs; these adapters Existing primitives borrow inputs; these adapters
  * consume them. A top-level alias result gets retained before input release.
  * No primitive returning a borrowed interior pointer is admitted here.
  */
 #include "builtin.h"
-#ifdef FPR_BUILTIN_ARC
+#if defined(FPR_BUILTIN_OWNED) || defined(FPR_BUILTIN_RAW)
+#ifdef FPR_BUILTIN_OWNED
+/* ownership only: the raw lowering never emits retain/release, setLayout or
+ * a TRMC cursor (ARC amendment §3) */
 V fpr_fn__x24arc_x2eretain(V v) { return fpr_builtin_retain(v); }
 V fpr_fn__x24arc_x2erelease(V v) { fpr_builtin_release(v); return V_UNIT; }
 V fpr_fn__x24arc_x2esetLayout(V v,V layout) { fpr_builtin_set_layout(v,layout); return V_UNIT; }
@@ -15,6 +22,7 @@ V fpr_fn__x24arc_x2etrmcSetTail(V cursor,V value) {
   fpr_builtin_trmc_set_tail(cursor,value);
   return V_UNIT;
 }
+#endif
 V fpr_fn__x24arc_x2erawEq(V a,V b) { return a==b?V_TRUE:V_FALSE; }
 V fpr_fn__x24arc_x2erawNe(V a,V b) { return a!=b?V_TRUE:V_FALSE; }
 extern V fpr_prim_fn_str(V), fpr_prim_fn_print(V);
@@ -69,8 +77,8 @@ PRIM2(I32xor,fpr_g_I32_x2exor_call2)
 PRIM1(I32not,fpr_g_I32_x2enot_call1)
 PRIM1(I32neg,fpr_g_I32_x2eneg_call1)
 PRIM2(I32shl,fpr_g_I32_x2eshl_call2)
+PRIM2(I32shrU,fpr_g_I32_x2eshrU_call2)
 PRIM2(I32shr,fpr_g_I32_x2eshr_call2)
-PRIM2(I32sar,fpr_g_I32_x2esar_call2)
 PRIM2(I32rotl,fpr_g_I32_x2erotl_call2)
 PRIM2(I32rotr,fpr_g_I32_x2erotr_call2)
 PRIM2(I32setBit,fpr_g_I32_x2esetBit_call2)
@@ -82,7 +90,7 @@ PRIM1(I32ctz,fpr_g_I32_x2ectz_call1)
 PRIM1(I32popcnt,fpr_g_I32_x2epopcnt_call1)
 PRIM1(I32ofInt,fpr_g_I32_x2eofInt_call1)
 PRIM1(I32ofIntU,fpr_g_I32_x2eofIntU_call1)
-PRIM1(I32trunc,fpr_g_I32_x2etrunc_call1)
+PRIM1(I32truncN,fpr_g_I32_x2etruncN_call1)
 PRIM1(I32toInt,fpr_g_I32_x2etoInt_call1)
 PRIM1(I32toIntU,fpr_g_I32_x2etoIntU_call1)
 PRIM1(I32str,fpr_g_I32_x2estr_call1)
@@ -124,8 +132,8 @@ HAL2(I64xor,fpr_g_I64_x2exor)
 HAL1(I64not,fpr_g_I64_x2enot)
 HAL1(I64neg,fpr_g_I64_x2eneg)
 HAL2(I64shl,fpr_g_I64_x2eshl)
+HAL2(I64shrU,fpr_g_I64_x2eshrU)
 HAL2(I64shr,fpr_g_I64_x2eshr)
-HAL2(I64sar,fpr_g_I64_x2esar)
 HAL2(I64rotl,fpr_g_I64_x2erotl)
 HAL2(I64rotr,fpr_g_I64_x2erotr)
 HAL2(I64setBit,fpr_g_I64_x2esetBit)
@@ -137,9 +145,9 @@ HAL1(I64ctz,fpr_g_I64_x2ectz)
 HAL1(I64popcnt,fpr_g_I64_x2epopcnt)
 HAL1(I64ofInt,fpr_g_I64_x2eofInt)
 HAL1(I64ofIntU,fpr_g_I64_x2eofIntU)
-HAL1(I64trunc,fpr_g_I64_x2etrunc)
+HAL1(I64truncN,fpr_g_I64_x2etruncN)
 HAL1(I64toInt,fpr_g_I64_x2etoInt)
-HAL1(I32ofI64,fpr_g_I32_x2eofI64)
+HAL1(I32truncNI64,fpr_g_I32_x2etruncNI64)
 HAL1(I32toI64,fpr_g_I32_x2etoI64)
 HAL1(I32toI64U,fpr_g_I32_x2etoI64U)
 HAL1(I64str,fpr_g_I64_x2estr)

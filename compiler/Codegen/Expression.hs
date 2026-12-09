@@ -175,7 +175,7 @@ vectorBuilder = ScalarVector.Builder emit (fst <$> newBlock []) newBlock1 newBlo
 
 
 -- An element read (`$vec.get`, `$vec.at`, and their names for an Int or a
--- float element) or an in-place store (`Vec.set`, `Vec.put`) of a flat
+-- float element) or an in-place store (`Vector.set`, `Vector.put`) of a flat
 -- vector, lowered through the handle's view.
 data VectorAccess = ReadElement VectorRead.Element Callee Plan.TE Plan.TE | StoreElement VectorRead.Element Callee Plan.TE Plan.TE Plan.TE
 
@@ -269,8 +269,8 @@ lowerVector cx env access = case access of
       (v, TInt) -> pure (ScalarVector.Raw v)
       r -> ScalarVector.Tagged <$> asVal r
 
--- std/hashmap's trie node read or written by field number (runtime.c
--- g_nodeGet, g_nodeSet; only std/hashmap may name them). Inline it is the
+-- std/map's trie node read or written by field number (runtime.c
+-- g_nodeGet, g_nodeSet; only std/map may name them). Inline it is the
 -- runtime's one guard, the field number below 64, then the word at that
 -- field; a number outside goes to the C entry, which traps by name.
 nodeAccess :: Cx -> Env -> Name -> [Plan.TE] -> Maybe (Callee, Plan.TE, Plan.TE, Maybe Plan.TE)
@@ -473,7 +473,7 @@ foreignName h = not (any (`isPrefixOf` h) expanded) && h `notElem` inlined
     -- is a direct C entry
     expanded = ["$arc.", "$mem.", linkerSymbolPrefix, "$trmc.", entryTickName]
     -- the plain names lowered in place (arithOps, cmpOps, bitOps, shiftOps, the string primitives, deprecated int bounds)
-    inlined = ["+", "-", "*", "/", "<", ">", "<=", ">=", "==", "!=", "charAt", "strlen", "intMin", "intMax", "band", "bor", "bxor", "BITSHIFTL", "BITSHIFTR"]
+    inlined = ["+", "-", "*", "/", "<", ">", "<=", ">=", "==", "!=", "charAt", "strlen", "band", "bor", "bxor", "BITSHIFTL", "BITSHIFTR"]
 
 -- a head is a primitive only when nothing shadows it
 isPrim :: Cx -> Env -> Name -> Bool
@@ -1106,14 +1106,6 @@ applicationValue cx env headExpr arguments = case form env headExpr of
             Nothing -> do
               v <- emit TInt (OCharAt str index)
               pure (v, TInt)
-      -- Deprecated compatibility primitives: fixed at the old 64-bit small-Int
-      -- bounds on W64 (2^62 - 1 / -2^62) and W32 bounds on W32 so frozen pins
-      -- continue to compile; refused in newly committed modules (Commit.hs).
-      | isPrim cx env h, h `elem` ["intMin", "intMax"], [a] <- arguments, Just (Prim 1 _ _) <- M.lookup h (cxHal cx) -> do
-          _ <- value a
-          let (lo, hi) = intBounds (policyWidth (cxPolicy cx))
-          v <- emit TInt (OConstInt (if h == "intMin" then lo else hi))
-          pure (v, TInt)
       -- an inlined callee's entry safepoint (Inline.hs); its value is Unit
       | h == entryTickName, [_] <- arguments -> mapM_ emitDo (fuelTick (cxPolicy cx)) >> nullaryValue 0 0
       -- TRMC tail link store (Core.Typed.Trmc): overwrite field 1 of a uniquely owned Cons cell

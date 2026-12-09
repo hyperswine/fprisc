@@ -1,7 +1,7 @@
 R = use "std/result".
 J = use "std/json".
 O = use "std/option".
-M = use "std/map".
+M = use "std/sortedmap".
 
 check why yes = if yes then print "PASS {why}" else error "FAIL {why}".
 

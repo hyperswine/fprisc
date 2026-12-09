@@ -33,7 +33,7 @@ copyable,copyableWithFunctions,bounded :: ValueModel -> Type -> Bool
 copyable=property False False
 bounded=property True False
 -- A pure loop's copy-out state may also hold functions inside its data (a
--- std/map value carries its comparator), as a function-typed loop parameter
+-- std/sortedmap value carries its comparator), as a function-typed loop parameter
 -- already may: the runtime copies a closure with its captures, an owned
 -- Vector among them by its move-or-copy rule.  A receive turn keeps the
 -- first-order rule.
@@ -53,11 +53,11 @@ property finite functions (ValueModel linears declarations)=check S.empty
         (TC n,as)
           | n `elem` ["Int","Bool","Unit","I64","Word","F64","I32"]->null as
           | n=="String"->not finite && null as
-          | n=="Vector"->length as==1 -- the existing move/copy-by-handle rule
-          -- a MutMap is a vec_t too (runtime/vec.c, VR_MAP): its handle has
+          | n=="VectorLin"->length as==1 -- the existing move/copy-by-handle rule
+          -- a MapLin is a vec_t too (runtime/vec.c, VR_MAP): its handle has
           -- one holder (it is linear), and the copier moves or copies it by
           -- the Vector rule, its keys and values with it
-          | n=="MutMap"->length as==2 && all (check seen) as
+          | n=="MapLin"->length as==2 && all (check seen) as
           | n=="List"->not finite && length as==1 && all (check seen) as
           | n=="Result"->length as==2 && all (check seen) as
           | n `S.member` linears->False

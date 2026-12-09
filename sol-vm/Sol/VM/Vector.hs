@@ -2,11 +2,12 @@
 {-# OPTIONS_GHC -Wno-missing-export-lists #-}
 
 -- Sol.VM.Vector — JIT/GPU recursion schemes, vector builtins, matmul,
--- list sort, and MutMap/FixedMap dispatch for the Sol VM.
+-- list sort, and MapLin/FixedMap dispatch for the Sol VM.
 
 module Sol.VM.Vector where
 
-import Control.Monad (forM_, when)
+import Control.Monad (foldM, forM_, when)
+import qualified Data.Array as A
 import Data.IORef
 import Data.Int (Int64)
 import qualified Data.Map.Strict as M
@@ -25,7 +26,7 @@ import Sol.HandJIT
 import Sol.JitIR (fuelOverflow, fuelPoison, fuelTrap)
 import Sol.Lang (Name)
 import qualified Sol.Lang as Lang
-import qualified Sol.MutMap as MM
+import qualified Sol.MapLin as MM
 import Sol.Val
 import System.Environment (lookupEnv)
 import System.IO.Unsafe (unsafePerformIO)
@@ -42,11 +43,11 @@ data VecHooks = VecHooks
     vhFuelQuantum :: Int
   }
 
--- the FixedMap engine's reads, in-place writes and removals are MutMap's own
+-- the FixedMap engine's reads, in-place writes and removals are MapLin's own
 fixedShared :: Name -> Maybe Name
 fixedShared g = case g of
   _ | g `elem` ["fixedmapSlot", "fixedmapValueAt", "fixedmapSetAt", "fixedmapRemoveAt", "fixedmapRemove", "fixedmapSize", "fixedmapFold", "fixedmapToList", "fixedmapFree"] ->
-        Just ("mutmap" ++ drop (length ("fixedmap" :: String)) g)
+        Just ("mapLin" ++ drop (length ("fixedmap" :: String)) g)
   _ -> Nothing
 
 -- ---- typed marshalling for the JIT boundary --------------------------------
@@ -267,23 +268,45 @@ getEnvDebug = unsafePerformIO (fmap (== Just "1") (lookupEnv "SOL_JIT_DEBUG"))
 -- Vector is LINEAR (prelude declares `Vector 1`), so in-place mutation is
 -- sound: push/set mutate the store and hand the same reference back as the
 -- "new" vector; the old binding is statically dead. All arg orders put the
--- vector LAST for |> pipelines: `v |> Vec.push 3 |> Vec.map inc`.
+-- vector LAST for |> pipelines: `v |> Vector.push 3 |> Vector.map inc`.
 --
--- Vec.map / Vec.filter / Vec.fold are the DUAL schemes: over the JIT
+-- Vector.map / Vector.filter / Vector.fold are the DUAL schemes: over the JIT
 -- threshold with an arithmetic element function they compile against the
 -- SoA layout (element access becomes column loads — see JIT.compileVecScheme)
 -- and run on the lent column pointers with zero marshalling. Otherwise they
 -- RECONSTRUCT each element from the columns and apply the function in the
 -- interpreter — the documented slower path, same one explicit pattern
--- matching and `!`/Vec.get take.
+-- matching and `!`/Vector.get take.
 
 vecCallWith :: VecHooks -> Name -> [Value] -> IO Value
 vecCallWith vh name args = case (name, args) of
-  ("Vec.new", [_]) -> newVec
+  ("Vector.Lin.new", [_]) -> newVec
+  -- the persistent Vector: an immutable array; set/push copy, nothing threads
+  ("Vector.fromList", [xs]) -> do
+    let go (VData t 1 [x, rest]) acc | t == listT = go rest (x : acc)
+        go (VData t 0 []) acc | t == listT = pure (reverse acc)
+        go bad _ = vmPanic ("Vector.fromList: not a list: " ++ render bad)
+    ys <- go xs []
+    pure (pvec ys)
+  ("Vector.toList", [VPVec a]) -> pure (foldr (\x acc -> VData listT 1 [x, acc]) (VData listT 0 []) (A.elems a))
+  ("Vector.len", [VPVec a]) -> pure (VInt (fromIntegral (length a)))
+  ("Vector.get", [VInt i, VPVec a]) -> do
+    pvecIndex "Vector.get" i a
+    pure (a A.! fromIntegral i)
+  ("Vector.set", [VInt i, x, VPVec a]) -> do
+    pvecIndex "Vector.set" i a
+    pure (VPVec (a A.// [(fromIntegral i, x)]))
+  ("Vector.push", [x, VPVec a]) -> pure (pvec (A.elems a ++ [x]))
+  ("Vector.map", [f, VPVec a]) -> pvec <$> mapM (vhApply vh f) (A.elems a)
+  ("Vector.fold", [f, z, VPVec a]) -> foldM (\acc x -> vhApply vh f acc >>= \g -> vhApply vh g x) z (A.elems a)
+  ("Vector.filter", [f, VPVec a]) -> do
+    keep <- mapM (\x -> (\b -> (b, x)) <$> vhApply vh f x) (A.elems a)
+    pure (pvec [x | (VData 1 1 [], x) <- keep])
+  ("Vector.Lin.freeze", [VVec r]) -> pvec <$> toListVec r
   -- bulk construction at NATIVE speed: the push-per-element fill loop is
   -- interpreted bytecode and dominates ML-scale pipelines; range + a
   -- JIT/GPU map is the fast spelling of "generate n samples"
-  ("Vec.range", [VInt lo, VInt hi]) -> vecRange (fromIntegral lo) (fromIntegral hi)
+  ("Vector.Lin.range", [VInt lo, VInt hi]) -> vecRange (fromIntegral lo) (fromIntegral hi)
   ("Pixel.tint", [VInt tint, VInt weight, v@(VVec r)]) -> do
     when (tint < 0 || tint > 0xffffff || weight < 0 || weight > 255) $
       vmPanic "Pixel.tint: expected RGB24 tint and weight 0..255"
@@ -304,40 +327,40 @@ vecCallWith vh name args = case (name, args) of
           -1 -> vmPanic "Pixel.tint: Metal dispatch unavailable or failed"
           _ -> pure v
       _ -> vmPanic "Pixel.tint: expected unsigned 32-bit pixels"
-  ("Vec.push", [x, VVec r]) -> pushVec r x >> pure (VVec r)
-  ("Vec.len", [VVec r]) -> do n <- lenVec r; pure (VData 4 0 [VInt (fromIntegral n), VVec r])
-  ("Vec.get", [VInt i, VVec r]) -> do
+  ("Vector.Lin.push", [x, VVec r]) -> pushVec r x >> pure (VVec r)
+  ("Vector.Lin.len", [VVec r]) -> do n <- lenVec r; pure (VData 4 0 [VInt (fromIntegral n), VVec r])
+  ("Vector.Lin.get", [VInt i, VVec r]) -> do
     x <- getVec r (fromIntegral i) -- 0-based like list !
     pure (VData 4 0 [x, VVec r])
-  ("Vec.set", [VInt i, x, VVec r]) -> setVec r (fromIntegral i) x >> pure (VVec r)
+  ("Vector.Lin.set", [VInt i, x, VVec r]) -> setVec r (fromIntegral i) x >> pure (VVec r)
   -- n bytes from `from` as a string, and the vector back (std/binary's
-  -- Bytes.pack; native Vec.pack): each element's low 8 bits is one byte
-  ("Vec.pack", [VInt from, VInt n, VVec r]) -> do
+  -- Bytes.pack; native Vector.pack): each element's low 8 bits is one byte
+  ("Vector.Lin.pack", [VInt from, VInt n, VVec r]) -> do
     len <- lenVec r
     let lo = fromIntegral from; cnt = fromIntegral n
     when (lo < 0 || cnt < 0 || lo + cnt > len) $
-      vmPanic ("Vec.pack: range " ++ show lo ++ "+" ++ show cnt ++ " outside a vector of " ++ show len)
+      vmPanic ("Vector.Lin.pack: range " ++ show lo ++ "+" ++ show cnt ++ " outside a vector of " ++ show len)
     xs <- mapM (getVec r) [lo .. lo + cnt - 1]
     let byte (VInt k) = fromIntegral (k `mod` 256) :: Word8
-        byte bad = error ("Vec.pack: not an Int: " ++ render bad)
+        byte bad = error ("Vector.Lin.pack: not an Int: " ++ render bad)
     pure (VData 4 0 [VStr (decodeRoundTrip (map byte xs)), VVec r])
-  ("Vec.free", [VVec _]) -> pure vUnit -- ForeignPtr finalizers reclaim
+  ("Vector.Lin.free", [VVec _]) -> pure vUnit -- ForeignPtr finalizers reclaim
   -- the operator surface (VecOps in the prelude): elementwise + - *,
   -- the dot product, and scalar scaling -- both operands are consumed
-  ("Vec.zipAdd", [VVec a, VVec b]) -> vecZipWith (vhArith vh) OAdd a b
-  ("Vec.zipSub", [VVec a, VVec b]) -> vecZipWith (vhArith vh) OSub a b
-  ("Vec.zipMul", [VVec a, VVec b]) -> vecZipWith (vhArith vh) OMul a b
-  ("Vec.dot", [VVec a, VVec b]) -> vecDotWith (vhArith vh) a b
-  ("Vec.scale", [k, VVec v]) -> vecScaleWith (vhArith vh) k v
-  ("Vec.toList", [VVec r]) -> do
+  ("Vector.Lin.zipAdd", [VVec a, VVec b]) -> vecZipWith (vhArith vh) OAdd a b
+  ("Vector.Lin.zipSub", [VVec a, VVec b]) -> vecZipWith (vhArith vh) OSub a b
+  ("Vector.Lin.zipMul", [VVec a, VVec b]) -> vecZipWith (vhArith vh) OMul a b
+  ("Vector.Lin.dot", [VVec a, VVec b]) -> vecDotWith (vhArith vh) a b
+  ("Vector.Lin.scale", [k, VVec v]) -> vecScaleWith (vhArith vh) k v
+  ("Vector.Lin.toList", [VVec r]) -> do
     xs <- toListVec r
     pure (foldr (\x acc -> VData listT 1 [x, acc]) (VData listT 0 []) xs)
-  ("Vec.fromList", [xs]) -> do
+  ("Vector.Lin.fromList", [xs]) -> do
     v <- newVec
     let VVec r = v
         go (VData t 1 [x, rest]) | t == listT = pushVec r x >> go rest
         go (VData t 0 []) | t == listT = pure ()
-        go bad = vmPanic ("Vec.fromList: not a list: " ++ render bad)
+        go bad = vmPanic ("Vector.Lin.fromList: not a list: " ++ render bad)
     go xs
     pure v
   -- List.sortWith's engine (std/list.fpr; native: runtime.c sortListWith):
@@ -362,45 +385,50 @@ vecCallWith vh name args = case (name, args) of
         sortRuns runs = pairs runs >>= sortRuns
     sorted <- sortRuns (map (: []) (items xs))
     pure (foldr (\x acc -> VData listT 1 [x, acc]) (VData listT 0 []) sorted)
-  -- std/mutmap's engine (Sol.MutMap; native: runtime/vec.c)
-  ("mutmapStrings", [VInt n]) -> MM.newMutMap True n
-  ("mutmapInts", [VInt n]) -> MM.newMutMap False n
-  ("mutmapReserve", [VInt n, m@(VMutMap r)]) -> MM.mmReserve n r >> pure m
-  ("mutmapInsert", [k, v, m@(VMutMap r)]) -> MM.mmInsert k v r >> pure m
-  ("mutmapInsertWith", [f, k, v, m@(VMutMap r)]) ->
+  -- std/map's trie node by field number (native: runtime/prims.inc); nodeSet
+  -- answers a copy here, which is what an owned node's in-place store means
+  ("nodeGet", [VInt i, VData _ _ fs]) | i >= 0, fromIntegral i < length fs -> pure (fs !! fromIntegral i)
+  ("nodeWith", [_, VInt i, VData t c fs, v]) | i >= 0, fromIntegral i < length fs -> pure (VData t c (take (fromIntegral i) fs ++ v : drop (fromIntegral i + 1) fs))
+  ("nodeSet", [VInt i, VData t c fs, v]) | i >= 0, fromIntegral i < length fs -> pure (VData t c (take (fromIntegral i) fs ++ v : drop (fromIntegral i + 1) fs))
+  -- std/map's Map 1 engine (Sol.MapLin; native: runtime/vec.c)
+  ("mapLinStrings", [VInt n]) -> MM.newMapLin True n
+  ("mapLinInts", [VInt n]) -> MM.newMapLin False n
+  ("mapLinReserve", [VInt n, m@(VMapLin r)]) -> MM.mmReserve n r >> pure m
+  ("mapLinInsert", [k, v, m@(VMapLin r)]) -> MM.mmInsert k v r >> pure m
+  ("mapLinInsertWith", [f, k, v, m@(VMapLin r)]) ->
     MM.mmInsertWith (\old new -> vhApply vh f old >>= \g -> vhApply vh g new) k v r >> pure m
-  ("mutmapSlot", [k, m@(VMutMap r)]) -> do i <- MM.mmSlot k r; pure (VData 4 0 [VInt i, m])
-  ("mutmapValueAt", [VInt i, m@(VMutMap r)]) -> do v <- MM.mmValueAt i r; pure (VData 4 0 [v, m])
-  ("mutmapSetAt", [VInt i, v, m@(VMutMap r)]) -> MM.mmSetAt i v r >> pure m
-  ("mutmapRemoveAt", [VInt i, m@(VMutMap r)]) -> MM.mmRemoveAt i r >> pure m
-  ("mutmapRemove", [k, m@(VMutMap r)]) -> MM.mmRemove k r >> pure m
-  ("mutmapSize", [m@(VMutMap r)]) -> do n <- MM.mmSize r; pure (VData 4 0 [VInt n, m])
-  ("mutmapCapacity", [m@(VMutMap r)]) -> do n <- MM.mmCapacity r; pure (VData 4 0 [VInt n, m])
-  ("mutmapFold", [f, z, m@(VMutMap r)]) -> do
+  ("mapLinSlot", [k, m@(VMapLin r)]) -> do i <- MM.mmSlot k r; pure (VData 4 0 [VInt i, m])
+  ("mapLinValueAt", [VInt i, m@(VMapLin r)]) -> do v <- MM.mmValueAt i r; pure (VData 4 0 [v, m])
+  ("mapLinSetAt", [VInt i, v, m@(VMapLin r)]) -> MM.mmSetAt i v r >> pure m
+  ("mapLinRemoveAt", [VInt i, m@(VMapLin r)]) -> MM.mmRemoveAt i r >> pure m
+  ("mapLinRemove", [k, m@(VMapLin r)]) -> MM.mmRemove k r >> pure m
+  ("mapLinSize", [m@(VMapLin r)]) -> do n <- MM.mmSize r; pure (VData 4 0 [VInt n, m])
+  ("mapLinCapacity", [m@(VMapLin r)]) -> do n <- MM.mmCapacity r; pure (VData 4 0 [VInt n, m])
+  ("mapLinFold", [f, z, m@(VMapLin r)]) -> do
     es <- MM.mmEntries r
     let step acc (k, v) = vhApply vh f acc >>= \g -> vhApply vh g k >>= \h -> vhApply vh h v
         go acc [] = pure acc
         go acc (e : rest) = step acc e >>= \acc' -> go acc' rest
     out <- go z es
     pure (VData 4 0 [out, m])
-  ("mutmapToList", [m@(VMutMap r)]) -> do
+  ("mapLinToList", [m@(VMapLin r)]) -> do
     es <- MM.mmEntries r
     pure (VData 4 0 [foldr (\(k, v) acc -> VData listT 1 [VData 4 0 [k, v], acc]) (VData listT 0 []) es, m])
-  ("mutmapFree", [VMutMap _]) -> pure vUnit
-  -- std/fixedmap's engine: the same table with an entry limit (Sol.MutMap)
+  ("mapLinFree", [VMapLin _]) -> pure vUnit
+  -- std/fixedmap's engine: the same table with an entry limit (Sol.MapLin)
   ("fixedmapStrings", [VInt n]) -> MM.newFixedMap True n
   ("fixedmapInts", [VInt n]) -> MM.newFixedMap False n
-  ("fixedmapInsert", [k, v, m@(VMutMap r)]) -> do ok <- MM.fmInsert k v r; pure (VData 4 0 [VInt (if ok then 1 else 0), m])
-  ("fixedmapInsertWith", [f, k, v, m@(VMutMap r)]) -> do
+  ("fixedmapInsert", [k, v, m@(VMapLin r)]) -> do ok <- MM.fmInsert k v r; pure (VData 4 0 [VInt (if ok then 1 else 0), m])
+  ("fixedmapInsertWith", [f, k, v, m@(VMapLin r)]) -> do
     ok <- MM.fmInsertWith (\old new -> vhApply vh f old >>= \g -> vhApply vh g new) k v r
     pure (VData 4 0 [VInt (if ok then 1 else 0), m])
-  ("fixedmapCapacity", [m@(VMutMap r)]) -> do n <- MM.fmCapacity r; pure (VData 4 0 [VInt n, m])
-  ("fixedmapGrowable", [m@(VMutMap r)]) -> MM.fmGrowable r >> pure m
+  ("fixedmapCapacity", [m@(VMapLin r)]) -> do n <- MM.fmCapacity r; pure (VData 4 0 [VInt n, m])
+  ("fixedmapGrowable", [m@(VMapLin r)]) -> MM.fmGrowable r >> pure m
   (g, as) | Just g' <- fixedShared g -> vecCallWith vh g' as
-  ("Vec.map", [f, VVec r]) -> vecSchemeWith vh "vecmap" f Nothing r
-  ("Vec.filter", [f, VVec r]) -> vecSchemeWith vh "vecfilter" f Nothing r
-  ("Vec.fold", [f, z, VVec r]) -> vecSchemeWith vh "vecfold" f (Just z) r
-  ("Vec.mmul", [VInt r, VInt k, VInt c, VVec va, VVec vb]) ->
+  ("Vector.Lin.map", [f, VVec r]) -> vecSchemeWith vh "vecmap" f Nothing r
+  ("Vector.Lin.filter", [f, VVec r]) -> vecSchemeWith vh "vecfilter" f Nothing r
+  ("Vector.Lin.fold", [f, z, VVec r]) -> vecSchemeWith vh "vecfold" f (Just z) r
+  ("Vector.Lin.mmul", [VInt r, VInt k, VInt c, VVec va, VVec vb]) ->
     vecMatmulWith (vhArith vh) (fromIntegral r) (fromIntegral k) (fromIntegral c) va vb
   _ -> vmPanic (name ++ ": bad arguments (is the vector argument last?)")
 
@@ -419,7 +447,7 @@ vecMatmulWith arithFn ra ka cb sra srb = do
   sa <- readIORef sra
   sb <- readIORef srb
   when (vLen sa /= ra * ka || vLen sb /= ka * cb) $
-    vmPanic ("Vec.mmul: cells/dims mismatch (a: " ++ show (vLen sa) ++ " cells vs " ++ show ra ++ "x" ++ show ka
+    vmPanic ("Vector.Lin.mmul: cells/dims mismatch (a: " ++ show (vLen sa) ++ " cells vs " ++ show ra ++ "x" ++ show ka
              ++ ", b: " ++ show (vLen sb) ++ " cells vs " ++ show ka ++ "x" ++ show cb ++ ")")
   out <- case (vRep sa, vCols sa, vRep sb, vCols sb) of
     (RScalar KNum, [CD _ fpa], RScalar KNum, [CD _ fpb]) -> do
@@ -487,12 +515,12 @@ vecDotWith arithFn sra srb = do
   sa <- readIORef sra
   sb <- readIORef srb
   let n = vLen sa
-  when (vLen sb /= n) $ vmPanic ("Vec.dot: lengths differ (" ++ show n ++ " vs " ++ show (vLen sb) ++ ")")
+  when (vLen sb /= n) $ vmPanic ("Vector.Lin.dot: lengths differ (" ++ show n ++ " vs " ++ show (vLen sb) ++ ")")
   case (vRep sa, vCols sa, vRep sb, vCols sb) of
     (RScalar KNum, [CD _ fpa], RScalar KNum, [CD _ fpb]) ->
       withForeignPtr fpa $ \pa -> withForeignPtr fpb $ \pb -> do
         -- k descending from the exact-zero base: the same accumulation
-        -- order as Vec.mmul's inner loop, so a 1xN * Nx1 product agrees
+        -- order as Vector.mmul's inner loop, so a 1xN * Nx1 product agrees
         let go k acc
               | k < 0 = pure acc
               | otherwise = do
@@ -630,3 +658,12 @@ vecSchemeWith vh scheme f macc r = do
               pf <- vhApply vh f acc
               acc' <- vhApply vh pf x
               foldGo acc' (i + 1) lim
+
+-- the persistent Vector's cell
+pvec :: [Value] -> Value
+pvec xs = VPVec (A.listArray (0, length xs - 1) xs)
+
+pvecIndex :: String -> Integer -> A.Array Int Value -> IO ()
+pvecIndex who i a =
+  when (i < 0 || i >= fromIntegral (length a)) $
+    vmPanic (who ++ ": index out of range: " ++ show i ++ " (length " ++ show (length a) ++ ")")

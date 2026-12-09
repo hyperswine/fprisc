@@ -4,7 +4,7 @@ T = use "target-image-core".
 RV = use "linked-rv64".
 J = use "std/jsondoc".
 CLI = use "../sol/lib/cli".
-M = use "../std/map".
+M = use "../std/sortedmap".
 entry spec = case List.rev (Str.split 58 spec) of
     size :: rest ->
       name = Str.join ":" (List.rev rest);

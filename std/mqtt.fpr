@@ -6,7 +6,7 @@ B = use "binary".
 L = use "list".
 S = use "string".
 O = use "option".
-M = use "map".
+M = use "sortedmap".
 Ord = use "order".
 T = use "transport".
 OT = use "ownedtransport".
@@ -218,7 +218,7 @@ clean cfg = case cfg of Config _ value _ _ _ _ -> value.
 capacity cfg = case cfg of Config _ _ _ _ n _ -> n.
 keepMs cfg = case cfg of Config _ _ sec _ _ _ -> sec * 1000.
 nextIdentifier id pending = nextIdentifierGo 65535 id pending.
-nextIdentifierGo : (fuel : Int | measure fuel) -> Int -> M.Map Int _ -> Int .
+nextIdentifierGo : (fuel : Int | measure fuel) -> Int -> M.SortedMap Int _ -> Int .
 nextIdentifierGo fuel id pending | fuel <= 0 = id.
 nextIdentifierGo fuel id pending = if M.member id pending then nextIdentifierGo (fuel - 1) (if id == 65535 then 1 else id + 1) pending else id.
 down why state = ({state | phase = Offline, ping = O.None,

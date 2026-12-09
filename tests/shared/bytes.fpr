@@ -1,0 +1,43 @@
+# One source, run natively and as Sol (tests/sol-checks/std-shared.sol): the
+# Bytes and Utf8 operations give the same results and messages on both sides
+# (native core/prelude.fpr, Sol sol-vm/Sol/ScriptIO.hs `api`).
+must r = case r of Ok x -> x | Err e -> error e.
+bs xs = must (Bytes.fromList xs).
+enc s = Bytes.toList (must (Utf8.encode s)).
+res r = case r of Ok v -> "Ok {v}" | Err e -> "Err {e}".
+resB r = case r of Ok b -> "Ok {Bytes.toList b}" | Err e -> "Err {e}".
+dec xs = case Utf8.decode (bs xs) of Ok s -> "ok {enc s}" | Err e -> "err {e}".
+rep xs = enc (Utf8.decodeReplace (bs xs)).
+chunk f carry xs final = case f (bs carry) (bs xs) final of
+    Ok (t, rest) -> "Ok {enc t} carry {Bytes.toList rest}"
+  | Err e -> "Err {e}".
+utf8Cases = [[104, 105], [233], [195, 169], [226, 130], [226, 130, 65], [240, 159, 152, 128],
+  [240, 159, 152], [237, 160, 128], [237, 159, 191], [192, 175], [244, 144, 128, 128],
+  [244, 143, 191, 191], [128, 191, 65], [225, 128, 226], [224, 159, 128], [255], [104, 105, 233, 65], [104, 240, 159, 152, 128, 226, 130], []].
+widths = [0, 1, 255, 256, 65535, 65536, 4294967295, 0 - 1, 0 - 2, 0 - 256, 18446744073709551615].
+reads b = [Bytes.u8 0 b, Bytes.u16le 0 b, Bytes.u16be 0 b, Bytes.u32le 0 b, Bytes.u32be 0 b,
+  Bytes.u64le 0 b, Bytes.u64be 0 b, Bytes.u16le 7 b, Bytes.u8 (0 - 1) b, Bytes.u64be 1 b].
+writes v = [Bytes.toList (Bytes.putU8 v), Bytes.toList (Bytes.putU16le v), Bytes.toList (Bytes.putU16be v),
+  Bytes.toList (Bytes.putU32le v), Bytes.toList (Bytes.putU32be v), Bytes.toList (Bytes.putU64le v),
+  Bytes.toList (Bytes.putU64be v)].
+line s = print s.
+main =
+  b = bs [1, 2, 3, 4, 5, 6, 7, 8, 9];
+  _ = line "len {Bytes.len b} {Bytes.len (Bytes.empty Unit)}";
+  _ = line "fromList {resB (Bytes.fromList [0, 255])} {resB (Bytes.fromList [256])} {resB (Bytes.fromList [0 - 1])}";
+  _ = line "at {res (Bytes.at 0 b)} {res (Bytes.at 8 b)} {res (Bytes.at 9 b)} {res (Bytes.at (0 - 1) b)}";
+  _ = line "slice {resB (Bytes.slice 2 3 b)} {resB (Bytes.slice 9 0 b)} {resB (Bytes.slice 8 2 b)} {resB (Bytes.slice (0 - 1) 1 b)} {resB (Bytes.slice 0 (0 - 1) b)}";
+  _ = line "concat {Bytes.toList (Bytes.concat [bs [1], Bytes.empty Unit, bs [2, 3]])} {Bytes.toList (Bytes.concat [])}";
+  _ = line "contains {Bytes.contains (bs [3, 4]) b} {Bytes.contains (bs [4, 3]) b} {Bytes.contains (Bytes.empty Unit) b}";
+  _ = line "set {resB (Bytes.set 0 255 b)} {resB (Bytes.set 9 0 b)} {resB (Bytes.set 0 256 b)} {resB (Bytes.set 1 (0 - 1) b)}";
+  _ = line "patch {resB (Bytes.patch 7 (bs [0, 0]) b)} {resB (Bytes.patch 8 (bs [0, 0]) b)} {resB (Bytes.patch 9 (Bytes.empty Unit) b)}";
+  _ = line "crc32 {Bytes.crc32 (must (Utf8.encode "123456789"))} {Bytes.crc32 (Bytes.empty Unit)} {Bytes.crc32 b}";
+  _ = line "reads {reads b}";
+  _ = line "reads-high {reads (bs [255, 255, 255, 255, 255, 255, 255, 255])}";
+  _ = List.map (fn v -> line "writes {v} {writes v}") widths;
+  _ = List.map (fn xs -> line "utf8 {xs} {dec xs} | {rep xs}") utf8Cases;
+  _ = line "encode {enc "hé"} {enc (chr 233)} {enc ""}";
+  _ = line "chunk {chunk Utf8.decodeChunk [] [104, 226, 130] False} {chunk Utf8.decodeChunk [226, 130] [172] False}";
+  _ = line "chunk {chunk Utf8.decodeChunk [226] [65] False} {chunk Utf8.decodeChunk [226, 130] [] True} {chunk Utf8.decodeChunkReplace [226, 130] [] True}";
+  _ = line "chunk {chunk Utf8.decodeChunk [1, 2, 3, 4] [] False} {chunk Utf8.decodeChunk [] [224, 159] False} {chunk Utf8.decodeChunk [] [240, 144] False}";
+  line "bytes: done".

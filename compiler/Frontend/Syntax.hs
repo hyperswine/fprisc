@@ -92,7 +92,7 @@ data STop
   | TAlias Name Name -- T = MyMod.T.  (name alias: types, constructors, values)
   | TEval SExpr -- `> effect.`  top-level eval (the HostedBytecode/sol view; profile-gated in Main)
   | TSkip
-  | TRefine Name Name Ty SExpr -- `Pos = Type (n : Int | n > 0).`  a refined alias (Precond.Refine)
+  | TRefine Name Name Ty SExpr -- `Pos = Refine (n : Int | n > 0).`  a refined alias (Precond.Refine)
   | TCoeffect Name Ty -- `coeffect BuildConfig : Config.`
   | TEffect Name [(Name, Ty)] -- `effect Process { run : ProcessSpec -> ProcessOutcome, ... }.`
   | TOpClass Name [(Name, MutClass)] -- the mutation classes an effect's operations declare (`run : T | observe`)

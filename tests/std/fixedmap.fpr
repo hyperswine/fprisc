@@ -5,12 +5,12 @@
 # same limit applied by hand: 100,000 random operations on Int keys and on
 # String keys over universes larger than the limit, so the map is full for
 # most of the run.  Ownership misuse is refused at compile time
-# (tests/check_mutmap.py).
+# (tests/std/maplin.fpr).
 unsafe base.
 List = use "std/list".
 FixedMap = use "std/fixedmap".
-MutMap = use "std/mutmap".
-Map = use "std/map".
+HashMap = use "std/map".
+Map = use "std/sortedmap".
 Order = use "std/order".
 O = use "std/option".
 
@@ -26,7 +26,7 @@ okOf b = if b then O.Some Unit else O.None.
 # what alter f would add to an absent key
 addsNew f k ref = if Map.member k ref then False else O.isSome (f O.None).
 
-stepI : Int -> Int -> Int -> Int -> (Int, FixedMap Int Int, Map.Map Int Int) -> (Int, FixedMap Int Int, Map.Map Int Int) .
+stepI : Int -> Int -> Int -> Int -> (Int, FixedMap Int Int, Map.SortedMap Int Int) -> (Int, FixedMap Int Int, Map.SortedMap Int Int) .
 stepI lim op k v st = case st of (bad, fm, ref) ->
   if op == 0 then (case FixedMap.insert k v fm of (r, fm2) ->
       ok = fits lim k ref;
@@ -42,7 +42,7 @@ stepI lim op k v st = case st of (bad, fm, ref) ->
       (if r == okOf ok then bad else bad + 1, fm2, if ok then Map.insertWith (fn a b -> a + b) k v ref else ref))
   else (case FixedMap.get k fm of (got, fm2) -> (if got == Map.get k ref then bad else bad + 1, fm2, ref)).
 
-runI : (n : Int | measure n) -> Int -> Int -> Int -> (Int, FixedMap Int Int, Map.Map Int Int) -> (Int, FixedMap Int Int, Map.Map Int Int) .
+runI : (n : Int | measure n) -> Int -> Int -> Int -> (Int, FixedMap Int Int, Map.SortedMap Int Int) -> (Int, FixedMap Int Int, Map.SortedMap Int Int) .
 runI n lim universe s st = if n <= 0 then st else
   s1 = next s;
   s2 = next s1;
@@ -54,7 +54,7 @@ runI n lim universe s st = if n <= 0 then st else
 
 skey k = "key-{k}".
 
-stepS : Int -> Int -> String -> Int -> (Int, FixedMap String Int, Map.Map String Int) -> (Int, FixedMap String Int, Map.Map String Int) .
+stepS : Int -> Int -> String -> Int -> (Int, FixedMap String Int, Map.SortedMap String Int) -> (Int, FixedMap String Int, Map.SortedMap String Int) .
 stepS lim op k v st = case st of (bad, fm, ref) ->
   if op == 0 then (case FixedMap.insert k v fm of (r, fm2) ->
       ok = fits lim k ref;
@@ -70,7 +70,7 @@ stepS lim op k v st = case st of (bad, fm, ref) ->
       (if r == okOf ok then bad else bad + 1, fm2, if ok then Map.insertWith (fn a b -> a + b) k v ref else ref))
   else (case FixedMap.member k fm of (got, fm2) -> (if got == Map.member k ref then bad else bad + 1, fm2, ref)).
 
-runS : (n : Int | measure n) -> Int -> Int -> Int -> (Int, FixedMap String Int, Map.Map String Int) -> (Int, FixedMap String Int, Map.Map String Int) .
+runS : (n : Int | measure n) -> Int -> Int -> Int -> (Int, FixedMap String Int, Map.SortedMap String Int) -> (Int, FixedMap String Int, Map.SortedMap String Int) .
 runS n lim universe s st = if n <= 0 then st else
   s1 = next s;
   s2 = next s1;
@@ -97,14 +97,14 @@ fillCount n i acc m = if n <= 0 then (acc, m) else
   (r, m1) = FixedMap.insert i (i * i) m;
   fillCount (n - 1) (i + 1) (if r == O.Some Unit then acc + 1 else acc) m1.
 
-# the slot count of a map, through its fold being over slots: toMutMap's
+# the slot count of a map, through its fold being over slots: toMapLin's
 # capacity is the slots' 3/4
 slotsAfter : Int -> Int .
 slotsAfter n =
   m = FixedMap.ints n;
-  mm = FixedMap.toMutMap m;
-  (c, mm2) = MutMap.capacity mm;
-  _ = MutMap.free mm2;
+  mm = FixedMap.toMapLin m;
+  (c, mm2) = HashMap.Lin.capacity mm;
+  _ = HashMap.Lin.free mm2;
   c.
 
 main =
@@ -139,7 +139,7 @@ main =
   # capacity never changes, sized once
   (c, m) = FixedMap.capacity m;
   _ = FixedMap.free m;
-  _ = print "capacity {c}; after toMutMap, MutMap.capacity (3/4 of the slots) for n = 1, 6, 7, 12, 13, 1000: {[slotsAfter 1, slotsAfter 6, slotsAfter 7, slotsAfter 12, slotsAfter 13, slotsAfter 1000]}";
+  _ = print "capacity {c}; after toMapLin, HashMap.Lin.capacity (3/4 of the slots) for n = 1, 6, 7, 12, 13, 1000: {[slotsAfter 1, slotsAfter 6, slotsAfter 7, slotsAfter 12, slotsAfter 13, slotsAfter 1000]}";
   # zero and negative limits: every new key refused
   z = FixedMap.strings 0;
   (rz, z) = FixedMap.insert "a" 1 z;
@@ -151,14 +151,14 @@ main =
   (cn, ng) = FixedMap.capacity ng;
   _ = FixedMap.free ng;
   _ = print "limit 0: insert {rz}, capacity {cz}, get {gz}; limit -3: insert {rn}, capacity {cn}";
-  # a full fixed map handed to MutMap grows on from there
+  # a full fixed map handed to HashMap.Map 1 grows on from there
   g = FixedMap.ints 3;
   (_, g) = fillCount 3 10 0 g;
-  mm = FixedMap.toMutMap g;
-  mm = MutMap.insert 99 1 mm;
-  (gn, mm) = MutMap.size mm;
-  _ = MutMap.free mm;
-  _ = print "toMutMap: a full 3 then one more: size {gn}";
+  mm = FixedMap.toMapLin g;
+  mm = HashMap.Lin.insert 99 1 mm;
+  (gn, mm) = HashMap.Lin.size mm;
+  _ = HashMap.Lin.free mm;
+  _ = print "toMapLin: a full 3 then one more: size {gn}";
   # string keys, update in a full map
   s = FixedMap.strings 2;
   (s1, s) = FixedMap.insert "cat" 1 s;

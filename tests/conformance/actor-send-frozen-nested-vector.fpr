@@ -1,0 +1,9 @@
+# clause: ARC amendment (25 Nov 2026) A2. A Vector inside the message is refused
+# just as a Vector message is: sendFrozen shares the whole value, children
+# included.
+sink self = (from, v) = receive self; Unit.
+main =
+  a = spawn sink;
+  v = Vector.Lin.fromList [1, 2, 3];
+  _ = sendFrozen a (myself 0, (7, [Unit], (1, v)));
+  Unit.

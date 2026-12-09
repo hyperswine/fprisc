@@ -678,11 +678,11 @@ select cfg summary = do
             both <- fresh; ri R.AndImmediate both a 1; bit <- fresh; ri R.AndImmediate bit b 1
             rr R.And both both bit; bad <- fresh; ri R.XorImmediate bad both 1; branch bad slow) $ do
               t <- fresh; rr (R.Compare (if n=="$arc.eq" then Eq else Ne)) t a b; bool t)
-          (n,[a,b]) | n `elem` ["$arc.I64shl","$arc.I64shr","$arc.I64setBit","$arc.I64clearBit","$arc.I64testBit"] -> yes (do
+          (n,[a,b]) | n `elem` ["$arc.I64shl","$arc.I64shrU","$arc.I64setBit","$arc.I64clearBit","$arc.I64testBit"] -> yes (do
             count <- fresh; ri R.ShiftRightArithmeticImmediate count b 1
             guarded (\slow -> do limit <- fresh; li limit 64; valid <- fresh; rr R.LessUnsigned valid count limit; bad <- fresh; ri R.XorImmediate bad valid 1; branch bad slow) $ case n of
               "$arc.I64shl" -> rr R.ShiftLeft d a count
-              "$arc.I64shr" -> rr R.ShiftRight d a count
+              "$arc.I64shrU" -> rr R.ShiftRight d a count
               "$arc.I64testBit" -> do t <- fresh; rr R.ShiftRight t a count; ri R.AndImmediate t t 1; bool t
               _ -> do one <- fresh; li one 1; mask <- fresh; rr R.ShiftLeft mask one count
                       if n == "$arc.I64clearBit" then ri R.XorImmediate mask mask (-1) >> rr R.And d a mask else rr R.Or d a mask)
@@ -692,7 +692,7 @@ select cfg summary = do
             v <- if small then do t <- fresh; ri R.ShiftRightArithmeticImmediate t b 1; pure t else pure b
             storeAt op a v 0; li d 2)
           -- the low 32 bits of an Int: a bignum takes the adapter
-          ("$arc.I32trunc",[a]) -> yes (guarded (\slow -> do
+          ("$arc.I32truncN",[a]) -> yes (guarded (\slow -> do
             bit <- fresh; ri R.AndImmediate bit a 1; big <- fresh; ri R.XorImmediate big bit 1; branch big slow) (wrap32 a))
           ("$arc.memfence",[_]) -> yes (emit (plain (O.RV R.Fence) [] []) >> li d 2)
           _ -> pure False

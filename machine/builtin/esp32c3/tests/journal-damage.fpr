@@ -41,5 +41,4 @@ main = fs = File.mount Unit;
     b = (if a == 0 then qualify "FQCRC1.BIN" p 72 True False else a);
     c = (if b == 0 then qualify "FQMID1.BIN" p 72 True True else b);
     _ = Mem.free p;
-    _ = Rc.release p;
     c.

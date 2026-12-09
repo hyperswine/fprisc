@@ -58,11 +58,11 @@ main =
   _ = expect "eq ne" "{p100 == pow 2 100} {p100 != p100 + 1} {p100 == 0} {big1 == mx}" "True True False False";
   _ = expect "str neg in ctor" "{Some bigNeg1}" "Some (-4611686018427387905)";
   _ = expect "I32.ofInt big" "{I32.ofInt big1} {I32.ofIntU big1}" "None None";
-  _ = expect "I32.trunc big" (I32.str (I32.trunc (p100 + 5))) "5";
+  _ = expect "I32.truncN big" (I32.str (I32.truncN (p100 + 5))) "5";
   _ = expect "I64.ofInt big" "{I64.ofInt big1} {I64.ofInt (p100)}" "Some 4611686018427387904 None";
   _ = expect "I64.ofIntU big" "{I64.ofIntU (pow 2 64 - 1)} {I64.ofIntU (pow 2 64)}" "Some (-1) None";
-  _ = expect "I64.trunc big" (I64.str (I64.trunc (p100 + 9))) "9";
-  _ = expect "I64.toInt min" "{I64.toInt (I64.shl (I64.trunc 1) 63)}" "-9223372036854775808";
+  _ = expect "I64.truncN big" (I64.str (I64.truncN (p100 + 9))) "9";
+  _ = expect "I64.toInt min" "{I64.toInt (I64.shl (I64.truncN 1) 63)}" "-9223372036854775808";
   _ = expect "F64.ofInt big" (F64.str (F64.ofInt (pow 2 70) / F64.ofInt (pow 2 69))) "2";
   _ = expect "actor send big" (roundTrip p100) "True [1267650600228229401496703205376, -1267650600228229401496703205376]";
   _ = expect "floored small" "{(0 - 7) / 2} {(0 - 7) % 2} {7 / (0 - 2)}" "-4 1 -4";

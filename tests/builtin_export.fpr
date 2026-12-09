@@ -3,7 +3,7 @@
 # from C (tests/builtin_export_probe.c wraps main and calls each entry).
 Cell = Type (Cell a b).
 mix : I64 -> Int -> Bool -> I64 .
-mix x n b = I64.xor (x + I64.trunc n) (case b of True -> I64.trunc 1 | False -> I64.trunc 0).
+mix x n b = I64.xor (x + I64.truncN n) (case b of True -> I64.truncN 1 | False -> I64.truncN 0).
 # twelve parameters: eight arrive in C's registers, four on C's stack, and the
 # entry moves those into the hart's spill cells (docs/2026-09-19-BOUNDS.md).  A Bool among
 # the stacked ones proves the conversion runs there too.

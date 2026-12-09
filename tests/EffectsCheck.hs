@@ -28,11 +28,14 @@ parseTops src = case parse (programWith ["effects"]) "<test>" src of
   Right ts -> pure ts
 
 -- An .fpr file gets the profile line on its first line, before the text, so
--- the line numbers a test expects do not move. Sol has effects by default.
+-- the line numbers a test expects do not move. A .sol file opts in the same
+-- way, with the features Sol had by default before the 8 Dec goal amendment
+-- §1.2 (`effects` and `capabilities`).
 writeSource :: FilePath -> String -> IO ()
 writeSource path src
   | declares = writeFile path src
   | takeExtension path == ".fpr" = writeFile path ("profile base, effects. " ++ src)
+  | takeExtension path == ".sol" = writeFile path ("profile sol, effects, capabilities. " ++ src)
   | otherwise = writeFile path src
   where
     declares = any (`isPrefixOf` src) ["profile ", "unsafe "]
@@ -1612,23 +1615,38 @@ runChecks tmpDir = do
   let badOut = outB2 ++ errB2
   expect ("a plain file may not use names that need named effects: " ++ badOut)
     (ecB2 /= ExitSuccess && all (`isInfixOf` badOut) ["'note@", "'onLog@", "'biased@", "this file needs the effects feature"])
-  -- Sol has the feature without a line: a script, `profile sol.`, `sol -e`
+  -- Sol opts in like every other profile (v1 goal amendment 8 Dec 2026 §1.2,
+  -- reversing the 4 December "Sol has effects by default"): a script,
+  -- `profile sol.` and `sol -e` have no named effects without the line
   let solSrc = "coeffect Bias : Int.\nf n = n + get Bias.\n> print (with 3 as Bias in { f 1 }).\n"
-  expect "a .sol source parses effect syntax with no line" (either (const False) (const True) (parse (programWith []) "script.sol" solSrc))
-  expect "`profile sol.` has effects" (parses [] ("profile sol.\n" ++ solSrc))
+  expect "a .sol source without the line refuses effect syntax" (either ((needsFeature `isInfixOf`) . errorBundlePretty) (const False) (parse (programWith []) "script.sol" solSrc))
+  expect "`profile sol.` has no effects" (refusedWith [] ("profile sol.\n" ++ solSrc) needsFeature)
+  expect "`profile sol, effects.` has effects" (parses [] ("profile sol, effects.\n" ++ solSrc))
+  expect "a .sol source with `profile sol, effects.` parses effect syntax" (either (const False) (const True) (parse (programWith []) "script.sol" ("profile sol, effects.\n" ++ solSrc)))
   expect "a .sol source that declares `profile base.` does not" (either ((needsFeature `isInfixOf`) . errorBundlePretty) (const False) (parse (programWith []) "script.sol" ("profile base.\n" ++ solSrc)))
   writeFile (gateDir </> "lib.sol") (unlines
-    [ "effect Log { info : String -> Unit }.",
+    [ "profile sol, effects.",
+      "effect Log { info : String -> Unit }.",
       "double n = n * 2.",
       "note : String -> Unit | effect Log .",
       "note s = perform Log.info s.",
       "quiet n = handle Log.info s -> print \"log: {s}\" in { _ = note \"x\"; n }." ])
-  writeFile (gateDir </> "ok.sol") "L = use \"lib\".\nhelper s = L.note s.\n> print \"{L.double 2} {L.quiet 1}\".\n> handle L.Log.info s -> print \"got {s}\" in { helper \"a\" }.\n"
+  writeFile (gateDir </> "ok.sol") "profile sol, effects.\nL = use \"lib\".\nhelper s = L.note s.\n> print \"{L.double 2} {L.quiet 1}\".\n> handle L.Log.info s -> print \"got {s}\" in { helper \"a\" }.\n"
   (ecS1, outS1, errS1) <- readProcessWithExitCode "./fpr" ["sol", gateDir </> "ok.sol"] ""
-  expect ("Sol scripts and modules use effects with no line: " ++ outS1 ++ errS1)
+  expect ("Sol scripts and modules with the line use effects: " ++ outS1 ++ errS1)
     (ecS1 == ExitSuccess && all (`isInfixOf` outS1) ["4 1", "got a"])
-  (ecS2, outS2, errS2) <- readProcessWithExitCode "./fpr" ["sol", "-e", "coeffect Bias : Int. f n = n + get Bias. > print (with 3 as Bias in { f 1 })."] ""
-  expect ("sol -e has effects: " ++ outS2 ++ errS2) (ecS2 == ExitSuccess && "4" `isInfixOf` outS2)
+  writeFile (gateDir </> "plainuse.sol") "L = use \"lib\".\n> print \"{L.double 2} {L.quiet 1}\".\n"
+  (ecS4, outS4, errS4) <- readProcessWithExitCode "./fpr" ["sol", gateDir </> "plainuse.sol"] ""
+  expect ("a Sol script without the line may use an effects module's other names: " ++ outS4 ++ errS4)
+    (ecS4 == ExitSuccess && "4 1" `isInfixOf` outS4)
+  writeFile (gateDir </> "plainbad.sol") "L = use \"lib\".\nhelper s = L.note s.\n> helper \"a\".\n"
+  (ecS5, outS5, errS5) <- readProcessWithExitCode "./fpr" ["sol", gateDir </> "plainbad.sol"] ""
+  expect ("a Sol script without the line may not use a name that needs a named effect: " ++ outS5 ++ errS5)
+    (ecS5 /= ExitSuccess && all (`isInfixOf` (outS5 ++ errS5)) ["this file needs the effects feature", "profile sol, effects."])
+  (ecS2, outS2, errS2) <- readProcessWithExitCode "./fpr" ["sol", "-e", "profile sol, effects. coeffect Bias : Int. f n = n + get Bias. > print (with 3 as Bias in { f 1 })."] ""
+  expect ("sol -e with the line has effects: " ++ outS2 ++ errS2) (ecS2 == ExitSuccess && "4" `isInfixOf` outS2)
+  (ecS6, outS6, errS6) <- readProcessWithExitCode "./fpr" ["sol", "-e", "print (with 3 as Bias in { 1 })."] ""
+  expect ("sol -e without the line has no effects: " ++ outS6 ++ errS6) (ecS6 /= ExitSuccess && needsFeature `isInfixOf` (outS6 ++ errS6))
   -- an .fpr module a Sol script uses still opts in
   writeFile (gateDir </> "plainmod.fpr") "effect Log { info : String -> Unit }.\nnote s = perform Log.info s.\n"
   writeFile (gateDir </> "usesplain.sol") "M = use \"plainmod.fpr\".\n> print 1.\n"
@@ -1648,7 +1666,8 @@ runChecks tmpDir = do
       sol args = readProcessWithExitCode "./fpr" ("sol" : args) ""
       echoSpec = "(ProcessSpec [\"echo\", s] \"\" [] \"\" 5000)"
   createDirectoryIfMissing True capDir
-  -- the feature: Sol has it; `-capabilities` takes it away; it needs effects
+  -- the feature: a Sol script opts in (`profile sol, effects, capabilities.`);
+  -- `-capabilities` takes it away; it needs effects
   expect "`profile sol, -capabilities.` parses" (parses [] "profile sol, -capabilities.\n> print 1.\n")
   expect "`profile base, effects, capabilities.` parses" (parses [] "profile base, effects, capabilities.\nmain = print 1.\n")
   expect "an unknown feature after `-` is refused" (refusedWith [] "profile sol, -capabilitiez.\n> print 1.\n" "unknown feature `capabilitiez`")
@@ -1667,7 +1686,7 @@ runChecks tmpDir = do
         , "     Err why -> print \"no: {why}\""
         , "   | Ok c -> case Proc.runWith c (ProcessSpec [\"ls\"] \"\" [] \"\" 5000) of Ok _ -> print \"ran ls\" | Err e -> print \"refused: {e}\"."
         ]
-  writeFile (capDir </> "run.sol") capScript
+  writeSource (capDir </> "run.sol") capScript
   (ecC1, outC1, errC1) <- sol [capDir </> "run.sol"]
   expect ("with nothing granted a derivation fails and names the flag: " ++ outC1 ++ errC1)
     (ecC1 == ExitSuccess && "--allow proc=echo" `isInfixOf` outC1 && not ("ran hi" `isInfixOf` outC1))
@@ -1680,7 +1699,7 @@ runChecks tmpDir = do
   -- a read-only capability does not write
   writeFile (capDir </> "src.txt") "data\n"
   createDirectoryIfMissing True (capDir </> "out" </> "inner")
-  writeFile (capDir </> "fs.sol") (unlines
+  writeSource (capDir </> "fs.sol") (unlines
     [ "show r = case r of Ok n -> \"ok\" | Err _ -> \"refused\"."
     , ">! case Cap.fs (Cap.root Unit) \"" ++ capDir </> "out" ++ "\" of"
     , "     Err why -> print \"no: {why}\""
@@ -1697,7 +1716,7 @@ runChecks tmpDir = do
   expect ("a file capability writes only under its prefix: " ++ outC4 ++ errC4)
     (ecC4 == ExitSuccess && all (`isInfixOf` outC4) ["inside ok", "outside refused", "dotdot refused", "readonly refused", "under kept", "under narrowed", "parent not granted"])
   -- net: a capability for one host, narrowed to one port, checked against the URL
-  writeFile (capDir </> "net.sol") (unlines
+  writeSource (capDir </> "net.sol") (unlines
     [ "req url = HttpRequest \"GET\" url [] (Bytes.empty Unit)."
     , "opts = HttpOptions 200 1024 1024 NoRedirect \"\" []."
     , "why r = case r of Ok _ -> \"sent\" | Err (HttpError _ _ m) -> m."
@@ -1712,7 +1731,7 @@ runChecks tmpDir = do
   expect ("a network capability reaches only its host and port: " ++ outC5 ++ errC5)
     (ecC5 == ExitSuccess && all (`isInfixOf` outC5) ["other: this capability is for 127.0.0.1, not example.invalid", "port: this capability is for port 9 of 127.0.0.1, not 10", "not granted"])
   -- --sandbox: a primitive that has a token-taking form acts only through it
-  writeFile (capDir </> "free.sol") ">! print (case Proc.runNow (ProcessSpec [\"echo\", \"x\"] \"\" [] \"\" 5000) of Ok _ -> \"ran\" | Err e -> e).\n"
+  writeSource (capDir </> "free.sol") ">! print (case Proc.runNow (ProcessSpec [\"echo\", \"x\"] \"\" [] \"\" 5000) of Ok _ -> \"ran\" | Err e -> e).\n"
   (ecC6, outC6, _) <- sol [capDir </> "free.sol"]
   expect "a token-free primitive still runs (migration phase C0)" (ecC6 == ExitSuccess && "ran" `isInfixOf` outC6)
   (ecC7, outC7, errC7) <- sol ["--sandbox", capDir </> "free.sol"]
@@ -1726,7 +1745,7 @@ runChecks tmpDir = do
   writeFile (grantProj </> "fpr.toml") (unlines
     [ "manifest = 1", "", "[project]", "name = \"granted\"", "version = \"0.1.0\"", "kind = \"sol\"", "entry = \"tools/run.sol\"", ""
     , "[toolchain]", "fpr = \"0.12.0\"", "", "[grants]", "\"tools/run.sol\" = [\"proc=echo\"]  # what this script may reach" ])
-  writeFile (grantProj </> "tools" </> "run.sol") capScript
+  writeSource (grantProj </> "tools" </> "run.sol") capScript
   (ecC9, outC9, errC9) <- sol [grantProj </> "tools" </> "run.sol"]
   expect ("[grants] in fpr.toml grants the script: " ++ outC9 ++ errC9) (ecC9 == ExitSuccess && "ran hi" `isInfixOf` outC9)
   (ecC10, outC10, _) <- sol ["--sandbox", grantProj </> "tools" </> "run.sol"]
@@ -1740,7 +1759,7 @@ runChecks tmpDir = do
   expect ("a malformed grant in fpr.toml is refused: " ++ outC12 ++ errC12) (ecC12 /= ExitSuccess && "KIND=VALUE" `isInfixOf` (outC12 ++ errC12))
   -- the checker's rules
   let capErrs src = do
-        writeFile (capDir </> "rule.sol") src
+        writeSource (capDir </> "rule.sol") src
         (code, out, err) <- sol ["--check", capDir </> "rule.sol"]
         pure (code, out ++ err)
       capDecl = "Echo = Coeffect Cap.Proc.\nsay : String -> Result ProcessResult String | coeffect Echo .\nsay s = Proc.runWith (get Echo) " ++ echoSpec ++ ".\n"
@@ -1774,7 +1793,7 @@ runChecks tmpDir = do
   expect ("the capabilities example checks: " ++ outQ4 ++ errQ4) (ecQ4 == ExitSuccess)
   -- a token form is as immediate as the operation it guards: refused in a
   -- `>` statement before anything runs, not by a panic when reached
-  writeFile (capDir </> "txn.sol") ("> print \"first\".\n> case Cap.proc (Cap.root Unit) \"echo\" of Err why -> print why | Ok c -> print (case Proc.runWith c (ProcessSpec [\"echo\", \"x\"] \"\" [] \"\" 5000) of Ok _ -> \"ran\" | Err e -> e).\n")
+  writeSource (capDir </> "txn.sol") ("> print \"first\".\n> case Cap.proc (Cap.root Unit) \"echo\" of Err why -> print why | Ok c -> print (case Proc.runWith c (ProcessSpec [\"echo\", \"x\"] \"\" [] \"\" 5000) of Ok _ -> \"ran\" | Err e -> e).\n")
   (ecQ5, outQ5, errQ5) <- sol ["--allow", "proc=echo", capDir </> "txn.sol"]
   expect ("a token form is refused in a `>` statement: " ++ outQ5 ++ errQ5)
     (ecQ5 /= ExitSuccess && "reaches immediate operation(s) Proc.runWith" `isInfixOf` (outQ5 ++ errQ5) && not ("first" `isInfixOf` outQ5))
@@ -1785,7 +1804,7 @@ runChecks tmpDir = do
   -- the declaration says, and a `>` statement may observe.
   let mutDir = tmpDir </> "mut"
       mutCheck src = do
-        writeFile (mutDir </> "rule.sol") src
+        writeSource (mutDir </> "rule.sol") src
         (code, out, err) <- sol ["--check", mutDir </> "rule.sol"]
         pure (code, out ++ err)
       mutRefused label src needle = do
@@ -1854,18 +1873,18 @@ runChecks tmpDir = do
   expect ("an irreversible operation, declared or by default, takes any handler: " ++ outM3) (ecM3 == ExitSuccess)
   -- the statement rule: an observation is allowed in `>`, a change is not
   writeFile (mutDir </> "m.txt") "seen\n"
-  writeFile (mutDir </> "observe.sol") ("> print (readNow \"" ++ (mutDir </> "m.txt") ++ "\").\n")
+  writeSource (mutDir </> "observe.sol") ("> print (readNow \"" ++ (mutDir </> "m.txt") ++ "\").\n")
   (ecM4, outM4, errM4) <- sol [mutDir </> "observe.sol"]
   expect ("a `>` statement may observe: " ++ outM4 ++ errM4) (ecM4 == ExitSuccess && "seen" `isInfixOf` outM4 && not ("NOT atomic" `isInfixOf` errM4))
-  writeFile (mutDir </> "change.sol") ("> writeNow \"" ++ (mutDir </> "w.txt") ++ "\" \"x\".\n")
+  writeSource (mutDir </> "change.sol") ("> writeNow \"" ++ (mutDir </> "w.txt") ++ "\" \"x\".\n")
   (ecM5, outM5, errM5) <- sol [mutDir </> "change.sol"]
   expect ("a `>` statement may not change the world now: " ++ outM5 ++ errM5) (ecM5 /= ExitSuccess && "reaches immediate operation(s) writeNow" `isInfixOf` (outM5 ++ errM5))
-  writeFile (mutDir </> "env.sol") "> Env.set \"FPR_MUT\" \"1\".\n"
+  writeSource (mutDir </> "env.sol") "> Env.set \"FPR_MUT\" \"1\".\n"
   (ecM6, outM6, errM6) <- sol [mutDir </> "env.sol"]
   -- (stage 1 refused this; since stage 3 the runtime keeps its inverse)
   expect ("a compensable primitive is allowed in `>`: " ++ outM6 ++ errM6) (ecM6 == ExitSuccess)
   -- the reports say what each statement reaches, after its handlers
-  writeFile (mutDir </> "report.sol") (gitEffect ++ unlines
+  writeSource (mutDir </> "report.sol") (gitEffect ++ unlines
     [ "work : Unit -> String | effect Git ."
     , "work u = (_ = perform Git.note \"x\"; perform Git.status Unit)."
     , "> print (handle " ++ armsWith [("status", "Git.status u -> readNow \"m.txt\""), ("note", "Git.note s -> writePath \"n.txt\" s")] ++ " in { work Unit })."
@@ -1894,7 +1913,7 @@ runChecks tmpDir = do
   -- the library's effects declare their classes: a file write through
   -- Ops.FileWrite is transactional, so a handler may not make it immediate
   cwdM <- getCurrentDirectory
-  writeFile (mutDir </> "ops.sol") (unlines
+  writeSource (mutDir </> "ops.sol") (unlines
     [ "Ops = use \"" ++ (cwdM </> "sol" </> "lib" </> "ops") ++ "\"."
     , ">! print (handle Ops.FileWrite.writeText p s -> (_ = writeNow p s; Ok Unit) | Ops.FileWrite.remove p -> Ok Unit in { 1 })."
     ])
@@ -1908,7 +1927,7 @@ runChecks tmpDir = do
   -- stays a transaction; a later statement reads the value.
   let defDir = tmpDir </> "defer"
       defRun name src args = do
-        writeFile (defDir </> name) src
+        writeSource (defDir </> name) src
         (code, out, err) <- sol (args ++ [defDir </> name])
         pure (code, out, err)
       pushEffect = "Git = Effect { push : String -> Result Unit String | irreversible, pushLater : String -> Deferred (Result Unit String) | deferred }.\n"
@@ -1933,7 +1952,7 @@ runChecks tmpDir = do
   writeFile mark ""
   envD <- getEnvironment
   -- (only the first statement: the second prints, which guarded retry does not repeat)
-  writeFile (defDir </> "retry.sol") (unlines (takeWhile (not . isPrefixOf "> print") (lines publishScript)))
+  writeSource (defDir </> "retry.sol") (unlines (takeWhile (not . isPrefixOf "> print") (lines publishScript)))
   (ecD2, outD2, errD2) <- readCreateProcessWithExitCode ((proc "./fpr" ["sol", defDir </> "retry.sol"]) {env = Just (("SOL_FORCE_RETRY", "1") : envD)}) ""
   markD2 <- readFile mark
   expect ("a re-run statement runs its deferred work once: " ++ outD2 ++ errD2 ++ markD2)
@@ -2000,7 +2019,7 @@ runChecks tmpDir = do
         ++ " _ = ok (Proc.runUndoable " ++ spec ["touch", uFile "t.txt"] ++ " " ++ spec ["rm", uFile "t.txt"] ++ ");"
         ++ " _ = writePath " ++ show (uFile "log.txt") ++ " \"x\"; " ++ end ++ ").\n"
       undoRun name src args extraEnv = do
-        writeFile (uFile name) src
+        writeSource (uFile name) src
         envU <- getEnvironment
         readCreateProcessWithExitCode ((proc "./fpr" ("sol" : args ++ [uFile name])) {env = Just (extraEnv ++ envU)}) ""
       present = mapM (doesFileExist . uFile) ["a.txt", "b.txt", "c.txt", "t.txt", "log.txt"]

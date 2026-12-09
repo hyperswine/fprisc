@@ -1,0 +1,293 @@
+# std/sortedmap.fpr -- SortedMap: keys to values, ordered (docs/2026-09-19-PRELIM_BASE_LIBRARY_DESIGN.md).
+#
+#   SortedMap = use "std/sortedmap".
+#   counts = words |> List.fold (fn m w -> SortedMap.update w bump m) SortedMap.strings
+#   SortedMap.entries counts                  # ascending by key, always
+#
+# The contracts the design asked to settle early:
+#   * keys are compared by a function you give once, when the map is made
+#     (`SortedMap.empty Order.string`; `SortedMap.strings` and `SortedMap.ints` are those two).
+#     No type classes, no hashing, nothing to implement on your key type.
+#   * iteration is DETERMINISTIC: ascending key order, for entries, keys,
+#     values, fold and the printed form of a rebuilt list.
+#   * a Map is a persistent value: insert and remove return a new map and
+#     share the rest.  O(log n) each (an AVL tree), no stack to speak of.
+#   * absence is an Option.  Nothing here panics.
+#   * EQUALITY: `==` on two maps compares the trees, and a tree's shape depends
+#     on the order its keys arrived in.  Two maps with the same entries can be
+#     `!=`.  Ask what you mean: `SortedMap.equal a b` (same keys, `==` values) or
+#     `SortedMap.equalBy valuesEqual a b`.
+
+O = use "option".
+Ord = use "order".
+
+Tree k v = Type (Leaf | Node Int (Tree k v) k v (Tree k v)).
+SortedMap k v = Type (SortedMap (k -> k -> Ord.Ordering) Int (Tree k v)).
+
+# ---- making --------------------------------------------------------------------
+empty : (k -> k -> Ord.Ordering) -> SortedMap k v .
+empty cmp = SortedMap cmp 0 Leaf.
+
+strings = empty Ord.string.
+ints = empty Ord.int.
+
+fromList : (k -> k -> Ord.Ordering) -> List (k, v) -> SortedMap k v .
+fromList cmp kvs = insertAll kvs (empty cmp).
+
+# pairs whose keys are STRICTLY ascending under cmp (sorted, no duplicates:
+# what Map.Lin.freeze (std/map) hands over) become a balanced tree in O(n) with no
+# rebalancing.  Pairs that are not strictly ascending are not trusted: they
+# go through fromList (later pairs win), so the result is always a valid Map.
+fromDistinctAscList : (k -> k -> Ord.Ordering) -> List (k, v) -> SortedMap k v .
+fromDistinctAscList cmp kvs =
+  (asc, n) = ascCount cmp kvs 0;
+  if asc then (case buildAsc (bitsFor n 0 0) n kvs of
+      (t, Nil) -> SortedMap cmp n t
+    | _ -> fromList cmp kvs)
+  else fromList cmp kvs.
+
+# (strictly ascending?, length)
+ascCount : (k -> k -> Ord.Ordering) -> (kvs : List (k, v) | measure kvs) -> Int -> (Bool, Int) .
+ascCount cmp kvs n = case kvs of
+    Nil -> (True, n)
+  | (k1, _) :: rest -> (case rest of
+        Nil -> (True, n + 1)
+      | (k2, _) :: _ -> (case cmp k1 k2 of
+            Ord.Less -> ascCount cmp rest (n + 1)
+          | _ -> (False, n))).
+
+# the least d with 2^d - 1 >= n: p runs 0, 1, 3, 7, ... (p = 2^d - 1); a
+# word holds at most 64 such steps
+bitsFor : Int -> Int -> (d : Int | measure (64 - d)) -> Int .
+bitsFor n p d = if p >= n then d else if d >= 64 then d else bitsFor n (p + p + 1) (d + 1).
+
+# the first n pairs as a tree of height at most d (d >= bitsFor n), and the rest
+buildAsc : (d : Int | measure d) -> Int -> List (k, v) -> (Tree k v, List (k, v)) .
+buildAsc d n kvs = if n <= 0 then (Leaf, kvs) else if d <= 0 then (Leaf, kvs) else
+  (l, rest) = buildAsc (d - 1) (n / 2) kvs;
+  case rest of
+      Nil -> (l, Nil)
+    | (k, v) :: rest2 -> (case buildAsc (d - 1) (n - n / 2 - 1) rest2 of (r, rest3) -> (node l k v r, rest3)).
+
+# later pairs win
+insertAll : List (k, v) -> SortedMap k v -> SortedMap k v .
+insertAll kvs m = insertAllGo kvs m.
+insertAllGo : (kvs : List (k, v) | measure kvs) -> SortedMap k v -> SortedMap k v .
+insertAllGo kvs m = case kvs of Nil -> m | (k, v) :: r -> insertAllGo r (insert k v m).
+
+# ---- reading -------------------------------------------------------------------
+size : SortedMap k v -> Int
+  | work size <= 5 | alloc size <= 0 .
+size (SortedMap _ n _) = n.
+
+isEmpty : SortedMap k v -> Bool
+  | work isEmpty <= 8 | alloc isEmpty <= 16 .
+isEmpty m = size m == 0.
+
+get : k -> SortedMap k v -> O.Option v .
+get k (SortedMap cmp _ t) = getGo cmp k t.
+getGo : (k -> k -> Ord.Ordering) -> k -> (t : Tree k v | measure t) -> O.Option v .
+getGo cmp k t = case t of
+    Leaf -> O.None
+  | Node _ l k2 v r -> (case cmp k k2 of
+        Ord.Less -> getGo cmp k l
+      | Ord.Greater -> getGo cmp k r
+      | Ord.Equal -> O.Some v).
+
+getOr : v -> k -> SortedMap k v -> v .
+getOr d k (SortedMap cmp _ t) = getOrGo d cmp k t.
+getOrGo : v -> (k -> k -> Ord.Ordering) -> k -> (t : Tree k v | measure t) -> v .
+getOrGo d cmp k t = case t of
+    Leaf -> d
+  | Node _ l k2 v r -> (case cmp k k2 of
+        Ord.Less -> getOrGo d cmp k l
+      | Ord.Greater -> getOrGo d cmp k r
+      | Ord.Equal -> v).
+
+member : k -> SortedMap k v -> Bool .
+member k (SortedMap cmp _ t) = memberGo cmp k t.
+memberGo : (k -> k -> Ord.Ordering) -> k -> (t : Tree k v | measure t) -> Bool .
+memberGo cmp k t = case t of
+    Leaf -> False
+  | Node _ l k2 _ r -> (case cmp k k2 of
+        Ord.Less -> memberGo cmp k l
+      | Ord.Greater -> memberGo cmp k r
+      | Ord.Equal -> True).
+
+# ---- the tree --------------------------------------------------------------------
+height : Tree k v -> Int
+  | work height <= 5 | alloc height <= 0 .
+height Leaf = 0.
+height (Node h _ _ _ _) = h.
+
+node : Tree k v -> k -> v -> Tree k v -> Tree k v .
+node l k v r =
+  hl = height l;
+  hr = height r;
+  Node (1 + (if hl > hr then hl else hr)) l k v r.
+
+# rebuild `l k v r` when one side has become two taller than the other
+balance : Tree k v -> k -> v -> Tree k v -> Tree k v .
+balance l k v r =
+  hl = height l;
+  hr = height r;
+  if hl > hr + 1 then rotRight l k v r
+  else if hr > hl + 1 then rotLeft l k v r
+  else node l k v r.
+
+rotRight : Tree k v -> k -> v -> Tree k v -> Tree k v .
+rotRight l k v r = case l of
+    Leaf -> node l k v r
+  | Node _ ll lk lv lr -> (if height ll >= height lr then
+        node ll lk lv (node lr k v r)
+      else (case lr of
+            Leaf -> node ll lk lv (node lr k v r)
+          | Node _ lrl lrk lrv lrr -> node (node ll lk lv lrl) lrk lrv (node lrr k v r))).
+
+rotLeft : Tree k v -> k -> v -> Tree k v -> Tree k v .
+rotLeft l k v r = case r of
+    Leaf -> node l k v r
+  | Node _ rl rk rv rr -> (if height rr >= height rl then
+        node (node l k v rl) rk rv rr
+      else (case rl of
+            Leaf -> node (node l k v rl) rk rv rr
+          | Node _ rll rlk rlv rlr -> node (node l k v rll) rlk rlv (node rlr rk rv rr))).
+
+# ---- writing ---------------------------------------------------------------------
+insert : k -> v -> SortedMap k v -> SortedMap k v .
+insert k v (SortedMap cmp n t) =
+  (t2, added) = insGo cmp k v t;
+  SortedMap cmp (n + added) t2.
+# (the new tree, 1 if the key is new else 0).  Depth is O(log n): structural descent on `t`.
+insGo : (k -> k -> Ord.Ordering) -> k -> v -> (t : Tree k v | measure t) -> (Tree k v, Int) .
+insGo cmp k v t = case t of
+    Leaf -> (Node 1 Leaf k v Leaf, 1)
+  | Node h l k2 v2 r -> (case cmp k k2 of
+        Ord.Less -> (case insGo cmp k v l of (l2, a) -> (balance l2 k2 v2 r, a))
+      | Ord.Greater -> (case insGo cmp k v r of (r2, a) -> (balance l k2 v2 r2, a))
+      | Ord.Equal -> (Node h l k v r, 0)).
+
+remove : k -> SortedMap k v -> SortedMap k v .
+remove k (SortedMap cmp n t) =
+  (t2, gone) = remGo cmp k t;
+  SortedMap cmp (n - gone) t2.
+remGo : (k -> k -> Ord.Ordering) -> k -> (t : Tree k v | measure t) -> (Tree k v, Int) .
+remGo cmp k t = case t of
+    Leaf -> (Leaf, 0)
+  | Node _ l k2 v2 r -> (case cmp k k2 of
+        Ord.Less -> (case remGo cmp k l of (l2, g) -> (balance l2 k2 v2 r, g))
+      | Ord.Greater -> (case remGo cmp k r of (r2, g) -> (balance l k2 v2 r2, g))
+      | Ord.Equal -> (glue l r, 1)).
+
+# two trees, every key of `l` below every key of `r`
+glue : Tree k v -> Tree k v -> Tree k v .
+glue l Leaf = l.
+glue l r =
+  (k, v, r2) = popMin r;
+  balance l k v r2.
+popMin : (t : Tree k v | measure t) -> (k, v, Tree k v) .
+popMin t = case t of
+    Node _ l k v r -> (case l of
+        Leaf -> (k, v, r)
+      | _ -> (case popMin l of (mk, mv, l2) -> (mk, mv, balance l2 k v r)))
+  | Leaf -> error "SortedMap.popMin: empty".
+
+# change, add or drop one key: `f` sees the current value (None when the key is
+# absent) and says what to keep (None drops the key).  ONE descent of the tree:
+# `f` is called exactly once, at the key's place, and only the path to it is
+# rebuilt.  When nothing changes (absent key, `f` says None) the map you passed
+# comes back as it was, nothing copied.
+#   Map.alter w (fn old -> Option.Some (1 + Option.withDefault 0 old)) counts
+alter : k -> (O.Option v -> O.Option v) -> SortedMap k v -> SortedMap k v .
+alter k f m = case m of
+  SortedMap cmp n t -> (case altGo cmp k f t of
+      (t2, d) -> if d > 1 then m else SortedMap cmp (n + d) t2).
+# (the new tree, what happened): 1 added, 0 - 1 removed, 0 the value replaced
+# in place (no height changed, so the path is copied without rebalancing),
+# 2 nothing changed (the caller keeps its own tree).  Depth is O(log n).
+altGo : (k -> k -> Ord.Ordering) -> k -> (O.Option v -> O.Option v) -> (t : Tree k v | measure t) -> (Tree k v, Int) .
+altGo cmp k f t = case t of
+    Leaf -> (case f O.None of
+        O.Some v -> (Node 1 Leaf k v Leaf, 1)
+      | O.None -> (Leaf, 2))
+  | Node h l k2 v2 r -> (case cmp k k2 of
+        Ord.Less -> (case altGo cmp k f l of
+            (l2, d) -> if d > 1 then (t, 2)
+                       else if d == 0 then (Node h l2 k2 v2 r, 0)
+                       else (balance l2 k2 v2 r, d))
+      | Ord.Greater -> (case altGo cmp k f r of
+            (r2, d) -> if d > 1 then (t, 2)
+                       else if d == 0 then (Node h l k2 v2 r2, 0)
+                       else (balance l k2 v2 r2, d))
+      | Ord.Equal -> (case f (O.Some v2) of
+            O.Some v -> (Node h l k v r, 0)
+          | O.None -> (glue l r, 0 - 1))).
+
+# `alter` under its older name (one descent too; it used to be get, then insert
+# or remove):
+#   Map.update w (fn old -> Option.Some (1 + Option.withDefault 0 old)) counts
+update : k -> (O.Option v -> O.Option v) -> SortedMap k v -> SortedMap k v .
+update k f m = alter k f m.
+
+# insert, or where the key is already there store `f old v` instead:
+#   Map.insertWith (fn old new -> old + new) w 1 counts
+insertWith : (v -> v -> v) -> k -> v -> SortedMap k v -> SortedMap k v .
+insertWith f k v m = alter k (fn old -> case old of
+    O.Some o -> O.Some (f o v)
+  | O.None -> O.Some v) m.
+
+# ---- traversing (ascending by key) -----------------------------------------------
+fold : (b -> k -> v -> b) -> b -> SortedMap k v -> b .
+fold f z (SortedMap _ _ t) = foldGo f z t.
+foldGo : (b -> k -> v -> b) -> b -> (t : Tree k v | measure t) -> b .
+foldGo f z t = case t of
+    Leaf -> z
+  | Node _ l k v r -> foldGo f (f (foldGo f z l) k v) r.
+
+rev : (xs : List a | measure xs) -> List a -> List a .
+rev xs acc = case xs of Nil -> acc | x :: r -> rev r (x :: acc).
+
+entries : SortedMap k v -> List (k, v) .
+entries m = rev (fold (fn acc k v -> (k, v) :: acc) Nil m) Nil.
+
+keys : SortedMap k v -> List k .
+keys m = rev (fold (fn acc k v -> k :: acc) Nil m) Nil.
+
+values : SortedMap k v -> List v .
+values m = rev (fold (fn acc k v -> v :: acc) Nil m) Nil.
+
+map : (v -> w) -> SortedMap k v -> SortedMap k w .
+map f (SortedMap cmp n t) = SortedMap cmp n (mapGo f t).
+mapGo : (v -> w) -> (t : Tree k v | measure t) -> Tree k w .
+mapGo f t = case t of Leaf -> Leaf | Node h l k v r -> Node h (mapGo f l) k (f v) (mapGo f r).
+
+filter : (k -> v -> Bool) -> SortedMap k v -> SortedMap k v .
+filter p m = case m of SortedMap cmp _ _ ->
+  fold (fn acc k v -> if p k v then insert k v acc else acc) (empty cmp) m.
+
+# every key of either; where both have it, `a`'s value (the first argument's)
+union : SortedMap k v -> SortedMap k v -> SortedMap k v .
+union a b = fold (fn acc k v -> insert k v acc) b a.
+
+# the same keys with equal values, whatever order they were inserted in
+equal : SortedMap k v -> SortedMap k v -> Bool .
+equal a b = entries a == entries b.
+
+equalBy : (v -> v -> Bool) -> SortedMap k v -> SortedMap k v -> Bool .
+equalBy veq a b | size a != size b = False.
+equalBy veq a b = pairsEq veq (entries a) (entries b).
+pairsEq : (v -> v -> Bool) -> (xs : List (k, v) | measure xs) -> List (k, v) -> Bool .
+pairsEq veq xs ys = case xs of
+    Nil -> True
+  | (k1, v1) :: xr -> (case ys of
+        Nil -> False
+      | (k2, v2) :: yr -> k1 == k2 and veq v1 v2 and pairsEq veq xr yr).
+
+# the least / greatest key
+first : SortedMap k v -> O.Option (k, v) .
+first (SortedMap _ _ t) = firstGo t.
+firstGo : (t : Tree k v | measure t) -> O.Option (k, v) .
+firstGo t = case t of
+    Leaf -> O.None
+  | Node _ Leaf k v _ -> O.Some (k, v)
+  | Node _ l _ _ _ -> firstGo l.

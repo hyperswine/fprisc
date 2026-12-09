@@ -5,12 +5,16 @@ build lo hi = case lo > hi of True -> Empty | False ->
   mid = (lo + hi) / 2;
   Node mid (build lo (mid - 1)) (build (mid + 1) hi).
 sum tree = case tree of Empty -> 0 | Node value left right -> value + sum left + sum right.
-rounds n = case n == 0 of True -> Unit | False ->
+# a round is one arena: its tree is reclaimed when the arena returns (there
+# is no Rc.release since ARC amendment A4)
+round u =
   before = Mem.liveAllocations Unit;
   tree = build 1 8191;
   _ = check (Mem.liveAllocations Unit == before + 8191);
-  _ = check (sum tree == 33550336);
-  _ = Rc.release tree;
+  check (sum tree == 33550336).
+rounds n = case n == 0 of True -> Unit | False ->
+  before = Mem.liveAllocations Unit;
+  _ = Sys.arena (fn _ -> round Unit);
   _ = check (Mem.liveAllocations Unit == before);
   rounds (n - 1).
 main = _ = print "BEGIN tree_large"; _ = rounds 2; print "TREE nodes=8191 rounds=2 sum=33550336".

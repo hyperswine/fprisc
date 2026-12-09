@@ -7,7 +7,7 @@
 -- native data owner. Refusals are diagnostics; no text translator is retained.
 
 module Codegen (emitProgram, emitNativeUnit, NativeInput(..), TypedUse (..), Emission (..), NativeMode (..), NativeBackend (..), externals, Target (..), rv64, rv32, codegenRev, productBackendWidth, foreignEntries, normalizesLiterals, planRewrites) where
--- NOTE: emitProgram's `spec` flag gates Vec.map/filter/fold loop
+-- NOTE: emitProgram's `spec` flag gates Vector.map/filter/fold loop
 -- specialization. All scalar backends support the shared saved-register
 -- convention; x64 uses its XMM shadow bank for s6..s11.
 
@@ -228,7 +228,7 @@ foreignEntries tgt =
     -- public source primitives, so tgtHal need not contain them. Preserve
     -- the existing runtime V ABI and any explicitly declared entry.
     (M.fromList [(n, Prim a (if a <= 6 then Just (halCallSymbol n a) else Nothing) (Just (halObjectSymbol n)))
-                | (n, a) <- M.toList (M.union (tgtHal tgt) (M.fromList ([("Vec.fromListAs", 2), ("Vec.mapAs", 3)]
+                | (n, a) <- M.toList (M.union (tgtHal tgt) (M.fromList ([("Vector.Lin.fromListAs", 2), ("Vector.Lin.mapAs", 3)]
                      ++ [("I64." ++ op, 2) | op <- ["+", "-", "*", "/", "<", ">", "<=", ">=", "==", "!="]]
                      -- C6 stage 3c: an I64 constructor field's store and load
                      ++ [("I64.toField", 1), ("I64.ofField", 1)])))])
@@ -525,7 +525,7 @@ kernelDecline spec callbacks owner bound e decision = case Site.siteSpine e of
     | Just n <- Site.kernelArity op,
       length args == n, -- FULL spines only: a partial spine is
       -- just the inside of the real call, not a site
-      fe : _ <- (if op == "Vec.mapAs" then drop 1 args else args),
+      fe : _ <- (if op == "Vector.Lin.mapAs" then drop 1 args else args),
       (Site.Named f, caps) <- Site.siteSpine fe,
       M.member f prog,
       not (S.member f bound) ->
@@ -558,9 +558,9 @@ kernelDecline spec callbacks owner bound e decision = case Site.siteSpine e of
     capsNote [] = ""
     capsNote cs = " with " ++ show (length cs) ++ " capture" ++ (if length cs == 1 then "" else "s")
     why op f caps
-      | op == "Vec.map", returnsRecord f, length caps > 1 =
+      | op == "Vector.Lin.map", returnsRecord f, length caps > 1 =
           "a record map's column kernel takes ONE capture: a record of the scalars it needs, whose fields the element fn projects"
-      | op == "Vec.map", returnsRecord f =
+      | op == "Vector.Lin.map", returnsRecord f =
           "a record map's fields did not dualize: they may use literals, + - * / and comparisons, if and let over the element's fields and a captured record's fields (a capture used whole escapes); a call the dualizer could not inline, a top-level constant or a nested record declines"
       | arithClosure callbacks [f] == Nothing =
           "the element fn is not a closed arithmetic/record dual, so no column loop specializes this site"
@@ -595,7 +595,7 @@ typedKernelPlan sym p
           folding = spOp p == ScalarOp Fold
        in Right (K.Kernel sym (kinds ++ [accKind | folding]) element
             (if folding then Just (k,accKind) else Nothing) [K.Stage op (spFn p) [0..k-1]] Nothing False)
-  -- the write-back fold Vec.fold f z (Vec.map g v): one pass that stores
+  -- the write-back fold Vector.fold f z (Vector.map g v): one pass that stores
   -- g(el) and folds f over it, the pipeline shape with map then fold
   | Just g <- wfoldG p, Just (ks@(k0 : _), _) <- spKinds p, spScalar p =
       Right (K.Kernel sym [k0] (last ks) (Just (0, k0)) [K.Stage Map g [], K.Stage Fold (spFn p) []] Nothing False)

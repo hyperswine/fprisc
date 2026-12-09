@@ -39,7 +39,7 @@ data SpecPlan = SpecPlan
     spScalar :: Bool, -- scalar-Int loop possible (arith closure exists)
     spClosure :: S.Set String, -- fpr_ufn_ bodies this needs
     spSoa :: Maybe ([Int], [String], Projected, (Int, Int)), -- fold only: (used cols, params, dualized body, required eltid/elvar)
-    -- Vec.map (f cap) v where f's body (after inlining) is a
+    -- Vector.map (f cap) v where f's body (after inlining) is a
     -- record->record multiply-add over the element's columns and the
     -- captured record's fields (the Mat4*Vec4 shape).  Per output
     -- column one tiny unboxed field fn; the loop runs IN PLACE.
@@ -47,7 +47,7 @@ data SpecPlan = SpecPlan
     -- Accumulator/result float width. Element and capture kinds are
     -- independent in spKinds; primitive opcodes select their own arithmetic.
     spFloat :: Maybe FloatWidth,
-    -- Vec.map (f c1 .. ck) v / Vec.filter (p c1 .. ck) v with k SCALAR
+    -- Vector.map (f c1 .. ck) v / Vector.filter (p c1 .. ck) v with k SCALAR
     -- captures: the kernel takes them in a0..a(k-1) ahead of the vector,
     -- Int captures are guarded/untagged once; typed float captures retain
     -- their IEEE bits. Each argument has an independent kind in spKinds.  Record maps count the single tuple capture when present.

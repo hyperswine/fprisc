@@ -1,9 +1,9 @@
 # Privileged builtins (compiler/Compile.hs privilegedBuiltins): nodeGet, nodeWith
 # and nodeSet read and store a cell by field number, under schemes the checker
-# cannot make safe, so only std/hashmap may name them. Every
+# cannot make safe, so only std/map may name them. Every
 # tests/reliability/privileged/*.fpr names one from user code and must be
 # refused at compile time with the privileged-builtin diagnostic (exit 1, no
-# Haskell exception). The positive controls must still check: std/hashmap
+# Haskell exception). The positive controls must still check: std/map
 # itself and the hash-trie bench apps that import it.
 H = use "helpers".
 bad = ["CallStack", "Prelude.", "Exception", "error, called at", "Non-exhaustive", "impossible"].
@@ -16,6 +16,6 @@ accepted root work rel = ProcessResult code out err = fpr root work "{root}/{rel
   if code == 0 then _ = print "PASS accepted {rel}"; [] else _ = print "FAIL {rel}: want exit 0, got exit {code}\n{out}{err}"; [rel].
 >! root = H.root Unit; work = tempDir "fpr-privileged";
   names = List.filter (fn n -> Str.endsWith ".fpr" n) (ls "{root}/tests/reliability/privileged");
-  controls = ["std/hashmap.fpr", "tests/bench/apps/treemap_hashmap.fpr", "tests/bench/apps/wordfreq_hashmap.fpr", "tests/bench/apps/csv_hashmap.fpr"];
+  controls = ["std/map.fpr", "tests/bench/apps/treemap_hashmap.fpr", "tests/bench/apps/wordfreq_hashmap.fpr", "tests/bench/apps/csv_hashmap.fpr"];
   failed = List.append (List.concat (List.map (refused root work) names)) (List.concat (List.map (accepted root work) controls));
   if names == [] then error "no privileged-builtin repros found" else if failed == [] then Unit else error "privileged builtins: {failed}".

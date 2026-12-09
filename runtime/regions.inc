@@ -64,7 +64,11 @@ static void vec_release_in(V v) {
   if (ISINT(v) || !v || !fpr_in_heap(v)) return;
   hdr_t *h = (hdr_t *)v;
   switch (h->tid) {
+#ifdef FPR_BUILTIN
+    case T_VEC: return; /* vec.c is not in a builtin image: no Vector reaches here */
+#else
     case T_VEC: if (!vec_movable_here(v) && !map_inplace(v)) fpr_vec_release(v); return; /* moved, or kept in place */
+#endif
     case T_ACTOR: case T_STR: case T_BIGINT: case T_BITS: case T_DEVICE: case T_REGISTER: return;
     case T_PAP: {
       pap_t *p = (pap_t *)v;
@@ -845,13 +849,14 @@ FPR_FN(fpr_g__x24callPend, g_call_pend, 1);
 FPR_FN(fpr_g__x24callLeave, g_call_leave, 2);
 
 static V g_arena(V f) {
-  if (fpr_plane_memory) return fpr_plane_memory->arena(f);
 #ifdef FPR_BUILTIN
+  /* no memory plane and no actors here: actors.c is not in a builtin image */
   /* the builtin heap's region: the call's allocations die at its end, the
    * result copied out first (machine/builtin/heap.c) */
   if (!fpr_builtin_region_open(0)) return fpr_apply(f, V_UNIT); /* ARC builds: no regions */
   return region_close_builtin(fpr_apply(f, V_UNIT), 0);
 #else
+  if (fpr_plane_memory) return fpr_plane_memory->arena(f);
   /* Capture actor-owned storage, not its current hart: allocation and the
    * thunk may park, and a resumed actor can migrate before teardown. */
   struct fpr_pool **slot = override_slot(fpr_hart());
@@ -890,7 +895,7 @@ static V g_arena(V f) {
  * The one linear Vector is threaded BY IDENTITY: the caller sizes it
  * (two frame buffers are two halves of one), each step reads and
  * writes it in place, and it must come back with the same storage --
- * Vec.set/put/get/at never allocate; a push past capacity, a fresh
+ * Vector.set/put/get/at never allocate; a push past capacity, a fresh
  * vector or a free would leave it in the torn-down arena, and is
  * refused rather than copied.  The state may hold no Vector.
  *
@@ -927,12 +932,14 @@ static int vec_same(const vec_snap_t *sn, V v) {
  * state crosses by handle (vec_movable_here) instead of being refused; the
  * Sys.loop primitive keeps its contract (loopWith threads a buffer). */
 static V g_loop_in(V s, V f, int movevec) {
+#ifndef FPR_BUILTIN
   if (fpr_plane_memory) {
     if (!movevec) return fpr_plane_memory->loop(s, f);
     if (fpr_plane_memory->abi < 4 || !fpr_plane_memory->loop_turn)
       fpr_cpanic("receive loop: the memory plane predates turn regions with Vectors (rebuild the kernel)");
     return fpr_plane_memory->loop_turn(s, f);
   }
+#endif
 #ifdef FPR_BUILTIN
   /* each turn in the builtin heap's region: the next state copied out, the
    * turn's garbage freed (machine/builtin/heap.c) */
@@ -1037,7 +1044,9 @@ static V g_receive_loop(V thunk, V packed) {
 FPR_FN(fpr_g__x24receiveLoop, g_receive_loop, 2);
 
 static V g_loop_with(V vec, V s, V f) {
+#ifndef FPR_BUILTIN
   if (fpr_plane_memory) return fpr_plane_memory->loop_with(vec, s, f);
+#endif
 #ifdef FPR_BUILTIN
   { V state = s, v = vec;
   for (;;) {
@@ -1468,15 +1477,19 @@ uw fpr_arc_live_count(void) { return arc_live; }
  * the sender keeps using what it shared -- and every send adds the
  * receiver's share on top.  A message root (already counted once for
  * its current holder) just gains the receiver's.  Every holder
- * releases with `drop`; the last drop reclaims exactly as today.
+ * releases with `drop`; the last drop reclaims exactly as today.  The
+ * return value says whether this call made the standing share: the sender
+ * never writes a `drop` (ARC amendment A1, open point 1), so the caller
+ * registers that share as one of the sender's turn roots and it is released
+ * at the sender's turn boundary like a received message.
  * First promotion of a pool value pins its slab (escaped++), so the
  * shared object outlives the sender's poolReset/death by the existing
  * orphan machinery.  This is the v1 mechanism; the mailbox-serialized
  * ARC.qa (docs/2026-08-29-MEMORY-V2-PLAN.md phase 4) replaces the table+lock
  * underneath without changing this contract. */
-void fpr_arc_promote_share(V v) {
-  if (fpr_plane_memory) { fpr_plane_memory->arc_incref(v); return; }
-  if (arc_by_value(v)) return; /* ints, immortal statics, handles: by value */
+int fpr_arc_promote_share(V v) {
+  if (fpr_plane_memory) { fpr_plane_memory->arc_incref(v); return 0; }
+  if (arc_by_value(v)) return 0; /* ints, immortal statics, handles: by value */
   arc_reserve(); /* the next table, if one is due, before the lock */
   fpr_lock(&arc_lock);
   int found;
@@ -1490,6 +1503,7 @@ void fpr_arc_promote_share(V v) {
   }
   arct[i].cnt++; /* the receiver's share */
   fpr_unlock(&arc_lock);
+  return !found;
 }
 
 /* is v a TRACKED message root living in an ownerless slab?  The exact

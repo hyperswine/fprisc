@@ -17,7 +17,7 @@
 # the field path it happened at ("servers.2.port").
 
 J = use "json".
-M = use "map".
+M = use "sortedmap".
 O = use "option".
 S = use "string".
 
@@ -172,5 +172,5 @@ infer t = case S.toInt t of
   | Err _ -> if t == "true" then J.Boolean True else if t == "false" then J.Boolean False else J.Text t.
 
 # the design's Decode.fields: a string map, decoded like an object
-fields : Decoder a -> M.Map String String -> Result a String .
+fields : Decoder a -> M.SortedMap String String -> Result a String .
 fields d m = run d (J.Object (M.map infer m)).

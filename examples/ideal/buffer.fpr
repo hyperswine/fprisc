@@ -2,28 +2,28 @@
 profile base.
 
 # `1` makes this application's carrier explicitly linear. Its vector is owned.
-Samples 1 = Type (Samples (Vector Int)).
+Samples 1 = Type (Samples (Vector 1 Int)).
 
 # Limit the caller's requested allocation. Validate external input before here.
 build : (n : Int | n >= 0 and n <= 4096) -> Samples.
-build n = Samples (buildGo n (Vec.new Unit)).
-buildGo : (n : Int | measure n) -> Vector Int -> Vector Int.
+build n = Samples (buildGo n (Vector.Lin.new Unit)).
+buildGo : (n : Int | measure n) -> Vector 1 Int -> Vector 1 Int.
 buildGo n rows | n <= 0 = rows.
-buildGo n rows = buildGo (n - 1) (Vec.push n rows).
+buildGo n rows = buildGo (n - 1) (Vector.Lin.push n rows).
 
 # A read consumes and returns the owner; there is no borrowed alias.
-# The lower bound is a value contract; Vec.get checks the actual upper bound.
+# The lower bound is a value contract; Vector.get checks the actual upper bound.
 peek : (i : Int | i >= 0) -> Samples -> (Int, Samples).
 peek i samples =
   Samples rows = samples;
-  (value, next) = Vec.get i rows;
+  (value, next) = Vector.Lin.get i rows;
   (value, Samples next).
 
 adjust : (i : Int | i >= 0) -> Int -> Samples -> Samples.
 adjust i delta samples =
   Samples rows = samples;
-  (value, next) = Vec.get i rows;
-  Samples (Vec.set i (value + delta) next).
+  (value, next) = Vector.Lin.get i rows;
+  Samples (Vector.Lin.set i (value + delta) next).
 
 # Compute stays in Vector: map/filter/fold each consumes one owner and returns
 # its successor. Callbacks have no contracts requiring first-class enforcement.
@@ -32,18 +32,18 @@ isEven x = x - (x / 2) * 2 == 0.
 add acc x = acc + x.
 
 scale : Int -> Samples -> Samples.
-scale factor samples = Samples rows = samples; Samples (Vec.map (times factor) rows).
+scale factor samples = Samples rows = samples; Samples (Vector.Lin.map (times factor) rows).
 evenOnly : Samples -> Samples.
-evenOnly samples = Samples rows = samples; Samples (Vec.filter isEven rows).
+evenOnly samples = Samples rows = samples; Samples (Vector.Lin.filter isEven rows).
 total : Samples -> Int.
 total samples =
   Samples rows = samples;
-  (sum, next) = Vec.fold add 0 rows;
-  _ = Vec.free next;
+  (sum, next) = Vector.Lin.fold add 0 rows;
+  _ = Vector.Lin.free next;
   sum.
 
 finish : Samples -> Unit.
-finish samples = Samples rows = samples; Vec.free rows.
+finish samples = Samples rows = samples; Vector.Lin.free rows.
 
 # Pipelines pass the owner to named operations. Every generation is used once.
 main =

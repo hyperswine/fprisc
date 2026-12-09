@@ -21,11 +21,11 @@
 # rendered as it was written, or it is not parsed as an Integer.
 # Strings: every escape is decoded, \uXXXX (and surrogate pairs) to UTF-8.
 
-M = use "map".
+M = use "sortedmap".
 O = use "option".
 S = use "string".
 
-Value = Type (Null | Boolean Bool | Integer Int | Real String | Text String | Sequence (List Value) | Object (M.Map String Value)).
+Value = Type (Null | Boolean Bool | Integer Int | Real String | Text String | Sequence (List Value) | Object (M.SortedMap String Value)).
 
 rev : (xs : List a | measure xs) -> List a -> List a .
 rev xs acc = case xs of Nil -> acc | x :: r -> rev r (x :: acc).
@@ -47,7 +47,7 @@ asReal v = case v of Real t -> O.Some t | Integer n -> O.Some (str n) | _ -> O.N
 asList : Value -> O.Option (List Value) .
 asList v = case v of Sequence xs -> O.Some xs | _ -> O.None.
 
-asObject : Value -> O.Option (M.Map String Value) .
+asObject : Value -> O.Option (M.SortedMap String Value) .
 asObject v = case v of Object m -> O.Some m | _ -> O.None.
 
 isNull : Value -> Bool .
@@ -82,7 +82,7 @@ boolOr dflt k v = boolField k v |> O.withDefault dflt.
 listField : String -> Value -> O.Option (List Value) .
 listField k v = field k v |> O.andThen asList.
 
-objectField : String -> Value -> O.Option (M.Map String Value) .
+objectField : String -> Value -> O.Option (M.SortedMap String Value) .
 objectField k v = field k v |> O.andThen asObject.
 
 stringListField : String -> Value -> List String .
@@ -113,14 +113,14 @@ equal : Value -> Value -> Bool .
 equal a b = equalGo a b.
 equalGo : (a : Value | measure a) -> Value -> Bool .
 equalGo a b = case a of
-    Object ma -> (case b of Object mb -> (case ma of M.Map _ na ta -> if na != M.size mb then False else treeEq ta mb) | _ -> False)
+    Object ma -> (case b of Object mb -> (case ma of M.SortedMap _ na ta -> if na != M.size mb then False else treeEq ta mb) | _ -> False)
   | Sequence xs -> (case b of Sequence ys -> allEq xs ys | _ -> False)
   | _ -> a == b.
 allEq : (xs : List Value | measure xs) -> List Value -> Bool .
 allEq xs ys = case xs of
     Nil -> (case ys of Nil -> True | _ -> False)
   | x :: xr -> (case ys of Nil -> False | y :: yr -> if equalGo x y then allEq xr yr else False).
-treeEq : (t : M.Tree String Value | measure t) -> M.Map String Value -> Bool .
+treeEq : (t : M.Tree String Value | measure t) -> M.SortedMap String Value -> Bool .
 treeEq t mb = case t of
     M.Leaf -> True
   | M.Node _ l k v r -> (case M.get k mb of
@@ -150,7 +150,7 @@ emit v acc = case v of
   | Real t -> t :: acc
   | Text s -> quote s :: acc
   | Sequence xs -> "]" :: emitItems xs True ("[" :: acc)
-  | Object m -> (case m of M.Map _ _ t -> (case emitTree t True ("\{" :: acc) of (_, out) -> "\}" :: out)).
+  | Object m -> (case m of M.SortedMap _ _ t -> (case emitTree t True ("\{" :: acc) of (_, out) -> "\}" :: out)).
 emitItems : (xs : List Value | measure xs) -> Bool -> List String -> List String .
 emitItems xs first acc = case xs of
     Nil -> acc
@@ -253,7 +253,7 @@ itemsSep fuel s i acc =
   else Err (i, "expected ',' or ']'").
 
 # after "{": "key" : value pairs until "}".  A repeated key keeps the LAST.
-members : (fuel : Int | measure fuel) -> String -> Int -> M.Map String Value -> Result (Value, Int) (Int, String) .
+members : (fuel : Int | measure fuel) -> String -> Int -> M.SortedMap String Value -> Result (Value, Int) (Int, String) .
 members fuel s i m =
   if fuel <= 0 then Err (i, "expected ',' or '}'")
   else if charAtOr s i == 125 then
@@ -262,14 +262,14 @@ members fuel s i m =
   else case stringLit s (i + 1) of
       Err e -> Err e
     | Ok (k, next) -> memberValue (fuel - 1) s (skip s next) k m.
-memberValue : (fuel : Int | measure fuel) -> String -> Int -> String -> M.Map String Value -> Result (Value, Int) (Int, String) .
+memberValue : (fuel : Int | measure fuel) -> String -> Int -> String -> M.SortedMap String Value -> Result (Value, Int) (Int, String) .
 memberValue fuel s i k m =
   if fuel <= 0 then Err (i, "expected ':'")
   else if charAtOr s i != 58 then Err (i, "expected ':'")
   else case value (fuel - 1) s (skip s (i + 1)) of
       Err e -> Err e
     | Ok (v, next) -> membersSep (fuel - 1) s (skip s next) (M.insert k v m).
-membersSep : (fuel : Int | measure fuel) -> String -> Int -> M.Map String Value -> Result (Value, Int) (Int, String) .
+membersSep : (fuel : Int | measure fuel) -> String -> Int -> M.SortedMap String Value -> Result (Value, Int) (Int, String) .
 membersSep fuel s i m =
   if fuel <= 0 then Err (i, "expected ',' or '}'")
   else if charAtOr s i == 44 then
@@ -415,7 +415,7 @@ fromWireGo w = case w of
   | WCon n as -> Sequence (Text n :: wiresGo as Nil).
 wiresGo : (xs : List Wire | measure xs) -> List Value -> List Value .
 wiresGo xs acc = case xs of Nil -> rev acc Nil | x :: r -> wiresGo r (fromWireGo x :: acc).
-fieldsGo : (fs : List (String, Wire) | measure fs) -> M.Map String Value -> M.Map String Value .
+fieldsGo : (fs : List (String, Wire) | measure fs) -> M.SortedMap String Value -> M.SortedMap String Value .
 fieldsGo fs m = case fs of Nil -> m | (k, v) :: r -> fieldsGo r (M.insert k (fromWireGo v) m).
 
 # (a Real has no Wire form: it arrives as its text)
@@ -429,7 +429,7 @@ toWireGo v = case v of
   | Real t -> WStr t
   | Text t -> WStr t
   | Sequence xs -> WList (valuesGo xs Nil)
-  | Object m -> (case m of M.Map _ _ t -> WRec (rev (treeToPairs t Nil) Nil)).
+  | Object m -> (case m of M.SortedMap _ _ t -> WRec (rev (treeToPairs t Nil) Nil)).
 valuesGo : (xs : List Value | measure xs) -> List Wire -> List Wire .
 valuesGo xs acc = case xs of Nil -> rev acc Nil | x :: r -> valuesGo r (toWireGo x :: acc).
 treeToPairs : (t : M.Tree String Value | measure t) -> List (String, Wire) -> List (String, Wire) .

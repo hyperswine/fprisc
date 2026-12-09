@@ -2,7 +2,7 @@
 # compiler's requested-cell allocation model. No native I/O cost is assumed.
 validFrame n = n >= 4 and n <= 4194304.
 # a frame size the camera path accepts (validFrame as a type)
-Frame = Type (n : Int | n >= 4 and n <= 4194304).
+Frame = Refine (n : Int | n >= 4 and n <= 4194304).
 remaining : (capacity : Frame)
   -> (used : Int | used >= 0 and used <= 4194304) -> Int
   | work remaining <= 4 | alloc remaining <= 0.

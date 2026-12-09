@@ -2,14 +2,22 @@
  * Keep the integer half independent of runtime.c so manual Builtin images
  * can use it without linking actors, floats, or the Base host runtime. */
 #include "i32.h"
-#if defined(FPR_BUILTIN_ARC) || defined(FPR_BUILTIN_RAW)
+#ifdef FPR_BUILTIN_RAW
 /* Exact metadata is required even though the Ok payload is immediate:
  * an Err owns a freshly allocated String which release must traverse. */
 extern V fpr_builtin_alloc_adt(V bytes,uw fields);
 #endif
 
 static int32_t s32(V v) { return (int32_t)fpr_i32_bits(v); }
+/* a rotation count is modular (masked); a shift count is not: the compiler
+ * proves 0 <= k < 32 at every call (Precond.builtinPres), so the trap here is
+ * only for a caller that bypassed it (never a masked or undefined shift) */
 static unsigned count(V v) { return (unsigned)((uw)UNTAG(v) & 31u); }
+static unsigned shiftN(V v) {
+  sw n=UNTAG(v);
+  if (n<0 || n>=32) fpr_trap("I32: shift count out of range");
+  return (unsigned)n;
+}
 static V add(V a,V b) { return fpr_i32_pack(fpr_i32_bits(a)+fpr_i32_bits(b)); }
 static V sub(V a,V b) { return fpr_i32_pack(fpr_i32_bits(a)-fpr_i32_bits(b)); }
 static V mul(V a,V b) { return fpr_i32_pack(fpr_i32_bits(a)*fpr_i32_bits(b)); }
@@ -59,9 +67,9 @@ COMP(ltu,uint32_t,<) COMP(gtu,uint32_t,>) COMP(leu,uint32_t,<=) COMP(geu,uint32_
 BIN(and_,&) BIN(or_,|) BIN(xor_,^)
 static V not_(V a) { return fpr_i32_pack(~fpr_i32_bits(a)); }
 static V neg(V a) { return fpr_i32_pack(0u-fpr_i32_bits(a)); }
-static V shl(V a,V k) { return fpr_i32_pack(fpr_i32_bits(a)<<count(k)); }
-static V shr(V a,V k) { return fpr_i32_pack(fpr_i32_bits(a)>>count(k)); }
-static V sar(V a,V k) { return fpr_i32_pack((uint32_t)(s32(a)>>count(k))); }
+static V shl(V a,V k) { return fpr_i32_pack(fpr_i32_bits(a)<<shiftN(k)); }
+static V shr(V a,V k) { return fpr_i32_pack(fpr_i32_bits(a)>>shiftN(k)); }
+static V sar(V a,V k) { return fpr_i32_pack((uint32_t)(s32(a)>>shiftN(k))); }
 static V rotl(V a,V k) {
   uint32_t x=fpr_i32_bits(a);unsigned n=count(k);
   return fpr_i32_pack(n ? (x<<n)|(x>>(32-n)) : x);
@@ -104,7 +112,7 @@ static V popcnt(V a) {
   return TAG(n);
 }
 static V result(unsigned var,V value) {
-#if defined(FPR_BUILTIN_ARC) || defined(FPR_BUILTIN_RAW)
+#ifdef FPR_BUILTIN_RAW
   V r=fpr_builtin_alloc_adt(8+sizeof(V),1);
 #else
   V r=fpr_alloc(8+sizeof(V));
@@ -117,7 +125,7 @@ static V error(const char *s) {
   return result(1,(V)fpr_mkstr((const uint8_t *)s,n));
 }
 static V some(V value) {
-#if defined(FPR_BUILTIN_ARC) || defined(FPR_BUILTIN_RAW)
+#ifdef FPR_BUILTIN_RAW
   V r=fpr_builtin_alloc_adt(8+sizeof(V),1);
 #else
   V r=fpr_alloc(8+sizeof(V));
@@ -164,7 +172,7 @@ static V ofIntU(V v) {
 }
 static V trunc_(V v) {
   if (ISINT(v)) return fpr_i32_pack((uint32_t)UNTAG(v));
-  if (!ISPTR(v) || TID(v)!=T_BIGINT) fpr_cpanic("I32.trunc: not an Int");
+  if (!ISPTR(v) || TID(v)!=T_BIGINT) fpr_cpanic("I32.truncN: not an Int");
   const bigint_t *b=(const bigint_t *)v;
   uint32_t lo=(uint32_t)b->limbs[0];
   return fpr_i32_pack(b->var ? (0u-lo) : lo);
@@ -234,12 +242,12 @@ FPR_FN(fpr_g_I32_x2eltU,ltu,2); FPR_FN(fpr_g_I32_x2egtU,gtu,2);
 FPR_FN(fpr_g_I32_x2eleU,leu,2); FPR_FN(fpr_g_I32_x2egeU,geu,2);
 FPR_FN(fpr_g_I32_x2eand,and_,2); FPR_FN(fpr_g_I32_x2eor,or_,2); FPR_FN(fpr_g_I32_x2exor,xor_,2);
 FPR_FN(fpr_g_I32_x2enot,not_,1); FPR_FN(fpr_g_I32_x2eneg,neg,1);
-FPR_FN(fpr_g_I32_x2eshl,shl,2); FPR_FN(fpr_g_I32_x2eshr,shr,2); FPR_FN(fpr_g_I32_x2esar,sar,2);
+FPR_FN(fpr_g_I32_x2eshl,shl,2); FPR_FN(fpr_g_I32_x2eshrU,shr,2); FPR_FN(fpr_g_I32_x2eshr,sar,2);
 FPR_FN(fpr_g_I32_x2erotl,rotl,2); FPR_FN(fpr_g_I32_x2erotr,rotr,2);
 FPR_FN(fpr_g_I32_x2esetBit,setBit,2); FPR_FN(fpr_g_I32_x2eclearBit,clearBit,2);
 FPR_FN(fpr_g_I32_x2etestBit,testBit,2); FPR_FN(fpr_g_I32_x2emask,mask32,2);
 FPR_FN(fpr_g_I32_x2eclz,clz,1); FPR_FN(fpr_g_I32_x2ectz,ctz,1); FPR_FN(fpr_g_I32_x2epopcnt,popcnt,1);
-FPR_FN(fpr_g_I32_x2eofInt,ofInt,1); FPR_FN(fpr_g_I32_x2eofIntU,ofIntU,1); FPR_FN(fpr_g_I32_x2etrunc,trunc_,1);
+FPR_FN(fpr_g_I32_x2eofInt,ofInt,1); FPR_FN(fpr_g_I32_x2eofIntU,ofIntU,1); FPR_FN(fpr_g_I32_x2etruncN,trunc_,1);
 FPR_FN(fpr_g_I32_x2etoInt,toInt,1); FPR_FN(fpr_g_I32_x2etoIntU,toIntU,1);
 FPR_FN(fpr_g_I32_x2estr,str,1); FPR_FN(fpr_g_I32_x2estrU,strU,1); FPR_FN(fpr_g_I32_x2ehex,hex,1);
 FPR_FN(fpr_g_I32_x2eparse,parse,1);

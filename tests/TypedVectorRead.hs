@@ -30,12 +30,12 @@ failed _=False
 checkVectorReads :: (String -> String -> S.Set String -> (SourceSelection,Native.NativeCore)) -> IO ()
 checkVectorReads compile=do
   let source=unlines
-        ["at i v = (x,next) = Vec.at i v; (x,next).",
-         "get i v = (x,next) = Vec.get i v; (x,next).",
-         "len v = (n,next) = Vec.len v; (n,next).",
-         "whole i v = Vec.at i v.",
-         "computed i make = (x,next) = Vec.get i (make i); (x,next).",
-         "captured i v = (fn input -> (x,next) = Vec.at i input; (x,next)) v."]
+        ["at i v = (x,next) = Vector.Lin.at i v; (x,next).",
+         "get i v = (x,next) = Vector.Lin.get i v; (x,next).",
+         "len v = (n,next) = Vector.Lin.len v; (n,next).",
+         "whole i v = Vector.Lin.at i v.",
+         "computed i make = (x,next) = Vector.Lin.get i (make i); (x,next).",
+         "captured i v = (fn input -> (x,next) = Vector.Lin.at i input; (x,next)) v."]
       names=S.fromList ["at","get","len","whole","computed","captured"]
       (_,before)=compile "typed-vector-reads" source names
       after=right (Native.planNativeVectorReads S.empty before)
@@ -54,17 +54,17 @@ checkVectorReads compile=do
   check "planning is idempotent" (Native.nativeProgram (right (Native.planNativeVectorReads S.empty after))==Native.nativeProgram after)
   -- A deliberately colliding display spelling tests physical handle reuse
   -- independently of the closure converter's usual alpha-renaming.
-  let context=T.TypeContext ["Vector"] M.empty
-      int=TC "Int";vec=TAp (TC "Vector") int;pair=TTupT [int,vec]
-      expr ty node=T.Expr ty (linShapeT ["Vector"] ty) T.Generated Nothing node
-      binder i name ty=T.Binder (BinderId (Namespace "peek-shadow") i) name (Forall [] [] ty) (linShapeT ["Vector"] ty)
+  let context=T.TypeContext ["VectorLin"] M.empty
+      int=TC "Int";vec=TAp (TC "VectorLin") int;pair=TTupT [int,vec]
+      expr ty node=T.Expr ty (linShapeT ["VectorLin"] ty) T.Generated Nothing node
+      binder i name ty=T.Binder (BinderId (Namespace "peek-shadow") i) name (Forall [] [] ty) (linShapeT ["VectorLin"] ty)
       input=binder 0 "v" vec;value=binder 1 "v" int;next=binder 2 "next" vec
       ref b=expr (T.binderType b) (T.Var (T.Local (T.binderId b)))
       pat=T.Pattern pair "(v,next)" (T.TuplePattern
         [T.Pattern int "v" (T.Bind value),T.Pattern vec "next" (T.Bind next)])
       readRhs=expr pair (T.Apply
         (expr (TFn vec pair) (T.Apply
-          (expr (TFn int (TFn vec pair)) (T.Var (T.Global "Vec.at" (Forall [] [] (TFn int (TFn vec pair))))))
+          (expr (TFn int (TFn vec pair)) (T.Var (T.Global "Vector.Lin.at" (Forall [] [] (TFn int (TFn vec pair))))))
           (expr int (T.IntValue 7)))) (ref input))
       body=expr pair (T.TupleValue [ref value,ref next])
       original=T.Function "shadow" [input] (expr pair (T.LetPattern pat readRhs body))
@@ -83,7 +83,7 @@ checkVectorReads compile=do
          expr (TTupT [TC "F64",vec]) (T.VectorReadPair Read.At [expr int (T.IntValue 7)] (ref input))] $ \rhs->
     check "malformed operation contracts refuse" (failed (verifyFunction context (replaced rhs)))
   let primitives=M.fromList
-        [("Vec.at",(["i","v"],CMk 4 0 [CApp (CApp (CVar "+") (CVar "i")) (CVar "v"),CVar "v"])),
+        [("Vector.Lin.at",(["i","v"],CMk 4 0 [CApp (CApp (CVar "+") (CVar "i")) (CVar "v"),CVar "v"])),
          ("$vec.at",(["i","v"],CApp (CApp (CVar "+") (CVar "i")) (CVar "v"))),
          -- the name a read of a Vector Int carries (Core.VectorRead.peekNameAs)
          ("$vec.at.int",(["i","v"],CApp (CApp (CVar "+") (CVar "i")) (CVar "v")))]

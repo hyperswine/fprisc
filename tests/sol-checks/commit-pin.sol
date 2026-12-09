@@ -12,9 +12,9 @@ expect what ok out = if ok then Unit else error "commit-pin: {what}:\n{out}".
 inDir work argv = ProcessResult c _ e = unwrap (Proc.runNow (ProcessSpec argv work [] "" 5000));
   if c == 0 then Unit else error "commit-pin: {argv}: {e}".
 has needle file work = ProcessResult c _ _ = unwrap (Proc.runNow (ProcessSpec ["grep","-qF",needle,file] work [] "" 5000)); c == 0.
-# the pin hash the compiler prints for an unpinned module
+# the pin hash the compiler prints for an unpinned module: b3: and 32 hex
 pinOf out = case List.filter (fn l -> Str.contains "use: Lib resolves to" l) (Str.lines out) of
-    l :: _ -> (case Str.split 35 l of _ :: rest :: _ -> Str.slice rest 0 16 | _ -> error "commit-pin: no pin in {l}")
+    l :: _ -> (case Str.split 35 l of _ :: rest :: _ -> Str.slice rest 0 35 | _ -> error "commit-pin: no pin in {l}")
   | [] -> error "commit-pin: no pin line in:\n{out}".
 >! root = H.root Unit; work = tempDir "fpr-commit-pin";
   env = [("FPR_HOME",root),("FPR_PATH",root),("XDG_CACHE_HOME","{work}/cache")];
@@ -45,7 +45,7 @@ pinOf out = case List.filter (fn l -> Str.contains "use: Lib resolves to" l) (St
   _ = expect "the lint refuses the current file, naming it" (c9 != 0 and Str.contains "commit refused: c.fpr does not pass the checker" o9) o9;
   old = pinOf o9;
   _ = inDir w4 ["mkdir","-p",".fpr/store"];
-  _ = inDir w4 ["cp","c.fpr",".fpr/store/{old}.fpr"];
+  _ = inDir w4 ["cp","c.fpr",".fpr/store/b3-{Str.slice old 3 35}.fpr"];
   _ = H.writeFile "{w4}/.fpr/versions.db" (text "c v1.0 {old}\n");
   _ = replace "{w4}/c.fpr" ("h : unsafe Int -> Int .\nh n = if n <= 0 then 0 else h (n - 1).\nk : Int -> Int .\nk x = x.\n");
   (c10, o10) = fpr root w4 env ["commit","c.fpr"];
@@ -54,11 +54,42 @@ pinOf out = case List.filter (fn l -> Str.contains "use: Lib resolves to" l) (St
   #    rule) is refused with the reason, and --major mints past it
   w5 = tempDir "fpr-commit-stale";
   _ = inDir w5 ["mkdir","-p",".fpr/store"];
-  _ = H.writeFile "{w5}/.fpr/store/0000000000000001.fpr" (text "Z = use \"zzz-missing\".\nz x = x.\n");
-  _ = H.writeFile "{w5}/.fpr/versions.db" (text "d v1.0 0000000000000001\n");
+  _ = H.writeFile "{w5}/.fpr/store/b3-00000000000000000000000000000001.fpr" (text "Z = use \"zzz-missing\".\nz x = x.\n");
+  _ = H.writeFile "{w5}/.fpr/versions.db" (text "d v1.0 b3:00000000000000000000000000000001\n");
   _ = H.writeFile "{w5}/d.fpr" (text "z : Int -> Int .\nz x = x.\n");
   (c11, o11) = fpr root w5 env ["commit","d.fpr"];
   _ = expect "unreproducible prior refused" (c11 != 0 and Str.contains "cannot be re-checked" o11 and Str.contains "--major" o11) o11;
   (c12, o12) = fpr root w5 env ["commit","d.fpr","--major"];
   _ = expect "--major past an unreproducible prior" (c12 == 0 and Str.contains "committed d.v2.0" o12) o12;
-  print "commit-pin: pin/--deps/--update, lint-flagged and unreproducible priors: PASS".
+  # 6. a renamed builtin's deprecated alias (sendArc, now sendFrozen) still
+  #    compiles but a new version must use the new name
+  w6 = tempDir "fpr-commit-renamed";
+  _ = H.writeFile "{w6}/e.fpr" (text "share : Int -> Int -> Result Unit String .\nshare a x = sendArc a x.\n");
+  (c13, o13) = fpr root w6 env ["commit","e.fpr"];
+  _ = expect "a deprecated builtin name is refused, naming the new one" (c13 != 0 and Str.contains "sendArc (now sendFrozen)" o13) o13;
+  _ = replace "{w6}/e.fpr" "share : Int -> Int -> Result Unit String .\nshare a x = sendFrozen a x.\n";
+  (c14, o14) = fpr root w6 env ["commit","e.fpr"];
+  _ = expect "the new name commits" (c14 == 0 and Str.contains "first version" o14) o14;
+  # 6b. a debug-only builtin (Debug.arcLive, ARC amendment A4) reports
+  #     runtime internals: no committed module may use it
+  w6b = tempDir "fpr-commit-debug";
+  _ = H.writeFile "{w6b}/g.fpr" (text "live : Int -> Int .\nlive n = n + Debug.arcLive 0.\n");
+  (c15, o15) = fpr root w6b env ["commit","g.fpr"];
+  _ = expect "a debug-only builtin is refused" (c15 != 0 and Str.contains "debug-only builtins Debug.arcLive" o15) o15;
+  # 7. one committed content reached by two paths is one unit: main's pinned
+  #    use resolves from the store (there is no ./a.fpr), lib/b's finds the
+  #    same content in lib/a.fpr. Loaded twice, every definition of it had two
+  #    clauses, and a specialised copy named a lambda no unit imported.
+  w7 = tempDir "fpr-commit-twopaths";
+  _ = inDir w7 ["mkdir","-p","lib"];
+  _ = H.writeFile "{w7}/lib/a.fpr" (text "f : (Int -> Int) -> Int -> Int .\nf k n =\n  (_, r) = Sys.loop (n, 0) (fn st -> (a, acc) = st; if a <= 0 then (False, (a, acc)) else (True, (a - 1, k acc)));\n  r.\n");
+  (c15, o15) = fpr root w7 env ["commit","lib/a.fpr"];
+  _ = expect "the shared module commits" (c15 == 0 and Str.contains "first version" o15) o15;
+  pinA = case List.filter (fn l -> Str.contains "committed a.v1.0#" l) (Str.lines o15) of
+      l :: _ -> (case Str.split 35 l of _ :: rest :: _ -> Str.slice rest 0 35 | _ -> error "commit-pin: no hash in {l}")
+    | [] -> error "commit-pin: no commit line in:\n{o15}";
+  _ = H.writeFile "{w7}/lib/b.fpr" (text "A = use \"a#{pinA}\".\ng : Int -> Int .\ng x = A.f (fn v -> v + 2) x.\n");
+  _ = H.writeFile "{w7}/main.fpr" (text "B = use \"lib/b\".\nA = use \"a#{pinA}\".\nmain = print \"two paths: \{A.f (fn v -> v + 5) 3} \{B.g 4}\".\n");
+  (c16, o16) = fpr root w7 env ["run","main.fpr"];
+  _ = expect "store and working file of one content load once" (c16 == 0 and Str.contains "two paths: 15 8" o16) o16;
+  print "commit-pin: pin/--deps/--update, lint-flagged and unreproducible priors, renamed builtins, one content by two paths: PASS".

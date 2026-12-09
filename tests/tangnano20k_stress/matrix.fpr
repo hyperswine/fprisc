@@ -1,8 +1,8 @@
 profile builtin.
 rem a b = a - (a / b) * b.
 check ok = case ok of True -> Unit | False -> error "matrix stress check failed".
-get p i = a = Addr.add p (i * 2); v = Mem.read16 a; _ = Rc.release a; v.
-put p i v = a = Addr.add p (i * 2); _ = Mem.write16 a v; Rc.release a.
+get p i = Mem.read16 (Addr.add p (i * 2)).
+put p i v = Mem.write16 (Addr.add p (i * 2)) v.
 fill a b i = case i == 4096 of True -> Unit | False ->
   row = i / 64; col = rem i 64;
   _ = put a i (rem (row * col + 3 * row + 5 * col) 17);
@@ -18,9 +18,10 @@ multiply a b c i = case i == 4096 of True -> Unit | False ->
 hash p i acc = case i == 4096 of True -> acc | False ->
   hash p (i + 1) (rem (acc * 257 + get p i) 1000003).
 total p i acc = case i == 4096 of True -> acc | False -> total p (i + 1) (acc + get p i).
-main =
-  _ = print "BEGIN matrix";
-  before = Mem.liveAllocations Unit;
+# the run is one arena: its buffers and the boxed addresses Mem.alloc
+# returns are reclaimed when it returns (there is no Rc.release since ARC
+# amendment A4)
+run u =
   a = Mem.alloc 8192;
   b = Mem.alloc 8192;
   c = Mem.alloc 8192;
@@ -31,8 +32,9 @@ main =
   _ = Mem.free a;
   _ = Mem.free b;
   _ = Mem.free c;
-  _ = Rc.release a;
-  _ = Rc.release b;
-  _ = Rc.release c;
-  _ = check (Mem.liveAllocations Unit == before);
   print "MATRIX n=64 hash={digest} sum={sum}".
+main =
+  _ = print "BEGIN matrix";
+  before = Mem.liveAllocations Unit;
+  _ = Sys.arena (fn _ -> run Unit);
+  check (Mem.liveAllocations Unit == before).

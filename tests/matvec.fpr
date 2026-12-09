@@ -1,10 +1,10 @@
 # matvec.fpr -- the Mat4/Vec4 surface: `mvp * vert` is real syntax, and
-# Vec.map (fn vert -> mvp * vert) verts specializes to an in-place SoA
+# Vector.map (fn vert -> mvp * vert) verts specializes to an in-place SoA
 # column loop whose per-column bodies are the fused multiply-add (axpb)
 # chains -- no fine-grained Vec prims in sight.  Verified against the
-# same multiply applied scalar-wise through Vec.get.
-Vec4 = {x : Int, y : Int, z : Int, w : Int}.
-Mat4 = {m00 : Int, m01 : Int, m02 : Int, m03 : Int,
+# same multiply applied scalar-wise through Vector.get.
+Vec4 = Shape {x : Int, y : Int, z : Int, w : Int}.
+Mat4 = Shape {m00 : Int, m01 : Int, m02 : Int, m03 : Int,
         m10 : Int, m11 : Int, m12 : Int, m13 : Int,
         m20 : Int, m21 : Int, m22 : Int, m23 : Int,
         m30 : Int, m31 : Int, m32 : Int, m33 : Int}.
@@ -15,11 +15,11 @@ mulMV m v =
     z = m.m20 * v.x + m.m21 * v.y + m.m22 * v.z + m.m23 * v.w,
     w = m.m30 * v.x + m.m31 * v.y + m.m32 * v.z + m.m33 * v.w } .
 
-fill : (Vector Vec4) -> (i : Int | measure (lim - i)) -> Int -> (Vector Vec4) .
+fill : (Vector 1 Vec4) -> (i : Int | measure (lim - i)) -> Int -> (Vector 1 Vec4) .
 fill v i lim | i > lim = v.
-fill v i lim = fill (Vec.push {x = i, y = i * 2 - 3, z = 7 - i, w = 1} v) (i + 1) lim.
+fill v i lim = fill (Vector.Lin.push {x = i, y = i * 2 - 3, z = 7 - i, w = 1} v) (i + 1) lim.
 
-sumRows vv = Vec.fold (fn a r -> a + r.x * 3 + r.y * 5 + r.z * 7 + r.w) 0 vv .
+sumRows vv = Vector.Lin.fold (fn a r -> a + r.x * 3 + r.y * 5 + r.z * 7 + r.w) 0 vv .
 
 # the SAFE version of the reference loop: no custom recursion -- the
 # std fold scheme carries the iteration, so no unsafe marker is needed
@@ -37,9 +37,9 @@ main =
          m10 = 0, m11 = 3, m12 = 0, m13 = 11,
          m20 = 1, m21 = 1, m22 = 4, m23 = 0,
          m30 = 0, m31 = 0, m32 = 0, m33 = 1};
-  verts = fill (Vec.new Unit) 1 4000;
+  verts = fill (Vector.Lin.new Unit) 1 4000;
   h0 = heapUsed Unit;
-  out = Vec.map (fn vert -> mvp * vert) verts;
+  out = Vector.Lin.map (fn vert -> mvp * vert) verts;
   h1 = heapUsed Unit;
   (s1, out2) = sumRows out;
   ref = refSum mvp 4000;
@@ -58,4 +58,4 @@ main =
     True -> "matvec: spec loop EXECUTED (in-place, heap delta {h1 - h0})"
   | False -> "MATVEC SPEC DID NOT RUN (heap delta {h1 - h0}: generic rebuild)");
   _ = print (verdict (s1 == ref));
-  Vec.free out2 .
+  Vector.Lin.free out2 .

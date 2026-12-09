@@ -1,0 +1,13 @@
+# clause: ARC amendment (25 Nov 2026) A2. The persistent `Vector a` is deeply
+# immutable (writes copy), so sendFrozen accepts it: the receiver reads the
+# sender's own cells.
+
+sink self =
+  (from, v) = receive self;
+  _ = sendFrozen from (Vector.len v, Vector.get 2 v);
+  Unit.
+main =
+  me = myself 0;
+  a = spawn sink;
+  _ = sendFrozen a (me, Vector.fromList [10, 20, 30, 40]);
+  print (receiveFrom me a).

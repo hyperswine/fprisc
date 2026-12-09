@@ -78,7 +78,7 @@ main = do
       program = M.fromList
         [("opaque",([],CVar "hostValue")),
          ("inc",(["c","x"],app "+" [CVar "x",CVar "c"])),
-         ("map",(["c","v"],app "Vec.map" [app "inc" [CVar "c"],CVar "v"]))]
+         ("map",(["c","v"],app "Vector.Lin.map" [app "inc" [CVar "c"],CVar "v"]))]
   let updateRow tag = (["r"], CMk tag 0 [app "+" [CProj 0 (CVar "r"), CInt 1]])
       compose f g = (["r"], app f [app g [CVar "r"]])
       callbacks = M.fromList [("left", updateRow 81), ("right", updateRow 82),
@@ -88,7 +88,7 @@ main = do
         ("swapTwice", compose "swap" "swap")]
       columns _ _ _ = M.fromList [(0,KI),(1,KI)]
       vecSpec fusion kinds cols prog local site = Cache.evalState (Vector.vectorPlanner fusion kinds cols (callbacksFor prog) local site) M.empty
-      mapSite f = P.PApp "Vec.map" [P.PGlobal f,P.PGlobal "v"]
+      mapSite f = P.PApp "Vector.Lin.map" [P.PGlobal f,P.PGlobal "v"]
       mapPlan f = case vecSpec False M.empty columns callbacks (const False) (mapSite f) of
         Just (p,_) -> VPlan.spMv p
         Nothing -> Nothing
@@ -126,7 +126,7 @@ main = do
   unless ((swapPlan >>= VPlan.spMv . fst >>= VPlan.mvKinds) == Just [([KD],KD),([KD],KD)]) $
     error "copying a floating column must use the checked floating representation"
   let sumCall = app "+" [CVar "acc", CProj 0 (CVar "row")]
-      foldSite = P.PApp "Vec.fold" [P.PGlobal "step", P.PInt 0, P.PGlobal "v"]
+      foldSite = P.PApp "Vector.Lin.fold" [P.PGlobal "step", P.PInt 0, P.PGlobal "v"]
       foldPlan fields extra body = vecSpec False (M.singleton "step" ([Just KI,Nothing],Just KI)) fields
         (M.insert "step" (["acc","row"],body) extra) (const False) foldSite
   unless (case foldPlan columns (M.singleton "+" (["x","y"],CVar "x")) sumCall of
@@ -235,8 +235,8 @@ checkColumnPlans = do
   reject "overflowing SIMD fuel" "overflowing SIMD callback fuel" M.empty pair {K.kernelSimd=Just (K.SLane,maxBound)}
   reject "RVV cannot capture its initial accumulator" "capture-free Int fold" M.empty
     (K.Kernel "sum" [KI] KI (Just (0,KI)) [K.Stage K.Fold "fold" [0]] Nothing True)
-  let runtime = [(K.Map,"Vec.map","fpr_vec_map",2),(K.Filter,"Vec.filter","fpr_vec_filter",2),
-                 (K.Fold,"Vec.fold","fpr_vec_fold",3)]
+  let runtime = [(K.Map,"Vector.Lin.map","fpr_vec_map",2),(K.Filter,"Vector.Lin.filter","fpr_vec_filter",2),
+                 (K.Fold,"Vector.Lin.fold","fpr_vec_fold",3)]
   forM_ runtime $ \(op,name,symbol,arity) -> do
     let c=Plan.stageFallback op
     unless (I.calleeName c==name && I.calleeKind c==I.Foreign symbol && I.calleeParams c==replicate arity I.TVal

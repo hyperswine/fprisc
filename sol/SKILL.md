@@ -101,7 +101,7 @@ count xs = case xs of [] -> 0 | x :: rest -> 1 + count rest.
   `std/jsondoc` (ordered JSON: `parse`, `parseWith (Limits ...)`, `render`,
   `pretty`, `get`, `path`, `set`, `JNum` exact Int, `JReal` text), `std/json`
   (Map model), `std/test` (`Test.run [Test.that .., Test.equal ..]` answers the
-  exit status), `std/list`, `std/string`, `std/map`, `std/option`, `std/order`,
+  exit status), `std/list`, `std/string`, `std/map`, `std/sortedmap`, `std/option`, `std/order`,
   `std/ui` and `std/view` (render identically).
 - **Web pages:** `sol/lib/live.sol` serves a `std/ui`/`std/view` page on
   `std/live`'s wire (`Live.serve port { title, init, update, view, codec = @Msg }`,

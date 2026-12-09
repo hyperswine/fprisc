@@ -32,7 +32,7 @@ L = use "list".
 
 Journal = Type (Journal Int String).
 # what `open` answers: the whole lines, the torn bytes cut (0 when none), the journal
-Opened = { lines : List String, cut : Int, journal : Journal }.
+Opened = Shape { lines : List String, cut : Int, journal : Journal }.
 
 Req = Type (Append String | Close).
 Rep = Type (Done | Failed String | Closed).

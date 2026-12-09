@@ -27,10 +27,10 @@ Msg = Type (Tick | Expand String | Camera String | CarePanel String | CareEdit S
   | CancelAsk String | CancelConfirm String | CancelDismiss).
 codec = @Msg.
 # `cancelling` is the printer this tab has asked to cancel and not yet confirmed.
-Sess = {sid : Int, expanded : List String, cameras : List String, carePrinter : String, careEditing : String, careNotice : String, cancelling : String}.
+Sess = Shape {sid : Int, expanded : List String, cameras : List String, carePrinter : String, careEditing : String, careNotice : String, cancelling : String}.
 # Public allowlist only. The gateway verifies signatures and gates HTTP/WS/camera;
 # private keys, challenges and bearer sessions never enter the live model.
-Model = {printers : List Json.Value, auth : List Json.Value, generated : Int, now : Int,
+Model = Shape {printers : List Json.Value, auth : List Json.Value, generated : Int, now : Int,
          tickUs : Int, lastTick : Int, ticks : Int, sessions : List Sess, demo : Bool, issue : String, care : CareState, careProblem : String}.
 noSess = { sid = 0, expanded = Nil, cameras = Nil, carePrinter = "", careEditing = "", careNotice = "", cancelling = "" }.
 # A job can be cancelled while the printer is connected and reports it running, paused or preparing.

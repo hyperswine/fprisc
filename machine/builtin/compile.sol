@@ -9,5 +9,6 @@ compile compiler source target flags =
 >! case args Unit of
     "image" :: compiler :: source :: target :: flags -> compile compiler source target flags
   | "library" :: compiler :: source :: target :: exports :: flags ->
-      compile compiler source target (["--arc"] + flags + ["--lib","--export={exports}"])
+      # the raw ABI comes from the flags: --raw, or a --heap-budget unit
+      compile compiler source target (flags + ["--lib","--export={exports}"])
   | _ -> error "usage: compile.sol image|library COMPILER SOURCE OUTPUT [EXPORTS for library] [FLAGS...]".

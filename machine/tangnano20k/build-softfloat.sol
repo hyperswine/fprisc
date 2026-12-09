@@ -1,9 +1,10 @@
+profile sol, effects.
 B = use "../../sol/lib/build".
 Ops = use "../../sol/lib/ops".
 Board = use "build-tools".
 Preset = use "preset".
 
-SoftfloatConfig = { width : String, abi : String, out : String, target : String, cc : String }.
+SoftfloatConfig = Shape { width : String, abi : String, out : String, target : String, cc : String }.
 BuildEnv = Coeffect SoftfloatConfig.
 
 revision = "a0c6494cdc11865811dec815d5c0049fba9d82a8".

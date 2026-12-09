@@ -6,7 +6,7 @@
 --   UNSAFE code is code whose WCET the compiler cannot see through:
 --     * implicit recursion — a custom recursive function (self or
 --       mutual), as opposed to the builtin/std recursion SCHEMES
---       (Vec.map/fold, Std.fold, ...) whose bounds are the scheme's
+--       (Vector.map/fold, Std.fold, ...) whose bounds are the scheme's
 --     * and, transitively, code that leans on such functions OUTSIDE
 --       the vetted library
 --
@@ -25,6 +25,10 @@
 --     3. safe functions need no signature and are preferred bare.
 --        A function marked unsafe that the analysis finds safe gets a
 --        note, not an error.
+--
+-- FPR_SAFETY_NO_TRUST=1 (native compile) believes no library: the trust
+-- list is audited rather than applied, so a listed module's recursion and
+-- calls into marked functions must be declared like anyone else's.
 --
 -- FPR_UNSAFE_SUGGEST=1 prints paste-ready signatures (with the
 -- INFERRED types) for every violation, so adopting the discipline is
@@ -88,8 +92,17 @@ trustedLibraryPaths = do
 -- On-demand per-file trust check for Sol scripts and the REPL. Resolves and
 -- canonicalizes only the approved library entries whose filename matches the
 -- imported module (typically 1-4 files instead of all approvedLibraries).
+--
+-- FPR_SAFETY_NO_TRUST=1 switches it off here too, as for native compiles:
+-- no library (and no trusted root script) is believed, so Sol's own libs
+-- can be audited (tests/sol-checks/sol-lib-hidden-unsafe.sol).
 trustedLibraryChecker :: IO (FilePath -> IO Bool)
 trustedLibraryChecker = do
+  noTrust <- (== Just "1") <$> lookupEnv "FPR_SAFETY_NO_TRUST"
+  if noTrust then pure (\_ -> pure False) else trustingLibraryChecker
+
+trustingLibraryChecker :: IO (FilePath -> IO Bool)
+trustingLibraryChecker = do
   roots <- homeRoots
   platform <- platformTrustedEntries roots
   canonPlatform <- S.fromList <$> mapM canonicalizePath platform
@@ -132,10 +145,8 @@ approvedLibraries =
     "sol/lib/ui.sol",
     "sol/lib/web.sol",
     "std/actor.fpr",
-    "std/appearance.fpr",
     "std/binary.fpr",
     "std/browser.fpr",
-    "std/checkdemo.fpr",
     "std/cli.fpr",
     "std/clientcalc.fpr",
     "std/clock.fpr",
@@ -151,10 +162,9 @@ approvedLibraries =
     "std/fixedmap.fpr",
     "std/game.fpr",
     "std/geom.fpr",
-    "std/gitrevision.fpr",
     "std/glob.fpr",
     "std/gpio.fpr",
-    "std/hashmap.fpr",
+    "std/sortedmap.fpr",
     "std/http.fpr",
     "std/javascript.fpr",
     "std/job.fpr",
@@ -172,22 +182,15 @@ approvedLibraries =
     "std/log.fpr",
     "std/map.fpr",
     "std/math.fpr",
-    "std/mjpeg.fpr",
-    "std/money.fpr",
     "std/mqtt.fpr",
-    "std/mutmap.fpr",
     "std/ownedtransport.fpr",
     "std/mvu.fpr",
     "std/option.fpr",
     "std/order.fpr",
     "std/os.fpr",
-    "std/pagination.fpr",
     "std/parse.fpr",
     "std/path.fpr",
     "std/poller.fpr",
-    "std/printeralertcodes.fpr",
-    "std/printeralerts.fpr",
-    "std/printertelemetry.fpr",
     "std/proc.fpr",
     "std/program.fpr",
     "std/readiness.fpr",
@@ -195,7 +198,6 @@ approvedLibraries =
     "std/reloadcatalog.fpr",
     "std/result.fpr",
     "std/semver.fpr",
-    "std/sessionauth.fpr",
     "std/std.fpr",
     "std/std.sol",
     "std/store.fpr",
@@ -310,7 +312,7 @@ checkSafety preludeNames tops notes = SafetyResult errs suggests measTable
     -- silently dropped (qos's svc.fpr accumulated nine stale copies per
     -- function); now it would be a parse error.  Print the bare name.
     unhash [] = []
-    unhash ('@' : rest) | (h, rest') <- span isHexDigit rest, length h == 16 = unhash rest'
+    unhash ('@' : rest) | (h, rest') <- span isHexDigit rest, length h == 32 = unhash rest'
     unhash (c : rest) = c : unhash rest
     -- rows aren't writable in the sig grammar: print '_' (the mono
     -- hole) for any {...} segment, balanced-brace aware

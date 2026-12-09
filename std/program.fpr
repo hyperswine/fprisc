@@ -25,7 +25,7 @@ envOr d name = case Sys.env name of Ok v -> v | Err _ -> d.
 
 # end now, with this status (0..255)
 # a process exit status (POSIX keeps the low 8 bits)
-ExitCode = Type (code : Int | code >= 0 and code <= 255).
+ExitCode = Refine (code : Int | code >= 0 and code <= 255).
 
 exit : (code : ExitCode) -> a .
 exit code = Sys.exit code.

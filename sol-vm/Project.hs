@@ -21,6 +21,7 @@ module Project
     newMain, checkMain, buildMain, runMain, testMain, doctorMain
   ) where
 
+import Blake3 (readModuleHash, storeBlobName)
 import Control.Exception (SomeException, try)
 import Control.Monad (forM, forM_, unless, when)
 import Data.Char (isAlphaNum, isDigit, isHexDigit, isLower, isSpace)
@@ -213,7 +214,7 @@ parseManifest text = do
     Left (line ("target", "name") ++ "a sol project runs on this machine's VM: target is host")
   deps <- forM [(k, v) | (("dependencies", k), v) <- kvs] $ \(k, (n, v)) -> case v of
     VStr s | validDep s -> Right (k, s)
-    _ -> Left (manifestFile ++ ":" ++ show n ++ ": a dependency is \"vX.Y#HASH\", a committed version (fpr versions NAME)")
+    _ -> Left (manifestFile ++ ":" ++ show n ++ ": a dependency is \"vX.Y#b3:HASH\", a committed version (fpr versions NAME); a 16-digit pre-1.0 hash is re-pinned by `fpr repin`")
   Right (Manifest format name version kind entry tool target deps profile)
 
 validName :: String -> Bool
@@ -223,7 +224,7 @@ validName n = case n of
 
 validDep :: String -> Bool
 validDep s = case break (== '#') s of
-  ('v' : v, '#' : h) -> isJust (parseVersion v) && length h >= 8 && all isHexDigit h
+  ('v' : v, '#' : h) -> isJust (parseVersion v) && isJust (readModuleHash h)
   _ -> False
 
 renderManifest :: Manifest -> String
@@ -618,7 +619,9 @@ checkFile f = do
   r <- try (readProcessWithExitCode self command "") :: IO (Either SomeException (ExitCode, String, String))
   pure $ case r of
     Left why -> Left (show why)
-    Right (ExitSuccess, out, _) -> Right [drop (length tag) l | l <- lines out, tag `isPrefixOf` l]
+    -- warnings (refutable block lets in 0.18) ride along with the listing,
+    -- so a cached pass replays them
+    Right (ExitSuccess, out, err) -> Right ([drop (length tag) l | l <- lines out, tag `isPrefixOf` l] ++ [l | l <- lines err, "warning: " `isPrefixOf` l])
     Right (_, out, err)
       | takeExtension f == ".sol" -> Left (trim err)
       | otherwise ->
@@ -654,8 +657,12 @@ checkMain version args0 = do
       finish (length files) ([(f, why) | (f, Left why) <- results] ++ entryProblems ++ depProblems)
   where
     -- an unproved precondition compiles to a run-time check; say where
-    listChecks results = forM_ [(f, cs) | (f, Right cs) <- results, not (null cs)] $ \(f, cs) ->
-      putStrLn ("fpr check: " ++ f ++ ": " ++ plural (length cs) "run-time precondition check" ++ "\n" ++ indent (unlines cs))
+    listChecks results = do
+      forM_ [(f, cs) | (f, Right cs0) <- results, let cs = filter (not . isWarning) cs0, not (null cs)] $ \(f, cs) ->
+        putStrLn ("fpr check: " ++ f ++ ": " ++ plural (length cs) "run-time precondition check" ++ "\n" ++ indent (unlines cs))
+      forM_ [(f, ws) | (f, Right cs) <- results, let ws = filter isWarning cs, not (null ws)] $ \(f, ws) ->
+        hPutStrLn stderr ("fpr check: " ++ f ++ ": " ++ plural (length ws) "warning" ++ "\n" ++ indent (unlines ws))
+    isWarning = ("warning: " `isPrefixOf`)
     finish n failed = do
       forM_ failed $ \(f, why) -> hPutStrLn stderr ("fpr check: " ++ f ++ "\n" ++ indent why)
       if null failed
@@ -741,12 +748,12 @@ entryHasMain m checked
       pure [(mEntry m, "the entry point has no `main` (a program starts at main)") | null [() | TBind "main" _ _ _ <- tops]]
 
 -- Each [dependencies] identity must be present in the project's store: the
--- source blob .fpr/store/HASH.fpr, and, where .fpr/versions.db binds the
+-- source blob .fpr/store/b3-HASH.fpr, and, where .fpr/versions.db binds the
 -- name and version, that same hash.
 dependencyProblems :: Project -> IO [(FilePath, String)]
 dependencyProblems p = fmap concat $ forM (mDeps (pManifest p)) $ \(name, ident) -> do
   let (v, h) = fmap (drop 1) (break (== '#') ident)
-      blob = ".fpr" </> "store" </> (h ++ ".fpr")
+      blob = ".fpr" </> "store" </> storeBlobName (maybe h id (readModuleHash h))
   have <- doesFileExist blob
   dbOk <- doesFileExist (".fpr" </> "versions.db")
   bindings <- if dbOk then map words . lines <$> readFile (".fpr" </> "versions.db") else pure []

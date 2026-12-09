@@ -52,7 +52,7 @@ import qualified Data.Map.Strict as M
 import qualified Data.Set as S
 import Core.Syntax (Name)
 import Frontend.Syntax
-import Frontend.Traverse (patVars, stripPosTops, unmark)
+import Frontend.Traverse (patVars, stripPosTops, transformE, unmark)
 
 --------------------------------------------------------------------------------
 -- the precondition table (from TSig) + fragment validation
@@ -75,7 +75,7 @@ preTable tops =
 -- The numeric domain of each parameter of each signature. `Int` is exact,
 -- so offset reasoning over its arithmetic is sound. `I32` and `I64` wrap:
 -- their arithmetic is evaluated only while every step stays in range, and
--- their predicate literals are constants of the width (`I32.trunc 0`).
+-- their predicate literals are constants of the width (`I32.truncN 0`).
 data NumDom = DInt | DWidth Name Integer Integer | DOther deriving (Eq, Show)
 
 -- Whole-program facts the pass needs beside the precondition table, built
@@ -93,14 +93,25 @@ data PreInts = PreInts
     -- through its `$precond` entry), and in place of a proved `require` --
     -- an assumption states it: no code, read by the range pass
     -- (docs/2026-12-01-ASSUME-FACTS.md).
-    piAssume :: Bool
+    piAssume :: Bool,
+    -- Postconditions (Int amendment A5): a function whose result type is a
+    -- refined alias ensures its predicate, over `$result`, in the result's
+    -- numeric domain. Checked at each return, a fact at each call site.
+    piPosts :: M.Map Name (NumDom, SExpr)
   }
 
 preInts :: [STop] -> PreInts
 preInts tops = PreInts (M.fromList [(n, map domOf tys) | TSig n (tys, _) _ <- tops]) (lengthFunctions tops) False
+  (M.fromList [(n, (domOf r, q)) | TSig n (_, r) pres <- tops, Just (k, q) <- pres, k == ensuresKey])
 
 noInts :: PreInts
-noInts = PreInts M.empty M.empty False
+noInts = PreInts M.empty M.empty False M.empty
+
+-- the reserved signature entry that carries a postcondition, and the name
+-- its predicate gives the result ('$' cannot occur in a source identifier)
+ensuresKey, resultVar :: Name
+ensuresKey = "$ensures"
+resultVar = "$result"
 
 -- An assumption is `case p of True -> body | _ -> error <text>` whose text
 -- is two adjacent literal segments: the parser merges adjacent text, so no
@@ -190,12 +201,12 @@ domOf = \case
 widths :: [(Name, (Integer, Integer))]
 widths = [("I32", (-(2 ^ (31 :: Int)), 2 ^ (31 :: Int) - 1)), ("I64", (-(2 ^ (63 :: Int)), 2 ^ (63 :: Int) - 1))]
 
--- `I32.trunc k` with k in range is the constant k (literals are Int, so a
+-- `I32.truncN k` with k in range is the constant k (literals are Int, so a
 -- fixed-width constant is written this way in code and in predicates)
 truncConst :: SExpr -> Maybe Integer
 truncConst = \case
   SApp (SVar f) (SInt k)
-    | (w, ".trunc") <- break (== '.') f,
+    | (w, ".truncN") <- break (== '.') f,
       Just (lo, hi) <- lookup w widths,
       k >= lo && k <= hi -> Just k
   _ -> Nothing
@@ -217,7 +228,7 @@ lowerLits dom = case dom of
   _ -> id
   where
     go w = \case
-      SInt k -> SApp (SVar (w ++ ".trunc")) (SInt k)
+      SInt k -> SApp (SVar (w ++ ".truncN")) (SInt k)
       -- a length is an Int: marked so validation refuses the mixed predicate
       SApp (SVar f) a | f `elem` ("len" : lenFns) -> SApp (SVar ("$len:" ++ w)) a
       SBin op a b -> SBin op (go w a) (go w b)
@@ -246,21 +257,45 @@ lowerLen tys own ownName = go
         _ -> Nothing
 
 --------------------------------------------------------------------------------
--- refined aliases: `Pos = Type (n : Int | n > 0).`
+-- refined aliases: `Pos = Refine (n : Int | n > 0).`
 --------------------------------------------------------------------------------
 
 -- A refined alias is a parameter type that carries a precondition. Wherever
 -- it is a parameter's type, the parameter takes the base type and the
 -- predicate (conjoined with the parameter's own, if any), so the rest of
--- the pipeline sees an ordinary contract. Elsewhere (a result, a field, a
--- type argument) nothing would check it, so it is refused.
+-- the pipeline sees an ordinary contract. As a function's result type it is
+-- a postcondition (Int amendment A5): the result takes the base type and the
+-- signature carries the predicate over `$result` (ensuresKey), checked at
+-- each return by applyPreconds. Elsewhere (a field, a type argument) nothing
+-- would check it, so it is refused.
 type RefTable = M.Map Name (Name, Ty, SExpr)
 
 refinedTable :: [STop] -> RefTable
 refinedTable tops = M.fromList [(n, (v, t, p)) | TRefine n v t p <- tops]
 
-expandRefined :: RefTable -> [STop] -> [STop]
-expandRefined tab
+-- A constructor with a refined field (Int amendment A4) is a boundary: the
+-- field takes the base type and the predicate, and every construction goes
+-- through a generated function `$new:C`, a signature with the field
+-- predicates as parameter contracts and a body that applies C. The three
+-- outcomes, the checked entries for a constructor used as a value, and the
+-- blame all come from the call machinery; a pattern that binds the field
+-- takes the predicate as a fact (patCtorFacts). Patterns keep naming C.
+type CtorTable = M.Map Name (Name, [Name], [Ty])
+
+refinedCtors :: RefTable -> [STop] -> CtorTable
+refinedCtors tab tops =
+  M.fromList [(c, (n, ps, ts)) | TType n _ ps cons <- tops, (c, ts) <- cons, any refd ts]
+  where refd = \case TCon a [] -> M.member a tab; _ -> False
+
+newCtor :: Name -> Name
+newCtor c = "$new:" ++ c
+
+-- a generated name shown as the source name
+plainName :: Name -> Name
+plainName n = if "$new:" `isPrefixOf` n then drop 5 n else n
+
+expandRefined :: RefTable -> CtorTable -> [STop] -> [STop]
+expandRefined tab ctors
   | M.null tab = id
   | otherwise = concatMap top
   where
@@ -269,8 +304,28 @@ expandRefined tab
       TSig n (tys, r) pres ->
         let (params, markers) = splitAt (length tys) pres
             params' = params ++ replicate (length tys - length params) Nothing
-         in [TSig n (map base tys, r) (zipWith expand tys params' ++ markers)]
+            ensures = case r of
+              TCon a [] | Just (v, _, q) <- M.lookup a tab -> [Just (ensuresKey, substV v (SVar resultVar) q)]
+              _ -> []
+         in [TSig n (map base tys, base r) (zipWith expand tys params' ++ markers ++ ensures)]
+      TType n lin ps cons ->
+        TType n lin ps [(c, map base ts) | (c, ts) <- cons]
+          : concat
+            [ [ TSig (newCtor c) (map base ts, TCon n (map TVarT ps)) (map (`expand` Nothing) ts),
+                TBind (newCtor c) (map PVar args) [] (foldl' SApp (SVar c) (map SVar args))
+              ]
+              | (c, ts) <- cons,
+                M.member c ctors,
+                let args = ["$f" ++ show i | i <- [0 .. length ts - 1]]
+            ]
+      TBind n ps gs b -> [TBind n ps (map (mapGuardE viaNew) gs) (viaNew b)]
+      TEval b -> [TEval (viaNew b)]
+      TStruct n sigs fs -> [TStruct n sigs [(f, viaNew b) | (f, b) <- fs]]
       t -> [t]
+    -- a construction is the generated function; constructors are never shadowed
+    viaNew
+      | M.null ctors = id
+      | otherwise = transformE (\_ e -> case e of SVar c | M.member c ctors -> SVar (newCtor c); _ -> e) mempty
     base t = case t of
       TCon a [] | Just (_, b, _) <- M.lookup a tab -> b
       _ -> t
@@ -284,30 +339,61 @@ refinedErrors :: RefTable -> [STop] -> [String]
 refinedErrors tab tops
   | M.null tab = []
   | otherwise =
-      [ "the refined type " ++ a ++ " is used " ++ place ++ ": a refined type can only be a parameter's type (nothing checks it there)"
+      [ "the refined type " ++ a ++ " is used " ++ place ++ ": a refined type can only be a parameter's, a result's or a constructor field's type (nothing checks it there)"
         | (place, ty) <- placed,
           a <- uses ty
       ]
+        ++ [ "the refined type " ++ a ++ " is used in field " ++ f ++ " of the record shape " ++ n
+               ++ ": a record field cannot be refined in 1.0 (a shape is structural, so nothing marks which records carry the predicate); "
+               ++ "use a constructor field instead, e.g. `" ++ n ++ " = Type (" ++ unwords (n : map (tyArg . snd) fs) ++ ")`, which is checked where it is built"
+             | TShape n fs <- tops,
+               (f, ty) <- fs,
+               a <- uses ty
+           ]
   where
     placed = concat
       [ case t of
           TSig n (tys, r) _ ->
             [("inside a parameter type of " ++ n, ty) | TCon c args <- tys, M.member c tab, ty <- args]
               ++ [("inside a parameter type of " ++ n, ty) | ty <- tys, not (topRefined ty)]
-              ++ [("as the result of " ++ n, r)]
-          TType n _ _ cons -> [("in a constructor of " ++ n, ty) | (_, ts) <- cons, ty <- ts]
-          TShape n fs -> [("in a field of " ++ n, ty) | (_, ty) <- fs]
+              ++ [("inside the result type of " ++ n, r) | not (topRefined r)]
+          TType n _ _ cons -> [("in a constructor of " ++ n, ty) | (_, ts) <- cons, ty <- ts, not (topRefined ty)]
           TRefine n _ ty _ -> [("as the base of " ++ n, ty)]
           _ -> []
         | t <- tops
       ]
     topRefined = \case TCon c [] -> M.member c tab; _ -> False
+    -- a field type as one constructor argument, for the suggestion
+    tyArg = \case
+      TCon c [] -> c
+      TCon c args -> "(" ++ unwords (c : map tyArg args) ++ ")"
+      TVarT v -> v
+      _ -> "_"
     uses = \case
       TCon c args -> [c | M.member c tab] ++ concatMap uses args
       TVApp _ args -> concatMap uses args
       TTup ts -> concatMap uses ts
       TArrT x y -> uses x ++ uses y
       TRecT fs _ -> concatMap (uses . snd) fs
+      _ -> []
+
+-- A pattern that binds a refined constructor field names the predicate as a
+-- fact about the bound variable: `case checkPos n of IsPos p -> ...` knows
+-- `p > 0`. Looks through tuples and nested constructor patterns.
+patCtorFacts :: PreTable -> PreInts -> SPat -> [Atom]
+patCtorFacts tab ints = go
+  where
+    go = \case
+      PCon c ps
+        | Just pres <- M.lookup (newCtor c) tab ->
+            let doms = M.findWithDefault [] (newCtor c) (piDoms ints) ++ repeat DOther
+             in concat
+                  [ [intFact v | d == DInt] ++ conjuncts (substV pn (SVar v) q)
+                    | (PVar v, Just (pn, q), d) <- zip3 ps (pres ++ repeat Nothing) doms
+                  ]
+                  ++ concatMap go ps
+        | otherwise -> concatMap go ps
+      PTup ps -> concatMap go ps
       _ -> []
 
 -- `$argJ.name`: a reference to the earlier parameter J (Frontend.Parser).
@@ -384,7 +470,7 @@ validatePre tab =
     | (f, pres) <- M.toList tab,
       Just (v, p) <- pres,
       SApp (SVar t) (SInt k) <- subterms p,
-      (w, ".trunc") <- [break (== '.') t],
+      (w, ".truncN") <- [break (== '.') t],
       Just (lo, hi) <- [lookup w widths],
       k < lo || k > hi
   ]
@@ -414,7 +500,7 @@ validatePre tab =
     okA = \case
       SVar _ -> True
       SInt _ -> True
-      SApp (SVar f) (SInt _) | f `elem` [w ++ ".trunc" | (w, _) <- widths] -> True
+      SApp (SVar f) (SInt _) | f `elem` [w ++ ".truncN" | (w, _) <- widths] -> True
       SApp (SVar f) (SVar _) | "$len:" `isPrefixOf` f -> True
       SApp (SVar f) (SVar _) | f `elem` ("len" : lenFns) -> True
       SBin op a b | op `elem` ["+", "-", "*"] -> okA a && okA b
@@ -453,7 +539,10 @@ cmpOps = ["==", "!=", "<", "<=", ">", ">="]
 
 -- Refuted: the facts prove the predicate FALSE at this site, so reaching it
 -- always fails; v1.0 semantics §7 rule 2 refuses it in every layer.
-data PreStatus = Discharged | RuntimeCheck | BuiltinTrap | Refuted deriving (Eq)
+-- Unproved: a builtin's precondition (builtinPres) that the facts do not
+-- prove.  A builtin precondition has no run-time tier (no check, no
+-- masking), so an unproved one is refused like a false one.
+data PreStatus = Discharged | RuntimeCheck | BuiltinTrap | Refuted | Unproved deriving (Eq)
 
 data PreNote = PreNote
   { pnCaller :: Name,
@@ -466,13 +555,16 @@ renderNote :: PreNote -> String
 renderNote (PreNote caller callee p st) =
   if callee == "require"
     then "precond: " ++ caller ++ ": require (" ++ p ++ "): " ++ s
-    else "precond: " ++ caller ++ " -> " ++ callee ++ " requires (" ++ p ++ "): " ++ s
+    else if callee == "ensures"
+    then "precond: " ++ caller ++ " ensures (" ++ p ++ "): " ++ s
+    else "precond: " ++ caller ++ " -> " ++ plainName callee ++ " requires (" ++ p ++ "): " ++ s
   where
     s = case st of
       Discharged -> "discharged statically"
       RuntimeCheck -> "runtime check inserted"
       BuiltinTrap -> "runtime trap (builtin)"
       Refuted -> "always false here (refused)"
+      Unproved -> "not proved here (refused: a builtin precondition is compile-time only)"
 
 -- What is refused: a precondition proved FALSE where it is reached (v1.0
 -- semantics §7 rule 2; `1 / 0` does not compile).  Such a site carries no
@@ -481,15 +573,35 @@ refusals :: [PreNote] -> [String]
 refusals notes =
   [ if pnCallee n == "require"
       then pnCaller n ++ ": require (" ++ pnPred n ++ ") is false here"
-      else pnCaller n ++ ": " ++ pnCallee n ++ " requires (" ++ pnPred n ++ "), which is false here"
+      else if pnCallee n == "ensures"
+      then pnCaller n ++ ": the result type ensures (" ++ pnPred n ++ "), which is false at this return"
+      else pnCaller n ++ ": " ++ plainName (pnCallee n) ++ " requires (" ++ pnPred n ++ "), which is false here"
     | n <- notes, pnStatus n == Refuted
   ]
+  ++
+  [ pnCaller n ++ ": " ++ plainName (pnCallee n) ++ " requires (" ++ pnPred n ++ "), which is not proved here"
+      ++ " (a builtin's precondition is checked at compile time only: guard the call, or state it as a precondition of " ++ pnCaller n ++ ")"
+    | n <- notes, pnStatus n == Unproved
+  ]
+
+-- Builtin preconditions: (index of the constrained argument, its name, the
+-- predicate over it).  Proved at compile time from the same facts as a
+-- user precondition; there is no run-time tier, so an unproved site is
+-- refused (Unproved).  A builtin listed here may only be called with that
+-- argument supplied: as a value or a partial application short of it,
+-- nothing could prove it, so that use is refused too.
+builtinPres :: M.Map Name (Int, Name, SExpr)
+builtinPres = M.fromList
+  [ (w ++ "." ++ op, (1, "k", inRange n))
+    | (w, n) <- [("I32", 32), ("I64", 64)], op <- ["shl", "shrU", "shr"] ]
+  where
+    inRange n = SBin "and" (SBin ">=" (SVar "k") (SInt 0)) (SBin "<" (SVar "k") (SInt n))
 
 renderP :: SExpr -> String
 renderP = \case
   SVar n -> argName n
   SInt n -> show n
-  SApp (SVar f) (SInt n) | ".trunc" `isSuffixOf` f -> show n
+  SApp (SVar f) (SInt n) | ".truncN" `isSuffixOf` f -> show n
   SBin op a b -> renderP a ++ " " ++ op ++ " " ++ renderP b
   SUnary op a -> op ++ renderP a
   SApp (SApp (SVar c) a) b
@@ -827,7 +939,7 @@ freshV = do
   pure ("$pcv" ++ show (pFresh s))
 
 note :: PreNote -> PM ()
-note n = modify (\s -> s {pNotes = n : pNotes s})
+note n = modify (\s -> s {pNotes = n {pnCallee = plainName (pnCallee n)} : pNotes s})
 
 -- transform every TBind; fresh counter resets per bind so a bind
 -- rewrites identically whether it is visited in the merged program or
@@ -849,7 +961,7 @@ applyPreconds tab ints tops = (concat notes ++ concat entryNotes, tops' ++ conca
           entry = assumeAtoms (piAssume ints) n (S.union shadow rebound) rebound (ownPreconds n pats)
           rewrite = do
             (g', sh, facts) <- guards n shadow (ownFacts n pats ++ fall) g
-            body' <- goE tab ints n sh facts body
+            body' <- goE tab ints n sh facts (ensureReturns n (S.union shadow rebound) body)
             pure (g', entry body')
           ((g', body'), PEnv _ ns) = runState rewrite (PEnv 0 [])
        in (TBind n pats g' body', reverse ns)
@@ -863,6 +975,25 @@ applyPreconds tab ints tops = (concat notes ++ concat entryNotes, tops' ++ conca
           (fs', ns) = unzip (map field fs)
        in (TStruct n sigs fs', concat ns)
     top _ t = (t, [])
+    -- A postcondition is checked at each return: every tail of the body
+    -- binds its value to `$result` and settles the predicate there, with the
+    -- facts of its arm, so a return the arm proves costs nothing. A tail call
+    -- to the function itself is left alone: its value was checked where that
+    -- call returned, and the call stays a tail call.
+    ensureReturns n bound body = case M.lookup n (piPosts ints) of
+      Nothing -> body
+      Just (_, q) -> tails bound body
+        where
+          tails sh e = case e of
+            SMark o x -> SMark o (tails sh x)
+            SBlock ss x -> SBlock ss (tails (S.union sh (stmtsBound ss)) x)
+            SCase scrut arms -> SCase scrut [(p, tails (S.union sh (pvars p)) b) | (p, b) <- arms]
+            _ | selfTail sh e -> e
+              | otherwise -> SBlock [SBind resultVar [] e, SUnit (SApp (SVar "$ensure") q)] (SVar resultVar)
+          selfTail sh e = case spine (unmark e) of
+            (h, _ : _) | SVar f <- unmark h -> f == n && not (S.member n sh)
+            _ -> False
+          stmtsBound ss = S.unions [case st of SBind x _ _ -> S.singleton x; SBindPat p _ -> pvars p; _ -> S.empty | st <- ss]
     canonAtom sh (l, op, r) = (canonLen ints sh l, op, canonLen ints sh r)
     -- Guards have sequential scope, including pattern-bound names. A
     -- Boolean guard becomes a fact only AFTER its own calls are checked.
@@ -875,7 +1006,7 @@ applyPreconds tab ints tops = (concat notes ++ concat entryNotes, tops' ++ conca
         GPat p e -> do
           e' <- goE tab ints n sh facts e
           let vs = pvars p
-          pure (GPat p e', S.union sh vs, dropFacts vs facts)
+          pure (GPat p e', S.union sh vs, dropFacts vs facts ++ unshadowed sh (patCtorFacts tab ints p))
       (gs', sh'', facts'') <- guards n sh' facts' gs
       pure (g' : gs', sh'', facts'')
     -- Keep the original arrow signature on each checked entry. An
@@ -909,6 +1040,7 @@ applyPreconds tab ints tops = (concat notes ++ concat entryNotes, tops' ++ conca
     -- recorded so offset reasoning knows their arithmetic is exact.
     ownFacts n pats =
       [intFact v | (PVar v, DInt) <- zip pats (M.findWithDefault [] n (piDoms ints))] ++ ownPreconds n pats
+        ++ concatMap (patCtorFacts tab ints) pats
     ownPreconds n pats =
         case M.lookup n tab of
           Nothing -> []
@@ -1053,6 +1185,9 @@ goE tab ints caller = go
       SVar f | not (S.member f sh), M.member f tab ->
         do checkedValueNotes f (tab M.! f)
            pure (SVar (checkedName f 0))
+      SVar f | not (S.member f sh), not (M.member f tab), Just (_, pn, p0) <- M.lookup f builtinPres ->
+        do note (PreNote caller f (renderP p0 ++ ", for " ++ argName pn ++ " not given at the call") Unproved)
+           pure e
       -- builtin axiom: the divisor of / must be nonzero.  Analyzed and
       -- reported; the dynamic tier is the runtime's existing trap (no
       -- wrapper: / is TYPE-dispatched after this pass).
@@ -1096,6 +1231,10 @@ goE tab ints caller = go
       other -> pure other
 
     goStmts sh facts [] = pure ([], sh, facts)
+    goStmts sh facts (SUnit (SApp (SVar "$ensure") q) : rest) = do
+      st' <- settleEnsure sh facts q
+      (rest', sh', facts') <- goStmts sh (facts ++ unshadowed sh (conjuncts (canonLen ints sh q))) rest
+      pure (SUnit st' : rest', sh', facts')
     goStmts sh facts (st : rest)
       | Just (bindIt, rhs) <- stmtRhs st,
         Just (c, msg) <- requireCall sh rhs = do
@@ -1117,20 +1256,57 @@ goE tab ints caller = go
             ([], SVar v) | not (S.member v sh) -> (SVar x, "==", SVar v) : facts1
             ([], SApp (SVar f) (SVar v))
               | f `elem` lenFns, not (S.member f sh), v /= x -> (SVar x, "==", SApp (SVar f) (SVar v)) : facts1
+            ([], c0) | x == resultVar, c <- stripMarks c0, fragA sh c, not (S.member x (varsA c)) -> (SVar x, "==", c) : facts1
             _ -> facts1
+          facts3 = facts2 ++ resultDom x ++ postFacts sh x ps rhs
           sh' = S.insert x sh
-      (rest', sh'', facts') <- goStmts sh' facts2 rest
+      (rest', sh'', facts') <- goStmts sh' facts3 rest
       pure (SBind x ps rhs' : rest', sh'', facts')
     goStmts sh facts (SBindPat p rhs : rest) = do
       rhs' <- go sh facts rhs
       let vs = pvars p
           sh' = S.union sh vs
-      (rest', sh'', facts') <- goStmts sh' (dropFacts vs facts) rest
+      (rest', sh'', facts') <- goStmts sh' (dropFacts vs facts ++ unshadowed sh (patCtorFacts tab ints p)) rest
       pure (SBindPat p rhs' : rest', sh'', facts')
     goStmts sh facts (SUnit rhs : rest) = do
       rhs' <- go sh facts rhs
       (rest', sh'', facts') <- goStmts sh facts rest
       pure (SUnit rhs' : rest', sh'', facts')
+
+    -- the generated `$result` takes the domain of the caller's own result
+    resultDom x = case M.lookup caller (piPosts ints) of
+      Just (DInt, _) | x == resultVar -> [intFact x]
+      _ -> []
+    -- `x = f args`, a saturated call of a function with a postcondition:
+    -- the predicate holds of x after the bind
+    postFacts sh x ps rhs = case (ps, spine (unmark rhs)) of
+      ([], (h, args))
+        | SVar f <- unmark h, not (S.member f sh), Just (dom, q) <- M.lookup f (piPosts ints),
+          length args == length (M.findWithDefault [] f (piDoms ints)), not (null args) ->
+            let q' = substV resultVar (SVar x) q
+             in [intFact x | dom == DInt] ++ (if predFrag sh q' then unshadowed sh (conjuncts q') else [])
+      _ -> []
+    -- a postcondition at one return: proved, it costs nothing; decidably
+    -- false, the unit is refused; otherwise one run-time check that blames
+    -- the function itself (not its caller)
+    settleEnsure sh facts q = do
+      let qc = canonLen ints sh q
+          shown = renderResult (renderP qc)
+          unit = SVar "Unit"
+      if entailsI DOther facts qc
+        then note (PreNote caller "ensures" shown Discharged) >> pure unit
+        else if refutesI DOther facts qc
+          then note (PreNote caller "ensures" shown Refuted) >> pure unit
+          else do
+            note (PreNote caller "ensures" shown RuntimeCheck)
+            let text = SStrI [SegStr ("postcondition violated: " ++ caller ++ " ensures " ++ shown ++ ", got result="), SegExpr (SVar resultVar)]
+            pure (SCase q [(PCon "True" [], unit), (PWild, SApp (SVar "error") text)])
+    renderResult = go
+      where
+        go str = case str of
+          [] -> []
+          _ | resultVar `isPrefixOf` str -> "result" ++ go (drop (length resultVar) str)
+          c : r -> c : go r
 
     -- `require cond` (or `require cond message`): proved, it is Unit and
     -- costs nothing; decidably false, the unit is refused; otherwise one
@@ -1163,7 +1339,7 @@ goE tab ints caller = go
     goArms sh facts scrut prior ((p, body) : rest) = do
       let vs = pvars p
           scrutC = canonLen ints sh scrut
-          armFacts = dropFacts vs facts ++ unshadowed sh (patFacts scrutC p ++ negPrior scrutC prior)
+          armFacts = dropFacts vs facts ++ unshadowed sh (patFacts scrutC p ++ patCtorFacts tab ints p ++ negPrior scrutC prior)
             ++ unshadowed sh (dropFacts (S.delete (tailVar p) vs) (listFacts scrut p prior))
           sh' = S.union sh vs
       body' <- go sh' armFacts body
@@ -1242,6 +1418,24 @@ goE tab ints caller = go
               checkedValueNotes f (drop supplied pres ++ [pres !! i | i <- later])
               checked <- buildChecked f caller target obs
               pure (foldl' SApp checked trailing)
+        SVar f
+          | not (S.member f sh),
+            not (M.member f tab),
+            Just (i, pn, p0) <- M.lookup f builtinPres ->
+              case drop i args' of
+                arg : _ -> do
+                  let p = canonLen ints sh (substV pn arg p0)
+                      decidable = predFrag sh p
+                      shown = renderP p0 ++ ", given " ++ renderP arg
+                  if decidable && entailsI DInt facts p
+                    then note (PreNote caller f (renderP p) Discharged)
+                    else if decidable && refutesI DInt facts p
+                      then note (PreNote caller f shown Refuted)
+                      else note (PreNote caller f shown Unproved)
+                  pure (foldl' SApp h args')
+                [] -> do
+                  note (PreNote caller f (renderP p0 ++ ", for " ++ argName pn ++ " not given at the call") Unproved)
+                  pure (foldl' SApp h args')
         _ -> do
           h' <- go sh facts h
           pure (foldl' SApp h' args')
@@ -1271,7 +1465,7 @@ buildChecked f caller target obs
                 ( PWild,
                   SApp (SVar "error")
                     (SStrI
-                      [ SegStr ("precondition violated: " ++ f ++ " requires (" ++ renderP p0 ++ "), got " ++ pn ++ "="),
+                      [ SegStr ("precondition violated: " ++ plainName f ++ " requires (" ++ renderP p0 ++ "), got " ++ pn ++ "="),
                         SegExpr (SVar t),
                         SegStr (" (in " ++ caller ++ ")")
                       ])

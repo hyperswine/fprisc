@@ -29,19 +29,19 @@ main =
   _ = same "Int built twice" (2 + 3) (1 + 4);
 
   # ---- I32 (boxed T_BITS var 7) ----
-  z = I32.trunc 0;
-  one = I32.trunc 1;
-  two = I32.trunc 2;
-  neg = I32.trunc (0 - 1);
-  hi = I32.trunc 2147483647;
-  lo = I32.trunc (0 - 2147483648);
-  _ = same "I32 0" z (I32.trunc 0);
-  _ = same "I32 1" one (I32.trunc 1);
+  z = I32.truncN 0;
+  one = I32.truncN 1;
+  two = I32.truncN 2;
+  neg = I32.truncN (0 - 1);
+  hi = I32.truncN 2147483647;
+  lo = I32.truncN (0 - 2147483648);
+  _ = same "I32 0" z (I32.truncN 0);
+  _ = same "I32 1" one (I32.truncN 1);
   _ = diff "I32 1 != 2" one two;
-  _ = same "I32 -1" neg (I32.trunc (0 - 1));
+  _ = same "I32 -1" neg (I32.truncN (0 - 1));
   _ = diff "I32 -1 != 1" neg one;
-  _ = same "I32 max" hi (I32.trunc 2147483647);
-  _ = same "I32 min" lo (I32.trunc (0 - 2147483648));
+  _ = same "I32 max" hi (I32.truncN 2147483647);
+  _ = same "I32 min" lo (I32.truncN (0 - 2147483648));
   _ = diff "I32 min != max" lo hi;
 
   # ---- String (content, including empty and a longer body) ----
@@ -56,18 +56,18 @@ main =
   _ = same "Int pair" (1, 2) (1, 2);
   _ = diff "Int pair first" (1, 2) (9, 2);
   _ = diff "Int pair second" (1, 2) (1, 9);
-  _ = same "I32 pair" (one, two) (I32.trunc 1, I32.trunc 2);
+  _ = same "I32 pair" (one, two) (I32.truncN 1, I32.truncN 2);
   _ = diff "I32 pair first" (one, two) (z, two);
   _ = diff "I32 pair second" (one, two) (one, z);
   _ = same "String pair" ("ab", "cd") ("ab", "cd");
   _ = diff "String pair" ("ab", "cd") ("ab", "ce");
-  _ = same "mixed pair" ("n", one) ("n", I32.trunc 1);
+  _ = same "mixed pair" ("n", one) ("n", I32.truncN 1);
   _ = diff "mixed pair" ("n", one) ("n", two);
 
   # field-wise agreement
   _ = check "pair Int agrees" (pairAgrees 1 2 1 2);
   _ = check "pair Int differs agrees" (pairAgrees 1 2 1 9);
-  _ = check "pair I32 agrees" (pairAgrees one two (I32.trunc 1) (I32.trunc 2));
+  _ = check "pair I32 agrees" (pairAgrees one two (I32.truncN 1) (I32.truncN 2));
   _ = check "pair String agrees" (pairAgrees "a" "b" "a" "b");
 
   # IEEE NaN on an F64 leaf (not packed as a raw float inside a tuple)
@@ -83,7 +83,7 @@ main =
   # ---- nested pairs ----
   _ = same "nested pair" ((1, 2), (3, 4)) ((1, 2), (3, 4));
   _ = diff "nested pair inner" ((1, 2), (3, 4)) ((1, 2), (3, 5));
-  _ = same "nested I32 pair" ((one, two), (z, hi)) ((I32.trunc 1, I32.trunc 2), (I32.trunc 0, I32.trunc 2147483647));
+  _ = same "nested I32 pair" ((one, two), (z, hi)) ((I32.truncN 1, I32.truncN 2), (I32.truncN 0, I32.truncN 2147483647));
 
   # membership uses the same ==
   _ = check "member Int pair" (memberInt (1, 2) ((0, 0) :: (1, 2) :: (3, 3) :: Nil));

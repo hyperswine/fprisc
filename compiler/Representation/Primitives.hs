@@ -94,9 +94,7 @@ catalogue = M.fromList entries
                ("print", sh [AnyValue] u),
                ("strcat", sh [s, s] s),
                ("String.len", sh [s] t),
-               ("error", sh [s] AnyValue),
-               ("intMax", sh [u] t),
-               ("intMin", sh [u] t)
+               ("error", sh [s] AnyValue)
              ]
       , adapted uniform $
         [("$uniform.boxAggregate",sh [AnyValue,s,KnownValue (DataRep descriptorTid)] tagged),
@@ -176,8 +174,8 @@ catalogue = M.fromList entries
                      "or",
                      "xor",
                      "shl",
+                     "shrU",
                      "shr",
-                     "sar",
                      "rotl",
                      "rotr",
                      "setBit",
@@ -186,18 +184,18 @@ catalogue = M.fromList entries
                    ]
              ]
           ++ [("I32." ++ x, sh [t, t] b) | x <- ["<", ">", "<=", ">=", "==", "!=", "ltU", "gtU", "leU", "geU", "testBit"]]
-          ++ [("I32." ++ x, sh [t] t) | x <- ["not", "neg", "clz", "ctz", "popcnt", "trunc"]]
-          ++ [("I32.ofI64", sh [w] t), ("I32.toI64", sh [t] w), ("I32.toI64U", sh [t] w)]
+          ++ [("I32." ++ x, sh [t] t) | x <- ["not", "neg", "clz", "ctz", "popcnt", "truncN"]]
+          ++ [("I32.truncNI64", sh [w] t), ("I32.toI64", sh [t] w), ("I32.toI64U", sh [t] w)]
           ++ [("I32.ofInt", sh [t] o), ("I32.ofIntU", sh [t] o)]
           ++ [("I32." ++ x, sh [t] s) | x <- ["str", "strU", "hex"]]
           ++ [("I32.toInt", sh [t] r), ("I32.toIntU", sh [t] r), ("I32.parse", sh [s] r)]
           ++ [("I64." ++ x, sh [w, w] w) | x <- ["+", "-", "*", "/", "mod", "quot", "rem", "divU", "remU", "and", "or", "xor"]]
-          ++ [("I64." ++ x, sh [w, t] w) | x <- ["shl", "shr", "sar", "rotl", "rotr", "setBit", "clearBit"]]
+          ++ [("I64." ++ x, sh [w, t] w) | x <- ["shl", "shrU", "shr", "rotl", "rotr", "setBit", "clearBit"]]
           ++ [("I64." ++ x, sh [w, w] b) | x <- ["<", ">", "<=", ">=", "==", "!=", "ltU", "gtU", "leU", "geU"]]
           ++ [("I64.testBit", sh [w, t] b), ("I64.mask", sh [t, t] w)]
           ++ [("I64." ++ x, sh [w] w) | x <- ["not", "neg"]]
           ++ [("I64." ++ x, sh [w] t) | x <- ["clz", "ctz", "popcnt", "toInt"]]
-          ++ [("I64.trunc", sh [t] w), ("I64.ofInt", sh [t] o), ("I64.ofIntU", sh [t] o)]
+          ++ [("I64.truncN", sh [t] w), ("I64.ofInt", sh [t] o), ("I64.ofIntU", sh [t] o)]
           ++ [("I64." ++ x, sh [w] s) | x <- ["str", "strU", "hex"]]
           ++ [("I64.parse", sh [s] r)]
       , representationOnly [(n,sh [t,t] t) | n <- ["I32.mod","I32.quot"]]

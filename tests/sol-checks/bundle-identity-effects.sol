@@ -1,4 +1,5 @@
 # Exercise the release workflows with no host files or child processes.
+profile sol, effects.
 I = use "../../tools/sol-bundle-identity".
 
 check ok msg = if ok then Unit else error msg.

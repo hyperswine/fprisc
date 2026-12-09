@@ -244,22 +244,22 @@ typePlan checked fields callbacks captureShape p
 
 specialSite :: Bool -> CheckedKinds -> Callbacks -> (Name -> Bool) -> TE -> Maybe (SpecPlan,[TE])
 specialSite fusion checked callbacks@(Callbacks prog _ _ _) isLocal e = case siteSpine e of
-  (Named "Vec.mapAs", [descriptor, fe, v])
+  (Named "Vector.Lin.mapAs", [descriptor, fe, v])
     | (Site.Text layout,[]) <- siteSpine descriptor, (Named f, caps) <- siteSpine fe,
-      okOp "Vec.mapAs", okFn f (length caps + 1), length caps + 1 <= scalarKernelArgumentLimit ->
+      okOp "Vector.Lin.mapAs", okFn f (length caps + 1), length caps + 1 <= scalarKernelArgumentLimit ->
         Just (SpecPlan (LayoutMap layout) f False S.empty Nothing Nothing Nothing (length caps) Nothing, caps ++ [v])
-  -- WRITE-BACK FOLD: Vec.fold f z (Vec.map g v) fuses into ONE pass
+  -- WRITE-BACK FOLD: Vector.fold f z (Vector.map g v) fuses into ONE pass
   -- that stores g(el) back into the column AND folds f over it -- the
   -- map's writes stay program-visible through the returned vector, so
   -- this is the fusion the map/map rewrite could never express (2026-08-25-VEC.md
   -- open item 1).  Scalar int tier only in v1; anything else falls
   -- through to the plain fold plan below, whose map argument then
   -- specializes on its own.
-  (Named "Vec.fold", [foldFn, z, me])
-    | fusion, (Named "Vec.map", [mapFn, v]) <- siteSpine me,
+  (Named "Vector.Lin.fold", [foldFn, z, me])
+    | fusion, (Named "Vector.Lin.map", [mapFn, v]) <- siteSpine me,
       (Named f,[]) <- siteSpine foldFn, (Named g,[]) <- siteSpine mapFn,
-      okOp "Vec.fold",
-      okOp "Vec.map",
+      okOp "Vector.Lin.fold",
+      okOp "Vector.Lin.map",
       okFn f 2,
       okFn g 1,
       Just ([element],mapped) <- callbackKinds checked callbacks g,

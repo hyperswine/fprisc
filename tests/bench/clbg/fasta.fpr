@@ -32,12 +32,12 @@ repeatLines n s pos = if n <= 0 then Unit else
   repeatLines (n - len) s ((pos + len) % 287).
 
 # bytes 0..k-1 of the buffer: k random characters; answers the seed and the buffer
-randomInto : List (Int, F64) -> (k : Int) -> (j : Int | measure (k - j)) -> Int -> Vector Int -> (Int, Vector Int) .
+randomInto : List (Int, F64) -> (k : Int) -> (j : Int | measure (k - j)) -> Int -> Vector 1 Int -> (Int, Vector 1 Int) .
 randomInto t k j seed b = if j >= k then (seed, b) else
   s = (seed * 3877 + 29573) % 139968;
   randomInto t k (j + 1) s (Bytes.put j (pick (F64.ofInt s / 139968.0) t) b).
 
-randomLines : unsafe List (Int, F64) -> Int -> Int -> Vector Int -> (Int, Vector Int) .
+randomLines : unsafe List (Int, F64) -> Int -> Int -> Vector 1 Int -> (Int, Vector 1 Int) .
 randomLines t n seed b = if n <= 0 then (seed, b) else
   len = if n < 60 then n else 60;
   (s, b1) = randomInto t len 0 seed b;

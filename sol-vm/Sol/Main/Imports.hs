@@ -9,7 +9,7 @@ module Sol.Main.Imports where
 import qualified Compiler.Editor as Editor
 import Control.Monad (forM, unless, when)
 import Data.IORef
-import Data.List (isPrefixOf)
+import Data.List (isPrefixOf, isSuffixOf)
 import qualified Data.Map.Strict as M
 import qualified Data.Set as S
 import Effects (fileHasEffects)
@@ -74,7 +74,7 @@ expandUsesWith report depth prefix isTrusted trustRef seenRef stampsRef impExt b
         let featured = fileHasEffects mpath mtops0
         modifyIORef' moduleEffects (M.union (M.fromList [(prefix ++ mn ++ "." ++ n, featured) | TBind n _ _ _ <- mtops0]))
         unless pinned $
-          verbose ("[sol] use (compile): " ++ spec ++ " resolves to " ++ spec ++ "#" ++ h ++ " (pin this)")
+          verbose ("[sol] use (compile): " ++ spec ++ " resolves to " ++ spec ++ "#b3:" ++ h ++ " (pin this)")
         seen <- readIORef seenRef
         case M.lookup h seen of
           Just finalName -> do
@@ -109,12 +109,19 @@ expandUsesWith report depth prefix isTrusted trustRef seenRef stampsRef impExt b
 -- capitalized by grammar, locals lowercase, so shadowing cannot occur.
 aliasStructRefs :: [STop] -> [STop]
 aliasStructRefs tops
-  | M.null amap = tops
+  | M.null amap && M.null builtinTys = tops
   | otherwise = map top tops
   where
+    -- the builtin linear Vector (core/prelude.fpr `VectorLin 1 a`): `Vector 1 a`
+    -- names it, and so does plain `Vector a` while it is Vector's only form
+    -- (Frontend.LinearForms, D1 (b)).  Types only: `Vector.Lin.push` is a prim.
+    builtinTys = M.fromList [("Vector 1", "VectorLin")] -- plain Vector is the persistent one
+    tyName n = M.findWithDefault (ren n) n builtinTys
     structNames = S.fromList [n | TStruct n _ _ <- tops]
     defined = S.union structNames (S.fromList (topNames tops))
-    amap = M.fromList [(t, tgt) | TAlias t tgt <- tops, S.member tgt defined]
+    -- `Map 1 = MapLin.` (a type's linear form, Frontend.LinearForms): the
+    -- target is a builtin type, defined by no top
+    amap = M.fromList [(t, tgt) | TAlias t tgt <- tops, S.member tgt defined || " 1" `isSuffixOf` t]
     ren = renFuel (8 :: Int)
     renFuel 0 v = v
     renFuel fuel v = case M.lookup v amap of
@@ -127,7 +134,7 @@ aliasStructRefs tops
       PTup ps -> PTup (map rp ps)
       o -> o
     rt = \case
-      TCon n as -> TCon (ren n) (map rt as)
+      TCon n as -> TCon (tyName n) (map rt as)
       TTup ts -> TTup (map rt ts)
       TArrT a b -> TArrT (rt a) (rt b)
       o -> o

@@ -6,9 +6,9 @@
 #
 # What this exercises, tier by honest tier:
 #   * batch activations   Z1 = Xaug * W1', A1 = relu cells — the
-#     elementwise relu is ONE Vec.map over the n*H cells column (the
-#     typed JIT dual); the loss is one Vec.fold (JIT)
-#   * matmul              NATIVE (Vec.mmul, VM.hs): an unboxed f64
+#     elementwise relu is ONE Vector.map over the n*H cells column (the
+#     typed JIT dual); the loss is one Vector.fold (JIT)
+#   * matmul              NATIVE (Vector.mmul, VM.hs): an unboxed f64
 #     triple loop over the cells columns, bit-identical to the list
 #     algebra it replaced; matvec keeps the list path
 #   * linearity           every Matrix threads through mMul/mMap/
@@ -31,18 +31,18 @@ M = mx.M.
 
 # ---- small list algebra (rows are lists at the matmul boundary) ------------
 
-# Review: Most of these are just Vec.map / Vec.fold
+# Review: Most of these are just Vector.map / Vector.fold
 # Should just be extracted out to e.g. std.list
 
 # `xs == []` would compare a list of floats, which == does not reach
 isNil xs = case xs of [] -> True | _ -> False.
 zip2W : (a1 -> b1 -> c1) -> (xs : List a1 | measure xs) -> List b1 -> List c1 .
-zip2W f xs ys | isNil xs = [].
-zip2W f xs ys = x :: xr = xs; y :: yr = ys; f x y :: zip2W f xr yr.
+zip2W f xs ys = case xs of
+    [] -> []
+  | x :: xr -> (case ys of y :: yr -> f x y :: zip2W f xr yr | [] -> []).
 
 lSum : (xs : List F64 | measure xs) -> F64 .
-lSum xs | List.len xs == 0 = 0.0.
-lSum xs = x :: r = xs; x + lSum r.
+lSum xs = case xs of [] -> 0.0 | x :: r -> x + lSum r.
 
 lScale : F64 -> List F64 -> List F64 .
 lScale k xs = map (fn x -> k * x) xs.
@@ -59,7 +59,7 @@ lZeros n = 0.0 :: lZeros (n - 1).
 
 # ---- the net ---------------------------------------------------------------
 
-# Review: initRow and initRows are just Vec.fromList / Vec.push
+# Review: initRow and initRows are just Vector.fromList / Vector.push
 
 relu : F64 -> F64 .
 relu x = case x > 0.0 of True -> x | False -> 0.0.
@@ -97,7 +97,7 @@ augRows rss = map (fn r -> r + [1.0]) rss.
 #   list transpose of an Hx3 is trivially cheap next to the n-sized
 #   work).  Returns updated parameters, the epoch's MSE, and Xaug.
 
-lTail xs = x :: r = xs; r.
+lTail xs = case xs of [] -> [] | _ :: r -> r.
 lT : (c : Int | measure c) -> List _ -> List _ .
 lT c rss | c <= 0 = [].
 lT c rss = map (fn xs -> xs ! 0) rss :: lT (c - 1) (map (fn xs -> lTail xs) rss).
@@ -130,22 +130,23 @@ epoch n lr xaug xrows ys w1rows w2 =
   (w1n, w2n, mse, xaug2).
 
 lDot : (xs : List F64 | measure xs) -> List F64 -> F64 .
-lDot xs ys | isNil xs = 0.0.
-lDot xs ys = x :: xr = xs; y :: yr = ys; x * y + lDot xr yr.
+lDot xs ys = case xs of
+    [] -> 0.0
+  | x :: xr -> (case ys of y :: yr -> x * y + lDot xr yr | [] -> 0.0).
 
 reluGate : F64 -> F64 -> F64 .
 reluGate z g = case z > 0.0 of True -> g | False -> 0.0.
 
 dropLast : (xs : List f1 | measure xs) -> List f1 .
-dropLast xs | (x :: r) <- xs, isNil r = [].
-dropLast xs = x :: r = xs; x :: dropLast r.
+dropLast xs = case xs of
+    [] -> []
+  | x :: r -> (if isNil r then [] else x :: dropLast r).
 
 # acc += d_i * row_i, over all samples (the dW2 accumulation)
 accumRows : (rows : List (List F64) | measure rows) -> List F64 -> List F64 -> List F64 .
-accumRows rows ds acc | isNil rows = acc.
-accumRows rows ds acc =
-  r :: rr = rows; d :: dr = ds;
-  accumRows rr dr (lAdd acc (lScale d r)).
+accumRows rows ds acc = case rows of
+    [] -> acc
+  | r :: rr -> (case ds of d :: dr -> accumRows rr dr (lAdd acc (lScale d r)) | [] -> acc).
 
 # acc_j += dz1row_i[j] * xrow_i, over all samples (the dW1 accumulation)
 lZeros3 : (h : Int | measure h) -> List _ .
@@ -153,10 +154,9 @@ lZeros3 h | h <= 0 = [].
 lZeros3 h = lZeros 3 :: lZeros3 (h - 1).
 
 accumOuter : (dzs : List _ | measure dzs) -> List _ -> List _ -> List _ .
-accumOuter dzs xs acc | isNil dzs = acc.
-accumOuter dzs xs acc =
-  dz :: dzr = dzs; x :: xr = xs;
-  accumOuter dzr xr (zip2W (fn ar d -> lAdd ar (lScale d x)) acc dz).
+accumOuter dzs xs acc = case dzs of
+    [] -> acc
+  | dz :: dzr -> (case xs of x :: xr -> accumOuter dzr xr (zip2W (fn ar d -> lAdd ar (lScale d x)) acc dz) | [] -> acc).
 
 mAllRowsOf m = M.mapRows (fn r -> r) m.
 
@@ -181,12 +181,12 @@ chk name got want tol = case fabs (got - want) < tol of
 
 # ---- nested Vec: works, boxed, and the checker cannot see inside -----------
 nestedProbe u =
-  inner = Vec.fromList [1, 2, 3];
-  outer = Vec.push inner (Vec.new Unit);   # inner CONSUMED into a boxed cell
-  (back, outer2) = Vec.get 0 outer;        # ...and retrieved: same store
-  (s, back2) = Vec.fold (fn a x -> a + x) 0 back;
-  u1 = Vec.free back2;
-  u2 = Vec.free outer2;
+  inner = Vector.Lin.fromList [1, 2, 3];
+  outer = Vector.Lin.push inner (Vector.Lin.new Unit);   # inner CONSUMED into a boxed cell
+  (back, outer2) = Vector.Lin.get 0 outer;        # ...and retrieved: same store
+  (s, back2) = Vector.Lin.fold (fn a x -> a + x) 0 back;
+  u1 = Vector.Lin.free back2;
+  u2 = Vector.Lin.free outer2;
   s.
 
 > n = 128;

@@ -38,7 +38,7 @@ import Frontend.Lexer
       eqSign,
       keyword )
 import Frontend.MemoryLayout ( expandLayout )
-import Frontend.Normalize ( declaredProfile, effectiveFeatures, featureNames, profileNames, solSource )
+import Frontend.Normalize ( declaredProfile, effectiveFeatures, featureNames, profileDefaults, profileNames, solSource )
 import Frontend.Syntax
     ( Ty(..),
       STop(TBind, TEval, TSigDef, TStruct, TUse, TSig, TType, TShape,
@@ -49,6 +49,8 @@ import Frontend.Syntax
       Seg(SegStr, SegExpr),
       SHandlerArm(..),
       SExpr(..) )
+import Frontend.LinearForms ( linearName )
+import Data.Maybe ( isJust )
 import GHC.Float ( castDoubleToWord64, castFloatToWord32 )
 import Text.Megaparsec
     ( (<|>),
@@ -342,7 +344,7 @@ gatedUnless free what p = do
   on <- effectsOn
   unless (free x) usedEffects
   unless (on || free x) $ registerParseError (FancyError o (Set.singleton (ErrorFail
-    ("`" ++ what ++ "` is effect syntax, which needs the effects feature (declare `profile base, effects.`; Sol scripts have it)"))))
+    ("`" ++ what ++ "` is effect syntax, which needs the effects feature (declare `profile base, effects.`, or `profile sol, effects.` in a Sol script)"))))
   pure x
 
 -- `get BuildConfig` / `get Mod.BuildConfig`: retrieve a named coeffect in scope.
@@ -886,7 +888,7 @@ program = programWith []
 programWith :: [String] -> Parsec Void String [STop]
 programWith defaults = do
   st <- getParserState
-  let ((st', res), gate) = runState (runParserT' programP st) (Gate ("effects" `elem` defaults || solSource (sourceName (pstateSourcePos (statePosState st)))) False)
+  let ((st', res), gate) = runState (runParserT' programP st) (Gate ("effects" `elem` defaults || (solSource (sourceName (pstateSourcePos (statePosState st))) && "effects" `elem` profileDefaults "sol")) False)
   -- st' still holds the delayed errors the bundle reports; they are raised
   -- again below, once
   setParserState st' { stateParseErrors = [] }
@@ -912,16 +914,17 @@ topDecl =
   choice
     [ try unsafeModuleDecl,
       try profileDecl,
-      try deprecatedDecl,
       coeffectFormer,
       try coeffectDecl,
       evalDecl,
       resultDecl,
       sigDecl,
       structDecl,
+      oldRefinedDecl,
       try refinedDecl,
       try typeDecl,
-      try shapeAlias,
+      oldShapeDecl,
+      try shapeFormer,
       try useDecl,
       try otherAlias,
       try signature
@@ -962,7 +965,7 @@ profileDecl = do
   features <- profileFeatures
   dotTerm
   -- the file's line decides, in both directions: `profile base.` turns a
-  -- project default off. The sol profile has effects without listing them.
+  -- project default off. No profile has effects without listing them.
   setEffects ("effects" `elem` effectiveFeatures name features)
   pure (TSig "$profile" ([], TCon name [TCon f [] | f <- features]) [])
 
@@ -976,17 +979,6 @@ profileFeatures = many $ do
   unless (f `elem` featureNames) $
     fail ("unknown feature `" ++ f ++ "` (known: " ++ unwords featureNames ++ ")")
   pure (maybe f (const ('-' : f)) minus)
-
--- `deprecated "std/binary".` — a compatibility module names its
--- replacement.  Represented as a TSig for the reserved name
--- `$deprecated:<path>` so Modules.hs can emit a compile warning without
--- a new STop constructor.  Dropped before codegen (it is not a foreign).
-deprecatedDecl :: P STop
-deprecatedDecl = do
-  _ <- lexeme (string "deprecated" <* notFollowedBy (satisfy identChar))
-  spec <- rawString
-  dotTerm
-  pure (TSig ("$deprecated:" ++ spec) ([], TCon "Unit" []) [])
 
 -- `coeffect BuildConfig : Config.` — declares a named ambient read-only
 -- capability / context value (docs/2026-12-02-EFFECTS-PROPOSAL.md).
@@ -1297,8 +1289,14 @@ signature = do
 
 tyApp :: P Ty
 tyApp = do
-  atoms <- some tyAtom
-  pure $ case atoms of
+  hd <- tyAtom
+  -- `T 1 args`: the linear form of T (Frontend.LinearForms)
+  lin <- case hd of
+    TCon _ [] -> isJust <$> optional (try (lexeme (char '1' <* notFollowedBy (satisfy identChar))))
+    _ -> pure False
+  rest <- many tyAtom
+  let hd' = case hd of TCon n [] | lin -> TCon (linearName n) []; t -> t
+  pure $ case hd' : rest of
     [t] -> t
     (TCon n [] : args) -> TCon n args
     (TVarT n : args) -> TVApp n args
@@ -1345,14 +1343,15 @@ tyAtom =
       pure (f, t)
 
 
--- `Pos = Type (n : Int | n > 0).`  A refined alias: wherever it is a
--- parameter's type, the parameter takes the base type and the predicate
--- (Precond.expandRefined). The predicate names only its own binder.
+-- `Pos = Refine (n : Int | n > 0).`  A refined alias: as a parameter's type
+-- the parameter takes the base type and the predicate, as a result type it
+-- is a postcondition (Precond.expandRefined). The predicate names only its
+-- own binder. (docs/2026-12-05-DECLARATION-FORMERS-AND-REFINEMENTS.md)
 refinedDecl :: P STop
 refinedDecl = do
   n <- upperName
   eqSign
-  _ <- keyword "Type"
+  _ <- keyword "Refine"
   (v, t, p) <- parens $ do
     v <- lowerName
     _ <- lexeme (char ':' <* notFollowedBy (char ':'))
@@ -1384,10 +1383,11 @@ typeDecl = do
       args <- some tyAtom
       pure [(n, args)]
 
-shapeAlias :: P STop
-shapeAlias = do
-  n <- upperName
-  eqSign
+-- `Point = Shape { x : Int, y : Int }.`  A named record shape. The
+-- lookAhead keeps `S = Shape.` an alias to a user type named Shape.
+shapeFormer :: P STop
+shapeFormer = do
+  n <- try (upperName <* eqSign <* keyword "Shape" <* lookAhead (symbol "{"))
   fs <- braces (fieldDecl `sepBy1` symbol ",")
   dotTerm
   pure (TShape n fs)
@@ -1398,9 +1398,25 @@ shapeAlias = do
       t <- foldr1 TArrT <$> tyApp `sepBy1` symbol "->"
       pure (f, t)
 
+-- The pre-1.0 spellings are refused with the rewrite (S2 of the declaration
+-- formers page): `Pos = Type (n : Int | ...)` and `Point = { ... }`. Only the
+-- prefix backtracks; once it matches, the error stands.
+oldRefinedDecl :: P STop
+oldRefinedDecl = do
+  n <- try (upperName <* eqSign <* keyword "Type" <* lookAhead (symbol "(" *> lowerName *> lexeme (char ':')))
+  fail ("a refinement is declared with Refine: write `" ++ n ++ " = Refine (...)." ++ "` (the `" ++ n ++ " = Type (x : T | p)` form was removed before 1.0)")
+
+oldShapeDecl :: P STop
+oldShapeDecl = do
+  n <- try (upperName <* eqSign <* lookAhead (symbol "{"))
+  fail ("a record shape is declared with Shape: write `" ++ n ++ " = Shape { ... }.` (the bare `" ++ n ++ " = { ... }` form was removed before 1.0)")
+
 otherAlias :: P STop
 otherAlias = do
-  a <- upperName
+  a0 <- upperName
+  -- `Map 1 = MapLin.`: a name's linear form as an alias (Frontend.LinearForms)
+  lin <- isJust <$> optional (try (lexeme (char '1' <* notFollowedBy (satisfy identChar))))
+  let a = if lin then linearName a0 else a0
   eqSign
   b <- qualTarget
   dotTerm

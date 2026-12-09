@@ -1,4 +1,5 @@
 # Reject repository-owned Python/shell files, including extensionless launchers.
+profile sol, effects.
 Ops = use "../sol/lib/ops".
 
 gitQuery : List String -> String | effect Ops.Process.

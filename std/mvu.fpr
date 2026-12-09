@@ -111,7 +111,7 @@ L = use "list".
 Sys.alive : Int -> Bool .
 
 MC   = Type (MQuit | MLog s).
-Reload = {name : String, from : String, to : String, version : String}.
+Reload = Shape {name : String, from : String, to : String, version : String}.
 # These protocol fields are concrete values. Unconstrained constructor
 # fields would hide their ownership from automatic receive-turn analysis.
 Ev   = Type (ETick | EKey Int | EKeyUp Int | EMsg String String | EResize Int Int

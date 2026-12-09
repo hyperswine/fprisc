@@ -145,7 +145,7 @@ V fpr_prim_fn_F64_x2esqrt(V a) { return bitsd(fsqrt_(dbits(a))); }
 V fpr_prim_fn_F64_x2eofInt(V a) { return bitsd(bi_to_double(a)); }
 /* Some value, as runtime/i32.c builds it for I32.ofInt */
 static V float_some(V value) {
-#if defined(FPR_BUILTIN_ARC) || defined(FPR_BUILTIN_RAW)
+#ifdef FPR_BUILTIN_RAW
   V r = fpr_builtin_alloc_adt(8 + sizeof(V), 1);
 #else
   V r = fpr_alloc(8 + sizeof(V));
@@ -616,7 +616,15 @@ static V vi64(int64_t x) { return vu64((uint64_t)x); }
  * which boxes it again for the code that uses it. */
 static V i64_toField(V a) { return (V)u64(a); }
 static V i64_ofField(V bits) { return vu64((uint64_t)bits); }
+/* rotations are modular (masked); shifts are not: the compiler proves
+ * 0 <= k < 64 (Precond.builtinPres), and the trap is only for a caller that
+ * bypassed it (never a masked or undefined shift) */
 static unsigned cnt64(V k) { return (unsigned)((uint64_t)UNTAG(k) & 63u); }
+static unsigned shift64(V k) {
+  sw n = UNTAG(k);
+  if (n < 0 || n >= 64) fpr_trap("I64: shift count out of range");
+  return (unsigned)n;
+}
 
 static V result_of(unsigned var, V payload) {
   V *r = (V *)fpr_alloc(8 + sizeof(uw));
@@ -686,9 +694,9 @@ static V i64_or(V a, V b) { return vu64(u64(a) | u64(b)); }
 static V i64_xor(V a, V b) { return vu64(u64(a) ^ u64(b)); }
 static V i64_not(V a) { return vu64(~u64(a)); }
 static V i64_neg(V a) { return vu64(0u - u64(a)); }
-static V i64_shl(V a, V k) { return vu64(u64(a) << cnt64(k)); }
-static V i64_shr(V a, V k) { return vu64(u64(a) >> cnt64(k)); }
-static V i64_sar(V a, V k) { return vi64(i64(a) >> cnt64(k)); } /* arithmetic on every target we build */
+static V i64_shl(V a, V k) { return vu64(u64(a) << shift64(k)); }
+static V i64_shr(V a, V k) { return vu64(u64(a) >> shift64(k)); }
+static V i64_sar(V a, V k) { return vi64(i64(a) >> shift64(k)); } /* arithmetic on every target we build */
 static V i64_rotl(V a, V k) { unsigned n = cnt64(k); return n ? vu64((u64(a) << n) | (u64(a) >> (64 - n))) : vu64(u64(a)); }
 static V i64_rotr(V a, V k) { unsigned n = cnt64(k); return n ? vu64((u64(a) >> n) | (u64(a) << (64 - n))) : vu64(u64(a)); }
 static unsigned bit64(V k) {
@@ -877,8 +885,8 @@ FPR_FN(fpr_g_I64_x2exor, i64_xor, 2);
 FPR_FN(fpr_g_I64_x2enot, i64_not, 1);
 FPR_FN(fpr_g_I64_x2eneg, i64_neg, 1);
 FPR_FN(fpr_g_I64_x2eshl, i64_shl, 2);
-FPR_FN(fpr_g_I64_x2eshr, i64_shr, 2);
-FPR_FN(fpr_g_I64_x2esar, i64_sar, 2);
+FPR_FN(fpr_g_I64_x2eshrU, i64_shr, 2);
+FPR_FN(fpr_g_I64_x2eshr, i64_sar, 2);
 FPR_FN(fpr_g_I64_x2erotl, i64_rotl, 2);
 FPR_FN(fpr_g_I64_x2erotr, i64_rotr, 2);
 FPR_FN(fpr_g_I64_x2esetBit, i64_setBit, 2);
@@ -890,7 +898,7 @@ FPR_FN(fpr_g_I64_x2ectz, i64_ctz, 1);
 FPR_FN(fpr_g_I64_x2epopcnt, i64_popcnt, 1);
 FPR_FN(fpr_g_I64_x2eofInt, i64_ofInt, 1);
 FPR_FN(fpr_g_I64_x2eofIntU, i64_ofIntU, 1);
-FPR_FN(fpr_g_I64_x2etrunc, i64_trunc, 1);
+FPR_FN(fpr_g_I64_x2etruncN, i64_trunc, 1);
 FPR_FN(fpr_g_I64_x2etoField, i64_toField, 1);
 FPR_FN(fpr_g_I64_x2eofField, i64_ofField, 1);
 FPR_FN(fpr_g_I64_x2etoInt, i64_toInt, 1);
@@ -946,7 +954,7 @@ static V i32_ofF32Bits(V a) {
   return fpr_i32_pack(c.u);
 }
 static V i32_toF32Bits(V a) { return fpr_f32_from_bits32(fpr_i32_bits(a)); }
-FPR_FN(fpr_g_I32_x2eofI64,i32_ofI64,1);
+FPR_FN(fpr_g_I32_x2etruncNI64,i32_ofI64,1);
 FPR_FN(fpr_g_I32_x2etoI64,i32_toI64,1); FPR_FN(fpr_g_I32_x2etoI64U,i32_toI64U,1);
 FPR_FN(fpr_g_I32_x2etoF64,i32_toF64,1); FPR_FN(fpr_g_I32_x2etoF64U,i32_toF64U,1);
 FPR_FN(fpr_g_I32_x2etoF32,i32_toF32,1); FPR_FN(fpr_g_I32_x2etoF32U,i32_toF32U,1);
@@ -975,8 +983,6 @@ FPR_FN(fpr_prim_obj_error, fpr_prim_fn_error, 1);
 FPR_FN(fpr_g_charAt, g_charAt, 2);
 FPR_FN(fpr_g_strlen, g_strlen, 1);
 FPR_FN(fpr_g_chr, g_chr, 1);
-FPR_FN(fpr_g_intMax, g_intMax, 1);
-FPR_FN(fpr_g_intMin, g_intMin, 1);
 FPR_FN(fpr_g_substr, g_substr, 3);
 FPR_FN(fpr_g_strJoin, g_strJoin, 2);
 FPR_FN(fpr_g_strCompare, g_strCompare, 2);
@@ -989,7 +995,7 @@ FPR_FN(fpr_g_nodeWith, g_nodeWith, 4);
 FPR_FN(fpr_g_nodeSet, g_nodeSet, 3);
 FPR_FN(fpr_g_sortListWith, g_sortListWith, 2);
 FPR_FN(fpr_g_drop, g_drop, 1);
-FPR_FN(fpr_g_arcLive, g_arcLive, 1);
+FPR_FN(fpr_g_Debug_x2earcLive, g_arcLive, 1); /* debug/test only: ARC amendment A4 */
 FPR_FN(fpr_g_heapUsed, g_heapUsed, 1);
 
 

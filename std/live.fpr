@@ -79,7 +79,7 @@ WS = use "ws".
 J = use "json".
 JS = use "javascript".
 D = use "decode".
-M = use "map".
+M = use "sortedmap".
 O = use "option".
 S = use "string".
 KV = use "kvlog".
@@ -173,21 +173,21 @@ Field model = Type (Field String Policy (KV.KvLog -> model -> Snap model) (KV.Kv
 # and sum types) -- its codec, minted by the compiler from the declaration.
 # The value is ONE record: every change writes all of it.  For a list that grows,
 # see `each`.
-field : Policy -> { get : m -> a, set : a -> m -> m, segs : List String, enc : a -> Wire, dec : Wire -> Result a String | r } -> Field m .
+field : unsafe Policy -> { get : m -> a, set : a -> m -> m, segs : List String, enc : a -> Wire, dec : Wire -> Result a String | r } -> Field m .
 field policy path = whole (strcat "model." (strJoin "." path.segs)) policy path.get path.set
   (fn x -> J.fromWire (path.enc x)) (fn v -> path.dec (J.toWire v)).
 
 # the same with a codec of your own, for a field whose type has none
-custom : Policy -> { get : m -> a, set : a -> m -> m, segs : List String | r } -> (a -> J.Value) -> D.Decoder a -> Field m .
+custom : unsafe Policy -> { get : m -> a, set : a -> m -> m, segs : List String | r } -> (a -> J.Value) -> D.Decoder a -> Field m .
 custom policy path enc dec = whole (strcat "model." (strJoin "." path.segs)) policy path.get path.set enc (fn v -> D.run dec v).
 
-whole : String -> Policy -> (m -> a) -> (a -> m -> m) -> (a -> J.Value) -> (J.Value -> Result a String) -> Field m .
+whole : unsafe String -> Policy -> (m -> a) -> (a -> m -> m) -> (a -> J.Value) -> (J.Value -> Result a String) -> Field m .
 whole key policy get set enc dec = Field key policy
   (fn db m -> x = get m; v = enc x; _ = (if KV.get key db == O.Some v then Unit else KV.post key v db); wholeSnap key get enc x)
   (fn db m -> case KV.get key db of
       O.None -> Ok m
     | O.Some v -> (case dec v of Ok x -> Ok (set x m) | Err why -> Err "{key}: {why}")).
-wholeSnap : String -> (m -> a) -> (a -> J.Value) -> a -> Snap m .
+wholeSnap : unsafe String -> (m -> a) -> (a -> J.Value) -> a -> Snap m .
 wholeSnap key get enc x = Snap (fn m -> get m == x) (fn db m -> y = get m; _ = KV.post key (enc y) db; wholeSnap key get enc y).
 
 # A LIST field kept one record per element:
@@ -201,7 +201,7 @@ wholeSnap key get enc x = Snap (fn m -> get m == x) (fn db m -> y = get m; _ = K
 # pass of identity checks and one record.  A store that holds the field as ONE
 # record (it was a `field` before) is read as it is, and rewritten per element
 # at start.
-each : Policy -> { get : m -> List a, set : List a -> m -> m, segs : List String, enc : List a -> Wire, dec : Wire -> Result (List a) String | r } -> (a -> String) -> (a -> a -> Ord.Ordering) -> Field m .
+each : unsafe Policy -> { get : m -> List a, set : List a -> m -> m, segs : List String, enc : List a -> Wire, dec : Wire -> Result (List a) String | r } -> (a -> String) -> (a -> a -> Ord.Ordering) -> Field m .
 each policy path keyOf order =
   base = strcat "model." (strJoin "." path.segs);
   one = fn x -> (case path.enc (x :: Nil) of WList (w :: Nil) -> J.fromWire w | w -> J.fromWire w);
@@ -226,7 +226,7 @@ each policy path keyOf order =
           | Err why -> Err "{base}: {why}")
       | O.Some v -> (case path.dec (J.toWire v) of Ok xs -> Ok (path.set xs m) | Err why -> Err "{base}: {why}")).
 
-eachSnap : (m -> List a) -> (a -> String) -> (a -> J.Value) -> (String -> String) -> List a -> Snap m .
+eachSnap : unsafe (m -> List a) -> (a -> String) -> (a -> J.Value) -> (String -> String) -> List a -> Snap m .
 eachSnap get keyOf one ek xs = Snap (fn m -> get m == xs)
   (fn db m -> ys = get m; _ = diffKeyed db keyOf one ek xs ys; eachSnap get keyOf one ek ys).
 
@@ -372,13 +372,13 @@ restoreGo fields db model = case fields of
 # each field's first snapshot, taken against the store: written = 0, so a field's
 # first change is due at once whatever its policy.  What differs from the store
 # is POSTED; `KV.trySync` says whether it was written.
-start : (fields : List (Field m) | measure fields) -> KV.KvLog -> m -> M.Map String (Int, Snap m, Bool) -> M.Map String (Int, Snap m, Bool) .
+start : (fields : List (Field m) | measure fields) -> KV.KvLog -> m -> M.SortedMap String (Int, Snap m, Bool) -> M.SortedMap String (Int, Snap m, Bool) .
 start fields db model saved = case fields of
     Nil -> saved
   | Field key _ first _ :: r -> start r db model (M.insert key (0, first db model, False) saved).
 
 # ---- the register: the model's single writer ---------------------------------------------
-register : Int -> TCP.Listener -> Rs -> A.Tidy -> String .
+register : unsafe Int -> TCP.Listener -> Rs -> A.Tidy -> String .
 register me listener stInit tInit =
   _ = Sys.loop (stInit, tInit) (fn pair -> case pair of (st0, t0) ->
     case A.tidy me (st0, t0) of (st, t) ->
@@ -392,7 +392,7 @@ register me listener stInit tInit =
   "stopped".
 
 # None = stop serving
-handle : Int -> Int -> Reg -> Rs -> O.Option Rs .
+handle : unsafe Int -> Int -> Reg -> Rs -> O.Option Rs .
 handle me from q st = case st of Rs cfg app model sessions nextSid db saved tickers version told ->
   (case q of
       Snapshot -> _ = A.sendSure me from (Model version (app.project 0 model));
@@ -425,7 +425,7 @@ handle me from q st = case st of Rs cfg app model sessions nextSid db saved tick
         O.Some st).
 
 # one update: the event (journaled first), then its effects, then everyone sees the model
-advance : Int -> Ev m -> Rs -> O.Option Rs .
+advance : unsafe Int -> Ev m -> Rs -> O.Option Rs .
 advance me ev st = case st of Rs cfg app model sessions nextSid db saved tickers version told ->
   seen = (fn e -> if cfg.journal then journal app.codec db e else Unit);
   (case turn seen app.update ev model of (model2, cmds, held) ->
@@ -436,7 +436,7 @@ advance me ev st = case st of Rs cfg app model sessions nextSid db saved tickers
        else O.Some (startTickers me (Rs cfg app model2 sessions nextSid db saved2 tickers (version + 1) told2)))).
 
 # tell every session's writer that has not already been told; answers who has now been told
-broadcast : Int -> M.Map Int Int -> (sids : List Int | measure sids) -> Int -> M.Map Int Bool -> M.Map Int Bool .
+broadcast : Int -> M.SortedMap Int Int -> (sids : List Int | measure sids) -> Int -> M.SortedMap Int Bool -> M.SortedMap Int Bool .
 broadcast me sessions sids version told = case sids of
     Nil -> told
   | sid :: r ->
@@ -453,9 +453,9 @@ goodbye writers = case writers of Nil -> Unit | w :: r -> _ = send w Stop; goodb
 # changed -- an identity check when it did not -- and a changed field is written
 # when its policy allows.  A change inside an AtMostEvery window is not left for
 # the next event: the register sends itself a SaveDue for when the window ends.
-persist : Int -> List (Field m) -> KV.KvLog -> m -> M.Map String (Int, Snap m, Bool) -> M.Map String (Int, Snap m, Bool) .
+persist : Int -> List (Field m) -> KV.KvLog -> m -> M.SortedMap String (Int, Snap m, Bool) -> M.SortedMap String (Int, Snap m, Bool) .
 persist me fields db model saved = persistGo me fields db model saved (Sys.timeUs Unit / 1000).
-persistGo : Int -> (fields : List (Field m) | measure fields) -> KV.KvLog -> m -> M.Map String (Int, Snap m, Bool) -> Int -> M.Map String (Int, Snap m, Bool) .
+persistGo : Int -> (fields : List (Field m) | measure fields) -> KV.KvLog -> m -> M.SortedMap String (Int, Snap m, Bool) -> Int -> M.SortedMap String (Int, Snap m, Bool) .
 persistGo me fields db model saved now = case fields of
     Nil -> saved
   | Field key policy _ _ :: r -> (case M.get key saved of
@@ -476,9 +476,9 @@ settled key saved = case M.get key saved of
   | O.None -> saved.
 
 # everything that changed, whatever the policy says
-flush : List (Field m) -> KV.KvLog -> m -> M.Map String (Int, Snap m, Bool) -> Unit .
+flush : List (Field m) -> KV.KvLog -> m -> M.SortedMap String (Int, Snap m, Bool) -> Unit .
 flush fields db model saved = flushGo fields db model saved.
-flushGo : (fields : List (Field m) | measure fields) -> KV.KvLog -> m -> M.Map String (Int, Snap m, Bool) -> Unit .
+flushGo : (fields : List (Field m) | measure fields) -> KV.KvLog -> m -> M.SortedMap String (Int, Snap m, Bool) -> Unit .
 flushGo fields db model saved = case fields of
     Nil -> Unit
   | Field key _ _ _ :: r ->
@@ -549,12 +549,17 @@ withLast arg w = case w of
 # live model, `update` is not a pure function of its events.
 replay app path = case KV.history path "$event" of
     Err why -> Err why
-  | Ok events -> replayGo app events app.init 1.
-replayGo app events model index = case events of
-    Nil -> Ok model
-  | (_, v) :: r -> (case evOf app.codec v of
-        Err why -> Err "event {index}: {why}"
-      | Ok ev -> (case app.update ev model of (m2, _) -> replayGo app r m2 (index + 1))).
+  | Ok events ->
+      (_, res) = L.fold (fn acc e ->
+          (index, sofar) = acc;
+          (_, v) = e;
+          (index + 1, (case sofar of
+              Err why -> Err why
+            | Ok model -> (case evOf app.codec v of
+                Err why -> Err "event {index}: {why}"
+              | Ok ev -> (case app.update ev model of (m2, _) -> Ok m2)))))
+        (1, Ok app.init) events;
+      res.
 
 # ---- commands ------------------------------------------------------------------------------
 # ONE TURN: `seen` the event (the journal, when it is kept), `update`, then the
@@ -562,6 +567,7 @@ replayGo app events model index = case events of
 # Answers the model after every reply, the commands left for the driver
 # (After, Run, Navigate, Emit, Quit, in the order they were asked), and whether
 # a durable write failed (the broadcast is then withheld).
+turn : unsafe (Ev m -> s) -> (Ev m -> model -> (model, List (Cmd m))) -> Ev m -> model -> (model, List (Cmd m), Bool) .
 turn seen update ev model =
   _ = seen ev;
   t0 = Sys.timeUs Unit;
@@ -569,6 +575,9 @@ turn seen update ev model =
       took = Sys.timeUs Unit - t0;
       turnGo seen update model2 cmds took Nil False).
 
+# a reply's commands are run before the rest of the turn's, and `update` may
+# answer every reply with more: no measure bounds the turn
+turnGo : unsafe (Ev m -> s) -> (Ev m -> model -> (model, List (Cmd m))) -> model -> List (Cmd m) -> Int -> List (Cmd m) -> Bool -> (model, List (Cmd m), Bool) .
 turnGo seen update model cmds took later held = case cmds of
     Nil -> (model, L.reverse later, held)
   | c :: r -> (case c of
@@ -590,6 +599,7 @@ turnGo seen update model cmds took later held = case cmds of
 
 # a reply is an event from the driver: through `update` now, its own commands
 # before the rest of the turn's
+answer : unsafe (Ev m -> s) -> (Ev m -> model -> (model, List (Cmd m))) -> model -> m -> List (Cmd m) -> Int -> List (Cmd m) -> Bool -> (model, List (Cmd m), Bool) .
 answer seen update model msg rest took later held =
   ev = Msg 0 msg;
   _ = seen ev;
@@ -608,28 +618,25 @@ replaceFile path text = case F.writeText "{path}.tmp" text of
     | Err why -> Err "{path}: {why}").
 
 # True when one of them was Quit
-perform reg sessions cmds = performGo reg sessions cmds False.
-performGo reg sessions cmds quit = case cmds of
-    Nil -> quit
-  | c :: r -> (case c of
-        Quit -> performGo reg sessions r True
+perform reg sessions cmds = L.fold (fn quit c -> case c of
+        Quit -> True
       | After ms msg ->
           _ = spawn (fn self -> _ = Sys.sleepUs (ms * 1000); A.sendSure self reg (0, Event (Msg 0 msg)));
-          performGo reg sessions r quit
+          quit
       | Run work ->
           _ = spawn (fn self -> A.sendSure self reg (0, Event (Msg 0 (work Unit))));
-          performGo reg sessions r quit
+          quit
       | Navigate sid url ->
           _ = push sessions sid (J.render (J.object (("nav", J.Text url) :: Nil)));
-          performGo reg sessions r quit
+          quit
       | Emit sid name detail ->
           _ = push sessions sid (J.render (J.object (("emit", J.Text name) :: ("detail", J.Text detail) :: Nil)));
-          performGo reg sessions r quit
+          quit
         # in-turn commands were performed by `turn`; none reach here
-      | _ -> performGo reg sessions r quit).
+      | _ -> quit) False cmds.
 
 # a frame for one session's page (sid 0: every session's)
-push : M.Map Int Int -> Int -> String -> Unit .
+push : M.SortedMap Int Int -> Int -> String -> Unit .
 push sessions sid text =
   if sid == 0 then pushAll (M.values sessions) text
   else case M.get sid sessions of O.Some w -> _ = send w (Push text); Unit | O.None -> Unit.
@@ -642,29 +649,30 @@ pushAll writers text = case writers of Nil -> Unit | w :: r -> _ = send w (Push 
 # told apart by its wire form.
 keyOf codec msg = J.render (J.fromWire (codec.enc msg)).
 
-wanted codec ms key subs = case subs of
-    Nil -> O.None
-  | Every m msg :: r -> (if m == ms and keyOf codec msg == key then O.Some msg else wanted codec ms key r)
-  | SyncClientState _ _ :: r -> wanted codec ms key r.
+wanted codec ms key subs = L.fold (fn found s -> case found of
+    O.Some _ -> found
+  | O.None -> (case s of
+        Every m msg -> (if m == ms and keyOf codec msg == key then O.Some msg else O.None)
+      | SyncClientState _ _ -> O.None)) O.None subs.
 
 # the frame that tells a page to mirror its client state: how often, and the
 # message to send (without its last field, which the page fills with the record
 # of its client state, as the page holds it)
-syncFrame codec subs = case subs of
-    Nil -> O.None
-  | SyncClientState ms msg :: _ ->
-      O.Some (J.render (J.object (("sync", J.object (("every", J.Integer ms) :: ("msg", J.Text (openWire codec msg)) :: Nil)) :: Nil)))
-  | _ :: r -> syncFrame codec r.
+syncFrame codec subs = L.fold (fn found s -> case found of
+    O.Some _ -> found
+  | O.None -> (case s of
+        SyncClientState ms msg ->
+          O.Some (J.render (J.object (("sync", J.object (("every", J.Integer ms) :: ("msg", J.Text (openWire codec msg)) :: Nil)) :: Nil)))
+      | _ -> O.None)) O.None subs.
 openWire codec msg = G.openWire 1 "*" codec msg.
 
 startTickers : Int -> Rs -> Rs .
 startTickers me st = case st of Rs cfg app model sessions nextSid db saved tickers version told ->
   Rs cfg app model sessions nextSid db saved (startGo me app.codec (app.subs model) tickers) version told.
-startGo reg codec subs running = case subs of
-    Nil -> running
-  | Every ms msg :: r -> (if has ms (keyOf codec msg) running then startGo reg codec r running
-      else _ = spawn (ticker reg ms (keyOf codec msg)); startGo reg codec r ((ms, keyOf codec msg) :: running))
-  | SyncClientState _ _ :: r -> startGo reg codec r running.
+startGo reg codec subs running0 = L.fold (fn running s -> case s of
+    Every ms msg -> (if has ms (keyOf codec msg) running then running
+      else _ = spawn (ticker reg ms (keyOf codec msg)); (ms, keyOf codec msg) :: running)
+  | SyncClientState _ _ -> running) running0 subs.
 has : Int -> String -> (xs : List (Int, String) | measure xs) -> Bool .
 has ms name xs = case xs of Nil -> False | (m, n) :: r -> (if m == ms and n == name then True else has ms name r).
 without : Int -> String -> (xs : List (Int, String) | measure xs) -> List (Int, String) .
@@ -722,6 +730,8 @@ session reg poller app conn req = case WS.accept req of
 
 # frames in, events out.  A frame is {"msg": wire, "arg": text} (the client
 # script's shape); what it decodes to is a message of the app's type, or Refused.
+# one frame per turn until the peer leaves: an actor loop, unbounded by design
+reading : unsafe Int -> { dec : Wire -> Result m String | r } -> Int -> Int -> ST.Reader -> ST.Stream -> A.Tidy -> Unit .
 reading reg codec writer sid r0 conn t0 = case A.tidy (myself 0) (r0, t0) of (r, t) ->
   (case WS.receiveOnly 16777216 r conn of (msg, r2) ->
       (case msg of

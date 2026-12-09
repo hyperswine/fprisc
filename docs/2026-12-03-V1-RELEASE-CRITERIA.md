@@ -65,15 +65,15 @@ the language; ExtBase and application modules are not (Q7).
 | HAMT is `Map`, the tree is `SortedMap`; `MutMap`/`HashMap` names go | Q8, Q17 | not started |
 | Shift names, and fixed-width shift counts as a precondition instead of masking | Q15 | `Int` shifts done (2 Dec); fixed-width masking and the `shr`/`sar` names not done |
 | Named truncations are `truncN` | Q16 | `trunc` exists under the old names |
-| `sendArc` becomes `sendFrozen`; `Rc.*`, `--arc`, `FPR_BUILTIN_ARC` go | ARC amendment A1–A5 | not started |
-| Native `Bytes` for arbitrary octets, one meaning on native and Sol | D10, amended 8 Dec | not started; native has no `Bytes` type. The UTF-8-valid `String` guarantee moves to 2.0; 1.0 `String` is bytes |
-| One alias scheme or none | D11 | three schemes exist |
-| std split by layer, modules moved | Q7 | std consolidated 107 to 66 on 24 Nov, later counts have moved (`std/*.fpr` is 83 files); no layer declared |
-| Effects *gate* and `| pure` / `| trusted pure` / `IO` | Q3 amended 3 Dec; goal amendment 8 Dec | contract-level Q3 landed 3 Dec. The gate freezes at 1.0 even if the named surface stays experimental. **Sol must opt in** to named effects like other profiles (reverses the 4 Dec Sol-by-default; not built) |
-| `Shape` / `Refine` declaration formers, S2 before the freeze | formers §1 (5 Dec) | decided, not built |
-| Refined types in results and Shape fields (A10.4, formers §11.1); raw storage for a two-sided refined `Int` field (A10.3) | `Int` amendment A10 (2 Dec); formers §11.1 | decided; not a 1.x deferral |
-| Refutable `let` in a block is a compile error | patterns design (2 Dec); goal amendment 8 Dec | Slice 1 landed (`46c08cbf`: or-patterns, contextual `as`-patterns, case `when` guards, irrefutable `fn` patterns). The refutable-let error is not built. Catch-all lint stays a warning through 1.0 |
-| Module identity hash moves from FNV-1a-64 to BLAKE3, with a pin/lock migration | Q10, goal amendment 8 Dec | not started; today's hash is FNV-1a-64 (semantics §9) |
+| `sendArc` becomes `sendFrozen`; `Rc.*`, `--arc`, `FPR_BUILTIN_ARC` go | ARC amendment A1–A5 | `sendFrozen`, `Rc.*` removal and `Debug.arcLive` landed; option C removed `--arc`, `ARC=1` images and `FPR_BUILTIN_ARC`, retaining the ownership pass internally for `--heap-budget` units. The `sendArc` alias still needs removal before the freeze |
+| Native `Bytes` for arbitrary octets, one meaning on native and Sol | D10, amended 8 Dec | native `Bytes` and `Utf8` landed with Sol's operations ([native Bytes](2026-12-09-NATIVE-BYTES.md)); std binary surfaces still use byte strings. The UTF-8-valid `String` guarantee moves to 2.0; 1.0 `String` is bytes |
+| One alias scheme or none | D11 | std module aliases, deprecated std copies and `intMax`/`intMin` removed; `sendArc`'s transitional alias remains |
+| std split by layer, modules moved | Q7 | `std/layers.tsv` declares layers and CI checks std import direction; compiler admission remains open ([layer review](2026-12-09-STD-API-AND-LAYER-ENFORCEMENT.md)) |
+| Effects *gate* and `| pure` / `| trusted pure` / `IO` | Q3 amended 3 Dec; goal amendment 8 Dec | contract-level Q3 landed 3 Dec. The gate freezes at 1.0 even if the named surface stays experimental. Sol now opts in to named effects like other profiles |
+| `Shape` / `Refine` declaration formers, S2 before the freeze | formers §1 (5 Dec) | S2 landed ([delivery](2026-12-09-SHAPE-REFINE-S2.md)); the linearity move remains open |
+| Refined results and constructor fields; raw storage for a two-sided refined `Int` field | `Int` amendment A10; formers §11.1 | refined results and constructor fields landed; Shape fields are refused in 1.0 by the 9 Dec decision. Raw storage remains open ([refined fields](2026-12-09-REFINED-FIELDS.md)) |
+| Refutable `let` in a block is a compile error | patterns design (2 Dec); goal amendment 8 Dec | refutable block lets are refused; catch-all lint stays a warning through 1.0 |
+| Module identity hash moves from FNV-1a-64 to BLAKE3, with a pin/lock migration | Q10, goal amendment 8 Dec | BLAKE3 and `fpr repin` landed 9 Dec ([module hash](2026-12-09-BLAKE3-MODULE-HASH.md)) |
 | Trust list is a named transitional policy with a published shrink target; every unsafe function has an explicit `unsafe` signature; stale markers removed; entry/exit ownership is documented | semantics §8; style audit; goal amendment 8 Dec | `approvedLibraries` has 98 paths (84 `std/`, 14 `sol/lib/`). Shrink target and named owner are not yet published |
 | `print` output: stable or not | semantics draft `[decide]` | not decided |
 

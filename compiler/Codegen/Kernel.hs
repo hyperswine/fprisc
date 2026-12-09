@@ -507,8 +507,8 @@ lowerCheckedRecord plan = finishKernel policy InlineCallbacks callbacks (recordS
       emit TVal (OCall (stageFallback op) inputs) >>= close . TRet
 
 
--- Vec.mapAs layout f v: a layout-changing map. The output vector is built
--- by the runtime (Vec.new or Vec.newAs layout, then one push per element),
+-- Vector.mapAs layout f v: a layout-changing map. The output vector is built
+-- by the runtime (Vector.new or Vector.newAs layout, then one push per element),
 -- the callback is the ORDINARY tagged function (its own messages, its own
 -- fuel tick), and the input is freed at the end. Int, boxed and float inputs are read as
 -- one word; an Int word is tagged on the way in. No callback is cloned.
@@ -542,8 +542,8 @@ lowerCheckedMapAs plan = do
       addr <- emit TAddr (OAddress vec)
       count <- load TInt addr 8
       out0 <- if null (mapAsLayout k)
-        then do unit <- emit TVal (ONullary 0 0); emit TVal (OCall (halCallee "Vec.new" 1) [unit])
-        else do spec <- emit TVal (OString (mapAsLayout k)); emit TVal (OCall (halCallee "Vec.newAs" 1) [spec])
+        then do unit <- emit TVal (ONullary 0 0); emit TVal (OCall (halCallee "Vector.Lin.new" 1) [unit])
+        else do spec <- emit TVal (OString (mapAsLayout k)); emit TVal (OCall (halCallee "Vector.Lin.newAs" 1) [spec])
       zero <- constant 0; one <- constant 1
       setup <- freshB; loop <- freshB; body <- freshB; done <- freshB
       tagIt <- freshB; rawIt <- freshB; joined <- freshB
@@ -573,14 +573,14 @@ lowerCheckedMapAs plan = do
       element <- freshParam TVal
       open joined [element]
       mapped <- emit TVal (OCall (Callee (mapAsOriginal k) Local (replicate (length args) TVal) TVal) (caps ++ [fst element]))
-      out' <- emit TVal (OCall (halCallee "Vec.push" 2) [mapped,fst out])
+      out' <- emit TVal (OCall (halCallee "Vector.Lin.push" 2) [mapped,fst out])
       i' <- emit TInt (OKernelArith Add (fst i) one)
       close (TBr loop [i',out'])
       open done [resultOut]
-      _ <- emit TVal (OCall (halCallee "Vec.free" 1) [vec])
+      _ <- emit TVal (OCall (halCallee "Vector.Lin.free" 1) [vec])
       close (TRet (fst resultOut))
       open fallback []
       fun <- emit TVal (OFunValue (mapAsOriginal k))
       closure <- foldM (\h a -> emit TVal (OApply h [a])) fun caps
       spec <- emit TVal (OString (mapAsLayout k))
-      emit TVal (OCall (halCallee "Vec.mapAs" 3) [spec,closure,vec]) >>= close . TRet
+      emit TVal (OCall (halCallee "Vector.Lin.mapAs" 3) [spec,closure,vec]) >>= close . TRet

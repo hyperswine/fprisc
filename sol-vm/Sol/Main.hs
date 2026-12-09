@@ -46,7 +46,7 @@ import Sol.Specialize (specializeFunctions)
 import Numeric (showHex)
 import Compiler.Compile.Support (impureViewPrimitives)
 import Effects (EffectEnv (..), EffectResult, checkEffectsIn, formatMutationReport, solPrimitiveClasses, effectDiagnostics, formatBlockRequirements, formatCapabilityReport, formatEffectsReport, formatPlanReport, formatRequirementsReport, fileHasEffects, lowerEffectsTraced)
-import Precond (applyPreconds, expandRefined, preInts, preTable, refinedErrors, refinedTable, refusals, validatePre, validatePreUses)
+import Precond (applyPreconds, expandRefined, preInts, preTable, refinedCtors, refinedErrors, refinedTable, refusals, validatePre, validatePreUses)
 import Safety (checkSafety, safetyDiagnostics, safetySuggestions, trustedLibraryChecker)
 import Sol.Bytecode
 import Sol.Cache (Prepared (..), cached, cachedPrelude, checkedLibraries, phase, phaseIO, recordCheckedLibraries)
@@ -305,9 +305,10 @@ runEffectInspection report path formatter = do
       userRaw = drop nLib utopsXP
       sigs = sigTable (ptopsAll ++ utopsXP)
       refined = refinedTable (ptopsAll ++ utopsXP)
-      (_, ptopsExp) = expandRefined refined <$> expandStructs sigs ptopsAll
-      (_, topsExp) = expandRefined refined <$> expandStructs sigs utopsXP
-      (_, userTopsExp) = expandRefined refined <$> expandStructs sigs userRaw
+      ctorRefs = refinedCtors refined (ptopsAll ++ utopsXP)
+      (_, ptopsExp) = expandRefined refined ctorRefs <$> expandStructs sigs ptopsAll
+      (_, topsExp) = expandRefined refined ctorRefs <$> expandStructs sigs utopsXP
+      (_, userTopsExp) = expandRefined refined ctorRefs <$> expandStructs sigs userRaw
   trustedNames <- readIORef trustRef
   let trustedForEffects = trustedNames <> S.fromList [n | TBind n _ _ _ <- ptopsExp]
       userNames = S.fromList [m | TBind m _ _ _ <- utops]
@@ -771,8 +772,9 @@ compileScriptSession session report slicing mLibShapes path src ptopsAll0 utops 
   let sigs = sigTable (ptops ++ utopsX0)
       structs = structTable (ptops ++ utopsX0)
       refined = refinedTable (ptops ++ utopsX0)
-      (perrs, ptopsExp0) = expandRefined refined <$> expandStructs sigs ptops
-      (structErrs1, topsExp0) = expandRefined refined <$> expandStructs sigs utopsX0
+      ctorRefs = refinedCtors refined (ptops ++ utopsX0)
+      (perrs, ptopsExp0) = expandRefined refined ctorRefs <$> expandStructs sigs ptops
+      (structErrs1, topsExp0) = expandRefined refined ctorRefs <$> expandStructs sigs utopsX0
   unless (null (perrs ++ structErrs1)) $ do
     Editor.legacy report "sig-struct" (perrs ++ structErrs1)
     diagnostic "=== SIG/STRUCT: ERRORS ==="
@@ -788,7 +790,8 @@ compileScriptSession session report slicing mLibShapes path src ptopsAll0 utops 
       userNames = S.fromList [m | TBind m _ _ _ <- utops]
   plain <- plainNames utops
   let effRes = checkEffectsIn solImpurePrimitives (EffectEnv isTrustedForEffects (`S.notMember` userNames) plain (`M.lookup` solPrimitiveClasses)) (map evalForSafety (ptopsExp0 ++ topsExp0))
-      -- Sol has effects by default: the pass always runs for a script
+      -- the pass always runs for a script: `| pure` / `IO` contracts need no
+      -- feature, and the feature boundary is checked per file inside it
       effectsUsed = True
       effErrs = if effectsUsed then effectDiagnostics effRes else []
   unless (null effErrs) $ do
@@ -855,6 +858,8 @@ compileScriptSession session report slicing mLibShapes path src ptopsAll0 utops 
           diagnostic "=== TYPE ERRORS ==="
           mapM_ (diagnostic . ("  * " ++)) (anchoredDiagnostics terrs)
           exitFailure
+        -- non-fatal inference findings (refutable block lets in 0.18)
+        mapM_ (diagnostic . ("warning: " ++)) (anchoredDiagnostics (inferenceWarnings result))
         let namedHoles = [(n, t) | (n, t) <- holes, not (null n)]
         unless (null namedHoles) $ do
           Editor.legacy report "typed-hole" ["got into a typed hole, ?" ++ n ++ " : " ++ t | (n,t) <- namedHoles]

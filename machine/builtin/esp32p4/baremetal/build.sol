@@ -14,7 +14,7 @@
 # heap statistics), P4_FLASH_CHECK=1 (link for the flash bench; the program
 # defaults to flash_sample.fpr), and FPRISC_ROOT (default: the repository
 # holding the current directory).
-unsafe program.
+unsafe sol, effects.
 C = use "check".
 
 # Every command of the build. The handler decides what running means.
@@ -42,7 +42,7 @@ runCommand dir argv = status = unwrap (Proc.streamNow (ProcessSpec argv dir [] "
 # the --dry-run handler
 showCommand dir argv = print "({dir}) {Str.join " " argv}".
 
-Config = { root : String, here : String, build : String, cc : String, mode : String, heapStats : List String }.
+Config = Shape { root : String, here : String, build : String, cc : String, mode : String, heapStats : List String }.
 # the settings of this build, provided once by `build`; `compile` and `build`
 # need no contract: theirs (Conf and Cmd) is inferred and met by `entry`
 Conf = Coeffect Config.

@@ -15,8 +15,8 @@ R = use "result".
 S = use "string".
 Ord = use "order".
 
-Version = { parts : List Int, tag : String, text : String }.
-Pin = { exact : Bool, version : Version }.
+Version = Shape { parts : List Int, tag : String, text : String }.
+Pin = Shape { exact : Bool, version : Version }.
 
 isTagChar : Int -> Bool .
 isTagChar c = S.isDigit c or S.isAlpha c or c == 45 or c == 46.

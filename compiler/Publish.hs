@@ -2,6 +2,7 @@
 -- learn about an image until its build and atomic install have completed.
 module Publish (publishMain, watchMain) where
 
+import Blake3 (moduleHashDigits, readModuleHash, showModuleHash, storeBlobName)
 import Control.Concurrent (threadDelay, myThreadId, throwTo)
 import Control.Exception (IOException, AsyncException(UserInterrupt), bracket, catch)
 import Control.Monad (unless, when)
@@ -44,7 +45,7 @@ withPublisher action = do
 latestBinding :: String -> IO (String, String)
 latestBinding name = do
   db <- readExisting ".fpr/versions.db"
-  case reverse [(v,h) | l <- lines db, [n,v,h] <- [words l], n == name] of
+  case reverse [(v,h) | l <- lines db, [n,v,t] <- [words l], n == name, Just h <- [readModuleHash t]] of
     x : _ -> pure x
     [] -> failWith ("publish: no committed binding for " ++ name)
 
@@ -69,9 +70,9 @@ publishMain args = case args of
 publishBinding :: String -> String -> String -> IO ()
 publishBinding name version hash = do
   exe <- getExecutablePath
-  unless (length hash == 16 && all (`elem` "0123456789abcdef") hash) $ failWith "publish: invalid committed hash"
+  unless (length hash == moduleHashDigits && all (`elem` "0123456789abcdef") hash) $ failWith "publish: invalid committed hash"
   cache <- newIORef M.empty
-  frozen <- loadModule cache [] (".fpr/store" </> (hash ++ ".fpr"))
+  frozen <- loadModule cache [] (".fpr/store" </> storeBlobName hash)
   case frozen of
     Right unit | muHash unit == hash -> pure ()
     _ -> failWith "publish: committed source identity mismatch"
@@ -92,12 +93,12 @@ publishBinding name version hash = do
     bracket (openTempFile root ".module-build")
             (\(p,h) -> hClose h `catch` ignore >> removeIfPresent p) $ \(tmp,h) -> do
       hClose h
-      result <- rawSystem exe ["build", root </> (hash ++ ".fpr"), "--module", "-o", tmp]
+      result <- rawSystem exe ["build", root </> storeBlobName hash, "--module", "-o", tmp]
       unless (result == ExitSuccess) $ exitWith result
       renameFile tmp image
   unless (previous == hash) $ atomicWrite ledger (history ++ intercalate "\t" [name,version,previous,hash,image] ++ "\n")
   -- The host-specific journal avoids mixing incompatible target artifacts.
-  putStrLn ("published " ++ name ++ "." ++ version ++ "#" ++ hash ++ " " ++ image ++ " journal=" ++ ledger)
+  putStrLn ("published " ++ name ++ "." ++ version ++ "#" ++ showModuleHash hash ++ " " ++ image ++ " journal=" ++ ledger)
   hFlush stdout
   where
     ignore :: IOException -> IO ()

@@ -21,9 +21,9 @@ mapLayoutEvidenceM :: Functor m => (Type -> m Type) -> LayoutEvidence -> m Layou
 mapLayoutEvidenceM f (StaticLayout t s)=(`StaticLayout` s) <$> f t
 mapLayoutEvidenceM f (ForwardLayout t s)=(`ForwardLayout` s) <$> f t
 builderName :: VectorBuilder -> String
-builderName BuildEmpty="Vec.new"
-builderName BuildFromList="Vec.fromList"
-builderName BuildMap="Vec.map"
+builderName BuildEmpty="Vector.Lin.new"
+builderName BuildFromList="Vector.Lin.fromList"
+builderName BuildMap="Vector.Lin.map"
 builderRuntimeName :: VectorBuilder -> String
 builderRuntimeName b=builderName b++"As"
 -- Source arguments remaining after the explicit layout-evidence operand.

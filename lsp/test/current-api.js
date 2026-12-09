@@ -42,7 +42,7 @@ const ask = (method, file, line=0, character=0) => request('textDocument/' + met
   const caps = await request('initialize', { rootUri: uri(temp), initializationOptions: { home } });
   assert(caps.capabilities.completionProvider);
   const file = path.join(temp, 'app.fpr');
-  open(file, 'profile base.\nTerm = use "std/term".\nmain = Term.run.\nEv msg = Type (Msg msg | Quit).\nBlock = Layout { size : Word, next : Block }.\nModel = { count : Int }.\n# Foreign docs\nOs.poll : List Int -> List Int.\ncodec = @Ev.\nvalue = Os.poll Nil.\nprobe = timeNow 0.');
+  open(file, 'profile base.\nTerm = use "std/term".\nmain = Term.run.\nEv msg = Type (Msg msg | Quit).\nBlock = Layout { size : Word, next : Block }.\nModel = Shape { count : Int }.\n# Foreign docs\nOs.poll : List Int -> List Int.\ncodec = @Ev.\nvalue = Os.poll Nil.\nprobe = timeNow 0.');
   const symbols = await ask('documentSymbol', file);
   assert.equal(symbols.find(s => s.name === 'Ev').kind, 10);
   assert.deepEqual(symbols.find(s => s.name === 'Ev').children.map(s => s.name), ['Msg', 'Quit']);

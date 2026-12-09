@@ -29,6 +29,7 @@ import qualified Project
 import qualified Pkg
 import qualified Build
 import qualified Commit
+import qualified Repin
 import qualified Compile
 import qualified Sol.Main
 import qualified Sol.Http
@@ -60,7 +61,7 @@ usage =
       "  fpr compile [flags] <in.fpr> <out.s>   AOT for a --system (bare-metal | qos-native | qos-portable | posix [--host=unix|esp-idf])",
       "    the file declares its profile: `profile builtin|base|extbase|sol.` (docs/2026-09-19-PROFILES.md)",
       "    --target riscv32imc              scalar RV32 assembly for RV32IMC/ILP32 firmware",
-      "    --profile=builtin --arc             the raw ABI with first-order automatic ARC",
+      "    --profile=builtin --raw             the raw ABI: allocation-free, the C ABI of --lib/--export",
       "    --editor-json                      check only; versioned diagnostics, inputs and inferred types",
       "    --callables[=summary|json]          checked callable census/summaries (compile; stderr)",
       "    --remarks[=hot|all|json]             native optimization remarks (compile/build; stderr)",
@@ -72,6 +73,7 @@ usage =
       "  fpr stdcheck <file.fpr>                the std proof pass (intervals, measures, WCET); not `fpr check`",
       "  fpr commit <file.fpr> [--major]        mint an immutable version into .fpr/",
       "  fpr pin <file.fpr> [--deps] [--update[=spec,..]]  pin (or re-pin) its uses for commit",
+      "  fpr repin [PATH ...]              move pre-1.0 16-hex pins, .fpr/store and versions.db to #b3: BLAKE3",
       "  fpr versions [name]                    list committed versions (use \"name#hash\")",
       "  fpr publish <module.fpr>              publish an immutable host module; --stored NAME uses a commit",
       "  fpr watch <module.fpr> [--once]        publish on saves; --module NAME launches an app",
@@ -114,6 +116,7 @@ main = do
     ("stdcheck" : rest) -> withArgs ("--stdcheck" : rest) Compile.compileMain
     ("commit" : rest) -> Commit.commitMain rest
     ("pin" : rest) -> Commit.pinMain rest
+    ("repin" : rest) -> Repin.repinMain rest
     ("versions" : rest) -> Commit.versionsMain rest
     ("push" : rest) -> Commit.pushMain rest
     ("pull" : rest) -> Commit.pullMain rest

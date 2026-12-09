@@ -25,7 +25,7 @@ injectedNames :: [Name]
 injectedNames =
   [ "and", "or", "not", "and2", "or2", "error", "Ok", "Err", "Result", "Option", "None", "Some", "Cons", "Nil", "True", "False", "Unit", "Bool"
   , "Path", "Int.mod", "Int.pow", "String", "$cast", "$unsafe", "main"
-  , "measure", "mulMV", "mulMM", "f64frombits", "f32frombits", "Vec.newAs", "Vec.map"
+  , "measure", "mulMV", "mulMM", "f64frombits", "f32frombits", "Vector.Lin.newAs", "Vector.Lin.map"
   , "EffectTrace.emit"
   ]
 

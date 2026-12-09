@@ -76,7 +76,7 @@ expandLayout l fs0 = do
             "I64" -> (ty "I64", call "Mem.read64" [here], call "Mem.write64" [here, v "x"])
             "I32" -> (ty "I32", call "Mem.read32" [here], call "Mem.write32" [here, v "x"])
             "Addr" -> (ty "Addr", call "Addr.ofI64" [call "Mem.read64" [here]], call "Mem.write64" [here, call "Addr.toI64" [v "x"]])
-            "Int" -> (ty "Int", call "I64.toInt" [call "Mem.read64" [here]], call "Mem.write64" [here, call "I64.trunc" [v "x"]])
+            "Int" -> (ty "Int", call "I64.toInt" [call "Mem.read64" [here]], call "Mem.write64" [here, call "I64.truncN" [v "x"]])
             "U8" -> (ty "Int", call "Mem.read8" [here], call "Mem.write8" [here, v "x"])
             "U16" -> (ty "Int", call "Mem.read16" [here], call "Mem.write16" [here, v "x"])
             "U32" -> (ty "I32", call "Mem.read32" [here], call "Mem.write32" [here, v "x"])

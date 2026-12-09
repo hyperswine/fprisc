@@ -27,7 +27,7 @@ hex : String -> String .
 hex s = n = strlen s;
   if n == 0 then "" else
     (case Bytes.pack 0 (2 * n) (hexInto s 0 n (Bytes.new (2 * n))) of (out, b) -> _ = Bytes.free b; out).
-hexInto : String -> (i : Int | measure (n - i)) -> (n : Int) -> Vector Int -> Vector Int .
+hexInto : String -> (i : Int | measure (n - i)) -> (n : Int) -> Vector 1 Int -> Vector 1 Int .
 hexInto s i n b | i >= n = b.
 hexInto s i n b = c = charAt s i;
   hexInto s (i + 1) n (Bytes.put (2 * i + 1) (hexCode (band c 15)) (Bytes.put (2 * i) (hexCode (c / 16)) b)).

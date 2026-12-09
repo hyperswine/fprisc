@@ -8,6 +8,7 @@
 #   sol sol/examples/deferred_publish.sol
 #   sol --dry-run sol/examples/deferred_publish.sol     # commits and uploads nothing
 
+profile sol, effects.
 Release = Effect {
   # happens at once: only a `>!` statement may reach a handler that does it
   upload : String -> Result Unit String | irreversible,

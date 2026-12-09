@@ -250,11 +250,11 @@ Precedence, loosest first:
   arbitrary octets in `Bytes`, is **moved to 2.0** (D10;
   [goal amendment](2026-12-08-V1-GOAL-AMENDMENT.md) §1.5). **1.0 must still
   ship a native `Bytes` type** for arbitrary octets, with one meaning on
-  native and Sol. *Today:* nothing validates UTF-8 (`chr 233` is a one-byte
-  string); `String.codes`/`fromCodes` work on bytes; native has no `Bytes`
-  type (core spec §4); Sol counts code points for string length. What `chr`
-  becomes under a UTF-8 `String`, and a slice at a byte offset inside a
-  code point, wait with D10 for 2.0.
+  native and Sol. Native `Bytes` and `Utf8` landed 9 December with Sol's
+  operations ([native Bytes](2026-12-09-NATIVE-BYTES.md)). `String` validity
+  is not checked (`chr 233` is a one-byte string); `String.codes`/`fromCodes`
+  work on bytes. `chr` stays a byte maker and slicing stays byte-based until
+  2.0; their behavior under a UTF-8 `String` waits with D10 for 2.0.
 - **[is] Interpolation** `"{e}"` renders `e` with the value printer:
   `True`; `[1, 2]`; `(1, a)`; `{a = 1, b = x}`; `B q 2`; `Some (Some x)`;
   `A (-1)`. Strings inside a structure are printed without quotes or escapes.
@@ -435,15 +435,15 @@ Precedence, loosest first:
   `.fpr/store/<hash>.fpr` is used: looked up under the working directory,
   then the home and path roots. A missing or different module with no stored
   copy is an error.
-- **[is] The hash today** is 64 bits (FNV-1a, 16 hex digits) over the
+- **[is] The hash** is 128 bits of BLAKE3, written `#b3:` and 32 hex digits,
+  over the
   compiler's printout of the module's syntax tree with positions removed
   and each `use` replaced by the hash it resolved to. So it covers the
   module and everything it imports; comments and spacing do not change it.
-- **[decided 8 Dec 2026] Before 1.0-rel, module identity moves to BLAKE3.**
-  This is a breaking change for pins, locks and `T@hash` identities; a
-  documented migration must ship with it
-  ([goal amendment](2026-12-08-V1-GOAL-AMENDMENT.md) §1.8). *Not
-  implemented.*
+  The 8 December decision to replace FNV-1a-64 landed 9 December: a
+  16-digit pin is refused with the migration command `fpr repin`
+  ([goal amendment](2026-12-08-V1-GOAL-AMENDMENT.md) §1.8;
+  [BLAKE3 module hash](2026-12-09-BLAKE3-MODULE-HASH.md)).
 - **[is] A module's identity is its hash.** A type is `T@hash`: two versions
   of a module can be linked into one program, and their values do not mix
   (`cannot unify T@… with T@…`). Two files with the same hash are the same
@@ -452,13 +452,11 @@ Precedence, loosest first:
   `name version hash`. The same hash is a no-op; a signature that only grows
   is a patch; anything else is a major version and needs `--major`.
   `fpr pin` writes pins into a file.
-- **[decide] Is the hash an integrity guarantee?** FNV-1a-64 is not
-  collision-resistant, and the printout changes whenever the compiler's
-  syntax tree changes shape (one special case already exists to keep old
-  pins valid). The 8 December decision (move to BLAKE3 before the freeze)
-  is the choice of hash; the remaining question is how pins are migrated
-  and what is still frozen about the printout once BLAKE3 is in place.
-  Core spec Q10 says packages are "identified by hash".
+- **[decide] What is frozen about the hash input?** BLAKE3, 128 bits, is
+  collision-resistant, but the printout it covers is still the compiler's
+  and can change when its syntax tree changes shape. The migration is
+  documented in [BLAKE3 module hash](2026-12-09-BLAKE3-MODULE-HASH.md);
+  what is frozen about the printout remains to be decided.
 - **[decide] The store is found from the working directory,** not from the
   project or the importing file.
 - **[decide] Deprecated std names** are rewritten for an unpinned `use` only.

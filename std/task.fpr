@@ -3,7 +3,7 @@
 # detected even when another worker stalls; failure cancels the siblings and
 # retires the inbox, isolating late completions from the caller's messages.
 # Base program panics remain program panics: fallible work should return Result.
-M = use "map".
+M = use "sortedmap".
 A = use "actor".
 Ord = use "order".
 

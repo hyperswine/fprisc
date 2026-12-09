@@ -1,6 +1,6 @@
 # matrix.sol — a 2D Numeric matrix over the linear SoA Vector, plus CSV in
 # and out. Row-major cells live in ONE Vec column, so elementwise maps go
-# through Vec.map and hit the typed JIT tier; indexed work (matmul,
+# through Vector.map and hit the typed JIT tier; indexed work (matmul,
 # row/col selection) threads the Vec through get/set the same way the
 # Prolog engine threads its heap.
 #
@@ -9,7 +9,7 @@
 # The wrapper is LINEAR and the Vector field is DECLARED (not a bare type
 # var), so the checker tracks the payload: dropping a matrix, using one
 # twice, or leaking the Vec out of a destructure is a compile error.
-# Interrogations thread — (x, Matrix) back, same shape as Vec.len.
+# Interrogations thread — (x, Matrix) back, same shape as Vector.len.
 #
 #   mx = use "../lib/matrix". M = mx.M.
 #
@@ -22,50 +22,52 @@
 
 base = use "base".
 
-Matrix 1 a = Type (Mat Int Int (Vector a)).
+Matrix 1 a = Type (Mat Int Int (Vector 1 a)).
 # `xs == []` would compare a list of floats, which == does not reach
 mNil xs = case xs of [] -> True | _ -> False.
 
 # ---- construction ----------------------------------------------------------
 
-mFromRows rss | mNil rss = Mat 0 0 (Vec.new Unit).
-mFromRows rss =
-  r0 :: _ = rss;
-  c = List.len r0;
-  Mat (List.len rss) c (Vec.fromList (mFlatten c rss)).
+mFromRows rss = case rss of
+    [] -> Mat 0 0 (Vector.Lin.new Unit)
+  | r0 :: _ -> c = List.len r0; Mat (List.len rss) c (Vector.Lin.fromList (mFlatten c rss)).
 
 # ragged input is the caller's bug: the first row's width is the contract,
 # and a mismatch panics rather than silently mis-indexing every later cell
-mFlatten c rss | mNil rss = [].
-mFlatten c rss | (r :: _) <- rss, List.len r != c =
-  error "matrix: ragged row ({List.len r} fields vs {c})".
-mFlatten c rss = r :: rest = rss; r + (mFlatten c rest).
+mFlatten : Int -> (rss : List (List a) | measure rss) -> List a .
+mFlatten c rss = case rss of
+    [] -> []
+  | r :: rest -> (if List.len r != c then error "matrix: ragged row ({List.len r} fields vs {c})"
+      else r + (mFlatten c rest)).
 
-mRep n x | n == 0 = [].
+mRep : (n : Int | measure n) -> a -> List a .
+mRep n x | n <= 0 = [].
 mRep n x = x :: mRep (n - 1) x.
 
 # 0 .. n-1: row/column indices are 0-based
 mIota n = mIotaFrom 0 n.
+mIotaFrom : (i : Int | measure (n - i)) -> (n : Int) -> List Int .
 mIotaFrom i n | i >= n = [].
 mIotaFrom i n = i :: mIotaFrom (i + 1) n.
 
-# ---- interrogation (threads, like Vec.len) ---------------------------------
+# ---- interrogation (threads, like Vector.len) ---------------------------------
 
 mDims m = Mat r c v = m; (r, c, Mat r c v).
 
 mGet i j m =
   Mat r c v = m;
-  (x, v2) = Vec.get (i * c + j) v;
+  (x, v2) = Vector.Lin.get (i * c + j) v;
   (x, Mat r c v2).
 
 mSet i j x m =
   Mat r c v = m;
-  Mat r c (Vec.set (i * c + j) x v).
+  Mat r c (Vector.Lin.set (i * c + j) x v).
 
 # n cells starting at k, striding s (shared by row and col)
-mGather k s n v | n == 0 = ([], v).
+mGather : Int -> Int -> (n : Int | measure n) -> Vector 1 a -> (List a, Vector 1 a) .
+mGather k s n v | n <= 0 = ([], v).
 mGather k s n v =
-  (x, v2) = Vec.get k v;
+  (x, v2) = Vector.Lin.get k v;
   (xs, v3) = mGather (k + s) s (n - 1) v2;
   (x :: xs, v3).
 
@@ -80,9 +82,10 @@ mCol j m =
   (xs, Mat r c v2).
 
 # rows by 0-based index, in the order given, as lists
-mRowsAt is m | mNil is = ([], m).
-mRowsAt is m =
-  i :: rest = is;
+mRowsAt : (is : List Int | measure is) -> Matrix a -> (List (List a), Matrix a) .
+mRowsAt is m = case is of
+    [] -> ([], m)
+  | i :: rest ->
   (xs, m2) = mRow i m;
   (rss, m3) = mRowsAt rest m2;
   (xs :: rss, m3).
@@ -97,8 +100,8 @@ mHead n m =
   (r, c, m2) = mDims m;
   mSelectRows (mIota (Numeric.min n r)) m2.
 
-mPicks js xs | mNil js = [].
-mPicks js xs = j :: rest = js; xs ! j :: mPicks rest xs.
+mPicks : (js : List Int | measure js) -> List a -> List a .
+mPicks js xs = case js of [] -> [] | j :: rest -> xs ! j :: mPicks rest xs.
 
 mSelectCols js m =
   (rss, m2) = mAllRows m;
@@ -106,13 +109,14 @@ mSelectCols js m =
 
 # ---- maps ------------------------------------------------------------------
 
-# elementwise: ONE Vec.map over the cells column — this is the JIT path
-mMap f m = Mat r c v = m; Mat r c (Vec.map f v).
+# elementwise: ONE Vector.map over the cells column — this is the JIT path
+mMap f m = Mat r c v = m; Mat r c (Vector.Lin.map f v).
 
-mOverStride k s n f v | n == 0 = v.
+mOverStride : Int -> Int -> (n : Int | measure n) -> (a -> a) -> Vector 1 a -> Vector 1 a .
+mOverStride k s n f v | n <= 0 = v.
 mOverStride k s n f v =
-  (x, v2) = Vec.get k v;
-  mOverStride (k + s) s (n - 1) f (Vec.set k (f x) v2).
+  (x, v2) = Vector.Lin.get k v;
+  mOverStride (k + s) s (n - 1) f (Vector.Lin.set k (f x) v2).
 
 mMapRow i f m = Mat r c v = m; Mat r c (mOverStride (i * c) 1 c f v).
 mMapCol j f m = Mat r c v = m; Mat r c (mOverStride j c r f v).
@@ -122,13 +126,19 @@ mMapRows f m = (rss, m2) = mAllRows m; (map f rss, m2).
 
 # ---- algebra ---------------------------------------------------------------
 
-mDot xs ys | mNil xs = 0.
-mDot xs ys = x :: xr = xs; y :: yr = ys; x * y + mDot xr yr.
+# unequal lengths are the caller's bug, named rather than a failed binding
+mDot : (xs : List Int | measure xs) -> List Int -> Int .
+mDot xs ys = case xs of
+    [] -> 0
+  | x :: xr -> (case ys of
+        y :: yr -> x * y + mDot xr yr
+      | [] -> error "matrix: dot of unequal lengths").
 
-mSum xs | mNil xs = 0.
-mSum xs = x :: r = xs; x + mSum r.
+mSum : (xs : List Int | measure xs) -> Int .
+mSum xs = case xs of [] -> 0 | x :: r -> x + mSum r.
 
-mTRows c rss | c == 0 = [].
+mTRows : (c : Int | measure c) -> List (List a) -> List (List a) .
+mTRows c rss | c <= 0 = [].
 mTRows c rss =
   map (fn xs -> xs ! 0) rss :: mTRows (c - 1) (map (fn xs -> base.removeAt 0 xs) rss).
 
@@ -149,7 +159,7 @@ mLenGuard n c | n == c = 0.
 mLenGuard n c = error "matrix: operand length {n} vs {c} cols".
 
 # matmul: a (r x k) * b (k x c) -> (new r x c, a, b).  NATIVE: the
-# cells columns go straight to Vec.mmul (VM.hs vecMatmul) -- an unboxed
+# cells columns go straight to Vector.mmul (VM.hs vecMatmul) -- an unboxed
 # f64 triple loop when both matrices are inexact, the same cell loop
 # over exact Values otherwise (integer Gram matrices stay exact
 # bignums).  Bit-identical to the old list-row algebra by construction:
@@ -161,7 +171,7 @@ mMul a b =
   u = mMulGuard ra ka kb cb;
   Mat r1 c1 va = a2;
   Mat r2 c2 vb = b2;
-  (vo, va2, vb2) = Vec.mmul ra ka cb va vb;
+  (vo, va2, vb2) = Vector.Lin.mmul ra ka cb va vb;
   (Mat ra cb vo, Mat r1 c1 va2, Mat r2 c2 vb2).
 
 mMulGuard ra ka kb cb | ka == kb = 0.
@@ -184,16 +194,16 @@ mZipGuard ra ca rb cb = error "matrix: {ra}x{ca} and {rb}x{cb} differ".
 mMulC a b = (o, a2, b2) = mMul a b; u = mFree a2; u2 = mFree b2; o.
 mMulVecC m v =
   (r, c, m2) = mDims m;
-  (n, v2) = Vec.len v;
+  (n, v2) = Vector.Lin.len v;
   u = mLenGuard n c;
   Mat r1 c1 cells = m2;
-  (vo, cells2, v3) = Vec.mmul r c 1 cells v2;
-  u2 = Vec.free cells2;
-  u3 = Vec.free v3;
+  (vo, cells2, v3) = Vector.Lin.mmul r c 1 cells v2;
+  u2 = Vector.Lin.free cells2;
+  u3 = Vector.Lin.free v3;
   vo.
 MatOps = Struct {
-  (+) = fn a b -> mZip Vec.zipAdd a b,
-  (-) = fn a b -> mZip Vec.zipSub a b,
+  (+) = fn a b -> mZip Vector.Lin.zipAdd a b,
+  (-) = fn a b -> mZip Vector.Lin.zipSub a b,
   (*) = fn a b -> mMulC a b
 }.
 MatVec = Struct {
@@ -210,10 +220,10 @@ mColSumsOf c rss | c == 0 = [].
 mColSumsOf c rss | mNil rss = mRep c 0.
 mColSumsOf c rss = map (fn col -> mSum col) (mTRows c rss).
 
-mFree m = Mat r c v = m; Vec.free v.
+mFree m = Mat r c v = m; Vector.Lin.free v.
 
 # fold over the cells column, row-major — with map, the JIT pair
-mFold f z m = Mat r c v = m; (x, v2) = Vec.fold f z v; (x, Mat r c v2).
+mFold f z m = Mat r c v = m; (x, v2) = Vector.Lin.fold f z v; (x, Mat r c v2).
 
 # ---- CSV -------------------------------------------------------------------
 
@@ -224,19 +234,21 @@ mParseRow line = map (fn f -> base.pI f) (Str.split 44 line).
 mFromCsv s = mFromRows (map (fn l -> mParseRow l) (mCsvLines s)).
 
 # first line is a header: (headerFields, matrix)
-mFromCsvHeader s | mNil (mCsvLines s) = ([], mFromRows []).
-mFromCsvHeader s =
-  h :: rest = mCsvLines s;
-  (Str.split 44 h, mFromRows (map (fn l -> mParseRow l) rest)).
+mFromCsvHeader s = case mCsvLines s of
+    [] -> ([], mFromRows [])
+  | h :: rest -> (Str.split 44 h, mFromRows (map (fn l -> mParseRow l) rest)).
 
-mJoinC xs | mNil xs = "".
-mJoinC xs | (x :: rest) <- xs, mNil rest = "{x}".
-mJoinC xs = x :: rest = xs; "{x},{mJoinC rest}".
+mJoinC : (xs : List a | measure xs) -> String .
+mJoinC xs = case xs of
+    [] -> ""
+  | x :: rest -> (if mNil rest then "{x}" else "{x},{mJoinC rest}").
 
 # render through BStr: an interpolation fold over a big matrix is the
 # exact O(n^2) VStr trap the BStr tier exists for
-mCsvRows rss b | mNil rss = b.
-mCsvRows rss b = xs :: rest = rss; mCsvRows rest (BStr.append "{mJoinC xs}{base.nl}" b).
+mCsvRows : (rss : List (List a) | measure rss) -> BStr -> BStr .
+mCsvRows rss b = case rss of
+    [] -> b
+  | xs :: rest -> mCsvRows rest (BStr.append "{mJoinC xs}{base.nl}" b).
 
 mToCsv m =
   (rss, m2) = mAllRows m;
@@ -246,8 +258,10 @@ mToCsvHeader hs m = (body, m2) = mToCsv m; ("{mJoinC hs}{base.nl}{body}", m2).
 
 # ---- show (debug printing) -------------------------------------------------
 
-mShowRows rss | mNil rss = "".
-mShowRows rss = xs :: rest = rss; "  [{mJoinC xs}]{base.nl}{mShowRows rest}".
+mShowRows : (rss : List (List a) | measure rss) -> String .
+mShowRows rss = case rss of
+    [] -> ""
+  | xs :: rest -> "  [{mJoinC xs}]{base.nl}{mShowRows rest}".
 
 mShow m =
   (r, c, m2) = mDims m;
@@ -258,7 +272,7 @@ mShow m =
 
 M = Struct {
   fromRows   = fn rss -> mFromRows rss,
-  fill       = fn r c x -> Mat r c (Vec.fromList (mRep (r * c) x)),
+  fill       = fn r c x -> Mat r c (Vector.Lin.fromList (mRep (r * c) x)),
   free       = fn m -> mFree m,
   dims       = fn m -> mDims m,
   get        = fn i j m -> mGet i j m,

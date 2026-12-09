@@ -710,10 +710,10 @@ mediaCall callee args = JS.Call callee args.
 # JavaScript is generated through a syntax tree with no foreign-source escape.
 Signal = Type (Selected | Visible | Live).
 Rule = Type (Signal Signal | Both Rule Rule | Either Rule Rule | Negate Rule).
-Signals = {selected : Bool, visible : Bool, live : Bool}.
+Signals = Shape {selected : Bool, visible : Bool, live : Bool}.
 Phase = Type (Off | Paused | Connecting | Connected | Failed).
-Labels = {off : String, paused : String, connecting : String, connected : String, failed : String}.
-Config = {hostAttribute : String, onAttribute : String, statusAttribute : String, rootId : String,
+Labels = Shape {off : String, paused : String, connecting : String, connected : String, failed : String}.
+Config = Shape {hostAttribute : String, onAttribute : String, statusAttribute : String, rootId : String,
   linkId : String, routePrefix : String, routeSuffix : String, image : G.Node, labels : Labels}.
 # The same structured rule is evaluated natively and lowered for the browser.
 mediaActive = Both (Signal Selected) (Both (Signal Visible) (Signal Live)).
@@ -742,10 +742,10 @@ setMessage cfg mediaPhase = JS.Assign (f (n "state") "text") (t (mediaMessage cf
 mediaSelector name = JS.Binary JS.Add (JS.Binary JS.Add (t "[") (method (n "CSS") "escape" [t name])) (t "]").
 imageHtml image = case G.renderStyled image of (ss, ds) ->
   if ds != Nil then error "BrowserMedia.image: expected static presentation" else strJoin "" ss.
-Retry = {attribute : String, value : String, delayMs : Int, connected : String, failed : String}.
+Retry = Shape {attribute : String, value : String, delayMs : Int, connected : String, failed : String}.
 media cfg = mediaWithRetry {attribute = "data-media-retry", value = "", delayMs = 0, connected = cfg.labels.connected, failed = cfg.labels.failed} cfg.
 # Native streams recover with bounded backoff; snapshot labels/cadence remain distinct.
-Reconnect = {delayMs : Int, maxDelayMs : Int, failed : String}.
+Reconnect = Shape {delayMs : Int, maxDelayMs : Int, failed : String}.
 mediaWithRetry retry cfg = mediaWithReconnect retry {delayMs = 0, maxDelayMs = 0, failed = cfg.labels.failed} cfg.
 mediaWithReconnect retry reconnect cfg = JS.program [JS.Do (mediaCall (JS.Function Nil (definitions retry reconnect cfg)) Nil)].
 baseDelay retry reconnect = JS.Choose (retryEnabled retry) (JS.Number retry.delayMs) (JS.Number reconnect.delayMs).
@@ -867,7 +867,7 @@ metrics target suffix = program metricsInitial
 # Call adopted ONLY after the reload gate and binder succeed for a new hash.
 # While pending, an internal Live.Every subscription should call tick.
 
-Notice = {enabled : Bool, durationMs : Int, text : String, untilUs : Int}.
+Notice = Shape {enabled : Bool, durationMs : Int, text : String, untilUs : Int}.
 noticeInit : Bool -> Int -> Notice .
 noticeInit enabled durationMs = {enabled = enabled, durationMs = (if durationMs > 0 then durationMs else 0), text = "", untilUs = 0}.
 noticePending : Notice -> Bool .

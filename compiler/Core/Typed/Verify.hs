@@ -202,7 +202,7 @@ verifyFunctionWith contracts (TypeContext linearTypes constructors) f = do
             require "pair-free read index type" (all (sameType (TC "Int") . exprType) indices)
             require "pair-free read handle must be an evaluated local" (case exprNode handle of Var (Local _)->True;_->False)
             case exprType handle of
-              TAp (TC "Vector") element->require "pair-free read result type"
+              TAp (TC "VectorLin") element->require "pair-free read result type"
                 (sameType (exprType rhs) (TTupT [if op==Read.Length then TC "Int" else element,exprType handle]))
               _->bad "pair-free read handle type"
             foldM (check env) used (indices++[handle])
@@ -248,7 +248,7 @@ verifyFunctionWith contracts (TypeContext linearTypes constructors) f = do
       VectorBuild builder evidence -> do
         u<-check env used evidence
         element<-case exprType evidence of TLayout t->pure t; _->bad "vector builder requires layout evidence"
-        let vector t=TAp (TC "Vector") t
+        let vector t=TAp (TC "VectorLin") t
         case builder of
           BuildEmpty->require "vector allocation layout/result type" (sameType (exprType e) (vector element))
           BuildFromList->require "vector from-list layout/result type"

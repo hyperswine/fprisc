@@ -63,29 +63,28 @@ validateProfileMatrix opts0 opts profile system espHost checkOnly stackBudget he
   when (oBuiltin opts && (oA64 opts || oX64 opts || oQosApp opts || oRvv opts || tgtName (oTarget opts) `notElem` ["rv64", "rv32"])) $ do
     hPutStrLn stderr "profile builtin supports scalar RV64 or RV32 only"
     exitFailure
+  when (oArcFlag opts) $
+    refuse "--arc was removed by the ARC amendment (25 Nov 2026): use --raw for the raw ABI (--lib, --export, machineInterrupt); a --heap-budget library unit manages its own memory without a flag"
   when (oBuiltin opts && oArc opts && tgtName (oTarget opts) == "rv32") $ do
-    hPutStrLn stderr "profile builtin RV32 currently supports manual ownership only; --arc/--raw/--export require RV64"
+    hPutStrLn stderr "profile builtin RV32 currently supports manual ownership only; --raw/--lib/--export/--heap-budget require RV64"
     exitFailure
   when (oBase opts && (oBuiltin opts || oQosApp opts || oRvv opts)) $ do
-    hPutStrLn stderr "--system=posix supports hosted executables/modules: no builtin/arc, no QOS app image, no RVV"
+    hPutStrLn stderr "--system=posix supports hosted executables/modules: no builtin, no QOS app image, no RVV"
     exitFailure
-  when (oArc opts && not (oBuiltin opts)) $ do
-    hPutStrLn stderr "--arc needs profile builtin (the raw ABI)"
-    exitFailure
-  when (oRaw opts && not (oArc opts)) $ do
-    hPutStrLn stderr "--raw needs --arc (it is the raw ABI without the ownership instrumentation)"
+  when (oRaw opts && not (oBuiltin opts)) $ do
+    hPutStrLn stderr "--raw needs profile builtin (the raw ABI)"
     exitFailure
   when (not checkOnly && (oLib opts || not (null (oExports opts))) && not (oArc opts && oBuiltin opts)) $ do
-    hPutStrLn stderr "--lib / --export need profile builtin with --arc (the raw ABI is the C ABI)"
+    hPutStrLn stderr "--lib / --export need profile builtin with --raw (the raw ABI is the C ABI), or a --heap-budget"
     exitFailure
   when (oArc opts && oPlugin opts) $ do
-    hPutStrLn stderr "--arc does not yet support plugin/foreign ownership boundaries"
+    hPutStrLn stderr "the raw ABI does not support plugin/foreign ownership boundaries"
     exitFailure
   let budgetTarget = oBuiltin opts && oArc opts && oLib opts && not (null (oExports opts))
                   && tgtName (oTarget opts) == "rv64" && not (oA64 opts || oX64 opts || oQosApp opts || oRvv opts)
   forM_ [(Budget.Stack,stackBudget),(Budget.Heap,heapBudget)] $ \(resource,limit) ->
     when (isJust limit && not budgetTarget) $
-      refuse (Budget.flagName resource ++ " requires builtin RV64 --arc --lib with explicit --export entries")
+      refuse (Budget.flagName resource ++ " requires builtin RV64 --lib with explicit --export entries")
 
 buildTargetConfig
   :: CompileArguments

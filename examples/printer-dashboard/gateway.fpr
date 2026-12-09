@@ -18,7 +18,7 @@ Camera = use "cameraservice".
 cookieName = "print_room_session".
 bindingName = "print_room_challenge".
 Sys.alive : Int -> Bool .
-Request = {method : String, path : String, target : String, headers : List (String, String), body : String}.
+Request = Shape {method : String, path : String, target : String, headers : List (String, String), body : String}.
 budget ms = case T.forMs ms of Ok b -> b | Err _ -> error "gateway: invalid budget".
 now u = Sys.timeUs Unit / 1000.
 header name request = O.withDefault "" (H.header name request).
@@ -92,7 +92,7 @@ post cfg expected req conn = if header "origin" req != expected or header "conte
       (case Auth.call cfg.auth (Auth.Verify expected id (cookie bindingName req) signature) of
         Ok (Auth.SessionReady token) -> json 200 (J.object [("ok", J.Boolean True)]) [setCookie cookieName token (cfg.authLimits.sessionMs / 1000) expected, setCookie bindingName "" 0 expected] conn
       | _ -> json 400 (J.object [("error", J.Text "Sign in failed. Check your key, or request a fresh challenge.")]) [setCookie bindingName "" 0 expected] conn).
-M = use "std/map".
+M = use "std/sortedmap".
 # A refused/timed-out actor call is an outage, not evidence of an expired key
 # login. Only an explicit negative session check may send HTTP 401.
 authResult reply = case reply of Ok (Auth.Authorized yes) -> Ok yes | _ -> Err "Authentication unavailable".

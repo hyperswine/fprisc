@@ -346,17 +346,16 @@ primCostOf :: Name -> [Cost] -> Maybe (Cost, Cost)
 primCostOf g lens
   | g == entryTickName, [_] <- lens = unit -- entry scheduling work, no actor allocation
   | g `elem` ["+", "-", "*", "/", "%", "<", "<=", ">", ">=", "==", "!=", "and", "or", "not", "and2", "or2", "neg"] = unit
-  | g `elem` ["I32." ++ w | w <- ["+", "-", "*", "/", "mod", "quot", "rem", "divU", "remU", "<", ">", "<=", ">=", "==", "!=", "ltU", "gtU", "leU", "geU", "and", "or", "xor", "not", "neg", "shl", "shr", "sar", "rotl", "rotr", "setBit", "clearBit", "testBit", "mask", "clz", "ctz", "popcnt", "trunc"]] = unit
-  | g `elem` ["I64." ++ w | w <- ["+", "-", "*", "/", "mod", "quot", "rem", "divU", "remU", "<", ">", "<=", ">=", "==", "!=", "ltU", "gtU", "leU", "geU", "and", "or", "xor", "not", "neg", "shl", "shr", "sar", "rotl", "rotr", "setBit", "clearBit", "testBit", "mask", "clz", "ctz", "popcnt", "trunc", "toInt"]] = unit
+  | g `elem` ["I32." ++ w | w <- ["+", "-", "*", "/", "mod", "quot", "rem", "divU", "remU", "<", ">", "<=", ">=", "==", "!=", "ltU", "gtU", "leU", "geU", "and", "or", "xor", "not", "neg", "shl", "shrU", "shr", "rotl", "rotr", "setBit", "clearBit", "testBit", "mask", "clz", "ctz", "popcnt", "truncN"]] = unit
+  | g `elem` ["I64." ++ w | w <- ["+", "-", "*", "/", "mod", "quot", "rem", "divU", "remU", "<", ">", "<=", ">=", "==", "!=", "ltU", "gtU", "leU", "geU", "and", "or", "xor", "not", "neg", "shl", "shrU", "shr", "rotl", "rotr", "setBit", "clearBit", "testBit", "mask", "clz", "ctz", "popcnt", "truncN", "toInt"]] = unit
   | g `elem` ["error", "drop"] = unit
   | g == "keep" = Just (CN 0, CN 0)
   | g `elem` ["strlen", "String.len", "charAt"] = unit
   | g == "chr" = Just (CN 1, CN 17)
-  -- a trie node by field number (std/hashmap; runtime.c g_nodeGet): a read
+  -- a trie node by field number (std/map; runtime.c g_nodeGet): a read
   -- and a store are a word; nodeWith copies a sixteen-field cell
   | g `elem` ["nodeGet", "nodeSet"] = unit
   | g == "nodeWith" = Just (CN 18, CN 152)
-  | g `elem` ["intMax", "intMin"] = unit
   | g == "strcat", [a, b] <- lens = Just (CAdd [CN 1, a, b], CAdd [CN 16, a, b])
   | g == "substr", (a : _) <- lens = Just (CAdd [CN 1, a], CAdd [CN 16, a])
   | g == "parseInt", [a] <- lens = Just (CAdd [CN 1, a], CN 0)
@@ -367,10 +366,10 @@ primCostOf g lens
   where
     unit = Just (CN 1, CN 0)
 
--- the costing environment's slot for "the pair a MutMap read answered, over
+-- the costing environment's slot for "the pair a MapLin read answered, over
 -- this parameter's map" (not a source name: '#' cannot start one)
-mutmapReadKey :: Name -> Name
-mutmapReadKey t = '#' : t
+mapLinReadKey :: Name -> Name
+mapLinReadKey t = '#' : t
 
 -- the cell a constructor with n fields asks the allocator for (runtime/fpr.h)
 cellBytes :: Int -> Integer
@@ -730,8 +729,8 @@ costQueries verifiedSizes roots measures declared prog = (report initial, additi
                 sub' = M.insert x (fromMaybe (CV "?") (symOf a)) sub
                 params' = case a of
                   CVar v | Just p <- paramOf v -> M.insert x p params
-                  _ | Just p <- sameMutMap a -> M.insert x p params
-                    | Just p <- mutmapRead a -> M.insert (mutmapReadKey x) p (M.delete x params)
+                  _ | Just p <- sameMapLin a -> M.insert x p params
+                    | Just p <- mapLinRead a -> M.insert (mapLinReadKey x) p (M.delete x params)
                   _ -> M.delete x params
              in plus ra (costE done grp params' sub' b)
           CIf c t f -> plus (alloc (CN 1) (CN 0)) (plus (go c) (branch (go t) (go f)))
@@ -804,8 +803,8 @@ costQueries verifiedSizes roots measures declared prog = (report initial, additi
                           w = CAdd [CN 1, CMul [CN 3, n], CMul [cmps, CAdd [CN 1, fnWork f]]]
                           a = CAdd [CMul [CN 24, n], CMul [cmps, fnAlloc f]]
                        in plus (R w a (CAdd [a, CMul [CN 24, n]]) []) rargs
-                  -- the MutMap engine (runtime/vec.c; docs/2026-11-10-MUTMAP.md).
-                  -- `len m` of a MutMap is its slot count C (a power of two,
+                  -- the MapLin engine (runtime/vec.c; docs/2026-11-10-MUTMAP.md).
+                  -- `len m` of a MapLin is its slot count C (a power of two,
                   -- at most 3/4 full); `len k` the key's length (String
                   -- bytes; an Int key's is unknown here, and costs 1).  A
                   -- probe visits at most C slots and compares |k| bytes
@@ -814,7 +813,7 @@ costQueries verifiedSizes roots measures declared prog = (report initial, additi
                   -- slots each in the worst (flooded) case, and is charged
                   -- to the insert that triggers it.  Columns: 3 words per
                   -- slot plus 3 column headers and the 8-slot minimum.
-                  | Just r <- mutmapCost g args -> plus r rargs
+                  | Just r <- mapLinCost g args -> plus r rargs
                   | Just (pw, pa) <- primCostOf g (map lenOf args) -> plus (alloc pw pa) rargs
                   | otherwise -> plus (alloc (CAdd [CN 1, CO g]) (CO g)) rargs -- an undeclared primitive
                 _ -> plus (go h) (plus (alloc (CAdd [CN 1, CO "?"]) (CO "?")) rargs)
@@ -893,54 +892,54 @@ costQueries verifiedSizes roots measures declared prog = (report initial, additi
           (CVar g, []) | Just p <- paramOf g -> CA p
           (CVar g, _) | S.member g globals, M.notMember g sub -> opaqueParams (ceAlloc (fromMaybe (opaqueEq g) (seen done g)))
           _ -> CO "?"
-        -- A MutMap handed back by an operation that cannot grow it has the
+        -- A MapLin handed back by an operation that cannot grow it has the
         -- slot count it came in with: its `len` is the parameter's.  A read
         -- answers (result, map); the map is field 1 of the pair.
-        sameMutMap a = case a of
-          CProj 1 (CVar t) -> M.lookup (mutmapReadKey t) params
+        sameMapLin a = case a of
+          CProj 1 (CVar t) -> M.lookup (mapLinReadKey t) params
           _ -> case spineOf a of
             (CVar g, args@(_ : _))
-              | g `elem` ["mutmapSetAt", "mutmapRemoveAt", "mutmapRemove",
+              | g `elem` ["mapLinSetAt", "mapLinRemoveAt", "mapLinRemove",
                           "fixedmapSetAt", "fixedmapRemoveAt", "fixedmapRemove", "fixedmapGrowable"], CVar v <- last args -> paramOf v
             _ -> Nothing
-        mutmapRead a = case spineOf a of
+        mapLinRead a = case spineOf a of
           (CVar g, args@(_ : _))
-            | g `elem` ["mutmapSlot", "mutmapValueAt", "mutmapSize", "mutmapCapacity", "mutmapFold", "mutmapToList",
+            | g `elem` ["mapLinSlot", "mapLinValueAt", "mapLinSize", "mapLinCapacity", "mapLinFold", "mapLinToList",
                         -- a FixedMap never grows, so its inserts answer (stored?, the same map)
                         "fixedmapSlot", "fixedmapValueAt", "fixedmapSize", "fixedmapCapacity", "fixedmapFold", "fixedmapToList",
                         "fixedmapInsert", "fixedmapInsertWith"],
               CVar v <- last args -> paramOf v
           _ -> Nothing
-        -- (work, alloc, live) of one MutMap primitive call, args costed by the caller
-        mutmapCost g args = case (g, args) of
+        -- (work, alloc, live) of one MapLin primitive call, args costed by the caller
+        mapLinCost g args = case (g, args) of
           ("strHash", [k]) -> Just (alloc (CAdd [CN 1, lenOf k]) (CN 0))
           ("intHash", [_]) -> Just (alloc (CN 1) (CN 0))
-          ("mutmapStrings", [n]) -> Just (fresh (natOf n))
-          ("mutmapInts", [n]) -> Just (fresh (natOf n))
-          ("mutmapReserve", [n, m]) ->
+          ("mapLinStrings", [n]) -> Just (fresh (natOf n))
+          ("mapLinInts", [n]) -> Just (fresh (natOf n))
+          ("mapLinReserve", [n, m]) ->
             let c = lenOf m
                 nn = slotsFor (natOf n)
              in Just (R (CAdd [CN 1, CMul [CN 3, nn], c, CMul [c, nn]]) (CAdd [CN 48, CMul [CN 24, nn]])
                         (CAdd [CN 48, CMul [CN 24, nn], CMul [CN 24, c]]) [])
-          ("mutmapInsert", [k, _, m]) -> Just (insertR k m)
-          ("mutmapInsertWith", [f, k, _, m]) -> Just (plus (insertR k m) (R (fnWork f) (fnAlloc f) (fnAlloc f) []))
-          ("mutmapSlot", [k, m]) -> Just (alloc (probeW k m) (CN 24))
-          ("mutmapValueAt", [_, _]) -> Just (alloc (CN 1) (CN 24))
-          ("mutmapSetAt", [_, _, _]) -> Just (alloc (CN 1) (CN 0))
-          ("mutmapRemoveAt", [_, m]) -> Just (alloc (CAdd [CN 1, lenOf m]) (CN 0))
-          ("mutmapRemove", [k, m]) -> Just (alloc (CAdd [probeW k m, lenOf m]) (CN 0))
-          ("mutmapSize", [_]) -> Just (alloc (CN 1) (CN 24))
-          ("mutmapCapacity", [_]) -> Just (alloc (CN 1) (CN 24))
+          ("mapLinInsert", [k, _, m]) -> Just (insertR k m)
+          ("mapLinInsertWith", [f, k, _, m]) -> Just (plus (insertR k m) (R (fnWork f) (fnAlloc f) (fnAlloc f) []))
+          ("mapLinSlot", [k, m]) -> Just (alloc (probeW k m) (CN 24))
+          ("mapLinValueAt", [_, _]) -> Just (alloc (CN 1) (CN 24))
+          ("mapLinSetAt", [_, _, _]) -> Just (alloc (CN 1) (CN 0))
+          ("mapLinRemoveAt", [_, m]) -> Just (alloc (CAdd [CN 1, lenOf m]) (CN 0))
+          ("mapLinRemove", [k, m]) -> Just (alloc (CAdd [probeW k m, lenOf m]) (CN 0))
+          ("mapLinSize", [_]) -> Just (alloc (CN 1) (CN 24))
+          ("mapLinCapacity", [_]) -> Just (alloc (CN 1) (CN 24))
           -- one call of f per entry (at most C), each through two
           -- partial applications of at most 56 bytes, freed at once
-          ("mutmapFold", [f, _, m]) ->
+          ("mapLinFold", [f, _, m]) ->
             let c = lenOf m
              in Just (R (CAdd [CN 1, CMul [c, CAdd [CN 4, fnWork f]]])
                         (CAdd [CN 24, CMul [c, CAdd [CN 112, fnAlloc f]]])
                         (CAdd [CN 24, CMul [c, CAdd [CN 112, fnAlloc f]]]) [])
           -- a (key, value) pair and a cell per entry, and the Nil
-          ("mutmapToList", [m]) -> let c = lenOf m in Just (alloc (CAdd [CN 1, c]) (CAdd [CN 32, CMul [CN 48, c]]))
-          ("mutmapFree", [_]) -> Just (alloc (CN 1) (CN 0))
+          ("mapLinToList", [m]) -> let c = lenOf m in Just (alloc (CAdd [CN 1, c]) (CAdd [CN 32, CMul [CN 48, c]]))
+          ("mapLinFree", [_]) -> Just (alloc (CN 1) (CN 0))
           -- std/fixedmap: the same table, never grown.  An insert is one
           -- probe sequence (at most C slots; the runtime's limit of n <= 3C/4
           -- entries makes it at most n + 1, which the pass cannot name), a
@@ -951,7 +950,7 @@ costQueries verifiedSizes roots measures declared prog = (report initial, additi
           ("fixedmapInsertWith", [f, k, _, m]) -> Just (plus (alloc (CAdd [probeW k m, CN 4]) (CN 24)) (R (fnWork f) (fnAlloc f) (fnAlloc f) []))
           ("fixedmapCapacity", [_]) -> Just (alloc (CN 1) (CN 24))
           ("fixedmapGrowable", [_]) -> Just (alloc (CN 1) (CN 0))
-          (_, _) | Just g' <- stripPrefix "fixedmap" g -> mutmapCost ("mutmap" ++ g') args
+          (_, _) | Just g' <- stripPrefix "fixedmap" g -> mapLinCost ("mapLin" ++ g') args
           _ -> Nothing
           where
             natOf n = mkNat (fromMaybe (CO "?n") (symOf n))

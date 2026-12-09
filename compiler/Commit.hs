@@ -6,8 +6,8 @@
 -- AREA for the id <name> — not the identity-bearing artifact.  `fpr
 -- commit file.fpr` mints an immutable, hash-addressed version:
 --
---     .fpr/store/<hash>.fpr      the exact source bytes (content blob)
---     .fpr/versions.db           append-only "name version hash date"
+--     .fpr/store/b3-<hash>.fpr   the exact source bytes (content blob)
+--     .fpr/versions.db           append-only "name version b3:hash"
 --
 -- The hash is the frontend's OWN pin hash (Modules.hashAST over the
 -- pin-normalized tree — a Merkle root over the dependency tree), so a
@@ -44,7 +44,8 @@ import Data.Maybe (fromMaybe)
 import Frontend.Syntax
 import Frontend.Traverse (stripPosTops)
 import Home (underHome)
-import Modules (ModUnit (..), loadModule)
+import Blake3 (PinForm (..), pinForm, showModuleHash, storeBlobName)
+import Modules (ModUnit (..), legacyPinMessage, loadModule)
 import System.Directory (canonicalizePath, copyFile, createDirectoryIfMissing, doesFileExist, getCurrentDirectory, makeRelativeToCurrentDirectory)
 import System.Exit (ExitCode (..), exitFailure)
 import System.FilePath (makeRelative, splitDirectories, takeBaseName, takeDirectory, (</>))
@@ -60,6 +61,9 @@ dbPath = ".fpr/versions.db"
 storeDir = ".fpr/store"
 
 -- one line per binding, append-only: name<SP>version<SP>hash
+retiredPath :: FilePath
+retiredPath = ".fpr/versions.retired"
+
 readDb :: IO [(String, String, String)]
 readDb = do
   ok <- doesFileExist dbPath
@@ -67,7 +71,15 @@ readDb = do
     then pure []
     else do
       ls <- lines <$> readFile dbPath
-      pure [(n, v, h) | l <- ls, [n, v, h] <- [words l]]
+      let entries = [(n, v, pinForm h) | l <- ls, [n, v, h] <- [words l]]
+          legacy = [n ++ " " ++ v ++ " " ++ h | (n, v, PinLegacy h) <- entries]
+      case legacy of
+       [] -> pure ()
+       (l0 : _) -> do
+        hPutStrLn stderr (dbPath ++ ": " ++ show (length legacy) ++ " version(s) recorded with a pre-1.0 module hash (FNV-1a-64), e.g. " ++ l0)
+        hPutStrLn stderr ("  " ++ legacyPinMessage)
+        exitFailure
+      pure [(n, v, h) | (n, v, PinB3 h) <- entries]
 
 -- ---- the exported signature of a module ---------------------------------
 -- name + arity for every binding, full rendered sig for every TSig,
@@ -126,7 +138,7 @@ commitMain args = do
   unless (null unpinned) $ do
     mapM_
       (\(p, a, spec, h) ->
-         hPutStrLn stderr ("  unpinned use in " ++ p ++ ":  " ++ a ++ " = use \"" ++ spec ++ "\".   -> pin it:  " ++ a ++ " = use \"" ++ spec ++ "#" ++ h ++ "\"."))
+         hPutStrLn stderr ("  unpinned use in " ++ p ++ ":  " ++ a ++ " = use \"" ++ spec ++ "\".   -> pin it:  " ++ a ++ " = use \"" ++ spec ++ "#" ++ showModuleHash h ++ "\"."))
       unpinned
     hPutStrLn stderr "commit refused: committed modules must be closed under their pin hash (all uses pinned)"
     hPutStrLn stderr ("  fix: fpr pin " ++ file ++ " --deps   (pins every unpinned use above, dependencies first, in files under this directory)")
@@ -139,9 +151,13 @@ commitMain args = do
     hPutStrLn stderr ("commit refused: " ++ file ++ " uses effect syntax under the project's default profile (fpr.toml); a committed module states its own")
     hPutStrLn stderr "  fix: start the file with `profile base, effects.`"
     exitFailure
-  let deprecated = deprecatedIntBounds (muTops mu)
-  unless (null deprecated) $ do
-    hPutStrLn stderr ("commit refused: " ++ intercalate ", " deprecated ++ " deprecated (Int is arbitrary-precision in v1.0); remove them before committing a new version")
+  let renamed = deprecatedRenames (muTops mu)
+  unless (null renamed) $ do
+    hPutStrLn stderr ("commit refused: deprecated names " ++ intercalate ", " [old ++ " (now " ++ new ++ ")" | (old, new) <- renamed] ++ "; rename them before committing a new version")
+    exitFailure
+  let debugOnly = freeBuiltinUses debugOnlyBuiltins (muTops mu)
+  unless (null debugOnly) $ do
+    hPutStrLn stderr ("commit refused: debug-only builtins " ++ intercalate ", " debugOnly ++ " report runtime internals no committed module may depend on (ARC amendment A4); keep them in tests")
     exitFailure
   inferred <- checkedOrRefuse ("commit refused: " ++ file ++ " does not pass the checker (diagnostics above); nothing was written") (Compile.checkedInterface file)
   let name = takeBaseName file
@@ -151,12 +167,22 @@ commitMain args = do
   let mine = [(v, hh) | (n, v, hh) <- db, n == name]
   case reverse mine of
     [] -> do
-      writeVersion closure name "v1.0" h file
-      putStrLn ("committed " ++ name ++ ".v1.0#" ++ h ++ "  (first version)")
+      -- versions `fpr repin` retired (pre-1.0 blobs that no longer load)
+      -- keep their numbers: the next one is a major version past them
+      retiredOk <- doesFileExist retiredPath
+      retired <- if retiredOk then readFile retiredPath else pure ""
+      case reverse [v | l <- lines retired, (n : v : _) <- [words l], n == name] of
+        (rv : _) -> do
+          let v = bump True rv
+          writeVersion closure name v h file
+          putStrLn ("committed " ++ name ++ "." ++ v ++ "#" ++ showModuleHash h ++ "  (first version since " ++ rv ++ " was retired by `fpr repin`)")
+        [] -> do
+          writeVersion closure name "v1.0" h file
+          putStrLn ("committed " ++ name ++ ".v1.0#" ++ showModuleHash h ++ "  (first version)")
     ((pv, ph) : _)
       | ph == h -> do
           _ <- storeUnit ph
-          putStrLn (name ++ "." ++ pv ++ "#" ++ h ++ " is already this exact content — no-op")
+          putStrLn (name ++ "." ++ pv ++ "#" ++ showModuleHash h ++ " is already this exact content — no-op")
       | otherwise -> do
           prior <- storeInterface ph
           (oldTops, oldInferred) <- case prior of
@@ -166,7 +192,7 @@ commitMain args = do
                   putStrLn ("  note: the prior version " ++ name ++ "." ++ pv ++ " cannot be re-checked by this compiler (above); nothing to compare, minting a major version")
                   pure ([], [("(prior " ++ pv ++ " cannot be re-checked)", "")])
               | otherwise -> do
-                  hPutStrLn stderr ("commit refused: the prior version " ++ name ++ "." ++ pv ++ " (.fpr/store/" ++ ph ++ ".fpr) cannot be re-checked by this compiler (above),")
+                  hPutStrLn stderr ("commit refused: the prior version " ++ name ++ "." ++ pv ++ " (.fpr/store/" ++ storeBlobName ph ++ ") cannot be re-checked by this compiler (above),")
                   hPutStrLn stderr ("  so this version cannot be shown signature-compatible with it; re-run with --major to mint " ++ bump True pv)
                   exitFailure
                   pure ([], [])
@@ -176,7 +202,7 @@ commitMain args = do
             then do
               let v = bump False pv
               writeVersion closure name v h file
-              putStrLn ("committed " ++ name ++ "." ++ v ++ "#" ++ h ++ "  (patch: signature-compatible with " ++ pv ++ ")")
+              putStrLn ("committed " ++ name ++ "." ++ v ++ "#" ++ showModuleHash h ++ "  (patch: signature-compatible with " ++ pv ++ ")")
             else do
               let missing = nub [s | s <- oldSig, s `notElem` newSig]
                   -- a root-declared nominal type's identity is Type@<version
@@ -193,17 +219,17 @@ commitMain args = do
                 exitFailure
               let v = bump True pv
               writeVersion closure name v h file
-              putStrLn ("committed " ++ name ++ "." ++ v ++ "#" ++ h ++ "  (MAJOR: breaks " ++ pv ++ "'s signature)")
+              putStrLn ("committed " ++ name ++ "." ++ v ++ "#" ++ showModuleHash h ++ "  (MAJOR: breaks " ++ pv ++ "'s signature)")
   where
     inferredSig = map (\(n, t) -> "inferred " ++ n ++ " : " ++ t)
     writeVersion closure name v h file = do
       createDirectoryIfMissing True storeDir
       mapM_ (\(p, m) -> when (p /= file) $ do
-        let dest = storeDir ++ "/" ++ muHash m ++ ".fpr"
+        let dest = storeDir ++ "/" ++ storeBlobName (muHash m)
         present <- doesFileExist dest
         unless present (copyFile p dest)) closure
-      copyFile file (storeDir ++ "/" ++ h ++ ".fpr")
-      appendFile' dbPath (name ++ " " ++ v ++ " " ++ h ++ "\n")
+      copyFile file (storeDir ++ "/" ++ storeBlobName h)
+      appendFile' dbPath (name ++ " " ++ v ++ " " ++ showModuleHash h ++ "\n")
     appendFile' p s = do
       createDirectoryIfMissing True ".fpr"
       appendFile p s
@@ -214,7 +240,7 @@ commitMain args = do
     -- version that no longer loads, reproduces its own hash, or TYPE-checks
     -- yields Nothing (refused, or a major version under --major).
     storeInterface h = do
-      let p = storeDir ++ "/" ++ h ++ ".fpr"
+      let p = storeDir ++ "/" ++ storeBlobName h
       ok <- doesFileExist p
       unless ok $ hPutStrLn stderr ("commit refused: prior version blob missing: " ++ p) >> exitFailure
       cache <- newIORef M.empty
@@ -227,7 +253,7 @@ commitMain args = do
               -- an unpinned use resolves to TODAY's file, so the blob no
               -- longer hashes to its own name
               let loose = [a ++ " = use \"" ++ spec ++ "\"" | TUse a spec <- muTops mu, '#' `notElem` spec]
-              putStrLn ("  prior version " ++ p ++ " no longer reproduces its hash (now #" ++ muHash mu ++ ")"
+              putStrLn ("  prior version " ++ p ++ " no longer reproduces its hash (now #" ++ showModuleHash (muHash mu) ++ ")"
                 ++ (if null loose then "" else ": it predates the closure rule and has unpinned use(s) " ++ intercalate ", " loose ++ ", which resolve to today's files"))
               pure Nothing
           | otherwise -> do
@@ -237,7 +263,7 @@ commitMain args = do
                 Left ExitSuccess -> pure Nothing
                 Right interface -> pure (Just (muTops mu, interface))
     storeUnit h = do
-      let p = storeDir ++ "/" ++ h ++ ".fpr"
+      let p = storeDir ++ "/" ++ storeBlobName h
       ok <- doesFileExist p
       unless ok $ hPutStrLn stderr ("commit refused: prior version blob missing: " ++ p) >> exitFailure
       cache <- newIORef M.empty
@@ -358,7 +384,7 @@ pinFile mode cwd (visited, changed) path
                     Left e -> hPutStrLn stderr e >> exitFailure >> pure []
                     Right mu
                       | muHash mu == h -> pure []
-                      | otherwise -> pure [(spec, nm ++ "#" ++ muHash mu)]
+                      | otherwise -> pure [(spec, nm ++ "#" ++ showModuleHash (muHash mu))]
       if null edits
         then pure (visited', changed')
         else do
@@ -401,7 +427,7 @@ resolveScratch dir nm = do
         else underHome f >>= maybe (pure Nothing) (fmap Just . canonicalizePath)
 
 specPartsP :: String -> (String, String)
-specPartsP spec = let (n, h) = break (== '#') spec in (n, drop 1 h)
+specPartsP spec = let (n, h) = break (== '#') spec in (n, case pinForm (drop 1 h) of PinB3 x -> x; _ -> drop 1 h)
 
 -- Replace the string literal of `use "old"` (any blanks after `use`) by
 -- `use "new"`; every other byte is kept.
@@ -417,10 +443,21 @@ rewriteUse old new = go
           "use" ++ ws ++ "\"" ++ new ++ "\"" ++ go (drop (length lit) after)
       | otherwise = c : go rest
 
--- Free references to deprecated intMax/intMin in a module being committed.
--- Local bindings (e.g. a module defining its own `intMax`) shadow the builtin.
-deprecatedIntBounds :: [STop] -> [String]
-deprecatedIntBounds tops = nub (concatMap top tops)
+-- Builtins renamed before 1.0 whose old name is still accepted as a
+-- deprecated alias (old, new). A new commit uses the new name.
+renamedBuiltins :: [(String, String)]
+renamedBuiltins = [("sendArc", "sendFrozen")]
+
+-- Builtins for tests and debugging only (ARC amendment A4): they report
+-- runtime internals the spec does not name, so no committed module uses them.
+debugOnlyBuiltins :: [String]
+debugOnlyBuiltins = ["Debug.arcLive"]
+
+deprecatedRenames :: [STop] -> [(String, String)]
+deprecatedRenames tops = [(old, new) | old <- freeBuiltinUses (map fst renamedBuiltins) tops, Just new <- [lookup old renamedBuiltins]]
+
+freeBuiltinUses :: [String] -> [STop] -> [String]
+freeBuiltinUses names tops = nub (concatMap top tops)
   where
     defined = S.fromList [n | TBind n _ _ _ <- tops]
     top = \case
@@ -442,7 +479,7 @@ deprecatedIntBounds tops = nub (concatMap top tops)
       _ -> b
     expr b = \case
       SMark _ e -> expr b e
-      SVar n | n `elem` ["intMax", "intMin"], S.notMember n b -> [n]
+      SVar n | n `elem` names, S.notMember n b -> [n]
       SStrI segs -> concat [expr b e | SegExpr e <- segs]
       SApp f a -> expr b f ++ expr b a
       SLam ps body -> expr (foldr S.insert b ps) body
@@ -502,7 +539,7 @@ pushMain args = do
   when (null mine) $ hPutStrLn stderr ("push: no committed versions of " ++ name) >> exitFailure
   mapM_
     ( \(v, h) -> do
-        let blob = storeDir ++ "/" ++ h ++ ".fpr"
+        let blob = storeDir ++ "/" ++ storeBlobName h
         up <- curl ["-X", "POST", "--data-binary", "@" ++ blob, srv ++ "/upload"]
         case jstr "hash" up of
           Nothing -> hPutStrLn stderr ("push: upload failed: " ++ up) >> exitFailure
@@ -510,7 +547,7 @@ pushMain args = do
             r <- curl ["-X", "POST", "-H", "Content-Type: application/json",
                        "-d", "{\"hash\":\"" ++ sh ++ "\"}",
                        srv ++ "/index/" ++ name ++ "/" ++ v]
-            putStrLn ("pushed " ++ name ++ "." ++ v ++ "  pin #" ++ h ++ "  blob " ++ take 18 sh ++ "…  " ++ (if "already" `isInfixOf` r then "(already registered)" else "ok"))
+            putStrLn ("pushed " ++ name ++ "." ++ v ++ "  pin #" ++ showModuleHash h ++ "  blob " ++ take 18 sh ++ "…  " ++ (if "already" `isInfixOf` r then "(already registered)" else "ok"))
     )
     mine
 
@@ -544,11 +581,11 @@ pullMain args = do
         Left e -> hPutStrLn stderr ("pull: fetched blob does not load: " ++ e) >> exitFailure
         Right mu -> do
           let ph = muHash mu
-          copyFile tmp (storeDir ++ "/" ++ ph ++ ".fpr")
+          copyFile tmp (storeDir ++ "/" ++ storeBlobName ph)
           db <- readDb
           unless (any (\(n', v', h') -> n' == name && v' == v && h' == ph) db) $
-            appendFile dbPath (name ++ " " ++ v ++ " " ++ ph ++ "\n")
-          putStrLn ("pulled " ++ name ++ "." ++ v ++ " -> .fpr/store, pin it:  use \"" ++ name ++ "#" ++ ph ++ "\"")
+            appendFile dbPath (name ++ " " ++ v ++ " " ++ showModuleHash ph ++ "\n")
+          putStrLn ("pulled " ++ name ++ "." ++ v ++ " -> .fpr/store, pin it:  use \"" ++ name ++ "#" ++ showModuleHash ph ++ "\"")
   where
     -- the /index/{name} JSON: versions:[{version,hash,...},...] in order
     versionsOf s = go s
@@ -567,4 +604,4 @@ versionsMain args = do
   let sel = case args of [n] -> [e | e@(n', _, _) <- db, n' == n]; _ -> db
   case sel of
     [] -> putStrLn "(no committed versions)"
-    es -> mapM_ (\(n, v, h) -> putStrLn (n ++ "." ++ v ++ "  use \"" ++ n ++ "#" ++ h ++ "\"")) es
+    es -> mapM_ (\(n, v, h) -> putStrLn (n ++ "." ++ v ++ "  use \"" ++ n ++ "#" ++ showModuleHash h ++ "\"")) es

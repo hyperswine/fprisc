@@ -5,7 +5,7 @@
 #   v2 = Vector.sortWith Order.int v              # the same handle, sorted in place
 #   v3 = Vector.sortBy Order.string name people   # records by one field
 #
-# The Vec.* operations are primitives in the prelude; what lives here needs a
+# The Vector.* operations are primitives in the prelude; what lives here needs a
 # std type in its signature (the comparator answers std/order's Ordering).
 
 Ord = use "order".
@@ -17,21 +17,21 @@ Ord = use "order".
 # each row is built once as the comparator's argument, at most n * ceil(log2 n)
 # calls of `cmp`, then every column moves by the permutation; 3n words of
 # scratch are returned before it answers.
-sortWith : (a -> a -> Ord.Ordering) -> Vector a -> Vector a .
+sortWith : (a -> a -> Ord.Ordering) -> Vector 1 a -> Vector 1 a .
 sortWith cmp v = sortVecWith cmp v.
 
 # sort by a key: Vector.sortBy Order.int age people
-sortBy : (k -> k -> Ord.Ordering) -> (a -> k) -> Vector a -> Vector a .
+sortBy : (k -> k -> Ord.Ordering) -> (a -> k) -> Vector 1 a -> Vector 1 a .
 sortBy cmp key v = sortVecWith (Ord.by key cmp) v.
 
 # The callback must be shown pure (v1.0 Q3); the purity of parMap itself is trusted.
-parMap : (a -> b | pure) -> Vector a -> Vector b | trusted pure .
+parMap : (a -> b | pure) -> Vector 1 a -> Vector 1 b | trusted pure .
 parMap f v = parMapVector f v.
 
 # Ordered chunk reduction. combine must be associative with two-sided identity zero.
-parMapReduce : (a -> b | pure) -> (b -> b -> b | pure) -> b -> Vector a -> b | trusted pure .
+parMapReduce : (a -> b | pure) -> (b -> b -> b | pure) -> b -> Vector 1 a -> b | trusted pure .
 parMapReduce project combine zero xs = parVectorRun (fn chunk -> reduceChunk project combine zero chunk) combine xs.
 reduceChunk project combine zero chunk =
-  (value, consumed) = Vec.fold (fn acc x -> combine acc (project x)) zero chunk;
-  _ = Vec.free consumed;
+  (value, consumed) = Vector.Lin.fold (fn acc x -> combine acc (project x)) zero chunk;
+  _ = Vector.Lin.free consumed;
   value.

@@ -141,7 +141,7 @@ emitKeepingCall sym args res = do
 keepsRegisters :: X64Config -> Callee -> Bool
 keepsRegisters cfg c = case calleeKind c of
   Foreign _ -> keepingEnabled cfg && length (calleeParams c) <= 3
-    && any (`isPrefixOf` calleeName c) ["$vec.get", "$vec.at", "$vec.set", "$vec.put", "Vec.set", "Vec.put"]
+    && any (`isPrefixOf` calleeName c) ["$vec.get", "$vec.at", "$vec.set", "$vec.put", "Vector.Lin.set", "Vector.Lin.put"]
   _ -> False
 
 keepingEnabled :: X64Config -> Bool

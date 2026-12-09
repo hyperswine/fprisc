@@ -40,7 +40,7 @@ Tree = Type (Leaf c | Split col thr l r).
 # ---- small helpers ----------------------------------------------------------
 
 neqB a b = case a of True -> (case b of True -> False | False -> True) | False -> b.
-cvec n v = Vec.axpb 0 v (Vec.iota n).
+cvec n v = Vector.Lin.axpb 0 v (Vector.Lin.iota n).
 
 fminf : F64 -> F64 -> F64 .
 fminf a b = case b < a of True -> b | False -> a.
@@ -115,31 +115,31 @@ entP r n acc p = entGo r n (acc - p * log2f p).
 
 # ---- class counts at a node -------------------------------------------------
 
-ccounts : unsafe (Vector _) -> List Int -> Int -> _ .
+ccounts : unsafe (Vector 1 _) -> List Int -> Int -> _ .
 ccounts ys idxs k = ccGo ys idxs (zerosL k).
-ccGo : unsafe (Vector _) -> List Int -> List Int -> _ .
+ccGo : unsafe (Vector 1 _) -> List Int -> List Int -> _ .
 ccGo ys Nil acc = (acc, ys).
 ccGo ys (i :: r) acc =
-  (y, ys2) = Vec.get i ys;
+  (y, ys2) = Vector.Lin.get i ys;
   ccGo ys2 r (bumpL acc y).
 
 # ---- the histogram: one scatter pass over the node's rows -------------------
 
-histB : unsafe (Vector _) -> (Vector _) -> (Vector _) -> List Int -> Int -> _ .
+histB : unsafe (Vector 1 _) -> (Vector 1 _) -> (Vector 1 _) -> List Int -> Int -> _ .
 histB h cs ys Nil k = (h, cs, ys).
 histB h cs ys (i :: r) k =
-  (b, cs2) = Vec.get i cs;
-  (y, ys2) = Vec.get i ys;
+  (b, cs2) = Vector.Lin.get i cs;
+  (y, ys2) = Vector.Lin.get i ys;
   pos = b * k + y;
-  (old, h2) = Vec.get pos h;
-  histB (Vec.set pos (old + 1) h2) cs2 ys2 r k.
+  (old, h2) = Vector.Lin.get pos h;
+  histB (Vector.Lin.set pos (old + 1) h2) cs2 ys2 r k.
 
 # the k counts of bin row t
-rowL : unsafe (Vector _) -> Int -> Int -> Int -> _ .
+rowL : unsafe (Vector 1 _) -> Int -> Int -> Int -> _ .
 rowL h base j k = case j >= k of True -> (Nil, h) | False -> rowGo h base j k.
-rowGo : unsafe (Vector _) -> Int -> Int -> Int -> _ .
+rowGo : unsafe (Vector 1 _) -> Int -> Int -> Int -> _ .
 rowGo h base j k =
-  (v, h2) = Vec.get (base + j) h;
+  (v, h2) = Vector.Lin.get (base + j) h;
   (rest, h3) = rowL h2 base (j + 1) k;
   (v :: rest, h3).
 
@@ -147,13 +147,13 @@ rowGo h base j k =
 # best = (gain, bin, found); an earlier best survives a tie (g0 >= g),
 # the reference's rule.
 
-sweep : unsafe (Vector _) -> Int -> List Int -> F64 -> Int -> Int -> P -> Int -> F64 -> List Int -> _ .
+sweep : unsafe (Vector 1 _) -> Int -> List Int -> F64 -> Int -> Int -> P -> Int -> F64 -> List Int -> _ .
 sweep h t lc bg bt has ps n parentH totalC =
   P bins md mg ml k = ps;
   case t >= bins - 1 of
     True -> ((bg, bt, has), h)
   | False -> swRow h t lc bg bt has ps n parentH totalC.
-swRow : unsafe (Vector _) -> Int -> List Int -> F64 -> Int -> Int -> P -> Int -> F64 -> List Int -> _ .
+swRow : unsafe (Vector 1 _) -> Int -> List Int -> F64 -> Int -> Int -> P -> Int -> F64 -> List Int -> _ .
 swRow h t lc bg bt has ps n parentH totalC =
   P bins md mg ml k = ps;
   (row, h2) = rowL h (t * k) 0 k;
@@ -164,7 +164,7 @@ swRow h t lc bg bt has ps n parentH totalC =
   | False -> case n - nl < ml of
       True -> sweep h2 (t + 1) lc2 bg bt has ps n parentH totalC
     | False -> swScore h2 t lc2 bg bt has ps n parentH totalC nl.
-swScore : unsafe (Vector _) -> Int -> List Int -> F64 -> Int -> Int -> P -> Int -> F64 -> List Int -> Int -> _ .
+swScore : unsafe (Vector 1 _) -> Int -> List Int -> F64 -> Int -> Int -> P -> Int -> F64 -> List Int -> Int -> _ .
 swScore h t lc2 bg bt has ps n parentH totalC nl =
   wl = F64.ofInt nl / F64.ofInt n;
   wr = F64.ofInt (n - nl) / F64.ofInt n;
@@ -177,23 +177,23 @@ swScore h t lc2 bg bt has ps n parentH totalC nl =
 
 # ---- best split of one column ----------------------------------------------
 
-bsc : unsafe P -> F64 -> (Vector _) -> (Vector _) -> List Int -> Int -> List Int -> _ .
+bsc : unsafe P -> F64 -> (Vector 1 _) -> (Vector 1 _) -> List Int -> Int -> List Int -> _ .
 bsc ps parentH cs ys idxs n totalC =
   P bins md mg ml k = ps;
   h0 = cvec (bins * k) 0;
   (h1, cs2, ys2) = histB h0 cs ys idxs k;
   (best, h2) = sweep h1 0 (zerosL k) 0.0 0 0 ps n parentH totalC;
-  _ = Vec.free h2;
+  _ = Vector.Lin.free h2;
   (best, cs2, ys2).
 
 # ---- partition a node's rows by code <= t -----------------------------------
 # (prepend-built; every consumer is order-insensitive -- counts,
 # histograms, and the next partition see the same SET)
 
-part : unsafe (Vector _) -> List Int -> Int -> List Int -> List Int -> _ .
+part : unsafe (Vector 1 _) -> List Int -> Int -> List Int -> List Int -> _ .
 part cs Nil t al ar = (al, ar, cs).
 part cs (i :: rest) t al ar =
-  (b, cs2) = Vec.get i cs;
+  (b, cs2) = Vector.Lin.get i cs;
   case b <= t of
     True -> part cs2 rest t (i :: al) ar
   | False -> part cs2 rest t al (i :: ar).
@@ -204,7 +204,7 @@ part cs (i :: rest) t al ar =
 
 B = Type (B lo0 w0 lo1 w1).
 
-build : unsafe P -> B -> (Vector _) -> (Vector _) -> (Vector _) -> Int -> List Int -> _ .
+build : unsafe P -> B -> (Vector 1 _) -> (Vector 1 _) -> (Vector 1 _) -> Int -> List Int -> _ .
 build ps bn c0 c1 ys depth idxs =
   P bins md mg ml k = ps;
   n = countL idxs 0;
@@ -214,12 +214,12 @@ build ps bn c0 c1 ys depth idxs =
   | False -> case n < 2 * ml of
       True -> (Leaf (argmaxL counts), c0, c1, ys2)
     | False -> buildH ps bn c0 c1 ys2 depth idxs n counts (entL counts).
-buildH : unsafe P -> B -> (Vector _) -> (Vector _) -> (Vector _) -> Int -> List Int -> Int -> List Int -> F64 -> _ .
+buildH : unsafe P -> B -> (Vector 1 _) -> (Vector 1 _) -> (Vector 1 _) -> Int -> List Int -> Int -> List Int -> F64 -> _ .
 buildH ps bn c0 c1 ys depth idxs n counts parentH =
   case parentH == 0.0 of
     True -> (Leaf (argmaxL counts), c0, c1, ys)
   | False -> buildS ps bn c0 c1 ys depth idxs n counts parentH.
-buildS : unsafe P -> B -> (Vector _) -> (Vector _) -> (Vector _) -> Int -> List Int -> Int -> List Int -> F64 -> _ .
+buildS : unsafe P -> B -> (Vector 1 _) -> (Vector 1 _) -> (Vector 1 _) -> Int -> List Int -> Int -> List Int -> F64 -> _ .
 buildS ps bn c0 c1 ys depth idxs n counts parentH =
   ((g0, t0, f0), c0b, ys2) = bsc ps parentH c0 ys idxs n counts;
   ((g1, t1, f1), c1b, ys3) = bsc ps parentH c1 ys2 idxs n counts;
@@ -233,7 +233,7 @@ buildS ps bn c0 c1 ys depth idxs n counts parentH =
   | False -> case f1 == 1 of
       True -> buildGo ps bn c0b c1b ys3 depth idxs counts g1 1 t1
     | False -> (Leaf (argmaxL counts), c0b, c1b, ys3).
-buildGo : unsafe P -> B -> (Vector _) -> (Vector _) -> (Vector _) -> Int -> List Int -> List Int -> F64 -> Int -> Int -> _ .
+buildGo : unsafe P -> B -> (Vector 1 _) -> (Vector 1 _) -> (Vector 1 _) -> Int -> List Int -> List Int -> F64 -> Int -> Int -> _ .
 buildGo ps bn c0 c1 ys depth idxs counts gain col t =
   P bins md mg ml k = ps;
   case gain >= mg of
@@ -241,14 +241,14 @@ buildGo ps bn c0 c1 ys depth idxs counts gain col t =
   | True -> case col == 0 of
       True -> buildL0 ps bn c0 c1 ys depth idxs t
     | False -> buildL1 ps bn c0 c1 ys depth idxs t.
-buildL0 : unsafe P -> B -> (Vector _) -> (Vector _) -> (Vector _) -> Int -> List Int -> Int -> _ .
+buildL0 : unsafe P -> B -> (Vector 1 _) -> (Vector 1 _) -> (Vector 1 _) -> Int -> List Int -> Int -> _ .
 buildL0 ps bn c0 c1 ys depth idxs t =
   B lo0 w0 lo1 w1 = bn;
   (l, r, c0b) = part c0 idxs t Nil Nil;
   (tl, c0c, c1b, ys2) = build ps bn c0b c1 ys (depth + 1) l;
   (tr, c0d, c1c, ys3) = build ps bn c0c c1b ys2 (depth + 1) r;
   (Split 0 (lo0 + F64.ofInt (t + 1) * w0) tl tr, c0d, c1c, ys3).
-buildL1 : unsafe P -> B -> (Vector _) -> (Vector _) -> (Vector _) -> Int -> List Int -> Int -> _ .
+buildL1 : unsafe P -> B -> (Vector 1 _) -> (Vector 1 _) -> (Vector 1 _) -> Int -> List Int -> Int -> _ .
 buildL1 ps bn c0 c1 ys depth idxs t =
   B lo0 w0 lo1 w1 = bn;
   (l, r, c1b) = part c1 idxs t Nil Nil;
@@ -258,49 +258,49 @@ buildL1 ps bn c0 c1 ys depth idxs t =
 
 # ---- binning: raw F64 column -> Int codes -----------------------------------
 
-binCol : unsafe (Vector _) -> Int -> _ .
+binCol : unsafe (Vector 1 _) -> Int -> _ .
 binCol col nb =
-  (n, col1) = Vec.len col;
+  (n, col1) = Vector.Lin.len col;
   inf = 1.0 / 0.0;
-  (lo, col2) = Vec.fold fminf inf col1;
-  (hi, col3) = Vec.fold fmaxf (0.0 - inf) col2;
+  (lo, col2) = Vector.Lin.fold fminf inf col1;
+  (hi, col3) = Vector.Lin.fold fmaxf (0.0 - inf) col2;
   w0 = (hi - lo) / F64.ofInt nb;
   w = case w0 <= 0.0 of True -> 1.0 | False -> w0;
-  (codes, col4) = binGo col3 0 n lo w nb (Vec.newAs "i");
+  (codes, col4) = binGo col3 0 n lo w nb (Vector.Lin.newAs "i");
   (codes, lo, w, col4).
-binGo : unsafe (Vector _) -> Int -> Int -> F64 -> F64 -> Int -> (Vector _) -> _ .
+binGo : unsafe (Vector 1 _) -> Int -> Int -> F64 -> F64 -> Int -> (Vector 1 _) -> _ .
 binGo col i n lo w nb acc = case i >= n of
     True -> (acc, col)
   | False -> binPut col i n lo w nb acc.
-binPut : unsafe (Vector _) -> Int -> Int -> F64 -> F64 -> Int -> (Vector _) -> _ .
+binPut : unsafe (Vector 1 _) -> Int -> Int -> F64 -> F64 -> Int -> (Vector 1 _) -> _ .
 binPut col i n lo w nb acc =
-  (x, col2) = Vec.get i col;
-  binGo col2 (i + 1) n lo w nb (Vec.push (Int.min (nb - 1) (case F64.toInt ((x - lo) / w) of Some b -> b | None -> 0)) acc).
+  (x, col2) = Vector.Lin.get i col;
+  binGo col2 (i + 1) n lo w nb (Vector.Lin.push (Int.min (nb - 1) (case F64.toInt ((x - lo) / w) of Some b -> b | None -> 0)) acc).
 
 # ---- prediction + accuracy --------------------------------------------------
 
-predAt : unsafe Tree -> (Vector _) -> (Vector _) -> Int -> _ .
+predAt : unsafe Tree -> (Vector 1 _) -> (Vector 1 _) -> Int -> _ .
 predAt (Leaf c) xs zs i = (c, xs, zs).
 predAt (Split col thr l r) xs zs i = case col == 0 of
     True -> pred0 thr l r xs zs i
   | False -> pred1 thr l r xs zs i.
-pred0 : unsafe F64 -> Tree -> Tree -> (Vector _) -> (Vector _) -> Int -> _ .
+pred0 : unsafe F64 -> Tree -> Tree -> (Vector 1 _) -> (Vector 1 _) -> Int -> _ .
 pred0 thr l r xs zs i =
-  (v, xs2) = Vec.get i xs;
+  (v, xs2) = Vector.Lin.get i xs;
   case v < thr of True -> predAt l xs2 zs i | False -> predAt r xs2 zs i.
-pred1 : unsafe F64 -> Tree -> Tree -> (Vector _) -> (Vector _) -> Int -> _ .
+pred1 : unsafe F64 -> Tree -> Tree -> (Vector 1 _) -> (Vector 1 _) -> Int -> _ .
 pred1 thr l r xs zs i =
-  (v, zs2) = Vec.get i zs;
+  (v, zs2) = Vector.Lin.get i zs;
   case v < thr of True -> predAt l xs zs2 i | False -> predAt r xs zs2 i.
 
-accGo : unsafe Tree -> (Vector _) -> (Vector _) -> (Vector _) -> Int -> Int -> Int -> _ .
+accGo : unsafe Tree -> (Vector 1 _) -> (Vector 1 _) -> (Vector 1 _) -> Int -> Int -> Int -> _ .
 accGo tree xs zs ys i n hits = case i >= n of
     True -> (hits, xs, zs, ys)
   | False -> accOne tree xs zs ys i n hits.
-accOne : unsafe Tree -> (Vector _) -> (Vector _) -> (Vector _) -> Int -> Int -> Int -> _ .
+accOne : unsafe Tree -> (Vector 1 _) -> (Vector 1 _) -> (Vector 1 _) -> Int -> Int -> Int -> _ .
 accOne tree xs zs ys i n hits =
   (p, xs2, zs2) = predAt tree xs zs i;
-  (y, ys2) = Vec.get i ys;
+  (y, ys2) = Vector.Lin.get i ys;
   case p == y of
     True -> accGo tree xs2 zs2 ys2 (i + 1) n (hits + 1)
   | False -> accGo tree xs2 zs2 ys2 (i + 1) n hits.
@@ -323,45 +323,45 @@ depthT (Split col thr l r) = 1 + Int.max (depthT l) (depthT r).
 
 lcgN : I64 -> I64 .
 lcgN s =
-  multiplier = I64.shl (I64.trunc 33676) 15 + I64.trunc 20077;
-  modulus = I64.shl (I64.trunc 1) 31;
-  (multiplier * s + I64.trunc 12345) % modulus.
+  multiplier = I64.shl (I64.truncN 33676) 15 + I64.truncN 20077;
+  modulus = I64.shl (I64.truncN 1) 31;
+  (multiplier * s + I64.truncN 12345) % modulus.
 
-fillM : unsafe Int -> I64 -> (Vector _) -> _ .
+fillM : unsafe Int -> I64 -> (Vector 1 _) -> _ .
 fillM cnt s v = case cnt == 0 of
     True -> (v, s)
   | False -> fillM2 cnt (lcgN s) v.
-fillM2 : unsafe Int -> I64 -> (Vector _) -> _ .
+fillM2 : unsafe Int -> I64 -> (Vector 1 _) -> _ .
 fillM2 cnt s2 v =
-  fillM (cnt - 1) s2 (Vec.push (I64.toF64U s2 / 2147483648.0 * 2.0 - 1.0) v).
-fillU : unsafe Int -> I64 -> (Vector _) -> _ .
+  fillM (cnt - 1) s2 (Vector.Lin.push (I64.toF64U s2 / 2147483648.0 * 2.0 - 1.0) v).
+fillU : unsafe Int -> I64 -> (Vector 1 _) -> _ .
 fillU cnt s v = case cnt == 0 of
     True -> (v, s)
   | False -> fillU2 cnt (lcgN s) v.
-fillU2 : unsafe Int -> I64 -> (Vector _) -> _ .
+fillU2 : unsafe Int -> I64 -> (Vector 1 _) -> _ .
 fillU2 cnt s2 v =
-  fillU (cnt - 1) s2 (Vec.push (I64.toF64U s2 / 2147483648.0) v).
+  fillU (cnt - 1) s2 (Vector.Lin.push (I64.toF64U s2 / 2147483648.0) v).
 
-lbl : unsafe Int -> Int -> (Vector _) -> (Vector _) -> (Vector _) -> (Vector _) -> _ .
+lbl : unsafe Int -> Int -> (Vector 1 _) -> (Vector 1 _) -> (Vector 1 _) -> (Vector 1 _) -> _ .
 lbl i n xs zs ns ys = case i >= n of
     True -> (ys, xs, zs, ns)
   | False -> lblOne i n xs zs ns ys.
-lblOne : unsafe Int -> Int -> (Vector _) -> (Vector _) -> (Vector _) -> (Vector _) -> _ .
+lblOne : unsafe Int -> Int -> (Vector 1 _) -> (Vector 1 _) -> (Vector 1 _) -> (Vector 1 _) -> _ .
 lblOne i n xs zs ns ys =
-  (x, xs2) = Vec.get i xs;
-  (z, zs2) = Vec.get i zs;
-  (nz, ns2) = Vec.get i ns;
+  (x, xs2) = Vector.Lin.get i xs;
+  (z, zs2) = Vector.Lin.get i zs;
+  (nz, ns2) = Vector.Lin.get i ns;
   c = case neqB (x > 0.0) (z > 0.0) of True -> 1 | False -> 0;
   y = case nz < 0.05 of True -> 1 - c | False -> c;
-  lbl (i + 1) n xs2 zs2 ns2 (Vec.push y ys).
+  lbl (i + 1) n xs2 zs2 ns2 (Vector.Lin.push y ys).
 
 gen : unsafe Int -> Int -> _ .
 gen seed n =
-  (xs, s1) = fillM n (I64.trunc seed) (Vec.newAs "d");
-  (zs, s2) = fillM n s1 (Vec.newAs "d");
-  (ns, s3) = fillU n s2 (Vec.newAs "d");
-  (ys, xs2, zs2, ns2) = lbl 0 n xs zs ns (Vec.newAs "i");
-  _ = Vec.free ns2;
+  (xs, s1) = fillM n (I64.truncN seed) (Vector.Lin.newAs "d");
+  (zs, s2) = fillM n s1 (Vector.Lin.newAs "d");
+  (ns, s3) = fillU n s2 (Vector.Lin.newAs "d");
+  (ys, xs2, zs2, ns2) = lbl 0 n xs zs ns (Vector.Lin.newAs "i");
+  _ = Vector.Lin.free ns2;
   (xs2, zs2, ys).
 
 # ---- main -------------------------------------------------------------------
@@ -375,8 +375,8 @@ main =
   (c1, lo1, w1, tzs2) = binCol tzs 256;
   bn = B lo0 w0 lo1 w1;
   (tree, c0b, c1b, tys2) = build ps bn c0 c1 tys 0 (iotaL 0 4000);
-  _ = Vec.free c0b;
-  _ = Vec.free c1b;
+  _ = Vector.Lin.free c0b;
+  _ = Vector.Lin.free c1b;
   _ = print "nodes={sizeT tree} depth={depthT tree}";
   (thits, txs3, tzs3, tys3) = accGo tree txs2 tzs2 tys2 0 4000 0;
   trainA = F64.ofInt thits / 4000.0;

@@ -29,7 +29,8 @@ import Data.Bits (xor)
 import Data.Char (ord)
 import Data.List (foldl', isPrefixOf, isSuffixOf, partition)
 import Home (inHome, inPackages, underHome)
-import Data.Word (Word64)
+import Blake3 (PinForm (..), moduleHashHex, pinForm, showModuleHash)
+import Modules (legacyPinMessage)
 import Frontend.Parser (programWith)
 import Frontend.ProjectProfile (featuresTag, projectFeatures)
 import Sol.Lang (STop, stripPosTops)
@@ -41,16 +42,12 @@ import System.Environment (getExecutablePath)
 import System.FilePath ((</>))
 import Text.Megaparsec (errorBundlePretty, parse)
 
--- FNV-1a 64 over the printed AST: deterministic, dependency-free.
--- (A real registry would use SHA-256 over a canonical serialization.)
--- Source positions (SMark) are stripped first: where code sits in the
--- file is layout, not identity — same rule as whitespace and comments.
+-- BLAKE3 over the printed AST, its first 128 bits as 32 hex digits
+-- (Blake3.moduleHashHex; a pin writes it `#b3:` and the digits). Source
+-- positions (SMark) are stripped first: where code sits in the file is
+-- layout, not identity — same rule as whitespace and comments.
 hashAST :: [STop] -> String
-hashAST tops = pad (showHex h "")
-  where
-    h = foldl' step 0xcbf29ce484222325 (show (stripPosTops tops)) :: Word64
-    step acc c = (acc `xor` fromIntegral (ord c)) * 0x100000001b3
-    pad s = replicate (16 - length s) '0' ++ s
+hashAST tops = moduleHashHex (show (stripPosTops tops))
 
 parseModuleFile :: FilePath -> IO (Either String (FilePath, String))
 parseModuleFile path = fmap (fmap (\(p, h, _) -> (p, h))) (parseModuleSource path)
@@ -95,7 +92,8 @@ resolveModuleParsed = resolveModuleParsedWith (\_ _ -> pure ())
 resolveModuleParsedWith :: (FilePath -> String -> IO ()) -> String -> FilePath -> String -> IO (Either String (FilePath, String, Bool, [STop]))
 resolveModuleParsedWith record prefExt baseDir spec = do
   let (name, hashPart) = break (== '#') spec
-      wantHash = drop 1 hashPart
+      wantRaw = drop 1 hashPart
+      wantHash = case pinForm wantRaw of PinB3 x -> x; _ -> wantRaw
       pinned = not (null wantHash)
       exts = if prefExt == ".fpr" then [".fpr", ".sol"] else [".sol", ".fpr"]
       explicit = any (`isSuffixOf` name) [".sol", ".fpr"]
@@ -120,15 +118,18 @@ resolveModuleParsedWith record prefExt baseDir spec = do
         ([], h : _, _) -> h
         ([], [], l : _) -> l
         _ -> case cands of (c : _) -> mkPath c; [] -> mkPath ""
-  r <- parseModuleSourceWith record path
+  r <- case pinForm wantRaw of
+    PinLegacy old | pinned -> pure (Left ("use: \"" ++ spec ++ "\" pins #" ++ old ++ ", a pre-1.0 module hash: " ++ legacyPinMessage))
+    PinBad bad | pinned -> pure (Left ("use: \"" ++ spec ++ "\": #" ++ bad ++ " is not a module hash (a pin is `#b3:` and 32 hex digits)"))
+    _ -> parseModuleSourceWith record path
   pure $ case r of
     Left e -> Left e
     Right (p, h, tops)
       | pinned && h /= wantHash ->
           Left
             ( "use: hash mismatch for " ++ name
-                ++ ":\n  pinned  #" ++ wantHash
-                ++ "\n  on disk #" ++ h
+                ++ ":\n  pinned  #" ++ showModuleHash wantHash
+                ++ "\n  on disk #" ++ showModuleHash h
                 ++ "\n(the module's AST changed since it was pinned)"
             )
       | otherwise -> Right (p, h, pinned, tops)
@@ -148,7 +149,7 @@ runModule policy path wantHash stdinStr = do
     Left e -> pure (Left e)
     Right (_, h)
       | h /= wantHash ->
-          pure (Left ("run: module " ++ path ++ " changed since `use` (was #" ++ wantHash ++ ", now #" ++ h ++ ")"))
+          pure (Left ("run: module " ++ path ++ " changed since `use` (was #b3:" ++ wantHash ++ ", now #b3:" ++ h ++ ")"))
       | otherwise -> do
           self <- getExecutablePath
           result <- runProcessSpec (ProcessSpec [self,"sol","--retry-policy=" ++ retryPolicyName policy,path]

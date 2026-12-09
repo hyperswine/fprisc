@@ -25,13 +25,13 @@
 #ifndef FPR_VEC_LAYOUT_H
 #define FPR_VEC_LAYOUT_H
 
-/* VR_MAP: not a Vector at all but a MutMap (std/mutmap.fpr, vec.c's hash
+/* VR_MAP: not a Vector at all but a MapLin (std/map.fpr Map 1, vec.c's hash
  * table) stored in the same descriptor, so the deep copier, the message
  * and region boundaries and the release path treat it like any vector:
  * three columns (hash raw, key, value), len = the slot capacity, eltid =
  * the entry count, elvar = the key kind (bits 0-1; a FixedMap, std/fixedmap,
  * also sets bit 2 and keeps its entry limit above).  No Vec.* operation can reach one:
- * the type checker keeps `MutMap k v` and `Vector a` apart. */
+ * the type checker keeps `MapLin k v` and `Vector a` apart. */
 enum { VR_UNSET = 0, VR_INT = 1, VR_BOX = 2, VR_SOA = 3, VR_FLT = 4, VR_TREE = 5, VR_MAP = 6 };
 
 enum { VK_BOX = 0, VK_INT = 1, VK_F64 = 3, VK_F32 = 7 };
@@ -67,7 +67,7 @@ typedef struct {
 } vec_t;
 
 #define VREP(x) ((x)->var & 0xffu)
-/* a MutMap's var, above the rep: set when a store may have put in a key or
+/* a MapLin's var, above the rep: set when a store may have put in a key or
  * value the actor's base pool does not own (one in a region, a message, a
  * state copy); clear when every element is the base pool's, so a loop
  * region moves the map by its handle without looking inside (runtime.c,

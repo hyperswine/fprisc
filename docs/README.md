@@ -617,6 +617,10 @@ they began.
 - [Style and safety audit (7 December)](2026-12-07-STYLE-AUDIT.md): catalogue of pre-v1 style, safety and staleness findings in this tree (stdlib trust list included); no code was changed.
 - [v1.0 goal amendment (8 December)](2026-12-08-V1-GOAL-AMENDMENT.md): decided by Jack the same day. Accepts the 3 December freeze rule and exit criteria, plus the 6 December use gate and `fprmeta` path intent; freezes the effects gate and `| pure` / `| trusted pure` / `IO` (named effects stay experimental; Sol opts in); puts refined results and Shape fields, Shape/Refine S2, native `Bytes`, BLAKE3 module identity and a refutable-`let` error on the 1.0 must-land list; moves typed actors, recursion budgets, `Pos.check`/`must` and real WCET to 1.x, and the UTF-8-valid `String` guarantee to 2.0; records the trust-list policy. Marks [What 1.0-rel requires](2026-12-03-V1-RELEASE-CRITERIA.md) decided and refreshes stale status in the core spec and semantics.
 
+- [Follow one function through the compiler (8 December)](2026-12-08-COMPILER-DECISION-TRACE.md): proposes source-filtered native remarks for guards, specialization, and allocation, with links from checked source to emitted variants.
+
+- [Standard-library API review and layer enforcement (9 December)](2026-12-09-STD-API-AND-LAYER-ENFORCEMENT.md): reviews current APIs and proposes checking resolved imports against the four-layer profile ceiling before relocating modules.
+
 ## 6 December follow-up: outstanding work
 
 - [Remaining duplication and unsafe declarations](2026-12-06-REMAINING-DUPLICATION-AND-UNSAFE-REVIEW.md)

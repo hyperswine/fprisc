@@ -1,30 +1,19 @@
--- StdDeprecations.hs — compatibility aliases for std modules renamed or
--- moved in the v0.15.0 stdlib consolidation (passes 1–3 on 24 Nov 2026,
--- plus the v1.0 Set removal).
+-- StdDeprecations.hs — std modules that were renamed, merged or moved out
+-- of std (the v0.15.0 consolidation, the v1.0 Set removal).
 --
--- An unpinned `use "std/bytes"` (and the other entries below) loads the
--- new module, rewrites imported names when they were prefixed to avoid
--- collisions, and prints a compile warning. The aliases are removed in
--- v0.17.0. Pinned uses (`use "std/bytes#hash"`) still resolve from the
--- .fpr store and are not rewritten.
---
--- Modules that left std entirely (appearance, pagination, …) are not in
--- this table: a deprecated copy stays in std/ with a `deprecated "…" .`
--- pragma, so an installed toolchain can still load them.
+-- D11: renames happen in one change, with no aliases.  An unpinned
+-- `use "std/bytes"` is an error that names the replacement (and the
+-- exports renamed on the way); nothing loads the new module in its place.
+-- A pinned use (`use "std/bytes#hash"`) still resolves by hash from the
+-- .fpr store: that is content addressing, not an alias.
 module StdDeprecations
   ( StdDeprecation (..),
-    removalTarget,
-    lookupStdDeprecation,
+    removedStdModuleMessage,
     normalizeStdSpec,
-    deprecationWarning,
-    retiredStdModuleMessage,
-    isDeprecatedPragma,
-    deprecatedPragmaReplacement,
-    deprecatedPragmaNote,
   )
 where
 
-import Data.List (isPrefixOf, isSuffixOf)
+import Data.List (intercalate, isSuffixOf)
 import Data.Maybe (listToMaybe)
 
 data StdDeprecation = StdDeprecation
@@ -33,60 +22,44 @@ data StdDeprecation = StdDeprecation
     depRenames :: [(String, String)] -- old export -> new export, only when different
   }
 
-removalTarget :: String
-removalTarget = "v0.17.0"
-
 -- Strip a trailing .fpr so "std/bytes.fpr" and "std/bytes" share an entry.
 normalizeStdSpec :: String -> String
 normalizeStdSpec nm
   | ".fpr" `isSuffixOf` nm = take (length nm - 4) nm
   | otherwise = nm
 
-lookupStdDeprecation :: String -> Maybe StdDeprecation
-lookupStdDeprecation nm =
-  listToMaybe [d | d <- stdDeprecations, depOld d == normalizeStdSpec nm]
-
-deprecationWarning :: StdDeprecation -> String
-deprecationWarning d =
-  "warning: \""
-    ++ depOld d
-    ++ "\" is deprecated; use \""
-    ++ depNew d
-    ++ "\" instead (removed in "
-    ++ removalTarget
-    ++ ")"
-
--- Modules removed with no replacement. Only exact std/ paths, so a
--- user-local set.fpr is not intercepted.
-retiredStdModuleMessage :: String -> Maybe String
-retiredStdModuleMessage nm =
-  case normalizeStdSpec nm of
-    "std/set" ->
+-- The error for an unpinned use of a removed std module, naming what to
+-- use instead.  Only exact std/ paths, so a user-local file is not caught.
+removedStdModuleMessage :: String -> Maybe String
+removedStdModuleMessage nm0 =
+  case listToMaybe [d | d <- stdDeprecations, depOld d == nm] of
+    Just d ->
       Just
-        ( "use: \"std/set\" was removed in v0.15.0 \
-          \(the v1.0 spec removed the Set type). There is no compatibility alias."
+        ( "use: \"" ++ nm ++ "\" was removed in v0.17.0; use \"" ++ depNew d ++ "\" instead"
+            ++ (if null (depRenames d) then "" else " (renamed exports: " ++ intercalate ", " [o ++ " -> " ++ n | (o, n) <- depRenames d] ++ ")")
         )
-    _ -> Nothing
+    Nothing -> case lookup nm movedOut of
+      Just dest ->
+        Just ("use: \"" ++ nm ++ "\" left std in v0.15.0 and its copy was removed in v1.0; it is \"" ++ dest ++ "\" in the fprisc tree now: copy it into your program")
+      Nothing
+        | nm == "std/set" -> Just "use: \"std/set\" was removed in v0.15.0 (the v1.0 spec removed the Set type)"
+        | otherwise -> Nothing
+  where
+    nm = normalizeStdSpec nm0
 
-isDeprecatedPragma :: String -> Bool
-isDeprecatedPragma n = "$deprecated:" `isPrefixOf` n
-
-deprecatedPragmaReplacement :: String -> Maybe String
-deprecatedPragmaReplacement n
-  | isDeprecatedPragma n = Just (drop (length "$deprecated:") n)
-  | otherwise = Nothing
-
-deprecatedPragmaNote :: String -> [String] -> [String]
-deprecatedPragmaNote usedNam pragmas =
-  [ "warning: \""
-      ++ normalizeStdSpec usedNam
-      ++ "\" is deprecated; use \""
-      ++ repl
-      ++ "\" instead (removed in "
-      ++ removalTarget
-      ++ ")"
-    | p <- pragmas,
-      Just repl <- [deprecatedPragmaReplacement p]
+-- modules that left std for examples/ (the copies kept for one cycle are gone)
+movedOut :: [(String, String)]
+movedOut =
+  [ ("std/appearance", "examples/lib/appearance"),
+    ("std/checkdemo", "examples/checkdemo"),
+    ("std/gitrevision", "examples/lib/gitrevision"),
+    ("std/mjpeg", "examples/lib/mjpeg"),
+    ("std/money", "examples/lib/money"),
+    ("std/pagination", "examples/lib/pagination"),
+    ("std/printeralertcodes", "examples/printer-dashboard/printeralertcodes"),
+    ("std/printeralerts", "examples/printer-dashboard/printeralerts"),
+    ("std/printertelemetry", "examples/printer-dashboard/printertelemetry"),
+    ("std/sessionauth", "examples/printer-dashboard/sessionauth")
   ]
 
 -- ---------------------------------------------------------------------------

@@ -301,7 +301,7 @@ blockedCallees inputs=close roots
     vector e=case exprNode e of
       VectorBuild {}->True
       VectorReadPair {}->True
-      Apply {} | (h,_)<-applicationSpine e,Var (Global n _)<-exprNode h->"Vec." `isPrefixOf` n
+      Apply {} | (h,_)<-applicationSpine e,Var (Global n _)<-exprNode h->"Vector.Lin." `isPrefixOf` n
       _->False
     close seen=
       let next=seen `S.union` S.fromList [c | f<-S.toList seen,Just body<-[M.lookup f table],c<-named body]

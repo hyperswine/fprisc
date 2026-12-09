@@ -84,7 +84,7 @@ checkWorkerReachability = do
     (reachableTwins workers [body,call "external"] == S.fromList (map key ["first","second"]))
 
 checkColumnEvidence = do
-  let source = unlines ["Compact = {x:F64,y:F32}.", "Wide = {a:Int,x:F64,y:F32}.",
+  let source = unlines ["Compact = Shape {x:F64,y:F32}.", "Wide = Shape {a:Int,x:F64,y:F32}.",
                         "pick : {x:F64 | r} -> F64.", "pick r = r.x.",
                         "copy : Compact -> Compact.", "copy r = r."]
       (_,native) = compile "column-evidence" source (S.fromList ["pick","copy"])

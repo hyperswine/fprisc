@@ -4,7 +4,7 @@
   "pairs": 7,
   "harts": 1,
   "platform": "arm64",
-  "source": "unsafe base.\nseed : Unit -> F64.\ntoFloat : Int -> F64.\ntoFloat x = F64.ofInt x.\nwork : F64 -> F64 -> F64 -> F64.\nwork p acc x = acc + x * (p * p + p / (p + 1.0)).\nrounds v p k total = if k == 0 then (total,v) else\n  (s,v) = Vec.fold (work p) 0.0 v; rounds v p (k - 1) (total + s).\nmain = p = seed Unit; v = Vec.map toFloat (Vec.iota 1000000);\n  (total,v) = rounds v p 50 0.0; _ = Vec.free v; print \"loop-motion {total}\".\n",
+  "source": "unsafe base.\nseed : Unit -> F64.\ntoFloat : Int -> F64.\ntoFloat x = F64.ofInt x.\nwork : F64 -> F64 -> F64 -> F64.\nwork p acc x = acc + x * (p * p + p / (p + 1.0)).\nrounds v p k total = if k == 0 then (total,v) else\n  (s,v) = Vector.fold (work p) 0.0 v; rounds v p (k - 1) (total + s).\nmain = p = seed Unit; v = Vector.map toFloat (Vector.iota 1000000);\n  (total,v) = rounds v p 50 0.0; _ = Vector.free v; print \"loop-motion {total}\".\n",
   "variants": {
     "before": {
       "build_s": 1.0866392918396741,

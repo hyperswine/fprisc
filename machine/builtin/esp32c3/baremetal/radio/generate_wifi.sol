@@ -6,7 +6,7 @@
 # (bindings, fields, header, structs).
 A = use "audit".
 CLI = use "../../../../../sol/lib/cli".
-M = use "std/map".
+M = use "std/sortedmap".
 
 structs = ["wifi_osi_funcs_t","wpa_crypto_funcs_t","wifi_init_config_t",
   "wifi_active_scan_time_t","wifi_scan_time_t","wifi_scan_channel_bitmap_t",
@@ -52,7 +52,7 @@ arguments text = n = Str.len text;
 # ---- the bindings ---------------------------------------------------------------------
 # pub, closers: the offsets of the lines that start with "pub " (where every pattern
 # below is anchored) and with "}"
-Bindings = { source : String, pub : List Int, closers : List Int, aliases : M.Map String String }.
+Bindings = Shape { source : String, pub : List Int, closers : List Int, aliases : M.SortedMap String String }.
 # ^pub type (\w+)\s*=\s*(.*?);
 aliasAt s i = A.expectText "pub type " s i |>? (fn j -> A.wordFrom s j |>? (fn w -> (name, k) = w;
   A.expectText "=" s (A.runEnd A.isBlank s k) |>? (fn k2 -> A.upTo ";" s (A.runEnd A.isBlank s k2) |>? (fn v -> (value, stop) = v;

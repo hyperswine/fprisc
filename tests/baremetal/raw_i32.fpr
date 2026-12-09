@@ -1,61 +1,64 @@
-# A raw unit (--arc --raw --lib) over I32: what a 32-bit device register needs.
+# A raw unit (--raw --lib) over I32: what a 32-bit device register needs.
 # Every entry crosses as I64 or Addr; tests/baremetal/raw_i32_probe.c compares
 # each with C. The machine layer's clint.fpr is linked the same way.
 profile builtin.
 
 signed : I64 -> I64 .
-signed x = I32.toI64 (I32.ofI64 x).
+signed x = I32.toI64 (I32.truncNI64 x).
 unsigned : I64 -> I64 .
-unsigned x = I32.toI64U (I32.ofI64 x).
+unsigned x = I32.toI64U (I32.truncNI64 x).
 # a register read as an unsigned Int, with nothing allocated
 register : Addr -> Int .
 register a = I64.toInt (I32.toI64U (Mem.read32 a)).
 store : Addr -> I64 -> Unit .
-store a x = Mem.write32 a (I32.ofI64 x).
+store a x = Mem.write32 a (I32.truncNI64 x).
 truncated : Int -> I64 .
-truncated n = I32.toI64 (I32.trunc n).
+truncated n = I32.toI64 (I32.truncN n).
 
 add : I64 -> I64 -> I64 .
-add x y = a = I32.ofI64 x; b = I32.ofI64 y; I32.toI64 (a + b).
+add x y = a = I32.truncNI64 x; b = I32.truncNI64 y; I32.toI64 (a + b).
 sub : I64 -> I64 -> I64 .
-sub x y = a = I32.ofI64 x; b = I32.ofI64 y; I32.toI64 (a - b).
+sub x y = a = I32.truncNI64 x; b = I32.truncNI64 y; I32.toI64 (a - b).
 mul : I64 -> I64 -> I64 .
-mul x y = a = I32.ofI64 x; b = I32.ofI64 y; I32.toI64 (a * b).
+mul x y = a = I32.truncNI64 x; b = I32.truncNI64 y; I32.toI64 (a * b).
 andBits : I64 -> I64 -> I64 .
-andBits x y = a = I32.ofI64 x; b = I32.ofI64 y; I32.toI64 (I32.and a b).
+andBits x y = a = I32.truncNI64 x; b = I32.truncNI64 y; I32.toI64 (I32.and a b).
 orBits : I64 -> I64 -> I64 .
-orBits x y = a = I32.ofI64 x; b = I32.ofI64 y; I32.toI64 (I32.or a b).
+orBits x y = a = I32.truncNI64 x; b = I32.truncNI64 y; I32.toI64 (I32.or a b).
 xorBits : I64 -> I64 -> I64 .
-xorBits x y = a = I32.ofI64 x; b = I32.ofI64 y; I32.toI64 (I32.xor a b).
+xorBits x y = a = I32.truncNI64 x; b = I32.truncNI64 y; I32.toI64 (I32.xor a b).
 notBits : I64 -> I64 .
-notBits x = I32.toI64 (I32.not (I32.ofI64 x)).
+notBits x = I32.toI64 (I32.not (I32.truncNI64 x)).
 negate : I64 -> I64 .
-negate x = I32.toI64 (I32.neg (I32.ofI64 x)).
+negate x = I32.toI64 (I32.neg (I32.truncNI64 x)).
 eq : I64 -> I64 -> Bool .
-eq x y = a = I32.ofI64 x; b = I32.ofI64 y; a == b.
+eq x y = a = I32.truncNI64 x; b = I32.truncNI64 y; a == b.
 ne : I64 -> I64 -> Bool .
-ne x y = a = I32.ofI64 x; b = I32.ofI64 y; a != b.
+ne x y = a = I32.truncNI64 x; b = I32.truncNI64 y; a != b.
 lt : I64 -> I64 -> Bool .
-lt x y = a = I32.ofI64 x; b = I32.ofI64 y; a < b.
+lt x y = a = I32.truncNI64 x; b = I32.truncNI64 y; a < b.
 gt : I64 -> I64 -> Bool .
-gt x y = a = I32.ofI64 x; b = I32.ofI64 y; a > b.
+gt x y = a = I32.truncNI64 x; b = I32.truncNI64 y; a > b.
 le : I64 -> I64 -> Bool .
-le x y = a = I32.ofI64 x; b = I32.ofI64 y; a <= b.
+le x y = a = I32.truncNI64 x; b = I32.truncNI64 y; a <= b.
 ge : I64 -> I64 -> Bool .
-ge x y = a = I32.ofI64 x; b = I32.ofI64 y; a >= b.
+ge x y = a = I32.truncNI64 x; b = I32.truncNI64 y; a >= b.
 ltU : I64 -> I64 -> Bool .
-ltU x y = a = I32.ofI64 x; b = I32.ofI64 y; I32.ltU a b.
+ltU x y = a = I32.truncNI64 x; b = I32.truncNI64 y; I32.ltU a b.
 gtU : I64 -> I64 -> Bool .
-gtU x y = a = I32.ofI64 x; b = I32.ofI64 y; I32.gtU a b.
+gtU x y = a = I32.truncNI64 x; b = I32.truncNI64 y; I32.gtU a b.
 leU : I64 -> I64 -> Bool .
-leU x y = a = I32.ofI64 x; b = I32.ofI64 y; I32.leU a b.
+leU x y = a = I32.truncNI64 x; b = I32.truncNI64 y; I32.leU a b.
 geU : I64 -> I64 -> Bool .
-geU x y = a = I32.ofI64 x; b = I32.ofI64 y; I32.geU a b.
+geU x y = a = I32.truncNI64 x; b = I32.truncNI64 y; I32.geU a b.
+# the shift count must be proved 0 <= k < 32 (a builtin precondition); an
+# exported raw function cannot carry a checked entry, so it guards the count
+# (raw_i32_probe.c only passes 0..31; out of range answers x unchanged)
 shl : I64 -> Int -> I64 .
-shl x k = I32.toI64 (I32.shl (I32.ofI64 x) k).
+shl x k = case k >= 0 and k < 32 of True -> I32.toI64 (I32.shl (I32.truncNI64 x) k) | False -> x.
 shr : I64 -> Int -> I64 .
-shr x k = I32.toI64 (I32.shr (I32.ofI64 x) k).
+shr x k = case k >= 0 and k < 32 of True -> I32.toI64 (I32.shrU (I32.truncNI64 x) k) | False -> x.
 sar : I64 -> Int -> I64 .
-sar x k = I32.toI64 (I32.sar (I32.ofI64 x) k).
+sar x k = case k >= 0 and k < 32 of True -> I32.toI64 (I32.shr (I32.truncNI64 x) k) | False -> x.
 testBit : I64 -> Int -> Bool .
-testBit x k = I32.testBit (I32.ofI64 x) k.
+testBit x k = I32.testBit (I32.truncNI64 x) k.

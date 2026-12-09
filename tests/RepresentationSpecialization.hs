@@ -30,7 +30,7 @@ refused label needle result = case result of
   Left why -> check (label ++ ": " ++ why) (needle `isInfixOf` why)
   Right _ -> error ("accepted " ++ label)
 call n = foldl CApp (CVar n)
-word n = call "I64.trunc" [CInt n]
+word n = call "I64.truncN" [CInt n]
 sequenceOf = foldr (CLet "ignored") (CInt 0)
 solve = R.solveDirect 0 M.empty True S.empty M.empty
 padding n = foldr (\i -> CLet ("unused" ++ show i) (CInt i)) (CVar "x") [1..n]
@@ -354,12 +354,12 @@ typedInstances = do
       schema = Ty.Forall [0] [] (Ty.TFn (Ty.TV 0) (Ty.TV 0))
       int = e Ty.tInt (T.IntValue 1)
       wordSchema = Ty.Forall [] [] (Ty.TFn Ty.tInt (Ty.TC "I64"))
-      word = e (Ty.TC "I64") (T.Apply (e (Ty.TFn Ty.tInt (Ty.TC "I64")) (T.Var (T.Global "I64.trunc" wordSchema))) int)
+      word = e (Ty.TC "I64") (T.Apply (e (Ty.TFn Ty.tInt (Ty.TC "I64")) (T.Var (T.Global "I64.truncN" wordSchema))) int)
       use n sc x r = e r (T.Apply (e (Ty.TFn (T.exprType x) r) (T.Var (T.Global n sc))) x)
       mainFor xs = T.Function "main" [] (e (Ty.TTupT (map T.exprType xs)) (T.TupleValue xs))
       source fn sc mainFn = right (P.program ns context
-        (M.fromList [(T.functionName fn,sc),("main",Ty.Forall [] [] (T.functionType mainFn)),("I64.trunc",wordSchema)])
-        (M.fromList [(T.functionName fn,1),("main",0),("I64.trunc",1)])
+        (M.fromList [(T.functionName fn,sc),("main",Ty.Forall [] [] (T.functionType mainFn)),("I64.truncN",wordSchema)])
+        (M.fromList [(T.functionName fn,1),("main",0),("I64.truncN",1)])
         (M.fromList [(T.functionName fn,fn),("main",mainFn)]))
       run pins keep = right . Mono.monomorphize pins keep
       build xs = source identity schema (mainFor [use "identity" schema x (T.exprType x) | x<-xs])

@@ -35,7 +35,7 @@
  * exact-fit free lists by size class (16-byte steps up to the bucket
  * ceiling); blocks ABOVE the ceiling recycle through the pool's
  * exact-fit bigfree LIFO (the "larger blocks leak by design" PoC rule
- * is retired -- Vec.free of a big column block comes back).  Actor
+ * is retired -- Vector.free of a big column block comes back).  Actor
  * stacks were never the leak: they ride the stack pool. */
 /* The heap's span is a run-time fact, not a link-time one: the machine layer
  * says where it is (hal_heap_span) and how big -- RAM on a board, a
@@ -363,6 +363,7 @@ static uw layout_total(V v) {
       break;
     case T_PAP: raw = sizeof(pap_t) + ((pap_t *)v)->arity * sizeof(V); break;
     case T_VEC: raw = sizeof(vec_t); break;
+    case T_PVEC: raw = sizeof(hdr_t) + sizeof(V) * ((hdr_t *)v)->var; break;
     case T_DEVICE: raw = sizeof(fpr_dev_t); break;
     case T_REGISTER: raw = sizeof(reg_t); break;
     case T_ACTOR: return 0;

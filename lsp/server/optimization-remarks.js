@@ -109,7 +109,7 @@ function createRemarkRunner({ settings, workspaceRoot, readOpen, onResult, onInv
     if (context.error) return Promise.resolve({ status: 'error', message: context.error });
     const extra = (Array.isArray(context.settings.checkArgs) ? context.settings.checkArgs : ['--system=posix'])
       .filter(a => a !== '--check-only' && !/^--remarks(?:=|$)/.test(a));
-    if (extra.some(a => /^(--lib|--stdcheck|--arc|--raw|--sol|--target=bytecode|--manifest)$/.test(a) || a.startsWith('--manifest=')))
+    if (extra.some(a => /^(--lib|--stdcheck|--raw|--sol|--target=bytecode|--manifest)$/.test(a) || a.startsWith('--manifest=')))
       return Promise.resolve({ status: 'error', message: 'This remark command supports native Base files and modules; remove incompatible checkArgs' });
     try { if (!temporary) temporary = fs.mkdtempSync(path.join(os.tmpdir(), 'fpr-editor-remarks-')); }
     catch (e) { return Promise.resolve({ status: 'error', message: e.message }); }

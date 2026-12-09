@@ -41,12 +41,12 @@ receiveTail t route arguments = foldr (uncurry (bind t)) next arguments
 data FlowTarget m s k e = FlowTarget
   { expression :: s -> T.Expr -> m e
   , enter :: s -> T.Binder -> s
-  , patternBody :: s -> T.Pattern -> T.Expr -> (s -> m e) -> e -> m e
+  -- a block let: the checker admits only irrefutable patterns, so no failure
+  , patternBody :: s -> T.Pattern -> T.Expr -> (s -> m e) -> m e
   , sequenceValue :: m e -> m (k,e)
   , matchBody :: s -> (s -> R.Flow -> m e) -> T.MatchStyle -> [e]
               -> [([T.Pattern],[T.Guard],R.Flow)] -> e -> m e
   , finishValue :: Bool -> e -> e
-  , failure :: String -> e
   , saveArgument :: m k
   , absentControls :: m e
   }
@@ -59,7 +59,6 @@ lowerFlow terms target receiving controls = walk
       R.Value value -> done <$> emit value
       R.Bind b rhs body -> bind terms (binder terms b) <$> emit rhs <*> walk (enter target scope b) body
       R.BindPattern p rhs body -> patternBody target scope p rhs (\next -> walk next body)
-        (done (failure target ("let pattern: no match; pattern was " ++ T.patDisplay p)))
       R.Then a b -> do
         (tmp,value) <- sequenceValue target (emit a)
         bind terms tmp value <$> walk scope b

@@ -686,18 +686,20 @@ builtinArities :: M.Map Name Int
 builtinArities =
   M.union schemeArities $
     M.fromList
-      [ ("myself", 1), ("spawn", 1), ("send", 2), ("sendLinear", 2), ("sendArc", 2), ("receive", 1), ("receiveFrom", 2), ("receiveFromRes", 2), ("receiveFromNow", 2), ("receiveUntil", 2), ("receiveFromUntil", 3), ("Sys.nextId", 1),
+      [ ("myself", 1), ("spawn", 1), ("send", 2), ("sendLinear", 2), ("sendFrozen", 2), ("sendArc", 2), ("receive", 1), ("receiveFrom", 2), ("receiveFromRes", 2), ("receiveFromNow", 2), ("receiveUntil", 2), ("receiveFromUntil", 3), ("Sys.nextId", 1),
         ("spawnCap", 3), ("spawnCapOn", 4), ("spawnOn", 2), ("spawnHeap", 2), ("Sys.spawnApp", 1), ("timeNow", 1),
         ("kill", 1), ("yield", 1), ("drop", 1), ("keep", 1), ("device", 1), ("reg32", 2),
         ("heapUsed", 1),
         ("Sys.poolReset", 1), ("Sys.mtime", 1), ("Sys.uptimeMs", 1), ("Sys.sleepUs", 1), ("Sys.logAt", 2), ("Sys.memStats", 1), ("Sys.memInfo", 1), ("Sys.loop", 2),
         ("use", 1), ("run", 2), ("View.serve", 5), ("View.live", 5), ("View.liveApp", 6),
-        ("Pixel.tint", 3), ("SolPar.listRun", 3), ("SolPar.vectorRun", 3), ("Vec.new", 1), ("Vec.range", 2), ("Vec.mmul", 5), ("Vec.push", 2), ("Vec.len", 1), ("Vec.get", 2),
-        ("Vec.set", 3), ("Vec.pack", 3), ("Vec.map", 2), ("Vec.filter", 2), ("Vec.fold", 3),
-        ("Vec.toList", 1), ("Vec.fromList", 1), ("Vec.free", 1),
-        ("Vec.zipAdd", 2), ("Vec.zipSub", 2), ("Vec.zipMul", 2), ("Vec.dot", 2), ("Vec.scale", 2),
+        ("Pixel.tint", 3), ("SolPar.listRun", 3), ("SolPar.vectorRun", 3), ("Vector.Lin.new", 1), ("Vector.Lin.range", 2), ("Vector.Lin.mmul", 5), ("Vector.Lin.push", 2), ("Vector.Lin.len", 1), ("Vector.Lin.get", 2),
+        ("Vector.Lin.set", 3), ("Vector.Lin.pack", 3), ("Vector.Lin.map", 2), ("Vector.Lin.filter", 2), ("Vector.Lin.fold", 3),
+        ("Vector.Lin.toList", 1), ("Vector.Lin.fromList", 1), ("Vector.Lin.free", 1),
+        ("Vector.fromList", 1), ("Vector.toList", 1), ("Vector.len", 1), ("Vector.get", 2), ("Vector.set", 3), ("Vector.push", 2), ("Vector.map", 2), ("Vector.fold", 3), ("Vector.filter", 2), ("Vector.Lin.freeze", 1),
+        ("Vector.Lin.zipAdd", 2), ("Vector.Lin.zipSub", 2), ("Vector.Lin.zipMul", 2), ("Vector.Lin.dot", 2), ("Vector.Lin.scale", 2),
         ("sortListWith", 2),
-        ("mutmapStrings", 1), ("mutmapInts", 1), ("mutmapReserve", 2), ("mutmapInsert", 3), ("mutmapInsertWith", 4), ("mutmapSlot", 2), ("mutmapValueAt", 2), ("mutmapSetAt", 3), ("mutmapRemoveAt", 2), ("mutmapRemove", 2), ("mutmapSize", 1), ("mutmapCapacity", 1), ("mutmapFold", 3), ("mutmapToList", 1), ("mutmapFree", 1),
+        ("nodeGet", 2), ("nodeWith", 4), ("nodeSet", 3),
+        ("mapLinStrings", 1), ("mapLinInts", 1), ("mapLinReserve", 2), ("mapLinInsert", 3), ("mapLinInsertWith", 4), ("mapLinSlot", 2), ("mapLinValueAt", 2), ("mapLinSetAt", 3), ("mapLinRemoveAt", 2), ("mapLinRemove", 2), ("mapLinSize", 1), ("mapLinCapacity", 1), ("mapLinFold", 3), ("mapLinToList", 1), ("mapLinFree", 1),
         ("fixedmapStrings", 1), ("fixedmapInts", 1), ("fixedmapInsert", 3), ("fixedmapInsertWith", 4), ("fixedmapCapacity", 1), ("fixedmapGrowable", 1), ("fixedmapSlot", 2), ("fixedmapValueAt", 2), ("fixedmapSetAt", 3), ("fixedmapRemoveAt", 2), ("fixedmapRemove", 2), ("fixedmapSize", 1), ("fixedmapFold", 3), ("fixedmapToList", 1), ("fixedmapFree", 1)
       ]
 
@@ -845,7 +847,7 @@ modCall env "use" [VStr spec] = do
     Left e -> vmPanic e
     Right (p, h, pinned) -> do
       unless pinned $
-        verbose ("[sol] use: " ++ spec ++ " resolves to " ++ spec ++ "#" ++ h ++ " (pin this)")
+        verbose ("[sol] use: " ++ spec ++ " resolves to " ++ spec ++ "#b3:" ++ h ++ " (pin this)")
       pure (VMod p h)
 modCall _ "use" [v] = vmPanic ("use: expected a module spec string, got " ++ render v)
 modCall env "run" [VMod p h, x] = do

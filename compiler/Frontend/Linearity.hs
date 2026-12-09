@@ -93,7 +93,7 @@ data LinInfo = LinInfo
     liConFnFields :: M.Map Name [LShape]
   }
 
--- A NAMED record type (`Cols = { xs : Vector Int, ... }`, a TShape) is the
+-- A NAMED record type (`Cols = Shape { xs : Vector Int, ... }`, a TShape) is the
 -- record it names: its owned fields are owned through a declared signature
 -- exactly as they are through an inferred one or a record type spelled out
 -- in the signature.  Without this a declared `Cols -> Cols` was a hole: the
@@ -309,7 +309,7 @@ checkLinearityRound li tops = LinearityResult (concat [es | (_, es, _) <- result
 -- a WILDCARD that swallows a linear shape is a silent leak: the value
 -- is never counted, never consumed, never dropped.  Refuse it -- bind
 -- a name and consume it (or `drop` it) instead.  Distributes through
--- tuple patterns so `(x, _) = Vec.get i v` (discarding the returned
+-- tuple patterns so `(x, _) = Vector.get i v` (discarding the returned
 -- HANDLE) is caught too.
 wildLinErrs :: LinInfo -> SPat -> LShape -> [Finding]
 wildLinErrs li p s = case p of
@@ -596,8 +596,12 @@ linExpr li env0 = go env0
                     _ | isJust (M.lookup g env) -> []
                     "str" -> concatMap (`demandOwnership` renderLinear) shapes
                     "print" -> concatMap (`demandOwnership` renderLinear) shapes
-                    "drop" -> concatMap (`demandOwnership` "drop discards a linear value without releasing it; use the type's own consumer (Vec.free, close, BStr.free, ...)") shapes
+                    "drop" -> concatMap (`demandOwnership` "drop discards a linear value without releasing it; use the type's own consumer (Vector.Lin.free, close, BStr.free, ...)") shapes
                     "send" -> concatMap (`demandOwnership` "send copies its message, so a linear value would have two owners; move it with sendLinear") (drop 1 shapes)
+                    -- ARC amendment A2: the message must be deeply immutable, so
+                    -- neither a Vector nor anything holding one (or any other
+                    -- linear value) is shared
+                    _ | g `elem` ["sendFrozen", "sendArc"] -> concatMap (`demandOwnership` (g ++ " shares its message without copying it and the receiver reads it while the sender keeps running, so it must be deeply immutable: a linear value (a Vector, or anything holding one) is refused; move it with sendLinear, or send a copy")) (drop 1 shapes)
                     _ -> []
                in (argErrs ++ callErrs ++ he ++ leakErrs, plus hc argCnt, sh2)
             _ ->

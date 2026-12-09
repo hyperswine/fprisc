@@ -2,7 +2,7 @@ B = use "../sol/lib/build".
 CLI = use "../sol/lib/cli".
 F = use "../tools/toolchain-files".
 J = use "std/jsondoc".
-Map = use "../std/map".
+Map = use "../std/sortedmap".
 groups = [
   ("Filament runout reported",["run out","ran out","runout"]),
   ("Filament cutter needs attention",["cutter"]),
@@ -25,12 +25,12 @@ observe codes object =
       previous = Map.getOr [] code codes;
       if List.has label previous then codes else Map.insert code (label :: previous) codes
     | _ -> codes.
-walk : unsafe Map.Map String (List String) -> J.Json -> Map.Map String (List String) .
+walk : unsafe Map.SortedMap String (List String) -> J.Json -> Map.SortedMap String (List String) .
 walk codes value = case value of
     J.JObj fields -> List.fold (fn acc pair -> (_,child) = pair; walk acc child) (observe codes value) fields
   | J.JArr items -> List.fold walk codes items
   | _ -> codes.
-catalog : unsafe String -> (Map.Map String (List String),List J.Json) -> String -> (Map.Map String (List String),List J.Json) .
+catalog : unsafe String -> (Map.SortedMap String (List String),List J.Json) -> String -> (Map.SortedMap String (List String),List J.Json) .
 catalog dir state name =
   (codes,sources) = state;
   raw = F.readFileBytes (F.canonical "{dir}/{name}");
@@ -59,7 +59,7 @@ generate root dir =
       provenance = J.JObj [("schema",J.JNum 1),("sources",J.JArr (List.rev sources)),("category_counts",J.JObj counts),
         ("ambiguous_codes_omitted",J.JNum multiple),("meaning",J.JStr "Exact-code categories, not diagnoses. Unknown/ambiguous codes retain raw identifiers and official help links."),
         ("protocol_source",J.JStr "https://github.com/bambulab/BambuStudio/blob/master/src/slic3r/GUI/DeviceCore/DevHMS.cpp")];
-      _ = writePath "{root}/std/printeralertcodes.fpr" body;
+      _ = writePath "{root}/examples/printer-dashboard/printeralertcodes.fpr" body;
       _ = writePath "{root}/docs/printer-alert-catalog.json" (J.pretty provenance + "\n");
       total = List.fold (fn n pair -> (_,items) = pair; n + List.len items) 0 selected;
       print "Generated {total} exact code categories".

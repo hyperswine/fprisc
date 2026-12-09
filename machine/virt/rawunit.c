@@ -2,7 +2,7 @@
  *
  * machine/virt's PLIC and CLINT drivers are FP-RISC (plic.fpr, clint.fpr): raw
  * library units over typed layouts (docs/2026-09-19-LAYOUTS.md), compiled
- * `--arc --raw --lib` so their exports are the C symbols the runtime calls.
+ * `--raw --lib` so their exports are the C symbols the runtime calls.
  * Such a unit was only ever linked into the builtin runtime, which supplies
  * three things the core image does not:
  *
@@ -29,7 +29,7 @@ RAW2(memwrite64, "raw unit: unaligned 64-bit write")
 RAW2(memwrite32, "raw unit: unaligned 32-bit write")
 RAW2(memwrite16, "raw unit: unaligned 16-bit write")
 RAW2(I64shl, "raw unit: shift out of range")
-RAW2(I64shr, "raw unit: shift out of range")
+RAW2(I64shrU, "raw unit: shift out of range")
 RAW2(I64setBit, "raw unit: bit index out of range")
 RAW2(I64clearBit, "raw unit: bit index out of range")
 RAW2(I64testBit, "raw unit: bit index out of range")
@@ -56,7 +56,7 @@ V fpr_fn__x24arc_x2ediv(V a, V b) { return fpr_prim_fn__x2f(a, b); }
   V fpr_fn__x24arc_x2eI32##name(V a) { return fpr_g_I32_x2e##sym##_call1(a); }
 #define I32_2(name, sym) extern V fpr_g_I32_x2e##sym##_call2(V, V); \
   V fpr_fn__x24arc_x2eI32##name(V a, V b) { return fpr_g_I32_x2e##sym##_call2(a, b); }
-I32_1(trunc, trunc)
+I32_1(truncN, truncN)
 I32_1(not, not)
 I32_1(neg, neg)
 I32_1(clz, clz)
@@ -83,8 +83,8 @@ I32_2(and, and)
 I32_2(or, or)
 I32_2(xor, xor)
 I32_2(shl, shl)
+I32_2(shrU, shrU)
 I32_2(shr, shr)
-I32_2(sar, sar)
 I32_2(rotl, rotl)
 I32_2(rotr, rotr)
 I32_2(setBit, setBit)

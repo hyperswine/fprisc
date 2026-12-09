@@ -74,8 +74,6 @@ builtinEnv =
       -- `$` is not an identifier character, so no program can write it; Compile
       -- erases it to the identity before Core reaches a backend.
       ("$cast", scheme [0, 1] (TFn (sv 0) (sv 1))),
-      ("Rc.retain", scheme [0] (TFn (sv 0) (sv 0))),
-      ("Rc.release", scheme [0] (TFn (sv 0) tUnit)),
       -- string / conversion prims (compiler-emitted or fpr_g_)
       ("str", scheme [0] (TFn (sv 0) tStr)),
       ("strcat", mono (TFn tStr (TFn tStr tStr))),
@@ -83,8 +81,6 @@ builtinEnv =
       ("String.len", mono (TFn tStr tInt)),
       ("charAt", mono (TFn tStr (TFn tInt tInt))), -- returns the char CODE
       ("chr", mono (TFn tInt tStr)),
-      ("intMax", mono (TFn tUnit tInt)), -- deprecated: fixed at 2^62-1 for frozen pins; refused in new commits
-      ("intMin", mono (TFn tUnit tInt)),
       ("fileRead", mono (TFn tStr tStr)),
       -- the Base environment (machine/posix/base.c; docs/2026-09-18-BASE.md)
       ("fileWrite", mono (TFn tStr (TFn tStr (tcon "Result" [tUnit, tStr])))),
@@ -106,6 +102,10 @@ builtinEnv =
       -- send : Actor -> msg -> Unit ; receive : Actor -> msg
       ("send", scheme [0] (TFn tInt (TFn (sv 0) (tcon "Result" [tUnit, tStr])))),
       ("sendLinear", scheme [0] (TFn tInt (TFn (sv 0) (tcon "Result" [tUnit, tStr])))),
+      -- sendFrozen shares a deeply immutable message (ARC amendment 25 Nov
+      -- 2026; across processes it copies). sendArc is its deprecated
+      -- pre-1.0 name: same primitive, refused by `fpr commit`.
+      ("sendFrozen", scheme [0] (TFn tInt (TFn (sv 0) (tcon "Result" [tUnit, tStr])))),
       ("sendArc", scheme [0] (TFn tInt (TFn (sv 0) (tcon "Result" [tUnit, tStr])))),
       ("receive", scheme [0] (TFn tInt (sv 0))),
       ("receiveRes", scheme [0, 1] (TFn tInt (tcon "Result" [sv 0, sv 1]))),
@@ -127,57 +127,68 @@ builtinEnv =
       -- List indexing preserves its element type; vectors use at/get.
       ("!", scheme [0] (TFn (tList (sv 0)) (TFn tInt (sv 0)))),
       -- Linear vectors carry their element type through every operation.
-      ("Vec.new", scheme [0] (TFn tUnit (tVector (sv 0)))),
+      ("Vector.Lin.new", scheme [0] (TFn tUnit (tVector (sv 0)))),
       ("Enum.toInt", scheme [0] (TFn (sv 0) tInt)),
       ("Enum.ofInt", scheme [0] (TFn tInt (tcon "Option" [sv 0]))),
       ("Enum.all", scheme [0] (tList (sv 0))),
       ("Enum.count", scheme [0] (TFn (sv 0) tInt)),
       ("Enum.succ", scheme [0] (TFn (sv 0) (tcon "Option" [sv 0]))),
       ("Enum.pred", scheme [0] (TFn (sv 0) (tcon "Option" [sv 0]))),
-      ("Vec.newAs", scheme [0] (TFn tStr (tVector (sv 0)))),
-      ("Vec.range", mono (TFn tInt (TFn tInt (tVector tInt)))),
-      ("Vec.push", scheme [0] (TFn (sv 0) (TFn (tVector (sv 0)) (tVector (sv 0))))),
-      ("Vec.len", scheme [0] (TFn (tVector (sv 0)) (TTupT [tInt, tVector (sv 0)]))),
-      ("Vec.get", scheme [0] (TFn tInt (TFn (tVector (sv 0)) (TTupT [sv 0, tVector (sv 0)])))),
-      ("Vec.set", scheme [0] (TFn tInt (TFn (sv 0) (TFn (tVector (sv 0)) (tVector (sv 0)))))),
-      ("Vec.at", scheme [0] (TFn tInt (TFn (tVector (sv 0)) (TTupT [sv 0, tVector (sv 0)])))),
-      ("Vec.put", scheme [0] (TFn tInt (TFn (sv 0) (TFn (tVector (sv 0)) (tVector (sv 0)))))),
-      ("Vec.pack", mono (TFn tInt (TFn tInt (TFn (tVector tInt) (TTupT [tStr, tVector tInt]))))),
-      ("Vec.map", scheme [0, 1] (TFn (TFn (sv 0) (sv 1)) (TFn (tVector (sv 0)) (tVector (sv 1))))),
-      ("Vec.mapSame", scheme [0] (TFn (TFn (sv 0) (sv 0)) (TFn (tVector (sv 0)) (tVector (sv 0))))),
-      ("Vec.filter", scheme [0] (TFn (TFn (sv 0) tBool) (TFn (tVector (sv 0)) (tVector (sv 0))))),
-      ("Vec.fold", scheme [0, 1] (TFn (TFn (sv 1) (TFn (sv 0) (sv 1))) (TFn (sv 1) (TFn (tVector (sv 0)) (TTupT [sv 1, tVector (sv 0)]))))),
-      ("Vec.fromList", scheme [0] (TFn (tList (sv 0)) (tVector (sv 0)))),
-      ("Vec.toList", scheme [0] (TFn (tVector (sv 0)) (tList (sv 0)))),
-      ("Vec.free", scheme [0] (TFn (tVector (sv 0)) tUnit)),
-      ("Vec.split", scheme [0] (TFn tInt (TFn (tVector (sv 0)) (TTupT [tVector (sv 0), tVector (sv 0)])))),
+      ("Vector.Lin.newAs", scheme [0] (TFn tStr (tVector (sv 0)))),
+      ("Vector.Lin.range", mono (TFn tInt (TFn tInt (tVector tInt)))),
+      ("Vector.Lin.push", scheme [0] (TFn (sv 0) (TFn (tVector (sv 0)) (tVector (sv 0))))),
+      ("Vector.Lin.len", scheme [0] (TFn (tVector (sv 0)) (TTupT [tInt, tVector (sv 0)]))),
+      ("Vector.Lin.get", scheme [0] (TFn tInt (TFn (tVector (sv 0)) (TTupT [sv 0, tVector (sv 0)])))),
+      ("Vector.Lin.set", scheme [0] (TFn tInt (TFn (sv 0) (TFn (tVector (sv 0)) (tVector (sv 0)))))),
+      ("Vector.Lin.at", scheme [0] (TFn tInt (TFn (tVector (sv 0)) (TTupT [sv 0, tVector (sv 0)])))),
+      ("Vector.Lin.put", scheme [0] (TFn tInt (TFn (sv 0) (TFn (tVector (sv 0)) (tVector (sv 0)))))),
+      ("Vector.Lin.pack", mono (TFn tInt (TFn tInt (TFn (tVector tInt) (TTupT [tStr, tVector tInt]))))),
+      ("Vector.Lin.map", scheme [0, 1] (TFn (TFn (sv 0) (sv 1)) (TFn (tVector (sv 0)) (tVector (sv 1))))),
+      ("Vector.Lin.mapSame", scheme [0] (TFn (TFn (sv 0) (sv 0)) (TFn (tVector (sv 0)) (tVector (sv 0))))),
+      ("Vector.Lin.filter", scheme [0] (TFn (TFn (sv 0) tBool) (TFn (tVector (sv 0)) (tVector (sv 0))))),
+      ("Vector.Lin.fold", scheme [0, 1] (TFn (TFn (sv 1) (TFn (sv 0) (sv 1))) (TFn (sv 1) (TFn (tVector (sv 0)) (TTupT [sv 1, tVector (sv 0)]))))),
+      ("Vector.Lin.fromList", scheme [0] (TFn (tList (sv 0)) (tVector (sv 0)))),
+      ("Vector.Lin.toList", scheme [0] (TFn (tVector (sv 0)) (tList (sv 0)))),
+      ("Vector.Lin.free", scheme [0] (TFn (tVector (sv 0)) tUnit)),
+      -- the persistent Vector (runtime/vec.c p_*): writes copy, nothing threads
+      ("Vector.fromList", scheme [0] (TFn (tList (sv 0)) (tcon "Vector" [sv 0]))),
+      ("Vector.toList", scheme [0] (TFn (tcon "Vector" [sv 0]) (tList (sv 0)))),
+      ("Vector.len", scheme [0] (TFn (tcon "Vector" [sv 0]) tInt)),
+      ("Vector.get", scheme [0] (TFn tInt (TFn (tcon "Vector" [sv 0]) (sv 0)))),
+      ("Vector.set", scheme [0] (TFn tInt (TFn (sv 0) (TFn (tcon "Vector" [sv 0]) (tcon "Vector" [sv 0]))))),
+      ("Vector.push", scheme [0] (TFn (sv 0) (TFn (tcon "Vector" [sv 0]) (tcon "Vector" [sv 0])))),
+      ("Vector.map", scheme [0, 1] (TFn (TFn (sv 0) (sv 1)) (TFn (tcon "Vector" [sv 0]) (tcon "Vector" [sv 1])))),
+      ("Vector.fold", scheme [0, 1] (TFn (TFn (sv 1) (TFn (sv 0) (sv 1))) (TFn (sv 1) (TFn (tcon "Vector" [sv 0]) (sv 1))))),
+      ("Vector.filter", scheme [0] (TFn (TFn (sv 0) tBool) (TFn (tcon "Vector" [sv 0]) (tcon "Vector" [sv 0])))),
+      ("Vector.Lin.freeze", scheme [0] (TFn (tVector (sv 0)) (tcon "Vector" [sv 0]))),
+      ("Vector.Lin.split", scheme [0] (TFn tInt (TFn (tVector (sv 0)) (TTupT [tVector (sv 0), tVector (sv 0)])))),
       -- std/vector's sortWith engine: in place, stable, by std/order's Ordering
       -- (vec.c h_sortWith; a free result type for the same reason as
       -- sortListWith).  std/vector is the caller.
       ("sortVecWith", scheme [0, 1] (TFn (TFn (sv 0) (TFn (sv 0) (sv 1))) (TFn (tVector (sv 0)) (tVector (sv 0))))),
-      ("Vec.dup", scheme [0] (TFn (tVector (sv 0)) (TTupT [tVector (sv 0), tVector (sv 0)]))),
-      ("Vec.copyInto", scheme [0] (TFn (tVector (sv 0)) (TFn (tVector (sv 0)) (TTupT [tVector (sv 0), tVector (sv 0)])))),
-      -- std/mutmap's engine (runtime/vec.c, the MutMap section): a linear
+      ("Vector.Lin.dup", scheme [0] (TFn (tVector (sv 0)) (TTupT [tVector (sv 0), tVector (sv 0)]))),
+      ("Vector.Lin.copyInto", scheme [0] (TFn (tVector (sv 0)) (TFn (tVector (sv 0)) (TTupT [tVector (sv 0), tVector (sv 0)])))),
+      -- std/map's Map 1 engine (runtime/vec.c, the MapLin section): a linear
       -- hash table keyed by Int or String.  Every operation consumes the map
-      -- and hands it back; reads answer (result, map).  std/mutmap.fpr is
+      -- and hands it back; reads answer (result, map).  std/map.fpr's Map.Lin is
       -- the caller (docs/2026-11-10-MUTMAP.md).
       ("strHash", mono (TFn tStr tInt)),
       ("intHash", mono (TFn tInt tInt)),
-      ("mutmapStrings", scheme [0] (TFn tInt (tMutMap tStr (sv 0)))),
-      ("mutmapInts", scheme [0] (TFn tInt (tMutMap tInt (sv 0)))),
-      ("mutmapReserve", scheme [0, 1] (TFn tInt (TFn (tMutMap (sv 0) (sv 1)) (tMutMap (sv 0) (sv 1))))),
-      ("mutmapInsert", scheme [0, 1] (TFn (sv 0) (TFn (sv 1) (TFn (tMutMap (sv 0) (sv 1)) (tMutMap (sv 0) (sv 1)))))),
-      ("mutmapInsertWith", scheme [0, 1] (TFn (TFn (sv 1) (TFn (sv 1) (sv 1))) (TFn (sv 0) (TFn (sv 1) (TFn (tMutMap (sv 0) (sv 1)) (tMutMap (sv 0) (sv 1))))))),
-      ("mutmapSlot", scheme [0, 1] (TFn (sv 0) (TFn (tMutMap (sv 0) (sv 1)) (TTupT [tInt, tMutMap (sv 0) (sv 1)])))),
-      ("mutmapValueAt", scheme [0, 1] (TFn tInt (TFn (tMutMap (sv 0) (sv 1)) (TTupT [sv 1, tMutMap (sv 0) (sv 1)])))),
-      ("mutmapSetAt", scheme [0, 1] (TFn tInt (TFn (sv 1) (TFn (tMutMap (sv 0) (sv 1)) (tMutMap (sv 0) (sv 1)))))),
-      ("mutmapRemoveAt", scheme [0, 1] (TFn tInt (TFn (tMutMap (sv 0) (sv 1)) (tMutMap (sv 0) (sv 1))))),
-      ("mutmapRemove", scheme [0, 1] (TFn (sv 0) (TFn (tMutMap (sv 0) (sv 1)) (tMutMap (sv 0) (sv 1))))),
-      ("mutmapSize", scheme [0, 1] (TFn (tMutMap (sv 0) (sv 1)) (TTupT [tInt, tMutMap (sv 0) (sv 1)]))),
-      ("mutmapCapacity", scheme [0, 1] (TFn (tMutMap (sv 0) (sv 1)) (TTupT [tInt, tMutMap (sv 0) (sv 1)]))),
-      ("mutmapFold", scheme [0, 1, 2] (TFn (TFn (sv 2) (TFn (sv 0) (TFn (sv 1) (sv 2)))) (TFn (sv 2) (TFn (tMutMap (sv 0) (sv 1)) (TTupT [sv 2, tMutMap (sv 0) (sv 1)]))))),
-      ("mutmapToList", scheme [0, 1] (TFn (tMutMap (sv 0) (sv 1)) (TTupT [tList (TTupT [sv 0, sv 1]), tMutMap (sv 0) (sv 1)]))),
-      ("mutmapFree", scheme [0, 1] (TFn (tMutMap (sv 0) (sv 1)) tUnit)),
+      ("mapLinStrings", scheme [0] (TFn tInt (tMapLin tStr (sv 0)))),
+      ("mapLinInts", scheme [0] (TFn tInt (tMapLin tInt (sv 0)))),
+      ("mapLinReserve", scheme [0, 1] (TFn tInt (TFn (tMapLin (sv 0) (sv 1)) (tMapLin (sv 0) (sv 1))))),
+      ("mapLinInsert", scheme [0, 1] (TFn (sv 0) (TFn (sv 1) (TFn (tMapLin (sv 0) (sv 1)) (tMapLin (sv 0) (sv 1)))))),
+      ("mapLinInsertWith", scheme [0, 1] (TFn (TFn (sv 1) (TFn (sv 1) (sv 1))) (TFn (sv 0) (TFn (sv 1) (TFn (tMapLin (sv 0) (sv 1)) (tMapLin (sv 0) (sv 1))))))),
+      ("mapLinSlot", scheme [0, 1] (TFn (sv 0) (TFn (tMapLin (sv 0) (sv 1)) (TTupT [tInt, tMapLin (sv 0) (sv 1)])))),
+      ("mapLinValueAt", scheme [0, 1] (TFn tInt (TFn (tMapLin (sv 0) (sv 1)) (TTupT [sv 1, tMapLin (sv 0) (sv 1)])))),
+      ("mapLinSetAt", scheme [0, 1] (TFn tInt (TFn (sv 1) (TFn (tMapLin (sv 0) (sv 1)) (tMapLin (sv 0) (sv 1)))))),
+      ("mapLinRemoveAt", scheme [0, 1] (TFn tInt (TFn (tMapLin (sv 0) (sv 1)) (tMapLin (sv 0) (sv 1))))),
+      ("mapLinRemove", scheme [0, 1] (TFn (sv 0) (TFn (tMapLin (sv 0) (sv 1)) (tMapLin (sv 0) (sv 1))))),
+      ("mapLinSize", scheme [0, 1] (TFn (tMapLin (sv 0) (sv 1)) (TTupT [tInt, tMapLin (sv 0) (sv 1)]))),
+      ("mapLinCapacity", scheme [0, 1] (TFn (tMapLin (sv 0) (sv 1)) (TTupT [tInt, tMapLin (sv 0) (sv 1)]))),
+      ("mapLinFold", scheme [0, 1, 2] (TFn (TFn (sv 2) (TFn (sv 0) (TFn (sv 1) (sv 2)))) (TFn (sv 2) (TFn (tMapLin (sv 0) (sv 1)) (TTupT [sv 2, tMapLin (sv 0) (sv 1)]))))),
+      ("mapLinToList", scheme [0, 1] (TFn (tMapLin (sv 0) (sv 1)) (TTupT [tList (TTupT [sv 0, sv 1]), tMapLin (sv 0) (sv 1)]))),
+      ("mapLinFree", scheme [0, 1] (TFn (tMapLin (sv 0) (sv 1)) tUnit)),
       -- std/fixedmap's engine: the same table with an entry limit; a new
       -- key past it is refused (0), never grown into (docs/2026-11-10-MUTMAP.md)
       ("fixedmapStrings", scheme [0] (TFn tInt (tFixedMap tStr (sv 0)))),
@@ -185,7 +196,7 @@ builtinEnv =
       ("fixedmapInsert", scheme [0, 1] (TFn (sv 0) (TFn (sv 1) (TFn (tFixedMap (sv 0) (sv 1)) (TTupT [tInt, tFixedMap (sv 0) (sv 1)]))))),
       ("fixedmapInsertWith", scheme [0, 1] (TFn (TFn (sv 1) (TFn (sv 1) (sv 1))) (TFn (sv 0) (TFn (sv 1) (TFn (tFixedMap (sv 0) (sv 1)) (TTupT [tInt, tFixedMap (sv 0) (sv 1)])))))),
       ("fixedmapCapacity", scheme [0, 1] (TFn (tFixedMap (sv 0) (sv 1)) (TTupT [tInt, tFixedMap (sv 0) (sv 1)]))),
-      ("fixedmapGrowable", scheme [0, 1] (TFn (tFixedMap (sv 0) (sv 1)) (tMutMap (sv 0) (sv 1)))),
+      ("fixedmapGrowable", scheme [0, 1] (TFn (tFixedMap (sv 0) (sv 1)) (tMapLin (sv 0) (sv 1)))),
       ("fixedmapSlot", scheme [0, 1] (TFn (sv 0) (TFn (tFixedMap (sv 0) (sv 1)) (TTupT [tInt, tFixedMap (sv 0) (sv 1)])))),
       ("fixedmapValueAt", scheme [0, 1] (TFn tInt (TFn (tFixedMap (sv 0) (sv 1)) (TTupT [sv 1, tFixedMap (sv 0) (sv 1)])))),
       ("fixedmapSetAt", scheme [0, 1] (TFn tInt (TFn (sv 1) (TFn (tFixedMap (sv 0) (sv 1)) (tFixedMap (sv 0) (sv 1)))))),
@@ -195,28 +206,28 @@ builtinEnv =
       ("fixedmapFold", scheme [0, 1, 2] (TFn (TFn (sv 2) (TFn (sv 0) (TFn (sv 1) (sv 2)))) (TFn (sv 2) (TFn (tFixedMap (sv 0) (sv 1)) (TTupT [sv 2, tFixedMap (sv 0) (sv 1)]))))),
       ("fixedmapToList", scheme [0, 1] (TFn (tFixedMap (sv 0) (sv 1)) (TTupT [tList (TTupT [sv 0, sv 1]), tFixedMap (sv 0) (sv 1)]))),
       ("fixedmapFree", scheme [0, 1] (TFn (tFixedMap (sv 0) (sv 1)) tUnit)),
-      ("Vec.iota", mono (TFn tInt (tVector tInt))),
-      ("Vec.axpb", mono (TFn tInt (TFn tInt (TFn (tVector tInt) (tVector tInt))))),
-      ("Vec.sar", mono (TFn tInt (TFn (tVector tInt) (tVector tInt)))),
-      ("Vec.minS", mono (TFn tInt (TFn (tVector tInt) (tVector tInt)))),
-      ("Vec.maxS", mono (TFn tInt (TFn (tVector tInt) (tVector tInt)))),
-      ("Vec.ges", mono (TFn tInt (TFn (tVector tInt) (tVector tInt)))),
-      ("Vec.zipAdd", mono (TFn (tVector tInt) (TFn (tVector tInt) (tVector tInt)))),
-      ("Vec.dot", mono (TFn (tVector tInt) (TFn (tVector tInt) tInt))),
-      ("Vec.scale", mono (TFn tInt (TFn (tVector tInt) (tVector tInt)))),
-      ("Vec.zipMul", mono (TFn (tVector tInt) (TFn (tVector tInt) (tVector tInt)))),
-      ("Vec.zipMin", mono (TFn (tVector tInt) (TFn (tVector tInt) (tVector tInt)))),
-      ("Vec.zipLt", mono (TFn (tVector tInt) (TFn (tVector tInt) (tVector tInt)))),
-      ("Vec.zipDiv", mono (TFn (tVector tInt) (TFn (tVector tInt) (tVector tInt)))),
-      ("Vec.gather", mono (TFn (tVector tInt) (TFn (tVector tInt) (TTupT [tVector tInt, tVector tInt])))),
-      ("Vec.blend", mono (TFn (tVector tInt) (TFn (tVector tInt) (TFn (tVector tInt) (tVector tInt))))),
-      ("Vec.slice", mono (TFn tInt (TFn tInt (TFn (tVector tInt) (TTupT [(tVector tInt), (tVector tInt)]))))),
-      ("Vec.burst", mono (TFn tInt (TFn (tVector tInt) (TFn (tVector tInt) (tVector tInt))))),
-      ("Vec.zipSub", mono (TFn (tVector tInt) (TFn (tVector tInt) (tVector tInt)))),
-      ("Vec.zipEq", mono (TFn (tVector tInt) (TFn (tVector tInt) (tVector tInt)))),
-      ("Vec.zipMax", mono (TFn (tVector tInt) (TFn (tVector tInt) (tVector tInt)))),
-      ("Vec.absv", mono (TFn (tVector tInt) (tVector tInt))),
-      ("Vec.eqS", mono (TFn tInt (TFn (tVector tInt) (tVector tInt)))),
+      ("Vector.Lin.iota", mono (TFn tInt (tVector tInt))),
+      ("Vector.Lin.axpb", mono (TFn tInt (TFn tInt (TFn (tVector tInt) (tVector tInt))))),
+      ("Vector.Lin.shr", mono (TFn tInt (TFn (tVector tInt) (tVector tInt)))),
+      ("Vector.Lin.minS", mono (TFn tInt (TFn (tVector tInt) (tVector tInt)))),
+      ("Vector.Lin.maxS", mono (TFn tInt (TFn (tVector tInt) (tVector tInt)))),
+      ("Vector.Lin.ges", mono (TFn tInt (TFn (tVector tInt) (tVector tInt)))),
+      ("Vector.Lin.zipAdd", mono (TFn (tVector tInt) (TFn (tVector tInt) (tVector tInt)))),
+      ("Vector.Lin.dot", mono (TFn (tVector tInt) (TFn (tVector tInt) tInt))),
+      ("Vector.Lin.scale", mono (TFn tInt (TFn (tVector tInt) (tVector tInt)))),
+      ("Vector.Lin.zipMul", mono (TFn (tVector tInt) (TFn (tVector tInt) (tVector tInt)))),
+      ("Vector.Lin.zipMin", mono (TFn (tVector tInt) (TFn (tVector tInt) (tVector tInt)))),
+      ("Vector.Lin.zipLt", mono (TFn (tVector tInt) (TFn (tVector tInt) (tVector tInt)))),
+      ("Vector.Lin.zipDiv", mono (TFn (tVector tInt) (TFn (tVector tInt) (tVector tInt)))),
+      ("Vector.Lin.gather", mono (TFn (tVector tInt) (TFn (tVector tInt) (TTupT [tVector tInt, tVector tInt])))),
+      ("Vector.Lin.blend", mono (TFn (tVector tInt) (TFn (tVector tInt) (TFn (tVector tInt) (tVector tInt))))),
+      ("Vector.Lin.slice", mono (TFn tInt (TFn tInt (TFn (tVector tInt) (TTupT [(tVector tInt), (tVector tInt)]))))),
+      ("Vector.Lin.burst", mono (TFn tInt (TFn (tVector tInt) (TFn (tVector tInt) (tVector tInt))))),
+      ("Vector.Lin.zipSub", mono (TFn (tVector tInt) (TFn (tVector tInt) (tVector tInt)))),
+      ("Vector.Lin.zipEq", mono (TFn (tVector tInt) (TFn (tVector tInt) (tVector tInt)))),
+      ("Vector.Lin.zipMax", mono (TFn (tVector tInt) (TFn (tVector tInt) (tVector tInt)))),
+      ("Vector.Lin.absv", mono (TFn (tVector tInt) (tVector tInt))),
+      ("Vector.Lin.eqS", mono (TFn tInt (TFn (tVector tInt) (tVector tInt)))),
       -- floats (raw-bits payloads; see runtime.c's float essay)
       ("f64frombits", mono (TFn tInt (TFn tInt tF64))),
       ("f32frombits", mono (TFn tInt tF32)),
@@ -267,10 +278,10 @@ builtinEnv =
       ("I32.!=", mono (TFn tI32 (TFn tI32 tBool))),
       ("I32.ofInt", mono (TFn tInt (tcon "Option" [tI32]))),
       ("I32.ofIntU", mono (TFn tInt (tcon "Option" [tI32]))),
-      ("I32.trunc", mono (TFn tInt tI32)),
+      ("I32.truncN", mono (TFn tInt tI32)),
       ("I32.toInt", mono (TFn tI32 (tcon "Result" [tInt, tStr]))),
       ("I32.toIntU", mono (TFn tI32 (tcon "Result" [tInt, tStr]))),
-      ("I32.ofI64", mono (TFn tI64 tI32)),
+      ("I32.truncNI64", mono (TFn tI64 tI32)),
       ("I32.toI64", mono (TFn tI32 tI64)),
       ("I32.toI64U", mono (TFn tI32 tI64)),
       ("I32.toF32", mono (TFn tI32 tF32)),
@@ -302,8 +313,8 @@ builtinEnv =
       ("I32.not", mono (TFn tI32 tI32)),
       ("I32.neg", mono (TFn tI32 tI32)),
       ("I32.shl", mono (TFn tI32 (TFn tInt tI32))),
+      ("I32.shrU", mono (TFn tI32 (TFn tInt tI32))),
       ("I32.shr", mono (TFn tI32 (TFn tInt tI32))),
-      ("I32.sar", mono (TFn tI32 (TFn tInt tI32))),
       ("I32.rotl", mono (TFn tI32 (TFn tInt tI32))),
       ("I32.rotr", mono (TFn tI32 (TFn tInt tI32))),
       ("I32.setBit", mono (TFn tI32 (TFn tInt tI32))),
@@ -316,7 +327,7 @@ builtinEnv =
       -- I64 (raw 64-bit; wraps).  Operators come from the site resolution.
       ("I64.ofInt", mono (TFn tInt (tcon "Option" [tI64]))),
       ("I64.ofIntU", mono (TFn tInt (tcon "Option" [tI64]))),
-      ("I64.trunc", mono (TFn tInt tI64)),
+      ("I64.truncN", mono (TFn tInt tI64)),
       ("I64.toInt", mono (TFn tI64 tInt)),
       ("I64.fromParts", mono (TFn tInt (TFn tInt tI64))),
       ("I64.hi", mono (TFn tI64 tInt)),
@@ -349,8 +360,8 @@ builtinEnv =
       ("I64.not", mono (TFn tI64 tI64)),
       ("I64.neg", mono (TFn tI64 tI64)),
       ("I64.shl", mono (TFn tI64 (TFn tInt tI64))),
+      ("I64.shrU", mono (TFn tI64 (TFn tInt tI64))),
       ("I64.shr", mono (TFn tI64 (TFn tInt tI64))),
-      ("I64.sar", mono (TFn tI64 (TFn tInt tI64))),
       ("I64.rotl", mono (TFn tI64 (TFn tInt tI64))),
       ("I64.rotr", mono (TFn tI64 (TFn tInt tI64))),
       ("I64.setBit", mono (TFn tI64 (TFn tInt tI64))),
@@ -386,7 +397,9 @@ builtinEnv =
       ("reg8", scheme [0, 1] (TFn (sv 0) (TFn tInt (sv 1)))),
       ("reg32", scheme [0, 1] (TFn (sv 0) (TFn tInt (sv 1)))),
       -- ARC / process introspection + control
-      ("arcLive", scheme [0] (TFn (sv 0) tInt)),
+      -- debug/test only (ARC amendment A4): the runtime's live message-lifetime
+      -- entries, which Base does not specify; fpr commit refuses it
+      ("Debug.arcLive", scheme [0] (TFn (sv 0) tInt)),
       ("drop", scheme [0] (TFn (sv 0) tUnit)),
       ("keep", scheme [0] (TFn (sv 0) (sv 0))),
       ("kill", mono (TFn tInt tUnit)),
@@ -426,7 +439,7 @@ builtinEnv =
       ("strFindByte", mono (TFn tStr (TFn tInt (TFn tInt (TFn tInt tInt))))),
       ("strFindSpace", mono (TFn tStr (TFn tInt (TFn tInt tInt)))),
       ("strDigits", mono (TFn tStr (TFn tInt (TFn tInt tInt)))),
-      -- a constructor cell by field number (runtime.c g_nodeGet; std/hashmap's
+      -- a constructor cell by field number (runtime.c g_nodeGet; std/map's
       -- trie node): a node whose fields are all of its own type, so a child
       -- read or stored is typed as the node is.  std only.
       ("nodeGet", scheme [0] (TFn tInt (TFn (sv 0) (sv 0)))),
@@ -507,7 +520,7 @@ aotProf = IProf builtinEnv False False True True
 
 
 -- the BUILTIN prims' linearity shapes, derived from builtinEnv itself
--- so this table can never drift from the types: Vec.push consumes and
+-- so this table can never drift from the types: Vector.push consumes and
 -- returns a Vector because its type says so, and any prim added later
 -- participates automatically.  Full-spine peel: prims are first-order
 -- at the top level. Higher-order arguments remain TFn/shape LU; this does
@@ -522,7 +535,7 @@ builtinLinShapesFor env linNs =
   -- sendLinear MOVES its payload: the polymorphic type would derive LU
   -- under the current coarse treatment of quantified vars, but move semantics is the
   -- verb's whole meaning, so the consume is declared here explicitly --
-  -- passing a linear value consumes it exactly like Vec.free does.
+  -- passing a linear value consumes it exactly like Vector.free does.
   -- A primitive has no body to derive constraints from, so its type
   -- variables stay unrestricted (eraseVars): `print t` consumes the owner
   -- as before, and `keep` keeps its deliberate-escape meaning.

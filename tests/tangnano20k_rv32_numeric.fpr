@@ -14,20 +14,20 @@ sum32 : F32 -> F32 -> F32.
 sum32 a b = a + b.
 scale32 : F32 -> F32.
 scale32 x = x * 2f.
-Row = {i:Int, x:F64}.
+Row = Shape {i:Int, x:F64}.
 sumRow : F64 -> Row -> F64.
 sumRow a row = a + row.x * F64.ofInt row.i.
 
 main : Unit .
 main =
-  one = I64.trunc 1;
-  minus1 = I64.trunc -1;
+  one = I64.truncN 1;
+  minus1 = I64.truncN -1;
   max64 = parsed "9223372036854775807";
   min64 = parsed "-9223372036854775808";
   _ = expect "i64 wrap" (I64.str (max64 + one) == "-9223372036854775808");
-  _ = expect "i64 unsigned" (I64.strU (I64.divU minus1 (I64.trunc 2)) == "9223372036854775807");
-  _ = expect "i64 multiply" (I64.str (parsed "4294967296" * I64.trunc 3) == "12884901888");
-  _ = expect "i64 signed" (I64.str (I64.trunc -7 / I64.trunc 2) == "-4");
+  _ = expect "i64 unsigned" (I64.strU (I64.divU minus1 (I64.truncN 2)) == "9223372036854775807");
+  _ = expect "i64 multiply" (I64.str (parsed "4294967296" * I64.truncN 3) == "12884901888");
+  _ = expect "i64 signed" (I64.str (I64.truncN -7 / I64.truncN 2) == "-4");
   _ = expect "i64 shifts" (I64.hex (I64.rotr one 1) == "8000000000000000");
   _ = expect "i64 counts" (I64.popcnt minus1 == 64);
   _ = expect "i64 toInt promotes" ("{I64.toInt max64}" == "9223372036854775807");
@@ -53,20 +53,20 @@ main =
   _ = expect "f32 NaN" (nan32 != nan32);
   _ = expect "f32 widen" (F64.ofF32 (1.5f + 2.5f) == 4.0);
   _ = print "NUMERIC FLOAT HOLDS";
-  floats = Vec.push 3.0 (Vec.push 2.0 (Vec.push 1.0 (Vec.new Unit)));
-  (total64, floats2) = Vec.fold sum64 0.0 (Vec.map scale64 floats);
-  _ = Vec.free floats2;
+  floats = Vector.Lin.push 3.0 (Vector.Lin.push 2.0 (Vector.Lin.push 1.0 (Vector.Lin.new Unit)));
+  (total64, floats2) = Vector.Lin.fold sum64 0.0 (Vector.Lin.map scale64 floats);
+  _ = Vector.Lin.free floats2;
   _ = expect "f64 vector" (total64 == 9.0);
-  floats32 = Vec.push -2.5f (Vec.push 1.5f (Vec.new Unit));
-  (total32, floats32b) = Vec.fold sum32 0f (Vec.map scale32 floats32);
-  _ = Vec.free floats32b;
+  floats32 = Vector.Lin.push -2.5f (Vector.Lin.push 1.5f (Vector.Lin.new Unit));
+  (total32, floats32b) = Vector.Lin.fold sum32 0f (Vector.Lin.map scale32 floats32);
+  _ = Vector.Lin.free floats32b;
   _ = expect "f32 vector" (total32 == -2f);
-  rows = Vec.push {i=2,x=3.5} (Vec.push {i=1,x=1.5} (Vec.new Unit));
-  (rowTotal, rows2) = Vec.fold sumRow 0.0 rows;
-  _ = Vec.free rows2;
+  rows = Vector.Lin.push {i=2,x=3.5} (Vector.Lin.push {i=1,x=1.5} (Vector.Lin.new Unit));
+  (rowTotal, rows2) = Vector.Lin.fold sumRow 0.0 rows;
+  _ = Vector.Lin.free rows2;
   _ = expect "mixed vector" (rowTotal == 8.5);
-  ints = Vec.iota 16 |> Vec.map (fn x -> x + 1);
-  (intTotal, ints2) = Vec.fold (fn a b -> a + b) 0 ints;
-  _ = Vec.free ints2;
+  ints = Vector.Lin.iota 16 |> Vector.Lin.map (fn x -> x + 1);
+  (intTotal, ints2) = Vector.Lin.fold (fn a b -> a + b) 0 ints;
+  _ = Vector.Lin.free ints2;
   _ = expect "integer vector" (intTotal == 136);
   print "RV32 BASE NUMERIC HOLDS".

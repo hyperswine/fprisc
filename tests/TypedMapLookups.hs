@@ -93,7 +93,7 @@ main=do
   check "a partial call keeps its comparator" (snd (rewrite [stringCmp] partialFn)==0)
   let c7=b 19 (cmpOf str);k7=b 20 str;t7=b 21 (tree str)
       otherFn=close (Function "other" [c7,k7,t7] (invoke option "getGo@x" [ref c7,ref k7,ref t7]))
-  check "another module's getGo is not std/map's" (snd (rewrite [stringCmp] otherFn)==0)
+  check "another module's getGo is not std/sortedmap's" (snd (rewrite [stringCmp] otherFn)==0)
   check "no candidates, no change" (snd (rewrite [M.empty,M.empty] lookFn)==0)
 
   -- the candidates
@@ -135,17 +135,17 @@ main=do
       elsewhere=e (mapOf str) (Let y (global "string@o" (cmpOf str)) (e int (IntValue 0)))
       usesY=built (ref y) str
   check "bindings are read per function" (null (rank2 [[elsewhere],[usesY]]) && rank2 [[elsewhere,usesY]]==["string@o"])
-  -- the walk also says whether a function names one of std/map's walkers:
+  -- the walk also says whether a function names one of std/sortedmap's walkers:
   -- the rewrite looks at no other function
   let walks f=(\(_,_,w)->w) (scanFunction hashes (S.fromList ["Map@h"]) (`M.lookup` arities) roots [body f])
   check "a function calling getGo names a walker" (walks lookFn && walks memberFn)
   check "another module's getGo is no walker" (not (walks otherFn))
   check "a function with no walker call names none"
     (not ((\(_,_,w)->w) (scanFunction hashes (S.fromList ["Map@h"]) (`M.lookup` arities) roots [emptyCall,fromCall])))
-  -- std/map known by its definitions
-  check "std/map is known by insGo and balance"
+  -- std/sortedmap known by its definitions
+  check "std/sortedmap is known by insGo and balance"
     (stdMapHashes (S.fromList ["insGo@h","balance@h","insGo@x","getGo@y"])==S.fromList ["h"])
-  check "std/map's own definitions and clones"
+  check "std/sortedmap's own definitions and clones"
     (originalOfMap hashes "getGo@h" && not (originalOfMap hashes "$typed.mono.getGo@h.1")
       && ownedByMap hashes "$typed.mono.getGo@h.1" && not (ownedByMap hashes "look"))
   putStrLn "TypedMapLookups: ok"

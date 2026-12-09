@@ -217,10 +217,13 @@ function resolveModulePath(fromUri, usePath) {
 
 // the committed copy of a version: the project's store (where the compiler
 // runs, see projectRoot), then the home's
+// (a pin is b3: and 32 hex digits; its blob is .fpr/store/b3-<hex>.fpr)
 function storeBlob(fromFile, hash) {
+  const m = /^b3:([0-9a-f]{32})$/.exec(hash);
+  if (!m) return null;
   const stores = [projectRoot(fromFile, rootPath), moduleHome(fromFile)].filter(Boolean);
   for (const root of stores) {
-    const p = path.join(root, '.fpr', 'store', hash + '.fpr');
+    const p = path.join(root, '.fpr', 'store', 'b3-' + m[1] + '.fpr');
     try { if (fs.statSync(p).isFile()) return p; } catch (e) { /* next */ }
   }
   return null;
@@ -483,12 +486,12 @@ function analyze(uri, text) {
     }
 
     // Type / Sig / Struct
-    if ((m = head.match(/^([A-Z][\w']*)\s*(1\s*)?(?:[a-z_][\w']*\s+)*=\s*(Type|Sig|Struct|Layout)\b/))) {
+    if ((m = head.match(/^([A-Z][\w']*)\s*(1\s*)?(?:[a-z_][\w']*\s+)*=\s*(Type|Sig|Struct|Layout|Shape|Refine)\b/))) {
       const name = m[1], form = m[3], linear = !!m[2];
       const body = clean.slice(i, endLine + 1).join('\n');
       const decl = {
         name, line: i, endLine, children: [], doc: docAbove(i),
-        kind: form === 'Type' ? SymbolKind.Enum : form === 'Sig' ? SymbolKind.Interface : SymbolKind.Struct,
+        kind: form === 'Type' ? SymbolKind.Enum : form === 'Sig' ? SymbolKind.Interface : form === 'Refine' ? SymbolKind.TypeParameter : SymbolKind.Struct,
         detail: form + (linear ? ' (linear)' : ''),
       };
       if (form === 'Type') {
@@ -498,8 +501,8 @@ function analyze(uri, text) {
           const pos = offsetToLineCol(body, cm.index + cm[0].length - cm[1].length);
           decl.children.push({ name: cm[1], kind: SymbolKind.Constructor, line: i + pos.line, col: pos.col });
         }
-      } else {
-        const sep = form === 'Sig' || form === 'Layout' ? ':' : '=';
+      } else if (form !== 'Refine') {
+        const sep = form === 'Sig' || form === 'Layout' || form === 'Shape' ? ':' : '=';
         for (let li = i; li <= endLine; li++) {
           const l = clean[li];
           const re = new RegExp(
@@ -1240,7 +1243,7 @@ function declarationToken(d) {
   if (d.kind === SymbolKind.Constructor) return TT.enumMember;
   return TT.type;
 }
-// The namespaces builtin names live in, for a file's profile: `Vec` and
+// The namespaces builtin names live in, for a file's profile: `Vector` and
 // `Proc`, and `Cap` of `Cap.Serial`. Computed once per profile.
 const builtinSpaceCache = new Map();
 function builtinNamespaces(uri) {
@@ -1262,7 +1265,7 @@ function builtinToken(name) {
   return /^[A-Z][\w']*$/.test(name) ? TT.type : TT.function;
 }
 
-const KEYWORDS = new Set(['case', 'of', 'fn', 'use', 'Type', 'Sig', 'Struct', 'Layout', 'Effect', 'Coeffect', 'if', 'then', 'else', 'and', 'or', 'profile', 'unsafe', 'measure']);
+const KEYWORDS = new Set(['case', 'of', 'fn', 'use', 'Type', 'Sig', 'Struct', 'Layout', 'Effect', 'Coeffect', 'Shape', 'Refine', 'if', 'then', 'else', 'and', 'or', 'profile', 'unsafe', 'measure']);
 // effect expression words: keywords only where the feature is on (doc.effects)
 const EFFECT_KEYWORDS = new Set(['perform', 'forward', 'exit', 'handle', 'with', 'managed', 'as', 'in', 'get', 'stage']);
 function isKeyword(doc, word) { return KEYWORDS.has(word) || (doc.effects && EFFECT_KEYWORDS.has(word)); }
@@ -1373,7 +1376,7 @@ function scanSemanticTokens(doc) {
         push(li, col, word.length, TT.type, mods); continue;
       }
       if (ctorOwner.has(word)) { push(li, col, word.length, TT.enumMember); continue; }
-      // Vec.push, F64.sqrt: the head of a builtin's qualified name
+      // Vector.push, F64.sqrt: the head of a builtin's qualified name
       if (dotted && builtinSpaces.has(word) && /^[A-Z]/.test(word)) { push(li, col, word.length, TT.namespace, TM.defaultLibrary); continue; }
       if (builtinFor(doc.uri, word)) { push(li, col, word.length, builtinToken(word), TM.defaultLibrary); continue; }
       // unknown: emit nothing

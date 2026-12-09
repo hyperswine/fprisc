@@ -139,6 +139,20 @@ file suffixes; a clause applies to both unless it says which.
   returns `(String, Handle)` and you use the NEW handle.  Both `case`
   arms consume the same linears.  Leaking or double-using is a compile
   error, by name.  (today)  `[test: tests/linpap.fpr, sol/examples/*]`
+- Linearity is marked at the use site: `T 1 args` names T's linear form,
+  `T args` its persistent form.  One name may declare both
+  (`Map k v = Type ...` and `Map 1 k v = Type ...`): two distinct types,
+  converted only by functions.  Where a name declares one form, plain `T`
+  means that form and `T 1` is allowed only if it is linear (for a
+  linear-only `Tok`, `Tok 1` is `Tok`); `T 1` on a persistent-only or
+  builtin type is refused.
+  A linear form may be an alias (`Map 1 = MapLin.`, the prelude's
+  `Vector 1 = VectorLin.`); with no persistent form beside it, plain `T`
+  is the alias too.  The prelude declares both vectors: `Vector a`, an
+  immutable contiguous array whose writes (`Vector.set`, `Vector.push`)
+  copy and whose ops do not thread it back, and `Vector 1 a`, written in
+  place by `Vector.Lin.*`; `Vector.Lin.freeze` turns one into the other.
+  (today)  `[test: tests/LinearForms.hs, tests/std/maplin.fpr, tests/std/pvector.fpr]`
 - Partial applications and lambdas may capture linears; the closure
   becomes linear.  (today)  `[test: tests/linpap.fpr]`
 - Discarding a linear with `_` is refused.  (today)  `[test: check-all "linear PAPs"]`
@@ -455,7 +469,7 @@ file suffixes; a clause applies to both unless it says which.
 
 The versioned Sol launcher resolves libraries beside its real runner, independent
 of cwd. Importer-relative modules precede the home and explicit FPR_PATH roots.
-Sol AST pins are per-file FNV drift checks, distinct from the native store's
+Sol AST pins are per-file BLAKE3 (`#b3:`) drift checks, distinct from the native store's
 transitive package identities. New journals live in a private writable state
 root rather than beside source; dead-owner target locks retain absolute recovery
 paths across scripts/cwd. `sol state` inspects retained state; `sol recover`

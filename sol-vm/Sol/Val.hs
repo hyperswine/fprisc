@@ -71,7 +71,8 @@ data Value
   | VData !Int !Int [Value]
   | VPap String [Value] !Int -- global or HAL symbol, collected args, remaining
   | VVec (IORef VecStore) -- the linear SoA vector
-  | VMutMap (IORef MutMapStore) -- the linear hash table (Sol.MutMap; native: runtime/vec.c)
+  | VPVec !(A.Array Int Value) -- the persistent Vector: immutable; a write copies (native: runtime/vec.c p_*)
+  | VMapLin (IORef MapLinStore) -- the linear hash table (Sol.MapLin; native: runtime/vec.c)
   | VDeferred Unique DeferredRef -- opaque transaction-local result reference
   | VLater Unique Int -- the result of `Defer.run`: work that runs after the statement commits (Sol.VM)
   | VMod FilePath String -- content-addressed file module: path + AST hash
@@ -151,6 +152,7 @@ veq (VStr a) (VStr b) = a == b
 veq (VBytes a) (VBytes b) = a == b
 veq (VData t v fs) (VData t' v' fs') =
   t == t' && v == v' && length fs == length fs' && and (zipWith veq fs fs')
+veq (VPVec a) (VPVec b) = length a == length b && and (zipWith veq (A.elems a) (A.elems b))
 veq _ _ = False
 
 -- Constructor names, so a value prints the way it is written (`Some 3`, not
@@ -205,7 +207,8 @@ render (VPap g _ n) = "<fn " ++ g ++ "/" ++ show n ++ ">"
 render (VDeferred _ _) = "<deferred>"
 render (VLater _ _) = "<deferred>"
 render (VVec _) = "<vector>"
-render (VMutMap _) = "<mutmap>"
+render (VMapLin _) = "<map 1>"
+render (VPVec a) = "Vector [" ++ intercalate ", " (map render (A.elems a)) ++ "]"
 render (VMod p h) = "<module " ++ p ++ "#" ++ take 8 h ++ "...>"
 
 -- ---- the SoA store ----------------------------------------------------------
@@ -297,18 +300,18 @@ data VecRep
   | RSoA !Int [ColKind] -- element tid, per-field kinds
   deriving (Eq)
 
--- std/mutmap's table in the sketch tier: the SAME open addressing as the
+-- std/map's Map 1 table in the sketch tier: the SAME open addressing as the
 -- native runtime (linear probing over a power-of-two slot count, at most
 -- 3/4 full, backward-shift removal, growth by doubling), slot by slot, so
 -- fold and toList visit entries in the order a 64-bit native build does.
 -- Slots are a sparse IntMap: slot -> (stored hash, key, value).
-data MutMapStore = MutMapStore
+data MapLinStore = MapLinStore
   { mmStrKeys :: !Bool,
     mmCap :: !Int,
     mmCount :: !Int,
     mmSlots :: !(IM.IntMap (Word64, Value, Value)),
     -- a FixedMap's entry limit (std/fixedmap): never grows, refuses a new
-    -- key once it holds this many; Nothing for a growable MutMap
+    -- key once it holds this many; Nothing for a growable MapLin
     mmLimit :: !(Maybe Int)
   }
 
@@ -393,7 +396,7 @@ fieldsFor :: VecRep -> Value -> IO [Value]
 fieldsFor (RScalar _) v = pure [v]
 fieldsFor (RSoA tid ks) (VData t v fs) | t == tid, v == soaVar tid ks, length fs == length ks = pure fs
 fieldsFor (RSoA tid _) v =
-  ioError (userError ("*** SOL PANIC: Vec.push: expected product <" ++ show tid ++ ".0 ...>, got " ++ render v ++ " ***"))
+  ioError (userError ("*** SOL PANIC: Vector.Lin.push: expected product <" ++ show tid ++ ".0 ...>, got " ++ render v ++ " ***"))
 fieldsFor RUnset _ = ioError (userError "*** SOL PANIC: Vec: unset layout ***")
 
 -- decide the layout from the first pushed value.  var-0 products AND
@@ -468,7 +471,7 @@ setVec :: IORef VecStore -> Int -> Value -> IO ()
 setVec ref i v = do
   st <- readIORef ref
   if i < 0 || i >= vLen st
-    then ioError (userError "*** SOL PANIC: Vec.set: index out of range ***")
+    then ioError (userError "*** SOL PANIC: Vector.Lin.set: index out of range ***")
     else do
       fs <- fieldsFor (vRep st) v
       st' <- promoteBignumCols st fs
@@ -483,9 +486,9 @@ toListVec ref = do
   n <- lenVec ref
   mapM (getVec ref) [0 .. n - 1]
 
--- Vec.range lo hi: bulk construction at native speed -- one unboxed
--- KInt column, no per-element interpretation.  `Vec.range 1 n |>
--- Vec.map f` is the fast spelling of "generate n samples": the fill is
+-- Vector.range lo hi: bulk construction at native speed -- one unboxed
+-- KInt column, no per-element interpretation.  `Vector.range 1 n |>
+-- Vector.map f` is the fast spelling of "generate n samples": the fill is
 -- this loop, the shaping is the JIT/GPU tier's map.
 vecRange :: Int64 -> Int64 -> IO Value
 vecRange lo hi = do

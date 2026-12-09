@@ -32,7 +32,7 @@ mkRow s =
   {x1 = x1, x2 = x2, y = case flip == 0 of True -> 0 - ytrue | False -> ytrue}.
 
 # k rows from seed s, pushed in the order k, k-1, .. 1
-fill v s k = List.range 1 k |> List.rev |> List.fold (fn acc j -> Vec.push (mkRow (Rand.next (s + j * 100003))) acc) v.
+fill v s k = List.range 1 k |> List.rev |> List.fold (fn acc j -> Vector.Lin.push (mkRow (Rand.next (s + j * 100003))) acc) v.
 
 # the packed counting fold: (feat, th) captured; four counts in one i64
 cnt : Int -> F64 -> Int -> _ -> Int .
@@ -56,7 +56,7 @@ scoreOf c =
 scan cands v = List.fold scanStep (0, 0.0, 999999, v) cands.
 
 scanStep (bf, bt, bs, v) (feat, th) =
-  (packed, v2) = Vec.fold (cnt feat th) 0 v;
+  (packed, v2) = Vector.Lin.fold (cnt feat th) 0 v;
   s = scoreOf packed;
   case s < bs of
     True -> (feat, th, s, v2)
@@ -75,7 +75,7 @@ part feat th xs = List.fold (side feat th) ([], []) xs.
 side feat th (ls, rs) p | pick feat p < th = (p :: ls, rs).
 side feat th (ls, rs) p = (ls, p :: rs).
 
-buildVec xs v = List.fold (fn acc p -> Vec.push p acc) v xs.
+buildVec xs v = List.fold (fn acc p -> Vector.Lin.push p acc) v xs.
 
 majorityLeaf n np = Leaf (case np * 2 >= n of True -> 1 | False -> 0 - 1).
 
@@ -84,21 +84,21 @@ majorityLeaf n np = Leaf (case np * 2 >= n of True -> 1 | False -> 0 - 1).
 # Checker note: a measure covers self-recursion only, and a case arm cannot
 # hold bindings, so the split is computed before the purity test instead of
 # in a helper; on a pure node that scan is wasted work, not a wrong answer.
-build : (depth : Int | measure depth) -> (Vector _) -> Tree .
+build : (depth : Int | measure depth) -> (Vector 1 _) -> Tree .
 build depth v | depth <= 0 = leafOf v.
 build depth v =
-  (n, v0) = Vec.len v;
-  (np, v1) = Vec.fold posCnt 0 v0;
+  (n, v0) = Vector.Lin.len v;
+  (np, v1) = Vector.Lin.fold posCnt 0 v0;
   (bf, bt, bs, v2) = scan allCands v1;
-  (ls, rs) = part bf bt (Vec.toList v2);
+  (ls, rs) = part bf bt (Vector.Lin.toList v2);
   case or (np == 0) (np == n) of
     True -> majorityLeaf n np
-  | False -> Node bf bt (build (depth - 1) (buildVec ls (Vec.new Unit))) (build (depth - 1) (buildVec rs (Vec.new Unit))).
+  | False -> Node bf bt (build (depth - 1) (buildVec ls (Vector.Lin.new Unit))) (build (depth - 1) (buildVec rs (Vector.Lin.new Unit))).
 
 leafOf v =
-  (n, v0) = Vec.len v;
-  (np, v1) = Vec.fold posCnt 0 v0;
-  u = Vec.free v1;
+  (n, v0) = Vector.Lin.len v;
+  (np, v1) = Vector.Lin.fold posCnt 0 v0;
+  u = Vector.Lin.free v1;
   majorityLeaf n np.
 
 # Structural measures read descent from a body case (pattern-headed
@@ -121,11 +121,11 @@ showT t = case t of
 | Node f th l r -> "Node(x{f} < {th}: {showT l} | {showT r})".
 
 > n = 400;
-  train_v = fill (Vec.new Unit) 13371337 n;
+  train_v = fill (Vector.Lin.new Unit) 13371337 n;
   tree = build 2 train_v;
   u0 = print "tree: {showT tree}";
-  test_v = fill (Vec.new Unit) 55667788 200;
-  xs = Vec.toList test_v;
+  test_v = fill (Vector.Lin.new Unit) 55667788 200;
+  xs = Vector.Lin.toList test_v;
   acc = correct tree xs;
   u1 = print "test accuracy: {acc * 100 / 200}% (5% label noise ceiling ~95%)";
   chkAtLeast "test accuracy %" (acc * 100 / 200) 85.

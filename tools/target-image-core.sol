@@ -3,7 +3,7 @@
 J = use "std/jsondoc".
 F = use "toolchain-files".
 CLI = use "../sol/lib/cli".
-Map = use "../std/map".
+Map = use "../std/sortedmap".
 insist ok why = if ok then Unit else error ("target image refused: " + why).
 number bytes pos count =
   octets = Bytes.toList (unwrap (Bytes.slice pos count bytes));

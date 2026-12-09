@@ -5,22 +5,22 @@
 -- builds a persistent AVL tree one path copy (or, owned, one in-place walk)
 -- per element, comparing string keys at every level.  Nothing but the fold
 -- holds the map while it is built, so the same entries can be collected in
--- std/mutmap's linear hash table and turned into the ordered Map once, at the
+-- std/map's linear hash table (Map 1) and turned into the ordered Map once, at the
 -- end:
 --
---   counts = MutMap.freeze Order.string
---              (List.fold (fn m w -> MutMap.update w bump m) (MutMap.strings Unit) ws)
+--   counts = HashMap.Lin.freeze Order.string
+--              (List.fold (fn m w -> HashMap.Lin.update w bump m) (HashMap.Lin.strings Unit) ws)
 --
 -- (docs/2026-11-18-OWNED-MAP-FOLDS.md).  The rewrite is on the root's surface
 -- tree, before modules are loaded, and the program it produces is type and
--- linearity checked like any other: MutMap is linear, so a step that let the
+-- linearity checked like any other: Map 1 is linear, so a step that let the
 -- map escape would not check.  The syntactic conditions below are what make
 -- that never happen:
 --
 --   * the fold is List.fold, String.foldLines or String.foldWords, its start
---     Map.strings or Map.ints (std/map; the keys MutMap hashes);
+--     Map.strings or Map.ints (std/sortedmap; the keys Map 1 hashes);
 --   * the step is a two-parameter lambda, or a top-level function of one
---     clause with a signature `Map.Map k v -> a -> Map.Map k v`;
+--     clause with a signature `Map.SortedMap k v -> a -> Map.SortedMap k v`;
 --   * in the step's body the map is only threaded: on every path it is either
 --     the result itself or the last argument of a fully applied Map.update,
 --     insert, insertWith, remove or alter whose other arguments do not
@@ -28,7 +28,7 @@
 --
 -- What changes is not observable through Map's contract: the entries are the
 -- same, and every traversal is in key order.  The TREE's shape differs (a
--- balanced build instead of the insertion order's), which std/map already
+-- balanced build instead of the insertion order's), which std/sortedmap already
 -- says `==` sees and `Map.equal` does not.  FPR_NO_OWNED_MAP_FOLD=1 turns
 -- the rewrite off.
 module Frontend.OwnedMapFold (ownedMapFolds, mutMapAlias, orderAlias) where
@@ -41,7 +41,7 @@ import Frontend.Syntax
 import Core.Syntax (Name)
 
 mutMapAlias, orderAlias :: Name
-mutMapAlias = "FprOwnedMapFoldMutMap"
+mutMapAlias = "FprOwnedMapFoldMap"
 orderAlias = "FprOwnedMapFoldOrder"
 
 -- the rewritten program and the number of folds rewritten
@@ -53,7 +53,7 @@ ownedMapFolds tops
   where
     aliases = [(a, modulePath p) | TUse a p <- tops]
     aliasOf path = [a | (a, p) <- aliases, p == path]
-    mapAliases = aliasOf "std/map"
+    mapAliases = aliasOf "std/sortedmap"
     -- List.fold is std/list's, or the prelude's when nothing is named List
     listAliases = aliasOf "std/list" ++ ["List" | "List" `notElem` map fst aliases]
     stringAliases = aliasOf "std/string"
@@ -71,7 +71,7 @@ ownedMapFolds tops
         Just ma <- mapTypeAlias pt, mapTypeAlias rt == Just ma, show k == show k', show v == show v',
         threaded m body = Just (n, (m, x, body, k, v))
     namedStep _ = Nothing
-    mapTypeAlias t = case [a | a <- mapAliases, t == a ++ ".Map"] of
+    mapTypeAlias t = case [a | a <- mapAliases, t == a ++ ".SortedMap"] of
       a : _ -> Just a
       [] -> Nothing
 
@@ -81,7 +81,7 @@ ownedMapFolds tops
     rewrites t = case t of
       TBind _ _ _ b -> foldsIn b
       _ -> 0
-    foldsIn e = length [() | SVar v <- universe e, v == mutMapAlias ++ ".freeze"]
+    foldsIn e = length [() | SVar v <- universe e, v == mutMapAlias ++ ".Lin.freeze"]
     visitTop t (acc, us) = case t of
       TBind n ps gs b ->
         let bound = S.fromList (concatMap patVars ps)
@@ -147,21 +147,21 @@ ownedMapFolds tops
                  threadedBy ma m body -> Just (SVar (twinName n), S.singleton n)
         _ -> Nothing
       let cmp = SVar (orderAlias ++ (if kind == "strings" then ".string" else ".int"))
-          empty = SApp (SVar (mutMapAlias ++ "." ++ kind)) (SVar "Unit")
-      pure (\xs' -> SApp (SApp (SVar (mutMapAlias ++ ".freeze")) cmp)
+          empty = SApp (SVar (mutMapAlias ++ ".Lin." ++ kind)) (SVar "Unit")
+      pure (\xs' -> SApp (SApp (SVar (mutMapAlias ++ ".Lin.freeze")) cmp)
                          (SApp (SApp (SApp (SVar f) step') empty) xs'), us)
 
-    -- the steps a rewritten fold calls, retyped to the MutMap
+    -- the steps a rewritten fold calls, retyped to the Map 1 (the prelude's MapLin)
     twins = concat [twin n | n <- S.toList used]
     twin n = case M.lookup n namedSteps of
       Just (m, x, body, k, v) | Just ([TCon pt _, a], _) <- M.lookup n sigs, Just ma <- mapTypeAlias pt ->
-        let mt = TCon "MutMap" [k, v]
+        let mt = TCon "MapLin" [k, v]
         in [TSig (twinName n) ([mt, a], mt) (M.findWithDefault [Nothing, Nothing] n sigPres),
             TBind (twinName n) [PVar m, PVar x] [] (convert ma m body)]
       _ -> []
     twinName n = n ++ "__ownedmap"
 
-    uses = [TUse mutMapAlias "std/mutmap", TUse orderAlias "std/order"]
+    uses = [TUse mutMapAlias "std/map", TUse orderAlias "std/order"]
 
     threaded m body = or [threadedBy a m body | a <- mapAliases]
 
@@ -185,7 +185,7 @@ mapOp ma e = case spine e of
 convert :: Name -> Name -> SExpr -> SExpr
 convert ma m e = case e of
   SMark o a -> SMark o (convert ma m a)
-  _ | Just (op, args) <- mapOp ma e -> foldl SApp (SVar (mutMapAlias ++ "." ++ op)) args
+  _ | Just (op, args) <- mapOp ma e -> foldl SApp (SVar (mutMapAlias ++ ".Lin." ++ op)) args
   SCase s arms -> SCase s [(p, convert ma m b) | (p, b) <- arms]
   SBlock ss r -> SBlock ss (convert ma m r)
   _ -> e
@@ -249,8 +249,8 @@ patVars p = case p of
   PSig n _ -> [n]
   _ -> []
 
--- a module path as written, without a pin or extension: "std/map#ab12" and
--- "../std/map.fpr" are both "std/map"
+-- a module path as written, without a pin or extension: "std/sortedmap#ab12" and
+-- "../std/sortedmap.fpr" are both "std/sortedmap"
 modulePath :: String -> String
 modulePath p0 =
   let p1 = takeWhile (/= '#') p0

@@ -15,15 +15,15 @@
 #
 # Expected: "BIGFREE HOLDS: ..." with the arena flat across 40 cycles.
 
-fill : (n : Int | measure n) -> (Vector Int) -> (Vector Int) .
-fill n v = case n <= 0 of True -> v | False -> fill (n - 1) (Vec.push n v).
+fill : (n : Int | measure n) -> (Vector 1 Int) -> (Vector 1 Int) .
+fill n v = case n <= 0 of True -> v | False -> fill (n - 1) (Vector.Lin.push n v).
 
 cycle : (k : Int | measure k) -> Int -> Int .
 cycle k acc | k <= 0 = acc.
 cycle k acc =
-  v = fill 100000 (Vec.new Unit);
-  (s, v2) = Vec.fold addI 0 v;
-  _ = Vec.free v2;
+  v = fill 100000 (Vector.Lin.new Unit);
+  (s, v2) = Vector.Lin.fold addI 0 v;
+  _ = Vector.Lin.free v2;
   cycle (k - 1) (acc + s).
 addI : Int -> Int -> Int .
 addI a b = a + b.

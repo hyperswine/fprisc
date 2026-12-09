@@ -9,5 +9,4 @@ main = mounted = Journal.mount Unit;
     rc = Journal.inspect "FPRBTN.BIN" p True;
     _ = IO.writeByte 0;
     _ = Mem.free p;
-    _ = Rc.release p;
     rc.

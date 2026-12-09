@@ -1,5 +1,6 @@
 # The installer validates the existing launcher and installed bundle first.
 # Stage the relative symlink beside the destination so mv can rename atomically.
+profile sol, effects.
 Ops = use "../sol/lib/ops".
 
 activateIn : String -> String -> String -> Result Unit String | coeffect Ops.Workspace | effect Ops.Process.

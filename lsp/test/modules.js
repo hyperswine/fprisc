@@ -92,15 +92,16 @@ function server(initializationOptions, env) {
   const lib = path.join(proj, 'lib', 'm.fpr');
   fs.writeFileSync(lib, '# a library\ndouble : Int -> Int.\ndouble x = x * 2.\nlabel = "a  b".\n');
   execFileSync(FPR, ['commit', 'lib/m.fpr'], { cwd: proj, stdio: 'ignore' });
-  const hash = fs.readdirSync(path.join(proj, '.fpr', 'store'))[0].replace(/\.fpr$/, '');
-  const blob = path.join(proj, '.fpr', 'store', hash + '.fpr');
+  const blobName = fs.readdirSync(path.join(proj, '.fpr', 'store'))[0];
+  const blob = path.join(proj, '.fpr', 'store', blobName);
+  const hash = blobName.replace(/^b3-/, 'b3:').replace(/\.fpr$/, '');
   const pinned = path.join(proj, 'app', 'main.fpr');
   fs.writeFileSync(pinned, `M = use "../lib/m#${hash}".\nmain = print (M.double 21).\n`);
   const loose = path.join(proj, 'app', 'loose.fpr');
   fs.writeFileSync(loose, 'M = use "../lib/m".\nmain = print (M.double 21).\n');
   fs.writeFileSync(path.join(proj, 'lib', 's.sol'), 'twice x = x + x.\n');
   const solApp = path.join(proj, 'app', 'app.sol');
-  fs.writeFileSync(solApp, 'S = use "../lib/s#0123456789abcdef".\n> print (S.twice 2).\n');
+  fs.writeFileSync(solApp, 'S = use "../lib/s#b3:0123456789abcdef0123456789abcdef".\n> print (S.twice 2).\n');
 
   const env = { ...process.env };
   delete env.FPR_HOME; delete env.FPR_PATH;

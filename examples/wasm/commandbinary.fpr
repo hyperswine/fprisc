@@ -4,7 +4,7 @@ unsafe module.
 V = use "wasmvm".
 S = use "std/string".
 L = use "std/list".
-M = use "std/map".
+M = use "std/sortedmap".
 R = use "std/result".
 
 bytes = S.fromCodes.

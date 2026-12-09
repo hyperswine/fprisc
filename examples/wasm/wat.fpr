@@ -28,7 +28,7 @@
 # marked unsafe, and with it everything that reaches it, up to `parse`.
 
 List = use "std/list".
-Map = use "std/map".
+Map = use "std/sortedmap".
 O = use "std/option".
 R = use "std/result".
 String = use "std/string".
@@ -53,7 +53,7 @@ Mode = Type (Idle | InAtom | InQuote | Escaped | HexDigit Int | OpenSeen | SemiS
 
 # text: the bytes of the atom or string being read, newest first.
 # toks: the tokens so far, newest first.  err: "" until something is wrong.
-Lexer = { mode : Mode, text : List String, toks : List Tok, err : String }.
+Lexer = Shape { mode : Mode, text : List String, toks : List Tok, err : String }.
 
 emit : Tok -> Lexer -> Lexer .
 emit tok st = {st | toks = tok :: st.toks}.
@@ -130,7 +130,7 @@ tokens src = String.codes src |> List.fold feed {mode = Idle, text = Nil, toks =
 SExp = Type (Atom String | Str String | SList (List SExp)).
 
 # open: the lists being read, innermost first, each newest first
-Nest = { open : List (List SExp), err : String }.
+Nest = Shape { open : List (List SExp), err : String }.
 
 place : Nest -> Tok -> Nest .
 place st _ | st.err != "" = st.
@@ -185,8 +185,8 @@ orErr why O.None = Err why.
 # every item through a fallible step, in order
 each f xs = List.map f xs |> R.collect.
 
-strOrder = (case Map.strings of Map.Map cmp _ _ -> cmp).
-intOrder = (case Map.ints of Map.Map cmp _ _ -> cmp).
+strOrder = (case Map.strings of Map.SortedMap cmp _ _ -> cmp).
+intOrder = (case Map.ints of Map.SortedMap cmp _ _ -> cmp).
 byName pairs = Map.fromList strOrder pairs.
 
 # ---- numbers --------------------------------------------------------------------
@@ -207,7 +207,7 @@ readInt text = readI64 text |> R.map I64.lo.
 # A decimal float: digits [. digits] [e [sign] digits].  The digits are read
 # as one integer-valued double and scaled once by a power of ten.
 Part = Type (Whole | Fraction | ExpSign | ExpDigits).
-Decimal = { m : F64, seen : Int, frac : Int, part : Part, down : Bool, exp : Int, expSeen : Int, bad : Bool }.
+Decimal = Shape { m : F64, seen : Int, frac : Int, part : Part, down : Bool, exp : Int, expSeen : Int, bad : Bool }.
 
 isE c = c == 101 or c == 69.
 
@@ -304,9 +304,9 @@ typeDecl (Atom n :: SList (Atom "func" :: sig) :: Nil) = sigOf sig |> R.map (lab
 typeDecl (SList (Atom "func" :: sig) :: Nil) = sigOf sig |> R.map (labelled "").
 typeDecl _ = Err "bad (type ...)".
 
-Names = { types : Map.Map String Int, funcs : Map.Map String Int, globals : Map.Map String Int }.
+Names = Shape { types : Map.SortedMap String Int, funcs : Map.SortedMap String Int, globals : Map.SortedMap String Int }.
 
-indexIn : Map.Map String Int -> String -> O.Option Int .
+indexIn : Map.SortedMap String Int -> String -> O.Option Int .
 indexIn table n | allDigits n = O.Some (parseInt n).
 indexIn table n = Map.get n table.
 
@@ -325,7 +325,7 @@ interned types ft = (ft, List.append types [ft]).
 
 # ---- module assembly ---------------------------------------------------------------
 
-Parsed = { program : V.Program, funcNames : Map.Map String Int }.
+Parsed = Shape { program : V.Program, funcNames : Map.SortedMap String Int }.
 
 parse : unsafe String -> Result Parsed String .
 parse src = tokenize src |> R.andThen wholeModule.
@@ -429,10 +429,10 @@ namedSlot (_, "") = O.None.
 namedSlot (i, n) = O.Some (n, i).
 
 # a function field: [$name] [(export ..)]* signature locals body
-funcDecl : unsafe Names -> Map.Map String Op -> List V.FuncType -> List SExp -> Result (V.Func, List V.FuncType) String .
+funcDecl : unsafe Names -> Map.SortedMap String Op -> List V.FuncType -> List SExp -> Result (V.Func, List V.FuncType) String .
 funcDecl names ops types rest = funcParts names ops types (List.dropWhile isName rest |> List.filter notExport).
 
-funcParts : unsafe Names -> Map.Map String Op -> List V.FuncType -> List SExp -> Result (V.Func, List V.FuncType) String .
+funcParts : unsafe Names -> Map.SortedMap String Op -> List V.FuncType -> List SExp -> Result (V.Func, List V.FuncType) String .
 funcParts names ops types parts =
   sig = List.takeWhile isSig parts;
   locals = List.dropWhile isSig parts |> List.takeWhile isLocal;
@@ -485,7 +485,7 @@ elemsAt names fs off = atomsOf fs |> List.filter notFuncWord |> each (funcIndex 
 # env: names, the opcode table, the function's locals by name, and the label
 # names innermost first ("" = an unnamed label)
 
-Env = { names : Names, ops : Map.Map String Op, locals : Map.Map String Int, labels : List String }.
+Env = Shape { names : Names, ops : Map.SortedMap String Op, locals : Map.SortedMap String Int, labels : List String }.
 
 # unsafe: compileSeq, compileFolded and blockLike call each other down the
 # tree.  They end because every call is on a strictly smaller piece of a
