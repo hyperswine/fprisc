@@ -57,9 +57,14 @@ written. The answer is for the job the checks file names at that moment, and a n
 - `tests/printer_filament.fpr`, `tests/printer_care.fpr`, `tests/std/printertelemetry.fpr` and
   `tests/std/cameraframe.fpr` still pass.
 
+## Deployed
+
+On the mini as release `job-checks-20261210T020806` (rollback copy of the same name), 10 December. After the restart the
+page returned 200, `/api/status` 401 signed out, four printer connections were up, and the host
+logged reading `native-view.kvlog.checks.json` with entries for three printers.
+
 ## Not known / not done
 
-- Not deployed. The host on the mini does not have this yet.
 - The new rows and buttons have not been seen in a browser.
 - No answer has made the round trip from a button to a CoScad run record.
 - An answer carries no cause; CoScad records "not stated" for poor and failed.
