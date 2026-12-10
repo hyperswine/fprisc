@@ -1,5 +1,5 @@
 # Service refusal/death exits through Result and releases the owned worker.
-unsafe base.
+unsafe extbase.
 MV = use "std/mvu".
 AC = use "std/actor".
 Sys.alive : Int -> Bool .

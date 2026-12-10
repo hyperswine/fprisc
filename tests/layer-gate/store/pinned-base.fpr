@@ -1,0 +1,3 @@
+# The same pinned std/actor under base (no profile line): admitted.
+A = use "vendor/actor#b3:73500e8034eb79a75a74a6f5acaca336".
+main = print 1.

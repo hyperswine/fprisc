@@ -1,0 +1,5 @@
+# names: a program's top-level definition may not reuse a prelude function's name; the refusal names the prelude's definition (docs/2026-12-10-PRELUDE-NAME-CLASH.md)
+profile base.
+serve : Int -> String -> Int .
+serve port name = port.
+main = print (serve 1 "x").

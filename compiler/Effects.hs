@@ -69,6 +69,7 @@ where
 import Control.Monad.State.Strict (State, evalState, get, put)
 import Core.Syntax (Name)
 import Data.Char (toLower)
+import Data.Graph (SCC (..), stronglyConnComp)
 import Frontend.Normalize (effectiveFeatures, fileFeatures)
 import Data.List (foldl', intercalate, isInfixOf, isPrefixOf, nub, sort, (\\))
 import qualified Data.Map.Strict as M
@@ -379,20 +380,28 @@ checkEffectsIn impurePrims env tops0 =
             (S.member cap tc && S.notMember cap pC) || (S.member cap te && S.notMember cap hE)
       ]
     -- the path from an inferred function down to where `cap` is first required
-    -- (a declared contract, or the inferred function that gets/performs it)
+    -- (a declared contract, or the inferred function that gets/performs it).
+    -- The search keeps one visited set: a function searched before found no
+    -- path, or the search would have ended there, so each is searched once
+    -- and not once for every path that reaches it.
     chainOf :: Name -> Name -> [Name]
-    chainOf fn0 cap = maybe [] id (go (S.singleton fn0) fn0)
+    chainOf fn0 cap = maybe [] id (evalState (go fn0) (S.singleton fn0))
       where
-        go seen fn =
-          let next = [t | t <- originsOf fn cap, S.notMember t seen]
+        go, down :: Name -> State (S.Set Name) (Maybe [Name])
+        go fn = do
+          seen <- get
+          let origins = originsOf fn cap
+              next = [t | t <- origins, S.notMember t seen]
               declared = [t | t <- next, M.notMember t inferredContracts]
-           in case (next, declared) of
-                ([], _) -> if null (originsOf fn cap) then Just [] else Nothing
-                (_, t : _) -> Just [t]
-                _ -> firstJust [fmap (t :) (go (S.insert t seen) t) | t <- next]
-        firstJust xs = case [x | Just x <- xs] of
-          x : _ -> Just x
-          [] -> Nothing
+          case (next, declared) of
+            ([], _) -> pure (if null origins then Just [] else Nothing)
+            (_, t : _) -> pure (Just [t])
+            _ -> firstFound (map down next)
+        down t = do
+          seen <- get
+          if S.member t seen
+            then pure Nothing
+            else put (S.insert t seen) >> fmap (fmap (t :)) (go t)
     -- The feature boundary: a function in a file without `effects` mentions a
     -- name from a file with it, and that name needs a named effect or
     -- coeffect (in its contract, declared or inferred, or on a callback
@@ -570,6 +579,80 @@ checkEffectsIn impurePrims env tops0 =
     helperSites :: M.Map Name [Site]
     helperSites = siteMap
 
+    -- What a callback obliges the caller that passes it to provide (`checkArg`
+    -- below): the coeffects it reads and the effects it performs, through the
+    -- helpers it calls and the callbacks they pass on, less what is provided
+    -- or handled on the way. A contract, declared or inferred, ends the walk
+    -- with its own requirements.
+    --
+    -- Each helper without a contract is summarized once, as the least fixed
+    -- point of these rules over the helper graph, one strongly connected
+    -- component at a time. A walk from each callback visited a helper once for
+    -- every path to it: two paths more per level of calls, so exponential in
+    -- the call depth. The sets are the walk's: a path that comes back to a
+    -- helper adds what the shorter path without the loop adds, with no more
+    -- provided or handled on the way.
+    argObligations :: ArgSummary -> (S.Set Name, S.Set Name)
+    argObligations = argObligationsIn helperObligations
+
+    helperObligations :: M.Map Name (S.Set Name, S.Set Name)
+    helperObligations = foldl' settle M.empty (stronglyConnComp graph)
+      where
+        open = M.filterWithKey (\t _ -> M.notMember t allContracts) helperSites
+        graph = [(t, t, S.toList (S.fromList (concatMap siteRefs ss))) | (t, ss) <- M.toList open]
+        siteRefs = \case
+          SiteRef _ _ t | M.member t open -> [t]
+          SiteCall _ _ _ args -> concatMap (argRefs . snd) args
+          _ -> []
+        argRefs = \case
+          ArgVar t | M.member t open -> [t]
+          ArgLam ss -> concatMap siteRefs ss
+          _ -> []
+        summary memo t =
+          let (cs, es) = sitesObligationsIn memo (M.findWithDefault [] t open)
+           in cs `seq` es `seq` (cs, es)
+        settle memo = \case
+          AcyclicSCC t -> M.insert t (summary memo t) memo
+          CyclicSCC ts -> rounds (foldl' (\m t -> M.insert t (S.empty, S.empty) m) memo ts)
+            where
+              rounds m =
+                let m' = foldl' (\acc t -> M.insert t (summary acc t) acc) m ts
+                 in if all (\t -> M.lookup t m' == M.lookup t m) ts then m' else rounds m'
+
+    argObligationsIn :: M.Map Name (S.Set Name, S.Set Name) -> ArgSummary -> (S.Set Name, S.Set Name)
+    argObligationsIn memo = \case
+      ArgOther -> (S.empty, S.empty)
+      ArgLocal _ -> (S.empty, S.empty)
+      ArgVar target -> refObligationsIn memo target
+      ArgLam lamSites -> sitesObligationsIn memo lamSites
+
+    refObligationsIn :: M.Map Name (S.Set Name, S.Set Name) -> Name -> (S.Set Name, S.Set Name)
+    refObligationsIn memo target
+      | Just c <- M.lookup target allContracts = (ecCoeffects c, ecEffects c)
+      | otherwise = M.findWithDefault (S.empty, S.empty) target memo
+
+    sitesObligationsIn :: M.Map Name (S.Set Name, S.Set Name) -> [Site] -> (S.Set Name, S.Set Name)
+    sitesObligationsIn memo = foldl' step (S.empty, S.empty)
+      where
+        step (accC, accE) = \case
+          SiteGet pC c -> (if S.member c pC then accC else S.insert c accC, accE)
+          SitePerform _ _ hE ef _ _ -> (accC, if S.member ef hE then accE else S.insert ef accE)
+          SiteRef pC hE tgt ->
+            let (rC, rE) = refObligationsIn memo tgt
+             in (accC `S.union` (rC `S.difference` pC), accE `S.union` (rE `S.difference` hE))
+          SiteCall pC hE cal iargs ->
+            let cbPos = callbackPositionsOf cal
+                hof = M.findWithDefault emptyHofSig cal hofMap
+                foldArg (cA, eA) (i, aSum)
+                  | S.notMember i cbPos = (cA, eA)
+                  | otherwise =
+                      let (rC, rE) = argObligationsIn memo aSum
+                          pC' = if S.null (M.findWithDefault S.empty i (hofParamCoeffectVars hof)) then S.empty else rC `S.difference` pC
+                          pE' = if S.null (M.findWithDefault S.empty i (hofParamEffectVars hof)) then S.empty else rE `S.difference` hE
+                       in (cA `S.union` pC', eA `S.union` pE')
+             in foldl' foldArg (accC, accE) iargs
+          _ -> (accC, accE)
+
     bodyErrs =
       concat
         [ checkFunction fn (M.lookup fn contracts) sites
@@ -592,7 +675,7 @@ checkEffectsIn impurePrims env tops0 =
           -- without a contract may do I/O
           ioErrs
             | not isChecked || isPure || maybe False ecIO mContract = []
-            | otherwise = case ioReach S.empty sites of
+            | otherwise = case evalState (ioReach sites) S.empty of
                 Nothing -> []
                 Just why -> [inDefinition fn (diagnostic EffectError Nothing ("missing effect 'IO': " ++ why ++ " (declare '| effect IO')"))]
        in nub (localErrs ++ callErrs ++ ioErrs)
@@ -612,30 +695,43 @@ checkEffectsIn impurePrims env tops0 =
         -- whose contract lists IO, or either through an unannotated helper
         -- or a callback it passes. Callees with a contract without IO stop
         -- the walk: their own check covers them.
-        ioReach :: S.Set Name -> [Site] -> Maybe String
-        ioReach seen = firstJust . map site
-          where
-            site = \case
-              SiteRef _ _ t -> ioRef seen t
-              SiteCall _ _ t args -> firstJust (ioRef seen t : [ioArg seen a | (_, a) <- args])
-              _ -> Nothing
+        ioReach :: [Site] -> State (S.Set Name) (Maybe String)
+        ioReach = firstFound . map ioSite
 
-        ioArg seen = \case
-          ArgVar t -> ioRef seen t
-          ArgLam ss -> ioReach seen ss
-          _ -> Nothing
+        ioSite :: Site -> State (S.Set Name) (Maybe String)
+        ioSite = \case
+          SiteRef _ _ t -> ioRef t
+          SiteCall _ _ t args -> firstFound (ioRef t : [ioArg a | (_, a) <- args])
+          _ -> pure Nothing
 
-        ioRef :: S.Set Name -> Name -> Maybe String
-        ioRef seen t
-          | S.member t seen = Nothing
-          | S.member t impurePrims = Just ("it reaches the impure primitive '" ++ displayName t ++ "'")
-          | Just c <- M.lookup t contracts = if ecIO c then Just ("it calls '" ++ displayName t ++ "', which declares IO") else Nothing
-          | Just ss <- M.lookup t helperSites = fmap (++ " via '" ++ displayName t ++ "'") (ioReach (S.insert t seen) ss)
-          | otherwise = Nothing
+        ioArg :: ArgSummary -> State (S.Set Name) (Maybe String)
+        ioArg = \case
+          ArgVar t -> ioRef t
+          ArgLam ss -> ioReach ss
+          _ -> pure Nothing
 
-        firstJust xs = case [x | Just x <- xs] of
-          [] -> Nothing
-          x : _ -> Just x
+        ioRef :: Name -> State (S.Set Name) (Maybe String)
+        ioRef t
+          | S.member t impurePrims = pure (Just ("it reaches the impure primitive '" ++ displayName t ++ "'"))
+          | Just c <- M.lookup t contracts = pure (if ecIO c then Just ("it calls '" ++ displayName t ++ "', which declares IO") else Nothing)
+          | Just ss <- M.lookup t helperSites = visit t (ioReach ss)
+          | otherwise = pure Nothing
+
+        -- Into a helper's body, once per walk: a helper on the way down is
+        -- looked for already, and one walked before found nothing, or the
+        -- walk would have ended there. Without the shared set a helper was
+        -- walked once for every path to it (four more paths per level of
+        -- calls, as a call is both a reference and a call site), which is
+        -- exponential in the call depth. What the walk finds names the
+        -- helpers it went through.
+        visit :: Name -> State (S.Set Name) (Maybe String) -> State (S.Set Name) (Maybe String)
+        visit t walk = do
+          seen <- get
+          if S.member t seen
+            then pure Nothing
+            else do
+              put (S.insert t seen)
+              fmap (fmap (\why -> why ++ " via '" ++ displayName t ++ "'")) walk
 
         checkLocal baseC baseE isPure = \case
           SiteWith c
@@ -765,91 +861,48 @@ checkEffectsIn impurePrims env tops0 =
 
         -- Why a callback is not known to be pure: it reaches an impure
         -- primitive, performs or requires something, or is an expression
-        -- the checker cannot follow. Nothing when it is pure.
+        -- the checker cannot follow. Nothing when it is pure. The walk goes
+        -- into each helper once (`visit`).
         argImpurity :: ArgSummary -> Maybe String
-        argImpurity = argImpuritySeen S.empty
+        argImpurity a = evalState (argImpurityIn a) S.empty
 
-        argImpuritySeen :: S.Set Name -> ArgSummary -> Maybe String
-        argImpuritySeen seen = \case
-          ArgOther -> Just "the checker cannot show that it is pure (pass a named function or a lambda)"
+        argImpurityIn :: ArgSummary -> State (S.Set Name) (Maybe String)
+        argImpurityIn = \case
+          ArgOther -> pure (Just "the checker cannot show that it is pure (pass a named function or a lambda)")
           ArgLocal v
-            | S.member v pureLocals -> Nothing
-            | otherwise -> Just ("the checker cannot show that the local '" ++ v ++ "' is pure (declare that parameter `(a -> b | pure)`, or pass a named function or a lambda)")
-          ArgVar target -> refImpurity seen target
-          ArgLam lamSites -> sitesImpurity seen lamSites
+            | S.member v pureLocals -> pure Nothing
+            | otherwise -> pure (Just ("the checker cannot show that the local '" ++ v ++ "' is pure (declare that parameter `(a -> b | pure)`, or pass a named function or a lambda)"))
+          ArgVar target -> refImpurity target
+          ArgLam lamSites -> sitesImpurity lamSites
 
-        nestedImpurity seen = \case
-          ArgLocal _ -> Nothing
-          ArgOther -> Nothing
-          a -> argImpuritySeen seen a
+        nestedImpurity :: ArgSummary -> State (S.Set Name) (Maybe String)
+        nestedImpurity = \case
+          ArgLocal _ -> pure Nothing
+          ArgOther -> pure Nothing
+          a -> argImpurityIn a
 
-        refImpurity :: S.Set Name -> Name -> Maybe String
-        refImpurity seen target
-          | S.member target seen = Nothing
-          | S.member target impurePrims = Just ("it reaches the impure primitive '" ++ displayName target ++ "'")
-          | Just c <- M.lookup target contracts, ecPure c = Nothing
-          | Just c <- M.lookup target contracts, ecIO c = Just ("'" ++ displayName target ++ "' declares IO")
+        refImpurity :: Name -> State (S.Set Name) (Maybe String)
+        refImpurity target
+          | S.member target impurePrims = pure (Just ("it reaches the impure primitive '" ++ displayName target ++ "'"))
+          | Just c <- M.lookup target contracts, ecPure c = pure Nothing
+          | Just c <- M.lookup target contracts, ecIO c = pure (Just ("'" ++ displayName target ++ "' declares IO"))
           | Just c <- M.lookup target allContracts, not (S.null (ecEffects c)) || not (S.null (ecCoeffects c)) =
-              Just ("'" ++ displayName target ++ "' requires " ++ describeCaps (ecCoeffects c) (ecEffects c))
-          | Just nextSites <- M.lookup target helperSites =
-              fmap (\why -> why ++ " via '" ++ displayName target ++ "'") (sitesImpurity (S.insert target seen) nextSites)
-          | otherwise = Nothing
+              pure (Just ("'" ++ displayName target ++ "' requires " ++ describeCaps (ecCoeffects c) (ecEffects c)))
+          | Just nextSites <- M.lookup target helperSites = visit target (sitesImpurity nextSites)
+          | otherwise = pure Nothing
 
-        sitesImpurity :: S.Set Name -> [Site] -> Maybe String
-        sitesImpurity seen = go
-          where
-            go [] = Nothing
-            go (site : rest) = case site of
-              SiteRef _ _ t -> maybe (go rest) Just (refImpurity seen t)
-              SiteGet _ c -> Just ("it reads the coeffect '" ++ displayName c ++ "'")
-              SitePerform _ _ _ eff op _ -> Just ("it performs '" ++ displayName eff ++ "." ++ op ++ "'")
-              -- a local or computed callback passed on inside a helper or a
-              -- lambda came from upstream: its own call site is checked
-              SiteCall _ _ t args ->
-                case refImpurity seen t of
-                  Just why -> Just why
-                  Nothing -> maybe (go rest) Just (listToMaybe' [why | (_, a) <- args, Just why <- [nestedImpurity seen a]])
-              _ -> go rest
-            listToMaybe' xs = case xs of [] -> Nothing; x : _ -> Just x
+        sitesImpurity :: [Site] -> State (S.Set Name) (Maybe String)
+        sitesImpurity = firstFound . map siteImpurity
 
-        argObligations :: ArgSummary -> (S.Set Name, S.Set Name)
-        argObligations = argObligationsSeen S.empty
-
-        argObligationsSeen :: S.Set Name -> ArgSummary -> (S.Set Name, S.Set Name)
-        argObligationsSeen seen = \case
-          ArgOther -> (S.empty, S.empty)
-          ArgLocal _ -> (S.empty, S.empty)
-          ArgVar target -> refObligations seen target
-          ArgLam lamSites -> sitesObligations seen lamSites
-
-        refObligations :: S.Set Name -> Name -> (S.Set Name, S.Set Name)
-        refObligations seen target
-          | S.member target seen = (S.empty, S.empty)
-          | Just c <- M.lookup target allContracts = (ecCoeffects c, ecEffects c)
-          | Just nextSites <- M.lookup target helperSites = sitesObligations (S.insert target seen) nextSites
-          | otherwise = (S.empty, S.empty)
-
-        sitesObligations :: S.Set Name -> [Site] -> (S.Set Name, S.Set Name)
-        sitesObligations seen = foldl' step (S.empty, S.empty)
-          where
-            step (accC, accE) = \case
-              SiteGet pC c -> (if S.member c pC then accC else S.insert c accC, accE)
-              SitePerform _ _ hE ef _ _ -> (accC, if S.member ef hE then accE else S.insert ef accE)
-              SiteRef pC hE tgt ->
-                let (rC, rE) = refObligations seen tgt
-                 in (accC `S.union` (rC `S.difference` pC), accE `S.union` (rE `S.difference` hE))
-              SiteCall pC hE cal iargs ->
-                let cbPos = callbackPositionsOf cal
-                    hof = M.findWithDefault emptyHofSig cal hofMap
-                    foldArg (cA, eA) (i, aSum)
-                      | S.notMember i cbPos = (cA, eA)
-                      | otherwise =
-                          let (rC, rE) = argObligationsSeen seen aSum
-                              pC' = if S.null (M.findWithDefault S.empty i (hofParamCoeffectVars hof)) then S.empty else rC `S.difference` pC
-                              pE' = if S.null (M.findWithDefault S.empty i (hofParamEffectVars hof)) then S.empty else rE `S.difference` hE
-                           in (cA `S.union` pC', eA `S.union` pE')
-                 in foldl' foldArg (accC, accE) iargs
-              _ -> (accC, accE)
+        siteImpurity :: Site -> State (S.Set Name) (Maybe String)
+        siteImpurity = \case
+          SiteRef _ _ t -> refImpurity t
+          SiteGet _ c -> pure (Just ("it reads the coeffect '" ++ displayName c ++ "'"))
+          SitePerform _ _ _ eff op _ -> pure (Just ("it performs '" ++ displayName eff ++ "." ++ op ++ "'"))
+          -- a local or computed callback passed on inside a helper or a
+          -- lambda came from upstream: its own call site is checked
+          SiteCall _ _ t args -> firstFound (refImpurity t : [nestedImpurity a | (_, a) <- args])
+          _ -> pure Nothing
 
         bfs _ _ _ _ _ [] = []
         bfs baseC baseE isChecked isPure seen ((via, provC, handE, target) : rest)
@@ -904,6 +957,13 @@ checkEffectsIn impurePrims env tops0 =
           case via of
             Nothing -> "function declared '| pure' cannot call impure primitive '" ++ displayName prim ++ "'"
             Just v -> "function declared '| pure' cannot reach impure primitive '" ++ displayName prim ++ "' via '" ++ displayName v ++ "'"
+
+-- | The first of some searches to find something, in order. They share their
+-- state (what has been visited): each starts from what the ones before it
+-- left, and once one finds something the rest do not run.
+firstFound :: Monad m => [m (Maybe a)] -> m (Maybe a)
+firstFound [] = pure Nothing
+firstFound (m : ms) = m >>= maybe (firstFound ms) (pure . Just)
 
 --------------------------------------------------------------------------------
 -- Handled callback parameters (a function that handles its callback's effect)

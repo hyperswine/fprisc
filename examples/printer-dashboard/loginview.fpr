@@ -1,4 +1,6 @@
 # Generated login document: local typed appearance and ordinary view nodes.
+profile extbase.
+
 G = use "std/view".
 UI = use "presentation".
 L = use "std/list".

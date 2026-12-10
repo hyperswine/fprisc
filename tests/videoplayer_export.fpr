@@ -1,4 +1,6 @@
 # Writes the generated H.264 camera player script (for syntax and browser checks).
+profile extbase.
+
 Player = use "examples/printer-dashboard/videoplayer".
 F = use "../std/file".
 P = use "../std/program".

@@ -1,0 +1,304 @@
+# ============================================================================
+# actor.fpr -- std.actor: the mailbox contract.
+#
+# A mailbox has a CAPACITY, chosen at spawn:
+#
+#   Static n    rings of n messages per sender channel that never grow --
+#               a bound you can reason about (WCET, a driver's queue)
+#   Dynamic n   rings that start at n and double when full, from the
+#               buddy -- a burst costs memory, never messages
+#
+# `spawn` is Static 64.  Services -- anything many actors send to --
+# spawn Dynamic; use Static only where you are sure the queue cannot
+# need to grow and want the bound.
+#
+# And `send` ANSWERS: Result Unit String.  Ok means queued; Err
+# "mailbox full" means a Static ring had no room (or a Dynamic one could
+# not grow); Err "dead actor" means the target has exited.  The runtime
+# never waits for space.  The sender chooses what a refusal means --
+# retry, back off, drop, die -- and this module carries the common
+# policies.  Most code does not call send directly: MVU, the services
+# and the drivers wrap it, and they choose.
+#
+#   AC = use "../std/actor".
+#   fs = AC.spawnWith (AC.Dynamic 64) (QL.actor dev);
+#   AC.sendOrDie who msg          # the old behaviour, explicitly
+#   AC.sendRetry me who msg 8     # yield between tries, Result back
+# ============================================================================
+
+Cap = Type (Static n | Dynamic n).
+
+spawnWith cap f = case cap of
+    Static n -> spawnCap 0 n f
+  | Dynamic n -> spawnCap 1 n f.
+spawnWithOn hart cap f = case cap of
+    Static n -> spawnCapOn hart 0 n f
+  | Dynamic n -> spawnCapOn hart 1 n f.
+
+# did it go?
+sent r = case r of Ok u -> True | Err e -> False.
+
+# a refusal is fatal here: for the places where losing the message is
+# worse than stopping (a service's own reply, a driver's one command)
+sendOrDie who m = case send who m of
+    Ok u -> u
+  | Err e -> error "send: {e}".
+
+# up to n retries with a yield between (the sender gives its hart away
+# so the receiver can drain); the last Result comes back
+sendRetry : Int -> Int -> a -> (n : Int | measure n) -> Result Unit String .
+sendRetry me who m n = if n <= 0 then send who m else case send who m of
+    Ok u -> Ok u
+  | Err e ->
+    _ = yield me;
+    sendRetry me who m (n - 1).
+
+# ---- a send that is not lost -----------------------------------------------------------
+# `send` never waits: a full mailbox REFUSES, and the answer is easy to ignore.
+# Where a lost message means somebody waits forever -- a request that expects a
+# reply, a wake-up, a welcome -- use these.  They give the hart away between
+# tries so the receiver can drain, and end when queued or permanently refused.
+# Only mailbox-full errors are retryable. (A burst of 500 sessions lost one in a few
+# hundred runs before std/live, std/poller and std/kvlog used them.)
+sendSure : Int -> Int -> a -> Bool .
+sendSure me who m = case sendSureResult me who m of Ok u -> True | Err why -> False.
+sendSureResult : Int -> Int -> a -> Result Unit String .
+sendSureResult me who m = Sys.loop (Err "mailbox full") (fn _ -> case send who m of
+    Ok u -> (False, Ok u)
+  | Err why -> if why == "mailbox full" then _ = yield me; (True, Err why) else (False, Err why)).
+
+# the prelude's `ask`, with a request that cannot be lost
+askSure : Int -> Int -> q -> r .
+askSure me a q = case askSureRes me a q of
+    Ok value -> value
+  | Err why -> error "askSure: {why}".
+# Compatibility wire with explicit failure for owners that must clean up.
+askSureRes : Int -> Int -> q -> Result r String .
+askSureRes me a q = case sendSureResult me a (me, q) of
+    Err why -> Err why
+  | Ok u -> awaitFrom me a.
+
+# the same within a budget (milliseconds): a service that does not answer in
+# time is Err "deadline exceeded (outcome unknown)", never a caller held for ever
+askSureWithin : Int -> Int -> Int -> q -> Result r String .
+askSureWithin ms me a q = case deadlineAfter ms of
+    Err why -> Err why
+  | Ok deadline -> (case sendSureUntil deadline me a (me, q) of
+      Err why -> Err why
+    | Ok u -> awaitFromUntil deadline me a).
+
+# ---- request / reply that ANSWERS ---------------------------------------------------
+# The prelude's `ask` sends (me, q) without looking at the answer and then waits
+# for the next message from the service -- for ever, if the service is gone.
+# `call` is the request/reply a caller can rely on:
+#
+#   Ok r                  the reply to THIS request
+#   Err "mailbox full"    refused: the request was never queued (callSure waits
+#                         for room instead)
+#   Err "dead actor"      refused because the service had ended, or it ended
+#                         before replying -- a caller is never left waiting
+#
+# The request is (me, id, q) with a fresh correlation id (Sys.nextId); the
+# service answers it with `reply req r`, which sends (id, r).  Only a message
+# FROM the service is taken, so an event queued by anyone else stays queued; a
+# reply whose id is not this request's belongs to an earlier request its caller
+# stopped waiting for, and is dropped rather than read as this answer.  Tuples,
+# not a declared type, so separately compiled units (QOS plugins) agree on it.
+call : Int -> Int -> q -> Result r String .
+call me a q =
+  id = Sys.nextId Unit;
+  case send a (me, id, q) of
+    Err e -> Err e
+  | Ok u -> awaitReply me a id.
+
+callSure : Int -> Int -> q -> Result r String .
+callSure me a q =
+  id = Sys.nextId Unit;
+  case sendSureResult me a (me, id, q) of
+    Err why -> Err why
+  | Ok u -> awaitReply me a id.
+
+# the reply to request `id` from `a`: Ok r, or Err "dead actor" once `a` has
+# ended with nothing from it left queued.  The reply is kept (copied into this
+# actor's heap) and the message released, as boundary does.
+awaitReply : Int -> Int -> Int -> Result r String .
+awaitReply me a id = Sys.loop (Err "dead actor") (fn _ -> case receiveFromRes me a of
+    Err e -> (False, Err e)
+  | Ok m -> (rid, r) = m; if rid == id then (False, replyKept m r) else _ = drop m; (True, Err "stale")).
+replyKept m r =
+  v = keep r;
+  _ = drop m;
+  Ok v.
+
+# the service half.  A server destructures the request, `(from, id, q) = m`,
+# keeps its RETURN ADDRESS `(from, id)` (two Ints: the message itself can be
+# dropped as usual), and answers with `reply (from, id) r`.  The Result says
+# whether the answer was queued (the caller may have gone, which is not the
+# service's problem).
+reply : (Int, Int) -> r -> Result Unit String .
+reply ret r = case ret of (from, id) -> send from (id, r).
+
+# the same guarantees for a wire that has no correlation id (svc's Rpc, whose
+# replies are the service's bare values): the request's send is checked, and
+# the next message FROM `a` is the answer, or Err "dead actor" once `a` has
+# ended.  Only for services that send this caller nothing but replies.
+sendAwait : Int -> Int -> m -> Result r String .
+sendAwait me a msg = case send a msg of
+    Err e -> Err e
+  | Ok u -> awaitFrom me a.
+awaitFrom : Int -> Int -> Result r String .
+awaitFrom me a = case receiveFromRes me a of
+    Err e -> Err e
+  | Ok m -> replyKept m m.
+
+# ---- deadlines -------------------------------------------------------------
+# Deadlines are absolute monotonic MILLISECONDS since boot (Sys.uptimeMs);
+# Within takes milliseconds too. Milliseconds, not the 10 MHz ticks of
+# Sys.mtime, so a deadline fits a 31-bit Int on RV32 for 12.4 days instead
+# of 107 s (until 2026-11-18 deadlines were microseconds, which wrapped there).
+# The SAME deadline covers admission, stale replies and the answer. A timeout
+# after admission leaves the operation's outcome unknown: never replay it
+# automatically. Only correlated calls may reuse the return address afterward.
+nowMs u = Sys.uptimeMs u.
+deadlineAfter ms =
+  now = nowMs Unit;
+  maxMs = 2 ^ 62 - 1;
+  if ms < 0 or ms > maxMs - now then Err "invalid deadline duration"
+  else Ok (now + ms).
+# Waiting for a REPLY parks on receiveFromUntil (runtime/actors.c): the
+# actor sleeps until a message from the service or the deadline, whichever
+# comes first -- woken at once by a reply from any hart, never polling.
+# (Until 2026-11-24 it polled receiveFromNow and napped 100 us between looks:
+# 154 us per call where the blocking wait answers in under one.)
+# napUntil remains for ADMISSION only (sendSureUntil: room in someone else's
+# mailbox, for which no event exists). Sleep no further than the remaining
+# budget; yielding on an expired budget would let an already-expired request
+# through. No helper actor per request.
+napUntil deadline =
+  left = deadline - nowMs Unit;
+  if left <= 0 then Unit else _ = Sys.sleepUs 100; Unit.
+
+callWithin ms me a q = case deadlineAfter ms of
+    Err why -> Err why
+  | Ok deadline -> callUntil deadline me a q.
+callSureWithin ms me a q = case deadlineAfter ms of
+    Err why -> Err why
+  | Ok deadline -> callSureUntil deadline me a q.
+callUntil : Int -> Int -> Int -> q -> Result r String .
+callUntil deadline me a q =
+  id = Sys.nextId Unit;
+  if nowMs Unit >= deadline then Err "deadline exceeded before admission" else
+  case send a (me, id, q) of
+      Err why -> Err why
+    | Ok u -> awaitReplyUntil deadline me a id.
+callSureUntil : Int -> Int -> Int -> q -> Result r String .
+callSureUntil deadline me a q =
+  id = Sys.nextId Unit;
+  case sendSureUntil deadline me a (me, id, q) of
+      Err why -> Err why
+    | Ok u -> awaitReplyUntil deadline me a id.
+sendSureUntil : Int -> Int -> Int -> a -> Result Unit String .
+sendSureUntil deadline me a msg = Sys.loop (Err "mailbox full") (fn _ ->
+  if nowMs Unit >= deadline then (False, Err "deadline exceeded before admission") else
+  case send a msg of
+      Ok u -> (False, Ok u)
+    | Err why -> if why == "mailbox full" then
+        _ = napUntil deadline;
+        (True, Err why)
+      else (False, Err why)).
+awaitReplyUntil : Int -> Int -> Int -> Int -> Result r String .
+# The deadline is checked before every wait, including after a stale reply,
+# so a stream of stale replies cannot hold a caller past its budget. Messages
+# from other senders stay queued: the wait is selective by sender.
+awaitReplyUntil deadline me a id = Sys.loop (Err "deadline exceeded (outcome unknown)") (fn _ ->
+  if nowMs Unit >= deadline then (False, Err "deadline exceeded (outcome unknown)") else
+  case receiveFromUntil me a deadline of
+      Err why -> (False, Err (untilWhy why))
+    | Ok m ->
+        (rid, r) = m;
+        if rid == id then (False, replyKept m r) else _ = drop m; (True, Err "stale")).
+# receiveFromUntil's Err "deadline" is this module's outcome-unknown timeout;
+# a dead service's Err passes through unchanged.
+untilWhy why = if why == "deadline" then "deadline exceeded (outcome unknown)" else why.
+
+# A raw legacy reply carries NO correlation id. Use only when the receiver
+# retires on timeout; otherwise its late reply could answer a future call.
+sendAwaitUntil : Int -> Int -> Int -> q -> Result r String .
+sendAwaitUntil deadline me a msg =
+  if nowMs Unit >= deadline then Err "deadline exceeded before admission" else
+  case send a msg of
+      Err why -> Err why
+    | Ok u -> awaitFromUntil deadline me a.
+awaitFromUntil : Int -> Int -> Int -> Result r String .
+awaitFromUntil deadline me a =
+  if nowMs Unit >= deadline then Err "deadline exceeded (outcome unknown)" else
+  case receiveFromUntil me a deadline of
+      Err why -> Err (untilWhy why)
+    | Ok m -> replyKept m m.
+
+# Reusable legacy session, one per owner lifetime, not one per request.
+# makeRequest gets the session's return address (also for embedded addresses
+# such as PDrain). On ANY failure the session retires: late bare replies land
+# on a dead inbox. The owner must kill it at normal shutdown as well.
+session owner self =
+  _ = Sys.loop owner (fn own -> sessionStep self own);
+  Unit.
+sessionStep self owner = case receiveFromRes self owner of
+    Err why -> (False, owner)
+  | Ok m -> sessionRequest self owner m.
+sessionRequest self owner m =
+  (from, id, (target, deadline, makeRequest)) = m;
+  result = sendAwaitUntil deadline self target (makeRequest self);
+  _ = sendSure self from (id, result);
+  _ = drop m;
+  (sent result, owner).
+sessionCallUntil : Int -> Int -> Int -> Int -> (Int -> q) -> Result r String .
+sessionCallUntil deadline me calls target makeRequest =
+  # The session enforces the budget. Wait for its final answer/death so a
+  # timeout result cannot arrive afterward and strand a root in the owner.
+  if nowMs Unit >= deadline then Err "deadline exceeded before admission" else
+  case call me calls (target, deadline, makeRequest) of
+      Err why -> Err why
+    | Ok result -> result.
+
+# ---- the frame boundary: how a long-lived actor stays the same size ------------------
+# An actor's heap is a pool: values are not collected one by one, the WHOLE pool
+# is reclaimed when the actor dies -- or when it says so.  An actor that loops
+# forever (a server, a store, a session) therefore takes a boundary between
+# turns: its state goes to itself as a message (a deep copy, outside the pool),
+# the pool is reset, and the state comes back as the only thing alive.  Every
+# temporary of every turn since the last boundary is gone.
+#
+# AFTER a boundary use only what it returned: anything else you were holding
+# pointed into the pool that was just reset.
+boundary : Int -> a -> a .
+boundary me state =
+  _ = send me state;
+  _ = Sys.poolReset 0;
+  m = receiveFrom me me;
+  fresh = keep m;
+  _ = drop m;
+  fresh.
+
+# The same, but only when the heap has DOUBLED since the last one, so the copy
+# is paid for by the garbage it frees (amortized, as a copying collector is):
+# a store with a million keys does not copy them on every put.
+#
+#   loop me st t = case A.tidy me (st, t) of (st2, t2) -> ... loop me st3 t2
+# Tidy slack limit: `slack` is how much garbage an actor may hold beyond twice
+# its live state.  A store wants a megabyte (few boundaries); one of ten
+# thousand sessions wants a few kilobytes (small, and its state is tiny anyway).
+Tidy = Type (Tidy Int Int).
+tidy0 = Tidy 1048576 1048576.
+tidySmall = Tidy 32768 32768.
+tidy : Int -> (a, Tidy) -> (a, Tidy) .
+tidy me pair = case pair of (state, Tidy slack limit) ->
+  (if heapUsed Unit < limit then pair
+   else tidied me slack (boundary me state)).
+tidied : Int -> Int -> a -> (a, Tidy) .
+tidied me slack fresh = (fresh, Tidy slack (2 * heapUsed Unit + slack)).
+
+# Fixed local heap admission. Bytes include allocator block headers/padding;
+# mailbox, stack, outgoing messages and child actors are separate costs.
+# Err refuses the heap grant; allocation past it fail-stops the child.
+spawnWithHeap bytes f = spawnHeap bytes f.

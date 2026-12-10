@@ -1,5 +1,7 @@
 # Browser capabilities only: pack form fields without delimiter ambiguity, and
 # opt-in notifications. Log validation, schedules and print policy stay native.
+profile extbase.
+
 JS = use "std/javascript".
 L = use "std/list".
 n = JS.Name.

@@ -1,0 +1,616 @@
+# The playback engine std/media puts in a page, as structured JavaScript
+# (std/javascript has no raw node: these FP-RISC values are authoritative).
+# It is the same for every application. What differs comes from std/media as
+# values, defined ahead of these statements in the same function: CONFIG (the
+# state machine table, the keys and the options), abrPick (the application's
+# ABR, a clientcalc expression) and clockText (a clientcalc text expression).
+#
+# One player per <video data-media> that std/media's video node renders:
+#
+#   - it takes the element over from the browser's own controls and file, which
+#     were for a page without scripts;
+#   - it plays the manifest through Managed Media Source or Media Source
+#     Extensions wherever they play its renditions, the browser's own HLS where
+#     they cannot, and the progressive file where there is neither;
+#   - every object whose name is 64 hex digits is checked against its SHA-256
+#     with WebCrypto before it is used, and a fetch that fails for the network is
+#     tried again after a pause that grows;
+#   - it keeps CONFIG.goalMs buffered ahead and CONFIG.behindMs behind, asks the
+#     ABR at each segment boundary, ends the stream, and reports stalls;
+#   - the table decides which events each state accepts; an action (load, play,
+#     pause, seek, retry) happens only when its event is accepted;
+#   - it keeps the page's Player record current through std/livejs's live:set
+#     port, paints the clocks (data-media-clock) on live:locals, tells the
+#     session the transitions it asked for through live:send, and takes
+#     commands from the controls (data-media-cmd, the sliders, the keys) and
+#     from the session (live:media);
+#   - it records metric marks (performance.mark, name "media:...", detail.ms),
+#     and sends the opted-in reports as the page hides.
+#
+# Playback needs no socket: media is plain HTTP, so a dropped connection to the
+# session stops nothing but the reports to it.
+JS = use "std/javascript".
+L = use "std/list".
+
+n x = JS.Name x.
+t x = JS.Text x.
+num x = JS.Number x.
+f e k = JS.Field e k.
+ix e i = JS.Index e i.
+call e args = JS.Call e args.
+m e k args = JS.Call (JS.Field e k) args.
+doM e k args = JS.Do (m e k args).
+set target value = JS.Assign target value.
+eq a b = JS.Binary JS.Equal a b.
+ne a b = JS.Binary JS.NotEqual a b.
+both a b = JS.Binary JS.And a b.
+either a b = JS.Binary JS.Or a b.
+nullish a b = JS.Binary JS.Nullish a b.
+add a b = JS.Binary JS.Add a b.
+sub a b = JS.Binary JS.Subtract a b.
+mul a b = JS.Binary JS.Multiply a b.
+dvd a b = JS.Binary JS.Divide a b.
+md a b = JS.Binary JS.Modulo a b.
+lt a b = JS.Binary JS.Less a b.
+gt a b = JS.Binary JS.Greater a b.
+le a b = JS.Binary JS.LessEqual a b.
+ge a b = JS.Binary JS.GreaterEqual a b.
+isIn a b = JS.Binary JS.In a b.
+isA a b = JS.Binary JS.InstanceOf a b.
+nt a = JS.Unary JS.Not a.
+minus a = JS.Unary JS.Minus a.
+tyof a = JS.Unary JS.TypeOf a.
+
+# Managed Media Source where the browser has it (it lets the browser schedule
+# fetches), Media Source Extensions otherwise.
+jsMediaSourceClass u = JS.Const "MediaSourceClass" (either (f (n "globalThis") "ManagedMediaSource") (f (n "globalThis") "MediaSource")).
+
+jsCanVerify u = JS.Const "canVerify" (nt (nt (both (f (n "globalThis") "crypto") (f (f (n "globalThis") "crypto") "subtle")))).
+
+jsPlayers u = JS.Const "players" (JS.New (n "Map") []).
+
+jsPending u = JS.Const "pending" (JS.Array []).
+
+jsLastLocals u = JS.Let "lastLocals" (JS.Object []).
+
+jsWarnedUnverified u = JS.Let "warnedUnverified" (JS.Boolean False).
+
+jsWarnedClock u = JS.Let "warnedClock" (JS.Boolean False).
+
+jsOffline u = JS.Let "offline" (JS.Boolean False).
+
+# ---- metric marks: the documented shape ----
+# performance.mark(name, {startTime, detail}): startTime is when the measured
+# interval began, detail.ms how long it took. The same entries (without the
+# transitions) are what a report sends.
+jsMark u = JS.Define "mark" ["name", "startTime", "detail"] [JS.Try [doM (n "performance") "mark" [n "name", JS.Object [("startTime", n "startTime"), ("detail", n "detail")]]] "e" [doM (n "performance") "mark" [n "name", JS.Object [("detail", n "detail")]]] Nil,
+  JS.If (both (f (n "CONFIG") "reports") (ne (n "name") (t "media:transition"))) [JS.Const "event" (JS.Object [("name", n "name")]),
+    JS.ForIn "k" (n "detail") [set (ix (n "event") (n "k")) (ix (n "detail") (n "k"))],
+    doM (n "pending") "push" [n "event"]] Nil].
+
+jsMediaError u = JS.Define "mediaError" ["kind", "message"] [JS.Const "e" (JS.New (n "Error") [n "message"]), set (f (n "e") "kind") (n "kind"), JS.Return (n "e")].
+
+jsSleep u = JS.Define "sleep" ["ms"] [JS.Return (JS.New (n "Promise") [JS.Function ["resolve"] [JS.Do (call (n "setTimeout") [n "resolve", n "ms"])]])].
+
+jsOnce u = JS.Define "once" ["target", "name"] [JS.Return (JS.New (n "Promise") [JS.Function ["resolve"] [doM (n "target") "addEventListener" [n "name", n "resolve", JS.Object [("once", JS.Boolean True)]]]])].
+
+# once the next frame has been painted, or after 50 ms if none comes (a hidden page)
+jsAfterPaint u = JS.Define "afterPaint" [] [JS.Return (JS.New (n "Promise") [JS.Function ["resolve"] [JS.Const "timer" (call (n "setTimeout") [n "resolve", num 50]),
+    JS.Do (call (n "requestAnimationFrame") [JS.Function [] [JS.Do (call (n "setTimeout") [JS.Function [] [JS.Do (call (n "clearTimeout") [n "timer"]), JS.Do (call (n "resolve") [])], num 0])]])]])].
+
+# ---- HLS playlists ----
+jsAttributes u = JS.Define "attributes" ["text"] [JS.Const "out" (JS.Object []),
+  JS.Const "re" (JS.Pattern "([A-Z0-9-]+)=(\"[^\"]*\"|[^,]*)" "g"),
+  JS.Let "m" (m (n "re") "exec" [n "text"]),
+  JS.While (n "m") [set (ix (n "out") (ix (n "m") (num 1))) (JS.Choose (m (ix (n "m") (num 2)) "startsWith" [t "\""]) (m (ix (n "m") (num 2)) "slice" [num 1, minus (num 1)]) (ix (n "m") (num 2))),
+    set (n "m") (m (n "re") "exec" [n "text"])],
+  JS.Return (n "out")].
+
+jsParseMultivariant u = JS.Define "parseMultivariant" ["text", "base"] [JS.Const "lines" (m (n "text") "split" [JS.Pattern "\\r?\\n" ""]),
+  JS.If (ne (ix (n "lines") (num 0)) (t "#EXTM3U")) [JS.Throw (call (n "mediaError") [t "manifest", t "the manifest is not an HLS playlist"])] Nil,
+  JS.Const "audio" (JS.Array []),
+  JS.Const "variants" (JS.Array []),
+  JS.Let "i" (num 0),
+  JS.While (lt (n "i") (f (n "lines") "length")) [JS.Const "line" (ix (n "lines") (n "i")),
+    JS.If (m (n "line") "startsWith" [t "#EXT-X-MEDIA:"]) [JS.Const "a" (call (n "attributes") [m (n "line") "slice" [num 13]]),
+      JS.If (both (eq (f (n "a") "TYPE") (t "AUDIO")) (f (n "a") "URI")) [doM (n "audio") "push" [JS.Object [("group", f (n "a") "GROUP-ID"), ("uri", f (JS.New (n "URL") [f (n "a") "URI", n "base"]) "href"), ("isDefault", eq (f (n "a") "DEFAULT") (t "YES"))]]] Nil] [JS.If (m (n "line") "startsWith" [t "#EXT-X-STREAM-INF:"]) [JS.Const "b" (call (n "attributes") [m (n "line") "slice" [num 18]]),
+        JS.Let "j" (add (n "i") (num 1)),
+        JS.While (both (lt (n "j") (f (n "lines") "length")) (either (eq (ix (n "lines") (n "j")) (t "")) (m (ix (n "lines") (n "j")) "startsWith" [t "#"]))) [set (n "j") (add (n "j") (num 1))],
+        JS.If (ge (n "j") (f (n "lines") "length")) [JS.Throw (call (n "mediaError") [t "manifest", t "a variant has no URI"])] Nil,
+        JS.Const "size" (m (either (f (n "b") "RESOLUTION") (t "0x0")) "split" [t "x"]),
+        doM (n "variants") "push" [JS.Object [("bandwidth", either (call (n "Number") [f (n "b") "BANDWIDTH"]) (num 0)), ("width", either (call (n "Number") [ix (n "size") (num 0)]) (num 0)), ("height", either (call (n "Number") [ix (n "size") (num 1)]) (num 0)), ("codecs", m (m (m (either (f (n "b") "CODECS") (t "")) "split" [t ","]) "map" [JS.Function ["c"] [JS.Return (m (n "c") "trim" [])]]) "filter" [n "Boolean"]), ("audio", f (n "b") "AUDIO"), ("uri", f (JS.New (n "URL") [ix (n "lines") (n "j"), n "base"]) "href")]],
+        set (n "i") (n "j")] Nil],
+    set (n "i") (add (n "i") (num 1))],
+  JS.If (eq (f (n "variants") "length") (num 0)) [JS.Throw (call (n "mediaError") [t "manifest", t "the manifest names no variant"])] Nil,
+  doM (n "variants") "sort" [JS.Function ["x", "y"] [JS.Return (sub (f (n "x") "bandwidth") (f (n "y") "bandwidth"))]],
+  JS.Return (JS.Object [("audio", n "audio"), ("variants", n "variants")])].
+
+jsParseMedia u = JS.Define "parseMedia" ["text", "base"] [JS.Const "lines" (m (n "text") "split" [JS.Pattern "\\r?\\n" ""]),
+  JS.If (ne (ix (n "lines") (num 0)) (t "#EXTM3U")) [JS.Throw (call (n "mediaError") [t "manifest", t "a media playlist is not an HLS playlist"])] Nil,
+  JS.Let "init" JS.Null,
+  JS.Let "next" (num 0),
+  JS.Let "start" (num 0),
+  JS.Const "segments" (JS.Array []),
+  JS.ForOf "line" (n "lines") [JS.If (m (n "line") "startsWith" [t "#EXT-X-MAP:"]) [set (n "init") (f (JS.New (n "URL") [f (call (n "attributes") [m (n "line") "slice" [num 11]]) "URI", n "base"]) "href")] [JS.If (m (n "line") "startsWith" [t "#EXTINF:"]) [set (n "next") (call (n "parseFloat") [m (n "line") "slice" [num 8]])] [JS.If (both (n "line") (nt (m (n "line") "startsWith" [t "#"]))) [doM (n "segments") "push" [JS.Object [("uri", f (JS.New (n "URL") [n "line", n "base"]) "href"), ("start", n "start"), ("duration", n "next")]],
+          set (n "start") (add (n "start") (n "next")),
+          set (n "next") (num 0)] Nil]]],
+  JS.If (nt (n "init")) [JS.Throw (call (n "mediaError") [t "manifest", t "a media playlist has no init segment (EXT-X-MAP)"])] Nil,
+  JS.Return (JS.Object [("init", n "init"), ("segments", n "segments"), ("duration", n "start")])].
+
+# ---- fetching: every object named by a SHA-256 is checked against its name ----
+jsHexOf u = JS.Define "hexOf" ["buf"] [JS.Return (m (m (n "Array") "from" [JS.New (n "Uint8Array") [n "buf"], JS.Function ["b"] [JS.Return (m (m (n "b") "toString" [num 16]) "padStart" [num 2, t "0"])]]) "join" [t ""])].
+
+jsFetchObject u = JS.AsyncDefine "fetchObject" ["url", "signal"] [JS.Const "started" (m (n "performance") "now" []),
+  JS.Let "res" JS.Null,
+  JS.Try [set (n "res") (JS.Await (call (n "fetch") [n "url", JS.Object [("signal", n "signal")]]))] "e" [JS.If (eq (f (n "e") "name") (t "AbortError")) [JS.Throw (n "e")] Nil,
+    JS.Throw (call (n "mediaError") [t "network", add (add (add (t "cannot fetch ") (n "url")) (t ": ")) (f (n "e") "message")])] Nil,
+  JS.If (nt (f (n "res") "ok")) [JS.Throw (call (n "mediaError") [t "network", add (add (n "url") (t " answered ")) (f (n "res") "status")])] Nil,
+  JS.Const "bytes" (JS.Await (m (n "res") "arrayBuffer" [])),
+  JS.Const "ms" (sub (m (n "performance") "now" []) (n "started")),
+  JS.Const "name" (m (m (f (JS.New (n "URL") [n "url", f (n "location") "href"]) "pathname") "split" [t "/"]) "pop" []),
+  JS.If (m (JS.Pattern "^[0-9a-f]\{64}$" "") "test" [n "name"]) [JS.If (n "canVerify") [JS.Const "got" (call (n "hexOf") [JS.Await (m (f (n "crypto") "subtle") "digest" [t "SHA-256", n "bytes"])]),
+      JS.If (ne (n "got") (n "name")) [JS.Throw (call (n "mediaError") [t "integrity", add (n "url") (t " does not hash to its name")])] Nil] [JS.If (nt (n "warnedUnverified")) [set (n "warnedUnverified") (JS.Boolean True),
+        doM (n "console") "warn" [t "[media] objects are not checked against their names: this page has no WebCrypto (it is not a secure context)"],
+        JS.Do (call (n "mark") [t "media:unverified", m (n "performance") "now" [], JS.Object []])] Nil]] Nil,
+  JS.Return (JS.Object [("bytes", n "bytes"), ("ms", n "ms")])].
+
+# a fetch that fails for the network is tried again after a pause that grows
+jsWithRetries u = JS.AsyncDefine "withRetries" ["work", "signal"] [JS.Let "attempt" (num 0),
+  JS.While (JS.Boolean True) [JS.Try [JS.Return (JS.Await (call (n "work") []))] "e" [JS.If (either (either (eq (f (n "e") "name") (t "AbortError")) (ne (f (n "e") "kind") (t "network"))) (ge (n "attempt") (f (n "CONFIG") "retries"))) [JS.Throw (n "e")] Nil] Nil,
+    set (n "attempt") (add (n "attempt") (num 1)),
+    JS.Do (JS.Await (call (n "sleep") [mul (f (n "CONFIG") "retryMs") (n "attempt")])),
+    JS.If (both (n "signal") (f (n "signal") "aborted")) [JS.Throw (JS.New (n "DOMException") [t "the fetch was stopped", t "AbortError"])] Nil]].
+
+jsFetchText u = JS.AsyncDefine "fetchText" ["url"] [JS.Const "got" (JS.Await (call (n "withRetries") [JS.Function [] [JS.Return (call (n "fetchObject") [n "url", JS.Null])], JS.Null])),
+  JS.Return (m (JS.New (n "TextDecoder") []) "decode" [f (n "got") "bytes"])].
+
+jsLoadMedia u = JS.AsyncDefine "loadMedia" ["uri"] [JS.Const "media" (call (n "parseMedia") [JS.Await (call (n "fetchText") [n "uri"]), n "uri"]),
+  JS.Const "init" (JS.Await (call (n "withRetries") [JS.Function [] [JS.Return (call (n "fetchObject") [f (n "media") "init", JS.Null])], JS.Null])),
+  JS.Return (JS.Object [("media", n "media"), ("initBytes", f (n "init") "bytes")])].
+
+# the playlists and init segments: small, so fetched before the first play
+jsPrepareManifest u = JS.AsyncDefine "prepareManifest" ["manifest"] [JS.Const "url" (f (JS.New (n "URL") [n "manifest", f (n "location") "href"]) "href"),
+  JS.Const "top" (call (n "parseMultivariant") [JS.Await (call (n "fetchText") [n "url"]), n "url"]),
+  JS.Const "group" (m (f (n "top") "audio") "filter" [JS.Function ["a"] [JS.Return (eq (f (n "a") "group") (f (ix (f (n "top") "variants") (num 0)) "audio"))]]),
+  JS.Const "audioEntry" (either (either (m (n "group") "find" [JS.Function ["a"] [JS.Return (f (n "a") "isDefault")]]) (ix (n "group") (num 0))) JS.Null),
+  JS.Const "both" (JS.Await (m (n "Promise") "all" [JS.Array [m (n "Promise") "all" [m (f (n "top") "variants") "map" [JS.Function ["v"] [JS.Return (call (n "loadMedia") [f (n "v") "uri"])]]], JS.Choose (n "audioEntry") (call (n "loadMedia") [f (n "audioEntry") "uri"]) (m (n "Promise") "resolve" [JS.Null])]])),
+  JS.Return (JS.Object [("top", n "top"), ("videos", ix (n "both") (num 0)), ("audio", ix (n "both") (num 1))])].
+
+jsVideoMime u = JS.Define "videoMime" ["variant", "separateAudio"] [JS.If (nt (n "separateAudio")) [JS.Return (add (add (t "video/mp4; codecs=\"") (m (f (n "variant") "codecs") "join" [t ","])) (t "\""))] Nil,
+  JS.Const "codec" (either (m (f (n "variant") "codecs") "find" [JS.Function ["c"] [JS.Return (either (either (either (either (m (n "c") "startsWith" [t "avc"]) (m (n "c") "startsWith" [t "hvc"])) (m (n "c") "startsWith" [t "hev"])) (m (n "c") "startsWith" [t "av01"])) (m (n "c") "startsWith" [t "vp09"]))]]) (ix (f (n "variant") "codecs") (num 0))),
+  JS.Return (add (add (t "video/mp4; codecs=\"") (n "codec")) (t "\""))].
+
+jsAudioMime u = JS.Define "audioMime" ["top"] [JS.Const "codec" (either (m (f (ix (f (n "top") "variants") (num 0)) "codecs") "find" [JS.Function ["c"] [JS.Return (either (either (either (m (n "c") "startsWith" [t "mp4a"]) (m (n "c") "startsWith" [t "opus"])) (m (n "c") "startsWith" [t "ac-3"])) (m (n "c") "startsWith" [t "ec-3"]))]]) (t "mp4a.40.2")),
+  JS.Return (add (add (t "audio/mp4; codecs=\"") (n "codec")) (t "\""))].
+
+# whether this browser's MSE plays every rendition the manifest offers
+jsMsePlays u = JS.Define "msePlays" ["prepared"] [JS.If (nt (n "MediaSourceClass")) [JS.Return (JS.Boolean False)] Nil,
+  JS.Const "separate" (ne (f (n "prepared") "audio") JS.Null),
+  JS.Const "top" (f (n "prepared") "top"),
+  JS.If (both (n "separate") (nt (m (n "MediaSourceClass") "isTypeSupported" [call (n "audioMime") [n "top"]]))) [JS.Return (JS.Boolean False)] Nil,
+  JS.Return (m (f (n "top") "variants") "every" [JS.Function ["v"] [JS.Return (m (n "MediaSourceClass") "isTypeSupported" [call (n "videoMime") [n "v", n "separate"]])]])].
+
+jsAppendOnce u = JS.Define "appendOnce" ["sb", "bytes", "kind"] [JS.Return (JS.New (n "Promise") [JS.Function ["resolve", "reject"] [JS.Const "failed" (JS.Function [] [doM (n "sb") "removeEventListener" [t "updateend", n "done"],
+      JS.Do (call (n "reject") [call (n "mediaError") [t "media", add (add (t "the ") (n "kind")) (t " buffer refused a segment")]])]),
+    JS.Const "done" (JS.Function [] [doM (n "sb") "removeEventListener" [t "error", n "failed"], JS.Do (call (n "resolve") [])]),
+    doM (n "sb") "addEventListener" [t "updateend", n "done", JS.Object [("once", JS.Boolean True)]],
+    doM (n "sb") "addEventListener" [t "error", n "failed", JS.Object [("once", JS.Boolean True)]],
+    JS.Try [doM (n "sb") "appendBuffer" [n "bytes"]] "e" [doM (n "sb") "removeEventListener" [t "updateend", n "done"],
+      doM (n "sb") "removeEventListener" [t "error", n "failed"],
+      JS.Do (call (n "reject") [n "e"])] Nil]])].
+
+jsRemoveRange u = JS.Define "removeRange" ["sb", "from", "to"] [JS.Return (JS.New (n "Promise") [JS.Function ["resolve"] [doM (n "sb") "addEventListener" [t "updateend", n "resolve", JS.Object [("once", JS.Boolean True)]],
+    doM (n "sb") "remove" [n "from", n "to"]]])].
+
+# ---- one track of the MSE engine: a SourceBuffer kept ahead of the playhead ----
+jsMakeTrack u = JS.Define "makeTrack" ["engine", "kind", "renditions"] [JS.Const "t" (JS.Object [("engine", n "engine"), ("kind", n "kind"), ("renditions", n "renditions"), ("current", num 0), ("appendedInit", minus (num 1)), ("next", num 0), ("samples", JS.Array []), ("inflight", JS.Null), ("buffer", JS.Null), ("mime", JS.Null), ("done", JS.Boolean False)]),
+  set (f (n "t") "segments") (JS.Function [] [JS.Return (f (f (ix (f (n "t") "renditions") (f (n "t") "current")) "media") "segments")]),
+  set (f (n "t") "indexAt") (JS.Function ["time"] [JS.Const "segs" (m (n "t") "segments" []),
+    JS.For [JS.Let "i" (num 0)] (lt (n "i") (f (n "segs") "length")) (JS.Increment (n "i")) [JS.If (lt (n "time") (sub (add (f (ix (n "segs") (n "i")) "start") (f (ix (n "segs") (n "i")) "duration")) (JS.Real "0.05"))) [JS.Return (n "i")] Nil],
+    JS.Return (f (n "segs") "length")]),
+  set (f (n "t") "buffered") (JS.Function ["i"] [JS.Const "seg" (ix (m (n "t") "segments" []) (n "i")),
+    JS.Const "ranges" (f (f (n "t") "buffer") "buffered"),
+    JS.For [JS.Let "r" (num 0)] (lt (n "r") (f (n "ranges") "length")) (JS.Increment (n "r")) [JS.If (both (le (m (n "ranges") "start" [n "r"]) (add (f (n "seg") "start") (JS.Real "0.1"))) (ge (m (n "ranges") "end" [n "r"]) (sub (add (f (n "seg") "start") (f (n "seg") "duration")) (JS.Real "0.1")))) [JS.Return (JS.Boolean True)] Nil],
+    JS.Return (JS.Boolean False)]),
+  set (f (n "t") "aheadMs") (JS.Function [] [JS.Const "now" (f (f (f (n "t") "engine") "video") "currentTime"),
+    JS.Const "ranges" (f (f (n "t") "buffer") "buffered"),
+    JS.For [JS.Let "r" (num 0)] (lt (n "r") (f (n "ranges") "length")) (JS.Increment (n "r")) [JS.If (both (le (m (n "ranges") "start" [n "r"]) (add (n "now") (JS.Real "0.1"))) (gt (m (n "ranges") "end" [n "r"]) (n "now"))) [JS.Return (m (n "Math") "round" [mul (sub (m (n "ranges") "end" [n "r"]) (n "now")) (num 1000)])] Nil],
+    JS.Return (num 0)]),
+  set (f (n "t") "seek") (JS.Function ["time"] [JS.If (f (n "t") "inflight") [doM (f (n "t") "inflight") "abort" []] Nil,
+    set (f (n "t") "next") (m (n "t") "indexAt" [n "time"]),
+    set (f (n "t") "done") (JS.Boolean False)]),
+  set (f (n "t") "pick") (JS.Function [] [JS.If (ne (f (n "t") "kind") (t "video")) [JS.Return (num 0)] Nil,
+    JS.Const "video" (f (f (n "t") "engine") "video"),
+    JS.Const "count" (f (f (n "t") "renditions") "length"),
+    JS.Const "env" (JS.Object [("numbers", JS.Object [("buffer", call (n "BigInt") [m (n "t") "aheadMs" []]), ("current", call (n "BigInt") [f (n "t") "current"]), ("viewport", call (n "BigInt") [m (n "Math") "round" [mul (f (n "video") "clientHeight") (either (f (n "globalThis") "devicePixelRatio") (num 1))]]), ("saveData", call (n "BigInt") [JS.Choose (both (f (n "navigator") "connection") (f (f (n "navigator") "connection") "saveData")) (num 1) (num 0)]), ("count", call (n "BigInt") [n "count"]), ("position", call (n "BigInt") [m (n "Math") "round" [mul (f (n "video") "currentTime") (num 1000)]])]), ("lists", JS.Object [("samples", m (f (n "t") "samples") "map" [JS.Function ["s"] [JS.Return (call (n "BigInt") [n "s"])]]), ("heights", m (f (n "t") "renditions") "map" [JS.Function ["r"] [JS.Return (call (n "BigInt") [f (n "r") "height"])]]), ("bandwidths", m (f (n "t") "renditions") "map" [JS.Function ["r"] [JS.Return (call (n "BigInt") [f (n "r") "bandwidth"])]])])]),
+    JS.Let "chosen" (f (n "t") "current"),
+    JS.Try [set (n "chosen") (call (n "Number") [call (n "abrPick") [n "env"]])] "e" [doM (n "console") "warn" [add (t "[media] the ABR expression failed: ") (f (n "e") "message")],
+      JS.Do (call (n "mark") [t "media:abr-error", m (n "performance") "now" [], JS.Object []]),
+      JS.Return (f (n "t") "current")] Nil,
+    JS.If (nt (ge (n "chosen") (num 0))) [JS.Return (num 0)] Nil,
+    JS.If (gt (n "chosen") (sub (n "count") (num 1))) [JS.Return (sub (n "count") (num 1))] Nil,
+    JS.Return (m (n "Math") "floor" [n "chosen"])]),
+  set (f (n "t") "append") (JS.AsyncFunction ["bytes"] [JS.Const "sb" (f (n "t") "buffer"),
+    JS.Let "attempt" (num 0),
+    JS.While (JS.Boolean True) [JS.If (f (n "sb") "updating") [JS.Do (JS.Await (call (n "once") [n "sb", t "updateend"]))] Nil,
+      JS.Try [JS.Do (JS.Await (call (n "appendOnce") [n "sb", n "bytes", f (n "t") "kind"])), JS.ReturnVoid] "e" [JS.If (either (ne (f (n "e") "name") (t "QuotaExceededError")) (ge (n "attempt") (num 1))) [JS.Throw (n "e")] Nil] Nil,
+      set (n "attempt") (add (n "attempt") (num 1)),
+      JS.Const "behind" (sub (f (f (f (n "t") "engine") "video") "currentTime") (num 10)),
+      JS.If (le (n "behind") (num 0)) [JS.Throw (call (n "mediaError") [t "media", add (add (t "the ") (f (n "t") "kind")) (t " buffer is full")])] Nil,
+      JS.Do (JS.Await (call (n "removeRange") [n "sb", num 0, n "behind"]))]]),
+  set (f (n "t") "trim") (JS.AsyncFunction [] [JS.Const "keep" (sub (f (f (f (n "t") "engine") "video") "currentTime") (dvd (f (n "CONFIG") "behindMs") (num 1000))),
+    JS.Const "ranges" (f (f (n "t") "buffer") "buffered"),
+    JS.If (both (both (both (gt (n "keep") (num 0)) (gt (f (n "ranges") "length") (num 0))) (lt (m (n "ranges") "start" [num 0]) (sub (n "keep") (num 5)))) (nt (f (f (n "t") "buffer") "updating"))) [JS.Do (JS.Await (call (n "removeRange") [f (n "t") "buffer", num 0, n "keep"]))] Nil]),
+  set (f (n "t") "run") (JS.AsyncFunction [] [JS.While (nt (f (f (n "t") "engine") "closed")) [JS.If (ge (f (n "t") "next") (f (m (n "t") "segments" []) "length")) [set (f (n "t") "done") (JS.Boolean True),
+        doM (f (n "t") "engine") "maybeEnd" [],
+        JS.Do (JS.Await (m (f (n "t") "engine") "nap" [])),
+        JS.Continue] Nil,
+      JS.If (ge (m (n "t") "aheadMs" []) (f (n "CONFIG") "goalMs")) [JS.Do (JS.Await (m (f (n "t") "engine") "nap" [])), JS.Continue] Nil,
+      JS.If (m (n "t") "buffered" [f (n "t") "next"]) [set (f (n "t") "next") (add (f (n "t") "next") (num 1)), JS.Continue] Nil,
+      JS.If (both (ne (f (n "t") "kind") (t "video")) (gt (m (n "t") "aheadMs" []) (m (ix (f (f (n "t") "engine") "tracks") (num 0)) "aheadMs" []))) [JS.Do (JS.Await (m (f (n "t") "engine") "nap" [])), JS.Continue] Nil,
+      JS.Const "chosen" (m (n "t") "pick" []),
+      JS.If (ne (n "chosen") (f (n "t") "current")) [doM (f (n "t") "engine") "switched" [f (n "t") "current", n "chosen"],
+        set (f (n "t") "current") (n "chosen")] Nil,
+      JS.Const "rendition" (ix (f (n "t") "renditions") (f (n "t") "current")),
+      JS.Const "index" (f (n "t") "next"),
+      JS.Const "controller" (JS.New (n "AbortController") []),
+      set (f (n "t") "inflight") (n "controller"),
+      JS.Try [JS.Const "got" (JS.Await (call (n "withRetries") [JS.Function [] [JS.Return (call (n "fetchObject") [f (ix (m (n "t") "segments" []) (n "index")) "uri", f (n "controller") "signal"])], f (n "controller") "signal"])),
+        JS.If (ne (f (n "t") "appendedInit") (f (n "t") "current")) [JS.If (both (ne (f (n "t") "mime") (f (n "rendition") "mime")) (f (f (n "t") "buffer") "changeType")) [doM (f (n "t") "buffer") "changeType" [f (n "rendition") "mime"]] Nil,
+          set (f (n "t") "mime") (f (n "rendition") "mime"),
+          JS.Do (JS.Await (m (n "t") "append" [f (n "rendition") "initBytes"])),
+          set (f (n "t") "appendedInit") (f (n "t") "current")] Nil,
+        JS.Do (JS.Await (m (n "t") "append" [f (n "got") "bytes"])),
+        JS.Do (JS.Await (m (n "t") "trim" [])),
+        JS.If (eq (f (n "t") "kind") (t "video")) [doM (f (n "t") "samples") "push" [m (n "Math") "round" [dvd (mul (f (f (n "got") "bytes") "byteLength") (num 8000)) (m (n "Math") "max" [num 1, f (n "got") "ms"])]],
+          JS.If (gt (f (f (n "t") "samples") "length") (f (n "CONFIG") "samples")) [doM (f (n "t") "samples") "shift" []] Nil] Nil,
+        JS.If (eq (f (n "t") "next") (n "index")) [set (f (n "t") "next") (add (n "index") (num 1))] Nil,
+        JS.If (eq (f (n "t") "kind") (t "video")) [doM (f (n "t") "engine") "wake" []] Nil] "e" [JS.If (eq (f (n "e") "name") (t "AbortError")) [JS.Continue] Nil,
+        doM (f (n "t") "engine") "fail" [n "e"],
+        JS.ReturnVoid] [JS.If (eq (f (n "t") "inflight") (n "controller")) [set (f (n "t") "inflight") JS.Null] Nil]]]),
+  JS.Return (n "t")].
+
+jsMakeMse u = JS.Define "makeMse" ["p"] [JS.Const "engine" (JS.Object [("player", n "p"), ("video", f (n "p") "video"), ("name", t "mse"), ("closed", JS.Boolean False), ("tracks", JS.Array []), ("waiters", JS.Array []), ("ms", JS.Null), ("url", JS.Null), ("names", JS.Array [])]),
+  set (f (n "engine") "open") (JS.AsyncFunction ["at"] [JS.If (nt (n "MediaSourceClass")) [JS.Throw (call (n "mediaError") [t "unsupported", t "this browser has no Media Source Extensions"])] Nil,
+    JS.Const "ms" (JS.New (n "MediaSourceClass") []),
+    set (f (n "engine") "ms") (n "ms"),
+    JS.Const "opened" (call (n "once") [n "ms", t "sourceopen"]),
+    JS.If (both (f (n "globalThis") "ManagedMediaSource") (isA (n "ms") (f (n "globalThis") "ManagedMediaSource"))) [set (f (f (n "engine") "video") "disableRemotePlayback") (JS.Boolean True)] Nil,
+    set (f (n "engine") "url") (m (n "URL") "createObjectURL" [n "ms"]),
+    set (f (f (n "engine") "video") "src") (f (n "engine") "url"),
+    JS.Const "both" (JS.Await (m (n "Promise") "all" [JS.Array [m (n "p") "prepare" [], n "opened"]])),
+    JS.If (f (n "engine") "closed") [JS.ReturnVoid] Nil,
+    JS.Const "prepared" (ix (n "both") (num 0)),
+    JS.Const "top" (f (n "prepared") "top"),
+    JS.Const "separate" (ne (f (n "prepared") "audio") JS.Null),
+    JS.Const "video" (call (n "makeTrack") [n "engine", t "video", m (f (n "top") "variants") "map" [JS.Function ["v", "i"] [JS.Return (JS.Object [("media", f (ix (f (n "prepared") "videos") (n "i")) "media"), ("initBytes", f (ix (f (n "prepared") "videos") (n "i")) "initBytes"), ("height", f (n "v") "height"), ("bandwidth", f (n "v") "bandwidth"), ("mime", call (n "videoMime") [n "v", n "separate"])])]]]),
+    set (f (n "engine") "tracks") (JS.Array [n "video"]),
+    JS.If (n "separate") [doM (f (n "engine") "tracks") "push" [call (n "makeTrack") [n "engine", t "audio", JS.Array [JS.Object [("media", f (f (n "prepared") "audio") "media"), ("initBytes", f (f (n "prepared") "audio") "initBytes"), ("height", num 0), ("bandwidth", num 0), ("mime", call (n "audioMime") [n "top"])]]]]] Nil,
+    JS.ForOf "t" (f (n "engine") "tracks") [JS.Const "first" (f (ix (f (n "t") "renditions") (num 0)) "mime"),
+      JS.If (nt (m (n "MediaSourceClass") "isTypeSupported" [n "first"])) [JS.Throw (call (n "mediaError") [t "unsupported", add (t "this browser cannot play ") (n "first")])] Nil,
+      set (f (n "t") "mime") (n "first"),
+      set (f (n "t") "buffer") (m (n "ms") "addSourceBuffer" [n "first"])],
+    set (f (n "ms") "duration") (m (n "Math") "max" [JS.Spread (m (f (n "engine") "tracks") "map" [JS.Function ["t"] [JS.Return (f (f (ix (f (n "t") "renditions") (num 0)) "media") "duration")]])]),
+    set (f (n "engine") "names") (m (f (n "top") "variants") "map" [JS.Function ["v"] [JS.Return (JS.Choose (gt (f (n "v") "height") (num 0)) (add (f (n "v") "height") (t "p")) (add (m (n "Math") "round" [dvd (f (n "v") "bandwidth") (num 1000)]) (t "k")))]]),
+    doM (n "p") "set" [JS.Object [("rendition", m (n "engine") "rendition" [])]],
+    JS.ForOf "t" (f (n "engine") "tracks") [set (f (n "t") "next") (m (n "t") "indexAt" [n "at"]), doM (n "t") "run" []]]),
+  set (f (n "engine") "rendition") (JS.Function [] [JS.Return (JS.Choose (gt (f (f (n "engine") "tracks") "length") (num 0)) (ix (f (n "engine") "names") (f (ix (f (n "engine") "tracks") (num 0)) "current")) (t ""))]),
+  set (f (n "engine") "switched") (JS.Function ["from", "to"] [JS.Const "r" (f (ix (f (n "engine") "tracks") (num 0)) "renditions"),
+    JS.Do (call (n "mark") [t "media:switch", m (n "performance") "now" [], JS.Object [("from", f (ix (n "r") (n "from")) "height"), ("to", f (ix (n "r") (n "to")) "height")]]),
+    doM (n "p") "set" [JS.Object [("rendition", ix (f (n "engine") "names") (n "to"))]]]),
+  set (f (n "engine") "seek") (JS.Function ["time"] [JS.ForOf "t" (f (n "engine") "tracks") [doM (n "t") "seek" [n "time"]], doM (n "engine") "wake" []]),
+  set (f (n "engine") "nap") (JS.Function [] [JS.Return (JS.New (n "Promise") [JS.Function ["resolve"] [JS.Const "timer" (call (n "setTimeout") [n "resolve", f (n "CONFIG") "napMs"]),
+      doM (f (n "engine") "waiters") "push" [JS.Function [] [JS.Do (call (n "clearTimeout") [n "timer"]), JS.Do (call (n "resolve") [])]]]])]),
+  set (f (n "engine") "wake") (JS.Function [] [JS.Const "waiting" (f (n "engine") "waiters"),
+    set (f (n "engine") "waiters") (JS.Array []),
+    JS.ForOf "w" (n "waiting") [JS.Do (call (n "w") [])]]),
+  set (f (n "engine") "maybeEnd") (JS.Function [] [JS.If (both (both (f (n "engine") "ms") (eq (f (f (n "engine") "ms") "readyState") (t "open"))) (m (f (n "engine") "tracks") "every" [JS.Function ["t"] [JS.Return (both (f (n "t") "done") (nt (f (f (n "t") "buffer") "updating")))]])) [JS.Try [doM (f (n "engine") "ms") "endOfStream" []] "e" Nil Nil] Nil]),
+  set (f (n "engine") "fail") (JS.Function ["e"] [JS.If (nt (f (n "engine") "closed")) [JS.Do (call (n "fail") [n "p", n "e"])] Nil]),
+  set (f (n "engine") "close") (JS.Function [] [set (f (n "engine") "closed") (JS.Boolean True),
+    doM (n "engine") "wake" [],
+    JS.ForOf "t" (f (n "engine") "tracks") [JS.If (f (n "t") "inflight") [doM (f (n "t") "inflight") "abort" []] Nil],
+    JS.If (f (n "engine") "url") [doM (n "URL") "revokeObjectURL" [f (n "engine") "url"], set (f (n "engine") "url") JS.Null] Nil]),
+  JS.Return (n "engine")].
+
+# the browser's own player, given an address: its HLS, or the progressive file
+jsMakeNative u = JS.Define "makeNative" ["p", "name", "address"] [JS.Const "engine" (JS.Object [("player", n "p"), ("video", f (n "p") "video"), ("name", n "name"), ("closed", JS.Boolean False)]),
+  set (f (n "engine") "open") (JS.AsyncFunction [] [set (f (f (n "engine") "video") "src") (f (JS.New (n "URL") [n "address", f (n "location") "href"]) "href")]),
+  set (f (n "engine") "rendition") (JS.Function [] [JS.Return (JS.Choose (f (f (n "engine") "video") "videoHeight") (add (f (f (n "engine") "video") "videoHeight") (t "p")) (t ""))]),
+  set (f (n "engine") "close") (JS.Function [] [set (f (n "engine") "closed") (JS.Boolean True)]),
+  JS.Return (n "engine")].
+
+# MSE wherever it plays the manifest's renditions, the browser's own HLS where
+# it cannot, and the progressive file where there is neither (?media-engine=
+# mse, native or progressive picks one)
+jsPickEngine u = JS.AsyncDefine "pickEngine" ["p"] [JS.Const "asked" (m (JS.New (n "URLSearchParams") [f (n "location") "search"]) "get" [t "media-engine"]),
+  JS.Const "canHls" (ne (m (f (n "p") "video") "canPlayType" [t "application/vnd.apple.mpegurl"]) (t "")),
+  JS.Const "source" (f (n "p") "source"),
+  JS.If (both (eq (n "asked") (t "mse")) (f (n "source") "manifest")) [JS.Return (call (n "makeMse") [n "p"])] Nil,
+  JS.If (both (eq (n "asked") (t "native")) (f (n "source") "manifest")) [JS.Return (call (n "makeNative") [n "p", t "native", f (n "source") "manifest"])] Nil,
+  JS.If (both (eq (n "asked") (t "progressive")) (f (n "source") "progressive")) [JS.Return (call (n "makeNative") [n "p", t "progressive", f (n "source") "progressive"])] Nil,
+  JS.If (both (both (f (n "source") "manifest") (n "MediaSourceClass")) (call (n "msePlays") [JS.Await (m (n "p") "prepare" [])])) [JS.Return (call (n "makeMse") [n "p"])] Nil,
+  JS.If (both (f (n "source") "manifest") (n "canHls")) [JS.Return (call (n "makeNative") [n "p", t "native", f (n "source") "manifest"])] Nil,
+  JS.If (f (n "source") "progressive") [JS.Return (call (n "makeNative") [n "p", t "progressive", f (n "source") "progressive"])] Nil,
+  JS.If (f (n "source") "manifest") [JS.Return (call (n "makeMse") [n "p"])] Nil,
+  JS.Throw (call (n "mediaError") [t "unsupported", t "the video names nothing to play"])].
+
+# ---- the state machine (CONFIG.machine, the application's table) ----
+jsDispatch u = JS.Define "dispatch" ["p", "event"] [JS.Const "M" (f (n "CONFIG") "machine"),
+  JS.Const "from" (f (n "p") "state"),
+  JS.Let "to" JS.Null,
+  JS.If (eq (n "from") (f (n "M") "error")) [JS.If (ne (n "event") (t "retry")) [JS.Return (JS.Boolean False)] Nil, set (n "to") (f (n "M") "retry")] [JS.If (eq (n "event") (t "fail")) [set (n "to") (f (n "M") "error")] [JS.Const "row" (JS.Choose (m (n "Object") "hasOwn" [f (n "M") "moves", n "from"]) (ix (f (n "M") "moves") (n "from")) JS.Null),
+      JS.If (either (nt (n "row")) (nt (m (n "Object") "hasOwn" [n "row", n "event"]))) [JS.Return (JS.Boolean False)] Nil,
+      set (n "to") (ix (n "row") (n "event"))]],
+  set (f (n "p") "state") (n "to"),
+  JS.Const "at" (m (n "performance") "now" []),
+  JS.Do (call (n "mark") [t "media:transition", n "at", JS.Object [("from", n "from"), ("event", n "event"), ("to", n "to")]]),
+  JS.If (both (eq (n "event") (t "waiting")) (eq (f (n "p") "stalledAt") JS.Null)) [set (f (n "p") "stalledAt") (n "at")] [JS.If (both (ne (n "event") (t "waiting")) (ne (f (n "p") "stalledAt") JS.Null)) [JS.Do (call (n "mark") [t "media:stall", f (n "p") "stalledAt", JS.Object [("ms", m (n "Math") "round" [sub (n "at") (f (n "p") "stalledAt")])]]),
+      set (f (n "p") "stalledAt") JS.Null] Nil],
+  doM (n "p") "set" [JS.Object [("state", n "to")]],
+  JS.Do (call (n "spin") [n "p"]),
+  JS.Do (call (n "tell") [n "p", n "to"]),
+  JS.Return (JS.Boolean True)].
+
+# a spinner only after spinnerDelayMs, so short waits show nothing
+jsSpin u = JS.Define "spin" ["p"] [JS.Const "M" (f (n "CONFIG") "machine"),
+  JS.Do (call (n "clearTimeout") [f (n "p") "spinTimer"]),
+  JS.Const "waiting" (ge (m (f (n "M") "waiting") "indexOf" [f (n "p") "state"]) (num 0)),
+  JS.If (both (nt (n "waiting")) (f (n "p") "spinning")) [set (f (n "p") "spinning") (JS.Boolean False),
+    doM (n "p") "set" [JS.Object [("spinner", JS.Boolean False)]]] Nil,
+  JS.If (both (n "waiting") (nt (f (n "p") "spinning"))) [set (f (n "p") "spinTimer") (call (n "setTimeout") [JS.Function [] [JS.If (ge (m (f (n "M") "waiting") "indexOf" [f (n "p") "state"]) (num 0)) [set (f (n "p") "spinning") (JS.Boolean True),
+        doM (n "p") "set" [JS.Object [("spinner", JS.Boolean True)]]] Nil], f (n "M") "spinnerDelayMs"])] Nil].
+
+# the session hears the transitions the application asked for, through its codec
+jsTell u = JS.Define "tell" ["p", "to"] [JS.Const "r" (f (n "CONFIG") "report"),
+  JS.If (either (nt (n "r")) (both (gt (f (f (n "r") "states") "length") (num 0)) (lt (m (f (n "r") "states") "indexOf" [n "to"]) (num 0)))) [JS.ReturnVoid] Nil,
+  doM (n "document") "dispatchEvent" [JS.New (n "CustomEvent") [t "live:send", JS.Object [("detail", JS.Object [("msg", f (n "r") "msg"), ("arg", m (n "JSON") "stringify" [JS.Array [f (n "p") "id", n "to"]])])]]]].
+
+jsFail u = JS.Define "fail" ["p", "e"] [JS.If (eq (f (n "p") "state") (f (f (n "CONFIG") "machine") "error")) [JS.ReturnVoid] Nil,
+  JS.Const "kind" (JS.Choose (both (n "e") (f (n "e") "kind")) (f (n "e") "kind") (JS.Choose (both (n "e") (eq (f (n "e") "name") (t "NotSupportedError"))) (t "unsupported") (t "media"))),
+  JS.Const "message" (call (n "String") [JS.Choose (both (n "e") (f (n "e") "message")) (f (n "e") "message") (n "e")]),
+  set (f (n "p") "resumeAt") (either (f (f (n "p") "video") "currentTime") (num 0)),
+  doM (n "console") "warn" [add (add (add (add (add (t "[media ") (f (n "p") "id")) (t "] ")) (n "kind")) (t ": ")) (n "message")],
+  JS.Do (call (n "mark") [t "media:error", m (n "performance") "now" [], JS.Object [("kind", n "kind")]]),
+  JS.If (f (n "p") "engine") [doM (f (n "p") "engine") "close" []] Nil,
+  doM (n "p") "set" [JS.Object [("error", n "kind"), ("message", n "message")]],
+  JS.Do (call (n "dispatch") [n "p", t "fail"]),
+  JS.If (nt (f (f (n "p") "video") "paused")) [doM (f (n "p") "video") "pause" []] Nil].
+
+# ---- what the controls do ----
+jsMediaDuration u = JS.Define "mediaDuration" ["p"] [JS.Const "d" (f (f (n "p") "video") "duration"),
+  JS.If (both (m (n "Number") "isFinite" [n "d"]) (gt (n "d") (num 0))) [JS.Return (n "d")] Nil,
+  JS.Return (JS.Choose (f (f (n "p") "source") "duration") (dvd (f (f (n "p") "source") "duration") (num 1000)) (num 0))].
+
+jsBufferedAhead u = JS.Define "bufferedAhead" ["p"] [JS.Const "v" (f (n "p") "video"),
+  JS.Const "now" (f (n "v") "currentTime"),
+  JS.Const "r" (f (n "v") "buffered"),
+  JS.For [JS.Let "i" (num 0)] (lt (n "i") (f (n "r") "length")) (JS.Increment (n "i")) [JS.If (both (le (m (n "r") "start" [n "i"]) (add (n "now") (JS.Real "0.1"))) (gt (m (n "r") "end" [n "i"]) (n "now"))) [JS.Return (m (n "Math") "round" [mul (sub (m (n "r") "end" [n "i"]) (n "now")) (num 1000)])] Nil],
+  JS.Return (num 0)].
+
+jsPlayMedia u = JS.Define "playMedia" ["p"] [JS.Const "started" (m (f (n "p") "video") "play" []),
+  JS.If (both (n "started") (f (n "started") "catch")) [doM (n "started") "catch" [JS.Function ["e"] [JS.If (eq (f (n "e") "name") (t "NotAllowedError")) [JS.Do (call (n "dispatch") [n "p", t "pausedReady"])] [JS.If (ne (f (n "e") "name") (t "AbortError")) [JS.Do (call (n "fail") [n "p", n "e"])] Nil]]]] Nil].
+
+jsWatchFirstFrame u = JS.Define "watchFirstFrame" ["p"] [JS.Const "pressed" (f (n "p") "pressedAt"),
+  JS.Const "shown" (JS.Function ["at"] [JS.Do (call (n "mark") [t "media:first-frame", n "pressed", JS.Object [("ms", m (n "Math") "round" [sub (n "at") (n "pressed")]), ("engine", JS.Choose (f (n "p") "engine") (f (f (n "p") "engine") "name") (t ""))]])]),
+  JS.If (f (f (n "p") "video") "requestVideoFrameCallback") [doM (f (n "p") "video") "requestVideoFrameCallback" [JS.Function ["now", "md"] [JS.Do (call (n "shown") [JS.Choose (both (n "md") (f (n "md") "presentationTime")) (f (n "md") "presentationTime") (n "now")])]]] [doM (f (n "p") "video") "addEventListener" [t "playing", JS.Function [] [JS.Do (call (n "shown") [m (n "performance") "now" []])], JS.Object [("once", JS.Boolean True)]]]].
+
+# starting the media element is the heaviest thing a click does: it waits
+# until the press has been acknowledged on screen
+jsStart u = JS.AsyncDefine "start" ["p", "resuming"] [JS.Try [JS.Do (JS.Await (call (n "afterPaint") [])),
+    JS.If (either (nt (f (n "p") "engine")) (f (f (n "p") "engine") "closed")) [set (f (n "p") "engine") (JS.Await (call (n "pickEngine") [n "p"]))] Nil,
+    set (f (n "p") "opened") (JS.Boolean True),
+    JS.Do (JS.Await (m (f (n "p") "engine") "open" [JS.Choose (n "resuming") (f (n "p") "resumeAt") (num 0)])),
+    JS.If (both (n "resuming") (gt (f (n "p") "resumeAt") (num 0))) [JS.Do (call (n "seekMedia") [n "p", JS.Null, f (n "p") "resumeAt"])] Nil,
+    JS.Do (call (n "dispatch") [n "p", t "manifestOk"]),
+    JS.Do (call (n "playMedia") [n "p"])] "e" [JS.Do (call (n "fail") [n "p", n "e"])] Nil].
+
+jsPlay u = JS.Define "play" ["p", "ev"] [JS.If (nt (call (n "dispatch") [n "p", t "play"])) [JS.ReturnVoid] Nil,
+  JS.If (nt (f (n "p") "opened")) [set (f (n "p") "pressedAt") (JS.Choose (both (n "ev") (f (n "ev") "timeStamp")) (f (n "ev") "timeStamp") (m (n "performance") "now" [])),
+    JS.Do (call (n "watchFirstFrame") [n "p"]),
+    JS.Do (call (n "start") [n "p", JS.Boolean False])] [JS.If (f (f (n "p") "video") "ended") [JS.Do (call (n "seekMedia") [n "p", n "ev", num 0]), JS.Do (call (n "playMedia") [n "p"])] [JS.Do (call (n "playMedia") [n "p"])]]].
+
+jsPause u = JS.Define "pause" ["p"] [JS.If (call (n "dispatch") [n "p", t "pause"]) [doM (f (n "p") "video") "pause" []] Nil].
+
+jsToggle u = JS.Define "toggle" ["p", "ev"] [JS.If (ge (m (f (f (n "CONFIG") "machine") "running") "indexOf" [f (n "p") "state"]) (num 0)) [JS.Do (call (n "pause") [n "p"])] [JS.Do (call (n "play") [n "p", n "ev"])]].
+
+jsSeekMedia u = JS.Define "seekMedia" ["p", "ev", "time"] [JS.Const "duration" (call (n "mediaDuration") [n "p"]),
+  JS.Const "target" (m (n "Math") "max" [num 0, m (n "Math") "min" [n "time", JS.Choose (n "duration") (sub (n "duration") (JS.Real "0.05")) (n "time")]]),
+  set (f (n "p") "seekRecord") (JS.Object [("to", n "target"), ("at", JS.Choose (both (n "ev") (f (n "ev") "timeStamp")) (f (n "ev") "timeStamp") (m (n "performance") "now" [])), ("framed", JS.Boolean False)]),
+  set (f (f (n "p") "video") "currentTime") (n "target"),
+  doM (n "p") "set" [JS.Object [("position", m (n "Math") "round" [mul (n "target") (num 1000)])]]].
+
+jsSeek u = JS.Define "seek" ["p", "ev", "time"] [JS.If (call (n "dispatch") [n "p", t "seek"]) [JS.Do (call (n "seekMedia") [n "p", n "ev", n "time"]), JS.Return (JS.Boolean True)] Nil,
+  JS.Return (JS.Boolean False)].
+
+jsWatchSeekFrame u = JS.Define "watchSeekFrame" ["p", "record"] [JS.If (nt (f (f (n "p") "video") "requestVideoFrameCallback")) [JS.ReturnVoid] Nil,
+  JS.Const "look" (JS.Function [] [doM (f (n "p") "video") "requestVideoFrameCallback" [JS.Function ["now", "md"] [JS.If (ne (n "record") (f (n "p") "seekRecord")) [JS.ReturnVoid] Nil,
+      JS.Const "shown" (JS.Choose (both (n "md") (f (n "md") "presentationTime")) (f (n "md") "presentationTime") (n "now")),
+      JS.If (nt (f (n "record") "framed")) [set (f (n "record") "framed") (JS.Boolean True),
+        JS.Do (call (n "mark") [t "media:seek-frame", f (n "record") "at", JS.Object [("ms", m (n "Math") "round" [sub (n "shown") (f (n "record") "at")])]])] Nil,
+      JS.If (f (f (n "p") "video") "paused") [JS.ReturnVoid] Nil,
+      JS.If (both (both (n "md") (ne (f (n "md") "mediaTime") (n "undefined"))) (lt (f (n "md") "mediaTime") (sub (f (n "record") "to") (JS.Real "0.5")))) [JS.Do (call (n "look") []), JS.ReturnVoid] Nil,
+      JS.Do (call (n "mark") [t "media:seek-playing", f (n "record") "at", JS.Object [("ms", m (n "Math") "round" [sub (n "shown") (f (n "record") "at")])]]),
+      set (f (n "p") "seekRecord") JS.Null,
+      JS.Do (call (n "dispatch") [n "p", t "playing"])]]]),
+  JS.Do (call (n "look") [])].
+
+jsSetVolume u = JS.Define "setVolume" ["p", "value"] [JS.Const "v" (m (n "Math") "max" [num 0, m (n "Math") "min" [num 100, n "value"]]),
+  set (f (f (n "p") "video") "volume") (dvd (n "v") (num 100)),
+  JS.If (both (gt (n "v") (num 0)) (f (f (n "p") "video") "muted")) [set (f (f (n "p") "video") "muted") (JS.Boolean False)] Nil].
+
+jsFullscreen u = JS.Define "fullscreen" ["p", "want"] [JS.Const "active" (either (eq (f (n "document") "fullscreenElement") (f (n "p") "screen")) (eq (f (f (n "p") "video") "webkitDisplayingFullscreen") (JS.Boolean True))),
+  JS.Const "go" (JS.Choose (eq (n "want") JS.Null) (nt (n "active")) (n "want")),
+  JS.If (both (n "go") (nt (n "active"))) [JS.If (f (f (n "p") "screen") "requestFullscreen") [doM (m (f (n "p") "screen") "requestFullscreen" []) "catch" [JS.Function ["e"] [doM (n "console") "warn" [add (t "[media] full screen refused: ") (f (n "e") "message")]]]] [JS.If (f (f (n "p") "video") "webkitEnterFullscreen") [doM (f (n "p") "video") "webkitEnterFullscreen" []] Nil]] [JS.If (both (nt (n "go")) (n "active")) [JS.If (both (f (n "document") "fullscreenElement") (f (n "document") "exitFullscreen")) [doM (m (n "document") "exitFullscreen" []) "catch" [JS.Function [] Nil]] [JS.If (f (f (n "p") "video") "webkitExitFullscreen") [doM (f (n "p") "video") "webkitExitFullscreen" []] Nil]] Nil]].
+
+jsRetry u = JS.Define "retry" ["p"] [JS.If (nt (call (n "dispatch") [n "p", t "retry"])) [JS.ReturnVoid] Nil,
+  JS.If (f (n "p") "engine") [doM (f (n "p") "engine") "close" []] Nil,
+  set (f (n "p") "engine") JS.Null,
+  set (f (n "p") "prepared") JS.Null,
+  set (f (n "p") "opened") (JS.Boolean False),
+  doM (n "p") "set" [JS.Object [("error", t ""), ("message", t "")]],
+  JS.Do (call (n "start") [n "p", JS.Boolean True])].
+
+# every input is acknowledged on screen by the next frame; how long that took
+# is measured once the frame is painted
+jsInput u = JS.Define "input" ["p", "ev", "name", "act"] [JS.Const "t0" (JS.Choose (both (n "ev") (f (n "ev") "timeStamp")) (f (n "ev") "timeStamp") (m (n "performance") "now" [])),
+  JS.Do (call (n "act") []),
+  JS.Do (call (n "requestAnimationFrame") [JS.Function [] [JS.Do (call (n "setTimeout") [JS.Function [] [JS.Do (call (n "mark") [t "media:input", n "t0", JS.Object [("input", n "name"), ("ms", m (n "Math") "round" [sub (m (n "performance") "now" []) (n "t0")])]])], num 0])]])].
+
+# a command as Media.on writes it: "toggle", "seek-by:5000", "volume:50", ...
+jsCommand u = JS.Define "command" ["p", "text", "ev"] [JS.Const "colon" (m (n "text") "indexOf" [t ":"]),
+  JS.Const "name" (JS.Choose (lt (n "colon") (num 0)) (n "text") (m (n "text") "slice" [num 0, n "colon"])),
+  JS.Const "value" (JS.Choose (lt (n "colon") (num 0)) (num 0) (call (n "Number") [m (n "text") "slice" [add (n "colon") (num 1)]])),
+  JS.If (eq (n "name") (t "play")) [JS.Do (call (n "input") [n "p", n "ev", t "play", JS.Function [] [JS.Do (call (n "play") [n "p", n "ev"])]])] [JS.If (eq (n "name") (t "pause")) [JS.Do (call (n "input") [n "p", n "ev", t "pause", JS.Function [] [JS.Do (call (n "pause") [n "p"])]])] [JS.If (eq (n "name") (t "toggle")) [JS.Do (call (n "input") [n "p", n "ev", t "toggle", JS.Function [] [JS.Do (call (n "toggle") [n "p", n "ev"])]])] [JS.If (eq (n "name") (t "seek-to")) [JS.Do (call (n "input") [n "p", n "ev", t "seek", JS.Function [] [JS.Do (call (n "seek") [n "p", n "ev", dvd (n "value") (num 1000)])]])] [JS.If (eq (n "name") (t "seek-by")) [JS.Do (call (n "input") [n "p", n "ev", t "seek", JS.Function [] [JS.Do (call (n "seek") [n "p", n "ev", add (f (f (n "p") "video") "currentTime") (dvd (n "value") (num 1000))])]])] [JS.If (eq (n "name") (t "mute")) [JS.Do (call (n "input") [n "p", n "ev", t "mute", JS.Function [] [set (f (f (n "p") "video") "muted") (JS.Boolean True)]])] [JS.If (eq (n "name") (t "unmute")) [JS.Do (call (n "input") [n "p", n "ev", t "mute", JS.Function [] [set (f (f (n "p") "video") "muted") (JS.Boolean False)]])] [JS.If (eq (n "name") (t "toggle-mute")) [JS.Do (call (n "input") [n "p", n "ev", t "mute", JS.Function [] [set (f (f (n "p") "video") "muted") (nt (f (f (n "p") "video") "muted"))]])] [JS.If (eq (n "name") (t "volume")) [JS.Do (call (n "input") [n "p", n "ev", t "volume", JS.Function [] [JS.Do (call (n "setVolume") [n "p", n "value"])]])] [JS.If (eq (n "name") (t "fullscreen")) [JS.Do (call (n "input") [n "p", n "ev", t "fullscreen", JS.Function [] [JS.Do (call (n "fullscreen") [n "p", JS.Boolean True])]])] [JS.If (eq (n "name") (t "exit-fullscreen")) [JS.Do (call (n "input") [n "p", n "ev", t "fullscreen", JS.Function [] [JS.Do (call (n "fullscreen") [n "p", JS.Boolean False])]])] [JS.If (eq (n "name") (t "toggle-fullscreen")) [JS.Do (call (n "input") [n "p", n "ev", t "fullscreen", JS.Function [] [JS.Do (call (n "fullscreen") [n "p", JS.Null])]])] [JS.If (eq (n "name") (t "retry")) [JS.Do (call (n "input") [n "p", n "ev", t "retry", JS.Function [] [JS.Do (call (n "retry") [n "p"])]])] [doM (n "console") "warn" [add (t "[media] unknown command: ") (n "text")]]]]]]]]]]]]]]].
+
+# ---- players: one per <video data-media>, kept while it is in the page ----
+jsAttach u = JS.Define "attach" ["v"] [JS.Const "source" (m (n "JSON") "parse" [m (n "v") "getAttribute" [t "data-media"]]),
+  JS.Const "M" (f (n "CONFIG") "machine"),
+  JS.Const "p" (JS.Object [("video", n "v"), ("source", n "source"), ("id", either (m (n "v") "getAttribute" [t "data-lv-own"]) (t "")), ("state", f (n "M") "initial"), ("engine", JS.Null), ("opened", JS.Boolean False), ("prepared", JS.Null), ("spinTimer", num 0), ("spinning", JS.Boolean False), ("stalledAt", JS.Null), ("pressedAt", num 0), ("seekRecord", JS.Null), ("dragging", JS.Boolean False), ("resumeAt", num 0)]),
+  set (f (n "p") "screen") (either (m (n "v") "closest" [t "[data-media-screen]"]) (f (n "v") "parentElement")),
+  set (f (n "p") "set") (JS.Function ["values"] [JS.If (nt (f (n "source") "locals")) [JS.ReturnVoid] Nil,
+    JS.Const "detail" (JS.Object []),
+    JS.ForIn "k" (n "values") [JS.Const "x" (ix (n "values") (n "k")),
+      set (ix (n "detail") (add (add (f (n "source") "locals") (t "_")) (n "k"))) (JS.Choose (eq (tyof (n "x")) (t "boolean")) (JS.Choose (n "x") (t "true") (t "false")) (call (n "String") [n "x"]))],
+    doM (n "document") "dispatchEvent" [JS.New (n "CustomEvent") [t "live:set", JS.Object [("detail", n "detail")]]]]),
+  set (f (n "p") "prepare") (JS.Function [] [JS.If (nt (f (n "p") "prepared")) [set (f (n "p") "prepared") (call (n "prepareManifest") [f (n "source") "manifest"])] Nil,
+    JS.Return (f (n "p") "prepared")]),
+  doM (n "v") "removeAttribute" [t "controls"],
+  JS.If (m (n "v") "hasAttribute" [t "src"]) [doM (n "v") "removeAttribute" [t "src"], doM (n "v") "load" []] Nil,
+  doM (n "v") "addEventListener" [t "playing", JS.Function [] [JS.Do (call (n "dispatch") [n "p", t "playing"])]],
+  doM (n "v") "addEventListener" [t "waiting", JS.Function [] [JS.Do (call (n "dispatch") [n "p", t "waiting"])]],
+  doM (n "v") "addEventListener" [t "pause", JS.Function [] [JS.If (both (nt (f (n "v") "ended")) (nt (f (n "v") "seeking"))) [JS.Do (call (n "dispatch") [n "p", t "pause"])] Nil]],
+  doM (n "v") "addEventListener" [t "seeking", JS.Function [] [JS.If (both (both (f (n "p") "engine") (nt (f (f (n "p") "engine") "closed"))) (eq (f (f (n "p") "engine") "name") (t "mse"))) [doM (f (n "p") "engine") "seek" [f (n "v") "currentTime"]] Nil]],
+  doM (n "v") "addEventListener" [t "seeked", JS.Function [] [JS.Do (call (n "dispatch") [n "p", t "seeked"]),
+    JS.If (f (n "p") "seekRecord") [JS.Do (call (n "watchSeekFrame") [n "p", f (n "p") "seekRecord"])] Nil,
+    JS.If (f (n "v") "paused") [JS.Do (call (n "dispatch") [n "p", t "pausedReady"])] Nil]],
+  doM (n "v") "addEventListener" [t "ended", JS.Function [] [JS.Do (call (n "dispatch") [n "p", t "end"])]],
+  doM (n "v") "addEventListener" [t "error", JS.Function [] [JS.If (either (either (nt (f (n "p") "opened")) (nt (f (n "p") "engine"))) (f (f (n "p") "engine") "closed")) [JS.ReturnVoid] Nil,
+    JS.Const "e" (f (n "v") "error"),
+    JS.Do (call (n "fail") [n "p", call (n "mediaError") [JS.Choose (both (n "e") (eq (f (n "e") "code") (num 4))) (t "unsupported") (t "media"), JS.Choose (n "e") (either (f (n "e") "message") (add (t "media error ") (f (n "e") "code"))) (t "media error")]])]],
+  doM (n "v") "addEventListener" [t "timeupdate", JS.Function [] [JS.If (nt (f (n "p") "dragging")) [doM (n "p") "set" [JS.Object [("position", m (n "Math") "round" [mul (f (n "v") "currentTime") (num 1000)])]]] Nil]],
+  doM (n "v") "addEventListener" [t "durationchange", JS.Function [] [JS.Const "d" (call (n "mediaDuration") [n "p"]),
+    JS.If (gt (n "d") (num 0)) [doM (n "p") "set" [JS.Object [("duration", m (n "Math") "round" [mul (n "d") (num 1000)])]]] Nil]],
+  doM (n "v") "addEventListener" [t "progress", JS.Function [] [doM (n "p") "set" [JS.Object [("buffered", call (n "bufferedAhead") [n "p"])]]]],
+  doM (n "v") "addEventListener" [t "volumechange", JS.Function [] [doM (n "p") "set" [JS.Object [("muted", f (n "v") "muted"), ("volume", m (n "Math") "round" [mul (f (n "v") "volume") (num 100)])]]]],
+  doM (n "v") "addEventListener" [t "resize", JS.Function [] [JS.If (f (n "p") "engine") [doM (n "p") "set" [JS.Object [("rendition", m (f (n "p") "engine") "rendition" [])]]] Nil]],
+  doM (n "v") "addEventListener" [t "click", JS.Function ["e"] [JS.Do (call (n "input") [n "p", n "e", t "toggle", JS.Function [] [JS.Do (call (n "toggle") [n "p", n "e"])]])]],
+  doM (n "v") "addEventListener" [t "webkitbeginfullscreen", JS.Function [] [doM (n "p") "set" [JS.Object [("fullscreen", JS.Boolean True)]]]],
+  doM (n "v") "addEventListener" [t "webkitendfullscreen", JS.Function [] [doM (n "p") "set" [JS.Object [("fullscreen", JS.Boolean False)]]]],
+  JS.If (both (both (f (n "source") "warm") (f (n "source") "manifest")) (n "MediaSourceClass")) [doM (m (n "p") "prepare" []) "catch" [JS.Function [] [set (f (n "p") "prepared") JS.Null]]] Nil,
+  doM (n "p") "set" [JS.Object [("state", f (n "p") "state"), ("muted", f (n "v") "muted"), ("volume", m (n "Math") "round" [mul (f (n "v") "volume") (num 100)])]],
+  JS.If (f (n "source") "autoplay") [JS.Do (call (n "play") [n "p", JS.Null])] Nil,
+  JS.Return (n "p")].
+
+jsDetach u = JS.Define "detach" ["p"] [JS.Do (call (n "clearTimeout") [f (n "p") "spinTimer"]),
+  JS.If (f (n "p") "engine") [doM (f (n "p") "engine") "close" []] Nil].
+
+# std/livejs shows the controls (View.scriptOnly) when it builds the page; a
+# page without it gets them here
+jsAttachAll u = JS.Define "attachAll" [] [JS.Let "tpl" (m (n "document") "querySelector" [t "template[data-lv-script]"]),
+  JS.While (n "tpl") [doM (n "tpl") "replaceWith" [f (n "tpl") "content"],
+    set (n "tpl") (m (n "document") "querySelector" [t "template[data-lv-script]"])],
+  JS.ForOf "v" (m (n "document") "querySelectorAll" [t "video[data-media]"]) [JS.If (nt (m (n "players") "has" [n "v"])) [doM (n "players") "set" [n "v", call (n "attach") [n "v"]]] Nil],
+  JS.ForOf "entry" (m (n "Array") "from" [m (n "players") "entries" []]) [JS.If (nt (f (ix (n "entry") (num 0)) "isConnected")) [JS.Do (call (n "detach") [ix (n "entry") (num 1)]), doM (n "players") "delete" [ix (n "entry") (num 0)]] Nil]].
+
+jsPlayerIn u = JS.Define "playerIn" ["screen"] [JS.Const "v" (JS.Choose (n "screen") (m (n "screen") "querySelector" [t "video[data-media]"]) JS.Null),
+  JS.Return (JS.Choose (both (n "v") (m (n "players") "has" [n "v"])) (m (n "players") "get" [n "v"]) JS.Null)].
+
+# the player a control commands: the one it names (data-media-for), else the
+# one on the screen it sits on
+jsPlayerFor u = JS.Define "playerFor" ["el"] [JS.Const "id" (m (n "el") "getAttribute" [t "data-media-for"]),
+  JS.If (n "id") [JS.ForOf "p" (m (n "players") "values" []) [JS.If (eq (f (n "p") "id") (n "id")) [JS.Return (n "p")] Nil],
+    JS.Return JS.Null] Nil,
+  JS.Return (call (n "playerIn") [m (n "el") "closest" [t "[data-media-screen]"]])].
+
+jsPaintClocks u = JS.Define "paintClocks" ["locals"] [JS.ForOf "el" (m (n "document") "querySelectorAll" [t "[data-media-clock]"]) [JS.Const "ms" (call (n "Number") [ix (n "locals") (m (n "el") "getAttribute" [t "data-media-clock"])]),
+    JS.Let "text" (t ""),
+    JS.Try [set (n "text") (call (n "clockText") [JS.Choose (m (n "Number") "isFinite" [n "ms"]) (n "ms") (num 0)])] "e" [JS.If (nt (n "warnedClock")) [set (n "warnedClock") (JS.Boolean True),
+        doM (n "console") "warn" [add (t "[media] the clock expression failed: ") (f (n "e") "message")]] Nil] Nil,
+    JS.If (ne (f (n "el") "textContent") (n "text")) [set (f (n "el") "textContent") (n "text")] Nil]].
+
+# ---- reports: opt-in, anonymous (no cookies, no names), batched, sent as the page hides ----
+jsFlushReports u = JS.Define "flushReports" [] [JS.Const "r" (f (n "CONFIG") "reports"),
+  JS.If (either (nt (n "r")) (eq (f (n "pending") "length") (num 0))) [JS.ReturnVoid] Nil,
+  JS.Const "events" (m (n "pending") "splice" [num 0]),
+  JS.If (ne (ix (n "lastLocals") (f (n "r") "consent")) (t "true")) [JS.ReturnVoid] Nil,
+  JS.Let "batch" (JS.Array []),
+  JS.Let "size" (num 0),
+  JS.ForOf "ev" (n "events") [JS.Const "text" (m (n "JSON") "stringify" [n "ev"]),
+    JS.If (both (gt (add (n "size") (f (n "text") "length")) (num 60000)) (gt (f (n "batch") "length") (num 0))) [JS.Do (call (n "sendBatch") [f (n "r") "url", n "batch"]),
+      set (n "batch") (JS.Array []),
+      set (n "size") (num 0)] Nil,
+    doM (n "batch") "push" [n "ev"],
+    set (n "size") (add (add (n "size") (f (n "text") "length")) (num 1))],
+  JS.If (gt (f (n "batch") "length") (num 0)) [JS.Do (call (n "sendBatch") [f (n "r") "url", n "batch"])] Nil].
+
+jsSendBatch u = JS.Define "sendBatch" ["url", "batch"] [doM (call (n "fetch") [n "url", JS.Object [("method", t "POST"), ("body", m (n "JSON") "stringify" [JS.Object [("v", num 1), ("events", n "batch")]]), ("headers", JS.Object [("content-type", t "application/json")]), ("keepalive", JS.Boolean True), ("credentials", t "omit")]]) "catch" [JS.Function [] Nil]].
+
+jsOnClick u = doM (n "document") "addEventListener" [t "click", JS.Function ["e"] [JS.If (nt (isA (f (n "e") "target") (n "Element"))) [JS.ReturnVoid] Nil,
+  JS.Const "el" (m (f (n "e") "target") "closest" [t "[data-media-cmd]"]),
+  JS.Const "p" (JS.Choose (n "el") (call (n "playerFor") [n "el"]) JS.Null),
+  JS.If (n "p") [JS.Do (call (n "command") [n "p", m (n "el") "getAttribute" [t "data-media-cmd"], n "e"])] Nil]].
+
+jsOnKeydown u = doM (n "document") "addEventListener" [t "keydown", JS.Function ["e"] [JS.Const "target" (f (n "e") "target"),
+  JS.If (either (either (either (nt (isA (n "target") (n "Element"))) (f (n "e") "altKey")) (f (n "e") "ctrlKey")) (f (n "e") "metaKey")) [JS.ReturnVoid] Nil,
+  JS.Const "screen" (m (n "target") "closest" [t "[data-media-screen]"]),
+  JS.If (either (nt (n "screen")) (m (n "target") "matches" [t "input:not([type=range]),textarea,select,[contenteditable]"])) [JS.ReturnVoid] Nil,
+  JS.If (both (either (eq (f (n "e") "key") (t " ")) (eq (f (n "e") "key") (t "Enter"))) (m (n "target") "matches" [t "button,a"])) [JS.ReturnVoid] Nil,
+  JS.If (both (m (n "target") "matches" [t "input[type=range]:not([data-media-seek])"]) (m (f (n "e") "key") "startsWith" [t "Arrow"])) [JS.ReturnVoid] Nil,
+  JS.Const "keys" (f (n "CONFIG") "keys"),
+  JS.Const "key" (JS.Choose (m (n "Object") "hasOwn" [n "keys", f (n "e") "key"]) (f (n "e") "key") (JS.Choose (m (n "Object") "hasOwn" [n "keys", m (f (n "e") "key") "toLowerCase" []]) (m (f (n "e") "key") "toLowerCase" []) JS.Null)),
+  JS.Const "p" (JS.Choose (eq (n "key") JS.Null) JS.Null (call (n "playerIn") [n "screen"])),
+  JS.If (n "p") [doM (n "e") "preventDefault" [], JS.Do (call (n "command") [n "p", ix (n "keys") (n "key"), n "e"])] Nil]].
+
+jsOnInput u = doM (n "document") "addEventListener" [t "input", JS.Function ["e"] [JS.Const "el" (f (n "e") "target"),
+  JS.If (nt (isA (n "el") (n "Element"))) [JS.ReturnVoid] Nil,
+  JS.Const "p" (JS.Choose (m (n "el") "matches" [t "[data-media-seek],[data-media-volume]"]) (call (n "playerFor") [n "el"]) JS.Null),
+  JS.If (both (n "p") (m (n "el") "matches" [t "[data-media-seek]"])) [set (f (n "p") "dragging") (JS.Boolean True)] [JS.If (n "p") [JS.Do (call (n "setVolume") [n "p", call (n "Number") [f (n "el") "value"]])] Nil]], JS.Boolean True].
+
+jsOnChange u = doM (n "document") "addEventListener" [t "change", JS.Function ["e"] [JS.Const "el" (f (n "e") "target"),
+  JS.If (nt (isA (n "el") (n "Element"))) [JS.ReturnVoid] Nil,
+  JS.Const "p" (JS.Choose (m (n "el") "matches" [t "[data-media-seek],[data-media-volume]"]) (call (n "playerFor") [n "el"]) JS.Null),
+  JS.If (both (n "p") (m (n "el") "matches" [t "[data-media-seek]"])) [set (f (n "p") "dragging") (JS.Boolean False),
+    JS.Do (call (n "input") [n "p", n "e", t "seek", JS.Function [] [JS.If (nt (call (n "seek") [n "p", n "e", dvd (call (n "Number") [f (n "el") "value"]) (num 1000)])) [doM (n "p") "set" [JS.Object [("position", m (n "Math") "round" [mul (f (f (n "p") "video") "currentTime") (num 1000)])]]] Nil]])] [JS.If (n "p") [JS.Do (call (n "input") [n "p", n "e", t "volume", JS.Function [] [JS.Do (call (n "setVolume") [n "p", call (n "Number") [f (n "el") "value"]])]])] Nil]], JS.Boolean True].
+
+jsOnFullscreenchange u = doM (n "document") "addEventListener" [t "fullscreenchange", JS.Function [] [JS.ForOf "p" (m (n "players") "values" []) [doM (n "p") "set" [JS.Object [("fullscreen", eq (f (n "document") "fullscreenElement") (f (n "p") "screen"))]]]]].
+
+jsOnLiveLocals u = doM (n "document") "addEventListener" [t "live:locals", JS.Function ["e"] [set (n "lastLocals") (either (f (n "e") "detail") (JS.Object [])),
+  JS.Do (call (n "paintClocks") [n "lastLocals"])]].
+
+# the session commands a player: Live.Emit sid "media" (Media.order id command)
+# gives {"video": id, "command": text} as JSON text ("" names every player)
+jsOnLiveMedia u = doM (n "document") "addEventListener" [t "live:media", JS.Function ["e"] [JS.Let "d" JS.Null,
+  JS.Try [set (n "d") (JS.Choose (eq (tyof (f (n "e") "detail")) (t "string")) (m (n "JSON") "parse" [f (n "e") "detail"]) (f (n "e") "detail"))] "err" [set (n "d") JS.Null] Nil,
+  JS.If (either (nt (n "d")) (ne (tyof (f (n "d") "command")) (t "string"))) [doM (n "console") "warn" [t "[media] a command from the session was not understood"], JS.ReturnVoid] Nil,
+  JS.ForOf "p" (m (n "players") "values" []) [JS.If (either (nt (f (n "d") "video")) (eq (f (n "d") "video") (f (n "p") "id"))) [JS.Do (call (n "command") [n "p", f (n "d") "command", JS.Null])] Nil]]].
+
+# what the session was told while the socket was down was lost: once it is
+# back, the session hears where each player is now
+jsOnLiveDisconnected u = doM (n "document") "addEventListener" [t "live:disconnected", JS.Function [] [set (n "offline") (JS.Boolean True)]].
+
+jsOnLiveConnected u = doM (n "document") "addEventListener" [t "live:connected", JS.Function [] [JS.If (nt (n "offline")) [JS.ReturnVoid] Nil,
+  set (n "offline") (JS.Boolean False),
+  JS.ForOf "p" (m (n "players") "values" []) [JS.Do (call (n "tell") [n "p", f (n "p") "state"])]]].
+
+jsOnLiveBuilt u = doM (n "document") "addEventListener" [t "live:built", JS.Function [] [JS.Do (call (n "attachAll") []), JS.Do (call (n "paintClocks") [n "lastLocals"])]].
+
+jsWindowPagehide u = doM (n "window") "addEventListener" [t "pagehide", n "flushReports"].
+
+jsOnVisibilitychange u = doM (n "document") "addEventListener" [t "visibilitychange", JS.Function [] [JS.If (eq (f (n "document") "visibilityState") (t "hidden")) [JS.Do (call (n "flushReports") [])] Nil]].
+
+jsBeginAttachAll u = JS.Do (call (n "attachAll") []).
+
+# the engine, in order
+engineNodes : Unit -> List JS.Statement .
+engineNodes u = [
+  jsMediaSourceClass u, jsCanVerify u, jsPlayers u, jsPending u, jsLastLocals u, jsWarnedUnverified u,
+  jsWarnedClock u, jsOffline u, jsMark u, jsMediaError u, jsSleep u, jsOnce u, jsAfterPaint u,
+  jsAttributes u, jsParseMultivariant u, jsParseMedia u, jsHexOf u, jsFetchObject u, jsWithRetries u,
+  jsFetchText u, jsLoadMedia u, jsPrepareManifest u, jsVideoMime u, jsAudioMime u, jsMsePlays u,
+  jsAppendOnce u, jsRemoveRange u, jsMakeTrack u, jsMakeMse u, jsMakeNative u, jsPickEngine u,
+  jsDispatch u, jsSpin u, jsTell u, jsFail u, jsMediaDuration u, jsBufferedAhead u, jsPlayMedia u,
+  jsWatchFirstFrame u, jsStart u, jsPlay u, jsPause u, jsToggle u, jsSeekMedia u, jsSeek u, jsWatchSeekFrame u,
+  jsSetVolume u, jsFullscreen u, jsRetry u, jsInput u, jsCommand u, jsAttach u, jsDetach u, jsAttachAll u,
+  jsPlayerIn u, jsPlayerFor u, jsPaintClocks u, jsFlushReports u, jsSendBatch u, jsOnClick u, jsOnKeydown u,
+  jsOnInput u, jsOnChange u, jsOnFullscreenchange u, jsOnLiveLocals u, jsOnLiveMedia u, jsOnLiveDisconnected u,
+  jsOnLiveConnected u, jsOnLiveBuilt u, jsWindowPagehide u, jsOnVisibilitychange u, jsBeginAttachAll u].

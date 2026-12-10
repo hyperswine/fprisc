@@ -1,4 +1,4 @@
-unsafe base.
+unsafe extbase.
 # std/view's generated stylesheet: utilities, app styles as values,
 # breakpoint prefixes and the empty-slot opt-out.
 #   ./fpr run tests/viewcss.fpr

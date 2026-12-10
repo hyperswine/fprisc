@@ -5,33 +5,31 @@
 #   base      the hosted OS layer: files, processes, sockets, actors
 #   extbase   UI, browser and live apps on top of base
 #   app       application-specific; leaves std (Q7), nothing else imports it
-# tests/sol-checks/std-layers.sol checks that every module has exactly one
-# row and that a module only imports modules of its own layer or below.
+# The compiler reads this file (compiler/Layers.hs): a module beside it is
+# layered by its row here, may only import its own layer or below, and is
+# refused to a program whose declared profile is lower. A module with no row
+# is an error. tests/sol-checks/std-layers.sol keeps the inventory (one row
+# per module, no stale rows); tests/sol-checks/layer-gate.sol tests the gate.
 option	core
 order	core
 result	core
-binary	builtin
-cli	builtin	not in the 19 Nov map; placed by its imports
 color	builtin	not in the 19 Nov map; placed by its imports
 decode	builtin
 effect	builtin	not in the 19 Nov map; placed by its imports
-encoding	builtin
-fixedmap	builtin
 geom	builtin	not in the 19 Nov map; placed by its imports
 glob	builtin	not in the 19 Nov map; placed by its imports
 gpio	builtin	board, unsafe tier
-map	builtin
 json	builtin
 jsondoc	builtin	not in the 19 Nov map; placed by its imports
-keyedlist	builtin
 keys	builtin	not in the 19 Nov map; placed by its imports
 lens	builtin
 list	builtin
-sortedmap	builtin
 math	builtin
 parse	builtin	not in the 19 Nov map; placed by its imports
 path	builtin
 semver	builtin	not in the 19 Nov map; placed by its imports
+sha	builtin	the calculation std/digest wraps; split from std/digest 9 Dec
+sortedmap	builtin
 std	builtin	not in the 19 Nov map; placed by its imports
 string	builtin
 tangnano20k/fat	builtin	board, unsafe tier
@@ -39,20 +37,25 @@ tangnano20k/pin76	builtin	board; not in the 19 Nov map
 tangnano20k/sd	builtin	board, unsafe tier
 test	builtin
 toml	builtin	not in the 19 Nov map; placed by its imports
-vector	builtin
 wire	builtin
 actor	base
+binary	base	needs the vector runtime (runtime/vec.c), which a builtin image does not link; builtin until 9 Dec
+cli	base	command-line arguments, Sys.stderr and Sys.exit are hosted; builtin until 9 Dec
 clock	base
 config	base
 crypto	base
 digest	base
+encoding	base	needs the vector runtime (runtime/vec.c), which a builtin image does not link; builtin until 9 Dec
 esp	base	device host
 file	base
+fixedmap	base	needs the vector runtime (runtime/vec.c), which a builtin image does not link; builtin until 9 Dec
 http	base
 job	base
 journal	base
+keyedlist	base	needs the vector runtime (runtime/vec.c), which a builtin image does not link; builtin until 9 Dec
 kvlog	base
 log	base
+map	base	needs the vector runtime (runtime/vec.c), which a builtin image does not link; builtin until 9 Dec
 mqtt	base
 os	base
 ownedtransport	base
@@ -68,6 +71,7 @@ tcp	base
 term	base
 tls	base
 transport	base
+vector	base	needs the vector runtime (runtime/vec.c), which a builtin image does not link; builtin until 9 Dec
 ws	base
 browser	extbase
 clientcalc	extbase
@@ -76,9 +80,12 @@ javascript	extbase
 live	extbase
 livejs	extbase
 livereload	extbase
+media	extbase	video playback for std/live pages: nodes, the state machine, the engine's configuration
+mediajs	extbase	std/media's playback engine, as structured JavaScript
 mvu	extbase
 reload	extbase
 reloadcatalog	extbase
+termapp	extbase	the terminal app loop, split from std/term 9 Dec; a framework, like std/live
 ui	extbase
 view	extbase
 watch	extbase

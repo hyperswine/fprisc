@@ -1,6 +1,8 @@
 # std/keys: the names are the evdev codes, the helpers add the modifier
 # offsets, std/game re-exports the same values, and named guards dispatch
 # like literals.
+profile extbase.
+
 K = use "std/keys".
 Game = use "std/game".
 

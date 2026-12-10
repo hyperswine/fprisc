@@ -1,0 +1,11 @@
+{
+  "component": "fprisc",
+  "version": "0.19.0",
+  "platform": "linux-arm64",
+  "url": "https://github.com/hyperswine/fprisc/releases/download/v0.19.0/fprisc-0.19.0-linux-arm64.tar.gz",
+  "sha256": "bb20222e40784e863f828d7f5f4251b34d5c96385a684c9bbf9a5449ea003e2c",
+  "size": 42299010,
+  "minimumOS": "2.36",
+  "requires": [],
+  "yanked": false
+}

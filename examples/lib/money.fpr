@@ -1,5 +1,7 @@
 # Integer cents and basis-point tax. One computation describes both native
 # checkout and generated browser display. No floating point or JS formula.
+profile extbase.
+
 C = use "std/clientcalc".
 
 positive : C.IntExpr -> C.IntExpr .

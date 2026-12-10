@@ -315,7 +315,8 @@ clean:
 FORCE:
 .PHONY: all stdcheck bare-metal bare-metal-run sol clean FORCE pipeline-baseline pipeline-baseline-check pipeline-baseline-rv64 pipeline-reference-audit
 
-# Unsafe standalone Builtin profile: no actors, devices, QOS or prelude.
+# Unsafe standalone Builtin profile: no actors, devices or QOS; the Builtin
+# prelude (core/builtin.fpr) and only what the program reaches of it.
 #
 # The allocator is machine/builtin/heap.fpr: FP-RISC over typed layouts
 # (docs/2026-09-19-LAYOUTS.md), compiled as a LIBRARY unit (--lib) whose exports are

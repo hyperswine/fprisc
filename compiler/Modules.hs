@@ -34,6 +34,7 @@ module Modules
     LoadResult (..),
     ModExport (..),
     ModUnit (..),
+    GraphNode (..),
     loadModule,
     hashAST,
     legacyHashAST,
@@ -95,9 +96,35 @@ data LoadResult = LoadResult
                           -- every spliced unit (spans step 1: the error
                           -- sinks anchor "in NAME:" messages with this)
     lrRootAliases :: [(Name, String)], -- checked library identity, not a diagnostic
-    lrSources :: Sources -- unit file -> source (spans steps 2-3: the
-                         -- locator scans ranges / resolves offsets)
+    lrSources :: Sources, -- unit file -> source (spans steps 2-3: the
+                          -- locator scans ranges / resolves offsets)
+    -- the RESOLVED import graph: the root first, then every loaded file.
+    -- The std layer gate (Layers.hs) walks it, so what it judges is what
+    -- resolution found (a store blob, the installed std, a package), not
+    -- what an import line looks like.
+    lrGraph :: (GraphNode, [GraphNode])
   }
+
+-- One loaded file and the modules its `use` lines resolved to.
+data GraphNode = GraphNode
+  { gnPath :: FilePath, -- canonical, except a root that is not on disk
+    gnHash :: String, -- "" for the root
+    gnUses :: [(Int, String, String)] -- (line, 0 when unknown; the spec as written; the resolved module's hash)
+  }
+
+-- The uses of one file's tops against its resolved aliases; the line is
+-- the first `ALIAS = use "SPEC"` line of the source.
+graphUses :: String -> [STop] -> [(Name, String)] -> [(Int, String, String)]
+graphUses src tops aliases =
+  [ (lineOf a spec, spec, h) | TUse a spec <- tops, Just h <- [lookup a aliases] ]
+  where
+    numbered = zip [1 :: Int ..] (lines src)
+    lineOf a spec =
+      let quoted = "use \"" ++ spec ++ "\""
+          hit l = let t = dropWhile (== ' ') l in (a ++ " ") `isPrefixOf` t || (a ++ "=") `isPrefixOf` t
+       in case [n | (n, l) <- numbered, quoted `isInfixOf` l, hit l] ++ [n | (n, l) <- numbered, quoted `isInfixOf` l] of
+            n : _ -> n
+            [] -> 0
 
 --------------------------------------------------------------------------------
 -- Hashing
@@ -392,7 +419,12 @@ renameTops env qh tops = concatMap top tops
       TUse {} -> [] -- consumed by the loader
       TAlias {} -> [] -- folded into reAliasSubst
       TSkip -> []
-      TShape n fs -> [TShape n [(f, ty t) | (f, t) <- fs]] -- structural: never qualified
+      -- A named record type is qualified like every other type name: a
+      -- reference through an alias (`UI.Stack`) qualifies to `Stack@hash`,
+      -- so the declaration must carry the same name or the checker's alias
+      -- table never unfolds it (and two modules' `Stack`s would collide).
+      -- The record itself stays structural: the name only abbreviates it.
+      TShape n fs -> [TShape (qual n) [(f, ty t) | (f, t) <- fs]]
       TSig n (as, r) pres -> [TSig (qualSig n) (map ty as, ty r) (map renamePre pres)]
       TType n lin ps cons ->
         [TType (qual n) lin ps [(qual c, map ty ts) | (c, ts) <- cons]]
@@ -530,6 +562,13 @@ loadProgram preludeTops0 rootPath rootTops0 = do
       -- the .fpr store while another importer finds the same content in the
       -- working file): splicing both would define every name of it twice.
       loaded <- M.elems <$> readIORef cache
+      rootOnDisk <- doesFileExist rootPath
+      rootSrc <- if rootOnDisk then readFile rootPath else pure ""
+      rootCanon <- if rootOnDisk then canonicalizePath rootPath else pure rootPath
+      let graph =
+            ( GraphNode rootCanon "" (graphUses rootSrc rootTops0 rootAliases),
+              [GraphNode (fst (muSrc mu)) (muHash mu) (graphUses (snd (muSrc mu)) (muTops mu) (muAliases mu)) | mu <- loaded]
+            )
       let units0 = M.elems (M.fromListWith (\_ first -> first) [(muHash mu, mu) | mu <- loaded])
       -- use-site linearity: each module's own `T 1` forms (Frontend.LinearForms)
       let localed = do
@@ -539,9 +578,9 @@ loadProgram preludeTops0 rootPath rootTops0 = do
             pure (p, rt, us)
       case localed of
         Left e -> pure (Left e)
-        Right (preludeTops, rootTops, units) -> loadProgramWith preludeTops rootTops units rootAliases notes
+        Right (preludeTops, rootTops, units) -> loadProgramWith graph preludeTops rootTops units rootAliases notes
   where
-    loadProgramWith preludeTops rootTops units rootAliases notes = do
+    loadProgramWith graph preludeTops rootTops units rootAliases notes = do
       -- (unpinned-use pin hints stay silent for nested modules)
       let unitSelfNames =
             M.fromList [(muHash mu, unitDefinedNames (muTops mu)) | mu <- units]
@@ -590,7 +629,7 @@ loadProgram preludeTops0 rootPath rootTops0 = do
       pure $ case resolved of
         Left e -> Left e
         Right (merged', unitPairs', root'') ->
-          Right (LoadResult merged' exports notes unitPairs' root'' rootHash unitAnchors rootAliases unitSources)
+          Right (LoadResult merged' exports notes unitPairs' root'' rootHash unitAnchors rootAliases unitSources graph)
     pinRoot aliases (TUse a spec) =
       let (nm, _) = specParts spec
           hs = maybe "?" id (lookup a aliases)
@@ -605,6 +644,7 @@ loadProgram preludeTops0 rootPath rootTops0 = do
               TSig {} -> []
               TSigDef n _ -> [n]
               TStruct n _ _ -> [n]
+              TShape n _ -> [n]
               TType n _ _ cons -> n : map fst cons
               TRefine n _ _ _ -> [n]
               TCoeffect n _ -> [n]

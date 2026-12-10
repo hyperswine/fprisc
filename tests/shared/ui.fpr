@@ -1,5 +1,7 @@
 # One source, run natively and as Sol (tests/sol-checks/std-shared.sol): a
 # std/ui page lowers to the same std/view tree, statics and stylesheet.
+profile extbase.
+
 UI = use "std/ui".
 G = use "std/view".
 page = UI.page UI.day { UI.stack | gap = 4, pad = 4 } [

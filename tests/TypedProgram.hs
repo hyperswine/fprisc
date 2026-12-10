@@ -25,6 +25,8 @@ import Frontend.Desugar.Typed
 import Frontend.Desugar (collectCons,collectShapes,DEnv(..))
 import Control.Monad.State.Strict (evalState,get,put)
 import Frontend.Parser (program)
+import Frontend.Normalize (mergePreludeParts)
+import Home (preludeParts)
 import Frontend.Syntax
 import Struct (sigTable,structTable,expandStructs)
 import Infer
@@ -53,9 +55,10 @@ int=TC "Int"
 expr ty node=T.Expr ty (linShapeT [] ty) T.Generated Nothing node
 binder ns i name ty=T.Binder (BinderId (Namespace ns) i) name (Forall [] [] ty) (linShapeT [] ty)
 ref b=expr (T.binderType b) (T.Var (T.Local (T.binderId b)))
-prepare ns source=
-  let raw=right (either (Left . errorBundlePretty) Right (parse program "typed-program" source))
-      (expansionErrors,tops)=expandStructs (sigTable raw) raw
+prepare ns source=prepareTops ns (parseTyped source)
+parseTyped source=right (either (Left . errorBundlePretty) Right (parse program "typed-program" source))
+prepareTops ns raw=
+  let (expansionErrors,tops)=expandStructs (sigTable raw) raw
       checked=inferTopsChecked (Namespace ns) aotProf (sigTable raw) (structTable raw) tops
   in if null expansionErrors && null (inferenceErrors checked) then (right (prepareChecked checked),inferenceTops checked)
      else error (show (inferenceErrors checked))
@@ -662,8 +665,8 @@ main=do
   let (_,shadow)=compile "shadow" "Box = Type Int. Box = Struct { value = 7 }. result u = Box.value + 1." (S.fromList ["Box","Box.value","result"])
   check "source values retain priority over constructor value stubs"
     (answer (Native.nativeProgram shadow) "result" [Eval.rvUnit]==Right (Eval.RInt 8))
-  preludeSource<-readFile "core/prelude.fpr"
-  let (preludePlans,preludeTops)=prepare "prelude-contracts" preludeSource
+  preludeSources<-mapM readFile =<< preludeParts "core/prelude.fpr"
+  let (preludePlans,preludeTops)=prepareTops "prelude-contracts" (mergePreludeParts (map parseTyped preludeSources))
       preludeCons=collectCons "prelude" preludeTops
       preludeNames=S.fromList [n | TBind n _ _ _<-preludeTops]
       preludeSelection=right (selectUnit (M.keysSet preludeCons) (right (selectCheckedUnit preludePlans preludeNames)))

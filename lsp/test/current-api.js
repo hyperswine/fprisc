@@ -42,7 +42,7 @@ const ask = (method, file, line=0, character=0) => request('textDocument/' + met
   const caps = await request('initialize', { rootUri: uri(temp), initializationOptions: { home } });
   assert(caps.capabilities.completionProvider);
   const file = path.join(temp, 'app.fpr');
-  open(file, 'profile base.\nTerm = use "std/term".\nmain = Term.run.\nEv msg = Type (Msg msg | Quit).\nBlock = Layout { size : Word, next : Block }.\nModel = Record { count : Int }.\n# Foreign docs\nOs.poll : List Int -> List Int.\ncodec = @Ev.\nvalue = Os.poll Nil.\nprobe = timeNow 0.');
+  open(file, 'profile base.\nTerm = use "std/term".\nmain = Term.bold.\nEv msg = Type (Msg msg | Quit).\nBlock = Layout { size : Word, next : Block }.\nModel = Record { count : Int }.\n# Foreign docs\nOs.poll : List Int -> List Int.\ncodec = @Ev.\nvalue = Os.poll Nil.\nprobe = timeNow 0.');
   const symbols = await ask('documentSymbol', file);
   assert.equal(symbols.find(s => s.name === 'Ev').kind, 10);
   assert.deepEqual(symbols.find(s => s.name === 'Ev').children.map(s => s.name), ['Msg', 'Quit']);
@@ -51,7 +51,7 @@ const ask = (method, file, line=0, character=0) => request('textDocument/' + met
   const def = await ask('definition', file, 2, 13);
   assert.equal(def.uri, uri(path.join(home, 'std/term.fpr')));
   const complete = await ask('completion', file, 2, 12);
-  assert(complete.some(s => s.label === 'run'));
+  assert(complete.some(s => s.label === 'bold'));
   assert((await ask('hover', file, 7, 4)).contents.value.includes('Foreign docs'));
   assert.equal((await ask('definition', file, 9, 12)).range.start.line, 7);
   assert((await ask('hover', file, 8, 10)).contents.value.includes('wire codec'));

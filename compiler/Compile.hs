@@ -38,14 +38,15 @@ import Manifest (Manifest (..), readManifest)
 import Struct (expandStructs, sigTable, structTable)
 import Modules (LoadResult (..), ModExport (..), hashAST, loadProgram, solUnits)
 import Precond (PreInts (..), PreNote (..), PreStatus (..), applyPreconds, checkedName, entryNeeded, expandRefined, preInts, refinedCtors, preTable, refinedErrors, refinedTable, refusals, renderNote, validatePre, validatePreUses)
-import Home (underHome)
+import Home (fprHome, preludeParts, underHome)
+import qualified Layers
 import System.Environment (getArgs, lookupEnv)
 import System.Directory (canonicalizePath)
 import StdBridge (runStdCheck)
 import System.Exit (exitFailure, exitSuccess)
 import Control.Exception (Exception, catch, evaluate, throw)
 import Data.IORef (newIORef, readIORef, writeIORef)
-import System.FilePath (takeExtension, takeFileName, (</>))
+import System.FilePath (makeRelative, takeExtension, takeFileName, (</>))
 import GHC.IO.Encoding (setLocaleEncoding, utf8)
 import Compiler.Compile.Support
 import Compiler.Compile.Target (validateProfileMatrix)
@@ -153,15 +154,20 @@ compileWithReport opts0 accepted report = do
       opts = opts0 {oBuiltin = profile == "builtin", oSol = oSol opts0 || profile == "sol", oNoInline = not (Options.cgInline codegen)}
   validateProfileMatrix opts0 opts profile system espHost checkOnly stackBudget heapBudget refuse
   -- --prelude=FILE as given; no flag = the prelude beside the binary
-  -- (core/prelude.fpr under Home.fprHome), so `fpr compile x.fpr x.s`
-  -- means the same thing from any directory; --prelude= (empty) = none
+  -- (under Home.fprHome: core/builtin.fpr for the builtin profile,
+  -- core/prelude.fpr for the others), so `fpr compile x.fpr x.s` means the
+  -- same thing from any directory; --prelude= (empty) = none. A file named
+  -- prelude.fpr is the Base prelude and brings the builtin.fpr beside it
+  -- first (Home.preludeParts, docs/2026-12-09-BUILTIN-PRELUDE.md).
   prelude <- case oPrelude opts of
     Just "" -> pure Nothing
     Just f -> pure (Just f)
-    Nothing | oBuiltin opts -> pure Nothing
+    Nothing | oBuiltin opts -> underHome ("core" </> "builtin.fpr")
             | otherwise -> underHome ("core" </> "prelude.fpr")
   let opts' = opts {oPrelude = prelude}
-  (preludeSrc, preludeTops0) <- timed "parse-prelude" (maybe (pure ("", [])) (parseFileSrcEditor report) prelude)
+  preludeFiles <- maybe (pure []) preludeParts prelude
+  preludeParsed <- timed "parse-prelude" (mapM (\f -> (,) f <$> parseFileSrcEditor report f) preludeFiles)
+  let preludeTops0 = mergePreludeParts [tops | (_, (_, tops)) <- preludeParsed]
   -- --foreign=FILE: the primitives the SYSTEM supplies, declared by whoever
   -- implements them.  The compiler used to type every QOS device and system
   -- primitive itself (glRender, blkRead, Pin.*, Sys.caps, Apps.*): a language
@@ -226,8 +232,30 @@ compileWithReport opts0 accepted report = do
   solUnitHashes <- readIORef solUnits
   case lr of
     Left e -> Editor.problem report "import" e Nothing >> putStrLn e >> exitFailure
-    Right (LoadResult tops0RL exports notes units0L root0L rootHash unitAnchors rootAliases unitSources) -> do
+    Right (LoadResult tops0RL exports notes units0L root0L rootHash unitAnchors rootAliases unitSources importGraph) -> do
       mapM_ putStrLn notes
+      -- the std layer gate (Layers.hs): on the resolved graph, before any
+      -- pruning, so an unused import is judged like a used one.
+      -- The ceiling is the profile's; a program that names none compiles
+      -- as base and has base's ceiling (the message says which it was).
+      -- FPR_LAYER_GATE=report prints every finding and goes on; =off skips
+      -- the gate.
+      gateMode <- fromMaybe "enforce" <$> lookupEnv "FPR_LAYER_GATE"
+      unless (gateMode == "off") $ do
+        let declaredCeiling = if isJust declared || isJust (oProfileFlag opts0) then Just profile else Nothing
+        layered <- Layers.layerReport declaredCeiling importGraph
+        -- an unsafe root (`unsafe program.`, `unsafe base.`) is told to
+        -- write `unsafe extbase.`, which keeps its blanket marker
+        let rootUnsafe = or [True | TSig "$module" _ pres <- rootTopsParsed, Just ("$unsafe", _) <- pres]
+            findings = map (Layers.renderFindingAs (if rootUnsafe then "unsafe" else "profile")) (Layers.lrFindings layered)
+        if gateMode == "report"
+          then do
+            mapM_ (\m -> hPutStrLn stderr ("layer: " ++ m)) findings
+            mapM_ (\p -> hPutStrLn stderr ("layer: " ++ p ++ " is a committed version from the store, and std/layer-identities.tsv has no row for its hash: its layer is not known")) (Layers.lrPinned layered)
+          else unless (null findings) $ do
+            mapM_ (\m -> Editor.problem report "layer" m Nothing) findings
+            hPutStrLn stderr (List.intercalate "\n" (map ("error: " ++) findings))
+            exitFailure
       -- spans steps 1-3: every "in NAME:" diagnostic below gets the
       -- best available anchor -- a stamped statement offset, the named
       -- token's position, or NAME's definition line (root + prelude
@@ -235,18 +263,42 @@ compileWithReport opts0 accepted report = do
       let anchors =
             M.unions
               [ bindAnchors inp rootSrc rootTops0,
-                maybe M.empty (\pp -> bindAnchors pp preludeSrc preludeTops) (oPrelude opts'),
+                -- a later part's name wins, as in mergePreludeParts
+                M.unions (reverse [bindAnchors pp src tops | (pp, (src, tops)) <- preludeParsed]),
                 unitAnchors
               ]
           sources =
             M.unions
               [ if oLib opts then M.empty else M.singleton inp rootSrc,
-                maybe M.empty (`M.singleton` preludeSrc) (oPrelude opts'),
+                M.fromList [(pp, src) | (pp, (src, _)) <- preludeParsed],
                 foreignSources, unitSources
               ]
           anchored = map (anchorMsg sources anchors)
           anchoredDiagnostics = map (Diagnostic.renderSourceDiagnostic sources anchors)
       Editor.context report sources anchors
+      -- a root definition named like a prelude function: the root's names
+      -- stay unqualified and the prelude is spliced in front of them, so
+      -- the two definitions would be typed as ONE function (unification
+      -- errors naming neither). Refuse it here with the prelude's line, as
+      -- the Sol VM's pipeline does (sol-vm/Sol/Main.hs, "prelude-name").
+      -- Imported modules are qualified by their hash and never clash; a
+      -- name the prelude (or --foreign) only declares with a bare
+      -- signature defines nothing and is not refused.
+      -- docs/2026-12-10-PRELUDE-NAME-CLASH.md.
+      home <- fprHome
+      let preludeAnchors = M.unions (reverse [bindAnchors pp src tops | (pp, (src, tops)) <- preludeParsed])
+          preludeNames = S.fromList [n | TBind n _ _ _ <- preludeTops]
+          rootDefined = List.nub [n | TBind n _ _ _ <- rootTops0, S.member n preludeNames]
+          rootAnchors = bindAnchors inp rootSrc rootTops0
+          clash n =
+            let here = maybe "" (\(f, l) -> f ++ ":" ++ show l ++ ": ") (M.lookup n rootAnchors)
+                there = maybe "" (\(f, l) -> " (" ++ makeRelative home f ++ ":" ++ show l ++ ")") (M.lookup n preludeAnchors)
+             in here ++ n ++ " is defined in the prelude" ++ there ++ "; a program cannot define it again: choose another name"
+      unless (oLib opts || null rootDefined) $ do
+        let ms = map clash rootDefined
+        mapM_ (\m -> Editor.problem report "prelude-name" m Nothing) ms
+        hPutStrLn stderr (List.intercalate "\n" (map ("error: " ++) ms))
+        exitFailure
       -- first-class paths: validate + desugar @Shape.path literals on the
       -- surface tree, first transform after load (ONE table from the
       -- merged program, so root and unit rewrites agree; the generated

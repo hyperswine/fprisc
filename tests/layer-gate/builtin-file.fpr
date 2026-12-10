@@ -1,0 +1,4 @@
+# Builtin reaching a Base module: refused.
+profile builtin.
+F = use "std/file".
+main = 1.

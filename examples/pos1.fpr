@@ -47,7 +47,7 @@
 # ============================================================================
 B = use "std/browser".
 
-profile base.
+profile extbase.
 
 Live = use "std/live".
 Reload = use "std/livereload".

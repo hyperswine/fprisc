@@ -63,7 +63,8 @@ Attr = Type (Cls String | Utilities (List Utility) | LocalStyle String String (L
            | OnBoth String String String String
            | OnSend String String | Input String | OnEnter String String | OnFile String
            | ClientInit String String | ClientSet String String | ClientStep String Int Int Int | ClientToggle String
-           | ClientWhen String Bool (List String) | ClientBind String String | ClientSend String String | ClientEnter String String).
+           | ClientWhen String Bool (List String) | ClientBind String String | ClientSend String String | ClientEnter String String
+           | ClientCommit String String | ClientMax String | Inline (List Decl)).
 Node = Type (El String (List Attr) (List Node) | Txt String | Dyn String | LTxt String
            | Inp (List Attr) | Fragment (List String) (List String) (List String)).
 
@@ -107,8 +108,8 @@ goN c node = case node of
   | Inp attrs -> emit c "<input{attrsOf attrs}>"
   | El tag attrs kids ->
       c1 = emit c "<{tag}{attrsOf attrs}>";
-      c2 = goKids c1 kids;
-      emit c2 "</{tag}>".
+      if voidElement tag then (case kids of Nil -> c1 | _ -> error "View: <{tag}> is a void element and has no children")
+      else emit (goKids c1 kids) "</{tag}>".
 
 # Cached fragments have LOCAL slots. Compose them into this render's context;
 # global slot indices are assigned only by the final interleaved arrays.
@@ -155,6 +156,7 @@ eventsOf a = case a of
   | OnClick _ _ -> ["data-click"] | OnSend _ _ -> ["data-click"] | ClientSend _ _ -> ["data-click"]
   | OnEnter _ _ -> ["data-enter"] | ClientEnter _ _ -> ["data-enter"]
   | Input _ -> ["data-input"] | ClientBind _ _ -> ["data-input"]
+  | ClientCommit _ _ -> ["data-commit"] | ClientMax _ -> ["data-max-local"] | Inline _ -> ["style"]
   | _ -> Nil.
 localStyle key value ds = LocalStyle key value ds.
 localStyleAttribute attrs = case localStyleValues attrs of Nil -> "" | values -> " data-local-style=\"{esc (J.render (J.Sequence values))}\"".
@@ -223,6 +225,9 @@ attrOf (ClientWhen n False vs) = " data-when=\"{esc n}\" data-is-not=\"{esc (tex
 attrOf (ClientBind n kind) = " data-input=\"{esc n}\" data-kind=\"{kind}\"".
 attrOf (ClientSend msg names) = " data-click=\"{esc msg}\" data-args=\"{esc names}\"".
 attrOf (ClientEnter msg names) = " data-enter=\"{esc msg}\" data-args=\"{esc names}\"".
+attrOf (ClientCommit msg names) = " data-commit=\"{esc msg}\" data-args=\"{esc names}\"".
+attrOf (ClientMax n) = " data-max-local=\"{esc n}\"".
+attrOf (Inline ds) = " style=\"{esc (inlineCss ds)}\"".
 # client state is not an attribute: it is collected into the element's
 # x-data (`xdata`) instead.  `others` already skips it, so this clause is
 # how the function stays total rather than depending on that one caller.
@@ -282,7 +287,8 @@ Decl = Type (Width Len | Height Len | MinWidth Len | MinHeight Len
            | LineHeightLength Len | BorderBottom Len Colour | ShadowToken ThemeToken
            | Resize ResizeMode | TextSecurity SecurityMode
            | BorderCollapse CollapseMode | UserSelect SelectMode | BackgroundClipText
-           | BackdropBlur Len | Brightness Int
+           | BackdropBlur Len | Brightness Int | TextDecoration DecorationMode
+           | BackgroundPosition Len Len | BackgroundSize Len Len
            | Prop String String).   # any other property: the escape hatch
 Style = Type (Style String (List Decl)).
 
@@ -294,13 +300,15 @@ Colour = Type (Rgb Int Int Int | Rgba Int Int Int Int | RgbaPercent Int Int Int 
 ShadowPart = Type (ShadowPart Len Len Len Len Colour).
 GradientStop = Type (Stop Colour Len).
 BackgroundImage = Type (LinearGradient Int (List GradientStop)
-                      | RadialGradient Len Len Len Len (List GradientStop) | TokenImage ThemeToken).
+                      | RadialGradient Len Len Len Len (List GradientStop) | TokenImage ThemeToken
+                      | ImageUrl String).
 Attachment = Type (FixedBackground | ScrollBackground).
 RepeatMode = Type (NoRepeat | Repeat).
 BorderMode = Type (SolidBorder | DashedBorder | NoBorder).
 CursorMode = Type (PointerCursor | DefaultCursor | ForbiddenCursor).
 BoxMode = Type (BorderBox | ContentBox).
 CaseMode = Type (NormalCase | UpperCase).
+DecorationMode = Type (NoDecoration | Underline).
 TextAlignment = Type (TextStart | TextCenter | TextEnd).
 TextOverflowMode = Type (ClipText | Ellipsis).
 NumeralMode = Type (NormalNumerals | TabularNumerals).
@@ -642,6 +650,8 @@ declCss (BackgroundAttachment FixedBackground) = "background-attachment:fixed".
 declCss (BackgroundAttachment ScrollBackground) = "background-attachment:scroll".
 declCss (BackgroundRepeat NoRepeat) = "background-repeat:no-repeat".
 declCss (BackgroundRepeat Repeat) = "background-repeat:repeat".
+declCss (BackgroundPosition x y) = "background-position:{lenCss x} {lenCss y}".
+declCss (BackgroundSize w h) = "background-size:{lenCss w} {lenCss h}".
 declCss (BorderWidth l) = "border-width:{lenCss l}".
 declCss (BorderColour colour) = "border-color:{colourCss colour}".
 declCss (BorderStyle SolidBorder) = "border-style:solid".
@@ -658,6 +668,8 @@ declCss (ColumnGap l) = "column-gap:{lenCss l}".
 declCss (LetterSpacing l) = "letter-spacing:{lenCss l}".
 declCss (TextCase NormalCase) = "text-transform:none".
 declCss (TextCase UpperCase) = "text-transform:uppercase".
+declCss (TextDecoration NoDecoration) = "text-decoration:none".
+declCss (TextDecoration Underline) = "text-decoration:underline".
 declCss (TextAlign TextStart) = "text-align:start".
 declCss (TextAlign TextCenter) = "text-align:center".
 declCss (TextAlign TextEnd) = "text-align:end".
@@ -739,6 +751,11 @@ imageParts images = case images of
 imageCss (LinearGradient degrees stops) = "linear-gradient({degrees}deg,{stopsCss stops})".
 imageCss (RadialGradient x y atX atY stops) = "radial-gradient({lenCss x} {lenCss y} at {lenCss atX} {lenCss atY},{stopsCss stops})".
 imageCss (TokenImage token) = "var(--{themeName token})".
+# a picture by its address, as a CSS string: what would end the string or the
+# declaration is escaped, so the address is always one value
+imageCss (ImageUrl u) = "url(\"{cssString u}\")".
+cssString : String -> String .
+cssString u = u |> S.replace "\\" "\\5c " |> S.replace "\"" "\\22 " |> S.replace "\n" "\\a " |> S.replace "\r" "\\d ".
 stopsCss stops = case stops of
     _ :: _ :: _ -> strJoin "," (stopParts stops)
   | _ -> error "View.gradient: expected at least two stops".
@@ -1209,6 +1226,53 @@ hideEmpty : Attr .
 hideEmpty = Att "data-hide-empty" "".
 syncNow : Attr .
 syncNow = Att "data-sync-now" "".
+
+# on an `a`: a link to another page of the application (std/live's routes).
+# Followed, the page keeps its document -- what plays keeps playing -- and the
+# session renders the page at that address, with history.  With no script or
+# no connection it is an ordinary link: the server renders the address.
+nav : String -> List Attr .
+nav url = [Att "href" url, Att "data-lv-nav" ""].
+
+# elements HTML gives no children and no end tag (an <img>, a <track>)
+voidElement : String -> Bool .
+voidElement tag = memS tag ["img", "track", "source", "br", "hr", "wbr", "meta", "link", "area", "col", "embed", "input"].
+
+# an element's own style, for values that are DATA rather than design (a
+# picture's crop in a sprite sheet: one per thumbnail, so not a class each).
+# The same typed declarations as utilities, written on the element.
+inline : List Decl -> Attr .
+inline ds = Inline ds.
+inlineCss : List Decl -> String .
+inlineCss ds = strJoin ";" (L.map (fn d -> case d of
+    Prop _ _ -> error "View.inline: Prop is a legacy escape hatch; use typed declarations"
+  | other -> declCss other) ds).
+
+# an element the page's script OWNS once it is in the page (std/media's
+# video): a render leaves it as it is -- its attributes, its children, what it
+# plays -- while it stays in its place among its siblings.  `id` is its
+# identity: an element with another identity is another element (a page that
+# shows another video gets a new one), and two elements under one parent need
+# two identities.
+own : String -> Attr .
+own id = Att "data-lv-own" id.
+
+# nodes only a page whose script runs has (the custom controls over a video).
+# A browser without scripts shows none of them -- they are an inert template --
+# and shows what is around them; the script's first build puts them in.
+scriptOnly : List Node -> Node .
+scriptOnly kids = El "template" [Att "data-lv-script" ""] kids.
+
+# on a range input (UI.slider): when the value is committed (the thumb let go,
+# or a key that stepped it), send a message whose LAST field is the field's
+# value, as sendWith does for a click
+commitWith : { enc : m -> Wire | r } -> (a -> m) -> { segs : List String, zero : a | q } -> Attr .
+commitWith codec f path = ClientCommit (openWire 1 "*" codec (f path.zero)) (localName path).
+
+# on a range input: its maximum is the value of an Int field the page holds (a
+# video's duration, known once it has loaded) instead of a fixed number
+maxFrom : { segs : List String, enc : Int -> Wire | r } -> Attr .
+maxFrom path = ClientMax (localName path).
 
 # what the server puts in a page's client state (std/live's setClient): a field
 # and its new value, as the page will hold it

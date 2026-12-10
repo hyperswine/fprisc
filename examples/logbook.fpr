@@ -18,7 +18,7 @@
 # costs its page, not the log.  Drafts live in the browser (client state); the
 # server fills them for an edit (Live.setClient).
 
-profile base.
+profile extbase.
 
 Live = use "std/live".
 Config = use "std/config".

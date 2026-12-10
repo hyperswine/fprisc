@@ -1,6 +1,6 @@
 # Development/build generator, never invoked by View.serve. Authoring stays in
 # sol/web/*.fpr; checked-in exports make a clean compiler build self-contained.
-unsafe base.
+unsafe extbase.
 G = use "std/view".
 L = use "std/list".
 J = use "std/json".

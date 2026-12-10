@@ -1,0 +1,5 @@
+# unsafe program. declares no profile: base, so std/mvu is refused, and the
+# hint keeps the blanket marker (`unsafe extbase.`, not `profile extbase.`).
+unsafe program.
+M = use "std/mvu".
+main = print 1.

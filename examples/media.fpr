@@ -1,0 +1,266 @@
+#!/usr/bin/env -S fpr run
+# media.fpr -- std/media: a video page in FP-RISC, with no hand-written web code.
+#
+#   fpr run examples/media.fpr --media=DIR [--port=6770] [--store=media.kvlog] [--reports=media-reports.jsonl]
+#
+# DIR is a content-addressed store: DIR/o/<sha256> holds the objects, and
+# DIR/index.json names by hash the HLS multivariant playlist ("manifest"), the
+# progressive file, the poster, the captions (WebVTT) and a sprite sheet of
+# thumbnails, with the duration in ms and each object's content type
+# ("types").  tests/check_live_media.cjs makes one with ffmpeg.
+#
+# `/` plays the video, with std/ui and std/media only:
+#   - the screen: the video with std's controls.  A page without scripts gets
+#     the browser's own controls and the progressive file instead;
+#   - the Player record, a client field the engine keeps current; the controls
+#     and the time are bound to it;
+#   - the session hears every transition (Saw video state) and shows the last
+#     one; "Jump to 0:06" is a command from the session (Live.Emit);
+#   - the ABR is this application's clientcalc expression: the best rendition
+#     under 80% of the median throughput of the last five segments, no taller
+#     than the video on the screen, and the lowest when the viewer asks to save
+#     data;
+#   - the viewer may share anonymous playback reports (opt-in);
+#   - a thumbnail (an image node) and three frames of the sprite sheet.
+# `/about` is another page: the video leaves the page, and its player stops.
+#
+# ROUTE HANDLERS in front of the pages: /o/<hash> answers an object the index
+# names (with Range, which the progressive file needs), and /media/reports
+# takes a report (POST, appended to the reports file) or answers them all (GET).
+
+profile extbase.
+
+Live = use "std/live".
+G = use "std/view".
+UI = use "std/ui".
+LJ = use "std/livejs".
+Media = use "std/media".
+C = use "std/clientcalc".
+ST = use "std/stream".
+H = use "std/http".
+J = use "std/json".
+F = use "std/file".
+S = use "std/string".
+L = use "std/list".
+O = use "std/option".
+Program = use "std/program".
+
+Page = Type (Watch | About | Missing String).
+# Arrive url: std/live's route; Saw video state: the engine's report; Jump ms:
+# a button that asks the session to move the player
+Msg = Type (Arrive String | Saw String String | Jump Int).
+Client = Record { player : Media.Player, share : Bool }.
+# what a session's page shows: where it is, and the last transition it heard
+Seen = Record { page : Page, told : String }.
+Model = Record { seen : List (Int, Seen) }.
+
+codec = @Msg.
+
+pageAt : String -> Page .
+pageAt url =
+  at = strIndexOf "?" url;
+  path = if at < 0 then url else S.left at url;
+  if path == "/" then Watch else if path == "/about" then About else Missing path.
+
+seenOf : Int -> Model -> Seen .
+seenOf sid m = case L.find (fn e -> case e of (s, _) -> s == sid) m.seen of
+    O.Some (_, v) -> v
+  | O.None -> { page = Watch, told = "nothing yet" }.
+
+put : Int -> Seen -> Model -> Model .
+put sid v m = { m | seen = (sid, v) :: L.filter (fn e -> case e of (s, _) -> s != sid) m.seen }.
+
+arrive : Int -> String -> Model -> Model .
+arrive sid url m =
+  v = seenOf sid m;
+  put sid { v | page = pageAt url } m.
+
+heard : Int -> String -> String -> Model -> Model .
+heard sid video state m =
+  v = seenOf sid m;
+  put sid { v | told = "{video}: {state}" } m.
+
+update : Live.Ev Msg -> Model -> (Model, List (Live.Cmd Msg)) .
+update ev m = case ev of
+    Live.Msg sid (Arrive url) -> (arrive sid url m, Nil)
+  | Live.Msg sid (Saw video state) -> (heard sid video state m, Nil)
+  | Live.Msg sid (Jump at) -> (m, [Live.Emit sid "media" (Media.order film.id (Media.SeekTo at))])
+  | Live.Joined sid -> (put sid { page = Watch, told = "nothing yet" } m, Nil)
+  | Live.Left sid -> ({ m | seen = L.filter (fn e -> case e of (s, _) -> s != sid) m.seen }, Nil)
+  | Live.Refused _ _ -> (m, Nil).
+
+titleOf : Seen -> String .
+titleOf v = case v.page of Watch -> "Test card" | About -> "About" | Missing _ -> "Not found".
+
+# ---- the ABR: this application's, evaluated in the page ---------------------
+
+recent : C.IntListExpr .
+recent = C.TakeLast 5 Media.throughputs.
+# the median of the last five throughputs (bits/s); 0 before the first segment
+estimate : C.IntExpr .
+estimate = C.IfInt (C.Less (C.Length recent) (C.Literal 1)) (C.Literal 0)
+  (C.At (C.Sorted recent) (C.Quot (C.Length recent) (C.Literal 2))).
+# rendition k fits: its bandwidth under 80% of the estimate, its height no
+# more than the video's on the screen
+fits : C.IntExpr -> C.BoolExpr .
+fits k = C.And (C.Less (C.Mul (C.At Media.bandwidths k) (C.Literal 10)) (C.Mul estimate (C.Literal 8)))
+  (C.Not (C.Less Media.viewport (C.At Media.heights k))).
+abr : C.IntExpr .
+abr = C.IfInt (C.Equal Media.saveData (C.Literal 1)) (C.Literal 0) (Media.highest 8 fits).
+
+# (no signatures name std/media's records here: a signature outside std/media
+# cannot, as none outside std/ui can name UI.Stack)
+engine = { Media.engine | abr = abr, retryMs = 200,
+  report = Media.reportWith codec (fn video state -> Saw video state) Nil,
+  reports = Media.reportsTo "/media/reports" @Client.share }.
+
+# ---- the page ---------------------------------------------------------------
+
+film = { Media.clip | id = "film", label = "Test card" }.
+
+# the film, from the store's index
+filmOf index =
+  object = fn name -> "/o/{J.stringOr "" name index}";
+  captions = J.stringOr "" "captions" index;
+  { film | manifest = object "manifest", progressive = object "progressive", poster = object "poster",
+    duration = J.intOr 0 "duration" index,
+    tracks = (if captions == "" then Nil else [{ Media.caption | src = "/o/{captions}", lang = "en", label = "English" }]) }.
+
+sheetOf index = { src = "/o/{J.stringOr "" "sprite" index}", columns = 4, rows = 3, width = 80, height = 45, label = "A frame" }.
+
+tree v sheet seen = UI.page UI.day { UI.stack | gap = 4, pad = 4, fill = UI.Reading } [
+  UI.hstack { UI.stack | gap = 3 } [
+    UI.link { UI.txt | tone = UI.Accent } "/" "Watch",
+    UI.link { UI.txt | tone = UI.Accent } "/about" "About"],
+  UI.vstackWith { UI.stack | gap = 3 } (G.locals @Client { player = Media.initial engine v, share = False })
+    (content v sheet seen)].
+
+content v sheet seen = case seen.page of
+    Watch -> [
+      UI.label { UI.txt | size = UI.Title } "Test card",
+      Media.screen @Client.player v (Media.controls engine @Client.player),
+      UI.hstack { UI.stack | gap = 2, align = UI.Center, wrap = True } [
+        UI.button UI.btn [G.send codec (Jump 6000)] "Jump to 0:06",
+        UI.button UI.btn [G.toggle @Client.share] "Share anonymous playback reports",
+        UI.local { UI.txt | tone = UI.Muted } @Client.share,
+        UI.space Unit,
+        Media.renditionLabel { UI.txt | tone = UI.Muted, tabular = True } @Client.player],
+      UI.hstack { UI.stack | gap = 2 } [
+        UI.label { UI.txt | tone = UI.Muted } "The session heard",
+        UI.text UI.txt seen.told],
+      UI.hstack { UI.stack | gap = 2, align = UI.Center, wrap = True } [
+        Media.image { Media.still | src = v.poster, alt = "The poster", width = 160, height = 90 } [G.Att "id" "thumb"],
+        Media.spriteFrame sheet 0 [G.Att "id" "frame-0"],
+        Media.spriteFrame sheet 5 [G.Att "id" "frame-5"],
+        Media.spriteFrame sheet 11 [G.Att "id" "frame-11"]]]
+  | About -> [
+      UI.label { UI.txt | size = UI.Title } "About",
+      UI.text UI.txt "std/media plays video in std/live pages. This page has none."]
+  | Missing path -> [
+      UI.label { UI.txt | size = UI.Title } "Not found",
+      UI.text UI.txt "Nothing is at {path}."].
+
+# ---- route handlers ---------------------------------------------------------
+
+reason : Int -> String .
+reason status = case status of
+    200 -> "OK" | 204 -> "No Content" | 206 -> "Partial Content" | 400 -> "Bad Request" | 404 -> "Not Found"
+  | 405 -> "Method Not Allowed" | 416 -> "Range Not Satisfiable" | _ -> "Internal Server Error".
+
+respond : ST.Stream -> Bool -> Int -> String -> List (String, String) -> String -> Unit .
+respond conn head status kind extra body =
+  fields = strJoin "" (L.map (fn h -> case h of (k, v) -> "{k}: {v}\r\n") extra);
+  _ = ST.write (strJoin "" ["HTTP/1.1 {status} {reason status}\r\ncontent-type: {kind}\r\ncontent-length: {strlen body}\r\n",
+        fields, "\r\n", (if head then "" else body)]) conn;
+  Unit.
+
+# one request, answered by `answer`, and the connection given back unless the
+# client asked to close it
+handler : (ST.Stream -> { method : String, path : String, query : String, headers : List (String, String), body : String } -> Unit) -> ST.Reader -> ST.Stream -> String -> O.Option ST.Reader .
+handler answer rd conn peer = case H.nextRequest H.limits rd of
+    (Err _, _) -> O.None
+  | (Ok req, rd2) ->
+      _ = answer conn req;
+      if H.header "connection" req == O.Some "close" then O.None else O.Some rd2.
+
+# bytes=a-b, bytes=a- or bytes=-n of `size` bytes: the first and last byte
+byteRange : String -> Int -> O.Option (Int, Int) .
+byteRange text size =
+  spec = S.dropLeft 6 text;
+  dash = strIndexOf "-" spec;
+  first = S.left dash spec;
+  last = S.dropLeft (dash + 1) spec;
+  if not (S.startsWith "bytes=" text) or dash < 0 or strIndexOf "," spec >= 0 or size == 0 then O.None
+  else if first == "" then
+    (case S.toInt last of
+        Ok n -> if n <= 0 then O.None else O.Some ((if n >= size then 0 else size - n), size - 1)
+      | Err _ -> O.None)
+  else (case S.toInt first of
+      Err _ -> O.None
+    | Ok a -> if a < 0 or a >= size then O.None
+        else if last == "" then O.Some (a, size - 1)
+        else (case S.toInt last of
+            Ok b -> if b < a then O.None else O.Some (a, (if b >= size then size - 1 else b))
+          | Err _ -> O.None)).
+
+# /o/<hash>: only objects the index names, which never change
+object : String -> J.Value -> ST.Stream -> { method : String, path : String, query : String, headers : List (String, String), body : String } -> Unit .
+object dir index conn req =
+  hash = S.dropLeft 3 req.path;
+  head = req.method == "HEAD";
+  case J.stringAt ["types", hash] index of
+      O.None -> respond conn head 404 "text/plain" Nil "no such object\n"
+    | O.Some kind -> (case F.readBytes "{dir}/o/{hash}" of
+          Err why -> respond conn head 500 "text/plain" Nil "cannot read the object: {why}\n"
+        | Ok bytes ->
+            size = strlen bytes;
+            always = [("accept-ranges", "bytes"), ("cache-control", "public, max-age=31536000, immutable")];
+            (case H.header "range" req of
+                O.None -> respond conn head 200 kind always bytes
+              | O.Some text -> (case byteRange text size of
+                    O.Some (a, b) -> respond conn head 206 kind (("content-range", "bytes {a}-{b}/{size}") :: always) (S.slice a (b + 1) bytes)
+                  | O.None -> respond conn head 416 "text/plain" [("content-range", "bytes */{size}")] ""))).
+
+# /media/reports: POST appends a report ({"v": 1, "events": [...]}), GET answers them
+reports : String -> ST.Stream -> { method : String, path : String, query : String, headers : List (String, String), body : String } -> Unit .
+reports file conn req =
+  if req.method == "POST" then
+    (case J.parse req.body of
+        Err why -> respond conn False 400 "text/plain" Nil "a report is JSON: {why}\n"
+      | Ok v -> if J.intOr 0 "v" v != 1 then respond conn False 400 "text/plain" Nil "a report has \"v\": 1\n"
+          else (case F.appendText file "{J.render v}\n" of
+              Ok _ -> respond conn False 204 "text/plain" Nil ""
+            | Err why -> respond conn False 500 "text/plain" Nil "cannot keep the report: {why}\n"))
+  else if req.method == "GET" then
+    respond conn False 200 "application/x-ndjson" [("cache-control", "no-store")]
+      (case F.readText file of Ok text -> text | Err _ -> "")
+  else respond conn False 405 "text/plain" [("allow", "GET, POST")] "".
+
+setting : String -> String -> String .
+setting name fallback = case L.find (fn a -> S.startsWith "--{name}=" a) (Program.args Unit) of
+    O.Some a -> S.dropLeft (strlen name + 3) a
+  | O.None -> fallback.
+
+serveFilm : Int -> String -> J.Value -> Int .
+serveFilm port dir index =
+  v = filmOf index;
+  sheet = sheetOf index;
+  _ = Live.serveRouted
+    { Live.routedDefaults | port = port, store = setting "store" "media.kvlog", title = "Media", journal = False,
+      script = strcat (LJ.src Unit) (Media.script engine), body = UI.body,
+      handlers = [("/o/", handler (object dir index)), ("/media/reports", handler (reports (setting "reports" "media-reports.jsonl")))] }
+    { init = { seen = Nil }, update = update, fields = Nil, codec = codec, subs = (fn m -> Nil),
+      css = (fn p -> ""), cache = Unit, view = (fn sid seen cache -> (G.renderStyled (tree v sheet seen), Unit)),
+      project = seenOf, same = (fn a b -> a == b), route = Arrive, title = titleOf };
+  0.
+
+main =
+  dir = setting "media" "";
+  if dir == "" then Program.fail 2 "media: --media=DIR, a store (DIR/index.json and DIR/o/<sha256>)"
+  else (case F.readText "{dir}/index.json" of
+      Err why -> Program.fail 2 "media: {dir}/index.json: {why}"
+    | Ok text -> (case J.parse text of
+          Err why -> Program.fail 2 "media: {dir}/index.json: {why}"
+        | Ok index -> (case S.toInt (setting "port" "6770") of
+              Err why -> Program.fail 2 "media: --port: {why}"
+            | Ok port -> serveFilm port dir index))).

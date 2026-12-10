@@ -1,0 +1,548 @@
+# builtin.fpr -- the builtin profile's prelude, and the start of everyone's.
+#
+# Pure FP-RISC over the primitives every image has: integers, strings,
+# lists, results, and the structures and helpers built from them. Nothing
+# here needs an operating system, actors, the module registry or the
+# vector runtime, so a `profile builtin.` program on bare metal has it.
+# The Base prelude (core/prelude.fpr) is loaded after this file for every
+# other profile; it adds actors, logs, interrupts, the module tables and the
+# vector and map types (docs/2026-12-09-BUILTIN-PRELUDE.md).
+#
+# The typed stdlib is ML-style modules (sigs + structures) layered over the
+# low-level HAL/prim contract: a sig is a named row, a structure implements
+# it, generic code abstracts over `(s : Sig)`, and the compiler
+# monomorphizes. Operators (+ - * /) resolve by operand type -- Int hits the
+# primitive opcode, Str.+ concatenates, and at a sig carrier the operator
+# becomes s.(+) and specializes.
+#
+# The flat HAL names (read, strlen) still work; the structures are
+# ADDITIONS that make Int.max / Str.len / List.fold available and let
+# generics typecheck.
+
+# ---- a linear handle (the `1` marks linear; the checker keys on it) ---------
+
+Handle 1 = Type Int.
+newHandle : Int -> Handle.
+newHandle v = Handle v.
+closeHandle : Handle -> Int.
+closeHandle h = case h of Handle v -> v.
+
+and a b = case a of True -> b | False -> False.
+or a b = case a of True -> True | False -> b.
+not b = case b of True -> False | False -> True.
+
+
+# ---- signatures (rows; `t` is the carrier convention) -----------------------
+
+Arith   = Sig { (+) : t -> t -> t, (-) : t -> t -> t, (*) : t -> t -> t, (/) : t -> t -> t, zero : t }.
+Add     = Sig { (+) : t -> t -> t, zero : t }.
+Eq      = Sig { (==) : t -> t -> Bool }.
+Ord     = Sig { (<) : t -> t -> Bool, (<=) : t -> t -> Bool }.
+Functor = Sig { map : (a -> b) -> t a -> t b }.
+Seq     = Sig { fold : (b -> a -> b) -> b -> t a -> b, len : t a -> Int }.
+
+# ---- value structures over primitives ---------------------------------------
+
+Int = Struct Arith Eq Ord {
+  (+) = fn a b -> a + b,
+  (-) = fn a b -> a - b,
+  (*) = fn a b -> a * b,
+  (/) = fn a b -> a / b,
+  zero = 0,
+  (==) = fn a b -> a == b,
+  (<) = fn a b -> a < b,
+  (<=) = fn a b -> a <= b,
+  abs = fn a -> case a < 0 of True -> 0 - a | False -> a,
+  min = fn a b -> case a < b of True -> a | False -> b,
+  max = fn a b -> case a > b of True -> a | False -> b,
+  mod = fn a b -> q = a / b; case q < 0 of True -> (a - (q + 1) * b) + b | False -> a - q * b,
+  neg = fn a -> 0 - a,
+  pow = fn a n -> intPow a n,
+  foldRange = fn f z lo hi -> intFoldRange f z lo hi,
+  fold = fn f z n -> intFoldRange f z 0 n,
+  times = fn n f z -> intTimes n f z,
+  forRange = fn lo hi f -> intForRange lo hi f
+}.
+# Bounded half-open range iteration [lo, hi): i = lo, lo + 1, ..., hi - 1.
+# Verified total via `| measure`; linear accumulators thread cleanly through `z`.
+intFoldRange : (b -> Int -> b) -> b -> Int -> Int -> b .
+intFoldRange f z lo hi = case lo < hi of True -> intFoldRangeGo f z lo hi | False -> z.
+intFoldRangeGo : (b -> Int -> b) -> b -> (i : Int) -> (hi : Int | measure (hi - i)) -> b .
+intFoldRangeGo f z i hi = case i < hi of True -> intFoldRangeGo f (f z i) (i + 1) hi | False -> z.
+
+intTimes : Int -> (b -> b) -> b -> b .
+intTimes n f z = case n > 0 of True -> intTimesGo n f z | False -> z.
+intTimesGo : (n : Int | measure n) -> (b -> b) -> b -> b .
+intTimesGo n f z = case n > 0 of True -> intTimesGo (n - 1) f (f z) | False -> z.
+
+intForRange : Int -> Int -> (Int -> Unit) -> Unit .
+intForRange lo hi f = intFoldRange (fn u i -> f i) Unit lo hi.
+
+# `^` resolves here: exact exponentiation by squaring.  A negative
+# exponent has no exact answer and is refused by name, as in Sol.
+intPow : unsafe Int -> Int -> Int .
+intPow a n = case n < 0 of
+    True -> error "(^): negative exponent"
+  | False -> case n == 0 of
+      True -> 1
+    | False -> case n - (n / 2) * 2 == 0 of
+        True -> intSq (intPow a (n / 2))
+      | False -> a * intPow a (n - 1).
+intSq x = x * x.
+
+# the CHECKED decimal parse a generated message codec uses (FPRISC.hs codecFor):
+# the whole string, an optional leading "-", digits -- or an Err
+wireInt : String -> Result Int String .
+wireInt s = case strlen s == 0 of
+    True -> Err "not a number"
+  | False -> (case charAt s 0 == 45 of
+      True -> (case strlen s == 1 of True -> Err "not a number" | False -> wireDigits s 1 0 True (0 - (2 ^ 62)))
+    | False -> wireDigits s 0 0 False (0 - (2 ^ 62))).
+# The digits accumulate NEGATIVELY so the most negative 63-bit wire Int is
+# readable; wire input is untrusted so values past 63 bits are rejected.
+wireDigits : unsafe String -> Int -> Int -> Bool -> Int -> Result Int String .
+wireDigits s i acc neg lo = case i >= strlen s of
+    True -> (case neg of
+        True -> Ok acc
+      | False -> (case acc == lo of True -> Err "out of range" | False -> Ok (0 - acc)))
+  | False -> (case charAt s i >= 48 and charAt s i <= 57 of
+      True -> (case acc < (lo + (charAt s i - 48) + 9) / 10 of
+          True -> Err "out of range"
+        | False -> wireDigits s (i + 1) (acc * 10 - (charAt s i - 48)) neg lo)
+    | False -> Err "not a number").
+
+# ---- Wire: the neutral tree a generated codec speaks (FPRISC.hs encE / decE) --------
+# `@Msg` and `@Model.field` literals carry `enc : a -> Wire` and
+# `dec : Wire -> Result a String`, generated from the type's declaration out of
+# these names.  std/json turns a Wire into text and back.  A decoder is LENIENT
+# about text where a number, a boolean or a bare constructor is wanted ("10",
+# "true", "Receipts"): what a page holds for its client state is text.
+Wire = Type (WInt Int | WStr String | WBool Bool | WList (List Wire) | WRec (List (String, Wire)) | WCon String (List Wire)).
+
+wireMap : unsafe (a -> Wire) -> List a -> List Wire .
+wireMap f xs = case xs of Nil -> Nil | x :: r -> f x :: wireMap f r.
+
+wireAnd : Result a String -> (a -> Result b String) -> Result b String .
+wireAnd r f = case r of Ok x -> f x | Err e -> Err e.
+
+# name the place an error came from: "notes.2: expected a string"
+wireAt : String -> Result a String -> Result a String .
+wireAt place r = case r of Ok x -> Ok x | Err e -> Err (strcat place (strcat ": " e)).
+
+wireToInt : Wire -> Result Int String .
+wireToInt w = case w of WInt n -> Ok n | WStr t -> wireInt t | _ -> Err "expected a number".
+
+wireToStr : Wire -> Result String String .
+wireToStr w = case w of WStr t -> Ok t | WInt n -> Ok (str n) | _ -> Err "expected a string".
+
+wireToBool : Wire -> Result Bool String .
+wireToBool w = case w of
+    WBool b -> Ok b
+  | WStr t -> (case t == "True" or t == "true" of
+      True -> Ok True
+    | False -> (case t == "False" or t == "false" of True -> Ok False | False -> Err "expected True or False"))
+  | _ -> Err "expected True or False".
+
+wireToList : (Wire -> Result a String) -> Wire -> Result (List a) String .
+wireToList dec w = case w of WList xs -> wireListGo dec xs 0 Nil | _ -> Err "expected a list".
+wireListGo : unsafe (Wire -> Result a String) -> List Wire -> Int -> List a -> Result (List a) String .
+wireListGo dec xs i acc = case xs of
+    Nil -> Ok (wireRev acc Nil)
+  | x :: r -> (case dec x of Ok v -> wireListGo dec r (i + 1) (v :: acc) | Err e -> Err (strcat (str i) (strcat ": " e))).
+wireRev : unsafe List a -> List a -> List a .
+wireRev xs acc = case xs of Nil -> acc | x :: r -> wireRev r (x :: acc).
+
+wireField : unsafe String -> List (String, Wire) -> Result Wire String .
+wireField name fs = case fs of
+    Nil -> Err "missing"
+  | (k, v) :: r -> (case k == name of True -> Ok v | False -> wireField name r).
+
+# a constructor: WCon name fields, the list [name, field, ...] text gives, or a
+# bare constructor's NAME as text ("Receipts": what a page holds for one)
+wireCon : Wire -> Result (String, List Wire) String .
+wireCon w = case w of
+    WCon n as -> Ok (n, as)
+  | WList (WStr n :: as) -> Ok (n, as)
+  | WStr n -> Ok (n, Nil)
+  | _ -> Err "expected a message: [name, field, ...]".
+
+# ---- Str: (+) concatenates; (-) is DEconcatenation --------------------------
+# (a + b) - b == a: removes b when it is a suffix of a, else a unchanged.
+strTake s n = strTakeGo s n 0 "".
+strTakeGo : unsafe String -> Int -> Int -> String -> String .
+strTakeGo s n i acc = case i >= n of True -> acc | False -> strTakeGo s n (i + 1) (strcat acc (chr (charAt s i))).
+strSufEq : unsafe String -> String -> Int -> Int -> Bool .
+strSufEq s t off i = case i >= strlen t of True -> True | False -> strSufEqAt s t off i.
+strSufEqAt : unsafe String -> String -> Int -> Int -> Bool .
+strSufEqAt s t off i = case charAt s (off + i) == charAt t i of True -> strSufEq s t off (i + 1) | False -> False.
+strSub a b =
+  la = strlen a;
+  lb = strlen b;
+  case lb > la of
+    True -> a
+  | False -> strSubGo a b la lb.
+strSubGo a b la lb = case strSufEq a b (la - lb) 0 of True -> strTake a (la - lb) | False -> a.
+
+# ---- string order, search and parse (were C in runtime.c) -------------------
+# Same names and contracts as Sol's natives: byte strings, 0-based, -1 = not
+# found (docs/2026-10-02-ZERO-BASED.md).  strJoin stays a primitive: it is
+# one allocation and a copy, which repeated strcat cannot be.
+
+# -1, 0, 1: bytewise, the shorter first on a tie
+strCmp : String -> String -> Int .
+strCmp a b = strCompare a b. # runtime.c g_strCompare (memcmp); strCmpGo is the same answer in FP-RISC
+# one loop, guards only: no Bool is built (an `or` made one per byte, and
+# the walk ping-ponged through a second function)
+strCmpGo : unsafe String -> String -> Int -> Int -> Int -> Int .
+strCmpGo a b i la lb | i >= la = (case la == lb of True -> 0 | False -> 0 - 1).
+strCmpGo a b i la lb | i >= lb = 1.
+strCmpGo a b i la lb | charAt a i == charAt b i = strCmpGo a b (i + 1) la lb.
+strCmpGo a b i la lb | charAt a i < charAt b i = 0 - 1.
+strCmpGo a b i la lb = 1.
+
+# the first match of p in s at or after `from` (a negative from is 0); -1 = none
+strIndexFrom : String -> String -> Int -> Int .
+strIndexFrom p s from = strIndexGo p s (case from < 0 of True -> 0 | False -> from) (strlen p) (strlen s).
+strIndexGo : unsafe String -> String -> Int -> Int -> Int -> Int .
+strIndexGo p s i lp ls | lp == 0 = (case i <= ls of True -> i | False -> 0 - 1).
+strIndexGo p s i lp ls | i + lp > ls = 0 - 1.
+strIndexGo p s i lp ls | strMatchAt p s i 0 lp == lp = i.
+strIndexGo p s i lp ls = strIndexGo p s (i + 1) lp ls.
+# how many of p's characters match s's from i on (lp: all of them); an Int,
+# so no Bool crosses the call
+strMatchAt : unsafe String -> String -> Int -> Int -> Int -> Int .
+strMatchAt p s i k lp | k >= lp = k.
+strMatchAt p s i k lp | charAt s (i + k) == charAt p k = strMatchAt p s i (k + 1) lp.
+strMatchAt p s i k lp = k.
+strIndexOf : String -> String -> Int .
+strIndexOf p s = strIndexFrom p s 0.
+
+# The whole string is one decimal integer of any size: spaces, an optional
+# "-", at least one digit, then spaces, tabs or line ends.  Anything else
+# stops the program, as Sol's parseInt does
+# (docs/2026-12-02-INT-EXACT-SURFACE.md; it used to stop reading at the first
+# non-digit and at the digit that would pass 2^62 - 1, and answer what it
+# had).  wireInt above and String.toInt answer a Result instead.
+parseInt : String -> Int .
+parseInt s = parseSigned s (parseSpaces s 0).
+# private: a helper of parseInt
+parseSpaces : unsafe String -> Int -> Int .
+parseSpaces s i = case i < strlen s and charAt s i == 32 of
+    True -> parseSpaces s (i + 1)
+  | False -> i.
+# private: a helper of parseInt
+parseSigned : String -> Int -> Int .
+parseSigned s i = case i < strlen s and charAt s i == 45 of
+    True -> 0 - parseFirst s (i + 1)
+  | False -> parseFirst s i.
+# private: a helper of parseInt
+parseFirst : String -> Int -> Int .
+parseFirst s i = case i < strlen s and charAt s i >= 48 and charAt s i <= 57 of
+    True -> parseDigits s i 0
+  | False -> parseBad s.
+# private: a helper of parseInt
+parseDigits : unsafe String -> Int -> Int -> Int .
+parseDigits s i acc = case i >= strlen s of
+    True -> acc
+  | False -> parseDigit s i acc (charAt s i).
+# private: a helper of parseInt
+parseDigit : unsafe String -> Int -> Int -> Int -> Int .
+parseDigit s i acc c = case c >= 48 and c <= 57 of
+    True -> parseDigits s (i + 1) (acc * 10 + (c - 48))
+  | False -> parseRest s i acc.
+# private: a helper of parseInt
+parseRest : unsafe String -> Int -> Int -> Int .
+parseRest s i acc = case i >= strlen s of
+    True -> acc
+  | False -> (case charAt s i == 32 or charAt s i == 9 or charAt s i == 10 or charAt s i == 13 of
+      True -> parseRest s (i + 1) acc
+    | False -> parseBad s).
+# private: a helper of parseInt
+parseBad : String -> Int .
+parseBad s = error (strcat "parseInt: not an integer: " (strcat (chr 34) (strcat s (chr 34)))).
+
+Str = Struct Add Eq {
+  (+) = fn a b -> strcat a b,
+  (-) = fn a b -> strSub a b,
+  zero = "",
+  (==) = fn a b -> a == b,
+  # byte order, as std/order's Order.string: a prefix sorts first
+  (<) = fn a b -> strCompare a b < 0,
+  (<=) = fn a b -> strCompare a b <= 0,
+  (>) = fn a b -> strCompare a b > 0,
+  (>=) = fn a b -> strCompare a b >= 0,
+  len = fn s -> strlen s,
+  at = fn s i -> charAt s i,
+  fromCode = fn c -> chr c,
+  parse = fn s -> parseInt s
+}.
+
+# ---- List: (+) appends; (-) removes a matching suffix -----------------------
+listAppend : unsafe List c29 -> List c29 -> List c29 .
+listAppend a b = case a of Nil -> b | x :: r -> x :: listAppend r b.
+listLen : unsafe List d29 -> Int .
+listLen l = case l of Nil -> 0 | _ :: r -> 1 + listLen r.
+listTake : unsafe List e29 -> Int -> List e29 .
+listTake l n = case n <= 0 of True -> Nil | False -> listTakeGo l n.
+listTakeGo : unsafe List f29 -> Int -> List f29 .
+listTakeGo l n = case l of Nil -> Nil | x :: r -> x :: listTake r (n - 1).
+listDrop : unsafe List g29 -> Int -> List g29 .
+listDrop l n = case n <= 0 of True -> l | False -> listDropGo l n.
+listDropGo : unsafe List h29 -> Int -> List h29 .
+listDropGo l n = case l of Nil -> Nil | _ :: r -> listDrop r (n - 1).
+listSub a b =
+  la = listLen a;
+  lb = listLen b;
+  case lb > la of
+    True -> a
+  | False -> listSubGo a b la lb.
+# elementwise: whole-value == on cons cells is tag-shallow by design
+listPrefEq : unsafe List j29 -> List j29 -> Bool .
+listPrefEq a b = case b of Nil -> True | y :: br -> listPrefEqAt a y br.
+listPrefEqAt : unsafe List k29 -> k29 -> List k29 -> Bool .
+listPrefEqAt a y br = case a of Nil -> False | x :: ar -> listPrefEqCmp x y ar br.
+listPrefEqCmp : unsafe l29 -> l29 -> List l29 -> List l29 -> Bool .
+listPrefEqCmp x y ar br = case x == y of True -> listPrefEq ar br | False -> False.
+listSubGo a b la lb = case listPrefEq (listDrop a (la - lb)) b of True -> listTake a (la - lb) | False -> a.
+
+# the blessed list recursion scheme (recursive INSIDE, marked honestly;
+# callers stay safe -- the library boundary is the trust line)
+listFold : unsafe (a -> b -> b) -> b -> List a -> b .
+listFold f z l = case l of Nil -> z | x :: r -> listFold f (f x z) r.
+listMap : (a -> b) -> (l : List a | measure l) -> List b .
+listMap f l = case l of Nil -> Nil | x :: r -> f x :: listMap f r.
+
+List = Struct Add Functor {
+  fold = fn f z l -> listFold f z l,
+  map = fn f l -> listMap f l,
+  (+) = fn a b -> listAppend a b,
+  (-) = fn a b -> listSub a b,
+  zero = Nil,
+  len = fn l -> listLen l,
+  take = fn l n -> listTake l n,
+  drop = fn l n -> listDrop l n
+}.
+
+# ---- List helpers (bare functions; List is the built-in `::`/Nil type) ------
+
+fromTo : unsafe Int -> Int -> List Int .
+fromTo a b = case a > b of True -> Nil | False -> a :: fromTo (a + 1) b.
+mapV : unsafe (l31 -> m31) -> List l31 -> List m31 .
+mapV f v = case v of Nil -> Nil | x :: rest -> f x :: mapV f rest.
+sumV : unsafe List Int -> Int .
+sumV v = case v of Nil -> 0 | x :: rest -> x + sumV rest.
+
+zipV : unsafe List f -> List j -> List (f, j) .
+zipV xs ys = case (xs, ys) of
+    (x :: xr, y :: yr) -> (x, y) :: zipV xr yr
+  | _ -> Nil.
+fstV : unsafe List (n31, o31) -> List n31 .
+fstV ps = case ps of Nil -> Nil | (a, _) :: rest -> a :: fstV rest.
+sndV : unsafe List (q31, p31) -> List p31 .
+sndV ps = case ps of Nil -> Nil | (_, b) :: rest -> b :: sndV rest.
+mapFstV : unsafe (r31 -> t31) -> List (r31, s31) -> List (t31, s31) .
+mapFstV f ps = case ps of Nil -> Nil | (a, b) :: rest -> (f a, b) :: mapFstV f rest.
+mapSndV : unsafe (v31 -> w31) -> List (u31, v31) -> List (u31, w31) .
+mapSndV f ps = case ps of Nil -> Nil | (a, b) :: rest -> (a, f b) :: mapSndV f rest.
+
+# ---- the parallel collections' hook ----------------------------------------
+# std/list's parMap and parMapReduce hand their chunks to parMapList. A
+# builtin program has one thread of control, so here the whole list is one
+# chunk, mapped in order. The Base prelude replaces this definition with the
+# one that runs chunks on other harts (core/prelude.fpr), and Sol's preamble
+# has its own (sol-vm/Sol/Preamble.hs); all three give the same answer.
+parMapList : (List a -> Int) -> (Int -> List a -> (List a, List a)) -> (List a -> b) -> (b -> b -> b) -> List a -> b .
+parMapList length splitAt mapChunk append xs = mapChunk xs.
+
+# ---- Bytes: any octets (D10), and the UTF-8 seam ---------------------------
+# Native `Bytes` is a byte string kept apart from `String` by its type. The
+# operations are Sol's (sol-vm/Sol/ScriptIO.hs `api`), with Sol's results and
+# messages, so one source means the same on both sides (Q6; checked by
+# tests/shared/bytes.fpr). In 1.0 a `String` is also a byte sequence: `chr`
+# makes one byte and slicing counts bytes (docs/2026-12-09-NATIVE-BYTES.md).
+Bytes = Type (BytesOf String).
+
+bytesStr : Bytes -> String .
+bytesStr b = case b of BytesOf s -> s.
+
+bytesFromList : List Int -> Result Bytes String .
+bytesFromList xs = case bytesAllOctets xs of
+    True -> Ok (BytesOf (strJoin "" (mapV chr xs)))
+  | False -> Err "byte values must be integers in 0..255".
+bytesAllOctets : unsafe List Int -> Bool .
+bytesAllOctets xs = case xs of
+    Nil -> True
+  | x :: r -> (case x >= 0 and x <= 255 of True -> bytesAllOctets r | False -> False).
+
+bytesToList : Bytes -> List Int .
+bytesToList b = s = bytesStr b; bytesCodes s (strlen s - 1) Nil.
+bytesCodes : unsafe String -> Int -> List Int -> List Int .
+bytesCodes s i acc = case i < 0 of True -> acc | False -> bytesCodes s (i - 1) (charAt s i :: acc).
+
+bytesAt : Int -> Bytes -> Result Int String .
+bytesAt i b = s = bytesStr b;
+  case i >= 0 and i < strlen s of True -> Ok (charAt s i) | False -> Err "byte index out of range".
+
+bytesSlice : Int -> Int -> Bytes -> Result Bytes String .
+bytesSlice start count b = s = bytesStr b;
+  case start >= 0 and count >= 0 and start + count <= strlen s of
+    True -> Ok (BytesOf (substr s start count))
+  | False -> Err "byte slice out of range".
+
+# fixed-width unsigned reads: a read past the end is None (std/binary's rule)
+bytesUint : Int -> Bool -> Int -> Bytes -> Option Int .
+bytesUint w big at b = s = bytesStr b;
+  case at >= 0 and at + w <= strlen s of
+    True -> Some (bytesUintGo s at w big 0 0)
+  | False -> None.
+bytesUintGo : unsafe String -> Int -> Int -> Bool -> Int -> Int -> Int .
+bytesUintGo s at w big k acc = case k >= w of
+    True -> acc
+  | False -> bytesUintGo s at w big (k + 1) (acc * 256 + charAt s (case big of True -> at + k | False -> at + w - 1 - k)).
+
+# fixed-width writes: the low bits, negatives as two's complement
+bytesPow256 : unsafe Int -> Int .
+bytesPow256 w = case w <= 0 of True -> 1 | False -> 256 * bytesPow256 (w - 1).
+bytesPut : Int -> Bool -> Int -> Bytes .
+bytesPut w big v = m = band v (bytesPow256 w - 1); BytesOf (strJoin "" (bytesPutGo m w big 0 Nil)).
+bytesPutGo : unsafe Int -> Int -> Bool -> Int -> List String -> List String .
+bytesPutGo m w big k acc = case k >= w of
+    True -> acc
+  | False -> bytesPutGo m w big (k + 1) (chr (band (m / bytesPow256 (case big of True -> k | False -> w - 1 - k)) 255) :: acc).
+
+bytesSet : Int -> Int -> Bytes -> Result Bytes String .
+bytesSet i v b = s = bytesStr b; n = strlen s;
+  case i >= 0 and i < n of
+    False -> Err "byte index out of range"
+  | True -> (case v >= 0 and v <= 255 of
+      False -> Err "not a byte: {v}"
+    | True -> Ok (BytesOf (strJoin "" [substr s 0 i, chr v, substr s (i + 1) (n - i - 1)]))).
+
+bytesPatch : Int -> Bytes -> Bytes -> Result Bytes String .
+bytesPatch at new b = s = bytesStr b; p = bytesStr new; n = strlen s; k = strlen p;
+  case at >= 0 and at + k <= n of
+    True -> Ok (BytesOf (strJoin "" [substr s 0 at, p, substr s (at + k) (n - at - k)]))
+  | False -> Err "byte patch out of range".
+
+# CRC-32, IEEE 802.3 (zlib's): the check value of "123456789" is 0xCBF43926
+bytesCrc32 : Bytes -> Int .
+bytesCrc32 b = s = bytesStr b; bxor (bytesCrcGo s 0 (strlen s) 4294967295) 4294967295.
+bytesCrcGo : unsafe String -> Int -> Int -> Int -> Int .
+bytesCrcGo s i n crc = case i >= n of
+    True -> crc
+  | False -> bytesCrcGo s (i + 1) n (bytesCrcBits (bxor crc (charAt s i)) 8).
+bytesCrcBits : unsafe Int -> Int -> Int .
+bytesCrcBits c k = case k <= 0 of
+    True -> c
+  | False -> bytesCrcBits (case band c 1 == 1 of True -> bxor (BITSHIFTR c 1) 3988292384 | False -> BITSHIFTR c 1) (k - 1).
+
+Bytes = Struct {
+  empty = fn u -> BytesOf "",
+  fromList = fn xs -> bytesFromList xs,
+  toList = fn b -> bytesToList b,
+  len = fn b -> strlen (bytesStr b),
+  at = fn i b -> bytesAt i b,
+  slice = fn start count b -> bytesSlice start count b,
+  concat = fn bs -> BytesOf (strJoin "" (mapV bytesStr bs)),
+  contains = fn needle haystack -> strIndexOf (bytesStr needle) (bytesStr haystack) >= 0,
+  u8 = fn at b -> bytesUint 1 True at b,
+  u16le = fn at b -> bytesUint 2 False at b,
+  u16be = fn at b -> bytesUint 2 True at b,
+  u32le = fn at b -> bytesUint 4 False at b,
+  u32be = fn at b -> bytesUint 4 True at b,
+  u64le = fn at b -> bytesUint 8 False at b,
+  u64be = fn at b -> bytesUint 8 True at b,
+  putU8 = fn v -> bytesPut 1 True v,
+  putU16le = fn v -> bytesPut 2 False v,
+  putU16be = fn v -> bytesPut 2 True v,
+  putU32le = fn v -> bytesPut 4 False v,
+  putU32be = fn v -> bytesPut 4 True v,
+  putU64le = fn v -> bytesPut 8 False v,
+  putU64be = fn v -> bytesPut 8 True v,
+  set = fn i v b -> bytesSet i v b,
+  patch = fn at new b -> bytesPatch at new b,
+  crc32 = fn b -> bytesCrc32 b
+}.
+
+# UTF-8 (Unicode table 3-7). utf8SeqAt answers the length of the well-formed
+# sequence at byte i, or 0. Decoding refuses at the first byte that does not
+# start one; replacing decodes each such byte as U+FFFD, one per byte, as Sol.
+utf8In : String -> Int -> Int -> Int -> Int -> Bool .
+utf8In s j n lo hi = case j < n of True -> (case charAt s j >= lo of True -> charAt s j <= hi | False -> False) | False -> False.
+utf8Tail : String -> Int -> Int -> Int -> Int -> Int -> Int .
+utf8Tail s i n w lo hi = case utf8In s (i + 1) n lo hi of
+    False -> 0
+  | True -> (case w == 2 of
+      True -> 2
+    | False -> (case utf8In s (i + 2) n 128 191 of
+        False -> 0
+      | True -> (case w == 3 of True -> 3 | False -> (case utf8In s (i + 3) n 128 191 of True -> 4 | False -> 0)))).
+utf8SeqAt : String -> Int -> Int -> Int .
+utf8SeqAt s i n = c = charAt s i;
+  if c < 128 then 1
+  else if c < 194 then 0
+  else if c <= 223 then utf8Tail s i n 2 128 191
+  else if c == 224 then utf8Tail s i n 3 160 191
+  else if c <= 236 then utf8Tail s i n 3 128 191
+  else if c == 237 then utf8Tail s i n 3 128 159
+  else if c <= 239 then utf8Tail s i n 3 128 191
+  else if c == 240 then utf8Tail s i n 4 144 191
+  else if c <= 243 then utf8Tail s i n 4 128 191
+  else if c == 244 then utf8Tail s i n 4 128 143
+  else 0.
+
+# the first byte offset that does not start a well-formed sequence, or -1
+utf8BadAt : unsafe String -> Int -> Int -> Int .
+utf8BadAt s i n = case i >= n of
+    True -> 0 - 1
+  | False -> (case utf8SeqAt s i n of 0 -> i | k -> utf8BadAt s (i + k) n).
+
+utf8Decode : Bytes -> Result String String .
+utf8Decode b = s = bytesStr b;
+  i = utf8BadAt s 0 (strlen s);
+  if i < 0 then Ok s else Err "invalid UTF-8 at byte {i}".
+
+utf8Replace : String -> String .
+utf8Replace s = n = strlen s; if utf8BadAt s 0 n < 0 then s else strJoin "" (utf8ReplaceGo s 0 0 n Nil).
+# run: where the current well-formed run began; pieces are kept reversed
+utf8ReplaceGo : unsafe String -> Int -> Int -> Int -> List String -> List String .
+utf8ReplaceGo s run i n acc = case i >= n of
+    True -> utf8Rev (substr s run (i - run) :: acc) Nil
+  | False -> (case utf8SeqAt s i n of
+      0 -> utf8ReplaceGo s (i + 1) (i + 1) n ("\xEF\xBF\xBD" :: substr s run (i - run) :: acc)
+    | k -> utf8ReplaceGo s run (i + k) n acc).
+utf8Rev : unsafe List String -> List String -> List String .
+utf8Rev xs acc = case xs of Nil -> acc | x :: r -> utf8Rev r (x :: acc).
+
+# streaming: at most three bytes of an unfinished sequence carry to the next
+# chunk; a prefix that can no longer become valid is decoded now (Sol's rule)
+utf8Incomplete : String -> Int -> Int -> Bool .
+utf8Incomplete s i n = c = charAt s i; have = n - i;
+  w = if c >= 194 and c <= 223 then 2 else if c >= 224 and c <= 239 then 3 else if c >= 240 and c <= 244 then 4 else 0;
+  w > have and utf8AllCont s (i + 1) n and utf8SecondOk s i n c.
+utf8AllCont : unsafe String -> Int -> Int -> Bool .
+utf8AllCont s j n = case j >= n of True -> True | False -> (case utf8In s j n 128 191 of True -> utf8AllCont s (j + 1) n | False -> False).
+utf8SecondOk : String -> Int -> Int -> Int -> Bool .
+utf8SecondOk s i n c = case i + 1 >= n of
+    True -> True
+  | False -> x = charAt s (i + 1);
+      (c != 224 or x >= 160) and (c != 237 or x < 160) and (c != 240 or x >= 144) and (c != 244 or x < 144).
+utf8SplitAt : unsafe String -> Int -> Int -> Int .
+utf8SplitAt s i n = case i >= n of True -> n | False -> (case utf8Incomplete s i n of True -> i | False -> utf8SplitAt s (i + 1) n).
+utf8Chunk : Bool -> Bytes -> Bytes -> Bool -> Result (String, Bytes) String .
+utf8Chunk replace carry chunk final = c = bytesStr carry;
+  case strlen c > 3 of
+    True -> Err "UTF-8 carry must contain at most three bytes"
+  | False -> s = strcat c (bytesStr chunk); n = strlen s;
+      cut = if final then n else utf8SplitAt s (if n > 3 then n - 3 else 0) n;
+      prefix = substr s 0 cut; rest = BytesOf (substr s cut (n - cut));
+      if replace then Ok (utf8Replace prefix, rest)
+      else (case utf8Decode (BytesOf prefix) of Ok t -> Ok (t, rest) | Err why -> Err why).
+
+Utf8 = Struct {
+  encode = fn s -> Ok (BytesOf s),
+  decode = fn b -> utf8Decode b,
+  decodeReplace = fn b -> utf8Replace (bytesStr b),
+  decodeChunk = fn carry chunk final -> utf8Chunk False carry chunk final,
+  decodeChunkReplace = fn carry chunk final -> utf8Chunk True carry chunk final
+}.

@@ -1,6 +1,6 @@
 # fpr watch interactive.fpr --module math
 # Type + and Enter to add, r to reset, q to quit. Commit math in another terminal.
-unsafe base.
+unsafe extbase.
 MV = use "std/mvu".
 Live = use "std/livereload".
 O = use "std/os".

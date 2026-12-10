@@ -1,4 +1,4 @@
-profile base.
+profile extbase.
 # std/live's in-turn commands (Append, Put, WriteFile, Now, Took): performed in
 # order after `update`, each reply run through `update` at once in the same
 # turn, the other commands handed back for the driver, and a failed durable

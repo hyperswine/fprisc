@@ -863,7 +863,7 @@ doctorMain version args = do
   row "fpr" identity
   row "executable" real
   row "home" (home ++ (if isJust envHome then "  (FPR_HOME)" else ""))
-  missing <- filterM' (fmap not . doesPathExist') [home </> "core" </> "prelude.fpr", home </> "std", home </> "sol" </> "lib", home </> "runtime", home </> "machine" </> "posix", home </> "machine" </> "unix"]
+  missing <- filterM' (fmap not . doesPathExist') [home </> "core" </> "builtin.fpr", home </> "core" </> "prelude.fpr", home </> "std", home </> "sol" </> "lib", home </> "runtime", home </> "machine" </> "posix", home </> "machine" </> "unix"]
   if null missing then row "files" "core, std, sol/lib, runtime, machine: present"
   else problem problems "files" ("missing " ++ unwords (map (makeRelative home) missing))
   meta <- tryRead (home </> "toolchain.json")

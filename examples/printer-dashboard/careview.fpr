@@ -1,3 +1,5 @@
+profile extbase.
+
 G = use "std/view".
 UI = use "presentation".
 Care = use "care".

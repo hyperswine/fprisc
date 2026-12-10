@@ -105,30 +105,43 @@ readRequest : ST.Stream -> Result { method : String, path : String, query : Stri
 readRequest conn = serverRequestOn limits (ST.reader conn).
 readRequestWith : { header : Int, body : Int, readMs : Int } -> ST.Stream -> Result { method : String, path : String, query : String, headers : List (String, String), body : String } String .
 readRequestWith lim conn = serverRequestOn lim (ST.reader conn).
-serverRequestOn lim rd = case ST.readUntilWithin lim.readMs lim.header "\r\n\r\n" rd of (res, r) ->
-  (case res of
-      Err why -> Err "header: {why}"
-    | Ok head -> requestFrom lim (S.split "\r\n" head) r).
+serverRequestOn lim rd = case nextRequest lim rd of (res, _) -> res.
 
-requestFrom lim ls r = case ls of
-    Nil -> Err "empty request"
+# one request from a Reader, and the Reader to go on with: a request
+# pipelined behind it stays buffered there (a server that keeps the
+# connection reads it next)
+nextRequest : { header : Int, body : Int, readMs : Int } -> ST.Reader -> (Result { method : String, path : String, query : String, headers : List (String, String), body : String } String, ST.Reader) .
+nextRequest lim rd = case ST.readUntilWithin lim.readMs lim.header "\r\n\r\n" rd of (res, r) ->
+  (case res of
+      Err why -> (Err "header: {why}", r)
+    | Ok head -> requestOfHead lim head r).
+
+# a request whose head (everything before the blank line) was read already;
+# its body, if it has one, comes from the Reader
+requestOfHead : { header : Int, body : Int, readMs : Int } -> String -> ST.Reader -> (Result { method : String, path : String, query : String, headers : List (String, String), body : String } String, ST.Reader) .
+requestOfHead lim head r = case S.split "\r\n" head of
+    Nil -> (Err "empty request", r)
   | line :: hs -> (case S.split " " line of
         method :: target :: _ -> withBody lim method target (parseHeaders hs) r
-      | _ -> Err "malformed request line").
+      | _ -> (Err "malformed request line", r)).
+
+# the request line's target split at its "?": (path, query)
+splitTarget : String -> (String, String) .
+splitTarget target =
+  at = strIndexOf "?" target;
+  (if at < 0 then target else S.left at target, if at < 0 then "" else S.dropLeft (at + 1) target).
 
 withBody lim method target hs r =
-  at = strIndexOf "?" target;
-  path = if at < 0 then target else S.left at target;
-  query = if at < 0 then "" else S.dropLeft (at + 1) target;
+  (path, query) = splitTarget target;
   case bodyLength hs of
-    Err why -> Err why
+    Err why -> (Err why, r)
   | Ok n ->
-      if n > lim.body then Err "body: larger than {lim.body} bytes (content-length {n})"
-      else if n == 0 then Ok { method = method, path = path, query = query, headers = hs, body = "" }
-      else case ST.readExactlyWithin lim.readMs n r of (res, _) ->
+      if n > lim.body then (Err "body: larger than {lim.body} bytes (content-length {n})", r)
+      else if n == 0 then (Ok { method = method, path = path, query = query, headers = hs, body = "" }, r)
+      else case ST.readExactlyWithin lim.readMs n r of (res, r2) ->
           (case res of
-              Ok body -> Ok { method = method, path = path, query = query, headers = hs, body = body }
-            | Err why -> Err "body: {why}").
+              Ok body -> (Ok { method = method, path = path, query = query, headers = hs, body = body }, r2)
+            | Err why -> (Err "body: {why}", r2)).
 
 bodyLength : List (String, String) -> Result Int String .
 bodyLength hs = case headerGo "content-length" hs of

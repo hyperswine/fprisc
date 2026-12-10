@@ -9,16 +9,20 @@ module Sol.Main.Imports where
 import qualified Compiler.Editor as Editor
 import Control.Monad (forM, unless, when)
 import Data.IORef
-import Data.List (isPrefixOf, isSuffixOf)
+import Data.List (intercalate, isInfixOf, isPrefixOf, isSuffixOf)
 import qualified Data.Map.Strict as M
 import qualified Data.Set as S
 import Effects (fileHasEffects)
+import qualified Layers
+import Modules (GraphNode (..))
 import Sol.Cache (ImportStamp, sourceDigest)
 import Sol.Diagnostic (diagnostic, verbose)
 import Sol.Lang
 import Sol.Mod (parseCachedSource, resolveModuleParsedWith)
+import System.Environment (lookupEnv)
 import System.Exit (exitFailure)
-import System.FilePath (takeDirectory, takeExtension)
+import System.FilePath (takeDirectory, takeExtension, (</>))
+import System.IO (hPutStrLn, stderr)
 import System.IO.Unsafe (unsafePerformIO)
 
 -- For every name a spliced module defines: whether that module's file has
@@ -44,10 +48,37 @@ moduleEffects = unsafePerformIO (newIORef M.empty)
 expandUses :: Int -> String -> (FilePath -> IO Bool) -> IORef (S.Set Name) -> IORef (M.Map String String) -> IORef [ImportStamp] -> String -> FilePath -> [STop] -> IO [STop]
 expandUses = expandUsesWith Editor.disabled
 
+-- The std layer gate on Sol's import path (Layers.hs,
+-- docs/2026-12-09-STD-LAYER-GATE.md): each expansion records the file it
+-- expanded and the modules its `use` lines resolved to, keyed by module hash
+-- ("" is the script), and the top-level call judges that graph with the
+-- policy the compiler uses. Sol's profile admits every layer, so what it can
+-- refuse is a layered module importing a higher one and a module beside a
+-- catalogue with no row. FPR_LAYER_GATE=report prints the findings and goes
+-- on; =off skips the gate.
+{-# NOINLINE layerGraph #-}
+layerGraph :: IORef (M.Map String GraphNode)
+layerGraph = unsafePerformIO (newIORef M.empty)
+
 expandUsesWith :: Editor.Report -> Int -> String -> (FilePath -> IO Bool) -> IORef (S.Set Name) -> IORef (M.Map String String) -> IORef [ImportStamp] -> String -> FilePath -> [STop] -> IO [STop]
-expandUsesWith report 0 _ _ _ _ _ _ _ _ = Editor.problem report "import" "Module nesting too deep" Nothing >> diagnostic "[sol] use: module nesting too deep" >> exitFailure >> pure []
-expandUsesWith report depth prefix isTrusted trustRef seenRef stampsRef impExt baseDir tops = do
+expandUsesWith report depth prefix isTrusted trustRef seenRef stampsRef impExt baseDir tops
+  | null prefix = do
+      writeIORef layerGraph M.empty
+      out <- expandUsesIn ("", scriptNode, "") report depth prefix isTrusted trustRef seenRef stampsRef impExt baseDir tops
+      gateSolImports report
+      pure out
+  | otherwise = expandUsesIn ("", baseDir </> "(module)", "") report depth prefix isTrusted trustRef seenRef stampsRef impExt baseDir tops
+  where
+    -- callers pass the script's directory, not its name; the script is not a
+    -- module of a layered library, so its own place is never judged (below)
+    scriptNode = baseDir </> "(script)"
+
+-- the importer's (module hash, file, source), then expandUsesWith's arguments
+expandUsesIn :: (String, FilePath, String) -> Editor.Report -> Int -> String -> (FilePath -> IO Bool) -> IORef (S.Set Name) -> IORef (M.Map String String) -> IORef [ImportStamp] -> String -> FilePath -> [STop] -> IO [STop]
+expandUsesIn _ report 0 _ _ _ _ _ _ _ _ = Editor.problem report "import" "Module nesting too deep" Nothing >> diagnostic "[sol] use: module nesting too deep" >> exitFailure >> pure []
+expandUsesIn (selfHash, selfPath, selfSrc) report depth prefix isTrusted trustRef seenRef stampsRef impExt baseDir tops = do
   let aliases = [(mn, spec) | TUse mn spec <- tops]
+  usesRef <- newIORef []
   pairs <- forM aliases $ \(mn, spec) -> do
     srcRef <- newIORef ""
     let record file body = do
@@ -75,6 +106,7 @@ expandUsesWith report depth prefix isTrusted trustRef seenRef stampsRef impExt b
         modifyIORef' moduleEffects (M.union (M.fromList [(prefix ++ mn ++ "." ++ n, featured) | TBind n _ _ _ <- mtops0]))
         unless pinned $
           verbose ("[sol] use (compile): " ++ spec ++ " resolves to " ++ spec ++ "#b3:" ++ h ++ " (pin this)")
+        modifyIORef' usesRef ((useLine selfSrc mn spec, spec, h) :)
         seen <- readIORef seenRef
         case M.lookup h seen of
           Just finalName -> do
@@ -86,7 +118,7 @@ expandUsesWith report depth prefix isTrusted trustRef seenRef stampsRef impExt b
             pure ([], (mn, localName))
           Nothing -> do
             modifyIORef' seenRef (M.insert h (prefix ++ mn))
-            mtops1 <- expandUsesWith report (depth - 1) (prefix ++ mn ++ ".") isTrusted trustRef seenRef stampsRef (takeExtension mpath) (takeDirectory mpath) mtops0
+            mtops1 <- expandUsesIn (h, mpath, msrc) report (depth - 1) (prefix ++ mn ++ ".") isTrusted trustRef seenRef stampsRef (takeExtension mpath) (takeDirectory mpath) mtops0
             let defs = [t | t <- mtops1, notEval t]
                 own = topNames defs
                 -- an .fpr module's references to Core builtins it does not
@@ -94,11 +126,46 @@ expandUsesWith report depth prefix isTrusted trustRef seenRef stampsRef impExt b
                 marks = if takeExtension mpath == ".fpr" then coreBuiltinMarks own else M.empty
                 rn = M.union (M.fromList [(n, mn ++ "." ++ n) | n <- own]) marks
             pure (renameTops rn defs, (mn, mn))
+  uses <- readIORef usesRef
+  modifyIORef' layerGraph (M.insert selfHash (GraphNode selfPath selfHash (reverse uses)))
   let aliasMap = M.fromList (map snd pairs)
   pure (concatMap fst pairs ++ qualifyUses aliasMap tops)
   where
     notEval TEval {} = False
     notEval _ = True
+
+-- the line of `ALIAS = use "SPEC"` in a module's source (0 when unknown, as
+-- for the script, whose source this module is not given)
+useLine :: String -> String -> String -> Int
+useLine src alias spec =
+  case [n | (n, l) <- zip [1 ..] (lines src), quoted `isInfixOf` l, hit l] ++ [n | (n, l) <- zip [1 ..] (lines src), quoted `isInfixOf` l] of
+    n : _ -> n
+    [] -> 0
+  where
+    quoted = "use \"" ++ spec ++ "\""
+    hit l = let t = dropWhile (== ' ') l in (alias ++ " ") `isPrefixOf` t || (alias ++ "=") `isPrefixOf` t
+
+gateSolImports :: Editor.Report -> IO ()
+gateSolImports report = do
+  mode <- maybe "enforce" id <$> lookupEnv "FPR_LAYER_GATE"
+  graph <- readIORef layerGraph
+  case M.lookup "" graph of
+    Just root | mode /= "off", not (null (gnUses root)) -> do
+      r <- Layers.layerReport (Just "sol") (root, M.elems (M.delete "" graph))
+      let script = gnPath root
+          judged f = case f of
+            Layers.Unrowed p _ -> not (script `isSuffixOf` p || p `isSuffixOf` script)
+            _ -> True
+          findings = map Layers.renderFinding (filter judged (Layers.lrFindings r))
+      if mode == "report"
+        then do
+          mapM_ (\m -> hPutStrLn stderr ("layer: " ++ m)) findings
+          mapM_ (\p -> hPutStrLn stderr ("layer: " ++ p ++ " is a committed version from the store, and std/layer-identities.tsv has no row for its hash: its layer is not known")) (Layers.lrPinned r)
+        else unless (null findings) $ do
+          mapM_ (\m -> Editor.problem report "layer" m Nothing) findings
+          hPutStrLn stderr (intercalate "\n" (map ("error: " ++) findings))
+          exitFailure
+    _ -> pure ()
 
 -- rewrite references through `Local = target.` aliases whose target the
 -- merged program DEFINES: structs (the original case), and -- for the
