@@ -19,7 +19,8 @@ How to read it. Every clause carries one of three marks:
 
 Apart from the **[decided]** clauses, nothing here is decided by this page. A clause becomes a rule when the owner
 accepts it and it has a test (the conformance suite of core spec §5.5 stage 0
-does not exist yet; each **[is]** clause below is a candidate case for it).
+is `tests/conformance/`: 32 programs at `bb980031`, 8 December, not yet
+mapped to clauses; each **[is]** clause below is a candidate case for it).
 
 Evidence. Checked on 26 Nov 2026 against `main` at `f607eb59` plus the branch
 `zero-cost-named-keys`, with `fpr 0.16.0-dev` on macOS arm64, posix, Base
@@ -34,6 +35,14 @@ Amended 4 December 2026 for the effect syntax (§1 effect words, §2 rows,
 `effectOp`, the `Effect`/`Coeffect` formers, `sigClause`, `callbackParam`,
 `getE`, `withE`, `performE`, `forwardE`, `exitE`, `handleE`, `stageE`) and
 the Sol statement forms in `sol-vm`. The clauses added that day say so.
+
+**Amended 8 December 2026** for the [v1.0 goal amendment](2026-12-08-V1-GOAL-AMENDMENT.md),
+against `main` at `bb980031`: §3 (`fn` `_`, case `when`), §5 (`String` is
+bytes in 1.0; UTF-8-valid `String` is 2.0), §6 (or- and as-patterns,
+refutable `let`, recursion budgets), §8 (trust list and 1.0 policy), §9
+(module identity hash to BLAKE3), and the §12 checklist. The conformance
+suite of core spec §5.5 stage 0 now exists as `tests/conformance/` (32
+programs at that tip) and is not yet mapped to clauses.
 
 ---
 
@@ -156,12 +165,16 @@ Precedence, loosest first:
 
 - **[is]** `not` is a function. There is no `&&` or `||`.
 - **[is] `if c then a else b`** is `case c of True -> a | False -> b`.
-- **[is] `case e of p -> block | p -> block`.** Arms take no guards; guards
-  exist on clauses only. An unparenthesised `case` inside an arm takes the
-  arms that follow it.
-- **[is] `fn x y -> block`.** Parameters are plain lowercase names.
-- **[decide] `fn` refuses `_` and patterns** (`fn k _ -> k` is a parse error).
-  Listed as a porting cost in the [Sol review](2026-11-26-SOL-SCRIPTING-REVIEW.md).
+- **[is] `case e of p -> block | p -> block`.** An unparenthesised `case`
+  inside an arm takes the arms that follow it. **Updated 8 December:** case
+  arms may take a `when` guard (Patterns Slice 1, `46c08cbf`;
+  [patterns design](2026-12-02-PATTERNS-AND-ENUMS-DESIGN.md)). Guards also
+  exist on clauses. A guarded arm or clause never counts as covering.
+- **[is] `fn x y -> block`.** Parameters are plain lowercase names or `_`.
+  **Updated 8 December:** `fn _` is accepted (conformance
+  `lambda-wildcard`). The 26 November `[decide]` that `fn` refuses `_` is
+  withdrawn as stale. `fn` still refuses patterns (`fn (a, b) ->` is a
+  parse error), unless a later slice lands before the freeze.
 - **[is] A block** is `stmt; stmt; expr`. A statement binds: `name = e;`,
   `name params = e;` (a local function), or `pattern = e;`. A bare `e;` is a
   parse error; write `_ = e;`. Blocks appear in clause bodies, case arms, `if`
@@ -231,18 +244,17 @@ Precedence, loosest first:
   bytes, positions start at 0, slices are half-open. `strlen "é"` is 2.
   `charAt s i` answers the byte and traps out of range. `substr s off len`
   clamps. `chr n` makes one byte and traps outside 0..255.
-- **[decided 26 Nov 2026] `String` is valid UTF-8, indexed by byte.**
-  Validity is checked where a string is built from bytes; lengths and
-  positions stay byte offsets, as today. Code points come from explicit
-  functions: `String.codes` answers code points, and `String.fromCodes`
-  answers an `Option` (`None` for a value that is not a code point).
-  Arbitrary bytes live in `Bytes`. Sol's string length changes to bytes to
-  match. *Not implemented:* nothing validates today (`chr 233` is a one-byte
-  string that is not UTF-8); `String.codes`/`fromCodes` work on bytes.
-  Native `Bytes` landed 9 Dec 2026 with Sol's operations
-  ([native Bytes](2026-12-09-NATIVE-BYTES.md)). *Settled 8 Dec 2026 (Jack):*
-  `chr` stays a byte maker, and a slice inside a code point answers the bytes
-  asked for: slicing stays byte-based until 2.0.
+- **[decided 8 Dec 2026] In 1.0 a `String` is bytes**, as the `[is]` clause
+  above. The 26 November decision that `String` is valid UTF-8, indexed by
+  byte, with code points from explicit `String.codes` / `fromCodes` and
+  arbitrary octets in `Bytes`, is **moved to 2.0** (D10;
+  [goal amendment](2026-12-08-V1-GOAL-AMENDMENT.md) §1.5). **1.0 must still
+  ship a native `Bytes` type** for arbitrary octets, with one meaning on
+  native and Sol. Native `Bytes` and `Utf8` landed 9 December with Sol's
+  operations ([native Bytes](2026-12-09-NATIVE-BYTES.md)). `String` validity
+  is not checked (`chr 233` is a one-byte string); `String.codes`/`fromCodes`
+  work on bytes. `chr` stays a byte maker and slicing stays byte-based until
+  2.0; their behavior under a UTF-8 `String` waits with D10 for 2.0.
 - **[is] Interpolation** `"{e}"` renders `e` with the value printer:
   `True`; `[1, 2]`; `(1, a)`; `{a = 1, b = x}`; `B q 2`; `Some (Some x)`;
   `A (-1)`. Strings inside a structure are printed without quotes or escapes.
@@ -290,8 +302,10 @@ Precedence, loosest first:
 
 - **[is] Patterns:** `_`, a variable, a non-negative integer literal, a
   string literal, `Con p*`, `(p, q)`, `[p, q]`, `p :: q`, `{f, g}` (binds the
-  named fields; cannot fail), `(s : SigName)`. No negative literal, float,
-  as-pattern, or pattern nested inside a record pattern.
+  named fields; cannot fail), `(s : SigName)`. **Updated 8 December
+  (Patterns Slice 1, `46c08cbf`):** or-patterns (`p | q`) and contextual
+  as-patterns (`pat as name`) are accepted. No negative literal, float, or
+  pattern nested inside a record pattern.
 - **[is] Clauses are tried in source order; the first match wins.** Guards
   are tried left to right; a guard is a Boolean expression or `pat <- e`,
   which binds for the later guards and the body. A failed guard falls through
@@ -301,9 +315,11 @@ Precedence, loosest first:
   catch-all; an arm that cannot be reached is refused. The clauses of a
   function must cover their arguments; a guarded clause never counts as
   covering, so a function needs an unguarded last clause.
-- **[decide] A refutable pattern in a block is not checked.**
-  `h :: t = xs;` compiles and traps at run time when `xs` is empty. Either
-  check it like `case` or require a pattern that cannot fail there.
+- **[decided 8 Dec 2026] A refutable pattern in a block is a compile error
+  before 1.0-rel.** Today `h :: t = xs;` still compiles and traps at run
+  time when `xs` is empty (the 26 November `[decide]`). The 1.0 rule is the
+  one in the [patterns design](2026-12-02-PATTERNS-AND-ENUMS-DESIGN.md):
+  only an irrefutable pattern is accepted there. *Not yet implemented.*
 - **[is] Local definitions** capture the names in scope when they are made.
 - **[decide] Shadowing is silent,** for a local, a parameter and a top-level
   name alike (Sol warns on shadowed prelude names since `1b1072b2`).
@@ -317,13 +333,11 @@ Precedence, loosest first:
 - **[defect] Local recursion escapes the rule.** A recursive function defined
   inside a block compiles with no marker, and `fpr stdcheck` accepts it. The
   safety graph covers top-level names only.
-- **[decided in outline, 26 Nov 2026] Unproved recursion is budget-checked
-  by default in Base; ExtBase and Sol follow Base.**
-  Builtin and bounded units keep today's rule (a proof or `unsafe`)
-  unless the project's `fpr.toml` turns the check on. The
-  mechanism, and what is still open (the default limit, the project file
-  being outside the module hash, server loops, what callers owe), is in
-  [recursion budgets](2026-11-26-RECURSION-BUDGETS.md). *Not implemented.*
+- **[decided 8 Dec 2026] Recursion budgets are 1.x additive.** 1.0 keeps
+  the `[is]` rule above (a verified `measure` or `unsafe`). The 26 November
+  outline that unproved recursion would be budget-checked by default in
+  Base ([recursion budgets](2026-11-26-RECURSION-BUDGETS.md)) is deferred;
+  *not implemented.*
 - **[decide] Two checkers, two rules.** An ordinary compile accepts an
   `unsafe`-marked recursion; `fpr stdcheck` refuses any recursion without a
   verified measure and treats a name containing "unsafe" as the marker.
@@ -400,10 +414,16 @@ Precedence, loosest first:
   `Sys.arena`, `Sys.loop`, `drop`, `keep` and `arcLive`.
 - **[is] `unsafe` means "the compiler cannot bound this recursion".** It says
   nothing about memory. `Mem.*`, `Addr.*` and `CPU.*` carry no marker.
-- **[decide] The trust boundary.** 88 library files are approved by a list in
-  the compiler, described there as transitional policy, not proof. Three
-  hash-map primitives are usable by one std file only. 1.0-rel needs to name
-  what is trusted, by whom, and how a module enters or leaves the list.
+- **[decided 8 Dec 2026] The trust boundary** is a named transitional
+  policy, not a proof: `approvedLibraries` in `compiler/Safety.hs`. At
+  `bb980031` the list has **98** paths (84 `std/`, 14 `sol/lib/`); the
+  earlier figure of 88 on this page was stale. Three hash-map primitives
+  are usable by one std file only. **1.0-rel** requires an explicit
+  `unsafe` signature on every unsafe function (no hidden unsafety in std),
+  stale markers removed, a **published shrink target**, and a named owner
+  of entry and exit
+  ([goal amendment](2026-12-08-V1-GOAL-AMENDMENT.md) §1.6). The target and
+  the owner are not yet published.
 
 ## 9. Modules
 
@@ -415,13 +435,15 @@ Precedence, loosest first:
   `.fpr/store/<hash>.fpr` is used: looked up under the working directory,
   then the home and path roots. A missing or different module with no stored
   copy is an error.
-- **[is] The hash** is 64 bits (FNV-1a, 16 hex digits) over the compiler's
-  printout of the module's syntax tree with positions removed and each `use`
-  replaced by the hash it resolved to. So it covers the module and everything
-  it imports; comments and spacing do not change it.
-  *Status (9 Dec 2026):* replaced before 1.0 by 128 bits of BLAKE3 over the
-  same printout, written `#b3:` and 32 hex digits; a 16-digit pin is refused
-  with the re-pin command `fpr repin` ([BLAKE3 module hash](2026-12-09-BLAKE3-MODULE-HASH.md)).
+- **[is] The hash** is 128 bits of BLAKE3, written `#b3:` and 32 hex digits,
+  over the
+  compiler's printout of the module's syntax tree with positions removed
+  and each `use` replaced by the hash it resolved to. So it covers the
+  module and everything it imports; comments and spacing do not change it.
+  The 8 December decision to replace FNV-1a-64 landed 9 December: a
+  16-digit pin is refused with the migration command `fpr repin`
+  ([goal amendment](2026-12-08-V1-GOAL-AMENDMENT.md) §1.8;
+  [BLAKE3 module hash](2026-12-09-BLAKE3-MODULE-HASH.md)).
 - **[is] A module's identity is its hash.** A type is `T@hash`: two versions
   of a module can be linked into one program, and their values do not mix
   (`cannot unify T@… with T@…`). Two files with the same hash are the same
@@ -430,14 +452,11 @@ Precedence, loosest first:
   `name version hash`. The same hash is a no-op; a signature that only grows
   is a patch; anything else is a major version and needs `--major`.
   `fpr pin` writes pins into a file.
-- **[decide] Is the hash an integrity guarantee?** It is not
-  collision-resistant, and it changes whenever the compiler's syntax tree
-  changes shape (one special case already exists to keep old pins valid).
-  Freezing pins at 1.0-rel freezes that printout. Core spec Q10 says packages
-  are "identified by hash" without choosing the hash.
-  *Status (9 Dec 2026):* the hash is chosen: BLAKE3, 128 bits (Jack, 9 Dec
-  2026; [BLAKE3 module hash](2026-12-09-BLAKE3-MODULE-HASH.md)). It is
-  collision-resistant; the printout it covers is still the compiler's.
+- **[decide] What is frozen about the hash input?** BLAKE3, 128 bits, is
+  collision-resistant, but the printout it covers is still the compiler's
+  and can change when its syntax tree changes shape. The migration is
+  documented in [BLAKE3 module hash](2026-12-09-BLAKE3-MODULE-HASH.md);
+  what is frozen about the printout remains to be decided.
 - **[decide] The store is found from the working directory,** not from the
   project or the importing file.
 - **[decide] Deprecated std names** are rewritten for an unpinned `use` only.
@@ -538,13 +557,20 @@ used once per path; `unsafe` and `measure`; pins.
 1. **Fix the defects** (they need no decision): `==` on structures holding
    floats; names beginning with `case`/`of`/`Type`; local recursion escaping
    the safety rule; the four linear leaks.
-2. **Implement the four decisions of 26 November** (preconditions by
-   layer, §7; nullary definitions by purity and source-order evaluation, §4;
-   UTF-8 strings indexed by byte, §5). Two of them wait on designs the core
-   spec owes: bounded units (§2) and the effect bit (Q3).
-3. **Decide the remaining [decide] clauses.** In order of how much rests on
-   them: the meaning of "safe" and the trust list (§6, §8); the mailbox and ordering contract (§10); module hash and store (§9);
-   then the smaller surface items.
+2. **Implement the decided work that is not yet in the tree**, including
+   the 26 November decisions that still stand (preconditions by layer, §7;
+   nullary definitions by purity and source-order evaluation, §4), native
+   `Bytes` (§5; UTF-8-valid `String` is now 2.0), the refutable-`let`
+   error, BLAKE3 module identity, Sol opt-in for the named effects
+   surface, and the 1.0 trust-list policy (§8). Bounded units (§2) still
+   wait on a design. Q3 is a contract-level property for 1.0 (3 December),
+   not a type-level bit.
+3. **Decide the remaining [decide] clauses.** The meaning of "safe" and
+   the trust list (§6, §8) and the module-identity hash (§9) were decided
+   in outline on 8 December; what remains is to publish the shrink target
+   and the list owner, and to specify the BLAKE3 migration. Then: the
+   mailbox and ordering contract (§10); the store location; the smaller
+   surface items.
 4. **Turn each accepted [is] and [decided] clause into a conformance case** and run it on
    every target and on Sol; that is stage 0 of the core spec, and it is what
    will show where Sol and the other targets differ from this page.

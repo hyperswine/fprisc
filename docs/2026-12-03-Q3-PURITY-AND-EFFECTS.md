@@ -5,6 +5,12 @@ follows the [effects implementation review](2026-12-03-EFFECTS-IMPLEMENTATION-RE
 and records the fixes made the same day. **Decided the same day: option A and
 every recommendation in §6; what was built is in §7.**
 
+**Status (8 December 2026):** the contract-level Q3 decision in §7 is
+unchanged. The [v1.0 goal amendment](2026-12-08-V1-GOAL-AMENDMENT.md) §1.2
+freezes that contract (`| pure`, `| trusted pure`, `IO`) and the effects
+gate at 1.0, keeps the named surface experimental, and requires Sol to opt
+in. The type-level bit remains 2.0.
+
 ## 1. What Q3 decided, and what it is for
 
 Core spec Q3 (19 November): "an inferred two-level effect (pure /

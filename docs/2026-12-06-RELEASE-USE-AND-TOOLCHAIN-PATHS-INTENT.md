@@ -1,6 +1,10 @@
 # 1.0-rel use and toolchain paths
 
-Status: intent. Complements the [core contract](2026-11-19-V1-CORE-SPEC.md) and conformance suite; this is not a new language spec or a readiness claim.
+Status: intent, **accepted 8 December 2026** as exit criterion 8 of
+[What 1.0-rel requires](2026-12-03-V1-RELEASE-CRITERIA.md)
+([v1.0 goal amendment](2026-12-08-V1-GOAL-AMENDMENT.md) §1.1). Complements the
+[core contract](2026-11-19-V1-CORE-SPEC.md) and conformance suite; this is not
+a new language spec or a readiness claim.
 
 ## The qualitative release gate
 

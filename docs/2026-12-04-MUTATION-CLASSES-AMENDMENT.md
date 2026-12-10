@@ -4,8 +4,9 @@
 [effects and coeffects proposal](2026-12-02-EFFECTS-PROPOSAL.md) (§16.6,
 "External operations") and to
 [each statement is a transaction](2026-11-26-SOL-PROGRESSIVE-COMMITS.md).
-Nothing here is decided and nothing changes code. It uses the declaration
-syntax of the [syntax amendment](2026-12-04-EFFECT-DECLARATION-SYNTAX.md)
+When first written, nothing here was decided and nothing changed code. Later
+the same day §12.10 records decisions and stage 1 was built. It uses the
+declaration syntax of the [syntax amendment](2026-12-04-EFFECT-DECLARATION-SYNTAX.md)
 (PR #145) and the capability tokens of the
 [capabilities amendment](2026-12-03-COEFFECT-CAPABILITIES-AMENDMENT.md)
 (PR #144).
@@ -15,6 +16,11 @@ syntax of the [syntax amendment](2026-12-04-EFFECT-DECLARATION-SYNTAX.md)
 default key of §5.4, the conditional rows of §3.1, the grant modes of §6 and
 the `--plan` of §8, and stages the work. Read §0 to §3 for the idea and §12
 for what is proposed to be built.
+
+**Status (8 December 2026):** mutation classes are part of the named effects
+surface, which the [v1.0 goal amendment](2026-12-08-V1-GOAL-AMENDMENT.md) §1.2
+keeps **explicitly experimental** through 1.0-rel. They are not a 1.0 freeze
+item. Stages 2–3 remain unbuilt as this page already records.
 
 ## 0. In one paragraph
 

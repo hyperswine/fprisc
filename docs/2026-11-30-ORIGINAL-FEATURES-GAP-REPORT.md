@@ -5,6 +5,17 @@ November 2026, AEDT (UTC+11): fprisc main `386b707`, qos `8d649db`, simple-risc
 `7a54f77`, terra-ii `5ed3398`, inventory `cd438dc`, grapher `e0b940d`. Designs
 labelled proposal are not claims about the tree.
 
+**Status note (8 December 2026).** This body is a 30 November assessment and
+is not rewritten. Later facts and the [v1.0 goal amendment](2026-12-08-V1-GOAL-AMENDMENT.md)
+supersede several rows: `List.parMap` and `Vector.parMap` now exist (the
+"zero implementations" / "Missing" line is stale); 1.0 ships `| work` /
+`| alloc` / `| live`, and a board-falsifiable WCET (including Sol bytecode)
+is 1.x, not a 1.0-rel exit criterion; FPRLive / Server.qa / Native Main are
+not language-freeze gates; Lean 4 is not a gate for wrappers; Layer 2
+automatic `map` / `fold` remains deferred. Preconditions (`require`, `len`
+atoms) and Git wrappers have also moved since 30 November; see the living
+v1 pages rather than the glance table below.
+
 WCET, preconditions and parMap were meant to be headline features and still do
 not feel like it. The machinery exists as accounting, contracts and design
 docs. What is missing is a bound a board can falsify, a guard you can drop into

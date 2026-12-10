@@ -1,8 +1,12 @@
 # Checked recursion: per-invocation budgets
 
-Kind: **proposal**, not an implemented rule or a 1.0 decision. Written
+Kind: **proposal**, not an implemented rule. Written
 2026-11-26 against `7ed74a6a` (`zero-cost-named-keys`). Addresses the
 recursion question in [v1.0 semantics §6](2026-11-26-V1-SEMANTICS.md#6-patterns-and-definitions).
+
+**Status (8 December 2026):** the [v1.0 goal amendment](2026-12-08-V1-GOAL-AMENDMENT.md)
+§1.7 places recursion budgets in **1.x** as an additive change. 1.0 keeps
+prove-termination-or-`unsafe`. This page is not a 1.0 must-land.
 
 ## What the budget is for
 

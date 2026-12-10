@@ -1,10 +1,17 @@
 # Capabilities as coeffects (amendment)
 
 3 December 2026. Kind: **proposed amendment** to the
-[effects and coeffects proposal](2026-12-02-EFFECTS-PROPOSAL.md). Nothing here
-is decided and nothing changes code. It answers that proposal's open question
-28.4 ("how scoped capabilities interact with the existing linearity system")
-and gives §6.3's "a capability object" a concrete meaning.
+[effects and coeffects proposal](2026-12-02-EFFECTS-PROPOSAL.md). When first
+written, nothing here was decided and nothing changed code. A first slice
+was later recorded in this page (4 December). It answers that proposal's
+open question 28.4 ("how scoped capabilities interact with the existing
+linearity system") and gives §6.3's "a capability object" a concrete meaning.
+
+**Status (8 December 2026):** the [v1.0 goal amendment](2026-12-08-V1-GOAL-AMENDMENT.md)
+§1.2 keeps the named effects / coeffects / capability surface **explicitly
+experimental** through 1.0-rel, and requires Sol to opt in rather than
+implying the feature. That is the second horn of §6.3 below (do not turn
+the named surface on by default and then treat it as unstable).
 
 ## 0. In one paragraph
 
@@ -272,11 +279,17 @@ Keeping those words contextual, the way `as` is, avoids most renames.
 ### 6.3 What this commits to at 1.0
 
 The gating proposal promises that a program which does not opt in keeps its
-meaning through 1.x. With these defaults, every Sol script counts as opted
-in. So at 1.0-rel, either the effects and capabilities surface becomes a
-stable part of the Sol profile, or Sol as a whole stays explicitly
+meaning through 1.x. With the 4 December defaults, every Sol script counts
+as opted in. So at 1.0-rel, either the effects and capabilities surface
+becomes a stable part of the Sol profile, or Sol as a whole stays explicitly
 experimental. Turning them on by default and then removing them later would
 break every Sol script.
+
+**Decided 8 December 2026** ([goal amendment](2026-12-08-V1-GOAL-AMENDMENT.md)
+§1.2): the named surface stays experimental, and Sol does **not** enable it
+by default at 1.0. Scripts that use the named surface opt in with
+`profile sol, effects.` (or the equivalent), the same way other profiles do.
+The 4 December default must be reversed before the freeze.
 
 ## 7. With effects and handlers
 
