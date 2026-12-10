@@ -167,6 +167,7 @@ approvedLibraries =
     "std/gpio.fpr",
     "std/sortedmap.fpr",
     "std/http.fpr",
+    "std/hostfs.fpr",
     "std/javascript.fpr",
     "std/job.fpr",
     "std/journal.fpr",
