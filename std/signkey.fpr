@@ -4,7 +4,8 @@
 #   Msg = Type (... | KeyFound String | KeySigned String String | KeyFailed String).
 #   keys = Keys.engine "my-app" codec KeyFound KeySigned KeyFailed.
 #   page script = strcat (LJ.src Unit) (Keys.script keys)      -- std/livejs's first
-#   [Keys.importer [UI.Att ...]]                                 -- a file input that restores a key file
+#   Keys.importer [G.Att ...]                                    -- a file input that restores a key file
+#   UI.input UI.field Keys.importing                             -- the same, styled
 #   Live.Emit sid "signkey" (Keys.order Keys.Create)                -- from the session
 #   Keys.verify publicHex message signatureHex                   -- on the server
 #
@@ -42,6 +43,7 @@ J = use "std/json".
 E = use "std/encoding".
 Ed = use "std/ed25519".
 S = use "std/string".
+L = use "std/list".
 
 prefix = "fpr-signkey/v1\n".
 
@@ -67,7 +69,11 @@ order o = J.render (J.object (case o of
 
 # a file input: choosing a key file there makes it the page's key (then found)
 importer : List G.Attr -> G.Node .
-importer attrs = G.Inp (G.Att "type" "file" :: G.Att "accept" ".json,application/json" :: G.Att "data-signkey-import" "" :: attrs).
+importer attrs = G.Inp (L.append importing attrs).
+
+# the attributes that make an input the key-file input (for a styled one: UI.input UI.field Keys.importing)
+importing : List G.Attr .
+importing = [G.Att "type" "file", G.Att "accept" ".json,application/json", G.Att "data-signkey-import" ""].
 
 # does signatureHex sign prefix ++ message for publicHex?
 verify : String -> String -> String -> Bool .
