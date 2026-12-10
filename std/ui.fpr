@@ -395,6 +395,10 @@ overlayDecls o = L.concat [
 # routes): text in a tone, or a column of nodes (a card that opens a page)
 link : Txt -> String -> String -> G.Node .
 link t url s = element "a" (L.append (textAttrs t) (G.nav url)) [G.Txt s].
+# a link the browser follows itself (a file, an object, another site), not a
+# page of the application: `link` keeps the document, this leaves it
+linkOut : Txt -> String -> String -> G.Node .
+linkOut t url s = element "a" (L.append (textAttrs t) [G.Att "href" url]) [G.Txt s].
 linkBox : Stack -> String -> List G.Node -> G.Node .
 linkBox s url kids = element "a" (G.utilities (L.append (stackDecls G.Column s) [G.Foreground G.CurrentColour, G.TextDecoration G.NoDecoration])
   :: L.append (variants s.vary) (G.nav url)) kids.
