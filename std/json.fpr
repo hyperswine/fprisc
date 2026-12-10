@@ -1,6 +1,7 @@
-# Profile boundary: this implementation constructs UTF-8 byte strings.
-# Hosted Sol uses Unicode code-point Strings: use sol/lib/json.sol there.
-# Importing this module in Sol does not establish Unicode compatibility.
+# Strings are UTF-8 bytes in FP-RISC and in Sol alike
+# (docs/2026-11-27-SOL-BYTE-STRINGS.md), so this one source parses and renders
+# the same bytes on both sides; tests/shared/json.fpr holds it to that.
+# (sol/lib/json.sol is gone: std/jsondoc.fpr is the ordered-document model.)
 # std/json.fpr -- JSON: text to a Value and back (ExtBase).
 #
 #   Json = use "std/json".

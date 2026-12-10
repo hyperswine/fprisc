@@ -1,0 +1,26 @@
+# One source, run natively and as Sol (tests/sol-checks/std-shared.sol): std/json
+# (the Map model) must decode and render non-ASCII text to the same bytes on both
+# sides.  Strings are UTF-8 bytes everywhere (docs/2026-11-27-SOL-BYTE-STRINGS.md);
+# before that, Sol counted code points and `\u` escapes came out as one
+# character per UTF-8 byte.
+Json = use "std/json".
+O = use "std/option".
+# raw UTF-8 keys and values, \u escapes of 2, 3 and 4 bytes (a surrogate pair),
+# a control escape, and keys whose byte order is their code-point order
+text = "\{\"z\": \"raw é€😀\", \"é\": \"\\u00e9\\u20ac\\ud83d\\ude00\", \"a\": [\"\\u0001\\t\", \"日本\"], \"😀\": 1}".
+show r = case r of Ok v -> Json.render v | Err e -> "Err {e}".
+textAt k v = case Json.field k v |> O.andThen Json.asString of O.Some t -> t | O.None -> "?".
+main =
+  _ = print (show (Json.parse text));
+  _ = (case Json.parse text of
+      Err e -> print "ERR {e}"
+    | Ok v ->
+        raw = textAt "z" v;
+        esc = textAt "é" v;
+        _ = print "raw {raw} {strlen raw} bytes";
+        _ = print "escaped {esc} {strlen esc} bytes, same as written: {esc == "é€😀"}";
+        _ = print "first bytes {charAt esc 0} {charAt esc 1}";
+        print "roundtrip {(case Json.parse (Json.render v) of Ok w -> Json.equal v w | Err _ -> False)}");
+  _ = print (show (Json.parse "\"\\u00e9\""));
+  # an error after a multi-byte character: the column counts bytes on both sides
+  print (show (Json.parse "\{\"é\" 1}")).
