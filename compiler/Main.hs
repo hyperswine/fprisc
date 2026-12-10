@@ -42,7 +42,7 @@ import GHC.IO.Encoding (mkTextEncoding, setFileSystemEncoding, setLocaleEncoding
 -- than Paths_fp_risc because the Makefile's fallback path builds with raw
 -- ghc, where that module does not exist.
 version :: String
-version = "0.20.0"
+version = "0.21.0-dev"
 
 usage :: String
 usage =
