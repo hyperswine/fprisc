@@ -373,3 +373,41 @@ What F2 can still buy is outside the loops: an `Int` that crosses a call
 boxed and tagged, and fields. Those were not measured here; a census of tag
 and untag work at call boundaries should come before any F2 slice.
 
+
+## Decisions taken (10 December 2026)
+
+The three decisions above, as they stand at `14a66c76`.
+
+1. **`$assume`: accepted, 1 December.** Recorded in
+   [assume facts](2026-12-01-ASSUME-FACTS.md). It landed without a new
+   primitive, as a test whose failing arm is a dead arm. It is trusted in an
+   ordinary build and kept as a trap with `FPR_ASSUME_CHECK=1`.
+2. **Fuel once at the entry of a measure-bounded loop: declined.** Every
+   loop iteration keeps its tick.
+   - Decision 2 of the
+     [semantic policy](2026-11-07-PIPELINE-SEMANTIC-POLICY.md) requires a tick
+     on every cycle and a finite bound between safepoints. Charging once at
+     entry removes the tick from the cycle, and when the trip count comes from
+     a run-time value such as `n` the segment has no static bound. So this
+     would need an amendment to that decision, not a move within it.
+   - The [WCET review](2026-12-10-WCET-REVIEW.md) found `PROVEN` bounds that
+     real runs exceed. Measures are not yet trusted enough to place fuel.
+   - With [register fuel](2026-11-10-REGISTER-FUEL.md) a tick is close to
+     free, so the gain is small.
+
+   F3's measure work goes on without it: one measure table passed on, and
+   region placement reading the bound. Fuel refinements are 1.x
+   ([release criteria](2026-12-03-V1-RELEASE-CRITERIA.md) §4). Revisit with a
+   cycle model, as an amendment to Decision 2.
+3. **F4's convention field: held until after the 1.0-rel pin trial.** It is
+   not started now, and it does not ride the release pin.
+   - Exit criterion 5 of the release criteria makes the next planned pin move
+     the release pin. An ABI change there adds risk to the trial 1.0 depends
+     on, and F2–F5 are 1.x, cost only.
+   - The payoff is not measured. The 3 December measurement above found the
+     loop overflow tests cost nothing measurable. A census of tag and untag
+     work at call boundaries comes first.
+
+   F4's other four fields (allocates, may trap, result range, consumed
+   arguments) change no ABI, need no pin trial, and can land whenever F4
+   starts.
