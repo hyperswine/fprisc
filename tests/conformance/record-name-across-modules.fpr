@@ -1,0 +1,30 @@
+# clause: a named record type is the record it names wherever it is spelled. Another module's record name (`G.Point`, `G.Rect`) in a signature unfolds to its fields: a value built by that module, a record literal, a record update and a projection all check against it, and a local record with the same fields is the same type.
+G = use "std/geom".
+P = Record { x : Int, y : Int }.
+
+origin : G.Point .
+origin = G.pt 0 0.
+
+moved : G.Point .
+moved = { origin | x = 3 }.
+
+literal : G.Point .
+literal = { x = 1, y = 2 }.
+
+box : G.Rect .
+box = { x = 0, y = 0, w = 4, h = 5 }.
+
+wider : G.Rect -> G.Rect .
+wider r = { r | w = r.w * 2 }.
+
+sumXY : G.Point -> Int .
+sumXY p = p.x + p.y.
+
+local : P .
+local = G.ptAdd moved literal.
+
+main =
+  _ = print "{origin.x} {moved.x} {sumXY literal}";
+  big = wider box;
+  _ = print "{big.w} {box.h}";
+  print "{local.x} {local.y} {G.manhattan local origin}".

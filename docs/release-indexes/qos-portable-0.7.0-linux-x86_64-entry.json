@@ -1,0 +1,11 @@
+{
+  "component": "qos-portable",
+  "version": "0.7.0",
+  "platform": "linux-x86_64",
+  "url": "https://github.com/hyperswine/qos/releases/download/desktop-v0.7.0/qos-portable-0.7.0-linux-x86_64.tar.gz",
+  "sha256": "5875cca6f659e454cff9d2b9377a430ef29b345dfc9ce8319b336ed30fcd39db",
+  "size": 13417214,
+  "minimumOS": "2.34",
+  "requires": [],
+  "yanked": false
+}

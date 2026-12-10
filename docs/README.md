@@ -636,3 +636,18 @@ they began.
 - [The Builtin prelude](2026-12-09-BUILTIN-PRELUDE.md): `profile builtin` loads `core/builtin.fpr` (548 lines split out of the prelude), pruned to what the program reaches; all 28 Core and Builtin modules type-check under it; a program may not redefine a prelude name.
 - [Sol on typed Core, and SSA in its JIT: a plan (9 December)](2026-12-09-SOL-TYPED-CORE-SSA-PLAN.md): phased plan to lower Sol from the native typed Core through `Core.Typed.Erase` behind `SOL_TYPED_CORE`, run `tests/conformance` on Sol first, and give the JIT a Sol-specific SSA IR; open decisions with recommendations.
 - [WCET review: what the cost analysis proves today (10 December)](2026-12-10-WCET-REVIEW.md): read-only review at `6ceab020` (fpr 0.19.0-dev built from main). The analysis is resource accounting in abstract ops with no cycle model; probes found `PROVEN` bounds that real runs exceed (exact `Int` arithmetic priced at one op and 0 bytes, deep `==` at one op), time judged `PROVEN` against a placeholder `ns_per_op`, Sol ignoring `| work`, and most `Vector` and bit-op primitives opaque. Ranked gaps, what is honest, fixes F1-F7 sized S/M/L against roadmap T1-T4, and open questions.
+
+## 10 December: FP-RISC 0.19.0
+
+- [FP-RISC 0.19.0 release (10 December)](2026-12-10-FPRISC-0.19.0-RELEASE.md): release record. 352 commits since 0.18.0, three archives from `1c94daef`, how each was built and smoke-tested, checksums, QOS Portable SDK 0.7.0 and Terra II on this compiler, and the signed index entries.
+
+## 10 December: the video platform on std/live
+
+- [The video platform on std/live and std/ui (10 December)](2026-12-10-VIDEO-PLATFORM-ON-STD-LIVE.md): proposal, draft 1. What std needs for the video platform to carry no web code: routing in Live, video and image nodes, a playback engine, sliders and icons, metric marks. Six decisions for the owner.
+- [std/media: video in std/live pages (10 December)](2026-12-10-STD-MEDIA.md): S1 to S7 of the proposal, built: routes, the owned video node and its Player record, std/mediajs (MSE, hash-checked objects, the application's ABR and state table as values), std/ui controls, metric marks and opt-in reports; `examples/media.fpr`, `tests/check_live_media.cjs`, `tests/std/media.fpr`.
+- [A program's definition with a prelude function's name (10 December)](2026-12-10-PRELUDE-NAME-CLASH.md): implemented. A root definition named like a prelude function was typed together with the prelude's and reported as unification errors; the compiler now refuses it with one error naming the prelude's line. Conformance case `prelude-name-clash`.
+- [Record names in signatures across modules (10 December)](2026-12-10-RECORD-NAMES-IN-SIGNATURES.md): defect fix. A signature could not use another module's named record (`s : UI.Stack .`): the loader left record names bare while references through an alias were qualified, so the name never unfolded. Record names are now qualified like other type names; conformance case `record-name-across-modules`.
+
+## 10 December: FP-RISC 0.20.0
+
+- [FP-RISC 0.20.0 release (10 December)](2026-12-10-FPRISC-0.20.0-RELEASE.md): release record. 15 commits since 0.19.0 (std/media and std/live routes, the record-name and prelude-name fixes), three archives from `630e9711`, the compile-budget stop and re-record before it, how each archive was built and smoke-tested, checksums; the index pending signature.

@@ -38,7 +38,7 @@ import Manifest (Manifest (..), readManifest)
 import Struct (expandStructs, sigTable, structTable)
 import Modules (LoadResult (..), ModExport (..), hashAST, loadProgram, solUnits)
 import Precond (PreInts (..), PreNote (..), PreStatus (..), applyPreconds, checkedName, entryNeeded, expandRefined, preInts, refinedCtors, preTable, refinedErrors, refinedTable, refusals, renderNote, validatePre, validatePreUses)
-import Home (preludeParts, underHome)
+import Home (fprHome, preludeParts, underHome)
 import qualified Layers
 import System.Environment (getArgs, lookupEnv)
 import System.Directory (canonicalizePath)
@@ -46,7 +46,7 @@ import StdBridge (runStdCheck)
 import System.Exit (exitFailure, exitSuccess)
 import Control.Exception (Exception, catch, evaluate, throw)
 import Data.IORef (newIORef, readIORef, writeIORef)
-import System.FilePath (takeExtension, takeFileName, (</>))
+import System.FilePath (makeRelative, takeExtension, takeFileName, (</>))
 import GHC.IO.Encoding (setLocaleEncoding, utf8)
 import Compiler.Compile.Support
 import Compiler.Compile.Target (validateProfileMatrix)
@@ -276,6 +276,29 @@ compileWithReport opts0 accepted report = do
           anchored = map (anchorMsg sources anchors)
           anchoredDiagnostics = map (Diagnostic.renderSourceDiagnostic sources anchors)
       Editor.context report sources anchors
+      -- a root definition named like a prelude function: the root's names
+      -- stay unqualified and the prelude is spliced in front of them, so
+      -- the two definitions would be typed as ONE function (unification
+      -- errors naming neither). Refuse it here with the prelude's line, as
+      -- the Sol VM's pipeline does (sol-vm/Sol/Main.hs, "prelude-name").
+      -- Imported modules are qualified by their hash and never clash; a
+      -- name the prelude (or --foreign) only declares with a bare
+      -- signature defines nothing and is not refused.
+      -- docs/2026-12-10-PRELUDE-NAME-CLASH.md.
+      home <- fprHome
+      let preludeAnchors = M.unions (reverse [bindAnchors pp src tops | (pp, (src, tops)) <- preludeParsed])
+          preludeNames = S.fromList [n | TBind n _ _ _ <- preludeTops]
+          rootDefined = List.nub [n | TBind n _ _ _ <- rootTops0, S.member n preludeNames]
+          rootAnchors = bindAnchors inp rootSrc rootTops0
+          clash n =
+            let here = maybe "" (\(f, l) -> f ++ ":" ++ show l ++ ": ") (M.lookup n rootAnchors)
+                there = maybe "" (\(f, l) -> " (" ++ makeRelative home f ++ ":" ++ show l ++ ")") (M.lookup n preludeAnchors)
+             in here ++ n ++ " is defined in the prelude" ++ there ++ "; a program cannot define it again: choose another name"
+      unless (oLib opts || null rootDefined) $ do
+        let ms = map clash rootDefined
+        mapM_ (\m -> Editor.problem report "prelude-name" m Nothing) ms
+        hPutStrLn stderr (List.intercalate "\n" (map ("error: " ++) ms))
+        exitFailure
       -- first-class paths: validate + desugar @Shape.path literals on the
       -- surface tree, first transform after load (ONE table from the
       -- merged program, so root and unit rewrites agree; the generated

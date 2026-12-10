@@ -11,13 +11,23 @@ src u = JS.program [
   JS.Do (JS.Call (JS.Function [] (bodyBody1 Unit)) [])
 ].
 
+# an element's identity among its siblings: its key, else (an owned element,
+# View.own) its owner's identity
 keyOfBody2 u = [
-  JS.Return (JS.Choose (JS.Binary JS.Equal (JS.Field (JS.Name "node") "nodeType") (JS.Number 1)) (JS.Call (JS.Field (JS.Name "node") "getAttribute") [(JS.Text "data-lv-key")]) (JS.Null))
+  JS.If (JS.Binary JS.NotEqual (JS.Field (JS.Name "node") "nodeType") (JS.Number 1)) [JS.Return JS.Null] [],
+  JS.Const "key" (JS.Call (JS.Field (JS.Name "node") "getAttribute") [(JS.Text "data-lv-key")]),
+  JS.If (JS.Binary JS.NotEqual (JS.Name "key") JS.Null) [JS.Return (JS.Name "key")] [],
+  JS.Return (JS.Choose (hasAttr "node" ownAttr) (JS.Binary JS.Add (JS.Text "own:") (attrOf "node" ownAttr)) JS.Null)
 ].
 
+# two nodes one may become: the same kind, and for elements the same tag and
+# the same owner (an owned element is never reused for another's place)
 compatibleBody3 u = [
-  JS.Return (JS.Binary JS.And (JS.Binary JS.Equal (JS.Field (JS.Name "a") "nodeType") (JS.Field (JS.Name "b") "nodeType")) (JS.Binary JS.Equal (JS.Field (JS.Name "a") "nodeName") (JS.Field (JS.Name "b") "nodeName")))
+  JS.Return (JS.Binary JS.And (JS.Binary JS.And (JS.Binary JS.Equal (JS.Field (JS.Name "a") "nodeType") (JS.Field (JS.Name "b") "nodeType")) (JS.Binary JS.Equal (JS.Field (JS.Name "a") "nodeName") (JS.Field (JS.Name "b") "nodeName")))
+    (JS.Binary JS.Or (JS.Binary JS.NotEqual (JS.Field (JS.Name "a") "nodeType") (JS.Number 1))
+      (JS.Binary JS.Equal (attrOf "a" ownAttr) (attrOf "b" ownAttr))))
 ].
+ownAttr = "data-lv-own".
 
 bodyBody5 u = [
   JS.Var "key" (JS.Call (JS.Name "keyOf") [(JS.Name "n")]),
@@ -36,7 +46,9 @@ bodyBody6 u = [
   JS.Var "key" (JS.Call (JS.Name "keyOf") [(JS.Name "next")]),
   JS.Var "old" (JS.Null),
   JS.If (JS.Binary JS.NotEqual (JS.Name "key") (JS.Null)) [JS.If (JS.Call (JS.Field (JS.Name "seen") "has") [(JS.Name "key")]) [JS.Throw (JS.New (JS.Name "Error") [(JS.Binary JS.Add (JS.Text "duplicate view key: ") (JS.Name "key"))])] [], JS.Do (JS.Call (JS.Field (JS.Name "seen") "add") [(JS.Name "key")]), JS.Do (JS.AssignValue (JS.Name "old") (JS.Call (JS.Field (JS.Name "keyed") "get") [(JS.Name "key")]))] [JS.If (JS.Binary JS.And (JS.Binary JS.And (JS.Name "cursor") (JS.Binary JS.Equal (JS.Call (JS.Name "keyOf") [(JS.Name "cursor")]) (JS.Null))) (JS.Call (JS.Name "compatible") [(JS.Name "cursor"), (JS.Name "next")])) [JS.Do (JS.AssignValue (JS.Name "old") (JS.Name "cursor"))] []],
-  JS.If (JS.Binary JS.And (JS.Name "old") (JS.Call (JS.Name "compatible") [(JS.Name "old"), (JS.Name "next")])) [JS.If (JS.Binary JS.NotEqual (JS.Name "old") (JS.Name "cursor")) [JS.Do (JS.Call (JS.Field (JS.Name "parent") "insertBefore") [(JS.Name "old"), (JS.Name "cursor")])] [], JS.If (JS.Binary JS.Equal (JS.Field (JS.Name "old") "nodeType") (JS.Number 1)) [JS.Do (JS.Call (JS.Field (JS.Call (JS.Field (JS.Name "Array") "from") [(JS.Field (JS.Name "old") "attributes")]) "forEach") [(JS.Function ["a"] (bodyBody7 Unit))]), JS.Do (JS.Call (JS.Field (JS.Call (JS.Field (JS.Name "Array") "from") [(JS.Field (JS.Name "next") "attributes")]) "forEach") [(JS.Function ["a"] (bodyBody8 Unit))]), JS.If (JS.Unary JS.Not (JS.Call (JS.Field (JS.Name "old") "matches") [(JS.Text "textarea[data-input],select[data-input]")])) [JS.Do (JS.Call (JS.Name "reconcile") [(JS.Name "old"), (JS.Name "next")])] []] [JS.If (JS.Binary JS.NotEqual (JS.Field (JS.Name "old") "nodeValue") (JS.Field (JS.Name "next") "nodeValue")) [JS.Do (JS.AssignValue (JS.Field (JS.Name "old") "nodeValue") (JS.Field (JS.Name "next") "nodeValue"))] []], JS.Do (JS.AssignValue (JS.Name "cursor") (JS.Field (JS.Name "old") "nextSibling"))] [JS.Do (JS.Call (JS.Field (JS.Name "parent") "insertBefore") [(JS.Name "next"), (JS.Name "cursor")])]
+  JS.If (JS.Binary JS.And (JS.Name "old") (JS.Call (JS.Name "compatible") [(JS.Name "old"), (JS.Name "next")])) [JS.If (JS.Binary JS.NotEqual (JS.Name "old") (JS.Name "cursor")) [JS.Do (JS.Call (JS.Field (JS.Name "parent") "insertBefore") [(JS.Name "old"), (JS.Name "cursor")])] [],
+    # an owned element (View.own) is the page script's: kept, never rewritten
+    JS.If (JS.Binary JS.And (JS.Binary JS.Equal (JS.Field (JS.Name "old") "nodeType") (JS.Number 1)) (hasAttr "old" ownAttr)) [] [JS.If (JS.Binary JS.Equal (JS.Field (JS.Name "old") "nodeType") (JS.Number 1)) [JS.Do (JS.Call (JS.Field (JS.Call (JS.Field (JS.Name "Array") "from") [(JS.Field (JS.Name "old") "attributes")]) "forEach") [(JS.Function ["a"] (bodyBody7 Unit))]), JS.Do (JS.Call (JS.Field (JS.Call (JS.Field (JS.Name "Array") "from") [(JS.Field (JS.Name "next") "attributes")]) "forEach") [(JS.Function ["a"] (bodyBody8 Unit))]), JS.If (JS.Unary JS.Not (JS.Call (JS.Field (JS.Name "old") "matches") [(JS.Text "textarea[data-input],select[data-input]")])) [JS.Do (JS.Call (JS.Name "reconcile") [(JS.Name "old"), (JS.Name "next")])] []] [JS.If (JS.Binary JS.NotEqual (JS.Field (JS.Name "old") "nodeValue") (JS.Field (JS.Name "next") "nodeValue")) [JS.Do (JS.AssignValue (JS.Field (JS.Name "old") "nodeValue") (JS.Field (JS.Name "next") "nodeValue"))] []]], JS.Do (JS.AssignValue (JS.Name "cursor") (JS.Field (JS.Name "old") "nextSibling"))] [JS.Do (JS.Call (JS.Field (JS.Name "parent") "insertBefore") [(JS.Name "next"), (JS.Name "cursor")])]
 ].
 
 reconcileBody4 u = [
@@ -59,6 +71,11 @@ buildBody9 u = [
   JS.For [JS.Var "i" (JS.Number 0)] (JS.Binary JS.Less (JS.Name "i") (JS.Field (JS.Field (JS.Name "S") "s") "length")) (JS.Increment (JS.Name "i")) [JS.Do (JS.AssignValue (JS.Name "out") (JS.Binary JS.Add (JS.Name "out") (JS.Index (JS.Field (JS.Name "S") "s") (JS.Name "i")))), JS.If (JS.Binary JS.And (JS.Binary JS.Less (JS.Name "i") (JS.Field (JS.Field (JS.Name "S") "d") "length")) (JS.Binary JS.NotEqual (JS.Index (JS.Field (JS.Name "S") "d") (JS.Name "i")) (JS.Text G.cutMark))) [JS.Do (JS.AssignValue (JS.Name "out") (JS.Binary JS.Add (JS.Name "out") (JS.Binary JS.Add (JS.Binary JS.Add (JS.Text "<span data-slot=\"") (JS.Name "i")) (JS.Text "\"></span>"))))] []],
   JS.Var "wanted" (JS.Call (JS.Field (JS.Name "document") "createElement") [(JS.Text "div")]),
   JS.Do (JS.AssignValue (JS.Field (JS.Name "wanted") "innerHTML") (JS.Name "out")),
+  # View.scriptOnly: a page whose script runs has what the template holds (a
+  # template inside one is opened in its turn)
+  JS.Let "tpl" JS.Null,
+  JS.While (JS.AssignValue (JS.Name "tpl") (JS.Call (JS.Field (JS.Name "wanted") "querySelector") [JS.Text "template[data-lv-script]"]))
+    [JS.Do (JS.Call (JS.Field (JS.Name "tpl") "replaceWith") [JS.Field (JS.Name "tpl") "content"])],
   JS.Do (JS.Call (JS.Field (JS.Call (JS.Field (JS.Name "wanted") "querySelectorAll") [(JS.Text "[data-slot]")]) "forEach") [(JS.Function ["el"] (bodyBody10 Unit))]),
   JS.Var "active" (JS.Field (JS.Name "document") "activeElement"),
   JS.Var "start" (JS.Binary JS.And (JS.Name "active") (JS.Field (JS.Name "active") "selectionStart")),
@@ -68,7 +85,9 @@ buildBody9 u = [
   JS.If (JS.Binary JS.And (JS.Binary JS.And (JS.Name "active") (JS.Call (JS.Field (JS.Name "root") "contains") [(JS.Name "active")])) (JS.Binary JS.NotEqual (JS.Field (JS.Name "document") "activeElement") (JS.Name "active"))) [JS.Do (JS.Call (JS.Field (JS.Name "active") "focus") [(JS.Object [("preventScroll", JS.Boolean True)])]), JS.If (JS.Binary JS.Equal (JS.Unary JS.TypeOf (JS.Name "start")) (JS.Text "number")) [JS.Do (JS.Call (JS.Field (JS.Name "active") "setSelectionRange") [(JS.Name "start"), (JS.Name "end"), (JS.Name "direction")])] []] [],
   JS.Do (JS.Call (JS.Name "scanLocals") []),
   JS.Do (JS.Call (JS.Name "wire") []),
-  JS.Do (JS.Call (JS.Name "paintLocals") [])
+  JS.Do (JS.Call (JS.Name "paintLocals") []),
+  # the page's scripts (std/media) find what this build placed or removed
+  JS.Do (JS.Call (JS.Field (JS.Name "document") "dispatchEvent") [JS.New (JS.Name "Event") [JS.Text "live:built"]])
 ].
 
 slotBody11 u = [
@@ -149,14 +168,26 @@ bodyBody18 u = [
   JS.Do (JS.Call (JS.Field (JS.Field (JS.Name "el") "classList") "toggle") [(JS.Text "is-on"), (JS.Binary JS.Equal (JS.Call (JS.Name "String") [(JS.Index (JS.Name "locals") (JS.Index (JS.Name "spec") (JS.Number 0)))]) (JS.Index (JS.Name "spec") (JS.Number 1)))])
 ].
 
+# an input shows its field's value unless it is being typed in; a range input
+# (UI.slider) keeps the focus after a click, so it shows the value unless its
+# thumb is being dragged
 bodyBody19 u = [
   JS.Var "n" (JS.Call (JS.Field (JS.Name "el") "getAttribute") [(JS.Text "data-input")]),
-  JS.If (JS.Binary JS.NotEqual (JS.Name "el") (JS.Field (JS.Name "document") "activeElement")) [JS.Do (JS.AssignValue (JS.Field (JS.Name "el") "value") (JS.Binary JS.Nullish (JS.Index (JS.Name "locals") (JS.Name "n")) (JS.Text ""))),
+  JS.If (JS.Binary JS.Or (JS.Binary JS.NotEqual (JS.Name "el") (JS.Field (JS.Name "document") "activeElement"))
+          (JS.Binary JS.And (JS.Binary JS.Equal (JS.Field (JS.Name "el") "type") (JS.Text "range")) (JS.Unary JS.Not (JS.Field (JS.Name "el") dragFlag)))) [JS.Do (JS.AssignValue (JS.Field (JS.Name "el") "value") (JS.Binary JS.Nullish (JS.Index (JS.Name "locals") (JS.Name "n")) (JS.Text ""))),
     JS.If (JS.Binary JS.Equal (attrOf "el" "data-kind") (JS.Text "int")) [JS.Do (JS.Call (JS.Field (JS.Name "el") "removeAttribute") [JS.Text "aria-invalid"])] []] []
 ].
 
+dragFlag = "__lvDrag".
+
 paintLocalsBody15 u = [
   JS.Do (JS.Call (JS.Name "paintOwned") []),
+  # View.maxFrom: a range's maximum is a field (before its value is shown, so the
+  # value is not clamped by the old maximum)
+  JS.ForOf "el" (JS.Call (JS.Field (JS.Name "root") "querySelectorAll") [JS.Text "[data-max-local]"])
+    [JS.Const "top" (localAt (attrOf "el" "data-max-local")),
+     JS.If (JS.Binary JS.And (JS.Binary JS.NotEqual (JS.Name "top") (JS.Name "undefined")) (JS.Binary JS.NotEqual (attrOf "el" "max") (JS.Call (JS.Name "String") [JS.Name "top"])))
+       [JS.Do (JS.Call (JS.Field (JS.Name "el") "setAttribute") [JS.Text "max", JS.Call (JS.Name "String") [JS.Name "top"]])] []],
   JS.Do (JS.Call (JS.Field (JS.Call (JS.Field (JS.Name "root") "querySelectorAll") [(JS.Text "[data-text]")]) "forEach") [(JS.Function ["el"] (bodyBody16 Unit))]),
   JS.Do (JS.Call (JS.Field (JS.Call (JS.Field (JS.Name "root") "querySelectorAll") [(JS.Text "[data-show]")]) "forEach") [(JS.Function ["el"] (bodyBody17 Unit))]),
   JS.ForOf "el" (JS.Call (JS.Field (JS.Name "root") "querySelectorAll") [JS.Text "[data-when]"]) (whenBody Unit),
@@ -271,6 +302,7 @@ bodyBody34 u = [
 ].
 
 bodyBody38 u = [
+  JS.If (JS.Binary JS.Equal (JS.Field (JS.Name "el") "type") (JS.Text "range")) [JS.Assign (JS.Field (JS.Name "el") dragFlag) (JS.Boolean True)] [],
   JS.If (JS.Binary JS.Equal (attrOf "el" "data-kind") (JS.Text "int"))
     [JS.Const "t" (JS.Call (JS.Field (JS.Field (JS.Name "el") "value") "trim") []),
      JS.If (JS.Unary JS.Not (JS.Call (JS.Field (JS.Pattern "^-?[0-9]+$" "") "test") [JS.Name "t"]))
@@ -291,7 +323,11 @@ bodyBody37 u = [
   JS.Var "n" (JS.Call (JS.Field (JS.Name "el") "getAttribute") [(JS.Text "data-input")]),
   JS.If (JS.Binary JS.Equal (JS.Field (JS.Name "el") "type") (JS.Text "password")) [JS.Do (JS.AssignValue (JS.Index (JS.Name "secrets") (JS.Name "n")) (JS.Boolean True))] [],
   JS.Do (JS.AssignValue (JS.Field (JS.Name "el") "oninput") (JS.Function [] (bodyBody38 Unit))),
-  JS.Do (JS.AssignValue (JS.Field (JS.Name "el") "onkeydown") (JS.Function ["e"] (bodyBody39 Unit)))
+  JS.Do (JS.AssignValue (JS.Field (JS.Name "el") "onkeydown") (JS.Function ["e"] (bodyBody39 Unit))),
+  # committed (View.commitWith): the thumb let go, or a key that stepped it
+  JS.Do (JS.AssignValue (JS.Field (JS.Name "el") "onchange") (JS.Function []
+    [JS.Assign (JS.Field (JS.Name "el") dragFlag) (JS.Boolean False),
+     JS.If (hasAttr "el" "data-commit") [JS.Do (JS.Call (JS.Name "send") [attrOf "el" "data-commit", JS.Call (JS.Name "argOf") [JS.Name "el"]])] []]))
 ].
 
 wireBody28 u = [
@@ -325,6 +361,14 @@ splicedAllBody42 u = [
 
 applyBody43 u = [
   JS.If (JS.Field (JS.Name "res") "nav") [JS.Do (JS.AssignValue (JS.Field (JS.Name "location") "href") (JS.Field (JS.Name "res") "nav")), JS.ReturnVoid] [],
+  # Live.Visit: the page's new address, pushed onto its history (the route
+  # follows as a render); the document's title for this session's page
+  JS.If (JS.Binary JS.Equal (JS.Unary JS.TypeOf (JS.Field (JS.Name "res") "url")) (JS.Text "string"))
+    [JS.If (JS.Binary JS.NotEqual (JS.Field (JS.Name "res") "url") (here Unit))
+       [JS.Do (JS.Call (JS.Field (JS.Name "history") "pushState") [JS.Null, JS.Text "", JS.Field (JS.Name "res") "url"])] [],
+     JS.ReturnVoid] [],
+  JS.If (JS.Binary JS.Equal (JS.Unary JS.TypeOf (JS.Field (JS.Name "res") "title")) (JS.Text "string"))
+    [JS.Do (JS.AssignValue (JS.Field (JS.Name "document") "title") (JS.Field (JS.Name "res") "title")), JS.ReturnVoid] [],
   JS.If (JS.Field (JS.Name "res") "sync") [JS.Do (JS.Call (JS.Name "startSync") [(JS.Field (JS.Name "res") "sync")]), JS.ReturnVoid] [],
   # the server's assignment (Live.setClient): an input bound to the field shows it
   # even while it has the focus -- a cleared draft is cleared where it is typed
@@ -348,7 +392,10 @@ statusBody44 u = [
 
 bodyBody46 u = [
   JS.Do (JS.AssignValue (JS.Name "wait") (JS.Number 500)),
-  JS.Do (JS.Call (JS.Name "status") [(JS.Text "live")])
+  JS.Do (JS.Call (JS.Name "status") [(JS.Text "live")]),
+  # for the page's other std scripts (std/media tells the session again what
+  # it missed while the socket was down)
+  JS.Do (JS.Call (JS.Field (JS.Name "document") "dispatchEvent") [JS.New (JS.Name "Event") [JS.Text "live:connected"]])
 ].
 
 bodyBody47 u = [
@@ -369,8 +416,50 @@ bodyBody49 u = [
 
 ].
 
+# the page's address as std/live's routes take it: the path and the query
+here u = JS.Binary JS.Add (JS.Field (JS.Name "location") "pathname") (JS.Field (JS.Name "location") "search").
+
+# the session's page moves to the page's address (a link followed, back,
+# forward): false when there is no session to tell
+goBody u = [
+  JS.If (JS.Binary JS.Or (JS.Unary JS.Not (JS.Name "ws")) (JS.Binary JS.NotEqual (JS.Field (JS.Name "ws") "readyState") (JS.Number 1))) [JS.Return (JS.Boolean False)] [],
+  JS.Do (JS.Call (JS.Name "flush") []),
+  JS.Do (JS.AssignValue (JS.Name "t0") (JS.Call (JS.Field (JS.Name "performance") "now") [])),
+  JS.Do (JS.Increment (JS.Name "sent")),
+  JS.Do (JS.Call (JS.Field (JS.Name "ws") "send") [JS.Call (JS.Field (JS.Name "JSON") "stringify") [JS.Object [("nav", here Unit)]]]),
+  JS.Do (JS.Call (JS.Field (JS.Name "document") "dispatchEvent") [JS.New (JS.Name "Event") [JS.Text "live:sent"]]),
+  JS.Return (JS.Boolean True)
+].
+
+# A link made by View.nav: the document stays, the address goes onto the
+# history, and the session renders the page.  Left to the browser: a modified
+# or other-button click, another target or a download, another origin, an
+# anchor on this page, and any click while there is no session (the browser
+# loads the address, and the server renders it).
+navClickBody u = [
+  JS.If (JS.Binary JS.Or (JS.Binary JS.Or (JS.Binary JS.Or (JS.Field (JS.Name "e") "defaultPrevented") (JS.Binary JS.NotEqual (JS.Field (JS.Name "e") "button") (JS.Number 0)))
+          (JS.Binary JS.Or (JS.Field (JS.Name "e") "metaKey") (JS.Field (JS.Name "e") "ctrlKey"))) (JS.Binary JS.Or (JS.Field (JS.Name "e") "shiftKey") (JS.Field (JS.Name "e") "altKey")))
+    [JS.ReturnVoid] [],
+  JS.Const "a" (JS.Choose (JS.Binary JS.InstanceOf (JS.Field (JS.Name "e") "target") (JS.Name "Element"))
+    (JS.Call (JS.Field (JS.Field (JS.Name "e") "target") "closest") [JS.Text "a[data-lv-nav]"]) JS.Null),
+  JS.If (JS.Unary JS.Not (JS.Name "a")) [JS.ReturnVoid] [],
+  JS.If (JS.Binary JS.Or (JS.Binary JS.And (JS.Field (JS.Name "a") "target") (JS.Binary JS.NotEqual (JS.Field (JS.Name "a") "target") (JS.Text "_self")))
+          (JS.Call (JS.Field (JS.Name "a") "hasAttribute") [JS.Text "download"])) [JS.ReturnVoid] [],
+  JS.Const "to" (JS.New (JS.Name "URL") [JS.Field (JS.Name "a") "href", JS.Field (JS.Name "location") "href"]),
+  JS.If (JS.Binary JS.NotEqual (JS.Field (JS.Name "to") "origin") (JS.Field (JS.Name "location") "origin")) [JS.ReturnVoid] [],
+  JS.Const "there" (JS.Binary JS.Add (JS.Field (JS.Name "to") "pathname") (JS.Field (JS.Name "to") "search")),
+  JS.If (JS.Binary JS.And (JS.Binary JS.Equal (JS.Name "there") (here Unit)) (JS.Field (JS.Name "to") "hash")) [JS.ReturnVoid] [],
+  JS.If (JS.Binary JS.Or (JS.Unary JS.Not (JS.Name "ws")) (JS.Binary JS.NotEqual (JS.Field (JS.Name "ws") "readyState") (JS.Number 1))) [JS.ReturnVoid] [],
+  JS.Do (JS.Call (JS.Field (JS.Name "e") "preventDefault") []),
+  JS.If (JS.Binary JS.NotEqual (JS.Name "there") (here Unit))
+    [JS.Do (JS.Call (JS.Field (JS.Name "history") "pushState") [JS.Null, JS.Text "", JS.Binary JS.Add (JS.Name "there") (JS.Field (JS.Name "to") "hash")])] [],
+  JS.Do (JS.Call (JS.Name "go") []),
+  JS.Do (JS.Call (JS.Field (JS.Name "window") "scrollTo") [JS.Number 0, JS.Number 0])
+].
+
 connectBody45 u = [
-  JS.Var "url" (JS.Binary JS.Add (JS.Binary JS.Add (JS.Choose (JS.Binary JS.Equal (JS.Field (JS.Name "location") "protocol") (JS.Text "https:")) (JS.Text "wss://") (JS.Text "ws://")) (JS.Field (JS.Name "location") "host")) (JS.Text "/ws?lv=3")),
+  JS.Var "url" (JS.Binary JS.Add (JS.Binary JS.Add (JS.Binary JS.Add (JS.Choose (JS.Binary JS.Equal (JS.Field (JS.Name "location") "protocol") (JS.Text "https:")) (JS.Text "wss://") (JS.Text "ws://")) (JS.Field (JS.Name "location") "host")) (JS.Text "/ws?lv=3&url="))
+    (JS.Call (JS.Name "encodeURIComponent") [here Unit])),
   JS.Do (JS.AssignValue (JS.Name "ws") (JS.New (JS.Name "WebSocket") [(JS.Name "url")])),
   JS.Do (JS.AssignValue (JS.Field (JS.Name "ws") "onopen") (JS.Function [] (bodyBody46 Unit))),
   JS.Do (JS.AssignValue (JS.Field (JS.Name "ws") "onmessage") (JS.Function ["ev"] (bodyBody47 Unit))),
@@ -415,6 +504,26 @@ bodyBody1 u = [
   JS.Define "apply" ["res"] (applyBody43 Unit),
   JS.Define "status" ["s"] (statusBody44 Unit),
   JS.Define "connect" [] (connectBody45 Unit),
+  JS.Define "go" [] (goBody Unit),
+  # listeners, not on* properties: `wire` clears those on every build
+  JS.Do (JS.Call (JS.Field (JS.Name "document") "addEventListener") [JS.Text "click", JS.Function ["e"] (navClickBody Unit)]),
+  JS.Do (JS.Call (JS.Field (JS.Name "window") "addEventListener") [JS.Text "popstate", JS.Function [] [JS.If (JS.Unary JS.Not (JS.Call (JS.Name "go") [])) [JS.Do (JS.Call (JS.Field (JS.Name "location") "reload") [])] []]]),
+  # PORTS for the page's other std scripts (std/media): 'live:set' puts values
+  # in the page's client state ({name: text}) and shows them; 'live:send' sends
+  # a message as a click would ({msg, arg}).  Neither marks the state for the
+  # mirror: what a script keeps current (a playhead) travels with the next
+  # change the viewer makes.  A detail that is not an object is refused, so an
+  # Emit of the same name cannot write here.
+  JS.Do (JS.Call (JS.Field (JS.Name "document") "addEventListener") [JS.Text "live:set", JS.Function ["e"]
+    [JS.Const "vals" (JS.Field (JS.Name "e") "detail"),
+     JS.If (JS.Binary JS.Or (JS.Unary JS.Not (JS.Name "vals")) (JS.Binary JS.NotEqual (JS.Unary JS.TypeOf (JS.Name "vals")) (JS.Text "object"))) [JS.ReturnVoid] [],
+     JS.ForIn "k" (JS.Name "vals") [JS.Assign (localAt (JS.Name "k")) (JS.Call (JS.Name "String") [JS.Index (JS.Name "vals") (JS.Name "k")])],
+     JS.Do (JS.Call (JS.Name "paintLocals") [])]]),
+  JS.Do (JS.Call (JS.Field (JS.Name "document") "addEventListener") [JS.Text "live:send", JS.Function ["e"]
+    [JS.Const "d" (JS.Field (JS.Name "e") "detail"),
+     JS.If (JS.Binary JS.Or (JS.Binary JS.Or (JS.Unary JS.Not (JS.Name "d")) (JS.Binary JS.NotEqual (JS.Unary JS.TypeOf (JS.Name "d")) (JS.Text "object")))
+             (JS.Binary JS.NotEqual (JS.Unary JS.TypeOf (JS.Field (JS.Name "d") "msg")) (JS.Text "string"))) [JS.ReturnVoid] [],
+     JS.Do (JS.Call (JS.Name "send") [JS.Field (JS.Name "d") "msg", JS.Call (JS.Name "String") [JS.Binary JS.Nullish (JS.Field (JS.Name "d") "arg") (JS.Text "")]])]]),
   JS.Do (JS.Call (JS.Name "build") []),
   JS.Do (JS.Call (JS.Name "connect") [])
 ].

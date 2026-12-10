@@ -13,7 +13,7 @@ async function start(name,source) {
   FPR_HOME:root,PATH:'/nonexistent',SOL_VERBOSE:'1',SOL_JIT:'0',SOL_GPU:'0',SOL_CACHE_DIR:path.join(tmp,'cache')},stdio:['ignore','pipe','pipe']});
  processes.push(child);let error='';child.stderr.on('data',b=>{error=(error+b).slice(-12000);});
  const port=await new Promise((resolve,reject)=>{const timeout=setTimeout(()=>reject(Error('startup: '+error)),30000);
-  child.stderr.on('data',()=>{const m=error.match(/serving MVU app on http:\/\/localhost:(\d+)/);if(m){clearTimeout(timeout);resolve(Number(m[1]));}});
+  child.stderr.on('data',()=>{const m=error.match(/serving MVU app on http:\/\/localhost:(\d+) /);if(m){clearTimeout(timeout);resolve(Number(m[1]));}});
   child.once('exit',code=>{clearTimeout(timeout);reject(Error(name+' exited '+code+': '+error));});});
  return {child,url:'http://127.0.0.1:'+port};
 }

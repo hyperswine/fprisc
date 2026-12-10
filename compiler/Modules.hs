@@ -419,7 +419,12 @@ renameTops env qh tops = concatMap top tops
       TUse {} -> [] -- consumed by the loader
       TAlias {} -> [] -- folded into reAliasSubst
       TSkip -> []
-      TShape n fs -> [TShape n [(f, ty t) | (f, t) <- fs]] -- structural: never qualified
+      -- A named record type is qualified like every other type name: a
+      -- reference through an alias (`UI.Stack`) qualifies to `Stack@hash`,
+      -- so the declaration must carry the same name or the checker's alias
+      -- table never unfolds it (and two modules' `Stack`s would collide).
+      -- The record itself stays structural: the name only abbreviates it.
+      TShape n fs -> [TShape (qual n) [(f, ty t) | (f, t) <- fs]]
       TSig n (as, r) pres -> [TSig (qualSig n) (map ty as, ty r) (map renamePre pres)]
       TType n lin ps cons ->
         [TType (qual n) lin ps [(qual c, map ty ts) | (c, ts) <- cons]]
@@ -639,6 +644,7 @@ loadProgram preludeTops0 rootPath rootTops0 = do
               TSig {} -> []
               TSigDef n _ -> [n]
               TStruct n _ _ -> [n]
+              TShape n _ -> [n]
               TType n _ _ cons -> n : map fst cons
               TRefine n _ _ _ -> [n]
               TCoeffect n _ -> [n]
