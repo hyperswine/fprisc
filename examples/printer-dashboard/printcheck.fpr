@@ -33,7 +33,7 @@ answer result = case result of
       case J.parse response.body of
           Ok value -> words value
         | Err _ -> "Check failed: the detector answered HTTP {response.status}.".
-ask url camera =
+askCamera url camera =
   options = {H.defaults | timeoutMs = requestMs, bodyBytes = 16384};
   H.requestWith options {method = "GET", url = "{url}/check/{camera.id}",
     headers = [("x-camera-port", str camera.port), ("x-camera-gate", camera.gate), ("x-camera-mode", if camera.video then "h264" else "mjpeg")], body = ""}.
@@ -41,7 +41,7 @@ check registry url cameras id =
   text = if url == "" then "Spaghetti check is not set up on this host." else
     case L.find (fn camera -> camera.id == id) cameras of
         O.None -> "This printer has no camera to check."
-      | O.Some camera -> answer (ask url camera);
+      | O.Some camera -> answer (askCamera url camera);
   _ = note id text;
   Registry.put registry (Registry.Checked id text).
 watch registry url ids cameras me = _ = Sys.loop Unit (fn u ->
