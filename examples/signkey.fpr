@@ -1,0 +1,125 @@
+#!/usr/bin/env -S fpr run
+# signkey.fpr -- std/signkey: sign in with a key kept in the browser, with no
+# hand-written web code.
+#
+#   fpr run examples/signkey.fpr [--port=6771] [--store=signkey.kvlog]
+#
+# The page (std/ui) has the page's key, or none, and five controls:
+#   - "Make a key": the browser makes an Ed25519 key and keeps it (IndexedDB);
+#   - "Sign in": the session makes a challenge (32 bytes of /dev/urandom), the
+#     browser signs it, and std/ed25519 checks the signature here.  A challenge
+#     is used once; a signature over any other text is refused;
+#   - "Save the key file", and a file input that restores one;
+#   - "Forget the key".
+# The session hears the page's key when the page connects (Found), the
+# signature (Signed) and what went wrong (Failed); tests/check_live_signkey.cjs
+# drives it in Chromium.
+
+profile extbase.
+
+Live = use "std/live".
+G = use "std/view".
+UI = use "std/ui".
+LJ = use "std/livejs".
+Keys = use "std/signkey".
+E = use "std/encoding".
+F = use "std/file".
+ST = use "std/stream".
+S = use "std/string".
+L = use "std/list".
+O = use "std/option".
+Program = use "std/program".
+
+Msg = Type (Arrive String | Make | SignIn | SaveFile | Forget | Found String | Signed String String | Failed String).
+Seen = Record { key : String, challenge : String, who : String, said : String }.
+Model = Record { seen : List (Int, Seen) }.
+
+codec = @Msg.
+
+keys = Keys.engine "fpr-signkey-example" codec Found Signed Failed.
+
+fresh : Seen .
+fresh = { key = "", challenge = "", who = "", said = "" }.
+
+seenOf : Int -> Model -> Seen .
+seenOf sid m = case L.find (fn e -> case e of (s, _) -> s == sid) m.seen of
+    O.Some (_, v) -> v
+  | O.None -> fresh.
+
+put : Int -> Seen -> Model -> Model .
+put sid v m = { m | seen = (sid, v) :: L.filter (fn e -> case e of (s, _) -> s != sid) m.seen }.
+
+# 32 bytes from the system, as hex ("" when they cannot be read)
+nonce : Unit -> String .
+nonce u = case F.withOpen "/dev/urandom" "r" (fn s -> ST.read 32 s) of
+    Ok bytes -> if strlen bytes == 32 then E.hex bytes else ""
+  | Err _ -> "".
+
+said : Int -> String -> Model -> Model .
+said sid text m = v = seenOf sid m; put sid { v | said = text } m.
+
+signIn : Int -> Model -> (Model, List (Live.Cmd Msg)) .
+signIn sid m =
+  v = seenOf sid m;
+  n = nonce Unit;
+  if v.key == "" then (said sid "Make a key first." m, Nil)
+  else if n == "" then (said sid "No challenge: the system's random bytes cannot be read." m, Nil)
+  else
+    challenge = "fpr-signkey-example/login\n{n}";
+    (put sid { v | challenge = challenge, said = "Signing…" } m, [Live.Emit sid "signkey" (Keys.order (Keys.Sign challenge))]).
+
+signed : Int -> String -> String -> Model -> Model .
+signed sid pub sig m =
+  v = seenOf sid m;
+  ok = v.challenge != "" and pub == v.key and Keys.validPublic pub and Keys.verify pub v.challenge sig;
+  # the challenge is spent whatever the answer
+  put sid { v | challenge = "", who = (if ok then S.left 12 pub else v.who),
+    said = (if ok then "Signed in." else "That signature is refused.") } m.
+
+update : Live.Ev Msg -> Model -> (Model, List (Live.Cmd Msg)) .
+update ev m = case ev of
+    Live.Msg sid (Arrive _) -> (m, Nil)
+  | Live.Msg sid Make -> (said sid "Making a key…" m, [Live.Emit sid "signkey" (Keys.order Keys.Create)])
+  | Live.Msg sid SignIn -> signIn sid m
+  | Live.Msg sid SaveFile -> (m, [Live.Emit sid "signkey" (Keys.order (Keys.Save "example" "example-key.json"))])
+  | Live.Msg sid Forget -> (m, [Live.Emit sid "signkey" (Keys.order Keys.Forget)])
+  | Live.Msg sid (Found pub) ->
+      v = seenOf sid m;
+      (put sid { v | key = (if pub == "" or Keys.validPublic pub then pub else ""), who = (if pub == v.key then v.who else ""),
+        said = (if pub == "" then "This page has no key." else "This page has a key.") } m, Nil)
+  | Live.Msg sid (Signed pub sig) -> (signed sid pub sig m, Nil)
+  | Live.Msg sid (Failed why) -> (said sid "The browser said: {why}" m, Nil)
+  | Live.Joined sid -> (put sid fresh m, Nil)
+  | Live.Left sid -> ({ m | seen = L.filter (fn e -> case e of (s, _) -> s != sid) m.seen }, Nil)
+  | Live.Refused _ _ -> (m, Nil).
+
+tree seen = UI.page UI.day { UI.stack | gap = 4, pad = 4, fill = UI.Reading } [
+  UI.label { UI.txt | size = UI.Title } "Sign in with a key",
+  UI.hstack { UI.stack | gap = 2 } [UI.label { UI.txt | tone = UI.Muted } "Key", UI.text UI.txt (if seen.key == "" then "none" else seen.key) ],
+  UI.hstack { UI.stack | gap = 2 } [UI.label { UI.txt | tone = UI.Muted } "Signed in as", UI.text UI.txt (if seen.who == "" then "nobody" else seen.who) ],
+  UI.hstack { UI.stack | gap = 2, wrap = True } [
+    UI.button UI.btn [G.send codec Make] "Make a key",
+    UI.button UI.btn [G.send codec SignIn] "Sign in",
+    UI.button UI.btn [G.send codec SaveFile] "Save the key file",
+    UI.button UI.btn [G.send codec Forget] "Forget the key"],
+  Keys.importer [G.Att "id" "restore"],
+  UI.text UI.txt seen.said].
+
+setting : String -> String -> String .
+setting name fallback = case L.find (fn a -> S.startsWith "--{name}=" a) (Program.args Unit) of
+    O.Some a -> S.dropLeft (strlen name + 3) a
+  | O.None -> fallback.
+
+servePage : Int -> Int .
+servePage port =
+  _ = Live.serveRouted
+    { Live.routedDefaults | port = port, store = setting "store" "signkey.kvlog", title = "Sign in with a key", journal = False,
+      script = strcat (LJ.src Unit) (Keys.script keys), body = UI.body }
+    { init = { seen = Nil }, update = update, fields = Nil, codec = codec, subs = (fn m -> Nil),
+      css = (fn p -> ""), cache = Unit, view = (fn sid seen cache -> (G.renderStyled (tree seen), Unit)),
+      project = seenOf, same = (fn a b -> a == b), route = Arrive, title = (fn v -> "Sign in with a key") };
+  0.
+
+main = case S.toInt (setting "port" "6771") of
+    Err why -> Program.fail 2 "signkey: --port: {why}"
+  | Ok port -> servePage port.

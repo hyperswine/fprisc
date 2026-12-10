@@ -1,10 +1,11 @@
-# std/sha.fpr -- SHA-256 and SHA-1 over the bytes of a String (Builtin).
+# std/sha.fpr -- SHA-256, SHA-512 and SHA-1 over the bytes of a String (Builtin).
 #
 #   Sha = use "std/sha".
 #   Sha.sha256 "abc"                        # 64 hex digits
 #   st = Sha.init |> Sha.update part1 |> Sha.update part2
 #   Sha.finish st                           # 64 hex digits; Sha.finishBytes: the 32 bytes
 #   Sha.sha1Bytes key                       # 20 bytes
+#   Sha.sha512Bytes msg                     # 64 bytes (all at once; for Ed25519)
 #
 # The pure calculation: no file, stream or vector, so a `profile builtin`
 # image can use it. std/digest has the same names at Base, plus sha256File,
@@ -169,3 +170,160 @@ sha1Rounds t ws a b c d e h0 = case ws of
            else bxor (bxor b c) d);
       kk = (if t < 20 then 1518500249 else if t < 40 then 1859775393 else if t < 60 then 2400959708 else 3395469782);
       sha1Rounds (t + 1) wr (m32 (rotl a 5 + f + e + kk + wt)) a (rotl b 30) c d h0.
+
+# ---- SHA-512 ---------------------------------------------------------------------------
+# For Ed25519 (std/ed25519), which hashes with SHA-512.  The whole message at
+# once: 64-bit words in exact Ints, written as two 32-bit halves because a
+# literal above 2^62 does not parse.
+
+w64 : Int -> Int -> Int .
+w64 hi lo = hi * 4294967296 + lo.
+
+mask64 = BITSHIFTL 1 64 - 1.
+
+m64 : Int -> Int .
+m64 x = band x mask64.
+
+rotr64 : Int -> Int -> Int .
+rotr64 x n = bor (BITSHIFTR x n) (m64 (BITSHIFTL (band x (BITSHIFTL 1 n - 1)) (64 - n))).
+
+k512 = (w64 1116352408 3609767458)
+  :: (w64 1899447441 602891725)
+  :: (w64 3049323471 3964484399)
+  :: (w64 3921009573 2173295548)
+  :: (w64 961987163 4081628472)
+  :: (w64 1508970993 3053834265)
+  :: (w64 2453635748 2937671579)
+  :: (w64 2870763221 3664609560)
+  :: (w64 3624381080 2734883394)
+  :: (w64 310598401 1164996542)
+  :: (w64 607225278 1323610764)
+  :: (w64 1426881987 3590304994)
+  :: (w64 1925078388 4068182383)
+  :: (w64 2162078206 991336113)
+  :: (w64 2614888103 633803317)
+  :: (w64 3248222580 3479774868)
+  :: (w64 3835390401 2666613458)
+  :: (w64 4022224774 944711139)
+  :: (w64 264347078 2341262773)
+  :: (w64 604807628 2007800933)
+  :: (w64 770255983 1495990901)
+  :: (w64 1249150122 1856431235)
+  :: (w64 1555081692 3175218132)
+  :: (w64 1996064986 2198950837)
+  :: (w64 2554220882 3999719339)
+  :: (w64 2821834349 766784016)
+  :: (w64 2952996808 2566594879)
+  :: (w64 3210313671 3203337956)
+  :: (w64 3336571891 1034457026)
+  :: (w64 3584528711 2466948901)
+  :: (w64 113926993 3758326383)
+  :: (w64 338241895 168717936)
+  :: (w64 666307205 1188179964)
+  :: (w64 773529912 1546045734)
+  :: (w64 1294757372 1522805485)
+  :: (w64 1396182291 2643833823)
+  :: (w64 1695183700 2343527390)
+  :: (w64 1986661051 1014477480)
+  :: (w64 2177026350 1206759142)
+  :: (w64 2456956037 344077627)
+  :: (w64 2730485921 1290863460)
+  :: (w64 2820302411 3158454273)
+  :: (w64 3259730800 3505952657)
+  :: (w64 3345764771 106217008)
+  :: (w64 3516065817 3606008344)
+  :: (w64 3600352804 1432725776)
+  :: (w64 4094571909 1467031594)
+  :: (w64 275423344 851169720)
+  :: (w64 430227734 3100823752)
+  :: (w64 506948616 1363258195)
+  :: (w64 659060556 3750685593)
+  :: (w64 883997877 3785050280)
+  :: (w64 958139571 3318307427)
+  :: (w64 1322822218 3812723403)
+  :: (w64 1537002063 2003034995)
+  :: (w64 1747873779 3602036899)
+  :: (w64 1955562222 1575990012)
+  :: (w64 2024104815 1125592928)
+  :: (w64 2227730452 2716904306)
+  :: (w64 2361852424 442776044)
+  :: (w64 2428436474 593698344)
+  :: (w64 2756734187 3733110249)
+  :: (w64 3204031479 2999351573)
+  :: (w64 3329325298 3815920427)
+  :: (w64 3391569614 3928383900)
+  :: (w64 3515267271 566280711)
+  :: (w64 3940187606 3454069534)
+  :: (w64 4118630271 4000239992)
+  :: (w64 116418474 1914138554)
+  :: (w64 174292421 2731055270)
+  :: (w64 289380356 3203993006)
+  :: (w64 460393269 320620315)
+  :: (w64 685471733 587496836)
+  :: (w64 852142971 1086792851)
+  :: (w64 1017036298 365543100)
+  :: (w64 1126000580 2618297676)
+  :: (w64 1288033470 3409855158)
+  :: (w64 1501505948 4234509866)
+  :: (w64 1607167915 987167468)
+  :: (w64 1816402316 1246189591) :: Nil.
+
+h512 = (w64 1779033703 4089235720) :: (w64 3144134277 2227873595) :: (w64 1013904242 4271175723) :: (w64 2773480762 1595750129) :: (w64 1359893119 2917565137) :: (w64 2600822924 725511199) :: (w64 528734635 4215389547) :: (w64 1541459225 327033209) :: Nil.
+
+# the big-endian 64-bit word `t` of the block at `at`
+word64 : String -> Int -> Int -> Int .
+word64 buf at t = w64 (word buf (at + 8 * t) 0) (word buf (at + 8 * t) 1).
+
+# the digest's 64 bytes
+sha512Bytes : String -> String .
+sha512Bytes bytes =
+  n = strlen bytes;
+  pad = (if band n 127 < 112 then 111 - band n 127 else 239 - band n 127);
+  padded = strJoin "" (bytes :: chr 128 :: zeros pad :: zeros 8 :: lengthBytes (n * 8) :: Nil);
+  strJoin "" (words64ToBytes (blocks512 padded 0 (strlen padded) h512) Nil).
+
+# the digest as 128 lower-case hex digits
+sha512 : String -> String .
+sha512 bytes = hex (sha512Bytes bytes).
+
+blocks512 : String -> Int -> (rem : Int | measure rem) -> List Int -> List Int .
+blocks512 buf at rem h =
+  if rem < 128 then h
+  else blocks512 buf (at + 128) (rem - 128) (compress512 h (schedule512 buf at)).
+
+schedule512 : String -> Int -> List Int .
+schedule512 buf at =
+  x0 = word64 buf at 0; x1 = word64 buf at 1; x2 = word64 buf at 2; x3 = word64 buf at 3; x4 = word64 buf at 4; x5 = word64 buf at 5; x6 = word64 buf at 6; x7 = word64 buf at 7; x8 = word64 buf at 8; x9 = word64 buf at 9; x10 = word64 buf at 10; x11 = word64 buf at 11; x12 = word64 buf at 12; x13 = word64 buf at 13; x14 = word64 buf at 14; x15 = word64 buf at 15;
+  rev (extend512 64 x0 x1 x2 x3 x4 x5 x6 x7 x8 x9 x10 x11 x12 x13 x14 x15 (x15 :: x14 :: x13 :: x12 :: x11 :: x10 :: x9 :: x8 :: x7 :: x6 :: x5 :: x4 :: x3 :: x2 :: x1 :: x0 :: Nil)) Nil.
+
+# w[t] = s1 w[t-2] + w[t-7] + s0 w[t-15] + w[t-16]
+extend512 : (rem : Int | measure rem) -> Int -> Int -> Int -> Int -> Int -> Int -> Int -> Int -> Int -> Int -> Int -> Int -> Int -> Int -> Int -> Int -> List Int -> List Int .
+extend512 rem x0 x1 x2 x3 x4 x5 x6 x7 x8 x9 x10 x11 x12 x13 x14 x15 acc =
+  if rem <= 0 then acc
+  else
+    w = m64 (big1 x14 + x9 + big0 x1 + x0);
+    extend512 (rem - 1) x1 x2 x3 x4 x5 x6 x7 x8 x9 x10 x11 x12 x13 x14 x15 w (w :: acc).
+big0 : Int -> Int .
+big0 x = bxor (bxor (rotr64 x 1) (rotr64 x 8)) (BITSHIFTR x 7).
+big1 : Int -> Int .
+big1 x = bxor (bxor (rotr64 x 19) (rotr64 x 61)) (BITSHIFTR x 6).
+
+compress512 : List Int -> List Int -> List Int .
+compress512 h w = case h of
+    a :: b :: c :: d :: e :: f :: g :: hh :: Nil -> rounds512 k512 w a b c d e f g hh h
+  | _ -> h.
+rounds512 : (ks : List Int | measure ks) -> List Int -> Int -> Int -> Int -> Int -> Int -> Int -> Int -> Int -> List Int -> List Int .
+rounds512 ks ws a b c d e f g hh h0 = case ks of
+    Nil -> add64 h0 (a :: b :: c :: d :: e :: f :: g :: hh :: Nil) Nil
+  | kt :: kr -> (case ws of
+        Nil -> h0
+      | wt :: wr ->
+          t1 = m64 (hh + bxor (bxor (rotr64 e 14) (rotr64 e 18)) (rotr64 e 41) + bxor (band e f) (band (bxor e mask64) g) + kt + wt);
+          t2 = m64 (bxor (bxor (rotr64 a 28) (rotr64 a 34)) (rotr64 a 39) + bxor (bxor (band a b) (band a c)) (band b c));
+          rounds512 kr wr (m64 (t1 + t2)) a b c (m64 (d + t1)) e f g h0).
+add64 : (xs : List Int | measure xs) -> List Int -> List Int -> List Int .
+add64 xs ys acc = case xs of
+    Nil -> rev acc Nil
+  | x :: xr -> (case ys of Nil -> rev acc Nil | y :: yr -> add64 xr yr (m64 (x + y) :: acc)).
+words64ToBytes : (ws : List Int | measure ws) -> List String -> List String .
+words64ToBytes ws acc = case ws of Nil -> rev acc Nil | w :: r -> words64ToBytes r (be32 (m32 w) :: be32 (BITSHIFTR w 32) :: acc).

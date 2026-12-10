@@ -652,3 +652,7 @@ they began.
 ## 10 December: FP-RISC 0.20.0
 
 - [FP-RISC 0.20.0 release (10 December)](2026-12-10-FPRISC-0.20.0-RELEASE.md): release record. 15 commits since 0.19.0 (std/media and std/live routes, the record-name and prelude-name fixes), three archives from `630e9711`, the compile-budget stop and re-record before it, how each archive was built and smoke-tested, checksums; the index pending signature.
+
+## 11 December
+
+- [std/signkey and std/ed25519: sign in with a key kept in the browser (11 December)](2026-12-11-STD-SIGNKEY.md): record of work. SHA-512 in std/sha, Ed25519 verification in FP-RISC (RFC 8032 vectors), and std/signkey: a WebCrypto key in IndexedDB driven by the session, signed challenges checked with std/ed25519, key files saved and restored; `examples/signkey.fpr`, `tests/check_live_signkey.cjs`.

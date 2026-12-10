@@ -1,0 +1,35 @@
+profile extbase.
+# std/signkey natively: the orders, the file input's markup, the engine's
+# open wires, and `verify` over the prefix.  The page itself:
+# tests/check_live_signkey.cjs.
+#   ./fpr run tests/std/signkey.fpr
+Keys = use "std/signkey".
+G = use "std/view".
+S = use "std/string".
+L = use "std/list".
+
+Msg = Type (Found String | Signed String String | Failed String).
+codec = @Msg.
+
+show what v = print "{what}: {v}".
+markup node = case G.renderStyled node of (statics, dynamics) -> strJoin "" (L.append statics dynamics).
+
+# RFC 8032 test 1's key, signing "fpr-signkey/v1\nexample/login\nabc"
+pub = "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a".
+sig = "d1bcf5f88309042f033d4cab287aeb482344ea38e69d58331c95d6b1b07b69fbb298477890c5142efbbb5802d27a43107fa81676d74eed29e96a096b0054680e".
+
+main =
+  e = Keys.engine "demo" codec Found Signed Failed;
+  _ = show "create" (Keys.order Keys.Create);
+  _ = show "sign" (Keys.order (Keys.Sign "a \"quoted\" line\nand another"));
+  _ = show "save" (Keys.order (Keys.Save "ada#k3f9x2" "ada.json"));
+  _ = show "forget" (Keys.order Keys.Forget);
+  _ = show "wires" "{e.found} {e.signed} {e.failed}";
+  _ = show "importer" (markup (Keys.importer [G.Att "id" "restore"]));
+  _ = show "script names the store" (S.contains "\"demo\"" (Keys.script e));
+  _ = show "verify" (Keys.verify pub "example/login\nabc" sig);
+  _ = show "verify without the prefix's message" (Keys.verify pub "example/login\nabd" sig);
+  _ = show "verify, bytes without the prefix" (Keys.verifyBytes "" "example/login\nabc" "");
+  _ = show "verify, bad hex" (Keys.verify "zz" "example/login\nabc" sig);
+  _ = show "validPublic" (Keys.validPublic pub);
+  show "validPublic, upper case (one spelling a key)" (Keys.validPublic (S.toUpper pub)).

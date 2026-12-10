@@ -1,0 +1,132 @@
+# std/ed25519.fpr -- Ed25519 signature verification (RFC 8032), in FP-RISC (Builtin).
+#
+#   Ed = use "std/ed25519".
+#   Ed.verify publicKey message signature      # True when the signature is good
+#   Ed.validKey publicKey                       # 32 bytes that decode to a point
+#
+# Keys and signatures are bytes: a public key is 32, a signature 64. Only
+# verification: signing needs a private key, and a server that checks a
+# browser's signatures never holds one (std/signkey keeps it in the browser).
+#
+# The arithmetic is exact Int modulo p = 2^255 - 19, with points in extended
+# coordinates (X : Y : Z : T) and the unified addition of RFC 8032 5.1.4, so
+# doubling is the same formula. Verification checks [S]B = R + [k]A, with
+# k = SHA-512(R || A || message) mod L, after refusing an S of L or more, a
+# key or R that does not decode, and the wrong lengths. It is not constant
+# time: everything it handles is public.
+Sha = use "sha".
+
+p = BITSHIFTL 1 255 - 19.
+
+# the group's order: 2^252 + 27742317777372353535851937790883648493
+order = BITSHIFTL 1 252 + (((350157278 * 4294967296 + 2734136534) * 4294967296 + 1477600026) * 4294967296 + 1559614445).
+
+md : Int -> Int .
+md x = x % p.
+
+# b^e mod m, square and multiply from the low bit
+power : Int -> Int -> Int -> Int .
+power b e m = powerGo (b % m) e 1 m 256.
+powerGo : Int -> Int -> Int -> Int -> (fuel : Int | measure fuel) -> Int .
+powerGo b e acc m fuel =
+  if fuel <= 0 then acc
+  else if e <= 0 then acc
+  else powerGo (b * b % m) (BITSHIFTR e 1) (if band e 1 == 1 then acc * b % m else acc) m (fuel - 1).
+
+inverse : Int -> Int .
+inverse x = power x (p - 2) p.
+
+d = md (0 - 121665 * inverse 121666).
+
+# a square root of -1
+sqrtM1 = power 2 ((p - 1) / 4) p.
+
+Point = Record { x : Int, y : Int, z : Int, t : Int }.
+
+identity : Point .
+identity = { x = 0, y = 1, z = 1, t = 0 }.
+
+add : Point -> Point -> Point .
+add a b =
+  pa = md ((a.y - a.x) * (b.y - b.x));
+  pb = md ((a.y + a.x) * (b.y + b.x));
+  pc = md (2 * d * a.t % p * b.t);
+  pd = md (2 * a.z * b.z);
+  e2 = md (pb - pa);
+  f = md (pd - pc);
+  g = md (pd + pc);
+  h = md (pb + pa);
+  { x = md (e2 * f), y = md (g * h), z = md (f * g), t = md (e2 * h) }.
+
+# [n]P for 0 <= n < 2^256, from the high bit down
+times : Int -> Point -> Point .
+times n pt = timesGo n pt identity 255.
+timesGo : Int -> Point -> Point -> (bit : Int | measure bit) -> Point .
+timesGo n pt acc bit =
+  if bit < 0 then acc
+  else
+    doubled = add acc acc;
+    timesGo n pt (if band (BITSHIFTR n bit) 1 == 1 then add doubled pt else doubled) (bit - 1).
+
+same : Point -> Point -> Bool .
+same a b = md (a.x * b.z) == md (b.x * a.z) and md (a.y * b.z) == md (b.y * a.z).
+
+# little-endian bytes as an Int
+littleEndian : String -> Int .
+littleEndian bytes = leGo bytes (strlen bytes) 0.
+leGo : String -> (n : Int | measure n) -> Int -> Int .
+leGo bytes n acc = if n <= 0 then acc else leGo bytes (n - 1) (acc * 256 + charAt bytes (n - 1)).
+
+# the point 32 bytes encode (RFC 8032 5.1.3)
+decode : String -> Result Point String .
+decode bytes =
+  if strlen bytes != 32 then Err "a point is 32 bytes"
+  else
+    whole = littleEndian bytes;
+    sign = BITSHIFTR whole 255;
+    y = band whole (BITSHIFTL 1 255 - 1);
+    if y >= p then Err "not a point"
+    else
+      u = md (y * y - 1);
+      v = md (d * y % p * y + 1);
+      x2 = md (u * inverse v);
+      x0 = power x2 ((p + 3) / 8) p;
+      x1 = (if md (x0 * x0) == x2 then O1 x0 else if md (x0 * x0) == md (0 - x2) then O1 (md (x0 * sqrtM1)) else O0);
+      case x1 of
+        O0 -> Err "not a point"
+      | O1 x -> if x == 0 and sign == 1 then Err "not a point"
+          else
+            xs = (if band x 1 != sign then p - x else x);
+            Ok { x = xs, y = y, z = 1, t = md (xs * y) }.
+
+Maybe = Type (O0 | O1 Int).
+
+base : Point .
+base =
+  y = md (4 * inverse 5);
+  case decode (encodeY y) of Ok b -> b | Err _ -> identity.
+# a y with sign bit 0, as 32 little-endian bytes
+encodeY : Int -> String .
+encodeY y = strJoin "" (eyGo y 32 Nil).
+eyGo : Int -> (n : Int | measure n) -> List String -> List String .
+eyGo y n acc = if n <= 0 then rev acc Nil else eyGo (BITSHIFTR y 8) (n - 1) (chr (band y 255) :: acc).
+rev : (xs : List a | measure xs) -> List a -> List a .
+rev xs acc = case xs of Nil -> acc | x :: r -> rev r (x :: acc).
+
+validKey : String -> Bool .
+validKey key = case decode key of Ok _ -> True | Err _ -> False.
+
+verify : String -> String -> String -> Bool .
+verify key message signature =
+  if strlen key != 32 or strlen signature != 64 then False
+  else
+    rBytes = substr signature 0 32;
+    s = littleEndian (substr signature 32 32);
+    if s >= order then False
+    else case decode key of
+      Err _ -> False
+    | Ok a -> (case decode rBytes of
+        Err _ -> False
+      | Ok r ->
+          k = littleEndian (Sha.sha512Bytes (strJoin "" [rBytes, key, message])) % order;
+          same (times s base) (add r (times k a))).

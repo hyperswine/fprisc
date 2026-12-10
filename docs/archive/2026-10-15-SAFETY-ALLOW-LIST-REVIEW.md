@@ -140,6 +140,13 @@ code should not add a dependency on these paths.
   std/javascript and std/clientcalc expressions with maps and folds over a table's moves, a video's tracks
   and a ladder's rungs; std/mediajs is a list of std/javascript statements.
 
+## Added 11 December 2026
+
+- `std/ed25519.fpr` and `std/signkey.fpr` ([2026-12-11-STD-SIGNKEY.md](../2026-12-11-STD-SIGNKEY.md)):
+  no unsafe helpers. std/ed25519's recursion all has measures (the bits of a scalar, the bytes of a
+  string, a fuel for square and multiply); std/signkey builds std/view nodes and a list of
+  std/javascript statements, and verifies with std/ed25519.
+
 ## Open
 
 - Measures for the first-kind helpers in the library (above).

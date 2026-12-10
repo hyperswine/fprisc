@@ -29,6 +29,8 @@ parse	builtin	not in the 19 Nov map; placed by its imports
 path	builtin
 semver	builtin	not in the 19 Nov map; placed by its imports
 sha	builtin	the calculation std/digest wraps; split from std/digest 9 Dec
+ed25519	builtin	Ed25519 signature verification in FP-RISC (RFC 8032)
+signkey	extbase	an Ed25519 key kept in the browser (WebCrypto, IndexedDB) for std/live pages; std/ed25519 checks it
 sortedmap	builtin
 std	builtin	not in the 19 Nov map; placed by its imports
 string	builtin

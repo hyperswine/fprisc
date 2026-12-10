@@ -1,0 +1,13 @@
+create: {"op":"create"}
+sign: {"message":"a \"quoted\" line\nand another","op":"sign"}
+save: {"file":"ada.json","name":"ada#k3f9x2","op":"save"}
+forget: {"op":"forget"}
+wires: *["Found"] *["Signed"] *["Failed"]
+importer: <style data-lv-local-css=""></style><input type="file" accept=".json,application/json" data-signkey-import="" id="restore">
+script names the store: True
+verify: True
+verify without the prefix's message: False
+verify, bytes without the prefix: False
+verify, bad hex: False
+validPublic: True
+validPublic, upper case (one spelling a key): False
