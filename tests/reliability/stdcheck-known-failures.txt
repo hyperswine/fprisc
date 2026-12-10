@@ -13,3 +13,4 @@ supervisor	primitive/host call modelled as an unsafe extern: error: declared saf
 ui	declared-safe function outside the checkable fragment: std: spacing: NOT in the checkable fragment (outside the checkable fragment: SCase (SVar "n") [(PInt 0,SMark 2
 view	partial application (fewer args than the definition): error: call at site N to textOf: expected 2 args, got 1
 watch	partial application (fewer args than the definition): error: call at site N to watch: expected 5 args, got 4
+ed25519	declared-safe function outside the checkable fragment: std: md: NOT in the checkable fragment (% by a variable modulus; md, power and powerGo are modular arithmetic, 11 Dec 2026)
