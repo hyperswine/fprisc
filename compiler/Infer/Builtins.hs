@@ -86,6 +86,9 @@ builtinEnv =
       ("fileWrite", mono (TFn tStr (TFn tStr (tcon "Result" [tUnit, tStr])))),
       ("fileAppend", mono (TFn tStr (TFn tStr (tcon "Result" [tUnit, tStr])))),
       ("fileExists", mono (TFn tStr tBool)),
+      -- Ok None when nothing is at the path, so "missing" and "unreadable"
+      -- stay apart with no stat-then-read gap (std/hostfs.fpr; Sol has it too)
+      ("fileReadIfPresent", mono (TFn tStr (tcon "Result" [tcon "Option" [tStr], tStr]))),
       ("Sys.args", mono (TFn tUnit (tList tStr))),
       ("Sys.name", mono (TFn tUnit tStr)),
       ("Sys.exit", scheme [0] (TFn tInt (sv 0))),

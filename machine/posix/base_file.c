@@ -4,6 +4,8 @@
  *   fileWrite    : String -> String -> Result Unit String   path, contents (replace)
  *   fileAppend   : String -> String -> Result Unit String
  *   fileExists   : String -> Bool
+ *   fileReadIfPresent : String -> Result (Option String) String
+ *                  Ok (Some text); Ok None when nothing is at the path
  *
  * Apart from base.c (argv, exit, environment, stdin) because they need only
  * stdio and stat: ESP-IDF's newlib and VFS provide both once a filesystem is
@@ -11,6 +13,7 @@
 #include "fpr.h"
 #include <errno.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
 
@@ -48,6 +51,54 @@ static V h_file_read(V pathv) {
   return (V)result;
 }
 FPR_FN_CSTACK(fpr_g_fileRead, h_file_read, 1);
+
+/* one open, so "not there" (Ok Nil) and "there but unreadable" (Err) are told
+ * apart without a stat-then-read gap */
+static V h_file_read_if_present(V pathv) {
+  char path[1024];
+  cpath(pathv, "fileReadIfPresent", path, sizeof path);
+  FILE *file = fopen(path, "rb");
+  if (!file) {
+    if (errno == ENOENT || errno == ENOTDIR) {
+      hdr_t *ok = (hdr_t *)fpr_alloc(8 + sizeof(uw));
+      ok->tid = T_RESULT;
+      ok->var = 0;
+      *(V *)((char *)ok + 8) = V_NONE;
+      return (V)ok;
+    }
+    return fpr_mkresult(1, strerror(errno));
+  }
+  uint8_t *buf = 0;
+  size_t n = 0, cap = 0;
+  for (;;) { /* read to EOF: a pipe or /proc file has no size to ask for */
+    if (n == cap) {
+      size_t ncap = cap ? cap * 2 : 4096;
+      uint8_t *q = (uint8_t *)realloc(buf, ncap);
+      if (!q) { fclose(file); free(buf); return fpr_mkresult(1, "out of memory"); }
+      buf = q;
+      cap = ncap;
+    }
+    size_t r = fread(buf + n, 1, cap - n, file);
+    n += r;
+    if (r == 0) {
+      if (ferror(file)) { int e = errno; fclose(file); free(buf); return fpr_mkresult(1, e ? strerror(e) : "read failed"); }
+      break;
+    }
+  }
+  fclose(file);
+  V text = (V)fpr_mkstr(buf ? buf : (const uint8_t *)"", (uw)n);
+  free(buf);
+  hdr_t *cell = (hdr_t *)fpr_alloc(8 + sizeof(uw));
+  cell->tid = T_OPTION;
+  cell->var = 1;
+  *(V *)((char *)cell + 8) = text;
+  hdr_t *ok = (hdr_t *)fpr_alloc(8 + sizeof(uw));
+  ok->tid = T_RESULT;
+  ok->var = 0;
+  *(V *)((char *)ok + 8) = (V)cell;
+  return (V)ok;
+}
+FPR_FN_CSTACK(fpr_g_fileReadIfPresent, h_file_read_if_present, 1);
 
 static V file_put(V pathv, V datav, const char *mode, const char *who) {
   char path[1024];

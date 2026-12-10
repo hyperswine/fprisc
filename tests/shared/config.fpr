@@ -1,0 +1,36 @@
+# One source, run natively and as Sol (tests/sol-checks/std-shared.sol): std/config
+# reads its file and the environment through std/hostfs, whose two builtins
+# (fileReadIfPresent, Sys.env) both sides have, so the same layering comes out:
+# defaults < the JSON file < CFGT_* in the environment < --name=value.
+# std-shared.sol sets CFGT_HOST=from-env and FPR_HOME (the repository root).
+Config = use "std/config".
+HostFs = use "std/hostfs".
+Json = use "std/json".
+O = use "std/option".
+S = use "std/string".
+root = case HostFs.envGet "FPR_HOME" of O.Some r -> r | O.None -> ".".
+dir = "{root}/tests/shared".
+# the root differs between machines, never between the two runs
+clean s = S.replace root "<root>" s.
+showRead r = case r of
+    Ok (O.Some t) -> "Some, {strlen t} bytes"
+  | Ok O.None -> "None"
+  | Err _ -> "Err".
+showEnv o = case o of O.Some v -> "Some {v}" | O.None -> "None".
+defaults = Json.object (("host", Json.Text "localhost") :: ("port", Json.Integer 8080) :: ("verbose", Json.Boolean False) :: Nil).
+flags = "--verbose" :: "in.txt" :: "--port=7000" :: Nil.
+load file = case Config.load { defaults = defaults, file = file, envPrefix = "CFGT_", args = flags } of
+    Ok v -> Json.render v
+  | Err e -> "Err {clean e}".
+main =
+  _ = print "env set: {showEnv (HostFs.envGet "CFGT_HOST")}";
+  _ = print "env unset: {showEnv (HostFs.envGet "CFGT_NOT_SET_ANYWHERE")}";
+  _ = print "file there: {showRead (HostFs.readTextIfPresent "{dir}/config.json")}";
+  _ = print "file missing: {showRead (HostFs.readTextIfPresent "{dir}/no-such-config.json")}";
+  _ = print "under a missing directory: {showRead (HostFs.readTextIfPresent "{dir}/no-such-dir/config.json")}";
+  _ = print "a directory: {showRead (HostFs.readTextIfPresent dir)}";
+  _ = print "all layers: {load (O.Some "{dir}/config.json")}";
+  _ = print "no file: {load (O.Some "{dir}/no-such-config.json")}";
+  _ = print "no file named: {load O.None}";
+  _ = print "not an object: {load (O.Some "{dir}/config-list.json")}";
+  print "positional: {Config.positional flags}".

@@ -52,6 +52,7 @@ esp	base	device host
 file	base
 fixedmap	base	needs the vector runtime (runtime/vec.c), which a builtin image does not link; builtin until 9 Dec
 http	base
+hostfs	base	one text file and one environment variable, through builtins FP-RISC and Sol share
 job	base
 journal	base
 keyedlist	base	needs the vector runtime (runtime/vec.c), which a builtin image does not link; builtin until 9 Dec

@@ -335,7 +335,7 @@ privilegedMentions tops = List.nub (concatMap topM tops)
 impureViewPrimitives :: S.Set Name
 impureViewPrimitives = S.fromList
   [ "print", "Sys.stderr", "Sys.readLine", "Sys.env", "Sys.args", "Sys.name", "Sys.exit", "Sys.timeUs",
-    "fileRead", "fileWrite", "fileAppend", "fileExists",
+    "fileRead", "fileReadIfPresent", "fileWrite", "fileAppend", "fileExists",
     "read", "write", "Mem.read8", "Mem.write8", "Mem.read16", "Mem.write16",
     "Mem.read32", "Mem.write32", "Mem.read64", "Mem.write64",
     "Mem.alloc", "Mem.realloc", "Mem.free", "Mem.atomicExchange", "Mem.compareExchange", "Mem.fence",

@@ -1,0 +1,24 @@
+# std/hostfs.fpr -- HostFs: a whole text file and one environment variable,
+# the two things std/config reads from outside.  Unlike std/file (streams,
+# globs, the Os.* externs) it uses only builtins FP-RISC and Sol share, so it
+# runs on both sides (tests/shared/config.fpr).
+#
+#   HostFs = use "std/hostfs".
+#   case HostFs.readTextIfPresent "service.json" of
+#       Ok (Option.Some text) -> ...
+#     | Ok Option.None -> ...          # nothing at the path
+#     | Err why -> ...                 # there, but it could not be read
+#
+# In Sol a read goes through the statement's transaction, like Try.readPath.
+
+O = use "option".
+
+# One call, so "not there" and "there but unreadable" are told apart with no
+# check-then-read gap: Ok None when nothing is at the path, Err with the
+# system's words when something is and cannot be read.
+readTextIfPresent : String -> Result (O.Option String) String .
+readTextIfPresent path = fileReadIfPresent path.
+
+# the variable's value, or None when it is not set
+envGet : String -> O.Option String .
+envGet name = case Sys.env name of Ok v -> O.Some v | Err _ -> O.None.

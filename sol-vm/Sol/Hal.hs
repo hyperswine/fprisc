@@ -345,6 +345,8 @@ mkHal cons scriptArgs tx preempts rt =
       ("Try.parseInt", (1, tryParseIntH)),
       ("Try.parseNum", (1, tryParseNumH)),
       ("Try.readPath", (1, tryReadPathH)),
+      ("fileReadIfPresent", (1, fileReadIfPresentH)),
+      ("Sys.env", (1, sysEnvH)),
       ("Try.ls", (1, tryLsH)),
       ("Try.stat", (1, tryStatH)),
       ("Try.exists", (1, tryExistsH)),
@@ -983,6 +985,26 @@ mkHal cons scriptArgs tx preempts rt =
         TxNonText -> vErr ("readPath: not a UTF-8 text file: " ++ p)
         TxReadError e -> vErr ("readPath: " ++ p ++ ": " ++ e)
     tryReadPathH _ = vmPanic "Try.readPath: arity"
+
+    -- FP-RISC's Base spellings (machine/posix/base_file.c, base.c): a missing
+    -- file is Ok None, not an Err, and is read through the transaction like
+    -- Try.readPath; an unset variable is Err "unset", as h_env answers
+    fileReadIfPresentH [v] = withP v $ \p -> do
+      r <- txTryRead tx p
+      pure $ case r of
+        TxText s -> vOk (VData 7 1 [VStr s])
+        TxMissing -> vOk (VData 7 0 [])
+        TxNonText -> vErr ("not a UTF-8 text file: " ++ p)
+        TxReadError e -> vErr e
+    fileReadIfPresentH _ = vmPanic "fileReadIfPresent: arity"
+    sysEnvH [v] = do
+      key <- vsStr v
+      r <- ScriptIO.environmentGet key
+      pure $ case r of
+        Right (Just s) -> vOk (VStr s)
+        Right Nothing -> vErr "unset"
+        Left e -> vErr e
+    sysEnvH _ = vmPanic "Sys.env: arity"
 
     fsErrV (FsErr op p why msg _) =
       VData tErr 0 [VData tOp vOp [], VStr p, VData tWhy vWhy [], VStr msg]

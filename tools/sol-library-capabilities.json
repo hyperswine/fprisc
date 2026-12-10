@@ -185,9 +185,15 @@
     },
     {
       "module": "std/config.fpr",
-      "status": "native-only",
-      "gate": "known-hosted-gap",
-      "note": "Missing hosted primitive/transitive dependency; no Sol support claim. Use Sol Proc and transactional filesystem APIs where applicable."
+      "status": "hosted",
+      "gate": "import-and-call",
+      "note": "Runs in Sol since it reads through std/hostfs instead of std/file (fileReadIfPresent and Sys.env exist on both sides). tests/shared/config.fpr holds defaults < file < PREFIX_* env < --flags to the same bytes natively and in Sol. sol/lib/config.sol remains the schema-checked, transactional-update helper."
+    },
+    {
+      "module": "std/hostfs.fpr",
+      "status": "hosted",
+      "gate": "import-and-call",
+      "note": "readTextIfPresent (Ok None when nothing is at the path) and envGet over the fileReadIfPresent and Sys.env builtins, which FP-RISC and Sol share; in Sol the read goes through the statement transaction like Try.readPath."
     },
     {
       "module": "std/json.fpr",

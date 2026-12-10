@@ -20,7 +20,7 @@ M = use "sortedmap".
 O = use "option".
 S = use "string".
 D = use "decode".
-F = use "file".
+H = use "hostfs".
 
 rev : (xs : List a | measure xs) -> List a -> List a .
 rev xs acc = case xs of Nil -> acc | x :: r -> rev r (x :: acc).
@@ -36,10 +36,10 @@ load c = case fileLayer c.file of
 
 fileLayer : O.Option String -> Result (M.SortedMap String J.Value) String .
 fileLayer O.None = Ok (M.empty S.compare).
-fileLayer (O.Some path) | not (F.exists path) = Ok (M.empty S.compare).
-fileLayer (O.Some path) = case F.readText path of
+fileLayer (O.Some path) = case H.readTextIfPresent path of
     Err why -> Err "{path}: {why}"
-  | Ok text -> (case J.parse text of
+  | Ok O.None -> Ok (M.empty S.compare)
+  | Ok (O.Some text) -> (case J.parse text of
         Err why -> Err "{path}: {why}"
       | Ok (J.Object m) -> Ok m
       | Ok _ -> Err "{path}: expected a JSON object").
@@ -52,9 +52,9 @@ envLayer prefix keys m = envGo prefix keys m.
 envGo : String -> (keys : List String | measure keys) -> M.SortedMap String J.Value -> M.SortedMap String J.Value .
 envGo prefix keys m = case keys of
     Nil -> m
-  | k :: r -> (case Sys.env (strcat prefix (envName k)) of
-        Ok v -> envGo prefix r (M.insert k (D.infer v) m)
-      | Err _ -> envGo prefix r m).
+  | k :: r -> (case H.envGet (strcat prefix (envName k)) of
+        O.Some v -> envGo prefix r (M.insert k (D.infer v) m)
+      | O.None -> envGo prefix r m).
 envName : String -> String .
 envName k = k |> S.replace "-" "_" |> S.replace "." "_" |> S.toUpper.
 

@@ -106,6 +106,11 @@ legacyTable =
       ("Try.parseInt", mono (TFn tStr (tcon "Result" [tInt, tStr]))),
       ("Try.parseNum", mono (TFn tStr (tcon "Result" [tInt, tStr]))),
       ("Try.readPath", mono (TFn tStr (tcon "Result" [tStr, tStr]))),
+      -- the names FP-RISC's Base gives these (compiler/Infer/Builtins.hs), so
+      -- one std source reads a file and the environment on both sides
+      -- (std/hostfs.fpr); a missing file is Ok None
+      ("fileReadIfPresent", mono (TFn tStr (tcon "Result" [tcon "Option" [tStr], tStr]))),
+      ("Sys.env", mono (TFn tStr (tcon "Result" [tStr, tStr]))),
       -- the typed filesystem tier: Err is the structured FsError, so the
       -- reason is pattern-matched, never parsed out of a message
       ("Try.ls", mono (TFn tStr (tcon "Result" [tList tStr, tcon "FsError" []]))),

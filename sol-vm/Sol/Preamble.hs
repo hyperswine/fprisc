@@ -495,7 +495,7 @@ halArities :: M.Map Name Int
 halArities =
   M.fromList $
     [ ("str", 1), ("strcat", 2), ("strCompare", 2), ("strFindByte", 4), ("strFindSpace", 3), ("strDigits", 3), ("String.len", 1), ("strlen", 1),
-      ("error", 1), ("Try.parseInt", 1), ("Try.parseNum", 1), ("Try.readPath", 1),
+      ("error", 1), ("Try.parseInt", 1), ("Try.parseNum", 1), ("Try.readPath", 1), ("fileReadIfPresent", 1), ("Sys.env", 1),
       ("Try.ls", 1), ("Try.stat", 1), ("Try.exists", 1), ("Try.lstat", 1), ("Try.statKind", 1), ("Try.walk", 4), ("Try.tempDir", 1), ("Try.tempFile", 1), ("Try.sh", 1),
       ("charAt", 2), ("chr", 1), ("substr", 3), ("!", 2),
       ("strSplit", 2), ("strIndexOf", 2), ("strIndexFrom", 3), ("strReplace", 3), ("strUpper", 1), ("strLower", 1), ("strTrim", 1), ("strJoin", 2),

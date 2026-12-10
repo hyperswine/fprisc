@@ -989,7 +989,7 @@ solImpurePrimitives =
     `S.union` immediateOperations
     `S.union` S.fromList
       [ "open", "readAll", "writeAll", "close", "args", "read", "write",
-        "Try.readPath", "Try.ls", "Try.stat", "Try.exists", "Try.lstat",
+        "Try.readPath", "fileReadIfPresent", "Sys.env", "Try.ls", "Try.stat", "Try.exists", "Try.lstat",
         "Try.statKind", "Try.walk", "Try.tempDir", "Try.tempFile", "Try.sh",
         "sh", "shStatus", "shq", "print", "log", "logTo", "input", "sleepMs",
         "fuelPreempts", "readPath", "readPathOr", "writePath", "mkdirp", "rm",

@@ -9,6 +9,8 @@
 #   Int is the exit status on both sides
 # - bytes: native Bytes/Utf8 (core/prelude.fpr) answer as Sol's builtins do
 # - sha: std/sha (Builtin) gives the same SHA-256 and SHA-1 at block boundaries
+# - config: std/config layers defaults, a JSON file, CFGT_* variables and --flags
+#   the same way, reading through std/hostfs (fileReadIfPresent, Sys.env)
 H = use "helpers".
 sameBothWays root work env name =
   src = "{root}/tests/shared/{name}.fpr";
@@ -22,8 +24,8 @@ sameBothWays root work env name =
   nc.
 main : unsafe Unit -> Unit.
 main u = root = H.root Unit; work = tempDir "fpr-std-shared";
-  env = [("FPR_HOME",root),("XDG_CACHE_HOME","{work}/cache")];
-  codes = List.map (sameBothWays root work env) ["jsondoc","json","ui","test-exit","parmap","bytes","sha"];
-  _ = (if codes != [0,0,0,1,0,0,0] then error "std-shared: exit statuses {codes}, want 0 0 0 1 0 0 0" else Unit);
-  print "std shared: std/jsondoc, std/json, std/ui, std/test, parMap, Bytes and std/sha, one source natively and in Sol, identical bytes and exit status PASS".
+  env = [("FPR_HOME",root),("XDG_CACHE_HOME","{work}/cache"),("CFGT_HOST","from-env")];
+  codes = List.map (sameBothWays root work env) ["jsondoc","json","ui","test-exit","parmap","bytes","sha","config"];
+  _ = (if codes != [0,0,0,1,0,0,0,0] then error "std-shared: exit statuses {codes}, want 0 0 0 1 0 0 0 0" else Unit);
+  print "std shared: std/jsondoc, std/json, std/ui, std/test, parMap, Bytes, std/sha and std/config, one source natively and in Sol, identical bytes and exit status PASS".
 >! main Unit.
