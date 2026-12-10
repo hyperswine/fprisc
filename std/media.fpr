@@ -517,7 +517,7 @@ clockOf : { segs : List String, enc : Int -> Wire | r } -> G.Node .
 clockOf path = UI.element "span" [G.Att "data-media-clock" (G.localName path)] Nil.
 
 # the rendition playing ("360p"), as text
-renditionLabel : Txt -> { segs : List String, get : c -> Player | r } -> G.Node .
+renditionLabel : UI.Txt -> { segs : List String, get : c -> Player | r } -> G.Node .
 renditionLabel t path = UI.local t (renditionOf path).
 
 # ---- images -----------------------------------------------------------------
