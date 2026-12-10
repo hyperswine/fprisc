@@ -15,16 +15,16 @@
   },
   "ghc-9.8.2 aarch64-apple-darwin": {
     "hello": {
-      "allocated_bytes": 2477592704,
-      "max_bytes_used": 57560408
+      "allocated_bytes": 3069498056,
+      "max_bytes_used": 86533552
     },
     "pos1": {
-      "allocated_bytes": 68981711224,
-      "max_bytes_used": 540097416
+      "allocated_bytes": 75321159984,
+      "max_bytes_used": 967066864
     },
     "std-live": {
-      "allocated_bytes": 9652228904,
-      "max_bytes_used": 121999192
+      "allocated_bytes": 11417860744,
+      "max_bytes_used": 132131592
     }
   }
 }
