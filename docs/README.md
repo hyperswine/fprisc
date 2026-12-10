@@ -656,3 +656,4 @@ they began.
 ## 11 December
 
 - [std/signkey and std/ed25519: sign in with a key kept in the browser (11 December)](2026-12-11-STD-SIGNKEY.md): record of work. SHA-512 in std/sha, Ed25519 verification in FP-RISC (RFC 8032 vectors), and std/signkey: a WebCrypto key in IndexedDB driven by the session, signed challenges checked with std/ed25519, key files saved and restored; `examples/signkey.fpr`, `tests/check_live_signkey.cjs`.
+- [FP-RISC 0.21.0 release (11 December)](2026-12-11-FPRISC-0.21.0-RELEASE.md): release record. std/sha SHA-512, std/ed25519 and std/signkey; three archives from `44602a0d`, the stdcheck failure and its fix on main, how each archive was built and smoke-tested, checksums, the signed index.

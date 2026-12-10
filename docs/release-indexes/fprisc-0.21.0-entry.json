@@ -1,0 +1,13 @@
+{
+  "component": "fprisc",
+  "version": "0.21.0",
+  "platform": "macos-arm64",
+  "url": "https://github.com/hyperswine/fprisc/releases/download/v0.21.0/fprisc-0.21.0-macos-arm64.tar.gz",
+  "sha256": "ce816018c8f245024c88d86fc1a942c59770d9330ca232f5047c24d5f00b38fa",
+  "size": 24660673,
+  "minimumOS": "27.2",
+  "requires": [
+    "xcode-clt"
+  ],
+  "yanked": false
+}
