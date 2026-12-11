@@ -8,7 +8,7 @@
 # its deepest frame, which keeps GCC from turning the recursion into a loop.)  The watchpoint on
 # that bottom stops the board with a fault instead of letting the writes land
 # in the neighbouring heap block.  `fpr run` then exits 2: the board reset.
-unsafe base.
+profile base.
 Probe.deepC : Int -> Int .
 Probe.stackInfo : Unit -> Int .
 

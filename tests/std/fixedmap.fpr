@@ -6,7 +6,7 @@
 # String keys over universes larger than the limit, so the map is full for
 # most of the run.  Ownership misuse is refused at compile time
 # (tests/std/maplin.fpr).
-unsafe base.
+profile base.
 List = use "std/list".
 FixedMap = use "std/fixedmap".
 HashMap = use "std/map".

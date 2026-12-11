@@ -1,7 +1,7 @@
 # the store in Wire frames: the same contract as tests/std/store.fpr, a reopen
 # keeps each shard's format, a JSON store migrates as its shards compact, and a
 # torn shard tail is cut at reopen
-unsafe base.
+profile base.
 Store = use "std/store".
 List = use "std/list".
 String = use "std/string".

@@ -1,5 +1,5 @@
 B = use "std/browser".
-unsafe extbase.
+profile extbase.
 C = use "std/clientcalc".
 J = use "std/json".
 L = use "std/list".

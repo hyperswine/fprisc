@@ -1,6 +1,6 @@
 # Per-step garbage is reclaimed without allocating into the caller's pool.
 # A heap-owned closure capture and string state survive one million turns.
-unsafe base.
+profile base.
 freeKiB u = case Sys.memInfo 0 of _ :: f :: _ -> f | _ -> 0.
 step label limit st =
   (n, text, total) = st;

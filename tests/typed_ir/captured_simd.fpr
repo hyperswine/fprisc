@@ -1,4 +1,4 @@
-unsafe base.
+profile base.
 addCap c x = x + c.
 subCap c x = x - c.
 rsubCap c x = c - x.

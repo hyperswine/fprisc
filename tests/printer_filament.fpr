@@ -1,4 +1,4 @@
-unsafe base.
+profile base.
 Filament = use "examples/printer-dashboard/filamentledger".
 J = use "../std/json".
 P = use "../std/program".

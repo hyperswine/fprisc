@@ -74,6 +74,6 @@ buildBundle input output =
   _ = writePath output (J.pretty (J.JObj entries) + "\n");
   numBins = List.len (pairs binaries); numCases = List.len rows;
   print "Built {numBins} binaries and {numCases} physical cases".
-main : unsafe Unit -> Unit .
+main : Unit -> Unit .
 >! case args Unit of [input,output] -> buildBundle input output
   | _ -> error "usage: pi-qualification-build PLAN OUTPUT".

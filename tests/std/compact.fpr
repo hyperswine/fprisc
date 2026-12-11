@@ -1,4 +1,4 @@
-unsafe base.
+profile base.
 KvLog = use "std/kvlog".
 Json = use "std/json".
 File = use "std/file".

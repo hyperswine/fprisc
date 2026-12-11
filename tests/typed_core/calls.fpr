@@ -1,4 +1,4 @@
-unsafe base.
+profile base.
 mark label n = _ = print label; n.
 poly n = ident x = x; alias = ident; _ = alias n; (ident n,ident True).
 captured n = ident x = x; worker x = (ident x,ident True,n); worker 9.

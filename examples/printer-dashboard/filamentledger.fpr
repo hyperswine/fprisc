@@ -6,7 +6,7 @@
 #   {"schema": 1, "updated": TIME, "printers": [{"id": "a1", "spools": [
 #     {"feed": "AMS 1 slot 1", "material": "PLA", "colour": "FFFFFFFF",
 #      "remaining_g": 958.4 or null, "used_g": 41.6, "since": TIME, "updated": TIME}]}]}
-unsafe base.
+profile base.
 J = use "std/json".
 L = use "std/list".
 S = use "std/string".

@@ -88,7 +88,7 @@ package root prefix version notices output =
   _ = (case Proc.pipeline (PipelineSpec [proc] (PipeBytes (unwrap (Utf8.encode (J.pretty manifest + "\n")))) (PipePublish scratch True) PipeOutputInherit 0 PipeFail) of
     Ok (PipelineResult 0 _ _ _) -> Unit | failed -> error "writing release manifest failed: {failed}");
   Release.release root work version (platform meta) output.
-main : unsafe Unit -> Unit .
+main : Unit -> Unit .
 >! parsed = unwrap (CLI.parse (List.map (fn n -> CLI.Option n "" CLI.One) ["root","sdk","version","notices","output"]) (args Unit));
   required n = CLI.valueOr "" n parsed;
   if CLI.operands parsed != [] or List.any (fn n -> required n == "") ["sdk","version","notices","output"]

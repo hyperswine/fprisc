@@ -10,7 +10,7 @@
 # reads one picture from that listener, exactly as the gateway does for a viewer, judges it and
 # answers {"text": "..."}; nothing else of its answer is used. No printer credential leaves the
 # host, and the gate goes only to a loopback address.
-unsafe base.
+profile base.
 H = use "std/http".
 J = use "std/json".
 L = use "std/list".

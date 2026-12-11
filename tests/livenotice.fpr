@@ -1,5 +1,5 @@
 B = use "std/browser".
-unsafe extbase.
+profile extbase.
 G = use "std/view".
 check b = case b of True -> Unit | False -> error "reload notice check failed".
 main =

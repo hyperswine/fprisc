@@ -1,4 +1,4 @@
-unsafe base.
+profile base.
 H = use "std/http".
 T = use "std/transport".
 O = use "std/option".

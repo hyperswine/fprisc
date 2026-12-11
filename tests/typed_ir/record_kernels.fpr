@@ -1,4 +1,4 @@
-unsafe base.
+profile base.
 R9 = Record { f0:Int, f1:Int, f2:Int, f3:Int, f4:Int, f5:Int, f6:Int, f7:Int, f8:Int }.
 sampleRow b = { f0=b+0, f1=b+1, f2=b+2, f3=b+3, f4=b+4, f5=b+5, f6=b+6, f7=b+7, f8=b+8 }.
 total r = r.f0 + r.f1 + r.f2 + r.f3 + r.f4 + r.f5 + r.f6 + r.f7 + r.f8.

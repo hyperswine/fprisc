@@ -1,4 +1,3 @@
-unsafe program.
 # confine.fpr -- confined processes (docs/2026-10-17-CONFINED-PROCESSES.md): a
 # program that allocates without end, or recurses without end, or tries to
 # start a program or reach the interrupt router, ENDS WHOLE with its reason
@@ -31,7 +30,7 @@ crowd me n = if n <= 0 then sleeper me else _ = spawn sleeper; crowd me (n - 1).
 
 # a value of the wrong type reaching a primitive (only `receive`, which is
 # unsafe by design, can make one): the actor's failure, not the machine's
-confused : unsafe Int -> Unit .
+confused : Int -> Unit .
 confused me = x = receive me; n = strlen x; _ = drop x; _ = print "{n}"; Unit.
 
 # start `body` as a confined process of its own, let it go, and hear how it ended

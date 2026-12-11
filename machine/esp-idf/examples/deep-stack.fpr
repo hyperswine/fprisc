@@ -7,7 +7,7 @@
 # core, each recurse 100,000 frames deep -- megabytes of stack, in doubling
 # segments -- while holding a 20,000-element list an overrun would trample;
 # both answers and both list sums must come back right.
-unsafe base.
+profile base.
 
 List = use "std/list".
 

@@ -14,7 +14,7 @@
 # The shape: ONE actor owns the store (a Map) and is the only thing that ever
 # touches it; every connection is its own actor and ASKS the store.  No locks,
 # no shared memory: that is what the language is for.
-unsafe base.
+profile base.
 
 Http = use "std/http".
 Tcp = use "std/tcp".

@@ -1,4 +1,4 @@
-unsafe base.
+profile base.
 Map = use "std/sortedmap".
 List = use "std/list".
 String = use "std/string".

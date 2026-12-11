@@ -1,4 +1,4 @@
-unsafe base.
+profile base.
 T = use "std/transport".
 Q = use "std/mqtt".
 check name yes = if yes then Unit else error "MQTT pump: {name}".

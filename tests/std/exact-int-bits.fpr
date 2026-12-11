@@ -1,7 +1,7 @@
 # Floored Int division on negatives and minInt / -1, and exact
 # two's-complement-infinite band/bor/bxor including T_BIGINT (demotion,
 # mixed small + bignum, and a fused List.map pipeline).
-unsafe base.
+profile base.
 List = use "std/list".
 
 pow : unsafe Int -> Int -> Int .

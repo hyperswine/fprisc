@@ -63,7 +63,7 @@ generate root dir =
       _ = writePath "{root}/docs/printer-alert-catalog.json" (J.pretty provenance + "\n");
       total = List.fold (fn n pair -> (_,items) = pair; n + List.len items) 0 selected;
       print "Generated {total} exact code categories".
-main : unsafe Unit -> Unit .
+main : Unit -> Unit .
 >! parsed = unwrap (CLI.parse [CLI.Option "root" "" CLI.One,CLI.Option "catalog-dir" "" CLI.One] (args Unit));
   root = CLI.valueOr "" "root" parsed;
   dir = CLI.valueOr "/Applications/BambuStudio.app/Contents/Resources/hms" "catalog-dir" parsed;

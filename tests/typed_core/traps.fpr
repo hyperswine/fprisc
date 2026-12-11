@@ -1,4 +1,4 @@
-unsafe base.
+profile base.
 Broken = Type (Bad Int ??).
 missing : Int -> Int -> Int.
 missing = ??.

@@ -1,4 +1,4 @@
-unsafe base.
+profile base.
 File = use "std/file".
 Dir = use "std/file".
 Path = use "std/path".

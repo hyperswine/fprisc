@@ -14,7 +14,7 @@ checkout root destination =
     paths = Str.split 0 (unwrap (Utf8.decode bytes));
     files = List.filter (fn path -> if path == "" then False else B.testPath "-f" "{root}/{path}") paths;
     writePath destination (Str.join "" (List.map (fn path -> path + Str.fromCode 0) files)).
-main : unsafe Unit -> Unit .
+main : Unit -> Unit .
 >! case args Unit of [root,destination] ->
     manifest = "{root}/bundle-source.json";
     if B.testPath "-f" manifest then

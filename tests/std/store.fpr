@@ -1,6 +1,6 @@
 # the store's contract, end to end: shards, pages across them, search, removal,
 # reopening from the files, and a shard compacting its own file
-unsafe base.
+profile base.
 Store = use "std/store".
 List = use "std/list".
 String = use "std/string".

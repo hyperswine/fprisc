@@ -1,5 +1,5 @@
 # Host mechanisms only; install/version/trust policy stays in fprmeta.fpr.
-unsafe base.
+profile base.
 Meta.lock : String -> Result Int String .
 Meta.unlock : Int -> Unit .
 Meta.atomicWrite : String -> String -> Result Unit String .

@@ -1,4 +1,4 @@
-unsafe base.
+profile base.
 inc c x = x + c.
 above c x = x > c.
 weighted c a x = a + c*x.

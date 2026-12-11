@@ -1,5 +1,5 @@
 # Layout alternatives must keep distinct code identities after typed lifting.
-unsafe base.
+profile base.
 make r = {r | f = (fn x -> x)}.
 makeNested r = {r | inner.f = (fn x -> x)}.
 main =

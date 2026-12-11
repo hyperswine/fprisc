@@ -1,4 +1,4 @@
-unsafe base.
+profile base.
 T = use "../std/transport".
 TCP = use "../std/tcp".
 ST = use "../std/stream".

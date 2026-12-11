@@ -1,7 +1,7 @@
-unsafe base.
+profile base.
 # Arithmetic locals in a function that must retain the general value ABI.
 # The String argument and tuple result exclude the existing scalar worker.
-mixed : unsafe String -> Int -> Int -> (String, Int) .
+mixed : String -> Int -> Int -> (String, Int) .
 mixed label a b =
   x = a + b; y = x * 3; z = y - a; (label, z + b).
 main =

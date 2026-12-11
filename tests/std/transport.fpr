@@ -1,4 +1,4 @@
-unsafe base.
+profile base.
 T = use "std/transport".
 L = use "std/list".
 O = use "std/option".

@@ -1,4 +1,4 @@
-unsafe extbase.
+profile extbase.
 G = use "std/view".
 P = use "std/program".
 E = use "std/encoding".

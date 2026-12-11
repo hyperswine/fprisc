@@ -1,4 +1,4 @@
-unsafe base.
+profile base.
 # Int arithmetic TRAPS on overflow (docs/2026-10-12-INT-OVERFLOW.md); the
 # case is chosen by the first argument so each trap is its own run.
 big : Unit -> Int .

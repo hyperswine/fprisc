@@ -5,7 +5,7 @@
 #     check; `fpr check` refuses a literal 0 ("requires (chunk > 0, given 0),
 #     which is false here").
 #   * Json.fromWire walks a Wire under a structural measure, not `unsafe`.
-unsafe base.
+profile base.
 T = use "std/transport".
 J = use "std/json".
 check label yes = if yes then print "ok {label}" else error "preconditions: {label}".

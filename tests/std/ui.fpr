@@ -1,4 +1,4 @@
-unsafe extbase.
+profile extbase.
 # std/ui: layout and appearance as records and roles, lowered to std/view.
 #   ./fpr run tests/std/ui.fpr
 UI = use "std/ui".

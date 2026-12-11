@@ -1,5 +1,5 @@
 B = use "../std/browser".
-unsafe extbase.
+profile extbase.
 G = use "../std/view".
 Live = use "../std/live".
 J = use "../std/json".

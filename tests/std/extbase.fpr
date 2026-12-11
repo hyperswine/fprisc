@@ -1,4 +1,4 @@
-unsafe base.
+profile base.
 Math = use "std/math".
 Encoding = use "std/encoding".
 Binary = use "std/binary".

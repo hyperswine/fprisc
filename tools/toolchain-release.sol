@@ -27,6 +27,6 @@ release root parent version platform output =
   _ = (if platform == "macos-arm64" then writePath "{output}/fprisc.rb" formula else Unit);
   _ = print archive;
   print "SHA256 {digest}".
-main : unsafe Unit -> Unit .
+main : Unit -> Unit .
 >! case args Unit of [root,parent,version,platform,output] -> release root parent version platform output
   | _ -> error "expected SOURCE_ROOT BUNDLE_PARENT VERSION PLATFORM OUTPUT".

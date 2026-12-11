@@ -1,4 +1,4 @@
-unsafe base.
+profile base.
 Pair = Record { a:Int, b:Int }.
 samplePair b = {a=b, b=2*b}.
 pairStep acc r = acc + r.a + r.b.

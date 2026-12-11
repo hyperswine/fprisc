@@ -47,5 +47,5 @@ verify manifest path =
     if get plan name J.JNull == J.JNull then ["{name} is frozen but missing from plan"] else []) (unwrap (J.fields frozen)));
   drift = List.append (List.concat (List.map (compareRow frozen) (unwrap (J.fields plan)))) extra;
   if drift == [] then Unit else error "the compiler was not built from cabal.project.freeze: {Str.join "; " drift}".
-main : unsafe Unit -> Unit .
+main : Unit -> Unit .
 >! case args Unit of [manifest,path] -> verify manifest path | _ -> error "expected TOOLCHAIN_JSON FREEZE".

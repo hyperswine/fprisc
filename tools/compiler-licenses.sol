@@ -78,7 +78,7 @@ collectNotices planPath output =
     entries = List.concat (List.map (collectPackage docs cache output ghc) packages);
     _ = writePath "{output}/manifest.json" (J.pretty (J.JObj [("compiler",J.JStr compiler),("notices",J.JObj entries)]) + "\n");
     print "Collected notices for {List.len packages} packages in {output}".
-main : unsafe Unit -> Unit .
+main : Unit -> Unit .
 >! parsed = unwrap (CLI.parse [CLI.Option "plan" "" CLI.One,CLI.Option "output" "" CLI.One] (args Unit));
   plan = CLI.valueOr "" "plan" parsed;
   output = CLI.valueOr "" "output" parsed;

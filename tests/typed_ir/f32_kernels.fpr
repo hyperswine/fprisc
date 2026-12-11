@@ -1,4 +1,4 @@
-unsafe base.
+profile base.
 scale : F32 -> F32 -> F32 .
 scale c x = x * c + 0.5f.
 above : F32 -> F32 -> Bool .

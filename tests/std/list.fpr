@@ -1,4 +1,4 @@
-unsafe base.
+profile base.
 List = use "std/list".
 Order = use "std/order".
 main =

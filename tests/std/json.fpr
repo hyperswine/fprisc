@@ -1,4 +1,4 @@
-unsafe base.
+profile base.
 Result = use "std/result".
 Json = use "std/json".
 Option = use "std/option".

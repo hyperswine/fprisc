@@ -1,4 +1,4 @@
-unsafe base.
+profile base.
 Http = use "std/http".
 Tcp = use "std/tcp".
 String = use "std/string".

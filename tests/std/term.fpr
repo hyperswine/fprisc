@@ -1,4 +1,4 @@
-unsafe base.
+profile base.
 Term = use "std/term".
 show r = case r of (ks, rest) -> "{ks} rest={strlen rest}".
 main =

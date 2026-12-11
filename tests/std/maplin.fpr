@@ -4,7 +4,7 @@
 # empty map; growth and withCapacity; removal by backward shift; freeze to an
 # ordered Map; fold, toList, thaw.  Ownership misuse is refused at compile
 # time (tests/sol-checks/linearity.sol).
-unsafe base.
+profile base.
 List = use "std/list".
 HashMap = use "std/map".
 Map = use "std/sortedmap".

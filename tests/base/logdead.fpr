@@ -1,6 +1,6 @@
 # the log actor has ended: puts go C's way, and the asks answer the empty
 # value instead of halting the program that asked
-unsafe base.
+profile base.
 
 main =
   _ = log "before";

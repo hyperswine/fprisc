@@ -2,7 +2,7 @@
 # Every function but main lowers; main is the reported fallback (print).
 # The check script evaluates each through the reference evaluator and
 # through this program built by the legacy backend, with the same arguments.
-unsafe base.
+profile base.
 # binary recursion: known calls in value position, a checked + on their results
 fib : unsafe Int -> Int .
 fib n = if n < 2 then n else fib (n - 1) + fib (n - 2).

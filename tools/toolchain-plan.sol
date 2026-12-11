@@ -30,5 +30,5 @@ plan path binary =
               J.JObj [("recorded",J.JBool True),("compiler",unwrap (J.get "compiler-id" parsed)),
                 ("sha256",J.JStr (digest path)),("packages",List.fold add (J.JObj []) included)]
         | _ -> mismatch.
-main : unsafe Unit -> Unit .
+main : Unit -> Unit .
 >! case args Unit of [path,binary] -> print (J.render (plan path binary)) | _ -> error "expected CABAL_PLAN COMPILER".

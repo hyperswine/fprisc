@@ -1,4 +1,3 @@
-unsafe program.
 L = use "std/list".
 V = use "std/vector".
 Ord = use "std/order".

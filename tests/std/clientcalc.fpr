@@ -1,5 +1,5 @@
 B = use "std/browser".
-unsafe extbase.
+profile extbase.
 C = use "std/clientcalc".
 M = use "../../examples/lib/money".
 J = use "std/json".

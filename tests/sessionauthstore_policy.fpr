@@ -1,4 +1,4 @@
-unsafe base.
+profile base.
 Store = use "../examples/printer-dashboard/authservice".
 Auth = use "../examples/printer-dashboard/sessionauth".
 D = use "../std/digest".

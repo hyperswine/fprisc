@@ -1,2 +1,2 @@
-unsafe base.
+profile base.
 main = print "{0 - 9223372036854775809}".

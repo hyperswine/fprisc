@@ -1,4 +1,4 @@
-unsafe base.
+profile base.
 String = use "std/string".
 List = use "std/list".
 main =

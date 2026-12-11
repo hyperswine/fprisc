@@ -1,4 +1,4 @@
-unsafe base.
+profile base.
 Decode = use "std/decode".
 Config = use "std/config".
 Log = use "std/log".

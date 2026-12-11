@@ -1,7 +1,6 @@
 # Cheap == for String, I32/Int and small tuples: same answers as field-wise
 # equality. IEEE NaN remains unequal to itself on F64 leaves.
 #   ./fpr run tests/eq-cheap.fpr
-unsafe program.
 check what b = case b of True -> Unit | False -> error "eq-cheap: {what}".
 same what a b = check what (a == b).
 diff what a b = check what (a != b).

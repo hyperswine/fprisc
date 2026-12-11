@@ -1,4 +1,4 @@
-unsafe extbase.
+profile extbase.
 V = use "std/view".
 L = use "std/list".
 P = use "std/program".

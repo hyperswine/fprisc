@@ -1,4 +1,4 @@
-unsafe extbase.
+profile extbase.
 P = use "std/program".
 Proc = use "std/proc".
 Os = use "std/os".

@@ -1,4 +1,4 @@
-unsafe base.
+profile base.
 mark label value = _ = print label; value.
 known n = f = (fn x -> _ = print "known-entered"; fn y -> _ = print "known-body"; x + y + n); f (mark "known-first" 2) (mark "known-second" 3).
 partial n = f = (fn x y -> _ = print "partial-entered"; fn z -> _ = print "partial-body"; x + y + z + n); saved = f (mark "partial-first" 1); _ = print "partial-ready"; saved (mark "partial-second" 2) (mark "partial-third" 3).

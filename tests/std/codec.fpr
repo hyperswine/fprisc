@@ -1,4 +1,4 @@
-unsafe base.
+profile base.
 Point = Record {x : Int, y : Int}.
 Item = Record {name : String, tags : List String, at : Point, done : Bool}.
 Msg = Type (Bump Int | Add String | Toggle Bool | Move Point (List Int) | Pair (Int, String) | Clear).

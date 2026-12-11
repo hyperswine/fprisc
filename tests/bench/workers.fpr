@@ -1,4 +1,4 @@
-unsafe base.
+profile base.
 Bench.start : Unit -> Unit .
 Bench.elapsed : Unit -> Int .
 scalar : unsafe Int -> Int -> Int .

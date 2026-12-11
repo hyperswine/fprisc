@@ -1,4 +1,4 @@
-unsafe base.
+profile base.
 plus x = x + 1.
 twice x = x * 2.
 adder k x = x + k.

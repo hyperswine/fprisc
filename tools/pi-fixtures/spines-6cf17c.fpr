@@ -1,4 +1,4 @@
-unsafe base.
+profile base.
 Stored.make : Int -> Int -> a .
 Stored.verify : a -> Int -> Int -> Int .
 child parent self = (v,n,w) = receive self; copied = keep v;

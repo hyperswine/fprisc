@@ -1,5 +1,5 @@
 # Managed aggregates stay alive across allocations and scheduler ticks.
-unsafe base.
+profile base.
 aggPair n = (n, n + 1).
 aggSumPair p = case p of (a, b) -> a + b.
 aggNested n = (aggPair n, aggPair (n + 2)).

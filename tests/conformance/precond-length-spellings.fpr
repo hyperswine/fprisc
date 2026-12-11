@@ -10,7 +10,7 @@ at xs i = case xs of
 byteAt : (s : String) -> (i : Int | i >= 0 and i < len s) -> Int.
 byteAt s i = charAt s i.
 
-main : unsafe Unit.
+main : Unit.
 main =
   xs = [4, 5, 6];
   _ = print (if List.len xs > 2 then at xs 2 else 0);

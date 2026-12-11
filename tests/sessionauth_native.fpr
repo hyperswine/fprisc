@@ -1,5 +1,5 @@
 T = use "../std/transport".
-unsafe base.
+profile base.
 Auth = use "../examples/printer-dashboard/sessionauth".
 Crypto = use "../std/crypto".
 E = use "../std/encoding".

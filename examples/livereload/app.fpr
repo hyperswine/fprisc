@@ -2,7 +2,7 @@
 #   fpr commit math.fpr
 #   fpr watch app.fpr --module math
 # Commit compatible edits to math.fpr in another terminal. The model survives.
-unsafe extbase.
+profile extbase.
 MV = use "std/mvu".
 Live = use "std/livereload".
 O = use "std/os".

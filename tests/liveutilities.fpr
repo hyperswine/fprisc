@@ -1,4 +1,4 @@
-unsafe extbase.
+profile extbase.
 G = use "std/view".
 L = use "std/live".
 JS = use "std/livejs".

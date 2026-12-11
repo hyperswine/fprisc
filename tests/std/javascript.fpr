@@ -1,4 +1,4 @@
-unsafe extbase.
+profile extbase.
 JS = use "std/javascript".
 P = use "std/program".
 S = use "std/string".

@@ -1,4 +1,4 @@
-unsafe base.
+profile base.
 Option = use "std/option".
 Order = use "std/order".
 Result = use "std/result".

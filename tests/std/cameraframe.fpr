@@ -1,4 +1,4 @@
-unsafe base.
+profile base.
 F = use "examples/printer-dashboard/cameraframe".
 MJ = use "../../examples/lib/mjpeg".
 T = use "std/transport".

@@ -1,4 +1,4 @@
-unsafe base.
+profile base.
 PT = use "../../examples/printer-dashboard/printertelemetry".
 J = use "std/json".
 L = use "std/list".

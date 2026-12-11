@@ -1,4 +1,4 @@
-unsafe base.
+profile base.
 # The server's bounds (std/httpcore `limits`): a header block past `header`
 # bytes is 431, a body past `body` is 413, a connection quiet for `readMs`
 # is 408, a content-length that is not a whole number is 400.

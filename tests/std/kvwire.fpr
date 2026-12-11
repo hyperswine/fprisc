@@ -1,4 +1,4 @@
-unsafe base.
+profile base.
 # KvLog in Wire frames (std/wire): every level round-trips through a reopen,
 # dump reads it as JSON lines, a JSON log migrates by compaction, a torn tail is
 # cut off at open, and a binary log refuses a file it did not write.
