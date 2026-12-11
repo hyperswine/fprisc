@@ -423,10 +423,10 @@ logTrim rings n = case rings of
   | (seq, lines) :: r -> (seq, listTake lines n) :: logTrim r n.
 
 # the console echo, rate-limited by sequence
-logEcho : unsafe LogSt -> Int -> String -> LogSt .
+logEcho : LogSt -> Int -> String -> LogSt .
 logEcho st sev line = case st of
     LogState rings keep total base used supp -> logEchoAt rings keep (total + 1) (case total + 1 - base >= 64 of True -> total + 1 | False -> base) (case total + 1 - base >= 64 of True -> 0 | False -> used) supp sev line.
-logEchoAt : unsafe List (Int, List String) -> Int -> Int -> Int -> Int -> Int -> Int -> String -> LogSt .
+logEchoAt : List (Int, List String) -> Int -> Int -> Int -> Int -> Int -> Int -> String -> LogSt .
 logEchoAt rings keep total base used supp sev line = case used < 16 of
     True -> logSuppressed supp >> print "{logPrefix sev}{line}" >> LogState rings keep total base (used + 1) 0
   | False -> LogState rings keep total base used (supp + 1).

@@ -48,3 +48,23 @@ tried (`programs/system.fpr`, `tests/timerroute.fpr`).
   trusted marked function still does not taint its caller.
 - Planted loops in `core/prelude.fpr`, `core/builtin.fpr` and
   `std/option.fpr` are refused.
+
+## Unneeded marks in core and std
+
+Audited with a scratch build that trusts no name, so a library function
+needs a mark only if it recurses unproved or calls a marked function (the
+rule user code gets), iterated to a fixed point over hello, every std module
+and Sol's prelude. Of 105 marks in `core/` and 14 in `std/` (all in
+`std/live.fpr`), the audit flagged four, and its cascade one more:
+
+- Removed: `logEchoAt` (prints, no loop) and then `logEcho`, its only
+  marked callee gone.
+- Kept: `ask`, `logAnswer`, `serveTurn`. Each blocks on `receive` until a
+  peer answers; the checker does not count `receive`, but a wait on another
+  actor is an open-ended worst-case time, the reason the redundancy message
+  allows a mark to stay.
+
+The same audit lists 68 library functions that call a marked function but
+carry no mark themselves (hidden unsafety, e.g. `parseInt`, `strTake`,
+`Int.pow`); the allow-list stops their taint at the library boundary, so
+programs are unaffected. Not changed here.
