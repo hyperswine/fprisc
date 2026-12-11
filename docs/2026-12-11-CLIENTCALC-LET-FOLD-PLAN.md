@@ -1,6 +1,7 @@
 # std/clientcalc: let and fold (plan for 0.23)
 
-Status: plan, not started. Written 2026-12-11 against `std/clientcalc.fpr`
+Status: plan, not started. The other 0.23 item is passkeys:
+[2026-12-11-PASSKEYS-PLAN.md](2026-12-11-PASSKEYS-PLAN.md). Written 2026-12-11 against `std/clientcalc.fpr`
 (204 lines) on the `media-captions` branch.
 
 ## Why
@@ -132,9 +133,8 @@ elements. Following docs/BOUNDS.md, there is **no silent cap**. The
 expression author is the one who chooses what to range over, and in ABR
 that's the rendition count from the video's own metadata. The cost model goes
 in the module header: "a fold's cost is its list's length; Range builds its
-whole list." **Owner decision:** whether `Range` should refuse a span larger
-than some limit given in the expression (`RangeAtMost`), or stay
-unrestricted as above.
+whole list." **Decided (owner, 2026-12-11):** `Range` stays unlimited; no
+`RangeAtMost`.
 
 ## Using it in the video platform (after the std change ships)
 
