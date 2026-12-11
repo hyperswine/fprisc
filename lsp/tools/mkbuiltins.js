@@ -395,10 +395,16 @@ for (const e of readDecls(preambleLines(preamble), 'Sol prelude (sol-vm/Sol/Prea
   put(e, 'sol', e.section);
 }
 try {
-  const fprPrelude = fs.readFileSync(path.join(root, 'core/prelude.fpr'), 'utf8').split(/\r?\n/);
-  for (const e of readDecls(fprPrelude, 'FP-RISC prelude (core/prelude.fpr)')) if (e.private) privateNames.add(e.name);
-  for (const e of readPrelude(fprPrelude.map(line => JSON.stringify(line)).join('\n'))) put(e, 'fpr', 'FP-RISC prelude (core/prelude.fpr)');
-  for (const e of readDecls(fprPrelude, 'FP-RISC prelude (core/prelude.fpr)')) put(e, 'fpr', e.section);
+  // the Base prelude is core/builtin.fpr (loaded first) plus core/prelude.fpr
+  for (const part of ['core/builtin.fpr', 'core/prelude.fpr']) {
+    const file = path.join(root, part);
+    if (!fs.existsSync(file)) continue;
+    const label = `FP-RISC prelude (${part})`;
+    const fprPrelude = fs.readFileSync(file, 'utf8').split(/\r?\n/);
+    for (const e of readDecls(fprPrelude, label)) if (e.private) privateNames.add(e.name);
+    for (const e of readPrelude(fprPrelude.map(line => JSON.stringify(line)).join('\n'))) put(e, 'fpr', label);
+    for (const e of readDecls(fprPrelude, label)) put(e, 'fpr', e.section);
+  }
 } catch (err) { throw new Error(`Cannot generate FP-RISC prelude reference: ${err.message}`); }
 
 // the surface that is syntax rather than a table entry: no type table can
