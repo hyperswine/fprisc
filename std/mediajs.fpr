@@ -24,6 +24,9 @@
 #     session the transitions it asked for through live:send, and takes
 #     commands from the controls (data-media-cmd, the sliders, the keys) and
 #     from the session (live:media);
+#   - it shows the video's captions or hides them (the CC button, the c key,
+#     ShowCaptions/HideCaptions/ToggleCaptions), and keeps the Player's
+#     captioned and captions fields current as the tracks change;
 #   - it records metric marks (performance.mark, name "media:...", detail.ms),
 #     and sends the opted-in reports as the page hides.
 #
@@ -450,6 +453,36 @@ jsRetry u = JS.Define "retry" ["p"] [JS.If (nt (call (n "dispatch") [n "p", t "r
   doM (n "p") "set" [JS.Object [("error", t ""), ("message", t "")]],
   JS.Do (call (n "start") [n "p", JS.Boolean True])].
 
+# the video's caption and subtitle tracks
+jsTextTracks u = JS.Define "textTracks" ["p"] [JS.Return (m (m (n "Array") "from" [f (f (n "p") "video") "textTracks"]) "filter"
+  [JS.Function ["tr"] [JS.Return (either (eq (f (n "tr") "kind") (t "captions")) (eq (f (n "tr") "kind") (t "subtitles")))]])].
+
+# the Player record told whether the video has captions and whether one shows
+jsSyncCaptions u = JS.Define "syncCaptions" ["p"] [JS.Const "list" (call (n "textTracks") [n "p"]),
+  doM (n "p") "set" [JS.Object [("captioned", gt (f (n "list") "length") (num 0)),
+    ("captions", m (n "list") "some" [JS.Function ["tr"] [JS.Return (eq (f (n "tr") "mode") (t "showing"))]])]]].
+
+# show the captions (want true), hide them (false) or the other (null): the
+# track marked default is shown, else the first; the others are disabled
+jsCaptions u = JS.Define "captions" ["p", "want"] [JS.Const "list" (call (n "textTracks") [n "p"]),
+  JS.Const "showing" (m (n "list") "some" [JS.Function ["tr"] [JS.Return (eq (f (n "tr") "mode") (t "showing"))]]),
+  JS.Const "go" (JS.Choose (eq (n "want") JS.Null) (nt (n "showing")) (n "want")),
+  JS.Let "pick" JS.Null,
+  JS.If (n "go") [
+    JS.ForOf "el" (m (f (n "p") "video") "querySelectorAll" [t "track"]) [
+      JS.If (both (both (eq (n "pick") JS.Null) (f (n "el") "default")) (m (n "list") "includes" [f (n "el") "track"])) [set (n "pick") (f (n "el") "track")] Nil],
+    JS.If (both (eq (n "pick") JS.Null) (gt (f (n "list") "length") (num 0))) [set (n "pick") (ix (n "list") (num 0))] Nil] Nil,
+  JS.ForOf "tr" (n "list") [set (f (n "tr") "mode") (JS.Choose (eq (n "tr") (n "pick")) (t "showing") (t "disabled"))],
+  JS.If (both (n "pick") (nt (f (n "pick") "lvLifted"))) [set (f (n "pick") "lvLifted") (JS.Boolean True),
+    JS.Do (call (n "liftCues") [n "pick"]),
+    doM (n "pick") "addEventListener" [t "cuechange", JS.Function [] [JS.Do (call (n "liftCues") [n "pick"])]]] Nil,
+  JS.Do (call (n "syncCaptions") [n "p"])].
+
+# a cue the file does not place is drawn above the control bar (its bottom at
+# 84% of the height) rather than under it
+jsLiftCues u = JS.Define "liftCues" ["tr"] [JS.ForOf "c" (m (n "Array") "from" [either (f (n "tr") "cues") (JS.Array [])]) [
+  JS.If (eq (f (n "c") "line") (t "auto")) [set (f (n "c") "snapToLines") (JS.Boolean False), set (f (n "c") "line") (num 84), set (f (n "c") "lineAlign") (t "end")] Nil]].
+
 # every input is acknowledged on screen by the next frame; how long that took
 # is measured once the frame is painted
 jsInput u = JS.Define "input" ["p", "ev", "name", "act"] [JS.Const "t0" (JS.Choose (both (n "ev") (f (n "ev") "timeStamp")) (f (n "ev") "timeStamp") (m (n "performance") "now" [])),
@@ -460,7 +493,7 @@ jsInput u = JS.Define "input" ["p", "ev", "name", "act"] [JS.Const "t0" (JS.Choo
 jsCommand u = JS.Define "command" ["p", "text", "ev"] [JS.Const "colon" (m (n "text") "indexOf" [t ":"]),
   JS.Const "name" (JS.Choose (lt (n "colon") (num 0)) (n "text") (m (n "text") "slice" [num 0, n "colon"])),
   JS.Const "value" (JS.Choose (lt (n "colon") (num 0)) (num 0) (call (n "Number") [m (n "text") "slice" [add (n "colon") (num 1)]])),
-  JS.If (eq (n "name") (t "play")) [JS.Do (call (n "input") [n "p", n "ev", t "play", JS.Function [] [JS.Do (call (n "play") [n "p", n "ev"])]])] [JS.If (eq (n "name") (t "pause")) [JS.Do (call (n "input") [n "p", n "ev", t "pause", JS.Function [] [JS.Do (call (n "pause") [n "p"])]])] [JS.If (eq (n "name") (t "toggle")) [JS.Do (call (n "input") [n "p", n "ev", t "toggle", JS.Function [] [JS.Do (call (n "toggle") [n "p", n "ev"])]])] [JS.If (eq (n "name") (t "seek-to")) [JS.Do (call (n "input") [n "p", n "ev", t "seek", JS.Function [] [JS.Do (call (n "seek") [n "p", n "ev", dvd (n "value") (num 1000)])]])] [JS.If (eq (n "name") (t "seek-by")) [JS.Do (call (n "input") [n "p", n "ev", t "seek", JS.Function [] [JS.Do (call (n "seek") [n "p", n "ev", add (f (f (n "p") "video") "currentTime") (dvd (n "value") (num 1000))])]])] [JS.If (eq (n "name") (t "mute")) [JS.Do (call (n "input") [n "p", n "ev", t "mute", JS.Function [] [set (f (f (n "p") "video") "muted") (JS.Boolean True)]])] [JS.If (eq (n "name") (t "unmute")) [JS.Do (call (n "input") [n "p", n "ev", t "mute", JS.Function [] [set (f (f (n "p") "video") "muted") (JS.Boolean False)]])] [JS.If (eq (n "name") (t "toggle-mute")) [JS.Do (call (n "input") [n "p", n "ev", t "mute", JS.Function [] [set (f (f (n "p") "video") "muted") (nt (f (f (n "p") "video") "muted"))]])] [JS.If (eq (n "name") (t "volume")) [JS.Do (call (n "input") [n "p", n "ev", t "volume", JS.Function [] [JS.Do (call (n "setVolume") [n "p", n "value"])]])] [JS.If (eq (n "name") (t "fullscreen")) [JS.Do (call (n "input") [n "p", n "ev", t "fullscreen", JS.Function [] [JS.Do (call (n "fullscreen") [n "p", JS.Boolean True])]])] [JS.If (eq (n "name") (t "exit-fullscreen")) [JS.Do (call (n "input") [n "p", n "ev", t "fullscreen", JS.Function [] [JS.Do (call (n "fullscreen") [n "p", JS.Boolean False])]])] [JS.If (eq (n "name") (t "toggle-fullscreen")) [JS.Do (call (n "input") [n "p", n "ev", t "fullscreen", JS.Function [] [JS.Do (call (n "fullscreen") [n "p", JS.Null])]])] [JS.If (eq (n "name") (t "retry")) [JS.Do (call (n "input") [n "p", n "ev", t "retry", JS.Function [] [JS.Do (call (n "retry") [n "p"])]])] [doM (n "console") "warn" [add (t "[media] unknown command: ") (n "text")]]]]]]]]]]]]]]].
+  JS.If (eq (n "name") (t "play")) [JS.Do (call (n "input") [n "p", n "ev", t "play", JS.Function [] [JS.Do (call (n "play") [n "p", n "ev"])]])] [JS.If (eq (n "name") (t "pause")) [JS.Do (call (n "input") [n "p", n "ev", t "pause", JS.Function [] [JS.Do (call (n "pause") [n "p"])]])] [JS.If (eq (n "name") (t "toggle")) [JS.Do (call (n "input") [n "p", n "ev", t "toggle", JS.Function [] [JS.Do (call (n "toggle") [n "p", n "ev"])]])] [JS.If (eq (n "name") (t "seek-to")) [JS.Do (call (n "input") [n "p", n "ev", t "seek", JS.Function [] [JS.Do (call (n "seek") [n "p", n "ev", dvd (n "value") (num 1000)])]])] [JS.If (eq (n "name") (t "seek-by")) [JS.Do (call (n "input") [n "p", n "ev", t "seek", JS.Function [] [JS.Do (call (n "seek") [n "p", n "ev", add (f (f (n "p") "video") "currentTime") (dvd (n "value") (num 1000))])]])] [JS.If (eq (n "name") (t "mute")) [JS.Do (call (n "input") [n "p", n "ev", t "mute", JS.Function [] [set (f (f (n "p") "video") "muted") (JS.Boolean True)]])] [JS.If (eq (n "name") (t "unmute")) [JS.Do (call (n "input") [n "p", n "ev", t "mute", JS.Function [] [set (f (f (n "p") "video") "muted") (JS.Boolean False)]])] [JS.If (eq (n "name") (t "toggle-mute")) [JS.Do (call (n "input") [n "p", n "ev", t "mute", JS.Function [] [set (f (f (n "p") "video") "muted") (nt (f (f (n "p") "video") "muted"))]])] [JS.If (eq (n "name") (t "volume")) [JS.Do (call (n "input") [n "p", n "ev", t "volume", JS.Function [] [JS.Do (call (n "setVolume") [n "p", n "value"])]])] [JS.If (eq (n "name") (t "fullscreen")) [JS.Do (call (n "input") [n "p", n "ev", t "fullscreen", JS.Function [] [JS.Do (call (n "fullscreen") [n "p", JS.Boolean True])]])] [JS.If (eq (n "name") (t "exit-fullscreen")) [JS.Do (call (n "input") [n "p", n "ev", t "fullscreen", JS.Function [] [JS.Do (call (n "fullscreen") [n "p", JS.Boolean False])]])] [JS.If (eq (n "name") (t "toggle-fullscreen")) [JS.Do (call (n "input") [n "p", n "ev", t "fullscreen", JS.Function [] [JS.Do (call (n "fullscreen") [n "p", JS.Null])]])] [JS.If (eq (n "name") (t "captions-on")) [JS.Do (call (n "input") [n "p", n "ev", t "captions", JS.Function [] [JS.Do (call (n "captions") [n "p", JS.Boolean True])]])] [JS.If (eq (n "name") (t "captions-off")) [JS.Do (call (n "input") [n "p", n "ev", t "captions", JS.Function [] [JS.Do (call (n "captions") [n "p", JS.Boolean False])]])] [JS.If (eq (n "name") (t "toggle-captions")) [JS.Do (call (n "input") [n "p", n "ev", t "captions", JS.Function [] [JS.Do (call (n "captions") [n "p", JS.Null])]])] [JS.If (eq (n "name") (t "retry")) [JS.Do (call (n "input") [n "p", n "ev", t "retry", JS.Function [] [JS.Do (call (n "retry") [n "p"])]])] [doM (n "console") "warn" [add (t "[media] unknown command: ") (n "text")]]]]]]]]]]]]]]]]]].
 
 # ---- players: one per <video data-media>, kept while it is in the page ----
 jsAttach u = JS.Define "attach" ["v"] [JS.Const "source" (m (n "JSON") "parse" [m (n "v") "getAttribute" [t "data-media"]]),
@@ -496,8 +529,12 @@ jsAttach u = JS.Define "attach" ["v"] [JS.Const "source" (m (n "JSON") "parse" [
   doM (n "v") "addEventListener" [t "click", JS.Function ["e"] [JS.Do (call (n "input") [n "p", n "e", t "toggle", JS.Function [] [JS.Do (call (n "toggle") [n "p", n "e"])]])]],
   doM (n "v") "addEventListener" [t "webkitbeginfullscreen", JS.Function [] [doM (n "p") "set" [JS.Object [("fullscreen", JS.Boolean True)]]]],
   doM (n "v") "addEventListener" [t "webkitendfullscreen", JS.Function [] [doM (n "p") "set" [JS.Object [("fullscreen", JS.Boolean False)]]]],
+  doM (f (n "v") "textTracks") "addEventListener" [t "change", JS.Function [] [JS.Do (call (n "syncCaptions") [n "p"])]],
+  doM (f (n "v") "textTracks") "addEventListener" [t "addtrack", JS.Function [] [JS.Do (call (n "syncCaptions") [n "p"])]],
+  doM (f (n "v") "textTracks") "addEventListener" [t "removetrack", JS.Function [] [JS.Do (call (n "syncCaptions") [n "p"])]],
   JS.If (both (both (f (n "source") "warm") (f (n "source") "manifest")) (n "MediaSourceClass")) [doM (m (n "p") "prepare" []) "catch" [JS.Function [] [set (f (n "p") "prepared") JS.Null]]] Nil,
   doM (n "p") "set" [JS.Object [("state", f (n "p") "state"), ("muted", f (n "v") "muted"), ("volume", m (n "Math") "round" [mul (f (n "v") "volume") (num 100)])]],
+  JS.Do (call (n "syncCaptions") [n "p"]),
   JS.If (f (n "source") "autoplay") [JS.Do (call (n "play") [n "p", JS.Null])] Nil,
   JS.Return (n "p")].
 
@@ -610,7 +647,7 @@ engineNodes u = [
   jsAppendOnce u, jsRemoveRange u, jsMakeTrack u, jsMakeMse u, jsMakeNative u, jsPickEngine u,
   jsDispatch u, jsSpin u, jsTell u, jsFail u, jsMediaDuration u, jsBufferedAhead u, jsPlayMedia u,
   jsWatchFirstFrame u, jsStart u, jsPlay u, jsPause u, jsToggle u, jsSeekMedia u, jsSeek u, jsWatchSeekFrame u,
-  jsSetVolume u, jsFullscreen u, jsRetry u, jsInput u, jsCommand u, jsAttach u, jsDetach u, jsAttachAll u,
+  jsSetVolume u, jsFullscreen u, jsRetry u, jsTextTracks u, jsSyncCaptions u, jsLiftCues u, jsCaptions u, jsInput u, jsCommand u, jsAttach u, jsDetach u, jsAttachAll u,
   jsPlayerIn u, jsPlayerFor u, jsPaintClocks u, jsFlushReports u, jsSendBatch u, jsOnClick u, jsOnKeydown u,
   jsOnInput u, jsOnChange u, jsOnFullscreenchange u, jsOnLiveLocals u, jsOnLiveMedia u, jsOnLiveDisconnected u,
   jsOnLiveConnected u, jsOnLiveBuilt u, jsWindowPagehide u, jsOnVisibilitychange u, jsBeginAttachAll u].

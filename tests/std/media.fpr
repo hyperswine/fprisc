@@ -6,6 +6,7 @@ profile extbase.
 Media = use "std/media".
 C = use "std/clientcalc".
 G = use "std/view".
+UI = use "std/ui".
 S = use "std/string".
 L = use "std/list".
 
@@ -40,7 +41,7 @@ main =
   _ = show "resting states" (strJoin " " (Media.resting m));
   _ = show "commands" (strJoin " " (L.map Media.commandText [Media.Play, Media.Pause, Media.Toggle, Media.SeekTo 6000,
     Media.SeekBy (0 - 5000), Media.Mute, Media.Unmute, Media.ToggleMute, Media.Volume 40, Media.Fullscreen,
-    Media.ExitFullscreen, Media.ToggleFullscreen, Media.Retry]));
+    Media.ExitFullscreen, Media.ToggleFullscreen, Media.Retry, Media.ShowCaptions, Media.HideCaptions, Media.ToggleCaptions]));
   _ = show "an order" (Media.order "film" (Media.SeekTo 6000));
   _ = show "the clock" (strJoin " " (L.map (Media.timeText Media.clock) [0 - 5, 0, 999, 5000, 65000, 3599999, 3600000, 3725000, 36000000]));
   _ = show "no samples yet" (Media.choose abr ladder);
@@ -52,10 +53,17 @@ main =
   _ = show "save data" (Media.choose abr { ladder | throughputs = fast, saveData = True });
   _ = show "a two-rung ladder" (Media.choose abr { ladder | throughputs = fast, viewport = 1440, renditions = 2 });
   p = Media.initial Media.engine Media.clip;
-  _ = show "a new player" "{p.state} {p.volume} {p.muted} {p.duration}";
+  _ = show "a new player" "{p.state} {p.volume} {p.muted} {p.duration} {p.captioned} {p.captions}";
   film = { Media.clip | id = "film", manifest = "/o/m", progressive = "/o/p", poster = "/o/i",
     tracks = [{ Media.caption | src = "/o/c", lang = "en", label = "English" }] };
   video = markup (Media.video @Client.player film Nil);
+  pf = Media.initial Media.engine film;
+  shownFilm = { film | tracks = [{ Media.caption | src = "/o/c", shown = True }, { Media.caption | src = "/o/d", kind = Media.Chapters }] };
+  ps = Media.initial Media.engine shownFilm;
+  chaptersOnly = Media.initial Media.engine { film | tracks = [{ Media.caption | src = "/o/d", kind = Media.Chapters }] };
+  _ = show "captioned, showing: with a track, one marked shown, chapters only" "{pf.captioned} {pf.captions}, {ps.captioned} {ps.captions}, {chaptersOnly.captioned} {chaptersOnly.captions}";
+  bar = markup (UI.vstack UI.stack (Media.controls Media.engine @Client.player));
+  _ = show "the bar has the CC button, shown by player.captioned" (has bar "aria-label=\"Captions\"" and has bar "data-media-cmd=\"toggle-captions\"");
   _ = show "the video is owned and has native controls" (has video "data-lv-own=\"film\"" and has video " controls" and has video "src=\"/o/p\"");
   _ = show "its track" (has video "<track kind=\"captions\" src=\"/o/c\" srclang=\"en\" label=\"English\">");
   sprite = markup (Media.spriteFrame { src = "/o/s", columns = 4, rows = 3, width = 80, height = 45, label = "A frame" } 5 Nil);

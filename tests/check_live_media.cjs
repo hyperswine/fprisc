@@ -8,8 +8,8 @@
 //   - without scripts: the browser's own controls and the progressive file;
 //   - with them: the engine takes the owned video over and keeps it through
 //     the session's frames, the controls are bound to the Player record and
-//     acknowledge input within 50 ms, MSE plays, the ABR switches, the keys
-//     seek and pause, the session hears transitions and commands the player;
+//     acknowledge input within 50 ms, MSE plays, the ABR switches, the CC
+//     button and the c key show and hide the captions, the keys seek and pause, the session hears transitions and commands the player;
 //   - a segment that does not hash to its name is an error, and Retry plays;
 //   - playback goes on while the socket is down, and the session hears what
 //     it missed when it is back;
@@ -234,6 +234,19 @@ async function open(browser, url, options) {
       assert.equal(clock, '0:12', 'the duration, by the clock expression');
       assert.match(await page.textContent('[data-media-clock="player_position"]'), /^0:\d\d$/, 'the position');
       pass('the time: ' + (await page.textContent('[data-media-clock="player_position"]')) + ' / ' + clock + ' (std/clientcalc in the page)');
+
+      // captions: the CC button shows the track, the c key hides it, the video plays on
+      await waitLocal(page, 'player_captioned', 'true');
+      assert.ok(await page.locator('button[aria-label="Captions"]').isVisible(), 'the CC button, on a video with captions');
+      await page.click('button[aria-label="Captions"]');
+      await page.waitForFunction(() => document.querySelector('video').textTracks[0].mode === 'showing', null, {timeout: 5000});
+      await waitLocal(page, 'player_captions', 'true');
+      await page.focus('[data-media-screen]');
+      await page.keyboard.press('c');
+      await page.waitForFunction(() => document.querySelector('video').textTracks[0].mode !== 'showing', null, {timeout: 5000});
+      await waitLocal(page, 'player_captions', 'false');
+      assert.ok(await page.evaluate(() => document.querySelector('video').__kept === true && !document.querySelector('video').paused), 'the same video, still playing');
+      pass('captions: the CC button shows the track and the c key hides it, the video playing on');
 
       const before = await page.evaluate(() => document.querySelector('video').currentTime);
       await page.focus('[data-media-screen]');
