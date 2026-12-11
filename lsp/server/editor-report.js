@@ -34,8 +34,9 @@ function readReport(output, { readText, readOpen, failed }) {
         !Number.isSafeInteger(d.start.character) || d.start.character < 0) throw new Error('Invalid compiler source position');
   }
   if (report.diagnostics.some(d => typeof d.message !== 'string' || ![1, 2, 3].includes(d.severity)) ||
-      report.types.some(t => typeof t.name !== 'string' || typeof t.type !== 'string' || !texts.has(t.file)) ||
-      (!report.ok && report.types.length)) throw new Error('Invalid compiler diagnostics or types');
+      // a failed check still carries the types inference produced (minus the
+      // definitions a type error names), so hovers survive an error elsewhere
+      report.types.some(t => typeof t.name !== 'string' || typeof t.type !== 'string' || !texts.has(t.file))) throw new Error('Invalid compiler diagnostics or types');
   if ((!report.ok || report.resourceStatus !== 'complete') && report.resources.length)
     throw new Error('Unexpected resource evidence');
   for (const r of report.resources) {

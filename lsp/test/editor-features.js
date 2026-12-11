@@ -45,7 +45,10 @@ let srv;
       write('bad.' + ext, source);
       const a = compile('bad.' + ext), b = compile('bad.' + ext, false), r = report(a).report;
       assert.equal(a.status, b.status, 'editor checking preserves failure behavior');
-      assert.notEqual(a.status, 0); assert(r.diagnostics.length); assert.deepEqual(r.types, []);
+      assert.notEqual(a.status, 0); assert(r.diagnostics.length);
+      // a failed check keeps the types inference produced, never one for the broken definition
+      // (a typed hole keeps its definition's type: that is what a hole is for)
+      if (!source.includes('?')) assert(!r.types.some(t => t.file === file('bad.' + ext) && t.name === 'broken'), 'no type for a definition with a type error');
     }
     write('dep.' + ext, 'value = 42.\n');
     assert.equal(report(checked).stale, true, 'consumed-source change rejects old report');
@@ -102,6 +105,15 @@ let srv;
   assert((await hover('resources.fpr', 1, 2)).includes('Unknown dependencies: print'));
   assert((await hover('resources.fpr', 2, 2)).includes('Declared work:'), 'signature resource hover');
   assert((await hover('resources.fpr', 3, 2)).includes('Declared work:'), 'definition resource hover');
+  // An error elsewhere in the file (a type error, or only a safety finding)
+  // must not take every other definition's inferred type off the hover.
+  write('partial.fpr', 'twice f x = f (f x).\nbad = 1 + "x".\nlen xs = case xs of\n    Nil -> 0\n  | _ :: r -> 1 + len r.\n');
+  open('partial.fpr');
+  await until(async () => (await hover('partial.fpr', 0, 2)).includes('twice : (a -> a) -> a -> a'), 'inferred type survives an error elsewhere');
+  assert((await hover('partial.fpr', 2, 1)).includes('len : List a -> Int'), 'inferred type survives a safety finding');
+  { const h = await hover('partial.fpr', 1, 1); assert(h.includes('this definition has an error'), 'the erroring definition says why it has no type: ' + h); }
+  change('partial.fpr', disk(file('partial.fpr')) + '\n# edit\n');
+  assert((await hover('partial.fpr', 0, 2)).includes('save the file to check it'), 'an unsaved buffer says why the type is gone');
   // The source scanner must retain complete names even while a file is being
   // edited into a definition the selected toolchain may not yet support.
   send('workspace/didChangeConfiguration', { settings: { fpr: { home, check: false } } });

@@ -482,6 +482,7 @@ function createChecker({ settings, workspaceRoot, readText, readOpen = () => nul
               const editorPath = name => { try { return aliases.get(fs.realpathSync(name)) || name; } catch (_) { return name; } };
               report.types = report.types.map(t => ({ ...t, file: editorPath(t.file) }));
               report.resources = report.resources.map(r => ({ ...r, file: editorPath(r.file) }));
+              report.inputs = report.inputs.map(i => ({ ...i, file: editorPath(i.file) }));
               result = new Map();
               for (const d of report.diagnostics) {
                 // For deliberately file-level legacy gates, retain the legacy

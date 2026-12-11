@@ -853,6 +853,7 @@ compileScriptSession session report slicing mLibShapes path src ptopsAll0 utops 
             serrs = safetyDiagnostics safety
             ssug = safetySuggestions safety
             userNames = S.fromList [n | TBind n _ _ _ <- topsExp]
+        Editor.inferredTypes report terrs notes
         unless (null terrs) $ do
           Editor.diagnostics report "type-error" terrs
           diagnostic "=== TYPE ERRORS ==="

@@ -556,6 +556,7 @@ compileWithReport opts0 accepted report = do
             ifs = inferenceInterfaces inf
         _ <- evaluate (length ts + length hs)
         pure (inf, ts, ns, hs, ls, ifs)
+      Editor.inferredTypes report terrs notes
       unless (null terrs) $ do
         putStrLn "=== TYPE ERRORS ==="
         mapM_ (putStrLn . ("  * " ++)) (anchoredDiagnostics terrs)

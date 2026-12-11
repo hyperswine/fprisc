@@ -943,17 +943,52 @@ function resourceHover(summary) {
   return '\n\nInferred resources (native source model):\n\n```text\n' + lines.join('\n') + '\n```';
 }
 
+// The compiler names fresh type variables y170, k165...; show them as a, b, c
+// (letters the type does not already use), in order of appearance.
+function readableType(type) {
+  const fresh = /\b[a-z]\d+\b(?!\s*:)/g;
+  const used = new Set(type.match(/\b[a-z]\b(?!\s*:)/g) || []);
+  const names = new Map();
+  const letters = 'abcdefghijklmnopqrstuvwxyz'.split('').filter(l => !used.has(l));
+  return type.replace(fresh, v => {
+    if (!names.has(v)) names.set(v, letters[names.size] || `t${names.size + 1}`);
+    return names.get(v);
+  });
+}
+
+// Why a definition without a signature has no inferred type to show.
+function missingTypeNote(srcDoc, d) {
+  const file = uriToPath(srcDoc.uri);
+  let checked = false;
+  for (const result of compilerDiags.values()) {
+    const report = result.editor;
+    if (!report || !(report.inputs || []).some(i => i.file === file)) continue;
+    checked = true;
+    if (!report.ok && compilerDiagsFor(file).some(x => x.range && x.range.start.line >= d.line && x.range.start.line <= (d.endLine ?? d.line)))
+      return 'no inferred type: this definition has an error';
+  }
+  if (checked) return 'no inferred type: the compiler gave none for this definition';
+  const open = docs.get(srcDoc.uri);
+  let disk = null;
+  try { disk = fs.readFileSync(file, 'utf8'); } catch (_) { /* unsaved new file */ }
+  if (open && disk !== null && open.text !== disk) return 'no inferred type yet: save the file to check it';
+  return checkEnabled() ? 'no inferred type yet: the file has not been checked' : 'no inferred type: compiler checks are off (fpr.check)';
+}
+
 function renderDecl(d, srcDoc, label, uri) {
   let head = declHeadLine(d, srcDoc);
+  let note = '';
   if (d.sigLine === undefined && !d.usePath) {
     const file = uriToPath(srcDoc.uri);
+    let found = false;
     for (const result of compilerDiags.values()) {
-      const type = result.editor && result.editor.types.find(t => t.file === file && t.start.line === d.line);
-      if (type) { head = `${label} : ${type.type}\n${head}`; break; }
+      const type = result.editor && result.editor.types.find(t => t.file === file && t.start.line === d.line && (t.name === d.name || t.name.endsWith('.' + d.name)));
+      if (type) { head = `${label} : ${readableType(type.type)}\n${head}`; found = true; break; }
     }
+    if (!found) note = '\n\n*' + missingTypeNote(srcDoc, d) + '*';
   }
   if (d.usePath) head = `${d.name} = use "${d.usePath}"`;
-  let out = '```' + fenceOf(uri || srcDoc.uri) + '\n' + head + '\n```';
+  let out = '```' + fenceOf(uri || srcDoc.uri) + '\n' + head + '\n```' + note;
   if (d.doc) out += '\n\n' + d.doc;
   if (!d.usePath && fenceOf(uri || srcDoc.uri) !== 'sol') {
     const file = uriToPath(srcDoc.uri);

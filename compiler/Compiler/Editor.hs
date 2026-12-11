@@ -1,7 +1,7 @@
 -- Versioned editor output from the ordinary checking pipeline. This owns no
 -- inference rules. Types are published only after every checking gate passes.
 module Compiler.Editor
-  (Report, disabled, run, context, source, diagnostics, legacy, problem, types, resources) where
+  (Report, disabled, run, context, source, diagnostics, legacy, problem, types, inferredTypes, resources) where
 import Control.Exception (try, catch, IOException, displayException, evaluate)
 import Control.Monad (forM)
 import qualified Resource.Analysis as Resource
@@ -70,7 +70,10 @@ run True root action = do
         ("root",string absRoot),("algorithm",string "fnv1a-64-utf8"),
         ("inputs",array [object [("file",string (file f)),("digest",string (digest body))] | (f,body)<-M.toAscList sources]),
         ("diagnostics",array (map diagnosticJSON errors)),
-        ("types",array [v | ok, nt<-ts, Just v<-[typeJSON nt]]),
+        -- inferred types are reported even when a later check fails: a type
+        -- error elsewhere must not hide every other definition's type on hover
+        -- (inferredTypes drops the definitions that own a type error)
+        ("types",array [v | nt<-ts, Just v<-[typeJSON nt]]),
         ("resourceVersion","1"),("resourceModel",string "native-source-v1"),
         ("resourceStatus",string (if ok then resourceStatus else "check-failed")),
         ("resources",array [v | ok, r<-rs, Just v<-[resourceJSON r]])]
@@ -92,6 +95,15 @@ problem r code message at=diagnostics r code [(diagnostic InferenceError Nothing
 types :: Report -> [(String,String)] -> IO ()
 types Nothing _=pure ()
 types (Just ref) ts=modifyIORef' ref $ \(State s a d _ status rs)->State s a d ts status rs
+
+-- The types inference produced, minus the definitions a type error names:
+-- their notes would be a guess. Sent as soon as inference ends, so a later
+-- failure (a type error elsewhere, safety, linearity) keeps them.
+inferredTypes :: Report -> [Diagnostic] -> [(String,String)] -> IO ()
+inferredTypes r errs ts = types r [nt | nt@(n,_) <- ts, not (bad n)]
+  where owners=[o | Just o <- map diagnosticOwner errs]
+        bare=takeWhile (/='@')
+        bad n=any (\o -> o == n || bare o == bare n) owners
 
 digest :: String -> String
 digest s=let h=BS.foldl' (\v b->(v `xor` fromIntegral b)*1099511628211) (14695981039346656037::Word64) (TE.encodeUtf8 (T.pack s))
