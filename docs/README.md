@@ -663,3 +663,7 @@ they began.
 - [std/clientcalc: let and fold, a plan for 0.23 (11 December)](2026-12-11-CLIENTCALC-LET-FOLD-PLAN.md): plan, not started. How `let` and folds could compile to the browser in std/clientcalc, deferred from the 0.22 fixes.
 - [Passkeys, a plan for 0.23 (11 December)](2026-12-11-PASSKEYS-PLAN.md): plan, not started. WebAuthn sign-in beside std/signkey: P-256 verify, a CBOR/COSE reader, std/passkey, credentials per account.
 - [The safety checker analyses the prelude and std (11 December)](2026-12-11-SAFETY-CHECKS-LIBRARIES.md): record of work. Rule 1 (declare your recursion) no longer exempts the prelude, std or Sol's prelude; what it found (3 prelude parallel drivers, 20 Sol prelude helpers) and how each was marked; the unneeded marks it then found; and the hidden unsafety, handled proofs first (builtin's marks 46 to 1, Sol prelude's 25 to 1, `std/live`'s serving chain marked).
+
+## 12 December
+
+- [WCET from a target timing manifest: intent (12 December)](2026-12-12-WCET-TARGET-MANIFEST-INTENT.md): intent, nothing implemented. Closes the review's soundness gaps in phases (Phase 0: no false PROVEN for unbounded Int, deep ==, placeholder ns_per_op, Sol; one trap policy) and prices the lowered RV32 stream against the hdl RV32IMAC schema_version 1 timing manifest (hyperswine/hdl #4): loader rules, region and alignment fallbacks, the refresh fixed point, cycles to ns. Verifies every bound on the CXXRTL board model between two csrr mcycle reads at 27 and 54 MHz. Twelve decisions for Jack, with recommendations.
