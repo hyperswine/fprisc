@@ -40,7 +40,7 @@ modMiss : Unit -> (Int, a) .
 modMiss u = (0, Mod.rowFn (0 - 2) 0).
 
 # the first row of table t at or after i that p accepts; -1 = none
-modRow : unsafe Int -> Int -> Int -> (Int -> Bool) -> Int .
+modRow : Int -> (i : Int | measure (n - i)) -> (n : Int) -> (Int -> Bool) -> Int .
 modRow t i n p = case i >= n of
     True -> 0 - 1
   | False -> (case p i of True -> i | False -> modRow t (i + 1) n p).
@@ -53,7 +53,7 @@ modHit t i next = case i >= 0 of True -> (1, Mod.rowFn t i) | False -> next Unit
 # FPRLive resolve probe with)
 modHas : String -> Bool .
 modHas h = modHasFrom h (0 - 1) (Mod.plugs 0).
-modHasFrom : unsafe String -> Int -> Int -> Bool .
+modHasFrom : String -> (t : Int | measure (n - t)) -> (n : Int) -> Bool .
 modHasFrom h t n = case t >= n of
     True -> False
   | False -> (case modRowIn t (fn i -> Mod.rowHash t i == h) >= 0 of True -> True | False -> modHasFrom h (t + 1) n).
@@ -62,7 +62,7 @@ modHasFrom h t n = case t >= n of
 # URL-service resolver contract, where a miss is data
 modResolve : String -> String -> (Int, a) .
 modResolve h name = modResolveFrom h name (0 - 1) (Mod.plugs 0).
-modResolveFrom : unsafe String -> String -> Int -> Int -> (Int, a) .
+modResolveFrom : String -> String -> (t : Int | measure (n - t)) -> (n : Int) -> (Int, a) .
 modResolveFrom h name t n = case t >= n of
     True -> modMiss Unit
   | False -> modHit t (modRowIn t (fn i -> Mod.rowHash t i == h and Mod.rowName t i == name)) (fn u -> modResolveFrom h name (t + 1) n).
@@ -79,7 +79,7 @@ modFindAt t name = case t >= 0 and t < Mod.plugs 0 of
 # run to completion (the old table and image stay mapped)
 modFind : String -> (Int, a) .
 modFind name = modFindDown name (Mod.plugs 0 - 1).
-modFindDown : unsafe String -> Int -> (Int, a) .
+modFindDown : String -> (t : Int | measure t) -> (Int, a) .
 modFindDown name t = case t < 0 of
     True -> modMiss Unit
   | False -> modHit t (modRowIn t (fn i -> Mod.rowName t i == name)) (fn u -> modFindDown name (t - 1)).
@@ -92,18 +92,20 @@ modCompatAt : Int -> Int -> (Int, String) .
 modCompatAt o n = case o >= 0 and o < Mod.plugs 0 and n >= 0 and n < Mod.plugs 0 of
     True -> modCompatRows o n 0 (Mod.rows o) 0
   | False -> (0, "no such attached table").
-modCompatRows : unsafe Int -> Int -> Int -> Int -> Int -> (Int, String) .
-modCompatRows o n i rows checked = case i >= rows of
-    True -> (case checked == 0 of True -> (0, "old module has no callable root exports") | False -> (1, ""))
-  | False -> (case Mod.rowHash o i == Mod.hashAt o of
-      True -> modCompatRow o n i rows checked
-    | False -> modCompatRows o n (i + 1) rows checked).
-modCompatRow : unsafe Int -> Int -> Int -> Int -> Int -> (Int, String) .
-modCompatRow o n i rows checked = case Mod.rowIface o i == "" of
+# one loop over the old module's rows; modCompatRow judges one row: (1, "") or why not
+modCompatRows : Int -> Int -> (i : Int | measure (rows - i)) -> (rows : Int) -> Int -> (Int, String) .
+modCompatRows o n i rows checked | i >= rows =
+  (case checked == 0 of True -> (0, "old module has no callable root exports") | False -> (1, "")).
+modCompatRows o n i rows checked | Mod.rowHash o i == Mod.hashAt o =
+  (case modCompatRow o n i of
+      (ok, why) -> (case ok == 1 of True -> modCompatRows o n (i + 1) rows (checked + 1) | False -> (ok, why))).
+modCompatRows o n i rows checked = modCompatRows o n (i + 1) rows checked.
+modCompatRow : Int -> Int -> Int -> (Int, String) .
+modCompatRow o n i = case Mod.rowIface o i == "" of
     True -> (0, "old export has no checked interface")
-  | False -> modCompatMatch o n i rows checked (modRowIn n (fn j -> Mod.rowHash n j == Mod.hashAt n and Mod.rowName n j == Mod.rowName o i)).
-modCompatMatch : unsafe Int -> Int -> Int -> Int -> Int -> Int -> (Int, String) .
-modCompatMatch o n i rows checked j = case j < 0 of
+  | False -> modCompatMatch o n i (modRowIn n (fn j -> Mod.rowHash n j == Mod.hashAt n and Mod.rowName n j == Mod.rowName o i)).
+modCompatMatch : Int -> Int -> Int -> Int -> (Int, String) .
+modCompatMatch o n i j = case j < 0 of
     True -> (0, "export missing in the new module")
   | False -> (case Mod.rowArity n j == Mod.rowArity o i of
       False -> (0, "arity changed for an export")
@@ -111,7 +113,7 @@ modCompatMatch o n i rows checked j = case j < 0 of
         True -> (0, "new export has no checked interface")
       | False -> (case Mod.rowIface n j == Mod.rowIface o i of
           False -> (0, "checked type, contract or ABI changed for an export")
-        | True -> modCompatRows o n (i + 1) rows (checked + 1)))).
+        | True -> (1, "")))).
 
 Mod = Struct {
   find = fn name -> modFind name,
@@ -135,7 +137,7 @@ Mod = Struct {
 # the deadlock detector counts, and only an actor changes its own mark.
 # Requests are (from, kind, src): kind 1 binds, 2 unbinds.
 
-sysIrqBind : Int -> Int -> Unit .
+sysIrqBind : unsafe Int -> Int -> Unit .
 sysIrqBind src target =
   me = myself 0;
   _ = case target == me of True -> Unit | False -> error "Sys.irqBind: an actor binds itself";
@@ -146,7 +148,7 @@ sysIrqBind src target =
 
 # True once nothing more for src reaches the caller: the router answers in
 # order, so whatever it handed over before the unbind is already queued
-sysIrqUnbind : Int -> Bool .
+sysIrqUnbind : unsafe Int -> Bool .
 sysIrqUnbind src =
   me = myself 0;
   _ = case src >= 1 of True -> Unit | False -> error "Sys.irqUnbind: irq out of range";
@@ -244,17 +246,17 @@ irqReply self who n = case send who n of
       True -> Unit
     | False -> yield self >> irqReply self who n).
 
-irqOwner : unsafe List (Int, Int) -> Int -> Int .
+irqOwner : (tab : List (Int, Int) | measure tab) -> Int -> Int .
 irqOwner tab src = case tab of
     Nil -> 0
   | (s, who) :: r -> (case s == src of True -> who | False -> irqOwner r src).
-irqRemove : unsafe List (Int, Int) -> Int -> List (Int, Int) .
+irqRemove : (tab : List (Int, Int) | measure tab) -> Int -> List (Int, Int) .
 irqRemove tab src = case tab of
     Nil -> Nil
   | (s, who) :: r -> (case s == src of True -> r | False -> (s, who) :: irqRemove r src).
 irqSet : List (Int, Int) -> Int -> Int -> List (Int, Int) .
 irqSet tab src who = (src, who) :: irqRemove tab src.
-irqCount : unsafe List (Int, Int) -> Int -> Int .
+irqCount : (tab : List (Int, Int) | measure tab) -> Int -> Int .
 irqCount tab who = case tab of
     Nil -> 0
   | (s, b) :: r -> (case b == who of True -> 1 | False -> 0) + irqCount r who.
@@ -274,14 +276,14 @@ irqCount tab who = case tab of
 
 LogSt = Type (LogState (List (Int, List String)) Int Int Int Int Int).
 
-log : String -> Unit .
+log : unsafe String -> Unit .
 log line = logPut 0 line.
-logWarn : String -> Unit .
+logWarn : unsafe String -> Unit .
 logWarn line = logPut 1 line.
-logErr : String -> Unit .
+logErr : unsafe String -> Unit .
 logErr line = logPut 2 line.
 
-logPut : Int -> String -> Unit .
+logPut : unsafe Int -> String -> Unit .
 logPut sev line =
   me = myself 0;
   logPutTo me (loggerOf me) sev line.
@@ -319,14 +321,14 @@ logAnswer me r =
 
 # total lines ever written at a severity (0 for a severity that is not one,
 # and 0 once the log actor has ended)
-sysLogSeq : Int -> Int .
+sysLogSeq : unsafe Int -> Int .
 sysLogSeq sev = logAsk 2 sev 0.
 # newest first, fresh copies in the caller's pool (a severity that is not
 # one reads severity 0; Nil once the log actor has ended)
-sysLogSnap : Int -> List String .
+sysLogSnap : unsafe Int -> List String .
 sysLogSnap sev = logAsk 3 sev Nil.
 # how many lines each severity keeps from now on (at least 1)
-sysLogKeep : Int -> Unit .
+sysLogKeep : unsafe Int -> Unit .
 sysLogKeep n = case n >= 1 of
     True -> (case logAsk 4 n 0 of _ -> Unit)
   | False -> error "Sys.logKeep: a ring keeps at least one line".
@@ -380,44 +382,44 @@ logSev sev = case sev < 0 of True -> 0 | False -> (case sev > 3 of True -> 3 | F
 
 # C's staged lines, oldest first, into the rings (C echoed them already);
 # lines C could not stage are named in the error ring
-logStaged : unsafe LogSt -> (Int, List (Int, String)) -> LogSt .
+logStaged : LogSt -> (Int, List (Int, String)) -> LogSt .
 logStaged st got =
   (dropped, lines) = got;
   st2 = logStagedGo st (wireRev lines Nil);
   case dropped == 0 of
     True -> st2
   | False -> logKeepLine st2 2 "(log: {dropped} line(s) written from C were not kept: its staging area was full)".
-logStagedGo : unsafe LogSt -> List (Int, String) -> LogSt .
+logStagedGo : LogSt -> (lines : List (Int, String) | measure lines) -> LogSt .
 logStagedGo st lines = case lines of
     Nil -> st
   | (sev, line) :: r -> logStagedGo (logKeepLine st sev line) r.
 
-logKeepLine : unsafe LogSt -> Int -> String -> LogSt .
+logKeepLine : LogSt -> Int -> String -> LogSt .
 logKeepLine st sev line = case st of
     LogState rings keep total base used supp -> LogState (logRingPut rings sev line keep) keep total base used supp.
-logRingPut : unsafe List (Int, List String) -> Int -> String -> Int -> List (Int, List String) .
+logRingPut : (rings : List (Int, List String) | measure rings) -> Int -> String -> Int -> List (Int, List String) .
 logRingPut rings sev line keep = case rings of
     Nil -> Nil
   | (seq, lines) :: r -> (case sev == 0 of
       True -> (seq + 1, listTake (line :: lines) keep) :: r
     | False -> (seq, lines) :: logRingPut r (sev - 1) line keep).
 
-logRingAt : unsafe List (Int, List String) -> Int -> (Int, List String) .
+logRingAt : (rings : List (Int, List String) | measure rings) -> Int -> (Int, List String) .
 logRingAt rings sev = case rings of
     Nil -> (0, Nil)
   | x :: r -> (case sev == 0 of True -> x | False -> logRingAt r (sev - 1)).
-logSeqOf : unsafe LogSt -> Int -> Int .
+logSeqOf : LogSt -> Int -> Int .
 logSeqOf st sev = case sev < 0 or sev > 3 of
     True -> 0
   | False -> (case st of LogState rings keep total base used supp -> (case logRingAt rings sev of (seq, lines) -> seq)).
-logLinesOf : unsafe LogSt -> Int -> List String .
+logLinesOf : LogSt -> Int -> List String .
 logLinesOf st sev = case st of
     LogState rings keep total base used supp -> (case logRingAt rings (case sev > 3 of True -> 0 | False -> sev) of (seq, lines) -> lines).
 
-logSetKeep : unsafe LogSt -> Int -> LogSt .
+logSetKeep : LogSt -> Int -> LogSt .
 logSetKeep st n = case st of
     LogState rings keep total base used supp -> LogState (logTrim rings n) n total base used supp.
-logTrim : unsafe List (Int, List String) -> Int -> List (Int, List String) .
+logTrim : (rings : List (Int, List String) | measure rings) -> Int -> List (Int, List String) .
 logTrim rings n = case rings of
     Nil -> Nil
   | (seq, lines) :: r -> (seq, listTake lines n) :: logTrim r n.
@@ -548,6 +550,7 @@ parMapReply parent chunkFn chunk u = case send parent (chunkFn chunk) of
   | Err why -> error "parMap reply: {why}".
 parMapHart offset = (hartId 0 + offset) % Sys.harts Unit.
 
+parMapList : unsafe (a -> Int) -> (Int -> a -> (b, a)) -> (a -> c) -> (d -> c -> c) -> a -> c .
 parMapList length splitAt mapChunk append xs | Sys.harts Unit == 1 = mapChunk xs.
 parMapList length splitAt mapChunk append xs =
   n = length xs;

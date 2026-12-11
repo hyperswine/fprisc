@@ -1,7 +1,5 @@
 # Checks that fail on main for a recorded reason: name<TAB>reason.
 # tests/run.sol still runs them; it fails if one of them starts passing.
-std-hidden-unsafe:live:session	calls the unsafe actor loop `reading`; its app argument is a large record whose signature is not written yet; deferred to 1.x (Jack, decision c: keep live in the known-failures list for 1.0)
-std-hidden-unsafe:live:serveConfigured	calls the unsafe register loop; its cfg/app arguments are large records whose signature is not written yet; deferred to 1.x (Jack, decision c: keep live in the known-failures list for 1.0)
 sol-lib-hidden-unsafe:config:effects-trust	No-trust mode rejects std/list's two trusted-pure contracts before the safety pass; normal trust still must compile.
 sol-lib-hidden-unsafe:live:effects-trust	No-trust mode rejects std/list's two trusted-pure contracts before the safety pass; normal trust still must compile.
 sol-lib-hidden-unsafe:project:effects-trust	No-trust mode rejects std/list's two trusted-pure contracts before the safety pass; normal trust still must compile.

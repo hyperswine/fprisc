@@ -333,12 +333,14 @@ Rs = Type (Rs cfg app model sessions nextSid db saved tickers version told).
 # ---- serve -----------------------------------------------------------------------------
 # The original API remains stateless; all session writers use the same
 # cache-threading path, with Unit as the stateless cache.
+serve : unsafe { store : String | a } -> { init : b | c } -> d .
 serve cfg app = serveCached cfg
   { init = app.init, update = app.update, fields = app.fields, codec = app.codec,
     subs = app.subs, css = app.css, cache = Unit,
     view = (fn sid model cache -> (app.view sid model, Unit)) }.
 
 # app.cache is an immutable empty seed; each writer owns its evolving copy.
+serveCached : unsafe { store : String | a } -> { init : b | c } -> d .
 serveCached cfg app = serveProjected cfg
   { init = app.init, update = app.update, fields = app.fields, codec = app.codec,
     subs = app.subs, css = app.css, cache = app.cache, view = app.view,
@@ -356,13 +358,16 @@ serveCached cfg app = serveProjected cfg
 #   view    : Int -> p -> cache -> ((List String, List String), cache)
 #   css     : p -> String            (given the projection for sid 0)
 #   same    : p -> p -> Bool         usually (fn a b -> a == b)
+serveProjected : unsafe { store : String | a } -> { init : b | c } -> d .
 serveProjected cfg app =
   serveProjectedBody Nil cfg app.
 
 # Own document appearance through typed attributes on the actual body. These
 # rules are local to that element; no reset or descendant selectors are added.
 # The original configuration shape remains accepted by serveProjected.
+serveProjectedBody : unsafe a -> { store : String | b } -> { init : c | d } -> e .
 serveProjectedBody body cfg app = serveProjectedNotify (fn port -> Unit) body cfg app.
+serveProjectedNotify : unsafe a -> b -> { store : String | c } -> { init : d | e } -> f .
 serveProjectedNotify ready body cfg app = serveConfigured
   { address = cfg.address, port = cfg.port, title = cfg.title, store = cfg.store,
     journal = cfg.journal, script = cfg.script, watch = cfg.watch,
@@ -385,8 +390,11 @@ serveProjectedNotify ready body cfg app = serveConfigured
 # so an address with nothing at it is a 404 (or a 410, ...), as well as a page
 # that says so; with `serveRouted` every page is 200.  Only the first request
 # for an address sees the status: a move inside the page has none.
+serveRouted : unsafe { store : String | a } -> { init : b | c } -> d .
 serveRouted cfg app = routedWith cfg app O.None.
+serveRoutedStatus : unsafe { store : String | a } -> { init : b | c } -> d .
 serveRoutedStatus cfg app = routedWith cfg app (O.Some app.status).
+routedWith : unsafe { store : String | a } -> { init : b | c } -> d -> e .
 routedWith cfg app status = serveConfigured
   { address = cfg.address, port = cfg.port, title = cfg.title, store = cfg.store,
     journal = cfg.journal, script = cfg.script, watch = cfg.watch,
@@ -394,6 +402,7 @@ routedWith cfg app status = serveConfigured
   { init = app.init, update = app.update, fields = app.fields, codec = app.codec,
     subs = app.subs, css = app.css, cache = app.cache, view = app.view,
     project = app.project, same = app.same, route = O.Some app.route, title = O.Some app.title, status = status }.
+serveConfigured : unsafe { store : String | a } -> { init : b | c } -> d .
 serveConfigured cfg app =
   db = (case KV.open cfg.store of Ok d -> d | Err why -> error "live: {why}");
   model = (case restore app.fields db app.init of Ok m -> m | Err why -> error "live: restore failed: {why}");
@@ -791,6 +800,7 @@ ticker reg ms key self =
 # UNREAD; anything else is a page.  A handler that gives the connection back
 # (Some reader) has the next request read here, so one keep-alive connection
 # carries objects and pages alike.  A page ends its connection, as before.
+connection : unsafe Int -> PL.Poller -> { body : List G.Attr | a } -> { cache : b | c } -> ST.Stream -> d -> Unit .
 connection reg poller cfg app conn peer =
   lim = H.limits;
   _ = Sys.loop (ST.reader conn) (fn rd0 ->
@@ -809,6 +819,7 @@ headRefused why rd conn =
   else _ = ST.write (H.renderResponse (H.text (H.refusedStatus "header: {why}") "bad request: header: {why}\n")) conn; Unit.
 
 # (True, reader): the connection carries another request, read from `reader`
+dispatch : unsafe Int -> PL.Poller -> { body : List G.Attr | a } -> { cache : b | c } -> ST.Stream -> d -> String -> ST.Reader -> (Bool, ST.Reader) .
 dispatch reg poller cfg app conn peer head rd =
   (path, query) = H.splitTarget (targetOf head);
   if strlen head == 0 then (True, rd)   # an empty line before a request (RFC 9112 2.2)
@@ -888,6 +899,7 @@ paintGo s d i acc = case s of
 # the upgrade, then THIS actor is the session's reader and a new one its writer.
 # The page says which protocol it speaks (lv=3) and, for routes, the address
 # it was opened at (url=/watch/abc).
+session : unsafe Int -> a -> { cache : b | c } -> ST.Stream -> { headers : List (String, String) | d } -> ST.Reader -> Unit .
 session reg poller app conn req rd = case WS.accept req of
     Err why -> _ = ST.write (H.renderResponse (H.text 400 "{why}\n")) conn; Unit
   | Ok head ->
