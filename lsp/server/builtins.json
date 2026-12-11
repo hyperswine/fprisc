@@ -7257,12 +7257,12 @@
  "Str.findFrom": {
   "sig": "Str.findFrom c s i",
   "section": "Sol prelude (sol-vm/Sol/Preamble.hs)",
-  "doc": "```\nStr.findFrom = fn c s i -> solStrFindFrom c s i\n```",
+  "doc": "```\nStr.findFrom = fn c s i -> solStrFindFrom c s i (strlen s)\n```",
   "profile": "sol",
   "variants": {
    "sol": {
     "sig": "Str.findFrom c s i",
-    "doc": "```\nStr.findFrom = fn c s i -> solStrFindFrom c s i\n```",
+    "doc": "```\nStr.findFrom = fn c s i -> solStrFindFrom c s i (strlen s)\n```",
     "section": "Sol prelude (sol-vm/Sol/Preamble.hs)"
    }
   }
@@ -7283,12 +7283,12 @@
  "Str.indexFrom": {
   "sig": "Str.indexFrom p s i",
   "section": "Sol prelude (sol-vm/Sol/Preamble.hs)",
-  "doc": "```\nStr.indexFrom = fn p s i -> solStrIndexFrom p s i\n```",
+  "doc": "```\nStr.indexFrom = fn p s i -> solStrIndexFrom p s i (strlen s)\n```",
   "profile": "sol",
   "variants": {
    "sol": {
     "sig": "Str.indexFrom p s i",
-    "doc": "```\nStr.indexFrom = fn p s i -> solStrIndexFrom p s i\n```",
+    "doc": "```\nStr.indexFrom = fn p s i -> solStrIndexFrom p s i (strlen s)\n```",
     "section": "Sol prelude (sol-vm/Sol/Preamble.hs)"
    }
   }
@@ -7374,12 +7374,12 @@
  "Str.wordsGo": {
   "sig": "Str.wordsGo s i n acc",
   "section": "Sol prelude (sol-vm/Sol/Preamble.hs)",
-  "doc": "```\nStr.wordsGo = fn s i n acc -> solStrWordsGo s i n acc\n```",
+  "doc": "```\nStr.wordsGo = fn s i n acc -> solStrWordsAt s i n (0 - 1) acc\n```",
   "profile": "sol",
   "variants": {
    "sol": {
     "sig": "Str.wordsGo s i n acc",
-    "doc": "```\nStr.wordsGo = fn s i n acc -> solStrWordsGo s i n acc\n```",
+    "doc": "```\nStr.wordsGo = fn s i n acc -> solStrWordsAt s i n (0 - 1) acc\n```",
     "section": "Sol prelude (sol-vm/Sol/Preamble.hs)"
    }
   }
@@ -7387,12 +7387,12 @@
  "Str.wordsRun": {
   "sig": "Str.wordsRun s start i n acc",
   "section": "Sol prelude (sol-vm/Sol/Preamble.hs)",
-  "doc": "```\nStr.wordsRun = fn s start i n acc -> solStrWordsRun s start i n acc\n```",
+  "doc": "```\nStr.wordsRun = fn s start i n acc -> solStrWordsAt s i n start acc\n```",
   "profile": "sol",
   "variants": {
    "sol": {
     "sig": "Str.wordsRun s start i n acc",
-    "doc": "```\nStr.wordsRun = fn s start i n acc -> solStrWordsRun s start i n acc\n```",
+    "doc": "```\nStr.wordsRun = fn s start i n acc -> solStrWordsAt s i n start acc\n```",
     "section": "Sol prelude (sol-vm/Sol/Preamble.hs)"
    }
   }
@@ -7517,12 +7517,12 @@
  "Str.mapGo": {
   "sig": "Str.mapGo f s i acc",
   "section": "Sol prelude (sol-vm/Sol/Preamble.hs)",
-  "doc": "```\nStr.mapGo = fn f s i acc -> solStrMapGo f s i acc\n```",
+  "doc": "```\nStr.mapGo = fn f s i acc -> solStrMapGo f s i (strlen s) acc\n```",
   "profile": "sol",
   "variants": {
    "sol": {
     "sig": "Str.mapGo f s i acc",
-    "doc": "```\nStr.mapGo = fn f s i acc -> solStrMapGo f s i acc\n```",
+    "doc": "```\nStr.mapGo = fn f s i acc -> solStrMapGo f s i (strlen s) acc\n```",
     "section": "Sol prelude (sol-vm/Sol/Preamble.hs)"
    }
   }
@@ -10292,7 +10292,7 @@
     "section": "Sol prelude (sol-vm/Sol/Preamble.hs)"
    },
    "fpr": {
-    "sig": "log : String -> Unit",
+    "sig": "log : unsafe String -> Unit",
     "doc": "Definition in FP-RISC prelude (core/prelude.fpr):\n\n```\nlog line = logPut 0 line.\n```",
     "section": "FP-RISC prelude (core/prelude.fpr)"
    }
@@ -11491,26 +11491,26 @@
   }
  },
  "solIntFoldRange": {
-  "sig": "solIntFoldRange : unsafe (a -> Int -> a) -> a -> Int -> Int -> a",
+  "sig": "solIntFoldRange : (a -> Int -> a) -> a -> (lo : Int | measure (hi - lo)) -> (hi : Int) -> a",
   "section": "Sol prelude (sol-vm/Sol/Preamble.hs)",
   "doc": "Definition in Sol prelude (sol-vm/Sol/Preamble.hs):\n\n```\nsolIntFoldRange f z lo hi = case lo < hi of True -> solIntFoldRange f (f z lo) (lo + 1) hi | False -> z.\n```",
   "profile": "sol",
   "variants": {
    "sol": {
-    "sig": "solIntFoldRange : unsafe (a -> Int -> a) -> a -> Int -> Int -> a",
+    "sig": "solIntFoldRange : (a -> Int -> a) -> a -> (lo : Int | measure (hi - lo)) -> (hi : Int) -> a",
     "doc": "Definition in Sol prelude (sol-vm/Sol/Preamble.hs):\n\n```\nsolIntFoldRange f z lo hi = case lo < hi of True -> solIntFoldRange f (f z lo) (lo + 1) hi | False -> z.\n```",
     "section": "Sol prelude (sol-vm/Sol/Preamble.hs)"
    }
   }
  },
  "solIntTimes": {
-  "sig": "solIntTimes : unsafe Int -> (a -> a) -> a -> a",
+  "sig": "solIntTimes : (n : Int | measure n) -> (a -> a) -> a -> a",
   "section": "Sol prelude (sol-vm/Sol/Preamble.hs)",
   "doc": "Definition in Sol prelude (sol-vm/Sol/Preamble.hs):\n\n```\nsolIntTimes n f z = case n > 0 of True -> solIntTimes (n - 1) f (f z) | False -> z.\n```",
   "profile": "sol",
   "variants": {
    "sol": {
-    "sig": "solIntTimes : unsafe Int -> (a -> a) -> a -> a",
+    "sig": "solIntTimes : (n : Int | measure n) -> (a -> a) -> a -> a",
     "doc": "Definition in Sol prelude (sol-vm/Sol/Preamble.hs):\n\n```\nsolIntTimes n f z = case n > 0 of True -> solIntTimes (n - 1) f (f z) | False -> z.\n```",
     "section": "Sol prelude (sol-vm/Sol/Preamble.hs)"
    }
@@ -11575,104 +11575,130 @@
   }
  },
  "solStrFindFrom": {
-  "sig": "solStrFindFrom : unsafe Int -> String -> Int -> Int",
+  "sig": "solStrFindFrom : Int -> String -> (i : Int | measure (n - i)) -> (n : Int) -> Int",
   "section": "Sol prelude (sol-vm/Sol/Preamble.hs)",
-  "doc": "Definition in Sol prelude (sol-vm/Sol/Preamble.hs):\n\n```\nsolStrFindFrom c s i = case i >= strlen s of True -> 0 - 1 | False -> (case charAt s i == c of True -> i | False -> solStrFindFrom c s (i + 1)).\n```",
+  "doc": "Definition in Sol prelude (sol-vm/Sol/Preamble.hs):\n\n```\nsolStrFindFrom c s i n = case i >= n of True -> 0 - 1 | False -> (case charAt s i == c of True -> i | False -> solStrFindFrom c s (i + 1) n).\n```",
   "profile": "sol",
   "variants": {
    "sol": {
-    "sig": "solStrFindFrom : unsafe Int -> String -> Int -> Int",
-    "doc": "Definition in Sol prelude (sol-vm/Sol/Preamble.hs):\n\n```\nsolStrFindFrom c s i = case i >= strlen s of True -> 0 - 1 | False -> (case charAt s i == c of True -> i | False -> solStrFindFrom c s (i + 1)).\n```",
+    "sig": "solStrFindFrom : Int -> String -> (i : Int | measure (n - i)) -> (n : Int) -> Int",
+    "doc": "Definition in Sol prelude (sol-vm/Sol/Preamble.hs):\n\n```\nsolStrFindFrom c s i n = case i >= n of True -> 0 - 1 | False -> (case charAt s i == c of True -> i | False -> solStrFindFrom c s (i + 1) n).\n```",
     "section": "Sol prelude (sol-vm/Sol/Preamble.hs)"
    }
   }
  },
  "solStrIndexFrom": {
-  "sig": "solStrIndexFrom : unsafe String -> String -> Int -> Int",
+  "sig": "solStrIndexFrom : String -> String -> (i : Int | measure (n - i)) -> (n : Int) -> Int",
   "section": "Sol prelude (sol-vm/Sol/Preamble.hs)",
-  "doc": "Definition in Sol prelude (sol-vm/Sol/Preamble.hs):\n\n```\nsolStrIndexFrom p s i = case or (p == \"\") (i + strlen p > strlen s) of True -> 0 - 1 | False -> (case substr s i (strlen p) == p of True -> i | False -> solStrIndexFrom p s (i + 1)).\n```",
+  "doc": "Definition in Sol prelude (sol-vm/Sol/Preamble.hs):\n\n```\nsolStrIndexFrom p s i n = case or (p == \"\") (i + strlen p > n) of True -> 0 - 1 | False -> (case i >= n of True -> 0 - 1 | False -> (case substr s i (strlen p) == p of True -> i | False -> solStrIndexFrom p s (i + 1) n)).\n```",
   "profile": "sol",
   "variants": {
    "sol": {
-    "sig": "solStrIndexFrom : unsafe String -> String -> Int -> Int",
-    "doc": "Definition in Sol prelude (sol-vm/Sol/Preamble.hs):\n\n```\nsolStrIndexFrom p s i = case or (p == \"\") (i + strlen p > strlen s) of True -> 0 - 1 | False -> (case substr s i (strlen p) == p of True -> i | False -> solStrIndexFrom p s (i + 1)).\n```",
+    "sig": "solStrIndexFrom : String -> String -> (i : Int | measure (n - i)) -> (n : Int) -> Int",
+    "doc": "Definition in Sol prelude (sol-vm/Sol/Preamble.hs):\n\n```\nsolStrIndexFrom p s i n = case or (p == \"\") (i + strlen p > n) of True -> 0 - 1 | False -> (case i >= n of True -> 0 - 1 | False -> (case substr s i (strlen p) == p of True -> i | False -> solStrIndexFrom p s (i + 1) n)).\n```",
     "section": "Sol prelude (sol-vm/Sol/Preamble.hs)"
    }
   }
  },
- "solStrWordsGo": {
-  "sig": "solStrWordsGo : unsafe String -> Int -> Int -> List String -> List String",
+ "solStrWordsAt": {
+  "sig": "solStrWordsAt : String -> (i : Int | measure (n - i)) -> (n : Int) -> Int -> List String -> List String",
   "section": "Sol prelude (sol-vm/Sol/Preamble.hs)",
-  "doc": "Definition in Sol prelude (sol-vm/Sol/Preamble.hs):\n\n```\nsolStrWordsGo s i n acc = case i >= n of True -> List.rev acc | False -> (case Str.isSpace (charAt s i) of True -> solStrWordsGo s (i + 1) n acc | False -> solStrWordsRun s i i n acc).\n```",
+  "doc": "Definition in Sol prelude (sol-vm/Sol/Preamble.hs):\n\n```\nsolStrWordsAt s i n start acc = case i >= n of True -> List.rev (solStrWordsCut s start i acc) | False -> (case Str.isSpace (charAt s i) of True -> solStrWordsAt s (i + 1) n (0 - 1) (solStrWordsCut s start i acc) | False -> solStrWordsAt s (i + 1) n (case start < 0 of True -> i | False -> start) acc).\n```",
   "profile": "sol",
   "variants": {
    "sol": {
-    "sig": "solStrWordsGo : unsafe String -> Int -> Int -> List String -> List String",
-    "doc": "Definition in Sol prelude (sol-vm/Sol/Preamble.hs):\n\n```\nsolStrWordsGo s i n acc = case i >= n of True -> List.rev acc | False -> (case Str.isSpace (charAt s i) of True -> solStrWordsGo s (i + 1) n acc | False -> solStrWordsRun s i i n acc).\n```",
+    "sig": "solStrWordsAt : String -> (i : Int | measure (n - i)) -> (n : Int) -> Int -> List String -> List String",
+    "doc": "Definition in Sol prelude (sol-vm/Sol/Preamble.hs):\n\n```\nsolStrWordsAt s i n start acc = case i >= n of True -> List.rev (solStrWordsCut s start i acc) | False -> (case Str.isSpace (charAt s i) of True -> solStrWordsAt s (i + 1) n (0 - 1) (solStrWordsCut s start i acc) | False -> solStrWordsAt s (i + 1) n (case start < 0 of True -> i | False -> start) acc).\n```",
     "section": "Sol prelude (sol-vm/Sol/Preamble.hs)"
    }
   }
  },
- "solStrWordsRun": {
-  "sig": "solStrWordsRun : unsafe String -> Int -> Int -> Int -> List String -> List String",
+ "solStrWordsCut": {
+  "sig": "solStrWordsCut : String -> Int -> Int -> List String -> List String",
   "section": "Sol prelude (sol-vm/Sol/Preamble.hs)",
-  "doc": "Definition in Sol prelude (sol-vm/Sol/Preamble.hs):\n\n```\nsolStrWordsRun s start i n acc = case i >= n of True -> List.rev (substr s start (i - start) :: acc) | False -> (case Str.isSpace (charAt s i) of True -> solStrWordsGo s (i + 1) n (substr s start (i - start) :: acc) | False -> solStrWordsRun s start (i + 1) n acc).\n```",
+  "doc": "Definition in Sol prelude (sol-vm/Sol/Preamble.hs):\n\n```\nsolStrWordsCut s start i acc = case start < 0 of True -> acc | False -> substr s start (i - start) :: acc.\n```",
   "profile": "sol",
   "variants": {
    "sol": {
-    "sig": "solStrWordsRun : unsafe String -> Int -> Int -> Int -> List String -> List String",
-    "doc": "Definition in Sol prelude (sol-vm/Sol/Preamble.hs):\n\n```\nsolStrWordsRun s start i n acc = case i >= n of True -> List.rev (substr s start (i - start) :: acc) | False -> (case Str.isSpace (charAt s i) of True -> solStrWordsGo s (i + 1) n (substr s start (i - start) :: acc) | False -> solStrWordsRun s start (i + 1) n acc).\n```",
+    "sig": "solStrWordsCut : String -> Int -> Int -> List String -> List String",
+    "doc": "Definition in Sol prelude (sol-vm/Sol/Preamble.hs):\n\n```\nsolStrWordsCut s start i acc = case start < 0 of True -> acc | False -> substr s start (i - start) :: acc.\n```",
     "section": "Sol prelude (sol-vm/Sol/Preamble.hs)"
    }
   }
  },
  "solStrTrimL": {
-  "sig": "solStrTrimL : unsafe String -> String",
+  "sig": "solStrTrimL : String -> String",
   "section": "Sol prelude (sol-vm/Sol/Preamble.hs)",
-  "doc": "Definition in Sol prelude (sol-vm/Sol/Preamble.hs):\n\n```\nsolStrTrimL s = case s == \"\" of True -> s | False -> (case Str.isSpace (charAt s 0) of True -> solStrTrimL (substr s 1 (strlen s - 1)) | False -> s).\n```",
+  "doc": "Definition in Sol prelude (sol-vm/Sol/Preamble.hs):\n\n```\nsolStrTrimL s = (k = solStrSkipL s 0 (strlen s); substr s k (strlen s - k)).\n```",
   "profile": "sol",
   "variants": {
    "sol": {
-    "sig": "solStrTrimL : unsafe String -> String",
-    "doc": "Definition in Sol prelude (sol-vm/Sol/Preamble.hs):\n\n```\nsolStrTrimL s = case s == \"\" of True -> s | False -> (case Str.isSpace (charAt s 0) of True -> solStrTrimL (substr s 1 (strlen s - 1)) | False -> s).\n```",
+    "sig": "solStrTrimL : String -> String",
+    "doc": "Definition in Sol prelude (sol-vm/Sol/Preamble.hs):\n\n```\nsolStrTrimL s = (k = solStrSkipL s 0 (strlen s); substr s k (strlen s - k)).\n```",
+    "section": "Sol prelude (sol-vm/Sol/Preamble.hs)"
+   }
+  }
+ },
+ "solStrSkipL": {
+  "sig": "solStrSkipL : String -> (i : Int | measure (n - i)) -> (n : Int) -> Int",
+  "section": "Sol prelude (sol-vm/Sol/Preamble.hs)",
+  "doc": "Definition in Sol prelude (sol-vm/Sol/Preamble.hs):\n\n```\nsolStrSkipL s i n = case i >= n of True -> i | False -> (case Str.isSpace (charAt s i) of True -> solStrSkipL s (i + 1) n | False -> i).\n```",
+  "profile": "sol",
+  "variants": {
+   "sol": {
+    "sig": "solStrSkipL : String -> (i : Int | measure (n - i)) -> (n : Int) -> Int",
+    "doc": "Definition in Sol prelude (sol-vm/Sol/Preamble.hs):\n\n```\nsolStrSkipL s i n = case i >= n of True -> i | False -> (case Str.isSpace (charAt s i) of True -> solStrSkipL s (i + 1) n | False -> i).\n```",
     "section": "Sol prelude (sol-vm/Sol/Preamble.hs)"
    }
   }
  },
  "solStrTrimR": {
-  "sig": "solStrTrimR : unsafe String -> String",
+  "sig": "solStrTrimR : String -> String",
   "section": "Sol prelude (sol-vm/Sol/Preamble.hs)",
-  "doc": "Definition in Sol prelude (sol-vm/Sol/Preamble.hs):\n\n```\nsolStrTrimR s = case s == \"\" of True -> s | False -> (case Str.isSpace (charAt s (strlen s - 1)) of True -> solStrTrimR (substr s 0 (strlen s - 1)) | False -> s).\n```",
+  "doc": "Definition in Sol prelude (sol-vm/Sol/Preamble.hs):\n\n```\nsolStrTrimR s = substr s 0 (solStrKeepR s (strlen s)).\n```",
   "profile": "sol",
   "variants": {
    "sol": {
-    "sig": "solStrTrimR : unsafe String -> String",
-    "doc": "Definition in Sol prelude (sol-vm/Sol/Preamble.hs):\n\n```\nsolStrTrimR s = case s == \"\" of True -> s | False -> (case Str.isSpace (charAt s (strlen s - 1)) of True -> solStrTrimR (substr s 0 (strlen s - 1)) | False -> s).\n```",
+    "sig": "solStrTrimR : String -> String",
+    "doc": "Definition in Sol prelude (sol-vm/Sol/Preamble.hs):\n\n```\nsolStrTrimR s = substr s 0 (solStrKeepR s (strlen s)).\n```",
+    "section": "Sol prelude (sol-vm/Sol/Preamble.hs)"
+   }
+  }
+ },
+ "solStrKeepR": {
+  "sig": "solStrKeepR : String -> (j : Int | measure j) -> Int",
+  "section": "Sol prelude (sol-vm/Sol/Preamble.hs)",
+  "doc": "Definition in Sol prelude (sol-vm/Sol/Preamble.hs):\n\n```\nsolStrKeepR s j = case j <= 0 of True -> 0 | False -> (case Str.isSpace (charAt s (j - 1)) of True -> solStrKeepR s (j - 1) | False -> j).\n```",
+  "profile": "sol",
+  "variants": {
+   "sol": {
+    "sig": "solStrKeepR : String -> (j : Int | measure j) -> Int",
+    "doc": "Definition in Sol prelude (sol-vm/Sol/Preamble.hs):\n\n```\nsolStrKeepR s j = case j <= 0 of True -> 0 | False -> (case Str.isSpace (charAt s (j - 1)) of True -> solStrKeepR s (j - 1) | False -> j).\n```",
     "section": "Sol prelude (sol-vm/Sol/Preamble.hs)"
    }
   }
  },
  "solStrMapGo": {
-  "sig": "solStrMapGo : unsafe (Int -> Int) -> String -> Int -> String -> String",
+  "sig": "solStrMapGo : (Int -> Int) -> String -> (i : Int | measure (n - i)) -> (n : Int) -> String -> String",
   "section": "Sol prelude (sol-vm/Sol/Preamble.hs)",
-  "doc": "Definition in Sol prelude (sol-vm/Sol/Preamble.hs):\n\n```\nsolStrMapGo f s i acc = case i >= strlen s of True -> acc | False -> solStrMapGo f s (i + 1) \"{acc}{chr (f (charAt s i))}\".\n```",
+  "doc": "Definition in Sol prelude (sol-vm/Sol/Preamble.hs):\n\n```\nsolStrMapGo f s i n acc = case i >= n of True -> acc | False -> solStrMapGo f s (i + 1) n \"{acc}{chr (f (charAt s i))}\".\n```",
   "profile": "sol",
   "variants": {
    "sol": {
-    "sig": "solStrMapGo : unsafe (Int -> Int) -> String -> Int -> String -> String",
-    "doc": "Definition in Sol prelude (sol-vm/Sol/Preamble.hs):\n\n```\nsolStrMapGo f s i acc = case i >= strlen s of True -> acc | False -> solStrMapGo f s (i + 1) \"{acc}{chr (f (charAt s i))}\".\n```",
+    "sig": "solStrMapGo : (Int -> Int) -> String -> (i : Int | measure (n - i)) -> (n : Int) -> String -> String",
+    "doc": "Definition in Sol prelude (sol-vm/Sol/Preamble.hs):\n\n```\nsolStrMapGo f s i n acc = case i >= n of True -> acc | False -> solStrMapGo f s (i + 1) n \"{acc}{chr (f (charAt s i))}\".\n```",
     "section": "Sol prelude (sol-vm/Sol/Preamble.hs)"
    }
   }
  },
  "solStrRepeat": {
-  "sig": "solStrRepeat : unsafe Int -> a -> String",
+  "sig": "solStrRepeat : (n : Int | measure n) -> a -> String",
   "section": "Sol prelude (sol-vm/Sol/Preamble.hs)",
   "doc": "Definition in Sol prelude (sol-vm/Sol/Preamble.hs):\n\n```\nsolStrRepeat n s = case n <= 0 of True -> \"\" | False -> \"{s}{solStrRepeat (n - 1) s}\".\n```",
   "profile": "sol",
   "variants": {
    "sol": {
-    "sig": "solStrRepeat : unsafe Int -> a -> String",
+    "sig": "solStrRepeat : (n : Int | measure n) -> a -> String",
     "doc": "Definition in Sol prelude (sol-vm/Sol/Preamble.hs):\n\n```\nsolStrRepeat n s = case n <= 0 of True -> \"\" | False -> \"{s}{solStrRepeat (n - 1) s}\".\n```",
     "section": "Sol prelude (sol-vm/Sol/Preamble.hs)"
    }
@@ -11681,12 +11707,12 @@
  "Str": {
   "sig": "Str ",
   "section": "Sol prelude (sol-vm/Sol/Preamble.hs)",
-  "doc": "Definition in Sol prelude (sol-vm/Sol/Preamble.hs):\n\n```\nStr = Struct Add {\n  (+) = fn a b -> strcat a b,\n  (-) = fn a b -> case Str.endsWith b a of True -> substr a 0 (strlen a - strlen b) | False -> a,\n  zero = \"\",\n  (<) = fn a b -> strCompare a b < 0,\n  (<=) = fn a b -> strCompare a b <= 0,\n  (>) = fn a b -> strCompare a b > 0,\n  (>=) = fn a b -> strCompare a b >= 0,\n  len = fn s -> strlen s,\n  cat = fn a b -> strcat a b,\n  at = fn s i -> charAt s i,\n  fromCode = fn c -> chr c,\n  parse = fn s -> parseInt s,\n  sub = fn s i n -> substr s i n,\n  slice = fn s i j -> substr s i (j - i),\n  find = fn c s -> Str.findFrom c s 0,\n  findFrom = fn c s i -> solStrFindFrom c s i,\n  indexOf = fn p s -> strIndexOf p s,\n  indexFrom = fn p s i -> solStrIndexFrom …\n```",
+  "doc": "Definition in Sol prelude (sol-vm/Sol/Preamble.hs):\n\n```\nStr = Struct Add {\n  (+) = fn a b -> strcat a b,\n  (-) = fn a b -> case Str.endsWith b a of True -> substr a 0 (strlen a - strlen b) | False -> a,\n  zero = \"\",\n  (<) = fn a b -> strCompare a b < 0,\n  (<=) = fn a b -> strCompare a b <= 0,\n  (>) = fn a b -> strCompare a b > 0,\n  (>=) = fn a b -> strCompare a b >= 0,\n  len = fn s -> strlen s,\n  cat = fn a b -> strcat a b,\n  at = fn s i -> charAt s i,\n  fromCode = fn c -> chr c,\n  parse = fn s -> parseInt s,\n  sub = fn s i n -> substr s i n,\n  slice = fn s i j -> substr s i (j - i),\n  find = fn c s -> Str.findFrom c s 0,\n  findFrom = fn c s i -> solStrFindFrom c s i (strlen s),\n  indexOf = fn p s -> strIndexOf p s,\n  indexFrom = fn p s i -> solS …\n```",
   "profile": "both",
   "variants": {
    "sol": {
     "sig": "Str ",
-    "doc": "Definition in Sol prelude (sol-vm/Sol/Preamble.hs):\n\n```\nStr = Struct Add {\n  (+) = fn a b -> strcat a b,\n  (-) = fn a b -> case Str.endsWith b a of True -> substr a 0 (strlen a - strlen b) | False -> a,\n  zero = \"\",\n  (<) = fn a b -> strCompare a b < 0,\n  (<=) = fn a b -> strCompare a b <= 0,\n  (>) = fn a b -> strCompare a b > 0,\n  (>=) = fn a b -> strCompare a b >= 0,\n  len = fn s -> strlen s,\n  cat = fn a b -> strcat a b,\n  at = fn s i -> charAt s i,\n  fromCode = fn c -> chr c,\n  parse = fn s -> parseInt s,\n  sub = fn s i n -> substr s i n,\n  slice = fn s i j -> substr s i (j - i),\n  find = fn c s -> Str.findFrom c s 0,\n  findFrom = fn c s i -> solStrFindFrom c s i,\n  indexOf = fn p s -> strIndexOf p s,\n  indexFrom = fn p s i -> solStrIndexFrom …\n```",
+    "doc": "Definition in Sol prelude (sol-vm/Sol/Preamble.hs):\n\n```\nStr = Struct Add {\n  (+) = fn a b -> strcat a b,\n  (-) = fn a b -> case Str.endsWith b a of True -> substr a 0 (strlen a - strlen b) | False -> a,\n  zero = \"\",\n  (<) = fn a b -> strCompare a b < 0,\n  (<=) = fn a b -> strCompare a b <= 0,\n  (>) = fn a b -> strCompare a b > 0,\n  (>=) = fn a b -> strCompare a b >= 0,\n  len = fn s -> strlen s,\n  cat = fn a b -> strcat a b,\n  at = fn s i -> charAt s i,\n  fromCode = fn c -> chr c,\n  parse = fn s -> parseInt s,\n  sub = fn s i n -> substr s i n,\n  slice = fn s i j -> substr s i (j - i),\n  find = fn c s -> Str.findFrom c s 0,\n  findFrom = fn c s i -> solStrFindFrom c s i (strlen s),\n  indexOf = fn p s -> strIndexOf p s,\n  indexFrom = fn p s i -> solS …\n```",
     "section": "Sol prelude (sol-vm/Sol/Preamble.hs)"
    },
    "fpr": {
@@ -11766,12 +11792,12 @@
  "wireInt": {
   "sig": "wireInt : String -> Result Int String",
   "section": "Sol prelude (sol-vm/Sol/Preamble.hs)",
-  "doc": "Definition in Sol prelude (sol-vm/Sol/Preamble.hs):\n\n```\nwireInt s = case strlen s == 0 of\n    True -> Err \"not a number\"\n  | False -> (case charAt s 0 == 45 of\n      True -> (case strlen s == 1 of True -> Err \"not a number\" | False -> wireDigits s 1 0 True)\n    | False -> wireDigits s 0 0 False).\n```",
+  "doc": "Definition in Sol prelude (sol-vm/Sol/Preamble.hs):\n\n```\nwireInt s = case strlen s == 0 of\n    True -> Err \"not a number\"\n  | False -> (case charAt s 0 == 45 of\n      True -> (case strlen s == 1 of True -> Err \"not a number\" | False -> wireDigits s 1 (strlen s) 0 True)\n    | False -> wireDigits s 0 (strlen s) 0 False).\n```",
   "profile": "both",
   "variants": {
    "sol": {
     "sig": "wireInt : String -> Result Int String",
-    "doc": "Definition in Sol prelude (sol-vm/Sol/Preamble.hs):\n\n```\nwireInt s = case strlen s == 0 of\n    True -> Err \"not a number\"\n  | False -> (case charAt s 0 == 45 of\n      True -> (case strlen s == 1 of True -> Err \"not a number\" | False -> wireDigits s 1 0 True)\n    | False -> wireDigits s 0 0 False).\n```",
+    "doc": "Definition in Sol prelude (sol-vm/Sol/Preamble.hs):\n\n```\nwireInt s = case strlen s == 0 of\n    True -> Err \"not a number\"\n  | False -> (case charAt s 0 == 45 of\n      True -> (case strlen s == 1 of True -> Err \"not a number\" | False -> wireDigits s 1 (strlen s) 0 True)\n    | False -> wireDigits s 0 (strlen s) 0 False).\n```",
     "section": "Sol prelude (sol-vm/Sol/Preamble.hs)"
    },
    "fpr": {
@@ -11782,18 +11808,18 @@
   }
  },
  "wireDigits": {
-  "sig": "wireDigits : unsafe String -> Int -> Int -> Bool -> Result Int String",
+  "sig": "wireDigits : String -> (i : Int | measure (n - i)) -> (n : Int) -> Int -> Bool -> Result Int String",
   "section": "Sol prelude (sol-vm/Sol/Preamble.hs)",
-  "doc": "Definition in Sol prelude (sol-vm/Sol/Preamble.hs):\n\n```\nwireDigits s i acc neg = case i >= strlen s of\n    True -> Ok (case neg of True -> 0 - acc | False -> acc)\n  | False -> (case charAt s i >= 48 and charAt s i <= 57 of\n      True -> wireDigits s (i + 1) (acc * 10 + (charAt s i - 48)) neg\n    | False -> Err \"not a number\").\n```",
+  "doc": "Definition in Sol prelude (sol-vm/Sol/Preamble.hs):\n\n```\nwireDigits s i n acc neg = case i >= n of\n    True -> Ok (case neg of True -> 0 - acc | False -> acc)\n  | False -> (case charAt s i >= 48 and charAt s i <= 57 of\n      True -> wireDigits s (i + 1) n (acc * 10 + (charAt s i - 48)) neg\n    | False -> Err \"not a number\").\n```",
   "profile": "both",
   "variants": {
    "sol": {
-    "sig": "wireDigits : unsafe String -> Int -> Int -> Bool -> Result Int String",
-    "doc": "Definition in Sol prelude (sol-vm/Sol/Preamble.hs):\n\n```\nwireDigits s i acc neg = case i >= strlen s of\n    True -> Ok (case neg of True -> 0 - acc | False -> acc)\n  | False -> (case charAt s i >= 48 and charAt s i <= 57 of\n      True -> wireDigits s (i + 1) (acc * 10 + (charAt s i - 48)) neg\n    | False -> Err \"not a number\").\n```",
+    "sig": "wireDigits : String -> (i : Int | measure (n - i)) -> (n : Int) -> Int -> Bool -> Result Int String",
+    "doc": "Definition in Sol prelude (sol-vm/Sol/Preamble.hs):\n\n```\nwireDigits s i n acc neg = case i >= n of\n    True -> Ok (case neg of True -> 0 - acc | False -> acc)\n  | False -> (case charAt s i >= 48 and charAt s i <= 57 of\n      True -> wireDigits s (i + 1) n (acc * 10 + (charAt s i - 48)) neg\n    | False -> Err \"not a number\").\n```",
     "section": "Sol prelude (sol-vm/Sol/Preamble.hs)"
    },
    "fpr": {
-    "sig": "wireDigits : unsafe String -> Int -> Int -> Bool -> Int -> Result Int String",
+    "sig": "wireDigits : String -> (i : Int | measure (n - i)) -> (n : Int) -> Int -> Bool -> Int -> Result Int String",
     "doc": "The digits accumulate NEGATIVELY so the most negative 63-bit wire Int is\nreadable; wire input is untrusted so values past 63 bits are rejected.",
     "section": "FP-RISC prelude (core/builtin.fpr)"
    }
@@ -11818,18 +11844,18 @@
   }
  },
  "wireMap": {
-  "sig": "wireMap : unsafe (a -> Wire) -> List a -> List Wire",
+  "sig": "wireMap : (a -> Wire) -> (xs : List a | measure xs) -> List Wire",
   "section": "Sol prelude (sol-vm/Sol/Preamble.hs)",
   "doc": "Definition in Sol prelude (sol-vm/Sol/Preamble.hs):\n\n```\nwireMap f xs = case xs of Nil -> Nil | x :: r -> f x :: wireMap f r.\n```",
   "profile": "both",
   "variants": {
    "sol": {
-    "sig": "wireMap : unsafe (a -> Wire) -> List a -> List Wire",
+    "sig": "wireMap : (a -> Wire) -> (xs : List a | measure xs) -> List Wire",
     "doc": "Definition in Sol prelude (sol-vm/Sol/Preamble.hs):\n\n```\nwireMap f xs = case xs of Nil -> Nil | x :: r -> f x :: wireMap f r.\n```",
     "section": "Sol prelude (sol-vm/Sol/Preamble.hs)"
    },
    "fpr": {
-    "sig": "wireMap : unsafe (a -> Wire) -> List a -> List Wire",
+    "sig": "wireMap : (a -> Wire) -> (xs : List a | measure xs) -> List Wire",
     "doc": "Definition in FP-RISC prelude (core/builtin.fpr):\n\n```\nwireMap f xs = case xs of Nil -> Nil | x :: r -> f x :: wireMap f r.\n```",
     "section": "FP-RISC prelude (core/builtin.fpr)"
    }
@@ -11944,54 +11970,54 @@
   }
  },
  "wireListGo": {
-  "sig": "wireListGo : unsafe (Wire -> Result a String) -> List Wire -> Int -> List a -> Result (List a) String",
+  "sig": "wireListGo : (Wire -> Result a String) -> (xs : List Wire | measure xs) -> Int -> List a -> Result (List a) String",
   "section": "Sol prelude (sol-vm/Sol/Preamble.hs)",
   "doc": "Definition in Sol prelude (sol-vm/Sol/Preamble.hs):\n\n```\nwireListGo dec xs i acc = case xs of\n    Nil -> Ok (wireRev acc Nil)\n  | x :: r -> (case dec x of Ok v -> wireListGo dec r (i + 1) (v :: acc) | Err e -> Err (strcat (str i) (strcat \": \" e))).\n```",
   "profile": "both",
   "variants": {
    "sol": {
-    "sig": "wireListGo : unsafe (Wire -> Result a String) -> List Wire -> Int -> List a -> Result (List a) String",
+    "sig": "wireListGo : (Wire -> Result a String) -> (xs : List Wire | measure xs) -> Int -> List a -> Result (List a) String",
     "doc": "Definition in Sol prelude (sol-vm/Sol/Preamble.hs):\n\n```\nwireListGo dec xs i acc = case xs of\n    Nil -> Ok (wireRev acc Nil)\n  | x :: r -> (case dec x of Ok v -> wireListGo dec r (i + 1) (v :: acc) | Err e -> Err (strcat (str i) (strcat \": \" e))).\n```",
     "section": "Sol prelude (sol-vm/Sol/Preamble.hs)"
    },
    "fpr": {
-    "sig": "wireListGo : unsafe (Wire -> Result a String) -> List Wire -> Int -> List a -> Result (List a) String",
+    "sig": "wireListGo : (Wire -> Result a String) -> (xs : List Wire | measure xs) -> Int -> List a -> Result (List a) String",
     "doc": "Definition in FP-RISC prelude (core/builtin.fpr):\n\n```\nwireListGo dec xs i acc = case xs of\n    Nil -> Ok (wireRev acc Nil)\n  | x :: r -> (case dec x of Ok v -> wireListGo dec r (i + 1) (v :: acc) | Err e -> Err (strcat (str i) (strcat \": \" e))).\n```",
     "section": "FP-RISC prelude (core/builtin.fpr)"
    }
   }
  },
  "wireRev": {
-  "sig": "wireRev : unsafe List a -> List a -> List a",
+  "sig": "wireRev : (xs : List a | measure xs) -> List a -> List a",
   "section": "Sol prelude (sol-vm/Sol/Preamble.hs)",
   "doc": "Definition in Sol prelude (sol-vm/Sol/Preamble.hs):\n\n```\nwireRev xs acc = case xs of Nil -> acc | x :: r -> wireRev r (x :: acc).\n```",
   "profile": "both",
   "variants": {
    "sol": {
-    "sig": "wireRev : unsafe List a -> List a -> List a",
+    "sig": "wireRev : (xs : List a | measure xs) -> List a -> List a",
     "doc": "Definition in Sol prelude (sol-vm/Sol/Preamble.hs):\n\n```\nwireRev xs acc = case xs of Nil -> acc | x :: r -> wireRev r (x :: acc).\n```",
     "section": "Sol prelude (sol-vm/Sol/Preamble.hs)"
    },
    "fpr": {
-    "sig": "wireRev : unsafe List a -> List a -> List a",
+    "sig": "wireRev : (xs : List a | measure xs) -> List a -> List a",
     "doc": "Definition in FP-RISC prelude (core/builtin.fpr):\n\n```\nwireRev xs acc = case xs of Nil -> acc | x :: r -> wireRev r (x :: acc).\n```",
     "section": "FP-RISC prelude (core/builtin.fpr)"
    }
   }
  },
  "wireField": {
-  "sig": "wireField : unsafe String -> List (String, Wire) -> Result Wire String",
+  "sig": "wireField : String -> (fs : List (String, Wire) | measure fs) -> Result Wire String",
   "section": "Sol prelude (sol-vm/Sol/Preamble.hs)",
   "doc": "Definition in Sol prelude (sol-vm/Sol/Preamble.hs):\n\n```\nwireField name fs = case fs of\n    Nil -> Err \"missing\"\n  | (k, v) :: r -> (case k == name of True -> Ok v | False -> wireField name r).\n```",
   "profile": "both",
   "variants": {
    "sol": {
-    "sig": "wireField : unsafe String -> List (String, Wire) -> Result Wire String",
+    "sig": "wireField : String -> (fs : List (String, Wire) | measure fs) -> Result Wire String",
     "doc": "Definition in Sol prelude (sol-vm/Sol/Preamble.hs):\n\n```\nwireField name fs = case fs of\n    Nil -> Err \"missing\"\n  | (k, v) :: r -> (case k == name of True -> Ok v | False -> wireField name r).\n```",
     "section": "Sol prelude (sol-vm/Sol/Preamble.hs)"
    },
    "fpr": {
-    "sig": "wireField : unsafe String -> List (String, Wire) -> Result Wire String",
+    "sig": "wireField : String -> (fs : List (String, Wire) | measure fs) -> Result Wire String",
     "doc": "Definition in FP-RISC prelude (core/builtin.fpr):\n\n```\nwireField name fs = case fs of\n    Nil -> Err \"missing\"\n  | (k, v) :: r -> (case k == name of True -> Ok v | False -> wireField name r).\n```",
     "section": "FP-RISC prelude (core/builtin.fpr)"
    }
@@ -12109,117 +12135,117 @@
   }
  },
  "solListAppend": {
-  "sig": "solListAppend : unsafe List a -> List a -> List a",
+  "sig": "solListAppend : (a : List e | measure a) -> List e -> List e",
   "section": "Sol prelude (sol-vm/Sol/Preamble.hs)",
   "doc": "Definition in Sol prelude (sol-vm/Sol/Preamble.hs):\n\n```\nsolListAppend a b = case a of Nil -> b | x :: rest -> x :: (solListAppend rest b).\n```",
   "profile": "sol",
   "variants": {
    "sol": {
-    "sig": "solListAppend : unsafe List a -> List a -> List a",
+    "sig": "solListAppend : (a : List e | measure a) -> List e -> List e",
     "doc": "Definition in Sol prelude (sol-vm/Sol/Preamble.hs):\n\n```\nsolListAppend a b = case a of Nil -> b | x :: rest -> x :: (solListAppend rest b).\n```",
     "section": "Sol prelude (sol-vm/Sol/Preamble.hs)"
    }
   }
  },
  "solListEach": {
-  "sig": "solListEach : unsafe (a -> b) -> List a -> Unit",
+  "sig": "solListEach : (a -> b) -> (xs : List a | measure xs) -> Unit",
   "section": "Sol prelude (sol-vm/Sol/Preamble.hs)",
   "doc": "Definition in Sol prelude (sol-vm/Sol/Preamble.hs):\n\n```\nsolListEach f xs = case xs of Nil -> Unit | x :: r -> (_ = f x; solListEach f r).\n```",
   "profile": "sol",
   "variants": {
    "sol": {
-    "sig": "solListEach : unsafe (a -> b) -> List a -> Unit",
+    "sig": "solListEach : (a -> b) -> (xs : List a | measure xs) -> Unit",
     "doc": "Definition in Sol prelude (sol-vm/Sol/Preamble.hs):\n\n```\nsolListEach f xs = case xs of Nil -> Unit | x :: r -> (_ = f x; solListEach f r).\n```",
     "section": "Sol prelude (sol-vm/Sol/Preamble.hs)"
    }
   }
  },
  "solListTake": {
-  "sig": "solListTake : unsafe Int -> List a -> List a",
+  "sig": "solListTake : Int -> (xs : List a | measure xs) -> List a",
   "section": "Sol prelude (sol-vm/Sol/Preamble.hs)",
   "doc": "Definition in Sol prelude (sol-vm/Sol/Preamble.hs):\n\n```\nsolListTake n xs = case n <= 0 of True -> [] | False -> (case xs of Nil -> [] | x :: r -> x :: solListTake (n - 1) r).\n```",
   "profile": "sol",
   "variants": {
    "sol": {
-    "sig": "solListTake : unsafe Int -> List a -> List a",
+    "sig": "solListTake : Int -> (xs : List a | measure xs) -> List a",
     "doc": "Definition in Sol prelude (sol-vm/Sol/Preamble.hs):\n\n```\nsolListTake n xs = case n <= 0 of True -> [] | False -> (case xs of Nil -> [] | x :: r -> x :: solListTake (n - 1) r).\n```",
     "section": "Sol prelude (sol-vm/Sol/Preamble.hs)"
    }
   }
  },
  "solListDrop": {
-  "sig": "solListDrop : unsafe Int -> List a -> List a",
+  "sig": "solListDrop : Int -> (xs : List a | measure xs) -> List a",
   "section": "Sol prelude (sol-vm/Sol/Preamble.hs)",
   "doc": "Definition in Sol prelude (sol-vm/Sol/Preamble.hs):\n\n```\nsolListDrop n xs = case n <= 0 of True -> xs | False -> (case xs of Nil -> [] | x :: r -> solListDrop (n - 1) r).\n```",
   "profile": "sol",
   "variants": {
    "sol": {
-    "sig": "solListDrop : unsafe Int -> List a -> List a",
+    "sig": "solListDrop : Int -> (xs : List a | measure xs) -> List a",
     "doc": "Definition in Sol prelude (sol-vm/Sol/Preamble.hs):\n\n```\nsolListDrop n xs = case n <= 0 of True -> xs | False -> (case xs of Nil -> [] | x :: r -> solListDrop (n - 1) r).\n```",
     "section": "Sol prelude (sol-vm/Sol/Preamble.hs)"
    }
   }
  },
  "solListZip": {
-  "sig": "solListZip : unsafe List a -> List b -> List (a, b)",
+  "sig": "solListZip : (xs : List a | measure xs) -> List b -> List (a, b)",
   "section": "Sol prelude (sol-vm/Sol/Preamble.hs)",
   "doc": "Definition in Sol prelude (sol-vm/Sol/Preamble.hs):\n\n```\nsolListZip xs ys = case xs of Nil -> [] | x :: r -> (case ys of Nil -> [] | y :: q -> (x, y) :: solListZip r q).\n```",
   "profile": "sol",
   "variants": {
    "sol": {
-    "sig": "solListZip : unsafe List a -> List b -> List (a, b)",
+    "sig": "solListZip : (xs : List a | measure xs) -> List b -> List (a, b)",
     "doc": "Definition in Sol prelude (sol-vm/Sol/Preamble.hs):\n\n```\nsolListZip xs ys = case xs of Nil -> [] | x :: r -> (case ys of Nil -> [] | y :: q -> (x, y) :: solListZip r q).\n```",
     "section": "Sol prelude (sol-vm/Sol/Preamble.hs)"
    }
   }
  },
  "solListRange": {
-  "sig": "solListRange : unsafe Int -> Int -> List Int",
+  "sig": "solListRange : (lo : Int | measure (hi - lo)) -> (hi : Int) -> List Int",
   "section": "Sol prelude (sol-vm/Sol/Preamble.hs)",
   "doc": "Definition in Sol prelude (sol-vm/Sol/Preamble.hs):\n\n```\nsolListRange lo hi = case lo > hi of True -> [] | False -> lo :: solListRange (lo + 1) hi.\n```",
   "profile": "sol",
   "variants": {
    "sol": {
-    "sig": "solListRange : unsafe Int -> Int -> List Int",
+    "sig": "solListRange : (lo : Int | measure (hi - lo)) -> (hi : Int) -> List Int",
     "doc": "Definition in Sol prelude (sol-vm/Sol/Preamble.hs):\n\n```\nsolListRange lo hi = case lo > hi of True -> [] | False -> lo :: solListRange (lo + 1) hi.\n```",
     "section": "Sol prelude (sol-vm/Sol/Preamble.hs)"
    }
   }
  },
  "solListGenGo": {
-  "sig": "solListGenGo : unsafe Int -> Int -> (Int -> a) -> List a",
+  "sig": "solListGenGo : (i : Int | measure (n - i)) -> (n : Int) -> (Int -> a) -> List a",
   "section": "Sol prelude (sol-vm/Sol/Preamble.hs)",
   "doc": "Definition in Sol prelude (sol-vm/Sol/Preamble.hs):\n\n```\nsolListGenGo i n f = case i >= n of True -> [] | False -> f i :: solListGenGo (i + 1) n f.\n```",
   "profile": "sol",
   "variants": {
    "sol": {
-    "sig": "solListGenGo : unsafe Int -> Int -> (Int -> a) -> List a",
+    "sig": "solListGenGo : (i : Int | measure (n - i)) -> (n : Int) -> (Int -> a) -> List a",
     "doc": "Definition in Sol prelude (sol-vm/Sol/Preamble.hs):\n\n```\nsolListGenGo i n f = case i >= n of True -> [] | False -> f i :: solListGenGo (i + 1) n f.\n```",
     "section": "Sol prelude (sol-vm/Sol/Preamble.hs)"
    }
   }
  },
  "solListGenS": {
-  "sig": "solListGenS : unsafe a -> Int -> (a -> (a, b)) -> (a, List b)",
+  "sig": "solListGenS : a -> (n : Int | measure n) -> (a -> (a, b)) -> (a, List b)",
   "section": "Sol prelude (sol-vm/Sol/Preamble.hs)",
-  "doc": "Definition in Sol prelude (sol-vm/Sol/Preamble.hs):\n\n```\nsolListGenS s n f = case n == 0 of True -> (s, []) | False -> (case f s of (s2, x) -> (case solListGenS s2 (n - 1) f of (s3, xs) -> (s3, x :: xs))).\n```",
+  "doc": "Definition in Sol prelude (sol-vm/Sol/Preamble.hs):\n\n```\nsolListGenS s n f = case n <= 0 of True -> (s, []) | False -> (case f s of (s2, x) -> (case solListGenS s2 (n - 1) f of (s3, xs) -> (s3, x :: xs))).\n```",
   "profile": "sol",
   "variants": {
    "sol": {
-    "sig": "solListGenS : unsafe a -> Int -> (a -> (a, b)) -> (a, List b)",
-    "doc": "Definition in Sol prelude (sol-vm/Sol/Preamble.hs):\n\n```\nsolListGenS s n f = case n == 0 of True -> (s, []) | False -> (case f s of (s2, x) -> (case solListGenS s2 (n - 1) f of (s3, xs) -> (s3, x :: xs))).\n```",
+    "sig": "solListGenS : a -> (n : Int | measure n) -> (a -> (a, b)) -> (a, List b)",
+    "doc": "Definition in Sol prelude (sol-vm/Sol/Preamble.hs):\n\n```\nsolListGenS s n f = case n <= 0 of True -> (s, []) | False -> (case f s of (s2, x) -> (case solListGenS s2 (n - 1) f of (s3, xs) -> (s3, x :: xs))).\n```",
     "section": "Sol prelude (sol-vm/Sol/Preamble.hs)"
    }
   }
  },
  "solListGbIns": {
-  "sig": "solListGbIns : unsafe a -> b -> List (a, List b) -> List (a, List b)",
+  "sig": "solListGbIns : a -> b -> (g : List (a, List b) | measure g) -> List (a, List b)",
   "section": "Sol prelude (sol-vm/Sol/Preamble.hs)",
   "doc": "Definition in Sol prelude (sol-vm/Sol/Preamble.hs):\n\n```\nsolListGbIns k x g = case g of Nil -> [(k, [x])] | p :: rest -> (case p of (kk, vs) -> (case kk == k of True -> (kk, solListAppend vs [x]) :: rest | False -> p :: (solListGbIns k x rest))).\n```",
   "profile": "sol",
   "variants": {
    "sol": {
-    "sig": "solListGbIns : unsafe a -> b -> List (a, List b) -> List (a, List b)",
+    "sig": "solListGbIns : a -> b -> (g : List (a, List b) | measure g) -> List (a, List b)",
     "doc": "Definition in Sol prelude (sol-vm/Sol/Preamble.hs):\n\n```\nsolListGbIns k x g = case g of Nil -> [(k, [x])] | p :: rest -> (case p of (kk, vs) -> (case kk == k of True -> (kk, solListAppend vs [x]) :: rest | False -> p :: (solListGbIns k x rest))).\n```",
     "section": "Sol prelude (sol-vm/Sol/Preamble.hs)"
    }
@@ -13938,40 +13964,27 @@
   }
  },
  "strTakeGo": {
-  "sig": "strTakeGo : unsafe String -> Int -> Int -> String -> String",
+  "sig": "strTakeGo : String -> (n : Int) -> (i : Int | measure (n - i)) -> String -> String",
   "section": "FP-RISC prelude (core/builtin.fpr)",
   "doc": "Definition in FP-RISC prelude (core/builtin.fpr):\n\n```\nstrTakeGo s n i acc = case i >= n of True -> acc | False -> strTakeGo s n (i + 1) (strcat acc (chr (charAt s i))).\n```",
   "profile": "fpr",
   "variants": {
    "fpr": {
-    "sig": "strTakeGo : unsafe String -> Int -> Int -> String -> String",
+    "sig": "strTakeGo : String -> (n : Int) -> (i : Int | measure (n - i)) -> String -> String",
     "doc": "Definition in FP-RISC prelude (core/builtin.fpr):\n\n```\nstrTakeGo s n i acc = case i >= n of True -> acc | False -> strTakeGo s n (i + 1) (strcat acc (chr (charAt s i))).\n```",
     "section": "FP-RISC prelude (core/builtin.fpr)"
    }
   }
  },
  "strSufEq": {
-  "sig": "strSufEq : unsafe String -> String -> Int -> Int -> Bool",
+  "sig": "strSufEq : String -> String -> Int -> (i : Int | measure (n - i)) -> (n : Int) -> Bool",
   "section": "FP-RISC prelude (core/builtin.fpr)",
-  "doc": "Definition in FP-RISC prelude (core/builtin.fpr):\n\n```\nstrSufEq s t off i = case i >= strlen t of True -> True | False -> strSufEqAt s t off i.\n```",
+  "doc": "Definition in FP-RISC prelude (core/builtin.fpr):\n\n```\nstrSufEq s t off i n = False.\n```",
   "profile": "fpr",
   "variants": {
    "fpr": {
-    "sig": "strSufEq : unsafe String -> String -> Int -> Int -> Bool",
-    "doc": "Definition in FP-RISC prelude (core/builtin.fpr):\n\n```\nstrSufEq s t off i = case i >= strlen t of True -> True | False -> strSufEqAt s t off i.\n```",
-    "section": "FP-RISC prelude (core/builtin.fpr)"
-   }
-  }
- },
- "strSufEqAt": {
-  "sig": "strSufEqAt : unsafe String -> String -> Int -> Int -> Bool",
-  "section": "FP-RISC prelude (core/builtin.fpr)",
-  "doc": "Definition in FP-RISC prelude (core/builtin.fpr):\n\n```\nstrSufEqAt s t off i = case charAt s (off + i) == charAt t i of True -> strSufEq s t off (i + 1) | False -> False.\n```",
-  "profile": "fpr",
-  "variants": {
-   "fpr": {
-    "sig": "strSufEqAt : unsafe String -> String -> Int -> Int -> Bool",
-    "doc": "Definition in FP-RISC prelude (core/builtin.fpr):\n\n```\nstrSufEqAt s t off i = case charAt s (off + i) == charAt t i of True -> strSufEq s t off (i + 1) | False -> False.\n```",
+    "sig": "strSufEq : String -> String -> Int -> (i : Int | measure (n - i)) -> (n : Int) -> Bool",
+    "doc": "Definition in FP-RISC prelude (core/builtin.fpr):\n\n```\nstrSufEq s t off i n = False.\n```",
     "section": "FP-RISC prelude (core/builtin.fpr)"
    }
   }
@@ -13992,129 +14005,103 @@
  "strSubGo": {
   "sig": "strSubGo a b la lb",
   "section": "FP-RISC prelude (core/builtin.fpr)",
-  "doc": "Definition in FP-RISC prelude (core/builtin.fpr):\n\n```\nstrSubGo a b la lb = case strSufEq a b (la - lb) 0 of True -> strTake a (la - lb) | False -> a.\n```",
+  "doc": "Definition in FP-RISC prelude (core/builtin.fpr):\n\n```\nstrSubGo a b la lb = case strSufEq a b (la - lb) 0 lb of True -> strTake a (la - lb) | False -> a.\n```",
   "profile": "fpr",
   "variants": {
    "fpr": {
     "sig": "strSubGo a b la lb",
-    "doc": "Definition in FP-RISC prelude (core/builtin.fpr):\n\n```\nstrSubGo a b la lb = case strSufEq a b (la - lb) 0 of True -> strTake a (la - lb) | False -> a.\n```",
+    "doc": "Definition in FP-RISC prelude (core/builtin.fpr):\n\n```\nstrSubGo a b la lb = case strSufEq a b (la - lb) 0 lb of True -> strTake a (la - lb) | False -> a.\n```",
     "section": "FP-RISC prelude (core/builtin.fpr)"
    }
   }
  },
  "strCmpGo": {
-  "sig": "strCmpGo : unsafe String -> String -> Int -> Int -> Int -> Int",
+  "sig": "strCmpGo : String -> String -> (i : Int | measure (la - i)) -> (la : Int) -> Int -> Int",
   "section": "FP-RISC prelude (core/builtin.fpr)",
   "doc": "one loop, guards only: no Bool is built (an `or` made one per byte, and\nthe walk ping-ponged through a second function)",
   "profile": "fpr",
   "variants": {
    "fpr": {
-    "sig": "strCmpGo : unsafe String -> String -> Int -> Int -> Int -> Int",
+    "sig": "strCmpGo : String -> String -> (i : Int | measure (la - i)) -> (la : Int) -> Int -> Int",
     "doc": "one loop, guards only: no Bool is built (an `or` made one per byte, and\nthe walk ping-ponged through a second function)",
     "section": "FP-RISC prelude (core/builtin.fpr)"
    }
   }
  },
  "strIndexGo": {
-  "sig": "strIndexGo : unsafe String -> String -> Int -> Int -> Int -> Int",
+  "sig": "strIndexGo : String -> String -> (i : Int | measure (ls - i)) -> Int -> (ls : Int) -> Int",
   "section": "FP-RISC prelude (core/builtin.fpr)",
   "doc": "Definition in FP-RISC prelude (core/builtin.fpr):\n\n```\nstrIndexGo p s i lp ls = strIndexGo p s (i + 1) lp ls.\n```",
   "profile": "fpr",
   "variants": {
    "fpr": {
-    "sig": "strIndexGo : unsafe String -> String -> Int -> Int -> Int -> Int",
+    "sig": "strIndexGo : String -> String -> (i : Int | measure (ls - i)) -> Int -> (ls : Int) -> Int",
     "doc": "Definition in FP-RISC prelude (core/builtin.fpr):\n\n```\nstrIndexGo p s i lp ls = strIndexGo p s (i + 1) lp ls.\n```",
     "section": "FP-RISC prelude (core/builtin.fpr)"
    }
   }
  },
  "strMatchAt": {
-  "sig": "strMatchAt : unsafe String -> String -> Int -> Int -> Int -> Int",
+  "sig": "strMatchAt : String -> String -> Int -> (k : Int | measure (lp - k)) -> (lp : Int) -> Int",
   "section": "FP-RISC prelude (core/builtin.fpr)",
   "doc": "how many of p's characters match s's from i on (lp: all of them); an Int,\nso no Bool crosses the call",
   "profile": "fpr",
   "variants": {
    "fpr": {
-    "sig": "strMatchAt : unsafe String -> String -> Int -> Int -> Int -> Int",
+    "sig": "strMatchAt : String -> String -> Int -> (k : Int | measure (lp - k)) -> (lp : Int) -> Int",
     "doc": "how many of p's characters match s's from i on (lp: all of them); an Int,\nso no Bool crosses the call",
     "section": "FP-RISC prelude (core/builtin.fpr)"
    }
   }
  },
  "listAppend": {
-  "sig": "listAppend : unsafe List c29 -> List c29 -> List c29",
+  "sig": "listAppend : (a : List c29 | measure a) -> List c29 -> List c29",
   "section": "FP-RISC prelude (core/builtin.fpr)",
   "doc": "---- List: (+) appends; (-) removes a matching suffix -----------------------",
   "profile": "fpr",
   "variants": {
    "fpr": {
-    "sig": "listAppend : unsafe List c29 -> List c29 -> List c29",
+    "sig": "listAppend : (a : List c29 | measure a) -> List c29 -> List c29",
     "doc": "---- List: (+) appends; (-) removes a matching suffix -----------------------",
     "section": "FP-RISC prelude (core/builtin.fpr)"
    }
   }
  },
  "listLen": {
-  "sig": "listLen : unsafe List d29 -> Int",
+  "sig": "listLen : (l : List d29 | measure l) -> Int",
   "section": "FP-RISC prelude (core/builtin.fpr)",
   "doc": "Definition in FP-RISC prelude (core/builtin.fpr):\n\n```\nlistLen l = case l of Nil -> 0 | _ :: r -> 1 + listLen r.\n```",
   "profile": "fpr",
   "variants": {
    "fpr": {
-    "sig": "listLen : unsafe List d29 -> Int",
+    "sig": "listLen : (l : List d29 | measure l) -> Int",
     "doc": "Definition in FP-RISC prelude (core/builtin.fpr):\n\n```\nlistLen l = case l of Nil -> 0 | _ :: r -> 1 + listLen r.\n```",
     "section": "FP-RISC prelude (core/builtin.fpr)"
    }
   }
  },
  "listTake": {
-  "sig": "listTake : unsafe List e29 -> Int -> List e29",
+  "sig": "listTake : (l : List e | measure l) -> Int -> List e",
   "section": "FP-RISC prelude (core/builtin.fpr)",
-  "doc": "Definition in FP-RISC prelude (core/builtin.fpr):\n\n```\nlistTake l n = case n <= 0 of True -> Nil | False -> listTakeGo l n.\n```",
+  "doc": "Definition in FP-RISC prelude (core/builtin.fpr):\n\n```\nlistTake l n = case n <= 0 of True -> Nil | False -> (case l of Nil -> Nil | x :: r -> x :: listTake r (n - 1)).\n```",
   "profile": "fpr",
   "variants": {
    "fpr": {
-    "sig": "listTake : unsafe List e29 -> Int -> List e29",
-    "doc": "Definition in FP-RISC prelude (core/builtin.fpr):\n\n```\nlistTake l n = case n <= 0 of True -> Nil | False -> listTakeGo l n.\n```",
-    "section": "FP-RISC prelude (core/builtin.fpr)"
-   }
-  }
- },
- "listTakeGo": {
-  "sig": "listTakeGo : unsafe List f29 -> Int -> List f29",
-  "section": "FP-RISC prelude (core/builtin.fpr)",
-  "doc": "Definition in FP-RISC prelude (core/builtin.fpr):\n\n```\nlistTakeGo l n = case l of Nil -> Nil | x :: r -> x :: listTake r (n - 1).\n```",
-  "profile": "fpr",
-  "variants": {
-   "fpr": {
-    "sig": "listTakeGo : unsafe List f29 -> Int -> List f29",
-    "doc": "Definition in FP-RISC prelude (core/builtin.fpr):\n\n```\nlistTakeGo l n = case l of Nil -> Nil | x :: r -> x :: listTake r (n - 1).\n```",
+    "sig": "listTake : (l : List e | measure l) -> Int -> List e",
+    "doc": "Definition in FP-RISC prelude (core/builtin.fpr):\n\n```\nlistTake l n = case n <= 0 of True -> Nil | False -> (case l of Nil -> Nil | x :: r -> x :: listTake r (n - 1)).\n```",
     "section": "FP-RISC prelude (core/builtin.fpr)"
    }
   }
  },
  "listDrop": {
-  "sig": "listDrop : unsafe List g29 -> Int -> List g29",
+  "sig": "listDrop : (l : List e | measure l) -> Int -> List e",
   "section": "FP-RISC prelude (core/builtin.fpr)",
-  "doc": "Definition in FP-RISC prelude (core/builtin.fpr):\n\n```\nlistDrop l n = case n <= 0 of True -> l | False -> listDropGo l n.\n```",
+  "doc": "Definition in FP-RISC prelude (core/builtin.fpr):\n\n```\nlistDrop l n = case n <= 0 of True -> l | False -> (case l of Nil -> Nil | _ :: r -> listDrop r (n - 1)).\n```",
   "profile": "fpr",
   "variants": {
    "fpr": {
-    "sig": "listDrop : unsafe List g29 -> Int -> List g29",
-    "doc": "Definition in FP-RISC prelude (core/builtin.fpr):\n\n```\nlistDrop l n = case n <= 0 of True -> l | False -> listDropGo l n.\n```",
-    "section": "FP-RISC prelude (core/builtin.fpr)"
-   }
-  }
- },
- "listDropGo": {
-  "sig": "listDropGo : unsafe List h29 -> Int -> List h29",
-  "section": "FP-RISC prelude (core/builtin.fpr)",
-  "doc": "Definition in FP-RISC prelude (core/builtin.fpr):\n\n```\nlistDropGo l n = case l of Nil -> Nil | _ :: r -> listDrop r (n - 1).\n```",
-  "profile": "fpr",
-  "variants": {
-   "fpr": {
-    "sig": "listDropGo : unsafe List h29 -> Int -> List h29",
-    "doc": "Definition in FP-RISC prelude (core/builtin.fpr):\n\n```\nlistDropGo l n = case l of Nil -> Nil | _ :: r -> listDrop r (n - 1).\n```",
+    "sig": "listDrop : (l : List e | measure l) -> Int -> List e",
+    "doc": "Definition in FP-RISC prelude (core/builtin.fpr):\n\n```\nlistDrop l n = case n <= 0 of True -> l | False -> (case l of Nil -> Nil | _ :: r -> listDrop r (n - 1)).\n```",
     "section": "FP-RISC prelude (core/builtin.fpr)"
    }
   }
@@ -14133,40 +14120,14 @@
   }
  },
  "listPrefEq": {
-  "sig": "listPrefEq : unsafe List j29 -> List j29 -> Bool",
+  "sig": "listPrefEq : List e -> (b : List e | measure b) -> Bool",
   "section": "FP-RISC prelude (core/builtin.fpr)",
   "doc": "elementwise: whole-value == on cons cells is tag-shallow by design",
   "profile": "fpr",
   "variants": {
    "fpr": {
-    "sig": "listPrefEq : unsafe List j29 -> List j29 -> Bool",
+    "sig": "listPrefEq : List e -> (b : List e | measure b) -> Bool",
     "doc": "elementwise: whole-value == on cons cells is tag-shallow by design",
-    "section": "FP-RISC prelude (core/builtin.fpr)"
-   }
-  }
- },
- "listPrefEqAt": {
-  "sig": "listPrefEqAt : unsafe List k29 -> k29 -> List k29 -> Bool",
-  "section": "FP-RISC prelude (core/builtin.fpr)",
-  "doc": "Definition in FP-RISC prelude (core/builtin.fpr):\n\n```\nlistPrefEqAt a y br = case a of Nil -> False | x :: ar -> listPrefEqCmp x y ar br.\n```",
-  "profile": "fpr",
-  "variants": {
-   "fpr": {
-    "sig": "listPrefEqAt : unsafe List k29 -> k29 -> List k29 -> Bool",
-    "doc": "Definition in FP-RISC prelude (core/builtin.fpr):\n\n```\nlistPrefEqAt a y br = case a of Nil -> False | x :: ar -> listPrefEqCmp x y ar br.\n```",
-    "section": "FP-RISC prelude (core/builtin.fpr)"
-   }
-  }
- },
- "listPrefEqCmp": {
-  "sig": "listPrefEqCmp : unsafe l29 -> l29 -> List l29 -> List l29 -> Bool",
-  "section": "FP-RISC prelude (core/builtin.fpr)",
-  "doc": "Definition in FP-RISC prelude (core/builtin.fpr):\n\n```\nlistPrefEqCmp x y ar br = case x == y of True -> listPrefEq ar br | False -> False.\n```",
-  "profile": "fpr",
-  "variants": {
-   "fpr": {
-    "sig": "listPrefEqCmp : unsafe l29 -> l29 -> List l29 -> List l29 -> Bool",
-    "doc": "Definition in FP-RISC prelude (core/builtin.fpr):\n\n```\nlistPrefEqCmp x y ar br = case x == y of True -> listPrefEq ar br | False -> False.\n```",
     "section": "FP-RISC prelude (core/builtin.fpr)"
    }
   }
@@ -14185,13 +14146,13 @@
   }
  },
  "listFold": {
-  "sig": "listFold : unsafe (a -> b -> b) -> b -> List a -> b",
+  "sig": "listFold : (a -> b -> b) -> b -> (l : List a | measure l) -> b",
   "section": "FP-RISC prelude (core/builtin.fpr)",
   "doc": "the blessed list recursion scheme (recursive INSIDE, marked honestly;\ncallers stay safe -- the library boundary is the trust line)",
   "profile": "fpr",
   "variants": {
    "fpr": {
-    "sig": "listFold : unsafe (a -> b -> b) -> b -> List a -> b",
+    "sig": "listFold : (a -> b -> b) -> b -> (l : List a | measure l) -> b",
     "doc": "the blessed list recursion scheme (recursive INSIDE, marked honestly;\ncallers stay safe -- the library boundary is the trust line)",
     "section": "FP-RISC prelude (core/builtin.fpr)"
    }
@@ -14211,104 +14172,104 @@
   }
  },
  "fromTo": {
-  "sig": "fromTo : unsafe Int -> Int -> List Int",
+  "sig": "fromTo : (a : Int | measure (b - a)) -> (b : Int) -> List Int",
   "section": "FP-RISC prelude (core/builtin.fpr)",
   "doc": "Definition in FP-RISC prelude (core/builtin.fpr):\n\n```\nfromTo a b = case a > b of True -> Nil | False -> a :: fromTo (a + 1) b.\n```",
   "profile": "fpr",
   "variants": {
    "fpr": {
-    "sig": "fromTo : unsafe Int -> Int -> List Int",
+    "sig": "fromTo : (a : Int | measure (b - a)) -> (b : Int) -> List Int",
     "doc": "Definition in FP-RISC prelude (core/builtin.fpr):\n\n```\nfromTo a b = case a > b of True -> Nil | False -> a :: fromTo (a + 1) b.\n```",
     "section": "FP-RISC prelude (core/builtin.fpr)"
    }
   }
  },
  "mapV": {
-  "sig": "mapV : unsafe (l31 -> m31) -> List l31 -> List m31",
+  "sig": "mapV : (l31 -> m31) -> (v : List l31 | measure v) -> List m31",
   "section": "FP-RISC prelude (core/builtin.fpr)",
   "doc": "Definition in FP-RISC prelude (core/builtin.fpr):\n\n```\nmapV f v = case v of Nil -> Nil | x :: rest -> f x :: mapV f rest.\n```",
   "profile": "fpr",
   "variants": {
    "fpr": {
-    "sig": "mapV : unsafe (l31 -> m31) -> List l31 -> List m31",
+    "sig": "mapV : (l31 -> m31) -> (v : List l31 | measure v) -> List m31",
     "doc": "Definition in FP-RISC prelude (core/builtin.fpr):\n\n```\nmapV f v = case v of Nil -> Nil | x :: rest -> f x :: mapV f rest.\n```",
     "section": "FP-RISC prelude (core/builtin.fpr)"
    }
   }
  },
  "sumV": {
-  "sig": "sumV : unsafe List Int -> Int",
+  "sig": "sumV : (v : List Int | measure v) -> Int",
   "section": "FP-RISC prelude (core/builtin.fpr)",
   "doc": "Definition in FP-RISC prelude (core/builtin.fpr):\n\n```\nsumV v = case v of Nil -> 0 | x :: rest -> x + sumV rest.\n```",
   "profile": "fpr",
   "variants": {
    "fpr": {
-    "sig": "sumV : unsafe List Int -> Int",
+    "sig": "sumV : (v : List Int | measure v) -> Int",
     "doc": "Definition in FP-RISC prelude (core/builtin.fpr):\n\n```\nsumV v = case v of Nil -> 0 | x :: rest -> x + sumV rest.\n```",
     "section": "FP-RISC prelude (core/builtin.fpr)"
    }
   }
  },
  "zipV": {
-  "sig": "zipV : unsafe List f -> List j -> List (f, j)",
+  "sig": "zipV : (xs : List f | measure xs) -> List j -> List (f, j)",
   "section": "FP-RISC prelude (core/builtin.fpr)",
-  "doc": "Definition in FP-RISC prelude (core/builtin.fpr):\n\n```\nzipV xs ys = case (xs, ys) of\n    (x :: xr, y :: yr) -> (x, y) :: zipV xr yr\n  | _ -> Nil.\n```",
+  "doc": "Definition in FP-RISC prelude (core/builtin.fpr):\n\n```\nzipV xs ys = case xs of\n    Nil -> Nil\n  | x :: xr -> (case ys of Nil -> Nil | y :: yr -> (x, y) :: zipV xr yr).\n```",
   "profile": "fpr",
   "variants": {
    "fpr": {
-    "sig": "zipV : unsafe List f -> List j -> List (f, j)",
-    "doc": "Definition in FP-RISC prelude (core/builtin.fpr):\n\n```\nzipV xs ys = case (xs, ys) of\n    (x :: xr, y :: yr) -> (x, y) :: zipV xr yr\n  | _ -> Nil.\n```",
+    "sig": "zipV : (xs : List f | measure xs) -> List j -> List (f, j)",
+    "doc": "Definition in FP-RISC prelude (core/builtin.fpr):\n\n```\nzipV xs ys = case xs of\n    Nil -> Nil\n  | x :: xr -> (case ys of Nil -> Nil | y :: yr -> (x, y) :: zipV xr yr).\n```",
     "section": "FP-RISC prelude (core/builtin.fpr)"
    }
   }
  },
  "fstV": {
-  "sig": "fstV : unsafe List (n31, o31) -> List n31",
+  "sig": "fstV : (ps : List (n31, o31) | measure ps) -> List n31",
   "section": "FP-RISC prelude (core/builtin.fpr)",
   "doc": "Definition in FP-RISC prelude (core/builtin.fpr):\n\n```\nfstV ps = case ps of Nil -> Nil | (a, _) :: rest -> a :: fstV rest.\n```",
   "profile": "fpr",
   "variants": {
    "fpr": {
-    "sig": "fstV : unsafe List (n31, o31) -> List n31",
+    "sig": "fstV : (ps : List (n31, o31) | measure ps) -> List n31",
     "doc": "Definition in FP-RISC prelude (core/builtin.fpr):\n\n```\nfstV ps = case ps of Nil -> Nil | (a, _) :: rest -> a :: fstV rest.\n```",
     "section": "FP-RISC prelude (core/builtin.fpr)"
    }
   }
  },
  "sndV": {
-  "sig": "sndV : unsafe List (q31, p31) -> List p31",
+  "sig": "sndV : (ps : List (q31, p31) | measure ps) -> List p31",
   "section": "FP-RISC prelude (core/builtin.fpr)",
   "doc": "Definition in FP-RISC prelude (core/builtin.fpr):\n\n```\nsndV ps = case ps of Nil -> Nil | (_, b) :: rest -> b :: sndV rest.\n```",
   "profile": "fpr",
   "variants": {
    "fpr": {
-    "sig": "sndV : unsafe List (q31, p31) -> List p31",
+    "sig": "sndV : (ps : List (q31, p31) | measure ps) -> List p31",
     "doc": "Definition in FP-RISC prelude (core/builtin.fpr):\n\n```\nsndV ps = case ps of Nil -> Nil | (_, b) :: rest -> b :: sndV rest.\n```",
     "section": "FP-RISC prelude (core/builtin.fpr)"
    }
   }
  },
  "mapFstV": {
-  "sig": "mapFstV : unsafe (r31 -> t31) -> List (r31, s31) -> List (t31, s31)",
+  "sig": "mapFstV : (r31 -> t31) -> (ps : List (r31, s31) | measure ps) -> List (t31, s31)",
   "section": "FP-RISC prelude (core/builtin.fpr)",
   "doc": "Definition in FP-RISC prelude (core/builtin.fpr):\n\n```\nmapFstV f ps = case ps of Nil -> Nil | (a, b) :: rest -> (f a, b) :: mapFstV f rest.\n```",
   "profile": "fpr",
   "variants": {
    "fpr": {
-    "sig": "mapFstV : unsafe (r31 -> t31) -> List (r31, s31) -> List (t31, s31)",
+    "sig": "mapFstV : (r31 -> t31) -> (ps : List (r31, s31) | measure ps) -> List (t31, s31)",
     "doc": "Definition in FP-RISC prelude (core/builtin.fpr):\n\n```\nmapFstV f ps = case ps of Nil -> Nil | (a, b) :: rest -> (f a, b) :: mapFstV f rest.\n```",
     "section": "FP-RISC prelude (core/builtin.fpr)"
    }
   }
  },
  "mapSndV": {
-  "sig": "mapSndV : unsafe (v31 -> w31) -> List (u31, v31) -> List (u31, w31)",
+  "sig": "mapSndV : (v31 -> w31) -> (ps : List (u31, v31) | measure ps) -> List (u31, w31)",
   "section": "FP-RISC prelude (core/builtin.fpr)",
   "doc": "Definition in FP-RISC prelude (core/builtin.fpr):\n\n```\nmapSndV f ps = case ps of Nil -> Nil | (a, b) :: rest -> (a, f b) :: mapSndV f rest.\n```",
   "profile": "fpr",
   "variants": {
    "fpr": {
-    "sig": "mapSndV : unsafe (v31 -> w31) -> List (u31, v31) -> List (u31, w31)",
+    "sig": "mapSndV : (v31 -> w31) -> (ps : List (u31, v31) | measure ps) -> List (u31, w31)",
     "doc": "Definition in FP-RISC prelude (core/builtin.fpr):\n\n```\nmapSndV f ps = case ps of Nil -> Nil | (a, b) :: rest -> (a, f b) :: mapSndV f rest.\n```",
     "section": "FP-RISC prelude (core/builtin.fpr)"
    }
@@ -14341,13 +14302,13 @@
   }
  },
  "bytesAllOctets": {
-  "sig": "bytesAllOctets : unsafe List Int -> Bool",
+  "sig": "bytesAllOctets : (xs : List Int | measure xs) -> Bool",
   "section": "FP-RISC prelude (core/builtin.fpr)",
   "doc": "Definition in FP-RISC prelude (core/builtin.fpr):\n\n```\nbytesAllOctets xs = case xs of\n    Nil -> True\n  | x :: r -> (case x >= 0 and x <= 255 of True -> bytesAllOctets r | False -> False).\n```",
   "profile": "fpr",
   "variants": {
    "fpr": {
-    "sig": "bytesAllOctets : unsafe List Int -> Bool",
+    "sig": "bytesAllOctets : (xs : List Int | measure xs) -> Bool",
     "doc": "Definition in FP-RISC prelude (core/builtin.fpr):\n\n```\nbytesAllOctets xs = case xs of\n    Nil -> True\n  | x :: r -> (case x >= 0 and x <= 255 of True -> bytesAllOctets r | False -> False).\n```",
     "section": "FP-RISC prelude (core/builtin.fpr)"
    }
@@ -14367,13 +14328,13 @@
   }
  },
  "bytesCodes": {
-  "sig": "bytesCodes : unsafe String -> Int -> List Int -> List Int",
+  "sig": "bytesCodes : String -> (i : Int | measure i) -> List Int -> List Int",
   "section": "FP-RISC prelude (core/builtin.fpr)",
   "doc": "Definition in FP-RISC prelude (core/builtin.fpr):\n\n```\nbytesCodes s i acc = case i < 0 of True -> acc | False -> bytesCodes s (i - 1) (charAt s i :: acc).\n```",
   "profile": "fpr",
   "variants": {
    "fpr": {
-    "sig": "bytesCodes : unsafe String -> Int -> List Int -> List Int",
+    "sig": "bytesCodes : String -> (i : Int | measure i) -> List Int -> List Int",
     "doc": "Definition in FP-RISC prelude (core/builtin.fpr):\n\n```\nbytesCodes s i acc = case i < 0 of True -> acc | False -> bytesCodes s (i - 1) (charAt s i :: acc).\n```",
     "section": "FP-RISC prelude (core/builtin.fpr)"
    }
@@ -14419,26 +14380,26 @@
   }
  },
  "bytesUintGo": {
-  "sig": "bytesUintGo : unsafe String -> Int -> Int -> Bool -> Int -> Int -> Int",
+  "sig": "bytesUintGo : String -> Int -> (w : Int) -> Bool -> (k : Int | measure (w - k)) -> Int -> Int",
   "section": "FP-RISC prelude (core/builtin.fpr)",
   "doc": "Definition in FP-RISC prelude (core/builtin.fpr):\n\n```\nbytesUintGo s at w big k acc = case k >= w of\n    True -> acc\n  | False -> bytesUintGo s at w big (k + 1) (acc * 256 + charAt s (case big of True -> at + k | False -> at + w - 1 - k)).\n```",
   "profile": "fpr",
   "variants": {
    "fpr": {
-    "sig": "bytesUintGo : unsafe String -> Int -> Int -> Bool -> Int -> Int -> Int",
+    "sig": "bytesUintGo : String -> Int -> (w : Int) -> Bool -> (k : Int | measure (w - k)) -> Int -> Int",
     "doc": "Definition in FP-RISC prelude (core/builtin.fpr):\n\n```\nbytesUintGo s at w big k acc = case k >= w of\n    True -> acc\n  | False -> bytesUintGo s at w big (k + 1) (acc * 256 + charAt s (case big of True -> at + k | False -> at + w - 1 - k)).\n```",
     "section": "FP-RISC prelude (core/builtin.fpr)"
    }
   }
  },
  "bytesPow256": {
-  "sig": "bytesPow256 : unsafe Int -> Int",
+  "sig": "bytesPow256 : (w : Int | measure w) -> Int",
   "section": "FP-RISC prelude (core/builtin.fpr)",
   "doc": "fixed-width writes: the low bits, negatives as two's complement",
   "profile": "fpr",
   "variants": {
    "fpr": {
-    "sig": "bytesPow256 : unsafe Int -> Int",
+    "sig": "bytesPow256 : (w : Int | measure w) -> Int",
     "doc": "fixed-width writes: the low bits, negatives as two's complement",
     "section": "FP-RISC prelude (core/builtin.fpr)"
    }
@@ -14458,13 +14419,13 @@
   }
  },
  "bytesPutGo": {
-  "sig": "bytesPutGo : unsafe Int -> Int -> Bool -> Int -> List String -> List String",
+  "sig": "bytesPutGo : Int -> (w : Int) -> Bool -> (k : Int | measure (w - k)) -> List String -> List String",
   "section": "FP-RISC prelude (core/builtin.fpr)",
   "doc": "Definition in FP-RISC prelude (core/builtin.fpr):\n\n```\nbytesPutGo m w big k acc = case k >= w of\n    True -> acc\n  | False -> bytesPutGo m w big (k + 1) (chr (band (m / bytesPow256 (case big of True -> k | False -> w - 1 - k)) 255) :: acc).\n```",
   "profile": "fpr",
   "variants": {
    "fpr": {
-    "sig": "bytesPutGo : unsafe Int -> Int -> Bool -> Int -> List String -> List String",
+    "sig": "bytesPutGo : Int -> (w : Int) -> Bool -> (k : Int | measure (w - k)) -> List String -> List String",
     "doc": "Definition in FP-RISC prelude (core/builtin.fpr):\n\n```\nbytesPutGo m w big k acc = case k >= w of\n    True -> acc\n  | False -> bytesPutGo m w big (k + 1) (chr (band (m / bytesPow256 (case big of True -> k | False -> w - 1 - k)) 255) :: acc).\n```",
     "section": "FP-RISC prelude (core/builtin.fpr)"
    }
@@ -14510,26 +14471,26 @@
   }
  },
  "bytesCrcGo": {
-  "sig": "bytesCrcGo : unsafe String -> Int -> Int -> Int -> Int",
+  "sig": "bytesCrcGo : String -> (i : Int | measure (n - i)) -> (n : Int) -> Int -> Int",
   "section": "FP-RISC prelude (core/builtin.fpr)",
   "doc": "Definition in FP-RISC prelude (core/builtin.fpr):\n\n```\nbytesCrcGo s i n crc = case i >= n of\n    True -> crc\n  | False -> bytesCrcGo s (i + 1) n (bytesCrcBits (bxor crc (charAt s i)) 8).\n```",
   "profile": "fpr",
   "variants": {
    "fpr": {
-    "sig": "bytesCrcGo : unsafe String -> Int -> Int -> Int -> Int",
+    "sig": "bytesCrcGo : String -> (i : Int | measure (n - i)) -> (n : Int) -> Int -> Int",
     "doc": "Definition in FP-RISC prelude (core/builtin.fpr):\n\n```\nbytesCrcGo s i n crc = case i >= n of\n    True -> crc\n  | False -> bytesCrcGo s (i + 1) n (bytesCrcBits (bxor crc (charAt s i)) 8).\n```",
     "section": "FP-RISC prelude (core/builtin.fpr)"
    }
   }
  },
  "bytesCrcBits": {
-  "sig": "bytesCrcBits : unsafe Int -> Int -> Int",
+  "sig": "bytesCrcBits : Int -> (k : Int | measure k) -> Int",
   "section": "FP-RISC prelude (core/builtin.fpr)",
   "doc": "Definition in FP-RISC prelude (core/builtin.fpr):\n\n```\nbytesCrcBits c k = case k <= 0 of\n    True -> c\n  | False -> bytesCrcBits (case band c 1 == 1 of True -> bxor (BITSHIFTR c 1) 3988292384 | False -> BITSHIFTR c 1) (k - 1).\n```",
   "profile": "fpr",
   "variants": {
    "fpr": {
-    "sig": "bytesCrcBits : unsafe Int -> Int -> Int",
+    "sig": "bytesCrcBits : Int -> (k : Int | measure k) -> Int",
     "doc": "Definition in FP-RISC prelude (core/builtin.fpr):\n\n```\nbytesCrcBits c k = case k <= 0 of\n    True -> c\n  | False -> bytesCrcBits (case band c 1 == 1 of True -> bxor (BITSHIFTR c 1) 3988292384 | False -> BITSHIFTR c 1) (k - 1).\n```",
     "section": "FP-RISC prelude (core/builtin.fpr)"
    }
@@ -14575,14 +14536,14 @@
   }
  },
  "utf8BadAt": {
-  "sig": "utf8BadAt : unsafe String -> Int -> Int -> Int",
+  "sig": "utf8BadAt : String -> (i : Int | measure (n - i)) -> (n : Int) -> Int",
   "section": "FP-RISC prelude (core/builtin.fpr)",
-  "doc": "the first byte offset that does not start a well-formed sequence, or -1",
+  "doc": "the first byte offset that does not start a well-formed sequence, or -1.\nutf8SeqAt answers 0..4: one arm per width keeps every step a constant, so\nthe measure is proved (a step bound from a call is outside its fragment)",
   "profile": "fpr",
   "variants": {
    "fpr": {
-    "sig": "utf8BadAt : unsafe String -> Int -> Int -> Int",
-    "doc": "the first byte offset that does not start a well-formed sequence, or -1",
+    "sig": "utf8BadAt : String -> (i : Int | measure (n - i)) -> (n : Int) -> Int",
+    "doc": "the first byte offset that does not start a well-formed sequence, or -1.\nutf8SeqAt answers 0..4: one arm per width keeps every step a constant, so\nthe measure is proved (a step bound from a call is outside its fragment)",
     "section": "FP-RISC prelude (core/builtin.fpr)"
    }
   }
@@ -14614,26 +14575,26 @@
   }
  },
  "utf8ReplaceGo": {
-  "sig": "utf8ReplaceGo : unsafe String -> Int -> Int -> Int -> List String -> List String",
+  "sig": "utf8ReplaceGo : String -> Int -> (i : Int | measure (n - i)) -> (n : Int) -> List String -> List String",
   "section": "FP-RISC prelude (core/builtin.fpr)",
   "doc": "run: where the current well-formed run began; pieces are kept reversed",
   "profile": "fpr",
   "variants": {
    "fpr": {
-    "sig": "utf8ReplaceGo : unsafe String -> Int -> Int -> Int -> List String -> List String",
+    "sig": "utf8ReplaceGo : String -> Int -> (i : Int | measure (n - i)) -> (n : Int) -> List String -> List String",
     "doc": "run: where the current well-formed run began; pieces are kept reversed",
     "section": "FP-RISC prelude (core/builtin.fpr)"
    }
   }
  },
  "utf8Rev": {
-  "sig": "utf8Rev : unsafe List String -> List String -> List String",
+  "sig": "utf8Rev : (xs : List String | measure xs) -> List String -> List String",
   "section": "FP-RISC prelude (core/builtin.fpr)",
   "doc": "Definition in FP-RISC prelude (core/builtin.fpr):\n\n```\nutf8Rev xs acc = case xs of Nil -> acc | x :: r -> utf8Rev r (x :: acc).\n```",
   "profile": "fpr",
   "variants": {
    "fpr": {
-    "sig": "utf8Rev : unsafe List String -> List String -> List String",
+    "sig": "utf8Rev : (xs : List String | measure xs) -> List String -> List String",
     "doc": "Definition in FP-RISC prelude (core/builtin.fpr):\n\n```\nutf8Rev xs acc = case xs of Nil -> acc | x :: r -> utf8Rev r (x :: acc).\n```",
     "section": "FP-RISC prelude (core/builtin.fpr)"
    }
@@ -14653,13 +14614,13 @@
   }
  },
  "utf8AllCont": {
-  "sig": "utf8AllCont : unsafe String -> Int -> Int -> Bool",
+  "sig": "utf8AllCont : String -> (j : Int | measure (n - j)) -> (n : Int) -> Bool",
   "section": "FP-RISC prelude (core/builtin.fpr)",
   "doc": "Definition in FP-RISC prelude (core/builtin.fpr):\n\n```\nutf8AllCont s j n = case j >= n of True -> True | False -> (case utf8In s j n 128 191 of True -> utf8AllCont s (j + 1) n | False -> False).\n```",
   "profile": "fpr",
   "variants": {
    "fpr": {
-    "sig": "utf8AllCont : unsafe String -> Int -> Int -> Bool",
+    "sig": "utf8AllCont : String -> (j : Int | measure (n - j)) -> (n : Int) -> Bool",
     "doc": "Definition in FP-RISC prelude (core/builtin.fpr):\n\n```\nutf8AllCont s j n = case j >= n of True -> True | False -> (case utf8In s j n 128 191 of True -> utf8AllCont s (j + 1) n | False -> False).\n```",
     "section": "FP-RISC prelude (core/builtin.fpr)"
    }
@@ -14679,13 +14640,13 @@
   }
  },
  "utf8SplitAt": {
-  "sig": "utf8SplitAt : unsafe String -> Int -> Int -> Int",
+  "sig": "utf8SplitAt : String -> (i : Int | measure (n - i)) -> (n : Int) -> Int",
   "section": "FP-RISC prelude (core/builtin.fpr)",
   "doc": "Definition in FP-RISC prelude (core/builtin.fpr):\n\n```\nutf8SplitAt s i n = case i >= n of True -> n | False -> (case utf8Incomplete s i n of True -> i | False -> utf8SplitAt s (i + 1) n).\n```",
   "profile": "fpr",
   "variants": {
    "fpr": {
-    "sig": "utf8SplitAt : unsafe String -> Int -> Int -> Int",
+    "sig": "utf8SplitAt : String -> (i : Int | measure (n - i)) -> (n : Int) -> Int",
     "doc": "Definition in FP-RISC prelude (core/builtin.fpr):\n\n```\nutf8SplitAt s i n = case i >= n of True -> n | False -> (case utf8Incomplete s i n of True -> i | False -> utf8SplitAt s (i + 1) n).\n```",
     "section": "FP-RISC prelude (core/builtin.fpr)"
    }
@@ -14952,13 +14913,13 @@
   }
  },
  "modRow": {
-  "sig": "modRow : unsafe Int -> Int -> Int -> (Int -> Bool) -> Int",
+  "sig": "modRow : Int -> (i : Int | measure (n - i)) -> (n : Int) -> (Int -> Bool) -> Int",
   "section": "FP-RISC prelude (core/prelude.fpr)",
   "doc": "the first row of table t at or after i that p accepts; -1 = none",
   "profile": "fpr",
   "variants": {
    "fpr": {
-    "sig": "modRow : unsafe Int -> Int -> Int -> (Int -> Bool) -> Int",
+    "sig": "modRow : Int -> (i : Int | measure (n - i)) -> (n : Int) -> (Int -> Bool) -> Int",
     "doc": "the first row of table t at or after i that p accepts; -1 = none",
     "section": "FP-RISC prelude (core/prelude.fpr)"
    }
@@ -15004,13 +14965,13 @@
   }
  },
  "modHasFrom": {
-  "sig": "modHasFrom : unsafe String -> Int -> Int -> Bool",
+  "sig": "modHasFrom : String -> (t : Int | measure (n - t)) -> (n : Int) -> Bool",
   "section": "FP-RISC prelude (core/prelude.fpr)",
   "doc": "Definition in FP-RISC prelude (core/prelude.fpr):\n\n```\nmodHasFrom h t n = case t >= n of\n    True -> False\n  | False -> (case modRowIn t (fn i -> Mod.rowHash t i == h) >= 0 of True -> True | False -> modHasFrom h (t + 1) n).\n```",
   "profile": "fpr",
   "variants": {
    "fpr": {
-    "sig": "modHasFrom : unsafe String -> Int -> Int -> Bool",
+    "sig": "modHasFrom : String -> (t : Int | measure (n - t)) -> (n : Int) -> Bool",
     "doc": "Definition in FP-RISC prelude (core/prelude.fpr):\n\n```\nmodHasFrom h t n = case t >= n of\n    True -> False\n  | False -> (case modRowIn t (fn i -> Mod.rowHash t i == h) >= 0 of True -> True | False -> modHasFrom h (t + 1) n).\n```",
     "section": "FP-RISC prelude (core/prelude.fpr)"
    }
@@ -15030,13 +14991,13 @@
   }
  },
  "modResolveFrom": {
-  "sig": "modResolveFrom : unsafe String -> String -> Int -> Int -> (Int, a)",
+  "sig": "modResolveFrom : String -> String -> (t : Int | measure (n - t)) -> (n : Int) -> (Int, a)",
   "section": "FP-RISC prelude (core/prelude.fpr)",
   "doc": "Definition in FP-RISC prelude (core/prelude.fpr):\n\n```\nmodResolveFrom h name t n = case t >= n of\n    True -> modMiss Unit\n  | False -> modHit t (modRowIn t (fn i -> Mod.rowHash t i == h and Mod.rowName t i == name)) (fn u -> modResolveFrom h name (t + 1) n).\n```",
   "profile": "fpr",
   "variants": {
    "fpr": {
-    "sig": "modResolveFrom : unsafe String -> String -> Int -> Int -> (Int, a)",
+    "sig": "modResolveFrom : String -> String -> (t : Int | measure (n - t)) -> (n : Int) -> (Int, a)",
     "doc": "Definition in FP-RISC prelude (core/prelude.fpr):\n\n```\nmodResolveFrom h name t n = case t >= n of\n    True -> modMiss Unit\n  | False -> modHit t (modRowIn t (fn i -> Mod.rowHash t i == h and Mod.rowName t i == name)) (fn u -> modResolveFrom h name (t + 1) n).\n```",
     "section": "FP-RISC prelude (core/prelude.fpr)"
    }
@@ -15069,13 +15030,13 @@
   }
  },
  "modFindDown": {
-  "sig": "modFindDown : unsafe String -> Int -> (Int, a)",
+  "sig": "modFindDown : String -> (t : Int | measure t) -> (Int, a)",
   "section": "FP-RISC prelude (core/prelude.fpr)",
   "doc": "Definition in FP-RISC prelude (core/prelude.fpr):\n\n```\nmodFindDown name t = case t < 0 of\n    True -> modMiss Unit\n  | False -> modHit t (modRowIn t (fn i -> Mod.rowName t i == name)) (fn u -> modFindDown name (t - 1)).\n```",
   "profile": "fpr",
   "variants": {
    "fpr": {
-    "sig": "modFindDown : unsafe String -> Int -> (Int, a)",
+    "sig": "modFindDown : String -> (t : Int | measure t) -> (Int, a)",
     "doc": "Definition in FP-RISC prelude (core/prelude.fpr):\n\n```\nmodFindDown name t = case t < 0 of\n    True -> modMiss Unit\n  | False -> modHit t (modRowIn t (fn i -> Mod.rowName t i == name)) (fn u -> modFindDown name (t - 1)).\n```",
     "section": "FP-RISC prelude (core/prelude.fpr)"
    }
@@ -15095,40 +15056,40 @@
   }
  },
  "modCompatRows": {
-  "sig": "modCompatRows : unsafe Int -> Int -> Int -> Int -> Int -> (Int, String)",
+  "sig": "modCompatRows : Int -> Int -> (i : Int | measure (rows - i)) -> (rows : Int) -> Int -> (Int, String)",
   "section": "FP-RISC prelude (core/prelude.fpr)",
-  "doc": "Definition in FP-RISC prelude (core/prelude.fpr):\n\n```\nmodCompatRows o n i rows checked = case i >= rows of\n    True -> (case checked == 0 of True -> (0, \"old module has no callable root exports\") | False -> (1, \"\"))\n  | False -> (case Mod.rowHash o i == Mod.hashAt o of\n      True -> modCompatRow o n i rows checked\n    | False -> modCompatRows o n (i + 1) rows checked).\n```",
+  "doc": "one loop over the old module's rows; modCompatRow judges one row: (1, \"\") or why not",
   "profile": "fpr",
   "variants": {
    "fpr": {
-    "sig": "modCompatRows : unsafe Int -> Int -> Int -> Int -> Int -> (Int, String)",
-    "doc": "Definition in FP-RISC prelude (core/prelude.fpr):\n\n```\nmodCompatRows o n i rows checked = case i >= rows of\n    True -> (case checked == 0 of True -> (0, \"old module has no callable root exports\") | False -> (1, \"\"))\n  | False -> (case Mod.rowHash o i == Mod.hashAt o of\n      True -> modCompatRow o n i rows checked\n    | False -> modCompatRows o n (i + 1) rows checked).\n```",
+    "sig": "modCompatRows : Int -> Int -> (i : Int | measure (rows - i)) -> (rows : Int) -> Int -> (Int, String)",
+    "doc": "one loop over the old module's rows; modCompatRow judges one row: (1, \"\") or why not",
     "section": "FP-RISC prelude (core/prelude.fpr)"
    }
   }
  },
  "modCompatRow": {
-  "sig": "modCompatRow : unsafe Int -> Int -> Int -> Int -> Int -> (Int, String)",
+  "sig": "modCompatRow : Int -> Int -> Int -> (Int, String)",
   "section": "FP-RISC prelude (core/prelude.fpr)",
-  "doc": "Definition in FP-RISC prelude (core/prelude.fpr):\n\n```\nmodCompatRow o n i rows checked = case Mod.rowIface o i == \"\" of\n    True -> (0, \"old export has no checked interface\")\n  | False -> modCompatMatch o n i rows checked (modRowIn n (fn j -> Mod.rowHash n j == Mod.hashAt n and Mod.rowName n j == Mod.rowName o i)).\n```",
+  "doc": "Definition in FP-RISC prelude (core/prelude.fpr):\n\n```\nmodCompatRow o n i = case Mod.rowIface o i == \"\" of\n    True -> (0, \"old export has no checked interface\")\n  | False -> modCompatMatch o n i (modRowIn n (fn j -> Mod.rowHash n j == Mod.hashAt n and Mod.rowName n j == Mod.rowName o i)).\n```",
   "profile": "fpr",
   "variants": {
    "fpr": {
-    "sig": "modCompatRow : unsafe Int -> Int -> Int -> Int -> Int -> (Int, String)",
-    "doc": "Definition in FP-RISC prelude (core/prelude.fpr):\n\n```\nmodCompatRow o n i rows checked = case Mod.rowIface o i == \"\" of\n    True -> (0, \"old export has no checked interface\")\n  | False -> modCompatMatch o n i rows checked (modRowIn n (fn j -> Mod.rowHash n j == Mod.hashAt n and Mod.rowName n j == Mod.rowName o i)).\n```",
+    "sig": "modCompatRow : Int -> Int -> Int -> (Int, String)",
+    "doc": "Definition in FP-RISC prelude (core/prelude.fpr):\n\n```\nmodCompatRow o n i = case Mod.rowIface o i == \"\" of\n    True -> (0, \"old export has no checked interface\")\n  | False -> modCompatMatch o n i (modRowIn n (fn j -> Mod.rowHash n j == Mod.hashAt n and Mod.rowName n j == Mod.rowName o i)).\n```",
     "section": "FP-RISC prelude (core/prelude.fpr)"
    }
   }
  },
  "modCompatMatch": {
-  "sig": "modCompatMatch : unsafe Int -> Int -> Int -> Int -> Int -> Int -> (Int, String)",
+  "sig": "modCompatMatch : Int -> Int -> Int -> Int -> (Int, String)",
   "section": "FP-RISC prelude (core/prelude.fpr)",
-  "doc": "Definition in FP-RISC prelude (core/prelude.fpr):\n\n```\nmodCompatMatch o n i rows checked j = case j < 0 of\n    True -> (0, \"export missing in the new module\")\n  | False -> (case Mod.rowArity n j == Mod.rowArity o i of\n      False -> (0, \"arity changed for an export\")\n    | True -> (case Mod.rowIface n j == \"\" of\n        True -> (0, \"new export has no checked interface\")\n      | False -> (case Mod.rowIface n j == Mod.rowIface o i of\n          False -> (0, \"checked type, contract or ABI changed for an export\")\n        | True -> modCompatRows o n (i + 1) rows (checked + 1)))).\n```",
+  "doc": "Definition in FP-RISC prelude (core/prelude.fpr):\n\n```\nmodCompatMatch o n i j = case j < 0 of\n    True -> (0, \"export missing in the new module\")\n  | False -> (case Mod.rowArity n j == Mod.rowArity o i of\n      False -> (0, \"arity changed for an export\")\n    | True -> (case Mod.rowIface n j == \"\" of\n        True -> (0, \"new export has no checked interface\")\n      | False -> (case Mod.rowIface n j == Mod.rowIface o i of\n          False -> (0, \"checked type, contract or ABI changed for an export\")\n        | True -> (1, \"\")))).\n```",
   "profile": "fpr",
   "variants": {
    "fpr": {
-    "sig": "modCompatMatch : unsafe Int -> Int -> Int -> Int -> Int -> Int -> (Int, String)",
-    "doc": "Definition in FP-RISC prelude (core/prelude.fpr):\n\n```\nmodCompatMatch o n i rows checked j = case j < 0 of\n    True -> (0, \"export missing in the new module\")\n  | False -> (case Mod.rowArity n j == Mod.rowArity o i of\n      False -> (0, \"arity changed for an export\")\n    | True -> (case Mod.rowIface n j == \"\" of\n        True -> (0, \"new export has no checked interface\")\n      | False -> (case Mod.rowIface n j == Mod.rowIface o i of\n          False -> (0, \"checked type, contract or ABI changed for an export\")\n        | True -> modCompatRows o n (i + 1) rows (checked + 1)))).\n```",
+    "sig": "modCompatMatch : Int -> Int -> Int -> Int -> (Int, String)",
+    "doc": "Definition in FP-RISC prelude (core/prelude.fpr):\n\n```\nmodCompatMatch o n i j = case j < 0 of\n    True -> (0, \"export missing in the new module\")\n  | False -> (case Mod.rowArity n j == Mod.rowArity o i of\n      False -> (0, \"arity changed for an export\")\n    | True -> (case Mod.rowIface n j == \"\" of\n        True -> (0, \"new export has no checked interface\")\n      | False -> (case Mod.rowIface n j == Mod.rowIface o i of\n          False -> (0, \"checked type, contract or ABI changed for an export\")\n        | True -> (1, \"\")))).\n```",
     "section": "FP-RISC prelude (core/prelude.fpr)"
    }
   }
@@ -15147,26 +15108,26 @@
   }
  },
  "sysIrqBind": {
-  "sig": "sysIrqBind : Int -> Int -> Unit",
+  "sig": "sysIrqBind : unsafe Int -> Int -> Unit",
   "section": "FP-RISC prelude (core/prelude.fpr)",
   "doc": "Definition in FP-RISC prelude (core/prelude.fpr):\n\n```\nsysIrqBind src target =\n  me = myself 0;\n  _ = case target == me of True -> Unit | False -> error \"Sys.irqBind: an actor binds itself\";\n  _ = case src >= 1 of True -> Unit | False -> error \"Sys.irqBind: irq out of range\";\n  _ = Sys.irqTarget 1;\n  _ = irqAsk me 1 src;\n  Unit.\n```",
   "profile": "fpr",
   "variants": {
    "fpr": {
-    "sig": "sysIrqBind : Int -> Int -> Unit",
+    "sig": "sysIrqBind : unsafe Int -> Int -> Unit",
     "doc": "Definition in FP-RISC prelude (core/prelude.fpr):\n\n```\nsysIrqBind src target =\n  me = myself 0;\n  _ = case target == me of True -> Unit | False -> error \"Sys.irqBind: an actor binds itself\";\n  _ = case src >= 1 of True -> Unit | False -> error \"Sys.irqBind: irq out of range\";\n  _ = Sys.irqTarget 1;\n  _ = irqAsk me 1 src;\n  Unit.\n```",
     "section": "FP-RISC prelude (core/prelude.fpr)"
    }
   }
  },
  "sysIrqUnbind": {
-  "sig": "sysIrqUnbind : Int -> Bool",
+  "sig": "sysIrqUnbind : unsafe Int -> Bool",
   "section": "FP-RISC prelude (core/prelude.fpr)",
   "doc": "True once nothing more for src reaches the caller: the router answers in\norder, so whatever it handed over before the unbind is already queued",
   "profile": "fpr",
   "variants": {
    "fpr": {
-    "sig": "sysIrqUnbind : Int -> Bool",
+    "sig": "sysIrqUnbind : unsafe Int -> Bool",
     "doc": "True once nothing more for src reaches the caller: the router answers in\norder, so whatever it handed over before the unbind is already queued",
     "section": "FP-RISC prelude (core/prelude.fpr)"
    }
@@ -15394,26 +15355,26 @@
   }
  },
  "irqOwner": {
-  "sig": "irqOwner : unsafe List (Int, Int) -> Int -> Int",
+  "sig": "irqOwner : (tab : List (Int, Int) | measure tab) -> Int -> Int",
   "section": "FP-RISC prelude (core/prelude.fpr)",
   "doc": "Definition in FP-RISC prelude (core/prelude.fpr):\n\n```\nirqOwner tab src = case tab of\n    Nil -> 0\n  | (s, who) :: r -> (case s == src of True -> who | False -> irqOwner r src).\n```",
   "profile": "fpr",
   "variants": {
    "fpr": {
-    "sig": "irqOwner : unsafe List (Int, Int) -> Int -> Int",
+    "sig": "irqOwner : (tab : List (Int, Int) | measure tab) -> Int -> Int",
     "doc": "Definition in FP-RISC prelude (core/prelude.fpr):\n\n```\nirqOwner tab src = case tab of\n    Nil -> 0\n  | (s, who) :: r -> (case s == src of True -> who | False -> irqOwner r src).\n```",
     "section": "FP-RISC prelude (core/prelude.fpr)"
    }
   }
  },
  "irqRemove": {
-  "sig": "irqRemove : unsafe List (Int, Int) -> Int -> List (Int, Int)",
+  "sig": "irqRemove : (tab : List (Int, Int) | measure tab) -> Int -> List (Int, Int)",
   "section": "FP-RISC prelude (core/prelude.fpr)",
   "doc": "Definition in FP-RISC prelude (core/prelude.fpr):\n\n```\nirqRemove tab src = case tab of\n    Nil -> Nil\n  | (s, who) :: r -> (case s == src of True -> r | False -> (s, who) :: irqRemove r src).\n```",
   "profile": "fpr",
   "variants": {
    "fpr": {
-    "sig": "irqRemove : unsafe List (Int, Int) -> Int -> List (Int, Int)",
+    "sig": "irqRemove : (tab : List (Int, Int) | measure tab) -> Int -> List (Int, Int)",
     "doc": "Definition in FP-RISC prelude (core/prelude.fpr):\n\n```\nirqRemove tab src = case tab of\n    Nil -> Nil\n  | (s, who) :: r -> (case s == src of True -> r | False -> (s, who) :: irqRemove r src).\n```",
     "section": "FP-RISC prelude (core/prelude.fpr)"
    }
@@ -15433,13 +15394,13 @@
   }
  },
  "irqCount": {
-  "sig": "irqCount : unsafe List (Int, Int) -> Int -> Int",
+  "sig": "irqCount : (tab : List (Int, Int) | measure tab) -> Int -> Int",
   "section": "FP-RISC prelude (core/prelude.fpr)",
   "doc": "Definition in FP-RISC prelude (core/prelude.fpr):\n\n```\nirqCount tab who = case tab of\n    Nil -> 0\n  | (s, b) :: r -> (case b == who of True -> 1 | False -> 0) + irqCount r who.\n```",
   "profile": "fpr",
   "variants": {
    "fpr": {
-    "sig": "irqCount : unsafe List (Int, Int) -> Int -> Int",
+    "sig": "irqCount : (tab : List (Int, Int) | measure tab) -> Int -> Int",
     "doc": "Definition in FP-RISC prelude (core/prelude.fpr):\n\n```\nirqCount tab who = case tab of\n    Nil -> 0\n  | (s, b) :: r -> (case b == who of True -> 1 | False -> 0) + irqCount r who.\n```",
     "section": "FP-RISC prelude (core/prelude.fpr)"
    }
@@ -15459,39 +15420,39 @@
   }
  },
  "logWarn": {
-  "sig": "logWarn : String -> Unit",
+  "sig": "logWarn : unsafe String -> Unit",
   "section": "FP-RISC prelude (core/prelude.fpr)",
   "doc": "Definition in FP-RISC prelude (core/prelude.fpr):\n\n```\nlogWarn line = logPut 1 line.\n```",
   "profile": "fpr",
   "variants": {
    "fpr": {
-    "sig": "logWarn : String -> Unit",
+    "sig": "logWarn : unsafe String -> Unit",
     "doc": "Definition in FP-RISC prelude (core/prelude.fpr):\n\n```\nlogWarn line = logPut 1 line.\n```",
     "section": "FP-RISC prelude (core/prelude.fpr)"
    }
   }
  },
  "logErr": {
-  "sig": "logErr : String -> Unit",
+  "sig": "logErr : unsafe String -> Unit",
   "section": "FP-RISC prelude (core/prelude.fpr)",
   "doc": "Definition in FP-RISC prelude (core/prelude.fpr):\n\n```\nlogErr line = logPut 2 line.\n```",
   "profile": "fpr",
   "variants": {
    "fpr": {
-    "sig": "logErr : String -> Unit",
+    "sig": "logErr : unsafe String -> Unit",
     "doc": "Definition in FP-RISC prelude (core/prelude.fpr):\n\n```\nlogErr line = logPut 2 line.\n```",
     "section": "FP-RISC prelude (core/prelude.fpr)"
    }
   }
  },
  "logPut": {
-  "sig": "logPut : Int -> String -> Unit",
+  "sig": "logPut : unsafe Int -> String -> Unit",
   "section": "FP-RISC prelude (core/prelude.fpr)",
   "doc": "Definition in FP-RISC prelude (core/prelude.fpr):\n\n```\nlogPut sev line =\n  me = myself 0;\n  logPutTo me (loggerOf me) sev line.\n```",
   "profile": "fpr",
   "variants": {
    "fpr": {
-    "sig": "logPut : Int -> String -> Unit",
+    "sig": "logPut : unsafe Int -> String -> Unit",
     "doc": "Definition in FP-RISC prelude (core/prelude.fpr):\n\n```\nlogPut sev line =\n  me = myself 0;\n  logPutTo me (loggerOf me) sev line.\n```",
     "section": "FP-RISC prelude (core/prelude.fpr)"
    }
@@ -15537,39 +15498,39 @@
   }
  },
  "sysLogSeq": {
-  "sig": "sysLogSeq : Int -> Int",
+  "sig": "sysLogSeq : unsafe Int -> Int",
   "section": "FP-RISC prelude (core/prelude.fpr)",
   "doc": "total lines ever written at a severity (0 for a severity that is not one,\nand 0 once the log actor has ended)",
   "profile": "fpr",
   "variants": {
    "fpr": {
-    "sig": "sysLogSeq : Int -> Int",
+    "sig": "sysLogSeq : unsafe Int -> Int",
     "doc": "total lines ever written at a severity (0 for a severity that is not one,\nand 0 once the log actor has ended)",
     "section": "FP-RISC prelude (core/prelude.fpr)"
    }
   }
  },
  "sysLogSnap": {
-  "sig": "sysLogSnap : Int -> List String",
+  "sig": "sysLogSnap : unsafe Int -> List String",
   "section": "FP-RISC prelude (core/prelude.fpr)",
   "doc": "newest first, fresh copies in the caller's pool (a severity that is not\none reads severity 0; Nil once the log actor has ended)",
   "profile": "fpr",
   "variants": {
    "fpr": {
-    "sig": "sysLogSnap : Int -> List String",
+    "sig": "sysLogSnap : unsafe Int -> List String",
     "doc": "newest first, fresh copies in the caller's pool (a severity that is not\none reads severity 0; Nil once the log actor has ended)",
     "section": "FP-RISC prelude (core/prelude.fpr)"
    }
   }
  },
  "sysLogKeep": {
-  "sig": "sysLogKeep : Int -> Unit",
+  "sig": "sysLogKeep : unsafe Int -> Unit",
   "section": "FP-RISC prelude (core/prelude.fpr)",
   "doc": "how many lines each severity keeps from now on (at least 1)",
   "profile": "fpr",
   "variants": {
    "fpr": {
-    "sig": "sysLogKeep : Int -> Unit",
+    "sig": "sysLogKeep : unsafe Int -> Unit",
     "doc": "how many lines each severity keeps from now on (at least 1)",
     "section": "FP-RISC prelude (core/prelude.fpr)"
    }
@@ -15706,117 +15667,117 @@
   }
  },
  "logStaged": {
-  "sig": "logStaged : unsafe LogSt -> (Int, List (Int, String)) -> LogSt",
+  "sig": "logStaged : LogSt -> (Int, List (Int, String)) -> LogSt",
   "section": "FP-RISC prelude (core/prelude.fpr)",
   "doc": "C's staged lines, oldest first, into the rings (C echoed them already);\nlines C could not stage are named in the error ring",
   "profile": "fpr",
   "variants": {
    "fpr": {
-    "sig": "logStaged : unsafe LogSt -> (Int, List (Int, String)) -> LogSt",
+    "sig": "logStaged : LogSt -> (Int, List (Int, String)) -> LogSt",
     "doc": "C's staged lines, oldest first, into the rings (C echoed them already);\nlines C could not stage are named in the error ring",
     "section": "FP-RISC prelude (core/prelude.fpr)"
    }
   }
  },
  "logStagedGo": {
-  "sig": "logStagedGo : unsafe LogSt -> List (Int, String) -> LogSt",
+  "sig": "logStagedGo : LogSt -> (lines : List (Int, String) | measure lines) -> LogSt",
   "section": "FP-RISC prelude (core/prelude.fpr)",
   "doc": "Definition in FP-RISC prelude (core/prelude.fpr):\n\n```\nlogStagedGo st lines = case lines of\n    Nil -> st\n  | (sev, line) :: r -> logStagedGo (logKeepLine st sev line) r.\n```",
   "profile": "fpr",
   "variants": {
    "fpr": {
-    "sig": "logStagedGo : unsafe LogSt -> List (Int, String) -> LogSt",
+    "sig": "logStagedGo : LogSt -> (lines : List (Int, String) | measure lines) -> LogSt",
     "doc": "Definition in FP-RISC prelude (core/prelude.fpr):\n\n```\nlogStagedGo st lines = case lines of\n    Nil -> st\n  | (sev, line) :: r -> logStagedGo (logKeepLine st sev line) r.\n```",
     "section": "FP-RISC prelude (core/prelude.fpr)"
    }
   }
  },
  "logKeepLine": {
-  "sig": "logKeepLine : unsafe LogSt -> Int -> String -> LogSt",
+  "sig": "logKeepLine : LogSt -> Int -> String -> LogSt",
   "section": "FP-RISC prelude (core/prelude.fpr)",
   "doc": "Definition in FP-RISC prelude (core/prelude.fpr):\n\n```\nlogKeepLine st sev line = case st of\n    LogState rings keep total base used supp -> LogState (logRingPut rings sev line keep) keep total base used supp.\n```",
   "profile": "fpr",
   "variants": {
    "fpr": {
-    "sig": "logKeepLine : unsafe LogSt -> Int -> String -> LogSt",
+    "sig": "logKeepLine : LogSt -> Int -> String -> LogSt",
     "doc": "Definition in FP-RISC prelude (core/prelude.fpr):\n\n```\nlogKeepLine st sev line = case st of\n    LogState rings keep total base used supp -> LogState (logRingPut rings sev line keep) keep total base used supp.\n```",
     "section": "FP-RISC prelude (core/prelude.fpr)"
    }
   }
  },
  "logRingPut": {
-  "sig": "logRingPut : unsafe List (Int, List String) -> Int -> String -> Int -> List (Int, List String)",
+  "sig": "logRingPut : (rings : List (Int, List String) | measure rings) -> Int -> String -> Int -> List (Int, List String)",
   "section": "FP-RISC prelude (core/prelude.fpr)",
   "doc": "Definition in FP-RISC prelude (core/prelude.fpr):\n\n```\nlogRingPut rings sev line keep = case rings of\n    Nil -> Nil\n  | (seq, lines) :: r -> (case sev == 0 of\n      True -> (seq + 1, listTake (line :: lines) keep) :: r\n    | False -> (seq, lines) :: logRingPut r (sev - 1) line keep).\n```",
   "profile": "fpr",
   "variants": {
    "fpr": {
-    "sig": "logRingPut : unsafe List (Int, List String) -> Int -> String -> Int -> List (Int, List String)",
+    "sig": "logRingPut : (rings : List (Int, List String) | measure rings) -> Int -> String -> Int -> List (Int, List String)",
     "doc": "Definition in FP-RISC prelude (core/prelude.fpr):\n\n```\nlogRingPut rings sev line keep = case rings of\n    Nil -> Nil\n  | (seq, lines) :: r -> (case sev == 0 of\n      True -> (seq + 1, listTake (line :: lines) keep) :: r\n    | False -> (seq, lines) :: logRingPut r (sev - 1) line keep).\n```",
     "section": "FP-RISC prelude (core/prelude.fpr)"
    }
   }
  },
  "logRingAt": {
-  "sig": "logRingAt : unsafe List (Int, List String) -> Int -> (Int, List String)",
+  "sig": "logRingAt : (rings : List (Int, List String) | measure rings) -> Int -> (Int, List String)",
   "section": "FP-RISC prelude (core/prelude.fpr)",
   "doc": "Definition in FP-RISC prelude (core/prelude.fpr):\n\n```\nlogRingAt rings sev = case rings of\n    Nil -> (0, Nil)\n  | x :: r -> (case sev == 0 of True -> x | False -> logRingAt r (sev - 1)).\n```",
   "profile": "fpr",
   "variants": {
    "fpr": {
-    "sig": "logRingAt : unsafe List (Int, List String) -> Int -> (Int, List String)",
+    "sig": "logRingAt : (rings : List (Int, List String) | measure rings) -> Int -> (Int, List String)",
     "doc": "Definition in FP-RISC prelude (core/prelude.fpr):\n\n```\nlogRingAt rings sev = case rings of\n    Nil -> (0, Nil)\n  | x :: r -> (case sev == 0 of True -> x | False -> logRingAt r (sev - 1)).\n```",
     "section": "FP-RISC prelude (core/prelude.fpr)"
    }
   }
  },
  "logSeqOf": {
-  "sig": "logSeqOf : unsafe LogSt -> Int -> Int",
+  "sig": "logSeqOf : LogSt -> Int -> Int",
   "section": "FP-RISC prelude (core/prelude.fpr)",
   "doc": "Definition in FP-RISC prelude (core/prelude.fpr):\n\n```\nlogSeqOf st sev = case sev < 0 or sev > 3 of\n    True -> 0\n  | False -> (case st of LogState rings keep total base used supp -> (case logRingAt rings sev of (seq, lines) -> seq)).\n```",
   "profile": "fpr",
   "variants": {
    "fpr": {
-    "sig": "logSeqOf : unsafe LogSt -> Int -> Int",
+    "sig": "logSeqOf : LogSt -> Int -> Int",
     "doc": "Definition in FP-RISC prelude (core/prelude.fpr):\n\n```\nlogSeqOf st sev = case sev < 0 or sev > 3 of\n    True -> 0\n  | False -> (case st of LogState rings keep total base used supp -> (case logRingAt rings sev of (seq, lines) -> seq)).\n```",
     "section": "FP-RISC prelude (core/prelude.fpr)"
    }
   }
  },
  "logLinesOf": {
-  "sig": "logLinesOf : unsafe LogSt -> Int -> List String",
+  "sig": "logLinesOf : LogSt -> Int -> List String",
   "section": "FP-RISC prelude (core/prelude.fpr)",
   "doc": "Definition in FP-RISC prelude (core/prelude.fpr):\n\n```\nlogLinesOf st sev = case st of\n    LogState rings keep total base used supp -> (case logRingAt rings (case sev > 3 of True -> 0 | False -> sev) of (seq, lines) -> lines).\n```",
   "profile": "fpr",
   "variants": {
    "fpr": {
-    "sig": "logLinesOf : unsafe LogSt -> Int -> List String",
+    "sig": "logLinesOf : LogSt -> Int -> List String",
     "doc": "Definition in FP-RISC prelude (core/prelude.fpr):\n\n```\nlogLinesOf st sev = case st of\n    LogState rings keep total base used supp -> (case logRingAt rings (case sev > 3 of True -> 0 | False -> sev) of (seq, lines) -> lines).\n```",
     "section": "FP-RISC prelude (core/prelude.fpr)"
    }
   }
  },
  "logSetKeep": {
-  "sig": "logSetKeep : unsafe LogSt -> Int -> LogSt",
+  "sig": "logSetKeep : LogSt -> Int -> LogSt",
   "section": "FP-RISC prelude (core/prelude.fpr)",
   "doc": "Definition in FP-RISC prelude (core/prelude.fpr):\n\n```\nlogSetKeep st n = case st of\n    LogState rings keep total base used supp -> LogState (logTrim rings n) n total base used supp.\n```",
   "profile": "fpr",
   "variants": {
    "fpr": {
-    "sig": "logSetKeep : unsafe LogSt -> Int -> LogSt",
+    "sig": "logSetKeep : LogSt -> Int -> LogSt",
     "doc": "Definition in FP-RISC prelude (core/prelude.fpr):\n\n```\nlogSetKeep st n = case st of\n    LogState rings keep total base used supp -> LogState (logTrim rings n) n total base used supp.\n```",
     "section": "FP-RISC prelude (core/prelude.fpr)"
    }
   }
  },
  "logTrim": {
-  "sig": "logTrim : unsafe List (Int, List String) -> Int -> List (Int, List String)",
+  "sig": "logTrim : (rings : List (Int, List String) | measure rings) -> Int -> List (Int, List String)",
   "section": "FP-RISC prelude (core/prelude.fpr)",
   "doc": "Definition in FP-RISC prelude (core/prelude.fpr):\n\n```\nlogTrim rings n = case rings of\n    Nil -> Nil\n  | (seq, lines) :: r -> (seq, listTake lines n) :: logTrim r n.\n```",
   "profile": "fpr",
   "variants": {
    "fpr": {
-    "sig": "logTrim : unsafe List (Int, List String) -> Int -> List (Int, List String)",
+    "sig": "logTrim : (rings : List (Int, List String) | measure rings) -> Int -> List (Int, List String)",
     "doc": "Definition in FP-RISC prelude (core/prelude.fpr):\n\n```\nlogTrim rings n = case rings of\n    Nil -> Nil\n  | (seq, lines) :: r -> (seq, listTake lines n) :: logTrim r n.\n```",
     "section": "FP-RISC prelude (core/prelude.fpr)"
    }
