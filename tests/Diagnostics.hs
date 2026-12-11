@@ -63,6 +63,14 @@ main=do
     (not (null safetyErrors) && all (\x -> D.diagnosticCode x==D.SafetyError && D.diagnosticOwner x==Just "self") safetyErrors)
   check "safety compatibility text is preserved"
     (legacySafety==["self is unsafe (recursive) but has no explicit `self : unsafe ...` signature"])
+  let trustedSelf=Safety.safetyDiagnostics (Safety.checkSafety (S.singleton "self") safetyTops [])
+  check "trusted (prelude/std) recursion must still be declared"
+    (any (\x -> D.diagnosticCode x==D.SafetyError && D.diagnosticOwner x==Just "self") trustedSelf)
+  let taintSource="helper : unsafe Int -> Int.\nhelper n = helper n.\nuser n = helper n.\n"
+      taintTops=either (error . errorBundlePretty) id (parse program "taint.fpr" taintSource)
+      taintOwners ns=[D.diagnosticOwner x | x <- Safety.safetyDiagnostics (Safety.checkSafety ns taintTops [])]
+  check "a trusted marked function still does not taint its caller"
+    (Just "user" `elem` taintOwners S.empty && not (Just "user" `elem` taintOwners (S.singleton "helper")))
   let measureSource="loop : (n : Int | measure n) -> Int.\nloop n = loop n.\n"
       measureTops=either (error . errorBundlePretty) id (parse program "measure.fpr" measureSource)
       measures=Safety.safetyDiagnostics (Safety.checkSafety S.empty measureTops [])

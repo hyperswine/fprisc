@@ -287,9 +287,12 @@ checkSafety preludeNames tops notes = SafetyResult errs suggests measTable
     taints n = any (\g -> S.member g marked && not (blessed g)) (callsOf n)
     -- main retains the local-entry policy, but imported unsafe assumptions
     -- must be explicit there too. Only the supplied allow-list stops taint.
+    -- Rule 1 has no library exemption: recursion in the prelude or an
+    -- allow-listed module must be measured or marked like anyone's (the
+    -- allow-list only stops the taint at its boundary, rule 2).
     required =
       S.union
-        (S.filter (not . blessed) recursive)
+        recursive
         (S.fromList [n | n <- bindNames, (n /= "main" || importedTaint n), not (blessed n), taints n])
     violated = [n | n <- bindNames, S.member n required, not (S.member n marked)]
     why n

@@ -557,6 +557,8 @@ parMapList length splitAt mapChunk append xs =
     _ = Par.finish Unit;
     result.
 
+# Both wait on worker actors' answers: their time is the workers', not theirs.
+parListChunks : unsafe (Int -> z -> (c, z)) -> (z -> a) -> (b -> a -> a) -> Int -> z -> Int -> Int -> Int -> List Int -> a .
 parListChunks splitAt mapChunk append me xs n lanes offset jobs =
   if lanes == 1 then parListJoin append me jobs (mapChunk xs) else
     count = n / lanes;
@@ -564,6 +566,7 @@ parListChunks splitAt mapChunk append me xs n lanes offset jobs =
     worker = Par.worker offset parMapService;
     _ = parMapSubmitted (send worker (me, mapChunk, chunk)) worker;
     parListChunks splitAt mapChunk append me rest (n - count) (lanes - 1) ((offset + 1) % Sys.harts Unit) (worker :: jobs).
+parListJoin : unsafe (e -> d -> d) -> Int -> List Int -> d -> d .
 parListJoin append me Nil tail = tail.
 parListJoin append me (worker :: jobs) tail = parListJoin append me jobs (append (parMapAnswer me worker) tail).
 
@@ -595,6 +598,7 @@ parVectorChunks chunkFn join me v n lanes offset jobs =
     worker = Par.worker offset parMapService;
     _ = parMapSubmitted (sendLinear worker (me, chunkFn, chunk)) worker;
     parVectorChunks chunkFn join me input (n - count) (lanes - 1) ((offset + 1) % Sys.harts Unit) (worker :: jobs).
+parVectorJoin : unsafe (m -> n -> m) -> Int -> List Int -> m -> m .
 parVectorJoin join me Nil output = output.
 parVectorJoin join me (worker :: jobs) output =
   parVectorJoin join me jobs (join output (parMapAnswer me worker)).
