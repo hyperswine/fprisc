@@ -9,7 +9,8 @@
 # client state survives the move), the address goes onto the history, and back
 # and forward work.  "Somewhere else" moves the session's page from the server
 # (Live.Visit) to the next item.  Every page has its own title, and the first paint of an
-# address is that page, as HTML a browser without scripts can read.
+# address is that page, as HTML a browser without scripts can read; the first
+# paint of an address with nothing at it is a 404 (Live.serveRoutedStatus).
 #
 # `/raw/<text>` is answered by a ROUTE HANDLER in front of the pages: it reads
 # its own request, answers plain text, and gives the connection back, so one
@@ -70,6 +71,10 @@ update ev m = case ev of
 elsewhere : Page -> String .
 elsewhere p = case p of Item n -> "/item/{n % items + 1}" | _ -> "/item/1".
 
+# the HTTP status of an address's first paint (Live.serveRoutedStatus)
+statusOf : Page -> Int .
+statusOf p = case p of Missing _ -> 404 | _ -> 200.
+
 titleOf : Page -> String .
 titleOf p = case p of Home -> "Catalogue" | Item n -> "Item {n}" | Missing _ -> "Not found".
 
@@ -118,10 +123,10 @@ setting name fallback = case L.find (fn a -> S.startsWith "--{name}=" a) (Progra
 main = case S.toInt (setting "port" "6760") of
     Err why -> Program.fail 2 "routes: --port: {why}"
   | Ok port ->
-      _ = Live.serveRouted
+      _ = Live.serveRoutedStatus
         { Live.routedDefaults | port = port, store = setting "store" "routes.kvlog", title = "Routes", journal = False,
           script = LJ.src Unit, body = UI.body, handlers = [("/raw/", raw)] }
         { init = { pages = Nil }, update = update, fields = Nil, codec = codec, subs = (fn m -> Nil),
           css = (fn p -> ""), cache = Unit, view = (fn sid p cache -> (G.renderStyled (tree p), Unit)),
-          project = pageOf, same = (fn a b -> a == b), route = Arrive, title = titleOf };
+          project = pageOf, same = (fn a b -> a == b), route = Arrive, title = titleOf, status = statusOf };
       0.

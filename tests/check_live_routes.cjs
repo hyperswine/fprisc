@@ -1,7 +1,9 @@
 #!/usr/bin/env node
 // std/live's routes, end to end, against examples/routes.fpr built and started
 // here: the first paint of an address (with and without scripts), View.nav
-// links that keep the document, back and forward, Live.Visit, titles, and a
+// links that keep the document, back and forward, Live.Visit, titles, the
+// first paint's status (404 for nothing there), 431 and 408 for heads that
+// never end, and a
 // route handler that keeps a pipelined keep-alive connection.
 //   node tests/check_live_routes.cjs /path/to/built-routes
 // NODE_PATH may point at a Playwright installation; CHROME_BIN at a browser.
@@ -41,6 +43,19 @@ function exchange(port, chunks) {
   });
 }
 
+// write `text`, then everything the server sends until it closes (or `ms`)
+function untilClosed(port, text, ms) {
+  return new Promise((resolve, reject) => {
+    const sock = net.connect(port, '127.0.0.1');
+    let got = '';
+    const timer = setTimeout(() => { sock.destroy(); resolve(got); }, ms);
+    sock.on('connect', () => sock.write(text));
+    sock.on('data', b => { got += b.toString(); });
+    sock.on('close', () => { clearTimeout(timer); resolve(got); });
+    sock.on('error', e => { if (e.code === 'ECONNRESET' || e.code === 'EPIPE') { clearTimeout(timer); resolve(got); } else reject(e); });
+  });
+}
+
 (async () => {
   const binary = process.argv[2];
   if (!binary) throw new Error('usage: node tests/check_live_routes.cjs /path/to/built-routes');
@@ -60,6 +75,24 @@ function exchange(port, chunks) {
     assert.ok(raw.indexOf('raw one') >= 0 && raw.indexOf('raw two') > raw.indexOf('raw one'), 'pipelined handler answers, in order: ' + raw.slice(0, 300));
     assert.match(raw, /<title>Item 4<\/title>/, 'a page after the handler, on its connection');
     console.log('Route handler: pipelined requests answered in order, the connection given back and carrying a page: PASS');
+
+    // the first paint's status (Live.serveRoutedStatus): an address with
+    // nothing at it is a 404 that still carries its page
+    const missing = await exchange(port, ['GET /nowhere HTTP/1.1\r\nHost: x\r\n\r\n']);
+    assert.match(missing, /^HTTP\/1\.1 404 /, 'a missing address: ' + missing.slice(0, 120));
+    assert.match(missing, /<title>Not found<\/title>/, 'the 404 carries its page');
+    const found = await exchange(port, ['GET /item/1 HTTP/1.1\r\nHost: x\r\n\r\n']);
+    assert.match(found, /^HTTP\/1\.1 200 /, 'an item: ' + found.slice(0, 120));
+    console.log('Status: a missing address is a 404 with its page, an item a 200: PASS');
+
+    // a head that never ends: over 64 KiB is a 431, one that stalls a 408
+    const huge = await untilClosed(port, 'GET / HTTP/1.1\r\nHost: x\r\nX-Big: ' + 'a'.repeat(70000), 5000);
+    assert.match(huge, /^HTTP\/1\.1 431 /, 'an oversized head: ' + huge.slice(0, 120));
+    const slow = await untilClosed(port, 'GET / HTTP/1.1\r\nHost: x\r\n', 15000);
+    assert.match(slow, /^HTTP\/1\.1 408 /, 'a stalled head: ' + slow.slice(0, 120));
+    const idle = await untilClosed(port, '', 15000);
+    assert.equal(idle, '', 'an idle connection ends without an answer');
+    console.log('Heads: an oversized head is a 431, a stalled one a 408, an idle connection just ends: PASS');
 
     browser = await chromium.launch({headless: true, ...(process.env.CHROME_BIN ? {executablePath: process.env.CHROME_BIN} : {})});
 

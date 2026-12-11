@@ -30,6 +30,8 @@ import qualified Diagnostic.Remark as Remark
 import Infer.Result
 import Frontend.Desugar.Typed (prepareChecked, specializeCheckedSource, specializedTops, specializedArities, checkedTransportCatalog, selectUnit, selectSpecialized)
 import Infer (inferTopsChecked, aotProf, builtinLinShapes, canonicalTypeWith)
+import Infer.Builtins (builtinEnv)
+import Frontend.Traverse (sFree, patVars)
 import Safety (measureCheck, checkSafety, safetyMeasures, safetyDiagnostics, safetySuggestions, trustedLibraryPaths)
 import Effects (EffectEnv (..), checkEffectsIn, effectDiagnostics, fileHasEffects, lowerCoeffects, usesEffectSurface)
 import qualified Resource.NativeBudget as Budget
@@ -289,14 +291,80 @@ compileWithReport opts0 accepted report = do
       let preludeAnchors = M.unions (reverse [bindAnchors pp src tops | (pp, (src, tops)) <- preludeParsed])
           preludeNames = S.fromList [n | TBind n _ _ _ <- preludeTops]
           rootDefined = List.nub [n | TBind n _ _ _ <- rootTops0, S.member n preludeNames]
+          -- a bare builtin primitive (send, keep, read, ...) is in every
+          -- program's environment too: a root definition would replace it
+          -- for the prelude and std as well, and the errors land there
+          builtinNames = S.fromList [n | n <- M.keys builtinEnv, '.' `notElem` n]
+          -- only a builtin something else calls: the prelude or an imported
+          -- module (a module's own `read` is qualified and clashes with nothing)
+          calledElsewhere = S.fromList
+            [ v
+            | TBind _ ps _ body <- preludeTops ++ concatMap snd units0L,
+              v <- sFree body,
+              v `notElem` concatMap patVars ps
+            ]
+          rootBuiltins = List.nub [n | TBind n _ _ _ <- rootTops0, S.member n builtinNames, S.member n calledElsewhere, not (S.member n preludeNames)]
           rootAnchors = bindAnchors inp rootSrc rootTops0
           clash n =
             let here = maybe "" (\(f, l) -> f ++ ":" ++ show l ++ ": ") (M.lookup n rootAnchors)
                 there = maybe "" (\(f, l) -> " (" ++ makeRelative home f ++ ":" ++ show l ++ ")") (M.lookup n preludeAnchors)
              in here ++ n ++ " is defined in the prelude" ++ there ++ "; a program cannot define it again: choose another name"
-      unless (oLib opts || null rootDefined) $ do
-        let ms = map clash rootDefined
+          -- a root constructor named like a prelude structure (Bytes, Str,
+          -- List, ...): the structure is a value of that name, and the
+          -- constructor's uses were typed against its fields
+          preludeStructs = S.fromList [n | TStruct n _ _ <- preludeTops]
+          rootCtorClash = List.nub [c | TType _ _ _ cs <- rootTops0, (c, _) <- cs, S.member c preludeStructs]
+          structAnchors = M.fromList
+            [ (n, (pp, i))
+            | (pp, (src, tops)) <- preludeParsed,
+              TStruct n _ _ <- tops,
+              (i, l) <- take 1 [(i, l) | (i, l) <- zip [1 :: Int ..] (lines src), (n ++ " = Struct") `List.isPrefixOf` l]
+            ]
+          ctorClash c =
+            let there = maybe "" (\(f, l) -> " (" ++ makeRelative home f ++ ":" ++ show l ++ ")") (M.lookup c structAnchors)
+             in inp ++ ": constructor " ++ c ++ " has the name of the prelude's " ++ c ++ " structure" ++ there ++ ", in every program: choose another name"
+          builtinClash n =
+            let here = maybe "" (\(f, l) -> f ++ ":" ++ show l ++ ": ") (M.lookup n rootAnchors)
+             in here ++ n ++ " is a builtin primitive, in every program; a program cannot define it again: choose another name"
+      unless (oLib opts || (null rootDefined && null rootBuiltins && null rootCtorClash)) $ do
+        let ms = map clash rootDefined ++ map builtinClash rootBuiltins ++ map ctorClash rootCtorClash
         mapM_ (\m -> Editor.problem report "prelude-name" m Nothing) ms
+        hPutStrLn stderr (List.intercalate "\n" (map ("error: " ++) ms))
+        exitFailure
+      -- a type name in a root signature or constructor that nothing
+      -- declares (`f : Strng -> Int`): the checker would treat it as an
+      -- opaque type and report the first mismatch against it instead.
+      -- Qualified names (M.T) are the loader's to resolve.
+      let declaredTypes = S.fromList (concat [declName t | t <- tops0RL ++ root0L ++ rootTopsParsed ++ preludeTops])
+          declName = \case
+            TType n _ _ _ -> [n]
+            TShape n _ -> [n]
+            TAlias n _ -> [n]
+            TRefine n _ _ _ -> [n]
+            TStruct n _ _ -> [n]
+            TSigDef n _ -> [n]
+            TEffect n _ -> [n]
+            _ -> []
+          tyNames = \case
+            TCon n as -> n : concatMap tyNames as
+            TTup ts -> concatMap tyNames ts
+            TArrT x y -> tyNames x ++ tyNames y
+            TVApp _ as -> concatMap tyNames as
+            TRecT fs _ -> concatMap (tyNames . snd) fs
+            _ -> []
+          primitiveTypes = S.fromList ["Int", "String", "Str", "Bool", "Unit", "F64", "F32", "I64", "I32", "Addr", "List", "Option", "Result", "Vector", "VectorLin", "MapLin", "FixedMap", "Q", "Actor", "Bytes", "Word"]
+          -- `Map 1` and other linear forms are resolved by Frontend.LinearForms
+          known n = S.member n declaredTypes || S.member n primitiveTypes || any (`elem` (".#? @" :: String)) n || n == "??"
+          sigTypes = [(f, n) | TSig f (as, r) _ <- rootTopsParsed, take 1 f /= "$", t <- r : as, n <- tyNames t, take 1 n /= "$"]
+            ++ [(c, n) | TType _ _ _ cs <- rootTopsParsed, (c, ts) <- cs, t <- ts, n <- tyNames t]
+          unknownTypes = List.nubBy (\(_, a') (_, b') -> a' == b') [(f, n) | (f, n) <- sigTypes, not (known n)]
+          rootSigAnchors = bindAnchors inp rootSrc rootTopsParsed
+          unknownMsg (f, n) =
+            let here = maybe (inp ++ ": ") (\(fl, l) -> fl ++ ":" ++ show l ++ ": ") (M.lookup f rootSigAnchors)
+             in here ++ "in " ++ f ++ ": unknown type " ++ n ++ ": no declaration, import or alias names it"
+      unless (oLib opts || null unknownTypes) $ do
+        let ms = map unknownMsg unknownTypes
+        mapM_ (\m -> Editor.problem report "unknown-type" m Nothing) ms
         hPutStrLn stderr (List.intercalate "\n" (map ("error: " ++) ms))
         exitFailure
       -- first-class paths: validate + desugar @Shape.path literals on the

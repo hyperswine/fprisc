@@ -36,6 +36,28 @@ lines path = case OS.readFile path of Ok s -> Ok (S.lines s) | Err e -> Err e.
 writeText : String -> String -> Result Unit String .
 writeText path text = case fileWrite path text of Ok _ -> Ok Unit | Err e -> Err e.
 
+# a NEW file: Err "File exists" (the system's words) when the path is taken,
+# so two writers racing for one name cannot both win
+createText : String -> String -> Result Unit String .
+createText path text = withOpen path "x" (fn s -> ST.write text s).
+
+# replaces the file so a crash at any moment leaves the old file or the
+# new one, whole: the text goes to a new file beside it (`path`.tmp-N), is
+# synced, and is renamed over `path`; then the folder is synced, so the
+# rename itself survives.  A crash can leave the temporary file behind.
+writeDurable : String -> String -> Result Unit String .
+writeDurable path text =
+  tmp = "{path}.tmp-{Sys.timeUs Unit}";
+  case withOpen tmp "x" (fn s -> case ST.write text s of Ok _ -> sync s | Err e -> Err e) of
+      Err e -> _ = OS.remove tmp; Err e
+    | Ok _ -> (case OS.rename tmp path of
+          Err e -> _ = OS.remove tmp; Err e
+        | Ok _ -> syncFolder (P.parent path)).
+
+# the folder's entries (a rename, a new name) on the device
+syncFolder : String -> Result Unit String .
+syncFolder dir = withOpen (if dir == "" then "." else dir) "r" sync.
+
 appendText : String -> String -> Result Unit String .
 appendText path text = case fileAppend path text of Ok _ -> Ok Unit | Err e -> Err e.
 
@@ -67,10 +89,16 @@ copy : String -> String -> Result Unit String .
 copy from to = case OS.readFile from of Ok bytes -> writeText to bytes | Err e -> Err e.
 
 # ---- streaming ---------------------------------------------------------------------
-# mode: "r" read, "w" replace, "a" append, "rw" read and write in place.
+# mode: "r" read, "w" replace, "a" append, "rw" read and write in place,
+# "x" create a new file (Err "File exists" when one is there).
 # Then Stream.read / write / close; `seek` moves to an absolute byte offset.
 open : String -> String -> Result ST.Stream String .
 open path mode = case IO.open path mode of Ok f -> Ok (ST.Stream f) | Err e -> Err e.
+
+# what was written to the Stream is on the device (fsync), not only in the
+# system's cache: a machine that crashes after Ok keeps all of it
+sync : ST.Stream -> Result Unit String .
+sync s = IO.sync (ST.fd s).
 
 seek : Int -> ST.Stream -> Result Int String .
 seek at s = IO.seek (ST.fd s) at.

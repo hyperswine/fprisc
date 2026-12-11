@@ -328,7 +328,8 @@ slider s path attrs = G.Inp (L.concat [
 
 # the icons std draws: on a 24-unit square, in the colour of the text around
 # them, at the size of a role of the type scale (`Hero` for a large play button)
-Icon = Type (PlayIcon | PauseIcon | VolumeIcon | MutedIcon | FullscreenIcon | ExitFullscreenIcon | SpinnerIcon).
+Icon = Type (PlayIcon | PauseIcon | VolumeIcon | MutedIcon | FullscreenIcon | ExitFullscreenIcon | SpinnerIcon
+  | CaptionsIcon | CaptionsOnIcon).
 icon : Scale -> Icon -> G.Node .
 icon s i = iconWith s Nil i.
 # the same with std/view attributes (G.showIf: one of two icons by a field)
@@ -360,8 +361,13 @@ iconShapes i = case i of
   | MutedIcon -> [Solid speaker, Line "M16 9.5l5 5M21 9.5l-5 5"]
   | FullscreenIcon -> [Line "M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"]
   | ExitFullscreenIcon -> [Line "M9 4v5H4M20 9h-5V4M15 20v-5h5M4 15h5v5"]
-  | SpinnerIcon -> [Turning "M12 3a9 9 0 1 1-9 9"].
+  | SpinnerIcon -> [Turning "M12 3a9 9 0 1 1-9 9"]
+  | CaptionsIcon -> captionShapes
+  | CaptionsOnIcon -> L.append captionShapes [Line "M6 21.5h12"].
 speaker = "M4 9.5h3.5L12 5.5v13l-4.5-4H4z".
+# a box with "CC" in it; CaptionsOnIcon underlines it
+captionShapes = [Line "M3 6.5A1.5 1.5 0 0 1 4.5 5h15A1.5 1.5 0 0 1 21 6.5v11a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 17.5z",
+  Line "M10.5 10a2 2 0 1 0 0 4", Line "M16.5 10a2 2 0 1 0 0 4"].
 
 # a button that shows icons and says what it does to whoever cannot see them
 # (its label is its accessible name and its tooltip); a control with two

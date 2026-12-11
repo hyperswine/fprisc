@@ -457,8 +457,19 @@ varOrProj = try $ do
     (s@(c : _) : rest) | isLower c -> pure (SProj (SVar s) rest)
     _ -> fail "not a lowercase name"
 
+-- `(e)`, a tuple or a parenthesised block; `(e).f.g` projects a field of
+-- any expression's value, as `r.f` does a name's. The `.` must follow the `)`
+-- with no space and be followed by a lowercase letter, so `f (x).` still ends
+-- an item.
 parensOrTuple :: P SExpr
-parensOrTuple = parens $ do
+parensOrTuple = do
+  e <- between (symbol "(") (char ')') parenBody
+  fs <- many (try (char '.' *> ((:) <$> satisfy isLower <*> takeWhileP Nothing identChar)))
+  sc
+  pure (if null fs then e else SProj e fs)
+
+parenBody :: P SExpr
+parenBody = do
   (stmts, e) <- parensItems
   if null stmts
     then do

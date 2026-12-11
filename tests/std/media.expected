@@ -3,7 +3,7 @@ a broken machine's: the retry state Error does not accept manifestOk; Retry lead
 the engine's problems: none
 a broken engine's: goalMs must be positive; samples must be positive; a key is empty
 resting states: Idle Paused Ended
-commands: play pause toggle seek-to:6000 seek-by:-5000 mute unmute toggle-mute volume:40 fullscreen exit-fullscreen toggle-fullscreen retry
+commands: play pause toggle seek-to:6000 seek-by:-5000 mute unmute toggle-mute volume:40 fullscreen exit-fullscreen toggle-fullscreen retry captions-on captions-off toggle-captions
 an order: {"command":"seek-to:6000","video":"film"}
 the clock: 0:00 0:00 0:00 0:05 1:05 59:59 1:00:00 1:02:05 10:00:00
 no samples yet: 0
@@ -14,7 +14,9 @@ slow: 0
 the last five only: 1
 save data: 0
 a two-rung ladder: 1
-a new player: Idle 100 False 0
+a new player: Idle 100 False 0 False False
+captioned, showing: with a track, one marked shown, chapters only: True False, True True, False False
+the bar has the CC button, shown by player.captioned: True
 the video is owned and has native controls: True
 its track: True
 sprite frame 5: True

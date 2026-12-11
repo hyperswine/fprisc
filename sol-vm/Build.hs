@@ -247,6 +247,9 @@ build configuration p = do
         | pModule p = (if tOS == "darwin" then ["-dynamiclib", "-Wl,-undefined,dynamic_lookup"] else ["-shared", "-Wl,-Bsymbolic"]) ++ [shim]
         | otherwise = linux ++ (if tOS == "linux" then ["-rdynamic", "-ldl"] else ["-Wl,-export_dynamic"])
       args = cflags ++ (if pModule p then ["-fPIC", "-DFPR_POSIX_MODULE"] else []) ++ pCFlags p ++ links ++ [asm] ++ unitObjs ++ objs ++ pWith p ++ pLink p ++ ["-lpthread", "-lm", "-o", out]
+  -- `-o build/vp` in a fresh clone: make the output's folder, as the
+  -- cache folders are made
+  createDirectoryIfMissing True (takeDirectory out)
   code <- rawSystem cc args
   when (code /= ExitSuccess) $ hPutStrLn stderr ("fpr build: " ++ cc ++ " failed") >> exitWith code
   if pKeep p

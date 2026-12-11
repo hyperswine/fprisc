@@ -369,7 +369,7 @@ serveProjectedNotify ready body cfg app = serveConfigured
     rebuild = cfg.rebuild, restart = cfg.restart, body = body, ready = ready, handlers = Nil }
   { init = app.init, update = app.update, fields = app.fields, codec = app.codec,
     subs = app.subs, css = app.css, cache = app.cache, view = app.view,
-    project = app.project, same = app.same, route = O.None, title = O.None }.
+    project = app.project, same = app.same, route = O.None, title = O.None, status = O.None }.
 
 # EVERY OPTION, ROUTES INCLUDED (see ROUTES above).
 #   cfg: `defaults`' fields, and
@@ -380,13 +380,20 @@ serveProjectedNotify ready body cfg app = serveConfigured
 #   app: serveProjected's fields, and
 #     route : String -> msg         the message for a session's new address
 #     title : p -> String           the document's title for a projection
-serveRouted cfg app = serveConfigured
+# `serveRoutedStatus` takes one more field,
+#     status : p -> Int             the HTTP status of a page's first paint
+# so an address with nothing at it is a 404 (or a 410, ...), as well as a page
+# that says so; with `serveRouted` every page is 200.  Only the first request
+# for an address sees the status: a move inside the page has none.
+serveRouted cfg app = routedWith cfg app O.None.
+serveRoutedStatus cfg app = routedWith cfg app (O.Some app.status).
+routedWith cfg app status = serveConfigured
   { address = cfg.address, port = cfg.port, title = cfg.title, store = cfg.store,
     journal = cfg.journal, script = cfg.script, watch = cfg.watch,
     rebuild = cfg.rebuild, restart = cfg.restart, body = cfg.body, ready = cfg.ready, handlers = cfg.handlers }
   { init = app.init, update = app.update, fields = app.fields, codec = app.codec,
     subs = app.subs, css = app.css, cache = app.cache, view = app.view,
-    project = app.project, same = app.same, route = O.Some app.route, title = O.Some app.title }.
+    project = app.project, same = app.same, route = O.Some app.route, title = O.Some app.title, status = status }.
 serveConfigured cfg app =
   db = (case KV.open cfg.store of Ok d -> d | Err why -> error "live: {why}");
   model = (case restore app.fields db app.init of Ok m -> m | Err why -> error "live: restore failed: {why}");
@@ -788,9 +795,18 @@ connection reg poller cfg app conn peer =
   lim = H.limits;
   _ = Sys.loop (ST.reader conn) (fn rd0 ->
     case ST.readUntilWithin lim.readMs lim.header "\r\n\r\n" rd0 of
-        (Err _, rd) -> (False, rd)
+        (Err why, rd) -> _ = headRefused why rd conn; (False, rd)
       | (Ok head, rd) -> dispatch reg poller cfg app conn peer head rd);
   Unit.
+
+# a head that never ended: over std/http's limit is a 431, too slow a 408 (as
+# std/http's own server answers).  A connection that closed, or that sent
+# nothing before it went quiet (an idle keep-alive), just ends: an answer to
+# no request could be read as the answer to the next one.
+headRefused : String -> ST.Reader -> ST.Stream -> Unit .
+headRefused why rd conn =
+  if why == "closed" or (why == "timed out" and ST.buffered rd == 0) then Unit
+  else _ = ST.write (H.renderResponse (H.text (H.refusedStatus "header: {why}") "bad request: header: {why}\n")) conn; Unit.
 
 # (True, reader): the connection carries another request, read from `reader`
 dispatch reg poller cfg app conn peer head rd =
@@ -824,27 +840,28 @@ handlerFor hs path = case L.find (fn h -> case h of (prefix, _) -> S.startsWith 
 # an app with routes has a page at every address (its view says what is not
 # there); one without has its page at "/" only
 pageResponse reg cfg app req = case app.route of
-    O.Some _ -> H.html 200 (page reg cfg app (if strlen req.query == 0 then req.path else "{req.path}?{req.query}"))
-  | O.None -> (if req.path == "/" then H.html 200 (page reg cfg app req.path) else H.text 404 "no such page\n").
+    O.Some _ -> (case page reg cfg app (if strlen req.query == 0 then req.path else "{req.path}?{req.query}") of (code, html) -> H.html code html)
+  | O.None -> (if req.path == "/" then (case page reg cfg app req.path of (code, html) -> H.html code html) else H.text 404 "no such page\n").
 
 page reg cfg app url = case app.route of
     O.Some _ ->
       r = ask (myself 0) reg (Preview url);
-      html = routedPageOf cfg app r;
+      answer = routedPageOf cfg app r;
       _ = drop r;
-      html
+      answer
   | O.None ->
       r = ask (myself 0) reg Snapshot;
       html = pageOf cfg app r;
       _ = drop r;
-      html.
+      (200, html).
 pageOf cfg app r = case r of
     Model _ view -> document cfg app 0 view cfg.title
   | _ -> "live: no model".
 # the page of an app with routes: drawn for the session-to-be, titled by the app
 routedPageOf cfg app r = case r of
-    Welcome sid view -> document cfg app sid view (case app.title of O.Some f -> f view | O.None -> cfg.title)
-  | _ -> "live: no model".
+    Welcome sid view -> (case app.status of O.Some f -> f view | O.None -> 200,
+      document cfg app sid view (case app.title of O.Some f -> f view | O.None -> cfg.title))
+  | _ -> (500, "live: no model").
 document cfg app sid view title = case app.view sid view app.cache of ((s, d), _) ->
   strJoin "" ("<!doctype html><html><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>"
     :: G.esc title :: "</title><style>" :: G.localCss (G.atomNames (G.localAtoms cfg.body)) :: app.css view

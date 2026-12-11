@@ -243,9 +243,10 @@ static V h_open(V pathv, V modev) {
   int flags = !strcmp(mode, "r") ? O_RDONLY
             : !strcmp(mode, "w") ? O_WRONLY | O_CREAT | O_TRUNC
             : !strcmp(mode, "a") ? O_WRONLY | O_CREAT | O_APPEND
-            : !strcmp(mode, "rw") ? O_RDWR | O_CREAT : -1;
+            : !strcmp(mode, "rw") ? O_RDWR | O_CREAT
+            : !strcmp(mode, "x") ? O_WRONLY | O_CREAT | O_EXCL : -1;
   V r;
-  if (flags < 0) r = os_err("mode must be \"r\", \"w\", \"a\" or \"rw\"");
+  if (flags < 0) r = os_err("mode must be \"r\", \"w\", \"a\", \"rw\" or \"x\"");
   else {
     int fd = open(path, flags | O_CLOEXEC, 0666);
     if (fd >= 0) {
@@ -399,3 +400,20 @@ static V h_close(V fdv) {
   return os_unit_or_errno(close(fd));
 }
 FPR_FN_CSTACK(fpr_g_Os_x2eclose, h_close, 1);
+
+/* Os.sync: the descriptor's data and size on the device (fsync; on macOS
+ * F_FULLFSYNC, since its fsync stops at the drive's cache). */
+static V h_sync(V fdv) {
+  int fd = want_fd(fdv, "Os.sync: the stream is not an Int");
+  int r;
+#ifdef F_FULLFSYNC
+  do r = fcntl(fd, F_FULLFSYNC); while (r < 0 && errno == EINTR);
+  if (r < 0 && (errno == ENOTSUP || errno == EINVAL || errno == ENOTTY)) {
+    do r = fsync(fd); while (r < 0 && errno == EINTR);
+  }
+#else
+  do r = fsync(fd); while (r < 0 && errno == EINTR);
+#endif
+  return os_unit_or_errno(r);
+}
+FPR_FN_CSTACK(fpr_g_Os_x2esync, h_sync, 1);

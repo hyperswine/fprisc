@@ -1,0 +1,5 @@
+# types: a type name nothing declares, imports or aliases is refused by name, not reported as the first mismatch against it
+profile base.
+f : Strng -> Int .
+f s = 1.
+main = print (f 2).

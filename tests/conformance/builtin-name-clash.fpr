@@ -1,0 +1,5 @@
+# names: a program's top-level definition may not reuse a builtin primitive's name (send, keep, ...): it would replace it for the prelude and std too
+profile base.
+keep : Int -> Int .
+keep n = n + 1.
+main = print (keep 1).

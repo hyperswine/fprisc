@@ -1,0 +1,8 @@
+# syntax: a field of any expression's value, `(e).f`, as of a name's
+profile base.
+R = Record { x : Int, inner : { y : Int } }.
+mk : Int -> R .
+mk n = { x = n, inner = { y = n * 2 } }.
+twice : Int -> Int .
+twice n = n * 2.
+main = _ = print "{(mk 3).x} {(mk 4).inner.y} {twice (mk 5).x} {({ x = 1, inner = { y = 9 } }).inner.y}"; print (twice (3)).

@@ -4,6 +4,9 @@ glob: Ok [tree/sub/b.fpr] list Ok [a.txt, sub] missing False
 read: Ok hello
  missing False size Ok 6 kind Ok dir
 create Ok () write Ok () lines Ok [one, two] isDir True
+createText Ok () again False kept Ok first
+writeDurable Ok () read Ok replaced no leftovers Ok [made.txt, r.txt]
+sync Ok synced mode x on a missing folder False
 removeAll Ok () gone False
 proc: Ok {err = , out = hi there
 , status = 0}

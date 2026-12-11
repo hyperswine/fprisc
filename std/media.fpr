@@ -97,14 +97,22 @@ O = use "std/option".
 
 # ---- the player record ------------------------------------------------------
 
-# what the page shows of a player; `state` is a state of the machine
+# what the page shows of a player; `state` is a state of the machine;
+# `captioned`: the video has caption or subtitle tracks, `captions`: one of
+# them is showing
 Player = Record { state : String, position : Int, duration : Int, buffered : Int, rendition : String,
-  muted : Bool, volume : Int, fullscreen : Bool, spinner : Bool, error : String, message : String }.
+  muted : Bool, volume : Int, fullscreen : Bool, spinner : Bool, error : String, message : String,
+  captioned : Bool, captions : Bool }.
 
 # the record a page starts with, for a video (G.locals @Client { player = ... })
 initial : Engine -> Video -> Player .
 initial e v = { state = e.machine.initial, position = 0, duration = v.duration, buffered = 0, rendition = "",
-  muted = v.muted, volume = 100, fullscreen = False, spinner = False, error = "", message = "" }.
+  muted = v.muted, volume = 100, fullscreen = False, spinner = False, error = "", message = "",
+  captioned = L.any textKind v.tracks, captions = L.any (fn t -> textKind t and t.shown) v.tracks }.
+
+# a track the CC button shows: captions or subtitles
+textKind : Track -> Bool .
+textKind t = case t.kind of Subtitles -> True | Captions -> True | _ -> False.
 
 # ---- the video --------------------------------------------------------------
 
@@ -130,8 +138,10 @@ Video = Record { id : String, manifest : String, progressive : String, poster : 
 
 # ---- commands ---------------------------------------------------------------
 
+# ShowCaptions shows the video's first caption or subtitle track marked
+# `shown` (else its first), HideCaptions hides them all
 Command = Type (Play | Pause | Toggle | SeekTo Int | SeekBy Int | Mute | Unmute | ToggleMute | Volume Int
-  | Fullscreen | ExitFullscreen | ToggleFullscreen | Retry).
+  | Fullscreen | ExitFullscreen | ToggleFullscreen | Retry | ShowCaptions | HideCaptions | ToggleCaptions).
 commandText : Command -> String .
 commandText c = case c of
     Play -> "play"
@@ -146,7 +156,10 @@ commandText c = case c of
   | Fullscreen -> "fullscreen"
   | ExitFullscreen -> "exit-fullscreen"
   | ToggleFullscreen -> "toggle-fullscreen"
-  | Retry -> "retry".
+  | Retry -> "retry"
+  | ShowCaptions -> "captions-on"
+  | HideCaptions -> "captions-off"
+  | ToggleCaptions -> "toggle-captions".
 # a control's attribute: a click on it commands the player on its screen
 on : Command -> G.Attr .
 on c = G.Att "data-media-cmd" (commandText c).
@@ -226,7 +239,7 @@ engine = { machine = machine, keys = keys, abr = C.Literal 0, clock = clock, goa
 # either case)
 keys : List (String, Command) .
 keys = [(" ", Toggle), ("k", Toggle), ("ArrowLeft", SeekBy (0 - 5000)), ("ArrowRight", SeekBy 5000),
-  ("m", ToggleMute), ("f", ToggleFullscreen)].
+  ("m", ToggleMute), ("f", ToggleFullscreen), ("c", ToggleCaptions)].
 
 # the session hears the transitions to `states` (Nil: every one) as its own
 # message, f video state, through its codec: Media.reportWith codec Saw Nil for
@@ -383,6 +396,10 @@ mutedOf : { segs : List String, get : c -> Player | r } -> { segs : List String,
 mutedOf p = sub p "muted" (fn b -> WBool b) (fn pl -> pl.muted).
 volumeOf : { segs : List String, get : c -> Player | r } -> { segs : List String, enc : Int -> Wire, get : c -> Int } .
 volumeOf p = sub p "volume" (fn n -> WInt n) (fn pl -> pl.volume).
+captionedOf : { segs : List String, get : c -> Player | r } -> { segs : List String, enc : Bool -> Wire, get : c -> Bool } .
+captionedOf p = sub p "captioned" (fn b -> WBool b) (fn pl -> pl.captioned).
+captionsOf : { segs : List String, get : c -> Player | r } -> { segs : List String, enc : Bool -> Wire, get : c -> Bool } .
+captionsOf p = sub p "captions" (fn b -> WBool b) (fn pl -> pl.captions).
 fullscreenOf : { segs : List String, get : c -> Player | r } -> { segs : List String, enc : Bool -> Wire, get : c -> Bool } .
 fullscreenOf p = sub p "fullscreen" (fn b -> WBool b) (fn pl -> pl.fullscreen).
 spinnerOf : { segs : List String, get : c -> Player | r } -> { segs : List String, enc : Bool -> Wire, get : c -> Bool } .
@@ -478,7 +495,7 @@ bar e path = UI.overlay { UI.over | place = UI.AlongBottom, align = UI.Stretch, 
   [hideAmong (stateOf path) [e.machine.initial, e.machine.error],
    G.utilities [G.BackgroundImages [G.LinearGradient 180 [G.Stop G.Transparent (G.Pct 0), G.Stop (G.Rgba 0 0 0 170) (G.Pct 100)]]]]
   [UI.hstack { UI.stack | gap = 2, align = UI.Center } [
-    toggleButton e path, time path, seekBar path, muteButton path, volumeBar path, fullscreenButton path]].
+    toggleButton e path, time path, seekBar path, muteButton path, volumeBar path, captionsButton path, fullscreenButton path]].
 
 # play or pause, by the state
 toggleButton : Engine -> { segs : List String, get : c -> Player | r } -> G.Node .
@@ -490,6 +507,12 @@ muteButton : { segs : List String, get : c -> Player | r } -> G.Node .
 muteButton path = UI.iconButton { UI.btn | kind = UI.Bare } "Mute or unmute" [on ToggleMute] [
   UI.iconWith UI.Heading [G.showIf (mutedOf path) False] UI.VolumeIcon,
   UI.iconWith UI.Heading [G.showIf (mutedOf path) True] UI.MutedIcon].
+
+# CC: shows the captions or hides them, on a video that has any
+captionsButton : { segs : List String, get : c -> Player | r } -> G.Node .
+captionsButton path = UI.iconButton { UI.btn | kind = UI.Bare } "Captions" [on ToggleCaptions, G.showIf (captionedOf path) True] [
+  UI.iconWith UI.Heading [G.showIf (captionsOf path) False] UI.CaptionsIcon,
+  UI.iconWith UI.Heading [G.showIf (captionsOf path) True] UI.CaptionsOnIcon].
 
 fullscreenButton : { segs : List String, get : c -> Player | r } -> G.Node .
 fullscreenButton path = UI.iconButton { UI.btn | kind = UI.Bare } "Full screen" [on ToggleFullscreen] [

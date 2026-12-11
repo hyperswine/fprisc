@@ -24,6 +24,8 @@ Os.read      : Int -> Int -> Result String String .
 Os.write     : Int -> String -> Result Int String .
 Os.seek      : Int -> Int -> Result Int String .
 Os.close     : Int -> Result Unit String .
+# what was written is on the device (fsync): a crash after Ok loses none of it
+Os.sync      : Int -> Result Unit String .
 
 # ---- Networking (machine/posix/os_net.c) -----------------------------------------
 Os.connect       : String -> Int -> Result Int String .
@@ -80,6 +82,7 @@ read fd n = Os.read fd n.
 write fd bytes = Os.write fd bytes.
 seek fd at = Os.seek fd at.
 close fd = Os.close fd.
+sync fd = Os.sync fd.
 
 connect host port = Os.connect host port.
 listen addr port = Os.listen addr port.

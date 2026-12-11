@@ -62,6 +62,8 @@ uint32_t single_fetch_add32(volatile void *p,uint32_t value,int order){
 }
 static V h_fpr_g_Os_x2eclose(V a0){(void)a0;return unavailable("Base: Os.close unavailable");}
 FPR_FN(fpr_g_Os_x2eclose,h_fpr_g_Os_x2eclose,1);
+static V h_fpr_g_Os_x2esync(V a0){(void)a0;return unavailable("Base: Os.sync unavailable");}
+FPR_FN(fpr_g_Os_x2esync,h_fpr_g_Os_x2esync,1);
 static V h_fpr_g_Os_x2ecwd(V a0){(void)a0;fpr_cpanic("Base: Os.cwd unavailable");return V_UNIT;}
 FPR_FN(fpr_g_Os_x2ecwd,h_fpr_g_Os_x2ecwd,1);
 static V h_fpr_g_Os_x2elistDir(V a0){(void)a0;return unavailable("Base: Os.listDir unavailable");}
