@@ -1,3 +1,5 @@
+-- Intent: Minimal zero-dependency JSON string, array, and object serializer
+-- for compiler diagnostics and admission reports (`object`, `array`, `string`).
 module Diagnostic.JSON (object, array, string) where
 
 import Data.Char (ord)

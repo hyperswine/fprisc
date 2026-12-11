@@ -17,6 +17,36 @@ import Data.Maybe (isJust)
 import qualified Data.Map.Strict as M
 import qualified Data.Set as S
 
+lowerProducts :: Bool -> S.Set String -> Prog -> UnitFacts -> Either String (Prog, M.Map String PhysicalEntry)
+lowerProducts instrument pinned prog facts =
+  evalStateT (do
+    forM_ (M.toList names) $ \(old,new) ->
+      when (old/=new && M.member new prog) (bad ("reserved entry collision at "++new))
+    lowered <- mapM (lowerEntry instrument prog facts entries) (M.toList prog)
+    pure (M.fromList lowered, M.map signature entries)) 0
+  where
+    entries = M.mapWithKey plan prog
+    names = M.map entryName entries
+    signature e = let params=entryParameters e in
+      PhysicalEntry (length params) (entryName e) (sum (map (maybe 1 width . physicalProduct) params))
+    plan name _ = Entry physical (map parameter values) result
+      where
+        public = S.member name pinned || name `elem` ["main","machineInterrupt"]
+        values = parameterFacts facts M.! name
+        flatten = not public && sum (map (maybe 1 width . valueProduct) values) <= 64
+        parameter value = case valueProduct value of
+          Nothing -> WordParameter (ownedWord value)
+          Just shape | flatten -> FlatParameter shape
+                     | otherwise -> BoxedParameter shape
+        result | public = Nothing
+               | otherwise = M.findWithDefault Nothing name (resultProducts facts)
+        physical = case result of
+          Nothing -> name
+          Just shape | width shape == 1 -> "$worker.payload.$product."++name
+                     | otherwise -> "$worker.ret"++show (width shape)++".$product."++name
+
+-- Helpers
+
 data Value = One Core | Packet ProductShape [Core]
 
 type G = StateT Int (Either String)
@@ -57,34 +87,6 @@ physicalProduct (FlatParameter shape) = Just shape
 physicalProduct _ = Nothing
 
 ownedWord v = valueKind v == Managed && not (valueImmortal v) && valueProduct v == Nothing
-
-lowerProducts :: Bool -> S.Set String -> Prog -> UnitFacts -> Either String (Prog, M.Map String PhysicalEntry)
-lowerProducts instrument pinned prog facts =
-  evalStateT (do
-    forM_ (M.toList names) $ \(old,new) ->
-      when (old/=new && M.member new prog) (bad ("reserved entry collision at "++new))
-    lowered <- mapM (lowerEntry instrument prog facts entries) (M.toList prog)
-    pure (M.fromList lowered, M.map signature entries)) 0
-  where
-    entries = M.mapWithKey plan prog
-    names = M.map entryName entries
-    signature e = let params=entryParameters e in
-      PhysicalEntry (length params) (entryName e) (sum (map (maybe 1 width . physicalProduct) params))
-    plan name _ = Entry physical (map parameter values) result
-      where
-        public = S.member name pinned || name `elem` ["main","machineInterrupt"]
-        values = parameterFacts facts M.! name
-        flatten = not public && sum (map (maybe 1 width . valueProduct) values) <= 64
-        parameter value = case valueProduct value of
-          Nothing -> WordParameter (ownedWord value)
-          Just shape | flatten -> FlatParameter shape
-                     | otherwise -> BoxedParameter shape
-        result | public = Nothing
-               | otherwise = M.findWithDefault Nothing name (resultProducts facts)
-        physical = case result of
-          Nothing -> name
-          Just shape | width shape == 1 -> "$worker.payload.$product."++name
-                     | otherwise -> "$worker.ret"++show (width shape)++".$product."++name
 
 lowerEntry :: Bool -> Prog -> UnitFacts -> M.Map Name Entry ->
   (Name,([Name],Core)) -> G (Name,([Name],Core))

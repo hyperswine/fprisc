@@ -1,10 +1,21 @@
 {-# OPTIONS_GHC -O2 #-}
-{-# OPTIONS_GHC -Wno-missing-export-lists #-}
 {-# LANGUAGE LambdaCase, TupleSections #-}
 {-# LANGUAGE DeriveGeneric, DeriveAnyClass #-}
 
 -- Surface syntax and stable cache instances, independent of checking/lowering.
-module Frontend.Syntax where
+module Frontend.Syntax
+  ( SExpr (..),
+    SHandlerArm (..),
+    Seg (..),
+    SStmt (..),
+    SPat (..),
+    SGuard (..),
+    STop (..),
+    MutClass (..),
+    Ty (..),
+    mapGuardE,
+  )
+where
 
 import Control.DeepSeq ( NFData )
 import Core.Syntax ( Name )

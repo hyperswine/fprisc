@@ -1,3 +1,8 @@
+-- Intent: Shared traversal, reference-folding, binder-pinning, and hygiene
+-- renaming utilities over typed Core. Keeps the distinction between direct
+-- calls and retained closures and centralizes which locals require lexical
+-- snapshots (`pinnedLocals`) so inlining, normalization, and result-size
+-- analyses do not drift.
 module Core.Typed.Walk (SymbolReference(..), foldReferences, referencedGlobals, referencedCode, referencedNames, reachableTwins, mapChildrenM, mapUpdateM, localUses, pinnedLocals, allBinders, renameUses, renameBinders,renameBinderNames) where
 import Core.Typed.Syntax
 import Core.Identity (BinderId)

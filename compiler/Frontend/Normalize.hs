@@ -1,9 +1,21 @@
 {-# OPTIONS_GHC -O2 #-}
-{-# OPTIONS_GHC -Wno-missing-export-lists #-}
 {-# LANGUAGE LambdaCase, TupleSections #-}
 
 -- Profile inspection, eval desugaring and native arity normalization.
-module Frontend.Normalize where
+module Frontend.Normalize
+  ( profileNames,
+    mergePreludeParts,
+    featureNames,
+    profileDefaults,
+    effectiveFeatures,
+    fileFeatures,
+    declaredProfile,
+    aritySpill,
+    etaPrimitiveValues,
+    desugarEvals,
+    solSource,
+  )
+where
 
 import Core.Primitives ( corePrims, primArities )
 import Frontend.Syntax

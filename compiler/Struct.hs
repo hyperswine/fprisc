@@ -1,5 +1,4 @@
 {-# LANGUAGE LambdaCase #-}
-{-# OPTIONS_GHC -Wno-missing-export-lists #-}
 
 -- Struct.hs — ML-STYLE modules: sigs, structures, and compile-time
 -- specialization (units of interface and dispatch). Not to be confused
@@ -31,7 +30,21 @@
 -- type-level and the specializer's search becomes type-directed; the
 -- pass structure stays the same.
 
-module Struct where
+module Struct
+  ( Sigs,
+    Structs,
+    CloneRecipes,
+    sigTable,
+    structTable,
+    genericTable,
+    expandStructs,
+    specName,
+    structureArguments,
+    specialize,
+    projectSpecialization,
+    erasePSig,
+  )
+where
 
 import Data.Maybe (isJust)
 import Data.List (foldl', intercalate, (\\))

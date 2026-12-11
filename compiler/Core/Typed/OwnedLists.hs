@@ -63,6 +63,37 @@ import Data.Maybe (isJust,listToMaybe)
 import qualified Data.Map.Strict as M
 import qualified Data.Set as S
 
+-- The twins of one closed function (its root and its code) and the sites
+-- that enter them: the root with the sites, the code added or changed, and
+-- the sites made.
+ownedLists :: Namespace -> Function -> M.Map CodeId CodeFunction -> Maybe (Function,M.Map CodeId CodeFunction,Int)
+ownedLists (Namespace ns) root codes
+  | null candidates || M.null builders || M.null starters || M.null loops || made==0=Nothing
+  | otherwise=Just (root {functionBody=rootBody},M.fromList [(codeId c,c) | c<-changed++wanted],made)
+  where
+    entries=Entry (DefinitionCallee (functionName root)) [] (functionParameters root) (functionBody root)
+      :[Entry (CodeCallee k) (codeCaptures c) (codeParameters c) (codeBody c) | (k,c)<-M.toList codes,codeKind c==EntryCode]
+    candidates=[(k,e) | e@(Entry (CodeCallee k@(CodeId n)) _ _ _)<-entries,"$worker.trmc." `isPrefixOf` n]
+    builders=M.fromList [(k,b) | (k,e)<-candidates,Just b<-[builderTwin ns e]]
+    starters=M.fromList [(k,s) | e@(Entry (CodeCallee k) _ _ _)<-entries,M.notMember k builders,Just s<-[starterTwin ns builders e]]
+    loops=M.fromList [(entryCallee e,(length (entryParameters e),twin)) | e<-entries,Just twin<-[loopTwin ns starters e]]
+    -- a call of a loop with a list a starter has just built
+    site e=case callOf e of
+      Just (callee,caps,args) | Just (arity,(i,key,_))<-M.lookup callee loops,length args==arity,
+        isJust (starterCall starters (args!!i))->(e {exprNode=CodeCall key caps args},1)
+      _->(e,0::Int)
+    sites body=let marked=[n | x<-nodes body,let (_,n)=site x] in (if sum marked==0 then body else everywhere (fst . site) body,sum marked)
+    (rootBody,rootMade)=sites (functionBody root)
+    coded=[(c,sites (codeBody c)) | c<-M.elems codes]
+    changed=[c {codeBody=b} | (c,(b,n))<-coded,n>0]
+    made=rootMade+sum [n | (_,(_,n))<-coded]
+    -- the twins the sites reach
+    twins=M.fromList ([(k,c) | (_,(_,k,c))<-M.elems loops]++[(starterKey s,starterCode s) | s<-M.elems starters]
+      ++[(builderKey b,builderCode b) | b<-M.elems builders])
+    wanted=M.elems (M.restrictKeys twins (reachableTwins twins (rootBody:map codeBody changed)))
+
+-- Helpers
+
 local :: Expr -> Maybe BinderId
 local x=case exprNode (unNote x) of
   Var (Local u)->Just u
@@ -324,31 +355,3 @@ loopTwin ns starters (Entry self cs ps body)
           guard (all (\g->case g of BoolGuard c->quiet c;PatternGuard _ c->quiet c) gs)
           Alternative qs gs <$> go b
 
--- The twins of one closed function (its root and its code) and the sites
--- that enter them: the root with the sites, the code added or changed, and
--- the sites made.
-ownedLists :: Namespace -> Function -> M.Map CodeId CodeFunction -> Maybe (Function,M.Map CodeId CodeFunction,Int)
-ownedLists (Namespace ns) root codes
-  | null candidates || M.null builders || M.null starters || M.null loops || made==0=Nothing
-  | otherwise=Just (root {functionBody=rootBody},M.fromList [(codeId c,c) | c<-changed++wanted],made)
-  where
-    entries=Entry (DefinitionCallee (functionName root)) [] (functionParameters root) (functionBody root)
-      :[Entry (CodeCallee k) (codeCaptures c) (codeParameters c) (codeBody c) | (k,c)<-M.toList codes,codeKind c==EntryCode]
-    candidates=[(k,e) | e@(Entry (CodeCallee k@(CodeId n)) _ _ _)<-entries,"$worker.trmc." `isPrefixOf` n]
-    builders=M.fromList [(k,b) | (k,e)<-candidates,Just b<-[builderTwin ns e]]
-    starters=M.fromList [(k,s) | e@(Entry (CodeCallee k) _ _ _)<-entries,M.notMember k builders,Just s<-[starterTwin ns builders e]]
-    loops=M.fromList [(entryCallee e,(length (entryParameters e),twin)) | e<-entries,Just twin<-[loopTwin ns starters e]]
-    -- a call of a loop with a list a starter has just built
-    site e=case callOf e of
-      Just (callee,caps,args) | Just (arity,(i,key,_))<-M.lookup callee loops,length args==arity,
-        isJust (starterCall starters (args!!i))->(e {exprNode=CodeCall key caps args},1)
-      _->(e,0::Int)
-    sites body=let marked=[n | x<-nodes body,let (_,n)=site x] in (if sum marked==0 then body else everywhere (fst . site) body,sum marked)
-    (rootBody,rootMade)=sites (functionBody root)
-    coded=[(c,sites (codeBody c)) | c<-M.elems codes]
-    changed=[c {codeBody=b} | (c,(b,n))<-coded,n>0]
-    made=rootMade+sum [n | (_,(_,n))<-coded]
-    -- the twins the sites reach
-    twins=M.fromList ([(k,c) | (_,(_,k,c))<-M.elems loops]++[(starterKey s,starterCode s) | s<-M.elems starters]
-      ++[(builderKey b,builderCode b) | b<-M.elems builders])
-    wanted=M.elems (M.restrictKeys twins (reachableTwins twins (rootBody:map codeBody changed)))

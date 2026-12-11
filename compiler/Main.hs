@@ -22,7 +22,7 @@
 -- accepted, `fpr sol` accepts.  `fprc`-compatible direct invocation
 -- (fpr with flag/file args and no subcommand) still works, so the
 -- Makefiles don't care which name they call.
-module Main where
+module Main (main) where
 
 import qualified Publish
 import qualified Project

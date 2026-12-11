@@ -1,4 +1,10 @@
 {-# LANGUAGE LambdaCase #-}
+-- Intent: Native emission driver (`emitNative`). Bridges the checked program
+-- to per-unit assembly output: computes an executable-stamp cache key so
+-- compiler rebuilds invalidate stale units, prunes unreachable prelude and
+-- dependency definitions unless the image's module table is read reflectively,
+-- runs `linkAndOptimize`, emits cached units and C export adapters, and
+-- enforces optional stack/heap admission budgets.
 module Compiler.Compile.Emit
   ( EmitInputs (..),
     emitNative,

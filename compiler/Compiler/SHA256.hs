@@ -1,4 +1,8 @@
 {-# LANGUAGE ForeignFunctionInterface #-}
+-- Intent: Immutable Haskell wrapper over the C `sol_sha256_*` streaming
+-- primitives. Copies the underlying foreign context before every `update` and
+-- `finish` so a shared context referenced by an older VM value is never
+-- mutated in place.
 module Compiler.SHA256 (Context, new, update, finish, bytesHex) where
 
 import qualified Data.ByteString as B

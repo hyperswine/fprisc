@@ -1,8 +1,17 @@
 {-# LANGUAGE LambdaCase #-}
-{-# OPTIONS_GHC -Wno-missing-export-lists #-}
 
 -- Infer.Builtins — built-in primitive/constructor type schemes and linearity shapes.
-module Infer.Builtins where
+module Infer.Builtins
+  ( mono,
+    scheme,
+    sv,
+    builtinEnv,
+    builtinCons',
+    aotProf,
+    builtinLinShapes,
+    builtinLinShapesFor,
+  )
+where
 
 import qualified Data.Map.Strict as M
 import Core.Syntax (Name)

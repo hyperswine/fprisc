@@ -1,4 +1,11 @@
 {-# LANGUAGE LambdaCase #-}
+-- Intent: Top-level compiler driver (`compileMain`, `checkedInterface`,
+-- `recordedInterface`, `parseFile`). Keeps interface extraction on the same
+-- normal checker path as native builds (no alternate inference path;
+-- `recordedInterface` skips only the tightening safety lint for immutable
+-- committed blobs), and sequences parse -> profile/layer gate -> prelude and
+-- foreign merge -> desugar/effects/preconds -> typecheck -> safety ->
+-- linearity -> resource bounds -> `emitNative`.
 module Compile (compileMain, checkedInterface, recordedInterface, parseFile) where
 
 import Data.Maybe (fromMaybe, isJust)

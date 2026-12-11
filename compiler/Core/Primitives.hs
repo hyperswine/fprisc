@@ -1,3 +1,7 @@
+-- Intent: Shared table of Core primitive names, arities, and float-width
+-- families (`corePrims`, `primArities`, `uPrims`, `fPrimsOf`, `fPrims`), plus
+-- the erasure-boundary `$fuel` and `$sym.` naming contracts. Centralizes the
+-- primitive inventory so lowering, vector specialization, and codegen agree.
 module Core.Primitives (corePrims, primArities, uPrims, fPrimsOf, fPrims, FloatWidth(..), floatWidthName,entryTickName,linkerSymbolPrefix) where
 
 -- Compatibility spelling at the erasure boundary; typed Core uses EntryTick.

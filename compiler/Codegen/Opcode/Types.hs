@@ -1,6 +1,20 @@
 {-# OPTIONS_GHC -Werror=incomplete-patterns #-}
 -- Shared selected protocols and typed scalar/SIMD operation payloads.
-module Codegen.Opcode.Types where
+module Codegen.Opcode.Types
+  ( CommonOp (..),
+    Condition (..),
+    Width (..),
+    SimdOp (..),
+    FloatBank (..),
+    commonName,
+    conditionName,
+    floatName,
+    comparisonName,
+    simdName,
+    simdMnemonic,
+    widthPrefix,
+  )
+where
 import Codegen.IR (FloatOp(..),CmpOp(..))
 
 data CommonOp=EntryCheckTick | EntryCheck | EntryTick | EntryStatic | TickN

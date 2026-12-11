@@ -45,6 +45,133 @@ import qualified StdCheck as SC
 import Precond (splitMeasure)
 import Safety (Measure (..), MeasureKind (..), measureCheck)
 
+-- | True when every obligation was proven or guarded; the caller turns
+-- False into a non-zero exit so a proof failure fails the build.
+runStdCheck :: [STop] -> IO Bool
+runStdCheck tops0 = do
+  let tops = liftSurfaceLams tops0
+  let sigs = M.fromList [(n, (ps, ret, pcs)) | TSig n (ps, ret) pcs <- tops]
+      posts =
+        M.fromList
+          [ (drop 5 n, itv)
+            | TSig n (_, _) pcs <- tops,
+              take 5 n == "post_",
+              Just (pn, pe) <- take 1 pcs,
+              Just itv <- [predItv pn pe]
+          ]
+      clauseGroups =
+        M.toList $
+          M.fromListWith
+            (flip (++))
+            [(n, [(pats, gs, body)]) | TBind n pats gs body <- tops, n /= "main"]
+      declaredSafe n = case M.lookup n sigs of
+        Just (ps, ret, _) -> all isIntTy ps && isIntTy ret && not (isUnsafeName n)
+        Nothing -> False
+      paramItv n pn = case M.lookup n sigs of
+        Just (_, _, pcs) ->
+          case [itv | Just (x, pe) <- pcs, x == pn, (_, Just rest) <- [splitMeasure pe], Just itv <- [predItv x rest]] of
+            (i : _) -> i
+            [] -> SC.top
+        Nothing -> SC.top
+      postOf n = M.findWithDefault SC.top n posts
+      -- the frontend's verified measures, over the bridge's canonical
+      -- parameter names (matched by position with the first clause's)
+      (measures, _) = measureCheck tops0
+      measureOf n pnames = case M.lookup n measures of
+        Just (Measure _ mps (MLinear cs k0) step _) ->
+          let ren = M.fromList (zip mps pnames)
+           in Just (SC.MeasureSpec (M.mapKeys (\x -> M.findWithDefault x x ren) cs) k0 step)
+        _ -> Nothing -- a structural measure is outside the Int fragment anyway
+
+      -- bridge every clause group (foldRange itself is the builtin scheme:
+      -- its .fpr definition exists so the file also COMPILES, but the
+      -- checker sees the once-proven Fold bound instead of re-analyzing it)
+      bridged =
+        flip evalState 1000 $
+          mapM
+            ( \(n, clauses) -> do
+                let pnames = canonicalParams [ps | (ps, _, _) <- clauses]
+                res <- bridgeGroup n pnames clauses
+                pure (n, res)
+            )
+            [ (n, clauses)
+              | (n, clauses) <- clauseGroups,
+                n /= "foldRange",
+                take 5 n /= "post_",
+                not (isCoreName n) -- core.* / core_* is the raw tier: ALWAYS an opaque unsafe extern to std, even when defined
+            ]
+      bridgeGroup n pnames clauses = do
+        ecs <- mapM (bridgeClause pnames) clauses
+        pure $ do
+          cs <- sequence ecs
+          body <- clausesToBody cs
+          let params = [SC.Param pn (paramItv n pn) | pn <- pnames]
+              safety
+                | isUnsafeName n = SC.UnsafeFn
+                | otherwise = SC.SafeFn -- provisional; demotion pass below
+          pure (SC.FnDef n params (postOf n) safety (measureOf n pnames) body)
+
+      okDefs = M.fromList [(n, fd) | (n, Right fd) <- bridged]
+      failed = [(n, err) | (n, Left err) <- bridged]
+
+      -- every call target with no definition = opaque unsafe extern ω(g)
+      calledNames = nub (concat [[g | (_, g, _) <- SC.callsIn (SC.fBody fd)] | fd <- M.elems okDefs])
+      arityOf g = maximum (1 : [length as | fd <- M.elems okDefs, (_, g', as) <- SC.callsIn (SC.fBody fd), g' == g])
+      externs =
+        [ SC.FnDef
+            g
+            [SC.Param ("a" ++ show i) SC.top | i <- [1 .. arityOf g]]
+            SC.top
+            SC.UnsafeFn
+            Nothing
+            (SC.Call (negate 1) g [SC.Var ("a" ++ show i) | i <- [1 .. arityOf g]])
+          | g <- calledNames,
+            not (M.member g okDefs),
+            g `notElem` [n | (n, _) <- failed]
+        ]
+      -- an out-of-fragment function keeps its SOURCE arity: a one-parameter
+      -- stub made every caller of a multi-argument helper an arity error
+      -- (std/list.fpr's rangeGo, revOnto, zipGo, ...)
+      sourceArity n = maybe 1 (\clauses -> length (canonicalParams [ps | (ps, _, _) <- clauses])) (lookup n clauseGroups)
+      failedStubs =
+        [ SC.FnDef n [SC.Param ("a" ++ show i) SC.top | i <- [1 .. k]] SC.top SC.UnsafeFn Nothing (SC.Call (negate 2) n [SC.Var ("a" ++ show i) | i <- [1 .. k]])
+          | (n, _) <- failed,
+            let k = sourceArity n
+        ]
+
+      env0 = M.fromList [(SC.fName f, f) | f <- M.elems okDefs ++ externs ++ failedStubs]
+      -- transitive demotion: an INFERRED-safe function reaching unsafety
+      -- is quietly demoted; a DECLARED-safe one is left for the engine
+      -- to reject loudly (unsafety leaking into std is an error).
+      unsafeSet = fixpt (S.fromList [SC.fName f | f <- M.elems env0, SC.fSafety f == SC.UnsafeFn])
+      fixpt s =
+        let s' =
+              s
+                `S.union` S.fromList
+                  [ SC.fName f
+                    | f <- M.elems env0,
+                      not (declaredSafe (SC.fName f)),
+                      any (`S.member` s) (SC.callees f)
+                  ]
+         in if s' == s then s else fixpt s'
+      demote f
+        | SC.fName f `S.member` unsafeSet, not (declaredSafe (SC.fName f)) = f {SC.fSafety = SC.UnsafeFn}
+        | otherwise = f
+      prog = map demote (M.elems okDefs) ++ externs ++ failedStubs
+
+  mapM_
+    (\(n, err) -> putStrLn ("std: " ++ n ++ ": NOT in the checkable fragment (" ++ err ++ ")" ++ if declaredSafe n then "  <-- signed Int function: this is an error" else "  (inferred unsafe, opaque cost)"))
+    failed
+  case [n | (n, _) <- failed, declaredSafe n] of
+    (_ : _) -> putStrLn "stdcheck: FAILED (signed functions outside the fragment)" >> pure False
+    [] -> case SC.compile prog of
+      Left errs -> mapM_ (putStrLn . SC.showErr) errs >> putStrLn "stdcheck: FAILED" >> pure False
+      Right c -> do
+        putStr (SC.report [f | f <- prog, M.member (SC.fName f) okDefs] c)
+        True <$ putStrLn "stdcheck: OK — every obligation above is either PROVEN or carries an inserted DYNAMIC check; ω terms mark exactly where unsafe cost enters."
+
+-- Helpers
+
 --------------------------------------------------------------------------
 -- interval extraction from the contract predicate fragment
 --------------------------------------------------------------------------
@@ -275,127 +402,3 @@ isUnsafeName n = "unsafe" `isInfixOf` map toLower n
 isCoreName :: Name -> Bool
 isCoreName n = take 5 n == "core_" || take 5 n == "core."
 
--- | True when every obligation was proven or guarded; the caller turns
--- False into a non-zero exit so a proof failure fails the build.
-runStdCheck :: [STop] -> IO Bool
-runStdCheck tops0 = do
-  let tops = liftSurfaceLams tops0
-  let sigs = M.fromList [(n, (ps, ret, pcs)) | TSig n (ps, ret) pcs <- tops]
-      posts =
-        M.fromList
-          [ (drop 5 n, itv)
-            | TSig n (_, _) pcs <- tops,
-              take 5 n == "post_",
-              Just (pn, pe) <- take 1 pcs,
-              Just itv <- [predItv pn pe]
-          ]
-      clauseGroups =
-        M.toList $
-          M.fromListWith
-            (flip (++))
-            [(n, [(pats, gs, body)]) | TBind n pats gs body <- tops, n /= "main"]
-      declaredSafe n = case M.lookup n sigs of
-        Just (ps, ret, _) -> all isIntTy ps && isIntTy ret && not (isUnsafeName n)
-        Nothing -> False
-      paramItv n pn = case M.lookup n sigs of
-        Just (_, _, pcs) ->
-          case [itv | Just (x, pe) <- pcs, x == pn, (_, Just rest) <- [splitMeasure pe], Just itv <- [predItv x rest]] of
-            (i : _) -> i
-            [] -> SC.top
-        Nothing -> SC.top
-      postOf n = M.findWithDefault SC.top n posts
-      -- the frontend's verified measures, over the bridge's canonical
-      -- parameter names (matched by position with the first clause's)
-      (measures, _) = measureCheck tops0
-      measureOf n pnames = case M.lookup n measures of
-        Just (Measure _ mps (MLinear cs k0) step _) ->
-          let ren = M.fromList (zip mps pnames)
-           in Just (SC.MeasureSpec (M.mapKeys (\x -> M.findWithDefault x x ren) cs) k0 step)
-        _ -> Nothing -- a structural measure is outside the Int fragment anyway
-
-      -- bridge every clause group (foldRange itself is the builtin scheme:
-      -- its .fpr definition exists so the file also COMPILES, but the
-      -- checker sees the once-proven Fold bound instead of re-analyzing it)
-      bridged =
-        flip evalState 1000 $
-          mapM
-            ( \(n, clauses) -> do
-                let pnames = canonicalParams [ps | (ps, _, _) <- clauses]
-                res <- bridgeGroup n pnames clauses
-                pure (n, res)
-            )
-            [ (n, clauses)
-              | (n, clauses) <- clauseGroups,
-                n /= "foldRange",
-                take 5 n /= "post_",
-                not (isCoreName n) -- core.* / core_* is the raw tier: ALWAYS an opaque unsafe extern to std, even when defined
-            ]
-      bridgeGroup n pnames clauses = do
-        ecs <- mapM (bridgeClause pnames) clauses
-        pure $ do
-          cs <- sequence ecs
-          body <- clausesToBody cs
-          let params = [SC.Param pn (paramItv n pn) | pn <- pnames]
-              safety
-                | isUnsafeName n = SC.UnsafeFn
-                | otherwise = SC.SafeFn -- provisional; demotion pass below
-          pure (SC.FnDef n params (postOf n) safety (measureOf n pnames) body)
-
-      okDefs = M.fromList [(n, fd) | (n, Right fd) <- bridged]
-      failed = [(n, err) | (n, Left err) <- bridged]
-
-      -- every call target with no definition = opaque unsafe extern ω(g)
-      calledNames = nub (concat [[g | (_, g, _) <- SC.callsIn (SC.fBody fd)] | fd <- M.elems okDefs])
-      arityOf g = maximum (1 : [length as | fd <- M.elems okDefs, (_, g', as) <- SC.callsIn (SC.fBody fd), g' == g])
-      externs =
-        [ SC.FnDef
-            g
-            [SC.Param ("a" ++ show i) SC.top | i <- [1 .. arityOf g]]
-            SC.top
-            SC.UnsafeFn
-            Nothing
-            (SC.Call (negate 1) g [SC.Var ("a" ++ show i) | i <- [1 .. arityOf g]])
-          | g <- calledNames,
-            not (M.member g okDefs),
-            g `notElem` [n | (n, _) <- failed]
-        ]
-      -- an out-of-fragment function keeps its SOURCE arity: a one-parameter
-      -- stub made every caller of a multi-argument helper an arity error
-      -- (std/list.fpr's rangeGo, revOnto, zipGo, ...)
-      sourceArity n = maybe 1 (\clauses -> length (canonicalParams [ps | (ps, _, _) <- clauses])) (lookup n clauseGroups)
-      failedStubs =
-        [ SC.FnDef n [SC.Param ("a" ++ show i) SC.top | i <- [1 .. k]] SC.top SC.UnsafeFn Nothing (SC.Call (negate 2) n [SC.Var ("a" ++ show i) | i <- [1 .. k]])
-          | (n, _) <- failed,
-            let k = sourceArity n
-        ]
-
-      env0 = M.fromList [(SC.fName f, f) | f <- M.elems okDefs ++ externs ++ failedStubs]
-      -- transitive demotion: an INFERRED-safe function reaching unsafety
-      -- is quietly demoted; a DECLARED-safe one is left for the engine
-      -- to reject loudly (unsafety leaking into std is an error).
-      unsafeSet = fixpt (S.fromList [SC.fName f | f <- M.elems env0, SC.fSafety f == SC.UnsafeFn])
-      fixpt s =
-        let s' =
-              s
-                `S.union` S.fromList
-                  [ SC.fName f
-                    | f <- M.elems env0,
-                      not (declaredSafe (SC.fName f)),
-                      any (`S.member` s) (SC.callees f)
-                  ]
-         in if s' == s then s else fixpt s'
-      demote f
-        | SC.fName f `S.member` unsafeSet, not (declaredSafe (SC.fName f)) = f {SC.fSafety = SC.UnsafeFn}
-        | otherwise = f
-      prog = map demote (M.elems okDefs) ++ externs ++ failedStubs
-
-  mapM_
-    (\(n, err) -> putStrLn ("std: " ++ n ++ ": NOT in the checkable fragment (" ++ err ++ ")" ++ if declaredSafe n then "  <-- signed Int function: this is an error" else "  (inferred unsafe, opaque cost)"))
-    failed
-  case [n | (n, _) <- failed, declaredSafe n] of
-    (_ : _) -> putStrLn "stdcheck: FAILED (signed functions outside the fragment)" >> pure False
-    [] -> case SC.compile prog of
-      Left errs -> mapM_ (putStrLn . SC.showErr) errs >> putStrLn "stdcheck: FAILED" >> pure False
-      Right c -> do
-        putStr (SC.report [f | f <- prog, M.member (SC.fName f) okDefs] c)
-        True <$ putStrLn "stdcheck: OK — every obligation above is either PROVEN or carries an inserted DYNAMIC check; ω terms mark exactly where unsafe cost enters."

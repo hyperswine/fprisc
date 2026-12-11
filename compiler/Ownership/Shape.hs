@@ -1,9 +1,40 @@
 {-# OPTIONS_GHC -O2 #-}
-{-# OPTIONS_GHC -Wno-missing-export-lists #-}
 {-# LANGUAGE LambdaCase, TupleSections #-}
 
 -- Ownership vocabulary/substitution independent of either AST or inference.
-module Ownership.Shape where
+module Ownership.Shape
+  ( LShape (..),
+    Finding (..),
+    isLin,
+    hardLin,
+    eraseVars,
+    lcon,
+    lown,
+    substL,
+    matchL,
+    bindingsL,
+    demandOwnership,
+    joinLShape,
+    projectOwnership,
+    updateOwnership,
+    fnParamShape,
+    fnPathName,
+    fnVarInfo,
+    fnVarNested,
+    heldVar,
+    fieldVar,
+    heldOf,
+    heldOfVar,
+    heldVarsAt,
+    heldAt,
+    fnResultShape,
+    fnResultArity,
+    callableArity,
+    repeatedCallbackPrims,
+    closureShape,
+    atFinding,
+  )
+where
 
 import Source.Span
 import Data.List ( nub )

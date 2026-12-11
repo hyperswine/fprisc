@@ -1,9 +1,34 @@
 {-# OPTIONS_GHC -O2 #-}
-{-# OPTIONS_GHC -Wno-missing-export-lists #-}
 {-# LANGUAGE LambdaCase, TupleSections #-}
 
 -- Token parsers and lexical identifier rules.
-module Frontend.Lexer where
+module Frontend.Lexer
+  ( Gate (..),
+    P,
+    effectsOn,
+    setEffects,
+    usedEffects,
+    sc,
+    lexeme,
+    symbol,
+    identChar,
+    reserved,
+    dottedIdent,
+    lowerName,
+    pName,
+    lowerNameRaw,
+    upperName,
+    integer,
+    integerN,
+    parens,
+    braces,
+    brackets,
+    dotTerm,
+    pipeSep,
+    eqSign,
+    keyword,
+  )
+where
 
 import Control.Monad ( when, void )
 import Control.Monad.State.Strict ( State, gets, lift, modify' )

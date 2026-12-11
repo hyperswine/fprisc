@@ -1,10 +1,17 @@
 {-# LANGUAGE FlexibleContexts #-}
 {-# LANGUAGE LambdaCase #-}
-{-# OPTIONS_GHC -Wno-missing-export-lists #-}
 
 -- Infer.Operators — post-solve operator resolution, polymorphic equality float checks,
 -- and vector layout evidence propagation.
-module Infer.Operators where
+module Infer.Operators
+  ( carrierReps,
+    headCon,
+    checkEqInstances,
+    resolveSites,
+    layoutParam,
+    prepareVectorEvidence,
+  )
+where
 
 import Control.Monad (foldM, forM, forM_, when)
 import Control.Monad.State.Strict (gets, modify)

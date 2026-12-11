@@ -53,60 +53,6 @@ import System.Process (readProcess)
 import System.Environment (lookupEnv)
 import System.IO (hPutStrLn, stderr)
 
-readIORefMap :: Data.IORef.IORef (M.Map FilePath ModUnit) -> IO [(FilePath, ModUnit)]
-readIORefMap ref = M.toList <$> readIORef ref
-
-dbPath, storeDir :: FilePath
-dbPath = ".fpr/versions.db"
-storeDir = ".fpr/store"
-
--- one line per binding, append-only: name<SP>version<SP>hash
-retiredPath :: FilePath
-retiredPath = ".fpr/versions.retired"
-
-readDb :: IO [(String, String, String)]
-readDb = do
-  ok <- doesFileExist dbPath
-  if not ok
-    then pure []
-    else do
-      ls <- lines <$> readFile dbPath
-      let entries = [(n, v, pinForm h) | l <- ls, [n, v, h] <- [words l]]
-          legacy = [n ++ " " ++ v ++ " " ++ h | (n, v, PinLegacy h) <- entries]
-      case legacy of
-       [] -> pure ()
-       (l0 : _) -> do
-        hPutStrLn stderr (dbPath ++ ": " ++ show (length legacy) ++ " version(s) recorded with a pre-1.0 module hash (FNV-1a-64), e.g. " ++ l0)
-        hPutStrLn stderr ("  " ++ legacyPinMessage)
-        exitFailure
-      pure [(n, v, h) | (n, v, PinB3 h) <- entries]
-
--- ---- the exported signature of a module ---------------------------------
--- name + arity for every binding, full rendered sig for every TSig,
--- constructor shapes for every Type.  Sorted, so subset = compatibility.
-sigOf :: [STop] -> [String]
-sigOf source =
-  let tops = stripPosTops source
-   in sort $
-    [ "fn " ++ n ++ "/" ++ show (length ps) | TBind n ps _ _ <- tops ]
-      -- the resource bounds are part of the written interface: a changed
-      -- bound (wider or tighter) is a different signature, hence a major
-      -- version -- callers compose on the declared bound
-      ++ [ "sig " ++ n ++ " : " ++ show (ps, r) ++ " | contracts " ++ show pres | TSig n (ps, r) pres <- tops ]
-      ++ [ "type " ++ n ++ " " ++ show (lin, ps, cs) | TType n lin ps cs <- tops ]
-
-subsetOf :: [String] -> [String] -> Bool
-subsetOf old new = all (`elem` new) old
-
-bump :: Bool -> String -> String
-bump major v =
-  let (mj, mn) = case break (== '.') (dropWhile (== 'v') v) of
-        (a, '.' : b) -> (readI a, readI b)
-        (a, _) -> (readI a, 0)
-      readI s = fromMaybe 0 (readMaybe s)
-      readMaybe s = case reads s of [(x, "")] -> Just x; _ -> Nothing :: Maybe Int
-   in if major then "v" ++ show (mj + 1) ++ ".0" else "v" ++ show mj ++ "." ++ show (mn + 1)
-
 commitMain :: [String] -> IO ()
 commitMain args = do
   let major = "--major" `elem` args
@@ -274,24 +220,6 @@ commitMain args = do
           unless (muHash mu == h) $ hPutStrLn stderr "commit refused: prior version blob hash mismatch" >> exitFailure
           pure mu
 
-replaceAll :: String -> String -> String -> String
-replaceAll from to = go
-  where
-    go [] = []
-    go t@(c : rest)
-      | from `isPrefixOf` t = to ++ go (drop (length from) t)
-      | otherwise = c : go rest
-
--- Run a checker step that reports through exitFailure; on failure name what
--- was refused (the checker's own diagnostics are already printed above).
-checkedOrRefuse :: String -> IO a -> IO a
-checkedOrRefuse why act = do
-  r <- try act
-  case r of
-    Right x -> pure x
-    Left (ExitFailure _) -> hPutStrLn stderr why >> exitFailure
-    Left ExitSuccess -> throwIO ExitSuccess
-
 -- ---- fpr pin: write the pins `fpr commit` asks for --------------------------
 --
 --   fpr pin <module.fpr>             pin every unpinned `use "spec"` in the file
@@ -340,6 +268,158 @@ pinMain args = do
     splitComma t = case break (== ',') t of
       (a, ',' : b) -> filter (not . null) [a] ++ splitComma b
       (a, _) -> filter (not . null) [a]
+
+versionsMain :: [String] -> IO ()
+versionsMain args = do
+  db <- readDb
+  let sel = case args of [n] -> [e | e@(n', _, _) <- db, n' == n]; _ -> db
+  case sel of
+    [] -> putStrLn "(no committed versions)"
+    es -> mapM_ (\(n, v, h) -> putStrLn (n ++ "." ++ v ++ "  use \"" ++ n ++ "#" ++ showModuleHash h ++ "\"")) es
+
+pushMain :: [String] -> IO ()
+pushMain args = do
+  name <- case args of
+    [n] -> pure n
+    _ -> hPutStrLn stderr "usage: fpr push <name>   (pushes every committed version)" >> exitFailure >> pure ""
+  srv <- serverUrl
+  db <- readDb
+  let mine = [(v, h) | (n, v, h) <- db, n == name]
+  when (null mine) $ hPutStrLn stderr ("push: no committed versions of " ++ name) >> exitFailure
+  mapM_
+    ( \(v, h) -> do
+        let blob = storeDir ++ "/" ++ storeBlobName h
+        up <- curl ["-X", "POST", "--data-binary", "@" ++ blob, srv ++ "/upload"]
+        case jstr "hash" up of
+          Nothing -> hPutStrLn stderr ("push: upload failed: " ++ up) >> exitFailure
+          Just sh -> do
+            r <- curl ["-X", "POST", "-H", "Content-Type: application/json",
+                       "-d", "{\"hash\":\"" ++ sh ++ "\"}",
+                       srv ++ "/index/" ++ name ++ "/" ++ v]
+            putStrLn ("pushed " ++ name ++ "." ++ v ++ "  pin #" ++ showModuleHash h ++ "  blob " ++ take 18 sh ++ "…  " ++ (if "already" `isInfixOf` r then "(already registered)" else "ok"))
+    )
+    mine
+
+pullMain :: [String] -> IO ()
+pullMain args = do
+  spec <- case args of
+    [n] -> pure n
+    _ -> hPutStrLn stderr "usage: fpr pull <name>[.vX.Y]" >> exitFailure >> pure ""
+  srv <- serverUrl
+  let (name, wantV) = case break (== '.') spec of
+        (n, "") -> (n, Nothing)
+        (n, '.' : v) -> (n, Just v)
+        (n, _) -> (n, Nothing)
+  idx <- curl [srv ++ "/index/" ++ name]
+  vs <- case versionsOf idx of
+    [] -> hPutStrLn stderr ("pull: no such package: " ++ name ++ " (" ++ take 80 idx ++ ")") >> exitFailure >> pure []
+    xs -> pure xs
+  let pick = case wantV of
+        Nothing -> [last vs]
+        Just v -> [p | p@(v', _) <- vs, v' == v]
+  case pick of
+    [] -> hPutStrLn stderr ("pull: version not found; available: " ++ show (map fst vs)) >> exitFailure
+    ((v, sh) : _) -> do
+      blob <- curl [srv ++ "/blob/" ++ sh]
+      let tmp = ".fpr/pull.tmp.fpr"
+      createDirectoryIfMissing True storeDir
+      writeFile tmp blob
+      cache <- newIORef M.empty
+      r <- loadModule cache [] tmp
+      case r of
+        Left e -> hPutStrLn stderr ("pull: fetched blob does not load: " ++ e) >> exitFailure
+        Right mu -> do
+          let ph = muHash mu
+          copyFile tmp (storeDir ++ "/" ++ storeBlobName ph)
+          db <- readDb
+          unless (any (\(n', v', h') -> n' == name && v' == v && h' == ph) db) $
+            appendFile dbPath (name ++ " " ++ v ++ " " ++ showModuleHash ph ++ "\n")
+          putStrLn ("pulled " ++ name ++ "." ++ v ++ " -> .fpr/store, pin it:  use \"" ++ name ++ "#" ++ showModuleHash ph ++ "\"")
+  where
+    -- the /index/{name} JSON: versions:[{version,hash,...},...] in order
+    versionsOf s = go s
+      where
+        go t = case jstr "version" t of
+          Nothing -> []
+          Just v ->
+            let rest = drop 1 (snd (break (== '}') t))
+             in case jstr "hash" t of
+                  Just h -> (v, h) : go rest
+                  Nothing -> go rest
+
+-- Helpers
+
+readIORefMap :: Data.IORef.IORef (M.Map FilePath ModUnit) -> IO [(FilePath, ModUnit)]
+readIORefMap ref = M.toList <$> readIORef ref
+
+dbPath, storeDir :: FilePath
+dbPath = ".fpr/versions.db"
+storeDir = ".fpr/store"
+
+-- one line per binding, append-only: name<SP>version<SP>hash
+retiredPath :: FilePath
+retiredPath = ".fpr/versions.retired"
+
+readDb :: IO [(String, String, String)]
+readDb = do
+  ok <- doesFileExist dbPath
+  if not ok
+    then pure []
+    else do
+      ls <- lines <$> readFile dbPath
+      let entries = [(n, v, pinForm h) | l <- ls, [n, v, h] <- [words l]]
+          legacy = [n ++ " " ++ v ++ " " ++ h | (n, v, PinLegacy h) <- entries]
+      case legacy of
+       [] -> pure ()
+       (l0 : _) -> do
+        hPutStrLn stderr (dbPath ++ ": " ++ show (length legacy) ++ " version(s) recorded with a pre-1.0 module hash (FNV-1a-64), e.g. " ++ l0)
+        hPutStrLn stderr ("  " ++ legacyPinMessage)
+        exitFailure
+      pure [(n, v, h) | (n, v, PinB3 h) <- entries]
+
+-- ---- the exported signature of a module ---------------------------------
+-- name + arity for every binding, full rendered sig for every TSig,
+-- constructor shapes for every Type.  Sorted, so subset = compatibility.
+sigOf :: [STop] -> [String]
+sigOf source =
+  let tops = stripPosTops source
+   in sort $
+    [ "fn " ++ n ++ "/" ++ show (length ps) | TBind n ps _ _ <- tops ]
+      -- the resource bounds are part of the written interface: a changed
+      -- bound (wider or tighter) is a different signature, hence a major
+      -- version -- callers compose on the declared bound
+      ++ [ "sig " ++ n ++ " : " ++ show (ps, r) ++ " | contracts " ++ show pres | TSig n (ps, r) pres <- tops ]
+      ++ [ "type " ++ n ++ " " ++ show (lin, ps, cs) | TType n lin ps cs <- tops ]
+
+subsetOf :: [String] -> [String] -> Bool
+subsetOf old new = all (`elem` new) old
+
+bump :: Bool -> String -> String
+bump major v =
+  let (mj, mn) = case break (== '.') (dropWhile (== 'v') v) of
+        (a, '.' : b) -> (readI a, readI b)
+        (a, _) -> (readI a, 0)
+      readI s = fromMaybe 0 (readMaybe s)
+      readMaybe s = case reads s of [(x, "")] -> Just x; _ -> Nothing :: Maybe Int
+   in if major then "v" ++ show (mj + 1) ++ ".0" else "v" ++ show mj ++ "." ++ show (mn + 1)
+
+replaceAll :: String -> String -> String -> String
+replaceAll from to = go
+  where
+    go [] = []
+    go t@(c : rest)
+      | from `isPrefixOf` t = to ++ go (drop (length from) t)
+      | otherwise = c : go rest
+
+-- Run a checker step that reports through exitFailure; on failure name what
+-- was refused (the checker's own diagnostics are already printed above).
+checkedOrRefuse :: String -> IO a -> IO a
+checkedOrRefuse why act = do
+  r <- try act
+  case r of
+    Right x -> pure x
+    Left (ExitFailure _) -> hPutStrLn stderr why >> exitFailure
+    Left ExitSuccess -> throwIO ExitSuccess
 
 data PinMode = PinMode {pmDeps :: Bool, pmDry :: Bool, pmUpdateAll :: Bool, pmUpdateOnly :: [String]}
 
@@ -528,80 +608,3 @@ jstr key s = case breakOn ("\"" ++ key ++ "\":") s of
         go [] = Nothing
         go t@(_ : r) = if pat `isPrefixOf` t then Just t else go r
 
-pushMain :: [String] -> IO ()
-pushMain args = do
-  name <- case args of
-    [n] -> pure n
-    _ -> hPutStrLn stderr "usage: fpr push <name>   (pushes every committed version)" >> exitFailure >> pure ""
-  srv <- serverUrl
-  db <- readDb
-  let mine = [(v, h) | (n, v, h) <- db, n == name]
-  when (null mine) $ hPutStrLn stderr ("push: no committed versions of " ++ name) >> exitFailure
-  mapM_
-    ( \(v, h) -> do
-        let blob = storeDir ++ "/" ++ storeBlobName h
-        up <- curl ["-X", "POST", "--data-binary", "@" ++ blob, srv ++ "/upload"]
-        case jstr "hash" up of
-          Nothing -> hPutStrLn stderr ("push: upload failed: " ++ up) >> exitFailure
-          Just sh -> do
-            r <- curl ["-X", "POST", "-H", "Content-Type: application/json",
-                       "-d", "{\"hash\":\"" ++ sh ++ "\"}",
-                       srv ++ "/index/" ++ name ++ "/" ++ v]
-            putStrLn ("pushed " ++ name ++ "." ++ v ++ "  pin #" ++ showModuleHash h ++ "  blob " ++ take 18 sh ++ "…  " ++ (if "already" `isInfixOf` r then "(already registered)" else "ok"))
-    )
-    mine
-
-pullMain :: [String] -> IO ()
-pullMain args = do
-  spec <- case args of
-    [n] -> pure n
-    _ -> hPutStrLn stderr "usage: fpr pull <name>[.vX.Y]" >> exitFailure >> pure ""
-  srv <- serverUrl
-  let (name, wantV) = case break (== '.') spec of
-        (n, "") -> (n, Nothing)
-        (n, '.' : v) -> (n, Just v)
-        (n, _) -> (n, Nothing)
-  idx <- curl [srv ++ "/index/" ++ name]
-  vs <- case versionsOf idx of
-    [] -> hPutStrLn stderr ("pull: no such package: " ++ name ++ " (" ++ take 80 idx ++ ")") >> exitFailure >> pure []
-    xs -> pure xs
-  let pick = case wantV of
-        Nothing -> [last vs]
-        Just v -> [p | p@(v', _) <- vs, v' == v]
-  case pick of
-    [] -> hPutStrLn stderr ("pull: version not found; available: " ++ show (map fst vs)) >> exitFailure
-    ((v, sh) : _) -> do
-      blob <- curl [srv ++ "/blob/" ++ sh]
-      let tmp = ".fpr/pull.tmp.fpr"
-      createDirectoryIfMissing True storeDir
-      writeFile tmp blob
-      cache <- newIORef M.empty
-      r <- loadModule cache [] tmp
-      case r of
-        Left e -> hPutStrLn stderr ("pull: fetched blob does not load: " ++ e) >> exitFailure
-        Right mu -> do
-          let ph = muHash mu
-          copyFile tmp (storeDir ++ "/" ++ storeBlobName ph)
-          db <- readDb
-          unless (any (\(n', v', h') -> n' == name && v' == v && h' == ph) db) $
-            appendFile dbPath (name ++ " " ++ v ++ " " ++ showModuleHash ph ++ "\n")
-          putStrLn ("pulled " ++ name ++ "." ++ v ++ " -> .fpr/store, pin it:  use \"" ++ name ++ "#" ++ showModuleHash ph ++ "\"")
-  where
-    -- the /index/{name} JSON: versions:[{version,hash,...},...] in order
-    versionsOf s = go s
-      where
-        go t = case jstr "version" t of
-          Nothing -> []
-          Just v ->
-            let rest = drop 1 (snd (break (== '}') t))
-             in case jstr "hash" t of
-                  Just h -> (v, h) : go rest
-                  Nothing -> go rest
-
-versionsMain :: [String] -> IO ()
-versionsMain args = do
-  db <- readDb
-  let sel = case args of [n] -> [e | e@(n', _, _) <- db, n' == n]; _ -> db
-  case sel of
-    [] -> putStrLn "(no committed versions)"
-    es -> mapM_ (\(n, v, h) -> putStrLn (n ++ "." ++ v ++ "  use \"" ++ n ++ "#" ++ showModuleHash h ++ "\"")) es

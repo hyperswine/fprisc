@@ -19,107 +19,6 @@ import Data.Functor.Identity (runIdentity)
 import qualified Data.Map.Strict as M
 import qualified Data.Set as S
 
-children e=getConst (mapChildrenM (Const . (:[])) e)
-size e=1+sum (map size (children e))
-uses b e=binderId b `elem` localUses e
-local b e=case exprNode (unNote e) of Var (Local u)->u==binderId b;_->False
-isNil e=case exprNode (strip e) of
-  Construct "Nil" []->True
-  Var (Global "Nil" _)->True
-  ListValue []->True
-  _->False
-strip e=case exprNode e of
-  Note x->strip x
-  Sequence a b | EntryTick<-exprNode a->strip b
-  Let _ rhs b | EntryTick<-exprNode rhs->strip b
-  _->e
-cons e=case exprNode (unNote e) of
-  Construct "Cons" [h,t]->Just (h,t)
-  _->case applicationSpine e of
-    (f,[h,t]) | Var (Global "Cons" _)<-exprNode f->Just (h,t)
-    _->Nothing
--- Only identity aliases and an irrefutable parameter rebinding disappear.
--- Effects, entry ticks, refutable matches and guards retain their positions.
-canonical e=step (runIdentity (mapChildrenM (pure . canonical) e))
-  where
-    step x=case exprNode x of
-      Note b->b
-      Let b rhs body | Var (Local uid)<-exprNode rhs->canonical (renameUses (M.singleton (binderId b) uid) body)
-      Let b rhs body | local b body->rhs
-      -- Specialization stages the new accumulator before its self call.
-      -- Sink only into that single argument, across evaluated locals. Never
-      -- float callback work across an effect, trap, capture, or another use.
-      Let b rhs body | CodeCall k caps args<-exprNode body,
-        binderId b `notElem` caps,
-        (before,arg:after)<-break (local b) args,
-        all evaluatedLocal before,all (not . uses b) (before++after),local b arg->
-          body {exprNode=CodeCall k caps (before++[rhs]++after)}
-      MatchTail (FunctionMatch _) args [Alternative pats [] body] _
-        | length args==length pats,Just pairs<-traverse pair (zip pats args)->canonical (renameUses (M.fromList pairs) body)
-      -- Clauses that only name the parameters and test at most one Bool guard
-      -- each are an if-chain: `f n acc | n <= 0 = rev acc Nil` then
-      -- `f n acc = f (n - 1) (x :: acc)`.  Each clause rebinds every parameter
-      -- (its own names), and the match reads the accumulator as an argument,
-      -- so the builder check below saw the accumulator used and declined.
-      -- Guards still run in clause order; the first clause without a guard
-      -- ends the chain (the ones after it, and the fallback, were unreachable).
-      MatchTail (FunctionMatch _) args alts fallback
-        | length alts>1,Just chain<-guardChain args alts fallback->canonical chain
-      _->x
-      where
-        guardChain args alts fallback=foldr link (Just fallback) alts
-          where
-            link (Alternative pats gs body) next=do
-              if length pats/=length args then Nothing else Just ()
-              pairs<-traverse pairOrWild (zip pats args)
-              let names=M.fromList [p | Just p<-pairs]
-                  body'=renameUses names body
-              case gs of
-                [] -> Just body'
-                [BoolGuard g] -> do
-                  rest<-next
-                  Just x {exprNode=If (renameUses names g) body' rest}
-                _ -> Nothing
-        pairOrWild (p,a)=case (patNode p,exprNode a) of
-          (Bind b,Var (Local uid))->Just (Just (binderId b,uid))
-          (Wildcard,_)->Just Nothing
-          _->Nothing
-    evaluatedLocal a=case exprNode a of Var (Local _)->True;IntValue _->True;BoolValue _->True;_->False
-    pair (p,a)=case (patNode p,exprNode a) of (Bind b,Var (Local uid))->Just (binderId b,uid);_->Nothing
-
--- Calls use identities, and reverse helpers are proved from checked bodies.
-call scope e=case exprNode (unNote e) of
-  CodeCall k caps args->do
-    bs<-traverse (`M.lookup` scope) caps
-    pure (CodeTarget k,map ref bs++args)
-  _->case applicationSpine e of
-    (f,args)|Var (Global n _)<-exprNode f->Just (RootTarget n,args)
-    _->Nothing
-  where ref b=Expr (binderType b) (binderShape b) Generated Nothing (Var (Local (binderId b)))
-
-listCase e=case exprNode (strip e) of
-  MatchTail CaseMatch [xs] [Alternative [pn] [] no,Alternative [pc] [] yes] fallback
-    | ConstructorPattern "Nil" []<-patNode pn,
-      ConstructorPattern "Cons" [ph,pt]<-patNode pc,
-      Bind h<-patNode ph,Bind t<-patNode pt,Fail _<-exprNode fallback->Just (xs,no,h,t,yes)
-  _->Nothing
-
-reverseHelpers snapshot=(revOntos,reverses)
-  where
-    templates=catalogTemplates snapshot
-    revOntos=M.keysSet (M.filterWithKey rev templates)
-    reverses=M.keysSet (M.filter reverse' templates)
-    rev key (Template [] [xs,acc] raw _ _)=case listCase (canonical raw) of
-      Just (scrut,no,h,t,yes)|local xs scrut,local acc (strip no),
-        Just (self,[tl,cell])<-call M.empty (strip yes),self==key,
-        local t tl,Just (hd,tail')<-cons (strip cell)->local h hd && local acc tail'
-      _->False
-    rev _ _=False
-    reverse' (Template [] [xs] raw _ _)=case call M.empty (strip (canonical raw)) of
-      Just (k,[arg,n]) -> S.member k revOntos && local xs arg && isNil n
-      _->False
-    reverse' _=False
-
 data TrmcPlan=TrmcPlan (S.Set Target,S.Set Target) (S.Set Target)
 planTrmc :: Catalog -> TrmcPlan
 planTrmc snapshot=TrmcPlan (reverseHelpers snapshot) (close sensitive)
@@ -336,3 +235,107 @@ trmcClosed (Namespace ns) types@(TypeContext linears _) (TrmcPlan (revOntos,reve
       result<-cloneExpr (bind x xs (bind y ys (match (ref x) (ref y) entry)))
       modify (\(Build n cs l a)->Build n cs l (a+1))
       pure result
+
+-- Helpers
+
+children e=getConst (mapChildrenM (Const . (:[])) e)
+size e=1+sum (map size (children e))
+uses b e=binderId b `elem` localUses e
+local b e=case exprNode (unNote e) of Var (Local u)->u==binderId b;_->False
+isNil e=case exprNode (strip e) of
+  Construct "Nil" []->True
+  Var (Global "Nil" _)->True
+  ListValue []->True
+  _->False
+strip e=case exprNode e of
+  Note x->strip x
+  Sequence a b | EntryTick<-exprNode a->strip b
+  Let _ rhs b | EntryTick<-exprNode rhs->strip b
+  _->e
+cons e=case exprNode (unNote e) of
+  Construct "Cons" [h,t]->Just (h,t)
+  _->case applicationSpine e of
+    (f,[h,t]) | Var (Global "Cons" _)<-exprNode f->Just (h,t)
+    _->Nothing
+-- Only identity aliases and an irrefutable parameter rebinding disappear.
+-- Effects, entry ticks, refutable matches and guards retain their positions.
+canonical e=step (runIdentity (mapChildrenM (pure . canonical) e))
+  where
+    step x=case exprNode x of
+      Note b->b
+      Let b rhs body | Var (Local uid)<-exprNode rhs->canonical (renameUses (M.singleton (binderId b) uid) body)
+      Let b rhs body | local b body->rhs
+      -- Specialization stages the new accumulator before its self call.
+      -- Sink only into that single argument, across evaluated locals. Never
+      -- float callback work across an effect, trap, capture, or another use.
+      Let b rhs body | CodeCall k caps args<-exprNode body,
+        binderId b `notElem` caps,
+        (before,arg:after)<-break (local b) args,
+        all evaluatedLocal before,all (not . uses b) (before++after),local b arg->
+          body {exprNode=CodeCall k caps (before++[rhs]++after)}
+      MatchTail (FunctionMatch _) args [Alternative pats [] body] _
+        | length args==length pats,Just pairs<-traverse pair (zip pats args)->canonical (renameUses (M.fromList pairs) body)
+      -- Clauses that only name the parameters and test at most one Bool guard
+      -- each are an if-chain: `f n acc | n <= 0 = rev acc Nil` then
+      -- `f n acc = f (n - 1) (x :: acc)`.  Each clause rebinds every parameter
+      -- (its own names), and the match reads the accumulator as an argument,
+      -- so the builder check below saw the accumulator used and declined.
+      -- Guards still run in clause order; the first clause without a guard
+      -- ends the chain (the ones after it, and the fallback, were unreachable).
+      MatchTail (FunctionMatch _) args alts fallback
+        | length alts>1,Just chain<-guardChain args alts fallback->canonical chain
+      _->x
+      where
+        guardChain args alts fallback=foldr link (Just fallback) alts
+          where
+            link (Alternative pats gs body) next=do
+              if length pats/=length args then Nothing else Just ()
+              pairs<-traverse pairOrWild (zip pats args)
+              let names=M.fromList [p | Just p<-pairs]
+                  body'=renameUses names body
+              case gs of
+                [] -> Just body'
+                [BoolGuard g] -> do
+                  rest<-next
+                  Just x {exprNode=If (renameUses names g) body' rest}
+                _ -> Nothing
+        pairOrWild (p,a)=case (patNode p,exprNode a) of
+          (Bind b,Var (Local uid))->Just (Just (binderId b,uid))
+          (Wildcard,_)->Just Nothing
+          _->Nothing
+    evaluatedLocal a=case exprNode a of Var (Local _)->True;IntValue _->True;BoolValue _->True;_->False
+    pair (p,a)=case (patNode p,exprNode a) of (Bind b,Var (Local uid))->Just (binderId b,uid);_->Nothing
+
+-- Calls use identities, and reverse helpers are proved from checked bodies.
+call scope e=case exprNode (unNote e) of
+  CodeCall k caps args->do
+    bs<-traverse (`M.lookup` scope) caps
+    pure (CodeTarget k,map ref bs++args)
+  _->case applicationSpine e of
+    (f,args)|Var (Global n _)<-exprNode f->Just (RootTarget n,args)
+    _->Nothing
+  where ref b=Expr (binderType b) (binderShape b) Generated Nothing (Var (Local (binderId b)))
+
+listCase e=case exprNode (strip e) of
+  MatchTail CaseMatch [xs] [Alternative [pn] [] no,Alternative [pc] [] yes] fallback
+    | ConstructorPattern "Nil" []<-patNode pn,
+      ConstructorPattern "Cons" [ph,pt]<-patNode pc,
+      Bind h<-patNode ph,Bind t<-patNode pt,Fail _<-exprNode fallback->Just (xs,no,h,t,yes)
+  _->Nothing
+
+reverseHelpers snapshot=(revOntos,reverses)
+  where
+    templates=catalogTemplates snapshot
+    revOntos=M.keysSet (M.filterWithKey rev templates)
+    reverses=M.keysSet (M.filter reverse' templates)
+    rev key (Template [] [xs,acc] raw _ _)=case listCase (canonical raw) of
+      Just (scrut,no,h,t,yes)|local xs scrut,local acc (strip no),
+        Just (self,[tl,cell])<-call M.empty (strip yes),self==key,
+        local t tl,Just (hd,tail')<-cons (strip cell)->local h hd && local acc tail'
+      _->False
+    rev _ _=False
+    reverse' (Template [] [xs] raw _ _)=case call M.empty (strip (canonical raw)) of
+      Just (k,[arg,n]) -> S.member k revOntos && local xs arg && isNil n
+      _->False
+    reverse' _=False
+

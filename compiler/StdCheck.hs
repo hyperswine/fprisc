@@ -1,6 +1,5 @@
 {-# LANGUAGE LambdaCase #-}
 {-# LANGUAGE ScopedTypeVariables #-}
-{-# OPTIONS_GHC -Wno-missing-export-lists #-}
 {-# OPTIONS_GHC -Wno-missing-signatures #-}
 
 -- CheckPoC.hs
@@ -31,7 +30,30 @@
 --
 -- Run:  runghc CheckPoC.hs        (or ghc -O0 CheckPoC.hs && ./CheckPoC)
 
-module StdCheck where
+module StdCheck
+  ( Itv (..),
+    AOp (..),
+    COp (..),
+    Expr (..),
+    CExpr (..),
+    Safety (..),
+    Param (..),
+    MeasureSpec (..),
+    FnDef (..),
+    Prog,
+    top,
+    itv,
+    atLeast,
+    atMost,
+    exactly,
+    meetItv,
+    callsIn,
+    callees,
+    compile,
+    report,
+    showErr,
+  )
+where
 
 import Data.List (intercalate, nub)
 import Data.Map.Strict (Map)

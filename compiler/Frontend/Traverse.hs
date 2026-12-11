@@ -1,9 +1,18 @@
 {-# OPTIONS_GHC -O2 #-}
-{-# OPTIONS_GHC -Wno-missing-export-lists #-}
 {-# LANGUAGE LambdaCase, TupleSections #-}
 
 -- Surface scope traversal and position erasure for module identity.
-module Frontend.Traverse where
+module Frontend.Traverse
+  ( stripPosTops,
+    unmark,
+    sFree,
+    patVars,
+    transformE,
+    transformEP,
+    scopedChildren,
+    sourceGroups,
+  )
+where
 
 import Data.Functor.Identity (Identity(..))
 import Core.Syntax ( Name )

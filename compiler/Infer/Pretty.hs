@@ -1,8 +1,18 @@
 {-# LANGUAGE LambdaCase #-}
-{-# OPTIONS_GHC -Wno-missing-export-lists #-}
 
 -- Infer.Pretty — zonking, type pretty-printing, canonical type keys, and float-field checks.
-module Infer.Pretty where
+module Infer.Pretty
+  ( zonk,
+    zonkR,
+    prettyT,
+    canonicalType,
+    canonicalTypeWith,
+    prettyAsWritten,
+    prettyRow,
+    constructorsByType,
+    floatOutsideRawField,
+  )
+where
 
 import Control.Monad.State.Strict (State, evalState, get, gets, put)
 import qualified Data.IntMap.Strict as IM

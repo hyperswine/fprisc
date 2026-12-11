@@ -1,3 +1,7 @@
+-- Intent: Diagnostics, pre-emission width guards, and typed-lowering census
+-- reporting for native emission (`prepareTypedInput`, `reportTypedLowering`,
+-- `directCheck`, `checkBuiltinWidth`, `reportTurns`). Keeps strict refusal
+-- checks and telemetry formatting out of `Compiler.Compile.Emit`.
 module Compiler.Compile.TypedReport
   ( prepareTypedInput,
     reportTypedLowering,

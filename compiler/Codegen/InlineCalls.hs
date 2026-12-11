@@ -32,20 +32,6 @@ import Data.Ord (comparing)
 import qualified Data.Map.Strict as M
 import qualified Data.Set as S
 
--- The largest callee taken (instructions) and the size a caller may reach.
--- Only a callee the program names in this one place is taken: it moves
--- rather than multiplies. Taking small shared callees too was measured: the
--- compiler allocated 6% to 14% more on the prelude alone (every loop of
--- every program grows by its helpers) for nothing on the benchmarks at 12
--- instructions, and a few percent on three of them at 24.
-calleeLimit, callerLimit, mutualLimit :: Int
-calleeLimit = 400
-callerLimit = 450
-mutualLimit = 80
-
-size :: Fn -> Int
-size = sum . map (length . bInstrs) . fnBlocks
-
 -- Callees first: a function is expanded against the finished versions of the
 -- functions it calls, and never against a member of its own recursion.
 inlineCalls :: Program -> Program
@@ -79,6 +65,33 @@ inlineSummaries policy program = foldl component M.empty (stronglyConnComp [(s,n
               _ -> expanded
          in foldl (\d s -> M.insert (name s) s d) done merged
 
+-- Only inspect the kernel's original sites. Calls in a copied callback keep
+-- their calling convention, including calls back to the same callback.
+inlineGeneratedCalls :: (Callee -> Maybe Summary) -> Summary -> Summary
+inlineGeneratedCalls resolve facts = carry facts (fn {fnBlocks = concat blocks})
+  where
+    fn = summaryFn facts
+    (_, blocks) = mapAccumL expand (freshIds facts) (fnBlocks fn)
+    expand ids block = spliceSites ids block
+      [(k,rs,args,g) | (k,c,rs,args) <- sites (bInstrs block),
+                        Generated _ <- [calleeKind c], Just g <- [resolve c], fits c (length rs) g]
+
+-- Helpers
+
+-- The largest callee taken (instructions) and the size a caller may reach.
+-- Only a callee the program names in this one place is taken: it moves
+-- rather than multiplies. Taking small shared callees too was measured: the
+-- compiler allocated 6% to 14% more on the prelude alone (every loop of
+-- every program grows by its helpers) for nothing on the benchmarks at 12
+-- instructions, and a few percent on three of them at 24.
+calleeLimit, callerLimit, mutualLimit :: Int
+calleeLimit = 400
+callerLimit = 450
+mutualLimit = 80
+
+size :: Fn -> Int
+size = sum . map (length . bInstrs) . fnBlocks
+
 expandWith :: InlinePolicy -> (Name -> Int) -> M.Map Name Summary -> Summary -> Summary
 expandWith policy limit done = go
   where
@@ -106,17 +119,6 @@ expandWith policy limit done = go
        in case concatMap candidates (fnBlocks fn) of
             fn' : _ -> Just fn'
             [] -> Nothing
-
--- Only inspect the kernel's original sites. Calls in a copied callback keep
--- their calling convention, including calls back to the same callback.
-inlineGeneratedCalls :: (Callee -> Maybe Summary) -> Summary -> Summary
-inlineGeneratedCalls resolve facts = carry facts (fn {fnBlocks = concat blocks})
-  where
-    fn = summaryFn facts
-    (_, blocks) = mapAccumL expand (freshIds facts) (fnBlocks fn)
-    expand ids block = spliceSites ids block
-      [(k,rs,args,g) | (k,c,rs,args) <- sites (bInstrs block),
-                        Generated _ <- [calleeKind c], Just g <- [resolve c], fits c (length rs) g]
 
 -- the calls of a block: where each is, what it calls, the values it defines
 -- (one word, or the words of a product: the call and the results after it)

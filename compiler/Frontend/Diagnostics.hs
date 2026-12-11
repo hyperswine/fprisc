@@ -1,11 +1,17 @@
 {-# OPTIONS_GHC -O2 #-}
-{-# OPTIONS_GHC -Wno-missing-export-lists #-}
 {-# LANGUAGE LambdaCase, TupleSections #-}
 
 -- Source definition anchors and compatibility API for diagnostic rendering.
 -- See `Diagnostic.Render` for the full compiler diagnostics map (structured
 -- diagnostics, `Compiler.Remarks`, and `Sol.Diagnostic`).
-module Frontend.Diagnostics where
+module Frontend.Diagnostics
+  ( Anchors,
+    Sources,
+    bindAnchors,
+    evalAnchors,
+    anchorMsg,
+  )
+where
 
 import qualified Diagnostic.Render as Render
 import Core.Syntax ( Name )

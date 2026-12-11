@@ -1,5 +1,10 @@
 {-# LANGUAGE LambdaCase #-}
 {-# LANGUAGE TupleSections #-}
+-- Intent: Checked scalar and SoA vector kernel planner. Shares one lazy
+-- projection per callback and a `PlanCache` across call sites so map, filter,
+-- fold, writeback-fold, and mixed pipelines only emit unboxed/SoA kernels
+-- when `KernelKinds` verifies every argument and result kind; anything
+-- unverified declines back to the ordinary tagged path.
 module Core.Opt.Vector (Callbacks, checkedCallbacks, definitionOf, callbackSource, scalarBodies, vectorPlanner, ColumnKinds, PlanCache, pipelinePlan, specUsesFloat, isGpuPairSum, arithClosure, planCapKinds) where
 import Codegen.IR (arityCeiling)
 import Control.Monad (guard)

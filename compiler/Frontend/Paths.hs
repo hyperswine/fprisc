@@ -1,9 +1,13 @@
 {-# OPTIONS_GHC -O2 #-}
-{-# OPTIONS_GHC -Wno-missing-export-lists #-}
 {-# LANGUAGE LambdaCase, TupleSections #-}
 
 -- Typed path/schema expansion as a source-to-source transformation.
-module Frontend.Paths where
+module Frontend.Paths
+  ( shapeTyTable,
+    typeTyTable,
+    expandPathLits,
+  )
+where
 
 import Core.Syntax ( Name )
 import Data.Char ( isUpper )

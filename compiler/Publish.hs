@@ -22,6 +22,47 @@ import System.IO
 import System.Process (rawSystem, proc, createProcess, CreateProcess(..), getProcessExitCode, waitForProcess, getPid, ProcessHandle)
 import System.Posix.Signals (installHandler, Handler(Catch), sigTERM, signalProcessGroup)
 
+publishMain :: [String] -> IO ()
+publishMain args = case args of
+  ["--stored", name] -> do
+    unless (validName name) $ failWith "publish: invalid module name"
+    withPublisher $ do
+      (version, hash) <- latestBinding name
+      publishBinding name version hash
+  [source] -> do
+    let name = takeBaseName source
+    unless (validName name) $ failWith "publish: invalid module name"
+    withPublisher $ do
+      exe <- getExecutablePath
+      ec <- rawSystem exe ["commit", source]
+      unless (ec == ExitSuccess) $ exitWith ec
+      (version, hash) <- latestBinding name
+      publishBinding name version hash
+  _ -> failWith "usage: fpr publish <module.fpr> | --stored <name>"
+
+watchMain :: [String] -> IO ()
+watchMain args = case args of
+  [source, "--once"] -> publishMain [source]
+  [source] -> do
+    exe <- getExecutablePath
+    let loop previous = do
+          current <- (Just <$> B.readFile source) `catch` unreadable
+          when (current /= previous && current /= Nothing) $ do
+            result <- rawSystem exe ["publish",source]
+            unless (result == ExitSuccess) $ hPutStrLn stderr "watch: publication refused; previous image remains current"
+          threadDelay 300000
+          loop current
+    loop Nothing
+  source : "--module" : rest -> case moduleNames (filter (/= "--restart-on-change") rest) of
+    Just names | not (null names) -> watchApp source names ("--restart-on-change" `elem` rest)
+    _ -> failWith watchUsage
+  _ -> failWith watchUsage
+  where
+    unreadable :: IOException -> IO (Maybe B.ByteString)
+    unreadable e = hPutStrLn stderr ("watch: " ++ show e) >> pure Nothing
+
+-- Helpers
+
 failWith :: String -> IO a
 failWith s = hPutStrLn stderr s >> exitFailure
 
@@ -48,24 +89,6 @@ latestBinding name = do
   case reverse [(v,h) | l <- lines db, [n,v,t] <- [words l], n == name, Just h <- [readModuleHash t]] of
     x : _ -> pure x
     [] -> failWith ("publish: no committed binding for " ++ name)
-
-publishMain :: [String] -> IO ()
-publishMain args = case args of
-  ["--stored", name] -> do
-    unless (validName name) $ failWith "publish: invalid module name"
-    withPublisher $ do
-      (version, hash) <- latestBinding name
-      publishBinding name version hash
-  [source] -> do
-    let name = takeBaseName source
-    unless (validName name) $ failWith "publish: invalid module name"
-    withPublisher $ do
-      exe <- getExecutablePath
-      ec <- rawSystem exe ["commit", source]
-      unless (ec == ExitSuccess) $ exitWith ec
-      (version, hash) <- latestBinding name
-      publishBinding name version hash
-  _ -> failWith "usage: fpr publish <module.fpr> | --stored <name>"
 
 publishBinding :: String -> String -> String -> IO ()
 publishBinding name version hash = do
@@ -123,27 +146,6 @@ validRow _ = False
 
 splitTabs :: String -> [String]
 splitTabs s = case break (== '\t') s of (a,[]) -> [a]; (a,_:r) -> a : splitTabs r
-
-watchMain :: [String] -> IO ()
-watchMain args = case args of
-  [source, "--once"] -> publishMain [source]
-  [source] -> do
-    exe <- getExecutablePath
-    let loop previous = do
-          current <- (Just <$> B.readFile source) `catch` unreadable
-          when (current /= previous && current /= Nothing) $ do
-            result <- rawSystem exe ["publish",source]
-            unless (result == ExitSuccess) $ hPutStrLn stderr "watch: publication refused; previous image remains current"
-          threadDelay 300000
-          loop current
-    loop Nothing
-  source : "--module" : rest -> case moduleNames (filter (/= "--restart-on-change") rest) of
-    Just names | not (null names) -> watchApp source names ("--restart-on-change" `elem` rest)
-    _ -> failWith watchUsage
-  _ -> failWith watchUsage
-  where
-    unreadable :: IOException -> IO (Maybe B.ByteString)
-    unreadable e = hPutStrLn stderr ("watch: " ++ show e) >> pure Nothing
 
 watchUsage :: String
 watchUsage = "usage: fpr watch <module.fpr> [--once] | <app.fpr> --module <name> [--module <name> ...] [--restart-on-change]"

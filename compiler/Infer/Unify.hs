@@ -1,11 +1,28 @@
 {-# LANGUAGE FlexibleContexts #-}
 {-# LANGUAGE LambdaCase #-}
 {-# LANGUAGE TupleSections #-}
-{-# OPTIONS_GHC -Wno-missing-export-lists #-}
 
 -- Infer.Unify — unification, scheme instantiation/generalization, declared-signature checks,
 -- and surface annotation lowering.
-module Infer.Unify where
+module Infer.Unify
+  ( freshT,
+    freshR,
+    report,
+    reportCode,
+    warnCode,
+    reportIn,
+    unify,
+    instantiate,
+    snapshotScheme,
+    checkDeclared,
+    ftv,
+    generalize,
+    closedScheme,
+    tyToTypeA,
+    consEnv,
+    sigAnnEnv,
+  )
+where
 
 import Control.DeepSeq (force)
 import Control.Monad (foldM, forM, when, zipWithM_)

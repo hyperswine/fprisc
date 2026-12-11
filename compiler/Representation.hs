@@ -39,168 +39,6 @@ import qualified Arc.Uniform as UniformBoundary
 import Representation.Primitives (primitiveShape)
 import Representation.Types
 
-data Ty
-  = Var Int
-  | Scalar Kind
-  | Uniform
-  | Text
-  | Data Int Int
-  deriving (Eq, Show)
-
-data Storage = BoxedStorage | ScalarStorage Int deriving (Eq,Show)
-
--- A finite snapshot of an argument's representation graph. Labels come from
--- the finite source program (nominal types, constructor slots and scalar
--- kinds); back edges are nominal leaves, never inference-variable identities.
--- Homeomorphic embedding detects growing recursive instantiations without
--- imposing a code-size, clone-count or recursion-depth constant.
-data RepTree = RepTree String [RepTree] deriving (Eq, Show)
-
-embeds :: RepTree -> RepTree -> Bool
-embeds a@(RepTree label xs) (RepTree label' ys) =
-  (label == label' && length xs == length ys && and (zipWith embeds xs ys))
-    || any (embeds a) ys
-
-data St = St
-  { next :: Int,
-    subs :: M.Map Int Ty,
-    dataSubs :: M.Map Int Int,
-    marks :: OccurrenceFacts Ty,
-    fields :: M.Map (Int, Int, Int, Int) Ty,
-    projections :: [(Ty, Int, Ty)],
-    progDefs :: Prog,
-    sigs :: M.Map Name ([Ty], Ty),
-    instancesBySource :: M.Map Name (M.Map [String] Name),
-    inferredFns :: S.Set Name,
-    activeFns :: S.Set Name,
-    activeInstances :: [(Name, Name, [RepTree])],
-    declined :: [(Name, String)],
-    checkedLayouts :: LayoutTable,
-    layoutInstances :: M.Map String Ty,
-    conversions :: M.Map Int (Ty,Ty),
-    storageChoices :: M.Map Int Storage
-  }
-
-type G = StateT St (Either String)
-
-freshId :: G Int
-freshId = do
-  s <- get
-  put s {next = next s + 1}
-  pure (next s)
-
-fresh :: G Ty
-fresh = Var <$> freshId
-
-freshData :: Bool -> Int -> G Ty
-freshData False tid = pure (Data tid 0)
-freshData True tid = Data tid <$> freshId
-
-err :: String -> G a
-err = lift . Left . ("raw ABI: " ++)
-
-resolveData :: Int -> G Int
-resolveData i =
-  gets (M.lookup i . dataSubs) >>= maybe (pure i) resolveData
-
-dataInstance :: Ty -> G Int
-dataInstance (Data _ i) = resolveData i
-dataInstance _ = pure 0
-
-resolve :: Ty -> G Ty
-resolve (Var n) = gets (M.lookup n . subs) >>= maybe (pure (Var n)) resolve
-resolve (Data tid i) = Data tid <$> resolveData i
-resolve t = pure t
-
-prettyTy :: Ty -> String
-prettyTy = \case
-  Var n -> "Var " ++ show n
-  Scalar k -> "Scalar " ++ show k
-  Uniform -> "Uniform"
-  Text -> "Text"
-  Data tid _ -> "Data " ++ show tid
-
-unify :: Ty -> Ty -> G ()
-unify a b = do
-  x <- resolve a
-  y <- resolve b
-  case (x, y) of
-    _ | x == y -> pure ()
-    -- Strings and tagged/managed values share the same one-word ARC
-    -- representation. Result Ok/Err projections may meet both variants;
-    -- the source type checker already enforces their semantic types.
-    (Text, Scalar Managed) -> pure ()
-    (Scalar Managed, Text) -> pure ()
-    (Data t1 i1, Data t2 i2)
-      | t1 == t2 -> do
-          choices<-gets storageChoices
-          let a=M.lookup i1 choices;b=M.lookup i2 choices
-          case (a,b) of
-            (Just x,Just y) | x/=y->err "incompatible checked storage representations"
-            _->pure ()
-          let chosen=case b of Just _->b;_->a
-          modify (\s -> s {dataSubs = M.insert i1 i2 (dataSubs s),
-            storageChoices=maybe (storageChoices s) (\choice->M.insert i2 choice (storageChoices s)) chosen})
-          fs <- gets fields
-          let pairs = [((v, k), ty) | ((t, i, v, k), ty) <- M.toList fs, t == t1, i == i1]
-          forM_ pairs $ \((v, k), ty1) -> do
-            ty2 <- field (t1, i2, v, k)
-            unify ty1 ty2
-    (Var n, t) -> modify (\s -> s {subs = M.insert n t (subs s)})
-    (t, Var n) -> modify (\s -> s {subs = M.insert n t (subs s)})
-    _ ->
-      err
-        ( "incompatible representations "
-            ++ prettyTy x
-            ++ " and "
-            ++ prettyTy y
-            ++ "; specialize the function or data type for each representation"
-        )
-
--- The instance supplied here has already been resolved through dataSubs.
-scalarVariant :: Int -> G (Maybe Int)
-scalarVariant inst = gets (M.lookup inst . storageChoices) >>= \case
-  Just (ScalarStorage variant) -> pure (Just variant)
-  _ -> pure Nothing
-
-field :: (Int, Int, Int, Int) -> G Ty
-field (tid, inst0, v, k) = do
-  inst <- resolveData inst0
-  let key = (tid, inst, v, k)
-  m <- gets fields
-  case M.lookup key m of
-    Just t -> pure t
-    Nothing -> do
-      t <- fresh
-      modify (\s -> s {fields = M.insert key t (fields s)})
-      pure t
-
-repType :: Bool -> Rep -> G Ty
-repType typeSpec = \case
-  UniformRep -> pure Uniform
-  ScalarRep k -> pure (Scalar k)
-  TextRep -> pure Text
-  DataRep tid -> freshData typeSpec tid
-  LayoutRep key -> do
-    existing <- gets (M.lookup key . layoutInstances)
-    case existing of
-      Just ty -> resolve ty
-      Nothing -> do
-        table <- gets checkedLayouts
-        case M.lookup key table of
-          Nothing -> err ("missing checked layout " ++ key)
-          Just def -> do
-            let (tid,variants)=layoutParts def
-            ty <- freshData typeSpec tid
-            inst <- dataInstance ty
-            modify (\s -> s {layoutInstances = M.insert key ty (layoutInstances s),
-              storageChoices=M.insert inst (maybe BoxedStorage (ScalarStorage . fst) (scalarLayout def)) (storageChoices s)})
-            forM_ (M.toList variants) $ \(v, fs) ->
-              forM_ (zip [0..] fs) $ \(i, known) -> do
-                f <- field (tid, inst, v, i)
-                maybe (pure ()) (\rep -> repType typeSpec rep >>= unify f) known
-            pure ty
-
 -- Infer the representation of a unit with direct entries and no constructor
 -- substitution. Ownership lowering supplies its own entry and constructor plan.
 solveDirect :: Int -> LayoutTable -> Bool -> S.Set String -> M.Map String CallSignature ->
@@ -817,3 +655,168 @@ solveUnit shapes layouts typeSpec pinned constructors (UniformBoundary.EntryPlan
       zipWithM_ unify actual asT
       inferInstance n target actual
       pure (target, rT)
+
+-- Helpers
+
+data Ty
+  = Var Int
+  | Scalar Kind
+  | Uniform
+  | Text
+  | Data Int Int
+  deriving (Eq, Show)
+
+data Storage = BoxedStorage | ScalarStorage Int deriving (Eq,Show)
+
+-- A finite snapshot of an argument's representation graph. Labels come from
+-- the finite source program (nominal types, constructor slots and scalar
+-- kinds); back edges are nominal leaves, never inference-variable identities.
+-- Homeomorphic embedding detects growing recursive instantiations without
+-- imposing a code-size, clone-count or recursion-depth constant.
+data RepTree = RepTree String [RepTree] deriving (Eq, Show)
+
+embeds :: RepTree -> RepTree -> Bool
+embeds a@(RepTree label xs) (RepTree label' ys) =
+  (label == label' && length xs == length ys && and (zipWith embeds xs ys))
+    || any (embeds a) ys
+
+data St = St
+  { next :: Int,
+    subs :: M.Map Int Ty,
+    dataSubs :: M.Map Int Int,
+    marks :: OccurrenceFacts Ty,
+    fields :: M.Map (Int, Int, Int, Int) Ty,
+    projections :: [(Ty, Int, Ty)],
+    progDefs :: Prog,
+    sigs :: M.Map Name ([Ty], Ty),
+    instancesBySource :: M.Map Name (M.Map [String] Name),
+    inferredFns :: S.Set Name,
+    activeFns :: S.Set Name,
+    activeInstances :: [(Name, Name, [RepTree])],
+    declined :: [(Name, String)],
+    checkedLayouts :: LayoutTable,
+    layoutInstances :: M.Map String Ty,
+    conversions :: M.Map Int (Ty,Ty),
+    storageChoices :: M.Map Int Storage
+  }
+
+type G = StateT St (Either String)
+
+freshId :: G Int
+freshId = do
+  s <- get
+  put s {next = next s + 1}
+  pure (next s)
+
+fresh :: G Ty
+fresh = Var <$> freshId
+
+freshData :: Bool -> Int -> G Ty
+freshData False tid = pure (Data tid 0)
+freshData True tid = Data tid <$> freshId
+
+err :: String -> G a
+err = lift . Left . ("raw ABI: " ++)
+
+resolveData :: Int -> G Int
+resolveData i =
+  gets (M.lookup i . dataSubs) >>= maybe (pure i) resolveData
+
+dataInstance :: Ty -> G Int
+dataInstance (Data _ i) = resolveData i
+dataInstance _ = pure 0
+
+resolve :: Ty -> G Ty
+resolve (Var n) = gets (M.lookup n . subs) >>= maybe (pure (Var n)) resolve
+resolve (Data tid i) = Data tid <$> resolveData i
+resolve t = pure t
+
+prettyTy :: Ty -> String
+prettyTy = \case
+  Var n -> "Var " ++ show n
+  Scalar k -> "Scalar " ++ show k
+  Uniform -> "Uniform"
+  Text -> "Text"
+  Data tid _ -> "Data " ++ show tid
+
+unify :: Ty -> Ty -> G ()
+unify a b = do
+  x <- resolve a
+  y <- resolve b
+  case (x, y) of
+    _ | x == y -> pure ()
+    -- Strings and tagged/managed values share the same one-word ARC
+    -- representation. Result Ok/Err projections may meet both variants;
+    -- the source type checker already enforces their semantic types.
+    (Text, Scalar Managed) -> pure ()
+    (Scalar Managed, Text) -> pure ()
+    (Data t1 i1, Data t2 i2)
+      | t1 == t2 -> do
+          choices<-gets storageChoices
+          let a=M.lookup i1 choices;b=M.lookup i2 choices
+          case (a,b) of
+            (Just x,Just y) | x/=y->err "incompatible checked storage representations"
+            _->pure ()
+          let chosen=case b of Just _->b;_->a
+          modify (\s -> s {dataSubs = M.insert i1 i2 (dataSubs s),
+            storageChoices=maybe (storageChoices s) (\choice->M.insert i2 choice (storageChoices s)) chosen})
+          fs <- gets fields
+          let pairs = [((v, k), ty) | ((t, i, v, k), ty) <- M.toList fs, t == t1, i == i1]
+          forM_ pairs $ \((v, k), ty1) -> do
+            ty2 <- field (t1, i2, v, k)
+            unify ty1 ty2
+    (Var n, t) -> modify (\s -> s {subs = M.insert n t (subs s)})
+    (t, Var n) -> modify (\s -> s {subs = M.insert n t (subs s)})
+    _ ->
+      err
+        ( "incompatible representations "
+            ++ prettyTy x
+            ++ " and "
+            ++ prettyTy y
+            ++ "; specialize the function or data type for each representation"
+        )
+
+-- The instance supplied here has already been resolved through dataSubs.
+scalarVariant :: Int -> G (Maybe Int)
+scalarVariant inst = gets (M.lookup inst . storageChoices) >>= \case
+  Just (ScalarStorage variant) -> pure (Just variant)
+  _ -> pure Nothing
+
+field :: (Int, Int, Int, Int) -> G Ty
+field (tid, inst0, v, k) = do
+  inst <- resolveData inst0
+  let key = (tid, inst, v, k)
+  m <- gets fields
+  case M.lookup key m of
+    Just t -> pure t
+    Nothing -> do
+      t <- fresh
+      modify (\s -> s {fields = M.insert key t (fields s)})
+      pure t
+
+repType :: Bool -> Rep -> G Ty
+repType typeSpec = \case
+  UniformRep -> pure Uniform
+  ScalarRep k -> pure (Scalar k)
+  TextRep -> pure Text
+  DataRep tid -> freshData typeSpec tid
+  LayoutRep key -> do
+    existing <- gets (M.lookup key . layoutInstances)
+    case existing of
+      Just ty -> resolve ty
+      Nothing -> do
+        table <- gets checkedLayouts
+        case M.lookup key table of
+          Nothing -> err ("missing checked layout " ++ key)
+          Just def -> do
+            let (tid,variants)=layoutParts def
+            ty <- freshData typeSpec tid
+            inst <- dataInstance ty
+            modify (\s -> s {layoutInstances = M.insert key ty (layoutInstances s),
+              storageChoices=M.insert inst (maybe BoxedStorage (ScalarStorage . fst) (scalarLayout def)) (storageChoices s)})
+            forM_ (M.toList variants) $ \(v, fs) ->
+              forM_ (zip [0..] fs) $ \(i, known) -> do
+                f <- field (tid, inst, v, i)
+                maybe (pure ()) (\rep -> repType typeSpec rep >>= unify f) known
+            pure ty
+

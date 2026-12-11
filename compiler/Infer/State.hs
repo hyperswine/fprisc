@@ -1,5 +1,20 @@
 -- Inference state/context ownership; no dependency on the inference engine.
-module Infer.State where
+module Infer.State
+  ( Carrier (..),
+    OperatorScope (..),
+    TEnv,
+    IEnv (..),
+    I,
+    IProf (..),
+    ICtx (..),
+    PatternSite (..),
+    PatternInfo (..),
+    extend,
+    initialIEnv,
+    mapPatternTypesM,
+    bindPattern,
+  )
+where
 import Frontend.Syntax (SPat)
 import Core.Syntax (Name)
 import Core.Identity (BinderId, ExprId, Namespace)

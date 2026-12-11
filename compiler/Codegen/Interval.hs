@@ -32,46 +32,6 @@ import Data.Maybe (catMaybes)
 import qualified Data.Map.Strict as M
 import qualified Data.Set as S
 
--- a fact (a, b, c): a - b <= c holds
-type Fact = (VId, VId, Integer)
-
-negateCmp :: CmpOp -> CmpOp
-negateCmp = \case Lt -> Ge; Le -> Gt; Gt -> Le; Ge -> Lt; Eq -> Ne; Ne -> Eq
-
-factsOf :: CmpOp -> VId -> VId -> [Fact]
-factsOf o x y = case o of
-  Lt -> [(x, y, -1)]
-  Le -> [(x, y, 0)]
-  Gt -> [(y, x, -1)]
-  Ge -> [(y, x, 0)]
-  Eq -> [(x, y, 0), (y, x, 0)]
-  Ne -> []
-
--- a fact a - b <= c as the edge a -> b of weight c, and reversed
-forward, backward :: [Fact] -> M.Map VId [(VId, Integer)]
-forward fs = edgesOf [(a, b, c) | (a, b, c) <- fs]
-backward fs = edgesOf [(b, a, c) | (a, b, c) <- fs]
-
-edgesOf :: [Fact] -> M.Map VId [(VId, Integer)]
-edgesOf fs = M.fromListWith (++)
-  [(a, [(b, c)]) | ((a, b), c) <- M.toList (M.fromListWith min [((a, b), c) | (a, b, c) <- fs, a /= b])]
-
--- Shortest walk sums from src (src itself at 0). Relaxation runs from the
--- nodes that improved last round and stops at a fixed point, or after as
--- many rounds as there are nodes when contradictory facts make a negative
--- cycle (an unreachable block, where every bound is vacuously sound).
-distances :: M.Map VId [(VId, Integer)] -> VId -> M.Map VId Integer
-distances adj src = go (M.size adj + 1) (M.singleton src 0) [src]
-  where
-    go :: Int -> M.Map VId Integer -> [VId] -> M.Map VId Integer
-    go 0 d _ = d
-    go _ d [] = d
-    go n d frontier =
-      let offers = M.fromListWith min
-            [ (w, dv + c) | v <- frontier, Just dv <- [M.lookup v d], (w, c) <- M.findWithDefault [] v adj ]
-          better = M.filterWithKey (\w nd -> maybe True (nd <) (M.lookup w d)) offers
-       in go (n - 1) (M.union better d) (M.keys better)
-
 discharge :: Width -> Fn -> Fn
 discharge width = dischargeWith width . summarize
 
@@ -718,3 +678,46 @@ dischargeWith width summary
     results = snd (mapAccumL rewrite firstNew (fnBlocks fn))
     changed = any fst results
     rewritten = fn {fnBlocks = map snd results}
+
+-- Helpers
+
+-- a fact (a, b, c): a - b <= c holds
+type Fact = (VId, VId, Integer)
+
+negateCmp :: CmpOp -> CmpOp
+negateCmp = \case Lt -> Ge; Le -> Gt; Gt -> Le; Ge -> Lt; Eq -> Ne; Ne -> Eq
+
+factsOf :: CmpOp -> VId -> VId -> [Fact]
+factsOf o x y = case o of
+  Lt -> [(x, y, -1)]
+  Le -> [(x, y, 0)]
+  Gt -> [(y, x, -1)]
+  Ge -> [(y, x, 0)]
+  Eq -> [(x, y, 0), (y, x, 0)]
+  Ne -> []
+
+-- a fact a - b <= c as the edge a -> b of weight c, and reversed
+forward, backward :: [Fact] -> M.Map VId [(VId, Integer)]
+forward fs = edgesOf [(a, b, c) | (a, b, c) <- fs]
+backward fs = edgesOf [(b, a, c) | (a, b, c) <- fs]
+
+edgesOf :: [Fact] -> M.Map VId [(VId, Integer)]
+edgesOf fs = M.fromListWith (++)
+  [(a, [(b, c)]) | ((a, b), c) <- M.toList (M.fromListWith min [((a, b), c) | (a, b, c) <- fs, a /= b])]
+
+-- Shortest walk sums from src (src itself at 0). Relaxation runs from the
+-- nodes that improved last round and stops at a fixed point, or after as
+-- many rounds as there are nodes when contradictory facts make a negative
+-- cycle (an unreachable block, where every bound is vacuously sound).
+distances :: M.Map VId [(VId, Integer)] -> VId -> M.Map VId Integer
+distances adj src = go (M.size adj + 1) (M.singleton src 0) [src]
+  where
+    go :: Int -> M.Map VId Integer -> [VId] -> M.Map VId Integer
+    go 0 d _ = d
+    go _ d [] = d
+    go n d frontier =
+      let offers = M.fromListWith min
+            [ (w, dv + c) | v <- frontier, Just dv <- [M.lookup v d], (w, c) <- M.findWithDefault [] v adj ]
+          better = M.filterWithKey (\w nd -> maybe True (nd <) (M.lookup w d)) offers
+       in go (n - 1) (M.union better d) (M.keys better)
+

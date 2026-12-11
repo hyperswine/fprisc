@@ -1,5 +1,4 @@
 {-# LANGUAGE LambdaCase #-}
-{-# OPTIONS_GHC -Wno-missing-export-lists #-}
 
 -- Precond: type-level preconditions ("contracts") for FPRISC.
 --
@@ -43,7 +42,32 @@
 -- entry for the rest. Escaped function values check their full boundary
 -- when saturated; their PAP arguments are still evaluated/captured once.
 
-module Precond where
+module Precond
+  ( PreTable,
+    PreInts (..),
+    PreStatus (..),
+    PreNote (..),
+    preTable,
+    preInts,
+    assumeAtoms,
+    refinedTable,
+    refinedCtors,
+    expandRefined,
+    refinedErrors,
+    reservedEntry,
+    splitMeasure,
+    validatePre,
+    validatePreUses,
+    renderNote,
+    refusals,
+    renderP,
+    conjuncts,
+    entails,
+    applyPreconds,
+    entryNeeded,
+    checkedName,
+  )
+where
 
 import Control.Monad (forM)
 import Control.Monad.State.Strict

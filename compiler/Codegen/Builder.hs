@@ -1,3 +1,8 @@
+-- Intent: Stateful basic-block builder (`L`) for lowering a function into IR
+-- (`buildFunction`). Separates a terminated expression (`ExceptT ()`, which
+-- keeps already-closed blocks and prior effects) from a lowering refusal
+-- (`Either Reason`, which discards the whole function), and partitions cold
+-- blocks (`chill`) after hot blocks at function close.
 module Codegen.Builder
   ( Reason, L, buildFunction, refuse, ended, fresh, freshB, newBlock, newBlock1,
     open, suspend, resume, emit, emitDo, close, chill ) where

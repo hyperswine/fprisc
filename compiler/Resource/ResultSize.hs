@@ -17,26 +17,7 @@ import Data.List (nub)
 import qualified Data.Map.Strict as M
 import qualified Data.Set as S
 
--- A list spine counts elements; a String counts its actual UTF-8 bytes.
-data Kind = ListSize | StringSize deriving (Eq,Show)
-data Fact = Fact [Name] Kind C.Cost Bool deriving (Eq,Show)
 data Proofs = Proofs Prog (M.Map Name Fact)
-data Value = Unknown | Number C.Cost | Sized Kind C.Cost Bool
-  | Product [Value] | Fields (M.Map String Value)
-  | Boolean (Maybe Bool) [C.Cost] [C.Cost] deriving Show
-data Path = Path (M.Map BinderId Value) (M.Map C.Cost C.Cost) [C.Cost]
-
-kind :: Type -> Maybe Kind
-kind (TAp (TC "List") _) = Just ListSize
-kind (TC "String") = Just StringSize
-kind _ = Nothing
-simp = C.simplifyCost
-add a b = simp (C.CAdd [a,b])
-neg a = C.CMul [C.CN (-1),a]
-sub a b = add a (neg b)
--- Frontend strings already contain UTF-8/raw bytes, including byte escapes.
--- Re-encoding them here would double-count non-ASCII payloads.
-bytes = fromIntegral . length
 
 -- Publish only against the erasure owned by the checked native product.
 -- Callers cannot attach a proof to an unrelated program by matching names.
@@ -110,6 +91,28 @@ proveSizes measures candidates native = Proofs (Native.nativeProgram native) (fo
     verifies k bound (p,Sized k' value _) = k==k' &&
       C.checkBoundsAssuming (pathFacts p) (normal p value) (normal p bound)==C.Proven
     verifies _ _ _ = False
+
+-- Helpers
+
+-- A list spine counts elements; a String counts its actual UTF-8 bytes.
+data Kind = ListSize | StringSize deriving (Eq,Show)
+data Fact = Fact [Name] Kind C.Cost Bool deriving (Eq,Show)
+data Value = Unknown | Number C.Cost | Sized Kind C.Cost Bool
+  | Product [Value] | Fields (M.Map String Value)
+  | Boolean (Maybe Bool) [C.Cost] [C.Cost] deriving Show
+data Path = Path (M.Map BinderId Value) (M.Map C.Cost C.Cost) [C.Cost]
+
+kind :: Type -> Maybe Kind
+kind (TAp (TC "List") _) = Just ListSize
+kind (TC "String") = Just StringSize
+kind _ = Nothing
+simp = C.simplifyCost
+add a b = simp (C.CAdd [a,b])
+neg a = C.CMul [C.CN (-1),a]
+sub a b = add a (neg b)
+-- Frontend strings already contain UTF-8/raw bytes, including byte escapes.
+-- Re-encoding them here would double-count non-ASCII payloads.
+bytes = fromIntegral . length
 
 -- `evaluate` follows every path on its own and never merges them, so branches
 -- that follow one another multiply: a body of n two-way branches in sequence

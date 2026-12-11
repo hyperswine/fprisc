@@ -1,3 +1,8 @@
+-- Intent: Cross-unit typed Core optimization pipeline (`linkAndOptimize`).
+-- Orders list fusion, callback specialization and Base inlining rounds,
+-- known-constructor/vector-read/normalization/local-product/TRMC/field-worker
+-- passes, owned maps and lists, region placement, register returns, reuse,
+-- and local packs so each stage sees the invariants left by earlier stages.
 module Compiler.Compile.Link (linkAndOptimize) where
 
 import qualified Codegen as Backend (tgtW)

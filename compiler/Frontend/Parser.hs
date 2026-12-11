@@ -1,9 +1,15 @@
 {-# OPTIONS_GHC -O2 #-}
-{-# OPTIONS_GHC -Wno-missing-export-lists #-}
 {-# LANGUAGE LambdaCase, TupleSections #-}
 
 -- Surface grammar; normalization and lowering have separate owners.
-module Frontend.Parser where
+module Frontend.Parser
+  ( program,
+    programWith,
+    expr,
+    immediateMarker,
+    statementResult,
+  )
+where
 
 import Control.Monad ( unless, void, when )
 import Control.Monad.State.Strict ( runState )

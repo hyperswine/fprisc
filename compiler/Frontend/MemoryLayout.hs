@@ -1,9 +1,8 @@
 {-# OPTIONS_GHC -O2 #-}
-{-# OPTIONS_GHC -Wno-missing-export-lists #-}
 {-# LANGUAGE LambdaCase, TupleSections #-}
 
 -- Nominal raw-memory layout expansion into surface declarations.
-module Frontend.MemoryLayout where
+module Frontend.MemoryLayout (expandLayout) where
 
 import Core.Syntax ( Name )
 import Data.Char ( toUpper )
