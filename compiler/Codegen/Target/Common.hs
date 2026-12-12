@@ -1,7 +1,7 @@
 {-# LANGUAGE LambdaCase #-}
 -- Shared native output and symbol identity, independent of instruction set.
 module Codegen.Target.Common
-  ( ObjectFormat (..), NativeFn (..), usesTick, usesBump, BumpCell (..), bumpCellFor, bumpSlabCell, bumpBucketsCell, bumpRegionCell, pendStackCell, pendEntryWords, bumpSlabOwner, bumpSlabHp, bumpSlabEnd, bumpPoolAllocated, mangleName, halObjectSymbol, halCallSymbol, halCallee, functionSymbol, calleeCodeSymbol,
+  ( ObjectFormat (..), NativeFn (..), PathFacts (..), RareCause (..), noPathFacts, usesTick, usesBump, BumpCell (..), bumpCellFor, bumpSlabCell, bumpBucketsCell, bumpRegionCell, pendStackCell, pendEntryWords, bumpSlabOwner, bumpSlabHp, bumpSlabEnd, bumpPoolAllocated, mangleName, halObjectSymbol, halCallSymbol, halCallee, functionSymbol, calleeCodeSymbol,
     immediateNullary,
     stringLabel, stringObjectWidth, rodataDirective, shallowEntry, shallowFrameLimit,
     forwardEntry, entrySlot, utf8Bytes, shrinkWrap, Tune (..), noTune, dataSyntax,
@@ -156,8 +156,28 @@ data NativeFn = NativeFn
     nfBoxedFloats :: [(IR.Width,Integer)], -- RV32 immutable numeric leaves, emitted once per IEEE width/bit pattern
     nfBigInts :: [Integer], -- big-integer literals, emitted once per value (`bigIntObject`)
     nfTicks :: Bool, -- a fuel tick calls the unit's register-saving wrapper (fpr_fuel_save_local)
-    nfBumps :: Bool -- an inline bump's refill calls the unit's register-saving wrapper (fpr_alloc_save_local)
+    nfBumps :: Bool, -- an inline bump's refill calls the unit's register-saving wrapper (fpr_alloc_save_local)
+    nfPaths :: PathFacts -- what `fpr wcet` needs to know of this code and the text does not say
   }
+
+-- Facts about one function's machine code for the cycle analysis of the
+-- linked image (Wcet, docs/2026-12-12-FPR-WCET.md). The labels are
+-- assembler symbols of this function. Only the RISC-V target fills them in.
+data PathFacts = PathFacts
+  { pfRare :: [(String, RareCause, String)], -- the label of an exact-Int slow path, when it runs, and the runtime entry it calls
+    pfSmallCalls :: [String], -- runtime entries this function calls, outside those paths, only on operands and results the range pass proved small
+    pfSelfLoop :: [String] -- the labels a self tail call jumps to
+  }
+  deriving (Eq, Show)
+
+data RareCause
+  = IntNotSmall -- an Int operand or the Int result is outside the small range
+  | IntNotSmallOrZero -- likewise, or the divisor is 0
+  | EqNotSmall [Int] -- an operand of == is not a small Int; both are Ints when these parameters of the function are
+  deriving (Eq, Show)
+
+noPathFacts :: PathFacts
+noPathFacts = PathFacts [] [] []
 
 -- the symbol encoding of Codegen.mangle (ASCII alphanumerics stay, every
 -- other character is `_xHH`); repeated here so this module needs nothing

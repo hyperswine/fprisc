@@ -33,7 +33,7 @@
 -- FPR_UNSAFE_SUGGEST=1 prints paste-ready signatures (with the
 -- INFERRED types) for every violation, so adopting the discipline is
 -- mechanical rather than archaeological.
-module Safety (SafetyResult, checkSafety, safetyMeasures, safetyDiagnostics, safetySuggestions, safetyCheck, trustedLibraryPaths, trustedLibraryChecker, Measure (..), MeasureKind (..), measureCheck) where
+module Safety (SafetyResult, checkSafety, safetyMeasures, safetyDiagnostics, safetySuggestions, safetyCheck, trustedLibraryPaths, trustedLibraryChecker, Measure (..), MeasureKind (..), measureCheck, entryFacts, linearMaximum) where
 
 import Data.Char (isHexDigit)
 import Data.IORef (newIORef, readIORef, writeIORef)
@@ -460,11 +460,12 @@ data Measure = Measure
     mParams :: [Name], -- canonical parameter names (first clause); the measure is over these
     mKind :: MeasureKind,
     mStep :: Integer, -- every call in the group lowers the measure by at least this
+    mFloor :: Integer, -- a linear measure is at least this wherever the group makes such a call (0 for a structural one)
     mGroup :: [Name] -- the recursive group this measure was verified with
   }
   deriving (Eq, Show)
 
-data Delta = Structural | Lin Integer
+data Delta = Structural | Lin Integer Integer -- how the measure changed, and its floor at the call
 
 measureCheck :: [STop] -> (M.Map Name Measure, [String])
 measureCheck tops = let (measures,errors)=measureCheckCG (callGraphOf tops) tops
@@ -494,14 +495,16 @@ measureCheckCG cg tops = (M.fromList [(mFn m, m) | m <- concat oks], concat errs
             ]
           )
       | not (null es) = ([], es)
-      | otherwise = ([Measure n (pnamesOf n) (kindOf n) step grp | n <- grp], [])
+      | otherwise = ([Measure n (pnamesOf n) (kindOf n) step groupFloor grp | n <- grp], [])
       where
         missing = [g | g <- grp, not (M.member g measureOf)]
         gtab = M.fromList [(g, (measureOf M.! g, pnamesOf g, arityOf g)) | g <- grp]
         results = [(n, measureErrs gtab n (sigFacts n) (cgClauses cg n)) | n <- grp]
         es = concat [e | (_, (e, _)) <- results]
-        steps = concat [[1 | Structural <- ds] ++ [negate d | Lin d <- ds] | (_, (_, ds)) <- results]
+        steps = concat [[1 | Structural <- ds] ++ [negate d | Lin d _ <- ds] | (_, (_, ds)) <- results]
         step = if null steps then 1 else minimum steps
+        floors = [lo | (_, (_, ds)) <- results, Lin _ lo <- ds]
+        groupFloor = if null floors then 0 else minimum floors
         kindOf n =
           let (_, ds) = maybe ([], []) id (lookup n results)
               mexpr = measureOf M.! n
@@ -558,7 +561,9 @@ measureErrs gtab n sigFacts cls = (concat es, concat ds)
               Left [emit (n ++ " (clause " ++ show ci ++ "): " ++ callee ++ " is used as a value (" ++ show (length args) ++ " of " ++ show ar ++ " arguments), so it can be called with any arguments and the measure cannot be verified -- call it directly with all its arguments")]
           | structuralOk callee args smaller = Right Structural
           | Just d <- linDelta callee args, d <= -1 =
-              if floorOk facts then Right (Lin d) else
+              case floorOf facts of
+               Just lo -> Right (Lin d lo)
+               Nothing ->
                 Left [ emit (n ++ " (clause " ++ show ci ++ "): the measure decreases at the call to " ++ callee ++ " but its FLOOR (measure >= 0) is not derivable from the guards -- add a base clause/branch guarded on the measure (e.g. `| x <= 0 = ...`) or a precondition (`x >= 0 and measure x`)") ]
           | Just d <- linDelta callee args =
               Left [emit (n ++ " (clause " ++ show ci ++ "): the measure does not decrease at the call to " ++ callee ++ " (delta " ++ show d ++ ", need <= -1)")]
@@ -580,21 +585,23 @@ measureErrs gtab n sigFacts cls = (concat es, concat ds)
           (cOld, kOld) <- linE mexpr
           let dc = M.filter (/= 0) (M.unionWith (+) cNew (M.map negate cOld))
           if M.null dc then Just (kNew - kOld) else Nothing
-        floorOk facts =
+        -- the greatest lower bound the facts give the measure, when it is
+        -- not negative
+        floorOf facts =
           case linE mexpr of
             Just (cm, km)
-              | M.null (M.filter (/= 0) cm) -> km >= 0
+              | M.null (M.filter (/= 0) cm) -> atLeastZero [km]
               | otherwise ->
                   -- measure m = <cm.x> + km, fact <fc.x> >= flo with
                   -- fc == cm gives m >= flo + km: the floor holds when
                   -- flo + km >= 0.
-                  any
-                    ( \(fc, flo) ->
+                  atLeastZero
+                    [ flo + km
+                      | (fc, flo) <- concatMap factGe facts,
                         M.filter (/= 0) (M.unionWith (+) fc (M.map negate cm)) == M.empty
-                          && flo + km >= 0
-                    )
-                    (concatMap factGe facts)
-            Nothing -> False
+                    ]
+            Nothing -> Nothing
+        atLeastZero los = case filter (>= 0) los of [] -> Nothing; xs -> Just (maximum xs)
     -- walk the body: collect (callee, its args, path facts, subterm set)
     mcollect facts smaller e = case e of
       SMark _ x -> mcollect facts smaller x
@@ -636,6 +643,30 @@ measureErrs gtab n sigFacts cls = (concat es, concat ds)
       _ -> S.fromList (patVars pt)
 
 -- Helpers
+
+-- What a function's signature preconditions say about its parameters on
+-- entry, as `linear form >= bound`.
+entryFacts :: [STop] -> Name -> [(M.Map Name Integer, Integer)]
+entryFacts tops n = concatMap factGe (concat [msConj r | TSig n' _ pres <- tops, n' == n, pr@(Just (_, p)) <- pres, not (reservedEntry pr), (_, Just r) <- [splitMeasure p]])
+
+-- The greatest value of `form + constant` under such facts: a fact on the
+-- same form, or else every parameter at its own bound.
+linearMaximum :: [(M.Map Name Integer, Integer)] -> (M.Map Name Integer, Integer) -> Maybe Integer
+linearMaximum facts (form0, constant)
+  | M.null form = Just constant
+  | otherwise = case [negate lo | (f, lo) <- known, f == M.map negate form] ++ maybe [] pure (sum <$> traverse greatest (M.toList form)) of
+      [] -> Nothing
+      xs -> Just (minimum xs + constant)
+  where
+    form = M.filter (/= 0) form0
+    known = [(M.filter (/= 0) f, lo) | (f, lo) <- facts]
+    greatest (x, c)
+      -- a fact k*x >= lo bounds c*x above when k and c have opposite signs
+      | null uppers = Nothing
+      | otherwise = Just (minimum uppers)
+      where uppers = [timesFloor (abs c) (negate lo) (abs k) | (f, lo) <- known, [(y, k)] <- [M.toList f], y == x, signum k == negate (signum c)]
+    -- |k|*z <= u for an integer z gives |c|*z <= |c| * floor (u / |k|)
+    timesFloor c u k = c * (u `div` k)
 
 -- the linear fragment: coeff map + constant
 linE :: SExpr -> Maybe (M.Map Name Integer, Integer)

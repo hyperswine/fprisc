@@ -240,6 +240,12 @@ fprmeta: fpr
 unit-tests:
 	$(NATIVE_PKG_ENV) cabal test $(if $(UNIT),test:$(UNIT),all) --test-show-details=direct
 
+# `fpr wcet`'s bounds against the hdl library's board model (tests/wcet/board.sol):
+# needs yosys and HDL=<hyperswine/hdl at the commit the script pins>.
+.PHONY: wcet-board
+wcet-board: fpr
+	FPR_HOME=$(CURDIR) HDL=$(HDL) ./fpr sol tests/wcet/board.sol
+
 # Retired measurement tools are preserved in legacy-scripts-final-2026-11-13.
 pipeline-baseline pipeline-baseline-check pipeline-baseline-rv64 pipeline-reference-audit:
 	$(error This Python-based measurement workflow is retired; see docs/2026-11-13-SOL-ONLY.md)

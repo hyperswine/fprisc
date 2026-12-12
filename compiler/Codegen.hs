@@ -34,7 +34,7 @@ import qualified Codegen.Simplify as Simplify
 import Codegen.InlineCalls (InlinePolicy(..), inlineSummaries)
 import Codegen.Summary (Summary, summarize, carry, summaryFn)
 import Codegen.Split (splitEntrySummary, callLike, preservedOnX64)
-import Codegen.Target.Common (Tune (..), noTune, mangleName,halObjectSymbol,halCallSymbol,SymbolPolicy,publicSymbols,symbolNames,visibilityFor,Visibility(..))
+import Codegen.Target.Common (PathFacts, Tune (..), noTune, mangleName,halObjectSymbol,halCallSymbol,SymbolPolicy,publicSymbols,symbolNames,visibilityFor,Visibility(..))
 import Codegen.Policy (Profile (..), StackPolicy(..), Policy (..), m2Policy, policyWidth)
 import qualified Codegen.Target.X64 as X64
 import qualified Codegen.Target.RV as RV
@@ -121,7 +121,8 @@ data Emission = Emission
     emStackEvidence :: Stack.Evidence,
     emRefusals :: [(String, String)], -- functions and kernels it did not emit natively, with reasons
     emData :: [String], -- static objects in the selected target syntax
-    emTypedUse :: TypedUse
+    emTypedUse :: TypedUse,
+    emPaths :: [(String, PathFacts, Bool)] -- each function's facts for the cycle analysis; whether it names a big-Int literal
   }
 
 -- What emission lowered each function from. `tuTyped`: its typed lowering;
@@ -516,7 +517,8 @@ emitNativeUnit adapters source products imports tgt rvv spec exports ext symbols
         emStackEvidence = stackProof,
         emRefusals = refusals,
         emData = if complete then dat else [],
-        emTypedUse = typedUse }
+        emTypedUse = typedUse,
+        emPaths = [(n, nfPaths f, not (null (nfBigInts f))) | complete, (n, f) <- M.toList nativeFns] }
 
 -- Explain the admission decision made at this site, including imported callbacks.
 kernelDecline :: Bool -> Callbacks -> String -> S.Set String -> TE -> Maybe Bool -> [String]

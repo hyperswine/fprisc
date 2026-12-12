@@ -13,7 +13,7 @@ v = CVar
 dec = app "-" [v "n",CInt 1]
 cond = app "<=" [v "n",CInt 0]
 node xs = CMk 20 1 xs
-measure n ps group = Measure n ps (MLinear (M.singleton "n" 1) 0) 1 group
+measure n ps group = Measure n ps (MLinear (M.singleton "n" 1) 0) 1 0 group
 derive defs measures = M.map fst (C.costProgram measures M.empty (M.fromList defs))
 allocs eqs n = C.ceAlloc (eqs M.! n)
 work eqs n = C.ceWork (eqs M.! n)
@@ -110,7 +110,7 @@ checkResourceCosts = do
     (allocs (at n) "main" == C.CN 16)) [-(2^63),-20,-1,0]
   check "a negative span still executes one body"
     (let spanMeasure = Measure "grow" ["n","lim"]
-            (MLinear (M.fromList [("n",-1),("lim",1)]) 0) 1 ["grow"]
+            (MLinear (M.fromList [("n",-1),("lim",1)]) 0) 1 0 ["grow"]
          eqs = derive [("grow",(["n","lim"],CIf (app ">=" [v "n",v "lim"])
                      (node [CInt 0]) (app "grow" [app "+" [v "n",CInt 1],v "lim"]))),
                        ("main",([],app "grow" [CInt 10,CInt (-10)]))]
@@ -122,7 +122,7 @@ checkResourceCosts = do
            (node [app "walk" [app "+" [v "i",CInt 1],v "lim"]]))),
          ("main",([],app "walk" [app "seed" [CInt 0],app "seed" [CInt 5]]))]
         (M.singleton "walk" (Measure "walk" ["i","lim"]
-          (MLinear (M.fromList [("i",-1),("lim",1)]) 0) 1 ["walk"]))
+          (MLinear (M.fromList [("i",-1),("lim",1)]) 0) 1 0 ["walk"]))
   check "different unknown arguments cannot cancel in a span measure"
     (C.hasOmega (allocs unknownSpan "main"))
   check "unknown values cannot witness equality by sharing a placeholder"
@@ -224,7 +224,7 @@ checkResourceCosts = do
 
   -- An accumulator consed onto at every step is read only by the exit path:
   -- the chain charges that path once, at the accumulator's grown length.
-  let structural n p = Measure n [p] (MStructural p) 1 [n]
+  let structural n p = Measure n [p] (MStructural p) 1 0 [n]
       isNil x = CTagEq 2 0 x
       count = ("count",(["ys"],CIf (isNil (v "ys")) (CInt 0) (app "count" [CProj 1 (v "ys")])))
       walkWith exitE nextAcc = derive

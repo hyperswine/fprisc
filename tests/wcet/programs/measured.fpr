@@ -1,0 +1,26 @@
+profile builtin.
+# Functions tests/wcet/board.sol runs on the board model, each measured
+# against its `fpr wcet` bound.
+clampI : Int -> Int -> Int -> Int .
+clampI lo hi x = if x < lo then lo else if x > hi then hi else x.
+polyI : Int -> Int -> Int .
+polyI a b = a * a * b + a * b * b - (a + b) * (a - b).
+quotI : Int -> (b : Int | b != 0) -> Int .
+quotI a b = a / b.
+mixI : Int -> Int -> Int -> Int .
+mixI a b c = clampI a b (polyI b c) + polyI a c.
+small : (a : Int | a >= 0 and a < 1000) -> (b : Int | b >= 0 and b < 1000) -> Int .
+small a b = a * b + a - b.
+same : Int -> Int -> Int .
+same a b = if a == b then 1 else 0.
+sumI : (n : Int | measure n) -> Int -> Int .
+sumI n acc = if n <= 0 then acc else sumI (n - 1) (acc + n).
+# the last turn runs at measure 0, and the measure falls by 3 a turn
+thirds : (n : Int | measure n) -> Int -> Int .
+thirds n acc = if n < 0 then acc else thirds (n - 3) (acc + 1).
+between : (i : Int | measure (hi - i)) -> (hi : Int) -> Int -> Int .
+between i hi acc = if i >= hi then acc else between (i + 2) hi (acc + i * i).
+# a loop whose count the signature bounds
+sumTo : (n : Int | n >= 0 and n <= 50 and measure n) -> Int -> Int .
+sumTo n acc = if n <= 0 then acc else sumTo (n - 1) (acc + n).
+main = mixI 3 4 5 + sumI 10 0 + quotI 17 5 + small 3 4 + same 1 2 + thirds 9 0 + between 0 8 0 + sumTo 5 0.

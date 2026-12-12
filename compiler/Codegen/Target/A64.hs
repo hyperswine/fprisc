@@ -801,7 +801,7 @@ emitFnA64WithSummary symbols cfg summary = do
   checkSaveGroups name (length pairs) body
   let stack = nativeStackFrame Stack.LinkRegister ly name (visibilityFor (cfgWeak cfg) symbols name)
                 large (cfgHart cfg == HartTlvMachO) body
-  pure (NativeFn name frameDescription lines' report stack (S.toList nulls) (S.toList strs) [] (S.toList bigs) (usesTick allocatedBody) (usesBump allocatedBody))
+  pure (NativeFn name frameDescription lines' report stack (S.toList nulls) (S.toList strs) [] (S.toList bigs) (usesTick allocatedBody) (usesBump allocatedBody) noPathFacts)
 
 -- Helpers
 

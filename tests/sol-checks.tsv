@@ -49,6 +49,7 @@ builtin-prelude	1500	tests/sol-checks/builtin-prelude.sol	push
 viewcss	300	tests/sol-checks/viewcss.sol	push
 eq-cheap	300	tests/sol-checks/eq-cheap.sol	push
 publish-release-index	120	tests/sol-checks/publish-release-index.sol	push
+wcet	300	tests/sol-checks/wcet.sol	push
 rv32-buddy	120	tests/sol-checks/rv32-buddy.sol	push
 fpr-pkg	600	tests/sol-checks/fpr-pkg.sol	push
 sol-preconds	300	tests/sol-checks/sol-preconds.sol	push

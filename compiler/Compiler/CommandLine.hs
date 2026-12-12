@@ -47,6 +47,7 @@ data CompileArguments = CompileArguments
     oDepfile :: Maybe FilePath, -- native assembly dependencies in Make format
     oManifest :: Maybe FilePath, -- --manifest=FILE: judge the root functions against a target manifest (Manifest.hs)
     oStackReport :: Bool, -- --stack-report: emit physical native stack facts
+    oWcetFacts :: Maybe FilePath, -- --wcet-facts=FILE: what `fpr wcet` needs to know of the emitted code (Wcet.Facts)
     oHeapBudget :: Maybe String, -- --heap-budget=BYTES: builtin C heap admission
     oStackBudget :: Maybe String, -- --stack-budget=BYTES: checked public C-entry stack admission
     oRemarks :: Maybe String -- advisory reporting; validated separately, never a codegen/cache option
@@ -66,7 +67,7 @@ parseCompileArguments = rawAbi . resolveHost . foldl step defaults . targetArgs
         oQosApp=False, oQosSingle=False, oPlugin=False, oRvv=False,
         oStdCheck=False, oSol=False, oPrelude=Nothing, oNoSafety=False,
         oFiles=[], oForeign=[], oNoInline=False, oCallables=Nothing, oCost=False,
-        oEditorJSON=False, oCheckOnly=False, oDepfile=Nothing, oManifest=Nothing, oStackBudget=Nothing, oHeapBudget=Nothing, oStackReport=False, oRemarks=Nothing }
+        oEditorJSON=False, oCheckOnly=False, oDepfile=Nothing, oManifest=Nothing, oStackBudget=Nothing, oHeapBudget=Nothing, oStackReport=False, oWcetFacts=Nothing, oRemarks=Nothing }
     -- profile aliases: the AOT profiles resolved to their
     -- default ISA for this build.  bare-metal -> rv64 (QEMU virt);
     -- qos-native -> rv64 .qa is built by tools, so the alias maps the
@@ -136,6 +137,7 @@ parseCompileArguments = rawAbi . resolveHost . foldl step defaults . targetArgs
     step o a
       | "--prelude=" `isPrefixOf` a = o {oPrelude = Just (drop (length "--prelude=") a)}
       | "--depfile=" `isPrefixOf` a = o {oDepfile = Just (drop (length "--depfile=") a)}
+      | "--wcet-facts=" `isPrefixOf` a = o {oWcetFacts = Just (drop (length "--wcet-facts=") a)}
       | "--manifest=" `isPrefixOf` a = o {oManifest = Just (drop (length "--manifest=") a), oCost = True}
       | "--heap-budget=" `isPrefixOf` a = o {oHeapBudget = Just (drop (length "--heap-budget=") a)}
       | "--stack-budget=" `isPrefixOf` a = o {oStackBudget = Just (drop (length "--stack-budget=") a)}

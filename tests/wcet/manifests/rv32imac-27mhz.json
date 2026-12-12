@@ -1,0 +1,284 @@
+{
+  "schema_version": 1,
+  "generated_by": "boards/tangnano20k/rv32imac/timing.fpr",
+  "target": {
+    "isa": "rv32imac_zicntr",
+    "core": "components/rv32imac",
+    "board": "tangnano20k",
+    "board_module": "boards/tangnano20k/rv32imac/system27.fpr",
+    "scale": 1,
+    "clock_hz": 27000000,
+    "cycle_period_ns": 37.037037,
+    "cycle_period_ns_fraction": [1000, 27]
+  },
+  "architecture": {
+    "pipelined": false,
+    "cache": false,
+    "branch_predictor": false,
+    "timing_anomalies": false,
+    "cycle_counter": "mcycle",
+    "retired_counter": "minstret",
+    "outstanding_bus_requests": 1,
+    "bus_masters": 1,
+    "interrupts": false
+  },
+  "memory_regions": [
+    {
+      "name": "bram",
+      "device": "8 KiB boot ROM in block RAM",
+      "base": 0,
+      "base_hex": "0x00000000",
+      "size": 8192,
+      "last_hex": "0x00001fff",
+      "read": true,
+      "write": false,
+      "execute": true,
+      "read_cycles": 2,
+      "write_cycles": null,
+      "refresh_stalls": false
+    },
+    {
+      "name": "status",
+      "device": "status register (UART and LEDs)",
+      "base": 268435456,
+      "base_hex": "0x10000000",
+      "size": 4,
+      "last_hex": "0x10000003",
+      "read": true,
+      "write": true,
+      "execute": false,
+      "read_cycles": 2,
+      "write_cycles": 2,
+      "refresh_stalls": false
+    },
+    {
+      "name": "sdram",
+      "device": "8 MiB SDR SDRAM",
+      "base": 2147483648,
+      "base_hex": "0x80000000",
+      "size": 8388608,
+      "last_hex": "0x807fffff",
+      "read": true,
+      "write": true,
+      "execute": true,
+      "read_cycles": 7,
+      "write_cycles": 7,
+      "refresh_stalls": true
+    }
+  ],
+  "cycle_model": {
+    "formula": "fetch_transactions[form] * code.read_cycles + decode + execute + data_reads * data.read_cycles + data_writes * data.write_cycles + divide_cycles + retire",
+    "forms": {
+      "compressed": "16-bit RVC instruction at any halfword address",
+      "aligned_32": "32-bit instruction at pc % 4 == 0",
+      "unaligned_32": "32-bit instruction at pc % 4 == 2; its upper half takes a second fetch transaction"
+    },
+    "fetch_transactions": {
+      "compressed": 1,
+      "aligned_32": 1,
+      "unaligned_32": 2
+    },
+    "transaction_cycles": "read_cycles and write_cycles count clocks from the first clock of a bus request to its acknowledgement, inclusive; the core issues one request at a time",
+    "mcycle_delta": "csrr reads mcycle in its execute clock, so two reads differ by the cycles of every instruction after the first read, the second read included",
+    "decode": 1,
+    "execute": 1,
+    "retire": 1,
+    "divide_cycles": 33,
+    "independent_of": ["operand values", "branch outcome", "previous instructions"]
+  },
+  "instruction_classes": [
+    {
+      "name": "integer",
+      "description": "Register and immediate integer operations, LUI, AUIPC and FENCE",
+      "mnemonics": ["add", "sub", "sll", "slt", "sltu", "xor", "srl", "sra", "or", "and", "addi", "slti", "sltiu", "xori", "ori", "andi", "slli", "srli", "srai", "lui", "auipc", "fence"],
+      "compressed_mnemonics": ["c.addi4spn", "c.nop", "c.addi", "c.li", "c.addi16sp", "c.lui", "c.srli", "c.srai", "c.andi", "c.sub", "c.xor", "c.or", "c.and", "c.slli", "c.mv", "c.add"],
+      "data_reads": 0,
+      "data_writes": 0,
+      "divide_cycles": 0,
+      "data_regions": [],
+      "cycles": [
+        {"code": "bram", "data": null, "compressed": 5, "aligned_32": 5, "unaligned_32": 7},
+        {"code": "sdram", "data": null, "compressed": 10, "aligned_32": 10, "unaligned_32": 17}
+      ]
+    },
+    {
+      "name": "multiply",
+      "description": "MUL, MULH, MULHSU and MULHU",
+      "mnemonics": ["mul", "mulh", "mulhsu", "mulhu"],
+      "compressed_mnemonics": [],
+      "data_reads": 0,
+      "data_writes": 0,
+      "divide_cycles": 0,
+      "data_regions": [],
+      "cycles": [
+        {"code": "bram", "data": null, "compressed": null, "aligned_32": 5, "unaligned_32": 7},
+        {"code": "sdram", "data": null, "compressed": null, "aligned_32": 10, "unaligned_32": 17}
+      ]
+    },
+    {
+      "name": "counter_read",
+      "description": "Zicntr reads (csrr of cycle, cycleh, instret, instreth and the m* addresses)",
+      "mnemonics": ["csrrs", "csrrc", "csrrsi", "csrrci"],
+      "compressed_mnemonics": [],
+      "data_reads": 0,
+      "data_writes": 0,
+      "divide_cycles": 0,
+      "data_regions": [],
+      "cycles": [
+        {"code": "bram", "data": null, "compressed": null, "aligned_32": 5, "unaligned_32": 7},
+        {"code": "sdram", "data": null, "compressed": null, "aligned_32": 10, "unaligned_32": 17}
+      ]
+    },
+    {
+      "name": "branch",
+      "description": "Conditional branches, taken or not taken",
+      "mnemonics": ["beq", "bne", "blt", "bge", "bltu", "bgeu"],
+      "compressed_mnemonics": ["c.beqz", "c.bnez"],
+      "data_reads": 0,
+      "data_writes": 0,
+      "divide_cycles": 0,
+      "data_regions": [],
+      "cycles": [
+        {"code": "bram", "data": null, "compressed": 5, "aligned_32": 5, "unaligned_32": 7},
+        {"code": "sdram", "data": null, "compressed": 10, "aligned_32": 10, "unaligned_32": 17}
+      ]
+    },
+    {
+      "name": "jump",
+      "description": "JAL and JALR",
+      "mnemonics": ["jal", "jalr"],
+      "compressed_mnemonics": ["c.j", "c.jal", "c.jr", "c.jalr"],
+      "data_reads": 0,
+      "data_writes": 0,
+      "divide_cycles": 0,
+      "data_regions": [],
+      "cycles": [
+        {"code": "bram", "data": null, "compressed": 5, "aligned_32": 5, "unaligned_32": 7},
+        {"code": "sdram", "data": null, "compressed": 10, "aligned_32": 10, "unaligned_32": 17}
+      ]
+    },
+    {
+      "name": "divide",
+      "description": "DIV, DIVU, REM and REMU, for every operand",
+      "mnemonics": ["div", "divu", "rem", "remu"],
+      "compressed_mnemonics": [],
+      "data_reads": 0,
+      "data_writes": 0,
+      "divide_cycles": 33,
+      "data_regions": [],
+      "cycles": [
+        {"code": "bram", "data": null, "compressed": null, "aligned_32": 38, "unaligned_32": 40},
+        {"code": "sdram", "data": null, "compressed": null, "aligned_32": 43, "unaligned_32": 50}
+      ]
+    },
+    {
+      "name": "load",
+      "description": "LB, LH, LW, LBU and LHU",
+      "mnemonics": ["lb", "lh", "lw", "lbu", "lhu"],
+      "compressed_mnemonics": ["c.lw", "c.lwsp"],
+      "data_reads": 1,
+      "data_writes": 0,
+      "divide_cycles": 0,
+      "data_regions": ["bram", "status", "sdram"],
+      "cycles": [
+        {"code": "bram", "data": "bram", "compressed": 7, "aligned_32": 7, "unaligned_32": 9},
+        {"code": "bram", "data": "status", "compressed": 7, "aligned_32": 7, "unaligned_32": 9},
+        {"code": "bram", "data": "sdram", "compressed": 12, "aligned_32": 12, "unaligned_32": 14},
+        {"code": "sdram", "data": "bram", "compressed": 12, "aligned_32": 12, "unaligned_32": 19},
+        {"code": "sdram", "data": "status", "compressed": 12, "aligned_32": 12, "unaligned_32": 19},
+        {"code": "sdram", "data": "sdram", "compressed": 17, "aligned_32": 17, "unaligned_32": 24}
+      ]
+    },
+    {
+      "name": "store",
+      "description": "SB, SH and SW",
+      "mnemonics": ["sb", "sh", "sw"],
+      "compressed_mnemonics": ["c.sw", "c.swsp"],
+      "data_reads": 0,
+      "data_writes": 1,
+      "divide_cycles": 0,
+      "data_regions": ["status", "sdram"],
+      "cycles": [
+        {"code": "bram", "data": "status", "compressed": 7, "aligned_32": 7, "unaligned_32": 9},
+        {"code": "bram", "data": "sdram", "compressed": 12, "aligned_32": 12, "unaligned_32": 14},
+        {"code": "sdram", "data": "status", "compressed": 12, "aligned_32": 12, "unaligned_32": 19},
+        {"code": "sdram", "data": "sdram", "compressed": 17, "aligned_32": 17, "unaligned_32": 24}
+      ]
+    },
+    {
+      "name": "load_reserved",
+      "description": "LR.W",
+      "mnemonics": ["lr.w"],
+      "compressed_mnemonics": [],
+      "data_reads": 1,
+      "data_writes": 0,
+      "divide_cycles": 0,
+      "data_regions": ["bram", "status", "sdram"],
+      "cycles": [
+        {"code": "bram", "data": "bram", "compressed": null, "aligned_32": 7, "unaligned_32": 9},
+        {"code": "bram", "data": "status", "compressed": null, "aligned_32": 7, "unaligned_32": 9},
+        {"code": "bram", "data": "sdram", "compressed": null, "aligned_32": 12, "unaligned_32": 14},
+        {"code": "sdram", "data": "bram", "compressed": null, "aligned_32": 12, "unaligned_32": 19},
+        {"code": "sdram", "data": "status", "compressed": null, "aligned_32": 12, "unaligned_32": 19},
+        {"code": "sdram", "data": "sdram", "compressed": null, "aligned_32": 17, "unaligned_32": 24}
+      ]
+    },
+    {
+      "name": "store_conditional",
+      "description": "SC.W that succeeds (a reservation on its address is held)",
+      "mnemonics": ["sc.w"],
+      "compressed_mnemonics": [],
+      "data_reads": 0,
+      "data_writes": 1,
+      "divide_cycles": 0,
+      "data_regions": ["status", "sdram"],
+      "cycles": [
+        {"code": "bram", "data": "status", "compressed": null, "aligned_32": 7, "unaligned_32": 9},
+        {"code": "bram", "data": "sdram", "compressed": null, "aligned_32": 12, "unaligned_32": 14},
+        {"code": "sdram", "data": "status", "compressed": null, "aligned_32": 12, "unaligned_32": 19},
+        {"code": "sdram", "data": "sdram", "compressed": null, "aligned_32": 17, "unaligned_32": 24}
+      ]
+    },
+    {
+      "name": "store_conditional_failed",
+      "description": "SC.W that fails; it makes no bus transaction",
+      "mnemonics": ["sc.w"],
+      "compressed_mnemonics": [],
+      "data_reads": 0,
+      "data_writes": 0,
+      "divide_cycles": 0,
+      "data_regions": [],
+      "cycles": [
+        {"code": "bram", "data": null, "compressed": null, "aligned_32": 5, "unaligned_32": 7},
+        {"code": "sdram", "data": null, "compressed": null, "aligned_32": 10, "unaligned_32": 17}
+      ]
+    },
+    {
+      "name": "amo",
+      "description": "AMOSWAP, AMOADD, AMOXOR, AMOAND, AMOOR, AMOMIN, AMOMAX, AMOMINU and AMOMAXU (read, then write)",
+      "mnemonics": ["amoswap.w", "amoadd.w", "amoxor.w", "amoand.w", "amoor.w", "amomin.w", "amomax.w", "amominu.w", "amomaxu.w"],
+      "compressed_mnemonics": [],
+      "data_reads": 1,
+      "data_writes": 1,
+      "divide_cycles": 0,
+      "data_regions": ["status", "sdram"],
+      "cycles": [
+        {"code": "bram", "data": "status", "compressed": null, "aligned_32": 9, "unaligned_32": 11},
+        {"code": "bram", "data": "sdram", "compressed": null, "aligned_32": 19, "unaligned_32": 21},
+        {"code": "sdram", "data": "status", "compressed": null, "aligned_32": 14, "unaligned_32": 21},
+        {"code": "sdram", "data": "sdram", "compressed": null, "aligned_32": 24, "unaligned_32": 31}
+      ]
+    }
+  ],
+  "dynamic_stalls": {
+    "sdram_refresh": {
+      "regions": ["sdram"],
+      "interval_cycles": 270,
+      "max_stall_cycles": 6,
+      "stalls_per_refresh": 1,
+      "refreshes_in_window": "ceil((N + max_stall_cycles - 1) / interval_cycles) for any window of N consecutive cycles",
+      "window_stall_bound": "min(sdram_transactions, refreshes_in_window(N)) * max_stall_cycles",
+      "wcet_bound": "least T with T = C + window_stall_bound(T), iterating from T = C, where C sums the cycle_model counts"
+    }
+  }
+}

@@ -1,0 +1,51 @@
+profile builtin.
+# One function per thing `fpr wcet` has to tell apart; tests/sol-checks/wcet.sol
+# holds what it must answer for each.
+
+# no path leaves the small Ints: the preconditions bound every operand
+bounded : (a : Int | a >= 0 and a < 1000) -> (b : Int | b >= 0 and b < 1000) -> Int .
+bounded a b = if a < b then a * b else a - b.
+# the same loop with and without a bound on its measure
+sumTo : (n : Int | n >= 0 and n <= 50 and measure n) -> (acc : Int | acc >= 0 and acc <= 100000) -> Int .
+sumTo n acc = if n <= 0 then acc else sumTo (n - 1) (if acc > 90000 then 0 else acc + n).
+sumAll : (n : Int | measure n) -> Int -> Int .
+sumAll n acc = if n <= 0 then acc else sumAll (n - 1) (acc + n).
+# the last turn runs at measure 0, and the measure falls by 3 a turn
+thirds : (n : Int | measure n) -> Int -> Int .
+thirds n acc = if n < 0 then acc else thirds (n - 3) (acc + 1).
+between : (i : Int | measure (hi - i)) -> (hi : Int) -> Int -> Int .
+between i hi acc = if i >= hi then acc else between (i + 2) hi (acc + i * i).
+# calls: of a bounded loop, and of one whose count is its argument's
+callsSumTo : Int -> Int .
+callsSumTo x = sumTo 50 0 + x.
+callsSumAll : Int -> Int .
+callsSumAll x = sumAll x 0.
+# a loop with no measure, and one with a loop inside
+collatz : unsafe Int -> Int -> Int .
+collatz n k = if n <= 1 then k else if n - (n / 2) * 2 == 0 then collatz (n / 2) (k + 1) else collatz (3 * n + 1) (k + 1).
+rows : (n : Int | measure n) -> Int -> Int .
+rows n acc = if n <= 0 then acc else rows (n - 1) (acc + sumTo 10 0).
+# not a tail call
+fact : (n : Int | measure n) -> Int .
+fact n = if n <= 1 then 1 else n * fact (n - 1).
+# == on two Ints, division, an Int literal that is not small, and `error`
+same : Int -> Int -> Int .
+same a b = if a == b then 1 else 0.
+quot : Int -> Int -> Int .
+quot a b = a / b.
+wide : Int -> Int .
+wide a = a + 5000000000.
+refuses : Int -> Int .
+refuses a = if a < 0 then error "negative" else a + 1.
+# a list on the way (its cells come from the heap)
+total : List Int -> Int .
+total [] = 0.
+total (x :: rest) = x + total rest.
+listed : Int -> Int .
+listed a = total [a, a + 1, a + 2].
+# a Bool result
+positive : Int -> Bool .
+positive a = a > 0.
+main : unsafe Int .
+main = bounded 3 4 + sumTo 5 0 + sumAll 5 0 + thirds 9 0 + between 0 8 0 + callsSumTo 1 + callsSumAll 3 + collatz 7 0 + rows 2 0
+  + fact 5 + same 1 2 + quot 7 2 + (if wide 1 > 0 then 1 else 0) + refuses 1 + listed 1 + (if positive 1 then 1 else 0).

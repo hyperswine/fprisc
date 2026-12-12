@@ -97,6 +97,11 @@ library
       Codegen.Liveness
       Codegen.Allocate
       Codegen.Bounds
+      Wcet
+      Wcet.Facts
+      Wcet.Image
+      Wcet.Json
+      Wcet.Target
       Codegen.Heap
       Codegen.ResourceGraph
       Codegen.Stack
@@ -750,3 +755,8 @@ test-suite EffectsCheck
   type:               exitcode-stdio-1.0
   main-is:            EffectsCheck.hs
   build-depends:      sol-vm
+
+test-suite WcetAnalysis
+  import:             unit-test
+  type:               exitcode-stdio-1.0
+  main-is:            WcetAnalysis.hs

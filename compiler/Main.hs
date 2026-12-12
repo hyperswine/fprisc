@@ -31,6 +31,7 @@ import qualified Build
 import qualified Commit
 import qualified Repin
 import qualified Compile
+import qualified Wcet
 import qualified Sol.Main
 import qualified Sol.Http
 import System.Environment (getArgs, getProgName, withArgs)
@@ -71,6 +72,7 @@ usage =
       "  fpr compile --target=bytecode <f>      the VM as a target: bytecode listing",
       "  fpr sol <script.sol> [args]            HostedBytecode profile (the sol VM)",
       "  fpr stdcheck <file.fpr>                the std proof pass (intervals, measures, WCET); not `fpr check`",
+      "  fpr wcet --target-manifest=M.json <p.fpr>  clock-cycle bounds of its Int functions on one RV32 machine",
       "  fpr commit <file.fpr> [--major]        mint an immutable version into .fpr/",
       "  fpr pin <file.fpr> [--deps] [--update[=spec,..]]  pin (or re-pin) its uses for commit",
       "  fpr repin [PATH ...]              move pre-1.0 16-hex pins, .fpr/store and versions.db to #b3: BLAKE3",
@@ -113,6 +115,7 @@ main = do
     ("publish" : rest) -> Publish.publishMain rest
     ("watch" : rest) -> Publish.watchMain rest
     ("run" : rest) -> Build.runMain rest
+    ("wcet" : rest) -> Wcet.wcetMain rest
     ("stdcheck" : rest) -> withArgs ("--stdcheck" : rest) Compile.compileMain
     ("commit" : rest) -> Commit.commitMain rest
     ("pin" : rest) -> Commit.pinMain rest

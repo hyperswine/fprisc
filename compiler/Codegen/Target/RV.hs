@@ -91,12 +91,17 @@ label :: BId -> Label
 label (BId n) = Label ("b" ++ show n)
 
 -- A function-local builder. Every temporary is an ordinary selected value.
-data Sel = Sel { nextV :: Int, nextL :: Int, items :: [Item], nulls :: S.Set (Int, Int), strings :: S.Set String, boxedFloats :: S.Set (Width,Integer), bigInts :: S.Set Integer }
+data Sel = Sel { nextV :: Int, nextL :: Int, items :: [Item], nulls :: S.Set (Int, Int), strings :: S.Set String, boxedFloats :: S.Set (Width,Integer), bigInts :: S.Set Integer,
+                 rare :: [(Label, RareCause, String)], -- the exact-Int slow paths
+                 called, smallCalls :: [String] } -- every direct call's symbol, and those on proved-small Ints
 type S = StateT Sel (Either String)
 emit :: SInstr -> S ()
 emit i = modify (\s -> s {items = I i : items s})
 mark :: Label -> S ()
 mark l = modify (\s -> s {items = ILabel l : items s})
+-- an exact-Int slow path: its label, when it runs, the runtime entry it calls
+markRare :: RareCause -> String -> Label -> S ()
+markRare cause entryName l = modify (\s -> s {rare = (l, cause, entryName) : rare s}) >> mark l
 fresh :: S VReg
 fresh = do n <- gets nextV; modify (\s -> s {nextV = n+1}); pure (VReg n)
 freshLabel :: S Label
@@ -127,7 +132,8 @@ stage convention vs = do
   forM_ [(n,v) | (Calling.HartArgument n,v)<-staged] $ \(n,v) ->
     emit ((plain (O.Common O.StoreSpill) [] [anyV v,OI (toInteger n)]) {siImplicitDefs=map p ["t3","t4"]})
 call :: CodeSymbol -> CallConvention -> [VReg] -> Maybe VReg -> Bool -> S ()
-call sym convention vs result tailCall = do
+call sym@(CodeSymbol target) convention vs result tailCall = do
+  modify (\s -> s {called = target : called s})
   stage convention vs
   selected <- lift (Calling.selectTransfer Calling.RiscV convention
     (if tailCall then TailTransfer else maybe DiscardResult (const WordResult) result) sym vs result
@@ -162,6 +168,9 @@ boxed v = do t <- fresh; d <- fresh; ri R.ShiftLeftImmediate t v 1; ri R.OrImmed
 -- reconstructs the primitive's exact arguments and both paths trap together.
 -- A zero divisor branches to the slow path BEFORE dividing: RISC-V div by
 -- zero returns -1 instead of trapping, and -1 would pass the fit check.
+arithRare :: ArithOp -> RareCause
+arithRare op = if op == Div then IntNotSmallOrZero else IntNotSmall
+
 arith :: Integer -> Bool -> ArithOp -> VReg -> VReg -> VReg -> S ()
 cmpSym :: CmpOp -> String
 cmpSym = \case Lt -> "<"; Gt -> ">"; Le -> "<="; Ge -> ">="; Eq -> "=="; Ne -> "!="
@@ -185,7 +194,7 @@ arithVal w op d a b = do
   ri R.ShiftLeftImmediate sh result 1
   ri R.OrImmediate d sh 1
   jump done
-  mark slow
+  markRare (arithRare op) ("fpr_prim_fn_" ++ mangleName (arithSymbol op)) slow
   call (CodeSymbol ("fpr_prim_fn_" ++ mangleName (arithSymbol op))) Calling.RuntimeCall [a, b] (Just d) False
   mark done
 
@@ -194,7 +203,7 @@ arith w kernel op d x y = do
   result <- fresh
   exactSmall w op result x y slow (if kernel then zero else slow)
   emit (plain (O.RV R.Move) [anyV d] [anyV result]); jump done
-  mark slow
+  markRare (arithRare op) ("fpr_prim_fn_" ++ mangleName (arithSymbol op)) slow
   if kernel then trapCall "fpr_int_overflow_kernel" else do
     tx <- boxed x; ty <- boxed y; t <- fresh
     call (CodeSymbol ("fpr_prim_fn_" ++ mangleName (arithSymbol op))) Calling.RuntimeCall [tx,ty] (Just t) False
@@ -269,14 +278,52 @@ select cfg summary = do
           rvMinSmall = if cfgWidth cfg == W32 then -(2 ^ (30 :: Int)) else -(2 ^ (62 :: Int)),
           rvLoadWord = if cfgWidth cfg == W32 then R.Load32 else R.Load64,
           rvStoreWord = if cfgWidth cfg == W32 then R.Store32 else R.Store64,
-          rvFacts = Select.computeSelectFactsWith summary
+          rvFacts = Select.computeSelectFactsWith summary,
+          rvIntSource = intSources fn
         }
   when (length params > arityCeiling) (Left ("arity above " ++ show arityCeiling))
   unless (all ((`elem` [TVal, TInt, TPred, TAddr]) . snd) defs) (Left "RV64: a raw or float-register value is not legalized")
-  (_, st) <- runStateT (mapM_ (rvSelectBlock ctx) (fnBlocks fn)) (Sel start 0 [] S.empty S.empty S.empty S.empty)
+  (_, st) <- runStateT (mapM_ (rvSelectBlock ctx) (fnBlocks fn)) (Sel start 0 [] S.empty S.empty S.empty S.empty [] [] [])
   pure (SFn (fnName fn) params (reverse (items st)), managed, st)
   where
     fn = SSA.summaryFn summary
+
+-- The values that are Ints whenever the returned parameters of the function
+-- are: a parameter itself, a tagged word, the result of exact-Int
+-- arithmetic, and a block parameter every edge gives such a value.
+intSources :: Fn -> VId -> Maybe (S.Set Int)
+intSources fn = \v -> M.findWithDefault Nothing v settled
+  where
+    params = M.fromList [(v, Just (S.singleton i)) | b <- fnBlocks fn, bId b == fnEntry fn, (i, (v, _)) <- zip [0 ..] (bParams b)]
+    defined = M.fromList [(v, if isInt op then Just S.empty else Nothing) | b <- fnBlocks fn, Instr (Just (v, _)) op <- bInstrs b]
+    fixedSources = M.union params defined
+    isInt = \case OTag _ -> True; OArithVal {} -> True; OBitVal {} -> True; OBigInt _ -> True; _ -> False
+    incoming = M.fromListWith (++) [(v, [a]) | b <- fnBlocks fn, (to, as) <- termSuccs (bTerm b), to /= fnEntry fn, (v, a) <- zip (paramsOf to) as]
+    paramsOf to = [v | b <- fnBlocks fn, bId b == to, (v, _) <- bParams b]
+    -- from "every edge does" down: a source is only ever taken away or widened
+    settled = settle (M.union fixedSources (Just S.empty <$ incoming))
+    settle known
+      | known' == known = known
+      | otherwise = settle known'
+      where known' = M.union fixedSources (M.map (fmap S.unions . mapM (\a -> M.findWithDefault Nothing a known)) incoming)
+
+-- What the cycle analysis of the linked image reads (Common.PathFacts).
+-- buildFunction numbers the entry block 0, and a branch to it is a self
+-- tail call; formSelfLoop moves the entry in front of that block, and where
+-- it did not, the allocator's loopForm labels the loop.
+pathFacts :: Fn -> Sel -> [Item] -> PathFacts
+pathFacts fn st body = PathFacts
+  { pfRare = [(local fn l, cause, entryName) | (l, cause, entryName) <- reverse (rare st)],
+    pfSmallCalls = [e | e <- S.toList (S.fromList (smallCalls st)),
+                        count e (called st) == count e (smallCalls st) + count e [e' | (_, _, e') <- rare st]],
+    pfSelfLoop = [local fn l | l <- loops, ILabel l `elem` body] }
+  where
+    count e = length . filter (== e)
+    source = BId 0
+    loops
+      | fnEntry fn == source = [Label "m3loop"]
+      | or [bTerm b `elem` [TBr source as | TBr _ as <- [bTerm b]] | b <- fnBlocks fn, bId b == fnEntry fn] = [label source]
+      | otherwise = []
 
 -- The tick's slow path: a unit-local wrapper saves ra, t0..t6 and a0..a7
 -- on the actor's stack around fpr_fuel_exhausted (16 words, 16-byte aligned).
@@ -365,7 +412,7 @@ emitFnRVWithSummary symbols cfg summary = do
   checkForms regFile name body
   let stack = nativeStackFrame Stack.LinkRegister ly name (visibilityFor (cfgWeak cfg) symbols name)
                 large False body
-  pure (NativeFn name frameDescription (header ++ map ("    " ++) prologue ++ rendered ++ refillCode ++ [reportLine name report, ""]) report stack (S.toList (nulls st)) (S.toList (strings st)) (S.toList (boxedFloats st)) (S.toList (bigInts st)) (usesTick body) (usesBump body))
+  pure (NativeFn name frameDescription (header ++ map ("    " ++) prologue ++ rendered ++ refillCode ++ [reportLine name report, ""]) report stack (S.toList (nulls st)) (S.toList (strings st)) (S.toList (boxedFloats st)) (S.toList (bigInts st)) (usesTick body) (usesBump body) (pathFacts fn st body))
 
 -- The printer expands only selected RV64 instructions/pseudos. t6 is
 -- reserved for offsets outside the signed 12-bit displacement range.
@@ -578,7 +625,8 @@ data RVSelCtx = RVSelCtx
     rvMinSmall :: Integer,
     rvLoadWord :: R.Opcode,
     rvStoreWord :: R.Opcode,
-    rvFacts :: Select.SelectFacts
+    rvFacts :: Select.SelectFacts,
+    rvIntSource :: VId -> Maybe (S.Set Int) -- see intSources
   }
 
 rvRawOf :: RVSelCtx -> VId -> Maybe VId
@@ -620,7 +668,7 @@ rvArithSmall ctx op d ma mb a b = do
   ri R.ShiftLeftImmediate sh result 1
   ri R.OrImmediate d sh 1
   jump done
-  mark slow
+  markRare (arithRare op) ("fpr_prim_fn_" ++ mangleName (arithSymbol op)) slow
   ta <- rvTaggedV ctx a
   tb <- rvTaggedV ctx b
   call (CodeSymbol ("fpr_prim_fn_" ++ mangleName (arithSymbol op))) Calling.RuntimeCall [ta, tb] (Just d) False
@@ -644,7 +692,7 @@ rvAddConst ctx d x delta oa ob op = do
       branch bad slow
   emit (plain (O.RV R.Move) [anyV d] [anyV t])
   jump done
-  mark slow
+  markRare (arithRare op) ("fpr_prim_fn_" ++ mangleName (arithSymbol op)) slow
   ta <- rvTaggedV ctx oa
   tb <- rvTaggedV ctx ob
   call (CodeSymbol ("fpr_prim_fn_" ++ mangleName (arithSymbol op))) Calling.RuntimeCall [ta, tb] (Just d) False
@@ -779,7 +827,9 @@ rvSelectValue ctx d = \case
   OArithU Sub a b -> rr R.Subtract d (vreg a) (vreg b)
   OArithU op a b -> do
     x <- boxed (vreg a); y <- boxed (vreg b); t <- fresh
-    call (CodeSymbol ("fpr_prim_fn_" ++ mangleName (arithSymbol op))) Calling.RuntimeCall [x, y] (Just t) False
+    let entryName = "fpr_prim_fn_" ++ mangleName (arithSymbol op)
+    when (op == Mul) (modify (\s -> s {smallCalls = entryName : smallCalls s}))
+    call (CodeSymbol entryName) Calling.RuntimeCall [x, y] (Just t) False
     ri R.ShiftRightArithmeticImmediate d t 1
   OBit op a b -> rr (bitRV op) d (vreg a) (vreg b)
   OBitVal op a b -> rvSelectBitVal ctx d op a b
@@ -883,7 +933,7 @@ rvSelectBitVal ctx d op a b
       ri R.ShiftLeftImmediate sh t 1
       ri R.OrImmediate d sh 1
       jump done
-      mark slow
+      markRare IntNotSmall (halCallSymbol (bitName op) 2) slow
       ta <- rvTaggedV ctx a; tb <- rvTaggedV ctx b
       call (CodeSymbol (halCallSymbol (bitName op) 2)) Calling.RuntimeCall [ta, tb] (Just d) False
       mark done
@@ -901,7 +951,7 @@ rvSelectBitVal ctx d op a b
       ri R.ShiftLeftImmediate sh t 1
       ri R.OrImmediate d sh 1
       jump done
-      mark slow
+      markRare IntNotSmall (halCallSymbol (bitName op) 2) slow
       call (CodeSymbol (halCallSymbol (bitName op) 2)) Calling.RuntimeCall [vreg a, vreg b] (Just d) False
       mark done
 
@@ -923,7 +973,7 @@ rvSelectCmpVal ctx d op a b
       sa <- side a; sb <- side b
       rr (R.Compare op) d sa sb
       jump done
-      mark slow
+      markRare IntNotSmall ("fpr_prim_fn_" ++ mangleName (cmpSym op)) slow
       ta <- rvTaggedV ctx a; tb <- rvTaggedV ctx b; t <- fresh
       call (CodeSymbol ("fpr_prim_fn_" ++ mangleName (cmpSym op))) Calling.RuntimeCall [ta, tb] (Just t) False
       ri R.ShiftRightArithmeticImmediate d t 8
@@ -937,7 +987,7 @@ rvSelectCmpVal ctx d op a b
       branch badTag slow
       rr (R.Compare op) d (vreg a) (vreg b)
       jump done
-      mark slow
+      markRare IntNotSmall ("fpr_prim_fn_" ++ mangleName (cmpSym op)) slow
       t <- fresh
       call (CodeSymbol ("fpr_prim_fn_" ++ mangleName (cmpSym op))) Calling.RuntimeCall [vreg a, vreg b] (Just t) False
       ri R.ShiftRightArithmeticImmediate d t 8
@@ -960,9 +1010,14 @@ rvSelectEqVal ctx d eq a b
       branch badTag slow
       rr (R.Compare (if eq then Eq else Ne)) d (vreg a) (vreg b)
       jump done
-      mark slow
+      -- == is for every type: a slow path on two values not known to be
+      -- Ints is the ordinary path of another type
+      let entryName = "fpr_prim_fn_" ++ mangleName (if eq then "==" else "!=")
+      case S.union <$> rvIntSource ctx a <*> rvIntSource ctx b of
+        Just params -> markRare (EqNotSmall (S.toList params)) entryName slow
+        Nothing -> mark slow
       t <- fresh
-      call (CodeSymbol ("fpr_prim_fn_" ++ mangleName (if eq then "==" else "!="))) Calling.RuntimeCall [vreg a, vreg b] (Just t) False
+      call (CodeSymbol entryName) Calling.RuntimeCall [vreg a, vreg b] (Just t) False
       ri R.ShiftRightArithmeticImmediate d t 8
       mark done
 

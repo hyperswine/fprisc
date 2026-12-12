@@ -78,7 +78,7 @@ runStdCheck tops0 = do
       -- parameter names (matched by position with the first clause's)
       (measures, _) = measureCheck tops0
       measureOf n pnames = case M.lookup n measures of
-        Just (Measure _ mps (MLinear cs k0) step _) ->
+        Just (Measure _ mps (MLinear cs k0) step _ _) ->
           let ren = M.fromList (zip mps pnames)
            in Just (SC.MeasureSpec (M.mapKeys (\x -> M.findWithDefault x x ren) cs) k0 step)
         _ -> Nothing -- a structural measure is outside the Int fragment anyway

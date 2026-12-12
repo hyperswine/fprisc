@@ -58,6 +58,7 @@ import Core.Typed.Callback (CallbackMode (..))
 import qualified Core.VectorRead as VectorRead
 import Data.List (isPrefixOf)
 import qualified Data.List as List
+import Data.IORef (modifyIORef, newIORef, readIORef)
 import qualified Data.Map.Strict as M
 import Data.Maybe (isJust)
 import qualified Data.Set as S
@@ -73,7 +74,7 @@ import Modules (ModExport (..), hashAST)
 import Core.Opt.LocalNames (localNames)
 import Core.Analysis (qualifyPrivate)
 import Precond (PreTable, checkedName)
-import Safety (Measure)
+import Safety (Measure (..), MeasureKind (..), entryFacts, linearMaximum)
 import Control.Exception (SomeException, try)
 import Data.Bits (xor)
 import Data.Char (ord)
@@ -85,6 +86,8 @@ import System.Exit (exitFailure)
 import System.FilePath (takeDirectory, takeFileName, (</>))
 import System.IO (hPutStrLn, stderr)
 import Type.Syntax (Scheme (..), Type (..))
+import qualified Wcet.Facts as Wcet
+import Codegen.Target.Common (PathFacts (..), functionSymbol)
 
 data EmitInputs = EmitInputs
   { eiOpts :: CompileArguments,
@@ -139,6 +142,8 @@ data EmitInputs = EmitInputs
 emitNative :: EmitInputs -> IO ()
 emitNative ei = do
   compilerStamp <- compilerBinaryStamp
+  -- the path facts of the units, in the order emitted (--wcet-facts)
+  unitPaths <- newIORef []
   let opts = eiOpts ei
       codegen = eiCodegen ei
       native = eiNative ei
@@ -448,7 +453,7 @@ emitNative ei = do
         let dumpRequested = case Options.diagCore diagnostic of
               Nothing -> False
               Just want -> any ((== want) . takeWhile (/= '@')) (M.keys unitProgram)
-        cached <- if oStackReport opts || dumpRequested then pure False else doesFileExist path
+        cached <- if oStackReport opts || isJust (oWcetFacts opts) || dumpRequested then pure False else doesFileExist path
         if cached
           then do
             when (Options.diagApply diagnostic || isJust (oCallables opts)) (readFile path >>= applyReport (takeFileName path))
@@ -476,6 +481,7 @@ emitNative ei = do
             let packed = T.pack asm
             T.length packed `seq` directCheck ("unit " ++ takeFileName path) emission
             mapM_ putStrLn vnotes
+            when (isJust (oWcetFacts opts)) $ modifyIORef unitPaths (++ emPaths emission)
             typedLowering lowered (takeFileName path) emission
             writeWhole path (T.unpack packed)
             nativeSummary (Options.diagNativeInsns diagnostic) ("unit " ++ takeFileName path) (emInstructionReports emission)
@@ -588,12 +594,46 @@ emitNative ei = do
   admitBudgetsAndWrite opts diagnostic out (tgtName tgt) stackBudget heapBudget checkedExports adapters publicEntries stackProof rootEmission rootAsm
     (mapM_ putStrLn (emNotes rootEmission) >> typedLowering rootLowered "root" rootEmission >> applyReport "root" rootAsm)
   nativeSummary (Options.diagNativeInsns diagnostic) "root" (emInstructionReports rootEmission)
+  forM_ (oWcetFacts opts) $ \file -> do
+    units <- readIORef unitPaths
+    writeFile file (Wcet.renderFacts (wcetFacts (eiMeasures ei) preTab tops interfaces (emPaths rootEmission) units))
   writeFile (out ++ ".units") (unlines (map fst (preludeOut ++ unitOuts)))
   writeFile (out ++ ".abirev") (show codegenRev)
   forM_ (oDepfile opts) (writeDepfile out sources (oManifest opts))
   logEmissionSummary out preludeOut unitOuts pruneEligible reflective imageTableReaders allUnitDefs usedUnitNames rootProg imageExports extFor
 
 -- Helpers
+
+-- The facts file of --wcet-facts (Wcet.Facts): the root's functions, then
+-- the units'. Signatures, preconditions and measures are the source's.
+wcetFacts :: M.Map Name Measure -> PreTable -> [STop] -> [(Name, Type)] -> [(Name, PathFacts, Bool)] -> [(Name, PathFacts, Bool)] -> Wcet.Facts
+wcetFacts measures preTab tops interfaces root units = Wcet.Facts (map (function True) root ++ map (function False) units)
+  where
+    types = M.fromList interfaces
+    function isRoot (n, paths, big) = Wcet.FunctionFacts
+      { Wcet.ffName = n,
+        Wcet.ffSymbol = functionSymbol n,
+        Wcet.ffRoot = isRoot,
+        Wcet.ffParameters = zipWith Wcet.Parameter (names ++ map (("_" ++) . show) [length names + 1 ..]) (map plain arguments),
+        Wcet.ffResult = result >>= plain,
+        Wcet.ffPrecondition = any isJust (M.findWithDefault [] n preTab),
+        Wcet.ffMeasure = measure,
+        Wcet.ffRare = [Wcet.Rare l c e | (l, c, e) <- pfRare paths],
+        Wcet.ffSmallCalls = pfSmallCalls paths,
+        Wcet.ffSelfLoop = pfSelfLoop paths,
+        Wcet.ffBigLiteral = big }
+      where
+        facts = entryFacts tops n
+        (arguments, result) = maybe ([], Nothing) (spine []) (M.lookup n types)
+        names = take (length arguments) (parameterNames n)
+        measure = case M.lookup n measures of
+          Just m | MLinear cs k <- mKind m ->
+            Just (Wcet.LoopMeasure (M.toList cs) k (mStep m) (mFloor m) (linearMaximum facts (cs, k)))
+          _ -> Nothing
+    spine acc = \case TFn a b -> spine (a : acc) b; t -> (reverse acc, Just t)
+    plain = \case TC c -> Just c; _ -> Nothing
+    parameterNames n = concat (take 1 [zipWith patternName [1 :: Int ..] ps | TBind n' ps _ _ <- tops, n' == n])
+    patternName i = \case PVar v -> v; PSig v _ -> v; _ -> "_" ++ show i
 
 -- Fast, zero-allocation-overhead executable fingerprint (size + mtime) so
 -- rebuilding ./fpr invalidates unit caches automatically without bumping

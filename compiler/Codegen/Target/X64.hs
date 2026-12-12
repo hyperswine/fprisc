@@ -844,7 +844,7 @@ emitFnX64WithSummary symbols cfg summary = do
   checkForms name body
   let stack = nativeStackFrame Stack.StackReturnAddress ly name (visibilityFor (cfgWeak cfg) symbols name)
                 large (cfgHart cfg == HartTlvMachO) body
-  pure (NativeFn name frameDescription (header ++ map (\s -> if last s==':' then s else "    "++s) reserve ++ rendered ++ refillCode ++ keepingWrappers (cfgHart cfg) name allocatedBody ++ floatLiterals (cfgHart cfg) name allocatedBody ++ [reportLine name report, ""]) report stack (S.toList nulls) (S.toList strs) [] (S.toList bigs) (usesTick allocatedBody) (usesBump allocatedBody))
+  pure (NativeFn name frameDescription (header ++ map (\s -> if last s==':' then s else "    "++s) reserve ++ rendered ++ refillCode ++ keepingWrappers (cfgHart cfg) name allocatedBody ++ floatLiterals (cfgHart cfg) name allocatedBody ++ [reportLine name report, ""]) report stack (S.toList nulls) (S.toList strs) [] (S.toList bigs) (usesTick allocatedBody) (usesBump allocatedBody) noPathFacts)
 
 -- Helpers
 
