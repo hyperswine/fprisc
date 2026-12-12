@@ -37,6 +37,7 @@ module Modules
     GraphNode (..),
     loadModule,
     hashAST,
+    positionalHashAST,
     legacyHashAST,
     legacyPinMessage,
     specParts,
@@ -61,7 +62,7 @@ import Frontend.LinearForms (localForms, resolveForms, unmarkLinear)
 import Frontend.Normalize (solSource)
 import Frontend.ProjectProfile (programFor)
 import System.IO.Unsafe (unsafePerformIO)
-import Frontend.Traverse (stripPosTops)
+import Frontend.Traverse (identityTops, stripBodyPosTops)
 import Frontend.Diagnostics (Anchors, Sources, bindAnchors)
 import Numeric (showHex)
 import Home (beyondImporter, underHome)
@@ -131,27 +132,39 @@ graphUses src tops aliases =
 --------------------------------------------------------------------------------
 
 -- The module hash: BLAKE3 over the printed AST, its first 128 bits as 32
--- hex digits (Blake3.moduleHashHex; written `b3:` and the digits). Before
--- 1.0 it was FNV-1a-64 over the same text (legacyHashAST, kept only so
--- `fpr repin` can recognise old pins).
+-- hex digits (Blake3.moduleHashHex; written `b3:` and the digits).
 hashAST :: [STop] -> String
 hashAST = moduleHashHex . printedAST
 
--- the pre-1.0 module hash: FNV-1a-64 over the same text, 16 hex digits
+-- The two module hashes before it, kept only so `fpr repin` can recognise
+-- old pins. Both are over a printout that still held source offsets
+-- (positionalAST), so a comment could change them.
+--   positionalHashAST: 0.19 to 0.23, BLAKE3, written as today's (`b3:`)
+--   legacyHashAST:     before that, FNV-1a-64, 16 hex digits
+positionalHashAST :: [STop] -> String
+positionalHashAST = moduleHashHex . positionalAST
+
 legacyHashAST :: [STop] -> String
 legacyHashAST tops = pad (showHex h "")
   where
-    h = foldl' step 0xcbf29ce484222325 (printedAST tops) :: Word64
+    h = foldl' step 0xcbf29ce484222325 (positionalAST tops) :: Word64
     step acc c = (acc `xor` fromIntegral (ord c)) * 0x100000001b3
     pad x = replicate (16 - length x) '0' ++ x
 
--- what a module hash is taken over
+-- What a module hash is taken over: neither the parser's marks nor the names
+-- it makes from source offsets (Frontend.Traverse.identityTops), so comments
+-- and layout, and better diagnostic positions, do not change a pinned hash.
 printedAST :: [STop] -> String
-printedAST tops = "[" ++ intercalate "," (map stable posless) ++ "]"
+printedAST = printTops . identityTops
+
+-- The printout up to 0.23. It must not change: `fpr repin` finds the module
+-- an old pin names by recomputing the pin.
+positionalAST :: [STop] -> String
+positionalAST = printTops . stripBodyPosTops
+
+printTops :: [STop] -> String
+printTops tops = "[" ++ intercalate "," (map stable tops) ++ "]"
   where
-    -- Frontend.Traverse erases parser marks only for identity. Diagnostic
-    -- positions can therefore improve without changing pinned module hashes.
-    posless = stripPosTops tops
     -- precondition-free sigs print in the pre-contract shape so
     -- existing pinned module hashes stay valid (the AST is the same
     -- module; only the constructor grew a field)
@@ -163,6 +176,10 @@ legacyPinMessage :: String
 legacyPinMessage =
   "module hashes are BLAKE3 since 1.0 (`#b3:` and 32 hex digits); the 16-digit FNV-1a form is refused. "
     ++ "Re-pin the tree (every pin, .fpr/store, .fpr/versions.db) from the directory that holds .fpr:\n  fpr repin"
+
+-- The positional hash is written as today's, so a mismatch can only suggest it.
+oldPinHint :: String
+oldPinHint = "A pin made by fpr 0.23 or earlier may name this same code: its hash could depend on comments and layout. `fpr repin` moves those"
 
 qualify :: String -> Name -> Name
 qualify h n = n ++ "@" ++ h
@@ -260,6 +277,10 @@ loadDeps cache stack dir tops = do
                     Right ms | muHash ms == wantHash -> do
                       putStrLn ("use: " ++ nm ++ "#b3:" ++ take 8 wantHash ++ "… resolved from .fpr store (committed version)")
                       pure rs
+                    -- only the stored copy is there, under a name that is
+                    -- no longer its hash: say so, not "no such module file"
+                    Right ms | Left _ <- r0 ->
+                      pure (Left ("use: the stored copy of " ++ nm ++ ", " ++ sp ++ ", now has the hash #" ++ showModuleHash (muHash ms) ++ ". " ++ oldPinHint))
                     _ -> pure r0
             _ -> pure r0
           pure $ case r of
@@ -283,7 +304,8 @@ loadDeps cache stack dir tops = do
                     ( "use: hash mismatch for " ++ nm
                         ++ ":\n  pinned  #" ++ showModuleHash wantHash
                         ++ "\n  on disk #" ++ showModuleHash (muHash mu)
-                        ++ "\n(the module's AST changed since it was pinned; `fpr commit` the module to make the pin resolvable from the store)"
+                        ++ "\n(the module's AST changed since it was pinned; `fpr commit` the module to make the pin resolvable from the store. "
+                        ++ oldPinHint ++ ")"
                     )
               | otherwise ->
                   let note =

@@ -4,7 +4,8 @@
 -- the module hash built on it.
 --
 -- A module's identity is the first 128 bits of BLAKE3 over the UTF-8 bytes of
--- its printed, position-free AST (Modules.hashAST, Sol.Mod.hashAST), written
+-- its printed, position-free AST (Modules.hashAST, Sol.Mod.hashAST; what is
+-- position-free: Frontend.Traverse.identityTops), written
 -- as 32 lower-case hex digits. Inside the compiler the hash is those 32 digits
 -- (`name@hash` program names, the module table); where a person reads or
 -- writes it -- a pin, `fpr commit`, `.fpr/versions.db`, a lock file -- it

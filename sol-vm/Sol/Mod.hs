@@ -33,7 +33,8 @@ import Blake3 (PinForm (..), moduleHashHex, pinForm, showModuleHash)
 import Modules (legacyPinMessage)
 import Frontend.Parser (programWith)
 import Frontend.ProjectProfile (featuresTag, projectFeatures)
-import Sol.Lang (STop, stripPosTops)
+import Frontend.Traverse (identityTops)
+import Sol.Lang (STop)
 import Sol.Txn (childCommitMarker, ProcessSpec(..), RetryPolicy, retryPolicyName, runProcessSpec)
 import Sol.Cache (cachedModule)
 import Numeric (showHex)
@@ -44,10 +45,11 @@ import Text.Megaparsec (errorBundlePretty, parse)
 
 -- BLAKE3 over the printed AST, its first 128 bits as 32 hex digits
 -- (Blake3.moduleHashHex; a pin writes it `#b3:` and the digits). Source
--- positions (SMark) are stripped first: where code sits in the file is
--- layout, not identity — same rule as whitespace and comments.
+-- positions (marks, and names the parser makes from an offset) are removed
+-- first: where code sits in the file is layout, not identity — same rule as
+-- whitespace and comments.
 hashAST :: [STop] -> String
-hashAST tops = moduleHashHex (show (stripPosTops tops))
+hashAST tops = moduleHashHex (show (identityTops tops))
 
 parseModuleFile :: FilePath -> IO (Either String (FilePath, String))
 parseModuleFile path = fmap (fmap (\(p, h, _) -> (p, h))) (parseModuleSource path)

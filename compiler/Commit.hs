@@ -42,7 +42,7 @@ import qualified Data.Map.Strict as M
 import qualified Data.Set as S
 import Data.Maybe (fromMaybe)
 import Frontend.Syntax
-import Frontend.Traverse (stripPosTops)
+import Frontend.Traverse (identityTops)
 import Home (underHome)
 import Blake3 (PinForm (..), pinForm, showModuleHash, storeBlobName)
 import Modules (ModUnit (..), legacyPinMessage, loadModule)
@@ -196,7 +196,8 @@ commitMain args = do
               -- longer hashes to its own name
               let loose = [a ++ " = use \"" ++ spec ++ "\"" | TUse a spec <- muTops mu, '#' `notElem` spec]
               putStrLn ("  prior version " ++ p ++ " no longer reproduces its hash (now #" ++ showModuleHash (muHash mu) ++ ")"
-                ++ (if null loose then "" else ": it predates the closure rule and has unpinned use(s) " ++ intercalate ", " loose ++ ", which resolve to today's files"))
+                ++ (if null loose then "" else ": it predates the closure rule and has unpinned use(s) " ++ intercalate ", " loose ++ ", which resolve to today's files")
+                ++ "; if fpr 0.23 or earlier committed it, `fpr repin` gives it its present hash")
               pure Nothing
           | otherwise -> do
               r <- try (Compile.recordedInterface p)
@@ -378,7 +379,7 @@ readDb = do
 -- constructor shapes for every Type.  Sorted, so subset = compatibility.
 sigOf :: [STop] -> [String]
 sigOf source =
-  let tops = stripPosTops source
+  let tops = identityTops source
    in sort $
     [ "fn " ++ n ++ "/" ++ show (length ps) | TBind n ps _ _ <- tops ]
       -- the resource bounds are part of the written interface: a changed

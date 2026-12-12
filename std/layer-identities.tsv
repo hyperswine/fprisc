@@ -84,3 +84,33 @@ b3:9318f4da3c5ce40046bc7346800aca13	termapp	extbase	0.19.0-dev
 b3:0cfc8ece3bae2020f7e1365e2313cba6	ui	extbase	0.19.0-dev
 b3:7e47528d215638bef781a8bcbc1d9252	view	extbase	0.19.0-dev
 b3:11871e13198682964f543bff1d2f6ed6	watch	extbase	0.19.0-dev
+# The same 0.19.0-dev modules under the hash without source offsets (12 Dec 2026,
+# docs/2026-12-12-POSITION-FREE-MODULE-HASH.md): `fpr repin` moves pins to these.
+b3:5261c9c481336091a198374fbe6dc5e1	actor	base	0.19.0-dev
+b3:786b8ef35427f8378169af80fe19783c	config	base	0.19.0-dev
+b3:53fae61139ccef81e39fde48d3402d38	crypto	base	0.19.0-dev
+b3:86f77ba8c368ec7463620b08a47af9b4	digest	base	0.19.0-dev
+b3:c4d2dbe8da36611cf5f566b67e941f14	file	base	0.19.0-dev
+b3:8d545b46a7176307aa36c495d6357923	http	base	0.19.0-dev
+b3:78fd5b5fbeb792c3e2e46cc0c0246463	journal	base	0.19.0-dev
+b3:fed94d41b6193fb11a27d15a56597404	kvlog	base	0.19.0-dev
+b3:4ce6e28919252e555dd9d039741704f4	log	base	0.19.0-dev
+b3:b21f7ebc5f3c25d68b3bafb8cb204c0b	mqtt	base	0.19.0-dev
+b3:d7651bf0c4aa19dd6e8a361171d5fdb6	ownedtransport	base	0.19.0-dev
+b3:70f1c1bf6fa2d5d13ea6ef3264221c3c	poller	base	0.19.0-dev
+b3:e0cfcd78e189c865164af3b83559e502	readiness	base	0.19.0-dev
+b3:5545777c1dc841e081f04378a92c6c21	store	base	0.19.0-dev
+b3:5a8b9bdadbab4b1d345dad30397f2575	stream	base	0.19.0-dev
+b3:83e139b451a0cfe94cfe2c565adfc9e4	supervisor	base	0.19.0-dev
+b3:3b866cec34f02211fa27a97026f0b21d	task	base	0.19.0-dev
+b3:ad6d4aba96cbf7061e22aa261d32283e	tcp	base	0.19.0-dev
+b3:ddc16dc1c31c84e0fd8cde6056a1f98e	tls	base	0.19.0-dev
+b3:3e319b3b4ac73fde5c3239bf13ccf7c2	transport	base	0.19.0-dev
+b3:abb6d44f725aeab8fc4e6b145e4d6b15	ws	base	0.19.0-dev
+b3:5e6ccb2d218a81ff2ef6754b234e8ad1	live	extbase	0.19.0-dev
+b3:b56a21b65014f7bc117887241798b0d3	livereload	extbase	0.19.0-dev
+b3:c35fb0a5113a062131f51f2aaaf10eb7	mvu	extbase	0.19.0-dev
+b3:37f429dd4dace29f075bf3dd1e7f7b24	reload	extbase	0.19.0-dev
+b3:8a6a9a1bfbf4767bd9d936368855af9f	reloadcatalog	extbase	0.19.0-dev
+b3:37ad6edd600be35e8ec1f5be535980bd	termapp	extbase	0.19.0-dev
+b3:01c68d36c834c21adfaa159382baf76b	watch	extbase	0.19.0-dev

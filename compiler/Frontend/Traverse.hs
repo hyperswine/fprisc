@@ -4,6 +4,8 @@
 -- Surface scope traversal and position erasure for module identity.
 module Frontend.Traverse
   ( stripPosTops,
+    identityTops,
+    stripBodyPosTops,
     unmark,
     sFree,
     patVars,
@@ -15,30 +17,102 @@ module Frontend.Traverse
 where
 
 import Data.Functor.Identity (Identity(..))
+import Control.Monad.State.Strict ( State, evalState, state )
 import Core.Syntax ( Name )
-import Data.List ( nub, foldl' )
+import Data.Char ( isDigit )
+import Data.List ( nub, foldl', stripPrefix )
 import qualified Data.Map.Strict as M
 import Frontend.Syntax
-    ( STop(TStruct, TBind, TEval),
+    ( STop(TStruct, TBind, TEval, TSig, TRefine),
       SPat(PRec, PVar, PSig, PCon, PTup),
       SStmt(SBindPat, SBind, SUnit),
       Seg(SegExpr),
       SHandlerArm(..),
       SExpr(SStrI, SVar, SMark, SApp, SLam, SBlock, SCase, SBin, SUnary, SProj,
             SRec, SUpd, STup, SList, SGet, SWith, SPerform, SHandle, SExit, SStage),
-      SGuard, mapGuardE )
+      SGuard(..), mapGuardE )
 import qualified Data.Set as S ( Set, fromList, insert, union )
 
 -- Parser marks survive until lowering; erase them here only when hashing
 -- module identity or explicitly requesting a positionless surface tree.
 stripPosTops :: [STop] -> [STop]
-stripPosTops = map stripTop
+stripPosTops = map stripContracts . stripBodyPosTops
+  where
+    stripContracts = \case
+      TSig n t pres -> TSig n t (map (fmap (fmap stripE)) pres)
+      TRefine n v t p -> TRefine n v t (stripE p)
+      t -> t
+
+-- The positions erased up to 0.23: those of definitions, not those inside a
+-- signature's contracts or a Refine predicate. Kept for the hashes `fpr repin`
+-- recognises (Modules.positionalHashAST, legacyHashAST).
+stripBodyPosTops :: [STop] -> [STop]
+stripBodyPosTops = map stripTop
   where
     stripTop = \case
       TBind n ps g b -> TBind n ps (map (mapGuardE stripE) g) (stripE b)
       TEval e -> TEval (stripE e)
       TStruct n sigs fs -> TStruct n sigs [(f, stripE e) | (f, e) <- fs]
       t -> t
+
+-- What a module hash is taken over: no marks, and none of the names the parser
+-- makes from a source offset. Those are `_$OFFSET` (a lambda's `_`),
+-- `$lpOFFSET` (its pattern parameter) and `$case_scOFFSET` (the scrutinee of a
+-- `case` with guards or as-patterns). Each is renamed to its prefix and the
+-- number of its binder, counted from 0 in each top-level item.
+identityTops :: [STop] -> [STop]
+identityTops = map (\t -> evalState (nameTop t) 0) . stripPosTops
+  where
+    nameTop = \case
+      TBind n ps g b -> TBind n ps <$> traverse nameGuard g <*> nameE M.empty b
+      TEval e -> TEval <$> nameE M.empty e
+      TStruct n sigs fs -> TStruct n sigs <$> traverse (traverse (nameE M.empty)) fs
+      TSig n t pres -> TSig n t <$> traverse (traverse (traverse (nameE M.empty))) pres
+      TRefine n v t p -> TRefine n v t <$> nameE M.empty p
+      t -> pure t
+    nameGuard = \case
+      GBool e -> GBool <$> nameE M.empty e
+      GPat p e -> GPat p <$> nameE M.empty e
+
+-- The parser puts offset names only in lambda parameters, local bindings and
+-- references to them, never in a pattern.
+nameE :: M.Map Name Name -> SExpr -> State Int SExpr
+nameE env = \case
+  SVar v -> pure (SVar (M.findWithDefault v v env))
+  SLam ps b -> do
+    (ps', env') <- binders env ps
+    SLam ps' <$> nameE env' b
+  SBlock stmts body -> uncurry SBlock <$> block env stmts
+    where
+      block scope [] = ([],) <$> nameE scope body
+      block scope (stmt : rest) = case stmt of
+        SBind n ps x -> do
+          (n', scope') <- binder scope n
+          (ps', inner) <- binders scope' ps
+          x' <- nameE inner x
+          cons (SBind n' ps' x') <$> block scope' rest
+        SBindPat p x -> cons . SBindPat p <$> nameE scope x <*> block scope rest
+        SUnit x -> cons . SUnit <$> nameE scope x <*> block scope rest
+      cons stmt (rest, end) = (stmt : rest, end)
+  e -> scopedChildren (\_ x -> nameE env x) id mempty e
+  where
+    binders scope [] = pure ([], scope)
+    binders scope (p : ps) = do
+      (p', scope') <- binder scope p
+      (ps', scope'') <- binders scope' ps
+      pure (p' : ps', scope'')
+    binder scope n = case offsetPrefix n of
+      Nothing -> pure (n, scope)
+      Just prefix -> do
+        n' <- state (\i -> (prefix ++ show i, i + 1))
+        pure (n', M.insert n n' scope)
+
+-- the prefix of a name the parser made from a source offset
+offsetPrefix :: Name -> Maybe Name
+offsetPrefix n =
+  case [p | p <- ["_$", "$lp", "$case_sc"], Just ds@(_ : _) <- [stripPrefix p n], all isDigit ds] of
+    p : _ -> Just p
+    [] -> Nothing
 
 -- erase every position wrapper (module identity, and any consumer that
 -- needs the pure syntactic tree)
