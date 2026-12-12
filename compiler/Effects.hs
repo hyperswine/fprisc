@@ -324,639 +324,31 @@ checkEffectsTrusting impurePrims isTrustedName = checkEffectsIn impurePrims defa
 
 checkEffectsIn :: S.Set Name -> EffectEnv -> [STop] -> EffectResult
 checkEffectsIn impurePrims env tops0 =
-  EffectResult
-    { effectDiagnostics = declErrs ++ sigErrs ++ trustErrs ++ libraryErrs ++ featureErrs ++ bodyErrs ++ lambdaExitErrors allContracts hofMap tops ++ stageErrors tops ++ linearCoeffectErrors tops ++ managedEscapeErrors allContracts tops ++ capabilityErrors allContracts tops ++ capInferErrs ++ mutationErrors (envClass env) tops,
-      effectContractsMap = allContracts,
-      effectHofMap = hofMap,
-      effectDeclaredCoeffects = coeffMap,
-      effectDeclaredEffects = effMap,
-      effectExitingEffects = exitingSet,
-      effectInferred = M.keysSet inferredContracts,
-      effectHandledParams = handledParams tops0
-    }
-  where
-    isTrustedName = envTrusted env
-    tops = restoreGetCalls (desugarHandledParams tops0)
-    exitingSet = collectExitingEffects tops
-
-    -- Proposal A: a function without a declared contract gets the
-    -- coeffects it reads and the effects it performs and does not handle,
-    -- through what it calls and the callbacks it holds, to a fixed point.
-    -- `main` and `>` statements are not inferred: what they leave unmet is
-    -- the error.
-    isRoot fn = fn == "main"
-    inferable fn = M.notMember fn contracts && not (isRoot fn)
-    capsOf cur t = case M.lookup t contracts of
-      Just c -> (ecCoeffects c, ecEffects c)
-      Nothing -> M.findWithDefault (S.empty, S.empty) t cur
-    reqOf cur = foldl' add (S.empty, S.empty)
-      where
-        add (cs, es) = \case
-          SiteGet pC c | S.notMember c pC, M.member c coeffMap -> (S.insert c cs, es)
-          SitePerform _ _ hE e _ _ | S.notMember e hE, M.member e effMap -> (cs, S.insert e es)
-          SiteRef pC hE t ->
-            let (tc, te) = capsOf cur t
-             in (cs `S.union` (tc `S.difference` pC), es `S.union` (te `S.difference` hE))
-          _ -> (cs, es)
-    inferredReqs :: M.Map Name (S.Set Name, S.Set Name)
-    inferredReqs = go M.empty (0 :: Int)
-      where
-        go cur n =
-          let next = M.fromList [(fn, reqOf cur sites) | (fn, sites) <- M.toList siteMap, inferable fn]
-           in if next == cur || n > 1000 then next else go next (n + 1)
-    inferredContracts :: M.Map Name EffectContract
-    inferredContracts =
-      M.fromList
-        [ (fn, EffectContract cs es False True False False)
-          | (fn, (cs, es)) <- M.toList inferredReqs,
-            not (S.null cs && S.null es)
-        ]
-    allContracts = contracts `M.union` inferredContracts
-    -- the callees through which an inferred function came to require `cap`
-    originsOf :: Name -> Name -> [Name]
-    originsOf fn cap =
-      [ t | SiteRef pC hE t <- M.findWithDefault [] fn siteMap,
-            let (tc, te) = capsOf inferredReqs t,
-            (S.member cap tc && S.notMember cap pC) || (S.member cap te && S.notMember cap hE)
-      ]
-    -- the path from an inferred function down to where `cap` is first required
-    -- (a declared contract, or the inferred function that gets/performs it).
-    -- The search keeps one visited set: a function searched before found no
-    -- path, or the search would have ended there, so each is searched once
-    -- and not once for every path that reaches it.
-    chainOf :: Name -> Name -> [Name]
-    chainOf fn0 cap = maybe [] id (evalState (go fn0) (S.singleton fn0))
-      where
-        go, down :: Name -> State (S.Set Name) (Maybe [Name])
-        go fn = do
-          seen <- get
-          let origins = originsOf fn cap
-              next = [t | t <- origins, S.notMember t seen]
-              declared = [t | t <- next, M.notMember t inferredContracts]
-          case (next, declared) of
-            ([], _) -> pure (if null origins then Just [] else Nothing)
-            (_, t : _) -> pure (Just [t])
-            _ -> firstFound (map down next)
-        down t = do
-          seen <- get
-          if S.member t seen
-            then pure Nothing
-            else put (S.insert t seen) >> fmap (fmap (t :)) (go t)
-    -- The feature boundary: a function in a file without `effects` mentions a
-    -- name from a file with it, and that name needs a named effect or
-    -- coeffect (in its contract, declared or inferred, or on a callback
-    -- parameter). Mention is use. Reported once per pair, at the boundary:
-    -- the plain file's other functions that only call the first one are not
-    -- repeated.
-    featureErrs =
-      [ inDefinition fn (diagnostic EffectError Nothing
-          ("'" ++ displayName fn ++ "' uses '" ++ displayName t ++ "', which needs " ++ why
-            ++ ": this file needs the effects feature (declare `profile base, effects.`, or `profile sol, effects.` in a Sol script)"))
-        | (fn, sites) <- M.toList siteMap,
-          envPlain env fn,
-          t <- nub [t | SiteRef _ _ t <- sites],
-          not (envPlain env t),
-          Just why <- [namedNeed t]
-      ]
-    namedNeed t =
-      let c = M.lookup t allContracts
-          cs = maybe [] (S.toList . ecCoeffects) c
-          es = maybe [] (S.toList . ecEffects) c
-          h = M.findWithDefault emptyHofSig t hofMap
-          handled = handledParams tops0
-          named k xs = if null xs then [] else [k ++ " " ++ intercalate ", " (map displayName xs)]
-       in case named "coeffect" cs ++ named "effect" es of
-            [] | hasHofInfo h || M.member t handled -> Just "a callback with named effects"
-               | otherwise -> Nothing
-            parts -> Just (intercalate " and " parts)
-    -- A capability is never inferred (capabilities amendment §3.1): a
-    -- function that reads one, or calls something that needs one, says so.
-    capCoeffects = capabilityCoeffects tops
-    capInferErrs =
-      [ inDefinition fn (diagnostic EffectError Nothing
-          ("'" ++ displayName fn ++ "' needs capability '" ++ displayName cap ++ "'" ++ via
-            ++ " but does not declare it; add '| coeffect " ++ displayName cap ++ "' or provide it with 'with'"))
-        | (fn, c) <- M.toList inferredContracts,
-          cap <- S.toList (ecCoeffects c),
-          S.member cap capCoeffects,
-          let via = case chainOf fn cap of
-                [] -> ""
-                chain -> " (via '" ++ intercalate "' via '" (map displayName chain) ++ "')"
-      ]
-    libraryErrs =
-      [ inDefinition fn (diagnostic EffectError Nothing
-          ("'" ++ displayName fn ++ "' is in a library module and needs a declared contract: it requires "
-            ++ intercalate ", " (filter (not . null) [caps "coeffect" (ecCoeffects c), caps "effect" (ecEffects c)])))
-        | (fn, c) <- M.toList inferredContracts,
-          envLibrary env fn
-      ]
-      where
-        caps k xs = if S.null xs then "" else k ++ " " ++ intercalate ", " (map displayName (S.toList xs))
-    coeffDecls = [(n, t) | TCoeffect n t <- tops]
-    effDecls = [(n, ops) | TEffect n ops <- tops]
-    coeffMap = M.fromList coeffDecls
-    effMap = M.fromList effDecls
-    contracts = effectContracts tops
-    hofMap = hofEffectSigs tops
-    sigCallbackPositions :: M.Map Name (S.Set Int)
-    sigCallbackPositions =
-      M.fromListWith S.union
-        [ (fn, S.fromList [i | (i, TArrT _ _) <- zip [0 :: Int ..] as])
-          | TSig fn (as, _) _ <- tops
-        ]
-    -- callback parameters declared `(a -> b | pure)` (v1.0 Q3)
-    pureParams :: M.Map Name (S.Set Int)
-    pureParams =
-      M.fromListWith S.union
-        [ (fn, S.fromList [fromInteger i | Just ("$paramPure", SInt i) <- pres])
-          | TSig fn _ pres <- tops ]
-    callbackPositionsOf fn =
-      M.findWithDefault S.empty fn sigCallbackPositions
-        `S.union` M.findWithDefault S.empty fn builtinHofCallbacks
-
-    -- 1. Declaration diagnostics
-    dupCoeffErrs =
-      [ aboutDefinition n (diagnostic EffectError Nothing ("duplicate coeffect declaration '" ++ displayName n ++ "'"))
-        | n <- duplicates (map fst coeffDecls)
-      ]
-    dupEffErrs =
-      [ aboutDefinition n (diagnostic EffectError Nothing ("duplicate effect declaration '" ++ displayName n ++ "'"))
-        | n <- duplicates (map fst effDecls)
-      ]
-    bothErrs =
-      [ aboutDefinition n (diagnostic EffectError Nothing ("'" ++ displayName n ++ "' is declared as both a coeffect and an effect"))
-        | n <- S.toList (S.intersection (M.keysSet coeffMap) (M.keysSet effMap))
-      ]
-    dupOpErrs =
-      [ aboutDefinition n (diagnostic EffectError Nothing ("effect '" ++ displayName n ++ "' declares duplicate operation '" ++ op ++ "'"))
-        | (n, ops) <- effDecls,
-          op <- duplicates (map fst ops)
-      ]
-    ioDeclErrs =
-      [ aboutDefinition n (diagnostic EffectError Nothing "'IO' is the built-in effect of raw I/O and cannot be declared")
-        | n <- map fst coeffDecls ++ map fst effDecls,
-          displayName n == ioEffect
-      ]
-    declErrs = dupCoeffErrs ++ dupEffErrs ++ bothErrs ++ dupOpErrs ++ ioDeclErrs
-
-    -- `| trusted pure` only where `unsafe` would be trusted (v1.0 Q3, A1)
-    trustErrs =
-      [ inDefinition fn (diagnostic EffectError Nothing "'| trusted pure' is allowed only in modules on the trust list; use '| pure', which is checked")
-        | (fn, c) <- M.toList contracts,
-          ecTrusted c,
-          not (isTrustedName fn)
-      ]
-    trustedPure fn = maybe False (\c -> ecTrusted c && isTrustedName fn) (M.lookup fn contracts)
-
-    -- 2. Signature clause diagnostics
-    sigErrs = concatMap checkSig tops
-    checkSig (TSig fn _ pres) =
-      let coeffs = [c | Just ("$coeffect", SVar c) <- pres]
-          effs = [e | Just ("$effect", SVar e) <- pres]
-          coeffVars = [v | Just ("$coeffectVar", SStrI [SegStr v]) <- pres]
-          effVars = [v | Just ("$effectVar", SStrI [SegStr v]) <- pres]
-          pCoeffs = [c | Just ("$paramCoeffect", STup [_, SVar c]) <- pres]
-          pEffs = [e | Just ("$paramEffect", STup [_, SVar e]) <- pres]
-          pCoeffVars = S.fromList [v | Just ("$paramCoeffectVar", STup [_, SStrI [SegStr v]]) <- pres]
-          pEffVars = S.fromList [v | Just ("$paramEffectVar", STup [_, SStrI [SegStr v]]) <- pres]
-          isPure = any (\case Just ("$pure", _) -> True; _ -> False) pres
-          pureConflict =
-            [ inDefinition fn (diagnostic EffectError Nothing "signature cannot declare both '| pure' and coeffect/effect clauses")
-              | isPure && (not (null coeffs) || not (null effs) || not (null coeffVars) || not (null effVars))
-            ]
-          badCoeffs =
-            [ inDefinition fn (diagnostic EffectError Nothing (unknownCoeffectMsg c))
-              | c <- nub (coeffs ++ pCoeffs),
-                c /= ioEffect,
-                M.notMember c coeffMap
-            ]
-              ++ [ inDefinition fn (diagnostic EffectError Nothing "'IO' is an effect, not a coeffect")
-                   | ioEffect `elem` (coeffs ++ pCoeffs) ]
-          badEffs =
-            [ inDefinition fn (diagnostic EffectError Nothing (unknownEffectMsg e))
-              | e <- nub (effs ++ pEffs),
-                e /= ioEffect,
-                M.notMember e effMap
-            ]
-          unboundCoeffVars =
-            [ inDefinition fn (diagnostic EffectError Nothing ("unbound coeffect variable '" ++ v ++ "' in signature (must be bound by a callback parameter)"))
-              | v <- nub coeffVars,
-                S.notMember v pCoeffVars
-            ]
-          unboundEffVars =
-            [ inDefinition fn (diagnostic EffectError Nothing ("unbound effect variable '" ++ v ++ "' in signature (must be bound by a callback parameter)"))
-              | v <- nub effVars,
-                S.notMember v pEffVars
-            ]
-       in pureConflict ++ badCoeffs ++ badEffs ++ unboundCoeffVars ++ unboundEffVars
-    checkSig _ = []
-
-    unknownCoeffectMsg c =
-      if M.member c effMap
-        then "'" ++ displayName c ++ "' is an effect, not a coeffect"
-        else "unknown coeffect '" ++ displayName c ++ "'"
-
-    unknownEffectMsg e
-      | e == ioEffect = "'IO' has no operations: it cannot be performed or handled (raw I/O primitives perform it)"
-      | otherwise =
-      if M.member e coeffMap
-        then "'" ++ displayName e ++ "' is a coeffect, not an effect"
-        else "unknown effect '" ++ displayName e ++ "'"
-
-    -- 3. Scope-aware site collection for every top-level binding and eval
-    siteMap :: M.Map Name [Site]
-    siteMap =
-      M.map nub $
-        M.fromListWith (++)
-          ( [ (fn, clauseSites ps (map (mapGuardE inlineLocalCallbacks) gs) (inlineLocalCallbacks body))
-              | TBind fn ps gs body <- tops
-            ]
-              ++ [ ("main", exprSites False S.empty S.empty S.empty (inlineLocalCallbacks e))
-                   | TEval e <- tops
-                 ]
-          )
-
-    helperSites :: M.Map Name [Site]
-    helperSites = siteMap
-
-    -- What a callback obliges the caller that passes it to provide (`checkArg`
-    -- below): the coeffects it reads and the effects it performs, through the
-    -- helpers it calls and the callbacks they pass on, less what is provided
-    -- or handled on the way. A contract, declared or inferred, ends the walk
-    -- with its own requirements.
-    --
-    -- Each helper without a contract is summarized once, as the least fixed
-    -- point of these rules over the helper graph, one strongly connected
-    -- component at a time. A walk from each callback visited a helper once for
-    -- every path to it: two paths more per level of calls, so exponential in
-    -- the call depth. The sets are the walk's: a path that comes back to a
-    -- helper adds what the shorter path without the loop adds, with no more
-    -- provided or handled on the way.
-    argObligations :: ArgSummary -> (S.Set Name, S.Set Name)
-    argObligations = argObligationsIn helperObligations
-
-    helperObligations :: M.Map Name (S.Set Name, S.Set Name)
-    helperObligations = foldl' settle M.empty (stronglyConnComp graph)
-      where
-        open = M.filterWithKey (\t _ -> M.notMember t allContracts) helperSites
-        graph = [(t, t, S.toList (S.fromList (concatMap siteRefs ss))) | (t, ss) <- M.toList open]
-        siteRefs = \case
-          SiteRef _ _ t | M.member t open -> [t]
-          SiteCall _ _ _ args -> concatMap (argRefs . snd) args
-          _ -> []
-        argRefs = \case
-          ArgVar t | M.member t open -> [t]
-          ArgLam ss -> concatMap siteRefs ss
-          _ -> []
-        summary memo t =
-          let (cs, es) = sitesObligationsIn memo (M.findWithDefault [] t open)
-           in cs `seq` es `seq` (cs, es)
-        settle memo = \case
-          AcyclicSCC t -> M.insert t (summary memo t) memo
-          CyclicSCC ts -> rounds (foldl' (\m t -> M.insert t (S.empty, S.empty) m) memo ts)
-            where
-              rounds m =
-                let m' = foldl' (\acc t -> M.insert t (summary acc t) acc) m ts
-                 in if all (\t -> M.lookup t m' == M.lookup t m) ts then m' else rounds m'
-
-    argObligationsIn :: M.Map Name (S.Set Name, S.Set Name) -> ArgSummary -> (S.Set Name, S.Set Name)
-    argObligationsIn memo = \case
-      ArgOther -> (S.empty, S.empty)
-      ArgLocal _ -> (S.empty, S.empty)
-      ArgVar target -> refObligationsIn memo target
-      ArgLam lamSites -> sitesObligationsIn memo lamSites
-
-    refObligationsIn :: M.Map Name (S.Set Name, S.Set Name) -> Name -> (S.Set Name, S.Set Name)
-    refObligationsIn memo target
-      | Just c <- M.lookup target allContracts = (ecCoeffects c, ecEffects c)
-      | otherwise = M.findWithDefault (S.empty, S.empty) target memo
-
-    sitesObligationsIn :: M.Map Name (S.Set Name, S.Set Name) -> [Site] -> (S.Set Name, S.Set Name)
-    sitesObligationsIn memo = foldl' step (S.empty, S.empty)
-      where
-        step (accC, accE) = \case
-          SiteGet pC c -> (if S.member c pC then accC else S.insert c accC, accE)
-          SitePerform _ _ hE ef _ _ -> (accC, if S.member ef hE then accE else S.insert ef accE)
-          SiteRef pC hE tgt ->
-            let (rC, rE) = refObligationsIn memo tgt
-             in (accC `S.union` (rC `S.difference` pC), accE `S.union` (rE `S.difference` hE))
-          SiteCall pC hE cal iargs ->
-            let cbPos = callbackPositionsOf cal
-                hof = M.findWithDefault emptyHofSig cal hofMap
-                foldArg (cA, eA) (i, aSum)
-                  | S.notMember i cbPos = (cA, eA)
-                  | otherwise =
-                      let (rC, rE) = argObligationsIn memo aSum
-                          pC' = if S.null (M.findWithDefault S.empty i (hofParamCoeffectVars hof)) then S.empty else rC `S.difference` pC
-                          pE' = if S.null (M.findWithDefault S.empty i (hofParamEffectVars hof)) then S.empty else rE `S.difference` hE
-                       in (cA `S.union` pC', eA `S.union` pE')
-             in foldl' foldArg (accC, accE) iargs
-          _ -> (accC, accE)
-
-    bodyErrs =
-      concat
-        [ checkFunction fn (M.lookup fn contracts) sites
-          | (fn, sites) <- M.toList siteMap,
-            not (trustedPure fn)
-        ]
-
-    checkFunction :: Name -> Maybe EffectContract -> [Site] -> [Diagnostic]
-    checkFunction fn mContract sites =
-      let (isChecked, isPure, baseC, baseE) = case mContract of
-            Just c -> (True, ecPure c, ecCoeffects c, ecEffects c)
-            Nothing -> case M.lookup fn inferredContracts of
-              Just c -> (False, False, ecCoeffects c, ecEffects c)
-              Nothing -> (False, False, S.empty, S.empty)
-          localErrs = concatMap (checkLocal baseC baseE isPure) sites
-          seeds = [(Nothing, provC, handE, target) | SiteRef provC handE target <- sites]
-          callErrs = bfs baseC baseE isChecked isPure (S.singleton (fn, S.empty, S.empty)) seeds
-          -- a declared contract without IO is a promise of no raw I/O
-          -- (v1.0 Q3, option A3); `main`, `>` statements and functions
-          -- without a contract may do I/O
-          ioErrs
-            | not isChecked || isPure || maybe False ecIO mContract = []
-            | otherwise = case evalState (ioReach sites) S.empty of
-                Nothing -> []
-                Just why -> [inDefinition fn (diagnostic EffectError Nothing ("missing effect 'IO': " ++ why ++ " (declare '| effect IO')"))]
-       in nub (localErrs ++ callErrs ++ ioErrs)
-      where
-        -- parameters declared `(a -> b | pure)` may be passed on as pure
-        pureLocals :: S.Set Name
-        pureLocals =
-          S.fromList
-            [ v
-              | TBind f ps _ _ <- tops,
-                f == fn,
-                (i, PVar v) <- zip [0 :: Int ..] ps,
-                S.member i (M.findWithDefault S.empty fn pureParams)
-            ]
-
-        -- Why this body may reach raw I/O: an impure primitive, a callee
-        -- whose contract lists IO, or either through an unannotated helper
-        -- or a callback it passes. Callees with a contract without IO stop
-        -- the walk: their own check covers them.
-        ioReach :: [Site] -> State (S.Set Name) (Maybe String)
-        ioReach = firstFound . map ioSite
-
-        ioSite :: Site -> State (S.Set Name) (Maybe String)
-        ioSite = \case
-          SiteRef _ _ t -> ioRef t
-          SiteCall _ _ t args -> firstFound (ioRef t : [ioArg a | (_, a) <- args])
-          _ -> pure Nothing
-
-        ioArg :: ArgSummary -> State (S.Set Name) (Maybe String)
-        ioArg = \case
-          ArgVar t -> ioRef t
-          ArgLam ss -> ioReach ss
-          _ -> pure Nothing
-
-        ioRef :: Name -> State (S.Set Name) (Maybe String)
-        ioRef t
-          | S.member t impurePrims = pure (Just ("it reaches the impure primitive '" ++ displayName t ++ "'"))
-          | Just c <- M.lookup t contracts = pure (if ecIO c then Just ("it calls '" ++ displayName t ++ "', which declares IO") else Nothing)
-          | Just ss <- M.lookup t helperSites = visit t (ioReach ss)
-          | otherwise = pure Nothing
-
-        -- Into a helper's body, once per walk: a helper on the way down is
-        -- looked for already, and one walked before found nothing, or the
-        -- walk would have ended there. Without the shared set a helper was
-        -- walked once for every path to it (four more paths per level of
-        -- calls, as a call is both a reference and a call site), which is
-        -- exponential in the call depth. What the walk finds names the
-        -- helpers it went through.
-        visit :: Name -> State (S.Set Name) (Maybe String) -> State (S.Set Name) (Maybe String)
-        visit t walk = do
-          seen <- get
-          if S.member t seen
-            then pure Nothing
-            else do
-              put (S.insert t seen)
-              fmap (fmap (\why -> why ++ " via '" ++ displayName t ++ "'")) walk
-
-        checkLocal baseC baseE isPure = \case
-          SiteWith c
-            | M.notMember c coeffMap ->
-                [inDefinition fn (diagnostic EffectError Nothing (unknownCoeffectMsg c))]
-            | otherwise -> []
-          SiteGet provC c
-            | M.notMember c coeffMap ->
-                [inDefinition fn (diagnostic EffectError Nothing (unknownCoeffectMsg c))]
-            | S.notMember c (baseC `S.union` provC) ->
-                let msg =
-                      if isPure
-                        then "function declared '| pure' cannot access coeffect '" ++ displayName c ++ "' (not provided in scope)"
-                        else "coeffect '" ++ displayName c ++ "' is not in scope (declare '| coeffect " ++ displayName c ++ "' or provide it with 'with ... as " ++ displayName c ++ " in { ... }')"
-                 in [inDefinition fn (diagnostic EffectError Nothing msg)]
-            | otherwise -> []
-          SiteExit inH
-            | not inH -> [inDefinition fn (diagnostic EffectError Nothing "'exit' can only be used inside a 'handle' clause")]
-            | otherwise -> []
-          SitePerform isFwd inH handE eff op argCount ->
-            let fwdErr =
-                  [ inDefinition fn (diagnostic EffectError Nothing "'forward' can only be used inside a 'handle' clause")
-                    | isFwd && not inH
-                  ]
-                declAndOpErr = case M.lookup eff effMap of
-                  Nothing -> [inDefinition fn (diagnostic EffectError Nothing (unknownEffectMsg eff))]
-                  Just ops -> case lookup op ops of
-                    Nothing ->
-                      [inDefinition fn (diagnostic EffectError Nothing ("effect '" ++ displayName eff ++ "' has no operation '" ++ op ++ "'"))]
-                    Just opTy ->
-                      let want = tyArity opTy
-                          arErr =
-                            [ inDefinition fn (diagnostic EffectError Nothing ("operation '" ++ displayName eff ++ "." ++ op ++ "' expects " ++ show want ++ " argument(s), got " ++ show argCount))
-                              | argCount /= want
-                            ]
-                          scopeErr =
-                            [ inDefinition fn (diagnostic EffectError Nothing msg)
-                              | S.notMember eff (baseE `S.union` handE),
-                                let msg
-                                      | isFwd = "cannot forward '" ++ displayName eff ++ "." ++ op ++ "': no outer handler or '| effect " ++ displayName eff ++ "' in scope"
-                                      | isPure = "function declared '| pure' cannot perform effect '" ++ displayName eff ++ "' (not handled in scope)"
-                                      | otherwise = "effect '" ++ displayName eff ++ "' is not in scope (declare '| effect " ++ displayName eff ++ "' or handle it with 'handle ... in { ... }')"
-                            ]
-                       in arErr ++ scopeErr
-             in fwdErr ++ declAndOpErr
-          SiteHandle armMeta ->
-            let armErrs = concatMap checkArm armMeta
-                byEff = M.fromListWith (++) [(ef, [op]) | (ef, op, _) <- armMeta]
-                covErrs =
-                  [ inDefinition fn (diagnostic EffectError Nothing ("handler for effect '" ++ displayName ef ++ "' is missing operation(s): " ++ intercalate ", " missing))
-                    | (ef, handledOps) <- M.toList byEff,
-                      Just declOps <- [M.lookup ef effMap],
-                      let missing = map fst declOps \\ nub handledOps,
-                      not (null missing)
-                  ]
-             in armErrs ++ covErrs
-            where
-              checkArm (ef, op, patCount) = case M.lookup ef effMap of
-                Nothing -> [inDefinition fn (diagnostic EffectError Nothing (unknownEffectMsg ef))]
-                Just ops -> case lookup op ops of
-                  Nothing -> [inDefinition fn (diagnostic EffectError Nothing ("effect '" ++ displayName ef ++ "' has no operation '" ++ op ++ "'"))]
-                  Just opTy ->
-                    let want = tyArity opTy
-                     in [ inDefinition fn (diagnostic EffectError Nothing ("handler for '" ++ displayName ef ++ "." ++ op ++ "' expects " ++ show want ++ " pattern(s), got " ++ show patCount))
-                          | patCount /= want
-                        ]
-          SiteCall provC handE callee indexedArgs ->
-            let cbPos = callbackPositionsOf callee
-                hof = M.findWithDefault emptyHofSig callee hofMap
-                availC = baseC `S.union` provC
-                availE = baseE `S.union` handE
-                checkArg (i, argSum)
-                  | S.notMember i cbPos = []
-                  | otherwise =
-                      let (reqC, reqE) = argObligations argSum
-                          allowCVars = M.findWithDefault S.empty i (hofParamCoeffectVars hof)
-                          allowEVars = M.findWithDefault S.empty i (hofParamEffectVars hof)
-                          allowCConc = M.findWithDefault S.empty i (hofParamCoeffects hof)
-                          allowEConc = M.findWithDefault S.empty i (hofParamEffects hof)
-                          -- Proposal B: handlers bind lexically, so a callback's
-                          -- effects and coeffects are its caller's, whatever the
-                          -- higher-order function. Two exceptions: a callee that
-                          -- requires purity, and an exiting effect where the
-                          -- callee has no `$exit` twin to stop at it.
-                          pureOnly = calleePure
-                          exitTwin = not (S.null allowEVars) || not (S.null (S.intersection allowEConc exitingSet))
-                          badC = if pureOnly then (if S.null allowCVars then reqC `S.difference` allowCConc else S.empty) else S.empty
-                          badE = if pureOnly then (if S.null allowEVars then reqE `S.difference` allowEConc else S.empty) else S.empty
-                          exitE = if pureOnly || exitTwin then S.empty else S.intersection reqE exitingSet
-                          disallowedErr =
-                            [ inDefinition fn (diagnostic EffectError Nothing ("cannot pass effectful/coeffectful callback to pure higher-order function '" ++ displayName callee ++ "' (" ++ describeCaps badC badE ++ "; discharge locally or use an effectful traversal)"))
-                              | not (S.null badC) || not (S.null badE)
-                            ]
-                              ++ [ inDefinition fn (diagnostic EffectError Nothing ("cannot pass a callback that may exit (" ++ describeCaps S.empty exitE ++ " has a handler that exits) to '" ++ displayName callee ++ "': it would not stop there; use a std/effect traversal such as Effect.traverse, which stops at the exit"))
-                                   | not (S.null exitE)
-                                 ]
-                          propC = if S.null allowCVars then S.intersection reqC allowCConc else reqC
-                          propE = if S.null allowEVars then S.intersection reqE allowEConc else reqE
-                          missingCErrs =
-                            [ inDefinition fn (diagnostic EffectError Nothing (mkMissing "coeffect" c callee Nothing isPure))
-                              | c <- S.toList (propC `S.difference` availC)
-                            ]
-                          missingEErrs =
-                            [ inDefinition fn (diagnostic EffectError Nothing (mkMissing "effect" e callee Nothing isPure))
-                              | e <- S.toList (propE `S.difference` availE)
-                            ]
-                          -- a `| pure` callee may call its callback: the
-                          -- callback must be shown pure, raw I/O included,
-                          -- and one the checker cannot see into is refused
-                          -- (review bug 3)
-                          calleePure = maybe False ecPure (M.lookup callee contracts)
-                            || S.member i (M.findWithDefault S.empty callee pureParams)
-                          impureErr
-                            | not calleePure || not (S.null badC) || not (S.null badE) = []
-                            | otherwise = case argImpurity argSum of
-                                Nothing -> []
-                                Just why -> [inDefinition fn (diagnostic EffectError Nothing ("cannot pass this callback to '" ++ displayName callee ++ "', which " ++ (if S.member i (M.findWithDefault S.empty callee pureParams) then "requires a pure callback" else "is declared '| pure'") ++ ": " ++ why))]
-                       in disallowedErr ++ missingCErrs ++ missingEErrs ++ impureErr
-             in concatMap checkArg indexedArgs
-          SiteRef _ _ _ -> []
-
-        describeCaps cs es =
-          intercalate ", " $ filter (not . null)
-            [ if S.null cs then "" else "coeffect " ++ intercalate ", " (map displayName (sort (S.toList cs))),
-              if S.null es then "" else "effect " ++ intercalate ", " (map displayName (sort (S.toList es)))
-            ]
-
-        -- Why a callback is not known to be pure: it reaches an impure
-        -- primitive, performs or requires something, or is an expression
-        -- the checker cannot follow. Nothing when it is pure. The walk goes
-        -- into each helper once (`visit`).
-        argImpurity :: ArgSummary -> Maybe String
-        argImpurity a = evalState (argImpurityIn a) S.empty
-
-        argImpurityIn :: ArgSummary -> State (S.Set Name) (Maybe String)
-        argImpurityIn = \case
-          ArgOther -> pure (Just "the checker cannot show that it is pure (pass a named function or a lambda)")
-          ArgLocal v
-            | S.member v pureLocals -> pure Nothing
-            | otherwise -> pure (Just ("the checker cannot show that the local '" ++ v ++ "' is pure (declare that parameter `(a -> b | pure)`, or pass a named function or a lambda)"))
-          ArgVar target -> refImpurity target
-          ArgLam lamSites -> sitesImpurity lamSites
-
-        nestedImpurity :: ArgSummary -> State (S.Set Name) (Maybe String)
-        nestedImpurity = \case
-          ArgLocal _ -> pure Nothing
-          ArgOther -> pure Nothing
-          a -> argImpurityIn a
-
-        refImpurity :: Name -> State (S.Set Name) (Maybe String)
-        refImpurity target
-          | S.member target impurePrims = pure (Just ("it reaches the impure primitive '" ++ displayName target ++ "'"))
-          | Just c <- M.lookup target contracts, ecPure c = pure Nothing
-          | Just c <- M.lookup target contracts, ecIO c = pure (Just ("'" ++ displayName target ++ "' declares IO"))
-          | Just c <- M.lookup target allContracts, not (S.null (ecEffects c)) || not (S.null (ecCoeffects c)) =
-              pure (Just ("'" ++ displayName target ++ "' requires " ++ describeCaps (ecCoeffects c) (ecEffects c)))
-          | Just nextSites <- M.lookup target helperSites = visit target (sitesImpurity nextSites)
-          | otherwise = pure Nothing
-
-        sitesImpurity :: [Site] -> State (S.Set Name) (Maybe String)
-        sitesImpurity = firstFound . map siteImpurity
-
-        siteImpurity :: Site -> State (S.Set Name) (Maybe String)
-        siteImpurity = \case
-          SiteRef _ _ t -> refImpurity t
-          SiteGet _ c -> pure (Just ("it reads the coeffect '" ++ displayName c ++ "'"))
-          SitePerform _ _ _ eff op _ -> pure (Just ("it performs '" ++ displayName eff ++ "." ++ op ++ "'"))
-          -- a local or computed callback passed on inside a helper or a
-          -- lambda came from upstream: its own call site is checked
-          SiteCall _ _ t args -> firstFound (refImpurity t : [nestedImpurity a | (_, a) <- args])
-          _ -> pure Nothing
-
-        bfs _ _ _ _ _ [] = []
-        bfs baseC baseE isChecked isPure seen ((via, provC, handE, target) : rest)
-          | S.member (target, provC, handE) seen = bfs baseC baseE isChecked isPure seen rest
-          -- Checked callee: inspect its declared contract and stop here
-          | Just calleeC <- M.lookup target allContracts =
-              let availC = baseC `S.union` provC
-                  availE = baseE `S.union` handE
-                  missingC = S.toList (ecCoeffects calleeC `S.difference` availC)
-                  missingE = S.toList (ecEffects calleeC `S.difference` availE)
-                  cErrs =
-                    [ inDefinition fn (diagnostic EffectError Nothing (mkMissing "coeffect" c target via isPure))
-                      | c <- missingC
-                    ]
-                  eErrs =
-                    [ inDefinition fn (diagnostic EffectError Nothing (mkMissing "effect" e target via isPure))
-                      | e <- missingE
-                    ]
-               in cErrs ++ eErrs ++ bfs baseC baseE isChecked isPure (S.insert (target, provC, handE) seen) rest
-          -- Impure primitive: forbidden inside `| pure`
-          | S.member target impurePrims =
-              let pErrs =
-                    [ inDefinition fn (diagnostic EffectError Nothing (mkImpure target via))
-                      | isPure
-                    ]
-               in pErrs ++ bfs baseC baseE isChecked isPure (S.insert (target, provC, handE) seen) rest
-          -- Unchecked helper with a body: walk through it so checked callers
-          -- cannot launder effects or impure primitives through it
-          | isChecked, Just nextSites <- M.lookup target helperSites =
-              let nextVia = Just (maybe target id via)
-                  nextSeeds = [(nextVia, p', h', nxt) | SiteRef p' h' nxt <- nextSites]
-               in bfs baseC baseE isChecked isPure (S.insert (target, provC, handE) seen) (rest ++ nextSeeds)
-          | otherwise = bfs baseC baseE isChecked isPure (S.insert (target, provC, handE) seen) rest
-
-        mkMissing kind cap callee via pureFn =
-          -- an inferred callee names where the requirement comes from, as an
-          -- unchecked helper used to: "required by ORIGIN via FIRST-HOP"
-          let path = if M.member callee inferredContracts then chainOf callee cap else []
-              origin = if null path then callee else last path
-              firstHop = case (via, path) of
-                (Just v, _) -> Just v
-                (Nothing, _ : _) -> Just callee
-                _ -> Nothing
-              loc = case firstHop of
-                Nothing -> "required by '" ++ displayName origin ++ "'"
-                Just v -> "required by '" ++ displayName origin ++ "' via '" ++ displayName v ++ "'"
-           in if pureFn
-                then "function declared '| pure' cannot require " ++ kind ++ " '" ++ displayName cap ++ "' (" ++ loc ++ ")"
-                else "missing " ++ kind ++ " '" ++ displayName cap ++ "' (" ++ loc ++ ")"
-
-        mkImpure prim via =
-          case via of
-            Nothing -> "function declared '| pure' cannot call impure primitive '" ++ displayName prim ++ "'"
-            Just v -> "function declared '| pure' cannot reach impure primitive '" ++ displayName prim ++ "' via '" ++ displayName v ++ "'"
+  let ctx = buildCheckCtx impurePrims env tops0
+      diags =
+        checkEffectDecls ctx
+          ++ concatMap (checkEffectSig ctx) (ccTops ctx)
+          ++ checkTrustErrs ctx
+          ++ checkLibraryContracts ctx
+          ++ checkFeatureBoundary ctx
+          ++ checkEffectBodies ctx
+          ++ lambdaExitErrors (ccAllContracts ctx) (ccHofMap ctx) (ccTops ctx)
+          ++ stageErrors (ccTops ctx)
+          ++ linearCoeffectErrors (ccTops ctx)
+          ++ managedEscapeErrors (ccAllContracts ctx) (ccTops ctx)
+          ++ capabilityErrors (ccAllContracts ctx) (ccTops ctx)
+          ++ checkCapInfer ctx
+          ++ mutationErrors (envClass env) (ccTops ctx)
+   in EffectResult
+        { effectDiagnostics = diags,
+          effectContractsMap = ccAllContracts ctx,
+          effectHofMap = ccHofMap ctx,
+          effectDeclaredCoeffects = ccCoeffMap ctx,
+          effectDeclaredEffects = ccEffMap ctx,
+          effectExitingEffects = ccExitingSet ctx,
+          effectInferred = M.keysSet (ccInferredContracts ctx),
+          effectHandledParams = ccHandledParams ctx
+        }
 
 -- | The first of some searches to find something, in order. They share their
 -- state (what has been visited): each starts from what the ones before it
@@ -1759,782 +1151,9 @@ isSensitiveName n =
 
 lowerEffectsTraced :: Bool -> EffectResult -> Bool -> [STop] -> [STop]
 lowerEffectsTraced tracing res emitHelpers tops0 =
-  evalState (concat <$> mapM lowerTop tops) 0
-  where
-    tops = restoreGetCalls (desugarHandledParamsWith (effectHandledParams res) (effectDeclaredCoeffects res) (effectDeclaredEffects res) tops0)
-    traceStmt :: String -> [SStmt]
-    traceStmt msg = [SUnit (SApp (SVar "EffectTrace.emit") (SStrI [SegStr msg])) | tracing]
-
-    traceStmtExpr :: SExpr -> [SStmt]
-    traceStmtExpr e = [SUnit (SApp (SVar "EffectTrace.emit") e) | tracing]
-
-    redactedLabel :: Name -> String
-    redactedLabel c = displayName c ++ if isSensitiveName c then " <redacted>" else ""
-    coeffTypes = effectDeclaredCoeffects res
-    effMap = effectDeclaredEffects res
-    contracts = effectContractsMap res
-    exitingEffs = effectExitingEffects res
-
-    hofExitParams :: M.Map Name (S.Set Int)
-    hofExitParams =
-      if S.null exitingEffs
-        then M.empty
-        else
-          M.fromList
-            [ (fn, ps)
-              | (fn, h) <- M.toList (effectHofMap res),
-                let varPs = M.keysSet (M.filter (not . S.null) (hofParamEffectVars h)),
-                let concPs = M.keysSet (M.filter (not . S.null . S.intersection exitingEffs) (hofParamEffects h)),
-                let ps = varPs `S.union` concPs,
-                not (S.null ps)
-            ]
-
-    sigParamTys :: M.Map Name [Ty]
-    sigParamTys = M.fromList [(fn, as) | TSig fn (as, _) _ <- tops]
-
-    coeffectsOf :: Name -> [Name]
-    coeffectsOf fn = maybe [] orderedCoeffects (M.lookup fn contracts)
-
-    effectsOf :: Name -> [Name]
-    effectsOf fn = maybe [] orderedEffects (M.lookup fn contracts)
-
-    fnCanExit :: Name -> Bool
-    fnCanExit fn = any (`S.member` exitingEffs) (effectsOf fn)
-
-    userArities :: M.Map Name Int
-    userArities =
-      M.fromList [(fn, length as) | TSig fn (as, _) _ <- tops]
-        `M.union` M.fromList [(fn, length ps) | TBind fn ps _ _ <- tops]
-
-    handlerRecTy :: Name -> Ty
-    handlerRecTy eff =
-      let ops = M.findWithDefault [] eff effMap
-          isExit = S.member eff exitingEffs
-       in TRecT [(op, if isExit then wrapReturnResult "$ex" t else t) | (op, t) <- ops] Nothing
-
-    fresh :: String -> State Int Name
-    fresh prefix = do
-      i <- get
-      put (i + 1)
-      pure (prefix ++ show i)
-
-    lowerTop :: STop -> State Int [STop]
-    lowerTop = \case
-      t@(TCoeffect c ty)
-        | emitHelpers ->
-            let h = coeffectCheckName c
-             in pure
-                  [ t,
-                    TSig h ([ty], ty) [],
-                    TBind h [PVar "$ce_x"] [] (SVar "$ce_x")
-                  ]
-        | otherwise -> pure [t]
-      TSig fn (as, r) pres ->
-        let cs = coeffectsOf fn
-            es = effectsOf fn
-            k = length cs + length es
-            cTys = [M.findWithDefault TOther c coeffTypes | c <- cs]
-            eTys = [handlerRecTy e | e <- es]
-            (paramPres, markers) = splitPres pres
-            shiftedParamPres = map (fmap (\(v, e) -> (v, shiftArgRefs k e))) paramPres
-            baseSig =
-              if k == 0
-                then TSig fn (as, r) pres
-                else
-                  let r' = if fnCanExit fn then TCon "Result" [r, TVarT "$ex"] else r
-                      pres' = replicate k Nothing ++ shiftedParamPres ++ markers
-                   in TSig fn (cTys ++ eTys ++ as, r') pres'
-            exitTwinSig = case M.lookup fn hofExitParams of
-              Nothing -> []
-              Just effPs ->
-                let asExit = [if S.member i effPs then wrapReturnResult "$ex" t else t | (i, t) <- zip [0 :: Int ..] as]
-                    -- the twin keeps the declared work / alloc / live / size
-                    -- bounds: an exiting handler is not a route around them
-                    -- (review bug 7; proposal §21)
-                    presExit = replicate k Nothing ++ shiftedParamPres ++ markers
-                 in [TSig (fn ++ "$exit") (cTys ++ eTys ++ asExit, TCon "Result" [r, TVarT "$ex"]) presExit]
-         in pure (baseSig : exitTwinSig)
-      TBind fn ps gs body ->
-        let cs = coeffectsOf fn
-            es = effectsOf fn
-            hC = ["$ce." ++ show i | (i, _) <- zip [0 :: Int ..] cs]
-            hE = ["$ef." ++ show i | (i, _) <- zip [0 :: Int ..] es]
-            cEnv0 = M.fromList (zip cs hC)
-            eEnv0 = M.fromList (zip es hE)
-            bound0 = S.fromList (hC ++ hE ++ concatMap patVars ps)
-            exMode = fnCanExit fn
-         in do
-              (gs', bound1) <- lowerGuards cEnv0 eEnv0 bound0 gs
-              body' <-
-                if exMode
-                  then lowerExitE M.empty False cEnv0 eEnv0 bound1 body
-                  else lowerPureE cEnv0 eEnv0 bound1 body
-              let baseBind = TBind fn (map PVar (hC ++ hE) ++ ps) gs' body'
-              exitTwinBind <- case M.lookup fn hofExitParams of
-                Nothing -> pure []
-                Just effPs -> do
-                  let pTys = M.findWithDefault [] fn sigParamTys
-                      exitCbs =
-                        M.fromList
-                          [ (cbName, if i < length pTys then tyArity (pTys !! i) else 1)
-                            | (i, PVar cbName) <- zip [0 :: Int ..] ps,
-                              S.member i effPs
-                          ]
-                  bodyExit <- lowerExitE exitCbs False cEnv0 eEnv0 bound1 body
-                  pure [TBind (fn ++ "$exit") (map PVar (hC ++ hE) ++ ps) gs' bodyExit]
-              pure (baseBind : exitTwinBind)
-      TEval e -> do
-        e' <- lowerPureE M.empty M.empty S.empty e
-        pure [TEval e']
-      t -> pure [t]
-
-    splitPres :: [Maybe (Name, SExpr)] -> ([Maybe (Name, SExpr)], [Maybe (Name, SExpr)])
-    splitPres = foldr step ([], [])
-      where
-        step entry@(Just ('$' : _, _)) (ps, ms) = (ps, entry : ms)
-        step entry (ps, ms) = (entry : ps, ms)
-
-    shiftArgRefs :: Int -> SExpr -> SExpr
-    shiftArgRefs k = go
-      where
-        go = \case
-          SVar v | "$arg" `isPrefixOf` v ->
-            let rest = drop 4 v
-                (digits, tail') = span (\c -> c >= '0' && c <= '9') rest
-             in case (digits, tail') of
-                  (_ : _, '.' : _) -> SVar ("$arg" ++ show (read digits + k :: Int) ++ tail')
-                  _ -> SVar v
-          SMark o e -> SMark o (go e)
-          SApp a b -> SApp (go a) (go b)
-          SBin op a b -> SBin op (go a) (go b)
-          SUnary op a -> SUnary op (go a)
-          e -> e
-
-    lowerGuards :: M.Map Name Name -> M.Map Name Name -> S.Set Name -> [SGuard] -> State Int ([SGuard], S.Set Name)
-    lowerGuards _ _ bs [] = pure ([], bs)
-    lowerGuards cEnv eEnv bs (GBool e : rest) = do
-      e' <- lowerPureE cEnv eEnv bs e
-      (rest', bs') <- lowerGuards cEnv eEnv bs rest
-      pure (GBool e' : rest', bs')
-    lowerGuards cEnv eEnv bs (GPat p e : rest) = do
-      e' <- lowerPureE cEnv eEnv bs e
-      let bs1 = bs `S.union` S.fromList (patVars p)
-      (rest', bs') <- lowerGuards cEnv eEnv bs1 rest
-      pure (GPat p e' : rest', bs')
-
-    -- Build hidden-arg call head for a top-level function `fn`
-    applyHidden :: M.Map Name Name -> M.Map Name Name -> Name -> SExpr
-    applyHidden cEnv eEnv fn = applyHiddenFor cEnv eEnv fn fn
-
-    applyHiddenFor :: M.Map Name Name -> M.Map Name Name -> Name -> Name -> SExpr
-    applyHiddenFor cEnv eEnv sigFn targetFn =
-      let cArgs = [SVar (M.findWithDefault ("$ce_missing." ++ c) c cEnv) | c <- coeffectsOf sigFn]
-          eArgs = [SVar (M.findWithDefault ("$ef_missing." ++ e) e eEnv) | e <- effectsOf sigFn]
-       in foldl' SApp (SVar targetFn) (cArgs ++ eArgs)
-
-    -- Wrap an outer exiting handler record so its `Err e` lifts to `Err (Err e)`
-    -- inside a nested exiting `handle` scope.
-    liftOuterHandler :: Name -> Name -> State Int (Name, SStmt)
-    liftOuterHandler eff outerVar = do
-      liftedVar <- fresh "$ef_lift"
-      let ops = M.findWithDefault [] eff effMap
-      fields <- mapM (liftOp outerVar) ops
-      pure (liftedVar, SBind liftedVar [] (SRec fields))
-      where
-        liftOp v (op, opTy) = do
-          let ar = tyArity opTy
-          ps <- mapM (\i -> fresh ("$la" ++ show i ++ "_")) [0 .. ar - 1]
-          rVar <- fresh "$lr"
-          eVar <- fresh "$le"
-          let call = foldl' SApp (SProj (SVar v) [op]) (map SVar ps)
-              body =
-                SCase
-                  call
-                  [ (PCon "Ok" [PVar rVar], SApp (SVar "Ok") (SVar rVar)),
-                    (PCon "Err" [PVar eVar], SApp (SVar "Err") (SApp (SVar "Err") (SVar eVar)))
-                  ]
-          pure (op, if null ps then body else SLam ps body)
-
-    -- Build handler record bindings for `SHandle arms body`.
-    -- `inOuterExit`: True iff the enclosing `handle` itself sits inside an
-    -- exiting context (so its own `exit` produces `Err (Ok v)` while outer
-    -- exits produce `Err (Err e)`).
-    buildHandlers :: Bool -> Bool -> M.Map Name Name -> M.Map Name Name -> S.Set Name -> [SHandlerArm] -> State Int ([SStmt], M.Map Name Name)
-    buildHandlers thisHasExit inOuterExit cEnv outerEEnv bs arms = do
-      let handledEffList = nub (map shEffect arms)
-          -- If we are in an exiting outer scope and THIS handler also exits,
-          -- lift all outer exiting handlers so outer exits stay distinct (`Err (Err e)`).
-          needLift = thisHasExit && inOuterExit
-      (liftStmts, liftedOuterEnv) <-
-        if needLift
-          then do
-            let toLift = [(e, v) | (e, v) <- M.toList outerEEnv, S.member e exitingEffs]
-            pairs <- mapM (\(e, v) -> (\r -> (e, r)) <$> liftOuterHandler e v) toLift
-            let stmts = [st | (_, (_, st)) <- pairs]
-                env' = M.union (M.fromList [(e, lv) | (e, (lv, _)) <- pairs]) outerEEnv
-            pure (stmts, env')
-          else pure ([], outerEEnv)
-      -- Build each newly handled effect record (using `liftedOuterEnv` for
-      -- arm bodies so `forward` / outer calls inside arms lift outer exits too!)
-      effRecords <- mapM (buildOne needLift liftedOuterEnv) handledEffList
-      let recStmts = [st | (_, _, st) <- effRecords]
-          bodyEEnv = M.union (M.fromList [(ef, var) | (ef, var, _) <- effRecords]) liftedOuterEnv
-      pure (liftStmts ++ recStmts, bodyEEnv)
-      where
-        buildOne needLift armOuterEEnv eff = do
-          hVar <- fresh "$eh"
-          let declOps = M.findWithDefault [] eff effMap
-              effIsExit = S.member eff exitingEffs
-          fields <- mapM (buildOp needLift armOuterEEnv eff effIsExit) declOps
-          pure (eff, hVar, SBind hVar [] (SRec fields))
-
-        buildOp needLift armOuterEEnv eff effIsExit (op, opTy) = do
-          let opArms = [a | a <- arms, shEffect a == eff, shOp a == op]
-              ar = tyArity opTy
-          case opArms of
-            [SHandlerArm _ _ ps body] | all isSimplePat ps -> do
-              pNames <- mapM (\p -> case p of PVar n -> pure n; _ -> fresh "$hp") ps
-              let bs' = bs `S.union` S.fromList pNames
-              body' <- lowerArmBody needLift effIsExit cEnv armOuterEEnv bs' body
-              pure (op, if null pNames then body' else SLam pNames body')
-            _ -> do
-              pNames <- mapM (\i -> fresh ("$ha" ++ show i ++ "_")) [0 .. ar - 1]
-              let scrut = case pNames of
-                    [p] -> SVar p
-                    _ -> STup (map SVar pNames)
-              caseArms <-
-                mapM
-                  ( \(SHandlerArm _ _ ps body) -> do
-                      let pat = case ps of
-                            [p] -> p
-                            _ -> PTup ps
-                          bs' = bs `S.union` S.fromList (concatMap patVars ps)
-                      body' <- lowerArmBody needLift effIsExit cEnv armOuterEEnv bs' body
-                      pure (pat, body')
-                  )
-                  opArms
-              let fallback = (PWild, SApp (SVar "error") (SStrI [SegStr ("non-exhaustive handler for " ++ displayName eff ++ "." ++ op)]))
-                  bodyExpr = SCase scrut (caseArms ++ [fallback])
-              pure (op, if null pNames then bodyExpr else SLam pNames bodyExpr)
-
-        isSimplePat (PVar _) = True
-        isSimplePat PWild = True
-        isSimplePat _ = False
-
-        lowerArmBody needLift effIsExit cEnv' armEEnv bs' body
-          | not effIsExit = lowerPureE cEnv' armEEnv bs' body
-          | otherwise = lowerExitE M.empty needLift cEnv' armEEnv bs' body
-
-    -- ---- Pure (non-exiting) expression lowering ----------------------------
-    lowerPureE :: M.Map Name Name -> M.Map Name Name -> S.Set Name -> SExpr -> State Int SExpr
-    lowerPureE cEnv eEnv bs = \case
-      SMark o e -> SMark o <$> lowerPureE cEnv eEnv bs e
-      SGet c -> pure (SVar (M.findWithDefault ("$ce_missing." ++ c) c cEnv))
-      SWith False prov c body -> do
-        prov' <- lowerPureE cEnv eEnv bs prov
-        v <- fresh "$ce_w"
-        let cEnv' = M.insert c v cEnv
-            bs' = S.insert v bs
-        body' <- lowerPureE cEnv' eEnv bs' body
-        let checkedProv =
-              if M.member c coeffTypes
-                then SApp (SVar (coeffectCheckName c)) prov'
-                else prov'
-        if tracing
-          then do
-            rVar <- fresh "$ce_tr"
-            pure $ SBlock (SBind v [] checkedProv : traceStmt ("[trace] provide.enter " ++ redactedLabel c) ++ [SBind rVar [] body'] ++ traceStmt ("[trace] provide.exit " ++ displayName c)) (SVar rVar)
-          else pure (SBlock [SBind v [] checkedProv] body')
-      SWith True prov c body -> do
-        prov' <- lowerPureE cEnv eEnv bs prov
-        pVar <- fresh "$ce_p"
-        eVar <- fresh "$ce_e"
-        vVar <- fresh "$ce_v"
-        wVar <- fresh "$ce_w"
-        rVar <- fresh "$ce_r"
-        reVar <- fresh "$ce_re"
-        let cEnv' = M.insert c wVar cEnv
-            bs' = bs `S.union` S.fromList [pVar, vVar, wVar]
-        body' <- lowerPureE cEnv' eEnv bs' body
-        let checkedVal =
-              if M.member c coeffTypes
-                then SApp (SVar (coeffectCheckName c)) (SVar vVar)
-                else SVar vVar
-        pure $
-          SBlock
-            (SBind pVar [] prov' : traceStmt ("[trace] managed.acquire " ++ redactedLabel c))
-            ( SCase
-                (SApp (SProj (SVar pVar) ["acquire"]) (SVar "Unit"))
-                [ (PCon "Err" [PVar eVar], SBlock (traceStmt ("[trace] managed.acquire.err " ++ displayName c)) (SApp (SVar "Err") (SVar eVar))),
-                  ( PCon "Ok" [PVar vVar],
-                    SBlock
-                      ( [ SBind wVar [] checkedVal,
-                          SBind rVar [] body'
-                        ]
-                          ++ traceStmt ("[trace] managed.release " ++ displayName c)
-                      )
-                      ( SCase
-                          (SApp (SProj (SVar pVar) ["release"]) (SVar wVar))
-                          [ (PCon "Err" [PVar reVar], SApp (SVar "Err") (SVar reVar)),
-                            (PCon "Ok" [PWild], SApp (SVar "Ok") (SVar rVar))
-                          ]
-                      )
-                  )
-                ]
-            )
-      SPerform isFwd eff op args -> do
-        args' <- mapM (lowerPureE cEnv eEnv bs) args
-        let hVar = M.findWithDefault ("$ef_missing." ++ eff) eff eEnv
-            call = foldl' SApp (SProj (SVar hVar) [op]) args'
-            verb = if isFwd then "forward " else "perform "
-        pure (if tracing then SBlock (traceStmt ("[trace] " ++ verb ++ displayName eff ++ "." ++ op)) call else call)
-      SHandle arms body -> do
-        let thisHasExit = any (exprHasExit . shBody) arms
-            handledEffs = S.fromList (map shEffect arms)
-            bodyUsesExit = thisHasExit || not (S.null (S.intersection handledEffs exitingEffs))
-        (hStmts, bodyEEnv) <- buildHandlers thisHasExit False cEnv eEnv bs arms
-        if bodyUsesExit
-          then do
-            bodyRes <- lowerExitE M.empty False cEnv bodyEEnv bs body
-            vOk <- fresh "$eh_ok"
-            vEx <- fresh "$eh_ex"
-            pure $
-              SBlock
-                hStmts
-                ( SCase
-                    bodyRes
-                    [ (PCon "Ok" [PVar vOk], SVar vOk),
-                      (PCon "Err" [PVar vEx], SVar vEx)
-                    ]
-                )
-          else do
-            body' <- lowerPureE cEnv bodyEEnv bs body
-            pure (SBlock hStmts body')
-      SExit e -> lowerPureE cEnv eEnv bs e -- unreachable after checkEffects
-      SStage lbl body -> do
-        lbl' <- lowerPureE cEnv eEnv bs lbl
-        sVar <- fresh "$stage_lbl"
-        body' <- lowerPureE cEnv eEnv bs body
-        if tracing
-          then do
-            lVar <- fresh "$stage_lv"
-            rVar <- fresh "$stage_rv"
-            pure $
-              SBlock
-                ( [ SBind lVar [] lbl',
-                    SBind sVar [] (SApp (SVar "strlen") (SVar lVar))
-                  ]
-                    ++ traceStmtExpr (SStrI [SegStr "[trace] stage.enter ", SegExpr (SVar lVar)])
-                    ++ [SBind rVar [] body']
-                    ++ traceStmtExpr (SStrI [SegStr "[trace] stage.exit ", SegExpr (SVar lVar)])
-                )
-                (SVar rVar)
-          else pure (SBlock [SBind sVar [] (SApp (SVar "strlen") lbl')] body')
-      SVar fn
-        | S.notMember fn bs,
-          not (null (coeffectsOf fn)) || not (null (effectsOf fn)) ->
-            pure (applyHidden cEnv eEnv fn)
-        | otherwise -> pure (SVar fn)
-      SApp a b -> SApp <$> lowerPureE cEnv eEnv bs a <*> lowerPureE cEnv eEnv bs b
-      SLam ps e -> SLam ps <$> lowerPureE cEnv eEnv (bs `S.union` S.fromList ps) e
-      SBlock ss e -> do
-        (ss', bs') <- lowerPureStmts cEnv eEnv bs ss
-        e' <- lowerPureE cEnv eEnv bs' e
-        pure (SBlock ss' e')
-      SCase x arms -> do
-        x' <- lowerPureE cEnv eEnv bs x
-        arms' <- mapM (\(p, e) -> (,) p <$> lowerPureE cEnv eEnv (bs `S.union` S.fromList (patVars p)) e) arms
-        pure (SCase x' arms')
-      SBin op a b -> SBin op <$> lowerPureE cEnv eEnv bs a <*> lowerPureE cEnv eEnv bs b
-      SUnary op a -> SUnary op <$> lowerPureE cEnv eEnv bs a
-      SProj e fs -> (\e' -> SProj e' fs) <$> lowerPureE cEnv eEnv bs e
-      SRec fs -> SRec <$> mapM (\(k, e) -> (,) k <$> lowerPureE cEnv eEnv bs e) fs
-      SUpd m as -> SUpd <$> lowerPureE cEnv eEnv bs m <*> mapM (\(p, e) -> (,) p <$> lowerPureE cEnv eEnv bs e) as
-      STup es -> STup <$> mapM (lowerPureE cEnv eEnv bs) es
-      SList es -> SList <$> mapM (lowerPureE cEnv eEnv bs) es
-      SStrI segs -> SStrI <$> mapM (\case SegExpr e -> SegExpr <$> lowerPureE cEnv eEnv bs e; s -> pure s) segs
-      SInt i -> pure (SInt i)
-
-    lowerPureStmts :: M.Map Name Name -> M.Map Name Name -> S.Set Name -> [SStmt] -> State Int ([SStmt], S.Set Name)
-    lowerPureStmts _ _ bs [] = pure ([], bs)
-    lowerPureStmts cEnv eEnv bs (SBind n ps e : rest) = do
-      let bs1 = S.insert n bs
-      e' <- lowerPureE cEnv eEnv (bs1 `S.union` S.fromList ps) e
-      (rest', bs2) <- lowerPureStmts cEnv eEnv bs1 rest
-      pure (SBind n ps e' : rest', bs2)
-    lowerPureStmts cEnv eEnv bs (SBindPat p e : rest) = do
-      e' <- lowerPureE cEnv eEnv bs e
-      let bs1 = bs `S.union` S.fromList (patVars p)
-      (rest', bs2) <- lowerPureStmts cEnv eEnv bs1 rest
-      pure (SBindPat p e' : rest', bs2)
-    lowerPureStmts cEnv eEnv bs (SUnit e : rest) = do
-      e' <- lowerPureE cEnv eEnv bs e
-      (rest', bs2) <- lowerPureStmts cEnv eEnv bs rest
-      pure (SUnit e' : rest', bs2)
-
-    -- ---- Exiting expression lowering (produces `Result T ExitTy`) ----------
-    -- `tagInnerExit`: True when lowering a handler arm inside a nested exiting
-    -- handler, so `exit v` returns `Err (Ok v)` instead of `Err v`.
-    bindExit :: SExpr -> (SExpr -> State Int SExpr) -> State Int SExpr
-    bindExit resExpr k = do
-      vOk <- fresh "$ex_v"
-      vErr <- fresh "$ex_e"
-      cont <- k (SVar vOk)
-      pure $
-        SCase
-          resExpr
-          [ (PCon "Err" [PVar vErr], SApp (SVar "Err") (SVar vErr)),
-            (PCon "Ok" [PVar vOk], cont)
-          ]
-
-    evalListExit :: M.Map Name Int -> Bool -> M.Map Name Name -> M.Map Name Name -> S.Set Name -> [SExpr] -> ([SExpr] -> State Int SExpr) -> State Int SExpr
-    evalListExit _ _ _ _ _ [] k = k []
-    evalListExit exitCbs tagIn cEnv eEnv bs (e : es) k =
-      if exprMayExit exitCbs bs e
-        then do
-          r <- lowerExitE exitCbs tagIn cEnv eEnv bs e
-          bindExit r (\v -> evalListExit exitCbs tagIn cEnv eEnv bs es (\vs -> k (v : vs)))
-        else do
-          e' <- lowerPureE cEnv eEnv bs e
-          evalListExit exitCbs tagIn cEnv eEnv bs es (\vs -> k (e' : vs))
-
-    -- Does a callback expression passed to an effect-polymorphic HOF return
-    -- a `Result` (i.e. invoke an exiting effect or an exiting callback var)?
-    cbArgMayExit :: M.Map Name Int -> S.Set Name -> SExpr -> Bool
-    cbArgMayExit exitCbs bs = \case
-      SMark _ e -> cbArgMayExit exitCbs bs e
-      SVar v -> M.member v exitCbs || (S.notMember v bs && fnCanExit v)
-      SLam ps b -> exprMayExit exitCbs (bs `S.union` S.fromList ps) b
-      e@(SApp _ _) -> case flattenApp e of
-        (SVar fn, _) -> M.member fn exitCbs || (S.notMember fn bs && fnCanExit fn)
-        _ -> False
-      _ -> False
-
-    lowerExitCallback :: M.Map Name Int -> Bool -> M.Map Name Name -> M.Map Name Name -> S.Set Name -> Int -> SExpr -> State Int SExpr
-    lowerExitCallback exitCbs tagIn cEnv eEnv bs arity arg = case arg of
-      SMark o e -> SMark o <$> lowerExitCallback exitCbs tagIn cEnv eEnv bs arity e
-      SLam ps b
-        | exprMayExit exitCbs (bs `S.union` S.fromList ps) b ->
-            SLam ps <$> lowerExitE exitCbs tagIn cEnv eEnv (bs `S.union` S.fromList ps) b
-      _
-        | cbArgMayExit exitCbs bs arg ->
-            lowerPureE cEnv eEnv bs arg
-        | otherwise -> do
-            arg' <- lowerPureE cEnv eEnv bs arg
-            ps <- mapM (\i -> fresh ("$cb" ++ show i ++ "_")) [0 .. arity - 1]
-            let call = foldl' SApp arg' (map SVar ps)
-                wrapped = SApp (SVar "Ok") call
-            pure (if null ps then wrapped else SLam ps wrapped)
-
-    evalHofArgsExit :: M.Map Name Int -> Bool -> M.Map Name Name -> M.Map Name Name -> S.Set Name -> S.Set Int -> [Ty] -> [(Int, SExpr)] -> ([SExpr] -> State Int SExpr) -> State Int SExpr
-    evalHofArgsExit _ _ _ _ _ _ _ [] k = k []
-    evalHofArgsExit exitCbs tagIn cEnv eEnv bs effPs paramTys ((i, arg) : rest) k
-      | S.member i effPs = do
-          let cbArity = if i < length paramTys then tyArity (paramTys !! i) else 1
-          arg' <- lowerExitCallback exitCbs tagIn cEnv eEnv bs cbArity arg
-          evalHofArgsExit exitCbs tagIn cEnv eEnv bs effPs paramTys rest (\vs -> k (arg' : vs))
-      | exprMayExit exitCbs bs arg = do
-          r <- lowerExitE exitCbs tagIn cEnv eEnv bs arg
-          bindExit r (\v -> evalHofArgsExit exitCbs tagIn cEnv eEnv bs effPs paramTys rest (\vs -> k (v : vs)))
-      | otherwise = do
-          arg' <- lowerPureE cEnv eEnv bs arg
-          evalHofArgsExit exitCbs tagIn cEnv eEnv bs effPs paramTys rest (\vs -> k (arg' : vs))
-
-    -- Conservative syntactic check: can `e` evaluate an exiting perform, an
-    -- exiting call, an exiting callback parameter, or `SExit`?
-    exprMayExit :: M.Map Name Int -> S.Set Name -> SExpr -> Bool
-    exprMayExit exitCbs bs = \case
-      SMark _ e -> exprMayExit exitCbs bs e
-      SExit _ -> True
-      SStage l b -> exprMayExit exitCbs bs l || exprMayExit exitCbs bs b
-      SPerform _ eff _ as -> S.member eff exitingEffs || any (exprMayExit exitCbs bs) as
-      SHandle arms b ->
-        let handled = S.fromList (map shEffect arms)
-            -- If a nested handle catches its own exit, it can only propagate
-            -- outer exits if b or an arm performs/calls an outer exiting effect.
-            armMay = any (\a -> exprMayExit exitCbs (bs `S.union` S.fromList (concatMap patVars (shPats a))) (shBody a)) arms
-            bodyMay = exprMayExit exitCbs bs b
-         in not (S.null handled) && (armMay || bodyMay) || bodyMay
-      SWith _ p _ b -> exprMayExit exitCbs bs p || exprMayExit exitCbs bs b
-      e0@(SApp a b) ->
-        case flattenApp e0 of
-          (SVar f, args)
-            | Just ar <- M.lookup f exitCbs,
-              length args == ar ->
-                True
-          (SVar fn, args)
-            | S.notMember fn bs,
-              Just effPs <- M.lookup fn hofExitParams,
-              Just ar <- M.lookup fn userArities,
-              length args == ar,
-              any (\i -> i < length args && cbArgMayExit exitCbs bs (args !! i)) (S.toList effPs) ->
-                True
-          _ -> exprMayExit exitCbs bs a || exprMayExit exitCbs bs b
-      SVar fn -> S.notMember fn bs && fnCanExit fn
-      SLam _ _ -> False
-      SBlock ss e -> any stmtMay ss || exprMayExit exitCbs bs e
-      SCase x arms -> exprMayExit exitCbs bs x || any (\(p, e) -> exprMayExit exitCbs (bs `S.union` S.fromList (patVars p)) e) arms
-      SBin _ a b -> exprMayExit exitCbs bs a || exprMayExit exitCbs bs b
-      SUnary _ a -> exprMayExit exitCbs bs a
-      SProj e _ -> exprMayExit exitCbs bs e
-      SRec fs -> any (exprMayExit exitCbs bs . snd) fs
-      SUpd m as -> exprMayExit exitCbs bs m || any (exprMayExit exitCbs bs . snd) as
-      STup es -> any (exprMayExit exitCbs bs) es
-      SList es -> any (exprMayExit exitCbs bs) es
-      SStrI segs -> any (\case SegExpr e -> exprMayExit exitCbs bs e; _ -> False) segs
-      _ -> False
-      where
-        stmtMay = \case
-          SBind _ [] e -> exprMayExit exitCbs bs e
-          SBind {} -> False
-          SBindPat _ e -> exprMayExit exitCbs bs e
-          SUnit e -> exprMayExit exitCbs bs e
-
-    flattenApp :: SExpr -> (SExpr, [SExpr])
-    flattenApp (SMark _ e) = flattenApp e
-    flattenApp (SApp f a) = let (h, as) = flattenApp f in (h, as ++ [a])
-    flattenApp e = (e, [])
-
-    lowerExitE :: M.Map Name Int -> Bool -> M.Map Name Name -> M.Map Name Name -> S.Set Name -> SExpr -> State Int SExpr
-    lowerExitE exitCbs tagIn cEnv eEnv bs e0 = case e0 of
-      SMark o e -> SMark o <$> lowerExitE exitCbs tagIn cEnv eEnv bs e
-      SExit v ->
-        evalListExit exitCbs tagIn cEnv eEnv bs [v] $ \[v'] ->
-          let payload = if tagIn then SApp (SVar "Ok") v' else v'
-              res = SApp (SVar "Err") payload
-           in pure (if tracing then SBlock (traceStmt "[trace] handler.exit") res else res)
-      SStage lbl body ->
-        evalListExit exitCbs tagIn cEnv eEnv bs [lbl] $ \[lbl'] -> do
-          sVar <- fresh "$stage_lbl"
-          body' <- lowerExitE exitCbs tagIn cEnv eEnv bs body
-          if tracing
-            then do
-              lVar <- fresh "$stage_lv"
-              rVar <- fresh "$stage_rv"
-              pure $
-                SBlock
-                  ( [ SBind lVar [] lbl',
-                      SBind sVar [] (SApp (SVar "strlen") (SVar lVar))
-                    ]
-                      ++ traceStmtExpr (SStrI [SegStr "[trace] stage.enter ", SegExpr (SVar lVar)])
-                      ++ [SBind rVar [] body']
-                      ++ traceStmtExpr (SStrI [SegStr "[trace] stage.exit ", SegExpr (SVar lVar)])
-                  )
-                  (SVar rVar)
-            else pure (SBlock [SBind sVar [] (SApp (SVar "strlen") lbl')] body')
-      SPerform isFwd eff op args ->
-        evalListExit exitCbs tagIn cEnv eEnv bs args $ \args' ->
-          let hVar = M.findWithDefault ("$ef_missing." ++ eff) eff eEnv
-              call = foldl' SApp (SProj (SVar hVar) [op]) args'
-              verb = if isFwd then "forward " else "perform "
-              wrapped = if S.member eff exitingEffs then call else SApp (SVar "Ok") call
-           in pure (if tracing then SBlock (traceStmt ("[trace] " ++ verb ++ displayName eff ++ "." ++ op)) wrapped else wrapped)
-      SHandle arms body -> do
-        let thisHasExit = any (exprHasExit . shBody) arms
-        (hStmts, bodyEEnv) <- buildHandlers thisHasExit True cEnv eEnv bs arms
-        bodyRes <- lowerExitE exitCbs False cEnv bodyEEnv bs body
-        if thisHasExit
-          then do
-            vOk <- fresh "$eh_ok"
-            vIn <- fresh "$eh_in"
-            vOut <- fresh "$eh_out"
-            pure $
-              SBlock
-                hStmts
-                ( SCase
-                    bodyRes
-                    [ (PCon "Ok" [PVar vOk], SApp (SVar "Ok") (SVar vOk)),
-                      (PCon "Err" [PCon "Ok" [PVar vIn]], SApp (SVar "Ok") (SVar vIn)),
-                      (PCon "Err" [PCon "Err" [PVar vOut]], SApp (SVar "Err") (SVar vOut))
-                    ]
-                )
-          else pure (SBlock hStmts bodyRes)
-      SWith False prov c body ->
-        evalListExit exitCbs tagIn cEnv eEnv bs [prov] $ \[prov'] -> do
-          v <- fresh "$ce_w"
-          let cEnv' = M.insert c v cEnv
-              bs' = S.insert v bs
-          body' <- lowerExitE exitCbs tagIn cEnv' eEnv bs' body
-          let checkedProv =
-                if M.member c coeffTypes
-                  then SApp (SVar (coeffectCheckName c)) prov'
-                  else prov'
-          if tracing
-            then do
-              rVar <- fresh "$ce_tr"
-              pure $ SBlock (SBind v [] checkedProv : traceStmt ("[trace] provide.enter " ++ redactedLabel c) ++ [SBind rVar [] body'] ++ traceStmt ("[trace] provide.exit " ++ displayName c)) (SVar rVar)
-            else pure (SBlock [SBind v [] checkedProv] body')
-      SWith True prov c body ->
-        evalListExit exitCbs tagIn cEnv eEnv bs [prov] $ \[prov'] -> do
-          pVar <- fresh "$ce_p"
-          eVar <- fresh "$ce_e"
-          vVar <- fresh "$ce_v"
-          wVar <- fresh "$ce_w"
-          rVar <- fresh "$ce_r"
-          exVar <- fresh "$ce_ex"
-          okVar <- fresh "$ce_ok"
-          reVar <- fresh "$ce_re"
-          let cEnv' = M.insert c wVar cEnv
-              bs' = bs `S.union` S.fromList [pVar, vVar, wVar]
-          bodyRes <- lowerExitE exitCbs tagIn cEnv' eEnv bs' body
-          let checkedVal =
-                if M.member c coeffTypes
-                  then SApp (SVar (coeffectCheckName c)) (SVar vVar)
-                  else SVar vVar
-          -- Acquire -> run body -> ALWAYS release (even on handler exit!)
-          pure $
-            SBlock
-              (SBind pVar [] prov' : traceStmt ("[trace] managed.acquire " ++ redactedLabel c))
-              ( SCase
-                  (SApp (SProj (SVar pVar) ["acquire"]) (SVar "Unit"))
-                  [ (PCon "Err" [PVar eVar], SBlock (traceStmt ("[trace] managed.acquire.err " ++ displayName c)) (SApp (SVar "Ok") (SApp (SVar "Err") (SVar eVar)))),
-                    ( PCon "Ok" [PVar vVar],
-                      SBlock
-                        ( [ SBind wVar [] checkedVal,
-                            SBind rVar [] bodyRes
-                          ]
-                            ++ traceStmt ("[trace] managed.release " ++ displayName c)
-                        )
-                        ( SCase
-                            (SApp (SProj (SVar pVar) ["release"]) (SVar wVar))
-                            [ ( PCon "Err" [PVar reVar],
-                                SCase
-                                  (SVar rVar)
-                                  [ (PCon "Err" [PVar exVar], SApp (SVar "Err") (SVar exVar)),
-                                    (PCon "Ok" [PWild], SApp (SVar "Ok") (SApp (SVar "Err") (SVar reVar)))
-                                  ]
-                              ),
-                              ( PCon "Ok" [PWild],
-                                SCase
-                                  (SVar rVar)
-                                  [ (PCon "Err" [PVar exVar], SApp (SVar "Err") (SVar exVar)),
-                                    (PCon "Ok" [PVar okVar], SApp (SVar "Ok") (SApp (SVar "Ok") (SVar okVar)))
-                                  ]
-                              )
-                            ]
-                        )
-                    )
-                  ]
-              )
-      SBlock ss fin -> lowerExitStmts exitCbs tagIn cEnv eEnv bs ss fin
-      SCase x arms ->
-        evalListExit exitCbs tagIn cEnv eEnv bs [x] $ \[x'] -> do
-          arms' <- mapM (\(p, e) -> (,) p <$> lowerExitE exitCbs tagIn cEnv eEnv (bs `S.union` S.fromList (patVars p)) e) arms
-          pure (SCase x' arms')
-      SApp {} ->
-        case flattenApp e0 of
-          (SVar f, args)
-            | Just ar <- M.lookup f exitCbs,
-              length args == ar ->
-                evalListExit exitCbs tagIn cEnv eEnv bs args $ \args' ->
-                  pure (foldl' SApp (SVar f) args')
-          (SVar fn, args)
-            | S.notMember fn bs,
-              Just effPs <- M.lookup fn hofExitParams,
-              Just ar <- M.lookup fn userArities,
-              length args == ar,
-              any (\i -> i < length args && cbArgMayExit exitCbs bs (args !! i)) (S.toList effPs) ->
-                let pTys = M.findWithDefault [] fn sigParamTys
-                 in evalHofArgsExit exitCbs tagIn cEnv eEnv bs effPs pTys (zip [0 :: Int ..] args) $ \args' ->
-                      pure (foldl' SApp (applyHiddenFor cEnv eEnv fn (fn ++ "$exit")) args')
-          (SVar fn, args)
-            | S.notMember fn bs,
-              fnCanExit fn,
-              Just ar <- M.lookup fn userArities,
-              length args == ar ->
-                evalListExit exitCbs tagIn cEnv eEnv bs args $ \args' ->
-                  pure (foldl' SApp (applyHidden cEnv eEnv fn) args')
-          (h, args) ->
-            evalListExit exitCbs tagIn cEnv eEnv bs (h : args) $ \case
-              (h' : args') -> pure (SApp (SVar "Ok") (foldl' SApp h' args'))
-              [] -> pure (SApp (SVar "Ok") (SVar "Unit"))
-      SBin op a b ->
-        evalListExit exitCbs tagIn cEnv eEnv bs [a, b] $ \[a', b'] ->
-          pure (SApp (SVar "Ok") (SBin op a' b'))
-      SUnary op a ->
-        evalListExit exitCbs tagIn cEnv eEnv bs [a] $ \[a'] ->
-          pure (SApp (SVar "Ok") (SUnary op a'))
-      SProj e fs ->
-        evalListExit exitCbs tagIn cEnv eEnv bs [e] $ \[e'] ->
-          pure (SApp (SVar "Ok") (SProj e' fs))
-      SRec fs ->
-        evalListExit exitCbs tagIn cEnv eEnv bs (map snd fs) $ \vs ->
-          pure (SApp (SVar "Ok") (SRec (zip (map fst fs) vs)))
-      SUpd m as ->
-        evalListExit exitCbs tagIn cEnv eEnv bs (m : map snd as) $ \case
-          (m' : vs) -> pure (SApp (SVar "Ok") (SUpd m' (zip (map fst as) vs)))
-          [] -> pure (SApp (SVar "Ok") m)
-      STup es ->
-        evalListExit exitCbs tagIn cEnv eEnv bs es $ \es' ->
-          pure (SApp (SVar "Ok") (STup es'))
-      SList es ->
-        evalListExit exitCbs tagIn cEnv eEnv bs es $ \es' ->
-          pure (SApp (SVar "Ok") (SList es'))
-      SStrI segs ->
-        let exprs = [e | SegExpr e <- segs]
-         in evalListExit exitCbs tagIn cEnv eEnv bs exprs $ \es' ->
-              pure (SApp (SVar "Ok") (SStrI (rebuildSegs segs es')))
-        where
-          rebuildSegs [] _ = []
-          rebuildSegs (SegStr s : r) es' = SegStr s : rebuildSegs r es'
-          rebuildSegs (SegExpr _ : r) (e' : es') = SegExpr e' : rebuildSegs r es'
-          rebuildSegs (SegExpr e : r) [] = SegExpr e : rebuildSegs r []
-      other -> do
-        e' <- lowerPureE cEnv eEnv bs other
-        pure (SApp (SVar "Ok") e')
-
-    lowerExitStmts :: M.Map Name Int -> Bool -> M.Map Name Name -> M.Map Name Name -> S.Set Name -> [SStmt] -> SExpr -> State Int SExpr
-    lowerExitStmts exitCbs tagIn cEnv eEnv bs [] fin = lowerExitE exitCbs tagIn cEnv eEnv bs fin
-    lowerExitStmts exitCbs tagIn cEnv eEnv bs (SBind n [] rhs : rest) fin
-      | exprMayExit exitCbs bs rhs = do
-          r <- lowerExitE exitCbs tagIn cEnv eEnv bs rhs
-          vErr <- fresh "$ex_e"
-          cont <- lowerExitStmts exitCbs tagIn cEnv eEnv (S.insert n bs) rest fin
-          pure $
-            SCase
-              r
-              [ (PCon "Err" [PVar vErr], SApp (SVar "Err") (SVar vErr)),
-                (PCon "Ok" [PVar n], cont)
-              ]
-      | otherwise = do
-          rhs' <- lowerPureE cEnv eEnv bs rhs
-          cont <- lowerExitStmts exitCbs tagIn cEnv eEnv (S.insert n bs) rest fin
-          pure (SBlock [SBind n [] rhs'] cont)
-    lowerExitStmts exitCbs tagIn cEnv eEnv bs (SBind n ps rhs : rest) fin = do
-      let bs1 = S.insert n bs
-      rhs' <- lowerPureE cEnv eEnv (bs1 `S.union` S.fromList ps) rhs
-      cont <- lowerExitStmts exitCbs tagIn cEnv eEnv bs1 rest fin
-      pure (SBlock [SBind n ps rhs'] cont)
-    lowerExitStmts exitCbs tagIn cEnv eEnv bs (SBindPat p rhs : rest) fin
-      | exprMayExit exitCbs bs rhs = do
-          r <- lowerExitE exitCbs tagIn cEnv eEnv bs rhs
-          vErr <- fresh "$ex_e"
-          cont <- lowerExitStmts exitCbs tagIn cEnv eEnv (bs `S.union` S.fromList (patVars p)) rest fin
-          pure $
-            SCase
-              r
-              [ (PCon "Err" [PVar vErr], SApp (SVar "Err") (SVar vErr)),
-                (PCon "Ok" [p], cont)
-              ]
-      | otherwise = do
-          rhs' <- lowerPureE cEnv eEnv bs rhs
-          cont <- lowerExitStmts exitCbs tagIn cEnv eEnv (bs `S.union` S.fromList (patVars p)) rest fin
-          pure (SBlock [SBindPat p rhs'] cont)
-    lowerExitStmts exitCbs tagIn cEnv eEnv bs (SUnit rhs : rest) fin
-      | exprMayExit exitCbs bs rhs = do
-          r <- lowerExitE exitCbs tagIn cEnv eEnv bs rhs
-          vErr <- fresh "$ex_e"
-          cont <- lowerExitStmts exitCbs tagIn cEnv eEnv bs rest fin
-          pure $
-            SCase
-              r
-              [ (PCon "Err" [PVar vErr], SApp (SVar "Err") (SVar vErr)),
-                (PCon "Ok" [PWild], cont)
-              ]
-      | otherwise = do
-          rhs' <- lowerPureE cEnv eEnv bs rhs
-          cont <- lowerExitStmts exitCbs tagIn cEnv eEnv bs rest fin
-          pure (SBlock [SUnit rhs'] cont)
+  let tops = restoreGetCalls (desugarHandledParamsWith (effectHandledParams res) (effectDeclaredCoeffects res) (effectDeclaredEffects res) tops0)
+      ctx = buildLowerCtx tracing res emitHelpers tops
+   in evalState (concat <$> mapM (lowerTop ctx) tops) 0
 
 --------------------------------------------------------------------------------
 -- Startup requirements report (`sol --requirements`)
@@ -3183,3 +1802,1388 @@ stmtsSites inH provC handE bs (SUnit e : rest) =
   let rs1 = exprSites inH provC handE bs e
       (rs2, bs2) = stmtsSites inH provC handE bs rest
    in (rs1 ++ rs2, bs2)
+
+-- ---- Static effect checking helpers ----------------------------------------
+
+data CheckCtx = CheckCtx
+  { ccImpurePrims :: S.Set Name,
+    ccEnv :: EffectEnv,
+    ccTops0 :: [STop],
+    ccTops :: [STop],
+    ccExitingSet :: S.Set Name,
+    ccCoeffDecls :: [(Name, Ty)],
+    ccEffDecls :: [(Name, [(Name, Ty)])],
+    ccCoeffMap :: M.Map Name Ty,
+    ccEffMap :: M.Map Name [(Name, Ty)],
+    ccContracts :: M.Map Name EffectContract,
+    ccHofMap :: M.Map Name HofEffectSig,
+    ccSigCallbackPositions :: M.Map Name (S.Set Int),
+    ccPureParams :: M.Map Name (S.Set Int),
+    ccSiteMap :: M.Map Name [Site],
+    ccInferredReqs :: M.Map Name (S.Set Name, S.Set Name),
+    ccInferredContracts :: M.Map Name EffectContract,
+    ccAllContracts :: M.Map Name EffectContract,
+    ccHelperObligations :: M.Map Name (S.Set Name, S.Set Name),
+    ccHandledParams :: M.Map Name (M.Map Int ([Name], [Name]))
+  }
+
+buildCheckCtx :: S.Set Name -> EffectEnv -> [STop] -> CheckCtx
+buildCheckCtx impurePrims env tops0 =
+  let tops = restoreGetCalls (desugarHandledParams tops0)
+      exitingSet = collectExitingEffects tops
+      coeffDecls = [(n, t) | TCoeffect n t <- tops]
+      effDecls = [(n, ops) | TEffect n ops <- tops]
+      coeffMap = M.fromList coeffDecls
+      effMap = M.fromList effDecls
+      contracts = effectContracts tops
+      hofMap = hofEffectSigs tops
+      sigCallbackPositions =
+        M.fromListWith S.union
+          [ (fn, S.fromList [i | (i, TArrT _ _) <- zip [0 :: Int ..] as])
+            | TSig fn (as, _) _ <- tops
+          ]
+      pureParams =
+        M.fromListWith S.union
+          [ (fn, S.fromList [fromInteger i | Just ("$paramPure", SInt i) <- pres])
+            | TSig fn _ pres <- tops
+          ]
+      siteMap = collectSiteMap tops
+      inferredReqs = inferEffectReqs contracts coeffMap effMap siteMap
+      inferredContracts =
+        M.fromList
+          [ (fn, EffectContract cs es False True False False)
+            | (fn, (cs, es)) <- M.toList inferredReqs,
+              not (S.null cs && S.null es)
+          ]
+      allContracts = contracts `M.union` inferredContracts
+      helperObligations = computeHelperObligations allContracts hofMap sigCallbackPositions siteMap
+      handled = handledParams tops0
+   in CheckCtx
+        { ccImpurePrims = impurePrims,
+          ccEnv = env,
+          ccTops0 = tops0,
+          ccTops = tops,
+          ccExitingSet = exitingSet,
+          ccCoeffDecls = coeffDecls,
+          ccEffDecls = effDecls,
+          ccCoeffMap = coeffMap,
+          ccEffMap = effMap,
+          ccContracts = contracts,
+          ccHofMap = hofMap,
+          ccSigCallbackPositions = sigCallbackPositions,
+          ccPureParams = pureParams,
+          ccSiteMap = siteMap,
+          ccInferredReqs = inferredReqs,
+          ccInferredContracts = inferredContracts,
+          ccAllContracts = allContracts,
+          ccHelperObligations = helperObligations,
+          ccHandledParams = handled
+        }
+
+callbackPositionsOf :: M.Map Name (S.Set Int) -> Name -> S.Set Int
+callbackPositionsOf sigCallbackPositions fn =
+  M.findWithDefault S.empty fn sigCallbackPositions
+    `S.union` M.findWithDefault S.empty fn builtinHofCallbacks
+
+capsOf :: M.Map Name EffectContract -> M.Map Name (S.Set Name, S.Set Name) -> Name -> (S.Set Name, S.Set Name)
+capsOf contracts cur t = case M.lookup t contracts of
+  Just c -> (ecCoeffects c, ecEffects c)
+  Nothing -> M.findWithDefault (S.empty, S.empty) t cur
+
+-- Proposal A: a function without a declared contract gets the coeffects it
+-- reads and the effects it performs and does not handle, through what it
+-- calls and the callbacks it holds, to a fixed point.
+inferEffectReqs :: M.Map Name EffectContract -> M.Map Name Ty -> M.Map Name [(Name, Ty)] -> M.Map Name [Site] -> M.Map Name (S.Set Name, S.Set Name)
+inferEffectReqs contracts coeffMap effMap siteMap = go M.empty (0 :: Int)
+  where
+    inferable fn = M.notMember fn contracts && fn /= "main"
+    reqOf cur = foldl' add (S.empty, S.empty)
+      where
+        add (cs, es) = \case
+          SiteGet pC c | S.notMember c pC, M.member c coeffMap -> (S.insert c cs, es)
+          SitePerform _ _ hE e _ _ | S.notMember e hE, M.member e effMap -> (cs, S.insert e es)
+          SiteRef pC hE t ->
+            let (tc, te) = capsOf contracts cur t
+             in (cs `S.union` (tc `S.difference` pC), es `S.union` (te `S.difference` hE))
+          _ -> (cs, es)
+    go cur n =
+      let next = M.fromList [(fn, reqOf cur sites) | (fn, sites) <- M.toList siteMap, inferable fn]
+       in if next == cur || n > 1000 then next else go next (n + 1)
+
+originsOf :: CheckCtx -> Name -> Name -> [Name]
+originsOf ctx fn cap =
+  [ t
+    | SiteRef pC hE t <- M.findWithDefault [] fn (ccSiteMap ctx),
+      let (tc, te) = capsOf (ccContracts ctx) (ccInferredReqs ctx) t,
+      (S.member cap tc && S.notMember cap pC) || (S.member cap te && S.notMember cap hE)
+  ]
+
+chainOf :: CheckCtx -> Name -> Name -> [Name]
+chainOf ctx fn0 cap = maybe [] id (evalState (go fn0) (S.singleton fn0))
+  where
+    go, down :: Name -> State (S.Set Name) (Maybe [Name])
+    go fn = do
+      seen <- get
+      let origins = originsOf ctx fn cap
+          next = [t | t <- origins, S.notMember t seen]
+          declared = [t | t <- next, M.notMember t (ccInferredContracts ctx)]
+      case (next, declared) of
+        ([], _) -> pure (if null origins then Just [] else Nothing)
+        (_, t : _) -> pure (Just [t])
+        _ -> firstFound (map down next)
+    down t = do
+      seen <- get
+      if S.member t seen
+        then pure Nothing
+        else put (S.insert t seen) >> fmap (fmap (t :)) (go t)
+
+checkFeatureBoundary :: CheckCtx -> [Diagnostic]
+checkFeatureBoundary ctx =
+  [ inDefinition fn (diagnostic EffectError Nothing
+      ("'" ++ displayName fn ++ "' uses '" ++ displayName t ++ "', which needs " ++ why
+        ++ ": this file needs the effects feature (declare `profile base, effects.`, or `profile sol, effects.` in a Sol script)"))
+    | (fn, sites) <- M.toList (ccSiteMap ctx),
+      envPlain (ccEnv ctx) fn,
+      t <- nub [t | SiteRef _ _ t <- sites],
+      not (envPlain (ccEnv ctx) t),
+      Just why <- [namedNeed t]
+  ]
+  where
+    namedNeed t =
+      let c = M.lookup t (ccAllContracts ctx)
+          cs = maybe [] (S.toList . ecCoeffects) c
+          es = maybe [] (S.toList . ecEffects) c
+          h = M.findWithDefault emptyHofSig t (ccHofMap ctx)
+          named k xs = if null xs then [] else [k ++ " " ++ intercalate ", " (map displayName xs)]
+       in case named "coeffect" cs ++ named "effect" es of
+            []
+              | hasHofInfo h || M.member t (ccHandledParams ctx) -> Just "a callback with named effects"
+              | otherwise -> Nothing
+            parts -> Just (intercalate " and " parts)
+
+checkCapInfer :: CheckCtx -> [Diagnostic]
+checkCapInfer ctx =
+  let capCoeffects = capabilityCoeffects (ccTops ctx)
+   in [ inDefinition fn (diagnostic EffectError Nothing
+          ("'" ++ displayName fn ++ "' needs capability '" ++ displayName cap ++ "'" ++ via
+            ++ " but does not declare it; add '| coeffect " ++ displayName cap ++ "' or provide it with 'with'"))
+        | (fn, c) <- M.toList (ccInferredContracts ctx),
+          cap <- S.toList (ecCoeffects c),
+          S.member cap capCoeffects,
+          let via = case chainOf ctx fn cap of
+                [] -> ""
+                chain -> " (via '" ++ intercalate "' via '" (map displayName chain) ++ "')"
+      ]
+
+checkLibraryContracts :: CheckCtx -> [Diagnostic]
+checkLibraryContracts ctx =
+  [ inDefinition fn (diagnostic EffectError Nothing
+      ("'" ++ displayName fn ++ "' is in a library module and needs a declared contract: it requires "
+        ++ intercalate ", " (filter (not . null) [caps "coeffect" (ecCoeffects c), caps "effect" (ecEffects c)])))
+    | (fn, c) <- M.toList (ccInferredContracts ctx),
+      envLibrary (ccEnv ctx) fn
+  ]
+  where
+    caps k xs = if S.null xs then "" else k ++ " " ++ intercalate ", " (map displayName (S.toList xs))
+
+checkEffectDecls :: CheckCtx -> [Diagnostic]
+checkEffectDecls ctx = dupCoeffErrs ++ dupEffErrs ++ bothErrs ++ dupOpErrs ++ ioDeclErrs
+  where
+    dupCoeffErrs =
+      [ aboutDefinition n (diagnostic EffectError Nothing ("duplicate coeffect declaration '" ++ displayName n ++ "'"))
+        | n <- duplicates (map fst (ccCoeffDecls ctx))
+      ]
+    dupEffErrs =
+      [ aboutDefinition n (diagnostic EffectError Nothing ("duplicate effect declaration '" ++ displayName n ++ "'"))
+        | n <- duplicates (map fst (ccEffDecls ctx))
+      ]
+    bothErrs =
+      [ aboutDefinition n (diagnostic EffectError Nothing ("'" ++ displayName n ++ "' is declared as both a coeffect and an effect"))
+        | n <- S.toList (S.intersection (M.keysSet (ccCoeffMap ctx)) (M.keysSet (ccEffMap ctx)))
+      ]
+    dupOpErrs =
+      [ aboutDefinition n (diagnostic EffectError Nothing ("effect '" ++ displayName n ++ "' declares duplicate operation '" ++ op ++ "'"))
+        | (n, ops) <- ccEffDecls ctx,
+          op <- duplicates (map fst ops)
+      ]
+    ioDeclErrs =
+      [ aboutDefinition n (diagnostic EffectError Nothing "'IO' is the built-in effect of raw I/O and cannot be declared")
+        | n <- map fst (ccCoeffDecls ctx) ++ map fst (ccEffDecls ctx),
+          displayName n == ioEffect
+      ]
+
+checkTrustErrs :: CheckCtx -> [Diagnostic]
+checkTrustErrs ctx =
+  [ inDefinition fn (diagnostic EffectError Nothing "'| trusted pure' is allowed only in modules on the trust list; use '| pure', which is checked")
+    | (fn, c) <- M.toList (ccContracts ctx),
+      ecTrusted c,
+      not (envTrusted (ccEnv ctx) fn)
+  ]
+
+checkEffectSig :: CheckCtx -> STop -> [Diagnostic]
+checkEffectSig ctx (TSig fn _ pres) =
+  let coeffs = [c | Just ("$coeffect", SVar c) <- pres]
+      effs = [e | Just ("$effect", SVar e) <- pres]
+      coeffVars = [v | Just ("$coeffectVar", SStrI [SegStr v]) <- pres]
+      effVars = [v | Just ("$effectVar", SStrI [SegStr v]) <- pres]
+      pCoeffs = [c | Just ("$paramCoeffect", STup [_, SVar c]) <- pres]
+      pEffs = [e | Just ("$paramEffect", STup [_, SVar e]) <- pres]
+      pCoeffVars = S.fromList [v | Just ("$paramCoeffectVar", STup [_, SStrI [SegStr v]]) <- pres]
+      pEffVars = S.fromList [v | Just ("$paramEffectVar", STup [_, SStrI [SegStr v]]) <- pres]
+      isPure = any (\case Just ("$pure", _) -> True; _ -> False) pres
+      pureConflict =
+        [ inDefinition fn (diagnostic EffectError Nothing "signature cannot declare both '| pure' and coeffect/effect clauses")
+          | isPure && (not (null coeffs) || not (null effs) || not (null coeffVars) || not (null effVars))
+        ]
+      badCoeffs =
+        [ inDefinition fn (diagnostic EffectError Nothing (unknownCoeffectMsg ctx c))
+          | c <- nub (coeffs ++ pCoeffs),
+            c /= ioEffect,
+            M.notMember c (ccCoeffMap ctx)
+        ]
+          ++ [ inDefinition fn (diagnostic EffectError Nothing "'IO' is an effect, not a coeffect")
+               | ioEffect `elem` (coeffs ++ pCoeffs)
+             ]
+      badEffs =
+        [ inDefinition fn (diagnostic EffectError Nothing (unknownEffectMsg ctx e))
+          | e <- nub (effs ++ pEffs),
+            e /= ioEffect,
+            M.notMember e (ccEffMap ctx)
+        ]
+      unboundCoeffVars =
+        [ inDefinition fn (diagnostic EffectError Nothing ("unbound coeffect variable '" ++ v ++ "' in signature (must be bound by a callback parameter)"))
+          | v <- nub coeffVars,
+            S.notMember v pCoeffVars
+        ]
+      unboundEffVars =
+        [ inDefinition fn (diagnostic EffectError Nothing ("unbound effect variable '" ++ v ++ "' in signature (must be bound by a callback parameter)"))
+          | v <- nub effVars,
+            S.notMember v pEffVars
+        ]
+   in pureConflict ++ badCoeffs ++ badEffs ++ unboundCoeffVars ++ unboundEffVars
+checkEffectSig _ _ = []
+
+unknownCoeffectMsg :: CheckCtx -> Name -> String
+unknownCoeffectMsg ctx c =
+  if M.member c (ccEffMap ctx)
+    then "'" ++ displayName c ++ "' is an effect, not a coeffect"
+    else "unknown coeffect '" ++ displayName c ++ "'"
+
+unknownEffectMsg :: CheckCtx -> Name -> String
+unknownEffectMsg ctx e
+  | e == ioEffect = "'IO' has no operations: it cannot be performed or handled (raw I/O primitives perform it)"
+  | otherwise =
+      if M.member e (ccCoeffMap ctx)
+        then "'" ++ displayName e ++ "' is a coeffect, not an effect"
+        else "unknown effect '" ++ displayName e ++ "'"
+
+collectSiteMap :: [STop] -> M.Map Name [Site]
+collectSiteMap tops =
+  M.map nub $
+    M.fromListWith (++)
+      ( [ (fn, clauseSites ps (map (mapGuardE inlineLocalCallbacks) gs) (inlineLocalCallbacks body))
+          | TBind fn ps gs body <- tops
+        ]
+          ++ [ ("main", exprSites False S.empty S.empty S.empty (inlineLocalCallbacks e))
+               | TEval e <- tops
+             ]
+      )
+
+computeHelperObligations :: M.Map Name EffectContract -> M.Map Name HofEffectSig -> M.Map Name (S.Set Int) -> M.Map Name [Site] -> M.Map Name (S.Set Name, S.Set Name)
+computeHelperObligations allContracts hofMap sigCallbackPositions helperSites =
+  foldl' settle M.empty (stronglyConnComp graph)
+  where
+    open = M.filterWithKey (\t _ -> M.notMember t allContracts) helperSites
+    graph = [(t, t, S.toList (S.fromList (concatMap siteRefs ss))) | (t, ss) <- M.toList open]
+    siteRefs = \case
+      SiteRef _ _ t | M.member t open -> [t]
+      SiteCall _ _ _ args -> concatMap (argRefs . snd) args
+      _ -> []
+    argRefs = \case
+      ArgVar t | M.member t open -> [t]
+      ArgLam ss -> concatMap siteRefs ss
+      _ -> []
+    summary memo t =
+      let (cs, es) = sitesObligationsIn allContracts hofMap sigCallbackPositions memo (M.findWithDefault [] t open)
+       in cs `seq` es `seq` (cs, es)
+    settle memo = \case
+      AcyclicSCC t -> M.insert t (summary memo t) memo
+      CyclicSCC ts -> rounds (foldl' (\m t -> M.insert t (S.empty, S.empty) m) memo ts)
+        where
+          rounds m =
+            let m' = foldl' (\acc t -> M.insert t (summary acc t) acc) m ts
+             in if all (\t -> M.lookup t m' == M.lookup t m) ts then m' else rounds m'
+
+argObligationsIn :: M.Map Name EffectContract -> M.Map Name HofEffectSig -> M.Map Name (S.Set Int) -> M.Map Name (S.Set Name, S.Set Name) -> ArgSummary -> (S.Set Name, S.Set Name)
+argObligationsIn allContracts hofMap sigCallbackPositions memo = \case
+  ArgOther -> (S.empty, S.empty)
+  ArgLocal _ -> (S.empty, S.empty)
+  ArgVar target -> refObligationsIn allContracts memo target
+  ArgLam lamSites -> sitesObligationsIn allContracts hofMap sigCallbackPositions memo lamSites
+
+refObligationsIn :: M.Map Name EffectContract -> M.Map Name (S.Set Name, S.Set Name) -> Name -> (S.Set Name, S.Set Name)
+refObligationsIn allContracts memo target
+  | Just c <- M.lookup target allContracts = (ecCoeffects c, ecEffects c)
+  | otherwise = M.findWithDefault (S.empty, S.empty) target memo
+
+sitesObligationsIn :: M.Map Name EffectContract -> M.Map Name HofEffectSig -> M.Map Name (S.Set Int) -> M.Map Name (S.Set Name, S.Set Name) -> [Site] -> (S.Set Name, S.Set Name)
+sitesObligationsIn allContracts hofMap sigCallbackPositions memo = foldl' step (S.empty, S.empty)
+  where
+    step (accC, accE) = \case
+      SiteGet pC c -> (if S.member c pC then accC else S.insert c accC, accE)
+      SitePerform _ _ hE ef _ _ -> (accC, if S.member ef hE then accE else S.insert ef accE)
+      SiteRef pC hE tgt ->
+        let (rC, rE) = refObligationsIn allContracts memo tgt
+         in (accC `S.union` (rC `S.difference` pC), accE `S.union` (rE `S.difference` hE))
+      SiteCall pC hE cal iargs ->
+        let cbPos = callbackPositionsOf sigCallbackPositions cal
+            hof = M.findWithDefault emptyHofSig cal hofMap
+            foldArg (cA, eA) (i, aSum)
+              | S.notMember i cbPos = (cA, eA)
+              | otherwise =
+                  let (rC, rE) = argObligationsIn allContracts hofMap sigCallbackPositions memo aSum
+                      pC' = if S.null (M.findWithDefault S.empty i (hofParamCoeffectVars hof)) then S.empty else rC `S.difference` pC
+                      pE' = if S.null (M.findWithDefault S.empty i (hofParamEffectVars hof)) then S.empty else rE `S.difference` hE
+                   in (cA `S.union` pC', eA `S.union` pE')
+         in foldl' foldArg (accC, accE) iargs
+      _ -> (accC, accE)
+
+checkEffectBodies :: CheckCtx -> [Diagnostic]
+checkEffectBodies ctx =
+  concat
+    [ checkFunction ctx fn (M.lookup fn (ccContracts ctx)) sites
+      | (fn, sites) <- M.toList (ccSiteMap ctx),
+        not (trustedPure fn)
+    ]
+  where
+    trustedPure fn = maybe False (\c -> ecTrusted c && envTrusted (ccEnv ctx) fn) (M.lookup fn (ccContracts ctx))
+
+checkFunction :: CheckCtx -> Name -> Maybe EffectContract -> [Site] -> [Diagnostic]
+checkFunction ctx fn mContract sites =
+  let (isChecked, isPure, baseC, baseE) = case mContract of
+        Just c -> (True, ecPure c, ecCoeffects c, ecEffects c)
+        Nothing -> case M.lookup fn (ccInferredContracts ctx) of
+          Just c -> (False, False, ecCoeffects c, ecEffects c)
+          Nothing -> (False, False, S.empty, S.empty)
+      pureLocals =
+        S.fromList
+          [ v
+            | TBind f ps _ _ <- ccTops ctx,
+              f == fn,
+              (i, PVar v) <- zip [0 :: Int ..] ps,
+              S.member i (M.findWithDefault S.empty fn (ccPureParams ctx))
+          ]
+      localErrs = concatMap (checkLocalSite ctx fn pureLocals baseC baseE isPure) sites
+      seeds = [(Nothing, provC, handE, target) | SiteRef provC handE target <- sites]
+      callErrs = bfsCheck ctx fn baseC baseE isChecked isPure (S.singleton (fn, S.empty, S.empty)) seeds
+      ioErrs
+        | not isChecked || isPure || maybe False ecIO mContract = []
+        | otherwise = case evalState (ioReach ctx sites) S.empty of
+            Nothing -> []
+            Just why -> [inDefinition fn (diagnostic EffectError Nothing ("missing effect 'IO': " ++ why ++ " (declare '| effect IO')"))]
+   in nub (localErrs ++ callErrs ++ ioErrs)
+
+ioReach :: CheckCtx -> [Site] -> State (S.Set Name) (Maybe String)
+ioReach ctx = firstFound . map (ioSite ctx)
+
+ioSite :: CheckCtx -> Site -> State (S.Set Name) (Maybe String)
+ioSite ctx = \case
+  SiteRef _ _ t -> ioRef ctx t
+  SiteCall _ _ t args -> firstFound (ioRef ctx t : [ioArg ctx a | (_, a) <- args])
+  _ -> pure Nothing
+
+ioArg :: CheckCtx -> ArgSummary -> State (S.Set Name) (Maybe String)
+ioArg ctx = \case
+  ArgVar t -> ioRef ctx t
+  ArgLam ss -> ioReach ctx ss
+  _ -> pure Nothing
+
+ioRef :: CheckCtx -> Name -> State (S.Set Name) (Maybe String)
+ioRef ctx t
+  | S.member t (ccImpurePrims ctx) = pure (Just ("it reaches the impure primitive '" ++ displayName t ++ "'"))
+  | Just c <- M.lookup t (ccContracts ctx) = pure (if ecIO c then Just ("it calls '" ++ displayName t ++ "', which declares IO") else Nothing)
+  | Just ss <- M.lookup t (ccSiteMap ctx) = visitHelper t (ioReach ctx ss)
+  | otherwise = pure Nothing
+
+visitHelper :: Name -> State (S.Set Name) (Maybe String) -> State (S.Set Name) (Maybe String)
+visitHelper t walk = do
+  seen <- get
+  if S.member t seen
+    then pure Nothing
+    else do
+      put (S.insert t seen)
+      fmap (fmap (\why -> why ++ " via '" ++ displayName t ++ "'")) walk
+
+checkLocalSite :: CheckCtx -> Name -> S.Set Name -> S.Set Name -> S.Set Name -> Bool -> Site -> [Diagnostic]
+checkLocalSite ctx fn pureLocals baseC baseE isPure = \case
+  SiteWith c
+    | M.notMember c (ccCoeffMap ctx) ->
+        [inDefinition fn (diagnostic EffectError Nothing (unknownCoeffectMsg ctx c))]
+    | otherwise -> []
+  SiteGet provC c
+    | M.notMember c (ccCoeffMap ctx) ->
+        [inDefinition fn (diagnostic EffectError Nothing (unknownCoeffectMsg ctx c))]
+    | S.notMember c (baseC `S.union` provC) ->
+        let msg =
+              if isPure
+                then "function declared '| pure' cannot access coeffect '" ++ displayName c ++ "' (not provided in scope)"
+                else "coeffect '" ++ displayName c ++ "' is not in scope (declare '| coeffect " ++ displayName c ++ "' or provide it with 'with ... as " ++ displayName c ++ " in { ... }')"
+         in [inDefinition fn (diagnostic EffectError Nothing msg)]
+    | otherwise -> []
+  SiteExit inH
+    | not inH -> [inDefinition fn (diagnostic EffectError Nothing "'exit' can only be used inside a 'handle' clause")]
+    | otherwise -> []
+  SitePerform isFwd inH handE eff op argCount ->
+    let fwdErr =
+          [ inDefinition fn (diagnostic EffectError Nothing "'forward' can only be used inside a 'handle' clause")
+            | isFwd && not inH
+          ]
+        declAndOpErr = case M.lookup eff (ccEffMap ctx) of
+          Nothing -> [inDefinition fn (diagnostic EffectError Nothing (unknownEffectMsg ctx eff))]
+          Just ops -> case lookup op ops of
+            Nothing ->
+              [inDefinition fn (diagnostic EffectError Nothing ("effect '" ++ displayName eff ++ "' has no operation '" ++ op ++ "'"))]
+            Just opTy ->
+              let want = tyArity opTy
+                  arErr =
+                    [ inDefinition fn (diagnostic EffectError Nothing ("operation '" ++ displayName eff ++ "." ++ op ++ "' expects " ++ show want ++ " argument(s), got " ++ show argCount))
+                      | argCount /= want
+                    ]
+                  scopeErr =
+                    [ inDefinition fn (diagnostic EffectError Nothing msg)
+                      | S.notMember eff (baseE `S.union` handE),
+                        let msg
+                              | isFwd = "cannot forward '" ++ displayName eff ++ "." ++ op ++ "': no outer handler or '| effect " ++ displayName eff ++ "' in scope"
+                              | isPure = "function declared '| pure' cannot perform effect '" ++ displayName eff ++ "' (not handled in scope)"
+                              | otherwise = "effect '" ++ displayName eff ++ "' is not in scope (declare '| effect " ++ displayName eff ++ "' or handle it with 'handle ... in { ... }')"
+                    ]
+               in arErr ++ scopeErr
+     in fwdErr ++ declAndOpErr
+  SiteHandle armMeta ->
+    let armErrs = concatMap checkArm armMeta
+        byEff = M.fromListWith (++) [(ef, [op]) | (ef, op, _) <- armMeta]
+        covErrs =
+          [ inDefinition fn (diagnostic EffectError Nothing ("handler for effect '" ++ displayName ef ++ "' is missing operation(s): " ++ intercalate ", " missing))
+            | (ef, handledOps) <- M.toList byEff,
+              Just declOps <- [M.lookup ef (ccEffMap ctx)],
+              let missing = map fst declOps \\ nub handledOps,
+              not (null missing)
+          ]
+     in armErrs ++ covErrs
+    where
+      checkArm (ef, op, patCount) = case M.lookup ef (ccEffMap ctx) of
+        Nothing -> [inDefinition fn (diagnostic EffectError Nothing (unknownEffectMsg ctx ef))]
+        Just ops -> case lookup op ops of
+          Nothing -> [inDefinition fn (diagnostic EffectError Nothing ("effect '" ++ displayName ef ++ "' has no operation '" ++ op ++ "'"))]
+          Just opTy ->
+            let want = tyArity opTy
+             in [ inDefinition fn (diagnostic EffectError Nothing ("handler for '" ++ displayName ef ++ "." ++ op ++ "' expects " ++ show want ++ " pattern(s), got " ++ show patCount))
+                  | patCount /= want
+                ]
+  SiteCall provC handE callee indexedArgs ->
+    let cbPos = callbackPositionsOf (ccSigCallbackPositions ctx) callee
+        hof = M.findWithDefault emptyHofSig callee (ccHofMap ctx)
+        availC = baseC `S.union` provC
+        availE = baseE `S.union` handE
+        checkArg (i, argSum)
+          | S.notMember i cbPos = []
+          | otherwise =
+              let (reqC, reqE) = argObligationsIn (ccAllContracts ctx) (ccHofMap ctx) (ccSigCallbackPositions ctx) (ccHelperObligations ctx) argSum
+                  allowCVars = M.findWithDefault S.empty i (hofParamCoeffectVars hof)
+                  allowEVars = M.findWithDefault S.empty i (hofParamEffectVars hof)
+                  allowCConc = M.findWithDefault S.empty i (hofParamCoeffects hof)
+                  allowEConc = M.findWithDefault S.empty i (hofParamEffects hof)
+                  calleePure =
+                    maybe False ecPure (M.lookup callee (ccContracts ctx))
+                      || S.member i (M.findWithDefault S.empty callee (ccPureParams ctx))
+                  exitTwin = not (S.null allowEVars) || not (S.null (S.intersection allowEConc (ccExitingSet ctx)))
+                  badC = if calleePure then (if S.null allowCVars then reqC `S.difference` allowCConc else S.empty) else S.empty
+                  badE = if calleePure then (if S.null allowEVars then reqE `S.difference` allowEConc else S.empty) else S.empty
+                  exitE = if calleePure || exitTwin then S.empty else S.intersection reqE (ccExitingSet ctx)
+                  disallowedErr =
+                    [ inDefinition fn (diagnostic EffectError Nothing ("cannot pass effectful/coeffectful callback to pure higher-order function '" ++ displayName callee ++ "' (" ++ describeCaps badC badE ++ "; discharge locally or use an effectful traversal)"))
+                      | not (S.null badC) || not (S.null badE)
+                    ]
+                      ++ [ inDefinition fn (diagnostic EffectError Nothing ("cannot pass a callback that may exit (" ++ describeCaps S.empty exitE ++ " has a handler that exits) to '" ++ displayName callee ++ "': it would not stop there; use a std/effect traversal such as Effect.traverse, which stops at the exit"))
+                           | not (S.null exitE)
+                         ]
+                  propC = if S.null allowCVars then S.intersection reqC allowCConc else reqC
+                  propE = if S.null allowEVars then S.intersection reqE allowEConc else reqE
+                  missingCErrs =
+                    [ inDefinition fn (diagnostic EffectError Nothing (mkMissingMsg ctx "coeffect" c callee Nothing isPure))
+                      | c <- S.toList (propC `S.difference` availC)
+                    ]
+                  missingEErrs =
+                    [ inDefinition fn (diagnostic EffectError Nothing (mkMissingMsg ctx "effect" e callee Nothing isPure))
+                      | e <- S.toList (propE `S.difference` availE)
+                    ]
+                  impureErr
+                    | not calleePure || not (S.null badC) || not (S.null badE) = []
+                    | otherwise = case argImpurity ctx pureLocals argSum of
+                        Nothing -> []
+                        Just why -> [inDefinition fn (diagnostic EffectError Nothing ("cannot pass this callback to '" ++ displayName callee ++ "', which " ++ (if S.member i (M.findWithDefault S.empty callee (ccPureParams ctx)) then "requires a pure callback" else "is declared '| pure'") ++ ": " ++ why))]
+               in disallowedErr ++ missingCErrs ++ missingEErrs ++ impureErr
+     in concatMap checkArg indexedArgs
+  SiteRef _ _ _ -> []
+
+describeCaps :: S.Set Name -> S.Set Name -> String
+describeCaps cs es =
+  intercalate ", " $ filter (not . null)
+    [ if S.null cs then "" else "coeffect " ++ intercalate ", " (map displayName (sort (S.toList cs))),
+      if S.null es then "" else "effect " ++ intercalate ", " (map displayName (sort (S.toList es)))
+    ]
+
+argImpurity :: CheckCtx -> S.Set Name -> ArgSummary -> Maybe String
+argImpurity ctx pureLocals a = evalState (argImpurityIn ctx pureLocals a) S.empty
+
+argImpurityIn :: CheckCtx -> S.Set Name -> ArgSummary -> State (S.Set Name) (Maybe String)
+argImpurityIn ctx pureLocals = \case
+  ArgOther -> pure (Just "the checker cannot show that it is pure (pass a named function or a lambda)")
+  ArgLocal v
+    | S.member v pureLocals -> pure Nothing
+    | otherwise -> pure (Just ("the checker cannot show that the local '" ++ v ++ "' is pure (declare that parameter `(a -> b | pure)`, or pass a named function or a lambda)"))
+  ArgVar target -> refImpurity ctx pureLocals target
+  ArgLam lamSites -> sitesImpurity ctx pureLocals lamSites
+
+nestedImpurity :: CheckCtx -> S.Set Name -> ArgSummary -> State (S.Set Name) (Maybe String)
+nestedImpurity ctx pureLocals = \case
+  ArgLocal _ -> pure Nothing
+  ArgOther -> pure Nothing
+  a -> argImpurityIn ctx pureLocals a
+
+refImpurity :: CheckCtx -> S.Set Name -> Name -> State (S.Set Name) (Maybe String)
+refImpurity ctx pureLocals target
+  | S.member target (ccImpurePrims ctx) = pure (Just ("it reaches the impure primitive '" ++ displayName target ++ "'"))
+  | Just c <- M.lookup target (ccContracts ctx), ecPure c = pure Nothing
+  | Just c <- M.lookup target (ccContracts ctx), ecIO c = pure (Just ("'" ++ displayName target ++ "' declares IO"))
+  | Just c <- M.lookup target (ccAllContracts ctx), not (S.null (ecEffects c)) || not (S.null (ecCoeffects c)) =
+      pure (Just ("'" ++ displayName target ++ "' requires " ++ describeCaps (ecCoeffects c) (ecEffects c)))
+  | Just nextSites <- M.lookup target (ccSiteMap ctx) = visitHelper target (sitesImpurity ctx pureLocals nextSites)
+  | otherwise = pure Nothing
+
+sitesImpurity :: CheckCtx -> S.Set Name -> [Site] -> State (S.Set Name) (Maybe String)
+sitesImpurity ctx pureLocals = firstFound . map (siteImpurity ctx pureLocals)
+
+siteImpurity :: CheckCtx -> S.Set Name -> Site -> State (S.Set Name) (Maybe String)
+siteImpurity ctx pureLocals = \case
+  SiteRef _ _ t -> refImpurity ctx pureLocals t
+  SiteGet _ c -> pure (Just ("it reads the coeffect '" ++ displayName c ++ "'"))
+  SitePerform _ _ _ eff op _ -> pure (Just ("it performs '" ++ displayName eff ++ "." ++ op ++ "'"))
+  SiteCall _ _ t args -> firstFound (refImpurity ctx pureLocals t : [nestedImpurity ctx pureLocals a | (_, a) <- args])
+  _ -> pure Nothing
+
+bfsCheck :: CheckCtx -> Name -> S.Set Name -> S.Set Name -> Bool -> Bool -> S.Set (Name, S.Set Name, S.Set Name) -> [(Maybe Name, S.Set Name, S.Set Name, Name)] -> [Diagnostic]
+bfsCheck _ _ _ _ _ _ _ [] = []
+bfsCheck ctx fn baseC baseE isChecked isPure seen ((via, provC, handE, target) : rest)
+  | S.member (target, provC, handE) seen = bfsCheck ctx fn baseC baseE isChecked isPure seen rest
+  | Just calleeC <- M.lookup target (ccAllContracts ctx) =
+      let availC = baseC `S.union` provC
+          availE = baseE `S.union` handE
+          missingC = S.toList (ecCoeffects calleeC `S.difference` availC)
+          missingE = S.toList (ecEffects calleeC `S.difference` availE)
+          cErrs =
+            [ inDefinition fn (diagnostic EffectError Nothing (mkMissingMsg ctx "coeffect" c target via isPure))
+              | c <- missingC
+            ]
+          eErrs =
+            [ inDefinition fn (diagnostic EffectError Nothing (mkMissingMsg ctx "effect" e target via isPure))
+              | e <- missingE
+            ]
+       in cErrs ++ eErrs ++ bfsCheck ctx fn baseC baseE isChecked isPure (S.insert (target, provC, handE) seen) rest
+  | S.member target (ccImpurePrims ctx) =
+      let pErrs =
+            [ inDefinition fn (diagnostic EffectError Nothing (mkImpureMsg target via))
+              | isPure
+            ]
+       in pErrs ++ bfsCheck ctx fn baseC baseE isChecked isPure (S.insert (target, provC, handE) seen) rest
+  | isChecked, Just nextSites <- M.lookup target (ccSiteMap ctx) =
+      let nextVia = Just (maybe target id via)
+          nextSeeds = [(nextVia, p', h', nxt) | SiteRef p' h' nxt <- nextSites]
+       in bfsCheck ctx fn baseC baseE isChecked isPure (S.insert (target, provC, handE) seen) (rest ++ nextSeeds)
+  | otherwise = bfsCheck ctx fn baseC baseE isChecked isPure (S.insert (target, provC, handE) seen) rest
+
+mkMissingMsg :: CheckCtx -> String -> Name -> Name -> Maybe Name -> Bool -> String
+mkMissingMsg ctx kind cap callee via pureFn =
+  let path = if M.member callee (ccInferredContracts ctx) then chainOf ctx callee cap else []
+      origin = if null path then callee else last path
+      firstHop = case (via, path) of
+        (Just v, _) -> Just v
+        (Nothing, _ : _) -> Just callee
+        _ -> Nothing
+      loc = case firstHop of
+        Nothing -> "required by '" ++ displayName origin ++ "'"
+        Just v -> "required by '" ++ displayName origin ++ "' via '" ++ displayName v ++ "'"
+   in if pureFn
+        then "function declared '| pure' cannot require " ++ kind ++ " '" ++ displayName cap ++ "' (" ++ loc ++ ")"
+        else "missing " ++ kind ++ " '" ++ displayName cap ++ "' (" ++ loc ++ ")"
+
+mkImpureMsg :: Name -> Maybe Name -> String
+mkImpureMsg prim via =
+  case via of
+    Nothing -> "function declared '| pure' cannot call impure primitive '" ++ displayName prim ++ "'"
+    Just v -> "function declared '| pure' cannot reach impure primitive '" ++ displayName prim ++ "' via '" ++ displayName v ++ "'"
+
+-- ---- Effect & coeffect lowering helpers ------------------------------------
+
+data LowerCtx = LowerCtx
+  { lcTracing :: Bool,
+    lcEmitHelpers :: Bool,
+    lcCoeffTypes :: M.Map Name Ty,
+    lcEffMap :: M.Map Name [(Name, Ty)],
+    lcContracts :: M.Map Name EffectContract,
+    lcExitingEffs :: S.Set Name,
+    lcHofExitParams :: M.Map Name (S.Set Int),
+    lcSigParamTys :: M.Map Name [Ty],
+    lcUserArities :: M.Map Name Int
+  }
+
+buildLowerCtx :: Bool -> EffectResult -> Bool -> [STop] -> LowerCtx
+buildLowerCtx tracing res emitHelpers tops =
+  let exitingEffs = effectExitingEffects res
+      hofExitParams =
+        if S.null exitingEffs
+          then M.empty
+          else
+            M.fromList
+              [ (fn, ps)
+                | (fn, h) <- M.toList (effectHofMap res),
+                  let varPs = M.keysSet (M.filter (not . S.null) (hofParamEffectVars h)),
+                  let concPs = M.keysSet (M.filter (not . S.null . S.intersection exitingEffs) (hofParamEffects h)),
+                  let ps = varPs `S.union` concPs,
+                  not (S.null ps)
+              ]
+      sigParamTys = M.fromList [(fn, as) | TSig fn (as, _) _ <- tops]
+      userArities =
+        M.fromList [(fn, length as) | TSig fn (as, _) _ <- tops]
+          `M.union` M.fromList [(fn, length ps) | TBind fn ps _ _ <- tops]
+   in LowerCtx
+        { lcTracing = tracing,
+          lcEmitHelpers = emitHelpers,
+          lcCoeffTypes = effectDeclaredCoeffects res,
+          lcEffMap = effectDeclaredEffects res,
+          lcContracts = effectContractsMap res,
+          lcExitingEffs = exitingEffs,
+          lcHofExitParams = hofExitParams,
+          lcSigParamTys = sigParamTys,
+          lcUserArities = userArities
+        }
+
+traceStmt :: LowerCtx -> String -> [SStmt]
+traceStmt ctx msg = [SUnit (SApp (SVar "EffectTrace.emit") (SStrI [SegStr msg])) | lcTracing ctx]
+
+traceStmtExpr :: LowerCtx -> SExpr -> [SStmt]
+traceStmtExpr ctx e = [SUnit (SApp (SVar "EffectTrace.emit") e) | lcTracing ctx]
+
+redactedLabel :: Name -> String
+redactedLabel c = displayName c ++ if isSensitiveName c then " <redacted>" else ""
+
+coeffectsOf :: LowerCtx -> Name -> [Name]
+coeffectsOf ctx fn = maybe [] orderedCoeffects (M.lookup fn (lcContracts ctx))
+
+effectsOf :: LowerCtx -> Name -> [Name]
+effectsOf ctx fn = maybe [] orderedEffects (M.lookup fn (lcContracts ctx))
+
+fnCanExit :: LowerCtx -> Name -> Bool
+fnCanExit ctx fn = any (`S.member` lcExitingEffs ctx) (effectsOf ctx fn)
+
+handlerRecTy :: LowerCtx -> Name -> Ty
+handlerRecTy ctx eff =
+  let ops = M.findWithDefault [] eff (lcEffMap ctx)
+      isExit = S.member eff (lcExitingEffs ctx)
+   in TRecT [(op, if isExit then wrapReturnResult "$ex" t else t) | (op, t) <- ops] Nothing
+
+freshName :: String -> State Int Name
+freshName prefix = do
+  i <- get
+  put (i + 1)
+  pure (prefix ++ show i)
+
+lowerTop :: LowerCtx -> STop -> State Int [STop]
+lowerTop ctx = \case
+  t@(TCoeffect c ty)
+    | lcEmitHelpers ctx ->
+        let h = coeffectCheckName c
+         in pure
+              [ t,
+                TSig h ([ty], ty) [],
+                TBind h [PVar "$ce_x"] [] (SVar "$ce_x")
+              ]
+    | otherwise -> pure [t]
+  TSig fn (as, r) pres ->
+    let cs = coeffectsOf ctx fn
+        es = effectsOf ctx fn
+        k = length cs + length es
+        cTys = [M.findWithDefault TOther c (lcCoeffTypes ctx) | c <- cs]
+        eTys = [handlerRecTy ctx e | e <- es]
+        (paramPres, markers) = splitPres pres
+        shiftedParamPres = map (fmap (\(v, e) -> (v, shiftArgRefs k e))) paramPres
+        baseSig =
+          if k == 0
+            then TSig fn (as, r) pres
+            else
+              let r' = if fnCanExit ctx fn then TCon "Result" [r, TVarT "$ex"] else r
+                  pres' = replicate k Nothing ++ shiftedParamPres ++ markers
+               in TSig fn (cTys ++ eTys ++ as, r') pres'
+        exitTwinSig = case M.lookup fn (lcHofExitParams ctx) of
+          Nothing -> []
+          Just effPs ->
+            let asExit = [if S.member i effPs then wrapReturnResult "$ex" t else t | (i, t) <- zip [0 :: Int ..] as]
+                presExit = replicate k Nothing ++ shiftedParamPres ++ markers
+             in [TSig (fn ++ "$exit") (cTys ++ eTys ++ asExit, TCon "Result" [r, TVarT "$ex"]) presExit]
+     in pure (baseSig : exitTwinSig)
+  TBind fn ps gs body ->
+    let cs = coeffectsOf ctx fn
+        es = effectsOf ctx fn
+        hC = ["$ce." ++ show i | (i, _) <- zip [0 :: Int ..] cs]
+        hE = ["$ef." ++ show i | (i, _) <- zip [0 :: Int ..] es]
+        cEnv0 = M.fromList (zip cs hC)
+        eEnv0 = M.fromList (zip es hE)
+        bound0 = S.fromList (hC ++ hE ++ concatMap patVars ps)
+        exMode = fnCanExit ctx fn
+     in do
+          (gs', bound1) <- lowerGuards ctx cEnv0 eEnv0 bound0 gs
+          body' <-
+            if exMode
+              then lowerExitE ctx M.empty False cEnv0 eEnv0 bound1 body
+              else lowerPureE ctx cEnv0 eEnv0 bound1 body
+          let baseBind = TBind fn (map PVar (hC ++ hE) ++ ps) gs' body'
+          exitTwinBind <- case M.lookup fn (lcHofExitParams ctx) of
+            Nothing -> pure []
+            Just effPs -> do
+              let pTys = M.findWithDefault [] fn (lcSigParamTys ctx)
+                  exitCbs =
+                    M.fromList
+                      [ (cbName, if i < length pTys then tyArity (pTys !! i) else 1)
+                        | (i, PVar cbName) <- zip [0 :: Int ..] ps,
+                          S.member i effPs
+                      ]
+              bodyExit <- lowerExitE ctx exitCbs False cEnv0 eEnv0 bound1 body
+              pure [TBind (fn ++ "$exit") (map PVar (hC ++ hE) ++ ps) gs' bodyExit]
+          pure (baseBind : exitTwinBind)
+  TEval e -> do
+    e' <- lowerPureE ctx M.empty M.empty S.empty e
+    pure [TEval e']
+  t -> pure [t]
+
+splitPres :: [Maybe (Name, SExpr)] -> ([Maybe (Name, SExpr)], [Maybe (Name, SExpr)])
+splitPres = foldr step ([], [])
+  where
+    step entry@(Just ('$' : _, _)) (ps, ms) = (ps, entry : ms)
+    step entry (ps, ms) = (entry : ps, ms)
+
+shiftArgRefs :: Int -> SExpr -> SExpr
+shiftArgRefs k = go
+  where
+    go = \case
+      SVar v | "$arg" `isPrefixOf` v ->
+        let rest = drop 4 v
+            (digits, tail') = span (\c -> c >= '0' && c <= '9') rest
+         in case (digits, tail') of
+              (_ : _, '.' : _) -> SVar ("$arg" ++ show (read digits + k :: Int) ++ tail')
+              _ -> SVar v
+      SMark o e -> SMark o (go e)
+      SApp a b -> SApp (go a) (go b)
+      SBin op a b -> SBin op (go a) (go b)
+      SUnary op a -> SUnary op (go a)
+      e -> e
+
+lowerGuards :: LowerCtx -> M.Map Name Name -> M.Map Name Name -> S.Set Name -> [SGuard] -> State Int ([SGuard], S.Set Name)
+lowerGuards _ _ _ bs [] = pure ([], bs)
+lowerGuards ctx cEnv eEnv bs (GBool e : rest) = do
+  e' <- lowerPureE ctx cEnv eEnv bs e
+  (rest', bs') <- lowerGuards ctx cEnv eEnv bs rest
+  pure (GBool e' : rest', bs')
+lowerGuards ctx cEnv eEnv bs (GPat p e : rest) = do
+  e' <- lowerPureE ctx cEnv eEnv bs e
+  let bs1 = bs `S.union` S.fromList (patVars p)
+  (rest', bs') <- lowerGuards ctx cEnv eEnv bs1 rest
+  pure (GPat p e' : rest', bs')
+
+applyHidden :: LowerCtx -> M.Map Name Name -> M.Map Name Name -> Name -> SExpr
+applyHidden ctx cEnv eEnv fn = applyHiddenFor ctx cEnv eEnv fn fn
+
+applyHiddenFor :: LowerCtx -> M.Map Name Name -> M.Map Name Name -> Name -> Name -> SExpr
+applyHiddenFor ctx cEnv eEnv sigFn targetFn =
+  let cArgs = [SVar (M.findWithDefault ("$ce_missing." ++ c) c cEnv) | c <- coeffectsOf ctx sigFn]
+      eArgs = [SVar (M.findWithDefault ("$ef_missing." ++ e) e eEnv) | e <- effectsOf ctx sigFn]
+   in foldl' SApp (SVar targetFn) (cArgs ++ eArgs)
+
+liftOuterHandler :: LowerCtx -> Name -> Name -> State Int (Name, SStmt)
+liftOuterHandler ctx eff outerVar = do
+  liftedVar <- freshName "$ef_lift"
+  let ops = M.findWithDefault [] eff (lcEffMap ctx)
+  fields <- mapM (liftOp outerVar) ops
+  pure (liftedVar, SBind liftedVar [] (SRec fields))
+  where
+    liftOp v (op, opTy) = do
+      let ar = tyArity opTy
+      ps <- mapM (\i -> freshName ("$la" ++ show i ++ "_")) [0 .. ar - 1]
+      rVar <- freshName "$lr"
+      eVar <- freshName "$le"
+      let call = foldl' SApp (SProj (SVar v) [op]) (map SVar ps)
+          body =
+            SCase
+              call
+              [ (PCon "Ok" [PVar rVar], SApp (SVar "Ok") (SVar rVar)),
+                (PCon "Err" [PVar eVar], SApp (SVar "Err") (SApp (SVar "Err") (SVar eVar)))
+              ]
+      pure (op, if null ps then body else SLam ps body)
+
+buildHandlers :: LowerCtx -> Bool -> Bool -> M.Map Name Name -> M.Map Name Name -> S.Set Name -> [SHandlerArm] -> State Int ([SStmt], M.Map Name Name)
+buildHandlers ctx thisHasExit inOuterExit cEnv outerEEnv bs arms = do
+  let handledEffList = nub (map shEffect arms)
+      needLift = thisHasExit && inOuterExit
+  (liftStmts, liftedOuterEnv) <-
+    if needLift
+      then do
+        let toLift = [(e, v) | (e, v) <- M.toList outerEEnv, S.member e (lcExitingEffs ctx)]
+        pairs <- mapM (\(e, v) -> (\r -> (e, r)) <$> liftOuterHandler ctx e v) toLift
+        let stmts = [st | (_, (_, st)) <- pairs]
+            env' = M.union (M.fromList [(e, lv) | (e, (lv, _)) <- pairs]) outerEEnv
+        pure (stmts, env')
+      else pure ([], outerEEnv)
+  effRecords <- mapM (buildOne needLift liftedOuterEnv) handledEffList
+  let recStmts = [st | (_, _, st) <- effRecords]
+      bodyEEnv = M.union (M.fromList [(ef, var) | (ef, var, _) <- effRecords]) liftedOuterEnv
+  pure (liftStmts ++ recStmts, bodyEEnv)
+  where
+    buildOne needLift armOuterEEnv eff = do
+      hVar <- freshName "$eh"
+      let declOps = M.findWithDefault [] eff (lcEffMap ctx)
+          effIsExit = S.member eff (lcExitingEffs ctx)
+      fields <- mapM (buildOp needLift armOuterEEnv eff effIsExit) declOps
+      pure (eff, hVar, SBind hVar [] (SRec fields))
+    buildOp needLift armOuterEEnv eff effIsExit (op, opTy) = do
+      let opArms = [a | a <- arms, shEffect a == eff, shOp a == op]
+          ar = tyArity opTy
+      case opArms of
+        [SHandlerArm _ _ ps body] | all isSimplePat ps -> do
+          pNames <- mapM (\p -> case p of PVar n -> pure n; _ -> freshName "$hp") ps
+          let bs' = bs `S.union` S.fromList pNames
+          body' <- lowerArmBody needLift effIsExit cEnv armOuterEEnv bs' body
+          pure (op, if null pNames then body' else SLam pNames body')
+        _ -> do
+          pNames <- mapM (\i -> freshName ("$ha" ++ show i ++ "_")) [0 .. ar - 1]
+          let scrut = case pNames of
+                [p] -> SVar p
+                _ -> STup (map SVar pNames)
+          caseArms <-
+            mapM
+              ( \(SHandlerArm _ _ ps body) -> do
+                  let pat = case ps of
+                        [p] -> p
+                        _ -> PTup ps
+                      bs' = bs `S.union` S.fromList (concatMap patVars ps)
+                  body' <- lowerArmBody needLift effIsExit cEnv armOuterEEnv bs' body
+                  pure (pat, body')
+              )
+              opArms
+          let fallback = (PWild, SApp (SVar "error") (SStrI [SegStr ("non-exhaustive handler for " ++ displayName eff ++ "." ++ op)]))
+              bodyExpr = SCase scrut (caseArms ++ [fallback])
+          pure (op, if null pNames then bodyExpr else SLam pNames bodyExpr)
+    isSimplePat (PVar _) = True
+    isSimplePat PWild = True
+    isSimplePat _ = False
+    lowerArmBody needLift effIsExit cEnv' armEEnv bs' body
+      | not effIsExit = lowerPureE ctx cEnv' armEEnv bs' body
+      | otherwise = lowerExitE ctx M.empty needLift cEnv' armEEnv bs' body
+
+lowerPureE :: LowerCtx -> M.Map Name Name -> M.Map Name Name -> S.Set Name -> SExpr -> State Int SExpr
+lowerPureE ctx cEnv eEnv bs = \case
+  SMark o e -> SMark o <$> lowerPureE ctx cEnv eEnv bs e
+  SGet c -> pure (SVar (M.findWithDefault ("$ce_missing." ++ c) c cEnv))
+  SWith False prov c body -> do
+    prov' <- lowerPureE ctx cEnv eEnv bs prov
+    v <- freshName "$ce_w"
+    let cEnv' = M.insert c v cEnv
+        bs' = S.insert v bs
+    body' <- lowerPureE ctx cEnv' eEnv bs' body
+    let checkedProv =
+          if M.member c (lcCoeffTypes ctx)
+            then SApp (SVar (coeffectCheckName c)) prov'
+            else prov'
+    if lcTracing ctx
+      then do
+        rVar <- freshName "$ce_tr"
+        pure $ SBlock (SBind v [] checkedProv : traceStmt ctx ("[trace] provide.enter " ++ redactedLabel c) ++ [SBind rVar [] body'] ++ traceStmt ctx ("[trace] provide.exit " ++ displayName c)) (SVar rVar)
+      else pure (SBlock [SBind v [] checkedProv] body')
+  SWith True prov c body -> do
+    prov' <- lowerPureE ctx cEnv eEnv bs prov
+    pVar <- freshName "$ce_p"
+    eVar <- freshName "$ce_e"
+    vVar <- freshName "$ce_v"
+    wVar <- freshName "$ce_w"
+    rVar <- freshName "$ce_r"
+    reVar <- freshName "$ce_re"
+    let cEnv' = M.insert c wVar cEnv
+        bs' = bs `S.union` S.fromList [pVar, vVar, wVar]
+    body' <- lowerPureE ctx cEnv' eEnv bs' body
+    let checkedVal =
+          if M.member c (lcCoeffTypes ctx)
+            then SApp (SVar (coeffectCheckName c)) (SVar vVar)
+            else SVar vVar
+    pure $
+      SBlock
+        (SBind pVar [] prov' : traceStmt ctx ("[trace] managed.acquire " ++ redactedLabel c))
+        ( SCase
+            (SApp (SProj (SVar pVar) ["acquire"]) (SVar "Unit"))
+            [ (PCon "Err" [PVar eVar], SBlock (traceStmt ctx ("[trace] managed.acquire.err " ++ displayName c)) (SApp (SVar "Err") (SVar eVar))),
+              ( PCon "Ok" [PVar vVar],
+                SBlock
+                  ( [ SBind wVar [] checkedVal,
+                      SBind rVar [] body'
+                    ]
+                      ++ traceStmt ctx ("[trace] managed.release " ++ displayName c)
+                  )
+                  ( SCase
+                      (SApp (SProj (SVar pVar) ["release"]) (SVar wVar))
+                      [ (PCon "Err" [PVar reVar], SApp (SVar "Err") (SVar reVar)),
+                        (PCon "Ok" [PWild], SApp (SVar "Ok") (SVar rVar))
+                      ]
+                  )
+              )
+            ]
+        )
+  SPerform isFwd eff op args -> do
+    args' <- mapM (lowerPureE ctx cEnv eEnv bs) args
+    let hVar = M.findWithDefault ("$ef_missing." ++ eff) eff eEnv
+        call = foldl' SApp (SProj (SVar hVar) [op]) args'
+        verb = if isFwd then "forward " else "perform "
+    pure (if lcTracing ctx then SBlock (traceStmt ctx ("[trace] " ++ verb ++ displayName eff ++ "." ++ op)) call else call)
+  SHandle arms body -> do
+    let thisHasExit = any (exprHasExit . shBody) arms
+        handledEffs = S.fromList (map shEffect arms)
+        bodyUsesExit = thisHasExit || not (S.null (S.intersection handledEffs (lcExitingEffs ctx)))
+    (hStmts, bodyEEnv) <- buildHandlers ctx thisHasExit False cEnv eEnv bs arms
+    if bodyUsesExit
+      then do
+        bodyRes <- lowerExitE ctx M.empty False cEnv bodyEEnv bs body
+        vOk <- freshName "$eh_ok"
+        vEx <- freshName "$eh_ex"
+        pure $
+          SBlock
+            hStmts
+            ( SCase
+                bodyRes
+                [ (PCon "Ok" [PVar vOk], SVar vOk),
+                  (PCon "Err" [PVar vEx], SVar vEx)
+                ]
+            )
+      else do
+        body' <- lowerPureE ctx cEnv bodyEEnv bs body
+        pure (SBlock hStmts body')
+  SExit e -> lowerPureE ctx cEnv eEnv bs e
+  SStage lbl body -> do
+    lbl' <- lowerPureE ctx cEnv eEnv bs lbl
+    sVar <- freshName "$stage_lbl"
+    body' <- lowerPureE ctx cEnv eEnv bs body
+    if lcTracing ctx
+      then do
+        lVar <- freshName "$stage_lv"
+        rVar <- freshName "$stage_rv"
+        pure $
+          SBlock
+            ( [ SBind lVar [] lbl',
+                SBind sVar [] (SApp (SVar "strlen") (SVar lVar))
+              ]
+                ++ traceStmtExpr ctx (SStrI [SegStr "[trace] stage.enter ", SegExpr (SVar lVar)])
+                ++ [SBind rVar [] body']
+                ++ traceStmtExpr ctx (SStrI [SegStr "[trace] stage.exit ", SegExpr (SVar lVar)])
+            )
+            (SVar rVar)
+      else pure (SBlock [SBind sVar [] (SApp (SVar "strlen") lbl')] body')
+  SVar fn
+    | S.notMember fn bs,
+      not (null (coeffectsOf ctx fn)) || not (null (effectsOf ctx fn)) ->
+        pure (applyHidden ctx cEnv eEnv fn)
+    | otherwise -> pure (SVar fn)
+  SApp a b -> SApp <$> lowerPureE ctx cEnv eEnv bs a <*> lowerPureE ctx cEnv eEnv bs b
+  SLam ps e -> SLam ps <$> lowerPureE ctx cEnv eEnv (bs `S.union` S.fromList ps) e
+  SBlock ss e -> do
+    (ss', bs') <- lowerPureStmts ctx cEnv eEnv bs ss
+    e' <- lowerPureE ctx cEnv eEnv bs' e
+    pure (SBlock ss' e')
+  SCase x arms -> do
+    x' <- lowerPureE ctx cEnv eEnv bs x
+    arms' <- mapM (\(p, e) -> (,) p <$> lowerPureE ctx cEnv eEnv (bs `S.union` S.fromList (patVars p)) e) arms
+    pure (SCase x' arms')
+  SBin op a b -> SBin op <$> lowerPureE ctx cEnv eEnv bs a <*> lowerPureE ctx cEnv eEnv bs b
+  SUnary op a -> SUnary op <$> lowerPureE ctx cEnv eEnv bs a
+  SProj e fs -> (\e' -> SProj e' fs) <$> lowerPureE ctx cEnv eEnv bs e
+  SRec fs -> SRec <$> mapM (\(k, e) -> (,) k <$> lowerPureE ctx cEnv eEnv bs e) fs
+  SUpd m as -> SUpd <$> lowerPureE ctx cEnv eEnv bs m <*> mapM (\(p, e) -> (,) p <$> lowerPureE ctx cEnv eEnv bs e) as
+  STup es -> STup <$> mapM (lowerPureE ctx cEnv eEnv bs) es
+  SList es -> SList <$> mapM (lowerPureE ctx cEnv eEnv bs) es
+  SStrI segs -> SStrI <$> mapM (\case SegExpr e -> SegExpr <$> lowerPureE ctx cEnv eEnv bs e; s -> pure s) segs
+  SInt i -> pure (SInt i)
+
+lowerPureStmts :: LowerCtx -> M.Map Name Name -> M.Map Name Name -> S.Set Name -> [SStmt] -> State Int ([SStmt], S.Set Name)
+lowerPureStmts _ _ _ bs [] = pure ([], bs)
+lowerPureStmts ctx cEnv eEnv bs (SBind n ps e : rest) = do
+  let bs1 = S.insert n bs
+  e' <- lowerPureE ctx cEnv eEnv (bs1 `S.union` S.fromList ps) e
+  (rest', bs2) <- lowerPureStmts ctx cEnv eEnv bs1 rest
+  pure (SBind n ps e' : rest', bs2)
+lowerPureStmts ctx cEnv eEnv bs (SBindPat p e : rest) = do
+  e' <- lowerPureE ctx cEnv eEnv bs e
+  let bs1 = bs `S.union` S.fromList (patVars p)
+  (rest', bs2) <- lowerPureStmts ctx cEnv eEnv bs1 rest
+  pure (SBindPat p e' : rest', bs2)
+lowerPureStmts ctx cEnv eEnv bs (SUnit e : rest) = do
+  e' <- lowerPureE ctx cEnv eEnv bs e
+  (rest', bs2) <- lowerPureStmts ctx cEnv eEnv bs rest
+  pure (SUnit e' : rest', bs2)
+
+bindExit :: SExpr -> (SExpr -> State Int SExpr) -> State Int SExpr
+bindExit resExpr k = do
+  vOk <- freshName "$ex_v"
+  vErr <- freshName "$ex_e"
+  cont <- k (SVar vOk)
+  pure $
+    SCase
+      resExpr
+      [ (PCon "Err" [PVar vErr], SApp (SVar "Err") (SVar vErr)),
+        (PCon "Ok" [PVar vOk], cont)
+      ]
+
+evalListExit :: LowerCtx -> M.Map Name Int -> Bool -> M.Map Name Name -> M.Map Name Name -> S.Set Name -> [SExpr] -> ([SExpr] -> State Int SExpr) -> State Int SExpr
+evalListExit _ _ _ _ _ _ [] k = k []
+evalListExit ctx exitCbs tagIn cEnv eEnv bs (e : es) k =
+  if exprMayExit ctx exitCbs bs e
+    then do
+      r <- lowerExitE ctx exitCbs tagIn cEnv eEnv bs e
+      bindExit r (\v -> evalListExit ctx exitCbs tagIn cEnv eEnv bs es (\vs -> k (v : vs)))
+    else do
+      e' <- lowerPureE ctx cEnv eEnv bs e
+      evalListExit ctx exitCbs tagIn cEnv eEnv bs es (\vs -> k (e' : vs))
+
+cbArgMayExit :: LowerCtx -> M.Map Name Int -> S.Set Name -> SExpr -> Bool
+cbArgMayExit ctx exitCbs bs = \case
+  SMark _ e -> cbArgMayExit ctx exitCbs bs e
+  SVar v -> M.member v exitCbs || (S.notMember v bs && fnCanExit ctx v)
+  SLam ps b -> exprMayExit ctx exitCbs (bs `S.union` S.fromList ps) b
+  e@(SApp _ _) -> case flattenApp e of
+    (SVar fn, _) -> M.member fn exitCbs || (S.notMember fn bs && fnCanExit ctx fn)
+    _ -> False
+  _ -> False
+
+lowerExitCallback :: LowerCtx -> M.Map Name Int -> Bool -> M.Map Name Name -> M.Map Name Name -> S.Set Name -> Int -> SExpr -> State Int SExpr
+lowerExitCallback ctx exitCbs tagIn cEnv eEnv bs arity arg = case arg of
+  SMark o e -> SMark o <$> lowerExitCallback ctx exitCbs tagIn cEnv eEnv bs arity e
+  SLam ps b
+    | exprMayExit ctx exitCbs (bs `S.union` S.fromList ps) b ->
+        SLam ps <$> lowerExitE ctx exitCbs tagIn cEnv eEnv (bs `S.union` S.fromList ps) b
+  _
+    | cbArgMayExit ctx exitCbs bs arg ->
+        lowerPureE ctx cEnv eEnv bs arg
+    | otherwise -> do
+        arg' <- lowerPureE ctx cEnv eEnv bs arg
+        ps <- mapM (\i -> freshName ("$cb" ++ show i ++ "_")) [0 .. arity - 1]
+        let call = foldl' SApp arg' (map SVar ps)
+            wrapped = SApp (SVar "Ok") call
+        pure (if null ps then wrapped else SLam ps wrapped)
+
+evalHofArgsExit :: LowerCtx -> M.Map Name Int -> Bool -> M.Map Name Name -> M.Map Name Name -> S.Set Name -> S.Set Int -> [Ty] -> [(Int, SExpr)] -> ([SExpr] -> State Int SExpr) -> State Int SExpr
+evalHofArgsExit _ _ _ _ _ _ _ _ [] k = k []
+evalHofArgsExit ctx exitCbs tagIn cEnv eEnv bs effPs paramTys ((i, arg) : rest) k
+  | S.member i effPs = do
+      let cbArity = if i < length paramTys then tyArity (paramTys !! i) else 1
+      arg' <- lowerExitCallback ctx exitCbs tagIn cEnv eEnv bs cbArity arg
+      evalHofArgsExit ctx exitCbs tagIn cEnv eEnv bs effPs paramTys rest (\vs -> k (arg' : vs))
+  | exprMayExit ctx exitCbs bs arg = do
+      r <- lowerExitE ctx exitCbs tagIn cEnv eEnv bs arg
+      bindExit r (\v -> evalHofArgsExit ctx exitCbs tagIn cEnv eEnv bs effPs paramTys rest (\vs -> k (v : vs)))
+  | otherwise = do
+      arg' <- lowerPureE ctx cEnv eEnv bs arg
+      evalHofArgsExit ctx exitCbs tagIn cEnv eEnv bs effPs paramTys rest (\vs -> k (arg' : vs))
+
+exprMayExit :: LowerCtx -> M.Map Name Int -> S.Set Name -> SExpr -> Bool
+exprMayExit ctx exitCbs bs = \case
+  SMark _ e -> exprMayExit ctx exitCbs bs e
+  SExit _ -> True
+  SStage l b -> exprMayExit ctx exitCbs bs l || exprMayExit ctx exitCbs bs b
+  SPerform _ eff _ as -> S.member eff (lcExitingEffs ctx) || any (exprMayExit ctx exitCbs bs) as
+  SHandle arms b ->
+    let handled = S.fromList (map shEffect arms)
+        armMay = any (\a -> exprMayExit ctx exitCbs (bs `S.union` S.fromList (concatMap patVars (shPats a))) (shBody a)) arms
+        bodyMay = exprMayExit ctx exitCbs bs b
+     in not (S.null handled) && (armMay || bodyMay) || bodyMay
+  SWith _ p _ b -> exprMayExit ctx exitCbs bs p || exprMayExit ctx exitCbs bs b
+  e0@(SApp a b) ->
+    case flattenApp e0 of
+      (SVar f, args)
+        | Just ar <- M.lookup f exitCbs,
+          length args == ar ->
+            True
+      (SVar fn, args)
+        | S.notMember fn bs,
+          Just effPs <- M.lookup fn (lcHofExitParams ctx),
+          Just ar <- M.lookup fn (lcUserArities ctx),
+          length args == ar,
+          any (\i -> i < length args && cbArgMayExit ctx exitCbs bs (args !! i)) (S.toList effPs) ->
+            True
+      _ -> exprMayExit ctx exitCbs bs a || exprMayExit ctx exitCbs bs b
+  SVar fn -> S.notMember fn bs && fnCanExit ctx fn
+  SLam _ _ -> False
+  SBlock ss e -> any stmtMay ss || exprMayExit ctx exitCbs bs e
+  SCase x arms -> exprMayExit ctx exitCbs bs x || any (\(p, e) -> exprMayExit ctx exitCbs (bs `S.union` S.fromList (patVars p)) e) arms
+  SBin _ a b -> exprMayExit ctx exitCbs bs a || exprMayExit ctx exitCbs bs b
+  SUnary _ a -> exprMayExit ctx exitCbs bs a
+  SProj e _ -> exprMayExit ctx exitCbs bs e
+  SRec fs -> any (exprMayExit ctx exitCbs bs . snd) fs
+  SUpd m as -> exprMayExit ctx exitCbs bs m || any (exprMayExit ctx exitCbs bs . snd) as
+  STup es -> any (exprMayExit ctx exitCbs bs) es
+  SList es -> any (exprMayExit ctx exitCbs bs) es
+  SStrI segs -> any (\case SegExpr e -> exprMayExit ctx exitCbs bs e; _ -> False) segs
+  _ -> False
+  where
+    stmtMay = \case
+      SBind _ [] e -> exprMayExit ctx exitCbs bs e
+      SBind {} -> False
+      SBindPat _ e -> exprMayExit ctx exitCbs bs e
+      SUnit e -> exprMayExit ctx exitCbs bs e
+
+flattenApp :: SExpr -> (SExpr, [SExpr])
+flattenApp (SMark _ e) = flattenApp e
+flattenApp (SApp f a) = let (h, as) = flattenApp f in (h, as ++ [a])
+flattenApp e = (e, [])
+
+lowerExitE :: LowerCtx -> M.Map Name Int -> Bool -> M.Map Name Name -> M.Map Name Name -> S.Set Name -> SExpr -> State Int SExpr
+lowerExitE ctx exitCbs tagIn cEnv eEnv bs e0 = case e0 of
+  SMark o e -> SMark o <$> lowerExitE ctx exitCbs tagIn cEnv eEnv bs e
+  SExit v ->
+    evalListExit ctx exitCbs tagIn cEnv eEnv bs [v] $ \[v'] ->
+      let payload = if tagIn then SApp (SVar "Ok") v' else v'
+          res = SApp (SVar "Err") payload
+       in pure (if lcTracing ctx then SBlock (traceStmt ctx "[trace] handler.exit") res else res)
+  SStage lbl body ->
+    evalListExit ctx exitCbs tagIn cEnv eEnv bs [lbl] $ \[lbl'] -> do
+      sVar <- freshName "$stage_lbl"
+      body' <- lowerExitE ctx exitCbs tagIn cEnv eEnv bs body
+      if lcTracing ctx
+        then do
+          lVar <- freshName "$stage_lv"
+          rVar <- freshName "$stage_rv"
+          pure $
+            SBlock
+              ( [ SBind lVar [] lbl',
+                  SBind sVar [] (SApp (SVar "strlen") (SVar lVar))
+                ]
+                  ++ traceStmtExpr ctx (SStrI [SegStr "[trace] stage.enter ", SegExpr (SVar lVar)])
+                  ++ [SBind rVar [] body']
+                  ++ traceStmtExpr ctx (SStrI [SegStr "[trace] stage.exit ", SegExpr (SVar lVar)])
+              )
+              (SVar rVar)
+        else pure (SBlock [SBind sVar [] (SApp (SVar "strlen") lbl')] body')
+  SPerform isFwd eff op args ->
+    evalListExit ctx exitCbs tagIn cEnv eEnv bs args $ \args' ->
+      let hVar = M.findWithDefault ("$ef_missing." ++ eff) eff eEnv
+          call = foldl' SApp (SProj (SVar hVar) [op]) args'
+          verb = if isFwd then "forward " else "perform "
+          wrapped = if S.member eff (lcExitingEffs ctx) then call else SApp (SVar "Ok") call
+       in pure (if lcTracing ctx then SBlock (traceStmt ctx ("[trace] " ++ verb ++ displayName eff ++ "." ++ op)) wrapped else wrapped)
+  SHandle arms body -> do
+    let thisHasExit = any (exprHasExit . shBody) arms
+    (hStmts, bodyEEnv) <- buildHandlers ctx thisHasExit True cEnv eEnv bs arms
+    bodyRes <- lowerExitE ctx exitCbs False cEnv bodyEEnv bs body
+    if thisHasExit
+      then do
+        vOk <- freshName "$eh_ok"
+        vIn <- freshName "$eh_in"
+        vOut <- freshName "$eh_out"
+        pure $
+          SBlock
+            hStmts
+            ( SCase
+                bodyRes
+                [ (PCon "Ok" [PVar vOk], SApp (SVar "Ok") (SVar vOk)),
+                  (PCon "Err" [PCon "Ok" [PVar vIn]], SApp (SVar "Ok") (SVar vIn)),
+                  (PCon "Err" [PCon "Err" [PVar vOut]], SApp (SVar "Err") (SVar vOut))
+                ]
+            )
+      else pure (SBlock hStmts bodyRes)
+  SWith False prov c body ->
+    evalListExit ctx exitCbs tagIn cEnv eEnv bs [prov] $ \[prov'] -> do
+      v <- freshName "$ce_w"
+      let cEnv' = M.insert c v cEnv
+          bs' = S.insert v bs
+      body' <- lowerExitE ctx exitCbs tagIn cEnv' eEnv bs' body
+      let checkedProv =
+            if M.member c (lcCoeffTypes ctx)
+              then SApp (SVar (coeffectCheckName c)) prov'
+              else prov'
+      if lcTracing ctx
+        then do
+          rVar <- freshName "$ce_tr"
+          pure $ SBlock (SBind v [] checkedProv : traceStmt ctx ("[trace] provide.enter " ++ redactedLabel c) ++ [SBind rVar [] body'] ++ traceStmt ctx ("[trace] provide.exit " ++ displayName c)) (SVar rVar)
+        else pure (SBlock [SBind v [] checkedProv] body')
+  SWith True prov c body ->
+    evalListExit ctx exitCbs tagIn cEnv eEnv bs [prov] $ \[prov'] -> do
+      pVar <- freshName "$ce_p"
+      eVar <- freshName "$ce_e"
+      vVar <- freshName "$ce_v"
+      wVar <- freshName "$ce_w"
+      rVar <- freshName "$ce_r"
+      exVar <- freshName "$ce_ex"
+      okVar <- freshName "$ce_ok"
+      reVar <- freshName "$ce_re"
+      let cEnv' = M.insert c wVar cEnv
+          bs' = bs `S.union` S.fromList [pVar, vVar, wVar]
+      bodyRes <- lowerExitE ctx exitCbs tagIn cEnv' eEnv bs' body
+      let checkedVal =
+            if M.member c (lcCoeffTypes ctx)
+              then SApp (SVar (coeffectCheckName c)) (SVar vVar)
+              else SVar vVar
+      pure $
+        SBlock
+          (SBind pVar [] prov' : traceStmt ctx ("[trace] managed.acquire " ++ redactedLabel c))
+          ( SCase
+              (SApp (SProj (SVar pVar) ["acquire"]) (SVar "Unit"))
+              [ (PCon "Err" [PVar eVar], SBlock (traceStmt ctx ("[trace] managed.acquire.err " ++ displayName c)) (SApp (SVar "Ok") (SApp (SVar "Err") (SVar eVar)))),
+                ( PCon "Ok" [PVar vVar],
+                  SBlock
+                    ( [ SBind wVar [] checkedVal,
+                        SBind rVar [] bodyRes
+                      ]
+                        ++ traceStmt ctx ("[trace] managed.release " ++ displayName c)
+                    )
+                    ( SCase
+                        (SApp (SProj (SVar pVar) ["release"]) (SVar wVar))
+                        [ ( PCon "Err" [PVar reVar],
+                            SCase
+                              (SVar rVar)
+                              [ (PCon "Err" [PVar exVar], SApp (SVar "Err") (SVar exVar)),
+                                (PCon "Ok" [PWild], SApp (SVar "Ok") (SApp (SVar "Err") (SVar reVar)))
+                              ]
+                          ),
+                          ( PCon "Ok" [PWild],
+                            SCase
+                              (SVar rVar)
+                              [ (PCon "Err" [PVar exVar], SApp (SVar "Err") (SVar exVar)),
+                                (PCon "Ok" [PVar okVar], SApp (SVar "Ok") (SApp (SVar "Ok") (SVar okVar)))
+                              ]
+                          )
+                        ]
+                    )
+                )
+              ]
+          )
+  SBlock ss fin -> lowerExitStmts ctx exitCbs tagIn cEnv eEnv bs ss fin
+  SCase x arms ->
+    evalListExit ctx exitCbs tagIn cEnv eEnv bs [x] $ \[x'] -> do
+      arms' <- mapM (\(p, e) -> (,) p <$> lowerExitE ctx exitCbs tagIn cEnv eEnv (bs `S.union` S.fromList (patVars p)) e) arms
+      pure (SCase x' arms')
+  SApp {} ->
+    case flattenApp e0 of
+      (SVar f, args)
+        | Just ar <- M.lookup f exitCbs,
+          length args == ar ->
+            evalListExit ctx exitCbs tagIn cEnv eEnv bs args $ \args' ->
+              pure (foldl' SApp (SVar f) args')
+      (SVar fn, args)
+        | S.notMember fn bs,
+          Just effPs <- M.lookup fn (lcHofExitParams ctx),
+          Just ar <- M.lookup fn (lcUserArities ctx),
+          length args == ar,
+          any (\i -> i < length args && cbArgMayExit ctx exitCbs bs (args !! i)) (S.toList effPs) ->
+            let pTys = M.findWithDefault [] fn (lcSigParamTys ctx)
+             in evalHofArgsExit ctx exitCbs tagIn cEnv eEnv bs effPs pTys (zip [0 :: Int ..] args) $ \args' ->
+                  pure (foldl' SApp (applyHiddenFor ctx cEnv eEnv fn (fn ++ "$exit")) args')
+      (SVar fn, args)
+        | S.notMember fn bs,
+          fnCanExit ctx fn,
+          Just ar <- M.lookup fn (lcUserArities ctx),
+          length args == ar ->
+            evalListExit ctx exitCbs tagIn cEnv eEnv bs args $ \args' ->
+              pure (foldl' SApp (applyHidden ctx cEnv eEnv fn) args')
+      (h, args) ->
+        evalListExit ctx exitCbs tagIn cEnv eEnv bs (h : args) $ \case
+          (h' : args') -> pure (SApp (SVar "Ok") (foldl' SApp h' args'))
+          [] -> pure (SApp (SVar "Ok") (SVar "Unit"))
+  SBin op a b ->
+    evalListExit ctx exitCbs tagIn cEnv eEnv bs [a, b] $ \[a', b'] ->
+      pure (SApp (SVar "Ok") (SBin op a' b'))
+  SUnary op a ->
+    evalListExit ctx exitCbs tagIn cEnv eEnv bs [a] $ \[a'] ->
+      pure (SApp (SVar "Ok") (SUnary op a'))
+  SProj e fs ->
+    evalListExit ctx exitCbs tagIn cEnv eEnv bs [e] $ \[e'] ->
+      pure (SApp (SVar "Ok") (SProj e' fs))
+  SRec fs ->
+    evalListExit ctx exitCbs tagIn cEnv eEnv bs (map snd fs) $ \vs ->
+      pure (SApp (SVar "Ok") (SRec (zip (map fst fs) vs)))
+  SUpd m as ->
+    evalListExit ctx exitCbs tagIn cEnv eEnv bs (m : map snd as) $ \case
+      (m' : vs) -> pure (SApp (SVar "Ok") (SUpd m' (zip (map fst as) vs)))
+      [] -> pure (SApp (SVar "Ok") m)
+  STup es ->
+    evalListExit ctx exitCbs tagIn cEnv eEnv bs es $ \es' ->
+      pure (SApp (SVar "Ok") (STup es'))
+  SList es ->
+    evalListExit ctx exitCbs tagIn cEnv eEnv bs es $ \es' ->
+      pure (SApp (SVar "Ok") (SList es'))
+  SStrI segs ->
+    let exprs = [e | SegExpr e <- segs]
+     in evalListExit ctx exitCbs tagIn cEnv eEnv bs exprs $ \es' ->
+          pure (SApp (SVar "Ok") (SStrI (rebuildSegs segs es')))
+    where
+      rebuildSegs [] _ = []
+      rebuildSegs (SegStr s : r) es' = SegStr s : rebuildSegs r es'
+      rebuildSegs (SegExpr _ : r) (e' : es') = SegExpr e' : rebuildSegs r es'
+      rebuildSegs (SegExpr e : r) [] = SegExpr e : rebuildSegs r []
+  other -> do
+    e' <- lowerPureE ctx cEnv eEnv bs other
+    pure (SApp (SVar "Ok") e')
+
+lowerExitStmts :: LowerCtx -> M.Map Name Int -> Bool -> M.Map Name Name -> M.Map Name Name -> S.Set Name -> [SStmt] -> SExpr -> State Int SExpr
+lowerExitStmts ctx exitCbs tagIn cEnv eEnv bs [] fin = lowerExitE ctx exitCbs tagIn cEnv eEnv bs fin
+lowerExitStmts ctx exitCbs tagIn cEnv eEnv bs (SBind n [] rhs : rest) fin
+  | exprMayExit ctx exitCbs bs rhs = do
+      r <- lowerExitE ctx exitCbs tagIn cEnv eEnv bs rhs
+      vErr <- freshName "$ex_e"
+      cont <- lowerExitStmts ctx exitCbs tagIn cEnv eEnv (S.insert n bs) rest fin
+      pure $
+        SCase
+          r
+          [ (PCon "Err" [PVar vErr], SApp (SVar "Err") (SVar vErr)),
+            (PCon "Ok" [PVar n], cont)
+          ]
+  | otherwise = do
+      rhs' <- lowerPureE ctx cEnv eEnv bs rhs
+      cont <- lowerExitStmts ctx exitCbs tagIn cEnv eEnv (S.insert n bs) rest fin
+      pure (SBlock [SBind n [] rhs'] cont)
+lowerExitStmts ctx exitCbs tagIn cEnv eEnv bs (SBind n ps rhs : rest) fin = do
+  let bs1 = S.insert n bs
+  rhs' <- lowerPureE ctx cEnv eEnv (bs1 `S.union` S.fromList ps) rhs
+  cont <- lowerExitStmts ctx exitCbs tagIn cEnv eEnv bs1 rest fin
+  pure (SBlock [SBind n ps rhs'] cont)
+lowerExitStmts ctx exitCbs tagIn cEnv eEnv bs (SBindPat p rhs : rest) fin
+  | exprMayExit ctx exitCbs bs rhs = do
+      r <- lowerExitE ctx exitCbs tagIn cEnv eEnv bs rhs
+      vErr <- freshName "$ex_e"
+      cont <- lowerExitStmts ctx exitCbs tagIn cEnv eEnv (bs `S.union` S.fromList (patVars p)) rest fin
+      pure $
+        SCase
+          r
+          [ (PCon "Err" [PVar vErr], SApp (SVar "Err") (SVar vErr)),
+            (PCon "Ok" [p], cont)
+          ]
+  | otherwise = do
+      rhs' <- lowerPureE ctx cEnv eEnv bs rhs
+      cont <- lowerExitStmts ctx exitCbs tagIn cEnv eEnv (bs `S.union` S.fromList (patVars p)) rest fin
+      pure (SBlock [SBindPat p rhs'] cont)
+lowerExitStmts ctx exitCbs tagIn cEnv eEnv bs (SUnit rhs : rest) fin
+  | exprMayExit ctx exitCbs bs rhs = do
+      r <- lowerExitE ctx exitCbs tagIn cEnv eEnv bs rhs
+      vErr <- freshName "$ex_e"
+      cont <- lowerExitStmts ctx exitCbs tagIn cEnv eEnv bs rest fin
+      pure $
+        SCase
+          r
+          [ (PCon "Err" [PVar vErr], SApp (SVar "Err") (SVar vErr)),
+            (PCon "Ok" [PWild], cont)
+          ]
+  | otherwise = do
+      rhs' <- lowerPureE ctx cEnv eEnv bs rhs
+      cont <- lowerExitStmts ctx exitCbs tagIn cEnv eEnv bs rest fin
+      pure (SBlock [SUnit rhs'] cont)

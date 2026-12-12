@@ -404,566 +404,21 @@ costQueries :: M.Map Name Cost -> S.Set Name -> M.Map Name Measure -> M.Map Name
   (M.Map Name (CostEq,CostEq), S.Set Name -> M.Map Name (CostEq,CostEq))
 costQueries verifiedSizes roots measures declared prog = (report initial, additional)
   where
-    report = M.mapWithKey (\n e -> (e,effective n e))
-    dependencies = Lazy.map (\(ps,body) -> S.toList
-      (definitionReferences (ps,body) `S.intersection` globals)) prog
+    globals = M.keysSet prog
+    ctx = CostCtx verifiedSizes measures declared prog globals
+    report = M.mapWithKey (\n e -> (e, effectiveEq declared n e))
+    dependencies = Lazy.map (\(ps, body) -> S.toList
+      (definitionReferences (ps, body) `S.intersection` globals)) prog
     reachable = reachableFrom (dependencies M.!) S.empty . S.toList . S.intersection globals
     initial = solve M.empty (reachable roots)
     additional requested =
       let selected = reachable requested
           missing = selected `S.difference` M.keysSet initial
-      in report (M.restrictKeys (solve initial missing) selected)
+       in report (M.restrictKeys (solve initial missing) selected)
     solve known names = foldl step known (stronglyConnComp
-      [(n,n,dependencies M.! n) | n <- S.toList names])
-    effective n e@(CostEq w a l _) = case M.lookup n declared of
-      Just d -> e {ceWork = fromMaybe w (dWork d), ceAlloc = fromMaybe a (dAlloc d), ceLive = fromMaybe l (dLive d)}
-      Nothing -> e
-    -- Proven result bounds, over the corresponding Core parameter names.
-    sizeOf g = M.lookup g verifiedSizes
-    -- what a CALLER substitutes for g: its declaration if it has one
-    seen done g = effective g <$> M.lookup g done
-    globals = M.keysSet prog
-    step done (AcyclicSCC n) = M.insert n (plain done S.empty n) done
-    step done (CyclicSCC ns) = recursiveGroup done ns
-
-    -- a function whose calls into `grp` cost one unit (the call-count
-    -- factor is applied by the caller of this helper)
-    plain done grp n =
-      let (ps, body) = prog M.! n
-          sub = M.fromList [(p, CP p) | p <- ps]
-          R w a l steps = costE done grp (M.fromList [(p, p) | p <- ps]) sub body
-       in bounded n (CostEq (simp w) (simp a) (simp l) [(simp x, simp y, simp z) | (x, y, z) <- steps])
-
-    recursiveGroup done ns =
-      case mapM (\n -> (,) n <$> measureFor n) ns of
-        Just ms | all (linearCalls (S.fromList ns) . (prog M.!)) ns ->
-          let grp = S.fromList ns
-              bodies = M.fromList [(n, plain done grp n) | n <- ns]
-              stable = M.fromList [(n, stableArgs grp n (prog M.! n)) | n <- ns]
-              perCall n =
-                let CostEq w a l _ = bodies M.! n
-                    partners = [bodies M.! g | g <- ns, g /= n]
-                    bounded = stableCost (stable M.! n)
-                 in ( CMax (bounded w : [opaqueParams (ceWork b) | b <- partners]),
-                      CMax (bounded a : [opaqueParams (ceAlloc b) | b <- partners]),
-                      CMax (bounded l : [opaqueParams (ceLive b) | b <- partners])
-                    )
-              eqFor (n, (mc, step)) =
-                let edges = CDivC (CNat mc) step
-                    calls = CAdd [edges, CN 1]
-                    (w, a, l) = perCall n
-                    whole = (simp (CMul [calls, w]), simp (CMul [calls, a]), simp (CMul [calls, l]))
-                    -- a varying parameter left the per-call bound opaque; try
-                    -- charging the exit path once, at its final arguments
-                    (w', a', l') = case ns of
-                      [_] | any varying (triple whole), Just split <- exitSplit done grp n edges,
-                            not (any varying (triple split)) -> split
-                      _ -> whole
-                 in (n, bounded n (CostEq w' a' l' (ceSteps (bodies M.! n))))
-              triple (x, y, z) = [x, y, z]
-           in foldr (\(n, e) acc -> M.insert n e acc) done (map eqFor ms)
-        -- Unmeasured or branching recursion: the call count is unknown, so work is opaque,
-        -- but a group none of whose bodies allocates per call allocates
-        -- nothing however often it runs (a list walk, a search)
-        _ ->
-          let grp = S.fromList ns
-              allocFree = all (\n -> simp (ceAlloc (plain done grp n)) == CN 0) ns
-              eqOf n = if allocFree then CostEq (CO n) (CN 0) (CO n) [] else opaqueEq n
-           in foldr (\n acc -> M.insert n (eqOf n) acc) done ns
-    opaqueEq n = CostEq (CO n) (CO n) (CO n) []
-    -- A caller substitutes its callees' equations whole, so a term grows with
-    -- the depth of the call graph under it: a large program's top functions
-    -- reached millions of nodes and the simplifier (which sorts a max's arms,
-    -- comparing trees) took minutes. Past `costLimit` nodes an equation says
-    -- nothing a reader or a region decision uses; the function is then
-    -- opaque, as an unmeasured recursion is: never an understatement.
-    -- each component on its own, and only when something asks for it: most
-    -- equations are never read whole (the region analysis reads allocation)
-    bounded n (CostEq w a l steps) = CostEq (cap w) (cap a) (cap l) steps
-      where cap c = if largerThan costLimit c then CO n else c
-
-    -- A decreasing measure does not bound other arguments: an accumulator
-    -- can double at each step. Preserve a parameter-dependent per-call cost
-    -- only when that parameter is forwarded unchanged on every recursive
-    -- edge. A later solver may prove useful monotone bounds; guessing the
-    -- initial argument here would understate both work and live allocation.
-    stableCost = stableCostWith M.empty
-    -- `grown`: a varying parameter's length, replaced by its bound at the
-    -- final call (see exitSplit)
-    stableCostWith grown stable = walk
-      where
-        keep p atom = if any (\q -> p == q || (q ++ ".#") `isPrefixOf` p) (S.toList stable)
-          then atom else (case atom of CP _ -> CV; _ -> CO) (varyingTag ++ p)
-        walk = \case
-          c@(CP p) -> keep p c
-          CLen p | Just g <- M.lookup p grown -> g
-          c@(CLen p) -> keep p c
-          c@(CW p) -> keep p c
-          c@(CA p) -> keep p c
-          CAdd xs -> CAdd (map walk xs)
-          CMul xs -> CMul (map walk xs)
-          CMax xs -> CMax (map walk xs)
-          CNat e -> CNat (walk e)
-          CDivC e k -> CDivC (walk e) k
-          c -> c
-    varyingTag = "varying-recursive-parameter:"
-    varying = \case
-      CO t -> varyingTag `isPrefixOf` t
-      CV t -> varyingTag `isPrefixOf` t
-      CAdd xs -> any varying xs
-      CMul xs -> any varying xs
-      CMax xs -> any varying xs
-      CNat e -> varying e
-      CDivC e _ -> varying e
-      _ -> False
-
-    -- A linear measured recursion is a chain of calls: every call but the
-    -- last takes a path that makes the recursive call, and the last takes
-    -- one that does not. So a chain of at most calls = edges + 1 calls
-    -- costs at most
-    --   edges * (the recursive paths, over stable parameters)
-    --   + (the exit paths, once, at the final arguments).
-    -- An accumulator that every recursive edge passes on unchanged or with
-    -- at most k cells consed in front ends with length <= its entry length
-    -- + k * edges, where edges = calls - 1 = the measure's step count. This
-    -- is what lets `mapGo f xs acc = ... Nil -> reverse acc` charge its
-    -- final reverse once instead of an opaque amount on every call. Other
-    -- varying parameters stay opaque, and the caller keeps the plain bound
-    -- unless the split removes every varying term.
-    exitSplit done grp n edges =
-      let (ps, body) = prog M.! n
-          sub = M.fromList [(p, CP p) | p <- ps]
-          costOf b = let R w a l _ = costE done grp (M.fromList [(p, p) | p <- ps]) sub b in (w, a, l)
-          stable = stableArgs grp n (ps, body)
-          grown = M.fromList [ (p, CAdd [CLen p, CMul [CN k, edges]])
-                             | (p, k) <- M.toList (lengthGrowth grp n (ps, body)), S.notMember p stable ]
-          (rw, ra, rl) = costOf (recPaths grp S.empty body)
-          (bw, ba, bl) = costOf (exitPaths grp S.empty body)
-          onRec = stableCost stable
-          onExit = stableCostWith grown stable
-          total r b = simp (CAdd [CMul [edges, onRec r], onExit b])
-       in Just (total rw bw, total ra ba, total rl bl)
-
-    callsGroup grp = go
-      where
-        go bound = \case
-          CVar v -> S.member v grp && S.notMember v bound
-          CApp a b -> go bound a || go bound b
-          CLam xs b -> go (bound <> S.fromList xs) b
-          CLet x a b -> go bound a || go (S.insert x bound) b
-          CIf c t f -> any (go bound) [c, t, f]
-          CMk _ _ fs -> any (go bound) fs
-          CTagEq _ _ x -> go bound x
-          CProj _ x -> go bound x
-          _ -> False
-    -- only the paths that make a group call (a path that does not becomes a
-    -- dead arm); the split stays at branches and lets whose own condition or
-    -- bound value makes no call, and keeps everything else whole
-    recPaths grp bound e
-      | not (callsGroup grp bound e) = CErr "exit path"
-      | CIf c t f <- e, not (callsGroup grp bound c) = CIf c (recPaths grp bound t) (recPaths grp bound f)
-      | CLet x a b <- e, not (callsGroup grp bound a) = CLet x a (recPaths grp (S.insert x bound) b)
-      | otherwise = e
-    -- only the paths that make no group call: an expression every path of
-    -- which makes one becomes a dead arm, and anything unsure stays whole
-    exitPaths grp bound e
-      | not (callsGroup grp bound e) = e
-      | mustCall grp bound e = CErr "recursive path"
-      | CIf c t f <- e, not (callsGroup grp bound c) = CIf c (exitPaths grp bound t) (exitPaths grp bound f)
-      | CLet x a b <- e, not (callsGroup grp bound a) = CLet x a (exitPaths grp (S.insert x bound) b)
-      | otherwise = e
-    -- every evaluation of the expression makes a group call (strict
-    -- positions only; a lambda body need not run)
-    mustCall grp = go
-      where
-        go bound = \case
-          app@CApp {} ->
-            let (h, args) = spineOf app
-             in case h of
-                  CVar g | S.member g grp && S.notMember g bound -> True
-                  _ -> any (go bound) (h : args)
-          CLet x a b -> go bound a || go (S.insert x bound) b
-          CIf c t f -> go bound c || (go bound t && go bound f)
-          CMk _ _ fs -> any (go bound) fs
-          CTagEq _ _ x -> go bound x
-          CProj _ x -> go bound x
-          _ -> False
-
-    -- per parameter, the most list cells any self-call conses in front of
-    -- it (0: forwarded unchanged); absent when some self-call passes anything
-    -- else in its position, or the function calls itself unsaturated
-    lengthGrowth grp owner (ps, body) =
-      case edgesOf S.empty M.empty body of
-        Nothing -> M.empty
-        Just calls ->
-          M.fromList [ (p, k) | (i, p) <- zip [0 :: Int ..] ps
-                     , Just ks <- [mapM (\args -> growth p (args !! i)) calls]
-                     , let k = maximum (0 : ks) ]
-      where
-        arity = length ps
-        -- the arguments of each self-call, each argument as its growth over
-        -- (parameter, cells) where known
-        edgesOf bound al = \case
-          CLet x a b -> (++) <$> edgesOf bound al a
-                             <*> edgesOf (S.insert x bound) (maybe (M.delete x al) (\g -> M.insert x g al) (shape bound al a)) b
-          CLam xs b -> edgesOf (bound <> S.fromList xs) (foldr M.delete al xs) b
-          CIf c t f -> concat <$> mapM (edgesOf bound al) [c, t, f]
-          CMk _ _ fs -> concat <$> mapM (edgesOf bound al) fs
-          CTagEq _ _ x -> edgesOf bound al x
-          CProj _ x -> edgesOf bound al x
-          app@CApp {} ->
-            let (h, args) = spineOf app
-             in case h of
-                  CVar g | S.member g grp && S.notMember g bound ->
-                    if g == owner && length args == arity
-                      then (\inner -> map (shape bound al) args : inner) <$> (concat <$> mapM (edgesOf bound al) args)
-                      else Nothing
-                  _ -> concat <$> mapM (edgesOf bound al) (h : args)
-          CVar g | S.member g grp && S.notMember g bound -> Nothing
-          _ -> Just []
-        -- an expression's shape: some parameter with k cells in front
-        shape bound al = \case
-          CVar x | Just g <- M.lookup x al -> Just g
-                 | x `elem` ps, S.notMember x bound -> Just (x, 0)
-          CMk 2 1 [_, rest] -> bump <$> shape bound al rest
-          e -> case spineOf e of
-            (CVar c, [_, rest]) | S.notMember c bound, isCons c -> bump <$> shape bound al rest
-            _ -> Nothing
-        bump (p, k) = (p, k + 1)
-        isCons c = case M.lookup c prog of
-          Just (cps, CMk 2 1 fs) -> length cps == 2 && length fs == 2
-          _ -> False
-        growth p = \case
-          Just (q, k) | q == p -> Just k
-          _ -> Nothing
-
-    stableArgs grp owner (ps,body) = scan (S.fromList ps) (M.fromList [(p,p) | p<-ps]) body
-      where
-        allParams = S.fromList ps
-        meet = foldr S.intersection allParams
-        value aliases (CVar x) = M.lookup x aliases
-        value _ _ = Nothing
-        scan bound aliases = \case
-          CLet x a b ->
-            let aliases' = maybe (M.delete x aliases) (\p -> M.insert x p aliases) (value aliases a)
-            in scan bound aliases a `S.intersection` scan (S.insert x bound) aliases' b
-          CLam xs b -> scan (bound<>S.fromList xs) (foldr M.delete aliases xs) b
-          CIf c a b -> meet (map (scan bound aliases) [c,a,b])
-          CMk _ _ xs -> meet (map (scan bound aliases) xs)
-          CTagEq _ _ x -> scan bound aliases x
-          CProj _ x -> scan bound aliases x
-          app@CApp {} ->
-            let (h,args) = spineOf app
-                nested = meet (map (scan bound aliases) (h:args))
-            in case h of
-              CVar n | S.member n grp && S.notMember n bound -> nested `S.intersection`
-                (if n == owner then S.fromList [p | (p,a)<-zip ps args, value aliases a == Just p] else S.empty)
-              _ -> nested
-          _ -> allParams
-
-    -- A termination measure bounds recursive DEPTH, not the number of
-    -- invocations in a branching call tree. The linear multiplier above is
-    -- valid only when at most one saturated group call executes on any path.
-    -- Count strict arguments/conditions/sequences, take max across exclusive
-    -- branches, and refuse escaped/partial recursive entries: an indirect
-    -- consumer can invoke those an unknown number of times. Lexical bindings
-    -- cannot acquire the authority of a global with the same spelling.
-    linearCalls grp (ps,body) = case count (S.fromList ps) body of Just n -> n <= 1; Nothing -> False
-      where
-        add a b = (+) <$> a <*> b
-        total = foldr add (Just (0 :: Integer))
-        count bound = \case
-          CVar n | S.member n grp && S.notMember n bound -> Nothing
-          CVar _ -> Just 0
-          CInt _ -> Just 0
-          CStr _ -> Just 0
-          CErr _ -> Just 0
-          CLet n a b -> add (count bound a) (count (S.insert n bound) b)
-          CIf c a b -> add (count bound c) (max <$> count bound a <*> count bound b)
-          CMk _ _ xs -> total (map (count bound) xs)
-          CTagEq _ _ x -> count bound x
-          CProj _ x -> count bound x
-          CLam ps b -> case count (bound<>S.fromList ps) b of Just 0 -> Just 0; _ -> Nothing
-          app@CApp {} ->
-            let (h,args) = spineOf app
-                nested = total (map (count bound) args)
-            in case h of
-              CVar n | S.member n grp && S.notMember n bound ->
-                if length args == length (fst (prog M.! n)) then add (Just 1) nested else Nothing
-              _ -> add (count bound h) nested
-
-    -- the measure as a cost over this function's CORE parameter names
-    measureFor n = do
-      m <- M.lookup n measures
-      let (ps, _) = prog M.! n
-          ren = M.fromList (zip (mParams m) ps)
-          core x = M.findWithDefault x x ren
-      case mKind m of
-        MStructural x -> Just (CLen (core x), mStep m)
-        MLinear cs k0 -> Just (CAdd ([CMul [CN c, CP (core x)] | (x, c) <- M.toList cs, c /= 0] ++ [CN k0]), mStep m)
-
-    -- (work, alloc, live, per-step loop costs) of an expression
-    costE :: M.Map Name CostEq -> S.Set Name -> M.Map Name Name -> M.Map Name Cost -> Core -> R
-    costE done grp params sub = go
-      where
-        -- the clause lowering binds each pattern variable to its argument
-        -- (`let f = a1_7`): both names stand for the parameter
-        paramOf v = M.lookup v params
-        zero = R (CN 0) (CN 0) (CN 0) []
-        -- allocation stays in the pool: live follows alloc
-        alloc w a = R w a a []
-        plus (R w1 a1 l1 s1) (R w2 a2 l2 s2) = R (CAdd [w1, w2]) (CAdd [a1, a2]) (CAdd [l1, l2]) (s1 ++ s2)
-        sumR = foldr plus zero
-        branch (R w1 a1 l1 s1) (R w2 a2 l2 s2) = R (CMax [w1, w2]) (CMax [a1, a2]) (CMax [l1, l2]) (s1 ++ s2)
-        go e = case e of
-          CVar v
-            | S.member v globals, M.notMember v sub -> -- a global as a value: a closure cell
-                let ar = length (fst (prog M.! v)) in alloc (CN 1) (CN (cellBytes (max 1 ar)))
-            | otherwise -> zero
-          CInt _ -> zero
-          CStr _ -> zero
-          CErr _ -> zero
-          CLam _ _ -> alloc (CO "unlifted-lambda") (CO "unlifted-lambda")
-          CLet x a b ->
-            let ra = go a
-                sub' = M.insert x (fromMaybe (CV "?") (symOf a)) sub
-                params' = case a of
-                  CVar v | Just p <- paramOf v -> M.insert x p params
-                  _ | Just p <- sameMapLin a -> M.insert x p params
-                    | Just p <- mapLinRead a -> M.insert (mapLinReadKey x) p (M.delete x params)
-                  _ -> M.delete x params
-             in plus ra (costE done grp params' sub' b)
-          CIf c t f -> plus (alloc (CN 1) (CN 0)) (plus (go c) (branch (go t) (go f)))
-          CMk _ _ fs -> plus (alloc (CN 1) (CN (cellBytes (length fs)))) (sumR (map go fs))
-          CTagEq _ _ x -> plus (alloc (CN 1) (CN 0)) (go x)
-          CProj _ x -> plus (alloc (CN 1) (CN 0)) (go x)
-          CApp {} -> app (spineOf e)
-
-        app (h, args) =
-          let rargs = sumR (map go args)
-           in case h of
-                CVar g
-                  | M.member g sub -> case paramOf g of
-                      Just p -> plus (R (CAdd [CN 1, CW p]) (CA p) (CA p) []) rargs
-                      Nothing -> plus (alloc (CAdd [CN 1, CO "?"]) (CO "?")) rargs
-                  | S.member g grp, M.notMember g sub ->
-                      -- a call within the recursive group: one unit; the
-                      -- call-count factor multiplies in above
-                      plus (alloc (CN 1) (CN 0)) rargs
-                  | S.member g globals, M.notMember g sub ->
-                      let (ps, _) = prog M.! g
-                          ar = length ps
-                          CostEq gw ga gl _ = fromMaybe (opaqueEq g) (seen done g)
-                       in if length args < ar
-                            then -- fpr_applyN reserves full arity, not just supplied arguments.
-                              -- pap_t = header + fn/arity/nargs + arity value slots (64-bit model).
-                              plus (alloc (CN 1) (CN (32 + 8 * fromIntegral ar))) rargs
-                            else if length args > ar
-                              then -- the returned callable's arity/body/allocation are not known here
-                                plus (R (CAdd [CN 1, CO ("over-application:" ++ g)])
-                                  (CO ("over-application:" ++ g)) (CO ("over-application:" ++ g)) []) rargs
-                            else
-                              let vals = M.fromList [(p, fromMaybe (CV "?") (symOf a)) | (p, a) <- zip ps args]
-                                  lens = M.fromList [(p, lenOf a) | (p, a) <- zip ps args]
-                                  works = M.fromList [(p, fnWork a) | (p, a) <- zip ps args]
-                                  allocs = M.fromList [(p, fnAlloc a) | (p, a) <- zip ps args]
-                                  inst bound = substC vals (admitLengths bound ps args lens) works allocs bound
-                                  extra = length args - ar -- over-application: one apply each
-                               in plus (R (CAdd [CN (1 + fromIntegral extra), inst gw]) (inst ga) (inst gl) []) rargs
-                  -- Sys.arena g: g's allocations live only until the arena is
-                  -- torn down; the caller's pool gets the closure and a copy
-                  -- of the result (a size the pass does not know)
-                  | g == "Sys.arena", [f] <- args ->
-                      let fw = fnWork f
-                          fa = fnAlloc f
-                       in plus (R (CAdd [CN 2, fw]) (CAdd [CN 24, CO "?len"]) (CAdd [fa, CN 24, CO "?len"]) []) rargs
-                  | g == "Sys.loop", [_, step] <- args ->
-                      let sw = fnWork step
-                          sa = fnAlloc step
-                       in plus (R (CO "loop:Sys.loop") (CO "?len") (CAdd [sa, CMul [CN 2, CO "?len"]]) [(sw, sa, sa)]) rargs
-                  -- Sys.loopWith v s step: a PERSISTENT loop.  Its total work is
-                  -- not bounded by anything in the program (it runs until the
-                  -- step says stop), so it is the opaque loop; what IS bounded is
-                  -- one step, reported separately.  Each step is an arena: live
-                  -- is one step's allocation plus the state held at most twice.
-                  | g == "Sys.loopWith", [_, _, step] <- args ->
-                      let sw = fnWork step
-                          sa = fnAlloc step
-                       in plus (R (CO "loop:Sys.loopWith") (CO "?len") (CAdd [sa, CMul [CN 2, CO "?len"]]) [(sw, sa, sa)]) rargs
-                  -- sortListWith cmp xs (List.sortWith's engine, runtime.c): a
-                  -- bottom-up merge calls `cmp` at most n·⌈log2 n⌉ times, and
-                  -- ⌈log2 n⌉ <= 62 for any list a 64-bit (or 32-bit) word can
-                  -- count, so 62·n comparisons bound it linearly.  The rest is
-                  -- one walk to count, one to gather, n fresh cons cells
-                  -- (24 bytes each), and 3n words (24n bytes) of raw scratch
-                  -- that are live during the sort and freed before it returns.
-                  | g == "sortListWith", [f, xs] <- args ->
-                      let n = lenOf xs
-                          cmps = CMul [CN 62, n]
-                          w = CAdd [CN 1, CMul [CN 3, n], CMul [cmps, CAdd [CN 1, fnWork f]]]
-                          a = CAdd [CMul [CN 24, n], CMul [cmps, fnAlloc f]]
-                       in plus (R w a (CAdd [a, CMul [CN 24, n]]) []) rargs
-                  -- the MapLin engine (runtime/vec.c; docs/2026-11-10-MUTMAP.md).
-                  -- `len m` of a MapLin is its slot count C (a power of two,
-                  -- at most 3/4 full); `len k` the key's length (String
-                  -- bytes; an Int key's is unknown here, and costs 1).  A
-                  -- probe visits at most C slots and compares |k| bytes
-                  -- only where the stored hash is equal; growth to 2C
-                  -- re-places every entry by its stored hash, at most 2C
-                  -- slots each in the worst (flooded) case, and is charged
-                  -- to the insert that triggers it.  Columns: 3 words per
-                  -- slot plus 3 column headers and the 8-slot minimum.
-                  | Just r <- mapLinCost g args -> plus r rargs
-                  | Just (pw, pa) <- primCostOf g (map lenOf args) -> plus (alloc pw pa) rargs
-                  | otherwise -> plus (alloc (CAdd [CN 1, CO g]) (CO g)) rargs -- an undeclared primitive
-                _ -> plus (go h) (plus (alloc (CAdd [CN 1, CO "?"]) (CO "?")) rargs)
-
-        -- the Int-linear fragment of an argument, over the caller's parameters
-        symOf = \case
-          CInt k -> Just (CN k)
-          CVar v
-            | Just p <- paramOf v -> Just (CP p)
-            | Just c <- M.lookup v sub, not (hasOmega c) -> Just c
-          CProj i (CVar v) | Just p <- paramOf v -> Just (CP (p ++ ".#" ++ show i)) -- an Int field of a parameter
-          CApp (CApp (CVar "+") a) b -> (\x y -> CAdd [x, y]) <$> symOf a <*> symOf b
-          CApp (CApp (CVar "-") a) b -> (\x y -> CAdd [x, CMul [CN (-1), y]]) <$> symOf a <*> symOf b
-          CApp (CApp (CVar "*") (CInt k)) b -> (\y -> CMul [CN k, y]) <$> symOf b
-          CApp (CApp (CVar "*") a) (CInt k) -> (\x -> CMul [CN k, x]) <$> symOf a
-          _ -> Nothing
-        -- the length of an argument: a parameter's own length, or unknown
-        lenOf a = case a of
-          CVar v | Just p <- paramOf v -> CLen p
-          CVar v | Just c <- M.lookup v sub, isSize c -> lenOfSym c -- a let-bound field of a parameter
-          CProj i (CVar v) | Just p <- paramOf v -> CLen (p ++ ".#" ++ show i) -- a field of a parameter: its length
-          CStr str -> CN (fromIntegral (length str))
-          CMk 2 0 [] -> CN 0 -- builtin Nil, not any nullary constructor
-          CMk 2 1 [_, rest] -> CAdd [CN 1, lenOf rest] -- a cons cell: a literal list
-          _ -> case spineOf a of
-            -- constructors are globals whose body is the cell: a literal
-            -- list is Cons applied to an element and the rest
-            (CVar c, [_, rest]) | isListCon c 1 2 -> CAdd [CN 1, lenOf rest]
-            (CVar c, []) | isListCon c 0 0 -> CN 0
-            -- a call to a function with a declared result size: substitute
-            (CVar g, gargs)
-              | M.notMember g sub, Just sz <- sizeOf g,
-                Just (ps, _) <- M.lookup g prog,
-                length gargs == length ps ->
-                  substC
-                    (M.fromList [(p, fromMaybe (CV "?") (symOf x)) | (p, x) <- zip ps gargs])
-                    (admitLengths sz ps gargs (M.fromList [(p, lenOf x) | (p, x) <- zip ps gargs]))
-                    M.empty
-                    M.empty
-                    sz
-            _ -> CO "?len" -- the length of a computed value (a rendered string, a built list)
-        -- A verified result-size upper bound is not an exact length. It
-        -- cannot be substituted into a decreasing resource expression. Keep
-        -- such arguments opaque and non-cancellable instead of guessing.
-        admitLengths bound ps args lengths
-          | M.null declared && M.null verifiedSizes = lengths
-          | monotoneLengths bound = lengths
-          | otherwise = M.fromList [(p,if exactLength x then M.findWithDefault (CO "?len") p lengths
-                                else CV ("?length:" ++ p)) | (p,x)<-zip ps args]
-        exactLength = \case
-          CVar v | Just _ <- paramOf v -> True
-          CVar v | Just c <- M.lookup v sub, isSize c -> True
-          CProj _ (CVar v) | Just _ <- paramOf v -> True
-          CStr _ -> True
-          CMk 2 0 [] -> True
-          CMk 2 1 [_,rest] -> exactLength rest
-          a -> case spineOf a of
-            (CVar c,[]) | isListCon c 0 0 -> True
-            (CVar c,[_,rest]) | isListCon c 1 2 -> exactLength rest
-            _ -> False
-        isSize = \case
-          CP _ -> True
-          _ -> False
-        lenOfSym = \case
-          CP p -> CLen p
-          c -> c
-        isListCon c variant ar = case if M.member c sub then Nothing else M.lookup c prog of
-          Just (ps, CMk 2 actual fs) -> actual == variant && length ps == ar && length fs == ar
-          _ -> False
-        -- the per-application cost of a function-valued argument
-        fnWork a = case spineOf a of
-          (CVar g, []) | Just p <- paramOf g -> CW p
-          (CVar g, _) | S.member g globals, M.notMember g sub -> opaqueParams (ceWork (fromMaybe (opaqueEq g) (seen done g)))
-          _ -> CO "?"
-        fnAlloc a = case spineOf a of
-          (CVar g, []) | Just p <- paramOf g -> CA p
-          (CVar g, _) | S.member g globals, M.notMember g sub -> opaqueParams (ceAlloc (fromMaybe (opaqueEq g) (seen done g)))
-          _ -> CO "?"
-        -- A MapLin handed back by an operation that cannot grow it has the
-        -- slot count it came in with: its `len` is the parameter's.  A read
-        -- answers (result, map); the map is field 1 of the pair.
-        sameMapLin a = case a of
-          CProj 1 (CVar t) -> M.lookup (mapLinReadKey t) params
-          _ -> case spineOf a of
-            (CVar g, args@(_ : _))
-              | g `elem` ["mapLinSetAt", "mapLinRemoveAt", "mapLinRemove",
-                          "fixedmapSetAt", "fixedmapRemoveAt", "fixedmapRemove", "fixedmapGrowable"], CVar v <- last args -> paramOf v
-            _ -> Nothing
-        mapLinRead a = case spineOf a of
-          (CVar g, args@(_ : _))
-            | g `elem` ["mapLinSlot", "mapLinValueAt", "mapLinSize", "mapLinCapacity", "mapLinFold", "mapLinToList",
-                        -- a FixedMap never grows, so its inserts answer (stored?, the same map)
-                        "fixedmapSlot", "fixedmapValueAt", "fixedmapSize", "fixedmapCapacity", "fixedmapFold", "fixedmapToList",
-                        "fixedmapInsert", "fixedmapInsertWith"],
-              CVar v <- last args -> paramOf v
-          _ -> Nothing
-        -- (work, alloc, live) of one MapLin primitive call, args costed by the caller
-        mapLinCost g args = case (g, args) of
-          ("strHash", [k]) -> Just (alloc (CAdd [CN 1, lenOf k]) (CN 0))
-          ("intHash", [_]) -> Just (alloc (CN 1) (CN 0))
-          ("mapLinStrings", [n]) -> Just (fresh (natOf n))
-          ("mapLinInts", [n]) -> Just (fresh (natOf n))
-          ("mapLinReserve", [n, m]) ->
-            let c = lenOf m
-                nn = slotsFor (natOf n)
-             in Just (R (CAdd [CN 1, CMul [CN 3, nn], c, CMul [c, nn]]) (CAdd [CN 48, CMul [CN 24, nn]])
-                        (CAdd [CN 48, CMul [CN 24, nn], CMul [CN 24, c]]) [])
-          ("mapLinInsert", [k, _, m]) -> Just (insertR k m)
-          ("mapLinInsertWith", [f, k, _, m]) -> Just (plus (insertR k m) (R (fnWork f) (fnAlloc f) (fnAlloc f) []))
-          ("mapLinSlot", [k, m]) -> Just (alloc (probeW k m) (CN 24))
-          ("mapLinValueAt", [_, _]) -> Just (alloc (CN 1) (CN 24))
-          ("mapLinSetAt", [_, _, _]) -> Just (alloc (CN 1) (CN 0))
-          ("mapLinRemoveAt", [_, m]) -> Just (alloc (CAdd [CN 1, lenOf m]) (CN 0))
-          ("mapLinRemove", [k, m]) -> Just (alloc (CAdd [probeW k m, lenOf m]) (CN 0))
-          ("mapLinSize", [_]) -> Just (alloc (CN 1) (CN 24))
-          ("mapLinCapacity", [_]) -> Just (alloc (CN 1) (CN 24))
-          -- one call of f per entry (at most C), each through two
-          -- partial applications of at most 56 bytes, freed at once
-          ("mapLinFold", [f, _, m]) ->
-            let c = lenOf m
-             in Just (R (CAdd [CN 1, CMul [c, CAdd [CN 4, fnWork f]]])
-                        (CAdd [CN 24, CMul [c, CAdd [CN 112, fnAlloc f]]])
-                        (CAdd [CN 24, CMul [c, CAdd [CN 112, fnAlloc f]]]) [])
-          -- a (key, value) pair and a cell per entry, and the Nil
-          ("mapLinToList", [m]) -> let c = lenOf m in Just (alloc (CAdd [CN 1, c]) (CAdd [CN 32, CMul [CN 48, c]]))
-          ("mapLinFree", [_]) -> Just (alloc (CN 1) (CN 0))
-          -- std/fixedmap: the same table, never grown.  An insert is one
-          -- probe sequence (at most C slots; the runtime's limit of n <= 3C/4
-          -- entries makes it at most n + 1, which the pass cannot name), a
-          -- store, and the (stored?, map) pair: no growth term at all.
-          ("fixedmapStrings", [n]) -> Just (fresh (natOf n))
-          ("fixedmapInts", [n]) -> Just (fresh (natOf n))
-          ("fixedmapInsert", [k, _, m]) -> Just (alloc (CAdd [probeW k m, CN 4]) (CN 24))
-          ("fixedmapInsertWith", [f, k, _, m]) -> Just (plus (alloc (CAdd [probeW k m, CN 4]) (CN 24)) (R (fnWork f) (fnAlloc f) (fnAlloc f) []))
-          ("fixedmapCapacity", [_]) -> Just (alloc (CN 1) (CN 24))
-          ("fixedmapGrowable", [_]) -> Just (alloc (CN 1) (CN 0))
-          (_, _) | Just g' <- stripPrefix "fixedmap" g -> mapLinCost ("mapLin" ++ g') args
-          _ -> Nothing
-          where
-            natOf n = mkNat (fromMaybe (CO "?n") (symOf n))
-            -- the slots that hold n entries at 3/4: below 8n/3 + 8
-            slotsFor n = CAdd [CN 8, CMul [CN 3, n]]
-            fresh n = let nn = slotsFor n in alloc (CAdd [CN 1, CMul [CN 3, nn]]) (CAdd [CN 160, CMul [CN 24, nn]])
-            probeW k m = let c = lenOf m; kl = lenOf k in CAdd [CN 1, kl, CMul [c, CAdd [CN 1, kl]]]
-            -- probe, then (at worst) grow C -> 2C: clear 2C slots, scan C, place C entries at <= 2C probes each
-            insertR k m =
-              let c = lenOf m
-               in R (CAdd [probeW k m, CN 25, CMul [CN 7, c], CMul [CN 2, c, c]])
-                    (CAdd [CN 240, CMul [CN 48, c]])
-                    (CAdd [CN 240, CMul [CN 72, c]]) []
+      [(n, n, dependencies M.! n) | n <- S.toList names])
+    step done (AcyclicSCC n) = M.insert n (costPlain ctx done S.empty n) done
+    step done (CyclicSCC ns) = costRecursiveGroup ctx done ns
 
 -- Monotonicity in all structural lengths. Signed scalar factors need a
 -- nonnegative proof before multiplying a size-dependent expression.
@@ -1258,3 +713,499 @@ evalConst :: Cost -> Maybe Integer
 evalConst c = case simp c of
   CN n -> Just n
   _ -> Nothing
+
+-- Helpers
+
+data CostCtx = CostCtx
+  { ccVerifiedSizes :: M.Map Name Cost,
+    ccMeasures :: M.Map Name Measure,
+    ccDeclared :: M.Map Name Declared,
+    ccProg :: Prog,
+    ccGlobals :: S.Set Name
+  }
+
+effectiveEq :: M.Map Name Declared -> Name -> CostEq -> CostEq
+effectiveEq declared n e@(CostEq w a l _) = case M.lookup n declared of
+  Just d -> e {ceWork = fromMaybe w (dWork d), ceAlloc = fromMaybe a (dAlloc d), ceLive = fromMaybe l (dLive d)}
+  Nothing -> e
+
+opaqueEq :: Name -> CostEq
+opaqueEq n = CostEq (CO n) (CO n) (CO n) []
+
+boundedEq :: Name -> CostEq -> CostEq
+boundedEq n (CostEq w a l steps) = CostEq (cap w) (cap a) (cap l) steps
+  where
+    cap c = if largerThan costLimit c then CO n else c
+
+costPlain :: CostCtx -> M.Map Name CostEq -> S.Set Name -> Name -> CostEq
+costPlain ctx done grp n =
+  let (ps, body) = ccProg ctx M.! n
+      sub = M.fromList [(p, CP p) | p <- ps]
+      R w a l steps = costExpr ctx done grp (M.fromList [(p, p) | p <- ps]) sub body
+   in boundedEq n (CostEq (simp w) (simp a) (simp l) [(simp x, simp y, simp z) | (x, y, z) <- steps])
+
+costRecursiveGroup :: CostCtx -> M.Map Name CostEq -> [Name] -> M.Map Name CostEq
+costRecursiveGroup ctx done ns =
+  case mapM (\n -> (,) n <$> measureFor ctx n) ns of
+    Just ms | all (linearCalls (ccProg ctx) (S.fromList ns) . (ccProg ctx M.!)) ns ->
+      let grp = S.fromList ns
+          bodies = M.fromList [(n, costPlain ctx done grp n) | n <- ns]
+          stable = M.fromList [(n, stableArgs grp n (ccProg ctx M.! n)) | n <- ns]
+          perCall n =
+            let CostEq w a l _ = bodies M.! n
+                partners = [bodies M.! g | g <- ns, g /= n]
+                bounded = stableCost (stable M.! n)
+             in ( CMax (bounded w : [opaqueParams (ceWork b) | b <- partners]),
+                  CMax (bounded a : [opaqueParams (ceAlloc b) | b <- partners]),
+                  CMax (bounded l : [opaqueParams (ceLive b) | b <- partners])
+                )
+          eqFor (n, (mc, step)) =
+            let edges = CDivC (CNat mc) step
+                calls = CAdd [edges, CN 1]
+                (w, a, l) = perCall n
+                whole = (simp (CMul [calls, w]), simp (CMul [calls, a]), simp (CMul [calls, l]))
+                (w', a', l') = case ns of
+                  [_] | any isVarying (triple whole), Just split <- exitSplit ctx done grp n edges,
+                        not (any isVarying (triple split)) -> split
+                  _ -> whole
+             in (n, boundedEq n (CostEq w' a' l' (ceSteps (bodies M.! n))))
+          triple (x, y, z) = [x, y, z]
+       in foldr (\(n, e) acc -> M.insert n e acc) done (map eqFor ms)
+    _ ->
+      let grp = S.fromList ns
+          allocFree = all (\n -> simp (ceAlloc (costPlain ctx done grp n)) == CN 0) ns
+          eqOf n = if allocFree then CostEq (CO n) (CN 0) (CO n) [] else opaqueEq n
+       in foldr (\n acc -> M.insert n (eqOf n) acc) done ns
+
+varyingTag :: String
+varyingTag = "varying-recursive-parameter:"
+
+stableCost :: S.Set Name -> Cost -> Cost
+stableCost = stableCostWith M.empty
+
+stableCostWith :: M.Map Name Cost -> S.Set Name -> Cost -> Cost
+stableCostWith grown stable = walk
+  where
+    keep p atom = if any (\q -> p == q || (q ++ ".#") `isPrefixOf` p) (S.toList stable)
+      then atom else (case atom of CP _ -> CV; _ -> CO) (varyingTag ++ p)
+    walk = \case
+      c@(CP p) -> keep p c
+      CLen p | Just g <- M.lookup p grown -> g
+      c@(CLen p) -> keep p c
+      c@(CW p) -> keep p c
+      c@(CA p) -> keep p c
+      CAdd xs -> CAdd (map walk xs)
+      CMul xs -> CMul (map walk xs)
+      CMax xs -> CMax (map walk xs)
+      CNat e -> CNat (walk e)
+      CDivC e k -> CDivC (walk e) k
+      c -> c
+
+isVarying :: Cost -> Bool
+isVarying = \case
+  CO t -> varyingTag `isPrefixOf` t
+  CV t -> varyingTag `isPrefixOf` t
+  CAdd xs -> any isVarying xs
+  CMul xs -> any isVarying xs
+  CMax xs -> any isVarying xs
+  CNat e -> isVarying e
+  CDivC e _ -> isVarying e
+  _ -> False
+
+exitSplit :: CostCtx -> M.Map Name CostEq -> S.Set Name -> Name -> Cost -> Maybe (Cost, Cost, Cost)
+exitSplit ctx done grp n edges =
+  let (ps, body) = ccProg ctx M.! n
+      sub = M.fromList [(p, CP p) | p <- ps]
+      costOf b = let R w a l _ = costExpr ctx done grp (M.fromList [(p, p) | p <- ps]) sub b in (w, a, l)
+      stable = stableArgs grp n (ps, body)
+      grown = M.fromList [ (p, CAdd [CLen p, CMul [CN k, edges]])
+                         | (p, k) <- M.toList (lengthGrowth (ccProg ctx) grp n (ps, body)), S.notMember p stable ]
+      (rw, ra, rl) = costOf (recPaths grp S.empty body)
+      (bw, ba, bl) = costOf (exitPaths grp S.empty body)
+      onRec = stableCost stable
+      onExit = stableCostWith grown stable
+      total r b = simp (CAdd [CMul [edges, onRec r], onExit b])
+   in Just (total rw bw, total ra ba, total rl bl)
+
+callsGroup :: S.Set Name -> S.Set Name -> Core -> Bool
+callsGroup grp = go
+  where
+    go bound = \case
+      CVar v -> S.member v grp && S.notMember v bound
+      CApp a b -> go bound a || go bound b
+      CLam xs b -> go (bound <> S.fromList xs) b
+      CLet x a b -> go bound a || go (S.insert x bound) b
+      CIf c t f -> any (go bound) [c, t, f]
+      CMk _ _ fs -> any (go bound) fs
+      CTagEq _ _ x -> go bound x
+      CProj _ x -> go bound x
+      _ -> False
+
+recPaths :: S.Set Name -> S.Set Name -> Core -> Core
+recPaths grp bound e
+  | not (callsGroup grp bound e) = CErr "exit path"
+  | CIf c t f <- e, not (callsGroup grp bound c) = CIf c (recPaths grp bound t) (recPaths grp bound f)
+  | CLet x a b <- e, not (callsGroup grp bound a) = CLet x a (recPaths grp (S.insert x bound) b)
+  | otherwise = e
+
+exitPaths :: S.Set Name -> S.Set Name -> Core -> Core
+exitPaths grp bound e
+  | not (callsGroup grp bound e) = e
+  | mustCall grp bound e = CErr "recursive path"
+  | CIf c t f <- e, not (callsGroup grp bound c) = CIf c (exitPaths grp bound t) (exitPaths grp bound f)
+  | CLet x a b <- e, not (callsGroup grp bound a) = CLet x a (exitPaths grp (S.insert x bound) b)
+  | otherwise = e
+
+mustCall :: S.Set Name -> S.Set Name -> Core -> Bool
+mustCall grp = go
+  where
+    go bound = \case
+      app@CApp {} ->
+        let (h, args) = spineOf app
+         in case h of
+              CVar g | S.member g grp && S.notMember g bound -> True
+              _ -> any (go bound) (h : args)
+      CLet x a b -> go bound a || go (S.insert x bound) b
+      CIf c t f -> go bound c || (go bound t && go bound f)
+      CMk _ _ fs -> any (go bound) fs
+      CTagEq _ _ x -> go bound x
+      CProj _ x -> go bound x
+      _ -> False
+
+lengthGrowth :: Prog -> S.Set Name -> Name -> ([Name], Core) -> M.Map Name Integer
+lengthGrowth prog grp owner (ps, body) =
+  case edgesOf S.empty M.empty body of
+    Nothing -> M.empty
+    Just calls ->
+      M.fromList [ (p, k) | (i, p) <- zip [0 :: Int ..] ps
+                 , Just ks <- [mapM (\args -> growth p (args !! i)) calls]
+                 , let k = maximum (0 : ks) ]
+  where
+    arity = length ps
+    edgesOf bound al = \case
+      CLet x a b -> (++) <$> edgesOf bound al a
+                         <*> edgesOf (S.insert x bound) (maybe (M.delete x al) (\g -> M.insert x g al) (shape bound al a)) b
+      CLam xs b -> edgesOf (bound <> S.fromList xs) (foldr M.delete al xs) b
+      CIf c t f -> concat <$> mapM (edgesOf bound al) [c, t, f]
+      CMk _ _ fs -> concat <$> mapM (edgesOf bound al) fs
+      CTagEq _ _ x -> edgesOf bound al x
+      CProj _ x -> edgesOf bound al x
+      app@CApp {} ->
+        let (h, args) = spineOf app
+         in case h of
+              CVar g | S.member g grp && S.notMember g bound ->
+                if g == owner && length args == arity
+                  then (\inner -> map (shape bound al) args : inner) <$> (concat <$> mapM (edgesOf bound al) args)
+                  else Nothing
+              _ -> concat <$> mapM (edgesOf bound al) (h : args)
+      CVar g | S.member g grp && S.notMember g bound -> Nothing
+      _ -> Just []
+    shape bound al = \case
+      CVar x | Just g <- M.lookup x al -> Just g
+             | x `elem` ps, S.notMember x bound -> Just (x, 0)
+      CMk 2 1 [_, rest] -> bump <$> shape bound al rest
+      e -> case spineOf e of
+        (CVar c, [_, rest]) | S.notMember c bound, isCons c -> bump <$> shape bound al rest
+        _ -> Nothing
+    bump (p, k) = (p, k + 1)
+    isCons c = case M.lookup c prog of
+      Just (cps, CMk 2 1 fs) -> length cps == 2 && length fs == 2
+      _ -> False
+    growth p = \case
+      Just (q, k) | q == p -> Just k
+      _ -> Nothing
+
+stableArgs :: S.Set Name -> Name -> ([Name], Core) -> S.Set Name
+stableArgs grp owner (ps, body) = scan (S.fromList ps) (M.fromList [(p, p) | p <- ps]) body
+  where
+    allParams = S.fromList ps
+    meet = foldr S.intersection allParams
+    value aliases (CVar x) = M.lookup x aliases
+    value _ _ = Nothing
+    scan bound aliases = \case
+      CLet x a b ->
+        let aliases' = maybe (M.delete x aliases) (\p -> M.insert x p aliases) (value aliases a)
+         in scan bound aliases a `S.intersection` scan (S.insert x bound) aliases' b
+      CLam xs b -> scan (bound <> S.fromList xs) (foldr M.delete aliases xs) b
+      CIf c a b -> meet (map (scan bound aliases) [c, a, b])
+      CMk _ _ xs -> meet (map (scan bound aliases) xs)
+      CTagEq _ _ x -> scan bound aliases x
+      CProj _ x -> scan bound aliases x
+      app@CApp {} ->
+        let (h, args) = spineOf app
+            nested = meet (map (scan bound aliases) (h : args))
+         in case h of
+              CVar n | S.member n grp && S.notMember n bound -> nested `S.intersection`
+                (if n == owner then S.fromList [p | (p, a) <- zip ps args, value aliases a == Just p] else S.empty)
+              _ -> nested
+      _ -> allParams
+
+linearCalls :: Prog -> S.Set Name -> ([Name], Core) -> Bool
+linearCalls prog grp (ps, body) = case count (S.fromList ps) body of Just n -> n <= 1; Nothing -> False
+  where
+    add a b = (+) <$> a <*> b
+    total = foldr add (Just (0 :: Integer))
+    count bound = \case
+      CVar n | S.member n grp && S.notMember n bound -> Nothing
+      CVar _ -> Just 0
+      CInt _ -> Just 0
+      CStr _ -> Just 0
+      CErr _ -> Just 0
+      CLet n a b -> add (count bound a) (count (S.insert n bound) b)
+      CIf c a b -> add (count bound c) (max <$> count bound a <*> count bound b)
+      CMk _ _ xs -> total (map (count bound) xs)
+      CTagEq _ _ x -> count bound x
+      CProj _ x -> count bound x
+      CLam xs b -> case count (bound <> S.fromList xs) b of Just 0 -> Just 0; _ -> Nothing
+      app@CApp {} ->
+        let (h, args) = spineOf app
+            nested = total (map (count bound) args)
+         in case h of
+              CVar n | S.member n grp && S.notMember n bound ->
+                if length args == length (fst (prog M.! n)) then add (Just 1) nested else Nothing
+              _ -> add (count bound h) nested
+
+measureFor :: CostCtx -> Name -> Maybe (Cost, Integer)
+measureFor ctx n = do
+  m <- M.lookup n (ccMeasures ctx)
+  let (ps, _) = ccProg ctx M.! n
+      ren = M.fromList (zip (mParams m) ps)
+      core x = M.findWithDefault x x ren
+  case mKind m of
+    MStructural x -> Just (CLen (core x), mStep m)
+    MLinear cs k0 -> Just (CAdd ([CMul [CN c, CP (core x)] | (x, c) <- M.toList cs, c /= 0] ++ [CN k0]), mStep m)
+
+rZero :: R
+rZero = R (CN 0) (CN 0) (CN 0) []
+
+rAlloc :: Cost -> Cost -> R
+rAlloc w a = R w a a []
+
+rPlus :: R -> R -> R
+rPlus (R w1 a1 l1 s1) (R w2 a2 l2 s2) = R (CAdd [w1, w2]) (CAdd [a1, a2]) (CAdd [l1, l2]) (s1 ++ s2)
+
+rBranch :: R -> R -> R
+rBranch (R w1 a1 l1 s1) (R w2 a2 l2 s2) = R (CMax [w1, w2]) (CMax [a1, a2]) (CMax [l1, l2]) (s1 ++ s2)
+
+costExpr :: CostCtx -> M.Map Name CostEq -> S.Set Name -> M.Map Name Name -> M.Map Name Cost -> Core -> R
+costExpr ctx done grp params sub = go
+  where
+    prog = ccProg ctx
+    globals = ccGlobals ctx
+    paramOf v = M.lookup v params
+    sumR = foldr rPlus rZero
+    go e = case e of
+      CVar v
+        | S.member v globals, M.notMember v sub ->
+            let ar = length (fst (prog M.! v)) in rAlloc (CN 1) (CN (cellBytes (max 1 ar)))
+        | otherwise -> rZero
+      CInt _ -> rZero
+      CStr _ -> rZero
+      CErr _ -> rZero
+      CLam _ _ -> rAlloc (CO "unlifted-lambda") (CO "unlifted-lambda")
+      CLet x a b ->
+        let ra = go a
+            sub' = M.insert x (fromMaybe (CV "?") (symOfExpr params sub a)) sub
+            params' = case a of
+              CVar v | Just p <- paramOf v -> M.insert x p params
+              _ | Just p <- sameMapLin params a -> M.insert x p params
+                | Just p <- mapLinRead params a -> M.insert (mapLinReadKey x) p (M.delete x params)
+              _ -> M.delete x params
+         in rPlus ra (costExpr ctx done grp params' sub' b)
+      CIf c t f -> rPlus (rAlloc (CN 1) (CN 0)) (rPlus (go c) (rBranch (go t) (go f)))
+      CMk _ _ fs -> rPlus (rAlloc (CN 1) (CN (cellBytes (length fs)))) (sumR (map go fs))
+      CTagEq _ _ x -> rPlus (rAlloc (CN 1) (CN 0)) (go x)
+      CProj _ x -> rPlus (rAlloc (CN 1) (CN 0)) (go x)
+      CApp {} -> costApp ctx done grp params sub go (spineOf e)
+
+costApp :: CostCtx -> M.Map Name CostEq -> S.Set Name -> M.Map Name Name -> M.Map Name Cost -> (Core -> R) -> (Core, [Core]) -> R
+costApp ctx done grp params sub go (h, args) =
+  let prog = ccProg ctx
+      globals = ccGlobals ctx
+      seen g = effectiveEq (ccDeclared ctx) g <$> M.lookup g done
+      paramOf v = M.lookup v params
+      symOf = symOfExpr params sub
+      lenOf = lenOfExpr ctx params sub
+      fnWork a = case spineOf a of
+        (CVar g, []) | Just p <- paramOf g -> CW p
+        (CVar g, _) | S.member g globals, M.notMember g sub -> opaqueParams (ceWork (fromMaybe (opaqueEq g) (seen g)))
+        _ -> CO "?"
+      fnAlloc a = case spineOf a of
+        (CVar g, []) | Just p <- paramOf g -> CA p
+        (CVar g, _) | S.member g globals, M.notMember g sub -> opaqueParams (ceAlloc (fromMaybe (opaqueEq g) (seen g)))
+        _ -> CO "?"
+      rargs = foldr rPlus rZero (map go args)
+   in case h of
+        CVar g
+          | M.member g sub -> case paramOf g of
+              Just p -> rPlus (R (CAdd [CN 1, CW p]) (CA p) (CA p) []) rargs
+              Nothing -> rPlus (rAlloc (CAdd [CN 1, CO "?"]) (CO "?")) rargs
+          | S.member g grp, M.notMember g sub ->
+              rPlus (rAlloc (CN 1) (CN 0)) rargs
+          | S.member g globals, M.notMember g sub ->
+              let (ps, _) = prog M.! g
+                  ar = length ps
+                  CostEq gw ga gl _ = fromMaybe (opaqueEq g) (seen g)
+               in if length args < ar
+                    then rPlus (rAlloc (CN 1) (CN (32 + 8 * fromIntegral ar))) rargs
+                    else if length args > ar
+                      then rPlus (R (CAdd [CN 1, CO ("over-application:" ++ g)])
+                        (CO ("over-application:" ++ g)) (CO ("over-application:" ++ g)) []) rargs
+                    else
+                      let vals = M.fromList [(p, fromMaybe (CV "?") (symOf a)) | (p, a) <- zip ps args]
+                          lens = M.fromList [(p, lenOf a) | (p, a) <- zip ps args]
+                          works = M.fromList [(p, fnWork a) | (p, a) <- zip ps args]
+                          allocs = M.fromList [(p, fnAlloc a) | (p, a) <- zip ps args]
+                          inst bound = substC vals (admitLengths ctx params sub bound ps args lens) works allocs bound
+                          extra = length args - ar
+                       in rPlus (R (CAdd [CN (1 + fromIntegral extra), inst gw]) (inst ga) (inst gl) []) rargs
+          | g == "Sys.arena", [f] <- args ->
+              let fw = fnWork f; fa = fnAlloc f
+               in rPlus (R (CAdd [CN 2, fw]) (CAdd [CN 24, CO "?len"]) (CAdd [fa, CN 24, CO "?len"]) []) rargs
+          | g == "Sys.loop", [_, step] <- args ->
+              let sw = fnWork step; sa = fnAlloc step
+               in rPlus (R (CO "loop:Sys.loop") (CO "?len") (CAdd [sa, CMul [CN 2, CO "?len"]]) [(sw, sa, sa)]) rargs
+          | g == "Sys.loopWith", [_, _, step] <- args ->
+              let sw = fnWork step; sa = fnAlloc step
+               in rPlus (R (CO "loop:Sys.loopWith") (CO "?len") (CAdd [sa, CMul [CN 2, CO "?len"]]) [(sw, sa, sa)]) rargs
+          | g == "sortListWith", [f, xs] <- args ->
+              let n = lenOf xs
+                  cmps = CMul [CN 62, n]
+                  w = CAdd [CN 1, CMul [CN 3, n], CMul [cmps, CAdd [CN 1, fnWork f]]]
+                  a = CAdd [CMul [CN 24, n], CMul [cmps, fnAlloc f]]
+               in rPlus (R w a (CAdd [a, CMul [CN 24, n]]) []) rargs
+          | Just r <- mapLinCost symOf lenOf fnWork fnAlloc g args -> rPlus r rargs
+          | Just (pw, pa) <- primCostOf g (map lenOf args) -> rPlus (rAlloc pw pa) rargs
+          | otherwise -> rPlus (rAlloc (CAdd [CN 1, CO g]) (CO g)) rargs
+        _ -> rPlus (go h) (rPlus (rAlloc (CAdd [CN 1, CO "?"]) (CO "?")) rargs)
+
+symOfExpr :: M.Map Name Name -> M.Map Name Cost -> Core -> Maybe Cost
+symOfExpr params sub = go
+  where
+    go = \case
+      CInt k -> Just (CN k)
+      CVar v
+        | Just p <- M.lookup v params -> Just (CP p)
+        | Just c <- M.lookup v sub, not (hasOmega c) -> Just c
+      CProj i (CVar v) | Just p <- M.lookup v params -> Just (CP (p ++ ".#" ++ show i))
+      CApp (CApp (CVar "+") a) b -> (\x y -> CAdd [x, y]) <$> go a <*> go b
+      CApp (CApp (CVar "-") a) b -> (\x y -> CAdd [x, CMul [CN (-1), y]]) <$> go a <*> go b
+      CApp (CApp (CVar "*") (CInt k)) b -> (\y -> CMul [CN k, y]) <$> go b
+      CApp (CApp (CVar "*") a) (CInt k) -> (\x -> CMul [CN k, x]) <$> go a
+      _ -> Nothing
+
+lenOfExpr :: CostCtx -> M.Map Name Name -> M.Map Name Cost -> Core -> Cost
+lenOfExpr ctx params sub = go
+  where
+    prog = ccProg ctx
+    go a = case a of
+      CVar v | Just p <- M.lookup v params -> CLen p
+      CVar v | Just c <- M.lookup v sub, isSize c -> lenOfSym c
+      CProj i (CVar v) | Just p <- M.lookup v params -> CLen (p ++ ".#" ++ show i)
+      CStr str -> CN (fromIntegral (length str))
+      CMk 2 0 [] -> CN 0
+      CMk 2 1 [_, rest] -> CAdd [CN 1, go rest]
+      _ -> case spineOf a of
+        (CVar c, [_, rest]) | isListCon prog sub c 1 2 -> CAdd [CN 1, go rest]
+        (CVar c, []) | isListCon prog sub c 0 0 -> CN 0
+        (CVar g, gargs)
+          | M.notMember g sub, Just sz <- M.lookup g (ccVerifiedSizes ctx),
+            Just (ps, _) <- M.lookup g prog,
+            length gargs == length ps ->
+              substC
+                (M.fromList [(p, fromMaybe (CV "?") (symOfExpr params sub x)) | (p, x) <- zip ps gargs])
+                (admitLengths ctx params sub sz ps gargs (M.fromList [(p, go x) | (p, x) <- zip ps gargs]))
+                M.empty
+                M.empty
+                sz
+        _ -> CO "?len"
+    isSize = \case CP _ -> True; _ -> False
+    lenOfSym = \case CP p -> CLen p; c -> c
+
+admitLengths :: CostCtx -> M.Map Name Name -> M.Map Name Cost -> Cost -> [Name] -> [Core] -> M.Map Name Cost -> M.Map Name Cost
+admitLengths ctx params sub bound ps args lengths
+  | M.null (ccDeclared ctx) && M.null (ccVerifiedSizes ctx) = lengths
+  | monotoneLengths bound = lengths
+  | otherwise = M.fromList [(p, if exactLength x then M.findWithDefault (CO "?len") p lengths
+                        else CV ("?length:" ++ p)) | (p, x) <- zip ps args]
+  where
+    exactLength = \case
+      CVar v | Just _ <- M.lookup v params -> True
+      CVar v | Just (CP _) <- M.lookup v sub -> True
+      CProj _ (CVar v) | Just _ <- M.lookup v params -> True
+      CStr _ -> True
+      CMk 2 0 [] -> True
+      CMk 2 1 [_, rest] -> exactLength rest
+      a -> case spineOf a of
+        (CVar c, []) | isListCon (ccProg ctx) sub c 0 0 -> True
+        (CVar c, [_, rest]) | isListCon (ccProg ctx) sub c 1 2 -> exactLength rest
+        _ -> False
+
+isListCon :: Prog -> M.Map Name Cost -> Name -> Int -> Int -> Bool
+isListCon prog sub c variant ar = case if M.member c sub then Nothing else M.lookup c prog of
+  Just (ps, CMk 2 actual fs) -> actual == variant && length ps == ar && length fs == ar
+  _ -> False
+
+sameMapLin :: M.Map Name Name -> Core -> Maybe Name
+sameMapLin params a = case a of
+  CProj 1 (CVar t) -> M.lookup (mapLinReadKey t) params
+  _ -> case spineOf a of
+    (CVar g, args@(_ : _))
+      | g `elem` ["mapLinSetAt", "mapLinRemoveAt", "mapLinRemove",
+                  "fixedmapSetAt", "fixedmapRemoveAt", "fixedmapRemove", "fixedmapGrowable"], CVar v <- last args -> M.lookup v params
+    _ -> Nothing
+
+mapLinRead :: M.Map Name Name -> Core -> Maybe Name
+mapLinRead params a = case spineOf a of
+  (CVar g, args@(_ : _))
+    | g `elem` ["mapLinSlot", "mapLinValueAt", "mapLinSize", "mapLinCapacity", "mapLinFold", "mapLinToList",
+                "fixedmapSlot", "fixedmapValueAt", "fixedmapSize", "fixedmapCapacity", "fixedmapFold", "fixedmapToList",
+                "fixedmapInsert", "fixedmapInsertWith"],
+      CVar v <- last args -> M.lookup v params
+  _ -> Nothing
+
+mapLinCost :: (Core -> Maybe Cost) -> (Core -> Cost) -> (Core -> Cost) -> (Core -> Cost) -> Name -> [Core] -> Maybe R
+mapLinCost symOf lenOf fnWork fnAlloc g args = case (g, args) of
+  ("strHash", [k]) -> Just (rAlloc (CAdd [CN 1, lenOf k]) (CN 0))
+  ("intHash", [_]) -> Just (rAlloc (CN 1) (CN 0))
+  ("mapLinStrings", [n]) -> Just (fresh (natOf n))
+  ("mapLinInts", [n]) -> Just (fresh (natOf n))
+  ("mapLinReserve", [n, m]) ->
+    let c = lenOf m
+        nn = slotsFor (natOf n)
+     in Just (R (CAdd [CN 1, CMul [CN 3, nn], c, CMul [c, nn]]) (CAdd [CN 48, CMul [CN 24, nn]])
+                (CAdd [CN 48, CMul [CN 24, nn], CMul [CN 24, c]]) [])
+  ("mapLinInsert", [k, _, m]) -> Just (insertR k m)
+  ("mapLinInsertWith", [f, k, _, m]) -> Just (rPlus (insertR k m) (R (fnWork f) (fnAlloc f) (fnAlloc f) []))
+  ("mapLinSlot", [k, m]) -> Just (rAlloc (probeW k m) (CN 24))
+  ("mapLinValueAt", [_, _]) -> Just (rAlloc (CN 1) (CN 24))
+  ("mapLinSetAt", [_, _, _]) -> Just (rAlloc (CN 1) (CN 0))
+  ("mapLinRemoveAt", [_, m]) -> Just (rAlloc (CAdd [CN 1, lenOf m]) (CN 0))
+  ("mapLinRemove", [k, m]) -> Just (rAlloc (CAdd [probeW k m, lenOf m]) (CN 0))
+  ("mapLinSize", [_]) -> Just (rAlloc (CN 1) (CN 24))
+  ("mapLinCapacity", [_]) -> Just (rAlloc (CN 1) (CN 24))
+  ("mapLinFold", [f, _, m]) ->
+    let c = lenOf m
+     in Just (R (CAdd [CN 1, CMul [c, CAdd [CN 4, fnWork f]]])
+                (CAdd [CN 24, CMul [c, CAdd [CN 112, fnAlloc f]]])
+                (CAdd [CN 24, CMul [c, CAdd [CN 112, fnAlloc f]]]) [])
+  ("mapLinToList", [m]) -> let c = lenOf m in Just (rAlloc (CAdd [CN 1, c]) (CAdd [CN 32, CMul [CN 48, c]]))
+  ("mapLinFree", [_]) -> Just (rAlloc (CN 1) (CN 0))
+  ("fixedmapStrings", [n]) -> Just (fresh (natOf n))
+  ("fixedmapInts", [n]) -> Just (fresh (natOf n))
+  ("fixedmapInsert", [k, _, m]) -> Just (rAlloc (CAdd [probeW k m, CN 4]) (CN 24))
+  ("fixedmapInsertWith", [f, k, _, m]) -> Just (rPlus (rAlloc (CAdd [probeW k m, CN 4]) (CN 24)) (R (fnWork f) (fnAlloc f) (fnAlloc f) []))
+  ("fixedmapCapacity", [_]) -> Just (rAlloc (CN 1) (CN 24))
+  ("fixedmapGrowable", [_]) -> Just (rAlloc (CN 1) (CN 0))
+  (_, _) | Just g' <- stripPrefix "fixedmap" g -> mapLinCost symOf lenOf fnWork fnAlloc ("mapLin" ++ g') args
+  _ -> Nothing
+  where
+    natOf n = mkNat (fromMaybe (CO "?n") (symOf n))
+    slotsFor n = CAdd [CN 8, CMul [CN 3, n]]
+    fresh n = let nn = slotsFor n in rAlloc (CAdd [CN 1, CMul [CN 3, nn]]) (CAdd [CN 160, CMul [CN 24, nn]])
+    probeW k m = let c = lenOf m; kl = lenOf k in CAdd [CN 1, kl, CMul [c, CAdd [CN 1, kl]]]
+    insertR k m =
+      let c = lenOf m
+       in R (CAdd [probeW k m, CN 25, CMul [CN 7, c], CMul [CN 2, c, c]])
+            (CAdd [CN 240, CMul [CN 48, c]])
+            (CAdd [CN 240, CMul [CN 72, c]]) []

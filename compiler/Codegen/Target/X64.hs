@@ -452,24 +452,24 @@ selectInstr cfg facts (Instr d op) = case op of
   OSafepointN n -> freshL "tick" >>= emitI . Protocol.countedTickInstruction Calling.X86_64 n
   OSimdPair int e caps a -> do
     when (simdRegisters e > 7) (refuse "an SSE2 pair exceeds seven scratch temporaries")
-    simdPair int e (map vreg caps) (vreg a)
+    x64SimdPair int e (map vreg caps) (vreg a)
   ORvvVlMax -> refuse "a RISC-V vector length on x86-64"
   ORvvLanes _ _ -> refuse "RISC-V vector lanes on x86-64"
   ORvvSumLoaded _ -> refuse "a RISC-V vector sum on x86-64"
-  OAddress v -> def (\r' -> emitI (mov r' (vreg v)))
+  OAddress v -> x64Def d op (\r' -> emitI (mov r' (vreg v)))
   OVectorView {} -> refuse "internal: a vector view reached selection unexpanded"
-  OIndex a i -> def $ \r' -> do
+  OIndex a i -> x64Def d op $ \r' -> do
     offset <- freshV False
     emitI (rri O.ShiftLeftImmediate offset (vreg i) 3)
     emitI (rrr O.Add r' (vreg a) offset)
-  OIndexByte a i -> def (\r' -> emitI (rrr O.Add r' (vreg a) (vreg i)))
-  OLoad _ a n -> def (\r' -> emitI (plain (O.X64 O.LoadField) [any' r'] [any' (vreg a), OI (fromIntegral n)]))
-  OLoadByte a n -> def (\r' -> emitI (plain (O.X64 O.LoadByte) [any' r'] [any' (vreg a), OI (fromIntegral n)]))
+  OIndexByte a i -> x64Def d op (\r' -> emitI (rrr O.Add r' (vreg a) (vreg i)))
+  OLoad _ a n -> x64Def d op (\r' -> emitI (plain (O.X64 O.LoadField) [any' r'] [any' (vreg a), OI (fromIntegral n)]))
+  OLoadByte a n -> x64Def d op (\r' -> emitI (plain (O.X64 O.LoadByte) [any' r'] [any' (vreg a), OI (fromIntegral n)]))
   OStore _ a n v -> emitI (plain (O.X64 O.StoreField) [] [any' (vreg a), any' (vreg v), OI (fromIntegral n)])
   OSetField index obj val -> emitI (plain (O.X64 O.StoreField) [] [any' (vreg obj), any' (vreg val), OI (8 + 8 * fromIntegral index)])
-  OConstInt n -> def (\r' -> emitI (li r' n))
-  OHartCell j -> def (\r' -> emitI (plain (O.Common O.LoadSpill) [any' r'] [OI (fromIntegral j)]))
-  ORegionRoom mark -> def $ \r' -> do
+  OConstInt n -> x64Def d op (\r' -> emitI (li r' n))
+  OHartCell j -> x64Def d op (\r' -> emitI (plain (O.Common O.LoadSpill) [any' r'] [OI (fromIntegral j)]))
+  ORegionRoom mark -> x64Def d op $ \r' -> do
     clock <- freshV False
     used <- freshV False
     scaled <- freshV False
@@ -480,28 +480,28 @@ selectInstr cfg facts (Instr d op) = case op of
     emitI (rri O.ShiftLeftImmediate scaled used 3)
     emitI (cmpi scaled (65536 * 8))
     emitI (cset O.UnsignedBelow r')
-  OBits n -> def (\r' -> emitI (li r' n))
-  ONullary t v -> def $ \r' -> case immediateNullary t v of
+  OBits n -> x64Def d op (\r' -> emitI (li r' n))
+  ONullary t v -> x64Def d op $ \r' -> case immediateNullary t v of
     Just imm -> emitI (li r' imm)
     Nothing -> nullarySymbol t v >>= emitI . la r'
-  OString text -> def $ \rd -> do
+  OString text -> x64Def d op $ \rd -> do
     modify (\st -> st {selStrings = S.insert text (selStrings st)})
     emitI (la rd (StaticObject (stringLabel text)))
-  OBigInt n -> def $ \rd -> do
+  OBigInt n -> x64Def d op $ \rd -> do
     modify (\st -> st {selBigInts = S.insert n (selBigInts st)})
     emitI (la rd (StaticObject (bigIntLabel n)))
-  OMake tid variant fields -> makeCell tid variant fields
-  OReuse _ _ root fields -> def $ \rd -> do
+  OMake tid variant fields -> x64Def d op (x64MakeCell cfg tid variant fields)
+  OReuse _ _ root fields -> x64Def d op $ \rd -> do
     forM_ (zip [0..] fields) $ \(index, value) ->
       emitI (plain (O.X64 O.StoreField) [] [any' (vreg root), any' (vreg value), OI (8 + 8 * index)])
     emitI (mov rd (vreg root))
-  OField index obj -> def $ \rd ->
+  OField index obj -> x64Def d op $ \rd ->
     emitI (plain (O.X64 O.LoadField) [any' rd] [any' (vreg obj), OI (8 + 8 * fromIntegral index)])
-  OStrLen str -> def $ \rd -> do
+  OStrLen str -> x64Def d op $ \rd -> do
     tagged <- freshV True
     emitCall (CodeSymbol (halCallSymbol "strlen" 1)) Calling.RuntimeCall [vreg str] (Just tagged)
     emitI (rri O.ShiftRightArithmeticImmediate rd tagged 1)
-  OCharAt str index -> def $ \rd -> do
+  OCharAt str index -> x64Def d op $ \rd -> do
     shifted <- freshV False
     taggedIndex <- freshV True
     taggedResult <- freshV True
@@ -509,536 +509,85 @@ selectInstr cfg facts (Instr d op) = case op of
     emitI (rri O.OrImmediate taggedIndex shifted 1)
     emitCall (CodeSymbol (halCallSymbol "charAt" 2)) Calling.RuntimeCall [vreg str, taggedIndex] (Just taggedResult)
     emitI (rri O.ShiftRightArithmeticImmediate rd taggedResult 1)
-  OSymbol sym -> def (\r' -> emitI (la r' (ExternalAddress sym)))
-  OFunValue n -> def (\r' -> emitI (la r' (StaticObject ("fpr_obj_" ++ mangleName n))))
-  OApply f as -> def $ \rd -> do
+  OSymbol sym -> x64Def d op (\r' -> emitI (la r' (ExternalAddress sym)))
+  OFunValue n -> x64Def d op (\r' -> emitI (la r' (StaticObject ("fpr_obj_" ++ mangleName n))))
+  OApply f as -> x64Def d op $ \rd -> do
     forM_ (f : as) $ \v -> emitI (Protocol.selectProtocol Calling.X86_64 (plain (O.X64 O.Push) [] [any' (vreg v)]))
     emitI (Protocol.selectProtocol Calling.X86_64 (plain (O.X64 O.ApplyN) [fix rd (r "rax")] [OI (fromIntegral (length as))]))
-  OTag v | Just n <- M.lookup v (sfConsts base) -> def (\r' -> emitI (li r' (2 * n + 1)))
-  OTag v -> def (\r' -> emitI (tagw r' (vreg v)))
-  OUntag v -> def (\r' -> emitI (rri O.ShiftRightArithmeticImmediate r' (vreg v) 1))
-  OSarImm v k -> def (\r' -> emitI (rri O.ShiftRightArithmeticImmediate r' (vreg v) (toInteger k)))
-  OShlImm v k -> def (\r' -> emitI (rri O.ShiftLeftImmediate r' (vreg v) (toInteger k)))
-  OBoolOf p -> def $ \r' -> do
+  OTag v | Just n <- M.lookup v (sfConsts base) -> x64Def d op (\r' -> emitI (li r' (2 * n + 1)))
+  OTag v -> x64Def d op (\r' -> emitI (tagw r' (vreg v)))
+  OUntag v -> x64Def d op (\r' -> emitI (rri O.ShiftRightArithmeticImmediate r' (vreg v) 1))
+  OSarImm v k -> x64Def d op (\r' -> emitI (rri O.ShiftRightArithmeticImmediate r' (vreg v) (toInteger k)))
+  OShlImm v k -> x64Def d op (\r' -> emitI (rri O.ShiftLeftImmediate r' (vreg v) (toInteger k)))
+  OBoolOf p -> x64Def d op $ \r' -> do
     sh <- freshV False
     emitI (rri O.ShiftLeftImmediate sh (vreg p) 8)
     emitI (addi r' sh 10)
-  OTruth v -> def (\r' -> emitI (rri O.ShiftRightArithmeticImmediate r' (vreg v) 8))
-  ONot p -> def (\r' -> emitI (rri O.XorImmediate r' (vreg p) 1))
-  OIsInt v -> def (\r' -> emitI (rri O.AndImmediate r' (vreg v) 1))
-  OTagTest t c v | Just imm <- immediateNullary t c -> def $ \r' -> do
+  OTruth v -> x64Def d op (\r' -> emitI (rri O.ShiftRightArithmeticImmediate r' (vreg v) 8))
+  ONot p -> x64Def d op (\r' -> emitI (rri O.XorImmediate r' (vreg p) 1))
+  OIsInt v -> x64Def d op (\r' -> emitI (rri O.AndImmediate r' (vreg v) 1))
+  OTagTest t c v | Just imm <- immediateNullary t c -> x64Def d op $ \r' -> do
     emitI (cmpi (vreg v) imm)
     emitI (cset O.Equal r')
-  OTagTest t c v -> def $ \r' -> do
-    miss <- freshL "tagno"
-    done <- freshL "tagdone"
-    bit <- freshV False
-    emitI (rri O.AndImmediate bit (vreg v) 7)
-    emitI (cbnz bit miss)
-    tid <- freshV False
-    want <- freshV False
-    emitI (ldrsw tid (vreg v) 0)
-    emitI (li want (fromIntegral t))
-    emitI (cmp tid want)
-    emitI (bcond O.NotEqual miss)
-    var <- freshV False
-    wantv <- freshV False
-    emitI (ldrsw var (vreg v) 4)
-    emitI (li wantv (fromIntegral c))
-    emitI (cmp var wantv)
-    emitI (cset O.Equal r')
-    emitI (jump done)
-    emitL miss
-    emitI (li r' 0)
-    emitL done
-  OVariantTest t c v | Just imm <- immediateNullary t c -> def $ \r' -> do
+  OTagTest t c v -> x64Def d op (x64TagTest t c v)
+  OVariantTest t c v | Just imm <- immediateNullary t c -> x64Def d op $ \r' -> do
     emitI (cmpi (vreg v) imm)
     emitI (cset O.Equal r')
-  OVariantTest t c v -> def $ \r' -> do
-    miss <- freshL "varno"
-    done <- freshL "vardone"
-    bit <- freshV False
-    emitI (rri O.AndImmediate bit (vreg v) 7)
-    emitI (cbnz bit miss)
-    hdr <- freshV False
-    want <- freshV False
-    emitI (plain (O.X64 O.LoadField) [any' hdr] [any' (vreg v), OI 0])
-    emitI (li want (headerWord t c))
-    emitI (cmp hdr want)
-    emitI (cset O.Equal r')
-    emitI (jump done)
-    emitL miss
-    emitI (li r' 0)
-    emitL done
-  OVariantOf t v -> def $ \r' -> do
-    miss <- freshL "vofno"
-    done <- freshL "vofdone"
-    emitI (testi (vreg v) 7)
-    emitI (bcond O.NotEqual miss)
-    tid <- freshV False
-    emitI (ldrsw tid (vreg v) 0)
-    cmpConst tid (fromIntegral t)
-    emitI (bcond O.NotEqual miss)
-    emitI (ldrsw r' (vreg v) 4)
-    emitI (jump done)
-    emitL miss
-    emitI (li r' (-1))
-    emitL done
-  OKernelArith o a b -> def (\r' -> arith True o r' (vreg a) (vreg b))
-  OArith o _ _ | Just (x, _, n) <- immediateForm (xfImmediates facts) op -> def (\r' -> arithImm o r' (vreg x) n)
-  OArith o a b -> def (\r' -> arith False o r' (vreg a) (vreg b))
-  OArithFits o a b -> def (\r' -> do
-    no <- freshL "nofit"
-    done <- freshL "fitdone"
-    t <- freshV False
-    case immediateForm (xfImmediates facts) op of
-      Just (x, _, n) -> emitI (addi t (vreg x) (if o == Sub then negate n else n))
-      Nothing -> case o of
-        Add -> emitI (rrr O.Add t (vreg a) (vreg b))
-        Sub -> emitI (rrr O.Subtract t (vreg a) (vreg b))
-        Mul -> emitI (rrr O.Multiply t (vreg a) (vreg b)) >> emitI (bcond O.Overflow no)
-        Div -> emitI (cbz (vreg b) no) >> emitI (divide t (vreg a) (vreg b))
-    n <- freshV False
-    emitI (rri O.ShiftLeftImmediate n t 1)
-    emitI (bcond O.Overflow no)
-    emitI (li r' 1)
-    emitI (jump done)
-    emitL no
-    emitI (li r' 0)
-    emitL done)
-  OArithVal o a b | Just ua <- rawOf a, Just ub <- rawOf b -> def (\r' -> arithSmall o r' (Just ua) (Just ub) a b)
-  OArithVal Add a b | Just k <- constOf b -> def (\r' -> addConst r' (vreg a) (2 * k) a b Add)
-  OArithVal Add a b | Just k <- constOf a -> def (\r' -> addConst r' (vreg b) (2 * k) a b Add)
-  OArithVal Sub a b | Just k <- constOf b, k /= -(2 ^ (62 :: Int)) -> def (\r' -> addConst r' (vreg a) (negate (2 * k)) a b Sub)
-  OArithVal o a b | Just ua <- rawOf a -> def (\r' -> arithSmall o r' (Just ua) Nothing a b)
-  OArithVal o a b | Just ub <- rawOf b -> def (\r' -> arithSmall o r' Nothing (Just ub) a b)
-  OArithVal o a b -> def (\r' -> arithVal o r' (vreg a) (vreg b))
+  OVariantTest t c v -> x64Def d op (x64VariantTest t c v)
+  OVariantOf t v -> x64Def d op (x64VariantOf t v)
+  OKernelArith o a b -> x64Def d op (\r' -> x64Arith cfg True o r' (vreg a) (vreg b))
+  OArith o _ _ | Just (x, _, n) <- immediateForm (xfImmediates facts) op -> x64Def d op (\r' -> x64ArithImm cfg o r' (vreg x) n)
+  OArith o a b -> x64Def d op (\r' -> x64Arith cfg False o r' (vreg a) (vreg b))
+  OArithFits o a b -> x64Def d op (x64ArithFits facts op o a b)
+  OArithVal o a b | Just ua <- x64RawOf base a, Just ub <- x64RawOf base b -> x64Def d op (\r' -> x64ArithSmall cfg base o r' (Just ua) (Just ub) a b)
+  OArithVal Add a b | Just k <- x64ConstOf base b -> x64Def d op (\r' -> x64AddConst cfg base r' (vreg a) (2 * k) a b Add)
+  OArithVal Add a b | Just k <- x64ConstOf base a -> x64Def d op (\r' -> x64AddConst cfg base r' (vreg b) (2 * k) a b Add)
+  OArithVal Sub a b | Just k <- x64ConstOf base b, k /= -(2 ^ (62 :: Int)) -> x64Def d op (\r' -> x64AddConst cfg base r' (vreg a) (negate (2 * k)) a b Sub)
+  OArithVal o a b | Just ua <- x64RawOf base a -> x64Def d op (\r' -> x64ArithSmall cfg base o r' (Just ua) Nothing a b)
+  OArithVal o a b | Just ub <- x64RawOf base b -> x64Def d op (\r' -> x64ArithSmall cfg base o r' Nothing (Just ub) a b)
+  OArithVal o a b -> x64Def d op (\r' -> x64ArithVal cfg o r' (vreg a) (vreg b))
   OArithU o _ _ | Just (x, _, n) <- immediateForm (xfImmediates facts) op ->
-    def (\r' -> emitI (addi r' (vreg x) (if o == Sub then negate n else n)))
-  OArithU o a b -> def (\r' -> case o of
+    x64Def d op (\r' -> emitI (addi r' (vreg x) (if o == Sub then negate n else n)))
+  OArithU o a b -> x64Def d op (\r' -> case o of
     Add -> emitI (rrr O.Add r' (vreg a) (vreg b))
     Sub -> emitI (rrr O.Subtract r' (vreg a) (vreg b))
     Mul -> emitI (rrr O.Multiply r' (vreg a) (vreg b))
-    _ -> arith False o r' (vreg a) (vreg b))
+    _ -> x64Arith cfg False o r' (vreg a) (vreg b))
   OBit o _ _ | Just (x, _, n) <- immediateForm (xfImmediates facts) op ->
-    def (\r' -> emitI (rri (bitImmX64 o) r' (vreg x) n))
-  OBit o a b -> def (\r' -> emitI (rrr (bitX64 o) r' (vreg a) (vreg b)))
-  OBitVal o a b | Just ua <- rawOf a, Just ub <- rawOf b -> def $ \r' -> do
-    xa <- rawV ua
-    xb <- rawV ub
-    t <- freshV False
-    emitI (rrr (bitX64 o) t xa xb)
-    emitI (tagw r' t)
-  OBitVal o a b | isJust (rawOf a) || isJust (rawOf b) -> def $ \r' -> do
-    slow <- freshL "bitslow"
-    done <- freshL "bitdone"
-    let other = if isJust (rawOf a) then b else a
-    emitI (testi (vreg other) 1)
-    emitI (bcond O.Equal slow)
-    xo <- freshV False
-    emitI (rri O.ShiftRightArithmeticImmediate xo (vreg other) 1)
-    let side v = maybe (pure xo) rawV (rawOf v)
-    sa <- side a
-    sb <- side b
-    t <- freshV False
-    emitI (rrr (bitX64 o) t sa sb)
-    emitI (tagw r' t)
-    emitI (jump done)
-    emitL slow
-    ta <- taggedV a
-    tb <- taggedV b
-    exactCall (halCallSymbol (bitName o) 2) [ta, tb] r'
-    emitL done
-  OBitVal o a b -> def $ \r' -> do
-    slow <- freshL "bitslow"
-    done <- freshL "bitdone"
-    both <- freshV False
-    bit <- freshV False
-    xa <- freshV False
-    yb <- freshV False
-    t <- freshV False
-    emitI (rrr O.And both (vreg a) (vreg b))
-    emitI (rri O.AndImmediate bit both 1)
-    emitI (cbz bit slow)
-    emitI (rri O.ShiftRightArithmeticImmediate xa (vreg a) 1)
-    emitI (rri O.ShiftRightArithmeticImmediate yb (vreg b) 1)
-    emitI (rrr (bitX64 o) t xa yb)
-    emitI (tagw r' t)
-    emitI (jump done)
-    emitL slow
-    exactCall (halCallSymbol (bitName o) 2) [vreg a, vreg b] r'
-    emitL done
-  OI64Arith o a b -> def (\r' -> emitI (rrr (case o of Add -> O.Add; Sub -> O.Subtract; _ -> O.Multiply) r' (vreg a) (vreg b)))
-  OI64Bit o a b -> def (\r' -> emitI (rrr (case o of BAnd -> O.And; BOr -> O.Or; BXor -> O.Xor) r' (vreg a) (vreg b)))
-  OI64Cmp o a b -> def $ \r' -> do
+    x64Def d op (\r' -> emitI (rri (x64BitImmOp o) r' (vreg x) n))
+  OBit o a b -> x64Def d op (\r' -> emitI (rrr (x64BitOp o) r' (vreg a) (vreg b)))
+  OBitVal o a b -> x64Def d op (x64BitVal cfg base o a b)
+  OI64Arith o a b -> x64Def d op (\r' -> emitI (rrr (case o of Add -> O.Add; Sub -> O.Subtract; _ -> O.Multiply) r' (vreg a) (vreg b)))
+  OI64Bit o a b -> x64Def d op (\r' -> emitI (rrr (case o of BAnd -> O.And; BOr -> O.Or; BXor -> O.Xor) r' (vreg a) (vreg b)))
+  OI64Cmp o a b -> x64Def d op $ \r' -> do
     emitI (cmp (vreg a) (vreg b))
     emitI (cset (cmpCond o) r')
-  OFloatBin o a b -> def (\r' -> emitI (plain (O.X64 (O.FloatBinary O.WordBits O.Float64 o)) [any' r'] [any' (vreg a), any' (vreg b)]))
-  OFloatOfInt a -> def (\r' -> emitI (plain (O.X64 (O.IntToFloat O.WordBits)) [any' r'] [any' (vreg a)]))
-  OFloatCmp o a b -> def (\r' -> emitI ((plain (O.X64 (O.FloatCompare O.WordBits O.Float64 o)) [any' r'] [any' (vreg a), any' (vreg b)]) {siFlags = FlagsDef}))
-  OFloat32Bin o a b -> def (\r' -> emitI (plain (O.X64 (O.FloatBinary O.WordBits O.Float32 o)) [any' r'] [any' (vreg a), any' (vreg b)]))
-  OFloatCmpTree o x y -> def (\r' -> do
-    forM_ (ftreeScheduleAt 0 x ++ ftreeScheduleAt 1 y) $ \case
-      FSLeaf v n -> emitI (plain (O.X64 (O.TreeLeaf O.WordBits O.Float64)) [] [any' (vreg v), OI (fromIntegral n)])
-      FSNode f n -> emitI (plain (O.X64 (O.TreeNode O.Float64 f)) [] [OI (fromIntegral n)])
-    emitI ((plain (O.X64 (O.TreeCompare O.Float64 o)) [any' r'] []) {siFlags = FlagsDef}))
-  OFloat32CmpTree o x y -> def (\r' -> do
-    forM_ (ftreeScheduleAt 0 x ++ ftreeScheduleAt 1 y) $ \case
-      FSLeaf v n -> emitI (plain (O.X64 (O.TreeLeaf O.WordBits O.Float32)) [] [any' (vreg v), OI (fromIntegral n)])
-      FSNode f n -> emitI (plain (O.X64 (O.TreeNode O.Float32 f)) [] [OI (fromIntegral n)])
-    emitI ((plain (O.X64 (O.TreeCompare O.Float32 o)) [any' r'] []) {siFlags = FlagsDef}))
-  OFloatTree t -> def (\r' -> do
-    let (steps, root) = ftreeSchedule t
-    forM_ steps $ \case
-      FSLeaf v n -> emitI (plain (O.X64 (O.TreeLeaf O.WordBits O.Float64)) [] [any' (vreg v), OI (fromIntegral n)])
-      FSNode o n -> emitI (plain (O.X64 (O.TreeNode O.Float64 o)) [] [OI (fromIntegral n)])
-    emitI (plain (O.X64 (O.TreeOutput O.WordBits O.Float64)) [any' r'] [OI (fromIntegral root)]))
-  OFloat32Tree t -> def (\r' -> do
-    let (steps, root) = ftreeSchedule t
-    forM_ steps $ \case
-      FSLeaf v n -> emitI (plain (O.X64 (O.TreeLeaf O.WordBits O.Float32)) [] [any' (vreg v), OI (fromIntegral n)])
-      FSNode o n -> emitI (plain (O.X64 (O.TreeNode O.Float32 o)) [] [OI (fromIntegral n)])
-    emitI (plain (O.X64 (O.TreeOutput O.WordBits O.Float32)) [any' r'] [OI (fromIntegral root)]))
-  OFloat32Cmp o a b -> def (\r' -> emitI ((plain (O.X64 (O.FloatCompare O.WordBits O.Float32 o)) [any' r'] [any' (vreg a), any' (vreg b)]) {siFlags = FlagsDef}))
-  OShift o a b -> def (\r' -> shift o r' (vreg a) (vreg b))
-  OCmp o a b -> def $ \r' -> do
+  OFloatBin o a b -> x64Def d op (\r' -> emitI (plain (O.X64 (O.FloatBinary O.WordBits O.Float64 o)) [any' r'] [any' (vreg a), any' (vreg b)]))
+  OFloatOfInt a -> x64Def d op (\r' -> emitI (plain (O.X64 (O.IntToFloat O.WordBits)) [any' r'] [any' (vreg a)]))
+  OFloatCmp o a b -> x64Def d op (\r' -> emitI ((plain (O.X64 (O.FloatCompare O.WordBits O.Float64 o)) [any' r'] [any' (vreg a), any' (vreg b)]) {siFlags = FlagsDef}))
+  OFloat32Bin o a b -> x64Def d op (\r' -> emitI (plain (O.X64 (O.FloatBinary O.WordBits O.Float32 o)) [any' r'] [any' (vreg a), any' (vreg b)]))
+  OFloatCmpTree o x y -> x64Def d op (x64FloatCmpTree O.Float64 o x y)
+  OFloat32CmpTree o x y -> x64Def d op (x64FloatCmpTree O.Float32 o x y)
+  OFloatTree t -> x64Def d op (x64FloatTree O.Float64 t)
+  OFloat32Tree t -> x64Def d op (x64FloatTree O.Float32 t)
+  OFloat32Cmp o a b -> x64Def d op (\r' -> emitI ((plain (O.X64 (O.FloatCompare O.WordBits O.Float32 o)) [any' r'] [any' (vreg a), any' (vreg b)]) {siFlags = FlagsDef}))
+  OShift o a b -> x64Def d op (\r' -> x64Shift o r' (vreg a) (vreg b))
+  OCmp o a b -> x64Def d op $ \r' -> do
     case immediateForm (xfImmediates facts) op of
       Just (_, _, n) -> emitI (cmpi (vreg a) n)
       Nothing -> emitI (cmp (vreg a) (vreg b))
     emitI (cset (cmpCond o) r')
-  OCmpVal o a b | Just ua <- rawOf a, Just ub <- rawOf b -> def $ \r' -> do
-    xa <- rawV ua
-    xb <- rawV ub
-    emitI (cmp xa xb)
-    emitI (cset (cmpCond o) r')
-  OCmpVal o a b | isJust (rawOf a) || isJust (rawOf b) -> def $ \r' -> do
-    slow <- freshL "cmpslow"
-    done <- freshL "cmpdone"
-    let other = if isJust (rawOf a) then b else a
-    emitI (testi (vreg other) 1)
-    emitI (bcond O.Equal slow)
-    xo <- freshV False
-    emitI (rri O.ShiftRightArithmeticImmediate xo (vreg other) 1)
-    let side v = maybe (pure xo) rawV (rawOf v)
-    sa <- side a
-    sb <- side b
-    emitI (cmp sa sb)
-    emitI (cset (cmpCond o) r')
-    emitI (jump done)
-    emitL slow
-    ta <- taggedV a
-    tb <- taggedV b
-    res <- freshV True
-    exactCall ("fpr_prim_fn_" ++ mangleName (cmpSym o)) [ta, tb] res
-    emitI (rri O.ShiftRightArithmeticImmediate r' res 8)
-    emitL done
-  OCmpVal o a b -> def $ \r' -> do
-    slow <- freshL "cmpslow"
-    done <- freshL "cmpdone"
-    both <- freshV False
-    bit <- freshV False
-    emitI (rrr O.And both (vreg a) (vreg b))
-    emitI (rri O.AndImmediate bit both 1)
-    emitI (cbz bit slow)
-    emitI (cmp (vreg a) (vreg b))
-    emitI (cset (cmpCond o) r')
-    emitI (jump done)
-    emitL slow
-    res <- freshV True
-    exactCall ("fpr_prim_fn_" ++ mangleName (cmpSym o)) [vreg a, vreg b] res
-    emitI (rri O.ShiftRightArithmeticImmediate r' res 8)
-    emitL done
-  OEqVal eq a b | Just ua <- rawOf a, Just ub <- rawOf b -> def $ \r' -> do
-    xa <- rawV ua
-    xb <- rawV ub
-    emitI (cmp xa xb)
-    emitI (cset (if eq then O.Equal else O.NotEqual) r')
-  OEqVal eq a b | isJust (rawOf a) || isJust (rawOf b) -> def $ \r' -> do
-    ta <- taggedV a
-    tb <- taggedV b
-    emitI (cmp ta tb)
-    emitI (cset (if eq then O.Equal else O.NotEqual) r')
-  OEqVal eq a b -> def $ \r' -> do
-    slow <- freshL "eqslow"
-    done <- freshL "eqdone"
-    both <- freshV False
-    bit <- freshV False
-    emitI (rrr O.And both (vreg a) (vreg b))
-    emitI (rri O.AndImmediate bit both 1)
-    emitI (cbz bit slow)
-    emitI (cmp (vreg a) (vreg b))
-    emitI (cset (if eq then O.Equal else O.NotEqual) r')
-    emitI (jump done)
-    emitL slow
-    res <- freshV True
-    exactCall ("fpr_prim_fn_" ++ mangleName (if eq then "==" else "!=")) [vreg a, vreg b] res
-    emitI (rri O.ShiftRightArithmeticImmediate r' res 8)
-    emitL done
+  OCmpVal o a b -> x64Def d op (x64CmpVal cfg base o a b)
+  OEqVal eq a b -> x64Def d op (x64EqVal cfg base eq a b)
   OCallProduct _ _ -> refuse "internal: a product call outside its result packet"
   OResult _ -> refuse "internal: a product word without its call"
   OCall c as -> do
     when (length as > arityCeiling) (refuse ("a call with more than " ++ show arityCeiling ++ " arguments"))
     if keepsRegisters cfg c
-      then def (\r' -> emitKeepingCall (calleeCodeSymbol c) (map vreg as) r')
-      else def (\r' -> emitCall (calleeCodeSymbol c) (Calling.calleeCall (cfgPolicy cfg) c) (map vreg as) (Just r'))
+      then x64Def d op (\r' -> emitKeepingCall (calleeCodeSymbol c) (map vreg as) r')
+      else x64Def d op (\r' -> emitCall (calleeCodeSymbol c) (Calling.calleeCall (cfgPolicy cfg) c) (map vreg as) (Just r'))
   where
     base = xfBase facts
-    makeCell tid variant fields = def $ \rd -> do
-      let literal n = do r' <- freshV False; emitI (li r' (fromIntegral n)); pure r'
-          storeHeader offset h = emitI (plain (O.X64 O.StoreHeader) [] [any' rd, any' h, OI offset])
-          raw = 8 + 8 * fromIntegral (length fields)
-      case bumpCellFor (cfgPolicy cfg) raw of
-        Just _ | bumpAllocates (cfgPolicy cfg) && cfgHart cfg /= HartBorrow -> do
-          l <- freshL "bump"
-          emitI (Protocol.selectProtocol Calling.X86_64 ((plain (O.Common O.BumpAlloc) [any' rd] [OI raw]) {siAnnotation = EntryLabels l}))
-        _ -> do
-          size <- freshV False
-          emitI (li size raw)
-          emitCall (CodeSymbol "fpr_alloc") Calling.RuntimeCall [size] (Just rd)
-      storeHeader 0 =<< literal tid
-      storeHeader 4 =<< literal variant
-      forM_ (zip [0..] fields) $ \(index, value) ->
-        emitI (plain (O.X64 O.StoreField) [] [any' rd, any' (vreg value), OI (8 + 8 * index)])
-    def k = case d of
-      Just (v, _) -> k (vreg v)
-      Nothing -> refuse ("internal: " ++ take 20 (show op) ++ " without a definition")
-    simdPair int e caps basePtr = do
-      trap <- freshL "lanes"
-      done <- freshL "lanesok"
-      emitI (plain (O.X64 O.PairLoad) [] [any' basePtr, OI 8])
-      (res,_) <- simdGo caps e (9 :: Int)
-      emitI (plain (O.X64 O.PairStore) [] [any' basePtr, OI (fromIntegral res)])
-      when int $ forM_ [0,8] $ \off -> do
-        t <- freshV False
-        emitI (plain (O.X64 O.LoadField) [any' t] [any' basePtr, OI off])
-        fit t trap
-      emitI (jump done)
-      emitL trap
-      trapCall "fpr_int_overflow_kernel"
-      emitL done
-    simdGo caps e next = case e of
-      SLane -> pure (8,next)
-      SCapture n -> do
-        emitI (plain (O.X64 O.PairDuplicate) [] [any' (caps !! n), OI (fromIntegral next)])
-        pure (next,next+1)
-      SConst n -> do
-        t <- freshV False
-        emitI (li t n)
-        emitI (plain (O.X64 O.PairDuplicate) [] [any' t, OI (fromIntegral next)])
-        pure (next,next+1)
-      SInt sop a b -> case sop of
-        Add -> simdBinary caps O.PairAdd a b next
-        Sub -> simdBinary caps O.PairSub a b next
-        _ -> refuse "an SSE2 Int pair supports only add/subtract"
-      SFloat sop a b -> case sop of
-        FAdd -> simdBinary caps O.PairFloatAdd a b next
-        FSub -> simdBinary caps O.PairFloatSub a b next
-        FMul -> simdBinary caps O.PairFloatMul a b next
-        FDiv -> refuse "an SSE2 pair division is outside the SIMD proof"
-        FSqrt -> refuse "an SSE2 pair square root is outside the SIMD proof"
-    simdBinary caps sop a b next = do
-      (ra,n1) <- simdGo caps a next
-      (rb,n2) <- simdGo caps b n1
-      emitI (plain (O.X64 (O.PairBinary sop)) [] [OI (fromIntegral n2),OI (fromIntegral ra),OI (fromIntegral rb)])
-      pure (n2,n2+1)
-    arithImm o r' a n = do
-      slow <- freshL "slow"
-      done <- freshL "done"
-      emitI (addi r' a (if o == Sub then negate n else n))
-      fits r' done
-      emitL slow
-      b <- freshV False
-      emitI (li b n)
-      retagged o r' a b
-      emitL done
-    fits r' done = do
-      n <- freshV False
-      emitI (rri O.ShiftLeftImmediate n r' 1)
-      emitI (bcond O.NoOverflow done)
-    retagged o r' a b = do
-      ta' <- freshV True
-      tb' <- freshV True
-      emitI (tagw ta' a)
-      emitI (tagw tb' b)
-      res <- freshV True
-      if keepingEnabled cfg
-        then emitKeepingCall (CodeSymbol (primSymbol o)) [ta', tb'] res
-        else emitCall (CodeSymbol (primSymbol o)) Calling.RuntimeCall [ta', tb'] (Just res)
-      emitI (rri O.ShiftRightArithmeticImmediate r' res 1)
-    bitX64 = \case BAnd -> O.And; BOr -> O.Or; BXor -> O.Xor
-    bitImmX64 = \case BAnd -> O.AndImmediate; BOr -> O.OrImmediate; BXor -> O.XorImmediate
-    exactCall sym args res =
-      if cfgFrames cfg && keepingEnabled cfg
-        then emitKeepingCall (CodeSymbol sym) args res
-        else emitCall (CodeSymbol sym) Calling.RuntimeCall args (Just res)
-    rawOf v = M.lookup v (sfTagSrc base)
-    constOf v = rawOf v >>= \u -> M.lookup u (sfConsts base)
-    rawV u = case M.lookup u (sfConsts base) of
-      Just n -> do
-        t <- freshV False
-        emitI (li t n)
-        pure t
-      Nothing -> pure (vreg u)
-    taggedV v = case rawOf v of
-      Just u | S.member v (sfLazyTags base) -> case M.lookup u (sfConsts base) of
-        Just n -> do
-          t <- freshV True
-          emitI (li t (2 * n + 1))
-          pure t
-        Nothing -> do
-          t <- freshV True
-          emitI (tagw t (vreg u))
-          pure t
-      _ -> pure (vreg v)
-    rawKernel o t xa yb slow = case o of
-      Add -> emitI (rrr O.Add t xa yb) >> fit t slow
-      Sub -> emitI (rrr O.Subtract t xa yb) >> fit t slow
-      Mul -> emitI (rrr O.Multiply t xa yb) >> emitI (bcond O.Overflow slow) >> fit t slow
-      Div -> do
-        emitI (cbz yb slow)
-        ok <- freshL "avfdivok"
-        p <- freshV False
-        remV <- freshV False
-        xr <- freshV False
-        emitI (divide t xa yb)
-        emitI (rrr O.Multiply p t yb)
-        emitI (rrr O.Subtract remV xa p)
-        emitI (cbz remV ok)
-        emitI (rrr O.Xor xr remV yb)
-        emitI (cmpi xr 0)
-        emitI (bcond (cmpCond Ge) ok)
-        emitI (addi t t (-1))
-        emitL ok
-        fit t slow
-    arithSmall o r' ma mb a b = do
-      slow <- freshL "asslow"
-      done <- freshL "asdone"
-      case [v | (v, Nothing) <- [(a, ma), (b, mb)]] of
-        [v] -> emitI (testi (vreg v) 1) >> emitI (bcond O.Equal slow)
-        _ -> pure ()
-      let rawSide v m = case m of
-            Just u -> rawV u
-            Nothing -> do
-              x <- freshV False
-              emitI (rri O.ShiftRightArithmeticImmediate x (vreg v) 1)
-              pure x
-      xa <- rawSide a ma
-      yb <- rawSide b mb
-      t <- freshV False
-      rawKernel o t xa yb slow
-      emitI (tagw r' t)
-      emitI (jump done)
-      emitL slow
-      ta <- taggedV a
-      tb <- taggedV b
-      exactCall (primSymbol o) [ta, tb] r'
-      emitL done
-    addConst r' x d' oa ob o = do
-      slow <- freshL "acslow"
-      done <- freshL "acdone"
-      emitI (testi x 1)
-      emitI (bcond O.Equal slow)
-      if d' == 0
-        then emitI (mov r' x)
-        else do
-          dv <- freshV False
-          t <- freshV False
-          emitI (li dv d')
-          emitI (rrr O.Add t x dv)
-          emitI (bcond O.Overflow slow)
-          emitI (mov r' t)
-      emitI (jump done)
-      emitL slow
-      ta <- taggedV oa
-      tb <- taggedV ob
-      exactCall (primSymbol o) [ta, tb] r'
-      emitL done
-    arithVal o r' a b = do
-      slow <- freshL "avslow"
-      done <- freshL "avdone"
-      both <- freshV False
-      bit <- freshV False
-      emitI (rrr O.And both a b)
-      emitI (rri O.AndImmediate bit both 1)
-      emitI (cbz bit slow)
-      xa <- freshV False
-      yb <- freshV False
-      t <- freshV False
-      emitI (rri O.ShiftRightArithmeticImmediate xa a 1)
-      emitI (rri O.ShiftRightArithmeticImmediate yb b 1)
-      rawKernel o t xa yb slow
-      emitI (tagw r' t)
-      emitI (jump done)
-      emitL slow
-      exactCall (primSymbol o) [a, b] r'
-      emitL done
-    arith kernel o r' a b = do
-      slow <- freshL "slow"
-      done <- freshL "done"
-      t <- freshV False
-      case o of
-        Add -> emitI (rrr O.Add r' a b) >> fits r' done
-        Sub -> emitI (rrr O.Subtract r' a b) >> fits r' done
-        Mul -> do
-          emitI (rrr O.Multiply t a b)
-          emitI (bcond O.Overflow slow)
-          fit t slow
-        Div -> do
-          emitI (cbz b slow)
-          ok <- freshL "fdivok"
-          p <- freshV False
-          remV <- freshV False
-          xr <- freshV False
-          emitI (divide t a b)
-          emitI (rrr O.Multiply p t b)
-          emitI (rrr O.Subtract remV a p)
-          emitI (cbz remV ok)
-          emitI (rrr O.Xor xr remV b)
-          emitI (cmpi xr 0)
-          emitI (bcond (cmpCond Ge) ok)
-          emitI (addi t t (-1))
-          emitL ok
-          fit t slow
-      when (o `elem` [Mul, Div]) $ do
-        emitI (mov r' t)
-        emitI (jump done)
-      emitL slow
-      if kernel then do
-        zero <- freshL "kernelzero"
-        when (o == Div) (emitI (cbz b zero))
-        trapCall "fpr_int_overflow_kernel"
-        when (o == Div) $ do
-          emitL zero
-          trapCall "fpr_div_zero_kernel"
-        emitI (li r' 0)
-      else retagged o r' a b
-      emitL done
-    fit t slow = do
-      n <- freshV False
-      emitI (rri O.ShiftLeftImmediate n t 1)
-      emitI (bcond O.Overflow slow)
-    shift o r' a b = do
-      slow <- freshL "shslow"
-      done <- freshL "shdone"
-      t <- freshV False
-      emitI (cmpi b 64)
-      emitI (bcond O.UnsignedAboveEqual slow)
-      emitI (shiftv (case o of Shl -> O.ShiftLeft; Shr -> O.ShiftRight) t a b)
-      emitI (rri O.SignExtend63 r' t 0)
-      emitI (jump done)
-      emitL slow
-      ta <- freshV False
-      ta' <- freshV True
-      tb <- freshV False
-      tb' <- freshV True
-      emitI (rri O.ShiftLeftImmediate ta a 1)
-      emitI (rri O.OrImmediate ta' ta 1)
-      emitI (rri O.ShiftLeftImmediate tb b 1)
-      emitI (rri O.OrImmediate tb' tb 1)
-      res <- freshV True
-      emitCall (CodeSymbol (halCallSymbol (shiftName o) 2)) Calling.RuntimeCall [ta', tb'] (Just res)
-      emitI (rri O.ShiftRightArithmeticImmediate r' res 1)
-      emitL done
 
 selectTerm :: X64Config -> Fn -> X64Facts -> Maybe BId -> Block -> Se ()
 selectTerm cfg fn facts nextBlock b = case bTerm b of
@@ -1296,3 +845,521 @@ emitFnX64WithSummary symbols cfg summary = do
   let stack = nativeStackFrame Stack.StackReturnAddress ly name (visibilityFor (cfgWeak cfg) symbols name)
                 large (cfgHart cfg == HartTlvMachO) body
   pure (NativeFn name frameDescription (header ++ map (\s -> if last s==':' then s else "    "++s) reserve ++ rendered ++ refillCode ++ keepingWrappers (cfgHart cfg) name allocatedBody ++ floatLiterals (cfgHart cfg) name allocatedBody ++ [reportLine name report, ""]) report stack (S.toList nulls) (S.toList strs) [] (S.toList bigs) (usesTick allocatedBody) (usesBump allocatedBody))
+
+-- Helpers
+
+x64Def :: Maybe (VId, a) -> Op -> (VReg -> Se ()) -> Se ()
+x64Def d op k = case d of
+  Just (v, _) -> k (vreg v)
+  Nothing -> refuse ("internal: " ++ take 20 (show op) ++ " without a definition")
+
+x64BitOp :: BitOp -> O.X64Op
+x64BitOp = \case BAnd -> O.And; BOr -> O.Or; BXor -> O.Xor
+
+x64BitImmOp :: BitOp -> O.X64Op
+x64BitImmOp = \case BAnd -> O.AndImmediate; BOr -> O.OrImmediate; BXor -> O.XorImmediate
+
+x64ExactCall :: X64Config -> String -> [VReg] -> VReg -> Se ()
+x64ExactCall cfg sym args res =
+  if cfgFrames cfg && keepingEnabled cfg
+    then emitKeepingCall (CodeSymbol sym) args res
+    else emitCall (CodeSymbol sym) Calling.RuntimeCall args (Just res)
+
+x64RawOf :: SelectFacts -> VId -> Maybe VId
+x64RawOf base v = M.lookup v (sfTagSrc base)
+
+x64ConstOf :: SelectFacts -> VId -> Maybe Integer
+x64ConstOf base v = x64RawOf base v >>= \u -> M.lookup u (sfConsts base)
+
+x64RawV :: SelectFacts -> VId -> Se VReg
+x64RawV base u = case M.lookup u (sfConsts base) of
+  Just n -> do
+    t <- freshV False
+    emitI (li t n)
+    pure t
+  Nothing -> pure (vreg u)
+
+x64TaggedV :: SelectFacts -> VId -> Se VReg
+x64TaggedV base v = case x64RawOf base v of
+  Just u | S.member v (sfLazyTags base) -> case M.lookup u (sfConsts base) of
+    Just n -> do
+      t <- freshV True
+      emitI (li t (2 * n + 1))
+      pure t
+    Nothing -> do
+      t <- freshV True
+      emitI (tagw t (vreg u))
+      pure t
+  _ -> pure (vreg v)
+
+x64MakeCell :: X64Config -> Int -> Int -> [VId] -> VReg -> Se ()
+x64MakeCell cfg tid variant fields rd = do
+  let literal n = do r' <- freshV False; emitI (li r' (fromIntegral n)); pure r'
+      storeHeader offset h = emitI (plain (O.X64 O.StoreHeader) [] [any' rd, any' h, OI offset])
+      raw = 8 + 8 * fromIntegral (length fields)
+  case bumpCellFor (cfgPolicy cfg) raw of
+    Just _ | bumpAllocates (cfgPolicy cfg) && cfgHart cfg /= HartBorrow -> do
+      l <- freshL "bump"
+      emitI (Protocol.selectProtocol Calling.X86_64 ((plain (O.Common O.BumpAlloc) [any' rd] [OI raw]) {siAnnotation = EntryLabels l}))
+    _ -> do
+      size <- freshV False
+      emitI (li size raw)
+      emitCall (CodeSymbol "fpr_alloc") Calling.RuntimeCall [size] (Just rd)
+  storeHeader 0 =<< literal tid
+  storeHeader 4 =<< literal variant
+  forM_ (zip [0..] fields) $ \(index, value) ->
+    emitI (plain (O.X64 O.StoreField) [] [any' rd, any' (vreg value), OI (8 + 8 * index)])
+
+x64SimdPair :: Bool -> SimdExpr -> [VReg] -> VReg -> Se ()
+x64SimdPair int e caps basePtr = do
+  trap <- freshL "lanes"
+  done <- freshL "lanesok"
+  emitI (plain (O.X64 O.PairLoad) [] [any' basePtr, OI 8])
+  (res, _) <- x64SimdGo caps e (9 :: Int)
+  emitI (plain (O.X64 O.PairStore) [] [any' basePtr, OI (fromIntegral res)])
+  when int $ forM_ [0, 8] $ \off -> do
+    t <- freshV False
+    emitI (plain (O.X64 O.LoadField) [any' t] [any' basePtr, OI off])
+    x64Fit t trap
+  emitI (jump done)
+  emitL trap
+  trapCall "fpr_int_overflow_kernel"
+  emitL done
+
+x64SimdGo :: [VReg] -> SimdExpr -> Int -> Se (Int, Int)
+x64SimdGo caps e next = case e of
+  SLane -> pure (8, next)
+  SCapture n -> do
+    emitI (plain (O.X64 O.PairDuplicate) [] [any' (caps !! n), OI (fromIntegral next)])
+    pure (next, next + 1)
+  SConst n -> do
+    t <- freshV False
+    emitI (li t n)
+    emitI (plain (O.X64 O.PairDuplicate) [] [any' t, OI (fromIntegral next)])
+    pure (next, next + 1)
+  SInt sop a b -> case sop of
+    Add -> x64SimdBinary caps O.PairAdd a b next
+    Sub -> x64SimdBinary caps O.PairSub a b next
+    _ -> refuse "an SSE2 Int pair supports only add/subtract"
+  SFloat sop a b -> case sop of
+    FAdd -> x64SimdBinary caps O.PairFloatAdd a b next
+    FSub -> x64SimdBinary caps O.PairFloatSub a b next
+    FMul -> x64SimdBinary caps O.PairFloatMul a b next
+    FDiv -> refuse "an SSE2 pair division is outside the SIMD proof"
+    FSqrt -> refuse "an SSE2 pair square root is outside the SIMD proof"
+
+x64SimdBinary :: [VReg] -> O.SimdOp -> SimdExpr -> SimdExpr -> Int -> Se (Int, Int)
+x64SimdBinary caps sop a b next = do
+  (ra, n1) <- x64SimdGo caps a next
+  (rb, n2) <- x64SimdGo caps b n1
+  emitI (plain (O.X64 (O.PairBinary sop)) [] [OI (fromIntegral n2), OI (fromIntegral ra), OI (fromIntegral rb)])
+  pure (n2, n2 + 1)
+
+x64TagTest :: Int -> Int -> VId -> VReg -> Se ()
+x64TagTest t c v r' = do
+  miss <- freshL "tagno"
+  done <- freshL "tagdone"
+  bit <- freshV False
+  emitI (rri O.AndImmediate bit (vreg v) 7)
+  emitI (cbnz bit miss)
+  tid <- freshV False
+  want <- freshV False
+  emitI (ldrsw tid (vreg v) 0)
+  emitI (li want (fromIntegral t))
+  emitI (cmp tid want)
+  emitI (bcond O.NotEqual miss)
+  var <- freshV False
+  wantv <- freshV False
+  emitI (ldrsw var (vreg v) 4)
+  emitI (li wantv (fromIntegral c))
+  emitI (cmp var wantv)
+  emitI (cset O.Equal r')
+  emitI (jump done)
+  emitL miss
+  emitI (li r' 0)
+  emitL done
+
+x64VariantTest :: Int -> Int -> VId -> VReg -> Se ()
+x64VariantTest t c v r' = do
+  miss <- freshL "varno"
+  done <- freshL "vardone"
+  bit <- freshV False
+  emitI (rri O.AndImmediate bit (vreg v) 7)
+  emitI (cbnz bit miss)
+  hdr <- freshV False
+  want <- freshV False
+  emitI (plain (O.X64 O.LoadField) [any' hdr] [any' (vreg v), OI 0])
+  emitI (li want (headerWord t c))
+  emitI (cmp hdr want)
+  emitI (cset O.Equal r')
+  emitI (jump done)
+  emitL miss
+  emitI (li r' 0)
+  emitL done
+
+x64VariantOf :: Int -> VId -> VReg -> Se ()
+x64VariantOf t v r' = do
+  miss <- freshL "vofno"
+  done <- freshL "vofdone"
+  emitI (testi (vreg v) 7)
+  emitI (bcond O.NotEqual miss)
+  tid <- freshV False
+  emitI (ldrsw tid (vreg v) 0)
+  cmpConst tid (fromIntegral t)
+  emitI (bcond O.NotEqual miss)
+  emitI (ldrsw r' (vreg v) 4)
+  emitI (jump done)
+  emitL miss
+  emitI (li r' (-1))
+  emitL done
+
+x64Fits :: VReg -> Label -> Se ()
+x64Fits r' done = do
+  n <- freshV False
+  emitI (rri O.ShiftLeftImmediate n r' 1)
+  emitI (bcond O.NoOverflow done)
+
+x64Fit :: VReg -> Label -> Se ()
+x64Fit t slow = do
+  n <- freshV False
+  emitI (rri O.ShiftLeftImmediate n t 1)
+  emitI (bcond O.Overflow slow)
+
+x64Retagged :: X64Config -> ArithOp -> VReg -> VReg -> VReg -> Se ()
+x64Retagged cfg o r' a b = do
+  ta' <- freshV True
+  tb' <- freshV True
+  emitI (tagw ta' a)
+  emitI (tagw tb' b)
+  res <- freshV True
+  if keepingEnabled cfg
+    then emitKeepingCall (CodeSymbol (primSymbol o)) [ta', tb'] res
+    else emitCall (CodeSymbol (primSymbol o)) Calling.RuntimeCall [ta', tb'] (Just res)
+  emitI (rri O.ShiftRightArithmeticImmediate r' res 1)
+
+x64ArithFits :: X64Facts -> Op -> ArithOp -> VId -> VId -> VReg -> Se ()
+x64ArithFits facts op o a b r' = do
+  no <- freshL "nofit"
+  done <- freshL "fitdone"
+  t <- freshV False
+  case immediateForm (xfImmediates facts) op of
+    Just (x, _, n) -> emitI (addi t (vreg x) (if o == Sub then negate n else n))
+    Nothing -> case o of
+      Add -> emitI (rrr O.Add t (vreg a) (vreg b))
+      Sub -> emitI (rrr O.Subtract t (vreg a) (vreg b))
+      Mul -> emitI (rrr O.Multiply t (vreg a) (vreg b)) >> emitI (bcond O.Overflow no)
+      Div -> emitI (cbz (vreg b) no) >> emitI (divide t (vreg a) (vreg b))
+  n <- freshV False
+  emitI (rri O.ShiftLeftImmediate n t 1)
+  emitI (bcond O.Overflow no)
+  emitI (li r' 1)
+  emitI (jump done)
+  emitL no
+  emitI (li r' 0)
+  emitL done
+
+x64ArithImm :: X64Config -> ArithOp -> VReg -> VReg -> Integer -> Se ()
+x64ArithImm cfg o r' a n = do
+  slow <- freshL "slow"
+  done <- freshL "done"
+  emitI (addi r' a (if o == Sub then negate n else n))
+  x64Fits r' done
+  emitL slow
+  b <- freshV False
+  emitI (li b n)
+  x64Retagged cfg o r' a b
+  emitL done
+
+x64RawKernel :: ArithOp -> VReg -> VReg -> VReg -> Label -> Se ()
+x64RawKernel o t xa yb slow = case o of
+  Add -> emitI (rrr O.Add t xa yb) >> x64Fit t slow
+  Sub -> emitI (rrr O.Subtract t xa yb) >> x64Fit t slow
+  Mul -> emitI (rrr O.Multiply t xa yb) >> emitI (bcond O.Overflow slow) >> x64Fit t slow
+  Div -> do
+    emitI (cbz yb slow)
+    ok <- freshL "avfdivok"
+    p <- freshV False
+    remV <- freshV False
+    xr <- freshV False
+    emitI (divide t xa yb)
+    emitI (rrr O.Multiply p t yb)
+    emitI (rrr O.Subtract remV xa p)
+    emitI (cbz remV ok)
+    emitI (rrr O.Xor xr remV yb)
+    emitI (cmpi xr 0)
+    emitI (bcond (cmpCond Ge) ok)
+    emitI (addi t t (-1))
+    emitL ok
+    x64Fit t slow
+
+x64ArithSmall :: X64Config -> SelectFacts -> ArithOp -> VReg -> Maybe VId -> Maybe VId -> VId -> VId -> Se ()
+x64ArithSmall cfg base o r' ma mb a b = do
+  slow <- freshL "asslow"
+  done <- freshL "asdone"
+  case [v | (v, Nothing) <- [(a, ma), (b, mb)]] of
+    [v] -> emitI (testi (vreg v) 1) >> emitI (bcond O.Equal slow)
+    _ -> pure ()
+  let rawSide v m = case m of
+        Just u -> x64RawV base u
+        Nothing -> do
+          x <- freshV False
+          emitI (rri O.ShiftRightArithmeticImmediate x (vreg v) 1)
+          pure x
+  xa <- rawSide a ma
+  yb <- rawSide b mb
+  t <- freshV False
+  x64RawKernel o t xa yb slow
+  emitI (tagw r' t)
+  emitI (jump done)
+  emitL slow
+  ta <- x64TaggedV base a
+  tb <- x64TaggedV base b
+  x64ExactCall cfg (primSymbol o) [ta, tb] r'
+  emitL done
+
+x64AddConst :: X64Config -> SelectFacts -> VReg -> VReg -> Integer -> VId -> VId -> ArithOp -> Se ()
+x64AddConst cfg base r' x d' oa ob o = do
+  slow <- freshL "acslow"
+  done <- freshL "acdone"
+  emitI (testi x 1)
+  emitI (bcond O.Equal slow)
+  if d' == 0
+    then emitI (mov r' x)
+    else do
+      dv <- freshV False
+      t <- freshV False
+      emitI (li dv d')
+      emitI (rrr O.Add t x dv)
+      emitI (bcond O.Overflow slow)
+      emitI (mov r' t)
+  emitI (jump done)
+  emitL slow
+  ta <- x64TaggedV base oa
+  tb <- x64TaggedV base ob
+  x64ExactCall cfg (primSymbol o) [ta, tb] r'
+  emitL done
+
+x64ArithVal :: X64Config -> ArithOp -> VReg -> VReg -> VReg -> Se ()
+x64ArithVal cfg o r' a b = do
+  slow <- freshL "avslow"
+  done <- freshL "avdone"
+  both <- freshV False
+  bit <- freshV False
+  emitI (rrr O.And both a b)
+  emitI (rri O.AndImmediate bit both 1)
+  emitI (cbz bit slow)
+  xa <- freshV False
+  yb <- freshV False
+  t <- freshV False
+  emitI (rri O.ShiftRightArithmeticImmediate xa a 1)
+  emitI (rri O.ShiftRightArithmeticImmediate yb b 1)
+  x64RawKernel o t xa yb slow
+  emitI (tagw r' t)
+  emitI (jump done)
+  emitL slow
+  x64ExactCall cfg (primSymbol o) [a, b] r'
+  emitL done
+
+x64Arith :: X64Config -> Bool -> ArithOp -> VReg -> VReg -> VReg -> Se ()
+x64Arith cfg kernel o r' a b = do
+  slow <- freshL "slow"
+  done <- freshL "done"
+  t <- freshV False
+  case o of
+    Add -> emitI (rrr O.Add r' a b) >> x64Fits r' done
+    Sub -> emitI (rrr O.Subtract r' a b) >> x64Fits r' done
+    Mul -> do
+      emitI (rrr O.Multiply t a b)
+      emitI (bcond O.Overflow slow)
+      x64Fit t slow
+    Div -> do
+      emitI (cbz b slow)
+      ok <- freshL "fdivok"
+      p <- freshV False
+      remV <- freshV False
+      xr <- freshV False
+      emitI (divide t a b)
+      emitI (rrr O.Multiply p t b)
+      emitI (rrr O.Subtract remV a p)
+      emitI (cbz remV ok)
+      emitI (rrr O.Xor xr remV b)
+      emitI (cmpi xr 0)
+      emitI (bcond (cmpCond Ge) ok)
+      emitI (addi t t (-1))
+      emitL ok
+      x64Fit t slow
+  when (o `elem` [Mul, Div]) $ do
+    emitI (mov r' t)
+    emitI (jump done)
+  emitL slow
+  if kernel then do
+    zero <- freshL "kernelzero"
+    when (o == Div) (emitI (cbz b zero))
+    trapCall "fpr_int_overflow_kernel"
+    when (o == Div) $ do
+      emitL zero
+      trapCall "fpr_div_zero_kernel"
+    emitI (li r' 0)
+  else x64Retagged cfg o r' a b
+  emitL done
+
+x64Shift :: ShiftOp -> VReg -> VReg -> VReg -> Se ()
+x64Shift o r' a b = do
+  slow <- freshL "shslow"
+  done <- freshL "shdone"
+  t <- freshV False
+  emitI (cmpi b 64)
+  emitI (bcond O.UnsignedAboveEqual slow)
+  emitI (shiftv (case o of Shl -> O.ShiftLeft; Shr -> O.ShiftRight) t a b)
+  emitI (rri O.SignExtend63 r' t 0)
+  emitI (jump done)
+  emitL slow
+  ta <- freshV False
+  ta' <- freshV True
+  tb <- freshV False
+  tb' <- freshV True
+  emitI (rri O.ShiftLeftImmediate ta a 1)
+  emitI (rri O.OrImmediate ta' ta 1)
+  emitI (rri O.ShiftLeftImmediate tb b 1)
+  emitI (rri O.OrImmediate tb' tb 1)
+  res <- freshV True
+  emitCall (CodeSymbol (halCallSymbol (shiftName o) 2)) Calling.RuntimeCall [ta', tb'] (Just res)
+  emitI (rri O.ShiftRightArithmeticImmediate r' res 1)
+  emitL done
+
+x64BitVal :: X64Config -> SelectFacts -> BitOp -> VId -> VId -> VReg -> Se ()
+x64BitVal cfg base o a b r'
+  | Just ua <- x64RawOf base a, Just ub <- x64RawOf base b = do
+      xa <- x64RawV base ua
+      xb <- x64RawV base ub
+      t <- freshV False
+      emitI (rrr (x64BitOp o) t xa xb)
+      emitI (tagw r' t)
+  | isJust (x64RawOf base a) || isJust (x64RawOf base b) = do
+      slow <- freshL "bitslow"
+      done <- freshL "bitdone"
+      let other = if isJust (x64RawOf base a) then b else a
+      emitI (testi (vreg other) 1)
+      emitI (bcond O.Equal slow)
+      xo <- freshV False
+      emitI (rri O.ShiftRightArithmeticImmediate xo (vreg other) 1)
+      let side v = maybe (pure xo) (x64RawV base) (x64RawOf base v)
+      sa <- side a
+      sb <- side b
+      t <- freshV False
+      emitI (rrr (x64BitOp o) t sa sb)
+      emitI (tagw r' t)
+      emitI (jump done)
+      emitL slow
+      ta <- x64TaggedV base a
+      tb <- x64TaggedV base b
+      x64ExactCall cfg (halCallSymbol (bitName o) 2) [ta, tb] r'
+      emitL done
+  | otherwise = do
+      slow <- freshL "bitslow"
+      done <- freshL "bitdone"
+      both <- freshV False
+      bit <- freshV False
+      xa <- freshV False
+      yb <- freshV False
+      t <- freshV False
+      emitI (rrr O.And both (vreg a) (vreg b))
+      emitI (rri O.AndImmediate bit both 1)
+      emitI (cbz bit slow)
+      emitI (rri O.ShiftRightArithmeticImmediate xa (vreg a) 1)
+      emitI (rri O.ShiftRightArithmeticImmediate yb (vreg b) 1)
+      emitI (rrr (x64BitOp o) t xa yb)
+      emitI (tagw r' t)
+      emitI (jump done)
+      emitL slow
+      x64ExactCall cfg (halCallSymbol (bitName o) 2) [vreg a, vreg b] r'
+      emitL done
+
+x64CmpVal :: X64Config -> SelectFacts -> CmpOp -> VId -> VId -> VReg -> Se ()
+x64CmpVal cfg base o a b r'
+  | Just ua <- x64RawOf base a, Just ub <- x64RawOf base b = do
+      xa <- x64RawV base ua
+      xb <- x64RawV base ub
+      emitI (cmp xa xb)
+      emitI (cset (cmpCond o) r')
+  | isJust (x64RawOf base a) || isJust (x64RawOf base b) = do
+      slow <- freshL "cmpslow"
+      done <- freshL "cmpdone"
+      let other = if isJust (x64RawOf base a) then b else a
+      emitI (testi (vreg other) 1)
+      emitI (bcond O.Equal slow)
+      xo <- freshV False
+      emitI (rri O.ShiftRightArithmeticImmediate xo (vreg other) 1)
+      let side v = maybe (pure xo) (x64RawV base) (x64RawOf base v)
+      sa <- side a
+      sb <- side b
+      emitI (cmp sa sb)
+      emitI (cset (cmpCond o) r')
+      emitI (jump done)
+      emitL slow
+      ta <- x64TaggedV base a
+      tb <- x64TaggedV base b
+      res <- freshV True
+      x64ExactCall cfg ("fpr_prim_fn_" ++ mangleName (cmpSym o)) [ta, tb] res
+      emitI (rri O.ShiftRightArithmeticImmediate r' res 8)
+      emitL done
+  | otherwise = do
+      slow <- freshL "cmpslow"
+      done <- freshL "cmpdone"
+      both <- freshV False
+      bit <- freshV False
+      emitI (rrr O.And both (vreg a) (vreg b))
+      emitI (rri O.AndImmediate bit both 1)
+      emitI (cbz bit slow)
+      emitI (cmp (vreg a) (vreg b))
+      emitI (cset (cmpCond o) r')
+      emitI (jump done)
+      emitL slow
+      res <- freshV True
+      x64ExactCall cfg ("fpr_prim_fn_" ++ mangleName (cmpSym o)) [vreg a, vreg b] res
+      emitI (rri O.ShiftRightArithmeticImmediate r' res 8)
+      emitL done
+
+x64EqVal :: X64Config -> SelectFacts -> Bool -> VId -> VId -> VReg -> Se ()
+x64EqVal cfg base eq a b r'
+  | Just ua <- x64RawOf base a, Just ub <- x64RawOf base b = do
+      xa <- x64RawV base ua
+      xb <- x64RawV base ub
+      emitI (cmp xa xb)
+      emitI (cset (if eq then O.Equal else O.NotEqual) r')
+  | isJust (x64RawOf base a) || isJust (x64RawOf base b) = do
+      ta <- x64TaggedV base a
+      tb <- x64TaggedV base b
+      emitI (cmp ta tb)
+      emitI (cset (if eq then O.Equal else O.NotEqual) r')
+  | otherwise = do
+      slow <- freshL "eqslow"
+      done <- freshL "eqdone"
+      both <- freshV False
+      bit <- freshV False
+      emitI (rrr O.And both (vreg a) (vreg b))
+      emitI (rri O.AndImmediate bit both 1)
+      emitI (cbz bit slow)
+      emitI (cmp (vreg a) (vreg b))
+      emitI (cset (if eq then O.Equal else O.NotEqual) r')
+      emitI (jump done)
+      emitL slow
+      res <- freshV True
+      x64ExactCall cfg ("fpr_prim_fn_" ++ mangleName (if eq then "==" else "!=")) [vreg a, vreg b] res
+      emitI (rri O.ShiftRightArithmeticImmediate r' res 8)
+      emitL done
+
+x64FloatCmpTree :: O.Width -> CmpOp -> FloatTree -> FloatTree -> VReg -> Se ()
+x64FloatCmpTree w o x y r' = do
+  forM_ (ftreeScheduleAt 0 x ++ ftreeScheduleAt 1 y) $ \case
+    FSLeaf v n -> emitI (plain (O.X64 (O.TreeLeaf O.WordBits w)) [] [any' (vreg v), OI (fromIntegral n)])
+    FSNode f n -> emitI (plain (O.X64 (O.TreeNode w f)) [] [OI (fromIntegral n)])
+  emitI ((plain (O.X64 (O.TreeCompare w o)) [any' r'] []) {siFlags = FlagsDef})
+
+x64FloatTree :: O.Width -> FloatTree -> VReg -> Se ()
+x64FloatTree w t r' = do
+  let (steps, root) = ftreeSchedule t
+  forM_ steps $ \case
+    FSLeaf v n -> emitI (plain (O.X64 (O.TreeLeaf O.WordBits w)) [] [any' (vreg v), OI (fromIntegral n)])
+    FSNode o n -> emitI (plain (O.X64 (O.TreeNode w o)) [] [OI (fromIntegral n)])
+  emitI (plain (O.X64 (O.TreeOutput O.WordBits w)) [any' r'] [OI (fromIntegral root)])

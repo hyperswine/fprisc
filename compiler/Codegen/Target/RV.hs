@@ -259,490 +259,24 @@ select cfg summary = do
   unless (cfgWidth cfg == policyWidth (cfgPolicy cfg)) (Left "RISC-V word width disagrees with the IR policy")
   unless (all (intFitsWidth (cfgWidth cfg)) [n | b <- fnBlocks fn, Instr _ (OConstInt n) <- bInstrs b]) (Left "RISC-V literal is outside the target Int range")
   let defs = M.toList (SSA.valueTypes summary)
-      params = [vreg v | b <- fnBlocks fn, bId b == fnEntry fn, (v,_) <- bParams b]
-      managed = S.fromList [vreg v | (v,TVal) <- defs]
+      params = [vreg v | b <- fnBlocks fn, bId b == fnEntry fn, (v, _) <- bParams b]
+      managed = S.fromList [vreg v | (v, TVal) <- defs]
       start = SSA.nextValue summary
+      ctx = RVSelCtx
+        { rvCfg = cfg,
+          rvFn = fn,
+          rvWordBytes = toInteger (wordBytes cfg),
+          rvMinSmall = if cfgWidth cfg == W32 then -(2 ^ (30 :: Int)) else -(2 ^ (62 :: Int)),
+          rvLoadWord = if cfgWidth cfg == W32 then R.Load32 else R.Load64,
+          rvStoreWord = if cfgWidth cfg == W32 then R.Store32 else R.Store64,
+          rvFacts = Select.computeSelectFactsWith summary
+        }
   when (length params > arityCeiling) (Left ("arity above " ++ show arityCeiling))
-  unless (all ((`elem` [TVal,TInt,TPred,TAddr]) . snd) defs) (Left "RV64: a raw or float-register value is not legalized")
-  (_, st) <- runStateT (mapM_ block (fnBlocks fn)) (Sel start 0 [] S.empty S.empty S.empty S.empty)
+  unless (all ((`elem` [TVal, TInt, TPred, TAddr]) . snd) defs) (Left "RV64: a raw or float-register value is not legalized")
+  (_, st) <- runStateT (mapM_ (rvSelectBlock ctx) (fnBlocks fn)) (Sel start 0 [] S.empty S.empty S.empty S.empty)
   pure (SFn (fnName fn) params (reverse (items st)), managed, st)
   where
-    w = toInteger (wordBytes cfg)
-    minSmall = if cfgWidth cfg == W32 then -(2 ^ (30 :: Int)) else -(2 ^ (62 :: Int))
-    ld = if cfgWidth cfg == W32 then R.Load32 else R.Load64
-    stWord = if cfgWidth cfg == W32 then R.Store32 else R.Store64
     fn = SSA.summaryFn summary
-    facts = Select.computeSelectFactsWith summary
-    consts = Select.sfConsts facts
-    tagSrc = Select.sfTagSrc facts
-    tagOnlyConsts = Select.sfTagOnlyConsts facts
-    lazyTags = Select.sfLazyTags facts
-    rawOf v = M.lookup v tagSrc
-    constOf v = rawOf v >>= \u -> M.lookup u consts
-    rawV u = case M.lookup u consts of
-      Just n -> do t <- fresh; li t n; pure t
-      Nothing -> pure (vreg u)
-    taggedV v = case rawOf v of
-      Just u | S.member v lazyTags -> case M.lookup u consts of
-        Just n -> do t <- fresh; li t (2 * n + 1); pure t
-        Nothing -> boxed (vreg u)
-      _ -> pure (vreg v)
-    arithSmall op d ma mb a b = do
-      slow <- freshLabel; done <- freshLabel
-      case [v | (v, Nothing) <- [(a, ma), (b, mb)]] of
-        [v] -> do
-          bit <- fresh; badTag <- fresh
-          ri R.AndImmediate bit (vreg v) 1
-          ri R.XorImmediate badTag bit 1
-          branch badTag slow
-        _ -> pure ()
-      let rawSide v m = case m of
-            Just u -> rawV u
-            Nothing -> do x <- fresh; ri R.ShiftRightArithmeticImmediate x (vreg v) 1; pure x
-      xa <- rawSide a ma
-      yb <- rawSide b mb
-      result <- fresh
-      exactSmall w op result xa yb slow slow
-      sh <- fresh
-      ri R.ShiftLeftImmediate sh result 1
-      ri R.OrImmediate d sh 1
-      jump done
-      mark slow
-      ta <- taggedV a
-      tb <- taggedV b
-      call (CodeSymbol ("fpr_prim_fn_" ++ mangleName (arithSymbol op))) Calling.RuntimeCall [ta, tb] (Just d) False
-      mark done
-    addConst d x delta oa ob op = do
-      slow <- freshLabel; done <- freshLabel
-      bit <- fresh; badTag <- fresh
-      ri R.AndImmediate bit x 1
-      ri R.XorImmediate badTag bit 1
-      branch badTag slow
-      t <- fresh
-      if delta == 0
-        then emit (plain (O.RV R.Move) [anyV t] [anyV x])
-        else do
-          dv <- fresh; li dv delta
-          rr R.Add t x dv
-          bad <- fresh
-          rr (R.Compare (if delta > 0 then Lt else Gt)) bad t x
-          branch bad slow
-      emit (plain (O.RV R.Move) [anyV d] [anyV t])
-      jump done
-      mark slow
-      ta <- taggedV oa
-      tb <- taggedV ob
-      call (CodeSymbol ("fpr_prim_fn_" ++ mangleName (arithSymbol op))) Calling.RuntimeCall [ta, tb] (Just d) False
-      mark done
-    block b = do
-      mark (label (bId b))
-      let isEntry = bId b == fnEntry fn
-      (checks, rest) <- lift (planBlockEntry (cfgPolicy cfg) isEntry (bInstrs b))
-      case checks of
-        Just obligations -> entry obligations
-        Nothing -> when isEntry (emit (plain (O.Common O.EntryStatic) [] []))
-      let run (Instr d (OCallProduct c as) : following) = do
-            (results, more) <- either (lift . Left) pure (productCallResults c d following)
-            callProduct (calleeSym c) (Calling.calleeCall (cfgPolicy cfg) c) (map vreg as) (map vreg results)
-            run more
-          run (Instr (Just (v, _)) (OConstInt _) : more) | S.member v tagOnlyConsts = run more
-          run (Instr (Just (v, _)) (OTag _) : more) | S.member v lazyTags = run more
-          run (i : more) = instruction i >> run more
-          run [] = pure ()
-      run rest
-      terminator b
-    makeCell dest tid variant fields = do
-      let raw=8+w*fromIntegral (length fields)
-      case bumpCellFor (cfgPolicy cfg) raw of
-        Just _ | bumpAllocates (cfgPolicy cfg),cfgWidth cfg==W64,cfgHart cfg `elem` [HartTls,HartTlsIe] -> do
-          l<-freshLabel
-          emit (Protocol.selectProtocol Calling.RiscV ((plain (O.Common O.BumpAlloc) [anyV dest] [OI raw]) {siAnnotation=EntryLabels l}))
-        _ -> do
-          size<-fresh;li size raw
-          if polProfile (cfgPolicy cfg)==BuiltinArc then do
-            count<-fresh;li count (fromIntegral (length fields))
-            call (CodeSymbol "fpr_builtin_alloc_adt") Calling.RuntimeCall [size,count] (Just dest) False
-          else call (CodeSymbol "fpr_alloc") Calling.RuntimeCall [size] (Just dest) False
-      hdr<-fresh;li hdr (fromIntegral tid);storeAt R.Store32 dest hdr 0
-      hdrVariant<-fresh;li hdrVariant (fromIntegral variant);storeAt R.Store32 dest hdrVariant 4
-      forM_ (zip [0..] fields) $ \(n,v)->storeAt stWord dest (vreg v) (8+w*n)
-    instruction (Instr result op) = case op of
-      OStore _ a n v -> storeAt stWord (vreg a) (vreg v) (fromIntegral n)
-      OSetField index obj val -> storeAt stWord (vreg obj) (vreg val) (8 + w * fromIntegral index)
-      OStackCheck -> lift (Left "RV64: misplaced stack check")
-      OSafepoint -> entry Protocol.FuelOnly
-      OSafepointN n -> freshLabel >>= emit . Protocol.countedTickInstruction Calling.RiscV n
-      OSimdPair {} -> lift (Left "a NEON pair on RISC-V")
-      _ -> case result of
-        Nothing -> lift (Left "compiler error: RV64 instruction lacks result")
-        Just (v,_) -> value (vreg v) op
-    value d = \case
-      OAddress v -> emit (plain (O.RV R.Move) [anyV d] [anyV (vreg v)])
-      OVectorView {} -> lift (Left "internal: a vector view reached selection unexpanded")
-      OIndex a i -> do
-        offset <- fresh
-        ri R.ShiftLeftImmediate offset (vreg i) (if cfgWidth cfg == W32 then 2 else 3)
-        rr R.Add d (vreg a) offset
-      OIndexByte a i -> rr R.Add d (vreg a) (vreg i)
-      OLoad _ a n -> loadAt ld d (vreg a) (fromIntegral n)
-      OLoadByte a n -> loadAt R.LoadByte d (vreg a) (fromIntegral n)
-      OStore {} -> lift (Left "compiler error: a store has a result")
-      OSetField {} -> lift (Left "compiler error: a field store has a result")
-      OConstInt n -> li d n
-      OHartCell j -> emit ((plain (O.Common O.LoadSpill) [anyV d] [OI (fromIntegral j)]) {siImplicitDefs = map p ["t3","t4"]})
-      ORegionRoom mark -> do
-        clock <- fresh; used <- fresh; scaled <- fresh; limit <- fresh; untagged <- fresh
-        emit ((plain (O.Common O.LoadSpill) [anyV clock] [OI 58]) {siImplicitDefs = map p ["t3","t4"]})
-        ri R.ShiftRightArithmeticImmediate untagged (vreg mark) 1 -- the mark is a tagged Int
-        rr R.Subtract used clock untagged
-        ri R.ShiftLeftImmediate scaled used 3
-        li limit (65536 * 8)
-        rr R.LessUnsigned d scaled limit
-      OBits n -> li d n
-      ONullary t v -> case immediateNullary t v of
-        Just imm -> li d imm
-        Nothing -> do
-          modify (\s -> s {nulls = S.insert (t,v) (nulls s)})
-          address d (StaticObject (".Lnul_" ++ show t ++ "_" ++ show v))
-      OString s -> modify (\st -> st {strings = S.insert s (strings st)}) >> address d (StaticObject (stringLabel s))
-      OBigInt n -> modify (\st -> st {bigInts = S.insert n (bigInts st)}) >> address d (StaticObject (bigIntLabel n))
-      OBoxedFloat width bits -> do
-        unless (cfgWidth cfg == W32) (lift (Left "boxed float constants require RV32"))
-        modify (\st -> st {boxedFloats = S.insert (width,bits) (boxedFloats st)})
-        address d (StaticObject (boxedFloatLabel width bits))
-      OSymbol s -> address d (ExternalAddress s)
-      OFunValue n -> address d (StaticObject ("fpr_obj_" ++ mangleName n))
-      OTag v | Just n <- M.lookup v consts -> li d (2 * n + 1)
-      OTag v -> do t <- fresh; ri R.ShiftLeftImmediate t (vreg v) 1; ri R.OrImmediate d t 1
-      OUntag v -> ri R.ShiftRightArithmeticImmediate d (vreg v) 1
-      OSarImm v k -> ri R.ShiftRightArithmeticImmediate d (vreg v) (toInteger k)
-      OShlImm v k -> ri R.ShiftLeftImmediate d (vreg v) (toInteger k)
-      ONot v -> ri R.XorImmediate d (vreg v) 1
-      OIsInt v -> ri R.AndImmediate d (vreg v) 1
-      OTruth v -> ri R.ShiftRightArithmeticImmediate d (vreg v) 8
-      OBoolOf v -> do
-        sh <- fresh
-        ri R.ShiftLeftImmediate sh (vreg v) 8
-        ri R.OrImmediate d sh 10
-      OTagTest t variant v | Just imm <- immediateNullary t variant -> do
-        want <- fresh; li want imm; rr (R.Compare Eq) d (vreg v) want
-      OTagTest t variant v -> do
-        miss <- freshLabel; done <- freshLabel
-        bit <- fresh; ri R.AndImmediate bit (vreg v) 7; branch bit miss
-        actual <- fresh; want <- fresh; bad <- fresh
-        loadAt R.Load32 actual (vreg v) 0; li want (fromIntegral t); rr (R.Compare Ne) bad actual want; branch bad miss
-        loadAt R.Load32 actual (vreg v) 4; li want (fromIntegral variant); rr (R.Compare Eq) d actual want; jump done
-        mark miss; li d 0; mark done
-      OVariantTest t variant v | Just imm <- immediateNullary t variant -> do
-        want <- fresh; li want imm; rr (R.Compare Eq) d (vreg v) want
-      -- OTagTest's answer; RV64 compares the whole header word at once
-      OVariantTest t variant v -> do
-        miss <- freshLabel; done <- freshLabel
-        bit <- fresh; ri R.AndImmediate bit (vreg v) 7; branch bit miss
-        if cfgWidth cfg == W64
-          then do
-            hdr <- fresh; want <- fresh
-            loadAt R.Load64 hdr (vreg v) 0; li want (headerWord t variant); rr (R.Compare Eq) d hdr want
-          else do
-            actual <- fresh; want <- fresh; bad <- fresh
-            loadAt R.Load32 actual (vreg v) 0; li want (fromIntegral t); rr (R.Compare Ne) bad actual want; branch bad miss
-            loadAt R.Load32 actual (vreg v) 4; li want (fromIntegral variant); rr (R.Compare Eq) d actual want
-        jump done
-        mark miss; li d 0; mark done
-      OVariantOf t v -> do
-        miss <- freshLabel; done <- freshLabel
-        bit <- fresh; ri R.AndImmediate bit (vreg v) 7; branch bit miss
-        actual <- fresh; want <- fresh; bad <- fresh
-        loadAt R.Load32 actual (vreg v) 0; li want (fromIntegral t); rr (R.Compare Ne) bad actual want; branch bad miss
-        loadAt R.Load32 d (vreg v) 4; jump done
-        mark miss; li d (-1); mark done
-      OMake tid variant fields -> makeCell d tid variant fields
-      OReuse _ _ root fs -> do
-        forM_ (zip [0..] fs) $ \(n,v) -> storeAt stWord (vreg root) (vreg v) (8+w*n)
-        emit (plain (O.RV R.Move) [anyV d] [anyV (vreg root)])
-      OField n v -> loadAt ld d (vreg v) (8+w*fromIntegral n)
-      OStrLen s -> do t <- fresh; call (CodeSymbol (halCallSymbol "strlen" 1)) Calling.RuntimeCall [vreg s] (Just t) False; ri R.ShiftRightArithmeticImmediate d t 1
-      OCharAt s n -> do i <- boxed (vreg n); t <- fresh; call (CodeSymbol (halCallSymbol "charAt" 2)) Calling.RuntimeCall [vreg s,i] (Just t) False; ri R.ShiftRightArithmeticImmediate d t 1
-      OKernelArith op a b -> arith w True op d (vreg a) (vreg b)
-      OArith op a b -> arith w False op d (vreg a) (vreg b)
-      OArithFits op a b -> arithFits w op d (vreg a) (vreg b)
-      OArithVal op a b | Just ua <- rawOf a, Just ub <- rawOf b -> arithSmall op d (Just ua) (Just ub) a b
-      OArithVal Add a b | Just k <- constOf b -> addConst d (vreg a) (2 * k) a b Add
-      OArithVal Add a b | Just k <- constOf a -> addConst d (vreg b) (2 * k) a b Add
-      OArithVal Sub a b | Just k <- constOf b, k /= minSmall -> addConst d (vreg a) (negate (2 * k)) a b Sub
-      OArithVal op a b | Just ua <- rawOf a -> arithSmall op d (Just ua) Nothing a b
-      OArithVal op a b | Just ub <- rawOf b -> arithSmall op d Nothing (Just ub) a b
-      OArithVal op a b -> arithVal w op d (vreg a) (vreg b)
-      -- the difference-bound proof removed the overflow check: a plain
-      -- instruction where the checked form keeps the C primitive; Mul/Div
-      -- keep the call (the pass produces only Add/Sub)
-      OArithU Add a b -> rr R.Add d (vreg a) (vreg b)
-      OArithU Sub a b -> rr R.Subtract d (vreg a) (vreg b)
-      OArithU op a b -> do
-        x <- boxed (vreg a); y <- boxed (vreg b); t <- fresh
-        call (CodeSymbol ("fpr_prim_fn_" ++ mangleName (arithSymbol op))) Calling.RuntimeCall [x,y] (Just t) False
-        ri R.ShiftRightArithmeticImmediate d t 1
-      OBit op a b -> rr (bitRV op) d (vreg a) (vreg b)
-      -- exact Int band/bor/bxor: both small, or one small, or a tag test and a
-      -- T_BIGINT slow path through fpr_g_band/bor/bxor_call2
-      OBitVal op a b | Just ua <- rawOf a, Just ub <- rawOf b -> do
-        xa <- rawV ua; xb <- rawV ub
-        t <- fresh; sh <- fresh
-        rr (bitRV op) t xa xb
-        ri R.ShiftLeftImmediate sh t 1
-        ri R.OrImmediate d sh 1
-      OBitVal op a b | isJust (rawOf a) || isJust (rawOf b) -> do
-        slow <- freshLabel; done <- freshLabel
-        let other = if isJust (rawOf a) then b else a
-        bit <- fresh; badTag <- fresh
-        ri R.AndImmediate bit (vreg other) 1
-        ri R.XorImmediate badTag bit 1
-        branch badTag slow
-        xo <- fresh
-        ri R.ShiftRightArithmeticImmediate xo (vreg other) 1
-        let side v = maybe (pure xo) rawV (rawOf v)
-        sa <- side a; sb <- side b
-        t <- fresh; sh <- fresh
-        rr (bitRV op) t sa sb
-        ri R.ShiftLeftImmediate sh t 1
-        ri R.OrImmediate d sh 1
-        jump done
-        mark slow
-        ta <- taggedV a; tb <- taggedV b
-        call (CodeSymbol (halCallSymbol (bitName op) 2)) Calling.RuntimeCall [ta, tb] (Just d) False
-        mark done
-      OBitVal op a b -> do
-        slow <- freshLabel; done <- freshLabel
-        both <- fresh; bit <- fresh; badTag <- fresh
-        xa <- fresh; yb <- fresh; t <- fresh; sh <- fresh
-        rr R.And both (vreg a) (vreg b)
-        ri R.AndImmediate bit both 1
-        ri R.XorImmediate badTag bit 1
-        branch badTag slow
-        ri R.ShiftRightArithmeticImmediate xa (vreg a) 1
-        ri R.ShiftRightArithmeticImmediate yb (vreg b) 1
-        rr (bitRV op) t xa yb
-        ri R.ShiftLeftImmediate sh t 1
-        ri R.OrImmediate d sh 1
-        jump done
-        mark slow
-        call (CodeSymbol (halCallSymbol (bitName op) 2)) Calling.RuntimeCall [vreg a, vreg b] (Just d) False
-        mark done
-      OI64Arith op a b -> rr (case op of Add -> R.Add; Sub -> R.Subtract; _ -> R.Multiply) d (vreg a) (vreg b)
-      OI64Bit op a b -> rr (case op of BAnd -> R.And; BOr -> R.Or; BXor -> R.Xor) d (vreg a) (vreg b)
-      OI64Cmp op a b -> rr (R.Compare op) d (vreg a) (vreg b)
-      OFloatBin o a b -> rr (R.FloatBinary O.Float64 o) d (vreg a) (vreg b)
-      OFloatOfInt a -> rr R.IntToFloat d (vreg a) (vreg a)
-      OFloatCmp o a b -> rr (R.FloatCompare O.Float64 o) d (vreg a) (vreg b)
-      OFloat32Bin o a b -> rr (R.FloatBinary O.Float32 o) d (vreg a) (vreg b)
-      OFloatCmpTree o x y -> do
-        forM_ (ftreeScheduleAt 0 x ++ ftreeScheduleAt 1 y) $ \case
-          FSLeaf v n -> emit (plain (O.RV (R.TreeLeaf O.Float64)) [] [anyV (vreg v), OI (fromIntegral n)])
-          FSNode f n -> emit (plain (O.RV (R.TreeNode O.Float64 f)) [] [OI (fromIntegral n)])
-        emit (plain (O.RV (R.TreeCompare O.Float64 o)) [anyV d] [])
-      OFloat32CmpTree o x y -> do
-        forM_ (ftreeScheduleAt 0 x ++ ftreeScheduleAt 1 y) $ \case
-          FSLeaf v n -> emit (plain (O.RV (R.TreeLeaf O.Float32)) [] [anyV (vreg v), OI (fromIntegral n)])
-          FSNode f n -> emit (plain (O.RV (R.TreeNode O.Float32 f)) [] [OI (fromIntegral n)])
-        emit (plain (O.RV (R.TreeCompare O.Float32 o)) [anyV d] [])
-      OFloatTree t -> do
-        let (steps, root) = ftreeSchedule t
-        forM_ steps $ \step -> case step of
-          FSLeaf v n -> emit (plain (O.RV (R.TreeLeaf O.Float64)) [] [anyV (vreg v), OI (fromIntegral n)])
-          FSNode o n -> emit (plain (O.RV (R.TreeNode O.Float64 o)) [] [OI (fromIntegral n)])
-        emit (plain (O.RV (R.TreeOutput O.Float64)) [anyV d] [OI (fromIntegral root)])
-      OFloat32Tree t -> do
-        let (steps, root) = ftreeSchedule t
-        forM_ steps $ \step -> case step of
-          FSLeaf v n -> emit (plain (O.RV (R.TreeLeaf O.Float32)) [] [anyV (vreg v), OI (fromIntegral n)])
-          FSNode o n -> emit (plain (O.RV (R.TreeNode O.Float32 o)) [] [OI (fromIntegral n)])
-        emit (plain (O.RV (R.TreeOutput O.Float32)) [anyV d] [OI (fromIntegral root)])
-      OFloat32Cmp o a b -> rr (R.FloatCompare O.Float32 o) d (vreg a) (vreg b)
-      -- RISC-V V: v8 the lanes, v9/v10 reductions; t4..t6 scratch (declared)
-      ORvvVlMax -> emit (plain (O.RV R.VectorMax) [anyV d] [])
-      ORvvLanes a n -> emit ((plain (O.RV R.VectorLanes) [anyV d] [anyV (vreg a), anyV (vreg n), OI (rvvLaneBound (cfgWidth cfg))]) {siImplicitDefs = map p ["t4","t5","t6"]})
-      ORvvSumLoaded acc -> emit ((plain (O.RV R.VectorSum) [anyV d] [anyV (vreg acc)]) {siImplicitDefs = [p "t5"]})
-      OShift op a b -> do
-        x <- boxed (vreg a); y <- boxed (vreg b); t <- fresh
-        call (CodeSymbol (halCallSymbol (shiftName op) 2)) Calling.RuntimeCall [x,y] (Just t) False
-        ri R.ShiftRightArithmeticImmediate d t 1
-      OCmp op a b -> rr (R.Compare op) d (vreg a) (vreg b)
-      OCmpVal op a b | Just ua <- rawOf a, Just ub <- rawOf b -> do
-        xa <- rawV ua; xb <- rawV ub
-        rr (R.Compare op) d xa xb
-      OCmpVal op a b | isJust (rawOf a) || isJust (rawOf b) -> do
-        slow <- freshLabel; done <- freshLabel
-        let other = if isJust (rawOf a) then b else a
-        bit <- fresh; badTag <- fresh
-        ri R.AndImmediate bit (vreg other) 1
-        ri R.XorImmediate badTag bit 1
-        branch badTag slow
-        xo <- fresh
-        ri R.ShiftRightArithmeticImmediate xo (vreg other) 1
-        let side v = maybe (pure xo) rawV (rawOf v)
-        sa <- side a; sb <- side b
-        rr (R.Compare op) d sa sb
-        jump done
-        mark slow
-        ta <- taggedV a; tb <- taggedV b; t <- fresh
-        call (CodeSymbol ("fpr_prim_fn_" ++ mangleName (cmpSym op))) Calling.RuntimeCall [ta, tb] (Just t) False
-        ri R.ShiftRightArithmeticImmediate d t 8
-        mark done
-      OCmpVal op a b -> do
-        slow <- freshLabel; done <- freshLabel
-        both <- fresh; bit <- fresh; badTag <- fresh
-        rr R.And both (vreg a) (vreg b)
-        ri R.AndImmediate bit both 1
-        ri R.XorImmediate badTag bit 1
-        branch badTag slow
-        rr (R.Compare op) d (vreg a) (vreg b)
-        jump done
-        mark slow
-        t <- fresh
-        call (CodeSymbol ("fpr_prim_fn_" ++ mangleName (cmpSym op))) Calling.RuntimeCall [vreg a, vreg b] (Just t) False
-        ri R.ShiftRightArithmeticImmediate d t 8
-        mark done
-      OEqVal eq a b | Just ua <- rawOf a, Just ub <- rawOf b -> do
-        xa <- rawV ua; xb <- rawV ub
-        rr (R.Compare (if eq then Eq else Ne)) d xa xb
-      OEqVal eq a b | isJust (rawOf a) || isJust (rawOf b) -> do
-        ta <- taggedV a; tb <- taggedV b
-        rr (R.Compare (if eq then Eq else Ne)) d ta tb
-      OEqVal eq a b -> do
-        slow <- freshLabel; done <- freshLabel
-        both <- fresh; bit <- fresh; badTag <- fresh
-        rr R.And both (vreg a) (vreg b)
-        ri R.AndImmediate bit both 1
-        ri R.XorImmediate badTag bit 1
-        branch badTag slow
-        rr (R.Compare (if eq then Eq else Ne)) d (vreg a) (vreg b)
-        jump done
-        mark slow
-        t <- fresh
-        call (CodeSymbol ("fpr_prim_fn_" ++ mangleName (if eq then "==" else "!="))) Calling.RuntimeCall [vreg a, vreg b] (Just t) False
-        ri R.ShiftRightArithmeticImmediate d t 8
-        mark done
-      OCall c vs -> do
-        inlined <- rawAdapter c (map vreg vs) d
-        unless inlined (call (calleeSym c) (Calling.calleeCall (cfgPolicy cfg) c) (map vreg vs) (Just d) False)
-      OCallProduct _ _ -> lift (Left "internal: a product call outside its result packet")
-      OResult _ -> lift (Left "internal: a product word without its call")
-      OApply f vs -> do
-        forM_ (f:vs) $ \v -> emit (Protocol.selectProtocol Calling.RiscV (plain (O.RV R.Push) [] [anyV (vreg v)]))
-        emit (Protocol.selectProtocol Calling.RiscV
-          (plain (O.RV R.ApplyN) [fixed d (p "a0")] [OI (fromIntegral (length vs))]))
-      op -> lift (Left ("compiler error: RV64 value " ++ show op))
-    targetParams bid = [vreg v | b <- fnBlocks fn, bId b == bid, (v,_) <- bParams b]
-    edge bid vs = parallel (zip (targetParams bid) (map vreg vs)) >> jump (label bid)
-    terminator b = case bTerm b of
-      TRet v -> emit ((plain (O.RV R.Ret) [] [fixed (vreg v) (p "a0")]) {siImplicitDefs = map p ["sp","s0","ra","t3"], siControl = Return})
-      TRetProduct vs -> do
-        places <- lift (Calling.resultPlaces Calling.RiscV (FprCall NoFuel) (ProductResult (length vs)))
-        emit ((plain (O.RV R.Ret) [] (zipWith fixed (map vreg vs) places)) {siImplicitDefs = map p ["sp","s0","ra","t3"], siControl = Return})
-      TBr bid vs | bid == fnEntry fn -> call (CodeSymbol (functionSymbol (fnName fn))) (Calling.nativeCall (cfgPolicy cfg)) (map vreg vs) Nothing True
-                 | otherwise -> edge bid vs
-      TCondBr v yes ys no ns -> do l <- freshLabel; branch (vreg v) l; edge no ns; mark l; edge yes ys
-      TTailCall c vs -> do
-        d <- fresh
-        inlined <- rawAdapter c (map vreg vs) d
-        if inlined then emit ((plain (O.RV R.Ret) [] [fixed d (p "a0")]) {siImplicitDefs = map p ["sp","s0","ra","t3"], siControl = Return})
-        else call (calleeSym c) (Calling.calleeCall (cfgPolicy cfg) c) (map vreg vs) Nothing True
-      TUnreachable s -> do
-        modify (\st -> st {strings = S.insert s (strings st)})
-        emit (Protocol.selectProtocol Calling.RiscV (plain (O.RV R.Panic) [] [OAddr (StaticObject (stringLabel s))]))
-
-    -- The ARC representation pass has proved Word/Addr are raw bits and
-    -- Ints tagged. These non-owning adapters can be selected directly.
-    -- Memory and shift guards call the audited adapter with the original
-    -- arguments on failure, preserving its diagnostic and volatile behavior.
-    -- Managed operands retain their consuming calls. Tagged immediates
-    -- need no retain/release, exactly as both builtin heaps specify.
-    rawAdapter c vs d
-      | polProfile (cfgPolicy cfg) /= BuiltinArc || not (isForeign c) = pure False
-      | cfgWidth cfg==W64,Just adapter<-Scalar.scalarAdapter c (length vs) = scalar adapter vs >> pure True
-      | otherwise = case (calleeName c,vs) of
-          (n,[a]) | n `elem` ["$arc.retain","$arc.release"] -> yes (guarded (\slow -> do
-            bit <- fresh; ri R.AndImmediate bit a 7; z <- fresh; li z 0; isPtr <- fresh; rr (R.Compare Eq) isPtr bit z; branch isPtr slow) $
-              if n=="$arc.retain" then emit (plain (O.RV R.Move) [anyV d] [anyV a]) else li d 2)
-          (n,[a,b]) | Just op <- M.lookup n intBinary -> yes (do
-            x <- fresh; y <- fresh; result <- fresh
-            ri R.ShiftRightArithmeticImmediate x a 1; ri R.ShiftRightArithmeticImmediate y b 1
-            guarded (\slow -> do
-              when (op==R.Divide) $ do z <- fresh; li z 0; zero <- fresh; rr (R.Compare Eq) zero y z; branch zero slow
-              rr op result x y
-              when (op==R.Multiply) $ do
-                hi <- fresh; sign <- fresh; rr R.MultiplyHigh hi x y; ri R.ShiftRightArithmeticImmediate sign result 63
-                bad <- fresh; rr (R.Compare Ne) bad hi sign; branch bad slow
-              fit <- fresh; ri R.ShiftLeftImmediate fit result 1; ri R.ShiftRightArithmeticImmediate fit fit 1
-              bad <- fresh; rr (R.Compare Ne) bad fit result; branch bad slow) (tagged result d))
-          (n,[a,b]) | n `elem` ["$arc.eq","$arc.ne"] -> yes (guarded (\slow -> do
-            both <- fresh; ri R.AndImmediate both a 1; bit <- fresh; ri R.AndImmediate bit b 1
-            rr R.And both both bit; bad <- fresh; ri R.XorImmediate bad both 1; branch bad slow) $ do
-              t <- fresh; rr (R.Compare (if n=="$arc.eq" then Eq else Ne)) t a b; bool t)
-          (n,[a,b]) | n `elem` ["$arc.I64shl","$arc.I64shrU","$arc.I64setBit","$arc.I64clearBit","$arc.I64testBit"] -> yes (do
-            count <- fresh; ri R.ShiftRightArithmeticImmediate count b 1
-            guarded (\slow -> do limit <- fresh; li limit 64; valid <- fresh; rr R.LessUnsigned valid count limit; bad <- fresh; ri R.XorImmediate bad valid 1; branch bad slow) $ case n of
-              "$arc.I64shl" -> rr R.ShiftLeft d a count
-              "$arc.I64shrU" -> rr R.ShiftRight d a count
-              "$arc.I64testBit" -> do t <- fresh; rr R.ShiftRight t a count; ri R.AndImmediate t t 1; bool t
-              _ -> do one <- fresh; li one 1; mask <- fresh; rr R.ShiftLeft mask one count
-                      if n == "$arc.I64clearBit" then ri R.XorImmediate mask mask (-1) >> rr R.And d a mask else rr R.Or d a mask)
-          (n,[a]) | Just (op,alignment,small) <- M.lookup n reads -> yes (memoryGuard a alignment $ do
-            if small then do t <- fresh; loadAt op t a 0; tagged t d else loadAt op d a 0)
-          (n,[a,b]) | Just (op,alignment,small) <- M.lookup n writes -> yes (memoryGuard a alignment $ do
-            v <- if small then do t <- fresh; ri R.ShiftRightArithmeticImmediate t b 1; pure t else pure b
-            storeAt op a v 0; li d 2)
-          -- the low 32 bits of an Int: a bignum takes the adapter
-          ("$arc.I32truncN",[a]) -> yes (guarded (\slow -> do
-            bit <- fresh; ri R.AndImmediate bit a 1; big <- fresh; ri R.XorImmediate big bit 1; branch big slow) (wrap32 a))
-          ("$arc.memfence",[_]) -> yes (emit (plain (O.RV R.Fence) [] []) >> li d 2)
-          _ -> pure False
-      where
-        scalar adapter args = case (adapter,args) of
-          (Scalar.Binary op,[a,b])->rr (case op of Scalar.WordAdd->R.Add;Scalar.WordSub->R.Subtract;Scalar.WordAnd->R.And;Scalar.WordOr->R.Or;Scalar.WordXor->R.Xor) d a b
-          (Scalar.WordNot,[a])->ri R.XorImmediate d a (-1)
-          (Scalar.WordFromInt,[a])->ri R.ShiftRightArithmeticImmediate d a 1
-          (Scalar.WordToInt,[a])->tagged a d
-          (Scalar.Compare op,[a,b])->do t<-fresh;rr (R.Compare op) t a b;bool t
-          (Scalar.AddressIdentity,[a])->emit (plain (O.RV R.Move) [anyV d] [anyV a])
-          (Scalar.AddressNull,[_])->li d 0
-          (Scalar.AddressAdd,[a,b])->do t<-fresh;ri R.ShiftRightArithmeticImmediate t b 1;rr R.Add d a t
-          -- An I32 is 2n+1 with n sign-extended. Only add, subtract, negate
-          -- and ofI64 can leave that form: wrap32 restores it
-          -- from any word whose low 33 bits are right. Sign extension keeps
-          -- the unsigned order too, so every comparison is one on the words.
-          (Scalar.I32Binary Scalar.WordAdd,[a,b])->do t<-fresh;s<-fresh;ri R.XorImmediate t a 1;rr R.Add s t b;wrap32 s
-          (Scalar.I32Binary Scalar.WordSub,[a,b])->do t<-fresh;s<-fresh;rr R.Subtract t a b;ri R.OrImmediate s t 1;wrap32 s
-          (Scalar.I32Binary Scalar.WordXor,[a,b])->do t<-fresh;rr R.Xor t a b;ri R.OrImmediate d t 1
-          (Scalar.I32Binary Scalar.WordAnd,[a,b])->rr R.And d a b
-          (Scalar.I32Binary Scalar.WordOr,[a,b])->rr R.Or d a b
-          (Scalar.I32Not,[a])->ri R.XorImmediate d a (-2)
-          (Scalar.I32Negate,[a])->do two<-fresh;li two 2;t<-fresh;rr R.Subtract t two a;wrap32 t
-          (Scalar.I32FromI64,[a])->do t<-fresh;tagged a t;wrap32 t
-          (Scalar.I32ToI64,[a])->ri R.ShiftRightArithmeticImmediate d a 1
-          (Scalar.I32ToI64U,[a])->do t<-fresh;n<-fresh;ri R.ShiftLeftImmediate t a 31;li n 32;rr R.ShiftRight d t n
-          (Scalar.CompareUnsigned op,[a,b])->do
-            t<-fresh
-            let (x,y)=if op `elem` [Gt,Le] then (b,a) else (a,b)
-            rr R.LessUnsigned t x y
-            if op `elem` [Le,Ge] then do n<-fresh;ri R.XorImmediate n t 1;bool n else bool t
-          _->lift (Left "compiler error: checked scalar adapter arity")
-        wrap32 a = do t<-fresh;ri R.ShiftLeftImmediate t a 31;ri R.ShiftRightArithmeticImmediate d t 31
-        yes action = action >> pure True
-        tagged a result = do t <- fresh; ri R.ShiftLeftImmediate t a 1; ri R.OrImmediate result t 1
-        bool t = do sh <- fresh; ri R.ShiftLeftImmediate sh t 8; ri R.OrImmediate d sh 10
-        guarded check body = do slow <- freshLabel; done <- freshLabel
-                                check slow; body; jump done; mark slow
-                                call (calleeSym c) Calling.RuntimeCall vs (Just d) False; mark done
-        -- Every byte address is aligned. Emitting even an unreachable slow
-        -- call requires a nonexistent adapter when this is a RAW library
-        -- linked into the hosted runtime (machine/virt/rawunit.c).
-        memoryGuard _ 0 body = body
-        memoryGuard a mask body = guarded (aligned a mask) body
-        aligned a mask slow = when (mask /= 0) $ do t <- fresh; ri R.AndImmediate t a mask; branch t slow
-        intBinary = M.fromList [("$arc."++n,op) | (n,op)<-[("add",R.Add),("sub",R.Subtract),("mul",R.Multiply),("div",R.Divide)]]
-        reads = M.fromList [("$arc.memread"++n,(op,mask,small)) | (n,op,mask,small)<-[("8",R.LoadByte,0,True),("16",R.LoadHalf,1,True),("32",R.Load32,3,True),("64",R.Load64,7,False)]]
-        writes = M.fromList [("$arc.memwrite"++n,(op,mask,small)) | (n,op,mask,small)<-[("8",R.StoreByte,0,True),("16",R.StoreHalf,1,True),("32",R.Store32,3,True),("64",R.Store64,7,False)]]
 
 -- The tick's slow path: a unit-local wrapper saves ra, t0..t6 and a0..a7
 -- on the actor's stack around fpr_fuel_exhausted (16 words, 16-byte aligned).
@@ -1034,3 +568,543 @@ instructionCost = sum . map cost
 
 wordBytes :: RVConfig -> Int
 wordBytes cfg = widthBits (cfgWidth cfg) `div` 8
+
+-- Helpers
+
+data RVSelCtx = RVSelCtx
+  { rvCfg :: RVConfig,
+    rvFn :: Fn,
+    rvWordBytes :: Integer,
+    rvMinSmall :: Integer,
+    rvLoadWord :: R.Opcode,
+    rvStoreWord :: R.Opcode,
+    rvFacts :: Select.SelectFacts
+  }
+
+rvRawOf :: RVSelCtx -> VId -> Maybe VId
+rvRawOf ctx v = M.lookup v (Select.sfTagSrc (rvFacts ctx))
+
+rvConstOf :: RVSelCtx -> VId -> Maybe Integer
+rvConstOf ctx v = rvRawOf ctx v >>= \u -> M.lookup u (Select.sfConsts (rvFacts ctx))
+
+rvRawV :: RVSelCtx -> VId -> S VReg
+rvRawV ctx u = case M.lookup u (Select.sfConsts (rvFacts ctx)) of
+  Just n -> do t <- fresh; li t n; pure t
+  Nothing -> pure (vreg u)
+
+rvTaggedV :: RVSelCtx -> VId -> S VReg
+rvTaggedV ctx v = case rvRawOf ctx v of
+  Just u | S.member v (Select.sfLazyTags (rvFacts ctx)) -> case M.lookup u (Select.sfConsts (rvFacts ctx)) of
+    Just n -> do t <- fresh; li t (2 * n + 1); pure t
+    Nothing -> boxed (vreg u)
+  _ -> pure (vreg v)
+
+rvArithSmall :: RVSelCtx -> ArithOp -> VReg -> Maybe VId -> Maybe VId -> VId -> VId -> S ()
+rvArithSmall ctx op d ma mb a b = do
+  slow <- freshLabel; done <- freshLabel
+  case [v | (v, Nothing) <- [(a, ma), (b, mb)]] of
+    [v] -> do
+      bit <- fresh; badTag <- fresh
+      ri R.AndImmediate bit (vreg v) 1
+      ri R.XorImmediate badTag bit 1
+      branch badTag slow
+    _ -> pure ()
+  let rawSide v m = case m of
+        Just u -> rvRawV ctx u
+        Nothing -> do x <- fresh; ri R.ShiftRightArithmeticImmediate x (vreg v) 1; pure x
+  xa <- rawSide a ma
+  yb <- rawSide b mb
+  result <- fresh
+  exactSmall (rvWordBytes ctx) op result xa yb slow slow
+  sh <- fresh
+  ri R.ShiftLeftImmediate sh result 1
+  ri R.OrImmediate d sh 1
+  jump done
+  mark slow
+  ta <- rvTaggedV ctx a
+  tb <- rvTaggedV ctx b
+  call (CodeSymbol ("fpr_prim_fn_" ++ mangleName (arithSymbol op))) Calling.RuntimeCall [ta, tb] (Just d) False
+  mark done
+
+rvAddConst :: RVSelCtx -> VReg -> VReg -> Integer -> VId -> VId -> ArithOp -> S ()
+rvAddConst ctx d x delta oa ob op = do
+  slow <- freshLabel; done <- freshLabel
+  bit <- fresh; badTag <- fresh
+  ri R.AndImmediate bit x 1
+  ri R.XorImmediate badTag bit 1
+  branch badTag slow
+  t <- fresh
+  if delta == 0
+    then emit (plain (O.RV R.Move) [anyV t] [anyV x])
+    else do
+      dv <- fresh; li dv delta
+      rr R.Add t x dv
+      bad <- fresh
+      rr (R.Compare (if delta > 0 then Lt else Gt)) bad t x
+      branch bad slow
+  emit (plain (O.RV R.Move) [anyV d] [anyV t])
+  jump done
+  mark slow
+  ta <- rvTaggedV ctx oa
+  tb <- rvTaggedV ctx ob
+  call (CodeSymbol ("fpr_prim_fn_" ++ mangleName (arithSymbol op))) Calling.RuntimeCall [ta, tb] (Just d) False
+  mark done
+
+rvSelectBlock :: RVSelCtx -> Block -> S ()
+rvSelectBlock ctx b = do
+  mark (label (bId b))
+  let cfg = rvCfg ctx
+      isEntry = bId b == fnEntry (rvFn ctx)
+      tagOnlyConsts = Select.sfTagOnlyConsts (rvFacts ctx)
+      lazyTags = Select.sfLazyTags (rvFacts ctx)
+  (checks, rest) <- lift (planBlockEntry (cfgPolicy cfg) isEntry (bInstrs b))
+  case checks of
+    Just obligations -> entry obligations
+    Nothing -> when isEntry (emit (plain (O.Common O.EntryStatic) [] []))
+  let run (Instr d (OCallProduct c as) : following) = do
+        (results, more) <- either (lift . Left) pure (productCallResults c d following)
+        callProduct (calleeSym c) (Calling.calleeCall (cfgPolicy cfg) c) (map vreg as) (map vreg results)
+        run more
+      run (Instr (Just (v, _)) (OConstInt _) : more) | S.member v tagOnlyConsts = run more
+      run (Instr (Just (v, _)) (OTag _) : more) | S.member v lazyTags = run more
+      run (i : more) = rvSelectInstr ctx i >> run more
+      run [] = pure ()
+  run rest
+  rvSelectTerminator ctx b
+
+rvMakeCell :: RVSelCtx -> VReg -> Int -> Int -> [VId] -> S ()
+rvMakeCell ctx dest tid variant fields = do
+  let cfg = rvCfg ctx
+      w = rvWordBytes ctx
+      raw = 8 + w * fromIntegral (length fields)
+  case bumpCellFor (cfgPolicy cfg) raw of
+    Just _ | bumpAllocates (cfgPolicy cfg), cfgWidth cfg == W64, cfgHart cfg `elem` [HartTls, HartTlsIe] -> do
+      l <- freshLabel
+      emit (Protocol.selectProtocol Calling.RiscV ((plain (O.Common O.BumpAlloc) [anyV dest] [OI raw]) {siAnnotation = EntryLabels l}))
+    _ -> do
+      size <- fresh; li size raw
+      if polProfile (cfgPolicy cfg) == BuiltinArc then do
+        count <- fresh; li count (fromIntegral (length fields))
+        call (CodeSymbol "fpr_builtin_alloc_adt") Calling.RuntimeCall [size, count] (Just dest) False
+      else call (CodeSymbol "fpr_alloc") Calling.RuntimeCall [size] (Just dest) False
+  hdr <- fresh; li hdr (fromIntegral tid); storeAt R.Store32 dest hdr 0
+  hdrVariant <- fresh; li hdrVariant (fromIntegral variant); storeAt R.Store32 dest hdrVariant 4
+  forM_ (zip [0..] fields) $ \(n, v) -> storeAt (rvStoreWord ctx) dest (vreg v) (8 + w * n)
+
+rvSelectInstr :: RVSelCtx -> Instr -> S ()
+rvSelectInstr ctx (Instr result op) = case op of
+  OStore _ a n v -> storeAt (rvStoreWord ctx) (vreg a) (vreg v) (fromIntegral n)
+  OSetField index obj val -> storeAt (rvStoreWord ctx) (vreg obj) (vreg val) (8 + rvWordBytes ctx * fromIntegral index)
+  OStackCheck -> lift (Left "RV64: misplaced stack check")
+  OSafepoint -> entry Protocol.FuelOnly
+  OSafepointN n -> freshLabel >>= emit . Protocol.countedTickInstruction Calling.RiscV n
+  OSimdPair {} -> lift (Left "a NEON pair on RISC-V")
+  _ -> case result of
+    Nothing -> lift (Left "compiler error: RV64 instruction lacks result")
+    Just (v, _) -> rvSelectValue ctx (vreg v) op
+
+rvSelectValue :: RVSelCtx -> VReg -> Op -> S ()
+rvSelectValue ctx d = \case
+  OAddress v -> emit (plain (O.RV R.Move) [anyV d] [anyV (vreg v)])
+  OVectorView {} -> lift (Left "internal: a vector view reached selection unexpanded")
+  OIndex a i -> do
+    offset <- fresh
+    ri R.ShiftLeftImmediate offset (vreg i) (if cfgWidth (rvCfg ctx) == W32 then 2 else 3)
+    rr R.Add d (vreg a) offset
+  OIndexByte a i -> rr R.Add d (vreg a) (vreg i)
+  OLoad _ a n -> loadAt (rvLoadWord ctx) d (vreg a) (fromIntegral n)
+  OLoadByte a n -> loadAt R.LoadByte d (vreg a) (fromIntegral n)
+  OStore {} -> lift (Left "compiler error: a store has a result")
+  OSetField {} -> lift (Left "compiler error: a field store has a result")
+  OConstInt n -> li d n
+  OHartCell j -> emit ((plain (O.Common O.LoadSpill) [anyV d] [OI (fromIntegral j)]) {siImplicitDefs = map p ["t3","t4"]})
+  ORegionRoom mark -> do
+    clock <- fresh; used <- fresh; scaled <- fresh; limit <- fresh; untagged <- fresh
+    emit ((plain (O.Common O.LoadSpill) [anyV clock] [OI 58]) {siImplicitDefs = map p ["t3","t4"]})
+    ri R.ShiftRightArithmeticImmediate untagged (vreg mark) 1 -- the mark is a tagged Int
+    rr R.Subtract used clock untagged
+    ri R.ShiftLeftImmediate scaled used 3
+    li limit (65536 * 8)
+    rr R.LessUnsigned d scaled limit
+  OBits n -> li d n
+  ONullary t v -> case immediateNullary t v of
+    Just imm -> li d imm
+    Nothing -> do
+      modify (\s -> s {nulls = S.insert (t, v) (nulls s)})
+      address d (StaticObject (".Lnul_" ++ show t ++ "_" ++ show v))
+  OString s -> modify (\st -> st {strings = S.insert s (strings st)}) >> address d (StaticObject (stringLabel s))
+  OBigInt n -> modify (\st -> st {bigInts = S.insert n (bigInts st)}) >> address d (StaticObject (bigIntLabel n))
+  OBoxedFloat width bits -> do
+    unless (cfgWidth (rvCfg ctx) == W32) (lift (Left "boxed float constants require RV32"))
+    modify (\st -> st {boxedFloats = S.insert (width, bits) (boxedFloats st)})
+    address d (StaticObject (boxedFloatLabel width bits))
+  OSymbol s -> address d (ExternalAddress s)
+  OFunValue n -> address d (StaticObject ("fpr_obj_" ++ mangleName n))
+  OTag v | Just n <- M.lookup v (Select.sfConsts (rvFacts ctx)) -> li d (2 * n + 1)
+  OTag v -> do t <- fresh; ri R.ShiftLeftImmediate t (vreg v) 1; ri R.OrImmediate d t 1
+  OUntag v -> ri R.ShiftRightArithmeticImmediate d (vreg v) 1
+  OSarImm v k -> ri R.ShiftRightArithmeticImmediate d (vreg v) (toInteger k)
+  OShlImm v k -> ri R.ShiftLeftImmediate d (vreg v) (toInteger k)
+  ONot v -> ri R.XorImmediate d (vreg v) 1
+  OIsInt v -> ri R.AndImmediate d (vreg v) 1
+  OTruth v -> ri R.ShiftRightArithmeticImmediate d (vreg v) 8
+  OBoolOf v -> do
+    sh <- fresh
+    ri R.ShiftLeftImmediate sh (vreg v) 8
+    ri R.OrImmediate d sh 10
+  OTagTest t variant v -> rvSelectTagTest d t variant v
+  OVariantTest t variant v -> rvSelectVariantTest (rvCfg ctx) d t variant v
+  OVariantOf t v -> rvSelectVariantOf d t v
+  OMake tid variant fields -> rvMakeCell ctx d tid variant fields
+  OReuse _ _ root fs -> do
+    forM_ (zip [0..] fs) $ \(n, v) -> storeAt (rvStoreWord ctx) (vreg root) (vreg v) (8 + rvWordBytes ctx * n)
+    emit (plain (O.RV R.Move) [anyV d] [anyV (vreg root)])
+  OField n v -> loadAt (rvLoadWord ctx) d (vreg v) (8 + rvWordBytes ctx * fromIntegral n)
+  OStrLen s -> do t <- fresh; call (CodeSymbol (halCallSymbol "strlen" 1)) Calling.RuntimeCall [vreg s] (Just t) False; ri R.ShiftRightArithmeticImmediate d t 1
+  OCharAt s n -> do i <- boxed (vreg n); t <- fresh; call (CodeSymbol (halCallSymbol "charAt" 2)) Calling.RuntimeCall [vreg s, i] (Just t) False; ri R.ShiftRightArithmeticImmediate d t 1
+  OKernelArith op a b -> arith (rvWordBytes ctx) True op d (vreg a) (vreg b)
+  OArith op a b -> arith (rvWordBytes ctx) False op d (vreg a) (vreg b)
+  OArithFits op a b -> arithFits (rvWordBytes ctx) op d (vreg a) (vreg b)
+  OArithVal op a b | Just ua <- rvRawOf ctx a, Just ub <- rvRawOf ctx b -> rvArithSmall ctx op d (Just ua) (Just ub) a b
+  OArithVal Add a b | Just k <- rvConstOf ctx b -> rvAddConst ctx d (vreg a) (2 * k) a b Add
+  OArithVal Add a b | Just k <- rvConstOf ctx a -> rvAddConst ctx d (vreg b) (2 * k) a b Add
+  OArithVal Sub a b | Just k <- rvConstOf ctx b, k /= rvMinSmall ctx -> rvAddConst ctx d (vreg a) (negate (2 * k)) a b Sub
+  OArithVal op a b | Just ua <- rvRawOf ctx a -> rvArithSmall ctx op d (Just ua) Nothing a b
+  OArithVal op a b | Just ub <- rvRawOf ctx b -> rvArithSmall ctx op d Nothing (Just ub) a b
+  OArithVal op a b -> arithVal (rvWordBytes ctx) op d (vreg a) (vreg b)
+  -- the difference-bound proof removed the overflow check: a plain
+  -- instruction where the checked form keeps the C primitive; Mul/Div
+  -- keep the call (the pass produces only Add/Sub)
+  OArithU Add a b -> rr R.Add d (vreg a) (vreg b)
+  OArithU Sub a b -> rr R.Subtract d (vreg a) (vreg b)
+  OArithU op a b -> do
+    x <- boxed (vreg a); y <- boxed (vreg b); t <- fresh
+    call (CodeSymbol ("fpr_prim_fn_" ++ mangleName (arithSymbol op))) Calling.RuntimeCall [x, y] (Just t) False
+    ri R.ShiftRightArithmeticImmediate d t 1
+  OBit op a b -> rr (bitRV op) d (vreg a) (vreg b)
+  OBitVal op a b -> rvSelectBitVal ctx d op a b
+  OI64Arith op a b -> rr (case op of Add -> R.Add; Sub -> R.Subtract; _ -> R.Multiply) d (vreg a) (vreg b)
+  OI64Bit op a b -> rr (case op of BAnd -> R.And; BOr -> R.Or; BXor -> R.Xor) d (vreg a) (vreg b)
+  OI64Cmp op a b -> rr (R.Compare op) d (vreg a) (vreg b)
+  OFloatBin o a b -> rr (R.FloatBinary O.Float64 o) d (vreg a) (vreg b)
+  OFloatOfInt a -> rr R.IntToFloat d (vreg a) (vreg a)
+  OFloatCmp o a b -> rr (R.FloatCompare O.Float64 o) d (vreg a) (vreg b)
+  OFloat32Bin o a b -> rr (R.FloatBinary O.Float32 o) d (vreg a) (vreg b)
+  OFloatCmpTree o x y -> rvSelectFloatCmpTree O.Float64 d o x y
+  OFloat32CmpTree o x y -> rvSelectFloatCmpTree O.Float32 d o x y
+  OFloatTree t -> rvSelectFloatTree O.Float64 d t
+  OFloat32Tree t -> rvSelectFloatTree O.Float32 d t
+  OFloat32Cmp o a b -> rr (R.FloatCompare O.Float32 o) d (vreg a) (vreg b)
+  -- RISC-V V: v8 the lanes, v9/v10 reductions; t4..t6 scratch (declared)
+  ORvvVlMax -> emit (plain (O.RV R.VectorMax) [anyV d] [])
+  ORvvLanes a n -> emit ((plain (O.RV R.VectorLanes) [anyV d] [anyV (vreg a), anyV (vreg n), OI (rvvLaneBound (cfgWidth (rvCfg ctx)))]) {siImplicitDefs = map p ["t4","t5","t6"]})
+  ORvvSumLoaded acc -> emit ((plain (O.RV R.VectorSum) [anyV d] [anyV (vreg acc)]) {siImplicitDefs = [p "t5"]})
+  OShift op a b -> do
+    x <- boxed (vreg a); y <- boxed (vreg b); t <- fresh
+    call (CodeSymbol (halCallSymbol (shiftName op) 2)) Calling.RuntimeCall [x, y] (Just t) False
+    ri R.ShiftRightArithmeticImmediate d t 1
+  OCmp op a b -> rr (R.Compare op) d (vreg a) (vreg b)
+  OCmpVal op a b -> rvSelectCmpVal ctx d op a b
+  OEqVal eq a b -> rvSelectEqVal ctx d eq a b
+  OCall c vs -> do
+    inlined <- rvRawAdapter (rvCfg ctx) c (map vreg vs) d
+    unless inlined (call (calleeSym c) (Calling.calleeCall (cfgPolicy (rvCfg ctx)) c) (map vreg vs) (Just d) False)
+  OCallProduct _ _ -> lift (Left "internal: a product call outside its result packet")
+  OResult _ -> lift (Left "internal: a product word without its call")
+  OApply f vs -> do
+    forM_ (f : vs) $ \v -> emit (Protocol.selectProtocol Calling.RiscV (plain (O.RV R.Push) [] [anyV (vreg v)]))
+    emit (Protocol.selectProtocol Calling.RiscV
+      (plain (O.RV R.ApplyN) [fixed d (p "a0")] [OI (fromIntegral (length vs))]))
+  op -> lift (Left ("compiler error: RV64 value " ++ show op))
+
+rvSelectTagTest :: VReg -> Int -> Int -> VId -> S ()
+rvSelectTagTest d t variant v
+  | Just imm <- immediateNullary t variant = do
+      want <- fresh; li want imm; rr (R.Compare Eq) d (vreg v) want
+  | otherwise = do
+      miss <- freshLabel; done <- freshLabel
+      bit <- fresh; ri R.AndImmediate bit (vreg v) 7; branch bit miss
+      actual <- fresh; want <- fresh; bad <- fresh
+      loadAt R.Load32 actual (vreg v) 0; li want (fromIntegral t); rr (R.Compare Ne) bad actual want; branch bad miss
+      loadAt R.Load32 actual (vreg v) 4; li want (fromIntegral variant); rr (R.Compare Eq) d actual want; jump done
+      mark miss; li d 0; mark done
+
+rvSelectVariantTest :: RVConfig -> VReg -> Int -> Int -> VId -> S ()
+rvSelectVariantTest cfg d t variant v
+  | Just imm <- immediateNullary t variant = do
+      want <- fresh; li want imm; rr (R.Compare Eq) d (vreg v) want
+  | otherwise = do
+      -- OTagTest's answer; RV64 compares the whole header word at once
+      miss <- freshLabel; done <- freshLabel
+      bit <- fresh; ri R.AndImmediate bit (vreg v) 7; branch bit miss
+      if cfgWidth cfg == W64
+        then do
+          hdr <- fresh; want <- fresh
+          loadAt R.Load64 hdr (vreg v) 0; li want (headerWord t variant); rr (R.Compare Eq) d hdr want
+        else do
+          actual <- fresh; want <- fresh; bad <- fresh
+          loadAt R.Load32 actual (vreg v) 0; li want (fromIntegral t); rr (R.Compare Ne) bad actual want; branch bad miss
+          loadAt R.Load32 actual (vreg v) 4; li want (fromIntegral variant); rr (R.Compare Eq) d actual want
+      jump done
+      mark miss; li d 0; mark done
+
+rvSelectVariantOf :: VReg -> Int -> VId -> S ()
+rvSelectVariantOf d t v = do
+  miss <- freshLabel; done <- freshLabel
+  bit <- fresh; ri R.AndImmediate bit (vreg v) 7; branch bit miss
+  actual <- fresh; want <- fresh; bad <- fresh
+  loadAt R.Load32 actual (vreg v) 0; li want (fromIntegral t); rr (R.Compare Ne) bad actual want; branch bad miss
+  loadAt R.Load32 d (vreg v) 4; jump done
+  mark miss; li d (-1); mark done
+
+-- exact Int band/bor/bxor: both small, or one small, or a tag test and a
+-- T_BIGINT slow path through fpr_g_band/bor/bxor_call2
+rvSelectBitVal :: RVSelCtx -> VReg -> BitOp -> VId -> VId -> S ()
+rvSelectBitVal ctx d op a b
+  | Just ua <- rvRawOf ctx a, Just ub <- rvRawOf ctx b = do
+      xa <- rvRawV ctx ua; xb <- rvRawV ctx ub
+      t <- fresh; sh <- fresh
+      rr (bitRV op) t xa xb
+      ri R.ShiftLeftImmediate sh t 1
+      ri R.OrImmediate d sh 1
+  | isJust (rvRawOf ctx a) || isJust (rvRawOf ctx b) = do
+      slow <- freshLabel; done <- freshLabel
+      let other = if isJust (rvRawOf ctx a) then b else a
+      bit <- fresh; badTag <- fresh
+      ri R.AndImmediate bit (vreg other) 1
+      ri R.XorImmediate badTag bit 1
+      branch badTag slow
+      xo <- fresh
+      ri R.ShiftRightArithmeticImmediate xo (vreg other) 1
+      let side v = maybe (pure xo) (rvRawV ctx) (rvRawOf ctx v)
+      sa <- side a; sb <- side b
+      t <- fresh; sh <- fresh
+      rr (bitRV op) t sa sb
+      ri R.ShiftLeftImmediate sh t 1
+      ri R.OrImmediate d sh 1
+      jump done
+      mark slow
+      ta <- rvTaggedV ctx a; tb <- rvTaggedV ctx b
+      call (CodeSymbol (halCallSymbol (bitName op) 2)) Calling.RuntimeCall [ta, tb] (Just d) False
+      mark done
+  | otherwise = do
+      slow <- freshLabel; done <- freshLabel
+      both <- fresh; bit <- fresh; badTag <- fresh
+      xa <- fresh; yb <- fresh; t <- fresh; sh <- fresh
+      rr R.And both (vreg a) (vreg b)
+      ri R.AndImmediate bit both 1
+      ri R.XorImmediate badTag bit 1
+      branch badTag slow
+      ri R.ShiftRightArithmeticImmediate xa (vreg a) 1
+      ri R.ShiftRightArithmeticImmediate yb (vreg b) 1
+      rr (bitRV op) t xa yb
+      ri R.ShiftLeftImmediate sh t 1
+      ri R.OrImmediate d sh 1
+      jump done
+      mark slow
+      call (CodeSymbol (halCallSymbol (bitName op) 2)) Calling.RuntimeCall [vreg a, vreg b] (Just d) False
+      mark done
+
+rvSelectCmpVal :: RVSelCtx -> VReg -> CmpOp -> VId -> VId -> S ()
+rvSelectCmpVal ctx d op a b
+  | Just ua <- rvRawOf ctx a, Just ub <- rvRawOf ctx b = do
+      xa <- rvRawV ctx ua; xb <- rvRawV ctx ub
+      rr (R.Compare op) d xa xb
+  | isJust (rvRawOf ctx a) || isJust (rvRawOf ctx b) = do
+      slow <- freshLabel; done <- freshLabel
+      let other = if isJust (rvRawOf ctx a) then b else a
+      bit <- fresh; badTag <- fresh
+      ri R.AndImmediate bit (vreg other) 1
+      ri R.XorImmediate badTag bit 1
+      branch badTag slow
+      xo <- fresh
+      ri R.ShiftRightArithmeticImmediate xo (vreg other) 1
+      let side v = maybe (pure xo) (rvRawV ctx) (rvRawOf ctx v)
+      sa <- side a; sb <- side b
+      rr (R.Compare op) d sa sb
+      jump done
+      mark slow
+      ta <- rvTaggedV ctx a; tb <- rvTaggedV ctx b; t <- fresh
+      call (CodeSymbol ("fpr_prim_fn_" ++ mangleName (cmpSym op))) Calling.RuntimeCall [ta, tb] (Just t) False
+      ri R.ShiftRightArithmeticImmediate d t 8
+      mark done
+  | otherwise = do
+      slow <- freshLabel; done <- freshLabel
+      both <- fresh; bit <- fresh; badTag <- fresh
+      rr R.And both (vreg a) (vreg b)
+      ri R.AndImmediate bit both 1
+      ri R.XorImmediate badTag bit 1
+      branch badTag slow
+      rr (R.Compare op) d (vreg a) (vreg b)
+      jump done
+      mark slow
+      t <- fresh
+      call (CodeSymbol ("fpr_prim_fn_" ++ mangleName (cmpSym op))) Calling.RuntimeCall [vreg a, vreg b] (Just t) False
+      ri R.ShiftRightArithmeticImmediate d t 8
+      mark done
+
+rvSelectEqVal :: RVSelCtx -> VReg -> Bool -> VId -> VId -> S ()
+rvSelectEqVal ctx d eq a b
+  | Just ua <- rvRawOf ctx a, Just ub <- rvRawOf ctx b = do
+      xa <- rvRawV ctx ua; xb <- rvRawV ctx ub
+      rr (R.Compare (if eq then Eq else Ne)) d xa xb
+  | isJust (rvRawOf ctx a) || isJust (rvRawOf ctx b) = do
+      ta <- rvTaggedV ctx a; tb <- rvTaggedV ctx b
+      rr (R.Compare (if eq then Eq else Ne)) d ta tb
+  | otherwise = do
+      slow <- freshLabel; done <- freshLabel
+      both <- fresh; bit <- fresh; badTag <- fresh
+      rr R.And both (vreg a) (vreg b)
+      ri R.AndImmediate bit both 1
+      ri R.XorImmediate badTag bit 1
+      branch badTag slow
+      rr (R.Compare (if eq then Eq else Ne)) d (vreg a) (vreg b)
+      jump done
+      mark slow
+      t <- fresh
+      call (CodeSymbol ("fpr_prim_fn_" ++ mangleName (if eq then "==" else "!="))) Calling.RuntimeCall [vreg a, vreg b] (Just t) False
+      ri R.ShiftRightArithmeticImmediate d t 8
+      mark done
+
+rvSelectFloatCmpTree :: O.Width -> VReg -> CmpOp -> FloatTree -> FloatTree -> S ()
+rvSelectFloatCmpTree w d o x y = do
+  forM_ (ftreeScheduleAt 0 x ++ ftreeScheduleAt 1 y) $ \case
+    FSLeaf v n -> emit (plain (O.RV (R.TreeLeaf w)) [] [anyV (vreg v), OI (fromIntegral n)])
+    FSNode f n -> emit (plain (O.RV (R.TreeNode w f)) [] [OI (fromIntegral n)])
+  emit (plain (O.RV (R.TreeCompare w o)) [anyV d] [])
+
+rvSelectFloatTree :: O.Width -> VReg -> FloatTree -> S ()
+rvSelectFloatTree w d t = do
+  let (steps, root) = ftreeSchedule t
+  forM_ steps $ \step -> case step of
+    FSLeaf v n -> emit (plain (O.RV (R.TreeLeaf w)) [] [anyV (vreg v), OI (fromIntegral n)])
+    FSNode o n -> emit (plain (O.RV (R.TreeNode w o)) [] [OI (fromIntegral n)])
+  emit (plain (O.RV (R.TreeOutput w)) [anyV d] [OI (fromIntegral root)])
+
+rvTargetParams :: Fn -> BId -> [VReg]
+rvTargetParams fn bid = [vreg v | b <- fnBlocks fn, bId b == bid, (v, _) <- bParams b]
+
+rvEdge :: Fn -> BId -> [VId] -> S ()
+rvEdge fn bid vs = parallel (zip (rvTargetParams fn bid) (map vreg vs)) >> jump (label bid)
+
+rvSelectTerminator :: RVSelCtx -> Block -> S ()
+rvSelectTerminator ctx b = case bTerm b of
+  TRet v -> emit ((plain (O.RV R.Ret) [] [fixed (vreg v) (p "a0")]) {siImplicitDefs = map p ["sp","s0","ra","t3"], siControl = Return})
+  TRetProduct vs -> do
+    places <- lift (Calling.resultPlaces Calling.RiscV (FprCall NoFuel) (ProductResult (length vs)))
+    emit ((plain (O.RV R.Ret) [] (zipWith fixed (map vreg vs) places)) {siImplicitDefs = map p ["sp","s0","ra","t3"], siControl = Return})
+  TBr bid vs
+    | bid == fnEntry (rvFn ctx) -> call (CodeSymbol (functionSymbol (fnName (rvFn ctx)))) (Calling.nativeCall (cfgPolicy (rvCfg ctx))) (map vreg vs) Nothing True
+    | otherwise -> rvEdge (rvFn ctx) bid vs
+  TCondBr v yes ys no ns -> do l <- freshLabel; branch (vreg v) l; rvEdge (rvFn ctx) no ns; mark l; rvEdge (rvFn ctx) yes ys
+  TTailCall c vs -> do
+    d <- fresh
+    inlined <- rvRawAdapter (rvCfg ctx) c (map vreg vs) d
+    if inlined then emit ((plain (O.RV R.Ret) [] [fixed d (p "a0")]) {siImplicitDefs = map p ["sp","s0","ra","t3"], siControl = Return})
+    else call (calleeSym c) (Calling.calleeCall (cfgPolicy (rvCfg ctx)) c) (map vreg vs) Nothing True
+  TUnreachable s -> do
+    modify (\st -> st {strings = S.insert s (strings st)})
+    emit (Protocol.selectProtocol Calling.RiscV (plain (O.RV R.Panic) [] [OAddr (StaticObject (stringLabel s))]))
+
+-- The ARC representation pass has proved Word/Addr are raw bits and
+-- Ints tagged. These non-owning adapters can be selected directly.
+-- Memory and shift guards call the audited adapter with the original
+-- arguments on failure, preserving its diagnostic and volatile behavior.
+-- Managed operands retain their consuming calls. Tagged immediates
+-- need no retain/release, exactly as both builtin heaps specify.
+rvRawAdapter :: RVConfig -> Callee -> [VReg] -> VReg -> S Bool
+rvRawAdapter cfg c vs d
+  | polProfile (cfgPolicy cfg) /= BuiltinArc || not (isForeign c) = pure False
+  | cfgWidth cfg == W64, Just adapter <- Scalar.scalarAdapter c (length vs) = rvScalarAdapter d adapter vs >> pure True
+  | otherwise = case (calleeName c, vs) of
+      (n, [a]) | n `elem` ["$arc.retain", "$arc.release"] -> yes (guarded (\slow -> do
+        bit <- fresh; ri R.AndImmediate bit a 7; z <- fresh; li z 0; isPtr <- fresh; rr (R.Compare Eq) isPtr bit z; branch isPtr slow) $
+          if n == "$arc.retain" then emit (plain (O.RV R.Move) [anyV d] [anyV a]) else li d 2)
+      (n, [a, b]) | Just op <- M.lookup n intBinary -> yes (do
+        x <- fresh; y <- fresh; result <- fresh
+        ri R.ShiftRightArithmeticImmediate x a 1; ri R.ShiftRightArithmeticImmediate y b 1
+        guarded (\slow -> do
+          when (op == R.Divide) $ do z <- fresh; li z 0; zero <- fresh; rr (R.Compare Eq) zero y z; branch zero slow
+          rr op result x y
+          when (op == R.Multiply) $ do
+            hi <- fresh; sign <- fresh; rr R.MultiplyHigh hi x y; ri R.ShiftRightArithmeticImmediate sign result 63
+            bad <- fresh; rr (R.Compare Ne) bad hi sign; branch bad slow
+          fit <- fresh; ri R.ShiftLeftImmediate fit result 1; ri R.ShiftRightArithmeticImmediate fit fit 1
+          bad <- fresh; rr (R.Compare Ne) bad fit result; branch bad slow) (rvTagged result d))
+      (n, [a, b]) | n `elem` ["$arc.eq", "$arc.ne"] -> yes (guarded (\slow -> do
+        both <- fresh; ri R.AndImmediate both a 1; bit <- fresh; ri R.AndImmediate bit b 1
+        rr R.And both both bit; bad <- fresh; ri R.XorImmediate bad both 1; branch bad slow) $ do
+          t <- fresh; rr (R.Compare (if n == "$arc.eq" then Eq else Ne)) t a b; rvBool d t)
+      (n, [a, b]) | n `elem` ["$arc.I64shl", "$arc.I64shrU", "$arc.I64setBit", "$arc.I64clearBit", "$arc.I64testBit"] -> yes (do
+        count <- fresh; ri R.ShiftRightArithmeticImmediate count b 1
+        guarded (\slow -> do limit <- fresh; li limit 64; valid <- fresh; rr R.LessUnsigned valid count limit; bad <- fresh; ri R.XorImmediate bad valid 1; branch bad slow) $ case n of
+          "$arc.I64shl" -> rr R.ShiftLeft d a count
+          "$arc.I64shrU" -> rr R.ShiftRight d a count
+          "$arc.I64testBit" -> do t <- fresh; rr R.ShiftRight t a count; ri R.AndImmediate t t 1; rvBool d t
+          _ -> do one <- fresh; li one 1; mask <- fresh; rr R.ShiftLeft mask one count
+                  if n == "$arc.I64clearBit" then ri R.XorImmediate mask mask (-1) >> rr R.And d a mask else rr R.Or d a mask)
+      (n, [a]) | Just (op, alignment, small) <- M.lookup n reads -> yes (memoryGuard a alignment $ do
+        if small then do t <- fresh; loadAt op t a 0; rvTagged t d else loadAt op d a 0)
+      (n, [a, b]) | Just (op, alignment, small) <- M.lookup n writes -> yes (memoryGuard a alignment $ do
+        v <- if small then do t <- fresh; ri R.ShiftRightArithmeticImmediate t b 1; pure t else pure b
+        storeAt op a v 0; li d 2)
+      -- the low 32 bits of an Int: a bignum takes the adapter
+      ("$arc.I32truncN", [a]) -> yes (guarded (\slow -> do
+        bit <- fresh; ri R.AndImmediate bit a 1; big <- fresh; ri R.XorImmediate big bit 1; branch big slow) (rvWrap32 d a))
+      ("$arc.memfence", [_]) -> yes (emit (plain (O.RV R.Fence) [] []) >> li d 2)
+      _ -> pure False
+  where
+    yes action = action >> pure True
+    guarded check body = do
+      slow <- freshLabel; done <- freshLabel
+      check slow; body; jump done; mark slow
+      call (calleeSym c) Calling.RuntimeCall vs (Just d) False; mark done
+    -- Every byte address is aligned. Emitting even an unreachable slow
+    -- call requires a nonexistent adapter when this is a RAW library
+    -- linked into the hosted runtime (machine/virt/rawunit.c).
+    memoryGuard _ 0 body = body
+    memoryGuard a mask body = guarded (aligned a mask) body
+    aligned a mask slow = when (mask /= 0) $ do t <- fresh; ri R.AndImmediate t a mask; branch t slow
+    intBinary = M.fromList [("$arc." ++ n, op) | (n, op) <- [("add", R.Add), ("sub", R.Subtract), ("mul", R.Multiply), ("div", R.Divide)]]
+    reads = M.fromList [("$arc.memread" ++ n, (op, mask, small)) | (n, op, mask, small) <- [("8", R.LoadByte, 0, True), ("16", R.LoadHalf, 1, True), ("32", R.Load32, 3, True), ("64", R.Load64, 7, False)]]
+    writes = M.fromList [("$arc.memwrite" ++ n, (op, mask, small)) | (n, op, mask, small) <- [("8", R.StoreByte, 0, True), ("16", R.StoreHalf, 1, True), ("32", R.Store32, 3, True), ("64", R.Store64, 7, False)]]
+
+rvScalarAdapter :: VReg -> Scalar.ScalarAdapter -> [VReg] -> S ()
+rvScalarAdapter d adapter args' = case (adapter, args') of
+  (Scalar.Binary op, [a, b]) -> rr (case op of Scalar.WordAdd -> R.Add; Scalar.WordSub -> R.Subtract; Scalar.WordAnd -> R.And; Scalar.WordOr -> R.Or; Scalar.WordXor -> R.Xor) d a b
+  (Scalar.WordNot, [a]) -> ri R.XorImmediate d a (-1)
+  (Scalar.WordFromInt, [a]) -> ri R.ShiftRightArithmeticImmediate d a 1
+  (Scalar.WordToInt, [a]) -> rvTagged a d
+  (Scalar.Compare op, [a, b]) -> do t <- fresh; rr (R.Compare op) t a b; rvBool d t
+  (Scalar.AddressIdentity, [a]) -> emit (plain (O.RV R.Move) [anyV d] [anyV a])
+  (Scalar.AddressNull, [_]) -> li d 0
+  (Scalar.AddressAdd, [a, b]) -> do t <- fresh; ri R.ShiftRightArithmeticImmediate t b 1; rr R.Add d a t
+  -- An I32 is 2n+1 with n sign-extended. Only add, subtract, negate
+  -- and ofI64 can leave that form: rvWrap32 restores it
+  -- from any word whose low 33 bits are right. Sign extension keeps
+  -- the unsigned order too, so every comparison is one on the words.
+  (Scalar.I32Binary Scalar.WordAdd, [a, b]) -> do t <- fresh; s <- fresh; ri R.XorImmediate t a 1; rr R.Add s t b; rvWrap32 d s
+  (Scalar.I32Binary Scalar.WordSub, [a, b]) -> do t <- fresh; s <- fresh; rr R.Subtract t a b; ri R.OrImmediate s t 1; rvWrap32 d s
+  (Scalar.I32Binary Scalar.WordXor, [a, b]) -> do t <- fresh; rr R.Xor t a b; ri R.OrImmediate d t 1
+  (Scalar.I32Binary Scalar.WordAnd, [a, b]) -> rr R.And d a b
+  (Scalar.I32Binary Scalar.WordOr, [a, b]) -> rr R.Or d a b
+  (Scalar.I32Not, [a]) -> ri R.XorImmediate d a (-2)
+  (Scalar.I32Negate, [a]) -> do two <- fresh; li two 2; t <- fresh; rr R.Subtract t two a; rvWrap32 d t
+  (Scalar.I32FromI64, [a]) -> do t <- fresh; rvTagged a t; rvWrap32 d t
+  (Scalar.I32ToI64, [a]) -> ri R.ShiftRightArithmeticImmediate d a 1
+  (Scalar.I32ToI64U, [a]) -> do t <- fresh; n <- fresh; ri R.ShiftLeftImmediate t a 31; li n 32; rr R.ShiftRight d t n
+  (Scalar.CompareUnsigned op, [a, b]) -> do
+    t <- fresh
+    let (x, y) = if op `elem` [Gt, Le] then (b, a) else (a, b)
+    rr R.LessUnsigned t x y
+    if op `elem` [Le, Ge] then do n <- fresh; ri R.XorImmediate n t 1; rvBool d n else rvBool d t
+  _ -> lift (Left "compiler error: checked scalar adapter arity")
+
+rvWrap32 :: VReg -> VReg -> S ()
+rvWrap32 d a = do t <- fresh; ri R.ShiftLeftImmediate t a 31; ri R.ShiftRightArithmeticImmediate d t 31
+
+rvTagged :: VReg -> VReg -> S ()
+rvTagged a result = do t <- fresh; ri R.ShiftLeftImmediate t a 1; ri R.OrImmediate result t 1
+
+rvBool :: VReg -> VReg -> S ()
+rvBool d t = do sh <- fresh; ri R.ShiftLeftImmediate sh t 8; ri R.OrImmediate d sh 10
