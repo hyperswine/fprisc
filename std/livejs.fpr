@@ -304,6 +304,15 @@ bodyBody36 u = [
 bodyBody35 u = [
   JS.Var "f" (JS.Binary JS.And (JS.Field (JS.Name "el") "files") (JS.Index (JS.Field (JS.Name "el") "files") (JS.Number 0))),
   JS.If (JS.Unary JS.Not (JS.Name "f")) [JS.ReturnVoid] [],
+  # `View.uploadPieces`: the size is checked here, and the file waits for the
+  # session to ask for its pieces (live:upload)
+  JS.If (JS.Call (JS.Field (JS.Name "el") "hasAttribute") [JS.Text "data-file-most"])
+    [JS.Do (JS.AssignValue (JS.Name "up") JS.Null),
+     JS.If (JS.Binary JS.Greater (JS.Field (JS.Name "f") "size") (JS.Unary JS.Plus (JS.Call (JS.Field (JS.Name "el") "getAttribute") [(JS.Text "data-file-most")])))
+       [JS.Do (JS.Call (JS.Name "send") [(JS.Call (JS.Field (JS.Name "el") "getAttribute") [(JS.Text "data-file")]), (JS.Binary JS.Add (JS.Binary JS.Add (JS.Binary JS.Add (JS.Text "large:") (JS.Field (JS.Name "f") "size")) (JS.Text ":")) (JS.Field (JS.Name "f") "name"))]), JS.ReturnVoid] [],
+     JS.Do (JS.AssignValue (JS.Name "up") (JS.Object [("f", JS.Name "f"), ("msg", (JS.Call (JS.Field (JS.Name "el") "getAttribute") [(JS.Text "data-file")]))])),
+     JS.Do (JS.Call (JS.Name "send") [(JS.Call (JS.Field (JS.Name "el") "getAttribute") [(JS.Text "data-file")]), (JS.Binary JS.Add (JS.Binary JS.Add (JS.Binary JS.Add (JS.Text "start:") (JS.Field (JS.Name "f") "size")) (JS.Text ":")) (JS.Field (JS.Name "f") "name"))]),
+     JS.ReturnVoid] [],
   JS.Var "rd" (JS.New (JS.Name "FileReader") []),
   JS.Do (JS.AssignValue (JS.Field (JS.Name "rd") "onload") (JS.Function [] (bodyBody36 Unit))),
   JS.Do (JS.Call (JS.Field (JS.Name "rd") "readAsDataURL") [(JS.Name "f")])
@@ -501,6 +510,7 @@ bodyBody1 u = [
   JS.Var "sent" (JS.Number 0),
   JS.Var "t0" (JS.Number 0),
   JS.Var "wireRaw" (JS.Text ""),
+  JS.Var "up" (JS.Null),
   JS.Var "sync" (JS.Null),
   JS.Var "syncTimer" (JS.Null),
   JS.Var "dirty" (JS.Boolean False),
@@ -540,6 +550,19 @@ bodyBody1 u = [
   # mirror: what a script keeps current (a playhead) travels with the next
   # change the viewer makes.  A detail that is not an object is refused, so an
   # Emit of the same name cannot write here.
+  # Live.askPiece: the session asks for the piece of the chosen file at a byte
+  # (a negative one drops the file); the piece goes as base64 in one message
+  JS.Do (JS.Call (JS.Field (JS.Name "document") "addEventListener") [JS.Text "live:upload", JS.Function ["e"]
+    [JS.Const "at" (JS.Unary JS.Plus (JS.Field (JS.Name "e") "detail")),
+     JS.Const "u" (JS.Name "up"),
+     JS.If (JS.Binary JS.Or (JS.Unary JS.Not (JS.Name "u")) (JS.Unary JS.Not (JS.Binary JS.GreaterEqual (JS.Name "at") (JS.Number 0)))) [JS.Do (JS.AssignValue (JS.Name "up") JS.Null), JS.ReturnVoid] [],
+     JS.Const "rd" (JS.New (JS.Name "FileReader") []),
+     JS.Do (JS.AssignValue (JS.Field (JS.Name "rd") "onload") (JS.Function []
+       [JS.If (JS.Binary JS.NotEqual (JS.Name "up") (JS.Name "u")) [JS.ReturnVoid] [],
+        JS.Do (JS.Call (JS.Name "send") [JS.Field (JS.Name "u") "msg",
+          JS.Binary JS.Add (JS.Binary JS.Add (JS.Binary JS.Add (JS.Text "piece:") (JS.Name "at")) (JS.Text ":"))
+            (JS.Binary JS.Nullish (JS.Index (JS.Call (JS.Field (JS.Call (JS.Name "String") [JS.Field (JS.Name "rd") "result"]) "split") [JS.Text ","]) (JS.Number 1)) (JS.Text ""))])])),
+     JS.Do (JS.Call (JS.Field (JS.Name "rd") "readAsDataURL") [JS.Call (JS.Field (JS.Field (JS.Name "u") "f") "slice") [JS.Name "at", JS.Binary JS.Add (JS.Name "at") (JS.Number G.pieceBytes)]])]]),
   JS.Do (JS.Call (JS.Field (JS.Name "document") "addEventListener") [JS.Text "live:set", JS.Function ["e"]
     [JS.Const "vals" (JS.Field (JS.Name "e") "detail"),
      JS.If (JS.Binary JS.Or (JS.Unary JS.Not (JS.Name "vals")) (JS.Binary JS.NotEqual (JS.Unary JS.TypeOf (JS.Name "vals")) (JS.Text "object"))) [JS.ReturnVoid] [],

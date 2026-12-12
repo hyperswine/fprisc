@@ -61,7 +61,7 @@ M = use "sortedmap".
 Attr = Type (Cls String | Utilities (List Utility) | LocalStyle String String (List Decl) | Att String String | Local String String
            | OnClick String String | OnSet String String | ShowIf String
            | OnBoth String String String String
-           | OnSend String String | Input String | OnEnter String String | OnFile String
+           | OnSend String String | Input String | OnEnter String String | OnFile String | OnFilePieces String Int
            | ClientInit String String | ClientSet String String | ClientStep String Int Int Int | ClientToggle String
            | ClientWhen String Bool (List String) | ClientBind String String | ClientSend String String | ClientEnter String String
            | ClientCommit String String | ClientMax String | Inline (List Decl)).
@@ -217,6 +217,7 @@ attrOf (OnSend msg lit) = " data-click=\"{esc msg}\" data-lit=\"{esc lit}\"".
 attrOf (Input n) = " data-input=\"{n}\"".
 attrOf (OnEnter msg arg) = " data-enter=\"{esc msg}\" data-arg=\"{arg}\"".
 attrOf (OnFile msg) = " type=\"file\" data-file=\"{esc msg}\"".
+attrOf (OnFilePieces msg most) = " type=\"file\" data-file=\"{esc msg}\" data-file-most=\"{most}\"".
 attrOf (ClientSet n v) = " data-set=\"{esc n}\" data-to=\"{esc v}\"".
 attrOf (ClientStep n by lo hi) = " data-set=\"{esc n}\" data-add=\"{by}\" data-min=\"{lo}\" data-max=\"{hi}\"".
 attrOf (ClientToggle n) = " data-set=\"{esc n}\" data-flip=\"\"".
@@ -1143,6 +1144,50 @@ enterWith2 codec f pa pb = ClientEnter (openWire 2 "*" codec (f pa.zero pb.zero)
 # `Encoding.fromBase64` on the part after the first ":".
 uploadWith : { enc : m -> Wire | r } -> m -> Attr .
 uploadWith codec msg = OnFile (openWire 1 "+" codec msg).
+
+# on an `Inp`: a file picker for files of any size up to `most` bytes, sent in
+# pieces the SESSION asks for, so no one WebSocket message is large (std/live
+# takes at most 16 MiB a message, which `uploadWith`'s one message of base64
+# reaches at about 12 MB of file).  The message's last field is a String the
+# app reads with `upload`:
+#
+#   UpStart name size        a file was chosen: the session asks for its first
+#                            piece with `Live.askPiece sid 0`
+#   UpPiece at base64        the piece at byte `at` (`pieceBytes` long, the last
+#                            shorter), as base64: decode it OFF the turn
+#                            (`Encoding.fromBase64`, in a `Live.Run`: 4 MiB of
+#                            text) and ask for the next at `at` + its length
+#   UpTooLarge name size     refused by the page before anything was sent
+#   UpBad why                not a message this control sends
+#
+# The page sends a piece only when asked, so the pieces come in order, one at a
+# time, and the session knows how far it has got.  A page holds one upload at a
+# time: choosing another file starts again.  `View.uploadPieces codec (Picked "") most`.
+uploadPieces : { enc : m -> Wire | r } -> m -> Int -> Attr .
+uploadPieces codec msg most = OnFilePieces (openWire 1 "+" codec msg) most.
+
+# the bytes in a piece: a multiple of 3, so each piece's base64 stands alone,
+# and its base64 (4 MiB) well inside std/live's 16 MiB a message
+pieceBytes = 3145728.
+
+Upload = Type (UpStart String Int | UpPiece Int String | UpTooLarge String Int | UpBad String).
+
+# what `uploadPieces` sent: "start:SIZE:NAME", "piece:AT:BASE64", "large:SIZE:NAME"
+upload : String -> Upload .
+upload t =
+  i = strIndexOf ":" t;
+  kind = (if i < 0 then "" else substr t 0 i);
+  rest = (if i < 0 then "" else substr t (i + 1) (strlen t - i - 1));
+  j = strIndexOf ":" rest;
+  num = (if j < 0 then Err "no number" else S.toInt (substr rest 0 j));
+  tail = (if j < 0 then "" else substr rest (j + 1) (strlen rest - j - 1));
+  case num of
+      Err _ -> UpBad "not an upload message"
+    | Ok n -> if n < 0 then UpBad "a negative number"
+        else if kind == "start" then UpStart tail n
+        else if kind == "large" then UpTooLarge tail n
+        else if kind == "piece" then UpPiece n tail
+        else UpBad "not an upload message".
 
 # shown while the page holds `value` in the field (or one of `values`); hidden
 # while it holds `value` (a quantity of 0)

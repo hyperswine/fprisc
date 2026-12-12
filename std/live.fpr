@@ -172,6 +172,11 @@ Sub msg = Type (Every Int msg | SyncClientState Int msg).
 setClient : Int -> List (String, String) -> Cmd msg .
 setClient sid kvs = Emit sid "locals" (J.render (J.object (L.map (fn kv -> case kv of (k, v) -> (k, J.Text v)) kvs))).
 
+# asks a page's `View.uploadPieces` control for the piece of its file at byte
+# `at` (0 for the first); `askPiece sid (0 - 1)` makes the page drop the file
+askPiece : Int -> Int -> Cmd msg .
+askPiece sid at = Emit sid "upload" (str at).
+
 # ---- per-session state helpers -------------------------------------------------------------
 sessionGet : (a -> Int) -> (Int -> a) -> Int -> List a -> a .
 sessionGet sidOf mk sid xs = O.withDefault (mk sid) (L.find (fn s -> sidOf s == sid) xs).
