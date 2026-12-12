@@ -1,0 +1,24 @@
+# clause: v1.0 semantics §5 (text: the printed form) with release criteria §5.6
+# (decided 9 Dec 2026: `print` output is stable). The scalar kinds: Int in
+# decimal, small or big and with its sign; Bool as True/False; Unit as ();
+# I32 and I64 as signed decimals; a String as its own bytes, with no quotes
+# and no escapes.
+main =
+  _ = print 0;
+  _ = print 42;
+  _ = print (0 - 7);
+  _ = print (2 ^ 100);
+  _ = print (0 - 2 ^ 100);
+  _ = print True;
+  _ = print False;
+  _ = print Unit;
+  _ = print (I32.truncN (0 - 5));
+  _ = print (I32.truncN 2147483647);
+  _ = print (I64.truncN (0 - 5));
+  _ = print (I64.truncN (2 ^ 62));
+  _ = print "";
+  _ = print "hello, world";
+  _ = print "quote \" backslash \\ tab\there";
+  # the harness reads .expected as UTF-8 text, so a byte that is not valid
+  # UTF-8 (169, 0xA9) cannot be pinned here: "é" is the two bytes C3 A9
+  print "é".

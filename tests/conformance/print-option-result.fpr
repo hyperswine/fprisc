@@ -1,0 +1,16 @@
+# clause: v1.0 semantics §5 (text: interpolation renders `Some (Some x)`) with
+# release criteria §5.6 (decided 9 Dec 2026: `print` output is stable). Option
+# and Result print as constructors: `None`, `Some x`, `Ok x`, `Err x`, with an
+# applied or negative argument parenthesized.
+main =
+  _ = print None;
+  _ = print (Some 1);
+  _ = print (Some (0 - 1));
+  _ = print (Some (Some "x"));
+  _ = print (Some None);
+  _ = print (Ok 1);
+  _ = print (Ok "done");
+  _ = print (Err "bad");
+  _ = print (Ok (Err 1));
+  _ = print (Err (Err 1));
+  print (Ok (Some (0 - 2))).

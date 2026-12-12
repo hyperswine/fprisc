@@ -1,0 +1,6 @@
+# clause: v1.0 semantics §5 (text: printing a structure that holds a float is
+# refused at compile time; format the float with F64.str). A record field is
+# not a declared float field of a nominal type, so a record holding an F64 is
+# refused like a tuple or a list holding one.
+profile base.
+main = print { level = 2.0, name = "g" }.

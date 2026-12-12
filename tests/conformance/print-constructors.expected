@@ -1,0 +1,9 @@
+Leaf
+Node Leaf 2 Leaf
+Node Leaf (-1) (Node Leaf 2 Leaf)
+Dot
+Circle (-3)
+Rect 1 (-2)
+Wrap (Some 1) Dot
+Wrap (Some (-1)) (Circle 4)
+Wrap None (Wrap (Some 2) Dot)

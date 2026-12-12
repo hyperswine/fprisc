@@ -1,0 +1,13 @@
+# clause: v1.0 semantics §5 (text: printing a structure that holds a float is
+# refused at compile time, unless the float is a field the nominal type
+# declares F64/F32) with release criteria §5.6 (decided 9 Dec 2026: `print`
+# output is stable). A float field a user type declares is rendered by its
+# declared width; a negative one is parenthesized as a constructor argument.
+profile base.
+Reading = Type (Reading F64 Int).
+Sample = Type (Sample F32 String).
+main =
+  _ = print (Reading 1.5 2);
+  _ = print (Reading (0.0 - 0.25) 3);
+  _ = print (Sample (F32.ofF64 (1.0 / 3.0)) "s");
+  print (Reading 2.0 0).

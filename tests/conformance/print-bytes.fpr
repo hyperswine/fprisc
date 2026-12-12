@@ -1,0 +1,17 @@
+# clause: v1.0 semantics §5 (text: the printed form) with release criteria §5.6
+# (decided 9 Dec 2026: `print` output is stable) and native Bytes
+# (docs/2026-12-09-NATIVE-BYTES.md). Natively a `Bytes` value prints as its
+# constructor applied to its bytes, `BytesOf ...`, with the bytes written as
+# they are. Sol prints `<bytes N>` instead; print `Bytes.toList b` for output
+# both sides agree on.
+profile base.
+bytes : List Int -> Bytes.
+bytes xs = case Bytes.fromList xs of Ok b -> b | Err e -> Bytes.empty Unit.
+main =
+  _ = print (Bytes.empty Unit);
+  _ = print (bytes [97, 98]);
+  # a NUL and a non-ASCII UTF-8 byte print as those bytes; the conformance
+  # harness reads .expected as UTF-8 text, so the invalid byte 200 (0xC8)
+  # cannot be pinned here
+  _ = print (bytes [65, 0, 195, 169]);
+  print [bytes [120], bytes []].

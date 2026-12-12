@@ -76,7 +76,7 @@ the language; ExtBase and application modules are not (Q7).
 | Refutable `let` in a block is a compile error | patterns design (2 Dec); goal amendment 8 Dec | refutable block lets are refused; catch-all lint stays a warning through 1.0 |
 | Module identity hash moves from FNV-1a-64 to BLAKE3, with a pin/lock migration | Q10, goal amendment 8 Dec | BLAKE3 and `fpr repin` landed 9 Dec ([module hash](2026-12-09-BLAKE3-MODULE-HASH.md)) |
 | Trust list is a named transitional policy with a published shrink target; every unsafe function has an explicit `unsafe` signature; stale markers removed; entry/exit ownership is documented | semantics §8; style audit; goal amendment 8 Dec | `approvedLibraries` has 98 paths (84 `std/`, 14 `sol/lib/`). Shrink target and named owner are not yet published |
-| `print` output: stable or not | semantics draft `[decide]` | decided 9 Dec: stable. Open: conformance cases that pin the output of each printable kind |
+| `print` output: stable or not | semantics draft `[decide]` | decided 9 Dec: stable. The conformance cases `print-*` pin the output of each printable kind (12 Dec): scalars, floats, lists, tuples, records, constructors, `Option`/`Result`, `Bytes`, functions, actor handles and `Vector`, float fields of nominal types, the refusals for floats inside structures, and the 4096-byte render trap |
 
 Typed `Actor msg` was listed here on 3 December, moved to §4 on 8 December
 (1.0 would have frozen the `Int`-handle API), and **moved back** on 9

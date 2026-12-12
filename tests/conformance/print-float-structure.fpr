@@ -1,0 +1,5 @@
+# clause: v1.0 semantics §5 (text: printing a structure that holds a float is
+# refused at compile time; format the float with F64.str). A float inside a
+# tuple, list or record is raw bits to the runtime's renderer, so `print`
+# refuses it rather than printing it wrong.
+main = print (1, 1.5).
