@@ -17,6 +17,7 @@ data CallbackAnalysis = CallbackAnalysis
   , callbackGroups :: M.Map Target (S.Set Target)
   , recursiveCallbacks :: S.Set Target }
 
+analyzeCallbacks :: M.Map Target Template -> CallbackAnalysis
 analyzeCallbacks templates=CallbackAnalysis templates sites demands graph groups recursive
   where
     sites=M.map (templateSites templates) templates
@@ -31,6 +32,8 @@ analyzeCallbacks templates=CallbackAnalysis templates sites demands graph groups
     groups=M.fromList [(t,S.fromList ts) | component<-components,
       let ts=case component of AcyclicSCC t->[t];CyclicSCC xs->xs,t<-ts]
     recursive=S.fromList [t | CyclicSCC ts<-components,t<-ts]
+
+stableCallback :: CallbackAnalysis -> Target -> Slot -> Bool
 stableCallback analysis target slot=
   stableRole (analyzedTemplates analysis) (callbackDemands analysis) (analyzedSites analysis)
     (M.findWithDefault (S.singleton target) target (callbackGroups analysis)) target slot
@@ -38,14 +41,22 @@ stableCallback analysis target slot=
 -- Symbolic callback roles use term identities, never analysis-only spellings.
 data AValue=AParam BinderId | AField BinderId [String] | AKnown Target [AValue] [AValue] | AOther (S.Set BinderId) deriving (Eq,Show)
 data Site=Site (Either BinderId Target) (M.Map Slot AValue)
+-- Helpers
+
+slots :: Template -> [(Slot, Binder)]
 slots (Template cs ps _ _ _)=zip (map CaptureSlot [0..]) cs++zip (map ArgumentSlot [0..]) ps
+
+bodyOf :: Template -> Expr
 bodyOf (Template _ _ body _ _)=body
+
+refs :: AValue -> S.Set BinderId
 refs value=case value of
   AParam uid->S.singleton uid
   AField uid _->S.singleton uid
   AKnown _ cs ps->S.unions (map refs (cs++ps))
   AOther us->us
 
+templateSites :: M.Map Target Template -> Template -> [Site]
 templateSites templates template=go initial (bodyOf template)
   where
     initial=M.fromList [(binderId b,AParam (binderId b)) | (_,b)<-slots template]
@@ -89,6 +100,7 @@ templateSites templates template=go initial (bodyOf template)
                 in site++concatMap (go env) (head':args)
       _->getConst (mapChildrenM (Const . go env) e)
 
+demanded :: M.Map Target Template -> M.Map Target [Site] -> M.Map Target (S.Set Slot)
 demanded templates sites=fix (M.map (const S.empty) templates)
   where
     step old=M.mapWithKey (\target template->S.fromList
@@ -98,6 +110,7 @@ demanded templates sites=fix (M.map (const S.empty) templates)
       (\slot->M.lookup slot values==Just (AParam uid)) (S.toList (M.findWithDefault S.empty target old))
     fix old=let new=step old in if old==new then old else fix new
 
+stableRole :: M.Map Target Template -> M.Map Target (S.Set Slot) -> M.Map Target [Site] -> S.Set Target -> Target -> Slot -> Bool
 stableRole templates demands sites group start slot=visit S.empty [(start,slot)]
   where
     roleParameter target position=binderId <$> (M.lookup target templates >>= lookup position . slots)

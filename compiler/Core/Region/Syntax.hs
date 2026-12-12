@@ -29,8 +29,11 @@ data Route=Route
 -- The original checked call witnesses the relation between a target's
 -- polymorphic interface, these actual operands and its instantiated result.
 data Call=Call T.Expr Route [T.Expr] deriving Show
+callWitness :: Call -> T.Expr
 callWitness (Call e _ _)=e
+callRoute :: Call -> Route
 callRoute (Call _ r _)=r
+callArguments :: Call -> [T.Expr]
 callArguments (Call _ _ args)=args
 makeCall :: M.Map BinderId T.Binder -> Route -> T.Expr -> Either String Call
 makeCall scope route witness=case decodeCall scope witness of
@@ -69,6 +72,7 @@ data Slot=LiveSlot T.Binder Int | DeadSlot T.Binder deriving Show
 data ReceiveProbe=UnknownReceive | AnyMessage | SenderMessage Int
   | SenderMessageOrDead Int | ResultMessage | NonBlocking deriving (Eq,Show)
 data Boundary=AllocationBoundary String | ReceiveBoundary String ReceiveProbe deriving Show
+boundaryLabel :: Boundary -> String
 boundaryLabel (AllocationBoundary name)=name
 boundaryLabel (ReceiveBoundary name _)=name
 data Body
@@ -88,10 +92,13 @@ data Function=Function
     functionResult :: Result,functionBody :: Body,
     functionContracts :: M.Map T.CodeId T.CodeContract,
     functionBinderOrigins :: [(BinderId,BinderId)] } deriving Show
+parameterId :: Parameter -> BinderId
 parameterId (ValueParameter b)=T.binderId b
 parameterId (ControlParameter b)=controlId b
+parameterName :: Parameter -> String
 parameterName (ValueParameter b)=T.binderName b
 parameterName (ControlParameter b)=controlName b
+functionContract :: Function -> Contract
 functionContract f=Contract (map cell (functionParameters f)) (functionResult f)
   where cell (ValueParameter b)=ValueCell (T.binderScheme b) (T.binderShape b)
         cell (ControlParameter b)=InternalCell (controlType b)
@@ -99,6 +106,7 @@ functionContract f=Contract (map cell (functionParameters f)) (functionResult f)
 -- Region runtime hooks (formerly Core.Region.Syntax)
 data Hook=CallPending | CallLeave | LoopLeave | SequenceNumber | Open | PoolMark | HasRoom | ReceiveReady | Cycle | ReceiveLoop
   deriving (Eq,Ord,Show)
+hookName :: Hook -> String
 hookName h=case h of
   CallPending->"$callPend";CallLeave->"$callLeave";LoopLeave->"$loopLeave"
   SequenceNumber->"$regionSeq";Open->"$regionOpen";PoolMark->"$regionMark";HasRoom->"$regionRoom"

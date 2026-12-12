@@ -43,6 +43,7 @@ data Flow = Flow {inputs :: M.Map Target (M.Map Slot Value),results :: M.Map Tar
                   reached :: S.Set Target,opaqueEffects :: S.Set Target} deriving (Eq,Show)
 data Work = Work {flow :: Flow,sites :: [Site],dependencies :: M.Map Target (S.Set Target)}
 
+bounded :: Limits -> Value -> Value
 bounded limits = cut (max 0 (maxDepth limits))
   where
     cut depth (Value ms us fs) = Value
@@ -52,10 +53,19 @@ bounded limits = cut (max 0 (maxDepth limits))
                     ["structure-budget" | depth==0 && not (M.null fs)]))
       (if depth==0 then M.empty else M.map (cut (depth-1)) fs)
     cap=max 1 (maxMembers limits)
+
+join :: Limits -> Value -> Value -> Value
 join limits (Value a u f) (Value b v g)=bounded limits (Value (a<>b) (u<>v) (M.unionWith (join limits) f g))
+
+joins :: Limits -> [Value] -> Value
 joins limits=foldl (join limits) emptyValue
+
+membersDeep :: Value -> S.Set Member
 membersDeep v=valueMembers v<>S.unions (map membersDeep (M.elems (valueFields v)))
+
+unknownsDeep :: Value -> S.Set String
 unknownsDeep v=valueUnknowns v<>S.unions (map unknownsDeep (M.elems (valueFields v)))
+
 -- Bottom means no evidence yet (including a non-returning cycle), never a
 -- proof that a function-valued expression has no runtime targets.
 valueStatus :: Value -> String
@@ -64,6 +74,8 @@ valueStatus v
   | v==emptyValue = "no-callable-evidence"
   | not (M.null (valueFields v)) = "structured"
   | otherwise = "finite-candidates"
+
+callable :: Type -> Bool
 callable ty=case ty of TFn{}->True;TV{}->True;_->False
 
 -- Roots are externally callable entries of this snapshot. Other functions

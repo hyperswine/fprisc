@@ -80,16 +80,29 @@ writeReport detailed anchors linked=case snapshots of
     programs=[(a,N.nativeClosed (L.artifactCore a)) | a<-artifacts]
     snapshots=map (closedInput . snd) programs
     owners=M.unions [M.withoutKeys (closedDefinitions p) (L.artifactElided a) | (a,p)<-programs]
+-- Helpers
+
+target :: Target -> String
 target (RootTarget n)=obj [("kind",str "root"),("identity",str n)]
 target (CodeTarget (CodeId n))=obj [("kind",str "code"),("identity",str n)]
+
+bool :: Bool -> String
 bool True="true"
 bool False="false"
+
+obj :: [(String, String)] -> String
 obj xs="{"++intercalate "," [str k++":"++v | (k,v)<-xs]++"}"
+
+arr :: [String] -> String
 arr xs="["++intercalate "," xs++"]"
+
+str :: String -> String
 str s='"':concatMap escape s++"\""
   where
     escape '"'="\\\"";escape '\\'="\\\\"
     escape c | ord c<32=let h=showHex (ord c) "" in "\\u"++replicate (4-length h) '0'++h
              | otherwise=[c]
+
+digest :: String -> String
 digest s=let h=B.foldl' (\v b->(v `xor` fromIntegral b)*1099511628211) (14695981039346656037::Word64) (T.encodeUtf8 (T.pack s))
          in showHex h ""

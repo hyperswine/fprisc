@@ -21,11 +21,17 @@ data RecursiveAssumption=RecursiveAssumption
   { assumptionExpression :: ExprId, assumptionOwner :: String, assumptionTarget :: String,
     assumptionScoped :: Scheme, assumptionPublished :: Scheme } deriving Show
 data Program=Program Namespace TypeContext (M.Map String Scheme) (M.Map String Int) (M.Map String Function) (M.Map ExprId RecursiveAssumption)
+programNamespace :: Program -> Namespace
 programNamespace (Program ns _ _ _ _ _)=ns
+programTypes :: Program -> TypeContext
 programTypes (Program _ ts _ _ _ _)=ts
+programSchemas :: Program -> M.Map String Scheme
 programSchemas (Program _ _ ss _ _ _)=ss
+programArities :: Program -> M.Map String Int
 programArities (Program _ _ _ as _ _)=as
+programFunctions :: Program -> M.Map String Function
 programFunctions (Program _ _ _ _ fs _)=fs
+programAssumptions :: Program -> M.Map ExprId RecursiveAssumption
 programAssumptions (Program _ _ _ _ _ cs)=cs
 
 program :: Namespace -> TypeContext -> M.Map String Scheme -> M.Map String Int -> M.Map String Function -> Either String Program

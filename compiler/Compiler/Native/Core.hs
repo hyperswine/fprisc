@@ -41,6 +41,7 @@ ordinary :: Projection -> Prog
 ordinary (Plain p)=p
 ordinary (WithRequirements _ entries)=M.map fst entries
 
+projectionNames :: Projection -> S.Set Name
 projectionNames (Plain p)=M.keysSet p
 projectionNames (WithRequirements _ entries)=M.keysSet entries
 
@@ -61,12 +62,17 @@ data NativeCore=NativeCore
     nativeDefinitions :: M.Map Name CheckedDefinition
   }
 
+nativeProgram :: NativeCore -> Prog
 nativeProgram=ordinary . nativeProjection
+nativeJoins :: NativeCore -> S.Set Name
 nativeJoins = M.keysSet . M.filter checkedJoin . nativeDefinitions
 -- Local instances and declarations share the checked catalog with imports.
+nativeTypeInstances :: NativeCore -> M.Map Name Name
 nativeTypeInstances=M.map (\(origin,_,_)->origin) . typeInstanceCatalog
+nativeTypeInstanceDeclarations :: NativeCore -> M.Map Name (Scheme, Int)
 nativeTypeInstanceDeclarations=M.map (\(_,schema,arity)->(schema,arity)) . typeInstanceCatalog
 
+inheritTypeInstances :: M.Map Name (Name, Scheme, Int) -> NativeCore -> NativeCore
 inheritTypeInstances available core=core {typeInstanceCatalog=typeInstanceCatalog core `M.union` available}
 
 -- A flattened checked entry retains its language owner and complete code
@@ -110,6 +116,7 @@ compileSelectionBase catalog reporting pinned=compileSelectionWith Nothing (Just
       (output,more,instances)<-BaseTransport.specializeTransport reporting pinned retained carried
       pure (output,notes++more,origins `M.union` instances)
 
+compileSelectionWith :: Maybe Bool -> Maybe (S.Set Name -> Program -> Either String (Program, [(Name, String)], M.Map Name Name)) -> CallbackMode -> Layouts -> SourceSelection -> Either String NativeCore
 compileSelectionWith evidence specialization mode layouts selected=do
   let retained=selectionConstructors selected
   (input,notes,typeInstances)<-case specialization of
@@ -282,9 +289,11 @@ replaceClosed specialized native=do
     (Left "native Core: checked and erased entry sets differ")
   pure native {nativeClosed=specialized,nativeDefinitions=entries,nativeProjection=checkedAfter}
 
+project :: Maybe Bool -> ClosedProgram -> M.Map Name CheckedDefinition -> Either String Projection
 project Nothing closed entries=Plain <$> eraseDefinitionsWith (const id) closed entries
 project (Just uniform) closed entries=WithRequirements uniform <$> eraseRequirements uniform closed entries
 
+eraseRequirements :: Bool -> ClosedProgram -> M.Map Name CheckedDefinition -> Either String (M.Map Name (ErasedEntry, Maybe Requirements))
 eraseRequirements uniform closed entries=M.map separate <$> eraseDefinitionsWith annotate closed entries
   where separate (params,expr)=case separateRequirements expr of
           (plain,requirements)->requirements `seq` ((params,plain),requirements)
@@ -292,6 +301,7 @@ eraseRequirements uniform closed entries=M.map separate <$> eraseDefinitionsWith
           Nothing->id
           Just rep->CRequireRep rep
 
+eraseDefinitionsWith :: (T.Expr -> Core -> Core) -> ClosedProgram -> M.Map Name CheckedDefinition -> Either String Prog
 eraseDefinitionsWith annotation closed entries=do
   -- ClosedProgram's producers already verify every changed graph. Erasure
   -- checks each expression/interface through eraseFunctionWith below.
@@ -323,6 +333,7 @@ withErasureLayout closed prefix implicitJoin extra parameters body erase =
       Nothing->wideTup n
     layout=Layout fresh constructor (shapeLayouts layouts) (\_ _ _->lift (Left implicitJoin)) (i64Fields layouts)
 
+noLambda :: Core -> Bool
 noLambda e=case e of
   CLam _ _->False
   CApp a b->noLambda a && noLambda b

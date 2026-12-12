@@ -47,6 +47,8 @@ removedStdModuleMessage nm0 =
   where
     nm = normalizeStdSpec nm0
 
+-- Helpers
+
 -- modules that left std for examples/ (the copies kept for one cycle are gone)
 movedOut :: [(String, String)]
 movedOut =
@@ -106,17 +108,20 @@ stdDeprecations =
     StdDeprecation "std/livenotice" "std/browser" noticeRenames
   ]
 
+nativeRenames :: [(String, String)]
 nativeRenames =
   [ ("attach", "nativeAttach"),
     ("loadAt", "nativeLoadAt"),
     ("loadVersionAt", "nativeLoadVersionAt")
   ]
 
+bleRenames :: [(String, String)]
 bleRenames =
   [ ("scan", "bleScan"),
     ("advertise", "bleAdvertise")
   ]
 
+wifiRenames :: [(String, String)]
 wifiRenames =
   [ ("info", "wifiInfo"),
     ("scan", "wifiScan"),
@@ -125,6 +130,7 @@ wifiRenames =
     ("stop", "wifiStop")
   ]
 
+viewcacheRenames :: [(String, String)]
 viewcacheRenames =
   [ ("Output", "CacheOutput"),
     ("empty", "cacheEmpty"),
@@ -141,6 +147,7 @@ viewcacheRenames =
     ("size", "cacheSize")
   ]
 
+durableRenames :: [(String, String)]
 durableRenames =
   [ ("Store", "DurableStore"),
     ("open", "durableOpen"),
@@ -149,6 +156,7 @@ durableRenames =
     ("log", "durableLog")
   ]
 
+osconnectionRenames :: [(String, String)]
 osconnectionRenames =
   [ ("adopt", "connAdopt"),
     ("begin", "connBegin"),
@@ -159,6 +167,7 @@ osconnectionRenames =
     ("close", "connClose")
   ]
 
+ownedmqttRenames :: [(String, String)]
 ownedmqttRenames =
   [ ("create", "ownedCreate"),
     ("begin", "ownedBegin"),
@@ -171,6 +180,7 @@ ownedmqttRenames =
     ("stop", "ownedStop")
   ]
 
+resolverRenames :: [(String, String)]
 resolverRenames =
   [ ("create", "resolverCreate"),
     ("close", "resolverClose"),
@@ -178,6 +188,7 @@ resolverRenames =
     ("nap", "resolverNap")
   ]
 
+socketRenames :: [(String, String)]
 socketRenames =
   [ ("failure", "socketFailure"),
     ("handle", "socketHandle"),
@@ -189,11 +200,13 @@ socketRenames =
     ("now", "socketNow")
   ]
 
+watchedRenames :: [(String, String)]
 watchedRenames =
   [ ("failure", "watchFailure"),
     ("wait", "watchWait")
   ]
 
+autocompleteRenames :: [(String, String)]
 autocompleteRenames =
   [ ("src", "autocomplete"),
     ("scope", "autocompleteScope"),
@@ -203,6 +216,7 @@ autocompleteRenames =
     ("onPointerDown", "autocompleteOnPointerDown")
   ]
 
+consoleRenames :: [(String, String)]
 consoleRenames =
   [ ("script", "console"),
     ("remembered", "consoleRemembered"),
@@ -210,6 +224,7 @@ consoleRenames =
     ("remember", "consoleRemember")
   ]
 
+feedbackRenames :: [(String, String)]
 feedbackRenames =
   [ ("src", "feedback"),
     ("theme", "feedbackTheme"),
@@ -217,10 +232,12 @@ feedbackRenames =
     ("onPointerDown", "feedbackOnPointerDown")
   ]
 
+formfillRenames :: [(String, String)]
 formfillRenames =
   [ ("src", "formFill")
   ]
 
+mediaRenames :: [(String, String)]
 mediaRenames =
   [ ("program", "media"),
     ("programWithRetry", "mediaWithRetry"),
@@ -231,10 +248,12 @@ mediaRenames =
     ("message", "mediaMessage")
   ]
 
+storageRenames :: [(String, String)]
 storageRenames =
   [ ("script", "storage")
   ]
 
+metricsRenames :: [(String, String)]
 metricsRenames =
   [ ("script", "metrics"),
     ("milliseconds", "metricsMilliseconds"),
@@ -246,6 +265,7 @@ metricsRenames =
     ("frame", "metricsFrame")
   ]
 
+noticeRenames :: [(String, String)]
 noticeRenames =
   [ ("init", "noticeInit"),
     ("pending", "noticePending"),

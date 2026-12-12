@@ -4,6 +4,7 @@
 module Core.Region.Flow
   (scope,references,wrapCalls,flowFor,flowSource,functionFlow,closedSource,validateFlow,
    slotBinder,tailCalls,ownedIds,emittedNames) where
+import Core.Identity (BinderId)
 import qualified Core.Typed.Syntax as T
 import Core.Typed.Walk
 import qualified Core.Region.Syntax as R
@@ -12,9 +13,13 @@ import Control.Monad (unless,forM_)
 import qualified Data.Map.Strict as M
 import qualified Data.Set as S
 
+scope :: T.Function -> M.Map BinderId T.Binder
 scope f=M.fromList [(T.binderId b,b) | b<-T.functionParameters f++allBinders (T.functionBody f)]
+
+references :: T.Expr -> S.Set String
 references = referencedNames
 
+wrapCalls :: M.Map String Int -> S.Set String -> M.Map BinderId T.Binder -> T.Expr -> (T.Expr, Bool)
 wrapCalls arities targets env e
   | S.null targets=(e,False)
   | otherwise=runState (walk e) False
@@ -34,6 +39,7 @@ wrapCalls arities targets env e
         node->pure node
       pure x {T.exprNode=node}
 
+flowFor :: M.Map String R.Route -> T.Function -> Either String R.Flow
 flowFor routes f=walk (T.functionBody f)
   where
     members=M.keysSet routes;env=scope f
@@ -55,6 +61,7 @@ flowFor routes f=walk (T.functionBody f)
 
 -- Reification is solely a checker projection of the retained typed tree. No
 -- erased expression is used to infer or reconstruct a source type.
+flowSource :: R.Flow -> T.Expr
 flowSource flow=case flow of
   R.Value e->e
   R.Tail call->R.callWitness call
@@ -68,17 +75,22 @@ flowSource flow=case flow of
   where go=flowSource
         generated e node=T.Expr (T.exprType e) (T.exprShape e) T.Generated Nothing node
 
+functionFlow :: R.Function -> Maybe R.Flow
 functionFlow f=case R.functionBody f of
   R.LoopInner _ _ _ _ flow->Just flow
   R.ReceiveThunk _ _ _ flow->Just flow
   R.ReceiveLocal flow->Just flow
   _->Nothing
+
+closedSource :: T.Expr -> Either String ()
 closedSource e=case T.exprNode e of
   T.Lambda {}->Left "typed region program: unclosed lambda in a helper body"
   T.LetRec {}->Left "typed region program: unclosed recursive binding in a helper body"
   T.Match {}->Left "typed region program: implicit match fallthrough in a helper body"
   T.RecordUpdate {}->Left "typed region program: unplanned record layout in a helper body"
   _->mapChildrenM (\child->closedSource child>>pure child) e>>pure ()
+
+validateFlow :: S.Set String -> R.Flow -> Either String ()
 validateFlow members flow=case flow of
   R.Value e->plain e
   R.Tail call->mapM_ plain (R.callArguments call)
@@ -96,6 +108,7 @@ validateFlow members flow=case flow of
   where plain e=unless (S.null (references e `S.intersection` members))
           (Left "typed region program: recursive reference outside an explicit protocol tail call")
 
+emittedNames :: R.Function -> S.Set String
 emittedNames f=S.fromList (map R.parameterName (R.functionParameters f))<>case R.functionBody f of
   R.Original->sourceNames (T.functionBody (R.functionSource f))
   R.Ordinary e->sourceNames e
@@ -108,14 +121,19 @@ emittedNames f=S.fromList (map R.parameterName (R.functionParameters f))<>case R
   where sourceNames=S.fromList . map T.binderName . allBinders
         flowNames=sourceNames . flowSource
 
+slotBinder :: R.Slot -> T.Binder
 slotBinder (R.LiveSlot b _)=b
 slotBinder (R.DeadSlot b)=b
+
+tailCalls :: R.Flow -> [R.Call]
 tailCalls flow=case flow of
   R.Tail call->[call]
   R.Bind _ _ b->tailCalls b;R.BindPattern _ _ b->tailCalls b;R.Then _ b->tailCalls b
   R.Branch _ a b->tailCalls a++tailCalls b;R.Note b->tailCalls b
   R.Match _ _ alts fallback->concat [tailCalls b | R.Alternative _ _ b<-alts]++tailCalls fallback
   _->[]
+
+ownedIds :: R.Function -> [BinderId]
 ownedIds f=map R.parameterId (R.functionParameters f)++case R.functionBody f of
   R.Original->map T.binderId (allBinders (T.functionBody (R.functionSource f)))
   R.Ordinary e->map T.binderId (allBinders e)

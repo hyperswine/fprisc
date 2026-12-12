@@ -14,7 +14,7 @@ import qualified Core.Region.Receive as Receive
 import qualified Core.Region.Syntax as R
 import Core.Region.Syntax (Hook(..),hookName)
 import Core.Analysis (sameFunction)
-import Core.Syntax (Name)
+import Core.Syntax (Core, Name)
 import Type.Syntax (Scheme(..))
 import qualified ReceiveTurns as Turns
 import Control.Monad (unless,forM_)
@@ -193,6 +193,9 @@ verifyRegions native rewrite fs helpers=do
         (Left "typed region program: loop physical bank")
       checkControl mark R.Mark;checkControl seqn R.Sequence
 
+-- Helpers
+
+eraseLogical :: Native.NativeCore -> R.Function -> T.Function -> Either String ([Name], Core)
 eraseLogical native f source=do
   let closed=Native.nativeClosed native
       prefix="$typed.region.proof."++T.functionName source++"."
@@ -200,21 +203,32 @@ eraseLogical native f source=do
     S.empty (T.functionParameters source) (T.functionBody source) $ \layout ->
       eraseFunctionWith (R.functionContracts f) (Source.programTypes (closedInput closed)) layout source
 
+sameControl :: R.ControlType -> R.ControlType -> Bool
 sameControl R.Mark R.Mark=True
 sameControl R.Sequence R.Sequence=True
 sameControl R.Tick R.Tick=True
 sameControl (R.State a) (R.State b)=length a==length b && and (zipWith sameScheme a b)
 sameControl _ _=False
+
+sameScheme :: Scheme -> Scheme -> Bool
 sameScheme (Forall a b x) (Forall c d y)=a==c && b==d && sameType x y
+
+sameBinders :: [T.Binder] -> [T.Binder] -> Bool
 sameBinders a b=length a==length b && and (zipWith sameBinder a b)
+
+sameBinder :: T.Binder -> T.Binder -> Bool
 sameBinder a b=T.binderId a==T.binderId b && T.binderName a==T.binderName b
   && T.binderShape a==T.binderShape b && sameScheme (T.binderScheme a) (T.binderScheme b)
+
+sameBank :: [R.Parameter] -> [R.Parameter] -> Bool
 sameBank a b=length a==length b && and (zipWith same a b)
   where
     same (R.ValueParameter x) (R.ValueParameter y)=sameBinder x y
     same (R.ControlParameter x) (R.ControlParameter y)=R.controlId x==R.controlId y
       && R.controlName x==R.controlName y && sameControl (R.controlType x) (R.controlType y)
     same _ _=False
+
+sameOperand :: T.Expr -> T.Expr -> Bool
 sameOperand a b=sameType (T.exprType a) (T.exprType b) && T.exprShape a==T.exprShape b
   && case T.exprNode a of
     T.Var (T.Local uid)->case T.exprNode b of T.Var (T.Local other)->uid==other;_->False
