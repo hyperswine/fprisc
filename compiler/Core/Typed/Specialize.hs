@@ -25,10 +25,20 @@ data Context=Context
     genericParameters :: M.Map String [Int], structures :: S.Set String,
     memberEntries :: M.Map String String, eligibleCalls :: S.Set ExprId }
 data Specialized=Specialized (M.Map String Function) Struct.CloneRecipes [(String,String)] (M.Map String Scheme)
+
+functions :: Specialized -> M.Map String Function
 functions (Specialized fs _ _ _)=fs
+
+cloneRecipes :: Specialized -> Struct.CloneRecipes
 cloneRecipes (Specialized _ recipes _ _)=recipes
+
+cloneNames :: Specialized -> S.Set String
 cloneNames=M.keysSet . cloneRecipes
+
+declines :: Specialized -> [(String,String)]
 declines (Specialized _ _ ds _)=ds
+
+callingSchemes :: Specialized -> M.Map String Scheme
 callingSchemes (Specialized _ _ _ ss)=ss
 data Problem=Deferred String | Corrupt String
 data Work=Work {nextType :: Int,clones :: M.Map String Function,recipes :: Struct.CloneRecipes,schemas :: M.Map String Scheme}

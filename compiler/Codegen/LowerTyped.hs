@@ -61,12 +61,14 @@ data PreparedFunction = PreparedFunction [Key] TE (TE -> M.Map String Prim -> Ei
 preparedExpression :: PreparedFunction -> ([Key],TE)
 preparedExpression (PreparedFunction params body _) = (params,body)
 
+lowerPrepared :: PreparedFunction -> M.Map String Prim -> Either String Fn
 lowerPrepared (PreparedFunction _ body emit) = emit body
 
 rewritePrepared :: (S.Set Key -> TE -> TE) -> PreparedFunction -> PreparedFunction
 rewritePrepared rewrite (PreparedFunction params body emit) =
   PreparedFunction params (rewrite (S.fromList params) body) emit
 
+visitKernels :: Monad m => (S.Set String -> TE -> m (Maybe (m String, [TE]))) -> PreparedFunction -> m PreparedFunction
 visitKernels sites (PreparedFunction params body emit) = do
   body' <- walkSites sites (S.fromList (map keyName params)) body
   pure (PreparedFunction params body' emit)
@@ -188,20 +190,26 @@ rekey from to = go
 
 data EntryPlan = EntryPlan String [(BinderId,String)] TE
 
+functionPlan :: Rewrites -> Layout -> Function -> Either Reason EntryPlan
 functionPlan r layout f = prepareEntry r layout (functionName f)
   [(binderId b,binderName b) | b <- functionParameters f] (planExpr layout 0 (functionBody f))
+
+regionPlan :: Rewrites -> Layout -> R.Function -> Either Reason EntryPlan
 regionPlan r layout rf = prepareEntry r layout (R.functionLabel rf)
   [(R.parameterId b,R.parameterName b) | b <- R.functionParameters rf] (planRegionBody layout rf)
 
+prepareEntry :: Rewrites -> Layout -> String -> [(BinderId, String)] -> Either Reason (TE, Int) -> Either Reason EntryPlan
 prepareEntry r layout name params planned = do
   body <- planned >>= variantPlan layout name . fst
   pure (EntryPlan name params (rewritePlan r body))
 
 prepareFn :: Policy -> Layout -> Prog -> M.Map String Int -> Function -> FunctionBuilder
 prepareFn policy layout prog ext f r = bindEntry policy prog ext <$> functionPlan r layout f
+
 prepareRegionFn :: Policy -> Layout -> Prog -> M.Map String Int -> R.Function -> FunctionBuilder
 prepareRegionFn policy layout prog ext rf r = bindEntry policy prog ext <$> regionPlan r layout rf
 
+bindEntry :: Policy -> Prog -> M.Map String Int -> EntryPlan -> PreparedFunction
 bindEntry policy prog ext (EntryPlan name params body) =
   bindPlan policy prog ext name [(KBinder bid,source) | (bid,source) <- params] body
 
@@ -209,6 +217,7 @@ prepareCallback :: Policy -> Prog -> M.Map String Int -> String -> ([String],TE)
 prepareCallback policy prog ext name (params,body) =
   bindPlan policy prog ext name [(KFact param,param) | param <- params] body
 
+bindPlan :: Policy -> Prog -> M.Map String Int -> String -> [(Key, String)] -> TE -> PreparedFunction
 bindPlan policy prog ext name params body = PreparedFunction (map fst params) body emit
   where
     emit expr hal = lowerEntry policy prog ext hal name (map snd params) $ \cx pvs ->
@@ -625,6 +634,7 @@ planFunctionArmsWith layout emitBody n0 makeJoins bottom args alts =
       "a function clause arity" "a function clause join"
     lowerPattern x p ok bad = lift (planMatchPat layout x p ok bad)
 
+planArmTarget :: Layout -> (Int -> a -> Either Reason (TE, Int)) -> ([Pattern] -> Bool) -> String -> String -> Pattern.Arms (StateT Int (Either Reason)) TE a
 planArmTarget layout emitBody validArity arityError joinError =
   Pattern.Arms planTrivial (\_ _ -> refuse joinError) guarded (refuse arityError)
   where

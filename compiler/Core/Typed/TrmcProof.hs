@@ -11,14 +11,6 @@ import Data.Functor.Const (Const(..))
 import Data.List (elemIndex)
 import qualified Data.Map.Strict as M
 
-children e=getConst (mapChildrenM (Const . (:[])) e)
-local u e=case exprNode e of Var (Local v)->u==v;_->False
-nil e=case exprNode e of Construct "Nil" []->True;_->False
--- (a cell written over one of a list the function owns is as new:
--- Core.Typed.OwnedLists)
-fresh e=case exprNode e of Construct "Cons" [_,t]->nil t;ReuseCell _ x->fresh x;_->False
-require why ok=unless ok (Left ("typed TRMC proof: "++why))
-
 builderView :: Function -> Maybe (BinderId,BinderId,Expr)
 builderView f=case exprNode (functionBody f) of ListBuilder r c b->Just (r,c,b);_->Nothing
 
@@ -134,3 +126,22 @@ verifyBuilderGraph root codes=do
         Var (Global n _)->require "builder escapes as a global" (M.notMember (CodeId n) builders)
         _->pure ()
       mapM_ descend (children e)
+
+-- Helpers
+
+children :: Expr -> [Expr]
+children e=getConst (mapChildrenM (Const . (:[])) e)
+
+local :: BinderId -> Expr -> Bool
+local u e=case exprNode e of Var (Local v)->u==v;_->False
+
+nil :: Expr -> Bool
+nil e=case exprNode e of Construct "Nil" []->True;_->False
+
+-- (a cell written over one of a list the function owns is as new:
+-- Core.Typed.OwnedLists)
+fresh :: Expr -> Bool
+fresh e=case exprNode e of Construct "Cons" [_,t]->nil t;ReuseCell _ x->fresh x;_->False
+
+require :: String -> Bool -> Either String ()
+require why ok=unless ok (Left ("typed TRMC proof: "++why))

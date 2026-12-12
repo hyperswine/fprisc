@@ -21,9 +21,17 @@ data Callback=Callback Target Expr [(Expr,Scheme)] Int [Expr]
 
 generated :: [String] -> Expr -> Type -> Node -> Expr
 generated linears old ty node=Expr ty (linShapeT linears ty) Generated (exprOffset old) node
+
+reference :: [String] -> Expr -> Binder -> Type -> Expr
 reference linears old b ty=generated linears old ty (Var (Local (binderId b)))
+
+local :: [String] -> Expr -> Binder -> Expr
 local linears old b=reference linears old b (binderType b)
+
+bind :: [String] -> Expr -> (Binder, Expr) -> Expr -> Expr
 bind linears old (b,rhs) body=generated linears old (exprType body) (Let b rhs body)
+
+apply :: [String] -> Expr -> Expr -> Expr -> Expr
 apply linears old fn arg=case exprType fn of
   TFn _ result->generated linears old result (Apply fn arg)
   _->error "typed fusion: checked callback lost its arrow"

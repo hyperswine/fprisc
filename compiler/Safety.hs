@@ -635,7 +635,10 @@ measureErrs gtab n sigFacts cls = (concat es, concat ds)
       PVar _ -> S.empty -- an alias, NOT smaller
       _ -> S.fromList (patVars pt)
 
+-- Helpers
+
 -- the linear fragment: coeff map + constant
+linE :: SExpr -> Maybe (M.Map Name Integer, Integer)
 linE e = case e of
   SInt k -> Just (M.empty, k)
   SVar v -> Just (M.singleton v (1 :: Integer), 0)
@@ -647,8 +650,12 @@ linE e = case e of
   _ -> Nothing
   where
     comb f a b = do (ca, ka) <- linE a; (cb, kb) <- linE b; Just (M.unionWith (+) ca cb, f ka kb)
+
+linVars :: SExpr -> S.Set Name
 linVars e = maybe S.empty (M.keysSet . M.filter (/= 0) . fst) (linE e)
+
 -- comparison atoms -> "linform >= lo" normal form
+factGe :: (SExpr, Name, SExpr) -> [(M.Map Name Integer, Integer)]
 factGe (a, op, b) = case (linE a, linE b) of
   (Just (ca, ka), Just (cb, kb)) ->
     let dAB = (M.filter (/= 0) (M.unionWith (+) ca (M.map negate cb)), ka - kb)
@@ -662,17 +669,25 @@ factGe (a, op, b) = case (linE a, linE b) of
           "==" -> ge dAB 0 ++ ge dBA 0
           _ -> []
   _ -> []
+
+msConj :: SExpr -> [(SExpr, Name, SExpr)]
 msConj e = case e of
   SApp (SApp (SVar "and2") a) b -> msConj a ++ msConj b
   SBin "and" a b -> msConj a ++ msConj b
   SBin op a b | op `elem` mCmps -> [(a, op, b)]
   _ -> []
+
+msNeg :: SExpr -> [(SExpr, Name, SExpr)]
 msNeg e = case e of
   SBin op a b | Just op' <- lookup op negPairs -> [(a, op', b)]
   _ -> []
   where
     negPairs = [("==", "!="), ("!=", "=="), ("<", ">="), (">=", "<"), (">", "<="), ("<=", ">")]
+
+mCmps :: [Name]
 mCmps = ["==", "!=", "<", "<=", ">", ">="]
+
+substMany :: M.Map Name SExpr -> SExpr -> SExpr
 substMany sub = goSub
   where
     goSub e = case e of
@@ -681,6 +696,8 @@ substMany sub = goSub
       SBin o a b -> SBin o (goSub a) (goSub b)
       SUnary o a -> SUnary o (goSub a)
       _ -> e
+
+renameVars :: M.Map Name Name -> SExpr -> SExpr
 renameVars ren = goR
   where
     goR e = case e of
@@ -689,6 +706,8 @@ renameVars ren = goR
       SBin o a b -> SBin o (goR a) (goR b)
       SUnary o a -> SUnary o (goR a)
       _ -> e
+
+bindsAny :: S.Set Name -> SExpr -> Bool
 bindsAny vs e = case e of
   SMark _ x -> bindsAny vs x
   SBlock ss fin -> any stB ss || bindsAny vs fin
@@ -702,6 +721,8 @@ bindsAny vs e = case e of
     stB (SBind x _ rhs) = S.member x vs || bindsAny vs rhs
     stB (SBindPat pt rhs) = any (`S.member` vs) (patVars pt) || bindsAny vs rhs
     stB (SUnit rhs) = bindsAny vs rhs
+
+mspine :: SExpr -> [SExpr] -> (SExpr, [SExpr])
 mspine (SMark _ e) acc = mspine e acc
 mspine (SApp f a) acc = mspine f (a : acc)
 mspine h acc = (h, acc)

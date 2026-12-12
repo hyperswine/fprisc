@@ -36,13 +36,6 @@ import qualified Data.Map.Strict as M
 import qualified Data.IntMap.Strict as IM
 import qualified Data.Set as S
 
-data PlanningProblem = Deferred String | Corrupt String
-
-globalReference reference=case reference of
-  E.GlobalReference name sc->Just (name,sc)
-  E.RecursiveReference name scoped _->Just (name,scoped)
-  _->Nothing
-
 data CheckedPlans = Plans
   { planNamespace :: Namespace, planTypes :: T.TypeContext,
     planEntries :: M.Map String Plan, planDeclines :: [(String,String)],
@@ -50,54 +43,135 @@ data CheckedPlans = Plans
     planSignatures :: Struct.Sigs, planStructures :: Struct.Structs,
     planAssumptions :: M.Map ExprId Program.RecursiveAssumption,
     planDeclarations :: M.Map String Calling.Calling }
-data SpecializedSource=SpecializedSource CheckedPlans [STop] Specialize.Specialized (M.Map String T.Function)
+
+data SpecializedSource = SpecializedSource CheckedPlans [STop] Specialize.Specialized (M.Map String T.Function)
+
 specializeCheckedSource :: CheckedPlans -> Either [String] SpecializedSource
-specializeCheckedSource plans | declines@(_:_)<-checkedDeclines plans=Left [name++": "++why | (name,why)<-declines]
-specializeCheckedSource plans=do
-  let templates=M.mapWithKey (lowerPlan plans) (planEntries plans)
-  typed<-either (Left . (:[])) Right (Specialize.specialize (planNamespace plans) (planSpecialization plans) templates)
-  unless (null (Specialize.declines typed)) (Left [name++": "++why | (name,why)<-Specialize.declines typed])
-  let (errors,tops)=Struct.projectSpecialization (Specialize.cloneRecipes typed)
+specializeCheckedSource plans | declines@(_:_) <- checkedDeclines plans = Left [name ++ ": " ++ why | (name, why) <- declines]
+specializeCheckedSource plans = do
+  let templates = M.mapWithKey (lowerPlan plans) (planEntries plans)
+  typed <- either (Left . (:[])) Right (Specialize.specialize (planNamespace plans) (planSpecialization plans) templates)
+  unless (null (Specialize.declines typed)) (Left [name ++ ": " ++ why | (name, why) <- Specialize.declines typed])
+  let (errors, tops) = Struct.projectSpecialization (Specialize.cloneRecipes typed)
         (planSignatures plans) (planStructures plans) (planSource plans)
   case errors of
-    []->Right (SpecializedSource plans (Struct.erasePSig tops) typed templates)
-    _->Left errors
+    [] -> Right (SpecializedSource plans (Struct.erasePSig tops) typed templates)
+    _ -> Left errors
 
 specializedTops :: SpecializedSource -> [STop]
-specializedTops (SpecializedSource _ tops _ _)=tops
+specializedTops (SpecializedSource _ tops _ _) = tops
+
 specializedArities :: SpecializedSource -> M.Map String Int
-specializedArities (SpecializedSource _ _ typed _)=M.map (length . T.functionParameters) (Specialize.functions typed)
+specializedArities (SpecializedSource _ _ typed _) = M.map (length . T.functionParameters) (Specialize.functions typed)
 
 -- The actual checked source of separately emitted imports, prior to layout or
 -- callback specialization. Neither signatures nor an absent fallback body
 -- certify what a library does with its abstract argument.
 checkedTransportCatalog :: SpecializedSource -> Catalog
-checkedTransportCatalog (SpecializedSource plans _ _ bodies)=Catalog bodies (Specialize.globalSchemes (planSpecialization plans)) (M.withoutKeys constructors bound)
+checkedTransportCatalog (SpecializedSource plans _ _ bodies) =
+  Catalog bodies (Specialize.globalSchemes (planSpecialization plans)) (M.withoutKeys constructors bound)
   where
-    tops=planSource plans
-    T.TypeContext _ constructors=planTypes plans
-    bound=S.fromList ([n | TBind n _ _ _<-tops]++[n | TSig n _ _<-tops])
+    tops = planSource plans
+    T.TypeContext _ constructors = planTypes plans
+    bound = S.fromList ([n | TBind n _ _ _ <- tops] ++ [n | TSig n _ _ <- tops])
 
 -- An owned projection of one checking run, including the exact elaborated
 -- clauses its plans describe. Clients cannot pair it with rewritten bodies.
 data CheckedUnit = CheckedUnit CheckedPlans [STop] (S.Set String)
+
 selectCheckedUnit :: CheckedPlans -> S.Set String -> Either String CheckedUnit
 selectCheckedUnit plans names = do
-  let source=planSource plans
-  let available=S.fromList [n | TBind n _ _ _<-source]
-      missing=names S.\\ available
-  unless (S.null missing) (Left ("checked unit: absent definitions: "++unwords (S.toAscList missing)))
-  pure (CheckedUnit plans (Struct.erasePSig [t | t@(TBind n _ _ _)<-source,n `S.member` names]) names)
+  let source = planSource plans
+      available = S.fromList [n | TBind n _ _ _ <- source]
+      missing = names S.\\ available
+  unless (S.null missing) (Left ("checked unit: absent definitions: " ++ unwords (S.toAscList missing)))
+  pure (CheckedUnit plans (Struct.erasePSig [t | t@(TBind n _ _ _) <- source, n `S.member` names]) names)
+
 checkedUnitTops :: CheckedUnit -> [STop]
-checkedUnitTops (CheckedUnit _ tops _)=tops
+checkedUnitTops (CheckedUnit _ tops _) = tops
+
 checkedUnitNames :: CheckedUnit -> S.Set String
-checkedUnitNames (CheckedUnit _ _ names)=names
+checkedUnitNames (CheckedUnit _ _ names) = names
+
 checkedCallArities :: CheckedPlans -> M.Map String Int
-checkedCallArities plans=M.fromList [(n,length ps) | TBind n ps _ _<-planSource plans]
-callingArities :: CheckedPlans -> M.Map String Int
--- Foreign signatures can intentionally hide the runtime callable's arity.
--- Source definitions and canonical core entries supply physical evidence.
-callingArities plans=checkedCallArities plans `M.union` M.fromList primArities
+checkedCallArities plans = M.fromList [(n, length ps) | TBind n ps _ _ <- planSource plans]
+
+checkedNames :: CheckedPlans -> S.Set String
+checkedNames = M.keysSet . planEntries
+
+checkedDeclines :: CheckedPlans -> [(String, String)]
+checkedDeclines = planDeclines
+
+prepareChecked :: InferenceResult -> Either String CheckedPlans
+prepareChecked result = do
+  evidence <- case inferenceEvidence result of
+    Right (Just e) -> Right e
+    Left reason -> Left reason
+    _ -> Left "typed Core requires a checked inference result"
+  let pEnv = buildPrepEnv result evidence
+      groups = prepGroups pEnv
+      answers = [(name, planEntry pEnv name cls) | (name, cls) <- M.toList groups]
+      types = T.TypeContext [n | TType n True _ _ <- inferenceTops result] (inferenceConstructors result)
+  case [(name, why) | (name, Left (Corrupt why)) <- answers] of
+    (name, why) : _ -> Left ("invalid checked lowering evidence for " ++ name ++ ": " ++ why)
+    [] -> do
+      let source = inferenceTops result
+          layoutContracts = prepLayoutContracts pEnv
+          calling = M.fromList [(name, layoutCallingScheme c) | (name, c) <- M.toList layoutContracts, layoutContractOwner c == GlobalLayout name]
+          schemas = calling `M.union` inferenceSchemes result `M.union` inferenceConstructors result
+          context = buildSpecializeContext pEnv types schemas
+          recursive = M.fromList [(E.expressionIdentity e, Program.RecursiveAssumption (E.expressionIdentity e) owner target scoped published)
+            | e <- E.evidenceExpressions evidence, Just owner <- [E.expressionOwner e],
+              Just (E.RecursiveReference target scoped published) <- [E.expressionReference e]]
+          declarations = M.fromList [(n, decl) | (n, Forall _ _ ty) <- M.toList schemas,
+            Just ((ps, _, _) : _) <- [M.lookup n groups], Just decl <- [Calling.calling (length ps) ty]]
+      pure (Plans (E.evidenceNamespace evidence) types (M.fromList [(n, p) | (n, Right p) <- answers])
+        [(n, why) | (n, Left (Deferred why)) <- answers] source context (inferenceSignatures result)
+        (inferenceStructures result) recursive declarations)
+
+-- A checked semantic program. Every selected owner has a typed plan: there
+-- is no second lowering to fall back on, so a declined owner is an error that
+-- names the owner and the reason.
+data SourceSelection = SourceSelection Program.Program (S.Set String)
+
+selectionProgram :: SourceSelection -> Program.Program
+selectionProgram (SourceSelection p _) = p
+
+selectionConstructors :: SourceSelection -> S.Set String
+selectionConstructors (SourceSelection _ ns) = ns
+
+selectUnit :: S.Set String -> CheckedUnit -> Either String SourceSelection
+selectUnit constructors (CheckedUnit plans _ names) = do
+  let owned = M.restrictKeys (planEntries plans) names
+  requirePlanned plans (names S.\\ M.keysSet owned)
+  assemble constructors plans (Specialize.globalSchemes (planSpecialization plans)) (callingArities plans)
+    (M.mapWithKey (lowerPlan plans) owned)
+
+-- Callers may submit clauses; exact evidence ownership decides whether they
+-- enter the checked program. Clauses that differ from the checked owner are
+-- refused.
+selectClauses :: S.Set String -> CheckedPlans -> [STop] -> Either String SourceSelection
+selectClauses constructors plans tops = do
+  let groups = sourceGroups tops
+      typed = M.fromList [(name, f) | group@(name, _) <- groups, Just f <- [typedFunction plans group]]
+      declined = M.fromList (checkedDeclines plans)
+  refuseDeclined (M.fromList [(name, M.findWithDefault "clauses differ from the checked owner" name declined)
+    | (name, _) <- groups, name `M.notMember` typed])
+  assemble constructors plans (Specialize.globalSchemes (planSpecialization plans)) (callingArities plans) typed
+
+selectSpecialized :: S.Set String -> SpecializedSource -> S.Set String -> Either String SourceSelection
+selectSpecialized constructors source@(SpecializedSource checked _ specialized _) selected = do
+  let typed = Specialize.functions specialized
+      available = M.keysSet typed
+  unless (selected `S.isSubsetOf` available) (Left "typed specialization: requested an absent source owner")
+  let wanted = M.restrictKeys typed (selected `S.union` Specialize.cloneNames specialized)
+      arities = specializedArities source `M.union` callingArities checked
+  assemble constructors checked (Specialize.callingSchemes specialized) arities wanted
+
+-- Helpers
+
+data PlanningProblem = Deferred String | Corrupt String
+
 data Plan = Plan [T.Binder] [Clause] [([SPat],[SGuard],SExpr)]
 data Clause = Clause [T.Pattern] [GuardPlan] EPlan
 data GuardPlan = Boolean EPlan | Matching T.Pattern EPlan
@@ -120,499 +194,538 @@ data PNode = Ref T.Reference | LitInt Integer | LitString String
   | Interpolation [Either String (Maybe String,EPlan)] | RenderApplication EPlan String EPlan
   | KeyedTable String EPlan
 
-checkedNames :: CheckedPlans -> S.Set String
-checkedNames = M.keysSet . planEntries
-checkedDeclines :: CheckedPlans -> [(String,String)]
-checkedDeclines = planDeclines
+data PrepEnv = PrepEnv
+  { prepResult :: InferenceResult,
+    prepEvidence :: E.Evidence,
+    prepFacts :: M.Map ExprId E.ExprFact,
+    prepBinders :: M.Map BinderId E.BinderFact,
+    prepGlobals :: S.Set String,
+    prepTargets :: IM.IntMap OpTarget,
+    prepAt :: M.Map ExprId [ElaborationFact],
+    prepRoots :: M.Map String [E.ExprFact],
+    prepGroups :: M.Map String [([SPat], [SGuard], SExpr)],
+    prepLayoutContracts :: M.Map String LayoutContract,
+    prepNamespace :: String,
+    prepHiddenBinders :: M.Map LayoutSlot T.Binder
+  }
 
-prepareChecked :: InferenceResult -> Either String CheckedPlans
-prepareChecked result = do
-  evidence<-case inferenceEvidence result of
-    Right (Just e)->Right e
-    Left reason->Left reason
-    _->Left "typed Core requires a checked inference result"
-  let facts=M.fromList [(E.expressionIdentity e,e) | e<-E.evidenceExpressions evidence]
-      binders=M.fromList [(E.binderIdentity b,b) | b<-E.evidenceBinders evidence]
-      globals=S.fromList ([n | TBind n _ _ _<-inferenceTops result]++[n | TSig n _ _<-inferenceTops result])
-      targets=IM.fromList [(elaborationSite e,elaborationTarget e) | e<-inferenceElaborations result]
-      at=M.fromListWith (flip (++)) [(uid,[e]) | e<-inferenceElaborations result,Just uid<-[elaborationExpression e]]
-      roots=M.fromListWith (flip (++)) [(owner,[e]) | uid<-E.evidenceRoots evidence,Just e<-[M.lookup uid facts],Just owner<-[E.expressionOwner e]]
-      groups=M.fromListWith (flip (++)) [(n,[(ps,gs,b)]) | TBind n ps gs b<-Struct.erasePSig (inferenceTops result)]
-      site key=maybe (corrupt ("missing checked pattern at "++show key)) Right (M.lookup key (inferencePatterns result))
-      layoutContracts=inferenceLayoutContracts result
-      namespace=case E.evidenceNamespace evidence of Namespace ns->ns
-      hiddenFor name=case M.lookup name layoutContracts of
-        Nothing->[]
-        Just contract->[T.Binder (BinderId (Namespace (namespace++"/layout-parameters/"++name)) index)
-          (layoutParameterName (LayoutSlot name index)) (Forall [] [] (TLayout ty)) LU
-          | (index,ty)<-zip [0..] (layoutBodyRequirements contract)]
-      hiddenBinders=M.fromList [(LayoutSlot name index,b) | name<-M.keys layoutContracts,(index,b)<-zip [0..] (hiddenFor name)]
-      layoutArgument proof=case proof of
-        StaticLayout ty spec->pure (T.Expr (TLayout ty) LU T.Generated Nothing (T.LayoutLiteral spec))
-        ForwardLayout ty slot->do
-          b<-maybe (corrupt "missing layout parameter identity") pure (M.lookup slot hiddenBinders)
-          unless (sameType (T.binderType b) (TLayout ty)) (corrupt "forwarded layout parameter type mismatch")
-          pure (T.Expr (TLayout ty) LU T.Generated Nothing (T.Var (T.Local (T.binderId b))))
-      binder uid=case M.lookup uid binders of
-        Nothing->corrupt "missing checked binder"
-        Just b->let name=M.findWithDefault (E.binderSpelling b) uid (inferenceBinderNames result)
-                    sc=case M.lookup name layoutContracts of
-                      Just c | layoutContractOwner c==LocalLayout uid->layoutCallingScheme c
-                      _->E.binderScheme b
-                in Right (T.Binder uid name sc (E.binderTypeShape b))
-      scoped scope name=maybe (corrupt ("absent checked binder "++name)) binder (M.lookup name scope)
-      patternOf info=do
-        node<-case matchedSource info of
-          PWild->pure T.Wildcard
-          PVar n->T.Bind <$> scoped (matchedBindings info) n
-          PSig n _->T.Bind <$> scoped (matchedBindings info) n
-          PInt n->pure (T.IntegerPattern n)
-          PStr s->pure (T.StringPattern s)
-          PCon n _->T.ConstructorPattern n <$> mapM patternOf (matchedChildren info)
-          PTup _->T.TuplePattern <$> mapM patternOf (matchedChildren info)
-          PRec ns->T.RecordPattern <$> mapM (\n -> (n,) <$> scoped (matchedBindings info) n) ns
-        pure (T.Pattern (matchedType info) (show (matchedSource info)) node)
-      child uid=maybe (corrupt "missing checked expression") plan (M.lookup uid facts)
-      children e=mapM child (E.expressionChildren e)
-      renderer e=case [elaborationTarget x | x<-M.findWithDefault [] (E.expressionIdentity e) at,elaborationOperation x=="str!"] of
-        [OpPrim ""]->Right Nothing
-        [OpPrim n]->Right (Just n)
-        []->Right Nothing
-        _->corrupt "rendering derivation is not a single checked decision"
-      global name ty=case M.lookup name (inferenceSchemes result) of
-        Just sc | instanceOf sc ty->Right (T.Global name sc)
-        _->defer ("generated call lacks a matching checked signature: "++name)
-      renderable mname p=do
-        let input=planType p
-        converted<-case mname of Nothing->Right input; Just n->global n (TFn input (TC "String")) >> Right (TC "String")
-        _<-global "str" (TFn converted (TC "String"))
-        pure ()
-      plan e=do
-        let make n=Right (EP e n)
-        case E.expressionSource e of
-          SVar name | Just arity<-M.lookup name (inferenceConstructorTraps result)->do
-            case E.expressionReference e of
-              Just reference | Just (actual,sc)<-globalReference reference->unless (actual==name && instanceOf sc (E.expressionType e)) (corrupt "constructor trap reference/type mismatch")
-              _->corrupt "constructor trap lacks a checked global reference"
-            contract<-either corrupt pure (constructorTrap name arity (E.expressionType e))
-            make (GeneratedTrap contract)
-          SVar _->case [elaborationTarget x | x<-M.findWithDefault [] (E.expressionIdentity e) at] of
-            [OpDictionary name proofs]->do
-              ref<-case E.expressionReference e of
-                Just (E.LocalReference _ uid)->do
-                  b<-binder uid
-                  unless (name==T.binderName b) (corrupt "layout reference identity/target mismatch")
-                  pure (T.Local uid)
-                Just reference | Just (original,sc)<-globalReference reference->do
-                  unless (name==original) (corrupt "global layout reference target mismatch")
-                  case M.lookup name layoutContracts of
-                    Just c->do
-                      unless (layoutContractOwner c==GlobalLayout name) (corrupt "global layout reference owner mismatch")
-                      pure (T.Global name (layoutCallingScheme c))
-                    Nothing->pure (T.Global name sc)
-                _->corrupt "layout reference lacks checked callee"
-              args<-mapM layoutArgument proofs
-              if null args then make (Ref ref) else make (HiddenReference ref args)
-            [OpVector builder proof] | not (plainBuilder builder proof)->layoutArgument proof >>= make . VectorConstructor builder
-            [OpGlobal g]->global g (E.expressionType e) >>= make . Ref
-            _->case (E.expressionReference e,applySites globals targets (E.expressionRewritten e)) of
-              (Just (E.LocalReference _ uid),SVar n)->do
-                b<-binder uid
-                if n==T.binderName b then make (Ref (T.Local uid)) else defer "local layout reference not yet migrated"
-              (Just reference,SVar n) | Just (_,sc)<-globalReference reference->make (Ref (T.Global n sc))
-              _->defer "generated reference wrapper not yet migrated"
-          SInt n->make (LitInt n)
-          SStrI segs->do
-            cs<-children e
-            let rs=[elaborationTarget x | x<-M.findWithDefault [] (E.expressionIdentity e) at,elaborationOperation x=="str!"]
-                parts [] [] []=Right []
-                parts (SegStr s:rest) xs choices=(Left s:) <$> parts rest xs choices
-                parts (SegExpr _:rest) (x:xs) (OpPrim name:choices)=do
-                  let r=if null name then Nothing else Just name
-                  renderable r x
-                  (Right (r,x):) <$> parts rest xs choices
-                parts _ _ _=corrupt "interpolation derivation"
-            ps<-parts segs cs rs
-            _<-global "strcat" (TFn (TC "String") (TFn (TC "String") (TC "String")))
-            make (Interpolation ps)
-          SMark _ _->children e >>= \case [a]->make (Note a); _->corrupt "source mark derivation"
-          SApp (SVar "?hole") (SStrI [SegStr ""])->make (GeneratedTrap (anonymousTrap (E.expressionType e)))
-          -- the failing arm of an assumption (Precond.assumeAtoms) is a dead arm
-          SApp (SVar "error") (SStrI [SegStr "",SegStr t])->make (Assumed t)
-          -- the keyed-list fold (Frontend/KeyedListFold.hs): the decided site
-          -- keeps the fold as written, or applies the rewritten one to a new table
-          SApp (SApp (SVar "fprKeyedFold#") _) _->children e >>= \case
-            [o,f]->case [elaborationTarget x | x<-M.findWithDefault [] (E.expressionIdentity e) at,elaborationOperation x=="keyedfold!"] of
-              [OpPrim ""]->make (Note o)
-              [OpPrim ctor]->case planType f of
-                TFn arg _->global ctor (TFn (TC "Int") arg) >> make (KeyedTable ctor f)
-                _->corrupt "keyed-list fold derivation"
-              _->corrupt "keyed-list fold is not a single checked decision"
-            _->corrupt "keyed-list fold derivation"
-          SApp _ _ | [OpDeclaredVector proof]<-[elaborationTarget x | x<-M.findWithDefault [] (E.expressionIdentity e) at]->
-            layoutArgument proof >>= make . VectorConstructor BuildEmpty
-          SApp _ _->children e >>= \case
-            [f,a]->do
-              r<-renderer e
-              case r of
-                Nothing->make (Application f a)
-                Just name->do
-                  _<-global name (TFn (planType a) (TC "String"))
-                  case f of
-                    EP _ (Ref (T.Global fn sc)) | instanceOf sc (TFn (TC "String") (E.expressionType e))->make (RenderApplication f name a)
-                    _->defer "rendering would change a non-polymorphic function contract"
-            _->defer "synthesized application not yet migrated"
-          SLam names _->children e >>= \case
-            [b@(EP body _)]->do ps<-mapM (scoped (E.expressionScope body)) names; make (Lambda ps b)
-            _->corrupt "lambda derivation"
-          SBlock ss _->do
-            cs<-children e
-            let block _ [] [last']=Right last'
-                block index (SBind n _ _:rest) (rhs:more)=do
-                  info<-site (LocalOf (E.expressionIdentity e) index)
-                  b<-scoped (matchedBindings info) n
-                  ps0<-mapM (\p -> case matchedSource p of PVar v->scoped (matchedBindings p) v; _->corrupt "local parameter derivation") (matchedChildren info)
-                  body<-block (index+1) rest more
-                  let localHidden=case M.lookup (T.binderName b) layoutContracts of
-                        Just c | layoutContractOwner c==LocalLayout (T.binderId b)->hiddenFor (T.binderName b)
-                        _->[]
-                      ps=localHidden++ps0
-                      recursive=uses (T.binderId b) rhs
-                      isLambda (EP _ (Note x))=isLambda x
-                      isLambda (EP _ (Lambda (_:_) _))=True
-                      isLambda _=False
-                  if recursive && null ps && not (isLambda rhs) then do
-                    initializer<-tieInitializer b rhs
-                    pure (EP e (Binding b [] initializer body))
-                  else pure (EP e ((if recursive then RecursiveBinding else Binding) b ps rhs body))
-                block index (SBindPat _ _:rest) (rhs:more)=do
-                  p<-site (BindingOf (E.expressionIdentity e) index) >>= patternOf
-                  body<-block (index+1) rest more
-                  pure (EP e (PatternBinding p rhs body))
-                block index (SUnit _:rest) (rhs:more)=do
-                  body<-block (index+1) rest more
-                  pure (EP e (Sequencing rhs body))
-                block _ _ _=corrupt "block derivation"
-            block 0 ss cs
-          SCase _ arms->children e >>= \case
-            scrut:bs | length bs==length arms->do
-              ps<-mapM (\i -> site (ArmOf (E.expressionIdentity e) i) >>= patternOf) [0..length arms-1]
-              make (Case scrut (zip ps bs))
-            _->corrupt "case derivation"
-          SBin op _ _->do
-            cs<-children e
-            case (op,cs) of
-              ("|>",[a,b])->make (Pipe a b)
-              (">>",[a,b])->make (Sequencing a b)
-              ("::",[a,b])->make (Cons a b)
-              ("|>?",[a,b])->make (ResultPipe a b)
-              ("and",[a,b])->make (ShortCircuit True a b)
-              ("or",[a,b])->make (ShortCircuit False a b)
-              (_, [f,a,b]) | EP ff _<-f, SVar n<-E.expressionSource ff,n==op->make (OperatorCall f a b)
-              ("*",[a,b,_]) | SApp (SApp (SVar name) _) _<-E.expressionRewritten e,name `elem` ["mulMM","mulMV"]->make (Call2 name a b)
-              (_, [a,b])->case [elaborationTarget x | x<-M.findWithDefault [] (E.expressionIdentity e) at,elaborationOperation x==op] of
-                [OpPrim name]->make (Call2 name a b)
-                [OpGlobal name]->make (Call2 (let checked=checkedName name 0 in if S.member checked globals then checked else name) a b)
-                [OpProj name field]->do p<-scoped (E.expressionScope e) name; make (ProjectCall p field a b)
-                _->corrupt "binary operator derivation"
-              _->corrupt "binary operator child derivation"
-          SUnary op _->children e >>= \case
-            [a]->let key=if op=="-" then "neg" else op
-                 in case [elaborationTarget x | x<-M.findWithDefault [] (E.expressionIdentity e) at,elaborationOperation x==key] of
-                   [OpPrim "neg"]->make (NegInt a)
-                   [OpPrim "F64.neg"]->make (NegF64 a)
-                   [OpPrim "F32.neg"]->make (NegF32 a)
-                   [OpPrim name]->make (Call1 name a)
-                   [OpGlobal name]->make (Call1 (let checked=checkedName name 0 in if S.member checked globals then checked else name) a)
-                   [OpProj name field]->do p<-scoped (E.expressionScope e) name; make (ProjectCall1 p field a)
-                   _->corrupt "unary operator derivation"
-            _->corrupt "unary operator child derivation"
-          STup _->children e >>= make . Tuple
-          SList _->children e >>= make . List
-          SRec fs->children e >>= \xs -> make (Record (zip (map fst fs) xs))
-          SProj _ path->children e >>= \case [base]->make (Projection base path); _->corrupt "projection derivation"
-          SUpd _ fields->children e >>= \case
-            base:xs | length xs==length fields->make (Update base (zip (map fst fields) xs))
-            _->corrupt "record update derivation"
-      entry name clauses=do
-        case M.lookup name layoutContracts of
-          Just c->unless (layoutContractOwner c==GlobalLayout name) (corrupt "layout entry owner mismatch")
-          Nothing->pure ()
-        let hidden=hiddenFor name
-            build _ [] []=Right []
-            build index ((ps,gs,_):rest) rootFacts=do
-              let (here,more)=splitAt (length gs+1) rootFacts
-              unless (length here==length gs+1) (corrupt "clause root derivation")
-              let prefix=map (\p->case p of PVar n->Just n; _->Nothing) (take (length hidden) ps)
-              unless (prefix==map (Just . T.binderName) hidden) (corrupt "layout entry parameter order")
-              pats<-mapM (\i -> site (ParameterOf name index i) >>= patternOf) [0..length ps-length hidden-1]
-              guardPlans<-forM (zip3 [0..] gs (take (length gs) here)) $ \(i,g,expr)->case g of
-                GBool _->Boolean <$> plan expr
-                GPat _ _->do p<-site (GuardOf name index i) >>= patternOf; Matching p <$> plan expr
-              b<-plan (last here)
-              (Clause pats guardPlans b:) <$> build (index+1) rest more
-            build _ _ _=corrupt "clause count derivation"
-        cls<-build 0 clauses (M.findWithDefault [] name roots)
-        pure (Plan hidden cls clauses)
-      answers=[(name,entry name cls) | (name,cls)<-M.toList groups]
-      types=T.TypeContext [n | TType n True _ _<-inferenceTops result] (inferenceConstructors result)
-  case [(name,why) | (name,Left (Corrupt why))<-answers] of
-    (name,why):_->Left ("invalid checked lowering evidence for "++name++": "++why)
-    []->do
-      let source=inferenceTops result
-          calling=M.fromList [(name,layoutCallingScheme c) | (name,c)<-M.toList layoutContracts,layoutContractOwner c==GlobalLayout name]
-          schemas=calling `M.union` inferenceSchemes result `M.union` inferenceConstructors result
-          entries=M.fromList [(raw,let checked=checkedName raw 0 in if checked `S.member` globals then checked else raw)
-            | (name,(_,fs))<-M.toList (inferenceStructures result),field<-fs,let raw=name++"."++field]
-          -- Match the existing surface pass's spine traversal: visit the
-          -- arguments, not partial application prefixes or computed heads.
-          spine uid=case M.lookup uid facts of
-            Just e | SApp _ _<-E.expressionSource e,[f,a]<-E.expressionChildren e->let (h,args)=spine f in (h,args++[a])
-            _->(uid,[])
-          eligible uid=case M.lookup uid facts of
-            Just e | SApp _ _<-E.expressionSource e->
-              let (head,args)=spine uid
-              in [uid | head `S.notMember` opaque]++concatMap eligible args
-            Just e->concatMap eligible (E.expressionChildren e)
-            _->[]
-          recursive=M.fromList [(E.expressionIdentity e,Program.RecursiveAssumption (E.expressionIdentity e) owner target scoped published)
-            | e<-E.evidenceExpressions evidence,Just owner<-[E.expressionOwner e],
-              Just (E.RecursiveReference target scoped published)<-[E.expressionReference e]]
-          opaque=S.fromList [E.expressionIdentity e | e<-E.evidenceExpressions evidence,
-            Just (E.RecursiveReference _ _ published)<-[E.expressionReference e],not (instanceOf published (E.expressionType e))]
-          context=Specialize.Context types schemas (M.map (map fst) (Struct.genericTable source))
-            (M.keysSet (inferenceStructures result)) entries (S.fromList (concatMap eligible (E.evidenceRoots evidence)))
-      pure (Plans (E.evidenceNamespace evidence) types (M.fromList [(n,p) | (n,Right p)<-answers])
-        [(n,why) | (n,Left (Deferred why))<-answers] source context (inferenceSignatures result) (inferenceStructures result) recursive
-        (M.fromList [(n,decl) | (n,Forall _ _ ty)<-M.toList schemas,Just ((ps,_,_):_)<-[M.lookup n groups],
-          Just decl<-[Calling.calling (length ps) ty]]))
+buildPrepEnv :: InferenceResult -> E.Evidence -> PrepEnv
+buildPrepEnv result evidence = PrepEnv
+  { prepResult = result,
+    prepEvidence = evidence,
+    prepFacts = facts,
+    prepBinders = M.fromList [(E.binderIdentity b, b) | b <- E.evidenceBinders evidence],
+    prepGlobals = S.fromList ([n | TBind n _ _ _ <- inferenceTops result] ++ [n | TSig n _ _ <- inferenceTops result]),
+    prepTargets = IM.fromList [(elaborationSite e, elaborationTarget e) | e <- inferenceElaborations result],
+    prepAt = M.fromListWith (flip (++)) [(uid, [e]) | e <- inferenceElaborations result, Just uid <- [elaborationExpression e]],
+    prepRoots = M.fromListWith (flip (++)) [(owner, [e]) | uid <- E.evidenceRoots evidence, Just e <- [M.lookup uid facts], Just owner <- [E.expressionOwner e]],
+    prepGroups = M.fromListWith (flip (++)) [(n, [(ps, gs, b)]) | TBind n ps gs b <- Struct.erasePSig (inferenceTops result)],
+    prepLayoutContracts = layoutContracts,
+    prepNamespace = namespace,
+    prepHiddenBinders = M.fromList [(LayoutSlot name index, b) | name <- M.keys layoutContracts, (index, b) <- zip [0..] (hiddenParamsFor namespace layoutContracts name)]
+  }
   where
-    defer=Left . Deferred
-    corrupt=Left . Corrupt
-    planType (EP e _)=E.expressionType e
-    uses uid (EP _ n)=(case n of Ref (T.Local v)->v==uid; HiddenReference (T.Local v) _->v==uid; ProjectCall1 p _ _->T.binderId p==uid; ProjectCall p _ _ _->T.binderId p==uid; _->False) || any (uses uid) (kids n)
-    -- Evaluate the selector and block prefixes exactly once, then tie the
-    -- selected closure to itself. No recursive value exists in strict prefixes.
-    tieInitializer b rhs@(EP e n)
-      | not (uses (T.binderId b) rhs)=Right rhs
-      | otherwise=case n of
-          Lambda (_:_) _->Right (EP e (RecursiveLeaf b rhs))
-          Note x->EP e . Note <$> tieInitializer b x
-          Case x arms | ready x->EP e . Case x <$> mapM (traverse (tieInitializer b)) arms
-          Binding p ps x y | ready x->EP e . Binding p ps x <$> tieInitializer b y
-          PatternBinding p x y | ready x->EP e . PatternBinding p x <$> tieInitializer b y
-          Sequencing x y | ready x->EP e . Sequencing x <$> tieInitializer b y
-          _->defer ("recursive initializer for "++T.binderName b++" must produce a function without reading itself during initialization")
-      where ready x=not (uses (T.binderId b) x)
-    kids n=case n of
-      Application a b->[a,b]; Lambda _ b->[b]; Binding _ _ a b->[a,b]; RecursiveBinding _ _ a b->[a,b]; RecursiveLeaf _ x->[x]; PatternBinding _ a b->[a,b]
-      Pipe a b->[a,b]; Sequencing a b->[a,b]; Call2 _ a b->[a,b]; Call1 _ a->[a]; ProjectCall1 _ _ a->[a]
-      NegInt a->[a]; NegF64 a->[a]; NegF32 a->[a]; OperatorCall f a b->[f,a,b]
-      ProjectCall _ _ a b->[a,b]; ShortCircuit _ a b->[a,b]; ResultPipe a b->[a,b]; Cons a b->[a,b]
-      Case a bs->a:map snd bs; Note a->[a]; Tuple xs->xs; List xs->xs; Record fs->map snd fs
-      Projection a _->[a]; Update a fs->a:map snd fs
-      Interpolation ps->[x | Right (_,x)<-ps]; RenderApplication f _ a->[f,a]
-      _->[]
+    facts = M.fromList [(E.expressionIdentity e, e) | e <- E.evidenceExpressions evidence]
+    layoutContracts = inferenceLayoutContracts result
+    Namespace namespace = E.evidenceNamespace evidence
 
--- A checked semantic program. Every selected owner has a typed plan: there
--- is no second lowering to fall back on, so a declined owner is an error that
--- names the owner and the reason.
-data SourceSelection=SourceSelection Program.Program (S.Set String)
-selectionProgram (SourceSelection p _)=p
-selectionConstructors (SourceSelection _ ns)=ns
+hiddenParamsFor :: String -> M.Map String LayoutContract -> String -> [T.Binder]
+hiddenParamsFor namespace layoutContracts name = case M.lookup name layoutContracts of
+  Nothing -> []
+  Just contract ->
+    [ T.Binder (BinderId (Namespace (namespace ++ "/layout-parameters/" ++ name)) index)
+        (layoutParameterName (LayoutSlot name index)) (Forall [] [] (TLayout ty)) LU
+    | (index, ty) <- zip [0..] (layoutBodyRequirements contract)
+    ]
+
+globalReference :: E.Reference -> Maybe (String, Scheme)
+globalReference reference = case reference of
+  E.GlobalReference name sc -> Just (name, sc)
+  E.RecursiveReference name scoped _ -> Just (name, scoped)
+  _ -> Nothing
+
+-- Foreign signatures can intentionally hide the runtime callable's arity.
+-- Source definitions and canonical core entries supply physical evidence.
+callingArities :: CheckedPlans -> M.Map String Int
+callingArities plans = checkedCallArities plans `M.union` M.fromList primArities
+
+defer :: String -> Either PlanningProblem a
+defer = Left . Deferred
+
+corrupt :: String -> Either PlanningProblem a
+corrupt = Left . Corrupt
+
+planType :: EPlan -> Type
+planType (EP e _) = E.expressionType e
+
+prepSite :: PrepEnv -> PatternSite -> Either PlanningProblem PatternInfo
+prepSite pEnv key = maybe (corrupt ("missing checked pattern at " ++ show key)) Right (M.lookup key (inferencePatterns (prepResult pEnv)))
+
+buildLayoutArg :: PrepEnv -> LayoutEvidence -> Either PlanningProblem T.Expr
+buildLayoutArg pEnv proof = case proof of
+  StaticLayout ty spec -> pure (T.Expr (TLayout ty) LU T.Generated Nothing (T.LayoutLiteral spec))
+  ForwardLayout ty slot -> do
+    b <- maybe (corrupt "missing layout parameter identity") pure (M.lookup slot (prepHiddenBinders pEnv))
+    unless (sameType (T.binderType b) (TLayout ty)) (corrupt "forwarded layout parameter type mismatch")
+    pure (T.Expr (TLayout ty) LU T.Generated Nothing (T.Var (T.Local (T.binderId b))))
+
+lookupBinder :: PrepEnv -> BinderId -> Either PlanningProblem T.Binder
+lookupBinder pEnv uid = case M.lookup uid (prepBinders pEnv) of
+  Nothing -> corrupt "missing checked binder"
+  Just b ->
+    let name = M.findWithDefault (E.binderSpelling b) uid (inferenceBinderNames (prepResult pEnv))
+        sc = case M.lookup name (prepLayoutContracts pEnv) of
+          Just c | layoutContractOwner c == LocalLayout uid -> layoutCallingScheme c
+          _ -> E.binderScheme b
+     in Right (T.Binder uid name sc (E.binderTypeShape b))
+
+scopedBinder :: PrepEnv -> M.Map String BinderId -> String -> Either PlanningProblem T.Binder
+scopedBinder pEnv scope name = maybe (corrupt ("absent checked binder " ++ name)) (lookupBinder pEnv) (M.lookup name scope)
+
+planPattern :: PrepEnv -> PatternInfo -> Either PlanningProblem T.Pattern
+planPattern pEnv info = do
+  node <- case matchedSource info of
+    PWild -> pure T.Wildcard
+    PVar n -> T.Bind <$> scopedBinder pEnv (matchedBindings info) n
+    PSig n _ -> T.Bind <$> scopedBinder pEnv (matchedBindings info) n
+    PInt n -> pure (T.IntegerPattern n)
+    PStr s -> pure (T.StringPattern s)
+    PCon n _ -> T.ConstructorPattern n <$> mapM (planPattern pEnv) (matchedChildren info)
+    PTup _ -> T.TuplePattern <$> mapM (planPattern pEnv) (matchedChildren info)
+    PRec ns -> T.RecordPattern <$> mapM (\n -> (n,) <$> scopedBinder pEnv (matchedBindings info) n) ns
+  pure (T.Pattern (matchedType info) (show (matchedSource info)) node)
+
+planChild :: PrepEnv -> ExprId -> Either PlanningProblem EPlan
+planChild pEnv uid = maybe (corrupt "missing checked expression") (planExpr pEnv) (M.lookup uid (prepFacts pEnv))
+
+planChildren :: PrepEnv -> E.ExprFact -> Either PlanningProblem [EPlan]
+planChildren pEnv e = mapM (planChild pEnv) (E.expressionChildren e)
+
+planRenderer :: PrepEnv -> E.ExprFact -> Either PlanningProblem (Maybe String)
+planRenderer pEnv e = case [elaborationTarget x | x <- M.findWithDefault [] (E.expressionIdentity e) (prepAt pEnv), elaborationOperation x == "str!"] of
+  [OpPrim ""] -> Right Nothing
+  [OpPrim n] -> Right (Just n)
+  [] -> Right Nothing
+  _ -> corrupt "rendering derivation is not a single checked decision"
+
+planGlobal :: PrepEnv -> String -> Type -> Either PlanningProblem T.Reference
+planGlobal pEnv name ty = case M.lookup name (inferenceSchemes (prepResult pEnv)) of
+  Just sc | instanceOf sc ty -> Right (T.Global name sc)
+  _ -> defer ("generated call lacks a matching checked signature: " ++ name)
+
+checkRenderable :: PrepEnv -> Maybe String -> EPlan -> Either PlanningProblem ()
+checkRenderable pEnv mname p = do
+  let input = planType p
+  converted <- case mname of
+    Nothing -> Right input
+    Just n -> planGlobal pEnv n (TFn input (TC "String")) >> Right (TC "String")
+  _ <- planGlobal pEnv "str" (TFn converted (TC "String"))
+  pure ()
+
+planExpr :: PrepEnv -> E.ExprFact -> Either PlanningProblem EPlan
+planExpr pEnv e = case E.expressionSource e of
+  SVar name | Just arity <- M.lookup name (inferenceConstructorTraps (prepResult pEnv)) -> do
+    case E.expressionReference e of
+      Just reference | Just (actual, sc) <- globalReference reference ->
+        unless (actual == name && instanceOf sc (E.expressionType e)) (corrupt "constructor trap reference/type mismatch")
+      _ -> corrupt "constructor trap lacks a checked global reference"
+    contract <- either corrupt pure (constructorTrap name arity (E.expressionType e))
+    make (GeneratedTrap contract)
+  SVar _ -> case [elaborationTarget x | x <- M.findWithDefault [] (E.expressionIdentity e) at] of
+    [OpDictionary name proofs] -> do
+      ref <- case E.expressionReference e of
+        Just (E.LocalReference _ uid) -> do
+          b <- lookupBinder pEnv uid
+          unless (name == T.binderName b) (corrupt "layout reference identity/target mismatch")
+          pure (T.Local uid)
+        Just reference | Just (original, sc) <- globalReference reference -> do
+          unless (name == original) (corrupt "global layout reference target mismatch")
+          case M.lookup name (prepLayoutContracts pEnv) of
+            Just c -> do
+              unless (layoutContractOwner c == GlobalLayout name) (corrupt "global layout reference owner mismatch")
+              pure (T.Global name (layoutCallingScheme c))
+            Nothing -> pure (T.Global name sc)
+        _ -> corrupt "layout reference lacks checked callee"
+      args <- mapM (buildLayoutArg pEnv) proofs
+      if null args then make (Ref ref) else make (HiddenReference ref args)
+    [OpVector builder proof] | not (plainBuilder builder proof) -> buildLayoutArg pEnv proof >>= make . VectorConstructor builder
+    [OpGlobal g] -> planGlobal pEnv g (E.expressionType e) >>= make . Ref
+    _ -> case (E.expressionReference e, applySites (prepGlobals pEnv) (prepTargets pEnv) (E.expressionRewritten e)) of
+      (Just (E.LocalReference _ uid), SVar n) -> do
+        b <- lookupBinder pEnv uid
+        if n == T.binderName b then make (Ref (T.Local uid)) else defer "local layout reference not yet migrated"
+      (Just reference, SVar n) | Just (_, sc) <- globalReference reference -> make (Ref (T.Global n sc))
+      _ -> defer "generated reference wrapper not yet migrated"
+  SInt n -> make (LitInt n)
+  SStrI segs -> do
+    cs <- planChildren pEnv e
+    let rs = [elaborationTarget x | x <- M.findWithDefault [] (E.expressionIdentity e) at, elaborationOperation x == "str!"]
+        parts [] [] [] = Right []
+        parts (SegStr s : rest) xs choices = (Left s :) <$> parts rest xs choices
+        parts (SegExpr _ : rest) (x : xs) (OpPrim name : choices) = do
+          let r = if null name then Nothing else Just name
+          checkRenderable pEnv r x
+          (Right (r, x) :) <$> parts rest xs choices
+        parts _ _ _ = corrupt "interpolation derivation"
+    ps <- parts segs cs rs
+    _ <- planGlobal pEnv "strcat" (TFn (TC "String") (TFn (TC "String") (TC "String")))
+    make (Interpolation ps)
+  SMark _ _ -> planChildren pEnv e >>= \case [a] -> make (Note a); _ -> corrupt "source mark derivation"
+  SApp (SVar "?hole") (SStrI [SegStr ""]) -> make (GeneratedTrap (anonymousTrap (E.expressionType e)))
+  -- the failing arm of an assumption (Precond.assumeAtoms) is a dead arm
+  SApp (SVar "error") (SStrI [SegStr "", SegStr t]) -> make (Assumed t)
+  -- the keyed-list fold (Frontend/KeyedListFold.hs): the decided site
+  -- keeps the fold as written, or applies the rewritten one to a new table
+  SApp (SApp (SVar "fprKeyedFold#") _) _ -> planChildren pEnv e >>= \case
+    [o, f] -> case [elaborationTarget x | x <- M.findWithDefault [] (E.expressionIdentity e) at, elaborationOperation x == "keyedfold!"] of
+      [OpPrim ""] -> make (Note o)
+      [OpPrim ctor] -> case planType f of
+        TFn arg _ -> planGlobal pEnv ctor (TFn (TC "Int") arg) >> make (KeyedTable ctor f)
+        _ -> corrupt "keyed-list fold derivation"
+      _ -> corrupt "keyed-list fold is not a single checked decision"
+    _ -> corrupt "keyed-list fold derivation"
+  SApp _ _ | [OpDeclaredVector proof] <- [elaborationTarget x | x <- M.findWithDefault [] (E.expressionIdentity e) at] ->
+    buildLayoutArg pEnv proof >>= make . VectorConstructor BuildEmpty
+  SApp _ _ -> planChildren pEnv e >>= \case
+    [f, a] -> do
+      r <- planRenderer pEnv e
+      case r of
+        Nothing -> make (Application f a)
+        Just name -> do
+          _ <- planGlobal pEnv name (TFn (planType a) (TC "String"))
+          case f of
+            EP _ (Ref (T.Global fn sc)) | instanceOf sc (TFn (TC "String") (E.expressionType e)) -> make (RenderApplication f name a)
+            _ -> defer "rendering would change a non-polymorphic function contract"
+    _ -> defer "synthesized application not yet migrated"
+  SLam names _ -> planChildren pEnv e >>= \case
+    [b@(EP body _)] -> do ps <- mapM (scopedBinder pEnv (E.expressionScope body)) names; make (Lambda ps b)
+    _ -> corrupt "lambda derivation"
+  SBlock ss _ -> planChildren pEnv e >>= planBlock pEnv e 0 ss
+  SCase _ arms -> planChildren pEnv e >>= \case
+    scrut : bs | length bs == length arms -> do
+      ps <- mapM (\i -> prepSite pEnv (ArmOf (E.expressionIdentity e) i) >>= planPattern pEnv) [0 .. length arms - 1]
+      make (Case scrut (zip ps bs))
+    _ -> corrupt "case derivation"
+  SBin op _ _ -> do
+    cs <- planChildren pEnv e
+    case (op, cs) of
+      ("|>", [a, b]) -> make (Pipe a b)
+      (">>", [a, b]) -> make (Sequencing a b)
+      ("::", [a, b]) -> make (Cons a b)
+      ("|>?", [a, b]) -> make (ResultPipe a b)
+      ("and", [a, b]) -> make (ShortCircuit True a b)
+      ("or", [a, b]) -> make (ShortCircuit False a b)
+      (_, [f, a, b]) | EP ff _ <- f, SVar n <- E.expressionSource ff, n == op -> make (OperatorCall f a b)
+      ("*", [a, b, _]) | SApp (SApp (SVar name) _) _ <- E.expressionRewritten e, name `elem` ["mulMM", "mulMV"] -> make (Call2 name a b)
+      (_, [a, b]) -> case [elaborationTarget x | x <- M.findWithDefault [] (E.expressionIdentity e) at, elaborationOperation x == op] of
+        [OpPrim name] -> make (Call2 name a b)
+        [OpGlobal name] -> make (Call2 (let checked = checkedName name 0 in if S.member checked (prepGlobals pEnv) then checked else name) a b)
+        [OpProj name field] -> do p <- scopedBinder pEnv (E.expressionScope e) name; make (ProjectCall p field a b)
+        _ -> corrupt "binary operator derivation"
+      _ -> corrupt "binary operator child derivation"
+  SUnary op _ -> planChildren pEnv e >>= \case
+    [a] ->
+      let key = if op == "-" then "neg" else op
+       in case [elaborationTarget x | x <- M.findWithDefault [] (E.expressionIdentity e) at, elaborationOperation x == key] of
+            [OpPrim "neg"] -> make (NegInt a)
+            [OpPrim "F64.neg"] -> make (NegF64 a)
+            [OpPrim "F32.neg"] -> make (NegF32 a)
+            [OpPrim name] -> make (Call1 name a)
+            [OpGlobal name] -> make (Call1 (let checked = checkedName name 0 in if S.member checked (prepGlobals pEnv) then checked else name) a)
+            [OpProj name field] -> do p <- scopedBinder pEnv (E.expressionScope e) name; make (ProjectCall1 p field a)
+            _ -> corrupt "unary operator derivation"
+    _ -> corrupt "unary operator child derivation"
+  STup _ -> planChildren pEnv e >>= make . Tuple
+  SList _ -> planChildren pEnv e >>= make . List
+  SRec fs -> planChildren pEnv e >>= \xs -> make (Record (zip (map fst fs) xs))
+  SProj _ path -> planChildren pEnv e >>= \case [base] -> make (Projection base path); _ -> corrupt "projection derivation"
+  SUpd _ fields -> planChildren pEnv e >>= \case
+    base : xs | length xs == length fields -> make (Update base (zip (map fst fields) xs))
+    _ -> corrupt "record update derivation"
+  where
+    at = prepAt pEnv
+    make n = Right (EP e n)
+
+planBlock :: PrepEnv -> E.ExprFact -> Int -> [SStmt] -> [EPlan] -> Either PlanningProblem EPlan
+planBlock _ _ _ [] [last'] = Right last'
+planBlock pEnv e index (SBind n _ _ : rest) (rhs : more) = do
+  info <- prepSite pEnv (LocalOf (E.expressionIdentity e) index)
+  b <- scopedBinder pEnv (matchedBindings info) n
+  ps0 <- mapM (\p -> case matchedSource p of PVar v -> scopedBinder pEnv (matchedBindings p) v; _ -> corrupt "local parameter derivation") (matchedChildren info)
+  body <- planBlock pEnv e (index + 1) rest more
+  let localHidden = case M.lookup (T.binderName b) (prepLayoutContracts pEnv) of
+        Just c | layoutContractOwner c == LocalLayout (T.binderId b) -> hiddenParamsFor (prepNamespace pEnv) (prepLayoutContracts pEnv) (T.binderName b)
+        _ -> []
+      ps = localHidden ++ ps0
+      recursive = planUses (T.binderId b) rhs
+      isLambda (EP _ (Note x)) = isLambda x
+      isLambda (EP _ (Lambda (_ : _) _)) = True
+      isLambda _ = False
+  if recursive && null ps && not (isLambda rhs) then do
+    initializer <- tieInitializer b rhs
+    pure (EP e (Binding b [] initializer body))
+  else pure (EP e ((if recursive then RecursiveBinding else Binding) b ps rhs body))
+planBlock pEnv e index (SBindPat _ _ : rest) (rhs : more) = do
+  p <- prepSite pEnv (BindingOf (E.expressionIdentity e) index) >>= planPattern pEnv
+  body <- planBlock pEnv e (index + 1) rest more
+  pure (EP e (PatternBinding p rhs body))
+planBlock pEnv e index (SUnit _ : rest) (rhs : more) = do
+  body <- planBlock pEnv e (index + 1) rest more
+  pure (EP e (Sequencing rhs body))
+planBlock _ _ _ _ _ = corrupt "block derivation"
+
+planEntry :: PrepEnv -> String -> [([SPat], [SGuard], SExpr)] -> Either PlanningProblem Plan
+planEntry pEnv name clauses = do
+  case M.lookup name (prepLayoutContracts pEnv) of
+    Just c -> unless (layoutContractOwner c == GlobalLayout name) (corrupt "layout entry owner mismatch")
+    Nothing -> pure ()
+  let hidden = hiddenParamsFor (prepNamespace pEnv) (prepLayoutContracts pEnv) name
+      build _ [] [] = Right []
+      build index ((ps, gs, _) : rest) rootFacts = do
+        let (here, more) = splitAt (length gs + 1) rootFacts
+        unless (length here == length gs + 1) (corrupt "clause root derivation")
+        let prefix = map (\p -> case p of PVar n -> Just n; _ -> Nothing) (take (length hidden) ps)
+        unless (prefix == map (Just . T.binderName) hidden) (corrupt "layout entry parameter order")
+        pats <- mapM (\i -> prepSite pEnv (ParameterOf name index i) >>= planPattern pEnv) [0 .. length ps - length hidden - 1]
+        guardPlans <- forM (zip3 [0..] gs (take (length gs) here)) $ \(i, g, expr) -> case g of
+          GBool _ -> Boolean <$> planExpr pEnv expr
+          GPat _ _ -> do p <- prepSite pEnv (GuardOf name index i) >>= planPattern pEnv; Matching p <$> planExpr pEnv expr
+        b <- planExpr pEnv (last here)
+        (Clause pats guardPlans b :) <$> build (index + 1) rest more
+      build _ _ _ = corrupt "clause count derivation"
+  cls <- build 0 clauses (M.findWithDefault [] name (prepRoots pEnv))
+  pure (Plan hidden cls clauses)
+
+buildSpecializeContext :: PrepEnv -> T.TypeContext -> M.Map String Scheme -> Specialize.Context
+buildSpecializeContext pEnv types schemas =
+  Specialize.Context types schemas (M.map (map fst) (Struct.genericTable source))
+    (M.keysSet (inferenceStructures result)) entries (S.fromList (concatMap eligible (E.evidenceRoots evidence)))
+  where
+    result = prepResult pEnv
+    evidence = prepEvidence pEnv
+    facts = prepFacts pEnv
+    globals = prepGlobals pEnv
+    source = inferenceTops result
+    entries = M.fromList [(raw, let checked = checkedName raw 0 in if checked `S.member` globals then checked else raw)
+      | (name, (_, fs)) <- M.toList (inferenceStructures result), field <- fs, let raw = name ++ "." ++ field]
+    -- Match the existing surface pass's spine traversal: visit the
+    -- arguments, not partial application prefixes or computed heads.
+    spine uid = case M.lookup uid facts of
+      Just e | SApp _ _ <- E.expressionSource e, [f, a] <- E.expressionChildren e -> let (h, args) = spine f in (h, args ++ [a])
+      _ -> (uid, [])
+    opaque = S.fromList [E.expressionIdentity e | e <- E.evidenceExpressions evidence,
+      Just (E.RecursiveReference _ _ published) <- [E.expressionReference e], not (instanceOf published (E.expressionType e))]
+    eligible uid = case M.lookup uid facts of
+      Just e | SApp _ _ <- E.expressionSource e ->
+        let (headId, args) = spine uid
+         in [uid | headId `S.notMember` opaque] ++ concatMap eligible args
+      Just e -> concatMap eligible (E.expressionChildren e)
+      _ -> []
+
+planUses :: BinderId -> EPlan -> Bool
+planUses uid (EP _ n) =
+  (case n of
+    Ref (T.Local v) -> v == uid
+    HiddenReference (T.Local v) _ -> v == uid
+    ProjectCall1 p _ _ -> T.binderId p == uid
+    ProjectCall p _ _ _ -> T.binderId p == uid
+    _ -> False)
+    || any (planUses uid) (planKids n)
+
+-- Evaluate the selector and block prefixes exactly once, then tie the
+-- selected closure to itself. No recursive value exists in strict prefixes.
+tieInitializer :: T.Binder -> EPlan -> Either PlanningProblem EPlan
+tieInitializer b rhs@(EP e n)
+  | not (planUses (T.binderId b) rhs) = Right rhs
+  | otherwise = case n of
+      Lambda (_ : _) _ -> Right (EP e (RecursiveLeaf b rhs))
+      Note x -> EP e . Note <$> tieInitializer b x
+      Case x arms | ready x -> EP e . Case x <$> mapM (traverse (tieInitializer b)) arms
+      Binding p ps x y | ready x -> EP e . Binding p ps x <$> tieInitializer b y
+      PatternBinding p x y | ready x -> EP e . PatternBinding p x <$> tieInitializer b y
+      Sequencing x y | ready x -> EP e . Sequencing x <$> tieInitializer b y
+      _ -> defer ("recursive initializer for " ++ T.binderName b ++ " must produce a function without reading itself during initialization")
+  where
+    ready x = not (planUses (T.binderId b) x)
+
+planKids :: PNode -> [EPlan]
+planKids n = case n of
+  Application a b -> [a, b]; Lambda _ b -> [b]; Binding _ _ a b -> [a, b]; RecursiveBinding _ _ a b -> [a, b]; RecursiveLeaf _ x -> [x]; PatternBinding _ a b -> [a, b]
+  Pipe a b -> [a, b]; Sequencing a b -> [a, b]; Call2 _ a b -> [a, b]; Call1 _ a -> [a]; ProjectCall1 _ _ a -> [a]
+  NegInt a -> [a]; NegF64 a -> [a]; NegF32 a -> [a]; OperatorCall f a b -> [f, a, b]
+  ProjectCall _ _ a b -> [a, b]; ShortCircuit _ a b -> [a, b]; ResultPipe a b -> [a, b]; Cons a b -> [a, b]
+  Case a bs -> a : map snd bs; Note a -> [a]; Tuple xs -> xs; List xs -> xs; Record fs -> map snd fs
+  Projection a _ -> [a]; Update a fs -> a : map snd fs
+  Interpolation ps -> [x | Right (_, x) <- ps]; RenderApplication f _ a -> [f, a]
+  _ -> []
 
 refuseDeclined :: M.Map String String -> Either String ()
-refuseDeclined declined=unless (M.null declined)
-  (Left (unlines ["typed source: "++name++" has no typed plan: "++why | (name,why)<-M.toAscList declined]))
+refuseDeclined declined = unless (M.null declined)
+  (Left (unlines ["typed source: " ++ name ++ " has no typed plan: " ++ why | (name, why) <- M.toAscList declined]))
 
-selectUnit :: S.Set String -> CheckedUnit -> Either String SourceSelection
-selectUnit constructors (CheckedUnit plans _ names)=do
-  let owned=M.restrictKeys (planEntries plans) names
-  requirePlanned plans (names S.\\ M.keysSet owned)
-  assemble constructors plans (Specialize.globalSchemes (planSpecialization plans)) (callingArities plans)
-    (M.mapWithKey (lowerPlan plans) owned)
+requirePlanned :: CheckedPlans -> S.Set String -> Either String ()
+requirePlanned plans missing = unless (S.null missing) (Left (unlines
+  [name ++ ": " ++ M.findWithDefault "no checked source plan" name declines | name <- S.toAscList missing]))
+  where declines = M.fromList (checkedDeclines plans)
 
-requirePlanned plans missing=unless (S.null missing) (Left (unlines
-  [name++": "++M.findWithDefault "no checked source plan" name declines | name<-S.toAscList missing]))
-  where declines=M.fromList (checkedDeclines plans)
-
--- Callers may submit clauses; exact evidence ownership decides whether they
--- enter the checked program. Clauses that differ from the checked owner are
--- refused.
-selectClauses :: S.Set String -> CheckedPlans -> [STop] -> Either String SourceSelection
-selectClauses constructors plans tops=do
-  let groups=sourceGroups tops
-      typed=M.fromList [(name,f) | group@(name,_)<-groups,Just f<-[typedFunction plans group]]
-      declined=M.fromList (checkedDeclines plans)
-  refuseDeclined (M.fromList [(name,M.findWithDefault "clauses differ from the checked owner" name declined)
-    | (name,_)<-groups,name `M.notMember` typed])
-  assemble constructors plans (Specialize.globalSchemes (planSpecialization plans)) (callingArities plans) typed
-
-selectSpecialized :: S.Set String -> SpecializedSource -> S.Set String -> Either String SourceSelection
-selectSpecialized constructors source@(SpecializedSource checked _ specialized _) selected=do
-  let typed=Specialize.functions specialized
-      available=M.keysSet typed
-  unless (selected `S.isSubsetOf` available) (Left "typed specialization: requested an absent source owner")
-  let wanted=M.restrictKeys typed (selected `S.union` Specialize.cloneNames specialized)
-      arities=specializedArities source `M.union` callingArities checked
-  assemble constructors checked (Specialize.callingSchemes specialized) arities wanted
-
-assemble constructors plans schemas arities typed=do
+assemble :: S.Set String -> CheckedPlans -> M.Map String Scheme -> M.Map String Int -> M.Map String T.Function -> Either String SourceSelection
+assemble constructors plans schemas arities typed = do
   -- Value lookup prefers source bindings to constructors. Keep layout
   -- authority for patterns, but do not manufacture a conflicting value stub.
-  let valueBindings=S.fromList [n | TBind n _ _ _<-planSource plans]
-  generated<-M.fromList <$> mapM (\n->(n,) <$> constructorDefinition plans n) (S.toAscList (constructors S.\\ valueBindings))
-  let functions=typed `M.union` generated
+  let valueBindings = S.fromList [n | TBind n _ _ _ <- planSource plans]
+  generated <- M.fromList <$> mapM (\n -> (n,) <$> constructorDefinition plans n) (S.toAscList (constructors S.\\ valueBindings))
+  let functions = typed `M.union` generated
       -- Physical constructor arities come from the checked type authority,
       -- not from local stubs: a unit that only references a constructor its
       -- owner emits still publishes the arity the linker cross-checks.
-      T.TypeContext _ constructorSchemas=planTypes plans
-      constructorArities=M.map (\(Forall _ _ t)->peel t) constructorSchemas
-      peel (TFn _ rest)=1+peel rest
-      peel _=0
-      ownArities=M.map (length . T.functionParameters) functions `M.union` constructorArities `M.union` arities
-  input<-Program.programWithAssumptions (planNamespace plans) (planTypes plans) schemas ownArities functions (planAssumptions plans)
+      T.TypeContext _ constructorSchemas = planTypes plans
+      constructorArities = M.map (\(Forall _ _ t) -> peel t) constructorSchemas
+      peel (TFn _ rest) = 1 + peel rest
+      peel _ = 0
+      ownArities = M.map (length . T.functionParameters) functions `M.union` constructorArities `M.union` arities
+  input <- Program.programWithAssumptions (planNamespace plans) (planTypes plans) schemas ownArities functions (planAssumptions plans)
   pure (SourceSelection input (M.keysSet generated))
 
-constructorDefinition plans name=maybe (Left ("typed source: missing constructor schema "++name)) Right
+constructorDefinition :: CheckedPlans -> String -> Either String T.Function
+constructorDefinition plans name = maybe (Left ("typed source: missing constructor schema " ++ name)) Right
   (constructorFunction (planNamespace plans) (planTypes plans) name)
 
-typedFunction :: CheckedPlans -> (String,[([SPat],[SGuard],SExpr)]) -> Maybe T.Function
-typedFunction checked (name,clauses)=case M.lookup name (planEntries checked) of
-  Just p@(Plan _ _ expected) | encode clauses==encode expected->Just (lowerPlan checked name p)
-  _->Nothing
+typedFunction :: CheckedPlans -> (String, [([SPat], [SGuard], SExpr)]) -> Maybe T.Function
+typedFunction checked (name, clauses) = case M.lookup name (planEntries checked) of
+  Just p@(Plan _ _ expected) | encode clauses == encode expected -> Just (lowerPlan checked name p)
+  _ -> Nothing
 
 lowerPlan :: CheckedPlans -> String -> Plan -> T.Function
-lowerPlan checked name (Plan hidden cls _)=
-    let args=case cls of
-          Clause ps _ _:_->[T.Binder (BinderId (Namespace (ns++"/core/"++name)) i) ("$typed_argument_"++show i)
-            (Forall [] [] (T.patType p)) (shape (T.patType p)) | (i,p)<-zip [0..] ps]
-          _->error "typed Core: empty clause plan"
-        alts=[T.Alternative ps (map lowerGuard gs) (lower b) | Clause ps gs b<-cls]
-        body=case cls of Clause _ _ b:_->gen (ty b) (T.Match (T.FunctionMatch name) (map ref args) alts); _->error "empty typed clauses"
-        fn=T.Function name (hidden++args) body
+lowerPlan checked name (Plan hidden cls _) =
+    let args = case cls of
+          Clause ps _ _ : _ -> [T.Binder (BinderId (Namespace (ns ++ "/core/" ++ name)) i) ("$typed_argument_" ++ show i)
+            (Forall [] [] (T.patType p)) (shape (T.patType p)) | (i, p) <- zip [0..] ps]
+          _ -> error "typed Core: empty clause plan"
+        alts = [T.Alternative ps (map lowerGuard gs) (lower b) | Clause ps gs b <- cls]
+        body = case cls of Clause _ _ b : _ -> gen (ty b) (T.Match (T.FunctionMatch name) (map ref args) alts); _ -> error "empty typed clauses"
+        fn = T.Function name (hidden ++ args) body
     in fn
   where
-    Namespace ns=planNamespace checked
-    types=planTypes checked
-    T.TypeContext linearTypes constructors=types
-    shape=linShapeT linearTypes
-    gen t n=T.Expr t (shape t) T.Generated Nothing n
-    ty (EP e _)=E.expressionType e
-    ref b=gen (T.binderType b) (T.Var (T.Local (T.binderId b)))
+    Namespace ns = planNamespace checked
+    types = planTypes checked
+    T.TypeContext linearTypes _ = types
+    shape = linShapeT linearTypes
+    gen t n = T.Expr t (shape t) T.Generated Nothing n
+    ty (EP e _) = E.expressionType e
+    ref b = gen (T.binderType b) (T.Var (T.Local (T.binderId b)))
     -- Generated operators have no lexical environment. Preserve a declared
     -- source/constructor scheme when available; otherwise quantify the checked
     -- intrinsic instance rather than inventing ambient rigid variables from
     -- its occurrence. Unknown/user calls retain their monomorphic evidence.
-    call n t=T.Var (T.Global n scheme)
+    call n t = T.Var (T.Global n scheme)
       where
-        declared=M.lookup n (Specialize.globalSchemes (planSpecialization checked))
-        (ts,rs)=Type.variables t
-        scheme=case declared of
-          Just sc | instanceOf sc t->sc
-          _ | n `elem` map fst primArities->Forall (S.toAscList ts) (S.toAscList rs) t
-            | otherwise->Forall [] [] t
-    apply2 f a b result=T.Apply (gen (TFn (T.exprType b) result) (T.Apply f a)) b
-    lowerGuard (Boolean e)=T.BoolGuard (lower e)
-    lowerGuard (Matching p e)=T.PatternGuard p (lower e)
-    lower (EP e (RecursiveLeaf outer initializer))=
-      let ExprId (Namespace home) index=E.expressionIdentity e
-          inner=outer {T.binderId=BinderId (Namespace (home++"/recursive-initializer")) index}
-          lambda=Walk.renameUses (M.singleton (T.binderId outer) (T.binderId inner)) (lower initializer)
+        declared = M.lookup n (Specialize.globalSchemes (planSpecialization checked))
+        (ts, rs) = Type.variables t
+        scheme = case declared of
+          Just sc | instanceOf sc t -> sc
+          _ | n `elem` map fst primArities -> Forall (S.toAscList ts) (S.toAscList rs) t
+            | otherwise -> Forall [] [] t
+    apply2 f a b result = T.Apply (gen (TFn (T.exprType b) result) (T.Apply f a)) b
+    lowerGuard (Boolean e) = T.BoolGuard (lower e)
+    lowerGuard (Matching p e) = T.PatternGuard p (lower e)
+    lower (EP e (RecursiveLeaf outer initializer)) =
+      let ExprId (Namespace home) index = E.expressionIdentity e
+          inner = outer {T.binderId = BinderId (Namespace (home ++ "/recursive-initializer")) index}
+          lambda = Walk.renameUses (M.singleton (T.binderId outer) (T.binderId inner)) (lower initializer)
       in gen (T.exprType lambda) (T.LetRec inner lambda (gen (T.exprType lambda) (T.Var (T.Local (T.binderId inner)))))
-    lower (EP e n)=T.Expr (E.expressionType e) (E.expressionTypeShape e) (T.Checked (E.expressionIdentity e)) (E.expressionOffset e) node
+    lower (EP e n) = T.Expr (E.expressionType e) (E.expressionTypeShape e) (T.Checked (E.expressionIdentity e)) (E.expressionOffset e) node
       where
-        node=case n of
-          Ref r->T.Var r
-          Assumed t->T.Fail (assumptionText t)
-          GeneratedTrap contract->
-            let ExprId (Namespace sourceNs) index=E.expressionIdentity e
-                parameters=[T.Binder (BinderId (Namespace (sourceNs++"/trap/"++show index)) i)
-                  ("$trap_"++show i) (Forall [] [] arg) (shape arg) | (i,arg)<-zip [0..] (trapArguments contract)]
-                failure=gen (trapResult contract) (T.Fail (trapMessage (trapOrigin contract)))
-                delayed=foldr (\p body->gen (TFn (T.binderType p) (T.exprType body)) (T.Lambda [p] body)) failure parameters
+        node = case n of
+          Ref r -> T.Var r
+          Assumed t -> T.Fail (assumptionText t)
+          GeneratedTrap contract ->
+            let ExprId (Namespace sourceNs) index = E.expressionIdentity e
+                parameters = [T.Binder (BinderId (Namespace (sourceNs ++ "/trap/" ++ show index)) i)
+                  ("$trap_" ++ show i) (Forall [] [] arg) (shape arg) | (i, arg) <- zip [0..] (trapArguments contract)]
+                failure = gen (trapResult contract) (T.Fail (trapMessage (trapOrigin contract)))
+                delayed = foldr (\p body -> gen (TFn (T.binderType p) (T.exprType body)) (T.Lambda [p] body)) failure parameters
             in T.exprNode delayed
-          HiddenReference r args->
-            let physical=foldr (TFn . T.exprType) (E.expressionType e) args
-                base=gen physical (T.Var r)
-                applied=foldl (\f arg->case T.exprType f of
-                  TFn _ rest->gen rest (T.Apply f arg)
-                  _->error "invalid checked layout application") base args
+          HiddenReference r args ->
+            let physical = foldr (TFn . T.exprType) (E.expressionType e) args
+                base = gen physical (T.Var r)
+                applied = foldl (\f arg -> case T.exprType f of
+                  TFn _ rest -> gen rest (T.Apply f arg)
+                  _ -> error "invalid checked layout application") base args
             in T.exprNode applied
-          VectorConstructor builder layout->case builder of
-            BuildEmpty->case E.expressionType e of
-              TFn unit result->
-                let ExprId (Namespace sourceNs) index=E.expressionIdentity e
-                    b=T.Binder (BinderId (Namespace (sourceNs++"/vector-unit/"++show index)) 0) "$vectorUnit" (Forall [] [] unit) (shape unit)
+          VectorConstructor builder layout -> case builder of
+            BuildEmpty -> case E.expressionType e of
+              TFn unit result ->
+                let ExprId (Namespace sourceNs) index = E.expressionIdentity e
+                    b = T.Binder (BinderId (Namespace (sourceNs ++ "/vector-unit/" ++ show index)) 0) "$vectorUnit" (Forall [] [] unit) (shape unit)
                 in T.Lambda [b] (gen result (T.VectorBuild BuildEmpty layout))
-              _->T.VectorBuild BuildEmpty layout
-            _->T.VectorBuild builder layout
-          LitInt v->T.IntValue v
-          LitString s->T.StringValue s
-          Application a b->T.Apply (lower a) (lower b)
-          Lambda ps b->T.Lambda ps (lower b)
-          Binding p ps a b->
-            let rhs=lower a
-                value=if null ps then rhs else gen (foldr (TFn . T.binderType) (T.exprType rhs) ps) (T.Lambda ps rhs)
+              _ -> T.VectorBuild BuildEmpty layout
+            _ -> T.VectorBuild builder layout
+          LitInt v -> T.IntValue v
+          LitString s -> T.StringValue s
+          Application a b -> T.Apply (lower a) (lower b)
+          Lambda ps b -> T.Lambda ps (lower b)
+          Binding p ps a b ->
+            let rhs = lower a
+                value = if null ps then rhs else gen (foldr (TFn . T.binderType) (T.exprType rhs) ps) (T.Lambda ps rhs)
             in T.Let p value (lower b)
-          RecursiveBinding p ps a b->
-            let rhs=lower a
-                value=if null ps then rhs else gen (foldr (TFn . T.binderType) (T.exprType rhs) ps) (T.Lambda ps rhs)
+          RecursiveBinding p ps a b ->
+            let rhs = lower a
+                value = if null ps then rhs else gen (foldr (TFn . T.binderType) (T.exprType rhs) ps) (T.Lambda ps rhs)
             in T.LetRec p value (lower b)
-          PatternBinding p a b->T.LetPattern p (lower a) (lower b)
-          Pipe a b->T.Apply (lower b) (lower a)
-          Sequencing a b->T.Sequence (lower a) (lower b)
-          Call2 name a b->let x=lower a;y=lower b;ft=TFn (ty a) (TFn (ty b) (E.expressionType e))
-                         in apply2 (gen ft (call name ft)) x y (E.expressionType e)
-          Call1 name a->let x=lower a;ft=TFn (ty a) (E.expressionType e)
-                        in T.Apply (gen ft (call name ft)) x
-          ProjectCall1 p field a->let ft=TFn (ty a) (E.expressionType e)
-                                  in T.Apply (gen ft (T.RecordField (ref p) [field])) (lower a)
-          NegInt a->let z=gen (TC "Int") (T.IntValue 0); x=lower a; ft=TFn (TC "Int") (TFn (TC "Int") (TC "Int"))
-                    in apply2 (gen ft (call "-" ft)) z x (TC "Int")
-          NegF64 a->let fb=TFn (TC "Int") (TFn (TC "Int") (TC "F64"))
-                        z=gen (TC "F64") (apply2 (gen fb (call "f64frombits" fb)) (gen (TC "Int") (T.IntValue 0x80000000)) (gen (TC "Int") (T.IntValue 0)) (TC "F64"))
-                        x=lower a; ft=TFn (TC "F64") (TFn (TC "F64") (TC "F64"))
-                    in apply2 (gen ft (call "F64.-" ft)) z x (TC "F64")
-          NegF32 a->let fb=TFn (TC "Int") (TC "F32")
-                        z=gen (TC "F32") (T.Apply (gen fb (call "f32frombits" fb)) (gen (TC "Int") (T.IntValue 0x80000000)))
-                        x=lower a; ft=TFn (TC "F32") (TFn (TC "F32") (TC "F32"))
-                    in apply2 (gen ft (call "F32.-" ft)) z x (TC "F32")
-          OperatorCall f a b->apply2 (lower f) (lower a) (lower b) (E.expressionType e)
-          ProjectCall p field a b->let ft=TFn (ty a) (TFn (ty b) (E.expressionType e))
-                                  in apply2 (gen ft (T.RecordField (ref p) [field])) (lower a) (lower b) (E.expressionType e)
-          ShortCircuit andThen a b->
-            let bt=TC "Bool"
-                p n=T.Pattern bt ("PCon "++show n++" []") (T.ConstructorPattern n [])
-                v n=gen bt (T.Var (T.Global n (Forall [] [] bt)))
-                arms=if andThen then [(p "True",lower b),(p "False",v "False")] else [(p "True",v "True"),(p "False",lower b)]
-            in T.Match T.CaseMatch [lower a] [T.Alternative [p'] [] x | (p',x)<-arms]
-          ResultPipe a b->T.ResultPipe (lower a) (lower b)
-          Cons a b->let ft=TFn (ty a) (TFn (ty b) (E.expressionType e))
-                   in apply2 (gen ft (call "Cons" ft)) (lower a) (lower b) (E.expressionType e)
-          Case a bs->T.Match T.CaseMatch [lower a] [T.Alternative [p] [] (lower b) | (p,b)<-bs]
-          Note a->T.Note (lower a)
-          Tuple xs->T.TupleValue (map lower xs)
-          List xs->T.ListValue (map lower xs)
-          Record fs->T.RecordValue [(n,lower x) | (n,x)<-fs]
-          Projection a path->T.RecordField (lower a) path
-          Update a fs->T.RecordUpdate (lower a) [(path,lower x) | (path,x)<-fs]
-          Interpolation ps->let parts=map part ps
-                            in case parts of []->T.StringValue ""; x:xs->T.exprNode (foldl concatString x xs)
-          KeyedTable ctor f->case ty f of
-            TFn arg _->let ft=TFn (TC "Int") arg
-                           table=gen arg (T.Apply (gen ft (call ctor ft)) (gen (TC "Int") (T.IntValue 0)))
-                       in T.Apply (lower f) table
-            _->error "typed Core: keyed-list fold without a table parameter"
-          RenderApplication f renderer a->
-            let x=render renderer (lower a)
-                ft=TFn (TC "String") (E.expressionType e)
-                EP ff (Ref (T.Global name sc))=f
-                callee=T.Expr ft LU (T.Reinstantiated (E.expressionIdentity ff)) (E.expressionOffset ff) (T.Var (T.Global name sc))
+          PatternBinding p a b -> T.LetPattern p (lower a) (lower b)
+          Pipe a b -> T.Apply (lower b) (lower a)
+          Sequencing a b -> T.Sequence (lower a) (lower b)
+          Call2 name a b -> let x = lower a; y = lower b; ft = TFn (ty a) (TFn (ty b) (E.expressionType e))
+                            in apply2 (gen ft (call name ft)) x y (E.expressionType e)
+          Call1 name a -> let x = lower a; ft = TFn (ty a) (E.expressionType e)
+                          in T.Apply (gen ft (call name ft)) x
+          ProjectCall1 p field a -> let ft = TFn (ty a) (E.expressionType e)
+                                    in T.Apply (gen ft (T.RecordField (ref p) [field])) (lower a)
+          NegInt a -> let z = gen (TC "Int") (T.IntValue 0); x = lower a; ft = TFn (TC "Int") (TFn (TC "Int") (TC "Int"))
+                      in apply2 (gen ft (call "-" ft)) z x (TC "Int")
+          NegF64 a -> let fb = TFn (TC "Int") (TFn (TC "Int") (TC "F64"))
+                          z = gen (TC "F64") (apply2 (gen fb (call "f64frombits" fb)) (gen (TC "Int") (T.IntValue 0x80000000)) (gen (TC "Int") (T.IntValue 0)) (TC "F64"))
+                          x = lower a; ft = TFn (TC "F64") (TFn (TC "F64") (TC "F64"))
+                      in apply2 (gen ft (call "F64.-" ft)) z x (TC "F64")
+          NegF32 a -> let fb = TFn (TC "Int") (TC "F32")
+                          z = gen (TC "F32") (T.Apply (gen fb (call "f32frombits" fb)) (gen (TC "Int") (T.IntValue 0x80000000)))
+                          x = lower a; ft = TFn (TC "F32") (TFn (TC "F32") (TC "F32"))
+                      in apply2 (gen ft (call "F32.-" ft)) z x (TC "F32")
+          OperatorCall f a b -> apply2 (lower f) (lower a) (lower b) (E.expressionType e)
+          ProjectCall p field a b -> let ft = TFn (ty a) (TFn (ty b) (E.expressionType e))
+                                     in apply2 (gen ft (T.RecordField (ref p) [field])) (lower a) (lower b) (E.expressionType e)
+          ShortCircuit andThen a b ->
+            let bt = TC "Bool"
+                p n = T.Pattern bt ("PCon " ++ show n ++ " []") (T.ConstructorPattern n [])
+                v n = gen bt (T.Var (T.Global n (Forall [] [] bt)))
+                arms = if andThen then [(p "True", lower b), (p "False", v "False")] else [(p "True", v "True"), (p "False", lower b)]
+            in T.Match T.CaseMatch [lower a] [T.Alternative [p'] [] x | (p', x) <- arms]
+          ResultPipe a b -> T.ResultPipe (lower a) (lower b)
+          Cons a b -> let ft = TFn (ty a) (TFn (ty b) (E.expressionType e))
+                      in apply2 (gen ft (call "Cons" ft)) (lower a) (lower b) (E.expressionType e)
+          Case a bs -> T.Match T.CaseMatch [lower a] [T.Alternative [p] [] (lower b) | (p, b) <- bs]
+          Note a -> T.Note (lower a)
+          Tuple xs -> T.TupleValue (map lower xs)
+          List xs -> T.ListValue (map lower xs)
+          Record fs -> T.RecordValue [(n, lower x) | (n, x) <- fs]
+          Projection a path -> T.RecordField (lower a) path
+          Update a fs -> T.RecordUpdate (lower a) [(path, lower x) | (path, x) <- fs]
+          Interpolation ps -> let parts = map part ps
+                              in case parts of [] -> T.StringValue ""; x : xs -> T.exprNode (foldl concatString x xs)
+          KeyedTable ctor f -> case ty f of
+            TFn arg _ -> let ft = TFn (TC "Int") arg
+                             table = gen arg (T.Apply (gen ft (call ctor ft)) (gen (TC "Int") (T.IntValue 0)))
+                         in T.Apply (lower f) table
+            _ -> error "typed Core: keyed-list fold without a table parameter"
+          RenderApplication f renderer a ->
+            let x = render renderer (lower a)
+                ft = TFn (TC "String") (E.expressionType e)
+                EP ff (Ref (T.Global name sc)) = f
+                callee = T.Expr ft LU (T.Reinstantiated (E.expressionIdentity ff)) (E.expressionOffset ff) (T.Var (T.Global name sc))
             in T.Apply callee x
-        part (Left s)=gen (TC "String") (T.StringValue s)
-        part (Right (r,x))=let a=maybe (lower x) (\n->render n (lower x)) r
-                          in render "str" a
-        render name x=let ft=TFn (T.exprType x) (TC "String") in gen (TC "String") (T.Apply (gen ft (call name ft)) x)
-        concatString a b=let st=TC "String"; ft=TFn st (TFn st st)
-                         in gen st (apply2 (gen ft (call "strcat" ft)) a b st)
+        part (Left s) = gen (TC "String") (T.StringValue s)
+        part (Right (r, x)) = let a = maybe (lower x) (\n -> render n (lower x)) r
+                              in render "str" a
+        render name x = let ft = TFn (T.exprType x) (TC "String") in gen (TC "String") (T.Apply (gen ft (call name ft)) x)
+        concatString a b = let st = TC "String"; ft = TFn st (TFn st st)
+                           in gen st (apply2 (gen ft (call "strcat" ft)) a b st)

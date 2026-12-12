@@ -43,13 +43,23 @@ import qualified Data.Map.Strict as M
 import qualified Data.Set as S
 
 data ClosedProgram=ClosedProgram Program Layouts (M.Map String ClosedFunction) [D.Decision] (S.Set String)
+
+closedInput :: ClosedProgram -> Program
 closedInput (ClosedProgram p _ _ _ _)=p
+
+closedDefinitions :: ClosedProgram -> M.Map String ClosedFunction
 closedDefinitions (ClosedProgram _ _ fs _ _)=fs
+
+closedLayouts :: ClosedProgram -> Layouts
 closedLayouts (ClosedProgram _ layouts _ _ _)=layouts
+
+closedDecisions :: ClosedProgram -> [D.Decision]
 closedDecisions (ClosedProgram _ _ _ ds _)=ds
+
 -- Definitions the most recent pass rewrote. Everything else carries its
 -- previous verification and erasure, so passes report exactly what they
 -- touched and downstream consumers skip the rest.
+closedTouched :: ClosedProgram -> S.Set String
 closedTouched (ClosedProgram _ _ _ _ touched)=touched
 
 closeProgram :: CallbackMode -> Layouts -> Program -> Either String ClosedProgram

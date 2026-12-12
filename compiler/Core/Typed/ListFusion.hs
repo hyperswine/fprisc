@@ -48,14 +48,21 @@ countUses=walk M.empty
   where
     walk counts e=foldl' walk (foldl' (\m u->M.insertWith (+) u 1 m) counts (directUses e)) (children e)
 
+directUses :: Expr -> [BinderId]
 directUses e=case exprNode e of
   Var (Local uid)->[uid]
   ClosureValue _ captures->captures
   CodeCall _ captures _->captures
   JoinCall _ captures _->captures
   _->[]
+
+children :: Expr -> [Expr]
 children e=getConst (mapChildrenM (Const . (:[])) e)
+
+occurs :: BinderId -> Expr -> Bool
 occurs uid e=uid `elem` directUses e || any (occurs uid) (children e)
+
+occurrences :: BinderId -> Expr -> Int
 occurrences uid e=length (filter (==uid) (directUses e))+sum (map (occurrences uid) (children e))
 
 fuseListClosedAfterInline :: Bool -> Namespace -> TypeContext -> Catalog -> CodeLibrary -> ClosedFunction -> Either String (ClosedFunction,[FusionNote],Bool)

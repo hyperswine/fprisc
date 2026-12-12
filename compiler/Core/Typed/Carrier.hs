@@ -20,6 +20,7 @@ import Data.Functor.Const
 import qualified Data.Map.Strict as M
 import qualified Data.Set as S
 
+mapType :: (Type -> Type) -> Type -> Type
 mapType f ty = f $ case ty of
   TFn x y -> TFn (go x) (go y)
   TAp x y -> TAp (go x) (go y)
@@ -34,10 +35,13 @@ mapType f ty = f $ case ty of
 
 -- Collect only wrappers occurring as direct arguments of an imported nominal
 -- result. The graph proof itself does not depend on a library or entry name.
+containerArgs :: Type -> [String]
 containerArgs ty=case spine ty [] of
   (TC owner,args) | '@' `elem` owner -> [n | TC n<-args]
   _ -> []
   where spine (TAp f x) args=spine f (x:args); spine f args=(f,args)
+
+resultType :: Type -> Type
 resultType (TFn _ t)=resultType t
 resultType t=t
 
@@ -46,6 +50,8 @@ data Edits = Edits
   , workers :: M.Map String Function
   , proofs :: S.Set (String,Type,Type)
   }
+
+emptyEdits :: Edits
 emptyEdits=Edits S.empty M.empty S.empty
 
 specializeCarriers :: Bool -> String -> Catalog -> S.Set String -> Program
