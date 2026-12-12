@@ -16,6 +16,7 @@ data Opcode
   | TreeLeaf FloatBank Width | TreeOutput FloatBank Width | TreeNode Width FloatOp | TreeCompare Width CmpOp
   | PairLoad | PairStore | PairDuplicate | PairBinary SimdOp
   deriving (Eq,Ord,Show)
+name :: Opcode -> String
 name op=case op of
   Move->"mov";FloatMove->"fmov";Literal->"li";Address->"la";FrameLoad->"ldr";FrameStore->"str";LoadSigned32->"ldrsw"
   ShiftLeftImmediate->"lsl";ShiftRightArithmeticImmediate->"asr";OrImmediate->"orri";AndImmediate->"andi";XorImmediate->"eori";AddImmediate->"addi";SubtractImmediate->"subi"

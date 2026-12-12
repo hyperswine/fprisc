@@ -321,6 +321,7 @@ fusionClosure callbacks roots = do
 projectScalar :: Prog -> S.Set Name -> TE -> Maybe Projected
 projectScalar prog env expr = fst <$> projectWithSafety prog env expr
 
+boolean :: Int -> TE
 boolean 0 = PBool False
 boolean 1 = PBool True
 boolean v = PMk 1 v []

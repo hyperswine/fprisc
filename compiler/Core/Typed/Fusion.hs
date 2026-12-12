@@ -20,12 +20,14 @@ import qualified Data.Set as S
 
 data Decline=CallbackEffect String Safety.Reason | CaptureEffect | CaptureBudget deriving (Eq,Show)
 data FusionNote=FusionNote String ElementOp String String Decline | ListNote String String String String Decline deriving (Eq,Show)
+renderNote :: FusionNote -> String
 renderNote (ListNote _ composition outer inner refusal)=
   "list note: "++composition++" (`"++outer++"` after `"++inner
   ++"`) is NOT fused: "++renderDecline refusal++" -- the two passes run in order, each over the whole list"
 renderNote (FusionNote _ op outer inner refusal)=
   "vec note: Vector.Lin."++elementOpName op++" `"++outer++"` after Vector.Lin."++elementOpName op++" `"++inner
   ++"` is NOT fused: "++renderDecline refusal++" -- the two passes run in order, each over the whole vector"
+renderDecline :: Decline -> String
 renderDecline (CallbackEffect name why)="`"++name++"` uses "++Safety.renderReason why
 renderDecline CaptureEffect="capture evaluation can have effects or fail"
 renderDecline CaptureBudget="combined capture budget exceeded"

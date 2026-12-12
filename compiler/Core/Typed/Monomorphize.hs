@@ -43,6 +43,7 @@ typeKey ty = case ty of
     fields (RExt n t rest) = ((n,t) :) <$> fields rest
 
 data Tree = Tree String [Tree] deriving Eq
+tree :: Type -> Tree
 tree ty = case ty of
   TV _ -> Tree "v" []
   TC n -> Tree ("c" ++ n) []
@@ -54,6 +55,7 @@ tree ty = case ty of
   where
     fields (RExt n t rest) = (n,t):fields rest
     fields _ = []
+embeds :: Tree -> Tree -> Bool
 embeds a@(Tree n xs) (Tree m ys) =
   (n == m && length xs == length ys && and (zipWith embeds xs ys)) || any (embeds a) ys
 
@@ -95,6 +97,7 @@ monomorphizeKeepingEntriesWithOrigins admitted=monomorphizeConfigured True (cons
 monomorphizeSelectedWithOrigins :: (String -> Type -> Bool) -> S.Set String -> S.Set String -> Program -> Either String (Program, [(String,String)], M.Map String String)
 monomorphizeSelectedWithOrigins=monomorphizeConfigured True
 
+monomorphizeConfigured :: Bool -> (String -> Type -> Bool) -> S.Set String -> S.Set String -> Program -> Either String (Program, [(String, String)], M.Map String String)
 monomorphizeConfigured keepEntries admitted pinned retained input = do
   -- Program is opaque and already verified at construction. Do not re-verify
   -- the unchanged input graph. A changed output is checked before publication.

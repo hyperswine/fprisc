@@ -8,6 +8,7 @@ import Data.List (foldl')
 import qualified Data.Map.Strict as M
 import qualified Data.Set as S
 
+invariantParameters :: Prog -> [Name] -> S.Set (Name, Int)
 invariantParameters prog ns = S.fromList [slot | slot <- M.keys cls, S.member (rep slot) good]
   where
     group = S.fromList ns
@@ -51,6 +52,7 @@ invariantParameters prog ns = S.fromList [slot | slot <- M.keys cls, S.member (r
     variableReps = S.fromList (map rep (S.toList variable))
     good = S.fromList [rep sl | sl <- slots] S.\\ variableReps
 
+liveParameters :: S.Set Name -> Prog -> M.Map Name (S.Set Name)
 liveParameters members prog = settle (M.map (const S.empty) prog)
   where
     settle known =
@@ -76,6 +78,7 @@ liveParameters members prog = settle (M.map (const S.empty) prog)
     local bound (CVar v) = v `S.member` bound
     local _ _ = False
 
+nonReturning :: Prog -> S.Set Name -> Bool
 nonReturning prog group=all (\n->let (ps,b)=prog M.! n in never (S.fromList ps) b) (S.toList group)
   where
     never bound = \case

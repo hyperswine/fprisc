@@ -36,6 +36,7 @@ representation layouts original=case candidate original of
 
 -- Whether a nominal instance is finite is decided from the complete checked
 -- unit. Its stable key can already be retained during per-owner erasure.
+candidate :: Type -> Maybe Rep
 candidate original | openRecord original=Just UniformRep
 candidate original=let ty=uniformType original in case scalar ty of
   Just rep->Just rep
@@ -70,6 +71,7 @@ layoutsFor=layoutsWithHidden True
 layoutsForRaw :: Layouts -> TypeContext -> [Type] -> Either String LayoutTable
 layoutsForRaw=layoutsWithHidden False
 
+layoutsWithHidden :: Bool -> Layouts -> TypeContext -> [Type] -> Either String LayoutTable
 layoutsWithHidden hidden physical (TypeContext _ constructors) roots=classify . complete <$> execStateT (mapM_ (visit [] . uniformType) roots) M.empty
   where
     -- The choice is a function of the complete instantiated definition. A

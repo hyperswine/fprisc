@@ -1,5 +1,4 @@
 {-# OPTIONS_GHC -O2 #-}
-{-# OPTIONS_GHC -Wno-missing-export-lists #-}
 {-# LANGUAGE LambdaCase, TupleSections #-}
 
 -- Linearity checking over surface syntax and ownership-shape evidence.
@@ -71,7 +70,7 @@ import qualified Data.Map.Strict as M
       singleton,
       unionWith,
       Map )
-import qualified Data.Set as S ( notMember, empty, insert )
+import qualified Data.Set as S ( Set, notMember, empty, insert )
 
 
 --------------------------------------------------------------------------------
@@ -353,319 +352,343 @@ renderLinear :: String
 renderLinear = "rendering counts as the linear value's one use and releases nothing; give its type a show that hands it back, (String, T)"
 
 linExpr :: LinInfo -> M.Map Name LShape -> SExpr -> LRes
-linExpr li env0 = go env0
+linExpr = linSExpr
+
+-- Helpers
+
+plusCnt :: Maybe Cnt -> Maybe Cnt -> Maybe Cnt
+plusCnt (Just a) (Just b) = Just (M.unionWith (+) a b)
+plusCnt _ _ = Nothing
+
+linSExpr :: LinInfo -> M.Map Name LShape -> SExpr -> LRes
+linSExpr li env = \case
+  SMark offset e -> let (findings, count, shape) = linSExpr li env e
+                    in (map (atFinding (SourceOffset offset)) findings, count, shape)
+  SVar v -> case M.lookup v env of
+    Just s | isLin s -> ([], Just (M.singleton v 1), s)
+    Just s -> ([], Just M.empty, s)
+    Nothing -> ([], Just M.empty, globalShape li v)
+  SInt _ -> ([], Just M.empty, LU)
+  SStrI segs ->
+    let rs = [linSExpr li env e | SegExpr e <- segs]
+        rendered = concat [demandOwnership sh renderLinear | (_, _, sh) <- rs]
+     in (concat [e | (e, _, _) <- rs] ++ rendered, foldl' plusCnt (Just M.empty) [c | (_, c, _) <- rs], LU)
+  e@SApp {} -> appSpine li env e
+  SBin "|>" a f -> linSExpr li env (SApp f a)
+  SBin "::" a b -> linSExpr li env (SApp (SApp (SVar "Cons") a) b)
+  SBin ">>" a b ->
+    let (e1, c1, s1) = linSExpr li env a; (e2, c2, s2) = linSExpr li env b
+        e1d = demandOwnership s1 "(>>) discards a linear value -- bind it and consume it (or drop it explicitly)"
+     in (e1 ++ e1d ++ e2, plusCnt c1 c2, s2)
+  SBin _ a b ->
+    let (e1, c1, _) = linSExpr li env a; (e2, c2, _) = linSExpr li env b
+     in (e1 ++ e2, plusCnt c1 c2, LU)
+  SUnary _ a ->
+    let (e1, c1, _) = linSExpr li env a
+     in (e1, c1, LU)
+  SProj e field ->
+    let (er, c, sh) = linSExpr li env e
+        (errs, result) = projectOwnership field sh
+     in (er ++ errs, c, result)
+  SRec fs ->
+    let rs = map (linSExpr li env . snd) fs
+        fields = zip (map fst fs) [s | (_, _, s) <- rs]
+        repeated = M.filter (> (1 :: Int)) (M.fromListWith (+) [(f, 1) | (f, _) <- fields])
+        errs = concat [demandOwnership s ("duplicate record field '" ++ f ++ "' discards or aliases an owned value") | f <- M.keys repeated, (n, s) <- fields, n == f]
+     in (concat [e | (e, _, _) <- rs] ++ errs, foldl' plusCnt (Just M.empty) [c | (_, c, _) <- rs], LRecS fields False)
+  SUpd m as
+    | SVar v <- unmark m, Just vsh <- M.lookup v env, isLin vsh -> updateOwned li env m v vsh as
+  SUpd m as ->
+    let base@(_, _, sh) = linSExpr li env m
+        updates = map (linSExpr li env . snd) as
+        rs = base : updates
+        fields = zip (map fst as) [s | (_, _, s) <- updates]
+        (errs, result) = foldl' (\(es, old) (path, new) -> let (more, next) = updateOwnership path new old in (es ++ more, next)) ([], sh) fields
+     in (concat [e | (e, _, _) <- rs] ++ errs, foldl' plusCnt (Just M.empty) [c | (_, c, _) <- rs], result)
+  SList es ->
+    let rs = map (linSExpr li env) es
+        sh = lcon "List" [foldl' joinLShape LU [s | (_, _, s) <- rs]]
+     in (concat [e | (e, _, _) <- rs], foldl' plusCnt (Just M.empty) [c | (_, c, _) <- rs], sh)
+  STup es ->
+    let rs = map (linSExpr li env) es
+     in (concat [e | (e, _, _) <- rs], foldl' plusCnt (Just M.empty) [c | (_, c, _) <- rs], LTupS [s | (_, _, s) <- rs])
+  SLam ps body ->
+    -- a lambda may CAPTURE linear values: defining it consumes them
+    -- (they live in the closure now), the body must use each
+    -- exactly once, and the closure itself becomes LINEAR -- one
+    -- application, enforced by the same counting as any LL value.
+    -- (Runtime: the PAP carries the handle; the saturating apply
+    -- hands it on.  A never-applied linear closure strands its
+    -- handle -- consumed, not unsafe.)
+    let env' = M.union (M.fromList [(p, LU) | p <- ps]) env
+        (be, bc, _) = linSExpr li env' body
+        caps = [(v, s) | v <- sFree body, v `notElem` ps, Just s <- [M.lookup v env], isLin s]
+        capErrs = case bc of
+          Nothing -> []
+          Just cc ->
+            concat [ demandOwnership s ("lambda body uses linear capture '" ++ v ++ "' " ++ show k ++ " time(s), expected exactly 1")
+              | (v, s) <- caps, let k = M.findWithDefault 0 v cc, k /= 1 ]
+        -- the closure owns what it captured: applying it twice is
+        -- refused outright for a sure owner, and constrains the type
+        -- variable for a possible one
+        sh = closureShape (map snd caps)
+     in (be ++ capErrs, bc, sh)
+  SCase scrut arms ->
+    let (se, sc, sshape) = linSExpr li env scrut
+        armRes = map (checkArm li env sshape) arms
+        errs = se ++ concat [e | (e, _, _) <- armRes]
+        live = [(c, s) | (_, Just c, s) <- armRes]
+        agree = case live of
+          [] -> []
+          ((c0, _) : rest) -> concat [demandOwnership (M.findWithDefault LU v env) ("case branches disagree on use of linear variable(s) " ++ show (disagreeing c0 c)) | (c, _) <- rest, v <- disagreeing c0 c]
+        total = case live of
+          [] -> Nothing
+          ((c0, _) : _) -> plusCnt sc (Just c0)
+        shape = foldl' joinLShape LU (map snd live)
+     in (errs ++ agree, total, shape)
+  SBlock stmts final -> linBlock li env stmts final
+
+-- a closure or partial application that holds an owner is itself
+-- single-use; say so, since nothing in its type is linear
+closureNote :: LShape -> String
+closureNote (LCon "fn" False _) = "; it is a closure or partial application holding a linear value, so it is single-use"
+closureNote _ = ""
+
+-- `{s | n = s.n + 1}` on an owned `s`: the update consumes `s` once,
+-- and reading `s`'s own fields in the new values is part of that one
+-- consumption, as if written `{tok, n} = s; {tok = tok, n = n + 1}`.
+-- Reading an unrestricted field copies it.  Reading an owned field
+-- takes it out of `s`, so the same update must replace that field (or
+-- a record holding it); otherwise the new record would hold it too.
+updateOwned :: LinInfo -> M.Map Name LShape -> SExpr -> Name -> LShape -> [([Name], SExpr)] -> LRes
+updateOwned li env m v vsh as =
+  let rhs = [transformE (takeField v) S.empty e | (_, e) <- as]
+      taken = nub [p | e <- rhs, t <- sFree e, Just p <- [takenPath t]]
+      owned = [p | p <- taken, isLin (pathShape p vsh)]
+      tenv = M.union (M.fromList [(takeName p, pathShape p vsh) | p <- taken]) env
+      (be, bc, _) = linSExpr li env m
+      updates = map (linSExpr li tenv) rhs
+      counts = foldl' plusCnt (Just M.empty) [c | (_, c, _) <- updates]
+      uses p = maybe 1 (M.findWithDefault 0 (takeName p)) counts
+      moved = [p | p <- owned, uses p >= 1]
+      shown p = intercalate "." (v : p)
+      covered p = any (\(q, _) -> q `isPrefixOf` p) as
+      takeErrs = concat
+        [ if uses p > 1
+            then demandOwnership (pathShape p vsh) ("record update reads owned field '" ++ shown p ++ "' " ++ show (uses p) ++ " time(s); it can be taken out of '" ++ v ++ "' once")
+            else demandOwnership (pathShape p vsh) ("record update takes owned field '" ++ shown p ++ "' out of '" ++ v ++ "' but does not replace it, so the new record would hold it twice; replace '" ++ intercalate "." p ++ "' in the same update")
+        | p <- moved, uses p > 1 || not (covered p) ]
+      overlapErrs = concat
+        [ demandOwnership (pathShape q vsh) ("record update takes owned field '" ++ shown q ++ "' twice, once inside '" ++ shown p ++ "'")
+        | p <- moved, q <- moved, p /= q, p `isPrefixOf` q ]
+      cleared = foldl' (\s p -> setPath p LU s) vsh moved
+      fields = zip (map fst as) [s | (_, _, s) <- updates]
+      (errs, result) = foldl' (\(es, old) (path, new) -> let (more, next) = updateOwnership path new old in (es ++ more, next)) ([], cleared) fields
+      outer = fmap (\cc -> foldr (M.delete . takeName) cc taken) counts
+   in (be ++ concat [e | (e, _, _) <- updates] ++ takeErrs ++ overlapErrs ++ errs, plusCnt bc outer, result)
+
+takeField :: Name -> S.Set Name -> SExpr -> SExpr
+takeField v bs e = case e of
+  SProj inner path | SVar x <- unmark inner ->
+    if x == v && S.notMember v bs
+      then SVar (takeName path)
+      else maybe e (\p -> SVar (takeName (p ++ path))) (takenPath x)
+  _ -> e
+
+takeName :: [Name] -> Name
+takeName p = "%take:" ++ intercalate "." p
+
+takenPath :: Name -> Maybe [Name]
+takenPath t = splitDots <$> stripPrefix "%take:" t
+
+splitDots :: String -> [String]
+splitDots str = case break (== '.') str of
+  (a, []) -> [a]
+  (a, _ : rest) -> a : splitDots rest
+
+pathShape :: [Name] -> LShape -> LShape
+pathShape [] sh = sh
+pathShape (f : ps) (LRecS fs _) = maybe LU (pathShape ps) (lookup f fs)
+pathShape _ _ = LU
+
+setPath :: [Name] -> LShape -> LShape -> LShape
+setPath [] new _ = new
+setPath (f : ps) new (LRecS fs open) = LRecS [(g, if g == f then setPath ps new sh else sh) | (g, sh) <- fs] open
+setPath _ _ sh = sh
+
+disagreeingM :: Cnt -> Cnt -> M.Map Name Bool
+disagreeingM a b = M.filter id (M.intersectionWith (/=) a' b')
   where
-    zero = M.empty
-    addC = M.unionWith (+)
-    plus (Just a) (Just b) = Just (addC a b)
-    plus _ _ = Nothing
+    a' = M.unionWith (+) a (M.map (const 0) b)
+    b' = M.unionWith (+) b (M.map (const 0) a)
 
-    go :: M.Map Name LShape -> SExpr -> LRes
-    go env = \case
-      SMark offset e -> let (findings,count,shape)=go env e
-                        in (map (atFinding (SourceOffset offset)) findings,count,shape)
-      SVar v -> case M.lookup v env of
-        Just s | isLin s -> ([], Just (M.singleton v 1), s)
-        Just s -> ([], Just zero, s)
-        Nothing -> ([], Just zero, globalShape v)
-      SInt _ -> ([], Just zero, LU)
-      SStrI segs ->
-        let rs = [go env e | SegExpr e <- segs]
-            rendered = concat [demandOwnership sh renderLinear | (_, _, sh) <- rs]
-         in (concat [e | (e, _, _) <- rs] ++ rendered, foldl' plus (Just zero) [c | (_, c, _) <- rs], LU)
-      e@SApp {} -> appSpine env e
-      SBin "|>" a f -> go env (SApp f a)
-      SBin "::" a b -> go env (SApp (SApp (SVar "Cons") a) b)
-      SBin ">>" a b ->
-        let (e1, c1, s1) = go env a; (e2, c2, s2) = go env b
-            e1d = demandOwnership s1 "(>>) discards a linear value -- bind it and consume it (or drop it explicitly)"
-         in (e1 ++ e1d ++ e2, plus c1 c2, s2)
-      SBin _ a b ->
-        let (e1, c1, _) = go env a; (e2, c2, _) = go env b
-         in (e1 ++ e2, plus c1 c2, LU)
-      SUnary _ a ->
-        let (e1, c1, _) = go env a
-         in (e1, c1, LU)
-      SProj e field ->
-        let (er, c, sh) = go env e
-            (errs, result) = projectOwnership field sh
-         in (er ++ errs, c, result)
-      SRec fs ->
-        let rs = map (go env . snd) fs
-            fields = zip (map fst fs) [s | (_, _, s) <- rs]
-            repeated = M.filter (> (1 :: Int)) (M.fromListWith (+) [(f, 1) | (f, _) <- fields])
-            errs = concat [demandOwnership s ("duplicate record field '" ++ f ++ "' discards or aliases an owned value") | f <- M.keys repeated, (n, s) <- fields, n == f]
-         in (concat [e | (e, _, _) <- rs] ++ errs, foldl' plus (Just zero) [c | (_, c, _) <- rs], LRecS fields False)
-      SUpd m as
-        | SVar v <- unmark m, Just vsh <- M.lookup v env, isLin vsh -> updateOwned env m v vsh as
-      SUpd m as ->
-        let base@(_, _, sh) = go env m
-            updates = map (go env . snd) as
-            rs = base : updates
-            fields = zip (map fst as) [s | (_, _, s) <- updates]
-            (errs, result) = foldl' (\(es, old) (path, new) -> let (more, next) = updateOwnership path new old in (es ++ more, next)) ([], sh) fields
-         in (concat [e | (e, _, _) <- rs] ++ errs, foldl' plus (Just zero) [c | (_, c, _) <- rs], result)
-      SList es ->
-        let rs = map (go env) es
-            sh = lcon "List" [foldl' joinLShape LU [s | (_, _, s) <- rs]]
-         in (concat [e | (e, _, _) <- rs], foldl' plus (Just zero) [c | (_, c, _) <- rs], sh)
-      STup es ->
-        let rs = map (go env) es
-         in (concat [e | (e, _, _) <- rs], foldl' plus (Just zero) [c | (_, c, _) <- rs], LTupS [s | (_, _, s) <- rs])
-      SLam ps body ->
-        -- a lambda may CAPTURE linear values: defining it consumes them
-        -- (they live in the closure now), the body must use each
-        -- exactly once, and the closure itself becomes LINEAR -- one
-        -- application, enforced by the same counting as any LL value.
-        -- (Runtime: the PAP carries the handle; the saturating apply
-        -- hands it on.  A never-applied linear closure strands its
-        -- handle -- consumed, not unsafe.)
-        let env' = M.union (M.fromList [(p, LU) | p <- ps]) env
-            (be, bc, _) = go env' body
-            caps = [(v, s) | v <- sFree body, v `notElem` ps, Just s <- [M.lookup v env], isLin s]
-            capErrs = case bc of
-              Nothing -> []
-              Just cc ->
-                concat [ demandOwnership s ("lambda body uses linear capture '" ++ v ++ "' " ++ show k ++ " time(s), expected exactly 1")
-                  | (v, s) <- caps, let k = M.findWithDefault 0 v cc, k /= 1 ]
-            -- the closure owns what it captured: applying it twice is
-            -- refused outright for a sure owner, and constrains the type
-            -- variable for a possible one
-            sh = closureShape (map snd caps)
-         in (be ++ capErrs, bc, sh)
-      SCase scrut arms ->
-        let (se, sc, sshape) = go env scrut
-            armRes = map (checkArm env sshape) arms
-            errs = se ++ concat [e | (e, _, _) <- armRes]
-            live = [(c, s) | (_, Just c, s) <- armRes]
-            agree = case live of
-              [] -> []
-              ((c0, _) : rest) -> concat [demandOwnership (M.findWithDefault LU v env) ("case branches disagree on use of linear variable(s) " ++ show (disagreeing c0 c)) | (c, _) <- rest, v <- disagreeing c0 c]
-            total = case live of
-              [] -> Nothing
-              ((c0, _) : _) -> plus sc (Just c0)
-            shape = foldl' joinLShape LU (map snd live)
-         in (errs ++ agree, total, shape)
-      SBlock stmts final -> goBlock env stmts final
+disagreeing :: Cnt -> Cnt -> [Name]
+disagreeing a b = M.keys (disagreeingM a b)
 
-    -- a closure or partial application that holds an owner is itself
-    -- single-use; say so, since nothing in its type is linear
-    closureNote (LCon "fn" False _) = "; it is a closure or partial application holding a linear value, so it is single-use"
-    closureNote _ = ""
+checkArm :: LinInfo -> M.Map Name LShape -> LShape -> (SPat, SExpr) -> LRes
+checkArm li env sshape (p, body) =
+  let binds = bindPat li p sshape
+      env' = M.union (M.fromList binds) env
+      (es, c, s) = linSExpr li env' body
+      linear = [v | (v, sh) <- binds, isLin sh]
+      errs = case c of
+        Nothing -> []
+        Just cc -> concat [demandOwnership (fromMaybe LU (lookup v binds)) ("linear variable '" ++ v ++ "' bound in pattern used " ++ show (M.findWithDefault 0 v cc) ++ " time(s), expected 1") | v <- linear, M.findWithDefault 0 v cc /= 1]
+      c' = fmap (\cc -> foldr M.delete cc (map fst binds)) c
+   in (wildLinErrs li p sshape ++ es ++ errs, c', s)
 
-    -- `{s | n = s.n + 1}` on an owned `s`: the update consumes `s` once,
-    -- and reading `s`'s own fields in the new values is part of that one
-    -- consumption, as if written `{tok, n} = s; {tok = tok, n = n + 1}`.
-    -- Reading an unrestricted field copies it.  Reading an owned field
-    -- takes it out of `s`, so the same update must replace that field (or
-    -- a record holding it); otherwise the new record would hold it too.
-    updateOwned env m v vsh as =
-      let rhs = [transformE (takeField v) S.empty e | (_, e) <- as]
-          taken = nub [p | e <- rhs, t <- sFree e, Just p <- [takenPath t]]
-          owned = [p | p <- taken, isLin (pathShape p vsh)]
-          tenv = M.union (M.fromList [(takeName p, pathShape p vsh) | p <- taken]) env
-          (be, bc, _) = go env m
-          updates = map (go tenv) rhs
-          counts = foldl' plus (Just zero) [c | (_, c, _) <- updates]
-          uses p = maybe 1 (M.findWithDefault 0 (takeName p)) counts
-          moved = [p | p <- owned, uses p >= 1]
-          shown p = intercalate "." (v : p)
-          covered p = any (\(q, _) -> q `isPrefixOf` p) as
-          takeErrs = concat
-            [ if uses p > 1
-                then demandOwnership (pathShape p vsh) ("record update reads owned field '" ++ shown p ++ "' " ++ show (uses p) ++ " time(s); it can be taken out of '" ++ v ++ "' once")
-                else demandOwnership (pathShape p vsh) ("record update takes owned field '" ++ shown p ++ "' out of '" ++ v ++ "' but does not replace it, so the new record would hold it twice; replace '" ++ intercalate "." p ++ "' in the same update")
-            | p <- moved, uses p > 1 || not (covered p) ]
-          overlapErrs = concat
-            [ demandOwnership (pathShape q vsh) ("record update takes owned field '" ++ shown q ++ "' twice, once inside '" ++ shown p ++ "'")
-            | p <- moved, q <- moved, p /= q, p `isPrefixOf` q ]
-          cleared = foldl' (\s p -> setPath p LU s) vsh moved
-          fields = zip (map fst as) [s | (_, _, s) <- updates]
-          (errs, result) = foldl' (\(es, old) (path, new) -> let (more, next) = updateOwnership path new old in (es ++ more, next)) ([], cleared) fields
-          outer = fmap (\cc -> foldr (M.delete . takeName) cc taken) counts
-       in (be ++ concat [e | (e, _, _) <- updates] ++ takeErrs ++ overlapErrs ++ errs, plus bc outer, result)
+linBlock :: LinInfo -> M.Map Name LShape -> [SStmt] -> SExpr -> LRes
+linBlock li env [] final = linSExpr li env final
+linBlock li env (SBind n [] rhs : rest) final =
+  let (e1, c1, sh) = linSExpr li env rhs
+      env' = M.insert n sh env
+      (e2, c2, shf) = linBlock li env' rest final
+      errs = case c2 of
+        Nothing -> []
+        Just cc | isLin sh, M.findWithDefault 0 n cc /= 1 -> demandOwnership sh ("linear variable '" ++ n ++ "' used " ++ show (M.findWithDefault 0 n cc) ++ " time(s), expected exactly 1" ++ closureNote sh)
+        _ -> []
+      c2' = fmap (M.delete n) c2
+   in (e1 ++ e2 ++ errs, plusCnt c1 c2', shf)
+linBlock li env (SBind n _ps rhs : rest) final =
+  let caps = [(v, s) | v <- sFree rhs, Just s <- [M.lookup v env], isLin s]
+      errs = concat [demandOwnership s ("local function '" ++ n ++ "' captures linear variable(s) " ++ show (map fst caps)) | (_, s) <- caps]
+      (e2, c2, shf) = linBlock li (M.insert n LU env) rest final
+   in (errs ++ e2, c2, shf)
+linBlock li env (SBindPat p rhs : rest) final =
+  let (e1, c1, sh) = linSExpr li env rhs
+      e1w = e1 ++ wildLinErrs li p sh
+      binds = bindPat li p sh
+      env' = M.union (M.fromList binds) env
+      (e2, c2, shf) = linBlock li env' rest final
+      linear = [v | (v, s) <- binds, isLin s]
+      errs = case c2 of
+        Nothing -> []
+        Just cc -> concat [demandOwnership (fromMaybe LU (lookup v binds)) ("linear variable '" ++ v ++ "' used " ++ show (M.findWithDefault 0 v cc) ++ " time(s), expected exactly 1") | v <- linear, M.findWithDefault 0 v cc /= 1]
+      c2' = fmap (\cc -> foldr M.delete cc (map fst binds)) c2
+   in (e1w ++ e2 ++ errs, plusCnt c1 c2', shf)
+linBlock li env (SUnit rhs : rest) final =
+  let (e1, c1, sh) = linSExpr li env rhs
+      e1d = demandOwnership sh "statement discards a linear value -- bind it and consume it (or drop it explicitly)"
+      (e2, c2, shf) = linBlock li env rest final
+   in (e1 ++ e1d ++ e2, plusCnt c1 c2, shf)
 
-    takeField v bs e = case e of
-      SProj inner path | SVar x <- unmark inner ->
-        if x == v && S.notMember v bs
-          then SVar (takeName path)
-          else maybe e (\p -> SVar (takeName (p ++ path))) (takenPath x)
-      _ -> e
-    takeName p = "%take:" ++ intercalate "." p
-    takenPath t = splitDots <$> stripPrefix "%take:" t
-    splitDots str = case break (== '.') str of
-      (a, []) -> [a]
-      (a, _ : rest) -> a : splitDots rest
-    pathShape [] sh = sh
-    pathShape (f : ps) (LRecS fs _) = maybe LU (pathShape ps) (lookup f fs)
-    pathShape _ _ = LU
-    setPath [] new _ = new
-    setPath (f : ps) new (LRecS fs open) = LRecS [(g, if g == f then setPath ps new sh else sh) | (g, sh) <- fs] open
-    setPath _ _ sh = sh
+appSpine :: LinInfo -> M.Map Name LShape -> SExpr -> LRes
+appSpine li env e =
+  let (h, args) = flattenApp e []
+      argRes = map (linSExpr li env) args
+      argErrs = concat [er | (er, _, _) <- argRes]
+      argCnt = foldl' plusCnt (Just M.empty) [c | (_, c, _) <- argRes]
+      anyLinArg = any (\(_, _, s) -> isLin s) argRes
+      heldShape = closureShape [s | (_, _, s) <- argRes]
+      -- the callee's own owner, when its body returns a single-use
+      -- closure (heldVar among its obligations)
+      selfHeld g = isNothing (M.lookup g env) && heldVar `elem` M.findWithDefault [] g (liUnres li)
+   in case h of
+        SVar "error" | Nothing <- M.lookup "error" env -> (argErrs, Nothing, LU)
+        SVar g ->
+          -- a PARTIAL application over linear argument(s) is a
+          -- linear PAP: the args are consumed into it (argCnt
+          -- already counts them once) and the PAP itself must be
+          -- applied exactly once.  A saturated call instantiates the
+          -- callee's type variables from the arguments: the result
+          -- carries the ownership that went in, and a variable the
+          -- callee duplicates or discards may not receive an owner.
+          -- Local callbacks shadow globals, just as they do during
+          -- inference and execution. A global with the same spelling
+          -- cannot supply this callback's result shape or constraints.
+          -- A local callable whose arity is known (a function-typed
+          -- parameter, a function name or field bound locally) that
+          -- receives fewer arguments is a partial application: over
+          -- an owner it holds that owner and is single-use.
+          let (sh, full, callErrs) = case M.lookup g env of
+                Just local -> (LU, maybe True (length args >=) (callableArity local), [])
+                Nothing -> headShape li g [s | (_, _, s) <- argRes]
+              self = selfHeld g
+              sh2 = if (anyLinArg || self) && not full then closureShape ([s | (_, _, s) <- argRes] ++ [LL | self]) else sh
+              (he, hc, _) = linSExpr li env (SVar g)
+              -- v1.0 semantics §10 (decided 26 Nov 2026): rendering,
+              -- drop and send each counted as a linear value's one use
+              -- and released nothing. Refused; a type variable that
+              -- reaches them must be instantiated at an unrestricted type.
+              shapes = [sh' | (_, _, sh') <- argRes]
+              leakErrs = case g of
+                _ | isJust (M.lookup g env) -> []
+                "str" -> concatMap (`demandOwnership` renderLinear) shapes
+                "print" -> concatMap (`demandOwnership` renderLinear) shapes
+                "drop" -> concatMap (`demandOwnership` "drop discards a linear value without releasing it; use the type's own consumer (Vector.Lin.free, close, BStr.free, ...)") shapes
+                "send" -> concatMap (`demandOwnership` "send copies its message, so a linear value would have two owners; move it with sendLinear") (drop 1 shapes)
+                -- ARC amendment A2: the message must be deeply immutable, so
+                -- neither a Vector nor anything holding one (or any other
+                -- linear value) is shared
+                _ | g `elem` ["sendFrozen", "sendArc"] -> concatMap (`demandOwnership` (g ++ " shares its message without copying it and the receiver reads it while the sender keeps running, so it must be deeply immutable: a linear value (a Vector, or anything holding one) is refused; move it with sendLinear, or send a copy")) (drop 1 shapes)
+                _ -> []
+           in (argErrs ++ callErrs ++ he ++ leakErrs, plusCnt hc argCnt, sh2)
+        _ ->
+          -- an expression head (a case choosing a function, an
+          -- application returning one, a lambda): when its arity is
+          -- unknown, whatever owners the arguments hand it may be held
+          -- by the result, which is then single-use
+          let (he, hc, hs) = linSExpr li env h
+              arity = case h of
+                SLam ps _ -> Just (length ps)
+                _ -> callableArity hs
+              partial = maybe True (length args <) arity
+           in (argErrs ++ he, plusCnt hc argCnt, if anyLinArg && partial then heldShape else LU)
 
-    disagreeingM a b = M.filter id (M.intersectionWith (/=) a' b')
-      where
-        a' = M.unionWith (+) a (M.map (const 0) b)
-        b' = M.unionWith (+) b (M.map (const 0) a)
-    disagreeing a b = M.keys (disagreeingM a b)
+flattenApp :: SExpr -> [SExpr] -> (SExpr, [SExpr])
+flattenApp (SApp f a) acc = flattenApp f (a : acc)
+flattenApp (SMark _ f) acc@(_ : _) = flattenApp f acc
+flattenApp f acc = (f, acc)
 
-    checkArm env sshape (p, body) =
-      let binds = bindPat li p sshape
-          env' = M.union (M.fromList binds) env
-          (es, c, s) = go env' body
-          linear = [v | (v, sh) <- binds, isLin sh]
-          errs = case c of
-            Nothing -> []
-            Just cc -> concat [demandOwnership (fromMaybe LU (lookup v binds)) ("linear variable '" ++ v ++ "' bound in pattern used " ++ show (M.findWithDefault 0 v cc) ++ " time(s), expected 1") | v <- linear, M.findWithDefault 0 v cc /= 1]
-          c' = fmap (\cc -> foldr M.delete cc (map fst binds)) c
-       in (wildLinErrs li p sshape ++ es ++ errs, c', s)
+headShape :: LinInfo -> Name -> [LShape] -> (LShape, Bool, [Finding])
+headShape li g argShapes
+  | Just (retSh, fields) <- M.lookup g (liConSh li),
+    Just ar <- M.lookup g (liConAr li) =
+      (if nargs == ar then substL (bindingsL fields argShapes) LU retSh else LU, nargs >= ar, stored)
+  | Just (ps, r) <- M.lookup g (liSigs li) =
+      let b = bindingsL ps argShapes
+          required = M.findWithDefault [] g (liUnres li)
+          violated = concat [demandOwnership s (unresMessage v) | v <- required, v /= heldVar, isNothing (heldOfVar v), Just s <- [M.lookup v b]]
+          -- a module's definition is spelled `name@hash` here
+          shown = takeWhile (/= '@') g
+          unresMessage v
+            | Just (i, _) <- fnVarInfo v = "'" ++ shown ++ "' may call " ++ (if fnVarNested v then "a function inside its argument #" else "its function argument #") ++ show (1 + i)
+                ++ " more than once (or never), so it cannot take a single-use closure there (a lambda or partial application that captured a linear value)"
+            | otherwise = "'" ++ shown ++ "' duplicates or discards its argument of type `" ++ v ++ "`, so it cannot take an owned value there"
+          total = length ps + fnResultArity r
+          -- what the result's nested function positions hold: what
+          -- the body showed it keeps there (an owner of its own, or
+          -- the arguments for those symbolic owners)
+          owners = [LL | heldVar `elem` required] ++ [s | r0 <- required, Just v <- [heldOfVar r0], Just s <- [M.lookup v b], isLin s]
+          -- one symbolic owner is the value itself (a callable passed
+          -- through): kept as it is, so it joins with the arm that
+          -- returns it directly
+          heldShape' = case owners of
+            [o] | not (hardLin o) -> o
+            _ -> closureShape owners
+          b' = M.insert heldVar heldShape' b
+       in (if nargs == length ps then substL b' LU r else LU, nargs >= total, violated)
+  | otherwise = (LU, True, [])
+  where
+    nargs = length argShapes
+    -- a single-use closure in a function-typed field is lost to the
+    -- constructed value's type: refused (constrains a callable
+    -- parameter of the enclosing function instead, when symbolic)
+    stored = case M.lookup g (liConFnFields li) of
+      -- each function-typed position on its own: joining two
+      -- unrestricted callables of different arity is not an owner
+      Just templates
+        | held@(_ : _) <- [a | (v, a) <- concat (zipWith matchL templates argShapes), v == fieldVar, isLin a] ->
+            concatMap (`demandOwnership` storedMessage) held
+      _ -> []
+    storedMessage = "constructor '" ++ g' ++ "' cannot store a single-use closure (a lambda or partial application that captured a linear value) in a function-typed field: the field's type cannot say it is single-use; pass the owner as its own field instead"
+      -- (the constructor's spelling without its module hash)
+      where g' = takeWhile (/= '@') g
 
-    goBlock env [] final = go env final
-    goBlock env (SBind n [] rhs : rest) final =
-      let (e1, c1, sh) = go env rhs
-          env' = M.insert n sh env
-          (e2, c2, shf) = goBlock env' rest final
-          errs = case c2 of
-            Nothing -> []
-            Just cc | isLin sh, M.findWithDefault 0 n cc /= 1 -> demandOwnership sh ("linear variable '" ++ n ++ "' used " ++ show (M.findWithDefault 0 n cc) ++ " time(s), expected exactly 1" ++ closureNote sh)
-            _ -> []
-          c2' = fmap (M.delete n) c2
-       in (e1 ++ e2 ++ errs, plus c1 c2', shf)
-    goBlock env (SBind n _ps rhs : rest) final =
-      let caps = [(v, s) | v <- sFree rhs, Just s <- [M.lookup v env], isLin s]
-          errs = concat [demandOwnership s ("local function '" ++ n ++ "' captures linear variable(s) " ++ show (map fst caps)) | (_, s) <- caps]
-          (e2, c2, shf) = goBlock (M.insert n LU env) rest final
-       in (errs ++ e2, c2, shf)
-    goBlock env (SBindPat p rhs : rest) final =
-      let (e1, c1, sh) = go env rhs
-          e1w = e1 ++ wildLinErrs li p sh
-          binds = bindPat li p sh
-          env' = M.union (M.fromList binds) env
-          (e2, c2, shf) = goBlock env' rest final
-          linear = [v | (v, s) <- binds, isLin s]
-          errs = case c2 of
-            Nothing -> []
-            Just cc -> concat [demandOwnership (fromMaybe LU (lookup v binds)) ("linear variable '" ++ v ++ "' used " ++ show (M.findWithDefault 0 v cc) ++ " time(s), expected exactly 1") | v <- linear, M.findWithDefault 0 v cc /= 1]
-          c2' = fmap (\cc -> foldr M.delete cc (map fst binds)) c2
-       in (e1w ++ e2 ++ errs, plus c1 c2', shf)
-    goBlock env (SUnit rhs : rest) final =
-      let (e1, c1, sh) = go env rhs
-          e1d = demandOwnership sh "statement discards a linear value -- bind it and consume it (or drop it explicitly)"
-          (e2, c2, shf) = goBlock env rest final
-       in (e1 ++ e1d ++ e2, plus c1 c2, shf)
-
-    appSpine env e =
-      let (h, args) = flatten e []
-          argRes = map (go env) args
-          argErrs = concat [er | (er, _, _) <- argRes]
-          argCnt = foldl' plus (Just zero) [c | (_, c, _) <- argRes]
-          anyLinArg = any (\(_, _, s) -> isLin s) argRes
-          heldShape = closureShape [s | (_, _, s) <- argRes]
-          -- the callee's own owner, when its body returns a single-use
-          -- closure (heldVar among its obligations)
-          selfHeld g = isNothing (M.lookup g env) && heldVar `elem` M.findWithDefault [] g (liUnres li)
-       in case h of
-            SVar "error" | Nothing <- M.lookup "error" env -> (argErrs, Nothing, LU)
-            SVar g ->
-              -- a PARTIAL application over linear argument(s) is a
-              -- linear PAP: the args are consumed into it (argCnt
-              -- already counts them once) and the PAP itself must be
-              -- applied exactly once.  A saturated call instantiates the
-              -- callee's type variables from the arguments: the result
-              -- carries the ownership that went in, and a variable the
-              -- callee duplicates or discards may not receive an owner.
-              -- Local callbacks shadow globals, just as they do during
-              -- inference and execution. A global with the same spelling
-              -- cannot supply this callback's result shape or constraints.
-              -- A local callable whose arity is known (a function-typed
-              -- parameter, a function name or field bound locally) that
-              -- receives fewer arguments is a partial application: over
-              -- an owner it holds that owner and is single-use.
-              let (sh, full, callErrs) = case M.lookup g env of
-                    Just local -> (LU, maybe True (length args >=) (callableArity local), [])
-                    Nothing -> headShape g [s | (_, _, s) <- argRes]
-                  self = selfHeld g
-                  sh2 = if (anyLinArg || self) && not full then closureShape ([s | (_, _, s) <- argRes] ++ [LL | self]) else sh
-                  (he, hc, _) = go env (SVar g)
-                  -- v1.0 semantics §10 (decided 26 Nov 2026): rendering,
-                  -- drop and send each counted as a linear value's one use
-                  -- and released nothing. Refused; a type variable that
-                  -- reaches them must be instantiated at an unrestricted type.
-                  shapes = [sh' | (_, _, sh') <- argRes]
-                  leakErrs = case g of
-                    _ | isJust (M.lookup g env) -> []
-                    "str" -> concatMap (`demandOwnership` renderLinear) shapes
-                    "print" -> concatMap (`demandOwnership` renderLinear) shapes
-                    "drop" -> concatMap (`demandOwnership` "drop discards a linear value without releasing it; use the type's own consumer (Vector.Lin.free, close, BStr.free, ...)") shapes
-                    "send" -> concatMap (`demandOwnership` "send copies its message, so a linear value would have two owners; move it with sendLinear") (drop 1 shapes)
-                    -- ARC amendment A2: the message must be deeply immutable, so
-                    -- neither a Vector nor anything holding one (or any other
-                    -- linear value) is shared
-                    _ | g `elem` ["sendFrozen", "sendArc"] -> concatMap (`demandOwnership` (g ++ " shares its message without copying it and the receiver reads it while the sender keeps running, so it must be deeply immutable: a linear value (a Vector, or anything holding one) is refused; move it with sendLinear, or send a copy")) (drop 1 shapes)
-                    _ -> []
-               in (argErrs ++ callErrs ++ he ++ leakErrs, plus hc argCnt, sh2)
-            _ ->
-              -- an expression head (a case choosing a function, an
-              -- application returning one, a lambda): when its arity is
-              -- unknown, whatever owners the arguments hand it may be held
-              -- by the result, which is then single-use
-              let (he, hc, hs) = go env h
-                  arity = case h of
-                    SLam ps _ -> Just (length ps)
-                    _ -> callableArity hs
-                  partial = maybe True (length args <) arity
-               in (argErrs ++ he, plus hc argCnt, if anyLinArg && partial then heldShape else LU)
-      where
-        flatten (SApp f a) acc = flatten f (a : acc)
-        flatten (SMark _ f) acc@(_ : _) = flatten f acc
-        flatten f acc = (f, acc)
-
-    headShape g argShapes
-      | Just (retSh, fields) <- M.lookup g (liConSh li),
-        Just ar <- M.lookup g (liConAr li) =
-          (if nargs == ar then substL (bindingsL fields argShapes) LU retSh else LU, nargs >= ar, stored)
-      | Just (ps, r) <- M.lookup g (liSigs li) =
-          let b = bindingsL ps argShapes
-              required = M.findWithDefault [] g (liUnres li)
-              violated = concat [demandOwnership s (unresMessage v) | v <- required, v /= heldVar, isNothing (heldOfVar v), Just s <- [M.lookup v b]]
-              -- a module's definition is spelled `name@hash` here
-              shown = takeWhile (/= '@') g
-              unresMessage v
-                | Just (i, _) <- fnVarInfo v = "'" ++ shown ++ "' may call " ++ (if fnVarNested v then "a function inside its argument #" else "its function argument #") ++ show (1 + i)
-                    ++ " more than once (or never), so it cannot take a single-use closure there (a lambda or partial application that captured a linear value)"
-                | otherwise = "'" ++ shown ++ "' duplicates or discards its argument of type `" ++ v ++ "`, so it cannot take an owned value there"
-              total = length ps + fnResultArity r
-              -- what the result's nested function positions hold: what
-              -- the body showed it keeps there (an owner of its own, or
-              -- the arguments for those symbolic owners)
-              owners = [LL | heldVar `elem` required] ++ [s | r0 <- required, Just v <- [heldOfVar r0], Just s <- [M.lookup v b], isLin s]
-              -- one symbolic owner is the value itself (a callable passed
-              -- through): kept as it is, so it joins with the arm that
-              -- returns it directly
-              heldShape' = case owners of
-                [o] | not (hardLin o) -> o
-                _ -> closureShape owners
-              b' = M.insert heldVar heldShape' b
-           in (if nargs == length ps then substL b' LU r else LU, nargs >= total, violated)
-      | otherwise = (LU, True, [])
-      where
-        nargs = length argShapes
-        -- a single-use closure in a function-typed field is lost to the
-        -- constructed value's type: refused (constrains a callable
-        -- parameter of the enclosing function instead, when symbolic)
-        stored = case M.lookup g (liConFnFields li) of
-          -- each function-typed position on its own: joining two
-          -- unrestricted callables of different arity is not an owner
-          Just templates
-            | held@(_ : _) <- [a | (v, a) <- concat (zipWith matchL templates argShapes), v == fieldVar, isLin a] ->
-                concatMap (`demandOwnership` storedMessage) held
-          _ -> []
-        storedMessage = "constructor '" ++ g' ++ "' cannot store a single-use closure (a lambda or partial application that captured a linear value) in a function-typed field: the field's type cannot say it is single-use; pass the owner as its own field instead"
-          -- (the constructor's spelling without its module hash)
-          where g' = takeWhile (/= '@') g
-    globalShape v
-      | Just (ps, _) <- M.lookup v (liSigs li), null ps, heldVar `elem` M.findWithDefault [] v (liUnres li) = closureShape [LL]
-      | Just (ps, r) <- M.lookup v (liSigs li), null ps = eraseVars r
-      | Just (ps, r) <- M.lookup v (liSigs li) = fnResultShape (length ps + fnResultArity r)
-      | Just (r, as) <- M.lookup v (liConSh li), null as = eraseVars r
-      | otherwise = LU
+globalShape :: LinInfo -> Name -> LShape
+globalShape li v
+  | Just (ps, _) <- M.lookup v (liSigs li), null ps, heldVar `elem` M.findWithDefault [] v (liUnres li) = closureShape [LL]
+  | Just (ps, r) <- M.lookup v (liSigs li), null ps = eraseVars r
+  | Just (ps, r) <- M.lookup v (liSigs li) = fnResultShape (length ps + fnResultArity r)
+  | Just (r, as) <- M.lookup v (liConSh li), null as = eraseVars r
+  | otherwise = LU

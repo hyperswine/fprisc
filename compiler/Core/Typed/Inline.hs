@@ -52,6 +52,7 @@ planListHelpers=planInliningSelected wanted
         (h,_:_) | Var (Global n _)<-exprNode h->listCombinator n
         _->False
 
+listCombinator :: String -> Bool
 listCombinator n=takeWhile (/='@') n `elem` ["map","filter","fold","sum","product","length","range","mapFilter","filterMapped","mapRange","buildRange","foldRange","lengthRange"]
 
 -- The preliminary helper pass has few candidates. Avoid importing/rechecking
@@ -76,6 +77,7 @@ hasListHelperPipeline (Inlining _ _ _ candidates _) input=any (pipeline . functi
 planInlining :: Int -> Int -> Catalog -> Either String Inlining
 planInlining=planInliningSelected (\_ _->True)
 
+planInliningSelected :: (Target -> Template -> Bool) -> Int -> Int -> Catalog -> Either String Inlining
 planInliningSelected select limit loopLimit snapshot=do
   unless (limit>=0 && loopLimit>=0) (Left "typed inline: negative node budget")
   let selected=M.filterWithKey select (catalogTemplates snapshot)

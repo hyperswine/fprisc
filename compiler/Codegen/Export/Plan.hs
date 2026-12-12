@@ -68,6 +68,7 @@ nativeLocations count=do
     native (Calling.HartArgument j)=Right (NativeCell j)
     native (Calling.NamedArgument _)=Left "RV64 export: another target's private argument cell"
 
+rawKind :: CKind -> Bool
 rawKind k=k `elem` [KWord,KAddr,KF64,KF32]
 conversion :: Bool -> CKind -> CSource -> ArgumentConversion
 conversion True k _ | rawKind k=BoxRaw k
@@ -93,6 +94,7 @@ planAdapter=planAdapterWith False
 planUniformAdapter :: FloatABI -> CExportSymbol -> FprEntrySymbol -> Signature -> Either String CheckedAdapter
 planUniformAdapter=planAdapterWith True
 
+planAdapterWith :: Bool -> FloatABI -> CExportSymbol -> FprEntrySymbol -> Signature -> Either String CheckedAdapter
 planAdapterWith wantUniform abi public entry sig=do
   let ks=signatureParams sig
       uniform=wantUniform && any rawKind (signatureResult sig:ks)

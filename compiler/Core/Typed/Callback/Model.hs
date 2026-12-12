@@ -14,6 +14,7 @@ data ClonePlan=ClonePlan Target (S.Set BinderId)
 -- Retain the published accumulator API for library clients.
 spine :: Expr -> [Expr] -> (Expr,[Expr])
 spine = applicationSpineOnto
+evaluated :: M.Map String Int -> Expr -> Bool
 evaluated arities e=case exprNode (unNote e) of
   Var (Local _)->True
   Var (Global n _)->maybe False (>0) (M.lookup n arities)

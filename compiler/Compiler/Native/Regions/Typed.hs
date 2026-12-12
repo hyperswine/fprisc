@@ -22,7 +22,9 @@ import Control.Monad.State.Strict
 import Control.Monad (unless, forM)
 
 data Program=Program Native.NativeCore Turns.Rewrite (M.Map Name R.Function) (S.Set Name)
+programFunctions :: Program -> M.Map Name R.Function
 programFunctions (Program _ _ fs _)=fs
+programHelpers :: Program -> M.Map Name R.Contract
 programHelpers (Program _ _ fs names)=M.map R.functionContract (M.restrictKeys fs names)
 
 -- Later helper-body passes publish and verify a complete changed graph.

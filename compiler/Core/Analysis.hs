@@ -12,6 +12,7 @@ import qualified Data.Map.Strict as M
 import qualified Data.Set as S
 
 -- Alpha equality (formerly Core.Analysis)
+sameFunction :: ([Name], Core) -> ([Name], Core) -> Bool
 sameFunction (ps,a) (qs,b)=length ps==length qs && go (M.fromList (zip ps [0..])) (M.fromList (zip qs [0..])) (length ps) a b
   where
     go left right next x y=case (x,y) of

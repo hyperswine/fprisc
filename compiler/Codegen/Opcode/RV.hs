@@ -13,6 +13,7 @@ data Opcode
   | TreeLeaf Width | TreeOutput Width | TreeNode Width FloatOp | TreeCompare Width CmpOp
   | VectorMax | VectorLanes | VectorSum
   deriving (Eq,Ord,Show)
+name :: Opcode -> String
 name op=case op of
   Literal->"li";Address->"la";Move->"mv";ShiftLeftImmediate->"slli";ShiftRightArithmeticImmediate->"srai"
   AndImmediate->"andi";OrImmediate->"ori";XorImmediate->"xori"

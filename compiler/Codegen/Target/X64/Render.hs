@@ -247,280 +247,347 @@ tlvAddress cell =
 
 renderItem :: X64Config -> Layout -> Bool -> String -> [String] -> [String] -> BumpRefills -> Item -> [String]
 renderItem cfg _ _ fname _ _ _ (ILabel l) = [local (cfgHart cfg) fname l ++ ":"]
-renderItem cfg ly large fname saveLines restores pools (I i) = map indent (go (siOpcode i) (siDefs i) (siUses i))
+renderItem cfg ly large fname saveLines restores pools (I i) =
+  map indent (renderInst env (siOpcode i) (siDefs i) (siUses i))
   where
-    hart = cfgHart cfg
+    env = RenderEnv cfg ly large fname saveLines restores pools i
     indent l = if last l == ':' then l else "    " ++ l
-    lbl = local hart fname
-    reg = \case OP (Phys p) -> '%' : p; o -> error ("X64 render: unplaced operand " ++ show o)
-    byte o = case reg o of
-      "%rax" -> "%al"; "%rcx" -> "%cl"; "%rdx" -> "%dl"; "%rsi" -> "%sil"; "%rdi" -> "%dil"; "%rbx" -> "%bl"
-      p | p `elem` ["%r" ++ show n | n <- [8 :: Int .. 15]] -> p ++ "b"
-      p -> error ("X64 render: no byte register for " ++ p)
-    word32 o = case reg o of
-      "%rax" -> "%eax"; "%rbx" -> "%ebx"; "%rcx" -> "%ecx"; "%rdx" -> "%edx"; "%rsi" -> "%esi"; "%rdi" -> "%edi"
-      p -> p ++ "d"
-    imm = \case OI n -> show n; o -> error ("X64 render: not an immediate " ++ show o)
-    slot ref = show (M.findWithDefault (error "X64 render: missing frame object") ref (lyOffset ly)) ++ "(%rbp)"
-    cc = \case O.Equal -> "e"; O.NotEqual -> "ne"; O.Less -> "l"; O.Greater -> "g"; O.LessEqual -> "le"; O.GreaterEqual -> "ge"; O.Overflow -> "o"; O.NoOverflow -> "no"; O.UnsignedAboveEqual -> "ae"; O.UnsignedBelow -> "b"; O.UnsignedAbove -> "a"; O.UnsignedBelowEqual -> "be"
-    call sym = ["subq $8, %rsp", "call " ++ gsym hart sym, "addq $8, %rsp"]
-    go op ds us = case (op, ds, us) of
-      (O.Common O.BumpAlloc, [d], [OI raw]) | Just c <- bumpCellFor (cfgPolicy cfg) raw -> bump (reg d) c
-      (O.X64 O.Enter, [], []) ->
-        if large then ["movq %rbp, %rax", "movabsq $" ++ show (lyBytes ly) ++ ", %r11",
-                       "subq %r11, %rsp", "leaq 8(%rsp,%r11), %rbp",
-                       "movq %rax, -16(%rbp)", "movq %r10, -24(%rbp)"]
-        else ["subq $" ++ show (lyBytes ly) ++ ", %rsp",
-         "movq %rbp, " ++ show (lyBytes ly - 8) ++ "(%rsp)",
-         "leaq " ++ show (lyBytes ly + 8) ++ "(%rsp), %rbp"]
-      (O.X64 O.Save, [], []) -> saveLines
-      (O.Common O.Params, _, []) -> [] -- the parameters are where the ABI put them
-      (O.Common O.LoadCell, [d], [OC cell]) -> loadCell (ArgumentCell cell) (reg d)
-      -- movq loads and stores an xmm register as well as a word
-      (O.X64 O.FrameLoad, [d], [OF ref 0]) -> ["movq " ++ slot ref ++ ", " ++ reg d]
-      (O.X64 O.FrameStore, [], [s, OF ref 0]) -> ["movq " ++ reg s ++ ", " ++ slot ref]
-      (O.Common O.StoreCell, [], [s, OC cell]) -> storeCell (ArgumentCell cell) (reg s)
-      -- the hart block in whichever scratch register the value is not in
-      -- (a spilled value is reloaded into %r10, the allocator's first
-      -- scratch: the merge, docs/2026-10-21-TYPED-IR-MERGE.md)
-      (O.Common O.StoreSpill, [], [s, OI j]) -> let h = if reg s == "%r10" then "%r11" else "%r10" in
-        loadCell HartPointer h ++ ["movq " ++ reg s ++ ", " ++ show (8 * (1 + j)) ++ "(" ++ h ++ ")"]
-      (O.Common O.LoadSpill, [d], [OI j]) -> loadCell HartPointer (reg d) ++ ["movq " ++ show (8 * (1 + j)) ++ "(" ++ reg d ++ "), " ++ reg d]
-      (O.X64 O.Move, [d], [s]) -> ["movq " ++ reg s ++ ", " ++ reg d]
-      (O.X64 O.FloatMove, [d], [s]) -> [fmove s d]
-      -- +0.0 by xorps (no flags touched), anything else from the literals
-      (O.X64 O.FloatLiteral, [d], [OI 0]) -> ["xorps " ++ reg d ++ ", " ++ reg d]
-      (O.X64 O.FloatLiteral, [d], [OI n]) -> ["movsd " ++ local hart fname (floatLiteralLabel n) ++ "(%rip), " ++ reg d]
-      -- the shortest move that makes the constant (none touches the flags:
-      -- a fused compare may sit between its test and its branch): a 32-bit
-      -- move zero-extends, a quad move sign-extends 32 bits, movabs the rest
-      (O.X64 O.Literal, [d], [OI n])
-        | n >= 0, n < 2 ^ (32 :: Int) -> ["movl $" ++ show n ++ ", " ++ word32 d]
-        | n >= -(2 ^ (31 :: Int)), n < 0 -> ["movq $" ++ show n ++ ", " ++ reg d]
-        | otherwise -> ["movabsq $" ++ show n ++ ", " ++ reg d]
-      (O.X64 O.Address, [d], [OAddr s]) -> ["leaq " ++ gsym hart (addressName s) ++ "(%rip), " ++ reg d]
-      -- three-address forms through the address unit: no tie to a source's
-      -- register and the flags untouched
-      (O.X64 O.AddImmediate, [d], [s, n]) -> ["leaq " ++ imm n ++ "(" ++ reg s ++ "), " ++ reg d]
-      (O.X64 O.TagWord, [d], [s]) -> ["leaq 1(" ++ reg s ++ "," ++ reg s ++ "), " ++ reg d]
-      (O.X64 O.LoadByteIndexed, [d], [base, index, n]) -> ["movzbq " ++ imm n ++ "(" ++ reg base ++ "," ++ reg index ++ "), " ++ reg d]
-      (O.X64 O.LoadByte, [d], [base, n]) -> ["movzbq " ++ imm n ++ "(" ++ reg base ++ "), " ++ reg d]
-      (O.X64 O.LoadField, [d], [base, n]) -> ["movq " ++ imm n ++ "(" ++ reg base ++ "), " ++ reg d]
-      (O.X64 O.StoreField, [], [base, value, n]) -> ["movq " ++ reg value ++ ", " ++ imm n ++ "(" ++ reg base ++ ")"]
-      (O.X64 O.StoreHeader, [], [base, value, n]) -> ["movl " ++ word32 value ++ ", " ++ imm n ++ "(" ++ reg base ++ ")"]
-      (O.X64 O.LoadSigned32, [d], [s, n]) -> ["movslq " ++ imm n ++ "(" ++ reg s ++ "), " ++ reg d]
-      (O.X64 O.SignExtend63, [d], [_, _]) -> ["shlq $1, " ++ reg d, "sarq $1, " ++ reg d]
-      (O.X64 O.PairLoad, [], [base, OI n]) -> ["movdqu (" ++ reg base ++ "), %xmm" ++ show n]
-      (O.X64 O.PairStore, [], [base, OI n]) -> ["movdqu %xmm" ++ show n ++ ", (" ++ reg base ++ ")"]
-      (O.X64 O.PairDuplicate, [], [src, OI n]) -> ["movq " ++ reg src ++ ", %xmm" ++ show n, "punpcklqdq %xmm" ++ show n ++ ", %xmm" ++ show n]
-      (O.X64 (O.PairBinary pop), [], [OI d, OI a, OI b]) ->
-        ["movdqa %xmm" ++ show a ++ ", %xmm" ++ show d, O.simdMnemonic pop ++ " %xmm" ++ show b ++ ", %xmm" ++ show d]
-      -- Widths and operations retain their constructors through allocation.
-      (O.X64 (O.TreeCompare w c), [d], []) ->
-        let (x, y, pred') = comparison c "%xmm8" "%xmm9"
-         in ["cmp" ++ pred' ++ suffix w ++ " " ++ y ++ ", " ++ x,
-             moveOut w x d, "andq $1, " ++ reg d]
-      (O.X64 (O.TreeLeaf O.WordBits w), [], [x, OI n]) -> [moveIn w x ("%xmm" ++ show (8 + n))]
-      (O.X64 (O.TreeOutput O.WordBits w), [d], [OI n]) -> [moveOut w ("%xmm" ++ show (8 + n)) d]
-      (O.X64 (O.TreeLeaf O.FloatRegisters _), [], [x, OI n]) -> ["movapd " ++ reg x ++ ", %xmm" ++ show (8 + n)]
-      (O.X64 (O.TreeOutput O.FloatRegisters _), [d], [OI n]) -> ["movapd %xmm" ++ show (8 + n) ++ ", " ++ reg d]
-      (O.X64 (O.TreeTest w c), [], []) ->
-        [if c `elem` [Gt, Ge] then "ucomi" ++ suffix w ++ " %xmm9, %xmm8" else "ucomi" ++ suffix w ++ " %xmm8, %xmm9"]
-      (O.X64 (O.TreeNode w fop), [], [OI n]) ->
-        [O.floatName fop ++ suffix w ++ " %xmm" ++ show (9 + n) ++ ", %xmm" ++ show (8 + n)]
-      (O.X64 (O.IntToFloat O.WordBits), [d], [a]) -> ["cvtsi2sdq " ++ reg a ++ ", %xmm14", "movq %xmm14, " ++ reg d]
-      -- cleared first: cvtsi2sd writes only the low lane and would wait on
-      -- the register's previous value
-      (O.X64 (O.IntToFloat O.FloatRegisters), [d], [a]) -> ["xorps " ++ reg d ++ ", " ++ reg d, "cvtsi2sdq " ++ reg a ++ ", " ++ reg d]
-      -- two-address SSE: the result in d after a copy of a, or the operands
-      -- swapped when d holds b and the operation commutes; sqrt reads b only
-      (O.X64 (O.FloatBinary O.FloatRegisters w fop), [d], [a, b])
-        | fop == FSqrt -> [O.floatName fop ++ suffix w ++ " " ++ reg b ++ ", " ++ reg d]
-        | reg d == reg a -> [O.floatName fop ++ suffix w ++ " " ++ reg b ++ ", " ++ reg d]
-        | reg d /= reg b -> [fmove a d, O.floatName fop ++ suffix w ++ " " ++ reg b ++ ", " ++ reg d]
-        | fop `elem` [FAdd, FMul] -> [O.floatName fop ++ suffix w ++ " " ++ reg a ++ ", " ++ reg d]
-        | otherwise -> [fmove a (OP (Phys "xmm15")), O.floatName fop ++ suffix w ++ " " ++ reg b ++ ", %xmm15", fmove (OP (Phys "xmm15")) d]
-      (O.X64 (O.FloatCompare O.FloatRegisters w c), [d], [a, b]) ->
-        let (x, y, pred') = comparison c a b
-         in [fmove x (OP (Phys "xmm15")),
-             "cmp" ++ pred' ++ suffix w ++ " " ++ reg y ++ ", %xmm15",
-             moveOut w "%xmm15" d, "andq $1, " ++ reg d]
-      (O.X64 (O.FloatTest O.FloatRegisters w), [], [l, r']) -> ["ucomi" ++ suffix w ++ " " ++ reg r' ++ ", " ++ reg l]
-      (O.X64 (O.FloatTest O.WordBits w), [], [l, r']) ->
-        [moveIn w l "%xmm14", moveIn w r' "%xmm15", "ucomi" ++ suffix w ++ " %xmm15, %xmm14"]
-      (O.X64 (O.FloatBinary O.WordBits w fop), [d], [a, b]) ->
-        [moveIn w a "%xmm14", moveIn w b "%xmm15",
-         O.floatName fop ++ suffix w ++ " %xmm15, %xmm14", moveOut w "%xmm14" d]
-      -- Ordered predicates are false for NaN; inequality is true. gt/ge
-      -- compare swapped operands, preserving the reference evaluator's rule.
-      (O.X64 (O.FloatCompare O.WordBits w c), [d], [a, b]) ->
-        let (x, y, pred') = comparison c a b
-         in [moveIn w x "%xmm14", moveIn w y "%xmm15",
-             "cmp" ++ pred' ++ suffix w ++ " %xmm15, %xmm14",
-             moveOut w "%xmm14" d, "andq $1, " ++ reg d]
-      (O.X64 o, [d], [_, n]) | Just mnemonic <- immediateMnemonic o ->
-        [mnemonic ++ " $" ++ imm n ++ ", " ++ reg d]
-      (O.X64 o, [d], [_, b]) | Just mnemonic <- binaryMnemonic o ->
-        [mnemonic ++ " " ++ reg b ++ ", " ++ reg d]
-      (O.X64 O.ShiftLeft, [d], [_, c]) -> ["shlq " ++ byte c ++ ", " ++ reg d]
-      (O.X64 O.ShiftRight, [d], [_, c]) -> ["shrq " ++ byte c ++ ", " ++ reg d]
-      (O.X64 O.Divide, [_], [_, b]) -> ["cqto", "idivq " ++ reg b]
-      (O.X64 O.Compare, [], [a, b]) -> ["cmpq " ++ reg b ++ ", " ++ reg a]
-      (O.X64 O.CompareImmediate, [], [a, n]) -> ["cmpq $" ++ imm n ++ ", " ++ reg a]
-      (O.X64 O.TestImmediate, [], [a, n]) -> ["testq $" ++ imm n ++ ", " ++ reg a]
-      (O.X64 (O.Set c), [d], []) -> ["set" ++ cc c ++ " " ++ byte d, "movzbq " ++ byte d ++ ", " ++ reg d]
-      (O.X64 (O.Select c), [d], [_, a]) -> ["cmov" ++ cc c ++ " " ++ reg a ++ ", " ++ reg d]
-      (O.X64 (O.Branch c), [], [OL l]) -> ["j" ++ cc c ++ " " ++ lbl l]
-      (O.X64 O.BranchZero, [], [v, OL l]) -> ["testq " ++ reg v ++ ", " ++ reg v, "jz " ++ lbl l]
-      (O.X64 O.BranchNonzero, [], [v, OL l]) -> ["testq " ++ reg v ++ ", " ++ reg v, "jnz " ++ lbl l]
-      (O.X64 O.Jump, [], [OL l]) -> ["jmp " ++ lbl l]
-      (O.Common O.JumpLoop, [], [OL l]) -> ["jmp " ++ lbl l]
-      (O.X64 O.Call, _, OCode s : _) | keepingCall i, KeepsLive live <- siAnnotation i -> keepInline (codeName s) live
-      (O.X64 O.Call, _, OCode s : _) | keepingCall i -> ["subq $8, %rsp", "call " ++ lbl (keepingLabel (codeName s)), "addq $8, %rsp"]
-      (O.X64 O.Call, _, OCode s : _) -> call (codeName s)
-      (O.X64 O.Push, [], [v]) -> ["subq $16, %rsp", "movq " ++ reg v ++ ", (%rsp)"]
-      (O.X64 O.ApplyN, [_], [OI n]) | n >= 1 && n <= 6 ->
-        -- a function value applied to exactly the arguments it still needs
-        -- is called directly when it holds at most two captured arguments
-        -- and its arity fits the six argument registers: the A64 fast path
-        -- (runtime.c fpr_applyN does the same through callf, which is what
-        -- every other case still reaches).  pap_t is tid/var, fn @8, arity
-        -- @16, nargs @24, captured args @32; captured args go first, then
-        -- the pushed ones.  The callee's entry tick charges its own fuel, as
-        -- it does when callf calls it; Bounds counts every line printed here.
-        let held = [h | h <- [0, 1, 2], n + h <= 6]
-            label h = show (5 + h)
-            argReg k = ["%rdi", "%rsi", "%rdx", "%rcx", "%r8", "%r9"] !! fromIntegral k
-            explicit h = ["movq " ++ show (16 * (n - 1 - i')) ++ "(%rsp), " ++ argReg (h + i') | i' <- [0 .. n - 1]]
-            captured h = ["movq " ++ show (32 + 8 * k) ++ "(%rax), " ++ argReg k | k <- [0 .. h - 1]]
-            arm h = [label h ++ ":", "movq 8(%rax), %r11"] ++ explicit h ++ captured h
-              ++ ["subq $8, %rsp", "call *%r11", "addq $8, %rsp", "jmp 2f"]
-         in [ "movq " ++ show (16 * n) ++ "(%rsp), %rax", "testq $7, %rax", "jnz 1f",
-              "cmpl $9001, (%rax)", "jne 1f",
-              "movq 16(%rax), %r10", "subq 24(%rax), %r10", "cmpq $" ++ show n ++ ", %r10", "jne 1f",
-              "movq 24(%rax), %r10" ]
-            ++ concat [["cmpq $" ++ show h ++ ", %r10", "je " ++ label h ++ "f"] | h <- held]
-            ++ ["jmp 1f"]
-            ++ concatMap arm held
-            ++ ["1:", "movq %rsp, %rdx", "movq $" ++ show n ++ ", %rsi", "movq " ++ show (16 * n) ++ "(%rsp), %rdi"]
-            ++ call (Call.runtimeName Call.ApplyEntry) ++ ["2:", "addq $" ++ show (16 * (n + 1)) ++ ", %rsp"]
-      (O.X64 O.ApplyN, [_], [OI n]) -> ["movq %rsp, %rdx", "movq $" ++ show n ++ ", %rsi", "movq " ++ show (16 * n) ++ "(%rsp), %rdi"]
-        ++ call (Call.runtimeName Call.ApplyEntry) ++ ["addq $" ++ show (16 * (n + 1)) ++ ", %rsp"]
-      (O.X64 O.Panic, [], [OAddr s]) -> ("leaq " ++ gsym hart (addressName s) ++ "(%rip), %rdi") : call (Call.runtimeName Call.PanicEntry)
-      (O.X64 O.Ret, [], values) | not (null values), length values <= 8 -> epilogue ++ ["ret"]
-      (O.Common O.TailJump, [], OCode s : _) -> epilogue ++ ["jmp " ++ gsym hart (codeName s)]
-      (O.Common O.EntryCheckTick, _, us') -> hartRead ++ stackCheck ++ tickN (tickWeightOf us')
-      (O.Common O.EntryCheck, _, _) -> hartRead ++ stackCheck
-      (O.Common O.EntryTick, _, us') -> hartRead ++ tickN (tickWeightOf us')
-      (O.Common O.TickN, _, us') -> hartRead ++ tickN (tickWeightOf us')
-      _ -> error ("X64 render: no form for " ++ show (op, ds, us))
-    suffix O.Float64 = "sd"
-    suffix O.Float32 = "ss"
-    -- between two xmm registers the whole register; a word through movq
-    fmove a d
-      | isXmm a && isXmm d = "movapd " ++ reg a ++ ", " ++ reg d
-      | otherwise = "movq " ++ reg a ++ ", " ++ reg d
-    isXmm o = take 4 (reg o) == "%xmm"
-    moveIn O.Float64 x dst = "movq " ++ reg x ++ ", " ++ dst
-    moveIn O.Float32 x dst = "movd " ++ word32 x ++ ", " ++ dst
-    moveOut O.Float64 src d = "movq " ++ src ++ ", " ++ reg d
-    moveOut O.Float32 src d = "movd " ++ src ++ ", " ++ word32 d
-    comparison c a b = case c of
-      Lt -> (a, b, "lt"); Le -> (a, b, "le"); Gt -> (b, a, "lt"); Ge -> (b, a, "le"); Eq -> (a, b, "eq"); Ne -> (a, b, "neq")
-    immediateMnemonic iop = case iop of
-      O.ShiftLeftImmediate -> Just "shlq"; O.ShiftRightArithmeticImmediate -> Just "sarq"
-      O.OrImmediate -> Just "orq"; O.AndImmediate -> Just "andq"; O.XorImmediate -> Just "xorq"
-      _ -> Nothing
-    binaryMnemonic bop = case bop of
-      O.Add -> Just "addq"; O.Subtract -> Just "subq"; O.Multiply -> Just "imulq"
-      O.And -> Just "andq"; O.Or -> Just "orq"; O.Xor -> Just "xorq"
-      _ -> Nothing
-    -- the callee-saved registers come back first (rbp-relative, so after a
-    -- stack-segment change they still read the frame they were saved in)
-    -- a return the shrink-wrapped save point does not dominate restores
-    -- nothing (C9 stage 1); the short form pops the saved frame pointer
-    -- from where the prologue stored it (rbp - 16, below the return PC)
-    epilogue = (if siAnnotation i == SkipRestores then [] else restores)
-      ++ if cfgFrames cfg && not large then ["leaq -16(%rbp), %rsp", "popq %rbp"]
-         else ["movq %rbp, %r11", "movq -16(%rbp), %rbp"]
-              ++ [if large then "movq -24(%r11), %rsp" else "leaq -8(%r11), %rsp"]
-    -- the live-set form of a preserving call: the live caller-saved words
-    -- pushed, the live xmm values below them, one alignment word when the
-    -- count is even (the body runs at rsp 8 mod 16), then the C entry
-    keepInline sym live =
-      let gs = [p | Phys p <- live, M.lookup p x64RegisterClasses == Just GPR, Phys p `elem` callerSaved]
-          fs = [p | Phys p <- live, M.lookup p x64RegisterClasses == Just FPR]
-          pad = if even (length gs + length fs) then 8 else 0
-          below = 8 * length fs + pad
-       in ["pushq %" ++ g | g <- gs]
-          ++ ["subq $" ++ show below ++ ", %rsp" | below > 0]
-          ++ ["movq %" ++ f ++ ", " ++ show (8 * k) ++ "(%rsp)" | (k, f) <- zip [0 :: Int ..] fs]
-          ++ ["call " ++ gsym hart sym]
-          ++ ["movq " ++ show (8 * k) ++ "(%rsp), %" ++ f | (k, f) <- zip [0 :: Int ..] fs]
-          ++ ["addq $" ++ show below ++ ", %rsp" | below > 0]
-          ++ ["popq %" ++ g | g <- reverse gs]
-    -- QOS publishes the host TLS displacement, shared by all hart threads.
-    -- The borrow block is {hart, a6, a7}; never use the app's ELF TLS offsets.
-    loadCell = loadCellFor hart
-    storeCell = storeCellFor hart
-    hartRead = loadCell HartPointer "%r10"
-    parkArgs save = ["movq " ++ (if save then reg o ++ ", " ++ slot ref else slot ref ++ ", " ++ reg o)
-      | (n, o) <- zip [0 ..] (siDefs i), let ref = FrameRef (entrySlot n)]
-    stackCheck =
-      ["leaq 8(%rsp), %r11", "subq 456(%r10), %r11", "cmpq 464(%r10), %r11", "jb " ++ lbl (entryLabel i StackReady)]
-      ++ parkArgs True ++ call (Call.runtimeName (if Call.runtimeEvent Call.GrowStackSaveEntry `elem` siCalls i then Call.GrowStackSaveEntry else Call.GrowStackEntry))
+
+-- Helpers
+
+data RenderEnv = RenderEnv
+  { reCfg :: X64Config,
+    reLayout :: Layout,
+    reLarge :: Bool,
+    reFname :: String,
+    reSaveLines :: [String],
+    reRestores :: [String],
+    rePools :: BumpRefills,
+    reInst :: SInstr
+  }
+
+renderInst :: RenderEnv -> O.Opcode -> [Operand] -> [Operand] -> [String]
+renderInst env op ds us = case (op, ds, us) of
+  (O.Common O.BumpAlloc, [d], [OI raw]) | Just c <- bumpCellFor (cfgPolicy (reCfg env)) raw -> x64Bump env (x64Reg d) c
+  (O.X64 O.Enter, [], []) ->
+    if reLarge env then ["movq %rbp, %rax", "movabsq $" ++ show (lyBytes (reLayout env)) ++ ", %r11",
+                         "subq %r11, %rsp", "leaq 8(%rsp,%r11), %rbp",
+                         "movq %rax, -16(%rbp)", "movq %r10, -24(%rbp)"]
+    else ["subq $" ++ show (lyBytes (reLayout env)) ++ ", %rsp",
+          "movq %rbp, " ++ show (lyBytes (reLayout env) - 8) ++ "(%rsp)",
+          "leaq " ++ show (lyBytes (reLayout env) + 8) ++ "(%rsp), %rbp"]
+  (O.X64 O.Save, [], []) -> reSaveLines env
+  (O.Common O.Params, _, []) -> [] -- the parameters are where the ABI put them
+  (O.Common O.LoadCell, [d], [OC cell]) -> loadCellFor hart (ArgumentCell cell) (x64Reg d)
+  -- movq loads and stores an xmm register as well as a word
+  (O.X64 O.FrameLoad, [d], [OF ref 0]) -> ["movq " ++ x64Slot env ref ++ ", " ++ x64Reg d]
+  (O.X64 O.FrameStore, [], [s, OF ref 0]) -> ["movq " ++ x64Reg s ++ ", " ++ x64Slot env ref]
+  (O.Common O.StoreCell, [], [s, OC cell]) -> storeCellFor hart (ArgumentCell cell) (x64Reg s)
+  -- the hart block in whichever scratch register the value is not in
+  -- (a spilled value is reloaded into %r10, the allocator's first
+  -- scratch: the merge, docs/2026-10-21-TYPED-IR-MERGE.md)
+  (O.Common O.StoreSpill, [], [s, OI j]) -> let h = if x64Reg s == "%r10" then "%r11" else "%r10" in
+    loadCellFor hart HartPointer h ++ ["movq " ++ x64Reg s ++ ", " ++ show (8 * (1 + j)) ++ "(" ++ h ++ ")"]
+  (O.Common O.LoadSpill, [d], [OI j]) -> loadCellFor hart HartPointer (x64Reg d) ++ ["movq " ++ show (8 * (1 + j)) ++ "(" ++ x64Reg d ++ "), " ++ x64Reg d]
+  (O.X64 O.Move, [d], [s]) -> ["movq " ++ x64Reg s ++ ", " ++ x64Reg d]
+  (O.X64 O.FloatMove, [d], [s]) -> [x64Fmove s d]
+  -- +0.0 by xorps (no flags touched), anything else from the literals
+  (O.X64 O.FloatLiteral, [d], [OI 0]) -> ["xorps " ++ x64Reg d ++ ", " ++ x64Reg d]
+  (O.X64 O.FloatLiteral, [d], [OI n]) -> ["movsd " ++ local hart (reFname env) (floatLiteralLabel n) ++ "(%rip), " ++ x64Reg d]
+  -- the shortest move that makes the constant (none touches the flags:
+  -- a fused compare may sit between its test and its branch): a 32-bit
+  -- move zero-extends, a quad move sign-extends 32 bits, movabs the rest
+  (O.X64 O.Literal, [d], [OI n])
+    | n >= 0, n < 2 ^ (32 :: Int) -> ["movl $" ++ show n ++ ", " ++ x64Word32 d]
+    | n >= -(2 ^ (31 :: Int)), n < 0 -> ["movq $" ++ show n ++ ", " ++ x64Reg d]
+    | otherwise -> ["movabsq $" ++ show n ++ ", " ++ x64Reg d]
+  (O.X64 O.Address, [d], [OAddr s]) -> ["leaq " ++ gsym hart (addressName s) ++ "(%rip), " ++ x64Reg d]
+  -- three-address forms through the address unit: no tie to a source's
+  -- register and the flags untouched
+  (O.X64 O.AddImmediate, [d], [s, n]) -> ["leaq " ++ x64Imm n ++ "(" ++ x64Reg s ++ "), " ++ x64Reg d]
+  (O.X64 O.TagWord, [d], [s]) -> ["leaq 1(" ++ x64Reg s ++ "," ++ x64Reg s ++ "), " ++ x64Reg d]
+  (O.X64 O.LoadByteIndexed, [d], [base, index, n]) -> ["movzbq " ++ x64Imm n ++ "(" ++ x64Reg base ++ "," ++ x64Reg index ++ "), " ++ x64Reg d]
+  (O.X64 O.LoadByte, [d], [base, n]) -> ["movzbq " ++ x64Imm n ++ "(" ++ x64Reg base ++ "), " ++ x64Reg d]
+  (O.X64 O.LoadField, [d], [base, n]) -> ["movq " ++ x64Imm n ++ "(" ++ x64Reg base ++ "), " ++ x64Reg d]
+  (O.X64 O.StoreField, [], [base, value, n]) -> ["movq " ++ x64Reg value ++ ", " ++ x64Imm n ++ "(" ++ x64Reg base ++ ")"]
+  (O.X64 O.StoreHeader, [], [base, value, n]) -> ["movl " ++ x64Word32 value ++ ", " ++ x64Imm n ++ "(" ++ x64Reg base ++ ")"]
+  (O.X64 O.LoadSigned32, [d], [s, n]) -> ["movslq " ++ x64Imm n ++ "(" ++ x64Reg s ++ "), " ++ x64Reg d]
+  (O.X64 O.SignExtend63, [d], [_, _]) -> ["shlq $1, " ++ x64Reg d, "sarq $1, " ++ x64Reg d]
+  (O.X64 O.PairLoad, [], [base, OI n]) -> ["movdqu (" ++ x64Reg base ++ "), %xmm" ++ show n]
+  (O.X64 O.PairStore, [], [base, OI n]) -> ["movdqu %xmm" ++ show n ++ ", (" ++ x64Reg base ++ ")"]
+  (O.X64 O.PairDuplicate, [], [src, OI n]) -> ["movq " ++ x64Reg src ++ ", %xmm" ++ show n, "punpcklqdq %xmm" ++ show n ++ ", %xmm" ++ show n]
+  (O.X64 (O.PairBinary pop), [], [OI d, OI a, OI b]) ->
+    ["movdqa %xmm" ++ show a ++ ", %xmm" ++ show d, O.simdMnemonic pop ++ " %xmm" ++ show b ++ ", %xmm" ++ show d]
+  -- Widths and operations retain their constructors through allocation.
+  (O.X64 (O.TreeCompare w c), [d], []) ->
+    let (x, y, pred') = x64Comparison c "%xmm8" "%xmm9"
+     in ["cmp" ++ pred' ++ x64Suffix w ++ " " ++ y ++ ", " ++ x,
+         x64MoveOut w x d, "andq $1, " ++ x64Reg d]
+  (O.X64 (O.TreeLeaf O.WordBits w), [], [x, OI n]) -> [x64MoveIn w x ("%xmm" ++ show (8 + n))]
+  (O.X64 (O.TreeOutput O.WordBits w), [d], [OI n]) -> [x64MoveOut w ("%xmm" ++ show (8 + n)) d]
+  (O.X64 (O.TreeLeaf O.FloatRegisters _), [], [x, OI n]) -> ["movapd " ++ x64Reg x ++ ", %xmm" ++ show (8 + n)]
+  (O.X64 (O.TreeOutput O.FloatRegisters _), [d], [OI n]) -> ["movapd %xmm" ++ show (8 + n) ++ ", " ++ x64Reg d]
+  (O.X64 (O.TreeTest w c), [], []) ->
+    [if c `elem` [Gt, Ge] then "ucomi" ++ x64Suffix w ++ " %xmm9, %xmm8" else "ucomi" ++ x64Suffix w ++ " %xmm8, %xmm9"]
+  (O.X64 (O.TreeNode w fop), [], [OI n]) ->
+    [O.floatName fop ++ x64Suffix w ++ " %xmm" ++ show (9 + n) ++ ", %xmm" ++ show (8 + n)]
+  (O.X64 (O.IntToFloat O.WordBits), [d], [a]) -> ["cvtsi2sdq " ++ x64Reg a ++ ", %xmm14", "movq %xmm14, " ++ x64Reg d]
+  -- cleared first: cvtsi2sd writes only the low lane and would wait on
+  -- the register's previous value
+  (O.X64 (O.IntToFloat O.FloatRegisters), [d], [a]) -> ["xorps " ++ x64Reg d ++ ", " ++ x64Reg d, "cvtsi2sdq " ++ x64Reg a ++ ", " ++ x64Reg d]
+  -- two-address SSE: the result in d after a copy of a, or the operands
+  -- swapped when d holds b and the operation commutes; sqrt reads b only
+  (O.X64 (O.FloatBinary O.FloatRegisters w fop), [d], [a, b])
+    | fop == FSqrt -> [O.floatName fop ++ x64Suffix w ++ " " ++ x64Reg b ++ ", " ++ x64Reg d]
+    | x64Reg d == x64Reg a -> [O.floatName fop ++ x64Suffix w ++ " " ++ x64Reg b ++ ", " ++ x64Reg d]
+    | x64Reg d /= x64Reg b -> [x64Fmove a d, O.floatName fop ++ x64Suffix w ++ " " ++ x64Reg b ++ ", " ++ x64Reg d]
+    | fop `elem` [FAdd, FMul] -> [O.floatName fop ++ x64Suffix w ++ " " ++ x64Reg a ++ ", " ++ x64Reg d]
+    | otherwise -> [x64Fmove a (OP (Phys "xmm15")), O.floatName fop ++ x64Suffix w ++ " " ++ x64Reg b ++ ", %xmm15", x64Fmove (OP (Phys "xmm15")) d]
+  (O.X64 (O.FloatCompare O.FloatRegisters w c), [d], [a, b]) ->
+    let (x, y, pred') = x64Comparison c a b
+     in [x64Fmove x (OP (Phys "xmm15")),
+         "cmp" ++ pred' ++ x64Suffix w ++ " " ++ x64Reg y ++ ", %xmm15",
+         x64MoveOut w "%xmm15" d, "andq $1, " ++ x64Reg d]
+  (O.X64 (O.FloatTest O.FloatRegisters w), [], [l, r']) -> ["ucomi" ++ x64Suffix w ++ " " ++ x64Reg r' ++ ", " ++ x64Reg l]
+  (O.X64 (O.FloatTest O.WordBits w), [], [l, r']) ->
+    [x64MoveIn w l "%xmm14", x64MoveIn w r' "%xmm15", "ucomi" ++ x64Suffix w ++ " %xmm15, %xmm14"]
+  (O.X64 (O.FloatBinary O.WordBits w fop), [d], [a, b]) ->
+    [x64MoveIn w a "%xmm14", x64MoveIn w b "%xmm15",
+     O.floatName fop ++ x64Suffix w ++ " %xmm15, %xmm14", x64MoveOut w "%xmm14" d]
+  -- Ordered predicates are false for NaN; inequality is true. gt/ge
+  -- compare swapped operands, preserving the reference evaluator's rule.
+  (O.X64 (O.FloatCompare O.WordBits w c), [d], [a, b]) ->
+    let (x, y, pred') = x64Comparison c a b
+     in [x64MoveIn w x "%xmm14", x64MoveIn w y "%xmm15",
+         "cmp" ++ pred' ++ x64Suffix w ++ " %xmm15, %xmm14",
+         x64MoveOut w "%xmm14" d, "andq $1, " ++ x64Reg d]
+  (O.X64 o, [d], [_, n]) | Just mnemonic <- x64ImmediateMnemonic o ->
+    [mnemonic ++ " $" ++ x64Imm n ++ ", " ++ x64Reg d]
+  (O.X64 o, [d], [_, b]) | Just mnemonic <- x64BinaryMnemonic o ->
+    [mnemonic ++ " " ++ x64Reg b ++ ", " ++ x64Reg d]
+  (O.X64 O.ShiftLeft, [d], [_, c]) -> ["shlq " ++ x64Byte c ++ ", " ++ x64Reg d]
+  (O.X64 O.ShiftRight, [d], [_, c]) -> ["shrq " ++ x64Byte c ++ ", " ++ x64Reg d]
+  (O.X64 O.Divide, [_], [_, b]) -> ["cqto", "idivq " ++ x64Reg b]
+  (O.X64 O.Compare, [], [a, b]) -> ["cmpq " ++ x64Reg b ++ ", " ++ x64Reg a]
+  (O.X64 O.CompareImmediate, [], [a, n]) -> ["cmpq $" ++ x64Imm n ++ ", " ++ x64Reg a]
+  (O.X64 O.TestImmediate, [], [a, n]) -> ["testq $" ++ x64Imm n ++ ", " ++ x64Reg a]
+  (O.X64 (O.Set c), [d], []) -> ["set" ++ x64Cc c ++ " " ++ x64Byte d, "movzbq " ++ x64Byte d ++ ", " ++ x64Reg d]
+  (O.X64 (O.Select c), [d], [_, a]) -> ["cmov" ++ x64Cc c ++ " " ++ x64Reg a ++ ", " ++ x64Reg d]
+  (O.X64 (O.Branch c), [], [OL l]) -> ["j" ++ x64Cc c ++ " " ++ local hart (reFname env) l]
+  (O.X64 O.BranchZero, [], [v, OL l]) -> ["testq " ++ x64Reg v ++ ", " ++ x64Reg v, "jz " ++ local hart (reFname env) l]
+  (O.X64 O.BranchNonzero, [], [v, OL l]) -> ["testq " ++ x64Reg v ++ ", " ++ x64Reg v, "jnz " ++ local hart (reFname env) l]
+  (O.X64 O.Jump, [], [OL l]) -> ["jmp " ++ local hart (reFname env) l]
+  (O.Common O.JumpLoop, [], [OL l]) -> ["jmp " ++ local hart (reFname env) l]
+  (O.X64 O.Call, _, OCode s : _) | keepingCall (reInst env), KeepsLive live <- siAnnotation (reInst env) -> x64KeepInline hart (codeName s) live
+  (O.X64 O.Call, _, OCode s : _) | keepingCall (reInst env) -> ["subq $8, %rsp", "call " ++ local hart (reFname env) (keepingLabel (codeName s)), "addq $8, %rsp"]
+  (O.X64 O.Call, _, OCode s : _) -> x64Call hart (codeName s)
+  (O.X64 O.Push, [], [v]) -> ["subq $16, %rsp", "movq " ++ x64Reg v ++ ", (%rsp)"]
+  (O.X64 O.ApplyN, [_], [OI n]) | n >= 1 && n <= 6 -> x64ApplyNFast hart n
+  (O.X64 O.ApplyN, [_], [OI n]) -> ["movq %rsp, %rdx", "movq $" ++ show n ++ ", %rsi", "movq " ++ show (16 * n) ++ "(%rsp), %rdi"]
+    ++ x64Call hart (Call.runtimeName Call.ApplyEntry) ++ ["addq $" ++ show (16 * (n + 1)) ++ ", %rsp"]
+  (O.X64 O.Panic, [], [OAddr s]) -> ("leaq " ++ gsym hart (addressName s) ++ "(%rip), %rdi") : x64Call hart (Call.runtimeName Call.PanicEntry)
+  (O.X64 O.Ret, [], values) | not (null values), length values <= 8 -> x64Epilogue env ++ ["ret"]
+  (O.Common O.TailJump, [], OCode s : _) -> x64Epilogue env ++ ["jmp " ++ gsym hart (codeName s)]
+  (O.Common O.EntryCheckTick, _, us') -> loadCellFor hart HartPointer "%r10" ++ x64StackCheck env ++ x64TickN env (tickWeightOf us')
+  (O.Common O.EntryCheck, _, _) -> loadCellFor hart HartPointer "%r10" ++ x64StackCheck env
+  (O.Common O.EntryTick, _, us') -> loadCellFor hart HartPointer "%r10" ++ x64TickN env (tickWeightOf us')
+  (O.Common O.TickN, _, us') -> loadCellFor hart HartPointer "%r10" ++ x64TickN env (tickWeightOf us')
+  _ -> error ("X64 render: no form for " ++ show (op, ds, us))
+  where
+    hart = cfgHart (reCfg env)
+
+x64Reg :: Operand -> String
+x64Reg = \case OP (Phys p) -> '%' : p; o -> error ("X64 render: unplaced operand " ++ show o)
+
+x64Byte :: Operand -> String
+x64Byte o = case x64Reg o of
+  "%rax" -> "%al"; "%rcx" -> "%cl"; "%rdx" -> "%dl"; "%rsi" -> "%sil"; "%rdi" -> "%dil"; "%rbx" -> "%bl"
+  p | p `elem` ["%r" ++ show n | n <- [8 :: Int .. 15]] -> p ++ "b"
+  p -> error ("X64 render: no byte register for " ++ p)
+
+x64Word32 :: Operand -> String
+x64Word32 o = case x64Reg o of
+  "%rax" -> "%eax"; "%rbx" -> "%ebx"; "%rcx" -> "%ecx"; "%rdx" -> "%edx"; "%rsi" -> "%esi"; "%rdi" -> "%edi"
+  p -> p ++ "d"
+
+x64Imm :: Operand -> String
+x64Imm = \case OI n -> show n; o -> error ("X64 render: not an immediate " ++ show o)
+
+x64Slot :: RenderEnv -> FrameRef -> String
+x64Slot env ref = show (M.findWithDefault (error "X64 render: missing frame object") ref (lyOffset (reLayout env))) ++ "(%rbp)"
+
+x64Cc :: O.Condition -> String
+x64Cc = \case O.Equal -> "e"; O.NotEqual -> "ne"; O.Less -> "l"; O.Greater -> "g"; O.LessEqual -> "le"; O.GreaterEqual -> "ge"; O.Overflow -> "o"; O.NoOverflow -> "no"; O.UnsignedAboveEqual -> "ae"; O.UnsignedBelow -> "b"; O.UnsignedAbove -> "a"; O.UnsignedBelowEqual -> "be"
+
+x64Call :: X64Hart -> String -> [String]
+x64Call hart sym = ["subq $8, %rsp", "call " ++ gsym hart sym, "addq $8, %rsp"]
+
+x64Suffix :: O.Width -> String
+x64Suffix O.Float64 = "sd"
+x64Suffix O.Float32 = "ss"
+
+-- between two xmm registers the whole register; a word through movq
+x64Fmove :: Operand -> Operand -> String
+x64Fmove a d
+  | x64IsXmm a && x64IsXmm d = "movapd " ++ x64Reg a ++ ", " ++ x64Reg d
+  | otherwise = "movq " ++ x64Reg a ++ ", " ++ x64Reg d
+
+x64IsXmm :: Operand -> Bool
+x64IsXmm o = take 4 (x64Reg o) == "%xmm"
+
+x64MoveIn :: O.Width -> Operand -> String -> String
+x64MoveIn O.Float64 x dst = "movq " ++ x64Reg x ++ ", " ++ dst
+x64MoveIn O.Float32 x dst = "movd " ++ x64Word32 x ++ ", " ++ dst
+
+x64MoveOut :: O.Width -> String -> Operand -> String
+x64MoveOut O.Float64 src d = "movq " ++ src ++ ", " ++ x64Reg d
+x64MoveOut O.Float32 src d = "movd " ++ src ++ ", " ++ x64Word32 d
+
+x64Comparison :: CmpOp -> a -> a -> (a, a, String)
+x64Comparison c a b = case c of
+  Lt -> (a, b, "lt"); Le -> (a, b, "le"); Gt -> (b, a, "lt"); Ge -> (b, a, "le"); Eq -> (a, b, "eq"); Ne -> (a, b, "neq")
+
+x64ImmediateMnemonic :: O.X64Op -> Maybe String
+x64ImmediateMnemonic iop = case iop of
+  O.ShiftLeftImmediate -> Just "shlq"; O.ShiftRightArithmeticImmediate -> Just "sarq"
+  O.OrImmediate -> Just "orq"; O.AndImmediate -> Just "andq"; O.XorImmediate -> Just "xorq"
+  _ -> Nothing
+
+x64BinaryMnemonic :: O.X64Op -> Maybe String
+x64BinaryMnemonic bop = case bop of
+  O.Add -> Just "addq"; O.Subtract -> Just "subq"; O.Multiply -> Just "imulq"
+  O.And -> Just "andq"; O.Or -> Just "orq"; O.Xor -> Just "xorq"
+  _ -> Nothing
+
+-- a function value applied to exactly the arguments it still needs
+-- is called directly when it holds at most two captured arguments
+-- and its arity fits the six argument registers: the A64 fast path
+-- (runtime.c fpr_applyN does the same through callf, which is what
+-- every other case still reaches).  pap_t is tid/var, fn @8, arity
+-- @16, nargs @24, captured args @32; captured args go first, then
+-- the pushed ones.  The callee's entry tick charges its own fuel, as
+-- it does when callf calls it; Bounds counts every line printed here.
+x64ApplyNFast :: X64Hart -> Integer -> [String]
+x64ApplyNFast hart n =
+  let held = [h | h <- [0, 1, 2], n + h <= 6]
+      label h = show (5 + h)
+      argReg k = ["%rdi", "%rsi", "%rdx", "%rcx", "%r8", "%r9"] !! fromIntegral k
+      explicit h = ["movq " ++ show (16 * (n - 1 - i')) ++ "(%rsp), " ++ argReg (h + i') | i' <- [0 .. n - 1]]
+      captured h = ["movq " ++ show (32 + 8 * k) ++ "(%rax), " ++ argReg k | k <- [0 .. h - 1]]
+      arm h = [label h ++ ":", "movq 8(%rax), %r11"] ++ explicit h ++ captured h
+        ++ ["subq $8, %rsp", "call *%r11", "addq $8, %rsp", "jmp 2f"]
+   in [ "movq " ++ show (16 * n) ++ "(%rsp), %rax", "testq $7, %rax", "jnz 1f",
+        "cmpl $9001, (%rax)", "jne 1f",
+        "movq 16(%rax), %r10", "subq 24(%rax), %r10", "cmpq $" ++ show n ++ ", %r10", "jne 1f",
+        "movq 24(%rax), %r10" ]
+      ++ concat [["cmpq $" ++ show h ++ ", %r10", "je " ++ label h ++ "f"] | h <- held]
+      ++ ["jmp 1f"]
+      ++ concatMap arm held
+      ++ ["1:", "movq %rsp, %rdx", "movq $" ++ show n ++ ", %rsi", "movq " ++ show (16 * n) ++ "(%rsp), %rdi"]
+      ++ x64Call hart (Call.runtimeName Call.ApplyEntry) ++ ["2:", "addq $" ++ show (16 * (n + 1)) ++ ", %rsp"]
+
+-- the callee-saved registers come back first (rbp-relative, so after a
+-- stack-segment change they still read the frame they were saved in)
+-- a return the shrink-wrapped save point does not dominate restores
+-- nothing (C9 stage 1); the short form pops the saved frame pointer
+-- from where the prologue stored it (rbp - 16, below the return PC)
+x64Epilogue :: RenderEnv -> [String]
+x64Epilogue env = (if siAnnotation (reInst env) == SkipRestores then [] else reRestores env)
+  ++ if cfgFrames (reCfg env) && not (reLarge env) then ["leaq -16(%rbp), %rsp", "popq %rbp"]
+     else ["movq %rbp, %r11", "movq -16(%rbp), %rbp"]
+          ++ [if reLarge env then "movq -24(%r11), %rsp" else "leaq -8(%r11), %rsp"]
+
+-- the live-set form of a preserving call: the live caller-saved words
+-- pushed, the live xmm values below them, one alignment word when the
+-- count is even (the body runs at rsp 8 mod 16), then the C entry
+x64KeepInline :: X64Hart -> String -> [Phys] -> [String]
+x64KeepInline hart sym live =
+  let gs = [p | Phys p <- live, M.lookup p x64RegisterClasses == Just GPR, Phys p `elem` callerSaved]
+      fs = [p | Phys p <- live, M.lookup p x64RegisterClasses == Just FPR]
+      pad = if even (length gs + length fs) then 8 else 0
+      below = 8 * length fs + pad
+   in ["pushq %" ++ g | g <- gs]
+      ++ ["subq $" ++ show below ++ ", %rsp" | below > 0]
+      ++ ["movq %" ++ f ++ ", " ++ show (8 * k) ++ "(%rsp)" | (k, f) <- zip [0 :: Int ..] fs]
+      ++ ["call " ++ gsym hart sym]
+      ++ ["movq " ++ show (8 * k) ++ "(%rsp), %" ++ f | (k, f) <- zip [0 :: Int ..] fs]
+      ++ ["addq $" ++ show below ++ ", %rsp" | below > 0]
+      ++ ["popq %" ++ g | g <- reverse gs]
+
+x64ParkArgs :: RenderEnv -> Bool -> [String]
+x64ParkArgs env save = ["movq " ++ (if save then x64Reg o ++ ", " ++ x64Slot env ref else x64Slot env ref ++ ", " ++ x64Reg o)
+  | (n, o) <- zip [0 ..] (siDefs (reInst env)), let ref = FrameRef (entrySlot n)]
+
+x64StackCheck :: RenderEnv -> [String]
+x64StackCheck env =
+  let hart = cfgHart (reCfg env)
+      i = reInst env
+      lbl = local hart (reFname env)
+   in ["leaq 8(%rsp), %r11", "subq 456(%r10), %r11", "cmpq 464(%r10), %r11", "jb " ++ lbl (entryLabel i StackReady)]
+      ++ x64ParkArgs env True ++ x64Call hart (Call.runtimeName (if Call.runtimeEvent Call.GrowStackSaveEntry `elem` siCalls i then Call.GrowStackSaveEntry else Call.GrowStackEntry))
       ++ ["testq %rax, %rax", "jz " ++ lbl (entryLabel i SameStack), "leaq -8(%rax), %rsp", lbl (entryLabel i SameStack) ++ ":"]
-      ++ parkArgs False ++ hartRead ++ [lbl (entryLabel i StackReady) ++ ":"]
-    -- The inline bump (Protocol BumpAllocate; runtime/fpr.h bump_slab): r11
-    -- is the hart and then the pool, r10 the window's slab, d the new cell's
-    -- end and then the cell.  Every test precedes every store; the refill
-    -- passes the raw size in r11 and takes the cell in r11 from
-    -- fpr_alloc_save_local, which preserves every allocatable register.
-    --
-    -- A spilled (or dead) cell arrives here in an allocator scratch, and
-    -- x64's two scratches are r10 and r11 themselves: the fast path would
-    -- overwrite its own slab or hart with the cell.  It then builds the cell
-    -- in rax, borrowed around the fast path, and hands it to d once r10 and
-    -- r11 are done.  Nothing between the push and either pop touches rsp.
-    bump dest c =
-      let t = show (bcTotal c)
-          cell k = show (8 * (1 + toInteger k))
-          w k = show (8 * k)
-          refill = lbl (entryLabel i BumpRefill)
-          done = lbl (entryLabel i BumpDone)
-          borrowed = dest `elem` ["%r10", "%r11"]
-          d = if borrowed then "%rax" else dest
-       in loadCell HartPointer "%r11"
-          ++ ["pushq %rax" | borrowed]
-          ++ [ "movq " ++ cell bumpSlabCell ++ "(%r11), %r10",
-               "testq %r10, %r10",
-               "jz " ++ refill,
-               "movq " ++ cell bumpBucketsCell ++ "(%r11), " ++ d,
-               "cmpq $0, " ++ show (8 * bcIndex c) ++ "(" ++ d ++ ")",
-               "jne " ++ refill,
-               "movq " ++ w bumpSlabHp ++ "(%r10), " ++ d,
-               "addq $" ++ t ++ ", " ++ d,
-               "cmpq " ++ w bumpSlabEnd ++ "(%r10), " ++ d,
-               "ja " ++ refill,
-               "movq " ++ d ++ ", " ++ w bumpSlabHp ++ "(%r10)",
-               "addq $" ++ t ++ ", " ++ cell bumpRegionCell ++ "(%r11)",
-               "movq " ++ w bumpSlabOwner ++ "(%r10), %r11",
-               "addq $" ++ t ++ ", " ++ w bumpPoolAllocated ++ "(%r11)",
-               "subq $" ++ show (bcTotal c - bcPrefix c) ++ ", " ++ d ]
-          ++ ["movq $" ++ t ++ ", -16(" ++ d ++ ")" | bcPrefix c == 16]
-          ++ ["movq %r10, -8(" ++ d ++ ")"]
-          ++ ["movq $0, " ++ show p ++ "(" ++ d ++ ")" | Just p <- [bcPad c]]
-          ++ concat [["movq %rax, " ++ dest, "popq %rax"] | borrowed]
-          ++ [ "jmp " ++ done,
-               refill ++ ":" ]
-          ++ ["popq %rax" | borrowed]
-          ++ (case bumpRefill pools i of
-                Just shared -> ["call " ++ lbl shared]
-                Nothing -> ["movq $" ++ show (bcRaw c) ++ ", %r11",
-                            "subq $8, %rsp", "call " ++ Call.runtimeName Call.AllocSaveEntry, "addq $8, %rsp",
-                            "movq %r11, " ++ dest])
-          ++ [done ++ ":"]
-    -- the subtraction sets the flags the branch reads (jg after it: the
-    -- fuel was above the weight, so what is left is above zero)
-    tickN n = ["subq $" ++ show (min n 0x7fffffff) ++ ", (%r10)", "jg " ++ lbl (entryLabel i FuelReady)]
-      ++ parkArgs True ++ ["subq $8, %rsp", "call " ++ Call.runtimeName Call.FuelSaveEntry, "addq $8, %rsp"] ++ parkArgs False ++ [lbl (entryLabel i FuelReady) ++ ":"]
+      ++ x64ParkArgs env False ++ loadCellFor hart HartPointer "%r10" ++ [lbl (entryLabel i StackReady) ++ ":"]
+
+-- The inline bump (Protocol BumpAllocate; runtime/fpr.h bump_slab): r11
+-- is the hart and then the pool, r10 the window's slab, d the new cell's
+-- end and then the cell.  Every test precedes every store; the refill
+-- passes the raw size in r11 and takes the cell in r11 from
+-- fpr_alloc_save_local, which preserves every allocatable register.
+--
+-- A spilled (or dead) cell arrives here in an allocator scratch, and
+-- x64's two scratches are r10 and r11 themselves: the fast path would
+-- overwrite its own slab or hart with the cell.  It then builds the cell
+-- in rax, borrowed around the fast path, and hands it to d once r10 and
+-- r11 are done.  Nothing between the push and either pop touches rsp.
+x64Bump :: RenderEnv -> String -> BumpCell -> [String]
+x64Bump env dest c =
+  let hart = cfgHart (reCfg env)
+      i = reInst env
+      lbl = local hart (reFname env)
+      t = show (bcTotal c)
+      cell k = show (8 * (1 + toInteger k))
+      w k = show (8 * k)
+      refill = lbl (entryLabel i BumpRefill)
+      done = lbl (entryLabel i BumpDone)
+      borrowed = dest `elem` ["%r10", "%r11"]
+      d = if borrowed then "%rax" else dest
+   in loadCellFor hart HartPointer "%r11"
+      ++ ["pushq %rax" | borrowed]
+      ++ [ "movq " ++ cell bumpSlabCell ++ "(%r11), %r10",
+           "testq %r10, %r10",
+           "jz " ++ refill,
+           "movq " ++ cell bumpBucketsCell ++ "(%r11), " ++ d,
+           "cmpq $0, " ++ show (8 * bcIndex c) ++ "(" ++ d ++ ")",
+           "jne " ++ refill,
+           "movq " ++ w bumpSlabHp ++ "(%r10), " ++ d,
+           "addq $" ++ t ++ ", " ++ d,
+           "cmpq " ++ w bumpSlabEnd ++ "(%r10), " ++ d,
+           "ja " ++ refill,
+           "movq " ++ d ++ ", " ++ w bumpSlabHp ++ "(%r10)",
+           "addq $" ++ t ++ ", " ++ cell bumpRegionCell ++ "(%r11)",
+           "movq " ++ w bumpSlabOwner ++ "(%r10), %r11",
+           "addq $" ++ t ++ ", " ++ w bumpPoolAllocated ++ "(%r11)",
+           "subq $" ++ show (bcTotal c - bcPrefix c) ++ ", " ++ d ]
+      ++ ["movq $" ++ t ++ ", -16(" ++ d ++ ")" | bcPrefix c == 16]
+      ++ ["movq %r10, -8(" ++ d ++ ")"]
+      ++ ["movq $0, " ++ show p ++ "(" ++ d ++ ")" | Just p <- [bcPad c]]
+      ++ concat [["movq %rax, " ++ dest, "popq %rax"] | borrowed]
+      ++ [ "jmp " ++ done,
+           refill ++ ":" ]
+      ++ ["popq %rax" | borrowed]
+      ++ (case bumpRefill (rePools env) i of
+            Just shared -> ["call " ++ lbl shared]
+            Nothing -> ["movq $" ++ show (bcRaw c) ++ ", %r11",
+                        "subq $8, %rsp", "call " ++ Call.runtimeName Call.AllocSaveEntry, "addq $8, %rsp",
+                        "movq %r11, " ++ dest])
+      ++ [done ++ ":"]
+
+-- the subtraction sets the flags the branch reads (jg after it: the
+-- fuel was above the weight, so what is left is above zero)
+x64TickN :: RenderEnv -> Integer -> [String]
+x64TickN env n =
+  let hart = cfgHart (reCfg env)
+      i = reInst env
+      lbl = local hart (reFname env)
+   in ["subq $" ++ show (min n 0x7fffffff) ++ ", (%r10)", "jg " ++ lbl (entryLabel i FuelReady)]
+      ++ x64ParkArgs env True ++ ["subq $8, %rsp", "call " ++ Call.runtimeName Call.FuelSaveEntry, "addq $8, %rsp"] ++ x64ParkArgs env False ++ [lbl (entryLabel i FuelReady) ++ ":"]

@@ -25,6 +25,7 @@ prepareUniformExports=prepareUniformExportsWith M.empty
 -- values. Hidden fields and open rows still need complete layout authority.
 prepareUniformExportsWith :: M.Map String CallSignature -> FloatABI -> [(String,String)] -> [STop] -> M.Map String Int -> (String -> String) -> Either ExportError [PreparedExport]
 prepareUniformExportsWith=prepareWith planUniformAdapter
+prepareWith :: (FloatABI -> CExportSymbol -> FprEntrySymbol -> Signature -> Either String CheckedAdapter) -> M.Map String CallSignature -> FloatABI -> [(String, String)] -> [STop] -> M.Map String Int -> (String -> String) -> Either ExportError [PreparedExport]
 prepareWith planner checked abi requests declarations arities target=traverse one requests
   where
     baseName=takeWhile (/='@')

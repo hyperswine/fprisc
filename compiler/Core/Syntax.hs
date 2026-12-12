@@ -161,8 +161,11 @@ foldFreeVars collect end scope body = walk scope body end
 
 -- Product ABI markers (formerly Core.Syntax)
 data ProductMarker = PackWords Int | JoinWords Int deriving (Eq,Show)
+packName :: Int -> Name
 packName n = "$product.pack"++show n
+valueName :: Int -> Name
 valueName n = "$product.value"++show n
+productMarker :: Name -> Maybe ProductMarker
 productMarker name = do
   suffix <- stripPrefix "$product." name
   lookup suffix ([("pack"++show n,PackWords n) | n<-[2..8]]

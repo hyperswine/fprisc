@@ -21,6 +21,7 @@ isLayoutCast e = case exprNode (unNote e) of
   Var (Global "$cast" _) -> True
   _ -> False
 
+recordFields :: Maybe Type -> ([(String, Type)], Bool)
 recordFields (Just (TRec row))=collect row
   where collect RNil=([],True)
         collect (RV _)=([],False)

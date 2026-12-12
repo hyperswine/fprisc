@@ -78,6 +78,7 @@ typeInstanceMeasures measures programs
         Just (ps,_)<-M.lookup name (programCore p),length ps==length (mParams m)=
           M.insert name (m {mFn=name}) known
       | otherwise=known
+derive :: M.Map Name Measure -> C.Prog -> Analysis
 derive measures p=Analysis p (Cost.costProgram measures M.empty p)
 -- receiveLoops: receive loops take the loop form; False keeps the
 -- $receiveLoop trampoline (tests use it; the driver passes True everywhere

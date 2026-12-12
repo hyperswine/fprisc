@@ -218,6 +218,7 @@ arithFits w op d x y = do
 
 -- the exact operation on two untagged small Ints into result, branching to
 -- slow when it leaves the small range and to zero on a zero divisor
+exactSmall :: Integer -> ArithOp -> VReg -> VReg -> VReg -> Label -> Label -> S ()
 exactSmall w op result x y slow zero = do
   let failUnlessEqual lhs rhs = do bad <- fresh; rr (R.Compare Ne) bad lhs rhs; branch bad slow
   case op of

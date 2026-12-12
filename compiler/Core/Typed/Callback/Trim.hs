@@ -15,6 +15,7 @@ import qualified Data.Set as S
 -- Original callback-object parameters are provisional until the whole clone
 -- graph is available. A least fixpoint removes forwarding-only recursive
 -- parameters while retaining every returned, compared or captured object.
+trimCallbacks :: Monad m => TypeContext -> M.Map String Int -> M.Map String Scheme -> M.Map Target Template -> M.Map CodeId ClonePlan -> S.Set BinderId -> Function -> M.Map CodeId CodeFunction -> m (Function, M.Map CodeId CodeFunction, S.Set CodeId)
 trimCallbacks types@(TypeContext linears _) arities schemas templates plans removable root codes=do
   let candidates=M.unions [M.fromSet (const label) ids | (label,ClonePlan _ ids)<-M.toList plans]
       active0=M.keysSet plans

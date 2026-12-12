@@ -31,6 +31,7 @@ coreCacheIdentityWithResetters=coreCacheIdentityWithProducts emptyProductParamet
 coreCacheIdentityWithProducts :: ProductParameters -> S.Set Name -> S.Set Name -> CallArities -> Prog -> String
 coreCacheIdentityWithProducts=coreCacheIdentityWithBuilders M.empty
 
+coreCacheIdentityWithBuilders :: M.Map Name (Int, Int) -> ProductParameters -> S.Set Name -> S.Set Name -> CallArities -> Prog -> String
 coreCacheIdentityWithBuilders builders products resetters elided (CallArities globals primitives) program = "core4-"++replicate (16-length hex) '0'++hex
   where
     roots=M.keysSet program S.\\ elided

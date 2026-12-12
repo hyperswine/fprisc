@@ -8,6 +8,7 @@ import qualified Core.Typed.Syntax as T
 import Core.Primitives (entryTickName)
 import qualified Data.Map.Strict as M
 
+classify :: String -> Int -> Maybe Int -> ReceiveProbe
 classify name count sender=case (name,count) of
   ("receive",1)->AnyMessage
   ("receiveFrom",2)->maybe UnknownReceive SenderMessage sender

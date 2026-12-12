@@ -11,6 +11,7 @@ import qualified Codegen.Opcode as O
 import qualified Codegen.Opcode.A64 as A
 import Control.Monad (unless,forM_)
 
+checkForms :: RegisterFile -> String -> [Item] -> Either String ()
 checkForms rf owner items=do
   checkAnnotations ConditionalRestores owner items
   Calling.checkTransfers Calling.AArch64 owner items

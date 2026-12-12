@@ -19,6 +19,7 @@ data EntryPlan = EntryPlan
     entryBodies :: Prog
   } deriving (Eq,Show)
 
+directEntries :: M.Map Name CallSignature -> Prog -> EntryPlan
 directEntries signatures = EntryPlan signatures M.empty
 
 -- Publish the wrappers and worker entry names without traversing source
@@ -86,6 +87,7 @@ convert layouts=convertWith False layouts (reachableLayouts layouts)
 convertChecked :: LayoutTable -> String -> Rep -> Core -> Core
 convertChecked layouts=convertWith True layouts (reachableLayouts layouts)
 
+convertWith :: Bool -> LayoutTable -> (String -> M.Map String (Maybe LayoutDef)) -> String -> Rep -> Core -> Core
 convertWith checked layouts closureFor direction rep value=adapt rep value
   where
     validating=checked && direction=="unbox"

@@ -11,6 +11,7 @@ import qualified Codegen.Opcode.RV as RV
 
 data Opcode=Common CommonOp | X64 X64Op | A64 A64.Opcode | RV RV.Opcode | TargetText String
   deriving (Eq,Ord,Show)
+opcodeName :: Opcode -> String
 opcodeName opcode=case opcode of
   Common op->commonName op
   X64 op->x64Name op
@@ -21,6 +22,7 @@ opcodeName opcode=case opcode of
 -- Synthetic allocator/constraint fixtures may name invented instructions.
 -- Production selectors construct typed operations; their form checkers reject
 -- this text vocabulary and instructions from every other ISA.
+textOpcode :: String -> Opcode
 textOpcode name=case [op | op<-[minBound..maxBound],commonName op==name] of
   [op]->Common op
   _->TargetText name
@@ -40,6 +42,7 @@ data X64Op
   | TreeLeaf FloatBank Width | TreeNode Width FloatOp | TreeOutput FloatBank Width | TreeCompare Width CmpOp | TreeTest Width CmpOp
   | PairLoad | PairStore | PairDuplicate | PairBinary SimdOp
   deriving (Eq,Ord,Show)
+x64Name :: X64Op -> String
 x64Name op=case op of
   Move->"movq";Literal->"li";Address->"la";LoadSigned32->"movslq";Compare->"cmpq";CompareImmediate->"cmpi";TestImmediate->"testi"
   Set c->"set."++conditionName c;Select c->"cmov."++conditionName c;Branch c->"j."++conditionName c

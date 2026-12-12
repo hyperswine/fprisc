@@ -34,6 +34,7 @@ target summaries seen key
   | otherwise=case M.lookup key summaries of
       Nothing->Just (UnknownFunction key)
       Just evidence->resolve summaries (S.insert key seen) evidence
+resolve :: M.Map Target [Evidence] -> S.Set Target -> [Evidence] -> Maybe Reason
 resolve _ _ []=Nothing
 resolve _ _ (Refusal reason:_)=Just reason
 resolve summaries seen (Ref key:rest)=case target summaries seen key of
@@ -92,6 +93,7 @@ facts prims templates e=case exprNode (unNote e) of
       Bind _->True;Wildcard->True;RecordPattern _->True
       TuplePattern patterns->all irrefutable patterns
       _->False
+label :: Target -> String
 label (RootTarget n)=n
 label (CodeTarget (CodeId n))=n
 renderReason :: Reason -> String

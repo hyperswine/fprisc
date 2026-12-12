@@ -13,6 +13,7 @@ import qualified Data.Set as S
 data RestoreSupport=ConditionalRestores | AlwaysRestores deriving (Eq,Show)
 data EntryPoint=StackReady | SameStack | FuelReady | BumpRefill | BumpDone deriving (Eq,Ord,Show)
 
+entryPoints :: O.Opcode -> [EntryPoint]
 entryPoints opcode=case opcode of
   O.Common O.EntryCheckTick->[StackReady,SameStack,FuelReady]
   O.Common O.EntryCheck->[StackReady,SameStack]

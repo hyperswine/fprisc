@@ -61,8 +61,11 @@ checkInstance c caps ty=instantiateContract 0 c caps ty >> pure ()
 -- quantified variables, then solve them against rigid caller annotations.
 -- Capture-local foralls cannot escape into the ordinary call interface.
 data ContractInstance=ContractInstance Substitution Substitution Int
+instanceFresh :: ContractInstance -> Substitution
 instanceFresh (ContractInstance s _ _)=s
+instanceSolution :: ContractInstance -> Substitution
 instanceSolution (ContractInstance _ s _)=s
+instanceNext :: ContractInstance -> Int
 instanceNext (ContractInstance _ _ n)=n
 instantiateContract :: Int -> CodeContract -> [Scheme] -> Type -> Either String ContractInstance
 instantiateContract first c actualCaptures actualType=do
