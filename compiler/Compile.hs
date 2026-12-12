@@ -211,6 +211,7 @@ compileWithReport opts0 accepted report = do
       mapM_ (hPutStrLn stderr . ("warning: " ++)) (anchoredDiagnostics (inferenceWarnings inferred))
       validateHolesAndEvidence report holes inferred
       checkedLowering <- timed "typed-core" (either (\reason -> hPutStrLn stderr ("compiler typed Core: " ++ reason) >> exitFailure) evaluate (prepareChecked inferred))
+      noteRuntimeHoles holes
       measures <- checkSafetyPhase report anchoredDiagnostics diagnostic opts showTimings unitAnchors expandU preludeE units0L tops notes
       unless (oBuiltin opts) (checkViewPurity report anchored unitAnchors foreignNames tops)
       -- One owned source product supplies the compatibility analyses and
@@ -823,6 +824,11 @@ validateHolesAndEvidence report holes inferred = do
     Right (Just _) -> pure ()
     Left reason -> hPutStrLn stderr ("compiler inference evidence: " ++ reason) >> exitFailure
     Right Nothing -> hPutStrLn stderr "compiler inference evidence: capture missing" >> exitFailure
+
+-- the ?? holes (runtime traps), noted once typed Core is prepared, as before
+-- the split: a typed Core failure prints only its reason
+noteRuntimeHoles :: [(Name, String)] -> IO ()
+noteRuntimeHoles holes =
   unless (null [() | (n, _) <- holes, null n]) $
     mapM_ (\(_, t) -> putStrLn ("note: ?? hole (runtime trap) : " ++ t)) [h | h@(n, _) <- holes, null n]
 

@@ -428,8 +428,7 @@ buildRawInts plan = do
   (contOf, segParent, extra, generic) <- splitRegionBlocks plan
   -- 2. the way in: outside edges enter a test chain; any failure enters
   -- the original header with the same values
-  rawIds <- M.fromList <$> forM (rpRegionBlocks plan) (\b -> (bId b,) <$> freshB)
-  g0 <- emitEntryGuard plan rawIds
+  (g0, rawIds) <- emitEntryGuard plan
   -- 3. the copy, dominators first
   forM_ (rpRpo plan) (copyRegionBlock plan rawIds contOf extra)
   out <- gets stOut
@@ -481,12 +480,15 @@ splitRegionBlocks plan = do
          in Block y params instrs term
   pure (contOf, segParent, extra, map formed generic0)
 
-emitEntryGuard :: RawIntsPlan -> M.Map BId BId -> Build BId
-emitEntryGuard plan rawIds = do
+-- the copy's block ids are taken after the guard's own (g0, fallback) and its
+-- header values, as before the split: the ids name the blocks' labels
+emitEntryGuard :: RawIntsPlan -> Build (BId, M.Map BId BId)
+emitEntryGuard plan = do
   let hBlock = rpHeaderBlock plan
   g0 <- freshB
   fallback <- freshB
   hhat <- forM (bParams hBlock) (\(_, t) -> (,t) <$> freshV)
+  rawIds <- M.fromList <$> forM (rpRegionBlocks plan) (\b -> (bId b,) <$> freshB)
   openBlock g0 hhat
   let tests = [ph | ((p, _), (ph, _)) <- zip (bParams hBlock) hhat, rpRaw plan p] ++ rpGuardedOutside plan
   forM_ tests $ \g -> do
@@ -503,7 +505,7 @@ emitEntryGuard plan rawIds = do
   unless (null tests) $ do
     openBlock fallback []
     closeBlock (TBr (rpHeader plan) (map fst hhat))
-  pure g0
+  pure (g0, rawIds)
 
 copyRegionBlock :: RawIntsPlan -> M.Map BId BId -> M.Map (BId, Int) BId -> (BId -> [VId]) -> Block -> Build ()
 copyRegionBlock plan rawIds contOf extra b = do

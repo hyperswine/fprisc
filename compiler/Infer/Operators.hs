@@ -288,7 +288,7 @@ resolveOrdinarySite prof sigs env k op t0 = do
     report "I32 requires a native Base or Builtin target; this profile has no I32 runtime"
   if "enum-value:" `Data.List.isPrefixOf` op
     then resolveEnumSite env op t
-    else if "vec-" `Data.List.isPrefixOf` op
+    else if any (`Data.List.isPrefixOf` op) ["vec-reference:", "vec-declared:", "vec-value:"]
       then resolveVecSite k op t
       else if op `elem` ["==", "!="]
         then resolveEqSite op t

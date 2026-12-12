@@ -549,10 +549,10 @@ emitNative ei = do
           )
           ++ unlines (concatMap adapterAssembly adapters ++ callbackNotes)
   directCheck "root" rootEmission
-  mapM_ putStrLn (emNotes rootEmission)
-  typedLowering rootLowered "root" rootEmission
-  applyReport "root" rootAsm
+  -- the budgets are admitted before the root's notes and reports are printed:
+  -- a refused budget prints only its error
   admitBudgetsAndWrite opts diagnostic out (tgtName tgt) stackBudget heapBudget checkedExports adapters publicEntries stackProof rootEmission rootAsm
+    (mapM_ putStrLn (emNotes rootEmission) >> typedLowering rootLowered "root" rootEmission >> applyReport "root" rootAsm)
   nativeSummary (Options.diagNativeInsns diagnostic) "root" (emInstructionReports rootEmission)
   writeFile (out ++ ".units") (unlines (map fst (preludeOut ++ unitOuts)))
   writeFile (out ++ ".abirev") (show codegenRev)
@@ -744,8 +744,9 @@ admitBudgetsAndWrite ::
   Stack.Evidence ->
   Emission ->
   String ->
+  IO () ->
   IO ()
-admitBudgetsAndWrite opts diagnostic out targetName stackBudget heapBudget checkedExports adapters publicEntries stackProof rootEmission rootAsm = do
+admitBudgetsAndWrite opts diagnostic out targetName stackBudget heapBudget checkedExports adapters publicEntries stackProof rootEmission rootAsm reportRoot = do
   let timed = phaseTime (Options.diagTimings diagnostic)
   admitted <- case stackBudget of
     Nothing -> pure []
@@ -761,6 +762,7 @@ admitBudgetsAndWrite opts diagnostic out targetName stackBudget heapBudget check
             publicEntries
             (emHeapEquations rootEmission ++ map loweredHeap adapters)
         )
+  reportRoot
   let admissionNotes =
         [ "# native-stack-budget-v1: " ++ codeName entry ++ " peak=" ++ show bytes ++ " limit=" ++ show limit ++ " scope=c-entry-closed-unit"
           | Just limit <- [stackBudget],
