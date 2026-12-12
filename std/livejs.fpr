@@ -6,6 +6,17 @@ G = use "std/view".
 link : G.Attr .
 link = G.Att "id" linkId.
 linkId = "lv-link".
+
+# the node the client writes its last frame into, when the page has one: the
+# kind (slot patch, structural patch, whole page), the slots a slot patch
+# changed, its size on the wire, and the time from the page's last send (a
+# message, a route, the mirrored fields) to the frame being applied -- or
+# "pushed" for a frame that came with nothing sent since the last.  The clock
+# stops at the first frame that renders, of any kind; without acknowledgements
+# a frame still in flight from an earlier send is credited to the later one.
+wire : G.Attr .
+wire = G.Att "id" wireId.
+wireId = "lv-wire".
 src u = JS.program [
   JS.Strict,
   JS.Do (JS.Call (JS.Function [] (bodyBody1 Unit)) [])
@@ -227,6 +238,7 @@ mirroredBody21 u = [
 flushBody22 u = [
   JS.If (JS.Binary JS.Or (JS.Binary JS.Or (JS.Binary JS.Or (JS.Unary JS.Not (JS.Name "sync")) (JS.Unary JS.Not (JS.Name "dirty"))) (JS.Unary JS.Not (JS.Name "ws"))) (JS.Binary JS.NotEqual (JS.Field (JS.Name "ws") "readyState") (JS.Number 1))) [JS.ReturnVoid] [],
   JS.Do (JS.AssignValue (JS.Name "dirty") (JS.Boolean False)),
+  JS.Do (JS.AssignValue (JS.Name "t0") (JS.Call (JS.Field (JS.Name "performance") "now") [])),
   JS.Do (JS.Call (JS.Field (JS.Name "ws") "send") [(JS.Call (JS.Field (JS.Name "JSON") "stringify") [(JS.Object [("msg", JS.Field (JS.Name "sync") "msg"), ("arg", JS.Call (JS.Field (JS.Name "JSON") "stringify") [JS.Choose (JS.Binary JS.Equal (JS.Index (JS.Field (JS.Name "sync") "msg") (JS.Number 0)) (JS.Text "*")) (JS.Array [JS.Call (JS.Name "mirrored") []]) (JS.Call (JS.Name "mirrored") [])])])])]),
   JS.Do (JS.Call (JS.Field (JS.Name "document") "dispatchEvent") [(JS.New (JS.Name "Event") [(JS.Text "live:sent")])])
 ].
@@ -377,12 +389,23 @@ applyBody43 u = [
       [JS.If (JS.Binary JS.In (attrOf "el" "data-input") (JS.Name "vals")) [JS.Do (JS.AssignValue (JS.Field (JS.Name "el") "value") (localAt (attrOf "el" "data-input")))] []],
     JS.ReturnVoid] [],
   JS.If (JS.Field (JS.Name "res") "emit") [JS.Do (JS.Call (JS.Field (JS.Name "document") "dispatchEvent") [(JS.New (JS.Name "CustomEvent") [(JS.Binary JS.Add (JS.Text "live:") (JS.Field (JS.Name "res") "emit")), (JS.Object [("detail", JS.Field (JS.Name "res") "detail")])])]), JS.ReturnVoid] [],
-  JS.If (JS.Binary JS.NotEqual (JS.Field (JS.Name "res") "p") (JS.Name "undefined")) [JS.If (JS.Binary JS.And (JS.Binary JS.NotEqual (JS.Field (JS.Name "res") "p") (JS.Number 2)) (JS.Binary JS.NotEqual (JS.Field (JS.Name "res") "p") (JS.Number 3))) [JS.Throw (JS.New (JS.Name "Error") [(JS.Text "unsupported live protocol")])] [], JS.Var "next" (JS.Choose (JS.Binary JS.Equal (JS.Field (JS.Name "res") "p") (JS.Number 3)) (JS.Object [("s", JS.Call (JS.Name "splicedAll") [(JS.Field (JS.Name "S") "s"), (JS.Field (JS.Name "res") "s")]), ("d", JS.Call (JS.Name "splicedAll") [(JS.Field (JS.Name "S") "d"), (JS.Field (JS.Name "res") "d")])]) (JS.Object [("s", JS.Call (JS.Name "spliced") [(JS.Field (JS.Name "S") "s"), (JS.Field (JS.Name "res") "s")]), ("d", JS.Call (JS.Name "spliced") [(JS.Field (JS.Name "S") "d"), (JS.Field (JS.Name "res") "d")])])), JS.If (JS.Binary JS.NotEqual (JS.Field (JS.Field (JS.Name "next") "s") "length") (JS.Binary JS.Add (JS.Field (JS.Field (JS.Name "next") "d") "length") (JS.Number 1))) [JS.Throw (JS.New (JS.Name "Error") [(JS.Text "invalid view shape")])] [], JS.Do (JS.AssignValue (JS.Name "S") (JS.Name "next")), JS.Do (JS.Call (JS.Name "build") []), JS.ReturnVoid] [],
-  JS.If (JS.Field (JS.Name "res") "s") [JS.Do (JS.AssignValue (JS.Name "S") (JS.Object [("s", JS.Field (JS.Name "res") "s"), ("d", JS.Field (JS.Name "res") "d")])), JS.Do (JS.Call (JS.Name "build") []), JS.ReturnVoid] [],
+  JS.If (JS.Binary JS.NotEqual (JS.Field (JS.Name "res") "p") (JS.Name "undefined")) [JS.If (JS.Binary JS.And (JS.Binary JS.NotEqual (JS.Field (JS.Name "res") "p") (JS.Number 2)) (JS.Binary JS.NotEqual (JS.Field (JS.Name "res") "p") (JS.Number 3))) [JS.Throw (JS.New (JS.Name "Error") [(JS.Text "unsupported live protocol")])] [], JS.Var "next" (JS.Choose (JS.Binary JS.Equal (JS.Field (JS.Name "res") "p") (JS.Number 3)) (JS.Object [("s", JS.Call (JS.Name "splicedAll") [(JS.Field (JS.Name "S") "s"), (JS.Field (JS.Name "res") "s")]), ("d", JS.Call (JS.Name "splicedAll") [(JS.Field (JS.Name "S") "d"), (JS.Field (JS.Name "res") "d")])]) (JS.Object [("s", JS.Call (JS.Name "spliced") [(JS.Field (JS.Name "S") "s"), (JS.Field (JS.Name "res") "s")]), ("d", JS.Call (JS.Name "spliced") [(JS.Field (JS.Name "S") "d"), (JS.Field (JS.Name "res") "d")])])), JS.If (JS.Binary JS.NotEqual (JS.Field (JS.Field (JS.Name "next") "s") "length") (JS.Binary JS.Add (JS.Field (JS.Field (JS.Name "next") "d") "length") (JS.Number 1))) [JS.Throw (JS.New (JS.Name "Error") [(JS.Text "invalid view shape")])] [], JS.Do (JS.AssignValue (JS.Name "S") (JS.Name "next")), JS.Do (JS.Call (JS.Name "build") []), JS.Do (JS.Call (JS.Name "timed") [JS.Text "structural patch", JS.Number (0 - 1)]), JS.ReturnVoid] [],
+  JS.If (JS.Field (JS.Name "res") "s") [JS.Do (JS.AssignValue (JS.Name "S") (JS.Object [("s", JS.Field (JS.Name "res") "s"), ("d", JS.Field (JS.Name "res") "d")])), JS.Do (JS.Call (JS.Name "build") []), JS.Do (JS.Call (JS.Name "timed") [JS.Text "whole page", JS.Number (0 - 1)]), JS.ReturnVoid] [],
   JS.Var "n" (JS.Number 0),
   JS.ForIn "k" (JS.Field (JS.Name "res") "d") [JS.Do (JS.AssignValue (JS.Index (JS.Field (JS.Name "S") "d") (JS.Name "k")) (JS.Index (JS.Field (JS.Name "res") "d") (JS.Name "k"))), JS.Do (JS.Call (JS.Name "slot") [(JS.Name "k"), (JS.Index (JS.Field (JS.Name "res") "d") (JS.Name "k")), (JS.Boolean True)]), JS.Do (JS.Increment (JS.Name "n"))],
-  JS.Var "w" (JS.Call (JS.Field (JS.Name "document") "getElementById") [(JS.Text "lv-wire")]),
-  JS.If (JS.Binary JS.And (JS.Name "w") (JS.Name "t0")) [JS.Do (JS.AssignValue (JS.Field (JS.Name "w") "textContent") (JS.Binary JS.Add (JS.Binary JS.Add (JS.Binary JS.Add (JS.Name "n") (JS.Text " slot(s) · ")) (JS.Call (JS.Field (JS.Binary JS.Subtract (JS.Call (JS.Field (JS.Name "performance") "now") []) (JS.Name "t0")) "toFixed") [(JS.Number 1)])) (JS.Text " ms"))), JS.Do (JS.AssignValue (JS.Name "t0") (JS.Number 0))] []
+  JS.Do (JS.Call (JS.Name "timed") [JS.Text "slot patch", JS.Name "n"])
+].
+
+# the readout of the frame just applied (`wire`); the clock stops here
+timedBody u = [
+  JS.Var "w" (JS.Call (JS.Field (JS.Name "document") "getElementById") [JS.Text wireId]),
+  JS.If (JS.Name "w") [
+    JS.Var "t" (JS.Name "kind"),
+    JS.If (JS.Binary JS.GreaterEqual (JS.Name "n") (JS.Number 0)) [JS.Do (JS.AssignValue (JS.Name "t") (JS.Binary JS.Add (JS.Binary JS.Add (JS.Binary JS.Add (JS.Name "t") (JS.Text " · ")) (JS.Name "n")) (JS.Choose (JS.Binary JS.Equal (JS.Name "n") (JS.Number 1)) (JS.Text " slot") (JS.Text " slots"))))] [],
+    JS.Do (JS.AssignValue (JS.Name "t") (JS.Binary JS.Add (JS.Binary JS.Add (JS.Binary JS.Add (JS.Name "t") (JS.Text " · ")) (JS.Field (JS.Call (JS.Field (JS.New (JS.Name "TextEncoder") []) "encode") [JS.Name "wireRaw"]) "length")) (JS.Text " B · "))),
+    JS.Do (JS.AssignValue (JS.Field (JS.Name "w") "textContent") (JS.Binary JS.Add (JS.Name "t")
+      (JS.Choose (JS.Name "t0") (JS.Binary JS.Add (JS.Call (JS.Field (JS.Binary JS.Subtract (JS.Call (JS.Field (JS.Name "performance") "now") []) (JS.Name "t0")) "toFixed") [JS.Number 1]) (JS.Text " ms after the page sent")) (JS.Text "pushed by the server"))))] [],
+  JS.Do (JS.AssignValue (JS.Name "t0") (JS.Number 0))
 ].
 
 statusBody44 u = [
@@ -400,6 +423,7 @@ bodyBody46 u = [
 
 bodyBody47 u = [
   JS.Var "res" (JS.Name "undefined"),
+  JS.Do (JS.AssignValue (JS.Name "wireRaw") (JS.Field (JS.Name "ev") "data")),
   JS.Try [JS.Do (JS.AssignValue (JS.Name "res") (JS.Call (JS.Field (JS.Name "JSON") "parse") [(JS.Field (JS.Name "ev") "data")]))] "e" [JS.Do (JS.Call (JS.Field (JS.Name "ws") "close") [(JS.Number 4002), (JS.Text "resync")]), JS.ReturnVoid] [],
   JS.Try [JS.Do (JS.Call (JS.Name "apply") [(JS.Name "res")]), JS.Do (JS.Call (JS.Field (JS.Name "document") "dispatchEvent") [(JS.New (JS.Name "Event") [(JS.Text "live:frame")])])] "e" [JS.Do (JS.Call (JS.Field (JS.Name "console") "error") [(JS.Text "live patch rejected"), (JS.Name "e")]), JS.Do (JS.Call (JS.Field (JS.Name "ws") "close") [(JS.Number 4002), (JS.Text "resync")])] []
 ].
@@ -476,6 +500,7 @@ bodyBody1 u = [
   JS.Var "wait" (JS.Number 500),
   JS.Var "sent" (JS.Number 0),
   JS.Var "t0" (JS.Number 0),
+  JS.Var "wireRaw" (JS.Text ""),
   JS.Var "sync" (JS.Null),
   JS.Var "syncTimer" (JS.Null),
   JS.Var "dirty" (JS.Boolean False),
@@ -502,6 +527,7 @@ bodyBody1 u = [
   JS.Define "spliced" ["old", "patch"] (splicedBody41 Unit),
   JS.Define "splicedAll" ["old", "patches"] (splicedAllBody42 Unit),
   JS.Define "apply" ["res"] (applyBody43 Unit),
+  JS.Define "timed" ["kind", "n"] (timedBody Unit),
   JS.Define "status" ["s"] (statusBody44 Unit),
   JS.Define "connect" [] (connectBody45 Unit),
   JS.Define "go" [] (goBody Unit),

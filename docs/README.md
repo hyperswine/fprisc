@@ -667,3 +667,4 @@ they began.
 ## 12 December
 
 - [WCET from a target timing manifest: intent (12 December)](2026-12-12-WCET-TARGET-MANIFEST-INTENT.md): intent, nothing implemented. Closes the review's soundness gaps in phases (Phase 0: no false PROVEN for unbounded Int, deep ==, placeholder ns_per_op, Sol; one trap policy) and prices the lowered RV32 stream against the hdl RV32IMAC schema_version 1 timing manifest (hyperswine/hdl #4): loader rules, region and alignment fallbacks, the refresh fixed point, cycles to ns. Verifies every bound on the CXXRTL board model between two csrr mcycle reads at 27 and 54 MHz. Twelve decisions for Jack, with recommendations.
+- [std/live's frame readout times every frame (12 December)](2026-12-12-LIVE-FRAME-READOUT.md): record of work. The `lv-wire` readout in std/livejs now stops at every rendering frame (slot, structural, whole page), names its kind and size, and marks server pushes; `LJ.wire` exported; its limit without acknowledgements.
