@@ -319,10 +319,6 @@ inferERaw ctx e0 = case e0 of
               here <- gets iHere
               modify (\st -> st {iEqInstances = M.insertWith (++) n [(owner, t, here)] (iEqInstances st)})
             _ -> pure ()
-          -- a builtin kept under its old name until the v1.0 freeze
-          forM_ (lookup n deprecatedBuiltins) $ \(new, why) ->
-            when (not (S.member n (icBound ctx))) $
-              warnCode Diag.InferenceError (n ++ " is deprecated: use " ++ new ++ " (" ++ why ++ "); fpr commit refuses " ++ n)
           pure (t, SVar n)
         Nothing -> case M.lookup n (icCons ctx) of
           Just sc -> (,SVar n) <$> instantiate sc
@@ -647,15 +643,12 @@ inferTopsSession session previous capture prof sigs structs tops =
 
 -- D11: builtins removed with no alias.  Their old names stay compile errors
 -- that say what to write instead.
--- builtins kept under an old name until the v1.0 freeze: a warning names
--- the new one, and `fpr commit` refuses the old (Commit.renamedBuiltins)
-deprecatedBuiltins :: [(Name, (Name, String))]
-deprecatedBuiltins =
-  [ ("sendArc", ("sendFrozen", "renamed by the ARC amendment, 25 Nov 2026; the alias goes before the v1.0 freeze")) ]
-
+-- D11: no aliases.  sendArc was the last transitional alias (kept with a
+-- warning until the freeze by the ARC amendment A2); it is an unbound name now.
 removedBuiltins :: [(Name, String)]
 removedBuiltins =
-  [ ("arcLive", "moved in v1.0 to the debug-only Debug.arcLive (ARC amendment A4): it counts the runtime's internal message-lifetime entries, which Base does not specify; fpr commit refuses it"),
+  [ ("sendArc", "removed before the v1.0 freeze: it was the deprecated alias of sendFrozen, ARC amendment A2; write sendFrozen"),
+    ("arcLive", "moved in v1.0 to the debug-only Debug.arcLive (ARC amendment A4): it counts the runtime's internal message-lifetime entries, which Base does not specify; fpr commit refuses it"),
     ("intMax", "removed in v1.0: Int is exact and has no maximum; write the bound you mean, e.g. 2 ^ 62 - 1, the old value"),
     ("intMin", "removed in v1.0: Int is exact and has no minimum; write the bound you mean, e.g. 0 - 2 ^ 62, the old value"),
     ("Rc.retain", "removed in v1.0: Base has no user-visible refcounting (ARC amendment A4); a value lives as long as it is used"),

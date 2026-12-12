@@ -1,0 +1,10 @@
+# clause: v1.0 semantics §5 (text: a rendering longer than 4096 bytes traps).
+# A structure renders through a fixed 4096-byte buffer; past it the program
+# stops with a trap instead of printing a cut-off value. A bare String does
+# not go through the buffer and may be any length.
+big : unsafe Int -> List Int.
+big n = if n <= 0 then [] else 123456789 :: big (n - 1).
+main =
+  # a bare String skips the buffer, so 5000 bytes print in full
+  _ = print (strJoin "" (List.map (fn i -> "0123456789") (big 500)));
+  print (big 500).

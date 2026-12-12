@@ -4,7 +4,7 @@ FPR_FN(fpr_g_spawnHeap, a_spawn_heap, 2);
 FPR_FN(fpr_g_spawnCap, a_spawn_cap, 3);
 FPR_FN(fpr_g_spawnCapOn, a_spawn_cap_on, 4);
 FPR_FN(fpr_g_spawnOn, a_spawn_at, 2);
-/* sendFrozen (formerly sendArc, still accepted as a deprecated alias):
+/* sendFrozen (formerly sendArc; the old name was a deprecated alias, now removed):
  * the sender's standing share is released at the sender's turn boundary
  * (fpr_rx_push below), so no holder ever writes a `drop`;
  * SHARE by explicit promotion (docs/2026-08-25-MEMORY.md v2) -- the
@@ -66,7 +66,6 @@ static V a_send_arc(V av, V m) {
 FPR_FN(fpr_g_send, a_send, 2);
 FPR_FN(fpr_g_sendLinear, a_send_linear, 2);
 FPR_FN(fpr_g_sendFrozen, a_send_arc, 2);
-FPR_FN(fpr_g_sendArc, a_send_arc, 2); /* deprecated alias of sendFrozen */
 FPR_FN(fpr_g_receive, a_receive, 1);
 FPR_FN(fpr_g_receiveFrom, a_receive_from, 2);
 FPR_FN(fpr_g_receiveRes, a_receive_res, 1);

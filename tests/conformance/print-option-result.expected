@@ -1,0 +1,11 @@
+None
+Some 1
+Some (-1)
+Some (Some x)
+Some None
+Ok 1
+Ok done
+Err bad
+Ok (Err 1)
+Err (Err 1)
+Ok (Some (-2))

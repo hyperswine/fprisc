@@ -1,0 +1,6 @@
+{x = 1, y = 2}
+{x = -1, y = 2}
+{a = 1, b = 2}
+{only = one}
+{at = {x = 3, y = 4}, label = p, q}
+{pair = (Some 1, s), xs = [1, 2]}

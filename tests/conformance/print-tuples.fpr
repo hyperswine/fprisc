@@ -1,0 +1,14 @@
+# clause: v1.0 semantics §5 (text: interpolation renders `(1, a)`) with release
+# criteria §5.6 (decided 9 Dec 2026: `print` output is stable). A tuple prints
+# in parentheses with `, ` between fields, at every width (2, 3, 4..8 and
+# wider than 8, which the runtime stores under their own type ids); strings
+# inside are unquoted; nested tuples nest.
+main =
+  _ = print (1, "a");
+  _ = print (0 - 1, True, Unit);
+  _ = print (1, 2, 3, 4);
+  _ = print (1, 2, 3, 4, 5, 6, 7, 8);
+  _ = print (1, 2, 3, 4, 5, 6, 7, 8, 9);
+  _ = print (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12);
+  _ = print ((1, 2), [3, 4], "five");
+  print ((0 - 1), (Some (0 - 1))).

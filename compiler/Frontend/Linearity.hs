@@ -620,7 +620,7 @@ appSpine li env e =
                 -- ARC amendment A2: the message must be deeply immutable, so
                 -- neither a Vector nor anything holding one (or any other
                 -- linear value) is shared
-                _ | g `elem` ["sendFrozen", "sendArc"] -> concatMap (`demandOwnership` (g ++ " shares its message without copying it and the receiver reads it while the sender keeps running, so it must be deeply immutable: a linear value (a Vector, or anything holding one) is refused; move it with sendLinear, or send a copy")) (drop 1 shapes)
+                _ | g == "sendFrozen" -> concatMap (`demandOwnership` (g ++ " shares its message without copying it and the receiver reads it while the sender keeps running, so it must be deeply immutable: a linear value (a Vector, or anything holding one) is refused; move it with sendLinear, or send a copy")) (drop 1 shapes)
                 _ -> []
            in (argErrs ++ callErrs ++ he ++ leakErrs, plusCnt hc argCnt, sh2)
         _ ->

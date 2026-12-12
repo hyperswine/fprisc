@@ -4,8 +4,8 @@
 #  - With no Rc.release to free a temporary address box, a manual Builtin
 #    access through `Mem.read8 (Addr.add p i)` must not make one: the Tang
 #    Nano sieve calls the indexed entries and never Addr.add.
-#  - `sendArc` (A2) still compiles as `sendFrozen` until the freeze, with a
-#    warning that names `sendFrozen`.
+#  - `sendArc` (A2), `sendFrozen`'s deprecated alias, is gone before the
+#    freeze: it is an unbound-name error that names `sendFrozen`.
 #  - `--arc` is gone (option C, 8 Dec 2026): the flag is refused by name;
 #    `--raw` alone is the raw ABI that `--lib`, `--export` and
 #    `machineInterrupt` need, and a manual-ABI `machineInterrupt` or `--lib`
@@ -38,9 +38,11 @@ indexed root work env =
 warned root work env =
   body = "echo self = (from, msg) = receive self; sendFrozen from msg.\nmain = me = myself 0; a = spawn echo; _ = sendArc a (me, 1); print (receiveFrom me a).\n";
   (code, text) = compileSrc root work env "send-arc" body [];
-  if code != 0 then _ = print "FAIL send-arc: compile exit {code}\n{text}"; ["send-arc:compile"]
-  else if not (Str.contains "sendArc is deprecated: use sendFrozen" text) then _ = print "FAIL send-arc: no deprecation warning\n{text}"; ["send-arc:warning"]
-  else _ = print "PASS send-arc: compiles with a warning naming sendFrozen"; [].
+  # the alias used to compile with a warning; after its removal the only
+  # acceptable outcome is a refusal that says what to write instead
+  if code == 0 then _ = print "FAIL send-arc: compiled; the alias is removed\n{text}"; ["send-arc:compiled"]
+  else if not (Str.contains "unbound name: sendArc" text and Str.contains "write sendFrozen" text) then _ = print "FAIL send-arc: the error does not name sendFrozen\n{text}"; ["send-arc:message"]
+  else _ = print "PASS send-arc: refused, naming sendFrozen"; [].
 rv64 = ["--system=bare-metal","--profile=builtin"].
 rawCase root work env name body flags want =
   (code, text) = compileSrc root work env name ("profile builtin.\n" + body) (rv64 + flags);

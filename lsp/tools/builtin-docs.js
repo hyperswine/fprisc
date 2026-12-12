@@ -169,7 +169,6 @@ const docs = {
   send: 'Queue a message to an actor. Ok Unit means queued; Err reports refusal such as a full mailbox or dead actor. Check the result before waiting for a reply.',
   sendLinear: 'Send a linear message, transferring its ownership to the receiving actor. Check the Result for enqueue failure.',
   sendFrozen: 'Share a deeply immutable message with another actor (no copy within a process; a copy across processes). A Vector is refused: move it with sendLinear or copy it with send. Return the enqueue Result.',
-  sendArc: 'Deprecated name of sendFrozen (refused by fpr commit). Share a deeply immutable message with another actor. Return the enqueue Result.',
   'Debug.arcLive': 'Debug and tests only (ARC amendment A4): the number of entries in the runtime\'s message-lifetime table, an implementation detail Base does not specify. The argument is ignored. fpr commit refuses a module that uses it.',
   receive: 'Wait for a message in the receiving actor mailbox. In AOT, the returned message is borrowed: keep values that must survive dropping the message.',
   receiveRes: 'Receive a message through the Result-returning mailbox interface. Inspect Ok/Err rather than assuming receipt succeeded.',

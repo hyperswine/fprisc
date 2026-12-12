@@ -1,0 +1,19 @@
+# clause: v1.0 semantics §5 (text: interpolation renders `B q 2`,
+# `Some (Some x)` and `A (-1)`) with release criteria §5.6 (decided 9 Dec
+# 2026: `print` output is stable). A user constructor prints as written: its
+# name, then its arguments separated by spaces. A nullary constructor is its
+# name. An argument that is itself an applied constructor, or a negative
+# number, is parenthesized, so the output reads back as one value.
+profile base.
+Tree = Type (Leaf | Node Tree Int Tree).
+Shape = Type (Dot | Circle Int | Rect Int Int | Wrap (Option Int) Shape).
+main =
+  _ = print Leaf;
+  _ = print (Node Leaf 2 Leaf);
+  _ = print (Node Leaf (0 - 1) (Node Leaf 2 Leaf));
+  _ = print Dot;
+  _ = print (Circle (0 - 3));
+  _ = print (Rect 1 (0 - 2));
+  _ = print (Wrap (Some 1) Dot);
+  _ = print (Wrap (Some (0 - 1)) (Circle 4));
+  print (Wrap None (Wrap (Some 2) Dot)).

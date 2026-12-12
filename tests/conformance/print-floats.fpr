@@ -1,0 +1,25 @@
+# clause: v1.0 semantics §5 (text: interpolation renders `F64` with up to 15
+# significant digits, `2.0` prints `2`) with release criteria §5.6 (decided
+# 9 Dec 2026: `print` output is stable). A bare F64 or F32 prints through
+# F64.str/F32.str: no trailing `.0`, exponent form outside 1e-4..1e15, `-0`
+# for negative zero, and Inf/-Inf/NaN by name. F32 keeps 7 significant digits.
+main =
+  _ = print 2.0;
+  _ = print 1.5;
+  _ = print (0.0 - 1.5);
+  _ = print (0.0 - 0.0);
+  _ = print 0.1;
+  _ = print (1.0 / 3.0);
+  _ = print 0.0001;
+  _ = print 0.00001;
+  _ = print 1.0e-7;
+  _ = print 1.0e15;
+  _ = print 1.0e300;
+  _ = print 123456789012345678.0;
+  _ = print (1.0 / 0.0);
+  _ = print (0.0 - 1.0 / 0.0);
+  _ = print (0.0 / 0.0);
+  _ = print (F32.ofF64 2.0);
+  _ = print (F32.ofF64 (1.0 / 3.0));
+  _ = print (F32.ofF64 1.0e30);
+  print (F32.ofF64 (1.0 / 0.0)).

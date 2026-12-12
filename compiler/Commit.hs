@@ -97,10 +97,6 @@ commitMain args = do
     hPutStrLn stderr ("commit refused: " ++ file ++ " uses effect syntax under the project's default profile (fpr.toml); a committed module states its own")
     hPutStrLn stderr "  fix: start the file with `profile base, effects.`"
     exitFailure
-  let renamed = deprecatedRenames (muTops mu)
-  unless (null renamed) $ do
-    hPutStrLn stderr ("commit refused: deprecated names " ++ intercalate ", " [old ++ " (now " ++ new ++ ")" | (old, new) <- renamed] ++ "; rename them before committing a new version")
-    exitFailure
   let debugOnly = freeBuiltinUses debugOnlyBuiltins (muTops mu)
   unless (null debugOnly) $ do
     hPutStrLn stderr ("commit refused: debug-only builtins " ++ intercalate ", " debugOnly ++ " report runtime internals no committed module may depend on (ARC amendment A4); keep them in tests")
@@ -523,18 +519,10 @@ rewriteUse old new = go
           "use" ++ ws ++ "\"" ++ new ++ "\"" ++ go (drop (length lit) after)
       | otherwise = c : go rest
 
--- Builtins renamed before 1.0 whose old name is still accepted as a
--- deprecated alias (old, new). A new commit uses the new name.
-renamedBuiltins :: [(String, String)]
-renamedBuiltins = [("sendArc", "sendFrozen")]
-
 -- Builtins for tests and debugging only (ARC amendment A4): they report
 -- runtime internals the spec does not name, so no committed module uses them.
 debugOnlyBuiltins :: [String]
 debugOnlyBuiltins = ["Debug.arcLive"]
-
-deprecatedRenames :: [STop] -> [(String, String)]
-deprecatedRenames tops = [(old, new) | old <- freeBuiltinUses (map fst renamedBuiltins) tops, Just new <- [lookup old renamedBuiltins]]
 
 freeBuiltinUses :: [String] -> [STop] -> [String]
 freeBuiltinUses names tops = nub (concatMap top tops)

@@ -1,7 +1,6 @@
 # clause: v1.0 semantics §10 / ARC amendment (25 Nov 2026) A2, core spec Q5:
 # `sendFrozen` shares a deeply immutable message with another actor; the
-# receiver sees the same value. `sendArc` is its deprecated pre-1.0 name and
-# still means the same until 1.0 (`fpr commit` refuses it).
+# receiver sees the same value.
 echo self =
   (from, msg) = receive self;
   _ = sendFrozen from (msg, List.len msg);
@@ -11,8 +10,4 @@ main =
   a = spawn echo;
   _ = sendFrozen a (me, [1, 2, 3]);
   (xs, n) = receiveFrom me a;
-  _ = print (xs, n);
-  b = spawn echo;
-  _ = sendArc b (me, ["old", "name"]);
-  (ys, m) = receiveFrom me b;
-  print (ys, m).
+  print (xs, n).
