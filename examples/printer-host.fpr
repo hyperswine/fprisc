@@ -122,7 +122,11 @@ telemetry registry row code me =
   _ = Q.closeSlot terminal;
   Unit.
 cameraStats registry id manager me = _ = Sys.loop Unit (fn u ->
-  _ = case Camera.ask me manager Camera.Inspect of Ok (Camera.Snapshot value) -> Registry.put registry (Registry.Camera id value) | _ -> Unit;
+  status = case Camera.ask me manager Camera.Inspect of
+      Ok (Camera.Snapshot value) -> value
+    | _ -> J.object [("camera_state", J.Text "UNAVAILABLE"), ("camera_pending_failure", J.Boolean True),
+        ("camera_problem_at", J.Integer (Clock.now Unit)), ("camera_problem", J.Text "The dashboard camera service did not respond.")];
+  _ = Registry.put registry (Registry.Camera id status);
   _ = Clock.sleepMs 500;
   (True, Unit)); Unit.
 model registry care =

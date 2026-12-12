@@ -235,9 +235,13 @@ detailsPopup v p expanded =
 cameraPane v p camera =
   id = text "id" p;
   mode = text "camera_mode" p;
+  # Keep a failed attempt visible across automatic retries. Details keeps the history.
+  showFailure = camera and boolean "camera_pending_failure" p and v.now - integer "camera_problem_at" p <= 60;
   El "section" (Att "aria-label" "Camera for {text "name" p}" :: UI.hidden (not (boolean "camera_available" p)) :: UI.pane)
     [ El "div" UI.paneHead [El "span" Nil [Txt "CAMERA"], El "span" [UI.muted] [Dyn (if mode == "snapshot" then "Snapshot every 10 s" else if mode == "h264" then "Live H.264 video" else "Live")]]
     , El "div" (List.append UI.cameraHost [Att (if mode == "h264" then "data-video-id" else "data-camera-id") id, Att "data-camera-mode" mode, Att "data-camera-on" (if camera then "true" else "false"), Att "aria-label" "Camera view from {text "name" p}"]) Nil
+    , El "p" (Att "role" "status" :: UI.hidden (not showFailure) :: UI.notice)
+        [Dyn (if showFailure then "Last camera error: {text "camera_problem" p}" else "")]
     , El "div" UI.paneFoot
         [ El "p" (Att "data-camera-status" id :: UI.oneLine :: UI.footnote) [Txt "Camera is off"]
         , El "button" (List.append (UI.btn (if camera then "" else "primary") False)
