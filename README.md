@@ -220,6 +220,25 @@ Core data types: from the surface AST through checked types, typed Core, the low
 
 Module system and hashing: how a module's BLAKE3 hash is computed from its pinned uses and its printed AST, and where it is written.
 
+## Comments are part of the source
+
+Each compiler module opens with a header, and the code below it carries its own
+comments. Keep both when you edit, move, split or reformat code:
+
+- The **intent header** says what the module is for, the invariants it holds and
+  where it sits among its neighbours. Update it when those change; do not drop it.
+- The **comments beside the code** hold what the code cannot show: why a pass does
+  what it does, the soundness argument, what broke before, measurements. A header
+  summarises them and does not replace them.
+- A refactor moves a comment with the code it explains. Shorten one only when no
+  reason, constraint or contract is lost. Delete one only when it is no longer
+  true, and say so in the commit.
+- Before pushing a refactor, read the comment lines the diff removes
+  (`git diff --color-moved=dimmed-zebra`) and account for each.
+
+The same holds for `runtime/`, `machine/`, `core/`, `std/` and `sol-vm/`. The
+reasoning is in the [low-context programming proposal](docs/2026-12-09-LOW-CONTEXT-PROGRAMMING-PROPOSAL.md).
+
 ## VS Code extension
 
 The FP-RISC/Sol extension lives in [`lsp/`](lsp/README.md). From that directory,
