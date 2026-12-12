@@ -9,20 +9,37 @@ import qualified Codegen.Protocol as Protocol
 import Codegen.Selected
 import qualified Codegen.Opcode as O
 
+matches :: [a -> Bool] -> [a] -> Bool
 matches ps xs=length ps==length xs && and (zipWith ($) ps xs)
+
+register :: RegisterFile -> RegClass -> Operand -> Bool
 register rf cls operand=case operand of
   OV _ (Any k)->k==cls
   OV _ (Fix p)->rfClassOf rf p==Just cls
   OP p->rfClassOf rf p==Just cls
   _->False
+
+immediate :: Operand -> Bool
 immediate (OI _)=True;immediate _=False
+
+index :: Integer -> Integer -> Operand -> Bool
 index lo hi (OI n)=n>=lo && n<=hi;index _ _ _=False
+
+symbol :: Operand -> Bool
 symbol (OAddr a)=not (null (addressName a));symbol _=False
+
+label :: Operand -> Bool
 label (OL _)=True;label _=False
+
+frame :: Operand -> Bool
 frame (OF _ 0)=True;frame _=False
+
+fixed :: Phys -> Operand -> Bool
 fixed wanted (OV _ (Fix actual))=wanted==actual
 fixed wanted (OP actual)=wanted==actual
 fixed _ _=False
+
+arguments :: [Phys] -> [Operand] -> Bool
 arguments bank args=length args<=length bank && and (zipWith fixed bank args)
 
 commonShape :: Calling.ABI -> (Operand -> Bool) -> O.CommonOp -> [Operand] -> [Operand] -> Bool
@@ -55,6 +72,7 @@ data CallForm=DirectCall | ApplyCall | PanicCall | NoCall deriving (Eq,Show)
 
 -- Ordinary ISA call/return constructors are interpreted by the caller. Shared
 -- protocol metadata is checked here, including the order of runtime events.
+callMetadata :: O.Opcode -> CallForm -> [Operand] -> [Call] -> Bool
 callMetadata opcode form us cs=case Protocol.embedded opcode of
   Just protocol->cs==Protocol.protocolCalls protocol || Just cs==Protocol.keptCalls protocol -- the second only on x86-64 (Protocol.checkProtocols)
   Nothing->case opcode of

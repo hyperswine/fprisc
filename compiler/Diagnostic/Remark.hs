@@ -39,21 +39,29 @@ kind r=case reason r of
   TypeSpecializationFallback {}->TypeSpecRemark
   CallbackEffect {}->FusionRemark;CaptureEffect->FusionRemark;CaptureBudget->FusionRemark
   _->RegionRemark
+kindName :: RemarkKind -> String
 kindName FusionRemark="not-fused"
 kindName RegionRemark="region"
 kindName InlineRemark="inline"
 kindName CallbackRemark="generic-call"
 kindName TypeSpecRemark="type-spec"
+
+pass :: Remark -> String
 pass r=case kind r of FusionRemark->"typed-fusion";RegionRemark->"regions";InlineRemark->"typed-inline-attempt";CallbackRemark->"typed-callback-attempt";TypeSpecRemark->"typed-monomorphization"
+
+applied :: Remark -> Bool
 applied r=case reason r of
   InlineAttempt _ D.Inlined->True
   CallbackAttempt _ D.Specialized->True
   TypeSpecializationInstance {}->True
   _->kind r==RegionRemark
+
 selected :: Mode -> Remark -> Bool
 selected Off _=False
 selected Hot r=not (applied r) && heat r/=Cold
 selected _ _=True
+
+message :: Remark -> String
 message r=case reason r of
   InlineAttempt target why->"inline attempt for `"++target++"`: "++inlineMessage why
   CallbackAttempt target why->"callback specialization attempt for `"++target++"`: "++callbackMessage why
@@ -65,11 +73,14 @@ message r=case reason r of
   LoopRegionPlaced->"loop region selected; cycles per slab"
   ReceiveRegionPlaced->"receive-loop region selected; cycles per slab and before parking with previous roots"
   ReceiveTrampolinePlaced->"receive-turn trampoline selected"
+
 toDiagnostic :: Remark -> Diagnostic
 toDiagnostic r=(inDefinition (owner r) (diagnostic (OptimizationRemark (kind r)) Nothing (message r)))
   {diagnosticSeverity=Note}
+
 -- Empty message disables the legacy renderer's token-search fallback. Only
 -- the known definition anchor supplies a location for this first slice.
+location :: D.Sources -> D.Anchors -> Remark -> D.LocatedDiagnostic
 location sources anchors r=D.resolveDiagnostic sources anchors (toDiagnostic r) {diagnosticMessage=""}
 renderText :: D.Sources -> D.Anchors -> Remark -> String
 renderText sources anchors r=D.renderLocated (location sources anchors r)
@@ -87,6 +98,7 @@ renderJSON sources anchors r=object
       Just (AtPoint f l c)->(string f,point l c)
       Nothing->("null","null")
     point l c=object [("line",show (l-1)),("character",show (c-1))]
+reasonJSON :: Reason -> String
 reasonJSON r=object $ ("tag",string tag):fields
   where
     (tag,fields)=case r of
@@ -109,6 +121,7 @@ renderInputs sources=object [("remarkInputsVersion","1"),("kind",string "inputs"
     digest source=let value=BS.foldl' (\h byte->(h `xor` fromIntegral byte)*1099511628211)
                        (14695981039346656037::Word64) (TE.encodeUtf8 (T.pack source))
                       in let hex=showHex value "" in replicate (16-length hex) '0'++hex
+inlineMessage :: D.InlineReason -> String
 inlineMessage why=case why of
   D.Inlined->"applied"
   D.RecursiveCallee->"recursive callee kept as a call"
@@ -117,6 +130,8 @@ inlineMessage why=case why of
   D.UsesForbiddenGlobal names->"requires linker-private globals: "++intercalate ", " names
   D.ArityMismatch {}->"capture or argument arity does not match the template"
   D.ContractInstantiation->"checked contract could not be instantiated at this call"
+
+callbackMessage :: D.CallbackReason -> String
 callbackMessage why=case why of
   D.Specialized->"applied"
   D.OverArity n limit->"minimum arity "++show n++" exceeds "++show limit
@@ -130,12 +145,16 @@ callbackMessage why=case why of
   D.Unstable->"callback role changes within the recursive group"
   D.UnsafeArgument->"callback capture or argument is not safe to substitute"
   D.UnknownTarget->"computed callback target is not safely known"
+
+inlineReason :: D.InlineReason -> (String, [(String, String)])
 inlineReason why=case why of
   D.Inlined->("Inlined",[]);D.RecursiveCallee->("RecursiveCallee",[]);D.NullaryCallee->("NullaryCallee",[])
   D.OverWeight n limit->("OverWeight",[("weightLowerBound",show n),("limit",show limit)])
   D.UsesForbiddenGlobal names->("UsesForbiddenGlobal",[("globals","["++intercalate "," (map string names)++"]")])
   D.ArityMismatch ec ac ep ap->("ArityMismatch",[("expectedCaptures",show ec),("actualCaptures",show ac),("expectedArguments",show ep),("actualArguments",show ap)])
   D.ContractInstantiation->("ContractInstantiation",[])
+
+callbackReason :: D.CallbackReason -> (String, [(String, String)])
 callbackReason why=case why of
   D.Specialized->("Specialized",[])
   D.OverArity n limit->budget "OverArity" n limit

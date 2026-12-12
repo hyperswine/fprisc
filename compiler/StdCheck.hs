@@ -1,6 +1,5 @@
 {-# LANGUAGE LambdaCase #-}
 {-# LANGUAGE ScopedTypeVariables #-}
-{-# OPTIONS_GHC -Wno-missing-signatures #-}
 
 -- CheckPoC.hs
 --
@@ -80,6 +79,7 @@ instance Show Itv where
   show Bot = "_|_"
   show (Itv a b) = "[" ++ show a ++ "," ++ show b ++ "]"
 
+top :: Itv
 top = Itv NegInf PosInf
 
 itv :: Integer -> Integer -> Itv

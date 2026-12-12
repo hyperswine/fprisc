@@ -21,8 +21,11 @@ data PhysicalEntry = PhysicalEntry
 -- neither call order nor constructor occurrences determine these fields.
 data LayoutDef = LayoutDef Int (M.Map Int [Maybe Rep])
                | ScalarLayoutDef Int Int Rep deriving (Eq,Ord,Show)
+layoutParts :: LayoutDef -> (Int, M.Map Int [Maybe Rep])
 layoutParts (LayoutDef tid variants)=(tid,variants)
 layoutParts (ScalarLayoutDef tid variant payload)=(tid,M.singleton variant [Just payload])
+
+scalarLayout :: LayoutDef -> Maybe (Int, Rep)
 scalarLayout (ScalarLayoutDef _ variant payload)=Just (variant,payload)
 scalarLayout _=Nothing
 layoutReferences :: LayoutDef -> [String]
@@ -35,13 +38,21 @@ type LayoutTable = M.Map String LayoutDef
 data ProductShape = ProductShape Int Int [ProductField] deriving (Eq,Ord,Show)
 data ProductField = ProductWord Kind Bool | ProductNested ProductShape deriving (Eq,Ord,Show)
 
+productFields :: ProductShape -> [ProductField]
 productFields (ProductShape _ _ fields)=fields
+
 productLeaves :: ProductShape -> [(Kind,Bool)]
 productLeaves = concatMap leaves . productFields
   where leaves (ProductWord kind owned)=[(kind,owned)]
         leaves (ProductNested shape)=productLeaves shape
+
+productParts :: ProductShape -> (Int, Int, [Kind])
 productParts shape@(ProductShape tid variant _)=(tid,variant,map fst (productLeaves shape))
+
+productOwners :: ProductShape -> [Bool]
 productOwners=map snd . productLeaves
+
+productFieldWidth :: ProductField -> Int
 productFieldWidth (ProductWord _ _)=1
 productFieldWidth (ProductNested shape)=let (_,_,ks)=productParts shape in length ks
 -- Evidence for one solved occurrence, shared by ARC expressions and call slots.
@@ -131,6 +142,7 @@ layoutKind table=go S.empty
 -- merely because two calls expose different lengths of the same list.
 data CallSignature = CallSignature [Maybe Rep] (Maybe Rep)
                    | ClosedSignature [Maybe Rep] (Maybe Rep) deriving (Eq,Show)
+signatureParts :: CallSignature -> ([Maybe Rep], Maybe Rep)
 signatureParts (CallSignature ps r) = (ps,r)
 signatureParts (ClosedSignature ps r) = (ps,r)
 data ShapeType = AnyValue | KnownValue Rep deriving (Eq,Show)

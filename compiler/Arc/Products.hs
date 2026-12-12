@@ -52,10 +52,15 @@ data Value = One Core | Packet ProductShape [Core]
 type G = StateT Int (Either String)
 bad :: String -> G a
 bad = lift . Left . ("raw ABI products: "++)
+call :: Name -> [Core] -> Core
 call n = foldl CApp (CVar n)
+
+width :: ProductShape -> Int
 width shape = let (_,_,ks)=productParts shape in length ks
+
 -- Source fields retain their nominal boundaries while private values occupy
 -- a flat leaf vector. Each slice records its starting leaf offset.
+fieldSlices :: ProductShape -> [a] -> [(Int, ProductField, [a])]
 fieldSlices shape=go 0 (productFields shape)
   where
     go _ [] _=[]
@@ -64,6 +69,7 @@ fieldSlices shape=go 0 (productFields shape)
 
 -- A selected field is either one physical word or a nested packet. Borrowing,
 -- retaining and transferring all select the same leaf interval.
+packetField :: ProductShape -> Int -> [Core] -> Maybe (Int, Int, Bool, Value)
 packetField shape i fields
   | i >= 0, (offset,field,values):_ <- drop i (fieldSlices shape fields) =
       case (field,values) of
@@ -83,9 +89,11 @@ data Entry = Entry
 
 data Parameter = WordParameter Bool | BoxedParameter ProductShape | FlatParameter ProductShape
 
+physicalProduct :: Parameter -> Maybe ProductShape
 physicalProduct (FlatParameter shape) = Just shape
 physicalProduct _ = Nothing
 
+ownedWord :: ValueFacts -> Bool
 ownedWord v = valueKind v == Managed && not (valueImmortal v) && valueProduct v == Nothing
 
 lowerEntry :: Bool -> Prog -> UnitFacts -> M.Map Name Entry ->

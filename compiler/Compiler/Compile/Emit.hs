@@ -31,7 +31,7 @@ import qualified Codegen.Heap as Heap
 import Codegen.Selected (CodeSymbol (..))
 import qualified Codegen.Stack as Stack
 import Codegen.Target.Common (dataSyntax, functionSymbol)
-import Codegen.Target.RV.Export (loweredHeap, loweredStack, lowerAdapter, adapterAssembly)
+import Codegen.Target.RV.Export (LoweredAdapter, loweredHeap, loweredStack, lowerAdapter, adapterAssembly)
 import Compiler.CommandLine (CompileArguments (..))
 import Compiler.Compile.Link (linkAndOptimize)
 import Codegen.Policy (Policy (..), Profile (..))
@@ -53,7 +53,7 @@ import qualified Compiler.Remarks as Remarks
 import Control.Monad (forM, forM_, unless, when)
 import Core.CacheIdentity (CallArities (..), coreCacheIdentityWithProducts)
 import Core.Opt.ProductParameters (withImportedVariantResults, withoutVariantResults)
-import Core.Syntax (Name, definitionReferences, programReferences)
+import Core.Syntax (Name, Prog, definitionReferences, programReferences)
 import Core.Typed.Callback (CallbackMode (..))
 import qualified Core.VectorRead as VectorRead
 import Data.List (isPrefixOf)
@@ -136,24 +136,6 @@ data EmitInputs = EmitInputs
     eiPrepareRegions :: NativeCore.NativeCore -> Regions.Program
   }
 
--- Fast, zero-allocation-overhead executable fingerprint (size + mtime) so
--- rebuilding ./fpr invalidates unit caches automatically without bumping
--- codegenRev (which stays the explicit binary/module ABI revision).
-compilerBinaryStamp :: IO String
-compilerBinaryStamp = do
-  res <- tryAny $ do
-    exe <- getExecutablePath
-    sz <- getFileSize exe
-    mt <- getModificationTime exe
-    let raw = show sz ++ ":" ++ show mt
-        h = foldl (\acc c -> (acc `xor` fromIntegral (ord c)) * 1099511628211) (14695981039346656037 :: Word64) raw
-        hex = showHex h ""
-    pure (replicate (max 0 (12 - length hex)) '0' ++ take 12 hex)
-  pure (either (const "") id res)
-  where
-    tryAny :: IO a -> IO (Either SomeException a)
-    tryAny = try
-
 emitNative :: EmitInputs -> IO ()
 emitNative ei = do
   compilerStamp <- compilerBinaryStamp
@@ -209,11 +191,7 @@ emitNative ei = do
       -- The builtin profile links the prelude unit into an image with no room
       -- to spare, so it emits only the prelude definitions the program
       -- reaches, by the rule imported units follow on Base: source edges,
-      -- then a fixpoint over native references
-      -- (docs/2026-12-09-BUILTIN-PRELUDE.md). Its imported units are emitted
-      -- whole (pruneEligible below), so they are seeds and do not depend on
-      -- this. Every other build keeps the whole prelude unit, shared and
-      -- cached across programs.
+      -- then a fixpoint over native references (docs/2026-12-09-BUILTIN-PRELUDE.md).
       prunePrelude = preludeEmitted && oBuiltin opts
       preludeKept = if prunePrelude then keepIn keptPreludeNames preludeE' else preludeE'
       preludeNative
@@ -230,35 +208,12 @@ emitNative ei = do
          in if S.null missing then (used, lowered) else settlePrelude (reach preludeEdges used (S.toList missing))
       checkedUnits = [(h, uts, owned uts) | (h, uts) <- usedUnits]
       -- Imported units emit only the definitions the program can reach
-      -- (docs/2026-11-25-USED-DEFINITIONS.md). Checking, preconditions,
-      -- safety, measures and cost bounds above all ran on the whole merged
-      -- program; only native emission is narrowed. The unit cache stays sound
-      -- because each unit file is keyed on the core identity of exactly the
-      -- definitions it emits (emitUnit's -c... component).
+      -- (docs/2026-11-25-USED-DEFINITIONS.md), unless the image's module
+      -- table is read reflectively at run time.
       pruneEligible = unitsEmitted && not (oArc opts || oBuiltin opts || oLib opts || oPlugin opts)
       pruneUnits = pruneEligible && not reflective
-      -- The image's module table (fpr_modtab) lists every unit export so that
-      -- Mod.resolve / Mod.find and the row readers can reach them by name at
-      -- run time. A program that can reach any row reader keeps the complete
-      -- table, and so every definition; otherwise its table lists only the
-      -- emitted exports, and nothing can observe the difference.
-      -- Only lookups that can start at the image's own table (-1) observe it:
-      -- the prelude's modResolve/modHas (FPRLive resolve probes), Mod.fn, and
-      -- a row reader called from anywhere except the prelude helpers that
-      -- read attached plugin tables only (modFindAt, modFind, modCompatAt and
-      -- their row walkers).
       reflective = pruneEligible && not (null imageTableReaders)
-      imageTableReaders =
-        filter (`S.member` nativeReach) ["modResolve", "modResolveFrom", "modHas", "modHasFrom", "Mod.fn"]
-          ++ [ n
-               | n <- S.toList nativeReach,
-                 S.notMember (liftedOwner n) attachedTableHelpers,
-                 any (`S.member` M.findWithDefault S.empty n nativeGraph) modRowReaders
-             ]
-      -- a lambda lifted out of f is named $typed_lifted_<i>.<j>.f
-      liftedOwner n = if "$typed_lifted_" `isPrefixOf` n then reverse (takeWhile (/= '.') (reverse n)) else n
-      modRowReaders = ["Mod.rows", "Mod.rowName", "Mod.rowHash", "Mod.rowIface", "Mod.rowFn", "Mod.rowArity"]
-      attachedTableHelpers = S.fromList ["modMiss", "modRow", "modRowIn", "modHit", "modFindAt", "modFind", "modFindDown", "modCompatAt", "modCompatRows", "modCompatRow", "modCompatMatch", "modResolveFrom", "modHasFrom"]
+      imageTableReaders = findImageTableReaders nativeGraph nativeReach
       nativeGraph =
         M.unions
           ( edgesOf rootNative
@@ -269,40 +224,12 @@ emitNative ei = do
       nativeReach = reach nativeGraph S.empty (M.keys (NativeCore.nativeProgram rootNative))
       prunedNames = if pruneUnits then allUnitDefs S.\\ usedUnitNames else S.empty
       usedUnits
-        | pruneUnits = [(h, keepUsed uts) | (h, uts) <- units']
+        | pruneUnits = [(h, keepIn usedUnitNames uts) | (h, uts) <- units']
         | otherwise = units'
-      keepUsed = keepIn usedUnitNames
       allUnitDefs = S.fromList [n | (_, uts) <- units', TBind n _ _ _ <- uts]
-      -- Conservative source edges: every name spelled anywhere in a checked
-      -- (operator-resolved) unit definition that is itself a unit definition.
-      unitEdges =
-        M.unionWith S.union contractEdges . M.unionWith S.union fusionEdges $
-          M.fromListWith
-            S.union
-            [ (n, topNames t `S.intersection` allUnitDefs)
-              | (_, uts) <- units',
-                not (null [() | TBind {} <- uts]),
-                t@(TBind n _ _ _) <- checkedUnitTops (owned uts)
-            ]
-      -- List fusion (Core.Typed.ListFusion) rewrites a fold/map/filter/range
-      -- pipeline into a call to a sibling worker of the same module, named
-      -- by base name and the combinator's module hash (foldRange@h,
-      -- mapRange@h, ...), which no source mentions. Keeping one combinator of
-      -- a module keeps that module's whole worker family.
-      -- An exported function with a precondition is listed in the module
-      -- table under its checked entry ($precondK.name), so keep those too.
-      contractEdges = M.fromListWith S.union [(drop 1 (dropWhile (/= '.') m), S.singleton m) | m <- S.toList allUnitDefs, "$precond" `isPrefixOf` m, '.' `elem` m]
-      fusionFamily = S.fromList ["map", "filter", "fold", "sum", "product", "length", "range", "mapFilter", "filterMapped", "mapRange", "mapRangeForward", "buildRange", "foldRange", "lengthRange"]
-      baseOf n = takeWhile (/= '@') n
-      hashOf n = drop 1 (dropWhile (/= '@') n)
-      familyOf = M.fromListWith S.union [(hashOf n, S.singleton n) | n <- S.toList allUnitDefs, S.member (baseOf n) fusionFamily, '@' `elem` n]
-      fusionEdges = M.fromList [(n, M.findWithDefault S.empty (hashOf n) familyOf) | n <- S.toList allUnitDefs, S.member (baseOf n) fusionFamily, '@' `elem` n]
+      unitEdges = buildUnitReachEdges units' owned allUnitDefs
       nativeRefs core = programReferences (NativeCore.nativeProgram core) `S.intersection` allUnitDefs
       reach graph = reachableFrom (\n -> S.toList (M.findWithDefault S.empty n graph))
-      -- Roots: what the root and prelude artifacts reference after native
-      -- lowering. Then a fixpoint over the lowered units themselves, so a
-      -- reference introduced by desugaring or specialization (not spelled in
-      -- the source) still keeps its target.
       seedNames =
         nativeRefs rootNative
           `S.union` (if preludeEmitted then nativeRefs preludeNative else S.empty)
@@ -318,26 +245,10 @@ emitNative ei = do
       reportTurnsOf = reportTurns opts codegen diagnostic
       typedLowering = reportTypedLowering
       checkWidth = checkBuiltinWidth opts
-      -- Checked entries can be owned by the root (including contracts
-      -- added to prelude functions). Every unit also needs the physical
-      -- arity of any checked global it references, including root entries.
       checkedExt = M.filterWithKey (\n _ -> "$precond" `isPrefixOf` n) definitionArities
       sourceExt = M.union checkedExt (checkedCallArities checkedLowering)
       extFor = M.union (if oArc opts then arcExterns else M.empty) sourceExt
-      halAr =
-        M.unions
-          [ M.fromList [(n, length as) | TSig n (as, _) _ <- preludeE' ++ concatMap snd units' ++ root'],
-            M.map (\(Forall _ _ t) -> arrows t) builtinEnv,
-            M.fromList
-              ( [("$callActive", 1) | oBase opts]
-                  ++ VectorRead.peekArities
-                  ++ [ ("$receiveLoop", 2), ("$regionSeq", 1), ("$regionOpen", 1), ("$regionMark", 1),
-                       ("$regionRoom", 1), ("$receiveReady", 2), ("$regionCycle", 2), ("$loopLeave", 2),
-                       ("$callPend", 1), ("$callLeave", 2), ("$fnIs", 2) ]
-              )
-          ]
-      arrows (TFn _ r) = 1 + arrows r
-      arrows _ = 0 :: Int
+      halAr = buildHalArities (oBase opts) preludeE' units' root'
       contractHash = hashAST [t | t@(TSig n _ _) <- tops, M.member n preTab]
       targetCfg = buildTargetConfig opts codegen native diagnostic espHost heapBudget halAr contractHash compilerStamp
       tgt = tcTarget targetCfg
@@ -350,23 +261,18 @@ emitNative ei = do
       spec = True
       unitDir = takeDirectory out </> "units"
       own arc prog = case arc of
-        Nothing -> do p<-dumpCore prog; pure (p,M.empty)
-        Just (signatures,layouts,_) -> do
+        Nothing -> do p <- dumpCoreIfRequested diagnostic prog; pure (p, M.empty)
+        Just (signatures, layouts, _) -> do
           let mode = if oRaw opts then RawUnit else OwnedUnit
               capacity = if Options.cgPairReturns codegen then productBackendWidth backend else 0
-          (lowered,declined,entries) <- either (\e -> hPutStrLn stderr e >> exitFailure) pure
+          (lowered, declined, entries) <- either (\e -> hPutStrLn stderr e >> exitFailure) pure
             (lowerUnitWithEntries mode capacity layouts (Options.cgTypeSpec codegen) pinnedTypeSpec
               (M.restrictKeys signatures (M.keysSet prog)) prog)
           when (remarkMode /= Remark.Off) $
             forM_ declined $ \(fn, why) ->
               hPutStrLn stderr ("remark[type-spec] " ++ fn ++ ": " ++ why)
-          p<-dumpCore lowered
-          pure (p,entries)
-      dumpCore prog = do
-        forM_ (Options.diagCore diagnostic) $ \want ->
-          forM_ (M.toList prog) $ \(n,d) -> when (takeWhile (/= '@') n == want) $
-            hPutStrLn stderr ("core " ++ n ++ ": " ++ show d)
-        pure prog
+          p <- dumpCoreIfRequested diagnostic lowered
+          pure (p, entries)
       resultProducts placed = (if Options.cgTypeSpec codegen && oBase opts then id else withoutVariantResults) (Regions.resultProductParameters placed)
       mono products ns ext p = if not (Options.cgSpecialize codegen) || oArc opts then (p, products) else localNames products importedPrivateNames ns ext p
       rootNames = S.fromList [fst3 b | b@(TBind {}) <- root']
@@ -382,16 +288,13 @@ emitNative ei = do
         | otherwise = compileSelected ("root." ++ rootHash) PreserveCallbacks (selectRoot rootOwners)
       -- Under the raw ABI the root is the whole program (Compile.hs), but of
       -- the prelude it owns only what the program reaches, by the fixpoint
-      -- the builtin prelude unit uses. A raw image is an allocator or a
-      -- library with an allocation-free ABI: it must not carry the rest, and
-      -- an unreached prelude type (Wire) may have no layout under that ABI
-      -- (docs/2026-12-09-BUILTIN-PRELUDE.md).
+      -- the builtin prelude unit uses (docs/2026-12-09-BUILTIN-PRELUDE.md).
       preludeOnly = preludeNames `S.difference` rootLoweredNames
       (arcOwners, arcNative) = settleArc (M.keysSet definitionArities `S.difference` preludeOnly)
       settleArc owners =
-        let native = compileSelected ("root." ++ rootHash) PreserveCallbacks (selectRoot owners)
-            missing = (programReferences (NativeCore.nativeProgram native) `S.intersection` preludeOnly) S.\\ owners
-         in if S.null missing then (owners, native) else settleArc (reach preludeEdges owners (S.toList missing))
+        let native' = compileSelected ("root." ++ rootHash) PreserveCallbacks (selectRoot owners)
+            missing = (programReferences (NativeCore.nativeProgram native') `S.intersection` preludeOnly) S.\\ owners
+         in if S.null missing then (owners, native') else settleArc (reach preludeEdges owners (S.toList missing))
       artifactResults =
         Linked.artifact
           Linked.RootArtifact
@@ -413,15 +316,10 @@ emitNative ei = do
                | (h, uts, unit) <- checkedUnits,
                  unitsEmitted
              ]
-      -- as the erased pass (Codegen: optPairReturns): hosted Base on the 64-bit direct backends
       typedProductWidth =
         if Options.cgPairReturns codegen && Options.cgTypedReturns codegen && not (oArc opts) && not (oRaw opts) && Backend.tgtW (oTarget opts) == 8 && polProfile irPolicy == HostedBase
           then productBackendWidth backend
           else 0
-      -- Region placement, in the link pipeline: the plan is made on the
-      -- program as it stands after the field workers, its call regions go
-      -- into the checked code, and the plan is settled on the linked
-      -- program below (regionArtifacts).
       regionOptions =
         Regions.Options
           (Options.cgLoopRegions codegen)
@@ -439,12 +337,9 @@ emitNative ei = do
                 (\key -> let plan = plans M.! key in (Regions.planArities plan, Regions.planCallTargets plan, Regions.planMembers plan))
                 program
             pure (regioned, Just plans)
-      -- as the erased optimizer's local packs (Codegen: optPairReturns): the
-      -- widths whose cheap local products it keeps in registers
       erasedPairs =
         Options.cgPairReturns codegen && Backend.tgtW (oTarget opts) == 8 && not (oArc opts)
           && polProfile irPolicy == HostedBase && productBackendWidth backend >= 2
-      -- as the erased pass (Codegen.reuses): 64-bit, fuelled, not ARC
       typedReuse
         | Options.cgReuse codegen && Backend.tgtW (oTarget opts) == 8 && not (oBuiltin opts) && not (oArc opts) =
             Just (loopMembers, \n -> erasedPairs && n >= 2 && n <= 8)
@@ -477,7 +372,7 @@ emitNative ei = do
             (report, placed) = forOwner here (homeNames `S.difference` elided)
             extraOwners = if S.null elided then byOwner else M.insert here elided byOwner
             builders = M.unions (TypedLowering.loweredBuilders report :
-              [TypedLowering.loweredBuilders (fst (forOwner key names)) | (key,names) <- M.toList extraOwners])
+              [TypedLowering.loweredBuilders (fst (forOwner key names)) | (key, names) <- M.toList extraOwners])
             source | tgtArc linkedTgt = OwnershipProgram
                    | otherwise = CheckedFunctions builders placed
         in (report, source)
@@ -489,7 +384,6 @@ emitNative ei = do
             | key <- M.keys (Linked.linkedArtifacts linked),
               key /= Linked.RootArtifact
           ]
-      linkedProgram = M.unions [Regions.resultProgram (artifactRegions key) | key <- M.keys (Linked.linkedArtifacts linked)]
       linkedTgt = tgt
       importedCore =
         M.unions
@@ -503,19 +397,7 @@ emitNative ei = do
       prefix (Linked.PreludeArtifact h) = "$specaux.p" ++ take 12 h ++ "."
       prefix (Linked.DependencyArtifact h) = "$specaux.u" ++ take 12 h ++ "."
       prefix Linked.RootArtifact = error "native link: root is not an imported artifact"
-      applyReport label asm =
-        when (Options.diagApply diagnostic || isJust (oCallables opts)) $
-          hPutStrLn
-            stderr
-            ( "apply "
-                ++ label
-                ++ ": dispatch="
-                ++ show (length [() | l <- lines asm, "fpr_apply" `List.isInfixOf` l, any (`List.isInfixOf` l) ["call ", "bl "]])
-                ++ " known-partial="
-                ++ show (length [() | l <- lines asm, "# pap-create:" `List.isPrefixOf` l])
-                ++ " static-descriptors="
-                ++ show (length [() | l <- lines asm, "# static-pap:" `List.isPrefixOf` l])
-            )
+      applyReport = writeApplyReport diagnostic opts
       erasedConstructorStubs = constructorStubs consAll i64All
       emitUnit pathBase ext artifact = do
         let placed = artifactRegions (Linked.artifactId artifact)
@@ -542,7 +424,7 @@ emitNative ei = do
             pure (path, "cached")
           else do
             let (specialized, productParameters) = mono unitProducts (takeFileName path) M.empty unitProgram
-            prog <- dumpCore specialized
+            prog <- dumpCoreIfRequested diagnostic specialized
             prepared <- ready M.empty M.empty (Linked.artifactId artifact) exps (prog `M.union` erasedConstructorStubs prog)
             let unitExt = NativeImports.importArities prepared `M.union` ext
             let (lowered, nativeInput) = typedInput (Linked.artifactId artifact) prepared unitExt
@@ -587,7 +469,7 @@ emitNative ei = do
       then either (\reason -> hPutStrLn stderr reason >> exitFailure) (pure . Just)
         (NativeRep.prepareFor (Linked.artifactCore (artifactOf Linked.RootArtifact)))
       else pure Nothing
-  let rootProgRaw = maybe (Regions.resultProgram (artifactRegions Linked.RootArtifact)) (\(_,_,p) -> p) arc
+  let rootProgRaw = maybe (Regions.resultProgram (artifactRegions Linked.RootArtifact)) (\(_, _, p) -> p) arc
   createDirectoryIfMissing True unitDir
   preludeOut <- timed "emit-prelude" $
     if oArc opts || null preludeTops
@@ -596,15 +478,201 @@ emitNative ei = do
         r <- emitUnit (unitDir </> ("prelude-" ++ take 12 preludeHash)) extFor (artifactOf (Linked.PreludeArtifact preludeHash))
         pure [r]
   let shapesHash = hashAST [TShape (concat fs) [] | fs <- M.keys shapes]
-  -- With FPR_TIMINGS each dependency unit gets its own line (and its allocation
-  -- under +RTS -T): units are emitted whole, so this is where a std module's
-  -- size shows up in a program's compile cost.
-  let unitLabel h uts = let names = [n | TBind n _ _ _ <- uts] in "unit " ++ take 12 h ++ " (" ++ show (length names) ++ " definitions" ++ concatMap (", first " ++) (take 1 names) ++ ")"
+      unitLabel h uts = let names = [n | TBind n _ _ _ <- uts] in "unit " ++ take 12 h ++ " (" ++ show (length names) ++ " definitions" ++ concatMap (", first " ++) (take 1 names) ++ ")"
   unitOuts <- timed "emit-units" $ forM (if oArc opts then [] else checkedUnits) $ \(h, uts, _) ->
     timed (unitLabel h uts) $ emitUnit
       (unitDir </> ("u-" ++ take 12 h ++ "-p" ++ take 8 preludeHash ++ "-s" ++ take 8 shapesHash))
       extFor
       (artifactOf (Linked.DependencyArtifact h))
+  let checkedTarget n = if M.member n preTab then checkedName n 0 else n
+  imageExports <- prepareImageExports opts preludeHash rootHash tname foreignTops tops preTab interfaces interfaceName rootNames rootOwners definitionArities extFor exports prunedNames root'
+  when (oBuiltin opts && not (oArc opts) && M.member "machineInterrupt" rootProgRaw) $ do
+    hPutStrLn stderr "machineInterrupt requires --raw (the raw, allocation-free handler ABI)"
+    exitFailure
+  checkWidth rootProgRaw
+  reportTurnsOf (artifactRegions Linked.RootArtifact)
+  let importedTemplates = if Options.cgSpecialize codegen && not (oArc opts) then importedCore else M.empty
+      boundarySignatures = maybe M.empty (\(signatures, _, _) -> signatures) arc
+  checkedExports <-
+    case (if oArc opts && not (oRaw opts) then Exports.prepareUniformExportsWith boundarySignatures else Exports.prepareExports)
+      (if oHardFloat opts then HardFloat else SoftFloat)
+      (oExports opts)
+      tops0RL
+      (M.map (length . fst) rootProgRaw)
+      (functionSymbol . checkedTarget) of
+      Left err -> hPutStrLn stderr ("export " ++ Exports.exportSource err ++ ": " ++ Exports.exportMessage err) >> exitFailure
+      Right checked -> pure checked
+  let rootFacts =
+        withImportedVariantResults
+          importedTemplates
+          [resultProducts placed | (key, placed) <- M.toList regionArtifacts, key /= Linked.RootArtifact]
+          (resultProducts (artifactRegions Linked.RootArtifact))
+      (rootSpecialized, rootProductParameters) = mono rootFacts ("root" ++ take 12 rootHash) importedTemplates rootProgRaw
+      borrowed = M.restrictKeys importedTemplates importedPrivateNames
+  (rootProg, physicalEntries) <- own arc rootSpecialized
+  rootReady <-
+    ready physicalEntries
+      borrowed
+      Linked.RootArtifact
+      (if oArc opts then M.keysSet rootProg else Linked.artifactExports (artifactOf Linked.RootArtifact))
+      (rootProg `M.union` erasedConstructorStubs rootProg)
+  let rootExt = NativeImports.importArities rootReady `M.union` extFor
+      (rootLowered, rootInput) = typedInput Linked.RootArtifact rootReady rootExt
+      adapters = map (lowerAdapter . Exports.exportAdapter) checkedExports
+      adapterFrames = map loweredStack adapters
+      publicEntries = map Stack.frameSymbol adapterFrames
+      rootEmission =
+        emitNativeUnit adapterFrames rootInput
+          rootProductParameters
+          (NativeImports.readyTemplates rootReady)
+          linkedTgt
+          rvv
+          spec
+          imageExports
+          rootExt
+          (NativeImports.readySymbols rootReady)
+          (Linked.artifactElided (artifactOf Linked.RootArtifact))
+          (NativeImports.readyProgram rootReady)
+      stackProof = emStackEvidence rootEmission
+      callbackNotes = Stack.evidenceLines stackProof publicEntries
+  mapM_ (putStrLn . Exports.exportDescription) checkedExports
+  let dir = if tgtName tgt == "rv32" then ".word" else ".quad"
+      rootTables = renderRootTables (oBuiltin opts) (oLib opts) (oPlugin opts) dir consAll shapes rawAll
+      rootAsm =
+        moduleFinal
+          ( unlines
+              ( ["# typed IR: no translation"]
+                  ++ emNative rootEmission
+                  ++ emData rootEmission
+                  ++ dataSyntax (tcDirectFormat targetCfg) rootTables
+              )
+          )
+          ++ unlines (concatMap adapterAssembly adapters ++ callbackNotes)
+  directCheck "root" rootEmission
+  mapM_ putStrLn (emNotes rootEmission)
+  typedLowering rootLowered "root" rootEmission
+  applyReport "root" rootAsm
+  admitBudgetsAndWrite opts diagnostic out (tgtName tgt) stackBudget heapBudget checkedExports adapters publicEntries stackProof rootEmission rootAsm
+  nativeSummary (Options.diagNativeInsns diagnostic) "root" (emInstructionReports rootEmission)
+  writeFile (out ++ ".units") (unlines (map fst (preludeOut ++ unitOuts)))
+  writeFile (out ++ ".abirev") (show codegenRev)
+  forM_ (oDepfile opts) (writeDepfile out sources (oManifest opts))
+  logEmissionSummary out preludeOut unitOuts pruneEligible reflective imageTableReaders allUnitDefs usedUnitNames rootProg imageExports extFor
+
+-- Helpers
+
+-- Fast, zero-allocation-overhead executable fingerprint (size + mtime) so
+-- rebuilding ./fpr invalidates unit caches automatically without bumping
+-- codegenRev (which stays the explicit binary/module ABI revision).
+compilerBinaryStamp :: IO String
+compilerBinaryStamp = do
+  res <- tryAny $ do
+    exe <- getExecutablePath
+    sz <- getFileSize exe
+    mt <- getModificationTime exe
+    let raw = show sz ++ ":" ++ show mt
+        h = foldl (\acc c -> (acc `xor` fromIntegral (ord c)) * 1099511628211) (14695981039346656037 :: Word64) raw
+        hex = showHex h ""
+    pure (replicate (max 0 (12 - length hex)) '0' ++ take 12 hex)
+  pure (either (const "") id res)
+  where
+    tryAny :: IO a -> IO (Either SomeException a)
+    tryAny = try
+
+-- Only lookups that can start at the image's own table (-1) observe fpr_modtab:
+-- the prelude's modResolve/modHas, Mod.fn, and any row reader called from
+-- outside the prelude's attached-plugin helpers.
+findImageTableReaders :: M.Map Name (S.Set Name) -> S.Set Name -> [Name]
+findImageTableReaders nativeGraph nativeReach =
+  filter (`S.member` nativeReach) ["modResolve", "modResolveFrom", "modHas", "modHasFrom", "Mod.fn"]
+    ++ [ n
+         | n <- S.toList nativeReach,
+           S.notMember (liftedOwner n) attachedTableHelpers,
+           any (`S.member` M.findWithDefault S.empty n nativeGraph) modRowReaders
+       ]
+  where
+    liftedOwner n = if "$typed_lifted_" `isPrefixOf` n then reverse (takeWhile (/= '.') (reverse n)) else n
+    modRowReaders = ["Mod.rows", "Mod.rowName", "Mod.rowHash", "Mod.rowIface", "Mod.rowFn", "Mod.rowArity"]
+    attachedTableHelpers = S.fromList ["modMiss", "modRow", "modRowIn", "modHit", "modFindAt", "modFind", "modFindDown", "modCompatAt", "modCompatRows", "modCompatRow", "modCompatMatch", "modResolveFrom", "modHasFrom"]
+
+-- Conservative source reachability edges across imported units, plus sibling
+-- list-fusion workers and precondition checked entries ($precondK.name).
+buildUnitReachEdges :: [(String, [STop])] -> ([STop] -> CheckedUnit) -> S.Set Name -> M.Map Name (S.Set Name)
+buildUnitReachEdges units' owned allUnitDefs =
+  M.unionWith S.union contractEdges . M.unionWith S.union fusionEdges $
+    M.fromListWith
+      S.union
+      [ (n, topNames t `S.intersection` allUnitDefs)
+        | (_, uts) <- units',
+          not (null [() | TBind {} <- uts]),
+          t@(TBind n _ _ _) <- checkedUnitTops (owned uts)
+      ]
+  where
+    contractEdges = M.fromListWith S.union [(drop 1 (dropWhile (/= '.') m), S.singleton m) | m <- S.toList allUnitDefs, "$precond" `isPrefixOf` m, '.' `elem` m]
+    fusionFamily = S.fromList ["map", "filter", "fold", "sum", "product", "length", "range", "mapFilter", "filterMapped", "mapRange", "mapRangeForward", "buildRange", "foldRange", "lengthRange"]
+    baseOf n = takeWhile (/= '@') n
+    hashOf n = drop 1 (dropWhile (/= '@') n)
+    familyOf = M.fromListWith S.union [(hashOf n, S.singleton n) | n <- S.toList allUnitDefs, S.member (baseOf n) fusionFamily, '@' `elem` n]
+    fusionEdges = M.fromList [(n, M.findWithDefault S.empty (hashOf n) familyOf) | n <- S.toList allUnitDefs, S.member (baseOf n) fusionFamily, '@' `elem` n]
+
+buildHalArities :: Bool -> [STop] -> [(String, [STop])] -> [STop] -> M.Map Name Int
+buildHalArities isBase preludeE' units' root' =
+  M.unions
+    [ M.fromList [(n, length as) | TSig n (as, _) _ <- preludeE' ++ concatMap snd units' ++ root'],
+      M.map (\(Forall _ _ t) -> arrows t) builtinEnv,
+      M.fromList
+        ( [("$callActive", 1) | isBase]
+            ++ VectorRead.peekArities
+            ++ [ ("$receiveLoop", 2), ("$regionSeq", 1), ("$regionOpen", 1), ("$regionMark", 1),
+                 ("$regionRoom", 1), ("$receiveReady", 2), ("$regionCycle", 2), ("$loopLeave", 2),
+                 ("$callPend", 1), ("$callLeave", 2), ("$fnIs", 2) ]
+        )
+    ]
+  where
+    arrows (TFn _ r) = 1 + arrows r
+    arrows _ = 0 :: Int
+
+dumpCoreIfRequested :: Options.DiagnosticOptions -> Prog -> IO Prog
+dumpCoreIfRequested diagnostic prog = do
+  forM_ (Options.diagCore diagnostic) $ \want ->
+    forM_ (M.toList prog) $ \(n, d) -> when (takeWhile (/= '@') n == want) $
+      hPutStrLn stderr ("core " ++ n ++ ": " ++ show d)
+  pure prog
+
+writeApplyReport :: Options.DiagnosticOptions -> CompileArguments -> String -> String -> IO ()
+writeApplyReport diagnostic opts label asm =
+  when (Options.diagApply diagnostic || isJust (oCallables opts)) $
+    hPutStrLn
+      stderr
+      ( "apply "
+          ++ label
+          ++ ": dispatch="
+          ++ show (length [() | l <- lines asm, "fpr_apply" `List.isInfixOf` l, any (`List.isInfixOf` l) ["call ", "bl "]])
+          ++ " known-partial="
+          ++ show (length [() | l <- lines asm, "# pap-create:" `List.isPrefixOf` l])
+          ++ " static-descriptors="
+          ++ show (length [() | l <- lines asm, "# static-pap:" `List.isPrefixOf` l])
+      )
+
+prepareImageExports ::
+  CompileArguments ->
+  String ->
+  String ->
+  String ->
+  [STop] ->
+  [STop] ->
+  PreTable ->
+  [(Name, Type)] ->
+  (Name -> Name) ->
+  S.Set Name ->
+  S.Set Name ->
+  M.Map Name Int ->
+  M.Map Name Int ->
+  [ModExport] ->
+  S.Set Name ->
+  [STop] ->
+  IO [ModExport]
+prepareImageExports opts preludeHash rootHash tname foreignTops tops preTab interfaces interfaceName rootNames rootOwners definitionArities extFor exports prunedNames root' = do
   let rootExports =
         [ ModExport rootHash n n arity ""
           | oPlugin opts,
@@ -649,7 +717,7 @@ emitNative ei = do
                 ++ show (meArity e)
       checkedTarget n = if M.member n preTab then checkedName n 0 else n
       imageExports = [e {meInterface = stamp e, meQual = checkedTarget (meQual e)} | e <- rawExports]
-  let sourceArities = arities tops
+      sourceArities = arities tops
       badContractExports =
         [ meName e
           | e <- rawExports,
@@ -661,70 +729,24 @@ emitNative ei = do
   unless (null badContractExports) $ do
     hPutStrLn stderr ("precondition: dynamic exports require matching signature and implementation arity: " ++ unwords badContractExports)
     exitFailure
-  when (oBuiltin opts && not (oArc opts) && M.member "machineInterrupt" rootProgRaw) $ do
-    hPutStrLn stderr "machineInterrupt requires --raw (the raw, allocation-free handler ABI)"
-    exitFailure
-  checkWidth rootProgRaw
-  reportTurnsOf (artifactRegions Linked.RootArtifact)
-  let importedTemplates = if Options.cgSpecialize codegen && not (oArc opts) then importedCore else M.empty
-  let boundarySignatures = maybe M.empty (\(signatures,_,_) -> signatures) arc
-  checkedExports <-
-    case (if oArc opts && not (oRaw opts) then Exports.prepareUniformExportsWith boundarySignatures else Exports.prepareExports)
-      (if oHardFloat opts then HardFloat else SoftFloat)
-      (oExports opts)
-      tops0RL
-      (M.map (length . fst) rootProgRaw)
-      (functionSymbol . checkedTarget) of
-      Left err -> hPutStrLn stderr ("export " ++ Exports.exportSource err ++ ": " ++ Exports.exportMessage err) >> exitFailure
-      Right checked -> pure checked
-  let rootFacts =
-        withImportedVariantResults
-          importedTemplates
-          [resultProducts placed | (key, placed) <- M.toList regionArtifacts, key /= Linked.RootArtifact]
-          (resultProducts (artifactRegions Linked.RootArtifact))
-      (rootSpecialized, rootProductParameters) = mono rootFacts ("root" ++ take 12 rootHash) importedTemplates rootProgRaw
-  let borrowed = M.restrictKeys importedTemplates importedPrivateNames
-  (rootProg,physicalEntries) <- own arc rootSpecialized
-  rootReady <-
-    ready physicalEntries
-      borrowed
-      Linked.RootArtifact
-      (if oArc opts then M.keysSet rootProg else Linked.artifactExports (artifactOf Linked.RootArtifact))
-      (rootProg `M.union` erasedConstructorStubs rootProg)
-  let rootExt = NativeImports.importArities rootReady `M.union` extFor
-  let (rootLowered, rootInput) = typedInput Linked.RootArtifact rootReady rootExt
-  let rootEmission =
-        emitNativeUnit adapterFrames rootInput
-          rootProductParameters
-          (NativeImports.readyTemplates rootReady)
-          linkedTgt
-          rvv
-          spec
-          imageExports
-          rootExt
-          (NativeImports.readySymbols rootReady)
-          (Linked.artifactElided (artifactOf Linked.RootArtifact))
-          (NativeImports.readyProgram rootReady)
-      rootVNotes = emNotes rootEmission
-      adapters = map (lowerAdapter . Exports.exportAdapter) checkedExports
-      adapterFrames = map loweredStack adapters
-      publicEntries = map Stack.frameSymbol adapterFrames
-      stackProof = emStackEvidence rootEmission
-      callbackNotes = Stack.evidenceLines stackProof publicEntries
-  mapM_ (putStrLn . Exports.exportDescription) checkedExports
-  let dir = if tgtName tgt == "rv32" then ".word" else ".quad"
-      rootTables = renderRootTables (oBuiltin opts) (oLib opts) (oPlugin opts) dir consAll shapes rawAll
-      rootAsm =
-        moduleFinal
-          ( unlines
-              ( ["# typed IR: no translation"]
-                  ++ emNative rootEmission
-                  ++ emData rootEmission
-                  ++ dataSyntax (tcDirectFormat targetCfg) rootTables
-              )
-          )
-          ++ unlines (concatMap adapterAssembly adapters ++ callbackNotes)
-  directCheck "root" rootEmission
+  pure imageExports
+
+admitBudgetsAndWrite ::
+  CompileArguments ->
+  Options.DiagnosticOptions ->
+  FilePath ->
+  String ->
+  Maybe Integer ->
+  Maybe Integer ->
+  [Exports.PreparedExport] ->
+  [LoweredAdapter] ->
+  [CodeSymbol] ->
+  Stack.Evidence ->
+  Emission ->
+  String ->
+  IO ()
+admitBudgetsAndWrite opts diagnostic out targetName stackBudget heapBudget checkedExports adapters publicEntries stackProof rootEmission rootAsm = do
+  let timed = phaseTime (Options.diagTimings diagnostic)
   admitted <- case stackBudget of
     Nothing -> pure []
     Just limit ->
@@ -739,9 +761,6 @@ emitNative ei = do
             publicEntries
             (emHeapEquations rootEmission ++ map loweredHeap adapters)
         )
-  mapM_ putStrLn rootVNotes
-  typedLowering rootLowered "root" rootEmission
-  applyReport "root" rootAsm
   let admissionNotes =
         [ "# native-stack-budget-v1: " ++ codeName entry ++ " peak=" ++ show bytes ++ " limit=" ++ show limit ++ " scope=c-entry-closed-unit"
           | Just limit <- [stackBudget],
@@ -779,23 +798,36 @@ emitNative ei = do
       timed "emit-root" (BS.writeFile out assemblyBytes)
       writeWhole (out ++ ".heap.json") (JSON.object
         [("schema", JSON.string "builtin-rv64-heap-admission-v1"),
-         ("target", JSON.string (tgtName tgt)),
+         ("target", JSON.string targetName),
          ("abi", JSON.string (if oHardFloat opts then "lp64d" else "lp64")),
          ("assembly_sha256", JSON.string assemblyHash), ("codegen_revision", show codegenRev), ("limit", show limit),
          ("exports", JSON.object rows)] ++ "\n")
   mapM_ (putStrLn . drop 2) admissionNotes
-  nativeSummary (Options.diagNativeInsns diagnostic) "root" (emInstructionReports rootEmission)
-  writeFile (out ++ ".units") (unlines (map fst (preludeOut ++ unitOuts)))
-  writeFile (out ++ ".abirev") (show codegenRev)
-  forM_ (oDepfile opts) $ \depfile -> do
-    paths <- mapM makeAbsolute (M.keys sources ++ maybe [] pure (oManifest opts))
-    target <- makeAbsolute out
-    let escape '$' = "$$"
-        escape c | c `elem` " #:\\\t" = ['\\', c]
-                 | otherwise = [c]
-        quote = concatMap escape
-    writeFile depfile (quote target ++ ": " ++ unwords (map quote paths) ++ "\n")
 
+writeDepfile :: FilePath -> M.Map FilePath String -> Maybe FilePath -> FilePath -> IO ()
+writeDepfile out sources manifestPath depfile = do
+  paths <- mapM makeAbsolute (M.keys sources ++ maybe [] pure manifestPath)
+  target <- makeAbsolute out
+  let escape '$' = "$$"
+      escape c | c `elem` " #:\\\t" = ['\\', c]
+               | otherwise = [c]
+      quote = concatMap escape
+  writeFile depfile (quote target ++ ": " ++ unwords (map quote paths) ++ "\n")
+
+logEmissionSummary ::
+  FilePath ->
+  [(FilePath, String)] ->
+  [(FilePath, String)] ->
+  Bool ->
+  Bool ->
+  [Name] ->
+  S.Set Name ->
+  S.Set Name ->
+  Prog ->
+  [ModExport] ->
+  M.Map Name Int ->
+  IO ()
+logEmissionSummary out preludeOut unitOuts pruneEligible reflective imageTableReaders allUnitDefs usedUnitNames rootProg imageExports extFor = do
   forM_ (preludeOut ++ unitOuts) $ \(p, note) -> putStrLn ("unit " ++ p ++ " (" ++ note ++ ")")
   when pruneEligible $
     putStrLn

@@ -106,12 +106,21 @@ kind :: Type -> Maybe Kind
 kind (TAp (TC "List") _) = Just ListSize
 kind (TC "String") = Just StringSize
 kind _ = Nothing
+simp :: C.Cost -> C.Cost
 simp = C.simplifyCost
+
+add :: C.Cost -> C.Cost -> C.Cost
 add a b = simp (C.CAdd [a,b])
+
+neg :: C.Cost -> C.Cost
 neg a = C.CMul [C.CN (-1),a]
+
+sub :: C.Cost -> C.Cost -> C.Cost
 sub a b = add a (neg b)
+
 -- Frontend strings already contain UTF-8/raw bytes, including byte escapes.
 -- Re-encoding them here would double-count non-ASCII payloads.
+bytes :: String -> Integer
 bytes = fromIntegral . length
 
 -- `evaluate` follows every path on its own and never merges them, so branches
@@ -158,16 +167,27 @@ paths definitions = go
     guard (T.BoolGuard e) = go e
     guard (T.PatternGuard _ e) = go e
 
+initial :: T.Function -> Path
 initial fn = Path (M.fromList [(T.binderId b,value b) | b<-T.functionParameters fn]) M.empty []
   where
     value b = case kind (T.binderType b) of
       Just k -> Sized k (C.CLen (T.binderName b)) True
       Nothing | T.binderType b==TC "Int" -> Number (C.CP (T.binderName b))
       _ -> Unknown
+
+lookupValue :: Path -> BinderId -> Value
 lookupValue (Path env _ _) uid=M.findWithDefault Unknown uid env
+
+bind :: BinderId -> Value -> Path -> Path
 bind uid value (Path env eq facts)=Path (M.insert uid value env) eq facts
+
+pathFacts :: Path -> [C.Cost]
 pathFacts p@(Path _ _ facts)=map (normal p) facts
+
+assume :: [C.Cost] -> Path -> Path
 assume facts (Path env eq fs)=Path env eq (facts++fs)
+
+normal :: Path -> C.Cost -> C.Cost
 normal (Path _ equalities _) = simp . go
   where
     go c | Just v<-M.lookup (simp c) equalities = v
@@ -177,10 +197,13 @@ normal (Path _ equalities _) = simp . go
     go (C.CNat x)=C.CNat (go x)
     go (C.CDivC x k)=C.CDivC (go x) k
     go c=c
+
+refine :: C.Cost -> C.Cost -> Path -> Path
 refine key value p@(Path env eq fs)=Path env (M.insert (normal p key) value eq) fs
 
 -- A bound may consume an upper estimate only in a monotone position. Exact
 -- arguments can be substituted everywhere; an unknown signed value cannot.
+monotone :: C.Cost -> Bool
 monotone = \case
   C.CN _ -> True
   C.CLen _ -> True
@@ -191,6 +214,7 @@ monotone = \case
   C.CMul xs -> all monotone xs && all (\x->C.checkBounds (C.CN 0) x==C.Proven) xs
   _ -> False
 
+instantiate :: Path -> Fact -> [Value] -> Value
 instantiate p (Fact ps k bound exact) args
   | length ps /= length args = Unknown
   | otherwise =
@@ -200,6 +224,7 @@ instantiate p (Fact ps k bound exact) args
           allExact=all (\case Sized _ _ e->e;_->True) args
       in if C.hasOmega result then Unknown else Sized k result (exact && allExact)
 
+evaluate :: M.Map Name T.Function -> M.Map Name Fact -> Path -> T.Expr -> [(Path, Value)]
 evaluate definitions known = go
   where
     go p e = case T.exprNode e of
@@ -259,16 +284,22 @@ evaluate definitions known = go
     field (Fields fs) n=M.findWithDefault Unknown n fs
     field _ _=Unknown
 
+construct :: Maybe Kind -> Name -> [Value] -> Value
 construct (Just ListSize) "Nil" []=Sized ListSize (C.CN 0) True
 construct (Just ListSize) "Cons" [_,Sized ListSize tailSize exact]=Sized ListSize (add (C.CN 1) tailSize) exact
 construct _ _ _=Unknown
+
+flipBoolean :: Value -> Value
 flipBoolean (Boolean literal yes no)=Boolean (not <$> literal) no yes
 flipBoolean _=Unknown
+
+truth :: Bool -> Path -> Value -> Maybe Path
 truth wanted p (Boolean literal yes no)=case literal of
   Just actual | actual/=wanted->Nothing
   _->Just (assume (if wanted then yes else no) p)
 truth _ p _=Just p
 
+primitive :: Name -> [Value] -> Value
 primitive name args=case (name,args) of
   ("+",[Number a,Number b])->Number (add a b)
   ("-",[Number a,Number b])->Number (sub a b)
@@ -290,6 +321,7 @@ primitive name args=case (name,args) of
   ("sortListWith",[_,Sized ListSize a exact])->Sized ListSize a exact
   _->Unknown
 
+match :: Path -> T.Pattern -> Value -> Maybe Path
 match p pat value=case T.patNode pat of
   T.Bind b->Just (bind (T.binderId b) value p)
   T.Wildcard->Just p

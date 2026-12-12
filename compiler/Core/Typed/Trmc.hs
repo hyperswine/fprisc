@@ -238,27 +238,42 @@ trmcClosed (Namespace ns) types@(TypeContext linears _) (TrmcPlan (revOntos,reve
 
 -- Helpers
 
+children :: Expr -> [Expr]
 children e=getConst (mapChildrenM (Const . (:[])) e)
+
+size :: Expr -> Int
 size e=1+sum (map size (children e))
+
+uses :: Binder -> Expr -> Bool
 uses b e=binderId b `elem` localUses e
+
+local :: Binder -> Expr -> Bool
 local b e=case exprNode (unNote e) of Var (Local u)->u==binderId b;_->False
+
+isNil :: Expr -> Bool
 isNil e=case exprNode (strip e) of
   Construct "Nil" []->True
   Var (Global "Nil" _)->True
   ListValue []->True
   _->False
+
+strip :: Expr -> Expr
 strip e=case exprNode e of
   Note x->strip x
   Sequence a b | EntryTick<-exprNode a->strip b
   Let _ rhs b | EntryTick<-exprNode rhs->strip b
   _->e
+
+cons :: Expr -> Maybe (Expr, Expr)
 cons e=case exprNode (unNote e) of
   Construct "Cons" [h,t]->Just (h,t)
   _->case applicationSpine e of
     (f,[h,t]) | Var (Global "Cons" _)<-exprNode f->Just (h,t)
     _->Nothing
+
 -- Only identity aliases and an irrefutable parameter rebinding disappear.
 -- Effects, entry ticks, refutable matches and guards retain their positions.
+canonical :: Expr -> Expr
 canonical e=step (runIdentity (mapChildrenM (pure . canonical) e))
   where
     step x=case exprNode x of
@@ -307,6 +322,7 @@ canonical e=step (runIdentity (mapChildrenM (pure . canonical) e))
     pair (p,a)=case (patNode p,exprNode a) of (Bind b,Var (Local uid))->Just (binderId b,uid);_->Nothing
 
 -- Calls use identities, and reverse helpers are proved from checked bodies.
+call :: M.Map BinderId Binder -> Expr -> Maybe (Target, [Expr])
 call scope e=case exprNode (unNote e) of
   CodeCall k caps args->do
     bs<-traverse (`M.lookup` scope) caps
@@ -316,6 +332,7 @@ call scope e=case exprNode (unNote e) of
     _->Nothing
   where ref b=Expr (binderType b) (binderShape b) Generated Nothing (Var (Local (binderId b)))
 
+listCase :: Expr -> Maybe (Expr, Expr, Binder, Binder, Expr)
 listCase e=case exprNode (strip e) of
   MatchTail CaseMatch [xs] [Alternative [pn] [] no,Alternative [pc] [] yes] fallback
     | ConstructorPattern "Nil" []<-patNode pn,
@@ -323,6 +340,7 @@ listCase e=case exprNode (strip e) of
       Bind h<-patNode ph,Bind t<-patNode pt,Fail _<-exprNode fallback->Just (xs,no,h,t,yes)
   _->Nothing
 
+reverseHelpers :: Catalog -> (S.Set Target, S.Set Target)
 reverseHelpers snapshot=(revOntos,reverses)
   where
     templates=catalogTemplates snapshot
