@@ -341,7 +341,7 @@ impureViewPrimitives = S.fromList
     "Mem.alloc", "Mem.realloc", "Mem.free", "Mem.atomicExchange", "Mem.compareExchange", "Mem.fence",
     "CPU.csrRead", "CPU.csrWrite", "CPU.irqSave", "CPU.irqRestore", "CPU.irqEnable", "CPU.wait", "CPU.instructionFence",
     "device", "reg8", "reg32",
-    "send", "sendLinear", "sendFrozen", "sendArc", "receive", "receiveRes", "receiveNow",
+    "send", "sendLinear", "sendFrozen", "receive", "receiveRes", "receiveNow",
     "receiveFrom", "receiveFromRes", "receiveFromNow", "receiveUntil", "receiveFromUntil",
     "spawn", "spawnCap", "spawnCapOn", "spawnOn", "spawnHeap",
     "myself", "myPid", "kill", "yield", "hartId",

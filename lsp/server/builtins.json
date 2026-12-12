@@ -763,24 +763,6 @@
    }
   }
  },
- "sendArc": {
-  "sig": "sendArc : Int -> a -> Result Unit String",
-  "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)",
-  "doc": "Deprecated name of sendFrozen (refused by fpr commit). Share a deeply immutable message with another actor. Return the enqueue Result.",
-  "profile": "both",
-  "variants": {
-   "fpr": {
-    "sig": "sendArc : Int -> a -> Result Unit String",
-    "doc": "Deprecated name of sendFrozen (refused by fpr commit). Share a deeply immutable message with another actor. Return the enqueue Result.",
-    "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)"
-   },
-   "sol": {
-    "sig": "sendArc : Int -> a -> Result Unit String",
-    "doc": "Deprecated name of sendFrozen (refused by fpr commit). Share a deeply immutable message with another actor. Return the enqueue Result.",
-    "section": "Sol builtins (sol-vm/Sol/Infer.hs)"
-   }
-  }
- },
  "receive": {
   "sig": "receive : Int -> a",
   "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)",

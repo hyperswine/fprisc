@@ -1,0 +1,13 @@
+# clause: ARC amendment (25 Nov 2026) A2 / release criteria §3 (D11: no aliases).
+# `sendArc` was `sendFrozen`'s deprecated alias until the v1.0 freeze; the alias
+# is gone, so a program that uses it does not compile, and the error names
+# `sendFrozen` so the fix is in the message.
+echo self =
+  (from, msg) = receive self;
+  _ = sendFrozen from msg;
+  Unit.
+main =
+  me = myself 0;
+  a = spawn echo;
+  _ = sendArc a (me, 1);
+  print (receiveFrom me a).

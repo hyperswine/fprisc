@@ -61,12 +61,12 @@ pinOf out = case List.filter (fn l -> Str.contains "use: Lib resolves to" l) (St
   _ = expect "unreproducible prior refused" (c11 != 0 and Str.contains "cannot be re-checked" o11 and Str.contains "--major" o11) o11;
   (c12, o12) = fpr root w5 env ["commit","d.fpr","--major"];
   _ = expect "--major past an unreproducible prior" (c12 == 0 and Str.contains "committed d.v2.0" o12) o12;
-  # 6. a renamed builtin's deprecated alias (sendArc, now sendFrozen) still
-  #    compiles but a new version must use the new name
+  # 6. a renamed builtin's old alias (sendArc, now sendFrozen) is gone: the
+  #    checker refuses it, so no version can commit it
   w6 = tempDir "fpr-commit-renamed";
   _ = H.writeFile "{w6}/e.fpr" (text "share : Int -> Int -> Result Unit String .\nshare a x = sendArc a x.\n");
   (c13, o13) = fpr root w6 env ["commit","e.fpr"];
-  _ = expect "a deprecated builtin name is refused, naming the new one" (c13 != 0 and Str.contains "sendArc (now sendFrozen)" o13) o13;
+  _ = expect "a removed builtin alias is refused, naming the new one" (c13 != 0 and Str.contains "unbound name: sendArc" o13 and Str.contains "write sendFrozen" o13) o13;
   _ = replace "{w6}/e.fpr" "share : Int -> Int -> Result Unit String .\nshare a x = sendFrozen a x.\n";
   (c14, o14) = fpr root w6 env ["commit","e.fpr"];
   _ = expect "the new name commits" (c14 == 0 and Str.contains "first version" o14) o14;

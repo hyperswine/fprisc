@@ -1472,7 +1472,7 @@ FPR_FN(fpr_g_Sys_x2epoolReset, g_poolReset, 1);
 void fpr_pool_reset_c(void) { g_poolReset(V_UNIT); }
 uw fpr_arc_live_count(void) { return arc_live; }
 
-/* sendArc's promotion (actors.c): count = HOLDERS.  A value with no
+/* sendFrozen's promotion (actors.c): count = HOLDERS.  A value with no
  * entry yet gains one at count 1 -- the SENDER's standing share, since
  * the sender keeps using what it shared -- and every send adds the
  * receiver's share on top.  A message root (already counted once for

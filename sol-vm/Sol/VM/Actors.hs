@@ -180,7 +180,7 @@ solNextId = unsafePerformIO (newIORef 0)
 actorNames :: S.Set Name
 actorNames =
   S.fromList
-    [ "myself", "spawn", "send", "sendLinear", "sendFrozen", "sendArc", "receive", "receiveFrom", "receiveFromRes", "receiveFromNow", "receiveUntil", "receiveFromUntil", "Sys.nextId", "kill", "yield",
+    [ "myself", "spawn", "send", "sendLinear", "sendFrozen", "receive", "receiveFrom", "receiveFromRes", "receiveFromNow", "receiveUntil", "receiveFromUntil", "Sys.nextId", "kill", "yield",
       "spawnCap", "spawnCapOn", "spawnOn", "spawnHeap", "Sys.spawnApp", "timeNow",
       "drop", "keep", "device", "reg32", "heapUsed",
       "Sys.poolReset", "Sys.mtime", "Sys.uptimeMs", "Sys.sleepUs", "Sys.logAt", "Sys.memStats", "Sys.memInfo", "Sys.loop"
@@ -244,9 +244,7 @@ actorCallWith _ actors "send" [VInt to, m] = do
 -- (runtime/actors.c a_send_linear) and the checker consumes the arg.
 actorCallWith applyFn actors "sendLinear" [to, m] = actorCallWith applyFn actors "send" [to, m]
 -- sendFrozen: SHARE semantics; immutable values make sharing == sending.
--- sendArc is its deprecated pre-1.0 name.
 actorCallWith applyFn actors "sendFrozen" [to, m] = actorCallWith applyFn actors "send" [to, m]
-actorCallWith applyFn actors "sendArc" [to, m] = actorCallWith applyFn actors "send" [to, m]
 actorCallWith _ actors "receive" [VInt _me] = actorTake actors (const True)
 actorCallWith _ actors "receiveFrom" [VInt _me, VInt from] = actorTake actors (== fromIntegral from)
 -- Ok m, or Err "dead actor" once `from` has ended with nothing from it queued
