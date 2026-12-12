@@ -160,265 +160,9 @@ checkEqInstances = do
 resolveSites :: IProf -> Sigs -> TEnv -> I (IM.IntMap OpTarget)
 resolveSites prof sigs env = do
   sites <- gets iSites
-  numeric <- IM.traverseWithKey one (IM.filter (\(op, _) -> not ("vec-" `Data.List.isPrefixOf` op)) sites)
-  layouts <- IM.traverseWithKey one (IM.filter (\(op, _) -> "vec-" `Data.List.isPrefixOf` op) sites)
+  numeric <- IM.traverseWithKey (resolveSiteAt prof sigs env) (IM.filter (\(op, _) -> not ("vec-" `Data.List.isPrefixOf` op)) sites)
+  layouts <- IM.traverseWithKey (resolveSiteAt prof sigs env) (IM.filter (\(op, _) -> "vec-" `Data.List.isPrefixOf` op) sites)
   pure (IM.union numeric layouts)
-  where
-    one k payload = do
-      old <- gets iHere
-      owner <- gets iCurrentOwner
-      marks <- gets iSiteMarks
-      owners <- gets iSiteOwners
-      modify (\st -> st {iHere = IM.findWithDefault Nothing k marks,
-                         iCurrentOwner = IM.findWithDefault Nothing k owners})
-      target <- oneAt k payload
-      modify (\st -> st {iHere = old,iCurrentOwner=owner})
-      pure target
-    oneAt k (op, t0) = do
-      pairs <- gets iPairs
-      case IM.lookup k pairs of
-        Nothing -> one' k op t0
-        Just (ta0, tb0) -> do
-          ta <- zonk ta0
-          tb <- zonk tb0
-          case (headCon ta, headCon tb) of
-            (Just ca, Just cb)
-              | [(g, sc)] <- namedOpTargets2 env ca cb op -> do
-                  ft <- instantiate sc
-                  unify ("(" ++ op ++ ") at " ++ g) ft (TFn ta (TFn tb t0))
-                  pure (OpGlobal g)
-              | gs@(_ : _ : _) <- namedOpTargets2 env ca cb op ->
-                  OpPrim op <$ report (ambiguousOp op (if ca == cb then ca else ca ++ " and " ++ cb) (map fst gs))
-            _ -> do
-              -- no two-typed operator: the ordinary same-type site
-              unify ("(" ++ op ++ ")") ta t0
-              unify ("(" ++ op ++ ")") tb t0
-              one' k op t0
-    one' k op t0 = do
-      witness<-gets (IM.lookup k . iCarrierChoices)
-      case witness of
-        Just c->pure (OpProj (carrierParameter c) op)
-        Nothing->ordinary k op t0
-    ordinary k op t0 = do
-      t <- zonk t0
-      when (t == tI32 && M.notMember "I32.ofInt" (ipBuiltins prof)) $
-        report "I32 requires a native Base or Builtin target; this profile has no I32 runtime"
-      if "enum-value:" `Data.List.isPrefixOf` op
-        then
-          let fullName = drop (length "enum-value:") op
-              opSuffix = drop (length "Enum.") fullName
-              mEnumTy = case (fullName, t) of
-                ("Enum.toInt", TFn et _) -> Just et
-                ("Enum.count", TFn et _) -> Just et
-                ("Enum.succ", TFn et _) -> Just et
-                ("Enum.pred", TFn et _) -> Just et
-                ("Enum.ofInt", TFn _ (TAp (TC "Option") et)) -> Just et
-                ("Enum.all", TAp (TC "List") et) -> Just et
-                _ -> Nothing
-           in case mEnumTy >>= headCon of
-                Just tn
-                  | let target = "$enum." ++ tn ++ "." ++ opSuffix,
-                    M.member target env ->
-                      pure (OpGlobal target)
-                _ -> do
-                  p <- prettyT (maybe t id mEnumTy)
-                  OpPrim "" <$ report (fullName ++ " requires a concrete payload-free ADT, got " ++ p)
-      else if "vec-reference:" `Data.List.isPrefixOf` op
-        then do
-          requirements <- gets (IM.findWithDefault [] k . iVecRefs)
-          OpDictionary (drop (length "vec-reference:") op) <$> mapM (evidence k) requirements
-      else if "vec-declared:" `Data.List.isPrefixOf` op
-        then do
-          let spec = drop (length "vec-declared:") op
-              fields = case t of TTupT xs -> xs; _ -> [t]
-          forM_ (zip spec fields) $ \(c, ft) ->
-            when (c == 'b' && (mentionsFloat ft || unresolvedLayoutType ft)) $
-              report "Vector.Lin.newAs: boxed columns require a known non-float element type"
-          pure (OpDeclaredVector (StaticLayout t spec))
-      else if "vec-value:" `Data.List.isPrefixOf` op
-        then case (drop (length "vec-value:") op, t) of
-          ("Vector.Lin.new", TFn _ (TAp (TC "VectorLin") el)) -> siteLayout k "Vector.Lin.new" el
-          ("Vector.Lin.fromList", TFn _ (TAp (TC "VectorLin") el)) -> siteLayout k "Vector.Lin.fromList" el
-          -- the same element type in and out keeps the plain map (and its
-          -- in-place record kernel); compared in canonical form, since a
-          -- record's row is a chain in whatever order its fields were met,
-          -- and `{ x = p.x + p.vx, y = .. }` built a row in another order
-          -- than the declared type -- read as type-changing, it went to
-          -- Vector.mapAs and no kernel ever saw it (found 2026-10-16).  The
-          -- two are canonicalized TOGETHER: each alone, two distinct type
-          -- variables both become t0, and a generic `convert f v` read as
-          -- unchanged (tests/base/veclimits.fpr caught that)
-          ("Vector.Lin.map", TFn (TFn a b) _)
-            | canonicalType (TTupT [a, b]) == canonicalType (TTupT [b, b]) -> pure (OpPrim "")
-            | otherwise -> siteLayout k "Vector.Lin.map" b
-          _ -> OpPrim "" <$ report "Vector: cannot determine the element layout"
-      else if op `elem` ["==", "!="]
-        then case t of
-          -- IEEE compare prims (NaN /= NaN, -0.0 == 0.0); every other
-          -- type keeps the generic shallow veq EXACTLY as before --
-          -- including type variables: polymorphic == must not be
-          -- defaulted to Int, and a poly == reached with raw float
-          -- bits is the documented shallow-honesty hazard, not a
-          -- resolver decision.
-          TC "F64" -> pure (OpPrim ("F64." ++ op))
-          TC "F32" -> pure (OpPrim ("F32." ++ op))
-          TC "I64" -> pure (OpPrim ("I64." ++ op))
-          TC "I32" -> pure (OpPrim ("I32." ++ op))
-          _ -> do
-                -- a float inside a structure is raw bits to the runtime's
-                -- tid-directed comparison (veq), which follows it as a
-                -- pointer: refused at a known type, as str/print are
-                -- (v1.0 semantics §5, decided 26 Nov 2026). A float field the
-                -- nominal type declares F64/F32 is in the raw-field mask and
-                -- compares by IEEE, so it stays allowed.
-                byType <- gets iTypeConstructors
-                if mentionsFloat t || floatOutsideRawField byType t
-                  then do
-                    p <- prettyT t
-                    OpPrim op <$ report ("(" ++ op ++ ") on " ++ p ++ ": structural equality is tid-directed and floats are raw bits -- compare the float fields individually with F64.==/F32.== (v1)")
-                  else do
-                    -- a type variable here is decided by the callers: remember it
-                    owner <- gets iCurrentOwner
-                    case owner of
-                      Just o | not (S.null (fst (ftv t))) -> modify (\st -> st {iEqNeeds = (o, t) : iEqNeeds st})
-                      _ -> pure ()
-                    pure (OpPrim op)
-      else if op == "keyedfold!"
-        then pure $ case t of
-          TC "Int" -> OpPrim "mapLinInts"
-          TC "String" -> OpPrim "mapLinStrings"
-          _ -> OpPrim ""
-      else if op == "str!"
-        then case t of
-          -- the str/print/interpolation guard: bare floats render via
-          -- their prims; a float INSIDE a structure would reach the
-          -- tid-directed render as raw bits and be dereferenced as a
-          -- header -- refused with the restriction named, instead of
-          -- printed wrong.  OpPrim "" means "strip the marker".
-          TC "F64" -> pure (OpPrim "F64.str")
-          TC "F32" -> pure (OpPrim "F32.str")
-          TC "I64" -> pure (OpPrim "I64.str")
-          TC "I32" -> pure (OpPrim "I32.str")
-          _ -> do
-                -- a nominal type hides its fields from mentionsFloat: `Q =
-                -- Type (Q (List F64) Int)` is TC "Q".  A field the definition
-                -- names F64/F32 is in the raw-field mask (C6 stage 3a) and
-                -- renders; a float anywhere else (a `List F64` field, a type
-                -- parameter instantiated at F64) would not, so it is refused.
-                byType <- gets iTypeConstructors
-                if mentionsFloat t || floatOutsideRawField byType t
-                  then do
-                    p <- prettyT t
-                    OpPrim "" <$ report ("str/print of " ++ p ++ ": render is tid-directed and floats are raw bits -- format float fields individually with F64.str/F32.str (v1)")
-                  else pure (OpPrim "")
-      else if op == "neg"
-        then case t of
-          TC "Int" -> pure (OpPrim "neg")
-          TC "F64" -> pure (OpPrim "F64.neg")
-          TC "F32" -> pure (OpPrim "F32.neg")
-          TC "I64" -> pure (OpPrim "I64.neg")
-          TC "I32" -> pure (OpPrim "I32.neg")
-          TV v -> do
-            carriers <- carrierReps
-            case IM.lookup v carriers of
-              Just (Carrier pn sg _)
-                | "neg" `elem` maybe [] (map fst) (M.lookup sg sigs) -> pure (OpProj pn "neg")
-                | otherwise ->
-                    OpPrim "neg" <$ report ("unary (-) used at carrier of sig " ++ sg ++ ", which lacks `neg`")
-              Nothing -> do
-                unify "numeric default" (TV v) tInt
-                pure (OpPrim "neg")
-          other
-            | Just tn <- headCon other,
-              [g] <- namedOpTargets env tn "neg" ->
-                pure (OpGlobal g)
-            | Just tn <- headCon other,
-              gs@(_ : _ : _) <- namedOpTargets env tn "neg" ->
-                OpPrim "neg" <$ report (ambiguousOp "neg" tn gs)
-          other -> do
-            p <- prettyT other
-            OpPrim "neg" <$ report ("unary (-) is not defined for " ++ p)
-      else case t of
-        -- % and ^ have no opcode: they are the prelude's Int.mod / Int.pow
-        -- (every backend sees an ordinary call; the JIT inlines it)
-        TC "Int" | op == "%" -> pure (OpGlobal "Int.mod")
-                 | op == "^" -> pure (OpGlobal "Int.pow")
-                 | otherwise -> pure (OpPrim op)
-        TC "F64" | op == "^" -> pure (OpPrim "F64.pow")
-                 | op == "%" -> OpPrim op <$ report "(%) is not defined for F64 (Int/Numeric has it)"
-                 | otherwise -> pure (OpPrim ("F64." ++ op))
-        TC "F32" | op `elem` ["%", "^"] -> OpPrim op <$ report ("(" ++ op ++ ") is not defined for F32")
-                 | otherwise -> pure (OpPrim ("F32." ++ op))
-        -- % is floored modulo, matching Int and Math.mod (I64.rem / I32.rem are truncated)
-        TC "I64" | op == "%" -> pure (OpPrim "I64.mod")
-                 | op == "^" -> OpPrim op <$ report "(^) is not defined for I64"
-                 | otherwise -> pure (OpPrim ("I64." ++ op))
-        TC "I32" | op == "%" -> pure (OpPrim "I32.mod")
-                 | op == "^" -> OpPrim op <$ report "(^) is not defined for I32"
-                 | otherwise -> pure (OpPrim ("I32." ++ op))
-        TC "String"
-          | op == "+" -> pure (OpGlobal "Str.+")
-          -- byte order (v1.0 semantics §5, allowed 26 Nov 2026)
-          | op `elem` ["<", "<=", ">", ">="] -> pure (OpGlobal ("Str." ++ op))
-          | op == "-" -> pure (OpGlobal "Str.-") -- deconcatenation: suffix removal
-          | otherwise -> OpPrim op <$ report ("(" ++ op ++ ") is not defined for String")
-        TAp (TC "List") _
-          | op == "+" -> pure (OpGlobal "List.+")
-          | op == "-" -> pure (OpGlobal "List.-") -- deconcatenation: suffix removal
-          | otherwise -> OpPrim op <$ report ("(" ++ op ++ ") is not defined for List")
-        TV v -> do
-          carriers <- carrierReps
-          case IM.lookup v carriers of
-            Just (Carrier pn sg _)
-              | op `elem` maybe [] (map fst) (M.lookup sg sigs) -> pure (OpProj pn op)
-              | otherwise ->
-                  OpPrim op <$ report ("(" ++ op ++ ") used at carrier of sig " ++ sg ++ ", which lacks it")
-            Nothing -> do
-              -- unconstrained: default to Int (numeric default)
-              unify "numeric default" (TV v) tInt
-              pure (case op of "%" -> OpGlobal "Int.mod"; "^" -> OpGlobal "Int.pow"; _ -> OpPrim op)
-        -- A CONCRETE TYPE CARRIES ITS OWN OPERATORS. `Str.+` and `List.+`
-        -- above are the two the compiler happens to know by name; every
-        -- other type says so in the operator's own signature, so no
-        -- instance table and no new syntax is needed -- a global named
-        -- `<Anything>.<op>` whose first parameter is this type IS the
-        -- implementation, and the specializer sees an ordinary call.
-        other
-          | Just tn <- headCon other,
-            [g] <- namedOpTargets env tn op ->
-              pure (OpGlobal g)
-          | Just tn <- headCon other,
-            gs@(_ : _ : _) <- namedOpTargets env tn op ->
-              OpPrim op <$ report (ambiguousOp op tn gs)
-        other -> do
-          p <- prettyT other
-          OpPrim op <$ report ("(" ++ op ++ ") is not defined for " ++ p)
-
-    paramFor k el = do
-      owners <- gets iVecOwners
-      plans <- gets iVecPlans
-      pure $ do
-        n <- IM.lookup k owners
-        i <- lookup el (zip (M.findWithDefault [] n plans) [0..])
-        pure (LayoutSlot n i)
-    evidence k el = do
-      param <- paramFor k el
-      case param of
-        Just slot -> pure (ForwardLayout el slot)
-        Nothing -> literalFor "Vector layout evidence" el >>= pure . maybe (StaticLayout el "") id
-    siteLayout k name el = do
-      param <- paramFor k el
-      case param of
-        Just slot -> pure (OpVector (builder name) (ForwardLayout el slot))
-        Nothing -> literalFor name el >>= pure . maybe (OpPrim "") (OpVector (builder name))
-    builder "Vector.Lin.new"=BuildEmpty
-    builder "Vector.Lin.fromList"=BuildFromList
-    builder "Vector.Lin.map"=BuildMap
-    builder name=error ("unknown vector layout builder: "++name)
-    literalFor name el
-      | unresolvedLayoutType el = Nothing <$ report (name ++ ": the output element layout is polymorphic; give it a concrete type (use Vector.Lin.mapSame for a representation-preserving generic map)")
-      | Just spec <- canonicalLayout el = pure (Just (StaticLayout el spec))
-      | otherwise = Nothing <$ report (name ++ ": floats require a scalar or a finite tuple/closed record layout; this element layout is unsupported")
 
 layoutParam :: Name -> Int -> Name
 layoutParam n i = layoutParameterName (LayoutSlot n i)
@@ -494,4 +238,294 @@ prepareVectorEvidence binds = do
     stmt (SBind _ _ a) = markerIds a
     stmt (SBindPat _ a) = markerIds a
     stmt (SUnit a) = markerIds a
+
+-- Helpers
+
+resolveSiteAt :: IProf -> Sigs -> TEnv -> Int -> (Name, Type) -> I OpTarget
+resolveSiteAt prof sigs env k payload = do
+  old <- gets iHere
+  owner <- gets iCurrentOwner
+  marks <- gets iSiteMarks
+  owners <- gets iSiteOwners
+  modify (\st -> st {iHere = IM.findWithDefault Nothing k marks, iCurrentOwner = IM.findWithDefault Nothing k owners})
+  target <- resolveSitePayload prof sigs env k payload
+  modify (\st -> st {iHere = old, iCurrentOwner = owner})
+  pure target
+
+resolveSitePayload :: IProf -> Sigs -> TEnv -> Int -> (Name, Type) -> I OpTarget
+resolveSitePayload prof sigs env k (op, t0) = do
+  pairs <- gets iPairs
+  case IM.lookup k pairs of
+    Nothing -> resolveWithCarrier prof sigs env k op t0
+    Just (ta0, tb0) -> do
+      ta <- zonk ta0
+      tb <- zonk tb0
+      case (headCon ta, headCon tb) of
+        (Just ca, Just cb)
+          | [(g, sc)] <- namedOpTargets2 env ca cb op -> do
+              ft <- instantiate sc
+              unify ("(" ++ op ++ ") at " ++ g) ft (TFn ta (TFn tb t0))
+              pure (OpGlobal g)
+          | gs@(_ : _ : _) <- namedOpTargets2 env ca cb op ->
+              OpPrim op <$ report (ambiguousOp op (if ca == cb then ca else ca ++ " and " ++ cb) (map fst gs))
+        _ -> do
+          -- no two-typed operator: the ordinary same-type site
+          unify ("(" ++ op ++ ")") ta t0
+          unify ("(" ++ op ++ ")") tb t0
+          resolveWithCarrier prof sigs env k op t0
+
+resolveWithCarrier :: IProf -> Sigs -> TEnv -> Int -> Name -> Type -> I OpTarget
+resolveWithCarrier prof sigs env k op t0 = do
+  witness <- gets (IM.lookup k . iCarrierChoices)
+  case witness of
+    Just c -> pure (OpProj (carrierParameter c) op)
+    Nothing -> resolveOrdinarySite prof sigs env k op t0
+
+resolveOrdinarySite :: IProf -> Sigs -> TEnv -> Int -> Name -> Type -> I OpTarget
+resolveOrdinarySite prof sigs env k op t0 = do
+  t <- zonk t0
+  when (t == tI32 && M.notMember "I32.ofInt" (ipBuiltins prof)) $
+    report "I32 requires a native Base or Builtin target; this profile has no I32 runtime"
+  if "enum-value:" `Data.List.isPrefixOf` op
+    then resolveEnumSite env op t
+    else if "vec-" `Data.List.isPrefixOf` op
+      then resolveVecSite k op t
+      else if op `elem` ["==", "!="]
+        then resolveEqSite op t
+        else if op == "keyedfold!"
+          then pure $ case t of
+            TC "Int" -> OpPrim "mapLinInts"
+            TC "String" -> OpPrim "mapLinStrings"
+            _ -> OpPrim ""
+          else if op == "str!"
+            then resolveStrSite t
+            else if op == "neg"
+              then resolveNegSite sigs env t
+              else resolveBinaryOpSite sigs env op t
+
+resolveEnumSite :: TEnv -> Name -> Type -> I OpTarget
+resolveEnumSite env op t =
+  let fullName = drop (length "enum-value:") op
+      opSuffix = drop (length "Enum.") fullName
+      mEnumTy = case (fullName, t) of
+        ("Enum.toInt", TFn et _) -> Just et
+        ("Enum.count", TFn et _) -> Just et
+        ("Enum.succ", TFn et _) -> Just et
+        ("Enum.pred", TFn et _) -> Just et
+        ("Enum.ofInt", TFn _ (TAp (TC "Option") et)) -> Just et
+        ("Enum.all", TAp (TC "List") et) -> Just et
+        _ -> Nothing
+   in case mEnumTy >>= headCon of
+        Just tn
+          | let target = "$enum." ++ tn ++ "." ++ opSuffix,
+            M.member target env ->
+              pure (OpGlobal target)
+        _ -> do
+          p <- prettyT (maybe t id mEnumTy)
+          OpPrim "" <$ report (fullName ++ " requires a concrete payload-free ADT, got " ++ p)
+
+resolveVecSite :: Int -> Name -> Type -> I OpTarget
+resolveVecSite k op t
+  | "vec-reference:" `Data.List.isPrefixOf` op = do
+      requirements <- gets (IM.findWithDefault [] k . iVecRefs)
+      OpDictionary (drop (length "vec-reference:") op) <$> mapM (vectorEvidence k) requirements
+  | "vec-declared:" `Data.List.isPrefixOf` op = do
+      let spec = drop (length "vec-declared:") op
+          fields = case t of TTupT xs -> xs; _ -> [t]
+      forM_ (zip spec fields) $ \(c, ft) ->
+        when (c == 'b' && (mentionsFloat ft || unresolvedLayoutType ft)) $
+          report "Vector.Lin.newAs: boxed columns require a known non-float element type"
+      pure (OpDeclaredVector (StaticLayout t spec))
+  | otherwise = case (drop (length "vec-value:") op, t) of
+      ("Vector.Lin.new", TFn _ (TAp (TC "VectorLin") el)) -> vectorSiteLayout k "Vector.Lin.new" el
+      ("Vector.Lin.fromList", TFn _ (TAp (TC "VectorLin") el)) -> vectorSiteLayout k "Vector.Lin.fromList" el
+      -- the same element type in and out keeps the plain map (and its
+      -- in-place record kernel); compared in canonical form, since a
+      -- record's row is a chain in whatever order its fields were met,
+      -- and `{ x = p.x + p.vx, y = .. }` built a row in another order
+      -- than the declared type -- read as type-changing, it went to
+      -- Vector.mapAs and no kernel ever saw it (found 2026-10-16).  The
+      -- two are canonicalized TOGETHER: each alone, two distinct type
+      -- variables both become t0, and a generic `convert f v` read as
+      -- unchanged (tests/base/veclimits.fpr caught that)
+      ("Vector.Lin.map", TFn (TFn a b) _)
+        | canonicalType (TTupT [a, b]) == canonicalType (TTupT [b, b]) -> pure (OpPrim "")
+        | otherwise -> vectorSiteLayout k "Vector.Lin.map" b
+      _ -> OpPrim "" <$ report "Vector: cannot determine the element layout"
+
+resolveEqSite :: Name -> Type -> I OpTarget
+resolveEqSite op t = case t of
+  -- IEEE compare prims (NaN /= NaN, -0.0 == 0.0); every other
+  -- type keeps the generic shallow veq EXACTLY as before --
+  -- including type variables: polymorphic == must not be
+  -- defaulted to Int, and a poly == reached with raw float
+  -- bits is the documented shallow-honesty hazard, not a
+  -- resolver decision.
+  TC "F64" -> pure (OpPrim ("F64." ++ op))
+  TC "F32" -> pure (OpPrim ("F32." ++ op))
+  TC "I64" -> pure (OpPrim ("I64." ++ op))
+  TC "I32" -> pure (OpPrim ("I32." ++ op))
+  _ -> do
+    -- a float inside a structure is raw bits to the runtime's
+    -- tid-directed comparison (veq), which follows it as a
+    -- pointer: refused at a known type, as str/print are
+    -- (v1.0 semantics §5, decided 26 Nov 2026). A float field the
+    -- nominal type declares F64/F32 is in the raw-field mask and
+    -- compares by IEEE, so it stays allowed.
+    byType <- gets iTypeConstructors
+    if mentionsFloat t || floatOutsideRawField byType t
+      then do
+        p <- prettyT t
+        OpPrim op <$ report ("(" ++ op ++ ") on " ++ p ++ ": structural equality is tid-directed and floats are raw bits -- compare the float fields individually with F64.==/F32.== (v1)")
+      else do
+        -- a type variable here is decided by the callers: remember it
+        owner <- gets iCurrentOwner
+        case owner of
+          Just o | not (S.null (fst (ftv t))) -> modify (\st -> st {iEqNeeds = (o, t) : iEqNeeds st})
+          _ -> pure ()
+        pure (OpPrim op)
+
+resolveStrSite :: Type -> I OpTarget
+resolveStrSite t = case t of
+  -- the str/print/interpolation guard: bare floats render via
+  -- their prims; a float INSIDE a structure would reach the
+  -- tid-directed render as raw bits and be dereferenced as a
+  -- header -- refused with the restriction named, instead of
+  -- printed wrong.  OpPrim "" means "strip the marker".
+  TC "F64" -> pure (OpPrim "F64.str")
+  TC "F32" -> pure (OpPrim "F32.str")
+  TC "I64" -> pure (OpPrim "I64.str")
+  TC "I32" -> pure (OpPrim "I32.str")
+  _ -> do
+    -- a nominal type hides its fields from mentionsFloat: `Q =
+    -- Type (Q (List F64) Int)` is TC "Q".  A field the definition
+    -- names F64/F32 is in the raw-field mask (C6 stage 3a) and
+    -- renders; a float anywhere else (a `List F64` field, a type
+    -- parameter instantiated at F64) would not, so it is refused.
+    byType <- gets iTypeConstructors
+    if mentionsFloat t || floatOutsideRawField byType t
+      then do
+        p <- prettyT t
+        OpPrim "" <$ report ("str/print of " ++ p ++ ": render is tid-directed and floats are raw bits -- format float fields individually with F64.str/F32.str (v1)")
+      else pure (OpPrim "")
+
+resolveNegSite :: Sigs -> TEnv -> Type -> I OpTarget
+resolveNegSite sigs env t = case t of
+  TC "Int" -> pure (OpPrim "neg")
+  TC "F64" -> pure (OpPrim "F64.neg")
+  TC "F32" -> pure (OpPrim "F32.neg")
+  TC "I64" -> pure (OpPrim "I64.neg")
+  TC "I32" -> pure (OpPrim "I32.neg")
+  TV v -> do
+    carriers <- carrierReps
+    case IM.lookup v carriers of
+      Just (Carrier pn sg _)
+        | "neg" `elem` maybe [] (map fst) (M.lookup sg sigs) -> pure (OpProj pn "neg")
+        | otherwise ->
+            OpPrim "neg" <$ report ("unary (-) used at carrier of sig " ++ sg ++ ", which lacks `neg`")
+      Nothing -> do
+        unify "numeric default" (TV v) tInt
+        pure (OpPrim "neg")
+  other
+    | Just tn <- headCon other,
+      [g] <- namedOpTargets env tn "neg" ->
+        pure (OpGlobal g)
+    | Just tn <- headCon other,
+      gs@(_ : _ : _) <- namedOpTargets env tn "neg" ->
+        OpPrim "neg" <$ report (ambiguousOp "neg" tn gs)
+  other -> do
+    p <- prettyT other
+    OpPrim "neg" <$ report ("unary (-) is not defined for " ++ p)
+
+resolveBinaryOpSite :: Sigs -> TEnv -> Name -> Type -> I OpTarget
+resolveBinaryOpSite sigs env op t = case t of
+  -- % and ^ have no opcode: they are the prelude's Int.mod / Int.pow
+  -- (every backend sees an ordinary call; the JIT inlines it)
+  TC "Int" | op == "%" -> pure (OpGlobal "Int.mod")
+           | op == "^" -> pure (OpGlobal "Int.pow")
+           | otherwise -> pure (OpPrim op)
+  TC "F64" | op == "^" -> pure (OpPrim "F64.pow")
+           | op == "%" -> OpPrim op <$ report "(%) is not defined for F64 (Int/Numeric has it)"
+           | otherwise -> pure (OpPrim ("F64." ++ op))
+  TC "F32" | op `elem` ["%", "^"] -> OpPrim op <$ report ("(" ++ op ++ ") is not defined for F32")
+           | otherwise -> pure (OpPrim ("F32." ++ op))
+  -- % is floored modulo, matching Int and Math.mod (I64.rem / I32.rem are truncated)
+  TC "I64" | op == "%" -> pure (OpPrim "I64.mod")
+           | op == "^" -> OpPrim op <$ report "(^) is not defined for I64"
+           | otherwise -> pure (OpPrim ("I64." ++ op))
+  TC "I32" | op == "%" -> pure (OpPrim "I32.mod")
+           | op == "^" -> OpPrim op <$ report "(^) is not defined for I32"
+           | otherwise -> pure (OpPrim ("I32." ++ op))
+  TC "String"
+    | op == "+" -> pure (OpGlobal "Str.+")
+    -- byte order (v1.0 semantics §5, allowed 26 Nov 2026)
+    | op `elem` ["<", "<=", ">", ">="] -> pure (OpGlobal ("Str." ++ op))
+    | op == "-" -> pure (OpGlobal "Str.-") -- deconcatenation: suffix removal
+    | otherwise -> OpPrim op <$ report ("(" ++ op ++ ") is not defined for String")
+  TAp (TC "List") _
+    | op == "+" -> pure (OpGlobal "List.+")
+    | op == "-" -> pure (OpGlobal "List.-") -- deconcatenation: suffix removal
+    | otherwise -> OpPrim op <$ report ("(" ++ op ++ ") is not defined for List")
+  TV v -> do
+    carriers <- carrierReps
+    case IM.lookup v carriers of
+      Just (Carrier pn sg _)
+        | op `elem` maybe [] (map fst) (M.lookup sg sigs) -> pure (OpProj pn op)
+        | otherwise ->
+            OpPrim op <$ report ("(" ++ op ++ ") used at carrier of sig " ++ sg ++ ", which lacks it")
+      Nothing -> do
+        -- unconstrained: default to Int (numeric default)
+        unify "numeric default" (TV v) tInt
+        pure (case op of "%" -> OpGlobal "Int.mod"; "^" -> OpGlobal "Int.pow"; _ -> OpPrim op)
+  -- A CONCRETE TYPE CARRIES ITS OWN OPERATORS. `Str.+` and `List.+`
+  -- above are the two the compiler happens to know by name; every
+  -- other type says so in the operator's own signature, so no
+  -- instance table and no new syntax is needed -- a global named
+  -- `<Anything>.<op>` whose first parameter is this type IS the
+  -- implementation, and the specializer sees an ordinary call.
+  other
+    | Just tn <- headCon other,
+      [g] <- namedOpTargets env tn op ->
+        pure (OpGlobal g)
+    | Just tn <- headCon other,
+      gs@(_ : _ : _) <- namedOpTargets env tn op ->
+        OpPrim op <$ report (ambiguousOp op tn gs)
+  other -> do
+    p <- prettyT other
+    OpPrim op <$ report ("(" ++ op ++ ") is not defined for " ++ p)
+
+vectorParamFor :: Int -> Type -> I (Maybe LayoutSlot)
+vectorParamFor k el = do
+  owners <- gets iVecOwners
+  plans <- gets iVecPlans
+  pure $ do
+    n <- IM.lookup k owners
+    i <- lookup el (zip (M.findWithDefault [] n plans) [0 ..])
+    pure (LayoutSlot n i)
+
+vectorEvidence :: Int -> Type -> I LayoutEvidence
+vectorEvidence k el = do
+  param <- vectorParamFor k el
+  case param of
+    Just slot -> pure (ForwardLayout el slot)
+    Nothing -> vectorLiteralFor "Vector layout evidence" el >>= pure . maybe (StaticLayout el "") id
+
+vectorSiteLayout :: Int -> Name -> Type -> I OpTarget
+vectorSiteLayout k name el = do
+  param <- vectorParamFor k el
+  case param of
+    Just slot -> pure (OpVector (vectorBuilder name) (ForwardLayout el slot))
+    Nothing -> vectorLiteralFor name el >>= pure . maybe (OpPrim "") (OpVector (vectorBuilder name))
+
+vectorBuilder :: Name -> VectorBuilder
+vectorBuilder "Vector.Lin.new" = BuildEmpty
+vectorBuilder "Vector.Lin.fromList" = BuildFromList
+vectorBuilder "Vector.Lin.map" = BuildMap
+vectorBuilder name = error ("unknown vector layout builder: " ++ name)
+
+vectorLiteralFor :: Name -> Type -> I (Maybe LayoutEvidence)
+vectorLiteralFor name el
+  | unresolvedLayoutType el = Nothing <$ report (name ++ ": the output element layout is polymorphic; give it a concrete type (use Vector.Lin.mapSame for a representation-preserving generic map)")
+  | Just spec <- canonicalLayout el = pure (Just (StaticLayout el spec))
+  | otherwise = Nothing <$ report (name ++ ": floats require a scalar or a finite tuple/closed record layout; this element layout is unsupported")
 

@@ -133,236 +133,19 @@ allocateFn cfg fn = do
   let stream = map I (acArrival cfg (sfParams fn)) ++ looped
       lv = analyseLiveness stream
       instrs = lvInstrs lv
-      byPos = IM.fromList instrs
       ivs = lvIntervals lv
-  -- A class is admitted only when the target supplies its register bank.
-  let classOfConstraint (Any c) = Just c
-      classOfConstraint (Fix r) = acClassOf cfg r
-      classOfConstraint (Tied _) = Nothing
-      classes = M.fromList [(v,c) | (_,i) <- instrs, (v,k) <- instrVRegs i, Just c <- [classOfConstraint k]]
-  forM_ [(v,c) | (_,i) <- instrs, (v,k) <- instrVRegs i, Just c <- [classOfConstraint k]] $ \(v,c) ->
-    unless (any ((== Just c) . acClassOf cfg) (acCalleeSaved cfg ++ acCallerSaved cfg)) $
-      Left (here ++ show v ++ ": float registers are not allocated by this target")
-  forM_ [(v,c) | (_,i) <- instrs, (v,k) <- instrVRegs i, Just c <- [classOfConstraint k]] $ \(v,c) ->
-    unless (M.lookup v classes == Just c) (Left (here ++ show v ++ ": inconsistent register classes") )
-  when (length (acScratch cfg) < 2) (Left (here ++ "fewer than two scratch registers"))
-  let liveAt p = fromMaybe (IS.empty, IS.empty) (IM.lookup p (lvLive lv))
-      vn (VReg n) = n
-      -- how v relates to the instruction at p: live across it, born there,
-      -- dying there (its last use), or not involved
-      isLiveIn v p = IS.member (vn v) (fst (liveAt p))
-      isLiveOut v p = IS.member (vn v) (snd (liveAt p))
-      definedAt v p = maybe False (\i -> v `elem` instrDefs i) (IM.lookup p byPos)
-      usedAt v p = maybe False (\i -> v `elem` instrUses i) (IM.lookup p byPos)
-      crosses v p = isLiveIn v p && isLiveOut v p && not (definedAt v p)
-      earlyAt p = maybe False (acEarlyDef cfg) (IM.lookup p byPos)
-      -- The registers v may not take because of the instruction at p.
-      -- Across it: everything the instruction names.  Born there: what
-      -- the instruction writes beyond v's own fixed register (its
-      -- clobbers are destroyed before the definition exists), plus what it
-      -- reads when the expansion may write early.  Dying
-      -- there: what the instruction reads implicitly, plus what it writes
-      -- when the expansion may write early (the fixed registers of its
-      -- other operands are met by the parallel copy before it, and its
-      -- clobbers and definitions happen after the reads).
-      -- A tied definition is written early too: the parallel copy before
-      -- the instruction puts its use into the destination register at the
-      -- same moment the fixed operands are staged, so the destination may
-      -- not be a register the instruction fixes or reads (x86-64's
-      -- variable shift: the result tied to the value, the count fixed in
-      -- %rcx; given %rcx, the two copies collided, or, when the value died
-      -- in %rcx and the result reused it, the count overwrote the value).
-      tiedAt v i = not (null [() | OV d (Tied _) <- siDefs i, d == v])
-      fixedUses i = S.fromList [r | OV _ (Fix r) <- siUses i]
-      hardAt i = S.fromList (siImplicitDefs i ++ siImplicitUses i ++ siClobbers i
-        ++ [r | OV _ (Fix r) <- siDefs i] ++ [r | OP r <- siDefs i ++ siUses i])
-      forbiddenAt v p i
-        | crosses v p, acColdCall cfg i = reservedAt i `S.difference` (fixedUses i `S.difference` hardAt i)
-        | crosses v p = reservedAt i
-        | definedAt v p && isLiveOut v p =
-            S.fromList
-              ( siImplicitDefs i -- not the clobbers: they happen before the definition exists (a call's result is copied out afterwards)
-                  ++ [r | OV d (Fix r) <- siDefs i, d /= v] ++ [r | OP r <- siDefs i]
-                  ++ (if earlyAt p || tiedAt v i then siImplicitUses i ++ [r | OV _ (Fix r) <- siUses i] ++ [r | OP r <- siUses i] else [])
-              )
-        | usedAt v p =
-            S.fromList
-              ( siImplicitUses i ++ [r | OP r <- siUses i]
-                  ++ (if earlyAt p then siImplicitDefs i ++ [r | OV _ (Fix r) <- siDefs i] ++ [r | OP r <- siDefs i] else [])
-              )
-        | otherwise = S.empty
-      -- The constraints walk only the reserving instructions (those that
-      -- name a physical register) inside the value's interval, grouped by
-      -- their reservation set, and stop as soon as a group's whole set is
-      -- in: the cost is the number of reserving instructions a range spans,
-      -- never the total size of the live sets.
-      reserving = [(p, i, r) | (p, i) <- instrs, let r = reservedAt i, not (S.null r)]
-      groups = M.toList (M.fromListWith IM.union [(r, IM.singleton p i) | (p, i, r) <- reserving])
-      -- Index by position: dropping the entire prefix for every live range
-      -- was quadratic even for disjoint, short-lived values. Keep precisely
-      -- the same ascending instruction order and inclusive endpoints.
-      within iv positions =
-        let (_, at, above) = IM.splitLookup (ivStart iv) positions
-            suffix = maybe id (\i -> ((ivStart iv, i) :)) at (IM.toAscList above)
-        in takeWhile ((<= ivEnd iv) . fst) suffix
-      forbidden v iv = S.unions [collect r (within iv ps) S.empty | (r, ps) <- groups]
-        where
-          collect _ [] acc = acc
-          collect r ((p, i) : rest) acc
-            | acc == r = acc
-            | otherwise = collect r rest (S.union acc (forbiddenAt v p i))
-      -- calls that preserve every allocatable register (the fuel tick's
-      -- saving wrapper) do not force a value into the preserved budget
-      callPositions = IM.fromAscList [(p, i) | (p, i) <- instrs, not (all callPreserves (siCalls i))]
-      clobberPositions = IM.fromAscList [(p, i) | (p, i) <- instrs, not (null (siClobbers i))]
-      crossesCallV v = case M.lookup v ivs of
-        Just iv -> any (\(p, _) -> crosses v p) (within iv callPositions)
-        Nothing -> False
-      crossesClobberV v = case M.lookup v ivs of
-        Just iv -> any (\(p, _) -> crosses v p) (within iv clobberPositions)
-        Nothing -> False
-      coldPositions = IM.fromAscList [(p, i) | (p, i) <- instrs, acColdCall cfg i]
-      -- the argument registers of the cold calls v crosses: allowed, but
-      -- taken last (each costs a store and a load on that cold path)
-      soft v iv = S.unions [fixedUses i | (p, i) <- within iv coldPositions, crosses v p]
-      prefs v iv =
-        let forb = forbidden v iv
-            avoid = soft v iv
-            callee = filter (\r -> S.notMember r forb && acClassOf cfg r == M.lookup v classes) (acCalleeSaved cfg)
-            caller = filter (\r -> S.notMember r forb && acClassOf cfg r == M.lookup v classes) (acCallerSaved cfg)
-            ordered = if crossesCallV v then callee else if crossesClobberV v then callee ++ caller else caller ++ callee
-         in filter (`S.notMember` avoid) ordered ++ filter (`S.member` avoid) ordered
-      tiedOtherUses v p = case IM.lookup p byPos of
-        Just i | (k : _) <- [k' | OV d (Tied k') <- siDefs i, d == v] ->
-           [u | (j, OV u _) <- zip [0 :: Int ..] (siUses i), j /= k]
-        _ -> []
+  classes <- validateAllocClasses cfg here instrs
+  let ctx = buildAllocScanCtx cfg lv classes
       order = sortOn (\(v, iv) -> (ivStart iv, ivEnd iv, v)) (M.toList ivs)
-      -- Two values may share a register when their segments (the
-      -- intervals with their holes, Codegen.Liveness) never overlap, or
-      -- touch only at an instruction where one dies by a use and the other
-      -- is born by a non-early, untied definition.
-      meets x y p =
-        even p && usedAt x p && not (definedAt x p) && definedAt y p
-          && not (earlyAt p) && x `notElem` tiedOtherUses y p
-      conflicts (u, uiv) (v, viv) = go (ivSegments uiv) (ivSegments viv)
-        where
-          go [] _ = False
-          go _ [] = False
-          go us@((a1, a2) : ur) vs@((b1, b2) : vr)
-            | a2 < b1 = go ur vs
-            | b2 < a1 = go us vr
-            | a2 == b1 && meets u v b1 = go ur vs
-            | b2 == a1 && meets v u a1 = go us vr
-            | otherwise = True
-      -- What a spill costs: a store per definition, a load per use, each
-      -- weighted by the loop depth of its block (8 per level, capped).
-      blockOfPos = IM.fromList [(2 * k, b) | (b, sb) <- zip [0 :: Int ..] (lvBlocks lv), k <- [sbFirst sb .. sbLast sb]]
-      depths = loopDepths (lvBlocks lv)
-      weightAt q = 8 ^ min 4 (maybe 0 (\b -> IM.findWithDefault 0 b depths) (IM.lookup q blockOfPos)) :: Int
-      cost iv = sum (map weightAt (ivDefs iv ++ ivUses iv))
-      -- the scan
-      scan (active, assign) (v, iv) =
-        let start = ivStart iv
-            live = [a | a@(_, aiv, _) <- active, ivEnd aiv >= start]
-            clash (u, uiv, _) = conflicts (u, uiv) (v, iv)
-            busy = [r | a@(_, _, r) <- live, clash a]
-            -- a value born in a fixed register or dying into one prefers
-            -- that register: the copy around the instruction disappears
-            hints = [r | Just i <- [IM.lookup start byPos], OV d (Fix r) <- siDefs i, d == v]
-              ++ [r | Just i <- [IM.lookup (ivEnd iv) byPos], OV u (Fix r) <- siUses i, u == v]
-            -- C9 stage 2: a value moved from or into one already placed
-            -- prefers its register (a loop's next value into the loop
-            -- parameter: the back edge's copy disappears)
-            moveHints
-              | acSpillMoves cfg =
-                  [r | q <- ivDefs iv, Just i <- [IM.lookup q byPos], Just (d, src, _) <- [plainMove cfg i], d == v, Just (Just r) <- [M.lookup src assign]]
-                    ++ [r | q <- ivUses iv, Just i <- [IM.lookup q byPos], Just (d, src, _) <- [plainMove cfg i], src == v, Just (Just r) <- [M.lookup d assign]]
-              | otherwise = []
-            allowed0 = filter (`notElem` busy) (prefs v iv)
-            firstHit hs = take 1 (filter (`elem` allowed0) hs)
-            -- (never into a cold call's argument register it crosses)
-            preferred = firstHit hints ++ take 1 [r | r <- firstHit moveHints, S.notMember r (soft v iv)]
-            cands
-              | acSpillMoves cfg = preferred ++ filter (`notElem` preferred) allowed0
-              | otherwise = filter (`elem` hints) allowed0 ++ filter (`notElem` hints) allowed0
-         in case cands of
-              (r : _) -> (live ++ [(v, iv, r)], M.insert v (Just r) assign)
-              [] ->
-                -- evict the cheapest active value (by weighted accesses, then
-                -- the furthest end) that is the only one in the new value's
-                -- way in a register it may take, when it is cheaper than the
-                -- new one; else spill the new one
-                let allowed = S.fromList (prefs v iv)
-                    holders r = [a | a@(_, _, r') <- live, r' == r, clash a]
-                    victims = [a | r <- S.toList allowed, [a@(_, aiv, _)] <- [holders r], cost aiv < cost iv]
-                 in case sortOn (\(_, aiv, _) -> (cost aiv, negate (ivEnd aiv))) victims of
-                      ((u, _, r) : _) ->
-                        ([a | a@(u', _, _) <- live, u' /= u] ++ [(v, iv, r)], M.insert u Nothing (M.insert v (Just r) assign))
-                      [] -> (live, M.insert v Nothing assign)
-      (_, assigned) = foldl' scan ([], M.empty) order
+      assigned = scanIntervals ctx order
       spilled = [(v, iv) | (v, iv) <- order, M.lookup v assigned == Just Nothing]
-      -- slots: shared when the ranges do not overlap and the objects agree
-      -- (size, alignment, managed status; never an escaping one); per
-      -- kind, the free slot that was released earliest is taken first
-      kindOf o = (foSize o, foAlign o, foManaged o, foEscapes o)
-      slotStep (slots, queues, homes) (v, iv) =
-        let want = acSlot cfg 0 v
-            key = kindOf want
-            queue = M.findWithDefault M.empty key queues
-         in case M.lookupMin queue of
-              Just ((lastEnd, n), o) | lastEnd <= ivStart iv, not (foEscapes o) ->
-                let queue' = M.insert (ivEnd iv, n) o (M.delete (lastEnd, n) queue)
-                 in (slots, M.insert key queue' queues, M.insert v (foRef o) homes)
-              _ ->
-                let n = length slots
-                    o = (acSlot cfg n v) {foRef = FrameRef n, foKind = SpillSlot n}
-                 in (slots ++ [o], M.insert key (M.insert (ivEnd iv, n) o queue) queues, M.insert v (foRef o) homes)
-      (slotObjs, _, homes) = foldl' slotStep ([], M.empty, M.empty) spilled
+      (slotObjs, homes) = assignSpillSlots cfg spilled
       locOf v = case M.lookup v assigned of
         Just (Just r) -> Just (InReg r)
         Just Nothing -> Just (InSlot (homes M.! v))
         Nothing -> Nothing -- dead: defined, never used
-  -- the values a cold call's argument staging would overwrite: crossing
-  -- it in one of its fixed argument registers (and not that register's own
-  -- argument), saved to a slot before the staging and reloaded after
-  let savers p i =
-        [ (v, r) | let (inn, out) = liveAt p, n <- IS.toList (IS.intersection inn out), let v = VReg n,
-          not (definedAt v p), Just (InReg r) <- [locOf v], S.member r (fixedUses i),
-          null [() | OV u (Fix r') <- siUses i, u == v, r' == r] ]
-      saverMap = IM.fromList [(p, s) | (p, i) <- IM.toList coldPositions, let s = savers p i, not (null s)]
-      kindOfV v = kindOf (acSlot cfg 0 v)
-      -- every cold call's saves are local to it: one set of slots per kind serves all
-      extraNeed = M.unionsWith max [M.fromListWith (+) [(kindOfV v, 1 :: Int) | (v, _) <- s] | s <- IM.elems saverMap]
-      extraSlots =
-        let base = length slotObjs
-            firstOf k = case [v | s <- IM.elems saverMap, (v, _) <- s, kindOfV v == k] of
-              (v : _) -> v
-              [] -> error "allocate: missing saver value"
-            mk (n, (k, j)) = (k, j, (acSlot cfg n (firstOf k)) {foRef = FrameRef n, foKind = SpillSlot n})
-         in map mk (zip [base ..] [(k, j) | (k, c) <- M.toList extraNeed, j <- [0 .. c - 1]])
-      saveSlotsAt p = case IM.lookup p saverMap of
-        Nothing -> []
-        Just s ->
-          let assign _ [] = []
-              assign used ((v, r) : rest) =
-                let k = kindOfV v
-                    j = M.findWithDefault 0 k used
-                    o = case [obj | (k', j', obj) <- extraSlots, k' == k, j' == j] of
-                      (obj : _) -> obj
-                      [] -> error "allocate: missing extra spill slot"
-                 in (r, foRef o) : assign (M.insert k (j + 1) used) rest
-           in assign M.empty s
-  -- the rewrite, labels kept in place
-  let walk _ [] = pure []
-      walk p (ILabel l : rest) = (ILabel l :) <$> walk p rest
-      walk p (I i : rest) = do
-        items <- rewrite cfg here locOf p i
-        let saves = saveSlotsAt p
-            before = [I ((acStore cfg r ref) {siAllocation = Just SpillStore}) | (r, ref) <- saves]
-            after = [I ((acLoad cfg r ref) {siAllocation = Just Reload}) | (r, ref) <- saves]
-        ((before ++ items ++ after) ++) <$> walk (p + 2 :: Int) rest
-  body0 <- walk 0 stream
-  let body = if acSpillMoves cfg then forwardStores body0 else body0
+      (extraSlots, saveSlotsAt) = planColdCallSaves ctx locOf (length slotObjs)
+  body <- rewriteStream cfg here locOf saveSlotsAt stream
   let noted n = length [() | I x <- body, siAllocation x == Just n]
       stats =
         Stats
@@ -373,7 +156,7 @@ allocateFn cfg fn = do
             stReloads = noted Reload,
             stSpillStores = noted SpillStore,
             stCopies = noted RegisterCopy,
-            stCrossing = length [() | v <- M.keys ivs, crossesCallV v],
+            stCrossing = length [() | v <- M.keys ivs, crossesCallIn ctx v],
             stLoops = nloops
           }
       saved = [r | r <- acCalleeSaved cfg, Just r `elem` M.elems assigned]
@@ -381,7 +164,7 @@ allocateFn cfg fn = do
     Allocation
       { alBody = body,
         alSaved = saved,
-        alSlots = slotObjs ++ [o | (_, _, o) <- extraSlots],
+        alSlots = slotObjs ++ extraSlots,
         alLocs = M.fromList [(v, l) | v <- M.keys ivs, Just l <- [locOf v]],
         alStats = stats
       }
@@ -763,3 +546,253 @@ placeInSlots pl fn = do
             (r : _) -> go rest (g, filter (/= r) f) (Just r : acc)
             [] -> Left (here ++ "no scratch register of class FPR is free for a definition")
           _ -> go rest p (Nothing : acc)
+
+-- Helpers
+
+data AllocScanCtx = AllocScanCtx
+  { ascCfg :: AllocConfig,
+    ascLv :: Liveness,
+    ascByPos :: IM.IntMap SInstr,
+    ascClasses :: M.Map VReg RegClass,
+    ascGroups :: [(S.Set Phys, IM.IntMap SInstr)],
+    ascCallPositions :: IM.IntMap SInstr,
+    ascClobberPositions :: IM.IntMap SInstr,
+    ascColdPositions :: IM.IntMap SInstr,
+    ascBlockOfPos :: IM.IntMap Int,
+    ascDepths :: IM.IntMap Int
+  }
+
+validateAllocClasses :: AllocConfig -> String -> [(Pos, SInstr)] -> Either String (M.Map VReg RegClass)
+validateAllocClasses cfg here instrs = do
+  let classOfConstraint (Any c) = Just c
+      classOfConstraint (Fix r) = acClassOf cfg r
+      classOfConstraint (Tied _) = Nothing
+      pairs = [(v, c) | (_, i) <- instrs, (v, k) <- instrVRegs i, Just c <- [classOfConstraint k]]
+      classes = M.fromList pairs
+  forM_ pairs $ \(v, c) ->
+    unless (any ((== Just c) . acClassOf cfg) (acCalleeSaved cfg ++ acCallerSaved cfg)) $
+      Left (here ++ show v ++ ": float registers are not allocated by this target")
+  forM_ pairs $ \(v, c) ->
+    unless (M.lookup v classes == Just c) (Left (here ++ show v ++ ": inconsistent register classes"))
+  when (length (acScratch cfg) < 2) (Left (here ++ "fewer than two scratch registers"))
+  pure classes
+
+buildAllocScanCtx :: AllocConfig -> Liveness -> M.Map VReg RegClass -> AllocScanCtx
+buildAllocScanCtx cfg lv classes =
+  let instrs = lvInstrs lv
+      reserving = [(p, i, r) | (p, i) <- instrs, let r = reservedAt i, not (S.null r)]
+      groups = M.toList (M.fromListWith IM.union [(r, IM.singleton p i) | (p, i, r) <- reserving])
+   in AllocScanCtx
+        { ascCfg = cfg,
+          ascLv = lv,
+          ascByPos = IM.fromList instrs,
+          ascClasses = classes,
+          ascGroups = groups,
+          ascCallPositions = IM.fromAscList [(p, i) | (p, i) <- instrs, not (all callPreserves (siCalls i))],
+          ascClobberPositions = IM.fromAscList [(p, i) | (p, i) <- instrs, not (null (siClobbers i))],
+          ascColdPositions = IM.fromAscList [(p, i) | (p, i) <- instrs, acColdCall cfg i],
+          ascBlockOfPos = IM.fromList [(2 * k, b) | (b, sb) <- zip [0 :: Int ..] (lvBlocks lv), k <- [sbFirst sb .. sbLast sb]],
+          ascDepths = loopDepths (lvBlocks lv)
+        }
+
+allocLiveAt :: AllocScanCtx -> Pos -> (IS.IntSet, IS.IntSet)
+allocLiveAt ctx p = fromMaybe (IS.empty, IS.empty) (IM.lookup p (lvLive (ascLv ctx)))
+
+allocDefinedAt :: AllocScanCtx -> VReg -> Pos -> Bool
+allocDefinedAt ctx v p = maybe False (\i -> v `elem` instrDefs i) (IM.lookup p (ascByPos ctx))
+
+allocUsedAt :: AllocScanCtx -> VReg -> Pos -> Bool
+allocUsedAt ctx v p = maybe False (\i -> v `elem` instrUses i) (IM.lookup p (ascByPos ctx))
+
+allocCrosses :: AllocScanCtx -> VReg -> Pos -> Bool
+allocCrosses ctx v@(VReg n) p =
+  let (inn, out) = allocLiveAt ctx p
+   in IS.member n inn && IS.member n out && not (allocDefinedAt ctx v p)
+
+allocEarlyAt :: AllocScanCtx -> Pos -> Bool
+allocEarlyAt ctx p = maybe False (acEarlyDef (ascCfg ctx)) (IM.lookup p (ascByPos ctx))
+
+fixedUsesOf :: SInstr -> S.Set Phys
+fixedUsesOf i = S.fromList [r | OV _ (Fix r) <- siUses i]
+
+withinInterval :: Interval -> IM.IntMap a -> [(Pos, a)]
+withinInterval iv positions =
+  let (_, at, above) = IM.splitLookup (ivStart iv) positions
+      suffix = maybe id (\i -> ((ivStart iv, i) :)) at (IM.toAscList above)
+   in takeWhile ((<= ivEnd iv) . fst) suffix
+
+crossesCallIn :: AllocScanCtx -> VReg -> Bool
+crossesCallIn ctx v = case M.lookup v (lvIntervals (ascLv ctx)) of
+  Just iv -> any (\(p, _) -> allocCrosses ctx v p) (withinInterval iv (ascCallPositions ctx))
+  Nothing -> False
+
+crossesClobberIn :: AllocScanCtx -> VReg -> Bool
+crossesClobberIn ctx v = case M.lookup v (lvIntervals (ascLv ctx)) of
+  Just iv -> any (\(p, _) -> allocCrosses ctx v p) (withinInterval iv (ascClobberPositions ctx))
+  Nothing -> False
+
+forbiddenAt :: AllocScanCtx -> VReg -> Pos -> SInstr -> S.Set Phys
+forbiddenAt ctx v p i
+  | allocCrosses ctx v p, acColdCall (ascCfg ctx) i = reservedAt i `S.difference` (fixedUsesOf i `S.difference` hardAt i)
+  | allocCrosses ctx v p = reservedAt i
+  | allocDefinedAt ctx v p && isLiveOut =
+      S.fromList
+        ( siImplicitDefs i
+            ++ [r | OV d (Fix r) <- siDefs i, d /= v] ++ [r | OP r <- siDefs i]
+            ++ (if allocEarlyAt ctx p || tiedAt then siImplicitUses i ++ [r | OV _ (Fix r) <- siUses i] ++ [r | OP r <- siUses i] else [])
+        )
+  | allocUsedAt ctx v p =
+      S.fromList
+        ( siImplicitUses i ++ [r | OP r <- siUses i]
+            ++ (if allocEarlyAt ctx p then siImplicitDefs i ++ [r | OV _ (Fix r) <- siDefs i] ++ [r | OP r <- siDefs i] else [])
+        )
+  | otherwise = S.empty
+  where
+    VReg n = v
+    isLiveOut = IS.member n (snd (allocLiveAt ctx p))
+    tiedAt = not (null [() | OV d (Tied _) <- siDefs i, d == v])
+    hardAt x = S.fromList (siImplicitDefs x ++ siImplicitUses x ++ siClobbers x ++ [r | OV _ (Fix r) <- siDefs x] ++ [r | OP r <- siDefs x ++ siUses x])
+
+forbiddenRegs :: AllocScanCtx -> VReg -> Interval -> S.Set Phys
+forbiddenRegs ctx v iv = S.unions [collect r (withinInterval iv ps) S.empty | (r, ps) <- ascGroups ctx]
+  where
+    collect _ [] acc = acc
+    collect r ((p, i) : rest) acc
+      | acc == r = acc
+      | otherwise = collect r rest (S.union acc (forbiddenAt ctx v p i))
+
+softRegs :: AllocScanCtx -> VReg -> Interval -> S.Set Phys
+softRegs ctx v iv = S.unions [fixedUsesOf i | (p, i) <- withinInterval iv (ascColdPositions ctx), allocCrosses ctx v p]
+
+regPrefs :: AllocScanCtx -> VReg -> Interval -> [Phys]
+regPrefs ctx v iv =
+  let cfg = ascCfg ctx
+      forb = forbiddenRegs ctx v iv
+      avoid = softRegs ctx v iv
+      callee = filter (\r -> S.notMember r forb && acClassOf cfg r == M.lookup v (ascClasses ctx)) (acCalleeSaved cfg)
+      caller = filter (\r -> S.notMember r forb && acClassOf cfg r == M.lookup v (ascClasses ctx)) (acCallerSaved cfg)
+      ordered = if crossesCallIn ctx v then callee else if crossesClobberIn ctx v then callee ++ caller else caller ++ callee
+   in filter (`S.notMember` avoid) ordered ++ filter (`S.member` avoid) ordered
+
+intervalsConflict :: AllocScanCtx -> (VReg, Interval) -> (VReg, Interval) -> Bool
+intervalsConflict ctx (u, uiv) (v, viv) = go (ivSegments uiv) (ivSegments viv)
+  where
+    tiedOtherUses w p = case IM.lookup p (ascByPos ctx) of
+      Just i | (k : _) <- [k' | OV d (Tied k') <- siDefs i, d == w] ->
+        [x | (j, OV x _) <- zip [0 :: Int ..] (siUses i), j /= k]
+      _ -> []
+    meets x y p =
+      even p && allocUsedAt ctx x p && not (allocDefinedAt ctx x p) && allocDefinedAt ctx y p
+        && not (allocEarlyAt ctx p) && x `notElem` tiedOtherUses y p
+    go [] _ = False
+    go _ [] = False
+    go us@((a1, a2) : ur) vs@((b1, b2) : vr)
+      | a2 < b1 = go ur vs
+      | b2 < a1 = go us vr
+      | a2 == b1 && meets u v b1 = go ur vs
+      | b2 == a1 && meets v u a1 = go us vr
+      | otherwise = True
+
+intervalCost :: AllocScanCtx -> Interval -> Int
+intervalCost ctx iv = sum (map weightAt (ivDefs iv ++ ivUses iv))
+  where
+    weightAt q = 8 ^ min 4 (maybe 0 (\b -> IM.findWithDefault 0 b (ascDepths ctx)) (IM.lookup q (ascBlockOfPos ctx))) :: Int
+
+scanIntervals :: AllocScanCtx -> [(VReg, Interval)] -> M.Map VReg (Maybe Phys)
+scanIntervals ctx = snd . foldl' scan ([], M.empty)
+  where
+    cfg = ascCfg ctx
+    byPos = ascByPos ctx
+    scan (active, assign) (v, iv) =
+      let start = ivStart iv
+          live = [a | a@(_, aiv, _) <- active, ivEnd aiv >= start]
+          clash (u, uiv, _) = intervalsConflict ctx (u, uiv) (v, iv)
+          busy = [r | a@(_, _, r) <- live, clash a]
+          hints = [r | Just i <- [IM.lookup start byPos], OV d (Fix r) <- siDefs i, d == v]
+            ++ [r | Just i <- [IM.lookup (ivEnd iv) byPos], OV u (Fix r) <- siUses i, u == v]
+          moveHints
+            | acSpillMoves cfg =
+                [r | q <- ivDefs iv, Just i <- [IM.lookup q byPos], Just (d, src, _) <- [plainMove cfg i], d == v, Just (Just r) <- [M.lookup src assign]]
+                  ++ [r | q <- ivUses iv, Just i <- [IM.lookup q byPos], Just (d, src, _) <- [plainMove cfg i], src == v, Just (Just r) <- [M.lookup d assign]]
+            | otherwise = []
+          allowed0 = filter (`notElem` busy) (regPrefs ctx v iv)
+          firstHit hs = take 1 (filter (`elem` allowed0) hs)
+          preferred = firstHit hints ++ take 1 [r | r <- firstHit moveHints, S.notMember r (softRegs ctx v iv)]
+          cands
+            | acSpillMoves cfg = preferred ++ filter (`notElem` preferred) allowed0
+            | otherwise = filter (`elem` hints) allowed0 ++ filter (`notElem` hints) allowed0
+       in case cands of
+            (r : _) -> (live ++ [(v, iv, r)], M.insert v (Just r) assign)
+            [] ->
+              let allowed = S.fromList (regPrefs ctx v iv)
+                  holders r = [a | a@(_, _, r') <- live, r' == r, clash a]
+                  victims = [a | r <- S.toList allowed, [a@(_, aiv, _)] <- [holders r], intervalCost ctx aiv < intervalCost ctx iv]
+               in case sortOn (\(_, aiv, _) -> (intervalCost ctx aiv, negate (ivEnd aiv))) victims of
+                    ((u, _, r) : _) ->
+                      ([a | a@(u', _, _) <- live, u' /= u] ++ [(v, iv, r)], M.insert u Nothing (M.insert v (Just r) assign))
+                    [] -> (live, M.insert v Nothing assign)
+
+assignSpillSlots :: AllocConfig -> [(VReg, Interval)] -> ([FrameObj], M.Map VReg FrameRef)
+assignSpillSlots cfg spilled =
+  let (slotObjs, _, homes) = foldl' slotStep ([], M.empty, M.empty) spilled
+   in (slotObjs, homes)
+  where
+    slotStep (slots, queues, homes) (v, iv) =
+      let want = acSlot cfg 0 v
+          key = slotKindOf want
+          queue = M.findWithDefault M.empty key queues
+       in case M.lookupMin queue of
+            Just ((lastEnd, n), o) | lastEnd <= ivStart iv, not (foEscapes o) ->
+              let queue' = M.insert (ivEnd iv, n) o (M.delete (lastEnd, n) queue)
+               in (slots, M.insert key queue' queues, M.insert v (foRef o) homes)
+            _ ->
+              let n = length slots
+                  o = (acSlot cfg n v) {foRef = FrameRef n, foKind = SpillSlot n}
+               in (slots ++ [o], M.insert key (M.insert (ivEnd iv, n) o queue) queues, M.insert v (foRef o) homes)
+
+slotKindOf :: FrameObj -> (Int, Int, Bool, Bool)
+slotKindOf o = (foSize o, foAlign o, foManaged o, foEscapes o)
+
+planColdCallSaves :: AllocScanCtx -> (VReg -> Maybe Loc) -> Int -> ([FrameObj], Pos -> [(Phys, FrameRef)])
+planColdCallSaves ctx locOf base = ([o | (_, _, o) <- extraSlots], saveSlotsAt)
+  where
+    cfg = ascCfg ctx
+    savers p i =
+      [ (v, r) | let (inn, out) = allocLiveAt ctx p, n <- IS.toList (IS.intersection inn out), let v = VReg n,
+        not (allocDefinedAt ctx v p), Just (InReg r) <- [locOf v], S.member r (fixedUsesOf i),
+        null [() | OV u (Fix r') <- siUses i, u == v, r' == r] ]
+    saverMap = IM.fromList [(p, s) | (p, i) <- IM.toList (ascColdPositions ctx), let s = savers p i, not (null s)]
+    kindOfV v = slotKindOf (acSlot cfg 0 v)
+    extraNeed = M.unionsWith max [M.fromListWith (+) [(kindOfV v, 1 :: Int) | (v, _) <- s] | s <- IM.elems saverMap]
+    extraSlots =
+      let firstOf k = case [v | s <- IM.elems saverMap, (v, _) <- s, kindOfV v == k] of
+            (v : _) -> v
+            [] -> error "allocate: missing saver value"
+          mk (n, (k, j)) = (k, j, (acSlot cfg n (firstOf k)) {foRef = FrameRef n, foKind = SpillSlot n})
+       in map mk (zip [base ..] [(k, j) | (k, c) <- M.toList extraNeed, j <- [0 .. c - 1]])
+    saveSlotsAt p = case IM.lookup p saverMap of
+      Nothing -> []
+      Just s ->
+        let assign _ [] = []
+            assign used ((v, r) : rest) =
+              let k = kindOfV v
+                  j = M.findWithDefault 0 k used
+                  o = case [obj | (k', j', obj) <- extraSlots, k' == k, j' == j] of
+                    (obj : _) -> obj
+                    [] -> error "allocate: missing extra spill slot"
+               in (r, foRef o) : assign (M.insert k (j + 1) used) rest
+         in assign M.empty s
+
+rewriteStream :: AllocConfig -> String -> (VReg -> Maybe Loc) -> (Pos -> [(Phys, FrameRef)]) -> [Item] -> Either String [Item]
+rewriteStream cfg here locOf saveSlotsAt stream = do
+  body0 <- walk 0 stream
+  pure (if acSpillMoves cfg then forwardStores body0 else body0)
+  where
+    walk _ [] = pure []
+    walk p (ILabel l : rest) = (ILabel l :) <$> walk p rest
+    walk p (I i : rest) = do
+      items <- rewrite cfg here locOf p i
+      let saves = saveSlotsAt p
+          before = [I ((acStore cfg r ref) {siAllocation = Just SpillStore}) | (r, ref) <- saves]
+          after = [I ((acLoad cfg r ref) {siAllocation = Just Reload}) | (r, ref) <- saves]
+      ((before ++ items ++ after) ++) <$> walk (p + 2 :: Int) rest

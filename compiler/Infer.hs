@@ -613,7 +613,28 @@ inferTopsResult capture prof sigs structs tops =
 inferTopsSession :: Bool -> Maybe CheckedDefinitions -> Maybe Namespace -> IProf -> Sigs -> Structs -> [STop]
                  -> (InferenceResult, Maybe CheckedDefinitions, Int)
 inferTopsSession session previous capture prof sigs structs tops =
-  let ((tops', proof, sites, schemes, layouts), st) = runState run (initialIEnv capture)
+  let eligible = session && not (ipVectorLayouts prof) && case capture of Nothing -> True; _ -> False
+      contextKey = Bin.encode (sigs, structs, show (ipBuiltins prof), ipTopEvals prof, ipPathStr prof, ipMat4 prof)
+      reused = if eligible then matchingDefinitions contextKey tops previous else Nothing
+      seeds = maybe M.empty checkedSchemes reused
+      oldBinds = [(n, ps, g, b) | t <- maybe [] checkedTops reused, TBind n ps g b <- [t]]
+      aliases = M.fromList [(n, fs) | TShape n fs <- tops]
+      -- every bind's clauses in source order, indexed once per run (inferSCC
+      -- and the dependency graph used to rescan all of `tops` per name)
+      clauseMap = M.fromListWith (flip (++)) [(n, [(ps, g, b)]) | TBind n ps g b <- tops]
+      se = SessionEnv
+        { seProf = prof,
+          seSigs = sigs,
+          seStructs = structs,
+          seTops = tops,
+          seCapture = capture,
+          seEligible = eligible,
+          seSeeds = seeds,
+          seOldBinds = oldBinds,
+          seAliases = aliases,
+          seClauseMap = clauseMap
+        }
+      ((tops', proof, sites, schemes, layouts), st) = runState (sessionRun se) (initialIEnv capture)
       result = resultFromState st tops' proof sites schemes layouts sigs structs
       candidate
         | eligible && null (iErrs st) && null (iHoles st)
@@ -623,459 +644,6 @@ inferTopsSession session previous capture prof sigs structs tops =
               _ -> Just (rememberDefinitions contextKey tops schemes tops')
         | otherwise = Nothing
   in (result, candidate, M.size seeds)
-  where
-    eligible = session && not (ipVectorLayouts prof) && case capture of Nothing -> True; _ -> False
-    contextKey = Bin.encode (sigs, structs, show (ipBuiltins prof), ipTopEvals prof, ipPathStr prof, ipMat4 prof)
-    reused = if eligible then matchingDefinitions contextKey tops previous else Nothing
-    seeds = maybe M.empty checkedSchemes reused
-    oldBinds = [(n,ps,g,b) | t <- maybe [] checkedTops reused, TBind n ps g b <- [t]]
-    aliases = M.fromList [(n, fs) | TShape n fs <- tops]
-    -- every bind's clauses in source order, indexed once per run (inferSCC
-    -- and the dependency graph used to rescan all of `tops` per name)
-    clauseMap = M.fromListWith (flip (++)) [(n, [(ps, g, b)]) | TBind n ps g b <- tops]
-    -- nub keeping first occurrences, O(n log n)
-    ordNub :: Ord a => [a] -> [a]
-    ordNub = go S.empty
-      where
-        go _ [] = []
-        go seen (x : xs)
-          | S.member x seen = go seen xs
-          | otherwise = x : go (S.insert x seen) xs
-    run :: I ([STop], Either String (Maybe Evidence.Evidence), [ElaborationFact], M.Map Name Scheme, M.Map Name [Type])
-    run = do
-      cons <- (\u -> M.union u builtinCons') <$> consEnv aliases tops
-      modify (\st -> st {iTypeConstructors=constructorsByType cons})
-      declared <- sigAnnEnv aliases tops
-      let env0 = seeds `M.union` declared `M.union` ipBuiltins prof
-      -- group multi-clause binds under one name, preserving first-seen order
-      let bindNames = ordNub [n | TBind n _ _ _ <- tops]
-          clausesOf n = M.findWithDefault [] n clauseMap
-          -- `> expr.` top-level effects: inferred and rewritten in the
-          -- HostedBytecode profile; the AOT driver owns them otherwise
-          -- (empty list = rebuild leaves every TEval untouched)
-          evals = if ipTopEvals prof then [e | TEval e <- tops] else []
-          topSet = S.fromList bindNames
-          availableGlobals = topSet `S.union` S.fromList [n | TSig n _ _ <- tops]
-          nodes =
-            [ (n, n, ordNub (concatMap refs (clausesOf n)))
-              | n <- bindNames, M.notMember n seeds
-            ]
-          refs (ps, g, b) =
-            let bound = S.fromList (concatMap patVars ps)
-                gbound = S.union bound (S.fromList (concatMap gPatVars g))
-                gPatVars (GPat p _) = patVars p
-                gPatVars (GBool _) = []
-                gExprs = [e | gd <- g, e <- case gd of GBool e' -> [e']; GPat _ e' -> [e']]
-             in topRefs2 topSet gbound b ++ concatMap (topRefs2 topSet bound) gExprs
-          sccs = stronglyConnComp nodes
-      (env, rwChunks) <-
-        foldM
-          (\(e, acc) ns -> do (e', rws) <- inferSCC cons (M.keysSet declared) e ns; pure (e', rws : acc))
-          (env0, [])
-          [ns | scc <- sccs, let ns = flat scc]
-      let rwBinds = oldBinds ++ concat (reverse rwChunks)
-      -- `> expr.` errors get the same "in NAME:" treatment a clause gets,
-      -- under the eval's ordinal -- otherwise they reach the sinks
-      -- unprefixed, which is also unanchored, which leaked the raw
-      -- statement-offset stamp instead of a file:line:col
-      rwEvals <- forM (zip [1 :: Int ..] evals) $ \(evi, e) -> do
-        nerrs0 <- length <$> gets iErrs
-        r <- snd <$> inferE (ICtx env cons sigs prof S.empty M.empty (Just ("<eval " ++ show evi ++ ">")) M.empty M.empty) e
-        modify $ \st ->
-          let (old, new) = splitAt nerrs0 (iErrs st)
-           in st {iErrs = old ++ map (Diag.inDefinition ("<eval "++show evi++">")) new}
-        pure r
-      -- typed struct conformance
-      checkStructConformance sigs structs env
-      -- ?? markers -> traps: eta-wrap by the hole's ZONKED type so the
-      -- pipeline before a functional hole runs first (args evaluate
-      -- before the call in this strict language), then trap
-      hz <- gets iHoles
-      hzt <- mapM (\(n, t) -> (,) n <$> zonk t) hz
-      let trapFor t =
-            let nA = length (trapArguments (anonymousTrap t))
-                body = SApp (SVar "error") (SStrI [SegStr (trapMessage AnonymousHole)])
-             in if nA == 0 then body else SLam ["?h"] body
-          fixT e = case e of
-            SApp (SVar "?trap!") (SInt k) | Just (_, t) <- lookupK (fromIntegral k) hzt -> trapFor t
-            _ -> e
-          lookupK k xs = if k >= 0 && k < length xs then Just (xs !! k) else Nothing
-      -- zonk the recorded typed holes for reporting
-      hs0 <- gets iHoles
-      hs <- mapM (\(n, t) -> (,) n <$> prettyT t) hs0
-      modify (\st -> st {iHolesP = hs})
-      -- record pretty schemes for reporting (user binds, in file order),
-      -- and the same types as LINEARITY SHAPES: params peeled to the
-      -- bind's own clause arity, so the checker can enforce
-      -- exactly-once on Vec/Handle params even when the user
-      -- wrote no signature (the audited unannotated-main hole)
-      let linNs = nub [n | TType n True _ _ <- tops]
-      forM_ bindNames $ \n ->
-        forM_ (M.lookup n env) $ \sc -> do
-          t <- instantiate sc
-          p <- prettyT t
-          tz <- zonk t
-          -- a guardless lambda body's parameters count as the clause's
-          -- own, as the linearity checker reads them
-          let lamParams b = case b of
-                SMark _ e -> lamParams e
-                SLam xs e -> length xs + lamParams e
-                _ -> 0
-              ar = case clausesOf n of
-                ((ps0, [], b0) : _) -> length ps0 + lamParams b0
-                ((ps0, _, _) : _) -> length ps0
-                [] -> 0
-              peel 0 tt = ([], tt)
-              peel k (TFn a b) = let (as, r) = peel (k - 1 :: Int) b in (a : as, r)
-              peel _ tt = ([], tt)
-              (pts, rt) = peel ar tz
-              -- callable ownership: function-typed parameters are
-              -- symbolic, a function-typed result records its arity
-              -- (docs/2026-11-09-CALLABLE-OWNERSHIP.md)
-              arrows (TFn _ b) = 1 + arrows b
-              arrows _ = 0 :: Int
-              pshape i pt = case pt of TFn _ _ -> fnParamShape i (arrows pt); _ -> callablesT (\path k -> LVar (fnPathName (i : path) k)) pt
-              rshape = case arrows rt of 0 -> callablesT (\_ _ -> LVar heldVar) rt; k -> fnResultShape k
-              -- function types nested in a parameter or result
-              -- (Ownership.Shape.fnPathName / heldVar); none, linShapeT
-              callablesT at t0 = if hasFn t0 then walkT [] t0 else linShapeT linNs t0
-                where
-                  walkT path t = case t of
-                    TFn _ _ -> at path (arrows t)
-                    _ | not (hasFn t) -> linShapeT linNs t
-                    TTupT ts -> LTupS (zipWith (\j u -> walkT (path ++ [j]) u) [0 ..] ts)
-                    TRec row -> let fs = rowFields row in LRecS [(f, walkT (path ++ [j]) u) | (j, (f, u)) <- zip [0 ..] fs] (rowOpen row)
-                    TAp _ _ | (TC c, as) <- unrollT t [] -> (if c `elem` linNs then lown else lcon) c (zipWith (\j u -> walkT (path ++ [j]) u) [0 ..] as)
-                    _ -> linShapeT linNs t
-              hasFn t = case t of
-                TFn _ _ -> True
-                TTupT ts -> any hasFn ts
-                TRec row -> any (hasFn . snd) (rowFields row)
-                TAp a b -> hasFn a || hasFn b
-                _ -> False
-              unrollT (TAp f a) acc = unrollT f (a : acc)
-              unrollT h acc = (h, acc)
-              rowFields (RExt f t r) = (f, t) : rowFields r
-              rowFields _ = []
-              rowOpen (RExt _ _ r) = rowOpen r
-              rowOpen (RV _) = True
-              rowOpen RNil = False
-              lsig = (zipWith pshape [0 ..] pts, rshape)
-          modify (\s -> s {iNotes = iNotes s ++ [(n, p)], iInterfaces = iInterfaces s ++ [(n, tz)], iLinSigs = iLinSigs s ++ [(n, lsig)]})
-      when (ipVectorLayouts prof) (prepareVectorEvidence rwBinds)
-      -- resolve operator sites against the final substitution, then
-      -- rebuild the top list with markers rewritten, in original order
-      tgts <- resolveSites prof sigs env
-      checkEqInstances
-      -- Operator/member resolution can add constraints after an early written
-      -- signature check. Revalidate successful programs against the final
-      -- solution in an isolated state; keep existing error ordering and the
-      -- inference fresh supply unchanged.
-      validBeforeFinalCheck<-gets (null . iErrs)
-      when validBeforeFinalCheck $ do
-        st<-get
-        let checks=reverse (iDeferredDeclarations st)
-            verify=forM_ checks $ \(n,sc,t)->do
-              before<-gets (length . iErrs)
-              checkDeclared n sc t
-              modify (\s -> let (old,new)=splitAt before (iErrs s)
-                             in s {iErrs=old++map (Diag.inDefinition n) new})
-            final=execState verify st
-        modify (\s -> s {iErrs=iErrs final})
-      modify (\s -> s {iDeferredDeclarations=[]})
-      layoutPlans <- gets iVecPlans
-      let hidden n = [PVar (layoutParam n i) | i <- [0 .. length (M.findWithDefault [] n layoutPlans) - 1]]
-      modify (\st -> st { iLinSigs = [(n, (replicate (length (hidden n)) LU ++ ps, r)) | (n,(ps,r)) <- iLinSigs st] })
-      let rwMap = M.fromListWith (++) [(n, [(ps, g, b)]) | (n, ps, g, b) <- rwBinds]
-          apE0 = applySites availableGlobals tgts
-          apE = everyE fixT . apE0
-          everyE f = go'
-            where
-              go' e = f (step' e)
-              step' e = case e of
-                SMark o x -> SMark o (go' x)
-                SApp a b -> SApp (go' a) (go' b)
-                SLam ps x -> SLam ps (go' x)
-                SBlock stmts fin -> SBlock (map goS stmts) (go' fin)
-                SCase sc as -> SCase (go' sc) [(p, go' x) | (p, x) <- as]
-                SBin o a b -> SBin o (go' a) (go' b)
-                SUnary o a -> SUnary o (go' a)
-                SProj x fdn -> SProj (go' x) fdn
-                SRec fs -> SRec [(fdn, go' x) | (fdn, x) <- fs]
-                SUpd m as -> SUpd (go' m) [(fdn, go' x) | (fdn, x) <- as]
-                STup es -> STup (map go' es)
-                SList es -> SList (map go' es)
-                SStrI segs -> SStrI [case sg of SegExpr x -> SegExpr (go' x); other -> other | sg <- segs]
-                other -> other
-              goS (SBind n ps x) = SBind n ([v | PVar v <- hidden n] ++ ps) (go' x)
-              goS (SBindPat p x) = SBindPat p (go' x)
-              goS (SUnit x) = SUnit (go' x)
-      let rebuild (evs, bnds) t = case t of
-            TEval _ -> case evs of
-              (e : rest) -> ((rest, bnds), TEval (apE e))
-              [] -> ((evs, bnds), t)
-            TBind n _ _ _ -> case M.lookup n bnds of
-              Just ((ps, g, b) : more) ->
-                ((evs, M.insert n more bnds), TBind n (hidden n ++ ps) (map (mapGuardE apE) g) (apE b))
-              _ -> ((evs, bnds), t)
-            TSig n (ps,r) pre -> ((evs,bnds), TSig n (replicate (length (hidden n)) (TCon "String" []) ++ ps,r) (replicate (length (hidden n)) Nothing ++ pre))
-            _ -> ((evs, bnds), t)
-          (_, topsRev) = foldl' (\(st', acc) t -> let (st2, t') = rebuild st' t in (st2, t' : acc)) ((rwEvals, fmap reverse rwMap), []) tops
-          tops' = reverse topsRev
-      errors <- gets iErrs
-      namedHoles <- gets (any (not . null . fst) . iHoles)
-      proof <- if null errors && not namedHoles
-        then finishEvidence zonk snapshotScheme (linShapeT linNs)
-        else pure (Left "program did not pass source typechecking")
-      sites <- case capture of
-        Nothing -> pure []
-        Just _ -> do
-          checkedSites <- gets iSites
-          marks <- gets iSiteMarks
-          origins <- gets iSiteExpressions
-          forM (IM.toList tgts) $ \(site,target) -> do
-            let (op,ty) = checkedSites IM.! site
-            solved <- zonk ty
-            target' <- case target of
-              OpVector b e -> OpVector b <$> mapLayoutEvidenceM zonk e
-              OpDeclaredVector e -> OpDeclaredVector <$> mapLayoutEvidenceM zonk e
-              OpDictionary name es -> OpDictionary name <$> mapM (mapLayoutEvidenceM zonk) es
-              other -> pure other
-            pure (ElaborationFact site op solved target' (maybe Nothing id (IM.lookup site marks))
-                    (IM.lookup site origins))
-      (schemes,layouts) <- case capture of
-        Just _ | null errors && not namedHoles -> do
-          schemes <- traverse snapshotScheme env
-          layouts <- gets iVecPlans >>= traverse (mapM zonk)
-          contracts <- M.traverseWithKey (\name requirements -> do
-            locals <- gets iLocalLayoutSchemes
-            sc <- case M.lookup name locals of
-              Just local -> pure local
-              Nothing -> do
-                defs <- gets iDefTypes
-                case M.lookup name defs of
-                  Just fn -> generalize M.empty fn
-                  Nothing -> error ("missing checked layout definition: "++name)
-            let Forall vs rs fn=sc
-            calling <- snapshotScheme (Forall vs rs (foldr (TFn . TLayout) fn requirements))
-            localIds <- gets iLocalLayoutBindings
-            let owner=maybe (GlobalLayout name) LocalLayout (M.lookup name localIds)
-            pure (LayoutContract owner calling requirements)) layouts
-          modify (\st -> st {iLayoutContracts=contracts})
-          pure (schemes,layouts)
-        _ | eligible -> do
-              -- Closed schemes have no solver variables to zonk; their bound
-              -- IDs are instantiated afresh by every later checking run.
-              let bindings = M.restrictKeys env (M.keysSet clauseMap)
-              pure (bindings, M.empty)
-          | otherwise -> pure (M.empty,M.empty)
-      case capture of
-        Just _ | null errors && not namedHoles -> do
-          matches<-gets iPatterns >>= traverse (mapPatternTypesM (\t -> do z<-zonk t; force z `seq` pure z))
-          constructors<-traverse snapshotScheme cons
-          modify (\st -> st {iPatterns=matches,iConstructorSchemes=constructors})
-        _ -> pure ()
-      pure (tops',proof,sites,schemes,layouts)
-    flat (AcyclicSCC n) = [n]
-    flat (CyclicSCC ns) = ns
-
-    -- `written` is the set of names the programmer gave a signature to.  It
-    -- is NOT every name in env: a top-level bind whose name happens to match
-    -- a prelude builtin also finds a scheme there, and holding a definition
-    -- to a type nobody wrote would report a signature that does not exist.
-    inferSCC :: TEnv -> S.Set Name -> TEnv -> [Name] -> I (TEnv, [(Name, [SPat], [SGuard], SExpr)])
-    inferSCC cons written env ns = do
-      firstSite<-gets iNextSite
-      -- monomorphic recursion within the SCC
-      mvs <- mapM (const freshT) ns
-      let recEnv = M.union (M.fromList (zip ns (map mono mvs))) env
-      rws <- forM (zip ns mvs) $ \(n, mv) -> do
-        -- clause coverage (Exhaust), reported after the clauses are typed
-        -- so the anchor lands inside this binding.  Guarded clauses do not
-        -- count as covering: the guard can still pass the value on.
-        let cov =
-              checkClauses
-                (siblingsOf (conTable cons))
-                n
-                [(ps, not (null g)) | (ps, g, _) <- clauses n]
-        res <- forM (zip [0..] (clauses n)) $ \(clauseIndex,(ps,g,b)) -> do
-          nerrs0 <- gets (length . iErrs)
-          -- params: PSig gets its sig's record type; others infer
-          (ptys, penvs, patterns) <- unzip3 <$> mapM (inferParam cons) ps
-          let baseCtx = ICtx recEnv cons sigs prof S.empty M.empty (Just n) M.empty (M.restrictKeys env (S.fromList ns))
-          ctx <- extendScoped Evidence.ClauseParameter (M.unions penvs) baseCtx
-          forM_ (zip [0..] patterns) $ \(i,pat) -> rememberPattern (ParameterOf n clauseIndex i) (bindPattern (icLocalIds ctx) pat)
-          -- guards run left to right; a pattern guard's binds are in
-          -- scope for the guards to its right and for the body
-          (ctx2, g') <-
-            foldM
-              ( \(cx, acc) (guardIndex,gd) -> case gd of
-                  GBool ge -> do
-                    (tg, ge') <- inferE cx ge
-                    unify ("guard of " ++ n) tg tBool
-                    pure (cx, acc ++ [GBool ge'])
-                  GPat p ge -> do
-                    (tg, ge') <- inferE cx ge
-                    (tp, benv, pat) <- inferPattern cons p
-                    unify ("pattern guard of " ++ n) tg tp
-                    nextCtx <- extendScoped Evidence.GuardBinding benv cx
-                    rememberPattern (GuardOf n clauseIndex guardIndex) (bindPattern (icLocalIds nextCtx) pat)
-                    pure (nextCtx, acc ++ [GPat p ge'])
-              )
-              (ctx, [])
-              (zip [0..] g)
-          (tb, b') <- inferE ctx2 b
-          declaredOrRec n mv (foldr TFn tb ptys)
-          -- prefix errors this clause produced with the bind name
-          modify $ \st ->
-            let (old, new) = splitAt nerrs0 (iErrs st)
-             in st {iErrs = old ++ map (Diag.inDefinition n) new}
-          pure (n, ps, g', b')
-        -- anchor the coverage report at the first clause's body: iHere is
-        -- an inferE-scoped mark and has been restored by now, so without
-        -- this the message arrives with no file:line at all
-        unless (null cov) $ do
-          old <- gets iHere
-          modify (\s -> s {iHere = firstMark (clauses n)})
-          mapM_ (reportIn n Diag.CoverageError) cov
-          modify (\s -> s {iHere = old})
-        pure res
-      constrainCarrierSites sigs firstSite
-      -- numeric defaulting BEFORE generalization: an ARITH/ORDERED-CMP
-      -- site still at an unbound non-carrier var here must pin to Int
-      -- now — otherwise the scheme generalizes while the site compiles
-      -- as the Int primitive.  ONLY those: an ==/!= site at a TV stays
-      -- polymorphic (generic veq, exactly as before floats), and a
-      -- str! site at a TV is a polymorphic interpolation ("{x}" in a
-      -- generic helper) whose marker simply strips -- defaulting
-      -- either would Int-pin every generic function that compares or
-      -- interpolates its argument.
-      --
-      -- Every such site of EVERY earlier group is still considered (a later
-      -- group's defaulting can pin an earlier site), but only through the
-      -- worklist of sites that may still be a bare variable: a site leaves
-      -- it once its zonked type is not a variable, which can never revert.
-      -- Same sites, same order (ascending), same unifications as scanning
-      -- the whole site map; solved sites were no-ops there.
-      do
-        sites <- gets iSites
-        reps <- carrierReps
-        pending <- gets iPendingNumeric
-        forM_ (IS.toList pending) $ \k -> forM_ (IM.lookup k sites) $ \(_, t0) -> do
-            modify' (\st -> st {iDefaultWork = iDefaultWork st + 1})
-            t <- zonk t0
-            case t of
-              TV v | not (IM.member v reps) -> unify "numeric default" (TV v) tInt
-              _ -> pure ()
-            t' <- zonk t0
-            case t' of
-              TV _ -> pure ()
-              _ -> modify' (\st -> st {iPendingNumeric = IS.delete k (iPendingNumeric st)})
-      forM_ (zip ns mvs) $ \(n,t) -> do
-        actual <- gets (M.lookup n . iDefTypes)
-        tz <- zonk (maybe t id actual)
-        modify (\st -> st { iDefTypes = M.insert n tz (iDefTypes st) })
-      -- generalize against the OUTER env
-      newEnv <- forM (zip ns mvs) $ \(n, mv) -> do
-        sc <- case M.lookup n env of
-          Just declared -> pure declared -- keep the declared scheme
-          Nothing -> generalize env mv
-        pure (n, sc)
-      pure (M.union (M.fromList newEnv) env, concat rws)
-      where
-        clauses n = M.findWithDefault [] n clauseMap
-        firstMark cls = case [o | (_, _, SMark o _) <- cls] of (o : _) -> Just (SourceOffset o); [] -> Nothing
-        declaredOrRec n mv t = case M.lookup n env of
-          Just declared -> do
-            dt <- instantiate declared
-            unify ("declared type of " ++ n) dt t
-            -- Record the body type for layout evidence without connecting
-            -- the recursion placeholder. Signed recursive groups retain
-            -- their existing declared-call typing (including unsafe mailbox
-            -- protocols); only layout-bearing references instantiate this
-            -- actual type together with their evidence obligations.
-            when (ipVectorLayouts prof) $ do
-              previous <- gets (M.lookup n . iDefTypes)
-              case previous of
-                Just actual -> unify ("vector definition of " ++ n) actual t
-                Nothing -> modify (\st -> st {iDefTypes=M.insert n t (iDefTypes st)})
-            -- ... and only now, with the clause fully constrained, ask
-            -- whether a WRITTEN signature was actually earned
-            when (n `S.member` written) $ do
-              checkDeclared n declared t
-              modify (\s -> s {iDeferredDeclarations=(n,declared,t):iDeferredDeclarations s})
-          Nothing -> unify ("definition of " ++ n) mv t
-
-    inferParam :: TEnv -> SPat -> I (Type, TEnv, PatternInfo)
-    inferParam cons p = case p of
-      PSig n sg ->
-        sigRecType sg >>= \case
-          Nothing -> do
-            report ("(" ++ n ++ " : " ++ sg ++ "): unknown sig")
-            a <- freshT
-            pure (a, M.singleton n (mono a), PatternInfo p a [] M.empty)
-          Just (t, mcarrier) -> do
-            forM_ mcarrier $ \cv -> addCarrier cv (Carrier n sg t)
-            pure (t, M.singleton n (mono t), PatternInfo p t [] M.empty)
-      _ -> inferPattern cons p
-
-    sigRecType :: Name -> I (Maybe (Type, Maybe Int))
-    sigRecType sg = case M.lookup sg sigs of
-      Nothing -> pure Nothing
-      Just fields -> do
-        (mk, tbl) <- foldM step (id, M.empty) fields
-        tl <- freshR
-        let carrier = case M.lookup "t" tbl of Just (TV v) -> Just v; _ -> Nothing
-        pure (Just (TRec (mk tl), carrier))
-      where
-        step (acc, tbl) (f, mty) = case mty of
-          Nothing -> do t <- freshT; pure (acc . RExt f t, tbl)
-          Just ty -> do (t, tbl') <- tyToTypeA aliases tbl ty; pure (acc . RExt f t, tbl')
-
-    -- typed conformance: for struct N implementing Sig, each declared
-    -- sig field type must unify with an instantiation of N.f's inferred
-    -- scheme — under ONE shared var table per struct/sig pair, so the
-    -- carrier `t` is consistent across the sig's fields
-    checkStructConformance :: Sigs -> Structs -> TEnv -> I ()
-    checkStructConformance sgs sts env =
-      forM_ (M.toList sts) $ \(sn, (declSigs, _fields)) ->
-        forM_ declSigs $ \sg -> do
-          _ <-
-            foldM
-              ( \tbl (f, mty) -> case (mty, M.lookup (sn ++ "." ++ f) env) of
-                  (Just ty, Just sc) -> do
-                    have <- instantiate sc
-                    (want, tbl') <- tyToTypeA aliases tbl ty
-                    unify ("struct " ++ sn ++ " field ." ++ f ++ " vs sig " ++ sg) have want
-                    pure tbl'
-                  _ -> pure tbl
-              )
-              M.empty
-              (M.findWithDefault [] sg sgs)
-          pure ()
-
-    topRefs2 topSet bound e = [n | n <- coll bound e, S.member n topSet]
-      where
-        coll bs = \case
-          SMark _ x -> coll bs x
-          SVar v | not (S.member v bs) -> [v]
-          SApp a b -> coll bs a ++ coll bs b
-          SLam ps x -> coll (bs <> S.fromList ps) x
-          SBlock stmts fin -> gos bs stmts fin
-          SCase s as -> coll bs s ++ concat [coll (bs <> S.fromList (patVars p)) x | (p, x) <- as]
-          SBin _ a b -> coll bs a ++ coll bs b
-          SUnary _ a -> coll bs a
-          SProj x _ -> coll bs x
-          SRec fs -> concatMap (coll bs . snd) fs
-          SUpd m as -> coll bs m ++ concatMap (coll bs . snd) as
-          STup es -> concatMap (coll bs) es
-          SList es -> concatMap (coll bs) es
-          SStrI segs -> concat [coll bs x | SegExpr x <- segs]
-          _ -> []
-        gos bs [] fin = coll bs fin
-        gos bs (SBind n ps x : rest) fin = coll (bs <> S.fromList (n : ps)) x ++ gos (S.insert n bs) rest fin
-        gos bs (SBindPat p x : rest) fin = coll bs x ++ gos (bs <> S.fromList (patVars p)) rest fin
-        gos bs (SUnit x : rest) fin = coll bs x ++ gos bs rest fin
 
 -- D11: builtins removed with no alias.  Their old names stay compile errors
 -- that say what to write instead.
@@ -1093,3 +661,489 @@ removedBuiltins =
     ("Rc.retain", "removed in v1.0: Base has no user-visible refcounting (ARC amendment A4); a value lives as long as it is used"),
     ("Rc.release", "removed in v1.0: Base has no user-visible refcounting (ARC amendment A4); free Mem.alloc storage with Mem.free, and put short-lived values in Sys.arena (fn _ -> ...) so they are reclaimed when it returns")
   ]
+
+-- Helpers
+
+data SessionEnv = SessionEnv
+  { seProf :: IProf,
+    seSigs :: Sigs,
+    seStructs :: Structs,
+    seTops :: [STop],
+    seCapture :: Maybe Namespace,
+    seEligible :: Bool,
+    seSeeds :: M.Map Name Scheme,
+    seOldBinds :: [(Name, [SPat], [SGuard], SExpr)],
+    seAliases :: M.Map Name [(Name, Ty)],
+    seClauseMap :: M.Map Name [([SPat], [SGuard], SExpr)]
+  }
+
+sessionRun :: SessionEnv -> I ([STop], Either String (Maybe Evidence.Evidence), [ElaborationFact], M.Map Name Scheme, M.Map Name [Type])
+sessionRun se = do
+  let prof = seProf se
+      tops = seTops se
+      aliases = seAliases se
+      clauseMap = seClauseMap se
+  cons <- (\u -> M.union u builtinCons') <$> consEnv aliases tops
+  modify (\st -> st {iTypeConstructors = constructorsByType cons})
+  declared <- sigAnnEnv aliases tops
+  let env0 = seSeeds se `M.union` declared `M.union` ipBuiltins prof
+      -- group multi-clause binds under one name, preserving first-seen order
+      bindNames = sessionOrdNub [n | TBind n _ _ _ <- tops]
+      clausesOf n = M.findWithDefault [] n clauseMap
+      -- `> expr.` top-level effects: inferred and rewritten in the
+      -- HostedBytecode profile; the AOT driver owns them otherwise
+      -- (empty list = rebuild leaves every TEval untouched)
+      evals = if ipTopEvals prof then [e | TEval e <- tops] else []
+      topSet = S.fromList bindNames
+      availableGlobals = topSet `S.union` S.fromList [n | TSig n _ _ <- tops]
+      nodes =
+        [ (n, n, sessionOrdNub (concatMap (sessionClauseRefs topSet) (clausesOf n)))
+          | n <- bindNames, M.notMember n (seSeeds se)
+        ]
+      sccs = stronglyConnComp nodes
+  (env, rwChunks) <-
+    foldM
+      (\(e, acc) ns -> do (e', rws) <- sessionInferSCC se cons (M.keysSet declared) e ns; pure (e', rws : acc))
+      (env0, [])
+      [ns | scc <- sccs, let ns = sessionFlatSCC scc]
+  let rwBinds = seOldBinds se ++ concat (reverse rwChunks)
+  -- `> expr.` errors get the same "in NAME:" treatment a clause gets,
+  -- under the eval's ordinal -- otherwise they reach the sinks
+  -- unprefixed, which is also unanchored, which leaked the raw
+  -- statement-offset stamp instead of a file:line:col
+  rwEvals <- forM (zip [1 :: Int ..] evals) $ \(evi, e) -> do
+    nerrs0 <- length <$> gets iErrs
+    r <- snd <$> inferE (ICtx env cons (seSigs se) prof S.empty M.empty (Just ("<eval " ++ show evi ++ ">")) M.empty M.empty) e
+    modify $ \st ->
+      let (old, new) = splitAt nerrs0 (iErrs st)
+       in st {iErrs = old ++ map (Diag.inDefinition ("<eval " ++ show evi ++ ">")) new}
+    pure r
+  -- typed struct conformance
+  sessionCheckStructConformance se env
+  -- ?? markers -> traps: eta-wrap by the hole's ZONKED type so the
+  -- pipeline before a functional hole runs first (args evaluate
+  -- before the call in this strict language), then trap
+  hz <- gets iHoles
+  hzt <- mapM (\(n, t) -> (,) n <$> zonk t) hz
+  -- zonk the recorded typed holes for reporting
+  hs0 <- gets iHoles
+  hs <- mapM (\(n, t) -> (,) n <$> prettyT t) hs0
+  modify (\st -> st {iHolesP = hs})
+  let linNs = nub [n | TType n True _ _ <- tops]
+  sessionRecordLinSigs se bindNames linNs env
+  when (ipVectorLayouts prof) (prepareVectorEvidence rwBinds)
+  -- resolve operator sites against the final substitution, then
+  -- rebuild the top list with markers rewritten, in original order
+  tgts <- resolveSites prof (seSigs se) env
+  checkEqInstances
+  sessionRecheckDeclared
+  layoutPlans <- gets iVecPlans
+  let hiddenCount n = length (M.findWithDefault [] n layoutPlans)
+  modify (\st -> st {iLinSigs = [(n, (replicate (hiddenCount n) LU ++ ps, r)) | (n, (ps, r)) <- iLinSigs st]})
+  let tops' = sessionRebuildTops se hzt availableGlobals tgts layoutPlans rwBinds rwEvals
+  errors <- gets iErrs
+  namedHoles <- gets (any (not . null . fst) . iHoles)
+  let ok = null errors && not namedHoles
+  proof <- if ok
+    then finishEvidence zonk snapshotScheme (linShapeT linNs)
+    else pure (Left "program did not pass source typechecking")
+  sites <- sessionCollectSites (seCapture se) tgts
+  (schemes, layouts) <- sessionFinalizeLayouts se ok env cons
+  pure (tops', proof, sites, schemes, layouts)
+
+sessionOrdNub :: Ord a => [a] -> [a]
+sessionOrdNub = go S.empty
+  where
+    go _ [] = []
+    go seen (x : xs)
+      | S.member x seen = go seen xs
+      | otherwise = x : go (S.insert x seen) xs
+
+sessionFlatSCC :: SCC a -> [a]
+sessionFlatSCC (AcyclicSCC n) = [n]
+sessionFlatSCC (CyclicSCC ns) = ns
+
+sessionClauseRefs :: S.Set Name -> ([SPat], [SGuard], SExpr) -> [Name]
+sessionClauseRefs topSet (ps, g, b) =
+  let bound = S.fromList (concatMap patVars ps)
+      gbound = S.union bound (S.fromList (concatMap gPatVars g))
+      gPatVars (GPat p _) = patVars p
+      gPatVars (GBool _) = []
+      gExprs = [e | gd <- g, e <- case gd of GBool e' -> [e']; GPat _ e' -> [e']]
+   in sessionTopRefs topSet gbound b ++ concatMap (sessionTopRefs topSet bound) gExprs
+
+sessionTopRefs :: S.Set Name -> S.Set Name -> SExpr -> [Name]
+sessionTopRefs topSet bound e = [n | n <- coll bound e, S.member n topSet]
+  where
+    coll bs = \case
+      SMark _ x -> coll bs x
+      SVar v | not (S.member v bs) -> [v]
+      SApp a b -> coll bs a ++ coll bs b
+      SLam ps x -> coll (bs <> S.fromList ps) x
+      SBlock stmts fin -> gos bs stmts fin
+      SCase s as -> coll bs s ++ concat [coll (bs <> S.fromList (patVars p)) x | (p, x) <- as]
+      SBin _ a b -> coll bs a ++ coll bs b
+      SUnary _ a -> coll bs a
+      SProj x _ -> coll bs x
+      SRec fs -> concatMap (coll bs . snd) fs
+      SUpd m as -> coll bs m ++ concatMap (coll bs . snd) as
+      STup es -> concatMap (coll bs) es
+      SList es -> concatMap (coll bs) es
+      SStrI segs -> concat [coll bs x | SegExpr x <- segs]
+      _ -> []
+    gos bs [] fin = coll bs fin
+    gos bs (SBind n ps x : rest) fin = coll (bs <> S.fromList (n : ps)) x ++ gos (S.insert n bs) rest fin
+    gos bs (SBindPat p x : rest) fin = coll bs x ++ gos (bs <> S.fromList (patVars p)) rest fin
+    gos bs (SUnit x : rest) fin = coll bs x ++ gos bs rest fin
+
+-- `written` is the set of names the programmer gave a signature to.  It
+-- is NOT every name in env: a top-level bind whose name happens to match
+-- a prelude builtin also finds a scheme there, and holding a definition
+-- to a type nobody wrote would report a signature that does not exist.
+sessionInferSCC :: SessionEnv -> TEnv -> S.Set Name -> TEnv -> [Name] -> I (TEnv, [(Name, [SPat], [SGuard], SExpr)])
+sessionInferSCC se cons written env ns = do
+  firstSite <- gets iNextSite
+  -- monomorphic recursion within the SCC
+  mvs <- mapM (const freshT) ns
+  let recEnv = M.union (M.fromList (zip ns (map mono mvs))) env
+  rws <- forM (zip ns mvs) $ \(n, mv) -> do
+    -- clause coverage (Exhaust), reported after the clauses are typed
+    -- so the anchor lands inside this binding.  Guarded clauses do not
+    -- count as covering: the guard can still pass the value on.
+    let cov =
+          checkClauses
+            (siblingsOf (conTable cons))
+            n
+            [(ps, not (null g)) | (ps, g, _) <- clauses n]
+    res <- forM (zip [0 ..] (clauses n)) $ \(clauseIndex, (ps, g, b)) -> do
+      nerrs0 <- gets (length . iErrs)
+      -- params: PSig gets its sig's record type; others infer
+      (ptys, penvs, patterns) <- unzip3 <$> mapM (sessionInferParam se cons) ps
+      let baseCtx = ICtx recEnv cons (seSigs se) (seProf se) S.empty M.empty (Just n) M.empty (M.restrictKeys env (S.fromList ns))
+      ctx <- extendScoped Evidence.ClauseParameter (M.unions penvs) baseCtx
+      forM_ (zip [0 ..] patterns) $ \(i, pat) -> rememberPattern (ParameterOf n clauseIndex i) (bindPattern (icLocalIds ctx) pat)
+      -- guards run left to right; a pattern guard's binds are in
+      -- scope for the guards to its right and for the body
+      (ctx2, g') <-
+        foldM
+          ( \(cx, acc) (guardIndex, gd) -> case gd of
+              GBool ge -> do
+                (tg, ge') <- inferE cx ge
+                unify ("guard of " ++ n) tg tBool
+                pure (cx, acc ++ [GBool ge'])
+              GPat p ge -> do
+                (tg, ge') <- inferE cx ge
+                (tp, benv, pat) <- inferPattern cons p
+                unify ("pattern guard of " ++ n) tg tp
+                nextCtx <- extendScoped Evidence.GuardBinding benv cx
+                rememberPattern (GuardOf n clauseIndex guardIndex) (bindPattern (icLocalIds nextCtx) pat)
+                pure (nextCtx, acc ++ [GPat p ge'])
+          )
+          (ctx, [])
+          (zip [0 ..] g)
+      (tb, b') <- inferE ctx2 b
+      declaredOrRec n mv (foldr TFn tb ptys)
+      -- prefix errors this clause produced with the bind name
+      modify $ \st ->
+        let (old, new) = splitAt nerrs0 (iErrs st)
+         in st {iErrs = old ++ map (Diag.inDefinition n) new}
+      pure (n, ps, g', b')
+    -- anchor the coverage report at the first clause's body: iHere is
+    -- an inferE-scoped mark and has been restored by now, so without
+    -- this the message arrives with no file:line at all
+    unless (null cov) $ do
+      old <- gets iHere
+      modify (\s -> s {iHere = firstMark (clauses n)})
+      mapM_ (reportIn n Diag.CoverageError) cov
+      modify (\s -> s {iHere = old})
+    pure res
+  constrainCarrierSites (seSigs se) firstSite
+  sessionDefaultNumeric
+  forM_ (zip ns mvs) $ \(n, t) -> do
+    actual <- gets (M.lookup n . iDefTypes)
+    tz <- zonk (maybe t id actual)
+    modify (\st -> st {iDefTypes = M.insert n tz (iDefTypes st)})
+  -- generalize against the OUTER env
+  newEnv <- forM (zip ns mvs) $ \(n, mv) -> do
+    sc <- case M.lookup n env of
+      Just declared -> pure declared -- keep the declared scheme
+      Nothing -> generalize env mv
+    pure (n, sc)
+  pure (M.union (M.fromList newEnv) env, concat rws)
+  where
+    clauses n = M.findWithDefault [] n (seClauseMap se)
+    firstMark cls = case [o | (_, _, SMark o _) <- cls] of (o : _) -> Just (SourceOffset o); [] -> Nothing
+    declaredOrRec n mv t = case M.lookup n env of
+      Just declared -> do
+        dt <- instantiate declared
+        unify ("declared type of " ++ n) dt t
+        -- Record the body type for layout evidence without connecting
+        -- the recursion placeholder. Signed recursive groups retain
+        -- their existing declared-call typing (including unsafe mailbox
+        -- protocols); only layout-bearing references instantiate this
+        -- actual type together with their evidence obligations.
+        when (ipVectorLayouts (seProf se)) $ do
+          previous <- gets (M.lookup n . iDefTypes)
+          case previous of
+            Just actual -> unify ("vector definition of " ++ n) actual t
+            Nothing -> modify (\st -> st {iDefTypes = M.insert n t (iDefTypes st)})
+        -- ... and only now, with the clause fully constrained, ask
+        -- whether a WRITTEN signature was actually earned
+        when (n `S.member` written) $ do
+          checkDeclared n declared t
+          modify (\s -> s {iDeferredDeclarations = (n, declared, t) : iDeferredDeclarations s})
+      Nothing -> unify ("definition of " ++ n) mv t
+
+-- numeric defaulting BEFORE generalization: an ARITH/ORDERED-CMP
+-- site still at an unbound non-carrier var here must pin to Int
+-- now — otherwise the scheme generalizes while the site compiles
+-- as the Int primitive.  ONLY those: an ==/!= site at a TV stays
+-- polymorphic (generic veq, exactly as before floats), and a
+-- str! site at a TV is a polymorphic interpolation ("{x}" in a
+-- generic helper) whose marker simply strips -- defaulting
+-- either would Int-pin every generic function that compares or
+-- interpolates its argument.
+--
+-- Every such site of EVERY earlier group is still considered (a later
+-- group's defaulting can pin an earlier site), but only through the
+-- worklist of sites that may still be a bare variable: a site leaves
+-- it once its zonked type is not a variable, which can never revert.
+-- Same sites, same order (ascending), same unifications as scanning
+-- the whole site map; solved sites were no-ops there.
+sessionDefaultNumeric :: I ()
+sessionDefaultNumeric = do
+  sites <- gets iSites
+  reps <- carrierReps
+  pending <- gets iPendingNumeric
+  forM_ (IS.toList pending) $ \k -> forM_ (IM.lookup k sites) $ \(_, t0) -> do
+    modify' (\st -> st {iDefaultWork = iDefaultWork st + 1})
+    t <- zonk t0
+    case t of
+      TV v | not (IM.member v reps) -> unify "numeric default" (TV v) tInt
+      _ -> pure ()
+    t' <- zonk t0
+    case t' of
+      TV _ -> pure ()
+      _ -> modify' (\st -> st {iPendingNumeric = IS.delete k (iPendingNumeric st)})
+
+sessionInferParam :: SessionEnv -> TEnv -> SPat -> I (Type, TEnv, PatternInfo)
+sessionInferParam se cons p = case p of
+  PSig n sg ->
+    sessionSigRecType se sg >>= \case
+      Nothing -> do
+        report ("(" ++ n ++ " : " ++ sg ++ "): unknown sig")
+        a <- freshT
+        pure (a, M.singleton n (mono a), PatternInfo p a [] M.empty)
+      Just (t, mcarrier) -> do
+        forM_ mcarrier $ \cv -> addCarrier cv (Carrier n sg t)
+        pure (t, M.singleton n (mono t), PatternInfo p t [] M.empty)
+  _ -> inferPattern cons p
+
+sessionSigRecType :: SessionEnv -> Name -> I (Maybe (Type, Maybe Int))
+sessionSigRecType se sg = case M.lookup sg (seSigs se) of
+  Nothing -> pure Nothing
+  Just fields -> do
+    (mk, tbl) <- foldM step (id, M.empty) fields
+    tl <- freshR
+    let carrier = case M.lookup "t" tbl of Just (TV v) -> Just v; _ -> Nothing
+    pure (Just (TRec (mk tl), carrier))
+  where
+    step (acc, tbl) (f, mty) = case mty of
+      Nothing -> do t <- freshT; pure (acc . RExt f t, tbl)
+      Just ty -> do (t, tbl') <- tyToTypeA (seAliases se) tbl ty; pure (acc . RExt f t, tbl')
+
+-- typed conformance: for struct N implementing Sig, each declared
+-- sig field type must unify with an instantiation of N.f's inferred
+-- scheme — under ONE shared var table per struct/sig pair, so the
+-- carrier `t` is consistent across the sig's fields
+sessionCheckStructConformance :: SessionEnv -> TEnv -> I ()
+sessionCheckStructConformance se env =
+  forM_ (M.toList (seStructs se)) $ \(sn, (declSigs, _fields)) ->
+    forM_ declSigs $ \sg -> do
+      _ <-
+        foldM
+          ( \tbl (f, mty) -> case (mty, M.lookup (sn ++ "." ++ f) env) of
+              (Just ty, Just sc) -> do
+                have <- instantiate sc
+                (want, tbl') <- tyToTypeA (seAliases se) tbl ty
+                unify ("struct " ++ sn ++ " field ." ++ f ++ " vs sig " ++ sg) have want
+                pure tbl'
+              _ -> pure tbl
+          )
+          M.empty
+          (M.findWithDefault [] sg (seSigs se))
+      pure ()
+
+-- record pretty schemes for reporting (user binds, in file order),
+-- and the same types as LINEARITY SHAPES: params peeled to the
+-- bind's own clause arity, so the checker can enforce
+-- exactly-once on Vec/Handle params even when the user
+-- wrote no signature (the audited unannotated-main hole)
+sessionRecordLinSigs :: SessionEnv -> [Name] -> [Name] -> TEnv -> I ()
+sessionRecordLinSigs se bindNames linNs env =
+  forM_ bindNames $ \n ->
+    forM_ (M.lookup n env) $ \sc -> do
+      t <- instantiate sc
+      p <- prettyT t
+      tz <- zonk t
+      let ar = case M.findWithDefault [] n (seClauseMap se) of
+            ((ps0, [], b0) : _) -> length ps0 + lamParams b0
+            ((ps0, _, _) : _) -> length ps0
+            [] -> 0
+          (pts, rt) = peel ar tz
+          lsig = (zipWith pshape [0 ..] pts, rshape rt)
+      modify (\s -> s {iNotes = iNotes s ++ [(n, p)], iInterfaces = iInterfaces s ++ [(n, tz)], iLinSigs = iLinSigs s ++ [(n, lsig)]})
+  where
+    -- a guardless lambda body's parameters count as the clause's
+    -- own, as the linearity checker reads them
+    lamParams b = case b of
+      SMark _ e -> lamParams e
+      SLam xs e -> length xs + lamParams e
+      _ -> 0
+    peel 0 tt = ([], tt)
+    peel k (TFn a b) = let (as, r) = peel (k - 1 :: Int) b in (a : as, r)
+    peel _ tt = ([], tt)
+    -- callable ownership: function-typed parameters are
+    -- symbolic, a function-typed result records its arity
+    -- (docs/2026-11-09-CALLABLE-OWNERSHIP.md)
+    arrows (TFn _ b) = 1 + arrows b
+    arrows _ = 0 :: Int
+    pshape i pt = case pt of TFn _ _ -> fnParamShape i (arrows pt); _ -> callablesT (\path k -> LVar (fnPathName (i : path) k)) pt
+    rshape rt = case arrows rt of 0 -> callablesT (\_ _ -> LVar heldVar) rt; k -> fnResultShape k
+    -- function types nested in a parameter or result
+    -- (Ownership.Shape.fnPathName / heldVar); none, linShapeT
+    callablesT at t0 = if hasFn t0 then walkT [] t0 else linShapeT linNs t0
+      where
+        walkT path t = case t of
+          TFn _ _ -> at path (arrows t)
+          _ | not (hasFn t) -> linShapeT linNs t
+          TTupT ts -> LTupS (zipWith (\j u -> walkT (path ++ [j]) u) [0 ..] ts)
+          TRec row -> let fs = rowFields row in LRecS [(f, walkT (path ++ [j]) u) | (j, (f, u)) <- zip [0 ..] fs] (rowOpen row)
+          TAp _ _ | (TC c, as) <- unrollT t [] -> (if c `elem` linNs then lown else lcon) c (zipWith (\j u -> walkT (path ++ [j]) u) [0 ..] as)
+          _ -> linShapeT linNs t
+    hasFn t = case t of
+      TFn _ _ -> True
+      TTupT ts -> any hasFn ts
+      TRec row -> any (hasFn . snd) (rowFields row)
+      TAp a b -> hasFn a || hasFn b
+      _ -> False
+    unrollT (TAp f a) acc = unrollT f (a : acc)
+    unrollT h acc = (h, acc)
+    rowFields (RExt f t r) = (f, t) : rowFields r
+    rowFields _ = []
+    rowOpen (RExt _ _ r) = rowOpen r
+    rowOpen (RV _) = True
+    rowOpen RNil = False
+
+-- Operator/member resolution can add constraints after an early written
+-- signature check. Revalidate successful programs against the final
+-- solution in an isolated state; keep existing error ordering and the
+-- inference fresh supply unchanged.
+sessionRecheckDeclared :: I ()
+sessionRecheckDeclared = do
+  validBeforeFinalCheck <- gets (null . iErrs)
+  when validBeforeFinalCheck $ do
+    st <- get
+    let checks = reverse (iDeferredDeclarations st)
+        verify = forM_ checks $ \(n, sc, t) -> do
+          before <- gets (length . iErrs)
+          checkDeclared n sc t
+          modify (\s -> let (old, new) = splitAt before (iErrs s)
+                         in s {iErrs = old ++ map (Diag.inDefinition n) new})
+        final = execState verify st
+    modify (\s -> s {iErrs = iErrs final})
+  modify (\s -> s {iDeferredDeclarations = []})
+
+sessionRebuildTops :: SessionEnv -> [(String, Type)] -> S.Set Name -> IM.IntMap OpTarget -> M.Map Name [Type]
+                   -> [(Name, [SPat], [SGuard], SExpr)] -> [SExpr] -> [STop]
+sessionRebuildTops se hzt availableGlobals tgts layoutPlans rwBinds rwEvals =
+  reverse (snd (foldl' (\(st', acc) t -> let (st2, t') = rebuild st' t in (st2, t' : acc)) ((rwEvals, fmap reverse rwMap), []) (seTops se)))
+  where
+    hidden n = [PVar (layoutParam n i) | i <- [0 .. length (M.findWithDefault [] n layoutPlans) - 1]]
+    rwMap = M.fromListWith (++) [(n, [(ps, g, b)]) | (n, ps, g, b) <- rwBinds]
+    trapFor t =
+      let nA = length (trapArguments (anonymousTrap t))
+          body = SApp (SVar "error") (SStrI [SegStr (trapMessage AnonymousHole)])
+       in if nA == 0 then body else SLam ["?h"] body
+    lookupK k xs = if k >= 0 && k < length xs then Just (xs !! k) else Nothing
+    fixT e = case e of
+      SApp (SVar "?trap!") (SInt k) | Just (_, t) <- lookupK (fromIntegral k) hzt -> trapFor t
+      _ -> e
+    apE = everyE fixT . applySites availableGlobals tgts
+    everyE f = go'
+      where
+        go' e = f (step' e)
+        step' e = case e of
+          SMark o x -> SMark o (go' x)
+          SApp a b -> SApp (go' a) (go' b)
+          SLam ps x -> SLam ps (go' x)
+          SBlock stmts fin -> SBlock (map goS stmts) (go' fin)
+          SCase sc as -> SCase (go' sc) [(p, go' x) | (p, x) <- as]
+          SBin o a b -> SBin o (go' a) (go' b)
+          SUnary o a -> SUnary o (go' a)
+          SProj x fdn -> SProj (go' x) fdn
+          SRec fs -> SRec [(fdn, go' x) | (fdn, x) <- fs]
+          SUpd m as -> SUpd (go' m) [(fdn, go' x) | (fdn, x) <- as]
+          STup es -> STup (map go' es)
+          SList es -> SList (map go' es)
+          SStrI segs -> SStrI [case sg of SegExpr x -> SegExpr (go' x); other -> other | sg <- segs]
+          other -> other
+        goS (SBind n ps x) = SBind n ([v | PVar v <- hidden n] ++ ps) (go' x)
+        goS (SBindPat p x) = SBindPat p (go' x)
+        goS (SUnit x) = SUnit (go' x)
+    rebuild (evs, bnds) t = case t of
+      TEval _ -> case evs of
+        (e : rest) -> ((rest, bnds), TEval (apE e))
+        [] -> ((evs, bnds), t)
+      TBind n _ _ _ -> case M.lookup n bnds of
+        Just ((ps, g, b) : more) ->
+          ((evs, M.insert n more bnds), TBind n (hidden n ++ ps) (map (mapGuardE apE) g) (apE b))
+        _ -> ((evs, bnds), t)
+      TSig n (ps, r) pre -> ((evs, bnds), TSig n (replicate (length (hidden n)) (TCon "String" []) ++ ps, r) (replicate (length (hidden n)) Nothing ++ pre))
+      _ -> ((evs, bnds), t)
+
+sessionCollectSites :: Maybe Namespace -> IM.IntMap OpTarget -> I [ElaborationFact]
+sessionCollectSites Nothing _ = pure []
+sessionCollectSites (Just _) tgts = do
+  checkedSites <- gets iSites
+  marks <- gets iSiteMarks
+  origins <- gets iSiteExpressions
+  forM (IM.toList tgts) $ \(site, target) -> do
+    let (op, ty) = checkedSites IM.! site
+    solved <- zonk ty
+    target' <- case target of
+      OpVector b e -> OpVector b <$> mapLayoutEvidenceM zonk e
+      OpDeclaredVector e -> OpDeclaredVector <$> mapLayoutEvidenceM zonk e
+      OpDictionary name es -> OpDictionary name <$> mapM (mapLayoutEvidenceM zonk) es
+      other -> pure other
+    pure (ElaborationFact site op solved target' (maybe Nothing id (IM.lookup site marks)) (IM.lookup site origins))
+
+sessionFinalizeLayouts :: SessionEnv -> Bool -> TEnv -> TEnv -> I (M.Map Name Scheme, M.Map Name [Type])
+sessionFinalizeLayouts se ok env cons = case seCapture se of
+  Just _ | ok -> do
+    schemes <- traverse snapshotScheme env
+    layouts <- gets iVecPlans >>= traverse (mapM zonk)
+    contracts <- M.traverseWithKey (\name requirements -> do
+      locals <- gets iLocalLayoutSchemes
+      sc <- case M.lookup name locals of
+        Just local -> pure local
+        Nothing -> do
+          defs <- gets iDefTypes
+          case M.lookup name defs of
+            Just fn -> generalize M.empty fn
+            Nothing -> error ("missing checked layout definition: " ++ name)
+      let Forall vs rs fn = sc
+      calling <- snapshotScheme (Forall vs rs (foldr (TFn . TLayout) fn requirements))
+      localIds <- gets iLocalLayoutBindings
+      let owner = maybe (GlobalLayout name) LocalLayout (M.lookup name localIds)
+      pure (LayoutContract owner calling requirements)) layouts
+    matches <- gets iPatterns >>= traverse (mapPatternTypesM (\t -> do z <- zonk t; force z `seq` pure z))
+    constructors <- traverse snapshotScheme cons
+    modify (\st -> st {iLayoutContracts = contracts, iPatterns = matches, iConstructorSchemes = constructors})
+    pure (schemes, layouts)
+  _ | seEligible se -> do
+        -- Closed schemes have no solver variables to zonk; their bound
+        -- IDs are instantiated afresh by every later checking run.
+        let bindings = M.restrictKeys env (M.keysSet (seClauseMap se))
+        pure (bindings, M.empty)
+    | otherwise -> pure (M.empty, M.empty)
