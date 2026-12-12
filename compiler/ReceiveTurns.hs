@@ -154,6 +154,10 @@ receiveTurns rawFloats loopRegions callRegionsOn receiveLoops persistentLoop con
       -- the loops that got a region: a call into one needs no call region
       loopEntries = S.fromList (concat [ns | (ns, Right _) <- zip groups results, isPure ns, loopRegions])
       generated = M.fromList (concat [describeGroup env live (isPure ns) ns | (ns, Right _) <- zip groups results, loopRegions || not (isPure ns)])
+      -- The last field: a receive loop in the loop form
+      -- (docs/archive/2026-10-26-RECEIVE-TURNS-PER-SLAB.md): its region opens at
+      -- entry, and a turn's scratch and the messages it received die when the
+      -- region cycles, once a slab has filled
       selectedGroups =
         [ Group ns (isPure ns) (groupEntries env (isPure ns) ns) (Analysis.invariantParameters prog ns) (M.restrictKeys live (S.fromList ns)) (isPure ns || receiveLoops)
         | (ns, Right _) <- zip groups results, loopRegions || not (isPure ns)
@@ -215,9 +219,12 @@ buildPlanEnv rawFloats loopRegions callRegionsOn receiveLoops persistentLoop con
       where flat (AcyclicSCC n) = [n]; flat (CyclicSCC ns) = ns
     -- The functions of this program that never allocate, whatever they are
     -- given: no allocation of their own, and every function they name is one
-    -- of them. Found downwards: assume every function with parameters is one,
-    -- drop those with an allocation of their own under that assumption, then
-    -- everything that names a dropped one.
+    -- of them. A call to one is not unknown code, so a loop whose iteration
+    -- only calls such functions (a helper that reads and stores into a flat
+    -- vector, an inner loop over one) is not a boundary. Found downwards:
+    -- assume every function with parameters is one, drop those with an
+    -- allocation of their own under that assumption, then everything that
+    -- names a dropped one.
     quiet = candidates S.\\ localCallers noisy
       where
         candidates = S.fromList [n | (n, (ps, _)) <- M.toList prog, not (null ps)] S.\\ (receivers `S.union` managed)
@@ -297,7 +304,17 @@ appliesValue prog n = let (ps, b) = prog M.! n in go (S.fromList ps) b
         _ -> False
 
 -- (does an iteration of n allocate scratch, does any path of n allocate),
--- with the calls to `still` taken as allocating nothing
+-- with the calls to `still` taken as allocating nothing.
+--
+-- What counts as scratch in an iteration: on a path that ends
+-- in a call into the group, every allocation except the constructors
+-- handed to that call as its arguments (they are the next state: copied
+-- out by the turn, or unboxed by the field workers when the loop stays a
+-- jump; counting them made every `loop n (a + n, b + 1)` a turn) and
+-- everything on an exit path (allocated once, not per iteration).
+-- Constructors with fields, closures and the primitives the cost pass
+-- says allocate count; a call to a global outside the group that is not
+-- a primitive is assumed to allocate.
 functionAllocation :: PlanEnv -> S.Set Name -> S.Set Name -> Name -> (Bool, Bool)
 functionAllocation env still group n = let (ps, b) = peProg env M.! n in (iterAlloc (S.fromList ps) b, rawAlloc (S.fromList ps) b)
   where
@@ -309,6 +326,8 @@ functionAllocation env still group n = let (ps, b) = peProg env M.! n in (iterAl
     -- word itself (runtime/vec.c row_at/get_cell). The vector's type is
     -- its parameter's checked interface type, through let aliases; any
     -- other read keeps the unknown-code rule and counts as allocating.
+    -- A loop region around a loop that never allocates is only
+    -- overhead (tests/bench/vecread.fpr, 10%).
     binders e = case e of
       CLet x a b' -> (x, case a of CVar y -> Just y; _ -> Nothing) : binders a ++ binders b'
       CLam xs b' -> [(x, Nothing) | x <- xs] ++ binders b'
@@ -321,6 +340,8 @@ functionAllocation env still group n = let (ps, b) = peProg env M.! n in (iterAl
     vectorTypes =
       let (ps, b) = prog M.! n
           bs = [(p, Nothing) | p <- ps] ++ binders b
+          -- names bound exactly once (parameters included), so an alias means
+          -- the same value wherever it is read; a rebound name is never typed
           once = M.keysSet (M.filter (== (1 :: Int)) (M.fromListWith (+) [(x, 1) | (x, _) <- bs]))
           aliasOf = M.fromList [(x, y) | (x, Just y) <- bs, S.member x once]
           params = case M.lookup n interfaces of
@@ -438,7 +459,11 @@ functionAllocation env still group n = let (ps, b) = peProg env M.! n in (iterAl
 -- A pure group needs a back-edge test only where every cycle passes: its
 -- members called from outside the group (in this program or, by source
 -- name, the whole program), then as few more as break every remaining
--- cycle of the group's own call graph.
+-- cycle of the group's own call graph.  The other members keep their
+-- small bodies, so the inliner can still merge a mutual pair (vecread's
+-- sumAt/sumAt1) into one loop.  A member another unit calls that is not a
+-- boundary is reached through its original definition, which this pass
+-- leaves in place: correct, without the region.
 pureBoundaries :: PlanEnv -> [Name] -> S.Set Name
 pureBoundaries env ns = complete (S.fromList [n | n <- ns, calledFromOutside n] S.\\ peJoins env)
   where
@@ -459,6 +484,8 @@ pureBoundaries env ns = complete (S.fromList [n | n <- ns, calledFromOutside n] 
 -- Only entries that can receive BEFORE another source function in the
 -- SCC start a new turn. Other helpers, like generated joins, run inside
 -- the current turn: their temporary payloads are not persistent state.
+-- Follow private joins here because a clause fallback can contain the
+-- receive belonging to its source function.
 groupEntries :: PlanEnv -> Bool -> [Name] -> S.Set Name
 groupEntries env isPure ns
   | isPure = pureBoundaries env ns
@@ -494,6 +521,9 @@ admitGroup env membership live isPure ns
     looped = isPure || peReceiveLoops env
     group = S.fromList ns
     boundaries = groupEntries env isPure ns
+    -- loop-invariant parameter slots of a group: (function, index) classes
+    -- joined by every call inside the group that passes a caller's own
+    -- parameter; a class any call feeds with anything else is variable.
     invariant = Analysis.invariantParameters prog ns
     problems = concatMap (typedProblems env membership live isPure invariant) (S.toList boundaries)
     callsTrmc n = any (\v -> take 13 v == "$worker.trmc.") (freeVars (snd (prog M.! n)))
@@ -509,6 +539,10 @@ admitGroup env membership live isPure ns
 -- Only live, closed first-order values cross a turn. Unknown captures
 -- still cannot smuggle a Vector into state; generated joins stay inside
 -- the current scratch arena. Nominal declarations are checked deeply.
+-- pure: a self-tail-call boundary wants BOUNDED live parameters (the
+-- copy out of the arguments must not grow with the loop); a receive
+-- loop takes any value type.  An invariant or function-typed parameter
+-- needs no evidence: it is copied as it is, Vectors moved by the runtime.
 typedProblems :: PlanEnv -> M.Map Name (S.Set Name) -> M.Map Name (S.Set Name) -> Bool -> S.Set (Name, Int) -> Name -> [String]
 typedProblems env membership live isPure =
   typedProblemsWith env membership live (\n -> if not isPure then copyableType env else if copyOut env n then copyOutType env else boundedType env) isPure
@@ -546,6 +580,9 @@ typedProblemsWith env membership live okFor isPure invariant n = case M.lookup n
     isFn (TFn _ _) = True
     isFn _ = False
 
+-- a declined pure group is noise in a --cost report (every list helper in
+-- the closure is one): those lines carry a "(declined)" tag the driver
+-- prints only under FPR_RECEIVE_NOTES, with a count under --cost
 formatGroupNote :: PlanEnv -> M.Map Name (S.Set Name) -> M.Map Name (S.Set Name) -> Bool -> ([Name], Either String ()) -> String
 formatGroupNote env membership live isPure (ns, r) =
   (if isPure then (if isLeft r then "turn-regions (declined): " else if peLoopRegions env then "turn-regions: " else "turn-regions (candidate): ") else "receive-turns: ")
@@ -590,7 +627,13 @@ describeGroup env live isPure ns = concatMap one ns
 -- A saturated call to a function outside the caller's recursive group
 -- whose allocation grows with its input or cannot be named (Cost) and
 -- whose result is a copyable value gets a pending region: $callPend
--- before the call, $callLeave after.
+-- before the call, $callLeave after.  Nothing happens unless the call
+-- uses a slab of the pool it started in; then the allocator opens the
+-- region and $callLeave copies the result out.  The copy costs at most
+-- the result, once per wrapped call: a call into the caller's own
+-- recursive group is never wrapped, so no copy compounds with recursion
+-- (the proposal's rule 4); the threshold rule 3 left open is the slab.
+-- Not around a call into a loop with a region of its own.
 planCallTargets :: PlanEnv -> S.Set Name -> M.Map Name (S.Set Name)
 planCallTargets env loopEntries
   | not (peCallRegionsOn env) = M.empty
@@ -607,16 +650,29 @@ planCallTargets env loopEntries
     sameGroup a b = case (M.lookup a (peSccIx env), M.lookup b (peSccIx env)) of (Just x, Just y) -> x == y; _ -> False
     -- A twin that owns a map (Core.Typed.OwnedMaps) writes the map's cells
     -- in place. Those cells may be older than a region around a call of the
-    -- twin, so no call region around a call of a twin.
+    -- twin (the map was bound before the call, or is the caller's own), and
+    -- what the call allocates would hang from them when the region drops it:
+    -- no call region around a call of a twin.
     ownedTwin name = "$worker.mapown." `isInfixOf` name || "$worker.spine." `isInfixOf` name
     -- an opaque allocation grows when it stands for unverified recursion (a
-    -- function of the program) or an unknown argument ("?...")
+    -- function of the program) or an unknown argument ("?..."); an
+    -- undeclared primitive is a constant (I64 boxing, a string op's result)
     growingOmega nm = M.member nm prog || M.member nm context || take 1 nm == "?"
+    -- peContextEqs holds the whole program's equations (computed once,
+    -- Compile.hs): a call into another unit is judged by its callee's own
+    -- cost, by source name
     costly g arity = case (M.lookup g prog `orElse` M.lookup g context, M.lookup g (peInterfaces env), M.lookup g (peContextEqs env)) of
       (Just (ps, _), Just signature, Just (_, eq))
         | length ps == arity, interfaceArity signature == arity, callableRegionEntry signature ->
             copyableType env (interfaceResult signature) && allocGrows growingOmega eq
               && S.notMember g loopEntries && S.notMember g (peQuiet env)
+              -- A callee that may wait for a message may be an actor's loop,
+              -- which never returns: its pending region then never ends, every
+              -- turn's garbage stays in the region's arena until the actor dies,
+              -- and the actor's own gauge (heapUsed) never moves, so its
+              -- boundary (Actor.tidy) never fires. One that manages its pool
+              -- itself (Sys.poolReset) would reset the pool under the region
+              -- and leave the arena. Neither is put under a pending region.
               && S.notMember g (peReceivers env) && S.notMember g (peManaged env)
       _ -> False
 

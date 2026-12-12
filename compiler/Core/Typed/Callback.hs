@@ -480,7 +480,9 @@ knownKeyVal (KnownRec fs) = KeyRec [(n, t, length ls) | (n, Known t _ ls) <- fs]
 -- A small, non-recursive imported function whose result is a sum type
 -- (String.toInt's Result, Map.get's Option) is cloned even without a
 -- callback to specialize: the private clone may return its variant in
--- registers, where the home unit's exported entry returns a cell.
+-- registers, where the home unit's exported entry returns a cell.  Only
+-- the program's own functions clone (their names carry no module hash):
+-- library bodies keep the names the owned-map rewriting recognises.
 variantClone :: CbEnv -> Target -> [Expr] -> Bool
 variantClone env target ordinary = case target of
   RootTarget n | n /= functionName (cbRoot env), '@' `elem` n, '@' `notElem` functionName (cbRoot env),

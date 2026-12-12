@@ -751,6 +751,7 @@ sessionRun se = do
   (schemes, layouts) <- sessionFinalizeLayouts se ok env cons
   pure (tops', proof, sites, schemes, layouts)
 
+-- nub keeping first occurrences, O(n log n)
 sessionOrdNub :: Ord a => [a] -> [a]
 sessionOrdNub = go S.empty
   where

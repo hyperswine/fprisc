@@ -446,6 +446,15 @@ loadPreludeAndForeign report showTimings configuration opts = do
   preludeParsed <- phaseTime showTimings "parse-prelude" (mapM (\f -> (,) f <$> parseFileSrcEditor report f) preludeFiles)
   let preludeTops0 = mergePreludeParts [tops | (_, (_, tops)) <- preludeParsed]
       envForeign = Options.driverForeign (Options.driverOptions configuration)
+  -- --foreign=FILE: the primitives the SYSTEM supplies, declared by whoever
+  -- implements them.  The compiler used to type every QOS device and system
+  -- primitive itself (glRender, blkRead, Pin.*, Sys.caps, Apps.*): a language
+  -- that named one operating system's HAL.  Such a file holds signatures and
+  -- nothing else -- a signature with no definition is a foreign declaration,
+  -- resolved at link time to an fpr_g_ symbol -- and joins the prelude, so
+  -- every unit sees the names exactly as it saw the builtins.  docs/2026-09-19-HAL.md.
+  -- FPR_FOREIGN (a path list, like FPR_PATH) names such files for every
+  -- invocation in a tree that exports it; the flag adds to it
   foreignInputs <- forM (envForeign ++ oForeign opts) $ \f -> do
     (source, ts) <- parseFileSrcEditor report f
     let strays = [n | TBind n _ _ _ <- ts]
@@ -481,9 +490,11 @@ validateRootSurface checkOnly opts inp solView rootTops0 = do
 
 -- an ordered Map built by a fold is built in a MapLin and frozen once
 -- (Frontend/OwnedMapFold.hs; FPR_NO_OWNED_MAP_FOLD=1 turns it off), a list
--- kept by key in a fold is kept in a table and listed once, a map that
--- changes few elements shares the rest, and a fold that appends to its list
--- builds it reversed.
+-- kept by key in a fold is kept in a table and listed once
+-- (Frontend/KeyedListFold.hs; FPR_NO_KEYED_LIST_FOLD=1), a map that changes
+-- few elements shares the rest, and a fold that appends to its list builds it
+-- reversed (Frontend/ListRewrites.hs; FPR_SHARED_MAP=1 turns the first on,
+-- FPR_NO_SNOC_FOLD=1 the second off).  Same profiles as the owned map folds.
 applyRootListRewrites :: Options.CodegenOptions -> Bool -> [STop] -> IO [STop]
 applyRootListRewrites codegen rootRewrites rootTops = do
   let ownedFolds = Options.cgOwnedMapFold codegen && rootRewrites
@@ -522,10 +533,14 @@ enforceLayerGate report opts0 profile declared rootTopsParsed importGraph = do
         hPutStrLn stderr (List.intercalate "\n" (map ("error: " ++) findings))
         exitFailure
 
--- a root definition named like a prelude function, builtin primitive, or
--- prelude structure: the root's names stay unqualified and the prelude is
--- spliced in front of them, so refuse clashes here with the prelude's line
--- (docs/2026-12-10-PRELUDE-NAME-CLASH.md).
+-- a root definition named like a prelude function (a builtin primitive and a
+-- prelude structure are refused too, below): the root's names stay unqualified
+-- and the prelude is spliced in front of them, so the two definitions would be
+-- typed as ONE function (unification errors naming neither). Refuse it here
+-- with the prelude's line, as the Sol VM's pipeline does (sol-vm/Sol/Main.hs,
+-- "prelude-name"). Imported modules are qualified by their hash and never
+-- clash; a name the prelude (or --foreign) only declares with a bare signature
+-- defines nothing and is not refused. docs/2026-12-10-PRELUDE-NAME-CLASH.md.
 checkPreludeNameClashes ::
   Editor.Report ->
   FilePath ->
@@ -540,7 +555,12 @@ checkPreludeNameClashes report inp rootSrc rootTops0 preludeParsed preludeTops u
   let preludeAnchors = M.unions (reverse [bindAnchors pp src tops | (pp, (src, tops)) <- preludeParsed])
       preludeNames = S.fromList [n | TBind n _ _ _ <- preludeTops]
       rootDefined = List.nub [n | TBind n _ _ _ <- rootTops0, S.member n preludeNames]
+      -- a bare builtin primitive (send, keep, read, ...) is in every
+      -- program's environment too: a root definition would replace it
+      -- for the prelude and std as well, and the errors land there
       builtinNames = S.fromList [n | n <- M.keys builtinEnv, '.' `notElem` n]
+      -- only a builtin something else calls: the prelude or an imported
+      -- module (a module's own `read` is qualified and clashes with nothing)
       calledElsewhere = S.fromList
         [ v
         | TBind _ ps _ body <- preludeTops ++ concatMap snd units0L,
@@ -553,6 +573,9 @@ checkPreludeNameClashes report inp rootSrc rootTops0 preludeParsed preludeTops u
         let here = maybe "" (\(f, l) -> f ++ ":" ++ show l ++ ": ") (M.lookup n rootAnchors)
             there = maybe "" (\(f, l) -> " (" ++ makeRelative home f ++ ":" ++ show l ++ ")") (M.lookup n preludeAnchors)
          in here ++ n ++ " is defined in the prelude" ++ there ++ "; a program cannot define it again: choose another name"
+      -- a root constructor named like a prelude structure (Bytes, Str,
+      -- List, ...): the structure is a value of that name, and the
+      -- constructor's uses were typed against its fields
       preludeStructs = S.fromList [n | TStruct n _ _ <- preludeTops]
       rootCtorClash = List.nub [c | TType _ _ _ cs <- rootTops0, (c, _) <- cs, S.member c preludeStructs]
       structAnchors = M.fromList
@@ -573,9 +596,10 @@ checkPreludeNameClashes report inp rootSrc rootTops0 preludeParsed preludeTops u
     hPutStrLn stderr (List.intercalate "\n" (map ("error: " ++) ms))
     exitFailure
 
--- a type name in a root signature or constructor that nothing declares
--- (`f : Strng -> Int`): refuse early before the checker treats it as an
--- opaque type. Qualified names (M.T) are the loader's to resolve.
+-- a type name in a root signature or constructor that nothing
+-- declares (`f : Strng -> Int`): the checker would treat it as an
+-- opaque type and report the first mismatch against it instead.
+-- Qualified names (M.T) are the loader's to resolve.
 checkUnknownTypes :: Editor.Report -> FilePath -> String -> [STop] -> [STop] -> [STop] -> [STop] -> IO ()
 checkUnknownTypes report inp rootSrc rootTopsParsed tops0RL root0L preludeTops = do
   let declaredTypes = S.fromList (concat [declName t | t <- tops0RL ++ root0L ++ rootTopsParsed ++ preludeTops])
@@ -641,9 +665,12 @@ expandProgramPaths report anchored tops0RL root0L units0L = do
     exitFailure
   pure (tops0R, root0, units0)
 
--- Privileged builtins (std/map's trie node access: nodeGet, nodeWith,
--- nodeSet). Only the modules listed in privilegedBuiltinModules, resolved
--- under FPR_HOME, may mention them.
+-- Privileged builtins (std/map's trie node access: nodeGet,
+-- nodeWith, nodeSet).  Their schemes are deliberately loose
+-- (`Int -> a -> a`) and they read and store a cell by field number
+-- with no layout check, so a program that names them can mutate an
+-- immutable value or read past a cell.  Only the modules listed in
+-- privilegedBuiltinModules, resolved under FPR_HOME, may mention them.
 checkPrivilegedBuiltins ::
   Editor.Report ->
   ([String] -> [String]) ->
@@ -668,6 +695,9 @@ checkPrivilegedBuiltins report anchored inp unitAnchors root0 units0 = do
     exitFailure
 
 -- ---- ML-style modules: expand sigs/structures and refined aliases ----
+-- The global sig table spans units (prelude sigs are visible
+-- everywhere). Structs expand per-unit to flat `Numeric.+` globals
+-- plus a first-class record; codegen stays per-unit, cached.
 expandStructsAndRefined ::
   Editor.Report ->
   ([String] -> [String]) ->
@@ -679,12 +709,19 @@ expandStructsAndRefined ::
 expandStructsAndRefined report anchored preludeTops root0 units0 tops0 = do
   let sigs = sigTable tops0
       structs = structTable tops0
+      -- refined aliases expand into parameter contracts in every list
+      -- downstream reads (Precond.expandRefined)
       refined = refinedTable tops0
       ctorRefs = refinedCtors refined tops0
       refinedErrs = refinedErrors refined tops0
       expandU uts = expandRefined refined ctorRefs (snd (expandStructs sigs uts))
       preludeExpErrs = fst (expandStructs sigs preludeTops)
       preludeE = expandU preludeTops
+      -- the arity spilling done to tops0 (compileWithReport) reaches the ASTs
+      -- codegen actually consumes: root codegen reads finalTops (derived from
+      -- tops0), but UNIT codegen reads units0; root0 is transformed too so root'
+      -- (used for cons/tid tables) matches what the root emits.  Notes are
+      -- dropped here: the pass over tops0 already printed the same lines.
       root0E = expandU (etaPrimitiveValues (fst (aritySpill root0)))
       units0E = [(h, expandU (etaPrimitiveValues (fst (aritySpill uts)))) | (h, uts) <- units0]
       tops0E = expandU tops0
@@ -724,14 +761,22 @@ checkAndLowerEffects report anchoredDiagnostics opts inp foreignNames unitAnchor
       isTrustedE n = S.member n preludeNamesE || case dropWhile (/= '@') n of
         '@' : h -> S.member h trustedHashesE
         _ -> rootTrustedE
+      -- which names are in a file without the `effects` feature: a unit's
+      -- names carry its hash, the root's (and the prelude's) none
       plainHashesE = S.fromList [h | (h, uts) <- units0E, not (fileHasEffects (if S.member h solUnitHashes then ".sol" else "") uts)]
       rootEffectsE = fileHasEffects inp root0E
       isPlainE n = case dropWhile (/= '@') n of
         '@' : h -> S.member h plainHashesE
         _ -> not rootEffectsE
+      -- a name from a spliced unit carries `@hash`: a library function, whose
+      -- requirements must be declared rather than inferred
+      -- (EffectEnv's second field)
       effRes = checkEffectsIn (impureViewPrimitives `S.union` foreignNames) (EffectEnv isTrustedE ('@' `elem`) isPlainE (const Nothing)) tops0E
+      -- a program that uses none of the surface skips the pass
       effectsUsed = oSol opts || usesEffectSurface tops0E
       effErrs = if effectsUsed then effectDiagnostics effRes else []
+  -- every profile, builtin included (review bug 10: a builtin unit used
+  -- to fail later with an unbound `$ef_missing` name)
   unless (null effErrs) $ do
     putStrLn "=== EFFECTS: ERRORS ==="
     mapM_ (putStrLn . ("  * " ++)) (anchoredDiagnostics effErrs)
@@ -740,8 +785,13 @@ checkAndLowerEffects report anchoredDiagnostics opts inp foreignNames unitAnchor
   let lowerE = if effectsUsed then lowerCoeffects effRes True else id
   pure (lowerE preludeE, lowerE root0E, [(h, lowerE uts) | (h, uts) <- units0E], lowerE tops0E)
 
--- ---- preconditions (contracts): discharge obligations statically or insert
--- blame-carrying runtime checks before inference. ----
+-- ---- preconditions (contracts): signatures may constrain params,
+-- (n : Int | n > 0).  Discharge obligations statically from local
+-- facts (clause guards, case discrimination, own preconditions),
+-- insert blame-carrying runtime checks otherwise.  Runs BEFORE
+-- inference so inserted checks are typechecked + operator-resolved
+-- like any user code; the merged table spans units, and the pass
+-- is deterministic per-bind so unit and root rewrites agree.
 checkAndApplyPreconds ::
   Editor.Report ->
   ([String] -> [String]) ->
@@ -796,11 +846,16 @@ checkAndApplyPreconds report anchored codegen diagnostic profile checkOnly prelu
     mapM_ (putStrLn . ("  * " ++)) msgs
     Editor.legacy report "precondition" msgs
     exitFailure
+  -- per-obligation notes are telemetry, not signal: 100+ lines per
+  -- compile buried the errors.  FPR_PRECOND_NOTES=1 restores them;
+  -- the one-line summary below always prints.
   when (Options.diagPreconditions diagnostic) $ mapM_ (putStrLn . renderNote) pnRoot
   unless (null pnAll) $
     putStrLn ("precond: " ++ show (length pnAll) ++ " obligations: "
               ++ show nDis ++ " discharged, " ++ show nRt
               ++ " runtime-checked, " ++ show nTrap ++ " builtin traps")
+  -- `fpr check` lists the run-time checks this file's own code gets, so
+  -- an unproved precondition is as visible as a type error avoided
   when checkOnly $
     forM_ [n | n <- pnRoot, pnStatus n == RuntimeCheck] $ \n ->
       putStrLn ("precond: runtime check: " ++ pnCaller n
@@ -808,9 +863,10 @@ checkAndApplyPreconds report anchored codegen diagnostic profile checkOnly prelu
                 ++ pnPred n ++ ")")
   pure (preTab, preludeE', root'', units', tops', rootBinds)
 
--- typed holes: NAMED holes typecheck everything around them and then refuse
--- to compile, with the inferred type. ?? holes were elaborated to runtime
--- traps and pass through.
+-- typed holes: NAMED holes typecheck everything around them and
+-- then refuse to compile, with the inferred type -- exactly the
+-- "let it typecheck, don't let it ship" contract.  ?? holes were
+-- elaborated to runtime traps and pass through.
 validateHolesAndEvidence :: Editor.Report -> [(Name, String)] -> InferenceResult -> IO ()
 validateHolesAndEvidence report holes inferred = do
   let named = [(n, t) | (n, t) <- holes, not (null n)]
@@ -850,6 +906,9 @@ checkSafetyPhase ::
 checkSafetyPhase report anchoredDiagnostics diagnostic opts showTimings unitAnchors expandU preludeE units0L tops notes
   | oNoSafety opts || oBuiltin opts = pure (fst (measureCheck tops))
   | otherwise = phaseTime showTimings "safety" $ do
+      -- FPR_SAFETY_NO_TRUST=1 audits the trust list itself: no library is
+      -- believed, so a trusted module's hidden unsafety is reported like any
+      -- other (tests/sol-checks/std-hidden-unsafe.sol; v1.0 goal amendment §1.6)
       noTrust <- (== Just "1") <$> lookupEnv "FPR_SAFETY_NO_TRUST"
       trustedPaths <- if noTrust then pure S.empty else trustedLibraryPaths
       let trustedAnchors = filter (\(_, (p, _)) -> S.member p trustedPaths) (M.toList unitAnchors)
@@ -899,6 +958,7 @@ checkTidCollisions preludeHash preludeE rootHash root' units = do
           TType n _ _ _ <- uts,
           let t = tidFor ownerH n
         ]
+      -- real tid clash check: same tid, different qualified type name
       byTid = M.fromListWith (++) [(t, [q]) | (t, q) <- tidDecls]
       bad = [(t, qs) | (t, qs) <- M.toList byTid, length (S.toList (S.fromList qs)) > 1]
   unless (null bad) $ do
@@ -906,9 +966,15 @@ checkTidCollisions preludeHash preludeE rootHash root' units = do
     forM_ bad $ \(t, qs) -> putStrLn ("  tid " ++ show t ++ ": " ++ unwords qs)
     exitFailure
 
--- linearity shapes come from THREE sources, most-authored first (M.union is
--- left-biased): explicit TSigs, inferred types of unannotated binds, and
--- builtin prims' own types.
+-- linearity shapes come from THREE sources, most-authored
+-- first (M.union is left-biased): explicit TSigs, then the
+-- INFERRED types of unannotated binds, then the builtin
+-- prims' own types (Vector.push consumes a Vector because its
+-- type says so).  Before the latter two, an unannotated
+-- function -- main included -- could double-free a Vec and
+-- compile "linearity OK": the checker only knew declared
+-- sigs, so let-bound results of Vec prims were untracked
+-- and sigless params defaulted to unrestricted.
 checkLinearityPhase :: Editor.Report -> ([Diagnostic] -> [String]) -> [(Name, ([LShape], LShape))] -> [STop] -> IO ()
 checkLinearityPhase report anchoredDiagnostics linsigs finalTops = do
   let li0 = buildLinInfo finalTops

@@ -562,6 +562,7 @@ data AllocScanCtx = AllocScanCtx
     ascDepths :: IM.IntMap Int
   }
 
+-- A class is admitted only when the target supplies its register bank.
 validateAllocClasses :: AllocConfig -> String -> [(Pos, SInstr)] -> Either String (M.Map VReg RegClass)
 validateAllocClasses cfg here instrs = do
   let classOfConstraint (Any c) = Just c
@@ -580,6 +581,11 @@ validateAllocClasses cfg here instrs = do
 buildAllocScanCtx :: AllocConfig -> Liveness -> M.Map VReg RegClass -> AllocScanCtx
 buildAllocScanCtx cfg lv classes =
   let instrs = lvInstrs lv
+      -- The constraints walk only the reserving instructions (those that
+      -- name a physical register) inside the value's interval, grouped by
+      -- their reservation set, and stop as soon as a group's whole set is
+      -- in: the cost is the number of reserving instructions a range spans,
+      -- never the total size of the live sets.
       reserving = [(p, i, r) | (p, i) <- instrs, let r = reservedAt i, not (S.null r)]
       groups = M.toList (M.fromListWith IM.union [(r, IM.singleton p i) | (p, i, r) <- reserving])
    in AllocScanCtx
@@ -588,6 +594,8 @@ buildAllocScanCtx cfg lv classes =
           ascByPos = IM.fromList instrs,
           ascClasses = classes,
           ascGroups = groups,
+          -- calls that preserve every allocatable register (the fuel tick's
+          -- saving wrapper) do not force a value into the preserved budget
           ascCallPositions = IM.fromAscList [(p, i) | (p, i) <- instrs, not (all callPreserves (siCalls i))],
           ascClobberPositions = IM.fromAscList [(p, i) | (p, i) <- instrs, not (null (siClobbers i))],
           ascColdPositions = IM.fromAscList [(p, i) | (p, i) <- instrs, acColdCall cfg i],
@@ -595,6 +603,8 @@ buildAllocScanCtx cfg lv classes =
           ascDepths = loopDepths (lvBlocks lv)
         }
 
+-- how v relates to the instruction at p: live across it, born there,
+-- dying there (its last use), or not involved
 allocLiveAt :: AllocScanCtx -> Pos -> (IS.IntSet, IS.IntSet)
 allocLiveAt ctx p = fromMaybe (IS.empty, IS.empty) (IM.lookup p (lvLive (ascLv ctx)))
 
@@ -615,6 +625,9 @@ allocEarlyAt ctx p = maybe False (acEarlyDef (ascCfg ctx)) (IM.lookup p (ascByPo
 fixedUsesOf :: SInstr -> S.Set Phys
 fixedUsesOf i = S.fromList [r | OV _ (Fix r) <- siUses i]
 
+-- Index by position: dropping the entire prefix for every live range
+-- was quadratic even for disjoint, short-lived values. Keep precisely
+-- the same ascending instruction order and inclusive endpoints.
 withinInterval :: Interval -> IM.IntMap a -> [(Pos, a)]
 withinInterval iv positions =
   let (_, at, above) = IM.splitLookup (ivStart iv) positions
@@ -631,13 +644,29 @@ crossesClobberIn ctx v = case M.lookup v (lvIntervals (ascLv ctx)) of
   Just iv -> any (\(p, _) -> allocCrosses ctx v p) (withinInterval iv (ascClobberPositions ctx))
   Nothing -> False
 
+-- The registers v may not take because of the instruction at p.
+-- Across it: everything the instruction names.  Born there: what
+-- the instruction writes beyond v's own fixed register (its
+-- clobbers are destroyed before the definition exists), plus what it
+-- reads when the expansion may write early.  Dying
+-- there: what the instruction reads implicitly, plus what it writes
+-- when the expansion may write early (the fixed registers of its
+-- other operands are met by the parallel copy before it, and its
+-- clobbers and definitions happen after the reads).
+-- A tied definition is written early too: the parallel copy before
+-- the instruction puts its use into the destination register at the
+-- same moment the fixed operands are staged, so the destination may
+-- not be a register the instruction fixes or reads (x86-64's
+-- variable shift: the result tied to the value, the count fixed in
+-- %rcx; given %rcx, the two copies collided, or, when the value died
+-- in %rcx and the result reused it, the count overwrote the value).
 forbiddenAt :: AllocScanCtx -> VReg -> Pos -> SInstr -> S.Set Phys
 forbiddenAt ctx v p i
   | allocCrosses ctx v p, acColdCall (ascCfg ctx) i = reservedAt i `S.difference` (fixedUsesOf i `S.difference` hardAt i)
   | allocCrosses ctx v p = reservedAt i
   | allocDefinedAt ctx v p && isLiveOut =
       S.fromList
-        ( siImplicitDefs i
+        ( siImplicitDefs i -- not the clobbers: they happen before the definition exists (a call's result is copied out afterwards)
             ++ [r | OV d (Fix r) <- siDefs i, d /= v] ++ [r | OP r <- siDefs i]
             ++ (if allocEarlyAt ctx p || tiedAt then siImplicitUses i ++ [r | OV _ (Fix r) <- siUses i] ++ [r | OP r <- siUses i] else [])
         )
@@ -661,6 +690,8 @@ forbiddenRegs ctx v iv = S.unions [collect r (withinInterval iv ps) S.empty | (r
       | acc == r = acc
       | otherwise = collect r rest (S.union acc (forbiddenAt ctx v p i))
 
+-- the argument registers of the cold calls v crosses: allowed, but
+-- taken last (each costs a store and a load on that cold path)
 softRegs :: AllocScanCtx -> VReg -> Interval -> S.Set Phys
 softRegs ctx v iv = S.unions [fixedUsesOf i | (p, i) <- withinInterval iv (ascColdPositions ctx), allocCrosses ctx v p]
 
@@ -674,6 +705,10 @@ regPrefs ctx v iv =
       ordered = if crossesCallIn ctx v then callee else if crossesClobberIn ctx v then callee ++ caller else caller ++ callee
    in filter (`S.notMember` avoid) ordered ++ filter (`S.member` avoid) ordered
 
+-- Two values may share a register when their segments (the
+-- intervals with their holes, Codegen.Liveness) never overlap, or
+-- touch only at an instruction where one dies by a use and the other
+-- is born by a non-early, untied definition.
 intervalsConflict :: AllocScanCtx -> (VReg, Interval) -> (VReg, Interval) -> Bool
 intervalsConflict ctx (u, uiv) (v, viv) = go (ivSegments uiv) (ivSegments viv)
   where
@@ -693,6 +728,8 @@ intervalsConflict ctx (u, uiv) (v, viv) = go (ivSegments uiv) (ivSegments viv)
       | b2 == a1 && meets v u a1 = go us vr
       | otherwise = True
 
+-- What a spill costs: a store per definition, a load per use, each
+-- weighted by the loop depth of its block (8 per level, capped).
 intervalCost :: AllocScanCtx -> Interval -> Int
 intervalCost ctx iv = sum (map weightAt (ivDefs iv ++ ivUses iv))
   where
@@ -708,8 +745,13 @@ scanIntervals ctx = snd . foldl' scan ([], M.empty)
           live = [a | a@(_, aiv, _) <- active, ivEnd aiv >= start]
           clash (u, uiv, _) = intervalsConflict ctx (u, uiv) (v, iv)
           busy = [r | a@(_, _, r) <- live, clash a]
+          -- a value born in a fixed register or dying into one prefers
+          -- that register: the copy around the instruction disappears
           hints = [r | Just i <- [IM.lookup start byPos], OV d (Fix r) <- siDefs i, d == v]
             ++ [r | Just i <- [IM.lookup (ivEnd iv) byPos], OV u (Fix r) <- siUses i, u == v]
+          -- C9 stage 2: a value moved from or into one already placed
+          -- prefers its register (a loop's next value into the loop
+          -- parameter: the back edge's copy disappears)
           moveHints
             | acSpillMoves cfg =
                 [r | q <- ivDefs iv, Just i <- [IM.lookup q byPos], Just (d, src, _) <- [plainMove cfg i], d == v, Just (Just r) <- [M.lookup src assign]]
@@ -717,6 +759,7 @@ scanIntervals ctx = snd . foldl' scan ([], M.empty)
             | otherwise = []
           allowed0 = filter (`notElem` busy) (regPrefs ctx v iv)
           firstHit hs = take 1 (filter (`elem` allowed0) hs)
+          -- (never into a cold call's argument register it crosses)
           preferred = firstHit hints ++ take 1 [r | r <- firstHit moveHints, S.notMember r (softRegs ctx v iv)]
           cands
             | acSpillMoves cfg = preferred ++ filter (`notElem` preferred) allowed0
@@ -724,6 +767,10 @@ scanIntervals ctx = snd . foldl' scan ([], M.empty)
        in case cands of
             (r : _) -> (live ++ [(v, iv, r)], M.insert v (Just r) assign)
             [] ->
+              -- evict the cheapest active value (by weighted accesses, then
+              -- the furthest end) that is the only one in the new value's
+              -- way in a register it may take, when it is cheaper than the
+              -- new one; else spill the new one
               let allowed = S.fromList (regPrefs ctx v iv)
                   holders r = [a | a@(_, _, r') <- live, r' == r, clash a]
                   victims = [a | r <- S.toList allowed, [a@(_, aiv, _)] <- [holders r], intervalCost ctx aiv < intervalCost ctx iv]
@@ -732,6 +779,9 @@ scanIntervals ctx = snd . foldl' scan ([], M.empty)
                       ([a | a@(u', _, _) <- live, u' /= u] ++ [(v, iv, r)], M.insert u Nothing (M.insert v (Just r) assign))
                     [] -> (live, M.insert v Nothing assign)
 
+-- slots: shared when the ranges do not overlap and the objects agree
+-- (size, alignment, managed status; never an escaping one); per
+-- kind, the free slot that was released earliest is taken first
 assignSpillSlots :: AllocConfig -> [(VReg, Interval)] -> ([FrameObj], M.Map VReg FrameRef)
 assignSpillSlots cfg spilled =
   let (slotObjs, _, homes) = foldl' slotStep ([], M.empty, M.empty) spilled
@@ -753,6 +803,9 @@ assignSpillSlots cfg spilled =
 slotKindOf :: FrameObj -> (Int, Int, Bool, Bool)
 slotKindOf o = (foSize o, foAlign o, foManaged o, foEscapes o)
 
+-- the values a cold call's argument staging would overwrite: crossing
+-- it in one of its fixed argument registers (and not that register's own
+-- argument), saved to a slot before the staging and reloaded after
 planColdCallSaves :: AllocScanCtx -> (VReg -> Maybe Loc) -> Int -> ([FrameObj], Pos -> [(Phys, FrameRef)])
 planColdCallSaves ctx locOf base = ([o | (_, _, o) <- extraSlots], saveSlotsAt)
   where
@@ -763,6 +816,7 @@ planColdCallSaves ctx locOf base = ([o | (_, _, o) <- extraSlots], saveSlotsAt)
         null [() | OV u (Fix r') <- siUses i, u == v, r' == r] ]
     saverMap = IM.fromList [(p, s) | (p, i) <- IM.toList (ascColdPositions ctx), let s = savers p i, not (null s)]
     kindOfV v = slotKindOf (acSlot cfg 0 v)
+    -- every cold call's saves are local to it: one set of slots per kind serves all
     extraNeed = M.unionsWith max [M.fromListWith (+) [(kindOfV v, 1 :: Int) | (v, _) <- s] | s <- IM.elems saverMap]
     extraSlots =
       let firstOf k = case [v | s <- IM.elems saverMap, (v, _) <- s, kindOfV v == k] of
@@ -783,6 +837,7 @@ planColdCallSaves ctx locOf base = ([o | (_, _, o) <- extraSlots], saveSlotsAt)
                in (r, foRef o) : assign (M.insert k (j + 1) used) rest
          in assign M.empty s
 
+-- the rewrite, labels kept in place
 rewriteStream :: AllocConfig -> String -> (VReg -> Maybe Loc) -> (Pos -> [(Phys, FrameRef)]) -> [Item] -> Either String [Item]
 rewriteStream cfg here locOf saveSlotsAt stream = do
   body0 <- walk 0 stream

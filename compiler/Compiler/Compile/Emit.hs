@@ -191,7 +191,11 @@ emitNative ei = do
       -- The builtin profile links the prelude unit into an image with no room
       -- to spare, so it emits only the prelude definitions the program
       -- reaches, by the rule imported units follow on Base: source edges,
-      -- then a fixpoint over native references (docs/2026-12-09-BUILTIN-PRELUDE.md).
+      -- then a fixpoint over native references
+      -- (docs/2026-12-09-BUILTIN-PRELUDE.md). Its imported units are emitted
+      -- whole (pruneEligible below), so they are seeds and do not depend on
+      -- this. Every other build keeps the whole prelude unit, shared and
+      -- cached across programs.
       prunePrelude = preludeEmitted && oBuiltin opts
       preludeKept = if prunePrelude then keepIn keptPreludeNames preludeE' else preludeE'
       preludeNative
@@ -208,10 +212,19 @@ emitNative ei = do
          in if S.null missing then (used, lowered) else settlePrelude (reach preludeEdges used (S.toList missing))
       checkedUnits = [(h, uts, owned uts) | (h, uts) <- usedUnits]
       -- Imported units emit only the definitions the program can reach
-      -- (docs/2026-11-25-USED-DEFINITIONS.md), unless the image's module
-      -- table is read reflectively at run time.
+      -- (docs/2026-11-25-USED-DEFINITIONS.md). Checking, preconditions,
+      -- safety, measures and cost bounds all ran on the whole merged
+      -- program; only native emission is narrowed. The unit cache stays sound
+      -- because each unit file is keyed on the core identity of exactly the
+      -- definitions it emits (emitUnit's -c... component).
       pruneEligible = unitsEmitted && not (oArc opts || oBuiltin opts || oLib opts || oPlugin opts)
       pruneUnits = pruneEligible && not reflective
+      -- The image's module table (fpr_modtab) lists every unit export so that
+      -- Mod.resolve / Mod.find and the row readers can reach them by name at
+      -- run time. A program that can reach any row reader keeps the complete
+      -- table, and so every definition; otherwise its table lists only the
+      -- emitted exports, and nothing can observe the difference.
+      -- See findImageTableReaders.
       reflective = pruneEligible && not (null imageTableReaders)
       imageTableReaders = findImageTableReaders nativeGraph nativeReach
       nativeGraph =
@@ -230,6 +243,10 @@ emitNative ei = do
       unitEdges = buildUnitReachEdges units' owned allUnitDefs
       nativeRefs core = programReferences (NativeCore.nativeProgram core) `S.intersection` allUnitDefs
       reach graph = reachableFrom (\n -> S.toList (M.findWithDefault S.empty n graph))
+      -- Roots: what the root and prelude artifacts reference after native
+      -- lowering. Then a fixpoint over the lowered units themselves, so a
+      -- reference introduced by desugaring or specialization (not spelled in
+      -- the source) still keeps its target.
       seedNames =
         nativeRefs rootNative
           `S.union` (if preludeEmitted then nativeRefs preludeNative else S.empty)
@@ -245,6 +262,9 @@ emitNative ei = do
       reportTurnsOf = reportTurns opts codegen diagnostic
       typedLowering = reportTypedLowering
       checkWidth = checkBuiltinWidth opts
+      -- Checked entries can be owned by the root (including contracts
+      -- added to prelude functions). Every unit also needs the physical
+      -- arity of any checked global it references, including root entries.
       checkedExt = M.filterWithKey (\n _ -> "$precond" `isPrefixOf` n) definitionArities
       sourceExt = M.union checkedExt (checkedCallArities checkedLowering)
       extFor = M.union (if oArc opts then arcExterns else M.empty) sourceExt
@@ -288,7 +308,10 @@ emitNative ei = do
         | otherwise = compileSelected ("root." ++ rootHash) PreserveCallbacks (selectRoot rootOwners)
       -- Under the raw ABI the root is the whole program (Compile.hs), but of
       -- the prelude it owns only what the program reaches, by the fixpoint
-      -- the builtin prelude unit uses (docs/2026-12-09-BUILTIN-PRELUDE.md).
+      -- the builtin prelude unit uses. A raw image is an allocator or a
+      -- library with an allocation-free ABI: it must not carry the rest, and
+      -- an unreached prelude type (Wire) may have no layout under that ABI
+      -- (docs/2026-12-09-BUILTIN-PRELUDE.md).
       preludeOnly = preludeNames `S.difference` rootLoweredNames
       (arcOwners, arcNative) = settleArc (M.keysSet definitionArities `S.difference` preludeOnly)
       settleArc owners =
@@ -316,10 +339,15 @@ emitNative ei = do
                | (h, uts, unit) <- checkedUnits,
                  unitsEmitted
              ]
+      -- products returned in registers: hosted Base on the 64-bit direct backends
       typedProductWidth =
         if Options.cgPairReturns codegen && Options.cgTypedReturns codegen && not (oArc opts) && not (oRaw opts) && Backend.tgtW (oTarget opts) == 8 && polProfile irPolicy == HostedBase
           then productBackendWidth backend
           else 0
+      -- Region placement, in the link pipeline: the plan is made on the
+      -- program as it stands after the field workers, its call regions go
+      -- into the checked code, and the plan is settled on the linked
+      -- program below (regionArtifacts).
       regionOptions =
         Regions.Options
           (Options.cgLoopRegions codegen)
@@ -337,9 +365,12 @@ emitNative ei = do
                 (\key -> let plan = plans M.! key in (Regions.planArities plan, Regions.planCallTargets plan, Regions.planMembers plan))
                 program
             pure (regioned, Just plans)
+      -- the widths whose cheap local products stay in registers (the rule the
+      -- erased optimizer had, hence the name)
       erasedPairs =
         Options.cgPairReturns codegen && Backend.tgtW (oTarget opts) == 8 && not (oArc opts)
           && polProfile irPolicy == HostedBase && productBackendWidth backend >= 2
+      -- 64-bit, fuelled, not ARC
       typedReuse
         | Options.cgReuse codegen && Backend.tgtW (oTarget opts) == 8 && not (oBuiltin opts) && not (oArc opts) =
             Just (loopMembers, \n -> erasedPairs && n >= 2 && n <= 8)
@@ -478,6 +509,9 @@ emitNative ei = do
         r <- emitUnit (unitDir </> ("prelude-" ++ take 12 preludeHash)) extFor (artifactOf (Linked.PreludeArtifact preludeHash))
         pure [r]
   let shapesHash = hashAST [TShape (concat fs) [] | fs <- M.keys shapes]
+      -- With FPR_TIMINGS each dependency unit gets its own line (and its allocation
+      -- under +RTS -T): units are emitted whole, so this is where a std module's
+      -- size shows up in a program's compile cost.
       unitLabel h uts = let names = [n | TBind n _ _ _ <- uts] in "unit " ++ take 12 h ++ " (" ++ show (length names) ++ " definitions" ++ concatMap (", first " ++) (take 1 names) ++ ")"
   unitOuts <- timed "emit-units" $ forM (if oArc opts then [] else checkedUnits) $ \(h, uts, _) ->
     timed (unitLabel h uts) $ emitUnit
@@ -579,9 +613,11 @@ compilerBinaryStamp = do
     tryAny :: IO a -> IO (Either SomeException a)
     tryAny = try
 
--- Only lookups that can start at the image's own table (-1) observe fpr_modtab:
--- the prelude's modResolve/modHas, Mod.fn, and any row reader called from
--- outside the prelude's attached-plugin helpers.
+-- Only lookups that can start at the image's own table (-1) observe it:
+-- the prelude's modResolve/modHas (FPRLive resolve probes), Mod.fn, and
+-- a row reader called from anywhere except the prelude helpers that
+-- read attached plugin tables only (modFindAt, modFind, modCompatAt and
+-- their row walkers).
 findImageTableReaders :: M.Map Name (S.Set Name) -> S.Set Name -> [Name]
 findImageTableReaders nativeGraph nativeReach =
   filter (`S.member` nativeReach) ["modResolve", "modResolveFrom", "modHas", "modHasFrom", "Mod.fn"]
@@ -591,12 +627,13 @@ findImageTableReaders nativeGraph nativeReach =
            any (`S.member` M.findWithDefault S.empty n nativeGraph) modRowReaders
        ]
   where
+    -- a lambda lifted out of f is named $typed_lifted_<i>.<j>.f
     liftedOwner n = if "$typed_lifted_" `isPrefixOf` n then reverse (takeWhile (/= '.') (reverse n)) else n
     modRowReaders = ["Mod.rows", "Mod.rowName", "Mod.rowHash", "Mod.rowIface", "Mod.rowFn", "Mod.rowArity"]
     attachedTableHelpers = S.fromList ["modMiss", "modRow", "modRowIn", "modHit", "modFindAt", "modFind", "modFindDown", "modCompatAt", "modCompatRows", "modCompatRow", "modCompatMatch", "modResolveFrom", "modHasFrom"]
 
--- Conservative source reachability edges across imported units, plus sibling
--- list-fusion workers and precondition checked entries ($precondK.name).
+-- Conservative source edges: every name spelled anywhere in a checked
+-- (operator-resolved) unit definition that is itself a unit definition.
 buildUnitReachEdges :: [(String, [STop])] -> ([STop] -> CheckedUnit) -> S.Set Name -> M.Map Name (S.Set Name)
 buildUnitReachEdges units' owned allUnitDefs =
   M.unionWith S.union contractEdges . M.unionWith S.union fusionEdges $
@@ -608,7 +645,14 @@ buildUnitReachEdges units' owned allUnitDefs =
           t@(TBind n _ _ _) <- checkedUnitTops (owned uts)
       ]
   where
+    -- An exported function with a precondition is listed in the module
+    -- table under its checked entry ($precondK.name), so keep those too.
     contractEdges = M.fromListWith S.union [(drop 1 (dropWhile (/= '.') m), S.singleton m) | m <- S.toList allUnitDefs, "$precond" `isPrefixOf` m, '.' `elem` m]
+    -- List fusion (Core.Typed.ListFusion) rewrites a fold/map/filter/range
+    -- pipeline into a call to a sibling worker of the same module, named
+    -- by base name and the combinator's module hash (foldRange@h,
+    -- mapRange@h, ...), which no source mentions. Keeping one combinator of
+    -- a module keeps that module's whole worker family.
     fusionFamily = S.fromList ["map", "filter", "fold", "sum", "product", "length", "range", "mapFilter", "filterMapped", "mapRange", "mapRangeForward", "buildRange", "foldRange", "lengthRange"]
     baseOf n = takeWhile (/= '@') n
     hashOf n = drop 1 (dropWhile (/= '@') n)

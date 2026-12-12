@@ -210,6 +210,8 @@ cellOff :: TlsCell -> String
 cellOff HartPointer = "0"
 cellOff (ArgumentCell cell) = show (Calling.cellOffset cell)
 
+-- QOS publishes the host TLS displacement, shared by all hart threads.
+-- The borrow block is {hart, a6, a7}; never use the app's ELF TLS offsets.
 loadCellFor :: X64Hart -> TlsCell -> String -> [String]
 loadCellFor hart cell dst = case hart of
   HartTls -> ["movq %fs:" ++ cellName cell ++ "@tpoff, " ++ dst]

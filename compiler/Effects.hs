@@ -1842,6 +1842,7 @@ buildCheckCtx impurePrims env tops0 =
           [ (fn, S.fromList [i | (i, TArrT _ _) <- zip [0 :: Int ..] as])
             | TSig fn (as, _) _ <- tops
           ]
+      -- callback parameters declared `(a -> b | pure)` (v1.0 Q3)
       pureParams =
         M.fromListWith S.union
           [ (fn, S.fromList [fromInteger i | Just ("$paramPure", SInt i) <- pres])
@@ -1890,9 +1891,11 @@ capsOf contracts cur t = case M.lookup t contracts of
   Just c -> (ecCoeffects c, ecEffects c)
   Nothing -> M.findWithDefault (S.empty, S.empty) t cur
 
--- Proposal A: a function without a declared contract gets the coeffects it
--- reads and the effects it performs and does not handle, through what it
--- calls and the callbacks it holds, to a fixed point.
+-- Proposal A: a function without a declared contract gets the
+-- coeffects it reads and the effects it performs and does not handle,
+-- through what it calls and the callbacks it holds, to a fixed point.
+-- `main` and `>` statements are not inferred: what they leave unmet is
+-- the error.
 inferEffectReqs :: M.Map Name EffectContract -> M.Map Name Ty -> M.Map Name [(Name, Ty)] -> M.Map Name [Site] -> M.Map Name (S.Set Name, S.Set Name)
 inferEffectReqs contracts coeffMap effMap siteMap = go M.empty (0 :: Int)
   where
@@ -1910,6 +1913,7 @@ inferEffectReqs contracts coeffMap effMap siteMap = go M.empty (0 :: Int)
       let next = M.fromList [(fn, reqOf cur sites) | (fn, sites) <- M.toList siteMap, inferable fn]
        in if next == cur || n > 1000 then next else go next (n + 1)
 
+-- the callees through which an inferred function came to require `cap`
 originsOf :: CheckCtx -> Name -> Name -> [Name]
 originsOf ctx fn cap =
   [ t
@@ -1918,6 +1922,11 @@ originsOf ctx fn cap =
       (S.member cap tc && S.notMember cap pC) || (S.member cap te && S.notMember cap hE)
   ]
 
+-- the path from an inferred function down to where `cap` is first required
+-- (a declared contract, or the inferred function that gets/performs it).
+-- The search keeps one visited set: a function searched before found no
+-- path, or the search would have ended there, so each is searched once
+-- and not once for every path that reaches it.
 chainOf :: CheckCtx -> Name -> Name -> [Name]
 chainOf ctx fn0 cap = maybe [] id (evalState (go fn0) (S.singleton fn0))
   where
@@ -1937,6 +1946,12 @@ chainOf ctx fn0 cap = maybe [] id (evalState (go fn0) (S.singleton fn0))
         then pure Nothing
         else put (S.insert t seen) >> fmap (fmap (t :)) (go t)
 
+-- The feature boundary: a function in a file without `effects` mentions a
+-- name from a file with it, and that name needs a named effect or
+-- coeffect (in its contract, declared or inferred, or on a callback
+-- parameter). Mention is use. Reported once per pair, at the boundary:
+-- the plain file's other functions that only call the first one are not
+-- repeated.
 checkFeatureBoundary :: CheckCtx -> [Diagnostic]
 checkFeatureBoundary ctx =
   [ inDefinition fn (diagnostic EffectError Nothing
@@ -1961,6 +1976,8 @@ checkFeatureBoundary ctx =
               | otherwise -> Nothing
             parts -> Just (intercalate " and " parts)
 
+-- A capability is never inferred (capabilities amendment §3.1): a
+-- function that reads one, or calls something that needs one, says so.
 checkCapInfer :: CheckCtx -> [Diagnostic]
 checkCapInfer ctx =
   let capCoeffects = capabilityCoeffects (ccTops ctx)
@@ -2012,6 +2029,7 @@ checkEffectDecls ctx = dupCoeffErrs ++ dupEffErrs ++ bothErrs ++ dupOpErrs ++ io
           displayName n == ioEffect
       ]
 
+-- `| trusted pure` only where `unsafe` would be trusted (v1.0 Q3, A1)
 checkTrustErrs :: CheckCtx -> [Diagnostic]
 checkTrustErrs ctx =
   [ inDefinition fn (diagnostic EffectError Nothing "'| trusted pure' is allowed only in modules on the trust list; use '| pure', which is checked")
@@ -2077,6 +2095,7 @@ unknownEffectMsg ctx e
         then "'" ++ displayName e ++ "' is a coeffect, not an effect"
         else "unknown effect '" ++ displayName e ++ "'"
 
+-- Scope-aware site collection for every top-level binding and eval
 collectSiteMap :: [STop] -> M.Map Name [Site]
 collectSiteMap tops =
   M.map nub $
@@ -2089,6 +2108,13 @@ collectSiteMap tops =
              ]
       )
 
+-- Each helper without a contract is summarized once, as the least fixed point
+-- of argObligationsIn's rules over the helper graph, one strongly connected
+-- component at a time. A walk from each callback visited a helper once for
+-- every path to it: two paths more per level of calls, so exponential in the
+-- call depth. The sets are the walk's: a path that comes back to a helper adds
+-- what the shorter path without the loop adds, with no more provided or
+-- handled on the way.
 computeHelperObligations :: M.Map Name EffectContract -> M.Map Name HofEffectSig -> M.Map Name (S.Set Int) -> M.Map Name [Site] -> M.Map Name (S.Set Name, S.Set Name)
 computeHelperObligations allContracts hofMap sigCallbackPositions helperSites =
   foldl' settle M.empty (stronglyConnComp graph)
@@ -2114,6 +2140,11 @@ computeHelperObligations allContracts hofMap sigCallbackPositions helperSites =
             let m' = foldl' (\acc t -> M.insert t (summary acc t) acc) m ts
              in if all (\t -> M.lookup t m' == M.lookup t m) ts then m' else rounds m'
 
+-- What a callback obliges the caller that passes it to provide (`checkArg` in
+-- checkLocalSite): the coeffects it reads and the effects it performs, through
+-- the helpers it calls and the callbacks they pass on, less what is provided
+-- or handled on the way. A contract, declared or inferred, ends the walk with
+-- its own requirements.
 argObligationsIn :: M.Map Name EffectContract -> M.Map Name HofEffectSig -> M.Map Name (S.Set Int) -> M.Map Name (S.Set Name, S.Set Name) -> ArgSummary -> (S.Set Name, S.Set Name)
 argObligationsIn allContracts hofMap sigCallbackPositions memo = \case
   ArgOther -> (S.empty, S.empty)
@@ -2165,6 +2196,7 @@ checkFunction ctx fn mContract sites =
         Nothing -> case M.lookup fn (ccInferredContracts ctx) of
           Just c -> (False, False, ecCoeffects c, ecEffects c)
           Nothing -> (False, False, S.empty, S.empty)
+      -- parameters declared `(a -> b | pure)` may be passed on as pure
       pureLocals =
         S.fromList
           [ v
@@ -2176,6 +2208,9 @@ checkFunction ctx fn mContract sites =
       localErrs = concatMap (checkLocalSite ctx fn pureLocals baseC baseE isPure) sites
       seeds = [(Nothing, provC, handE, target) | SiteRef provC handE target <- sites]
       callErrs = bfsCheck ctx fn baseC baseE isChecked isPure (S.singleton (fn, S.empty, S.empty)) seeds
+      -- a declared contract without IO is a promise of no raw I/O
+      -- (v1.0 Q3, option A3); `main`, `>` statements and functions
+      -- without a contract may do I/O
       ioErrs
         | not isChecked || isPure || maybe False ecIO mContract = []
         | otherwise = case evalState (ioReach ctx sites) S.empty of
@@ -2183,6 +2218,10 @@ checkFunction ctx fn mContract sites =
             Just why -> [inDefinition fn (diagnostic EffectError Nothing ("missing effect 'IO': " ++ why ++ " (declare '| effect IO')"))]
    in nub (localErrs ++ callErrs ++ ioErrs)
 
+-- Why this body may reach raw I/O: an impure primitive, a callee
+-- whose contract lists IO, or either through an unannotated helper
+-- or a callback it passes. Callees with a contract without IO stop
+-- the walk: their own check covers them.
 ioReach :: CheckCtx -> [Site] -> State (S.Set Name) (Maybe String)
 ioReach ctx = firstFound . map (ioSite ctx)
 
@@ -2205,6 +2244,13 @@ ioRef ctx t
   | Just ss <- M.lookup t (ccSiteMap ctx) = visitHelper t (ioReach ctx ss)
   | otherwise = pure Nothing
 
+-- Into a helper's body, once per walk: a helper on the way down is
+-- looked for already, and one walked before found nothing, or the
+-- walk would have ended there. Without the shared set a helper was
+-- walked once for every path to it (four more paths per level of
+-- calls, as a call is both a reference and a call site), which is
+-- exponential in the call depth. What the walk finds names the
+-- helpers it went through.
 visitHelper :: Name -> State (S.Set Name) (Maybe String) -> State (S.Set Name) (Maybe String)
 visitHelper t walk = do
   seen <- get
@@ -2296,6 +2342,11 @@ checkLocalSite ctx fn pureLocals baseC baseE isPure = \case
                   calleePure =
                     maybe False ecPure (M.lookup callee (ccContracts ctx))
                       || S.member i (M.findWithDefault S.empty callee (ccPureParams ctx))
+                  -- Proposal B: handlers bind lexically, so a callback's
+                  -- effects and coeffects are its caller's, whatever the
+                  -- higher-order function. Two exceptions: a callee that
+                  -- requires purity, and an exiting effect where the
+                  -- callee has no `$exit` twin to stop at it.
                   exitTwin = not (S.null allowEVars) || not (S.null (S.intersection allowEConc (ccExitingSet ctx)))
                   badC = if calleePure then (if S.null allowCVars then reqC `S.difference` allowCConc else S.empty) else S.empty
                   badE = if calleePure then (if S.null allowEVars then reqE `S.difference` allowEConc else S.empty) else S.empty
@@ -2317,6 +2368,10 @@ checkLocalSite ctx fn pureLocals baseC baseE isPure = \case
                     [ inDefinition fn (diagnostic EffectError Nothing (mkMissingMsg ctx "effect" e callee Nothing isPure))
                       | e <- S.toList (propE `S.difference` availE)
                     ]
+                  -- a `| pure` callee may call its callback: the
+                  -- callback must be shown pure, raw I/O included,
+                  -- and one the checker cannot see into is refused
+                  -- (review bug 3)
                   impureErr
                     | not calleePure || not (S.null badC) || not (S.null badE) = []
                     | otherwise = case argImpurity ctx pureLocals argSum of
@@ -2333,6 +2388,10 @@ describeCaps cs es =
       if S.null es then "" else "effect " ++ intercalate ", " (map displayName (sort (S.toList es)))
     ]
 
+-- Why a callback is not known to be pure: it reaches an impure
+-- primitive, performs or requires something, or is an expression
+-- the checker cannot follow. Nothing when it is pure. The walk goes
+-- into each helper once (visitHelper).
 argImpurity :: CheckCtx -> S.Set Name -> ArgSummary -> Maybe String
 argImpurity ctx pureLocals a = evalState (argImpurityIn ctx pureLocals a) S.empty
 
@@ -2345,6 +2404,8 @@ argImpurityIn ctx pureLocals = \case
   ArgVar target -> refImpurity ctx pureLocals target
   ArgLam lamSites -> sitesImpurity ctx pureLocals lamSites
 
+-- a local or computed callback passed on inside a helper or a
+-- lambda came from upstream: its own call site is checked
 nestedImpurity :: CheckCtx -> S.Set Name -> ArgSummary -> State (S.Set Name) (Maybe String)
 nestedImpurity ctx pureLocals = \case
   ArgLocal _ -> pure Nothing
@@ -2376,6 +2437,7 @@ bfsCheck :: CheckCtx -> Name -> S.Set Name -> S.Set Name -> Bool -> Bool -> S.Se
 bfsCheck _ _ _ _ _ _ _ [] = []
 bfsCheck ctx fn baseC baseE isChecked isPure seen ((via, provC, handE, target) : rest)
   | S.member (target, provC, handE) seen = bfsCheck ctx fn baseC baseE isChecked isPure seen rest
+  -- Checked callee: inspect its declared contract and stop here
   | Just calleeC <- M.lookup target (ccAllContracts ctx) =
       let availC = baseC `S.union` provC
           availE = baseE `S.union` handE
@@ -2390,18 +2452,23 @@ bfsCheck ctx fn baseC baseE isChecked isPure seen ((via, provC, handE, target) :
               | e <- missingE
             ]
        in cErrs ++ eErrs ++ bfsCheck ctx fn baseC baseE isChecked isPure (S.insert (target, provC, handE) seen) rest
+  -- Impure primitive: forbidden inside `| pure`
   | S.member target (ccImpurePrims ctx) =
       let pErrs =
             [ inDefinition fn (diagnostic EffectError Nothing (mkImpureMsg target via))
               | isPure
             ]
        in pErrs ++ bfsCheck ctx fn baseC baseE isChecked isPure (S.insert (target, provC, handE) seen) rest
+  -- Unchecked helper with a body: walk through it so checked callers
+  -- cannot launder effects or impure primitives through it
   | isChecked, Just nextSites <- M.lookup target (ccSiteMap ctx) =
       let nextVia = Just (maybe target id via)
           nextSeeds = [(nextVia, p', h', nxt) | SiteRef p' h' nxt <- nextSites]
        in bfsCheck ctx fn baseC baseE isChecked isPure (S.insert (target, provC, handE) seen) (rest ++ nextSeeds)
   | otherwise = bfsCheck ctx fn baseC baseE isChecked isPure (S.insert (target, provC, handE) seen) rest
 
+-- an inferred callee names where the requirement comes from, as an
+-- unchecked helper used to: "required by ORIGIN via FIRST-HOP"
 mkMissingMsg :: CheckCtx -> String -> Name -> Name -> Maybe Name -> Bool -> String
 mkMissingMsg ctx kind cap callee via pureFn =
   let path = if M.member callee (ccInferredContracts ctx) then chainOf ctx callee cap else []
@@ -2528,6 +2595,9 @@ lowerTop ctx = \case
           Nothing -> []
           Just effPs ->
             let asExit = [if S.member i effPs then wrapReturnResult "$ex" t else t | (i, t) <- zip [0 :: Int ..] as]
+                -- the twin keeps the declared work / alloc / live / size
+                -- bounds: an exiting handler is not a route around them
+                -- (review bug 7; proposal §21)
                 presExit = replicate k Nothing ++ shiftedParamPres ++ markers
              in [TSig (fn ++ "$exit") (cTys ++ eTys ++ asExit, TCon "Result" [r, TVarT "$ex"]) presExit]
      in pure (baseSig : exitTwinSig)
@@ -2599,6 +2669,7 @@ lowerGuards ctx cEnv eEnv bs (GPat p e : rest) = do
   (rest', bs') <- lowerGuards ctx cEnv eEnv bs1 rest
   pure (GPat p e' : rest', bs')
 
+-- Build hidden-arg call head for a top-level function `fn`
 applyHidden :: LowerCtx -> M.Map Name Name -> M.Map Name Name -> Name -> SExpr
 applyHidden ctx cEnv eEnv fn = applyHiddenFor ctx cEnv eEnv fn fn
 
@@ -2608,6 +2679,8 @@ applyHiddenFor ctx cEnv eEnv sigFn targetFn =
       eArgs = [SVar (M.findWithDefault ("$ef_missing." ++ e) e eEnv) | e <- effectsOf ctx sigFn]
    in foldl' SApp (SVar targetFn) (cArgs ++ eArgs)
 
+-- Wrap an outer exiting handler record so its `Err e` lifts to `Err (Err e)`
+-- inside a nested exiting `handle` scope.
 liftOuterHandler :: LowerCtx -> Name -> Name -> State Int (Name, SStmt)
 liftOuterHandler ctx eff outerVar = do
   liftedVar <- freshName "$ef_lift"
@@ -2629,10 +2702,16 @@ liftOuterHandler ctx eff outerVar = do
               ]
       pure (op, if null ps then body else SLam ps body)
 
+-- Build handler record bindings for `SHandle arms body`.
+-- `inOuterExit`: True iff the enclosing `handle` itself sits inside an
+-- exiting context (so its own `exit` produces `Err (Ok v)` while outer
+-- exits produce `Err (Err e)`).
 buildHandlers :: LowerCtx -> Bool -> Bool -> M.Map Name Name -> M.Map Name Name -> S.Set Name -> [SHandlerArm] -> State Int ([SStmt], M.Map Name Name)
 buildHandlers ctx thisHasExit inOuterExit cEnv outerEEnv bs arms = do
   let handledEffList = nub (map shEffect arms)
       needLift = thisHasExit && inOuterExit
+  -- If we are in an exiting outer scope and THIS handler also exits,
+  -- lift all outer exiting handlers so outer exits stay distinct (`Err (Err e)`).
   (liftStmts, liftedOuterEnv) <-
     if needLift
       then do
@@ -2642,6 +2721,8 @@ buildHandlers ctx thisHasExit inOuterExit cEnv outerEEnv bs arms = do
             env' = M.union (M.fromList [(e, lv) | (e, (lv, _)) <- pairs]) outerEEnv
         pure (stmts, env')
       else pure ([], outerEEnv)
+  -- Build each newly handled effect record (using `liftedOuterEnv` for
+  -- arm bodies so `forward` / outer calls inside arms lift outer exits too)
   effRecords <- mapM (buildOne needLift liftedOuterEnv) handledEffList
   let recStmts = [st | (_, _, st) <- effRecords]
       bodyEEnv = M.union (M.fromList [(ef, var) | (ef, var, _) <- effRecords]) liftedOuterEnv
@@ -2688,6 +2769,7 @@ buildHandlers ctx thisHasExit inOuterExit cEnv outerEEnv bs arms = do
       | not effIsExit = lowerPureE ctx cEnv' armEEnv bs' body
       | otherwise = lowerExitE ctx M.empty needLift cEnv' armEEnv bs' body
 
+-- ---- Pure (non-exiting) expression lowering ----------------------------
 lowerPureE :: LowerCtx -> M.Map Name Name -> M.Map Name Name -> S.Set Name -> SExpr -> State Int SExpr
 lowerPureE ctx cEnv eEnv bs = \case
   SMark o e -> SMark o <$> lowerPureE ctx cEnv eEnv bs e
@@ -2772,7 +2854,7 @@ lowerPureE ctx cEnv eEnv bs = \case
       else do
         body' <- lowerPureE ctx cEnv bodyEEnv bs body
         pure (SBlock hStmts body')
-  SExit e -> lowerPureE ctx cEnv eEnv bs e
+  SExit e -> lowerPureE ctx cEnv eEnv bs e -- unreachable after checkEffects
   SStage lbl body -> do
     lbl' <- lowerPureE ctx cEnv eEnv bs lbl
     sVar <- freshName "$stage_lbl"
@@ -2834,6 +2916,7 @@ lowerPureStmts ctx cEnv eEnv bs (SUnit e : rest) = do
   (rest', bs2) <- lowerPureStmts ctx cEnv eEnv bs rest
   pure (SUnit e' : rest', bs2)
 
+-- ---- Exiting expression lowering (produces `Result T ExitTy`) ----------
 bindExit :: SExpr -> (SExpr -> State Int SExpr) -> State Int SExpr
 bindExit resExpr k = do
   vOk <- freshName "$ex_v"
@@ -2857,6 +2940,8 @@ evalListExit ctx exitCbs tagIn cEnv eEnv bs (e : es) k =
       e' <- lowerPureE ctx cEnv eEnv bs e
       evalListExit ctx exitCbs tagIn cEnv eEnv bs es (\vs -> k (e' : vs))
 
+-- Does a callback expression passed to an effect-polymorphic HOF return
+-- a `Result` (i.e. invoke an exiting effect or an exiting callback var)?
 cbArgMayExit :: LowerCtx -> M.Map Name Int -> S.Set Name -> SExpr -> Bool
 cbArgMayExit ctx exitCbs bs = \case
   SMark _ e -> cbArgMayExit ctx exitCbs bs e
@@ -2897,6 +2982,8 @@ evalHofArgsExit ctx exitCbs tagIn cEnv eEnv bs effPs paramTys ((i, arg) : rest) 
       arg' <- lowerPureE ctx cEnv eEnv bs arg
       evalHofArgsExit ctx exitCbs tagIn cEnv eEnv bs effPs paramTys rest (\vs -> k (arg' : vs))
 
+-- Conservative syntactic check: can `e` evaluate an exiting perform, an
+-- exiting call, an exiting callback parameter, or `SExit`?
 exprMayExit :: LowerCtx -> M.Map Name Int -> S.Set Name -> SExpr -> Bool
 exprMayExit ctx exitCbs bs = \case
   SMark _ e -> exprMayExit ctx exitCbs bs e
@@ -2905,6 +2992,8 @@ exprMayExit ctx exitCbs bs = \case
   SPerform _ eff _ as -> S.member eff (lcExitingEffs ctx) || any (exprMayExit ctx exitCbs bs) as
   SHandle arms b ->
     let handled = S.fromList (map shEffect arms)
+        -- If a nested handle catches its own exit, it can only propagate
+        -- outer exits if b or an arm performs/calls an outer exiting effect.
         armMay = any (\a -> exprMayExit ctx exitCbs (bs `S.union` S.fromList (concatMap patVars (shPats a))) (shBody a)) arms
         bodyMay = exprMayExit ctx exitCbs bs b
      in not (S.null handled) && (armMay || bodyMay) || bodyMay
@@ -2948,6 +3037,8 @@ flattenApp (SMark _ e) = flattenApp e
 flattenApp (SApp f a) = let (h, as) = flattenApp f in (h, as ++ [a])
 flattenApp e = (e, [])
 
+-- `tagIn`: True when lowering a handler arm inside a nested exiting handler,
+-- so `exit v` returns `Err (Ok v)` instead of `Err v`.
 lowerExitE :: LowerCtx -> M.Map Name Int -> Bool -> M.Map Name Name -> M.Map Name Name -> S.Set Name -> SExpr -> State Int SExpr
 lowerExitE ctx exitCbs tagIn cEnv eEnv bs e0 = case e0 of
   SMark o e -> SMark o <$> lowerExitE ctx exitCbs tagIn cEnv eEnv bs e
@@ -3034,6 +3125,7 @@ lowerExitE ctx exitCbs tagIn cEnv eEnv bs e0 = case e0 of
             if M.member c (lcCoeffTypes ctx)
               then SApp (SVar (coeffectCheckName c)) (SVar vVar)
               else SVar vVar
+      -- Acquire -> run body -> ALWAYS release (even on handler exit)
       pure $
         SBlock
           (SBind pVar [] prov' : traceStmt ctx ("[trace] managed.acquire " ++ redactedLabel c))

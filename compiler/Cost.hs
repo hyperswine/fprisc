@@ -716,6 +716,8 @@ evalConst c = case simp c of
 
 -- Helpers
 
+-- What costing reads. `ccVerifiedSizes` holds proven result bounds, over the
+-- corresponding Core parameter names.
 data CostCtx = CostCtx
   { ccVerifiedSizes :: M.Map Name Cost,
     ccMeasures :: M.Map Name Measure,
@@ -724,6 +726,7 @@ data CostCtx = CostCtx
     ccGlobals :: S.Set Name
   }
 
+-- what a CALLER substitutes for a function: its declaration if it has one
 effectiveEq :: M.Map Name Declared -> Name -> CostEq -> CostEq
 effectiveEq declared n e@(CostEq w a l _) = case M.lookup n declared of
   Just d -> e {ceWork = fromMaybe w (dWork d), ceAlloc = fromMaybe a (dAlloc d), ceLive = fromMaybe l (dLive d)}
@@ -732,11 +735,21 @@ effectiveEq declared n e@(CostEq w a l _) = case M.lookup n declared of
 opaqueEq :: Name -> CostEq
 opaqueEq n = CostEq (CO n) (CO n) (CO n) []
 
+-- A caller substitutes its callees' equations whole, so a term grows with
+-- the depth of the call graph under it: a large program's top functions
+-- reached millions of nodes and the simplifier (which sorts a max's arms,
+-- comparing trees) took minutes. Past `costLimit` nodes an equation says
+-- nothing a reader or a region decision uses; the function is then
+-- opaque, as an unmeasured recursion is: never an understatement.
+-- each component on its own, and only when something asks for it: most
+-- equations are never read whole (the region analysis reads allocation)
 boundedEq :: Name -> CostEq -> CostEq
 boundedEq n (CostEq w a l steps) = CostEq (cap w) (cap a) (cap l) steps
   where
     cap c = if largerThan costLimit c then CO n else c
 
+-- a function whose calls into `grp` cost one unit (costRecursiveGroup applies
+-- the call-count factor)
 costPlain :: CostCtx -> M.Map Name CostEq -> S.Set Name -> Name -> CostEq
 costPlain ctx done grp n =
   let (ps, body) = ccProg ctx M.! n
@@ -764,6 +777,8 @@ costRecursiveGroup ctx done ns =
                 calls = CAdd [edges, CN 1]
                 (w, a, l) = perCall n
                 whole = (simp (CMul [calls, w]), simp (CMul [calls, a]), simp (CMul [calls, l]))
+                -- a varying parameter left the per-call bound opaque; try
+                -- charging the exit path once, at its final arguments
                 (w', a', l') = case ns of
                   [_] | any isVarying (triple whole), Just split <- exitSplit ctx done grp n edges,
                         not (any isVarying (triple split)) -> split
@@ -773,6 +788,9 @@ costRecursiveGroup ctx done ns =
        in foldr (\(n, e) acc -> M.insert n e acc) done (map eqFor ms)
     _ ->
       let grp = S.fromList ns
+          -- Unmeasured or branching recursion: the call count is unknown, so work is opaque,
+          -- but a group none of whose bodies allocates per call allocates
+          -- nothing however often it runs (a list walk, a search)
           allocFree = all (\n -> simp (ceAlloc (costPlain ctx done grp n)) == CN 0) ns
           eqOf n = if allocFree then CostEq (CO n) (CN 0) (CO n) [] else opaqueEq n
        in foldr (\n acc -> M.insert n (eqOf n) acc) done ns
@@ -780,9 +798,16 @@ costRecursiveGroup ctx done ns =
 varyingTag :: String
 varyingTag = "varying-recursive-parameter:"
 
+-- A decreasing measure does not bound other arguments: an accumulator
+-- can double at each step. Preserve a parameter-dependent per-call cost
+-- only when that parameter is forwarded unchanged on every recursive
+-- edge. A later solver may prove useful monotone bounds; guessing the
+-- initial argument here would understate both work and live allocation.
 stableCost :: S.Set Name -> Cost -> Cost
 stableCost = stableCostWith M.empty
 
+-- `grown`: a varying parameter's length, replaced by its bound at the
+-- final call (see exitSplit)
 stableCostWith :: M.Map Name Cost -> S.Set Name -> Cost -> Cost
 stableCostWith grown stable = walk
   where
@@ -812,6 +837,19 @@ isVarying = \case
   CDivC e _ -> isVarying e
   _ -> False
 
+-- A linear measured recursion is a chain of calls: every call but the
+-- last takes a path that makes the recursive call, and the last takes
+-- one that does not. So a chain of at most calls = edges + 1 calls
+-- costs at most
+--   edges * (the recursive paths, over stable parameters)
+--   + (the exit paths, once, at the final arguments).
+-- An accumulator that every recursive edge passes on unchanged or with
+-- at most k cells consed in front ends with length <= its entry length
+-- + k * edges, where edges = calls - 1 = the measure's step count. This
+-- is what lets `mapGo f xs acc = ... Nil -> reverse acc` charge its
+-- final reverse once instead of an opaque amount on every call. Other
+-- varying parameters stay opaque, and the caller keeps the plain bound
+-- unless the split removes every varying term.
 exitSplit :: CostCtx -> M.Map Name CostEq -> S.Set Name -> Name -> Cost -> Maybe (Cost, Cost, Cost)
 exitSplit ctx done grp n edges =
   let (ps, body) = ccProg ctx M.! n
@@ -841,6 +879,9 @@ callsGroup grp = go
       CProj _ x -> go bound x
       _ -> False
 
+-- only the paths that make a group call (a path that does not becomes a
+-- dead arm); the split stays at branches and lets whose own condition or
+-- bound value makes no call, and keeps everything else whole
 recPaths :: S.Set Name -> S.Set Name -> Core -> Core
 recPaths grp bound e
   | not (callsGroup grp bound e) = CErr "exit path"
@@ -848,6 +889,8 @@ recPaths grp bound e
   | CLet x a b <- e, not (callsGroup grp bound a) = CLet x a (recPaths grp (S.insert x bound) b)
   | otherwise = e
 
+-- only the paths that make no group call: an expression every path of
+-- which makes one becomes a dead arm, and anything unsure stays whole
 exitPaths :: S.Set Name -> S.Set Name -> Core -> Core
 exitPaths grp bound e
   | not (callsGroup grp bound e) = e
@@ -856,6 +899,8 @@ exitPaths grp bound e
   | CLet x a b <- e, not (callsGroup grp bound a) = CLet x a (exitPaths grp (S.insert x bound) b)
   | otherwise = e
 
+-- every evaluation of the expression makes a group call (strict
+-- positions only; a lambda body need not run)
 mustCall :: S.Set Name -> S.Set Name -> Core -> Bool
 mustCall grp = go
   where
@@ -872,6 +917,9 @@ mustCall grp = go
       CProj _ x -> go bound x
       _ -> False
 
+-- per parameter, the most list cells any self-call conses in front of
+-- it (0: forwarded unchanged); absent when some self-call passes anything
+-- else in its position, or the function calls itself unsaturated
 lengthGrowth :: Prog -> S.Set Name -> Name -> ([Name], Core) -> M.Map Name Integer
 lengthGrowth prog grp owner (ps, body) =
   case edgesOf S.empty M.empty body of
@@ -882,6 +930,8 @@ lengthGrowth prog grp owner (ps, body) =
                  , let k = maximum (0 : ks) ]
   where
     arity = length ps
+    -- the arguments of each self-call, each argument as its growth over
+    -- (parameter, cells) where known
     edgesOf bound al = \case
       CLet x a b -> (++) <$> edgesOf bound al a
                          <*> edgesOf (S.insert x bound) (maybe (M.delete x al) (\g -> M.insert x g al) (shape bound al a)) b
@@ -900,6 +950,7 @@ lengthGrowth prog grp owner (ps, body) =
               _ -> concat <$> mapM (edgesOf bound al) (h : args)
       CVar g | S.member g grp && S.notMember g bound -> Nothing
       _ -> Just []
+    -- an expression's shape: some parameter with k cells in front
     shape bound al = \case
       CVar x | Just g <- M.lookup x al -> Just g
              | x `elem` ps, S.notMember x bound -> Just (x, 0)
@@ -940,6 +991,13 @@ stableArgs grp owner (ps, body) = scan (S.fromList ps) (M.fromList [(p, p) | p <
               _ -> nested
       _ -> allParams
 
+-- A termination measure bounds recursive DEPTH, not the number of invocations
+-- in a branching call tree. The linear multiplier in costRecursiveGroup is
+-- valid only when at most one saturated group call executes on any path. Count
+-- strict arguments/conditions/sequences, take max across exclusive branches,
+-- and refuse escaped/partial recursive entries: an indirect consumer can
+-- invoke those an unknown number of times. Lexical bindings cannot acquire the
+-- authority of a global with the same spelling.
 linearCalls :: Prog -> S.Set Name -> ([Name], Core) -> Bool
 linearCalls prog grp (ps, body) = case count (S.fromList ps) body of Just n -> n <= 1; Nothing -> False
   where
@@ -965,6 +1023,7 @@ linearCalls prog grp (ps, body) = case count (S.fromList ps) body of Just n -> n
                 if length args == length (fst (prog M.! n)) then add (Just 1) nested else Nothing
               _ -> add (count bound h) nested
 
+-- the measure as a cost over this function's CORE parameter names
 measureFor :: CostCtx -> Name -> Maybe (Cost, Integer)
 measureFor ctx n = do
   m <- M.lookup n (ccMeasures ctx)
@@ -978,6 +1037,7 @@ measureFor ctx n = do
 rZero :: R
 rZero = R (CN 0) (CN 0) (CN 0) []
 
+-- allocation stays in the pool: live follows alloc
 rAlloc :: Cost -> Cost -> R
 rAlloc w a = R w a a []
 
@@ -987,16 +1047,19 @@ rPlus (R w1 a1 l1 s1) (R w2 a2 l2 s2) = R (CAdd [w1, w2]) (CAdd [a1, a2]) (CAdd 
 rBranch :: R -> R -> R
 rBranch (R w1 a1 l1 s1) (R w2 a2 l2 s2) = R (CMax [w1, w2]) (CMax [a1, a2]) (CMax [l1, l2]) (s1 ++ s2)
 
+-- (work, alloc, live, per-step loop costs) of an expression
 costExpr :: CostCtx -> M.Map Name CostEq -> S.Set Name -> M.Map Name Name -> M.Map Name Cost -> Core -> R
 costExpr ctx done grp params sub = go
   where
     prog = ccProg ctx
     globals = ccGlobals ctx
+    -- the clause lowering binds each pattern variable to its argument
+    -- (`let f = a1_7`): both names stand for the parameter
     paramOf v = M.lookup v params
     sumR = foldr rPlus rZero
     go e = case e of
       CVar v
-        | S.member v globals, M.notMember v sub ->
+        | S.member v globals, M.notMember v sub -> -- a global as a value: a closure cell
             let ar = length (fst (prog M.! v)) in rAlloc (CN 1) (CN (cellBytes (max 1 ar)))
         | otherwise -> rZero
       CInt _ -> rZero
@@ -1026,6 +1089,7 @@ costApp ctx done grp params sub go (h, args) =
       paramOf v = M.lookup v params
       symOf = symOfExpr params sub
       lenOf = lenOfExpr ctx params sub
+      -- the per-application cost of a function-valued argument
       fnWork a = case spineOf a of
         (CVar g, []) | Just p <- paramOf g -> CW p
         (CVar g, _) | S.member g globals, M.notMember g sub -> opaqueParams (ceWork (fromMaybe (opaqueEq g) (seen g)))
@@ -1041,14 +1105,19 @@ costApp ctx done grp params sub go (h, args) =
               Just p -> rPlus (R (CAdd [CN 1, CW p]) (CA p) (CA p) []) rargs
               Nothing -> rPlus (rAlloc (CAdd [CN 1, CO "?"]) (CO "?")) rargs
           | S.member g grp, M.notMember g sub ->
+              -- a call within the recursive group: one unit; costRecursiveGroup
+              -- multiplies the call-count factor in
               rPlus (rAlloc (CN 1) (CN 0)) rargs
           | S.member g globals, M.notMember g sub ->
               let (ps, _) = prog M.! g
                   ar = length ps
                   CostEq gw ga gl _ = fromMaybe (opaqueEq g) (seen g)
                in if length args < ar
+                    -- pap_t = header + fn/arity/nargs + arity value slots (64-bit model).
+                    -- fpr_applyN reserves full arity, not just supplied arguments.
                     then rPlus (rAlloc (CN 1) (CN (32 + 8 * fromIntegral ar))) rargs
                     else if length args > ar
+                      -- the returned callable's arity/body/allocation are not known here
                       then rPlus (R (CAdd [CN 1, CO ("over-application:" ++ g)])
                         (CO ("over-application:" ++ g)) (CO ("over-application:" ++ g)) []) rargs
                     else
@@ -1057,17 +1126,32 @@ costApp ctx done grp params sub go (h, args) =
                           works = M.fromList [(p, fnWork a) | (p, a) <- zip ps args]
                           allocs = M.fromList [(p, fnAlloc a) | (p, a) <- zip ps args]
                           inst bound = substC vals (admitLengths ctx params sub bound ps args lens) works allocs bound
-                          extra = length args - ar
+                          extra = length args - ar -- over-application: one apply each
                        in rPlus (R (CAdd [CN (1 + fromIntegral extra), inst gw]) (inst ga) (inst gl) []) rargs
+          -- Sys.arena g: g's allocations live only until the arena is
+          -- torn down; the caller's pool gets the closure and a copy
+          -- of the result (a size the pass does not know)
           | g == "Sys.arena", [f] <- args ->
               let fw = fnWork f; fa = fnAlloc f
                in rPlus (R (CAdd [CN 2, fw]) (CAdd [CN 24, CO "?len"]) (CAdd [fa, CN 24, CO "?len"]) []) rargs
+          -- Sys.loop s step and Sys.loopWith v s step: PERSISTENT loops.  The
+          -- total work is not bounded by anything in the program (it runs until
+          -- the step says stop), so each is the opaque loop; what IS bounded is
+          -- one step, reported separately.  Each step is an arena: live is one
+          -- step's allocation plus the state held at most twice.
           | g == "Sys.loop", [_, step] <- args ->
               let sw = fnWork step; sa = fnAlloc step
                in rPlus (R (CO "loop:Sys.loop") (CO "?len") (CAdd [sa, CMul [CN 2, CO "?len"]]) [(sw, sa, sa)]) rargs
           | g == "Sys.loopWith", [_, _, step] <- args ->
               let sw = fnWork step; sa = fnAlloc step
                in rPlus (R (CO "loop:Sys.loopWith") (CO "?len") (CAdd [sa, CMul [CN 2, CO "?len"]]) [(sw, sa, sa)]) rargs
+          -- sortListWith cmp xs (List.sortWith's engine, runtime.c): a
+          -- bottom-up merge calls `cmp` at most n·⌈log2 n⌉ times, and
+          -- ⌈log2 n⌉ <= 62 for any list a 64-bit (or 32-bit) word can
+          -- count, so 62·n comparisons bound it linearly.  The rest is
+          -- one walk to count, one to gather, n fresh cons cells
+          -- (24 bytes each), and 3n words (24n bytes) of raw scratch
+          -- that are live during the sort and freed before it returns.
           | g == "sortListWith", [f, xs] <- args ->
               let n = lenOf xs
                   cmps = CMul [CN 62, n]
@@ -1076,9 +1160,10 @@ costApp ctx done grp params sub go (h, args) =
                in rPlus (R w a (CAdd [a, CMul [CN 24, n]]) []) rargs
           | Just r <- mapLinCost symOf lenOf fnWork fnAlloc g args -> rPlus r rargs
           | Just (pw, pa) <- primCostOf g (map lenOf args) -> rPlus (rAlloc pw pa) rargs
-          | otherwise -> rPlus (rAlloc (CAdd [CN 1, CO g]) (CO g)) rargs
+          | otherwise -> rPlus (rAlloc (CAdd [CN 1, CO g]) (CO g)) rargs -- an undeclared primitive
         _ -> rPlus (go h) (rPlus (rAlloc (CAdd [CN 1, CO "?"]) (CO "?")) rargs)
 
+-- the Int-linear fragment of an argument, over the caller's parameters
 symOfExpr :: M.Map Name Name -> M.Map Name Cost -> Core -> Maybe Cost
 symOfExpr params sub = go
   where
@@ -1087,27 +1172,32 @@ symOfExpr params sub = go
       CVar v
         | Just p <- M.lookup v params -> Just (CP p)
         | Just c <- M.lookup v sub, not (hasOmega c) -> Just c
-      CProj i (CVar v) | Just p <- M.lookup v params -> Just (CP (p ++ ".#" ++ show i))
+      CProj i (CVar v) | Just p <- M.lookup v params -> Just (CP (p ++ ".#" ++ show i)) -- an Int field of a parameter
       CApp (CApp (CVar "+") a) b -> (\x y -> CAdd [x, y]) <$> go a <*> go b
       CApp (CApp (CVar "-") a) b -> (\x y -> CAdd [x, CMul [CN (-1), y]]) <$> go a <*> go b
       CApp (CApp (CVar "*") (CInt k)) b -> (\y -> CMul [CN k, y]) <$> go b
       CApp (CApp (CVar "*") a) (CInt k) -> (\x -> CMul [CN k, x]) <$> go a
       _ -> Nothing
 
+-- the length of an argument where it is known: a parameter's own length, a
+-- literal's, a list's cells, a verified result size; else opaque
 lenOfExpr :: CostCtx -> M.Map Name Name -> M.Map Name Cost -> Core -> Cost
 lenOfExpr ctx params sub = go
   where
     prog = ccProg ctx
     go a = case a of
       CVar v | Just p <- M.lookup v params -> CLen p
-      CVar v | Just c <- M.lookup v sub, isSize c -> lenOfSym c
-      CProj i (CVar v) | Just p <- M.lookup v params -> CLen (p ++ ".#" ++ show i)
+      CVar v | Just c <- M.lookup v sub, isSize c -> lenOfSym c -- a let-bound field of a parameter
+      CProj i (CVar v) | Just p <- M.lookup v params -> CLen (p ++ ".#" ++ show i) -- a field of a parameter: its length
       CStr str -> CN (fromIntegral (length str))
-      CMk 2 0 [] -> CN 0
-      CMk 2 1 [_, rest] -> CAdd [CN 1, go rest]
+      CMk 2 0 [] -> CN 0 -- builtin Nil, not any nullary constructor
+      CMk 2 1 [_, rest] -> CAdd [CN 1, go rest] -- a cons cell: a literal list
       _ -> case spineOf a of
+        -- constructors are globals whose body is the cell: a literal
+        -- list is Cons applied to an element and the rest
         (CVar c, [_, rest]) | isListCon prog sub c 1 2 -> CAdd [CN 1, go rest]
         (CVar c, []) | isListCon prog sub c 0 0 -> CN 0
+        -- a call to a function with a declared result size: substitute
         (CVar g, gargs)
           | M.notMember g sub, Just sz <- M.lookup g (ccVerifiedSizes ctx),
             Just (ps, _) <- M.lookup g prog,
@@ -1118,10 +1208,13 @@ lenOfExpr ctx params sub = go
                 M.empty
                 M.empty
                 sz
-        _ -> CO "?len"
+        _ -> CO "?len" -- the length of a computed value (a rendered string, a built list)
     isSize = \case CP _ -> True; _ -> False
     lenOfSym = \case CP p -> CLen p; c -> c
 
+-- A verified result-size upper bound is not an exact length. It
+-- cannot be substituted into a decreasing resource expression. Keep
+-- such arguments opaque and non-cancellable instead of guessing.
 admitLengths :: CostCtx -> M.Map Name Name -> M.Map Name Cost -> Cost -> [Name] -> [Core] -> M.Map Name Cost -> M.Map Name Cost
 admitLengths ctx params sub bound ps args lengths
   | M.null (ccDeclared ctx) && M.null (ccVerifiedSizes ctx) = lengths
@@ -1146,6 +1239,9 @@ isListCon prog sub c variant ar = case if M.member c sub then Nothing else M.loo
   Just (ps, CMk 2 actual fs) -> actual == variant && length ps == ar && length fs == ar
   _ -> False
 
+-- A MapLin handed back by an operation that cannot grow it has the
+-- slot count it came in with: its `len` is the parameter's.  A read
+-- answers (result, map); the map is field 1 of the pair.
 sameMapLin :: M.Map Name Name -> Core -> Maybe Name
 sameMapLin params a = case a of
   CProj 1 (CVar t) -> M.lookup (mapLinReadKey t) params
@@ -1160,10 +1256,23 @@ mapLinRead params a = case spineOf a of
   (CVar g, args@(_ : _))
     | g `elem` ["mapLinSlot", "mapLinValueAt", "mapLinSize", "mapLinCapacity", "mapLinFold", "mapLinToList",
                 "fixedmapSlot", "fixedmapValueAt", "fixedmapSize", "fixedmapCapacity", "fixedmapFold", "fixedmapToList",
+                -- a FixedMap never grows, so its inserts answer (stored?, the same map)
                 "fixedmapInsert", "fixedmapInsertWith"],
       CVar v <- last args -> M.lookup v params
   _ -> Nothing
 
+-- (work, alloc, live) of one MapLin primitive call, args costed by the caller
+--
+-- The MapLin engine (runtime/vec.c; docs/2026-11-10-MUTMAP.md).
+-- `len m` of a MapLin is its slot count C (a power of two,
+-- at most 3/4 full); `len k` the key's length (String
+-- bytes; an Int key's is unknown here, and costs 1).  A
+-- probe visits at most C slots and compares |k| bytes
+-- only where the stored hash is equal; growth to 2C
+-- re-places every entry by its stored hash, at most 2C
+-- slots each in the worst (flooded) case, and is charged
+-- to the insert that triggers it.  Columns: 3 words per
+-- slot plus 3 column headers and the 8-slot minimum.
 mapLinCost :: (Core -> Maybe Cost) -> (Core -> Cost) -> (Core -> Cost) -> (Core -> Cost) -> Name -> [Core] -> Maybe R
 mapLinCost symOf lenOf fnWork fnAlloc g args = case (g, args) of
   ("strHash", [k]) -> Just (rAlloc (CAdd [CN 1, lenOf k]) (CN 0))
@@ -1184,13 +1293,20 @@ mapLinCost symOf lenOf fnWork fnAlloc g args = case (g, args) of
   ("mapLinRemove", [k, m]) -> Just (rAlloc (CAdd [probeW k m, lenOf m]) (CN 0))
   ("mapLinSize", [_]) -> Just (rAlloc (CN 1) (CN 24))
   ("mapLinCapacity", [_]) -> Just (rAlloc (CN 1) (CN 24))
+  -- one call of f per entry (at most C), each through two
+  -- partial applications of at most 56 bytes, freed at once
   ("mapLinFold", [f, _, m]) ->
     let c = lenOf m
      in Just (R (CAdd [CN 1, CMul [c, CAdd [CN 4, fnWork f]]])
                 (CAdd [CN 24, CMul [c, CAdd [CN 112, fnAlloc f]]])
                 (CAdd [CN 24, CMul [c, CAdd [CN 112, fnAlloc f]]]) [])
+  -- a (key, value) pair and a cell per entry, and the Nil
   ("mapLinToList", [m]) -> let c = lenOf m in Just (rAlloc (CAdd [CN 1, c]) (CAdd [CN 32, CMul [CN 48, c]]))
   ("mapLinFree", [_]) -> Just (rAlloc (CN 1) (CN 0))
+  -- std/fixedmap: the same table, never grown.  An insert is one
+  -- probe sequence (at most C slots; the runtime's limit of n <= 3C/4
+  -- entries makes it at most n + 1, which the pass cannot name), a
+  -- store, and the (stored?, map) pair: no growth term at all.
   ("fixedmapStrings", [n]) -> Just (fresh (natOf n))
   ("fixedmapInts", [n]) -> Just (fresh (natOf n))
   ("fixedmapInsert", [k, _, m]) -> Just (rAlloc (CAdd [probeW k m, CN 4]) (CN 24))
@@ -1201,9 +1317,11 @@ mapLinCost symOf lenOf fnWork fnAlloc g args = case (g, args) of
   _ -> Nothing
   where
     natOf n = mkNat (fromMaybe (CO "?n") (symOf n))
+    -- the slots that hold n entries at 3/4: below 8n/3 + 8
     slotsFor n = CAdd [CN 8, CMul [CN 3, n]]
     fresh n = let nn = slotsFor n in rAlloc (CAdd [CN 1, CMul [CN 3, nn]]) (CAdd [CN 160, CMul [CN 24, nn]])
     probeW k m = let c = lenOf m; kl = lenOf k in CAdd [CN 1, kl, CMul [c, CAdd [CN 1, kl]]]
+    -- probe, then (at worst) grow C -> 2C: clear 2C slots, scan C, place C entries at <= 2C probes each
     insertR k m =
       let c = lenOf m
        in R (CAdd [probeW k m, CN 25, CMul [CN 7, c], CMul [CN 2, c, c]])

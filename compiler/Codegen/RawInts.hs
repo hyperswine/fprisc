@@ -377,9 +377,12 @@ computeCheapSet defOp rawSet = grow (S.filter (\v -> S.member v rawSet && seed v
             ])
        in if c' == c then c else grow c'
 
--- worth a copy: some exact operation sees two operands that are raw
--- without a tag test of their own, OR an accumulator (+ - *) feeds a raw
--- header parameter with at least one cheap operand.
+-- worth a copy: some exact operation sees two operands that are raw without a
+-- tag test of their own: tags of raw words (a counter, an index, a column of
+-- raw Ints), parameters and values tested once on the way in, and results
+-- computed from those. A loop whose Ints only come and go through tagged
+-- memory (read a field, add, store) runs as fast on tagged words, and its copy
+-- would only cost code. An accumulator also qualifies (`accumulates` below).
 hasRegionGain ::
   Block ->
   [Block] ->
@@ -405,7 +408,13 @@ hasRegionGain hBlock regionBlocks inRegion _defOp paramBlock argsOf rawSet cheap
           _ -> [] ]
     -- also worth a copy: an accumulator, a + - * whose result goes around
     -- the loop into a raw header parameter with one cheap operand (that
-    -- parameter, a counter, an invariant).
+    -- parameter, a counter, an invariant). The other operand may be tested
+    -- on the way (a list element, a field): the running value stays raw
+    -- from one iteration to the next instead of being untagged, retagged
+    -- and tag-tested at every step. This is std List.fold's monomorphised
+    -- worker (`a + x * k`, `a + x`, `a * x` over list cells), which has no
+    -- operation with two cheap operands and ran tagged
+    -- (docs/2026-11-22-RAW-INTS.md, "Accumulators")
     accumulates = or
       [ cheap a || cheap c
       | b' <- regionBlocks, Instr (Just (v, _)) (OArithVal o a c) <- bInstrs b'

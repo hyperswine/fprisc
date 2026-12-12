@@ -126,6 +126,9 @@ hasInlineTick e = case exprNode e of
 markChanged :: FusionM ()
 markChanged = modify (\(Build n cs ns v _) -> Build n cs ns v True)
 
+-- Checked inlining retains strict argument lets, function-clause aliases
+-- and entry ticks. Remove only identity aliases; keep the tick as a Unit
+-- binding so site prefixes preserve it when a surrounding chain fuses.
 canonicalizeBody :: FusionEnv -> Expr -> FusionM Expr
 canonicalizeBody env e = mapChildrenM (canonicalizeBody env) e >>= \x -> case exprNode x of
   Let b rhs body | Var (Local uid) <- exprNode (unNote rhs) -> do
@@ -147,12 +150,21 @@ canonicalizeBody env e = mapChildrenM (canonicalizeBody env) e >>= \x -> case ex
       (Bind b, Var (Local uid)) -> Just (binderId b, uid)
       _ -> Nothing
 
+-- Float single-use let-bound producers to their use position before the
+-- site walk: the producer's evaluation then moves across only movable
+-- work (FusionPolicy-safe, or a bare function value, whose body runs
+-- only when a combinator calls it), so the float is observationally
+-- equivalent even when the later composition declines. Directly nested
+-- sites, chained bindings and uses under arbitrary expressions (a
+-- `print (sum r)`) all reduce to the same nested spine afterwards.
 floatProducer :: FusionEnv -> M.Map BinderId Int -> Expr -> FusionM Expr
 floatProducer env counts e = mapChildrenM (floatProducer env counts) e >>= floatHere
   where
     floatHere expr = case exprNode (unNote expr) of
       Let b rhs rest
         | Just (Site _ kind _ _ _) <- matchSite (feSafety env) rhs, kind `elem` [KRange, KMap, KFilter]
+        -- A binder's occurrences cannot leave its binding's scope; this
+        -- function count includes ordinary uses and closure captures.
         , M.lookup (binderId b) counts == Just 1
         , Just rest' <- tryFloat env (binderId b) rhs rest
         , not (occurs (binderId b) rest') -> do
@@ -160,6 +172,14 @@ floatProducer env counts e = mapChildrenM (floatProducer env counts) e >>= float
             floatProducer env counts rest'
       _ -> pure expr
 
+-- Replace binder uid's single occurrence with the producer. Only
+-- positions that always run are entered, so the producer still runs
+-- exactly when it ran before; children are visited in evaluation order
+-- and the producer may move behind earlier siblings only while they are
+-- movable. A use under a lambda, a capture list, a match, a conditional
+-- branch (if, and, or), the body of a refutable pattern binding, the
+-- right side of a result pipeline or an update branch refuses the float,
+-- as does every node not listed here.
 tryFloat :: FusionEnv -> BinderId -> Expr -> Expr -> Maybe Expr
 tryFloat env uid producer e = case exprNode e of
   Note x -> (\x' -> e {exprNode = Note x'}) <$> tryFloat env uid producer x
@@ -193,6 +213,7 @@ tryFloat env uid producer e = case exprNode e of
       put (ok && isMovable env x)
       pure x'
 
+-- strict nodes whose children all run, in order
 alwaysRunsNode :: Node -> Bool
 alwaysRunsNode node = case node of
   Apply {} -> True; Let {} -> True; LetRec {} -> True; Sequence {} -> True
@@ -207,6 +228,9 @@ irrefutablePat p = case patNode p of
   TuplePattern ps -> all irrefutablePat ps
   _ -> False
 
+-- Strict evidence: the floated producer may itself trap (a division
+-- callback), so moving it past a sibling that can overflow would change
+-- which error the program reports. Only trap-free work is crossed.
 isMovable :: FusionEnv -> Expr -> Bool
 isMovable env e = case exprNode (unNote e) of
   ClosureValue {} -> True
@@ -215,6 +239,10 @@ isMovable env e = case exprNode (unNote e) of
     (head', args) | Var (Global name _) <- exprNode (unNote head'), underApplied (feSnapshot env) name args -> all (isMovable env) args
     _ -> Safety.unsafeExpressionStrict (feSafety env) e == Nothing
 
+-- A partial application only allocates the function value; the body or
+-- primitive runs when a combinator saturates it, an interleaving the
+-- composition rules already rule on. Saturated calls keep FusionSafety's
+-- judgment (an unknown or exact-arity call is not movable by itself).
 underApplied :: Catalog -> String -> [Expr] -> Bool
 underApplied snapshot name args
   | Just (Template _ ps _ _ _) <- M.lookup (RootTarget name) (catalogTemplates snapshot) = length args < length ps
@@ -293,6 +321,7 @@ safeTarget env key = do
     CodeTarget label | M.member label added -> Nothing
     _ -> Safety.unsafeTarget (feSafety env) key
 
+-- a callback this pass generated was admitted with ordinary evidence only
 safeTargetStrict :: FusionEnv -> Target -> FusionM (Maybe Safety.Reason)
 safeTargetStrict env key = do
   Build _ added _ _ _ <- get
@@ -314,6 +343,8 @@ fuseSite env scope (Site old kind head' args prefix) = case (kind, args) of
   (KFilter, [p, src]) -> transformWith env scope old KFilter head' p src prefix
   _ -> pure Nothing
 
+-- sum/product are one-line fold wrappers; splice the checked body (its
+-- +/* closure included) instead of synthesizing primitive callbacks.
 expandFold :: FusionEnv -> M.Map BinderId Binder -> Expr -> String -> Expr -> Expr -> [(Binder, Expr)] -> FusionM (Maybe Expr)
 expandFold env scope old which head' src prefix
   | Just _ <- matchSite (feSafety env) src = do
@@ -338,6 +369,8 @@ foldWith env scope old head' f z src prefix = do
     Just (Site _ KRange rh [a, b] innerPrefix) -> do
       rangeOk <- verifiedCombinator env (globalName rh) KRange
       if not rangeOk then pure Nothing else do
+        -- The fold callback needs no safety evidence here: the only
+        -- producer-side effect is range's own admitted Int overflow.
         let accTy = exprType old
             intTy = TC "Int"
             ty = TFn (TFn accTy (TFn intTy accTy)) (TFn accTy (TFn intTy (TFn intTy accTy)))
@@ -404,6 +437,7 @@ transformWith env scope old kind head' f src prefix = case matchSite (feSafety e
     composeTwo env scope old KFilter head' f Nothing ph q src' (prefix ++ innerPrefix) FilterFilter
   _ -> pure Nothing
 
+-- Cross-kind map/filter composition on remaining list-producing chains.
 fuseCross :: FusionEnv -> M.Map BinderId Binder -> Site -> FusionM (Maybe Expr)
 fuseCross env scope (Site old kind head' [f, src] prefix) = case (kind, matchSite (feSafety env) src) of
   (KMap, Just (Site _ KFilter ph [p, src'] innerPrefix)) -> do
@@ -445,6 +479,7 @@ fuseCross env scope (Site old kind head' [f, src] prefix) = case (kind, matchSit
   _ -> pure Nothing
 fuseCross _ _ _ = pure Nothing
 
+-- Producer-only map over range (after consumer and cross-transformer passes).
 fuseRange :: FusionEnv -> M.Map BinderId Binder -> Site -> FusionM (Maybe Expr)
 fuseRange env scope (Site old KMap head' [f, src] prefix) = case matchSite (feSafety env) src of
   Just (Site _ KRange rh [a, b] innerPrefix) -> do
@@ -456,6 +491,9 @@ fuseRange env scope (Site old KMap head' [f, src] prefix) = case matchSite (feSa
       let prefixes = prefix ++ innerPrefix
           scope' = foldl (\s (b, _) -> M.insert (binderId b) b s) scope prefixes
       checked <- checkSingleCallback env scope' (globalName head') f MapRange
+      -- The forward worker admits effectful and trapping callbacks. Bind
+      -- this fallback to the reviewed std/list revision, including map,
+      -- reverse and foldRange; older and custom modules keep their path.
       let stdHash = "dce015ec6fe59be4"
           forward = "mapRangeForward@" ++ stdHash
           target = case checked of
@@ -496,6 +534,11 @@ fuseRange env scope (Site old kind head' args prefix)
           Just callbacks -> Just <$> buildRangeBuilder env old kind brName a b callbacks prefixes
 fuseRange _ _ _ = pure Nothing
 
+-- length after map never calls the callback. The Int-overflow relaxation
+-- lets fusion move where an overflow traps, never drop it, so that rule
+-- takes the strict (no overflow) evidence. (mapRange calls its callback
+-- from the top of the range down: an overflow still traps, at another
+-- element, which is the relaxation; docs/2026-11-02-LIST-FUSION-TRAP-SAFETY.md.)
 checkSingleCallback :: FusionEnv -> M.Map BinderId Binder -> String -> Expr -> Composition -> FusionM (Maybe Callback)
 checkSingleCallback env scope' outerName innerCb composition = do
   ic <- lookupCallback env 1 scope' innerCb
@@ -579,6 +622,9 @@ compositionName LengthFilter = "length after filter"
 compositionName MapRange = "map after range"
 compositionName FilterRange = "filter after range"
 
+-- The synthesized step owns no mutable cursor: it either constructs a
+-- fresh cons or passes the accumulator through. Each mapped value is
+-- evaluated once, including when both the predicate and result use it.
 buildRangeBuilder :: FusionEnv -> Expr -> Kind -> String -> Expr -> Expr -> [Callback] -> [(Binder, Expr)] -> FusionM Expr
 buildRangeBuilder env old kind buildName lo hi callbacks prefixes = do
   let linears = feLinears env
@@ -703,6 +749,9 @@ freshFusionId env count = do
   put (Build next codes notes v ch)
   pure (label, ns)
 
+-- Shape verification: a same-named user combinator must not fuse. The
+-- wrapper bodies and their workers are matched structurally against
+-- std/list's definitions; the result is cached per global name.
 verifiedCombinator :: FusionEnv -> String -> Kind -> FusionM Bool
 verifiedCombinator env name kind = do
   Build _ _ _ cache _ <- get
@@ -722,11 +771,17 @@ stripSafe safety e = case exprNode (unNote e) of
   Let _ rhs rest | Safety.unsafeExpression safety rhs == Nothing -> stripSafe safety rest
   _ -> unNote e
 
+-- Catalog recognition may ignore harmless clause aliases/ticks, but a
+-- replacement target must not hide an overflowing let in those prefixes.
+-- The generated builder's argument order and body are otherwise exact.
 strictLets :: Safety.Safety -> Expr -> Bool
 strictLets safety e = (case exprNode e of
   Let _ rhs _ -> Safety.unsafeExpressionStrict safety rhs == Nothing
   _ -> True) && all (strictLets safety) (children e)
 
+-- A checked function retains its FunctionMatch clause. Validate that it
+-- only rebinds the entry parameters, then match the body against those
+-- bound identities rather than the outer entry binders.
 functionClause :: Safety.Safety -> [Binder] -> Expr -> Maybe ([Binder], Expr)
 functionClause safety params body = case exprNode (stripSafe safety body) of
   MatchTail (FunctionMatch _) scruts [Alternative pats [] rhs] _ -> clause scruts pats rhs
@@ -794,6 +849,8 @@ checkCombinatorShape snapshot safety kind (Template [] params body _ EntryCode) 
   Nothing -> False
 checkCombinatorShape _ _ _ _ = False
 
+-- map f xs = mapGo f xs Nil (filter likewise); the worker carries the
+-- semantic evidence, so the wrapper only has to forward its parameters.
 wrapperNil :: Catalog -> Safety.Safety -> [Binder] -> Expr -> String -> ([Binder] -> Expr -> Bool) -> Bool
 wrapperNil snapshot safety [f, xs] body worker check = case applicationSpine (stripSafe safety body) of
   (h, [vf, vxs, vnil]) | isLocalOf f vf, isLocalOf xs vxs, isNilExpr vnil ->
@@ -828,6 +885,7 @@ workerShape snapshot safety name worker check = baseName name == worker && case 
   Just (Template [] params body _ EntryCode) -> maybe False (uncurry check) (functionClause safety params body)
   _ -> False
 
+-- foldGo f z xs = case xs of Nil -> z | x::r -> foldGo f (f z x) r
 foldWorker :: Safety.Safety -> [Binder] -> Expr -> Bool
 foldWorker safety [f, z, xs] body = case listCase safety body of
   Just (scrut, nilExpr, x, r, consExpr) | isLocalOf xs scrut, isLocalOf z nilExpr ->
@@ -840,6 +898,7 @@ foldWorker safety [f, z, xs] body = case listCase safety body of
   _ -> False
 foldWorker _ _ _ = False
 
+-- lengthGo xs n = case xs of Nil -> n | _::r -> lengthGo r (n + 1)
 lengthWorker :: Safety.Safety -> [Binder] -> Expr -> Bool
 lengthWorker safety [xs, n] body = case listTailCase safety body of
   Just (scrut, nilExpr, r, consExpr) | isLocalOf xs scrut, isLocalOf n nilExpr ->
@@ -852,6 +911,7 @@ lengthWorker safety [xs, n] body = case listTailCase safety body of
   _ -> False
 lengthWorker _ _ _ = False
 
+-- rangeGo a b acc = case b < a of True -> acc | False -> rangeGo a (b-1) (b::acc)
 rangeWorker :: Safety.Safety -> [Binder] -> Expr -> Bool
 rangeWorker safety [a, b, acc] body = case boolCase safety body of
   Just (test, thenExpr, elseExpr) | isLocalOf acc thenExpr ->
@@ -870,6 +930,7 @@ rangeWorker safety [a, b, acc] body = case boolCase safety body of
   _ -> False
 rangeWorker _ _ _ = False
 
+-- mapRangeGo f a b acc = case b < a of True -> acc | False -> mapRangeGo f a (b-1) (f b::acc)
 mapRangeWorker :: Safety.Safety -> [Binder] -> Expr -> Bool
 mapRangeWorker safety [f, a, b, acc] body = case boolCase safety body of
   Just (test, thenExpr, elseExpr) | isLocalOf acc thenExpr ->
@@ -906,6 +967,7 @@ buildRangeWorker safety name [f, a, b, acc] body = case boolCase safety body of
   _ -> False
 buildRangeWorker _ _ _ _ = False
 
+-- lengthRangeGo a b n = case b < a of True -> n | False -> lengthRangeGo a (b-1) (n+1)
 lengthRangeWorker :: Safety.Safety -> [Binder] -> Expr -> Bool
 lengthRangeWorker safety [a, b, n] body = case boolCase safety body of
   Just (test, thenExpr, elseExpr) | isLocalOf n thenExpr ->
@@ -923,6 +985,7 @@ lengthRangeWorker safety [a, b, n] body = case boolCase safety body of
   _ -> False
 lengthRangeWorker _ _ _ = False
 
+-- mapGo f xs acc = case xs of Nil -> reverse acc | x::r -> mapGo f r (f x::acc)
 mapWorker :: Safety.Safety -> [Binder] -> Expr -> Bool
 mapWorker safety [f, xs, acc] body = case listCase safety body of
   Just (scrut, nilExpr, x, r, consExpr) | isLocalOf xs scrut ->
@@ -940,6 +1003,8 @@ mapWorker safety [f, xs, acc] body = case listCase safety body of
   _ -> False
 mapWorker _ _ _ = False
 
+-- filterGo p xs acc = case xs of Nil -> reverse acc | x::r ->
+--   case p x of True -> filterGo p r (x::acc) | False -> filterGo p r acc
 filterWorker :: Safety.Safety -> [Binder] -> Expr -> Bool
 filterWorker safety [p, xs, acc] body = case listCase safety body of
   Just (scrut, nilExpr, x, r, consExpr) | isLocalOf xs scrut ->
@@ -964,6 +1029,8 @@ filterWorker safety [p, xs, acc] body = case listCase safety body of
       _ -> False
 filterWorker _ _ _ = False
 
+-- mapFilterGo f p xs acc = case xs of Nil -> reverse acc | x::r ->
+--   case p x of True -> mapFilterGo f p r (f x::acc) | False -> mapFilterGo f p r acc
 mapFilterWorker :: Safety.Safety -> [Binder] -> Expr -> Bool
 mapFilterWorker safety [f, p, xs, acc] body = case listCase safety body of
   Just (scrut, nilExpr, x, r, consExpr) | isLocalOf xs scrut ->
@@ -990,6 +1057,8 @@ mapFilterWorker safety [f, p, xs, acc] body = case listCase safety body of
       _ -> False
 mapFilterWorker _ _ _ = False
 
+-- filterMappedGo p f xs acc = case xs of Nil -> reverse acc | x::r ->
+--   y = f x; case p y of True -> filterMappedGo p f r (y::acc) | False -> filterMappedGo p f r acc
 filterMappedWorker :: Safety.Safety -> [Binder] -> Expr -> Bool
 filterMappedWorker safety [p, f, xs, acc] body = case listCase safety body of
   Just (scrut, nilExpr, x, r, consExpr) | isLocalOf xs scrut ->
@@ -1027,6 +1096,9 @@ consArgs safety e = case applicationSpine (stripSafe safety e) of
     Construct "Cons" [hd, tl] -> Just (hd, tl)
     _ -> Nothing
 
+-- A two-alternative list case: Nil, then Cons x r. Closure conversion
+-- introduces a temporary for every case scrutinee; resolve only that
+-- alias and let the worker's identity check validate its source.
 listCase :: Safety.Safety -> Expr -> Maybe (Expr, Expr, Binder, Binder, Expr)
 listCase safety e = case exprNode (unNote e) of
   Let b rhs rest ->

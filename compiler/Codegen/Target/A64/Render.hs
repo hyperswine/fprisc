@@ -180,6 +180,7 @@ renderItem cfg ly large fname frameless pairs restores pools (I i) =
     env = RenderEnv cfg ly large fname frameless pairs restores pools i
     indent l = if last l == ':' then l else "    " ++ l -- a pseudo's internal labels stand in column one
 
+-- x9 reads the hart under the configured hosted/QOS access contract
 hartReadFor :: A64Config -> [String]
 hartReadFor cfg = case cfgHart cfg of
   HartX28 -> ["mov x9, x28"]
