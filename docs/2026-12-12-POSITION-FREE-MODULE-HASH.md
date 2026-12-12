@@ -1,8 +1,8 @@
 # The module hash no longer moves with a comment (12 December 2026)
 
-Kind: record of work, and a decision for the owner (how pins migrate). Applies
-to branch `position-free-module-hashes`, cut from `0bc8d5f6` (0.23.0). Not
-merged; no pin outside this repository was changed.
+Kind: record of work and of a decision. Applies to 0.24. The owner agreed to
+option A below on 12 December 2026; no pin outside this repository has been
+changed yet.
 
 ## The defect
 
@@ -72,6 +72,16 @@ Measured on a clone of qos at `d479563`, not on the checkout:
   loading. qos was not built or booted, and its submodule `external/qos-guishell`,
   which holds pins of its own, was not in the clone.
 
+A second trial, in review, on a clone of qos at `190b351` with qos-guishell
+(`0ba78bc`) checked out inside it: 48 hashes moved, the submodule's four pins
+among them, and nothing but pins changed in the 148 files. Every pin found its
+blob. With the branch's compiler the module versions, the host, a packed
+bundle, the native fixtures and the rv64 and rv32 process images all built and
+ran, as they did with 0.23.0 before the move. 303 files gave the same
+type-check verdicts in both (259 pass). The review also put a comment line
+above every line of each of the 82 std modules: no hash moved, where 12 did on
+0.23.0.
+
 `fpr.lock` in qos is generated (`sol tools/fpr-lock.sol write`) and has to be
 written again after a repin.
 
@@ -94,13 +104,13 @@ tree (in stored data, or a module alias used as a string) is not found by
 | C. Accept either hash for a pin | nothing breaks | the old printout becomes part of the loader for good; each module is hashed twice; the store and the identity table need both names; a comment can still break an old pin |
 | D. Fix nothing, document it | nothing | comments keep forcing versions; contradicts the 1.0 semantics page |
 
-**Recommendation: A, in the next minor release (0.24), before 1.0.** It is the
+**Decided: A, in the next minor release (0.24), before 1.0.** It is the
 smallest change that ends the problem, it follows the precedent of 9 December
 (a hard cut with a command), and only qos (with its guishell submodule) holds pins in number: 634 in
 its `.fpr` and `.in` files, against 7 in this repository. C buys a soft landing that one command makes
 unnecessary.
 
-Steps, if A is agreed:
+Steps:
 
 1. Merge, and release 0.24.
 2. In each pinning repository, in the commit that moves its compiler pin: run
