@@ -72,8 +72,8 @@ judgeRefused label code text needles =
     solRefused root work "Sol: no row" "sol-norow" ["lib/norow.fpr: no row in ", "lib/layers.tsv"],
     solAdmitted root work [] "Sol admits every layer" "sol-admitted" "7",
     # a pinned std module from the .fpr store, by its hash's row
-    storeRefused root work "bare-metal" "a store blob is classified by its hash" "pinned-builtin" ["pinned-builtin.fpr:5: profile builtin cannot import Base module std/actor#b3:73500e80…", "`profile base.`"],
-    storeAdmitted root work "posix" [] "the same blob under base" "pinned-base" "vendor/actor#b3:73500e80… resolved from .fpr store",
+    storeRefused root work "bare-metal" "a store blob is classified by its hash" "pinned-builtin" ["pinned-builtin.fpr:5: profile builtin cannot import Base module std/actor#b3:5261c9c4…", "`profile base.`"],
+    storeAdmitted root work "posix" [] "the same blob under base" "pinned-base" "vendor/actor#b3:5261c9c4… resolved from .fpr store",
     storeAdmitted root work "bare-metal" [] "a blob whose hash has no row" "pinned-unlisted" "vendor/k#b3:c0c749ac… resolved from .fpr store",
     storeAdmitted root work "bare-metal" [("FPR_LAYER_GATE","report")] "report mode names it" "pinned-unlisted" "std/layer-identities.tsv has no row for its hash: its layer is not known",
     solAdmitted root work [("FPR_LAYER_GATE","report")] "Sol report mode prints and goes on" "sol-upward" "lib/low.fpr:1: Builtin module lib/low cannot import Base module lib/high\n  Imports between layered modules only go down"];

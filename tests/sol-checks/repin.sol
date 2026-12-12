@@ -1,6 +1,8 @@
 # The 1.0 module hash (compiler/Blake3.hs): a pin is #b3: and 32 hex digits, a
 # pre-1.0 16-hex pin is refused with the re-pin command, and `fpr repin`
 # (compiler/Repin.hs) moves a tree's pins, .fpr/store and .fpr/versions.db over.
+# It moves the b3 hashes of 0.19 to 0.23 too: they are written as today's, but
+# were taken over source offsets (docs/2026-12-12-POSITION-FREE-MODULE-HASH.md).
 H = use "helpers".
 text s = unwrap (Utf8.encode s).
 fpr root work env argv = ProcessResult c o e = unwrap (Proc.runNow (ProcessSpec (List.append ["{root}/fpr"] argv) work env "" 300000)); (c, o + e).
@@ -48,4 +50,31 @@ present file work = ProcessResult c _ _ = unwrap (Proc.runNow (ProcessSpec ["tes
   # 5. repin on a tree with nothing old is a no-op
   (c7, o7) = fpr root work env ["repin"];
   _ = expect "a second repin changes nothing" (c7 == 0 and Str.contains "0 module hash(es)" o7 and Str.contains "0 file(s) rewritten" o7) o7;
-  print "repin: 16-hex and malformed pins refused, repin of pins/store/versions.db, retired versions, commit agreement: PASS".
+  # 6. a tree pinned by 0.23: both hashes are what fpr 0.23.0 committed for
+  #    these bytes. b's working file is gone; d pins b, and app pins d.
+  w8 = tempDir "fpr-repin-b3";
+  oldB = "db6582744d1d5c70ea08bb41d7d9678b"; oldD = "285da51f401bd20c250ab89fd9845f70";
+  dSrc = "B = use \"b#b3:{oldB}\".\ntwo : Int -> Int .\ntwo x = List.len (B.ones [x, x]).\n";
+  _ = inDir w8 ["mkdir","-p",".fpr/store"];
+  _ = H.writeFile "{w8}/.fpr/store/b3-{oldB}.fpr" (text "# old pins were taken over source offsets\nones : List Int -> List Int .\nones xs = List.map (fn _ -> 1) xs.\n");
+  _ = H.writeFile "{w8}/.fpr/store/b3-{oldD}.fpr" (text dSrc);
+  _ = H.writeFile "{w8}/.fpr/versions.db" (text "b v1.0 b3:{oldB}\nd v1.0 b3:{oldD}\n");
+  _ = H.writeFile "{w8}/d.fpr" (text dSrc);
+  _ = H.writeFile "{w8}/app.fpr" (text "D = use \"d#b3:{oldD}\".\nmain = print (D.two 7).\n");
+  # a b3 pin that names nothing here is left, not an error
+  _ = H.writeFile "{w8}/lost.fpr" (text "L = use \"gone/l#b3:00000000000000000000000000000001\".\nmain = print 1.\n");
+  _ = H.writeFile "{w8}/fpr.toml" (text "[dependencies]\nb = \"v1.0#b3:{oldB}\"\n");
+  (c8, o8) = fpr root w8 env ["run","app.fpr"];
+  _ = expect "a 0.23 pin is refused, naming repin" (c8 != 0 and Str.contains "fpr repin" o8) o8;
+  (c9, o9) = fpr root w8 env ["repin"];
+  _ = expect "repin moves the 0.23 hashes" (c9 == 0 and Str.contains "2 module hash(es) re-pinned as #b3:" o9 and Str.contains "1 #b3: pin(s) or blob(s) left as they are" o9) o9;
+  _ = expect "no old hash is left" (not (has oldB "d.fpr" w8 or has oldD "app.fpr" w8 or has oldB "fpr.toml" w8 or has oldB ".fpr/versions.db" w8 or has oldD ".fpr/versions.db" w8)) o9;
+  _ = expect "the old blobs are gone" (not (present ".fpr/store/b3-{oldB}.fpr" w8 or present ".fpr/store/b3-{oldD}.fpr" w8)) o9;
+  _ = expect "the lost pin is as it was" (has "#b3:00000000000000000000000000000001" "lost.fpr" w8) o9;
+  (c10, o10) = fpr root w8 env ["run","app.fpr"];
+  _ = expect "the re-pinned tree runs" (c10 == 0 and Str.contains "2" o10) o10;
+  (c11, o11) = fpr root w8 env ["commit","d.fpr"];
+  _ = expect "commit agrees with it" (c11 == 0 and Str.contains "already this exact content" o11) o11;
+  (c12, o12) = fpr root w8 env ["repin"];
+  _ = expect "a second repin changes nothing" (c12 == 0 and Str.contains "0 module hash(es)" o12 and Str.contains "0 file(s) rewritten" o12) o12;
+  print "repin: 16-hex, malformed and 0.23 pins refused, repin of pins/store/versions.db/fpr.toml, retired versions, commit agreement: PASS".

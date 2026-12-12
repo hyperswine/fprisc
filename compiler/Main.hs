@@ -75,7 +75,7 @@ usage =
       "  fpr wcet --target-manifest=M.json <p.fpr>  clock-cycle bounds of its Int functions on one RV32 machine",
       "  fpr commit <file.fpr> [--major]        mint an immutable version into .fpr/",
       "  fpr pin <file.fpr> [--deps] [--update[=spec,..]]  pin (or re-pin) its uses for commit",
-      "  fpr repin [PATH ...]              move pre-1.0 16-hex pins, .fpr/store and versions.db to #b3: BLAKE3",
+      "  fpr repin [PATH ...]              move pins, .fpr/store and versions.db from fpr 0.23 or earlier to today's hashes",
       "  fpr versions [name]                    list committed versions (use \"name#hash\")",
       "  fpr publish <module.fpr>              publish an immutable host module; --stored NAME uses a commit",
       "  fpr watch <module.fpr> [--once]        publish on saves; --module NAME launches an app",

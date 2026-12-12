@@ -7,6 +7,11 @@ re-pins a tree. The build cache's FNV keys (`sol-vm/Build.hs`) are not module
 identities and stay. `fpr.lock` (qos) and the store blob names change format
 in the same move.
 
+**12 December:** "positions removed" was not true until
+[the position-free fix](2026-12-12-POSITION-FREE-MODULE-HASH.md): a comment
+could move the hash. The hashes of modules with the affected forms change
+there, and `fpr repin` moves pins from this page's hash too.
+
 ## What a module hash is now
 
 The input is unchanged: the compiler's printout of the module's syntax tree,
