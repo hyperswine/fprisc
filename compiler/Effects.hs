@@ -73,6 +73,8 @@ import Data.Graph (SCC (..), stronglyConnComp)
 import Frontend.Normalize (effectiveFeatures, fileFeatures)
 import Data.List (foldl', intercalate, isInfixOf, isPrefixOf, nub, sort, (\\))
 import qualified Data.Map.Strict as M
+import Data.Sequence (Seq (..))
+import qualified Data.Sequence as Seq
 import qualified Data.Set as S
 import Diagnostic.Syntax
   ( Diagnostic,
@@ -1893,13 +1895,20 @@ capsOf contracts cur t = case M.lookup t contracts of
 
 -- Proposal A: a function without a declared contract gets the
 -- coeffects it reads and the effects it performs and does not handle,
--- through what it calls and the callbacks it holds, to a fixed point.
+-- through what it calls and the callbacks it holds: the least fixed point,
+-- taken one strongly connected component at a time, callees first, so a
+-- requirement climbs a chain of calls of any depth in one pass. Only a cycle
+-- is iterated, and that ends by itself: the sets only grow, and hold declared
+-- names only.
 -- `main` and `>` statements are not inferred: what they leave unmet is
 -- the error.
 inferEffectReqs :: M.Map Name EffectContract -> M.Map Name Ty -> M.Map Name [(Name, Ty)] -> M.Map Name [Site] -> M.Map Name (S.Set Name, S.Set Name)
-inferEffectReqs contracts coeffMap effMap siteMap = go M.empty (0 :: Int)
+inferEffectReqs contracts coeffMap effMap siteMap =
+  leastByComponent
+    (\sites -> [t | SiteRef _ _ t <- sites])
+    reqOf
+    (M.filterWithKey (\fn _ -> M.notMember fn contracts && fn /= "main") siteMap)
   where
-    inferable fn = M.notMember fn contracts && fn /= "main"
     reqOf cur = foldl' add (S.empty, S.empty)
       where
         add (cs, es) = \case
@@ -1909,9 +1918,27 @@ inferEffectReqs contracts coeffMap effMap siteMap = go M.empty (0 :: Int)
             let (tc, te) = capsOf contracts cur t
              in (cs `S.union` (tc `S.difference` pC), es `S.union` (te `S.difference` hE))
           _ -> (cs, es)
-    go cur n =
-      let next = M.fromList [(fn, reqOf cur sites) | (fn, sites) <- M.toList siteMap, inferable fn]
-       in if next == cur || n > 1000 then next else go next (n + 1)
+
+-- The least fixed point of `summary` over functions that refer to each
+-- other, one strongly connected component at a time, the ones referred to
+-- first. `summary` is given what is known so far and must be monotone in it.
+-- A component that is a cycle starts from nothing and is gone round until
+-- nothing changes, with no limit on the rounds: each but the last adds a name
+-- to sets that are finite.
+leastByComponent :: ([Site] -> [Name]) -> (M.Map Name (S.Set Name, S.Set Name) -> [Site] -> (S.Set Name, S.Set Name)) -> M.Map Name [Site] -> M.Map Name (S.Set Name, S.Set Name)
+leastByComponent refs summary sitesOf = foldl' settle M.empty (stronglyConnComp graph)
+  where
+    graph = [(t, t, [r | r <- S.toList (S.fromList (refs ss)), M.member r sitesOf]) | (t, ss) <- M.toList sitesOf]
+    learn memo t =
+      let (cs, es) = summary memo (M.findWithDefault [] t sitesOf)
+       in cs `seq` es `seq` M.insert t (cs, es) memo
+    settle memo = \case
+      AcyclicSCC t -> learn memo t
+      CyclicSCC ts -> rounds (foldl' (\m t -> M.insert t (S.empty, S.empty) m) memo ts)
+        where
+          rounds m =
+            let m' = foldl' learn m ts
+             in if all (\t -> M.lookup t m' == M.lookup t m) ts then m' else rounds m'
 
 -- the callees through which an inferred function came to require `cap`
 originsOf :: CheckCtx -> Name -> Name -> [Name]
@@ -2117,28 +2144,19 @@ collectSiteMap tops =
 -- handled on the way.
 computeHelperObligations :: M.Map Name EffectContract -> M.Map Name HofEffectSig -> M.Map Name (S.Set Int) -> M.Map Name [Site] -> M.Map Name (S.Set Name, S.Set Name)
 computeHelperObligations allContracts hofMap sigCallbackPositions helperSites =
-  foldl' settle M.empty (stronglyConnComp graph)
+  leastByComponent
+    (concatMap siteRefs)
+    (sitesObligationsIn allContracts hofMap sigCallbackPositions)
+    (M.filterWithKey (\t _ -> M.notMember t allContracts) helperSites)
   where
-    open = M.filterWithKey (\t _ -> M.notMember t allContracts) helperSites
-    graph = [(t, t, S.toList (S.fromList (concatMap siteRefs ss))) | (t, ss) <- M.toList open]
     siteRefs = \case
-      SiteRef _ _ t | M.member t open -> [t]
+      SiteRef _ _ t -> [t]
       SiteCall _ _ _ args -> concatMap (argRefs . snd) args
       _ -> []
     argRefs = \case
-      ArgVar t | M.member t open -> [t]
+      ArgVar t -> [t]
       ArgLam ss -> concatMap siteRefs ss
       _ -> []
-    summary memo t =
-      let (cs, es) = sitesObligationsIn allContracts hofMap sigCallbackPositions memo (M.findWithDefault [] t open)
-       in cs `seq` es `seq` (cs, es)
-    settle memo = \case
-      AcyclicSCC t -> M.insert t (summary memo t) memo
-      CyclicSCC ts -> rounds (foldl' (\m t -> M.insert t (S.empty, S.empty) m) memo ts)
-        where
-          rounds m =
-            let m' = foldl' (\acc t -> M.insert t (summary acc t) acc) m ts
-             in if all (\t -> M.lookup t m' == M.lookup t m) ts then m' else rounds m'
 
 -- What a callback obliges the caller that passes it to provide (`checkArg` in
 -- checkLocalSite): the coeffects it reads and the effects it performs, through
@@ -2207,7 +2225,7 @@ checkFunction ctx fn mContract sites =
           ]
       localErrs = concatMap (checkLocalSite ctx fn pureLocals baseC baseE isPure) sites
       seeds = [(Nothing, provC, handE, target) | SiteRef provC handE target <- sites]
-      callErrs = bfsCheck ctx fn baseC baseE isChecked isPure (S.singleton (fn, S.empty, S.empty)) seeds
+      callErrs = bfsCheck ctx fn baseC baseE isChecked isPure (S.singleton (fn, S.empty, S.empty)) (Seq.fromList seeds)
       -- a declared contract without IO is a promise of no raw I/O
       -- (v1.0 Q3, option A3); `main`, `>` statements and functions
       -- without a contract may do I/O
@@ -2433,9 +2451,11 @@ siteImpurity ctx pureLocals = \case
   SiteCall _ _ t args -> firstFound (refImpurity ctx pureLocals t : [nestedImpurity ctx pureLocals a | (_, a) <- args])
   _ -> pure Nothing
 
-bfsCheck :: CheckCtx -> Name -> S.Set Name -> S.Set Name -> Bool -> Bool -> S.Set (Name, S.Set Name, S.Set Name) -> [(Maybe Name, S.Set Name, S.Set Name, Name)] -> [Diagnostic]
-bfsCheck _ _ _ _ _ _ _ [] = []
-bfsCheck ctx fn baseC baseE isChecked isPure seen ((via, provC, handE, target) : rest)
+-- The calls a body makes, nearest first. A helper's own calls join the end of
+-- the queue, so diagnostics come in the order of the calls.
+bfsCheck :: CheckCtx -> Name -> S.Set Name -> S.Set Name -> Bool -> Bool -> S.Set (Name, S.Set Name, S.Set Name) -> Seq (Maybe Name, S.Set Name, S.Set Name, Name) -> [Diagnostic]
+bfsCheck _ _ _ _ _ _ _ Empty = []
+bfsCheck ctx fn baseC baseE isChecked isPure seen ((via, provC, handE, target) :<| rest)
   | S.member (target, provC, handE) seen = bfsCheck ctx fn baseC baseE isChecked isPure seen rest
   -- Checked callee: inspect its declared contract and stop here
   | Just calleeC <- M.lookup target (ccAllContracts ctx) =
@@ -2464,7 +2484,7 @@ bfsCheck ctx fn baseC baseE isChecked isPure seen ((via, provC, handE, target) :
   | isChecked, Just nextSites <- M.lookup target (ccSiteMap ctx) =
       let nextVia = Just (maybe target id via)
           nextSeeds = [(nextVia, p', h', nxt) | SiteRef p' h' nxt <- nextSites]
-       in bfsCheck ctx fn baseC baseE isChecked isPure (S.insert (target, provC, handE) seen) (rest ++ nextSeeds)
+       in bfsCheck ctx fn baseC baseE isChecked isPure (S.insert (target, provC, handE) seen) (rest <> Seq.fromList nextSeeds)
   | otherwise = bfsCheck ctx fn baseC baseE isChecked isPure (S.insert (target, provC, handE) seen) rest
 
 -- an inferred callee names where the requirement comes from, as an
