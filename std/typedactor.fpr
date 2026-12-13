@@ -238,6 +238,9 @@ nextFrom deadline self holder = case deadline of
 # would otherwise stay in the caller's mailbox, where `take` would read it as a
 # message. A caller whose mailbox has no room for the answer hears
 # Err "mailbox full (outcome unknown)".
+# Two costs of the helper: the program keeps a record of every actor it ever
+# started, about 1 KiB each, so a loop that runs for long uses `callUntil` or a
+# Session; and the service sees the helper as the caller, not this actor.
 callWithin : Int -> Me -> Actor q -> (Reply r -> q) -> Result r String .
 callWithin ms self a request = case A.deadlineAfter ms of
     Err why -> Err why

@@ -39,6 +39,9 @@ use the new `fpr pin` command.
 - A module that fails the checker now ends with
   `commit refused: <file> does not pass the checker (diagnostics above); nothing was written`.
 - An unpinned-use refusal ends with `fix: fpr pin <file> --deps`.
+- (2026-12-13) A toolchain file with unpinned uses is no longer a refusal: nobody can
+  pin it from a project, and `std/typedactor` uses `std/actor` and `std/list`. Its
+  stored copy is written with the pins, under the hash it already had.
 
 ## `fpr pin`
 

@@ -92,4 +92,21 @@ pinOf out = case List.filter (fn l -> Str.contains "use: Lib resolves to" l) (St
   _ = H.writeFile "{w7}/main.fpr" (text "B = use \"lib/b\".\nA = use \"a#{pinA}\".\nmain = print \"two paths: \{A.f (fn v -> v + 5) 3} \{B.g 4}\".\n");
   (c16, o16) = fpr root w7 env ["run","main.fpr"];
   _ = expect "store and working file of one content load once" (c16 == 0 and Str.contains "two paths: 15 8" o16) o16;
-  print "commit-pin: pin/--deps/--update, lint-flagged and unreproducible priors, renamed builtins, one content by two paths: PASS".
+  # 8. a toolchain std module with unpinned uses of its own (std/typedactor
+  #    uses std/actor and std/list): nobody can pin the toolchain's file, so the
+  #    stored copy is written with the pins, under the hash it already has
+  w8 = tempDir "fpr-commit-std";
+  _ = H.writeFile "{w8}/h.fpr" (text "T = use \"std/typedactor\".\nshow : Me -> Int .\nshow me = T.toInt (T.untyped (T.anyMe me)).\n");
+  (c17, o17) = fpr root w8 env ["pin","h.fpr","--deps"];
+  (c18, o18) = fpr root w8 env ["commit","h.fpr"];
+  _ = expect "a module over std/typedactor commits" (c17 == 0 and c18 == 0 and Str.contains "committed h.v1.0" o18) (o17 + o18);
+  ProcessResult _ unpinned _ = unwrap (Proc.runNow (ProcessSpec ["grep","-rnE","^[A-Za-z]+ = use \"[^#]*\"",".fpr/store"] w8 [] "" 5000));
+  _ = expect "no stored copy has an unpinned use" (unpinned == "") unpinned;
+  # and each is stored under the hash it now has
+  names = List.filter (fn n -> n != "") (Str.lines (case unwrap (Proc.runNow (ProcessSpec ["ls",".fpr/store"] w8 [] "" 5000)) of ProcessResult _ listing _ -> listing));
+  _ = List.map (fn n ->
+        hash = Str.slice n 3 35;
+        _ = H.writeFile "{w8}/use-{hash}.fpr" (text "X = use \".fpr/store/b3-{hash}#b3:{hash}\".\nn : Int .\nn = 1.\n");
+        (c, o) = fpr root w8 env ["pin","use-{hash}.fpr"];
+        expect "the stored {n} has its own hash" (c == 0 and not (Str.contains "mismatch" o)) o) names;
+  print "commit-pin: pin/--deps/--update, lint-flagged and unreproducible priors, renamed builtins, one content by two paths, std modules over std modules: PASS".

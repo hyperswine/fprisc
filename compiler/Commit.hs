@@ -73,10 +73,17 @@ commitMain args = do
   -- computed).  (2) Every dependency source in the closure is copied
   -- into .fpr/store under its own hash, so store-fallback resolution
   -- works for the whole tree, not just the root.
+  -- (3) A file outside this project (the toolchain's std, which nobody may
+  -- edit to pin it) needs no refusal: its module hash already covers the
+  -- hashes its uses resolved to, so the stored copy is written with those
+  -- pins (storedCopy below) and keeps its identity.
   closure <- readIORefMap cache
-  let unpinned =
+  cwd <- getCurrentDirectory >>= canonicalizePath
+  let outside p = let r = makeRelative cwd p in r == p || ".." `isPrefixOf` r
+      unpinned =
         [ (p, a, spec, h)
           | (p, m) <- closure,
+            not (outside p),
             TUse a spec <- muTops m,
             '#' `notElem` spec,
             let h = fromMaybe "?" (lookup a (muAliases m))
@@ -116,10 +123,10 @@ commitMain args = do
       case reverse [v | l <- lines retired, (n : v : _) <- [words l], n == name] of
         (rv : _) -> do
           let v = bump True rv
-          writeVersion closure name v h file
+          writeVersion outside closure name v h file
           putStrLn ("committed " ++ name ++ "." ++ v ++ "#" ++ showModuleHash h ++ "  (first version since " ++ rv ++ " was retired by `fpr repin`)")
         [] -> do
-          writeVersion closure name "v1.0" h file
+          writeVersion outside closure name "v1.0" h file
           putStrLn ("committed " ++ name ++ ".v1.0#" ++ showModuleHash h ++ "  (first version)")
     ((pv, ph) : _)
       | ph == h -> do
@@ -143,7 +150,7 @@ commitMain args = do
           if compatible
             then do
               let v = bump False pv
-              writeVersion closure name v h file
+              writeVersion outside closure name v h file
               putStrLn ("committed " ++ name ++ "." ++ v ++ "#" ++ showModuleHash h ++ "  (patch: signature-compatible with " ++ pv ++ ")")
             else do
               let missing = nub [s | s <- oldSig, s `notElem` newSig]
@@ -160,18 +167,24 @@ commitMain args = do
                   ++ (if null real && not (null renamed) then " (only nominal type identities changed; pinned users keep " ++ pv ++ " from the store until re-pinned with `fpr pin --update`)" else ""))
                 exitFailure
               let v = bump True pv
-              writeVersion closure name v h file
+              writeVersion outside closure name v h file
               putStrLn ("committed " ++ name ++ "." ++ v ++ "#" ++ showModuleHash h ++ "  (MAJOR: breaks " ++ pv ++ "'s signature)")
   where
     inferredSig = map (\(n, t) -> "inferred " ++ n ++ " : " ++ t)
-    writeVersion closure name v h file = do
+    writeVersion outside closure name v h file = do
       createDirectoryIfMissing True storeDir
       mapM_ (\(p, m) -> when (p /= file) $ do
         let dest = storeDir ++ "/" ++ storeBlobName (muHash m)
         present <- doesFileExist dest
-        unless present (copyFile p dest)) closure
+        unless present (if outside p then storedCopy p m dest else copyFile p dest)) closure
       copyFile file (storeDir ++ "/" ++ storeBlobName h)
       appendFile' dbPath (name ++ " " ++ v ++ " " ++ showModuleHash h ++ "\n")
+    -- a toolchain module, with every unpinned use pinned to what it resolved to
+    storedCopy p m dest = do
+      src <- readFile p
+      writeFile dest (foldl (\t (old, new) -> rewriteUse old new t) src
+        [ (spec, spec ++ "#" ++ showModuleHash h)
+          | TUse a spec <- muTops m, '#' `notElem` spec, Just h <- [lookup a (muAliases m)] ])
     appendFile' p s = do
       createDirectoryIfMissing True ".fpr"
       appendFile p s
