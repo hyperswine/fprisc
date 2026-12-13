@@ -8,6 +8,7 @@ L = use "std/list".
 O = use "std/os".
 MV = use "std/mvu".
 AC = use "std/actor".
+T = use "std/typedactor".
 
 C = use "std/reloadcatalog".
 Candidate = C.Candidate.
@@ -23,7 +24,7 @@ identity candidate = C.identity candidate.
 # The caller owns this worker and must kill it when the app exits. Start with
 # the loaded version's cursor, not 0, to avoid replaying historical reloads.
 # A read/parse failure keeps the cursor; the next poll retries the snapshot.
-watch : String -> String -> Int -> Int -> Int -> Unit .
+watch : String -> String -> Int -> Actor (MV.PortQ MV.Ev) -> Self q -> Unit .
 watch path name cursor port me =
   _ = Sys.loop cursor (fn cur ->
     _ = Sys.sleepUs 300000;
@@ -39,12 +40,12 @@ deliverPair port pair =
   (cursor, candidates) = pair;
   _ = forward port candidates;
   cursor.
-forward : Int -> (candidates : List Candidate | measure candidates) -> Unit .
+forward : Actor (MV.PortQ MV.Ev) -> (candidates : List Candidate | measure candidates) -> Unit .
 forward port candidates = case candidates of
     Nil -> Unit
   | c :: rest -> sendCandidate port c >> forward port rest.
 sendCandidate port candidate = case candidate of
-  C.Candidate info path -> _ = AC.sendOrDie port (MV.EReload (MV.copyReload info)); Unit.
+  C.Candidate info path -> _ = AC.sendOrDie port (MV.Put (MV.EReload (MV.copyReload info))); Unit.
 # Resolve the image only after the runner receives the notification. Keep
 # module name + identity scoped, and refuse a missing/malformed publication.
 imageFor path name hash = case poll path name 0 of
@@ -59,7 +60,7 @@ findCandidate hash candidates = case candidates of
       else findCandidate hash rest).
 
 # Pass this starter to MV.runWatched; the runner owns both worker and port.
-watchFrom path name cursor me port = Ok (AC.spawnWith (AC.Dynamic 64) (watch path name cursor port)).
+watchFrom path name cursor me port = Ok (T.any (AC.spawnWith (AC.Dynamic 64) (watch path name cursor port))).
 
 # Host supervisor supplies the journal without hard-coding its host/ABI path.
 session u = Sys.env "FPR_RELOAD_JOURNAL".

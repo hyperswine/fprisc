@@ -9,14 +9,14 @@ Sys.irqRaise : Int -> Unit .
 Heard = Type (Bound | Took Int Bool).
 holder : Actor Heard -> Self Int -> Unit .
 holder boss self =
-  _ = Sys.irqBind 9 (Handle.ofSelf self);
+  _ = Sys.irqBind 9 self;
   _ = send boss Bound;
   m = receive self;      # dies on the first delivery (or the kill below)
   Unit.
 
 taker : Actor Heard -> Self Int -> Unit .
 taker boss self =
-  _ = Sys.irqBind 9 (Handle.ofSelf self);
+  _ = Sys.irqBind 9 self;
   _ = send boss Bound;
   src = receive self;
   _ = send boss (Took src (Sys.irqUnbind 9));

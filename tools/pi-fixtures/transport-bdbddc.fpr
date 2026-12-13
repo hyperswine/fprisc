@@ -23,5 +23,5 @@ main = case Sys.args Unit of
   | ["overflow"] -> print (read 1)
   | ["observe"] -> print (foreignRead 4)
   | ["other"] -> print (swapped 9)
-  | ["actor"] -> me = myself 0; a = spawn (child me); _ = send a 2; print (keep (receiveFrom me a))
+  | ["actor"] -> here = myself Unit; me = handleBox here; a = spawn (child (handleOwn here)); _ = send a 2; print (keep (receiveFrom me a))
   | _ -> error "unknown".

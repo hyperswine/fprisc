@@ -57,11 +57,12 @@ data ABox = ABox
 data ActorRuntime = ActorRuntime
   { arReg :: IORef (IM.IntMap ABox),
     arByTid :: IORef (M.Map ThreadId Int),
-    arNext :: IORef Int
+    arNext :: IORef Int,
+    arAccepts :: IORef (IM.IntMap String) -- what each registered actor takes
   }
 
 newActorRuntime :: IO ActorRuntime
-newActorRuntime = ActorRuntime <$> newIORef IM.empty <*> newIORef M.empty <*> newIORef 1
+newActorRuntime = ActorRuntime <$> newIORef IM.empty <*> newIORef M.empty <*> newIORef 1 <*> newIORef IM.empty
 
 newBox :: ActorRuntime -> IO (Int, ABox)
 newBox actors = do
@@ -180,7 +181,7 @@ solNextId = unsafePerformIO (newIORef 0)
 actorNames :: S.Set Name
 actorNames =
   S.fromList
-    [ "myself", "spawn", "send", "sendLinear", "sendFrozen", "receive", "receiveFrom", "receiveFromRes", "receiveFromNow", "receiveUntil", "receiveFromUntil", "Sys.nextId", "kill", "yield",
+    [ "myself", "spawn", "send", "sendLinear", "sendFrozen", "receive", "receiveFrom", "receiveFromRes", "receiveFromNow", "receiveUntil", "receiveFromUntil", "Sys.nextId", "Sys.actorAccept", "Sys.actorAccepts", "kill", "yield",
       "spawnCap", "spawnCapOn", "spawnOn", "spawnHeap", "Sys.spawnApp", "timeNow",
       "drop", "keep", "device", "reg32", "heapUsed",
       "Sys.poolReset", "Sys.mtime", "Sys.uptimeMs", "Sys.sleepUs", "Sys.logAt", "Sys.memStats", "Sys.memInfo", "Sys.loop"
@@ -191,7 +192,7 @@ actorNames =
 handleCasts :: S.Set Name
 handleCasts = S.fromList
   [ "Handle.toActor", "Handle.ofActor", "Handle.toSelf", "Handle.ofSelf", "Handle.toMe", "Handle.ofMe",
-    "Handle.toAny", "Handle.ofAny", "Handle.toReply", "Handle.ofReply", "Handle.message" ]
+    "Handle.toAny", "Handle.ofAny", "Handle.toMailbox", "Handle.ofMailbox", "Handle.toReply", "Handle.ofReply", "Handle.message" ]
 
 actorCallWith :: (Value -> Value -> IO Value) -> ActorRuntime -> Name -> [Value] -> IO Value
 actorCallWith _ _ cast [value] | S.member cast handleCasts = pure value
@@ -301,6 +302,13 @@ actorCallWith _ actors "receiveFromUntil" [VInt _me, VInt from, VInt deadline] =
     Right m -> VData 3 0 [m]
     Left True -> VData 3 1 [VStr "dead actor"]
     Left False -> VData 3 1 [VStr "deadline"]
+-- an id is never reused, so a row outlives its actor without harm
+actorCallWith _ actors "Sys.actorAccept" [VInt who, VStr text] =
+  atomicModifyIORef' (arAccepts actors) $ \m -> case IM.lookup (fromIntegral who) m of
+    Just have -> (m, vBool (have == text))
+    Nothing -> (IM.insert (fromIntegral who) text m, vBool True)
+actorCallWith _ actors "Sys.actorAccepts" [VInt who] =
+  VStr . IM.findWithDefault "" (fromIntegral who) <$> readIORef (arAccepts actors)
 actorCallWith _ _ "Sys.nextId" [_] = VInt . fromIntegral <$> atomicModifyIORef' solNextId (\n -> (n + 1, n + 1))
 actorCallWith _ actors "kill" [VInt i] = do
   reg <- readIORef (arReg actors)

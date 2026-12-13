@@ -3,9 +3,8 @@
 # reply, and a stale reply that must not be read as the answer
 AC = use "std/actor".
 T = use "std/typedactor".
-i a = T.toInt a. # std/actor's calls take Int handles
 
-doubler : unsafe Self (Int, Int, Int) -> a .
+doubler : unsafe Self (Actor (Int, Int), Int, Int) -> a .
 doubler self =
   m = receive self;
   (from, id, q) = m;
@@ -21,66 +20,66 @@ oneShot self =
   Unit.
 
 # a stale reply (id 0 was never issued to this caller) queued before the real one
-staleFirst : unsafe Self (Int, Int, Int) -> a .
+staleFirst : unsafe Self (Actor (Int, Int), Int, Int) -> a .
 staleFirst self =
   m = receive self;
   (from, id, q) = m;
-  _ = send (Handle.toActor from) (0, 999);
+  _ = send from (0, 999);
   _ = AC.reply (from, id) 7;
   staleFirst self.
 
-fill : unsafe Actor (Int, Int, Int) -> Int -> Unit .
-fill k n = case n == 0 of
+fill : unsafe Actor (Actor r, Int, Int) -> Actor r -> Int -> Unit .
+fill k from n = case n == 0 of
     True -> Unit
-  | False -> send k (0, 0, n) >> fill k (n - 1).
+  | False -> send k (from, 0, n) >> fill k from (n - 1).
 
 pinger target self = send target "tick".
 
 sleeper self = _ = receive self; Unit.
 # an uncorrelated wire: the bare reply, then the service ends
-bare self = case receive self of (from, q) -> send (Handle.toActor from) (q + 1).
+bare self = case receive self of (from, q) -> send from (q + 1).
 # answers its first request after its caller's budget
 late self = _ = Sys.loop 60000 (fn us ->
   (from, id, q) = receive self;
   _ = Sys.sleepUs us;
-  _ = AC.replySure (Handle.ofSelf self) (from, id) "answer to {q}";
+  _ = AC.replySure (T.me self) (from, id) "answer to {q}";
   (True, 0)); Unit.
 # never reads its mailbox while the test runs
 stuck self = _ = Sys.sleepUs 2000000; Unit.
 
 main = T.withMailbox (fn inbox ->
-  me = i (T.address inbox);
+  me = T.me inbox;
   d = spawn doubler;
-  a = AC.call me (i d) 21;
+  a = AC.call me d 21;
   _ = print "reply: {a}";
   o = spawn oneShot;
-  b = AC.call me (i o) 0;
-  c = AC.call me (i o) 0;
+  b = AC.call me o 0;
+  c = AC.call me o 0;
   _ = print "one-shot: {b} then {c}";
   _ = spawn (pinger (T.address inbox));
   _ = Sys.sleepUs 20000;
-  e = AC.call me (i d) 5;
+  e = AC.call me d 5;
   ev = receive inbox;
   _ = print "event kept for later: reply {e}, then {ev}";
   s = spawn staleFirst;
-  f = AC.call me (i s) 0;
+  f = AC.call me s 0;
   _ = print "stale id dropped: {f}";
   k = T.startWith (AC.Static 8) stuck;
-  _ = fill k 8;
-  g = AC.call me (i k) 0;
+  _ = fill k (AC.answersTo me) 8;
+  g = AC.call me k 0;
   _ = print "full mailbox: {g}";
   q = spawn sleeper;
-  _ = send q (0, 0, 0);
+  _ = send q (AC.answersTo me, 0, 0);
   _ = Sys.sleepUs 20000;
-  h = AC.call me (i q) 0;
+  h = AC.call me q 0;
   _ = print "ended service: {h}";
   b1 = spawn bare;
-  x1 = AC.sendAwait me (i b1) (me, 41);
-  x2 = AC.sendAwait me (i b1) (me, 0);
+  x1 = AC.sendAwait me b1 (AC.answersTo me, 41);
+  x2 = AC.sendAwait me b1 (AC.answersTo me, 0);
   _ = print "sendAwait: {x1} then {x2}";
   # an answer that comes after its caller gave up is not the next one's
   l = spawn late;
-  z1 = AC.callSureWithin 20 me (i l) "one";
+  z1 = AC.callSureWithin 20 me l "one";
   _ = Sys.sleepUs 100000;
-  z2 = AC.callSureWithin 2000 me (i l) "two";
+  z2 = AC.callSureWithin 2000 me l "two";
   print "late answer: {z1}, then {z2}").

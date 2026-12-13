@@ -9,8 +9,8 @@
 # layer, so an upward edge and a missing row are what it refuses. The
 # programs in store/ pin modules whose working files are gone, so they resolve
 # from store/.fpr/store (found from the working directory); such a blob is
-# classified by its hash's row in std/layer-identities.tsv. Its std/actor blob
-# is std/actor as of 0.19.0-dev, whose row is permanent.
+# classified by its hash's row in std/layer-identities.tsv. Its std/os blob
+# is std/os as of 0.24.0-dev, whose row is permanent.
 H = use "helpers".
 env root work = [("FPR_HOME",root),("FPR_PATH",root),("XDG_CACHE_HOME","{work}/cache")].
 compileCase root work system flags name =
@@ -72,8 +72,8 @@ judgeRefused label code text needles =
     solRefused root work "Sol: no row" "sol-norow" ["lib/norow.fpr: no row in ", "lib/layers.tsv"],
     solAdmitted root work [] "Sol admits every layer" "sol-admitted" "7",
     # a pinned std module from the .fpr store, by its hash's row
-    storeRefused root work "bare-metal" "a store blob is classified by its hash" "pinned-builtin" ["pinned-builtin.fpr:5: profile builtin cannot import Base module std/actor#b3:5261c9c4…", "`profile base.`"],
-    storeAdmitted root work "posix" [] "the same blob under base" "pinned-base" "vendor/actor#b3:5261c9c4… resolved from .fpr store",
+    storeRefused root work "bare-metal" "a store blob is classified by its hash" "pinned-builtin" ["pinned-builtin.fpr:5: profile builtin cannot import Base module std/os#b3:c37c2d68…", "`profile base.`"],
+    storeAdmitted root work "posix" [] "the same blob under base" "pinned-base" "vendor/os#b3:c37c2d68… resolved from .fpr store",
     storeAdmitted root work "bare-metal" [] "a blob whose hash has no row" "pinned-unlisted" "vendor/k#b3:c0c749ac… resolved from .fpr store",
     storeAdmitted root work "bare-metal" [("FPR_LAYER_GATE","report")] "report mode names it" "pinned-unlisted" "std/layer-identities.tsv has no row for its hash: its layer is not known",
     solAdmitted root work [("FPR_LAYER_GATE","report")] "Sol report mode prints and goes on" "sol-upward" "lib/low.fpr:1: Builtin module lib/low cannot import Base module lib/high\n  Imports between layered modules only go down"];

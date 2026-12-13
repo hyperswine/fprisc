@@ -37,7 +37,7 @@ main = case Sys.args Unit of
   | ["max"] -> print (endpoint 4611686018427387903) | ["min"] -> print (endpoint (0 - 4611686018427387903 - 1))
   | ["closure"] -> f = captured 1; print (keep (f Unit))
   | ["escape"] -> print (keep (escaping 2))
-  | ["actor"] -> me = myself 0; child = spawn (sendTree me); _ = send child 1; print (keep (receiveFrom me child))
+  | ["actor"] -> here = myself Unit; me = handleBox here; child = spawn (sendTree (handleOwn here)); _ = send child 1; print (keep (receiveFrom me child))
   | ["prior"] -> print (checkOrder 4611686018427387903 0) | ["later"] -> print (checkOrder 4611686018427387903 1)
   | ["branch"] -> print (checkOrder 4 2)
   | ["bundle"] -> print (bundles 4) | ["stop"] -> print (bundles 0)

@@ -124,7 +124,7 @@ main=do
       tops=either (error . errorBundlePretty) id (parse program "contract.fpr" source)
       sigs=sigTable tops; structs=structTable tops
       native=inferTopsResult Nothing aotProf sigs structs tops
-      sol=Sol.inferResult Nothing sigs structs tops
+      sol=Sol.inferResult sigs structs tops
   forM_ [native,sol] $ \result -> do
     let ds=inferenceDiagnostics result
         late=[x | x<-ds,D.diagnosticOwner x==Just "late"]

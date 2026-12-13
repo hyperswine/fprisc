@@ -11,7 +11,7 @@ Notice = Type (Finished | Held R.Ticket | Answer (Result Unit String) | Heard Ms
 check name yes = if yes then Unit else error "readiness: {name}".
 need result = case result of Ok x -> x | Err why -> error "readiness fixture: {why}".
 deadline ms = need (T.deadlineFrom (Sys.timeUs Unit) ms).
-emptyFrom p = case p of R.Poller service -> TA.withMailbox (fn stray -> case receiveFromNow stray (Handle.toActor service) of
+emptyFrom p = case p of R.Poller service -> TA.withMailbox (fn stray -> case receiveFromNow stray service of
   Err why -> why == "empty" | Ok m -> _ = drop m; False).
 peer me listener self =
   (raw, _) = need (Tcp.accept listener);

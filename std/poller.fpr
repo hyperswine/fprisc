@@ -63,7 +63,7 @@ begin me = case OS.watchOpen Unit of
 
 waker : Actor Req -> Int -> Self Int -> Unit .
 waker poller irq self =
-  _ = Sys.irqBind irq (T.toInt (T.address self));
+  _ = Sys.irqBind irq self;
   _ = T.tellSure (T.me self) poller Woke;
   waking poller irq self.
 waking : Actor Req -> Int -> Self Int -> Unit .

@@ -22,5 +22,5 @@ main = case Sys.args Unit of
   | ["max"] -> print (edge 1 4611686018427387902)
   | ["min"] -> print (edge 1 (0 - 4611686018427387903 - 1))
   | ["partial"] -> print (partial 2)
-  | ["actor"] -> p = myself 0; a = spawn (child p); _ = send a 3; m = receiveFrom p a; print (Map.getOr (Meters 0) 3 m)
+  | ["actor"] -> here = myself Unit; p = handleBox here; a = spawn (child (handleOwn here)); _ = send a 3; m = receiveFrom p a; print (Map.getOr (Meters 0) 3 m)
   | _ -> print (check 3).

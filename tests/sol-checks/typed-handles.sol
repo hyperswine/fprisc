@@ -1,16 +1,13 @@
-# Typed actor handles (phase T3 of the typed actors proposal;
-# docs/2026-12-13-TYPED-ACTORS-T3.md), the default, against the Int handles
-# FPR_UNTYPED_ACTORS=1 keeps for one release:
-# - every std module compiles under the typed table
-# - programs written with std/typedactor, and the std services, print the same
-#   bytes under both tables
-# - what the typed table is for: a message of the wrong type, a bare Int, a
-#   mailbox that is not the actor's own, a Self in a message and a received
-#   linear value used twice are refused, by fpr and by Sol, and a pass
-#   remembered under the Int table is not reused under the typed one
+# Typed actor handles (docs/2026-12-13-TYPED-ACTORS-T3.md, -T4.md):
+# - every std module compiles in one program
+# - programs written with std/typedactor, and the std services, print what they
+#   are expected to
+# - what the types are for: a message of the wrong type, a bare Int, a mailbox
+#   that is not the actor's own, a Self in a message and a received linear value
+#   used twice are refused, by fpr and by Sol
 # - errors in code of the old style end with what to write
-# - the modules that still say Int (compiler/Infer/Handles.hs) exist, and each
-#   gives its reason, and each also checks as a program of its own
+# - a message type as a value (`@Query.mailbox`): two declarations that say the
+#   same agree, one that does not is named, a type with parameters is refused
 H = use "helpers".
 bare = ["tangnano20k/fat","tangnano20k/pin76","tangnano20k/sd"].
 modules root = List.concat (List.map (fn row -> case Str.split 9 row of
@@ -18,8 +15,8 @@ modules root = List.concat (List.map (fn row -> case Str.split 9 row of
   | _ -> []) (Str.lines (readPath "{root}/std/layers.tsv"))).
 writeSource path text = case H.writeFile path (unwrap (Utf8.encode text)) of Ok _ -> Unit | Err why -> error "typed-handles: {path}: {why}".
 
-fpr root work untyped args =
-  env = [("FPR_HOME",root),("FPR_PATH",root),("XDG_CACHE_HOME","{work}/cache"),("FPR_UNTYPED_ACTORS",untyped)];
+fpr root work args =
+  env = [("FPR_HOME",root),("FPR_PATH",root),("XDG_CACHE_HOME","{work}/cache")];
   ProcessResult code out err = H.call ("{root}/fpr" :: args) env 900000;
   (code, out, err).
 
@@ -28,76 +25,72 @@ stdCompiles root work =
   uses = List.map (fn m -> (name, layer) = m; "M_{Str.replace "/" "_" name} = use \"std/{name}\".\n") (modules root);
   src = "{work}/all.fpr";
   _ = writeSource src "profile extbase.\n{Str.join "" uses}main = print \"std\".\n";
-  (code, out, err) = fpr root work "" ["build",src,"-o","{work}/all"];
-  if code == 0 then List.len uses else error "typed-handles: std does not compile under the typed table\n{out}{err}".
+  (code, out, err) = fpr root work ["build",src,"-o","{work}/all"];
+  if code == 0 then List.len uses else error "typed-handles: std does not compile\n{out}{err}".
 
-sameBothTables root work name =
-  runs = List.map (fn untyped ->
-    exe = "{work}/{name}{untyped}";
-    (code, out, err) = fpr root work untyped ["build","{root}/tests/std/{name}.fpr","-o",exe];
-    _ = (if code == 0 then Unit else error "typed-handles: {name} [{untyped}]\n{out}{err}");
-    ProcessResult rc ro re = H.call [exe,"{work}/{name}{untyped}.data"] [("FPR_HOME",root)] 120000;
-    if rc == 0 then ro else error "typed-handles: {name} [{untyped}] exit {rc}\n{ro}{re}") ["1",""];
-  if List.all (fn out -> out == readPath "{root}/tests/std/{name}.expected") runs then name
-  else error "typed-handles: {name} prints {runs}".
+printsExpected root work name =
+  exe = "{work}/{name}";
+  (code, out, err) = fpr root work ["build","{root}/tests/std/{name}.fpr","-o",exe];
+  _ = (if code == 0 then Unit else error "typed-handles: {name}\n{out}{err}");
+  ProcessResult rc ro re = H.call [exe,"{work}/{name}.data"] [("FPR_HOME",root)] 120000;
+  if rc == 0 and ro == readPath "{root}/tests/std/{name}.expected" then name else error "typed-handles: {name} exit {rc}\n{ro}{re}".
 
-# (name, program, what the message says, whether the Int table passes it)
+# (name, program, what the message says)
 refused = [
-  ("wrong-message", "main = a = spawn (fn self -> print (receive self + 1)); _ = send a \"x\"; Unit.\n", "cannot unify Int with String", True),
-  ("int-handle", "hear : Int -> Unit.\nhear a = _ = send a 1; Unit.\nmain = hear (myself 0).\n", "cannot unify", True),
-  ("not-my-mailbox", "main = a = spawn (fn self -> print (receive self + 1)); print (receive a + 1).\n", "cannot unify", True),
-  ("old-style", "main = me = myself 0; _ = send me 1; print (receive me + 1).\n", "FPR_UNTYPED_ACTORS=1 accepts Int handles", True),
-  ("self-sent", "Give = Type (Give (Self Int) | Other).\nmain = b = spawn (fn self -> case receive self of Give s -> print (receive s + 1) | Other -> Unit); _ = spawn (fn self -> _ = send b (Give self); print (receive self + 1)); Unit.\n", "holds a Self", False),
-  ("linear-twice", "twice : Self (Vector 1 Int) -> Unit.\ntwice self = v = receive self; _ = Vector.Lin.free v; Vector.Lin.free v.\nmain = a = spawn twice; _ = sendLinear a (Vector.Lin.fromList [1]); Unit.\n", "linear variable 'v' used 2 time(s)", False)].
+  ("wrong-message", "main = a = spawn (fn self -> print (receive self + 1)); _ = send a \"x\"; Unit.\n", "cannot unify Int with String"),
+  ("int-handle", "hear : Int -> Unit.\nhear a = _ = send a 1; Unit.\nmain = hear (myself 0).\n", "cannot unify"),
+  ("not-my-mailbox", "main = a = spawn (fn self -> print (receive self + 1)); print (receive a + 1).\n", "cannot unify"),
+  ("old-style", "main = me = myself 0; _ = send me 1; print (receive me + 1).\n", "note: actor handles are typed"),
+  ("self-sent", "Give = Type (Give (Self Int) | Other).\nmain = b = spawn (fn self -> case receive self of Give s -> print (receive s + 1) | Other -> Unit); _ = spawn (fn self -> _ = send b (Give self); print (receive self + 1)); Unit.\n", "holds a Self"),
+  ("type-parameters", "T = use \"std/typedactor\".\nBox a = Type (Put a | Take).\nmain = print (T.mailboxName @Box.mailbox).\n", "has type parameters"),
+  ("linear-twice", "twice : Self (Vector 1 Int) -> Unit.\ntwice self = v = receive self; _ = Vector.Lin.free v; Vector.Lin.free v.\nmain = a = spawn twice; _ = sendLinear a (Vector.Lin.fromList [1]); Unit.\n", "linear variable 'v' used 2 time(s)")].
 isRefused root work c =
-  (name, text, want, plain) = c;
+  (name, text, want) = c;
   src = "{work}/{name}.fpr";
   _ = writeSource src text;
-  # first under the Int table, so that its pass is remembered
-  (before, _, _) = fpr root work "1" ["check",src];
-  (code, out, err) = fpr root work "" ["check",src];
-  _ = (if (before == 0) == plain then Unit else error "typed-handles: {name} under the Int table: exit {before}");
+  (code, out, err) = fpr root work ["check",src];
   if code != 0 and Str.contains want "{out}{err}" then name else error "typed-handles: {name} was not refused: exit {code}\n{out}{err}".
 
 # the same refusals from Sol
 solRefused = [("wrong-message", "> a = spawn (fn self -> print (receive self + 1)); _ = send a \"x\"; Unit.\n", "cannot unify Int with String"),
-  ("old-style", "f u = me = myself 0; _ = send me 1; print (receive me + 1).\n> f 0.\n", "FPR_UNTYPED_ACTORS=1 accepts Int handles"),
+  ("old-style", "f u = me = myself 0; _ = send me 1; print (receive me + 1).\n> f 0.\n", "note: actor handles are typed"),
   ("self-sent", "f u = b = spawn (fn self -> print (receive (receive self) + 1)); _ = spawn (fn self -> _ = send b self; print (receive self + 1)); Unit.\n> f 0.\n", "holds a Self")].
 # a script may define a name the builtins have: its own definition is meant, in a
 # definition and in a statement
 ownSend = "send : String -> Result Unit String.\nsend name = (_ = print \"own \{name}\"; Ok Unit).\nreceive : Vector 1 Int -> Vector 1 Int.\nreceive v = v.\nf x = send x.\n> f \"a\".\n> send \"b\".\n".
 ownNames root work =
   src = "{work}/own.sol"; _ = writeSource src ownSend;
-  (code, out, err) = fpr root work "" ["sol",src];
+  (code, out, err) = fpr root work ["sol",src];
   if code == 0 and Str.contains "own a" out and Str.contains "own b" out then Unit else error "typed-handles: a script's own send: exit {code}\n{out}{err}".
 solIsRefused root work c =
   (name, text, want) = c; src = "{work}/{name}.sol"; _ = writeSource src text;
-  (code, out, err) = fpr root work "" ["sol","--check",src];
+  (code, out, err) = fpr root work ["sol","--check",src];
   if code != 0 and Str.contains want "{out}{err}" then name else error "typed-handles: {name}.sol was not refused: exit {code}\n{out}{err}".
 
-# the rows of intHandleModules: ("name", "reason")
-census root =
-  text = readPath "{root}/compiler/Infer/Handles.hs";
-  # the table below the list starts its rows the same way
-  table = Str.slice text 0 (Str.indexOf "-- What to say once" text);
-  rows = List.filter (fn l -> Str.startsWith "[ (\"" l or Str.startsWith "(\"" l) (List.map Str.trim (Str.lines table));
-  parts = List.map (fn l -> Str.split 34 l) rows;
-  List.map (fn p -> case p of
-      _ :: name :: _ :: why :: _ ->
-        _ = (if exists "{root}/std/{name}.fpr" then Unit else error "typed-handles: {name} is listed and is not a std module");
-        if Str.len why > 20 then name else error "typed-handles: {name} is listed without a reason"
-    | _ -> error "typed-handles: cannot read the list") parts.
+# three modules declare a Query: here and there the same, and one with another field
+witness root work =
+  decl = fn field -> "profile base.\nInner = Type (Leaf | Node Inner {field} Inner).\nQuery = Type (Get Inner (Reply Int) | Stop).\n";
+  _ = writeSource "{work}/here.fpr" (decl "Int");
+  _ = writeSource "{work}/there.fpr" (decl "Int");
+  _ = writeSource "{work}/other.fpr" (decl "String");
+  text = "Here = use \"here\".\nThere = use \"there\".\nOther = use \"other\".\nT = use \"std/typedactor\".\nsay r = case r of Ok _ -> \"ok\" | Err why -> why.\nmain = a = T.start (fn self -> case T.take self of Here.Get _ to -> T.reply to 1 | Here.Stop -> Ok Unit); w = T.register @Here.Query.mailbox a; _ = print (say (T.check @There.Query.mailbox w)); print (say (T.check @Other.Query.mailbox w)).\n";
+  want = "ok\nactor accepts another Query: its constructors differ\n";
+  _ = writeSource "{work}/witness.fpr" text;
+  (code, out, err) = fpr root work ["build","{work}/witness.fpr","-o","{work}/witness"];
+  _ = (if code == 0 then Unit else error "typed-handles: witness\n{out}{err}");
+  ProcessResult rc ro re = H.call ["{work}/witness"] [("FPR_HOME",root)] 120000;
+  _ = (if rc == 0 and ro == want then Unit else error "typed-handles: witness exit {rc}\n{ro}{re}");
+  _ = writeSource "{work}/witness.sol" "{Str.replace "main = a" "f u = a" text}> f 0.\n";
+  (sc, so, se) = fpr root work ["sol","{work}/witness.sol"];
+  if sc == 0 and Str.contains want so then Unit else error "typed-handles: witness.sol exit {sc}\n{so}{se}".
 
 main : unsafe Unit -> Unit.
 main u = root = H.root Unit; work = tempDir "fpr-typed-handles";
-  listed = census root;
-  _ = (if List.len listed == 0 then error "typed-handles: no listed modules found" else Unit);
-  _ = List.map (fn m -> (code, out, err) = fpr root work "" ["check","{root}/std/{m}.fpr"];
-    if code == 0 then Unit else error "typed-handles: fpr check std/{m}.fpr\n{out}{err}") listed;
   n = stdCompiles root work;
-  same = List.map (sameBothTables root work) ["typedactor","store","storewire","durable"];
+  same = List.map (printsExpected root work) ["typedactor","store","storewire","durable"];
+  _ = witness root work;
   no = List.map (isRefused root work) refused;
   _ = ownNames root work;
   noSol = List.map (solIsRefused root work) solRefused;
-  print "typed handles: {n} std modules compile, {List.len listed} still on Int ({Str.join ", " listed}); same output {Str.join ", " same}; refused {Str.join ", " no}; by Sol {Str.join ", " noSol} PASS".
+  print "typed handles: {n} std modules compile; expected output {Str.join ", " same}; refused {Str.join ", " no}; by Sol {Str.join ", " noSol} PASS".
 >! main Unit.

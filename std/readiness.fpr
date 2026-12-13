@@ -10,12 +10,18 @@ L = use "list".
 Ord = use "order".
 O = use "option".
 A = use "actor".
+T = use "typedactor".
 
-Poller = Type (Poller Int).
-Ticket = Type (Ticket Int Int Int).
-Entry = Type (Entry Int Int Int Int).
-Req = Type (Register Int Int Int Int Int | Retire Int Int Int | Woke |
-  Stop Int | WakerStopped | Inspect Int Int).
+# A client's address takes the Notes about its own registrations: it reads them
+# from its mailbox, whatever else that holds, by this service as the sender and
+# by id. A registration is answered twice, when it is admitted and when it is
+# done, so it carries an address and not a Reply.
+
+Poller = Type (Poller (Actor Req)).
+Ticket = Type (Ticket (Actor Req) Int (Actor Note)).
+Entry = Type (Entry Int Int Int (Actor Note)).
+Req = Type (Register Int Int Int Int (Actor Note) | Retire Int (Actor Note) (Actor Note) | Woke |
+  Stop (Actor Note) | WakerStopped | Inspect (Actor Note) Int).
 Note = Type (Admitted Int (Result Unit String) | Done Int (Result Unit String) |
   Retired Int | Stopped | Snapshot Int Int Int Int).
 
@@ -25,23 +31,23 @@ start u = Poller (A.spawnWith (A.Dynamic 256) (fn self -> begin self)).
 # deterministic fallback checks without exhausting unrelated host resources.
 startPolling : Unit -> Poller .
 startPolling u = Poller (A.spawnWith (A.Dynamic 256) (fn self ->
-  loop self 0 0 (M.empty Ord.int) A.tidySmall 0 0)).
-begin : Int -> Unit .
+  loop self 0 None (M.empty Ord.int) A.tidySmall 0 0)).
+begin : Self Req -> Unit .
 begin me = case OS.watchOpen Unit of
     Err why ->
       _ = Sys.stderr "readiness: no watcher ({why}); timer fallback\n";
-      loop me 0 0 (M.empty Ord.int) A.tidySmall 0 0
+      loop me 0 None (M.empty Ord.int) A.tidySmall 0 0
   | Ok irq ->
-      w = spawn (fn self -> waker me irq self);
+      w = spawn (waker (T.address me) irq);
       m = receiveFrom me w;
       _ = drop m;
-      loop me irq w (M.empty Ord.int) A.tidySmall 0 0.
-waker : Int -> Int -> Int -> Unit .
+      loop me irq (Some w) (M.empty Ord.int) A.tidySmall 0 0.
+waker : Actor Req -> Int -> Self Int -> Unit .
 waker poller irq self =
   _ = Sys.irqBind irq self;
-  _ = A.sendSure self poller Woke;
+  _ = A.sendSure (T.me self) poller Woke;
   waking poller irq self.
-waking : Int -> Int -> Int -> Unit .
+waking : Actor Req -> Int -> Self Int -> Unit .
 waking poller irq self =
   _ = Sys.loop Unit (fn _ ->
     m = receive self;
@@ -49,11 +55,11 @@ waking poller irq self =
     _ = drop m;
     if done then
       _ = unbind irq;
-      _ = A.sendSure self poller WakerStopped;
+      _ = A.sendSure (T.me self) poller WakerStopped;
       (False, Unit)
     else
       _ = Sys.irqAck irq;
-      _ = A.sendSure self poller Woke;
+      _ = A.sendSure (T.me self) poller Woke;
       (True, Unit));
   Unit.
 unbind irq = _ = Sys.loop Unit (fn _ -> if Sys.irqUnbind irq then (False, Unit) else _ = Sys.sleepUs 1000; (True, Unit)); Unit.
@@ -62,11 +68,11 @@ closeWatcher irq = _ = Sys.loop Unit (fn _ -> if OS.watchClose irq then (False, 
 matches fd mask events = L.any (fn pair -> case pair of (f, ready) ->
   fd == f and (mask == 3 or ready == 3 or mask == ready)) events.
 settle me now events entries = M.fold (fn fresh id entry -> case entry of Entry fd mask deadline who ->
-  if now >= deadline then _ = A.sendSure me who (Done id (Err "timed out")); fresh
-  else if matches fd mask events then _ = A.sendSure me who (Done id (Ok Unit)); fresh
+  if now >= deadline then _ = A.sendSure (T.me me) who (Done id (Err "timed out")); fresh
+  else if matches fd mask events then _ = A.sendSure (T.me me) who (Done id (Ok Unit)); fresh
   else M.insert id entry fresh) (M.empty Ord.int) entries.
 rejectAll me why entries = M.fold (fn u id entry -> case entry of Entry _ _ _ who ->
-  _ = A.sendSure me who (Done id (Err why)); Unit) Unit entries.
+  _ = A.sendSure (T.me me) who (Done id (Err why)); Unit) Unit entries.
 events entries = M.fold (fn acc id entry -> case entry of Entry fd mask _ _ -> (fd, mask) :: acc) Nil entries.
 nearest entries = M.fold (fn best id entry -> case entry of Entry _ _ deadline _ ->
   case best of None -> Some deadline | Some d -> Some (if deadline < d then deadline else d)) None entries.
@@ -85,7 +91,7 @@ pollEvents entries = L.map (fn pair -> case pair of (fd, mask) ->
   (fd, case IO.readyFor fd mask of Ok True -> mask | Ok False -> 0 | Err _ -> 3)) (events entries)
   |> L.filter (fn pair -> case pair of (_, mask) -> mask != 0).
 
-loop : Int -> Int -> Int -> M.SortedMap Int Entry -> A.Tidy -> Int -> Int -> Unit .
+loop : Self Req -> Int -> Option (Actor Int) -> M.SortedMap Int Entry -> A.Tidy -> Int -> Int -> Unit .
 loop me irq w entries0 tidy0 wakes0 arms0 =
   _ = Sys.loop (entries0, wakes0, arms0) (fn st ->
     (entries, wakes, arms) = st;
@@ -103,19 +109,19 @@ dispatch me irq w entries wakes arms m = case m of
     Register id fd mask deadline who ->
       _ = drop m;
       if Sys.timeUs Unit >= deadline then
-        _ = A.sendSure me who (Admitted id (Err "timed out"));
+        _ = A.sendSure (T.me me) who (Admitted id (Err "timed out"));
         (True, (arm me irq entries, wakes, arms + 1))
       else
         fresh = M.insert id (Entry fd mask deadline who) entries;
-        _ = A.sendSure me who (Admitted id (Ok Unit));
+        _ = A.sendSure (T.me me) who (Admitted id (Ok Unit));
         (True, (arm me irq fresh, wakes, arms + 1))
   | Retire id owner requester ->
       _ = drop m;
       found = case M.get id entries of O.Some (Entry _ _ _ who) -> who == owner | O.None -> False;
       fresh = if found then M.remove id entries else entries;
       armed = arm me irq fresh;
-      _ = if found then A.sendSure me owner (Done id (Err "cancelled")) else False;
-      _ = A.sendSure me requester (Retired id);
+      _ = if found then A.sendSure (T.me me) owner (Done id (Err "cancelled")) else False;
+      _ = A.sendSure (T.me me) requester (Retired id);
       (True, (armed, wakes, arms + 1))
   | Woke ->
       _ = drop m;
@@ -124,7 +130,7 @@ dispatch me irq w entries wakes arms m = case m of
       (True, (arm me irq fresh, wakes + 1, arms + 1))
   | Inspect who id ->
       _ = drop m;
-      _ = A.sendSure me who (Snapshot id (M.size entries) wakes arms);
+      _ = A.sendSure (T.me me) who (Snapshot id (M.size entries) wakes arms);
       # Inspection must not re-arm a quiet set or reset its kernel deadline.
       (True, (entries, wakes, arms))
   | Stop who ->
@@ -135,18 +141,18 @@ dispatch me irq w entries wakes arms m = case m of
       (False, (entries, wakes, arms))
   | WakerStopped -> _ = drop m; (True, (arm me irq entries, wakes, arms + 1)).
 
-shutdown me irq w who = if irq == 0 then _ = A.sendSure me who Stopped; Unit else
-  _ = A.sendSure me w 0;
-  retiring me irq w who.
-retiring me irq w who =
+shutdown me irq w who = case w of
+    None -> _ = A.sendSure (T.me me) who Stopped; Unit
+  | Some waking -> _ = A.sendSure (T.me me) waking 0; retiring me irq who.
+retiring me irq who =
   _ = Sys.loop Unit (fn _ ->
     m = receive me;
     case m of
-      WakerStopped -> _ = drop m; _ = closeWatcher irq; _ = A.sendSure me who Stopped; (False, Unit)
-    | Register id _ _ _ client -> _ = drop m; _ = A.sendSure me client (Admitted id (Err "readiness stopped")); (True, Unit)
-    | Retire id _ client -> _ = drop m; _ = A.sendSure me client (Retired id); (True, Unit)
+      WakerStopped -> _ = drop m; _ = closeWatcher irq; _ = A.sendSure (T.me me) who Stopped; (False, Unit)
+    | Register id _ _ _ client -> _ = drop m; _ = A.sendSure (T.me me) client (Admitted id (Err "readiness stopped")); (True, Unit)
+    | Retire id _ client -> _ = drop m; _ = A.sendSure (T.me me) client (Retired id); (True, Unit)
     | Woke -> _ = drop m; (True, Unit)
-    | Inspect client id -> _ = drop m; _ = A.sendSure me client (Snapshot id 0 0 0); (True, Unit)
+    | Inspect client id -> _ = drop m; _ = A.sendSure (T.me me) client (Snapshot id 0 0 0); (True, Unit)
     | Stop client -> error "Readiness.stop: concurrent stops are not supported");
   Unit.
 
@@ -156,21 +162,23 @@ register fd mask deadline p = case p of Poller service ->
   if Sys.timeUs Unit >= deadline then Err "timed out" else
   case IO.readyFor fd mask of Err why -> Err why | Ok _ -> admit fd mask deadline service.
 admit fd mask deadline service =
-  me = myself 0;
+  me = myself Unit;
   id = Sys.nextId Unit;
-  case A.sendSureUntil deadline me service (Register id fd mask deadline me) of
+  case A.sendSureUntil deadline me service (Register id fd mask deadline (A.answersTo me)) of
     Err why -> Err why
-  | Ok _ -> (case receiveFromRes me service of
+  | Ok _ -> (case receiveFromRes (A.answers me) service of
       Err why -> Err why
     | Ok m ->
         result = case m of Admitted rid answer -> if rid == id then answer else Err "unexpected readiness admission" | _ -> Err "unexpected readiness note";
         kept = keep result;
         _ = drop m;
-        case kept of Ok _ -> Ok (Ticket service id me) | Err why -> Err why).
+        case kept of Ok _ -> Ok (Ticket service id (A.answersTo me)) | Err why -> Err why).
 await : Ticket -> Result Unit String .
 await ticket = case ticket of Ticket service id owner ->
-  if owner != myself 0 then Err "wrong readiness owner" else awaitDone service id owner.
-awaitDone service id me = case receiveFromRes me service of
+  if not (mine owner) then Err "wrong readiness owner" else awaitDone service id (myself Unit).
+mine : Actor Note -> Bool .
+mine owner = T.same (T.any owner) (T.anyMe (myself Unit)).
+awaitDone service id me = case receiveFromRes (A.answers me) service of
     Err why -> Err why
   | Ok m ->
       result = case m of Done rid answer -> if rid == id then answer else Err "unexpected readiness completion" | _ -> Err "unexpected readiness note";
@@ -181,11 +189,11 @@ awaitDone service id me = case receiveFromRes me service of
 # cancelling its own ticket drains the preceding Done before Retired.
 cancel : Ticket -> Result Unit String .
 cancel ticket = case ticket of Ticket service id owner ->
-  me = myself 0;
-  case A.sendSureResult me service (Retire id owner me) of
+  me = myself Unit;
+  case A.sendSureResult me service (Retire id owner (A.answersTo me)) of
     Err why -> Err why
   | Ok _ -> retired service id me.
-retired service id me = Sys.loop (Ok Unit) (fn _ -> case receiveFromRes me service of
+retired service id me = Sys.loop (Ok Unit) (fn _ -> case receiveFromRes (A.answers me) service of
     Err why -> (False, Err why)
   | Ok m ->
       done = case m of Retired rid -> rid == id | _ -> False;
@@ -204,11 +212,11 @@ awaitChecking : Int -> Int -> Int -> (Unit -> Bool) -> Poller -> Result Unit Str
 awaitChecking fd mask deadline cancelled p =
   if cancelled Unit then Err "cancelled" else
   case register fd mask deadline p of Err why -> Err why | Ok ticket -> checking deadline cancelled ticket.
-checking deadline cancelled ticket = case ticket of Ticket service id me ->
+checking deadline cancelled ticket = case ticket of Ticket service id _ ->
   Sys.loop (Err "timed out") (fn _ ->
     if cancelled Unit then _ = cancel ticket; (False, Err "cancelled") else
     if Sys.timeUs Unit >= deadline then _ = cancel ticket; (False, Err "timed out") else
-    case receiveFromNow me service of
+    case receiveFromNow (A.answers (myself Unit)) service of
       Ok m ->
         result = case m of Done rid answer -> if rid == id then answer else Err "unexpected readiness completion" | _ -> Err "unexpected readiness note";
         kept = keep result;
@@ -222,11 +230,11 @@ checking deadline cancelled ticket = case ticket of Ticket service id me ->
 # Diagnostics; use from an actor without an outstanding ticket on this poller.
 # (active registrations, IRQ wakes, re-arms). Quiet inspection changes none.
 stats p = case p of Poller service ->
-  me = myself 0;
+  me = myself Unit;
   id = Sys.nextId Unit;
-  case A.sendSureResult me service (Inspect me id) of
+  case A.sendSureResult me service (Inspect (A.answersTo me) id) of
     Err why -> Err why
-  | Ok _ -> (case receiveFromRes me service of
+  | Ok _ -> (case receiveFromRes (A.answers me) service of
       Err why -> Err why
     | Ok m ->
         result = case m of Snapshot rid active wakes arms -> if rid == id then Ok (active, wakes, arms) else Err "unexpected readiness snapshot" | _ -> Err "unexpected readiness note";
@@ -234,9 +242,9 @@ stats p = case p of Poller service ->
 # Owner-coordinated shutdown: stop admission first, then stop once. Awaiting
 # tickets receive explicit failure. Discard the stopped poller; do not kill it.
 stop p = case p of Poller service ->
-  me = myself 0;
-  if A.sendSure me service (Stop me) then stopped service me else Unit.
-stopped service me = _ = Sys.loop Unit (fn _ -> case receiveFromRes me service of
+  me = myself Unit;
+  if A.sendSure me service (Stop (A.answersTo me)) then stopped service me else Unit.
+stopped service me = _ = Sys.loop Unit (fn _ -> case receiveFromRes (A.answers me) service of
     Err _ -> (False, Unit)
   | Ok m ->
       done = case m of Stopped -> True | _ -> False;

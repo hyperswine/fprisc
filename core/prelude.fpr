@@ -135,12 +135,27 @@ Mod = Struct {
 #
 # An actor binds ITSELF: being bound marks it as waiting on a device, which
 # the deadlock detector counts, and only an actor changes its own mark.
-# Requests are (from, kind, src): kind 1 binds, 2 unbinds.
+# Requests are (from, kind, src): kind 1 binds, 2 unbinds. The router's mailbox
+# takes those and the bare source numbers C posts.
 
-sysIrqBind : unsafe Int -> Int -> Unit .
+# The interrupt router and the log actor are known to C by their bare words, and
+# each reads messages of more than one type, so they hold handles as Int and use
+# the actor verbs through these. Nothing else in the prelude does.
+handleHere : unsafe Unit -> Int .
+handleHere u = Handle.ofMe (myself Unit).
+handleSend : unsafe Int -> a -> Result Unit String .
+handleSend who m = send (Handle.toActor who) m.
+handleTake : unsafe Int -> a .
+handleTake self = receive (Handle.toSelf self).
+handleFrom : unsafe Int -> Int -> a .
+handleFrom self who = receiveFrom (Handle.toSelf self) (Handle.toActor who).
+handleYield : unsafe Int -> a .
+handleYield self = yield (Handle.toSelf self).
+
+sysIrqBind : unsafe Int -> Self Int -> Unit .
 sysIrqBind src target =
-  me = myself 0;
-  _ = case target == me of True -> Unit | False -> error "Sys.irqBind: an actor binds itself";
+  me = handleHere Unit;
+  _ = case Handle.ofSelf target == me of True -> Unit | False -> error "Sys.irqBind: an actor binds itself";
   _ = case src >= 1 of True -> Unit | False -> error "Sys.irqBind: irq out of range";
   _ = Sys.irqTarget 1;
   _ = irqAsk me 1 src;
@@ -150,7 +165,7 @@ sysIrqBind src target =
 # order, so whatever it handed over before the unbind is already queued
 sysIrqUnbind : unsafe Int -> Bool .
 sysIrqUnbind src =
-  me = myself 0;
+  me = handleHere Unit;
   _ = case src >= 1 of True -> Unit | False -> error "Sys.irqUnbind: irq out of range";
   irqUnbound (irqAsk me 2 src).
 irqUnbound : Int -> Bool .
@@ -166,14 +181,14 @@ irqAsk : unsafe Int -> Int -> Int -> Int .
 irqAsk me kind src =
   r = irqRouterOf me;
   _ = irqSendSure me r (me, kind, src);
-  receiveFrom me r.
+  handleFrom me r.
 
 irqSendSure : unsafe Int -> Int -> a -> Unit .
-irqSendSure me who m = case send who m of
+irqSendSure me who m = case handleSend who m of
     Ok u -> Unit
   | Err why -> (case why == "dead actor" of
       True -> error "Sys.irqBind: the interrupt router has ended"
-    | False -> yield me >> irqSendSure me who m).
+    | False -> handleYield me >> irqSendSure me who m).
 
 irqRouterOf : unsafe Int -> Int .
 irqRouterOf me = irqRouterHave me (Sys.irqRouter Unit).
@@ -181,19 +196,19 @@ irqRouterHave : unsafe Int -> Int -> Int .
 irqRouterHave me r = case r == 0 of False -> r | True -> irqRouterStart me.
 irqRouterStart : unsafe Int -> Int .
 irqRouterStart me =
-  c = spawnCap 1 64 (fn self -> irqRouteStart me self);
+  c = Handle.ofActor (spawnCap 1 64 (fn self -> irqRouteStart me (Handle.ofSelf self)));
   case Sys.irqInstall c of
     True -> irqSendSure me c 1 >> c
   | False -> irqSendSure me c 0 >> Sys.irqRouter Unit.
 
 irqRouteStart : unsafe Int -> Int -> Unit .
-irqRouteStart spawner self = case receiveFrom self spawner of
+irqRouteStart spawner self = case handleFrom self spawner of
     1 -> irqRoute self Nil
   | _ -> Unit.
 
 irqRoute : unsafe Int -> List (Int, Int) -> a .
 irqRoute self tab =
-  m = receive self;
+  m = handleTake self;
   case m of
     (from, kind, src) -> irqRouteReq self tab m from kind src
   | src -> irqRouteSrc self tab src.
@@ -236,15 +251,15 @@ irqHandTo self who src = case Sys.irqDeliver who src of
     Ok u -> True
   | Err why -> (case why == "dead actor" of
       True -> False
-    | False -> yield self >> irqHandTo self who src).
+    | False -> handleYield self >> irqHandTo self who src).
 
 # a reply is not lost to a full mailbox; a binder that has ended gets none
 irqReply : unsafe Int -> Int -> Int -> Unit .
-irqReply self who n = case send who n of
+irqReply self who n = case handleSend who n of
     Ok u -> Unit
   | Err why -> (case why == "dead actor" of
       True -> Unit
-    | False -> yield self >> irqReply self who n).
+    | False -> handleYield self >> irqReply self who n).
 
 irqOwner : (tab : List (Int, Int) | measure tab) -> Int -> Int .
 irqOwner tab src = case tab of
@@ -285,36 +300,36 @@ logErr line = logPut 2 line.
 
 logPut : unsafe Int -> String -> Unit .
 logPut sev line =
-  me = myself 0;
+  me = handleHere Unit;
   logPutTo me (loggerOf me) sev line.
 # a put is answered once the line is kept and echoed, so a line logged just
 # before an exit or a panic still reaches the console, in order with the
 # caller's own prints
 logPutTo : unsafe Int -> Int -> Int -> String -> Unit .
-logPutTo me r sev line = case send r (me, 1, sev, line) of
-    Ok u -> (case receiveFrom me r of _ -> Unit)
+logPutTo me r sev line = case handleSend r (me, 1, sev, line) of
+    Ok u -> (case handleFrom me r of _ -> Unit)
   | Err why -> (case why == "dead actor" of
       True -> Sys.logStage sev line
-    | False -> yield me >> logPutTo me r sev line).
+    | False -> handleYield me >> logPutTo me r sev line).
 
 # an ask of a log actor that has ended is answered with the empty value (the
 # lines since then went C's way, staged and echoed, and are not kept); it is
 # not a reason to halt the program that asked.  `fallback` is that answer.
 logAsk : unsafe Int -> Int -> a -> a .
 logAsk kind sev fallback =
-  me = myself 0;
+  me = handleHere Unit;
   r = loggerOf me;
-  case send r (me, kind, sev, "") of
+  case handleSend r (me, kind, sev, "") of
     Ok u -> logAnswer me r
   | Err why -> (case why == "dead actor" of
       True -> fallback
-    | False -> yield me >> logAsk kind sev fallback).
+    | False -> handleYield me >> logAsk kind sev fallback).
 
 # The public logging API returns owned values, including a snapshot passed
 # whole to another function. Do not make callers discharge a hidden receive.
 logAnswer : unsafe Int -> Int -> a .
 logAnswer me r =
-  m = receiveFrom me r;
+  m = handleFrom me r;
   v = keep m;
   _ = drop m;
   v.
@@ -339,17 +354,17 @@ loggerHave : unsafe Int -> Int -> Int .
 loggerHave me r = case r == 0 of False -> r | True -> loggerStart me.
 loggerStart : unsafe Int -> Int .
 loggerStart me =
-  c = spawnCap 1 64 (fn self -> logStart me self);
+  c = Handle.ofActor (spawnCap 1 64 (fn self -> logStart me (Handle.ofSelf self)));
   case Sys.logInstall c of
     True -> logGo me c 1 >> c
   | False -> logGo me c 0 >> Sys.logger Unit.
 logGo : unsafe Int -> Int -> Int -> Unit .
-logGo me c go = case send c go of
+logGo me c go = case handleSend c go of
     Ok u -> Unit
-  | Err why -> yield me >> logGo me c go.
+  | Err why -> handleYield me >> logGo me c go.
 
 logStart : unsafe Int -> Int -> Unit .
-logStart spawner self = case receiveFrom self spawner of
+logStart spawner self = case handleFrom self spawner of
     1 -> logServe self (LogState [(0, Nil), (0, Nil), (0, Nil), (0, Nil)] 64 0 0 0 0)
   | _ -> Unit.
 
@@ -361,7 +376,7 @@ logServe self st =
   Vector.Lin.free buffer.
 logStep : unsafe Int -> LogSt -> Vector 1 Int -> (Bool, LogSt, Vector 1 Int) .
 logStep self st buffer =
-  m = receive self;
+  m = handleTake self;
   (from, kind, sev, text) = m;
   _ = drop m;
   st2 = logStaged st (Sys.logStaged Unit);
@@ -444,11 +459,11 @@ logPrefix sev = case sev of
   | _ -> "[log] ".
 
 logReply : unsafe Int -> Int -> a -> Unit .
-logReply self who v = case send who v of
+logReply self who v = case handleSend who v of
     Ok u -> Unit
   | Err why -> (case why == "dead actor" of
       True -> Unit
-    | False -> yield self >> logReply self who v).
+    | False -> handleYield self >> logReply self who v).
 
 Sys = Struct {
   irqBind = fn src target -> sysIrqBind src target,
@@ -489,27 +504,47 @@ parWorker self =
 # the next state.  Replies may reference anything -- send deep-copies.  The
 # state may not hold a Vector (Sys.loop refuses it by name).
 
-serve : unsafe Int -> (st -> q -> st) -> st -> a.
+serve : unsafe Self q -> (st -> q -> st) -> st -> a.
 serve self h st =
   _ = Sys.loop st (serveTurn self h);
   error "serve: the loop ended".
-serveTurn : unsafe Int -> (st -> q -> st) -> st -> (Bool, st).
+serveTurn : unsafe Self q -> (st -> q -> st) -> st -> (Bool, st).
 serveTurn self h st = (True, h st (receive self)).
 
-# the calling half, on std/actor call's wire.  The request is a constructor
+# `@Query.mailbox`: a message type as a value, which the compiler writes as the
+# type's hash and name and a function that answers it (Frontend/Paths.hs). The
+# function only fixes the type: it is never called.
+mailboxAs : String -> (a -> q) -> Mailbox q .
+mailboxAs text _ = Handle.toMailbox text.
+
+# The running actor's own address and mailbox at the type of what it is answered
+# with (read only by sender), and the actor a request was passed on to. Unmarked:
+# these are the casts' one place here, so a caller of `ask` is not asked to vouch
+# for them (Safety.hs assertedInverses).
+handleOwn : Me -> Actor r .
+handleOwn me = Handle.toActor (Handle.ofMe me).
+handleBox : Me -> Self r .
+handleBox me = Handle.toSelf (Handle.ofMe me).
+handleNext : Int -> Actor q .
+handleNext who = Handle.toActor who.
+
+# the calling half, on std/typedactor call's wire.  The request is a constructor
 # without its last field, the Reply: `ask me a Count`, `ask me a (Get k)`.  It
 # waits for room in a full mailbox, skips an answer to an earlier request, and
 # ends the program if the service is gone.
-ask : unsafe Int -> Int -> (Reply r -> q) -> r.
+ask : unsafe Me -> Actor q -> (Reply r -> q) -> r.
 ask me a request =
   id = Sys.nextId Unit;
-  m = request (Handle.toReply (me, id, a));
+  m = request (Handle.toReply (Handle.ofMe me, id, Handle.ofActor a));
+  # `me` is the running actor: its own mailbox, read only for the answers of
+  # whoever holds the request, (id, r) because only `call`s and `ask`s make a Reply
+  inbox = handleBox me;
   _ = Sys.loop Unit (fn _ -> case send a m of
       Ok u -> (False, u)
-    | Err why -> if why == "mailbox full" then _ = yield me; (True, Unit) else error "ask: {why}");
+    | Err why -> if why == "mailbox full" then _ = yield inbox; (True, Unit) else error "ask: {why}");
   case Sys.loop (a, Err "") (fn st ->
     (holder, _) = st;
-    case receiveFromRes me holder of
+    case receiveFromRes inbox holder of
         Err why -> (False, (holder, Err why))
       | Ok answer ->
           (rid, r) = answer;
@@ -517,23 +552,23 @@ ask me a request =
           _ = drop answer;
           if rid >= 0 then (rid != id, (holder, v)) else
           # passed on (std/typedactor passOn): who answers is the next message
-          case receiveFromRes me holder of
+          case receiveFromRes (handleBox me) holder of
               Err why -> (False, (holder, Err why))
-            | Ok next -> (True, (if rid == 0 - id then next else holder, v))) of
+            | Ok next -> (True, (if rid == 0 - id then handleNext next else holder, v))) of
       (_, Ok r) -> r
     | (_, Err why) -> error "ask: {why}".
 
 par2 h f a g b =
-  me = myself 0;
+  me = myself Unit;
   w = spawnOn h parWorker;
-  _ = case send w (me, f, a) of
+  _ = case send w (handleOwn me, f, a) of
       Ok u -> u
     | Err why -> _ = kill w; error "par2 admission: {why}";
   rb = g b;
   # the worker's reply is a received root: its payload is KEPT into this
   # actor's pool and the root dropped, so the pair outlives the turn that
   # received it whatever the caller's loop shape
-  case receiveFromRes me w of
+  case receiveFromRes (handleBox me) w of
       Ok message -> (case message of
           Ok ra -> owned = keep ra; _ = drop message; (owned, rb)
         | Err why -> error "par2 worker: {why}")
@@ -544,7 +579,7 @@ par2 h f a g b =
 Par.claim : Int -> Int .
 Par.finish : Unit -> Unit .
 
-Par.worker : Int -> (Int -> Unit) -> Int .
+Par.worker : Int -> (Self q -> Unit) -> Actor q .
 Par.abort : Unit -> Unit .
 Par.health : Unit -> Result Unit String .
 
@@ -556,8 +591,8 @@ parMapSubmitted result worker =
   case result of
       Ok u -> worker
     | Err why -> _ = Par.abort Unit; error "parMap admission: {why}".
-parMapAnswer : unsafe Int -> Int -> a .
-parMapAnswer me worker = case receiveFromNow me worker of
+parMapAnswer : unsafe Me -> Actor q -> a .
+parMapAnswer me worker = case receiveFromNow (handleBox me) worker of
     Ok msg -> value = keep msg; _ = drop msg; value
   | Err why -> (if why == "empty" then (case Par.health Unit of
          Ok u -> _ = Sys.sleepUs 50; parMapAnswer me worker
@@ -568,26 +603,26 @@ parMapReply parent chunkFn chunk u = case send parent (chunkFn chunk) of
   | Err why -> error "parMap reply: {why}".
 parMapHart offset = (hartId 0 + offset) % Sys.harts Unit.
 
-parMapList : unsafe (a -> Int) -> (Int -> a -> (b, a)) -> (a -> c) -> (d -> c -> c) -> a -> c .
+parMapList : unsafe (a -> Int) -> (Int -> a -> (a, a)) -> (a -> b) -> (b -> b -> b) -> a -> b .
 parMapList length splitAt mapChunk append xs | Sys.harts Unit == 1 = mapChunk xs.
 parMapList length splitAt mapChunk append xs =
   n = length xs;
   lanes = Par.claim n;
   if lanes < 2 then mapChunk xs else
-    result = parListChunks splitAt mapChunk append (myself 0) xs n lanes (parMapHart 1) Nil;
+    result = parListChunks splitAt mapChunk append (myself Unit) xs n lanes (parMapHart 1) Nil;
     _ = Par.finish Unit;
     result.
 
 # Both wait on worker actors' answers: their time is the workers', not theirs.
-parListChunks : unsafe (Int -> z -> (c, z)) -> (z -> a) -> (b -> a -> a) -> Int -> z -> Int -> Int -> Int -> List Int -> a .
+parListChunks : unsafe (Int -> z -> (z, z)) -> (z -> a) -> (a -> a -> a) -> Me -> z -> Int -> Int -> Int -> List (Actor (Actor a, z -> a, z)) -> a .
 parListChunks splitAt mapChunk append me xs n lanes offset jobs =
   if lanes == 1 then parListJoin append me jobs (mapChunk xs) else
     count = n / lanes;
     (chunk, rest) = splitAt count xs;
     worker = Par.worker offset parMapService;
-    _ = parMapSubmitted (send worker (me, mapChunk, chunk)) worker;
+    _ = parMapSubmitted (send worker (handleOwn me, mapChunk, chunk)) worker;
     parListChunks splitAt mapChunk append me rest (n - count) (lanes - 1) ((offset + 1) % Sys.harts Unit) (worker :: jobs).
-parListJoin : unsafe (e -> d -> d) -> Int -> List Int -> d -> d .
+parListJoin : unsafe (e -> d -> d) -> Me -> List (Actor q) -> d -> d .
 parListJoin append me Nil tail = tail.
 parListJoin append me (worker :: jobs) tail = parListJoin append me jobs (append (parMapAnswer me worker) tail).
 
@@ -607,19 +642,19 @@ parVectorRun chunkFn join v =
   (n, input) = Vector.Lin.len v;
   lanes = Par.claim n;
   if lanes < 2 then chunkFn input else
-    result = parVectorChunks chunkFn join (myself 0) input n lanes (parMapHart 1) Nil;
+    result = parVectorChunks chunkFn join (myself Unit) input n lanes (parMapHart 1) Nil;
     _ = Par.finish Unit;
     result.
 
-parVectorChunks : unsafe (Vector 1 a -> b) -> (b -> b -> b) -> Int -> Vector 1 a -> Int -> Int -> Int -> List Int -> b .
+parVectorChunks : unsafe (Vector 1 a -> b) -> (b -> b -> b) -> Me -> Vector 1 a -> Int -> Int -> Int -> List (Actor (Actor b, Vector 1 a -> b, Vector 1 a)) -> b .
 parVectorChunks chunkFn join me v n lanes offset jobs =
   if lanes == 1 then parVectorJoin join me jobs (chunkFn v) else
     count = n / lanes;
     (chunk, input) = Par.splitTail count v;
     worker = Par.worker offset parMapService;
-    _ = parMapSubmitted (sendLinear worker (me, chunkFn, chunk)) worker;
+    _ = parMapSubmitted (sendLinear worker (handleOwn me, chunkFn, chunk)) worker;
     parVectorChunks chunkFn join me input (n - count) (lanes - 1) ((offset + 1) % Sys.harts Unit) (worker :: jobs).
-parVectorJoin : unsafe (m -> n -> m) -> Int -> List Int -> m -> m .
+parVectorJoin : unsafe (m -> n -> m) -> Me -> List (Actor q) -> m -> m .
 parVectorJoin join me Nil output = output.
 parVectorJoin join me (worker :: jobs) output =
   parVectorJoin join me jobs (join output (parMapAnswer me worker)).

@@ -516,6 +516,13 @@ renameTops env qh tops = concatMap top tops
           isUpper (head' root),
           Just qualified <- reSelf env root ->
             SApp (SVar "Path") (SStrI [SegStr (qualified ++ fields)])
+        -- `@Store.Query.mailbox`, `@Store.Model.field`: the type of a `use`d module
+        | (alias, '.' : rest) <- break (== '.') p,
+          (named, fields) <- break (== '.') rest,
+          isUpper (head' named),
+          M.member alias (reAliases env),
+          qualified <- refCon env S.empty (alias ++ "." ++ named) ->
+            SApp (SVar "Path") (SStrI [SegStr (qualified ++ fields)])
       SApp f a -> SApp (expr bound f) (expr bound a)
       SLam ps b -> SLam ps (expr (foldr S.insert bound ps) b)
       SBlock ss e ->

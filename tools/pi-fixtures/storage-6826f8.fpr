@@ -37,7 +37,7 @@ main = case Sys.args Unit of
   | ["max"] -> print (edge 4611686018427387902)
   | ["escape"] -> print (keep (escape 3))
   | ["closure"] -> f = closure 3; print (keep (f True))
-  | ["actor"] -> me = myself 0; a = spawn (child me); _ = send a 3; print (keep (receiveFrom me a))
+  | ["actor"] -> here = myself Unit; me = handleBox here; a = spawn (child (handleOwn here)); _ = send a 3; print (keep (receiveFrom me a))
   | ["eight"] -> print (full 3) | ["over"] -> print (outOfRange 3)
   | ["wide"] -> print (sharedWide 4)
   | ["heap"] -> print (boxed 3)

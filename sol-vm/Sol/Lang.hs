@@ -271,6 +271,9 @@ qualifyUses aliases = map top
       o -> o
     re = transformEP step rp
     step bs e = case e of
+      -- `@Store.Query.mailbox`: the type of a `use`d module, as in a signature
+      SApp (SVar "Path") (SStrI [SegStr p])
+        | (_, '.' : c : _) <- break (== '.') p, isUpper c -> SApp (SVar "Path") (SStrI [SegStr (retgt p)])
       SProj (SVar m) (f : rest)
         | Just canon <- M.lookup m aliases,
           not (S.member m bs) ->

@@ -78,12 +78,12 @@ stamp secs =
 # of receiveWithin costs the loop's two entry cells once, which the runtime
 # recycles when it returns (docs/2026-10-19-STD-SUITE-REPAIRS.md).  Drop the
 # message when you have read it, as after any receive.
-receiveWithin : Int -> Int -> O.Option a .
-receiveWithin ms me =
+receiveWithin : Int -> Self a -> O.Option a .
+receiveWithin ms self =
   deadline = Sys.timeUs Unit + ms * 1000;
   (_, res) = Sys.loop (100, O.None) (fn st ->
     (wait, _) = st;
-    case receiveNow me of
+    case receiveNow self of
       Ok m -> (False, (wait, O.Some m))
     | Err _ -> (if Sys.timeUs Unit >= deadline then (False, (wait, O.None))
         else _ = Sys.sleepUs wait; (True, (if wait >= 5000 then 5000 else wait * 2, O.None))));

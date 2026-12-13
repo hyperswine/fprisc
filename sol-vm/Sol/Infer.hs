@@ -37,24 +37,17 @@ solProf =
       ipTopEvals = True,
       ipPathStr = True,
       ipVectorLayouts = False,
-      ipMat4 = False,
-      ipScoped = Nothing
+      ipMat4 = False
     }
 
 -- Keep inferred ownership alongside the rewritten program. Unannotated
 -- bindings need the same ownership checks as explicitly signed bindings.
-inferResult :: Maybe (Name -> Bool) -> Sigs -> Structs -> [STop] -> InferenceResult
-inferResult = inferTopsResult Nothing . typedProf
-
--- With a predicate, typed actor handles (Infer.Handles) in every definition
--- but those it names, as native has them; Nothing is the Int table alone.
-typedProf :: Maybe (Name -> Bool) -> IProf
-typedProf keepsInt = solProf {ipScoped = fmap (\keeps -> (not . keeps, verbs)) keepsInt}
-  where verbs = M.intersection typedHandles solBuiltins
+inferResult :: Sigs -> Structs -> [STop] -> InferenceResult
+inferResult = inferTopsResult Nothing solProf
 
 -- Session snapshots are opt-in and only supported by this profile.
-inferSession :: Maybe (Name -> Bool) -> Maybe CheckedDefinitions -> Sigs -> Structs -> [STop] -> (InferenceResult, Maybe CheckedDefinitions, Int)
-inferSession keepsInt old = inferTopsSession True old Nothing (typedProf keepsInt)
+inferSession :: Maybe CheckedDefinitions -> Sigs -> Structs -> [STop] -> (InferenceResult, Maybe CheckedDefinitions, Int)
+inferSession old = inferTopsSession True old Nothing solProf
 
 -- names the checker types without the prelude (Sol.Slice keeps any
 -- prelude definition that would shadow one)
@@ -66,8 +59,10 @@ builtinNames = M.keys solBuiltins
 -- Num.* takes and answers F64, and the F64.*/F32.* surface exists. Since
 -- step 2 this is the only table: mixing Int and F64 is a type error.
 solBuiltins :: TEnv
-solBuiltins = M.union strict legacyTable
+solBuiltins = M.unions [strict, handles, legacyTable]
   where
+    -- the actor shim (VM.hs): the native types, less two verbs it does not have
+    handles = foldr M.delete typedHandles ["receiveRes", "receiveNow"]
     f1 = mono (TFn tF64 tF64)
     f2 = mono (TFn tF64 (TFn tF64 tF64))
     g1 = mono (TFn tF32 tF32)
@@ -195,34 +190,19 @@ legacyTable =
       -- so both are maximally generic — the same stance `stat` already took.
       ("read", scheme [0, 1] (TFn (sv 0) (sv 1))),
       ("write", scheme [0, 1] (TFn (sv 0) (TFn (sv 1) tUnit))),
-      -- the actor shim (VM.hs): same schemes as the AOT tier's table
-      ("send", scheme [0] (TFn tInt (TFn (sv 0) (tcon "Result" [tUnit, tStr])))),
-      ("sendLinear", scheme [0] (TFn tInt (TFn (sv 0) (tcon "Result" [tUnit, tStr])))),
-      ("sendFrozen", scheme [0] (TFn tInt (TFn (sv 0) (tcon "Result" [tUnit, tStr])))),
-      ("receive", scheme [0] (TFn tInt (sv 0))),
-      ("receiveFrom", scheme [0] (TFn tInt (TFn tInt (sv 0)))),
-      ("receiveFromRes", scheme [0] (TFn tInt (TFn tInt (tcon "Result" [sv 0, tStr])))),
-      ("receiveFromNow", scheme [0] (TFn tInt (TFn tInt (tcon "Result" [sv 0, tStr])))),
-      ("receiveUntil", scheme [0] (TFn tInt (TFn tInt (tcon "Option" [sv 0])))),
-      ("receiveFromUntil", scheme [0] (TFn tInt (TFn tInt (TFn tInt (tcon "Result" [sv 0, tStr]))))),
       ("Sys.nextId", mono (TFn tUnit tInt)),
-      ("spawn", scheme [0] (TFn (TFn tInt (sv 0)) tInt)),
+      ("Sys.actorAccept", mono (TFn tInt (TFn tStr tBool))),
+      ("Sys.actorAccepts", mono (TFn tInt tStr)),
       -- the mailbox policy (spawnCap) and placement are accepted and
       -- ignored here: the shim's actors are Haskell threads with
       -- unbounded queues (docs/2026-09-07-MAILBOX.md)
-      ("spawnCap", scheme [0] (TFn tInt (TFn tInt (TFn (TFn tInt (sv 0)) tInt)))),
-      ("spawnCapOn", scheme [0] (TFn tInt (TFn tInt (TFn tInt (TFn (TFn tInt (sv 0)) tInt))))),
-      ("spawnOn", scheme [0] (TFn tInt (TFn (TFn tInt (sv 0)) tInt))),
-      ("spawnHeap", scheme [0] (TFn tInt (TFn (TFn tInt (sv 0)) (tcon "Result" [tInt, tStr])))), -- grant always Ok, not enforced (VM.hs)
-      ("Sys.spawnApp", scheme [0] (TFn (TFn tInt (sv 0)) tInt)),
       ("timeNow", scheme [0] (TFn (sv 0) tInt)),
       -- `x = > e.`: the committed result of a statement (Frontend.Parser.resultDecl)
       ("Stmt.result", scheme [0] (TFn tInt (TFn (TFn tUnit (sv 0)) (sv 0)))),
       ("Sys.memInfo", mono (TFn tInt (tList tInt))),
-      ("myself", mono (TFn tInt tInt)),
       -- Typed actor handles (std/typedactor; docs/2026-12-02-TYPED-ACTORS-PROPOSAL.md).
-      -- A handle is the Int the runtime gives out and a `Reply` is the pair
-      -- (caller, request id): these change the type only and are the
+      -- A handle is the Int the runtime gives out and a `Reply` is the triple
+      -- (caller, request id, holder): these change the type only and are the
       -- identity (VM/Actors.hs). `to*` is the library's word that the
       -- mailbox holds that type; programs use std/typedactor instead.
       ("Handle.toActor", scheme [0] (TFn tInt (tcon "Actor" [sv 0]))),
@@ -233,12 +213,12 @@ legacyTable =
       ("Handle.ofMe", mono (TFn (tcon "Me" []) tInt)),
       ("Handle.toAny", mono (TFn tInt (tcon "AnyActor" []))),
       ("Handle.ofAny", mono (TFn (tcon "AnyActor" []) tInt)),
+      ("Handle.toMailbox", scheme [0] (TFn tStr (tcon "Mailbox" [sv 0]))),
+      ("Handle.ofMailbox", scheme [0] (TFn (tcon "Mailbox" [sv 0]) tStr)),
       ("Handle.toReply", scheme [0] (TFn (TTupT [tInt, tInt, tInt]) (tcon "Reply" [sv 0]))),
       -- a message that owes an answer, from here on plain data (Frontend.Linearity)
       ("Handle.message", scheme [0] (TFn (sv 0) (sv 0))),
       ("Handle.ofReply", scheme [0] (TFn (tcon "Reply" [sv 0]) (TTupT [tInt, tInt, tInt]))),
-      ("yield", scheme [0] (TFn tInt (sv 0))),
-      ("kill", mono (TFn tInt tUnit)),
       ("drop", scheme [0] (TFn (sv 0) tUnit)),
       ("keep", scheme [0] (TFn (sv 0) (sv 0))),
       ("device", scheme [0] (TFn tStr (sv 0))),

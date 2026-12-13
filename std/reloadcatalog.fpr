@@ -23,7 +23,7 @@ parseRows name ls acc count = case ls of
             else
               parseRows name rest acc count
         | _ -> Err "watch: malformed publication row").
-# Feed these onto MV.eventsPort; the runner delivers them at event boundaries.
+# Post these to MV.eventsPort; the runner delivers them at event boundaries.
 event (Candidate info _) = MV.EReload info.
 image (Candidate _ path) = path.
 identity (Candidate info _) = info.

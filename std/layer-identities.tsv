@@ -114,3 +114,4 @@ b3:37f429dd4dace29f075bf3dd1e7f7b24	reload	extbase	0.19.0-dev
 b3:8a6a9a1bfbf4767bd9d936368855af9f	reloadcatalog	extbase	0.19.0-dev
 b3:37ad6edd600be35e8ec1f5be535980bd	termapp	extbase	0.19.0-dev
 b3:01c68d36c834c21adfaa159382baf76b	watch	extbase	0.19.0-dev
+b3:c37c2d684cdb2f78cde60a85ae4774c9	os	base	0.24.0-dev

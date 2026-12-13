@@ -1,0 +1,95 @@
+# Only typed actor handles: typed actors, phase T4
+
+Kind: record of work, and how to move a program. Design:
+[typed actors proposal](2026-12-02-TYPED-ACTORS-PROPOSAL.md). Before it:
+[T3](2026-12-13-TYPED-ACTORS-T3.md), whose table says how to move a program that
+calls a handle `Int`.
+
+Three changes, for `fpr` and for Sol. **The first two break programs.** The owner
+chose each of them on 13 December 2026: no release with both kinds of handle, one
+answer checked at compile time, and the message type recorded beside the actor.
+
+1. **The `Int` handles are gone**, and `FPR_UNTYPED_ACTORS` with them. The
+   compiler has one table of actor builtins (`compiler/Infer/Handles.hs`).
+2. **A request is answered exactly once.** `Reply r` is linear.
+3. **A handle whose type was lost can be checked**, with `register` and `check`.
+
+QOS, its shell and the app repositories have not been moved. They must be, before
+they take the version that has this.
+
+## A request is answered exactly once
+
+`T.reply to v`, `T.replySure`, `T.passOn self to b request` (another actor answers)
+and `T.answerAside self to work` (a new one does) each use it. Twice, or on some path not at all, is an error that says so:
+
+> linear variable 'to' used 0 time(s), expected exactly 1. A request is answered
+> exactly once: reply to it, pass it on, or give it up with std/typedactor's
+> `unanswered`
+
+A message that holds a `Reply` is linear too, so dropping a request whole
+(`| _ -> st`) is refused. `T.unanswered request` gives it up on purpose; the caller
+waits until its deadline or the actor's end. `T.later to` keeps one past its turn, in
+a state or a collection; from there on answering it once is the program's to get
+right, and `T.now` gives it back.
+
+An answer names who may give it: at run time a `Reply` is (caller, request id,
+holder), and `passOn` tells the caller the new holder. So a call that was
+passed on ends when the **new** holder dies. That was T0's "not caught" list.
+
+## A handle whose type was lost
+
+`AnyActor` is an address whose message type is not known: what `std/supervisor`
+keeps, or what QOS finds under a name.
+
+```
+Query = Type (Get Int (Reply Int) | Stop).
+who = T.register @Query.mailbox a.          # records it; answers an AnyActor
+case T.check @Query.mailbox who of
+    Ok a -> T.call me a (Get 1)
+  | Err why -> ...
+```
+
+`check` answers `Err "unknown"` for an actor nobody registered,
+`Err "actor accepts Print, not Query"`, or `Err "actor accepts another Query: its
+constructors differ"`. To register one actor with two types is a panic.
+
+`@Query.mailbox` is the message type as a value, a `Mailbox Query`. The proposal's
+`check` took the handle alone; it needs something to compare with, so the type is
+named. The compiler writes a hash of the declaration: the type's name, constructors
+and fields, and those of every type it names. Two programs that declare the same
+`Query` agree, wherever the declaration stands. A type with parameters is refused;
+declare the message type without them. A `use`d module's type is
+`@Store.Query.mailbox` (and its codec `@Store.Msg`, which native programs could
+not name before).
+
+The record is a table beside the actors, filled only by `register`. An actor that
+is not registered costs nothing. An entry stays after its actor ends (an
+actor's block is never used again), so register services, not one actor per
+request.
+
+## The std services
+
+| module | now |
+|---|---|
+| `std/actor` | takes `Me` and `Actor q`; a request carries the caller's address, `Actor (Int, r)`, from `answersTo me`. `session` and `sessionCallUntil` are gone |
+| `std/typedactor` | `callUntil deadline me a req`; `openSession`, `callVia`, `closeSession` for many calls through one helper; `register`, `check`, `untyped` |
+| `std/clock` | `receiveWithin ms self` |
+| `std/supervisor` | `child name body`, `named @Q.mailbox name body`, `namedWith cap ...`; `lookup me sup @Q.mailbox name` answers a `Result (Actor Q) String` |
+| `std/readiness`, `std/poller` | no `Int` in their types |
+| `std/mvu` | a renderer is an `Actor (Rv st vs)` and answers with `T.reply`; `input` is an `Option`; `SPort` and `SEvents` name actors made with `spawn MV.port` and `spawn MV.eventsPort`; `svcCall` takes a request that ends in a `Reply`. The input calls without a deadline, which nothing here used, are gone |
+
+QOS uses `session` in five files; `openSession` and `callVia` replace it.
+
+## What is not caught
+
+- A `Self` captured by a function that another actor runs.
+- `T.unsafeFromInt`, `T.untyped` and the `Handle.*` casts are somebody's word.
+- A pinned std module from before this keeps its source, which says `Int`, and does
+  not compile. Repin with the compiler move.
+
+## How it was checked
+
+`tests/sol-checks/typed-handles.sol` (every std module in one program, the refusals
+by `fpr` and Sol, message types across modules), `tests/conformance/actor-check.fpr`,
+`typed-actor-*` and `reply-*`, and the converted tests of each service. The ESP-IDF
+and Pi programs are type-checked only: no hardware run was made.

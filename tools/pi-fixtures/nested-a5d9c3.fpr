@@ -41,6 +41,6 @@ main = case Sys.args Unit of
   | ["inner"] -> print (escapeInner 7)
   | ["outer"] -> print (outer 7)
   | ["closure"] -> print (funRead 7)
-  | ["actor"] -> me = myself 0; a = spawn (child me); b = spawn (child me); _ = send a 7; _ = send b 17;
+  | ["actor"] -> here = myself Unit; me = handleBox here; a = spawn (child (handleOwn here)); b = spawn (child (handleOwn here)); _ = send a 7; _ = send b 17;
       x = receiveFrom me a; y = receiveFrom me b; _ = print (keep x); print (keep y)
   | _ -> error "unknown case".

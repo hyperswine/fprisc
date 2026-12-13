@@ -1,6 +1,6 @@
 # A pinned std module resolved from the .fpr store is classified by its hash's
-# row in std/layer-identities.tsv: this blob is std/actor (Base) as of
-# 0.19.0-dev, and its working file vendor/actor.fpr is gone. Refused.
+# row in std/layer-identities.tsv: this blob is std/os (Base) as of
+# 0.24.0-dev, and its working file vendor/os.fpr is gone. Refused.
 profile builtin.
-A = use "vendor/actor#b3:5261c9c481336091a198374fbe6dc5e1".
+A = use "vendor/os#b3:c37c2d684cdb2f78cde60a85ae4774c9".
 main = 1.

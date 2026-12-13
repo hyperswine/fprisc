@@ -7,23 +7,22 @@
 # Run with one hart and with FPR_HARTS=4 (tests/sol-checks/std-golden.sol).
 AC = use "std/actor".
 T = use "std/typedactor".
-i a = T.toInt a. # std/actor's calls take Int handles
 
 check ok why = if ok then Unit else error "timedrecv: {why}".
 quiet self = _ = receive self; _ = receive self; Unit.
 # (to, ms, v): sleep ms, then send v
 later self = (to, ms, v) = receive self; _ = Sys.sleepUs (ms * 1000); _ = send to v; Unit.
 # a correlated service on any hart
-doubler : unsafe Self (Int, Int, Int) -> a .
+doubler : unsafe Self (Actor (Int, Int), Int, Int) -> a .
 doubler self = m = receive self; (from, id, q) = m; _ = AC.reply (from, id) (q * 2); doubler self.
 # answers after ms: (from, id, (ms, q))
-slow : unsafe Self (Int, Int, (Int, String)) -> a .
+slow : unsafe Self (Actor (Int, String), Int, (Int, String)) -> a .
 slow self = m = receive self; (from, id, (ms, q)) = m; _ = Sys.sleepUs (ms * 1000); _ = AC.reply (from, id) q; slow self.
 # a stale reply (id 0) first, then the real one
-staleFirst : unsafe Self (Int, Int, Int) -> a .
-staleFirst self = m = receive self; (from, id, q) = m; _ = send (Handle.toActor from) (0, 999); _ = Sys.sleepUs 5000; _ = AC.reply (from, id) 7; staleFirst self.
+staleFirst : unsafe Self (Actor (Int, Int), Int, Int) -> a .
+staleFirst self = m = receive self; (from, id, q) = m; _ = send from (0, 999); _ = Sys.sleepUs 5000; _ = AC.reply (from, id) 7; staleFirst self.
 # keeps sending stale replies until killed
-flood self = (from, id, q) = receive self; Sys.loop from (fn target -> (AC.sendSure (Handle.ofSelf self) target (0, "stale"), target)).
+flood self = (from, id, q) = receive self; Sys.loop from (fn target -> (AC.sendSure (T.me self) target (0, "stale"), target)).
 # sends a message to `to` every 2 ms, n times: traffic while someone waits
 chatter : unsafe Self (Actor Int, Int) -> Unit .
 chatter self = (to, n) = receive self; tick to n.
@@ -37,7 +36,7 @@ other = if harts 0 > 1 then 1 else 0.
 
 main = T.withMailbox (fn inbox ->
   address = T.address inbox;
-  me = i address;
+  me = T.me inbox;
   q = spawn quiet;
   # 1. queued: taken at once, also with an expired deadline (one poll, no park)
   _ = send address 5;
@@ -92,28 +91,28 @@ main = T.withMailbox (fn inbox ->
   # 7. std/actor: callUntil on the same hart and across harts
   s0 = spawnOn 0 doubler;
   s1 = spawnOn other doubler;
-  r0 = AC.callWithin 5000 me (i s0) 21;
-  r1 = AC.callWithin 5000 me (i s1) 22;
+  r0 = AC.callWithin 5000 me s0 21;
+  r1 = AC.callWithin 5000 me s1 22;
   _ = print "callUntil: {r0} {r1}";
   # 8. a reply in time / a reply too late (outcome unknown), then the late one is not read as the next answer
   sl = spawnOn other slow;
   t7 = Sys.uptimeMs Unit;
-  r2 = AC.callWithin 5000 me (i sl) (20, "in time");
+  r2 = AC.callWithin 5000 me sl (20, "in time");
   _ = check (elapsed t7 < 4000) "reply in time was late";
-  r3 = AC.callWithin 20 me (i sl) (200, "too late");
-  r4 = AC.callWithin 5000 me (i sl) (0, "next");
+  r3 = AC.callWithin 20 me sl (200, "too late");
+  r4 = AC.callWithin 5000 me sl (0, "next");
   _ = print "slow: {r2} | {r3} | {r4}";
   # 9. a stale reply is dropped, an unrelated event stays queued
   st = spawn staleFirst;
   (r5, ev) = T.withMailbox (fn events -> # empty by now, so it may take another type
     _ = send (T.address events) "event";
-    r5 = AC.callWithin 5000 me (i st) 0;
+    r5 = AC.callWithin 5000 me st 0;
     (r5, receiveFrom events (T.address events)));
   _ = print "stale dropped: {r5}, event kept: {ev}";
   # 10. a stream of stale replies cannot hold the caller past its budget
   fl = spawn flood;
   t8 = Sys.uptimeMs Unit;
-  r6 = AC.callWithin 20 me (i fl) 0;
+  r6 = AC.callWithin 20 me fl 0;
   _ = check (elapsed t8 < 2000) "stale stream held the caller";
   _ = kill fl;
   _ = T.withMailbox (fn stray -> drainAll stray fl 0);

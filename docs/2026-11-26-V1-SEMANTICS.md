@@ -468,9 +468,8 @@ Precedence, loosest first:
 - **[is] An actor** is made by `spawn f`, which answers its address, an
   `Actor q`; `f` receives the actor's own mailbox, a `Self q`, where `q` is the
   type of the messages it takes. `myself Unit` is the running actor, a `Me`. No
-  message type holds a `Self`. (Since 13 December 2026, phase T3 of
-  [typed actors](2026-12-13-TYPED-ACTORS-T3.md); `FPR_UNTYPED_ACTORS=1` keeps the
-  `Int` handles for one release.) `kill a` ends an actor with the reason "killed".
+  message type holds a `Self`. (Since 13 December 2026,
+  [typed actors](2026-12-13-TYPED-ACTORS-T4.md).) `kill a` ends an actor with the reason "killed".
 - **[is] `send a m : Result Unit String`** copies `m` into the receiver's
   mailbox and never waits. It answers `Ok`, or `Err "mailbox full"`,
   `Err "dead actor"`, `Err "message too large"`. Library code compares those
@@ -487,9 +486,10 @@ Precedence, loosest first:
   has ended. `receiveUntil me t` and `receiveFromUntil me a t` take an
   absolute deadline in milliseconds and answer `None` / `Err "deadline"`.
   Receiving on a handle that is not the current actor's ends the program.
-- **[is] A received message has no declared type;** it is whatever the
-  receiver's code uses it as. Core spec Q4 (typed `Actor msg`) changes this
-  and is not designed.
+- **[is] A message has the mailbox's type.** A `Reply r` in one is used exactly
+  once: answered, passed on, or given up by name. An address whose type was lost,
+  an `AnyActor`, gets it back from `check`, which compares the declaration the
+  actor was registered with. (Core spec Q4, done 13 December 2026.)
 - **[is] Supervision** is a library (`std/supervisor`): one monitor per child
   waits on it, restarts by strategy, and fails itself past a restart budget.
   `std/actor` adds request and reply with deadlines.

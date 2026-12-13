@@ -22,7 +22,7 @@ T = use "typedactor".
 wait : (Int -> Int) -> Self Int -> String .
 wait start self =
   slot = JobHost.new Unit;
-  _ = Sys.irqBind slot (T.toInt (T.address self));
+  _ = Sys.irqBind slot self;
   case start slot of
       0 -> _ = drop (T.take self); JobHost.result slot
     | _ -> _ = JobHost.result slot; "error\tthe job could not be queued (out of memory)".

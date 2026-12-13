@@ -18,5 +18,5 @@ main =
   _ = print "{ask me db (Get "a")} {ask me db (Get "z")} {ask me db Keys}";
   id = Sys.nextId Unit;
   _ = send db (Slow (Handle.toReply (Handle.ofMe me, id, T.toInt db)));
-  _ = print "gave up: {A.awaitReplyUntil (A.nowMs Unit + 10) (Handle.ofMe me) (T.toInt db) id}";
+  _ = print "gave up: {A.awaitReplyUntil (A.nowMs Unit + 10) me db id}";
   print "next: {ask me db (Get "b")}".

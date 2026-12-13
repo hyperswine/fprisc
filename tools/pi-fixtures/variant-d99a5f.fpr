@@ -36,6 +36,6 @@ main = case Sys.args Unit of
   | ["wide-fallback"] -> print (readBeyond 3)
   | ["mixed"] -> print (readMixed 1)
   | ["escape"] -> print (keep (packetA 2 2))
-  | ["actor"] -> me = myself 0; a = spawn (child me); _ = send a 4;
+  | ["actor"] -> here = myself Unit; me = handleBox here; a = spawn (child (handleOwn here)); _ = send a 4;
        p = receiveFrom me a; print (keep p)
   | _ -> error "unknown case".

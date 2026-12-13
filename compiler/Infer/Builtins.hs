@@ -43,7 +43,7 @@ scheme vs = Forall vs []
 -- messages carry any payload.
 builtinEnv :: TEnv
 builtinEnv =
-  M.fromList
+  M.union typedHandles $ M.fromList
     [ ("Addr.ofI64", mono (TFn tI64 (TC "Addr"))),
       ("Addr.toI64", mono (TFn (TC "Addr") tI64)),
       ("Addr.add", mono (TFn (TC "Addr") (TFn tInt (TC "Addr")))),
@@ -113,33 +113,16 @@ builtinEnv =
       -- raw MMIO (registers are Ints): read/write a device word
       ("read", mono (TFn tInt tInt)),
       ("write", mono (TFn tInt (TFn tInt tUnit))),
-      -- SMP actors: messages are polymorphic; an actor id is an Int.
-      -- send : Actor -> msg -> Unit ; receive : Actor -> msg
-      ("send", scheme [0] (TFn tInt (TFn (sv 0) (tcon "Result" [tUnit, tStr])))),
-      ("sendLinear", scheme [0] (TFn tInt (TFn (sv 0) (tcon "Result" [tUnit, tStr])))),
+      -- Actors: spawn, send, receive and the rest are in Infer.Handles.
       -- sendFrozen shares a deeply immutable message (ARC amendment 25 Nov
       -- 2026; across processes it copies). Its old name sendArc is gone
       -- (Infer.removedBuiltins says what to write instead).
-      ("sendFrozen", scheme [0] (TFn tInt (TFn (sv 0) (tcon "Result" [tUnit, tStr])))),
-      ("receive", scheme [0] (TFn tInt (sv 0))),
-      ("receiveRes", scheme [0, 1] (TFn tInt (tcon "Result" [sv 0, sv 1]))),
-      -- without waiting: Ok message | Err "empty" (the Err is static: asking allocates nothing)
-      ("receiveNow", scheme [0] (TFn tInt (tcon "Result" [sv 0, tStr]))),
-      ("receiveFromRes", scheme [0] (TFn tInt (TFn tInt (tcon "Result" [sv 0, tStr])))),
-      ("receiveFromNow", scheme [0] (TFn tInt (TFn tInt (tcon "Result" [sv 0, tStr])))),
-      -- the deadline-aware blocking receive (runtime/actors.c): park until a
-      -- message or the deadline (absolute Sys.uptimeMs milliseconds)
-      ("receiveUntil", scheme [0] (TFn tInt (TFn tInt (tcon "Option" [sv 0])))),
-      ("receiveFromUntil", scheme [0] (TFn tInt (TFn tInt (TFn tInt (tcon "Result" [sv 0, tStr]))))),
-      ("spawnHeap", scheme [0] (TFn tInt (TFn (TFn tInt (sv 0)) (tcon "Result" [tInt, tStr])))),
-      ("spawn", scheme [0] (TFn (TFn tInt (sv 0)) tInt)),
-      ("spawnCap", scheme [0] (TFn tInt (TFn tInt (TFn (TFn tInt (sv 0)) tInt)))),
-      ("spawnCapOn", scheme [0] (TFn tInt (TFn tInt (TFn tInt (TFn (TFn tInt (sv 0)) tInt))))),
-      ("spawnOn", scheme [0] (TFn tInt (TFn (TFn tInt (sv 0)) tInt))),
-      ("myself", mono (TFn tInt tInt)),
+      -- receiveNow does not wait: Ok message | Err "empty" (the Err is static:
+      -- asking allocates nothing). receiveUntil and receiveFromUntil park until a
+      -- message or the deadline (absolute Sys.uptimeMs milliseconds; runtime/actors.c).
       -- Typed actor handles (std/typedactor; docs/2026-12-02-TYPED-ACTORS-PROPOSAL.md).
-      -- A handle is the Int the runtime gives out and a `Reply` is the pair
-      -- (caller, request id): these change the type only and compile to nothing
+      -- A handle is the Int the runtime gives out and a `Reply` is the triple
+      -- (caller, request id, holder): these change the type only and compile to nothing
       -- (Core.Typed.Layout.isLayoutCast). `to*` is the library's word that the
       -- mailbox holds that type; programs use std/typedactor instead.
       ("Handle.toActor", scheme [0] (TFn tInt (tcon "Actor" [sv 0]))),
@@ -150,11 +133,12 @@ builtinEnv =
       ("Handle.ofMe", mono (TFn (tcon "Me" []) tInt)),
       ("Handle.toAny", mono (TFn tInt (tcon "AnyActor" []))),
       ("Handle.ofAny", mono (TFn (tcon "AnyActor" []) tInt)),
+      ("Handle.toMailbox", scheme [0] (TFn tStr (tcon "Mailbox" [sv 0]))),
+      ("Handle.ofMailbox", scheme [0] (TFn (tcon "Mailbox" [sv 0]) tStr)),
       ("Handle.toReply", scheme [0] (TFn (TTupT [tInt, tInt, tInt]) (tcon "Reply" [sv 0]))),
       -- a message that owes an answer, from here on plain data (Frontend.Linearity)
       ("Handle.message", scheme [0] (TFn (sv 0) (sv 0))),
       ("Handle.ofReply", scheme [0] (TFn (tcon "Reply" [sv 0]) (TTupT [tInt, tInt, tInt]))),
-      ("yield", scheme [0] (TFn tInt (sv 0))),
       -- List indexing preserves its element type; vectors use at/get.
       ("!", scheme [0] (TFn (tList (sv 0)) (TFn tInt (sv 0)))),
       -- Linear vectors carry their element type through every operation.
@@ -433,7 +417,6 @@ builtinEnv =
       ("Debug.arcLive", scheme [0] (TFn (sv 0) tInt)),
       ("drop", scheme [0] (TFn (sv 0) tUnit)),
       ("keep", scheme [0] (TFn (sv 0) (sv 0))),
-      ("kill", mono (TFn tInt tUnit)),
       ("hartId", mono (TFn tInt tInt)),
       -- device interrupts -> actor messages (actors.c irq bridge):
       -- bind a PLIC source to an actor (deliveries arrive as plain
@@ -459,7 +442,6 @@ builtinEnv =
       ("harts", mono (TFn tInt tInt)),
       ("fuelPreempts", mono (TFn tInt tInt)),
       ("fuelQuantum", mono (TFn tInt tInt)),
-      ("receiveFrom", scheme [0] (TFn tInt (TFn tInt (sv 0)))),
       ("substr", mono (TFn tStr (TFn tInt (TFn tInt tStr)))),
       -- Sol's names and contracts (Sol/Infer.hs): byte strings, 0-based, -1 = not found
       ("strJoin", mono (TFn tStr (TFn (TAp (TC "List") tStr) tStr))),
@@ -499,6 +481,9 @@ builtinEnv =
       ("Mod.hashAt", mono (TFn tInt tStr)),
       ("Sys.actLive", scheme [0] (TFn tInt tInt)),
       ("Sys.nextId", mono (TFn tUnit tInt)),
+      -- what a registered actor takes (std/typedactor register, check)
+      ("Sys.actorAccept", mono (TFn tInt (TFn tStr tBool))),
+      ("Sys.actorAccepts", mono (TFn tInt tStr)),
       ("Sys.actInfo", scheme [0] (TFn tInt (sv 0))),
       -- the logs: the rings, echo and Sys.logAt/logSeq/logSnap/logKeep and
       -- log/logWarn/logErr are a log actor in core/prelude.fpr; these are
@@ -509,7 +494,6 @@ builtinEnv =
       ("Sys.logger", mono (TFn tUnit tInt)),
       ("Sys.memStats", scheme [0] (TFn tInt (sv 0))),
       ("Sys.memInfo", mono (TFn tInt (tList tInt))),
-      ("Sys.spawnApp", scheme [0] (TFn (TFn tInt (sv 0)) tInt)),
       ("Sys.stkStats", scheme [0] (TFn tInt (sv 0))),
       ("Sys.growLog", scheme [0] (TFn tInt (sv 0))),
       ("Sys.poolReset", scheme [0] (TFn tInt (sv 0))),
@@ -547,7 +531,7 @@ builtinCons' =
 -- sol), so the width sites resolve to plain ops under sol's table and
 -- the rewritten AST comes out exactly as sol's old engine produced.
 aotProf :: IProf
-aotProf = IProf builtinEnv False False True True Nothing
+aotProf = IProf builtinEnv False False True True
 
 
 -- the BUILTIN prims' linearity shapes, derived from builtinEnv itself
@@ -561,7 +545,7 @@ builtinLinShapes = builtinLinShapesFor builtinEnv
 
 -- What a typed mailbox answers is owned when its messages are: the receive
 -- verbs keep their type variable (Infer.Handles), so a Vector taken from a
--- `Self (Vector 1 Int)` is used once. An Int handle says nothing about it.
+-- `Self (Vector 1 Int)` is used once.
 receiveLinShapes :: [Name] -> [Name] -> M.Map Name ([LShape], LShape)
 receiveLinShapes answers linNs = M.fromList
   [ (n, (map (sourceShapeT answers linNs) ps, sourceShapeT answers linNs r))

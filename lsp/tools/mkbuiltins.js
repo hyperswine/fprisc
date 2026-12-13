@@ -168,7 +168,7 @@ function readTable(text, tableName) {
 function readSolTable(text) {
   const head = text.indexOf('\nsolBuiltins =');
   const tail = text.indexOf('\nlegacyTable ::');
-  if (head === -1 || tail < head || !/^solBuiltins = M\.union strict legacyTable$/m.test(text)) throw new Error('Unknown solBuiltins shape');
+  if (head === -1 || tail < head || !/^solBuiltins = M\.unions \[strict, handles, legacyTable\]$/m.test(text)) throw new Error('Unknown solBuiltins shape');
   const block = text.slice(head, tail);
   const types = new Map([...block.matchAll(/^\s+(\w+) = (mono \(.*\))$/gm)].map(m => [m[1], m[2]]));
   const lists = new Map([...block.matchAll(/^\s+(\w+) = \[((?:"\w+"(?:, )?)+)\]$/gm)].map(m => [m[1], [...m[2].matchAll(/"(\w+)"/g)].map(x => x[1])]));
@@ -391,14 +391,14 @@ function put(e, profile, section) {
   if (!entry.doc) entry.doc = doc;
   entries[e.name] = entry;
 }
-// the actor verbs first: a program sees these types, not the Int ones the
-// other tables still hold for the prelude and FPR_UNTYPED_ACTORS=1
-const untyped = new Set(readTable(infer, 'builtinEnv').map(e => e.name));
-const solNames = new Set(readSolTable(solInfer).map(e => e.name));
+// the actor verbs: both tables take them from here, Sol without the ones its
+// solBuiltins says it leaves out
+const without = solInfer.match(/^\s+handles = foldr M\.delete typedHandles \[((?:"[\w.]+"(?:, )?)+)\]$/m);
+if (!without) throw new Error('Unknown solBuiltins shape: no handles');
+const notInSol = new Set([...without[1].matchAll(/"([\w.]+)"/g)].map(m => m[1]));
 for (const e of handles) {
-  if (!untyped.has(e.name)) throw new Error(`typedHandles names ${e.name}, which is not a builtin`);
   put(e, 'fpr', 'FP-RISC builtins (compiler/Infer/Handles.hs)');
-  if (solNames.has(e.name)) put(e, 'sol', 'Sol builtins (compiler/Infer/Handles.hs)');
+  if (!notInSol.has(e.name)) put(e, 'sol', 'Sol builtins (compiler/Infer/Handles.hs)');
 }
 for (const e of readTable(infer, 'builtinEnv')) put(e, 'fpr', 'FP-RISC builtins (compiler/Infer/Builtins.hs)');
 for (const e of readTable(infer, "builtinCons'")) { put(e, 'fpr', 'Constructors'); put(e, 'sol', 'Constructors'); }
@@ -411,9 +411,8 @@ for (const e of readDecls(preambleLines(preamble), 'Sol prelude (sol-vm/Sol/Prea
   put(e, 'sol', e.section);
 }
 try {
-  // the Base prelude is core/builtin.fpr (loaded first) plus core/prelude.fpr;
-  // core/typed-handles.fpr's definitions replace the prelude's
-  for (const part of ['core/typed-handles.fpr', 'core/builtin.fpr', 'core/prelude.fpr']) {
+  // the Base prelude is core/builtin.fpr (loaded first) plus core/prelude.fpr
+  for (const part of ['core/builtin.fpr', 'core/prelude.fpr']) {
     const file = path.join(root, part);
     if (!fs.existsSync(file)) continue;
     const label = `FP-RISC prelude (${part})`;
@@ -431,8 +430,8 @@ const SYNTAX = {
     'Selects the language profile. Base is the default; `unsafe base.` also marks the file blanket-unsafe. The target system is selected separately by the compiler.'],
   Layout: ['Block = Layout { size : I64, next : Block }.', 'Memory layouts', 'fpr',
     'Declares a nominal pointer type with generated field accessors and layout metadata. Field widths and alignment are checked by the compiler.'],
-  '@': ['@Msg / @Model.field', 'Derived codecs and field paths', 'both',
-    'In AOT code, a declared sum type produces a wire codec; a record field path produces a lens with a codec when its type supports one. In Sol, path literals are URL strings.'],
+  '@': ['@Msg / @Model.field / @Msg.mailbox', 'Derived codecs, field paths and message types', 'both',
+    'In AOT code, a declared sum type produces a wire codec, and `@Msg.mailbox` the message type as a value (std/typedactor `register`, `check`); a record field path produces a lens with a codec when its type supports one. In Sol, path literals are URL strings.'],
   unsafe: ['unsafe program. / unsafe module. / f : unsafe A -> B', 'Safety', 'both',
     'The safety line (docs/SAFETY.md): recursion without a `measure` needs an explicit `unsafe` signature, or the whole file opts out with `unsafe program.` (`unsafe module.` for a library). A recursive helper with neither is refused by name.'],
   measure: ['(n : Int | measure n)', 'Safety', 'both',

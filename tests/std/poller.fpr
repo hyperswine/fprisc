@@ -41,8 +41,8 @@ main = T.withMailbox (fn self ->
   _ = spin self 100000;
   _ = print "100,000 asks of an empty mailbox allocated {heapUsed Unit - h0} bytes";
   _ = spawn (fn self -> _ = Sys.sleepUs 30000; send me "late");
-  _ = print "within 5 ms: {Clock.receiveWithin 5 (Handle.ofSelf self)}";
-  _ = print "within 500 ms: {Clock.receiveWithin 500 (Handle.ofSelf self)}";
+  _ = print "within 5 ms: {Clock.receiveWithin 5 self}";
+  _ = print "within 500 ms: {Clock.receiveWithin 500 self}";
   p = Poller.start Unit;
   l = (case Tcp.listen "127.0.0.1" 0 of Ok x -> x | Err e -> error e);
   _ = spawn (fn self -> Tcp.serveOn p l (echo p));

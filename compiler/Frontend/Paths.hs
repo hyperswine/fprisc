@@ -9,11 +9,12 @@ module Frontend.Paths
   )
 where
 
+import Blake3 ( moduleHashHex )
 import Core.Syntax ( Name )
 import Data.Char ( isUpper )
 import Data.List ( intercalate, nub )
 import Frontend.Syntax
-    ( Ty(TCon, TTup),
+    ( Ty(..),
       STop(TStruct, TShape, TType, TBind, TEval),
       SGuard(GPat, GBool),
       SPat(PWild, PStr, PCon, PTup, PVar),
@@ -107,6 +108,7 @@ expandExpr env e
         Right e' -> e'
         Left _ -> e -- reported via errsExpr; keep the tree well-formed
   | Just (p, cs) <- codecTarget env e = either (const e) id (codecFor env p cs)
+  | Just (p, cs) <- mailboxTarget env e = either (const e) id (mailboxFor env p cs)
 expandExpr env e = descendExpr env e
 
 errsExpr :: PathEnv -> SExpr -> [String]
@@ -114,6 +116,7 @@ errsExpr env e
   | Just (p, root, fields, fs) <- pathTarget env e =
       either (: []) (const []) (rewriteLit env p root fields fs)
   | Just (p, cs) <- codecTarget env e = either (: []) (const []) (codecFor env p cs)
+  | Just (p, cs) <- mailboxTarget env e = either (: []) (const []) (mailboxFor env p cs)
 errsExpr env e = concatMap (errsExpr env) (exprChildren e)
 
 -- THE CODEC.  A bare literal `@Msg` over a declared sum type is
@@ -130,6 +133,74 @@ codecFor :: PathEnv -> Name -> [(Name, [Ty])] -> Either String SExpr
 codecFor env p _ = case wireable env [] (TCon p []) of
   Left why -> Left ("codec literal @" ++ bareName p ++ ": " ++ why)
   Right () -> Right (SRec [("enc", encExpr env (TCon p [])), ("dec", decExpr env (TCon p []))])
+
+-- `@Query.mailbox` where Query is a declared sum type
+mailboxTarget :: PathEnv -> SExpr -> Maybe (Name, [(Name, [Ty])])
+mailboxTarget env e = case e of
+  SApp (SVar "Path") (SStrI [SegStr p])
+    | (field, '.' : rest) <- break (== '.') (reverse p),
+      field == reverse "mailbox",
+      root <- reverse rest,
+      Just cs <- M.lookup root (peTypes env) -> Just (root, cs)
+  _ -> Nothing
+
+-- THE WITNESS of a message type, a `Mailbox Query` (std/typedactor register and
+-- check; docs/2026-12-13-TYPED-ACTORS-T4.md):
+--
+--   mailboxAs "<hash> Query" (fn u -> case u of (f1, f2) -> Put f1 f2)
+--
+-- The function is never called: that it answers a Query is what types the
+-- witness. The hash is of the declaration (typeText), so two programs that
+-- declare the same Query agree, wherever the declaration is.
+mailboxFor :: PathEnv -> Name -> [(Name, [Ty])] -> Either String SExpr
+mailboxFor env p cs
+  | any (any variable . snd) cs = Left ("mailbox literal @" ++ shown ++ ".mailbox: " ++ shown ++ " has type parameters: declare the message type without them")
+  | (c, tys) : _ <- cs =
+      let vs = ["f" ++ show i | i <- [1 .. length tys]]
+          made = foldl SApp (SVar c) (map SVar vs)
+          body = case vs of
+            [] -> made
+            [v] -> SLam [v] made
+            _ -> SLam ["u"] (SCase (SVar "u") [(PTup (map PVar vs), made)])
+       in Right (appVar "mailboxAs" [strLit (moduleHashHex (typeText env p) ++ " " ++ shown), if null vs then SLam ["_"] body else body])
+  | otherwise = Left ("mailbox literal @" ++ shown ++ ".mailbox: " ++ shown ++ " has no constructors")
+  where
+    shown = bareName p
+    variable t = case t of
+      TVarT _ -> True
+      TVApp _ _ -> True
+      TCon _ ts -> any variable ts
+      TTup ts -> any variable ts
+      TArrT a b -> variable a || variable b
+      TRecT fs r -> any (variable . snd) fs || r /= Nothing
+      TOther -> False
+
+-- A declared type as one text: its name, constructors and fields, and the
+-- declared types those name, each written out where it is first met and by its
+-- number after that (a type may hold itself).
+typeText :: PathEnv -> Name -> String
+typeText env root = fst (ty (TCon root []) [])
+  where
+    ty t seen = case t of
+      TCon n args ->
+        let (as, seen1) = list args seen
+            (name, seen2) = named n seen1
+         in ("(" ++ name ++ as ++ ")", seen2)
+      TVarT v -> ("'" ++ v, seen)
+      TVApp v args -> let (as, s) = list args seen in ("('" ++ v ++ as ++ ")", s)
+      TTup ts -> let (as, s) = list ts seen in ("(," ++ as ++ ")", s)
+      TArrT a b -> let (as, s) = list [a, b] seen in ("(->" ++ as ++ ")", s)
+      TRecT fs r -> let (as, s) = fields fs seen in ("{" ++ as ++ maybe "" ('|' :) r ++ "}", s)
+      TOther -> ("_", seen)
+    list ts seen = foldl (\(out, s) t -> let (x, s') = ty t s in (out ++ " " ++ x, s')) ("", seen) ts
+    fields fs seen = foldl (\(out, s) (f, t) -> let (x, s') = ty t s in (out ++ " " ++ f ++ ":" ++ x, s')) ("", seen) fs
+    named n seen
+      | Just i <- lookup n (zip (reverse seen) [0 :: Int ..]) = ("#" ++ show i, seen)
+      | Just fs <- M.lookup n (peShapes env) = let (out, s) = fields fs (n : seen) in (bareName n ++ "{" ++ out ++ "}", s)
+      | Just cs <- M.lookup n (peTypes env) =
+          let (out, s) = foldl (\(o, s0) (c, ts) -> let (x, s1) = list ts s0 in (o ++ "|" ++ bareName c ++ x, s1)) ("", n : seen) cs
+           in (bareName n ++ "=" ++ out, s)
+      | otherwise = (bareName n, seen)
 
 rewriteLit :: PathEnv -> String -> Name -> [Name] -> [(Name, Ty)] -> Either String SExpr
 rewriteLit env p root [] _ = schemaFor env p root

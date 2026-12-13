@@ -13,7 +13,6 @@ import Data.List (intercalate, isInfixOf, isPrefixOf, isSuffixOf)
 import qualified Data.Map.Strict as M
 import qualified Data.Set as S
 import Effects (fileHasEffects)
-import Infer.Handles (intHandleModule)
 import qualified Layers
 import Modules (GraphNode (..))
 import Sol.Cache (ImportStamp, sourceDigest)
@@ -34,12 +33,6 @@ import System.IO.Unsafe (unsafePerformIO)
 {-# NOINLINE moduleEffects #-}
 moduleEffects :: IORef (M.Map Name Bool)
 moduleEffects = unsafePerformIO (newIORef M.empty)
-
--- The names of the spliced std modules that still say Int for an actor handle
--- (Infer.Handles): typed handles leave them alone.
-{-# NOINLINE intHandleNames #-}
-intHandleNames :: IORef (S.Set Name)
-intHandleNames = unsafePerformIO (newIORef S.empty)
 
 -- ---- compile-time module import ---------------------------------------------
 -- Recognize `m = use "name#hash".` at top level: resolve + hash-verify the
@@ -111,8 +104,6 @@ expandUsesIn (selfHash, selfPath, selfSrc) report depth prefix isTrusted trustRe
            ++ [prefix ++ mn ++ "." ++ n ++ "." ++ f | TStruct n _ fs <- mtops0, (f, _) <- fs]))
         let featured = fileHasEffects mpath mtops0
         modifyIORef' moduleEffects (M.union (M.fromList [(prefix ++ mn ++ "." ++ n, featured) | TBind n _ _ _ <- mtops0]))
-        when (intHandleModule mpath) $
-          modifyIORef' intHandleNames (<> S.fromList [prefix ++ mn ++ "." ++ n | TBind n _ _ _ <- mtops0])
         unless pinned $
           verbose ("[sol] use (compile): " ++ spec ++ " resolves to " ++ spec ++ "#b3:" ++ h ++ " (pin this)")
         modifyIORef' usesRef ((useLine selfSrc mn spec, spec, h) :)

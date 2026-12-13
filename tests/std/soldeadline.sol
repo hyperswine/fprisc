@@ -16,6 +16,6 @@ main = T.withMailbox (fn self ->
   l = spawn later;
   _ = send l (me, 10, 7);
   _ = print (receiveFromUntil self l (Sys.uptimeMs Unit + 5000));
-  _ = print (AC.callWithin 10 (T.toInt me) (T.toInt target) 7);
+  _ = print (AC.callWithin 10 (T.me self) target 7);
   _ = kill target;
   print (receiveFromUntil self target (Sys.uptimeMs Unit + 5000))).

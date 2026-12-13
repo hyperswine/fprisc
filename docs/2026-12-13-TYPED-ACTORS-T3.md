@@ -9,6 +9,10 @@ for `fpr` and for Sol. **This breaks programs that call a handle `Int`.**
 `FPR_UNTYPED_ACTORS=1` in the environment accepts them for one release.
 `FPR_TYPED_ACTORS`, T2's switch, is gone.
 
+**Since the same day, [T4](2026-12-13-TYPED-ACTORS-T4.md):** that variable is gone
+before any release had it, every std module is typed, and a request is answered
+exactly once.
+
 ## Moving a program
 
 | before | after |

@@ -1,15 +1,14 @@
-# Selective polling, total budgets, late replies and legacy return addresses.
+# Selective polling, total budgets, late replies, and one helper for many calls.
 unsafe base.
 AC = use "std/actor".
 T = use "std/typedactor".
-i a = T.toInt a. # std/actor's calls take Int handles
 # what main hears
 Heard = Type (Item Int String | Unrelated (Result Unit String) | Last String).
-Sys.alive : Int -> Bool .
+Say = Type (Say String (Reply String)).
 check ok why = if ok then Unit else error "deadlines: {why}".
 stuck self = _ = receive self; _ = receive self; Unit.
 sleeper self = _ = Sys.sleepUs 2000000; Unit.
-fill target n = if n == 0 then Unit else _ = T.tellOrDie target (0, 0, n); fill target (n - 1).
+fill target from n = if n == 0 then Unit else _ = T.tellOrDie target (from, 0, n); fill target from (n - 1).
 empty self target n = if n == 0 then Unit else
   _ = check (receiveFromNow self target == Err "empty") "empty selective poll";
   empty self target (n - 1).
@@ -42,22 +41,20 @@ late self =
   _ = AC.reply (from2, id2) q2;
   Unit.
 legacy self =
-  (from, q) = receive self;
-  _ = Sys.sleepUs 60000;
-  _ = send (Handle.toActor from) q;
-  (from2, q2) = receive self;
-  _ = send (Handle.toActor from2) q2;
+  _ = late2 (T.take self) 60000;
+  _ = late2 (T.take self) 0;
   Unit.
+late2 q us = case q of Say text to -> _ = Sys.sleepUs us; T.reply to text.
 stale self =
   (from, id, q) = receive self;
-  _ = Sys.loop from (fn target -> (AC.sendSure (Handle.ofSelf self) target (0, "stale"), target));
+  _ = Sys.loop from (fn target -> (AC.sendSure (T.me self) target (0, "stale"), target));
   Unit.
 drainOwned self who = case receiveFromNow self who of
     Ok m -> _ = drop m; drainOwned self who
   | Err why -> Unit.
 main = T.withMailbox (fn self ->
   address = T.address self;
-  me = i address;
+  me = T.me self;
   idle = spawn stuck;
   before = heapUsed Unit;
   _ = empty self idle 100000;
@@ -76,30 +73,33 @@ main = T.withMailbox (fn self ->
   _ = check (await self final == Last "final reply") "queued reply before death";
   _ = check (receiveFromNow self final == Err "dead actor") "drained dead sender";
   full = T.startWith (AC.Static 8) sleeper;
-  _ = fill full 8;
-  _ = check (AC.callWithin 20 me (i full) 0 == Err "mailbox full") "full admission";
-  _ = check (AC.callSureWithin 20 me (i full) 0 == Err "deadline exceeded before admission") "admission budget";
-  _ = check (AC.callWithin 0 me (i full) 0 == Err "deadline exceeded before admission") "zero budget";
-  _ = check (AC.callWithin (0 - 1) me (i full) 0 == Err "invalid deadline duration") "negative budget";
-  _ = check (AC.callWithin (2 ^ 62 - 1) me (i full) 0 == Err "invalid deadline duration") "overflow budget";
+  _ = fill full (AC.answersTo me) 8;
+  _ = check (AC.callWithin 20 me full 0 == Err "mailbox full") "full admission";
+  _ = check (AC.callSureWithin 20 me full 0 == Err "deadline exceeded before admission") "admission budget";
+  _ = check (AC.callWithin 0 me full 0 == Err "deadline exceeded before admission") "zero budget";
+  _ = check (AC.callWithin (0 - 1) me full 0 == Err "invalid deadline duration") "negative budget";
+  _ = check (AC.callWithin (2 ^ 62 - 1) me full 0 == Err "invalid deadline duration") "overflow budget";
   _ = kill full;
   slow = spawn late;
-  _ = check (AC.callWithin 20 me (i slow) "first" == Err "deadline exceeded (outcome unknown)") "live timeout";
-  _ = check (AC.callWithin 500 me (i slow) "second" == Ok "second") "late correlated reply reused";
+  _ = check (AC.callWithin 20 me slow "first" == Err "deadline exceeded (outcome unknown)") "live timeout";
+  _ = check (AC.callWithin 500 me slow "second" == Ok "second") "late correlated reply reused";
   flood = spawn stale;
   t0 = AC.nowMs Unit;
-  _ = check (AC.callWithin 20 me (i flood) 0 == Err "deadline exceeded (outcome unknown)") "stale stream resets budget";
+  _ = check (AC.callWithin 20 me flood 0 == Err "deadline exceeded (outcome unknown)") "stale stream resets budget";
   _ = check (AC.nowMs Unit - t0 < 500) "timeout took too long";
   _ = kill flood;
   # the stale answers it left are of another type, and only dropped
   _ = T.withMailbox (fn stray -> drainOwned stray flood);
+  # one helper for many calls: an answer after its deadline is not the next one's,
+  # and no answer reaches this mailbox
   raw = spawn legacy;
-  first = spawn (fn s -> AC.session me (Handle.ofSelf s));
-  d1 = AC.nowMs Unit + 20;
-  _ = check (AC.sessionCallUntil d1 me (i first) (i raw) (fn ret -> (ret, "first")) == Err "deadline exceeded (outcome unknown)") "legacy timeout";
-  _ = kill first;
-  second = spawn (fn s -> AC.session me (Handle.ofSelf s));
-  d2 = AC.nowMs Unit + 500;
-  _ = check (AC.sessionCallUntil d2 me (i second) (i raw) (fn ret -> (ret, "second")) == Ok "second") "late legacy reply reused";
-  _ = kill second;
+  calls = T.openSession me;
+  _ = check (T.callVia calls (AC.nowMs Unit + 20) me raw (Say "first") == Err "deadline exceeded (outcome unknown)") "session timeout";
+  _ = check (T.callVia calls (AC.nowMs Unit + 500) me raw (Say "second") == Ok "second") "late session reply reused";
+  _ = check (T.callVia calls (AC.nowMs Unit + 500) me raw (Say "third") == Err "dead actor") "ended service";
+  _ = T.closeSession calls;
+  # without a helper the late answer waits here, and the next call drops it
+  raw2 = spawn legacy;
+  _ = check (T.callUntil (AC.nowMs Unit + 20) me raw2 (Say "first") == Err "deadline exceeded (outcome unknown)") "direct timeout";
+  _ = check (T.callUntil (AC.nowMs Unit + 500) me raw2 (Say "second") == Ok "second") "late direct reply reused";
   print "deadlines: selective/FIFO/overflow/death/admission/stale/late-reply contracts HOLDS").

@@ -113,8 +113,9 @@ main =
 (its own mailbox), where `q` is the one message type it takes. A request carries a
 `Reply r`; `T.call` fills it in and answers `Err` when the peer dies. To take
 messages in `main`: `T.withMailbox (fn self -> ... T.address self ...)`. A `Self` is
-not sent; its address is. `FPR_UNTYPED_ACTORS=1` accepts the old `Int` handles for
-one release. Values are copied between actors.
+not sent; its address is. A `Reply` is answered exactly once on every path; give
+one up with `T.unanswered to`. A handle that lost its type: `T.register
+@Query.mailbox a`, then `T.check @Query.mailbox who`. Values are copied between actors.
 `L.parMap f xs` and `L.parMapReduce` run pure callbacks in parallel, in order.
 
 ## Packages

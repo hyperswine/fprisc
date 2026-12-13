@@ -12,11 +12,11 @@ hog parent self = _ = schedProbeRole 1; x = 0; ready = {work};
   _ = send parent ready; spin (ready - {result}).
 ponger self = _ = schedProbeRole 2; pong self.
 pong self = {pong}
-ping me p k acc samples payload = if k == 0 then (acc,samples) else
-  start = Sys.timeUs Unit; _ = send p (me,k,payload); (r,returned) = {receive};
+ping here p k acc samples payload = if k == 0 then (acc,samples) else
+  start = Sys.timeUs Unit; _ = send p (handleOwn here,k,payload); (r,returned) = {receive};
   elapsed = Sys.timeUs Unit - start;
   _ = if r == k + 1 and {check} then Unit else error "bad reply";
-  ping me p (k - 1) (acc + r) (elapsed :: samples) payload.
+  ping here p (k - 1) (acc + r) (elapsed :: samples) payload.
 start me n remote = if n == 0 then [] else
   spawnOn (if remote then n % 2 else 0) (hog me) :: start me (n - 1) remote.
 ready me actors = case actors of [] -> Unit | a :: rest ->
@@ -24,16 +24,16 @@ ready me actors = case actors of [] -> Unit | a :: rest ->
   ready me rest.
 stop actors = case actors of [] -> Unit | a :: rest -> _ = kill a; stop rest.
 dump samples = case samples of [] -> Unit | x :: rest -> _ = print x; dump rest.
-run route load = _ = schedProbeRole 3; me = myself 0;
+run route load = _ = schedProbeRole 3; here = myself Unit;
   remote = route == "remote"; count = if load == "eight" then 8 else if load == "one" then 1 else 0;
-  actors = start me count remote; _ = ready me actors;
+  actors = start (handleOwn here) count remote; _ = ready (handleBox here) actors;
   p = spawnOn (if remote then 1 else 0) ponger; payload = {payload};
-  _ = ping me p 16 0 [] payload;
-  _ = schedProbeBegin Unit; result = ping me p {rounds} 0 [] payload;
+  _ = ping here p 16 0 [] payload;
+  _ = schedProbeBegin Unit; result = ping here p {rounds} 0 [] payload;
   _ = schedProbeEnd Unit; _ = stop actors; _ = kill p; _ = schedProbeReport Unit;
   case result of (acc,samples) -> print acc >> dump samples.
 staller self = schedProbeStall Unit.
 main = case Sys.args Unit of
-  ["stall"] -> me = myself 0; a = spawnOn 0 staller; print (receiveFrom me a)
+  ["stall"] -> a = spawnOn 0 staller; print (receiveFrom (handleBox (myself Unit)) a)
   | [route,load] -> run route load
   | _ -> error "scheduler fixture arguments".

@@ -5,26 +5,26 @@ Sup = use "std/supervisor".
 T = use "std/typedactor".
 
 Q = Type (Get (Reply Int) | Bump | Crash (Reply Unit)).
-# std/supervisor still hands out Int handles: each is given its type where it is used
 # a counter service: a child that keeps state, so a restart is visible
-counter n = count (Handle.toSelf n) 0.
+counter self = count self 0.
 count : unsafe Self Q -> Int -> Unit .
 count self n = case receive self of
     Get r -> _ = T.reply r n; count self n
   | Bump -> count self (n + 1)
   | Crash r -> error "asked to crash".
-get me a = case T.callWithin 2000 (Handle.toMe me) (T.unsafeFromInt a) Get of Ok n -> n | Err why -> error "get: {why}".
-bump a = case send (T.unsafeFromInt a) Bump of Ok _ -> Unit | Err why -> error "bump: {why}".
-crash me a = case T.callWithin 2000 (Handle.toMe me) (T.unsafeFromInt a) Crash of Ok _ -> "replied" | Err why -> why.
+get me a = case T.callWithin 2000 me a Get of Ok n -> n | Err why -> error "get: {why}".
+bump a = case send a Bump of Ok _ -> Unit | Err why -> error "bump: {why}".
+crash me a = case T.callWithin 2000 me a Crash of Ok _ -> "replied" | Err why -> why.
 # the handle of `name` once it is not `old` any more (a restart is a new handle)
-fresh : unsafe Int -> Int -> String -> Int -> Int -> Int .
-fresh me sup name old tries = case Sup.lookup me sup name of
-    Ok a -> if a != old then a else (if tries == 0 then error "no restart of {name}" else _ = Sys.sleepUs 5000; fresh me sup name old (tries - 1))
+find me sup name = Sup.lookup me sup @Q.mailbox name.
+fresh : unsafe Me -> Actor Sup.Req -> String -> Actor Q -> Int -> Actor Q .
+fresh me sup name old tries = case find me sup name of
+    Ok a -> if not (T.same (T.any a) (T.any old)) then a else (if tries == 0 then error "no restart of {name}" else _ = Sys.sleepUs 5000; fresh me sup name old (tries - 1))
   | Err why -> error "lookup {name}: {why}".
-kids = [ { Sup.child | name = "a", run = counter }, { Sup.child | name = "b", run = counter }, { Sup.child | name = "c", run = counter } ].
-handles me sup = (case Sup.lookup me sup "a" of Ok a -> a | Err w -> error w,
-                  case Sup.lookup me sup "b" of Ok b -> b | Err w -> error w,
-                  case Sup.lookup me sup "c" of Ok c -> c | Err w -> error w).
+kids = [ Sup.named @Q.mailbox "a" counter, Sup.named @Q.mailbox "b" counter, Sup.named @Q.mailbox "c" counter ].
+handles me sup = (case find me sup "a" of Ok a -> a | Err w -> error w,
+                  case find me sup "b" of Ok b -> b | Err w -> error w,
+                  case find me sup "c" of Ok c -> c | Err w -> error w).
 seed me sup =
   (a, b, c) = handles me sup;
   _ = bump a; _ = bump a; _ = bump b; _ = bump c; _ = bump c; _ = bump c;
@@ -32,13 +32,13 @@ seed me sup =
 counts me sup = (a, b, c) = handles me sup; "a={get me a} b={get me b} c={get me c}".
 
 main =
-  me = Handle.ofMe (myself Unit);
+  me = T.current Unit;
   one = Sup.start { Sup.spec | children = kids, strategy = Sup.OneForOne, restarts = 3, windowMs = 2000 };
   (a, b, c) = seed me one;
   _ = print "one-for-one before: {counts me one}";
   _ = print "the crash as its caller saw it: {crash me a}";
   a2 = fresh me one "a" a 400;
-  _ = print "one-for-one after a's death: {counts me one} (a is new: {a2 != a}, b and c kept: {get me b == 1 and get me c == 3})";
+  _ = print "one-for-one after a's death: {counts me one} (a is new: {not (T.same (T.any a2) (T.any a))}, b and c kept: {get me b == 1 and get me c == 3})";
   _ = Sup.stop me one;
   all = Sup.start { Sup.spec | children = kids, strategy = Sup.OneForAll, restarts = 3, windowMs = 2000 };
   (a, b, c) = seed me all;
@@ -57,7 +57,7 @@ main =
   _ = crash me a; a = fresh me tight "a" a 400;
   _ = crash me a; a = fresh me tight "a" a 400;
   _ = crash me a;
-  gone = T.withMailbox (fn self -> T.takeFrom self (T.unsafeFromInt tight));
+  gone = T.withMailbox (fn self -> T.takeFrom self tight);
   _ = print "past the budget the supervisor gives up: {gone}";
   _ = print "and its children are gone: {crash me b}";
   print "stop answers: {Sup.stop me one}".

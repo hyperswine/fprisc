@@ -24,7 +24,6 @@ import Codegen (codegenRev)
 import qualified Compiler.Options as Options
 import Frontend.Normalize (declaredProfile)
 import Home (beyondImporter, fprHome, preludeParts)
-import Infer.Handles (typedPreludePart)
 import qualified Sol.Main
 import Data.Bits (xor)
 import Data.List (foldl')
@@ -434,7 +433,7 @@ runKey configuration p = do
   srcs <- map fst <$> sourceClosure (pSource p)
   let rtDirs = [home </> "runtime", home </> "machine" </> "posix", home </> "machine" </> "unix"]
   rtFiles <- fmap concat (mapM listed rtDirs)
-  preludeFiles <- (++ [home </> "core" </> typedPreludePart]) <$> preludeParts (home </> "core" </> "prelude.fpr")
+  preludeFiles <- preludeParts (home </> "core" </> "prelude.fpr")
   stamps <- mapM stamp (self : preludeFiles ++ rtFiles ++ pWith p)
   bodies <- map (show . snd) <$> sourceClosure (pSource p)
   let driver = Options.driverOptions configuration
@@ -466,13 +465,13 @@ checkKey flags file = do
   closure <- sourceClosure file
   let srcs = [f ++ " " ++ show h | (f, h) <- closure]
       bodies = []
-  preludeFiles <- (++ [home </> "core" </> typedPreludePart]) <$> preludeParts (home </> "core" </> "prelude.fpr")
+  preludeFiles <- preludeParts (home </> "core" </> "prelude.fpr")
   stamps <- mapM stamp (self : preludeFiles)
   configuration <- Options.readCompilerOptions
   let foreignDecls = Options.driverForeign (Options.driverOptions configuration)
   foreignBodies <- mapM readFileStrict foreignDecls
   path <- System.Environment.lookupEnv "FPR_PATH"
-  pure (showHex (fnv64 (unlines (srcs ++ bodies ++ stamps ++ foreignDecls ++ foreignBodies ++ [show path, here, home, show (Options.cgTypedActors (Options.codegenOptions configuration))] ++ flags))) "")
+  pure (showHex (fnv64 (unlines (srcs ++ bodies ++ stamps ++ foreignDecls ++ foreignBodies ++ [show path, here, home] ++ flags))) "")
   where
     getCurrentDirectory' = makeAbsolute "."
 

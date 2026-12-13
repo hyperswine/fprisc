@@ -15,7 +15,7 @@ readTops :: String -> [STop]
 readTops = either (error . errorBundlePretty) id . parse program "<repl>"
 assert :: String -> Bool -> IO ()
 assert msg ok = unless ok (error msg)
-check old tops = Sol.inferSession Nothing old (sigTable tops) (structTable tops) tops
+check old tops = Sol.inferSession old (sigTable tops) (structTable tops) tops
 
 main :: IO ()
 main = do
@@ -40,7 +40,7 @@ main = do
   assert "unexpected initial reuse" (firstCount == 0)
   let query = readTops (source ++ "> f399 1.\n> f0 2.\n")
       (fast, _, reused) = check snapshot query
-      full = Sol.inferResult Nothing (sigTable query) (structTable query) query
+      full = Sol.inferResult (sigTable query) (structTable query) query
   assert "query did not reuse definitions" (reused == 400)
   assert "cached rewrite differs" (Bin.encode (inferenceTops fast) == Bin.encode (inferenceTops full))
   assert "cached errors differ" (inferenceErrors fast == inferenceErrors full)
@@ -59,14 +59,14 @@ main = do
   assert "bad new helper was not checked" (badCount == 400 && not (null (inferenceErrors badNew)))
   let (_,_,allNew) = check newSnapshot (readTops (source ++ "added x = f0 x + 1.\n> added 1.\n"))
   assert "new helper interface not retained" (allNew == 401)
-  let ordinaryAppend = Sol.inferResult Nothing (sigTable appended) (structTable appended) appended
+  let ordinaryAppend = Sol.inferResult (sigTable appended) (structTable appended) appended
   assert "new helper changed elaboration" (Bin.encode (inferenceTops newResult) == Bin.encode (inferenceTops ordinaryAppend))
   -- Type interfaces, imported body edits and new clauses invalidate.
   forM_ [source ++ "T = Type (A | B).\n",
          "f0 x = x + 999.\n" ++ concat ["f" ++ show i ++ " x = x + " ++ show i ++ ".\n" | i <- [1..399::Int]]] $ \changed -> do
     let (_,_,count) = check snapshot (readTops changed)
     assert "changed definitions reused" (count == 0)
-  let (_,_,changedTables) = Sol.inferSession Nothing snapshot M.empty (M.singleton "New" ([],[])) query
+  let (_,_,changedTables) = Sol.inferSession snapshot M.empty (M.singleton "New" ([],[])) query
   assert "changed external interface reused" (changedTables == 0)
 
   forM_ ["identity x = x.\n", "get r = r.a.\n", "choose True x = x.\nchoose False x = x.\n"] $ \defs -> do
@@ -77,7 +77,7 @@ main = do
            | otherwise = "> identity 1.\n> identity \"str\".\n"
         trial = readTops (defs ++ es)
         (result,_,count) = check old trial
-        ordinary = Sol.inferResult Nothing (sigTable trial) (structTable trial) trial
+        ordinary = Sol.inferResult (sigTable trial) (structTable trial) trial
     assert "polymorphic definitions not reused" (count == 1)
     assert "polymorphic reuse failed" (null (inferenceErrors result))
     assert "polymorphic clause order changed" (Bin.encode (inferenceTops result) == Bin.encode (inferenceTops ordinary))

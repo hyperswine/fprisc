@@ -113,7 +113,7 @@ isLin LU = False
 -- declare a type of its own with one of these names and a parameter
 -- (Frontend.Linearity.checkLinearity).
 handleTypes :: [String]
-handleTypes = ["Actor", "Self", "Reply"]
+handleTypes = ["Actor", "Self", "Reply", "Mailbox"]
 
 -- owned whatever the type variables turn out to be
 hardLin :: LShape -> Bool

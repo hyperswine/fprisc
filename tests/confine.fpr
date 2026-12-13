@@ -8,9 +8,7 @@
 #: expect confine: HOLDS
 
 T = use "../std/typedactor".
-Sys.spawnApp : (Int -> Unit) -> Int .
-Sys.pidOf : Int -> Int .
-Sys.alive : Int -> Bool .
+Sys.pidOf : Actor q -> Int .
 Sys.confine : (pid : Int | pid > 0) -> (budget : Int | budget > 0) -> Result String String .
 Sys.killPid : (pid : Int | pid > 0) -> String -> Int .
 
@@ -36,12 +34,12 @@ confused me = x = receive me; n = strlen x; _ = drop x; _ = print "{n}"; Unit.
 
 # start `body` as a confined process of its own, let it go, and hear how it ended
 confined budget body = T.withMailbox (fn self ->
-  a = Sys.spawnApp (fn s -> go = receive (Handle.toSelf s); _ = drop go; body s);
+  a = Sys.spawnApp (fn s -> go = receive s; _ = drop go; body s);
   pid = Sys.pidOf a;
   _ = (if pid > 0 then (case Sys.confine pid budget of Ok u -> Unit | Err why -> error "confine: {why}") else error "confine: no pid");
-  _ = send (Handle.toActor a) 1;
+  _ = send a 1;
   endedBy self a).
-endedBy self a = case receiveFromRes self (Handle.toActor a) of Ok m -> "sent something?!" | Err why -> why.
+endedBy self a = case receiveFromRes self a of Ok m -> "sent something?!" | Err why -> why.
 
 main =
   heap = confined (8 * 1024 * 1024) (fn s -> hog 0 Nil);
@@ -58,11 +56,10 @@ main =
   _ = check "a confined program logs and finishes: {logged}" (logged == "dead actor");
   victim = spawn confused;
   _ = send (Handle.toActor (Handle.ofActor victim)) 42;
-  dead = Handle.ofActor victim;
-  confusion = T.withMailbox (fn self -> endedBy self dead);
+  confusion = T.withMailbox (fn self -> endedBy self victim);
   _ = check "a type confusion ends the actor: {confusion}" (has "strlen: not a string" confusion);
   # a process of five actors, ended whole
-  root = Sys.spawnApp (fn s -> crowd (Handle.toSelf s) 4);
+  root = Sys.spawnApp (fn s -> crowd s 4);
   _ = Sys.sleepUs 50000;
   pid = Sys.pidOf root;
   ended = (if pid > 0 then Sys.killPid pid "stopped by its launcher" else 0);

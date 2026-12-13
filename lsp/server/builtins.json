@@ -331,6 +331,24 @@
    }
   }
  },
+ "Sys.spawnApp": {
+  "sig": "Sys.spawnApp : (Self a -> b) -> Actor a",
+  "section": "FP-RISC builtins (compiler/Infer/Handles.hs)",
+  "doc": "Start a new process whose first actor runs the function, and answer its address. A confined process may not.",
+  "profile": "both",
+  "variants": {
+   "fpr": {
+    "sig": "Sys.spawnApp : (Self a -> b) -> Actor a",
+    "doc": "Start a new process whose first actor runs the function, and answer its address. A confined process may not.",
+    "section": "FP-RISC builtins (compiler/Infer/Handles.hs)"
+   },
+   "sol": {
+    "sig": "Sys.spawnApp : (Self a -> b) -> Actor a",
+    "doc": "Start a new process whose first actor runs the function, and answer its address. A confined process may not.",
+    "section": "Sol builtins (compiler/Infer/Handles.hs)"
+   }
+  }
+ },
  "Addr.ofI64": {
   "sig": "Addr.ofI64 : I64 -> Addr",
   "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)",
@@ -1185,38 +1203,92 @@
    }
   }
  },
- "Handle.toReply": {
-  "sig": "Handle.toReply : (Int, Int) -> Reply a",
+ "Handle.toMailbox": {
+  "sig": "Handle.toMailbox : String -> Mailbox a",
   "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)",
-  "doc": "Call a (caller, request id) pair a `Reply r`: your word that the caller waits for an `r`. Compiles to nothing; programs use std/typedactor.",
+  "doc": "Call a text a `Mailbox q`: your word that it is the hash and name of `q`. Compiles to nothing; programs write `@Query.mailbox`.",
   "profile": "both",
   "variants": {
    "fpr": {
-    "sig": "Handle.toReply : (Int, Int) -> Reply a",
-    "doc": "Call a (caller, request id) pair a `Reply r`: your word that the caller waits for an `r`. Compiles to nothing; programs use std/typedactor.",
+    "sig": "Handle.toMailbox : String -> Mailbox a",
+    "doc": "Call a text a `Mailbox q`: your word that it is the hash and name of `q`. Compiles to nothing; programs write `@Query.mailbox`.",
     "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)"
    },
    "sol": {
-    "sig": "Handle.toReply : (Int, Int) -> Reply a",
-    "doc": "Call a (caller, request id) pair a `Reply r`: your word that the caller waits for an `r`. Compiles to nothing; programs use std/typedactor.",
+    "sig": "Handle.toMailbox : String -> Mailbox a",
+    "doc": "Call a text a `Mailbox q`: your word that it is the hash and name of `q`. Compiles to nothing; programs write `@Query.mailbox`.",
+    "section": "Sol builtins (sol-vm/Sol/Infer.hs)"
+   }
+  }
+ },
+ "Handle.ofMailbox": {
+  "sig": "Handle.ofMailbox : (Mailbox a) -> String",
+  "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)",
+  "doc": "The hash and name a `Mailbox q` stands for. Compiles to nothing; programs use std/typedactor.",
+  "profile": "both",
+  "variants": {
+   "fpr": {
+    "sig": "Handle.ofMailbox : (Mailbox a) -> String",
+    "doc": "The hash and name a `Mailbox q` stands for. Compiles to nothing; programs use std/typedactor.",
+    "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)"
+   },
+   "sol": {
+    "sig": "Handle.ofMailbox : (Mailbox a) -> String",
+    "doc": "The hash and name a `Mailbox q` stands for. Compiles to nothing; programs use std/typedactor.",
+    "section": "Sol builtins (sol-vm/Sol/Infer.hs)"
+   }
+  }
+ },
+ "Handle.toReply": {
+  "sig": "Handle.toReply : (Int, Int, Int) -> Reply a",
+  "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)",
+  "doc": "Call a (caller, request id, holder) triple a `Reply r`: your word that the caller waits for an `r`. Compiles to nothing; programs use std/typedactor.",
+  "profile": "both",
+  "variants": {
+   "fpr": {
+    "sig": "Handle.toReply : (Int, Int, Int) -> Reply a",
+    "doc": "Call a (caller, request id, holder) triple a `Reply r`: your word that the caller waits for an `r`. Compiles to nothing; programs use std/typedactor.",
+    "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)"
+   },
+   "sol": {
+    "sig": "Handle.toReply : (Int, Int, Int) -> Reply a",
+    "doc": "Call a (caller, request id, holder) triple a `Reply r`: your word that the caller waits for an `r`. Compiles to nothing; programs use std/typedactor.",
+    "section": "Sol builtins (sol-vm/Sol/Infer.hs)"
+   }
+  }
+ },
+ "Handle.message": {
+  "sig": "Handle.message : a -> a",
+  "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)",
+  "doc": "A message, and from here on plain data: your word that the request in it has been dealt with. Compiles to nothing; programs give a request up with std/typedactor's `unanswered`.",
+  "profile": "both",
+  "variants": {
+   "fpr": {
+    "sig": "Handle.message : a -> a",
+    "doc": "A message, and from here on plain data: your word that the request in it has been dealt with. Compiles to nothing; programs give a request up with std/typedactor's `unanswered`.",
+    "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)"
+   },
+   "sol": {
+    "sig": "Handle.message : a -> a",
+    "doc": "A message, and from here on plain data: your word that the request in it has been dealt with. Compiles to nothing; programs give a request up with std/typedactor's `unanswered`.",
     "section": "Sol builtins (sol-vm/Sol/Infer.hs)"
    }
   }
  },
  "Handle.ofReply": {
-  "sig": "Handle.ofReply : (Reply a) -> (Int, Int)",
+  "sig": "Handle.ofReply : (Reply a) -> (Int, Int, Int)",
   "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)",
-  "doc": "The (caller, request id) pair of a `Reply r`. Compiles to nothing; programs use std/typedactor.",
+  "doc": "The (caller, request id, holder) triple of a `Reply r`. Compiles to nothing; programs use std/typedactor.",
   "profile": "both",
   "variants": {
    "fpr": {
-    "sig": "Handle.ofReply : (Reply a) -> (Int, Int)",
-    "doc": "The (caller, request id) pair of a `Reply r`. Compiles to nothing; programs use std/typedactor.",
+    "sig": "Handle.ofReply : (Reply a) -> (Int, Int, Int)",
+    "doc": "The (caller, request id, holder) triple of a `Reply r`. Compiles to nothing; programs use std/typedactor.",
     "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)"
    },
    "sol": {
-    "sig": "Handle.ofReply : (Reply a) -> (Int, Int)",
-    "doc": "The (caller, request id) pair of a `Reply r`. Compiles to nothing; programs use std/typedactor.",
+    "sig": "Handle.ofReply : (Reply a) -> (Int, Int, Int)",
+    "doc": "The (caller, request id, holder) triple of a `Reply r`. Compiles to nothing; programs use std/typedactor.",
     "section": "Sol builtins (sol-vm/Sol/Infer.hs)"
    }
   }
@@ -5651,6 +5723,42 @@
    }
   }
  },
+ "Sys.actorAccept": {
+  "sig": "Sys.actorAccept : Int -> String -> Bool",
+  "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)",
+  "doc": "Record the message type an actor accepts, as the text of its `Mailbox`: False if the actor already has another. Programs use std/typedactor's `register`.",
+  "profile": "both",
+  "variants": {
+   "fpr": {
+    "sig": "Sys.actorAccept : Int -> String -> Bool",
+    "doc": "Record the message type an actor accepts, as the text of its `Mailbox`: False if the actor already has another. Programs use std/typedactor's `register`.",
+    "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)"
+   },
+   "sol": {
+    "sig": "Sys.actorAccept : Int -> String -> Bool",
+    "doc": "Record the message type an actor accepts, as the text of its `Mailbox`: False if the actor already has another. Programs use std/typedactor's `register`.",
+    "section": "Sol builtins (sol-vm/Sol/Infer.hs)"
+   }
+  }
+ },
+ "Sys.actorAccepts": {
+  "sig": "Sys.actorAccepts : Int -> String",
+  "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)",
+  "doc": "The message type recorded for an actor, or \"\" when there is none. Programs use std/typedactor's `check`.",
+  "profile": "both",
+  "variants": {
+   "fpr": {
+    "sig": "Sys.actorAccepts : Int -> String",
+    "doc": "The message type recorded for an actor, or \"\" when there is none. Programs use std/typedactor's `check`.",
+    "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)"
+   },
+   "sol": {
+    "sig": "Sys.actorAccepts : Int -> String",
+    "doc": "The message type recorded for an actor, or \"\" when there is none. Programs use std/typedactor's `check`.",
+    "section": "Sol builtins (sol-vm/Sol/Infer.hs)"
+   }
+  }
+ },
  "Sys.actInfo": {
   "sig": "Sys.actInfo : Int -> a",
   "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)",
@@ -5748,24 +5856,6 @@
    "sol": {
     "sig": "Sys.memInfo : Int -> List Int",
     "doc": "Return eight zeros in the Sol compatibility shim; AOT buddy-memory accounting is not implemented by the VM.",
-    "section": "Sol builtins (sol-vm/Sol/Infer.hs)"
-   }
-  }
- },
- "Sys.spawnApp": {
-  "sig": "Sys.spawnApp : (Int -> a) -> Int",
-  "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)",
-  "doc": "A8. **`Sys.spawnApp`** gives a fresh pid and adopts the image, with no\nheap admission. A QOS process image gets one buddy block at load\n(`\"no memory for the image\"`), and then \"a process may grow without\ncount\". Manifests grant namespace paths only; they say nothing about\nresources.",
-  "profile": "both",
-  "variants": {
-   "fpr": {
-    "sig": "Sys.spawnApp : (Int -> a) -> Int",
-    "doc": "A8. **`Sys.spawnApp`** gives a fresh pid and adopts the image, with no\nheap admission. A QOS process image gets one buddy block at load\n(`\"no memory for the image\"`), and then \"a process may grow without\ncount\". Manifests grant namespace paths only; they say nothing about\nresources.",
-    "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)"
-   },
-   "sol": {
-    "sig": "Sys.spawnApp : (Int -> a) -> Int",
-    "doc": "A8. **`Sys.spawnApp`** gives a fresh pid and adopts the image, with no\nheap admission. A QOS process image gets one buddy block at load\n(`\"no memory for the image\"`), and then \"a process may grow without\ncount\". Manifests grant namespace paths only; they say nothing about\nresources.",
     "section": "Sol builtins (sol-vm/Sol/Infer.hs)"
    }
   }
@@ -12005,6 +12095,24 @@
    }
   }
  },
+ "mailboxAs": {
+  "sig": "mailboxAs : String -> (a -> q) -> Mailbox q",
+  "section": "Sol prelude (sol-vm/Sol/Preamble.hs)",
+  "doc": "Definition in Sol prelude (sol-vm/Sol/Preamble.hs):\n\n```\nmailboxAs text _ = Handle.toMailbox text.\n```",
+  "profile": "both",
+  "variants": {
+   "sol": {
+    "sig": "mailboxAs : String -> (a -> q) -> Mailbox q",
+    "doc": "Definition in Sol prelude (sol-vm/Sol/Preamble.hs):\n\n```\nmailboxAs text _ = Handle.toMailbox text.\n```",
+    "section": "Sol prelude (sol-vm/Sol/Preamble.hs)"
+   },
+   "fpr": {
+    "sig": "mailboxAs : String -> (a -> q) -> Mailbox q",
+    "doc": "`@Query.mailbox`: a message type as a value, which the compiler writes as the\ntype's hash and name and a function that answers it (Frontend/Paths.hs). The\nfunction only fixes the type: it is never called.",
+    "section": "FP-RISC prelude (core/prelude.fpr)"
+   }
+  }
+ },
  "wireMap": {
   "sig": "wireMap : (a -> Wire) -> (xs : List a | measure xs) -> List Wire",
   "section": "Sol prelude (sol-vm/Sol/Preamble.hs)",
@@ -12291,7 +12399,7 @@
    },
    "fpr": {
     "sig": "parVectorRun : unsafe (Vector 1 a -> b) -> (b -> b -> b) -> Vector 1 a -> b",
-    "doc": "Definition in FP-RISC prelude (core/prelude.fpr):\n\n```\nparVectorRun chunkFn join v =\n  (n, input) = Vector.Lin.len v;\n  lanes = Par.claim n;\n  if lanes < 2 then chunkFn input else\n    result = parVectorChunks chunkFn join (myself 0) input n lanes (parMapHart 1) Nil;\n    _ = Par.finish Unit;\n    result.\n```",
+    "doc": "Definition in FP-RISC prelude (core/prelude.fpr):\n\n```\nparVectorRun chunkFn join v =\n  (n, input) = Vector.Lin.len v;\n  lanes = Par.claim n;\n  if lanes < 2 then chunkFn input else\n    result = parVectorChunks chunkFn join (myself Unit) input n lanes (parMapHart 1) Nil;\n    _ = Par.finish Unit;\n    result.\n```",
     "section": "FP-RISC prelude (core/prelude.fpr)"
    }
   }
@@ -13787,45 +13895,6 @@
    }
   }
  },
- "serve": {
-  "sig": "serve : unsafe Self q -> (st -> q -> st) -> st -> a",
-  "section": "FP-RISC prelude (core/typed-handles.fpr)",
-  "doc": "Definition in FP-RISC prelude (core/typed-handles.fpr):\n\n```\nserve self h st =\n  _ = Sys.loop st (serveTurn self h);\n  error \"serve: the loop ended\".\n```",
-  "profile": "fpr",
-  "variants": {
-   "fpr": {
-    "sig": "serve : unsafe Self q -> (st -> q -> st) -> st -> a",
-    "doc": "Definition in FP-RISC prelude (core/typed-handles.fpr):\n\n```\nserve self h st =\n  _ = Sys.loop st (serveTurn self h);\n  error \"serve: the loop ended\".\n```",
-    "section": "FP-RISC prelude (core/typed-handles.fpr)"
-   }
-  }
- },
- "serveTurn": {
-  "sig": "serveTurn : unsafe Self q -> (st -> q -> st) -> st -> (Bool, st)",
-  "section": "FP-RISC prelude (core/typed-handles.fpr)",
-  "doc": "Definition in FP-RISC prelude (core/typed-handles.fpr):\n\n```\nserveTurn self h st = (True, h st (receive self)).\n```",
-  "profile": "fpr",
-  "variants": {
-   "fpr": {
-    "sig": "serveTurn : unsafe Self q -> (st -> q -> st) -> st -> (Bool, st)",
-    "doc": "Definition in FP-RISC prelude (core/typed-handles.fpr):\n\n```\nserveTurn self h st = (True, h st (receive self)).\n```",
-    "section": "FP-RISC prelude (core/typed-handles.fpr)"
-   }
-  }
- },
- "ask": {
-  "sig": "ask : unsafe Me -> Actor q -> (Reply r -> q) -> r",
-  "section": "FP-RISC prelude (core/typed-handles.fpr)",
-  "doc": "Definition in FP-RISC prelude (core/typed-handles.fpr):\n\n```\nask me a request =\n  id = Sys.nextId Unit;\n  m = request (Handle.toReply (Handle.ofMe me, id));\n  # `me` is the running actor: its own mailbox, read only for `a`'s answers,\n  # which are (id, r) because only `call`s and `ask`s make a Reply\n  inbox = Handle.toSelf (Handle.ofMe me);\n  _ = Sys.loop Unit (fn _ -> case send a m of\n      Ok u -> (False, u)\n    | Err why -> if why == \"mailbox full\" then _ = yield inbox; (True, Unit) else error \"ask: {why}\");\n  case Sys.loop (Err \"\") (fn _ -> case receiveFromRes inbox a of\n      Err why -> (False, Err why)\n    | Ok answer ->\n        (rid, r) = answer;\n        v = (if rid == id then Ok (keep r) else Err \"\");\n        _ = drop answer;\n        (rid != i …\n```",
-  "profile": "fpr",
-  "variants": {
-   "fpr": {
-    "sig": "ask : unsafe Me -> Actor q -> (Reply r -> q) -> r",
-    "doc": "Definition in FP-RISC prelude (core/typed-handles.fpr):\n\n```\nask me a request =\n  id = Sys.nextId Unit;\n  m = request (Handle.toReply (Handle.ofMe me, id));\n  # `me` is the running actor: its own mailbox, read only for `a`'s answers,\n  # which are (id, r) because only `call`s and `ask`s make a Reply\n  inbox = Handle.toSelf (Handle.ofMe me);\n  _ = Sys.loop Unit (fn _ -> case send a m of\n      Ok u -> (False, u)\n    | Err why -> if why == \"mailbox full\" then _ = yield inbox; (True, Unit) else error \"ask: {why}\");\n  case Sys.loop (Err \"\") (fn _ -> case receiveFromRes inbox a of\n      Err why -> (False, Err why)\n    | Ok answer ->\n        (rid, r) = answer;\n        v = (if rid == id then Ok (keep r) else Err \"\");\n        _ = drop answer;\n        (rid != i …\n```",
-    "section": "FP-RISC prelude (core/typed-handles.fpr)"
-   }
-  }
- },
  "Int.(+)": {
   "sig": "Int.(+) a b",
   "section": "FP-RISC prelude (core/builtin.fpr)",
@@ -15308,15 +15377,80 @@
    }
   }
  },
- "sysIrqBind": {
-  "sig": "sysIrqBind : unsafe Int -> Int -> Unit",
+ "handleHere": {
+  "sig": "handleHere : unsafe Unit -> Int",
   "section": "FP-RISC prelude (core/prelude.fpr)",
-  "doc": "Definition in FP-RISC prelude (core/prelude.fpr):\n\n```\nsysIrqBind src target =\n  me = myself 0;\n  _ = case target == me of True -> Unit | False -> error \"Sys.irqBind: an actor binds itself\";\n  _ = case src >= 1 of True -> Unit | False -> error \"Sys.irqBind: irq out of range\";\n  _ = Sys.irqTarget 1;\n  _ = irqAsk me 1 src;\n  Unit.\n```",
+  "doc": "The interrupt router and the log actor are known to C by their bare words, and\neach reads messages of more than one type, so they hold handles as Int and use\nthe actor verbs through these. Nothing else in the prelude does.",
   "profile": "fpr",
   "variants": {
    "fpr": {
-    "sig": "sysIrqBind : unsafe Int -> Int -> Unit",
-    "doc": "Definition in FP-RISC prelude (core/prelude.fpr):\n\n```\nsysIrqBind src target =\n  me = myself 0;\n  _ = case target == me of True -> Unit | False -> error \"Sys.irqBind: an actor binds itself\";\n  _ = case src >= 1 of True -> Unit | False -> error \"Sys.irqBind: irq out of range\";\n  _ = Sys.irqTarget 1;\n  _ = irqAsk me 1 src;\n  Unit.\n```",
+    "sig": "handleHere : unsafe Unit -> Int",
+    "doc": "The interrupt router and the log actor are known to C by their bare words, and\neach reads messages of more than one type, so they hold handles as Int and use\nthe actor verbs through these. Nothing else in the prelude does.",
+    "section": "FP-RISC prelude (core/prelude.fpr)"
+   }
+  }
+ },
+ "handleSend": {
+  "sig": "handleSend : unsafe Int -> a -> Result Unit String",
+  "section": "FP-RISC prelude (core/prelude.fpr)",
+  "doc": "Definition in FP-RISC prelude (core/prelude.fpr):\n\n```\nhandleSend who m = send (Handle.toActor who) m.\n```",
+  "profile": "fpr",
+  "variants": {
+   "fpr": {
+    "sig": "handleSend : unsafe Int -> a -> Result Unit String",
+    "doc": "Definition in FP-RISC prelude (core/prelude.fpr):\n\n```\nhandleSend who m = send (Handle.toActor who) m.\n```",
+    "section": "FP-RISC prelude (core/prelude.fpr)"
+   }
+  }
+ },
+ "handleTake": {
+  "sig": "handleTake : unsafe Int -> a",
+  "section": "FP-RISC prelude (core/prelude.fpr)",
+  "doc": "Definition in FP-RISC prelude (core/prelude.fpr):\n\n```\nhandleTake self = receive (Handle.toSelf self).\n```",
+  "profile": "fpr",
+  "variants": {
+   "fpr": {
+    "sig": "handleTake : unsafe Int -> a",
+    "doc": "Definition in FP-RISC prelude (core/prelude.fpr):\n\n```\nhandleTake self = receive (Handle.toSelf self).\n```",
+    "section": "FP-RISC prelude (core/prelude.fpr)"
+   }
+  }
+ },
+ "handleFrom": {
+  "sig": "handleFrom : unsafe Int -> Int -> a",
+  "section": "FP-RISC prelude (core/prelude.fpr)",
+  "doc": "Definition in FP-RISC prelude (core/prelude.fpr):\n\n```\nhandleFrom self who = receiveFrom (Handle.toSelf self) (Handle.toActor who).\n```",
+  "profile": "fpr",
+  "variants": {
+   "fpr": {
+    "sig": "handleFrom : unsafe Int -> Int -> a",
+    "doc": "Definition in FP-RISC prelude (core/prelude.fpr):\n\n```\nhandleFrom self who = receiveFrom (Handle.toSelf self) (Handle.toActor who).\n```",
+    "section": "FP-RISC prelude (core/prelude.fpr)"
+   }
+  }
+ },
+ "handleYield": {
+  "sig": "handleYield : unsafe Int -> a",
+  "section": "FP-RISC prelude (core/prelude.fpr)",
+  "doc": "Definition in FP-RISC prelude (core/prelude.fpr):\n\n```\nhandleYield self = yield (Handle.toSelf self).\n```",
+  "profile": "fpr",
+  "variants": {
+   "fpr": {
+    "sig": "handleYield : unsafe Int -> a",
+    "doc": "Definition in FP-RISC prelude (core/prelude.fpr):\n\n```\nhandleYield self = yield (Handle.toSelf self).\n```",
+    "section": "FP-RISC prelude (core/prelude.fpr)"
+   }
+  }
+ },
+ "sysIrqBind": {
+  "sig": "sysIrqBind : unsafe Int -> Self Int -> Unit",
+  "section": "FP-RISC prelude (core/prelude.fpr)",
+  "doc": "Definition in FP-RISC prelude (core/prelude.fpr):\n\n```\nsysIrqBind src target =\n  me = handleHere Unit;\n  _ = case Handle.ofSelf target == me of True -> Unit | False -> error \"Sys.irqBind: an actor binds itself\";\n  _ = case src >= 1 of True -> Unit | False -> error \"Sys.irqBind: irq out of range\";\n  _ = Sys.irqTarget 1;\n  _ = irqAsk me 1 src;\n  Unit.\n```",
+  "profile": "fpr",
+  "variants": {
+   "fpr": {
+    "sig": "sysIrqBind : unsafe Int -> Self Int -> Unit",
+    "doc": "Definition in FP-RISC prelude (core/prelude.fpr):\n\n```\nsysIrqBind src target =\n  me = handleHere Unit;\n  _ = case Handle.ofSelf target == me of True -> Unit | False -> error \"Sys.irqBind: an actor binds itself\";\n  _ = case src >= 1 of True -> Unit | False -> error \"Sys.irqBind: irq out of range\";\n  _ = Sys.irqTarget 1;\n  _ = irqAsk me 1 src;\n  Unit.\n```",
     "section": "FP-RISC prelude (core/prelude.fpr)"
    }
   }
@@ -15363,12 +15497,12 @@
  "irqAsk": {
   "sig": "irqAsk : unsafe Int -> Int -> Int -> Int",
   "section": "FP-RISC prelude (core/prelude.fpr)",
-  "doc": "Definition in FP-RISC prelude (core/prelude.fpr):\n\n```\nirqAsk me kind src =\n  r = irqRouterOf me;\n  _ = irqSendSure me r (me, kind, src);\n  receiveFrom me r.\n```",
+  "doc": "Definition in FP-RISC prelude (core/prelude.fpr):\n\n```\nirqAsk me kind src =\n  r = irqRouterOf me;\n  _ = irqSendSure me r (me, kind, src);\n  handleFrom me r.\n```",
   "profile": "fpr",
   "variants": {
    "fpr": {
     "sig": "irqAsk : unsafe Int -> Int -> Int -> Int",
-    "doc": "Definition in FP-RISC prelude (core/prelude.fpr):\n\n```\nirqAsk me kind src =\n  r = irqRouterOf me;\n  _ = irqSendSure me r (me, kind, src);\n  receiveFrom me r.\n```",
+    "doc": "Definition in FP-RISC prelude (core/prelude.fpr):\n\n```\nirqAsk me kind src =\n  r = irqRouterOf me;\n  _ = irqSendSure me r (me, kind, src);\n  handleFrom me r.\n```",
     "section": "FP-RISC prelude (core/prelude.fpr)"
    }
   }
@@ -15376,12 +15510,12 @@
  "irqSendSure": {
   "sig": "irqSendSure : unsafe Int -> Int -> a -> Unit",
   "section": "FP-RISC prelude (core/prelude.fpr)",
-  "doc": "Definition in FP-RISC prelude (core/prelude.fpr):\n\n```\nirqSendSure me who m = case send who m of\n    Ok u -> Unit\n  | Err why -> (case why == \"dead actor\" of\n      True -> error \"Sys.irqBind: the interrupt router has ended\"\n    | False -> yield me >> irqSendSure me who m).\n```",
+  "doc": "Definition in FP-RISC prelude (core/prelude.fpr):\n\n```\nirqSendSure me who m = case handleSend who m of\n    Ok u -> Unit\n  | Err why -> (case why == \"dead actor\" of\n      True -> error \"Sys.irqBind: the interrupt router has ended\"\n    | False -> handleYield me >> irqSendSure me who m).\n```",
   "profile": "fpr",
   "variants": {
    "fpr": {
     "sig": "irqSendSure : unsafe Int -> Int -> a -> Unit",
-    "doc": "Definition in FP-RISC prelude (core/prelude.fpr):\n\n```\nirqSendSure me who m = case send who m of\n    Ok u -> Unit\n  | Err why -> (case why == \"dead actor\" of\n      True -> error \"Sys.irqBind: the interrupt router has ended\"\n    | False -> yield me >> irqSendSure me who m).\n```",
+    "doc": "Definition in FP-RISC prelude (core/prelude.fpr):\n\n```\nirqSendSure me who m = case handleSend who m of\n    Ok u -> Unit\n  | Err why -> (case why == \"dead actor\" of\n      True -> error \"Sys.irqBind: the interrupt router has ended\"\n    | False -> handleYield me >> irqSendSure me who m).\n```",
     "section": "FP-RISC prelude (core/prelude.fpr)"
    }
   }
@@ -15415,12 +15549,12 @@
  "irqRouterStart": {
   "sig": "irqRouterStart : unsafe Int -> Int",
   "section": "FP-RISC prelude (core/prelude.fpr)",
-  "doc": "Definition in FP-RISC prelude (core/prelude.fpr):\n\n```\nirqRouterStart me =\n  c = spawnCap 1 64 (fn self -> irqRouteStart me self);\n  case Sys.irqInstall c of\n    True -> irqSendSure me c 1 >> c\n  | False -> irqSendSure me c 0 >> Sys.irqRouter Unit.\n```",
+  "doc": "Definition in FP-RISC prelude (core/prelude.fpr):\n\n```\nirqRouterStart me =\n  c = Handle.ofActor (spawnCap 1 64 (fn self -> irqRouteStart me (Handle.ofSelf self)));\n  case Sys.irqInstall c of\n    True -> irqSendSure me c 1 >> c\n  | False -> irqSendSure me c 0 >> Sys.irqRouter Unit.\n```",
   "profile": "fpr",
   "variants": {
    "fpr": {
     "sig": "irqRouterStart : unsafe Int -> Int",
-    "doc": "Definition in FP-RISC prelude (core/prelude.fpr):\n\n```\nirqRouterStart me =\n  c = spawnCap 1 64 (fn self -> irqRouteStart me self);\n  case Sys.irqInstall c of\n    True -> irqSendSure me c 1 >> c\n  | False -> irqSendSure me c 0 >> Sys.irqRouter Unit.\n```",
+    "doc": "Definition in FP-RISC prelude (core/prelude.fpr):\n\n```\nirqRouterStart me =\n  c = Handle.ofActor (spawnCap 1 64 (fn self -> irqRouteStart me (Handle.ofSelf self)));\n  case Sys.irqInstall c of\n    True -> irqSendSure me c 1 >> c\n  | False -> irqSendSure me c 0 >> Sys.irqRouter Unit.\n```",
     "section": "FP-RISC prelude (core/prelude.fpr)"
    }
   }
@@ -15428,12 +15562,12 @@
  "irqRouteStart": {
   "sig": "irqRouteStart : unsafe Int -> Int -> Unit",
   "section": "FP-RISC prelude (core/prelude.fpr)",
-  "doc": "Definition in FP-RISC prelude (core/prelude.fpr):\n\n```\nirqRouteStart spawner self = case receiveFrom self spawner of\n    1 -> irqRoute self Nil\n  | _ -> Unit.\n```",
+  "doc": "Definition in FP-RISC prelude (core/prelude.fpr):\n\n```\nirqRouteStart spawner self = case handleFrom self spawner of\n    1 -> irqRoute self Nil\n  | _ -> Unit.\n```",
   "profile": "fpr",
   "variants": {
    "fpr": {
     "sig": "irqRouteStart : unsafe Int -> Int -> Unit",
-    "doc": "Definition in FP-RISC prelude (core/prelude.fpr):\n\n```\nirqRouteStart spawner self = case receiveFrom self spawner of\n    1 -> irqRoute self Nil\n  | _ -> Unit.\n```",
+    "doc": "Definition in FP-RISC prelude (core/prelude.fpr):\n\n```\nirqRouteStart spawner self = case handleFrom self spawner of\n    1 -> irqRoute self Nil\n  | _ -> Unit.\n```",
     "section": "FP-RISC prelude (core/prelude.fpr)"
    }
   }
@@ -15441,12 +15575,12 @@
  "irqRoute": {
   "sig": "irqRoute : unsafe Int -> List (Int, Int) -> a",
   "section": "FP-RISC prelude (core/prelude.fpr)",
-  "doc": "Definition in FP-RISC prelude (core/prelude.fpr):\n\n```\nirqRoute self tab =\n  m = receive self;\n  case m of\n    (from, kind, src) -> irqRouteReq self tab m from kind src\n  | src -> irqRouteSrc self tab src.\n```",
+  "doc": "Definition in FP-RISC prelude (core/prelude.fpr):\n\n```\nirqRoute self tab =\n  m = handleTake self;\n  case m of\n    (from, kind, src) -> irqRouteReq self tab m from kind src\n  | src -> irqRouteSrc self tab src.\n```",
   "profile": "fpr",
   "variants": {
    "fpr": {
     "sig": "irqRoute : unsafe Int -> List (Int, Int) -> a",
-    "doc": "Definition in FP-RISC prelude (core/prelude.fpr):\n\n```\nirqRoute self tab =\n  m = receive self;\n  case m of\n    (from, kind, src) -> irqRouteReq self tab m from kind src\n  | src -> irqRouteSrc self tab src.\n```",
+    "doc": "Definition in FP-RISC prelude (core/prelude.fpr):\n\n```\nirqRoute self tab =\n  m = handleTake self;\n  case m of\n    (from, kind, src) -> irqRouteReq self tab m from kind src\n  | src -> irqRouteSrc self tab src.\n```",
     "section": "FP-RISC prelude (core/prelude.fpr)"
    }
   }
@@ -15532,12 +15666,12 @@
  "irqHandTo": {
   "sig": "irqHandTo : unsafe Int -> Int -> Int -> Bool",
   "section": "FP-RISC prelude (core/prelude.fpr)",
-  "doc": "Definition in FP-RISC prelude (core/prelude.fpr):\n\n```\nirqHandTo self who src = case Sys.irqDeliver who src of\n    Ok u -> True\n  | Err why -> (case why == \"dead actor\" of\n      True -> False\n    | False -> yield self >> irqHandTo self who src).\n```",
+  "doc": "Definition in FP-RISC prelude (core/prelude.fpr):\n\n```\nirqHandTo self who src = case Sys.irqDeliver who src of\n    Ok u -> True\n  | Err why -> (case why == \"dead actor\" of\n      True -> False\n    | False -> handleYield self >> irqHandTo self who src).\n```",
   "profile": "fpr",
   "variants": {
    "fpr": {
     "sig": "irqHandTo : unsafe Int -> Int -> Int -> Bool",
-    "doc": "Definition in FP-RISC prelude (core/prelude.fpr):\n\n```\nirqHandTo self who src = case Sys.irqDeliver who src of\n    Ok u -> True\n  | Err why -> (case why == \"dead actor\" of\n      True -> False\n    | False -> yield self >> irqHandTo self who src).\n```",
+    "doc": "Definition in FP-RISC prelude (core/prelude.fpr):\n\n```\nirqHandTo self who src = case Sys.irqDeliver who src of\n    Ok u -> True\n  | Err why -> (case why == \"dead actor\" of\n      True -> False\n    | False -> handleYield self >> irqHandTo self who src).\n```",
     "section": "FP-RISC prelude (core/prelude.fpr)"
    }
   }
@@ -15649,12 +15783,12 @@
  "logPut": {
   "sig": "logPut : unsafe Int -> String -> Unit",
   "section": "FP-RISC prelude (core/prelude.fpr)",
-  "doc": "Definition in FP-RISC prelude (core/prelude.fpr):\n\n```\nlogPut sev line =\n  me = myself 0;\n  logPutTo me (loggerOf me) sev line.\n```",
+  "doc": "Definition in FP-RISC prelude (core/prelude.fpr):\n\n```\nlogPut sev line =\n  me = handleHere Unit;\n  logPutTo me (loggerOf me) sev line.\n```",
   "profile": "fpr",
   "variants": {
    "fpr": {
     "sig": "logPut : unsafe Int -> String -> Unit",
-    "doc": "Definition in FP-RISC prelude (core/prelude.fpr):\n\n```\nlogPut sev line =\n  me = myself 0;\n  logPutTo me (loggerOf me) sev line.\n```",
+    "doc": "Definition in FP-RISC prelude (core/prelude.fpr):\n\n```\nlogPut sev line =\n  me = handleHere Unit;\n  logPutTo me (loggerOf me) sev line.\n```",
     "section": "FP-RISC prelude (core/prelude.fpr)"
    }
   }
@@ -15766,12 +15900,12 @@
  "loggerStart": {
   "sig": "loggerStart : unsafe Int -> Int",
   "section": "FP-RISC prelude (core/prelude.fpr)",
-  "doc": "Definition in FP-RISC prelude (core/prelude.fpr):\n\n```\nloggerStart me =\n  c = spawnCap 1 64 (fn self -> logStart me self);\n  case Sys.logInstall c of\n    True -> logGo me c 1 >> c\n  | False -> logGo me c 0 >> Sys.logger Unit.\n```",
+  "doc": "Definition in FP-RISC prelude (core/prelude.fpr):\n\n```\nloggerStart me =\n  c = Handle.ofActor (spawnCap 1 64 (fn self -> logStart me (Handle.ofSelf self)));\n  case Sys.logInstall c of\n    True -> logGo me c 1 >> c\n  | False -> logGo me c 0 >> Sys.logger Unit.\n```",
   "profile": "fpr",
   "variants": {
    "fpr": {
     "sig": "loggerStart : unsafe Int -> Int",
-    "doc": "Definition in FP-RISC prelude (core/prelude.fpr):\n\n```\nloggerStart me =\n  c = spawnCap 1 64 (fn self -> logStart me self);\n  case Sys.logInstall c of\n    True -> logGo me c 1 >> c\n  | False -> logGo me c 0 >> Sys.logger Unit.\n```",
+    "doc": "Definition in FP-RISC prelude (core/prelude.fpr):\n\n```\nloggerStart me =\n  c = Handle.ofActor (spawnCap 1 64 (fn self -> logStart me (Handle.ofSelf self)));\n  case Sys.logInstall c of\n    True -> logGo me c 1 >> c\n  | False -> logGo me c 0 >> Sys.logger Unit.\n```",
     "section": "FP-RISC prelude (core/prelude.fpr)"
    }
   }
@@ -15779,12 +15913,12 @@
  "logGo": {
   "sig": "logGo : unsafe Int -> Int -> Int -> Unit",
   "section": "FP-RISC prelude (core/prelude.fpr)",
-  "doc": "Definition in FP-RISC prelude (core/prelude.fpr):\n\n```\nlogGo me c go = case send c go of\n    Ok u -> Unit\n  | Err why -> yield me >> logGo me c go.\n```",
+  "doc": "Definition in FP-RISC prelude (core/prelude.fpr):\n\n```\nlogGo me c go = case handleSend c go of\n    Ok u -> Unit\n  | Err why -> handleYield me >> logGo me c go.\n```",
   "profile": "fpr",
   "variants": {
    "fpr": {
     "sig": "logGo : unsafe Int -> Int -> Int -> Unit",
-    "doc": "Definition in FP-RISC prelude (core/prelude.fpr):\n\n```\nlogGo me c go = case send c go of\n    Ok u -> Unit\n  | Err why -> yield me >> logGo me c go.\n```",
+    "doc": "Definition in FP-RISC prelude (core/prelude.fpr):\n\n```\nlogGo me c go = case handleSend c go of\n    Ok u -> Unit\n  | Err why -> handleYield me >> logGo me c go.\n```",
     "section": "FP-RISC prelude (core/prelude.fpr)"
    }
   }
@@ -15792,12 +15926,12 @@
  "logStart": {
   "sig": "logStart : unsafe Int -> Int -> Unit",
   "section": "FP-RISC prelude (core/prelude.fpr)",
-  "doc": "Definition in FP-RISC prelude (core/prelude.fpr):\n\n```\nlogStart spawner self = case receiveFrom self spawner of\n    1 -> logServe self (LogState [(0, Nil), (0, Nil), (0, Nil), (0, Nil)] 64 0 0 0 0)\n  | _ -> Unit.\n```",
+  "doc": "Definition in FP-RISC prelude (core/prelude.fpr):\n\n```\nlogStart spawner self = case handleFrom self spawner of\n    1 -> logServe self (LogState [(0, Nil), (0, Nil), (0, Nil), (0, Nil)] 64 0 0 0 0)\n  | _ -> Unit.\n```",
   "profile": "fpr",
   "variants": {
    "fpr": {
     "sig": "logStart : unsafe Int -> Int -> Unit",
-    "doc": "Definition in FP-RISC prelude (core/prelude.fpr):\n\n```\nlogStart spawner self = case receiveFrom self spawner of\n    1 -> logServe self (LogState [(0, Nil), (0, Nil), (0, Nil), (0, Nil)] 64 0 0 0 0)\n  | _ -> Unit.\n```",
+    "doc": "Definition in FP-RISC prelude (core/prelude.fpr):\n\n```\nlogStart spawner self = case handleFrom self spawner of\n    1 -> logServe self (LogState [(0, Nil), (0, Nil), (0, Nil), (0, Nil)] 64 0 0 0 0)\n  | _ -> Unit.\n```",
     "section": "FP-RISC prelude (core/prelude.fpr)"
    }
   }
@@ -15818,12 +15952,12 @@
  "logStep": {
   "sig": "logStep : unsafe Int -> LogSt -> Vector 1 Int -> (Bool, LogSt, Vector 1 Int)",
   "section": "FP-RISC prelude (core/prelude.fpr)",
-  "doc": "Definition in FP-RISC prelude (core/prelude.fpr):\n\n```\nlogStep self st buffer =\n  m = receive self;\n  (from, kind, sev, text) = m;\n  _ = drop m;\n  st2 = logStaged st (Sys.logStaged Unit);\n  (True, logDo self st2 from kind sev text, buffer).\n```",
+  "doc": "Definition in FP-RISC prelude (core/prelude.fpr):\n\n```\nlogStep self st buffer =\n  m = handleTake self;\n  (from, kind, sev, text) = m;\n  _ = drop m;\n  st2 = logStaged st (Sys.logStaged Unit);\n  (True, logDo self st2 from kind sev text, buffer).\n```",
   "profile": "fpr",
   "variants": {
    "fpr": {
     "sig": "logStep : unsafe Int -> LogSt -> Vector 1 Int -> (Bool, LogSt, Vector 1 Int)",
-    "doc": "Definition in FP-RISC prelude (core/prelude.fpr):\n\n```\nlogStep self st buffer =\n  m = receive self;\n  (from, kind, sev, text) = m;\n  _ = drop m;\n  st2 = logStaged st (Sys.logStaged Unit);\n  (True, logDo self st2 from kind sev text, buffer).\n```",
+    "doc": "Definition in FP-RISC prelude (core/prelude.fpr):\n\n```\nlogStep self st buffer =\n  m = handleTake self;\n  (from, kind, sev, text) = m;\n  _ = drop m;\n  st2 = logStaged st (Sys.logStaged Unit);\n  (True, logDo self st2 from kind sev text, buffer).\n```",
     "section": "FP-RISC prelude (core/prelude.fpr)"
    }
   }
@@ -16039,12 +16173,12 @@
  "logReply": {
   "sig": "logReply : unsafe Int -> Int -> a -> Unit",
   "section": "FP-RISC prelude (core/prelude.fpr)",
-  "doc": "Definition in FP-RISC prelude (core/prelude.fpr):\n\n```\nlogReply self who v = case send who v of\n    Ok u -> Unit\n  | Err why -> (case why == \"dead actor\" of\n      True -> Unit\n    | False -> yield self >> logReply self who v).\n```",
+  "doc": "Definition in FP-RISC prelude (core/prelude.fpr):\n\n```\nlogReply self who v = case handleSend who v of\n    Ok u -> Unit\n  | Err why -> (case why == \"dead actor\" of\n      True -> Unit\n    | False -> handleYield self >> logReply self who v).\n```",
   "profile": "fpr",
   "variants": {
    "fpr": {
     "sig": "logReply : unsafe Int -> Int -> a -> Unit",
-    "doc": "Definition in FP-RISC prelude (core/prelude.fpr):\n\n```\nlogReply self who v = case send who v of\n    Ok u -> Unit\n  | Err why -> (case why == \"dead actor\" of\n      True -> Unit\n    | False -> yield self >> logReply self who v).\n```",
+    "doc": "Definition in FP-RISC prelude (core/prelude.fpr):\n\n```\nlogReply self who v = case handleSend who v of\n    Ok u -> Unit\n  | Err why -> (case why == \"dead actor\" of\n      True -> Unit\n    | False -> handleYield self >> logReply self who v).\n```",
     "section": "FP-RISC prelude (core/prelude.fpr)"
    }
   }
@@ -16088,15 +16222,93 @@
    }
   }
  },
+ "serve": {
+  "sig": "serve : unsafe Self q -> (st -> q -> st) -> st -> a",
+  "section": "FP-RISC prelude (core/prelude.fpr)",
+  "doc": "Definition in FP-RISC prelude (core/prelude.fpr):\n\n```\nserve self h st =\n  _ = Sys.loop st (serveTurn self h);\n  error \"serve: the loop ended\".\n```",
+  "profile": "fpr",
+  "variants": {
+   "fpr": {
+    "sig": "serve : unsafe Self q -> (st -> q -> st) -> st -> a",
+    "doc": "Definition in FP-RISC prelude (core/prelude.fpr):\n\n```\nserve self h st =\n  _ = Sys.loop st (serveTurn self h);\n  error \"serve: the loop ended\".\n```",
+    "section": "FP-RISC prelude (core/prelude.fpr)"
+   }
+  }
+ },
+ "serveTurn": {
+  "sig": "serveTurn : unsafe Self q -> (st -> q -> st) -> st -> (Bool, st)",
+  "section": "FP-RISC prelude (core/prelude.fpr)",
+  "doc": "Definition in FP-RISC prelude (core/prelude.fpr):\n\n```\nserveTurn self h st = (True, h st (receive self)).\n```",
+  "profile": "fpr",
+  "variants": {
+   "fpr": {
+    "sig": "serveTurn : unsafe Self q -> (st -> q -> st) -> st -> (Bool, st)",
+    "doc": "Definition in FP-RISC prelude (core/prelude.fpr):\n\n```\nserveTurn self h st = (True, h st (receive self)).\n```",
+    "section": "FP-RISC prelude (core/prelude.fpr)"
+   }
+  }
+ },
+ "handleOwn": {
+  "sig": "handleOwn : Me -> Actor r",
+  "section": "FP-RISC prelude (core/prelude.fpr)",
+  "doc": "The running actor's own address and mailbox at the type of what it is answered\nwith (read only by sender), and the actor a request was passed on to. Unmarked:\nthese are the casts' one place here, so a caller of `ask` is not asked to vouch\nfor them (Safety.hs assertedInverses).",
+  "profile": "fpr",
+  "variants": {
+   "fpr": {
+    "sig": "handleOwn : Me -> Actor r",
+    "doc": "The running actor's own address and mailbox at the type of what it is answered\nwith (read only by sender), and the actor a request was passed on to. Unmarked:\nthese are the casts' one place here, so a caller of `ask` is not asked to vouch\nfor them (Safety.hs assertedInverses).",
+    "section": "FP-RISC prelude (core/prelude.fpr)"
+   }
+  }
+ },
+ "handleBox": {
+  "sig": "handleBox : Me -> Self r",
+  "section": "FP-RISC prelude (core/prelude.fpr)",
+  "doc": "Definition in FP-RISC prelude (core/prelude.fpr):\n\n```\nhandleBox me = Handle.toSelf (Handle.ofMe me).\n```",
+  "profile": "fpr",
+  "variants": {
+   "fpr": {
+    "sig": "handleBox : Me -> Self r",
+    "doc": "Definition in FP-RISC prelude (core/prelude.fpr):\n\n```\nhandleBox me = Handle.toSelf (Handle.ofMe me).\n```",
+    "section": "FP-RISC prelude (core/prelude.fpr)"
+   }
+  }
+ },
+ "handleNext": {
+  "sig": "handleNext : Int -> Actor q",
+  "section": "FP-RISC prelude (core/prelude.fpr)",
+  "doc": "Definition in FP-RISC prelude (core/prelude.fpr):\n\n```\nhandleNext who = Handle.toActor who.\n```",
+  "profile": "fpr",
+  "variants": {
+   "fpr": {
+    "sig": "handleNext : Int -> Actor q",
+    "doc": "Definition in FP-RISC prelude (core/prelude.fpr):\n\n```\nhandleNext who = Handle.toActor who.\n```",
+    "section": "FP-RISC prelude (core/prelude.fpr)"
+   }
+  }
+ },
+ "ask": {
+  "sig": "ask : unsafe Me -> Actor q -> (Reply r -> q) -> r",
+  "section": "FP-RISC prelude (core/prelude.fpr)",
+  "doc": "the calling half, on std/typedactor call's wire.  The request is a constructor\nwithout its last field, the Reply: `ask me a Count`, `ask me a (Get k)`.  It\nwaits for room in a full mailbox, skips an answer to an earlier request, and\nends the program if the service is gone.",
+  "profile": "fpr",
+  "variants": {
+   "fpr": {
+    "sig": "ask : unsafe Me -> Actor q -> (Reply r -> q) -> r",
+    "doc": "the calling half, on std/typedactor call's wire.  The request is a constructor\nwithout its last field, the Reply: `ask me a Count`, `ask me a (Get k)`.  It\nwaits for room in a full mailbox, skips an answer to an earlier request, and\nends the program if the service is gone.",
+    "section": "FP-RISC prelude (core/prelude.fpr)"
+   }
+  }
+ },
  "par2": {
   "sig": "par2 h f a g b",
   "section": "FP-RISC prelude (core/prelude.fpr)",
-  "doc": "Definition in FP-RISC prelude (core/prelude.fpr):\n\n```\npar2 h f a g b =\n  me = myself 0;\n  w = spawnOn h parWorker;\n  _ = case send w (me, f, a) of\n      Ok u -> u\n    | Err why -> _ = kill w; error \"par2 admission: {why}\";\n  rb = g b;\n  # the worker's reply is a received root: its payload is KEPT into this\n  # actor's pool and the root dropped, so the pair outlives the turn that\n  # received it whatever the caller's loop shape\n  case receiveFromRes me w of\n      Ok message -> (case message of\n          Ok ra -> owned = keep ra; _ = drop message; (owned, rb)\n        | Err why -> error \"par2 worker: {why}\")\n    | Err why -> error \"par2 worker: {why}\".\n```",
+  "doc": "Definition in FP-RISC prelude (core/prelude.fpr):\n\n```\npar2 h f a g b =\n  me = myself Unit;\n  w = spawnOn h parWorker;\n  _ = case send w (handleOwn me, f, a) of\n      Ok u -> u\n    | Err why -> _ = kill w; error \"par2 admission: {why}\";\n  rb = g b;\n  # the worker's reply is a received root: its payload is KEPT into this\n  # actor's pool and the root dropped, so the pair outlives the turn that\n  # received it whatever the caller's loop shape\n  case receiveFromRes (handleBox me) w of\n      Ok message -> (case message of\n          Ok ra -> owned = keep ra; _ = drop message; (owned, rb)\n        | Err why -> error \"par2 worker: {why}\")\n    | Err why -> error \"par2 worker: {why}\".\n```",
   "profile": "fpr",
   "variants": {
    "fpr": {
     "sig": "par2 h f a g b",
-    "doc": "Definition in FP-RISC prelude (core/prelude.fpr):\n\n```\npar2 h f a g b =\n  me = myself 0;\n  w = spawnOn h parWorker;\n  _ = case send w (me, f, a) of\n      Ok u -> u\n    | Err why -> _ = kill w; error \"par2 admission: {why}\";\n  rb = g b;\n  # the worker's reply is a received root: its payload is KEPT into this\n  # actor's pool and the root dropped, so the pair outlives the turn that\n  # received it whatever the caller's loop shape\n  case receiveFromRes me w of\n      Ok message -> (case message of\n          Ok ra -> owned = keep ra; _ = drop message; (owned, rb)\n        | Err why -> error \"par2 worker: {why}\")\n    | Err why -> error \"par2 worker: {why}\".\n```",
+    "doc": "Definition in FP-RISC prelude (core/prelude.fpr):\n\n```\npar2 h f a g b =\n  me = myself Unit;\n  w = spawnOn h parWorker;\n  _ = case send w (handleOwn me, f, a) of\n      Ok u -> u\n    | Err why -> _ = kill w; error \"par2 admission: {why}\";\n  rb = g b;\n  # the worker's reply is a received root: its payload is KEPT into this\n  # actor's pool and the root dropped, so the pair outlives the turn that\n  # received it whatever the caller's loop shape\n  case receiveFromRes (handleBox me) w of\n      Ok message -> (case message of\n          Ok ra -> owned = keep ra; _ = drop message; (owned, rb)\n        | Err why -> error \"par2 worker: {why}\")\n    | Err why -> error \"par2 worker: {why}\".\n```",
     "section": "FP-RISC prelude (core/prelude.fpr)"
    }
   }
@@ -16128,13 +16340,13 @@
   }
  },
  "Par.worker": {
-  "sig": "Par.worker : Int -> (Int -> Unit) -> Int",
+  "sig": "Par.worker : Int -> (Self q -> Unit) -> Actor q",
   "section": "FP-RISC prelude (core/prelude.fpr)",
   "doc": "Return the worker actor for a hart, starting it with the entry function when there is none alive. Only the holder of the Par.claim lease may call it, once per hart. List.parMap uses it.",
   "profile": "fpr",
   "variants": {
    "fpr": {
-    "sig": "Par.worker : Int -> (Int -> Unit) -> Int",
+    "sig": "Par.worker : Int -> (Self q -> Unit) -> Actor q",
     "doc": "Return the worker actor for a hart, starting it with the entry function when there is none alive. Only the holder of the Par.claim lease may call it, once per hart. List.parMap uses it.",
     "section": "FP-RISC prelude (core/prelude.fpr)"
    }
@@ -16206,14 +16418,14 @@
   }
  },
  "parMapAnswer": {
-  "sig": "parMapAnswer : unsafe Int -> Int -> a",
+  "sig": "parMapAnswer : unsafe Me -> Actor q -> a",
   "section": "FP-RISC prelude (core/prelude.fpr)",
-  "doc": "Definition in FP-RISC prelude (core/prelude.fpr):\n\n```\nparMapAnswer me worker = case receiveFromNow me worker of\n    Ok msg -> value = keep msg; _ = drop msg; value\n  | Err why -> (if why == \"empty\" then (case Par.health Unit of\n         Ok u -> _ = Sys.sleepUs 50; parMapAnswer me worker\n       | Err reason -> _ = Par.abort Unit; error \"parMap worker: {reason}\")\n     else _ = Par.abort Unit; error \"parMap worker: {why}\").\n```",
+  "doc": "Definition in FP-RISC prelude (core/prelude.fpr):\n\n```\nparMapAnswer me worker = case receiveFromNow (handleBox me) worker of\n    Ok msg -> value = keep msg; _ = drop msg; value\n  | Err why -> (if why == \"empty\" then (case Par.health Unit of\n         Ok u -> _ = Sys.sleepUs 50; parMapAnswer me worker\n       | Err reason -> _ = Par.abort Unit; error \"parMap worker: {reason}\")\n     else _ = Par.abort Unit; error \"parMap worker: {why}\").\n```",
   "profile": "fpr",
   "variants": {
    "fpr": {
-    "sig": "parMapAnswer : unsafe Int -> Int -> a",
-    "doc": "Definition in FP-RISC prelude (core/prelude.fpr):\n\n```\nparMapAnswer me worker = case receiveFromNow me worker of\n    Ok msg -> value = keep msg; _ = drop msg; value\n  | Err why -> (if why == \"empty\" then (case Par.health Unit of\n         Ok u -> _ = Sys.sleepUs 50; parMapAnswer me worker\n       | Err reason -> _ = Par.abort Unit; error \"parMap worker: {reason}\")\n     else _ = Par.abort Unit; error \"parMap worker: {why}\").\n```",
+    "sig": "parMapAnswer : unsafe Me -> Actor q -> a",
+    "doc": "Definition in FP-RISC prelude (core/prelude.fpr):\n\n```\nparMapAnswer me worker = case receiveFromNow (handleBox me) worker of\n    Ok msg -> value = keep msg; _ = drop msg; value\n  | Err why -> (if why == \"empty\" then (case Par.health Unit of\n         Ok u -> _ = Sys.sleepUs 50; parMapAnswer me worker\n       | Err reason -> _ = Par.abort Unit; error \"parMap worker: {reason}\")\n     else _ = Par.abort Unit; error \"parMap worker: {why}\").\n```",
     "section": "FP-RISC prelude (core/prelude.fpr)"
    }
   }
@@ -16245,26 +16457,26 @@
   }
  },
  "parListChunks": {
-  "sig": "parListChunks : unsafe (Int -> z -> (c, z)) -> (z -> a) -> (b -> a -> a) -> Int -> z -> Int -> Int -> Int -> List Int -> a",
+  "sig": "parListChunks : unsafe (Int -> z -> (z, z)) -> (z -> a) -> (a -> a -> a) -> Me -> z -> Int -> Int -> Int -> List (Actor (Actor a, z -> a, z)) -> a",
   "section": "FP-RISC prelude (core/prelude.fpr)",
   "doc": "Both wait on worker actors' answers: their time is the workers', not theirs.",
   "profile": "fpr",
   "variants": {
    "fpr": {
-    "sig": "parListChunks : unsafe (Int -> z -> (c, z)) -> (z -> a) -> (b -> a -> a) -> Int -> z -> Int -> Int -> Int -> List Int -> a",
+    "sig": "parListChunks : unsafe (Int -> z -> (z, z)) -> (z -> a) -> (a -> a -> a) -> Me -> z -> Int -> Int -> Int -> List (Actor (Actor a, z -> a, z)) -> a",
     "doc": "Both wait on worker actors' answers: their time is the workers', not theirs.",
     "section": "FP-RISC prelude (core/prelude.fpr)"
    }
   }
  },
  "parListJoin": {
-  "sig": "parListJoin : unsafe (e -> d -> d) -> Int -> List Int -> d -> d",
+  "sig": "parListJoin : unsafe (e -> d -> d) -> Me -> List (Actor q) -> d -> d",
   "section": "FP-RISC prelude (core/prelude.fpr)",
   "doc": "Definition in FP-RISC prelude (core/prelude.fpr):\n\n```\nparListJoin append me (worker :: jobs) tail = parListJoin append me jobs (append (parMapAnswer me worker) tail).\n```",
   "profile": "fpr",
   "variants": {
    "fpr": {
-    "sig": "parListJoin : unsafe (e -> d -> d) -> Int -> List Int -> d -> d",
+    "sig": "parListJoin : unsafe (e -> d -> d) -> Me -> List (Actor q) -> d -> d",
     "doc": "Definition in FP-RISC prelude (core/prelude.fpr):\n\n```\nparListJoin append me (worker :: jobs) tail = parListJoin append me jobs (append (parMapAnswer me worker) tail).\n```",
     "section": "FP-RISC prelude (core/prelude.fpr)"
    }
@@ -16297,26 +16509,26 @@
   }
  },
  "parVectorChunks": {
-  "sig": "parVectorChunks : unsafe (Vector 1 a -> b) -> (b -> b -> b) -> Int -> Vector 1 a -> Int -> Int -> Int -> List Int -> b",
+  "sig": "parVectorChunks : unsafe (Vector 1 a -> b) -> (b -> b -> b) -> Me -> Vector 1 a -> Int -> Int -> Int -> List (Actor (Actor b, Vector 1 a -> b, Vector 1 a)) -> b",
   "section": "FP-RISC prelude (core/prelude.fpr)",
-  "doc": "Definition in FP-RISC prelude (core/prelude.fpr):\n\n```\nparVectorChunks chunkFn join me v n lanes offset jobs =\n  if lanes == 1 then parVectorJoin join me jobs (chunkFn v) else\n    count = n / lanes;\n    (chunk, input) = Par.splitTail count v;\n    worker = Par.worker offset parMapService;\n    _ = parMapSubmitted (sendLinear worker (me, chunkFn, chunk)) worker;\n    parVectorChunks chunkFn join me input (n - count) (lanes - 1) ((offset + 1) % Sys.harts Unit) (worker :: jobs).\n```",
+  "doc": "Definition in FP-RISC prelude (core/prelude.fpr):\n\n```\nparVectorChunks chunkFn join me v n lanes offset jobs =\n  if lanes == 1 then parVectorJoin join me jobs (chunkFn v) else\n    count = n / lanes;\n    (chunk, input) = Par.splitTail count v;\n    worker = Par.worker offset parMapService;\n    _ = parMapSubmitted (sendLinear worker (handleOwn me, chunkFn, chunk)) worker;\n    parVectorChunks chunkFn join me input (n - count) (lanes - 1) ((offset + 1) % Sys.harts Unit) (worker :: jobs).\n```",
   "profile": "fpr",
   "variants": {
    "fpr": {
-    "sig": "parVectorChunks : unsafe (Vector 1 a -> b) -> (b -> b -> b) -> Int -> Vector 1 a -> Int -> Int -> Int -> List Int -> b",
-    "doc": "Definition in FP-RISC prelude (core/prelude.fpr):\n\n```\nparVectorChunks chunkFn join me v n lanes offset jobs =\n  if lanes == 1 then parVectorJoin join me jobs (chunkFn v) else\n    count = n / lanes;\n    (chunk, input) = Par.splitTail count v;\n    worker = Par.worker offset parMapService;\n    _ = parMapSubmitted (sendLinear worker (me, chunkFn, chunk)) worker;\n    parVectorChunks chunkFn join me input (n - count) (lanes - 1) ((offset + 1) % Sys.harts Unit) (worker :: jobs).\n```",
+    "sig": "parVectorChunks : unsafe (Vector 1 a -> b) -> (b -> b -> b) -> Me -> Vector 1 a -> Int -> Int -> Int -> List (Actor (Actor b, Vector 1 a -> b, Vector 1 a)) -> b",
+    "doc": "Definition in FP-RISC prelude (core/prelude.fpr):\n\n```\nparVectorChunks chunkFn join me v n lanes offset jobs =\n  if lanes == 1 then parVectorJoin join me jobs (chunkFn v) else\n    count = n / lanes;\n    (chunk, input) = Par.splitTail count v;\n    worker = Par.worker offset parMapService;\n    _ = parMapSubmitted (sendLinear worker (handleOwn me, chunkFn, chunk)) worker;\n    parVectorChunks chunkFn join me input (n - count) (lanes - 1) ((offset + 1) % Sys.harts Unit) (worker :: jobs).\n```",
     "section": "FP-RISC prelude (core/prelude.fpr)"
    }
   }
  },
  "parVectorJoin": {
-  "sig": "parVectorJoin : unsafe (m -> n -> m) -> Int -> List Int -> m -> m",
+  "sig": "parVectorJoin : unsafe (m -> n -> m) -> Me -> List (Actor q) -> m -> m",
   "section": "FP-RISC prelude (core/prelude.fpr)",
   "doc": "Definition in FP-RISC prelude (core/prelude.fpr):\n\n```\nparVectorJoin join me (worker :: jobs) output =\n  parVectorJoin join me jobs (join output (parMapAnswer me worker)).\n```",
   "profile": "fpr",
   "variants": {
    "fpr": {
-    "sig": "parVectorJoin : unsafe (m -> n -> m) -> Int -> List Int -> m -> m",
+    "sig": "parVectorJoin : unsafe (m -> n -> m) -> Me -> List (Actor q) -> m -> m",
     "doc": "Definition in FP-RISC prelude (core/prelude.fpr):\n\n```\nparVectorJoin join me (worker :: jobs) output =\n  parVectorJoin join me jobs (join output (parMapAnswer me worker)).\n```",
     "section": "FP-RISC prelude (core/prelude.fpr)"
    }
@@ -16348,9 +16560,9 @@
   "profile": "fpr"
  },
  "@": {
-  "sig": "@Msg / @Model.field",
-  "section": "Derived codecs and field paths",
-  "doc": "In AOT code, a declared sum type produces a wire codec; a record field path produces a lens with a codec when its type supports one. In Sol, path literals are URL strings.",
+  "sig": "@Msg / @Model.field / @Msg.mailbox",
+  "section": "Derived codecs, field paths and message types",
+  "doc": "In AOT code, a declared sum type produces a wire codec, and `@Msg.mailbox` the message type as a value (std/typedactor `register`, `check`); a record field path produces a lens with a codec when its type supports one. In Sol, path literals are URL strings.",
   "profile": "both"
  },
  "unsafe": {

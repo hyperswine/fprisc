@@ -39,7 +39,7 @@ import Infer.Result
 import Frontend.Desugar.Typed (prepareChecked, specializeCheckedSource, specializedTops, specializedArities, checkedTransportCatalog, selectUnit, selectSpecialized)
 import Infer (inferTopsChecked, aotProf, builtinLinShapes, canonicalTypeWith)
 import Infer.Builtins (builtinEnv, receiveLinShapes)
-import Infer.Handles (intHandleModule, keepsIntHandles, oldHandleNote, typedHandles, typedPreludePart)
+import Infer.Handles (oldHandleNote)
 import Infer.State (IProf (..))
 import Frontend.Traverse (sFree, patVars)
 import Ownership.Shape (LShape, Uses)
@@ -195,19 +195,7 @@ compileWithReport opts0 accepted report = do
       -- typecheck the merged expanded program; rewritten tops carry
       -- operator sites resolved to prims / Str.+ / s.(+)
       (inferred, terrs, notes, holes, linsigs, interfaces) <- timed "typecheck" $ do
-        rootFile <- canonicalizePath inp
-        stdActor <- underHome ("std" </> "actor.fpr") >>= maybe (pure "") canonicalizePath
-        let typedPart = concat [bindersOf ts | (f, (_, ts)) <- preludeParsed, takeFileName f == typedPreludePart]
-            -- a listed module checked as the program itself has plain names
-            rootKeeps n = takeDirectory rootFile == takeDirectory stdActor && intHandleModule rootFile && '@' `notElem` n && n `notElem` typedPart
-            intHandles n = rootKeeps n || listed n
-            listed = keepsIntHandles
-              (bindersOf (mergePreludeParts [ts | (f, (_, ts)) <- preludeParsed, takeFileName f /= typedPreludePart]) List.\\ typedPart)
-              [(gnPath n, gnHash n) | n <- snd importGraph]
-            prof = if Options.cgTypedActors codegen
-              then aotProf {ipScoped = Just (not . intHandles, typedHandles)} else aotProf
-            bindersOf ts = [n | TBind n _ _ _ <- ts]
-            inf = inferTopsChecked (Namespace rootHash) prof sigs structs tops'
+        let inf = inferTopsChecked (Namespace rootHash) aotProf sigs structs tops'
             ts = inferenceDiagnostics inf
             ns = inferenceNotes inf
             hs = inferenceHoles inf
@@ -324,7 +312,7 @@ compileWithReport opts0 accepted report = do
             | Options.cgAssumeCheck codegen = Regions.resultProgram costTurns
             | otherwise = M.map (fmap withoutAssumptions) (Regions.resultProgram costTurns)
       checkTidCollisions preludeHash preludeE rootHash root' units
-      checkLinearityPhase report anchoredDiagnostics (Options.cgTypedActors codegen) linsigs (inferenceUses inferred) finalTops
+      checkLinearityPhase report anchoredDiagnostics linsigs (inferenceUses inferred) finalTops
       -- ---- resource equations (docs/2026-10-02-RESOURCE-BOUNDS.md) ----
       -- The pass runs when a signature declares a bound (`| work f <= ...`),
       -- or on --cost for the report.  A declared bound is checked against
@@ -457,8 +445,7 @@ loadPreludeAndForeign report showTimings configuration opts = do
     Just f -> pure (Just f)
     Nothing | oBuiltin opts -> underHome ("core" </> "builtin.fpr")
             | otherwise -> underHome ("core" </> "prelude.fpr")
-  let typedPart f = [takeDirectory f </> typedPreludePart | takeFileName f == "prelude.fpr", Options.cgTypedActors (Options.codegenOptions configuration)]
-  preludeFiles <- maybe (pure []) (\f -> (++ typedPart f) <$> preludeParts f) prelude
+  preludeFiles <- maybe (pure []) preludeParts prelude
   preludeParsed <- phaseTime showTimings "parse-prelude" (mapM (\f -> (,) f <$> parseFileSrcEditor report f) preludeFiles)
   let preludeTops0 = mergePreludeParts [tops | (_, (_, tops)) <- preludeParsed]
       envForeign = Options.driverForeign (Options.driverOptions configuration)
@@ -635,7 +622,7 @@ checkUnknownTypes report inp rootSrc rootTopsParsed tops0RL root0L preludeTops =
         TVApp _ as -> concatMap tyNames as
         TRecT fs _ -> concatMap (tyNames . snd) fs
         _ -> []
-      primitiveTypes = S.fromList ["Int", "String", "Str", "Bool", "Unit", "F64", "F32", "I64", "I32", "Addr", "List", "Option", "Result", "Vector", "VectorLin", "MapLin", "FixedMap", "Q", "Actor", "Self", "Me", "Reply", "AnyActor", "Bytes", "Word"]
+      primitiveTypes = S.fromList ["Int", "String", "Str", "Bool", "Unit", "F64", "F32", "I64", "I32", "Addr", "List", "Option", "Result", "Vector", "VectorLin", "MapLin", "FixedMap", "Q", "Actor", "Self", "Me", "Reply", "AnyActor", "Mailbox", "Bytes", "Word"]
       -- `Map 1` and other linear forms are resolved by Frontend.LinearForms
       known n = S.member n declaredTypes || S.member n primitiveTypes || any (`elem` (".#? @" :: String)) n || n == "??"
       sigTypes = [(f, n) | TSig f (as, r) _ <- rootTopsParsed, take 1 f /= "$", t <- r : as, n <- tyNames t, take 1 n /= "$"]
@@ -991,15 +978,15 @@ checkTidCollisions preludeHash preludeE rootHash root' units = do
 -- compile "linearity OK": the checker only knew declared
 -- sigs, so let-bound results of Vec prims were untracked
 -- and sigless params defaulted to unrestricted.
-checkLinearityPhase :: Editor.Report -> ([Diagnostic] -> [String]) -> Bool -> [(Name, ([LShape], LShape))] -> Uses -> [STop] -> IO ()
-checkLinearityPhase report anchoredDiagnostics typedActors linsigs uses finalTops = do
+checkLinearityPhase :: Editor.Report -> ([Diagnostic] -> [String]) -> [(Name, ([LShape], LShape))] -> Uses -> [STop] -> IO ()
+checkLinearityPhase report anchoredDiagnostics linsigs uses finalTops = do
   let li0 = buildLinInfo finalTops
       li =
         li0
           { liSigs =
               liSigs li0
                 `M.union` M.fromList linsigs
-                `M.union` (if typedActors then receiveLinShapes (liAnswers li0) (liLinTys li0) else M.empty)
+                `M.union` receiveLinShapes (liAnswers li0) (liLinTys li0)
                 `M.union` builtinLinShapes (liLinTys li0),
             liUses = uses
           }

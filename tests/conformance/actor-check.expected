@@ -1,0 +1,10 @@
+before register: unknown
+same actor: True
+db as Query: Ok
+db as Print: actor accepts Query, not Print
+print as Query: actor accepts Print, not Query
+print as Print: Ok
+once as Query: actor accepts Once, not Query
+once as Print: actor accepts Once, not Print
+Ok 41 Ok [a, b]
+an ended actor: Ok

@@ -180,6 +180,101 @@ static V g_nextId(V u) {
   return TAG((sw)__atomic_add_fetch(&next_request_id, 1, __ATOMIC_RELAXED));
 }
 FPR_FN(fpr_g_Sys_x2enextId, g_nextId, 1);
+
+/* ---- what an actor accepts (std/typedactor register, check) ------------
+ * A side table, so the acb stays as it is: a row per REGISTERED actor, its
+ * text the compiler's witness for a message type (Frontend/Paths.hs). An acb
+ * is permanent and never reused, so a row is never stale and never freed.
+ * Rows and texts are carved from blocks of their own; actors that accept the
+ * same type share one text. */
+typedef struct accept_text { struct accept_text *nx; uw len; uint8_t bytes[]; } accept_text_t;
+typedef struct accept_row { struct accept_row *nx; acb_t *who; accept_text_t *text; } accept_row_t;
+#define ACCEPT_BUCKETS 64 /* chains: more rows only make them longer */
+static accept_row_t *accept_rows[ACCEPT_BUCKETS];
+static accept_text_t *accept_texts;
+static char *accept_hp, *accept_end;
+static fpr_lock_t accept_lock;
+
+static accept_row_t **accept_bucket(acb_t *a) { return &accept_rows[a->id % ACCEPT_BUCKETS]; }
+static accept_row_t *accept_find(acb_t *a) {
+  for (accept_row_t *r = *accept_bucket(a); r; r = r->nx) if (r->who == a) return r;
+  return 0;
+}
+static int accept_same(accept_text_t *t, str_t *s) {
+  if (t->len != s->len) return 0;
+  for (uw i = 0; i < s->len; i++) if (t->bytes[i] != s->bytes[i]) return 0;
+  return 1;
+}
+/* room for a row and its text; the block may come from the memory actor (a
+ * wait), so it is taken outside the lock */
+static void accept_room(uw need) {
+  for (;;) {
+    fpr_lock(&accept_lock);
+    if ((uw)(accept_end - accept_hp) >= need) return; /* locked */
+    fpr_unlock(&accept_lock);
+    char *p = (char *)big_block(need);
+    if (!p) fpr_trap("Sys.actorAccept: no memory");
+    uw got = big_block_size(p, need);
+    fpr_lock(&accept_lock);
+    if ((uw)(accept_end - accept_hp) >= need) { /* a racer refilled first */
+      fpr_unlock(&accept_lock);
+      if (fpr_mem_own) fpr_mem_give(p);
+    } else {
+      accept_hp = p;
+      accept_end = p + got;
+      fpr_unlock(&accept_lock);
+    }
+  }
+}
+static void *accept_carve(uw bytes) {
+  void *p = accept_hp;
+  accept_hp += (bytes + 15) & ~(uw)15;
+  return p;
+}
+static acb_t *accept_actor(V av) {
+  if (ISINT(av) || TID(av) != T_ACTOR) fpr_trap("typed actor: not an actor handle");
+  return (acb_t *)av;
+}
+
+/* Sys.actorAccept who text -> False if it was registered with another text */
+static V g_actorAccept(V av, V sv) {
+  acb_t *a = accept_actor(av);
+  str_t *s = (str_t *)sv;
+  accept_room(((sizeof(accept_row_t) + 15) & ~(uw)15) + ((sizeof(accept_text_t) + s->len + 15) & ~(uw)15));
+  accept_row_t *r = accept_find(a);
+  int same = 1;
+  if (r) same = accept_same(r->text, s);
+  else {
+    accept_text_t *t = accept_texts;
+    while (t && !accept_same(t, s)) t = t->nx;
+    if (!t) {
+      t = (accept_text_t *)accept_carve(sizeof(accept_text_t) + s->len);
+      t->len = s->len;
+      for (uw i = 0; i < s->len; i++) t->bytes[i] = s->bytes[i];
+      t->nx = accept_texts;
+      accept_texts = t;
+    }
+    r = (accept_row_t *)accept_carve(sizeof(accept_row_t));
+    r->who = a;
+    r->text = t;
+    r->nx = *accept_bucket(a);
+    *accept_bucket(a) = r;
+  }
+  fpr_unlock(&accept_lock);
+  return BOOL(same);
+}
+FPR_FN(fpr_g_Sys_x2eactorAccept, g_actorAccept, 2);
+
+/* Sys.actorAccepts who -> the text, or "" for an actor nobody registered */
+static V g_actorAccepts(V av) {
+  acb_t *a = accept_actor(av);
+  fpr_lock(&accept_lock);
+  accept_row_t *r = accept_find(a);
+  accept_text_t *t = r ? r->text : 0;
+  fpr_unlock(&accept_lock);
+  return (V)(t ? fpr_mkstr(t->bytes, t->len) : fpr_mkstr((const uint8_t *)"", 0));
+}
+FPR_FN(fpr_g_Sys_x2eactorAccepts, g_actorAccepts, 1);
 FPR_FN(fpr_g_Sys_x2eactInfo, g_actInfo, 1);
 
 /* ---- the MEMORY ACTOR (fpr.h; docs/2026-08-25-MEMORY.md) -----------------------
@@ -914,6 +1009,10 @@ void fpr_embed_reset_actors(void) {
   __builtin_memset(&acb_unpublished, 0, sizeof acb_unpublished);
   __builtin_memset(&inbox_charges_fl, 0, sizeof inbox_charges_fl);
   __builtin_memset(&acb_lock, 0, sizeof acb_lock);
+  __builtin_memset(accept_rows, 0, sizeof accept_rows);
+  __builtin_memset(&accept_lock, 0, sizeof accept_lock);
+  accept_texts = 0;
+  accept_hp = accept_end = 0;
   __builtin_memset(&chb_lock, 0, sizeof chb_lock);
   __builtin_memset(&pols_lock, 0, sizeof pols_lock);
 #if !defined(FPR_NO_BLOCK_CACHE) && !defined(FPR_ADMISSION_TEST)

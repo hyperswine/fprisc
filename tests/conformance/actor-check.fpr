@@ -1,0 +1,38 @@
+# Core spec Q4, phase T4: a handle whose type was lost. `check` gives it back
+# when the actor was registered with the same message type, and says why not
+# when it was registered with another, or never. Two declarations of a type are
+# one type when their names, constructors and fields are the same.
+T = use "std/typedactor".
+L = use "std/list".
+Tree = Type (Leaf | Node Tree Int Tree).
+Query = Type (Get Int (Reply Int) | Keep Tree | Names (Reply (List String))).
+Print = Type (Line String | Flush).
+Once = Type (Only).
+answer : Int -> Query -> Int .
+answer st q = case q of
+    Get n to -> _ = T.reply to (n + st); st
+  | Keep t -> st + 1
+  | Names to -> _ = T.reply to ["a", "b"]; st.
+printer : Self Print -> Unit .
+printer self = case T.take self of Line s -> printer2 s | Flush -> Unit.
+printer2 s = print "printed {s}".
+say what r = case r of Ok _ -> print "{what}: Ok" | Err why -> print "{what}: {why}".
+main =
+  me = T.current Unit;
+  db = T.start (fn self -> T.serveEach self answer 0);
+  p = T.start printer;
+  o = T.start (fn self -> case T.take self of Only -> Unit);
+  _ = say "before register" (T.check @Query.mailbox (T.any db));
+  table = [("db", T.register @Query.mailbox db), ("print", T.register @Print.mailbox p), ("once", T.register @Once.mailbox o)];
+  who = T.register @Query.mailbox db;   # again, with the same type
+  _ = print "same actor: {T.same who (T.any db)}";
+  _ = L.each (fn row ->
+    (name, a) = row;
+    _ = say "{name} as Query" (T.check @Query.mailbox a);
+    say "{name} as Print" (T.check @Print.mailbox a)) table;
+  _ = (case T.check @Query.mailbox who of
+      Ok a -> _ = T.tell a (Keep (Node Leaf 1 Leaf)); print "{T.call me a (Get 40)} {T.call me a Names}"
+    | Err why -> print why);
+  _ = T.stop db;
+  _ = Sys.sleepUs 20000;
+  say "an ended actor" (T.check @Query.mailbox who).

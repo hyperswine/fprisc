@@ -206,7 +206,7 @@ main=do
   check "typed protocol helpers publish strong hidden code/PAP home declarations"
     (all (\name->name `S.member` Imports.preservedCode declarations Linked.RootArtifact
       && visibilityFor True (Imports.readySymbols ready) name==HiddenSymbol) (M.keys loopHelpers))
-  let receiveNative=native "receive-protocol" "turn me unused n = _ = receiveFrom me me; if n == 0 then 0 else turn me unused (n - 1)." (S.singleton "turn")
+  let receiveNative=native "receive-protocol" "turn me peer unused n = _ = receiveFrom me peer; if n == 0 then 0 else turn me peer unused (n - 1)." (S.singleton "turn")
       receiveResult=placeQos (right (R.prepare receiveNative))
       receiveTyped=maybe (error "missing typed receive product") id (R.resultTyped receiveResult)
       thunks=[f | f<-M.elems (Typed.programFunctions receiveTyped),IR.ReceiveThunk {}<-[IR.functionBody f]]
@@ -214,7 +214,7 @@ main=do
     (not (null thunks) && all (\f->length (IR.functionParameters f)==2
       && case (IR.functionResult f,IR.functionBody f) of
         (IR.ReceiveStep t,IR.ReceiveThunk state tick slots _)->t==int
-          && (case (IR.controlType state,IR.controlType tick) of (IR.State fields,IR.Tick)->length fields==2;_->False)
+          && (case (IR.controlType state,IR.controlType tick) of (IR.State fields,IR.Tick)->length fields==3;_->False)
           && any (\s->case s of
             IR.DeadSlot b->case T.binderType b of TV _->True;_->False
             _->False) slots
@@ -229,7 +229,7 @@ main=do
       && not (null [() | IR.LoopInner (Just _) _ _ _ _<-hostedBodies])
       && null [() | IR.ReceiveThunk {}<-hostedBodies] && null [() | IR.ReceiveEntry {}<-hostedBodies])
   check "a leading selective receive records its checked sender slot"
-    (not (null [() | IR.LoopInner (Just (IR.ReceiveBoundary _ (IR.SenderMessage 0))) _ _ _ _<-hostedBodies]))
+    (not (null [() | IR.LoopInner (Just (IR.ReceiveBoundary _ (IR.SenderMessage 1))) _ _ _ _<-hostedBodies]))
   check "readiness metadata cannot be forged into a nonblocking poll"
     (failed (Typed.rewriteHelpers (\f->case IR.functionBody f of
       IR.LoopInner (Just (IR.ReceiveBoundary label _)) ps mark seqn flow->
@@ -261,7 +261,7 @@ main=do
         IR.State _->IR.ControlParameter (c {IR.controlType=IR.State []})
         _->p
       _->p) (IR.functionParameters f)}) receiveTyped))
-  let typedDeadNative=native "typed-dead" "turn : Int -> Int -> Int -> Int. turn me unused n = _ = receiveFrom me me; if n == 0 then 0 else turn me unused (n - 1)." (S.singleton "turn")
+  let typedDeadNative=native "typed-dead" "turn : Self Int -> Actor Int -> Int -> Int -> Int. turn me peer unused n = _ = receiveFrom me peer; if n == 0 then 0 else turn me peer unused (n - 1)." (S.singleton "turn")
       typedDead=maybe (error "missing dead-slot product") id (R.resultTyped (placeQos (right (R.prepare typedDeadNative))))
       readDead f=case IR.functionBody f of
         IR.ReceiveThunk state tick slots _->case [b | IR.DeadSlot b<-slots] of

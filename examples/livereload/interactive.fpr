@@ -28,22 +28,24 @@ vals self env viewport model = "step={env.op 1} total={model.total} refused={mod
 done model = "calculator: total={model.total} refused={model.refused}".
 # Canonical terminal and pipe input; readiness is checked before every read.
 # Reading only one available byte never waits for the rest of a partial line.
-input me =
-  (sender, request) = receive me;
-  _ = send sender (poll Unit);
-  _ = T.pause me;
-  input me.
+input self =
+  _ = (case T.take self of
+      MV.Poll to -> T.reply to (poll Unit)
+    | MV.Dims to -> Ok (T.unanswered to)
+    | MV.Render st vs sc fr to -> Ok (T.unanswered to));
+  _ = T.pause self;
+  input self.
 poll unit = case O.ready 0 of
     False -> (0, 0, 0)
   | True -> case O.read 0 1 of
       Err why -> (1, 113, 0)
     | Ok text -> case strlen text == 0 of True -> (1, 113, 0) | False -> (1, charAt text 0, 0).
 main =
-  renderer = T.start (fn self -> MV.textRender (Handle.ofSelf self));
+  renderer = T.start MV.textRender;
   keyboard = spawn input;
-  cfg = {mt = 0, tick = 200000, input = T.toInt keyboard, render = T.toInt renderer};
+  cfg = {mt = 0, tick = 200000, input = Some keyboard, render = renderer};
   app = MV.MApp init update key statics vals done subs;
-  result = Live.run (Handle.ofMe (T.current Unit)) cfg app {name = "math", bind = bindings};
+  result = Live.run (T.current Unit) cfg app {name = "math", bind = bindings};
   _ = kill keyboard;
   _ = kill renderer;
   print (ok result).

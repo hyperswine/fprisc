@@ -31,9 +31,9 @@ bindings table = case Live.function table "mathOp" of
     Err why -> Err why
   | Ok op -> Ok {op = op}.
 main =
-  renderer = T.start (fn self -> MV.textRender (Handle.ofSelf self));
-  cfg = {mt = 0, tick = 1000000, input = 0, render = T.toInt renderer};
+  renderer = T.start MV.textRender;
+  cfg = {mt = 0, tick = 1000000, input = None, render = renderer};
   app = MV.MApp init update key statics vals done subs;
-  result = Live.run (Handle.ofMe (T.current Unit)) cfg app {name = "math", bind = bindings};
+  result = Live.run (T.current Unit) cfg app {name = "math", bind = bindings};
   _ = T.stop renderer;
   print (ok result).

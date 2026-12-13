@@ -18,7 +18,7 @@ sourceText template rounds shape code work result =
          else "case receive self of (who,n,payload) -> _ = send who (n + 1); pong self.";
   fields = [("\{imports}",if copy then "List = use \"std/list\"." else ""),
     ("\{payload}",if copy then "List.range 1 4096" else "0"),("\{pong}",pong),
-    ("\{receive}",if copy then "case receiveFrom me p of (r,returned) -> (r,returned)" else "(receiveFrom me p,0)"),
+    ("\{receive}",if copy then "case receiveFrom (handleBox here) p of (r,returned) -> (r,returned)" else "(receiveFrom (handleBox here) p,0)"),
     ("\{check}",if copy then "List.length returned == 4096 and List.sum returned == 8390656" else "True"),
     ("\{rounds}",rounds),("\{result}",result),("\{work}",work),("\{code}",code)];
   List.fold (fn text pair -> (marker,value) = pair; Str.replace marker value text) template fields.
