@@ -59,7 +59,7 @@ recycle fd n = if n == 0 then Unit else
   recycle fd (n - 1).
 # tells boss True once it has asked, then whether the wait was cancelled
 waiter p fd boss me = case p of PL.Poller a ->
-  _ = need (send a (PL.Watch fd (Handle.toReply (Handle.ofMe (T.me me), Sys.nextId Unit))));
+  _ = need (send a (PL.Watch fd (Handle.toReply (Handle.ofMe (T.me me), Sys.nextId Unit, T.toInt a))));
   _ = need (send boss True);
   (_, note) = receiveFrom me a; # the answer comes with the request's id
   cancelled = case note of PL.Cancelled -> True | _ -> False;

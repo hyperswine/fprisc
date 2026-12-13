@@ -25,7 +25,8 @@ isLayoutCast e = case exprNode (unNote e) of
 handleCasts :: [String]
 handleCasts =
   [ "Handle.toActor", "Handle.ofActor", "Handle.toSelf", "Handle.ofSelf", "Handle.toMe", "Handle.ofMe",
-    "Handle.toAny", "Handle.ofAny", "Handle.toReply", "Handle.ofReply" ]
+    "Handle.toAny", "Handle.ofAny", "Handle.toReply", "Handle.ofReply",
+    "Handle.message" ]
 
 recordFields :: Maybe Type -> ([(String, Type)], Bool)
 recordFields (Just (TRec row))=collect row

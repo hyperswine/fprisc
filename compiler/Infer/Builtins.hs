@@ -150,8 +150,10 @@ builtinEnv =
       ("Handle.ofMe", mono (TFn (tcon "Me" []) tInt)),
       ("Handle.toAny", mono (TFn tInt (tcon "AnyActor" []))),
       ("Handle.ofAny", mono (TFn (tcon "AnyActor" []) tInt)),
-      ("Handle.toReply", scheme [0] (TFn (TTupT [tInt, tInt]) (tcon "Reply" [sv 0]))),
-      ("Handle.ofReply", scheme [0] (TFn (tcon "Reply" [sv 0]) (TTupT [tInt, tInt]))),
+      ("Handle.toReply", scheme [0] (TFn (TTupT [tInt, tInt, tInt]) (tcon "Reply" [sv 0]))),
+      -- a message that owes an answer, from here on plain data (Frontend.Linearity)
+      ("Handle.message", scheme [0] (TFn (sv 0) (sv 0))),
+      ("Handle.ofReply", scheme [0] (TFn (tcon "Reply" [sv 0]) (TTupT [tInt, tInt, tInt]))),
       ("yield", scheme [0] (TFn tInt (sv 0))),
       -- List indexing preserves its element type; vectors use at/get.
       ("!", scheme [0] (TFn (tList (sv 0)) (TFn tInt (sv 0)))),
@@ -560,9 +562,9 @@ builtinLinShapes = builtinLinShapesFor builtinEnv
 -- What a typed mailbox answers is owned when its messages are: the receive
 -- verbs keep their type variable (Infer.Handles), so a Vector taken from a
 -- `Self (Vector 1 Int)` is used once. An Int handle says nothing about it.
-receiveLinShapes :: [Name] -> M.Map Name ([LShape], LShape)
-receiveLinShapes linNs = M.fromList
-  [ (n, (map (linShapeT linNs) ps, linShapeT linNs r))
+receiveLinShapes :: [Name] -> [Name] -> M.Map Name ([LShape], LShape)
+receiveLinShapes answers linNs = M.fromList
+  [ (n, (map (sourceShapeT answers linNs) ps, sourceShapeT answers linNs r))
     | (n, Forall _ _ t) <- M.toList typedHandles, "receive" `isPrefixOf` n, let (ps, r) = peel t ]
   where
     peel (TFn a b) = let (as, r) = peel b in (a : as, r)

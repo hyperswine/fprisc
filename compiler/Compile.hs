@@ -42,7 +42,7 @@ import Infer.Builtins (builtinEnv, receiveLinShapes)
 import Infer.Handles (intHandleModule, keepsIntHandles, oldHandleNote, typedHandles, typedPreludePart)
 import Infer.State (IProf (..))
 import Frontend.Traverse (sFree, patVars)
-import Ownership.Shape (LShape)
+import Ownership.Shape (LShape, Uses)
 import Safety (Measure, measureCheck, checkSafety, safetyMeasures, safetyDiagnostics, safetySuggestions, trustedLibraryPaths)
 import Effects (EffectEnv (..), checkEffectsIn, effectDiagnostics, fileHasEffects, lowerCoeffects, usesEffectSurface)
 import qualified Resource.NativeBudget as Budget
@@ -324,7 +324,7 @@ compileWithReport opts0 accepted report = do
             | Options.cgAssumeCheck codegen = Regions.resultProgram costTurns
             | otherwise = M.map (fmap withoutAssumptions) (Regions.resultProgram costTurns)
       checkTidCollisions preludeHash preludeE rootHash root' units
-      checkLinearityPhase report anchoredDiagnostics (Options.cgTypedActors codegen) linsigs finalTops
+      checkLinearityPhase report anchoredDiagnostics (Options.cgTypedActors codegen) linsigs (inferenceUses inferred) finalTops
       -- ---- resource equations (docs/2026-10-02-RESOURCE-BOUNDS.md) ----
       -- The pass runs when a signature declares a bound (`| work f <= ...`),
       -- or on --cost for the report.  A declared bound is checked against
@@ -991,16 +991,17 @@ checkTidCollisions preludeHash preludeE rootHash root' units = do
 -- compile "linearity OK": the checker only knew declared
 -- sigs, so let-bound results of Vec prims were untracked
 -- and sigless params defaulted to unrestricted.
-checkLinearityPhase :: Editor.Report -> ([Diagnostic] -> [String]) -> Bool -> [(Name, ([LShape], LShape))] -> [STop] -> IO ()
-checkLinearityPhase report anchoredDiagnostics typedActors linsigs finalTops = do
+checkLinearityPhase :: Editor.Report -> ([Diagnostic] -> [String]) -> Bool -> [(Name, ([LShape], LShape))] -> Uses -> [STop] -> IO ()
+checkLinearityPhase report anchoredDiagnostics typedActors linsigs uses finalTops = do
   let li0 = buildLinInfo finalTops
       li =
         li0
           { liSigs =
               liSigs li0
                 `M.union` M.fromList linsigs
-                `M.union` (if typedActors then receiveLinShapes (liLinTys li0) else M.empty)
-                `M.union` builtinLinShapes (liLinTys li0)
+                `M.union` (if typedActors then receiveLinShapes (liAnswers li0) (liLinTys li0) else M.empty)
+                `M.union` builtinLinShapes (liLinTys li0),
+            liUses = uses
           }
       linearity = checkLinearity li finalTops
       lerrs = linearityDiagnostics linearity

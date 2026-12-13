@@ -1,0 +1,4 @@
+# Core spec Q4, phase T4: the same for a loop written by hand.
+T = use "std/typedactor".
+Q = Type (Ask Int (Reply Int) | Add Int).
+main = a = T.start (fn self -> _ = Sys.loop None (fn st -> case T.take self of Ask n to -> (True, Some to) | Add n -> (True, st)); Unit); print (T.callOrDie (T.current Unit) a (Ask 1)).

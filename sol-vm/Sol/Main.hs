@@ -44,6 +44,7 @@ import Infer.Builtins (receiveLinShapes)
 import Infer.Handles (oldHandleNote)
 import Infer.Result
 import Infer.Session (CheckedDefinitions)
+import Ownership.Shape (noUses)
 import Sol.Specialize (specializeFunctions)
 import Numeric (showHex)
 import Compiler.Compile.Support (impureViewPrimitives)
@@ -834,9 +835,9 @@ compileScriptSession session report slicing mLibShapes path src ptopsAll0 utops 
   let preludeNames = S.fromList [n | TBind n _ _ _ <- ptops]
       keepsInt = if untypedActors then Nothing else Just (\n -> S.member n preludeNames || S.member n intNames)
   candidateRef <- newIORef Nothing
-  (combined, linsigs) <-
+  (combined, linsigs, uses) <-
     if noTypes
-      then pure (checkedTops, []) -- ops stay Int prims; debugging only
+      then pure (checkedTops, [], noUses) -- ops stay Int prims; debugging only
       else do
         previous <- maybe (pure Nothing) readIORef session
         -- Floats are F64 as native has them (docs/2026-11-27-SOL-F64.md);
@@ -892,7 +893,7 @@ compileScriptSession session report slicing mLibShapes path src ptopsAll0 utops 
           forM_ [nt | nt@(n, _) <- notes, S.member n userNames] $ \(n, t) ->
             diagnostic ("  " ++ n ++ " : " ++ t)
         Editor.types report notes
-        pure (rewritten, inferredLinSigs)
+        pure (rewritten, inferredLinSigs, inferenceUses result)
 
   (structErrs2, topsSpec) <- phase "specialize" $ pure (specialize sigs structs combined)
   let allX = erasePSig topsSpec
@@ -933,9 +934,10 @@ compileScriptSession session report slicing mLibShapes path src ptopsAll0 utops 
   -- signatures in the same priority order as the native frontend.
   let li0 = buildLinInfo tops
       li = li0 {liSigs = liSigs li0 `M.union` M.fromList linsigs
-                          `M.union` (if untypedActors then M.empty else receiveLinShapes (liLinTys li0))
+                          `M.union` (if untypedActors then M.empty else receiveLinShapes (liAnswers li0) (liLinTys li0))
                           `M.union` builtinLinShapes (liLinTys li0)
-                          `M.union` builtinLinShapesFor solBuiltins (liLinTys li0)}
+                          `M.union` builtinLinShapesFor solBuiltins (liLinTys li0),
+                liUses = uses}
       linearity = checkLinearity li tops
       lerrs = linearityDiagnostics linearity
   unless (null lerrs) $ do

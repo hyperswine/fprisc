@@ -1,0 +1,7 @@
+# Core spec Q4, phase T4: only the actor a request was sent to may answer it.
+T = use "std/typedactor".
+Q = Type (Ask Int (Reply Int)).
+step st q = case q of Ask n to -> _ = T.start (fn self -> _ = T.reply to n; Unit); st.
+main =
+  a = T.start (fn self -> T.serveEach self step 0);
+  print "{T.callWithin 200 (T.current Unit) a (Ask 1)}".

@@ -8,7 +8,7 @@ ST = use "std/stream".
 WS = use "std/ws".
 H = use "std/http".
 Msg = Type (Ignore).
-sink self = _ = drop (T.take self); sink self.
+sink self = _ = T.unanswered (T.take self); sink self.
 writer conn stuck self =
   _ = drop (T.take self);
   if stuck then _ = T.take self; Unit else

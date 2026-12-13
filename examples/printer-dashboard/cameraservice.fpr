@@ -132,9 +132,7 @@ managerStep cfg pool watcher me state =
   case receiveNow me of
     Err _ -> _ = Clock.sleepMs 10; (True, fresh)
   | Ok message ->
-      (from, borrowed, to) = case message of Asked who command reply -> (who, command, reply);
-      command = keep borrowed;
-      _ = drop message;
+      (from, command, to) = case message of Asked who command reply -> (who, command, reply);
       (reply, next) = dispatch cfg pool watcher (TA.address me) from command fresh;
       _ = TA.reply to reply;
       (True, next).

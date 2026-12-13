@@ -4,7 +4,7 @@ T = use "std/typedactor".
 A = use "std/actor".
 L = use "std/list".
 Query = Type (Put String Int (Reply Unit) | Get String (Reply (Option Int)) | Count (Reply Int) | Later (Reply String) | Flush | Quit (Reply Unit)).
-State = Type (State (List (String, Int)) (List (Reply String))).
+State = Type (State (List (String, Int)) (List (T.Later String))).
 
 find : String -> (xs : List (String, Int) | measure xs) -> Option Int .
 find k xs = case xs of
@@ -16,8 +16,8 @@ step st q = case st of State kv waiting -> (case q of
     Put k v r -> _ = T.reply r Unit; State ((k, v) :: kv) waiting
   | Get k r -> _ = T.reply r (find k kv); st
   | Count r -> _ = T.reply r (L.length kv); st
-  | Later r -> State kv (r :: waiting)
-  | Flush -> _ = List.map (fn r -> T.reply r "answered a turn later") waiting; State kv []
+  | Later r -> State kv (T.later r :: waiting)
+  | Flush -> _ = List.map (fn r -> T.reply (T.now r) "answered a turn later") waiting; State kv []
   | Quit r -> _ = T.reply r Unit; error "quit").
 
 adder : Self Int -> Unit .

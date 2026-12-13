@@ -503,19 +503,25 @@ serveTurn self h st = (True, h st (receive self)).
 ask : unsafe Int -> Int -> (Reply r -> q) -> r.
 ask me a request =
   id = Sys.nextId Unit;
-  m = request (Handle.toReply (me, id));
+  m = request (Handle.toReply (me, id, a));
   _ = Sys.loop Unit (fn _ -> case send a m of
       Ok u -> (False, u)
     | Err why -> if why == "mailbox full" then _ = yield me; (True, Unit) else error "ask: {why}");
-  case Sys.loop (Err "") (fn _ -> case receiveFromRes me a of
-      Err why -> (False, Err why)
-    | Ok answer ->
-        (rid, r) = answer;
-        v = (if rid == id then Ok (keep r) else Err "");
-        _ = drop answer;
-        (rid != id, v)) of
-      Ok r -> r
-    | Err why -> error "ask: {why}".
+  case Sys.loop (a, Err "") (fn st ->
+    (holder, _) = st;
+    case receiveFromRes me holder of
+        Err why -> (False, (holder, Err why))
+      | Ok answer ->
+          (rid, r) = answer;
+          v = (if rid == id then Ok (keep r) else Err "");
+          _ = drop answer;
+          if rid >= 0 then (rid != id, (holder, v)) else
+          # passed on (std/typedactor passOn): who answers is the next message
+          case receiveFromRes me holder of
+              Err why -> (False, (holder, Err why))
+            | Ok next -> (True, (if rid == 0 - id then next else holder, v))) of
+      (_, Ok r) -> r
+    | (_, Err why) -> error "ask: {why}".
 
 par2 h f a g b =
   me = myself 0;

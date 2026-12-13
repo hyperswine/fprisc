@@ -1,0 +1,5 @@
+# Core spec Q4, phase T4: a program's own `Reply`, without a parameter, is an
+# ordinary type.
+Reply = Type (Reply Int | Silence).
+size r = case r of Reply n -> n | Silence -> 0.
+main = r = Reply 4; print (size r + size r + size Silence).

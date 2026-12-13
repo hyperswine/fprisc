@@ -63,7 +63,9 @@ sendRetry me who m n = if n <= 0 then send who m else case send who m of
 sendSure : Int -> Int -> a -> Bool .
 sendSure me who m = case sendSureResult me who m of Ok u -> True | Err why -> False.
 sendSureResult : Int -> Int -> a -> Result Unit String .
-sendSureResult me who m = Sys.loop (Err "mailbox full") (fn _ -> case send who m of
+# (Handle.message: a request is used once by handing it over, here; the tries
+# below copy plain data)
+sendSureResult me who msg = m = Handle.message msg; Sys.loop (Err "mailbox full") (fn _ -> case send who m of
     Ok u -> (False, Ok u)
   | Err why -> if why == "mailbox full" then _ = yield me; (True, Err why) else (False, Err why)).
 
@@ -186,7 +188,7 @@ callSureUntil deadline me a q =
       Err why -> Err why
     | Ok u -> awaitReplyUntil deadline me a id.
 sendSureUntil : Int -> Int -> Int -> a -> Result Unit String .
-sendSureUntil deadline me a msg = Sys.loop (Err "mailbox full") (fn _ ->
+sendSureUntil deadline me a request = msg = Handle.message request; Sys.loop (Err "mailbox full") (fn _ ->
   if nowMs Unit >= deadline then (False, Err "deadline exceeded before admission") else
   case send a msg of
       Ok u -> (False, Ok u)

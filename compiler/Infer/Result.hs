@@ -3,7 +3,7 @@
 -- public accessors do not permit record updates across checking runs.
 module Infer.Result
   (InferenceResult, resultFromState, inferenceErrors, inferenceDiagnostics, inferenceWarnings, inferenceNotes,
-   inferenceHoles, inferenceLinearity, inferenceTops, inferenceInterfaces,
+   inferenceHoles, inferenceLinearity, inferenceUses, inferenceTops, inferenceInterfaces,
    inferenceEvidence, inferenceElaborations, inferenceSchemes, inferencePatterns, inferenceConstructors, inferenceBinderNames, inferenceLayoutContracts,
    inferenceConstructorTraps, inferenceSignatures, inferenceStructures, inferenceDefaultingWork, PatternInfo(..), PatternSite(..), mapPatternTypesM, bindPattern) where
 import Diagnostic.Syntax (Diagnostic,renderLegacyDiagnostic)
@@ -13,7 +13,7 @@ import Frontend.Syntax (STop)
 import Type.Syntax (Type, Scheme)
 import qualified Data.Map.Strict as M
 import qualified Data.Set as S
-import Ownership.Shape (LShape)
+import Ownership.Shape (LShape, Uses)
 import Infer.State
 import Infer.Elaboration (ElaborationFact)
 import qualified Infer.Evidence as E
@@ -28,17 +28,17 @@ data InferenceResult = Result
     resultPatterns :: M.Map PatternSite PatternInfo, resultConstructors :: M.Map Name Scheme,
     resultBinderNames :: M.Map BinderId Name, resultLayoutContracts :: M.Map Name LayoutContract,
     resultConstructorTraps :: M.Map Name Int, resultSignatures :: Sigs, resultStructures :: Structs,
-    resultDefaultingWork :: Int }
+    resultDefaultingWork :: Int, resultUses :: Uses }
 resultFromState :: IEnv -> [STop] -> Either String (Maybe E.Evidence)
-                -> [ElaborationFact] -> M.Map Name Scheme -> M.Map Name [Type] -> Sigs -> Structs -> InferenceResult
-resultFromState st tops proof sites schemes layouts sigs structs = Result
+                -> [ElaborationFact] -> M.Map Name Scheme -> M.Map Name [Type] -> Sigs -> Structs -> Uses -> InferenceResult
+resultFromState st tops proof sites schemes layouts sigs structs uses = Result
   { resultErrors=iErrs st, resultWarnings=iWarns st, resultNotes=iNotes st, resultHoles=iHolesP st,
     resultLinearity=iLinSigs st, resultTops=tops, resultInterfaces=iInterfaces st,
     resultEvidence=proof, resultElaborations=sites, resultSchemes=schemes, resultLayouts=layouts,
     resultPatterns=iPatterns st, resultConstructors=iConstructorSchemes st, resultBinderNames=iBinderTargets st,
     resultLayoutContracts=iLayoutContracts st,
     resultConstructorTraps=M.fromListWith min (S.toList (iHoledCons st)), resultSignatures=sigs, resultStructures=structs,
-    resultDefaultingWork=iDefaultWork st }
+    resultDefaultingWork=iDefaultWork st, resultUses=uses }
 -- operator sites numeric defaulting visited over the whole run (work, not output)
 inferenceDefaultingWork :: InferenceResult -> Int
 inferenceDefaultingWork = resultDefaultingWork
@@ -55,6 +55,9 @@ inferenceHoles :: InferenceResult -> [(String,String)]
 inferenceHoles = resultHoles
 inferenceLinearity :: InferenceResult -> [(Name,([LShape],LShape))]
 inferenceLinearity = resultLinearity
+-- what the linearity checker needs from types alone (Ownership.Shape.Uses)
+inferenceUses :: InferenceResult -> Uses
+inferenceUses = resultUses
 inferenceTops :: InferenceResult -> [STop]
 inferenceTops = resultTops
 inferenceInterfaces :: InferenceResult -> [(Name,Type)]

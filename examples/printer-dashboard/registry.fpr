@@ -31,10 +31,7 @@ snapshot state = J.object [("schema", J.Integer 1), ("generated_at", J.Integer (
     merge (merge (merge row.metadata telemetry) row.camera) (J.object [("control_note", J.Text row.control), ("control_at", J.Integer row.controlAt), ("filament_left", J.Text row.filament),
       ("check_note", J.Text row.check), ("check_at", J.Integer row.checkedAt), ("check_busy", J.Boolean (row.checkAt > 0))])) state.rows))].
 step me state =
-  message = receive me;
-  (borrowed, to) = case message of Asked command reply -> (command, reply);
-  command = keep borrowed;
-  _ = drop message;
+  (command, to) = case receive me of Asked command reply -> (command, reply);
   next = case command of
       Telemetry who value -> {state | rows = L.map (fn row -> if row.id == who then {row | telemetry = value, seen = Sys.timeUs Unit / 1000} else row) state.rows}
     | Camera who value -> {state | rows = L.map (fn row -> if row.id == who then {row | camera = value} else row) state.rows}

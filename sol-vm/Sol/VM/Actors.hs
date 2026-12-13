@@ -191,7 +191,7 @@ actorNames =
 handleCasts :: S.Set Name
 handleCasts = S.fromList
   [ "Handle.toActor", "Handle.ofActor", "Handle.toSelf", "Handle.ofSelf", "Handle.toMe", "Handle.ofMe",
-    "Handle.toAny", "Handle.ofAny", "Handle.toReply", "Handle.ofReply" ]
+    "Handle.toAny", "Handle.ofAny", "Handle.toReply", "Handle.ofReply", "Handle.message" ]
 
 actorCallWith :: (Value -> Value -> IO Value) -> ActorRuntime -> Name -> [Value] -> IO Value
 actorCallWith _ _ cast [value] | S.member cast handleCasts = pure value

@@ -21,7 +21,7 @@
 #     print "{T.call me db Count}".       # Ok 1
 #
 # At run time a handle is the very word `spawn` returns and a Reply the (caller,
-# id) pair std/actor uses, so both APIs can be mixed: `toInt` goes one way,
+# id, holder) triple, so both APIs can be mixed: `toInt` goes one way,
 # `unsafeFromInt` the other. The builtins take the same types; std/actor still says
 # `Int`. A module may not name a function after a builtin, so the verbs differ:
 #
@@ -35,9 +35,9 @@
 #   ask         callOrDie    serve                serveEach
 #
 # Design: docs/2026-12-02-TYPED-ACTORS-PROPOSAL.md; how to move a program:
-# docs/2026-12-13-TYPED-ACTORS-T3.md. WHAT THE TYPES DO NOT CATCH YET: a Self
+# docs/2026-12-13-TYPED-ACTORS-T3.md. WHAT THE TYPES DO NOT CATCH: a Self
 # captured by a function that another actor runs (receiving on it ends the program),
-# and a request answered twice or by an actor it was passed on to.
+# and a Reply answered by an actor it was sent to without `passOn` (the same).
 # ============================================================================
 
 A = use "actor".
@@ -152,27 +152,55 @@ tidyHere pair = A.tidy (myself 0) pair.
 # ---- request and reply ----------------------------------------------------------------------
 # `call me a Count` and `call me a (Put "k" 1)`: the request is a constructor
 # whose last field is its Reply, so each request fixes the type of its own
-# answer. The results are std/actor call's: Ok r, Err "mailbox full" or
-# Err "dead actor".
+# answer. The results: Ok r, Err "mailbox full" or Err "dead actor".
+#
+# A Reply is (caller, request id, the actor that holds the request). It is
+# LINEAR, and so is a type with a Reply in it: the compiler refuses a request
+# that some path does not answer, or answers twice. Ways to use one up:
+# `reply`, `replySure`, `passOn` / `answerAside` (another actor answers) and
+# `unanswered`. `later` keeps one for another turn, uncounted. What the caller
+# reads, always from the holder:
+#   (id, r)             the answer
+#   (0 - id, 0), then b the request went on to the actor b: wait for it instead
 call : Me -> Actor q -> (Reply r -> q) -> Result r String .
 call self a request =
   from = Handle.ofMe self;
   to = Handle.ofActor a;
   id = Sys.nextId Unit;
-  case send to (request (Handle.toReply (from, id))) of
+  case send to (request (Handle.toReply (from, id, to))) of
       Err why -> Err why
-    # THE cast: the answer is read from a mailbox of another type. It is
-    # (id, r) because only these functions make a Reply r, from the same `request`.
-    | Ok u -> A.awaitReply from to id.
+    | Ok u -> awaitAnswer from to id.
 # waits for room instead of Err "mailbox full"
 callSure : Me -> Actor q -> (Reply r -> q) -> Result r String .
 callSure self a request =
   from = Handle.ofMe self;
   to = Handle.ofActor a;
   id = Sys.nextId Unit;
-  case A.sendSureResult from to (request (Handle.toReply (from, id))) of
+  case A.sendSureResult from to (request (Handle.toReply (from, id, to))) of
       Err why -> Err why
-    | Ok u -> A.awaitReply from to id.
+    | Ok u -> awaitAnswer from to id.
+
+# THE cast: the answer is read from a mailbox of another type. It is (id, r)
+# because only these functions make a Reply r, from the same `request`, and only
+# the actor it names may answer it.
+# An answer with another id is to a request that is over (a `later` answered
+# twice) and is dropped, with the address that follows it when it says that
+# request was passed on.
+awaitAnswer : Int -> Int -> Int -> Result r String .
+awaitAnswer from to id =
+  (_, answer) = Sys.loop (to, Err "dead actor") (fn st ->
+    (holder, _) = st;
+    case receiveFromRes from holder of
+        Err why -> (False, (holder, Err why))
+      | Ok m ->
+          (rid, r) = m;
+          if rid == id then (False, (holder, A.replyKept m r)) else
+          _ = drop m;
+          if rid >= 0 then (True, (holder, Err "stale")) else
+          case receiveFromRes from holder of
+              Err why -> (False, (holder, Err why))
+            | Ok next -> (True, (if rid == 0 - id then next else holder, Err "moved")));
+  answer.
 
 # An answer, or an Err, within `ms` milliseconds. The caller sends the request,
 # so it stays in order with what the caller told `a` before. A helper actor
@@ -188,13 +216,13 @@ callWithin ms self a request = case A.deadlineAfter ms of
       to = Handle.ofActor a;
       id = Sys.nextId Unit;
       helper = spawn (relay deadline from to id);
-      case A.sendSureUntil deadline from to (request (Handle.toReply (helper, id))) of
+      case A.sendSureUntil deadline from to (request (Handle.toReply (helper, id, to))) of
           Err why -> _ = kill helper; _ = forget from helper; Err why
         | Ok u -> relayed from helper.
 
 # The same request to several actors: every answer, in their order, or the
 # first Err. One deadline covers them all. They work at the same time, 32 of
-# them at once: that many answers always fit in the caller's mailbox.
+# them at once, each with a helper of its own.
 callEachWithin : Int -> Me -> List (Actor q) -> (Reply r -> q) -> Result (List r) String .
 callEachWithin ms self actors request = case A.deadlineAfter ms of
     Err why -> Err why
@@ -205,12 +233,14 @@ callEachWithin ms self actors request = case A.deadlineAfter ms of
       allOk (L.concatMap (fn i -> callSome deadline from request (L.take 32 (L.drop (i * 32) tos))) (L.range 0 (batches - 1))).
 callSome : Int -> Int -> (Reply r -> q) -> List Int -> List (Result r String) .
 callSome deadline from request tos =
-  id = Sys.nextId Unit;
-  helper = spawn (fn n -> L.each (fn to -> relay deadline from to id n) tos);
-  # one that refuses the request has ended, or had no room until the deadline:
-  # the helper's wait says which
-  _ = L.each (fn to -> A.sendSureUntil deadline from to (request (Handle.toReply (helper, id)))) tos;
-  L.map (fn to -> relayed from helper) tos.
+  helpers = L.map (fn to ->
+    id = Sys.nextId Unit;
+    helper = spawn (relay deadline from to id);
+    # one that refuses the request has ended, or had no room until the
+    # deadline: the helper's wait says which
+    _ = A.sendSureUntil deadline from to (request (Handle.toReply (helper, id, to)));
+    helper) tos;
+  L.map (fn helper -> relayed from helper) helpers.
 allOk : List (Result r String) -> Result (List r) String .
 allOk answers = case L.fold (fn acc x -> case acc of
         Err why -> Err why
@@ -218,19 +248,25 @@ allOk answers = case L.fold (fn acc x -> case acc of
     Ok rs -> Ok (L.reverse rs)
   | Err why -> Err why.
 
-# The helper's half: `to`'s answer is moved to the caller as it came, (id, r),
+# The helper's half: the answer is moved to the caller as it came, (id, r),
 # without a copy. No answer is (0, Unit), then why, as a second message: the
-# two have different types.
+# two have different types. A request passed on is followed.
 relay : Int -> Int -> Int -> Int -> Int -> Unit .
 relay deadline from to id n =
   noAnswer = (fn why -> _ = send from (0, Unit); _ = send from why; Unit);
-  Sys.loop Unit (fn _ ->
-    if A.nowMs Unit >= deadline then (False, noAnswer (A.untilWhy "deadline")) else
-    case receiveFromUntil n to deadline of
-        Err why -> (False, noAnswer (A.untilWhy why))
+  _ = Sys.loop to (fn holder ->
+    if A.nowMs Unit >= deadline then _ = noAnswer (A.untilWhy "deadline"); (False, holder) else
+    case receiveFromUntil n holder deadline of
+        Err why -> _ = noAnswer (A.untilWhy why); (False, holder)
       | Ok m ->
           (rid, _) = m;
-          if rid == id then _ = sendLinear from m; (False, Unit) else _ = drop m; (True, Unit)).
+          if rid == id then _ = sendLinear from m; (False, holder) else
+          _ = drop m;
+          if rid >= 0 then (True, holder) else
+          case receiveFromRes n holder of
+              Err why -> _ = noAnswer why; (False, holder)
+            | Ok next -> (True, if rid == 0 - id then next else holder));
+  Unit.
 # the caller's half. A helper that ended without a word had no room to say it.
 relayed : Int -> Int -> Result r String .
 relayed from helper = case receiveFromRes from helper of
@@ -265,15 +301,66 @@ callOrDie self a request = case callSure self a request of
     Ok r -> r
   | Err why -> error "typedactor callOrDie: {why}".
 
-# Answer a request, once, from the actor that received it. The Result says
-# whether the answer was queued: the caller may have ended.
+# Answer a request. The Result says whether the answer was queued: the caller
+# may have ended. Only the actor the request was sent to, or passed on to, may
+# answer: another ends with an error that says so.
 reply : Reply r -> r -> Result Unit String .
-reply slot r = A.reply (Handle.ofReply slot) r.
+reply to r =
+  (from, id) = held to;
+  send from (id, r).
 
 # waits for room in the caller's mailbox: for a service whose callers also hear
 # other traffic. A `callWithin` always has room.
 replySure : Me -> Reply r -> r -> Result Unit String .
-replySure self slot r = A.replySure (Handle.ofMe self) (Handle.ofReply slot) r.
+replySure self to r =
+  (from, id) = held to;
+  A.sendSureResult (Handle.ofMe self) from (id, r).
+
+held : Reply r -> (Int, Int) .
+held to =
+  (from, id, holder) = Handle.ofReply to;
+  if holder == myself 0 then (from, id)
+  else error "typedactor reply: the request is another actor's to answer (T.passOn hands one over)".
+
+# Let another actor answer: `b` is sent `request to`, and the caller waits for
+# `b` from now on. The caller hears Err "dead actor" if `b` has ended or ends
+# first. An actor killed in the middle of passOn can leave a caller that gave no
+# deadline waiting for `b`.
+passOn : Me -> Reply r -> Actor p -> (Reply r -> p) -> Unit .
+passOn self to b request =
+  (from, id) = held to;
+  me = Handle.ofMe self;
+  next = Handle.ofActor b;
+  case A.sendSureResult me from (0 - id, 0) of
+      Err why -> Unit   # the caller has ended: nobody to answer
+    | Ok u ->
+        _ = A.sendSureResult me from next;
+        _ = A.sendSureResult me next (request (Handle.toReply (from, id, next)));
+        Unit.
+
+# Let a new actor work the answer out, while this one goes on
+answerAside : Me -> Reply r -> (Unit -> r) -> Unit .
+answerAside self to work =
+  worker = start (fn mine -> _ = replySure (me mine) (take mine) (work Unit); Unit);
+  passOn self to worker (fn r -> r).
+
+# Keep a Reply past the turn its request came in: in a service's state, or in a
+# collection. From here on the compiler does not count it, so answering it, once,
+# is the program's to get right: a forgotten one leaves its caller waiting, a
+# second answer is dropped by the caller.
+Later r = Type (Later Int Int Int).
+later : Reply r -> Later r .
+later to =
+  (from, id, holder) = Handle.ofReply to;
+  Later from id holder.
+# the Reply back, to answer or pass on
+now : Later r -> Reply r .
+now kept = case kept of Later from id holder -> Handle.toReply (from, id, holder).
+
+# Give up a request, or just its Reply, without an answer, on purpose: the caller
+# waits until its deadline, or until this actor ends.
+unanswered : q -> Unit .
+unanswered request = _ = Handle.message request; Unit.
 
 # One turn per message: the handler replies inside its arms and returns the
 # next state. A Reply kept in the state can be answered in a later turn.

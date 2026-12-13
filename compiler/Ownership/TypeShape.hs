@@ -1,7 +1,7 @@
 -- Ownership shapes are a projection of checked types, independent of the
 -- inference solver. Sharing this projection lets Core lint validate retained
 -- shape annotations against the same linear-type model as source checking.
-module Ownership.TypeShape (linShapeT) where
+module Ownership.TypeShape (linShapeT, sourceShapeT) where
 import Core.Syntax (Name)
 import Type.Syntax
 import Ownership.Shape
@@ -13,18 +13,26 @@ import Ownership.Shape
 -- preserve their fields.  Functional types are LU: callable capture and
 -- call multiplicity remain required compiler work (see the ownership audit).
 linShapeT :: [Name] -> Type -> LShape
-linShapeT linNs = go
+linShapeT = sourceShapeT []
+
+-- the same for the source-level checker, which also knows the types that owe an
+-- answer (Frontend.LinearTypes.answerTypes)
+sourceShapeT :: [Name] -> [Name] -> Type -> LShape
+sourceShapeT answers linNs = go
   where
     go t = case t of
       TLayout _ -> LU -- immutable descriptor, not an owned element value
       TTupT ts -> LTupS (map go ts)
       TRec row -> let (fs, open) = fields row in LRecS fs open
       TC n | n `elem` linNs -> LL
+      TC n | n /= "Reply", n `elem` answers -> LAns n []
       TV v -> LVar ('?' : show v)
       TAp _ _ ->
         let (h, as) = unroll t []
          in case h of
               TC n | n `elem` linNs -> lown n (map go as)
+              TC "Reply" | not (null answers) -> LAns "Reply" [] -- its parameter is what the answer is, not a value held
+              TC n | n `elem` answers -> LAns n (map go as)
               TC n -> lcon n (map go as)
               _ -> if any (isLin . go) as then LL else LU
       _ -> LU

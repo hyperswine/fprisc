@@ -27,12 +27,12 @@ answers me n yes no =
 receiver boss me =
   _ = send boss Ready;
   signal = receiveFrom me boss;
-  _ = drop signal;
-  _ = drop (receive me);
+  _ = T.unanswered signal;
+  _ = T.unanswered (receive me);
   _ = send boss Drained;
   signal = receiveFrom me boss;
-  _ = drop signal;
-  _ = drop (receive me);
+  _ = T.unanswered signal;
+  _ = T.unanswered (receive me);
   _ = send boss Drained;
   Sys.sleepUs 30000000.
 main = T.withMailbox (fn self ->

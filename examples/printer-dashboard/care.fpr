@@ -154,10 +154,7 @@ start path printers =
   problem = case loaded of Ok _ -> "" | Err why -> why;
   TA.startWith (A.Static 16) (fn me ->
     _ = Sys.loop {state = state, problem = problem} (fn current ->
-      message = receive me;
-      (borrowed, to) = case message of Asked request reply -> (request, reply);
-      request = keep borrowed;
-      _ = drop message;
+      (request, to) = case receive me of Asked request reply -> (request, reply);
       (next, reply) = case request of
         Read -> (current, {state = current.state, problem = current.problem, notice = "", saved = False})
       | Change action printer target revision raw ->

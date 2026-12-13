@@ -40,7 +40,9 @@ Poller = Type (Poller (Actor Req)).
 
 # Stop is owner-coordinated: all registration sends must finish before stop,
 # with no new waits or concurrent stops afterward. Existing waits are cancelled. Discard the Poller after stop; do not kill its actor.
-# A Watch is answered when its descriptor is readable, or the poller stops.
+# A Watch is answered when its descriptor is readable, or the poller stops, so
+# its Reply is kept for a later turn (T.later): `notify` and `cancel` take it out
+# of the map as they answer it.
 Req = Type (Watch Int (Reply Note) | Woke | Stop (Reply Unit) | WakerStopped).
 Note = Type (Readable | Cancelled).
 # the watcher's interrupt and the actor that hears it; None polls on a timer
@@ -56,7 +58,7 @@ begin me = case OS.watchOpen Unit of
       loop me None (M.empty Ord.int) 100
   | Ok irq ->
       w = T.start (waker (T.address me) irq);
-      _ = T.takeFrom me w;   # its first word: the interrupt is bound
+      _ = T.unanswered (T.takeFrom me w);   # its first word, Woke: the interrupt is bound
       loop me (Some (Waker irq w)) (M.empty Ord.int) 100.
 
 waker : Actor Req -> Int -> Self Int -> Unit .
@@ -79,18 +81,18 @@ waking poller irq self =
 unbind irq = _ = Sys.loop Unit (fn _ -> if Sys.irqUnbind irq then (False, Unit) else _ = Sys.sleepUs 1000; (True, Unit)); Unit.
 
 # All waiters for a descriptor are retained, including simultaneous readers.
-add fd who owners = M.insert fd (who :: M.getOr Nil fd owners) owners.
-tell : Self Req -> (people : List (Reply Note) | measure people) -> Note -> Unit .
+add fd who owners = M.insert fd (T.later who :: M.getOr Nil fd owners) owners.
+tell : Self Req -> (people : List (T.Later Note) | measure people) -> Note -> Unit .
 tell me people note = case people of
     Nil -> Unit
-  | who :: rest -> _ = T.replySure (T.me me) who note; tell me rest note.
-notify : Self Req -> (ready : List Int | measure ready) -> M.SortedMap Int (List (Reply Note)) -> M.SortedMap Int (List (Reply Note)) .
+  | who :: rest -> _ = T.replySure (T.me me) (T.now who) note; tell me rest note.
+notify : Self Req -> (ready : List Int | measure ready) -> M.SortedMap Int (List (T.Later Note)) -> M.SortedMap Int (List (T.Later Note)) .
 notify me ready owners = case ready of
     Nil -> owners
   | fd :: rest ->
       _ = tell me (M.getOr Nil fd owners) Readable;
       notify me rest (M.remove fd owners).
-cancel : Self Req -> (entries : List (Int, List (Reply Note)) | measure entries) -> Unit .
+cancel : Self Req -> (entries : List (Int, List (T.Later Note)) | measure entries) -> Unit .
 cancel me entries = case entries of
     Nil -> Unit
   | (_, people) :: rest -> _ = tell me people Cancelled; cancel me rest.
@@ -143,19 +145,24 @@ shutdown me waker who = case waker of
       retiring me irq who.
 retiring me irq who =
   _ = Sys.loop Unit (fn _ -> case T.take me of
-      WakerStopped -> _ = closeWatcher irq; _ = finish me who; (False, Unit)
+      WakerStopped -> (False, Unit)
     | Watch _ client -> _ = T.replySure (T.me me) client Cancelled; (True, Unit)
     | Woke -> (True, Unit)
-    | Stop client -> error "Poller.stop: concurrent stops are not supported");
-  Unit.
+    | Stop client -> stopTwice client);
+  _ = closeWatcher irq;
+  finish me who.
+stopTwice : Reply Unit -> (Bool, Unit) .
+stopTwice client = _ = T.unanswered client; error "Poller.stop: concurrent stops are not supported".
 closeWatcher irq = _ = Sys.loop Unit (fn _ -> if OS.watchClose irq then (False, Unit) else _ = Sys.sleepUs 1000; (True, Unit)); Unit.
 finish me who =
   _ = Sys.loop Unit (fn _ -> case T.takeNow me of
       Some m -> (case m of
           Watch _ client -> _ = T.replySure (T.me me) client Cancelled; (True, Unit)
-        | Stop client -> error "Poller.stop: concurrent stops are not supported"
-        | _ -> (True, Unit))
-    | None -> _ = T.replySure (T.me me) who Unit; (False, Unit));
+        | Stop client -> stopTwice client
+        | Woke -> (True, Unit)
+        | WakerStopped -> (True, Unit))
+    | None -> (False, Unit));
+  _ = T.replySure (T.me me) who Unit;
   Unit.
 
 awaitResult : Int -> Poller -> Result Unit String .

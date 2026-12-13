@@ -464,9 +464,7 @@ register me listener stInit tInit =
   _ = Sys.loop (stInit, tInit) (fn pair -> case pair of (st0, t0) ->
     case T.tidy me (st0, t0) of (st, t) ->
       q = T.take me;
-      next = handle me q st;
-      _ = drop q;
-      (case next of
+      (case handle me q st of
           O.Some st2 -> (True, (st2, t))
         | O.None -> _ = TCP.stop listener; (False, (st, t))));
   "stopped".

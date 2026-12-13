@@ -10,7 +10,7 @@ adder self = _ = Sys.loop 0 (fn n -> case T.take self of
     Add k -> (True, n + k)
   | Total to -> _ = T.reply to n; (True, n)
   | Slow us to -> _ = Sys.sleepUs us; _ = T.reply to "slow"; (True, n)
-  | End _ -> (False, n)); Unit.
+  | End to -> _ = T.unanswered to; (False, n)); Unit.
 
 # never reads: eight messages fill it
 stuck self = _ = Sys.sleepUs 400000; Unit.

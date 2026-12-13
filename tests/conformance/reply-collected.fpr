@@ -1,0 +1,5 @@
+# Core spec Q4, phase T4: a list of requests is owed as its elements are.
+T = use "std/typedactor".
+Q = Type (Ask Int (Reply Int) | Add Int).
+L = use "std/list".
+main = a = T.start (fn self -> qs = L.fold (fn acc x -> T.take self :: acc) Nil [1, 2]; Unit); print (T.callOrDie (T.current Unit) a (Ask 1)).

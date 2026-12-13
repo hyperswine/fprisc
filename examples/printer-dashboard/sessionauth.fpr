@@ -81,10 +81,7 @@ dispatch limits ks command state = case command of
   | Logout token -> (Authorized True, logout token state)
   | Inspect -> (Counts (L.length state.pending) (L.length state.sessions) (L.length state.attempts), state).
 step limits ks me state =
-  message = receive me;
-  (borrowed, to) = case message of Asked command reply -> (command, reply);
-  command = keep borrowed;
-  _ = drop message;
+  (command, to) = case receive me of Asked command reply -> (command, reply);
   (reply, next) = dispatch limits ks command (prune (now Unit) state);
   _ = TA.reply to reply;
   (True, next).

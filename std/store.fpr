@@ -200,15 +200,30 @@ drain self more acc =
       Some q -> drain self (more - 1) (q :: acc)
     | None -> L.reverse acc.
 
-runBatch : Self (Sreq a) -> { dir : String, span : Int, key : a -> Int, codec : { enc : List a -> Wire, dec : Wire -> Result (List a) String | r } | q } -> Sh -> (items : List (Sreq a) | measure items) -> List (Sreq a) -> Sh .
+# a write waiting to be appended, beside who asked for it
+Write a = Type (Keep a | Forget Int).
+runBatch : Self (Sreq a) -> { dir : String, span : Int, key : a -> Int, codec : { enc : List a -> Wire, dec : Wire -> Result (List a) String | r } | q } -> Sh -> (items : List (Sreq a) | measure items) -> List (Write a, Reply (Int, Int)) -> Sh .
 runBatch self cfg st items pending = case items of
     Nil -> flush self cfg st pending
   | q :: r -> (case q of
-      SPut _ _ -> runBatch self cfg st r (q :: pending)
-    | SRemove _ _ -> runBatch self cfg st r (q :: pending)
-    | _ ->
+      SPut x rt -> runBatch self cfg st r ((Keep x, rt) :: pending)
+    | SRemove k rt -> runBatch self cfg st r ((Forget k, rt) :: pending)
+    # a read sees the writes before it
+    | SPage skip take rt ->
         st2 = flush self cfg st pending;
-        _ = answerRead (T.me self) q st2;
+        _ = T.replySure (T.me self) rt (L.take take (L.drop skip (newestFirst (entriesOf st2))));
+        runBatch self cfg st2 r Nil
+    | SFilter pred rt ->
+        st2 = flush self cfg st pending;
+        _ = T.replySure (T.me self) rt (M.fold (fn acc k v -> if pred v then v :: acc else acc) Nil (entriesOf st2));
+        runBatch self cfg st2 r Nil
+    | SGet k rt ->
+        st2 = flush self cfg st pending;
+        _ = T.replySure (T.me self) rt (M.get k (entriesOf st2));
+        runBatch self cfg st2 r Nil
+    | SCount rt ->
+        st2 = flush self cfg st pending;
+        _ = T.replySure (T.me self) rt (M.size (entriesOf st2));
         runBatch self cfg st2 r Nil).
 
 # the writes of one run: applied in order, appended in one write, each writer
@@ -216,29 +231,23 @@ runBatch self cfg st items pending = case items of
 # records now outnumber the live ones, the file is compacted
 flush self cfg st pending = case pending of
     Nil -> st
-  | _ -> (case applyAll cfg st (L.reverse pending) Nil Nil of
+  | w :: earlier -> (case applyAll cfg st (L.reverse (w :: earlier)) Nil Nil of
       (st2, recs, answers) -> written self cfg (append cfg st2 recs) answers).
 written self cfg st answers =
   _ = L.each (fn a -> (case a of (rt, n, ver) -> T.replySure (T.me self) rt (n, ver))) answers;
   compactIf cfg st.
 
 # each write against the entries; the records to append, in order, and the answers
-applyAll : { dir : String, span : Int, key : a -> Int, codec : { enc : List a -> Wire, dec : Wire -> Result (List a) String | r } | q } -> Sh -> (items : List (Sreq a) | measure items) -> List (Int, O.Option a) -> List (Reply (Int, Int), Int, Int) -> (Sh, List (Int, O.Option a), List (Reply (Int, Int), Int, Int)) .
+applyAll : { dir : String, span : Int, key : a -> Int, codec : { enc : List a -> Wire, dec : Wire -> Result (List a) String | r } | q } -> Sh -> (items : List (Write a, Reply (Int, Int)) | measure items) -> List (Int, O.Option a) -> List (Reply (Int, Int), Int, Int) -> (Sh, List (Int, O.Option a), List (Reply (Int, Int), Int, Int)) .
 applyAll cfg st items recs answers = case items of
     Nil -> (st, L.reverse recs, L.reverse answers)
-  | q :: r -> (case st of Sh entries lines fmt want enc sink ver -> (case q of
-      SPut x rt -> applyAll cfg (Sh (M.insert (cfg.key x) x entries) (lines + 1) fmt want enc sink (ver + 1)) r ((cfg.key x, O.Some x) :: recs) ((rt, M.size (M.insert (cfg.key x) x entries), ver + 1) :: answers)
-    | SRemove k rt -> (if M.member k entries
+  | (w, rt) :: r -> (case st of Sh entries lines fmt want enc sink ver -> (case w of
+      Keep x -> applyAll cfg (Sh (M.insert (cfg.key x) x entries) (lines + 1) fmt want enc sink (ver + 1)) r ((cfg.key x, O.Some x) :: recs) ((rt, M.size (M.insert (cfg.key x) x entries), ver + 1) :: answers)
+    | Forget k -> (if M.member k entries
         then applyAll cfg (Sh (M.remove k entries) (lines + 1) fmt want enc sink (ver + 1)) r ((k, O.None) :: recs) ((rt, M.size entries - 1, ver + 1) :: answers)
-        else applyAll cfg st r recs ((rt, M.size entries, ver) :: answers))
-    | _ -> applyAll cfg st r recs answers)).
+        else applyAll cfg st r recs ((rt, M.size entries, ver) :: answers)))).
 
-answerRead me q st = case st of Sh entries lines fmt want enc sink ver -> (case q of
-    SPage skip take rt -> T.replySure me rt (L.take take (L.drop skip (newestFirst entries)))
-  | SFilter pred rt -> T.replySure me rt (M.fold (fn acc k v -> if pred v then v :: acc else acc) Nil entries)
-  | SGet k rt -> T.replySure me rt (M.get k entries)
-  | SCount rt -> T.replySure me rt (M.size entries)
-  | _ -> error "store: a write reached the wrong path").
+entriesOf st = case st of Sh entries _ _ _ _ _ _ -> entries.
 
 # the entries greatest key first (an ascending fold, consing, reverses the order)
 newestFirst entries = M.fold (fn acc k v -> v :: acc) Nil entries.

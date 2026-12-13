@@ -233,8 +233,10 @@ legacyTable =
       ("Handle.ofMe", mono (TFn (tcon "Me" []) tInt)),
       ("Handle.toAny", mono (TFn tInt (tcon "AnyActor" []))),
       ("Handle.ofAny", mono (TFn (tcon "AnyActor" []) tInt)),
-      ("Handle.toReply", scheme [0] (TFn (TTupT [tInt, tInt]) (tcon "Reply" [sv 0]))),
-      ("Handle.ofReply", scheme [0] (TFn (tcon "Reply" [sv 0]) (TTupT [tInt, tInt]))),
+      ("Handle.toReply", scheme [0] (TFn (TTupT [tInt, tInt, tInt]) (tcon "Reply" [sv 0]))),
+      -- a message that owes an answer, from here on plain data (Frontend.Linearity)
+      ("Handle.message", scheme [0] (TFn (sv 0) (sv 0))),
+      ("Handle.ofReply", scheme [0] (TFn (tcon "Reply" [sv 0]) (TTupT [tInt, tInt, tInt]))),
       ("yield", scheme [0] (TFn tInt (sv 0))),
       ("kill", mono (TFn tInt tUnit)),
       ("drop", scheme [0] (TFn (sv 0) tUnit)),

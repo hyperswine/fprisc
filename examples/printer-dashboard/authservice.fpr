@@ -87,10 +87,7 @@ dispatch path expected cfg keys command current =
         (case save path expected entries of Ok _ -> (reply, {next | entries = entries}) | Err _ -> (Auth.Refused, {next | entries = entries, problem = True}))
     | _ -> (reply, next)).
 step path expected cfg keys me current =
-  message = receive me;
-  (borrowed, to) = case message of Auth.Asked command reply -> (command, reply);
-  command = keep borrowed;
-  _ = drop message;
+  (command, to) = case receive me of Auth.Asked command reply -> (command, reply);
   (reply, next) = dispatch path expected cfg keys command (prune cfg (wall Unit) (Auth.now Unit) current);
   _ = TA.reply to reply;
   (True, next).

@@ -1,0 +1,44 @@
+# Core spec Q4, phase T4: every way to use a Reply once. A service answers a
+# request itself, passes it on, has a new actor answer it, keeps it for a later
+# turn, or gives it up, and the caller cannot tell which of the first four.
+T = use "std/typedactor".
+L = use "std/list".
+Q = Type (Ask Int (Reply Int) | Aside Int (Reply Int) | Via Int (Reply Int) | Wait (Reply Int) | Wake Int | Quiet (Reply Int) | Twice Int (Reply Int)).
+P = Type (P Int (Reply Int)).
+far : Int -> P -> Int .
+far st p = case p of P n to -> _ = T.reply to (n * 100); st.
+# a request passed on twice: the caller follows it
+middle : Actor P -> Self P -> Unit .
+middle next self = _ = T.serveEach self (fn st p -> case p of P n to -> _ = T.passOn (T.me self) to next (P (n + 1)); st) 0; Unit.
+step : Self Q -> Actor P -> List (T.Later Int) -> Q -> List (T.Later Int) .
+step self next kept q = case q of
+    Ask n to -> _ = T.reply to n; kept
+  | Aside n to -> _ = T.answerAside (T.me self) to (fn _ -> _ = Sys.sleepUs 20000; n * 2); kept
+  | Via n to -> _ = T.passOn (T.me self) to next (P n); kept
+  | Wait to -> T.later to :: kept
+  | Wake n -> _ = L.each (fn k -> T.reply (T.now k) n) kept; Nil
+  | Quiet to -> _ = T.unanswered to; kept
+    # a `later` is not counted: the second answer, and the word that the request
+    # went on, reach a caller that is done with it, and its next call drops them
+  | Twice n to ->
+      k = T.later to;
+      _ = T.reply (T.now k) n;
+      _ = T.passOn (T.me self) (T.now k) next (P n);
+      kept.
+main =
+  me = T.current Unit;
+  last = T.start (fn self -> T.serveEach self far 0);
+  next = T.start (middle last);
+  a = T.start (fn self -> T.serveEach self (step self next) Nil);
+  _ = print "{T.call me a (Ask 1)} {T.call me a (Aside 2)} {T.call me a (Via 3)}";
+  _ = print "{T.callSure me a (Aside 4)} {T.callWithin 2000 me a (Via 5)} {T.callOrDie me a (Ask 6)}";
+  _ = T.start (fn self -> _ = Sys.sleepUs 20000; _ = T.tell a (Wake 7); Unit);
+  _ = print "{T.call me a Wait}";
+  _ = print "{T.callEachWithin 2000 me [a, a, a] (Via 8)}";
+  _ = print "{T.callWithin 20 me a Quiet} {T.callWithin 2000 me a (Aside 9)}";
+  _ = print "{ask me a (Ask 11)} {ask me a (Via 12)} {ask me a (Aside 13)}";
+  _ = print "{T.call me a (Twice 14)} {T.call me a (Ask 15)} {T.call me a (Twice 16)} {ask me a (Via 17)}";
+  _ = T.stop last;
+  _ = Sys.sleepUs 20000;
+  _ = print "{T.callWithin 2000 me a (Via 1)}";
+  print "{T.call me a (Ask 10)}".

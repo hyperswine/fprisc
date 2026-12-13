@@ -1,0 +1,4 @@
+# Core spec Q4, phase T4: the same for a handler written in place.
+T = use "std/typedactor".
+Q = Type (Ask Int (Reply Int) | Add Int).
+main = a = T.start (fn self -> T.serveEach self (fn st _ -> st) 0); print (T.callOrDie (T.current Unit) a (Ask 1)).

@@ -1,0 +1,5 @@
+# Core spec Q4, phase T4: a Reply kept in a service's state is refused; T.later keeps one.
+T = use "std/typedactor".
+Q = Type (Ask Int (Reply Int) | Add Int).
+step st q = case q of Ask n to -> to :: st | Add n -> st.
+main = a = T.start (fn self -> T.serveEach self step Nil); print (T.callOrDie (T.current Unit) a (Ask 1)).

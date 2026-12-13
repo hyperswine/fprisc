@@ -8,9 +8,22 @@ module Ownership.Shape
     isLin,
     hardLin,
     eraseVars,
+    lvars,
     handleTypes,
     lcon,
     lown,
+    Uses (..),
+    At,
+    noUses,
+    hasAnswer,
+    demandCopyable,
+    demandNoAnswer,
+    copiedVar,
+    copiedOf,
+    owesVar,
+    owesOf,
+    onlyOwed,
+    joinOwed,
     substL,
     matchL,
     bindingsL,
@@ -39,7 +52,7 @@ where
 
 import Source.Span
 import Data.List ( nub )
-import Data.Maybe ( fromMaybe )
+import Data.Maybe ( fromMaybe, isJust )
 import qualified Data.Map.Strict as M
     ( empty,
       toList,
@@ -70,6 +83,10 @@ import qualified Data.Map.Strict as M
 --             arguments still instantiate, so a pattern on it binds a field
 --             of type `s` to what `s` was given.  A linear-named type with
 --             no arguments stays LL.
+--   LAns n    a `Reply`, or a type that holds one (Frontend.LinearTypes): used
+--             exactly once like any owned value, since a request is answered
+--             once, but plain data, which `send` may copy. `resource` tells
+--             the two apart.
 data LShape
   = LU
   | LL
@@ -77,6 +94,7 @@ data LShape
   | LRecS [(String, LShape)] Bool
   | LVar String
   | LCon String Bool [LShape]
+  | LAns String [LShape]
   deriving (Show, Eq)
 
 -- symbolic: a type variable may be instantiated with an owner, so it counts
@@ -86,6 +104,7 @@ isLin (LTupS ss) = any isLin ss
 isLin (LRecS fs _) = any (isLin . snd) fs
 isLin (LVar _) = True
 isLin (LCon n own as) = own || (n `notElem` handleTypes && any isLin as)
+isLin (LAns _ _) = True
 isLin LU = False
 
 -- Actor handles (Infer.Handles): the parameter is what the mailbox takes, not a
@@ -113,6 +132,7 @@ lvars = nub . go
       LRecS fs _ -> concatMap (go . snd) fs
       LCon n False _ | n `elem` handleTypes -> []
       LCon _ _ as -> concatMap go as
+      LAns _ as -> concatMap go as
       _ -> []
 
 -- a generic type whose arguments carry no ownership is unrestricted
@@ -134,6 +154,7 @@ substL b dflt = go
       LTupS ss -> LTupS (map go ss)
       LRecS fs open -> LRecS [(f, go t) | (f, t) <- fs] open
       LCon n True as -> LCon n True (map go as)
+      LAns n as -> LAns n (map go as)
       m@(LCon "->" False as) | all (== LU) as -> m -- a callable's arity, no owners
       LCon n False as -> lcon n (map go as)
       s -> s
@@ -144,6 +165,7 @@ matchL (LVar v) s = [(v, s)]
 matchL (LTupS as) (LTupS bs) | length as == length bs = concat (zipWith matchL as bs)
 matchL (LRecS fs _) (LRecS gs _) = concat [matchL t u | (f, t) <- fs, Just u <- [lookup f gs]]
 matchL (LCon n _ as) (LCon m _ bs) | n == m, length as == length bs = concat (zipWith matchL as bs)
+matchL (LAns n as) (LAns m bs) | n == m, length as == length bs = concat (zipWith matchL as bs)
 matchL _ _ = []
 
 bindingsL :: [LShape] -> [LShape] -> M.Map String LShape
@@ -154,9 +176,101 @@ bindingsL decl actual = M.fromListWith joinLShape (concat (zipWith matchL decl a
 -- variable (an obligation the clause checker collects, never an error)
 demandOwnership :: LShape -> String -> [Finding]
 demandOwnership s msg
-  | hardLin s = [Violation Nothing msg]
+  | hardLin s = [Violation Nothing (msg ++ if hasAnswer s then answerHint else "")]
   | isLin s = [RequireUnrestricted v | v <- lvars s]
   | otherwise = []
+
+answerHint :: String
+answerHint = ". A request is answered exactly once: reply to it, pass it on, or give it up with std/typedactor's `unanswered`"
+
+-- Does a value of this shape hold a `Reply` for sure?
+hasAnswer :: LShape -> Bool
+hasAnswer s = case s of
+  LAns _ _ -> True
+  LTupS ss -> any hasAnswer ss
+  LRecS fs _ -> any (hasAnswer . snd) fs
+  LCon n own as -> (own || n `notElem` handleTypes) && any hasAnswer as
+  _ -> False
+
+-- The obligation of a copying `send`: the message may owe an answer (the copy
+-- is the request now, and the sender's use is counted), but not own a resource.
+-- A closure's type does not say what it holds, so one that holds a `Reply`
+-- would arrive unnoticed: refused like a resource.
+demandCopyable :: LShape -> String -> [Finding]
+demandCopyable s msg
+  | resource (eraseVars s) = [Violation Nothing msg]
+  | isLin s = [RequireUnrestricted (copiedOf v) | v <- lvars s]
+  | otherwise = []
+  where
+    resource t = case t of
+      LL -> True
+      LTupS ss -> any resource ss
+      LRecS fs _ -> any (resource . snd) fs
+      LCon "fn" _ as -> any isLin as
+      LCon n own as -> own || (n `notElem` handleTypes && any resource as)
+      LAns _ as -> any resource as
+      _ -> False
+
+-- the constraint "v is copied into a message", beside "v must be unrestricted"
+copiedOf :: String -> String
+copiedOf v = "->copied:" ++ v
+
+copiedVar :: String -> Maybe String
+copiedVar r = case splitAt (length (copiedOf "")) r of
+  (p, v) | p == copiedOf "" -> Just v
+  _ -> Nothing
+
+-- The constraint "v may not owe an answer", beside the two others: from a lambda
+-- over a value of type `v` that does not use it once. Resources there are not
+-- checked (they never were), so nothing but a `Reply` is refused by it.
+owesOf :: String -> String
+owesOf v = maybe ("->owes:" ++ v) (const v) (owesVar v)
+
+owesVar :: String -> Maybe String
+owesVar r = case splitAt 7 r of
+  ("->owes:", v) -> Just v
+  _ -> Nothing
+
+-- two records under one key (Uses): a difference that owes nothing says nothing
+joinOwed :: LShape -> LShape -> LShape
+joinOwed a b
+  | a == b = a
+  | hasAnswer a && hasAnswer b = joinLShape a b
+  | hasAnswer a = a
+  | hasAnswer b = b
+  | otherwise = LU
+
+demandNoAnswer :: LShape -> String -> [Finding]
+demandNoAnswer s msg
+  | hasAnswer s = demandOwnership s msg
+  | otherwise = [RequireUnrestricted (owesOf v) | isLin s, v <- lvars s]
+
+-- the shape with everything that cannot owe an answer unrestricted
+onlyOwed :: LShape -> LShape
+onlyOwed s = case s of
+  LTupS ss | any keeps ss' -> LTupS ss' where ss' = map onlyOwed ss
+  LRecS fs open | any (keeps . snd) fs' -> LRecS fs' open where fs' = [(f, onlyOwed t) | (f, t) <- fs]
+  LCon n own as | n `elem` handleTypes -> LCon n own (map onlyOwed as)
+                | any keeps as' -> LCon n own as' where as' = map onlyOwed as
+  LAns _ _ -> s
+  LVar _ -> s
+  _ -> LU
+  where keeps t = t /= LU
+
+-- What inference knows and a shape read off the syntax does not, for the types
+-- that owe an answer: the type each use of a generic function has, and the
+-- parameter types of each lambda and local function. Both are keyed by the
+-- definition and the innermost source mark they stand in; two that share a key
+-- are joined. `bodiesOf` is each definition's own type in the variables its
+-- parameters are in, which relates them to those of its signature.
+type At = (Maybe String, Maybe SourceOffset)
+data Uses = Uses
+  { usesOf :: M.Map (At, String) ([LShape], LShape),
+    paramsOf :: M.Map (At, [String]) [LShape],
+    bodiesOf :: M.Map String [LShape]
+  }
+noUses :: Uses
+noUses = Uses M.empty M.empty M.empty
 
 -- A case result must retain ownership from every live arm. In particular an
 -- unrestricted first arm cannot erase a linear closure returned by a later arm.
@@ -164,10 +278,15 @@ joinLShape :: LShape -> LShape -> LShape
 joinLShape a b | a == b = a
 joinLShape LU b = b
 joinLShape a LU = a
+-- a lambda's generic parameter (owesOf): only a `Reply` there is ever refused,
+-- so beside anything else that other shape stands
+joinLShape (LVar v) b | isJust (owesVar v) = b
+joinLShape a (LVar v) | isJust (owesVar v) = a
 joinLShape a b | handle a = b | handle b = a
   where handle s = case s of LCon n False _ -> n `elem` handleTypes; _ -> False
 joinLShape (LVar a) (LVar b) | a == b = LVar a
 joinLShape (LCon n o as) (LCon m p bs) | n == m, length as == length bs = (if o || p then LCon n True else lcon n) (zipWith joinLShape as bs)
+joinLShape (LAns n as) (LAns m bs) | n == m, length as == length bs = LAns n (zipWith joinLShape as bs)
 joinLShape (LTupS as) (LTupS bs) | length as == length bs = LTupS (zipWith joinLShape as bs)
 joinLShape (LRecS as ar) (LRecS bs br) = LRecS (M.toList (M.unionWith joinLShape (M.fromList as) (M.fromList bs))) (ar || br)
 -- Two callables (a callable parameter, a closure, an arity marker): the
