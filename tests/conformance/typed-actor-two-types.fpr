@@ -1,0 +1,6 @@
+# Core spec Q4, phase T0: one actor, one message type.
+T = use "std/typedactor".
+Q = Type (Put Int (Reply Unit) | Count (Reply Int)).
+f : Self q -> Int .
+f self = n = T.take self; s = T.take self; n + 1 + strlen s.
+main = print 1.

@@ -1,6 +1,8 @@
 # Typed actors: `Actor q`, `Self q` and typed replies
 
-Kind: proposal, the **1.0 design**; not implemented. Written against `bb9b3ae` (2 Dec 2026).
+Kind: proposal, the **1.0 design**. Written against `bb9b3ae` (2 Dec 2026).
+
+**Status (13 December 2026):** phase T0 (§6) is in as [`std/typedactor`](2026-12-13-TYPED-ACTORS-T0.md); T1 to T4 are not started. That page also records a hole in §4.1: an answer nobody waits for is read as a message.
 
 **Status (9 December 2026):** typed actors are in 1.0 (Jack, 9 December), which reverses the 8 December note below. Where this page and the 19 November Q4 decision differ, Q4 stands.
 

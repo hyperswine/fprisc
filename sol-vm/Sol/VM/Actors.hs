@@ -185,8 +185,16 @@ actorNames =
       "drop", "keep", "device", "reg32", "heapUsed",
       "Sys.poolReset", "Sys.mtime", "Sys.uptimeMs", "Sys.sleepUs", "Sys.logAt", "Sys.memStats", "Sys.memInfo", "Sys.loop"
     ]
+    `S.union` handleCasts
+
+-- the typed handles' casts (std/typedactor): a change of type, not of value
+handleCasts :: S.Set Name
+handleCasts = S.fromList
+  [ "Handle.toActor", "Handle.ofActor", "Handle.toSelf", "Handle.ofSelf", "Handle.toMe", "Handle.ofMe",
+    "Handle.toAny", "Handle.ofAny", "Handle.toReply", "Handle.ofReply" ]
 
 actorCallWith :: (Value -> Value -> IO Value) -> ActorRuntime -> Name -> [Value] -> IO Value
+actorCallWith _ _ cast [value] | S.member cast handleCasts = pure value
 actorCallWith _ actors "myself" [_] = VInt . fromIntegral <$> actorSelf actors
 actorCallWith applyFn actors "spawn" [f] = do
   (i, b) <- newBox actors

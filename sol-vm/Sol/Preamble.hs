@@ -564,6 +564,7 @@ halArities =
       ("read", 1), ("write", 2),
       ("myself", 1), ("spawn", 1), ("send", 2), ("sendLinear", 2), ("sendFrozen", 2), ("receive", 1), ("receiveFrom", 2), ("receiveFromRes", 2), ("receiveFromNow", 2), ("receiveUntil", 2), ("receiveFromUntil", 3), ("Sys.nextId", 1),
       ("spawnCap", 3), ("spawnCapOn", 4), ("spawnOn", 2), ("spawnHeap", 2), ("Sys.spawnApp", 1), ("timeNow", 1), ("Stmt.result", 2),
+      ("Handle.toActor", 1), ("Handle.ofActor", 1), ("Handle.toSelf", 1), ("Handle.ofSelf", 1), ("Handle.toMe", 1), ("Handle.ofMe", 1), ("Handle.toAny", 1), ("Handle.ofAny", 1), ("Handle.toReply", 1), ("Handle.ofReply", 1),
       ("kill", 1), ("yield", 1), ("drop", 1), ("keep", 1), ("device", 1), ("reg32", 2),
       ("heapUsed", 1),
       ("Sys.poolReset", 1), ("Sys.mtime", 1), ("Sys.uptimeMs", 1), ("Sys.sleepUs", 1), ("Sys.logAt", 2), ("Sys.memStats", 1), ("Sys.memInfo", 1), ("Sys.loop", 2),

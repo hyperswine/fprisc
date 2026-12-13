@@ -218,6 +218,7 @@ approvedLibraries =
     "std/tls.fpr",
     "std/toml.fpr",
     "std/transport.fpr",
+    "std/typedactor.fpr",
     "std/ui.fpr",
     "std/vector.fpr",
     "std/view.fpr",
@@ -236,10 +237,11 @@ data SafetyResult = SafetyResult
 safetyCheck :: S.Set Name -> [STop] -> [(Name, String)] -> ([String], [String])
 safetyCheck names tops notes = let result=checkSafety names tops notes
   in (map Diagnostic.renderLegacyDiagnostic (safetyDiagnostics result),safetySuggestions result)
--- primitives whose inverse is the author's word (Effects.assertedInverse):
--- using one is a reason to be marked `unsafe`
+-- primitives whose inverse is the author's word (Effects.assertedInverse),
+-- and the cast that claims a mailbox's message type for a bare Int: using one
+-- is a reason to be marked `unsafe`
 assertedInverses :: [Name]
-assertedInverses = ["Proc.runUndoable"]
+assertedInverses = ["Proc.runUndoable", "Handle.toActor"]
 
 checkSafety :: S.Set Name -> [STop] -> [(Name, String)] -> SafetyResult
 checkSafety preludeNames tops notes = SafetyResult errs suggests measTable
@@ -269,6 +271,9 @@ checkSafety preludeNames tops notes = SafetyResult errs suggests measTable
     marked = if blanket then S.union markedSigs topSet
              else markedSigs <> S.fromList [n | n <- bindNames, moduleUnsafe n]
     blessed n = S.member n preludeNames
+    -- the allow-list vouches for a library, not for what its caller asserts:
+    -- a marked function that takes the caller's word taints through it
+    trusted g = blessed g && not (any (`elem` assertedInverses) (cgMentions cg g))
     recursive0 =
       S.fromList
         (concat [ns | CyclicSCC ns <- sccs]
@@ -283,8 +288,8 @@ checkSafety preludeNames tops notes = SafetyResult errs suggests measTable
     localRecs = cgLocalRec cg
     recursive = (recursive0 `S.difference` proven) `S.union` S.fromList [n | n <- bindNames, not (null (localRecs n))]
     -- rule 2: taint from marked, non-library callees
-    importedTaint n = any (\g -> S.member g marked && not (blessed g) && ('.' `elem` g || '@' `elem` g)) (callsOf n)
-    taints n = any (\g -> S.member g marked && not (blessed g)) (callsOf n)
+    importedTaint n = any (\g -> S.member g marked && not (trusted g) && ('.' `elem` g || '@' `elem` g)) (callsOf n)
+    taints n = any (\g -> S.member g marked && not (trusted g)) (callsOf n)
     -- main retains the local-entry policy, but imported unsafe assumptions
     -- must be explicit there too. Only the supplied allow-list stops taint.
     -- Rule 1 has no library exemption: recursion in the prelude or an

@@ -134,6 +134,21 @@ builtinEnv =
       ("spawnCapOn", scheme [0] (TFn tInt (TFn tInt (TFn tInt (TFn (TFn tInt (sv 0)) tInt))))),
       ("spawnOn", scheme [0] (TFn tInt (TFn (TFn tInt (sv 0)) tInt))),
       ("myself", mono (TFn tInt tInt)),
+      -- Typed actor handles (std/typedactor; docs/2026-12-02-TYPED-ACTORS-PROPOSAL.md).
+      -- A handle is the Int the runtime gives out and a `Reply` is the pair
+      -- (caller, request id): these change the type only and compile to nothing
+      -- (Core.Typed.Layout.isLayoutCast). `to*` is the library's word that the
+      -- mailbox holds that type; programs use std/typedactor instead.
+      ("Handle.toActor", scheme [0] (TFn tInt (tcon "Actor" [sv 0]))),
+      ("Handle.ofActor", scheme [0] (TFn (tcon "Actor" [sv 0]) tInt)),
+      ("Handle.toSelf", scheme [0] (TFn tInt (tcon "Self" [sv 0]))),
+      ("Handle.ofSelf", scheme [0] (TFn (tcon "Self" [sv 0]) tInt)),
+      ("Handle.toMe", mono (TFn tInt (tcon "Me" []))),
+      ("Handle.ofMe", mono (TFn (tcon "Me" []) tInt)),
+      ("Handle.toAny", mono (TFn tInt (tcon "AnyActor" []))),
+      ("Handle.ofAny", mono (TFn (tcon "AnyActor" []) tInt)),
+      ("Handle.toReply", scheme [0] (TFn (TTupT [tInt, tInt]) (tcon "Reply" [sv 0]))),
+      ("Handle.ofReply", scheme [0] (TFn (tcon "Reply" [sv 0]) (TTupT [tInt, tInt]))),
       ("yield", scheme [0] (TFn tInt (sv 0))),
       -- List indexing preserves its element type; vectors use at/get.
       ("!", scheme [0] (TFn (tList (sv 0)) (TFn tInt (sv 0)))),

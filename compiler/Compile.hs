@@ -619,7 +619,7 @@ checkUnknownTypes report inp rootSrc rootTopsParsed tops0RL root0L preludeTops =
         TVApp _ as -> concatMap tyNames as
         TRecT fs _ -> concatMap (tyNames . snd) fs
         _ -> []
-      primitiveTypes = S.fromList ["Int", "String", "Str", "Bool", "Unit", "F64", "F32", "I64", "I32", "Addr", "List", "Option", "Result", "Vector", "VectorLin", "MapLin", "FixedMap", "Q", "Actor", "Bytes", "Word"]
+      primitiveTypes = S.fromList ["Int", "String", "Str", "Bool", "Unit", "F64", "F32", "I64", "I32", "Addr", "List", "Option", "Result", "Vector", "VectorLin", "MapLin", "FixedMap", "Q", "Actor", "Self", "Me", "Reply", "AnyActor", "Bytes", "Word"]
       -- `Map 1` and other linear forms are resolved by Frontend.LinearForms
       known n = S.member n declaredTypes || S.member n primitiveTypes || any (`elem` (".#? @" :: String)) n || n == "??"
       sigTypes = [(f, n) | TSig f (as, r) _ <- rootTopsParsed, take 1 f /= "$", t <- r : as, n <- tyNames t, take 1 n /= "$"]

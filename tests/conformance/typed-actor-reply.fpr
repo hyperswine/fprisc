@@ -1,0 +1,6 @@
+# Core spec Q4, phase T0: a reply of another type is refused.
+T = use "std/typedactor".
+Q = Type (Put Int (Reply Unit) | Count (Reply Int)).
+f : Q -> Unit .
+f q = case q of Put n r -> _ = T.reply r n; Unit | Count r -> _ = T.reply r 1; Unit.
+main = print 1.

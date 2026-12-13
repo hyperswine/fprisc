@@ -62,6 +62,7 @@ map	base	needs the vector runtime (runtime/vec.c), which a builtin image does no
 mqtt	base
 os	base
 ownedtransport	base
+typedactor	base	typed handles over std/actor (13 Dec)
 poller	base
 proc	base
 program	base

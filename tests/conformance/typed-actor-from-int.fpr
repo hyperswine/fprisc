@@ -1,0 +1,6 @@
+# Core spec Q4, phase T0: unsafeFromInt taints its caller.
+T = use "std/typedactor".
+Q = Type (Put Int (Reply Unit) | Count (Reply Int)).
+f : Int -> Actor Q .
+f n = T.unsafeFromInt n.
+main = _ = f 1; print 1.

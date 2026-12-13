@@ -146,6 +146,10 @@ code should not add a dependency on these paths.
   no unsafe helpers. std/ed25519's recursion all has measures (the bits of a scalar, the bytes of a
   string, a fuel for square and multiply); std/signkey builds std/view nodes and a list of
   std/javascript statements, and verifies with std/ed25519.
+- `std/typedactor.fpr` ([2026-12-13-TYPED-ACTORS-T0.md](../2026-12-13-TYPED-ACTORS-T0.md)):
+  no recursion of its own. `unsafeFromInt` takes the caller's word for a mailbox's
+  message type, and that mark passes through this list to every caller. The other
+  casts are on handles the module made itself.
 
 ## Open
 

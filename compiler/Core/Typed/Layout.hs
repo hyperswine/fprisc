@@ -14,12 +14,18 @@ import qualified Data.Map.Strict as M
 import Type.Syntax (Type(..),Row(..))
 import Type.Relation (fieldType)
 
--- MemoryLayout generates this unary primitive for nominal pointer views.
--- Only the resolved global denotes a representation identity.
+-- MemoryLayout generates `$cast` for nominal pointer views; the Handle casts
+-- are the typed actor handles' (std/typedactor). Only the resolved global
+-- denotes a representation identity.
 isLayoutCast :: Expr -> Bool
 isLayoutCast e = case exprNode (unNote e) of
-  Var (Global "$cast" _) -> True
+  Var (Global name _) -> name `elem` ("$cast" : handleCasts)
   _ -> False
+
+handleCasts :: [String]
+handleCasts =
+  [ "Handle.toActor", "Handle.ofActor", "Handle.toSelf", "Handle.ofSelf", "Handle.toMe", "Handle.ofMe",
+    "Handle.toAny", "Handle.ofAny", "Handle.toReply", "Handle.ofReply" ]
 
 recordFields :: Maybe Type -> ([(String, Type)], Bool)
 recordFields (Just (TRec row))=collect row

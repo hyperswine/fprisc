@@ -1,0 +1,68 @@
+# Core spec Q4, phase T0: std/typedactor. Each request fixes its reply's type,
+# an actor that ends is an Err, and handles go to and from Int unchanged.
+T = use "std/typedactor".
+A = use "std/actor".
+L = use "std/list".
+Query = Type (Put String Int (Reply Unit) | Get String (Reply (Option Int)) | Count (Reply Int) | Later (Reply String) | Flush | Quit (Reply Unit)).
+State = Type (State (List (String, Int)) (List (Reply String))).
+
+find : String -> (xs : List (String, Int) | measure xs) -> Option Int .
+find k xs = case xs of
+    [] -> None
+  | (n, v) :: rest -> if n == k then Some v else find k rest.
+
+step : State -> Query -> State .
+step st q = case st of State kv waiting -> (case q of
+    Put k v r -> _ = T.reply r Unit; State ((k, v) :: kv) waiting
+  | Get k r -> _ = T.reply r (find k kv); st
+  | Count r -> _ = T.reply r (L.length kv); st
+  | Later r -> State kv (r :: waiting)
+  | Flush -> _ = List.map (fn r -> T.reply r "answered a turn later") waiting; State kv []
+  | Quit r -> _ = T.reply r Unit; error "quit").
+
+adder : Self Int -> Unit .
+adder self = _ = Sys.loop 0 (fn total -> case T.take self of
+    0 -> _ = print "total {total}"; (False, total)
+  | n -> (True, total + n)); Unit.
+
+show : Result a String -> String .
+show r = case r of Ok v -> "ok" | Err why -> why.
+
+# an actor that answers only after the caller's deadline
+slow : Self (Reply Int) -> Unit .
+slow self = r = T.take self; _ = Sys.sleepUs 60000; _ = T.reply r 7; _ = Sys.sleepUs 20000; Unit.
+
+main =
+  me = T.current Unit;
+  db = T.startWith (A.Dynamic 8) (fn self -> T.serveEach self step (State [] []));
+  _ = print "{show (T.call me db (Put "a" 41))} {show (T.call me db (Put "b" 2))}";
+  _ = case T.call me db (Get "a") of Ok (Some v) -> print (v + 1) | Ok None -> print "missing" | Err why -> print why;
+  _ = case T.callSure me db (Get "zz") of Ok (Some v) -> print v | Ok None -> print "missing" | Err why -> print why;
+  _ = print (T.callOrDie me db Count);
+  _ = T.start (fn self ->
+    _ = Sys.sleepUs 20000;
+    _ = T.tell db Flush;
+    Unit);
+  _ = print "{T.callOrDie me db Later}";
+  # the same word as Int: both APIs reach one actor
+  _ = print (T.toInt db == T.toInt (T.address (Handle.toSelf (T.toInt db))));
+  _ = print "{T.same (T.any db) (T.any db)} {T.same (T.any db) (T.any (T.start adder))}";
+  add = T.start adder;
+  _ = T.tell add 20;
+  _ = send (T.toInt add) 22;
+  _ = T.tell add 0;
+  _ = Sys.sleepUs 50000;
+  _ = print (show (T.tell add 1));
+  # a late answer never reaches the caller's own mailbox
+  _ = T.withMailbox (fn self ->
+    late = T.start slow;
+    _ = print (show (T.callWithin 20 (T.me self) late (fn r -> r)));
+    _ = Sys.sleepUs 80000;
+    _ = case T.takeNow self of Some s -> print "stray message" | None -> print "mailbox empty";
+    _ = T.tell (T.address self) "typed";
+    _ = case T.takeNow self of Some s -> print (strlen s) | None -> print "mailbox empty";
+    Unit);
+  _ = print "{T.callWithin 2000 me db Count}";
+  _ = T.stop db;
+  _ = Sys.sleepUs 20000;
+  print (show (T.call me db Count)).

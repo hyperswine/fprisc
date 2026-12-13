@@ -1,0 +1,4 @@
+# Core spec Q4, phase T0: an Int is not an address.
+T = use "std/typedactor".
+Q = Type (Put Int (Reply Unit) | Count (Reply Int)).
+main = print "{T.tell (myself 0) 4}".

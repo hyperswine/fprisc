@@ -987,6 +987,186 @@
    }
   }
  },
+ "Handle.toActor": {
+  "sig": "Handle.toActor : Int -> Actor a",
+  "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)",
+  "doc": "Call a bare handle an `Actor q`: your word that its mailbox takes `q`. Compiles to nothing; programs use `unsafeFromInt` from std/typedactor.",
+  "profile": "both",
+  "variants": {
+   "fpr": {
+    "sig": "Handle.toActor : Int -> Actor a",
+    "doc": "Call a bare handle an `Actor q`: your word that its mailbox takes `q`. Compiles to nothing; programs use `unsafeFromInt` from std/typedactor.",
+    "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)"
+   },
+   "sol": {
+    "sig": "Handle.toActor : Int -> Actor a",
+    "doc": "Call a bare handle an `Actor q`: your word that its mailbox takes `q`. Compiles to nothing; programs use `unsafeFromInt` from std/typedactor.",
+    "section": "Sol builtins (sol-vm/Sol/Infer.hs)"
+   }
+  }
+ },
+ "Handle.ofActor": {
+  "sig": "Handle.ofActor : (Actor a) -> Int",
+  "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)",
+  "doc": "The bare handle of an `Actor q`. Compiles to nothing; programs use std/typedactor.",
+  "profile": "both",
+  "variants": {
+   "fpr": {
+    "sig": "Handle.ofActor : (Actor a) -> Int",
+    "doc": "The bare handle of an `Actor q`. Compiles to nothing; programs use std/typedactor.",
+    "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)"
+   },
+   "sol": {
+    "sig": "Handle.ofActor : (Actor a) -> Int",
+    "doc": "The bare handle of an `Actor q`. Compiles to nothing; programs use std/typedactor.",
+    "section": "Sol builtins (sol-vm/Sol/Infer.hs)"
+   }
+  }
+ },
+ "Handle.toSelf": {
+  "sig": "Handle.toSelf : Int -> Self a",
+  "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)",
+  "doc": "Call a bare handle the running actor's own `Self q` mailbox. Compiles to nothing; programs use std/typedactor.",
+  "profile": "both",
+  "variants": {
+   "fpr": {
+    "sig": "Handle.toSelf : Int -> Self a",
+    "doc": "Call a bare handle the running actor's own `Self q` mailbox. Compiles to nothing; programs use std/typedactor.",
+    "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)"
+   },
+   "sol": {
+    "sig": "Handle.toSelf : Int -> Self a",
+    "doc": "Call a bare handle the running actor's own `Self q` mailbox. Compiles to nothing; programs use std/typedactor.",
+    "section": "Sol builtins (sol-vm/Sol/Infer.hs)"
+   }
+  }
+ },
+ "Handle.ofSelf": {
+  "sig": "Handle.ofSelf : (Self a) -> Int",
+  "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)",
+  "doc": "The bare handle of a `Self q`. Compiles to nothing; programs use std/typedactor.",
+  "profile": "both",
+  "variants": {
+   "fpr": {
+    "sig": "Handle.ofSelf : (Self a) -> Int",
+    "doc": "The bare handle of a `Self q`. Compiles to nothing; programs use std/typedactor.",
+    "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)"
+   },
+   "sol": {
+    "sig": "Handle.ofSelf : (Self a) -> Int",
+    "doc": "The bare handle of a `Self q`. Compiles to nothing; programs use std/typedactor.",
+    "section": "Sol builtins (sol-vm/Sol/Infer.hs)"
+   }
+  }
+ },
+ "Handle.toMe": {
+  "sig": "Handle.toMe : Int -> Me",
+  "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)",
+  "doc": "Call the running actor's bare handle a `Me`. Compiles to nothing; programs use std/typedactor.",
+  "profile": "both",
+  "variants": {
+   "fpr": {
+    "sig": "Handle.toMe : Int -> Me",
+    "doc": "Call the running actor's bare handle a `Me`. Compiles to nothing; programs use std/typedactor.",
+    "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)"
+   },
+   "sol": {
+    "sig": "Handle.toMe : Int -> Me",
+    "doc": "Call the running actor's bare handle a `Me`. Compiles to nothing; programs use std/typedactor.",
+    "section": "Sol builtins (sol-vm/Sol/Infer.hs)"
+   }
+  }
+ },
+ "Handle.ofMe": {
+  "sig": "Handle.ofMe : Me -> Int",
+  "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)",
+  "doc": "The bare handle of a `Me`. Compiles to nothing; programs use std/typedactor.",
+  "profile": "both",
+  "variants": {
+   "fpr": {
+    "sig": "Handle.ofMe : Me -> Int",
+    "doc": "The bare handle of a `Me`. Compiles to nothing; programs use std/typedactor.",
+    "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)"
+   },
+   "sol": {
+    "sig": "Handle.ofMe : Me -> Int",
+    "doc": "The bare handle of a `Me`. Compiles to nothing; programs use std/typedactor.",
+    "section": "Sol builtins (sol-vm/Sol/Infer.hs)"
+   }
+  }
+ },
+ "Handle.toAny": {
+  "sig": "Handle.toAny : Int -> AnyActor",
+  "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)",
+  "doc": "Call a bare handle an `AnyActor`, an address whose message type is not known. Compiles to nothing; programs use std/typedactor.",
+  "profile": "both",
+  "variants": {
+   "fpr": {
+    "sig": "Handle.toAny : Int -> AnyActor",
+    "doc": "Call a bare handle an `AnyActor`, an address whose message type is not known. Compiles to nothing; programs use std/typedactor.",
+    "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)"
+   },
+   "sol": {
+    "sig": "Handle.toAny : Int -> AnyActor",
+    "doc": "Call a bare handle an `AnyActor`, an address whose message type is not known. Compiles to nothing; programs use std/typedactor.",
+    "section": "Sol builtins (sol-vm/Sol/Infer.hs)"
+   }
+  }
+ },
+ "Handle.ofAny": {
+  "sig": "Handle.ofAny : AnyActor -> Int",
+  "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)",
+  "doc": "The bare handle of an `AnyActor`. Compiles to nothing; programs use std/typedactor.",
+  "profile": "both",
+  "variants": {
+   "fpr": {
+    "sig": "Handle.ofAny : AnyActor -> Int",
+    "doc": "The bare handle of an `AnyActor`. Compiles to nothing; programs use std/typedactor.",
+    "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)"
+   },
+   "sol": {
+    "sig": "Handle.ofAny : AnyActor -> Int",
+    "doc": "The bare handle of an `AnyActor`. Compiles to nothing; programs use std/typedactor.",
+    "section": "Sol builtins (sol-vm/Sol/Infer.hs)"
+   }
+  }
+ },
+ "Handle.toReply": {
+  "sig": "Handle.toReply : (Int, Int) -> Reply a",
+  "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)",
+  "doc": "Call a (caller, request id) pair a `Reply r`: your word that the caller waits for an `r`. Compiles to nothing; programs use std/typedactor.",
+  "profile": "both",
+  "variants": {
+   "fpr": {
+    "sig": "Handle.toReply : (Int, Int) -> Reply a",
+    "doc": "Call a (caller, request id) pair a `Reply r`: your word that the caller waits for an `r`. Compiles to nothing; programs use std/typedactor.",
+    "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)"
+   },
+   "sol": {
+    "sig": "Handle.toReply : (Int, Int) -> Reply a",
+    "doc": "Call a (caller, request id) pair a `Reply r`: your word that the caller waits for an `r`. Compiles to nothing; programs use std/typedactor.",
+    "section": "Sol builtins (sol-vm/Sol/Infer.hs)"
+   }
+  }
+ },
+ "Handle.ofReply": {
+  "sig": "Handle.ofReply : (Reply a) -> (Int, Int)",
+  "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)",
+  "doc": "The (caller, request id) pair of a `Reply r`. Compiles to nothing; programs use std/typedactor.",
+  "profile": "both",
+  "variants": {
+   "fpr": {
+    "sig": "Handle.ofReply : (Reply a) -> (Int, Int)",
+    "doc": "The (caller, request id) pair of a `Reply r`. Compiles to nothing; programs use std/typedactor.",
+    "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)"
+   },
+   "sol": {
+    "sig": "Handle.ofReply : (Reply a) -> (Int, Int)",
+    "doc": "The (caller, request id) pair of a `Reply r`. Compiles to nothing; programs use std/typedactor.",
+    "section": "Sol builtins (sol-vm/Sol/Infer.hs)"
+   }
+  }
+ },
  "yield": {
   "sig": "yield : Int -> a",
   "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)",

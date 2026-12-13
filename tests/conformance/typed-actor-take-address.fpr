@@ -1,0 +1,6 @@
+# Core spec Q4, phase T0: only a Self can be received from.
+T = use "std/typedactor".
+Q = Type (Put Int (Reply Unit) | Count (Reply Int)).
+f : Actor Q -> Q .
+f a = T.take a.
+main = print 1.
