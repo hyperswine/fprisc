@@ -2210,4 +2210,39 @@ runChecks tmpDir = do
         ++ ["a0 x = top x.", "b0 x = top x.", "top x = a40 x + perf x.", "main = print \"{top 1}\"."] )
   expectMsgs "the chain of an unmet requirement is found past a cyclic ladder" r50f ["in main: missing effect 'Log' (required by 'perf' via 'top')"]
 
-  putStrLn "EffectsCheck: all 50 test groups passed!"
+  -- 51. A requirement is inferred through a chain of calls of any depth.
+  --     The fixed point used to stop after 1000 rounds, and a requirement
+  --     climbed one caller a round: the functions above that were taken to
+  --     require nothing. 51a blamed c1002 in place of main, and 51d, which
+  --     handles the effect, was refused.
+  let logDecl = ["Log = Effect { info : String -> Unit }."]
+      confDecl = ["Conf = Coeffect Int."]
+      chain n foot = ("c0 x = " ++ foot ++ ".") : ["c" ++ show k ++ " x = c" ++ show (k - 1) ++ " x." | k <- [1 .. n :: Int]]
+      performs = "(perform Log.info \"p\"; x)"
+  r51a <- quickly "an effect at the foot of a 1100-deep chain" (logDecl ++ chain 1100 performs ++ ["main = print \"{c1100 1}\"."])
+  expectMsgs "an effect at the foot of a 1100-deep chain is missing at its top" r51a ["in main: missing effect 'Log' (required by 'c0' via 'c1100')"]
+  r51b <- quickly "a coeffect at the foot of a 1100-deep chain" (confDecl ++ chain 1100 "x + get Conf" ++ ["main = print \"{c1100 1}\"."])
+  expectMsgs "a coeffect at the foot of a 1100-deep chain is missing at its top" r51b ["in main: missing coeffect 'Conf' (required by 'c0' via 'c1100')"]
+  r51c <- quickly "a declared caller of a 1100-deep chain" (logDecl ++ chain 1100 performs ++ ["step : Int -> Int | pure.", "step x = c1100 x.", "main = print \"{step 1}\"."])
+  expect ("a declared caller of a 1100-deep chain is refused once: " ++ show (map diagnosticBody r51c)) (length r51c == 1)
+  expectMsgs "a declared caller of a 1100-deep chain is refused" r51c ["effect 'Log' (required by 'c0' via 'c1100')"]
+  r51d <- quickly "a handled 1100-deep chain" (logDecl ++ chain 1100 performs ++ ["main = handle Log.info m -> Unit in { print \"{c1100 1}\" }."])
+  expect ("a handled 1100-deep chain is accepted: " ++ show (map diagnosticBody r51d)) (null r51d)
+  -- the chain closed into one cycle: every function in it requires Log
+  r51e <- quickly "an effect in a 1100-long cycle" (logDecl ++ chain 1100 "(perform Log.info \"p\"; c1100 x)" ++ ["main = print \"{c550 1}\"."])
+  expectMsgs "an effect in a 1100-long cycle is missing at its caller" r51e ["in main: missing effect 'Log' (required by 'c550')"]
+  -- in a cycle, what one function handles is still required of the others
+  r51f <- quickly "a handler inside a cycle"
+    ( logDecl
+        ++ [ "ping x = handle Log.info m -> Unit in { pong x }.",
+             "pong x = (perform Log.info \"p\"; ping x).",
+             "main = print \"{ping 1}\"." ] )
+  expect ("a function that handles its cycle's effect requires nothing: " ++ show (map diagnosticBody r51f)) (null r51f)
+  r51g <- quickly "the unhandled side of a cycle"
+    ( logDecl
+        ++ [ "ping x = handle Log.info m -> Unit in { pong x }.",
+             "pong x = (perform Log.info \"p\"; ping x).",
+             "main = print \"{pong 1}\"." ] )
+  expectMsgs "the other function of that cycle still requires it" r51g ["in main: missing effect 'Log'"]
+
+  putStrLn "EffectsCheck: all 51 test groups passed!"
