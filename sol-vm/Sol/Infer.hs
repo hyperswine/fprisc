@@ -36,7 +36,8 @@ solProf =
       ipTopEvals = True,
       ipPathStr = True,
       ipVectorLayouts = False,
-      ipMat4 = False
+      ipMat4 = False,
+      ipScoped = Nothing
     }
 
 -- Keep inferred ownership alongside the rewritten program. Unannotated

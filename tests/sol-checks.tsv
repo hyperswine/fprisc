@@ -60,3 +60,4 @@ effects-scripts	600	tests/sol-checks/effects-scripts.sol	push
 heap-evidence	120	tests/sol-checks/heap-evidence.sol	push
 pvector	300	tests/sol-checks/pvector.sol	push
 arc-removal	300	tests/sol-checks/arc-removal.sol	push
+typed-handles	900	tests/sol-checks/typed-handles.sol	push

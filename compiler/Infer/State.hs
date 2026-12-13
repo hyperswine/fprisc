@@ -98,8 +98,10 @@ data IProf = IProf
     ipPathStr :: Bool, -- @Path literals type as String (HostedBytecode;
                        -- AOT expands them structurally before inference)
     ipVectorLayouts :: Bool, -- raw-bit native elements need static output layouts
-    ipMat4 :: Bool -- Mat4/Vec4 `*` elaboration -- only where the prelude
-                   -- defines mulMM/mulMV (the AOT tiers)
+    ipMat4 :: Bool, -- Mat4/Vec4 `*` elaboration -- only where the prelude
+                    -- defines mulMM/mulMV (the AOT tiers)
+    ipScoped :: Maybe (Name -> Bool, TEnv) -- types that replace the table's
+                    -- in the definitions the predicate picks (Infer.Handles)
   }
 
 data ICtx = ICtx

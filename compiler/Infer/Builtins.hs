@@ -542,7 +542,7 @@ builtinCons' =
 -- sol), so the width sites resolve to plain ops under sol's table and
 -- the rewritten AST comes out exactly as sol's old engine produced.
 aotProf :: IProf
-aotProf = IProf builtinEnv False False True True
+aotProf = IProf builtinEnv False False True True Nothing
 
 
 -- the BUILTIN prims' linearity shapes, derived from builtinEnv itself

@@ -39,6 +39,8 @@ import Infer.Result
 import Frontend.Desugar.Typed (prepareChecked, specializeCheckedSource, specializedTops, specializedArities, checkedTransportCatalog, selectUnit, selectSpecialized)
 import Infer (inferTopsChecked, aotProf, builtinLinShapes, canonicalTypeWith)
 import Infer.Builtins (builtinEnv)
+import Infer.Handles (keepsIntHandles, typedHandles, typedPreludePart)
+import Infer.State (IProf (..))
 import Frontend.Traverse (sFree, patVars)
 import Ownership.Shape (LShape)
 import Safety (Measure, measureCheck, checkSafety, safetyMeasures, safetyDiagnostics, safetySuggestions, trustedLibraryPaths)
@@ -47,7 +49,7 @@ import qualified Resource.NativeBudget as Budget
 import qualified Resource.Analysis as Resource
 import Manifest (Manifest (..), readManifest)
 import Struct (Sigs, Structs, expandStructs, sigTable, structTable)
-import Modules (GraphNode, LoadResult (..), ModExport (..), hashAST, loadProgram, solUnits)
+import Modules (GraphNode (..), LoadResult (..), ModExport (..), hashAST, loadProgram, solUnits)
 import Precond (PreInts (..), PreNote (..), PreStatus (..), PreTable, applyPreconds, checkedName, entryNeeded, expandRefined, preInts, refinedCtors, preTable, refinedErrors, refinedTable, refusals, renderNote, validatePre, validatePreUses)
 import Home (fprHome, preludeParts, underHome)
 import qualified Layers
@@ -57,7 +59,7 @@ import StdBridge (runStdCheck)
 import System.Exit (exitFailure, exitSuccess)
 import Control.Exception (Exception, catch, evaluate, throw)
 import Data.IORef (newIORef, readIORef, writeIORef)
-import System.FilePath (makeRelative, takeExtension, takeFileName, (</>))
+import System.FilePath (takeDirectory, makeRelative, takeExtension, takeFileName, (</>))
 import GHC.IO.Encoding (setLocaleEncoding, utf8)
 import Type.Syntax (Type)
 import Compiler.Compile.Support
@@ -193,7 +195,14 @@ compileWithReport opts0 accepted report = do
       -- typecheck the merged expanded program; rewritten tops carry
       -- operator sites resolved to prims / Str.+ / s.(+)
       (inferred, terrs, notes, holes, linsigs, interfaces) <- timed "typecheck" $ do
-        let inf = inferTopsChecked (Namespace rootHash) aotProf sigs structs tops'
+        let intHandles = keepsIntHandles
+              (bindersOf (mergePreludeParts [ts | (f, (_, ts)) <- preludeParsed, takeFileName f /= typedPreludePart]) List.\\
+                 concat [bindersOf ts | (f, (_, ts)) <- preludeParsed, takeFileName f == typedPreludePart])
+              [(gnPath n, gnHash n) | n <- snd importGraph]
+            prof = if Options.cgTypedActors codegen
+              then aotProf {ipScoped = Just (not . intHandles, typedHandles)} else aotProf
+            bindersOf ts = [n | TBind n _ _ _ <- ts]
+            inf = inferTopsChecked (Namespace rootHash) prof sigs structs tops'
             ts = inferenceDiagnostics inf
             ns = inferenceNotes inf
             hs = inferenceHoles inf
@@ -442,7 +451,8 @@ loadPreludeAndForeign report showTimings configuration opts = do
     Just f -> pure (Just f)
     Nothing | oBuiltin opts -> underHome ("core" </> "builtin.fpr")
             | otherwise -> underHome ("core" </> "prelude.fpr")
-  preludeFiles <- maybe (pure []) preludeParts prelude
+  let typedPart f = [takeDirectory f </> typedPreludePart | takeFileName f == "prelude.fpr", Options.cgTypedActors (Options.codegenOptions configuration)]
+  preludeFiles <- maybe (pure []) (\f -> (++ typedPart f) <$> preludeParts f) prelude
   preludeParsed <- phaseTime showTimings "parse-prelude" (mapM (\f -> (,) f <$> parseFileSrcEditor report f) preludeFiles)
   let preludeTops0 = mergePreludeParts [tops | (_, (_, tops)) <- preludeParsed]
       envForeign = Options.driverForeign (Options.driverOptions configuration)

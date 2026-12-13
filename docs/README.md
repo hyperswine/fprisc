@@ -677,3 +677,4 @@ they began.
 
 - [Typed actors, phase T0 (13 December)](2026-12-13-TYPED-ACTORS-T0.md): record of work. `std/typedactor`: `Actor q`, `Self q` and `Reply r` beside the `Int` API, at no run-time cost; names that differ from the proposal, and what the types do not catch yet (late, double and forwarded answers).
 - [One request shape: typed actors, phase T1 (13 December)](2026-12-13-TYPED-ACTORS-T1.md): record of work. The prelude's `ask`/`serve` and the std services correlate every answer; fixes answers read as the next request's after a timeout, and live sessions held by a stalled browser. How to move a program.
+- [The builtins take typed handles: typed actors, phase T2 (13 December)](2026-12-13-TYPED-ACTORS-T2.md): record of work. `FPR_TYPED_ACTORS=1`, off by default; all of std compiles under it, six modules listed as still on `Int`. Timed calls keep order, never leave a late answer behind and never hang on a full mailbox.

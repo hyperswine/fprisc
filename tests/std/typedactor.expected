@@ -1,0 +1,13 @@
+in order: Ok 50
+late: Err deadline exceeded (outcome unknown)
+mailbox after it: None
+next answer: Ok 50
+seventy: 70 answers, in order True
+none: Ok []
+no answer: Err dead actor
+after its end: Err dead actor
+one dead: Err dead actor
+full: Err deadline exceeded before admission
+alive True, ended in 10 ms False, in 5 s True, alive False
+aside: Ok 21
+no room: mailbox full (outcome unknown)

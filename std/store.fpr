@@ -37,6 +37,7 @@
 # last, because pages come greatest key first.
 
 A = use "actor".
+T = use "typedactor".
 M = use "sortedmap".
 O = use "option".
 J = use "json".
@@ -56,12 +57,17 @@ levelOf fmt = case fmt of Small -> W.Small | Compact -> W.Compact | _ -> W.Fast.
 formatOf level = case level of W.Small -> Small | W.Compact -> Compact | W.Fast -> Fast.
 
 # the front's handle, and the key function (which also fixes the element type)
-Store a = Type (Store Int (a -> Int)).
+Store a = Type (Store (Actor (Freq a)) (a -> Int)).
 
-Freq = Type (FRouteW k | FRouteRm k | FCounted idx n ver | FPlan skip take | FShards | FCount | FRoute k).
-Fans = Type (FDone n | FPlanIs n parts | FShardsAre shards | FRouteIs shard | FRoutedTo shard idx).
-Sreq = Type (SPut x | SRemove k | SPage skip take | SFilter pred | SGet k | SCount).
-Sans = Type (SCountIs n | SRows rows | SOne found | SWrote n ver).
+# To the front: which shard holds a key (FRouteW starts one when none does), a
+# shard's new count and the version it was reached at, which shards hold a page,
+# every shard, and the store's total.
+Freq a = Type (FRouteW Int (Reply (Actor (Sreq a), Int)) | FRoute Int (Reply (O.Option (Actor (Sreq a), Int))) |
+  FCounted Int Int Int (Reply Int) | FPlan Int Int (Reply (Int, List (Actor (Sreq a), Int, Int))) |
+  FShards (Reply (List (Actor (Sreq a)))) | FCount (Reply Int)).
+# To a shard. A write is answered with the shard's entries and version after it.
+Sreq a = Type (SPut a (Reply (Int, Int)) | SRemove Int (Reply (Int, Int)) | SPage Int Int (Reply (List a)) |
+  SFilter (a -> Bool) (Reply (List a)) | SGet Int (Reply (O.Option a)) | SCount (Reply Int)).
 
 # the front's state: the config, shard actors and their entry counts by index,
 # the write version each count was reported at, and the format new shards take
@@ -83,47 +89,38 @@ openGo want cfg =
   | Ok names ->
       idxs = L.filterMap (fn n -> if S.startsWith "shard-" n and S.endsWith ".log" n
                                   then (case S.toInt (S.dropRight 4 (S.dropLeft 6 n)) of Ok i -> O.Some i | Err _ -> O.None) else O.None) names;
-      front = A.spawnWith (A.Dynamic 256) (fn self -> frontStart self cfg want idxs);
+      front = T.startWith (A.Dynamic 256) (fn self -> frontStart self cfg want idxs);
       Ok (Store front cfg.key).
 
 shardPath dir idx = "{dir}/shard-{idx}.log".
 
 # every existing shard starts at once (they load in parallel), then the front
 # learns their counts and starts serving
-frontStart : Int -> { dir : String, span : Int, key : a -> Int, codec : { enc : List a -> Wire, dec : Wire -> Result (List a) String | r } | q } -> O.Option Format -> List Int -> Unit .
+frontStart : Self (Freq a) -> { dir : String, span : Int, key : a -> Int, codec : { enc : List a -> Wire, dec : Wire -> Result (List a) String | r } | q } -> O.Option Format -> List Int -> Unit .
 frontStart self cfg want idxs =
   shards = L.fold (fn m idx -> M.insert idx (spawnShard cfg want idx) m) (M.empty Ord.int) idxs;
   counts = L.fold (fn m idx -> (case M.get idx shards of
-      O.Some sh -> M.insert idx (countOf self sh) m
+      O.Some sh -> M.insert idx (ask sh SCount) m
     | O.None -> m)) (M.empty Ord.int) idxs;
   front self (Fs cfg shards counts (M.empty Ord.int) want).
 
-spawnShard cfg want idx = A.spawnWith (A.Dynamic 64) (fn self -> shardStart self cfg want idx).
+spawnShard cfg want idx = T.startWith (A.Dynamic 64) (fn self -> shardStart self cfg want idx).
 
 # a request to the front or a shard, answered within 10 s: one that does not
 # answer in time is a named failure of the caller, not a caller held for ever
-ask : Int -> Int -> q -> r .
-ask me a q = case A.callSureWithin 10000 me a q of
+ask : Actor q -> (Reply r -> q) -> r .
+ask a q = case T.callWithin 10000 (T.current Unit) a q of
     Ok r -> r
   | Err why -> error "store: no answer: {why}".
-countOf me sh =
-  r = ask me sh SCount;
-  n = (case r of SCountIs c -> c | _ -> 0);
-  _ = drop r;
-  n.
 
 # ---- the front ---------------------------------------------------------------------------
 # one request a turn: Sys.loop frees the turn's garbage and keeps the routing state
-front : Int -> Fs -> Unit .
+front : Self (Freq a) -> Fs -> Unit .
 front self st0 =
   _ = Sys.loop st0 (frontTurn self);
   Unit.
 frontTurn self st =
-  m = receive self;
-  (from, id, q) = m;
-  next = serveFront self (from, id) q st;
-  _ = drop m;
-  (True, next).
+  (True, serveFront (T.me self) (T.take self) st).
 
 # The front ROUTES; it never waits on a shard.  A writer asks it which shard
 # holds a key (starting the shard if none does), writes to that shard itself,
@@ -131,38 +128,35 @@ frontTurn self st =
 # highest version wins, so reports that arrive out of order cannot roll a count
 # back.  The writer waits for that report's answer, so its own next read plans
 # with its write included.
-serveFront self rt q st = case st of Fs cfg shards counts vers want -> (case q of
-    FRouteW k ->
+serveFront me q st = case st of Fs cfg shards counts vers want -> (case q of
+    FRouteW k rt ->
       idx = k / cfg.span;
       (case M.get idx shards of
-          O.Some sh -> _ = A.replySure self rt (FRoutedTo sh idx); st
+          O.Some sh -> _ = T.replySure me rt (sh, idx); st
         | O.None -> sh = spawnShard cfg want idx;
-                    _ = A.replySure self rt (FRoutedTo sh idx);
+                    _ = T.replySure me rt (sh, idx);
                     Fs cfg (M.insert idx sh shards) (M.insert idx 0 counts) vers want)
-  | FRouteRm k ->
+  | FRoute k rt ->
       idx = k / cfg.span;
-      _ = A.replySure self rt (FRoutedTo (O.withDefault 0 (M.get idx shards)) idx);
+      _ = T.replySure me rt (case M.get idx shards of O.Some sh -> O.Some (sh, idx) | O.None -> O.None);
       st
-  | FCounted idx n ver ->
+  | FCounted idx n ver rt ->
       (if ver > M.getOr 0 idx vers then
          counts2 = M.insert idx n counts;
-         _ = A.replySure self rt (FDone (total counts2));
+         _ = T.replySure me rt (total counts2);
          Fs cfg shards counts2 (M.insert idx ver vers) want
-       else _ = A.replySure self rt (FDone (total counts)); st)
-  | FPlan skip take ->
-      _ = A.replySure self rt (FPlanIs (total counts) (plan shards (L.reverse (M.entries counts)) skip take Nil));
+       else _ = T.replySure me rt (total counts); st)
+  | FPlan skip take rt ->
+      _ = T.replySure me rt (total counts, plan shards (L.reverse (M.entries counts)) skip take Nil);
       st
-  | FShards ->
-      _ = A.replySure self rt (FShardsAre (L.reverse (M.values shards)));
-      st
-  | FCount -> _ = A.replySure self rt (FDone (total counts)); st
-  | FRoute k -> _ = A.replySure self rt (FRouteIs (O.withDefault 0 (M.get (k / cfg.span) shards))); st).
+  | FShards rt -> _ = T.replySure me rt (L.reverse (M.values shards)); st
+  | FCount rt -> _ = T.replySure me rt (total counts); st).
 
 total counts = M.fold (fn acc k n -> acc + n) 0 counts.
 
 # which shards hold [skip, skip + take) of the collection, greatest key first:
 # shards are walked from the highest index down, each counting its entries
-plan : M.SortedMap Int Int -> (counts : List (Int, Int) | measure counts) -> Int -> Int -> List (Int, Int, Int) -> List (Int, Int, Int) .
+plan : M.SortedMap Int (Actor (Sreq a)) -> (counts : List (Int, Int) | measure counts) -> Int -> Int -> List (Actor (Sreq a), Int, Int) -> List (Actor (Sreq a), Int, Int) .
 plan shards counts skip take acc = if take <= 0 then L.reverse acc
   else (case counts of
       Nil -> L.reverse acc
@@ -175,7 +169,7 @@ plan shards counts skip take acc = if take <= 0 then L.reverse acc
              | O.None -> plan shards rest 0 take acc))).
 
 # ---- a shard -----------------------------------------------------------------------------
-shardStart : Int -> { dir : String, span : Int, key : a -> Int, codec : { enc : List a -> Wire, dec : Wire -> Result (List a) String | r } | q } -> O.Option Format -> Int -> Unit .
+shardStart : Self (Sreq a) -> { dir : String, span : Int, key : a -> Int, codec : { enc : List a -> Wire, dec : Wire -> Result (List a) String | r } | q } -> O.Option Format -> Int -> Unit .
 shardStart self cfg want idx =
   path = shardPath cfg.dir idx;
   (entries, lines, fmt0, d, size) = load cfg path;
@@ -189,37 +183,33 @@ shardStart self cfg want idx =
 batch = 1024.
 
 # one batch a turn: Sys.loop frees the turn's garbage and keeps the shard's state
-shard : Int -> { dir : String, span : Int, key : a -> Int, codec : { enc : List a -> Wire, dec : Wire -> Result (List a) String | r } | q } -> Sh -> Unit .
+shard : Self (Sreq a) -> { dir : String, span : Int, key : a -> Int, codec : { enc : List a -> Wire, dec : Wire -> Result (List a) String | r } | q } -> Sh -> Unit .
 shard self cfg st0 =
   _ = Sys.loop st0 (shardTurn self cfg);
   Unit.
-shardTurn : Int -> { dir : String, span : Int, key : a -> Int, codec : { enc : List a -> Wire, dec : Wire -> Result (List a) String | r } | q } -> Sh -> (Bool, Sh) .
+shardTurn : Self (Sreq a) -> { dir : String, span : Int, key : a -> Int, codec : { enc : List a -> Wire, dec : Wire -> Result (List a) String | r } | q } -> Sh -> (Bool, Sh) .
 shardTurn self cfg st =
-  first = receive self;
-  items = drain self (batch - 1) (item first :: Nil);
+  first = T.take self;
+  items = drain self (batch - 1) (first :: Nil);
   (True, runBatch self cfg st items Nil).
 
-# a request, copied out of its message (which is then let go)
-item msg =
-  (from, id, q) = msg;
-  out = ((from, id), keep q);
-  _ = drop msg;
-  out.
-drain : Int -> (more : Int | measure more) -> List ((Int, Int), Sreq) -> List ((Int, Int), Sreq) .
+drain : Self (Sreq a) -> (more : Int | measure more) -> List (Sreq a) -> List (Sreq a) .
 drain self more acc =
   if more <= 0 then L.reverse acc
-  else case receiveNow self of
-      Ok m -> drain self (more - 1) (item m :: acc)
-    | Err _ -> L.reverse acc.
+  else case T.takeNow self of
+      Some q -> drain self (more - 1) (q :: acc)
+    | None -> L.reverse acc.
 
-runBatch : Int -> { dir : String, span : Int, key : a -> Int, codec : { enc : List a -> Wire, dec : Wire -> Result (List a) String | r } | q } -> Sh -> (items : List ((Int, Int), Sreq) | measure items) -> List ((Int, Int), Sreq) -> Sh .
+runBatch : Self (Sreq a) -> { dir : String, span : Int, key : a -> Int, codec : { enc : List a -> Wire, dec : Wire -> Result (List a) String | r } | q } -> Sh -> (items : List (Sreq a) | measure items) -> List (Sreq a) -> Sh .
 runBatch self cfg st items pending = case items of
     Nil -> flush self cfg st pending
-  | (rt, q) :: r -> (case q of
-      SPut _ -> runBatch self cfg st r ((rt, q) :: pending)
-    | SRemove _ -> runBatch self cfg st r ((rt, q) :: pending)
-    | _ -> (case serveShard cfg q (flush self cfg st pending) of
-        (st2, ans) -> _ = A.replySure self rt ans; runBatch self cfg st2 r Nil)).
+  | q :: r -> (case q of
+      SPut _ _ -> runBatch self cfg st r (q :: pending)
+    | SRemove _ _ -> runBatch self cfg st r (q :: pending)
+    | _ ->
+        st2 = flush self cfg st pending;
+        _ = answerRead (T.me self) q st2;
+        runBatch self cfg st2 r Nil).
 
 # the writes of one run: applied in order, appended in one write, each writer
 # answered with the count and the version after ITS write; then, if superseded
@@ -229,26 +219,26 @@ flush self cfg st pending = case pending of
   | _ -> (case applyAll cfg st (L.reverse pending) Nil Nil of
       (st2, recs, answers) -> written self cfg (append cfg st2 recs) answers).
 written self cfg st answers =
-  _ = L.each (fn a -> (case a of (rt, n, ver) -> A.replySure self rt (SWrote n ver))) answers;
+  _ = L.each (fn a -> (case a of (rt, n, ver) -> T.replySure (T.me self) rt (n, ver))) answers;
   compactIf cfg st.
 
 # each write against the entries; the records to append, in order, and the answers
-applyAll : { dir : String, span : Int, key : a -> Int, codec : { enc : List a -> Wire, dec : Wire -> Result (List a) String | r } | q } -> Sh -> (items : List ((Int, Int), Sreq) | measure items) -> List (Int, O.Option a) -> List ((Int, Int), Int, Int) -> (Sh, List (Int, O.Option a), List ((Int, Int), Int, Int)) .
+applyAll : { dir : String, span : Int, key : a -> Int, codec : { enc : List a -> Wire, dec : Wire -> Result (List a) String | r } | q } -> Sh -> (items : List (Sreq a) | measure items) -> List (Int, O.Option a) -> List (Reply (Int, Int), Int, Int) -> (Sh, List (Int, O.Option a), List (Reply (Int, Int), Int, Int)) .
 applyAll cfg st items recs answers = case items of
     Nil -> (st, L.reverse recs, L.reverse answers)
-  | (rt, q) :: r -> (case st of Sh entries lines fmt want enc sink ver -> (case q of
-      SPut x -> applyAll cfg (Sh (M.insert (cfg.key x) x entries) (lines + 1) fmt want enc sink (ver + 1)) r ((cfg.key x, O.Some x) :: recs) ((rt, M.size (M.insert (cfg.key x) x entries), ver + 1) :: answers)
-    | SRemove k -> (if M.member k entries
+  | q :: r -> (case st of Sh entries lines fmt want enc sink ver -> (case q of
+      SPut x rt -> applyAll cfg (Sh (M.insert (cfg.key x) x entries) (lines + 1) fmt want enc sink (ver + 1)) r ((cfg.key x, O.Some x) :: recs) ((rt, M.size (M.insert (cfg.key x) x entries), ver + 1) :: answers)
+    | SRemove k rt -> (if M.member k entries
         then applyAll cfg (Sh (M.remove k entries) (lines + 1) fmt want enc sink (ver + 1)) r ((k, O.None) :: recs) ((rt, M.size entries - 1, ver + 1) :: answers)
         else applyAll cfg st r recs ((rt, M.size entries, ver) :: answers))
     | _ -> applyAll cfg st r recs answers)).
 
-serveShard cfg q st = case st of Sh entries lines fmt want enc sink ver -> (case q of
-    SPage skip take -> (st, SRows (L.take take (L.drop skip (newestFirst entries))))
-  | SFilter pred -> (st, SRows (M.fold (fn acc k v -> if pred v then v :: acc else acc) Nil entries))
-  | SGet k -> (st, SOne (M.get k entries))
-  | SCount -> (st, SCountIs (M.size entries))
-  | _ -> (st, SCountIs (M.size entries))).
+answerRead me q st = case st of Sh entries lines fmt want enc sink ver -> (case q of
+    SPage skip take rt -> T.replySure me rt (L.take take (L.drop skip (newestFirst entries)))
+  | SFilter pred rt -> T.replySure me rt (M.fold (fn acc k v -> if pred v then v :: acc else acc) Nil entries)
+  | SGet k rt -> T.replySure me rt (M.get k entries)
+  | SCount rt -> T.replySure me rt (M.size entries)
+  | _ -> error "store: a write reached the wrong path").
 
 # the entries greatest key first (an ascending fold, consing, reverses the order)
 newestFirst entries = M.fold (fn acc k v -> v :: acc) Nil entries.
@@ -352,78 +342,39 @@ framesGo cfg fs d m = case fs of
 # different shards run at once, and a shard writes a run of them as one append
 put : a -> Store a -> Int .
 put x store = case store of Store front key ->
-  me = myself 0;
-  r = ask me front (FRouteW (key x));
-  (sh, idx) = (case r of FRoutedTo s i -> (s, i) | _ -> (0, 0));
-  _ = drop r;
-  wrote me front idx (SPut x) sh.
+  (sh, idx) = ask front (FRouteW (key x));
+  wrote front idx (ask sh (SPut x)).
 
 remove : Int -> Store a -> Int .
-remove k store = case store of Store front _ ->
-  me = myself 0;
-  r = ask me front (FRouteRm k);
-  (sh, idx) = (case r of FRoutedTo s i -> (s, i) | _ -> (0, 0));
-  _ = drop r;
-  (if sh == 0 then count store else wrote me front idx (SRemove k) sh).
+remove k store = case store of Store front _ -> (case ask front (FRoute k) of
+    O.Some (sh, idx) -> wrote front idx (ask sh (SRemove k))
+  | O.None -> count store).
 
-# ask the shard, then report its count to the front; answers the store's total
-wrote me front idx q sh =
-  r = ask me sh q;
-  (n, ver) = (case r of SWrote c v -> (c, v) | _ -> (0, 0));
-  _ = drop r;
-  report me front idx n ver.
-report me front idx n ver =
-  r = ask me front (FCounted idx n ver);
-  total = (case r of FDone c -> c | _ -> 0);
-  _ = drop r;
-  total.
+# report a shard's count after a write to the front; answers the store's total
+wrote front idx written =
+  (n, ver) = written;
+  ask front (FCounted idx n ver).
 
 count : Store a -> Int .
-count store = case store of Store front _ ->
-  r = ask (myself 0) front FCount;
-  n = (case r of FDone c -> c | _ -> 0);
-  _ = drop r;
-  n.
+count store = case store of Store front _ -> ask front FCount.
 
 get : Int -> Store a -> O.Option a .
-get k store = case store of Store front _ ->
-  me = myself 0;
-  r = ask me front (FRoute k);
-  sh = (case r of FRouteIs s -> s | _ -> 0);
-  _ = drop r;
-  (if sh == 0 then O.None
-   else r2 = ask me sh (SGet k);
-        found = (case r2 of SOne o -> keep o | _ -> O.None);
-        _ = drop r2;
-        found).
+get k store = case store of Store front _ -> (case ask front (FRoute k) of
+    O.Some (sh, _) -> ask sh (SGet k)
+  | O.None -> O.None).
 
 # a page, greatest key first: the front says which shards, the reader asks them
 page : Int -> Int -> Store a -> (List a, Int) .
 page skip take store = case store of Store front _ ->
-  me = myself 0;
-  r = ask me front (FPlan skip take);
-  (n, parts) = (case r of FPlanIs c ps -> (c, keep ps) | _ -> (0, Nil));
-  _ = drop r;
-  (L.concatMap (fn part -> (case part of (sh, s, t) -> rowsFrom me sh (SPage s t))) parts, n).
-
-rowsFrom me sh q =
-  r = ask me sh q;
-  rows = (case r of SRows xs -> keep xs | _ -> Nil);
-  _ = drop r;
-  rows.
+  (n, parts) = ask front (FPlan skip take);
+  (L.concatMap (fn part -> (case part of (sh, s, t) -> ask sh (SPage s t))) parts, n).
 
 # the matches, greatest key first, and how many there are: every shard scans
 # its own part at the same time, and the answers are taken in shard order
 search : (a -> Bool) -> Int -> Int -> Store a -> (List a, Int) .
 search pred skip take store = case store of Store front _ ->
-  me = myself 0;
-  r = ask me front FShards;
-  shards = (case r of FShardsAre xs -> keep xs | _ -> Nil);
-  _ = drop r;
-  id = Sys.nextId Unit;
-  _ = L.each (fn sh -> A.sendSure me sh (me, id, SFilter pred)) shards;
-  deadline = (case A.deadlineAfter 10000 of Ok d -> d | Err why -> error "store: {why}");
-  found = L.concatMap (fn sh -> (case A.awaitReplyUntil deadline me sh id of
-      Ok m -> (case m of SRows ys -> ys | _ -> Nil)
-    | Err why -> error "store: a shard did not answer: {why}")) shards;
+  shards = ask front FShards;
+  found = (case T.callEachWithin 10000 (T.current Unit) shards (SFilter pred) of
+      Ok rows -> L.concat rows
+    | Err why -> error "store: a shard did not answer: {why}");
   (L.take take (L.drop skip found), L.length found).

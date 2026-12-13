@@ -10,7 +10,7 @@ main =
   _ = if dynamics == Nil then Unit else error "static fixture";
   # Initial dynamics must remain data even before the first WebSocket frame.
   payload = "</script><script>window.injected=true</script>";
-  page = Live.pageOf {title = payload, body = Nil, script = ""}
-    {view = (fn sid model cache -> ((["<p>", "</p>"], [payload]), Unit)), cache = Unit, css = (fn model -> "")} (Live.Model 0 Unit);
+  page = Live.document {title = payload, body = Nil, script = ""}
+    {view = (fn sid model cache -> ((["<p>", "</p>"], [payload]), Unit)), cache = Unit, css = (fn model -> "")} 0 Unit payload;
   print (J.render (J.object [("html", J.Text (strJoin "" statics)), ("css", J.Text (G.cssFor tree)),
     ("script", J.Text (B.feedback Unit)), ("page", J.Text page), ("payload", J.Text payload)])).

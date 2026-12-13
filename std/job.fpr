@@ -16,26 +16,22 @@ JobHost.result : Int -> String .
 L = use "list".
 S = use "string".
 O = use "option".
+T = use "typedactor".
 
-wait : Int -> (Int -> Int) -> Int -> Unit .
-wait boss start self =
+# in an actor of its own, whose only message is the interrupt's word
+wait : (Int -> Int) -> Self Int -> String .
+wait start self =
   slot = JobHost.new Unit;
-  _ = Sys.irqBind slot self;
-  r = (case start slot of
-      0 -> m = receive self; _ = drop m; JobHost.result slot
-    | _ -> _ = JobHost.result slot; "error\tthe job could not be queued (out of memory)");
-  _ = send boss (Ok r);
-  Unit.
+  _ = Sys.irqBind slot (T.toInt (T.address self));
+  case start slot of
+      0 -> _ = drop (T.take self); JobHost.result slot
+    | _ -> _ = JobHost.result slot; "error\tthe job could not be queued (out of memory)".
 
 # start a job with `start slot` (a platform primitive) and wait for its text
 run : (Int -> Int) -> String .
-run start =
-  me = myself 0;
-  w = spawn (fn self -> wait me start self);
-  r = receiveFrom me w;
-  out = (case r of Ok text -> keep text | Err why -> keep why);
-  _ = drop r;
-  out.
+run start = case T.aside (T.current Unit) (wait start) of
+    Ok text -> text
+  | Err why -> "error\t{why}".
 
 # a result as rows of fields: one line per item, tab-separated
 rows : String -> List (List String) .

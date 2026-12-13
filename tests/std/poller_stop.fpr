@@ -1,17 +1,20 @@
 unsafe base.
 P = use "std/poller".
+T = use "std/typedactor".
 TCP = use "std/tcp".
 OS = use "std/os".
 check b why = if b then Unit else error why.
 need r = case r of Ok x -> x | Err why -> error why.
 # Publish a Watch before announcing registration. The owner waits for both
 # announcements before stop, so no new registration races the stop contract.
-waiter p fd boss me = case p of P.Poller a ->
-  _ = need (send a (P.Watch fd me));
+waiter p fd boss me = case p of P.Poller poller ->
+  a = T.toInt poller;
+  _ = need (send a (P.Watch fd (Handle.toReply (me, 7))));
   _ = need (send boss me);
-  note = receiveFrom me a;
-  cancelled = case note of P.Cancelled -> True | _ -> False;
-  _ = drop note;
+  m = receiveFrom me a;
+  (id, note) = m;
+  cancelled = case note of P.Cancelled -> id == 7 | _ -> False;
+  _ = drop m;
   _ = need (send boss cancelled);
   Unit.
 one p fd me =

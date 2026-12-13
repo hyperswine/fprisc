@@ -8,6 +8,7 @@ L = use "list".
 ST = use "stream".
 OS = use "os".
 R = use "readiness".
+T = use "typedactor".
 
 # ---- Core transport types & state-threaded operations ----------------------------
 Interest = Type (Readable | Writable | ReadWrite | Progress).
@@ -235,7 +236,7 @@ timerWait interest budget fd =
   if interest == Progress then _ = Sys.sleepUs us; Ok Unit else
   case OS.readyFor fd (mask interest) of
     Err why -> Err (Io why)
-  | Ok ready -> _ = if ready then yield (myself 0) else Sys.sleepUs us; Ok Unit.
+  | Ok ready -> _ = if ready then T.pauseHere Unit else Sys.sleepUs us; Ok Unit.
 socketNow s = Sys.timeUs Unit.
 socketRelease s = (case OS.connClose (socketHandle s) of Ok _ -> Ok Unit | Err why -> Err (socketFailure why), s).
 fromHandle wait chunk id = open chunk (Backend socketReadNow socketWriteNow socketWaitNow socketNow socketRelease socketValid (fn why state -> (why, state))) (SocketState id wait).

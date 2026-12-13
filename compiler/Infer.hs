@@ -800,6 +800,9 @@ sessionInferSCC se cons written env ns = do
   -- monomorphic recursion within the SCC
   mvs <- mapM (const freshT) ns
   let recEnv = M.union (M.fromList (zip ns (map mono mvs))) env
+      scopedEnv n = case ipScoped (seProf se) of
+        Just (picks, types) | picks n -> M.union types recEnv
+        _ -> recEnv
   rws <- forM (zip ns mvs) $ \(n, mv) -> do
     -- clause coverage (Exhaust), reported after the clauses are typed
     -- so the anchor lands inside this binding.  Guarded clauses do not
@@ -813,7 +816,7 @@ sessionInferSCC se cons written env ns = do
       nerrs0 <- gets (length . iErrs)
       -- params: PSig gets its sig's record type; others infer
       (ptys, penvs, patterns) <- unzip3 <$> mapM (sessionInferParam se cons) ps
-      let baseCtx = ICtx recEnv cons (seSigs se) (seProf se) S.empty M.empty (Just n) M.empty (M.restrictKeys env (S.fromList ns))
+      let baseCtx = ICtx (scopedEnv n) cons (seSigs se) (seProf se) S.empty M.empty (Just n) M.empty (M.restrictKeys env (S.fromList ns))
       ctx <- extendScoped Evidence.ClauseParameter (M.unions penvs) baseCtx
       forM_ (zip [0 ..] patterns) $ \(i, pat) -> rememberPattern (ParameterOf n clauseIndex i) (bindPattern (icLocalIds ctx) pat)
       -- guards run left to right; a pattern guard's binds are in

@@ -154,6 +154,7 @@ library
       Home
       Exhaust
       Infer
+      Infer.Handles
       Infer.State
       Infer.Trace
       Infer.Evidence

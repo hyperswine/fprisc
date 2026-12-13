@@ -3,6 +3,7 @@
 module Core.Typed.Program
   (Program,program,programWithAssumptions,programNamespace,programTypes,programSchemas,programArities,
    programFunctions,programAssumptions,RecursiveAssumption(..),verifyProgram,verifyProgramCalls) where
+import Infer.Handles (typedHandles)
 import Core.Typed.Syntax
 import Core.Typed.Walk (allBinders,mapChildrenM)
 import Core.Typed.Verify (verifyFunction,instanceOf)
@@ -73,11 +74,13 @@ verifyProgramCalls p owner=references
     references e=do
       case exprNode e of
         Var (Global name _) | Just sc<-M.lookup name schemas->
-          unless (instanceOf sc (exprType e) || scoped name sc e)
+          unless (instanceOf sc (exprType e) || scoped name sc e || typedHandle name (exprType e))
             (Left ("typed program "++owner++": calling scheme disagrees at "++name
               ++"; declared "++show sc++"; occurrence "++show (exprType e)))
         _->pure ()
       sequence_ (getConst (mapChildrenM (Const . (:[]) . references) e))
+    -- an actor verb under FPR_TYPED_ACTORS=1: the same word, a typed handle
+    typedHandle name ty=maybe False (`instanceOf` ty) (M.lookup name typedHandles)
     scoped name published e=case exprOrigin e of
       Checked uid->permit False uid
       Reinstantiated uid->permit True uid

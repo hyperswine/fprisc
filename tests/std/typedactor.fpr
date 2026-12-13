@@ -1,0 +1,57 @@
+# std/typedactor's waits: what a caller hears, and what may never reach its
+# mailbox. Compiles under both handle tables (tests/sol-checks/typed-handles.sol).
+A = use "std/actor".
+L = use "std/list".
+T = use "std/typedactor".
+
+Req = Type (Add Int | Total (Reply Int) | Slow Int (Reply String) | End (Reply Unit)).
+# adds, and answers; Slow sleeps first
+adder self = _ = Sys.loop 0 (fn n -> case T.take self of
+    Add k -> (True, n + k)
+  | Total to -> _ = T.reply to n; (True, n)
+  | Slow us to -> _ = Sys.sleepUs us; _ = T.reply to "slow"; (True, n)
+  | End _ -> (False, n)); Unit.
+
+# never reads: eight messages fill it
+stuck self = _ = Sys.sleepUs 400000; Unit.
+
+# each tells the mailbox once, from an actor of its own
+noise box = T.start (fn self -> T.tell box "noise").
+
+# a fixed mailbox that forty others have filled
+crowded a boss box =
+  _ = L.each (fn i -> noise (T.address box)) (L.range 1 40);
+  _ = Sys.sleepUs 100000;
+  why = case T.callWithin 2000 (T.me box) a Total of Ok n -> "answered {n}" | Err why -> why;
+  _ = T.tell boss why;
+  Unit.
+
+main = T.withMailbox (fn box ->
+  me = T.me box;
+  a = T.start adder;
+  # a request stays behind what its caller told the actor before it
+  _ = L.each (fn i -> T.tell a (Add 1)) (L.range 1 50);
+  _ = print "in order: {T.callWithin 5000 me a Total}";
+  # an answer after its time is not left in the mailbox
+  _ = print "late: {T.callWithin 20 me a (Slow 120000)}";
+  _ = Sys.sleepUs 200000;
+  _ = print "mailbox after it: {T.takeNow box}";
+  _ = print "next answer: {T.callWithin 5000 me a Total}";
+  # many at once, in their order, more than one batch
+  many = L.map (fn i -> b = T.start adder; _ = T.tell b (Add i); b) (L.range 1 70);
+  _ = print "seventy: {case T.callEachWithin 5000 me many Total of Ok ns -> "{L.length ns} answers, in order {ns == L.range 1 70}" | Err why -> why}";
+  _ = print "none: {T.callEachWithin 5000 me (L.take 0 many) Total}";
+  # one that ends without answering is the whole call's Err
+  _ = print "no answer: {T.callWithin 5000 me a End}";
+  _ = print "after its end: {T.callWithin 5000 me a Total}";
+  _ = print "one dead: {T.callEachWithin 5000 me (L.append (L.take 2 many) [a]) Total}";
+  # a full mailbox holds the caller to its budget
+  s = T.startWith (A.Static 8) stuck;
+  _ = L.each (fn i -> T.tell s (Add i)) (L.range 1 8);
+  _ = print "full: {T.callWithin 30 me s Total}";
+  _ = print "alive {T.alive box (T.any s)}, ended in 10 ms {T.awaitEnd (A.nowMs Unit + 10) (T.any s)}, in 5 s {T.awaitEnd (A.nowMs Unit + 5000) (T.any s)}, alive {T.alive box (T.any s)}";
+  # work in an actor of its own: what it is sent does not come here
+  _ = print "aside: {T.aside me (fn self -> _ = T.tell (T.address self) 20; T.take self + 1)}";
+  # a caller with no room left for an answer is told so; nothing waits for ever
+  _ = T.startWith (A.Static 4) (crowded (L.getWithDefault a 0 many) (T.address box));
+  print "no room: {T.take box}").
