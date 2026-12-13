@@ -313,10 +313,12 @@ rev : (xs : List a | measure xs) -> List a -> List a .
 rev xs acc = case xs of Nil -> acc | x :: r -> rev r (x :: acc).
 
 # ---- messages between the actors --------------------------------------------------------
-# to the register; `from` is who wants an answer (0 = nobody)
+# to the register, as std/actor's (from, id, request); (0, 0) wants no answer
 # Join writer url: a session, opened at that address ("" when the page sent none)
+# Pull sid writer: that writer wants the model; it comes as a message, like the
+# broadcasts, not as a reply
 # Preview url: the first paint of a page opened there (routes), answered as a Welcome
-Reg = Type (Event ev | Join writer url | Leave sid | Snapshot | Preview url | Pull sid | TickDue ms key | Reload | SaveDue key).
+Reg = Type (Event ev | Join writer url | Leave sid | Snapshot | Preview url | Pull sid writer | TickDue ms key | Reload | SaveDue key).
 # from the register
 Ans = Type (Welcome sid model | Model version model | Wanted Bool | Changed version | Pong payload | Push text | Stop).
 # to a session's writer.  The register broadcasts only a VERSION: a writer pulls
@@ -456,8 +458,8 @@ register me listener stInit tInit =
   _ = Sys.loop (stInit, tInit) (fn pair -> case pair of (st0, t0) ->
     case A.tidy me (st0, t0) of (st, t) ->
       m = receive me;
-      (from, q) = m;
-      next = handle me from q st;
+      (from, id, q) = m;
+      next = handle me (from, id) q st;
       _ = drop m;
       (case next of
           O.Some st2 -> (True, (st2, t))
@@ -465,12 +467,12 @@ register me listener stInit tInit =
   "stopped".
 
 # None = stop serving
-handle : unsafe Int -> Int -> Reg -> Rs -> O.Option Rs .
-handle me from q st = case st of Rs cfg app model sessions nextSid db saved tickers version told ->
+handle : unsafe Int -> (Int, Int) -> Reg -> Rs -> O.Option Rs .
+handle me rt q st = case st of Rs cfg app model sessions nextSid db saved tickers version told ->
   (case q of
-      Snapshot -> _ = A.sendSure me from (Model version (app.project 0 model));
+      Snapshot -> _ = A.replySure me rt (Model version (app.project 0 model));
         O.Some st
-    | Pull sid -> _ = A.sendSure me from (Model version (app.project sid model));
+    | Pull sid writer -> _ = A.sendSure me writer (Model version (app.project sid model));
         O.Some (Rs cfg app model sessions nextSid db saved tickers version (M.remove sid told))
     | Join writer url ->
         # A session's arrival is its first events: Joined, then (for an app
@@ -488,12 +490,12 @@ handle me from q st = case st of Rs cfg app model sessions nextSid db saved tick
                 O.Some f -> (if strlen url == 0 then joined else advance me (Msg sid (f url)) st2)
               | O.None -> joined));
         (case arrived of
-            O.None -> _ = A.sendSure me from (Welcome 0 Unit); O.None
+            O.None -> _ = A.replySure me rt (Welcome 0 Unit); O.None
           | O.Some st3 -> (case st3 of Rs cfg3 app3 model3 sessions3 nextSid3 db3 saved3 tickers3 version3 told3 ->
               _ = A.sendSure me writer (Welcome sid (app3.project sid model3));
               # ...and, in order behind it, how this page is to mirror its client state
               _ = (case syncFrame app3.codec (app3.subs model3) of O.Some text -> _ = A.sendSure me writer (Push text); Unit | O.None -> Unit);
-              _ = A.sendSure me from (Welcome sid Unit);
+              _ = A.replySure me rt (Welcome sid Unit);
               O.Some (Rs cfg3 app3 model3 sessions3 nextSid3 db3 saved3 tickers3 version3 (M.remove sid told3))))
     | Preview url ->
         # the first paint of a page opened at `url`: what a session that joined
@@ -504,13 +506,13 @@ handle me from q st = case st of Rs cfg app model sessions nextSid db saved tick
         seen2 = (case app.route of
             O.Some f -> (case app.update (Msg psid (f url)) seen1 of (m2, _) -> m2)
           | O.None -> seen1);
-        _ = A.sendSure me from (Welcome psid (app.project psid seen2));
+        _ = A.replySure me rt (Welcome psid (app.project psid seen2));
         O.Some st
     | Leave sid -> advance me (Left sid) (Rs cfg app model (M.remove sid sessions) nextSid db saved tickers version (M.remove sid told))
     | Event ev -> advance me (keep ev) st
     | TickDue ms key ->
         due = wanted app.codec ms key (app.subs model);
-        _ = A.sendSure me from (Wanted (O.isSome due));
+        _ = A.replySure me rt (Wanted (O.isSome due));
         (case due of
             O.Some msg -> advance me (Msg 0 msg) st
           | O.None -> O.Some (Rs cfg app model sessions nextSid db saved (without ms key tickers) version told))
@@ -568,7 +570,7 @@ due : Policy -> Int -> Int -> Bool .
 due policy at now = now - at >= windowOf policy.
 windowOf policy = case policy of Always -> 0 | AtMostEvery ms -> ms.
 
-later me key ms = _ = spawn (fn self -> _ = Sys.sleepUs (ms * 1000); A.sendSure self me (0, SaveDue key)); Unit.
+later me key ms = _ = spawn (fn self -> _ = Sys.sleepUs (ms * 1000); A.sendSure self me (0, 0, SaveDue key)); Unit.
 settled key saved = case M.get key saved of
     O.Some (at, snap, _) -> M.insert key (at, snap, False) saved
   | O.None -> saved.
@@ -719,10 +721,10 @@ replaceFile path text = case F.writeText "{path}.tmp" text of
 perform reg route sessions cmds = L.fold (fn quit c -> case c of
         Quit -> True
       | After ms msg ->
-          _ = spawn (fn self -> _ = Sys.sleepUs (ms * 1000); A.sendSure self reg (0, Event (Msg 0 msg)));
+          _ = spawn (fn self -> _ = Sys.sleepUs (ms * 1000); A.sendSure self reg (0, 0, Event (Msg 0 msg)));
           quit
       | Run work ->
-          _ = spawn (fn self -> A.sendSure self reg (0, Event (Msg 0 (work Unit))));
+          _ = spawn (fn self -> A.sendSure self reg (0, 0, Event (Msg 0 (work Unit))));
           quit
       | Navigate sid url ->
           _ = push sessions sid (J.render (J.object (("nav", J.Text url) :: Nil)));
@@ -731,7 +733,7 @@ perform reg route sessions cmds = L.fold (fn quit c -> case c of
           # the page's address first, then the route, as the session's own message
           _ = push sessions sid (J.render (J.object (("url", J.Text url) :: Nil)));
           _ = (case route of
-              O.Some f -> L.each (fn s -> _ = spawn (fn self -> A.sendSure self reg (0, Event (Msg s (f url)))); Unit)
+              O.Some f -> L.each (fn s -> _ = spawn (fn self -> A.sendSure self reg (0, 0, Event (Msg s (f url)))); Unit)
                             (if sid == 0 then M.keys sessions else if M.member sid sessions then [sid] else Nil)
             | O.None -> Unit);
           quit
@@ -787,7 +789,7 @@ without ms name xs = case xs of Nil -> Nil | (m, n) :: r -> (if m == ms and n ==
 # a request to the register, answered within 10 s: a register that does not
 # answer in time is a named failure of the asker, not an actor held for ever
 ask : Int -> Int -> q -> r .
-ask me reg q = case A.askSureWithin 10000 me reg q of
+ask me reg q = case A.callSureWithin 10000 me reg q of
     Ok r -> r
   | Err why -> error "live: the register did not answer: {why}".
 ticker : Int -> Int -> String -> Int -> Unit .
@@ -935,11 +937,11 @@ readingRouted reg codec route writer sid r0 conn t0 = case A.tidy (myself 0) (r0
   (case WS.receiveOnly 16777216 r conn of (msg, r2) ->
       (case msg of
           WS.Text text ->
-            _ = A.sendSure (myself 0) reg (0, Event (frameEvent codec route sid text));
+            _ = A.sendSure (myself 0) reg (0, 0, Event (frameEvent codec route sid text));
             readingRouted reg codec route writer sid r2 conn t
         | WS.Ping payload -> _ = send writer (Pong payload); readingRouted reg codec route writer sid r2 conn t
         | WS.Binary _ -> readingRouted reg codec route writer sid r2 conn t
-        | _ -> _ = A.sendSure (myself 0) reg (0, Leave sid); writerFinished (myself 0) writer)).
+        | _ -> _ = A.sendSure (myself 0) reg (0, 0, Leave sid); writerFinished (myself 0) writer)).
 
 # Tcp closes this descriptor when the reader returns. The writer must stop
 # first: a late close frame could otherwise hit a newly reused descriptor.
@@ -948,10 +950,10 @@ readingRouted reg codec route writer sid r0 conn t0 = case A.tidy (myself 0) (r0
 # reading must not hold the TCP handler forever. Writer sends no replies here.
 writerFinished : Int -> Int -> Unit .
 writerFinished me writer =
-  deadline = Sys.timeUs Unit + 2000000;
+  deadline = A.nowMs Unit + 2000;
   sent = A.sendSureUntil deadline me writer Stop;
   _ = drop sent;
-  result = A.awaitFromUntil deadline me writer;
+  result = receiveFromUntil me writer deadline;
   _ = drop result;
   _ = kill writer;
   Unit.
@@ -1013,10 +1015,10 @@ writing patches reg app conn sid self wInit tInit =
           Changed v ->
             _ = drop m;
             (if v <= seen or asked then (True, (Wr s d seen asked (if v > latest then v else latest) cache view title, t))
-             else _ = A.sendSure self reg (self, Pull sid); (True, (Wr s d seen True v cache view title, t)))
+             else _ = A.sendSure self reg (0, 0, Pull sid self); (True, (Wr s d seen True v cache view title, t)))
         | Model v view2 ->
             more = latest > v;
-            _ = (if more then A.sendSure self reg (self, Pull sid) else True);
+            _ = (if more then A.sendSure self reg (0, 0, Pull sid self) else True);
             (if app.same view2 view then
                # nothing this session shows has changed: no render, nothing on the wire
                _ = drop m;
@@ -1162,7 +1164,7 @@ watcher reg cfg seenInit self =
      else
        _ = Sys.stderr "live: a source changed; rebuilding\n";
        (case P.run cfg.rebuild of
-           Ok r -> (if r.status == 0 then _ = A.sendSure self reg (0, Reload); (False, now)
+           Ok r -> (if r.status == 0 then _ = A.sendSure self reg (0, 0, Reload); (False, now)
                     else _ = Sys.stderr "live: the rebuild FAILED; still serving the old program\n{r.out}{r.err}\n"; (True, now))
          | Err why -> _ = Sys.stderr "live: cannot run the rebuild: {why}\n"; (True, now))));
   Unit.

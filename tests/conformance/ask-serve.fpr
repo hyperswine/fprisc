@@ -1,0 +1,22 @@
+# the prelude's serve and ask: the handler answers inside its arms, each request
+# fixes its answer's type, and an answer to an earlier request is skipped
+T = use "std/typedactor".
+A = use "std/actor".
+Query = Type (Put String Int (Reply Unit) | Get String (Reply Int) | Keys (Reply (List String)) | Slow (Reply Int)).
+find : (xs : List (String, Int) | measure xs) -> String -> Int .
+find xs k = case xs of Nil -> 0 - 1 | (n, v) :: r -> if n == k then v else find r k.
+store st q = case q of
+    Put k v to -> _ = T.reply to Unit; (k, v) :: st
+  | Get k to -> _ = T.reply to (find st k); st
+  | Keys to -> _ = T.reply to (List.map (fn p -> case p of (k, _) -> k) st); st
+  | Slow to -> _ = Sys.sleepUs 60000; _ = T.reply to 99; st.
+main =
+  me = myself 0;
+  db = spawn (fn self -> serve self store Nil);
+  _ = ask me db (Put "a" 1);
+  _ = ask me db (Put "b" 2);
+  _ = print "{ask me db (Get "a")} {ask me db (Get "z")} {ask me db Keys}";
+  id = Sys.nextId Unit;
+  _ = send db (Slow (Handle.toReply (me, id)));
+  _ = print "gave up: {A.awaitReplyUntil (A.nowMs Unit + 10) me db id}";
+  print "next: {ask me db (Get "b")}".

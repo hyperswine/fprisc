@@ -14,6 +14,7 @@ List = use "std/list".
 String = use "std/string".
 Option = use "std/option".
 Result = use "std/result".
+T = use "std/typedactor".
 
 Settings = Type (Settings Int Int String).
 validPort p | p >= 0 and p < 65536 = Ok p.
@@ -29,21 +30,20 @@ loadSettings args = Config.load {
   file = Option.Some "service.json", envPrefix = "SERVICE_", args = args }
   |> Result.andThen (Decode.run settings).
 
-Query = Type (Get String | Put String String | Keys | Count).
-Reply = Type (Found String | Missing | Stored | Listing (List String) | Size Int).
-found (Option.Some value) = Found value.
-found Option.None = Missing.
-store state (Get key) = (state, Map.get key state |> found).
-store state (Put key value) = (Map.insert (keep key) (keep value) state, Stored).
-store state Keys = (state, Listing (Map.keys state)).
-store state Count = (state, Size (Map.size state)).
+# The Reply in each request says what it is answered with.
+Query = Type (Get String (Reply (Option String)) | Put String String (Reply Unit)
+            | Keys (Reply (List String)) | Count (Reply Int)).
+answering state to value = _ = T.reply to value; state.
+store state (Get key to) = Map.get key state |> answering state to.
+store state (Put key value to) = answering (Map.insert (keep key) (keep value) state) to Unit.
+store state (Keys to) = Map.keys state |> answering state to.
+store state (Count to) = Map.size state |> answering state to.
 
 keyOf req = String.dropLeft 4 req.path.
 missing req = Http.text 404 "no such page: {req.path}\n".
-getReply key (Found value) = Http.text 200 value.
-getReply key _ = Http.text 404 "no such key: {key}\n".
-keysReply (Listing keys) = keys |> Json.strings |> Json.render |> Http.json 200.
-keysReply _ = Http.text 500 "store\n".
+getReply _ (Option.Some value) = Http.text 200 value.
+getReply key Option.None = Http.text 404 "no such key: {key}\n".
+keysReply keys = keys |> Json.strings |> Json.render |> Http.json 200.
 
 # Routing asks WHAT, then guards ask WHETHER. Actor effects stay in helpers.
 route actor workers listener req = method req.method actor workers listener req.
@@ -84,8 +84,6 @@ requestFields req resp = [("method", req.method), ("path", req.path), ("status",
 logResponse log req resp | resp.status >= 400 = Log.warn log "request failed" (requestFields req resp).
 logResponse log req resp = Log.info log "request" (requestFields req resp).
 logged log handler req = resp = handler req; _ = logResponse log req resp; resp.
-sizeReply (Size n) = n.
-sizeReply _ = 0.
 
 run (Settings port workers level) =
   log = Log.toStderr (Log.levelOf level);
@@ -97,7 +95,7 @@ listening log _ workers (Ok listener) =
   _ = Log.info log "listening" [("port", str (Tcp.port listener)), ("workers", str workers)];
   _ = print "ready {Tcp.port listener}";
   why = Http.serve listener (logged log (route actor workers listener));
-  n = ask (myself 0) actor Count |> sizeReply;
+  n = ask (myself 0) actor Count;
   _ = Log.info log "stopped" [("keys", str n), ("accept", why)];
   0.
 configured (Ok s) = run s.

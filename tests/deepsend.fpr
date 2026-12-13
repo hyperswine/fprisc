@@ -15,6 +15,8 @@
 #   5. autodrop covers the `ask` reply (no manual drop below).
 # ============================================================================
 
+T = use "std/typedactor".
+
 mklist : unsafe Int -> List String -> List String.
 mklist 0 acc = acc.
 mklist n acc = mklist (n - 1) ("item {n}" :: acc).
@@ -23,7 +25,8 @@ len2 : unsafe List a -> Int.
 len2 Nil = 0.
 len2 (x :: r) = 1 + len2 r.
 
-nthS : unsafe List a -> Int -> a.
+nthS : unsafe List String -> Int -> String.
+nthS Nil _ = "".
 nthS (x :: r) 0 = x.
 nthS (x :: r) i = nthS r (i - 1).
 
@@ -35,13 +38,15 @@ childActor self =
   (parent, k) = m;
   _ = drop m;
   payload = (mklist 20 Nil, ("nested", k * 2), "tail string");
-  send parent payload.
+  _ = send parent payload;
+  Unit.
   # the actor's pool dies with it, wholesale -- and the parent's copy
   # does not care
 
 # ---- 3: a service whose replies reference their requests --------------------
 
-echoH st q = (st + 1, ("echo", st, q)).
+Echo = Type (Echo String (Reply (String, Int, String))).
+echoH st q = case q of Echo s to -> _ = T.reply to ("echo", st, s); st + 1.
 
 echoActor self = serve self echoH 0.
 
@@ -67,9 +72,9 @@ main =
   _ = print "2 keep past drop: '{kept}'";
   # ---- 3: serve/ask, reply referencing the request
   e = spawn echoActor;
-  r1 = ask me e "hello";
+  r1 = ask me e (Echo "hello");
   (w1, c1, q1) = r1;
-  r2 = ask me e "world";
+  r2 = ask me e (Echo "world");
   (w2, c2, q2) = r2;
   _ = print "3 serve/ask: {w1} {c1} '{q1}' then {w2} {c2} '{q2}'";
   # ---- 4: the wide call

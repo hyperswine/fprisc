@@ -148,9 +148,9 @@ callWithin ms self a request = case A.deadlineAfter ms of
   | Ok deadline ->
       from = Handle.ofMe self;
       helper = spawn (fn n -> _ = A.sendSure n from (helperCall deadline (Handle.toMe n) a request); Unit);
-      case A.awaitFrom from helper of
+      case receiveFromRes from helper of
           Err why -> Err why
-        | Ok answer -> answer.
+        | Ok m -> answer = keep m; _ = drop m; answer.
 # only for an actor that ends right after it, for the reason above
 helperCall : Int -> Me -> Actor q -> (Reply r -> q) -> Result r String .
 helperCall deadline self a request =

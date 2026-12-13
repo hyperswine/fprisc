@@ -30,6 +30,7 @@ List = use "std/list".
 String = use "std/string".
 Option = use "std/option".
 Result = use "std/result".
+T = use "std/typedactor".
 
 # ---- typed configuration -------------------------------------------------------------
 Settings = Type (Settings port workers level).
@@ -45,17 +46,19 @@ loadSettings args = Config.load {
   |> Result.andThen (Decode.run settings).
 
 # ---- the store: one actor, the only owner of the Map -------------------------------------
-Query = Type (Get key | Put key value | Keys | Count).
-Reply = Type (Found value | Missing | Stored | Listing keys | Size n).
+# each request ends in the Reply its answer goes to, so the compiler knows what
+# every question is answered with
+Query = Type (Get String (Reply (Option String)) | Put String String (Reply Unit)
+            | Keys (Reply (List String)) | Count (Reply Int)).
 
 # `serve` (the prelude's request loop) runs each request as one turn: the
 # request dies with the turn and the next state is copied out of it, so the
 # store may keep a request's key and value as they are.
 store state q = case q of
-    Get k -> (state, (case Map.get k state of Option.Some v -> Found v | Option.None -> Missing))
-  | Put k v -> (Map.insert k v state, Stored)
-  | Keys -> (state, Listing (Map.keys state))
-  | Count -> (state, Size (Map.size state)).
+    Get k to -> _ = T.reply to (Map.get k state); state
+  | Put k v to -> _ = T.reply to Unit; Map.insert k v state
+  | Keys to -> _ = T.reply to (Map.keys state); state
+  | Count to -> _ = T.reply to (Map.size state); state.
 
 # ---- one request -----------------------------------------------------------------------
 route storeActor workers listener req =
@@ -64,12 +67,10 @@ route storeActor workers listener req =
   case req.method of
     "GET" -> (if String.startsWith "/kv/" req.path
         then (case ask me storeActor (Get key) of
-            Found v -> Http.text 200 v
-          | _ -> Http.text 404 "no such key: {key}\n")
+            Option.Some v -> Http.text 200 v
+          | Option.None -> Http.text 404 "no such key: {key}\n")
         else (if req.path == "/keys"
-            then (case ask me storeActor Keys of
-                Listing ks -> Http.json 200 (Json.render (Json.strings ks))
-              | _ -> Http.text 500 "store\n")
+            then Http.json 200 (Json.render (Json.strings (ask me storeActor Keys)))
             else Http.text 404 "no such page: {req.path}\n"))
   | "PUT" -> (if String.startsWith "/kv/" req.path and strlen key > 0
         then _ = ask me storeActor (Put key req.body); Http.text 201 "stored {key}\n"
@@ -113,7 +114,7 @@ run s = case s of Settings port workers level ->
         _ = Log.info log "listening" (("port", str (Tcp.port listener)) :: ("workers", str workers) :: Nil);
         _ = print "ready {Tcp.port listener}";
         why = Http.serve listener (logged log (route storeActor workers listener));
-        n = (case ask (myself 0) storeActor Count of Size k -> k | _ -> 0);
+        n = ask (myself 0) storeActor Count;
         _ = Log.info log "stopped" (("keys", str n) :: ("accept", why) :: Nil);
         0).
 

@@ -67,7 +67,7 @@ appendWithin : Int -> List String -> Journal -> Result Unit String .
 appendWithin ms lines j = case lines of
     Nil -> Ok Unit
   | _ -> (case j of Journal a _ ->
-      (case A.askSureWithin ms (myself 0) a (Append (S.concat (L.map (fn l -> "{l}\n") lines))) of
+      (case A.callSureWithin ms (myself 0) a (Append (S.concat (L.map (fn l -> "{l}\n") lines))) of
           Err why -> Err "journal: {why}"
         | Ok r ->
             out = (case r of Done -> Ok Unit | Failed why -> Err (keep why) | _ -> Err "journal: unexpected reply");
@@ -84,7 +84,7 @@ lines j = case F.lines (path j) of
   | Err why -> Err "journal: cannot read {path j}: {why}".
 
 close : Journal -> Unit .
-close j = case j of Journal a _ -> r = A.askSure (myself 0) a Close; _ = drop r; Unit.
+close j = case j of Journal a _ -> _ = A.callSure (myself 0) a Close; Unit.
 
 # ---- the owner ----------------------------------------------------------------------
 # one request a turn: Sys.loop reclaims each turn's garbage, the sink is the state
@@ -95,21 +95,22 @@ serve self p sink0 =
 ownerTurn : Int -> String -> LF.Sink -> (Bool, LF.Sink) .
 ownerTurn self p sink =
   m = receive self;
-  (rt, q) = m;
+  (from, id, q) = m;
+  rt = (from, id);
   req = keep q;
   _ = drop m;
   (case req of
-      Close -> _ = A.sendSure self rt Closed; (False, LF.close sink)
+      Close -> _ = A.replySure self rt Closed; (False, LF.close sink)
     | Append bytes -> (case LF.ready sink of
           LF.Same s -> (case LF.write s bytes of
-              Ok s2 -> _ = A.sendSure self rt Done; (True, s2)
-            | Err why -> _ = A.sendSure self rt (Failed "journal: cannot write {p}: {why}"); (True, s))
+              Ok s2 -> _ = A.replySure self rt Done; (True, s2)
+            | Err why -> _ = A.replySure self rt (Failed "journal: cannot write {p}: {why}"); (True, s))
         | LF.Fresh s -> (True, underUs self rt p s bytes "is empty now")
         | LF.Other s -> (True, underUs self rt p s bytes "is not the file this writer left")
-        | LF.Failed s why -> _ = A.sendSure self rt (Failed "journal: cannot write {p}: {why}"); (True, s))).
+        | LF.Failed s why -> _ = A.replySure self rt (Failed "journal: cannot write {p}: {why}"); (True, s))).
 # the file under the writer changed: the lines still go in, and the caller is told
-underUs : Int -> Int -> String -> LF.Sink -> String -> String -> LF.Sink .
+underUs : Int -> (Int, Int) -> String -> LF.Sink -> String -> String -> LF.Sink .
 underUs self rt p s bytes what =
   (s2, note) = (case LF.write s bytes of Ok s2 -> (s2, "") | Err why -> (s, " (and the write failed: {why})"));
-  _ = A.sendSure self rt (Failed "journal: {p} {what}: wrote this change to it{note}; fold the file again");
+  _ = A.replySure self rt (Failed "journal: {p} {what}: wrote this change to it{note}; fold the file again");
   s2.

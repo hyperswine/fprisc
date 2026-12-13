@@ -676,3 +676,4 @@ they began.
 ## 13 December
 
 - [Typed actors, phase T0 (13 December)](2026-12-13-TYPED-ACTORS-T0.md): record of work. `std/typedactor`: `Actor q`, `Self q` and `Reply r` beside the `Int` API, at no run-time cost; names that differ from the proposal, and what the types do not catch yet (late, double and forwarded answers).
+- [One request shape: typed actors, phase T1 (13 December)](2026-12-13-TYPED-ACTORS-T1.md): record of work. The prelude's `ask`/`serve` and the std services correlate every answer; fixes answers read as the next request's after a timeout, and live sessions held by a stalled browser. How to move a program.

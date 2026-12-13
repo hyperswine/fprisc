@@ -37,6 +37,12 @@ pinger target self = send target "tick".
 sleeper self = _ = receive self; Unit.
 # an uncorrelated wire: the bare reply, then the service ends
 bare self = case receive self of (from, q) -> send from (q + 1).
+# answers its first request after its caller's budget
+late self = _ = Sys.loop 60000 (fn us ->
+  (from, id, q) = receive self;
+  _ = Sys.sleepUs us;
+  _ = AC.replySure self (from, id) "answer to {q}";
+  (True, 0)); Unit.
 # never reads its mailbox while the test runs
 stuck self = _ = Sys.sleepUs 2000000; Unit.
 
@@ -70,8 +76,9 @@ main =
   x1 = AC.sendAwait me b1 (me, 41);
   x2 = AC.sendAwait me b1 (me, 0);
   _ = print "sendAwait: {x1} then {x2}";
-  b2 = spawn bare;
-  y1 = AC.askSureRes me b2 41;
-  y2 = AC.askSureRes me b2 0;
-  _ = if y1 == Ok 42 and y2 == Err "dead actor" then Unit else error "askSureRes: wrong outcome";
-  print "askSureRes: {y1} then {y2}".
+  # an answer that comes after its caller gave up is not the next one's
+  l = spawn late;
+  z1 = AC.callSureWithin 20 me l "one";
+  _ = Sys.sleepUs 100000;
+  z2 = AC.callSureWithin 2000 me l "two";
+  print "late answer: {z1}, then {z2}".

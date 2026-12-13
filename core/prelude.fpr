@@ -484,26 +484,38 @@ parWorker self =
 # function.  Each request is one turn of a Sys.loop: the request dies with
 # the turn, and the next state is copied out of it, so a handler may keep
 # parts of the request in its state with no `keep` and no `drop`
-# (docs/2026-10-24-REGIONS-STAGE1.md).  The handler is pure: (state,
-# request) in, (state, reply) out.  Replies may reference anything -- send
-# deep-copies.  `ask` is the calling half: send (me, q), wait for the reply
-# from a.  The state may not hold a Vector (Sys.loop refuses it by name).
+# (docs/2026-10-24-REGIONS-STAGE1.md).  The handler answers inside its arms,
+# with std/typedactor's `reply` on the Reply its request carries, and returns
+# the next state.  Replies may reference anything -- send deep-copies.  The
+# state may not hold a Vector (Sys.loop refuses it by name).
 
-serve : unsafe Int -> (st -> q -> (st, r)) -> st -> a.
+serve : unsafe Int -> (st -> q -> st) -> st -> a.
 serve self h st =
   _ = Sys.loop st (serveTurn self h);
   error "serve: the loop ended".
-serveTurn : unsafe Int -> (st -> q -> (st, r)) -> st -> (Bool, st).
-serveTurn self h st =
-  (rt, q) = receive self;
-  (st2, r) = h st q;
-  _ = send rt r;
-  (True, st2).
+serveTurn : unsafe Int -> (st -> q -> st) -> st -> (Bool, st).
+serveTurn self h st = (True, h st (receive self)).
 
-ask : unsafe Int -> Int -> q -> r.
-ask me a q =
-  _ = send a (me, q);
-  receiveFrom me a.
+# the calling half, on std/actor call's wire.  The request is a constructor
+# without its last field, the Reply: `ask me a Count`, `ask me a (Get k)`.  It
+# waits for room in a full mailbox, skips an answer to an earlier request, and
+# ends the program if the service is gone.
+ask : unsafe Int -> Int -> (Reply r -> q) -> r.
+ask me a request =
+  id = Sys.nextId Unit;
+  m = request (Handle.toReply (me, id));
+  _ = Sys.loop Unit (fn _ -> case send a m of
+      Ok u -> (False, u)
+    | Err why -> if why == "mailbox full" then _ = yield me; (True, Unit) else error "ask: {why}");
+  case Sys.loop (Err "") (fn _ -> case receiveFromRes me a of
+      Err why -> (False, Err why)
+    | Ok answer ->
+        (rid, r) = answer;
+        v = (if rid == id then Ok (keep r) else Err "");
+        _ = drop answer;
+        (rid != id, v)) of
+      Ok r -> r
+    | Err why -> error "ask: {why}".
 
 par2 h f a g b =
   me = myself 0;

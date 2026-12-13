@@ -65,5 +65,5 @@ to a typed actor, and direct use of the `Handle.to*` casts.
 
 ## Next
 
-T1 moves `std/actor` and the prelude to the one request envelope. It changes
-`std/actor`'s hash, so every pin of it. T2 needs the two open answers above.
+[T1](2026-12-13-TYPED-ACTORS-T1.md) moved `std/actor` and the prelude to the one
+request shape. T2 needs the two open answers above.
