@@ -8,6 +8,7 @@ module Ownership.Shape
     isLin,
     hardLin,
     eraseVars,
+    handleTypes,
     lcon,
     lown,
     substL,
@@ -84,8 +85,16 @@ isLin LL = True
 isLin (LTupS ss) = any isLin ss
 isLin (LRecS fs _) = any (isLin . snd) fs
 isLin (LVar _) = True
-isLin (LCon _ own as) = own || any isLin as
+isLin (LCon n own as) = own || (n `notElem` handleTypes && any isLin as)
 isLin LU = False
+
+-- Actor handles (Infer.Handles): the parameter is what the mailbox takes, not a
+-- value held, so `Actor (Vector 1 Int)` is copied like any address. The shape
+-- keeps it, so that what `receive` answers is still owned. A program cannot
+-- declare a type of its own with one of these names and a parameter
+-- (Frontend.Linearity.checkLinearity).
+handleTypes :: [String]
+handleTypes = ["Actor", "Self", "Reply"]
 
 -- owned whatever the type variables turn out to be
 hardLin :: LShape -> Bool
@@ -102,6 +111,7 @@ lvars = nub . go
       LVar v -> [v]
       LTupS ss -> concatMap go ss
       LRecS fs _ -> concatMap (go . snd) fs
+      LCon n False _ | n `elem` handleTypes -> []
       LCon _ _ as -> concatMap go as
       _ -> []
 
@@ -154,6 +164,8 @@ joinLShape :: LShape -> LShape -> LShape
 joinLShape a b | a == b = a
 joinLShape LU b = b
 joinLShape a LU = a
+joinLShape a b | handle a = b | handle b = a
+  where handle s = case s of LCon n False _ -> n `elem` handleTypes; _ -> False
 joinLShape (LVar a) (LVar b) | a == b = LVar a
 joinLShape (LCon n o as) (LCon m p bs) | n == m, length as == length bs = (if o || p then LCon n True else lcon n) (zipWith joinLShape as bs)
 joinLShape (LTupS as) (LTupS bs) | length as == length bs = LTupS (zipWith joinLShape as bs)

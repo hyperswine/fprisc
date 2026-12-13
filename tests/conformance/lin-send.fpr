@@ -2,4 +2,4 @@
 # value may not be passed to send: it would count as the value's one use and
 # release nothing.
 T 1 = Type (T Int).
-main = t = T 3; _ = send (myself 0) t; Unit.
+main = a = spawn (fn self -> Unit); t = T 3; _ = send a t; Unit.

@@ -10,8 +10,8 @@ programs root = [
   ("inferred_tuple_composition", "\nmakePair u = (Token 7, 8).\n> (t, n) = makePair 0; print (consume t + n).\n", "15\n"),
   # ARC amendment A2: sendFrozen shares without copying, so a linear message
   # (a Vector, bare or nested) is refused at compile time on Sol too.
-  ("send_frozen_vector", "\nsink self = (from, v) = receive self; Unit.\nmain = a = spawn sink; v = Vector.Lin.fromList [1, 2, 3]; _ = sendFrozen a (myself 0, v); print \"unexpected execution\".\n", ""),
-  ("send_frozen_token", "\nsink self = (from, t) = receive self; Unit.\nmain = a = spawn sink; _ = sendFrozen a (myself 0, Token 7); print \"unexpected execution\".\n", "")].
+  ("send_frozen_vector", "\nsink self = (from, v) = receive self; Unit.\nmain = a = spawn sink; v = Vector.Lin.fromList [1, 2, 3]; _ = sendFrozen a (1, v); print \"unexpected execution\".\n", ""),
+  ("send_frozen_token", "\nsink self = (from, t) = receive self; Unit.\nmain = a = spawn sink; _ = sendFrozen a (1, Token 7); print \"unexpected execution\".\n", "")].
 check work compiler (name, body, expected) =
   path = "{work}/{name}.sol";
   base = "Token 1 = Type (Token Int).\nconsume : Token -> Int.\nconsume owner = Token value = owner; value.\n";

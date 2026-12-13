@@ -1,0 +1,4 @@
+# Core spec Q4, phase T3: a handle's parameter is not a value it holds, so a
+# program may not reuse the name for a type that does hold one.
+Actor v = Type (Boxed v).
+main = print 1.

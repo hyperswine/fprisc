@@ -17,7 +17,7 @@ assert.deepEqual(JSON.parse(fs.readFileSync(fresh)), db, 'regenerate the bundled
 // New undocumented primitives and unknown type constructors must fail generation,
 // rather than quietly shipping another partial/stale hover database.
 const fixture = path.join(dir, 'compiler-fixture');
-for (const file of ['compiler/Infer/Builtins.hs', 'sol-vm/Sol/Infer.hs', 'sol-vm/Sol/Preamble.hs', 'core/prelude.fpr']) {
+for (const file of ['compiler/Infer/Builtins.hs', 'compiler/Infer/Handles.hs', 'sol-vm/Sol/Infer.hs', 'sol-vm/Sol/Preamble.hs', 'core/prelude.fpr']) {
   const target = path.join(fixture, file);
   fs.mkdirSync(path.dirname(target), { recursive: true });
   fs.copyFileSync(path.join(home, file), target);

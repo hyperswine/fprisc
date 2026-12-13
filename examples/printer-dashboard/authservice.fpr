@@ -3,6 +3,7 @@
 profile base.
 Auth = use "sessionauth".
 A = use "std/actor".
+TA = use "std/typedactor".
 C = use "std/clock".
 D = use "std/digest".
 E = use "std/encoding".
@@ -87,11 +88,11 @@ dispatch path expected cfg keys command current =
     | _ -> (reply, next)).
 step path expected cfg keys me current =
   message = receive me;
-  (from, id, borrowed) = message;
+  (borrowed, to) = case message of Auth.Asked command reply -> (command, reply);
   command = keep borrowed;
   _ = drop message;
   (reply, next) = dispatch path expected cfg keys command (prune cfg (wall Unit) (Auth.now Unit) current);
-  _ = A.reply (from, id) reply;
+  _ = TA.reply to reply;
   (True, next).
 start path cfg keys =
   expected = fingerprint keys;
@@ -99,4 +100,4 @@ start path cfg keys =
   case load path cfg expected at of Err why -> Err why | Ok entries ->
     case save path expected entries of Err why -> Err why | Ok _ ->
       initial = {policy = restore (Auth.now Unit) at entries, entries = entries, problem = False};
-      Ok (A.spawnWith (A.Static 64) (fn me -> _ = Sys.loop initial (step path expected cfg keys me); Unit)).
+      Ok (TA.startWith (A.Static 64) (fn me -> _ = Sys.loop initial (step path expected cfg keys me); Unit)).

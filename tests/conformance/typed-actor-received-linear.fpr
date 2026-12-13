@@ -1,0 +1,5 @@
+# Core spec Q4, phase T3: what a typed mailbox answers is owned when its
+# messages are, so a received Vector is used once.
+use2 : Self (Vector 1 Int) -> Unit.
+use2 self = v = receive self; _ = Vector.Lin.free v; Vector.Lin.free v.
+main = a = spawn use2; _ = sendLinear a (Vector.Lin.fromList [1]); Unit.

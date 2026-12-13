@@ -1,19 +1,22 @@
--- Infer.Handles — typed actor handles for the builtins (phase T2 of
--- docs/2026-12-02-TYPED-ACTORS-PROPOSAL.md), on with FPR_TYPED_ACTORS=1.
+-- Infer.Handles — typed actor handles for the builtins (phases T2 and T3 of
+-- docs/2026-12-02-TYPED-ACTORS-PROPOSAL.md), native and Sol. Off with
+-- FPR_UNTYPED_ACTORS=1, for one release.
 --
--- With the flag, `spawn` answers an `Actor q` and gives its body a `Self q`,
+-- `spawn` answers an `Actor q` and gives its body a `Self q`,
 -- and the other verbs take those, in every definition except the prelude's and
 -- those of the std modules listed in `intHandleModules`. The values are the
 -- same words either way, so only the types change: no code does.
 --
--- The list is the census of T2. A module leaves it when its source compiles
--- under both tables, which it does by using std/typedactor instead of the
--- builtins. T3 turns the flag on for everyone; T4 removes the `Int` table.
-module Infer.Handles (typedHandles, typedPreludePart, intHandleModules, keepsIntHandles) where
+-- The list is the census. A module leaves it when its source compiles under
+-- both tables, which it does by using std/typedactor instead of the builtins.
+-- T4 removes the `Int` table.
+module Infer.Handles (typedHandles, typedPreludePart, intHandleModules, intHandleModule, keepsIntHandles, oldHandleNote) where
 
 import qualified Data.Map.Strict as M
 import qualified Data.Set as S
 import Core.Syntax (Name)
+import Data.List (isInfixOf, isPrefixOf, stripPrefix, tails)
+import Data.Maybe (mapMaybe)
 import System.FilePath (dropExtension, splitDirectories)
 import Type.Syntax
 
@@ -28,7 +31,21 @@ intHandleModules =
     ("supervisor", "a child is `Int -> Unit` and lookup answers an Int: public types, one list of children with different messages")
   ]
 
--- the prelude part the flag adds, itself under the typed table
+-- What to say once, after type errors that look like code written when a handle
+-- was an Int: `myself 0`, or an Int met where a handle is meant.
+oldHandleNote :: [String] -> [String]
+oldHandleNote errors
+  | any old errors =
+      [ "note: actor handles are typed: `spawn` answers an `Actor q`, its body gets a `Self q`, and main",
+        "      takes a mailbox with std/typedactor's withMailbox (docs/2026-12-13-TYPED-ACTORS-T3.md).",
+        "      FPR_UNTYPED_ACTORS=1 accepts Int handles for one more release." ]
+  | otherwise = []
+  where
+    old e = "application of myself: cannot unify Unit with Int" `isInfixOf` e || any mixed (mapMaybe (stripPrefix "cannot unify ") (tails e))
+    mixed rest = (handle rest && " with Int" `isInfixOf` rest) || ("Int with " `isPrefixOf` rest && handle (drop 9 rest))
+    handle t = takeWhile (/= ' ') t `elem` ["Actor", "Self", "Me", "AnyActor"]
+
+-- the prelude part that comes with the typed table, itself under it
 typedPreludePart :: FilePath
 typedPreludePart = "typed-handles.fpr"
 
@@ -40,15 +57,19 @@ keepsIntHandles preludeNames loaded = \n -> case break (== '@') n of
   _ -> S.member n prelude
   where
     prelude = S.fromList preludeNames
-    hashes = S.fromList [h | (path, h) <- loaded, listed path]
-    listed path = case reverse (splitDirectories (dropExtension path)) of
-      name : "std" : _ -> name `elem` map fst intHandleModules
-      _ -> False
+    hashes = S.fromList [h | (path, h) <- loaded, intHandleModule path]
+
+-- a file of a listed module
+intHandleModule :: FilePath -> Bool
+intHandleModule path = case reverse (splitDirectories (dropExtension path)) of
+  name : "std" : _ -> name `elem` map fst intHandleModules
+  _ -> False
 
 -- The typed signatures, proposal section 3.2. `Sys.spawnApp`, `Sys.actInfo` and
 -- `Sys.actLive` are QOS's and stay as they are. The prelude's `ask` and `serve`
 -- are replaced by core/typed-handles.fpr's.
--- Core.Typed.Program accepts either table's type at a use of these names.
+-- Core.Typed.Program accepts either table's type at a use of these names, and
+-- lsp/tools/mkbuiltins.js reads this table, one name to a line.
 typedHandles :: M.Map Name Scheme
 typedHandles = M.fromList
   [ ("spawn", scheme [0, 1] (body (actor 0))),
@@ -56,9 +77,12 @@ typedHandles = M.fromList
     ("spawnCap", scheme [0, 1] (TFn tInt (TFn tInt (body (actor 0))))),
     ("spawnCapOn", scheme [0, 1] (TFn tInt (TFn tInt (TFn tInt (body (actor 0)))))),
     ("spawnHeap", scheme [0, 1] (TFn tInt (body (result (actor 0))))),
-    ("send", sending), ("sendLinear", sending), ("sendFrozen", sending),
+    ("send", sending),
+    ("sendLinear", sending),
+    ("sendFrozen", sending),
     ("receive", scheme [0] (TFn (self 0) (sv 0))),
-    ("receiveRes", scheme [0] (TFn (self 0) (result (sv 0)))),
+    -- waits for a message that is a Result, and answers it as it came
+    ("receiveRes", scheme [0, 1] (TFn (tcon "Self" [tcon "Result" [sv 0, sv 1]]) (tcon "Result" [sv 0, sv 1]))),
     ("receiveNow", scheme [0] (TFn (self 0) (result (sv 0)))),
     ("receiveUntil", scheme [0] (TFn (self 0) (TFn tInt (tcon "Option" [sv 0])))),
     ("receiveFrom", scheme [0, 1] (TFn (self 0) (TFn (actor 1) (sv 0)))),

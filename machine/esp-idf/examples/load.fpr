@@ -12,6 +12,7 @@
 # cannot happen until the round ends -- the round would never end.
 # Nothing here is board-specific: `fpr run` runs it on posix too.
 unsafe base.
+T = use "std/typedactor".
 TCP = use "std/tcp".
 ST = use "std/stream".
 PL = use "std/poller".
@@ -37,12 +38,12 @@ client port poll i boss me = case TCP.connect "127.0.0.1" port of
         | Ok _ -> (case ST.readWithin 5000 64 conn of
               Err why -> send boss (Failed "read: {why}")
             | Ok back -> if back == sent then send boss (Up i) else send boss (Failed "echo: got {back}")));
-      _ = receiveFrom me boss;
+      _ = receiveFrom me (Handle.toActor (Handle.ofActor boss)); # Go
       ST.close conn.
 
 # spawn n clients, alternating cores; then collect n answers
 spawnAll port poll me i n acc = if i == n then acc else
-  c = spawnOn (i % 2) (client port poll i me);
+  c = spawnOn (i % 2) (client port poll i (T.address me));
   spawnAll port poll me (i + 1) n (c :: acc).
 
 collect me n ups why = if n == 0 then (ups, why) else case receive me of
@@ -62,11 +63,11 @@ rounds port poll me ns = case ns of
     Nil -> Unit
   | n :: rest -> if round port poll me n then rounds port poll me rest else Unit.
 
-main =
-  me = myself 0;
+main = T.withMailbox (fn self ->
+  me = T.address self;
   l = need (TCP.listen "127.0.0.1" 0);
   poll = PL.start Unit;
   _ = spawn (fn self -> TCP.serveOn poll l (echo poll));
-  _ = rounds (TCP.port l) poll me (4 :: 8 :: 12 :: 16 :: 24 :: 32 :: Nil);
+  _ = rounds (TCP.port l) poll self (4 :: 8 :: 12 :: 16 :: 24 :: 32 :: Nil);
   _ = TCP.stop l;
-  "load: done".
+  "load: done").

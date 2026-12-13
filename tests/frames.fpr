@@ -13,6 +13,7 @@
 # 200 frames == Debug.arcLive after frame 1.  One frame root is live at any
 # moment; it just changes owners.
 
+T = use "../std/typedactor".
 uart = device "uart" .
 lsrReady = v = read (reg8 uart 5); BITTEST v 5 .
 putc : unsafe Int -> Unit .
@@ -37,18 +38,12 @@ wMax = 64.
 # kept a frame would be a compile-time linearity error in its own code
 # and a visible Debug.arcLive climb here.
 
-render : unsafe Int -> a .
-render me =
-  m = receive me;
-  (p, z) = m;
-  _ = drop m;
-  rloop me p .
-rloop : unsafe Int -> Int -> a .
-rloop me p =
+render : unsafe Actor (Vector 1 Int) -> Self (Vector 1 Int) -> a .
+render p me =
   fb = receive me;
   fb2 = paint fb 0 0;
   _ = sendLinear p fb2;
-  rloop me p .
+  render p me .
 
 # paint: bulk mutation through the linear handle — in place, no
 # allocation, the same handle threads out.
@@ -61,18 +56,16 @@ paint fb v i = paint (Vector.Lin.set i v fb) v (i + 1) .
 # ownership move; frame lifetime is the LOOP STRUCTURE, not a
 # collector's discovery, and the steady state copies NOTHING per frame.
 
-loop : unsafe Int -> Int -> (Vector 1 Int) -> Int -> Int -> (Vector 1 Int) .
+loop : unsafe Self (Vector 1 Int) -> Actor (Vector 1 Int) -> (Vector 1 Int) -> Int -> Int -> (Vector 1 Int) .
 loop me r fb n stop | n > stop = fb.
 loop me r fb n stop =
   _ = sendLinear r fb;
   g = receive me;
   loop me r g (n + 1) stop .
 
-main =
-  me = myself 0;
+main = T.withMailbox (fn me ->
   _ = nl >> puts "frames: linear frame relay (sendLinear), Arc-flat steady state" >> nl;
-  r = spawn render;
-  _ = send r (me, 0);
+  r = spawn (render (T.address me));
   fbA = Vector.Lin.iota wMax;
   fb1 = loop me r fbA 1 1;
   base = Debug.arcLive 0;
@@ -85,7 +78,7 @@ main =
   _ = puts "spot check: frame cell 7 = {x} (painted by the last owner)" >> nl;
   _ = verdict (lv == base);
   _ = Vector.Lin.free fb3;
-  Unit .
+  Unit) .
 
 verdict : unsafe Bool -> Unit .
 verdict True = puts "ARC FLAT: 199 frames, zero copies -- the sendLinear relay holds" >> nl.

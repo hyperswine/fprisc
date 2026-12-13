@@ -1,4 +1,6 @@
 # Immutable qualification fixtures live in pi-fixtures; building needs no test interpreter.
+# They keep the Int actor handles they were qualified with, so the compiler runs with
+# FPR_UNTYPED_ACTORS=1 (docs/2026-12-13-TYPED-ACTORS-T3.md).
 J = use "std/jsondoc".
 CLI = use "../sol/lib/cli".
 F = use "toolchain-files".
@@ -50,5 +52,5 @@ main _ =
     names = List.map (fn item -> case Str.split 61 item of name::_ -> name | _ -> "") (Str.split 0 environment);
     unset = List.concat (List.map (fn name -> ["-u",name]) (List.filter (Str.startsWith "FPR_") names));
     runner = B.setting "SOL" "sol";
-    B.command (["env"] + unset + ["FPR_HOME={root}","FPR_PATH={root}","XDG_CACHE_HOME={out}/cache",runner,"{root}/tools/pi-qualification-build.sol",input,"{out}/manifest.json"]).
+    B.command (["env"] + unset + ["FPR_HOME={root}","FPR_PATH={root}","FPR_UNTYPED_ACTORS=1","XDG_CACHE_HOME={out}/cache",runner,"{root}/tools/pi-qualification-build.sol",input,"{out}/manifest.json"]).
 >! main Unit.

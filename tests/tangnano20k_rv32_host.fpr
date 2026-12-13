@@ -19,5 +19,5 @@ main =
   _ = Sys.sleepUs 100;
   after = Sys.mtime Unit;
   _ = check (after - before >= 1000);
-  _ = case receiveFromNow 0 0 of Err _ -> Unit | Ok _ -> error "actor unexpectedly available";
+  _ = case receiveFromNow (Handle.toSelf 0) (Handle.toActor 0) of Err _ -> Unit | Ok n -> error "actor unexpectedly available";
   print "RV32 BASE HOST HOLDS".

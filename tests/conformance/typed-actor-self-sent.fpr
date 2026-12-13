@@ -1,0 +1,5 @@
+# Core spec Q4, phase T3: a Self is its actor's own mailbox, so no message
+# carries one, bare or inside a value.
+Give = Type (Give (Self Int) | Other).
+taker self = case receive self of Give s -> print (receive s + 1) | Other -> Unit.
+main = a = spawn taker; b = spawn (fn self -> _ = send a (Give self); Unit); _ = send b 1; Unit.

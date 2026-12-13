@@ -97,22 +97,24 @@ dbl : Pos -> Int .
 ## Actors
 
 ```
-A = use "std/actor".
-W = Type (Add Int | Get).
-step : Int -> Int -> (Int, W) -> (Bool, Int) .
-step me total msg = case msg of (from, w) -> case w of
-    Add n -> (True, total + n)
-  | Get -> _ = send from total; (True, total).
+T = use "std/typedactor".
+W = Type (Add Int | Get (Reply Int)).
+step : Int -> W -> Int .
+step total w = case w of
+    Add n -> total + n
+  | Get to -> _ = T.reply to total; total.
 main =
-  me = myself 0;
-  a = spawn (fn self -> _ = Sys.loop 0 (fn total -> step self total (receive self)); Unit);
-  _ = send a (me, Add 2);
-  _ = send a (me, Get);
-  print "{receiveFrom me a}".
+  a = T.start (fn self -> T.serveEach self step 0);
+  _ = T.tell a (Add 2);
+  print "{T.call (T.current Unit) a Get}".        # Ok 2
 ```
 
-State lives in `Sys.loop`'s argument. Use `receiveFromRes` or `std/actor`'s `call`
-when the peer can die. Values are copied between actors.
+`spawn`/`T.start` answers an `Actor q` (an address) and gives the body a `Self q`
+(its own mailbox), where `q` is the one message type it takes. A request carries a
+`Reply r`; `T.call` fills it in and answers `Err` when the peer dies. To take
+messages in `main`: `T.withMailbox (fn self -> ... T.address self ...)`. A `Self` is
+not sent; its address is. `FPR_UNTYPED_ACTORS=1` accepts the old `Int` handles for
+one release. Values are copied between actors.
 `L.parMap f xs` and `L.parMapReduce` run pure callbacks in parallel, in order.
 
 ## Packages

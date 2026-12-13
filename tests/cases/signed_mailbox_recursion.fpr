@@ -1,11 +1,12 @@
-# Signed unsafe message handlers intentionally dispatch heterogeneous mail.
+# Signed unsafe message handlers dispatch a mailbox that hears two kinds of mail.
 Msg = Type (Msg Int).
-loop : unsafe Int -> a.
+Mail = Type (From Int Msg | Irq Int).
+loop : unsafe Self Mail -> a.
 loop me = m = receive me; case m of
-    (from, req) -> dispatch me from req
-  | irq -> interrupt me irq.
-dispatch : unsafe Int -> Int -> Msg -> a.
+    From from req -> dispatch me from req
+  | Irq irq -> interrupt me irq.
+dispatch : unsafe Self Mail -> Int -> Msg -> a.
 dispatch me from req = loop me.
-interrupt : unsafe Int -> Int -> a.
+interrupt : unsafe Self Mail -> Int -> a.
 interrupt me irq = loop me.
 main = Unit.

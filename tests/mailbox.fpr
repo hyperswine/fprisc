@@ -12,21 +12,24 @@
 unsafe program.
 
 AC = use "../std/actor".
+T = use "../std/typedactor".
 Static = AC.Static.
 Dynamic = AC.Dynamic.
 
-# the gate: told the sink, then told how many; passes the count on
+# the gate: told the sink, then told how many, as one of the sink's own messages;
+# passes the count on
+Gate = Type (To (Actor v) | Count v).
 gate me =
-  s = receive me;
-  k = receive me;
-  _ = AC.sendOrDie s k;
+  s = case receive me of To s -> s | _ -> error "gate: no sink";
+  k = case receive me of Count k -> k | _ -> error "gate: no count";
+  _ = T.tellOrDie s k;
   0.
 # the sink: waits for the gate's count, drains that many from main IN
 # ORDER (its own channel from main, untouched until now), reports
 sink main gate me =
   k = receiveFrom me gate;
   (last, ordered) = drainN me main k 0 True;
-  _ = AC.sendOrDie main (k, ordered);
+  _ = T.tellOrDie main (k, ordered);
   0.
 drainN me main 0 last ordered = (last, ordered).
 drainN me main k last ordered =
@@ -34,9 +37,9 @@ drainN me main k last ordered =
   drainN me main (k - 1) v (ordered and v > last).
 # the same over heap values (tuples), so every send is a promotion
 sink2 main gate me =
-  k = receiveFrom me gate;
+  (k, _) = receiveFrom me gate;
   (last, ordered) = drainT me main k 0 True;
-  _ = AC.sendOrDie main (k, ordered);
+  _ = T.tellOrDie main (k, ordered);
   0.
 drainT me main 0 last ordered = (last, ordered).
 drainT me main k last ordered =
@@ -45,9 +48,9 @@ drainT me main k last ordered =
 
 # the same over nested pairs: each message is an ARC entry while queued
 sink3 main gate me =
-  k = receiveFrom me gate;
+  (k, (_, _)) = receiveFrom me gate;
   (last, ordered) = drainA me main k 0 True;
-  _ = AC.sendOrDie main (k, ordered);
+  _ = T.tellOrDie main (k, ordered);
   0.
 drainA me main 0 last ordered = (last, ordered).
 drainA me main k last ordered =
@@ -69,46 +72,48 @@ burstA who i n ok = case send who (i, (i, i * 3)) of
     Ok u -> burstA who (i + 1) n (ok + 1)
   | Err e -> burstA who (i + 1) n ok.
 
-trial me cap n =
+trial self cap n =
+  me = T.address self;
   g = spawn gate;
-  s = AC.spawnWith cap (sink me g);
-  _ = AC.sendOrDie g s;
+  s = T.startWith cap (sink me g);
+  _ = T.tellOrDie g (To s);
   ok = burst s 1 n 0;
-  _ = AC.sendOrDie g ok;
-  (k, ordered) = receiveFrom me s;
+  _ = T.tellOrDie g (Count ok);
+  (k, ordered) = receiveFrom self s;
   (ok, k, ordered).
-trialT me cap n =
+trialT self cap n =
+  me = T.address self;
   g = spawn gate;
-  s = AC.spawnWith cap (sink2 me g);
-  _ = AC.sendOrDie g s;
+  s = T.startWith cap (sink2 me g);
+  _ = T.tellOrDie g (To s);
   ok = burstT s 1 n 0;
-  _ = AC.sendOrDie g ok;
-  (k, ordered) = receiveFrom me s;
+  _ = T.tellOrDie g (Count (ok, 0));
+  (k, ordered) = receiveFrom self s;
   (ok, k, ordered).
 
 # held: how many ARC entries the queued burst added
-trialA me cap n =
+trialA self cap n =
+  me = T.address self;
   g = spawn gate;
-  s = AC.spawnWith cap (sink3 me g);
-  _ = AC.sendOrDie g s;
+  s = T.startWith cap (sink3 me g);
+  _ = T.tellOrDie g (To s);
   a0 = Debug.arcLive 0;
   ok = burstA s 1 n 0;
   held = Debug.arcLive 0 - a0;
-  _ = AC.sendOrDie g ok;
-  (k, ordered) = receiveFrom me s;
+  _ = T.tellOrDie g (Count (ok, (0, 0)));
+  (k, ordered) = receiveFrom self s;
   (ok, held, k, ordered).
 
-main =
-  me = myself 0;
-  (a, ka, oa) = trial me (Static 8) 20;
-  (b, kb, ob) = trialT me (Dynamic 8) 20;
-  (c, held, kc, oc) = trialA me (Dynamic 8) 3000;
+main = T.withMailbox (fn self ->
+  (a, ka, oa) = trial self (Static 8) 20;
+  (b, kb, ob) = trialT self (Dynamic 8) 20;
+  (c, held, kc, oc) = trialA self (Dynamic 8) 3000;
   dead = spawn (fn m -> 0);
   _ = kill dead;
   r = send dead 1;
   deadTxt = case r of Ok u -> "ok" | Err e -> e;
   _ = print "mailbox: static 8 queued {a} of 20 ({20 - a} refused), drained {ka} {orderWord oa}; dynamic 8 queued {b} of 20, drained {kb} {orderWord ob}; arc {heldWord c held}, drained {kc} {orderWord oc}; a dead actor answers {deadTxt}";
-  0.
+  0).
 heldWord c held | held >= c = "{c} shared values held".
 heldWord c held = "{c} queued but only {held} ARC entries held".
 orderWord True = "in order".

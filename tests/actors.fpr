@@ -8,11 +8,13 @@
 # Output is `print`: this program runs unchanged on every system, and only
 # some of them are a board with a UART to drive.
 
+T = use "../std/typedactor".
+
 # ---- actors ------------------------------------------------------------
 
 # echo: doubles what you send it, forever. Drops each message after
 # use (the manual stand-in for compiler-inserted RC).
-echo : unsafe Int -> p36 .
+echo : unsafe Self (Actor Int, Int) -> p36 .
 echo me =
   m = receive me;
   case m of
@@ -20,9 +22,9 @@ echo me =
 
 # counter: stateful server. State = tail-call accumulator. Never drops
 # its messages -- deliberately, so the ARC live count shows the leak.
-counter : unsafe Int -> u36 .
+counter : unsafe Self (Actor Int, Int) -> u36 .
 counter me = counterLoop me 0 .
-counterLoop : unsafe Int -> Int -> r36 .
+counterLoop : unsafe Self (Actor Int, Int) -> Int -> r36 .
 counterLoop me total =
   m = receive me;
   case m of
@@ -30,24 +32,24 @@ counterLoop me total =
 
 # ---- main (which is itself actor 0) ------------------------------------
 
-main =
-  me = myself 0;
+main = T.withMailbox (fn self ->
+  me = T.address self;
   _ = print "";
   _ = print "actor demo: cooperative scheduler, ring mailboxes, ARC on send";
   _ = print "";
   e = spawn echo;
   c = spawn counter;
   _ = send e (me, 21);
-  r = receive me;
+  r = receive self;
   _ = print "echo (me, 21)      -> {r}";
   _ = send c (me, 5);
-  a = receive me;
+  a = receive self;
   _ = print "counter (me, 5)    -> {a}";
   _ = send c (me, 7);
-  b = receive me;
+  b = receive self;
   _ = print "counter (me, 7)    -> {b}   (state held in the TCO'd server loop)";
   _ = print "ARC live objects: {Debug.arcLive 0}   (echo dropped its message, counter kept 2)";
   _ = kill c;
   _ = send c (me, 100);
   _ = print "killed counter; send to dead actor is a silent no-op";
-  print "actor demo done" .
+  print "actor demo done" ).

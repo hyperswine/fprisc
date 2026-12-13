@@ -1,4 +1,5 @@
 unsafe base.
+T = use "std/typedactor".
 L = use "std/list".
 V = use "std/vector".
 shift k x = {i=x + k, original=x}.
@@ -30,7 +31,7 @@ reduceCases n =
 # Worker identities are test instrumentation. Successive batches share the pool.
 # The callback is impure on purpose, so it goes to the prelude's parMapList,
 # which L.parMap wraps, instead of L.parMap (which requires a pure callback).
-participants u = L.unique (parMapList L.length L.splitAt (fn chunk -> L.map (fn x -> myself x) chunk) L.append (L.range 0 1023)).
+participants u = L.unique (parMapList L.length L.splitAt (fn chunk -> L.map (fn x -> Handle.ofMe (myself Unit)) chunk) L.append (L.range 0 1023)).
 repeatPool baseline n = if n == 0 then Unit else
   _ = Sys.arena (fn u -> check (participants u == baseline) "pool actors changed");
   repeatPool baseline (n - 1).
@@ -38,11 +39,11 @@ freeKiB u = case Sys.memInfo 0 of total :: free :: rest -> free | _ -> error "mi
 settleRoots n = if Debug.arcLive 0 == 0 then Unit else if n == 0 then error "worker roots retained" else
   _ = Sys.sleepUs 50; settleRoots (n - 1).
 brokenOwner self = L.parMap (fn x -> if x == 511 then error "local chunk failed" else x) (L.range 0 511).
-repeatFailure me n = if n == 0 then Unit else
+repeatFailure self n = if n == 0 then Unit else
   dying = spawn broken;
-  _ = case receiveFromRes me dying of Err why -> Unit | Ok msg -> error "expected failure";
-  repeatFailure me (n - 1).
-main =
+  _ = case receiveFromRes self dying of Err why -> Unit | Ok msg -> error "expected failure";
+  repeatFailure self (n - 1).
+main = T.withMailbox (fn self ->
   baseline = participants Unit;
   _ = repeatPool baseline 8;
   _ = settleRoots 2000;
@@ -63,19 +64,19 @@ main =
   _ = check (Vector.Lin.toList names == L.map (fn x -> "row-{x}") (L.range 0 512)) "boxed result lifetime";
   nested = L.parMap withNested (L.range 0 511);
   _ = check (nested == (131328 :: L.range 1 511)) "nested maps";
-  me = myself 0;
+  me = T.address self;
   _ = send me 73;
   dying = spawn broken;
-  _ = case receiveFromRes me dying of Err why -> Unit | Ok msg -> error "worker failure lost";
-  _ = check (receiveFrom me me == 73) "unrelated message consumed";
+  _ = case receiveFromRes self dying of Err why -> Unit | Ok msg -> error "worker failure lost";
+  _ = check (receiveFrom self me == 73) "unrelated message consumed";
   owner = spawn brokenOwner;
-  _ = case receiveFromRes me owner of Err why -> Unit | Ok msg -> error "owner failure lost";
+  _ = case receiveFromRes self owner of Err why -> Unit | Ok msg -> error "owner failure lost";
   # Death notification precedes reaping. Allow the owner cleanup to release the lease.
   _ = Sys.sleepUs 10000;
   # Instrumentation only: sample the executing hart to catch a sequential stub.
   harts = parMapVector (fn x -> hartId x) (Vector.Lin.iota 1024) |> Vector.Lin.toList;
   _ = check (L.length (L.unique harts) == Int.min 8 (Sys.harts Unit)) "worker placement";
-  _ = repeatFailure me 24;
+  _ = repeatFailure self 24;
   fallback = participants Unit;
   _ = check (L.length fallback == 1) "retired worker handle bound";
-  print "parallel maps agree".
+  print "parallel maps agree").

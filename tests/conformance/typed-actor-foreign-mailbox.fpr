@@ -1,0 +1,2 @@
+# Core spec Q4, phase T3: receiving takes the mailbox, not an address.
+main = a = spawn (fn self -> print (receive self + 1)); print (receive a + 1).

@@ -6,6 +6,7 @@ ST = use "std/stream".
 TLS = use "std/tls".
 R = use "std/readiness".
 A = use "std/actor".
+TA = use "std/typedactor".
 N = use "std/os".
 IO = use "std/os".
 MJ = use "../lib/mjpeg".
@@ -19,7 +20,10 @@ F = use "cameraframe".
 V = use "rtsph264".
 Command = Type (Reserve Int | Join Int | Next Int Int | Leave Int | Observe Int String | Captured Int Int String | Fault Int String | Note Int String | Why | Inspect
   | Video Int Bool String String | NextVideo Int Int).
-Reply = Type (Accepted | Refused | Waiting | Broken | Picture Int String | Snapshot J.Value | Records Int (List String) String | Reason String).
+Answer = Type (Accepted | Refused | Waiting | Broken | Picture Int String | Snapshot J.Value | Records Int (List String) String | Reason String).
+# A request: who asks (only the current source may publish), the command, and
+# where its answer goes.
+Request = Type (Asked Me Command (Reply Answer)).
 now u = Sys.timeUs Unit / 1000.
 # Every camera failure is written to stderr with its reason and kept as the
 # camera's last problem, which the dashboard shows. Nothing fails silently.
@@ -36,18 +40,21 @@ snapshotFirstFrameMs = 22000.
 # Include the bounded error response and loopback relay scheduling margin.
 headerBudgetMs = snapshotFirstFrameMs + 2000.
 budget ms = case T.forMs ms of Ok b -> b | Err _ -> error "camera: invalid duration".
-ask me manager command = A.callWithin 500 me manager command.
-initial = {tickets = Nil, viewers = Nil, source = 0, epoch = 0, seq = 0, frame = "", error = False, last = 0, wall = 0, buckets = Nil, starts = 0,
+ask self manager command = me = TA.me self; TA.callWithin 500 me manager (Asked me command).
+initial = {tickets = Nil, viewers = Nil, source = O.None, epoch = 0, seq = 0, frame = "", error = False, last = 0, wall = 0, buckets = Nil, starts = 0,
   gop = Nil, gopBytes = 0, codec = "", reason = "", reasonAt = 0, faults = 0, began = 0, trouble = ""}.
+# the running source, if any, and whether `who` is it
+idle state = case state.source of O.None -> True | O.Some _ -> False.
+fromSource who state = case state.source of O.None -> False | O.Some source -> TA.same source (TA.anyMe who).
 stopSource state =
-  _ = if state.source == 0 then Unit else _ = kill state.source; Unit;
-  {state | source = 0, epoch = state.epoch + 1, frame = "", error = False, last = 0, wall = 0, buckets = Nil, gop = Nil, gopBytes = 0}.
+  _ = case state.source of O.None -> Unit | O.Some source -> TA.stopAny source;
+  {state | source = O.None, epoch = state.epoch + 1, frame = "", error = False, last = 0, wall = 0, buckets = Nil, gop = Nil, gopBytes = 0}.
 expire name state =
   tickets = L.filter (fn pair -> case pair of (_, until) -> until > now Unit) state.tickets;
   viewers = L.filter (fn ticket -> L.any (fn pair -> case pair of (id, _) -> id == ticket) tickets) state.viewers;
   fresh = {state | tickets = tickets, viewers = viewers};
-  if viewers == Nil and (state.source != 0 or state.frame != "" or state.error) then
-    _ = if state.source != 0 then log name "stopping source: every viewer timed out" else Unit;
+  if viewers == Nil and (not (idle state) or state.frame != "" or state.error) then
+    _ = if not (idle state) then log name "stopping source: every viewer timed out" else Unit;
     stopSource fresh
   else fresh.
 renew ticket state = {state | tickets = (ticket, now Unit + 3000) :: L.filter (fn pair -> case pair of (id, _) -> id != ticket) state.tickets}.
@@ -71,10 +78,10 @@ dispatch cfg pool watcher manager from command state = case command of
       (Accepted, {state | tickets = (ticket, now Unit + 5000) :: state.tickets})
   | Join ticket -> if not (L.any (fn pair -> case pair of (id, _) -> id == ticket) state.tickets) or L.length state.viewers >= 8 then
       noted cfg.name (if L.length state.viewers >= 8 then "viewer refused: 8 viewers already" else "viewer refused: its request expired before it joined") (Refused, state) else
-      fresh = if state.source == 0 or state.viewers == Nil then stopSource state else state;
+      fresh = if idle state or state.viewers == Nil then stopSource state else state;
       epoch = fresh.epoch;
-      starting = fresh.source == 0;
-      source = if not starting then fresh.source else A.spawnWith (A.Static 16) (cfg.worker pool watcher manager epoch);
+      starting = idle fresh;
+      source = if not starting then fresh.source else O.Some (TA.any (TA.startWith (A.Static 16) (cfg.worker pool watcher manager epoch)));
       _ = log cfg.name (if starting then "viewer joined ({L.length fresh.viewers + 1} watching); starting source, connection {fresh.starts + 1}" else "viewer joined ({L.length fresh.viewers + 1} watching)");
       (Accepted, renew ticket {fresh | viewers = ticket :: fresh.viewers, source = source, error = False, starts = fresh.starts + (if starting then 1 else 0),
         began = (if starting then now Unit else fresh.began), trouble = (if starting then "" else fresh.trouble)})
@@ -84,19 +91,19 @@ dispatch cfg pool watcher manager from command state = case command of
       fresh = {state | viewers = L.filter (fn id -> id != ticket) state.viewers, tickets = L.filter (fn pair -> case pair of (id, _) -> id != ticket) state.tickets};
       _ = if L.member ticket state.viewers then log cfg.name (if fresh.viewers == Nil then "viewer left; stopping source" else "viewer left ({L.length fresh.viewers} watching)") else Unit;
       (Accepted, if fresh.viewers == Nil then stopSource fresh else fresh)
-  | Observe epoch bytes -> if epoch != state.epoch or from != state.source or state.viewers == Nil then (Refused, state) else
+  | Observe epoch bytes -> if epoch != state.epoch or not (fromSource from state) or state.viewers == Nil then (Refused, state) else
       _ = first cfg.name state; (Accepted, observed bytes state)
-  | Captured epoch wall bytes -> if epoch != state.epoch or from != state.source or state.viewers == Nil then (Refused, state) else
+  | Captured epoch wall bytes -> if epoch != state.epoch or not (fromSource from state) or state.viewers == Nil then (Refused, state) else
       _ = first cfg.name state; (Accepted, {observed bytes state | wall = wall})
-  | Fault epoch why -> if epoch != state.epoch or from != state.source then (Refused, state) else
+  | Fault epoch why -> if epoch != state.epoch or not (fromSource from state) then (Refused, state) else
       _ = log cfg.name "source failed {now Unit - state.began} ms after it started ({L.length state.viewers} watching): {why}";
-      (Accepted, {state | error = True, source = 0, frame = "", reason = why, reasonAt = Clock.now Unit, faults = state.faults + 1})
+      (Accepted, {state | error = True, source = O.None, frame = "", reason = why, reasonAt = Clock.now Unit, faults = state.faults + 1})
   # A source that keeps running reports trouble (and recovery, as "") here; only a change is logged.
-  | Note epoch why -> if epoch != state.epoch or from != state.source then (Refused, state) else
+  | Note epoch why -> if epoch != state.epoch or not (fromSource from state) then (Refused, state) else
       _ = if why == state.trouble then Unit else log cfg.name (if why == "" then "recovered" else why);
       (Accepted, if why == "" then {state | trouble = ""} else {state | trouble = why, reason = why, reasonAt = Clock.now Unit})
   | Why -> (Reason (if state.reason == "" then "no camera failure recorded" else state.reason), state)
-  | Video epoch key record codec -> if epoch != state.epoch or from != state.source or state.viewers == Nil then (Refused, state) else
+  | Video epoch key record codec -> if epoch != state.epoch or not (fromSource from state) or state.viewers == Nil then (Refused, state) else
       _ = first cfg.name state; (Accepted, video key record codec (observed "" state))
   | NextVideo ticket seq -> if not (L.member ticket state.viewers) then (Refused, state) else
       fresh = renew ticket state;
@@ -125,11 +132,11 @@ managerStep cfg pool watcher me state =
   case receiveNow me of
     Err _ -> _ = Clock.sleepMs 10; (True, fresh)
   | Ok message ->
-      (from, id, borrowed) = message;
+      (from, borrowed, to) = case message of Asked who command reply -> (who, command, reply);
       command = keep borrowed;
       _ = drop message;
-      (reply, next) = dispatch cfg pool watcher me from command fresh;
-      _ = A.reply (from, id) reply;
+      (reply, next) = dispatch cfg pool watcher (TA.address me) from command fresh;
+      _ = TA.reply to reply;
       (True, next).
 manager cfg pool watcher me = _ = Sys.loop initial (managerStep cfg pool watcher me); Unit.
 worker cfg pool watcher manager epoch me =
@@ -345,7 +352,7 @@ acceptStep cfg manager listener me count = case IO.ready listener of
     | Ok (fd, _) ->
         ticket = Sys.nextId Unit;
         _ = (case ask me manager (Reserve ticket) of
-          Ok Accepted -> _ = A.spawnWith (A.Static 16) (handle cfg manager ticket fd); Unit
+          Ok Accepted -> _ = TA.startWith (A.Static 16) (handle cfg manager ticket fd); Unit
         | _ -> _ = IO.close fd; Unit);
         (True, count + 1)).
 start cfg = startUsing {name = cfg.id, gate = cfg.gate, maxFrame = cfg.maxFrame, worker = worker cfg, staleMs = 10000, waitMs = 12000, firstFrameMs = firstFrameMs, video = False}.
@@ -355,15 +362,15 @@ startSnapshot cfg = startUsing {name = cfg.id, gate = cfg.gate, maxFrame = cfg.m
 startUsing cfg =
   pool = case T.resolverCreate 1 of Ok p -> p | Err _ -> error "camera: resolver unavailable";
   watcher = R.start Unit;
-  service = A.spawnWith (A.Static 64) (manager cfg pool watcher);
+  service = TA.startWith (A.Static 64) (manager cfg pool watcher);
   listener = case N.listen "127.0.0.1" 0 of Ok fd -> fd | Err _ -> error "camera: listener unavailable";
   port = case N.localPort listener of Ok p -> p | Err _ -> 0;
-  acceptor = A.spawnWith (A.Static 16) (fn me -> _ = Sys.loop 0 (acceptStep cfg service listener me); Unit);
+  acceptor = TA.startWith (A.Static 16) (fn me -> _ = Sys.loop 0 (acceptStep cfg service listener me); Unit);
   {port = port, manager = service, acceptor = acceptor}.
 run cfg =
   service = start cfg;
   _ = print "camera-ready {service.port}";
-  _ = receive (myself 0);
+  _ = TA.withMailbox (fn self -> receive self);
   Unit.
 
 ownedParts budget pieces owner = OT.Connection raw = owner; (r, next) = MJ.parts budget pieces raw; (r, OT.Connection next).

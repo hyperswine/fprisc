@@ -3,33 +3,36 @@
 # (on a host the ack is nothing; what this checks is the path and the rebind)
 profile base.
 
+T = use "std/typedactor".
 Sys.irqRaise : Int -> Unit .
 
-holder : Int -> Int -> Unit .
+Heard = Type (Bound | Took Int Bool).
+holder : Actor Heard -> Self Int -> Unit .
 holder boss self =
-  _ = Sys.irqBind 9 self;
-  _ = send boss 1;
+  _ = Sys.irqBind 9 (Handle.ofSelf self);
+  _ = send boss Bound;
   m = receive self;      # dies on the first delivery (or the kill below)
   Unit.
 
-taker : Int -> Int -> Unit .
+taker : Actor Heard -> Self Int -> Unit .
 taker boss self =
-  _ = Sys.irqBind 9 self;
-  _ = send boss 1;
+  _ = Sys.irqBind 9 (Handle.ofSelf self);
+  _ = send boss Bound;
   src = receive self;
-  _ = send boss (src, Sys.irqUnbind 9);
+  _ = send boss (Took src (Sys.irqUnbind 9));
   Unit.
 
-main =
-  me = myself 0;
+main = T.withMailbox (fn self ->
+  me = T.address self;
   h = spawn (holder me);
-  _ = receiveFrom me h;
+  _ = receiveFrom self h;
   _ = kill h;
   _ = Sys.sleepUs 20000;
   _ = Sys.irqRaise 9;        # routed to a dead owner: dropped, binding removed
   _ = Sys.sleepUs 20000;
   t = spawn (taker me);
-  _ = receiveFrom me t;
+  _ = receiveFrom self t;
   _ = Sys.irqRaise 9;
-  (src, unbound) = receiveFrom me t;
-  print "irqdead: a later binder of the dead owner's source receives {src}, unbinds {unbound}".
+  case receiveFrom self t of
+      Took src unbound -> print "irqdead: a later binder of the dead owner's source receives {src}, unbinds {unbound}"
+    | Bound -> error "irqdead: bound twice").

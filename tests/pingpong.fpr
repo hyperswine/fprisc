@@ -5,6 +5,7 @@
 # than one sender.  A lost wake shows up as the deadlock detector's dump.
 unsafe program.
 
+T = use "../std/typedactor".
 Q = Type (Ask who | Reply n | Spam k).
 
 replier me = replLoop me 0.
@@ -24,24 +25,26 @@ pollLoop me st =
   | False -> pollTurn me st.
 pollTurn me st =
   St rep boss k = st;
-  _ = send rep (Ask me);
+  _ = send rep (Ask (T.address me));
   r = receiveFrom me rep;
-  Reply n = r;
+  n = case r of Reply n -> n | _ -> error "pingpong: not a reply";
   _ = drop r;
   _ = yield me;
   _ = case k % 8 == 0 of True -> Sys.sleepUs 100 | False -> Sys.sleepUs 0;
   st2 = St rep boss (k + 1);
   case k % 64 == 0 of
-    True -> pollLoop me (boundary me st2)
+    True -> pollLoop me (boundary st2)
   | False -> pollLoop me st2.
 # the FPRLive frame boundary: state to self, reset, read back
-boundary me st =
+# (nothing else is queued here, so the mailbox may hold another type)
+boundary st = T.withMailbox (fn self ->
+  me = T.address self;
   _ = send me st;
   _ = Sys.poolReset 0;
-  m = receiveFrom me me;
+  m = receiveFrom self me;
   st2 = keep m;
   _ = drop m;
-  st2.
+  st2).
 
 spammer rep me = spamLoop rep me 0.
 spamLoop rep me k | k >= 20000 = k.
@@ -52,12 +55,12 @@ spamLoop rep me k =
 
 waiter who me = w = receiveFrom me who; _ = drop w; 0.
 
-main =
-  me = myself 0;
+main = T.withMailbox (fn self ->
+  me = T.address self;
   rep = spawn replier;
   pol = spawnOn 1 (poller rep me);
   spm = spawnOn (Sys.harts Unit - 1) (spammer rep);
-  r = receiveFrom me pol;
-  Reply k = r;
+  r = receiveFrom self pol;
+  k = case r of Reply k -> k | _ -> error "pingpong: not a reply";
   _ = drop r;
-  "pingpong: ok after {k} round trips".
+  "pingpong: ok after {k} round trips").

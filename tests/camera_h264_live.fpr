@@ -3,6 +3,7 @@
 # stream with:  curl -H "x-fpr-camera: GATE" http://127.0.0.1:PORT/stream
 #   CAMERA_CODE=... camera_h264_live HOST SERIAL CAFILE
 unsafe base.
+T = use "../std/typedactor".
 Camera = use "examples/printer-dashboard/cameraservice".
 P = use "../std/program".
 O = use "../std/option".
@@ -13,6 +14,6 @@ main = case P.args Unit of
       gate = "live-check-{Sys.nextId Unit}";
       service = Camera.startH264 {id = "live-check", host = host, port = 322, peer = serial, ca = ca, code = code, gate = gate, maxFrame = 4194304};
       _ = print "camera-ready {service.port} {gate}";
-      _ = receive (myself 0);
+      _ = T.withMailbox (fn self -> _ = receive self; Unit);
       0
   | _ -> P.fail 2 "usage: CAMERA_CODE=... camera_h264_live HOST SERIAL CAFILE".

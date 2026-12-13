@@ -1,5 +1,6 @@
 # Hardware regression: shared POSIX sockets/descriptors plus IDF TLS on both harts.
 unsafe base.
+T = use "std/typedactor".
 # std/os currently imports wrappers for every facility, including processes.
 # Declare only the shared primitives exercised by this hardware test.
 Os.listen : String -> Int -> Result Int String .
@@ -52,18 +53,18 @@ probeWorker boss me =
   0.
 launch boss n = if n == 0 then Unit else _ = spawn (probeWorker boss); launch boss (n - 1).
 drain me n = if n == 0 then Unit else _ = receive me; drain me (n - 1).
-main =
-  me = myself 0;
+main = T.withMailbox (fn self ->
+  me = T.address self;
   _ = check (Sys.harts Unit == 2) "expected two harts";
   _ = Probe.tls Unit;
   listener = need (Os.listen "127.0.0.1" 0);
   port = need (Os.localPort listener);
   _ = spawnOn 0 (server listener me);
   _ = spawnOn 1 (client port me);
-  _ = drain me 2;
+  _ = drain self 2;
   _ = print "shared TCP: request/reply, readiness, EOF and close passed";
   _ = (case Os.read -1 1 of Err _ -> Unit | Ok _ -> error "bad descriptor accepted");
   _ = launch me 64;
-  _ = drain me 64;
+  _ = drain self 64;
   _ = print "IDF TLS: both harts and 64 yielding actors passed";
-  "shared POSIX IO: done".
+  "shared POSIX IO: done").

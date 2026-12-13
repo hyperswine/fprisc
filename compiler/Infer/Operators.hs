@@ -7,6 +7,7 @@ module Infer.Operators
   ( carrierReps,
     headCon,
     checkEqInstances,
+    checkMailboxTypes,
     resolveSites,
     layoutParam,
     prepareVectorEvidence,
@@ -25,6 +26,7 @@ import Compiler.VectorLayout
 import qualified Diagnostic.Syntax as Diag
 import Frontend.Syntax
 import Struct (Sigs)
+import Ownership.Shape (handleTypes)
 import Type.Syntax
 import Infer.State
 import Infer.Elaboration
@@ -155,6 +157,47 @@ checkEqInstances = do
         let new = [x | x <- extra, not (S.member x seen)]
         loop (foldr S.insert seen new) reported' (new ++ rest)
   loop start S.empty (S.toList start)
+
+-- A `Self` is the running actor's own mailbox, so no message may carry one
+-- (typed actors proposal, section 5). Every handle is made, sent to or received
+-- from through a polymorphic name, and the uses of those are recorded: each is
+-- refused when its final type has a mailbox whose messages hold a `Self`.
+-- A closure's captures are not in its type, so a message that is a function is
+-- not looked into; receiving on another actor's mailbox still ends the program.
+checkMailboxTypes :: I ()
+checkMailboxTypes = do
+  uses <- gets iEqInstances
+  byType <- gets iTypeConstructors
+  forM_ [(n, use) | (n, us) <- M.toList uses, use@(_, t, _) <- reverse us, hasMailbox t] $ \(n, (owner, t0, here)) -> do
+    t <- zonk t0
+    case [m | m <- mailboxes t, holdsSelf byType S.empty m] of
+      [] -> pure ()
+      m : _ -> do
+        pm <- prettyT m
+        old <- gets iHere
+        oldOwner <- gets iCurrentOwner
+        modify (\st -> st {iHere = here, iCurrentOwner = owner})
+        report ("use of " ++ takeWhile (/= '@') n ++ ": the message type " ++ pm ++ " holds a Self, which is its actor's own mailbox and may not be sent: send its address, T.address self")
+        modify (\st -> st {iHere = old, iCurrentOwner = oldOwner})
+  where
+    hasMailbox = not . null . mailboxes
+    mailboxes t = [a | TAp (TC h) a <- subterms t, h `elem` handleTypes]
+    subterms t = t : case t of
+      TAp a b -> subterms a ++ subterms b
+      TFn a b -> subterms a ++ subterms b
+      TTupT ts -> concatMap subterms ts
+      TLayout u -> subterms u
+      TRec r -> row r
+      _ -> []
+    row = \case RExt _ u r -> subterms u ++ row r; _ -> []
+    holdsSelf byType seen t = any here' (subterms t)
+      where
+        here' = \case
+          TAp (TC "Self") _ -> True
+          TC n | not (S.member n seen) -> any (holdsSelf byType (S.insert n seen)) (concatMap fieldsOf (M.findWithDefault [] n byType))
+          _ -> False
+    -- a constructor's argument types: its result is the type itself
+    fieldsOf = \case TFn a b -> a : fieldsOf b; _ -> []
 
 -- decide every site once the substitution is final
 resolveSites :: IProf -> Sigs -> TEnv -> I (IM.IntMap OpTarget)

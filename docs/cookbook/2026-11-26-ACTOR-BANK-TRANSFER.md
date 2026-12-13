@@ -9,39 +9,38 @@ Save this block as `bank-transfer.fpr`.
 
 ```fpr
 profile base.
-Actor = use "std/actor".
+T = use "std/typedactor".
 
-Request = Type (Transfer Int | Close).
+Request = Type (Transfer Int (Reply Receipt) | Close (Reply Receipt)).
 Receipt = Type (Approved Int Int | Declined String | Closed).
 
-bank : unsafe Int -> Int -> Int -> Unit .
-bank me checking savings =
-  message = receive me;
-  (from, id, borrowed) = message;
-  request = keep borrowed;
+bank : unsafe Self Request -> Int -> Int -> Unit .
+bank self checking savings =
+  message = T.take self;
+  request = keep message;
   _ = drop message;
   case request of
-    Close -> answer (from, id) Closed
-  | Transfer amount ->
+    Close to -> answer to Closed
+  | Transfer amount to ->
       if amount <= 0 then
-        _ = answer (from, id) (Declined "amount must be positive");
-        bank me checking savings
+        _ = answer to (Declined "amount must be positive");
+        bank self checking savings
       else if amount > checking then
-        _ = answer (from, id) (Declined "insufficient funds");
-        bank me checking savings
+        _ = answer to (Declined "insufficient funds");
+        bank self checking savings
       else
         debit = checking - amount;
         credit = savings + amount;
-        _ = answer (from, id) (Approved debit credit);
-        bank me debit credit.
+        _ = answer to (Approved debit credit);
+        bank self debit credit.
 
-answer : (Int, Int) -> Receipt -> Unit .
-answer address receipt = case Actor.reply address receipt of
+answer : Reply Receipt -> Receipt -> Unit .
+answer to receipt = case T.reply to receipt of
     Ok u -> u
   | Err why -> error "could not send receipt: {why}".
 
-transfer : Int -> Int -> Int -> Unit .
-transfer me service amount = case Actor.call me service (Transfer amount) of
+transfer : Me -> Actor Request -> Int -> Unit .
+transfer me service amount = case T.call me service (Transfer amount) of
     Ok (Approved checking savings) ->
       print "Transfer {amount} approved. Checking={checking}, savings={savings}."
   | Ok (Declined why) -> print "Transfer {amount} declined. {why}."
@@ -50,12 +49,12 @@ transfer me service amount = case Actor.call me service (Transfer amount) of
 
 main : unsafe Unit .
 main =
-  me = myself 0;
-  service = spawn (fn self -> bank self 100 20);
+  me = T.current Unit;
+  service = T.start (fn self -> bank self 100 20);
   _ = transfer me service 30;
   _ = transfer me service 80;
   _ = transfer me service 10;
-  case Actor.call me service Close of
+  case T.call me service Close of
     Ok Closed -> print "Bank closed."
   | Ok _ -> error "unexpected close receipt"
   | Err why -> error "close call failed: {why}".
@@ -75,11 +74,12 @@ Transfer 10 approved. Checking=60, savings=60.
 Bank closed.
 ```
 
-- `spawn` returns the bank's actor ID. The bank receives its own ID
-  as `self` and waits at `receive me`.
-- `Actor.call` sends a tuple containing the caller's ID, a request ID,
-  and the request. `Actor.reply` uses the first two fields to send a
-  matching response. The bank uses `keep` to retain the request before
+- `T.start` returns the bank's address, an `Actor Request`. The bank
+  gets its own mailbox, a `Self Request`, and waits at `T.take self`.
+- Each request has a last field, `Reply Receipt`: where its answer
+  goes. `T.call` takes the constructor without that field, fills it in
+  and waits; `T.reply` answers it. An answer that is not a `Receipt`
+  does not compile. The bank uses `keep` to retain the request before
   releasing the received message with `drop`.
 - The bank owns both balances and handles one request at a time. On
   approval, it carries both updated balances into the next iteration.
@@ -92,4 +92,4 @@ Bank closed.
 The balances live in memory for the duration of the example. For the
 same request and reply pattern in a larger program, see the keeper in
 [examples/swarm.fpr](../../examples/swarm.fpr) and the mailbox helpers
-in [std/actor.fpr](../../std/actor.fpr).
+in [std/typedactor.fpr](../../std/typedactor.fpr).

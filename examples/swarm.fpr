@@ -38,12 +38,12 @@
 # swarm therefore lives in ONE keeper actor for the life of the game, as
 # `Swarm`, and the game's model keeps the keeper's address and the scalars:
 # every tick is a `Step` request answered with the bites and the picture
-# (std/actor call/reply).  The bench threads the same `Swarm` through the
+# (std/typedactor call/reply).  The bench threads the same `Swarm` through the
 # same `tick` by hand, with no actor in the way of the timings.
 profile extbase.
 Term = use "std/term".
 App = use "std/termapp".
-AC = use "std/actor".
+T = use "std/typedactor".
 List = use "std/list".
 S = use "std/string".
 Config = use "std/config".
@@ -63,8 +63,9 @@ Swarm = Type (Records (Vector 1 Mote) | Columns (Vector 1 Int) (Vector 1 Int) (V
 # what one tick answers (nothing owned in it: it travels in a reply)
 Answer = Record { bites : Int, pic : List String, stepUs : Int, biteUs : Int, picUs : Int }.
 # what the keeper is asked: a tick (px py pulse w fieldH), or to free the swarm and end
-Request = Type (Step Int Int Int Int Int | Stop).
-Model = Record { keeper : Int, mode : Int, n : Int, w : Int, h : Int, px : Int, py : Int,
+# (with where its answer goes)
+Request = Type (Step Int Int Int Int Int (Reply Answer) | Stop (Reply Unit)).
+Model = Record { keeper : Actor Request, mode : Int, n : Int, w : Int, h : Int, px : Int, py : Int,
           health : Int, energy : Int, ticks : Int, pulse : Int, frame : List String,
           stepUs : Int, biteUs : Int, picUs : Int, over : Bool }.
 Msg = Type (Tick).
@@ -223,23 +224,20 @@ tickCols px py pulse w fieldH xs ys vxs vys =
 # ---- the keeper: the actor that owns the swarm ------------------------------------
 # It answers one Step per tick and ends on Stop, freeing the swarm.  Unsafe:
 # it loops until told to stop.
-keeper : unsafe Int -> Int -> Swarm -> Unit .
+keeper : unsafe Self Request -> Int -> Swarm -> Unit .
 keeper self mode s =
-  m = receive self;
-  (from, id, q) = m;
-  _ = drop m;
-  case q of
-    Stop -> _ = freeSwarm s; _ = AC.reply (from, id) Unit; Unit
-  | Step px py pulse w fieldH ->
+  case receive self of
+    Stop to -> _ = freeSwarm s; _ = T.reply to Unit; Unit
+  | Step px py pulse w fieldH to ->
       (a, s2) = tick mode px py pulse w fieldH s;
-      _ = AC.reply (from, id) a;
+      _ = T.reply to a;
       keeper self mode s2.
-startKeeper : unsafe Int -> Int -> Int -> Int -> Int .
+startKeeper : unsafe Int -> Int -> Int -> Int -> Actor Request .
 startKeeper mode n w h = spawn (fn self -> keeper self mode (swarmOf mode n w h)).
 
 # ---- the game -------------------------------------------------------------------
 advance : Model -> Model .
-advance m = case AC.call (myself 0) m.keeper (Step m.px m.py m.pulse m.w (m.h - 1)) of
+advance m = case T.call (T.current Unit) m.keeper (Step m.px m.py m.pulse m.w (m.h - 1)) of
     Ok a -> settle m a
   | Err why -> { m | over = True, frame = status m :: "swarm: the keeper did not answer ({why})" :: Nil }.
 settle m a =
@@ -254,7 +252,7 @@ status m =
 
 moveBy dx dy m = { m | px = clamp 0 (m.w * sc - 1) (m.px + dx), py = clamp 0 ((m.h - 1) * sc - 1) (m.py + dy) }.
 # the keeper frees the swarm and ends before the screen goes
-quit m = _ = AC.call (myself 0) m.keeper Stop; (m, App.Quit :: Nil).
+quit m = _ = T.call (T.current Unit) m.keeper Stop; (m, App.Quit :: Nil).
 update ev m = case ev of
     App.Resized w h -> ({ m | w = w, h = h }, Nil)
   | App.Msg Tick -> (if m.over then (m, Nil) else (advance m, Nil))

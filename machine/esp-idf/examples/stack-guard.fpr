@@ -9,17 +9,18 @@
 # that bottom stops the board with a fault instead of letting the writes land
 # in the neighbouring heap block.  `fpr run` then exits 2: the board reset.
 profile base.
+T = use "std/typedactor".
 Probe.deepC : Int -> Int .
 Probe.stackInfo : Unit -> Int .
 
 deep n boss me = _ = Probe.stackInfo Unit; _ = send boss (Probe.deepC n); 0.
 
-main =
-  me = myself 0;
+main = T.withMailbox (fn self ->
+  me = T.address self;
   _ = spawn (deep 32 me);
-  a = receive me;
+  a = receive self;
   _ = print "32 KiB of C frames on an actor stack: fine ({a})";
   _ = spawn (deep 200 me);
-  b = receive me;
+  b = receive self;
   _ = print "200 KiB of C frames: NOT CAUGHT ({b})";
-  "stack-guard: the overrun was not caught".
+  "stack-guard: the overrun was not caught").

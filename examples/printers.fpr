@@ -31,7 +31,7 @@ Sess = Record {sid : Int, expanded : List String, cameras : List String, carePri
 # Public allowlist only. The gateway verifies signatures and gates HTTP/WS/camera;
 # private keys, challenges and bearer sessions never enter the live model.
 Model = Record {printers : List Json.Value, auth : List Json.Value, generated : Int, now : Int,
-         tickUs : Int, lastTick : Int, ticks : Int, sessions : List Sess, demo : Bool, issue : String, care : CareState, careProblem : String}.
+         tickUs : Int, lastTick : Int, ticks : Int, sessions : List Sess, demo : Bool, issue : String, care : Care.CareState, careProblem : String}.
 noSess = { sid = 0, expanded = Nil, cameras = Nil, carePrinter = "", careEditing = "", careNotice = "", cancelling = "", bell = "" }.
 # A job can be cancelled while the printer is connected and reports it running, paused or preparing.
 jobActive p = List.member (text "state" p) ["RUNNING", "PAUSE", "PREPARE"] and text "connection" p == "ONLINE".

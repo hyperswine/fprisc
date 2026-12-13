@@ -15,7 +15,7 @@
 #   5. autodrop covers the `ask` reply (no manual drop below).
 # ============================================================================
 
-T = use "std/typedactor".
+T = use "../std/typedactor".
 
 mklist : unsafe Int -> List String -> List String.
 mklist 0 acc = acc.
@@ -32,7 +32,7 @@ nthS (x :: r) i = nthS r (i - 1).
 
 # ---- 1: the dying sender ----------------------------------------------------
 
-childActor : unsafe Int -> Unit.
+childActor : unsafe Self (Actor (List String, (String, Int), String), Int) -> Unit.
 childActor self =
   m = receive self;
   (parent, k) = m;
@@ -58,12 +58,12 @@ wide12 a b c d e f g h i j k l =
 
 # ---- main -------------------------------------------------------------------
 
-main =
-  me = myself 0;
+main = T.withMailbox (fn self ->
+  me = T.address self;
   a0 = Debug.arcLive 0;
   c = spawn childActor;
   _ = send c (me, 21);
-  r = receive me;
+  r = receive self;
   (items, (tag, n), t) = r;
   _ = print "1 dead-sender read: {len2 items} items, {tag} {n}, '{t}'";
   # ---- 2: keep one field, drop the message, use the kept copy
@@ -72,13 +72,13 @@ main =
   _ = print "2 keep past drop: '{kept}'";
   # ---- 3: serve/ask, reply referencing the request
   e = spawn echoActor;
-  r1 = ask me e (Echo "hello");
+  r1 = ask (T.me self) e (Echo "hello");
   (w1, c1, q1) = r1;
-  r2 = ask me e (Echo "world");
+  r2 = ask (T.me self) e (Echo "world");
   (w2, c2, q2) = r2;
   _ = print "3 serve/ask: {w1} {c1} '{q1}' then {w2} {c2} '{q2}'";
   # ---- 4: the wide call
   _ = print "4 wide12 = {wide12 1 1 1 1 1 1 1 1 1 1 1 1}";
   # ---- 5: arc ledger (r1/r2 drops are autodrop's; only e + c pins remain)
   _ = print "5 arc delta = {Debug.arcLive 0 - a0}";
-  0.
+  0).

@@ -11,7 +11,7 @@ main =
   _ = print double;
   _ = print (fn x -> x + 1);
   _ = print [double, double];
-  _ = print (myself 0);
+  _ = print (myself Unit);
   _ = print (Vector.fromList [0, 1, 2]);
   _ = print (Vector.fromList ["a", "b"]);
   print (Vector.fromList [0 - 1, 2]).

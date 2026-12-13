@@ -9,6 +9,7 @@
 #   5. the errors: a missing file, and a relative path (IDF has no working
 #      directory: paths are absolute)
 unsafe base.
+T = use "std/typedactor".
 File = use "std/file".
 Dir = use "std/file".
 ST = use "std/stream".
@@ -31,8 +32,8 @@ writer i k boss me = if k == 0 then send boss i else
   _ = need (File.appendText "/data/t/w{i}.txt" "line {k} from core {Esp.core Unit}\n");
   writer i (k - 1) boss me.
 
-main =
-  me = myself 0;
+main = T.withMailbox (fn self ->
+  me = T.address self;
   n = boots Unit + 1;
   _ = need (File.writeText "/data/boots" "{n}\n");
   _ = print "boot #{n}: the count lives in /data/boots and survives a reset";
@@ -61,8 +62,8 @@ main =
 
   _ = spawnOn 0 (writer 0 100 me);
   _ = spawnOn 1 (writer 1 100 me);
-  _ = receive me;
-  _ = receive me;
+  _ = receive self;
+  _ = receive self;
   w0 = need (File.lines "/data/t/w0.txt");
   w1 = need (File.lines "/data/t/w1.txt");
   _ = check (List.length w0 == 100 and List.length w1 == 100) "both-core appends: expected 100 lines each";
@@ -78,4 +79,4 @@ main =
   relative = (case File.readText "boots" of Ok _ -> "found?" | Err why -> why);
   _ = print "errors: missing file -> {missing}; relative path -> {relative}";
   _ = check (missing != "found?" and relative != "found?") "errors: expected both to fail";
-  "files: done".
+  "files: done").

@@ -1,9 +1,8 @@
 # ============================================================================
 # typedactor.fpr -- std.typedactor: actors whose messages are typed.
 #
-# The builtins and std/actor call every handle `Int` and let the receiver pick a
-# message's type. Here the type belongs to the mailbox, and a message or a reply
-# of the wrong type does not compile:
+# The type belongs to the mailbox, and a message or a reply of the wrong type does
+# not compile:
 #
 #   Self q     the mailbox the running actor owns: `take` from it
 #   Actor q    an address that accepts `q`: `tell` it, `call` it, `stop` it
@@ -23,8 +22,8 @@
 #
 # At run time a handle is the very word `spawn` returns and a Reply the (caller,
 # id) pair std/actor uses, so both APIs can be mixed: `toInt` goes one way,
-# `unsafeFromInt` the other. A module may not name a function after a builtin, so
-# the verbs differ:
+# `unsafeFromInt` the other. The builtins take the same types; std/actor still says
+# `Int`. A module may not name a function after a builtin, so the verbs differ:
 #
 #   builtin     here         builtin              here
 #   spawn       start        receive              take
@@ -35,10 +34,10 @@
 #   kill        stop         yield                pause
 #   ask         callOrDie    serve                serveEach
 #
-# This is phase T0 of docs/2026-12-02-TYPED-ACTORS-PROPOSAL.md: new names beside
-# the old ones. WHAT THE TYPES DO NOT CATCH YET (docs/2026-12-13-TYPED-ACTORS-T0.md):
-# a Self used outside its own actor, a request answered twice or by an actor it
-# was passed on to, and `Int` code sending to a typed actor.
+# Design: docs/2026-12-02-TYPED-ACTORS-PROPOSAL.md; how to move a program:
+# docs/2026-12-13-TYPED-ACTORS-T3.md. WHAT THE TYPES DO NOT CATCH YET: a Self
+# captured by a function that another actor runs (receiving on it ends the program),
+# and a request answered twice or by an actor it was passed on to.
 # ============================================================================
 
 A = use "actor".
@@ -96,6 +95,11 @@ tell a m = send (Handle.ofActor a) m.
 # a deeply immutable message, shared instead of copied
 tellFrozen : Actor q -> q -> Result Unit String .
 tellFrozen a m = sendFrozen (Handle.ofActor a) m.
+# no room, or an actor that has ended, ends the program (std/actor sendOrDie)
+tellOrDie : Actor q -> q -> Unit .
+tellOrDie a m = case tell a m of
+    Ok u -> u
+  | Err why -> error "typedactor tellOrDie: {why}".
 # waits for room in a full mailbox (std/actor sendSure)
 tellSure : Me -> Actor q -> q -> Result Unit String .
 tellSure self a m = A.sendSureResult (Handle.ofMe self) (Handle.ofActor a) m.

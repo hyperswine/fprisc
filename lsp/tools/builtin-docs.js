@@ -181,22 +181,22 @@ const docs = {
   sendFrozen: 'Share a deeply immutable message with another actor (no copy within a process; a copy across processes). A Vector is refused: move it with sendLinear or copy it with send. Return the enqueue Result.',
   'Debug.arcLive': 'Debug and tests only (ARC amendment A4): the number of entries in the runtime\'s message-lifetime table, an implementation detail Base does not specify. The argument is ignored. fpr commit refuses a module that uses it.',
   receive: 'Wait for a message in the receiving actor mailbox. In AOT, the returned message is borrowed: keep values that must survive dropping the message.',
-  receiveRes: 'Receive a message through the Result-returning mailbox interface. Inspect Ok/Err rather than assuming receipt succeeded.',
+  receiveRes: 'Wait for a message that is itself a Result, and return it as it came.',
   receiveNow: 'Poll the mailbox without blocking. Return Ok message or Err "empty" when no message is queued.',
   receiveFrom: 'Wait for a message from the specified sender, leaving other senders queued. Prefer receiveFromRes when the sender may die.',
   receiveFromRes: 'Wait for a message from the specified sender. Return Ok message, or Err when the sender has died and its queued messages are drained. Other senders remain queued.',
   receiveFromNow: 'Poll for a message from the specified sender without blocking. Return Ok message, Err "empty" while it is alive with no message, or a dead-sender error after its queue drains.',
   receiveUntil: 'Wait for a message from any sender until the deadline (absolute Sys.uptimeMs milliseconds). Return Some message, or None once the deadline has passed. A queued message is taken even when the deadline has already passed; the wait parks, it never polls.',
   receiveFromUntil: 'Wait for a message from the specified sender until the deadline (absolute Sys.uptimeMs milliseconds), leaving other senders queued. Return Ok message, Err "deadline" once the deadline has passed, or a dead-sender error after its queue drains.',
-  spawn: 'Start an actor with an entry function that receives its own actor ID; return the new actor ID.',
-  spawnOn: 'Start an actor on the requested hart, passing its actor ID to the entry function.',
+  spawn: 'Start an actor: the function gets the new actor\'s own mailbox, a `Self q`, and the caller its address, an `Actor q`, where `q` is the type of the messages it takes.',
+  spawnOn: 'Start an actor on the requested hart, passing its own mailbox to the entry function; return its address.',
   spawnCap: 'Start an actor with mailbox mode and capacity, then its entry function. Mode 0 is a fixed ring; mode 1 allows growth.',
   spawnCapOn: 'Start an actor with hart, mailbox mode, capacity and entry function. Mode 0 is fixed; mode 1 allows growth.',
-  spawnHeap: 'Start an actor with an explicit heap grant in bytes and an entry function. Return Ok actor ID or Err if admission fails.',
-  myself: 'Return the current actor ID; conventionally called with 0.',
+  spawnHeap: 'Start an actor with an explicit heap grant in bytes and an entry function. Return Ok with its address or Err if admission fails.',
+  myself: 'The running actor, as a `Me`: able to wait for an answer, with no mailbox type. `main` takes a mailbox with std/typedactor\'s `withMailbox`.',
   myPid: 'Return the current process ID; conventionally called with 0.',
   yield: 'Yield execution so another ready actor can run.',
-  kill: 'Stop the actor with the supplied actor ID.',
+  kill: 'Stop the actor at this address.',
   drop: 'Release a received/owned value when it is no longer needed. Do not reuse a linear value after dropping it.',
   keep: 'Retain a value beyond its current borrowed lifetime, for example before dropping a received message.',
   hartId: 'Return the current hardware worker (hart) index.',
@@ -381,7 +381,7 @@ const pvectors = {
 module.exports = function describe(name, profile) {
   if (profile === 'sol') {
     if (/^spawn(Cap(On)?|On)$/.test(name)) return 'Start a Sol actor using the supplied entry function. The VM accepts but ignores hart placement and mailbox capacity/mode; its actor queues are unbounded.';
-    if (name === 'spawnHeap') return 'Start a Sol actor. The heap grant is accepted but not enforced by the VM; admission returns Ok actor ID.';
+    if (name === 'spawnHeap') return 'Start a Sol actor. The heap grant is accepted but not enforced by the VM; admission returns Ok with its address.';
     if (name === 'Sys.memInfo') return 'Return eight zeros in the Sol compatibility shim; AOT buddy-memory accounting is not implemented by the VM.';
     if (name === 'Sys.loop') return 'Call step with the current state until it returns (False, next); return that final state. Sol uses garbage collection rather than AOT scratch arenas.';
     if (name === 'heapUsed') return 'Return zero in Sol: the VM uses garbage collection rather than an AOT actor pool.';

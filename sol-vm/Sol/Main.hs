@@ -40,6 +40,8 @@ import qualified Diagnostic.Render as SourceDiagnostic
 import Frontend.Parser (immediateMarker)
 import GHC.IO.Encoding (setLocaleEncoding)
 import Infer (builtinLinShapes, builtinLinShapesFor)
+import Infer.Builtins (receiveLinShapes)
+import Infer.Handles (oldHandleNote)
 import Infer.Result
 import Infer.Session (CheckedDefinitions)
 import Sol.Specialize (specializeFunctions)
@@ -532,11 +534,12 @@ compilePreparedSession session path src ptops utops expanded trusted = do
   cacheOff <- (== Just "0") <$> lookupEnv "SOL_CACHE"
   noSafety <- (== Just "1") <$> lookupEnv "SOL_NO_SAFETY"
   envNoTypes <- (== Just "1") <$> lookupEnv "SOL_NOTYPES"
-  options <- mapM lookupEnv ["SOL_NOTYPES", "SOL_NO_SAFETY", "FPR_HOME", "FPR_PATH", "FPR_NO_SPEC"]
+  options <- mapM lookupEnv ["SOL_NOTYPES", "SOL_NO_SAFETY", "FPR_HOME", "FPR_PATH", "FPR_NO_SPEC", "FPR_UNTYPED_ACTORS"]
   let pragmaNoTypes = any ("sol:notypes" `isPrefixOf`) (map (dropWhile (`elem` "# \t")) (take 20 (lines src)))
       libEligible = nLib > 0 && not cacheOff && libMode /= Just "0" && mode /= Just "0" && not noSafety && not envNoTypes && not pragmaNoTypes
+  intNames <- readIORef intHandleNames
   digest <- if not libEligible then pure "" else do
-    h <- Digest.hash (BL.toStrict (Bin.encode (libPart, S.toList trusted)))
+    h <- Digest.hash (BL.toStrict (Bin.encode (libPart, S.toList trusted, S.toList intNames)))
     pure (concatMap (\w -> let x = showHex w "" in if length x < 2 then '0' : x else x) (BS.unpack h))
   let opts = map (maybe "" id) options
       full = compileScript SliceNone path src ptops utops expanded trusted
@@ -826,6 +829,10 @@ compileScriptSession session report slicing mLibShapes path src ptopsAll0 utops 
       noTypes = envNoTypes || pragmaNoTypes
   when pragmaNoTypes $ note "[sol] types: skipped (# sol:notypes pragma)"
   showTypes <- (== Just "1") <$> lookupEnv "SOL_TYPES"
+  untypedActors <- (== Just "1") <$> lookupEnv "FPR_UNTYPED_ACTORS"
+  intNames <- readIORef intHandleNames
+  let preludeNames = S.fromList [n | TBind n _ _ _ <- ptops]
+      keepsInt = if untypedActors then Nothing else Just (\n -> S.member n preludeNames || S.member n intNames)
   candidateRef <- newIORef Nothing
   (combined, linsigs) <-
     if noTypes
@@ -835,8 +842,8 @@ compileScriptSession session report slicing mLibShapes path src ptopsAll0 utops 
         -- Floats are F64 as native has them (docs/2026-11-27-SOL-F64.md);
         -- mixing Int and F64 is a type error, in scripts and the REPL alike.
         let (result, candidate, reused) = case session of
-              Nothing -> (inferResult sigs structs checkedTops, Nothing, 0)
-              Just _ -> inferSession previous sigs structs checkedTops
+              Nothing -> (inferResult keepsInt sigs structs checkedTops, Nothing, 0)
+              Just _ -> inferSession keepsInt previous sigs structs checkedTops
             terrs0=inferenceDiagnostics result
             notes0=inferenceNotes result
             holes0=inferenceHoles result
@@ -858,6 +865,7 @@ compileScriptSession session report slicing mLibShapes path src ptopsAll0 utops 
           Editor.diagnostics report "type-error" terrs
           diagnostic "=== TYPE ERRORS ==="
           mapM_ (diagnostic . ("  * " ++)) (anchoredDiagnostics terrs)
+          mapM_ diagnostic (oldHandleNote (anchoredDiagnostics terrs))
           exitFailure
         -- non-fatal inference findings (refutable block lets in 0.18)
         mapM_ (diagnostic . ("warning: " ++)) (anchoredDiagnostics (inferenceWarnings result))
@@ -925,6 +933,7 @@ compileScriptSession session report slicing mLibShapes path src ptopsAll0 utops 
   -- signatures in the same priority order as the native frontend.
   let li0 = buildLinInfo tops
       li = li0 {liSigs = liSigs li0 `M.union` M.fromList linsigs
+                          `M.union` (if untypedActors then M.empty else receiveLinShapes (liLinTys li0))
                           `M.union` builtinLinShapes (liLinTys li0)
                           `M.union` builtinLinShapesFor solBuiltins (liLinTys li0)}
       linearity = checkLinearity li tops

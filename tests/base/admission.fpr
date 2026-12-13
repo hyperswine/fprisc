@@ -1,5 +1,5 @@
 unsafe program.
-A = use "../../std/actor".
+T = use "../../std/typedactor".
 Probe.failNext : Int -> Unit .
 Probe.denials : Unit -> Int .
 Probe.pauseNext : Int -> Int -> Unit .
@@ -10,47 +10,47 @@ must (Err why) = error why.
 refused (Err "fixed heap: admission denied") = True.
 refused _ = False.
 freeKiB u = case Sys.memInfo 0 of _ :: n :: _ -> n | _ -> error "memInfo".
-failed me phase =
+failed self phase =
   before = Sys.actLive 0;
   _ = Probe.failNext phase;
-  r = A.spawnWithHeap 1048576 (worker (20, 22) me);
+  r = T.startHeap 1048576 (worker (20, 22) (T.address self));
   after = Sys.actLive 0;
-  refused r and before == after and (case receiveNow me of Err _ -> True | Ok _ -> False).
-round me n = case n == 0 of True -> True | False -> failed me 1 and failed me 2 and failed me 3 and failed me 4 and failed me 5 and failed me 6 and round me (n - 1).
+  refused r and before == after and (case receiveNow self of Err _ -> True | Ok _ -> False).
+round self n = case n == 0 of True -> True | False -> failed self 1 and failed self 2 and failed self 3 and failed self 4 and failed self 5 and failed self 6 and round self (n - 1).
 cancelWorker boss phase self =
-  _ = Probe.pauseNext boss phase;
+  _ = Probe.pauseNext (T.toInt boss) phase;
   _ = case phase >= 7 of True -> Probe.forceQueue Unit | False -> Unit;
-  _ = A.spawnWithHeap 1048576 (worker (20, 22) boss);
-  _ = send boss False;
+  _ = T.startHeap 1048576 (worker (20, 22) boss);
+  _ = send boss (0, 0);
   Unit.
-cancelOne me phase =
+cancelOne self phase =
   before = Sys.actLive 0;
-  a = spawn (cancelWorker me phase);
-  _ = receive me;
+  a = spawn (cancelWorker (T.address self) phase);
+  _ = receive self;
   _ = kill a;
-  _ = receiveFromRes me a;
+  _ = receiveFromRes self a;
   _ = Sys.sleepUs (if phase >= 7 then 3200000 else 20000);
   after = Sys.actLive 0;
-  before == after and (case receiveNow me of Err _ -> True | Ok _ -> False).
-main =
-  me = myself 0;
+  before == after and (case receiveNow self of Err _ -> True | Ok _ -> False).
+main = T.withMailbox (fn self ->
+  me = T.address self;
   # Warm reserve caches, then repeated refusals must reuse the same reserve.
-  warm = round me 1;
-  _ = receiveNow me;
+  warm = round self 1;
+  _ = receiveNow self;
   _ = Sys.sleepUs 20000;
   before = freeKiB Unit;
-  checks = round me 50;
-  _ = receiveNow me;
+  checks = round self 50;
+  _ = receiveNow self;
   _ = Sys.sleepUs 20000;
   after = freeKiB Unit;
-  a = must (A.spawnWithHeap 131072 (worker (20, 22) me));
-  (x, y) = receiveFrom me a;
-  _ = receiveFromRes me a;
+  a = must (T.startHeap 131072 (worker (20, 22) me));
+  (x, y) = receiveFrom self a;
+  _ = receiveFromRes self a;
   _ = Sys.sleepUs 20000;
   cancelFree0 = freeKiB Unit;
-  cancelled = cancelOne me 1 and cancelOne me 2 and cancelOne me 3 and cancelOne me 4 and cancelOne me 5 and cancelOne me 6 and cancelOne me 7 and cancelOne me 8;
+  cancelled = cancelOne self 1 and cancelOne self 2 and cancelOne self 3 and cancelOne self 4 and cancelOne self 5 and cancelOne self 6 and cancelOne self 7 and cancelOne self 8;
   cancelFree1 = freeKiB Unit;
   cancelReturned = cancelFree1 + 512 >= cancelFree0;
   count = Probe.denials Unit;
   verdict = if cancelled and cancelReturned and warm and checks and after >= before and x + y == 42 and count == 306 then "HOLDS" else "FAILED";
-  print "admission: rollback={checks} cancelled={cancelled} cancel-returned={cancelReturned} memory={before}/{after} refusals={count} next={x + y} {verdict}".
+  print "admission: rollback={checks} cancelled={cancelled} cancel-returned={cancelReturned} memory={before}/{after} refusals={count} next={x + y} {verdict}").

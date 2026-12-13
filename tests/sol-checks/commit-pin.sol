@@ -67,7 +67,7 @@ pinOf out = case List.filter (fn l -> Str.contains "use: Lib resolves to" l) (St
   _ = H.writeFile "{w6}/e.fpr" (text "share : Int -> Int -> Result Unit String .\nshare a x = sendArc a x.\n");
   (c13, o13) = fpr root w6 env ["commit","e.fpr"];
   _ = expect "a removed builtin alias is refused, naming the new one" (c13 != 0 and Str.contains "unbound name: sendArc" o13 and Str.contains "write sendFrozen" o13) o13;
-  _ = replace "{w6}/e.fpr" "share : Int -> Int -> Result Unit String .\nshare a x = sendFrozen a x.\n";
+  _ = replace "{w6}/e.fpr" "share : Actor Int -> Int -> Result Unit String .\nshare a x = sendFrozen a x.\n";
   (c14, o14) = fpr root w6 env ["commit","e.fpr"];
   _ = expect "the new name commits" (c14 == 0 and Str.contains "first version" o14) o14;
   # 6b. a debug-only builtin (Debug.arcLive, ARC amendment A4) reports

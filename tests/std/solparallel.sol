@@ -1,5 +1,6 @@
 L = use "std/list".
 V = use "std/vector".
+T = use "std/typedactor".
 choose a b = if a.score >= b.score then a else b.
 score x = {score=x % 11,index=x}.
 mark x = if x % 128 == 0 then "[{x}]" else "".
@@ -23,7 +24,7 @@ main =
     ["fail"] -> _ = L.parMap (fn x -> if x == 130 then error "parallel callback failed" else x) xs; Unit
   | ["recover"] ->
       dying = spawn failWorker;
-      _ = case receiveFromRes (myself 0) dying of Err why -> Unit | Ok msg -> error "missing failure";
+      _ = T.withMailbox (fn self -> case receiveFromRes self dying of Err why -> Unit | Ok msg -> error "missing failure");
       _ = check (V.parMapReduce score choose z (Vector.Lin.fromList xs) == score 10);
       print "Sol parallel recovered"
   | _ -> print "Sol parallel collections agree".

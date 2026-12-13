@@ -13,17 +13,17 @@
 # rather than rendered from raw bits (it segfaulted before), while a nominal whose
 # float fields are all declared F64/F32, nested or not, still prints.
 H = use "helpers".
-fixture = "profile base.\nP = Type (P F64 Int | Q Int).\nW a = Type (W a F64 F32 a).\n" +
+fixture = "profile base.\nT = use \"std/typedactor\".\nP = Type (P F64 Int | Q Int).\nW a = Type (W a F64 F32 a).\n" +
   "echo parent me = case receiveRes me of\n    Ok v -> send parent (Ok v)\n  | Err why -> send parent (Err why).\n" +
-  "main =\n  me = myself 0;\n  child = spawn (echo me);\n  w = W 1 0.5 (F32.ofF64 0.25) 2;\n" +
-  "  _ = send child (Ok [P 2.5 3, Q 4]);\n  case receiveRes me of\n    Ok [P a b, Q c] -> (case w of W x f g y -> print ((case F64.toInt (a * 2.0) of Some n -> n | None -> 0) + b + c + x + y))\n  | _ -> print 0.\n".
-walk = "profile base.\nP = Type (P F64 Int | Q Int).\nW a = Type (W a F64 F32 a).\n" +
+  "main = T.withMailbox (fn self ->\n  me = T.address self;\n  child = spawn (echo me);\n  w = W 1 0.5 (F32.ofF64 0.25) 2;\n" +
+  "  _ = send child (Ok [P 2.5 3, Q 4]);\n  case receiveRes self of\n    Ok [P a b, Q c] -> (case w of W x f g y -> print ((case F64.toInt (a * 2.0) of Some n -> n | None -> 0) + b + c + x + y))\n  | _ -> print 0).\n".
+walk = "profile base.\nT = use \"std/typedactor\".\nP = Type (P F64 Int | Q Int).\nW a = Type (W a F64 F32 a).\n" +
   "echo parent me = case receiveRes me of\n    Ok v -> send parent (Ok v)\n  | Err why -> send parent (Err why).\n" +
-  "main =\n  me = myself 0;\n  child = spawn (echo me);\n  big = P (I64.toF64Bits (I64.truncN 1099511631872)) 7;\n" +
+  "main = T.withMailbox (fn self ->\n  me = T.address self;\n  child = spawn (echo me);\n  big = P (I64.toF64Bits (I64.truncN 1099511631872)) 7;\n" +
   "  ws = [W 1 (0.0 - 1.5) (F32.ofF64 0.25) 2, W 3 2.0e300 (F32.ofF64 (0.0 - 0.5)) 4];\n" +
-  "  _ = send child (Ok (big, ws, [P 2.5 3, Q 4]));\n  case receiveRes me of\n    Ok (b, w2, xs) ->\n" +
+  "  _ = send child (Ok (big, ws, [P 2.5 3, Q 4]));\n  case receiveRes self of\n    Ok (b, w2, xs) ->\n" +
   "      _ = print xs;\n      _ = print w2;\n      _ = print (b == big);\n      _ = print (w2 == ws);\n" +
-  "      _ = print (P 0.0 1 == P (0.0 - 0.0) 1);\n      print (P (0.0 / 0.0) 1 == P (0.0 / 0.0) 1)\n  | Err why -> print why.\n".
+  "      _ = print (P 0.0 1 == P (0.0 - 0.0) 1);\n      print (P (0.0 / 0.0) 1 == P (0.0 / 0.0) 1)\n  | Err why -> print why).\n".
 refused = [("listfield","profile base.\nQ = Type (Q (List F64) Int).\nmain = print (Q [1.5, 2.5] 3).\n"),
   ("param","profile base.\nB a = Type (B a Int).\nmain = print (B 1.5 2).\n"),
   ("nested","profile base.\nQ = Type (Q (List F64) Int).\nR = Type (R Q).\nmain = print (R (Q [1.5] 3)).\n")].

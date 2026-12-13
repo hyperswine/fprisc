@@ -4,7 +4,7 @@ unsafe extbase.
 MV = use "std/mvu".
 Live = use "std/livereload".
 O = use "std/os".
-AC = use "std/actor".
+T = use "std/typedactor".
 ok result = case result of Ok value -> value | Err why -> error why.
 bindings : Int -> Result {op : Int -> Int} String .
 bindings table = case Live.function table "mathOp" of
@@ -31,7 +31,7 @@ done model = "calculator: total={model.total} refused={model.refused}".
 input me =
   (sender, request) = receive me;
   _ = send sender (poll Unit);
-  _ = AC.boundary me Unit;
+  _ = T.pause me;
   input me.
 poll unit = case O.ready 0 of
     False -> (0, 0, 0)
@@ -39,11 +39,11 @@ poll unit = case O.ready 0 of
       Err why -> (1, 113, 0)
     | Ok text -> case strlen text == 0 of True -> (1, 113, 0) | False -> (1, charAt text 0, 0).
 main =
-  renderer = spawn MV.textRender;
+  renderer = T.start (fn self -> MV.textRender (Handle.ofSelf self));
   keyboard = spawn input;
-  cfg = {mt = 0, tick = 200000, input = keyboard, render = renderer};
+  cfg = {mt = 0, tick = 200000, input = T.toInt keyboard, render = T.toInt renderer};
   app = MV.MApp init update key statics vals done subs;
-  result = Live.run (myself 0) cfg app {name = "math", bind = bindings};
+  result = Live.run (Handle.ofMe (T.current Unit)) cfg app {name = "math", bind = bindings};
   _ = kill keyboard;
   _ = kill renderer;
   print (ok result).

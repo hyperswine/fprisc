@@ -8,6 +8,7 @@ S = use "std/string".
 O = use "std/option".
 F = use "std/file".
 A = use "std/actor".
+TA = use "std/typedactor".
 C = use "std/clock".
 PT = use "printertelemetry".
 M = use "std/sortedmap".
@@ -19,6 +20,8 @@ CareState = Record {schema : Int, rev : Int, next : Int, tasks : List CareTask, 
 CareBox = Record {states : List CareState}.
 stateCodec = @CareBox.states.
 CareRequest = Type (Read | Change String String String Int String).
+# a request and where its answer goes
+CareAsked = Type (Asked CareRequest (Reply CareReply)).
 CareReply = Record {state : CareState, problem : String, notice : String, saved : Bool}.
 empty = {schema = 1, rev = 0, next = 1, tasks = Nil, issues = Nil, attempts = Nil, history = Nil}.
 text key value = O.withDefault "" (O.andThen J.asString (J.field key value)).
@@ -149,10 +152,10 @@ start path printers =
   loaded = open path now printers;
   state = case loaded of Ok value -> value | Err _ -> initial now printers;
   problem = case loaded of Ok _ -> "" | Err why -> why;
-  A.spawnWith (A.Static 16) (fn me ->
+  TA.startWith (A.Static 16) (fn me ->
     _ = Sys.loop {state = state, problem = problem} (fn current ->
       message = receive me;
-      (sender, requestId, borrowed) = message;
+      (borrowed, to) = case message of Asked request reply -> (request, reply);
       request = keep borrowed;
       _ = drop message;
       (next, reply) = case request of
@@ -162,8 +165,8 @@ start path printers =
           (case result of Err why -> (current, {state = current.state, problem = current.problem, notice = why, saved = False}) | Ok state ->
             case save path state of Err why -> (current, {state = current.state, problem = current.problem, notice = why, saved = False}) | Ok _ ->
               ({current | state = state}, {state = state, problem = "", notice = "Saved to the workshop log · entry #{state.rev}.", saved = True}));
-      _ = A.reply (sender, requestId) reply;
+      _ = TA.reply to reply;
       (True, next)); Unit).
 unavailable = {state = empty, problem = "Maintenance log service is unavailable. Logging is disabled; printer telemetry can continue.", notice = "Could not confirm the save. Review history before retrying.", saved = False}.
-get actor = case A.callWithin 2000 (myself 0) actor Read of Ok reply -> reply | Err _ -> unavailable.
-change actor action printer target revision raw = case A.callWithin 5000 (myself 0) actor (Change action printer target revision raw) of Ok reply -> reply | Err _ -> unavailable.
+get actor = case TA.callWithin 2000 (TA.current Unit) actor (Asked Read) of Ok reply -> reply | Err _ -> unavailable.
+change actor action printer target revision raw = case TA.callWithin 5000 (TA.current Unit) actor (Asked (Change action printer target revision raw)) of Ok reply -> reply | Err _ -> unavailable.

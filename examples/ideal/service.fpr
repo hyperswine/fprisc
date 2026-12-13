@@ -51,15 +51,15 @@ method "GET" actor _ _ req = get actor req.
 method "PUT" actor _ _ req = put actor req.
 method "POST" _ workers listener req = post req.path workers listener req.
 method _ _ _ _ _ = Http.text 405 "method not allowed\n".
-get actor req | String.startsWith "/kv/" req.path = ask (myself 0) actor (Get (keyOf req)) |> getReply (keyOf req).
-get actor req | req.path == "/keys" = ask (myself 0) actor Keys |> keysReply.
+get actor req | String.startsWith "/kv/" req.path = ask (T.current Unit) actor (Get (keyOf req)) |> getReply (keyOf req).
+get actor req | req.path == "/keys" = ask (T.current Unit) actor Keys |> keysReply.
 get _ req = missing req.
 put actor req | String.startsWith "/kv/" req.path and strlen (keyOf req) > 0 =
-  _ = ask (myself 0) actor (Put (keyOf req) req.body);
+  _ = ask (T.current Unit) actor (Put (keyOf req) req.body);
   Http.text 201 "stored {keyOf req}\n".
 put _ _ = Http.text 404 "PUT /kv/<key>\n".
 post "/digests" workers _ req = digests workers req.body.
-post "/shutdown" _ listener _ = _ = stopAfter (myself 0) listener; Http.text 200 "shutting down\n".
+post "/shutdown" _ listener _ = _ = stopAfter (T.anyMe (T.current Unit)) listener; Http.text 200 "shutting down\n".
 
 post _ _ _ req = missing req.
 
@@ -67,12 +67,12 @@ post _ _ _ req = missing req.
 # actor has ENDED, so the reply is written and the connection closed before
 # the accept loop fails and the program returns. Stopping inside the handler
 # raced the reply against the exit (seen once on Linux CI).
-stopAfter : Int -> Tcp.Listener -> Unit .
+stopAfter : AnyActor -> Tcp.Listener -> Unit .
 stopAfter conn listener = _ = spawn (fn self -> _ = awaitEnd self conn; Tcp.stop listener); Unit.
 # the connection's actor never messages its watcher, so the first receive
 # answers only when that actor has ended (the "dead actor" refusal)
-awaitEnd : Int -> Int -> Unit .
-awaitEnd self a = case receiveFromRes self a of Ok m -> _ = drop m; Unit | Err _ -> Unit.
+awaitEnd : Self Unit -> AnyActor -> Unit .
+awaitEnd self a = case receiveFromRes self (Handle.toActor (Handle.ofAny a)) of Ok _ -> Unit | Err _ -> Unit.
 
 # Configuration validation is a Result; this internal API carries its invariant.
 digests : (workers : Int | workers >= 1) -> String -> {status : Int, headers : List (String, String), body : String} .
@@ -95,7 +95,7 @@ listening log _ workers (Ok listener) =
   _ = Log.info log "listening" [("port", str (Tcp.port listener)), ("workers", str workers)];
   _ = print "ready {Tcp.port listener}";
   why = Http.serve listener (logged log (route actor workers listener));
-  n = ask (myself 0) actor Count;
+  n = ask (T.current Unit) actor Count;
   _ = Log.info log "stopped" [("keys", str n), ("accept", why)];
   0.
 configured (Ok s) = run s.

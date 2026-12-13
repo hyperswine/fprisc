@@ -318,7 +318,7 @@ hardware floating-point extensions and incompatible ABI libraries. The
 host driver validates frame bounds, checksum and sequence; local negative
 checks cover unavailable services, missing files and escaping paths/symlinks.
 
-`tests/tangnano20k_unavailable.fpr` deliberately calls `myself 0`. Its expected
+`tests/tangnano20k_unavailable.fpr` deliberately calls `myself Unit`. Its expected
 result is a named panic and `FPR EXIT 1`; the normal runner must reject it,
 confirming that an actor stub cannot pass as a successful program. This check
 also passed on the physical RV64 board: `Base: myself unavailable`, failing

@@ -1,6 +1,7 @@
 # bigint.fpr -- v1.0 exact Int bignum promotion (T_BIGINT).
 profile base.
 
+T = use "../std/typedactor".
 expect : String -> String -> String -> Unit .
 expect name got want | got == want = print "ok {name}".
 expect name got want = error "FAIL {name}: [{got}] vs [{want}]".
@@ -24,13 +25,13 @@ echo parent me = case receiveRes me of
   | Err why -> send parent (Err why).
 
 roundTrip : Int -> String .
-roundTrip v =
-  me = myself 0;
+roundTrip v = T.withMailbox (fn self ->
+  me = T.address self;
   child = spawn (echo me);
   _ = send child (Ok (v, [v, 0 - v]));
-  case receiveRes me of
+  case receiveRes self of
     Ok (x, xs) -> "{x == v} {xs}"
-  | Err why -> why.
+  | Err why -> why).
 
 main =
   mx = 2 ^ 62 - 1;

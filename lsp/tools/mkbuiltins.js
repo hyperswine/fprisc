@@ -3,6 +3,7 @@
 // COMPILER'S OWN TYPE TABLES, which is the only source that cannot go stale:
 //
 //   compiler/Infer/Builtins.hs builtinEnv         -> the .fpr surface
+//   compiler/Infer/Handles.hs  typedHandles       -> the actor verbs, in both
 //   sol-vm/Sol/Infer.hs        strict over legacy -> the .sol surface
 //   sol-vm/Sol/Preamble.hs     the record defs    -> the .sol prelude (Str/List/...)
 //
@@ -90,8 +91,13 @@ function renderType(src) {
     if (t === 'tcon') {
       const n = (toks[p++] || '""').replace(/"/g, '');
       const xs = ty();
-      return [n, ...(Array.isArray(xs) ? xs : [xs])].join(' ');
+      return [n, ...(Array.isArray(xs) ? xs : [xs]).map(x => (/ /.test(x) && !/^\(/.test(x) ? `(${x})` : x))].join(' ');
     }
+    // the names typedHandles (compiler/Infer/Handles.hs) gives its repeated types
+    if (t === 'self' || t === 'actor') return `${t === 'self' ? 'Self' : 'Actor'} ${TVNAME[+toks[p++]]}`;
+    if (t === 'result') return `Result ${arg()} String`;
+    if (t === 'body') return `(Self a -> b) -> ${ty()}`;
+    if (t === 'sending') return 'Actor a -> a -> Result Unit String';
     if (ATOM[t]) return ATOM[t];
     throw new Error(`Unknown compiler type atom: ${t}`);
   }
@@ -364,6 +370,7 @@ function docProse(dirs) {
 const infer = fs.readFileSync(path.join(root, 'compiler/Infer/Builtins.hs'), 'utf8');
 const solInfer = fs.readFileSync(path.join(root, 'sol-vm/Sol/Infer.hs'), 'utf8');
 const preamble = fs.readFileSync(path.join(root, 'sol-vm/Sol/Preamble.hs'), 'utf8');
+const handles = readTable(fs.readFileSync(path.join(root, 'compiler/Infer/Handles.hs'), 'utf8'), 'typedHandles');
 const prose = docProse([path.join(root, 'docs/archive'), path.join(root, 'docs')]);
 
 const entries = {};
@@ -384,6 +391,15 @@ function put(e, profile, section) {
   if (!entry.doc) entry.doc = doc;
   entries[e.name] = entry;
 }
+// the actor verbs first: a program sees these types, not the Int ones the
+// other tables still hold for the prelude and FPR_UNTYPED_ACTORS=1
+const untyped = new Set(readTable(infer, 'builtinEnv').map(e => e.name));
+const solNames = new Set(readSolTable(solInfer).map(e => e.name));
+for (const e of handles) {
+  if (!untyped.has(e.name)) throw new Error(`typedHandles names ${e.name}, which is not a builtin`);
+  put(e, 'fpr', 'FP-RISC builtins (compiler/Infer/Handles.hs)');
+  if (solNames.has(e.name)) put(e, 'sol', 'Sol builtins (compiler/Infer/Handles.hs)');
+}
 for (const e of readTable(infer, 'builtinEnv')) put(e, 'fpr', 'FP-RISC builtins (compiler/Infer/Builtins.hs)');
 for (const e of readTable(infer, "builtinCons'")) { put(e, 'fpr', 'Constructors'); put(e, 'sol', 'Constructors'); }
 for (const e of readSolTable(solInfer)) put(e, 'sol', 'Sol builtins (sol-vm/Sol/Infer.hs)');
@@ -395,8 +411,9 @@ for (const e of readDecls(preambleLines(preamble), 'Sol prelude (sol-vm/Sol/Prea
   put(e, 'sol', e.section);
 }
 try {
-  // the Base prelude is core/builtin.fpr (loaded first) plus core/prelude.fpr
-  for (const part of ['core/builtin.fpr', 'core/prelude.fpr']) {
+  // the Base prelude is core/builtin.fpr (loaded first) plus core/prelude.fpr;
+  // core/typed-handles.fpr's definitions replace the prelude's
+  for (const part of ['core/typed-handles.fpr', 'core/builtin.fpr', 'core/prelude.fpr']) {
     const file = path.join(root, part);
     if (!fs.existsSync(file)) continue;
     const label = `FP-RISC prelude (${part})`;

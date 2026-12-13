@@ -45,7 +45,7 @@ main = case P.args Unit of
       watcher = case Os.watchOpen Unit of Ok id -> id | Err why -> error why;
       _ = case Os.watchArmEvents watcher Nil 3000000 of Ok _ -> Unit | Err why -> error why;
       _ = Host.track Unit;
-      _ = spawn (fn child -> Host.park child);
+      _ = spawn (fn child -> Host.park (Handle.ofSelf child));
       _ = Sys.sleepUs 20000;
       7
   | ["exec"] -> (case Os.exec ["/bin/false"] of Err _ -> 7 | _ -> 6)

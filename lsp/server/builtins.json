@@ -1,4 +1,336 @@
 {
+ "spawn": {
+  "sig": "spawn : (Self a -> b) -> Actor a",
+  "section": "FP-RISC builtins (compiler/Infer/Handles.hs)",
+  "doc": "Start an actor: the function gets the new actor's own mailbox, a `Self q`, and the caller its address, an `Actor q`, where `q` is the type of the messages it takes.",
+  "profile": "both",
+  "variants": {
+   "fpr": {
+    "sig": "spawn : (Self a -> b) -> Actor a",
+    "doc": "Start an actor: the function gets the new actor's own mailbox, a `Self q`, and the caller its address, an `Actor q`, where `q` is the type of the messages it takes.",
+    "section": "FP-RISC builtins (compiler/Infer/Handles.hs)"
+   },
+   "sol": {
+    "sig": "spawn : (Self a -> b) -> Actor a",
+    "doc": "Start an actor: the function gets the new actor's own mailbox, a `Self q`, and the caller its address, an `Actor q`, where `q` is the type of the messages it takes.",
+    "section": "Sol builtins (compiler/Infer/Handles.hs)"
+   }
+  }
+ },
+ "spawnOn": {
+  "sig": "spawnOn : Int -> (Self a -> b) -> Actor a",
+  "section": "FP-RISC builtins (compiler/Infer/Handles.hs)",
+  "doc": "Start an actor on the requested hart, passing its own mailbox to the entry function; return its address.",
+  "profile": "both",
+  "variants": {
+   "fpr": {
+    "sig": "spawnOn : Int -> (Self a -> b) -> Actor a",
+    "doc": "Start an actor on the requested hart, passing its own mailbox to the entry function; return its address.",
+    "section": "FP-RISC builtins (compiler/Infer/Handles.hs)"
+   },
+   "sol": {
+    "sig": "spawnOn : Int -> (Self a -> b) -> Actor a",
+    "doc": "Start a Sol actor using the supplied entry function. The VM accepts but ignores hart placement and mailbox capacity/mode; its actor queues are unbounded.",
+    "section": "Sol builtins (compiler/Infer/Handles.hs)"
+   }
+  }
+ },
+ "spawnCap": {
+  "sig": "spawnCap : Int -> Int -> (Self a -> b) -> Actor a",
+  "section": "FP-RISC builtins (compiler/Infer/Handles.hs)",
+  "doc": "Start an actor with mailbox mode and capacity, then its entry function. Mode 0 is a fixed ring; mode 1 allows growth.",
+  "profile": "both",
+  "variants": {
+   "fpr": {
+    "sig": "spawnCap : Int -> Int -> (Self a -> b) -> Actor a",
+    "doc": "Start an actor with mailbox mode and capacity, then its entry function. Mode 0 is a fixed ring; mode 1 allows growth.",
+    "section": "FP-RISC builtins (compiler/Infer/Handles.hs)"
+   },
+   "sol": {
+    "sig": "spawnCap : Int -> Int -> (Self a -> b) -> Actor a",
+    "doc": "Start a Sol actor using the supplied entry function. The VM accepts but ignores hart placement and mailbox capacity/mode; its actor queues are unbounded.",
+    "section": "Sol builtins (compiler/Infer/Handles.hs)"
+   }
+  }
+ },
+ "spawnCapOn": {
+  "sig": "spawnCapOn : Int -> Int -> Int -> (Self a -> b) -> Actor a",
+  "section": "FP-RISC builtins (compiler/Infer/Handles.hs)",
+  "doc": "Start an actor with hart, mailbox mode, capacity and entry function. Mode 0 is fixed; mode 1 allows growth.",
+  "profile": "both",
+  "variants": {
+   "fpr": {
+    "sig": "spawnCapOn : Int -> Int -> Int -> (Self a -> b) -> Actor a",
+    "doc": "Start an actor with hart, mailbox mode, capacity and entry function. Mode 0 is fixed; mode 1 allows growth.",
+    "section": "FP-RISC builtins (compiler/Infer/Handles.hs)"
+   },
+   "sol": {
+    "sig": "spawnCapOn : Int -> Int -> Int -> (Self a -> b) -> Actor a",
+    "doc": "Start a Sol actor using the supplied entry function. The VM accepts but ignores hart placement and mailbox capacity/mode; its actor queues are unbounded.",
+    "section": "Sol builtins (compiler/Infer/Handles.hs)"
+   }
+  }
+ },
+ "spawnHeap": {
+  "sig": "spawnHeap : Int -> (Self a -> b) -> Result (Actor a) String",
+  "section": "FP-RISC builtins (compiler/Infer/Handles.hs)",
+  "doc": "Start an actor with an explicit heap grant in bytes and an entry function. Return Ok with its address or Err if admission fails.",
+  "profile": "both",
+  "variants": {
+   "fpr": {
+    "sig": "spawnHeap : Int -> (Self a -> b) -> Result (Actor a) String",
+    "doc": "Start an actor with an explicit heap grant in bytes and an entry function. Return Ok with its address or Err if admission fails.",
+    "section": "FP-RISC builtins (compiler/Infer/Handles.hs)"
+   },
+   "sol": {
+    "sig": "spawnHeap : Int -> (Self a -> b) -> Result (Actor a) String",
+    "doc": "Start a Sol actor. The heap grant is accepted but not enforced by the VM; admission returns Ok with its address.",
+    "section": "Sol builtins (compiler/Infer/Handles.hs)"
+   }
+  }
+ },
+ "send": {
+  "sig": "send : Actor a -> a -> Result Unit String",
+  "section": "FP-RISC builtins (compiler/Infer/Handles.hs)",
+  "doc": "Queue a message to an actor. Ok Unit means queued; Err reports refusal such as a full mailbox or dead actor. Check the result before waiting for a reply.",
+  "profile": "both",
+  "variants": {
+   "fpr": {
+    "sig": "send : Actor a -> a -> Result Unit String",
+    "doc": "Queue a message to an actor. Ok Unit means queued; Err reports refusal such as a full mailbox or dead actor. Check the result before waiting for a reply.",
+    "section": "FP-RISC builtins (compiler/Infer/Handles.hs)"
+   },
+   "sol": {
+    "sig": "send : Actor a -> a -> Result Unit String",
+    "doc": "Queue a message to an actor. Ok Unit means queued; Err reports refusal such as a full mailbox or dead actor. Check the result before waiting for a reply.",
+    "section": "Sol builtins (compiler/Infer/Handles.hs)"
+   }
+  }
+ },
+ "sendLinear": {
+  "sig": "sendLinear : Actor a -> a -> Result Unit String",
+  "section": "FP-RISC builtins (compiler/Infer/Handles.hs)",
+  "doc": "Send a linear message, transferring its ownership to the receiving actor. Check the Result for enqueue failure.",
+  "profile": "both",
+  "variants": {
+   "fpr": {
+    "sig": "sendLinear : Actor a -> a -> Result Unit String",
+    "doc": "Send a linear message, transferring its ownership to the receiving actor. Check the Result for enqueue failure.",
+    "section": "FP-RISC builtins (compiler/Infer/Handles.hs)"
+   },
+   "sol": {
+    "sig": "sendLinear : Actor a -> a -> Result Unit String",
+    "doc": "Send a linear message, transferring its ownership to the receiving actor. Check the Result for enqueue failure.",
+    "section": "Sol builtins (compiler/Infer/Handles.hs)"
+   }
+  }
+ },
+ "sendFrozen": {
+  "sig": "sendFrozen : Actor a -> a -> Result Unit String",
+  "section": "FP-RISC builtins (compiler/Infer/Handles.hs)",
+  "doc": "Share a deeply immutable message with another actor (no copy within a process; a copy across processes). A Vector is refused: move it with sendLinear or copy it with send. Return the enqueue Result.",
+  "profile": "both",
+  "variants": {
+   "fpr": {
+    "sig": "sendFrozen : Actor a -> a -> Result Unit String",
+    "doc": "Share a deeply immutable message with another actor (no copy within a process; a copy across processes). A Vector is refused: move it with sendLinear or copy it with send. Return the enqueue Result.",
+    "section": "FP-RISC builtins (compiler/Infer/Handles.hs)"
+   },
+   "sol": {
+    "sig": "sendFrozen : Actor a -> a -> Result Unit String",
+    "doc": "Share a deeply immutable message with another actor (no copy within a process; a copy across processes). A Vector is refused: move it with sendLinear or copy it with send. Return the enqueue Result.",
+    "section": "Sol builtins (compiler/Infer/Handles.hs)"
+   }
+  }
+ },
+ "receive": {
+  "sig": "receive : (Self a) -> a",
+  "section": "FP-RISC builtins (compiler/Infer/Handles.hs)",
+  "doc": "Wait for a message in the receiving actor mailbox. In AOT, the returned message is borrowed: keep values that must survive dropping the message.",
+  "profile": "both",
+  "variants": {
+   "fpr": {
+    "sig": "receive : (Self a) -> a",
+    "doc": "Wait for a message in the receiving actor mailbox. In AOT, the returned message is borrowed: keep values that must survive dropping the message.",
+    "section": "FP-RISC builtins (compiler/Infer/Handles.hs)"
+   },
+   "sol": {
+    "sig": "receive : (Self a) -> a",
+    "doc": "Wait for the next message in the Sol actor mailbox.",
+    "section": "Sol builtins (compiler/Infer/Handles.hs)"
+   }
+  }
+ },
+ "receiveRes": {
+  "sig": "receiveRes : (Self (Result a b)) -> Result a b",
+  "section": "FP-RISC builtins (compiler/Infer/Handles.hs)",
+  "doc": "Wait for a message that is itself a Result, and return it as it came.",
+  "profile": "fpr",
+  "variants": {
+   "fpr": {
+    "sig": "receiveRes : (Self (Result a b)) -> Result a b",
+    "doc": "Wait for a message that is itself a Result, and return it as it came.",
+    "section": "FP-RISC builtins (compiler/Infer/Handles.hs)"
+   }
+  }
+ },
+ "receiveNow": {
+  "sig": "receiveNow : (Self a) -> Result a String",
+  "section": "FP-RISC builtins (compiler/Infer/Handles.hs)",
+  "doc": "Poll the mailbox without blocking. Return Ok message or Err \"empty\" when no message is queued.",
+  "profile": "fpr",
+  "variants": {
+   "fpr": {
+    "sig": "receiveNow : (Self a) -> Result a String",
+    "doc": "Poll the mailbox without blocking. Return Ok message or Err \"empty\" when no message is queued.",
+    "section": "FP-RISC builtins (compiler/Infer/Handles.hs)"
+   }
+  }
+ },
+ "receiveUntil": {
+  "sig": "receiveUntil : (Self a) -> Int -> Option a",
+  "section": "FP-RISC builtins (compiler/Infer/Handles.hs)",
+  "doc": "Wait for a message from any sender until the deadline (absolute Sys.uptimeMs milliseconds). Return Some message, or None once the deadline has passed. A queued message is taken even when the deadline has already passed; the wait parks, it never polls.",
+  "profile": "both",
+  "variants": {
+   "fpr": {
+    "sig": "receiveUntil : (Self a) -> Int -> Option a",
+    "doc": "Wait for a message from any sender until the deadline (absolute Sys.uptimeMs milliseconds). Return Some message, or None once the deadline has passed. A queued message is taken even when the deadline has already passed; the wait parks, it never polls.",
+    "section": "FP-RISC builtins (compiler/Infer/Handles.hs)"
+   },
+   "sol": {
+    "sig": "receiveUntil : (Self a) -> Int -> Option a",
+    "doc": "Wait for a message from any sender until the deadline (absolute Sys.uptimeMs milliseconds). Return Some message, or None once the deadline has passed. A queued message is taken even when the deadline has already passed; the wait parks, it never polls.",
+    "section": "Sol builtins (compiler/Infer/Handles.hs)"
+   }
+  }
+ },
+ "receiveFrom": {
+  "sig": "receiveFrom : (Self a) -> (Actor b) -> a",
+  "section": "FP-RISC builtins (compiler/Infer/Handles.hs)",
+  "doc": "Wait for a message from the specified sender, leaving other senders queued. Prefer receiveFromRes when the sender may die.",
+  "profile": "both",
+  "variants": {
+   "fpr": {
+    "sig": "receiveFrom : (Self a) -> (Actor b) -> a",
+    "doc": "Wait for a message from the specified sender, leaving other senders queued. Prefer receiveFromRes when the sender may die.",
+    "section": "FP-RISC builtins (compiler/Infer/Handles.hs)"
+   },
+   "sol": {
+    "sig": "receiveFrom : (Self a) -> (Actor b) -> a",
+    "doc": "Wait for a message from the specified sender, leaving other senders queued. Prefer receiveFromRes when the sender may die.",
+    "section": "Sol builtins (compiler/Infer/Handles.hs)"
+   }
+  }
+ },
+ "receiveFromRes": {
+  "sig": "receiveFromRes : (Self a) -> (Actor b) -> Result a String",
+  "section": "FP-RISC builtins (compiler/Infer/Handles.hs)",
+  "doc": "Wait for a message from the specified sender. Return Ok message, or Err when the sender has died and its queued messages are drained. Other senders remain queued.",
+  "profile": "both",
+  "variants": {
+   "fpr": {
+    "sig": "receiveFromRes : (Self a) -> (Actor b) -> Result a String",
+    "doc": "Wait for a message from the specified sender. Return Ok message, or Err when the sender has died and its queued messages are drained. Other senders remain queued.",
+    "section": "FP-RISC builtins (compiler/Infer/Handles.hs)"
+   },
+   "sol": {
+    "sig": "receiveFromRes : (Self a) -> (Actor b) -> Result a String",
+    "doc": "Wait for a message from the specified sender. Return Ok message, or Err when the sender has died and its queued messages are drained. Other senders remain queued.",
+    "section": "Sol builtins (compiler/Infer/Handles.hs)"
+   }
+  }
+ },
+ "receiveFromNow": {
+  "sig": "receiveFromNow : (Self a) -> (Actor b) -> Result a String",
+  "section": "FP-RISC builtins (compiler/Infer/Handles.hs)",
+  "doc": "Poll for a message from the specified sender without blocking. Return Ok message, Err \"empty\" while it is alive with no message, or a dead-sender error after its queue drains.",
+  "profile": "both",
+  "variants": {
+   "fpr": {
+    "sig": "receiveFromNow : (Self a) -> (Actor b) -> Result a String",
+    "doc": "Poll for a message from the specified sender without blocking. Return Ok message, Err \"empty\" while it is alive with no message, or a dead-sender error after its queue drains.",
+    "section": "FP-RISC builtins (compiler/Infer/Handles.hs)"
+   },
+   "sol": {
+    "sig": "receiveFromNow : (Self a) -> (Actor b) -> Result a String",
+    "doc": "Poll for a message from the specified sender without blocking. Return Ok message, Err \"empty\" while it is alive with no message, or a dead-sender error after its queue drains.",
+    "section": "Sol builtins (compiler/Infer/Handles.hs)"
+   }
+  }
+ },
+ "receiveFromUntil": {
+  "sig": "receiveFromUntil : (Self a) -> (Actor b) -> Int -> Result a String",
+  "section": "FP-RISC builtins (compiler/Infer/Handles.hs)",
+  "doc": "Wait for a message from the specified sender until the deadline (absolute Sys.uptimeMs milliseconds), leaving other senders queued. Return Ok message, Err \"deadline\" once the deadline has passed, or a dead-sender error after its queue drains.",
+  "profile": "both",
+  "variants": {
+   "fpr": {
+    "sig": "receiveFromUntil : (Self a) -> (Actor b) -> Int -> Result a String",
+    "doc": "Wait for a message from the specified sender until the deadline (absolute Sys.uptimeMs milliseconds), leaving other senders queued. Return Ok message, Err \"deadline\" once the deadline has passed, or a dead-sender error after its queue drains.",
+    "section": "FP-RISC builtins (compiler/Infer/Handles.hs)"
+   },
+   "sol": {
+    "sig": "receiveFromUntil : (Self a) -> (Actor b) -> Int -> Result a String",
+    "doc": "Wait for a message from the specified sender until the deadline (absolute Sys.uptimeMs milliseconds), leaving other senders queued. Return Ok message, Err \"deadline\" once the deadline has passed, or a dead-sender error after its queue drains.",
+    "section": "Sol builtins (compiler/Infer/Handles.hs)"
+   }
+  }
+ },
+ "myself": {
+  "sig": "myself : Unit -> Me",
+  "section": "FP-RISC builtins (compiler/Infer/Handles.hs)",
+  "doc": "The running actor, as a `Me`: able to wait for an answer, with no mailbox type. `main` takes a mailbox with std/typedactor's `withMailbox`.",
+  "profile": "both",
+  "variants": {
+   "fpr": {
+    "sig": "myself : Unit -> Me",
+    "doc": "The running actor, as a `Me`: able to wait for an answer, with no mailbox type. `main` takes a mailbox with std/typedactor's `withMailbox`.",
+    "section": "FP-RISC builtins (compiler/Infer/Handles.hs)"
+   },
+   "sol": {
+    "sig": "myself : Unit -> Me",
+    "doc": "The running actor, as a `Me`: able to wait for an answer, with no mailbox type. `main` takes a mailbox with std/typedactor's `withMailbox`.",
+    "section": "Sol builtins (compiler/Infer/Handles.hs)"
+   }
+  }
+ },
+ "yield": {
+  "sig": "yield : (Self a) -> b",
+  "section": "FP-RISC builtins (compiler/Infer/Handles.hs)",
+  "doc": "Yield execution so another ready actor can run.",
+  "profile": "both",
+  "variants": {
+   "fpr": {
+    "sig": "yield : (Self a) -> b",
+    "doc": "Yield execution so another ready actor can run.",
+    "section": "FP-RISC builtins (compiler/Infer/Handles.hs)"
+   },
+   "sol": {
+    "sig": "yield : (Self a) -> b",
+    "doc": "Yield execution so another ready actor can run.",
+    "section": "Sol builtins (compiler/Infer/Handles.hs)"
+   }
+  }
+ },
+ "kill": {
+  "sig": "kill : (Actor a) -> Unit",
+  "section": "FP-RISC builtins (compiler/Infer/Handles.hs)",
+  "doc": "Stop the actor at this address.",
+  "profile": "both",
+  "variants": {
+   "fpr": {
+    "sig": "kill : (Actor a) -> Unit",
+    "doc": "Stop the actor at this address.",
+    "section": "FP-RISC builtins (compiler/Infer/Handles.hs)"
+   },
+   "sol": {
+    "sig": "kill : (Actor a) -> Unit",
+    "doc": "Stop the actor at this address.",
+    "section": "Sol builtins (compiler/Infer/Handles.hs)"
+   }
+  }
+ },
  "Addr.ofI64": {
   "sig": "Addr.ofI64 : I64 -> Addr",
   "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)",
@@ -524,18 +856,18 @@
   }
  },
  "fileReadIfPresent": {
-  "sig": "fileReadIfPresent : String -> Result Option String String",
+  "sig": "fileReadIfPresent : String -> Result (Option String) String",
   "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)",
   "doc": "Ok None when nothing is at the path, so \"missing\" and \"unreadable\" stay apart with no stat-then-read gap (std/hostfs.fpr; Sol has it too)",
   "profile": "both",
   "variants": {
    "fpr": {
-    "sig": "fileReadIfPresent : String -> Result Option String String",
+    "sig": "fileReadIfPresent : String -> Result (Option String) String",
     "doc": "Ok None when nothing is at the path, so \"missing\" and \"unreadable\" stay apart with no stat-then-read gap (std/hostfs.fpr; Sol has it too)",
     "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)"
    },
    "sol": {
-    "sig": "fileReadIfPresent : String -> Result Option String String",
+    "sig": "fileReadIfPresent : String -> Result (Option String) String",
     "doc": "the names FP-RISC's Base gives these (compiler/Infer/Builtins.hs), so one std source reads a file and the environment on both sides (std/hostfs.fpr); a missing file is Ok None",
     "section": "Sol builtins (sol-vm/Sol/Infer.hs)"
    }
@@ -705,284 +1037,6 @@
    "sol": {
     "sig": "write : a -> b -> Unit",
     "doc": "The first limit above is gone. The front no longer forwards a write and waits\nfor the shard; it ROUTES. A writer asks it which shard holds the key\n(`FRouteW`, which starts a shard that does not exist yet), sends the put or\nremoval to that shard itself, and reports the shard's answer back\n(`FCounted idx n ver`). The answer carries the shard's **write version**, one\nmore for every put or removal; the front keeps the highest version per shard,\nso two writers' reports arriving out of order cannot roll a count back. …",
-    "section": "Sol builtins (sol-vm/Sol/Infer.hs)"
-   }
-  }
- },
- "send": {
-  "sig": "send : Int -> a -> Result Unit String",
-  "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)",
-  "doc": "Queue a message to an actor. Ok Unit means queued; Err reports refusal such as a full mailbox or dead actor. Check the result before waiting for a reply.",
-  "profile": "both",
-  "variants": {
-   "fpr": {
-    "sig": "send : Int -> a -> Result Unit String",
-    "doc": "Queue a message to an actor. Ok Unit means queued; Err reports refusal such as a full mailbox or dead actor. Check the result before waiting for a reply.",
-    "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)"
-   },
-   "sol": {
-    "sig": "send : Int -> a -> Result Unit String",
-    "doc": "Queue a message to an actor. Ok Unit means queued; Err reports refusal such as a full mailbox or dead actor. Check the result before waiting for a reply.",
-    "section": "Sol builtins (sol-vm/Sol/Infer.hs)"
-   }
-  }
- },
- "sendLinear": {
-  "sig": "sendLinear : Int -> a -> Result Unit String",
-  "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)",
-  "doc": "Send a linear message, transferring its ownership to the receiving actor. Check the Result for enqueue failure.",
-  "profile": "both",
-  "variants": {
-   "fpr": {
-    "sig": "sendLinear : Int -> a -> Result Unit String",
-    "doc": "Send a linear message, transferring its ownership to the receiving actor. Check the Result for enqueue failure.",
-    "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)"
-   },
-   "sol": {
-    "sig": "sendLinear : Int -> a -> Result Unit String",
-    "doc": "Send a linear message, transferring its ownership to the receiving actor. Check the Result for enqueue failure.",
-    "section": "Sol builtins (sol-vm/Sol/Infer.hs)"
-   }
-  }
- },
- "sendFrozen": {
-  "sig": "sendFrozen : Int -> a -> Result Unit String",
-  "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)",
-  "doc": "Share a deeply immutable message with another actor (no copy within a process; a copy across processes). A Vector is refused: move it with sendLinear or copy it with send. Return the enqueue Result.",
-  "profile": "both",
-  "variants": {
-   "fpr": {
-    "sig": "sendFrozen : Int -> a -> Result Unit String",
-    "doc": "Share a deeply immutable message with another actor (no copy within a process; a copy across processes). A Vector is refused: move it with sendLinear or copy it with send. Return the enqueue Result.",
-    "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)"
-   },
-   "sol": {
-    "sig": "sendFrozen : Int -> a -> Result Unit String",
-    "doc": "Share a deeply immutable message with another actor (no copy within a process; a copy across processes). A Vector is refused: move it with sendLinear or copy it with send. Return the enqueue Result.",
-    "section": "Sol builtins (sol-vm/Sol/Infer.hs)"
-   }
-  }
- },
- "receive": {
-  "sig": "receive : Int -> a",
-  "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)",
-  "doc": "Wait for a message in the receiving actor mailbox. In AOT, the returned message is borrowed: keep values that must survive dropping the message.",
-  "profile": "both",
-  "variants": {
-   "fpr": {
-    "sig": "receive : Int -> a",
-    "doc": "Wait for a message in the receiving actor mailbox. In AOT, the returned message is borrowed: keep values that must survive dropping the message.",
-    "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)"
-   },
-   "sol": {
-    "sig": "receive : Int -> a",
-    "doc": "Wait for the next message in the Sol actor mailbox.",
-    "section": "Sol builtins (sol-vm/Sol/Infer.hs)"
-   }
-  }
- },
- "receiveRes": {
-  "sig": "receiveRes : Int -> Result a b",
-  "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)",
-  "doc": "Receive a message through the Result-returning mailbox interface. Inspect Ok/Err rather than assuming receipt succeeded.",
-  "profile": "fpr",
-  "variants": {
-   "fpr": {
-    "sig": "receiveRes : Int -> Result a b",
-    "doc": "Receive a message through the Result-returning mailbox interface. Inspect Ok/Err rather than assuming receipt succeeded.",
-    "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)"
-   }
-  }
- },
- "receiveNow": {
-  "sig": "receiveNow : Int -> Result a String",
-  "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)",
-  "doc": "Poll the mailbox without blocking. Return Ok message or Err \"empty\" when no message is queued.",
-  "profile": "fpr",
-  "variants": {
-   "fpr": {
-    "sig": "receiveNow : Int -> Result a String",
-    "doc": "Poll the mailbox without blocking. Return Ok message or Err \"empty\" when no message is queued.",
-    "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)"
-   }
-  }
- },
- "receiveFromRes": {
-  "sig": "receiveFromRes : Int -> Int -> Result a String",
-  "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)",
-  "doc": "Wait for a message from the specified sender. Return Ok message, or Err when the sender has died and its queued messages are drained. Other senders remain queued.",
-  "profile": "both",
-  "variants": {
-   "fpr": {
-    "sig": "receiveFromRes : Int -> Int -> Result a String",
-    "doc": "Wait for a message from the specified sender. Return Ok message, or Err when the sender has died and its queued messages are drained. Other senders remain queued.",
-    "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)"
-   },
-   "sol": {
-    "sig": "receiveFromRes : Int -> Int -> Result a String",
-    "doc": "Wait for a message from the specified sender. Return Ok message, or Err when the sender has died and its queued messages are drained. Other senders remain queued.",
-    "section": "Sol builtins (sol-vm/Sol/Infer.hs)"
-   }
-  }
- },
- "receiveFromNow": {
-  "sig": "receiveFromNow : Int -> Int -> Result a String",
-  "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)",
-  "doc": "Poll for a message from the specified sender without blocking. Return Ok message, Err \"empty\" while it is alive with no message, or a dead-sender error after its queue drains.",
-  "profile": "both",
-  "variants": {
-   "fpr": {
-    "sig": "receiveFromNow : Int -> Int -> Result a String",
-    "doc": "Poll for a message from the specified sender without blocking. Return Ok message, Err \"empty\" while it is alive with no message, or a dead-sender error after its queue drains.",
-    "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)"
-   },
-   "sol": {
-    "sig": "receiveFromNow : Int -> Int -> Result a String",
-    "doc": "Poll for a message from the specified sender without blocking. Return Ok message, Err \"empty\" while it is alive with no message, or a dead-sender error after its queue drains.",
-    "section": "Sol builtins (sol-vm/Sol/Infer.hs)"
-   }
-  }
- },
- "receiveUntil": {
-  "sig": "receiveUntil : Int -> Int -> Option a",
-  "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)",
-  "doc": "Wait for a message from any sender until the deadline (absolute Sys.uptimeMs milliseconds). Return Some message, or None once the deadline has passed. A queued message is taken even when the deadline has already passed; the wait parks, it never polls.",
-  "profile": "both",
-  "variants": {
-   "fpr": {
-    "sig": "receiveUntil : Int -> Int -> Option a",
-    "doc": "Wait for a message from any sender until the deadline (absolute Sys.uptimeMs milliseconds). Return Some message, or None once the deadline has passed. A queued message is taken even when the deadline has already passed; the wait parks, it never polls.",
-    "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)"
-   },
-   "sol": {
-    "sig": "receiveUntil : Int -> Int -> Option a",
-    "doc": "Wait for a message from any sender until the deadline (absolute Sys.uptimeMs milliseconds). Return Some message, or None once the deadline has passed. A queued message is taken even when the deadline has already passed; the wait parks, it never polls.",
-    "section": "Sol builtins (sol-vm/Sol/Infer.hs)"
-   }
-  }
- },
- "receiveFromUntil": {
-  "sig": "receiveFromUntil : Int -> Int -> Int -> Result a String",
-  "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)",
-  "doc": "Wait for a message from the specified sender until the deadline (absolute Sys.uptimeMs milliseconds), leaving other senders queued. Return Ok message, Err \"deadline\" once the deadline has passed, or a dead-sender error after its queue drains.",
-  "profile": "both",
-  "variants": {
-   "fpr": {
-    "sig": "receiveFromUntil : Int -> Int -> Int -> Result a String",
-    "doc": "Wait for a message from the specified sender until the deadline (absolute Sys.uptimeMs milliseconds), leaving other senders queued. Return Ok message, Err \"deadline\" once the deadline has passed, or a dead-sender error after its queue drains.",
-    "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)"
-   },
-   "sol": {
-    "sig": "receiveFromUntil : Int -> Int -> Int -> Result a String",
-    "doc": "Wait for a message from the specified sender until the deadline (absolute Sys.uptimeMs milliseconds), leaving other senders queued. Return Ok message, Err \"deadline\" once the deadline has passed, or a dead-sender error after its queue drains.",
-    "section": "Sol builtins (sol-vm/Sol/Infer.hs)"
-   }
-  }
- },
- "spawnHeap": {
-  "sig": "spawnHeap : Int -> (Int -> a) -> Result Int String",
-  "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)",
-  "doc": "Start an actor with an explicit heap grant in bytes and an entry function. Return Ok actor ID or Err if admission fails.",
-  "profile": "both",
-  "variants": {
-   "fpr": {
-    "sig": "spawnHeap : Int -> (Int -> a) -> Result Int String",
-    "doc": "Start an actor with an explicit heap grant in bytes and an entry function. Return Ok actor ID or Err if admission fails.",
-    "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)"
-   },
-   "sol": {
-    "sig": "spawnHeap : Int -> (Int -> a) -> Result Int String",
-    "doc": "Start a Sol actor. The heap grant is accepted but not enforced by the VM; admission returns Ok actor ID.",
-    "section": "Sol builtins (sol-vm/Sol/Infer.hs)"
-   }
-  }
- },
- "spawn": {
-  "sig": "spawn : (Int -> a) -> Int",
-  "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)",
-  "doc": "Start an actor with an entry function that receives its own actor ID; return the new actor ID.",
-  "profile": "both",
-  "variants": {
-   "fpr": {
-    "sig": "spawn : (Int -> a) -> Int",
-    "doc": "Start an actor with an entry function that receives its own actor ID; return the new actor ID.",
-    "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)"
-   },
-   "sol": {
-    "sig": "spawn : (Int -> a) -> Int",
-    "doc": "Start an actor with an entry function that receives its own actor ID; return the new actor ID.",
-    "section": "Sol builtins (sol-vm/Sol/Infer.hs)"
-   }
-  }
- },
- "spawnCap": {
-  "sig": "spawnCap : Int -> Int -> (Int -> a) -> Int",
-  "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)",
-  "doc": "Start an actor with mailbox mode and capacity, then its entry function. Mode 0 is a fixed ring; mode 1 allows growth.",
-  "profile": "both",
-  "variants": {
-   "fpr": {
-    "sig": "spawnCap : Int -> Int -> (Int -> a) -> Int",
-    "doc": "Start an actor with mailbox mode and capacity, then its entry function. Mode 0 is a fixed ring; mode 1 allows growth.",
-    "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)"
-   },
-   "sol": {
-    "sig": "spawnCap : Int -> Int -> (Int -> a) -> Int",
-    "doc": "Start a Sol actor using the supplied entry function. The VM accepts but ignores hart placement and mailbox capacity/mode; its actor queues are unbounded.",
-    "section": "Sol builtins (sol-vm/Sol/Infer.hs)"
-   }
-  }
- },
- "spawnCapOn": {
-  "sig": "spawnCapOn : Int -> Int -> Int -> (Int -> a) -> Int",
-  "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)",
-  "doc": "Start an actor with hart, mailbox mode, capacity and entry function. Mode 0 is fixed; mode 1 allows growth.",
-  "profile": "both",
-  "variants": {
-   "fpr": {
-    "sig": "spawnCapOn : Int -> Int -> Int -> (Int -> a) -> Int",
-    "doc": "Start an actor with hart, mailbox mode, capacity and entry function. Mode 0 is fixed; mode 1 allows growth.",
-    "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)"
-   },
-   "sol": {
-    "sig": "spawnCapOn : Int -> Int -> Int -> (Int -> a) -> Int",
-    "doc": "Start a Sol actor using the supplied entry function. The VM accepts but ignores hart placement and mailbox capacity/mode; its actor queues are unbounded.",
-    "section": "Sol builtins (sol-vm/Sol/Infer.hs)"
-   }
-  }
- },
- "spawnOn": {
-  "sig": "spawnOn : Int -> (Int -> a) -> Int",
-  "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)",
-  "doc": "Start an actor on the requested hart, passing its actor ID to the entry function.",
-  "profile": "both",
-  "variants": {
-   "fpr": {
-    "sig": "spawnOn : Int -> (Int -> a) -> Int",
-    "doc": "Start an actor on the requested hart, passing its actor ID to the entry function.",
-    "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)"
-   },
-   "sol": {
-    "sig": "spawnOn : Int -> (Int -> a) -> Int",
-    "doc": "Start a Sol actor using the supplied entry function. The VM accepts but ignores hart placement and mailbox capacity/mode; its actor queues are unbounded.",
-    "section": "Sol builtins (sol-vm/Sol/Infer.hs)"
-   }
-  }
- },
- "myself": {
-  "sig": "myself : Int -> Int",
-  "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)",
-  "doc": "Return the current actor ID; conventionally called with 0.",
-  "profile": "both",
-  "variants": {
-   "fpr": {
-    "sig": "myself : Int -> Int",
-    "doc": "Return the current actor ID; conventionally called with 0.",
-    "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)"
-   },
-   "sol": {
-    "sig": "myself : Int -> Int",
-    "doc": "Return the current actor ID; conventionally called with 0.",
     "section": "Sol builtins (sol-vm/Sol/Infer.hs)"
    }
   }
@@ -1163,24 +1217,6 @@
    "sol": {
     "sig": "Handle.ofReply : (Reply a) -> (Int, Int)",
     "doc": "The (caller, request id) pair of a `Reply r`. Compiles to nothing; programs use std/typedactor.",
-    "section": "Sol builtins (sol-vm/Sol/Infer.hs)"
-   }
-  }
- },
- "yield": {
-  "sig": "yield : Int -> a",
-  "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)",
-  "doc": "Yield execution so another ready actor can run.",
-  "profile": "both",
-  "variants": {
-   "fpr": {
-    "sig": "yield : Int -> a",
-    "doc": "Yield execution so another ready actor can run.",
-    "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)"
-   },
-   "sol": {
-    "sig": "yield : Int -> a",
-    "doc": "Yield execution so another ready actor can run.",
     "section": "Sol builtins (sol-vm/Sol/Infer.hs)"
    }
   }
@@ -5038,24 +5074,6 @@
    }
   }
  },
- "kill": {
-  "sig": "kill : Int -> Unit",
-  "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)",
-  "doc": "Stop the actor with the supplied actor ID.",
-  "profile": "both",
-  "variants": {
-   "fpr": {
-    "sig": "kill : Int -> Unit",
-    "doc": "Stop the actor with the supplied actor ID.",
-    "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)"
-   },
-   "sol": {
-    "sig": "kill : Int -> Unit",
-    "doc": "Stop the actor with the supplied actor ID.",
-    "section": "Sol builtins (sol-vm/Sol/Infer.hs)"
-   }
-  }
- },
  "hartId": {
   "sig": "hartId : Int -> Int",
   "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)",
@@ -5266,24 +5284,6 @@
     "sig": "fuelQuantum : Int -> Int",
     "doc": "Read the execution-fuel quantum used by the scheduler.",
     "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)"
-   }
-  }
- },
- "receiveFrom": {
-  "sig": "receiveFrom : Int -> Int -> a",
-  "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)",
-  "doc": "Wait for a message from the specified sender, leaving other senders queued. Prefer receiveFromRes when the sender may die.",
-  "profile": "both",
-  "variants": {
-   "fpr": {
-    "sig": "receiveFrom : Int -> Int -> a",
-    "doc": "Wait for a message from the specified sender, leaving other senders queued. Prefer receiveFromRes when the sender may die.",
-    "section": "FP-RISC builtins (compiler/Infer/Builtins.hs)"
-   },
-   "sol": {
-    "sig": "receiveFrom : Int -> Int -> a",
-    "doc": "Wait for a message from the specified sender, leaving other senders queued. Prefer receiveFromRes when the sender may die.",
-    "section": "Sol builtins (sol-vm/Sol/Infer.hs)"
    }
   }
  },
@@ -6168,13 +6168,13 @@
   }
  },
  "Try.ls": {
-  "sig": "Try.ls : String -> Result List String FsError",
+  "sig": "Try.ls : String -> Result (List String) FsError",
   "section": "Sol builtins (sol-vm/Sol/Infer.hs)",
   "doc": "the typed filesystem tier: Err is the structured FsError, so the reason is pattern-matched, never parsed out of a message",
   "profile": "sol",
   "variants": {
    "sol": {
-    "sig": "Try.ls : String -> Result List String FsError",
+    "sig": "Try.ls : String -> Result (List String) FsError",
     "doc": "the typed filesystem tier: Err is the structured FsError, so the reason is pattern-matched, never parsed out of a message",
     "section": "Sol builtins (sol-vm/Sol/Infer.hs)"
    }
@@ -6233,13 +6233,13 @@
   }
  },
  "Try.walk": {
-  "sig": "Try.walk : String -> Int -> Int -> Bool -> Result List WalkEntry FsError",
+  "sig": "Try.walk : String -> Int -> Int -> Bool -> Result (List WalkEntry) FsError",
   "section": "Sol builtins (sol-vm/Sol/Infer.hs)",
   "doc": "| Limit | Why | At the edge |\n| --- | --- | --- |\n| `Try.walk` depth 1..4096; entry budget 1..10,000,000 | Caller-selected traversal scope and materialized-result admission; upper caps are provisional host implementation guards, not language/machine limits | Invalid admission or excess emitted entries returns `FsLimit`; exact entry budgets succeed, depth stops descent deliberately. See [Phase 1](archive/2026-10-29-SOL-FS-PHASE1.md). |\n| Temp prefix 1..64 ASCII letters/digits/underscore/hyphen | One safe portable filename component with room for exclusive random suffixes | Invalid prefixes return `FsOther` with an explanation, without allocating a path. |",
   "profile": "sol",
   "variants": {
    "sol": {
-    "sig": "Try.walk : String -> Int -> Int -> Bool -> Result List WalkEntry FsError",
+    "sig": "Try.walk : String -> Int -> Int -> Bool -> Result (List WalkEntry) FsError",
     "doc": "| Limit | Why | At the edge |\n| --- | --- | --- |\n| `Try.walk` depth 1..4096; entry budget 1..10,000,000 | Caller-selected traversal scope and materialized-result admission; upper caps are provisional host implementation guards, not language/machine limits | Invalid admission or excess emitted entries returns `FsLimit`; exact entry budgets succeed, depth stops descent deliberately. See [Phase 1](archive/2026-10-29-SOL-FS-PHASE1.md). |\n| Temp prefix 1..64 ASCII letters/digits/underscore/hyphen | One safe portable filename component with room for exclusive random suffixes | Invalid prefixes return `FsOther` with an explanation, without allocating a path. |",
     "section": "Sol builtins (sol-vm/Sol/Infer.hs)"
    }
@@ -13787,6 +13787,45 @@
    }
   }
  },
+ "serve": {
+  "sig": "serve : unsafe Self q -> (st -> q -> st) -> st -> a",
+  "section": "FP-RISC prelude (core/typed-handles.fpr)",
+  "doc": "Definition in FP-RISC prelude (core/typed-handles.fpr):\n\n```\nserve self h st =\n  _ = Sys.loop st (serveTurn self h);\n  error \"serve: the loop ended\".\n```",
+  "profile": "fpr",
+  "variants": {
+   "fpr": {
+    "sig": "serve : unsafe Self q -> (st -> q -> st) -> st -> a",
+    "doc": "Definition in FP-RISC prelude (core/typed-handles.fpr):\n\n```\nserve self h st =\n  _ = Sys.loop st (serveTurn self h);\n  error \"serve: the loop ended\".\n```",
+    "section": "FP-RISC prelude (core/typed-handles.fpr)"
+   }
+  }
+ },
+ "serveTurn": {
+  "sig": "serveTurn : unsafe Self q -> (st -> q -> st) -> st -> (Bool, st)",
+  "section": "FP-RISC prelude (core/typed-handles.fpr)",
+  "doc": "Definition in FP-RISC prelude (core/typed-handles.fpr):\n\n```\nserveTurn self h st = (True, h st (receive self)).\n```",
+  "profile": "fpr",
+  "variants": {
+   "fpr": {
+    "sig": "serveTurn : unsafe Self q -> (st -> q -> st) -> st -> (Bool, st)",
+    "doc": "Definition in FP-RISC prelude (core/typed-handles.fpr):\n\n```\nserveTurn self h st = (True, h st (receive self)).\n```",
+    "section": "FP-RISC prelude (core/typed-handles.fpr)"
+   }
+  }
+ },
+ "ask": {
+  "sig": "ask : unsafe Me -> Actor q -> (Reply r -> q) -> r",
+  "section": "FP-RISC prelude (core/typed-handles.fpr)",
+  "doc": "Definition in FP-RISC prelude (core/typed-handles.fpr):\n\n```\nask me a request =\n  id = Sys.nextId Unit;\n  m = request (Handle.toReply (Handle.ofMe me, id));\n  # `me` is the running actor: its own mailbox, read only for `a`'s answers,\n  # which are (id, r) because only `call`s and `ask`s make a Reply\n  inbox = Handle.toSelf (Handle.ofMe me);\n  _ = Sys.loop Unit (fn _ -> case send a m of\n      Ok u -> (False, u)\n    | Err why -> if why == \"mailbox full\" then _ = yield inbox; (True, Unit) else error \"ask: {why}\");\n  case Sys.loop (Err \"\") (fn _ -> case receiveFromRes inbox a of\n      Err why -> (False, Err why)\n    | Ok answer ->\n        (rid, r) = answer;\n        v = (if rid == id then Ok (keep r) else Err \"\");\n        _ = drop answer;\n        (rid != i …\n```",
+  "profile": "fpr",
+  "variants": {
+   "fpr": {
+    "sig": "ask : unsafe Me -> Actor q -> (Reply r -> q) -> r",
+    "doc": "Definition in FP-RISC prelude (core/typed-handles.fpr):\n\n```\nask me a request =\n  id = Sys.nextId Unit;\n  m = request (Handle.toReply (Handle.ofMe me, id));\n  # `me` is the running actor: its own mailbox, read only for `a`'s answers,\n  # which are (id, r) because only `call`s and `ask`s make a Reply\n  inbox = Handle.toSelf (Handle.ofMe me);\n  _ = Sys.loop Unit (fn _ -> case send a m of\n      Ok u -> (False, u)\n    | Err why -> if why == \"mailbox full\" then _ = yield inbox; (True, Unit) else error \"ask: {why}\");\n  case Sys.loop (Err \"\") (fn _ -> case receiveFromRes inbox a of\n      Err why -> (False, Err why)\n    | Ok answer ->\n        (rid, r) = answer;\n        v = (if rid == id then Ok (keep r) else Err \"\");\n        _ = drop answer;\n        (rid != i …\n```",
+    "section": "FP-RISC prelude (core/typed-handles.fpr)"
+   }
+  }
+ },
  "Int.(+)": {
   "sig": "Int.(+) a b",
   "section": "FP-RISC prelude (core/builtin.fpr)",
@@ -16045,45 +16084,6 @@
    "fpr": {
     "sig": "parWorker self",
     "doc": "Definition in FP-RISC prelude (core/prelude.fpr):\n\n```\nparWorker self =\n  case receive self of\n    (parent, f, a) -> send parent (Ok (f a)).\n```",
-    "section": "FP-RISC prelude (core/prelude.fpr)"
-   }
-  }
- },
- "serve": {
-  "sig": "serve : unsafe Int -> (st -> q -> (st, r)) -> st -> a",
-  "section": "FP-RISC prelude (core/prelude.fpr)",
-  "doc": "Definition in FP-RISC prelude (core/prelude.fpr):\n\n```\nserve self h st =\n  _ = Sys.loop st (serveTurn self h);\n  error \"serve: the loop ended\".\n```",
-  "profile": "fpr",
-  "variants": {
-   "fpr": {
-    "sig": "serve : unsafe Int -> (st -> q -> (st, r)) -> st -> a",
-    "doc": "Definition in FP-RISC prelude (core/prelude.fpr):\n\n```\nserve self h st =\n  _ = Sys.loop st (serveTurn self h);\n  error \"serve: the loop ended\".\n```",
-    "section": "FP-RISC prelude (core/prelude.fpr)"
-   }
-  }
- },
- "serveTurn": {
-  "sig": "serveTurn : unsafe Int -> (st -> q -> (st, r)) -> st -> (Bool, st)",
-  "section": "FP-RISC prelude (core/prelude.fpr)",
-  "doc": "Definition in FP-RISC prelude (core/prelude.fpr):\n\n```\nserveTurn self h st =\n  (rt, q) = receive self;\n  (st2, r) = h st q;\n  _ = send rt r;\n  (True, st2).\n```",
-  "profile": "fpr",
-  "variants": {
-   "fpr": {
-    "sig": "serveTurn : unsafe Int -> (st -> q -> (st, r)) -> st -> (Bool, st)",
-    "doc": "Definition in FP-RISC prelude (core/prelude.fpr):\n\n```\nserveTurn self h st =\n  (rt, q) = receive self;\n  (st2, r) = h st q;\n  _ = send rt r;\n  (True, st2).\n```",
-    "section": "FP-RISC prelude (core/prelude.fpr)"
-   }
-  }
- },
- "ask": {
-  "sig": "ask : unsafe Int -> Int -> q -> r",
-  "section": "FP-RISC prelude (core/prelude.fpr)",
-  "doc": "Definition in FP-RISC prelude (core/prelude.fpr):\n\n```\nask me a q =\n  _ = send a (me, q);\n  receiveFrom me a.\n```",
-  "profile": "fpr",
-  "variants": {
-   "fpr": {
-    "sig": "ask : unsafe Int -> Int -> q -> r",
-    "doc": "Definition in FP-RISC prelude (core/prelude.fpr):\n\n```\nask me a q =\n  _ = send a (me, q);\n  receiveFrom me a.\n```",
     "section": "FP-RISC prelude (core/prelude.fpr)"
    }
   }

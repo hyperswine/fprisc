@@ -1,6 +1,7 @@
 # A reader parks on stdin for every chunk until end of input, while a ticker on
 # its hart keeps sleeping: total bytes and the ticker's count must both arrive.
 unsafe program.
+T = use "std/typedactor".
 Os.read : Int -> Int -> Result String String .
 
 readAll boss total me = case Os.read 0 4096 of
@@ -10,10 +11,10 @@ readAll boss total me = case Os.read 0 4096 of
 tick boss k me | k >= 50 = send boss k.
 tick boss k me = _ = Sys.sleepUs 2000; tick boss (k + 1) me.
 
-main =
-  me = myself 0;
+main = T.withMailbox (fn self ->
+  me = T.address self;
   r = spawnOn 0 (readAll me 0);
   t = spawnOn 0 (tick me 0);
-  a = receive me;
-  b = receive me;
-  print "ioloop: {a + b}".
+  a = receive self;
+  b = receive self;
+  print "ioloop: {a + b}").

@@ -5,19 +5,19 @@
 # like heap addresses and hung a raw-word I64 on send.
 profile base.
 List = use "../std/list".
+T = use "../std/typedactor".
 
 # send v to an echo actor and back
 echo parent me = case receiveRes me of
     Ok pair -> send parent (Ok pair)
   | Err why -> send parent (Err why).
 roundTrip : I64 -> String .
-roundTrip v =
-  me = myself 0;
-  child = spawn (echo me);
+roundTrip v = T.withMailbox (fn self ->
+  child = spawn (echo (T.address self));
   _ = send child (Ok (v, [v, I64.neg v]));
-  case receiveRes me of
+  case receiveRes self of
     Ok (x, xs) -> "{x == v} {xs}"
-  | Err why -> why.
+  | Err why -> why).
 
 one = I64.truncN 1.
 min64 = I64.shl one 63.

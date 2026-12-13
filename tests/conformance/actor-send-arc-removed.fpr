@@ -2,12 +2,12 @@
 # `sendArc` was `sendFrozen`'s deprecated alias until the v1.0 freeze; the alias
 # is gone, so a program that uses it does not compile, and the error names
 # `sendFrozen` so the fix is in the message.
+T = use "std/typedactor".
 echo self =
   (from, msg) = receive self;
   _ = sendFrozen from msg;
   Unit.
-main =
-  me = myself 0;
+main = T.withMailbox (fn self ->
   a = spawn echo;
-  _ = sendArc a (me, 1);
-  print (receiveFrom me a).
+  _ = sendArc a (T.address self, 1);
+  print (receiveFrom self a)).

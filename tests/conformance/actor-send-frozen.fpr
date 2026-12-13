@@ -1,13 +1,14 @@
 # clause: v1.0 semantics §10 / ARC amendment (25 Nov 2026) A2, core spec Q5:
 # `sendFrozen` shares a deeply immutable message with another actor; the
 # receiver sees the same value.
+T = use "std/typedactor".
 echo self =
   (from, msg) = receive self;
   _ = sendFrozen from (msg, List.len msg);
   Unit.
-main =
-  me = myself 0;
+main = T.withMailbox (fn self ->
+  me = T.address self;
   a = spawn echo;
   _ = sendFrozen a (me, [1, 2, 3]);
-  (xs, n) = receiveFrom me a;
-  print (xs, n).
+  (xs, n) = receiveFrom self a;
+  print (xs, n)).

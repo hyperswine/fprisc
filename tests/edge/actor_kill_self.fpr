@@ -1,6 +1,7 @@
 profile base.
+T = use "std/typedactor".
 S = use "std/string".
 L = use "std/list".
 O = use "std/os".
 J = use "std/json".
-main = me = myself 0; _ = kill me; print "after killing myself".
+main = T.withMailbox (fn self -> me = T.address self; _ = kill me; print "after killing myself").

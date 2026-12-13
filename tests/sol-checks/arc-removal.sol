@@ -36,7 +36,7 @@ indexed root work env =
     if boxed == [] and fused != [] then _ = print "PASS sieve: indexed, no address box"; []
     else _ = print "FAIL sieve: {List.len boxed} Addr.add calls, {List.len fused} indexed calls"; ["sieve:boxed"].
 warned root work env =
-  body = "echo self = (from, msg) = receive self; sendFrozen from msg.\nmain = me = myself 0; a = spawn echo; _ = sendArc a (me, 1); print (receiveFrom me a).\n";
+  body = "echo self = (from, msg) = receive self; sendFrozen from msg.\nT = use \"std/typedactor\".\nmain = T.withMailbox (fn self -> a = spawn echo; _ = sendArc a (T.address self, 1); print (receiveFrom self a)).\n";
   (code, text) = compileSrc root work env "send-arc" body [];
   # the alias used to compile with a warning; after its removal the only
   # acceptable outcome is a refusal that says what to write instead

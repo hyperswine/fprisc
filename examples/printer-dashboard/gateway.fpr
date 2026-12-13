@@ -3,6 +3,7 @@
 Auth = use "sessionauth".
 PT = use "printertelemetry".
 A = use "std/actor".
+TA = use "std/typedactor".
 T = use "std/transport".
 H = use "std/http".
 MJ = use "../lib/mjpeg".
@@ -120,7 +121,7 @@ relayStep cfg token expected state =
   | _ -> (False, source);
   _ = Clock.sleepMs 10;
   (sent2, (target2, source2)).
-readProxyHead : unsafe {auth : Int | r} -> String -> String -> Int -> String -> T.Connection state -> (Result (String, String) T.Failure, T.Connection state) .
+readProxyHead : unsafe {auth : Actor Auth.Request | r} -> String -> String -> Int -> String -> T.Connection state -> (Result (String, String) T.Failure, T.Connection state) .
 readProxyHead cfg token expected until pending conn =
   at = strIndexOf "\r\n\r\n" pending;
   if not (alive cfg token expected) then (Err T.Cancelled, conn) else
@@ -170,8 +171,8 @@ proxy cfg token expected port target cameraGate req client = case T.resolverCrea
             finalClient;
       _ = T.resolverClose pool;
       result.
-handle cfg raw peer me = case T.adopt 16384 (ST.Stream raw) of
-    Err _ -> _ = IO.close raw; _ = send cfg.owner (Finished me); Unit
+handle cfg owner raw peer me = case T.adopt 16384 (ST.Stream raw) of
+    Err _ -> _ = IO.close raw; _ = send owner (Finished (TA.any (TA.address me))); Unit
   | Ok conn ->
       (parsed, c1) = request (budget 2000) conn;
       final = case parsed of Err _ -> text 400 "Invalid request\n" c1 | Ok req ->
@@ -204,27 +205,26 @@ handle cfg raw peer me = case T.adopt 16384 (ST.Stream raw) of
           O.Some camera -> proxy local token expected camera.port "/stream" camera.gate req c1
         | _ -> text 404 "No such route\n" c1);
       _ = T.close final;
-      _ = send cfg.owner (Finished me);
+      _ = send owner (Finished (TA.any (TA.address me)));
       Unit.
-Notice = Type (Finished Int).
+Notice = Type (Finished AnyActor).
 # Completion notices are an optimization, not a liveness authority. A
 # handler can fail before notifying us, or its final send can be refused.
 # Dead actors must never permanently consume the public connection budget.
-liveHandlers active = L.filter (fn who -> Sys.alive who) active.
+liveHandlers active = L.filter (fn who -> Sys.alive (Handle.ofAny who)) active.
 acceptStep cfg listener me active =
   message = receiveNow me;
   reported = case message of Err _ -> active | Ok m ->
     id = case m of Finished id -> id;
-    _ = drop m; L.filter (fn who -> who != id) active;
+    _ = drop m; L.filter (fn who -> not (TA.same who id)) active;
   kept = liveHandlers reported;
   if L.length kept >= 32 then _ = Clock.sleepMs 5; (True, kept) else
   if not (IO.ready listener) then _ = Clock.sleepMs 2; (True, kept) else
   case N.accept listener of Err _ -> _ = Clock.sleepMs 5; (True, kept) | Ok (fd, peer) ->
-    who = A.spawnWith (A.Static 16) (handle cfg fd peer);
+    who = TA.any (TA.startWith (A.Static 16) (handle cfg (TA.address me) fd peer));
     (True, who :: kept).
 run cfg =
   listener = case N.listen cfg.address cfg.port of Ok fd -> fd | Err _ -> error "gateway: cannot listen";
   port = case N.localPort listener of Ok p -> p | Err _ -> error "gateway: no local port";
   _ = print "gateway-ready {port}";
-  _ = Sys.loop Nil (acceptStep {cfg | port = port, owner = myself 0} listener (myself 0));
-  Unit.
+  TA.withMailbox (fn self -> _ = Sys.loop Nil (acceptStep {cfg | port = port} listener self); Unit).

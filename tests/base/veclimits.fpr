@@ -1,5 +1,6 @@
 # Native layout evidence, nested float products, and wider captured folds.
 unsafe base.
+T = use "std/typedactor".
 P = Record {x : F64, y : F64}.
 R = Record {pos : P, tag : Int}.
 One = Record {x : F64}.
@@ -13,13 +14,13 @@ copies x n | n <= 0 = Vector.Lin.new Unit.
 copies x n = Vector.Lin.push x (copies x (n - 1)).
 bump r = {r | pos.x = r.pos.x + 1.0}.
 keepR r = r.pos.x > 1.0.
-receiveR : unsafe Int -> Vector 1 R .
+receiveR : unsafe Self (Vector 1 R) -> Vector 1 R .
 receiveR me = receive me.
 step k bias acc x = acc + k * x + bias.
 bstep b acc x = case b of True -> acc + x | False -> acc - x.
 rstep scale bias acc r = acc + scale * (r.a + r.b + r.c + r.d + r.e + r.f + r.g + r.h + r.i) + bias.
 toFloat x = F64.ofInt x.
-main =
+main = T.withMailbox (fn self ->
   (a,v) = Vector.Lin.at 0 (wrap 2.5);
   _ = Vector.Lin.free v;
   (b,w) = Vector.Lin.at 0 (wrap 7);
@@ -33,13 +34,13 @@ main =
   (f,t) = Vector.Lin.at 0 (convert (fn n -> 4.5) (Vector.Lin.iota 2));
   _ = Vector.Lin.free t;
   _ = print "generic: {a} {b} {c} {d} {e} {f}";
-  me = myself 0;
+  me = T.address self;
   rows = Vector.Lin.push {pos={x=1.0,y=2.0},tag=1} (Vector.Lin.push {pos={x=3.0,y=4.0},tag=2} (Vector.Lin.new Unit));
   rows2 = Vector.Lin.map bump rows;
   rows3 = Vector.Lin.filter keepR rows2;
-  echo = spawn (fn self -> (who,m) = receive self; send who m);
-  _ = send echo (me, rows3);
-  back = receiveR me;
+  echo = spawn (fn self -> (who,m) = receive self; sendLinear who m);
+  _ = sendLinear echo (me, rows3);
+  back = receiveR self;
   (r,back2) = Vector.Lin.at 0 back;
   (n,back3) = Vector.Lin.len back2;
   (copy,back4) = Vector.Lin.dup back3;
@@ -69,4 +70,4 @@ main =
   (v0,fv2) = Vector.Lin.at 0 fv;
   (v9,fv3) = Vector.Lin.at 9 fv2;
   _ = Vector.Lin.free fv3;
-  print "mapAs: {v0} {v9}".
+  print "mapAs: {v0} {v9}").

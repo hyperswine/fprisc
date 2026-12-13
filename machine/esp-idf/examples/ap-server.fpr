@@ -13,6 +13,7 @@
 # From a phone or laptop: join fpr-p4-test with the printed password, then
 # open http://192.168.4.1/ (or: curl http://192.168.4.1/).
 unsafe base.
+T = use "std/typedactor".
 Esp = use "std/esp".
 Http = use "std/http".
 TCP = use "std/tcp".
@@ -22,7 +23,7 @@ List = use "std/list".
 S = use "std/string".
 O = use "std/option".
 
-Msg = Type (Hit Int).
+Msg = Type (Hit (Actor Int)).
 
 need r = case r of Ok x -> x | Err why -> error why.
 check yes why = if yes then Unit else error why.
@@ -36,9 +37,7 @@ counter n me = m = receive me;
 
 # each request: number it, answer a page (Http.serveOn gives each connection an actor)
 page c t0 req =
-  me = myself 0;
-  _ = send c (Hit me);
-  n = receiveFrom me c;
+  n = T.withMailbox (fn self -> _ = send c (Hit (T.address self)); receiveFrom self c);
   core = Esp.core Unit;
   line = "{req.method} {req.path}";
   _ = print "[{secs t0} s] request #{n}: {line} (core {core})";
@@ -61,7 +60,6 @@ watch t0 = _ = Sys.sleepUs 15000000;
   watch t0.
 
 main =
-  me = myself 0;
   t0 = Esp.ms Unit;
   _ = check (refused (Esp.wifiStartAp "fpr-p4-test" "short")) "a 5-character password was not refused";
   _ = check (refused (Esp.wifiStartAp (S.repeat 33 "x") "fpr-risc-long-enough")) "a 33-byte SSID was not refused";

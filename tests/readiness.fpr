@@ -1,15 +1,18 @@
 unsafe base.
 R = use "../std/readiness".
 T = use "../std/transport".
+TA = use "../std/typedactor".
 Tcp = use "../std/tcp".
 ST = use "../std/stream".
 S = use "../std/string".
 Msg = Type (Datum String | Finish | Flag | Noise).
+# what main hears: its helpers are done, hold a ticket, have its answer, or signal
+Notice = Type (Finished | Held R.Ticket | Answer (Result Unit String) | Heard Msg).
 check name yes = if yes then Unit else error "readiness: {name}".
 need result = case result of Ok x -> x | Err why -> error "readiness fixture: {why}".
 deadline ms = need (T.deadlineFrom (Sys.timeUs Unit) ms).
-emptyFrom p = case p of R.Poller service -> case receiveFromNow (myself 0) service of
-  Err why -> why == "empty" | Ok m -> _ = drop m; False.
+emptyFrom p = case p of R.Poller service -> TA.withMailbox (fn stray -> case receiveFromNow stray (Handle.toActor service) of
+  Err why -> why == "empty" | Ok m -> _ = drop m; False).
 peer me listener self =
   (raw, _) = need (Tcp.accept listener);
   peerLoop me raw self.
@@ -20,29 +23,31 @@ peerLoop me raw self =
       _ = need (ST.write text raw);
       _ = drop m;
       peerLoop me raw self
-  | Finish -> _ = drop m; _ = need (ST.close raw); _ = send me Unit; Unit
+  | Finish -> _ = drop m; _ = need (ST.close raw); _ = send me Finished; Unit
   | _ -> _ = drop m; error "unexpected peer command".
 waiter p fd ms boss self =
   ticket = need (R.register fd 1 (deadline ms) p);
-  _ = send boss ticket;
+  _ = send boss (Held ticket);
   result = R.await ticket;
-  _ = send boss result;
+  _ = send boss (Answer result);
   Unit.
-get sender =
-  m = receiveFrom (myself 0) sender;
+get self sender =
+  m = receiveFrom self sender;
   result = keep m;
   _ = drop m;
   result.
-callback sender u = case receiveFromNow (myself 0) sender of
-  Err _ -> False | Ok m -> answer = case m of Flag -> True | _ -> False; _ = drop m; answer.
+ticketOf self sender = case get self sender of Held ticket -> ticket | _ -> error "readiness: no ticket".
+answerOf self sender = case get self sender of Answer result -> result | _ -> error "readiness: no answer".
+callback self sender u = case receiveFromNow self sender of
+  Err _ -> False | Ok m -> answer = case m of Heard Flag -> True | _ -> False; _ = drop m; answer.
 cycles p fd n = if n == 0 then Unit else
   ticket = need (R.register fd 1 (deadline 1000) p);
   _ = need (R.cancel ticket);
   _ = check "cancel barrier drains completion" (emptyFrom p);
   _ = need (R.awaitUntil fd 2 (deadline 1000) p);
   cycles p fd (n - 1).
-main =
-  me = myself 0;
+main = TA.withMailbox (fn self ->
+  me = TA.address self;
   listener = need (Tcp.listen "127.0.0.1" 0);
   server = spawn (peer me listener);
   raw = need (Tcp.connect "127.0.0.1" (Tcp.port listener));
@@ -60,16 +65,16 @@ main =
   _ = check "expired before registration" (R.register fd 1 0 p == Err "timed out");
   _ = check "no stale timeout note" (emptyFrom p);
   first = spawn (waiter p fd 2000 me);
-  ticket1 = get first;
+  ticket1 = ticketOf self first;
   second = spawn (waiter p fd 2000 me);
-  ticket2 = get second;
+  ticket2 = ticketOf self second;
   (count, _, _) = need (R.stats p);
   _ = check "duplicate descriptor registrations retained" (count == 2);
   _ = need (R.awaitUntil fd 2 (deadline 1000) p);
   (stillReading, _, _) = need (R.stats p);
   _ = check "writable event does not satisfy readable waiters" (stillReading == 2);
-  stranger = spawn (fn self -> _ = send me (R.await ticket1); Unit);
-  _ = check "ticket await enforces actor owner" (get stranger == Err "wrong readiness owner");
+  stranger = spawn (fn self -> _ = send me (Answer (R.await ticket1)); Unit);
+  _ = check "ticket await enforces actor owner" (answerOf self stranger == Err "wrong readiness owner");
   # Let any registration IRQ settle; a quiet set then receives no timer ticks.
   _ = Sys.sleepUs 10000;
   before = need (R.stats p);
@@ -77,11 +82,11 @@ main =
   after = need (R.stats p);
   _ = check "quiet waits cause no IRQ wakes or re-arms" (before == after);
   _ = need (R.cancel ticket1);
-  result1 = get first;
+  result1 = answerOf self first;
   (remaining, _, _) = need (R.stats p);
   _ = check "foreign cancellation removes only matching ticket" (result1 == Err "cancelled" and remaining == 1);
   _ = need (send server (Datum "x"));
-  result2 = get second;
+  result2 = answerOf self second;
   _ = check "other waiter still wakes" (result2 == Ok Unit);
   _ = check "read consumes readiness" (ST.read 1 raw == Ok "x");
   _ = need (R.cancel ticket2);
@@ -93,20 +98,20 @@ main =
   _ = need (R.cancel readyTicket);
   _ = check "cancel after readiness publication drains Done" (emptyFrom p);
   short = spawn (waiter p fd 20 me);
-  _ = get short;
+  _ = ticketOf self short;
   long = spawn (waiter p fd 1000 me);
-  longTicket = get long;
-  _ = check "nearest expiry does not remove later wait" (get short == Err "timed out");
+  longTicket = ticketOf self long;
+  _ = check "nearest expiry does not remove later wait" (answerOf self short == Err "timed out");
   (left, _, _) = need (R.stats p);
   _ = check "later wait retained" (left == 1);
   _ = need (R.cancel longTicket);
-  _ = check "later wait cancellation" (get long == Err "cancelled");
+  _ = check "later wait cancellation" (answerOf self long == Err "cancelled");
   # Callback cancellation consumes only its designated sender's signal.
-  signaller = spawn (fn self -> _ = Sys.sleepUs 10000; _ = send me Flag; Unit);
-  noise = spawn (fn self -> _ = send me Noise; Unit);
-  checked = R.awaitChecking fd 1 (deadline 1000) (callback signaller) p;
+  signaller = spawn (fn self -> _ = Sys.sleepUs 10000; _ = send me (Heard Flag); Unit);
+  noise = spawn (fn self -> _ = send me (Heard Noise); Unit);
+  checked = R.awaitChecking fd 1 (deadline 1000) (callback self signaller) p;
   _ = check "callback cancellation" (checked == Err "cancelled");
-  _ = check "unrelated message preserved" (get noise == Noise);
+  _ = check "unrelated message preserved" (get self noise == Heard Noise);
   _ = check "callback cancellation leaves no pending note" (emptyFrom p);
   # The transport passes its full absolute budget into the watcher backend.
   conn = need (T.adoptOn p 16384 raw);
@@ -115,8 +120,8 @@ main =
   delayed = spawn (fn self -> _ = Sys.sleepUs 10000; _ = send server (Datum "abcdef"); Unit);
   (bytes, c2) = T.readExactly (need (T.forMs 1000)) 6 c1;
   _ = check "watched transport fragmented read" (bytes == Ok "abcdef");
-  signaller2 = spawn (fn self -> _ = Sys.sleepUs 10000; _ = send me Flag; Unit);
-  (cancelled, c3) = T.readSome (need (T.within 1000 (callback signaller2))) 1 c2;
+  signaller2 = spawn (fn self -> _ = Sys.sleepUs 10000; _ = send me (Heard Flag); Unit);
+  (cancelled, c3) = T.readSome (need (T.within 1000 (callback self signaller2))) 1 c2;
   _ = check "watched transport cancellation" (cancelled == Err (T.Cancelled, ""));
   large = S.repeat 2097152 "abcdefgh";
   (blocked, c4) = T.writeAll (need (T.forMs 20)) large c3;
@@ -125,13 +130,13 @@ main =
   _ = check "transport waits retired" (active == 0);
   # Stop resolves outstanding waits before watcher/IRQ reuse.
   stopped = spawn (waiter p fd 2000 me);
-  _ = get stopped;
+  _ = ticketOf self stopped;
   _ = R.stop p;
-  _ = check "stop wakes pending waiter" (get stopped == Err "readiness stopped");
+  _ = check "stop wakes pending waiter" (answerOf self stopped == Err "readiness stopped");
   (closed, _) = T.close c4;
   _ = need closed;
   _ = need (send server Finish);
-  _ = get server;
+  _ = get self server;
   _ = need (Tcp.stop listener);
   # Exercise the same directional timer fallback used if watchOpen refuses.
   fallbackListener = need (Tcp.listen "127.0.0.1" 0);
@@ -143,4 +148,4 @@ main =
   _ = check "fallback cancellation barrier" (emptyFrom fallback);
   _ = R.stop fallback;
   _ = need (Tcp.stop fallbackListener);
-  print "readiness: directions, deadlines, duplicate waiters, cancellation barriers, quiet parking, transport, stop and fallback PASS".
+  print "readiness: directions, deadlines, duplicate waiters, cancellation barriers, quiet parking, transport, stop and fallback PASS").

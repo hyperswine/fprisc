@@ -5,5 +5,5 @@ sink self = (from, v) = receive self; Unit.
 main =
   a = spawn sink;
   v = Vector.Lin.fromList [1, 2, 3];
-  _ = sendFrozen a (myself 0, v);
+  _ = sendFrozen a (myself Unit, v);
   Unit.

@@ -17,6 +17,7 @@ L = use "std/list".
 S = use "std/string".
 O = use "std/option".
 A = use "std/actor".
+TA = use "std/typedactor".
 C = use "std/clock".
 Registry = use "registry".
 requestMs = 45000.
@@ -50,4 +51,4 @@ watch registry url ids cameras me = _ = Sys.loop Unit (fn u ->
     (True, Unit)); Unit.
 start registry url ids cameras =
   usable = if url == "off" then "" else if url == "" or local url then url else _ = note "-" "--print-check must be http://127.0.0.1:PORT; checks are off"; "";
-  A.spawnWith (A.Static 16) (watch registry usable ids cameras).
+  TA.startWith (A.Static 16) (watch registry usable ids cameras).

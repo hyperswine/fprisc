@@ -1,0 +1,10 @@
+# Core spec Q4, phase T3: the address of an actor that takes a Vector is copied
+# like any address; the Vector itself moves.
+T = use "std/typedactor".
+summer : Actor Int -> Self (Vector 1 Int) -> Unit .
+summer to self = (n, v) = Vector.Lin.fold (fn a x -> a + x) 0 (receive self); _ = Vector.Lin.free v; _ = send to n; Unit.
+main = T.withMailbox (fn self ->
+  a = spawn (summer (T.address self));
+  _ = print (T.alive self (T.any a));
+  _ = sendLinear a (Vector.Lin.fromList [1, 2, 3]);
+  print (receiveFrom self a)).

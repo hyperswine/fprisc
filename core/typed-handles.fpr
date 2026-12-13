@@ -1,8 +1,8 @@
 # typed-handles.fpr -- the prelude's request functions over typed actor handles.
-# Loaded after core/prelude.fpr with FPR_TYPED_ACTORS=1, where its definitions
-# replace the prelude's (compiler/Infer/Handles.hs; phase T2 of
-# docs/2026-12-02-TYPED-ACTORS-PROPOSAL.md). They do what the prelude's do; when
-# the flag becomes the default (T3) they move there.
+# Loaded after core/prelude.fpr, where its definitions replace the prelude's
+# (compiler/Infer/Handles.hs; docs/2026-12-02-TYPED-ACTORS-PROPOSAL.md). They do
+# what the prelude's do. FPR_UNTYPED_ACTORS=1 leaves this part out; they move to
+# the prelude when that goes (T4).
 
 serve : unsafe Self q -> (st -> q -> st) -> st -> a.
 serve self h st =

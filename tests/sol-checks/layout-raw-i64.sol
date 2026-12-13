@@ -12,6 +12,7 @@ prog = "profile base.\n" +
   "# ranges where a Linux heap is mapped, so a walker that followed one as a\n" +
   "# pointer would read the heap; they cross harts by copy and by share, survive\n" +
   "# copy-out and in-place reuse, and print and compare by value.\n" +
+  "A = use \"std/typedactor\".\n" +
   "T = Type (T I64 Int | N).\n" +
   "sweep : unsafe Int -> Int -> List T -> List T.\n" +
   "sweep lo k acc = if k == 0 then acc else sweep lo (k - 1) (T (I64.truncN (lo + k * 2147483648)) k :: acc).\n" +
@@ -25,10 +26,10 @@ prog = "profile base.\n" +
   "    T a k :: rest -> T (a + I64.truncN 1) k :: incr rest\n" +
   "  | x :: rest -> x :: incr rest\n" +
   "  | [] -> [].\n" +
-  "echo : unsafe Int -> a.\n" +
+  "echo : unsafe Self (Actor (List T), List T) -> a.\n" +
   "echo me = case receive me of\n" +
   "    (who, xs) -> _ = send who (incr xs); echo me.\n" +
-  "sharer : unsafe Int -> a.\n" +
+  "sharer : unsafe Self (Actor (I64, Int), List T) -> a.\n" +
   "sharer me =\n" +
   "  m = receive me;\n" +
   "  (who, xs) = m;\n" +
@@ -37,13 +38,13 @@ prog = "profile base.\n" +
   "  _ = drop m;\n" +
   "  sharer me.\n" +
   "main : unsafe Unit -> Unit.\n" +
-  "main u =\n" +
-  "  me = myself 0;\n" +
+  "main u = A.withMailbox (fn self ->\n" +
+  "  me = A.address self;\n" +
   "  far = spawnOn (Sys.harts Unit - 1) echo;\n" +
   "  arc = spawnOn (Sys.harts Unit - 1) sharer;\n" +
   "  xs = sweep 138538465099776 1024 (sweep 93458488360960 1024 [N]);\n" +
   "  _ = send far (me, xs);\n" +
-  "  ys = receiveFrom me far;\n" +
+  "  ys = receiveFrom self far;\n" +
   "  (s0, n0) = total xs (I64.truncN 0) 0;\n" +
   "  (s1, n1) = total ys (I64.truncN 0) 0;\n" +
   "  _ = print (s0, n0);\n" +
@@ -52,9 +53,8 @@ prog = "profile base.\n" +
   "  _ = print (xs == ys);\n" +
   "  _ = print (List.take ys 2);\n" +
   "  _ = print (incr (sweep 0 3 [T (I64.shl (I64.truncN 1) 63) 0]));\n" +
-  "  _ = sendFrozen arc (me, ys);\n" +
-  "  shared = receiveFrom me arc;\n" +
-  "  print shared.\n".
+  "  shared = A.withMailbox (fn totals -> _ = sendFrozen arc (A.address totals, ys); receiveFrom totals arc);\n" +
+  "  print shared).\n".
 want = "(239818879180734464, 1049600)\n(239818879180736512, 1049600)\nTrue\nFalse\n" +
   "[T 138540612583425 1, T 138542760067073 2]\n" +
   "[T 2147483649 1, T 4294967297 2, T 6442450945 3, T (-9223372036854775807) 0]\n" +

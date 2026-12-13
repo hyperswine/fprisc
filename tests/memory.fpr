@@ -13,7 +13,7 @@
 #   make bare-metal-run PROG=tests/memory.fpr
 unsafe program.
 
-AC = use "../std/actor".
+T = use "../std/typedactor".
 
 nth 0 (x :: xs) = x.
 nth n (x :: xs) = nth (n - 1) xs.
@@ -27,7 +27,7 @@ sumT Nil s = s.
 sumT ((a, b, c) :: xs) s = sumT xs (s + a + b + c).
 worker main me =
   xs = build 2000 Nil;
-  _ = AC.sendOrDie main (sumT xs 0);
+  _ = T.tellOrDie main (sumT xs 0);
   0.
 
 launch me 0 = 0.
@@ -44,15 +44,15 @@ settle me n =
   _ = Sys.sleepUs 2000;
   settle me (n - 1).
 
-main =
-  me = myself 0;
+main = T.withMailbox (fn self ->
+  me = T.address self;
   i0 = Sys.memInfo 0;
   arena = nth 0 i0;
   free0 = nth 1 i0;
   _ = print "memory: boot arena {arena} KiB free {free0} KiB, {nth 7 i0} inline {nth 2 i0} queued {nth 4 i0} direct {nth 6 i0} denied";
   _ = launch me 100;
-  total = gather me 100 0;
-  _ = settle me 20;
+  total = gather self 100 0;
+  _ = settle self 20;
   i1 = Sys.memInfo 0;
   free1 = nth 1 i1;
   reqs = nth 2 i1;
@@ -68,6 +68,6 @@ main =
   served = reqs + inl > 100 and frees > 100 and denied == 0;
   _ = print "memory: arena {arena} KiB, free {free0} -> {free1} KiB ({pct}%) after 100 workers; {inl} served inline, {reqs} queued on the actor ({waits} parked), {direct} direct, {frees} frees, {denied} denied";
   _ = print (verdict sumOk back served);
-  0.
+  0).
 verdict True True True = "MEMORY HOLDS (sums right, blocks came home, every take served, none denied)".
 verdict s b v = "MEMORY BROKEN (sums {s}, came home {b}, served {v})".

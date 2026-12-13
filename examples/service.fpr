@@ -62,7 +62,7 @@ store state q = case q of
 
 # ---- one request -----------------------------------------------------------------------
 route storeActor workers listener req =
-  me = myself 0;
+  me = T.current Unit;
   key = String.dropLeft 4 req.path;
   case req.method of
     "GET" -> (if String.startsWith "/kv/" req.path
@@ -77,7 +77,7 @@ route storeActor workers listener req =
         else Http.text 404 "PUT /kv/<key>\n")
   | "POST" -> (case req.path of
         "/digests" -> digests workers req.body
-      | "/shutdown" -> _ = stopAfter me listener; Http.text 200 "shutting down\n"
+      | "/shutdown" -> _ = stopAfter (T.anyMe me) listener; Http.text 200 "shutting down\n"
       | _ -> Http.text 404 "no such page: {req.path}\n")
   | _ -> Http.text 405 "method not allowed\n".
 
@@ -86,12 +86,12 @@ route storeActor workers listener req =
 # actor has ENDED, so the reply is written and the connection closed before
 # the accept loop fails and the program returns. Stopping inside the handler
 # raced the reply against the exit (seen once on Linux CI).
-stopAfter : Int -> Tcp.Listener -> Unit .
+stopAfter : AnyActor -> Tcp.Listener -> Unit .
 stopAfter conn listener = _ = spawn (fn self -> _ = awaitEnd self conn; Tcp.stop listener); Unit.
 # the connection's actor never messages its watcher, so the first receive
 # answers only when that actor has ended (the "dead actor" refusal)
-awaitEnd : Int -> Int -> Unit .
-awaitEnd self a = case receiveFromRes self a of Ok m -> _ = drop m; Unit | Err _ -> Unit.
+awaitEnd : Self Unit -> AnyActor -> Unit .
+awaitEnd self a = case receiveFromRes self (Handle.toActor (Handle.ofAny a)) of Ok _ -> Unit | Err _ -> Unit.
 
 # bounded concurrent work: a digest per line, at most `workers` at once
 digests workers body = case Task.mapBounded workers Digest.sha256 (String.lines body) of
@@ -114,7 +114,7 @@ run s = case s of Settings port workers level ->
         _ = Log.info log "listening" (("port", str (Tcp.port listener)) :: ("workers", str workers) :: Nil);
         _ = print "ready {Tcp.port listener}";
         why = Http.serve listener (logged log (route storeActor workers listener));
-        n = ask (myself 0) storeActor Count;
+        n = ask (T.current Unit) storeActor Count;
         _ = Log.info log "stopped" (("keys", str n) :: ("accept", why) :: Nil);
         0).
 

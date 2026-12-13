@@ -5,6 +5,7 @@
 #   3. an access point anyone nearby can join (the password is printed)
 #   4. who has joined, sampled for 60 s
 unsafe base.
+T = use "std/typedactor".
 Esp = use "std/esp".
 List = use "std/list".
 
@@ -23,8 +24,8 @@ stations n = if n == 0 then 0 else
   _ = List.each (fn s -> print "  {s.mac} at {s.rssi} dBm") ss;
   stations (n - 1).
 
-main =
-  me = myself 0;
+main = T.withMailbox (fn self ->
+  me = T.address self;
   _ = spawnOn 1 (ticker me 8);
   t0 = Esp.ms Unit;
   r = need (Esp.wifiInfo Unit);
@@ -32,10 +33,10 @@ main =
   nets = need (Esp.wifiScan Unit);
   _ = List.each (fn n -> print "  {n.ssid} | {n.rssi} dBm | channel {n.channel} | {n.auth}") nets;
   _ = print "{List.length nets} network(s) in {Esp.ms Unit - t0} ms";
-  tick = receive me;
+  tick = receive self;
   _ = (case tick of Tick c -> print "ticker on core {c} finished its 2 s while Wi-Fi jobs ran");
   pass = "fpr-risc-{Esp.random Unit % 1000000}";
   ap = need (Esp.wifiStartAp "fpr-p4-test" pass);
   _ = print "access point {ap.ssid} on channel {ap.channel}, {ap.auth}, at {ap.ip} ({ap.bssid}); password {pass}";
   _ = stations 6;
-  "wifi: done".
+  "wifi: done").

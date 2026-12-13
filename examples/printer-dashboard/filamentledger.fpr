@@ -13,6 +13,7 @@ S = use "std/string".
 O = use "std/option".
 F = use "std/file".
 A = use "std/actor".
+TA = use "std/typedactor".
 C = use "std/clock".
 PT = use "printertelemetry".
 Registry = use "registry".
@@ -89,4 +90,4 @@ watch registry path ids me = _ = Sys.loop ("", "") (fn state ->
     _ = if now != "" and now != problem then note "{path} {now}; keeping the last values" else Unit;
     _ = C.sleepMs 5000;
     (True, next)); Unit.
-start registry path ids = A.spawnWith (A.Static 16) (watch registry path ids).
+start registry path ids = TA.startWith (A.Static 16) (watch registry path ids).

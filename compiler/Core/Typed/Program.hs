@@ -79,7 +79,7 @@ verifyProgramCalls p owner=references
               ++"; declared "++show sc++"; occurrence "++show (exprType e)))
         _->pure ()
       sequence_ (getConst (mapChildrenM (Const . (:[]) . references) e))
-    -- an actor verb under FPR_TYPED_ACTORS=1: the same word, a typed handle
+    -- an actor verb: the same word, a typed handle
     typedHandle name ty=maybe False (`instanceOf` ty) (M.lookup name typedHandles)
     scoped name published e=case exprOrigin e of
       Checked uid->permit False uid

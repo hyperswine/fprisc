@@ -1,3 +1,4 @@
+T = use "std/typedactor".
 Probe.register : Unit -> Unit .
 Probe.clear : Unit -> Unit .
 Probe.count : Unit -> Int .
@@ -7,14 +8,14 @@ wait boss self u =
   _ = send boss 1;
   _ = Sys.sleepUs 1000000;
   Unit.
-main =
-  me = myself 0;
+main = T.withMailbox (fn self ->
+  me = T.address self;
   w = spawn (worker me);
-  ready = receiveFrom me w;
+  ready = receiveFrom self w;
   _ = drop ready;
   _ = kill w;
   _ = Sys.sleepUs 10000;
   killed = Probe.count Unit;
   _ = Probe.register Unit;
   _ = Probe.clear Unit;
-  print "cleanup: {killed}".
+  print "cleanup: {killed}").

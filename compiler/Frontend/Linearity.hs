@@ -28,6 +28,7 @@ import Ownership.Shape
       isLin,
       hardLin,
       eraseVars,
+      handleTypes,
       lcon,
       lown,
       substL,
@@ -202,8 +203,12 @@ linearityDiagnostics (LinearityResult ds _)=ds
 linearityConstraints :: LinearityResult -> M.Map Name [Name]
 linearityConstraints (LinearityResult _ constraints)=constraints
 checkLinearity :: LinInfo -> [STop] -> LinearityResult
-checkLinearity li tops = go (M.map (sort . nub) (M.unionWith (++) (liUnres li) primCallbacks))
+checkLinearity li tops = LinearityResult (clashes ++ linearityDiagnostics result) (linearityConstraints result)
   where
+    result = go (M.map (sort . nub) (M.unionWith (++) (liUnres li) primCallbacks))
+    -- the handle types' parameter is not a value held (Ownership.Shape.handleTypes)
+    clashes = [Diagnostic.diagnostic Diagnostic.LinearityError Nothing ("type " ++ t ++ " has the name of the built-in actor handle type: choose another name")
+              | TType t _ (_ : _) _ <- tops, t `elem` handleTypes]
     -- a source definition of the same name (a module's own `map`) is read
     -- from its body instead
     defined = [n | TBind n _ _ _ <- tops]

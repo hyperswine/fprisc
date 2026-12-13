@@ -9,6 +9,7 @@
 # both answers and both list sums must come back right.
 profile base.
 
+T = use "std/typedactor".
 List = use "std/list".
 
 deep : unsafe Int -> Int .
@@ -22,22 +23,22 @@ sumL xs acc = case xs of
     Nil -> acc
   | x :: r -> sumL r (acc + x).
 
-worker : unsafe Int -> Int -> Int -> Unit .
+worker : unsafe Actor (Int, Int, Int) -> Int -> Self q -> Unit .
 worker boss k me =
   xs = build 20000 Nil;
   d = deep 100000;
   _ = send boss (k, d, sumL xs 0);
   Unit.
 
-collect : unsafe Int -> Int -> Int -> Int .
+collect : unsafe Self (Int, Int, Int) -> Int -> Int -> Int .
 collect me left ok = if left == 0 then ok else
   (case receive me of (k, d, s) ->
     _ = print "actor {k}: deep {d}, list sum {s}";
     collect me (left - 1) (if d == 100000 and s == 200010000 then ok + 1 else ok)).
 
-main =
-  me = myself 0;
+main = T.withMailbox (fn self ->
+  me = T.address self;
   _ = List.each (fn k -> spawnOn (k % Sys.harts Unit) (worker me k)) (List.range 0 1);
-  ok = collect me 2 0;
+  ok = collect self 2 0;
   _ = print (if ok == 2 then "deep stacks: both actors grew past their first segment and kept their data" else "deep stacks: WRONG");
-  if ok == 2 then 0 else 1.
+  if ok == 2 then 0 else 1).

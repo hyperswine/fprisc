@@ -1,4 +1,5 @@
 unsafe base.
+T = use "std/typedactor".
 Clock = use "std/clock".
 Poller = use "std/poller".
 Tcp = use "std/tcp".
@@ -6,7 +7,7 @@ Stream = use "std/stream".
 String = use "std/string".
 List = use "std/list".
 
-spin me n = if n == 0 then Unit else _ = receiveNow me; spin me (n - 1).
+spin self n = if n == 0 then Unit else _ = receiveNow self; spin self (n - 1).
 
 # the server side of one connection, waiting THROUGH the poller
 echo p conn peer = echoGo (Stream.readerOn p conn) conn.
@@ -32,19 +33,19 @@ client port n =
 # then holds only what the asks themselves allocate -- and would show the
 # two cells again if the runtime stopped recycling them
 # (docs/2026-10-19-STD-SUITE-REPAIRS.md).
-main =
-  me = myself 0;
-  _ = print "empty: {receiveNow me}";
-  _ = spin me 1;
+main = T.withMailbox (fn self ->
+  me = T.address self;
+  _ = print "empty: {receiveNow self}";
+  _ = spin self 1;
   h0 = heapUsed Unit;
-  _ = spin me 100000;
+  _ = spin self 100000;
   _ = print "100,000 asks of an empty mailbox allocated {heapUsed Unit - h0} bytes";
   _ = spawn (fn self -> _ = Sys.sleepUs 30000; send me "late");
-  _ = print "within 5 ms: {Clock.receiveWithin 5 me}";
-  _ = print "within 500 ms: {Clock.receiveWithin 500 me}";
+  _ = print "within 5 ms: {Clock.receiveWithin 5 (Handle.ofSelf self)}";
+  _ = print "within 500 ms: {Clock.receiveWithin 500 (Handle.ofSelf self)}";
   p = Poller.start Unit;
   l = (case Tcp.listen "127.0.0.1" 0 of Ok x -> x | Err e -> error e);
   _ = spawn (fn self -> Tcp.serveOn p l (echo p));
   _ = print "through the poller: {List.map (client (Tcp.port l)) (List.range 1 3)}";
   _ = Tcp.stop l;
-  print "done".
+  print "done").

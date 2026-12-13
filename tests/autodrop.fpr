@@ -11,6 +11,7 @@
 #          proved end to end here.
 # loop's reply handling is the destructure shape too, so main's own
 # receives are covered.
+T = use "../std/typedactor".
 uart = device "uart" .
 lsrReady = v = read (reg8 uart 5); BITTEST v 5 .
 putc : unsafe Int -> Unit .
@@ -29,7 +30,7 @@ nl = putc 13 >> putc 10 .
 Ask = Type (Ask replyTo s).
 
 # no manual drop anywhere in this file
-echo : unsafe Int -> i36 .
+echo : unsafe Self (Actor (Int, Int), Int) -> i36 .
 echo me =
   m = receive me;
   (replyTo, n) = m;
@@ -37,24 +38,24 @@ echo me =
 
 # the case-scrutinee shape, with a HEAP payload: strlen s runs after
 # the compiler-inserted drop
-nsvc : unsafe Int -> a1 .
+nsvc : unsafe Self _ -> a1 .
 nsvc me =
   m = receive me;
   case m of
     Ask replyTo s -> send replyTo (strlen s, 0) >> nsvc me .
 
-nloop : unsafe Int -> Int -> Int -> Int -> Int -> Int .
+nloop : unsafe Self (Int, Int) -> Actor _ -> Int -> Int -> Int -> Int .
 nloop me v n stop acc | n > stop = acc.
 nloop me v n stop acc =
-  _ = send v (Ask me "payload-{n}");
+  _ = send v (Ask (T.address me) "payload-{n}");
   r = receive me;
   (ln, z) = r;
   nloop me v (n + 1) stop (acc + ln) .
 
-loop : unsafe Int -> Int -> Int -> Int -> Int -> Int .
+loop : unsafe Self (Int, Int) -> Actor (Actor (Int, Int), Int) -> Int -> Int -> Int -> Int .
 loop me e n stop acc | n > stop = acc.
 loop me e n stop acc =
-  _ = send e (me, n);
+  _ = send e (T.address me, n);
   r = receive me;
   (v, z) = r;
   loop me e (n + 1) stop (acc + v) .
@@ -65,24 +66,23 @@ loop me e n stop acc =
 # borrow), and never drops -- shape 3 inserts the drop after the last
 # use.  200 rounds must leave Debug.arcLive flat, same witness as the
 # hand-free shapes above.
-ask2 : Int -> Int -> Int -> _ .
+ask2 : Self (Int, Int) -> Actor (Actor (Int, Int), Int) -> Int -> _ .
 ask2 me e n =
-  _ = send e (me, n);
+  _ = send e (T.address me, n);
   receiveFrom me e.
 
-rq : Int -> Int -> Int -> Int .
+rq : Self (Int, Int) -> Actor (Actor (Int, Int), Int) -> Int -> Int .
 rq me e n =
   r = ask2 me e n;
   v = case r of (a, z) -> a;
   v + z0 v.
 z0 v = 0.
 
-rloop : unsafe Int -> Int -> Int -> Int -> Int -> Int .
+rloop : unsafe Self (Int, Int) -> Actor (Actor (Int, Int), Int) -> Int -> Int -> Int -> Int .
 rloop me e n stop acc | n > stop = acc.
 rloop me e n stop acc = rloop me e (n + 1) stop (acc + rq me e n).
 
-main =
-  me = myself 0;
+main = T.withMailbox (fn me ->
   _ = nl >> puts "autodrop: the drop law, discharged by the compiler" >> nl;
   e = spawn echo;
   s1 = loop me e 1 1 0;
@@ -98,7 +98,7 @@ main =
   s3 = rloop me e 1 200 0;
   lv3 = Debug.arcLive 0;
   _ = puts "shape-3 200:      Debug.arcLive = {lv3}  (sum = {s3})" >> nl;
-  verdict3 (lv == base) (lv2 == base) (lv3 == base) (s2 == 2092) .
+  verdict3 (lv == base) (lv2 == base) (lv3 == base) (s2 == 2092)) .
 
 verdict3 : unsafe Bool -> Bool -> Bool -> Bool -> Unit .
 verdict3 True True True True = puts "AUTODROP HOLDS: 600 undropped-by-hand round trips (destructure + case + transitive last-use shapes), zero Arc growth" >> nl.

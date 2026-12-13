@@ -4,6 +4,7 @@
 # after the image is gone; a function into its code cannot be copied, and the
 # send is refused (the sender ends, fail-stop).  The image here is a fake one
 # made by images_probe.c, as process 7; these actors are process 0.
+T = use "std/typedactor".
 Probe.makeImage : Int -> Int .
 Probe.str : Int -> String .
 Probe.fn : Int -> (Int -> Int) .
@@ -11,35 +12,37 @@ Probe.byte : Int -> String .
 Probe.endImage : Int -> Int .
 Probe.padding : Int -> Int .
 
+Heard = Type (Kept String | Whole Bool | Fn (Int -> Int)).
+Keep = Type (Keep (Actor Heard) String | KeepBytes (Actor Heard) String String | Go).
+
 keeper self = case receive self of
-  (who, s) -> (case receive self of
-    go -> send who (strcat "kept: " s)).
+    Keep who s -> (case receive self of
+      go -> send who (Kept (strcat "kept: " s)))
+  | KeepBytes who zero last -> (case receive self of
+      go -> send who (Whole
+        (strlen zero == 1 and charAt zero 0 == 0 and strlen last == 1 and charAt last 0 == 255)))
+  | Go -> error "nothing to keep".
 
 leaker self = case receive self of
-  who -> send who (Probe.fn 0).
+  who -> send who (Fn (Probe.fn 0)).
 
-byteKeeper self = case receive self of
-  (who, zero, last) ->
-    (case receive self of go -> send who
-      (strlen zero == 1 and charAt zero 0 == 0 and strlen last == 1 and charAt last 0 == 255)).
-
-main =
-  me = myself 0;
+main = T.withMailbox (fn self ->
+  me = T.address self;
   _ = Probe.makeImage 0;
   _ = if Probe.padding 0 == 1 then Unit else error "foreign constructor padding was not cleared";
   k = spawn keeper;
-  _ = send k (me, Probe.str 0);
-  b = spawn byteKeeper;
-  _ = send b (me, Probe.byte 0, Probe.byte 1);
+  _ = send k (Keep me (Probe.str 0));
+  b = spawn keeper;
+  _ = send b (KeepBytes me (Probe.byte 0) (Probe.byte 1));
   l = spawn leaker;
   _ = send l me;
-  r = receiveFromRes me l;
+  r = receiveFromRes self l;
   _ = Probe.endImage 0;
-  _ = send k 1;
-  kept = receive me;
-  _ = send b 1;
-  _ = if receive me then Unit else error "foreign byte String did not outlive its image";
+  _ = send k Go;
+  kept = case receive self of Kept s -> s | _ -> error "not the string";
+  _ = send b Go;
+  _ = if (case receive self of Whole ok -> ok | _ -> False) then Unit else error "foreign byte String did not outlive its image";
   verdict = case r of
       Err e -> "refused ({e})"
     | Ok f -> "NOT REFUSED";
-  print "{kept}; a function of the image: {verdict}".
+  print "{kept}; a function of the image: {verdict}").

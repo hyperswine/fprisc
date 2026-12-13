@@ -465,9 +465,12 @@ Precedence, loosest first:
 
 ### Actors
 
-- **[is] An actor** is made by `spawn f`; `f` receives the actor's own handle.
-  A handle has type `Int` but is not a number. `myself 0` is the main actor's
-  handle. `kill a` ends an actor with the reason "killed".
+- **[is] An actor** is made by `spawn f`, which answers its address, an
+  `Actor q`; `f` receives the actor's own mailbox, a `Self q`, where `q` is the
+  type of the messages it takes. `myself Unit` is the running actor, a `Me`. No
+  message type holds a `Self`. (Since 13 December 2026, phase T3 of
+  [typed actors](2026-12-13-TYPED-ACTORS-T3.md); `FPR_UNTYPED_ACTORS=1` keeps the
+  `Int` handles for one release.) `kill a` ends an actor with the reason "killed".
 - **[is] `send a m : Result Unit String`** copies `m` into the receiver's
   mailbox and never waits. It answers `Ok`, or `Err "mailbox full"`,
   `Err "dead actor"`, `Err "message too large"`. Library code compares those

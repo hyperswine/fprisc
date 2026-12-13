@@ -1,0 +1,8 @@
+# Core spec Q4, phase T3: the shape examples/swarm.fpr had. One request type
+# with two answers: taking the wrong one is refused.
+T = use "std/typedactor".
+Request = Type (Step Int (Reply Int) | Stop (Reply Unit)).
+keeper total self = case receive self of
+    Step n to -> _ = T.reply to (total + n); keeper (total + n) self
+  | Stop to -> _ = T.reply to Unit; Unit.
+main = k = spawn (keeper 0); case T.call (T.current Unit) k Stop of Ok n -> print (n + 1) | Err why -> print why.

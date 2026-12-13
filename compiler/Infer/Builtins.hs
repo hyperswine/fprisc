@@ -10,11 +10,14 @@ module Infer.Builtins
     aotProf,
     builtinLinShapes,
     builtinLinShapesFor,
+    receiveLinShapes,
   )
 where
 
 import qualified Data.Map.Strict as M
 import Core.Syntax (Name)
+import Data.List (isPrefixOf)
+import Infer.Handles (typedHandles)
 import Ownership.Shape
 import Ownership.TypeShape
 import Type.Syntax
@@ -553,6 +556,17 @@ aotProf = IProf builtinEnv False False True True Nothing
 -- not yet express whether a callback carries a single-use capture.
 builtinLinShapes :: [Name] -> M.Map Name ([LShape], LShape)
 builtinLinShapes = builtinLinShapesFor builtinEnv
+
+-- What a typed mailbox answers is owned when its messages are: the receive
+-- verbs keep their type variable (Infer.Handles), so a Vector taken from a
+-- `Self (Vector 1 Int)` is used once. An Int handle says nothing about it.
+receiveLinShapes :: [Name] -> M.Map Name ([LShape], LShape)
+receiveLinShapes linNs = M.fromList
+  [ (n, (map (linShapeT linNs) ps, linShapeT linNs r))
+    | (n, Forall _ _ t) <- M.toList typedHandles, "receive" `isPrefixOf` n, let (ps, r) = peel t ]
+  where
+    peel (TFn a b) = let (as, r) = peel b in (a : as, r)
+    peel t = ([], t)
 
 -- the same derivation over another frontend's primitive table (Sol's
 -- list schemes `map` / `filter` / `foldl` are not native primitives)

@@ -3,31 +3,33 @@
 # sender's standing share. 200 fresh lists shared by sendFrozen leave the
 # runtime's message-lifetime table where it was (without the sender's release
 # the table grew by 200).
-pump : unsafe Int -> Unit .
+T = use "std/typedactor".
+Sunk = Type (Sunk (Actor Int) (List Int)).
+pump : unsafe Self (Actor Sunk, Actor Int, Int) -> Unit .
 pump self =
   (to, reply, n) = receive self;
-  _ = sendFrozen to (reply, [n, n + 1, n + 2, n + 3]);
+  _ = sendFrozen to (Sunk reply [n, n + 1, n + 2, n + 3]);
   pump self.
-sink : unsafe Int -> Unit .
+sink : unsafe Self Sunk -> Unit .
 sink self =
-  (from, xs) = receive self;
+  Sunk from xs = receive self;
   _ = send from (List.len xs);
   sink self.
-step : unsafe Int -> Int -> Int -> Int -> Int .
-step me p s n = case n == 0 of True -> 0 | False ->
-  _ = send p (s, me, n);
-  r = receive me;
-  r + step me p s (n - 1).
+step : unsafe Self Int -> Actor (Actor Sunk, Actor Int, Int) -> Actor Sunk -> Int -> Int .
+step self p s n = case n == 0 of True -> 0 | False ->
+  _ = send p (s, T.address self, n);
+  r = receive self;
+  r + step self p s (n - 1).
 main : Unit.
-main =
-  me = myself 0;
+main = T.withMailbox (fn self ->
+  me = T.address self;
   s = spawn sink;
   p = spawn pump;
-  warm = step me p s 1;
+  warm = step self p s 1;
   base = Debug.arcLive 0;
-  total = step me p s 200;
+  total = step self p s 200;
   _ = print "total {total}";
   # the turn that took the last message may not have ended yet, so the
   # table can differ by a message or two; an unreleased share is 200
   growth = Debug.arcLive 0 - base;
-  print (if growth >= -2 and growth <= 2 then "table flat" else "table grew by {growth}").
+  print (if growth >= -2 and growth <= 2 then "table flat" else "table grew by {growth}")).

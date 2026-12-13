@@ -1,4 +1,5 @@
 unsafe base.
+T = use "std/typedactor".
 Cost.begin : Unit -> Unit .
 Cost.report : Unit -> String .
 WorkerProbe.badInt : Unit -> Bool .
@@ -73,7 +74,7 @@ main = case Sys.args Unit of
   | _ ->
       (a,b) = apply2 pairLoop 10 (0,0);
       (c,d) = escapeLoop 10 (0,0);
-      me = myself 0; child = spawn (actor me); msg = receiveFrom me child; saved = keep msg;
+      saved = T.withMailbox (fn me -> child = spawn (actor (T.address me)); keep (receiveFrom me child));
       _ = print "scalar {apply2 scalar 100 0}; pair {a} {b}; escaped {c} {d}; actor {saved}";
       _ = print "poly {poly "kept"} {poly 7} {polyEq 3 "same" "same"}; parity {evenN 100} {oddN 100}";
       _ = print "bounds {calc 2 4611686018427387903 1} {calc 2 0 (0 - 4611686018427387903 - 1)} {calc 3 (0 - 7) 2}";

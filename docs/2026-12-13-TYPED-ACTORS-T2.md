@@ -3,6 +3,9 @@
 13 December 2026. Phase T2 of the [typed actors proposal](2026-12-02-TYPED-ACTORS-PROPOSAL.md),
 after [T1](2026-12-13-TYPED-ACTORS-T1.md). Off by default.
 
+(Since [T3](2026-12-13-TYPED-ACTORS-T3.md), later the same day, this is the default and
+the flag below is gone.)
+
 With `FPR_TYPED_ACTORS=1`, `spawn` answers an `Actor q` and gives its body a
 `Self q`, `send` takes an `Actor q`, `receive` a `Self q`, and `myself Unit` is a
 `Me`. A message of the wrong type, a bare `Int` where a handle is meant, and a

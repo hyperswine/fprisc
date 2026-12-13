@@ -44,12 +44,12 @@ main =
     _ = T.tell db Flush;
     Unit);
   _ = print "{T.callOrDie me db Later}";
-  # the same word as Int: both APIs reach one actor
+  # a handle is the same word as Int
   _ = print (T.toInt db == T.toInt (T.address (Handle.toSelf (T.toInt db))));
   _ = print "{T.same (T.any db) (T.any db)} {T.same (T.any db) (T.any (T.start adder))}";
   add = T.start adder;
   _ = T.tell add 20;
-  _ = send (T.toInt add) 22;
+  _ = send add 22;
   _ = T.tell add 0;
   _ = Sys.sleepUs 50000;
   _ = print (show (T.tell add 1));

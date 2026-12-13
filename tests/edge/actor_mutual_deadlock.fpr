@@ -1,10 +1,11 @@
 profile base.
+T = use "std/typedactor".
 S = use "std/string".
 L = use "std/list".
 O = use "std/os".
 J = use "std/json".
-main =
-  me = myself 0;
+main = T.withMailbox (fn self ->
+  me = T.address self;
   a = spawn (fn self -> m = receive self; Unit);
-  m = receiveFrom me a;
-  print "unreached".
+  m = receiveFrom self a;
+  print "unreached").

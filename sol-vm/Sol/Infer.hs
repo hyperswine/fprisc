@@ -22,6 +22,7 @@
 module Sol.Infer (inferResult, inferSession, builtinNames, solBuiltins) where
 
 import Infer (IProf (..), TEnv, InferenceResult, inferTopsResult, inferTopsSession, mono, scheme, sv)
+import Infer.Handles (typedHandles)
 import Infer.Session (CheckedDefinitions)
 import Type.Syntax (Scheme(..), Type(..), tBool, tF32, tF64, tInt, tFixedMap, tList, tMapLin, tStr, tUnit, tcon)
 import qualified Data.Map.Strict as M
@@ -42,12 +43,18 @@ solProf =
 
 -- Keep inferred ownership alongside the rewritten program. Unannotated
 -- bindings need the same ownership checks as explicitly signed bindings.
-inferResult :: Sigs -> Structs -> [STop] -> InferenceResult
-inferResult = inferTopsResult Nothing solProf
+inferResult :: Maybe (Name -> Bool) -> Sigs -> Structs -> [STop] -> InferenceResult
+inferResult = inferTopsResult Nothing . typedProf
+
+-- With a predicate, typed actor handles (Infer.Handles) in every definition
+-- but those it names, as native has them; Nothing is the Int table alone.
+typedProf :: Maybe (Name -> Bool) -> IProf
+typedProf keepsInt = solProf {ipScoped = fmap (\keeps -> (not . keeps, verbs)) keepsInt}
+  where verbs = M.intersection typedHandles solBuiltins
 
 -- Session snapshots are opt-in and only supported by this profile.
-inferSession :: Maybe CheckedDefinitions -> Sigs -> Structs -> [STop] -> (InferenceResult, Maybe CheckedDefinitions, Int)
-inferSession old = inferTopsSession True old Nothing solProf
+inferSession :: Maybe (Name -> Bool) -> Maybe CheckedDefinitions -> Sigs -> Structs -> [STop] -> (InferenceResult, Maybe CheckedDefinitions, Int)
+inferSession keepsInt old = inferTopsSession True old Nothing (typedProf keepsInt)
 
 -- names the checker types without the prelude (Sol.Slice keeps any
 -- prelude definition that would shadow one)

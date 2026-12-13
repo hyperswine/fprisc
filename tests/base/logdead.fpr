@@ -2,10 +2,11 @@
 # value instead of halting the program that asked
 profile base.
 
+T = use "std/typedactor".
 main =
   _ = log "before";
   r = Sys.logger Unit;
-  _ = kill r;
+  _ = T.stopAny (Handle.toAny r);
   _ = Sys.sleepUs 20000;
   _ = log "after (staged by C)";
   a = Sys.logSeq 0;

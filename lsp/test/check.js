@@ -61,7 +61,7 @@ for (const [name, profile] of Object.entries(WANT)) {
 for (const name of ['glMesh', 'glRenderUi', 'sndMusic', 'Sys.attachQa', 'Pin.wire', '$cast']) ok(!db[name], `${name} is not a compiler builtin`);
 ok(db['Int.max'] && db['Str.len'], 'AOT prelude record members are included');
 // types come from the tables, so they must look like types
-ok(/^send : Int -> a -> Result Unit String/.test(db.send.sig), 'send is typed Result (not the old Unit)', db.send.sig);
+ok(/^send : Actor a -> a -> Result Unit String/.test(db.send.sig), 'send is typed Result (not the old Unit)', db.send.sig);
 ok(db['Sys.memInfo'].sig.includes('List Int'), 'Sys.memInfo returns a List Int', db['Sys.memInfo'].sig);
 ok(Object.values(db).filter((e) => e.doc).length > 100, 'a good share of entries carry prose');
 ok(Object.values(db).every((e) => (e.doc || '').length < 1200), 'no hover doc is a chapter');

@@ -1,0 +1,3 @@
+# Core spec Q4, phase T3: code written when a handle was an Int is refused, and
+# the errors are followed by what to write.
+main = me = myself 0; _ = send me 1; print (receive me + 1).
