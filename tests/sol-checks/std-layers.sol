@@ -24,9 +24,9 @@ importOf line = if Str.startsWith "#" (Str.trim line) then [] else
           (case Str.split 35 path of p :: _ -> [dropPrefix "./" (dropPrefix "std/" (dropPrefix "../std/" (if Str.endsWith ".fpr" p then Str.slice p 0 (Str.len p - 4) else p)))] | [] -> [])
         else []
     | _ -> []).
-dirOf m = if Str.startsWith "tangnano20k/" m then "tangnano20k" else "".
+dirOf m = case Str.split 47 m of d :: _ :: _ -> d | _ -> "".
 layerOf table m = case List.filter (fn r -> (n, l) = r; n == m) table of (n, l) :: _ -> l | [] -> "".
-resolve table m p = if layerOf table p != "" then p
+resolve table m p = if Str.startsWith "../" p then dropPrefix "../" p else if layerOf table p != "" then p
   else if dirOf m != "" and layerOf table "{dirOf m}/{p}" != "" then "{dirOf m}/{p}" else "".
 importFindings root table m =
   deps = List.filter (fn p -> p != "" and p != m) (List.map (resolve table m) (List.concat (List.map importOf (Str.lines (readPath "{root}/std/{m}.fpr")))));
@@ -37,7 +37,10 @@ importFindings root table m =
 rowOf line = case Str.split 9 line of n :: l :: _ -> [(n, l)] | _ -> [].
 >! root = H.root Unit;
   table = List.concat (List.map rowOf (List.filter (fn l -> l != "" and not (Str.startsWith "#" l)) (Str.lines (readPath "{root}/std/layers.tsv"))));
-  modules = List.append (List.concat (List.map fprStem (ls "{root}/std"))) (List.map (fn n -> "tangnano20k/{n}") (List.concat (List.map fprStem (ls "{root}/std/tangnano20k"))));
+  entries = ls "{root}/std";
+  dirs = List.filter (fn d -> isDir "{root}/std/{d}") entries;
+  nested = List.map (fn d -> List.map (fn n -> "{d}/{n}") (List.concat (List.map fprStem (ls "{root}/std/{d}")))) dirs;
+  modules = List.append (List.concat (List.map fprStem entries)) (List.concat nested);
   names = List.map (fn r -> (n, l) = r; n) table;
   unrowed = List.filter (fn m -> List.len (List.filter (fn n -> n == m) names) != 1) modules;
   _ = List.map (fn m -> print "{m}: needs exactly one row in std/layers.tsv") unrowed;

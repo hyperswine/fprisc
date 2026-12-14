@@ -405,8 +405,16 @@ serveRouted : unsafe { store : String | a } -> { init : b | c } -> String .
 serveRouted cfg app = routedWith cfg app O.None.
 serveRoutedStatus : unsafe { store : String | a } -> { init : b | c } -> String .
 serveRoutedStatus cfg app = routedWith cfg app (O.Some app.status).
+Reads v h = Type (NoReads | WithReads ((Unit -> Result v String) -> List h)).
 routedWith : unsafe { store : String | a } -> { init : b | c } -> d -> String .
-routedWith cfg app status = serveConfigured
+routedWith cfg app status = routedReads NoReads cfg app status.
+# Additional routes receive a thunk for the current anonymous projection.
+# Resolve it once per request, on the connection actor, never at startup.
+serveRoutedReads : unsafe ((Unit -> Result v String) -> List (String, ST.Reader -> ST.Stream -> String -> Option ST.Reader)) ->
+  { store : String | b } -> { init : c, project : Int -> c -> v | d } -> String .
+serveRoutedReads routes cfg app = routedReads (WithReads routes) cfg app (O.Some app.status).
+routedReads : unsafe Reads v h -> { store : String | b } -> { init : c | d } -> e -> String .
+routedReads routes cfg app status = configuredReads routes
   { address = cfg.address, port = cfg.port, title = cfg.title, store = cfg.store,
     journal = cfg.journal, script = cfg.script, watch = cfg.watch,
     rebuild = cfg.rebuild, restart = cfg.restart, body = cfg.body, ready = cfg.ready, handlers = cfg.handlers }
@@ -414,7 +422,9 @@ routedWith cfg app status = serveConfigured
     subs = app.subs, css = app.css, cache = app.cache, view = app.view,
     project = app.project, same = app.same, route = O.Some app.route, title = O.Some app.title, status = status }.
 serveConfigured : unsafe { store : String | a } -> { init : b | c } -> String .
-serveConfigured cfg app =
+serveConfigured cfg app = configuredReads NoReads cfg app.
+configuredReads : unsafe Reads v h -> { store : String | b } -> { init : c | d } -> String .
+configuredReads routes cfg app =
   db = (case KV.open cfg.store of Ok d -> d | Err why -> error "live: {why}");
   model = (case restore app.fields db app.init of Ok m -> m | Err why -> error "live: restore failed: {why}");
   saved = start app.fields db model (M.empty S.compare);
@@ -433,7 +443,11 @@ serveConfigured cfg app =
   # ONE actor waits on every socket (std/poller.fpr): idle sessions sleep in their
   # mailboxes and cost no CPU
   poller = PL.start Unit;
-  _ = spawn (fn self -> TCP.serveOn poller listener (connection reg poller cfg app));
+  extra = case routes of
+      NoReads -> Nil
+    | WithReads make -> make (fn u -> T.callWithin 10000 (T.current Unit) reg Snapshot);
+  serving = {cfg | handlers = L.append extra cfg.handlers};
+  _ = spawn (fn self -> TCP.serveOn poller listener (connection reg poller serving app));
   _ = (case cfg.watch of Nil -> Unit | _ -> _ = T.start (watcher reg cfg (stamps cfg.watch)); Unit);
   # the register's last word is a received root's payload: kept, so it
   # outlives the turn that received it, whatever loop the caller is in.  A

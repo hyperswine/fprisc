@@ -9,6 +9,7 @@ module Frontend.Paths
   )
 where
 
+import Precond (codecPredicate, refinedTable)
 import Blake3 ( moduleHashHex )
 import Core.Syntax ( Name )
 import Data.Char ( isUpper )
@@ -31,19 +32,20 @@ shapeTyTable :: [STop] -> M.Map Name [(Name, Ty)]
 shapeTyTable tops = M.fromList [(n, fs) | TShape n fs <- tops]
 
 -- the declared SUM types, for codec literals (`@Msg`): name -> constructors
-typeTyTable :: [STop] -> M.Map Name [(Name, [Ty])]
-typeTyTable tops = M.fromList [(n, cs) | TType n _ _ cs <- tops]
+type WireTypes = (M.Map Name [(Name, [Ty])], M.Map Name (Name, Ty, SExpr))
 
-expandPathLits :: M.Map Name [(Name, Ty)] -> M.Map Name [(Name, [Ty])] -> [STop] -> ([String], [STop])
-expandPathLits tbl ttbl tops =
-  let env = PathEnv tbl ttbl
+typeTyTable :: [STop] -> WireTypes
+typeTyTable tops = (M.fromList [(n, cs) | TType n _ _ cs <- tops], refinedTable tops)
+
+expandPathLits :: M.Map Name [(Name, Ty)] -> WireTypes -> [STop] -> ([String], [STop])
+expandPathLits tbl (ttbl, refs) tops =
+  let env = PathEnv tbl ttbl refs
    in (nub (concatMap (errsTop env) tops), map (expandTop env) tops)
-
--- Helpers
 
 data PathEnv = PathEnv
   { peShapes :: M.Map Name [(Name, Ty)],
-    peTypes :: M.Map Name [(Name, [Ty])]
+    peTypes :: M.Map Name [(Name, [Ty])],
+    peRefs :: M.Map Name (Name, Ty, SExpr)
   }
 
 expandTop :: PathEnv -> STop -> STop
@@ -99,6 +101,7 @@ codecTarget env e = case e of
     | isTypeName (last (splitDots p)),
       M.notMember p (peShapes env),
       Just cs <- M.lookup p (peTypes env) -> Just (p, cs)
+    | Just _ <- M.lookup p (peRefs env) -> Just (p, [])
   _ -> Nothing
 
 expandExpr :: PathEnv -> SExpr -> SExpr
@@ -245,6 +248,7 @@ wireable env seen t = case t of
   TTup ts -> mapM_ (wireable env seen) ts
   TCon n []
     | n `elem` seen -> Left ("type " ++ n ++ " is recursive: it cannot go on the wire yet")
+    | Just (_, base, _) <- M.lookup n (peRefs env) -> wireable env (n : seen) base
     | Just fs <- M.lookup n (peShapes env) -> mapM_ (wireable env (n : seen) . snd) fs
     | Just cs <- M.lookup n (peTypes env) -> mapM_ (mapM_ (wireable env (n : seen)) . snd) cs
   _ -> Left "a field's type is not Int, String, Bool, a List or tuple of those, or a declared record or sum type"
@@ -268,6 +272,7 @@ encExpr env t = case t of
     let vs = ["t" ++ show i | i <- [1 .. length ts]]
      in SLam ["p"] (SCase (SVar "p") [(PTup (map PVar vs), SApp (SVar "WList") (SList [SApp (encExpr env ti) (SVar v) | (ti, v) <- zip ts vs]))])
   TCon n []
+    | Just (_, base, _) <- M.lookup n (peRefs env) -> encExpr env base
     | Just fs <- M.lookup n (peShapes env) ->
         SLam ["r"] (SApp (SVar "WRec") (SList [STup [strLit f, SApp (encExpr env ft) (SProj (SVar "r") [f])] | (f, ft) <- fs]))
     | Just cs <- M.lookup n (peTypes env) ->
@@ -294,6 +299,12 @@ decExpr env t = case t of
           [ (PCon "WList" [foldr (\x acc -> PCon "Cons" [PVar x, acc]) (PCon "Nil" []) ws], foldr step done (zip3 ts ws vs)),
             (PWild, SApp (SVar "Err") (strLit ("expected a " ++ show n ++ "-tuple"))) ])
   TCon n []
+    | Just (v, base, predicate) <- M.lookup n (peRefs env) ->
+        let accepted = SApp (SVar "Ok") (SVar v)
+            refused = SApp (SVar "Err") (strLit (bareName n ++ ": refinement failed"))
+            check = SCase (codecPredicate v base predicate)
+                      [(PCon "True" [], accepted), (PCon "False" [], refused)]
+         in SLam ["$wire"] (appVar "wireAnd" [SApp (decExpr env base) (SVar "$wire"), SLam [v] check])
     | Just fs <- M.lookup n (peShapes env) ->
         let vs = ["v" ++ show i | i <- [1 .. length fs]]
             done = SApp (SVar "Ok") (SRec [(f, SVar v) | ((f, _), v) <- zip fs vs])
@@ -333,6 +344,7 @@ zeroExpr env t = case t of
   TCon "List" [_] -> SList []
   TTup ts -> STup (map (zeroExpr env) ts)
   TCon n []
+    | Just (_, base, _) <- M.lookup n (peRefs env) -> zeroExpr env base
     | Just fs <- M.lookup n (peShapes env) -> SRec [(f, zeroExpr env ft) | (f, ft) <- fs]
     | Just ((c, tys) : _) <- M.lookup n (peTypes env) -> foldl SApp (SVar c) (map (zeroExpr env) tys)
   _ -> strLit ""

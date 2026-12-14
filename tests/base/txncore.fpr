@@ -1,0 +1,24 @@
+#: expect txncore: HOLDS
+C = use "std/txn/core".
+main =
+  (stale, a) = C.begin C.empty;
+  (absent, t) = C.readKey "x" stale;
+  (first, b) = C.begin a;
+  (one, c) = C.finish (Ok 1) (C.put "x" "x" first) b;
+  (next, d) = C.begin c;
+  (two, e) = C.finish (Ok 2) (C.delete "x" next) d;
+  (bad, f) = C.finish (Ok 3) (C.defer "lost" (C.put "y" "bad" t)) e;
+  (blind, g) = C.begin f;
+  (live, h) = C.begin g;
+  (local, l) = C.readKey "x" (C.put "x" "new" (C.put "x" "old" live));
+  (win, i) = C.finish (Ok 4) (C.defer "b" (C.defer "a" l)) h;
+  (lose, j) = C.finish (Ok 5) (C.put "x" "lost" blind) i;
+  (view, k) = C.begin j;
+  (x, v) = C.readKey "x" view;
+  (y, w) = C.readKey "y" v;
+  (aborted, final) = C.finish (Err (C.Refused "abort")) (C.delete "x" w) k;
+  _ = C.close final;
+  if absent == None and one == C.Installed 1 Nil and two == C.Installed 2 Nil
+    and bad == C.Discarded C.Conflict and lose == C.Discarded C.Conflict
+    and win == C.Installed 4 ["a", "b"] and local == Some "new" and x == local and y == None
+    and aborted == C.Discarded (C.Refused "abort") then print "txncore: HOLDS" else print "failed".

@@ -1,0 +1,34 @@
+# The caller scopes its handler around choose alone. The driver keeps the
+# owner, even if that handler exits. The body cannot perform effects.
+profile base, effects.
+C = use "txn/core".
+Failure = Type (RolledBack C.Cause Int Int).
+Decision = Type (Retry | RetryAfter Int | Stop).
+Fail = Effect { raise : Failure -> Decision }.
+choose : Failure -> Decision | effect Fail .
+choose failure = perform Fail.raise failure.
+backoff : (k : Int | measure k) -> Int | pure .
+backoff k = if k <= 0 then 10 else if k >= 7 then 1000 else 2 * backoff (k - 1).
+fixed (RolledBack cause k left) = case cause of
+    C.Conflict -> RetryAfter (backoff k)
+  | C.Refused why -> Stop.
+ResultOf a = Type (Committed a (List String) | GaveUp Failure | Interrupted Failure String).
+run : (n : Int | n > 0) -> (Int -> C.Log -> (Result a C.Cause, C.Log) | pure) -> (Failure -> Decision | pure) -> (Int -> Result Unit String | effect IO) -> C.Owner -> (ResultOf a, C.Owner) | effect IO .
+run n body decide timer owner = loop n 0 body decide timer owner.
+loop : (n : Int | n > 0 and measure n) -> Int -> (Int -> C.Log -> (Result a C.Cause, C.Log) | pure) -> (Failure -> Decision | pure) -> (Int -> Result Unit String | effect IO) -> C.Owner -> (ResultOf a, C.Owner) | effect IO .
+loop n k body decide timer owner =
+  (log, current) = C.begin owner;
+  (result, changes) = body k log;
+  (outcome, restored) = C.finish result changes current;
+  case outcome of
+    C.Installed value work -> (Committed value work, restored)
+  | C.Discarded cause ->
+    failure = RolledBack cause k (n - 1);
+    decision = decide failure;
+    if n <= 1 then (GaveUp failure, restored) else if decision == Stop then (GaveUp failure, restored) else
+    waited = (case decision of
+        RetryAfter ms -> if ms < 0 then Err "negative delay" else timer (if ms > 1000 then 1000 else ms)
+      | _ -> Ok Unit);
+    case waited of
+      Err why -> (Interrupted failure why, restored)
+    | Ok _ -> loop (n - 1) (k + 1) body decide timer restored.

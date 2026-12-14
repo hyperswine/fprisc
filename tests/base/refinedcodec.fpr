@@ -1,0 +1,14 @@
+#: expect refinedcodec: HOLDS
+Page = Refine (n : Int | n >= 1 and n <= 10000).
+Query = Refine (q : String | len q >= 1).
+Input = Type (Get Page).
+reject (Err _) = True.
+reject _ = False.
+main =
+  p = @Page;
+  q = @Query;
+  c = @Input;
+  if p.dec (WInt 1) == Ok 1 and reject (p.dec (WInt 0)) and reject (p.dec (WInt 10001))
+    and p.dec (WStr "1") == Ok 1 and reject (p.dec (WStr "0")) and reject (p.dec (WStr "bad")) and reject (q.dec (WStr ""))
+    and reject (c.dec (WCon "Get" [WInt 0])) and c.dec (WCon "Get" [WInt 7]) == Ok (Get 7)
+    then print "refinedcodec: HOLDS" else print "failed".

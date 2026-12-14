@@ -93,3 +93,7 @@ termapp	extbase	the terminal app loop, split from std/term 9 Dec; a framework, l
 ui	extbase
 view	extbase
 watch	extbase
+txn/core	base
+txn	base
+txn/journal	base
+api	extbase

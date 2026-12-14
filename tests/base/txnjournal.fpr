@@ -1,0 +1,20 @@
+#: expect txnjournal: HOLDS
+J = use "std/txn/journal".
+sample u = J.enqueue "b" (J.enqueue "a" (J.record "y" (J.record "x" J.start))).
+apply key seen = (if key == "x" or key == "b" then J.Refused "busy" else J.Done, key :: seen).
+inspect r = case r of
+    J.Blocked why tokens -> ("blocked", tokens, Nil)
+  | J.Uncertain why tokens work -> (why, tokens, work)
+  | J.Partial why work -> ("partial", Nil, work)
+  | J.Completed -> ("complete", Nil, Nil)
+  | J.Clean -> ("clean", Nil, Nil).
+resolve result = case result of
+    J.InDoubt r -> (inspect r, Nil)
+  | J.Landed published -> (r, sent) = J.commit apply published Nil; (inspect r, sent)
+  | J.Rejected why journal -> (r, sent) = J.rollback apply journal Nil; (inspect r, sent).
+main =
+  a = resolve (J.pivot (J.Refused "no") (sample Unit));
+  b = resolve (J.pivot (J.Unknown "lost") (sample Unit));
+  c = resolve (J.pivot J.Done (sample Unit));
+  if a == (("blocked", ["x"], Nil), ["x","y"]) and b == (("lost", ["y","x"], ["a","b"]), Nil)
+    and c == (("partial", Nil, ["b"]), ["b","a"]) then print "txnjournal: HOLDS" else print "failed".
