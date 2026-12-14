@@ -636,7 +636,7 @@ they began.
 
 - [The std layer gate](2026-12-09-STD-LAYER-GATE.md): the compiler and Sol enforce `std/layers.tsv` on the resolved import graph; the profile is a ceiling, and a program with no profile line is Base; pinned std modules take their layer from the release-owned `std/layer-identities.tsv`; `std/digest` and `std/term` split (`std/sha`, `std/termapp`); audit and changes in fprisc, QOS and the app repositories.
 - [The Builtin prelude](2026-12-09-BUILTIN-PRELUDE.md): `profile builtin` loads `core/builtin.fpr` (548 lines split out of the prelude), pruned to what the program reaches; all 28 Core and Builtin modules type-check under it; a program may not redefine a prelude name.
-- [Sol on typed Core, and SSA in its JIT: a plan (9 December)](2026-12-09-SOL-TYPED-CORE-SSA-PLAN.md): phased plan to lower Sol from the native typed Core through `Core.Typed.Erase` behind `SOL_TYPED_CORE`, run `tests/conformance` on Sol first, and give the JIT a Sol-specific SSA IR; open decisions with recommendations.
+- [Sol on typed Core, and SSA in its JIT: a plan (9 December)](2026-12-09-SOL-TYPED-CORE-SSA-PLAN.md): phased plan to lower Sol from the native typed Core through `Core.Typed.Erase` behind `SOL_TYPED_CORE`, run `tests/conformance` on Sol first, and share Codegen.IR across native and Sol JIT profiles (amended 14 December).
 - [WCET review: what the cost analysis proves today (10 December)](2026-12-10-WCET-REVIEW.md): read-only review at `6ceab020` (fpr 0.19.0-dev built from main). The analysis is resource accounting in abstract ops with no cycle model; probes found `PROVEN` bounds that real runs exceed (exact `Int` arithmetic priced at one op and 0 bytes, deep `==` at one op), time judged `PROVEN` against a placeholder `ns_per_op`, Sol ignoring `| work`, and most `Vector` and bit-op primitives opaque. Ranked gaps, what is honest, fixes F1-F7 sized S/M/L against roadmap T1-T4, and open questions.
 
 ## 10 December: FP-RISC 0.19.0
@@ -684,3 +684,5 @@ they began.
 - [Codata and productivity checking](2026-12-13-CODATA-PROPOSAL.md) — draft proposal for `CoType`, `Inf` and guarded recursion, with a counter server and finite consumers.
 - [Transaction failure policy with `Txn.Fail`](2026-12-13-TXN-EFFECTS-AMENDMENT.md) — amendment to the [linear transaction proposal](archive/2026-10-29-TXN.md). Pure read/write sets or a compensation log, rollback before the effect, handler-directed retry, backoff and exit.
 - [Only typed actor handles: typed actors, phase T4 (13 December)](2026-12-13-TYPED-ACTORS-T4.md): record of work, and how to move a program. Breaks code: the `Int` handles and `FPR_UNTYPED_ACTORS` are gone, and a `Reply` is linear, so a request is answered exactly once. New: `@Query.mailbox`, `register` and `check` for a handle whose type was lost.
+
+- [Codata, shared typed Core and shared SSA](2026-12-14-CODATA-SOL-DELIVERY-PLAN.md) — proposed delivery order, comparison tests and performance decisions.

@@ -6,6 +6,12 @@ and adding SSA to the Sol JIT. Grounded in `origin/main` at `d9925456`
 recommendation below is a proposal. Items marked **unverified** were not
 confirmed against the code.
 
+**Decision, 14 December 2026.** Native FP-RISC and Sol will share
+`Core.Typed.Pipeline` and [`Codegen.IR`](../compiler/Codegen/IR.hs).
+This amendment replaces the original separate Sol SSA proposal. Sections
+1–3 describe the original baseline. The [delivery plan](2026-12-14-CODATA-SOL-DELIVERY-PLAN.md)
+coordinates this migration with codata.
+
 ## 1. Corrections to the earlier summary
 
 Three claims in the earlier summary do not hold on the current code.
@@ -92,7 +98,7 @@ Sol.Bytecode.compileProg  unchanged
    |
 Sol.VM                    unchanged
    |
-   +----> JIT tier (hot scheme call): JitCore, then JitSSA (new), then AsmX64 / AsmA64
+   +----> JIT tier (hot scheme call): JitCore -> Codegen.IR (Sol profile) -> shared passes -> in-memory emitter
 ```
 
 The seam is `Main.hs` line 941. Everything before it stays; the bytecode
@@ -132,7 +138,7 @@ whether native's TRMC or reuse passes can be switched off cleanly.)
 | T5 | M | Structure specialization from checked recipes, replacing `Struct.specialize` and `erasePSig` for the typed path. | `Sol/Main.hs`, `Frontend/Desugar/Typed.hs` | `tests/sol-checks` structure cases and the statements-with-wrappers case from the ONE-LOWERING doc | T4 |
 | T6 | M | Flip the default for scripts. Old path stays one release as the oracle. | `Sol/Main.hs`, `Sol/Cache.hs` | Full sol-checks, plus compile-latency within budget (see measurement) | T5, T1 |
 | T7 | M | Move callback specialization to typed Core and delete `Sol.Specialize` (228 lines). | `Sol/Specialize.hs`, `Core/Typed/Callback` | Differential and runtime benchmarks unchanged | T6 |
-| T8 | S | Delete `compileTop`, `liftFix` and `decodeProgStrings` once the old path goes. Coordinate with consolidation Step 1. | `Frontend/Desugar.hs`, `Sol/Lang.hs`, `Compiler/Native/Core.hs` | No importer left | T7 |
+| T8 | M | Delete `compileTop`, `liftFix` and `decodeProgStrings` once the old path goes. Coordinate with consolidation Step 1. | `Frontend/Desugar.hs`, `Sol/Lang.hs`, `Compiler/Native/Core.hs` | No importer left | T7, T9, untyped migration |
 | T9 | L | REPL on typed Core: let `Infer.Session` carry evidence, or decide the REPL stays old. | `Infer/Session.hs`, `Infer.hs`, `tests/SolReplIncremental.hs` | Incremental reuse counts unchanged | T6 |
 
 ## 6. SSA in the JIT
@@ -151,30 +157,47 @@ Deopt is already solved, and it stays: a kernel is pure, so rerunning the whole
 call is sound. That invariant (no effects, no allocation in compiled code) is
 what any wider fragment must keep.
 
-| Question | Reuse `Codegen.IR` | Sol variant (`Sol.JitSSA`, new) |
-|---|---|---|
-| Shape | Fits: blocks with parameters, no phi, `VId` and `BId`, an effect class per op | Copy the style, with three types: i64, f64, predicate |
-| Float representation | `OFloatBin` works on `TVal` bits; `TF64` is declared but little used | Native f64 values |
-| Fuel | `OSafepoint` is a runtime call | Decrement a cell, as `FuelTick` does |
-| Overflow | `OArith` traps at 63 bits, `OI64Arith` wraps; no op that poisons and falls back | Add a checked op with poison |
-| Passes | `Simplify` (987 lines), `Interval` (720), `Verify` (343), `Eval` (396) work as they are | Write small versions: fold, DCE, copy propagation, CSE, range |
-| Emission | `Allocate` and `Target.{A64,X64}` serve the AOT path and assemble text; the JIT needs bytes in memory | Extend `AsmX64` and `AsmA64` (A64 already uses `Compiler.Encoding.A64`) |
+### Shared SSA contract
 
-Recommendation: a Sol variant. The reuse route needs an ABI profile, a new
-overflow op and an in-memory emitter, which is more than the JIT's whole 1,624
-lines. Keep the shapes aligned so the two can converge later.
+Native lowering and the Sol kernel adapter both produce the same
+`Codegen.IR` functions, blocks, parameters, values and operations.
+The compiler library owns the representation and passes. Sol depends on
+that library. Keep VM state and interpreter re-entry in Sol. Ordinary
+scripts still execute register bytecode. Only eligible pure kernels
+enter SSA in the JIT.
+
+| Concern | Shared implementation | Profile-specific responsibility |
+|---|---|---|
+| Checked source | Typed Core, closure conversion, specialization and pass driver | Sol statement identity, transaction boundaries and runtime layouts |
+| SSA | Block parameters, typed operations, control flow, verifier and reference evaluator | Legal representations and operations, entry and exit conventions |
+| Optimization | Simplification, constant folding, copy propagation, dead-code elimination, common subexpressions and interval analysis | Each profile enables only passes proved valid for its operations |
+| Machine code | Selection rules where compatible, liveness, register allocation and instruction encoders | ABI, reserved registers, relocations, native artifacts or executable memory |
+
+Represent checked arithmetic, fuel exhaustion and exits explicitly in
+the shared IR. A native trap, wrapping arithmetic and a Sol fallback have
+different observable results. Preserve native behavior. For Sol, return a
+reason to the VM and restart the original pure kernel with the interpreter
+when required. Never replay an effectful operation. The verifier must
+reject a profile mismatch. Folding, elimination and motion must preserve
+the order of possible failures and fuel charges. Test a dead result that
+still triggers fallback. Include profile, target and IR version in cache
+keys for compiled kernels.
 
 ## 7. SSA steps
 
-| Step | Size | What | Files | Gate | After |
-|---|---|---|---|---|---|
-| J0 | S | Baseline: run `jit.sol`, `bench.sol`, `mlpipe.sol` and `physics.sol` with `SOL_GPU=0` and `SOL_JIT=0` and `1`; split marshalling from kernel time. Decide from the split whether the stack machine is the bottleneck. | `sol/examples`, new `bench` JSON | A recorded baseline in the `bench/` JSON shape | none |
-| J2 | M | `Sol.JitSSA`: IR, verifier, reference evaluator, and lowering from the existing typed closure (replacing `lowerVariant` and `lowerDual`). | new `Sol/JitSSA.hs`, `Sol/JitIR.hs`, new `tests/SolJitSSA.hs` | Evaluator equals the interpreter on generated programs, including overflow and zero-divide cases | J0 |
-| J3 | M | Passes: constant folding, copy propagation, DCE, CSE, then range analysis to drop overflow checks (`Codegen.Interval` is the design reference). | `Sol/JitSSA.hs` | Same results as J2 and fewer ops in a dump | J2 |
-| J4 | L | Linear-scan register allocation over block parameters, and emission through `AsmX64` and `AsmA64` with register operands. Share an X64 encoder layer the way A64 already shares `Compiler.Encoding.A64`. | `Sol/AsmX64.hs`, `Sol/AsmA64.hs`, new `Compiler/Encoding/X64.hs`, `Sol/HandJIT.hs` | Cross-ISA check: `SOL_HJIT_XCHECK` plus `tools/hjrun.c` under qemu-user; `sol-num-div` with `SOL_JIT=0` and `1` | J3 |
-| J5 | S | Delete the stack-machine path after parity. Note that `HandJIT.hs` cites `tools/sol-hjit-a64-check.sh`, which is not in the repo; add or fix the reference. | `Sol/JitIR.hs`, `Sol/HandJIT.hs` | Benchmarks no slower than J0 | J4 |
-| J1 | M | Feed the checker's types to the JIT front end: a side table of `Int` or `F64` per binder, with `JTy` inference kept as a cross-check. | `Sol/JitCore.hs`, `Sol/Cache.hs` (`Prepared`) | Agreement with `inferSigs` on the corpus | T6 |
-| J6 | L | Optional: promote hot functions rather than only schemes. Needs J1 and a profile counter; decide after J4 numbers. | `Sol/VM.hs`, `Sol/Bytecode.hs` | Only if J0 and J4 show the time is outside the schemes | J1, J4 |
+| Step | Size | Change | Acceptance |
+|---|---|---|---|
+| J0 | S | Measure JIT off and on with GPU off. Separate conversion, compilation, execution and fallback. | Store the baseline for jit, bench, mlpipe and physics. Use it to prioritize work and gate rollout. |
+| J2 | L | Add explicit profiles to the shared IR, verifier and evaluator. Lower one integer map from JitCore, then cover all existing kernels. | Compare interpreter, stack JIT and shared evaluator. Test overflow, negative division, zero divisors, floats, fuel and traps. Reject invalid IR. Keep native corpus green. |
+| J3 | M | Enable shared optimization passes one at a time. Extend shared analyses for new operations. | Compare outcomes and fallback reasons before and after each pass. Check operation counts and native regressions. |
+| J4 | L | Reuse selection, allocation and encoders. Add in-memory output and Sol calling conventions. | Verify ARM64 and x86-64 against the interpreter, including spills and exits. Report J0 comparisons and run the native pipeline corpus. |
+| J1 | M | After T6 and J2, feed checked binder types to kernel lowering. Retain JTy inference temporarily as a cross-check. | Resolve every disagreement before removing redundant inference. |
+| J5 | M | Switch the JIT default after J1 and J4. Remove the stack IR and emitters once parity and performance hold. | No remaining stack JIT callers, no second SSA implementation, no unexplained regression against J0. Retain bytecode fallback. |
+| J6 | L | Optional wider compilation of hot functions. | Consider only if J4 profiling shows substantial time outside existing kernels. |
+
+If the shared path misses the performance gate, keep the current JIT
+default and investigate the measured cost. A separate SSA fork would
+require a new design decision.
 
 One small, separate step: reuse bytecode slots by liveness in `Sol.Bytecode`
 (`cNext` never decreases today). It needs neither typed Core nor SSA. Size S,
@@ -192,11 +215,11 @@ gate: compile and warm-start timings.
 - **Core cases to add on both sides:** Int promotion boundaries, floored
   division, `Bytes`, string slicing inside a character, CAF recomputation,
   `==` on floats in structures.
-- **JIT:** `SOL_JIT=0` versus `1` on every kernel, the SSA evaluator versus the
+- **JIT:** `SOL_JIT=0` versus `1` on every kernel, the shared Codegen evaluator versus the
   interpreter, and the cross-ISA check.
 - **Haskell unit suites:** `tests/TypedCore.hs` and `tests/TypedProgram.hs`
   already cover typed Core; add `tests/SolTypedLower.hs` and
-  `tests/SolJitSSA.hs` (new).
+  `tests/SharedJitIR.hs` (new).
 - **Native regression:** the pipeline corpus (`tests/pipeline/corpus.json`)
   after the `Pipeline` pass-list change, because that edit touches native code.
 
@@ -222,7 +245,7 @@ samples, median) would be new.
 | Native moves underneath | Steps 5 to 7 of the consolidation are in flight; `Erase` is kept only because something needs it, and Sol would be a main reason | Agree with the native owners that `Erase` stays while Sol uses it |
 | Native-only passes leak in | Typed Core nodes with no VM op | Pass list as data, verified by `Core.Typed.Verify` |
 | Preamble and prelude differ | `Sol/Preamble.hs` (536 lines) duplicates `Vector 1`, `MutMap 1` and `FixedMap 1`; core spec plans to delete the duplicates | Do that first or in T2; typed prepare needs every global typed |
-| JIT cross-ISA | Two assemblers; the check script named in `HandJIT.hs` is missing | J5 restores a runnable check |
+| JIT cross-ISA | Two assemblers; the check script named in `HandJIT.hs` is missing | J4 restores a runnable check |
 
 ## 11. Effort and order
 
@@ -235,9 +258,9 @@ them.
    large the drift really is.
 2. T2, T3, T4, T5, T6: the typed Core chain, each independently mergeable
    behind the flag.
-3. J2, J3, J4, J5: the SSA chain. It starts after J0 and does not wait for
-   typed Core.
-4. J1 after T6, then T7 and T8, then T9 if the REPL is in scope.
+3. J2, J3 and J4 can start after J0 using the current typed JIT closures.
+4. J1 joins T6 and J2. J5 requires J1 and J4. Complete T7 and the REPL
+   migration T9 and resolve untyped scripts before deleting old lowering in T8.
 5. J6 only if the J4 numbers say the time is outside the recursion schemes.
 
 ## 12. Open decisions
@@ -245,8 +268,6 @@ them.
 | Decision | Recommendation |
 |---|---|
 | Scope: scripts only, or REPL and `notypes` too? | Scripts first. The REPL waits for T9. Retire the `notypes` pragma, or accept the old path for it. |
-| JIT IR: reuse `Codegen.IR` or a Sol variant? | Sol variant, aligned in shape (see the table in section 6). |
-| Pipeline: shared `Core.Typed.Pipeline` with a pass list, or a Sol-owned copy? | Shared with an explicit pass list, gated by the native pipeline corpus, so the passes cannot drift. |
 | Which native-only conformance cases may Sol skip? | Allow a skip only with a recorded reason, in the same TSV style as known failures. |
 | How long to keep the old lowering? | One release behind the flag, then delete `compileTop` and `liftFix` with consolidation Step 1. |
 | Should Sol refuse `==` on float-holding structures like native? | Yes if the refusal is a language rule; check where it lives first, then add the case. |
