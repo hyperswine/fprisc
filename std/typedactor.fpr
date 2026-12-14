@@ -246,7 +246,7 @@ callWithin ms self a request = case A.deadlineAfter ms of
     Err why -> Err why
   | Ok deadline ->
       id = Sys.nextId Unit;
-      helper = spawn (fn mine -> relay deadline (Handle.ofMe self) (toInt a) id (me mine));
+      helper = spawn (fn mine -> relay False deadline (Handle.ofMe self) (toInt a) id (me mine));
       case A.sendSureUntil deadline self a (request (Handle.toReply (toInt helper, id, toInt a))) of
           Err why -> _ = kill helper; _ = forget self helper; Err why
         | Ok u -> relayed self helper.
@@ -275,7 +275,7 @@ callSome : Int -> Me -> (Reply r -> q) -> List (Actor q) -> List (Result r Strin
 callSome deadline self request actors =
   helpers = L.map (fn a ->
     id = Sys.nextId Unit;
-    helper = spawn (fn mine -> relay deadline (Handle.ofMe self) (toInt a) id (me mine));
+    helper = spawn (fn mine -> relay False deadline (Handle.ofMe self) (toInt a) id (me mine));
     # one that refuses the request has ended, or had no room until the
     # deadline: the helper's wait says which
     _ = A.sendSureUntil deadline self a (request (Handle.toReply (toInt helper, id, toInt a)));
@@ -288,18 +288,30 @@ allOk answers = case L.fold (fn acc x -> case acc of
     Ok rs -> Ok (L.reverse rs)
   | Err why -> Err why.
 
-# The helper's half: the answer is moved to the caller as it came, (id, r),
-# without a copy. No answer is (0, Unit), then why, as a second message: the
-# two have different types. A request passed on is followed.
-relay : Int -> Int -> Int -> Int -> Me -> Unit .
-relay deadline caller a id self =
-  noAnswer = (fn why -> _ = send (Handle.toActor caller) (0, Unit); _ = send (Handle.toActor caller) why; Unit);
+# One-shot helpers move (id, r) unchanged or send (0, Unit) then why.
+# A session sends (id, Result r String) in one slot. Its caller times out
+# independently, so don't post a timeout into the owner's ordinary inbox.
+relay : Bool -> Int -> Int -> Int -> Int -> Me -> Unit .
+relay session deadline caller a id self =
+  # A persistent helper cannot signal a failed send by exiting. Send a
+  # single correlated result so even a one-slot inbox can report failure.
+  noAnswer = (fn why -> if session then (if A.nowMs Unit >= deadline then Unit else
+    _ = send (Handle.toActor caller) (id, Err why); Unit) else
+    _ = send (Handle.toActor caller) (0, Unit); _ = send (Handle.toActor caller) why; Unit);
   _ = Sys.loop a (fn holder ->
     case nextFrom (Some deadline) self holder of
         Err why -> _ = noAnswer why; (False, holder)
       | Ok m ->
           (rid, _) = m;
-          if rid == id then _ = sendLinear (Handle.toActor caller) m; (False, holder) else
+          if rid == id then
+            _ = if session then
+              (_, value) = m;
+              _ = if A.nowMs Unit >= deadline then Unit else
+                _ = send (Handle.toActor caller) (id, Ok value); Unit;
+              drop m
+            else _ = sendLinear (Handle.toActor caller) m; Unit;
+            (False, holder)
+          else
           _ = drop m;
           if rid >= 0 then (True, holder) else
           case nextFrom None self holder of
@@ -335,7 +347,7 @@ openSession self =
     | Ok job ->
         (deadline, a, id) = job;
         _ = drop job;
-        _ = relay deadline owner a id (me mine);
+        _ = relay True deadline owner a id (me mine);
         (True, Unit)); Unit)).
 closeSession : Session -> Unit .
 closeSession session = case session of Session helper -> kill helper.
@@ -345,9 +357,12 @@ callVia session deadline self a request = case session of Session helper ->
   id = Sys.nextId Unit;
   case A.sendSureUntil deadline self a (request (Handle.toReply (toInt helper, id, toInt a))) of
       Err why -> Err why
-    | Ok u -> (case A.sendSureResult self helper (deadline, toInt a, id) of
-        Err why -> Err why
-      | Ok u -> relayed self helper).
+    | Ok u -> (case A.sendSureUntil deadline self helper (deadline, toInt a, id) of
+        Err why -> if why == "deadline exceeded before admission" then Err (A.untilWhy "deadline")
+                   else Err "session unavailable (outcome unknown)"
+      | Ok u -> case A.awaitReplyUntil deadline self helper id of
+          Err why -> Err why
+        | Ok result -> result).
 
 # Run `f` in an actor of its own and wait for what it returns: Err "dead actor:
 # why" if it ended first, or a bare "dead actor" when the caller's mailbox had no
