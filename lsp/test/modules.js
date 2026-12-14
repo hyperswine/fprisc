@@ -143,6 +143,33 @@ function server(initializationOptions, env) {
   const target = await s.defAt(stdUser, 'L.sum', 2);
   ok(target === path.join(fs.realpathSync(FPRISC), 'std', 'list.fpr'),
     'with no fpr.home or FPR_HOME, std resolves beside the compiler', target);
+  console.log('== compiler decisions, including failed checks ==');
+  fs.writeFileSync(lib, 'double x = x * 3.\n');
+  const rejected = path.join(proj, 'app', 'rejected.fpr');
+  const broken = path.join(proj, 'app', 'broken.fpr');
+  const actor = path.join(proj, 'app', 'actor.fpr');
+  fs.writeFileSync(rejected, 'M = use "../lib/m#b3:00000000000000000000000000000000".\nmain = M.double 1.\n');
+  fs.writeFileSync(broken, 'M = use "../lib/m#' + hash + '".\nmain = M.double "wrong".\n');
+  fs.writeFileSync(actor, 'who = myself Unit.\n');
+  const workUri = s.open(lib), rejectedUri = s.open(rejected), brokenUri = s.open(broken), actorUri = s.open(actor);
+  const errors = id => (s.diags.get(id) || []).filter(d => d.source === 'fpr compile');
+  await s.until(() => errors(rejectedUri).length && errors(brokenUri).length, 15000);
+  ok(errors(rejectedUri).some(d => /hash mismatch/.test(d.message)) &&
+     await s.defAt(rejected, 'M.double', 3) === null, 'rejected pin never opens the working copy');
+  ok(errors(brokenUri).some(d => /String/.test(d.message)) &&
+     await s.defAt(broken, 'M.double', 3) === blob, 'failed type check still resolves to the selected blob');
+  s.notify('textDocument/didChange', { textDocument: { uri: workUri, version: 2 },
+    contentChanges: [{ text: 'double x = x * 4.\n' }] });
+  const jump = await s.defAt(broken, 'M.double', 3);
+  ok(jump === blob && errors(brokenUri).some(d => /String/.test(d.message)),
+    'editing the discarded working copy preserves the snapshot diagnostic');
+  const hoverMyself = async () => (await s.request('textDocument/hover', {
+    textDocument: { uri: actorUri }, position: { line: 0, character: 8 } })).result?.contents.value || '';
+  let tip = '';
+  for (let n = 0; n < 100 && !(tip = await hoverMyself()).includes('Unit -> Me'); n++)
+    await new Promise(resolve => setTimeout(resolve, 100));
+  ok(tip.includes('Unit -> Me') && tip.includes('active compiler'), 'actor hover uses the checked builtin table', tip);
+  s.close(workUri);
   await s.stop();
 
   console.log('== installed packages ==');

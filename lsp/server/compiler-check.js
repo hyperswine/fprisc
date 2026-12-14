@@ -21,7 +21,7 @@
 // A failed check that yields none of these still reports, as one file-level
 // error carrying the compiler's own words: a failure is never silent.
 
-const { spawn } = require('child_process');
+const { spawn, execFile } = require('child_process');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -366,6 +366,34 @@ function compilerContext(file, settings, cwd = projectRoot(file, '')) {
     controls: selected?.controls || [], error: selected?.error || null };
 }
 
+// Pre-signature editor reports: ask the selected compiler about actor
+// primitives once per toolchain/profile. Neither command executes source.
+const actorTables = new Map();
+function legacyActors({ compiler, identity, cwd, env, file }) {
+  const sol = file.endsWith('.sol');
+  const key = JSON.stringify([identity, cwd, env.FPR_HOME, env.FPR_UNTYPED_ACTORS, sol]);
+  if (!actorTables.has(key)) {
+    if (actorTables.size >= 32) actorTables.delete(actorTables.keys().next().value);
+    const src = path.join(__dirname, 'actor-probe.fpr');
+    const args = sol ? ['compile', '--target=bytecode', '--editor-json', src]
+      : ['compile', '--system=posix', '--check-only', '--editor-json', src, os.devNull];
+    actorTables.set(key, new Promise(resolve => {
+      execFile(compiler, args, { cwd, env, timeout: 10000, maxBuffer: 8388608 }, (err, stdout, stderr) => {
+        if (err) return resolve({});
+        try {
+          const parsed = readReport(stdout + '\n' + stderr, { readText: f => fs.readFileSync(f, 'utf8'), readOpen: () => null, failed: false });
+          const table = {};
+          for (const t of parsed?.report?.types || []) {
+            if (t.name.startsWith('probe') && t.file === src) table[t.name.slice(5).toLowerCase()] = t.type;
+          }
+          resolve(table);
+        } catch (_) { resolve({}); }
+      });
+    }));
+  }
+  return actorTables.get(key);
+}
+
 // One checker per server. check(file) runs the compiler on the saved file; a
 // newer request for the same file supersedes (kills) the one in flight.
 // onResult(file, Map(path -> diags) | null) -- null when the compiler could
@@ -375,6 +403,9 @@ function createChecker({ settings, workspaceRoot, readText, readOpen = () => nul
   const running = new Map(), jobs = new Set(), pending = new Map();
   const known = new Map(), cache = new Map(), reportedFiles = new Map(), legacyCompilers = new Set();
   const warned = new Set();
+  // Ignore unsaved changes to rejected candidates only for the exact disk
+  // snapshot the compiler judged. Saved edits still change the snapshot key.
+  const selections = new Map();
   let timer = null, disposed = false;
   function describe(file) {
     const s = settings(), cwd = projectRoot(file, workspaceRoot ? workspaceRoot() : '');
@@ -383,8 +414,14 @@ function createChecker({ settings, workspaceRoot, readText, readOpen = () => nul
     let identity = compiler;
     try { const st = fs.statSync(path.isAbsolute(compiler) ? compiler : onPath(compiler)); identity += `:${st.mtimeMs}:${st.ctimeMs}:${st.size}`; } catch (_) {}
     if (legacyCompilers.has(identity)) cmd.args = cmd.args.filter(a => a !== "--editor-json");
-    const input = inputs.snapshot({ file, cwd, home: context.home,
-      compiler, args: cmd.args, env, readOpen, additionalFiles: reportedFiles.get(file) || [], controlFiles: context.controls });
+    const previous = selections.get(file);
+    const take = reader => inputs.snapshot({ file, cwd, home: context.home,
+      compiler, args: cmd.args, env, readOpen: reader, additionalFiles: reportedFiles.get(file) || [], controlFiles: context.controls });
+    let input = take(previous ? p => previous.unused.has(p) ? null : readOpen(p) : readOpen);
+    if (previous && previous.key !== input.key) {
+      selections.delete(file);
+      input = take(readOpen);
+    }
     return { file, compiler, identity, cwd, cmd, env, input, selectionError: context.error };
   }
   function stop(job) {
@@ -480,6 +517,10 @@ function createChecker({ settings, workspaceRoot, readText, readOpen = () => nul
               // /private/var on macOS). Preserve the editor's URI spelling.
               const aliases = new Map([...input.files].reverse().map(([name, info]) => [info.real, name]));
               const editorPath = name => { try { return aliases.get(fs.realpathSync(name)) || name; } catch (_) { return name; } };
+              for (const edge of report.imports || []) {
+                edge.from = editorPath(edge.from);
+                if (edge.file) edge.file = editorPath(edge.file);
+              }
               report.types = report.types.map(t => ({ ...t, file: editorPath(t.file) }));
               report.resources = report.resources.map(r => ({ ...r, file: editorPath(r.file) }));
               report.inputs = report.inputs.map(i => ({ ...i, file: editorPath(i.file) }));
@@ -504,8 +545,19 @@ function createChecker({ settings, workspaceRoot, readText, readOpen = () => nul
               reportedFiles.set(file, report.inputs.map(i => i.file));
             } else result = parseReport(output, options);
             const completed = describe(file).input;
+            const unused = result.editor?.unselected;
+            if (unused?.size) selections.set(file, { key: completed.key,
+              unused: new Set([...unused, ...[...completed.files].filter(([, info]) => unused.has(info.real)).map(([p]) => p)]) });
+            else selections.delete(file);
             known.set(file, completed);
             if (!reportError && !job.failure && code === 0 && completed.complete && !completed.dirty) cache.set(file, { input: completed, result });
+            if (result.editor && !result.editor.builtins && /\b(myself|send|spawn|receive)\b/.test(input.texts.get(file) || '')) {
+              legacyActors({ compiler, identity, cwd, env, file }).then(table => {
+                // Only enrich this report. Never republish a result after
+                // an intervening edit, close, or change of toolchain.
+                result.editor.builtins = table;
+              });
+            }
             onResult(file, result);
           }
         }
@@ -525,11 +577,11 @@ function createChecker({ settings, workspaceRoot, readText, readOpen = () => nul
   }
   function affected(file) { return [...known].filter(([, input]) => inputs.includes(input, file)).map(([root]) => root); }
   function invalidate(file) {
-    const roots = affected(file);
-    for (const root of roots) { cancel(root); onResult(root, null); }
+    const roots = affected(file).filter(root => !selections.get(root)?.unused.has(file));
+    for (const root of roots) { cancel(root); selections.delete(root); onResult(root, null); }
     return roots;
   }
-  function forget(file) { cancel(file); known.delete(file); reportedFiles.delete(file); }
+  function forget(file) { cancel(file); known.delete(file); reportedFiles.delete(file); selections.delete(file); }
   async function dispose() {
     disposed = true; clearTimeout(timer); pending.clear(); cache.clear(); known.clear();
     await Promise.all([...jobs].map(job => new Promise(resolve => {

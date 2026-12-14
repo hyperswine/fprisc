@@ -4,7 +4,28 @@ const fs = require('fs');
 const path = require('path');
 const os = require('os');
 const { createChecker } = require('../server/compiler-check');
-const { digest } = require('../server/editor-report');
+const { digest, readReport } = require('../server/editor-report');
+// A discarded candidate may also be selected by an unpinned import.
+// Both the new protocol and older direct pins must preserve that dependency.
+for (const legacy of [true, false]) for (const mixed of [true, false]) {
+  const root = path.resolve('main.fpr'), working = path.resolve('lib.fpr');
+  const hash = legacy ? '123456789abcdef0' : 'b3:' + '1'.repeat(32);
+  const blob = path.resolve('.fpr/store', hash.replace(':', '-') + '.fpr');
+  const disk = { [root]: 'A = use "lib#' + hash + '".\n' + (mixed ? 'B = use "lib".\n' : ''),
+    [working]: 'n = 7.', [blob]: 'n = 42.' };
+  const r = { editorVersion: 2, algorithm: 'fnv1a-64-utf8', positionEncoding: 'utf-32',
+    root, ok: true, diagnostics: [], types: [],
+    inputs: Object.keys(disk).map(file => ({ file, digest: digest(disk[file]) })) };
+  if (!legacy) {
+    r.imports = [{ from: root, spec: 'lib#' + hash, candidate: working, file: blob, hash }];
+    if (mixed) r.imports.push({ from: root, spec: 'lib', file: working, candidate: working, hash: 'b3:' + 'a'.repeat(32) });
+  }
+  for (const dirty of [working, blob]) {
+    const parsed = readReport(JSON.stringify(r), { failed: false, readText: p => disk[p],
+      readOpen: p => p === dirty ? 'changed' : null });
+    assert.equal(!!parsed.stale, mixed || dirty === blob);
+  }
+}
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 async function until(pred, label) { const end = Date.now() + 7000; while (!pred()) { if (Date.now() > end) throw new Error(label); await sleep(15); } }
 (async () => {

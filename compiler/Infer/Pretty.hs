@@ -4,7 +4,7 @@
 module Infer.Pretty
   ( zonk,
     zonkR,
-    prettyT,
+    prettyT, renderType,
     canonicalType,
     canonicalTypeWith,
     prettyAsWritten,
@@ -54,7 +54,11 @@ zonkR = \case
 -- ---- pretty printing --------------------------------------------------------
 
 prettyT :: Type -> I String
-prettyT t0 = do t <- zonk t0; pure (go 0 t)
+prettyT t0 = renderType <$> zonk t0
+
+-- Builtin schemes have no pending substitutions.
+renderType :: Type -> String
+renderType = go 0
   where
     go :: Int -> Type -> String
     go p = \case

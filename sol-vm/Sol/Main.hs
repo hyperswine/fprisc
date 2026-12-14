@@ -148,6 +148,7 @@ data SolMode = ModeRun | ModeAsm | ModeRequirements | ModeEffects | ModePlan | M
 
 runFileWith :: Editor.Report -> Bool -> [String] -> IO ()
 runFileWith report editor as0 = do
+  Editor.builtins report solBuiltins
   configured <- maybe "guarded" id <$> lookupEnv "SOL_RETRY_POLICY"
   -- what the run may reach: `--allow KIND=VALUE` (repeatable), else the
   -- project's [grants] for this script; `--sandbox` takes only the command

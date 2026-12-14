@@ -2,6 +2,7 @@
 // The compiler owns diagnostics/types and the list of consumed sources. Refuse
 // stale/unknown reports; never infer types from editor heuristics.
 const path = require('path');
+const { imports, pinBlobName } = require('./check-inputs');
 function digest(text) {
   let h = 14695981039346656037n;
   for (const b of Buffer.from(text, 'utf8')) h = BigInt.asUintN(64, (h ^ BigInt(b)) * 1099511628211n);
@@ -21,14 +22,62 @@ function readReport(output, { readText, readOpen, failed }) {
   if (resourcesSupported && (!Array.isArray(report.resources) || !['complete', 'budget-limited', 'not-requested', 'check-failed'].includes(report.resourceStatus)))
     throw new Error('Invalid compiler resource report');
   report.resources = resourcesSupported ? report.resources : [];
-  const texts = new Map();
+  if (report.builtins !== undefined && (!report.builtins || typeof report.builtins !== 'object' ||
+      Array.isArray(report.builtins) || Object.values(report.builtins).some(t => typeof t !== 'string')))
+    throw new Error('Invalid builtin signature table');
+  if (report.imports !== undefined && (!Array.isArray(report.imports) || report.imports.some(e =>
+    !e || typeof e.spec !== 'string' || !(e.from === '' || path.isAbsolute(e.from)) ||
+    (e.file !== null && (!path.isAbsolute(e.file) || !path.isAbsolute(e.candidate) || typeof e.hash !== 'string')))))
+    throw new Error('Invalid compiler import metadata');
+  const texts = new Map(), dirty = new Set();
   for (const input of report.inputs) {
     if (typeof input.file !== 'string' || !path.isAbsolute(input.file) || !/^[a-f0-9]{16}$/.test(input.digest)) throw new Error('Invalid compiler source metadata');
     const text = readText(input.file), open = readOpen(input.file);
     // Native source decoding strips a UTF-8 BOM before parsing.
-    if (typeof text !== 'string' || (digest(text) !== input.digest && digest(text.replace(/^\uFEFF/, '')) !== input.digest) || (open != null && open !== text)) return { stale: true };
+    if (typeof text !== 'string' || (digest(text) !== input.digest && digest(text.replace(/^\uFEFF/, '')) !== input.digest)) return { stale: true };
+    if (open != null && open !== text) dirty.add(input.file);
     texts.set(input.file, text);
   }
+  // A working candidate read to validate a pin is a disk dependency only.
+  // A second import may actually select the same file, so selection wins.
+  const selected = new Set([report.root]), unused = new Set();
+  for (const edge of report.imports || []) {
+    if (!edge.from) edge.from = report.root;
+    edge.from = path.normalize(edge.from);
+    if (!edge.file) continue;
+    edge.file = path.normalize(edge.file);
+    edge.candidate = path.normalize(edge.candidate);
+    selected.add(edge.file);
+    if (edge.spec.includes('#') && edge.file !== edge.candidate) unused.add(edge.candidate);
+  }
+  // Earlier compilers include both parsed copies in inputs (and sometimes
+  // types). Only infer a direct pin when the exact store blob was consumed
+  // and there was no import failure. Never ignore a live unpinned use.
+  if (!report.imports && !report.diagnostics.some(d => d.code === 'import')) {
+    const blobs = new Map();
+    for (const file of texts.keys()) {
+      if (path.basename(path.dirname(file)) === 'store' && path.basename(path.dirname(path.dirname(file))) === '.fpr')
+        blobs.set(path.basename(file), file);
+    }
+    report.legacyPins = new Map();
+    if (blobs.size) for (const [file, text] of texts) {
+      for (const spec of imports(text).specs) {
+        const [name, pin] = spec.split('#');
+        const candidate = path.resolve(path.dirname(file), name.endsWith('.fpr') ? name : name + '.fpr');
+        const blob = blobs.get(pinBlobName(pin));
+        if (blob) {
+          report.legacyPins.set(path.normalize(file) + '\0' + spec, blob);
+          if (texts.has(candidate)) unused.add(candidate);
+        }
+        else selected.add(candidate);
+      }
+    }
+  }
+  for (const item of report.diagnostics) selected.add(item.file);
+  for (const name of selected) unused.delete(name);
+  report.unselected = unused;
+  report.types = report.types.filter(t => !unused.has(t.file));
+  if ([...dirty].some(name => !unused.has(name))) return { stale: true };
   for (const d of [...report.diagnostics, ...report.types, ...report.resources]) {
     if (typeof d.file !== 'string' || !path.isAbsolute(d.file) || !d.start || !Number.isSafeInteger(d.start.line) || d.start.line < 0 ||
         !Number.isSafeInteger(d.start.character) || d.start.character < 0) throw new Error('Invalid compiler source position');
