@@ -16,10 +16,14 @@ themes that use language icons and do not already map the file. In particular,
 VS Code's default Seti theme has its own icon for the `.sol` extension.
 
 To see both marks, open **Preferences: File Icon Theme** in the Command Palette
-and select **FP-RISC and Sol (Monochrome)**. This optional theme follows the
-file's detected language, uses generic icons for other files, and does not
-change language associations. Files detected as Solidity do not get the Sol
-icon.
+and select **FP-RISC and Sol (Monochrome)**. It uses generic icons for other
+files.
+
+**Solidity users:** While this optional theme is active, every `.sol` file
+shows the Sol orbit instead of the Solidity icon, even when VS Code recognises
+the file as Solidity. This is an icon-only change: language associations and
+syntax highlighting stay the same. Switch file-icon themes to restore your
+previous icons.
 
 ## Version 0.9.8: compiler-selected definitions and actor signatures
 

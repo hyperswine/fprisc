@@ -8,12 +8,18 @@
     "_sol_light": { "iconPath": "./sol-light.svg" }
   },
   "file": "_file_dark",
+  "fileExtensions": {
+    "sol": "_sol_dark"
+  },
   "languageIds": {
     "fpr": "_fpr_dark",
     "sol": "_sol_dark"
   },
   "light": {
     "file": "_file_light",
+    "fileExtensions": {
+      "sol": "_sol_light"
+    },
     "languageIds": {
       "fpr": "_fpr_light",
       "sol": "_sol_light"
