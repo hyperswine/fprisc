@@ -1,7 +1,13 @@
 # FP-RISC
 
+<p align="center">
+  <img src="assets/brand/fprisc-t3.svg" width="128" alt="FP-RISC wireframe mark">
+</p>
+
 The FP-RISC language implementation: compiler, Sol interpreter, language libraries,
 checks, and standalone bare-metal runtime. QOS lives in the sibling `qos` repository.
+
+[FP-RISC and Sol brand assets](assets/brand/README.md)
 
 ```sh
 make fpr

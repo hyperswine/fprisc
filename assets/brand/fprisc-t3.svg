@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="360" height="440" viewBox="0 0 360 440" role="img">
+  <title>FP RISC</title>
+  <desc>The T3 nested wireframe with a level FP RISC wordmark.</desc>
+  <style>
+    svg { color: #151515; }
+    @media (prefers-color-scheme: dark) {
+      svg { color: #f2f2f2; }
+    }
+  </style>
+  <g fill="none" stroke="currentColor" stroke-linejoin="round">
+    <path stroke-width="3.7" d="M180 9 352 108v224l-172 99L8 332V108Z"/>
+    <path stroke-width="2.1" d="M180 99 278 155v128l-98 55-98-55V155Z M8 108l74 47 98 43 98-43 74-47"/>
+    <path stroke-width="1.6" stroke-dasharray="6 5" d="M180 9v188 M180 255v176 M82 283 8 332 M278 283l74 49"/>
+  </g>
+  <g fill="currentColor" transform="translate(95.936 212) scale(.479 .454)" aria-hidden="true">
+    <path fill-rule="evenodd" transform="translate(0)" d="M0 0H57L49 15H16V25H47L39 39H16V64H0Z"/>
+    <path fill-rule="evenodd" transform="translate(62)" d="M0 0H42Q58 0 58 16V27Q58 42 42 42H16V64H0ZM16 15V27H39Q43 27 43 23V19Q43 15 39 15Z"/>
+    <path fill-rule="evenodd" transform="translate(141)" d="M0 0H42Q58 0 58 16V27Q58 39 46 41L60 64H41L27 42H16V64H0ZM16 15V27H39Q43 27 43 23V19Q43 15 39 15Z"/>
+    <path fill-rule="evenodd" transform="translate(206)" d="M0 0H16V64H0Z"/>
+    <path fill-rule="evenodd" transform="translate(227)" d="M18 0H61L53 15H20Q16 15 16 19V21Q16 25 20 25H43Q59 25 59 41V48Q59 64 43 64H0L8 49H39Q43 49 43 45V43Q43 39 39 39H18Q0 39 0 23V16Q0 0 18 0Z"/>
+    <path fill-rule="evenodd" transform="translate(293)" d="M18 0H58L50 15H22Q16 15 16 21V43Q16 49 22 49H55V64H18Q0 64 0 46V18Q0 0 18 0Z"/>
+  </g>
+</svg>

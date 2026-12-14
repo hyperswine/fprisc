@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="263" height="68" viewBox="0 0 263 68" role="img">
+  <title>SOL</title>
+  <desc>SOL in rounded square uppercase letters, without a symbol.</desc>
+  <style>
+    svg { color: #151515; }
+    @media (prefers-color-scheme: dark) {
+      svg { color: #f2f2f2; }
+    }
+  </style>
+  <g fill="currentColor" transform="translate(8 8)" aria-hidden="true">
+    <path d="M18 0H54Q61 0 61 6T54 12H20Q14 12 14 17T20 22H43Q62 22 62 38T43 52H7Q0 52 0 46T7 40H42Q48 40 48 35T42 31H18Q0 31 0 16T18 0Z"/>
+    <path fill-rule="evenodd" d="M18 0H49Q68 0 68 18V34Q68 52 49 52H18Q0 52 0 34V18Q0 0 18 0ZM21 13Q14 13 14 21V31Q14 39 21 39H47Q54 39 54 31V21Q54 13 47 13Z" transform="translate(90)"/>
+    <path d="M8 0Q15 0 15 6V32Q15 39 22 39H52Q59 39 59 45T52 52H19Q0 52 0 33V6Q0 0 8 0Z" transform="translate(188)"/>
+  </g>
+</svg>
