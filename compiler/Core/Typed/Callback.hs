@@ -2,7 +2,7 @@
 -- Callback specialization on checked closed Core. Code identities survive
 -- cloning; callback object arguments survive wherever their identity escapes.
 module Core.Typed.Callback
-  (CallbackMode(..),Callbacks,specializeCallbacks,specializeCallbacksWith,specializeFromCatalog,specializeClosedFromCatalog,specializeClosedWithDecisions,callbackClosed,callbackClones,callbackDecisions) where
+  (CallbackMode(..),Callbacks,specializeCallbacks,specializeCallbacksWith,specializeFromCatalog,specializeClosedFromCatalog,specializeClosedWithDecisions,callbackClosed,callbackClones,callbackDecisions,callbackChanged) where
 import qualified Core.Typed.Syntax as D
 import Core.Typed.Syntax
 import Core.Typed.Callback.Model
@@ -28,16 +28,19 @@ import qualified Data.Map.Strict as M
 import qualified Data.Set as S
 
 data CallbackMode=PreserveCallbacks | SpecializeCallbacks deriving (Eq,Show)
-data Callbacks=Callbacks ClosedFunction (S.Set CodeId) [D.Decision]
+data Callbacks=Callbacks ClosedFunction (S.Set CodeId) [D.Decision] Bool
 
 callbackClosed :: Callbacks -> ClosedFunction
-callbackClosed (Callbacks p _ _)=p
+callbackClosed (Callbacks p _ _ _)=p
 
 callbackClones :: Callbacks -> S.Set CodeId
-callbackClones (Callbacks _ ns _)=ns
+callbackClones (Callbacks _ ns _ _)=ns
 
 callbackDecisions :: Callbacks -> [D.Decision]
-callbackDecisions (Callbacks _ _ ds)=ds
+callbackDecisions (Callbacks _ _ ds _)=ds
+
+callbackChanged :: Callbacks -> Bool
+callbackChanged (Callbacks _ _ _ c)=c
 
 specializeCallbacks :: CallbackMode -> Namespace -> TypeContext -> M.Map String Int -> ClosedFunction -> Either String Callbacks
 specializeCallbacks mode namespace types arities=specializeCallbacksWith mode namespace types arities []
@@ -48,7 +51,7 @@ specializeCallbacksWith :: CallbackMode -> Namespace -> TypeContext -> M.Map Str
 specializeCallbacksWith PreserveCallbacks _ types arities _ input=do
   verifyClosed types input
   unless (all (>=0) arities) (Left "typed callbacks: negative physical arity")
-  pure (Callbacks input S.empty [])
+  pure (Callbacks input S.empty [] False)
 specializeCallbacksWith _ namespace types arities providers input=do
   snapshot<-catalog types (M.insert (functionName (closedRoot input)) input
     (M.fromList [(functionName (closedRoot p),p) | p<-providers]))
@@ -79,7 +82,7 @@ data Scope=Scope (M.Map BinderId Binder) (M.Map BinderId Known) (S.Set BinderId)
 data Work=Work
   { code :: M.Map CodeId CodeFunction, keys :: M.Map Key CodeId,
     plans :: M.Map CodeId ClonePlan, origins :: M.Map CodeId CloneOrigin,
-    nextType :: Int,nextTerm :: Int,nextCode :: Int,weight :: Int, removable :: S.Set BinderId, decisions :: [D.Decision] }
+    nextType :: Int,nextTerm :: Int,nextCode :: Int,weight :: Int, removable :: S.Set BinderId, decisions :: [D.Decision], changed :: Bool }
 
 type CbM = StateT Work (Either String)
 
@@ -128,7 +131,7 @@ runCallbacks reporting namespace types arities catalogView input = do
   let env = buildCbEnv reporting namespace types arities catalogView input
       root = cbRoot env
       original = cbOriginal env
-      initial = Work original M.empty M.empty M.empty (catalogFirstType catalogView) 0 0 0 S.empty []
+      initial = Work original M.empty M.empty M.empty (catalogFirstType catalogView) 0 0 0 S.empty [] False
       convert f = do
         body <- walkExpr env 0 (scopeOf (codeCaptures f ++ codeParameters f)) (codeBody f)
         modify (\w -> w {code = M.insert (codeId f) (f {codeBody = body}) (code w)})
@@ -136,16 +139,19 @@ runCallbacks reporting namespace types arities catalogView input = do
     body <- walkExpr env 0 (scopeOf (functionParameters root)) (functionBody root)
     mapM_ convert (M.elems original)
     pure body) initial
-  let root' = root {functionBody = rootBody}
-  (finished, codes, retained) <- trimCallbacks types arities (catalogSchemas catalogView) (catalogTemplates catalogView) (plans work) (removable work) root' (code work)
-  let retain label origin =
-        let present = S.fromList (map binderId (codeCaptures (codes M.! label) ++ codeParameters (codes M.! label)))
-         in origin {cloneBindings = [(old, uid >>= \u -> if u `S.member` present then Just u else Nothing) | (old, uid) <- cloneBindings origin]}
-      cloneOrigins = M.mapWithKey retain (M.restrictKeys (origins work) retained)
-  output <- rewriteClosedWithOrigins types (\_ _ previous -> Right (finished, codes, cloneOrigins `M.union` previous)) input
-  let restored = [D.CallbackDecision (functionName root) (targetName target) D.RetainedArityOverflow
-        | ClonePlan target _ <- M.elems (M.withoutKeys (plans work) retained)]
-  pure (Callbacks output retained (reverse (decisions work) ++ if reporting then restored else []))
+  if not (changed work) && M.null (plans work) then
+    pure (Callbacks input S.empty (reverse (decisions work)) False)
+  else do
+    let root' = root {functionBody = rootBody}
+    (finished, codes, retained) <- trimCallbacks types arities (catalogSchemas catalogView) (catalogTemplates catalogView) (plans work) (removable work) root' (code work)
+    let retain label origin =
+          let present = S.fromList (map binderId (codeCaptures (codes M.! label) ++ codeParameters (codes M.! label)))
+           in origin {cloneBindings = [(old, uid >>= \u -> if u `S.member` present then Just u else Nothing) | (old, uid) <- cloneBindings origin]}
+        cloneOrigins = M.mapWithKey retain (M.restrictKeys (origins work) retained)
+    output <- rewriteClosedWithOrigins types (\_ _ previous -> Right (finished, codes, cloneOrigins `M.union` previous)) input
+    let restored = [D.CallbackDecision (functionName root) (targetName target) D.RetainedArityOverflow
+          | ClonePlan target _ <- M.elems (M.withoutKeys (plans work) retained)]
+    pure (Callbacks output retained (reverse (decisions work) ++ if reporting then restored else []) True)
 
 targetName :: Target -> String
 targetName (RootTarget n) = n
@@ -182,7 +188,7 @@ cloneNamespace env label = Namespace (cbNs env ++ "/callbacks/" ++ show label)
 freshBinder :: CbEnv -> Scheme -> CbM Binder
 freshBinder env scheme@(Forall _ _ ty) = do
   n <- gets nextTerm
-  modify (\w -> w {nextTerm = n + 1})
+  modify (\w -> w {nextTerm = n + 1, changed = True})
   let tempNamespace = Namespace (cbNs env ++ "/callbacks/" ++ functionName (cbRoot env) ++ "/temps")
       uid = BinderId tempNamespace n
       name = "$typed_cb_" ++ show n
@@ -320,39 +326,39 @@ snapshotMany _ s [] continuation = continuation s []
 snapshotMany env s (x : xs) continuation = snapshot env s x $ \scope' value' ->
   snapshotMany env scope' xs (\scope'' values -> continuation scope'' (value' : values))
 
-peelArg :: CbEnv -> Scope -> Expr -> (Scope, Expr -> Expr, Expr)
+peelArg :: CbEnv -> Scope -> Expr -> (Scope, Expr -> Expr, Expr, Bool)
 peelArg env s0 arg = case exprNode (unNote arg) of
   Sequence tick rest | EntryTick <- exprNode (unNote tick) ->
-    let (s1, w, core) = peelArg env s0 rest
-     in (s1, \x -> cbGenerated env (exprType x) (Sequence tick (w x)), core)
+    let (s1, w, core, _) = peelArg env s0 rest
+     in (s1, \x -> cbGenerated env (exprType x) (Sequence tick (w x)), core, True)
   Let b rhs rest | EntryTick <- exprNode (unNote rhs) ->
-    let (s1, w, core) = peelArg env (extendScope [b] s0) rest
-     in (s1, \x -> cbGenerated env (exprType x) (Let b rhs (w x)), core)
+    let (s1, w, core, _) = peelArg env (extendScope [b] s0) rest
+     in (s1, \x -> cbGenerated env (exprType x) (Let b rhs (w x)), core, True)
   Let b rhs rest | evaluated (cbArities env) rhs ->
     let s' = case knownExpr env s0 rhs of
           Just k | usableKnown env s0 k -> knowBinder b k s0
           _ -> extendScope [b] s0
-        (s1, w, core) = peelArg env s' rest
-     in (s1, \x -> cbGenerated env (exprType x) (Let b rhs (w x)), core)
+        (s1, w, core, _) = peelArg env s' rest
+     in (s1, \x -> cbGenerated env (exprType x) (Let b rhs (w x)), core, True)
   MatchTail (FunctionMatch _) margs [Alternative ps [] rest] _
     | length ps == length margs, all (evaluated (cbArities env)) margs,
       Just pairs <- zipBinders ps margs ->
         let s' = foldl (\sc (b, a) -> case knownExpr env sc a of Just k | usableKnown env sc k -> knowBinder b k sc; _ -> extendScope [b] sc) s0 pairs
-            (s1, w, core) = peelArg env s' rest
-         in (s1, \x -> foldr (\(b, a) acc -> cbGenerated env (exprType acc) (Let b a acc)) (w x) pairs, core)
-  _ -> (s0, id, arg)
+            (s1, w, core, _) = peelArg env s' rest
+         in (s1, \x -> foldr (\(b, a) acc -> cbGenerated env (exprType acc) (Let b a acc)) (w x) pairs, core, True)
+  _ -> (s0, id, arg, False)
   where
     zipBinders ps margs = mapM (\(p, a) -> case patNode p of
       Bind b | sameType (binderType b) (exprType a) -> Just (b, a)
       _ -> Nothing) (zip ps margs)
 
-hoistArgs :: CbEnv -> Scope -> [Expr] -> (Scope, Expr -> Expr, [Expr])
-hoistArgs _ s0 [] = (s0, id, [])
+hoistArgs :: CbEnv -> Scope -> [Expr] -> (Scope, Expr -> Expr, [Expr], Bool)
+hoistArgs _ s0 [] = (s0, id, [], False)
 hoistArgs env s0 (a : rest) =
-  let (s1, w1, a') = peelArg env s0 a
+  let (s1, w1, a', p1) = peelArg env s0 a
    in if evaluated (cbArities env) a'
-      then let (s2, w2, rest') = hoistArgs env s1 rest in (s2, w1 . w2, a' : rest')
-      else (s1, w1, a' : rest)
+      then let (s2, w2, rest', p2) = hoistArgs env s1 rest in (s2, w1 . w2, a' : rest', p1 || p2)
+      else (s1, w1, a' : rest, p1)
 
 walkExpr :: CbEnv -> Int -> Scope -> Expr -> CbM Expr
 walkExpr env depth s e = case exprNode e of
@@ -367,12 +373,12 @@ walkExpr env depth s e = case exprNode e of
           snapshotMany env s leading $ \scope' saved -> do
             let k' = Known t caps saved
                 originalAlias = case exprNode (unNote rhs') of Var (Local _) -> True; _ -> False
-            initializer <- if originalAlias then pure rhs' else buildKnownValue env scope' (exprType rhs') k'
+            initializer <- if originalAlias then pure rhs' else modify (\w -> w {changed = True}) >> buildKnownValue env scope' (exprType rhs') k'
             body' <- walkExpr env depth (knowBinder b k' scope') body
-            pure (if binderId b `notElem` localUses body' then body' else e {exprNode = Let b initializer body'})
+            if binderId b `notElem` localUses body' then modify (\w -> w {changed = True}) >> pure body' else pure e {exprNode = Let b initializer body'}
       Just k@(KnownRec _) | usableKnown env s k, not (poly (binderScheme b)) -> do
         body' <- walkExpr env depth (knowBinder b k s) body
-        pure (if binderId b `notElem` localUses body' then body' else e {exprNode = Let b rhs' body'})
+        if binderId b `notElem` localUses body' then modify (\w -> w {changed = True}) >> pure body' else pure e {exprNode = Let b rhs' body'}
       _ -> do
         body' <- walkExpr env depth (extendScope [b] s) body
         pure e {exprNode = Let b rhs' body'}
@@ -380,7 +386,8 @@ walkExpr env depth s e = case exprNode e of
     let (head0, args0) = applicationSpine e
     head' <- walkExpr env depth s head0
     args1 <- mapM (walkExpr env depth s) args0
-    let (s', wrapArgs, args) = if evaluated (cbArities env) head' then hoistArgs env s args1 else (s, id, args1)
+    let (s', wrapArgs, args, hoisted) = if evaluated (cbArities env) head' then hoistArgs env s args1 else (s, id, args1, False)
+    when hoisted (modify (\w -> w {changed = True}))
     res <- case knownExpr env s' head' of
       Just k@(Known {}) | safeKnown env s' S.empty k -> invokeKnown env depth s' e k args
                         | localClosure env s' k -> directCall env s' e k args
@@ -540,8 +547,10 @@ directCall env s old k@(Known target caps leading) args = case target of
   CodeTarget label -> do
     let ordinary = leading ++ args
     case M.lookup label (catalogContracts (cbCatalog env)) of
-      Just c | length ordinary == length (contractParameters c) -> pure old {exprNode =
-        if contractKind c == JoinCode then JoinCall label caps ordinary else CodeCall label caps ordinary}
+      Just c | length ordinary == length (contractParameters c) -> do
+        modify (\w -> w {changed = True})
+        pure old {exprNode =
+          if contractKind c == JoinCode then JoinCall label caps ordinary else CodeCall label caps ordinary}
       _ -> do
         head' <- buildKnownValue env s (foldr (TFn . exprType) (exprType old) args) k
         result <- applyChecked env head' args

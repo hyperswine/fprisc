@@ -21,7 +21,7 @@ import Core.Region.Flow (references)
 import Core.Syntax (Core (..), Name, Prog)
 import Core.Typed.Callback (CallbackMode (PreserveCallbacks, SpecializeCallbacks))
 import Core.Typed.Close (ClosedFunction, closedCode, closedContracts, closedRoot)
-import Core.Typed.Erase (Layout (..), eraseFunctionWith)
+import Core.Typed.Erase (Layout (..), eraseVerifiedFunctionWith)
 import Core.Typed.Pipeline
   ( ClosedProgram,
     TypedPass (..),
@@ -106,7 +106,7 @@ eraseClosedSol closed = M.traverseWithKey eraseOne entries
                 registerJoin = \_ _ _ -> lift (Left "sol typed Core: erasure manufactured an implicit join"),
                 constructorI64 = const []
               }
-      evalStateT (eraseFunctionWith contracts types layout fn) 0 >>= id
+      evalStateT (eraseVerifiedFunctionWith contracts types layout fn) 0 >>= id
 
 -- Sol's VM runs F64/F32 arithmetic and comparisons through the ordinary
 -- binary opcodes (`+`, `-`, `*`, `/`, `<`, `<=`, `>`, `>=`, `==`, `!=`).

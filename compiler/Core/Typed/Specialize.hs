@@ -41,7 +41,7 @@ declines (Specialized _ _ ds _)=ds
 callingSchemes :: Specialized -> M.Map String Scheme
 callingSchemes (Specialized _ _ _ ss)=ss
 data Problem=Deferred String | Corrupt String
-data Work=Work {nextType :: Int,clones :: M.Map String Function,recipes :: Struct.CloneRecipes,schemas :: M.Map String Scheme}
+data Work=Work {nextType :: Int,clones :: M.Map String Function,recipes :: Struct.CloneRecipes,schemas :: M.Map String Scheme,rewrote :: Bool}
 
 specialize :: Namespace -> Context -> M.Map String Function -> Either String Specialized
 specialize (Namespace ns) context input=do
@@ -52,10 +52,13 @@ specialize (Namespace ns) context input=do
       Just fn->unless (all (<length (functionParameters fn)) positions) (Left "typed specialization: parameter outside definition")
       Nothing->pure ()) (M.toList (genericParameters context))
   mapM_ (verifyFunction (typeContext context)) (M.elems input)
-  (out,work,ds)<-foldM one (M.empty,Work start M.empty M.empty M.empty,[]) (M.toAscList input)
-  let result=M.union out (clones work)
-  mapM_ (verifyFunction (typeContext context)) (M.elems result)
-  pure (Specialized result (recipes work) ds (schemas work `M.union` globalSchemes context))
+  if M.null (genericParameters context)
+    then pure (Specialized input M.empty [] (globalSchemes context))
+    else do
+      (out,work,ds,touched)<-foldM one (M.empty,Work start M.empty M.empty M.empty False,[],S.empty) (M.toAscList input)
+      mapM_ (verifyFunction (typeContext context)) (M.elems (M.restrictKeys out touched))
+      let result=M.union out (clones work)
+      pure (Specialized result (recipes work) ds (schemas work `M.union` globalSchemes context))
   where
     allVars=mconcat (map functionVars (M.elems input)
       ++[U.variables t | Forall _ _ t<-M.elems (globalSchemes context)])
@@ -78,10 +81,12 @@ specialize (Namespace ns) context input=do
     require why ok=unless ok (bad why)
     TypeContext linears _=typeContext context
     generated ty node=Expr ty (linShapeT linears ty) Generated Nothing node
-    one (out,work,ds) (name,fn)=case runStateT (walkFunction 0 fn) work of
-      Left (Deferred why)->Right (out,work,ds++[(name,why)])
+    one (out,work,ds,touched) (name,fn)=case runStateT (walkFunction 0 fn) work {rewrote=False} of
+      Left (Deferred why)->Right (out,work,ds++[(name,why)],touched)
       Left (Corrupt why)->Left ("typed specialization "++name++": "++why)
-      Right (fn',next)->Right (M.insert name fn' out,next,ds)
+      Right (fn',next)->
+        let touched'=if rewrote next then S.insert name touched else touched
+        in Right (M.insert name fn' out,next,ds,touched')
     scheme name=maybe (bad ("absent global schema "++name)) pure (M.lookup name (globalSchemes context))
     known e=case exprNode (unNote e) of Var (Global name _)|name `S.member` structures context->Just name;_->Nothing
     sourceId e=case exprOrigin e of Checked uid->Just uid;Reinstantiated uid->Just uid;_->Nothing
@@ -102,6 +107,7 @@ specialize (Namespace ns) context input=do
           Var (Global name _)|eligible e,Just positions<-M.lookup name (genericParameters context),
             Just (picked,keep)<-Struct.structureArguments id known positions args->do
               target<-getClone depth name picked
+              modify (\w->w {rewrote=True})
               sc<-gets ((M.! target) . schemas)
               let dropArgs ty=go 0 ty where
                     go i (TFn a b)=if i `elem` positions then go (i+1) b else TFn a (go (i+1) b)

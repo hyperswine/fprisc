@@ -14,13 +14,12 @@ import Control.Monad.Writer.Strict
 import Data.Functor.Const (Const(..))
 
 resolveCalls :: TypeContext -> ClosedFunction -> Either String ClosedFunction
-resolveCalls types input=do
-  verifyClosed types input
-  mapClosed types root code input
+resolveCalls types input=fst <$> mapClosedChanged types root code input
   where
     contracts=closedContracts input
-    root f=Right f {functionBody=go M.empty (functionBody f)}
-    code f=Right f {codeBody=go M.empty (codeBody f)}
+    rewrite body=let (b,Any c)=runWriter (go M.empty body) in (b,c)
+    root f=let (b,c)=rewrite (functionBody f) in Right (if c then f {functionBody=b} else f,c)
+    code f=let (b,c)=rewrite (codeBody f) in Right (if c then f {codeBody=b} else f,c)
     known env e=case exprNode e of
       ClosureValue label captures->Just (label,captures)
       Var (Local uid)->M.lookup uid env
@@ -29,25 +28,29 @@ resolveCalls types input=do
     -- Only value aliases enter the environment. A stored partial application
     -- may already have evaluated effects and generalized argument types; it
     -- requires a separate checked staging transformation, never substitution.
+    go :: M.Map BinderId (CodeId,[BinderId]) -> Expr -> Writer Any Expr
     go env e=case exprNode e of
-      Let b rhs body->
-        let rhs'=go env rhs
-            scope=case known env rhs' of
+      Let b rhs body->do
+        rhs'<-go env rhs
+        let scope=case known env rhs' of
               Just value->M.insert (binderId b) value env
               Nothing->env
-        in e {exprNode=Let b rhs' (go scope body)}
+        body'<-go scope body
+        pure e {exprNode=Let b rhs' body'}
       Apply {}->
         let (head',args)=applicationSpine e
-            fn=go env head'
-            xs=map (go env) args
+            (fn,Any c1)=runWriter (go env head')
         in case known env fn of
                   Just (label,captures)
                     | Just contract<-M.lookup label contracts,
                       length captures==length (contractCaptures contract),
                       and (zipWith (safeCapture env) captures (contractCaptures contract)),
-                      length xs==length (contractParameters contract)->e {exprNode=CodeCall label captures xs}
-                  _->runIdentity (mapChildrenM (pure . go env) e)
-      _->runIdentity (mapChildrenM (pure . go env) e)
+                      length args==length (contractParameters contract)->do
+                        xs<-mapM (go env) args
+                        tell (Any True)
+                        pure e {exprNode=CodeCall label captures xs}
+                  _->mapChildrenM (go env) e
+      _->mapChildrenM (go env) e
     safeCapture=safeCaptureIn contracts
 
 -- Keeping an escaping closure binding while calling its captures directly

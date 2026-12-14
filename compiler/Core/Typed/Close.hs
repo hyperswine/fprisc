@@ -2,7 +2,7 @@
 -- Typed closure/join conversion. Captures are lexical identities with their
 -- checked schemes; generated code never re-infers an erased expression.
 module Core.Typed.Close
-  (ClosedFunction,closeFunction,closeFunctionWith,closedRoot,closedCode,closedGlobals,closedContracts,
+  (ClosedFunction,closeFunction,closeFunctionWith,closeVerifiedWith,closedRoot,closedCode,closedGlobals,closedContracts,
    closedOwnedContracts,closedImports,CodeLibrary,codeLibrary,mergeClosedLibrary,CloneOrigin(..),closedOrigins,
    mapClosed,mapClosedChanged,rewriteClosed,rewriteClosedWithOrigins,verifyClosed) where
 import qualified Core.Typed.Pattern as Pattern
@@ -101,8 +101,13 @@ closeFunction :: Monad m => Namespace -> (String -> m String) -> TypeContext -> 
 closeFunction=closeFunctionWith M.empty
 
 closeFunctionWith :: Monad m => M.Map String Scheme -> Namespace -> (String -> m String) -> TypeContext -> Function -> m (Either String ClosedFunction)
-closeFunctionWith globals (Namespace sourceNamespace) names types@(TypeContext linears _) input = runExceptT $ do
-  either throwError pure (verifyFunction types input)
+closeFunctionWith globals ns names types input=case verifyFunction types input of
+  Left err->pure (Left err)
+  Right ()->closeVerifiedWith globals ns names types input
+
+-- For callers whose input Function was already verified by Core.Typed.Stage.
+closeVerifiedWith :: Monad m => M.Map String Scheme -> Namespace -> (String -> m String) -> TypeContext -> Function -> m (Either String ClosedFunction)
+closeVerifiedWith globals (Namespace sourceNamespace) names types@(TypeContext linears _) input = runExceptT $ do
   (root,Closing _ codes)<-runStateT run (Closing 0 M.empty)
   let result=ClosedFunction root codes globals M.empty M.empty
   either throwError pure (verifyClosed types result)

@@ -1,7 +1,7 @@
 {-# LANGUAGE FlexibleContexts #-}
 -- Record-update branching precedes lifting: every layout alternative owns its
 -- own typed expression occurrences, just as the old layout-then-lift path did.
-module Core.Typed.Layout (LayoutFunction, planFunction, plannedFunction, isLayoutCast, recordShapes, closedRowShape, RecordTarget(..), projectField, lowerUpdate) where
+module Core.Typed.Layout (LayoutFunction, planFunction, planVerifiedFunction, plannedFunction, isLayoutCast, recordShapes, closedRowShape, RecordTarget(..), projectField, lowerUpdate) where
 import Core.Typed.Syntax
 import Core.Typed.Walk
 import Core.Typed.Verify (verifyFunction)
@@ -97,26 +97,34 @@ plannedFunction :: LayoutFunction -> Function
 plannedFunction (LayoutFunction f)=f
 
 planFunction :: Namespace -> M.Map [String] Int -> TypeContext -> Function -> Either String LayoutFunction
-planFunction (Namespace ns) shapes types input=do
+planFunction ns shapes types input=do
   verifyFunction types input
-  body<-evalStateT (go (functionBody input)) (0::Int)
-  let output=input {functionBody=body}
-  verifyFunction types output
-  pure (LayoutFunction output)
+  planVerifiedFunction ns shapes types input
+
+-- For callers whose input Function already came from a verified Program.
+planVerifiedFunction :: Namespace -> M.Map [String] Int -> TypeContext -> Function -> Either String LayoutFunction
+planVerifiedFunction (Namespace ns) shapes types input=do
+  (body,(_,changed))<-runStateT (go (functionBody input)) (0::Int,False)
+  if not changed then pure (LayoutFunction input) else do
+    let output=input {functionBody=body}
+    verifyFunction types output
+    pure (LayoutFunction output)
   where
     namespace=Namespace (ns++"/layout/"++functionName input)
+    markChanged=modify (\(n,_)->(n,True))
     clone x=do
       names<-forM (allBinders x) $ \b->do
-        n<-get; put (n+1)
+        (n,c)<-get; put (n+1,c)
         pure (binderId b,BinderId namespace n)
       pure (renameBinders (M.fromList names) x)
     go e=case exprNode e of
       Apply fn arg | Var (Global "Addr.symbol" _) <- exprNode (unNote fn) ->
         case exprNode (unNote arg) of
-          StringValue name -> pure e {exprNode=LinkerAddress name}
+          StringValue name -> markChanged >> pure e {exprNode=LinkerAddress name}
           _ -> throwError "Addr.symbol takes a string literal naming a linker symbol"
       Var (Global "Addr.symbol" _) -> throwError "Addr.symbol is not a function value: apply it to a string literal"
       RecordUpdate base fields->do
+        markChanged
         base'<-go base
         tree<-plan (Just (exprType base)) fields
         pure e {exprNode=PlannedUpdate base' tree}

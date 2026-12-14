@@ -38,7 +38,7 @@ import Data.Time.Clock.POSIX (getPOSIXTime)
 import Data.Word (Word8)
 import Core.Identity (Namespace (..))
 import qualified Diagnostic.Render as SourceDiagnostic
-import Frontend.Desugar.Typed (checkedDeclines, prepareChecked, specializeCheckedSource, specializedTops)
+import Frontend.Desugar.Typed (checkedDeclines, prepareChecked, specializeCheckedSourceFor, specializedTops)
 import Frontend.Parser (immediateMarker)
 import GHC.IO.Encoding (setLocaleEncoding)
 import Infer (builtinLinShapes, builtinLinShapesFor)
@@ -909,8 +909,10 @@ compileScriptSession session report slicing mLibShapes path src ptopsAll0 utops 
         Editor.types report notes
         pure (rewritten, inferredLinSigs, inferenceUses result, typedPayload)
 
+  let preMainRoot = [n | n <- ["main"], null preEvalNames, any (\t -> case t of TBind m [] _ _ -> m == n; _ -> False) combined]
+      preRunRoots = S.fromList (preEvalNames ++ preMainRoot)
   (structErrs2, allX, specSource) <- phaseIO "specialize" $ case typedPayload of
-    Just (_, plans) -> case specializeCheckedSource plans of
+    Just (_, plans) -> case specializeCheckedSourceFor preRunRoots plans of
       Left errs -> pure (errs, [], Nothing)
       Right src' -> do
         tops' <- evaluate (force (specializedTops src'))

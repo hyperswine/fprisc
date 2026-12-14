@@ -2,7 +2,7 @@
 -- their physical saturation boundary; unknown callable groups snapshot their
 -- operands before a later pass can replace the callee with known code.
 module Core.Typed.Stage
-  (StagedFunction,stageFunction,stagedFunction,verifyStagedFunction,
+  (StagedFunction,stageFunction,stageVerifiedFunction,stagedFunction,verifyStagedFunction,
    StagedCalls,stageCalls,stagedClosed,verifyStagedCalls) where
 import Core.Typed.Syntax
 import Core.Typed.Close
@@ -28,13 +28,18 @@ stagedClosed (StagedCalls _ closed)=closed
 -- Run before closure conversion: lexical arity evidence must reach a nested
 -- lambda before capture renaming replaces the outer binding by a parameter.
 stageFunction :: Namespace -> TypeContext -> M.Map String Int -> Function -> Either String StagedFunction
-stageFunction (Namespace ns) types globals input=do
+stageFunction ns types globals input=do
   verifyFunction types input
+  stageVerifiedFunction ns types globals input
+
+-- For callers whose input Function was already verified by Core.Typed.Layout.
+stageVerifiedFunction :: Namespace -> TypeContext -> M.Map String Int -> Function -> Either String StagedFunction
+stageVerifiedFunction (Namespace ns) types globals input=do
   validGlobals globals
   let context=makeContext types globals M.empty [input]
-  fn<-normalize (Namespace (ns++"/staging/"++functionName input++"/source")) context input
+  (fn,changed)<-normalizeChanged (Namespace (ns++"/staging/"++functionName input++"/source")) context input
   let output=StagedFunction globals fn
-  verifyStagedFunction types output
+  if changed then verifyStagedFunction types output else verifyGroups globals M.empty (functionBody fn)
   pure output
 
 -- The same transformation remains available to later typed closed passes.
@@ -66,9 +71,12 @@ makeContext (TypeContext linears _) globals contracts functions=Context linears 
       `S.union` S.unions (map (referencedGlobals . functionBody) functions)
 
 normalize :: Namespace -> Context -> Function -> Either String Function
-normalize namespace (Context linears globals contracts used names) input=do
-  body<-evalStateT (go namespace M.empty (functionBody input)) 0
-  pure input {functionBody=body}
+normalize namespace ctx input=fst <$> normalizeChanged namespace ctx input
+
+normalizeChanged :: Namespace -> Context -> Function -> Either String (Function,Bool)
+normalizeChanged namespace (Context linears globals contracts used names) input=do
+  (body,n)<-runStateT (go namespace M.empty (functionBody input)) 0
+  pure (if n==0 then input else input {functionBody=body},n>0)
   where
     generated ty offset node=Expr ty (linShapeT linears ty) Generated offset node
     newBinder :: Namespace -> Expr -> Staging Binder

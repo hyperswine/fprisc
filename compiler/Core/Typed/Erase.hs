@@ -1,7 +1,7 @@
 {-# LANGUAGE LambdaCase, FlexibleContexts, ScopedTypeVariables #-}
 -- Explicit compatibility boundary. Layout operations lower directly from
 -- typed nodes/patterns; they never reconstruct or re-infer a surface AST.
-module Core.Typed.Erase (Layout(..), eraseFunction, eraseFunctionWith, eraseFunctionAnnotated, eraseRegionFunctionWith) where
+module Core.Typed.Erase (Layout(..), eraseFunction, eraseFunctionWith, eraseVerifiedFunctionWith, eraseFunctionAnnotated, eraseRegionFunctionWith) where
 import qualified Core.Typed.Pattern as Pattern
 import Core.Typed.Syntax
 import Core.Identity (BinderId)
@@ -16,7 +16,7 @@ import qualified Core.Typed.Layout as Record
 import Type.Relation (fieldType)
 import Core.Syntax (Core(..))
 import qualified Core.ProductResult as Product
-import Control.Monad (unless, foldM, forM)
+import Control.Monad (unless, when, foldM, forM)
 import Control.Monad.Except
 import Control.Monad.State.Strict (lift)
 import Data.List (sort,sortOn,intercalate)
@@ -47,22 +47,26 @@ eraseFunction = eraseFunctionWith M.empty
 eraseFunctionWith :: Monad m => M.Map CodeId CodeContract -> TypeContext -> Layout m -> Function -> m (Either String ([String],Core))
 eraseFunctionWith=eraseFunctionAnnotated (\_ -> id)
 
+-- For callers whose Function came directly from a verified ClosedProgram.
+eraseVerifiedFunctionWith :: Monad m => M.Map CodeId CodeContract -> TypeContext -> Layout m -> Function -> m (Either String ([String],Core))
+eraseVerifiedFunctionWith=eraseWith False (\_ -> id) Nothing
+
 -- An owner may retain checked expression evidence at the compatibility
 -- boundary. The callback does not re-infer or alter the typed input.
 eraseFunctionAnnotated :: Monad m => (Expr -> Core -> Core) -> M.Map CodeId CodeContract -> TypeContext -> Layout m -> Function -> m (Either String ([String],Core))
-eraseFunctionAnnotated annotation=eraseWith annotation Nothing
+eraseFunctionAnnotated annotation=eraseWith True annotation Nothing
 
 eraseRegionFunctionWith :: Monad m => TypeContext -> Layout m -> R.Function -> m (Either String ([String],Core))
-eraseRegionFunctionWith types layout region=eraseWith (\_ -> id) (Just region) (R.functionContracts region) types layout actual
+eraseRegionFunctionWith types layout region=eraseWith True (\_ -> id) (Just region) (R.functionContracts region) types layout actual
   where
     source=R.functionSource region
     actual=case R.functionBody region of
       R.Ordinary e->source {functionBody=e}
       _->maybe source (\flow->source {functionBody=flowSource flow}) (functionFlow region)
 
-eraseWith :: forall m. Monad m => (Expr -> Core -> Core) -> Maybe R.Function -> M.Map CodeId CodeContract -> TypeContext -> Layout m -> Function -> m (Either String ([String],Core))
-eraseWith annotation region contracts types layout f = runExceptT $ do
-  either throwError pure (verifyFunctionWith contracts types f)
+eraseWith :: forall m. Monad m => Bool -> (Expr -> Core -> Core) -> Maybe R.Function -> M.Map CodeId CodeContract -> TypeContext -> Layout m -> Function -> m (Either String ([String],Core))
+eraseWith checkInput annotation region contracts types layout f = runExceptT $ do
+  when checkInput (either throwError pure (verifyFunctionWith contracts types f))
   let ps=functionParameters f
   let env=M.fromList [(binderId b,binderName b) | b<-ps]
       names=M.fromList [(binderName b,binderId b) | b<-ps]

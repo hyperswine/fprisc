@@ -81,22 +81,21 @@ closedTouched (ClosedProgram _ _ _ _ touched)=touched
 
 closeProgram :: CallbackMode -> Layouts -> Program -> Either String ClosedProgram
 closeProgram mode layouts input=do
-  verifyProgram input
   definitions<-M.traverseWithKey one (programFunctions input)
   let result=ClosedProgram input layouts definitions [] (M.keysSet definitions)
-  verifyClosedProgram result
+  verifyClosedEntries result definitions (const (pure ()))
   specializeProgramWith mode [] result
   where
     types=programTypes input
     one owner fn=do
-      layout<-planFunction (programNamespace input) (shapeLayouts layouts) types fn
-      staged<-stageFunction (programNamespace input) types (programArities input) (plannedFunction layout)
+      layout<-planVerifiedFunction (programNamespace input) (shapeLayouts layouts) types fn
+      staged<-stageVerifiedFunction (programNamespace input) types (programArities input) (plannedFunction layout)
       let reserved=M.keysSet (programSchemas input)<>referencedGlobals (functionBody fn)
           fresh stem=do
             n<-get;put (n+1)
             let label=stem++"_"++show (n::Int)++"."++show (length owner)++"."++owner
             if label `S.member` reserved then fresh stem else pure label
-      closed<-evalState (closeFunctionWith (programSchemas input) (programNamespace input) fresh types (stagedFunction staged)) 0
+      closed<-evalState (closeVerifiedWith (programSchemas input) (programNamespace input) fresh types (stagedFunction staged)) 0
       resolved<-resolveCalls types closed
       pure resolved
 
@@ -148,20 +147,19 @@ snapshotInterfaces snapshot=M.fromList (concat
 specializeSnapshot :: Bool -> S.Set String -> Callbacks.Catalog -> M.Map CodeId (String,Function) -> ClosedProgram -> Either String ClosedProgram
 specializeSnapshot reporting elided snapshot templates p=do
   let input=closedInput p
-  changed<-M.traverseWithKey (\name original->if name `S.member` elided then pure (original,[]) else do
+  changed<-M.traverseWithKey (\name original->if name `S.member` elided then pure (original,[],False) else do
     output<-specializeClosedWithDecisions reporting (programNamespace input)
       (programTypes input) (programArities input) snapshot original
-    pure (callbackClosed output,callbackDecisions output)) (closedDefinitions p)
-  let definitions=M.map fst changed
+    pure (callbackClosed output,callbackDecisions output,callbackChanged output)) (closedDefinitions p)
+  let definitions=M.map (\(f,_,_)->f) changed
+      touched=S.fromList [name | (name,(_,_,True))<-M.toList changed]
   mapM_ (\origin->case M.lookup (cloneTemplate origin) templates of
     Just (owner,fn) | cloneSource origin==owner,
       map fst (cloneBindings origin)==map binderId (functionParameters fn)->pure ()
     _->Left "typed pipeline: clone source/parameter provenance disagrees")
     [origin | f<-M.elems definitions,origin<-M.elems (closedOrigins f)]
-  -- Specialization rewrites callback products wholesale; only elided stubs
-  -- pass through with their existing verification and erasure.
-  let result=ClosedProgram input (closedLayouts p) definitions (closedDecisions p++concatMap snd (M.elems changed))
-        (S.fromList [name | name<-M.keys definitions,S.notMember name elided])
+  let result=ClosedProgram input (closedLayouts p) definitions (closedDecisions p++concatMap (\(_,ds,_)->ds) (M.elems changed))
+        touched
   verifyLinkedStep result
   pure result
 
@@ -717,7 +715,7 @@ verifyClosedProgram result=do
 -- remains per pass: the cross-definition identity checks and, only for the
 -- definitions the pass touched, the source interface and calling contracts.
 verifyLinkedStep :: ClosedProgram -> Either String ()
-verifyLinkedStep result=verifyClosedEntries result touched (const (pure ()))
+verifyLinkedStep result=unless (S.null (closedTouched result)) (verifyClosedEntries result touched (const (pure ())))
   where touched=M.restrictKeys (closedDefinitions result) (closedTouched result)
 
 verifyClosedEntries :: ClosedProgram -> M.Map String ClosedFunction

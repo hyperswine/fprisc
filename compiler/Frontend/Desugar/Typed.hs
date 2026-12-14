@@ -4,7 +4,7 @@
 module Frontend.Desugar.Typed
   (CheckedPlans,prepareChecked,checkedNames,checkedDeclines,checkedCallArities,
    CheckedUnit,selectCheckedUnit,checkedUnitTops,checkedUnitNames,
-   SpecializedSource,specializeCheckedSource,specializedTops,specializedArities,reachableSpecialized,checkedTransportCatalog,
+   SpecializedSource,specializeCheckedSource,specializeCheckedSourceFor,specializedTops,specializedArities,reachableSpecialized,checkedTransportCatalog,
    SourceSelection,selectionProgram,selectionConstructors,selectUnit,selectSpecialized,selectClauses) where
 import Core.Identity
 import qualified Type.Syntax as Calling
@@ -47,16 +47,49 @@ data CheckedPlans = Plans
 data SpecializedSource = SpecializedSource CheckedPlans [STop] Specialize.Specialized (M.Map String T.Function)
 
 specializeCheckedSource :: CheckedPlans -> Either [String] SpecializedSource
-specializeCheckedSource plans | declines@(_:_) <- checkedDeclines plans = Left [name ++ ": " ++ why | (name, why) <- declines]
-specializeCheckedSource plans = do
-  let templates = M.mapWithKey (lowerPlan plans) (planEntries plans)
+specializeCheckedSource plans = specializeCheckedSourceWith plans (planEntries plans)
+
+-- Specialize only the checked plans reachable from `roots` (plus structure
+-- method implementations for structures actually referenced alongside a
+-- reachable generic function). Unreachable prelude/lib definitions stay
+-- unlowered, avoiding wasted work on small scripts.
+specializeCheckedSourceFor :: S.Set String -> CheckedPlans -> Either [String] SpecializedSource
+specializeCheckedSourceFor roots plans =
+  let spec = planSpecialization plans
+      entries = planEntries plans
+      generics = M.keysSet (Specialize.genericParameters spec)
+      structs = Specialize.structures spec
+      membersByStruct = M.fromListWith S.union
+        [ (takeWhile (/= '.') raw, S.singleton entry)
+        | (raw, entry) <- M.toList (Specialize.memberEntries spec)
+        ]
+      go needed addedStructs =
+        let globals = S.unions [planGlobals p | n <- S.toList needed, Just p <- [M.lookup n entries]]
+            hasGeneric = not (S.null (needed `S.intersection` generics))
+            newStructs = if hasGeneric then (globals `S.intersection` structs) S.\\ addedStructs else S.empty
+         in if S.null newStructs
+              then needed
+              else
+                let extraRoots = S.unions [M.findWithDefault S.empty s membersByStruct | s <- S.toList newStructs]
+                    needed' = needed `S.union` reachablePlanNames entries extraRoots
+                 in go needed' (addedStructs `S.union` newStructs)
+      finalNeeded = go (reachablePlanNames entries roots) S.empty
+   in specializeCheckedSourceWith plans (M.restrictKeys entries finalNeeded)
+
+specializeCheckedSourceWith :: CheckedPlans -> M.Map String Plan -> Either [String] SpecializedSource
+specializeCheckedSourceWith plans _ | declines@(_:_) <- checkedDeclines plans = Left [name ++ ": " ++ why | (name, why) <- declines]
+specializeCheckedSourceWith plans selectedPlans = do
+  let templates = M.mapWithKey (lowerPlan plans) selectedPlans
   typed <- either (Left . (:[])) Right (Specialize.specialize (planNamespace plans) (planSpecialization plans) templates)
   unless (null (Specialize.declines typed)) (Left [name ++ ": " ++ why | (name, why) <- Specialize.declines typed])
-  let (errors, tops) = Struct.projectSpecialization (Specialize.cloneRecipes typed)
-        (planSignatures plans) (planStructures plans) (planSource plans)
-  case errors of
-    [] -> Right (SpecializedSource plans (Struct.erasePSig tops) typed templates)
-    _ -> Left errors
+  if M.null (Specialize.cloneRecipes typed)
+    then Right (SpecializedSource plans (Struct.erasePSig (planSource plans)) typed templates)
+    else do
+      let (errors, tops) = Struct.projectSpecialization (Specialize.cloneRecipes typed)
+            (planSignatures plans) (planStructures plans) (planSource plans)
+      case errors of
+        [] -> Right (SpecializedSource plans (Struct.erasePSig tops) typed templates)
+        _ -> Left errors
 
 specializedTops :: SpecializedSource -> [STop]
 specializedTops (SpecializedSource _ tops _ _) = tops
@@ -606,8 +639,39 @@ planKids n = case n of
   Case a bs -> a : map snd bs; Note a -> [a]; Tuple xs -> xs; List xs -> xs; Record fs -> map snd fs
   Projection a _ -> [a]; Update a fs -> a : map snd fs
   Interpolation ps -> [x | Right (_, x) <- ps]; RenderApplication f _ a -> [f, a]
+  KeyedTable _ f -> [f]
   Delay a -> [a]; Force a -> [a]
   _ -> []
+
+reachablePlanNames :: M.Map String Plan -> S.Set String -> S.Set String
+reachablePlanNames entries roots = go S.empty (S.toList (S.intersection roots available))
+  where
+    available = M.keysSet entries
+    go seen [] = seen
+    go seen (n : rest)
+      | S.member n seen = go seen rest
+      | otherwise = case M.lookup n entries of
+          Nothing -> go seen rest
+          Just p ->
+            let next = S.toList (planGlobals p `S.intersection` available)
+             in go (S.insert n seen) (next ++ rest)
+
+planGlobals :: Plan -> S.Set String
+planGlobals (Plan _ cls _) = S.unions [S.unions (eplanGlobals b : map guardGlobals gs) | Clause _ gs b <- cls]
+  where
+    guardGlobals (Boolean e) = eplanGlobals e
+    guardGlobals (Matching _ e) = eplanGlobals e
+    eplanGlobals (EP _ n) =
+      let own = case n of
+            Ref (T.Global g _) -> S.singleton g
+            HiddenReference (T.Global g _) _ -> S.singleton g
+            Call2 g _ _ -> S.singleton g
+            Call1 g _ -> S.singleton g
+            RenderApplication _ g _ -> S.fromList [g, "str"]
+            KeyedTable ctor _ -> S.singleton ctor
+            Interpolation ps -> S.insert "strcat" (S.insert "str" (S.fromList [g | Right (Just g, _) <- ps]))
+            _ -> S.empty
+       in S.unions (own : map eplanGlobals (planKids n))
 
 refuseDeclined :: M.Map String String -> Either String ()
 refuseDeclined declined = unless (M.null declined)
