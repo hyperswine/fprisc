@@ -1,0 +1,22 @@
+{
+  "iconDefinitions": {
+    "_file_dark": { "iconPath": "./file-dark.svg" },
+    "_file_light": { "iconPath": "./file-light.svg" },
+    "_fpr_dark": { "iconPath": "./fpr-dark.svg" },
+    "_fpr_light": { "iconPath": "./fpr-light.svg" },
+    "_sol_dark": { "iconPath": "./sol-dark.svg" },
+    "_sol_light": { "iconPath": "./sol-light.svg" }
+  },
+  "file": "_file_dark",
+  "languageIds": {
+    "fpr": "_fpr_dark",
+    "sol": "_sol_dark"
+  },
+  "light": {
+    "file": "_file_light",
+    "languageIds": {
+      "fpr": "_fpr_light",
+      "sol": "_sol_light"
+    }
+  }
+}

@@ -59,8 +59,31 @@ try {
   const vsce = packaged.commands[1][1][0];
   const files = spawnSync(process.execPath, [vsce, 'ls'], { cwd: path.join(__dirname, '..'), encoding: 'utf8' });
   assert.equal(files.status, 0, files.stderr);
-  assert(!files.stdout.split(/\r?\n/).some(file => /(^|\/)\.env(?:\.|$)/.test(file)), 'Local environment file would enter the VSIX');
+  const listed = new Set(files.stdout.split(/\r?\n/).map(p => p.replaceAll('\\', '/')));
+  assert(![...listed].some(file => /(^|\/)\.env(?:\.|$)/.test(file)), 'Local environment file would enter the VSIX');
+
+  const theme = pkg.contributes.iconThemes.find(entry => entry.id === 'fprisc-monochrome');
+  assert(theme, 'Missing optional FP-RISC / Sol icon theme');
+  const publishedPath = relative => path.posix.normalize(relative);
+  const themeAsset = relative => publishedPath(path.posix.join(path.posix.dirname(theme.path), relative));
+  const iconTheme = require(path.join(__dirname, '..', theme.path));
+  const artwork = [pkg.icon, theme.path, ...Object.values(iconTheme.iconDefinitions).map(icon => themeAsset(icon.iconPath))];
+  for (const [variant, palette] of [['dark', iconTheme], ['light', iconTheme.light]]) {
+    assert.equal(palette.fileExtensions, undefined, 'The theme must not override .sol used by Solidity');
+    assert.equal(palette.fileNames, undefined, 'The theme must not override filenames');
+    assert.deepEqual(Object.keys(palette.languageIds).sort(), ['fpr', 'sol']);
+    for (const id of ['fpr', 'sol']) {
+      const language = pkg.contributes.languages.find(lang => lang.id === id);
+      assert.deepEqual(language.extensions, ['.' + id]);
+      assert.equal(
+        themeAsset(iconTheme.iconDefinitions[palette.languageIds[id]].iconPath),
+        publishedPath(language.icon[variant])
+      );
+      artwork.push(language.icon[variant]);
+    }
+  }
+  for (const file of artwork) assert(listed.has(publishedPath(file)), file + ' would be missing from the VSIX');
 } finally {
   fs.rmSync(probe, { force: true });
 }
-console.log('release: local PAT isolation, explicit overrides, verification and actual VSIX environment-file exclusion PASS');
+console.log('release: local PAT isolation, explicit overrides, verification and actual VSIX environment-file exclusion and icon inclusion PASS');
