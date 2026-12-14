@@ -1,0 +1,37 @@
+# Adapter protocol. Undo tokens are newest first. Work after publication
+# is FIFO. A missing acknowledgement is never a clean refusal.
+Verdict = Type (Done | Refused String | Unknown String).
+Journal 1 = Type (Before (List String) (List String)).
+Published 1 = Type (After (List String)).
+Recovery 1 = Type (Clean | Blocked String (List String) | Uncertain String (List String) (List String) | Completed | Partial String (List String)).
+Landing 1 = Type (Landed Published | Rejected String Journal | InDoubt Recovery).
+L = use "../list".
+start = Before Nil Nil.
+record token journal = Before tokens work = journal; Before (token :: tokens) work.
+enqueue cmd journal = Before tokens work = journal; Before tokens (cmd :: work).
+pivot result journal =
+  Before tokens work = journal;
+  case result of
+    Done -> Landed (After (L.reverse work))
+  | Refused why -> Rejected why (Before tokens work)
+  | Unknown why -> InDoubt (Uncertain why tokens (L.reverse work)).
+undo : (String -> s -> (Verdict, s)) -> (tokens : List String | measure tokens) -> s -> (Recovery, s) .
+undo apply tokens state = case tokens of
+    [] -> (Clean, state)
+  | token :: rest ->
+      (result, next) = apply token state;
+      case result of
+        Done -> undo apply rest next
+      | Refused why -> (Blocked why tokens, next)
+      | Unknown why -> (Uncertain why tokens Nil, next).
+rollback apply journal state = Before tokens work = journal; undo apply tokens state.
+drain : (String -> s -> (Verdict, s)) -> (work : List String | measure work) -> s -> (Recovery, s) .
+drain apply work state = case work of
+    [] -> (Completed, state)
+  | cmd :: rest ->
+      (result, next) = apply cmd state;
+      case result of
+        Done -> drain apply rest next
+      | Refused why -> (Partial why work, next)
+      | Unknown why -> (Uncertain why Nil work, next).
+commit apply published state = After work = published; drain apply work state.

@@ -1,0 +1,33 @@
+#: expect txnretry: HOLDS
+profile base, effects.
+C = use "std/txn/core".
+T = use "std/txn".
+policy : T.Failure -> T.Decision | pure .
+policy failure = handle T.Fail.raise f -> (case f of
+    T.RolledBack C.Conflict k left -> T.RetryAfter (T.backoff k)
+  | T.RolledBack (C.Refused _) _ _ -> exit T.Stop)
+  in { T.choose failure }.
+attempt k log =
+  (x, l) = C.readKey "k" log;
+  updated = C.defer "publish" (C.put "k" "ok" l);
+  if x != None then (Err (C.Refused "dirty"), updated)
+  else if k < 2 then (Err C.Conflict, updated) else (Ok k, updated).
+fake ms = if ms == 10 or ms == 20 then Ok Unit else Err "bad delay".
+always k log = (Err C.Conflict, C.defer "lost" log).
+cancel ms = if ms == 1000 then Err "cancelled" else Err "incorrect cap".
+main =
+  (r, a) = T.run 3 attempt policy fake C.empty;
+  (s, b) = T.run 3 attempt policy fake a;
+  _ = C.close b;
+  (exhausted, c) = T.run 3 always policy fake C.empty;
+  (immediate, d) = T.run 3 attempt (fn f -> T.Retry) cancel c;
+  (cancelled, e) = T.run 2 always (fn f -> T.RetryAfter 9999) cancel d;
+  (negative, f) = T.run 2 always (fn f -> T.RetryAfter (0 - 1)) cancel e;
+  _ = C.close f;
+  if exhausted == T.GaveUp (T.RolledBack C.Conflict 2 0)
+    and immediate == T.Committed 2 ["publish"]
+    and cancelled == T.Interrupted (T.RolledBack C.Conflict 0 1) "cancelled"
+    and negative == T.Interrupted (T.RolledBack C.Conflict 0 1) "negative delay"
+    and T.backoff 2 == 40 and T.backoff 6 == 640 and T.backoff 7 == 1000
+    and r == T.Committed 2 ["publish"] and s == T.GaveUp (T.RolledBack (C.Refused "dirty") 0 2)
+    then print "txnretry: HOLDS" else print "failed".

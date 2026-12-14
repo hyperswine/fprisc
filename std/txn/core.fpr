@@ -1,0 +1,45 @@
+# One actor owns one root. Snapshots and attempts must belong to that root.
+# Point keys only. A deleted key retains its version to distinguish ABA.
+M = use "../map".
+L = use "../list".
+Cells = Type (Cells (M.Map String (Int, Option String))).
+Owner 1 = Type (Root Cells).
+Log 1 = Type (Log Cells (M.Map String Int) (M.Map String (Option String)) (List String)).
+Cause = Type (Conflict | Refused String).
+Outcome a = Type (Installed a (List String) | Discarded Cause).
+
+empty = Root (Cells M.strings).
+begin owner = Root cells = owner; (Log cells M.strings M.strings Nil, Root cells).
+cell key (Cells cells) = case M.get key cells of None -> (0, None) | Some c -> c.
+readKey key log =
+  Log snapshot seen writes pending = log;
+  (version, value) = cell key snapshot;
+  latest = case M.get key writes of Some x -> x | None -> value;
+  (latest, Log snapshot (M.insert key version seen) writes pending).
+stage key value log =
+  Log snapshot seen writes pending = log;
+  (version, _) = cell key snapshot;
+  Log snapshot (M.insert key version seen) (M.insert key value writes) pending.
+put key value log = stage key (Some value) log.
+delete key log = stage key None log.
+defer command log =
+  Log snapshot seen writes pending = log;
+  Log snapshot seen writes (command :: pending).
+current cells valid key version = (v, _) = cell key cells; valid and v == version.
+install cells key value =
+  Cells entries = cells;
+  (version, _) = cell key cells;
+  Cells (M.insert key (version + 1, value) entries).
+# No callback between validation and installation. Return work in FIFO order.
+finish : Result a Cause -> Log -> Owner -> (Outcome a, Owner) | pure .
+finish result log owner =
+  Log snapshot seen writes pending = log;
+  Root cells = owner;
+  case result of
+    Err why -> (Discarded why, Root cells)
+  | Ok value ->
+    if not (M.fold (current cells) True seen) then (Discarded Conflict, Root cells)
+    else if M.fold (fn full key _ -> ((v, _) = cell key cells; full or v >= 2147483647)) False writes
+      then (Discarded (Refused "version exhausted"), Root cells)
+    else (Installed value (L.reverse pending), Root (M.fold install cells writes)).
+close owner = Root cells = owner; Unit.

@@ -1532,8 +1532,8 @@ data PlanNode
   | PlanLeaf String
   deriving (Eq, Show)
 
-formatPlanReport :: FilePath -> Name -> EffectResult -> [STop] -> String
-formatPlanReport path immMarker res tops =
+formatPlanReport :: FilePath -> [(Bool, SExpr)] -> EffectResult -> [STop] -> String
+formatPlanReport path blocks res tops =
   unlines $
     ["Execution plan for " ++ path ++ ":"]
       ++ entryLines
@@ -1541,24 +1541,19 @@ formatPlanReport path immMarker res tops =
   where
     fnBodies :: M.Map Name [SExpr]
     fnBodies = M.fromListWith (++) [(fn, [b]) | TBind fn _ _ b <- tops]
-    evalEntries = [(i, e) | (i, TEval e) <- zip [1 :: Int ..] [t | t@(TEval _) <- tops]]
+    evalEntries = zip [1 :: Int ..] blocks
     hasMain = any (\case TBind "main" [] _ _ -> True; _ -> False) tops
     entryNodes
       | not (null evalEntries) =
-          [ let (isImm, body) = unwrapImm e
-                modeTag = if isImm then "[immediate >!]" else "[transactional >]"
+          [ let modeTag = if isImm then "[immediate >!]" else "[transactional >]"
                 kids = planExpr S.empty body
              in PlanStep ("Statement " ++ show i ++ " " ++ modeTag) (if null kids then [PlanLeaf "(pure / no stages or effects)"] else kids)
-            | (i, e) <- evalEntries
+            | (i, (isImm, body)) <- evalEntries
           ]
       | hasMain =
           let kids = concatMap (planExpr S.empty) (M.findWithDefault [] "main" fnBodies)
            in [PlanStep "Entry main [transactional]" (if null kids then [PlanLeaf "(pure / no stages or effects)"] else kids)]
       | otherwise = [PlanLeaf "(no top-level statements or main)"]
-    unwrapImm = \case
-      SBlock (SBind m [] _ : rest) fin | m == immMarker -> (True, if null rest then fin else SBlock rest fin)
-      SMark _ e -> unwrapImm e
-      e -> (False, e)
     entryLines = concatMap (renderNode "  ") entryNodes
     renderNode indent = \case
       PlanLeaf s -> [indent ++ "- " ++ s]

@@ -178,21 +178,14 @@ runFileWith report editor as0 = do
   Cap.setSandbox sandbox
   case mode of
     ModeRequirements -> runEffectInspection report path $ \p r allTs userTs ->
-      let (numbered, runs) = numberEvals userTs
-          entries = [(statementLabel n, e) | TBind n [] [] e <- numbered, n `elem` runs]
-          -- A later statement reads a committed result slot. Its producer
-          -- executed in its own statement and must not be visited again.
-          helpers = [t | t <- allTs, not (resultBinding t)]
-          resultBinding (TBind _ [] [] e) = case resultBody e of
-            Just _ -> True
-            Nothing -> False
-          resultBinding _ = False
-          fallback = [("main", SVar "main") | null runs, TBind "main" [] [] _ <- userTs]
-       in formatRequirementsReport p r userTs ++ formatBlockRequirements r helpers (entries ++ take 1 fallback)
+      let (helpers, _, entries) = inspectionBlocks allTs userTs
+       in formatRequirementsReport p r userTs ++ formatBlockRequirements r helpers entries
             ++ formatCapabilityReport Cap.tokenFree ("capabilities" `elem` fileFeatures p userTs) userTs
             ++ mutationSection allTs userTs
     ModeEffects -> runEffectInspection report path (\p r allTs userTs -> formatEffectsReport p r userTs ++ mutationSection allTs userTs)
-    ModePlan -> runEffectInspection report path (\p r allTs userTs -> formatPlanReport p immediateMarker r allTs ++ mutationSection allTs userTs)
+    ModePlan -> runEffectInspection report path $ \p r allTs userTs ->
+      let (helpers, blocks, _) = inspectionBlocks allTs userTs
+       in formatPlanReport p [(isImmediateStatement n, e) | (n, e) <- blocks] r helpers ++ mutationSection allTs userTs
     _ -> pure ()
   Hal.setTraceSink traceTarget
   case traceTarget of
@@ -980,10 +973,17 @@ compileScriptSession session report slicing mLibShapes path src ptopsAll0 utops 
 -- reaches, by class
 mutationSection :: [STop] -> [STop] -> String
 mutationSection allTs userTs = formatMutationReport (`M.lookup` solPrimitiveClasses) userTs helpers entries
+  where (helpers, _, entries) = inspectionBlocks allTs userTs
+
+-- All inspections use the same statement inventory as the VM, including
+-- result-producing blocks. Only the reports that label main need a fallback.
+inspectionBlocks :: [STop] -> [STop] -> ([STop], [(Name, SExpr)], [(String, SExpr)])
+inspectionBlocks allTs userTs = (helpers, blocks, entries)
   where
     (numbered, runs) = numberEvals userTs
-    entries = [(statementLabel n, e) | TBind n [] [] e <- numbered, n `elem` runs]
-      ++ [("main", SVar "main") | null runs, TBind "main" [] [] _ <- userTs]
+    blocks = [(n, e) | TBind n [] [] e <- numbered, n `elem` runs]
+    entries = [(statementLabel n, e) | (n, e) <- blocks]
+      ++ take 1 [("main", SVar "main") | null runs, TBind "main" [] [] _ <- userTs]
     -- a later statement reads a committed result; its producer is not run again
     helpers = [t | t <- allTs, not (resultBinding t)]
     resultBinding = \case
