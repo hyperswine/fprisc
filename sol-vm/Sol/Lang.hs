@@ -104,6 +104,8 @@ collectShapes tops = M.fromList (zip allShapes [100 ..])
       SCase s as -> exprShapes s ++ concatMap (\(p, e) -> patShapes p ++ exprShapes e) as
       SBin _ a b -> exprShapes a ++ exprShapes b
       SUnary _ a -> exprShapes a
+      SDelay a -> exprShapes a
+      SForce a -> exprShapes a
       SProj e _ -> exprShapes e
       SUpd m as -> exprShapes m ++ concatMap (exprShapes . snd) as
       STup es -> concatMap exprShapes es

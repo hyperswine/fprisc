@@ -122,6 +122,8 @@ ownedMapFolds tops
         in (SCase s' [(p, b) | (p, (b, _)) <- arms'], S.unions (u0 : map (snd . snd) arms'))
       SBin o a b -> let (a', u1) = expr bound a; (b', u2) = expr bound b in (SBin o a' b', S.union u1 u2)
       SUnary o a -> let (a', u1) = expr bound a in (SUnary o a', u1)
+      SDelay a -> let (a', u1) = expr bound a in (SDelay a', u1)
+      SForce a -> let (a', u1) = expr bound a in (SForce a', u1)
       SProj a fs -> let (a', u) = expr bound a in (SProj a' fs, u)
       SRec fs -> let rs = [(n, expr bound v) | (n, v) <- fs] in (SRec [(n, v) | (n, (v, _)) <- rs], S.unions (map (snd . snd) rs))
       SUpd a fs -> let (a', u) = expr bound a; rs = [(p, expr bound v) | (p, v) <- fs]
@@ -232,6 +234,8 @@ universe e = e : concatMap universe (children e)
       SCase s arms -> s : map snd arms
       SBin _ a b -> [a, b]
       SUnary _ a -> [a]
+      SDelay a -> [a]
+      SForce a -> [a]
       SProj a _ -> [a]
       SRec fs -> map snd fs
       SUpd a fs -> a : map snd fs

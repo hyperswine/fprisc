@@ -31,14 +31,15 @@ numberEvals tops = (map fst numbered, [n | (_, Just n) <- numbered])
       let n = "top__" ++ show i
        in (TBind n [] [] e, Just n) : go (i + 1) rest
     -- `x = > e.` (Frontend.Parser.resultDecl): statement i runs `e`; `x`
-    -- reads statement i's committed result through its slot
+    -- reads statement i's committed result through its slot, typing `x` from
+    -- `sname` so `e` is inferred once under its own statement identity.
     go i (TBind x [] [] r : more)
       | Just (p, e) <- resultBody r =
           let (sname, body) = case e of
                 SBlock (SBind m [] _ : rest) fin | m == immediateMarker ->
                   ("topnow__" ++ show i, if null rest then fin else SBlock rest fin)
                 _ -> ("top__" ++ show i, e)
-              slot = SApp (SApp (SVar statementResult) (SInt (fromIntegral i))) (SLam [p] e)
+              slot = SApp (SApp (SVar statementResult) (SInt (fromIntegral i))) (SLam [p] (SVar sname))
            in (TBind sname [] [] body, Just sname) : (TBind x [] [] slot, Nothing) : go (i + 1) more
     go i (t : rest) = (t, Nothing) : go i rest
 
@@ -163,6 +164,23 @@ statementLabel n
   | Just k <- stripPrefix "topnow__" n = "statement " ++ show ((read k :: Int) + 1) ++ " (`>!`)"
   | otherwise = "`" ++ n ++ "` (run as a transactional statement)"
 
+-- Source line anchors for numbered statements (`top__i` / `topnow__i`),
+-- matching both `> ...` / `>! ...` and `x = > ...` / `x = >! ...`.
+statementAnchors :: FilePath -> String -> M.Map Name (FilePath, Int)
+statementAnchors file src =
+  M.fromList
+    [ (prefix ++ show i, (file, ln))
+      | (i, ln) <- zip [0 :: Int ..] [ln | (ln, l) <- zip [1 ..] (lines src), isStmtLine l],
+        prefix <- ["top__", "topnow__"]
+    ]
+  where
+    isStmtLine l
+      | ">" `isPrefixOf` l = True
+      | otherwise = case break (== '=') l of
+          (lhs, '=' : rhs) | not (null lhs), not ("#" `isPrefixOf` lhs) ->
+            ">" `isPrefixOf` dropWhile (`elem` (" \t" :: String)) rhs
+          _ -> False
+
 -- ---- realtime escape reporting --------------------------------------------
 
 realtimeNames :: [Name]
@@ -229,6 +247,8 @@ exprVars = go
     go (SCase s alts) = go s ++ concatMap (go . snd) alts
     go (SBin _ a b) = go a ++ go b
     go (SUnary _ a) = go a
+    go (SDelay a) = go a
+    go (SForce a) = go a
     go (SProj e _) = go e
     go (SRec fs) = concatMap (go . snd) fs
     go (SUpd e fs) = go e ++ concatMap (go . snd) fs

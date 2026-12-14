@@ -127,7 +127,7 @@ cached path src prelude importStamps compile = do
     cacheContext = do
       preludeStamp <- sourceDigest prelude
       absolute <- makeAbsolute path
-      options <- mapM lookupEnv ["SOL_NOTYPES", "SOL_NO_SAFETY", "FPR_HOME", "FPR_PATH", "FPR_NO_SPEC"]
+      options <- mapM lookupEnv ["SOL_NOTYPES", "SOL_NO_SAFETY", "FPR_HOME", "FPR_PATH", "FPR_NO_SPEC", "SOL_TYPED_CORE"]
       cacheSlot Nothing (absolute, path, src, preludeStamp, importStamps, options)
 
 -- Entries are private local build products. This checksum detects accidental

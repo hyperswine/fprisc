@@ -1,0 +1,28 @@
+# clause: codata P1 (delay/force call-by-name, no implicit force on match, contextual keywords).
+Box a = Type (Box (Inf a)).
+
+bump : Int -> Inf Int.
+bump n = delay (print "eval {n}"; n + 1).
+
+add : Int -> Int -> Int.
+add delay force = delay + force.
+
+main =
+  dormant = delay (print "SHOULD_NOT_PRINT"; 99);
+  _ = print "start";
+  t = bump 10;
+  a = force t;
+  b = force t;
+  _ = print "sum={a + b}";
+  box = Box (delay (print "box_eval"; 7));
+  Box inner = box;
+  _ = print "matched";
+  c = force inner;
+  _ = print "c={c}";
+  nested = delay (delay (print "nest"; 5));
+  d = force (force nested);
+  _ = print "d={d}";
+  r = { delay = 3, force = 4 };
+  _ = print "ctx={add r.delay r.force}";
+  delay = 100;
+  print "var={delay + 1}".

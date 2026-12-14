@@ -153,6 +153,8 @@ walkM f bound e = descend >>= f bound
       SCase s arms -> SCase <$> w bound s <*> mapM (\(p, b) -> (,) p <$> w (bound `S.union` S.fromList (patVars p)) b) arms
       SBin o a b -> SBin o <$> w bound a <*> w bound b
       SUnary o a -> SUnary o <$> w bound a
+      SDelay a -> SDelay <$> w bound a
+      SForce a -> SForce <$> w bound a
       SProj a fs -> (`SProj` fs) <$> w bound a
       SRec fs -> SRec <$> mapM (\(n, v) -> (,) n <$> w bound v) fs
       SUpd a fs -> SUpd <$> w bound a <*> mapM (\(p, v) -> (,) p <$> w bound v) fs
@@ -332,6 +334,8 @@ cleanE mode env e = go e
       SCase s arms -> go s && and [go b | (_, b) <- arms]
       SBin _ a b -> go a && go b
       SUnary _ a -> go a
+      SDelay a -> go a
+      SForce a -> go a
       SProj a _ -> go a
       SRec fs -> all (go . snd) fs
       SUpd a fs -> go a && all (go . snd) fs
@@ -643,6 +647,7 @@ effectFree prog bound0 e0 = go S.empty bound0 e0
       SBin "|>" a f -> go seen bound (SApp f a)
       SBin _ a b -> go seen bound a && go seen bound b
       SUnary _ a -> go seen bound a
+      SDelay a -> go seen bound a
       SProj a _ -> go seen bound a
       SRec fs -> all (go seen bound . snd) fs
       SUpd a fs -> go seen bound a && all (go seen bound . snd) fs
@@ -698,6 +703,8 @@ exprEq a b = strip a `eqE` strip b
       SProj i fs -> SProj (strip i) fs
       SBin o l r -> SBin o (strip l) (strip r)
       SUnary o a -> SUnary o (strip a)
+      SDelay a -> SDelay (strip a)
+      SForce a -> SForce (strip a)
       STup es -> STup (map strip es)
       _ -> x
 
@@ -725,6 +732,8 @@ substitute sub e0 = if clash then Nothing else Just (go e0)
       SCase s arms -> SCase (go s) [(p, go b) | (p, b) <- arms]
       SBin o a b -> SBin o (go a) (go b)
       SUnary o a -> SUnary o (go a)
+      SDelay a -> SDelay (go a)
+      SForce a -> SForce (go a)
       SProj a fs -> SProj (go a) fs
       SRec fs -> SRec [(f, go v) | (f, v) <- fs]
       SUpd a fs -> SUpd (go a) [(p, go v) | (p, v) <- fs]
@@ -748,6 +757,8 @@ universe e = e : concatMap universe (children e)
       SCase s arms -> s : map snd arms
       SBin _ a b -> [a, b]
       SUnary _ a -> [a]
+      SDelay a -> [a]
+      SForce a -> [a]
       SProj a _ -> [a]
       SRec fs -> map snd fs
       SUpd a fs -> a : map snd fs

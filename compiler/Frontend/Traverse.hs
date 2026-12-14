@@ -29,7 +29,8 @@ import Frontend.Syntax
       Seg(SegExpr),
       SHandlerArm(..),
       SExpr(SStrI, SVar, SMark, SApp, SLam, SBlock, SCase, SBin, SUnary, SProj,
-            SRec, SUpd, STup, SList, SGet, SWith, SPerform, SHandle, SExit, SStage),
+            SRec, SUpd, STup, SList, SGet, SWith, SPerform, SHandle, SExit, SStage,
+            SDelay, SForce),
       SGuard(..), mapGuardE )
 import qualified Data.Set as S ( Set, fromList, insert, union )
 
@@ -148,6 +149,8 @@ sFree = nub . go
       SHandle arms b -> concatMap (\arm -> filter (`notElem` concatMap patB (shPats arm)) (go (shBody arm))) arms ++ go b
       SExit e -> go e
       SStage l b -> go l ++ go b
+      SDelay e -> go e
+      SForce e -> go e
       _ -> []
     armF (p, e) = filter (`notElem` patB p) (go e)
     patB = \case
@@ -218,6 +221,8 @@ scopedChildren visit pattern' scope = \case
             visit (bind scope (concatMap patVars (shPats arm))) (shBody arm)
   SExit x -> SExit <$> child x
   SStage label b -> SStage <$> child label <*> child b
+  SDelay x -> SDelay <$> child x
+  SForce x -> SForce <$> child x
   leaf -> pure leaf
   where
     bind bs names = bs `S.union` S.fromList names

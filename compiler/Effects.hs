@@ -521,6 +521,8 @@ stageErrors tops = concatMap top tops
       SMark _ x -> [x]
       SApp a b -> [a, b]
       SLam _ b -> [b]
+      SDelay a -> [a]
+      SForce a -> [a]
       SBlock ss x -> concatMap stmtE ss ++ [x]
       SCase x arms -> x : map snd arms
       SBin _ a b -> [a, b]
@@ -572,6 +574,7 @@ managedEscapeErrors contracts tops = concat [walkTop fn b | TBind fn _ _ b <- to
       SList es -> concatMap (results c) es
       SRec fs -> concatMap (results c . snd) fs
       SLam _ body | reads c body -> ["a function"]
+      SDelay body | reads c body -> ["a delayed computation"]
       SVar f | Just k <- M.lookup f contracts, S.member c (ecCoeffects k) -> ["'" ++ displayName f ++ "'"]
       _ -> []
     reads c = \case
@@ -582,6 +585,8 @@ managedEscapeErrors contracts tops = concat [walkTop fn b | TBind fn _ _ b <- to
       SMark _ x -> [x]
       SApp a b -> [a, b]
       SLam _ b -> [b]
+      SDelay a -> [a]
+      SForce a -> [a]
       SBlock ss x -> concatMap stmtE ss ++ [x]
       SCase x arms -> x : map snd arms
       SBin _ a b -> [a, b]
@@ -680,6 +685,7 @@ capabilityErrors contracts tops = forged ++ rootUses ++ stored ++ escapes
       SList es -> concatMap (results c) es
       SRec fs -> concatMap (results c . snd) fs
       SLam _ body | any (reads c) (universe body) -> ["a function"]
+      SDelay body | any (reads c) (universe body) -> ["a delayed computation"]
       SVar f | Just k <- M.lookup f contracts, S.member c (ecCoeffects k) -> ["'" ++ displayName f ++ "'"]
       SGet g | g == c -> ["the capability itself"]
       _ -> []
@@ -916,6 +922,8 @@ universe e = e : concatMap universe (kids e)
     kids = \case
       SMark _ x -> [x]
       SLam _ b -> [b]
+      SDelay a -> [a]
+      SForce a -> [a]
       SApp f a -> [f, a]
       SBlock ss x -> concatMap stmtE ss ++ [x]
       SCase x arms -> x : map snd arms
@@ -1012,6 +1020,8 @@ lambdaExitErrors contracts hofMap tops
         let handled' = if inLam then S.union handled (S.fromList (map shEffect arms)) else handled
          in walk fn inLam handled' bound b ++ concat [walk fn inLam handled (S.union bound (S.fromList (concatMap patVars (shPats a)))) (shBody a) | a <- arms]
       SLam ps b -> walk fn True S.empty (S.union bound (S.fromList ps)) b
+      SDelay b -> walk fn True S.empty bound b
+      SForce a -> go a
       SApp _ _
         | (SVar f, args) <- appSpine expr, S.notMember f bound, Just effPs <- M.lookup f exitParams ->
             concat [ case (S.member i effPs, a) of
@@ -1075,6 +1085,8 @@ collectExitingEffects = foldl' S.union S.empty . map topExits
       SStage l b -> exprExits l `S.union` exprExits b
       SApp a b -> exprExits a `S.union` exprExits b
       SLam _ e -> exprExits e
+      SDelay e -> exprExits e
+      SForce e -> exprExits e
       SBlock ss e -> S.unions (exprExits e : map stmtExits ss)
       SCase x arms -> S.unions (exprExits x : map (exprExits . snd) arms)
       SBin _ a b -> exprExits a `S.union` exprExits b
@@ -1103,6 +1115,8 @@ exprHasExit = \case
   SPerform _ _ _ as -> any exprHasExit as
   SApp a b -> exprHasExit a || exprHasExit b
   SLam _ e -> exprHasExit e
+  SDelay e -> exprHasExit e
+  SForce e -> exprHasExit e
   SBlock ss e -> any stmtHasExit ss || exprHasExit e
   SCase x arms -> exprHasExit x || any (exprHasExit . snd) arms
   SBin _ a b -> exprHasExit a || exprHasExit b
@@ -1352,6 +1366,8 @@ formatRequirementsReport path res tops =
       SStage l b -> exprProvides l ++ exprProvides b
       SApp a b -> exprProvides a ++ exprProvides b
       SLam _ e -> exprProvides e
+      SDelay e -> exprProvides e
+      SForce e -> exprProvides e
       SBlock ss e -> concatMap stmtProvides ss ++ exprProvides e
       SCase x arms -> exprProvides x ++ concatMap (exprProvides . snd) arms
       SBin _ a b -> exprProvides a ++ exprProvides b
@@ -1384,6 +1400,8 @@ formatRequirementsReport path res tops =
       SStage l b -> exprHandles l ++ exprHandles b
       SApp a b -> exprHandles a ++ exprHandles b
       SLam _ e -> exprHandles e
+      SDelay e -> exprHandles e
+      SForce e -> exprHandles e
       SBlock ss e -> concatMap stmtHandles ss ++ exprHandles e
       SCase x arms -> exprHandles x ++ concatMap (exprHandles . snd) arms
       SBin _ a b -> exprHandles a ++ exprHandles b
@@ -1420,6 +1438,8 @@ formatRequirementsReport path res tops =
       SExit e -> exprStages e
       SApp a b -> exprStages a ++ exprStages b
       SLam _ e -> exprStages e
+      SDelay e -> exprStages e
+      SForce e -> exprStages e
       SBlock ss e -> concatMap stmtStages ss ++ exprStages e
       SCase x arms -> exprStages x ++ concatMap (exprStages . snd) arms
       SBin _ a b -> exprStages a ++ exprStages b
@@ -1511,6 +1531,8 @@ formatEffectsReport path res tops =
       SStage l b -> exprHandles l ++ exprHandles b
       SApp a b -> exprHandles a ++ exprHandles b
       SLam _ e -> exprHandles e
+      SDelay e -> exprHandles e
+      SForce e -> exprHandles e
       SBlock ss e -> concatMap stmtHandles ss ++ exprHandles e
       SCase x arms -> exprHandles x ++ concatMap (exprHandles . snd) arms
       SBin _ a b -> exprHandles a ++ exprHandles b
@@ -1584,6 +1606,8 @@ formatPlanReport path blocks res tops =
             concatMap (planExpr (S.insert fn seen)) bs
       SApp a b -> planExpr seen a ++ planExpr seen b
       SLam _ b -> planExpr seen b
+      SDelay b -> planExpr seen b
+      SForce b -> planExpr seen b
       SBlock ss fin -> concatMap (planStmt seen) ss ++ planExpr seen fin
       SCase x arms ->
         let scrutNodes = planExpr seen x
@@ -1661,6 +1685,8 @@ inlineLocalCallbacks = go M.empty
       SMark o x -> SMark o (go env x)
       SApp a b -> SApp (go env a) (go env b)
       SLam ps b -> SLam ps (go (hide ps env) b)
+      SDelay b -> SDelay (go env b)
+      SForce b -> SForce (go env b)
       SBlock ss fin -> let (ss', env') = stmts env ss in SBlock ss' (go env' fin)
       SCase x alts -> SCase (go env x) [(p, go (hide (patVars p) env) a) | (p, a) <- alts]
       SBin op a b -> SBin op (go env a) (go env b)
@@ -1750,6 +1776,8 @@ exprSites inH provC handE bs = \case
           _ -> []
      in callSite ++ exprSites inH provC handE bs a ++ exprSites inH provC handE bs b
   SLam ps e -> exprSites inH provC handE (bs `S.union` S.fromList ps) e
+  SDelay e -> exprSites inH provC handE bs e
+  SForce e -> exprSites inH provC handE bs e
   SBlock ss e ->
     let (rs, bs') = stmtsSites inH provC handE bs ss
      in rs ++ exprSites inH provC handE bs' e
@@ -2670,6 +2698,8 @@ shiftArgRefs k = go
       SApp a b -> SApp (go a) (go b)
       SBin op a b -> SBin op (go a) (go b)
       SUnary op a -> SUnary op (go a)
+      SDelay a -> SDelay (go a)
+      SForce a -> SForce (go a)
       e -> e
 
 lowerGuards :: LowerCtx -> M.Map Name Name -> M.Map Name Name -> S.Set Name -> [SGuard] -> State Int ([SGuard], S.Set Name)
@@ -2896,6 +2926,8 @@ lowerPureE ctx cEnv eEnv bs = \case
     | otherwise -> pure (SVar fn)
   SApp a b -> SApp <$> lowerPureE ctx cEnv eEnv bs a <*> lowerPureE ctx cEnv eEnv bs b
   SLam ps e -> SLam ps <$> lowerPureE ctx cEnv eEnv (bs `S.union` S.fromList ps) e
+  SDelay e -> SDelay <$> lowerPureE ctx cEnv eEnv bs e
+  SForce e -> SForce <$> lowerPureE ctx cEnv eEnv bs e
   SBlock ss e -> do
     (ss', bs') <- lowerPureStmts ctx cEnv eEnv bs ss
     e' <- lowerPureE ctx cEnv eEnv bs' e
@@ -3029,6 +3061,8 @@ exprMayExit ctx exitCbs bs = \case
       _ -> exprMayExit ctx exitCbs bs a || exprMayExit ctx exitCbs bs b
   SVar fn -> S.notMember fn bs && fnCanExit ctx fn
   SLam _ _ -> False
+  SDelay _ -> False
+  SForce a -> exprMayExit ctx exitCbs bs a
   SBlock ss e -> any stmtMay ss || exprMayExit ctx exitCbs bs e
   SCase x arms -> exprMayExit ctx exitCbs bs x || any (\(p, e) -> exprMayExit ctx exitCbs (bs `S.union` S.fromList (patVars p)) e) arms
   SBin _ a b -> exprMayExit ctx exitCbs bs a || exprMayExit ctx exitCbs bs b
@@ -3213,6 +3247,9 @@ lowerExitE ctx exitCbs tagIn cEnv eEnv bs e0 = case e0 of
   SUnary op a ->
     evalListExit ctx exitCbs tagIn cEnv eEnv bs [a] $ \[a'] ->
       pure (SApp (SVar "Ok") (SUnary op a'))
+  SForce a ->
+    evalListExit ctx exitCbs tagIn cEnv eEnv bs [a] $ \[a'] ->
+      pure (SApp (SVar "Ok") (SForce a'))
   SProj e fs ->
     evalListExit ctx exitCbs tagIn cEnv eEnv bs [e] $ \[e'] ->
       pure (SApp (SVar "Ok") (SProj e' fs))

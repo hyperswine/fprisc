@@ -23,7 +23,8 @@ import Frontend.Syntax
       Seg(SegExpr, SegStr),
       SHandlerArm(..),
       SExpr(SStrI, SInt, SVar, SMark, SApp, SLam, SBlock, SCase, SBin,
-            SUnary, SProj, STup, SList, SRec, SUpd, SWith, SPerform, SHandle, SExit, SStage),
+            SUnary, SProj, STup, SList, SRec, SUpd, SWith, SPerform, SHandle, SExit, SStage,
+            SDelay, SForce),
       mapGuardE )
 import qualified Data.Map.Strict as M
     ( (!), lookup, notMember, fromList, Map )
@@ -438,6 +439,8 @@ exprChildren e = case e of
   SHandle arms b -> map shBody arms ++ [b]
   SExit x -> [x]
   SStage l b -> [l, b]
+  SDelay x -> [x]
+  SForce x -> [x]
   _ -> []
   where
     sChildren (SBind _ _ x) = [x]
@@ -464,6 +467,8 @@ descendExpr env e = case e of
   SHandle arms b -> SHandle [arm { shBody = goE (shBody arm) } | arm <- arms] (goE b)
   SExit x -> SExit (goE x)
   SStage l b -> SStage (goE l) (goE b)
+  SDelay x -> SDelay (goE x)
+  SForce x -> SForce (goE x)
   _ -> e
   where
     goE = expandExpr env

@@ -1,0 +1,4 @@
+# clause: codata P1 (Inf a is distinct from Unit -> a).
+useFn : (Unit -> Int) -> Int.
+useFn f = f Unit.
+main = print (useFn (delay 1)).

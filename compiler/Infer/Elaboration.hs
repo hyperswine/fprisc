@@ -100,6 +100,8 @@ applySites globals tgts = go
       STup es -> STup (map go es)
       SList es -> SList (map go es)
       SStrI segs -> SStrI [seg s | s <- segs]
+      SDelay e -> SDelay (go e)
+      SForce e -> SForce (go e)
       o -> o
     goS (SBind n ps e) = SBind n ps (go e)
     goS (SBindPat p e) = SBindPat p (go e)

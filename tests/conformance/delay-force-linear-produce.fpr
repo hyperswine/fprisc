@@ -1,0 +1,13 @@
+# clause: codata P1 (Inf of a linear type produces a fresh owned value per force).
+mk : Unit -> Inf (Vector 1 Int).
+mk u = delay (Vector.Lin.fromList [10, 20, 30]).
+
+main =
+  t = mk Unit;
+  v1 = force t;
+  v2 = force t;
+  (n1, v1) = Vector.Lin.len v1;
+  (n2, v2) = Vector.Lin.len v2;
+  _ = Vector.Lin.free v1;
+  _ = Vector.Lin.free v2;
+  print "{n1 + n2}".

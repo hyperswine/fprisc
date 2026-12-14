@@ -143,6 +143,10 @@ dExpr = \case
     pure (CApp (CApp (CVar op) a') b')
   SUnary "-" a -> dExpr (SBin "-" (SInt 0) a)
   SUnary op a -> CApp (CVar op) <$> dExpr a
+  SDelay e -> do
+    u <- fresh "delay_u"
+    CLam [u] <$> dExpr e
+  SForce e -> CApp <$> dExpr e <*> pure (CVar "Unit")
   SProj e path -> do
     e' <- dExpr e
     foldM projField e' path

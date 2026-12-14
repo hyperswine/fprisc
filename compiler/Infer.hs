@@ -493,6 +493,14 @@ inferERaw ctx e0 = case e0 of
       unify "list element" a t
       pure e'
     pure (tList a, SList es')
+  SDelay e -> do
+    (t, e') <- inferE ctx e
+    pure (tcon "Inf" [t], SDelay e')
+  SForce e -> do
+    (te, e') <- inferE ctx e
+    a <- freshT
+    unify "force" te (tcon "Inf" [a])
+    pure (a, SForce e')
 
 describe :: SExpr -> String
 describe = \case
@@ -823,6 +831,8 @@ sessionTopRefs topSet bound e = [n | n <- coll bound e, S.member n topSet]
       STup es -> concatMap (coll bs) es
       SList es -> concatMap (coll bs) es
       SStrI segs -> concat [coll bs x | SegExpr x <- segs]
+      SDelay x -> coll bs x
+      SForce x -> coll bs x
       _ -> []
     gos bs [] fin = coll bs fin
     gos bs (SBind n ps x : rest) fin = coll (bs <> S.fromList (n : ps)) x ++ gos (S.insert n bs) rest fin
@@ -1121,6 +1131,8 @@ sessionRebuildTops se hzt availableGlobals tgts layoutPlans rwBinds rwEvals =
           STup es -> STup (map go' es)
           SList es -> SList (map go' es)
           SStrI segs -> SStrI [case sg of SegExpr x -> SegExpr (go' x); other -> other | sg <- segs]
+          SDelay x -> SDelay (go' x)
+          SForce x -> SForce (go' x)
           other -> other
         goS (SBind n ps x) = SBind n ([v | PVar v <- hidden n] ++ ps) (go' x)
         goS (SBindPat p x) = SBindPat p (go' x)

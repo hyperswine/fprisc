@@ -1172,6 +1172,8 @@ validatePreUses tab tops =
       SCase s arms -> names s `S.union` S.unions (map (names . snd) arms)
       SBin _ a b -> names a `S.union` names b
       SUnary _ a -> names a
+      SDelay a -> names a
+      SForce a -> names a
       SProj e _ -> names e
       SRec fs -> S.unions (map (names . snd) fs)
       SUpd e fs -> names e `S.union` S.unions (map (names . snd) fs)
@@ -1238,6 +1240,8 @@ goE tab ints caller = go
       SMark o e -> SMark o <$> go sh facts e
       SBin op a b -> SBin op <$> go sh facts a <*> go sh facts b
       SUnary op a -> SUnary op <$> go sh facts a
+      SDelay a -> SDelay <$> go sh facts a
+      SForce a -> SForce <$> go sh facts a
       SLam ps b ->
         let sh' = S.union sh (S.fromList ps)
          in SLam ps <$> go sh' (dropFacts (S.fromList ps) facts) b

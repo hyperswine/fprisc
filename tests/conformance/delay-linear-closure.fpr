@@ -1,0 +1,5 @@
+# clause: codata P1 (delay cannot capture a linear value through aliases, aggregates, or closures).
+T 1 = Type (T Int).
+consume : T -> Int.
+consume (T x) = x.
+main = t = T 1; f = fn u -> consume t; d = delay (f Unit); print (force d).

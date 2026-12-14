@@ -19,7 +19,7 @@ import Core.Typed.Verify (instanceOf,sameType)
 import qualified Core.Typed.Specialize as Specialize
 import Compiler.VectorLayout
 import Compiler.Trap
-import Type.Syntax (Type(..),Scheme(..))
+import Type.Syntax (Type(..),Row(..),Scheme(..))
 import qualified Type.Substitution as Type
 import Ownership.Shape (LShape(..))
 import Ownership.TypeShape (linShapeT)
@@ -111,16 +111,16 @@ prepareChecked result = do
   let pEnv = buildPrepEnv result evidence
       groups = prepGroups pEnv
       answers = [(name, planEntry pEnv name cls) | (name, cls) <- M.toList groups]
-      types = T.TypeContext [n | TType n True _ _ <- inferenceTops result] (inferenceConstructors result)
+      types = T.TypeContext [n | TType n True _ _ <- inferenceTops result] (M.map eraseInfScheme (inferenceConstructors result))
   case [(name, why) | (name, Left (Corrupt why)) <- answers] of
     (name, why) : _ -> Left ("invalid checked lowering evidence for " ++ name ++ ": " ++ why)
     [] -> do
       let source = inferenceTops result
           layoutContracts = prepLayoutContracts pEnv
-          calling = M.fromList [(name, layoutCallingScheme c) | (name, c) <- M.toList layoutContracts, layoutContractOwner c == GlobalLayout name]
-          schemas = calling `M.union` inferenceSchemes result `M.union` inferenceConstructors result
+          calling = M.fromList [(name, eraseInfScheme (layoutCallingScheme c)) | (name, c) <- M.toList layoutContracts, layoutContractOwner c == GlobalLayout name]
+          schemas = calling `M.union` M.map eraseInfScheme (inferenceSchemes result) `M.union` M.map eraseInfScheme (inferenceConstructors result)
           context = buildSpecializeContext pEnv types schemas
-          recursive = M.fromList [(E.expressionIdentity e, Program.RecursiveAssumption (E.expressionIdentity e) owner target scoped published)
+          recursive = M.fromList [(E.expressionIdentity e, Program.RecursiveAssumption (E.expressionIdentity e) owner target (eraseInfScheme scoped) (eraseInfScheme published))
             | e <- E.evidenceExpressions evidence, Just owner <- [E.expressionOwner e],
               Just (E.RecursiveReference target scoped published) <- [E.expressionReference e]]
           declarations = M.fromList [(n, decl) | (n, Forall _ _ ty) <- M.toList schemas,
@@ -193,6 +193,34 @@ data PNode = Ref T.Reference | LitInt Integer | LitString String
   | Projection EPlan [String] | Update EPlan [([String],EPlan)]
   | Interpolation [Either String (Maybe String,EPlan)] | RenderApplication EPlan String EPlan
   | KeyedTable String EPlan
+  | Delay EPlan | Force EPlan
+
+eraseInfType :: Type -> Type
+eraseInfType = \case
+  TAp (TC "Inf") a -> TFn (TC "Unit") (eraseInfType a)
+  TAp a b -> TAp (eraseInfType a) (eraseInfType b)
+  TFn a b -> TFn (eraseInfType a) (eraseInfType b)
+  TRec r -> TRec (eraseInfRow r)
+  TTupT ts -> TTupT (map eraseInfType ts)
+  TLayout t -> TLayout (eraseInfType t)
+  t -> t
+
+eraseInfRow :: Row -> Row
+eraseInfRow = \case
+  RExt f t r -> RExt f (eraseInfType t) (eraseInfRow r)
+  r -> r
+
+eraseInfScheme :: Scheme -> Scheme
+eraseInfScheme (Forall ts rs ty) = Forall ts rs (eraseInfType ty)
+
+eraseInfShape :: LShape -> LShape
+eraseInfShape = \case
+  LCon "Inf" _ _ -> LU
+  LCon n own as -> LCon n own (map eraseInfShape as)
+  LAns n as -> LAns n (map eraseInfShape as)
+  LTupS as -> LTupS (map eraseInfShape as)
+  LRecS fs open -> LRecS [(f, eraseInfShape s) | (f, s) <- fs] open
+  s -> s
 
 data PrepEnv = PrepEnv
   { prepResult :: InferenceResult,
@@ -234,7 +262,7 @@ hiddenParamsFor namespace layoutContracts name = case M.lookup name layoutContra
   Nothing -> []
   Just contract ->
     [ T.Binder (BinderId (Namespace (namespace ++ "/layout-parameters/" ++ name)) index)
-        (layoutParameterName (LayoutSlot name index)) (Forall [] [] (TLayout ty)) LU
+        (layoutParameterName (LayoutSlot name index)) (Forall [] [] (TLayout (eraseInfType ty))) LU
     | (index, ty) <- zip [0..] (layoutBodyRequirements contract)
     ]
 
@@ -256,28 +284,28 @@ corrupt :: String -> Either PlanningProblem a
 corrupt = Left . Corrupt
 
 planType :: EPlan -> Type
-planType (EP e _) = E.expressionType e
+planType (EP e _) = eraseInfType (E.expressionType e)
 
 prepSite :: PrepEnv -> PatternSite -> Either PlanningProblem PatternInfo
 prepSite pEnv key = maybe (corrupt ("missing checked pattern at " ++ show key)) Right (M.lookup key (inferencePatterns (prepResult pEnv)))
 
 buildLayoutArg :: PrepEnv -> LayoutEvidence -> Either PlanningProblem T.Expr
 buildLayoutArg pEnv proof = case proof of
-  StaticLayout ty spec -> pure (T.Expr (TLayout ty) LU T.Generated Nothing (T.LayoutLiteral spec))
+  StaticLayout ty spec -> pure (T.Expr (TLayout (eraseInfType ty)) LU T.Generated Nothing (T.LayoutLiteral spec))
   ForwardLayout ty slot -> do
     b <- maybe (corrupt "missing layout parameter identity") pure (M.lookup slot (prepHiddenBinders pEnv))
-    unless (sameType (T.binderType b) (TLayout ty)) (corrupt "forwarded layout parameter type mismatch")
-    pure (T.Expr (TLayout ty) LU T.Generated Nothing (T.Var (T.Local (T.binderId b))))
+    unless (sameType (T.binderType b) (TLayout (eraseInfType ty))) (corrupt "forwarded layout parameter type mismatch")
+    pure (T.Expr (TLayout (eraseInfType ty)) LU T.Generated Nothing (T.Var (T.Local (T.binderId b))))
 
 lookupBinder :: PrepEnv -> BinderId -> Either PlanningProblem T.Binder
 lookupBinder pEnv uid = case M.lookup uid (prepBinders pEnv) of
   Nothing -> corrupt "missing checked binder"
   Just b ->
     let name = M.findWithDefault (E.binderSpelling b) uid (inferenceBinderNames (prepResult pEnv))
-        sc = case M.lookup name (prepLayoutContracts pEnv) of
+        sc = eraseInfScheme $ case M.lookup name (prepLayoutContracts pEnv) of
           Just c | layoutContractOwner c == LocalLayout uid -> layoutCallingScheme c
           _ -> E.binderScheme b
-     in Right (T.Binder uid name sc (E.binderTypeShape b))
+     in Right (T.Binder uid name sc (eraseInfShape (E.binderTypeShape b)))
 
 scopedBinder :: PrepEnv -> M.Map String BinderId -> String -> Either PlanningProblem T.Binder
 scopedBinder pEnv scope name = maybe (corrupt ("absent checked binder " ++ name)) (lookupBinder pEnv) (M.lookup name scope)
@@ -293,7 +321,7 @@ planPattern pEnv info = do
     PCon n _ -> T.ConstructorPattern n <$> mapM (planPattern pEnv) (matchedChildren info)
     PTup _ -> T.TuplePattern <$> mapM (planPattern pEnv) (matchedChildren info)
     PRec ns -> T.RecordPattern <$> mapM (\n -> (n,) <$> scopedBinder pEnv (matchedBindings info) n) ns
-  pure (T.Pattern (matchedType info) (show (matchedSource info)) node)
+  pure (T.Pattern (eraseInfType (matchedType info)) (show (matchedSource info)) node)
 
 planChild :: PrepEnv -> ExprId -> Either PlanningProblem EPlan
 planChild pEnv uid = maybe (corrupt "missing checked expression") (planExpr pEnv) (M.lookup uid (prepFacts pEnv))
@@ -310,7 +338,7 @@ planRenderer pEnv e = case [elaborationTarget x | x <- M.findWithDefault [] (E.e
 
 planGlobal :: PrepEnv -> String -> Type -> Either PlanningProblem T.Reference
 planGlobal pEnv name ty = case M.lookup name (inferenceSchemes (prepResult pEnv)) of
-  Just sc | instanceOf sc ty -> Right (T.Global name sc)
+  Just sc | let sc' = eraseInfScheme sc, instanceOf sc' ty -> Right (T.Global name sc')
   _ -> defer ("generated call lacks a matching checked signature: " ++ name)
 
 checkRenderable :: PrepEnv -> Maybe String -> EPlan -> Either PlanningProblem ()
@@ -327,9 +355,9 @@ planExpr pEnv e = case E.expressionSource e of
   SVar name | Just arity <- M.lookup name (inferenceConstructorTraps (prepResult pEnv)) -> do
     case E.expressionReference e of
       Just reference | Just (actual, sc) <- globalReference reference ->
-        unless (actual == name && instanceOf sc (E.expressionType e)) (corrupt "constructor trap reference/type mismatch")
+        unless (actual == name && instanceOf (eraseInfScheme sc) (eraseInfType (E.expressionType e))) (corrupt "constructor trap reference/type mismatch")
       _ -> corrupt "constructor trap lacks a checked global reference"
-    contract <- either corrupt pure (constructorTrap name arity (E.expressionType e))
+    contract <- either corrupt pure (constructorTrap name arity (eraseInfType (E.expressionType e)))
     make (GeneratedTrap contract)
   SVar _ -> case [elaborationTarget x | x <- M.findWithDefault [] (E.expressionIdentity e) at] of
     [OpDictionary name proofs] -> do
@@ -343,18 +371,18 @@ planExpr pEnv e = case E.expressionSource e of
           case M.lookup name (prepLayoutContracts pEnv) of
             Just c -> do
               unless (layoutContractOwner c == GlobalLayout name) (corrupt "global layout reference owner mismatch")
-              pure (T.Global name (layoutCallingScheme c))
-            Nothing -> pure (T.Global name sc)
+              pure (T.Global name (eraseInfScheme (layoutCallingScheme c)))
+            Nothing -> pure (T.Global name (eraseInfScheme sc))
         _ -> corrupt "layout reference lacks checked callee"
       args <- mapM (buildLayoutArg pEnv) proofs
       if null args then make (Ref ref) else make (HiddenReference ref args)
     [OpVector builder proof] | not (plainBuilder builder proof) -> buildLayoutArg pEnv proof >>= make . VectorConstructor builder
-    [OpGlobal g] -> planGlobal pEnv g (E.expressionType e) >>= make . Ref
+    [OpGlobal g] -> planGlobal pEnv g (eraseInfType (E.expressionType e)) >>= make . Ref
     _ -> case (E.expressionReference e, applySites (prepGlobals pEnv) (prepTargets pEnv) (E.expressionRewritten e)) of
       (Just (E.LocalReference _ uid), SVar n) -> do
         b <- lookupBinder pEnv uid
         if n == T.binderName b then make (Ref (T.Local uid)) else defer "local layout reference not yet migrated"
-      (Just reference, SVar n) | Just (_, sc) <- globalReference reference -> make (Ref (T.Global n sc))
+      (Just reference, SVar n) | Just (_, sc) <- globalReference reference -> make (Ref (T.Global n (eraseInfScheme sc)))
       _ -> defer "generated reference wrapper not yet migrated"
   SInt n -> make (LitInt n)
   SStrI segs -> do
@@ -371,7 +399,7 @@ planExpr pEnv e = case E.expressionSource e of
     _ <- planGlobal pEnv "strcat" (TFn (TC "String") (TFn (TC "String") (TC "String")))
     make (Interpolation ps)
   SMark _ _ -> planChildren pEnv e >>= \case [a] -> make (Note a); _ -> corrupt "source mark derivation"
-  SApp (SVar "?hole") (SStrI [SegStr ""]) -> make (GeneratedTrap (anonymousTrap (E.expressionType e)))
+  SApp (SVar "?hole") (SStrI [SegStr ""]) -> make (GeneratedTrap (anonymousTrap (eraseInfType (E.expressionType e))))
   -- the failing arm of an assumption (Precond.assumeAtoms) is a dead arm
   SApp (SVar "error") (SStrI [SegStr "", SegStr t]) -> make (Assumed t)
   -- the keyed-list fold (Frontend/KeyedListFold.hs): the decided site
@@ -394,12 +422,18 @@ planExpr pEnv e = case E.expressionSource e of
         Just name -> do
           _ <- planGlobal pEnv name (TFn (planType a) (TC "String"))
           case f of
-            EP _ (Ref (T.Global fn sc)) | instanceOf sc (TFn (TC "String") (E.expressionType e)) -> make (RenderApplication f name a)
+            EP _ (Ref (T.Global fn sc)) | instanceOf sc (TFn (TC "String") (eraseInfType (E.expressionType e))) -> make (RenderApplication f name a)
             _ -> defer "rendering would change a non-polymorphic function contract"
     _ -> defer "synthesized application not yet migrated"
   SLam names _ -> planChildren pEnv e >>= \case
     [b@(EP body _)] -> do ps <- mapM (scopedBinder pEnv (E.expressionScope body)) names; make (Lambda ps b)
     _ -> corrupt "lambda derivation"
+  SDelay _ -> planChildren pEnv e >>= \case
+    [a] -> make (Delay a)
+    _ -> corrupt "delay derivation"
+  SForce _ -> planChildren pEnv e >>= \case
+    [a] -> make (Force a)
+    _ -> corrupt "force derivation"
   SBlock ss _ -> planChildren pEnv e >>= planBlock pEnv e 0 ss
   SCase _ arms -> planChildren pEnv e >>= \case
     scrut : bs | length bs == length arms -> do
@@ -514,7 +548,7 @@ buildSpecializeContext pEnv types schemas =
       Just e | SApp _ _ <- E.expressionSource e, [f, a] <- E.expressionChildren e -> let (h, args) = spine f in (h, args ++ [a])
       _ -> (uid, [])
     opaque = S.fromList [E.expressionIdentity e | e <- E.evidenceExpressions evidence,
-      Just (E.RecursiveReference _ _ published) <- [E.expressionReference e], not (instanceOf published (E.expressionType e))]
+      Just (E.RecursiveReference _ _ published) <- [E.expressionReference e], not (instanceOf (eraseInfScheme published) (eraseInfType (E.expressionType e)))]
     eligible uid = case M.lookup uid facts of
       Just e | SApp _ _ <- E.expressionSource e ->
         let (headId, args) = spine uid
@@ -557,6 +591,7 @@ planKids n = case n of
   Case a bs -> a : map snd bs; Note a -> [a]; Tuple xs -> xs; List xs -> xs; Record fs -> map snd fs
   Projection a _ -> [a]; Update a fs -> a : map snd fs
   Interpolation ps -> [x | Right (_, x) <- ps]; RenderApplication f _ a -> [f, a]
+  Delay a -> [a]; Force a -> [a]
   _ -> []
 
 refuseDeclined :: M.Map String String -> Either String ()
@@ -611,7 +646,7 @@ lowerPlan checked name (Plan hidden cls _) =
     T.TypeContext linearTypes _ = types
     shape = linShapeT linearTypes
     gen t n = T.Expr t (shape t) T.Generated Nothing n
-    ty (EP e _) = E.expressionType e
+    ty (EP e _) = eraseInfType (E.expressionType e)
     ref b = gen (T.binderType b) (T.Var (T.Local (T.binderId b)))
     -- Generated operators have no lexical environment. Preserve a declared
     -- source/constructor scheme when available; otherwise quantify the checked
@@ -633,8 +668,9 @@ lowerPlan checked name (Plan hidden cls _) =
           inner = outer {T.binderId = BinderId (Namespace (home ++ "/recursive-initializer")) index}
           lambda = Walk.renameUses (M.singleton (T.binderId outer) (T.binderId inner)) (lower initializer)
       in gen (T.exprType lambda) (T.LetRec inner lambda (gen (T.exprType lambda) (T.Var (T.Local (T.binderId inner)))))
-    lower (EP e n) = T.Expr (E.expressionType e) (E.expressionTypeShape e) (T.Checked (E.expressionIdentity e)) (E.expressionOffset e) node
+    lower (EP e n) = T.Expr ety (eraseInfShape (E.expressionTypeShape e)) (T.Checked (E.expressionIdentity e)) (E.expressionOffset e) node
       where
+        ety = eraseInfType (E.expressionType e)
         node = case n of
           Ref r -> T.Var r
           Assumed t -> T.Fail (assumptionText t)
@@ -646,14 +682,14 @@ lowerPlan checked name (Plan hidden cls _) =
                 delayed = foldr (\p body -> gen (TFn (T.binderType p) (T.exprType body)) (T.Lambda [p] body)) failure parameters
             in T.exprNode delayed
           HiddenReference r args ->
-            let physical = foldr (TFn . T.exprType) (E.expressionType e) args
+            let physical = foldr (TFn . T.exprType) ety args
                 base = gen physical (T.Var r)
                 applied = foldl (\f arg -> case T.exprType f of
                   TFn _ rest -> gen rest (T.Apply f arg)
                   _ -> error "invalid checked layout application") base args
             in T.exprNode applied
           VectorConstructor builder layout -> case builder of
-            BuildEmpty -> case E.expressionType e of
+            BuildEmpty -> case ety of
               TFn unit result ->
                 let ExprId (Namespace sourceNs) index = E.expressionIdentity e
                     b = T.Binder (BinderId (Namespace (sourceNs ++ "/vector-unit/" ++ show index)) 0) "$vectorUnit" (Forall [] [] unit) (shape unit)
@@ -664,6 +700,11 @@ lowerPlan checked name (Plan hidden cls _) =
           LitString s -> T.StringValue s
           Application a b -> T.Apply (lower a) (lower b)
           Lambda ps b -> T.Lambda ps (lower b)
+          Delay a ->
+            let ExprId (Namespace sourceNs) index = E.expressionIdentity e
+                u = T.Binder (BinderId (Namespace (sourceNs ++ "/delay/" ++ show index)) 0) "$delay_u" (Forall [] [] (TC "Unit")) LU
+            in T.Lambda [u] (lower a)
+          Force a -> T.Apply (lower a) (gen (TC "Unit") (T.Var (T.Global "Unit" (Forall [] [] (TC "Unit")))))
           Binding p ps a b ->
             let rhs = lower a
                 value = if null ps then rhs else gen (foldr (TFn . T.binderType) (T.exprType rhs) ps) (T.Lambda ps rhs)
@@ -675,11 +716,11 @@ lowerPlan checked name (Plan hidden cls _) =
           PatternBinding p a b -> T.LetPattern p (lower a) (lower b)
           Pipe a b -> T.Apply (lower b) (lower a)
           Sequencing a b -> T.Sequence (lower a) (lower b)
-          Call2 name a b -> let x = lower a; y = lower b; ft = TFn (ty a) (TFn (ty b) (E.expressionType e))
-                            in apply2 (gen ft (call name ft)) x y (E.expressionType e)
-          Call1 name a -> let x = lower a; ft = TFn (ty a) (E.expressionType e)
+          Call2 name a b -> let x = lower a; y = lower b; ft = TFn (ty a) (TFn (ty b) ety)
+                            in apply2 (gen ft (call name ft)) x y ety
+          Call1 name a -> let x = lower a; ft = TFn (ty a) ety
                           in T.Apply (gen ft (call name ft)) x
-          ProjectCall1 p field a -> let ft = TFn (ty a) (E.expressionType e)
+          ProjectCall1 p field a -> let ft = TFn (ty a) ety
                                     in T.Apply (gen ft (T.RecordField (ref p) [field])) (lower a)
           NegInt a -> let z = gen (TC "Int") (T.IntValue 0); x = lower a; ft = TFn (TC "Int") (TFn (TC "Int") (TC "Int"))
                       in apply2 (gen ft (call "-" ft)) z x (TC "Int")
@@ -691,9 +732,9 @@ lowerPlan checked name (Plan hidden cls _) =
                           z = gen (TC "F32") (T.Apply (gen fb (call "f32frombits" fb)) (gen (TC "Int") (T.IntValue 0x80000000)))
                           x = lower a; ft = TFn (TC "F32") (TFn (TC "F32") (TC "F32"))
                       in apply2 (gen ft (call "F32.-" ft)) z x (TC "F32")
-          OperatorCall f a b -> apply2 (lower f) (lower a) (lower b) (E.expressionType e)
-          ProjectCall p field a b -> let ft = TFn (ty a) (TFn (ty b) (E.expressionType e))
-                                     in apply2 (gen ft (T.RecordField (ref p) [field])) (lower a) (lower b) (E.expressionType e)
+          OperatorCall f a b -> apply2 (lower f) (lower a) (lower b) ety
+          ProjectCall p field a b -> let ft = TFn (ty a) (TFn (ty b) ety)
+                                     in apply2 (gen ft (T.RecordField (ref p) [field])) (lower a) (lower b) ety
           ShortCircuit andThen a b ->
             let bt = TC "Bool"
                 p n = T.Pattern bt ("PCon " ++ show n ++ " []") (T.ConstructorPattern n [])
@@ -701,8 +742,8 @@ lowerPlan checked name (Plan hidden cls _) =
                 arms = if andThen then [(p "True", lower b), (p "False", v "False")] else [(p "True", v "True"), (p "False", lower b)]
             in T.Match T.CaseMatch [lower a] [T.Alternative [p'] [] x | (p', x) <- arms]
           ResultPipe a b -> T.ResultPipe (lower a) (lower b)
-          Cons a b -> let ft = TFn (ty a) (TFn (ty b) (E.expressionType e))
-                      in apply2 (gen ft (call "Cons" ft)) (lower a) (lower b) (E.expressionType e)
+          Cons a b -> let ft = TFn (ty a) (TFn (ty b) ety)
+                      in apply2 (gen ft (call "Cons" ft)) (lower a) (lower b) ety
           Case a bs -> T.Match T.CaseMatch [lower a] [T.Alternative [p] [] (lower b) | (p, b) <- bs]
           Note a -> T.Note (lower a)
           Tuple xs -> T.TupleValue (map lower xs)
@@ -719,7 +760,7 @@ lowerPlan checked name (Plan hidden cls _) =
             _ -> error "typed Core: keyed-list fold without a table parameter"
           RenderApplication f renderer a ->
             let x = render renderer (lower a)
-                ft = TFn (TC "String") (E.expressionType e)
+                ft = TFn (TC "String") ety
                 EP ff (Ref (T.Global name sc)) = f
                 callee = T.Expr ft LU (T.Reinstantiated (E.expressionIdentity ff)) (E.expressionOffset ff) (T.Var (T.Global name sc))
             in T.Apply callee x

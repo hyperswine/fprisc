@@ -131,6 +131,8 @@ collectSeeds tops = M.mapWithKey trim (foldl' top M.empty tops)
       SCase s as -> \a -> foldl' (\ac (_, x) -> goE x ac) (goE s a) as
       SBin _ a b -> \ac -> goE b (goE a ac)
       SUnary _ a -> goE a
+      SDelay a -> goE a
+      SForce a -> goE a
       SProj x _ -> goE x
       SRec fs -> \a -> foldl' (\ac (_, x) -> goE x ac) a fs
       SUpd m as -> \a -> foldl' (\ac (_, x) -> goE x ac) (goE m a) as
@@ -167,6 +169,8 @@ analyze tops =
             site = if fitsI32 ia && fitsI32 r then WStats 1 0 else WStats 0 1
          in (r, sa <> site)
       SUnary _ a -> (TopIv, snd (goE env a))
+      SDelay a -> (TopIv, snd (goE env a))
+      SForce a -> (TopIv, snd (goE env a))
       SBin op a b
         | op `elem` ["+", "-", "*", "/"] ->
             let (ia, sa) = goE env a

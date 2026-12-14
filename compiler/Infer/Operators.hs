@@ -277,6 +277,8 @@ prepareVectorEvidence binds = do
       STup es -> concatMap markerIds es
       SList es -> concatMap markerIds es
       SStrI ss -> concat [markerIds a | SegExpr a <- ss]
+      SDelay a -> markerIds a
+      SForce a -> markerIds a
       _ -> []
     stmt (SBind _ _ a) = markerIds a
     stmt (SBindPat _ a) = markerIds a

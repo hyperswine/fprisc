@@ -53,6 +53,8 @@ data SExpr
   | SHandle [SHandlerArm] SExpr -- `handle Eff.op pat... -> body | ... in { expr }`
   | SExit SExpr -- `exit val` inside a handler arm
   | SStage SExpr SExpr -- `stage "label" { body }`
+  | SDelay SExpr -- `delay e` (suspended computation of type `Inf a`)
+  | SForce SExpr -- `force e` (force an `Inf a` to `a`)
   deriving (Show, Generic, NFData, Binary)
 
 data SHandlerArm = SHandlerArm

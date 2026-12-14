@@ -19,8 +19,9 @@
 --
 -- This file was a ~1,000-line fork of Infer.hs; the un-forking is
 -- docs/2026-08-29-MEMORY-V2-PLAN.md's "de-fork the frontend" item made real.
-module Sol.Infer (inferResult, inferSession, builtinNames, solBuiltins) where
+module Sol.Infer (inferResult, inferChecked, inferSession, builtinNames, solBuiltins) where
 
+import Core.Identity (Namespace)
 import Infer (IProf (..), TEnv, InferenceResult, inferTopsResult, inferTopsSession, mono, scheme, sv)
 import Infer.Handles (typedHandles)
 import Infer.Session (CheckedDefinitions)
@@ -44,6 +45,10 @@ solProf =
 -- bindings need the same ownership checks as explicitly signed bindings.
 inferResult :: Sigs -> Structs -> [STop] -> InferenceResult
 inferResult = inferTopsResult Nothing solProf
+
+-- Retain checked inference evidence under a unit namespace (SOL_TYPED_CORE=1).
+inferChecked :: Namespace -> Sigs -> Structs -> [STop] -> InferenceResult
+inferChecked ns = inferTopsResult (Just ns) solProf
 
 -- Session snapshots are opt-in and only supported by this profile.
 inferSession :: Maybe CheckedDefinitions -> Sigs -> Structs -> [STop] -> (InferenceResult, Maybe CheckedDefinitions, Int)

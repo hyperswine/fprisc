@@ -244,12 +244,25 @@ opExpr = dollarChain
       where
         ident' = (:) <$> satisfy isLower <*> takeWhileP Nothing identChar
 
-    appLayer = do
-      f <- term
-      as <- many (notFollowedBy stopApp *> term)
-      pure (foldl' SApp f as)
+    appLayer = delayApp <|> forceApp <|> plainApp
       where
         stopApp = keyword "and" <|> keyword "or" <|> keyword "in"
+        delayApp = try $ do
+          keyword "delay"
+          notFollowedBy (char '.')
+          notFollowedBy stopApp
+          SDelay <$> appLayer
+        forceApp = try $ do
+          keyword "force"
+          notFollowedBy (char '.')
+          notFollowedBy stopApp
+          a <- term
+          as <- many (notFollowedBy stopApp *> term)
+          pure (foldl' SApp (SForce a) as)
+        plainApp = do
+          f <- term
+          as <- many (notFollowedBy stopApp *> term)
+          pure (foldl' SApp f as)
 
 chainl1' :: P a -> P (a -> a -> a) -> P a
 chainl1' p op = p >>= rest

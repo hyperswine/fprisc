@@ -1,0 +1,5 @@
+# clause: codata P1 (no new safe recursive definitions admitted yet).
+Stream = Type (SCons Int (Inf Stream)).
+ones : Unit -> Stream.
+ones u = SCons 1 (delay (ones Unit)).
+main = SCons h _ = ones Unit; print h.

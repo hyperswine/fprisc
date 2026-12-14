@@ -1,0 +1,4 @@
+# clause: codata P1 (Unit -> a is distinct from Inf a).
+useInf : Inf Int -> Int.
+useInf t = force t.
+main = print (useInf (fn u -> 1)).

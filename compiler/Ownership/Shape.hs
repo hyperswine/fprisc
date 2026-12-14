@@ -103,7 +103,7 @@ isLin LL = True
 isLin (LTupS ss) = any isLin ss
 isLin (LRecS fs _) = any (isLin . snd) fs
 isLin (LVar _) = True
-isLin (LCon n own as) = own || (n `notElem` handleTypes && any isLin as)
+isLin (LCon n own as) = own || (not (nonOwningCon n) && any isLin as)
 isLin (LAns _ _) = True
 isLin LU = False
 
@@ -114,6 +114,12 @@ isLin LU = False
 -- (Frontend.Linearity.checkLinearity).
 handleTypes :: [String]
 handleTypes = ["Actor", "Self", "Reply", "Mailbox"]
+
+-- Type constructors whose parameter describes a produced or received value
+-- rather than an owned value held inside the container (`Inf a` is a
+-- suspended computation whose payload is only created when forced).
+nonOwningCon :: String -> Bool
+nonOwningCon n = n == "Inf" || n `elem` handleTypes
 
 -- owned whatever the type variables turn out to be
 hardLin :: LShape -> Bool
@@ -130,7 +136,7 @@ lvars = nub . go
       LVar v -> [v]
       LTupS ss -> concatMap go ss
       LRecS fs _ -> concatMap (go . snd) fs
-      LCon n False _ | n `elem` handleTypes -> []
+      LCon n False _ | nonOwningCon n -> []
       LCon _ _ as -> concatMap go as
       LAns _ as -> concatMap go as
       _ -> []
@@ -189,7 +195,7 @@ hasAnswer s = case s of
   LAns _ _ -> True
   LTupS ss -> any hasAnswer ss
   LRecS fs _ -> any (hasAnswer . snd) fs
-  LCon n own as -> (own || n `notElem` handleTypes) && any hasAnswer as
+  LCon n own as -> (own || not (nonOwningCon n)) && any hasAnswer as
   _ -> False
 
 -- The obligation of a copying `send`: the message may owe an answer (the copy
@@ -207,7 +213,7 @@ demandCopyable s msg
       LTupS ss -> any resource ss
       LRecS fs _ -> any (resource . snd) fs
       LCon "fn" _ as -> any isLin as
-      LCon n own as -> own || (n `notElem` handleTypes && any resource as)
+      LCon n own as -> own || (not (nonOwningCon n) && any resource as)
       LAns _ as -> any resource as
       _ -> False
 
@@ -250,7 +256,7 @@ onlyOwed :: LShape -> LShape
 onlyOwed s = case s of
   LTupS ss | any keeps ss' -> LTupS ss' where ss' = map onlyOwed ss
   LRecS fs open | any (keeps . snd) fs' -> LRecS fs' open where fs' = [(f, onlyOwed t) | (f, t) <- fs]
-  LCon n own as | n `elem` handleTypes -> LCon n own (map onlyOwed as)
+  LCon n own as | nonOwningCon n -> LCon n own (map onlyOwed as)
                 | any keeps as' -> LCon n own as' where as' = map onlyOwed as
   LAns _ _ -> s
   LVar _ -> s
@@ -282,6 +288,7 @@ joinLShape a LU = a
 -- so beside anything else that other shape stands
 joinLShape (LVar v) b | isJust (owesVar v) = b
 joinLShape a (LVar v) | isJust (owesVar v) = a
+joinLShape (LCon "Inf" False [a]) (LCon "Inf" False [b]) = lcon "Inf" [joinLShape a b]
 joinLShape a b | handle a = b | handle b = a
   where handle s = case s of LCon n False _ -> n `elem` handleTypes; _ -> False
 joinLShape (LVar a) (LVar b) | a == b = LVar a

@@ -1,0 +1,6 @@
+# clause: codata P1 (delay linear capture fails closed even under unsafe).
+unsafe program.
+T 1 = Type (T Int).
+consume : T -> Int.
+consume (T x) = x.
+main = t = T 1; d = delay (consume t); print (force d).

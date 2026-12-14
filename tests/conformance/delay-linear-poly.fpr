@@ -1,0 +1,7 @@
+# clause: codata P1 (polymorphic delay propagates unrestricted obligation).
+T 1 = Type (T Int).
+wrap : a -> Inf a.
+wrap x = delay x.
+consume : T -> Int.
+consume (T x) = x.
+main = t = T 1; d = wrap t; print (consume (force d)).

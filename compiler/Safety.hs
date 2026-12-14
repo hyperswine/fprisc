@@ -397,6 +397,8 @@ callGraphOf tops = CallGraph bindNames clausesOf callsOf sccs localRecOf mention
       SCase s as -> recIn s ++ concatMap (recIn . snd) as
       SBin _ a b -> recIn a ++ recIn b
       SUnary _ a -> recIn a
+      SDelay a -> recIn a
+      SForce a -> recIn a
       SProj x _ -> recIn x
       SRec fs -> concatMap (recIn . snd) fs
       SUpd m as -> recIn m ++ concatMap (recIn . snd) as
@@ -419,6 +421,8 @@ callGraphOf tops = CallGraph bindNames clausesOf callsOf sccs localRecOf mention
       SCase s as -> coll bs s ++ concat [coll (bs <> S.fromList (patVars p)) x | (p, x) <- as]
       SBin _ a b -> coll bs a ++ coll bs b
       SUnary _ a -> coll bs a
+      SDelay a -> coll bs a
+      SForce a -> coll bs a
       SProj x _ -> coll bs x
       SRec fs -> concatMap (coll bs . snd) fs
       SUpd m as -> coll bs m ++ concatMap (coll bs . snd) as
@@ -627,7 +631,7 @@ measureErrs gtab n sigFacts cls = (concat es, concat ds)
                 _ -> []
             )
               ++ concatMap (mcollect facts smaller) as
-              ++ (case h of SLam _ lb -> mcollect facts smaller lb; SBin _ a bb -> mcollect facts smaller a ++ mcollect facts smaller bb; SUnary _ a -> mcollect facts smaller a; SProj a _ -> mcollect facts smaller a; STup es -> concatMap (mcollect facts smaller) es; SList es -> concatMap (mcollect facts smaller) es; SRec fs -> concatMap (mcollect facts smaller . snd) fs; SUpd a us -> mcollect facts smaller a ++ concatMap (mcollect facts smaller . snd) us; SStrI segs -> concat [mcollect facts smaller x | SegExpr x <- segs]; _ -> [])
+              ++ (case h of SLam _ lb -> mcollect facts smaller lb; SDelay a -> mcollect facts smaller a; SForce a -> mcollect facts smaller a; SBin _ a bb -> mcollect facts smaller a ++ mcollect facts smaller bb; SUnary _ a -> mcollect facts smaller a; SProj a _ -> mcollect facts smaller a; STup es -> concatMap (mcollect facts smaller) es; SList es -> concatMap (mcollect facts smaller) es; SRec fs -> concatMap (mcollect facts smaller . snd) fs; SUpd a us -> mcollect facts smaller a ++ concatMap (mcollect facts smaller . snd) us; SStrI segs -> concat [mcollect facts smaller x | SegExpr x <- segs]; _ -> [])
       where
         goB f sm [] fin = mcollect f sm fin
         goB f sm (st : rest) fin =
@@ -751,6 +755,8 @@ bindsAny vs e = case e of
   SApp a b -> bindsAny vs a || bindsAny vs b
   SBin _ a b -> bindsAny vs a || bindsAny vs b
   SUnary _ a -> bindsAny vs a
+  SDelay a -> bindsAny vs a
+  SForce a -> bindsAny vs a
   SLam _ b -> bindsAny vs b
   _ -> False
   where

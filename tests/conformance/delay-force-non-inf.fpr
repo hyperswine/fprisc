@@ -1,0 +1,2 @@
+# clause: codata P1 (force requires an Inf value).
+main = print (force 42).

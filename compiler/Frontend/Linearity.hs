@@ -477,6 +477,22 @@ linSExpr li env = \case
         shape = foldl' joinLShape LU (map snd live)
      in (errs ++ agree, total, shape)
   SBlock stmts final -> linBlock li env stmts final
+  SDelay body ->
+    -- `delay e` is call-by-name and unrestricted (it may be forced 0 or many
+    -- times), so it may not capture any linear or possibly-linear value
+    -- (direct, aliased, in a tuple/record/constructor, or a single-use
+    -- closure/handler).
+    let caps = [(v, s) | v <- sFree body, Just s <- [M.lookup v env], isLin s]
+        capErrs = concat [demandOwnership s ("delay cannot capture linear value '" ++ v ++ "'" ++ closureNote s) | (v, s) <- caps]
+        env' = foldr (\(v, _) -> M.insert v LU) env caps
+        (be, _, bodyShape) = linSExpr li env' body
+     in (capErrs ++ be, Just M.empty, lcon "Inf" [bodyShape])
+  SForce e ->
+    let (es, c, sh) = linSExpr li env e
+        res = case sh of
+          LCon "Inf" False [inner] -> inner
+          _ -> LU
+     in (es, c, res)
 
 -- The recorded shapes of these parameters, with the definition's own type
 -- variables in the names its signature gives them.

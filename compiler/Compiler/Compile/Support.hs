@@ -315,6 +315,8 @@ privilegedMentions tops = List.nub (concatMap topM tops)
       SCase x arms -> exprM x ++ concatMap (exprM . snd) arms
       SBin _ a b -> exprM a ++ exprM b
       SUnary _ a -> exprM a
+      SDelay a -> exprM a
+      SForce a -> exprM a
       SProj e _ -> exprM e
       SRec fs -> concatMap (exprM . snd) fs
       SUpd m as -> exprM m ++ concatMap (exprM . snd) as
@@ -383,6 +385,8 @@ viewPurityErrors gameApps impureNames tops
             SCase x arms -> checkExpr caller x ++ concatMap (checkExpr caller . snd) arms
             SBin _ a b -> checkExpr caller a ++ checkExpr caller b
             SUnary _ a -> checkExpr caller a
+            SDelay a -> checkExpr caller a
+            SForce a -> checkExpr caller a
             SProj e _ -> checkExpr caller e
             SRec fs -> concatMap (checkExpr caller . snd) fs
             SUpd m as -> checkExpr caller m ++ concatMap (checkExpr caller . snd) as
@@ -433,6 +437,8 @@ viewPurityErrors gameApps impureNames tops
       SCase x arms -> exprRefs bs x ++ concat [exprRefs (bs `S.union` S.fromList (patVars p)) e | (p, e) <- arms]
       SBin op a b -> [op | S.notMember op bs] ++ exprRefs bs a ++ exprRefs bs b
       SUnary op a -> [op | S.notMember op bs] ++ exprRefs bs a
+      SDelay a -> exprRefs bs a
+      SForce a -> exprRefs bs a
       SProj e _ -> exprRefs bs e
       SRec fs -> concatMap (exprRefs bs . snd) fs
       SUpd m as -> exprRefs bs m ++ concatMap (exprRefs bs . snd) as

@@ -36,7 +36,9 @@ import Data.Maybe (isNothing)
 import qualified Data.Set as S
 import Data.Time.Clock.POSIX (getPOSIXTime)
 import Data.Word (Word8)
+import Core.Identity (Namespace (..))
 import qualified Diagnostic.Render as SourceDiagnostic
+import Frontend.Desugar.Typed (checkedDeclines, prepareChecked)
 import Frontend.Parser (immediateMarker)
 import GHC.IO.Encoding (setLocaleEncoding)
 import Infer (builtinLinShapes, builtinLinShapesFor)
@@ -60,7 +62,7 @@ import qualified Sol.Digest as Digest
 import qualified Sol.Gpu as Gpu
 import qualified Sol.Hal as Hal
 import Sol.HandJIT (JitCtx, initJIT, reportJitStats)
-import Sol.Infer (builtinNames, inferResult, inferSession, solBuiltins)
+import Sol.Infer (builtinNames, inferChecked, inferResult, inferSession, solBuiltins)
 import Sol.Lang
 import Sol.Main.Imports
 import Sol.Main.Repl
@@ -530,7 +532,7 @@ compilePreparedSession session path src ptops utops expanded trusted = do
   cacheOff <- (== Just "0") <$> lookupEnv "SOL_CACHE"
   noSafety <- (== Just "1") <$> lookupEnv "SOL_NO_SAFETY"
   envNoTypes <- (== Just "1") <$> lookupEnv "SOL_NOTYPES"
-  options <- mapM lookupEnv ["SOL_NOTYPES", "SOL_NO_SAFETY", "FPR_HOME", "FPR_PATH", "FPR_NO_SPEC"]
+  options <- mapM lookupEnv ["SOL_NOTYPES", "SOL_NO_SAFETY", "FPR_HOME", "FPR_PATH", "FPR_NO_SPEC", "SOL_TYPED_CORE"]
   let pragmaNoTypes = any ("sol:notypes" `isPrefixOf`) (map (dropWhile (`elem` "# \t")) (take 20 (lines src)))
       libEligible = nLib > 0 && not cacheOff && libMode /= Just "0" && mode /= Just "0" && not noSafety && not envNoTypes && not pragmaNoTypes
   digest <- if not libEligible then pure "" else do
@@ -691,7 +693,7 @@ compileScriptSession session report slicing mLibShapes path src ptopsAll0 utops 
   noteRef <- newIORef []
   let note msg = modifyIORef' noteRef (msg :) >> diagnostic msg
   let sources=M.singleton path src
-      anchors=M.union (bindAnchors path src utops) (evalAnchors path src)
+      anchors=M.unions [bindAnchors path src utops, evalAnchors path src, statementAnchors path src]
       anchored=map (anchorMsg sources anchors)
       anchoredDiagnostics=map (SourceDiagnostic.renderSourceDiagnostic sources anchors)
   Editor.context report sources anchors
@@ -820,21 +822,29 @@ compileScriptSession session report slicing mLibShapes path src ptopsAll0 utops 
   -- of the checker (the MVU view DSL's heterogeneous node records need a
   -- Node ADT to type — a gen_view design decision, tracked in README)
   envNoTypes <- (== Just "1") <$> lookupEnv "SOL_NOTYPES"
+  typedCore <- (== Just "1") <$> lookupEnv "SOL_TYPED_CORE"
   let pragmaNoTypes = any ("sol:notypes" `isPrefixOf`) (map (dropWhile (`elem` "# \t")) (take 20 (lines src)))
       noTypes = envNoTypes || pragmaNoTypes
+      -- Give each script execution block one identity before inference (T3)
+      -- so checked evidence owns every `>` / `>!` / `x = >` statement.
+      -- The incremental REPL session keeps TEval until T9.
+      (inferInput, preEvalNames) = case session of
+        Nothing -> numberEvals checkedTops
+        Just _ -> (checkedTops, [])
   when pragmaNoTypes $ note "[sol] types: skipped (# sol:notypes pragma)"
   showTypes <- (== Just "1") <$> lookupEnv "SOL_TYPES"
   candidateRef <- newIORef Nothing
   (combined, linsigs, uses) <-
     if noTypes
-      then pure (checkedTops, [], noUses) -- ops stay Int prims; debugging only
+      then pure (inferInput, [], noUses) -- ops stay Int prims; debugging only
       else do
         previous <- maybe (pure Nothing) readIORef session
         -- Floats are F64 as native has them (docs/2026-11-27-SOL-F64.md);
         -- mixing Int and F64 is a type error, in scripts and the REPL alike.
         let (result, candidate, reused) = case session of
-              Nothing -> (inferResult sigs structs checkedTops, Nothing, 0)
-              Just _ -> inferSession previous sigs structs checkedTops
+              Nothing | typedCore -> (inferChecked (Namespace ("sol:" ++ path)) sigs structs inferInput, Nothing, 0)
+              Nothing -> (inferResult sigs structs inferInput, Nothing, 0)
+              Just _ -> inferSession previous sigs structs inferInput
             terrs0=inferenceDiagnostics result
             notes0=inferenceNotes result
             holes0=inferenceHoles result
@@ -843,7 +853,7 @@ compileScriptSession session report slicing mLibShapes path src ptopsAll0 utops 
         writeIORef candidateRef candidate
         traceSession <- (== Just "trace") <$> lookupEnv "SOL_REPL_INCREMENTAL"
         when (traceSession && not (isNothing session)) $ do
-          let total = S.size (S.fromList [n | TBind n _ _ _ <- checkedTops])
+          let total = S.size (S.fromList [n | TBind n _ _ _ <- inferInput])
           hPutStrLn stderr ("[sol repl-check] reused " ++ show reused ++ "/" ++ show total ++ " definitions; evals rechecked")
         (terrs, notes, holes, rewritten) <- phase "typecheck" $ pure (terrs0, notes0, holes0, map plainFloatOps rewritten0)
         let preludeNames = trusted <> S.fromList [n | TBind n _ _ _ <- ptopsExp]
@@ -877,6 +887,16 @@ compileScriptSession session report slicing mLibShapes path src ptopsAll0 utops 
           sug <- lookupEnv "FPR_UNSAFE_SUGGEST"
           when (sug == Just "1") $ mapM_ (diagnostic . ("SUGGEST " ++)) ssug
           exitFailure
+        -- T2: verify checked evidence prepares cleanly behind SOL_TYPED_CORE=1
+        when (isNothing session && typedCore) $ do
+          case prepareChecked result of
+            Left why -> do
+              diagnostic "=== TYPED CORE: ERRORS ==="
+              diagnostic ("  * " ++ why)
+              exitFailure
+            Right plans -> do
+              let declines = checkedDeclines plans
+              unless (null declines) $ verbose ("[sol typed-core] deferred plans: " ++ show (length declines))
 
         when showTypes $ do
           diagnostic "=== INFERRED TYPES ==="
@@ -897,9 +917,10 @@ compileScriptSession session report slicing mLibShapes path src ptopsAll0 utops 
     mapM_ (diagnostic . ("  * " ++)) structErrs2
     exitFailure
 
-  -- `> expr.` becomes an anonymous zero-arg binding, run in file order
-  -- (prelude has no evals, so numbering over the combined list is identical)
-  let (tops, evalNames) = numberEvals allX
+  -- Scripts already numbered statements before inference; REPL numbers here.
+  let (tops, evalNames) = case session of
+        Nothing -> (allX, preEvalNames)
+        Just _ -> numberEvals allX
   -- each `>` statement is its own transaction, so it may not act on the
   -- world outside it; `>!` statements may (docs/2026-11-26-SOL-PROGRESSIVE-COMMITS.md)
   -- a script with no statements runs a zero-arg `main` as its one statement (runList below)
