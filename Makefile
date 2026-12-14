@@ -61,9 +61,9 @@ TIMEOUT := $(shell command -v timeout 2>/dev/null || echo "")
 SOL_PIXEL_SRC = compiler/cbits/pixeltint.c
 compile_pixels = gcc -O2 -c compiler/cbits/pixeltint.c -o $(1)/pixeltint.o
 ifeq ($(shell uname -s),Darwin)
-SOL_PIXEL_SRC += compiler/cbits/pixelmetal.m
-compile_pixels += && clang -O2 -c compiler/cbits/pixelmetal.m -o $(1)/pixelmetal.o
-SOL_METAL_OBJ = cbits/pixelmetal.o
+SOL_PIXEL_SRC += compiler/cbits/pixelmetal.m compiler/cbits/solmetal.m
+compile_pixels += && clang -O2 -c compiler/cbits/pixelmetal.m -o $(1)/pixelmetal.o && clang -O2 -c compiler/cbits/solmetal.m -o $(1)/solmetal.o
+SOL_METAL_OBJ = cbits/pixelmetal.o cbits/solmetal.o
 SOL_METAL_LIBS = -framework Foundation -framework Metal
 endif
 

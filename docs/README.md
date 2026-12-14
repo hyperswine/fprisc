@@ -1,5 +1,7 @@
 # docs/: a chronological record
 
+- [Sol integer maps on Apple Silicon](2026-12-15-SOL-METAL-MAPS.md) — dispatch policy, precision, M4 results and reproduction.
+
 - [Uniqueness tracking and private consuming workers](archive/2026-10-20-CONSUMING-WORKERS.md) — bounded alias/branch proofs, private helper calls and physical target evidence.
 
 Kind: index. Pages from August to October 2026 are in `archive/`, except the

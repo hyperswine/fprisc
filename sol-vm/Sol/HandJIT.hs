@@ -27,7 +27,7 @@ module Sol.HandJIT
   ( JitCtx, initJIT, withBinderSigs, jitDebug, reportJitStats,
     jitAddConvertNs, jitAddKernelNs, jitIncDecline, jitIncOverflow, jitStatsOn,
     compileScheme, compileVecScheme, compileVecMapR,
-    runMapFilter, runFold, runVecMapFilter, runVecFold, runVecMapR,
+    runMapFilter, runFold, runIntMap, runVecMapFilter, runVecFold, runVecMapR,
     module Sol.JitCore,
   ) where
 
@@ -43,7 +43,8 @@ import Data.Int (Int64)
 import qualified Data.Map.Strict as M
 import Data.Word (Word64, Word8)
 import Foreign.Marshal.Array (allocaArray, peekArray, withArray, withArrayLen)
-import Foreign.Storable (peek)
+import Foreign.Storable (peek, poke)
+import qualified Sol.Metal as Metal
 import Foreign.Ptr
 import GHC.Clock (getMonotonicTimeNSec)
 import Sol.JitCore
@@ -78,6 +79,7 @@ emptyStats = JitStats 0 0 0 0 0 0 0
 data JitCtx = JitCtx
   { jcArch :: Arch,
     jcSigs :: BinderSigs,
+    jcMetal :: Metal.Maps,
     jcCache :: IORef (M.Map (String, Name) (Int64, JTy, JTy)),
     jcMapR :: IORef (M.Map (String, Name) (Int64, Int, [JTy])),
     jcCount :: IORef Int,
@@ -125,7 +127,8 @@ withBinderSigs sigs jc = do
   cache <- newIORef M.empty
   records <- newIORef M.empty
   jitDebug ("[jit-debug] checked binders=" ++ show (M.size sigs))
-  pure jc {jcSigs = sigs, jcCache = cache, jcMapR = records}
+  maps <- Metal.newMaps
+  pure jc {jcMetal = maps, jcSigs = sigs, jcCache = cache, jcMapR = records}
 
 initJIT :: IO (Maybe JitCtx)
 initJIT = do
@@ -133,7 +136,7 @@ initJIT = do
   statsOn <- (== Just "1") <$> lookupEnv "SOL_JIT_STATS"
   t <- getPOSIXTime
   let run = "r" ++ show (floor (t * 1000000) `mod` (1000000000 :: Integer))
-      mk a = Just <$> (JitCtx a M.empty <$> newIORef M.empty <*> newIORef M.empty <*> newIORef 0 <*> pure x <*> pure run <*> pure statsOn <*> newIORef emptyStats)
+      mk a = Just <$> (JitCtx a M.empty <$> Metal.newMaps <*> newIORef M.empty <*> newIORef M.empty <*> newIORef 0 <*> pure x <*> pure run <*> pure statsOn <*> newIORef emptyStats)
   case arch of
     "x86_64" -> do
       ok <- c_hjHasSse41
@@ -242,6 +245,8 @@ compileVecScheme jc prog scheme root scalar colTys laySig exTys accTy0 = do
           installSSA jc sym (length colTys) irProg >>= \case
             Nothing -> pure Nothing
             Just addr -> do
+              when (scheme == "vecmap" && scalar && colTys == [JI] && retTy == JI && all (== JI) exTys) $
+                forM_ (M.lookup (sym ++ "_f") irProg) (Metal.registerMap (jcMetal jc) addr)
               when (jcStatsOn jc) $ getMonotonicTimeNSec >>= \t1 -> jitAddCompileNs jc (t1 - t0)
               verbose ("[jit] compiled " ++ scheme ++ "<" ++ root ++ "> over SoA layout " ++ laySig ++ (if not (null exTys) then " + " ++ show (length exTys) ++ " captured scalar(s)" else "") ++ " (shared SSA " ++ archName (jcArch jc) ++ ")")
               atomicModifyIORef' (jcCache jc) (\m -> (M.insert ckey (addr, accTy, retTy) m, ()))
@@ -310,6 +315,27 @@ runFold addr pfuel acc0 xs =
     r <- mkDrvF (fp addr) pfuel pin (fromIntegral n) acc0
     xcheck initial pfuel addr 1 [] [xs] (fromIntegral n) acc0 [r]
     pure r
+
+-- Both backends fill a fresh VM column directly. Only CPU execution may
+-- poison the fuel cell. Cross-ISA dumps always describe the native SSA code.
+runIntMap :: JitCtx -> Bool -> Int64 -> Ptr Int64 -> [Int64] -> Ptr (Ptr Int64) -> Int -> Ptr Int64 -> IO ()
+runIntMap jc gpu addr pfuel extras cols n out = do
+  initial <- captureFuel pfuel
+  let cpu = withArray (extras ++ [0]) $ \pex -> do
+        _ <- mkDrv5 (fp addr) pfuel pex (castPtr cols) (fromIntegral n) out
+        pure ()
+  case initial of
+    Just _ -> do
+      cpu
+      inputs <- colsFor addr cols n
+      results <- peekArray n out
+      xcheck initial pfuel addr 2 extras inputs (fromIntegral n) 0 (fromIntegral n : results)
+    Nothing | gpu -> do
+      used <- Metal.dispatch (jcMetal jc) addr cols out n extras cpu
+      when used $ do
+        fuel <- peek pfuel
+        poke pfuel (fuel - fromIntegral n)
+    Nothing -> cpu
 
 runVecMapFilter :: Int64 -> Ptr Int64 -> [Int64] -> Ptr (Ptr Int64) -> Int -> IO (Int64, [Int64])
 runVecMapFilter addr pfuel extras cols n =

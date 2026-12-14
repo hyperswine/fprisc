@@ -638,12 +638,18 @@ vecSchemeWith vh scheme f macc r = do
                     rv <- runVecFold addr pfuel (map fst extras) cols n (valBits accTy a0)
                     when (jitStatsOn jc) $ getMonotonicTimeNSec >>= \tk1 -> jitAddKernelNs jc (tk1 - tk0)
                     pure (bitsVal retTy rv)
+                  "vecmap" | retTy == JI -> do
+                    tk0 <- if jitStatsOn jc then getMonotonicTimeNSec else pure 0
+                    buf <- mallocForeignPtrArray n
+                    withForeignPtr buf (runIntMap jc (not (isNothing (vhGpu vh))) addr pfuel (map fst extras) cols n)
+                    when (jitStatsOn jc) $ getMonotonicTimeNSec >>= \tk1 -> jitAddKernelNs jc (tk1 - tk0)
+                    VVec <$> newIORef (VecStore n [CI n buf] (RScalar KInt))
                   "vecmap" -> do
                     tk0 <- if jitStatsOn jc then getMonotonicTimeNSec else pure 0
                     (_, out) <- runVecMapFilter addr pfuel (map fst extras) cols n
                     tk1 <- if jitStatsOn jc then getMonotonicTimeNSec else pure 0
                     when (jitStatsOn jc) $ jitAddKernelNs jc (tk1 - tk0)
-                    v <- if retTy == JI then vecFromInts out else vecFromNums (map b2d out)
+                    v <- vecFromNums (map b2d out)
                     when (jitStatsOn jc) $ getMonotonicTimeNSec >>= \tc1 -> jitAddConvertNs jc (tc1 - tk1)
                     pure v
                   _ -> do

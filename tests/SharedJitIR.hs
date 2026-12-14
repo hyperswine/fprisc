@@ -20,6 +20,7 @@ import GHC.Float (castDoubleToWord64, castWord64ToDouble)
 import qualified Sol.HandJIT as HJ
 import Sol.JitCore (JTy (..))
 import Sol.JitSSA
+import qualified Sol.Metal as Metal
 import Sol.Lang (Core (..), Prog)
 import System.Exit (exitFailure)
 import Type.Syntax (tBool, tF64, tInt)
@@ -504,12 +505,36 @@ testJ4AndJ1 = do
 
   putStrLn "  [ok] J4 A64/X64 codegen, spill stress, live execution & J1 binder cross-check"
 
+testMetal :: IO ()
+testMetal = do
+  let x = CVar "x"
+      kernel body = do
+        let prog = M.singleton "f" (["x"], body)
+        (_,ir,_,_) <- assertRight "build scalar map" (buildVecProgram M.empty "drv" prog "vecmap" "f" True [JI] [] JI)
+        pure (Metal.lowerMap (ir M.! "drv_f"))
+  Just k <- kernel (cApp2 "/" x (CInt 7))
+  assert "division and row cost" (Metal.work k == 8 && Metal.bytesPerRow k == 16)
+  let pick = Metal.chooseMetal k 1048576
+      warm = Metal.Samples [1,1,1] [] 0
+  assert "no cold probe" (not (pick Metal.emptySamples))
+  assert "no small map" (not (Metal.chooseMetal k 4096 warm))
+  assert "probe large map" (pick warm)
+  assert "fast device with outlier" (pick (Metal.Samples [1,1,1] [1,100,1] 0))
+  assert "slow device" (not (pick (Metal.Samples [1,1,1] [8,8,8] 0)))
+  assert "cooldown" (not (pick (Metal.Samples [1,1,1] [] 1)))
+  forM_ [cApp2 "+" x (CInt 2147483648), cApp2 "Num.div" x (CInt 2),
+         CIf (cApp2 "<" x (CInt 0)) (CInt 0) x] $ \body -> do
+    result <- kernel body
+    assert "unsupported Metal map" (result == Nothing)
+  putStrLn "  [ok] Metal eligibility, cost and adaptive selection"
+
 main :: IO ()
 main = do
   putStrLn "SharedJitIR:"
   testProfileVerification
   testListSchemes
   testVecSchemes
+  testMetal
   testJ3Simplify
   testJ4AndJ1
   putStrLn "All SharedJitIR tests passed."

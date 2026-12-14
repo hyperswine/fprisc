@@ -1,0 +1,570 @@
+{
+  "host": "Apple M4 arm64",
+  "base": "d9d7dfde + working tree",
+  "script": "tests/bench/parmap/metal-map.sol",
+  "method": "Three rotated fresh processes per mode. 25 calls per case. Median us pooled over calls 11-25. Separate diagnostic pass for Metal counts on calls 11-25. Totals include first calls.",
+  "sets": {
+    "base": {
+      "total_map_ms": {
+        "cpu": [
+          1156.728,
+          1125.948,
+          1110.184
+        ],
+        "metal": [
+          306.192,
+          277.878,
+          282.037
+        ],
+        "auto": [
+          380.992,
+          358.534,
+          372.605
+        ]
+      },
+      "cases": [
+        {
+          "kernel": "affine",
+          "n": 4096,
+          "cpu_us": 11.0,
+          "metal_us": 150.0,
+          "auto_us": 14.0,
+          "auto_metal_of_15": 0,
+          "winner": "cpu",
+          "selected": "cpu"
+        },
+        {
+          "kernel": "affine",
+          "n": 16384,
+          "cpu_us": 26.0,
+          "metal_us": 156.0,
+          "auto_us": 29.0,
+          "auto_metal_of_15": 0,
+          "winner": "cpu",
+          "selected": "cpu"
+        },
+        {
+          "kernel": "affine",
+          "n": 65536,
+          "cpu_us": 138.0,
+          "metal_us": 236.0,
+          "auto_us": 141.0,
+          "auto_metal_of_15": 0,
+          "winner": "cpu",
+          "selected": "cpu"
+        },
+        {
+          "kernel": "affine",
+          "n": 131072,
+          "cpu_us": 247.0,
+          "metal_us": 261.0,
+          "auto_us": 204.0,
+          "auto_metal_of_15": 0,
+          "winner": "cpu",
+          "selected": "cpu"
+        },
+        {
+          "kernel": "affine",
+          "n": 262144,
+          "cpu_us": 431.0,
+          "metal_us": 391.0,
+          "auto_us": 419.0,
+          "auto_metal_of_15": 0,
+          "winner": "metal",
+          "selected": "cpu"
+        },
+        {
+          "kernel": "affine",
+          "n": 524288,
+          "cpu_us": 759.0,
+          "metal_us": 490.0,
+          "auto_us": 683.0,
+          "auto_metal_of_15": 10,
+          "winner": "metal",
+          "selected": "metal"
+        },
+        {
+          "kernel": "affine",
+          "n": 1048576,
+          "cpu_us": 1516.0,
+          "metal_us": 806.0,
+          "auto_us": 794.0,
+          "auto_metal_of_15": 15,
+          "winner": "metal",
+          "selected": "metal"
+        },
+        {
+          "kernel": "scale",
+          "n": 4096,
+          "cpu_us": 14.0,
+          "metal_us": 157.0,
+          "auto_us": 15.0,
+          "auto_metal_of_15": 0,
+          "winner": "cpu",
+          "selected": "cpu"
+        },
+        {
+          "kernel": "scale",
+          "n": 16384,
+          "cpu_us": 38.0,
+          "metal_us": 161.0,
+          "auto_us": 38.0,
+          "auto_metal_of_15": 0,
+          "winner": "cpu",
+          "selected": "cpu"
+        },
+        {
+          "kernel": "scale",
+          "n": 65536,
+          "cpu_us": 114.0,
+          "metal_us": 191.0,
+          "auto_us": 118.0,
+          "auto_metal_of_15": 0,
+          "winner": "cpu",
+          "selected": "cpu"
+        },
+        {
+          "kernel": "scale",
+          "n": 131072,
+          "cpu_us": 258.0,
+          "metal_us": 231.0,
+          "auto_us": 263.0,
+          "auto_metal_of_15": 0,
+          "winner": "metal",
+          "selected": "cpu"
+        },
+        {
+          "kernel": "scale",
+          "n": 262144,
+          "cpu_us": 440.0,
+          "metal_us": 311.0,
+          "auto_us": 409.0,
+          "auto_metal_of_15": 15,
+          "winner": "metal",
+          "selected": "metal"
+        },
+        {
+          "kernel": "scale",
+          "n": 524288,
+          "cpu_us": 878.0,
+          "metal_us": 450.0,
+          "auto_us": 499.0,
+          "auto_metal_of_15": 15,
+          "winner": "metal",
+          "selected": "metal"
+        },
+        {
+          "kernel": "scale",
+          "n": 1048576,
+          "cpu_us": 1738.0,
+          "metal_us": 727.0,
+          "auto_us": 781.0,
+          "auto_metal_of_15": 15,
+          "winner": "metal",
+          "selected": "metal"
+        },
+        {
+          "kernel": "mix",
+          "n": 4096,
+          "cpu_us": 31.0,
+          "metal_us": 155.0,
+          "auto_us": 33.0,
+          "auto_metal_of_15": 0,
+          "winner": "cpu",
+          "selected": "cpu"
+        },
+        {
+          "kernel": "mix",
+          "n": 16384,
+          "cpu_us": 107.0,
+          "metal_us": 161.0,
+          "auto_us": 111.0,
+          "auto_metal_of_15": 0,
+          "winner": "cpu",
+          "selected": "cpu"
+        },
+        {
+          "kernel": "mix",
+          "n": 65536,
+          "cpu_us": 403.0,
+          "metal_us": 198.0,
+          "auto_us": 204.0,
+          "auto_metal_of_15": 15,
+          "winner": "metal",
+          "selected": "metal"
+        },
+        {
+          "kernel": "mix",
+          "n": 131072,
+          "cpu_us": 812.0,
+          "metal_us": 259.0,
+          "auto_us": 265.0,
+          "auto_metal_of_15": 15,
+          "winner": "metal",
+          "selected": "metal"
+        },
+        {
+          "kernel": "mix",
+          "n": 262144,
+          "cpu_us": 1611.0,
+          "metal_us": 323.0,
+          "auto_us": 352.0,
+          "auto_metal_of_15": 15,
+          "winner": "metal",
+          "selected": "metal"
+        },
+        {
+          "kernel": "mix",
+          "n": 524288,
+          "cpu_us": 3237.0,
+          "metal_us": 463.0,
+          "auto_us": 519.0,
+          "auto_metal_of_15": 15,
+          "winner": "metal",
+          "selected": "metal"
+        },
+        {
+          "kernel": "mix",
+          "n": 1048576,
+          "cpu_us": 6652.0,
+          "metal_us": 722.0,
+          "auto_us": 813.0,
+          "auto_metal_of_15": 15,
+          "winner": "metal",
+          "selected": "metal"
+        },
+        {
+          "kernel": "dense",
+          "n": 4096,
+          "cpu_us": 57.0,
+          "metal_us": 158.0,
+          "auto_us": 61.0,
+          "auto_metal_of_15": 0,
+          "winner": "cpu",
+          "selected": "cpu"
+        },
+        {
+          "kernel": "dense",
+          "n": 16384,
+          "cpu_us": 202.0,
+          "metal_us": 173.0,
+          "auto_us": 207.0,
+          "auto_metal_of_15": 0,
+          "winner": "metal",
+          "selected": "cpu"
+        },
+        {
+          "kernel": "dense",
+          "n": 65536,
+          "cpu_us": 797.0,
+          "metal_us": 229.0,
+          "auto_us": 232.0,
+          "auto_metal_of_15": 15,
+          "winner": "metal",
+          "selected": "metal"
+        },
+        {
+          "kernel": "dense",
+          "n": 131072,
+          "cpu_us": 1617.0,
+          "metal_us": 267.0,
+          "auto_us": 282.0,
+          "auto_metal_of_15": 15,
+          "winner": "metal",
+          "selected": "metal"
+        },
+        {
+          "kernel": "dense",
+          "n": 262144,
+          "cpu_us": 3226.0,
+          "metal_us": 349.0,
+          "auto_us": 354.0,
+          "auto_metal_of_15": 15,
+          "winner": "metal",
+          "selected": "metal"
+        },
+        {
+          "kernel": "dense",
+          "n": 524288,
+          "cpu_us": 6444.0,
+          "metal_us": 513.0,
+          "auto_us": 612.0,
+          "auto_metal_of_15": 15,
+          "winner": "metal",
+          "selected": "metal"
+        },
+        {
+          "kernel": "dense",
+          "n": 1048576,
+          "cpu_us": 13065.0,
+          "metal_us": 815.0,
+          "auto_us": 1001.0,
+          "auto_metal_of_15": 15,
+          "winner": "metal",
+          "selected": "metal"
+        }
+      ]
+    },
+    "holdout": {
+      "total_map_ms": {
+        "cpu": [
+          831.635,
+          865.258,
+          832.526
+        ],
+        "metal": [
+          231.506,
+          238.395,
+          248.092
+        ],
+        "auto": [
+          307.889,
+          304.701,
+          285.961
+        ]
+      },
+      "cases": [
+        {
+          "kernel": "affine",
+          "n": 8192,
+          "cpu_us": 18.0,
+          "metal_us": 166.0,
+          "auto_us": 19.0,
+          "auto_metal_of_15": 0,
+          "winner": "cpu",
+          "selected": "cpu"
+        },
+        {
+          "kernel": "affine",
+          "n": 32768,
+          "cpu_us": 94.0,
+          "metal_us": 224.0,
+          "auto_us": 94.0,
+          "auto_metal_of_15": 0,
+          "winner": "cpu",
+          "selected": "cpu"
+        },
+        {
+          "kernel": "affine",
+          "n": 98304,
+          "cpu_us": 189.0,
+          "metal_us": 272.0,
+          "auto_us": 187.0,
+          "auto_metal_of_15": 0,
+          "winner": "cpu",
+          "selected": "cpu"
+        },
+        {
+          "kernel": "affine",
+          "n": 196608,
+          "cpu_us": 290.0,
+          "metal_us": 298.0,
+          "auto_us": 294.0,
+          "auto_metal_of_15": 0,
+          "winner": "cpu",
+          "selected": "cpu"
+        },
+        {
+          "kernel": "affine",
+          "n": 393216,
+          "cpu_us": 574.0,
+          "metal_us": 384.0,
+          "auto_us": 595.0,
+          "auto_metal_of_15": 0,
+          "winner": "metal",
+          "selected": "cpu"
+        },
+        {
+          "kernel": "affine",
+          "n": 786432,
+          "cpu_us": 1128.0,
+          "metal_us": 598.0,
+          "auto_us": 649.0,
+          "auto_metal_of_15": 15,
+          "winner": "metal",
+          "selected": "metal"
+        },
+        {
+          "kernel": "scale",
+          "n": 8192,
+          "cpu_us": 22.0,
+          "metal_us": 161.0,
+          "auto_us": 22.0,
+          "auto_metal_of_15": 0,
+          "winner": "cpu",
+          "selected": "cpu"
+        },
+        {
+          "kernel": "scale",
+          "n": 32768,
+          "cpu_us": 60.0,
+          "metal_us": 172.0,
+          "auto_us": 60.0,
+          "auto_metal_of_15": 0,
+          "winner": "cpu",
+          "selected": "cpu"
+        },
+        {
+          "kernel": "scale",
+          "n": 98304,
+          "cpu_us": 168.0,
+          "metal_us": 213.0,
+          "auto_us": 169.0,
+          "auto_metal_of_15": 0,
+          "winner": "cpu",
+          "selected": "cpu"
+        },
+        {
+          "kernel": "scale",
+          "n": 196608,
+          "cpu_us": 334.0,
+          "metal_us": 284.0,
+          "auto_us": 309.0,
+          "auto_metal_of_15": 15,
+          "winner": "metal",
+          "selected": "metal"
+        },
+        {
+          "kernel": "scale",
+          "n": 393216,
+          "cpu_us": 661.0,
+          "metal_us": 379.0,
+          "auto_us": 593.0,
+          "auto_metal_of_15": 15,
+          "winner": "metal",
+          "selected": "metal"
+        },
+        {
+          "kernel": "scale",
+          "n": 786432,
+          "cpu_us": 1303.0,
+          "metal_us": 586.0,
+          "auto_us": 648.0,
+          "auto_metal_of_15": 15,
+          "winner": "metal",
+          "selected": "metal"
+        },
+        {
+          "kernel": "mix",
+          "n": 8192,
+          "cpu_us": 60.0,
+          "metal_us": 159.0,
+          "auto_us": 56.0,
+          "auto_metal_of_15": 0,
+          "winner": "cpu",
+          "selected": "cpu"
+        },
+        {
+          "kernel": "mix",
+          "n": 32768,
+          "cpu_us": 218.0,
+          "metal_us": 179.0,
+          "auto_us": 213.0,
+          "auto_metal_of_15": 0,
+          "winner": "metal",
+          "selected": "cpu"
+        },
+        {
+          "kernel": "mix",
+          "n": 98304,
+          "cpu_us": 639.0,
+          "metal_us": 239.0,
+          "auto_us": 254.0,
+          "auto_metal_of_15": 15,
+          "winner": "metal",
+          "selected": "metal"
+        },
+        {
+          "kernel": "mix",
+          "n": 196608,
+          "cpu_us": 1260.0,
+          "metal_us": 293.0,
+          "auto_us": 312.0,
+          "auto_metal_of_15": 15,
+          "winner": "metal",
+          "selected": "metal"
+        },
+        {
+          "kernel": "mix",
+          "n": 393216,
+          "cpu_us": 2494.0,
+          "metal_us": 397.0,
+          "auto_us": 410.0,
+          "auto_metal_of_15": 15,
+          "winner": "metal",
+          "selected": "metal"
+        },
+        {
+          "kernel": "mix",
+          "n": 786432,
+          "cpu_us": 5005.0,
+          "metal_us": 601.0,
+          "auto_us": 707.0,
+          "auto_metal_of_15": 15,
+          "winner": "metal",
+          "selected": "metal"
+        },
+        {
+          "kernel": "dense",
+          "n": 8192,
+          "cpu_us": 110.0,
+          "metal_us": 162.0,
+          "auto_us": 105.0,
+          "auto_metal_of_15": 0,
+          "winner": "cpu",
+          "selected": "cpu"
+        },
+        {
+          "kernel": "dense",
+          "n": 32768,
+          "cpu_us": 408.0,
+          "metal_us": 184.0,
+          "auto_us": 195.0,
+          "auto_metal_of_15": 15,
+          "winner": "metal",
+          "selected": "metal"
+        },
+        {
+          "kernel": "dense",
+          "n": 98304,
+          "cpu_us": 1231.0,
+          "metal_us": 249.0,
+          "auto_us": 257.0,
+          "auto_metal_of_15": 15,
+          "winner": "metal",
+          "selected": "metal"
+        },
+        {
+          "kernel": "dense",
+          "n": 196608,
+          "cpu_us": 2458.0,
+          "metal_us": 306.0,
+          "auto_us": 320.0,
+          "auto_metal_of_15": 15,
+          "winner": "metal",
+          "selected": "metal"
+        },
+        {
+          "kernel": "dense",
+          "n": 393216,
+          "cpu_us": 4925.0,
+          "metal_us": 445.0,
+          "auto_us": 456.0,
+          "auto_metal_of_15": 15,
+          "winner": "metal",
+          "selected": "metal"
+        },
+        {
+          "kernel": "dense",
+          "n": 786432,
+          "cpu_us": 9779.0,
+          "metal_us": 709.0,
+          "auto_us": 732.0,
+          "auto_metal_of_15": 15,
+          "winner": "metal",
+          "selected": "metal"
+        }
+      ]
+    }
+  }
+}
