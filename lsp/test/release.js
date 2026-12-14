@@ -69,7 +69,11 @@ try {
   const iconTheme = require(path.join(__dirname, '..', theme.path));
   const artwork = [pkg.icon, theme.path, ...Object.values(iconTheme.iconDefinitions).map(icon => themeAsset(icon.iconPath))];
   for (const [variant, palette] of [['dark', iconTheme], ['light', iconTheme.light]]) {
-    assert.equal(palette.fileExtensions, undefined, 'The theme must not override .sol used by Solidity');
+    assert.deepEqual(
+      palette.fileExtensions,
+      { sol: palette.languageIds.sol },
+      'The optional theme must use the Sol orbit for .sol files regardless of language'
+    );
     assert.equal(palette.fileNames, undefined, 'The theme must not override filenames');
     assert.deepEqual(Object.keys(palette.languageIds).sort(), ['fpr', 'sol']);
     for (const id of ['fpr', 'sol']) {
