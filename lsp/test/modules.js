@@ -64,7 +64,7 @@ function server(initializationOptions, env) {
     test();
   });
   return {
-    diags, until,
+    diags, until, request, notify,
     async start(rootUri) { await request('initialize', { capabilities: {}, rootUri, initializationOptions }); notify('initialized', {}); },
     open(p) {
       const uri = 'file://' + p;
@@ -144,6 +144,50 @@ function server(initializationOptions, env) {
   ok(target === path.join(fs.realpathSync(FPRISC), 'std', 'list.fpr'),
     'with no fpr.home or FPR_HOME, std resolves beside the compiler', target);
   await s.stop();
+
+  console.log('== installed packages ==');
+  const put = (rel, text) => {
+    const file = path.join(proj, rel);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, text);
+    return file;
+  };
+  const entry = put('.fpr/deps/chip/src/index.fpr', 'pins : Int -> Int .\npins x = x.\n');
+  const marker = put('.fpr/deps/chip/.fpr-entry', 'src/index.fpr\n');
+  const sub = put('.fpr/deps/chip/parts/alu.fpr', 'add x = x + 1.\n');
+  const fallback = put('.fpr/deps/spare/spare.fpr', 'run x = x.\n');
+  const script = put('.fpr/deps/chip/script.sol', 'twice x = x + x.\n');
+  const user = put('app/packages.fpr', 'C = use "chip".\nA = use "chip/parts/alu".\nS = use "spare".\nmain = print (C.pins (A.add (S.run 1))).\n');
+  const solUser = put('app/packages.sol', 'C = use "chip/script".\n> print (C.twice 2).\n');
+  put('extras/chip.fpr', 'pins x = 0.\n');
+  const pkg = server({ compilerPath: FPR, check: false, modulePaths: [path.join(proj, 'extras')] }, env);
+  await pkg.start('file://' + proj);
+  const textDocument = { uri: pkg.open(user) };
+  pkg.open(solUser);
+  ok(await pkg.defAt(user, 'C.pins', 2) === entry, 'custom entry wins over extra paths');
+  ok(await pkg.defAt(user, 'A.add', 2) === sub, 'package submodule');
+  ok(await pkg.defAt(user, 'S.run', 2) === fallback, 'missing entry marker uses package name');
+  ok(await pkg.defAt(solUser, 'C.twice', 2) === script, 'Sol package submodule');
+  const hover = await pkg.request('textDocument/hover', { textDocument, position: { line: 3, character: 18 } });
+  ok(JSON.stringify(hover.result || {}).includes('Int'), 'hover reads package signature');
+  const completion = await pkg.request('textDocument/completion', { textDocument, position: { line: 3, character: 16 } });
+  ok((completion.result.items || completion.result).some(item => item.label === 'pins'), 'package completion');
+  const { snapshot, includes } = require('../server/check-inputs');
+  const snap = () => snapshot({ file: user, cwd: proj, home: FPRISC, compiler: FPR, args: [], env });
+  const before = snap();
+  ok(before.complete && [entry, sub, marker, path.join(proj, 'fpr-pkg.lock')].every(p => includes(before, p)), 'check tracks installed inputs');
+  fs.appendFileSync(sub, '# changed\n');
+  const after = snap();
+  ok(before.key !== after.key, 'package source invalidates snapshot');
+  const replacement = put('.fpr/deps/chip/new.fpr', 'pins x = 2.\n');
+  fs.writeFileSync(marker, 'new.fpr');
+  pkg.notify('workspace/didChangeWatchedFiles', { changes: [{ uri: 'file://' + marker, type: 2 }] });
+  ok(await pkg.defAt(user, 'C.pins', 2) === replacement && snap().key !== after.key, 'changed entry redirects definition and invalidates check');
+  const nested = put('app/.fpr/deps/chip/chip.fpr', 'pins x = 3.\n');
+  ok(await pkg.defAt(user, 'C.pins', 2) === nested, 'nearest dependencies win');
+  const local = put('app/chip.fpr', 'pins x = 4.\n');
+  ok(await pkg.defAt(user, 'C.pins', 2) === local, 'importer wins over package');
+  await pkg.stop();
 
   fs.rmSync(proj, { recursive: true, force: true });
   console.log(fails ? `modules: ${fails} FAILED` : 'modules: all ok');
