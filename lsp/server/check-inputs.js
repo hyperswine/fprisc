@@ -6,7 +6,14 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const { scanLines } = require('./source-scan');
+const { packageCandidates } = require('./packages');
 const hash = value => crypto.createHash('sha256').update(value).digest('hex');
+
+// Older SDKs used a 16-digit pin, before BLAKE3 module identities.
+function pinBlobName(pin) {
+  if (/^b3:[0-9a-f]{32}$/.test(pin)) return pin.replace(':', '-') + '.fpr';
+  return /^[0-9a-f]{16}$/.test(pin) ? pin + '.fpr' : null;
+}
 
 function imports(text) {
   const lines = text.split(/\r?\n/);
@@ -55,11 +62,15 @@ function snapshot({ file, cwd, home, compiler, args, env, readOpen = () => null,
         module.endsWith('.fpr') ? module : module + '.fpr', module.endsWith('.sol') ? module : module + '.sol'])];
       for (const root of [path.dirname(name), ...roots])
         for (const candidate of names) visit(path.resolve(cwd, root, candidate));
+      const extensions = file.endsWith('.sol') ? ['.sol', '.fpr'] : ['.fpr'];
+      for (const candidate of packageCandidates(name, module, extensions, p => visit(p, false))) visit(candidate);
+      if (file.endsWith('.sol') && !module.includes('/'))
+        for (const root of roots)
+          for (const candidate of names) visit(path.resolve(cwd, root, 'sol/lib', candidate));
       if (pin) {
-        // a pin is b3: and 32 hex digits; its blob is .fpr/store/b3-<hex>.fpr
-        const m = /^b3:([0-9a-f]{32})$/.exec(pin);
-        if (!m) { complete = false; continue; }
-        for (const root of [cwd, ...roots]) visit(path.join(root, '.fpr', 'store', 'b3-' + m[1] + '.fpr'));
+        const blob = pinBlobName(pin);
+        if (!blob) { complete = false; continue; }
+        for (const root of [cwd, ...roots]) visit(path.join(root, '.fpr', 'store', blob));
       }
     }
   }
@@ -70,6 +81,7 @@ function snapshot({ file, cwd, home, compiler, args, env, readOpen = () => null,
   if (!home) complete = false;
   for (const foreign of (env.FPR_FOREIGN || '').split(path.delimiter).filter(Boolean)) visit(foreign);
   visit(path.join(cwd, 'fpr.toml'), false);
+  visit(path.join(cwd, 'fpr-pkg.lock'), false);
   for (let i = 0; i < args.length; i++) {
     const arg = args[i];
     if (arg === '--foreign' && args[i + 1]) visit(args[++i]);
@@ -97,4 +109,4 @@ function includes(input, file) {
   if (input.files.has(file) || input.realFiles.has(file)) return true;
   try { return input.realFiles.has(fs.realpathSync(file)); } catch (_) { return false; }
 }
-module.exports = { imports, snapshot, includes };
+module.exports = { pinBlobName, imports, snapshot, includes };

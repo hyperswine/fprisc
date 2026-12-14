@@ -1,9 +1,11 @@
 -- Versioned editor output from the ordinary checking pipeline. This owns no
 -- inference rules. Types are published only after every checking gate passes.
 module Compiler.Editor
-  (Report, disabled, run, context, source, diagnostics, legacy, problem, types, inferredTypes, resources) where
+  (Report, disabled, run, context, source, resolvedImport, builtins, diagnostics, legacy, problem, types, inferredTypes, resources) where
 import Control.Exception (try, catch, IOException, displayException, evaluate)
 import Control.Monad (forM)
+import Infer.Pretty (renderType)
+import Type.Syntax (Scheme(..))
 import qualified Resource.Analysis as Resource
 import qualified Cost as C
 import Core.Syntax (Prog, Name)
@@ -28,7 +30,7 @@ import System.Directory (makeAbsolute)
 import System.Exit (ExitCode(..),exitWith)
 import System.IO (hPutStrLn,stderr)
 
-data State = State D.Sources D.Anchors [(String,Diagnostic)] [(String,String)] String [(String,String)]
+data State = State D.Sources D.Anchors [(String,Diagnostic)] [(String,String)] String [(String,String)] [String] String
 type Report = Maybe (IORef State)
 disabled :: Report
 disabled = Nothing
@@ -36,7 +38,7 @@ disabled = Nothing
 run :: Bool -> FilePath -> (Report -> IO ()) -> IO ()
 run False _ action = action Nothing
 run True root action = do
-  ref <- newIORef (State M.empty M.empty [] [] "not-requested" [])
+  ref <- newIORef (State M.empty M.empty [] [] "not-requested" [] [] "{}")
   let ioFailure :: IOException -> IO ()
       ioFailure e = do
         problem (Just ref) "io" (displayException e) Nothing
@@ -44,7 +46,7 @@ run True root action = do
         exitWith (ExitFailure 1)
   result <- try (action (Just ref) `catch` ioFailure) :: IO (Either ExitCode ())
   let ok = case result of Left (ExitFailure _) -> False; _ -> True
-  State sources anchors ds ts resourceStatus rs <- readIORef ref
+  State sources anchors ds ts resourceStatus rs edges signatures <- readIORef ref
   absRoot <- makeAbsolute root
   pairs <- forM (M.keys sources) $ \f -> do a <- makeAbsolute f; pure (f,a)
   let paths=M.fromList pairs
@@ -68,6 +70,7 @@ run True root action = do
         _ -> Nothing
       payload=object [("editorVersion","2"),("positionEncoding",string "utf-32"),("ok",if ok then "true" else "false"),
         ("root",string absRoot),("algorithm",string "fnv1a-64-utf8"),
+        ("imports",array (reverse edges)),("builtins",signatures),
         ("inputs",array [object [("file",string (file f)),("digest",string (digest body))] | (f,body)<-M.toAscList sources]),
         ("diagnostics",array (map diagnosticJSON errors)),
         -- inferred types are reported even when a later check fails: a type
@@ -80,21 +83,41 @@ run True root action = do
   hPutStrLn stderr payload
   case result of Left code -> exitWith code; Right () -> pure ()
 
+-- An empty importer means the root script (Sol expands from its directory).
+resolvedImport :: Report -> FilePath -> String -> Maybe (FilePath, String, FilePath) -> IO ()
+resolvedImport Nothing _ _ _ = pure ()
+resolvedImport (Just ref) importer spec selected = do
+  parent <- if null importer then pure "" else makeAbsolute importer
+  fields <- case selected of
+    Nothing -> pure [("file","null")]
+    Just (file, hash, candidate) -> do
+      target <- makeAbsolute file
+      tried <- makeAbsolute candidate
+      pure [("file",string target),("hash",string hash),("candidate",string tried)]
+  let edge = object ([("from",string parent),("spec",string spec)] ++ fields)
+  modifyIORef' ref $ \(State s a d t status rs es bs) -> State s a d t status rs (edge:es) bs
+
+builtins :: Report -> M.Map Name Scheme -> IO ()
+builtins Nothing _ = pure ()
+builtins (Just ref) env = do
+  let signatures = object [(n,string (renderType ty)) | (n,Forall _ _ ty) <- M.toList env]
+  modifyIORef' ref $ \(State s a d t status rs es _) -> State s a d t status rs es signatures
+
 context :: Report -> D.Sources -> D.Anchors -> IO ()
 context Nothing _ _ = pure ()
-context (Just ref) ss aa=modifyIORef' ref $ \(State s a d t status rs)->State (M.union ss s) (M.union aa a) d t status rs
+context (Just ref) ss aa=modifyIORef' ref $ \(State s a d t status rs es bs)->State (M.union ss s) (M.union aa a) d t status rs es bs
 source :: Report -> FilePath -> String -> IO ()
 source r f s=context r (M.singleton f s) M.empty
 diagnostics :: Report -> String -> [Diagnostic] -> IO ()
 diagnostics Nothing _ _=pure ()
-diagnostics (Just ref) code ds=modifyIORef' ref $ \(State s a d t status rs)->State s a (d++map (\item -> (code,item)) ds) t status rs
+diagnostics (Just ref) code ds=modifyIORef' ref $ \(State s a d t status rs es bs)->State s a (d++map (\item -> (code,item)) ds) t status rs es bs
 legacy :: Report -> String -> [String] -> IO ()
 legacy r code=diagnostics r code . map D.legacyDiagnostic
 problem :: Report -> String -> String -> Maybe SourceSpan -> IO ()
 problem r code message at=diagnostics r code [(diagnostic InferenceError Nothing message) {diagnosticSpan=at}]
 types :: Report -> [(String,String)] -> IO ()
 types Nothing _=pure ()
-types (Just ref) ts=modifyIORef' ref $ \(State s a d _ status rs)->State s a d ts status rs
+types (Just ref) ts=modifyIORef' ref $ \(State s a d _ status rs es bs)->State s a d ts status rs es bs
 
 -- The types inference produced, minus the definitions a type error names:
 -- their notes would be a guess. Sent as soon as inference ends, so a later
@@ -138,7 +161,7 @@ resources (Just ref) prog predicates analysis = do
            ("stack",string "not-inferred"),("liveHeap",string "not-published"),("targetTime",string "unavailable")]
   done <- timeout (budget * 1000) (evaluate force)
   let (status, values) = case done of Nothing -> ("budget-limited",[]); Just _ -> ("complete",rows)
-  modifyIORef' ref $ \(State s a d t _ _) -> State s a d t status values
+  modifyIORef' ref $ \(State s a d t _ _ es bs) -> State s a d t status values es bs
 
 -- JSON algebra is versioned independently of display text. Integers are
 -- decimal strings so JavaScript cannot silently round large bounds.

@@ -9,9 +9,10 @@ const root = path.resolve(__dirname, '../..');
 const archive = path.resolve(process.argv[2]);
 const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'fpr-vsix-compat-')));
 try {
-  const unpack = spawnSync('unzip', ['-q', archive, 'extension/server/editor-report.js', 'extension/package.json', '-d', tmp], { encoding: 'utf8' });
+  const unpack = spawnSync('unzip', ['-q', archive, 'extension/server/*', 'extension/package.json', '-d', tmp], { encoding: 'utf8' });
   assert.equal(unpack.status, 0, unpack.stderr);
   assert.equal(require(path.join(tmp, 'extension/package.json')).version, require('../package.json').version);
+  assert(fs.existsSync(path.join(tmp, 'extension/server/actor-probe.fpr')));
   const { readReport } = require(path.join(tmp, 'extension/server/editor-report.js'));
   for (const profile of ['fpr', 'sol']) {
     const file = path.join(tmp, `main.${profile}`);

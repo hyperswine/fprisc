@@ -28,6 +28,11 @@ let srv;
     assert.equal(checked.status, 0, checked.stderr + checked.stdout);
     assert(parsed.report.ok);
     assert.equal(parsed.report.editorVersion, 2);
+    assert.equal(parsed.report.builtins.myself, 'Unit -> Me');
+    const edge = parsed.report.imports.find(e => e.spec === './dep');
+    assert.equal(edge.from, file('root.' + ext));
+    assert.equal(fs.realpathSync(edge.file), fs.realpathSync(file('dep.' + ext)));
+    assert.match(edge.hash, /^b3:[0-9a-f]{32}$/);
     if (ext === 'fpr') {
       assert.equal(parsed.report.resourceStatus, 'complete');
       assert(parsed.report.resources.some(r => r.name === 'answer' && r.summary.inferred.work.status === 'proved'));

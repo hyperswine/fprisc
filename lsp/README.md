@@ -8,6 +8,30 @@ If you installed an older `jasen.fpr-lang` VSIX, disable or uninstall it before
 installing this extension. The publisher ID changed because `jasen` is unavailable
 to this publisher account; existing installations do not automatically migrate.
 
+## Version 0.9.8: compiler-selected definitions and actor signatures
+
+The native and Sol editor reports now include each import's source, spec,
+selected file and hash (a refused import has a null file), plus builtin
+signatures from the active compiler. After checking, navigation follows
+those decisions. An edit to a discarded working copy keeps diagnostics
+for a saved app using a committed snapshot. Saving the working copy still
+triggers a check, since its hash may now match.
+
+With older editor reports, the extension recognises direct pins whose
+snapshot appears in the compiler inputs and checks the types of `myself`,
+`send`, `spawn` and `receive` with a cached, compile-only probe when used.
+While a check is pending, actor signatures may be unavailable. Without
+compiler checks, navigation and builtin help are best effort.
+
+## Version 0.9.7: installed packages
+
+Go to Definition, hover and completions follow package imports such as
+`use "hdl"` and `use "hdl/components/alu"` without setting `fpr.modulePaths`.
+After checking beside the importer and in the SDK, the server uses the
+nearest `.fpr/deps` and the installed package's `.fpr-entry` before extra
+search paths. Install locked dependencies with `fpr pkg install` if missing.
+Changes to package sources, entry markers and the lockfile refresh checks.
+
 ## Version 0.9.5: workspace sweep
 
 Every FP-RISC and Sol repository on one machine was opened as a workspace

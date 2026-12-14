@@ -30,7 +30,7 @@
 -- the local half of FPRLive remote calling: `Mod.fn MyMod "f"` resolves
 -- the same (hash, name) pair a remote node would ship over the wire.
 module Modules
-  ( loadProgram,
+  ( loadProgram, loadProgramReporting,
     LoadResult (..),
     ModExport (..),
     ModUnit (..),
@@ -216,19 +216,34 @@ specFile baseDir name =
 -- Load the transitive closure below a root file's tops.  State:
 --   cache  : canonical path -> ModUnit (parse/hash once)
 --   stack  : in-progress canonical paths (cycle detection)
+-- The editor needs the selected path per import, even on a failed check.
+-- Cache membership is insufficient: we also parse rejected working copies.
+type ObserveImport = FilePath -> String -> Maybe (FilePath, String, FilePath) -> IO ()
+
+ignoreImport :: ObserveImport
+ignoreImport _ _ _ = pure ()
+
 loadDeps ::
+  ObserveImport ->
+  FilePath ->
   IORef (M.Map FilePath ModUnit) ->
   [FilePath] ->
   FilePath ->
   [STop] ->
   IO (Either String ([(Name, String)], [String]))
-loadDeps cache stack dir tops = do
+loadDeps observe importer cache stack dir tops = do
   let uses = [(a, s) | TUse a s <- tops]
   r <- foldM step (Right ([], [])) uses
   pure (fmap (\(as, ns) -> (reverse as, reverse ns)) r)
   where
     step (Left e) _ = pure (Left e)
-    step (Right acc@(as, ns)) (alias, spec) = do
+    step (Right acc) pair@(_, spec) = do
+      result <- resolve acc pair
+      observe importer spec (case result of
+        Left _ -> Nothing
+        Right ((mu, candidate), _) -> Just (fst (muSrc mu), showModuleHash (muHash mu), candidate))
+      pure (snd <$> result)
+    resolve (as, ns) (alias, spec) = do
       let (nm0, wantRaw) = specParts spec
           wantHash = case pinForm wantRaw of PinB3 x -> x; _ -> wantRaw
       -- D11: a removed std module is an error naming its replacement, never
@@ -250,7 +265,7 @@ loadDeps cache stack dir tops = do
           here <- doesFileExist path0
           hit <- if here then pure Nothing else beyondImporter dir nm
           let path = maybe path0 id hit
-          r00 <- loadModule cache stack path
+          r00 <- loadObserved observe cache stack path
           let r0 = case (r00, hit, here) of
                 (Left _, Nothing, False) ->
                   Left ("use: no such module file: " ++ path0 ++ "  (nor in .fpr/deps, nor " ++ specFile "$FPR_HOME" nm ++ ")")
@@ -272,7 +287,7 @@ loadDeps cache stack dir tops = do
               if not inStore
                 then pure r0
                 else do
-                  rs <- loadModule cache stack sp
+                  rs <- loadObserved observe cache stack sp
                   case rs of
                     Right ms | muHash ms == wantHash -> do
                       putStrLn ("use: " ++ nm ++ "#b3:" ++ take 8 wantHash ++ "… resolved from .fpr store (committed version)")
@@ -313,14 +328,17 @@ loadDeps cache stack dir tops = do
                             ++ "\"  (pin it to freeze this exact code)"
                           | null wantHash
                         ]
-                   in Right ((alias, muHash mu) : as, note ++ ns)
+                   in Right ((mu, path), ((alias, muHash mu) : as, note ++ ns))
 
 loadModule ::
   IORef (M.Map FilePath ModUnit) ->
   [FilePath] ->
   FilePath ->
   IO (Either String ModUnit)
-loadModule cache stack path0 = do
+loadModule = loadObserved ignoreImport
+
+loadObserved :: ObserveImport -> IORef (M.Map FilePath ModUnit) -> [FilePath] -> FilePath -> IO (Either String ModUnit)
+loadObserved observe cache stack path0 = do
   ok <- doesFileExist path0
   if not ok
     then pure (Left ("use: no such module file: " ++ path0))
@@ -338,7 +356,7 @@ loadModule cache stack path0 = do
               case parse grammar path src of
                 Left e -> pure (Left ("use: module " ++ path ++ " does not parse:\n" ++ errorBundlePretty e))
                 Right tops -> do
-                  r <- loadDeps cache (path : stack) (takeDirectory path) tops
+                  r <- loadDeps observe path cache (path : stack) (takeDirectory path) tops
                   case r of
                     Left e -> pure (Left e)
                     Right (aliases, notes) -> do
@@ -580,9 +598,12 @@ renameTops env qh tops = concatMap top tops
 --     (prelude + modules + root) into one flat [STop],
 --   * returns module-table exports and unpinned-use notes.
 loadProgram :: [STop] -> FilePath -> [STop] -> IO (Either String LoadResult)
-loadProgram preludeTops0 rootPath rootTops0 = do
+loadProgram = loadProgramReporting ignoreImport
+
+loadProgramReporting :: ObserveImport -> [STop] -> FilePath -> [STop] -> IO (Either String LoadResult)
+loadProgramReporting observe preludeTops0 rootPath rootTops0 = do
   cache <- newIORef M.empty
-  r <- loadDeps cache [] (takeDirectory rootPath) rootTops0
+  r <- loadDeps observe rootPath cache [] (takeDirectory rootPath) rootTops0
   case r of
     Left e -> pure (Left e)
     Right (rootAliases, notes) -> do

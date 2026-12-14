@@ -49,7 +49,8 @@ import qualified Resource.NativeBudget as Budget
 import qualified Resource.Analysis as Resource
 import Manifest (Manifest (..), readManifest)
 import Struct (Sigs, Structs, expandStructs, sigTable, structTable)
-import Modules (GraphNode (..), LoadResult (..), ModExport (..), hashAST, loadProgram, solUnits)
+import qualified Infer.Builtins as Builtins
+import Modules (GraphNode (..), LoadResult (..), ModExport (..), hashAST, loadProgramReporting, solUnits)
 import Precond (PreInts (..), PreNote (..), PreStatus (..), PreTable, applyPreconds, checkedName, entryNeeded, expandRefined, preInts, refinedCtors, preTable, refinedErrors, refinedTable, refusals, renderNote, validatePre, validatePreUses)
 import Home (fprHome, preludeParts, underHome)
 import qualified Layers
@@ -117,6 +118,7 @@ compileWithArguments options accepted = do
 compileWithReport :: CompileArguments -> ([(Name, String)] -> IO ()) -> Editor.Report -> IO ()
 compileWithReport opts0 accepted report = do
   setLocaleEncoding utf8
+  Editor.builtins report Builtins.builtinEnv
   let checkOnly = oCheckOnly opts0
       isNative = not (checkOnly || oStdCheck opts0)
       budget resource = either (\why -> hPutStrLn stderr ("error: " ++ why) >> exitFailure) pure
@@ -147,7 +149,7 @@ compileWithReport opts0 accepted report = do
       solView = oSol opts || takeExtension inp == ".sol"
   rootTops <- validateRootSurface checkOnly opts inp solView rootTops0
   rootTopsLoaded <- applyRootListRewrites codegen (not solView && not (oBuiltin opts) && not (oLib opts)) rootTops
-  lr <- timed "load-imports" (loadProgram preludeTops inp rootTopsLoaded)
+  lr <- timed "load-imports" (loadProgramReporting (Editor.resolvedImport report) preludeTops inp rootTopsLoaded)
   solUnitHashes <- readIORef solUnits
   case lr of
     Left e -> Editor.problem report "import" e Nothing >> putStrLn e >> exitFailure

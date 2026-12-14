@@ -51,6 +51,8 @@ const REALTIME = new Set(
 // found, and cross-module hovers, definitions and the member diagnostic all
 // silently degraded. Resolution now tries the importer's own extension first
 // and the sibling second, because the two profiles do import across.
+const { pinBlobName } = require('./check-inputs');
+const { packageCandidates } = require('./packages');
 const EXTS = ['.fpr', '.sol'];
 function extOf(uri) { return (uri || '').endsWith('.sol') ? '.sol' : '.fpr'; }
 // the fence language for hovers, so .sol content is not labelled fpr
@@ -63,6 +65,16 @@ function builtinFor(uri, name) {
   const alternate = operator && (operator[2] ? `${operator[1]}.${operator[2]}` : `${operator[1]}.(${operator[3]})`);
   const own = n => (Object.prototype.hasOwnProperty.call(BUILTINS, n) ? BUILTINS[n] : null);
   const b = own(name) || (alternate && own(alternate));
+  const table = compilerDiags.get(uriToPath(uri))?.editor?.builtins;
+  const key = table && [name, alternate].find(n => n && Object.hasOwn(table, n));
+  if (key) {
+    const variant = b?.variants?.[fenceOf(uri)] || b;
+    const sig = name + ' : ' + table[key];
+    const doc = variant?.sig === sig ? variant.doc : '';
+    return { sig, doc, profile: fenceOf(uri), section: 'active compiler' };
+  }
+  if (checkEnabled() && ['myself', 'send', 'spawn', 'receive'].includes(name) && uriToPath(uri) && !key)
+    return { sig: name, doc: 'Signature unavailable until verified by the selected compiler.', section: 'actor primitive', profile: fenceOf(uri) };
   if (!b) return null;
   // get, perform, handle, ... are syntax only where the effects feature is on;
   // elsewhere they are ordinary names a file may define (or misspell).
@@ -162,7 +174,7 @@ function pathToUri(p) {
 
 // `use "dir/name#hash"`: the part before `#` finds the file, the hash names
 // the version. Resolution follows the compiler: importer-relative, then the
-// module home, then the extra roots. A pinned use whose working file is
+// module home, then installed packages, then the extra roots. A pinned use whose working file is
 // missing, or whose code is no longer the pinned version, resolves to the
 // committed copy in the store -- the same file the compiler reads.
 function splitSpec(spec) {
@@ -193,24 +205,53 @@ function resolveModulePath(fromUri, usePath) {
   const from = uriToPath(fromUri);
   if (!from) return null;
   const { name, hash } = splitSpec(usePath);
+  const report = compilerDiags.get(from)?.editor;
+  const legacyPin = report?.legacyPins?.get(from + '\0' + usePath);
+  if (legacyPin) return legacyPin;
+  if (report?.imports) {
+    const edge = report.imports.find(e => e.from === from && e.spec === usePath);
+    if (edge) return edge.file;
+    if (hash) return null; // loading stopped before this pin was checked
+  } else if (hash && report?.diagnostics.some(d => d.code === 'import')) return null;
+  // Imported files without their own check can have evidence from a root.
+  if (!report) {
+    const choices = new Set();
+    for (const result of compilerDiags.values())
+      for (const edge of result.editor?.imports || [])
+        if (edge.from === from && edge.spec === usePath) choices.add(edge.file);
+    if (choices.size) return choices.size === 1 ? [...choices][0] : null;
+  }
   const own = extOf(fromUri);
   const tries = EXTS.some((e) => name.endsWith(e))
     ? [name]
     : [name + own, ...EXTS.filter((e) => e !== own).map((e) => name + e)];
   const context = compilerContext(from, moduleSettings, projectRoot(from, rootPath));
-  const roots = [path.dirname(from), context.error ? '' : context.home || rootPath, ...context.modulePaths].filter(Boolean);
-  let found = null;
-  for (const root of roots) {
-    for (const t of tries) {
-      const p = path.isAbsolute(t) ? t : path.resolve(root, t);
-      if (docs.has(pathToUri(p))) { found = p; break; }
-      try { if (fs.statSync(p).isFile()) { found = p; break; } } catch (e) { /* next */ }
-    }
-    if (found) break;
+  const home = context.error ? '' : context.home || rootPath;
+  const lib = own === '.sol' && !name.includes('/') ? tries.map(t => path.join('sol', 'lib', t)) : [];
+  function exists(p) {
+    if (docs.has(pathToUri(p))) return true;
+    try { return fs.statSync(p).isFile(); } catch (_) { return false; }
   }
+  function search(roots, names) {
+    for (const root of roots) {
+      if (!root) continue;
+      for (const t of names) {
+        const p = path.resolve(root, t);
+        if (exists(p)) return p;
+      }
+    }
+    return null;
+  }
+  const extensions = own === '.sol' ? ['.sol', '.fpr'] : ['.fpr'];
+  const found = search([path.dirname(from)], tries)
+    || search([home], [...tries, ...lib])
+    || packageCandidates(from, name, extensions).find(exists)
+    || search(context.modulePaths, tries)
+    || search(context.modulePaths, lib);
   if (hash) {
     const blob = storeBlob(from, hash);
     if (blob && (!found || !sameCode(found, blob))) return blob;
+    if (!blob && checkEnabled() && !report && own === '.fpr') return null;
   }
   return found;
 }
@@ -219,11 +260,11 @@ function resolveModulePath(fromUri, usePath) {
 // runs, see projectRoot), then the home's
 // (a pin is b3: and 32 hex digits; its blob is .fpr/store/b3-<hex>.fpr)
 function storeBlob(fromFile, hash) {
-  const m = /^b3:([0-9a-f]{32})$/.exec(hash);
-  if (!m) return null;
+  const blob = pinBlobName(hash);
+  if (!blob) return null;
   const stores = [projectRoot(fromFile, rootPath), moduleHome(fromFile)].filter(Boolean);
   for (const root of stores) {
-    const p = path.join(root, '.fpr', 'store', 'b3-' + m[1] + '.fpr');
+    const p = path.join(root, '.fpr', 'store', blob);
     try { if (fs.statSync(p).isFile()) return p; } catch (e) { /* next */ }
   }
   return null;
@@ -732,6 +773,7 @@ function findDefinition(uri, doc, pos, wantDeclaration) {
       return loc(direct.doc.uri, wantDeclaration && d.sigLine !== undefined ? d.sigLine : d.line, d.col || 0, (d.col || 0) + d.name.length);
     }
     const r = resolveQualifier(doc, qualifier);
+    if (r?.kind === 'local' && r.decl.usePath?.includes('#')) return null;
     if (r) {
       const owner = r.kind === 'module' ? null : r.decl;
       if (r.kind === 'module') {
@@ -869,6 +911,7 @@ function hoverFor(uri, doc, pos) {
     const direct = qualifiedDeclarations(doc).get(`${qualifier}.${word}`);
     if (direct) return md(renderDecl(direct.decl, direct.doc, `${qualifier}.${word}`, uri));
     const r = resolveQualifier(doc, qualifier);
+    if (r?.kind === 'local' && r.decl.usePath?.includes('#')) return null;
     if (r) {
       if (r.kind === 'module') {
         const remote = r.doc.decls.find((x) => x.name === word);
@@ -1143,7 +1186,7 @@ const checker = createChecker({
     return open ? open.text : null;
   },
   onResult: (file, byPath) => {
-    qualifiedCache.clear();
+    qualifiedCache.clear(); modulePathCache.clear(); tokenCache = new WeakMap();
     const before = compilerDiags.get(file);
     if (byPath && docs.has(pathToUri(file))) compilerDiags.set(file, byPath);
     else compilerDiags.delete(file);
@@ -1478,7 +1521,8 @@ function completions(doc, pos) {
   } else {
     for (const d of doc.decls) add(d.name, d.detail || d.name, d.doc || '');
   }
-  for (const name of Object.keys(BUILTINS)) {
+  const active = compilerDiags.get(uriToPath(doc.uri))?.editor?.builtins || {};
+  for (const name of new Set([...Object.keys(BUILTINS), ...Object.keys(active)])) {
     const b = builtinFor(doc.uri, name);
     if (!b || !/^[A-Za-z_]/.test(name)) continue;
     if (match) {
@@ -1605,7 +1649,7 @@ function handle(msg) {
         modCache.clear(); qualifiedCache.clear(); foreignCache.clear(); toolchains.clear();
         const files = (params.changes || []).map(c => uriToPath(c.uri)).filter(Boolean);
         for (const file of files) workspaceIndex.update(file);
-        if (files.some(f => ['fpr.toml', 'qos.toml'].includes(path.basename(f)))) resetChecks();
+        if (files.some(f => ['fpr.toml', 'qos.toml', 'fpr-pkg.lock', '.fpr-entry'].includes(path.basename(f)))) resetChecks();
         else changedFiles(files, true);
         for (const [uri, doc] of docs) publishDiagnostics(uri, doc);
         break;

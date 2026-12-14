@@ -92,6 +92,8 @@ expandUsesIn (selfHash, selfPath, selfSrc) report depth prefix isTrusted trustRe
                 Right (_, ts) -> Editor.context report M.empty (M.mapKeys (\n -> prefix ++ mn ++ "." ++ n) (bindAnchors file body ts))
                 Left _ -> pure ()
     r <- resolveModuleParsedWith record impExt baseDir spec
+    Editor.resolvedImport report (if null selfHash then "" else selfPath) spec
+      (case r of Left _ -> Nothing; Right (file, h, _, _) -> Just (file, "b3:" ++ h, file))
     case r of
       Left e -> Editor.problem report "import" e Nothing >> diagnostic e >> exitFailure >> pure ([], (mn, mn))
       Right (mpath, h, pinned, mtops0) -> do
