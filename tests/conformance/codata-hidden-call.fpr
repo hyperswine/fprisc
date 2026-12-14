@@ -1,0 +1,11 @@
+# P2 refusal: hidden/higher-order recursive call is not productive.
+
+Stream a = CoType (CoCons a (Inf (Stream a))).
+
+apply : (a -> b) -> a -> b .
+apply f x = f x.
+
+bad : Int -> Stream Int .
+bad n = CoCons n (delay (apply bad (n + 1))).
+
+main = print 0.

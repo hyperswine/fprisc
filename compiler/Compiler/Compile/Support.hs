@@ -301,6 +301,7 @@ privilegedMentions tops = List.nub (concatMap topM tops)
       TCoeffect {} -> []
       TEffect {} -> []
       TOpClass {} -> []
+      TCoType {} -> []
     guardM = \case
       GBool e -> exprM e
       GPat _ e -> exprM e

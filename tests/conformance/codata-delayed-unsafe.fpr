@@ -1,0 +1,11 @@
+# P2 refusal: delayed call to an unsafe callee still requires unsafe.
+
+Stream a = CoType (CoCons a (Inf (Stream a))).
+
+spin : unsafe Int -> Int .
+spin n = spin (n + 1).
+
+bad : Int -> Stream Int .
+bad n = CoCons n (delay (bad (spin n))).
+
+main = print 0.

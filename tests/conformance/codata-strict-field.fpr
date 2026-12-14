@@ -1,0 +1,5 @@
+# P2 refusal: strict recursive field in CoType.
+
+Bad a = CoType (BadCons a (Bad a)).
+
+main = print 0.

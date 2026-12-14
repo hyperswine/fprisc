@@ -264,6 +264,7 @@ library
       StdDeprecations
       Precond
       Safety
+      Productivity
       Effects
       Cost
       Resource.NativeBudget
@@ -317,6 +318,7 @@ library sol-vm
       Sol.AsmA64
       Sol.Lang
       Sol.Specialize
+      Sol.TypedLower
       Sol.Main
       Sol.Main.Statements
       Sol.Main.Imports

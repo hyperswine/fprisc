@@ -1,0 +1,21 @@
+# P2: CoType Stream, direct guarded producer, finite measure consumer, exact 2 tail forces.
+
+Stream a = CoType (CoCons a (Inf (Stream a))).
+
+naturals : Int -> Stream Int .
+naturals n = CoCons n (delay (naturals (n + 1))).
+
+tracedNaturals : Int -> Stream Int .
+tracedNaturals n = CoCons n (delay (print "force"; tracedNaturals (n + 1))).
+
+take : (n : Int | measure n) -> Stream a -> List a .
+take n s =
+  if n <= 0 then Nil
+  else case s of
+    CoCons x xs ->
+      x :: (if n == 1 then Nil else take (n - 1) (force xs)).
+
+main = (
+  print (take 3 (naturals 10));
+  print (take 3 (tracedNaturals 10))
+).

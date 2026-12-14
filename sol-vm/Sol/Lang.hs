@@ -170,6 +170,7 @@ renameTops rn tops0 = map top tops0
       TCoeffect n t -> TCoeffect (look n) (rt t)
       TEffect n ops -> TEffect (look n) [(op, rt t) | (op, t) <- ops]
       TOpClass n cs -> TOpClass (look n) cs
+      TCoType n -> TCoType (look n)
       TEval e -> TEval (re S.empty e)
       TAlias t tgt -> TAlias (look t) (look tgt)
       TSigDef n fs -> TSigDef (look n) fs
@@ -364,6 +365,7 @@ resolveCoreBuiltins prel prog = (map (renameNamesBy prelName) prel, map (renameN
       | S.null shadowed || not (isRoot t) = t
       | otherwise = case shadowExprs (renameNamesBy shadowName t) of
           TType n l ps cs -> TType (shadowName n) l ps cs
+          TCoType n -> TCoType (shadowName n)
           TShape n fs -> TShape (shadowName n) fs
           other -> other
     everything = prel ++ prog

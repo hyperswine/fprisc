@@ -73,6 +73,7 @@ import Sol.Preamble (halArities, prelude)
 import qualified Sol.ScriptIO as ScriptIO
 import qualified Sol.Serial as Serial
 import Sol.Slice (injectedNames, mentions, orderedShapes, shapeSeed, sliceIndices)
+import Sol.TypedLower (lowerTypedSol)
 import Sol.Txn
 import Sol.Val (Value (..), pattern VStr)
 import Sol.VM hiding ()
@@ -834,9 +835,9 @@ compileScriptSession session report slicing mLibShapes path src ptopsAll0 utops 
   when pragmaNoTypes $ note "[sol] types: skipped (# sol:notypes pragma)"
   showTypes <- (== Just "1") <$> lookupEnv "SOL_TYPES"
   candidateRef <- newIORef Nothing
-  (combined, linsigs, uses) <-
+  (combined, linsigs, uses, typedPayload) <-
     if noTypes
-      then pure (inferInput, [], noUses) -- ops stay Int prims; debugging only
+      then pure (inferInput, [], noUses, Nothing) -- ops stay Int prims; debugging only
       else do
         previous <- maybe (pure Nothing) readIORef session
         -- Floats are F64 as native has them (docs/2026-11-27-SOL-F64.md);
@@ -887,23 +888,26 @@ compileScriptSession session report slicing mLibShapes path src ptopsAll0 utops 
           sug <- lookupEnv "FPR_UNSAFE_SUGGEST"
           when (sug == Just "1") $ mapM_ (diagnostic . ("SUGGEST " ++)) ssug
           exitFailure
-        -- T2: verify checked evidence prepares cleanly behind SOL_TYPED_CORE=1
-        when (isNothing session && typedCore) $ do
-          case prepareChecked result of
-            Left why -> do
-              diagnostic "=== TYPED CORE: ERRORS ==="
-              diagnostic ("  * " ++ why)
-              exitFailure
-            Right plans -> do
-              let declines = checkedDeclines plans
-              unless (null declines) $ verbose ("[sol typed-core] deferred plans: " ++ show (length declines))
+        -- T2/T4: prepare checked evidence behind SOL_TYPED_CORE=1
+        typedPayload <-
+          if isNothing session && typedCore
+            then case prepareChecked result of
+              Left why -> do
+                diagnostic "=== TYPED CORE: ERRORS ==="
+                diagnostic ("  * " ++ why)
+                exitFailure
+              Right plans -> do
+                let declines = checkedDeclines plans
+                unless (null declines) $ verbose ("[sol typed-core] deferred plans: " ++ show (length declines))
+                pure (Just (result, plans))
+            else pure Nothing
 
         when showTypes $ do
           diagnostic "=== INFERRED TYPES ==="
           forM_ [nt | nt@(n, _) <- notes, S.member n userNames] $ \(n, t) ->
             diagnostic ("  " ++ n ++ " : " ++ t)
         Editor.types report notes
-        pure (rewritten, inferredLinSigs, inferenceUses result)
+        pure (rewritten, inferredLinSigs, inferenceUses result, typedPayload)
 
   (structErrs2, topsSpec) <- phase "specialize" $ pure (specialize sigs structs combined)
   let allX = erasePSig topsSpec
@@ -961,7 +965,15 @@ compileScriptSession session report slicing mLibShapes path src ptopsAll0 utops 
   -- inference: context-dependent record updates can fail only here.
   (cons, shapes) <- phase "layout" $ pure (collectCons tops, collectShapes (shapeSeed ptopsAll ++ libShapes ++ tops))
   -- The shared frontend stores UTF-8 bytes; the VM uses Chars.
-  prog <- phase "lower" $ pure (decodeProgStrings (fst (runState (compileTop tops >>= liftFix) (DEnv 0 cons shapes [] [] M.empty))))
+  prog <- phase "lower" $ case typedPayload of
+    Just (result, plans) -> case lowerTypedSol halArities cons shapes result plans of
+      Right p -> pure p
+      Left why -> do
+        diagnostic "=== TYPED CORE: ERRORS ==="
+        diagnostic ("  * " ++ why)
+        exitFailure
+    Nothing ->
+      pure (decodeProgStrings (fst (runState (compileTop tops >>= liftFix) (DEnv 0 cons shapes [] [] M.empty))))
   noSpec <- (== Just "1") <$> lookupEnv "FPR_NO_SPEC"
   let specialized = if noSpec then prog else specializeFunctions "sol" halArities prog
   bprog <- phase "bytecode" $ pure (compileProg halArities specialized)

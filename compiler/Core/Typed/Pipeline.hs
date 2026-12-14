@@ -2,7 +2,7 @@
 -- Native semantic passes operate on a complete owned program before erasure.
 -- Layout authority stays attached to the closed product it helped construct.
 module Core.Typed.Pipeline
-  (ClosedProgram,closeProgram,specializeProgramWith,specializeProgramsWithDecisions,inlineProgramsWithDecisions,closedDecisions,closedTouched,planVectorReads,normalizeProgram,caseKnownProgram,mapLookupsProgram,localProductsProgram,localPacksProgram,resolveKnownProgram,closedArities,fusePrograms,fuseListProgramsWithHelpers,trmcPrograms,fieldWorkersPrograms,ownedMapsPrograms,ownedListsPrograms,productReturnsPrograms,variantReturnsPrograms,reusePrograms,callRegionsProgram,closedInput,closedDefinitions,closedLayouts,verifyClosedProgram) where
+  (ClosedProgram,TypedPass(..),runTypedPasses,closeProgram,specializeProgramWith,specializeProgramsWithDecisions,inlineProgramsWithDecisions,closedDecisions,closedTouched,planVectorReads,normalizeProgram,caseKnownProgram,mapLookupsProgram,localProductsProgram,localPacksProgram,resolveKnownProgram,closedArities,fusePrograms,fuseListProgramsWithHelpers,trmcPrograms,fieldWorkersPrograms,ownedMapsPrograms,ownedListsPrograms,productReturnsPrograms,variantReturnsPrograms,reusePrograms,callRegionsProgram,closedInput,closedDefinitions,closedLayouts,verifyClosedProgram) where
 import qualified Core.Typed.Syntax as D
 import Core.Typed.Program
 import Core.Typed.Syntax
@@ -43,6 +43,23 @@ import qualified Data.Map.Strict as M
 import qualified Data.Set as S
 
 data ClosedProgram=ClosedProgram Program Layouts (M.Map String ClosedFunction) [D.Decision] (S.Set String)
+
+-- Explicit portable pass subset that profiles (such as Sol) can drive as data
+-- without pulling in native-only passes (reuse, TRMC, regions, field workers).
+data TypedPass
+  = PassCaseKnown
+  | PassNormalize
+  | PassResolveKnown (M.Map String Int)
+  | PassInline Int Int Int
+
+runTypedPasses :: [TypedPass] -> ClosedProgram -> Either String ClosedProgram
+runTypedPasses passes initial = foldM step initial passes
+  where
+    step p PassCaseKnown = caseKnownProgram S.empty p
+    step p PassNormalize = normalizeProgram S.empty p
+    step p (PassResolveKnown builtins) = resolveKnownProgram builtins S.empty p
+    step p (PassInline rounds limit loopLimit) =
+      (M.! ()) <$> inlineProgramsWithDecisions False rounds limit loopLimit (M.singleton () (S.empty, S.empty, p))
 
 closedInput :: ClosedProgram -> Program
 closedInput (ClosedProgram p _ _ _ _)=p

@@ -109,6 +109,7 @@ data STop
   | TCoeffect Name Ty -- `coeffect BuildConfig : Config.`
   | TEffect Name [(Name, Ty)] -- `effect Process { run : ProcessSpec -> ProcessOutcome, ... }.`
   | TOpClass Name [(Name, MutClass)] -- the mutation classes an effect's operations declare (`run : T | observe`)
+  | TCoType Name -- marks a `TType` of the same name as coinductive (`CoType`)
   deriving (Show, Generic, NFData, Binary)
 
 -- How an operation's change lands (docs/2026-12-04-MUTATION-CLASSES-AMENDMENT.md,

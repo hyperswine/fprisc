@@ -1,0 +1,3 @@
+# Helper module exporting a CoType declaration for cross-module P2 tests.
+
+Stream a = CoType (CoCons a (Inf (Stream a))).

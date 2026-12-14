@@ -925,7 +925,7 @@ sessionInferSCC se cons written env ns = do
         -- their existing declared-call typing (including unsafe mailbox
         -- protocols); only layout-bearing references instantiate this
         -- actual type together with their evidence obligations.
-        when (ipVectorLayouts (seProf se)) $ do
+        when (ipVectorLayouts (seProf se) || maybe False (const True) (seCapture se)) $ do
           previous <- gets (M.lookup n . iDefTypes)
           case previous of
             Just actual -> unify ("vector definition of " ++ n) actual t

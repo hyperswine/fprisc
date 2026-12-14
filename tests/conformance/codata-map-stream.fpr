@@ -1,0 +1,34 @@
+# P2: mapStream and nested two-cell CoList producer pass without unsafe.
+
+Stream a = CoType (CoCons a (Inf (Stream a))).
+CoList a = CoType (CoNil | CoListCons a (Inf (CoList a))).
+
+naturals : Int -> Stream Int .
+naturals n = CoCons n (delay (naturals (n + 1))).
+
+mapStream : (a -> b) -> Stream a -> Stream b .
+mapStream f s = case s of
+  CoCons x xs -> CoCons (f x) (delay (mapStream f (force xs))).
+
+alt : Int -> CoList Int .
+alt n = CoListCons n (delay (CoListCons (n + 10) (delay (alt (n + 1))))).
+
+take : (n : Int | measure n) -> Stream a -> List a .
+take n s =
+  if n <= 0 then Nil
+  else case s of
+    CoCons x xs ->
+      x :: (if n == 1 then Nil else take (n - 1) (force xs)).
+
+takeCoList : (n : Int | measure n) -> CoList a -> List a .
+takeCoList n xs =
+  if n <= 0 then Nil
+  else case xs of
+      CoNil -> Nil
+    | CoListCons x rest ->
+        x :: (if n == 1 then Nil else takeCoList (n - 1) (force rest)).
+
+main = (
+  print (take 4 (mapStream (fn x -> x * 2) (naturals 5)));
+  print (takeCoList 4 (alt 1))
+).

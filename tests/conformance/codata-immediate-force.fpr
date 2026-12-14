@@ -1,0 +1,8 @@
+# P2 refusal: immediate forcing of a delayed recursive call is not productive.
+
+Stream a = CoType (CoCons a (Inf (Stream a))).
+
+bad : Int -> Stream Int .
+bad n = force (delay (bad n)).
+
+main = print 0.

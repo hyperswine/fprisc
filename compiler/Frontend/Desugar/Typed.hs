@@ -399,6 +399,7 @@ planExpr pEnv e = case E.expressionSource e of
     _ <- planGlobal pEnv "strcat" (TFn (TC "String") (TFn (TC "String") (TC "String")))
     make (Interpolation ps)
   SMark _ _ -> planChildren pEnv e >>= \case [a] -> make (Note a); _ -> corrupt "source mark derivation"
+  SApp (SVar "Path") (SStrI [SegStr s]) | sameType (eraseInfType (E.expressionType e)) (TC "String") -> make (LitString s)
   SApp (SVar "?hole") (SStrI [SegStr ""]) -> make (GeneratedTrap (anonymousTrap (eraseInfType (E.expressionType e))))
   -- the failing arm of an assumption (Precond.assumeAtoms) is a dead arm
   SApp (SVar "error") (SStrI [SegStr "", SegStr t]) -> make (Assumed t)

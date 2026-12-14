@@ -474,6 +474,7 @@ renameTops env qh tops = concatMap top tops
       TCoeffect n t -> [TCoeffect (qual n) (ty t)]
       TEffect n ops -> [TEffect (qual n) [(op, ty t) | (op, t) <- ops]]
       TOpClass n cs -> [TOpClass (qual n) cs]
+      TCoType n -> [TCoType (qual n)]
       -- NOTE: structs are expanded to flat globals + a record BEFORE
       -- module qualification (see loadProgram), so renameTops should not
       -- see a TStruct. Kept total for safety.

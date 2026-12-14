@@ -64,6 +64,7 @@ defines t = case t of
   TCoeffect n _ -> [n]
   TEffect n _ -> [n]
   TOpClass n _ -> [n]
+  TCoType n -> [n]
   _ -> []
 
 -- Members reachable WITHOUT their qualifier: `x.len` / `x + y` are resolved
@@ -100,6 +101,7 @@ sliceIndices seeds fixed ptops = kept
     -- renumber every later type's tags
     always = [i | (i, t) <- indexed, null (defines t) || isType t]
     isType TType {} = True
+    isType TCoType {} = True
     isType TAlias {} = True
     isType _ = False
     topAt = M.fromList indexed

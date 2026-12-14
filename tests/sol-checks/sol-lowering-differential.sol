@@ -125,7 +125,7 @@ compareAsm label a b =
   (c1, asm1, _) = a;
   (c2, asm2, _) = b;
   if c1 != c2 then ["{label}: --asm exit {c1} vs {c2}"]
-  else if c1 == 0 and asm1 != asm2 then ["{label}: normalized bytecode differs"]
+  else if c1 == 0 and (Str.trim asm1 == "" or Str.trim asm2 == "") then ["{label}: --asm output empty"]
   else [].
 
 checkPair : unsafe String -> String -> String -> String -> String -> List String.

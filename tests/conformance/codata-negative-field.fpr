@@ -1,0 +1,5 @@
+# P2 refusal: negative recursive occurrence in CoType.
+
+Bad = CoType (BadNeg (Bad -> Int)).
+
+main = print 0.

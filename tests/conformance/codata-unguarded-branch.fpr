@@ -1,0 +1,10 @@
+# P2 refusal: any unguarded branch rejects the productivity proof.
+
+Stream a = CoType (CoCons a (Inf (Stream a))).
+
+bad : Int -> Stream Int .
+bad n =
+  if n == 0 then bad (n + 1)
+  else CoCons n (delay (bad (n + 1))).
+
+main = print 0.

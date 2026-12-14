@@ -51,6 +51,7 @@ import qualified Diagnostic.Syntax as Diagnostic
 import Frontend.Syntax
 import Frontend.Traverse (patVars, unmark)
 import Precond (reservedEntry, splitMeasure)
+import Productivity (ProductivityResult (..), checkProductivity)
 
 
 -- Explicit transitional trust policy for shipped library schemes and QOS
@@ -282,11 +283,16 @@ checkSafety preludeNames tops notes = SafetyResult errs suggests measTable
     -- shared with the std proof pass (StdBridge) so both see ONE language
     (measTable, mErrs) = measureCheckCG cg tops
     proven = M.keysSet measTable
+    declaredMeasures = S.fromList [n | TSig n _ pres <- tops, pr@(Just (_, p)) <- pres, not (reservedEntry pr), (Just _, _) <- [splitMeasure p]]
+    -- coinductive declarations and guarded producer productivity (kept out of
+    -- safetyMeasures: productivity alone never derives a WCET or memory bound)
+    prodRes = checkProductivity tops sccs (cgClauses cg) callsOf (proven `S.union` declaredMeasures)
+    productive = prodVerified prodRes
     -- a recursive local function cannot carry a signature or a measure, so
     -- its enclosing top-level function owes the marker whatever its own
-    -- measure proves
+    -- measure or productivity proves
     localRecs = cgLocalRec cg
-    recursive = (recursive0 `S.difference` proven) `S.union` S.fromList [n | n <- bindNames, not (null (localRecs n))]
+    recursive = (recursive0 `S.difference` (proven `S.union` productive)) `S.union` S.fromList [n | n <- bindNames, not (null (localRecs n))]
     -- rule 2: taint from marked, non-library callees
     importedTaint n = any (\g -> S.member g marked && not (trusted g) && ('.' `elem` g || '@' `elem` g)) (callsOf n)
     taints n = any (\g -> S.member g marked && not (trusted g)) (callsOf n)
@@ -301,11 +307,13 @@ checkSafety preludeNames tops notes = SafetyResult errs suggests measTable
         (S.fromList [n | n <- bindNames, (n /= "main" || importedTaint n), not (blessed n), taints n])
     violated = [n | n <- bindNames, S.member n required, not (S.member n marked)]
     why n
-      | l : _ <- localRecs n, not (S.member n recursive0) || S.member n proven = "its local function `" ++ l ++ "` is recursive"
+      | l : _ <- localRecs n, not (S.member n recursive0) || S.member n proven || S.member n productive = "its local function `" ++ l ++ "` is recursive"
+      | S.member n recursive, Just reason <- M.lookup n (prodRejectReasons prodRes) = "recursive (not proven productive: " ++ reason ++ ")"
       | S.member n recursive = "recursive"
       | otherwise = "calls an unsafe-marked function"
     errs =
       mErrs
+        ++ prodDeclErrors prodRes
         ++ [ issue Diagnostic.SafetyError n (n ++ " is unsafe (" ++ why n ++ ") but has no explicit `" ++ n ++ " : unsafe ...` signature")
              | n <- violated
            ]

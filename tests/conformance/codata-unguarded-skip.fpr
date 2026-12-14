@@ -1,0 +1,11 @@
+# P2 refusal: wrapping a recursive call in a helper (skip (bad n)) earns no credit.
+
+Stream a = CoType (CoCons a (Inf (Stream a))).
+
+skip : Stream Int -> Stream Int .
+skip s = case s of CoCons x xs -> force xs.
+
+bad : Int -> Stream Int .
+bad n = CoCons n (delay (skip (bad n))).
+
+main = print 0.

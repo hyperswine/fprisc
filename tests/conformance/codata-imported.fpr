@@ -1,0 +1,15 @@
+# P2: imported CoType constructors work across module boundaries without unsafe.
+
+S = use "mods/stream_cotype".
+
+naturals : Int -> S.Stream Int .
+naturals n = S.CoCons n (delay (naturals (n + 1))).
+
+take : (n : Int | measure n) -> S.Stream a -> List a .
+take n s =
+  if n <= 0 then Nil
+  else case s of
+    S.CoCons x xs ->
+      x :: (if n == 1 then Nil else take (n - 1) (force xs)).
+
+main = print (take 3 (naturals 10)).

@@ -48,7 +48,7 @@ import Frontend.Normalize ( declaredProfile, effectiveFeatures, featureNames, pr
 import Frontend.Syntax
     ( Ty(..),
       STop(TBind, TEval, TSigDef, TStruct, TUse, TSig, TType, TShape,
-           TAlias, TRefine, TCoeffect, TEffect, TOpClass), MutClass (..),
+           TAlias, TRefine, TCoeffect, TEffect, TOpClass, TCoType), MutClass (..),
       SGuard(..),
       SPat(..),
       SStmt(SBindPat, SBind, SUnit),
@@ -937,7 +937,7 @@ programWith defaults = do
       parseError (NE.head errs)
 
 programP :: P [STop]
-programP = sc *> (concat <$> many (layoutDecl <|> effectFormer <|> try effectDecl <|> ((: []) <$> topDecl) <|> bindingDecls)) <* eof
+programP = sc *> (concat <$> many (layoutDecl <|> coTypeDecl <|> effectFormer <|> try effectDecl <|> ((: []) <$> topDecl) <|> bindingDecls)) <* eof
 
 topDecl :: P STop
 topDecl =
@@ -1405,6 +1405,31 @@ typeDecl = do
       <|> newtypeCon n
   dotTerm
   pure (TType n (mult == Just 1) params cons)
+  where
+    conDecl = do
+      c <- upperName
+      args <- many tyAtom
+      pure (c, args)
+    newtypeCon n = do
+      args <- some tyAtom
+      pure [(n, args)]
+
+coTypeDecl :: P [STop]
+coTypeDecl = do
+  (n, mult, params) <- try $ do
+    n <- upperName
+    mult <- optional integer
+    params <- many lowerName
+    eqSign
+    _ <- keyword "CoType"
+    pure (n, mult, params)
+  when (mult == Just 1) $
+    fail ("linear CoType `" ++ n ++ "` is not supported")
+  cons <-
+    parens (conDecl `sepBy1` pipeSep)
+      <|> newtypeCon n
+  dotTerm
+  pure [TType n False params cons, TCoType n]
   where
     conDecl = do
       c <- upperName
