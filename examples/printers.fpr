@@ -24,7 +24,7 @@ Txt = G.Txt.
 Dyn = G.Dyn.
 Att = G.Att.
 Msg = Type (Tick | Expand String | Camera String | CarePanel String | CareEdit String String | CareChange String String String Int String
-  | CancelAsk String | CancelConfirm String | CancelDismiss | Detect String | Bell String).
+  | CancelAsk String | CancelConfirm String | CancelDismiss | Detect String | Bell String | Report String String).
 codec = @Msg.
 # `cancelling` is the printer this tab has asked to cancel and not yet confirmed.
 Sess = Record {sid : Int, expanded : List String, cameras : List String, carePrinter : String, careEditing : String, careNotice : String, cancelling : String, bell : String}.
@@ -113,6 +113,7 @@ updateWith refresh ev m = case ev of
       s = getSess sid m;
       (putSess m { s | cancelling = "" }, Nil)
   | Live.Msg sid (Detect id) -> (m, Nil)
+  | Live.Msg sid (Report id result) -> (m, Nil)
   | Live.Msg sid (Bell id) ->
       s = getSess sid m;
       (putSess m { s | bell = (if s.bell == id or not (List.any (fn p -> text "id" p == id) m.printers) then "" else id), expanded = Nil }, Nil)
@@ -148,7 +149,8 @@ printerAlerts v p =
   failed = text "state" p == "FAILED";
   El "section" (Att "aria-label" "Printer alerts" :: Att "aria-live" "polite" :: UI.printerAlerts)
     [El "strong" [UI.text 12] [Txt "Printer alerts", Dyn (if uncertain then " · last known" else "")],
-     El "p" (UI.hidden (not paused and not failed) :: UI.notice) [Dyn (if failed then "Print failed. Check the printer before retrying." else "Print paused. Check the printer and feed path before resuming.")],
+     El "p" (UI.hidden (not paused and not failed) :: UI.notice) [Dyn (if failed then "Print failed. Check the printer before retrying." else if boolean "detect_paused" p then "Paused by the printer's own camera check. Look at the print before resuming." else "Print paused. Check the printer and feed path before resuming.")],
+     El "p" UI.footnote [Txt "Printer's own spaghetti detection: ", Dyn (text "detect" p)],
      El "p" (UI.hidden (not (boolean "fault_data_problem" p)) :: UI.notice) [Txt "An invalid fault update was ignored; previous alerts are retained."],
      El "ul" UI.alertList (List.map printerAlert (List.take 33 items)),
      El "p" (UI.hidden (List.length items != 0) :: UI.footnote)
@@ -162,6 +164,7 @@ alertSummary v p =
   more = if n > 1 then " · +{n - 1} more" else "";
   state = text "state" p;
   if state == "FAILED" then "Print failed: check the printer before retrying{(if n > 0 then " · {first}{more}" else "")}"
+  else if state == "PAUSE" and boolean "detect_paused" p then "Paused by the printer's camera check: look at the print{(if n > 0 then " · {first}{more}" else "")}"
   else if state == "PAUSE" then "Print paused: check the printer and feed path{(if n > 0 then " · {first}{more}" else "")}"
   else if n > 0 then "{first}{more}"
   else if link p v != "ONLINE" then "Fault state may be out of date"
@@ -208,7 +211,8 @@ statusText v p =
   if boolean "check_busy" p then "Spaghetti check: looking at the camera…"
   else if cancelNote and cancelAt >= checkAt then "Cancel: {text "control_note" p} · {age v.now cancelAt}"
   else if text "check_note" p != "" then "Spaghetti check: {text "check_note" p} · {age v.now checkAt}"
-  else "No spaghetti check yet".
+  else if boolean "detect_reported" p then "Printer's own detection: {text "detect" p}"
+  else "No spaghetti check yet · this printer has no detection of its own".
 detailsPopup v p expanded =
   id = text "id" p;
   popup expanded "Details for {text "name" p}" "Details · {text "name" p}" (Expand id)
@@ -216,8 +220,14 @@ detailsPopup v p expanded =
     [ group True "Temperatures and fans" [row "Nozzle target" (reading 0 "nozzle_target" p + " °C"), row "Bed target" (reading 0 "bed_target" p + " °C"), row "Fans" (text "fans" p)]
     , group False "Job" [row "File" (text "job" p), row "State" (text "state" p), row "Layers" (text "layers" p)]
     , group False "Filament" [row "Loaded" (text "filament" p), row "Active spool" (text "filament_source" p), row "Filament left" (text "filament_left" p)]
+    , group False "Last job sent from CoScad" [row "Job" (if text "sent_job" p == "" then "None known" else text "sent_job" p),
+        row "Checks before printing" (if text "sent_checks" p == "" then "None recorded" else text "sent_checks" p),
+        row "How it came out" (if text "outcome_note" p == "" then "Not said yet" else text "outcome_note" p)]
+    , El "div" (Att "role" "group" :: Att "aria-label" "How the last job sent to {text "name" p} came out" :: UI.hidden (v.demo or text "sent_ref" p == "") :: UI.flex :: UI.u [G.Gap (G.Px 8), G.MarginTop (G.Px 8), G.FlexWrap G.Wrap] :: Nil)
+        [press "primary" False "Printed well" (Report id "ok") Nil, press "" False "Poor" (Report id "poor") Nil, press "danger" False "Failed" (Report id "failed") Nil]
     , group False "Printer reports" [row "Print error" (text "error" p), row "Reports received" (number "reports" p), row "Last report (UTC)" (text "last_report_iso" p)]
-    , group False "Camera" [row "Stream" (text "camera_state" p), row "Frame rate" (reading 1 "camera_hz" p + " Hz"), row "Last frame" (age v.now (integer "camera_last_frame" p))]
+    , group False "Camera" [row "Stream" (text "camera_state" p), row "Frame rate" (reading 1 "camera_hz" p + " Hz"), row "Last frame" (age v.now (integer "camera_last_frame" p)),
+        row "Printer's spaghetti detection" (text "detect" p), row "First-layer inspection" (text "detect_first_layer" p), row "Build-plate check" (text "detect_plate" p)]
     , El "p" UI.footnote [Txt "Last camera problem on the server: ", Dyn (if text "camera_problem" p == "" then "none since the service started" else "{text "camera_problem" p} · {age v.now (integer "camera_problem_at" p)} · {number "camera_faults" p} source failures")]
     , El "p" UI.notice [Dyn (text "note" p)]]].
 # The camera has its own pane, black until WATCH is pressed; UNWATCH, in the same
@@ -225,9 +235,13 @@ detailsPopup v p expanded =
 cameraPane v p camera =
   id = text "id" p;
   mode = text "camera_mode" p;
+  # Keep a failed attempt visible across automatic retries. Details keeps the history.
+  showFailure = camera and boolean "camera_pending_failure" p and v.now - integer "camera_problem_at" p <= 60;
   El "section" (Att "aria-label" "Camera for {text "name" p}" :: UI.hidden (not (boolean "camera_available" p)) :: UI.pane)
     [ El "div" UI.paneHead [El "span" Nil [Txt "CAMERA"], El "span" [UI.muted] [Dyn (if mode == "snapshot" then "Snapshot every 10 s" else if mode == "h264" then "Live H.264 video" else "Live")]]
     , El "div" (List.append UI.cameraHost [Att (if mode == "h264" then "data-video-id" else "data-camera-id") id, Att "data-camera-mode" mode, Att "data-camera-on" (if camera then "true" else "false"), Att "aria-label" "Camera view from {text "name" p}"]) Nil
+    , El "p" (Att "role" "status" :: UI.hidden (not showFailure) :: UI.notice)
+        [Dyn (if showFailure then "Last camera error: {text "camera_problem" p}" else "")]
     , El "div" UI.paneFoot
         [ El "p" (Att "data-camera-status" id :: UI.oneLine :: UI.footnote) [Txt "Camera is off"]
         , El "button" (List.append (UI.btn (if camera then "" else "primary") False)

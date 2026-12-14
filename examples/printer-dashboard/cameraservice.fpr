@@ -42,7 +42,7 @@ headerBudgetMs = snapshotFirstFrameMs + 2000.
 budget ms = case T.forMs ms of Ok b -> b | Err _ -> error "camera: invalid duration".
 ask self manager command = me = TA.me self; TA.callWithin 500 me manager (Asked me command).
 initial = {tickets = Nil, viewers = Nil, source = O.None, epoch = 0, seq = 0, frame = "", error = False, last = 0, wall = 0, buckets = Nil, starts = 0,
-  gop = Nil, gopBytes = 0, codec = "", reason = "", reasonAt = 0, faults = 0, began = 0, trouble = ""}.
+  gop = Nil, gopBytes = 0, codec = "", reason = "", reasonAt = 0, pendingFailure = False, faults = 0, began = 0, trouble = ""}.
 # the running source, if any, and whether `who` is it
 idle state = case state.source of O.None -> True | O.Some _ -> False.
 fromSource who state = case state.source of O.None -> False | O.Some source -> TA.same source (TA.anyMe who).
@@ -65,13 +65,13 @@ statsWith staleMs state =
   J.object [("camera_state", J.Text (if state.viewers == Nil then "OFF" else if state.error then "UNAVAILABLE" else if state.last == 0 then "CONNECTING" else if now Unit - state.last > staleMs then "STALE" else "LIVE")),
     ("camera_viewers", J.Integer (L.length state.viewers)), ("camera_connections", J.Integer state.starts),
     ("camera_last_frame", J.Integer state.wall), ("camera_hz", J.Real "{rate / 100}.{S.padLeft 2 "0" (str (rate % 100))}"),
-    ("camera_problem", J.Text state.reason), ("camera_problem_at", J.Integer state.reasonAt), ("camera_faults", J.Integer state.faults)].
+    ("camera_pending_failure", J.Boolean state.pendingFailure), ("camera_problem", J.Text state.reason), ("camera_problem_at", J.Integer state.reasonAt), ("camera_faults", J.Integer state.faults)].
 observed bytes state =
   second = now Unit / 1000;
   recent = L.filter (fn pair -> case pair of (at, _) -> at > second - 30 and at != second) state.buckets;
   old = O.withDefault (second, 0) (L.find (fn pair -> case pair of (at, _) -> at == second) state.buckets);
   count = case old of (_, n) -> n + 1;
-  {state | seq = state.seq + 1, frame = bytes, last = now Unit, wall = Clock.now Unit, buckets = (second, count) :: recent}.
+  {state | pendingFailure = False, seq = state.seq + 1, frame = bytes, last = now Unit, wall = Clock.now Unit, buckets = (second, count) :: recent}.
 dispatch cfg pool watcher manager from command state = case command of
     Reserve ticket -> if L.length state.tickets >= 16 then noted cfg.name "connection refused: 16 requests already pending" (Refused, state) else
       # Header (2s), bounded error write (1s) and reply/release fit this lease.
@@ -97,11 +97,11 @@ dispatch cfg pool watcher manager from command state = case command of
       _ = first cfg.name state; (Accepted, {observed bytes state | wall = wall})
   | Fault epoch why -> if epoch != state.epoch or not (fromSource from state) then (Refused, state) else
       _ = log cfg.name "source failed {now Unit - state.began} ms after it started ({L.length state.viewers} watching): {why}";
-      (Accepted, {state | error = True, source = O.None, frame = "", reason = why, reasonAt = Clock.now Unit, faults = state.faults + 1})
+      (Accepted, {state | error = True, source = O.None, frame = "", pendingFailure = True, reason = why, reasonAt = Clock.now Unit, faults = state.faults + 1})
   # A source that keeps running reports trouble (and recovery, as "") here; only a change is logged.
   | Note epoch why -> if epoch != state.epoch or not (fromSource from state) then (Refused, state) else
       _ = if why == state.trouble then Unit else log cfg.name (if why == "" then "recovered" else why);
-      (Accepted, if why == "" then {state | trouble = ""} else {state | trouble = why, reason = why, reasonAt = Clock.now Unit})
+      (Accepted, if why == "" then {state | trouble = ""} else {state | trouble = why, pendingFailure = True, reason = why, reasonAt = Clock.now Unit})
   | Why -> (Reason (if state.reason == "" then "no camera failure recorded" else state.reason), state)
   | Video epoch key record codec -> if epoch != state.epoch or not (fromSource from state) or state.viewers == Nil then (Refused, state) else
       _ = first cfg.name state; (Accepted, video key record codec (observed "" state))
@@ -137,31 +137,44 @@ managerStep cfg pool watcher me state =
       _ = TA.reply to reply;
       (True, next).
 manager cfg pool watcher me = _ = Sys.loop initial (managerStep cfg pool watcher me); Unit.
+# Publish only fixed messages. Transport details and adapter bodies are private.
+connectionProblem why = case why of
+    T.TimedOut -> "Timed out connecting to the printer camera. Check printer power and Wi-Fi."
+  | _ -> "Cannot reach the printer camera. Check its network address and camera port.".
+frameProblem why = case why of
+    T.TimedOut -> "No camera frame arrived within 10 seconds. Check the printer connection."
+  | T.EndOfStream -> "The printer closed the camera stream."
+  | T.Closed -> "The camera connection closed."
+  | T.Invalid detail -> if L.member detail ["invalid camera JPEG markers", "invalid camera header/limit", "camera frame exceeds limit"] then
+      "The printer sent an invalid camera frame." else "The camera service could not process a frame."
+  | _ -> "Failed to read the printer camera stream. Check the network connection.".
 worker cfg pool watcher manager epoch me =
   limit = budget 5000;
-  result = case OT.connectWith (T.watchWait watcher) limit pool cfg.host cfg.port 16384 of
-      OT.OpenFailed why -> Err why
+  reason = case OT.connectWith (T.watchWait watcher) limit pool cfg.host cfg.port 16384 of
+      OT.OpenFailed why -> connectionProblem why
     | OT.Opened tcp -> (case OT.upgrade limit cfg.peer (TLS.CaFile cfg.ca) TLS.TLS12 tcp of
-        OT.OpenFailed why -> Err why
+        OT.OpenFailed why -> (case why of
+            T.TimedOut -> "The secure camera connection timed out."
+          | _ -> "Camera TLS handshake failed. Check the printer certificate and host name.")
       | OT.Opened secure ->
           (sent, next) = OT.writeAll limit cfg.login secure;
           (case sent of
-              Err (why, _) -> _ = OT.close next; Err why
+              Err _ -> _ = OT.close next; "Could not send the camera login to the printer."
             | Ok _ ->
-                (_, terminal) = Sys.loop (True, next) (sourceStep manager epoch me cfg.maxFrame);
+                (failure, terminal) = Sys.loop ("", next) (sourceStep manager epoch me cfg.maxFrame);
                 _ = OT.close terminal;
-                Ok Unit));
-  why = case result of Err cause -> "could not open the camera stream: {failure cause}" | Ok _ -> "camera stream ended (read failed, bad frame or printer closed it)";
-  _ = ask me manager (Fault epoch why);
+                failure));
+  _ = ask me manager (Fault epoch reason);
   Unit.
 sourceStep manager epoch me maximum state =
   (_, conn) = state;
   (result, next) = F.readOwned (budget 10000) maximum conn;
   case result of
-    Err _ -> (False, (False, next))
+    Err why -> (False, (frameProblem why, next))
   | Ok bytes -> (case ask me manager (Observe epoch bytes) of
-      Ok Accepted -> (True, (True, next))
-    | _ -> (False, (False, next))).
+      Ok Accepted -> (True, ("", next))
+    | _ -> (False, ("The camera service could not publish the frame.", next))).
+
 # One request in flight per printer, shared by all viewers. Decoder failures
 # back off and retry while selected; old bytes are never republished as fresh.
 snapshotWorker cfg pool watcher manager epoch me =
@@ -177,7 +190,8 @@ snapshotWorker cfg pool watcher manager epoch me =
         wall = case H.header "x-camera-captured-at" response of O.Some value -> (case S.toInt value of Ok n -> n | _ -> 0) | _ -> 0;
         if wall <= 0 or wall > Clock.now Unit + 5 or Clock.now Unit - wall > 10 then "snapshot is stale or has no capture time" else
           _ = ask me manager (Captured epoch wall response.body); ""
-    | _ -> "snapshot decoder did not answer within {snapshotRequestMs / 1000} s";
+    | Err T.TimedOut -> "snapshot decoder did not answer within {snapshotRequestMs / 1000} s"
+    | Err _ -> "Cannot get a response from the local snapshot service. Check the camera adapter.";
     _ = ask me manager (Note epoch trouble);
     remaining = cfg.intervalMs - (now Unit - began);
     # The adapter coalesces frames for two seconds. A slow capture must not
