@@ -63,7 +63,7 @@ type ImportStamp = (String, FilePath, BS.ByteString, Bool)
 -- Changing the artifact format/meaning requires a new schema, even though a
 -- rebuilt executable normally also invalidates all entries through its identity.
 schema :: Int
-schema = 9 -- codata CoType declarations and productivity proof rules
+schema = 11 -- P3 codata handler continuations and guarded mutual producers
 
 fingerprint :: BS.ByteString -> Word64
 fingerprint = BS.foldl' (\h b -> (h `xor` fromIntegral b) * 0x100000001b3) 0xcbf29ce484222325

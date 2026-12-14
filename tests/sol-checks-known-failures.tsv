@@ -8,11 +8,7 @@ conformance:sol:actor-send-frozen-release	Unsupported on Sol: uses native ARC di
 conformance:sol:ask-old-shape	Sol missing prelude/import binding for typed actor `ask` (fails unbound instead of Reply unification).
 conformance:sol:ask-serve	Sol missing prelude/import binding for typed actor `ask`.
 conformance:sol:builtin-name-clash	Sol does not refuse redefinition of builtin prelude names at compile time.
-conformance:sol:eq-float-polymorphic	Sol does not refuse polymorphic `==` on float-holding structures at compile time.
 conformance:sol:int-exact-surface	Sol panics on float division by zero (1.0/0.0 or 0.0/0.0) inside Int.fromFloat coverage.
-conformance:sol:local-selected-recursion	Sol legacy desugarer drops locally selected recursive binding (`unknown symbol: loop`).
-conformance:sol:local-value-rebind	Sol legacy desugarer drops locally rebound helper (`unknown symbol: go`).
-conformance:sol:local-value-self	Sol does not refuse self-referential local value binding at compile time.
 conformance:sol:precond-fixed-width	Unsupported on Sol: I32 requires a native Base or Builtin target.
 conformance:sol:precond-length-index	Sol prelude missing `listLen` required by lowered length precondition guards.
 conformance:sol:precond-length-spellings	Sol prelude missing `listLen` required by lowered length precondition guards.

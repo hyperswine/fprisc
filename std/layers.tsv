@@ -13,6 +13,7 @@
 option	core
 order	core
 result	core
+codata	builtin	coinductive streams, colists, servers and finite consumers
 color	builtin	not in the 19 Nov map; placed by its imports
 decode	builtin
 effect	builtin	not in the 19 Nov map; placed by its imports

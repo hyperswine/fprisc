@@ -954,6 +954,9 @@ topNames t = case t of
       SUpd x us -> exprN x ++ concat [fs ++ exprN y | (fs, y) <- us]
       STup xs -> concatMap exprN xs
       SList xs -> concatMap exprN xs
+      SDelay x -> exprN x
+      SForce x -> exprN x
+      _ -> []
     stmtN st = case st of
       SBind n ns x -> n : ns ++ exprN x
       SBindPat p x -> patN p ++ exprN x

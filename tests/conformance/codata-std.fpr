@@ -1,0 +1,22 @@
+# P4: std/codata finite consumers, productive combinators and servers.
+
+C = use "std/codata".
+
+Request = Type (Get | Inc | Reset).
+
+counter : Int -> C.Server Request Int .
+counter n =
+  C.Await (fn req ->
+    next = case req of
+        Get -> n
+      | Inc -> n + 1
+      | Reset -> 0;
+    (next, delay (counter next))).
+
+main = (
+  print (C.take 4 (C.naturals 10));
+  print (C.take 4 (C.drop 2 (C.iterate (fn x -> x * 2) 1)));
+  print (C.take 3 (C.zipWithStream (fn a b -> a + b) (C.naturals 1) (C.repeat 10)));
+  print (C.foldTake 4 (fn acc x -> acc + x) 0 (C.naturals 1));
+  print (C.takeCoList 10 (C.serveRequests (counter 0) (C.fromList [Inc, Inc, Reset, Get, Inc])))
+).

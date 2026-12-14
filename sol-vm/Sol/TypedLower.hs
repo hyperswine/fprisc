@@ -19,7 +19,7 @@ import Control.Monad.State.Strict (StateT, evalStateT, lift, state)
 import Core.Identity (freshLocalName)
 import Core.Region.Flow (references)
 import Core.Syntax (Core (..), Name, Prog)
-import Core.Typed.Callback (CallbackMode (PreserveCallbacks))
+import Core.Typed.Callback (CallbackMode (PreserveCallbacks, SpecializeCallbacks))
 import Core.Typed.Close (ClosedFunction, closedCode, closedContracts, closedRoot)
 import Core.Typed.Erase (Layout (..), eraseFunctionWith)
 import Core.Typed.Pipeline
@@ -37,13 +37,12 @@ import Core.Typed.Walk (allBinders)
 import qualified Data.Map.Strict as M
 import qualified Data.Set as S
 import Frontend.Desugar.Typed
-  ( CheckedPlans,
-    selectCheckedUnit,
-    selectUnit,
+  ( SpecializedSource,
+    reachableSpecialized,
+    selectSpecialized,
     selectionProgram,
+    specializedArities,
   )
-import Frontend.Syntax (STop (TBind))
-import Infer.Result (InferenceResult, inferenceTops)
 import Sol.Lang (decodeProgStrings)
 
 solTypedPasses :: M.Map Name Int -> [TypedPass]
@@ -54,18 +53,21 @@ solTypedPasses halArities =
   ]
 
 lowerTypedSol ::
+  Bool ->
+  S.Set Name ->
   M.Map Name Int ->
   M.Map Name (Int, Int, Int) ->
   M.Map [Name] Int ->
-  InferenceResult ->
-  CheckedPlans ->
+  SpecializedSource ->
   Either String Prog
-lowerTypedSol halArities cons shapes result plans = do
-  let names = S.fromList [n | TBind n _ _ _ <- inferenceTops result]
-  unit <- selectCheckedUnit plans names
-  selection <- selectUnit S.empty unit
+lowerTypedSol specializeCallbacks runRoots halArities cons shapes specSource = do
+  let names
+        | S.null runRoots = M.keysSet (specializedArities specSource)
+        | otherwise = reachableSpecialized specSource runRoots
+  selection <- selectSpecialized S.empty specSource names
   let layouts = Layouts cons shapes M.empty
-  closed0 <- closeProgram PreserveCallbacks layouts (selectionProgram selection)
+      callbackMode = if specializeCallbacks then SpecializeCallbacks else PreserveCallbacks
+  closed0 <- closeProgram callbackMode layouts (selectionProgram selection)
   closed <- runTypedPasses (solTypedPasses halArities) closed0
   erased <- eraseClosedSol closed
   unless (all (noLambda . snd) (M.elems erased)) $

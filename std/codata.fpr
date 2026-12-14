@@ -1,0 +1,90 @@
+# std/codata.fpr -- Coinductive streams, colists, servers and finite consumers.
+#
+#   C = use "std/codata".
+#   C.take 3 (C.naturals 10)   # [10, 11, 12]
+#
+# Byte streams over files and sockets live in std/stream.fpr and stay separate.
+# Every producer here is verified productive without `unsafe`, and every finite
+# consumer carries an explicit termination `measure`.
+
+Stream a = CoType (CoCons a (Inf (Stream a))).
+CoList a = CoType (CoNil | CoListCons a (Inf (CoList a))).
+Server req res = CoType (Await (req -> (res, Inf (Server req res)))).
+
+# ---- observations ----------------------------------------------------------------
+
+head : Stream a -> a .
+head s = case s of CoCons x _ -> x.
+
+tail : Stream a -> Stream a .
+tail s = case s of CoCons _ xs -> force xs.
+
+# ---- productive producers --------------------------------------------------------
+
+repeat : a -> Stream a .
+repeat x = CoCons x (delay (repeat x)).
+
+iterate : (a -> a) -> a -> Stream a .
+iterate f x = CoCons x (delay (iterate f (f x))).
+
+naturals : Int -> Stream Int .
+naturals n = CoCons n (delay (naturals (n + 1))).
+
+mapStream : (a -> b) -> Stream a -> Stream b .
+mapStream f s = case s of
+  CoCons x xs -> CoCons (f x) (delay (mapStream f (force xs))).
+
+zipWithStream : (a -> b -> c) -> Stream a -> Stream b -> Stream c .
+zipWithStream f a b = case a of
+  CoCons x xs -> case b of
+    CoCons y ys -> CoCons (f x y) (delay (zipWithStream f (force xs) (force ys))).
+
+mapCoList : (a -> b) -> CoList a -> CoList b .
+mapCoList f xs = case xs of
+    CoNil -> CoNil
+  | CoListCons x rest -> CoListCons (f x) (delay (mapCoList f (force rest))).
+
+fromList : (xs : List a | measure xs) -> CoList a .
+fromList xs = case xs of
+    Nil -> CoNil
+  | x :: rest -> CoListCons x (delay (fromList rest)).
+
+serveRequests : Server req res -> CoList req -> CoList res .
+serveRequests server requests = case requests of
+    CoNil -> CoNil
+  | CoListCons request rest ->
+      case server of
+        Await handle ->
+          (reply, next) = handle request;
+          CoListCons reply (delay (serveRequests (force next) (force rest))).
+
+# ---- finite consumers ------------------------------------------------------------
+
+take : (n : Int | measure n) -> Stream a -> List a .
+take n s =
+  if n <= 0 then Nil
+  else case s of
+    CoCons x xs ->
+      x :: (if n == 1 then Nil else take (n - 1) (force xs)).
+
+drop : (n : Int | measure n) -> Stream a -> Stream a .
+drop n s =
+  if n <= 0 then s
+  else case s of
+    CoCons _ xs -> drop (n - 1) (force xs).
+
+takeCoList : (n : Int | measure n) -> CoList a -> List a .
+takeCoList n xs =
+  if n <= 0 then Nil
+  else case xs of
+      CoNil -> Nil
+    | CoListCons x rest ->
+        x :: (if n == 1 then Nil else takeCoList (n - 1) (force rest)).
+
+foldTake : (n : Int | measure n) -> (b -> a -> b) -> b -> Stream a -> b .
+foldTake n f acc s =
+  if n <= 0 then acc
+  else case s of
+    CoCons x xs ->
+      acc1 = f acc x;
+      if n == 1 then acc1 else foldTake (n - 1) f acc1 (force xs).

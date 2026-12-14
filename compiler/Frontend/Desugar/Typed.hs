@@ -4,7 +4,7 @@
 module Frontend.Desugar.Typed
   (CheckedPlans,prepareChecked,checkedNames,checkedDeclines,checkedCallArities,
    CheckedUnit,selectCheckedUnit,checkedUnitTops,checkedUnitNames,
-   SpecializedSource,specializeCheckedSource,specializedTops,specializedArities,checkedTransportCatalog,
+   SpecializedSource,specializeCheckedSource,specializedTops,specializedArities,reachableSpecialized,checkedTransportCatalog,
    SourceSelection,selectionProgram,selectionConstructors,selectUnit,selectSpecialized,selectClauses) where
 import Core.Identity
 import qualified Type.Syntax as Calling
@@ -63,6 +63,20 @@ specializedTops (SpecializedSource _ tops _ _) = tops
 
 specializedArities :: SpecializedSource -> M.Map String Int
 specializedArities (SpecializedSource _ _ typed _) = M.map (length . T.functionParameters) (Specialize.functions typed)
+
+reachableSpecialized :: SpecializedSource -> S.Set String -> S.Set String
+reachableSpecialized (SpecializedSource _ _ typed _) roots = go S.empty (S.toList (S.intersection roots available))
+  where
+    fns = Specialize.functions typed
+    available = M.keysSet fns
+    go seen [] = seen
+    go seen (n : rest)
+      | S.member n seen = go seen rest
+      | otherwise = case M.lookup n fns of
+          Nothing -> go seen rest
+          Just fn ->
+            let next = S.toList (Walk.referencedGlobals (T.functionBody fn) `S.intersection` available)
+             in go (S.insert n seen) (next ++ rest)
 
 -- The actual checked source of separately emitted imports, prior to layout or
 -- callback specialization. Neither signatures nor an absent fallback body

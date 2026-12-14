@@ -151,6 +151,7 @@ approvedLibraries =
     "std/cli.fpr",
     "std/clientcalc.fpr",
     "std/clock.fpr",
+    "std/codata.fpr",
     "std/color.fpr",
     "std/config.fpr",
     "std/crypto.fpr",

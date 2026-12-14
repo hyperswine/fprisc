@@ -1,0 +1,13 @@
+# P3 refusal: SCC with a guarded edge AND an unguarded subcycle must be rejected.
+
+Stream a = CoType (CoCons a (Inf (Stream a))).
+
+ping : Int -> Stream Int .
+ping n =
+  if n == 0 then pong (n + 1)
+  else CoCons n (delay (ping (n + 1))).
+
+pong : Int -> Stream Int .
+pong n = ping n.
+
+main = print 0.

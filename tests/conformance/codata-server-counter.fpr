@@ -1,0 +1,58 @@
+# P3: Server handler continuations, six counter replies, reset, empty input.
+
+CoList a = CoType (CoNil | CoListCons a (Inf (CoList a))).
+Request = Type (Get | Increment | Reset).
+Server req res = CoType (Await (req -> (res, Inf (Server req res)))).
+
+counter : Int -> Server Request Int .
+counter n =
+  Await (fn request ->
+    next = case request of
+        Get -> n
+      | Increment -> n + 1
+      | Reset -> 0;
+    (next, delay (counter next))).
+
+tracedCounter : Int -> Server Request Int .
+tracedCounter n =
+  Await (fn request ->
+    _ = print "handled";
+    next = case request of
+        Get -> n
+      | Increment -> n + 1
+      | Reset -> 0;
+    (next, delay (tracedCounter next))).
+
+serveRequests : Server req res -> CoList req -> CoList res .
+serveRequests server requests = case requests of
+    CoNil -> CoNil
+  | CoListCons request rest ->
+      case server of
+        Await handle ->
+          (reply, next) = handle request;
+          CoListCons reply (delay (serveRequests (force next) (force rest))).
+
+client : Unit -> CoList Request .
+client u = CoListCons Increment (delay (CoListCons Get (delay (client Unit)))).
+
+resetSeq : CoList Request .
+resetSeq =
+  CoListCons Increment (delay (
+    CoListCons Increment (delay (
+      CoListCons Reset (delay (
+        CoListCons Get (delay (
+          CoListCons Increment (delay CoNil))))))))).
+
+takeCoList : (n : Int | measure n) -> CoList a -> List a .
+takeCoList n xs =
+  if n <= 0 then Nil
+  else case xs of
+      CoNil -> Nil
+    | CoListCons x rest ->
+        x :: (if n == 1 then Nil else takeCoList (n - 1) (force rest)).
+
+main = (
+  print (takeCoList 6 (serveRequests (counter 0) (client Unit)));
+  print (takeCoList 10 (serveRequests (counter 0) resetSeq));
+  print (takeCoList 5 (serveRequests (tracedCounter 0) CoNil))
+).

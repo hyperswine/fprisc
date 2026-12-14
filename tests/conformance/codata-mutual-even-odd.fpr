@@ -1,0 +1,28 @@
+# P3: guarded mutually recursive producers (even/odd + direct forwarding).
+
+Stream a = CoType (CoCons a (Inf (Stream a))).
+
+evens : Int -> Stream Int .
+evens n = CoCons n (delay (odds (n + 1))).
+
+odds : Int -> Stream Int .
+odds n = CoCons (n * 10) (delay (evens (n + 1))).
+
+# Also verify unguarded forwarding edge into a guarded cycle:
+startAlt : Int -> Stream Int .
+startAlt n = stepAlt n.
+
+stepAlt : Int -> Stream Int .
+stepAlt n = CoCons n (delay (startAlt (n + 2))).
+
+take : (n : Int | measure n) -> Stream a -> List a .
+take n s =
+  if n <= 0 then Nil
+  else case s of
+    CoCons x xs ->
+      x :: (if n == 1 then Nil else take (n - 1) (force xs)).
+
+main = (
+  print (take 6 (evens 1));
+  print (take 4 (startAlt 0))
+).

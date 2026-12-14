@@ -38,7 +38,7 @@ import Data.Time.Clock.POSIX (getPOSIXTime)
 import Data.Word (Word8)
 import Core.Identity (Namespace (..))
 import qualified Diagnostic.Render as SourceDiagnostic
-import Frontend.Desugar.Typed (checkedDeclines, prepareChecked)
+import Frontend.Desugar.Typed (checkedDeclines, prepareChecked, specializeCheckedSource, specializedTops)
 import Frontend.Parser (immediateMarker)
 import GHC.IO.Encoding (setLocaleEncoding)
 import Infer (builtinLinShapes, builtinLinShapesFor)
@@ -823,7 +823,7 @@ compileScriptSession session report slicing mLibShapes path src ptopsAll0 utops 
   -- of the checker (the MVU view DSL's heterogeneous node records need a
   -- Node ADT to type — a gen_view design decision, tracked in README)
   envNoTypes <- (== Just "1") <$> lookupEnv "SOL_NOTYPES"
-  typedCore <- (== Just "1") <$> lookupEnv "SOL_TYPED_CORE"
+  typedCore <- (/= Just "0") <$> lookupEnv "SOL_TYPED_CORE"
   let pragmaNoTypes = any ("sol:notypes" `isPrefixOf`) (map (dropWhile (`elem` "# \t")) (take 20 (lines src)))
       noTypes = envNoTypes || pragmaNoTypes
       -- Give each script execution block one identity before inference (T3)
@@ -909,17 +909,25 @@ compileScriptSession session report slicing mLibShapes path src ptopsAll0 utops 
         Editor.types report notes
         pure (rewritten, inferredLinSigs, inferenceUses result, typedPayload)
 
-  (structErrs2, topsSpec) <- phase "specialize" $ pure (specialize sigs structs combined)
-  let allX = erasePSig topsSpec
-  showWidths <- (== Just "1") <$> lookupEnv "SOL_WIDTHS"
-  when showWidths $ do
-    diagnostic "=== NUMERIC WIDTHS (advisory) ==="
-    mapM_ diagnostic (widthReport allX)
+  (structErrs2, allX, specSource) <- phaseIO "specialize" $ case typedPayload of
+    Just (_, plans) -> case specializeCheckedSource plans of
+      Left errs -> pure (errs, [], Nothing)
+      Right src' -> do
+        tops' <- evaluate (force (specializedTops src'))
+        pure ([], tops', Just src')
+    Nothing -> do
+      let (errs, topsSpec) = specialize sigs structs combined
+      (errs', tops') <- evaluate (force (errs, erasePSig topsSpec))
+      pure (errs', tops', Nothing)
   unless (null structErrs2) $ do
     Editor.legacy report "sig-struct" structErrs2
     diagnostic "=== SIG/STRUCT: ERRORS ==="
     mapM_ (diagnostic . ("  * " ++)) structErrs2
     exitFailure
+  showWidths <- (== Just "1") <$> lookupEnv "SOL_WIDTHS"
+  when showWidths $ do
+    diagnostic "=== NUMERIC WIDTHS (advisory) ==="
+    mapM_ diagnostic (widthReport allX)
 
   -- Scripts already numbered statements before inference; REPL numbers here.
   let (tops, evalNames) = case session of
@@ -965,8 +973,10 @@ compileScriptSession session report slicing mLibShapes path src ptopsAll0 utops 
   -- inference: context-dependent record updates can fail only here.
   (cons, shapes) <- phase "layout" $ pure (collectCons tops, collectShapes (shapeSeed ptopsAll ++ libShapes ++ tops))
   -- The shared frontend stores UTF-8 bytes; the VM uses Chars.
-  prog <- phase "lower" $ case typedPayload of
-    Just (result, plans) -> case lowerTypedSol halArities cons shapes result plans of
+  noSpec <- (== Just "1") <$> lookupEnv "FPR_NO_SPEC"
+  let runRoots = S.fromList (evalNames ++ mainRoot)
+  prog <- phase "lower" $ case specSource of
+    Just src' -> case lowerTypedSol (not noSpec) runRoots halArities cons shapes src' of
       Right p -> pure p
       Left why -> do
         diagnostic "=== TYPED CORE: ERRORS ==="
@@ -974,8 +984,9 @@ compileScriptSession session report slicing mLibShapes path src ptopsAll0 utops 
         exitFailure
     Nothing ->
       pure (decodeProgStrings (fst (runState (compileTop tops >>= liftFix) (DEnv 0 cons shapes [] [] M.empty))))
-  noSpec <- (== Just "1") <$> lookupEnv "FPR_NO_SPEC"
-  let specialized = if noSpec then prog else specializeFunctions "sol" halArities prog
+  let specialized = case specSource of
+        Just _ -> prog
+        Nothing -> if noSpec then prog else specializeFunctions "sol" halArities prog
   bprog <- phase "bytecode" $ pure (compileProg halArities specialized)
 
   -- `>` statements run in file order. A script with no statements runs a
