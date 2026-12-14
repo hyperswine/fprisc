@@ -59,7 +59,7 @@ import Frontend.Normalize (fileFeatures)
 import qualified Sol.Digest as Digest
 import qualified Sol.Gpu as Gpu
 import qualified Sol.Hal as Hal
-import Sol.HandJIT (JitCtx, initJIT)
+import Sol.HandJIT (JitCtx, initJIT, reportJitStats)
 import Sol.Infer (builtinNames, inferResult, inferSession, solBuiltins)
 import Sol.Lang
 import Sol.Main.Imports
@@ -263,6 +263,7 @@ runFileWith report editor as0 = do
         then pure (const (pure False), const (pure ()), pure ())
         else prepareStageJournal path srcText stageLabels boundStages resumeMode redoKeys
     r <- try (phase "execute" $ endLinksOnAbort $ runTxLoopWithHooks shouldSkip onCommitted retryPolicy (takeDirectory path) scriptArgs dataFile journalFile consTV shapeNames bprog prog jc cons runList rt 0) :: IO (Either IOException ())
+    reportJitStats jc
     case r of
       -- a dry run finished no stage; what `Plan.record` noted is the plan
       Right () -> unless dryRun onAllDone >> dryRunPlan

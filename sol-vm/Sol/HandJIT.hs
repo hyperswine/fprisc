@@ -28,23 +28,25 @@
 -- (under qemu-user) executes the foreign blob on those inputs and
 -- compares.  tools/sol-hjit-a64-check.sh drives it.
 module Sol.HandJIT
-  ( JitCtx, initJIT, jitDebug,
+  ( JitCtx, initJIT, jitDebug, reportJitStats,
+    jitAddConvertNs, jitAddKernelNs, jitIncDecline, jitIncOverflow, jitStatsOn,
     compileScheme, compileVecScheme, compileVecMapR,
     runMapFilter, runFold, runVecMapFilter, runVecFold, runVecMapR,
     module Sol.JitCore,
   ) where
 
 import Sol.Diagnostic (diagnostic, verbose)
-import System.IO (hPutStr, stderr)
+import System.IO (hPutStr, hPutStrLn, stderr)
 import Control.Monad (forM_, when)
 import Data.IORef
 import Data.Int (Int64)
 import Data.List (nub)
 import qualified Data.Map.Strict as M
 import qualified Data.Set as S
-import Data.Word (Word8)
+import Data.Word (Word64, Word8)
 import Foreign.Marshal.Array (allocaArray, peekArray, withArray, withArrayLen)
 import Foreign.Ptr
+import GHC.Clock (getMonotonicTimeNSec)
 import Sol.AsmA64 (assembleA64)
 import Sol.AsmX64 (assembleX64)
 import Sol.JitCore
@@ -55,6 +57,7 @@ import System.IO (IOMode (..), hPutBuf, withBinaryFile)
 import System.IO.Unsafe (unsafePerformIO)
 import System.Info (arch)
 import Data.Time.Clock.POSIX (getPOSIXTime)
+import Text.Printf (printf)
 
 foreign import ccall unsafe "hj_alloc" c_hjAlloc :: Ptr Word8 -> Int -> IO (Ptr Word8)
 
@@ -62,14 +65,55 @@ foreign import ccall unsafe "hj_has_sse41" c_hjHasSse41 :: IO Int
 
 data Arch = X64 | A64 deriving (Eq, Show)
 
+data JitStats = JitStats
+  { jsCompiles :: !Int,
+    jsCalls :: !Int,
+    jsDeclines :: !Int,
+    jsOverflows :: !Int,
+    jsCompileNs :: !Word64,
+    jsConvertNs :: !Word64,
+    jsKernelNs :: !Word64
+  }
+
+emptyStats :: JitStats
+emptyStats = JitStats 0 0 0 0 0 0 0
+
 data JitCtx = JitCtx
   { jcArch :: Arch,
     jcCache :: IORef (M.Map (String, Name) (Int64, JTy, JTy)),
     jcMapR :: IORef (M.Map (String, Name) (Int64, Int, [JTy])),
     jcCount :: IORef Int,
     jcXcheck :: Maybe FilePath,
-    jcRun :: String -- per-process tag so cross-check dumps from concurrent runs never collide
+    jcRun :: String, -- per-process tag so cross-check dumps from concurrent runs never collide
+    jcStatsOn :: Bool,
+    jcStats :: IORef JitStats
   }
+
+jitStatsOn :: JitCtx -> Bool
+jitStatsOn = jcStatsOn
+
+jitAddCompileNs :: JitCtx -> Word64 -> IO ()
+jitAddCompileNs jc dt = when (jcStatsOn jc) $ modifyIORef' (jcStats jc) $ \s -> s {jsCompiles = jsCompiles s + 1, jsCompileNs = jsCompileNs s + dt}
+
+jitAddConvertNs :: JitCtx -> Word64 -> IO ()
+jitAddConvertNs jc dt = when (jcStatsOn jc) $ modifyIORef' (jcStats jc) $ \s -> s {jsConvertNs = jsConvertNs s + dt}
+
+jitAddKernelNs :: JitCtx -> Word64 -> IO ()
+jitAddKernelNs jc dt = when (jcStatsOn jc) $ modifyIORef' (jcStats jc) $ \s -> s {jsCalls = jsCalls s + 1, jsKernelNs = jsKernelNs s + dt}
+
+jitIncDecline :: JitCtx -> IO ()
+jitIncDecline jc = when (jcStatsOn jc) $ modifyIORef' (jcStats jc) $ \s -> s {jsDeclines = jsDeclines s + 1}
+
+jitIncOverflow :: JitCtx -> IO ()
+jitIncOverflow jc = when (jcStatsOn jc) $ modifyIORef' (jcStats jc) $ \s -> s {jsOverflows = jsOverflows s + 1}
+
+reportJitStats :: Maybe JitCtx -> IO ()
+reportJitStats Nothing = do
+  on <- (== Just "1") <$> lookupEnv "SOL_JIT_STATS"
+  when on $ hPutStrLn stderr "[sol jit-stats] compiles=0 calls=0 declines=0 overflows=0 compile_ms=0.000 convert_ms=0.000 kernel_ms=0.000"
+reportJitStats (Just jc) = when (jcStatsOn jc) $ do
+  s <- readIORef (jcStats jc)
+  hPutStrLn stderr (printf "[sol jit-stats] compiles=%d calls=%d declines=%d overflows=%d compile_ms=%.3f convert_ms=%.3f kernel_ms=%.3f" (jsCompiles s) (jsCalls s) (jsDeclines s) (jsOverflows s) (fromIntegral (jsCompileNs s) / 1e6 :: Double) (fromIntegral (jsConvertNs s) / 1e6 :: Double) (fromIntegral (jsKernelNs s) / 1e6 :: Double))
 
 jitDebug :: String -> IO ()
 jitDebug msg = do
@@ -79,9 +123,10 @@ jitDebug msg = do
 initJIT :: IO (Maybe JitCtx)
 initJIT = do
   x <- lookupEnv "SOL_HJIT_XCHECK"
+  statsOn <- (== Just "1") <$> lookupEnv "SOL_JIT_STATS"
   t <- getPOSIXTime
   let run = "r" ++ show (floor (t * 1000000) `mod` (1000000000 :: Integer))
-      mk a = Just <$> (JitCtx a <$> newIORef M.empty <*> newIORef M.empty <*> newIORef 0 <*> pure x <*> pure run)
+      mk a = Just <$> (JitCtx a <$> newIORef M.empty <*> newIORef M.empty <*> newIORef 0 <*> pure x <*> pure run <*> pure statsOn <*> newIORef emptyStats)
   case arch of
     "x86_64" -> do
       ok <- c_hjHasSse41
@@ -168,9 +213,11 @@ compileScheme jc prog scheme root elemTy accTy0 = do
                     le = LowerEnv sigs' closure (sym ++ "_") Nothing
                     fns = [lowerVariant le k (M.findWithDefault JI k sigs') | k <- allKeys]
                     unit = Unit (driverList sym scheme (mangleV (sym ++ "_") rootKey) accTy retTy : fns)
+                t0 <- if jcStatsOn jc then getMonotonicTimeNSec else pure 0
                 install jc sym 0 unit >>= \case
                   Nothing -> pure Nothing
                   Just addr -> do
+                    when (jcStatsOn jc) $ getMonotonicTimeNSec >>= \t1 -> jitAddCompileNs jc (t1 - t0)
                     verbose ("[jit] compiled " ++ scheme ++ "<" ++ root ++ "> elem=" ++ [tyChar elemTy] ++ (if isFold then " acc=" ++ [tyChar accTy] else "") ++ " (typed, fuel reified, hand-rolled " ++ archName (jcArch jc) ++ ")")
                     atomicModifyIORef' (jcCache jc) (\m -> (M.insert ckey (addr, accTy, retTy) m, ()))
                     pure (Just (addr, accTy, retTy))
@@ -226,9 +273,11 @@ compileVecScheme jc prog scheme root scalar colTys laySig exTys accTy0 = do
                       dualLab = sym ++ "_f"
                       dual = lowerDual le dualLab exPs exTys (fmap (,accTy) accP) elemP scalar colTys rootBody retTy
                       unit = Unit (driverVec sym scheme dualLab nEx accTy retTy : dual : fns)
+                  t0 <- if jcStatsOn jc then getMonotonicTimeNSec else pure 0
                   install jc sym (length colTys) unit >>= \case
                     Nothing -> pure Nothing
                     Just addr -> do
+                      when (jcStatsOn jc) $ getMonotonicTimeNSec >>= \t1 -> jitAddCompileNs jc (t1 - t0)
                       verbose ("[jit] compiled " ++ scheme ++ "<" ++ root ++ "> over SoA layout " ++ laySig ++ (if nEx > 0 then " + " ++ show nEx ++ " captured scalar(s)" else "") ++ " (typed dual, fuel reified, hand-rolled " ++ archName (jcArch jc) ++ ")")
                       atomicModifyIORef' (jcCache jc) (\m -> (M.insert ckey (addr, accTy, retTy) m, ()))
                       pure (Just (addr, accTy, retTy))
@@ -272,9 +321,11 @@ compileVecMapR jc prog root scalar colTys laySig exTys = do
                             labs = [sym ++ "_f" ++ show j | j <- [0 .. length fs - 1]]
                             duals = [lowerDual le lab exPs exTys Nothing elemP scalar colTys fb fty | (lab, fb, fty) <- zip3 labs fbodies ftys]
                             unit = Unit (driverVecMapR sym labs nEx : duals ++ fns)
+                        t0 <- if jcStatsOn jc then getMonotonicTimeNSec else pure 0
                         install jc sym (length colTys) unit >>= \case
                           Nothing -> pure Nothing
                           Just addr -> do
+                            when (jcStatsOn jc) $ getMonotonicTimeNSec >>= \t1 -> jitAddCompileNs jc (t1 - t0)
                             verbose ("[jit] compiled vecmapr<" ++ root ++ "> " ++ show (length ftys) ++ " field dual(s) over " ++ laySig ++ (if nEx > 0 then " + " ++ show nEx ++ " captured scalar(s)" else "") ++ " (native SoA construction, hand-rolled " ++ archName (jcArch jc) ++ ")")
                             let hit = (addr, tid, ftys)
                             atomicModifyIORef' (jcMapR jc) (\m -> (M.insert ckey hit m, ()))

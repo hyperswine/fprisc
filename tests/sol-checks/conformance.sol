@@ -2,53 +2,113 @@
 # clause of the v1.0 semantics and core spec, in tests/conformance/.
 #
 #   NAME.fpr        the program; its first line names the clause it tests
-#   NAME.expected   the exact standard output of a run
+#   NAME.expected   the exact standard output bytes of a run
 #   NAME.exit       optional: the expected exit code of the run (default 0)
 #   NAME.refused    instead of .expected: the program must NOT compile, and the
 #                   compiler's output must contain this file's text
-#   NAME.warned     optional: the build must warn with this file's text; a case
-#                   without one must build with no refutable-binding warning
+#   NAME.warned     optional: the compile must warn with this file's text; a
+#                   case without one must compile with no refutable-binding warning
 #
-# Each program is built once with ./fpr (in parallel) and run one at a time.
-# Native posix only for now; running the same cases under Sol is the next step
-# (core spec Q6). A clause that the compiler does not meet yet is a row
-# "conformance:NAME" in tests/sol-checks-known-failures.tsv: the check fails if
-# such a case starts passing, so fixing a defect means deleting its row.
+# Enumerates the same cases once for native POSIX and Sol (T1). Each refusal
+# requires a compile-time failure (`fpr build` / `fpr sol --check`), never a
+# runtime failure. Recorded mismatches live in tests/sol-checks-known-failures.tsv
+# as `conformance:native:NAME` or `conformance:sol:NAME`; the check fails on any
+# new difference or stale exception.
 H = use "helpers".
 stemOf suffix p = if Str.endsWith suffix p then [Str.slice p 0 (Str.len p - Str.len suffix)] else [].
 conformanceCases dir = List.concat (List.map (stemOf ".fpr") (ls dir)).
-buildJob root dir work name = (name, ["{root}/fpr","build","{dir}/{name}.fpr","-o","{work}/{name}"], root,
-  [("FPR_HOME",root),("FPR_PATH",root),("XDG_CACHE_HOME","{work}/cache")], 900000).
 tail n s = if Str.len s > n then Str.slice s (Str.len s - n) (Str.len s) else s.
-fail name why = _ = print "FAIL {name}: {why}"; [name].
-pass name = _ = print "PASS {name}"; [].
-refusedCase name want code out err = all = "{out}{err}";
-  if code == 0 then fail name "compiled, but the clause says it must be refused"
-  else if Str.contains want all then pass name
-  else fail name "refused, but the diagnostic lacks \"{want}\":\n{tail 1500 all}".
-runCase : unsafe String -> String -> String -> List (String, Int, String, String) -> String -> List String.
-runCase root dir work builds name =
-  (b, bcode, bout, berr) = (case List.filter (fn r -> (n, c, o, e) = r; n == name) builds of r :: _ -> r | [] -> (name, -1, "", "no build"));
+fail key why = _ = print "FAIL {key}: {why}"; [key].
+pass key = _ = print "PASS {key}"; [].
+lookupResult name rows = case List.filter (fn r -> (n, _, _, _) = r; n == name) rows of
+    r :: _ -> r
+  | [] -> (name, -1, "", "no result").
+lookupBytes name rows = case List.filter (fn r -> (n, _, _, _) = r; n == name) rows of
+    r :: _ -> r
+  | [] -> (name, -1, Bytes.empty Unit, "no result").
+
+refusedCase key want code out err = all = "{out}{err}";
+  if code == 0 then fail key "compiled, but the clause says it must be refused"
+  else if Str.contains want all then pass key
+  else fail key "refused, but the diagnostic lacks \"{want}\":\n{tail 1500 all}".
+
+checkWarnings key dir name bout berr =
+  all = "{bout}{berr}";
+  if H.isFile "{dir}/{name}.warned" then
+    wantWarn = Str.trim (readPath "{dir}/{name}.warned");
+    if Str.contains wantWarn all then []
+    else fail key "compiled, but without the warning \"{wantWarn}\"\n{tail 1500 berr}"
+  else if Str.contains "refutable pattern in a binding" all then
+    fail key "unexpected refutable-binding warning\n{tail 1500 berr}"
+  else [].
+
+checkRunOutput key dir name code out err =
+  wantExit = if H.isFile "{dir}/{name}.exit" then parseInt (Str.trim (readPath "{dir}/{name}.exit")) else 0;
+  want = unwrap (readBytes "{dir}/{name}.expected");
+  if code != wantExit then fail key "exit {code}, want {wantExit}\n--- stdout\n{tail 1500 (H.text out)}\n--- stderr\n{tail 1500 err}"
+  else if out != want then fail key "stdout bytes differ\n--- want\n{tail 800 (H.text want)}\n--- got\n{tail 800 (H.text out)}"
+  else pass key.
+
+nativeBuildJob root dir work name =
+  (name, ["{root}/fpr","build","{dir}/{name}.fpr","-o","{work}/{name}"], root,
+   [("FPR_HOME",root),("FPR_PATH",root),("XDG_CACHE_HOME","{work}/cache-native")], 900000).
+
+solCheckJob root dir work name =
+  (name, ["{root}/fpr","sol","--check","{dir}/{name}.fpr"], work,
+   [("FPR_HOME",root),("FPR_PATH",root),("XDG_CACHE_HOME","{work}/cache-sol"),("SOL_STATE_DIR","{work}/state-check")], 120000).
+
+solRunJob root dir work name =
+  (name, ["{root}/fpr","sol","{dir}/{name}.fpr"], work,
+   [("FPR_HOME",root),("FPR_PATH",root),("XDG_CACHE_HOME","{work}/cache-sol"),("SOL_STATE_DIR","{work}/state-{name}")], 120000).
+
+runNativeCase : unsafe String -> String -> String -> List (String, Int, String, String) -> String -> List String.
+runNativeCase root dir work builds name =
+  key = "native:{name}";
+  (_, bcode, bout, berr) = lookupResult name builds;
   refusal = "{dir}/{name}.refused";
-  if H.isFile refusal then refusedCase name (Str.trim (readPath refusal)) bcode bout berr
-  else if bcode != 0 then fail name "build failed: exit {bcode}\n{tail 1500 bout}{tail 1500 berr}"
-  else if H.isFile "{dir}/{name}.warned" and not (Str.contains (Str.trim (readPath "{dir}/{name}.warned")) "{bout}{berr}")
-    then fail name "built, but without the warning \"{Str.trim (readPath "{dir}/{name}.warned")}\"\n{tail 1500 berr}"
-  else if not (H.isFile "{dir}/{name}.warned") and Str.contains "refutable pattern in a binding" "{bout}{berr}"
-    then fail name "unexpected refutable-binding warning\n{tail 1500 berr}"
+  if H.isFile refusal then refusedCase key (Str.trim (readPath refusal)) bcode bout berr
+  else if bcode != 0 then fail key "build failed: exit {bcode}\n{tail 1500 bout}{tail 1500 berr}"
   else
-    results = H.parallel 1 [(name, ["{work}/{name}"], work, [("FPR_HOME",root)], 120000)];
-    (l, code, out, err) = (case results of [r] -> r | _ -> error "no result");
-    wantExit = if H.isFile "{dir}/{name}.exit" then parseInt (Str.trim (readPath "{dir}/{name}.exit")) else 0;
-    want = readPath "{dir}/{name}.expected";
-    if code != wantExit then fail name "exit {code}, want {wantExit}\n--- stdout\n{tail 1500 out}\n--- stderr\n{tail 1500 err}"
-    else if out != want then fail name "stdout differs\n--- want\n{want}--- got\n{out}"
-    else pass name.
+    warnFail = checkWarnings key dir name bout berr;
+    if warnFail != [] then warnFail
+    else
+      results = H.parallelBytes 1 [(name, ["{work}/{name}"], work, [("FPR_HOME",root)], 120000)];
+      (_, code, out, err) = lookupBytes name results;
+      checkRunOutput key dir name code out err.
+
+shouldRunSol dir checks name =
+  if H.isFile "{dir}/{name}.refused" then False
+  else
+    (_, ccode, cout, cerr) = lookupResult name checks;
+    if ccode != 0 then False
+    else if H.isFile "{dir}/{name}.warned" then Str.contains (Str.trim (readPath "{dir}/{name}.warned")) "{cout}{cerr}"
+    else not (Str.contains "refutable pattern in a binding" "{cout}{cerr}").
+
+runSolCase : String -> String -> List (String, Int, String, String) -> List (String, Int, Bytes, String) -> String -> List String.
+runSolCase dir work checks runs name =
+  key = "sol:{name}";
+  (_, ccode, cout, cerr) = lookupResult name checks;
+  refusal = "{dir}/{name}.refused";
+  if H.isFile refusal then refusedCase key (Str.trim (readPath refusal)) ccode cout cerr
+  else if ccode != 0 then fail key "sol --check failed: exit {ccode}\n{tail 1500 cout}{tail 1500 cerr}"
+  else
+    warnFail = checkWarnings key dir name cout cerr;
+    if warnFail != [] then warnFail
+    else
+      (_, code, out, err) = lookupBytes name runs;
+      checkRunOutput key dir name code out err.
+
 main : unsafe Unit -> Unit.
 main u = root = H.root Unit; dir = "{root}/tests/conformance"; work = tempDir "fpr-conformance";
   names = conformanceCases dir;
-  builds = H.parallel (H.cpus Unit) (List.map (buildJob root dir work) names);
-  failed = List.concat (List.map (runCase root dir work builds) names);
-  _ = print "conformance: {List.len names} cases, {List.len failed} failed";
+  cpus = H.cpus Unit;
+  nativeBuilds = H.parallel cpus (List.map (nativeBuildJob root dir work) names);
+  nativeFailed = List.concat (List.map (runNativeCase root dir work nativeBuilds) names);
+  solChecks = H.parallel cpus (List.map (solCheckJob root dir work) names);
+  solRunnable = List.filter (shouldRunSol dir solChecks) names;
+  solRuns = H.parallelBytes cpus (List.map (solRunJob root dir work) solRunnable);
+  solFailed = List.concat (List.map (runSolCase dir work solChecks solRuns) names);
+  failed = List.append nativeFailed solFailed;
+  _ = print "conformance: {List.len names} cases; native failed {List.len nativeFailed}, sol failed {List.len solFailed}";
   H.settle "conformance" root failed.
 >! main Unit.

@@ -14,18 +14,21 @@ text b = case Utf8.decode b of Ok s -> s | Err _ -> "<non-UTF-8 output>".
 launch (label, argv, cwd, env, millis) = stage = ProcessSpec argv cwd env "" 0;
   pipe = PipelineSpec [stage] (PipeBytes (Bytes.empty Unit)) (PipeCapture 16777216) (PipeCapture 16777216) millis PipeFail;
   case Proc.start pipe of Ok job -> (label, Ok job) | Err why -> (label, Err "{why}").
-finishJob (label, started) = case started of
-  Err why -> (label, -1, "", why)
+finishJobBytes (label, started) = case started of
+  Err why -> (label, -1, Bytes.empty Unit, why)
 | Ok job -> (case Proc.wait job of
-    Ok (PipelineResult code _ out errs) -> (label, code, text out, Str.join "" (List.map text errs))
-  | Err why -> (label, -1, "", "{why}")).
-pool : unsafe Int -> List (String, List String, String, List (String, String), Int) -> List (String, Result ProcessJob String) -> List (String, Int, String, String) -> List (String, Int, String, String).
-pool slots pending active done = case pending of
-  job :: rest -> if slots > 0 then pool (slots - 1) rest (List.append active [launch job]) done
-    else (case active of first :: others -> pool 1 pending others (finishJob first :: done) | [] -> error "empty pool")
-| [] -> List.append (List.rev done) (List.map finishJob active).
+    Ok (PipelineResult code _ out errs) -> (label, code, out, Str.join "" (List.map text errs))
+  | Err why -> (label, -1, Bytes.empty Unit, "{why}")).
+finishJob (label, started) = (l, code, out, err) = finishJobBytes (label, started); (l, code, text out, err).
+poolBytes : unsafe Int -> List (String, List String, String, List (String, String), Int) -> List (String, Result ProcessJob String) -> List (String, Int, Bytes, String) -> List (String, Int, Bytes, String).
+poolBytes slots pending active done = case pending of
+  job :: rest -> if slots > 0 then poolBytes (slots - 1) rest (List.append active [launch job]) done
+    else (case active of first :: others -> poolBytes 1 pending others (finishJobBytes first :: done) | [] -> error "empty pool")
+| [] -> List.append (List.rev done) (List.map finishJobBytes active).
+parallelBytes : unsafe Int -> List (String, List String, String, List (String, String), Int) -> List (String, Int, Bytes, String).
+parallelBytes slots jobs = poolBytes slots jobs [] [].
 parallel : unsafe Int -> List (String, List String, String, List (String, String), Int) -> List (String, Int, String, String).
-parallel slots jobs = pool slots jobs [] [].
+parallel slots jobs = List.map (fn r -> (l, c, o, e) = r; (l, c, text o, e)) (parallelBytes slots jobs).
 # Known failures inside one check: rows "<check>:<item>" in tests/sol-checks-known-failures.tsv.
 knownItems check root = prefix = "{check}:"; List.concat (List.map (fn row -> case Str.split 9 row of
     key :: _ -> if Str.startsWith prefix key then [Str.slice key (Str.len prefix) (Str.len key)] else []

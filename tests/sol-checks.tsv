@@ -11,6 +11,7 @@ cost	600	tests/sol-checks/cost.sol	push
 result-sizes	600	tests/sol-checks/result-sizes.sol	push
 std-contracts	900	tests/sol-checks/std-contracts.sol	push
 conformance	600	tests/sol-checks/conformance.sol	push
+sol-lowering-differential	600	tests/sol-checks/sol-lowering-differential.sol	push
 statements	300	tests/sol-checks/statements.sol	push
 bundle-hash-effects	60	tests/sol-checks/bundle-hash-effects.sol	push
 bundle-identity-effects	60	tests/sol-checks/bundle-identity-effects.sol	push

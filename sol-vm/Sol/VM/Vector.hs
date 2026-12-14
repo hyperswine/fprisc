@@ -6,17 +6,20 @@
 
 module Sol.VM.Vector where
 
+import Control.Exception (evaluate)
 import Control.Monad (foldM, forM_, when)
 import qualified Data.Array as A
 import Data.IORef
 import Data.Int (Int64)
 import qualified Data.Map.Strict as M
+import Data.Maybe (isNothing)
 import Data.Word (Word8)
 import Foreign.ForeignPtr (mallocForeignPtrArray, withForeignPtr)
 import Foreign.Marshal.Alloc (alloca)
 import Foreign.Marshal.Array (peekArray)
 import Foreign.Ptr (Ptr)
 import Foreign.Storable (peek, peekElemOff, poke, pokeElemOff)
+import GHC.Clock (getMonotonicTimeNSec)
 import GHC.Float (castDoubleToWord64, castWord64ToDouble)
 import Sol.Bytecode (ArithOp (..), BProg)
 import Sol.Diagnostic
@@ -158,30 +161,45 @@ schemeCallWith vh name args = case (name, args) of
       | otherwise = viaJit' scheme f xs macc fallback
     b2d' = castWord64ToDouble . fromIntegral
     viaJit' scheme f xs macc fallback =
-      case (vhJit vh, unappliedFn f, toTyped xs) of
-        (Just jc, Just g, Just (ety, bits))
-          | length bits >= jitThreshold,
-            Just aty0 <- accTyOf macc,
-            -- map/filter over MIXED lists bail: the promoted elements lose
-            -- which ones the interpreter would keep as exact VInts
-            not (ety == JW && scheme /= "foldl") ->
-              compileScheme jc (vhCore vh) scheme g ety aty0 >>= \case
-                Nothing -> fallback -- not jittable: interpreter's job
-                Just (addr, accTy, retTy) -> do
-                  res <- withFuelCellWith vh $ \pfuel ->
-                    if scheme == "foldl"
-                      then do
-                        let Just a0 = macc
-                        bitsVal retTy <$> runFold addr pfuel (valBits accTy a0) bits
-                      else do
-                        (_, out) <- runMapFilter addr pfuel bits
-                        let outTy = if scheme == "map" then retTy else ety
-                        pure (foldr (\x acc -> VData listT 1 [bitsVal outTy x, acc]) (VData listT 0 []) out)
-                  case res of
-                    Just v -> pure v
-                    Nothing -> do
-                      verbose ("[jit] " ++ scheme ++ "<" ++ g ++ "> overflowed i64; falling back to interpreter")
-                      fallback
+      case (vhJit vh, unappliedFn f) of
+        (Just jc, Just g) -> do
+          tc0 <- if jitStatsOn jc then getMonotonicTimeNSec else pure 0
+          mtyped <- evaluate (toTyped xs)
+          let mlen = fmap (length . snd) mtyped
+          _ <- evaluate mlen
+          when (jitStatsOn jc) $ getMonotonicTimeNSec >>= \tc1 -> jitAddConvertNs jc (tc1 - tc0)
+          case mtyped of
+            Just (ety, bits)
+              | length bits >= jitThreshold,
+                Just aty0 <- accTyOf macc,
+                -- map/filter over MIXED lists bail: the promoted elements lose
+                -- which ones the interpreter would keep as exact VInts
+                not (ety == JW && scheme /= "foldl") ->
+                  compileScheme jc (vhCore vh) scheme g ety aty0 >>= \case
+                    Nothing -> jitIncDecline jc >> fallback -- not jittable: interpreter's job
+                    Just (addr, accTy, retTy) -> do
+                      res <- withFuelCellWith vh $ \pfuel ->
+                        if scheme == "foldl"
+                          then do
+                            let Just a0 = macc
+                            tk0 <- if jitStatsOn jc then getMonotonicTimeNSec else pure 0
+                            r <- runFold addr pfuel (valBits accTy a0) bits
+                            when (jitStatsOn jc) $ getMonotonicTimeNSec >>= \tk1 -> jitAddKernelNs jc (tk1 - tk0)
+                            pure (bitsVal retTy r)
+                          else do
+                            tk0 <- if jitStatsOn jc then getMonotonicTimeNSec else pure 0
+                            (_, out) <- runMapFilter addr pfuel bits
+                            when (jitStatsOn jc) $ getMonotonicTimeNSec >>= \tk1 -> jitAddKernelNs jc (tk1 - tk0)
+                            let outTy = if scheme == "map" then retTy else ety
+                            pure (foldr (\x acc -> VData listT 1 [bitsVal outTy x, acc]) (VData listT 0 []) out)
+                      case res of
+                        Just v -> pure v
+                        Nothing -> do
+                          jitIncOverflow jc
+                          verbose ("[jit] " ++ scheme ++ "<" ++ g ++ "> overflowed i64; falling back to interpreter")
+                          fallback
+            Just (_, bits) | length bits >= jitThreshold -> jitIncDecline jc >> fallback
+            _ -> fallback
         _ -> fallback
 
     unappliedFn (VPap g [] _) | M.member g (vhProg vh) = Just g
@@ -591,9 +609,10 @@ vecSchemeWith vh scheme f macc r = do
     _ -> pure Nothing
   jitted <- case gpu of
    Just v -> pure (Just v)
-   Nothing -> case (vhJit vh, jitCallableWith (vhCore vh) scheme f, layoutInfo st, accTyOf macc) of
-    (Just jc, Just (g, extras), Just (scalar, ks, sig), Just aty0)
-      | n >= jitThreshold ->
+   Nothing -> case vhJit vh of
+    Just jc | n >= jitThreshold ->
+      case (jitCallableWith (vhCore vh) scheme f, layoutInfo st, accTyOf macc) of
+        (Just (g, extras), Just (scalar, ks, sig), Just aty0) ->
           compileVecScheme jc (vhCore vh) scheme g scalar (map kindTy ks) sig (map snd extras) aty0 >>= \case
             -- a map whose helper RETURNS a record has no scalar dual;
             -- try the multi-output vecmapr path (native SoA
@@ -601,22 +620,44 @@ vecSchemeWith vh scheme f macc r = do
             Nothing
               | scheme == "vecmap" ->
                   compileVecMapR jc (vhCore vh) g scalar (map kindTy ks) sig (map snd extras) >>= \case
-                    Nothing -> pure Nothing
-                    Just (addr, tid, ftys) -> withColPtrs st $ \cols -> withFuelCellWith vh $ \pfuel ->
-                      vecFromColsM n tid [if t == JI then KInt else KNum | t <- ftys] $ \outs ->
-                        runVecMapR addr pfuel (map fst extras) cols n outs
-            Nothing -> pure Nothing
-            Just (addr, accTy, retTy) -> withColPtrs st $ \cols -> withFuelCellWith vh $ \pfuel ->
-              case scheme of
-                "vecfold" -> do
-                  let Just a0 = macc
-                  bitsVal retTy <$> runVecFold addr pfuel (map fst extras) cols n (valBits accTy a0)
-                "vecmap" -> do
-                  (_, out) <- runVecMapFilter addr pfuel (map fst extras) cols n
-                  if retTy == JI then vecFromInts out else vecFromNums (map b2d out)
-                _ -> do
-                  (_, idxs) <- runVecMapFilter addr pfuel (map fst extras) cols n
-                  gatherRows r (map fromIntegral idxs)
+                    Nothing -> jitIncDecline jc >> pure Nothing
+                    Just (addr, tid, ftys) -> do
+                      res <- withColPtrs st $ \cols -> withFuelCellWith vh $ \pfuel ->
+                        vecFromColsM n tid [if t == JI then KInt else KNum | t <- ftys] $ \outs -> do
+                          tk0 <- if jitStatsOn jc then getMonotonicTimeNSec else pure 0
+                          runVecMapR addr pfuel (map fst extras) cols n outs
+                          when (jitStatsOn jc) $ getMonotonicTimeNSec >>= \tk1 -> jitAddKernelNs jc (tk1 - tk0)
+                      when (isNothing res) (jitIncOverflow jc)
+                      pure res
+            Nothing -> jitIncDecline jc >> pure Nothing
+            Just (addr, accTy, retTy) -> do
+              res <- withColPtrs st $ \cols -> withFuelCellWith vh $ \pfuel ->
+                case scheme of
+                  "vecfold" -> do
+                    let Just a0 = macc
+                    tk0 <- if jitStatsOn jc then getMonotonicTimeNSec else pure 0
+                    rv <- runVecFold addr pfuel (map fst extras) cols n (valBits accTy a0)
+                    when (jitStatsOn jc) $ getMonotonicTimeNSec >>= \tk1 -> jitAddKernelNs jc (tk1 - tk0)
+                    pure (bitsVal retTy rv)
+                  "vecmap" -> do
+                    tk0 <- if jitStatsOn jc then getMonotonicTimeNSec else pure 0
+                    (_, out) <- runVecMapFilter addr pfuel (map fst extras) cols n
+                    tk1 <- if jitStatsOn jc then getMonotonicTimeNSec else pure 0
+                    when (jitStatsOn jc) $ jitAddKernelNs jc (tk1 - tk0)
+                    v <- if retTy == JI then vecFromInts out else vecFromNums (map b2d out)
+                    when (jitStatsOn jc) $ getMonotonicTimeNSec >>= \tc1 -> jitAddConvertNs jc (tc1 - tk1)
+                    pure v
+                  _ -> do
+                    tk0 <- if jitStatsOn jc then getMonotonicTimeNSec else pure 0
+                    (_, idxs) <- runVecMapFilter addr pfuel (map fst extras) cols n
+                    tk1 <- if jitStatsOn jc then getMonotonicTimeNSec else pure 0
+                    when (jitStatsOn jc) $ jitAddKernelNs jc (tk1 - tk0)
+                    v <- gatherRows r (map fromIntegral idxs)
+                    when (jitStatsOn jc) $ getMonotonicTimeNSec >>= \tc1 -> jitAddConvertNs jc (tc1 - tk1)
+                    pure v
+              when (isNothing res) (jitIncOverflow jc)
+              pure res
+        _ -> jitIncDecline jc >> pure Nothing
     _ -> pure Nothing
   case jitted of
     Just v -> finish v

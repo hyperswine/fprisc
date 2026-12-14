@@ -3,3 +3,38 @@
 sol-lib-hidden-unsafe:config:effects-trust	No-trust mode rejects std/list's two trusted-pure contracts before the safety pass; normal trust still must compile.
 sol-lib-hidden-unsafe:live:effects-trust	No-trust mode rejects std/list's two trusted-pure contracts before the safety pass; normal trust still must compile.
 sol-lib-hidden-unsafe:project:effects-trust	No-trust mode rejects std/list's two trusted-pure contracts before the safety pass; normal trust still must compile.
+# Conformance suite (T1): Sol backend mismatches recorded by backend and reason.
+conformance:sol:actor-send-frozen-release	Unsupported on Sol: uses native ARC diagnostic Debug.arcLive; Sol has no ARC.
+conformance:sol:ask-old-shape	Sol missing prelude/import binding for typed actor `ask` (fails unbound instead of Reply unification).
+conformance:sol:ask-serve	Sol missing prelude/import binding for typed actor `ask`.
+conformance:sol:builtin-name-clash	Sol does not refuse redefinition of builtin prelude names at compile time.
+conformance:sol:eq-float-polymorphic	Sol does not refuse polymorphic `==` on float-holding structures at compile time.
+conformance:sol:int-exact-surface	Sol panics on float division by zero (1.0/0.0 or 0.0/0.0) inside Int.fromFloat coverage.
+conformance:sol:local-selected-recursion	Sol legacy desugarer drops locally selected recursive binding (`unknown symbol: loop`).
+conformance:sol:local-value-rebind	Sol legacy desugarer drops locally rebound helper (`unknown symbol: go`).
+conformance:sol:local-value-self	Sol does not refuse self-referential local value binding at compile time.
+conformance:sol:precond-fixed-width	Unsupported on Sol: I32 requires a native Base or Builtin target.
+conformance:sol:precond-length-index	Sol prelude missing `listLen` required by lowered length precondition guards.
+conformance:sol:precond-length-spellings	Sol prelude missing `listLen` required by lowered length precondition guards.
+conformance:sol:precond-refined-alias	Sol prelude missing `listLen` required by lowered length precondition guards.
+conformance:sol:precond-refined-field	Sol prelude missing `listLen` required by lowered length precondition guards.
+conformance:sol:precond-refined-result	Sol prelude missing `listLen` required by lowered length precondition guards.
+conformance:sol:precond-require	Sol prelude missing `listLen` required by lowered length precondition guards.
+conformance:sol:prelude-name-clash	Sol does not refuse redefinition of prelude function names in all shapes.
+conformance:sol:prelude-struct-ctor-clash	Sol does not refuse redefinition of prelude struct/constructor names.
+conformance:sol:print-bytes	Sol Val.render formats Bytes as `<bytes N>` instead of native `BytesOf ...`.
+conformance:sol:print-constructors	Sol Val.render omits parentheses around negative constructor arguments inside nested values.
+conformance:sol:print-float-fields	Sol Val.render omits parentheses around negative float fields and prints full Double precision for F32 fields.
+conformance:sol:print-floats	Sol panics with division by zero on IEEE float `1.0 / 0.0` instead of producing Inf/NaN.
+conformance:sol:print-lists	Sol Val.render omits parentheses around negative constructor arguments inside lists (`Some -1`).
+conformance:sol:print-opaque	Sol Val.render prints `<fn name/arity>` and raw actor/handle formatting instead of native `<fn>`.
+conformance:sol:print-option-result	Sol Val.render omits parentheses around nested constructors and negative arguments (`Some Some x`, `Some -1`).
+conformance:sol:print-records	Sol Val.render prints records with per-run type IDs (`<tid.arity ...>`) instead of field names.
+conformance:sol:print-scalars	Unsupported on Sol: fixed-width `I64.truncN` primitive is native-only.
+conformance:sol:print-too-long	Unsupported on Sol: Sol has no native print output buffer cap (exits 0 instead of 1).
+conformance:sol:print-tuples	Sol Val.render formats wide tuples (>8) with raw type IDs (`<tid.0 ...>`).
+conformance:sol:record-name-across-modules	Sol module splicing fails to unify cross-module refined alias `M.NonZero` with `Int`.
+conformance:sol:reply-in-state	Sol module splicing prefixes diagnostic name as `'T.serveEach'` instead of `'serveEach'`.
+conformance:sol:reply-once	Sol missing prelude/import binding for typed actor `ask`.
+conformance:sol:unknown-type	Sol reports unification error instead of `unknown type Strng` diagnostic.
+conformance:sol:vector-pipeline-captures	Sol missing `Vector.Lin.iota` primitive.
