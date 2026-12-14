@@ -8,6 +8,19 @@ If you installed an older `jasen.fpr-lang` VSIX, disable or uninstall it before
 installing this extension. The publisher ID changed because `jasen` is unavailable
 to this publisher account; existing installations do not automatically migrate.
 
+## File icons
+
+The extension supplies a nested frame for FP-RISC and a two-star orbit for Sol.
+Your current file-icon theme stays in control: these are fallback icons for
+themes that use language icons and do not already map the file. In particular,
+VS Code's default Seti theme has its own icon for the `.sol` extension.
+
+To see both marks, open **Preferences: File Icon Theme** in the Command Palette
+and select **FP-RISC and Sol (Monochrome)**. This optional theme follows the
+file's detected language, uses generic icons for other files, and does not
+change language associations. Files detected as Solidity do not get the Sol
+icon.
+
 ## Version 0.9.8: compiler-selected definitions and actor signatures
 
 The native and Sol editor reports now include each import's source, spec,

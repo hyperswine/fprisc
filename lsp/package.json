@@ -2,6 +2,7 @@
   "name": "fpr-lang",
   "displayName": "FP-RISC (fpr + sol)",
   "description": "FP-RISC and Sol language support: compiler diagnostics on save, syntax highlighting, source-generated API hovers, completions, outlines, semantic tokens, and cross-module navigation.",
+  "icon": "icons/extension.png",
   "version": "0.9.8",
   "publisher": "hyperswine",
   "repository": {
@@ -34,7 +35,11 @@
         "extensions": [
           ".fpr"
         ],
-        "configuration": "./language-configuration.json"
+        "configuration": "./language-configuration.json",
+        "icon": {
+          "light": "./icons/fpr-light.svg",
+          "dark": "./icons/fpr-dark.svg"
+        }
       },
       {
         "id": "sol",
@@ -45,7 +50,11 @@
         "extensions": [
           ".sol"
         ],
-        "configuration": "./language-configuration.json"
+        "configuration": "./language-configuration.json",
+        "icon": {
+          "light": "./icons/sol-light.svg",
+          "dark": "./icons/sol-dark.svg"
+        }
       }
     ],
     "grammars": [
@@ -120,6 +129,13 @@
       {
         "command": "fpr.showToolchain",
         "title": "FP-RISC: Show Active Toolchain"
+      }
+    ],
+    "iconThemes": [
+      {
+        "id": "fprisc-monochrome",
+        "label": "FP-RISC and Sol (Monochrome)",
+        "path": "./icons/file-icon-theme.json"
       }
     ]
   },
