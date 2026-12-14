@@ -35,6 +35,10 @@ module Sol.HandJIT
     module Sol.JitCore,
   ) where
 
+import qualified Codegen.Dump as IRDump
+import qualified Codegen.IR as IR
+import Codegen.Simplify (simplifySolProgram)
+import Codegen.SolJit (SolTarget (..), assembleSolProgram)
 import Sol.Diagnostic (diagnostic, verbose)
 import System.IO (hPutStr, hPutStrLn, stderr)
 import Control.Monad (forM_, when)
@@ -51,6 +55,7 @@ import Sol.AsmA64 (assembleA64)
 import Sol.AsmX64 (assembleX64)
 import Sol.JitCore
 import Sol.JitIR
+import Sol.JitSSA (buildListProgram, buildVecMapRProgram, buildVecProgram)
 import Sol.Lang (Core (..), Name, Prog)
 import System.Environment (lookupEnv)
 import System.IO (IOMode (..), hPutBuf, withBinaryFile)
@@ -80,6 +85,7 @@ emptyStats = JitStats 0 0 0 0 0 0 0
 
 data JitCtx = JitCtx
   { jcArch :: Arch,
+    jcUseSSA :: Bool,
     jcCache :: IORef (M.Map (String, Name) (Int64, JTy, JTy)),
     jcMapR :: IORef (M.Map (String, Name) (Int64, Int, [JTy])),
     jcCount :: IORef Int,
@@ -124,9 +130,10 @@ initJIT :: IO (Maybe JitCtx)
 initJIT = do
   x <- lookupEnv "SOL_HJIT_XCHECK"
   statsOn <- (== Just "1") <$> lookupEnv "SOL_JIT_STATS"
+  useSSA <- (/= Just "0") <$> lookupEnv "SOL_JIT_SSA"
   t <- getPOSIXTime
   let run = "r" ++ show (floor (t * 1000000) `mod` (1000000000 :: Integer))
-      mk a = Just <$> (JitCtx a <$> newIORef M.empty <*> newIORef M.empty <*> newIORef 0 <*> pure x <*> pure run <*> pure statsOn <*> newIORef emptyStats)
+      mk a = Just <$> (JitCtx a useSSA <$> newIORef M.empty <*> newIORef M.empty <*> newIORef 0 <*> pure x <*> pure run <*> pure statsOn <*> newIORef emptyStats)
   case arch of
     "x86_64" -> do
       ok <- c_hjHasSse41
@@ -138,8 +145,8 @@ initJIT = do
 
 -- ---- install: assemble, map executable, remember the symbol ----------------
 
--- address -> (symbol, unit) for the cross-check dumps
-symTable :: IORef (M.Map Int64 (String, Unit, Int))
+-- address -> (symbol, nCols) for the cross-check dumps
+symTable :: IORef (M.Map Int64 (String, Int))
 symTable = unsafePerformIO (newIORef M.empty)
 {-# NOINLINE symTable #-}
 
@@ -147,24 +154,56 @@ assembleFor :: Arch -> Unit -> [Word8]
 assembleFor X64 = assembleX64
 assembleFor A64 = assembleA64
 
+solTargetFor :: Arch -> SolTarget
+solTargetFor X64 = SolX64
+solTargetFor A64 = SolA64
+
 archName :: Arch -> String
 archName X64 = "x86-64"
 archName A64 = "a64"
+
+otherArch :: Arch -> Arch
+otherArch X64 = A64
+otherArch A64 = X64
+
+cachePrefix :: JitCtx -> String
+cachePrefix jc =
+  (if jcUseSSA jc then "SolJitIR:v" ++ show IR.irVersion else "KIR")
+    ++ ":"
+    ++ archName (jcArch jc)
+    ++ "|"
 
 install :: JitCtx -> String -> Int -> Unit -> IO (Maybe Int64)
 install jc sym nCols unit = do
   dump <- lookupEnv "SOL_HJIT_DUMP"
   when (dump == Just "1") (hPutStr stderr (showUnit unit))
   let bytes = assembleFor (jcArch jc) unit
+  installBytes jc sym nCols bytes (assembleFor (otherArch (jcArch jc)) unit)
+
+installSSA :: JitCtx -> String -> Int -> IR.Program -> IO (Maybe Int64)
+installSSA jc sym nCols prog0 =
+  case simplifySolProgram prog0 of
+    Left err -> jitDebug ("[jit-debug] SSA simplify failed: " ++ err) >> pure Nothing
+    Right (optProg, _) -> do
+      dump <- lookupEnv "SOL_HJIT_DUMP"
+      when (dump == Just "1") (hPutStr stderr (concatMap IRDump.dumpFn (M.elems optProg)))
+      case assembleSolProgram (solTargetFor (jcArch jc)) sym optProg of
+        Left err -> jitDebug ("[jit-debug] SSA codegen failed: " ++ err) >> pure Nothing
+        Right bytes -> do
+          let otherBytes = either (const []) id (assembleSolProgram (solTargetFor (otherArch (jcArch jc))) sym optProg)
+          installBytes jc sym nCols bytes otherBytes
+
+installBytes :: JitCtx -> String -> Int -> [Word8] -> [Word8] -> IO (Maybe Int64)
+installBytes jc sym nCols bytes otherBytes = do
   p <- withArray bytes $ \pb -> c_hjAlloc pb (length bytes)
   let a = fromIntegral (ptrToIntPtr p)
   if a == 0
     then pure Nothing
     else do
-      modifyIORef' symTable (M.insert a (sym, unit, nCols))
+      modifyIORef' symTable (M.insert a (sym, nCols))
       forM_ (jcXcheck jc) $ \dir -> do
-        let other = if jcArch jc == X64 then A64 else X64
-        writeWords (dir ++ "/" ++ sym ++ "." ++ archName other ++ ".bin") (assembleFor other unit)
+        let other = otherArch (jcArch jc)
+        writeWords (dir ++ "/" ++ sym ++ "." ++ archName other ++ ".bin") otherBytes
         writeWords (dir ++ "/" ++ sym ++ "." ++ archName (jcArch jc) ++ ".bin") bytes
       pure (Just a)
   where
@@ -179,10 +218,23 @@ freshSym jc = do
 
 compileScheme :: JitCtx -> Prog -> String -> Name -> JTy -> JTy -> IO (Maybe (Int64, JTy, JTy))
 compileScheme jc prog scheme root elemTy accTy0 = do
-  let ckey = (scheme ++ "|" ++ [tyChar elemTy] ++ "|" ++ [tyChar accTy0], root)
+  let ckey = (cachePrefix jc ++ scheme ++ "|" ++ [tyChar elemTy] ++ "|" ++ [tyChar accTy0], root)
   cache <- readIORef (jcCache jc)
   case M.lookup ckey cache of
     Just hit -> pure (Just hit)
+    Nothing | jcUseSSA jc -> do
+      sym <- freshSym jc
+      t0 <- if jcStatsOn jc then getMonotonicTimeNSec else pure 0
+      case buildListProgram sym prog scheme root elemTy accTy0 of
+        Left err -> jitDebug ("[jit-debug] " ++ err) >> pure Nothing
+        Right (_, irProg, accTy, retTy) ->
+          installSSA jc sym 0 irProg >>= \case
+            Nothing -> pure Nothing
+            Just addr -> do
+              when (jcStatsOn jc) $ getMonotonicTimeNSec >>= \t1 -> jitAddCompileNs jc (t1 - t0)
+              verbose ("[jit] compiled " ++ scheme ++ "<" ++ root ++ "> elem=" ++ [tyChar elemTy] ++ (if scheme == "foldl" then " acc=" ++ [tyChar accTy] else "") ++ " (shared SSA " ++ archName (jcArch jc) ++ ")")
+              atomicModifyIORef' (jcCache jc) (\m -> (M.insert ckey (addr, accTy, retTy) m, ()))
+              pure (Just (addr, accTy, retTy))
     Nothing -> case fmap prepClosure (gatherFns prog root) >>= checkAll of
       Nothing -> pure Nothing
       Just closure -> do
@@ -226,10 +278,23 @@ compileScheme jc prog scheme root elemTy accTy0 = do
 
 compileVecScheme :: JitCtx -> Prog -> String -> Name -> Bool -> [JTy] -> String -> [JTy] -> JTy -> IO (Maybe (Int64, JTy, JTy))
 compileVecScheme jc prog scheme root scalar colTys laySig exTys accTy0 = do
-  let ckey = (scheme ++ "|" ++ laySig ++ "|" ++ map tyChar exTys ++ "|" ++ [tyChar accTy0], root)
+  let ckey = (cachePrefix jc ++ scheme ++ "|" ++ laySig ++ "|" ++ map tyChar exTys ++ "|" ++ [tyChar accTy0], root)
   cache <- readIORef (jcCache jc)
   case M.lookup ckey cache of
     Just hit -> pure (Just hit)
+    Nothing | jcUseSSA jc -> do
+      sym <- freshSym jc
+      t0 <- if jcStatsOn jc then getMonotonicTimeNSec else pure 0
+      case buildVecProgram sym prog scheme root scalar colTys exTys accTy0 of
+        Left err -> jitDebug ("[jit-debug] " ++ err) >> pure Nothing
+        Right (_, irProg, accTy, retTy) ->
+          installSSA jc sym (length colTys) irProg >>= \case
+            Nothing -> pure Nothing
+            Just addr -> do
+              when (jcStatsOn jc) $ getMonotonicTimeNSec >>= \t1 -> jitAddCompileNs jc (t1 - t0)
+              verbose ("[jit] compiled " ++ scheme ++ "<" ++ root ++ "> over SoA layout " ++ laySig ++ (if not (null exTys) then " + " ++ show (length exTys) ++ " captured scalar(s)" else "") ++ " (shared SSA " ++ archName (jcArch jc) ++ ")")
+              atomicModifyIORef' (jcCache jc) (\m -> (M.insert ckey (addr, accTy, retTy) m, ()))
+              pure (Just (addr, accTy, retTy))
     Nothing -> case fmap prepClosure (gatherFns prog root) of
       Nothing -> jitDebug ("[jit-debug] " ++ root ++ ": gather failed (call outside prog?)") >> pure Nothing
       Just closure -> do
@@ -285,10 +350,24 @@ compileVecScheme jc prog scheme root scalar colTys laySig exTys accTy0 = do
 -- record-returning map: one typed dual per field, native SoA construction
 compileVecMapR :: JitCtx -> Prog -> Name -> Bool -> [JTy] -> String -> [JTy] -> IO (Maybe (Int64, Int, [JTy]))
 compileVecMapR jc prog root scalar colTys laySig exTys = do
-  let ckey = ("vecmapr|" ++ laySig ++ "|" ++ map tyChar exTys, root)
+  let ckey = (cachePrefix jc ++ "vecmapr|" ++ laySig ++ "|" ++ map tyChar exTys, root)
   cache <- readIORef (jcMapR jc)
   case M.lookup ckey cache of
     Just hit -> pure (Just hit)
+    Nothing | jcUseSSA jc -> do
+      sym <- freshSym jc
+      t0 <- if jcStatsOn jc then getMonotonicTimeNSec else pure 0
+      case buildVecMapRProgram sym prog root scalar colTys exTys of
+        Left err -> jitDebug ("[jit-debug] " ++ err) >> pure Nothing
+        Right (_, irProg, tid, ftys) ->
+          installSSA jc sym (length colTys) irProg >>= \case
+            Nothing -> pure Nothing
+            Just addr -> do
+              when (jcStatsOn jc) $ getMonotonicTimeNSec >>= \t1 -> jitAddCompileNs jc (t1 - t0)
+              verbose ("[jit] compiled vecmapr<" ++ root ++ "> " ++ show (length ftys) ++ " field dual(s) over " ++ laySig ++ (if not (null exTys) then " + " ++ show (length exTys) ++ " captured scalar(s)" else "") ++ " (shared SSA " ++ archName (jcArch jc) ++ ")")
+              let hit = (addr, tid, ftys)
+              atomicModifyIORef' (jcMapR jc) (\m -> (M.insert ckey hit m, ()))
+              pure (Just hit)
     Nothing -> case fmap prepClosure (gatherFns prog root) of
       Nothing -> pure Nothing
       Just closure -> do
@@ -422,7 +501,7 @@ colsFor addr cols n = do
   dir <- readIORef xcheckDir
   tbl <- readIORef symTable
   case (dir, M.lookup addr tbl) of
-    (Just _, Just (_, _, nc)) -> do
+    (Just _, Just (_, nc)) -> do
       ps <- peekArray nc cols
       mapM (\p -> if p == nullPtr then pure (replicate n 0) else peekArray n p) ps
     _ -> pure []
@@ -432,7 +511,7 @@ xcheck addr kind extras colsIn n acc0 expected = do
   dir <- readIORef xcheckDir
   forM_ dir $ \d -> do
     tbl <- readIORef symTable
-    forM_ (M.lookup addr tbl) $ \(sym, _, _) -> do
+    forM_ (M.lookup addr tbl) $ \(sym, _) -> do
       k <- atomicModifyIORef' caseSeq (\c -> (c + 1, c))
       let ws = [0x484A4954, fromIntegral kind, n, fromIntegral (length extras), fromIntegral (length colsIn), fromIntegral (length expected), acc0]
               ++ extras ++ concat colsIn ++ expected

@@ -27,11 +27,14 @@
 -- results, traps and event order are unchanged by construction and are
 -- checked to be so: tests/TypedIR.hs runs both programs on the fixtures,
 -- and FPR_TYPED_IR's eval report runs both and errors on a difference.
-module Codegen.Simplify (Options(..),defaultOptions,policyOptions,simplifyFn,simplifyProgram,simplifyFnWith,simplifyProgramWith,simplifySummary,simplifySummaries,passes,passesWith) where
+module Codegen.Simplify (Options(..),defaultOptions,policyOptions,simplifyFn,simplifyProgram,simplifyFnWith,simplifyProgramWith,simplifySummary,simplifySummaries,passes,passesWith,simplifySolFn,simplifySolProgram,solPasses) where
 
 import Codegen.IR
 import Core.Syntax (isAssumption)
-import Data.List (mapAccumL)
+import Data.Bits ((.&.))
+import Data.Int (Int64)
+import Data.List (foldl', mapAccumL)
+import GHC.Float (castDoubleToWord64, castWord64ToDouble)
 import Codegen.ControlFlow (Flow,walkBlocks,cyclicGroups,successors,edgeCounts,dominators,predecessors,reachable)
 import Codegen.StringScan (versionScanWith)
 import Codegen.Summary
@@ -43,9 +46,8 @@ import Codegen.LoopOptimize (moveInvariants, moveInvariantsWith, moveViewsWith, 
 import Codegen.Policy (Policy (..), Profile (..), RegisterBudget, policyWidth)
 import Codegen.Pressure (clobbersRegisters)
 import Codegen.Target.Common (immediateNullary)
-import Codegen.Verify (verifyFnWith)
+import Codegen.Verify (verifyFnWith, verifyFnProfileWith)
 import Codegen.Dump (dumpFn)
-import Data.List (foldl')
 import qualified Data.Map.Strict as M
 import qualified Data.Set as S
 
@@ -451,6 +453,22 @@ dropPhantomLoopRegions summaries =
         OStackCheck -> False
         OHartCell {} -> False
         ORegionRoom {} -> False
+        OConstRaw64 {} -> False
+        OConstF64 {} -> False
+        OSolArith {} -> False
+        OSolArithU {} -> False
+        ORawCmp {} -> False
+        OF64Bin {} -> False
+        OF64Unary {} -> False
+        OF64Cmp {} -> False
+        OF64FromRaw64 {} -> False
+        ORaw64FromF64 {} -> False
+        ORaw64OfPred {} -> False
+        OPredOfRaw64 {} -> False
+        OLoadIdx {} -> False
+        OStoreIdx {} -> False
+        OSolFuelTick -> False
+        OSolTrap -> False
       termAllocates s = \case
         TTailCall c _ -> not (calleeKind c == Local && S.member (calleeName c) s)
         TRet {} -> False
@@ -814,6 +832,9 @@ crossShareable = \case
   OTagTest {} -> True; OVariantTest {} -> True; OVariantOf {} -> True
   OAddress {} -> True; OIndex {} -> True; OIndexByte {} -> True; OVectorView {} -> True
   OArithU {} -> True; OArithFits {} -> True; OBit {} -> True; OCmp {} -> True
+  OSolArithU {} -> True; ORawCmp {} -> True; OF64Bin {} -> True; OF64Unary {} -> True
+  OF64Cmp {} -> True; OF64FromRaw64 {} -> True; ORaw64FromF64 {} -> True
+  ORaw64OfPred {} -> True; OPredOfRaw64 {} -> True
   _ -> False
 
 -- Single-use F64/F32 arithmetic within a block becomes a tree, including
@@ -985,3 +1006,186 @@ hoistVariantDispatch summary
                   claimed' = S.union claimed (S.fromList (map fst chainBlocks))
                in (nextV', claimed', M.union (M.fromList chainBlocks) acc)
       | otherwise = st
+
+-- ===========================================================================
+-- Shared SSA optimization pipeline for the SolJitIR profile (Phase 5: J3)
+-- ===========================================================================
+-- Every pass preserves exact Sol fallback reasons, poison ordering (including
+-- dead trapping operations), and fuel-charge ordering, and is verified with
+-- `verifyFnProfileWith SolJitIR`.
+
+solPasses :: [(String, Summary -> Fn)]
+solPasses =
+  [ ("sol-fold-conversions", cleanAfter solFoldConversions)
+  , ("sol-fold-constants", cleanAfter solFoldConstants)
+  , ("sol-discharge-checks", cleanAfter solDischargeChecks)
+  , ("forward-empty-blocks", forwardEmptyBlocks . summaryFn)
+  , ("forward-single-valued-parameters", forwardSingleValued)
+  , ("share-pure-in-block", cleanAfter (sharePureInBlock . summaryFn))
+  , ("share-pure-across-blocks", cleanAfter (sharePureAcrossBlocksWith True))
+  , ("sol-fold-conversions-2", cleanAfter solFoldConversions)
+  , ("drop-dead-pure", dropDeadPureWith)
+  ]
+  where
+    cleanAfter pass summary = dropDeadPureWith (after pass summary)
+
+simplifySolFn :: Program -> Fn -> Either String (Fn, Int)
+simplifySolFn program fn0 = do
+  (s, removed) <- go False (summarize fn0) solPasses
+  pure (summaryFn s, removed)
+  where
+    size f = sum (map (length . bInstrs) (fnBlocks f))
+    verify = verifyFnProfileWith SolJitIR program
+    go _ s [] = Right (s, size fn0 - size (summaryFn s))
+    go verified s ((name, pass) : rest) =
+      let f = summaryFn s
+          f' = pass s
+          s' = carry s f'
+       in if verified && f' == f
+            then go True s rest
+            else case verify s' of
+              Left err -> Left ("simplifySol " ++ name ++ " on " ++ fnName f ++ ": " ++ err
+                                 ++ "\n-- before " ++ name ++ ":\n" ++ dumpFn f ++ "-- after:\n" ++ dumpFn f')
+              Right () -> go True s' rest
+
+simplifySolProgram :: Program -> Either String (Program, M.Map Name Int)
+simplifySolProgram program = do
+  results <- traverse (simplifySolFn program) program
+  pure (M.map fst results, M.filter (> 0) (M.map snd results))
+
+-- Fold SolJitIR pred/raw64 round-trips, algebraic identities that cannot
+-- overflow Int64, and constant conditional branches.
+solFoldConversions :: Summary -> Fn
+solFoldConversions summary =
+  let fn = summaryFn summary
+      defs = instructionDefs summary
+      isRaw k v = M.lookup v defs == Just (OConstRaw64 k)
+      sub = M.fromList
+        [ (v, u)
+        | (v, op) <- M.toList defs
+        , Just u <- [case op of
+            OPredOfRaw64 w | Just (ORaw64OfPred p) <- M.lookup w defs -> Just p
+            ORawCmp Ne w z | isRaw 0 z, Just (ORaw64OfPred p) <- M.lookup w defs -> Just p
+            ORawCmp Ne z w | isRaw 0 z, Just (ORaw64OfPred p) <- M.lookup w defs -> Just p
+            OSolArith Add x z | isRaw 0 z -> Just x
+            OSolArith Add z x | isRaw 0 z -> Just x
+            OSolArith Sub x z | isRaw 0 z -> Just x
+            OSolArith Mul x o | isRaw 1 o -> Just x
+            OSolArith Mul o x | isRaw 1 o -> Just x
+            OSolArithU Add x z | isRaw 0 z -> Just x
+            OSolArithU Add z x | isRaw 0 z -> Just x
+            OSolArithU Sub x z | isRaw 0 z -> Just x
+            OSolArithU Mul x o | isRaw 1 o -> Just x
+            OSolArithU Mul o x | isRaw 1 o -> Just x
+            _ -> Nothing]
+        ]
+      fn1 = substitute sub fn
+      defs1 = instructionDefs (if M.null sub then summary else carry summary fn1)
+      constPred p = case M.lookup p defs1 of
+        Just (OPredOfRaw64 w) | Just (OConstRaw64 k) <- M.lookup w defs1 -> Just (k /= 0)
+        Just (ORawCmp cc a b)
+          | Just (OConstRaw64 x) <- M.lookup a defs1
+          , Just (OConstRaw64 y) <- M.lookup b defs1 -> Just (solCmpConst cc x y)
+        Just (ONot q) -> not <$> constPred q
+        _ -> Nothing
+      changed = M.fromList
+        [ (bId b, if yes then TBr t as else TBr e bs)
+        | b <- fnBlocks fn1
+        , TCondBr p t as e bs <- [bTerm b]
+        , Just yes <- [constPred p] ]
+      fn2 = fn1 {fnBlocks = [b {bTerm = M.findWithDefault (bTerm b) (bId b) changed} | b <- fnBlocks fn1]}
+   in if M.null changed then fn1 else pruneUnreachable (carry summary fn2)
+  where
+    solCmpConst cc x y = case cc of
+      Lt -> x < y; Le -> x <= y; Gt -> x > y; Ge -> x >= y; Eq -> x == y; Ne -> x /= y
+
+-- Fold SolJitIR constant arithmetic ONLY when guaranteed not to overflow or
+-- divide by zero (so trapping constant expressions keep their runtime poison).
+solFoldConstants :: Summary -> Fn
+solFoldConstants summary = fn {fnBlocks = map blk (fnBlocks fn)}
+  where
+    fn = summaryFn summary
+    defs = instructionDefs summary
+    rawLit v = case M.lookup v defs of Just (OConstRaw64 k) -> Just k; _ -> Nothing
+    f64Lit v = case M.lookup v defs of Just (OConstF64 w) -> Just w; _ -> Nothing
+    lo = toInteger (minBound :: Int64)
+    hi = toInteger (maxBound :: Int64)
+    safeRaw op a b = case op of
+      Add -> fit (toInteger a + toInteger b)
+      Sub -> fit (toInteger a - toInteger b)
+      Mul -> fit (toInteger a * toInteger b)
+      Div | b == 0 || (a == minBound && b == -1) -> Nothing
+          | otherwise -> Just (a `div` b)
+      where fit r = if r >= lo && r <= hi then Just (fromIntegral r) else Nothing
+    blk b = b {bInstrs = map instr (bInstrs b)}
+    instr i = case i of
+      Instr d@(Just (_, TRaw W64)) (OSolArith op a b)
+        | Just x <- rawLit a, Just y <- rawLit b, Just r <- safeRaw op x y ->
+            Instr d (OConstRaw64 r)
+      Instr d@(Just (_, TRaw W64)) (OSolArithU op a b)
+        | Just x <- rawLit a, Just y <- rawLit b, Just r <- safeRaw op x y ->
+            Instr d (OConstRaw64 r)
+      Instr d@(Just (_, TF64)) (OF64FromRaw64 a)
+        | Just x <- rawLit a ->
+            Instr d (OConstF64 (castDoubleToWord64 (fromIntegral x :: Double)))
+      Instr d@(Just (_, TF64)) (OF64Bin op a b)
+        | op /= FSqrt, Just x <- f64Lit a, Just y <- f64Lit b ->
+            let dx = castWord64ToDouble x; dy = castWord64ToDouble y
+                r = case op of FAdd -> dx + dy; FSub -> dx - dy; FMul -> dx * dy; FDiv -> dx / dy; FSqrt -> sqrt dx
+             in Instr d (OConstF64 (castDoubleToWord64 r))
+      _ -> i
+
+-- Discharge checked OSolArith -> OSolArithU when proven safe:
+--   1. Literal divisor k /= 0 && k /= -1 (floored div cannot overflow Int64).
+--   2. Power-of-two remainder pattern: q = x / 2^k => q * 2^k and x - q * 2^k cannot overflow.
+--   3. Guarded upper bound: in blocks dominated by the true arm of `ORawCmp Lt i n`
+--      (single-predecessor guard), `i < n <= Int64.maxBound`, so `i + 1` cannot overflow.
+solDischargeChecks :: Summary -> Fn
+solDischargeChecks summary = fn {fnBlocks = map blk (fnBlocks fn)}
+  where
+    fn = summaryFn summary
+    defs = instructionDefs summary
+    flow = summaryFlow summary
+    doms = dominators flow
+    inc = edgeCounts flow
+    rawLit v = case M.lookup v defs of Just (OConstRaw64 k) -> Just k; _ -> Nothing
+    safeDiv d = d /= 0 && d /= (-1)
+    isPow2 :: Int64 -> Bool
+    isPow2 d = d > 0 && (d .&. (d - 1)) == 0
+    pow2Quot v = case M.lookup v defs of
+      Just (OSolArith Div x b) | Just d <- rawLit b, isPow2 d -> Just (x, d)
+      Just (OSolArithU Div x b) | Just d <- rawLit b, isPow2 d -> Just (x, d)
+      _ -> Nothing
+    pow2Prod v = case M.lookup v defs of
+      Just (OSolArith Mul l r) -> matchP l r
+      Just (OSolArithU Mul l r) -> matchP l r
+      _ -> Nothing
+      where
+        matchP l r = case (pow2Quot l, rawLit r, pow2Quot r, rawLit l) of
+          (Just (x, d), Just d', _, _) | d == d' -> Just x
+          (_, _, Just (x, d), Just d') | d == d' -> Just x
+          _ -> Nothing
+    -- Map block -> set of VIds proven strictly less than Int64.maxBound on entry
+    guardLtBlocks :: M.Map BId (S.Set VId)
+    guardLtBlocks = M.fromListWith S.union
+      [ (tBid, S.singleton a)
+      | b <- fnBlocks fn
+      , TCondBr p tBid _ _ _ <- [bTerm b]
+      , M.lookup tBid inc == Just 1
+      , Just (ORawCmp Lt a _) <- [M.lookup p defs] ]
+    ltMaxIn bid =
+      S.unions [M.findWithDefault S.empty d guardLtBlocks | d <- S.toList (M.findWithDefault S.empty bid doms)]
+    blk b =
+      let bounded = ltMaxIn (bId b)
+          instr i = case i of
+            Instr d@(Just _) (OSolArith Div x y) | Just k <- rawLit y, safeDiv k ->
+              Instr d (OSolArithU Div x y)
+            Instr d@(Just (v, _)) (OSolArith Mul l r) | Just _ <- pow2Prod v ->
+              Instr d (OSolArithU Mul l r)
+            Instr d@(Just _) (OSolArith Sub x p) | Just x' <- pow2Prod p, x' == x ->
+              Instr d (OSolArithU Sub x p)
+            Instr d@(Just _) (OSolArith Add x y)
+              | (S.member x bounded && rawLit y == Just 1) || (S.member y bounded && rawLit x == Just 1) ->
+                  Instr d (OSolArithU Add x y)
+            _ -> i
+       in b {bInstrs = map instr (bInstrs b)}

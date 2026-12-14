@@ -56,6 +56,9 @@ data Insn
   | -- | add\/sub xD, xN, #imm12 (0..4095); Rd=Rn=31 is the sp-adjust form
     AddXImm12 Reg Reg Int
   | SubXImm12 Reg Reg Int
+  | -- | add\/sub xD, xN, xM (unshifted, non-flag-setting)
+    AddXRegX Reg Reg Reg
+  | SubXRegX Reg Reg Reg
   | -- | adds\/subs xD, xN, xM (flag-setting, unshifted)
     AddSXRegX Reg Reg Reg
   | SubSXRegX Reg Reg Reg
@@ -99,9 +102,15 @@ data Insn
     -- (the operand-stack push is StrPreX r 31 (-16), pop LdrPostX r 31 16)
     StrPreX Reg Reg Int
   | LdrPostX Reg Reg Int
-  | -- | fmov between general and SIMD registers
+  | -- | ldr\/str dT, [xN, #imm12*8] and [xN, xM, lsl #3]
+    LdrDImm12 Reg Reg Int
+  | StrDImm12 Reg Reg Int
+  | LdrDScale3 Reg Reg Reg
+  | StrDRegScale3 Reg Reg Reg
+  | -- | fmov between general and SIMD registers (and d-to-d)
     FmovDX Reg Reg -- fmov dD, xN
   | FmovXD Reg Reg -- fmov xD, dN
+  | FmovDD Reg Reg -- fmov dD, dN
   | -- | conversions and f64 unary: Dd from\/to Xn \/ Dn
     ScvtfXD Reg Reg
   | FcvtzsXD Reg Reg
@@ -136,6 +145,8 @@ encode insn = case insn of
   SubXImm12 d n imm
     | bad12 imm -> range insn
     | otherwise -> Right (0xD1000000 .|. imm12F imm .|. reg (n * 32) .|. reg d)
+  AddXRegX d n m -> Right (0x8B000000 .|. reg (m * 65536) .|. reg (n * 32) .|. reg d)
+  SubXRegX d n m -> Right (0xCB000000 .|. reg (m * 65536) .|. reg (n * 32) .|. reg d)
   AddSXRegX d n m -> Right (0xAB000000 .|. reg (m * 65536) .|. reg (n * 32) .|. reg d)
   SubSXRegX d n m -> Right (0xEB000000 .|. reg (m * 65536) .|. reg (n * 32) .|. reg d)
   CmpXReg n m -> Right (0xEB000000 .|. reg (m * 65536) .|. reg (n * 32) .|. 31)
@@ -187,8 +198,17 @@ encode insn = case insn of
   LdrPostX t rn imm9
     | bad9 imm9 -> range insn
     | otherwise -> Right (0xF8400400 .|. imm9F imm9 .|. reg (rn * 32) .|. reg t)
+  LdrDImm12 t n imm
+    | bad12 imm -> range insn
+    | otherwise -> Right (0xFD400000 .|. imm12F imm .|. reg (n * 32) .|. reg t)
+  StrDImm12 t n imm
+    | bad12 imm -> range insn
+    | otherwise -> Right (0xFD000000 .|. imm12F imm .|. reg (n * 32) .|. reg t)
+  LdrDScale3 t n m -> Right (0xFC607800 .|. reg (m * 65536) .|. reg (n * 32) .|. reg t)
+  StrDRegScale3 t n m -> Right (0xFC207800 .|. reg (m * 65536) .|. reg (n * 32) .|. reg t)
   FmovDX d n -> Right (0x9E670000 .|. reg (n * 32) .|. reg d)
   FmovXD d n -> Right (0x9E660000 .|. reg (n * 32) .|. reg d)
+  FmovDD d n -> Right (0x1E604000 .|. reg (n * 32) .|. reg d)
   ScvtfXD d n -> Right (0x9E620000 .|. reg (n * 32) .|. reg d)
   FcvtzsXD d n -> Right (0x9E780000 .|. reg (n * 32) .|. reg d)
   FSqrtD d n -> Right (0x1E61C000 .|. reg (n * 32) .|. reg d)
@@ -236,6 +256,8 @@ render insn = case insn of
   MovK r h hw -> imm3 "movk" r h hw
   AddXImm12 d n imm -> rrd "add" d n (immStr imm)
   SubXImm12 d n imm -> rrd "sub" d n (immStr imm)
+  AddXRegX d n m -> rrr "add" d n m
+  SubXRegX d n m -> rrr "sub" d n m
   AddSXRegX d n m -> rrr "adds" d n m
   SubSXRegX d n m -> rrr "subs" d n m
   CmpXReg n m -> "cmp " ++ regStr n ++ ", " ++ regStr m
@@ -261,8 +283,13 @@ render insn = case insn of
   StrXRegScale3 t n m -> "str " ++ regStr t ++ ", [" ++ regStr n ++ ", " ++ regStr m ++ ", lsl #3]"
   StrPreX t rn imm9 -> ldst "str" t rn (", " ++ immStr imm9 ++ "]!")
   LdrPostX t rn imm9 -> ldst "ldr" t rn ("], #" ++ immStr imm9)
+  LdrDImm12 t n imm -> "ldr " ++ dstr t ++ ", [" ++ regStr n ++ ", " ++ immStr (imm * 8) ++ "]"
+  StrDImm12 t n imm -> "str " ++ dstr t ++ ", [" ++ regStr n ++ ", " ++ immStr (imm * 8) ++ "]"
+  LdrDScale3 t n m -> "ldr " ++ dstr t ++ ", [" ++ regStr n ++ ", " ++ regStr m ++ ", lsl #3]"
+  StrDRegScale3 t n m -> "str " ++ dstr t ++ ", [" ++ regStr n ++ ", " ++ regStr m ++ ", lsl #3]"
   FmovDX d n -> "fmov " ++ dstr d ++ ", " ++ regStr n
   FmovXD d n -> "fmov " ++ regStr d ++ ", " ++ dstr n
+  FmovDD d n -> "fmov " ++ dstr d ++ ", " ++ dstr n
   ScvtfXD d n -> "scvtf " ++ dstr d ++ ", " ++ regStr n
   FcvtzsXD d n -> "fcvtzs " ++ regStr d ++ ", " ++ dstr n
   FSqrtD d n -> "fsqrt " ++ dstr d ++ ", " ++ dstr n

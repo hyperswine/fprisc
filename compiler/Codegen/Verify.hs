@@ -7,7 +7,7 @@
 -- operation signatures and result types, terminators and their edges,
 -- block-argument counts and types, reachability, and dominance of every
 -- use by its definition.
-module Codegen.Verify (verifyFn, verifyFnWith, verifyProgram, verifyProgramWidth, verifySummariesWidth, VerifiedProgram, verifiedSummaries, checkSummaries, recheckSummaries, opSignature, simdExprOk) where
+module Codegen.Verify (verifyFn, verifyFnWith, verifyFnProfile, verifyFnProfileWith, verifyProgram, verifyProgramProfile, verifyProgramWidth, verifySummariesWidth, VerifiedProgram, verifiedSummaries, checkSummaries, recheckSummaries, opSignature, opSignatureProfile, solJitTyOk, simdExprOk) where
 
 import Codegen.IR
 import Codegen.ControlFlow (reachable,dominators)
@@ -16,9 +16,58 @@ import Control.Monad (forM_, unless, when)
 import qualified Data.Map.Strict as M
 import qualified Data.Set as S
 
--- the operand types an operation needs and the type it produces
+-- Types admitted in the SolJitIR profile.
+solJitTyOk :: Ty -> Bool
+solJitTyOk = \case
+  TRaw W64 -> True
+  TF64 -> True
+  TAddr -> True
+  TPred -> True
+  _ -> False
+
+-- the operand types an operation needs and the type it produces (NativeIR default)
 opSignature :: (VId -> Either String Ty) -> Op -> Either String (Maybe Ty)
-opSignature tyOf = \case
+opSignature = opSignatureProfile NativeIR
+
+opSignatureProfile :: IRProfile -> (VId -> Either String Ty) -> Op -> Either String (Maybe Ty)
+opSignatureProfile SolJitIR tyOf = \case
+  OConstRaw64 _ -> pure (Just (TRaw W64))
+  OConstF64 _ -> pure (Just TF64)
+  OSolArith _ a b -> expect a (TRaw W64) >> expect b (TRaw W64) >> pure (Just (TRaw W64))
+  OSolArithU _ a b -> expect a (TRaw W64) >> expect b (TRaw W64) >> pure (Just (TRaw W64))
+  ORawCmp _ a b -> expect a (TRaw W64) >> expect b (TRaw W64) >> pure (Just TPred)
+  OF64Bin FSqrt _ _ -> Left "SolJitIR uses OF64Unary FUSqrt for square root"
+  OF64Bin _ a b -> expect a TF64 >> expect b TF64 >> pure (Just TF64)
+  OF64Unary _ a -> expect a TF64 >> pure (Just TF64)
+  OF64Cmp _ a b -> expect a TF64 >> expect b TF64 >> pure (Just TPred)
+  OF64FromRaw64 a -> expect a (TRaw W64) >> pure (Just TF64)
+  ORaw64FromF64 a -> expect a TF64 >> pure (Just (TRaw W64))
+  ORaw64OfPred a -> expect a TPred >> pure (Just (TRaw W64))
+  OPredOfRaw64 a -> expect a (TRaw W64) >> pure (Just TPred)
+  OLoadIdx t base idx -> do
+    unless (t `elem` [TRaw W64, TF64, TAddr]) (Left ("SolJitIR load does not support type " ++ show t))
+    expect base TAddr >> expect idx (TRaw W64) >> pure (Just t)
+  OStoreIdx t base idx val -> do
+    unless (t `elem` [TRaw W64, TF64, TAddr]) (Left ("SolJitIR store does not support type " ++ show t))
+    expect base TAddr >> expect idx (TRaw W64) >> expect val t >> pure Nothing
+  OSolFuelTick -> pure Nothing
+  OSolTrap -> pure Nothing
+  ONot v -> expect v TPred >> pure (Just TPred)
+  OCall c as -> do
+    unless (calleeKind c == Local) (Left ("SolJitIR call " ++ calleeName c ++ " must be Local"))
+    when (length as /= length (calleeParams c)) $
+      Left ("call " ++ calleeName c ++ ": " ++ show (length as) ++ " arguments for " ++ show (length (calleeParams c)) ++ " parameters")
+    when (length as > arityCeiling) $ Left ("call " ++ calleeName c ++ ": " ++ show (length as) ++ " arguments is above the ceiling of " ++ show arityCeiling)
+    unless (all solJitTyOk (calleeParams c) && solJitTyOk (calleeResult c))
+      (Left ("SolJitIR call " ++ calleeName c ++ " uses a non-SolJitIR type"))
+    mapM_ (uncurry expect) (zip as (calleeParams c))
+    pure (Just (calleeResult c))
+  op -> Left ("NativeIR operation " ++ show op ++ " is not allowed in SolJitIR profile")
+  where
+    expect v t = do
+      t' <- tyOf v
+      unless (t' == t) (Left (show v ++ " is " ++ show t' ++ ", " ++ show t ++ " needed"))
+opSignatureProfile NativeIR tyOf = \case
   OConstInt n -> do
     unless (intFits64 n) (Left ("const " ++ show n ++ " is outside the Int range"))
     pure (Just TInt)
@@ -158,6 +207,7 @@ opSignature tyOf = \case
   ORvvLanes a n -> expect a TAddr >> expect n TInt >> pure (Just TPred)
   ORvvSumLoaded acc -> expect acc TInt >> pure (Just TInt)
   OStackCheck -> pure Nothing
+  op | isSolJitOp op -> Left ("SolJitIR operation " ++ show op ++ " is not allowed in NativeIR profile")
   where
     checkTrees a b = do
       let budget = max (ftreeRegisters a) (1 + ftreeRegisters b)
@@ -173,20 +223,31 @@ opSignature tyOf = \case
       unless (t' == t) (Left (show v ++ " is " ++ show t' ++ ", " ++ show t ++ " needed"))
 
 verifyFn :: Program -> Fn -> Either String ()
-verifyFn program = verifyFnWith program . summarize
+verifyFn = verifyFnProfile NativeIR
+
+verifyFnProfile :: IRProfile -> Program -> Fn -> Either String ()
+verifyFnProfile profile program = verifyFnProfileWith profile program . summarize
 
 -- with the function's shared facts (Codegen.Summary)
 verifyFnWith :: Program -> Summary -> Either String ()
-verifyFnWith = verifyWithEntries . M.mapMaybe entrySignature
+verifyFnWith = verifyFnProfileWith NativeIR
+
+verifyFnProfileWith :: IRProfile -> Program -> Summary -> Either String ()
+verifyFnProfileWith profile = verifyWithEntriesProfile profile . M.mapMaybe entrySignature
 
 verifyWithEntries :: Entries -> Summary -> Either String ()
-verifyWithEntries entries summary = let fn = summaryFn summary in mapLeft (("verify " ++ fnName fn ++ ": ") ++) $ do
+verifyWithEntries = verifyWithEntriesProfile NativeIR
+
+verifyWithEntriesProfile :: IRProfile -> Entries -> Summary -> Either String ()
+verifyWithEntriesProfile profile entries summary = let fn = summaryFn summary in mapLeft (("verify " ++ fnName fn ++ ": ") ++) $ do
   let blocks = fnBlocks fn
       ids = map bId blocks
   when (null blocks) (Left "no blocks")
-  case fnResult fn of
-    TProduct n -> unless (n >= 2 && n <= 8) (Left "unsupported product result width")
-    _ -> pure ()
+  case profile of
+    SolJitIR -> unless (solJitTyOk (fnResult fn)) (Left ("SolJitIR result type not allowed: " ++ show (fnResult fn)))
+    NativeIR -> case fnResult fn of
+      TProduct n -> unless (n >= 2 && n <= 8) (Left "unsupported product result width")
+      _ -> pure ()
   when (length (S.fromList ids) /= length ids) (Left "duplicate block id")
   let byId = summaryBlocks summary
   entry <- maybe (Left "entry block missing") Right (M.lookup (fnEntry fn) byId)
@@ -198,11 +259,13 @@ verifyWithEntries entries summary = let fn = summaryFn summary in mapLeft (("ver
   when (any (\(VId i) -> i < 0) defIds) (Left "negative SSA identity is reserved")
   when (any (\(_, t) -> case t of TProduct _ -> True; _ -> False) defs)
     (Left "product result type cannot be an SSA operand")
+  when (profile == SolJitIR) $
+    forM_ defs $ \(v, t) -> unless (solJitTyOk t) (Left ("SolJitIR value " ++ show v ++ " has disallowed type " ++ show t))
   let tyMap = valueTypes summary
       tyOf v = maybe (Left (show v ++ " is never defined")) Right (M.lookup v tyMap)
   -- operation signatures and declared result types
   forM_ blocks $ \b -> forM_ (bInstrs b) $ \(Instr d op) -> do
-    r <- mapLeft ((show (bId b) ++ ": ") ++) (opSignature tyOf op)
+    r <- mapLeft ((show (bId b) ++ ": ") ++) (opSignatureProfile profile tyOf op)
     case (d, r) of
       (Nothing, Nothing) -> pure ()
       (Just (v, t), Just t') -> unless (t == t') (Left (show (bId b) ++ ": " ++ show v ++ " declared " ++ show t ++ ", operation gives " ++ show t'))
@@ -216,12 +279,15 @@ verifyWithEntries entries summary = let fn = summaryFn summary in mapLeft (("ver
         t <- tyOf v
         unless (t == fnResult fn) (Left (here ++ "returns " ++ show t ++ ", " ++ show (fnResult fn) ++ " needed"))
       TRetProduct vs -> do
+        when (profile == SolJitIR) (Left (here ++ "TRetProduct is not allowed in SolJitIR profile"))
         unless (length vs >= 2 && length vs <= 8 && fnResult fn == TProduct (length vs)) (Left (here ++ "returns a product from a function answering " ++ show (fnResult fn)))
         forM_ vs $ \v -> tyOf v >>= \t -> unless (t == TVal) (Left (here ++ "returns " ++ show v ++ " as " ++ show t ++ " in a product"))
       TCondBr c _ _ _ _ -> do
         t <- tyOf c
         unless (t == TPred) (Left (here ++ "branches on " ++ show t ++ ", TPred needed"))
       TTailCall c as -> do
+        when (profile == SolJitIR && calleeKind c /= Local)
+          (Left (here ++ "SolJitIR tail call " ++ calleeName c ++ " must be Local"))
         when (isForeign c && case calleeResult c of TProduct _ -> True; _ -> False)
           (Left "product tail call: foreign entries require a tagged adapter")
         when (length as /= length (calleeParams c)) (Left (here ++ "tail call " ++ calleeName c ++ ": wrong arity"))
@@ -273,7 +339,10 @@ verifyWithEntries entries summary = let fn = summaryFn summary in mapLeft (("ver
     mapLeft f = either (Left . f) Right
 
 verifyProgram :: Program -> Either String ()
-verifyProgram p = mapM_ (verifyWithEntries (summaryEntries summaries)) (M.elems summaries)
+verifyProgram = verifyProgramProfile NativeIR
+
+verifyProgramProfile :: IRProfile -> Program -> Either String ()
+verifyProgramProfile profile p = mapM_ (verifyWithEntriesProfile profile (summaryEntries summaries)) (M.elems summaries)
   where summaries = M.map summarize p
 
 -- Width is an explicit compilation policy, shared by lowering, validation,

@@ -9,6 +9,7 @@
 -- constructor/shape layouts (`constructorI64 = const []`).
 module Sol.TypedLower
   ( lowerTypedSol,
+    lowerTypedSolWithSigs,
     solTypedPasses,
   )
 where
@@ -44,6 +45,7 @@ import Frontend.Desugar.Typed
     specializedArities,
   )
 import Sol.Lang (decodeProgStrings)
+import Type.Syntax (Type)
 
 solTypedPasses :: M.Map Name Int -> [TypedPass]
 solTypedPasses halArities =
@@ -60,7 +62,21 @@ lowerTypedSol ::
   M.Map [Name] Int ->
   SpecializedSource ->
   Either String Prog
-lowerTypedSol specializeCallbacks runRoots halArities cons shapes specSource = do
+lowerTypedSol specializeCallbacks runRoots halArities cons shapes specSource =
+  fst <$> lowerTypedSolWithSigs specializeCallbacks runRoots halArities cons shapes specSource
+
+-- Lower a checked Sol script and also return the checked Core.Typed binder
+-- signatures `(paramTypes, resultType)` for J1 cross-checking against
+-- `Sol.JitCore`'s `JTy` inference.
+lowerTypedSolWithSigs ::
+  Bool ->
+  S.Set Name ->
+  M.Map Name Int ->
+  M.Map Name (Int, Int, Int) ->
+  M.Map [Name] Int ->
+  SpecializedSource ->
+  Either String (Prog, M.Map Name ([Type], Type))
+lowerTypedSolWithSigs specializeCallbacks runRoots halArities cons shapes specSource = do
   let names
         | S.null runRoots = M.keysSet (specializedArities specSource)
         | otherwise = reachableSpecialized specSource runRoots
@@ -73,7 +89,15 @@ lowerTypedSol specializeCallbacks runRoots halArities cons shapes specSource = d
   unless (all (noLambda . snd) (M.elems erased)) $
     Left "sol typed Core: implicit lambda remains at erasure boundary"
   let withStubs = M.union erased (constructorStubs cons M.empty erased)
-  pure (plainSolFloatOps (decodeProgStrings withStubs))
+  pure (plainSolFloatOps (decodeProgStrings withStubs), closedBinderSigs closed)
+
+closedBinderSigs :: ClosedProgram -> M.Map Name ([Type], Type)
+closedBinderSigs closed =
+  M.fromList
+    [ (T.functionName fn, (map T.binderType (T.functionParameters fn), T.exprType (T.functionBody fn)))
+    | cf <- M.elems (closedDefinitions closed),
+      fn <- closedRoot cf : map T.codeAsFunction (M.elems (closedCode cf))
+    ]
 
 eraseClosedSol :: ClosedProgram -> Either String Prog
 eraseClosedSol closed = M.traverseWithKey eraseOne entries

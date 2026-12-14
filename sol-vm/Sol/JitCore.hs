@@ -75,6 +75,7 @@ simpCore = go
   where
     go = \case
       CIf (CTagEq 1 v s) t (CErr _) -> go t `seq` goIf v s t
+      CIf (CTagEq t _ _) body (CErr _) | t >= 100 -> go body
       CIf c t e -> CIf (go c) (go t) (go e)
       CApp a b -> CApp (go a) (go b)
       CLet x a b -> CLet x (go a) (go b)

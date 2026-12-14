@@ -89,6 +89,22 @@ dumpFn fn =
       ORvvLanes a n -> "rvv.lanes " ++ value a ++ " " ++ value n
       ORvvSumLoaded acc -> "rvv.sum " ++ value acc
       OStackCheck -> "stackcheck"
+      OConstRaw64 n -> "const.raw64 " ++ show n
+      OConstF64 w -> "const.f64 0x" ++ show w
+      OSolArith o a b -> "sol.arith " ++ arithSymbol o ++ " " ++ value a ++ ", " ++ value b
+      OSolArithU o a b -> "sol.arith! " ++ arithSymbol o ++ " " ++ value a ++ ", " ++ value b
+      ORawCmp o a b -> "raw.cmp " ++ cmpSymbol o ++ " " ++ value a ++ ", " ++ value b
+      OF64Bin o a b -> "f64.bin " ++ (case o of FAdd -> "+"; FSub -> "-"; FMul -> "*"; FDiv -> "/"; FSqrt -> "sqrt") ++ " " ++ value a ++ ", " ++ value b
+      OF64Unary o a -> "f64." ++ (case o of FUSqrt -> "sqrt"; FUFloor -> "floor"; FURint -> "rint") ++ " " ++ value a
+      OF64Cmp o a b -> "f64.cmp " ++ cmpSymbol o ++ " " ++ value a ++ ", " ++ value b
+      OF64FromRaw64 a -> "f64.from_raw64 " ++ value a
+      ORaw64FromF64 a -> "raw64.from_f64 " ++ value a
+      ORaw64OfPred a -> "raw64.of_pred " ++ value a
+      OPredOfRaw64 a -> "pred.of_raw64 " ++ value a
+      OLoadIdx t base idx -> "load.idx " ++ ty t ++ " " ++ value base ++ "[" ++ value idx ++ "]"
+      OStoreIdx t base idx val -> "store.idx " ++ ty t ++ " " ++ value base ++ "[" ++ value idx ++ "] = " ++ value val
+      OSolFuelTick -> "sol.fuel_tick"
+      OSolTrap -> "sol.trap"
     term = \case
       TRet v -> "ret " ++ value v
       TRetProduct vs -> "retproduct " ++ unwords (map value vs)

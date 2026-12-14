@@ -1,4 +1,4 @@
-{-# LANGUAGE LambdaCase #-}
+{-# LANGUAGE LambdaCase, FlexibleContexts #-}
 -- Codegen.Eval: the reference evaluator of the typed IR.
 --
 -- It states the semantics the backends must preserve: the result, the
@@ -8,12 +8,19 @@
 -- typeid, variant and fields), fuel is counted and never runs out, the
 -- stack never fills.  Anything it cannot evaluate is `Stuck`, which is
 -- a coverage gap or a compiler bug, never a program behaviour.
-module Codegen.Eval (RV (..), Event (..), Failure (..), Outcome (..), evalProgram, evalProgramWidth, rvBool, rvUnit) where
+module Codegen.Eval
+  ( RV (..), Event (..), Failure (..), Outcome (..), evalProgram, evalProgramWidth, rvBool, rvUnit
+  , SolVal (..), SolMem, SolFallback (..), SolOutcome (..)
+  , solFuelOverflow, solFuelPoison, solFuelTrap, solClassifyFuel, evalSolProgram
+  ) where
 
 import Codegen.IR
 import Codegen.Target.Common (utf8Bytes)
 import Control.Monad (foldM, when, unless, replicateM_)
 import Data.Bits (shiftL, shiftR, xor, (.&.), (.|.))
+import Data.Int (Int64)
+import Data.Word (Word64)
+import GHC.Float (castWord64ToDouble, castDoubleToWord64)
 import Control.Monad.Except
 import Control.Monad.State.Strict
 import qualified Data.Map.Strict as M
@@ -307,6 +314,7 @@ callFn width program name args = do
         ORvvLanes _ _ -> stuck "vector lanes over unmanaged memory are outside the Core evaluator"
         ORvvSumLoaded _ -> stuck "vector lanes over unmanaged memory are outside the Core evaluator"
         OStackCheck -> event (EvStackCheck (fnName fn)) >> pure Nothing
+        op | isSolJitOp op -> stuck "SolJitIR operation is outside the NativeIR evaluator; use evalSolProgram"
       look env v = maybe (stuck ("no value " ++ show v)) pure (M.lookup v env)
       int env v = look env v >>= \case VInt n -> pure n; x -> stuck ("an Int was needed, found " ++ show x)
       val env v = look env v >>= \case VVal x -> pure x; x -> stuck ("a runtime value was needed, found " ++ show x)
@@ -394,3 +402,233 @@ exactShiftInt o x n
   | otherwise = pure $ case o of
       Shl -> x * 2 ^ n
       Shr -> x `div` 2 ^ n
+
+-- ===========================================================================
+-- SolJitIR reference evaluator
+-- ===========================================================================
+
+data SolVal
+  = SVRaw64 Int64
+  | SVF64 Word64
+  | SVPred Bool
+  | SVAddr Int
+  deriving (Eq, Ord, Show)
+
+type SolMem = M.Map Int (M.Map Int64 Word64)
+
+data SolFallback
+  = SFNone
+  | SFOverflow
+  | SFDivZero
+  | SFTrap
+  | SFOutOfFuel
+  deriving (Eq, Ord, Show)
+
+data SolOutcome = SolOutcome
+  { soResult :: Either String SolVal
+  , soFuel :: Int64
+  , soFallback :: SolFallback
+  , soMem :: SolMem
+  }
+  deriving (Eq, Show)
+
+solFuelOverflow, solFuelPoison, solFuelTrap :: Int64
+solFuelOverflow = -2305843009213693952 -- -2^61
+solFuelPoison   = -4611686018427387904 -- -2^62
+solFuelTrap     = -6917529027641081856 -- -(2^62 + 2^61)
+
+solClassifyFuel :: Int64 -> SolFallback
+solClassifyFuel f
+  | f <= solFuelTrap + 1152921504606846976     = SFTrap
+  | f <= solFuelPoison + 1152921504606846976   = SFDivZero
+  | f <= solFuelOverflow + 1152921504606846976 = SFOverflow
+  | f < 0                                      = SFOutOfFuel
+  | otherwise                                  = SFNone
+
+data SolState = SolState
+  { ssFuel :: !Int64
+  , ssMem :: !SolMem
+  }
+
+type SolE = ExceptT String (State SolState)
+
+poisonSolFuel :: Int64 -> SolE ()
+poisonSolFuel p = lift $ modify $ \s ->
+  if ssFuel s > solFuelOverflow then s { ssFuel = p } else s
+
+tickSolFuel :: SolE ()
+tickSolFuel = lift $ modify $ \s -> s { ssFuel = ssFuel s - 1 }
+
+evalSolProgram :: Program -> Name -> [SolVal] -> Int64 -> SolMem -> SolOutcome
+evalSolProgram program name args initFuel initMem =
+  let (res, st) = runState (runExceptT (callSolFn program name args)) (SolState initFuel initMem)
+   in SolOutcome res (ssFuel st) (solClassifyFuel (ssFuel st)) (ssMem st)
+
+callSolFn :: Program -> Name -> [SolVal] -> SolE SolVal
+callSolFn program name args = do
+  fn <- maybe (throwError ("SolJitIR: missing function " ++ name)) pure (M.lookup name program)
+  let blocks = M.fromList [(bId b, b) | b <- fnBlocks fn]
+      run bid ins outer = do
+        b <- maybe (throwError ("SolJitIR: missing block " ++ show bid)) pure (M.lookup bid blocks)
+        when (length ins /= length (bParams b)) (throwError ("SolJitIR: block " ++ show bid ++ " arg count"))
+        env <- foldM instr (M.union (M.fromList (zip (map fst (bParams b)) ins)) outer) (bInstrs b)
+        case bTerm b of
+          TRet v -> look env v
+          TRetProduct _ -> throwError "SolJitIR: TRetProduct not allowed"
+          TBr t as -> mapM (look env) as >>= \as' -> run t as' env
+          TCondBr c t as e bs -> do
+            p <- predV env c
+            if p
+              then mapM (look env) as >>= \as' -> run t as' env
+              else mapM (look env) bs >>= \bs' -> run e bs' env
+          TTailCall c as -> do
+            unless (calleeKind c == Local) (throwError ("SolJitIR: non-Local tail call " ++ calleeName c))
+            mapM (look env) as >>= callSolFn program (calleeName c)
+          TUnreachable msg -> throwError ("SolJitIR: unreachable: " ++ msg)
+      instr env (Instr d op) = do
+        r <- opSol env op
+        case (d, r) of
+          (Just (v, _), Just x) -> pure (M.insert v x env)
+          (Nothing, Nothing) -> pure env
+          _ -> throwError "SolJitIR: instruction definition disagrees with operation"
+      opSol env = \case
+        OConstRaw64 n -> pure (Just (SVRaw64 n))
+        OConstF64 w -> pure (Just (SVF64 w))
+        OSolArith o a b -> do
+          x <- raw64 env a
+          y <- raw64 env b
+          r <- solArithChecked o x y
+          pure (Just (SVRaw64 r))
+        OSolArithU o a b -> do
+          x <- raw64 env a
+          y <- raw64 env b
+          r <- solArithUnchecked o x y
+          pure (Just (SVRaw64 r))
+        ORawCmp o a b -> do
+          x <- raw64 env a
+          y <- raw64 env b
+          pure (Just (SVPred (solCmp o x y)))
+        OF64Bin o a b -> do
+          x <- f64 env a
+          y <- f64 env b
+          let r = case o of
+                FAdd -> x + y
+                FSub -> x - y
+                FMul -> x * y
+                FDiv -> x / y
+                FSqrt -> sqrt x
+          pure (Just (SVF64 (castDoubleToWord64 r)))
+        OF64Unary o a -> do
+          x <- f64 env a
+          let r = case o of
+                FUSqrt -> sqrt x
+                FUFloor -> ieeeFloor x
+                FURint -> ieeeRint x
+          pure (Just (SVF64 (castDoubleToWord64 r)))
+        OF64Cmp o a b -> do
+          x <- f64 env a
+          y <- f64 env b
+          pure (Just (SVPred (solCmpF64 o x y)))
+        OF64FromRaw64 a -> do
+          x <- raw64 env a
+          pure (Just (SVF64 (castDoubleToWord64 (fromIntegral x :: Double))))
+        ORaw64FromF64 a -> do
+          x <- f64 env a
+          pure (Just (SVRaw64 (f64ToInt64Trunc x)))
+        ORaw64OfPred a -> do
+          p <- predV env a
+          pure (Just (SVRaw64 (if p then 1 else 0)))
+        OPredOfRaw64 a -> do
+          x <- raw64 env a
+          pure (Just (SVPred (x /= 0)))
+        OLoadIdx t base idx -> do
+          bid <- addr env base
+          i <- raw64 env idx
+          mem <- lift (gets ssMem)
+          buf <- maybe (throwError ("SolJitIR: missing buffer " ++ show bid)) pure (M.lookup bid mem)
+          w <- maybe (throwError ("SolJitIR: out-of-bounds read buf=" ++ show bid ++ " idx=" ++ show i)) pure (M.lookup i buf)
+          pure $ Just $ case t of
+            TRaw W64 -> SVRaw64 (fromIntegral w)
+            TF64 -> SVF64 w
+            TAddr -> SVAddr (fromIntegral w)
+            _ -> SVRaw64 (fromIntegral w)
+        OStoreIdx _ base idx valV -> do
+          bid <- addr env base
+          i <- raw64 env idx
+          v <- look env valV
+          w <- case v of
+            SVRaw64 n -> pure (fromIntegral n)
+            SVF64 bits -> pure bits
+            SVAddr b2 -> pure (fromIntegral b2)
+            SVPred p -> pure (if p then 1 else 0)
+          lift $ modify $ \s ->
+            let mem = ssMem s
+                buf = M.findWithDefault M.empty bid mem
+             in s { ssMem = M.insert bid (M.insert i w buf) mem }
+          pure Nothing
+        OSolFuelTick -> tickSolFuel >> pure Nothing
+        OSolTrap -> poisonSolFuel solFuelTrap >> pure Nothing
+        ONot a -> predV env a >>= \p -> pure (Just (SVPred (not p)))
+        OCall c as -> do
+          unless (calleeKind c == Local) (throwError ("SolJitIR: non-Local call " ++ calleeName c))
+          args' <- mapM (look env) as
+          r <- callSolFn program (calleeName c) args'
+          pure (Just r)
+        op -> throwError ("SolJitIR: unsupported operation " ++ show op)
+      look env v = maybe (throwError ("SolJitIR: undefined " ++ show v)) pure (M.lookup v env)
+      raw64 env v = look env v >>= \case SVRaw64 n -> pure n; x -> throwError ("SolJitIR: expected Raw64, got " ++ show x)
+      f64 env v = look env v >>= \case SVF64 w -> pure (castWord64ToDouble w); x -> throwError ("SolJitIR: expected F64, got " ++ show x)
+      predV env v = look env v >>= \case SVPred p -> pure p; x -> throwError ("SolJitIR: expected Pred, got " ++ show x)
+      addr env v = look env v >>= \case SVAddr b -> pure b; x -> throwError ("SolJitIR: expected Addr, got " ++ show x)
+  run (fnEntry fn) args M.empty
+
+solArithChecked :: ArithOp -> Int64 -> Int64 -> SolE Int64
+solArithChecked o x y = case o of
+  Add -> check (toInteger x + toInteger y) (x + y)
+  Sub -> check (toInteger x - toInteger y) (x - y)
+  Mul -> check (toInteger x * toInteger y) (x * y)
+  Div
+    | y == 0 -> poisonSolFuel solFuelPoison >> pure 0
+    | x == minBound && y == -1 -> poisonSolFuel solFuelOverflow >> pure minBound
+    | otherwise -> pure (x `div` y)
+  where
+    lo = toInteger (minBound :: Int64)
+    hi = toInteger (maxBound :: Int64)
+    check exact wrapped
+      | exact < lo || exact > hi = poisonSolFuel solFuelOverflow >> pure wrapped
+      | otherwise = pure wrapped
+
+solArithUnchecked :: ArithOp -> Int64 -> Int64 -> SolE Int64
+solArithUnchecked o x y = case o of
+  Add -> pure (x + y)
+  Sub -> pure (x - y)
+  Mul -> pure (x * y)
+  Div
+    | y == 0 -> throwError "SolJitIR: unchecked division by zero"
+    | x == minBound && y == -1 -> throwError "SolJitIR: unchecked minBound / -1 overflow"
+    | otherwise -> pure (x `div` y)
+
+solCmp :: CmpOp -> Int64 -> Int64 -> Bool
+solCmp = \case Lt -> (<); Gt -> (>); Le -> (<=); Ge -> (>=); Eq -> (==); Ne -> (/=)
+
+solCmpF64 :: CmpOp -> Double -> Double -> Bool
+solCmpF64 = \case Lt -> (<); Gt -> (>); Le -> (<=); Ge -> (>=); Eq -> (==); Ne -> (/=)
+
+ieeeFloor :: Double -> Double
+ieeeFloor d
+  | isNaN d || isInfinite d || d == 0 = d
+  | otherwise = fromIntegral (floor d :: Integer)
+
+ieeeRint :: Double -> Double
+ieeeRint d
+  | isNaN d || isInfinite d || d == 0 = d
+  | otherwise =
+      let r = fromIntegral (round d :: Integer) :: Double
+       in if r == 0 && d < 0 then negate 0.0 else r
+
+f64ToInt64Trunc :: Double -> Int64
+f64ToInt64Trunc d
+  | isNaN d = 0
+  | d >= 9223372036854775808.0 = maxBound
+  | d < -9223372036854775808.0 = minBound
+  | otherwise = truncate d

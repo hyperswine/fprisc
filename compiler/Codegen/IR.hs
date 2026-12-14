@@ -24,15 +24,17 @@
 -- with the primitive's own message.  The reference evaluator
 -- (Codegen.Eval) is the executable statement of these semantics.
 module Codegen.IR
-  ( Name, VId (..), BId (..), Width (..), Ty (..),
-    ArithOp (..), CmpOp (..), BitOp (..), ShiftOp (..), FloatOp (..), SimdExpr (..), FloatTree (..), FloatStep (..), simdCaptures, simdRegisters, ftreeLeaves, ftreeMap, ftreeRegisters, ftreeSchedule, ftreeScheduleAt, ftreeScratch, rvvLaneBound, rvvAccBound, intBits, Callee (..), CalleeKind (..), isForeign, calleeConvention,
-    productCallResults, Op (..), ViewPart (..), headerWord, Instr (..), Term (..), Block (..), Fn (..), Program,
+  ( Name, VId (..), BId (..), Width (..), Ty (..), IRProfile (..), irVersion,
+    ArithOp (..), CmpOp (..), BitOp (..), ShiftOp (..), FloatOp (..), FloatUnaryOp (..), SimdExpr (..), FloatTree (..), FloatStep (..), simdCaptures, simdRegisters, ftreeLeaves, ftreeMap, ftreeRegisters, ftreeSchedule, ftreeScheduleAt, ftreeScratch, rvvLaneBound, rvvAccBound, intBits, Callee (..), CalleeKind (..), isForeign, calleeConvention,
+    productCallResults, Op (..), isSolJitOp, ViewPart (..), headerWord, Instr (..), Term (..), Block (..), Fn (..), Program,
     Effect (..), opEffect, opUses, termUses, termSuccs, entrySignature, blockDefs, blockCallees, mapOpUses, mapTermUses,
     intMin, intMax, intFits64, intBounds, intFitsWidth, widthBits, wrapInt, arithSymbol, cmpSymbol, bitName, shiftName, arityCeiling,
     EntryConvention (..), FuelEntry (..),
     CodeSymbol (..), AddressSymbol (..), addressName,
   ) where
 
+import Data.Int (Int64)
+import Data.Word (Word64)
 import qualified Data.Map.Strict as M
 
 type Name = String
@@ -43,6 +45,16 @@ newtype VId = VId Int deriving (Eq, Ord, Show)
 newtype BId = BId Int deriving (Eq, Ord, Show)
 
 data Width = W32 | W64 deriving (Eq, Ord, Show)
+
+-- Explicit IR profile: NativeIR for AOT FP-RISC compilation, SolJitIR for
+-- Sol VM pure numeric kernels compiled in memory. The verifier rejects any
+-- profile mismatch.
+data IRProfile = NativeIR | SolJitIR deriving (Eq, Ord, Show)
+
+-- Bumped whenever the shared SSA IR or SolJitIR semantics change; included in
+-- compiled kernel cache keys alongside profile and target.
+irVersion :: Int
+irVersion = 1
 
 -- The representation of a value.  M1 produces TVal, TInt and TPred; the
 -- others are declared so the vocabulary is fixed before the milestones
@@ -75,6 +87,9 @@ data ViewPart = ViewLength | ViewBase | ViewInteger | ViewIntLength | ViewFloatL
 -- FSqrt is the square root of its operand, given twice (`OFloatBin FSqrt x x`): one
 -- instruction on every target, correctly rounded as the C entry's is; never a tree node
 data FloatOp = FAdd | FSub | FMul | FDiv | FSqrt deriving (Eq, Ord, Show, Enum, Bounded)
+
+-- Unary IEEE binary64 operations for SolJitIR (sqrt, floor, round-to-nearest-even).
+data FloatUnaryOp = FUSqrt | FUFloor | FURint deriving (Eq, Ord, Show, Enum, Bounded)
 
 -- A two-lane SIMD map body: the lane, indexed scalar captures, literals
 -- (an Int or F64 bits), and operations applied to both lanes (NEON/SSE2).
@@ -257,7 +272,44 @@ data Op
   | ORegionRoom VId -- TVal mark (a tagged Int; each target untags it, A64 inside the subtract) -> TPred: has the hart's allocation clock (cell 58) moved LESS than a region's slab, 64 KiB,
                     -- past the mark, modulo the tagged Int range?  ((clock - mark) << 3) <u (65536 << 3): the loop region's
                     -- back edge, true on the hot path so the hot body is the branch's fall-through
+  -- ---- SolJitIR profile operations (rejected under NativeIR) ----
+  | OConstRaw64 Int64 -- :: TRaw W64; full signed 64-bit integer literal
+  | OConstF64 Word64 -- :: TF64; IEEE binary64 literal by exact bit pattern
+  | OSolArith ArithOp VId VId -- TRaw W64 -> TRaw W64 -> TRaw W64; checked 64-bit signed arith (floored Div, poisons fuel cell on overflow/zero)
+  | OSolArithU ArithOp VId VId -- TRaw W64 -> TRaw W64 -> TRaw W64; proven-safe 64-bit signed arith (no overflow/zero check)
+  | ORawCmp CmpOp VId VId -- TRaw W64 -> TRaw W64 -> TPred; signed 64-bit comparison
+  | OF64Bin FloatOp VId VId -- TF64 -> TF64 -> TF64; IEEE binary64 + - * /
+  | OF64Unary FloatUnaryOp VId -- TF64 -> TF64; sqrt / floor / rint (nearest-even)
+  | OF64Cmp CmpOp VId VId -- TF64 -> TF64 -> TPred; ordered IEEE binary64 comparison (Ne is true on NaN)
+  | OF64FromRaw64 VId -- TRaw W64 -> TF64; signed int64 to f64 (scvtf / cvtsi2sd)
+  | ORaw64FromF64 VId -- TF64 -> TRaw W64; truncating f64 to signed int64 (fcvtzs / cvttsd2si)
+  | ORaw64OfPred VId -- TPred -> TRaw W64; 0 or 1
+  | OPredOfRaw64 VId -- TRaw W64 -> TPred; /= 0
+  | OLoadIdx Ty VId VId -- TAddr, TRaw W64 -> Ty (TRaw W64 | TF64 | TAddr); mem[base + 8*idx]
+  | OStoreIdx Ty VId VId VId -- TAddr, TRaw W64, Ty -> (); mem[base + 8*idx] = val
+  | OSolFuelTick -- () -> (); *fuel -= 1
+  | OSolTrap -- () -> (); poison *fuel with fuelTrap (first poison wins)
   deriving (Eq, Ord, Show)
+
+isSolJitOp :: Op -> Bool
+isSolJitOp = \case
+  OConstRaw64 {} -> True
+  OConstF64 {} -> True
+  OSolArith {} -> True
+  OSolArithU {} -> True
+  ORawCmp {} -> True
+  OF64Bin {} -> True
+  OF64Unary {} -> True
+  OF64Cmp {} -> True
+  OF64FromRaw64 {} -> True
+  ORaw64FromF64 {} -> True
+  ORaw64OfPred {} -> True
+  OPredOfRaw64 {} -> True
+  OLoadIdx {} -> True
+  OStoreIdx {} -> True
+  OSolFuelTick -> True
+  OSolTrap -> True
+  _ -> False
 
 -- Validate the complete result packet before either verification or selection.
 -- No instruction (including a safepoint), missing field, or reordered field can
@@ -390,6 +442,22 @@ opEffect = \case
   ORvvSumLoaded _ -> Reads
   OHartCell _ -> Reads -- the hart is per hart: an actor that migrates reads another, never hoisted
   ORegionRoom _ -> Reads
+  OConstRaw64 _ -> Pure
+  OConstF64 _ -> Pure
+  OSolArith _ _ _ -> MayTrap
+  OSolArithU _ _ _ -> Pure
+  ORawCmp _ _ _ -> Pure
+  OF64Bin _ _ _ -> Pure
+  OF64Unary _ _ -> Pure
+  OF64Cmp _ _ _ -> Pure
+  OF64FromRaw64 _ -> Pure
+  ORaw64FromF64 _ -> Pure
+  ORaw64OfPred _ -> Pure
+  OPredOfRaw64 _ -> Pure
+  OLoadIdx _ _ _ -> Reads
+  OStoreIdx _ _ _ _ -> Writes
+  OSolFuelTick -> Writes
+  OSolTrap -> MayTrap
 
 opUses :: Op -> [VId]
 opUses = \case
@@ -461,6 +529,22 @@ opUses = \case
   ORvvVlMax -> []
   ORvvLanes a n -> [a, n]
   ORvvSumLoaded a -> [a]
+  OConstRaw64 _ -> []
+  OConstF64 _ -> []
+  OSolArith _ a b -> [a, b]
+  OSolArithU _ a b -> [a, b]
+  ORawCmp _ a b -> [a, b]
+  OF64Bin _ a b -> [a, b]
+  OF64Unary _ a -> [a]
+  OF64Cmp _ a b -> [a, b]
+  OF64FromRaw64 a -> [a]
+  ORaw64FromF64 a -> [a]
+  ORaw64OfPred a -> [a]
+  OPredOfRaw64 a -> [a]
+  OLoadIdx _ base idx -> [base, idx]
+  OStoreIdx _ base idx val -> [base, idx, val]
+  OSolFuelTick -> []
+  OSolTrap -> []
 
 termUses :: Term -> [VId]
 termUses = \case
@@ -543,6 +627,22 @@ mapOpUses f = \case
   ORvvVlMax -> ORvvVlMax
   ORvvLanes a n -> ORvvLanes (f a) (f n)
   ORvvSumLoaded a -> ORvvSumLoaded (f a)
+  OConstRaw64 n -> OConstRaw64 n
+  OConstF64 w -> OConstF64 w
+  OSolArith o a b -> OSolArith o (f a) (f b)
+  OSolArithU o a b -> OSolArithU o (f a) (f b)
+  ORawCmp o a b -> ORawCmp o (f a) (f b)
+  OF64Bin o a b -> OF64Bin o (f a) (f b)
+  OF64Unary o a -> OF64Unary o (f a)
+  OF64Cmp o a b -> OF64Cmp o (f a) (f b)
+  OF64FromRaw64 a -> OF64FromRaw64 (f a)
+  ORaw64FromF64 a -> ORaw64FromF64 (f a)
+  ORaw64OfPred a -> ORaw64OfPred (f a)
+  OPredOfRaw64 a -> OPredOfRaw64 (f a)
+  OLoadIdx t base idx -> OLoadIdx t (f base) (f idx)
+  OStoreIdx t base idx val -> OStoreIdx t (f base) (f idx) (f val)
+  OSolFuelTick -> OSolFuelTick
+  OSolTrap -> OSolTrap
 
 mapTermUses :: (VId -> VId) -> Term -> Term
 mapTermUses f = \case
