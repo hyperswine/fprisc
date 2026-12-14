@@ -51,6 +51,7 @@ const REALTIME = new Set(
 // found, and cross-module hovers, definitions and the member diagnostic all
 // silently degraded. Resolution now tries the importer's own extension first
 // and the sibling second, because the two profiles do import across.
+const { packageCandidates } = require('./packages');
 const EXTS = ['.fpr', '.sol'];
 function extOf(uri) { return (uri || '').endsWith('.sol') ? '.sol' : '.fpr'; }
 // the fence language for hovers, so .sol content is not labelled fpr
@@ -162,7 +163,7 @@ function pathToUri(p) {
 
 // `use "dir/name#hash"`: the part before `#` finds the file, the hash names
 // the version. Resolution follows the compiler: importer-relative, then the
-// module home, then the extra roots. A pinned use whose working file is
+// module home, then installed packages, then the extra roots. A pinned use whose working file is
 // missing, or whose code is no longer the pinned version, resolves to the
 // committed copy in the store -- the same file the compiler reads.
 function splitSpec(spec) {
@@ -198,16 +199,28 @@ function resolveModulePath(fromUri, usePath) {
     ? [name]
     : [name + own, ...EXTS.filter((e) => e !== own).map((e) => name + e)];
   const context = compilerContext(from, moduleSettings, projectRoot(from, rootPath));
-  const roots = [path.dirname(from), context.error ? '' : context.home || rootPath, ...context.modulePaths].filter(Boolean);
-  let found = null;
-  for (const root of roots) {
-    for (const t of tries) {
-      const p = path.isAbsolute(t) ? t : path.resolve(root, t);
-      if (docs.has(pathToUri(p))) { found = p; break; }
-      try { if (fs.statSync(p).isFile()) { found = p; break; } } catch (e) { /* next */ }
-    }
-    if (found) break;
+  const home = context.error ? '' : context.home || rootPath;
+  const lib = own === '.sol' && !name.includes('/') ? tries.map(t => path.join('sol', 'lib', t)) : [];
+  function exists(p) {
+    if (docs.has(pathToUri(p))) return true;
+    try { return fs.statSync(p).isFile(); } catch (_) { return false; }
   }
+  function search(roots, names) {
+    for (const root of roots) {
+      if (!root) continue;
+      for (const t of names) {
+        const p = path.resolve(root, t);
+        if (exists(p)) return p;
+      }
+    }
+    return null;
+  }
+  const extensions = own === '.sol' ? ['.sol', '.fpr'] : ['.fpr'];
+  const found = search([path.dirname(from)], tries)
+    || search([home], [...tries, ...lib])
+    || packageCandidates(from, name, extensions).find(exists)
+    || search(context.modulePaths, tries)
+    || search(context.modulePaths, lib);
   if (hash) {
     const blob = storeBlob(from, hash);
     if (blob && (!found || !sameCode(found, blob))) return blob;
@@ -1605,7 +1618,7 @@ function handle(msg) {
         modCache.clear(); qualifiedCache.clear(); foreignCache.clear(); toolchains.clear();
         const files = (params.changes || []).map(c => uriToPath(c.uri)).filter(Boolean);
         for (const file of files) workspaceIndex.update(file);
-        if (files.some(f => ['fpr.toml', 'qos.toml'].includes(path.basename(f)))) resetChecks();
+        if (files.some(f => ['fpr.toml', 'qos.toml', 'fpr-pkg.lock', '.fpr-entry'].includes(path.basename(f)))) resetChecks();
         else changedFiles(files, true);
         for (const [uri, doc] of docs) publishDiagnostics(uri, doc);
         break;
