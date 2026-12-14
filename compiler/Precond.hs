@@ -51,6 +51,7 @@ module Precond
     preInts,
     assumeAtoms,
     refinedTable,
+    codecPredicate,
     refinedCtors,
     expandRefined,
     refinedErrors,
@@ -293,6 +294,10 @@ lowerLen tys own ownName = go
 -- each return by applyPreconds. Elsewhere (a field, a type argument) nothing
 -- would check it, so it is refused.
 type RefTable = M.Map Name (Name, Ty, SExpr)
+
+-- Wire decoding checks the same logical predicate as a parameter contract.
+codecPredicate :: Name -> Ty -> SExpr -> SExpr
+codecPredicate v t = lowerLits (domOf t) . lowerLen [t] 0 v . logicalPred
 
 refinedTable :: [STop] -> RefTable
 refinedTable tops = M.fromList [(n, (v, t, p)) | TRefine n v t p <- tops]

@@ -96,3 +96,4 @@ watch	extbase
 txn/core	base
 txn	base
 txn/journal	base
+api	extbase

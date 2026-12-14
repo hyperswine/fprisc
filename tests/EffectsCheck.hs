@@ -1912,7 +1912,7 @@ runChecks tmpDir = do
   (ecM9, outM9, _) <- sol ["--plan", mutDir </> "report.sol"]
   expect ("--plan lists mutations: " ++ outM9) (ecM9 == ExitSuccess && mutSection outM9 == wanted)
   -- Transaction hooks must not leak an owner or raise Fail from a live log.
-  forM_ ["txncore", "txnretry", "txnjournal"] $ \fixture ->
+  forM_ ["txncore", "txnretry", "txnjournal", "refinedcodec"] $ \fixture ->
     forM_ ["run", "sol"] $ \backend -> do
       (code, out, err) <- readProcessWithExitCode "./fpr" [backend, "tests/base/" ++ fixture ++ ".fpr"] ""
       expect (backend ++ " " ++ fixture ++ ": " ++ out ++ err)
@@ -1934,6 +1934,16 @@ runChecks tmpDir = do
       "bad owner failure = handle T.Fail.raise f -> (_ = C.close owner; T.Stop) in { T.choose failure }.",
       "body k log = (Err C.Conflict, log).",
       "main = (r, a) = T.run 2 body (bad C.empty) (fn ms -> Ok Unit) C.empty; C.close a." ]
+  let badApi = tmpDir </> "impure-api.fpr"
+  writeSource badApi (unlines
+    [ "profile extbase.",
+      "Api = use \"std/api\".",
+      "N = Refine (n : Int | n > 0).",
+      "bad n view = _ = print n; Some n.",
+      "main = r = Api.get \"test\" \"test\" (Api.field \"query\" \"n\" \"integer\" \"positive\" None @N) \"int\" @N bad; print r.path." ])
+  (ecApi, outApi, errApi) <- readProcessWithExitCode "./fpr" ["check", badApi] ""
+  expect ("read API refuses an impure callback: " ++ outApi ++ errApi)
+    (ecApi /= ExitSuccess && "requires a pure callback" `isInfixOf` (outApi ++ errApi))
   (ecSlots, slots, _) <- sol ["--plan", "sol/examples/deferred_publish.sol"]
   expect ("plan counts result statements and visits producers once: " ++ slots)
     (ecSlots == ExitSuccess && "Statement 4 [transactional >]" `isInfixOf` slots

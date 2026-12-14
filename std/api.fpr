@@ -1,0 +1,90 @@
+# Typed read endpoints. Decode before acquiring a snapshot. Endpoint-specific
+# types disappear only inside get, after the function and codecs agree.
+profile extbase.
+J = use "json".
+L = use "list".
+S = use "string".
+E = use "encoding".
+H = use "http".
+ST = use "stream".
+G = use "view".
+base = "/api/v1/".
+problem status why got = H.json status (J.render (J.fromWire (WRec [("error", WStr why), ("got", WStr got)]))).
+param where name kind rule fallback decode =
+  info = {place = where, name = name, kind = kind, rule = rule, fallback = fallback};
+  {info = [info], parse = fn pairs ->
+    hits = L.filter (fn pair -> (k, _) = pair; k == name) pairs;
+    case hits of
+      [] -> (case fallback of None -> Err (name + ": required", "") | Some s -> decode s)
+    | [(_, s)] -> decode s
+    | _ -> Err (name + ": repeated", "")}.
+field place name kind rule fallback codec =
+  param place name kind rule fallback (fn raw -> case codec.dec (WStr raw) of
+      Ok x -> Ok x | Err _ -> Err ("{name}: {rule}", raw)).
+pair a b = {info = L.append a.info b.info, parse = fn args ->
+  case a.parse args of
+    Err e -> Err e
+  | Ok x -> case b.parse args of Err e -> Err e | Ok y -> Ok (x,y)}.
+# A route accepts just the decoded arguments and a read-only projection.
+# The request adapter is responsible for I/O, including obtaining the view.
+get : String -> String -> {info : List p, parse : List (String,String) -> Result a (String,String) | i}
+  -> String -> {enc : b -> Wire | j} -> (a -> v -> Option b | pure)
+  -> {path : String, title : String, params : List p, answer : String,
+      call : List (String,String) -> (Unit -> Result v String) -> {status : Int, headers : List (String,String), body : String}} .
+get path title input answer codec action =
+  {path = path, title = title, params = input.info, answer = answer,
+   call = fn args snapshot -> case input.parse args of
+      Err (why, got) -> problem 400 why got
+    | Ok x -> case snapshot Unit of
+        Err _ -> problem 503 "snapshot unavailable" ""
+      | Ok view -> case action x view of
+          None -> problem 404 "not found" ""
+        | Some result -> H.json 200 (J.encode codec result)}.
+
+# Path captures cannot be supplied or overwritten through the query.
+matchPath template actual =
+  expected = S.split "/" template;
+  parts = S.split "/" actual;
+  both = L.zip expected parts;
+  if L.length expected != L.length parts or L.any (fn entry ->
+    (t, s) = entry; if S.startsWith ":" t then s == "" else t != s) both then None else
+  Some (L.filterMap (fn entry -> (t,s) = entry; if S.startsWith ":" t then Some (S.dropLeft 1 t, s) else None) both).
+bind path route = case matchPath route.path path of None -> None | Some fields -> Some (route,fields).
+serveRead routes snapshot path raw =
+  case L.filterMap (bind path) routes of
+    [] -> problem 404 "unknown route" path
+  | (route,fields) :: rest ->
+      query = E.query raw;
+      unknown = L.find (fn entry -> (k,_) = entry; not (L.any (fn p -> p.place == "query" and p.name == k) route.params)) query;
+      case unknown of
+        Some (k,v) -> problem 400 "unknown parameter" k
+      | None -> route.call (L.append fields query) snapshot.
+
+template path = base + strJoin "/" (L.map (fn p -> if S.startsWith ":" p then "\{" + S.dropLeft 1 p + "\}" else p) (S.split "/" path)).
+parameter p = WRec ([("name", WStr p.name), ("in", WStr p.place), ("required", WBool (p.fallback == None)),
+  ("schema", WRec (L.append [("type", WStr p.kind), ("x-fpr-refine", WStr p.rule)]
+    (case p.fallback of None -> Nil | Some s -> [("default", if p.kind == "integer" then WInt (case S.toInt s of Ok n -> n | _ -> 0) else WStr s)])))]).
+operation route = WRec [("summary", WStr route.title), ("parameters", WList (L.map parameter route.params)),
+  ("responses", WRec [("200", WRec [("description", WStr route.answer)]), ("400", WRec [("description", WStr "Invalid input")]),
+    ("404", WRec [("description", WStr "Not found")]), ("503", WRec [("description", WStr "Snapshot unavailable")])])].
+scheme routes = WList (L.map (fn r -> WRec [("method", WStr "GET"), ("path", WStr (template r.path)), ("result", WStr r.answer), ("operation", operation r)]) routes).
+openapi routes = WRec [("openapi", WStr "3.1.0"), ("info", WRec [("title", WStr "Read API"), ("version", WStr "1")]),
+  ("paths", WRec (L.map (fn r -> (template r.path, WRec [("get", operation r)])) routes))].
+describe p = "<li>" + G.esc ("{p.place} {p.name} ({p.kind}) {p.rule}" + (case p.fallback of None -> " required" | Some s -> " default {s}")) + "</li>".
+reference routes = "<!doctype html><meta charset=utf-8><title>Read API v1</title><h1>Read API v1</h1><a href='scheme.json'>Scheme</a> · <a href='openapi.json'>OpenAPI</a>" +
+  strJoin "" (L.map (fn r -> "<h2>GET " + G.esc (template r.path) + "</h2><p>" + G.esc r.title + "</p><ul>" + strJoin "" (L.map describe r.params) + "</ul><p>Returns " + G.esc r.answer + "</p>") routes).
+dispatch routes snapshot req =
+  if req.method != "GET" then {(problem 405 "GET only" "") | headers = [("allow","GET"),("content-type","application/json")]} else
+  if req.body != "" or strlen req.query > 4096 then problem 400 "unexpected body or oversized query" "" else
+  if not (S.startsWith base req.path) then problem 404 "unknown route" "" else
+  path = S.dropLeft (strlen base) req.path;
+  case path of
+    "" -> H.html 200 (reference routes)
+  | "scheme.json" -> H.json 200 (J.render (J.fromWire (scheme routes)))
+  | "openapi.json" -> H.json 200 (J.render (J.fromWire (openapi routes)))
+  | _ -> case E.fromUrl req.query of Err why -> problem 400 why "" | Ok _ -> serveRead routes snapshot path req.query.
+handlers routes snapshot = [(base, fn reader conn peer ->
+  (req, _) = H.nextRequest {H.limits | body = 0} reader;
+  response = case req of Err why -> problem 400 why "" | Ok r -> dispatch routes snapshot r;
+  _ = ST.write (H.renderResponse response) conn;
+  None)].
