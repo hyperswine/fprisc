@@ -12,7 +12,7 @@
  *   hjrun BLOB CASE
  *
  * case words (LE i64): magic, kind, n, nEx, nCols, nExp, acc0,
- *   extras[nEx], cols[nCols][n], expected[nExp]
+ *   extras[nEx], cols[nCols][n], expected[nExp], optional fuelBefore, fuelAfter
  * kind 0/2: map or filter, expected = k : out[k]
  * kind 1/3: fold,          expected = [r]
  * kind 4:   vecmapr,       expected = nOuts : out[nOuts][n]
@@ -51,7 +51,11 @@ int main(int argc, char **argv) {
   memcpy(code, blob, blen);
   if (mprotect(code, sz, PROT_READ | PROT_EXEC) != 0) { perror("mprotect"); return 2; }
   __builtin___clear_cache((char *)code, (char *)code + sz);
-  int64_t fuel = 1 << 30;
+  /* Older dumps ended immediately after the output words. */
+  int64_t *trailer = expect + nExp;
+  int hasFuel = clen / 8 == (trailer - w) + 2;
+  int64_t initial = hasFuel ? trailer[0] : (1 << 30);
+  int64_t fuel = initial;
   int64_t **cols = calloc(nCols + 1, sizeof(int64_t *));
   for (int64_t c = 0; c < nCols; c++) cols[c] = colw + c * n;
   int64_t *got = calloc((size_t)(nExp + 1 + 8 * n), 8);
@@ -73,6 +77,10 @@ int main(int argc, char **argv) {
               break; }
     default: fprintf(stderr, "unknown kind %ld\n", (long)kind); return 2;
   }
+  if (hasFuel && fuel != trailer[1]) {
+    printf("FAIL %s: fuel %lld, expected %lld\n", argv[2], (long long)fuel, (long long)trailer[1]);
+    return 1;
+  }
   if (ngot != nExp) { printf("FAIL %s: %ld words, expected %ld\n", argv[2], (long)ngot, (long)nExp); return 1; }
   for (int64_t i = 0; i < nExp; i++)
     if (got[i] != expect[i]) {
@@ -80,6 +88,6 @@ int main(int argc, char **argv) {
              (unsigned long long)got[i], (unsigned long long)expect[i]);
       return 1;
     }
-  printf("ok %s (kind %ld, n=%ld, %ld words, fuel used %ld)\n", argv[2], (long)kind, (long)n, (long)nExp, (long)((1 << 30) - fuel));
+  printf("ok %s (kind %ld, n=%ld, %ld words, final fuel %lld)\n", argv[2], (long)kind, (long)n, (long)nExp, (long long)fuel);
   return 0;
 }

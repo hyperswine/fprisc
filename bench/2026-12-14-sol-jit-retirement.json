@@ -1,0 +1,103 @@
+{
+  "host": "Apple M4, macOS arm64",
+  "baseline": "14fde14a with SOL_JIT_SSA=0",
+  "candidate": "14fde14a plus stack retirement, before adding fuel recording to cross-check dumps",
+  "samples_per_mode": 30,
+  "statistic": "median",
+  "cache": "warm prepared script, fresh process and kernel compilation for every run",
+  "inputs": "sol/examples/<name>.sol",
+  "env": {
+    "SOL_GPU": "0",
+    "SOL_JIT_STATS": "1"
+  },
+  "results": {
+    "jit": {
+      "old": {
+        "wall_ms": 47.853,
+        "compiles": 4.0,
+        "calls": 7.0,
+        "declines": 1.0,
+        "overflows": 0.0,
+        "compile_ms": 0.372,
+        "convert_ms": 1.58,
+        "kernel_ms": 7.65
+      },
+      "ssa": {
+        "wall_ms": 45.975,
+        "compiles": 4.0,
+        "calls": 7.0,
+        "declines": 1.0,
+        "overflows": 0.0,
+        "compile_ms": 1.905,
+        "convert_ms": 1.482,
+        "kernel_ms": 3.372
+      }
+    },
+    "bench": {
+      "old": {
+        "wall_ms": 389.813,
+        "compiles": 2.0,
+        "calls": 2.0,
+        "declines": 0.0,
+        "overflows": 0.0,
+        "compile_ms": 0.241,
+        "convert_ms": 30.642,
+        "kernel_ms": 205.326
+      },
+      "ssa": {
+        "wall_ms": 283.631,
+        "compiles": 2.0,
+        "calls": 2.0,
+        "declines": 0.0,
+        "overflows": 0.0,
+        "compile_ms": 1.028,
+        "convert_ms": 30.474,
+        "kernel_ms": 94.564
+      }
+    },
+    "physics": {
+      "old": {
+        "wall_ms": 1648.549,
+        "compiles": 2.0,
+        "calls": 2.0,
+        "declines": 2.0,
+        "overflows": 0.0,
+        "compile_ms": 0.205,
+        "convert_ms": 0.01,
+        "kernel_ms": 0.032
+      },
+      "ssa": {
+        "wall_ms": 1578.667,
+        "compiles": 2.0,
+        "calls": 2.0,
+        "declines": 2.0,
+        "overflows": 0.0,
+        "compile_ms": 0.982,
+        "convert_ms": 0.009,
+        "kernel_ms": 0.021
+      }
+    },
+    "mlpipe": {
+      "old": {
+        "wall_ms": 2976.748,
+        "compiles": 7.0,
+        "calls": 365.0,
+        "declines": 3.0,
+        "overflows": 0.0,
+        "compile_ms": 0.708,
+        "convert_ms": 4.463,
+        "kernel_ms": 1443.249
+      },
+      "ssa": {
+        "wall_ms": 1679.449,
+        "compiles": 7.0,
+        "calls": 365.0,
+        "declines": 3.0,
+        "overflows": 0.0,
+        "compile_ms": 3.273,
+        "convert_ms": 6.684,
+        "kernel_ms": 103.801
+      }
+    }
+  }
+}

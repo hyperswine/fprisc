@@ -4,13 +4,14 @@
 -- Sol/JitSSA.hs -- Lowering Sol pure numeric kernels (Sol.JitCore) into the
 -- shared typed SSA IR (Codegen.IR) under the SolJitIR profile.
 --
--- This replaces the stack-based Sol.JitIR as the shared middle-end for Sol
+-- This is the shared middle-end for Sol
 -- recursion-scheme kernels (`map`, `filter`, `foldl`, `vecmap`, `vecfilter`,
 -- `vecfold`, `vecmapr`). Every lowered program is verified with
 -- `Codegen.Verify.verifyProgramProfile SolJitIR`.
 module Sol.JitSSA
   ( jtyToTy,
     checkedTypeToJTy,
+    projectBinderSigs,
     crossCheckBinderSigs,
     SSALowerEnv (..),
     SSAVecAcc (..),
@@ -55,26 +56,40 @@ checkedTypeToJTy = \case
   TC "F32" -> Just JD
   _ -> Nothing
 
+projectBinderSigs :: M.Map Name ([Type], Type) -> BinderSigs
+projectBinderSigs = M.map (\(args, ret) -> (map checkedTypeToJTy args, checkedTypeToJTy ret))
+
 -- Cross-check checked Core.Typed binder signatures against Sol.JitCore's
 -- inferred variant signatures. Returns a list of mismatches (empty = agreement).
-crossCheckBinderSigs :: M.Map Name ([Type], Type) -> M.Map VKey JTy -> [String]
+crossCheckBinderSigs :: BinderSigs -> M.Map VKey JTy -> [String]
 crossCheckBinderSigs checkedSigs inferredSigs =
   concatMap checkOne (M.toList inferredSigs)
   where
     checkOne ((name, argTys), retTy) = case M.lookup name checkedSigs of
       Nothing -> []
+      Just (cArgs, _) | length cArgs /= length argTys -> [name ++ ": checked arity mismatch"]
       Just (cArgs, cRet) ->
         let argErrs =
               [ name ++ " param " ++ show i ++ ": checked=" ++ show ct ++ " vs inferred=" ++ show it
               | (i, (cTy, it)) <- zip [(0 :: Int) ..] (zip cArgs argTys),
-                Just ct <- [checkedTypeToJTy cTy],
+                Just ct <- [cTy],
                 it /= JB && it /= ct
               ]
-            retErrs = case checkedTypeToJTy cRet of
+            retErrs = case cRet of
               Just ct | retTy /= JB && retTy /= ct ->
                 [name ++ " result: checked=" ++ show ct ++ " vs inferred=" ++ show retTy]
               _ -> []
          in argErrs ++ retErrs
+
+validateSigs :: BinderSigs -> M.Map VKey JTy -> Either String ()
+validateSigs checked inferred = case crossCheckBinderSigs checked inferred of
+  [] -> Right ()
+  errs -> Left ("JitSSA: checked binder mismatch: " ++ unwords errs)
+
+-- A record occupies one argument even when stored in multiple columns.
+elementTy :: Bool -> [JTy] -> JTy
+elementTy True [t] = t
+elementTy _ _ = JB
 
 mangleVSSA :: String -> VKey -> IR.Name
 mangleVSSA pre (n, ats) =
@@ -530,8 +545,8 @@ mkProgram fns =
   let prog = M.fromList [(IR.fnName f, f) | f <- fns]
    in prog <$ verifyProgramProfile IR.SolJitIR prog
 
-buildListProgram :: String -> Prog -> String -> Name -> JTy -> JTy -> Either String (IR.Name, IR.Program, JTy, JTy)
-buildListProgram sym prog scheme root elemTy accTy0 =
+buildListProgram :: BinderSigs -> String -> Prog -> String -> Name -> JTy -> JTy -> Either String (IR.Name, IR.Program, JTy, JTy)
+buildListProgram checked sym prog scheme root elemTy accTy0 =
   case fmap prepClosure (gatherFns prog root) >>= checkAll of
     Nothing -> Left ("JitSSA: " ++ root ++ " is not in the compilable fragment")
     Just closure ->
@@ -562,11 +577,12 @@ buildListProgram sym prog scheme root elemTy accTy0 =
                       fns = [lowerVariantSSA le k (M.findWithDefault JI k sigs') | k <- allKeys]
                       drv = driverListSSA sym scheme (mangleVSSA (sym ++ "_") rootKey) elemTy accTy retTy
                    in do
+                        validateSigs checked sigs'
                         irProg <- mkProgram (drv : fns)
                         pure (sym, irProg, accTy, retTy)
 
-buildVecProgram :: String -> Prog -> String -> Name -> Bool -> [JTy] -> [JTy] -> JTy -> Either String (IR.Name, IR.Program, JTy, JTy)
-buildVecProgram sym prog scheme root scalar colTys exTys accTy0 =
+buildVecProgram :: BinderSigs -> String -> Prog -> String -> Name -> Bool -> [JTy] -> [JTy] -> JTy -> Either String (IR.Name, IR.Program, JTy, JTy)
+buildVecProgram checked sym prog scheme root scalar colTys exTys accTy0 =
   case fmap prepClosure (gatherFns prog root) of
     Nothing -> Left ("JitSSA: gather failed for " ++ root)
     Just closure ->
@@ -607,11 +623,12 @@ buildVecProgram sym prog scheme root scalar colTys exTys accTy0 =
                         dual = lowerDualSSA le dualLab exPs exTys (fmap (,accTy) accP) elemP scalar colTys rootBody retTy
                         drv = driverVecSSA sym scheme dualLab exTys accTy retTy
                      in do
+                          validateSigs checked (M.insert (root, exTys ++ [accTy | isFold] ++ [elementTy scalar colTys]) retTy sigs)
                           irProg <- mkProgram (drv : dual : fns)
                           pure (sym, irProg, accTy, retTy)
 
-buildVecMapRProgram :: String -> Prog -> Name -> Bool -> [JTy] -> [JTy] -> Either String (IR.Name, IR.Program, Int, [JTy])
-buildVecMapRProgram sym prog root scalar colTys exTys =
+buildVecMapRProgram :: BinderSigs -> String -> Prog -> Name -> Bool -> [JTy] -> [JTy] -> Either String (IR.Name, IR.Program, Int, [JTy])
+buildVecMapRProgram checked sym prog root scalar colTys exTys =
   case fmap prepClosure (gatherFns prog root) of
     Nothing -> Left ("JitSSA: gather failed for " ++ root)
     Just closure ->
@@ -644,6 +661,7 @@ buildVecMapRProgram sym prog root scalar colTys exTys =
                                   duals = [lowerDualSSA le lab exPs exTys Nothing elemP scalar colTys fb fty | (lab, fb, fty) <- zip3 labs fbodies ftys]
                                   drv = driverVecMapRSSA sym (zip labs ftys) exTys
                                in do
+                                    validateSigs checked (M.insert (root, exTys ++ [elementTy scalar colTys]) JB sigsAll)
                                     irProg <- mkProgram (drv : duals ++ fns)
                                     pure (sym, irProg, tid, ftys)
                         _ -> Left ("JitSSA: vecmapr fields untypeable for " ++ root)

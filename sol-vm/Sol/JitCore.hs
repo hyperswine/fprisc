@@ -1,3 +1,4 @@
+{-# LANGUAGE DeriveGeneric #-}
 {-# LANGUAGE LambdaCase #-}
 {-# LANGUAGE TupleSections #-}
 
@@ -6,16 +7,16 @@
 -- closure gather + join-point saturation, and the Julia-style per-
 -- callsite type inference (JI exact int / JD inexact f64 / JW
 -- ambiguous / JB bottom).  Nothing here knows how code is emitted; the
--- hand-rolled backends (Sol/HandJIT.hs, Sol/JitIR.hs) consume the typed
--- closure this module produces.  It was carved out of the former
--- LLVM tier verbatim so the accepted fragment and the typing rules are
--- unchanged by the backend swap.
+-- shared SSA lowering consumes the typed closure produced here.
 module Sol.JitCore
-  ( JTy (..), VKey, joinT, promoT, tyChar, isF, numPrims,
+  ( JTy (..), BinderSigs, VKey, joinT, promoT, tyChar, isF, numPrims,
     simpCore, gatherFns, jitOK, jitOKVec, satJoins, prepClosure, checkAll,
     tyExpr, tyExprV, inferSigs, splitMkR,
   ) where
 
+import Control.DeepSeq (NFData)
+import Data.Binary (Binary)
+import GHC.Generics (Generic)
 import qualified Sol.Bytecode as B
 import Data.Int (Int64)
 import Data.List (nub)
@@ -37,7 +38,14 @@ fitsI64 i = i >= toInteger (minBound :: Int64) && i <= toInteger (maxBound :: In
 -- kernels, whereas the AOT compiler uses `Compiler.DataLayout.Kind` (KI/KD/KS/KB:
 -- raw Int, F64, F32, boxed) for static raw-word callback ABIs. They are
 -- intentionally distinct representations; see `compiler/Compiler/DataLayout.hs`.
-data JTy = JB | JI | JD | JW deriving (Eq, Show, Ord)
+data JTy = JB | JI | JD | JW deriving (Eq, Show, Ord, Generic)
+
+instance Binary JTy
+instance NFData JTy
+
+-- Only scalar evidence survives erasure. Unknowns include aggregates and
+-- polymorphic positions whose representation depends on the call site.
+type BinderSigs = M.Map Name ([Maybe JTy], Maybe JTy)
 
 joinT :: JTy -> JTy -> JTy
 joinT a b | a == b = a

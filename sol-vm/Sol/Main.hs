@@ -61,7 +61,7 @@ import Frontend.Normalize (fileFeatures)
 import qualified Sol.Digest as Digest
 import qualified Sol.Gpu as Gpu
 import qualified Sol.Hal as Hal
-import Sol.HandJIT (JitCtx, initJIT, reportJitStats)
+import Sol.HandJIT (JitCtx, initJIT, withBinderSigs, reportJitStats)
 import Sol.Infer (builtinNames, inferChecked, inferResult, inferSession, solBuiltins)
 import Sol.Lang
 import Sol.Main.Imports
@@ -73,7 +73,8 @@ import Sol.Preamble (halArities, prelude)
 import qualified Sol.ScriptIO as ScriptIO
 import qualified Sol.Serial as Serial
 import Sol.Slice (injectedNames, mentions, orderedShapes, shapeSeed, sliceIndices)
-import Sol.TypedLower (lowerTypedSol)
+import Sol.TypedLower (lowerTypedSolWithSigs)
+import Sol.JitSSA (projectBinderSigs)
 import Sol.Txn
 import Sol.Val (Value (..), pattern VStr)
 import Sol.VM hiding ()
@@ -227,7 +228,7 @@ runFileWith report editor as0 = do
   when checkOnly $ do
     putStrLn ("sol --check: " ++ path ++ " OK")
     exitSuccess
-  let Prepared cons shapes prog bprog runList _ = prepared
+  let Prepared cons shapes prog bprog runList sigs _ = prepared
   -- user constructors only (the builtins have their own spellings in render),
   -- by their BASE name: `L.O.Some` prints as `Some`
   writeIORef VM.conNames
@@ -244,9 +245,10 @@ runFileWith report editor as0 = do
   -- it (the interpreter handles everything); any other value, including
   -- the historical "hand", selects it.
   jitFlag <- lookupEnv "SOL_JIT"
-  jc <- case jitFlag of
+  initialJit <- case jitFlag of
     Just "0" -> pure Nothing
     _ -> phaseIO "jit-init" initJIT
+  jc <- traverse (withBinderSigs sigs) initialJit
 
   let shapeNames = M.fromList [(tid, fields) | (fields, tid) <- M.toList shapes]
       consTV = M.map (\(t, v, _) -> (t, v)) cons
@@ -977,15 +979,15 @@ compileScriptSession session report slicing mLibShapes path src ptopsAll0 utops 
   -- The shared frontend stores UTF-8 bytes; the VM uses Chars.
   noSpec <- (== Just "1") <$> lookupEnv "FPR_NO_SPEC"
   let runRoots = S.fromList (evalNames ++ mainRoot)
-  prog <- phase "lower" $ case specSource of
-    Just src' -> case lowerTypedSol (not noSpec) runRoots halArities cons shapes src' of
+  (prog, checked) <- phase "lower" $ case specSource of
+    Just src' -> case lowerTypedSolWithSigs (not noSpec) runRoots halArities cons shapes src' of
       Right p -> pure p
       Left why -> do
         diagnostic "=== TYPED CORE: ERRORS ==="
         diagnostic ("  * " ++ why)
         exitFailure
     Nothing ->
-      pure (decodeProgStrings (fst (runState (compileTop tops >>= liftFix) (DEnv 0 cons shapes [] [] M.empty))))
+      pure (decodeProgStrings (fst (runState (compileTop tops >>= liftFix) (DEnv 0 cons shapes [] [] M.empty))), M.empty)
   let specialized = case specSource of
         Just _ -> prog
         Nothing -> if noSpec then prog else specializeFunctions "sol" halArities prog
@@ -1006,7 +1008,7 @@ compileScriptSession session report slicing mLibShapes path src ptopsAll0 utops 
   -- dominant warm-start cost (docs/2026-10-29-SOL-STARTUP-ANALYSIS.md).
   let live = reachableFns bprog runList
       shake m = M.restrictKeys m live
-  let prepared = Prepared cons shapes (shake specialized) (shake bprog) runList (reverse notes)
+  let prepared = Prepared cons shapes (shake specialized) (shake bprog) runList (projectBinderSigs (shake checked)) (reverse notes)
   -- Lowering/bytecode can fail lazily. Publish a checked interface only after
   -- every compiler phase succeeds; execution and transactions are never cached.
   case session of
@@ -1101,14 +1103,15 @@ runEval expr scriptArgs = do
   trusted <- readIORef trustRef
   ptops <- preludeTops
   prepared <- compilePrepared "<eval>" src ptops utops expanded trusted
-  let Prepared cons shapes prog bprog runList _ = prepared
+  let Prepared cons shapes prog bprog runList sigs _ = prepared
   writeIORef VM.conNames
     [ ((t, v, ar), reverse (takeWhile (/= '.') (reverse c)))
     | (c, (t, v, ar)) <- M.toList cons, M.notMember c builtinCons ]
   jitFlag <- lookupEnv "SOL_JIT"
-  jc <- case jitFlag of
+  initialJit <- case jitFlag of
     Just "0" -> pure Nothing
     _ -> initJIT
+  jc <- traverse (withBinderSigs sigs) initialJit
   tmp <- getTemporaryDirectory
   now <- getPOSIXTime
   let shapeNames = M.fromList [(tid, fields) | (fields, tid) <- M.toList shapes]

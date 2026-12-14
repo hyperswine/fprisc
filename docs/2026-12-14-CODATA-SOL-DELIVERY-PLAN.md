@@ -84,6 +84,10 @@ importers before removal.
 
 ## 5. Share SSA between native FP-RISC and the Sol JIT (J0–J5)
 
+**Delivery update, 14 December 2026.** The Sol stack JIT has been removed.
+See the [execution checks and measurements](2026-12-14-SOL-SSA-RETIREMENT.md)
+for the rollout evidence and remaining limits on type evidence.
+
 Both compilers use one typed Core pipeline and one low-level SSA
 representation, [Codegen.IR](../compiler/Codegen/IR.hs). Native compilation
 emits artifacts. Sol keeps its bytecode interpreter and compiles eligible

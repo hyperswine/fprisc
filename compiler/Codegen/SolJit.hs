@@ -726,6 +726,27 @@ xPoisonIfClear pval =
         ++ [0x7E, fromIntegral (length setP)] -- jle skip
         ++ setP
 
+-- Preserve live rax/rdx across idiv. Both paths use the same signed
+-- floor correction. Measure each short branch from the end of the jump.
+xFloorDiv :: Bool -> Int -> Int -> Int -> [Word8]
+xFloorDiv checked d ra rb =
+  xMovRR 10 ra ++ xMovRR 11 rb ++ xPush 0 ++ xPush 2 ++ xMovRR 0 10
+    ++ (if checked then guarded else divide)
+    ++ xMovRR 10 0 ++ xPop 2 ++ xPop 0 ++ xMovRR d 10
+  where
+    skip op bytes
+      | length bytes <= 127 = [op, fromIntegral (length bytes)]
+      | otherwise = error "xFloorDiv: branch exceeds rel8"
+    decrement = [0x48, 0x83, 0xe8, 1]
+    adjust = [0x4c, 0x31, 0xda] ++ skip 0x79 decrement ++ decrement
+    divide = [0x48, 0x99, 0x49, 0xf7, 0xfb, 0x48, 0x85, 0xd2]
+             ++ skip 0x74 adjust ++ adjust
+    overflow = xPoisonIfClear solFuelOverflow ++ skip 0xeb divide
+    negateArg = [0x48, 0xf7, 0xd8] ++ skip 0x71 (overflow ++ divide) ++ overflow
+    nonzero = [0x49, 0x83, 0xfb, 0xff] ++ skip 0x75 negateArg ++ negateArg ++ divide
+    zero = xPoisonIfClear solFuelPoison ++ [0x31, 0xc0] ++ skip 0xeb nonzero
+    guarded = [0x4d, 0x85, 0xdb] ++ skip 0x75 zero ++ zero ++ nonzero
+
 assembleSolX64 :: IR.Name -> IR.Program -> Either String [Word8]
 assembleSolX64 driverName prog = do
   drvFn <- maybe (Left ("SolJit X64: missing driver " ++ driverName)) Right (M.lookup driverName prog)
@@ -768,7 +789,12 @@ emitFnX64 isExtern fn =
       alignPad = if even savedCount then ((rawBytes + 15) `div` 16) * 16 else ((rawBytes + 8 + 15) `div` 16) * 16 - 8
       frameBytes = max 0 alignPad
 
-      locOf v = M.findWithDefault (error ("SolJit X64: unallocated " ++ show v)) v (arLoc ar)
+      -- rbp is established before pushing callee saves. Spill zero
+      -- belongs below those saves, for both integer and floating slots.
+      locOf v = case M.lookup v (arLoc ar) of
+        Just (Spill slot) -> Spill (savedCount + slot)
+        Just reg -> reg
+        Nothing -> error ("SolJit X64: unallocated " ++ show v)
 
       loadGpr sc v = case locOf v of
         Reg r -> (r, [])
@@ -892,44 +918,7 @@ emitFnX64 isExtern fn =
                     ++ [0x71, fromIntegral (length ovf)] -- jno ok
                     ++ ovf
                     ++ xMovRR d 10
-                IR.Div ->
-                  -- Preserve rax(0), rdx(2) on stack around idiv
-                  let pZero = xPoisonIfClear solFuelPoison
-                      divBody =
-                        [ 0x48, 0x99, -- cqo
-                          0x49, 0xF7, 0xFB, -- idiv r11
-                          0x48, 0x85, 0xD2, -- test rdx, rdx
-                          0x74, 0x0A, -- jz done
-                          0x4C, 0x31, 0xDA, -- xor rdx, r11
-                          0x79, 0x05, -- jns done
-                          0x48, 0x83, 0xE8, 0x01 -- sub rax, 1
-                        ]
-                      neg1 =
-                        [ 0x49, 0x83, 0xFB, 0xFF, -- cmp r11, -1
-                          0x75, fromIntegral (8 + length ovf), -- jne divBody
-                          0x48, 0xF7, 0xD8, -- neg rax
-                          0x71, fromIntegral (length ovf + length divBody + 2) -- jno done
-                        ]
-                          ++ ovf
-                          ++ [0xEB, fromIntegral (length divBody)]
-                      zeroChk =
-                        [ 0x4D, 0x85, 0xDB, -- test r11, r11
-                          0x75, fromIntegral (length pZero + 5) -- jnz neg1
-                        ]
-                          ++ pZero
-                          ++ [0x31, 0xC0, 0xEB, fromIntegral (length neg1 + length divBody)] -- xor eax,eax; jmp done
-                   in xMovRR 10 ra
-                        ++ xMovRR 11 rb
-                        ++ xPush 0
-                        ++ xPush 2
-                        ++ xMovRR 0 10
-                        ++ zeroChk
-                        ++ neg1
-                        ++ divBody
-                        ++ xMovRR 10 0
-                        ++ xPop 2
-                        ++ xPop 0
-                        ++ xMovRR d 10
+                IR.Div -> xFloorDiv True d ra rb
            in x64Bytes (preA ++ preB ++ body ++ post)
         (Just (v, _), IR.OSolArithU aop a b) ->
           let (ra, preA) = loadGpr 10 a
@@ -939,17 +928,7 @@ emitFnX64 isExtern fn =
                 IR.Add -> xMovRR 10 ra ++ [rex True rb 0 10, 0x01, modrm 3 rb 10] ++ xMovRR d 10
                 IR.Sub -> xMovRR 10 ra ++ [rex True rb 0 10, 0x29, modrm 3 rb 10] ++ xMovRR d 10
                 IR.Mul -> xMovRR 10 ra ++ [rex True 10 0 rb, 0x0F, 0xAF, modrm 3 10 rb] ++ xMovRR d 10
-                IR.Div ->
-                  xMovRR 10 ra
-                    ++ xMovRR 11 rb
-                    ++ xPush 0
-                    ++ xPush 2
-                    ++ xMovRR 0 10
-                    ++ [0x48, 0x99, 0x49, 0xF7, 0xFB, 0x48, 0x85, 0xD2, 0x74, 0x0A, 0x4C, 0x31, 0xDA, 0x79, 0x05, 0x48, 0x83, 0xE8, 0x01]
-                    ++ xMovRR 10 0
-                    ++ xPop 2
-                    ++ xPop 0
-                    ++ xMovRR d 10
+                IR.Div -> xFloorDiv False d ra rb
            in x64Bytes (preA ++ preB ++ body ++ post)
         (Just (v, _), IR.ORawCmp cc a b) ->
           let (ra, preA) = loadGpr 10 a
@@ -989,7 +968,7 @@ emitFnX64 isExtern fn =
               (db, preB) = loadFpr 15 b
               (d, post) = dstGpr 10 v
               ucom x y = [0x66] ++ [rex False x 0 y | x >= 8 || y >= 8] ++ [0x0F, 0x2E, modrm 3 x y]
-              -- Same NaN-safe patterns as Sol.AsmX64
+              -- Unordered comparisons set PF, ZF and CF. Exclude NaNs for equality.
               cmpSeq = case cc of
                 IR.Gt -> ucom da db ++ [0x41, 0x0F, 0x97, 0xC2] -- seta r10b
                 IR.Ge -> ucom da db ++ [0x41, 0x0F, 0x93, 0xC2] -- setae r10b

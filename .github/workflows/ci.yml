@@ -49,6 +49,32 @@ jobs:
           ./fpr sol tests/check_posix_embed.sol
       - name: Native compiler unit suites
         run: make unit-tests
+      - name: Replay Sol x86-64 JIT cases on ARM64
+        run: |
+          set -eu
+          apt-get install -y --no-install-recommends gcc-aarch64-linux-gnu libc6-dev-arm64-cross qemu-user
+          cases=$(mktemp -d)
+          SOL_HJIT_XCHECK="$cases" "$(cabal list-bin test:SharedJitIR)"
+          export FPR_HOME="$PWD" SOL_GPU=0 SOL_CACHE_DIR="$cases/cache" SOL_CACHE_TRACE=1
+          script=tests/sol-checks/fixtures/jit-division.sol
+          SOL_CACHE=0 SOL_JIT=0 ./fpr sol "$script" > "$cases/reference"
+          printf '40000\n19518\n-40200\n' | diff - "$cases/reference"
+          for run in cold warm; do
+            SOL_HJIT_XCHECK="$cases" SOL_JIT_DEBUG=1 SOL_JIT_STATS=1 ./fpr sol "$script" > "$cases/out" 2> "$cases/log"
+            diff "$cases/reference" "$cases/out"
+            grep -E 'checked binders=[1-9]' "$cases/log"
+            grep 'calls=6 declines=0' "$cases/log"
+          done
+          grep -F '[sol cache] hit' "$cases/log"
+          for example in jit bench; do
+            SOL_HJIT_XCHECK="$cases" ./fpr sol "sol/examples/$example.sol"
+          done
+          aarch64-linux-gnu-gcc -static -O2 tools/hjrun.c -o "$cases/hjrun"
+          for input in "$cases"/*.case; do
+            blob="${input%.*.case}.a64.bin"
+            test -s "$blob"
+            timeout 15 qemu-aarch64 "$cases/hjrun" "$blob" "$input"
+          done
 
   # The regression checks ported from the retired Python suite (tests/run.sol,
   # tests/sol-checks.tsv). A separate job, so it runs beside sol-native and a red

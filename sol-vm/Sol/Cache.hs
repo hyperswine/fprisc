@@ -44,6 +44,7 @@ import System.FilePath ((</>), takeDirectory)
 import System.Info (arch, os, compilerName, compilerVersion)
 import System.IO (hClose, openBinaryTempFile)
 import System.Posix.Files (deviceID, fileID, fileSize, getFileStatus, modificationTimeHiRes, statusChangeTimeHiRes)
+import Sol.JitCore (BinderSigs)
 import Sol.Bytecode (BProg)
 import Sol.Diagnostic (diagnostic)
 import Sol.Lang (Name, Prog, STop)
@@ -54,6 +55,7 @@ data Prepared = Prepared
     preparedCore :: Prog,
     preparedCode :: BProg,
     preparedRuns :: [Name],
+    preparedSigs :: BinderSigs,
     preparedNotes :: [String]
   } deriving (Generic, NFData, Binary)
 
@@ -63,7 +65,7 @@ type ImportStamp = (String, FilePath, BS.ByteString, Bool)
 -- Changing the artifact format/meaning requires a new schema, even though a
 -- rebuilt executable normally also invalidates all entries through its identity.
 schema :: Int
-schema = 11 -- P3 codata handler continuations and guarded mutual producers
+schema = 12 -- Prepared includes checked scalar binder evidence
 
 fingerprint :: BS.ByteString -> Word64
 fingerprint = BS.foldl' (\h b -> (h `xor` fromIntegral b) * 0x100000001b3) 0xcbf29ce484222325

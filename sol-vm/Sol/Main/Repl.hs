@@ -21,7 +21,7 @@ import Sol.Bytecode (BProg)
 import Sol.Cache (Prepared (..))
 import Sol.Diagnostic (diagnostic)
 import qualified Sol.Gpu as Gpu
-import Sol.HandJIT (JitCtx, initJIT)
+import Sol.HandJIT (JitCtx, initJIT, withBinderSigs)
 import Sol.Lang
 import Sol.Main.Imports (expandUses)
 import Sol.Main.Statements (appendCommand)
@@ -212,7 +212,7 @@ runReplCommandWith compileSession base scriptArgs dataFile journalFile ptops isT
   expanded <- expandUses 8 "" isTrusted trustRef seenRef stampsRef ".sol" base tops
   trusted <- readIORef trustRef
   prepared <- compileSession session "<repl>" trial ptops tops expanded trusted
-  let Prepared cons shapes prog bprog runList _ = prepared
+  let Prepared cons shapes prog bprog runList sigs _ = prepared
   writeIORef VM.conNames
     [ ((t, v, ar), reverse (takeWhile (/= '.') (reverse c)))
     | (c, (t, v, ar)) <- M.toList cons, M.notMember c builtinCons
@@ -224,8 +224,9 @@ runReplCommandWith compileSession base scriptArgs dataFile journalFile ptops isT
     then pure (length runList) -- pure definitions: nothing to execute or commit
     else do
       let done = pure (length runList)
+      preparedJit <- traverse (withBinderSigs sigs) jc
       (replExecCommit base scriptArgs dataFile journalFile consTV shapeNames
-         bprog prog jc gpu cons newRuns rt (0 :: Int)
+         bprog prog preparedJit gpu cons newRuns rt (0 :: Int)
          >> done) `catches`
         [ Handler (\(ScriptIO.ScriptExit code) -> exitWith (ExitFailure code)),
           Handler (\UserInterrupt ->

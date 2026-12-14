@@ -26,7 +26,7 @@ import Sol.Diagnostic
 import Sol.Hal (vmPanic)
 import qualified Sol.Gpu as Gpu
 import Sol.HandJIT
-import Sol.JitIR (fuelOverflow, fuelPoison, fuelTrap)
+import Codegen.Eval (SolFallback (..), solClassifyFuel)
 import Sol.Lang (Name)
 import qualified Sol.Lang as Lang
 import qualified Sol.MapLin as MM
@@ -256,7 +256,7 @@ jitCallableWith core scheme f = case f of
 -- exhaustion mid-scheme is impossible to act on there — which is fine,
 -- because the schemes are bounded — so the refill/preempt bookkeeping
 -- happens here, once, on return. Returns Nothing when the native kernel
--- overflowed i64 (fuelOverflow), signalling the caller to re-run in the
+-- overflowed i64 (SFOverflow), signalling the caller to re-run in the
 -- exact arbitrary-precision interpreter.
 withFuelCellWith :: VecHooks -> (Ptr Int64 -> IO a) -> IO (Maybe a)
 withFuelCellWith vh body = alloca $ \p -> do
@@ -264,12 +264,11 @@ withFuelCellWith vh body = alloca $ \p -> do
   poke p (fromIntegral f0)
   r <- body p
   f1 <- peek p
-  -- poisoned cells (minus any ticks after the poison): deepest band first
-  when (f1 <= fuelTrap + 1152921504606846976) (vmPanic "error raised inside a native kernel (rerun with SOL_JIT=0 for the message)")
-  when (f1 <= fuelPoison + 1152921504606846976) (vmPanic "division by zero")
-  if f1 <= fuelOverflow + 1152921504606846976
-    then pure Nothing
-    else do
+  case solClassifyFuel f1 of
+    SFTrap -> vmPanic "error raised inside a native kernel (rerun with SOL_JIT=0 for the message)"
+    SFDivZero -> vmPanic "division by zero"
+    SFOverflow -> pure Nothing
+    _ -> do
       if f1 <= 0
         then do
           modifyIORef' (vhPreempts vh) (+ 1)
