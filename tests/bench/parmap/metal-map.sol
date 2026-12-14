@@ -1,5 +1,5 @@
 # Time a completed map in 100 ns ticks. Read a result after every call.
-# Run once per SOL_METAL_MAP=cpu, metal and auto with SOL_METAL_TRACE=1.
+# Set SOL_MAP_CORES=1 for the original single-core baseline. Trace separately.
 unsafe program.
 affine : Int -> Int -> Int .
 affine a x = x * a + 17.

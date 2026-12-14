@@ -312,6 +312,7 @@ library sol-vm
       Sol.Bytecode
       Sol.Gpu
       Sol.Metal
+      Sol.Parallel
       Sol.HandJIT
       Sol.Infer
       Sol.JitCore

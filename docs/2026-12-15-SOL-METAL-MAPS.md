@@ -91,7 +91,7 @@ export FPR_HOME="$PWD"
 ./fpr sol tests/sol-checks/metal-map.sol
 for mode in cpu metal auto
 do
-  SOL_JIT=1 SOL_GPU=1 SOL_JIT_STATS=1 SOL_METAL_MAP="$mode" ./fpr sol tests/bench/parmap/metal-map.sol holdout
+  SOL_MAP_CORES=1 SOL_JIT=1 SOL_GPU=1 SOL_JIT_STATS=1 SOL_METAL_MAP="$mode" ./fpr sol tests/bench/parmap/metal-map.sol holdout
 done
 ```
 

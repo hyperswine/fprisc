@@ -27,7 +27,7 @@ module Sol.HandJIT
   ( JitCtx, initJIT, withBinderSigs, jitDebug, reportJitStats,
     jitAddConvertNs, jitAddKernelNs, jitIncDecline, jitIncOverflow, jitStatsOn,
     compileScheme, compileVecScheme, compileVecMapR,
-    runMapFilter, runFold, runIntMap, runVecMapFilter, runVecFold, runVecMapR,
+    runMapFilter, runListScheme, runFold, runScalarMap, runVecMapFilter, runVecFold, runVecMapR,
     module Sol.JitCore,
   ) where
 
@@ -45,6 +45,7 @@ import Data.Word (Word64, Word8)
 import Foreign.Marshal.Array (allocaArray, peekArray, withArray, withArrayLen)
 import Foreign.Storable (peek, poke)
 import qualified Sol.Metal as Metal
+import qualified Sol.Parallel as Par
 import Foreign.Ptr
 import GHC.Clock (getMonotonicTimeNSec)
 import Sol.JitCore
@@ -79,6 +80,7 @@ emptyStats = JitStats 0 0 0 0 0 0 0
 data JitCtx = JitCtx
   { jcArch :: Arch,
     jcSigs :: BinderSigs,
+    jcParallel :: Par.Maps,
     jcMetal :: Metal.Maps,
     jcCache :: IORef (M.Map (String, Name) (Int64, JTy, JTy)),
     jcMapR :: IORef (M.Map (String, Name) (Int64, Int, [JTy])),
@@ -128,7 +130,8 @@ withBinderSigs sigs jc = do
   records <- newIORef M.empty
   jitDebug ("[jit-debug] checked binders=" ++ show (M.size sigs))
   maps <- Metal.newMaps
-  pure jc {jcMetal = maps, jcSigs = sigs, jcCache = cache, jcMapR = records}
+  par <- Par.newMaps
+  pure jc {jcParallel = par, jcMetal = maps, jcSigs = sigs, jcCache = cache, jcMapR = records}
 
 initJIT :: IO (Maybe JitCtx)
 initJIT = do
@@ -136,7 +139,7 @@ initJIT = do
   statsOn <- (== Just "1") <$> lookupEnv "SOL_JIT_STATS"
   t <- getPOSIXTime
   let run = "r" ++ show (floor (t * 1000000) `mod` (1000000000 :: Integer))
-      mk a = Just <$> (JitCtx a M.empty <$> Metal.newMaps <*> newIORef M.empty <*> newIORef M.empty <*> newIORef 0 <*> pure x <*> pure run <*> pure statsOn <*> newIORef emptyStats)
+      mk a = Just <$> (JitCtx a M.empty <$> Par.newMaps <*> Metal.newMaps <*> newIORef M.empty <*> newIORef M.empty <*> newIORef 0 <*> pure x <*> pure run <*> pure statsOn <*> newIORef emptyStats)
   case arch of
     "x86_64" -> do
       ok <- c_hjHasSse41
@@ -223,6 +226,7 @@ compileScheme jc prog scheme root elemTy accTy0 = do
           installSSA jc sym 0 irProg >>= \case
             Nothing -> pure Nothing
             Just addr -> do
+              when (scheme == "map") $ Par.register (jcParallel jc) addr 0 sym irProg
               when (jcStatsOn jc) $ getMonotonicTimeNSec >>= \t1 -> jitAddCompileNs jc (t1 - t0)
               verbose ("[jit] compiled " ++ scheme ++ "<" ++ root ++ "> elem=" ++ [tyChar elemTy] ++ (if scheme == "foldl" then " acc=" ++ [tyChar accTy] else "") ++ " (shared SSA " ++ archName (jcArch jc) ++ ")")
               atomicModifyIORef' (jcCache jc) (\m -> (M.insert ckey (addr, accTy, retTy) m, ()))
@@ -245,6 +249,7 @@ compileVecScheme jc prog scheme root scalar colTys laySig exTys accTy0 = do
           installSSA jc sym (length colTys) irProg >>= \case
             Nothing -> pure Nothing
             Just addr -> do
+              when (scheme == "vecmap" && not (null colTys)) $ Par.register (jcParallel jc) addr (length colTys) sym irProg
               when (scheme == "vecmap" && scalar && colTys == [JI] && retTy == JI && all (== JI) exTys) $
                 forM_ (M.lookup (sym ++ "_f") irProg) (Metal.registerMap (jcMetal jc) addr)
               when (jcStatsOn jc) $ getMonotonicTimeNSec >>= \t1 -> jitAddCompileNs jc (t1 - t0)
@@ -299,11 +304,17 @@ fp :: Int64 -> FunPtr a
 fp addr = castPtrToFunPtr (intPtrToPtr (fromIntegral addr))
 
 runMapFilter :: Int64 -> Ptr Int64 -> [Int64] -> IO (Int64, [Int64])
-runMapFilter addr pfuel xs =
+runMapFilter = runListScheme Nothing
+
+runListScheme :: Maybe JitCtx -> Int64 -> Ptr Int64 -> [Int64] -> IO (Int64, [Int64])
+runListScheme context addr pfuel xs =
   withArrayLen xs $ \n pin ->
     allocaArray (max 1 n) $ \pout -> do
       initial <- captureFuel pfuel
-      k <- mkDrv4 (fp addr) pfuel pin (fromIntegral n) pout
+      let serial = mkDrv4 (fp addr) pfuel pin (fromIntegral n) pout
+      k <- case (initial,context) of
+        (Nothing,Just jc) -> Par.dispatch (jcParallel jc) addr pfuel nullPtr pin pout n serial
+        _ -> serial
       out <- peekArray (fromIntegral k) pout
       xcheck initial pfuel addr 0 [] [xs] (fromIntegral n) 0 (k : out)
       pure (k, out)
@@ -318,11 +329,14 @@ runFold addr pfuel acc0 xs =
 
 -- Both backends fill a fresh VM column directly. Only CPU execution may
 -- poison the fuel cell. Cross-ISA dumps always describe the native SSA code.
-runIntMap :: JitCtx -> Bool -> Int64 -> Ptr Int64 -> [Int64] -> Ptr (Ptr Int64) -> Int -> Ptr Int64 -> IO ()
-runIntMap jc gpu addr pfuel extras cols n out = do
+runScalarMap :: JitCtx -> Bool -> Int64 -> Ptr Int64 -> [Int64] -> Ptr (Ptr Int64) -> Int -> Ptr Int64 -> IO ()
+runScalarMap jc gpu addr pfuel extras cols n out = do
   initial <- captureFuel pfuel
   let cpu = withArray (extras ++ [0]) $ \pex -> do
-        _ <- mkDrv5 (fp addr) pfuel pex (castPtr cols) (fromIntegral n) out
+        let serial = mkDrv5 (fp addr) pfuel pex (castPtr cols) (fromIntegral n) out
+        _ <- case initial of
+          Just _ -> serial
+          Nothing -> Par.dispatch (jcParallel jc) addr pfuel pex (castPtr cols) out n serial
         pure ()
   case initial of
     Just _ -> do

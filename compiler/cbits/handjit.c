@@ -1,5 +1,5 @@
 /* handjit.c — executable memory for the hand-rolled JIT tier.
- * One job: take emitted bytes, return a callable address.
+ * Installs native drivers and dispatches independent map slices on Darwin.
  * W^X honored: RW during copy, RX after. */
 #include <string.h>
 #include <sys/mman.h>
@@ -28,4 +28,50 @@ int hj_has_sse41(void) {
 }
 #else
 int hj_has_sse41(void) { return 1; }
+#endif
+
+#ifdef __APPLE__
+#include <dispatch/dispatch.h>
+
+/* Synchronous map only. Each slice has private fuel and a disjoint output.
+ * The caller replays serially on poison to preserve first-error ordering. */
+typedef int64_t (*list_driver)(int64_t *, int64_t *, int64_t, int64_t *);
+typedef int64_t (*vec_driver)(int64_t *, int64_t *, int64_t **, int64_t, int64_t *);
+struct map_job {
+  intptr_t code;
+  int64_t *extras, *input, *output;
+  size_t n, lanes, columns;
+  int64_t fuel[32];
+};
+
+static void map_slice(void *context, size_t lane) {
+  struct map_job *j = context;
+  size_t start = j->n * lane / j->lanes;
+  size_t count = j->n * (lane + 1) / j->lanes - start;
+  int64_t fuel = 0;
+  if (j->columns) {
+    int64_t *cols[32];
+    for (size_t i = 0; i < j->columns; ++i) {
+      int64_t *base = ((int64_t **)j->input)[i];
+      cols[i] = base ? base + start : NULL; /* unused boxed column */
+    }
+    ((vec_driver)j->code)(&fuel, j->extras, cols, count, j->output + start);
+  } else {
+    ((list_driver)j->code)(&fuel, j->input + start, count, j->output + start);
+  }
+  j->fuel[lane] = fuel;
+}
+
+int64_t hj_parallel_map(intptr_t code, int64_t *extras, int64_t *input,
+                        int64_t *output, size_t n, size_t lanes, size_t columns) {
+  if (lanes < 2 || lanes > 32 || columns > 32 || n < lanes) return 0;
+  struct map_job job = {code, extras, input, output, n, lanes, columns, {0}};
+  dispatch_apply_f(lanes, DISPATCH_APPLY_AUTO, &job, map_slice);
+  for (size_t i = 0; i < lanes; ++i) {
+    /* Eligible callbacks tick exactly once per row. */
+    size_t count = n * (i + 1) / lanes - n * i / lanes;
+    if (job.fuel[i] != -(int64_t)count) return 0;
+  }
+  return 1;
+}
 #endif

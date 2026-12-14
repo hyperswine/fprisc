@@ -14,7 +14,7 @@ import Data.Int (Int64)
 import qualified Data.Map.Strict as M
 import Data.Maybe (isNothing)
 import Data.Word (Word8)
-import Foreign.ForeignPtr (mallocForeignPtrArray, withForeignPtr)
+import Foreign.ForeignPtr (castForeignPtr, mallocForeignPtrArray, withForeignPtr)
 import Foreign.Marshal.Alloc (alloca)
 import Foreign.Marshal.Array (peekArray)
 import Foreign.Ptr (Ptr)
@@ -149,6 +149,7 @@ schemeCallWith vh name args = case (name, args) of
       | scheme == "map",
         Just gc <- vhGpu vh,
         Just g <- unappliedFn f,
+        VData _ 1 [VNum {}, _] <- xs, -- avoid unpacking integer lists twice
         Just (JD, bits) <- toTyped xs,
         length bits >= Gpu.gpuMinLen,
         Just src <- Gpu.glslOfFn (vhCore vh) g 0 = do
@@ -188,7 +189,7 @@ schemeCallWith vh name args = case (name, args) of
                             pure (bitsVal retTy r)
                           else do
                             tk0 <- if jitStatsOn jc then getMonotonicTimeNSec else pure 0
-                            (_, out) <- runMapFilter addr pfuel bits
+                            (_, out) <- runListScheme (if scheme == "map" then Just jc else Nothing) addr pfuel bits
                             when (jitStatsOn jc) $ getMonotonicTimeNSec >>= \tk1 -> jitAddKernelNs jc (tk1 - tk0)
                             let outTy = if scheme == "map" then retTy else ety
                             pure (foldr (\x acc -> VData listT 1 [bitsVal outTy x, acc]) (VData listT 0 []) out)
@@ -638,20 +639,13 @@ vecSchemeWith vh scheme f macc r = do
                     rv <- runVecFold addr pfuel (map fst extras) cols n (valBits accTy a0)
                     when (jitStatsOn jc) $ getMonotonicTimeNSec >>= \tk1 -> jitAddKernelNs jc (tk1 - tk0)
                     pure (bitsVal retTy rv)
-                  "vecmap" | retTy == JI -> do
-                    tk0 <- if jitStatsOn jc then getMonotonicTimeNSec else pure 0
-                    buf <- mallocForeignPtrArray n
-                    withForeignPtr buf (runIntMap jc (not (isNothing (vhGpu vh))) addr pfuel (map fst extras) cols n)
-                    when (jitStatsOn jc) $ getMonotonicTimeNSec >>= \tk1 -> jitAddKernelNs jc (tk1 - tk0)
-                    VVec <$> newIORef (VecStore n [CI n buf] (RScalar KInt))
                   "vecmap" -> do
                     tk0 <- if jitStatsOn jc then getMonotonicTimeNSec else pure 0
-                    (_, out) <- runVecMapFilter addr pfuel (map fst extras) cols n
-                    tk1 <- if jitStatsOn jc then getMonotonicTimeNSec else pure 0
-                    when (jitStatsOn jc) $ jitAddKernelNs jc (tk1 - tk0)
-                    v <- vecFromNums (map b2d out)
-                    when (jitStatsOn jc) $ getMonotonicTimeNSec >>= \tc1 -> jitAddConvertNs jc (tc1 - tk1)
-                    pure v
+                    buf <- mallocForeignPtrArray n
+                    withForeignPtr buf (runScalarMap jc (retTy == JI && not (isNothing (vhGpu vh))) addr pfuel (map fst extras) cols n)
+                    when (jitStatsOn jc) $ getMonotonicTimeNSec >>= \tk1 -> jitAddKernelNs jc (tk1 - tk0)
+                    let (col,kind) = if retTy == JI then (CI n buf,KInt) else (CD n (castForeignPtr buf),KNum)
+                    VVec <$> newIORef (VecStore n [col] (RScalar kind))
                   _ -> do
                     tk0 <- if jitStatsOn jc then getMonotonicTimeNSec else pure 0
                     (_, idxs) <- runVecMapFilter addr pfuel (map fst extras) cols n

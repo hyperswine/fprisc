@@ -21,6 +21,7 @@ import qualified Sol.HandJIT as HJ
 import Sol.JitCore (JTy (..))
 import Sol.JitSSA
 import qualified Sol.Metal as Metal
+import qualified Sol.Parallel as Par
 import Sol.Lang (Core (..), Prog)
 import System.Exit (exitFailure)
 import Type.Syntax (tBool, tF64, tInt)
@@ -535,6 +536,13 @@ main = do
   testListSchemes
   testVecSchemes
   testMetal
+  let lanes = Par.lanesFor 10
+  assert "small vector stays serial" (lanes 1 3 8192 == 1)
+  assert "vector crosses to two then ten" (lanes 1 3 32768 == 2 && lanes 1 3 262144 == 10)
+  assert "dense vector crosses earlier" (lanes 1 88 4096 == 2)
+  assert "list conversion raises threshold" (lanes 0 88 4096 == 1 && lanes 0 88 65536 > 1)
+  assert "cheap list stays serial" (lanes 0 3 1048576 == 1)
+  assert "explicit runtime budget" (Par.lanesFor 1 1 88 1048576 == 1)
   testJ3Simplify
   testJ4AndJ1
   putStrLn "All SharedJitIR tests passed."

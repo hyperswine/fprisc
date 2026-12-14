@@ -25,19 +25,18 @@ module Sol.VM
 where
 
 import qualified Control.Concurrent
-import Control.Concurrent.MVar (MVar, newMVar, putMVar)
+import Control.Concurrent.MVar (putMVar)
+import Sol.Parallel (parallelBudget, parallelLease)
 import Control.Exception (finally, mask, onException)
 import Control.Monad (foldM, unless, when)
 import Data.Array (Array, (!))
 import Data.IORef
 import Data.Int (Int64)
-import Data.List (isPrefixOf, minimumBy)
+import Data.List (minimumBy)
 import qualified Data.Map.Strict as M
 import Data.Ord (comparing)
 import qualified Data.Set as S
 import GHC.Clock (getMonotonicTime)
-import GHC.Conc (getNumProcessors)
-import GHC.Environment (getFullArgs)
 import Sol.Bytecode
 import Sol.Diagnostic
 import qualified Sol.Format as Format
@@ -728,27 +727,6 @@ builtinCall env g args
   | g == "SolPar.vectorRun" || g == "SolPar.listRun" = parallelChunks env args
   | S.member g actorNames = actorCallWith (apply env) (vmActors env) g args
   | otherwise = vecCallWith (vecHooks env) g args
-
--- A nonblocking lease bounds simultaneous chunks across actors and nested calls.
-{-# NOINLINE parallelLease #-}
-parallelLease :: MVar ()
-parallelLease = unsafePerformIO (newMVar ())
-
--- Respect an explicit RTS capability budget, including -N1. With the
--- normal single-capability startup, enable extra cores only on a real batch.
-{-# NOINLINE parallelBudget #-}
-parallelBudget :: Int
-parallelBudget = unsafePerformIO $ do
-  args <- getFullArgs
-  defaults <- maybe [] words <$> lookupEnv "GHCRTS"
-  let flags _ [] = []
-      flags _ ("--RTS":_) = []
-      flags _ ("+RTS":xs) = flags True xs
-      flags _ ("-RTS":xs) = flags False xs
-      flags active (x:xs) = [x | active] ++ flags active xs
-  if any ("-N" `isPrefixOf`) (defaults ++ flags False args)
-    then Control.Concurrent.getNumCapabilities
-    else getNumProcessors
 
 parallelChunks :: VMEnv -> [Value] -> IO Value
 parallelChunks env [chunkFn, join, input] = do
