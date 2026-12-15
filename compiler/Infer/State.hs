@@ -61,6 +61,9 @@ data IEnv = IEnv
     -- so a call that fixes such a variable to a float-holding type is
     -- refused where it is made
     iEqNeeds :: [(Name, Type)],
+    -- the same for str/print/interpolation at a type variable: the runtime's
+    -- render is tid-directed as well, so a float reaching it crashes alike
+    iStrNeeds :: [(Name, Type)],
     iTransfers :: [(Maybe Name, Maybe SourceOffset, Type, [Capture])],
     iEqInstances :: M.Map Name [(Maybe Name, Type, Maybe SourceOffset)],
     -- every lambda's and local function's parameters, when the program has a
@@ -131,7 +134,7 @@ initialIEnv capture = IEnv
   { iFresh=0, iSub=IM.empty, iRSub=IM.empty, iErrs=[], iWarns=[], iNotes=[],
     iHoles=[], iHolesP=[], iHoledCons=S.empty, iNextSite=0,
     iSites=IM.empty, iPendingNumeric=IS.empty, iDefaultWork=0, iSiteExpressions=IM.empty, iSiteMarks=IM.empty, iCarriers=IM.empty,
-    iHere=Nothing, iCurrentOwner=Nothing, iSiteOwners=IM.empty, iEqNeeds=[], iTransfers=[], iEqInstances=M.empty, iAnswers=[], iParams=[], iPairs=IM.empty, iVecPlans=M.empty,
+    iHere=Nothing, iCurrentOwner=Nothing, iSiteOwners=IM.empty, iEqNeeds=[], iStrNeeds=[], iTransfers=[], iEqInstances=M.empty, iAnswers=[], iParams=[], iPairs=IM.empty, iVecPlans=M.empty,
     iVecRefs=IM.empty, iVecOwners=IM.empty, iDefTypes=M.empty,
     iLocalLayoutSchemes=M.empty, iLocalLayoutBindings=M.empty, iLayoutContracts=M.empty,
     iOperatorScopes=IM.empty, iCarrierChoices=IM.empty,

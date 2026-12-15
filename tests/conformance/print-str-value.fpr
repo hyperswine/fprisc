@@ -1,0 +1,5 @@
+# clause: v1.0 semantics §5. `str` passed as a value has no argument the
+# compiler can route through F64.str, so a float its argument type holds is
+# refused, a bare one included (it used to reach the tid-directed render as
+# raw bits and crash, exit 139). Pass F64.str, or (fn x -> str x).
+main = print (List.map str [1.5, 2.25]).

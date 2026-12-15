@@ -1,0 +1,10 @@
+# clause: v1.0 semantics §5, as print-float-polymorphic. A bare F64 renders
+# through F64.str only where its type is known at the render; through a type
+# variable it would reach the tid-directed render as raw bits (it used to
+# crash, exit 139), so the call that fixes the variable is refused. The
+# requirement travels through a caller that passes its own variable on.
+p : a -> Unit.
+p x = print x.
+q : b -> Unit.
+q y = p y.
+main = q 1.5.

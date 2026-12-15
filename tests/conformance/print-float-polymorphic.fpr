@@ -1,0 +1,9 @@
+# clause: v1.0 semantics §5 (text: printing a structure that holds a float is
+# refused at compile time), applied through a type variable the way the
+# polymorphic `==` rule of 27 Nov 2026 is. A polymorphic render whose type
+# variable is fixed to a float-holding type is refused at that call: the
+# runtime's render is tid-directed and a float is raw bits (it used to crash,
+# exit 139).
+show : a -> String.
+show x = "{x}".
+main = print (show (1, 1.5)).
