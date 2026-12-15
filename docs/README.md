@@ -1,5 +1,7 @@
 # docs/: a chronological record
 
+- [Render and equality resolution: intent](2026-12-15-RENDER-RESOLUTION-INTENT.md) — scopes the real fix for a render or == site at a type variable: a deferred requirement on the scheme, solved by a resolution profile at each instantiation, then specialised to a direct call.
+
 - [Pre-1.0 API and bug audit](2026-12-15-PRE-1.0-API-AND-BUG-AUDIT.md) — every finding with evidence and status: fixed in a PR, decided but not built, or needing a decision.
 
 - [Shared optimization analyses for FP-RISC](2026-12-15-SHARED-OPTIMIZATION-INTENT.md) — intent for escape and demand analysis, workers, reuse, code motion, fusion and automatic parallel execution.
